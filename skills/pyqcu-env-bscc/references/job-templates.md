@@ -13,6 +13,22 @@ up 20 days, 122 users, load average: 101.14, 103.69, 100.52   # 仅 48 核
 
 122 个用户、48 核跑到 load 101，意味着**任何额外长时进程都会直接伤害他人**。
 
+### 1.0 计算资源不浪费（最高优先级硬约定）
+
+这条优先于下面所有细则。**GPU/计算节点只用于需要 GPU 的实际计算**，且不得让作业空转。
+
+| 硬性要求 | 判据 | 违规示例（本会话真实发生过） |
+|---|---|---|
+| 编译、打包、建 venv、`pip install` 一律**在登录节点**完成，不提交到计算节点 | `squeue` 里没有以 `pip`/`cmake`/`venv` 为 payload 的作业 | 为一台 GPU 提交 60 分钟的"安装验证"作业，编译 3 分钟、其余时间排队等卡 |
+| 判定失败后**立即 `scancel`**，不留在队列里继续占位 | 失败 1 分钟内队列中该作业消失 | 探针作业 QOS 被拒仍留在队列 20 分钟 |
+| 提交前先做**登录节点可完成的检查**（`import`/`--help`/`python -m pyqcu --json` 的静态部分/`bash -n`） | 提交时已能说明"唯一需要 GPU 的是哪一步" | 直接把整个流程塞进 sbatch，靠排队来发现语法错误 |
+| 一个验证目的只提一个作业；同类作业不并行重复 | 队列里同 `-J` 前缀最多 1 个 | 同时挂 `-MIG`/`-GPU`/`-PROBE` 三个等价作业 |
+| 不需要 GPU 的短验证用登录节点 + 限流 + 硬超时，**不占卡** | 进程被 `timeout` 包住且 `OMP_NUM_THREADS<=4` | 用 `--gpus=1` 跑纯 CPU 的 `pip install` |
+| 卡住的作业靠看门狗或人判断主动终止，不靠 Slurm 超时兜底 | 日志停止增长 10 分钟内已处置 | 让作业撞 `--time` 上限才结束 |
+
+判断"这一步要不要 GPU"的单一问题：**它是否调用 CUDA 驱动？** `nvcc` 编译不需要
+（那是 CPU 任务），`pyquda.init`/`loadGauge`/`invert`/`torch.cuda` 才需要。
+
 ### 禁止
 
 | 禁止项 | 原因 |
@@ -21,7 +37,7 @@ up 20 days, 122 users, load average: 101.14, 103.69, 100.52   # 仅 48 核
 | 后台 `nohup ... &` 跑训练/求解/矩阵扫描 | 脱离终端后不会被会话回收，无人看管 |
 | `python -m pyqcu.test --quick` 之外的一切测试套件 | `--quick` 已是 19 个 tier 0 用例的快速门 |
 | 任何 `multiprocessing` / `torch` 多线程默认并行度的长任务 | `OMP_NUM_THREADS` 未限制时会吃满 48 核 |
-| `pip install` 编译型包（PyQUDA、CUDA 扩展） | 编译期 `nvcc -j` 会占满 CPU；**本技能记录的 PyQUDA 安装是例外，见下** |
+| **把编译/打包/`pip install` 提交到计算节点** | GPU 节点是稀缺资源，编译是纯 CPU 任务（见 §1.0） |
 
 ### 允许
 
@@ -32,16 +48,31 @@ up 20 days, 122 users, load average: 101.14, 103.69, 100.52   # 仅 48 核
 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 120 python -m pyqcu.test --quick
 ```
 
-- 编译型安装（如本技能的 PyQUDA）：必须是**独占、限线程、可中断**的一次性操作，
-  且安装完立即结束，不常驻：
+- **编译型安装（`pip install pyqcu`、PyQUDA）：在登录节点做**，但要限流、限时、
+  可中断，做完立即结束。登录节点才是编译的正确位置，计算节点只跑 GPU 计算：
 
 ```bash
-export OMP_NUM_THREADS=4
-timeout 1500 python -m pip install --no-build-isolation --no-deps "PyQUDA==0.10.54"
+export OMP_NUM_THREADS=4 PYQCU_BUILD_JOBS=4
+timeout 3000 python -m pip install --no-cache-dir \
+    -i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple \
+    "pyqcu==<ver>"        # 前面加 PYQCU_BUILD_BACKEND=kupl|cuda
 ```
 
-本技能实测该构建在 4 线程下约数分钟完成；若节点 load > 80，改到计算节点跑
-（模板见 §3，把 payload 换成安装命令即可）。
+实测：`pip install pyqcu`（含 KUPL CMake 构建）与 `PyQUDA` 源码构建都在数分钟内完成；
+`nvcc` 编译 CUDA 原生库历史记录 109.7 s。节点 load > 80 时把 `PYQCU_BUILD_JOBS` 降到 2
+并错峰执行，**不要**因此改去计算节点。
+
+### 1.1 安装验证的正确分工
+
+`PYQCU_BUILD_BACKEND=<kupl|cuda> pip install pyqcu` 的验证分两半：
+
+| 步骤 | 位置 | 命令 |
+|---|---|---|
+| 建 venv、`pip install`、编译、`import`、`python -m pyqcu --json` | **登录节点** | `bash data/install-check/run_install_check.sh <backend> <ver>` |
+| `pyqcu --selftest` 中需要 CUDA 的层（CUDA/KUPL 数值门） | 计算节点 | 见 §2 模板，payload 换成 `python -m pyqcu --selftest` |
+
+`--json` 里的 `tiers`/`location`/原生库落位在登录节点即可全部拿到；只有真正跑数值
+残差的层需要 GPU。把两者混在一个 sbatch 里就是浪费 GPU。
 
 ### 后台进程必须显式清理
 

@@ -17,27 +17,32 @@ metadata:
 
 所有数字都是 2026-12-01 在本机实测的，不是推断。每处结论都标了证据类型。
 
-## 先看这里：六条硬约束
+## 先看这里：七条硬约束
 
-1. **登录节点没有 GPU，也没有 `libcuda.so.1`**。`import pyquda` 会在登录节点失败，
+1. **计算资源不浪费（最高优先级）**。GPU/计算节点只用于**真正调用 CUDA 驱动的计算**；
+   编译、打包、建 venv、`pip install` 都是纯 CPU 任务，**在登录节点做**，绝不提交到
+   计算节点占卡。判定失败的作业立即 `scancel`；同一验证目的只挂一个作业；提交前先做完
+   登录节点能做的检查。判据与违规实例见
+   [`references/job-templates.md`](references/job-templates.md) §1.0。
+2. **登录节点没有 GPU，也没有 `libcuda.so.1`**。`import pyquda` 会在登录节点失败，
    `cupy.cuda.runtime.getDeviceCount()` 报 `cudaErrorInsufficientDriver`。任何需要
    CUDA 驱动的调用必须走 `sbatch`。
-2. **登录节点不允许占用过多资源**。实测 122 个用户、48 核跑到 `load average 101`。
-   禁止全量 `pytest`、后台 `nohup` 长任务、未限线程的编译；允许的短门必须加
+3. **登录节点不得占用过多资源**。实测 122 个用户、48 核跑到 `load average 101`。
+   禁止全量 `pytest`、后台 `nohup` 长任务、无限线程的编译；短门必须加
    `OMP_NUM_THREADS=1` 与 `timeout`。完整禁令与清理命令见
    [`references/job-templates.md`](references/job-templates.md) §1。
-3. **GPU 作业一律 `sbatch` 提交，模板用 `scripts/bscc_job_template.sh`**（格式同
+4. **GPU 作业一律 `sbatch` 提交，模板用 `scripts/bscc_job_template.sh`**（格式同
    `~/sleep.sh`：`--gpus=1`、`--time=15`、不写 `--cpus-per-task` 以继承
    `DefCpuPerGPU=32`）。只改 `-J` 名称与 `run_payload()` 即可。
-4. **作业默认跑 5 分钟做健康性检查、满 10 分钟留证后强杀并转 debug**。健康检查看三样：
+5. **作业默认跑 5 分钟做健康性检查、满 10 分钟留证后强杀并转 debug**。健康检查看三样：
    日志行数是否增长、`utilization.gpu` 是否非零、进程 `stat` 是否为 `D`。较大任务
    （如 MG cache 构建，历史实测 493 s）可放宽，但必须在脚本注释里写明实测依据与余量；
    收紧不需要依据。
-5. **`sbatch` 继承提交者 shell 的环境**。若当前 shell 的 `PYTHONPATH` 里有
+6. **`sbatch` 继承提交者 shell 的环境**。若当前 shell 的 `PYTHONPATH` 里有
    `~/lib/PyQuda-master`（PyQuda **0.3.2**），它会在计算节点上重新生效并遮蔽已安装的
    0.10.54，产生 `undefined symbol: dslashQcu` 与随后的段错误。作业脚本必须先
    `unset PYTHONPATH` 再 source 环境。
-6. **家目录 `env.sh` 必须在 source 仓库 `env.sh` 之前钉住 `QUDA_INSTALL`**。仓库
+7. **家目录 `env.sh` 必须在 source 仓库 `env.sh` 之前钉住 `QUDA_INSTALL`**。仓库
    `env.sh` 只在 `data/quda-sm70-install/lib/libquda.so` 存在时才接受默认树，否则
    会把 `QUDA_PATH` 留给空值；本机只有 `data/quda-a100-install`。
 
@@ -79,6 +84,47 @@ export QUDA_PATH=${QUDA_INSTALL}
 
 第 4 步的完整命令、构建期 `QUDA_PATH` 的作用、以及**两个会让人误判的失败模式**见
 [`references/pyquda-install.md`](references/pyquda-install.md)。
+
+## 从 PyPI 安装 PyQCU 的两个后端
+
+```bash
+bash data/install-check/run_local_check.sh kupl <sdist>   # 本地 sdist
+bash data/install-check/run_install_check.sh kupl <ver>   # 走 PyPI 索引
+# 把 kupl 换成 cuda 即验证 CUDA 后端
+```
+
+两者都用 `python -m venv --system-site-packages`（避免重下 torch）、激活后
+`unset PYTHONPATH`（否则仓库根遮蔽 venv）、并用清华镜像（`files.pythonhosted.org`
+在本集群会超时）。实测（0.1.20，登录节点，`OMP_NUM_THREADS=4`）：
+
+| 后端 | 安装耗时 | 安装后原生库 | 干净 `--selftest` |
+|---|---|---|---|
+| `kupl` | ~2 min | `kupl/libqcu.so` 1,504,560 B | torch PASS / **kupl PASS** 17 it 2.395e-07 |
+| `cuda` | ~11 min | `kupl/libqcu.so` 1,504,560 B + `cuda/libqcu.so` 27,915,624 B + `cuda/qcu*.so` 532,096 B | torch PASS / kupl PASS / cuda SKIP（登录节点无卡） |
+
+`cuda` 后端的数值验证必须在计算节点做（见 `references/job-templates.md` §1.1）。
+
+### 0.1.20 修掉的静默失败：CMake 缓存吞掉整个后端
+
+`env.sh` 导出固定的 `PYQCU_KUPL_BUILD_DIR`，pip 隔离构建把 sdist 解包到临时树后仍去
+配置开发者的构建目录；那里的 `CMakeCache.txt` 钉死了另一棵源码路径，CMake 拒绝配置，
+`setup.py` 只打一条 warning，最终产出 `py3-none-any` 轮子且**不含 `libqcu.so`**——
+安装显示成功，KUPL 层却在运行时 `FileNotFoundError`。
+
+判定旧版本是否中招：安装后看 `site-packages/pyqcu/kupl/libqcu.so` 是否存在，以及
+`pip install` 日志里有没有 `pyqcu build` 行。修复后两个入口都会自动改道：
+
+```text
+stale CMake cache in .../cpp/kupl/qcu/build
+  generated for: .../pip-install-xxxx/pyqcu-0.1.20/cpp/kupl/qcu
+  current source: .../PyQCU/cpp/kupl/qcu
+  leaving it untouched; building in .../cpp/kupl/qcu/build-<sha1(src)[:8]> instead
+```
+
+`make.sh` 与 `setup.py` 用同一 tag 规则，因此 `bash make.sh` 与 `pip install` 落点一致；
+原构建目录一字不改（可能承载归档证据）。**被改道的构建不会重写
+`cpp/kupl/qcu/libqcu.so` 这个受跟踪软链**，需要时显式
+`export PYQCU_KUPL_LIB=<build-<tag>>/libqcu.so`——否则每次构建都会让工作树变脏。
 
 ## 两个已验证的陷阱
 
