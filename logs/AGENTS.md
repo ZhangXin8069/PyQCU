@@ -1492,3 +1492,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 42 行快照未变（37 solve = 31 PASS + 6 FAIL、L32 0 PASS、L24 0.2405/0.3497、c128 0.4756）；补 16:28 输入修复、16:32/16:33 两条快照后 PASS、job 2133396 17:01:36 dkill FAIL、thread9 k9_16x9_c64 +7 行、16×36 3 行+2 pending、kall_l32_bi/mg RUNNING、bg-29/bg-39；8 处口径纠错 + 11 条未完成项
 - 验证: rows=42/reports=31、输入与 cache 哈希逐条对账、脚本行号核对、体量 1.8M/340K/144K 且 0 个 .h5、行尾空白/制表符/冲突标记均为 0
 - 批次状态: complete
+## absorb-20261201 - final - 2026-12-01 15:32:35 +0800
+- 主任务: 吸收 kappa/u_0 设备一致性、CMake 缓存、QUDA/SKIP 语义与登录节点纪律到 docs/skills/logs
+- 日志文件: logs/v2026120115.txt
+- 文件大小: 11558 bytes
+- 触发原因: 任务完成
+- 关键内容: 14 文件 +165/-6；docs=61 skills=36 审计与 form 审计双 PASS
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete

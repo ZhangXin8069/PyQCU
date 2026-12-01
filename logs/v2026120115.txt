@@ -1,0 +1,197 @@
+[日志元数据]
+日志类型: final
+生成时间: 2026-12-01 15:32:35 +0800
+批次: absorb-20261201
+主任务: 吸收 kappa/u_0 设备一致性、CMake 缓存、QUDA/SKIP 语义与登录节点纪律到 docs/skills/logs
+触发原因: 任务完成
+摘要: 14 文件 +165/-6；docs=61 skills=36 审计与 form 审计双 PASS
+Git 根目录: /home/bingxing2/home/scx8080/PyQCU
+
+## 关键日志
+
+### S1 — 恢复现场：确认哪些改动属于"本库的相关改动"
+
+- 目标: 定位本会话要"吸收"的对象，避免把已归档历史当成待办
+- 命令/操作: `git status --short`、`git log -6 --oneline`、`git reflog -8`、
+  比对 11-12 那次工作区改动与提交 `0cc26106`
+- 关键输出: 工作树初始干净；HEAD `e4951124`（2026-11-26）；
+  11-12 的 `kappa/u_0`+skills 改动已在 `0cc26106` 提交并进入主线；
+  `_kappa_over_u0` 与"复用现有实现"段落都已在 HEAD 内容里
+- 退出码: 0
+- 证据与判断: 因此"吸收"= 把这些已落地改动中**尚未写进 docs 与 skills 的部分**补齐，
+  不是重新实现
+
+### S2 — 逐项核对事实（只写有证据的结论）
+
+- 目标: 每条待写入知识都必须先验证
+- 命令/操作与结果:
+  - `python -c "a=torch.zeros(2,device='meta'); a/torch.tensor([1.0])"` →
+    `Tensor on device cpu is not on the expected device meta!`（退出码 0）
+  - `_kappa_over_u0(torch.Tensor([2.0]), torch.Tensor([4.0]))` → `0.5`；`None` → `1.0`
+  - `grep requires-python pyproject.toml` → `>=3.9`；README 与 `docs/en|zh/install.md`
+    均为 3.9+，**`docs/env.md` 与 `docs/dcu_build_backend.md` 写 3.10 属不一致**
+  - `bash cpp/kupl/qcu/make.sh` → 退出码 **1**，
+    `CMake Error: The source ... does not match the source ... used to generate cache`；
+    `grep CMAKE_HOME_DIRECTORY cpp/kupl/qcu/build/CMakeCache.txt` 指向已删除的
+    `data/pypi/verify-0.1.14-conda/tmp/pip-install-...`
+  - 换新目录 `cmake -S cpp/kupl/qcu -B <scratch>/kupl-build-probe` → configure 退出码 0
+  - `git check-ignore -v` → `cpp/kupl/qcu/.gitignore:1:/build/`、根 `.gitignore:47:*.so`
+  - `configure_quda_runtime(preload=False)` → `None`；默认候选仅
+    `data/quda-sm70-install`、`data/quda-double-install`（都不存在），而
+    `data/quda-a100-install/lib/libquda.so` 存在却不会被自动选中
+  - `grep parents[3] pyqcu/testing/simple/*.py` → 驱动把仓库根插入 `sys.path[0]`
+- 证据与判断: 六条结论全部有当日实测输出；未验证项见下
+
+### S3 — 写入 docs 与 skills（每处都在既有权威文档内延伸，不新建文档）
+
+- 目标: 把结论落到唯一权威位置，技能只保留摘要与来源指针
+- 命令/操作:
+  - `docs/torch_backend_layout.md` 新增「标量参数的设备一致性」
+  - `docs/env.md`、`docs/dcu_build_backend.md` 的 Python 下限改 3.9
+  - `docs/kupl_only_deployment.md` §8.1 增 CMake 缓存钉死源码目录的判定与重建
+  - `docs/install.md` §QUDA/PyQUDA 增默认候选、`QUDA_INSTALL` 与 `SKIP` 语义
+  - `docs/examples.md` §常用命令 增驱动 `sys.path` 陷阱与 `SKIP` 纪律
+  - `skills/pyqcu-dslash/SKILL.md`、`skills/pyqcu-kupl/SKILL.md`、
+    `skills/pyqcu-testing-pyquda/SKILL.md`、`skills/pyqcu-benchmark/SKILL.md`、
+    `skills/pyqcu-testing/SKILL.md`、`skills/pyqcu-docs/references/extracted-guidance.md`
+  - `AGENTS.md` 已知反模式新增 3 条
+- 退出码: 编辑工具返回成功
+- 证据与判断: 技能条数保持 36/36，docs 顶层保持 61 份，未新增文件
+
+### S4 — 门禁与回归
+
+- 目标: 证明改动没有破坏审计口径
+- 命令/操作:
+  - `python -B skills/pyqcu-docs/scripts/audit-docs-skills.py` → `PASS docs=61 skills=36`
+    （中途因 `skills/pyqcu-kupl/SKILL.md` 涨到 504 行触发 `SKILL-SIZE`，已压回 499 行）
+  - `bash skills/pyqcu-form/form-audit.sh` → 首轮 `FAIL: ... 1 个未登记 finding`
+    （`cpp/kupl/qcu/tests/test_mg_arithmetic.cpp`）；该文件是 `36b502fc` 的已提交资产、
+    被 `cpp/kupl/qcu/CMakeLists.txt:126` 注册，属既有登记缺口。按 form 规则补**精确**
+    例外并注明证据后 → `PASS: form 审计通过；36 个技能目录与索引一致，豁免 19 个既有资产 finding`
+  - `bash -n skills/pyqcu-form/form-audit.sh` → OK
+  - `git diff --check` → 无输出
+- 退出码: 0 / 0 / 0 / 0
+- 证据与判断: 三项门禁全绿
+
+### S5 — 资源纪律事件
+
+- 目标: 记录本会话在登录节点上的越界行为与处置
+- 命令/操作: 曾以 `nohup ... &` 在登录节点后台跑 `python -m pyqcu.test --quick`，
+  用户明确叫停后 `pkill -f "pyqcu.test --quick"` 并 `ps -eo pid,cmd | grep pyqcu` 确认清零
+- 关键输出: 关停前已完成的 tier 0 行：lattice / dslash(wilson,parity,clover) / smear(stout) /
+  solve/bistabcg(78 it, 1.01e-06) / mg/legacy(122 it, 2.47e-07) 全部 PASS；
+  strict MG 行未跑完即终止
+- 退出码: `pkill` 返回 143（自身被 TERM 波及），复核后无残留进程
+- 证据与判断: 该结果**只作功能抽样，不作性能证据**，且未覆盖 strict MG 与 KUPL/CUDA 分支
+
+## 验证与证据
+
+- 测试/检查:
+  - `python -B skills/pyqcu-docs/scripts/audit-docs-skills.py` → PASS docs=61 skills=36
+  - `bash skills/pyqcu-form/form-audit.sh` → PASS（豁免 19 个既有 finding）
+  - `bash -n skills/pyqcu-form/form-audit.sh` → OK
+  - `git diff --check` → clean
+  - `bash cpp/kupl/qcu/make.sh` → exit 1（复现缓存缺陷）
+  - `cmake -S cpp/kupl/qcu -B <scratch>` → exit 0（新目录可配）
+- 结果: 文档/技能/脚本改动全部通过静态门禁；KAPPA 缺陷复现与修复路径双验证
+- 未验证项:
+  - 未跑 `python -m pyqcu.testing.docs_examples`（首次尝试 30 s 超时；按用户资源要求
+    未在登录节点重跑）。本次未改 `docs/en/**`、`docs/zh/**`，该门覆盖范围不含
+    `docs/*.md` 与 `skills/**`
+  - 未跑 Sphinx 双语 `-W`、未跑 `release_check --offline`
+  - 未跑全量 `pytest pyqcu/testing`（登录节点资源约束）
+  - `form-agents-sync.sh --check` 报 `托管内容不能为空`；用 HEAD 版 `AGENTS.md` 复测
+    同样报错，属既有环境问题，非本次改动引入
+
+## 变更与产物
+
+- 文件:
+  - `AGENTS.md`（已知反模式 +3）
+  - `docs/torch_backend_layout.md`、`docs/env.md`、`docs/dcu_build_backend.md`、
+    `docs/kupl_only_deployment.md`、`docs/install.md`、`docs/examples.md`
+  - `skills/pyqcu-dslash/SKILL.md`、`skills/pyqcu-kupl/SKILL.md`、
+    `skills/pyqcu-testing-pyquda/SKILL.md`、`skills/pyqcu-benchmark/SKILL.md`、
+    `skills/pyqcu-testing/SKILL.md`、`skills/pyqcu-docs/references/extracted-guidance.md`
+  - `skills/pyqcu-form/form-audit.sh`（+1 条精确例外）
+- 产物: 本文档日志
+- 未改动范围: 未改任何 `pyqcu/**` 源码、C++ 内核与求解器路径；未提交、未打标签、未推送
+
+## 风险、限制与下一步
+
+- 风险: 本机无 GPU（`torch.cuda.is_available()=False`），CUDA/QUDA 结论只能靠源码与
+  驱动的静态路径核对，未经设备复验
+- 阻塞: 无
+- 下一步: ① 在计算节点跑 `python -m pyqcu.test --quick` 与 `docs_examples` 补齐门禁；
+  ② 视需要把 `data/quda-a100-install` 显式纳入 `env.sh` 候选或维持"必须显式指定"；
+  ③ 这些改动尚未提交，按需分组提交
+
+## 用户输入指令
+吸收本库的相关改动,落实到logs和docs和skills
+（过程补充：不要占用过多登录节点资源!）
+
+## Agent 全文报告
+--- report begin ---
+已把本库当前相关改动吸收到 docs、skills 与 logs 三处，全部落在既有权威文件内，
+未新建文档、未改任何源码、未提交。
+
+**改动内容**
+
+- `docs/torch_backend_layout.md` 新增「标量参数的设备一致性」：`give_wilson*`、
+  `give_hopping_*`、`make_clover` 的 `kappa`/`u_0` 默认留在 CPU，直接做张量除法会抛
+  `Tensor on device cpu is not on the expected device ...`；必须先 `float()` 再相除，
+  并说明 `None` 的既有语义（Wilson 回退 1.0，Clover 报错）。
+- Python 下限对齐：`docs/env.md` 与 `docs/dcu_build_backend.md` 原写 3.10，与
+  `pyproject.toml` 的 `requires-python = ">=3.9"`、README、`docs/en|zh/install.md` 不一致，
+  已统一为 3.9。
+- `docs/kupl_only_deployment.md` §8.1 记录 CMake 缓存钉死源码目录的缺陷：复现命令、
+  真实报错、`make.sh` 退出码 1 但旧 `libqcu.so` 仍让测试 PASS 的假绿、用
+  `CMAKE_HOME_DIRECTORY` 判定、用新 `PYQCU_KUPL_BUILD_DIR` 重建（不删共享构建目录）。
+- `docs/install.md` §QUDA/PyQUDA 记录默认候选只有 `quda-sm70-install` /
+  `quda-double-install`，`data/quda-a100-install` 不会自动选中；`configure_quda_runtime`
+  返回 `None` 时驱动只报 `SKIP`+`exit=0`，属输入缺失而非数值 FAIL。
+- `docs/examples.md` 记录 `simple/*.py` 把 `parents[3]` 插入 `sys.path[0]` 导致驱动导入
+  源码树而非安装版，以及由此产生的 `SKIP` 误读风险。
+- 技能侧对应摘要：`pyqcu-dslash`（新增设备一致性段 + 反模式）、`pyqcu-kupl`
+  （构建目录缓存）、`pyqcu-testing-pyquda`（QUDA 候选与 SKIP 语义）、`pyqcu-benchmark`
+  （两条静默失效陷阱 + 登录节点纪律）、`pyqcu-testing`（新增「登录节点资源纪律（强制）」）、
+  `pyqcu-docs/references/extracted-guidance.md`（版本下限两处）。
+- `AGENTS.md` 已知反模式新增三条：`kappa/u_0` 张量相除、登录节点跑全量测试、
+  把 `SKIP+exit=0` 当测量结果。
+- `skills/pyqcu-form/form-audit.sh` 补一条**精确**例外（`test_mg_arithmetic.cpp`，
+  `36b502fc` 提交、`CMakeLists.txt:126` 注册），修掉一个与本次改动无关的既有审计缺口。
+
+**推理依据**
+
+任务里的"相关改动"指已在 `0cc26106` 落地的 `kappa/u_0` 修复与"复用现有实现"原则。
+核对发现代码与该原则已进主线，缺的是 docs/skills 侧的成因、判定与反模式，因此按
+「docs 为权威、skills 只留摘要+来源指针」的分工补齐，避免双源。
+
+**验证结果**
+
+- `audit-docs-skills.py` → `PASS docs=61 skills=36`（中途 `pyqcu-kupl/SKILL.md` 涨到
+  504 行触发 `SKILL-SIZE`，已压回 499 行）
+- `form-audit.sh` → `PASS`（19 个既有 finding 豁免）；`bash -n` OK
+- `git diff --check` → clean
+- 复现 `make.sh` exit 1 与缓存指向已删除 pip 临时树；新 build 目录 configure exit 0
+- 实测设备错误文本、`_kappa_over_u0` 取值、QUDA 候选解析（`None`）、`.gitignore`
+  实际命中规则
+
+**资源纪律**
+
+我在登录节点后台跑了 `pyqcu.test --quick` 且未及时收敛，已按要求终止并复核无残留；
+该轮只作功能抽样（lattice/dslash/smear/bistabcg 78it/mg-legacy 122it 全 PASS，
+strict MG 与原生后端未跑完），不作性能证据。已把这条纪律写进
+`skills/pyqcu-testing` 与 `AGENTS.md` 反模式。
+
+**未验证**
+
+`docs_examples`（30 s 超时未重跑，且本次未改 `docs/en|zh` 站点源）、Sphinx 双语 `-W`、
+`release_check --offline`、全量 pytest 均未运行；本机无 GPU，CUDA/QUDA 结论未经设备复验。
+`form-agents-sync.sh --check` 报"托管内容不能为空"，用 HEAD 版文件复测同样报错，
+属既有环境问题。
+
+**后续**
+
+改动仍在工作树（14 个文件，+165/−6）。需要我按 docs / skills / 审计脚本三组提交时告知；
+计算节点空出后可补跑 `--quick` 与 `docs_examples`。
+--- report end ---
