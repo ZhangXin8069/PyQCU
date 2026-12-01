@@ -575,16 +575,34 @@ source "<other-tree>/cpp/kupl/qcu/CMakeLists.txt" used to generate cache.
 Re-run cmake with a different source directory.
 ```
 
-该错误会让 `make.sh` 以退出码 `1` 结束、`setup.py` 打出
-`native KUPL build failed (bash cpp/kupl/qcu/make.sh exited with 1)`，但旧的
-`libqcu.so` 仍然可用，所以 `ctest` 或 `--selftest` 可能照常 PASS。判定方法：
+这正是 `pip install pyqcu` 曾经静默丢失 KUPL 后端的原因：`env.sh` 导出固定的
+`PYQCU_KUPL_BUILD_DIR`，隔离构建解包到 pip 临时树后仍去配置开发者的构建目录，
+CMake 拒绝配置、`setup.py` 只打一条 warning，最终轮子是 `py3-none-any` 且不含
+`libqcu.so`。0.1.20 起两个入口都会自动改道：
+
+- `cpp/kupl/qcu/make.sh` 检测到 `CMAKE_HOME_DIRECTORY` 与当前源码不一致时，改在
+  `<build>-<sha1(源码绝对路径)[:8]>` 下配置，**原目录一字不改**（可能承载已归档的
+  性能证据），并把 `cpp/kupl/qcu/libqcu.so` 软链指向新目录的产物；
+- `setup.py` 用同一规则计算回退目录，因此直接 `bash make.sh` 与 `pip install`
+  落在同一位置。
+
+输出形如：
+
+```text
+stale CMake cache in .../cpp/kupl/qcu/build
+  generated for: .../pip-install-xxxx/pyqcu-0.1.20/cpp/kupl/qcu
+  current source: .../PyQCU/cpp/kupl/qcu
+  leaving it untouched; building in .../cpp/kupl/qcu/build-<tag> instead
+KUPL library: .../cpp/kupl/qcu/libqcu.so -> build-<tag>/libqcu.so
+```
+
+旧缓存仍然可用作诊断证据：判定方法是
 
 ```bash
 grep '^CMAKE_HOME_DIRECTORY' cpp/kupl/qcu/build/CMakeCache.txt
 ```
 
-它必须等于当前 checkout 的 `cpp/kupl/qcu`。不等时不要删共享构建目录（它可能承载
-已归档的性能证据），改用新的目录重建：
+它必须等于当前 checkout 的 `cpp/kupl/qcu`。手工重建时也可以显式指定新目录：
 
 ```bash
 PYQCU_KUPL_BUILD_DIR=$PWD/cpp/kupl/qcu/build-verify bash cpp/kupl/qcu/make.sh

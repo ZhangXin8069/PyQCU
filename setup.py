@@ -168,10 +168,55 @@ def _run_build(command: list[str], backend: str, environment: dict[str, str]) ->
     return True
 
 
+def _stale_cache_fallback(build_dir: Path, source: Path) -> Path | None:
+    """Return a per-source build directory when ``build_dir`` is pinned elsewhere.
+
+    ``CMakeCache.txt`` records the absolute source directory it was generated
+    for.  ``env.sh`` exports a single ``PYQCU_KUPL_BUILD_DIR``, so a wheel build
+    running from an unpacked sdist inherits a cache pointing at the developer's
+    checkout and CMake refuses to configure.  ``cpp/kupl/qcu/make.sh`` applies
+    the same rule, keyed by the same suffix, so both agree on where the library
+    lands.  The original directory is never modified: it may hold archived
+    performance evidence.
+    """
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        return None
+    cached = None
+    for line in cache.read_text(errors="replace").splitlines():
+        if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
+            cached = line.split("=", 1)[1].strip()
+            break
+    if not cached:
+        return None
+    current = Path(source).resolve()
+    if Path(cached).resolve() == current:
+        return None
+    return build_dir.parent / f"{build_dir.name}-{_source_tag(current)}"
+
+
+def _source_tag(source: Path) -> str:
+    """Short stable tag for a source directory (shared with make.sh)."""
+    return hashlib.sha1(str(source).encode()).hexdigest()[:8]
+
+
+_KUPL_BUILD_DIR_CACHE: dict[str, Path] = {}
+
+
 def _kupl_build_directory() -> Path:
-    configured = os.environ.get("PYQCU_KUPL_BUILD_DIR")
-    return (Path(configured).expanduser() if configured
-            else HOME / "cpp" / "kupl" / "qcu" / "build").resolve()
+    configured = os.environ.get("PYQCU_KUPL_BUILD_DIR", "")
+    if configured in _KUPL_BUILD_DIR_CACHE:
+        return _KUPL_BUILD_DIR_CACHE[configured]
+    build_dir = (Path(configured).expanduser() if configured
+                 else HOME / "cpp" / "kupl" / "qcu" / "build").resolve()
+    fallback = _stale_cache_fallback(build_dir, HOME / "cpp" / "kupl" / "qcu")
+    if fallback is not None:
+        _notify_progress(
+            f"KUPL build directory {_relative(build_dir)} was configured for "
+            f"another checkout; building in {fallback} instead")
+        build_dir = fallback
+    _KUPL_BUILD_DIR_CACHE[configured] = build_dir
+    return build_dir
 
 
 def _kupl_built_library() -> Path:
