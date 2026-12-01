@@ -119,5 +119,52 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
   `{"status":"SKIP","reason":"PyQUDA/CUDA unavailable"}` 且 `exit=0`：这是输入缺失，
   不是数值 FAIL，也不能当成"QUDA 与 CUDA 性能相同"。来源：
   [`docs/install.md`](../../docs/install.md) §QUDA/PyQUDA 运行时。
+
+### 安装 PyQUDA 0.10.x（必须与 QUDA 树成对绑定）
+
+`pip install PyQUDA` 的 sdist 会在构建期读 `QUDA_PATH` 并把该树的 `lib` 写进扩展
+RPATH，所以**构建期与运行期必须是同一棵树**，装完再换树不会生效：
+
+```bash
+export QUDA_PATH=$PWD/data/quda-a100-install
+python -m pip install --no-build-isolation --no-deps "PyQUDA==0.10.54"
+python -m pip install --no-deps "pyquda-utils==0.10.54.post0"   # core 层，版本须配套
+```
+
+- PyPI 只有 aarch64 **sdist**，没有二进制 wheel；`--only-binary :all:` 必然失败，
+  不要在无 Cython/numpy 的环境里指望预编译包。
+- `pyquda_utils` 提供 `core.LatticeInfo`/`core.getWilson`/`core.getClover`，
+  `simple/*.py` 的新 API 路径依赖它；缺它会退化成 `ImportError`。
+- `~/lib/PyQuda-master` 是 **0.3.2**，没有 `pyquda.dirac` 与 `LatticeInfo`。留在
+  `PYTHONPATH` 上会遮蔽已安装的 0.10.54，症状是
+  `No module named 'pyquda.dirac'` 或 `pyquda.core has no attribute LatticeInfo`。
+  安装 0.10.x 后必须把它从 `PYTHONPATH` 移除；只有要跑 `_solve_case_old()` 的 0.3.x
+  兼容路径时才显式指回去。
+- 装完的静态校验（无需 GPU）：`pyquda`/`pyquda.field`/`pyquda.enum_quda`/
+  `pyquda_utils` 应导入成功；`pyquda.dirac` 与 `pyquda_utils.core` 在无驱动的登录
+  节点会以 `libcuda.so.1` 失败，这是预期，不代表装错。
+- `sbatch` 继承提交者 shell 环境，作业脚本必须先 `unset PYTHONPATH` 再 source，
+  否则 `~/lib/PyQuda-master`（0.3.2）会在计算节点上重新遮蔽 wheel。
 - 固定精度 QUDA 开启 Clover reconstruct 时，严格零 Clover 项（如全单位 gauge）
   会触发 `max_element appears unset`；Clover 数值门必须使用非退化规范场。
+
+### 精度位：QUDA_PRECISION=12 与 PyQUDA 默认 HALF 冲突
+
+`QUDA_PRECISION` 是位掩码（quarter=1/half=2/single=4/double=8）。仓库内 QUDA 树都是
+**12 = single+double（无 half）**，而 PyQUDA 0.10.54 的默认 `"invert"` 精度组把
+sloppy / precondition 设为 `HALF`，`loadGauge` 立即中止：
+
+```text
+ERROR: QUDA_PRECISION=12 does not enable 2 precision
+```
+
+`simple/quda_bistabcg.py` 因此在构造 Dirac 后把五个槽全部钉到 `QUDA_DOUBLE_PRECISION`
+（与 complex128 host 数据一致），并显式设 `gauge_param.cpu_prec`——PyQUDA 用它决定
+QDP 序 gauge 输入的元素类型。绕开驱动的自建脚本必须做同样的事。
+
+换 `QUDA_PRECISION=14` 的树不是可行替代：本机唯一 14 位树是 QUDA develop 分支，
+头文件与 PyQUDA 0.10.54 的 `.pxd` 不兼容（`QudaFermionSmearType is not a type
+identifier`），Cython 编译直接失败。
+
+实测（2026-12-01，A100-PCIE-40GB，`8^3x16`、`m=0.05`、`csw=1.160920226`、`atol=1e-6`）：
+`status=PASS`、30 iterations、`true_residual=1.36e-07`、`solver_seconds=0.029`。

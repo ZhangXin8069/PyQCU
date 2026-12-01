@@ -24,7 +24,7 @@ PyQCU 项目专用技能库：每个技能一个子目录，内含 `SKILL.md`（
   工作流，不使用“完整生成 skill”一类实现摘要。
 - **篇幅契约**：`SKILL.md` 保持可扫描；达到 500 行前拆分到 `references/`。
   `AGENTS.md` 只做目录导航和硬边界，不复制 SKILL 正文。
-- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 36/36），
+- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 37/37），
   避免表格与实际脱节。
 - **命名约定（硬性）**：自用技能目录一律 `pyqcu-` 前缀（2026-10-15 全量改名完成），
   frontmatter `name` 必须与目录名逐字符一致。
@@ -56,7 +56,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`
 持久路径，不写未验证内容。
 
-## 技能表（36/36）
+## 技能表（37/37）
 
 按域分组；每行用途是领域摘要，实际触发条件以各技能 frontmatter `description` 为准。2026-10-15 全量加 `pyqcu-`
 前缀，`cann.v2`/`cuda.v2`/`dtk`/`maca` 四个占位技能合并为 `pyqcu-cpp-containers`。
@@ -116,6 +116,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | 技能 | 用途 |
 |---|---|
 | `pyqcu-docs` | PyQCU 正式文档导航与技能化提取：文档职责/生命周期、领域主责映射、稳定命令与来源边界。 |
+| `pyqcu-env-bscc` | BSCC 集群（paraai 节点 / A100-PCIE-40GB / bscc-v20261015）环境复现：模块集、`QUDA_INSTALL` 钉选、PyQUDA 0.10.54 源码安装与精度位冲突、sbatch 模板与 5/10 分钟看门狗、登录节点资源纪律。 |
 | `pyqcu-form` | PyQCU 命名、目录、文档/日志/数据/测试布局与 Git 交付格式治理；含本地例外审计。 |
 | `pyqcu-tag` | Git stab/dev/bug/test 标签管理、历史 follow 链校验与合法并行分支识别。 |
 | `pyqcu-md-tex-sync` | Markdown 唯一源、LaTeX 派生源与 XeLaTeX PDF 的同源生成；全文源快照、全附件 SHA256 清册、幂等哈希同步与全页渲染闸门。 |

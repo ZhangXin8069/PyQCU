@@ -312,6 +312,17 @@ def solve_case(args, multigrid=None, nvec=None):
         torch.from_numpy(info.evenodd(qdp_source_full.astype(np.complex128), False)).to("cuda"))
     dirac = make_dirac(info, mass, args.tol, args.max_iter, csw, multigrid)
     try:
+        # PyQUDA's default "invert" precision group uses HALF for the sloppy and
+        # precondition slots.  A QUDA built with QUDA_PRECISION=12 (single +
+        # double, no half -- every tree in this repository) aborts in
+        # loadGauge with "QUDA_PRECISION=12 does not enable 2 precision".
+        # The host fields above are complex128, so pin every slot to DOUBLE:
+        # it matches the data and stays inside the compiled precision set.
+        from pyquda.enum_quda import QudaPrecision
+        double = QudaPrecision.QUDA_DOUBLE_PRECISION
+        dirac.setPrecision(cuda=double, sloppy=double, refinement_sloppy=double,
+                           precondition=double, eigensolver=double)
+        dirac.gauge_param.cpu_prec = double
         dirac.invert_param.mass_normalization = (
             QudaMassNormalization.QUDA_KAPPA_NORMALIZATION)
         # A repeated solve must not inherit the previous solution from the

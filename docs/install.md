@@ -94,3 +94,70 @@ python -c "from pyqcu.testing.simple._common import configure_quda_runtime as c;
 该行打印 `None` 表示两个默认候选都不存在。此时 `quda_bistabcg.py` 等驱动报
 `{"status": "SKIP", "reason": "PyQUDA/CUDA unavailable"}` 并 `exit=0`——那是
 **输入缺失**，不是数值 FAIL，也不能写成“QUDA 与 CUDA 性能相同”。
+
+### 安装 PyQUDA 时必须绑定同一棵 QUDA 树
+
+`pip install PyQUDA` 的 wheel 不带 Cython 扩展，源码构建才生成 `pyquda/quda*.so`，
+而该扩展由 `QUDA_PATH` 决定链接哪一棵 QUDA 树。构建期的 `QUDA_PATH` 还会被写进
+扩展的 RPATH，所以**装完之后换 QUDA 树不会自动生效**：
+
+```bash
+export QUDA_PATH=$PWD/data/quda-a100-install     # 必须与运行期一致
+python -m pip install --no-build-isolation --no-deps "PyQUDA==0.10.54"
+python -m pip install --no-deps "pyquda-utils==0.10.54.post0"   # 提供 core 层
+```
+
+版本必须成对：`pyquda` 与 `pyquda-utils` 的主次版本相同（当前 `0.10.54` /
+`0.10.54.post0`）。`pyquda_utils` 提供 `core.LatticeInfo`、`core.getWilson`、
+`core.getClover`，而 `simple/*.py` 的新 API 路径依赖它们；缺它会退化成
+`ImportError`。
+
+历史遗留的 `~/lib/PyQuda-master` 是 **0.3.2**，没有 `pyquda.dirac`、也没有
+`LatticeInfo`。它一旦留在 `PYTHONPATH` 上就会遮蔽已安装的 wheel，表现为
+`ModuleNotFoundError: No module named 'pyquda.dirac'` 或
+`pyquda.core has no attribute LatticeInfo`。安装 0.10.x 后应把该路径从
+`PYTHONPATH` 移除；只有需要 `_solve_case_old()` 的 0.3.x 兼容路径时才显式指回去。
+注意 `sbatch` 会继承提交者 shell 的环境，所以作业脚本里要先 `unset PYTHONPATH`
+再 source 环境，否则旧路径会在计算节点上重新生效。
+
+### 精度位必须覆盖 PyQUDA 的默认组合
+
+`QUDA_PRECISION` 是位掩码：`quarter=1`、`half=2`、`single=4`、`double=8`。
+本仓库的 QUDA 树都是 **`12`（single + double，没有 half）**，而 PyQUDA 的默认
+`"invert"` 精度组把 sloppy / precondition 槽设为 `HALF`，于是 `loadGauge` 直接中止：
+
+```text
+ERROR: QUDA_PRECISION=12 does not enable 2 precision
+```
+
+两种解法，任选其一：
+
+1. 在驱动里把五个槽全部钉到编译进库的精度（本仓库采用这一条，见
+   `simple/quda_bistabcg.py` 的 `setPrecision` + `gauge_param.cpu_prec`）；
+2. 换一棵 `QUDA_PRECISION=14`（half + single + double）的 QUDA 树重新构建 PyQUDA。
+
+第 2 条在本机实测不可用：`~/lib/quda-develop/build` 是 `14`，但它是 QUDA develop
+分支，头文件与 PyQUDA 0.10.54 的 `.pxd` 不兼容（`QudaFermionSmearType is not a type
+identifier`），Cython 编译直接失败。因此**用仓库的 `QUDA_PRECISION=12` 树 + 驱动内
+钉精度**是当前可行路线。
+
+`cpu_prec` 也要显式设置：PyQUDA 用它决定 QDP 序 gauge 输入的元素类型，默认的 CPU
+double 与 device 精度组合不一致时同样会错位。
+
+验证安装与绑定是否一致（需要 GPU）：
+
+```bash
+ldd "$(python -c 'import pyquda,pathlib;print(pathlib.Path(pyquda.__file__).parent/"quda.cpython-311-aarch64-linux-gnu.so')")" | grep quda
+python -c "import pyquda; pyquda.init(grid_size=[1,1,1,1], latt_size=[8,8,8,16], backend='torch', backend_target='cuda', enable_nvshmem=False); print('init OK')"
+```
+
+端到端冒烟用规范驱动，不要另写脚本：
+
+```bash
+python pyqcu/testing/simple/quda_bistabcg.py --lat 8 8 8 16 --mass 0.05 \
+  --csw 1.160920226 --tol 1e-6 --max-iter 500 --warmup 0 --repeats 1 \
+  --report r-quda-identity.json
+```
+
+期望 `status=PASS` 且 `true_residual` 在 `atol` 量级；本机 A100-PCIE-40GB 实测
+30 iterations、`1.36e-07`。
