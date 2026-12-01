@@ -113,5 +113,11 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
 - PyQUDA 扩展的 RUNPATH 可能指向已删除构建，且 `LD_LIBRARY_PATH` 可能先命中
   旧 sm60 库。simple 示例通过绝对路径预载 `data/quda-sm70-install`；
   `QUDA_INSTALL` 可显式覆盖，库的 GPU 架构必须与当前设备匹配。
+- 默认候选只有 `data/quda-sm70-install` 与 `data/quda-double-install`，且必须实际
+  存在；`data/quda-a100-install` 不会自动选中，必须 `export QUDA_INSTALL=$PWD/data/quda-a100-install`。
+  `configure_quda_runtime(preload=False)` 返回 `None` 时，驱动只报
+  `{"status":"SKIP","reason":"PyQUDA/CUDA unavailable"}` 且 `exit=0`：这是输入缺失，
+  不是数值 FAIL，也不能当成"QUDA 与 CUDA 性能相同"。来源：
+  [`docs/install.md`](../../docs/install.md) §QUDA/PyQUDA 运行时。
 - 固定精度 QUDA 开启 Clover reconstruct 时，严格零 Clover 项（如全单位 gauge）
   会触发 `max_element appears unset`；Clover 数值门必须使用非退化规范场。

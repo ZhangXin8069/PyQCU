@@ -106,6 +106,14 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - `python_requires` 低于 3.8
 - 未经 large-lattice（尤其双 P100 c64 \(16\times32\times32\times48\)）收敛回归就重排 coarsest BiCGStab 的全局归约顺序；triple-dot/pipelined 实验曾导致外层 FGMRES 停滞，已回退。
 - 在多个长 CUDA 任务并发时忽略 QUDA `cudaHostRegister` mapped ghost-buffer 的瞬时失败；该失败应以同配置有界重试处理，不得修改求解协议或伪造成功。
+- `give_wilson`/`give_clover` 把 `kappa` 与 `u_0` 当张量直接相除：默认 `u_0` 留在 CPU，
+  调用方只把 `kappa` 放到场设备时就抛
+  `Tensor on device cpu is not on the expected device ...`。两者都是标量，必须先
+  `float(kappa) / float(u_0)` 再参与运算（见 `docs/torch_backend_layout.md`）。
+- 在共享登录节点跑全量 `pytest` 或把分钟级测试挂在后台常驻；`pyqcu.test --quick`
+  之外的套件应交给调度器，登录节点只做限线程的短门（见 `skills/pyqcu-testing`）。
+- 把驱动报 `status=SKIP` 且 `exit=0` 的行当测量结果：`SKIP` 表示 GPU/QUDA 输入缺失
+  （常见根因是源码树没有 in-place CUDA 桥），不能进入对照表、加速比或"两后端相当"的结论。
 
 <!-- form-skill:start -->
 ## form 格式约定

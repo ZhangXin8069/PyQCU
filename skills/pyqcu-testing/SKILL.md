@@ -339,6 +339,28 @@ pip check
 - 打包契约与 KUPL/API 回归必须在源码树运行（`pyqcu/testing/**` 只存在于 checkout）；
   安装态验证另走上面的 venv 路径，两者不能互相替代。
 
+### 登录节点资源纪律（强制）
+
+登录节点是共享资源，**不得**在上面跑全量测试或长时求解：
+
+- 禁止在登录节点执行 `python -m pyqcu.test --quick` 以外的全量套件
+  （`pytest pyqcu/testing`、`pytest pyqcu/testing/python` 等）。`--quick` 只是 19 个
+  tier 0 用例的快速门；即便如此，一次离线跑也可能因 torch/MG 用例耗时数分钟，
+  应在计算节点执行，或至少显式限制线程并接受“功能证据、非性能证据”的定位。
+- 任何超过数分钟的 Python/PyTorch 进程一律交给调度器（`sbatch`/`dsub`），不要在登录
+  节点前台或后台常驻。本轮曾把 `--quick` 放在登录节点后台跑 10 分钟以上，被明确
+  叫停——这是资源纪律问题，不是正确性问题。
+- 必须在前台做快速验证时，限制并行度并单次完成：
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 120 python -m pyqcu.test --quick
+```
+
+- 后台启动的进程要显式清理：`pkill -f "pyqcu.test"` 后确认
+  `ps -eo pid,cmd | grep pyqcu` 为空；脱离终端的 `nohup`/`&` 进程不会被会话回收。
+- 登录节点上的测量只能作为功能/容量参考，不得作为性能结论；性能一律记录计算节点、
+  rank×thread、NUMA/cpuset 与 `load average`。
+
 ## Strict MultiGrid Fast Gates
 
 Strict-MG 快速闸门分三层（tier 0 CPU 代数 smoke、tier 1 CUDA 小格、tier 2 真实

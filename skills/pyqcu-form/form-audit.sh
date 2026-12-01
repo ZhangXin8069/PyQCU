@@ -82,10 +82,12 @@ while IFS=$'\t' read -r severity rule path message; do
         WARNING:TEST_LOCATION:cpp/kupl/qcu/tests/test_failure_modes.py|\
         WARNING:TEST_LOCATION:cpp/kupl/qcu/tests/test_kupl.cpp|\
         WARNING:TEST_LOCATION:cpp/kupl/qcu/tests/test_multigrid.py|\
+        WARNING:TEST_LOCATION:cpp/kupl/qcu/tests/test_mg_arithmetic.cpp|\
         WARNING:TEST_LOCATION:cpp/kupl/qcu/tests/test_new_abi.py)
             # KUPL tests and their directory metadata remain inside the
             # standalone CMake project so the backend can be built and audited
-            # without importing PyQCU.
+            # without importing PyQCU.  test_mg_arithmetic.cpp is registered by
+            # cpp/kupl/qcu/CMakeLists.txt:126 (added in 36b502fc).
             allowed=$((allowed + 1))
             ;;
         WARNING:LOG_EXTENSION:logs/slurm-*.out_perf)

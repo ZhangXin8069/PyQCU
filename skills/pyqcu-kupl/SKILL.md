@@ -202,7 +202,8 @@ python -m pytest -q pyqcu/testing/kupl/test_kupl_python.py
 ```
 
 在 `cpp/kupl/qcu` 内可直接运行 `bash make.sh` 只构建 native 库和测试程序；
-`make.sh --check` 不写文件，仅显示 build dir、native/LTO/tests/jobs 选择。
+`make.sh --check` 不写文件。换 checkout 复用 `build/` 会因 `CMakeCache.txt` 钉死
+源码目录而失败，见 [`docs/kupl_only_deployment.md`](../../docs/kupl_only_deployment.md) §8.1。
 
 目标节点性能构建使用 `KUPL_ENABLE_NATIVE=ON KUPL_ENABLE_LTO=ON`；跨型号部署使用
 `KUPL_ENABLE_NATIVE=OFF`。完整鲲鹏 HMPI、NUMA、大页、测试和证据模板见

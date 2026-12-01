@@ -101,8 +101,29 @@ When `fine_hopping`, `fine_sitting`, and `local_ortho_null_vecs` are all provide
    - Even/odd separation uses step=2 along the current direction
 2. Also project the fine sitting operator: prolong → sitting.matvec → restrict
 
+## Scalar parameter device consistency
+
+`kappa` and `u_0` are scalars, but their defaults stay on CPU while callers usually
+move only `kappa` to the field device. Dividing the tensors directly raises
+`RuntimeError: Tensor on device cpu is not on the expected device <device>!`,
+independent of lattice size, MPI grid or precision.
+
+Always convert each scalar before dividing:
+
+```python
+_factor = float(kappa) / float(u_0)                  # Wilson hopping: -kappa/u_0
+_coeff = (float(kappa) / float(u_0)) * float(csw)    # Clover: -0.125*csw*kappa/u_0
+```
+
+Both conversions happen once per call, so there is no per-site cost; do not write
+the result back into a tensor. `None` keeps the existing semantics: Wilson-family
+functions fall back to `1.0`, `make_clover` raises. Applies to `give_wilson`,
+`give_wilson_eo`, `give_wilson_oe`, `give_hopping_plus`, `give_hopping_minus` and
+`make_clover`. Source: `docs/torch_backend_layout.md`.
+
 ## Anti-Patterns
 
+- **Never** divide `kappa` by `u_0` as tensors; convert each to `float` first (see above)
 - **Never** use `self.sitting` (an object) as a truthy check; use `self.sitting.clover_term is not None`
 - **Never** loop `torch.linalg.inv` per-site; use batched inversion (permute to batch dim, invert all at once, permute back)
 - **Never** add `MPI.Barrier()` before/after blocking `Sendrecv` — it's redundant and slows down execution

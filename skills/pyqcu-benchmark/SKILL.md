@@ -94,6 +94,25 @@ never passed, a single-parity Schur solve that degenerated to a zero RHS for an
 even-site point source, and a native `MPI_ABORT` because `_SET_PLAN_` was left at
 2 after `make_clover`.
 
+### Two environment traps that silently invalidate a run
+
+- **The drivers import the source tree, not an installed package.** Every
+  `simple/*.py` inserts `Path(__file__).resolve().parents[3]` (the repository
+  root) at `sys.path[0]`. A CUDA/QUDA stage that reports
+  `{"status": "SKIP", "reason": "QCU extension/CUDA unavailable"}` or
+  `"PyQUDA/CUDA unavailable"` with `exit=0` usually means the **source tree has
+  no in-place bridge** — not that the hardware is missing. Build it first with
+  `bash ./install.sh cuda` and re-run; confirm with
+  `python -c "from pyqcu.cuda import qcu; print(qcu.__file__)"`.
+- **A `SKIP` is not a measurement.** `exit=0` + `SKIP` means the run never
+  touched the GPU. Never enter such a row into a comparison, a speedup, or a
+  "CUDA and QUDA perform the same" claim. Only `status=PASS` rows with
+  `iterations` and `final_true_residual` are evidence.
+
+Keep long runs off shared login nodes; a full matrix or an `--quick` sweep that
+takes minutes belongs on a compute allocation, not in a background shell on the
+login host.
+
 ## Source and timing contract (mandatory)
 
 - **Performance runs use a point source only**: `pyqcu.lattice.point_source(lat, [0,0,0,0])`
