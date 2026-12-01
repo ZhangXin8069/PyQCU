@@ -72,6 +72,13 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
+Both commands compile the native library on the installing machine. If that
+machine also exports `PYQCU_KUPL_BUILD_DIR` (as a PyQCU `env.sh` checkout
+does), the pinned build directory may carry a `CMakeCache.txt` generated for a
+**different** source tree; since 0.1.20 both `cpp/kupl/qcu/make.sh` and
+`setup.py` detect that and build in `<build>-<tag>` instead of failing, so the
+wheel still gets a working `libqcu.so`.
+
 ## Verify the installation
 
 ```bash
@@ -94,7 +101,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.19"
+assert report["version"] == "0.1.20"
 assert "path" in report["backends"]["kupl"]
 print("pyqcu", report["version"], "at", report["path"])
 ```
@@ -118,7 +125,7 @@ print("self-test:", {
 import importlib.util
 import pyqcu
 
-assert pyqcu.__version__ == "0.1.19"
+assert pyqcu.__version__ == "0.1.20"
 missing = [
     name for name in
     ("api", "lattice", "tools", "torch", "solver", "cuda", "kupl")

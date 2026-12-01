@@ -64,6 +64,12 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
+两条命令都在安装机上现场编译原生库。如果该机器还导出了 `PYQCU_KUPL_BUILD_DIR`
+（PyQCU 的 `env.sh` 检出就是这样），那个被钉住的构建目录里可能留着为**另一棵源码树**
+生成的 `CMakeCache.txt`；0.1.20 起 `cpp/kupl/qcu/make.sh` 与 `setup.py` 都会识别这种
+情况，改在 `<build>-<tag>` 下构建而不是失败，因此轮子里依然会带上可用的
+`libqcu.so`。
+
 ## 验证安装
 
 ```bash
@@ -86,7 +92,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.19"
+assert report["version"] == "0.1.20"
 assert "path" in report["backends"]["kupl"]
 print("pyqcu", report["version"], "at", report["path"])
 ```
@@ -110,7 +116,7 @@ print("self-test:", {
 import importlib.util
 import pyqcu
 
-assert pyqcu.__version__ == "0.1.19"
+assert pyqcu.__version__ == "0.1.20"
 missing = [
     name for name in
     ("api", "lattice", "tools", "torch", "solver", "cuda", "kupl")
