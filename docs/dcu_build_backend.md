@@ -18,7 +18,7 @@ cpp/cuda/qcu/CMakeLists-dcu.txt
 
 DCU 构建需要：
 
-- Linux、Python 3.10 或更高版本；
+- Linux、Python 3.9 或更高版本；
 - C++11 或更高版本编译器、CMake；
 - MPI 3.1 或更高版本；
 - 与 PyTorch 匹配的 ROCm/HIP 运行时；

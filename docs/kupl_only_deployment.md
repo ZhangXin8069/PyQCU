@@ -566,6 +566,34 @@ ctest --test-dir cpp/kupl/qcu/build --output-on-failure
 已有构建目录会执行增量配置和编译。切换编译器、MPI 或 CMake 选项时，推荐使用新的
 `PYQCU_KUPL_BUILD_DIR`，避免污染旧二进制证据。
 
+构建目录里残留的 `CMakeCache.txt` 会把源码目录钉死。用同一目录重新构建另一个
+checkout（例如 pip 隔离构建的临时树）会直接失败：
+
+```text
+CMake Error: The source "<repo>/cpp/kupl/qcu/CMakeLists.txt" does not match the
+source "<other-tree>/cpp/kupl/qcu/CMakeLists.txt" used to generate cache.
+Re-run cmake with a different source directory.
+```
+
+该错误会让 `make.sh` 以退出码 `1` 结束、`setup.py` 打出
+`native KUPL build failed (bash cpp/kupl/qcu/make.sh exited with 1)`，但旧的
+`libqcu.so` 仍然可用，所以 `ctest` 或 `--selftest` 可能照常 PASS。判定方法：
+
+```bash
+grep '^CMAKE_HOME_DIRECTORY' cpp/kupl/qcu/build/CMakeCache.txt
+```
+
+它必须等于当前 checkout 的 `cpp/kupl/qcu`。不等时不要删共享构建目录（它可能承载
+已归档的性能证据），改用新的目录重建：
+
+```bash
+PYQCU_KUPL_BUILD_DIR=$PWD/cpp/kupl/qcu/build-verify bash cpp/kupl/qcu/make.sh
+```
+
+`cpp/kupl/qcu/.gitignore` 用 `/build/` 忽略该构建目录，根 `.gitignore` 又忽略 `*.so`，
+所以失效缓存和它产出的旧库都不会出现在 `git status`，只能靠上面的
+`CMAKE_HOME_DIRECTORY` 判定。
+
 ### 8.2 多版本库并存
 
 不同构建目录可并存，通过 `PYQCU_KUPL_LIB` 选择：

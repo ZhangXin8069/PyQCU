@@ -47,6 +47,30 @@ strict_mgs = Multigrid(
 4. CUDA/KUPL 复用 Torch 参考算法时必须显式导入 `pyqcu.torch.*`。
 5. 历史日志与外部 QUDA 对照路径不属于本次目录规则。
 
+## 标量参数的设备一致性
+
+`give_wilson`、`give_wilson_eo`、`give_wilson_oe`、`give_hopping_plus`、
+`give_hopping_minus` 与 `make_clover` 都接受 `kappa` 和 `u_0`。两者的默认值留在 CPU
+（`torch.Tensor([0.1])`、`torch.Tensor([1.0])`），而调用方通常只把 `kappa` 放到场所在
+设备上。此时直接做张量除法 `kappa / u_0` 会抛出
+
+```text
+RuntimeError: Tensor on device cpu is not on the expected device <device>!
+```
+
+它与格点大小、MPI 网格和精度都无关，只是两个标量落在了不同设备。
+
+因此系数必须先逐值转成 Python `float` 再相除，不要先做张量运算：
+
+```python
+_factor = float(kappa) / float(u_0)                  # Wilson hopping：-kappa/u_0
+_coeff = (float(kappa) / float(u_0)) * float(csw)    # Clover：-0.125*csw*kappa/u_0
+```
+
+`kappa`/`u_0` 是标量，逐值取数每个调用只发生一次，不引入逐站点开销；也不要把结果写回
+张量，否则会把后续控制流重新绑到某个设备。`None` 保持各函数既有语义：Wilson 系列回退
+`1.0`，`make_clover` 直接报错。
+
 ## 兼容性
 
 - 旧 `from pyqcu import dslash, solver, smear, tools` 仍可用。

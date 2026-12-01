@@ -25,6 +25,17 @@ TileLang 没有独立测试目录。历史 `pyqcu/testing/tilelang/conftest.py` 
 性能、容量或历史数据验证；历史 `with_data=True` Wilson 参考必须显式传入
 `16x16x16x16`，不得静默覆盖调用者格点。
 
+`simple/` 下的驱动都会把仓库根插到 `sys.path[0]`（`parents[3]`），因此它们导入的是
+**源码树**，不是 site-packages 里的安装版。推论：
+
+- CUDA/QUDA 阶段报 `{"status": "SKIP", "reason": "QCU extension/CUDA unavailable"}`
+  或 `"PyQUDA/CUDA unavailable"` 且 `exit=0`，通常是源码树没有 in-place 桥，而不是
+  机器没有 GPU。先 `bash ./install.sh cuda` 再用 `from pyqcu.cuda import qcu` 确认。
+- `SKIP` 行不是测量结果：没有 GPU/QUDA 输入时它们不进对照表、加速比或"两后端相当"
+  的结论。
+
+长时间运行（全矩阵、`--quick` 之外的套件）交给调度器，不要在共享登录节点后台常驻。
+
 ```bash
 source ./env.sh
 (cd pyqcu/testing && pytest .)

@@ -1,6 +1,7 @@
 # PyQCU Python 环境
 
-PyQCU 要求 Python ≥ 3.10。核心依赖为 PyTorch、mpi4py、h5py 和 NumPy；测试另需
+PyQCU 要求 Python ≥ 3.9（`pyproject.toml` 的 `requires-python`；实测 3.11 与 3.12）。
+核心依赖为 PyTorch、mpi4py、h5py 和 NumPy；测试另需
 pytest。Cython 只用于 CUDA Cython bridge，纯 KUPL 源码安装不导入 Cython；
 CUDA C++ 后端还需要与目标 GPU 匹配的 CUDA toolkit；DCU 构建需要匹配的
 ROCm/HIP PyTorch 以及 DTK nvcc-compatible compiler。

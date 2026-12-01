@@ -79,3 +79,18 @@ python pyqcu/testing/simple/quda_bistabcg.py --help
 
 The selected library must contain a CUDA architecture compatible with the
 active GPU, and its QUDA ABI must match the installed PyQUDA extension.
+
+只有 `data/quda-sm70-install` 与 `data/quda-double-install` 是默认候选，且必须实际
+存在：`env.sh` 只检查 `data/quda-sm70-install/lib/libquda.so`，不按 GPU 型号自动
+改选。仓库同时保留 `data/quda-a100-install` 时，它**不会**被自动选中——需要显式
+指定：
+
+```bash
+export QUDA_INSTALL=$PWD/data/quda-a100-install
+source ./env.sh
+python -c "from pyqcu.testing.simple._common import configure_quda_runtime as c; print(c(preload=False))"
+```
+
+该行打印 `None` 表示两个默认候选都不存在。此时 `quda_bistabcg.py` 等驱动报
+`{"status": "SKIP", "reason": "PyQUDA/CUDA unavailable"}` 并 `exit=0`——那是
+**输入缺失**，不是数值 FAIL，也不能写成“QUDA 与 CUDA 性能相同”。
