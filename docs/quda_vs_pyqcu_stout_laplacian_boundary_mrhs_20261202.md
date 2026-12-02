@@ -465,7 +465,7 @@ rank 内部的时间方向 halo 交换是纯周期的（`include/communicator_qu
 |---|---|---|---|
 | `params` (int32) | 58 | 57 (`_MG_USE_INIT_GUESS_`) | **0** |
 | `argv` (float) | 8 | 7 (`_CSW_`) | **0** |
-| `set_ptrs` (int64) | 100 | 宏区 30–46 / 60–79 / 80 / 99 | **81–98 共 18 槽** |
+| `set_ptrs` (int64) | 100 | 宏区 30–46 / 60–79 / 80 / 99 | **0（原判断有误，见下）** |
 
 决定性证据：
 - `cpp/cuda/qcu/include/define.h:144` `_PARAMS_SIZE_ 58`；`:153` `_ARGV_SIZE_ 8`
@@ -473,16 +473,23 @@ rank 内部的时间方向 halo 交换是纯周期的（`include/communicator_qu
 - `cpp/kupl/qcu/src/backend.cpp:36-37` **写死拷贝 58 个 int + 8 个 float**
 - `cpp/kupl/qcu/src/lattice_solver.cpp:84-85` 注释已记过这件事：
   *"the flat params ABI has no free word: kParamsSize is 58 … backend.cpp:36,69 copy exactly 58 entries"*
-- `set_ptrs` 空闲区：宏声明区间为 `30–46`（coarse）、`60–79`（strict）、`80`
-  （`_SET_PTRS_STRICT_HIERARCHY_`）、`99`（legacy layout），
-  全库字面量下标实测只用到 `0 1 29 60 62 63 80 99 100 109`，
-  **`81–98` 未被任何宏或字面量认领**。
+- **`set_ptrs` 无空闲整数区（2026-12-02 巡查纠正了本文早期结论）**：
+  早期用"字面量下标 grep"得出结论 `81–98` 未被认领，**这是错的**。
+  `cpp/kupl/qcu/src/lattice_clover_multigrid.cpp:1810` 的层数上限是
+  `1 + (kSetPtrsSize - kSetPtrsCoarseBase)/4` = `1 + (100-30)/4` = **18 层**，
+  每层按 `kSetPtrsCoarseBase + 4*(level-1)`（`:334`、`:1814`）写 quartet，
+  最后落在 `30 + 4*17 = 98`。也就是说 **`30..98` 每一格都可能被 MG 粗层占用**，
+  只是下标运行时算出、字面量 grep 看不到。
+  Strict 侧另有 `60..79`（stride 4）与 `80`（hierarchy）已硬占。
+
+  因此在 `set_ptrs` 里找"安全槽"这条路不成立；要给边界相位一个通道，
+  必须先收紧 MG 层数上限或在 `params/argv` 之外另立通道，并用 `static_assert` 锁住。
 
 ### 6.4 引入边界相位的最小设计（建议，非确证）
 
 三个候选，按侵入成本排序：
 
-**候选 A（推荐）：几何层加 `boundary_phase[4]`，从 `set_ptrs[81]` 读**
+**候选 A（已实现于 KUPL，但 INACTIVE）：几何层加 `boundary_phase[4]`**
 - 落点：`cpp/kupl/qcu/include/kupl/lattice_geometry.h:22-40` 的 `struct LatticeGeometry`
   （已有 `bool laplacian` 在 `:26` 可作模板），填充点 `cpp/kupl/qcu/src/lattice_geometry.cpp:10`
   的 `make_geometry(const int32_t *params)`。
@@ -490,8 +497,9 @@ rank 内部的时间方向 halo 交换是纯周期的（`include/communicator_qu
   （`forward_time`/`backward_time`）与 `:1434`/`:1475` 的 `compute_dslash_boundary`。
 - 优点：Wilson/Clover/BiCGStab/CG/MG 的**全部** dslash 变体都汇聚到这两族累加器，
   改 2 处覆盖整个栈；**零 params ABI 改动**。
-- 代价：`set_ptrs[81]` 需在 Python 侧写入 4 个相位的 packed 值（如 `float→int` 或
-  4 个独立槽 `81..84`）。
+- **阻塞**：相位通道原本设想用 `set_ptrs[81..84]`，但该区间与 MG 粗层资产冲突（见 §6.3）。
+  当前实现退化为只认环境变量 `KUPL_BOUNDARY_PHASE`，且 `backend.cpp:34` 未透传 `set_ptrs`，
+  故默认恒为全 +1（INACTIVE）。
 
 **候选 B：torch 层 `_mpi_roll.roll` 加相位**
 - 落点：`pyqcu/torch/tools/_mpi_roll.py:351` 的 `roll()` + `:285 _roll_axis_once()`。
@@ -686,7 +694,8 @@ solution = self.dirac.invertMultiSrc(v)
 2. **G2（dir_ignore）**：stout 加一个 `dir_ignore=4` 参数，默认行为不变。
 3. **G3（特征向量）**：先修 `tr_lanczos` 的零模判据（改绝对+相对混合），
    再写 Laplacian matvec 适配器。
-4. **G4（边界相位）**：按 §6.4 候选 A，先做环境变量开关验证物理，再固化到 `set_ptrs[81..84]`。
+4. **G4（边界相位）**：KUPL 侧几何层与 kernel 已实现（环境变量可激活），但 **ABI 通道受阻**——
+   `set_ptrs[81..84]` 与 MG 粗层冲突，需先解决槽位分配才能接入生产路径。
 5. **G5（真块 Krylov）**：先扩 `_linalg` 的块内积，再改 driver；C++ 批量留到最后。
 
 ---

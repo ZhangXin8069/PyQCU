@@ -1337,17 +1337,32 @@ void LatticeSet<Real>::post_fermion_halo(const Complex<Real> *source,
   }
 }
 
+// Sign that multiplies a hop of `sign` along `dim` when that hop wraps the
+// *global* periodic boundary.  A hop that leaves the local extent only wraps
+// the global boundary when this rank already sits on the global edge in that
+// direction; with grid[dim] == 1 every local wrap is a global wrap.
+inline int boundary_hop_sign(const LatticeGeometry &geometry, int dim,
+                            int sign) {
+  const int last = geometry.grid[dim] - 1;
+  const bool at_global_edge =
+      geometry.grid[dim] == 1 ||
+      (sign > 0 ? geometry.coord[dim] == last : geometry.coord[dim] == 0);
+  return at_global_edge ? geometry.phase_sign(dim) : 1;
+}
+
 template <typename Real>
 VectorView<Real> LatticeSet<Real>::source_at_delta(
     const Complex<Real> *local_source, int x, int y, int z, int t2, int dim,
     int sign, int target) const {
   int coordinate[kDim] = {x, y, z, t2};
   bool remote = false;
+  int hop_sign = 1;
   if (dim == 3) {
     const int target_time =
         geometry_.time_for_parity(x, y, z, t2, target);
     int moved_time = target_time + sign;
     if (moved_time < 0 || moved_time >= geometry_.local[3]) {
+      hop_sign = boundary_hop_sign(geometry_, 3, sign);
       if (geometry_.grid[3] == 1) {
         moved_time =
             moved_time < 0 ? geometry_.local[3] - 1 : 0;
@@ -1362,6 +1377,7 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
     coordinate[dim] += sign;
     if (coordinate[dim] < 0 ||
         coordinate[dim] >= geometry_.local[dim]) {
+      hop_sign = boundary_hop_sign(geometry_, dim, sign);
       if (geometry_.grid[dim] == 1) {
         coordinate[dim] =
             coordinate[dim] < 0 ? geometry_.local[dim] - 1 : 0;
@@ -1371,10 +1387,12 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
     }
   }
   if (!remote) {
-    return compact_view(
+    VectorView<Real> view = compact_view(
         local_source,
         site_linear(coordinate[0], coordinate[1], coordinate[2],
                     coordinate[3]));
+    view.sign = hop_sign;
+    return view;
   }
   const auto &halo = fermion_recv_[face_offset(dim, sign)];
   if (halo_pack6_enabled()) {
@@ -1393,17 +1411,22 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
         half_face ? halo_t_half_rank(x, y, z, read_parity,
                                      geometry_.local[1], geometry_.local[2])
                   : geometry_.face_index(dim, x, y, z, t2);
-    return {halo.data() + rank, face_count};
+    return {halo.data() + rank, face_count, hop_sign};
   }
   const int64_t index = geometry_.face_index(dim, x, y, z, t2);
-  return halo_view(halo, index);
+  VectorView<Real> view = halo_view(halo, index);
+  view.sign = hop_sign;
+  return view;
 }
 
 template <typename Real>
 void LatticeSet<Real>::compute_dslash_interior(const Complex<Real> *source,
                                                Complex<Real> *output,
                                                int target) {
-  if (!use_block_dslash(geometry_.half_sites)) {
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
+  if (!block_dslash) {
     const int64_t count = geometry_.half_sites;
     const int64_t chunk = omp_chunk<Real>(count);
 #pragma omp parallel for schedule(static, chunk)
@@ -1435,7 +1458,9 @@ void LatticeSet<Real>::compute_dslash_boundary(
     const Complex<Real> *local_source, Complex<Real> *output, int target) {
   const int64_t count = static_cast<int64_t>(boundary_sites_.size());
   const int64_t chunk = omp_chunk<Real>(count);
-  const bool block_dslash = use_block_dslash(geometry_.half_sites);
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
   if (use_boundary_lanes()) {
     auto source_fn = [&](int direction, int x, int y, int z, int t2,
                          int sign) {
@@ -1477,10 +1502,13 @@ void LatticeSet<Real>::compute_dslash_boundary_part(
     int part) {
   const int64_t count = static_cast<int64_t>(boundary_sites_.size());
   const int64_t chunk = omp_chunk<Real>(count);
-  const bool block_dslash = use_block_dslash(geometry_.half_sites);
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
   if (use_t2_lanes() && use_boundary_lanes() && t_local_part1_enabled() &&
-      geometry_.local[3] == 2 && geometry_.grid[0] == 1 &&
-      geometry_.grid[1] == 1 && geometry_.grid[2] == 1) {
+      geometry_.boundary_phase_trivial() && geometry_.local[3] == 2 &&
+      geometry_.grid[0] == 1 && geometry_.grid[1] == 1 &&
+      geometry_.grid[2] == 1) {
     compute_dslash_t2_lanes(local_source, output, target, part);
     return;
   }
@@ -2179,7 +2207,10 @@ void LatticeSet<Real>::compute_dslash_site(
 template <typename Real>
 void LatticeSet<Real>::compute_dslash_dagger_interior(
     const Complex<Real> *source, Complex<Real> *output, int target) {
-  if (!use_block_dslash(geometry_.half_sites)) {
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
+  if (!block_dslash) {
     const int64_t count = geometry_.half_sites;
     const int64_t chunk = omp_chunk<Real>(count);
 #pragma omp parallel for schedule(static, chunk)
@@ -2211,7 +2242,9 @@ void LatticeSet<Real>::compute_dslash_dagger_boundary(
     const Complex<Real> *local_source, Complex<Real> *output, int target) {
   const int64_t count = static_cast<int64_t>(boundary_sites_.size());
   const int64_t chunk = omp_chunk<Real>(count);
-  const bool block_dslash = use_block_dslash(geometry_.half_sites);
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
   if (use_boundary_lanes()) {
     auto source_fn = [&](int direction, int x, int y, int z, int t2,
                          int sign) {
@@ -2253,10 +2286,13 @@ void LatticeSet<Real>::compute_dslash_dagger_boundary_part(
     int part) {
   const int64_t count = static_cast<int64_t>(boundary_sites_.size());
   const int64_t chunk = omp_chunk<Real>(count);
-  const bool block_dslash = use_block_dslash(geometry_.half_sites);
+  const bool block_dslash =
+      use_block_dslash(geometry_.half_sites) &&
+      geometry_.spatial_phase_trivial();
   if (use_t2_lanes() && use_boundary_lanes() && t_local_part1_enabled() &&
-      geometry_.local[3] == 2 && geometry_.grid[0] == 1 &&
-      geometry_.grid[1] == 1 && geometry_.grid[2] == 1) {
+      geometry_.boundary_phase_trivial() && geometry_.local[3] == 2 &&
+      geometry_.grid[0] == 1 && geometry_.grid[1] == 1 &&
+      geometry_.grid[2] == 1) {
     compute_dslash_t2_lanes(local_source, output, target, part, true);
     return;
   }
@@ -2433,7 +2469,10 @@ void LatticeSet<Real>::bare_dslash(Complex<Real> *output,
   // The t2 z-block path is the production dslash for a pure time grid with
   // two local slices.  Profile it in place so KUPL_PROFILE_DSLASH does not
   // silently switch to the generic interior/boundary path.
-  if (use_t2_zblock_dslash() &&
+  // The specialized kernels below index the neighbour spinor directly instead
+  // of going through source_at_delta(), so they cannot express a global
+  // boundary phase.  Fall back to the generic path when one is requested.
+  if (use_t2_zblock_dslash() && geometry_.boundary_phase_trivial() &&
       geometry_.grid[0] == 1 && geometry_.grid[1] == 1 &&
       geometry_.grid[2] == 1 && geometry_.grid[3] > 1 &&
       geometry_.local[3] == 2) {
@@ -2573,9 +2612,9 @@ void LatticeSet<Real>::apply_schur(
   auto t2 = tick();
   const Real k = kappa();
   if (use_t2_lanes() && use_boundary_lanes() && t_local_part1_enabled() &&
-      geometry_.local[3] == 2 && geometry_.grid[0] == 1 &&
-      geometry_.grid[1] == 1 && geometry_.grid[2] == 1 &&
-      !use_block_dslash(geometry_.half_sites)) {
+      geometry_.boundary_phase_trivial() && geometry_.local[3] == 2 &&
+      geometry_.grid[0] == 1 && geometry_.grid[1] == 1 &&
+      geometry_.grid[2] == 1 && !use_block_dslash(geometry_.half_sites)) {
     apply_clover_onsite(
         input, clover[static_cast<std::size_t>(parity)], output, nullptr,
         Real(0), false);

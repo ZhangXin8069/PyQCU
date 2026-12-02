@@ -123,6 +123,8 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
 | `torch/solver/_multishift_cg.py` | `multishift_cg` — 多质量 CG（quda `updateAlphaZeta` 递推）：一次 matvec 序列同时解全部移位系统 |
 | `torch/solver/_cacg.py` | `cacg` — CA-CG（s-step CG，quda `inv_ca_cg.cpp` 思想）：MGS 正交化基 + 极小残差块解，每外迭代一次同步块 |
 | `torch/solver/_lanczos.py` | `tr_lanczos` — thick-restart Lanczos 特征底座（Wu–Simon arrowhead 重启，deflation 用 Ritz 对），服务 GMRES-DR/eigCG 类 deflation |
+| `torch/solver/_laplacian_eigen.py` | `laplacian_eigenpairs` — 3D Laplacian 本征对端到端入口（`laplacian_matvec` + `tr_lanczos` + 显式 deflation），对齐 QUDA `QudaEigParam`；见下「Laplacian 特征向量」节 |
+| `torch/tools/_laplacian.py` | `laplacian_matvec` / `laplacian_reference_matvec` — 把 `applyLaplacianQcu` 包成 `matvec` 级 callable（`reference`/`cuda`/`kupl` 三后端） |
 | `torch/solver/_multigrid_core.py` | Strict transfer, coarse operator, MATPC and recursive hierarchy reference implementation |
 
 各模块的算法细节、与 quda 的有意偏差、以及实测收敛数字（含反模式，如 multishift
@@ -615,3 +617,177 @@ large-volume legacy MG 的第一层 stencil 在 `E_c*Nc` 较大时由生产调�
 中心 `c±1` 块必须与全格 `P†DP` 等价；K=1/K>1 回归见
 `test_stencil_batch_local.py`。缓存命中后正式 solve 只报告 worker MG 时间，
 setup/load、首次 workspace 分配和残差探针必须另列。
+
+## Laplacian 特征向量（2026-12-02）
+
+`pyqcu/torch/solver/_laplacian_eigen.py` 的 `laplacian_eigenpairs` 把
+「`_laplacian.py` 的 matvec 适配器」和「`_lanczos.py` 的 TR-Lanczos 底座」
+接成一条**可用的端到端路径**——此前只有适配器和底座，没有入口。这是 QUDA
+`eigensolveQuda`（`lib/interface_quda.cpp:2718`）在 PyQCU 侧的对应物。
+
+从 `pyqcu.solver` 或 `pyqcu.torch.solver` 导入，两处 `__all__` 都已导出
+（按字典序插在 `fgmres` 与 `mr` 之间）。
+
+### API
+
+```python
+laplacian_eigenpairs(
+    *, n_conv=1, ncv=32, tol=1e-8, atol=1e-8,       # ← atol 默认不是 None
+    spectrum="lowest",                              # "lowest" | "highest"
+    boundary_phase=None, backend="reference", gauge=None,
+    device=None, dtype=None,
+    lattice=None, v0=None, seed=None,               # 作用域：lattice 或 v0 二选一
+    max_iter=400, deflation_shift=None,
+    mpi_mode="auto", verbose=True,
+) -> (evals: list[float], evecs: list[Tensor], info: dict)
+```
+
+- `info` 主键沿用本库 `SolveResult`（`pyqcu/api/models.py:134`）的 snake_case
+  风格：`converged` / `iterations` / `true_residuals` / `status` /
+  `orthonormality_error`，外加 `spectrum`/`backend`/`n_conv`/`ncv`/`tol`/
+  `atol`/`deflation_shift`/`matvecs_lanczos`/`max_iter`/`mpi_mode`/`mpi_size`/
+  `mpi_local_reductions`。
+- **驼峰别名同时存在**：`info["Converged"]`/`info["Iterations"]`/
+  `info["TrueResiduals"]`，值与 snake_case 主键逐位相同。
+- `evals` 按 `spectrum` 排序（`lowest` 升序、`highest` 降序）；`evecs` 已
+  重正交归一化（全局范数 1）。
+
+### 与 QUDA `QudaEigParam` 的字段对应
+
+| QUDA 字段（`include/quda.h`） | 本函数参数 | 说明 |
+|---|---|---|
+| `n_conv`（:558） | `n_conv` | 要几个**已收敛**的本征对。语义一致 |
+| `n_kr`（:554） | `ncv` | Krylov 空间大小。语义一致 |
+| `tol`（:562） | `tol` | 相对残差容差 `max(tol·|λ|, atol)` |
+| —（QUDA 无独立 atol，`tol` 即绝对量） | `atol` | **PyQCU 专有**，见下「零模算符必须传 atol」 |
+| `spectrum`（:548）`QUDA_SPECTRUM_SR_EIG`/`LR_EIG` | `spectrum="lowest"`/`"highest"` | 只支持 SR/LR；别名 `sr`/`lr`/`smallest`/`largest` |
+| `eig_type`（:485）TRLM/BLKTRLM/TRLM3D/IRAM | 固定单向量 TR-Lanczos | **等价 `QUDA_EIG_TR_LANCZOS`，非 block**；重数用显式 deflation 补 |
+| `invert_param`（:482） | `backend`/`gauge`/`boundary_phase` | 决定算符；这里算符固定是 3D Laplacian |
+| `use_poly_acc`/`a_min`/`a_max`/`poly_deg`（:490-502） | **未实现** | 无 Chebyshev 多项式加速 |
+| `max_restarts`/`check_interval`（:566-568） | 仅 `max_iter` | 只控制单次 Lanczos 的 matvec 上限，不是重启计数 |
+| `qr_tol`（:564） | **未实现** | 投影矩阵用 `torch.linalg.eigh`（float64），无 QR 迭代 |
+| `require_convergence`（:544） | **未实现** | 不抛错，只在 `info["status"]` 报 `not_converged` |
+| `preserve_deflation`/`n_ev_deflate`（:505,560） | **未实现** | deflation 只在单次调用内有效，跨调用不复用 |
+| `use_dagger`/`use_norm_op`/`use_pc`（:526-528） | **未实现** | 固定用裸 Laplacian `A`，不做 `A†A`/even-odd |
+
+### 两条必须知道的口径
+
+**(1) 零模算符必须传 `atol`。** 周期边界 3D Laplacian 的 λ_min **精确为 0**
+（本征向量是常数色向量）。`tr_lanczos` 的纯相对判据 `tol·max(|λ|,1e-30)` 在
+λ=0 处退化到 `tol·1e-30 ≈ 1e-38`：要么跑满 `max_iter`（θ 其实已精确），要么
+"收敛"但 λ 带 O(eps) 符号噪声。**调用方无法预知落在哪一侧**（两次独立实测
+见上一节「tr_lanczos 的零模判据」）。因此 `laplacian_eigenpairs` **默认
+`atol=1e-8`**；传 `atol=None` 会恢复纯相对判据并发 `RuntimeWarning`。
+
+**(2) `[3,Lx,Ly,Lz]` 场的谱是标量谱 × 3 重色简并。**
+`laplacian_reference_matvec` 对色指标是恒等作用，`6x − Σ(邻居)` 逐 colour
+分量独立，所以算符是 `L_scalar ⊗ I₃`。已用稠密对角化在 L=3 上核对：
+`A == diag(scalar×3)` 逐位一致，零空间维数 = 3。
+**所以拿解析谱比对时必须按重数展开**——4³ 的前 3 个本征值是 `0,0,0` 而不是
+标量谱的 `0,2,2`。（这条踩过：第一版测试直接比标量谱，三个相对误差全是 1。）
+
+(3) 单向量 Lanczos 在精确算术下每个**不同**本征值只给一个向量，重数信息会
+丢。本函数用显式 deflation 补：
+
+```
+A_j = A + σ·Σ_{i<j} |u_i><u_i|,   σ = 4·|λ|_max + 1（|λ|_max 由 24 次幂迭代估）
+```
+
+σ 对谱宽恒有 σ > λ_max − λ_min，于是 `A_j` 的最低本征值就是下一个待求值
+（含重数）。`deflation_shift=` 可显式覆盖 σ。
+
+### V1–V5 实测
+
+脚本 `data/tmp/quda-pyqcu/test_laplacian_eigen.py`，**真实运行**
+（`OMP_NUM_THREADS=1 python3 data/tmp/quda-pyqcu/test_laplacian_eigen.py`，
+CPU、complex128、单 rank）。**16/16 PASS**：
+
+| 用例 | 配置 | 结果 |
+|---|---|---|
+| **V1** L=4 | `n_conv=3 ncv=24 tol=1e-10 atol=1e-10`，`reference` 周期 | `evals=[-2.508e-15, -1.665e-16, 8.882e-16]` vs 解析 `[0,0,0]`，`max_rel_err=2.508e-15`，`it=56` |
+| **V1** L=6 | 同上 | `evals=[4.718e-16, 2.478e-15, 4.022e-15]` vs `[0,0,0]`，`max_rel_err=4.022e-15`，`it=74` |
+| **V1b** L=4 | `n_conv=6`（跨简并，真正考验 deflation） | `evals=[~0,~0,~0, 2,2,2]` vs 解析同，`max_rel_err=1.443e-15`，`it=85` |
+| **V1b** L=6 | `n_conv=6` | `evals=[~0,~0,~0, 1,1,1]` vs 解析同，`max_rel_err=7.327e-15`，`it=124` |
+| **V2** L=4 | 反周期 x，`λ_min` vs `6−2cos(π/4)−4=0.585786` | `rel=3.032e-15`，真残差 `3.16e-15 ≤ gate 5.9e-11` |
+| **V2** L=6 | vs `6−2cos(π/6)−4=0.267949` | `rel=1.036e-15`，真残差 `9.49e-12 ≤ gate 2.7e-11` |
+| **V2** L=8 | vs `6−2cos(π/8)−4=0.152241` | `rel=1.112e-14`，真残差 `7.22e-12 ≤ gate 1.5e-11` |
+| **V3** L=4 | 正交归一 `<v_i,v_j>=δ_ij` | `max abs(<v_i,v_j> − δ_ij) = 2.220e-16` |
+| **V3** L=6 | 同上 | `max = 2.220e-16` |
+| **V4** L=4 周期 | `‖Av−λv‖/‖v‖` 对闸门 | `max=5.178e-15 ≤ gate 1e-10` |
+| **V4** L=6 周期 | 同上 | `max=8.813e-15 ≤ gate 1e-10` |
+| **V4** L=6 反周期 x | 同上 | `max=7.372e-11 ≤ gate 1e-10` |
+| **V5** L=4 | `spectrum="highest"`, `n_conv=2` | `[12.0, 12.0]` vs 解析 `[12,12]`，`max_rel_err=5.921e-16`，降序正确 |
+| **V5** L=6 | 同上 | `[12.0, 12.0]`，`max_rel_err=2.961e-16`，降序正确 |
+| **V5b** L=4 | highest 可复现性 + 真残差 | 重复调用逐位一致，真残差 `5.89e-15` |
+
+V4 的 `reference` 独立重算与 `info["true_residuals"]` 逐位相同（同一表达式）。
+
+**V4 反周期那行 `7.4e-11` 为什么不是 1e-15**：反周期下 λ_min 不是零模，
+`atol=1e-10` 是闸门但 Lanczos 的估计闸门先满足就返回；真残差仍在闸门内。
+
+### 多 rank 状态：**已在 2 rank 上验证 PASS**（replicated 模式）
+
+`OMP_NUM_THREADS=1 prterun -n 2 python3 data/tmp/quda-pyqcu/test_laplacian_eigen.py`
+→ **16/16 PASS**，`V6_multi` 通过：
+
+| 项 | 值 |
+|---|---|
+| `info["mpi_mode"]` | `replicated`（`size=2` ⇒ `mpi_local_reductions=True`） |
+| rank0 `evals` | `[2.276e-15, 5.952e-15]`（与单 rank 同谱） |
+| `max_rel_err` | `5.952e-15` |
+| `orthonormality_error` | `1.554e-15` |
+| `converged` | `True` |
+| rank1 vs rank0 evals | **逐位一致** |
+
+**但 replicated ≠ 域分解。** 必须知道 `_lanczos.py` 的归约口径是**混的**：
+
+- `beta = tools.norm(w)`（`:110`）、`v0` 归一化（`:53`）、真残差（`:129`）
+  走 `pyqcu.tools.norm`，那是**全局** MPI Allreduce
+  （`pyqcu/torch/tools/_linalg.py:102-110`）；
+- 但 H 的列 `_torch.matmul(Vm, Av)`（`:101`/`:177`）、重正交化
+  `_torch.vdot(u, w)`（`:108`）、`H[0][0]`（`:56`）是**本地** torch 内积。
+
+"本地 H + 全局 beta"在**域分解**（每 rank 只持一部分格点）下不成比例：H 是
+全局内积的 rank 部分和（≈ 真值 1/N），beta 却是全局量；breakdown 注入的
+`_torch.randn_like` 还会让各 rank 的基分叉。`_lanczos.py` 属禁改文件，本模块
+不修它，而是用 `mpi_mode` 显式限定语义：
+
+| `mpi_mode` | 行为 |
+|---|---|
+| `"auto"`（默认） | size==1 → `strict`；size>1 → `replicated` |
+| `"replicated"` | 往 `_mpi_roll` 上下文栈压一个 size-1 的 communicator，`_linalg._communicator()` 优先取它（`_linalg.py:15-26`），于是 `tools.norm`/`vdot` 的 Allreduce 退化为恒等拷贝 ⇒ **全部归约变 rank 本地**，与 `_lanczos.py` 里本来就本地的 `torch.matmul` 口径一致。要求**每 rank 持整格副本** |
+| `"strict"` | 不动归约。size>1 时发 `RuntimeWarning`：域分解下结果不可信 |
+
+**replicated 模式要求每 rank 持完整格点**（`reference` 后端唯一正确的用法：
+`laplacian_reference_matvec` 用 `torch.roll`，不做 halo）。`cuda`/`kupl` 后端
+`LatticeLaplacian::run_mpi`（`cpp/cuda/qcu/include/lattice_laplacian.h:11`）自带
+`MPI_Sendrecv` halo，理论上能做域分解，但被上面的 H 口径卡住 ⇒ **域分解当前
+不支持**；活动分布式 roll 上下文下本函数直接 `NotImplementedError`，不静默出错。
+
+**replicated 模式下调用方的内积口径也得跟着变**：归约降成本地后，"物理内积"
+就是 rank 本地 `torch.vdot`；若再拿 `pyqcu.tools.vdot`（全局）算
+`⟨v_i,v_j⟩`，size 份整格副本会被重复累加，对角元变成 `size` 而不是 1
+（实测就是这个坑，`ortho=1.000e+00`）。用 `info["mpi_local_reductions"]` 选口径。
+
+还有：多 rank 下各 rank 必须共用同一条起点，`seed=None` 会被钉到
+`_DEFAULT_MPI_SEED`；显式传 `v0` 时请自行保证各 rank 一致。
+
+### 与 QUDA eigensolve 的能力差距（未实现的都列出来，不要假设有）
+
+1. **没有 block 求解器**：QUDA 的 `BLKTRLM`/`TRLM3D` 用 block Lanczos 一次
+   解析重数；这里靠 deflation 串行解锁，`n_conv` 大时 matvec 数线性增长
+   （V1b `n_conv=6` 用了 222 次 matvec）。
+2. **没有多项式加速**：`use_poly_acc`/`a_min`/`a_max`/`poly_deg` 全无。
+   收敛慢的谱（大体积、小 `ncv`）没有 Chebyshev 兜底。
+3. **没有 ARPACK/IRAM**：`QUDA_EIG_IRAM` 无对应物。
+4. **没有算符变换**：`use_norm_op`（`A†A`）、`use_dagger`、`use_pc` 都不支持；
+   只解裸 Laplacian。求 Dirac 本征对需要另外把 `matvec` 喂进来（本函数不接
+   任意 matvec，算符写死为 Laplacian）。
+5. **没有跨调用 deflation 复用**：`preserve_deflation`/`preserve_evals` 无对应；
+   每次调用从零开始。
+6. **没有 `require_convergence` 语义**：不收敛只报 `status`，不抛错。
+7. **谱类型只有 SR/LR**：LI/SI/LM/SM 未实现（Laplacian 谱全实，缺的那几个本来
+   也没有意义，但 API 上确实不支持）。
+8. **没有原生后端的实测**：`backend="cuda"`/`"kupl"` 代码路径复用
+   `laplacian_matvec`（那部分已在 `test_laplacian_adapter.py` V1–V7 验证参考路径），
+   但**本机无 GPU/NPU**，`laplacian_eigenpairs` 在这两个后端上**未真实运行过**。

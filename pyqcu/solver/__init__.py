@@ -19,6 +19,7 @@ from pyqcu.torch.solver import bistabcg as bistabcg
 from pyqcu.torch.solver import bistabcg_history as bistabcg_history
 from pyqcu.torch.solver import cacg as cacg
 from pyqcu.torch.solver import fgmres as fgmres
+from pyqcu.torch.solver import laplacian_eigenpairs as laplacian_eigenpairs
 from pyqcu.torch.solver import mr as mr
 from pyqcu.torch.solver import multishift_cg as multishift_cg
 from pyqcu.torch.solver import multishift_cg_true_residuals as multishift_cg_true_residuals
@@ -71,6 +72,7 @@ __all__ = [
     "bistabcg_history",
     "cacg",
     "fgmres",
+    "laplacian_eigenpairs",
     "mr",
     "multishift_cg",
     "multishift_cg_true_residuals",

@@ -4,12 +4,83 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
 namespace kupl::qcu {
 
-LatticeGeometry make_geometry(const int32_t *params) {
+namespace {
+
+// Normalise one raw phase value: 0 means "unset" (periodic), +1 periodic,
+// -1 antiperiodic.  Anything else is a caller bug and is rejected loudly rather
+// than silently coerced, because a wrong sign is invisible in a residual.
+int normalise_phase(long long raw, const char *source) {
+  if (raw == 0) {
+    return 1;
+  }
+  if (raw == 1 || raw == -1) {
+    return static_cast<int>(raw);
+  }
+  throw std::runtime_error(std::string("boundary phase from ") + source +
+                           " must be +1 or -1");
+}
+
+// Per-direction global boundary phase {p_x, p_y, p_z, p_t}.
+//
+// Precedence: a non-zero set_ptrs[81..84] slot wins, then the
+// KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t" environment override, then periodic.
+// The environment path exists because applyInitQcu -> LatticeSet does not yet
+// thread the set_ptrs table into make_geometry(); see the header comment.
+std::array<int, kDim> read_boundary_phase(const long long *set_ptrs) {
+  std::array<long long, kDim> raw{0, 0, 0, 0};
+  bool any_set_ptr = false;
+  if (set_ptrs != nullptr) {
+    for (int dim = 0; dim < kDim; ++dim) {
+      raw[dim] = set_ptrs[kSetPtrsBoundaryPhaseBase + dim];
+      any_set_ptr = any_set_ptr || raw[dim] != 0;
+    }
+  }
+  std::array<int, kDim> phase{1, 1, 1, 1};
+  if (any_set_ptr) {
+    for (int dim = 0; dim < kDim; ++dim) {
+      phase[dim] = normalise_phase(raw[dim], "set_ptrs[81..84]");
+    }
+    return phase;
+  }
+  const char *text = std::getenv("KUPL_BOUNDARY_PHASE");
+  if (text == nullptr || *text == '\0') {
+    return phase;
+  }
+  const char *cursor = text;
+  for (int dim = 0; dim < kDim; ++dim) {
+    char *end = nullptr;
+    const long long value = std::strtoll(cursor, &end, 10);
+    if (end == cursor) {
+      throw std::runtime_error(
+          "KUPL_BOUNDARY_PHASE must be p_x,p_y,p_z,p_t");
+    }
+    phase[dim] = normalise_phase(value, "KUPL_BOUNDARY_PHASE");
+    cursor = end;
+    if (dim + 1 < kDim) {
+      if (*cursor != ',') {
+        throw std::runtime_error(
+            "KUPL_BOUNDARY_PHASE must be p_x,p_y,p_z,p_t");
+      }
+      ++cursor;
+    }
+  }
+  if (*cursor != '\0') {
+    throw std::runtime_error("KUPL_BOUNDARY_PHASE must be p_x,p_y,p_z,p_t");
+  }
+  return phase;
+}
+
+} // namespace
+
+LatticeGeometry make_geometry(const int32_t *params,
+                              const long long *set_ptrs) {
   const bool profile = init_profile_enabled();
   const auto started = std::chrono::steady_clock::now();
   const auto mark = [&](const char *stage) {
@@ -23,6 +94,7 @@ LatticeGeometry make_geometry(const int32_t *params) {
                  stage, elapsed);
   };
   LatticeGeometry geometry;
+  geometry.boundary_phase = read_boundary_phase(set_ptrs);
   int initialized = 0;
   MPI_Initialized(&initialized);
   if (!initialized) {

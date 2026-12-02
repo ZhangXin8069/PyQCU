@@ -90,7 +90,23 @@ ward_wards['xz'] = {'mu': -4, 'nu': -2, 'ward': -5}  # gamma_gamma index 1
 |---|---|---|---|
 | `params` (int32) | 58 | 57 (`_MG_USE_INIT_GUESS_`) | **0** |
 | `argv` (float) | 8 | 7 (`_CSW_`) | **0** |
-| `set_ptrs` (int64) | 100 | 宏区 30–46 / 60–79 / 80 / 99 | **81–98 共 18 槽** |
+| `set_ptrs` (int64) | 100 | 宏区 30–46 / 60–79 / 80 / 99 | **无安全整数区（见下）** |
+
+**⚠️ `set_ptrs[81..98]` 不是空闲区——这是 2026-12-02 巡查推翻的错误结论。**
+
+`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp:1810` 的层数上限是
+`num_levels > 1 + (kSetPtrsSize - kSetPtrsCoarseBase) / 4` = `1 + (100-30)/4` = **18 层**，
+每层用 `kSetPtrsCoarseBase + 4*(level-1)`（`:334`、`:1814`）写 quartet。
+即 `30 + 4*17 = 98` 是最后一层的末槽：**MG 粗层资产可合法占用 30..98 的每一格**。
+
+因此 transition 13 写 `[82..85]`、transition 14 写 `[86..89]`……与"81..84 给边界相位"直接冲突。
+字面量 grep 之所以看不到 `81`，是因为下标是**运行时算出来的**，不是硬编码常量。
+
+Strict 侧另有 `60..79`（`_SET_PTRS_STRICT_COARSE_BASE_` + stride 4）与 `80`（hierarchy）已硬占。
+
+**结论：不能把边界相位塞进 `set_ptrs` 的任何 30..99 槽。** 正确做法是把 `num_levels` 上限
+与相位槽放在同一张常量表里一起约束（例如先收紧 MG 层数上限腾出确定区间，或改用 `params`
+以外的新增通道如环境变量/独立小张量），并加 `static_assert` 锁 ABI。
 
 `cpp/kupl/qcu/src/backend.cpp:36-37,68-69` **写死拷贝 58 int + 8 float**，
 扩 params 是全局 ABI 改动；`lattice_solver.cpp:84-85` 已记录过这件事，
@@ -100,7 +116,15 @@ ward_wards['xz'] = {'mu': -4, 'nu': -2, 'ward': -5}  # gamma_gamma index 1
 
 ### 引入相位的最小设计（推荐候选）
 
-**在几何层加 `boundary_phase[4]`，从 `set_ptrs[81..84]` 读**：
+**在几何层加 `boundary_phase[4]`**（KUPL 侧已实现，见 `lattice_geometry.h` 的
+`boundary_phase` / `boundary_phase_trivial()` / `phase_sign()`）：
+
+> **当前状态：INACTIVE。** `backend.cpp:34` 调用的是 `make_geometry(params)`，
+> 从不把 `set_ptrs` 表传进 `LatticeSet` 构造，所以几何层的相位恒为全 +1。
+> 唯一生效通道是环境变量 `KUPL_BOUNDARY_PHASE="px,py,pz,pt"`。
+>
+> **已发现并需先解决的问题**：若把 `set_ptrs` 接进来，`[81..84]` 会与 MG 粗层资产冲突
+> （见上表说明）。所以"一行 plumbing"这条路**不成立**，必须先解决槽位冲突。
 - 落点 `cpp/kupl/qcu/include/kupl/lattice_geometry.h:22-40`（`struct LatticeGeometry`，
   已有 `bool laplacian` 可作模板）+ 填充点 `lattice_geometry.cpp:10` 的 `make_geometry()`。
 - 消费点只需两处 t-hop 累加器：`lattice_wilson_dslash.cpp:663-675` 与

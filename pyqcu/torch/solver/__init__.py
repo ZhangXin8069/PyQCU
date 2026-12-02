@@ -7,6 +7,7 @@ from ._gmres import fgmres as fgmres
 from ._krylov_drivers import TorchBiCGStabDriver as TorchBiCGStabDriver
 from ._krylov_drivers import TorchCGDriver as TorchCGDriver
 from ._lanczos import tr_lanczos as tr_lanczos
+from ._laplacian_eigen import laplacian_eigenpairs as laplacian_eigenpairs
 from ._mr import mr as mr
 from ._multishift_cg import multishift_cg as multishift_cg
 from ._multishift_cg import multishift_cg_true_residuals as multishift_cg_true_residuals
@@ -60,6 +61,7 @@ __all__ = [
     "bistabcg_history",
     "cacg",
     "fgmres",
+    "laplacian_eigenpairs",
     "mr",
     "multishift_cg",
     "multishift_cg_true_residuals",

@@ -23,6 +23,11 @@ struct LatticeGeometry {
   std::array<int, kDim> local{};
   std::array<int, kDim> grid{};
   std::array<int, kDim> coord{};
+  // Global boundary phase per direction: +1 periodic (default), -1
+  // antiperiodic.  Entries 0..2 are the spatial directions, entry 3 the time
+  // direction.  QUDA exposes only the temporal entry as QudaTboundary; the
+  // spatial entries are a PyQCU extension and have no QUDA counterpart.
+  std::array<int, kDim> boundary_phase{{1, 1, 1, 1}};
   bool laplacian = false;
   int rank = 0;
   int size = 1;
@@ -53,6 +58,7 @@ struct LatticeGeometry {
     local = other.local;
     grid = other.grid;
     coord = other.coord;
+    boundary_phase = other.boundary_phase;
     laplacian = other.laplacian;
     rank = other.rank;
     size = other.size;
@@ -163,6 +169,33 @@ struct LatticeGeometry {
     }
     return value;
   }
+
+  // True when every direction is periodic, i.e. the dslash reduces exactly to
+  // the pre-boundary-phase operator.
+  bool boundary_phase_trivial() const {
+    for (int dim = 0; dim < kDim; ++dim) {
+      if (boundary_phase[dim] != 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // True when every spatial direction is periodic.  The block dslash kernels
+  // (interior blocks + periodic face blocks) only ever traverse spatial wrap
+  // boundaries, so they stay valid as long as this holds.
+  bool spatial_phase_trivial() const {
+    for (int dim = 0; dim < 3; ++dim) {
+      if (boundary_phase[dim] != 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // +1 periodic, -1 antiperiodic.  The stored value is already normalised by
+  // make_geometry(), so callers may treat a negative entry as exactly -1.
+  int phase_sign(int dim) const { return boundary_phase[dim] < 0 ? -1 : 1; }
 };
 
 template <typename Real> struct GaugeHaloBuffer {
@@ -182,13 +215,37 @@ template <typename Real> struct GaugeView {
 template <typename Real> struct VectorView {
   const Complex<Real> *base = nullptr;
   int64_t stride = 1;
+  // Global-boundary phase carried by this hop: +1 periodic, -1 antiperiodic.
+  // A hop that crosses a global boundary in a direction with p = -1 reads the
+  // negated neighbour spinor, which is exactly the neighbour link having been
+  // multiplied by p (see lattice_wilson_dslash.cpp:source_at_delta).  sign >= 0
+  // returns the stored value untouched, so the periodic operator stays
+  // bit-identical to the pre-boundary-phase implementation.
+  int sign = 1;
 
   Complex<Real> operator[](int component) const {
-    return base[static_cast<int64_t>(component) * stride];
+    const Complex<Real> value =
+        base[static_cast<int64_t>(component) * stride];
+    return sign < 0 ? -value : value;
   }
 };
 
-LatticeGeometry make_geometry(const int32_t *params);
+// Build the per-rank geometry from the flat int32 params block.
+//
+// `set_ptrs` is the int64 pointer table (`set_ptrs[100]`); slots
+// [81..84] carry the per-direction global boundary phases
+// {p_x, p_y, p_z, p_t}, each +1 (periodic) or -1 (antiperiodic).  A null table
+// or a zero slot leaves that direction periodic, so the default is the fully
+// periodic operator.  The parameter is defaulted so existing call sites keep
+// compiling unchanged: `applyInitQcu` does not thread the table into
+// `LatticeSet` yet, so today the environment variable
+// KUPL_BOUNDARY_PHASE=p_x,p_y,p_z,p_t is the activation path used by tests.
+// See docs for the one-line plumbing needed to make set_ptrs authoritative.
+LatticeGeometry make_geometry(const int32_t *params,
+                              const long long *set_ptrs = nullptr);
+
+// Slot of the first per-direction boundary phase inside set_ptrs.
+inline constexpr int kSetPtrsBoundaryPhaseBase = 81;
 
 } // namespace kupl::qcu
 

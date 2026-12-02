@@ -102,7 +102,10 @@ report = json.loads(subprocess.run(
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
 assert report["version"] == "0.1.20"
-assert "path" in report["backends"]["kupl"]
+# KUPL 是可选原生后端：装了就有 "path"，没装就只有 "error"。
+# 断言必须两者都接受，否则纯 Torch 安装会被自己的文档判失败。
+kupl = report["backends"]["kupl"]
+assert ("path" in kupl) or ("error" in kupl)
 print("pyqcu", report["version"], "at", report["path"])
 ```
 
