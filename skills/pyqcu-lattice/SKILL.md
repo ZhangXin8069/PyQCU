@@ -41,6 +41,92 @@ ward_wards['xz'] = {'mu': -4, 'nu': -2, 'ward': -5}  # gamma_gamma index 1
 # ... etc.
 ```
 
+## 边界条件与周期性（2026-12-02 核实：PyQCU 无方向性相位）
+
+### 现状：纯周期，无任何边界相位
+
+全库检索结论（已逐条复核）：
+
+| 检索 | 结果 |
+|---|---|
+| `grep -rn "boundary_phase"` | **0 命中** |
+| `grep -rn "ANTI_PERIODIC"` | **0 命中** |
+| 非测试源码中 `antiperiodic\|anti_periodic` | **0 命中** |
+
+带 "anti_periodic" 的只出现在测试脚本里，且语义都是"PyQCU 没有这个功能"：
+`pyqcu/testing/pyquda/run_pyquda.py:29`（"LatticeInfo 默认 t_boundary=+1，
+与 PyQCU 的周期 T 边界一致"）、`pyqcu/testing/quda/test_pion_c2.py:62`
+（"QCU C++ 后端时间方向为周期边界，故 QUDA 默认 t_boundary=+1"）、
+`testing/quda/benchmark_quda_lime_mpi.py:1144`、`simple/quda_bistabcg.py:200`
+（显式 `anti_periodic_t=False`）。
+
+默认纯周期的四条证据：
+- CUDA 卷绕宏无相位（`cpp/cuda/qcu/include/define.h:317-323`）：
+  `move_backward_t`/`move_forward_t` 只是 `(-1 + (t==0)*lat_t)` 与 `(1 - (t==lat_t-1)*lat_t)`，
+  **不乘 -1**；`wilson_dslash.cu:1339` 的 `add_dest_t(..., (move==lat_t-1))` 只切奇偶。
+- KUPL halo 用 `(coord ± 1 + grid) % grid`（`lattice_geometry.cpp:98-107`），周期环面。
+- torch roll 是纯周期：`_mpi_roll.py:1` docstring 即 "periodic roll"；
+  `pyqcu/cann/__init__.py:102` 回落到 `torch.roll`。
+- smear 不涉及：Wuppertal 只做空间 3 方向（`_wuppertal.py:70-73` `wards=[-4,-3,-2]`）。
+
+### 物理约定：`t_boundary = -1` 与 `[1,1,1,-1]` 是同一件事
+
+- **QUDA 只支持时间方向**：`include/enum_quda.h:54-58`
+  `QUDA_ANTI_PERIODIC_T = -1, QUDA_PERIODIC_T = 1`，两个值，名字里的 `T` 是 temporal，
+  不是泛指。没有四方向相位接口。
+- 相位施加点：`include/gauge_field_order.h:1129-1155` 的 `timeBoundary()`，
+  在 `!shifted && idx >= lastTimeSliceBound` 时返回 `isLastTimeSlice ? tBoundary : scale`
+  ——即乘在**最后一个时间片的那条时间 link** 上。调用点 `:1222`（实数）、`:1391-1401`（复数版）。
+- 只在 `reconstruct=12/13` 生效；`reconstruct=18` 时 `Unpack` 不缩放
+  （`gauge_field_order.h:1100-1108`），**不受 t_boundary 影响**。
+- `[1,1,1,-1]` 是 **MILC 接口的四方向惯例**（`include/quda_milc_interface.h:44`
+  `double boundary_phase[4]`），进入 QUDA 后仍只映射到时间方向。
+  `refer/sush/README.md:30` 的 `t_boundary=-1` 是同一语义的单值写法。
+  **空间三个分量必须恒为 +1**。
+
+### ABI 约束（引入相位时的硬门槛）
+
+| 数组 | 尺寸 | 最后占用槽 | 空闲 |
+|---|---|---|---|
+| `params` (int32) | 58 | 57 (`_MG_USE_INIT_GUESS_`) | **0** |
+| `argv` (float) | 8 | 7 (`_CSW_`) | **0** |
+| `set_ptrs` (int64) | 100 | 宏区 30–46 / 60–79 / 80 / 99 | **81–98 共 18 槽** |
+
+`cpp/kupl/qcu/src/backend.cpp:36-37,68-69` **写死拷贝 58 int + 8 float**，
+扩 params 是全局 ABI 改动；`lattice_solver.cpp:84-85` 已记录过这件事，
+`:118` 的 `nv_builder_code()` 是"无空槽就用环境变量"的先例。
+`set_ptrs[81..98]` 经字面量实测（全库只用到 `0 1 29 60 62 63 80 99 100 109`）
+确认未被认领，是安全区。
+
+### 引入相位的最小设计（推荐候选）
+
+**在几何层加 `boundary_phase[4]`，从 `set_ptrs[81..84]` 读**：
+- 落点 `cpp/kupl/qcu/include/kupl/lattice_geometry.h:22-40`（`struct LatticeGeometry`，
+  已有 `bool laplacian` 可作模板）+ 填充点 `lattice_geometry.cpp:10` 的 `make_geometry()`。
+- 消费点只需两处 t-hop 累加器：`lattice_wilson_dslash.cpp:663-675` 与
+  `:1434`/`:1475` 的 `compute_dslash_boundary*`。Wilson/Clover/BiCGStab/CG/MG 全部
+  dslash 变体都汇聚于此。
+- 优点：零 params ABI 改动；缺点：`set_ptrs` 需在 Python 侧写入打包值。
+
+不要改 CUDA 宏层（`define.h:317-323`）：每个 kernel 家族各自展开时间回绕
+（`clover_dslash_multi.cu:75-123`、`clover_dslash_comm.cu:167/338/456/514/520`、
+`wilson_dslash.cu:530/1235/1339/1344`），实际要改十余处。
+
+### 黄金判据：零模是否消失（最廉价，不依赖求解器）
+
+周期边界下 3D Laplacian 的常数色向量是**精确零模**（`λ = 0`）；反周期下严格为正，
+且随 `L_t` 按 `1/L_t²` 缩放。一维近似：
+
+| L_t | 周期 λ_min | 反周期 λ_min |
+|---|---|---|
+| 16 | 0 | 3.8429e-02 |
+| 32 | 0 | 9.6305e-03 |
+| 64 | 0 | 2.4091e-03 |
+| 128 | 0 | 6.0236e-04 |
+
+用法：单位规范场 + 常数源跑一次 Laplacian，周期下范数应 ≈0（机器精度），
+反周期下明显非零。1 秒内可判定，适合作为回归门。
+
 ## Exported Functions
 
 ### `check_su3(U, tol=1e-3, verbose=True) → bool`

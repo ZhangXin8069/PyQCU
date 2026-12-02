@@ -9,10 +9,29 @@ force_use_npu = False
 """
 
 
-def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_parallel: bool = False):
+def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_parallel: bool = False,
+                dir_ignore: int = 4):
+    """Stout smearing, with QUDA-compatible ``dir_ignore`` (3D / spatial-only mode).
+
+    dir_ignore 语义与 QUDA 完全对齐：
+      * 0/1/2/3 = 忽略该方向（3D smearing，典型用途是只 smear 空间 link）：
+        - staple 求和中跳过 nu == dir_ignore；
+        - 该方向的 link 本身不参与更新，原样返回（QUDA stoutDim=3 只写 3 个方向）。
+      * 其它值（含默认 4）= 不忽略任何方向（4D），与没有该参数时逐位相同。
+    QUDA 对应：lib/gauge_stout.cpp:18 `if (dir_ignore < 0 || dir_ignore > 3) dir_ignore = 4;`
+              include/kernels/gauge_utils.cuh:39 `if (mu != nu && mu != dir_ignore)`
+              include/kernels/gauge_stout.cuh:68 `dir = dir + (dir >= arg.dir_ignore)`
+    注意 QUDA 对 APE/STOUT 的默认值是 3（lib/interface_quda.cpp:5396-5399），
+    本函数为了兼容既有调用默认 4（4D），需要空间 smearing 时必须显式传 dir_ignore=3。
+    """
+    if dir_ignore < 0 or dir_ignore > 3:
+        dir_ignore = 4
     # BUGFIX 2026-07-28: MPI boundary data must be recomputed each step
     # since the gauge field U changes with each smearing step.
     for step in range(nstep):
+        # 3D 模式下需要保留本步输入，用于把被忽略方向的 link 原样透传（QUDA stoutDim=3）。
+        # dir_ignore==4 时保持 None，完全不产生额外拷贝/分支开销。
+        U_keep = None if dir_ignore == 4 else U.clone()
         if support_parallel:
             grid_size = tools.give_grid_size()
             comm = MPI.COMM_WORLD
@@ -58,12 +77,20 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
                         U_head_tail_list[mu][nu] = torch.from_numpy(U_head_tail4recv).to(
                             device=U.device)
         Q = torch.zeros_like(U)
-        for mu in range(4):
+        # QUDA 3D 模式：stoutDim=3 时内核用 `dir = dir + (dir >= dir_ignore)` 把 0..2
+        # 重映射到跳过一个方向的实际 mu，即被忽略方向既不进 staple 也不被更新
+        # （include/kernels/gauge_stout.cuh:68）。这里用 mu_list 复刻同一行为。
+        mu_list = list(range(4)) if dir_ignore == 4 else \
+            [mu for mu in range(4) if mu != dir_ignore]
+        for mu in mu_list:
             # for mu in range(4 - 1):
             Q_mu = torch.zeros_like(Q[:, :, mu, :, :, :, :])
             for nu in range(4):
                 # for nu in range(4 - 1):
-                if mu != nu:
+                # 跳过对角线方向与被忽略方向：QUDA include/kernels/gauge_utils.cuh:39
+                # `if (mu != nu && mu != dir_ignore)`。dir_ignore==4 时 `nu != 4` 恒真，
+                # 故默认行为逐位不变。
+                if mu != nu and nu != dir_ignore:
                     U_mu = U[:, :, mu, :, :, :, :]
                     U_nu = U[:, :, nu, :, :, :, :]
                     U_nu_conj = U[:, :, nu, :, :, :, :].permute(
@@ -179,4 +206,11 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
         # in-place update of the caller's tensor — the function returns
         # the new tensor, and the loop body rebinds the local variable.
         U = _torch.einsum("abDxyzt,bcDxyzt->acDxyzt", f0 + f1 + f2, U)
+        if dir_ignore != 4 and U_keep is not None:
+            # 与 QUDA 完全一致：stoutDim=3 时被忽略方向的 link 根本不写出
+            # （lib/gauge_stout.hpp:42 + include/kernels/gauge_stout.cuh:68），
+            # 输出该方向 == 输入（QUDA 每次 STOUTStep 先 copyExtendedGauge）。
+            # 注意不能靠"Q_mu=0 ⇒ f0=1"来隐式实现：c1 被 clamp 到 1e-15 后
+            # f0 ≈ 1 + O(1e-8)i，会让该方向 link 产生 ~1e-8 的假旋转。
+            U[:, :, dir_ignore, :, :, :, :] = U_keep[:, :, dir_ignore, :, :, :, :]
     return U

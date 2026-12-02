@@ -457,6 +457,151 @@ setup cost but changes coarse-block precision; on c128 small it increases
 outer iterations from 14 to 35.  Treat it as a capacity/tuning experiment,
 not as a substitute for the double-coarse main protocol.
 
+## MRHS（多右端项）：PyQCU 只有"批内独立"，不是块 Krylov（2026-12-02）
+
+先分清三种常被混称的 "MRHS"：
+
+| 含义 | 结构特征 | QUDA | PyQCU |
+|---|---|---|---|
+| (a) 逐 RHS 循环复用预条件器 | for 循环 N 次单源 | 否 | 单源 driver 即此形态 |
+| (b) 真块 Krylov | N 个 RHS 共享子空间、**B×B 块内积**、块正交化 | **是** | **否** |
+| (c) 批量 matvec + 独立 Krylov 序列 | 一次批量 matvec，但系数逐 RHS（对角内积） | — | **是** |
+
+**QUDA 侧**（`invertMultiSrcQuda` 是真块 Krylov）：入口 `lib/interface_quda.cpp:3641-3649`
+→ `solve(std::vector<void*>&)`（`lib/solve.cpp:325`）→ 底层
+`BiCGstab::operator()(cvector_ref<ColorSpinorField>&, ...)`（`lib/inv_bicgstab_quda.cpp:80`），
+内部用 `blas::norm2(b)`（`:85`）、`blas::xmyNorm(b, r)`（`:122`）这类**块 BLAS**，
+一次 kernel 处理 N 个场。迭代轨迹因块正交化而与 N 次单源**不同**。
+
+**不要混淆**：`lib/inv_multi_cg_quda.cpp` 是 **multi-shift**（多质量移位，`num_offset`/`offset[i]`，
+见 `:32,131,178`），共享同一 Krylov 空间解 `(A+σ_i)x_i=b`。这与多右端项是两件事。
+
+**PyQCU 侧**：`pyqcu/torch/tools/_multigrid.py:417` 的 `_bistabcg_batch` 属于 (c)：
+
+- 批维在前导轴：`:421` `b_batch: [B, e, X, Y, Z, T/2]`、`:429` `B = b_batch.shape[0]`
+- 每迭代 2 次**批量** matvec：`:465` `v = matvec_batch(p)`、`:469` `t = matvec_batch(s)`
+- 内积是**对角**：`:480-485` `_vdot_batch → einsum("Bk,Bk->B")`，**没有 B×B Gram**
+- 系数逐 RHS：`:447-449` `rho_prev/alpha/omega = ones([B])`
+- 停机是**联合**：`:475` `if bool((r_norm < conv_tol).all()): break`，**无收敛锁定**
+
+因此：**迭代数不会减少**（逐批轨迹恒等于 N 次独立单源），收益只来自
+内存带宽复用（`_schur_matvec_batch:749` 把 GEMV 变 GEMM）与 halo/发射摊销
+（`:779-780` 每方向一次 roll 而非逐 B 次）。联合停机还会让先收敛的 RHS 空转到最后一个收敛。
+
+**唯一实际用途**：MG 粗空间 null-vector 的**逆迭代**构建，不是物理求解。
+唯一真实调用 `:611` 位于 `give_null_vecs_mt`（`:581-623`），`:613 vb = vb - xb`；
+唯一生产入口 `pyqcu/cuda/_multi_gpu.py:173-179`，由 `:137-142,173` 门控，
+`build_schur_levels(batch_build=True)` 为默认（`:87`）。
+propagator / 多点关联 / warm-start 仍走单源路径（`:563`）。
+
+**C++ 后端完全没有批量能力**：导出符号只收 `_fermion_out/_fermion_in` 单场指针
+（`apply_clover_bistabcg.cu:6` 等 5 个入口同构）；`lattice_clover_bistabcg.h:276`
+用单基址 + `lat_4dim_SC` 偏移得到偶奇场，`_dot_mpi`（`:313`）只返回单标量；
+`grep num_src` 在 ABI 头与 Python define 中 0 命中。`multigrid.cu` 里的 `batch`
+是**格点**分块，与右端项批无关。
+
+**若要真块 Krylov**，最小改造面是
+`pyqcu/torch/tools/_linalg.py`（新增 `block_vdot` 返回 B×B Gram）+ 
+`pyqcu/torch/solver/_krylov_drivers.py`（新增 `_block_bicgstab`，加收敛锁定）；
+ABI 侧只需把 `_PARAMS_SIZE_` 58→59 加一个 `_NUM_SRC_`——但
+`cpp/kupl/qcu/src/backend.cpp:36-37,68-69` 写死拷贝 58，属全局 ABI 改动。
+
+**块内积已落地（2026-12-02）**：`block_vdot(a,b)` 返回 `[B,B]` Gram、单次 Allreduce；
+`block_norm_many(a)` 是其对角特化。这是真块 Krylov 的第一步，`_bistabcg_batch` 尚未切换到它。
+
+实现在 `pyqcu/torch/tools/_linalg.py`（`block_vdot` / `block_norm_many` /
+`_allreduce_flat`），经 `pyqcu/tools/__init__.py` 惰性路由导出为 `pyqcu.tools.block_vdot` /
+`pyqcu.tools.block_norm_many`。签名：
+
+```python
+block_vdot(a, b=None, *, comm=None)        # [B, ...] × [B, ...] → [Ba, Bb] 复 Gram
+block_norm_many(a, *, comm=None)           # [B, ...] → B 个 float（取 Gram 对角）
+```
+
+`G[i,j] = sum_k conj(a_i[k]) * b_j[k]`；`b=None` 取 `b=a` 得 Hermitian Gram。
+关键实现点：先用一次 `_torch.matmul(a.conj(), bᵀ)` 做局部 GEMM，把 **B² 个标量**
+压进一个连续缓冲区，再调 `_allreduce_flat` → **全省只 1 次 Allreduce**。与
+`vdot_many` 的差别是后者只给对角 `[B]`（=B 次独立 Krylov），前者给完整 `[B,B]`（才能
+做块系数混合与块正交化）。
+
+**V1–V5 实测结论**（`data/tmp/quda-pyqcu/test_block_vdot.py`，39 项断言，
+**size=1 / 2 / 4 各跑一遍全部 PASS**；`mpirun` 在本机因 hpcx 帮助文件缺失不可用，
+改用 `prterun -n N`）：
+
+| 项 | 结论 |
+|---|---|
+| V1 正确性 | 对独立 numpy/mpi4py 参考 `max abs diff = 0.0`（c128）；`a=a` 时 Hermitian 误差 `0.0`；实数 float64 `1.8e-15`；非方 Gram `[2,4]` 也对 |
+| V2 单次归约 | B=4 时 **Allreduce 恰好 1 次**（256 字节一次发完 16 个复标量）；朴素逐对 `vdot` 基线是 **16 次**，即集合通信次数降 16×；B=2/4/8 都恒为 1（O(1) in B）；monkeypatch `_allreduce_flat`=1、`_allreduce_scalars`=0 |
+| V3 与 `vdot_many` 一致 | `block_vdot(a,a)` 对角 vs `vdot_many`：`max abs diff = 1.4e-14`（2 rank）；`block_norm_many` vs `norm_many`：`0.0` |
+| V4 多维批 | `[3,4,5,6]`→`[3,3]`，`max abs diff = 1.8e-14`；`[4,2,2,3,3,2]`（PyQCU 真实 `[B,e,X,Y,Z,T/2]` 布局）→`[4,4]`，`0.0`；B=1 退化正确；非连续 transpose 视图正确；边界（B=0、内维 0、内维不匹配、无批维标量）均按预期返回或抛 `ValueError` |
+| V5 comm 回落 | 无 `_mpi_roll` 上下文时 `_communicator()` 确实回落到 `MPI.COMM_WORLD`（`is` 同一对象），不传 `comm` 直接调用结果正确 |
+
+**尚未接入**：`_bistabcg_batch`（`_multigrid.py:417`）仍用 `_vdot_batch`
+（`:480-485` 的 `einsum("Bk,Bk->B")`），所以当前批量求解仍是第 (c) 类"批内独立"。
+下一步才是把它换成 `block_vdot` 并加块正交化 + 收敛锁定。另外 ABI 层仍无 `_NUM_SRC_`，
+C++ 侧一次只能收单场。
+
+## tr_lanczos 的零模判据（2026-12-02）
+
+**问题**：`pyqcu/torch/solver/_lanczos.py` 的收敛判据原本是**纯相对**形式——
+估计闸门 `|β·S[-1,i]| < tol·max(|θ_i|, 1e-30)`，真残差闸门
+`‖Ay−λy‖ ≤ 100·tol·max(|λ|, 1e-30)`。周期边界 3D Laplacian 的最低本征值
+**精确为 0**（常数色向量），`max(|λ|, 1e-30)` 在 λ=0 处退化成 `1e-30`，
+阈值成了 `tol·1e-30 ≈ 1e-38`。
+
+**是否真的卡死取决于三角化误差落在哪一侧**（两次独立实测均真实，配置不同）：
+
+| 配置 | `atol=None` 行为 |
+|---|---|
+| `ncv=16, k=2, max_iter=80`，4³ / 8³ | **跑满 matvecs=81，`hit_max_iter=True`**，θ_min 已精确（−4.9e-15 / 5.2e-16） |
+| `ncv=20, k=2, max_iter=200`，4³ | **正常收敛**，λ ≈ −2.4e-07，但因 λ 带 O(eps) 符号噪声而不可信 |
+
+即：`|θ|` 恰好停在机器零（`~1e-16`）时闸门必卡死；停在 `~1e-7` 时阈值
+`tol·1e-7 = 1e-15` 仍可达。**调用方无法预知落在哪一侧，所以零模算符应一律传 `atol`。**
+
+**修复方式**（只改 `_lanczos.py`，不动 thick-restart / arrowhead 结构）：
+新增参数 `atol: Optional[float] = None`，两个闸门都加上同一绝对下限——
+
+| 闸门 | `atol=None`（旧行为，逐位不变） | `atol=<值>` |
+|---|---|---|
+| 残差估计（`:122`） | `tol·max(|θ|,1e-30)` | `max(tol·max(|θ|,1e-30), atol)` |
+| 真残差核验（`:130`） | `100·tol·max(|λ|,1e-30)` | `max(100·tol·max(|λ|,1e-30), atol)` |
+
+真残差闸门的绝对项**不乘** 100：`atol` 对调用方的语义必须是"真残差 ≤ atol"，
+否则传 `1e-8` 实际放行 `1e-6`。相对项保留历史 100× 松量，非零模算符行为不变。
+
+**`atol` 参数语义**：绝对残差容差，与 `tol` 的相对判据取并（谁宽听谁）。
+`atol=None` 逐位退化为修复前代码——这是硬约束，既有唯一使用先例
+`pyqcu/testing/regression/session-2026-08-24/c2_solver_smoke.py:88-104`
+（`A†A` 型正定算符，`tol=1e-6`，不传 `atol`）必须不受影响。
+
+**使用规则：零模算符（周期 Laplacian、任何 λ_min = 0 的算符）一律传 `atol`。**
+不传时行为不可预测——可能跑满 `max_iter`（θ 其实已经正确），也可能"正常收敛"
+但 λ 带 O(eps) 符号噪声（物理上应 ≥ 0）。建议 `atol` 取场范数量级的一个小分数，
+如 `1e-8`~`1e-10`（c128 精度）。
+
+**实测**（`data/tmp/quda-pyqcu/test_lanczos_zero.py`，CPU、complex128、
+`python3 data/tmp/quda-pyqcu/test_lanczos_zero.py` 真实运行）：
+
+| 用例 | 配置 | 结果 |
+|---|---|---|
+| **V1 回归** | `A†A`（48×48，对角占优），`ncv=24 k=4 tol=1e-10 max_iter=400`，`atol=None` | `θ=[5.00801920890808105e-01, 5.04292666912078857e-01, 5.05998909473419189e-01, 5.11179864406585693e-01]`，`matvecs=284`，与修复前 **逐位一致**（evals / matvec 数 / 未跑满标志 / `<y_i,v0>` 重叠全同） |
+| **V1b atol 语义** | 同上，`atol=1e-14`（比相对门更紧） | 与 `atol=None` **逐位一致**（相对判据更松，结果不受影响） |
+| **V1b 松 atol** | 同上，`atol=1e-3` | 提前到 `matvecs=109` 收敛，`max ‖Ay−θy‖ = 6.83e-04 ≤ 1e-3` ✓ |
+| **V2 零模 4³** | `[3,4,4,4]` 周期 Laplacian，`ncv=16 k=2 tol=1e-8 max_iter=80` | `atol=None`：`matvecs=81`（跑满）、`hit_max_iter=True`、`θ=[-4.904409e-15, -3.904429e-15]`、真残差 `7.012e-15`；`atol=1e-8`：**`matvecs=10` 收敛**、`θ_min=-8.262e-17`、真残差 `3.568e-15 ≤ 1e-8`、`θ_1=2.000000`（解析值 2，正确） |
+| **V2 零模 8³** | `[3,8,8,8]` 周期 Laplacian，同上 | `atol=None`：`matvecs=81` 跑满 + 假警告，`θ_min=5.207e-16`；`atol=1e-8`：**`matvecs=49` 收敛**、`θ_min=5.207e-16`、真残差 `9.691e-12 ≤ 1e-8`、`θ_1=0.585786` |
+| **V3 反周期 Lt=16** | `[3,8,8,16]`，时间轴反周期 | `θ_min = 3.842944e-02`，真残差 `1.257e-10`；一维近似 `2(1-cos(π/16)) = 3.8429e-02`，比值 1.0000 |
+| **V3 反周期 Lt=32** | `[3,8,8,32]` | `θ_min = 9.630547e-03`；一维近似 `9.6305e-03`，比值 1.0000 |
+| **V3 反周期 Lt=64** | `[3,8,8,64]` | `θ_min = 2.409087e-03`；一维近似 `2.4091e-03`，比值 1.0000 |
+
+V3 的比值 1.0000 只说明**量级与一维近似表吻合**（反周期零空间动量
+`k0 = π/Lt`，`λ = 2(1−cos k0)`），不是三维谱的精确等式；8³ 横向体积
+下横向动量取 0 的最低模确实只由时间轴决定，但这不是普遍成立的说法。
+
+注意：脚本里必须显式把仓库根插进 `sys.path`——`data/tmp/` 下的脚本默认会
+导入 `site-packages` 里安装的 `pyqcu` 旧副本（那份 `_lanczos.py` 与 git HEAD
+逐位相同，正是修复前代码，拿来录基线很方便，见脚本的 `--impl pre|post`）。
+
 ## 2026-10-21 真残差与局部 stencil 构建
 
 不要把 `applyDslashQcu(inverse_clover) + onsite` 的临时推导直接当作通用 true

@@ -36,6 +36,23 @@ def _local_vdot_pair(pair: Tuple[Any, Any]) -> Any:
     return _torch.vdot(left.flatten(), right.flatten())
 
 
+def _allreduce_flat(values: Any, comm: Any = None) -> Any:
+    """One blocking Allreduce for an already-flattened local tensor.
+
+    This is the single collective primitive of the whole module: callers pack
+    every scalar they own into a 1-D buffer, so N independent reductions cost
+    one collective instead of N.  Complex buffers go through mpi4py/numpy
+    natively (``numpy.complex128`` is a valid MPI datatype pairing), which is
+    why no real/imag split is needed here.
+    """
+    device = values.device
+    dtype = values.dtype
+    sendbuf = values.detach().cpu().contiguous().numpy()
+    recvbuf = np.empty_like(sendbuf)
+    _communicator(comm).Allreduce(sendbuf=sendbuf, recvbuf=recvbuf, op=MPI.SUM)
+    return _torch.as_tensor(recvbuf, dtype=dtype, device=device)
+
+
 def _allreduce_scalars(
         local_values: Sequence[Any], comm: Any = None) -> Tuple[Any, ...]:
     if not local_values:
@@ -45,11 +62,7 @@ def _allreduce_scalars(
     if any(value.device != device or value.dtype != dtype
            for value in local_values[1:]):
         raise ValueError("批量归约的标量必须具有相同 device/dtype")
-    sendbuf = (
-        _torch.stack(list(local_values)).detach().cpu().contiguous().numpy())
-    recvbuf = np.empty_like(sendbuf)
-    _communicator(comm).Allreduce(sendbuf=sendbuf, recvbuf=recvbuf, op=MPI.SUM)
-    result = _torch.as_tensor(recvbuf, dtype=dtype, device=device)
+    result = _allreduce_flat(_torch.stack(list(local_values)), comm=comm)
     return tuple(result[index] for index in range(len(local_values)))
 
 
@@ -107,4 +120,100 @@ def norm_many(values: Sequence[Any]) -> Tuple[float, ...]:
         float(_torch.torch.sqrt(value.real).item()) for value in squared)
 
 
-__all__ = ["norm", "norm_many", "vdot", "vdot_many"]
+# ---------------------------------------------------------------------------
+# Block (Gram) inner products — the first step towards a true block Krylov.
+#
+# Why block inner products are needed: a diagonal inner product
+# (``vdot_many`` / ``_vdot_batch``) only ever couples vector i with vector i,
+# so a batched solve degenerates into B independent single-source Krylov runs
+# that happen to share one matvec launch.  Nothing in the recurrence can see
+# the other right-hand sides, so B sums over B vectors and the iteration count
+# is exactly the single-source count.  A block Krylov space is built once for
+# the whole block, which requires the full B x B Gram matrix G[i, j] =
+# <a_i, b_j>: G supplies (a) the block Rayleigh quotients / block coefficients
+# that mix all B directions in one step, and (b) the Gram matrix that block
+# orthogonalization (block CG / block BiCGStab / block GMRES) factors to keep
+# the block basis orthonormal.  Without G there is no shared subspace.
+#
+# The cost model is the reason this lives here rather than in the caller: B^2
+# scalars reduced one at a time would be B^2 blocking collectives, i.e. the
+# latency of a batched solve would grow quadratically in the block size and
+# eat all the bandwidth/launch-amortization gains.  ``block_vdot`` packs the
+# whole local Gram into one contiguous buffer and issues exactly ONE Allreduce,
+# so the collective count is O(1) in B.
+# ---------------------------------------------------------------------------
+def _as_block_matrix(value: Any, name: str) -> Any:
+    """Validate a ``[B, ...]`` block operand and flatten it to ``[B, n]``."""
+    if value.ndim < 1:
+        raise ValueError(f"{name} 的批维必须存在，形如 [B, ...]")
+    batch = int(value.shape[0])
+    # ``reshape(0, -1)`` is ambiguous for an empty block, so compute the
+    # inner size explicitly.
+    inner = 1
+    for extent in value.shape[1:]:
+        inner *= int(extent)
+    return value.reshape(batch, inner)
+
+
+def block_vdot(a: Any, b: Any = None, *, comm: Any = None) -> Any:
+    """块内积（完整 Gram 矩阵），一次 MPI 归约。
+
+    ``a``/``b`` 形状为 ``[B, ...]``（前导轴是批维，其余维度任意，会被展平），
+    返回 ``[Ba, Bb]`` 的 Gram 矩阵::
+
+        G[i, j] = <a_i, b_j> = sum_k conj(a_i[k]) * b_j[k]
+
+    ``b`` 省略时取 ``b = a``，得到 Hermitian Gram ``G = A A^H``（对角为各向
+    量模方）。``comm`` 省略时按 ``_communicator`` 规则回落。
+
+    与 ``vdot_many`` 的区别：``vdot_many`` 只算**对角**（返回 ``[B]``，第 i 项
+    是 ``<a_i, b_i>``，无法耦合不同 RHS），``block_vdot`` 返回**完整** ``[B, B]``
+    Gram，块系数与块正交化都建立在它之上。二者在 ``a=b`` 时对角一致（见
+    ``block_norm_many``）。
+
+    归约次数：不论 B 多大都**只有一次** Allreduce（B^2 个标量打包进一个连续
+    缓冲区），刻意不提供 ``PYQCU_TORCH_BATCH_REDUCTIONS=0`` 那种逐标量回退，
+    因为 B^2 次集合通信正是要消除的开销。
+    """
+    if b is None:
+        b = a
+    if a.device != b.device:
+        raise ValueError("block_vdot 的 a/b 必须位于同一设备")
+    a_flat = _as_block_matrix(a, "a")
+    b_flat = _as_block_matrix(b, "b")
+    if a_flat.shape[1] != b_flat.shape[1]:
+        raise ValueError(
+            "block_vdot 的 a/b 批外维度大小必须一致："
+            f"{tuple(a.shape)} vs {tuple(b.shape)}")
+    if a_flat.shape[0] == 0 or b_flat.shape[0] == 0:
+        return _torch.zeros(
+            a_flat.shape[0], b_flat.shape[0], dtype=a_flat.dtype,
+            device=a.device)
+    # G = conj(A) B^T via one GEMM; matmul keeps the NPU complex split path.
+    local = _torch.matmul(a_flat.conj(), b_flat.transpose(0, 1))
+    reduced = _allreduce_flat(local.reshape(-1), comm=comm)
+    return reduced.reshape(a_flat.shape[0], b_flat.shape[0])
+
+
+def block_norm_many(a: Any, *, comm: Any = None) -> Tuple[float, ...]:
+    """各分量的全局 2-范数，取自 ``block_vdot(a, a)`` 的对角。
+
+    返回长度为 ``B`` 的 float 元组；与 ``norm_many`` 数值等价，但复用
+    ``block_vdot`` 的 Gram 计算，供块 Krylov 在同一次集合通信里同时拿到
+    ``||a_i||`` 与块耦合系数。
+    """
+    gram = block_vdot(a, a, comm=comm)
+    diagonal = _torch.torch.diagonal(gram)
+    squared = diagonal.real.clamp(min=0.0)
+    return tuple(
+        float(_torch.sqrt(value).item()) for value in squared.reshape(-1))
+
+
+__all__ = [
+    "block_norm_many",
+    "block_vdot",
+    "norm",
+    "norm_many",
+    "vdot",
+    "vdot_many",
+]

@@ -30,6 +30,41 @@ def _select_device() -> torch.device:
         return torch.device("cpu")
 
 
+def _check_stout_npu_parity() -> None:
+    """stout 的 NPU parity 分支必须与标准分支逐位一致。
+
+    防复发：2026-12-02 修复前 f2 被当作 f1 处理（real 取负），
+    在 c0<0 的场点上产出错误 exp(iQ)；真实 staple 下 c0<0 约占一半场点。
+    权威公式见 QUDA include/quda_matrix.h:955-959。
+    """
+    from pyqcu.smear import stout_smear
+    from pyqcu.torch.smear import _stout
+
+    torch.manual_seed(0)
+    lat = (2, 2, 2, 2)
+    shape = (4,) + lat + (3, 3)
+    herm = torch.randn(*shape, dtype=torch.complex128)
+    herm = (herm + herm.conj().transpose(-1, -2)) / 2
+    eye = torch.eye(3, dtype=torch.complex128)
+    traceless = herm - eye * torch.diagonal(herm, dim1=-2, dim2=-1).sum(-1)[..., None, None] / 3
+    values, vectors = torch.linalg.eig(1j * traceless)
+    gauge = ((vectors * torch.exp(values)[..., None, :]) @ torch.linalg.inv(vectors)).to(torch.complex64)
+    gauge = gauge.permute(5, 6, 0, 1, 2, 3, 4).contiguous()
+
+    saved = _stout.force_use_npu
+    try:
+        _stout.force_use_npu = False
+        reference = stout_smear(gauge.clone(), nstep=2, rho=0.125)
+        _stout.force_use_npu = True
+        emulated = stout_smear(gauge.clone(), nstep=2, rho=0.125)
+    finally:
+        _stout.force_use_npu = saved
+
+    deviation = (emulated - reference).abs().max().item()
+    if deviation > 1e-6:
+        raise AssertionError(f"stout NPU parity mismatch: max|diff|={deviation:.3e}")
+
+
 def main() -> int:
     from pyqcu.testing import test_solver
 
@@ -42,6 +77,7 @@ def main() -> int:
         device=device,
         support_parity=True,
     )
+    _check_stout_npu_parity()
     return 0
 
 

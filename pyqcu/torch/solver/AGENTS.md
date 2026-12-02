@@ -56,6 +56,16 @@ Wilson 全算子是 γ₅-Hermitian 非厄米，必须显式传 `matvec_dag = γ
 c128 实测严格单调收敛（10274 迭代 rel 2.5e-10）；c64 有精度地板（~1e-4 相对），
 平滑器级精度预期。
 
+### `tr_lanczos(matvec, v0, ncv=32, k=6, tol=1e-8, max_iter=400, verbose=True, atol=None)`
+
+`tr_lanczos` — 最低 Hermitian 本征对（thick-restart Lanczos）。`atol=None`（默认）是
+**纯相对**容差，与修复前逐位相同；`atol=<float>` 追加一个**绝对**残差下限，判据变成
+`max(tol·|λ|, atol)`（真残差闸门同理，绝对项不乘历史 100× 松量）。
+**零模算符（λ_min = 0，如周期边界 3D Laplacian）必须传 `atol`**：纯相对判据在 λ=0 处
+退化为 `tol·1e-30 ≈ 1e-38`，永远不可达，只能跑满 `max_iter` 并误报未收敛。
+详见下文「2026-08-22 整合新增」的 `tr_lanczos` 条目与
+`skills/pyqcu-solver/SKILL.md` 的「tr_lanczos 的零模判据（2026-12-02）」一节。
+
 ### `Multigrid` / `StrictMultigrid` / `LegacyMultigrid`
 
 `Multigrid(variant="legacy"|"strict", backend="torch"|"cuda"|"kupl", **kwargs)`
@@ -152,7 +162,7 @@ CA-CG（s-step CG，quda inv_ca_cg.cpp 思想）：每外迭代构建 m 维 Kryl
 - Gram/G/x 更新用堆叠 [k,N] 批量 matmul（k² 独立 vdot 的 7.8× 提速实测）
 - 实测：c128 rel~2e-15（κ~8）；c64 ~2e-7
 
-### `tr_lanczos(matvec, v0, ncv=32, k=6, tol=1e-8, max_iter=400) → (evals, evecs)`
+### `tr_lanczos(matvec, v0, ncv=32, k=6, tol=1e-8, max_iter=400, verbose=True, atol=None) → (evals, evecs)`
 
 thick-restart Lanczos 特征底座（quda eig_trlm 思想，Wu–Simon）：正交基显式投影矩阵 H、
 全重正交化、基满后保留 k 个最低 Ritz 向量+残差方向重启（arrowhead 解析重建 H）。
@@ -162,7 +172,20 @@ thick-restart Lanczos 特征底座（quda eig_trlm 思想，Wu–Simon）：正�
   相邻步残留的垃圾行（实测出现 -56.8 假 Ritz 值，A⪰0.5 不可能）
 - **pending 占位保护**：重启/注入后末行列是零占位；循环退出走 fallback 前必须补算末列
   （1 次 matvec），否则谱被零特征值污染（实测返回 θ=0.0000）
-- 收敛双闸门：估计 |β·S[-1,i]|<tol·|θ| 通过后再做真残差核验 ‖Ay−θy‖≤100·tol·|θ|（防 c64 假收敛）
+- **收敛双闸门**：估计 |β·S[-1,i]|<tol·|θ| 通过后再做真残差核验 ‖Ay−θy‖≤100·tol·|θ|（防 c64 假收敛）
+- **`atol` 参数（2026-12-02 新增，零模判据修复）**：绝对残差容差，默认 `None`
+  = 纯相对旧行为，**逐位不变**（既有唯一使用先例
+  `pyqcu/testing/regression/session-2026-08-24/c2_solver_smoke.py:88-104` 不传 atol，
+  实测 evals/matvec 数/收敛标志全同）。给定后两个闸门都加绝对下限：
+  估计闸门 `max(tol·max(|θ|,1e-30), atol)`、真残差闸门 `max(100·tol·max(|λ|,1e-30), atol)`
+  （绝对项**不乘** 100，否则 `atol=1e-8` 会实际放行 `1e-6`）。
+- **零模算符必须传 `atol`**：周期边界 3D Laplacian 的 λ_min **精确为 0**（常数色向量），
+  纯相对判据里 `max(|λ|,1e-30)` 退化成 `1e-30`，阈值 = `tol·1e-30 ≈ 1e-38`，
+  机器精度下永不可达 → 必跑满 `max_iter` 并误报 "may not have converged"，
+  尽管 θ 已经精确是 0。实测（`data/tmp/quda-pyqcu/test_lanczos_zero.py`，c128）：
+  `[3,4,4,4]` 上 `atol=None` 跑到 `matvecs=81` 报未收敛、`atol=1e-8` 则 `matvecs=10`
+  收敛且 θ_min=-8.3e-17、真残差 3.6e-15；`[3,8,8,8]` 上 `81 → 49` 次 matvec，
+  θ_min=5.2e-16。V1 回归基线与修复前逐位一致（284 matvec，4 个 θ 全同）。
 - 实测：c128 分离谱 k=5 err~1e-14；c64 ~2.5e-6
 
 ## 分布式 Strict-MG setup（2026-09-18）
