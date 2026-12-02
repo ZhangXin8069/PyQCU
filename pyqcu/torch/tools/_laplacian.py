@@ -151,7 +151,11 @@ def laplacian_matvec(
     if backend == "cuda":
         from pyqcu.cuda import qcu as native
     else:
-        from pyqcu import kupl as native
+        # 必须取子模块 qcu，而不是包 pyqcu.kupl 本身：
+        # `from pyqcu import kupl` 拿到的是包，`kupl.applyLaplacianQcu` 会走包的
+        # __getattr__ 白名单（只放行 qcu/define/multigrid/Legacy/Strict），
+        # 于是抛 AttributeError 而不是转发到绑定层。
+        from pyqcu.kupl import qcu as native
 
     if device is not None and getattr(x, "device", None) != device:
         x = x.to(device)
