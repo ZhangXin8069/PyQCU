@@ -157,36 +157,15 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
               1j * (3 * u_sq - w_sq) * sinc_w)) * f_denom
         f2 = (e_2iu - e_iu * (cos_w + 3j * u * sinc_w)) * f_denom
         if (U.device.type == 'npu' or force_use_npu) and torch.is_complex(U):
-            # NPU complex decomposition for parity sign convention.
-            # Standard (CUDA/CPU) path:
-            #   f0[parity] =  f0[parity].conj()    → real same, imag flipped
-            #   f1[parity] = -f1[parity].conj()    → real negated, imag flipped-then-negated-back
-            #   f2[parity] = -f2[parity].conj()    → real negated, imag flipped
-            #
-            # f0: conj() = (a+bi)* = a-bi. NPU: imag → -imag. Correct.
+            # NPU 无复数张量，按实/虚部展开等价于下面的标准分支。权威公式为
+            # QUDA include/quda_matrix.h:955-959（c0<0 时 fj(-c0,c1)=(-1)^j f*_j(c0,c1)）：
+            #   f0 ->  f0.conj()        = ( a, -b)
+            #   f1 -> -f1.conj()        = (-a,  b)
+            #   f2 ->  f2.conj()        = ( a, -b)   ← j=2 为偶，与 f0 同号
+            # f2 曾误按 f1 处理（real 取负），会把 exp(iQ) 展开成错误矩阵。
             f0.imag[parity] = -f0.imag[parity]
-            #
-            # f1: -f1.conj() = -(a-bi) = -a+bi.
-            # real: negate (-a). imag: conj flips to -b, leading minus flips back → +b.
-            # NPU: real = -real, imag = +imag (i.e., NO negation on imag — the conj flip
-            # and the leading minus cancel each other).
-            # BUGFIX 2026-07-28 R3: previous R2 fix incorrectly negated imag (gave -a-bi).
-            f1.real[parity] = -f1.real[parity]            # -a
-            f1.imag[parity] =  f1.imag[parity]            # +b (NOT -b: conj+minus cancel)
-            #
-            # f2: -f2.conj() = -(a-bi) × (-1) = ?? Wait, f2[parity] = -f2[parity].conj()
-            # Actually f2 only has the leading minus (no conj→negate interplay issue):
-            # -f2.conj() = -(a-bi) = -a+bi.
-            # Wait, that's the same as f1! Let me re-check the code...
-            # f2[parity] = -f2[parity].conj() on line 162 in standard path.
-            # But f2 has NO leading minus in stout formula; this parity flip applies to
-            # the stout SU(3) projection coefficients when c0 < 0.
-            # f2 parity: -f2.conj(). Same as f1, so imag should be +imag.
-            # Actually wait, let me re-examine line 162:
-            # f2[parity] = -f2[parity].conj()
-            # This IS the same as f1. So same logic applies: imag gets NO negation.
-            f2.real[parity] = -f2.real[parity]            # -a
-            f2.imag[parity] =  f2.imag[parity]            # +b (NOT -b)
+            f1.real[parity] = -f1.real[parity]
+            f2.imag[parity] = -f2.imag[parity]
         else:
             f0[parity] = f0[parity].conj()
             f1[parity] = -f1[parity].conj()
