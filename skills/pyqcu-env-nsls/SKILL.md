@@ -1,0 +1,195 @@
+---
+name: pyqcu-env-nsls
+description: |
+  当在 NSLS 鲲鹏集群（`10.44.9.4` / `q_hpcapp` / Kunpeng-920 aarch64）上运行、构建或
+  基准 PyQCU 时使用；覆盖 LX2 `dsub` 提交、NUMA 与内存绑定的三层配置（调度器 / MPI /
+  KUPL 库）、HBM 片上内存与该机器的特有陷阱。
+metadata:
+  openclaw:
+    emoji: 🖥️
+---
+
+# pyqcu-env-nsls — NSLS 鲲鹏集群的 PyQCU 环境
+
+本技能把 NSLS 集群（`10.44.9.4`、队列 `q_hpcapp`、Kunpeng-920 aarch64）上已经
+**实测验证**的配置完整记录：**既能直接套用**（照抄 `#DSUB` 头与绑定环境变量），
+**也能据此重新配置出完全一致的环境**（按 `references/` 逐层核对，用
+`scripts/nsls_probe.sh` 复测）。
+
+所有数字都是 2026-12-02 在该集群上实测，不是推断。凡是本文件与仓库里更早的文档冲突，
+**以这里为准**并以实测输出为准。
+
+## 先看这里：九条硬约束
+
+1. **登录节点不是计算节点，两者的 NUMA 拓扑完全不同**。`login05` 是 128 CPU / 4 个
+   NUMA 域 / 每域 32 CPU；`cn120xx` 是 608 `CPU(s)`（`nproc` 报 **592**）/ **16 个
+   CPU 域** / 每域 **38** CPU / 另有 **16 个只有内存的 HBM 域（16–31，各 4 GiB）**。
+   在登录节点上验证绑定会得到完全不同的结论，**绑定相关的一切必须在计算节点上测**。
+   见 [`references/environment-facts.md`](references/environment-facts.md) §2。
+2. **`source /work_ssd/software/HPCKit/25.2.1/setvars.sh` 不可省**。不 source 则计算
+   节点没有 `mpirun`（`RC=127`，十几秒结束）、`cmake` 报
+   `Could not find CMAKE_ROOT`。`dsub --mpi hmpi` 只是调度器声明，**不会**把 MPI
+   加进 `PATH`。
+3. **提交必须 `dsub -s job.sh`**。直接 `dsub job.sh` 会丢掉整个 `#DSUB` 资源块，
+   作业按 1 CPU / 128 MB 启动。
+4. **`-R cpu=N` 不缩小 cpuset**。实测申请 `cpu=4` 的文件仍然能看到整节点 592 个
+   CPU。想限制只能靠 MPI 的 `--bind-to` 或 KUPL 的 `KUPL_NUMA_BIND`。
+   见 [`references/node-binding.md`](references/node-binding.md) §1.1。
+5. **只写 `--map-by` 不写 `--bind-to`，MPI 绑定完全不生效**。实测
+   `--bind-to none` 与 `--map-by ppr:1:numa --bind-to none` 输出**逐字相同**，
+   两个 rank 都拿到 592 个 CPU。这是本技能最重要的一条。
+6. **`KUPL_NUMA_BIND=1` 与 `OMP_PROC_BIND`/`OMP_PLACES`/`GOMP_CPU_AFFINITY`/
+   `KMP_AFFINITY` 互斥**，设了就抛错。作业脚本里先 `unset` 这四个变量——从登录
+   节点继承下来的值会被带进作业。
+7. **`KUPL_OMP_THREADS` 的上限是该 rank 分到的 NUMA 切片大小**，不是域的 38、更不是
+   节点的 608。2 rank 时每 rank 得整个 37-CPU 域（上限 37）；32 rank 时得 18；
+   **单 rank 时切片只有约 2**，`TH=18` 会被直接拒绝。
+   见 [`references/node-binding.md`](references/node-binding.md) §3.2。
+8. **`/tmp` 是节点本地的**。登录节点写的 `/tmp/foo.py` 在计算节点上不存在
+   （`can't open file`）。作业要用的脚本一律放 `/home/share/nsls_yangyb/`。
+9. **本集群没有 GPU**。只有 KUPL（CPU）与 Torch 后端；`build-nv.sh` 不适用。
+   `python -m pyqcu --selftest` 在此应为 `torch PASS / kupl PASS / cuda SKIP`。
+
+## 快速套用（已配置好的机器）
+
+```bash
+ssh nsls_yangyb@10.44.9.4 'bash -ls' <<'EOS'
+source /work_ssd/software/HPCKit/25.2.1/setvars.sh
+export PATH=/work_ssd/software/HPCKit/25.2.1/hmpi/bisheng/release/hmpi/bin:$PATH
+export PATH=/work_ssd/software/soft/tool/anaconda3/2023.3/bin:$PATH
+export OMPI_MCA_rmaps_base_oversubscribe=1
+cd /home/share/nsls_yangyb/PyQCU-main && source ./env.sh
+python3 -m pyqcu --selftest          # 期望 torch PASS / kupl PASS / cuda SKIP
+EOS
+```
+
+注意两点：`bash -ls` 是必需的（非登录 shell 没有上述 `PATH`）；SSH banner 会打印
+三行，`2>/dev/null` 或 `grep -v` 过滤掉，否则会把 banner 当成命令输出。
+
+## 绑定配置速查（三种，按调度器给了什么选）
+
+| 场景 | 环境变量 | `mpirun` | 实测结果 |
+|---|---|---|---|
+| **A** 调度器已给 NUMA cpuset | `KUPL_NUMA_BIND=0 KUPL_OMP_THREADS=37` | `--map-by ppr:1:numa --bind-to numa` | `cpuset=0-36` / `38-74`，`bound_threads=0`（**正常**） |
+| **B** 库内绑定（`single` 模型默认） | `KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18` | `--map-by ppr:1:numa --bind-to none` | `cpuset=0-17` / `38-55`，`bound_threads=18` |
+| **C** HBM 片上内存 | `KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 KUPL_MEMORY_POLICY=bind KUPL_REQUIRE_MEMORY_BIND=1 KUPL_OMP_THREADS=18` | `--map-by ppr:1:numa --bind-to none` | `memory_node=16`/`17`，`memory_policy=bind` |
+
+完整语义、分配公式与验证方法见
+[`references/node-binding.md`](references/node-binding.md)。**绑定是配置项不是调优
+旋钮**：同题 A/B 在未绑定与绑定之间差两个数量级（16 rank `196.00 s` vs `2.06 s`）。
+
+## 作业模板
+
+见 [`references/scheduler.md`](references/scheduler.md) §6，或直接用
+[`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)：改 `-J` 名称与
+`run_payload()` 即可。
+
+```bash
+#DSUB -n pyqcu-run
+#DSUB -q q_hpcapp
+#DSUB -N 1
+#DSUB -rpn 1
+#DSUB -R "cpu=38;mem=48G"
+#DSUB -T 900
+#DSUB -oo /home/share/nsls_yangyb/run.out
+```
+
+`-N 1 -rpn 1` 是 `single` task model：整节点给一个 task，`mpirun` 在作业**内部**
+拉起。一个 dsub 作业 = 一个 task = 整个驱动，**外层不能再包 `mpirun`**（递归 MPI）。
+
+## 从零重建（新账号 / 新机器）
+
+| 步骤 | 动作 | 验收 |
+|---|---|---|
+| 1 | `ssh` 到 `10.44.9.4`，确认仓库在 `/home/share/nsls_yangyb/PyQCU-main` | `ls $REPO/pyqcu` |
+| 2 | `source /opt/batch/cli/envs/profile.env`，确认 `dsub` 可用 | `command -v dsub` |
+| 3 | `source HPCKit/25.2.1/setvars.sh` + conda `2023.3` 进 `PATH` | `mpirun --version` 是 4.1.6rc4 |
+| 4 | 在登录节点核对 Python 栈 | torch **1.12.1**、numpy 1.23.5、h5py 3.7.0（`mpi=False`） |
+| 5 | 提交 `scripts/nsls_probe.sh`，核对拓扑与绑定 | `nproc=592`、16 个 CPU 域、16 个 4096 MB 域 |
+| 6 | 构建 KUPL | `bash cpp/kupl/qcu/make.sh --check` 后 `bash ./install.sh kupl` |
+| 7 | 在计算节点跑 `python -m pyqcu --selftest` | `torch PASS / kupl PASS / cuda SKIP` |
+
+## 实测基线（判断"是否复现成功"）
+
+`cn12089`，2 rank，`ppr:1:numa`，`KUPL_NUMA_BIND=1`，`KUPL_OMP_THREADS=18`：
+
+```text
+PYQCU::KUPL::TOPOLOGY:
+ local_rank=0 local_size=2 numa_nodes=16 cpu_node=0 cpuset=0-17  memory_node=0
+ memory_policy=preferred memory_bound=true threads=18 bound_threads=18 source=sysfs
+PYQCU::KUPL::TOPOLOGY:
+ local_rank=1 local_size=2 numa_nodes=16 cpu_node=1 cpuset=38-55 memory_node=1
+ memory_policy=preferred memory_bound=true threads=18 bound_threads=18 source=sysfs
+```
+
+`numa_nodes=16`、`source=sysfs`、`bound_threads == threads` 三条同时成立才算绑定
+生效。`source=affinity-fallback` 表示读不到 sysfs，此时**不可信**。
+
+单 rank、`KUPL_NUMA_BIND=0` 时看到的是
+
+```text
+local_rank=0 local_size=1 numa_nodes=16 cpu_node=-1 cpuset=none
+memory_node=-1 memory_policy=default memory_bound=false threads=18 bound_threads=0 source=sysfs
+```
+
+`cpu_node=-1` / `cpuset=none` / `bound_threads=0` 在**这个配置下是正常的**：库不接管
+CPU 放置。不要把它当失败去改配置。
+
+`python -m pyqcu --selftest` 的实测基线（单 rank，`cn12089`）：
+
+```text
+  torch : PASS iterations=77 residual=1.541e-06 cpu
+  kupl  : PASS iterations=17 residual=2.499e-07 cpu
+  cuda  : SKIP torch.cuda.is_available() is False
+overall: PASS
+```
+
+多 rank 下 kupl/cuda 两层会静默 SKIP——见
+[`references/traps.md`](references/traps.md) §17。
+
+## 读取分支
+
+- 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
+- 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
+- 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)
+- 会让人误判的 18 个陷阱 → [`references/traps.md`](references/traps.md)
+- 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)
+- 作业骨架 → [`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)
+
+## 看门狗阈值速查
+
+| 任务类型 | 健康检查 | 硬终止 | `-T` |
+|---|---|---|---|
+| 拓扑/绑定探针（实测 20–60 s） | 2 min | 5 min | 300 |
+| `python -m pyqcu --selftest`（实测 ~1 min） | 2 min | 5 min | 300 |
+| `pyqcu.test --quick` 单节点（实测 ~110 s） | 3 min | 8 min | 600 |
+| KUPL 构建（登录节点，实测数分钟） | 5 min | 20 min | — |
+| L24 全局 cache 构建（历史 493.6 s） | 10 min | 20 min | 1200 |
+| L32 cache 构建（历史触发 600 s 硬超时） | 10 min | 25 min | 1800 |
+
+放宽只在有实测依据时进行，并在作业脚本注释里写明来源与余量倍数；收紧不需依据。
+
+## 本技能不覆盖
+
+- KUPL 的并行语义、内核与性能调优：见 [`pyqcu-kupl`](../pyqcu-kupl/SKILL.md)。
+  **本技能只负责"这台机器怎么配"，不重复它的绑定理论。**
+- 仓库构建与测试入口规则：见 [`pyqcu-testing`](../pyqcu-testing/SKILL.md) 与根 `AGENTS.md`。
+- 其它集群：BSCC（A100）见 [`pyqcu-env-bscc`](../pyqcu-env-bscc/SKILL.md)，
+  AC9R（DCU）见 [`pyqcu-env-ac9r`](../pyqcu-env-ac9r/SKILL.md)。
+
+## 维护约定
+
+本集群软件栈变化（HPCKit 版本、节点型号、NUMA 布局、Python/torch 版本）后必须：
+
+1. 提交 `scripts/nsls_probe.sh` 重测；
+2. 把新值写进 `references/environment-facts.md` 并按需同步本文件的「实测基线」；
+3. 重跑门禁：
+
+```bash
+python -B skills/pyqcu-docs/scripts/audit-docs-skills.py
+bash skills/pyqcu-form/form-audit.sh
+git diff --check
+```
+
+否则技能会把过期数字当成当前契约——本集群的登录节点与计算节点拓扑不同，最容易
+在这里留下错误结论。
