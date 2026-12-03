@@ -641,6 +641,75 @@ export OPAL_PLUGIN_PATH="$HOME/miniforge3/lib/openmpi"
 unset PMIX_PREFIX
 ```
 
+**坑 4 — MPI 走了 CUDA device-aware 路径，多 rank 慢 66–96 倍（`2026-12-03` 定位并根治）**
+
+这是本项目在 AC9R 上**最贵的一个坑**：没有任何报错、迭代数与真残差完全正确，
+只有墙钟慢两个数量级，因此长时间被误判成「MPI 扩展性本身差」「kernel 效率低」
+「每 dslash 12 处 stream sync」。
+
+### 症状
+
+同一份代码、同一 gauge、同 atol，仅改变 rank 数：
+
+| rank | solve 墙钟 | 每迭代 | 迭代数 | 真残差 |
+|---|---|---|---|---|
+| 1 | **0.2805 s** | 15.6 ms | 18 | 4.5107e-07 |
+| 2 | **20.8365 s** | 1096 ms | 19 | 2.3579e-07 |
+| 4 | **29.5484 s** | 1477 ms | 20 | 1.1118e-07 |
+
+**迭代数与真残差在 1/2/4 rank 之间逐位相同** —— 所以不是数值问题，是数据路径。
+（注：迭代数 18/19/20 的差异是另一个独立缺陷，见「split 算符错误」一节。）
+
+### 根因：三重检查都说「可以」，实际不行
+
+1. OpenMPI 随包的 `mpi-ext.h` **存在**且定义 `MPIX_CUDA_AWARE_SUPPORT 1`
+   → `qcu_mpi_compile_cuda_aware()` 返回 true。
+2. DTK 的 CUDA 兼容层把 HIP 指针报告为 `cudaMemoryTypeDevice`
+   → `qcu_cuda_pointer_is_device()` 也说 "device"。
+3. 于是 OpenMPI 走 **CUDA mpiext 路径**去处理一个它的 ROCm 传输**无法解引用**的指针，
+   每个 halo slice 都退回 host/BAR bounce。
+
+**注意方向：`device_mpi = true` 才是慢的那一边，pinned-host 才是快的。**
+
+### 修法（已落到 `cpp/cuda/qcu/include/lattice_mpi.h`）
+
+ROCm 构建下**默认不走 device-aware**；显式 `PYQCU_MPI_DEVICE_AWARE=1` 仍可强行启用
+（且仍受 vendor capability bit 守卫），以便继续测试那条坏路径。
+
+```cpp
+// 检测 ROCm 构建（OpenMPI 编译时带 ROCm 支持）
+inline bool qcu_mpi_build_has_rocm_ext() {
+#if defined(OMPI_HAVE_MPI_EXT_ROCM)
+  return true;
+#else
+  return false;
+#endif
+}
+
+// 默认值计算里：ROCm 构建且未被显式打开 → 置 0
+if (value != 0 && qcu_mpi_build_has_rocm_ext() && !forced_on) value = 0;
+```
+
+### 实测收益（job 74814514，真实 LIME 24³×64，c128，Clover Schur BiCGStab，
+`atol=1e-6`，warmups 2 / repeats 3，一卡一 rank，默认环境）
+
+| rank | auto（device-aware，坏） | pinned-host | 加速 | 迭代数 / 真残差 |
+|---|---|---|---|---|
+| 1 | 0.2805 s | 0.2805 s | 1.00× | 18 / 4.5107e-07 |
+| 2 | 20.8365 s | **0.3148 s** | **66.2×** | 19 / 2.3579e-07（逐位相同）|
+| 4 | 29.5484 s | **0.3081 s** | **95.9×** | 20 / 1.1118e-07（逐位相同）|
+
+### 诊断要点（避免再次误判）
+
+- **判据**：若「迭代数与真残差跨 rank 一致、但墙钟劣化两个数量级」，
+  直接查 `PYQCU_MPI_DEVICE_AWARE` / `qcu_mpi_device_aware()` 的返回值，
+  而不是去数 `cudaStreamSynchronize` 或怀疑 kernel。
+- **验证方式**：`PYQCU_MPI_DEVICE_AWARE=0` 跑一次即可对比；
+  两者数值输出必须逐位相同，否则说明还有别的问题。
+- **不要**因为 `mpi-ext.h` 存在或 capability bit 为 1 就相信 CUDA-aware 可用；
+  ROCm 构建下这两个检查都不可信。
+
+
 #### Cython 桥：不能用 `setup.py`，用 cython + g++ 两步
 
 `python setup.py build_ext --inplace` 在本机因**纯打包元数据**失败，与 DCU 无关：
