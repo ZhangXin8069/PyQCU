@@ -1,0 +1,353 @@
+# 边界相位（hop sign）的形式化定义
+
+本文给出 PyQCU 中「四方向作用量周期性条件」的数学定义、存储布局与各后端的接线状态。
+所有公式都与源码逐一对应，行号于 2026-12-03 在当前工作树逐条核对。
+
+---
+
+## 1. 物理约定
+
+每个方向 $\mu \in \{x, y, z, t\}$ 有一个相位
+
+$$
+p_\mu \in \{+1, -1\}
+$$
+
+| 值 | 边界 |
+|---|---|
+| $p_\mu = +1$ | 周期 |
+| $p_\mu = -1$ | 反周期 |
+
+常见配置：
+
+$$
+p = (1, 1, 1, -1) \quad\Longleftrightarrow\quad \text{QUDA 的 \texttt{t\_boundary} = -1}
+$$
+
+时间方向反周期是有限温度费米子的标准选择；三个空间方向保持周期。
+
+---
+
+## 2. Wilson 跳跃项
+
+Wilson–Clover 算符
+
+$$
+(D\psi)(n) \;=\; \psi(n)
+\;-\;\kappa \sum_{\mu}\Big[
+(1-\gamma_\mu)\,U_\mu(n)\,\psi(n+\hat\mu)
+\;+\;(1+\gamma_\mu)\,U_\mu^{\dagger}(n-\hat\mu)\,\psi(n-\hat\mu)
+\Big]
+$$
+
+边界相位**只乘在跨越全局边界的那个跳跃上**：内部跳跃（包括 MPI 进程之间的 halo
+交换）不受影响。这一点是理解整个设计的关键——相位属于「拓扑边界」，不属于
+「数据分布边界」。
+
+---
+
+## 3. hop sign 的定义
+
+设
+
+- $G_\mu$ —— $\mu$ 方向的**网格进程数**（`params[_GRID_X_ + mu]`）
+- $r_\mu$ —— 当前 rank 在 $\mu$ 方向的**坐标**（由 `params[_NODE_RANK_]` 解码得到）
+
+定义后向与前向的两个符号：
+
+$$
+s_\mu^{\text{back}}(r) \;=\;
+\begin{cases}
+p_\mu, & G_\mu = 1 \ \text{或}\ r_\mu = 0 \\[2pt]
++1, & \text{否则}
+\end{cases}
+$$
+
+$$
+s_\mu^{\text{fwd}}(r) \;=\;
+\begin{cases}
+p_\mu, & G_\mu = 1 \ \text{或}\ r_\mu = G_\mu - 1 \\[2pt]
++1, & \text{否则}
+\end{cases}
+$$
+
+$G_\mu = 1$ 时该方向没有分域，两个边界都是全局边界，所以两个符号都取 $p_\mu$。
+
+### 源码
+
+`cpp/cuda/qcu/include/boundary_phase.h:115` `fill_params_hop_signs()`：
+
+```cpp
+const int last            = grid[dim] - 1;
+const bool back_at_edge   = grid[dim] == 1 || coord[dim] == 0;
+const bool forward_at_edge= grid[dim] == 1 || coord[dim] == last;
+const int  value          = phase[dim] < 0 ? -1 : 1;
+
+params[_HOP_SIGN_BASE_ + 2 * dim + _HOP_BACK_]    = back_at_edge    ? value : 1;
+params[_HOP_SIGN_BASE_ + 2 * dim + _HOP_FORWARD_] = forward_at_edge ? value : 1;
+```
+
+（变量声明在 `:128-129`，`value` 在 `:131`，两条写入在 `:132-135`。）
+
+---
+
+## 4. 施加方式
+
+本节分两部分：**物理定义**（边界条件属于哪一段跳跃）与**实现**（代码实际修改哪个量）。
+两者在代数上等价，但不是同一件事，混起来讲会导出错误的心智模型。
+
+### 4.1 物理定义：相位属于 link
+
+边界条件是**规范 link 的属性**，不是费米子的属性。在第 2 节的跳跃项中代入
+
+$$
+U_\mu(n) \;\longrightarrow\; \tilde U_\mu(n) \;=\; \sigma_\mu^{\text{fwd}}(n)\cdot U_\mu(n),
+\qquad
+U_\mu^{\dagger}(n-\hat\mu) \;\longrightarrow\; \sigma_\mu^{\text{back}}(n)\cdot U_\mu^{\dagger}(n-\hat\mu)
+$$
+
+其中 $\sigma$ 只在该 link 跨越全局边界时取 $p_\mu$。等价写法是定义**有效 link**
+
+$$
+\tilde U_\mu(n) \;=\; \sigma^{\text{fwd}}_\mu(n)\,U_\mu(n)
+$$
+
+于是整条 dslash 用 $\tilde U$ 当作普通周期算符即可。
+
+**$\tilde U$ 不被写回存储**。规范场数据在任何情况下都保持原始值——相位是
+**访问时施加**的，同一个 `U_mu(n)` 在周期与反周期下是同一份字节。
+
+### 4.2 实现：符号被搬到费米子上
+
+因为 $\sigma \in \{+1,-1\}$，有
+
+$$
+\tilde U_\mu(n)\,\psi(n+\hat\mu)
+\;=\;\sigma_\mu^{\text{fwd}}(n)\cdot\big(U_\mu(n)\,\psi(n+\hat\mu)\big)
+\;=\;U_\mu(n)\cdot\big(\sigma_\mu^{\text{fwd}}(n)\,\psi(n+\hat\mu)\big)
+$$
+
+即「对 link 取负」与「对邻居旋量取负」给出同一个数。内核选择后者：
+`get_u()` 读出的 U 原样进入矩阵乘法，**被取负的是 `src`**（邻居旋量缓冲）。
+
+这一选择的代价更低：一次 `negate_vals(src, 12)`（12 个复分量）覆盖该邻居
+对所有色指标的贡献，而改 U 需要在每次 `get_u()` 之后、或在共享缓冲上做。
+
+### 4.3 前向与后向的索引不对称（易错点）
+
+从 **dest 点 $n$** 看，两个方向的 U 与 ψ 位置**不同**。
+下表按方向 $\mu \in \{x,y,z,t\}$ 给出同一套规则，`lat_μ` 指该方向的局部长度
+（源码里分别是 `lat_x` / `lat_y` / `lat_z` / `lat_t`）：
+
+| 方向 | 读取的 link | 读取的 ψ | 取负条件 |
+|---|---|---|---|
+| 后向 | $U_\mu(n-\hat\mu)$ | $\psi(n-\hat\mu)$ | 邻居绕回：`move == lat_μ - 1`（`move_backward` 的返回值） |
+| 前向 | $U_\mu(n)$ | $\psi(n+\hat\mu)$ | ψ 绕回：`move == 1 - lat_μ`（`move_forward` 的返回值） |
+
+**后向时 U 与 ψ 同在 $n-\hat\mu$；前向时 U 在 $n$ 而 ψ 在 $n+\hat\mu$。**
+
+这段不对称来自 dslash 的常规写法：前向项用 $U_\mu(n)$，后向项用 $U_\mu^\dagger(n-\hat\mu)$。
+两个取负条件描述的都是**被读取的那个邻居索引是否绕回**，而不是 link 的索引。
+写代码或写文档时若把两者当成同一个索引，会在分域边界上取错符号。
+
+### 4.4 源码
+
+符号读取（`cpp/cuda/qcu/src/wilson_dslash.cu:42-49`，4 个方向 × 后向/前向两路）：
+
+```cpp
+const int hop_b_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_BACK_] : 1;
+const int hop_f_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_FORWARD_] : 1;
+// ... y, z, t 同理（:44-49）
+```
+
+后向分支（`wilson_dslash.cu:71-81`）：
+
+```cpp
+move_backward(move, x, lat_x);                                          // move = (x-1+L) % L
+tmp_U   = (origin_U + move * lat_y * lat_z * lat_t
+           + (_X_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);              // U 在 n-mu
+tmp_src = (origin_src + move * lat_y * lat_z * lat_t);                  // psi 在 n-mu
+if (hop_b_x < 0 && move == lat_x - 1) {
+  negate_vals(src, _LAT_SC_);                                          // 对 psi 取负，U 不动
+}
+```
+
+前向分支（`wilson_dslash.cu:99-109`）：
+
+```cpp
+move_forward(move, x, lat_x);                                          // move = (x+1) - L 若绕回
+tmp_U   = (origin_U + (_X_ + (parity) * _LAT_CCD_) * lat_xyzt);         // U 在 n（无 move！）
+tmp_src = (origin_src + move * lat_y * lat_z * lat_t);                  // psi 在 n+mu
+if (hop_f_x < 0 && move == 1 - lat_x) {
+  negate_vals(src, _LAT_SC_);                                          // 对 psi 取负，U 不动
+}
+```
+
+`HopPhase` 是**编译期模板参数**，签名见 `cpp/cuda/qcu/include/wilson_dslash.h:6`：
+
+```cpp
+template <typename T, bool ApplyClover, bool HopPhase = false>
+__global__ void wilson_dslash(void *device_U, void *device_src, ...);
+```
+
+第二个模板实参是 **Clover 耦合开关**，不是奇偶（宇称由调用方传入的偏移处理，
+不是模板参数）。`HopPhase` 带默认值 `false`，周期路径（`HopPhase = false`）
+不承担任何运行时分支开销，且符号表达式退化为 `? 1 : 1`，编译期即消去。
+
+同样的三元组也出现在四个 `_recv` 内核上（`wilson_dslash.h:17/25/33` 等），
+它们只有 `template <typename T, bool HopPhase = false>` 两个参数。
+
+### 4.5 一句话总结
+
+物理上边界条件乘在 **link** 上；内核利用 $\pm 1$ 把它搬到**邻居旋量**上，
+**规范场数据从不被修改**，且前向/后向读取的 U 与 ψ 索引位置并不相同。
+
+---
+
+## 5. 存储布局与 ABI 约束
+
+8 个符号 = 4 个方向 × {后向, 前向}。
+
+| 项 | 值 |
+|---|---|
+| 位置 | `params[58 + 2*dim + {_HOP_BACK_=0, _HOP_FORWARD_=1}]` |
+| 值域 | $\{-1, +1\}$ |
+| `_HOP_SIGN_BASE_` | `58` |
+| `_HOP_SIGN_COUNT_` | `8` |
+| `_HOP_PARAMS_SIZE_` | `66` |
+
+宏定义在 `cpp/cuda/qcu/include/define.h:159-163`（`_HOP_PARAMS_SIZE_` 写作
+`(_PARAMS_SIZE_ + _HOP_SIGN_COUNT_)`，`_PARAMS_SIZE_ = 58` 见 `:144`）。
+
+**公开的 `params[58]` ABI 不变**——8 个槽追加在既有 58 槽之后。
+这是刻意的设计约束：`pyqcu/cuda/define.py` 与
+`cpp/cuda/qcu/include/define.h` 的既有约定不能被破坏。
+
+---
+
+## 6. 周期路径的等价性判据
+
+$$
+\text{trivial} \;\Longleftrightarrow\; \forall \mu,\ \forall\, \text{dir} \in \{\text{back}, \text{fwd}\}:\ s_\mu^{\text{dir}} = +1
+$$
+
+### 源码
+
+`cpp/cuda/qcu/include/boundary_phase.h:151` `hop_signs_trivial()`：
+
+```cpp
+inline bool hop_signs_trivial(const int params[_HOP_PARAMS_SIZE_]) {
+  for (int i = 0; i < _HOP_SIGN_COUNT_; ++i) {
+    if (params[_HOP_SIGN_BASE_ + i] < 0) {   // ← 只看 "< 0"，不比较 "!= +1"
+      return false;
+    }
+  }
+  return true;
+}
+```
+
+> **隐含假设（必须满足）**：判据是 `params[...] < 0`，**不是** `!= +1`
+> （`boundary_phase.h:151-158`）。因此任何**非负**值（`0`、`+1`、`2`…）都会被
+> 当成周期。当前它成立只因为两个写入口自己保证了值域：
+> `normalise_boundary_phase()`（`boundary_phase.h:50-59`）只接受 `0/±1`，
+> 其余一律抛 `std::runtime_error`；`set_periodic_hop_signs()`（`:142`）显式写 `+1`。
+> 任何**新增**的 `params[58..65]` 写入通道——尤其是跨进程/跨 ABI 直接复制裸
+> buffer 的路径——都必须经由这两者之一，否则 `hop_signs_trivial()` 会静默地把
+> 非法值当作周期，而错误符号在残差里是看不见的。
+
+成立时走模板实参 `HopPhase = false`：
+
+```cpp
+if (qcu::hop_signs_trivial(set_ptr->host_params)) {
+  wilson_dslash<T, false, false><<<...>>>(...);   // 与加相位前的代码逐位相同
+} else {
+  wilson_dslash<T, false, true><<<...>>>(...);    // 读 params[58..65]
+}
+```
+
+分派点在 `cpp/cuda/qcu/include/lattice_wilson_dslash.h:389`
+（真正的 `if (qcu::hop_signs_trivial(...))`；`:381` 只是注释）。
+
+**硬约束**：`HopPhase = false` 的实例必须与引入相位之前的代码逐位相同。
+任何回归都必须在这里暴露。
+
+---
+
+## 7. 各后端的接线状态
+
+| 后端 | 相位入口 | 状态 |
+|---|---|---|
+| **Torch** | `t_boundary=` / `boundary_phase=` | ✅ 完整（`pyqcu/torch/dslash/_wilson.py:10` `normalize_boundary_phase`，5 项判据） |
+| **KUPL** | 环境变量 `KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t"` | ✅ 完整（`cpp/kupl/qcu/src/lattice_geometry.cpp:52`）；`set_ptrs[81..84]` 通道已实现但 **INACTIVE**（见下） |
+| **CUDA / DCU** | `params[58..65]` | ✅ 完整：单 rank 快路径与多 rank `_recv` 都按 `hop_signs_trivial()` 分派 |
+
+### CUDA 多 rank 已接通
+
+多 rank 不再有硬编码 `false` 的内核。所有跨界 `_recv` 启动都经由
+`launch_wilson_recv<T>(phase, dim, ...)`（`cpp/cuda/qcu/include/wilson_dslash.h:73`，
+内部用 `_QCU_LAUNCH_RECV_` 宏在 `wilson_dslash_<dim>_recv<T, true/false>` 之间选择），
+`phase = !qcu::hop_signs_trivial(set_ptr->host_params)`
+（`lattice_wilson_dslash.h:411`）。
+
+`lattice_wilson_dslash.h` 内共 **16 个**调用点，`phase` 一律作为第一个实参：
+
+| 路径组 | 行号（x / y / z / t） |
+|---|---|
+| split，无 comm | `111 / 145 / 179 / 213` |
+| split，MPI | `305 / 312 / 319 / 326` |
+| 另一组 split | `505 / 537 / 569 / 601` |
+| 另一组 split | `677 / 684 / 691 / 698` |
+
+`_send` 与 `_inside` 不需要相位，这是有意的：`_send` 只是把已应用 gamma 结构的
+旋量拷进 halo buffer，`_inside` 整段跳过跨界 hop，故边界 hop 的 link 乘法只发生在
+`_recv`（见 `lattice_wilson_dslash.h:25-29` 的注释）。
+
+### `set_ptrs[81..84]` 通道：已实现，但当前 INACTIVE
+
+`read_boundary_phase()`（`cpp/kupl/qcu/src/lattice_geometry.cpp:36`）已经实现了完整的
+优先级：**非零的 `set_ptrs[81..84]` > `KUPL_BOUNDARY_PHASE` 环境变量 > 全周期**
+（槽位常量 `kSetPtrsBoundaryPhaseBase = 81`，见
+`cpp/kupl/qcu/include/kupl/lattice_geometry.h:248`）。
+
+它没生效的原因只剩一处：唯一的调用点不传表。
+`cpp/kupl/qcu/src/backend.cpp:34` 写的是
+
+```cpp
+geometry_ = make_geometry(params);
+```
+
+而 `make_geometry` 的第二参数 `const long long *set_ptrs` 默认为 `nullptr`
+（`lattice_geometry.h:244`），于是 `if (set_ptrs != nullptr)` 分支从不进入，
+`phase` 退化为环境变量路径。
+
+次要约束：`81..84` 落在 MG 的 set_ptrs 区间内（`kSetPtrsCoarseBase = 30`、
+`kSetPtrsStrictCoarseBase = 60`、`kSetPtrsStrictHierarchy = 80`、
+`kSetPtrsLegacyLayout = 99`，见 `cpp/kupl/qcu/include/kupl/define.h:61-69`），
+启用前需要先确认它与粗层表布局不冲突。
+
+因此**当前可用的相位入口**只有：KUPL 的环境变量，
+与 CUDA/DCU 的 `params[58..65]`。`set_ptrs` 通道要变成权威入口，
+还差把 `set_ptrs` 从 `applyInitQcu` 一路传到 `make_geometry`。
+
+---
+
+## 8. 与 Laplacian 的区别
+
+3D Laplacian 的原生 kernel（`applyLaplacianQcu`）**是纯周期的**，没有 hop sign 通道：
+`move_forward` / `move_backward` 只做取模。
+
+`pyqcu/torch/tools/_laplacian.py` 的 `boundary_phase` 参数只在 `reference` 后端
+（纯 PyTorch 实现）生效，用于在 Python 侧做反周期对照实验；
+`backend="cuda"` / `"kupl"` 走原生 kernel，不接受非周期相位。
+
+---
+
+## 9. 实现要点小结
+
+1. 相位只作用于**全局边界**，不作用于 MPI 内部 halo。
+2. 符号值域是 $\{-1,+1\}$，所以实现为「取负」而非复数乘法。
+3. `HopPhase` 是编译期模板参数，周期路径零运行时开销。
+4. 8 个槽追加在 `params[58]` 之后，公开 ABI 不变。
+5. `hop_signs_trivial()` 为真时必须与引入相位前逐位相同——这是回归的判定标准。
+6. `hop_signs_trivial()` 用 `< 0` 判断，靠写入口保证值域；新增写入通道必须复用
+   `normalise_boundary_phase()` 或 `set_periodic_hop_signs()`。

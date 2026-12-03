@@ -5,7 +5,7 @@ PyQCU 参考文档。
 > 2026-09-27 迁移：顶层 `examples/` 已迁入 `pyqcu/testing/`。本目录旧报告中若
 > 出现 `examples/...`，应映射为 `pyqcu/testing/...`；现行文档已统一使用新路径。
 
-当前 `docs/` 顶层共有 **61 份 Markdown 文档（含本索引）**。下表只维护文件职责；
+当前 `docs/` 顶层共有 **66 份 Markdown 文档（含本索引）**。下表只维护文件职责；
 权威级别、唯一主责技能和提取边界见
 [`skills/pyqcu-docs/references/project-docs-map.md`](../skills/pyqcu-docs/references/project-docs-map.md)。
 
@@ -51,6 +51,7 @@ PyQCU 参考文档。
 | `cuda_execution_topology.md` | CUDA 生产拓扑：一 Python 进程 = 一 MPI rank = 一 GPU/DCU/GPGPU；`MultiGpuMultigrid` 测试专用例外 |
 | `torch_backend_layout.md` | Torch/CANN 实现目录、顶层公共层、兼容门面与 multigrid 选择器边界 |
 | `api_contract.md` | `pyqcu.api` 的 P0 数据模型/Protocol 与 P1 LinearOperator、统一 Krylov、Torch 迭代和 CUDA/KUPL 原生整次 solve 边界 |
+| `laplacian_eigen.md` | 3D 色空间 Laplacian `6x − Σ_μ(x_{μ+}+x_{μ−})`（负定拉普拉斯）的形式化定义：离散形式与截断误差、周期/反周期边界（原生 kernel 纯周期，反周期只在 `reference` 后端，含 `roll` 方向陷阱与解析判据 `2−2cos(π/L)`）、`[3,Lx,Ly,Lz]` 场与 `[cout,cin,dir,x,y,z]` 规范布局（dir 是第 3 轴）、`params` 的 5 项必要覆盖、reference/CUDA/KUPL 三后端实现与生命周期事务、`laplacian_eigenpairs` + `tr_lanczos(atol)` 本征求解与零模判据、实测逐位对照与精度极限 |
 
 ## MultiGrid 技术参考
 
