@@ -458,3 +458,66 @@ Git 交付规则（与根 `AGENTS.md` 一致）：只暂存本任务文件，禁
 `git add .`；提交消息末尾加 `Co-authored-by: CommandCodeBot <noreply@commandcode.ai>`；
 推送必须同时到 GitLab `origin` 与 `git@gitee.com:zhangxin8069/PyQCU.git`，
 并核验 local/gitlab/gitee/github 四端同一 commit；不改写、不删除已推送标签。
+
+## 0.1.21 发布就绪实测（2026-12-03）
+
+### 门禁结果
+
+```
+$ python -m pyqcu.testing.release_check --offline
+[PASS] sdist exists: dist/pyqcu-0.1.21.tar.gz
+[PASS] sdist no testing: pyqcu/testing is absent
+[PASS] sdist ships pyqcu.test: 22 modules incl. __init__.py
+[PASS] sdist no binaries: no .so/.o/.dylib members
+[PASS] sdist native sources: KUPL and CUDA sources present
+[PASS] sdist no home paths: SOURCES.txt has no absolute home path
+[PASS] sdist Chinese README: README.zh-CN.md is present
+[SKIP] twine check: twine not installed
+[PASS] bilingual blocks: all pages match
+[PASS] docs examples: total: ok=30 skipped=8 failed=0
+[SKIP] sphinx en: sphinx not installed
+[SKIP] sphinx zh: sphinx not installed
+
+10/10 checks passed, 3 skipped
+```
+
+sdist：`pyqcu-0.1.21.tar.gz`，1,149,331 字节，
+sha256 前缀 `5157b6150794f480eaefd5c3`。
+
+### 版本号必须一次改 10 处
+
+`0.1.20` 已占 PyPI，改版本时**同一个提交**必须改完：
+
+| 文件 | 行 |
+|---|---|
+| `pyqcu/__init__.py` | 3 |
+| `pyproject.toml` | 11 |
+| `docs/en/conf.py` | 13 |
+| `docs/zh/conf.py` | 13 |
+| `docs/en/overview.md` | 15 |
+| `docs/zh/overview.md` | 13 |
+| `docs/en/install.md` | 104, 131 |
+| `docs/zh/install.md` | 95, 122 |
+
+**`install.md` 里的 4 条 `assert ... == "0.1.20"` 是最容易漏的**——
+它们是文档安装校验，不同步改就会自相矛盾失败。
+
+`docs/{en,zh}/install.md` 里的 "since 0.1.20" 是**历史陈述**，不要改。
+
+### `release_check` 的两个必备前提
+
+1. **pytest 不能是硬依赖**：`pyqcu/testing/__init__.py` 曾无条件
+   `import pytest`，导致无测试运行器的发布机整个包导入失败，
+   而 `release_check` 就在这个包里。已改可选导入。
+2. **缺工具应报 SKIP 而非 FAIL**：Sphinx/twine 未安装时 `record()`
+   现在接受 `None` 并打印 `SKIP`，否则"没装检测器"看起来和
+   "文档构建失败"一样。
+
+### 仍未验证（不得声称通过）
+
+- `twine check`（twine 未安装）
+- Sphinx HTML 构建 en/zh（sphinx 未安装）
+- `pytest pyqcu/testing`（pytest 未安装）
+- wheel 构建（只做了 sdist）
+- DCU 上的 tier-0（登录节点无设备，3 个 cuda 用例 SKIP）
+
