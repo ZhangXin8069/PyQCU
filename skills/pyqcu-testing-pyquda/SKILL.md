@@ -1360,7 +1360,7 @@ data/tmp/peramb/<同名>.npy
 `report_path` 字段非空。显式 `--report` 仍按给定路径写（不回归）。
 
 ⚠️ **同时修掉的第二个坑**：`run_qcu` 在**每个 rank** 上都返回 perambulator
-（Allreduce 后各 rank 相同），旧代码让所有 rank 都 `np.save` 同一个路径 —— 
+（Allreduce 后各 rank 相同），旧代码让所有 rank 都 `np.save` 同一个路径 ——
 多 rank 时是写竞争。现在只有 `mpi_rank == 0` 写。
 
 #### 1.2 PyQCU 侧 `qcu_torch.json` 的 ERROR

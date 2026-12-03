@@ -764,4 +764,3 @@ PROBE rank=3 localid=3 cvd="0" visible=1 device=0 pci=0000:63:00.0 Z100SM
 | perambulator DCU 驱动 | 同一 abort 根因 |
 | CUDA 边界相位多 rank 路径 | `launch_wilson_recv` 分派未接 |
 | `set_ptrs` 相位通道 | 3 处签名被截断，选择不打通（环境变量已够用） |
-
