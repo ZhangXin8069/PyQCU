@@ -187,13 +187,34 @@ grep -cE '^=== [0-9]' "$SHARE/nsls_probe.out"    # 10
 | 9 调度器 | 计算节点无 `djob`——按设计显式报告，不在作业里伪造 |
 | 10 DONE | — |
 
+## 生产路径上的绑定实测（不只是探针）
+
+探针证明"绑定生效"，下面的数字证明"绑定值得"——同一次分配、同一 gauge/source、
+8 rank × 9 thread、L24、`2x2x2x1`，六个臂背靠背：
+
+| 臂 | iterations | final_true_residual | wall (s) | 相对 |
+|---|---:|---:|---:|---:|
+| 库内绑定 `KUPL_NUMA_BIND=1` | 18 | 6.862e-07 | 0.5906 / 0.5865 | 1.00 |
+| + HBM `local+16` `policy=bind` | 18 | 6.862e-07 | 0.5824 | 0.99 |
+| 不绑定 `KUPL_NUMA_BIND=0` | 18 | 6.862e-07 | 0.9076 / 0.9069 | **1.54** |
+| 不绑定 1 线程 | 18 | 6.862e-07 | 0.8534 | 1.45 |
+
+**迭代数与真残差逐位相同**，所以绑定没有改变数值路径；不绑定慢 **1.54×**，两轮组内
+离散 <1%。**HBM 没有收益**（差 1.4%，在离散内），不要沿用这一条去宣称片上内存有用。
+
+驱动：[`scripts/nsls_binding_bench.sh`](scripts/nsls_binding_bench.sh)；实验设计与
+判读顺序见 [`references/binding-benchmark.md`](references/binding-benchmark.md)。
+注意 `solve_case.py` 内部硬编码 `--bind-to none` 并自己拉起 `mpirun`，所以这条入口
+只能测"库内绑定 vs 不绑定"；配置 A（调度器绑定）要直接调 `kupl_multigrid.py`。
+
 ## 读取分支
 
 - 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
 - 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
 - 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)
 - 会让人误判的 24 个陷阱 → [`references/traps.md`](references/traps.md)
-- 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)
+- 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)、[`scripts/nsls_binding_bench.sh`](scripts/nsls_binding_bench.sh)
+- 绑定实测的设计与判读 → [`references/binding-benchmark.md`](references/binding-benchmark.md)
 - 作业骨架 → [`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)
 
 ## 看门狗阈值速查
