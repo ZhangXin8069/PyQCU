@@ -2,8 +2,10 @@
 
 本文给出 PyQCU stout smearing 的数学定义、SU(3) 指数化的闭式算法、数值保护项
 以及四个后端（Torch / KUPL / CUDA / DCU）的一致性约束。公式与
-`cpp/kupl/qcu/src/lattice_stout.cpp`、`cpp/cuda/qcu/src/lattice_stout.cu`、
-`pyqcu/torch/smear/_stout.py` 逐项对应。行号于 2026-12-03 在当前工作树逐条核对。
+`cpp/kupl/qcu/src/lattice_stout.cpp`（399 行）、`cpp/cuda/qcu/src/lattice_stout.cu`（511 行）、
+`pyqcu/torch/smear/_stout.py` 逐项对应。行号于 2026-12-03 在当前工作树逐条核对；
+KUPL 侧行号已计入 `stout_su3_exponential`（`:146-237`）之前新增的
+small-$\lvert Q\rvert$ 分支（`:179-190`，约 +24 行）。
 
 ---
 
@@ -35,6 +37,8 @@ $\exp(Q) \in SU(3)$ 当 $Q$ 反厄米且无迹）。
 
 ### 2.1 定义
 
+用两个待定的共轭因子 $F^{(f)}$、$F^{(b)}$ 写出 staple 的骨架：
+
 $$
 S_\mu(x) \;=\; \sum_{\substack{\nu \neq \mu \\ \nu \neq d_{\text{ignore}}}}
 \Big[\;
@@ -44,20 +48,42 @@ S_\mu(x) \;=\; \sum_{\substack{\nu \neq \mu \\ \nu \neq d_{\text{ignore}}}}
 \Big]
 $$
 
-两个共轭因子 $F^{(f)}$、$F^{(b)}$ **由 `staple_convention` 一起决定**，
-且必须同时切换（只改一个会把 staple 劈成两种约定，实测残留 $1.6\times10^{-1}$）：
+两个因子**由 `staple_convention` 一起决定**，且必须同时切换
+（只改一个会把 staple 劈成两种约定，实测残留 $1.6\times10^{-1}$）：
 
 | 约定 | $F_\nu^{(f)}$（forward 第三因子） | $F_\nu^{(b)}$（backward 第一因子） | 规范协变 |
 |---|---|---|---|
 | `"quda"`（**默认**） | $U_\nu(x+\hat\mu)^{\dagger}$ | $U_\nu(x-\hat\nu)^{\dagger}$ | ✅ |
 | `"legacy"` | $\overline{U_\nu(x+\hat\mu)}$ | $\overline{U_\nu(x-\hat\nu)}$ | ❌ |
 
+代入后即得两支完整的 staple 和：
+
+$$
+S_\mu^{\text{quda}}(x) \;=\; \sum_{\nu}' \Big[\;
+U_\nu(x)\,U_\mu(x+\hat\nu)\,U_\nu(x+\hat\mu)^{\dagger}
+\;+\;
+U_\nu(x-\hat\nu)^{\dagger}\,U_\mu(x-\hat\nu)\,U_\nu(x-\hat\nu+\hat\mu)
+\Big]
+$$
+
+$$
+S_\mu^{\text{legacy}}(x) \;=\; \sum_{\nu}' \Big[\;
+U_\nu(x)\,U_\mu(x+\hat\nu)\,\overline{U_\nu(x+\hat\mu)}
+\;+\;
+\overline{U_\nu(x-\hat\nu)}\,U_\mu(x-\hat\nu)\,U_\nu(x-\hat\nu+\hat\mu)
+\Big]
+$$
+
+其中 $\sum_\nu'$ 是 $\nu \neq \mu$ 且 $\nu \neq d_{\text{ignore}}$ 的求和。
+
 $\overline{A}$ 表示**逐元素复共轭**（不是厄米共轭 $A^\dagger$）。
-$A^\dagger = \overline{A}^{T}$，所以两支之间只差**一个转置**。
+$A^\dagger = \overline{A}^{T}$，所以两支之间只差**一个转置**——
+而正是这个转置决定了规范协变性的有无。
 
 源码：`cpp/kupl/qcu/src/lattice_stout.cpp:108-116`（forward）与 `:123-132`（backward），
 选择器是 `quda_staple ? StapleFactor::kAdjoint : StapleFactor::kConjugate`
 （`StapleFactor` 定义见 `:59`，`kAdjoint` 语义见 `:53`）。
+注意两处的三元条件表达式**字面相同**（`:115` 与 `:131`），这是「必须同时切换」的代码保证。
 
 ### 2.2 为什么这取决于布局
 
@@ -89,12 +115,15 @@ else:
 
 | 判据（$4^4$ 随机 SU(3)，$n_{\text{step}}=1$，$\rho=0.12$） | `"quda"` | `"legacy"` |
 |---|---|---|
-| 规范协变性破坏（相对误差） | **$3.5\times10^{-16}$**（c128） | $2.6\times10^{-1}$ |
-| 与 Torch 参考的差 | $O(10^{-16})$ / $O(10^{-7})$ | 同量级（两后端同用 legacy 时自洽） |
-| 单位 link 是不动点（$n_{\text{step}}=1,2,3$） | ✅ $\max|S-I| = 0$ | ✅ $\max|S-I| = 0$ |
+| 规范协变性破坏（相对误差） | **$3.115\times10^{-16}$**（c128） | $2.613\times10^{-1}$ |
+| 与 Torch 参考的差 | $O(10^{-16})$（c128）/ $O(10^{-7})$（c64） | 同量级（两后端同用 legacy 时自洽） |
+| 单位 link 是不动点 | ✅ $\max|S-I| = 0$（$n_{\text{step}}=1,2,3$，Torch/KUPL；CUDA 覆盖到 $n_{\text{step}}=2$） | ✅ 同左（两支都精确不动点） |
 
-规范协变性一列与 CUDA 门的实测一致（`"quda"` $3.115\times10^{-16}$、
-`"legacy"` $2.613\times10^{-1}$）。
+表中规范协变性两列直接取自 CUDA 门 88 断言中的 `rel_err_covariance`
+（c128 `convention=quda` = 3.1148e-16，`convention=legacy` = 2.6131e-01），
+不是另一次独立测量。注意 `"legacy"` 的最小二乘拟合对**两后端自洽**，
+所以「与 Torch 参考的差」在 legacy 下依然很小——这正是它危险的地方：
+错得一致，就不会被跨实现对照发现。
 
 **结论**：`"quda"` 是默认值，也是物理上正确的那一支；`"legacy"` 保留只是为了能
 逐位复现历史结果（它仍与 Torch 的 `legacy_staple` 路径逐位一致）。新代码不应使用
@@ -252,17 +281,25 @@ if (small_q) {
 }
 ```
 
-（`lattice_stout.cpp:179-190`；Torch 侧的对应实现是 `_stout.py:233` 的
-`small_q = c1 < 1e-12` 与 `:259-266` 的 `torch.where(small_q, ...)`。）
+（`lattice_stout.cpp:179-190` 是上面这段的完整形态；Torch 侧的对应实现是
+`_stout.py:233` 的 `small_q = c1 < torch.tensor(1e-12, ...)` 与 `:259-266` 的
+`torch.where(small_q, ...)`，其中 `:266` 的 `parity = parity & ~small_q`
+保证 $c_0<0$ 的共轭分支不去翻转这些格点。）
 
-**实测（当前工作树，c64，$4^4$ 单位 link）**：
+**实测（当前工作树，c64，$4^4$ 与 $8^3\times16$ 单位 link）**：
 
-| 精度 / 后端 | $n_{\text{step}}=1$ | $n_{\text{step}}=2$ | $n_{\text{step}}=3$ |
+| 后端 | $n_{\text{step}}=1$ | $n_{\text{step}}=2$ | $n_{\text{step}}=3$ |
 |---|---|---|---|
 | Torch（`quda` 与 `legacy` 各测） | `0.000e+00` | `0.000e+00` | `0.000e+00` |
 | KUPL（`quda`） | `0.000e+00` | `0.000e+00` | `0.000e+00` |
+| CUDA（`quda`，来自 88 断言门） | `0.000e+00` | `0.000e+00` | 未覆盖 |
 
-即单位 link 现在是**精确不动点**，两端逐位相同。历史上"单位场 → $2/3$"的观测
+CUDA 一行取自 `gate.json` 的 `max_abs_vs_input`（c64 / c128、
+$d_{\text{ignore}} \in \{3,4\}$、$n_{\text{step}} \in \{1,2\}$，全为 `0.0`，
+判据 `== 1e-30`）；该门没有跑 $n_{\text{step}}=3$，故该格标"未覆盖"而不臆测。
+
+即单位 link 现在是**精确不动点**，Torch / KUPL / CUDA 三者逐位相同。
+历史上"单位场 → $2/3$"的观测
 （例如 `logs/v202612031641.txt` 的 `identity gauge -> 2/3` 一条）属于修复前的行为，
 已被本表取代，不应再作为验收判据。
 
@@ -332,49 +369,74 @@ $$
 
 ### 8.1 契约
 
-| 后端 | 角色 |
-|---|---|
-| **Torch**（`_stout.py`） | **参考实现**，约定以此为准 |
-| **KUPL**（`lattice_stout.cpp`） | 必须与 Torch 数值一致 |
-| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见 |
-| **DCU** | 与 CUDA 同一份源码（`build-dcu.sh` 走 `cpp/cuda/qcu/make-dcu.sh`），能力同 CUDA |
+| 后端 | 角色 | 多 rank |
+|---|---|---|
+| **Torch**（`_stout.py`） | **参考实现**，约定以此为准 | ✅ |
+| **KUPL**（`lattice_stout.cpp`） | 必须与 Torch 数值一致 | ✅（`gauge_halo_` 每步重建） |
+| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见；**仅 `1x1x1x1`** | ❌ 显式抛错 |
+| **DCU** | 与 CUDA 同一份源码（`build-dcu.sh` 走 `cpp/cuda/qcu/make-dcu.sh`），能力同 CUDA | ❌ 同 CUDA |
 
-CUDA 侧现在是**真实现**，不是 ABI 占位。`nm -D pyqcu/cuda/libqcu.so | grep -c stout`
-= **7**（`applyStoutSmearQcu`、`apply_stout_smear<float|double>`、
-`stout_smear_step<float|double>`、两个 `__device_stub__` 实例），
-KUPL 侧为 1（`applyStoutSmearQcu`）。历史文档中"CUDA/DCU 无 stout kernel（有意缺失）"
-与 `nm -D | grep -c stout = 0` 的说法已失效。
+CUDA 侧现在是**真实现**，不是 ABI 占位。`nm -D pyqcu/cuda/libqcu.so | grep -ci stout`
+= **7**（`grep` 需带 `-i`：`applyStoutSmearQcu` 的 S 是大写，纯 `grep -c stout` 只得 **6**）。
+七个符号分别是 `applyStoutSmearQcu`、`apply_stout_smear<float|double>`、
+`stout_smear_step<float|double>`、两个 `__device_stub__` 实例：
+
+```
+T applyStoutSmearQcu
+W qcu::apply_stout_smear<double>   W qcu::apply_stout_smear<float>
+V qcu::stout_smear_step<double>    V qcu::stout_smear_step<float>
+W qcu::__device_stub__stout_smear_step<double>
+W qcu::__device_stub__stout_smear_step<float>
+```
+
+KUPL 侧为 1（`applyStoutSmearQcu`，`nm -D pyqcu/kupl/libqcu.so | grep -c Stout`）。
+历史文档中"CUDA/DCU 无 stout kernel（有意缺失）"与 `nm -D | grep -c stout = 0`
+的说法已失效，不应再引用。
 
 **CUDA stout 的限制：进程网格必须是 `1x1x1x1`。**
 `cpp/cuda/qcu/src/lattice_stout.cu:426-436` 检查 grid 乘积，
 非 1 时抛 `RuntimeError`（kernel 的每个 hop 都在局部格内绕回，分解后的规范场会
 跨 rank 边界取错邻居）。`pyqcu/cuda/stout.py` 的模块文档也写明了这一点，
-并且不掩盖它。
+并且不掩盖它——`pyqcu/cuda/stout.py:143-146` 在 Python 侧先做同样的
+`grid != [1,1,1,1]` 检查，两处口径一致。
+
+因此 CUDA/DCU 的 stout **不是**「功能缺失」，而是「单 rank 可用、多 rank 未接通」：
+$64^3\times128$ 这类生产规模若走 MPI 分域，stout 必须回落到 KUPL 或 Torch。
+这比旧文档「无 stout kernel」的说法更准确，也是本节其余数据的适用边界。
 
 ### 8.2 CUDA vs Torch（当前有效数据）
 
 CUDA 门的实测：**88 项断言全过，`failures` 为空**
 （记录 `data/tmp/quda-pyqcu/stoutgate/gate.json`，判据
-`status=PASS, assertions=88`）。
+`status=PASS, assertions=88`；该文件里的 88 条 `records` 与汇总行的
+`assertions: 88` 一致，且每条都是 `status: PASS`）。
+
+按 `metric` 分布：`rel_err_cuda_vs_torch` 24、`unitarity_max` 24、
+`max_abs_vs_input` 20、`rel_err_covariance` 8、`rel_err_vs_torch` 8、
+`max_abs_mu3` 4。
 
 | 精度 | 场景 | CUDA vs Torch `rel_err` | 判据 |
 |---|---|---|---|
-| c64 | $4^4$ 与 $8^3\times16$ | 9.6e-08 ~ 1.9e-07 | < 1e-05 |
-| **c128** | $4^4$ 与 $8^3\times16$ | **1.7e-16 ~ 3.4e-16** | < 1e-12 |
+| c64 | $4^4$ 与 $8^3\times16$ | 9.58e-08 ~ 1.88e-07 | < 1e-05 |
+| **c128** | $4^4$ 与 $8^3\times16$ | **1.71e-16 ~ 3.44e-16** | < 1e-12 |
 
-其余三组断言：规范协变性（`"quda"`）1.6e-07（c64）/ 3.1e-16（c128）；
-单位 link 逐位保留（`max_abs_vs_input == 0`，判据 `== 1e-30`）；
-`dir_ignore=3` 的被忽略方向逐位透传。
+其余三组断言：规范协变性（`"quda"`）1.56e-07 ~ 1.57e-07（c64）/
+3.11e-16 ~ 3.14e-16（c128）；`"legacy"` 对照为 2.59e-01 ~ 2.61e-01
+——**按设计就该很大**（该项判据是 `> 0.01`，即「确认它确实破坏协变性」）；
+单位 link 逐位保留（`max_abs_vs_input == 0`，判据 `== 1e-30`，共 20 项全为 `0.0`）；
+`dir_ignore=3` 的被忽略方向逐位透传（`max_abs_mu3 == 0.0`，4 项）。
 
 覆盖矩阵：$d_{\text{ignore}} \in \{3,4\} \times n_{\text{step}} \in \{1,2\}
 \times \rho \in \{0.12, 0.2\}$（$8^3\times16$ 只跑 $\rho=0.12$），
-c64 与 c128 各一遍。
+c64 与 c128 各一遍。另有 `nstep=0` 与 `nstep=2` 的边界项。
 
 ### 8.3 KUPL vs Torch（待重跑）
 
 本节此前的"151 项断言全过"及其 c64 / c128 数值**已失效**：
 那批测量早于 small-$\lvert Q\rvert$ 分支的引入（`lattice_stout.cpp` 因此增加了
-约 24 行），行号与结论都需要重新生成。
+约 24 行，`stout_su3_exponential` 从 `:146` 起、全函数到 `:237`），
+行号与结论都需要重新生成。**不要把 151 这个数字再当作当前证据**——
+目前唯一有完整记录且可复引的是第 8.2 节的 **CUDA 88 项断言**。
 
 **当前可引用的 KUPL 数据只有**：单位 link 不动点 `max|S-I| = 0.000e+00`
 （$n_{\text{step}}=1,2,3$，c64，见第 5 节）。完整的 KUPL vs Torch 对照表
@@ -387,10 +449,17 @@ c64 约 1e-07、c128 约 1e-16。
 
 ### 8.4 幺正性
 
-| 精度 | 实测 | 判据 |
+CUDA 门的 88 项断言里，`unitarity_max` 共 24 项（c64 / c128 各 12 项），
+即 $\max|U^\dagger U - I|$，全部 PASS（判据 c64 < 1e-05、c128 < 1e-12）：
+
+| 精度 | 实测（`unitarity_max`） | 判据 |
 |---|---|---|
-| c64 | 5.96e-07 ~ 1.07e-06 | < 1e-05 |
-| c128 | 5.75e-14 ~ 8.32e-13 | < 1e-12 |
+| c64 | 4.77e-07 ~ 9.54e-07 | < 1e-05 |
+| c128 | 4.57e-14 ~ 8.10e-13 | < 1e-12 |
+
+（此表取自 `data/tmp/quda-pyqcu/stoutgate/gate.json` 的同一批 88 项断言。
+早前此处写的 5.96e-07 ~ 1.07e-06（c64）与 5.75e-14 ~ 8.32e-13（c128）
+来自已被 small-$\lvert Q\rvert$ 分支取代的旧批次，不再引用。）
 
 ---
 

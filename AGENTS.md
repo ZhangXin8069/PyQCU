@@ -101,6 +101,23 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   研究测试在 `pyqcu.testing`（仅 checkout，安装用户没有该包）；**不得在 `pyqcu/testing`
   新增正式用例**。非正式套件的函数在 `pyqcu/testing/__init__.py`，
   `pyqcu/testing/*/conftest.py` 手动取消注释要运行的测试。
+- **跨后端正确性对照必须走 `pyqcu.test`（硬性）**：任何「后端 A 与后端 B 是否一致」
+  的结论——迭代数、真残差、解向量、dslash 输出——**默认且优先**用
+  `python -m pyqcu.test --only <tag> --lattice-size ... --lattice-grid ...
+  --backend ... --solver ...` 产出，不得先手搓 benchmark 脚本。
+  理由：`pyqcu.test` 已有跨后端统一判据（`policy.py` 的 `CRITERIA`）、
+  独立真残差重算、SKIP 与 PASS 的严格区分、以及 CSV/JUnit/Markdown 台账；
+  手工脚本很容易把「SKIP」读成「PASS」，或把自报残差当成独立验证。
+  现成的求解用例是 `<backend>/solve/bistabcg`、`<backend>/solve/cg`，
+  dslash 用例是 `<backend>/dslash/{wilson,clover,parity}`，`--list` 为准。
+  **只在这些用例确实没有覆盖目标时才写脚本**，并在报告里写明为什么
+  `pyqcu.test` 不适用。
+
+  **已知边界**：`kupl/solve/bistabcg` 与 `cuda/solve/bistabcg` 在
+  `MPI_COMM_WORLD` 大小 > 1 时会以 `mpi_single_rank` SKIP。这不是后端缺 MPI 能力，
+  而是这些用例拿**全格点 numpy 参考**作对照，而该参考不做 halo 交换。要测多 rank
+  一致性，用 `<backend>/dslash/*` 用例（支持分域）或显式写明「以单 rank 为基线、
+  多 rank 用解向量相对差判据」的专项脚本，并在报告中标注判据来源。
 - **CUDA 生产执行拓扑**：一个 Python 进程对应一个 MPI rank、对应一张 GPU/DCU/GPGPU。跨设备并行必须走 MPI 多进程格点分域；生产驱动不得在一个 Python 进程内创建多 GPU worker，也不得让 rank 数超过设备数后把共享设备当作加速路径。DCU/GPGPU 程序遵循同一进程-rank-设备映射。
 - **多 GPU 测试专用例外**：`pyqcu/cuda/_multi_gpu.py`（`MultiGpuMultigrid`）是显式 opt-in 的测试/基准驱动，不会在导入 `pyqcu` 时自动构造或启动。它在一个单 MPI rank 进程内用 N 线程分别绑定 N 张设备，每线程执行完整 Legacy MG，不是一次 solve 的跨卡分域；除非任务明确要求多卡一致性或吞吐测试，新 CUDA 程序不得使用。该测试驱动仍须保证每线程独立 `params/argv/set_ptrs`（`_SET_INDEX_` 各自从 0 计数）；Cython 桥的 `nogil` 调用与 pxd 声明规则保持不变。
 - **求解器停机语义（dev87 起）**：`applyCloverMultigridQcu` 主循环停机为相对判据 rn²<atol²·‖b__o‖²，且单 rank 每 50 迭代做周期真残差刷新（reliable-update，防 fp32 递推漂移）；多 rank 刷新未启用。
