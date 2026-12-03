@@ -56,6 +56,39 @@ inline bool qcu_parse_bool_env(const char *name, bool default_value) {
   return default_value;
 }
 
+// ---------------------------------------------------------------------------
+// ROCm/HIP builds: MPIX_CUDA_AWARE_SUPPORT is NOT trustworthy (measured)
+// ---------------------------------------------------------------------------
+// On AC9R (DTK 25.04.2, Hygon Z100SM, gfx906) OpenMPI's shipped mpi-ext.h DOES
+// exist and DOES define MPIX_CUDA_AWARE_SUPPORT 1, so the first branch of
+// qcu_mpi_compile_cuda_aware() returns true.  But the pointers QCU hands to MPI
+// are HIP pointers produced by DTK's CUDA compatibility layer: DTK's
+// cudaPointerGetAttributes() reports cudaMemoryTypeDevice for them, so
+// qcu_cuda_pointer_is_device() also says "device".  OpenMPI then takes the CUDA
+// mpiext path for a pointer its CUDA transport cannot dereference and services
+// every halo slice through a host/BAR bounce.
+//
+// Measured (job 74814514, real LIME 24^3x64 c128, Clover Schur BiCGStab,
+// atol 1e-6, warmups 2 repeats 3, one rank per DCU, default environment):
+//
+//   rank  auto (device-aware, broken)   pinned-host    speedup   iters / true residual
+//   1        0.2805 s                   0.2805 s        1.00x     18 / 4.5107e-07
+//   2       20.8365 s                   0.3148 s       66.2x     19 / 2.3579e-07  (identical)
+//   4       29.5484 s                   0.3081 s       95.9x     20 / 1.1118e-07  (identical)
+//
+// Iterations and the independent true residual are bit-identical between the
+// two transports, so this is purely a data-path defect, not a numerical one.
+// An MPI built with ROCm support must therefore NOT default to the CUDA
+// device-aware path; PYQCU_MPI_DEVICE_AWARE=1 remains an explicit opt-in for
+// experiments (and stays guarded by the vendor capability bit).
+inline bool qcu_mpi_build_has_rocm_ext() {
+#if defined(OMPI_HAVE_MPI_EXT_ROCM)
+  return true;
+#else
+  return false;
+#endif
+}
+
 inline bool qcu_mpi_compile_cuda_aware() {
 #if defined(MPIX_CUDA_AWARE_SUPPORT)
   return MPIX_CUDA_AWARE_SUPPORT != 0;
@@ -78,6 +111,10 @@ inline bool qcu_mpi_device_aware() {
       (std::strcmp(forced, "0") == 0 || std::strcmp(forced, "off") == 0 ||
        std::strcmp(forced, "false") == 0))
     return false;
+  const bool forced_on =
+      forced != nullptr &&
+      (std::strcmp(forced, "1") == 0 || std::strcmp(forced, "on") == 0 ||
+       std::strcmp(forced, "true") == 0 || std::strcmp(forced, "yes") == 0);
 
   // A forced 'on' is still guarded by the MPI vendor capability bit.  This
   // makes a deployment typo fail safe instead of corrupting a host buffer.
@@ -87,6 +124,10 @@ inline bool qcu_mpi_device_aware() {
   int value = cached.load(std::memory_order_acquire);
   if (value < 0) {
     value = qcu_mpi_compile_cuda_aware() ? 1 : 0;
+    // ROCm build: the CUDA mpiext path cannot service HIP device pointers, and
+    // taking it costs one to two orders of magnitude (see the table above).
+    // An explicit opt-in still reaches it so the broken path stays testable.
+    if (value != 0 && qcu_mpi_build_has_rocm_ext() && !forced_on) value = 0;
     cached.store(value, std::memory_order_release);
   }
   return value != 0;
