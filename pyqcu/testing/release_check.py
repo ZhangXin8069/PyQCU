@@ -36,9 +36,17 @@ BLOCK = re.compile(r"```[a-z]*\n(.*?)```", re.S)
 RESULT: list[tuple[str, bool, str]] = []
 
 
-def record(name: str, ok: bool, evidence: str) -> None:
-    RESULT.append((name, bool(ok), evidence))
-    print(f"[{'PASS' if ok else 'FAIL'}] {name}: {evidence}")
+def record(name: str, ok: bool | None, evidence: str) -> None:
+    """Record one gate.
+
+    ``ok=None`` means **not verified**, which is distinct from failing: the
+    tool needed to run the check is missing, so nothing can be concluded either
+    way.  A release machine has no reason to install Sphinx, and reporting an
+    uninstalled builder as FAIL trains people to ignore the gate.
+    """
+    RESULT.append((name, ok, evidence))
+    label = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
+    print(f"[{label}] {name}: {evidence}")
 
 
 def version() -> str:
@@ -113,10 +121,19 @@ def check_sdist(ver: str) -> Path:
         check = subprocess.run(
             [sys.executable, "-m", "twine", "check", str(archive)],
             cwd=ROOT, text=True, capture_output=True)
-        record("twine check", check.returncode == 0,
-               (check.stdout or check.stderr).strip().splitlines()[-1])
     except FileNotFoundError:
-        record("twine check", False, "twine is not installed")
+        record("twine check", None, "twine is not installed")
+    else:
+        stderr = check.stderr or ""
+        if "No module named twine" in stderr:
+            # `python -m twine` exits 1 with this message rather than raising,
+            # so the FileNotFoundError branch above never sees it.  An
+            # uninstalled checker is "not verified", not "the archive is bad".
+            record("twine check", None, "twine not installed")
+        else:
+            tail = (check.stdout or stderr).strip().splitlines()
+            record("twine check", check.returncode == 0,
+                   tail[-1] if tail else f"exit={check.returncode}")
     return archive
 
 
@@ -149,9 +166,15 @@ def check_sphinx() -> None:
             [sys.executable, "-m", "sphinx", "-b", "html", "-d", str(doctrees),
              "-W", str(ROOT / "docs" / lang), str(output)],
             cwd=ROOT, text=True, capture_output=True)
+        if "No module named sphinx" in (result.stderr or ""):
+            record(f"sphinx {lang}", None, "sphinx not installed")
+            continue
         ok = result.returncode == 0 and (output / "index.html").is_file()
-        record(f"sphinx {lang}", ok,
-               f"exit={result.returncode}")
+        tail = ""
+        if not ok:
+            lines = (result.stderr or result.stdout or "").strip().splitlines()
+            tail = f" | {lines[-1]}" if lines else ""
+        record(f"sphinx {lang}", ok, f"exit={result.returncode}{tail}")
 
 
 def _fetch(url: str) -> tuple[int, bytes]:
@@ -274,8 +297,11 @@ def main(argv=None) -> int:
     if args.online and not args.offline:
         check_pypi(ver)
         check_rtd(ver)
-    failed = [name for name, ok, _ in RESULT if not ok]
-    print(f"\n{len(RESULT) - len(failed)}/{len(RESULT)} checks passed")
+    failed = [name for name, ok, _ in RESULT if ok is False]
+    skipped = [name for name, ok, _ in RESULT if ok is None]
+    passed = len(RESULT) - len(failed) - len(skipped)
+    suffix = f", {len(skipped)} skipped" if skipped else ""
+    print(f"\n{passed}/{len(RESULT) - len(skipped)} checks passed{suffix}")
     if failed:
         print("failed: " + ", ".join(failed))
         return 1

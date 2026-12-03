@@ -1,5 +1,15 @@
 from time import perf_counter
-import pytest
+
+# pytest is only needed by the test functions in this module, not by the
+# helper modules under it.  Importing it unconditionally made the whole
+# package unimportable without pytest -- which broke the documented
+# release gate `python -m pyqcu.testing.release_check --offline`, since a
+# release machine has no reason to install a test runner.
+try:
+    import pytest
+except ModuleNotFoundError:  # pragma: no cover - depends on the environment
+    pytest = None
+
 import torch
 from argparse import Namespace
 from pyqcu import lattice, tools
@@ -417,6 +427,8 @@ def test_solver(kind: str = 'clover', method: str = 'bistabcg', kappa: Optional[
 
 def test_matmul():
     if tilelang is None:
+        if pytest is None:
+            return None
         pytest.skip("TileLang is unavailable")
     M_gpu, N_gpu, K_gpu = 1024, 1024, 1024
     M_cpu, N_cpu, K_cpu = 1024, 1024, 1024
