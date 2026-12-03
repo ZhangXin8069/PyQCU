@@ -350,12 +350,204 @@ origin/main == 2066ae78          ← 已推送，非仅本地
 
 ---
 
-## 工作区现状
+## V. 验证工作（这三项已提交但**未验证**，必须在下一批次首先完成）
+
+下面 3 个文件已随本次提交进入历史（commit `ee001fbb` 之后的下一个提交），
+但**都没有经过实测验证**。按仓库纪律，未验证的修复不该当成"已修"，
+因此单列一节，逐项给出**可复制的验证命令**与**判据**。
+
+### V1. `cpp/cuda/qcu/src/wilson_dslash.cu` — 相位符号修复
+
+**改了什么**：`negate_vals` 从 `for (int c0 = 0; c0 < _LAT_C_; c0++)` 循环体内
+移到循环外（`wilson_dslash_t_recv` 的 backward 分支，约 `:1390-1400`）。
+
+**为什么**：在循环体内会每轮重复取反，12 个分量中 5 个（0/2/4/7/10）符号错误。
+仅在 `grid_t >= 2` 触发。
+
+**已验证的**（静态，不需要设备）：
+- 精确扫描 16 处 `negate_vals`，**0 处**仍在颜色循环体内
+- 文件花括号平衡为 0
+
+**未验证的**：编译、运行、物理正确性。
+
+**验证步骤**：
+
+```bash
+# 1) 编译（按 B2 解决配额后）
+bash ./build-dcu.sh
+# 判据：libqcu.so 时间戳晚于 wilson_dslash.cu
+ls -la cpp/cuda/qcu/libqcu.so cpp/cuda/qcu/src/wilson_dslash.cu
+
+# 2) 符号存在
+nm -D cpp/cuda/qcu/libqcu.so | grep -c applyWilsonDslashQcu
+# 判据：>= 1
+
+# 3) 相位为 +1 时，grid_t=1 与 grid_t=2 必须逐元素一致
+python -m pyqcu.test --tier 0 --only cuda/dslash/wilson --lattice-grid 1 1 1 1
+python -m pyqcu.test --tier 0 --only cuda/dslash/wilson --lattice-grid 1 1 1 2
+# 判据：两次都 PASS，且 relative_error 不因 grid_t 变化而改变量级
+
+# 4) 相位为 -1（t 方向）时，grid_t=1 与 grid_t=2 必须一致
+QCU_BOUNDARY_PHASE=-1 python -m pyqcu.test --tier 0 --only cuda/dslash/wilson --lattice-grid 1 1 1 1
+QCU_BOUNDARY_PHASE=-1 python -m pyqcu.test --tier 0 --only cuda/dslash/wilson --lattice-grid 1 1 1 2
+# 判据：两次结果一致。这是唯一能抓住该 bug 的配置
+```
+
+**若步骤 4 失败**：说明修复不完整（可能还有其他 `_recv` 分支错位，
+或 U 侧索引也需同步）。回到 `wilson_dslash.cu` 逐个检查 4 个方向的
+`negate_vals` 与 `get_u` 的相对位置。
+
+**资源**：`--ntasks=2 --cpus-per-task=2 --time=00:20:00`。
+`grid_t=2` 只需 2 rank，**不要用 `2 2 2 2`**（16 rank 超上限）。
+
+---
+
+### V2. `pyqcu/test/_quda_child.py` — 布局转换与 PyQUDA 对象构造
+
+**改了什么**（3 处）：
+
+| 处 | 改前 | 改后 |
+|---|---|---|
+| `_evenodd_split_x` | `source[..., even, :]`（按最后一轴切，撞颜色轴） | `np.take(source, even, axis=t_axis)` |
+| `_gauge_from_quda` | **缺失** | 新增，补全往返 |
+| `LatticeGauge/LatticeFermion` | `LatticeGauge(arr)`（缺 `latt_info`） | `LatticeGauge(info, value=arr)` |
+
+**已离线验证的**（不占 GPU，登录节点可跑）：
+
+```python
+gauge:   (3,3,4,8,8,8,16) → (4,2,16,8,8,4,3,3)   形状 ✓
+fermion: (4,3,8,8,8,16)   → (2,16,8,8,4,4,3)     形状 ✓
+gauge   往返 max|Δ| = 0.0
+fermion 往返 max|Δ| = 0.0
+```
+
+**复现命令**（登录节点，≤120 s）：
+
+```bash
+OMP_NUM_THREADS=2 python3 -c "
+import sys, importlib.util
+sys.path.insert(0,'.')
+import numpy as np
+spec = importlib.util.spec_from_file_location('qc','pyqcu/test/_quda_child.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+lat=[8,8,8,16]; rng=np.random.default_rng(7)
+u = rng.standard_normal((3,3,4,*lat)) + 1j*rng.standard_normal((3,3,4,*lat))
+f = rng.standard_normal((4,3,*lat)) + 1j*rng.standard_normal((4,3,*lat))
+print('gauge 往返:', float(np.max(np.abs(m._gauge_from_quda(m._gauge_to_quda(u,lat),lat)-u))))
+print('fermion 往返:', float(np.max(np.abs(m._fermion_from_quda(m._fermion_to_quda(f,lat),lat)-f))))
+"
+# 判据：两个数都必须是 0.0（不是 1e-16 —— 纯重排不该有舍入）
+```
+
+**未验证的**：放进真正的 PyQUDA 对象后能否被 `loadGauge`/`dslash` 接受。
+被 B3 的 `torch.uint16` 挡住，**B3 解决前无法验证**。
+
+**验证步骤**（B3 解决后）：
+
+```bash
+python -m pyqcu.test --tier 0 --only quda/dslash/wilson \
+  --backend quda --lattice-size 8 8 8 16 --dtype c64 --mass 0.17
+# 判据：PASS，且 observations.scale_real ≈ -kappa（scale_error ≤ 1e-3）
+```
+
+**易错点**：`dslashQuda` 返回 `+H_hop·b`（无 κ、无负号），
+`give_wilson(with_I=False)` 返回 `-κ·H_hop·b`。所以比较标量是 **`-κ`**，
+符号错了说明布局或约定有一处反了。
+
+---
+
+### V3. `pyqcu/test/quda_qcu.py` — `cannon` → `cann`
+
+**改了什么**：3 处 `from .. import cannon` / `cannon.torch` → `cann`。
+真实模块名是 `pyqcu.cann`（NPU 兼容层），`cannon` 不存在。
+
+**未验证的**：改动后的 `run_solve_bistabcg` / `run_dslash_wilson`
+从未走完过一次完整路径（每次都被下一个缺陷挡住）。
+
+**验证步骤**（不需要设备，验证"模块能导入且 runner 可调用"）：
+
+```bash
+OMP_NUM_THREADS=2 python3 -c "
+import sys; sys.path.insert(0,'.')
+from pyqcu.test import quda_qcu
+print('probe:', quda_qcu.probe())        # 不应抛异常
+print('导出:', quda_qcu.__all__)
+"
+# 判据：不抛 ImportError；probe 返回 dict 且含 available/token/reason
+
+python -m pyqcu.test --check
+# 判据：selfcheck 20/20 PASS（已在本会话验证过一次）
+```
+
+**已知的完整路径缺陷链**（都修了，但从未一次性跑通）：
+1. `cannon` → `cann`（V3）
+2. `source[..., even, :]` → `np.take`（V2）
+3. `LatticeGauge(arr)` → `LatticeGauge(info, value=arr)`（V2）
+4. `torch.uint16`（**B3，未修，环境问题**）
+
+**验证顺序要求**：必须先 B3，否则 1–3 的修复永远拿不到端到端确认。
+
+---
+
+### V4. 三个 runner 的 observations 键必须与判据对齐
+
+**背景**：`policy.RESIDUAL_GATES['quda_solve']` 要求
+`relative_residual`、`iterations`、`reference`、`residual_recomputed`；
+`quda_dslash` 要求 `relative_error`、`reference`、`scale_error`。
+
+**已做的**：`run_solve_bistabcg` 里加了 `residual_recomputed=True`。
+
+**未验证的**：真实运行时这些键是否都能产生非 `None` 值。
+`iterations` 来自子进程 `payload.get("iterations")`，若 QUDA 未返回
+就会是 `None`，而判据 `{"gt": 0}` 会失败。
+
+**验证步骤**：
+
+```bash
+python -m pyqcu.test --tier 0 --only quda/solve/bistabcg quda/dslash/wilson \
+  --backend quda --lattice-size 8 8 8 16 --dtype c64 --mass 0.17 --json /tmp/q.json
+# 判据：
+#   1) 两个 case 的 status 只能是 PASS 或 SKIP，不能是 ERROR
+#   2) 若 PASS，observations 里四个键都非 None
+#   3) 若 SKIP，skip_token 必须在 policy.SKIP_TOKENS 里
+python3 -c "
+import json; d=json.load(open('/tmp/q.json'))
+for c in d.get('cases',[]):
+    print(c['tag'], c['status'], c.get('skip_token'), sorted(k for k,v in (c.get('observations') or {}).items() if v is not None)[:8])
+"
+```
+
+**特别注意**：`iterations` 判据是 `{"gt": 0}`。若 QUDA 返回的是
+per-shift 数组，`_scalar()` 取槽 0 —— 已在 `_quda_child.py:306` 实现，
+但**未在真实返回上验证过**。
+
+---
+
+### V5. 验证工作的资源纪律（硬性）
+
+```bash
+# 提交任何验证作业前
+squeue -u $USER          # 必须为空
+# 作业参数上限
+--ntasks ≤ 4  --cpus-per-task ≤ 2  --time ≤ 00:30:00
+# 结束必须
+scancel <jobid>; squeue -u $USER   # 确认为空
+```
+
+**V1 的 `grid_t` 测试用 2 rank，不要用 16 rank**。
+**登录节点只跑 V2/V3 的离线部分**（≤120 s，`OMP_NUM_THREADS ≤ 4`）。
+
+---
+
+## 本次提交包含的 3 个未验证修复
 
 ```
- M cpp/cuda/qcu/src/wilson_dslash.cu     ← B1，待编译
- M pyqcu/test/quda_qcu.py                ← cann 修正 + residual_recomputed
- M pyqcu/test/_quda_child.py             ← 布局转换 + Lattice 构造 + torch 后端
+ M cpp/cuda/qcu/src/wilson_dslash.cu   ← V1，静态已验，编译+运行未验
+ M pyqcu/test/_quda_child.py           ← V2，离线往返已验证，PyQUDA 侧未验
+ M pyqcu/test/quda_qcu.py              ← V3，仅改模块名，未端到端验证
 ```
+
+**下一批次开工顺序**：B2（恢复构建）→ V1（编译+相位测试）→ B3（解 PyQUDA）
+→ V2/V3/V4（端到端）→ D2–D12。
 
 `selfcheck`：20/20 PASS。用例数：28。

@@ -225,9 +225,9 @@ def _inputs(*, lattice, dtype, seed, source, gauge_sigma, gauge_file,
     the two drift.  ``--gauge-file``/``--source-file`` win over the generated
     forms, matching the driver's documented precedence.
     """
-    from .. import cannon
+    from .. import cann
     from .. import lattice as lattice_module
-    torch = cannon.torch
+    torch = cann.torch
     shape = tuple(int(item) for item in lattice)
     torch_dtype = torch.complex128 if str(dtype) == "c128" else torch.complex64
     if gauge_file not in (None, ""):
@@ -305,8 +305,8 @@ def run_solve_bistabcg(*, lattice: Any = None, lattice_grid: Any = None,
     ``invert_param.true_res`` would make the reference grade its own homework.
     """
     _require()
-    from .. import cannon
-    torch = cannon.torch
+    from .. import cann
+    torch = cann.torch
     gauge_field, fermion_field = _inputs(
         lattice=lattice, dtype=dtype, seed=seed, source=source,
         gauge_sigma=gauge_sigma, gauge_file=gauge_file,
@@ -396,8 +396,8 @@ def run_dslash_wilson(*, lattice: Any = None, lattice_grid: Any = None,
     move that scalar, so it is the gate rather than the bare norm.
     """
     _require()
-    from .. import cannon
-    torch = cannon.torch
+    from .. import cann
+    torch = cann.torch
     gauge_field, fermion_field = _inputs(
         lattice=lattice, dtype=dtype, seed=seed, source=source,
         gauge_sigma=gauge_sigma, gauge_file=gauge_file,

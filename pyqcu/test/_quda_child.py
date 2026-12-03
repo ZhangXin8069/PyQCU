@@ -68,13 +68,20 @@ def _evenodd_split_x(array, lat, x_axis: int):
         for z in range(Z):
             for y in range(Y):
                 source = array[lead + (t, z, y, slice(None)) + trail]
-                head = len(lead)
+                # X is axis ``t_axis`` of ``source``, not the last axis: for a
+                # gauge field ``source`` is ``[d, X, c, c]``, so an ellipsis
+                # form would slice the colour axis and index past its size 3.
+                axis = t_axis
                 if (y + z + t) % 2 == 0:
-                    out[lead + (0, t, z, y, slice(None)) + trail] = source[..., even, :]
-                    out[lead + (1, t, z, y, slice(None)) + trail] = source[..., odd, :]
+                    out[lead + (0, t, z, y, slice(None)) + trail] = np.take(
+                        source, even, axis=axis)
+                    out[lead + (1, t, z, y, slice(None)) + trail] = np.take(
+                        source, odd, axis=axis)
                 else:
-                    out[lead + (0, t, z, y, slice(None)) + trail] = source[..., odd, :]
-                    out[lead + (1, t, z, y, slice(None)) + trail] = source[..., even, :]
+                    out[lead + (0, t, z, y, slice(None)) + trail] = np.take(
+                        source, odd, axis=axis)
+                    out[lead + (1, t, z, y, slice(None)) + trail] = np.take(
+                        source, even, axis=axis)
     return out
 
 
@@ -114,6 +121,13 @@ def _gauge_to_quda(pyqcu_gauge, lat):
     transposed = np.ascontiguousarray(
         np.transpose(pyqcu_gauge, (2, 6, 5, 4, 3, 0, 1)))
     return _evenodd_split_x(transposed, lat, x_axis=4)
+
+
+def _gauge_from_quda(quda_gauge, lat):
+    """PyQUDA ``[4, 2, T, Z, Y, X/2, 3, 3]`` -> PyQCU ``[3, 3, 4, X, Y, Z, T]``."""
+    import numpy as np
+    merged = _evenodd_merge_x(quda_gauge, lat, x_axis=4)
+    return np.ascontiguousarray(np.transpose(merged, (5, 6, 0, 4, 3, 2, 1)))
 
 
 def _fermion_to_quda(pyqcu_fermion, lat):
@@ -295,8 +309,11 @@ def _solve(request: dict, output: Path) -> dict:
     from pyquda.field import LatticeFermion, LatticeGauge
     gauge_q = _gauge_to_quda(np.asarray(gauge), lat)
     source_q = _fermion_to_quda(np.asarray(source), lat)
-    dirac.loadGauge(LatticeGauge(gauge_q))
-    solution = dirac.invert(LatticeFermion(source_q))
+    # ``LatticeGauge``/``LatticeFermion`` take the ``LatticeInfo`` first; a bare
+    # array lands in that slot and the field then reports
+    # ``'numpy.ndarray' object has no attribute 'Ns'``.
+    dirac.loadGauge(LatticeGauge(info, value=gauge_q))
+    solution = dirac.invert(LatticeFermion(info, value=source_q))
     expanded = solution.lexico() if hasattr(solution, "lexico") else solution
     field = np.asarray(expanded)
     # ``LatticeFermion.lexico()`` is ``[T, Z, Y, X, s, c]`` (no parity axis);
@@ -334,10 +351,11 @@ def _dslash(request: dict, output: Path) -> dict:
     from pyquda.field import LatticeFermion, LatticeGauge
     gauge_q = _gauge_to_quda(np.asarray(gauge), lat)
     source_q = _fermion_to_quda(np.asarray(source), lat)
-    dirac.loadGauge(LatticeGauge(gauge_q))
+    dirac.loadGauge(LatticeGauge(info, value=gauge_q))
     # ``QUDA_DAG_NO``: the hop operator without the daggered branch, which is
     # what ``give_wilson(with_I=False)`` builds.
-    result = dirac.dslash(LatticeFermion(source_q), QudaDagType.QUDA_DAG_NO)
+    result = dirac.dslash(LatticeFermion(info, value=source_q),
+                          QudaDagType.QUDA_DAG_NO)
     field = np.asarray(result)
     if field.ndim == 6:
         pyqcu_field = np.ascontiguousarray(

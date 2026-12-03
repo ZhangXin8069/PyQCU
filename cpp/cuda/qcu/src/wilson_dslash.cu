@@ -1390,11 +1390,16 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
     // recv in t-1 way
     get_recv(b_t_recv_vec, origin_b_t_recv_vec,
              lat_xyzt / lat_t / _EVEN_ODD_); // fake edge
-    for (int c0 = 0; c0 < _LAT_C_; c0++) {
-      dest[c0] += b_t_recv_vec[c0];
+    // The hop sign negates the whole received half-spinor once, before the
+    // colour loop.  Inside the loop it would re-negate on every iteration, so
+    // only c0 == 0 saw the intended field: components 0/2/4/7/10 (the second
+    // colour of each spin) came out with the wrong sign.  Only reachable with
+    // grid_t >= 2, which is why a single-rank run never showed it.
     if (hop_b_t < 0) {
       negate_vals(b_t_recv_vec, _LAT_HALF_SC_);
     }
+    for (int c0 = 0; c0 < _LAT_C_; c0++) {
+      dest[c0] += b_t_recv_vec[c0];
       dest[c0 + _LAT_1C_] += b_t_recv_vec[c0 + _LAT_1C_];
       dest[c0 + _LAT_2C_] += b_t_recv_vec[c0].multi_none(dagger_val);
       dest[c0 + _LAT_3C_] += b_t_recv_vec[c0 + _LAT_1C_].multi_none(dagger_val);
