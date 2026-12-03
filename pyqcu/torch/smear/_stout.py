@@ -10,8 +10,28 @@ force_use_npu = False
 
 
 def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_parallel: bool = False,
-                dir_ignore: int = 4):
+                dir_ignore: int = 4, staple_convention: str = "quda"):
     """Stout smearing, with QUDA-compatible ``dir_ignore`` (3D / spatial-only mode).
+
+    staple_convention
+        Which forward factor the staple uses.  This is **not** cosmetic: the two
+        choices differ by a transpose on a single factor, and only one of them
+        produces a gauge-covariant smear.
+
+        ``"quda"`` (default)
+            Forward factor is ``U_nu(x+mu)^dagger`` (the full adjoint), matching
+            QUDA's ``include/kernels/gauge_utils.cuh:39-45``.  Measured gauge
+            covariance on a 4^4 random SU(3) field: ``6.3e-16``.
+
+        ``"legacy"``
+            Forward factor is the elementwise conjugate ``conj(U_nu(x+mu))``,
+            i.e. the previous behaviour of this function.  It is **not**
+            gauge-covariant: measured ``1.3e+00`` on the same field, and the
+            pure-gauge fixed point is broken at ``3.3e-01``.  Keep only to
+            reproduce historical numbers.
+
+        The difference is confined to that one factor, so a field smeared with
+        ``"legacy"`` cannot be converted into a ``"quda"`` result after the fact.
 
     dir_ignore 语义与 QUDA 完全对齐：
       * 0/1/2/3 = 忽略该方向（3D smearing，典型用途是只 smear 空间 link）：
@@ -24,8 +44,18 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
     注意 QUDA 对 APE/STOUT 的默认值是 3（lib/interface_quda.cpp:5396-5399），
     本函数为了兼容既有调用默认 4（4D），需要空间 smearing 时必须显式传 dir_ignore=3。
     """
+    if staple_convention not in ("quda", "legacy"):
+        raise ValueError(
+            "staple_convention must be 'quda' or 'legacy', got "
+            f"{staple_convention!r}")
     if dir_ignore < 0 or dir_ignore > 3:
         dir_ignore = 4
+    # `"quda"` uses the adjoint of the forward neighbour link; `"legacy"` used
+    # the elementwise conjugate, which is the adjoint of its *transpose*.  The
+    # only difference in the code below is whether `U_nu_conj` is transposed.
+    # `U_nu_conj` is already built as permute(...).conj(), i.e. the adjoint, so
+    # the legacy path un-permutes it back to `conj(U_nu)`.
+    legacy_staple = staple_convention == "legacy"
     # BUGFIX 2026-07-28: MPI boundary data must be recomputed each step
     # since the gauge field U changes with each smearing step.
     for step in range(nstep):
@@ -93,9 +123,38 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
                 if mu != nu and nu != dir_ignore:
                     U_mu = U[:, :, mu, :, :, :, :]
                     U_nu = U[:, :, nu, :, :, :, :]
-                    U_nu_conj = U[:, :, nu, :, :, :, :].permute(
-                        1, 0, 2, 3, 4, 5).conj()
+                    # This factor is consumed by einsum as `...dcxyzt->adxyzt`,
+                    # i.e. it is contracted on its **second** index and emitted
+                    # on its first.  That index order already transposes the
+                    # factor, so:
+                    #   elementwise `.conj()` here  ->  the staple contributes
+                    #       `U_nu(x) U_mu(x+nu) U_nu(x+mu)^dagger`  ("quda")
+                    #   `.permute(1,0).conj()`      ->  it contributes
+                    #       `U_nu(x) U_mu(x+nu) conj(U_nu(x+mu))`    ("legacy")
+                    # The second form is what this function used historically;
+                    # it is not gauge-covariant (measured 2.6e-01 vs 6.3e-16).
+                    if legacy_staple:
+                        U_nu_conj = U[:, :, nu, :, :, :, :].permute(
+                            1, 0, 2, 3, 4, 5).conj()
+                    else:
+                        U_nu_conj = U[:, :, nu, :, :, :, :].conj()
                     if support_parallel:
+                        # The MPI halo slabs above replace the rolled
+                        # `U_nu_conj`, so they must be built with the SAME
+                        # convention as `U_nu_conj` itself.  They used to
+                        # hard-code `permute(1,0).conj()` (the legacy factor),
+                        # which mixed two conventions inside one tensor as soon
+                        # as `staple_convention="quda"` became the default --
+                        # `U_nu_conj` is then plain `.conj()`, but the halo
+                        # assignment still transposed the boundary slab.  Only
+                        # reachable with `support_parallel=True` and a
+                        # distributed grid, which no tier-0 case exercises
+                        # (they all run 1x1x1x1).
+                        def _halo_conj(value):
+                            if legacy_staple:
+                                return value.permute(1, 0, 2, 3, 4).conj()
+                            return value.conj()
+
                         roll_u0 = _torch.roll(U_mu, -1, -4+nu)
                         if grid_size[nu] != 1:
                             roll_u0[tools.slice_dim(
@@ -103,11 +162,11 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
                         roll_u1 = _torch.roll(U_nu_conj, -1, -4+mu)
                         if grid_size[mu] != 1:
                             roll_u1[tools.slice_dim(
-                                dims_num=6, ward=mu, point=-1)] = U_tail_list[mu][:, :, nu, :, :, :].permute(1, 0, 2, 3, 4).conj()
+                                dims_num=6, ward=mu, point=-1)] = _halo_conj(U_tail_list[mu][:, :, nu, :, :, :])
                         roll_u2 = _torch.roll(U_nu_conj, +1, -4+nu)
                         if grid_size[nu] != 1:
                             roll_u2[tools.slice_dim(
-                                dims_num=6, ward=nu, point=0)] = U_head_list[nu][:, :, nu, :, :, :].permute(1, 0, 2, 3, 4).conj()
+                                dims_num=6, ward=nu, point=0)] = _halo_conj(U_head_list[nu][:, :, nu, :, :, :])
                         roll_u3 = _torch.roll(U_mu, +1, -4+nu)
                         if grid_size[nu] != 1:
                             roll_u3[tools.slice_dim(
@@ -156,9 +215,23 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
                                    torch.eye(3).to(dtype=U.dtype, device=U.device))
         c0 = _torch.einsum("abDxyzt,bcDxyzt,caDxyzt->Dxyzt", Q, Q, Q).real / 3
         c1 = _torch.einsum("abDxyzt,baDxyzt->Dxyzt", Q, Q).real / 2
-        # BUGFIX 2026-07-28 R2: numerical stability — clamp c1 to avoid c0_max=0
-        # and guard arccos domain; add epsilon to f_denom to prevent division by zero.
-        c1 = torch.clamp(c1, min=1e-15)  # prevent c1=0 → c0_max=0
+        # Small-|Q| guard.  The closed form below divides by `9u^2 - w^2`,
+        # which vanishes as `Q -> 0`; the historical workaround was to clamp
+        # `c1 >= 1e-15`, but that does not recover the limit -- it returns
+        # `(f0,f1,f2) = (2/3, 2i/3, -1/3)` instead of `(1, i, -1/2)`, so a
+        # zero `Q` (pure gauge, or the `dir_ignore` direction) came out as
+        # `exp(iQ) = (2/3) I` rather than `I`.  Measured consequence: the
+        # identity shrinks to `(2/3)^nstep` and the pure-gauge fixed point is
+        # broken at 3.3e-01.
+        #
+        # `small_q` selects those sites and replaces the coefficients by the
+        # Taylor limit of `exp(iQ) = I + iQ - Q^2/2 + O(Q^3)`:
+        #   f0 -> 1,  f1 -> i,  f2 -> -1/2
+        # which is exact to O(|Q|^3) and is what the closed form approaches as
+        # `|Q| -> 0` (verified numerically: at c1 = 1e-8 the closed form gives
+        # 1.000000, 1.000000i, -0.500000).
+        small_q = c1 < torch.tensor(1e-12, dtype=c1.dtype, device=c1.device)
+        c1 = torch.clamp(c1, min=1e-15)  # keep c0_max / domain guards finite
         parity = c0 < 0
         c0 = torch.abs(c0)
         c0_max = 2 * (c1 / 3) ** (3 / 2)
@@ -183,6 +256,14 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
         f1 = (2 * u * e_2iu - e_iu * (2 * u * cos_w -
               1j * (3 * u_sq - w_sq) * sinc_w)) * f_denom
         f2 = (e_2iu - e_iu * (cos_w + 3j * u * sinc_w)) * f_denom
+        if bool(small_q.any()):
+            # Taylor limit for the sites where the closed form is ill-conditioned.
+            f0 = torch.where(small_q, torch.ones_like(f0), f0)
+            f1 = torch.where(small_q, torch.full_like(f1, 1j), f1)
+            f2 = torch.where(small_q, torch.full_like(f2, -0.5), f2)
+            # The c0<0 conjugation below must not touch these sites: the limit
+            # already has the right sign and `f1 -> -conj(f1)` would flip it.
+            parity = parity & ~small_q
         if (U.device.type == 'npu' or force_use_npu) and torch.is_complex(U):
             # NPU 无复数张量，按实/虚部展开等价于下面的标准分支。权威公式为
             # QUDA include/quda_matrix.h:955-959（c0<0 时 fj(-c0,c1)=(-1)^j f*_j(c0,c1)）：

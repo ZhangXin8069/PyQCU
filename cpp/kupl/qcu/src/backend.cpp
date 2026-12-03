@@ -318,11 +318,12 @@ void LatticeSet<Real>::laplacian(void *out, const void *in,
 // rejects Laplacian mode.  `dir_ignore` supplies the 3D behaviour instead.
 template <typename Real>
 void LatticeSet<Real>::stout_smear(void *out, const void *gauge, int nstep,
-                                   double rho, int dir_ignore) {
+                                   double rho, int dir_ignore,
+                                   bool quda_staple) {
   require_stout_mode();
   apply_stout_smear(static_cast<Complex<Real> *>(out),
                     static_cast<const Complex<Real> *>(gauge), nstep,
-                    static_cast<Real>(rho), dir_ignore);
+                    static_cast<Real>(rho), dir_ignore, quda_staple);
 }
 
 template <typename Real> void LatticeSet<Real>::allocate_scratch() {

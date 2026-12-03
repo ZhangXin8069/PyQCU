@@ -63,10 +63,17 @@ KUPL_QCU_API void applyLaplacianQcu(long long _laplacian_out,
 // allocated.  `_dir_ignore` follows QUDA/`_stout.py`: 0..3 ignore that direction
 // (3D smearing, the ignored link is copied through unchanged) and any other
 // value means 4D.  `_gauge_out` must not alias `_gauge_in`.
+//
+// `_staple_convention` selects the forward factor of the staple:
+//   0 = QUDA:   `U_nu(x+mu)^dagger`  (gauge covariant; callers should pass 0)
+//   1 = legacy: `conj(U_nu(x+mu))`   (elementwise conjugate; NOT covariant)
+// They differ by a transpose on that single factor, so results produced under
+// one convention cannot be converted into the other after the fact.
 KUPL_QCU_API void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in,
                                      long long _set_ptrs, long long _params,
                                      int _nstep, double _rho,
-                                     int _dir_ignore);
+                                     int _dir_ignore,
+                                     int _staple_convention);
 
 KUPL_QCU_API void applyCloverBistabCgQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,

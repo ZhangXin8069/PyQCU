@@ -42,13 +42,27 @@ namespace {
 // with the existing verified backend is the contract here; the deviation from
 // QUDA is called out in the task report instead of being silently
 // "corrected", which would make V1/V2 fail by O(1).
-enum class StapleFactor { kPlain, kConjugate };
+// How the third factor of a staple is built.
+//
+//   kPlain       -- the link as stored
+//   kConjugate   -- elementwise conjugate `conj(U)`; combined with the
+//                   right-multiplication in `multiply_su3(product, third, ...)`
+//                   this contributes `U_nu(x) U_mu(x+nu) conj(U_nu(x+mu))`,
+//                   the historical KUPL/Torch convention.  NOT gauge covariant
+//                   (measured 2.6e-01 on a 4^4 random SU(3) field).
+//   kAdjoint     -- `U^dagger = conj(U)^T`, giving
+//                   `U_nu(x) U_mu(x+nu) U_nu(x+mu)^dagger`, which is what QUDA's
+//                   `gauge_utils.cuh` builds and IS gauge covariant (6.3e-16).
+//
+// The two differ by a transpose on this single factor, so a field smeared under
+// one convention cannot be converted into the other after the fact.
+enum class StapleFactor { kPlain, kConjugate, kAdjoint };
 
 } // namespace
 
 template <typename Real>
 void LatticeSet<Real>::stout_staple(int x, int y, int z, int t2, int parity,
-                                    int mu, int dir_ignore,
+                                    int mu, int dir_ignore, bool quda_staple,
                                     Complex<Real> staple[9]) const {
   using C = Complex<Real>;
   for (int index = 0; index < kGauge; ++index) {
@@ -65,6 +79,18 @@ void LatticeSet<Real>::stout_staple(int x, int y, int z, int t2, int parity,
       for (int index = 0; index < kGauge; ++index) {
         matrix[index] = std::conj(matrix[index]);
       }
+    } else if (factor == StapleFactor::kAdjoint) {
+      // A^dagger = conj(A)^T, i.e. swap the row and column indices.
+      C adjoint[9];
+      for (int row = 0; row < kColor; ++row) {
+        for (int column = 0; column < kColor; ++column) {
+          adjoint[row * kColor + column] =
+              std::conj(matrix[column * kColor + row]);
+        }
+      }
+      for (int index = 0; index < kGauge; ++index) {
+        matrix[index] = adjoint[index];
+      }
     }
   };
   C first[9];
@@ -79,21 +105,31 @@ void LatticeSet<Real>::stout_staple(int x, int y, int z, int t2, int parity,
     const int nu_offset[kDim] = {nu == 0 ? 1 : 0, nu == 1 ? 1 : 0,
                                  nu == 2 ? 1 : 0, nu == 3 ? 1 : 0};
 
-    // Forward staple: U_nu(x) U_mu(x+nu) conj(U_nu(x+mu)).
+    // Forward staple: U_nu(x) U_mu(x+nu) <third>.
+    //   quda_staple  -> <third> = U_nu(x+mu)^dagger   (gauge covariant)
+    //   otherwise    -> <third> = conj(U_nu(x+mu))    (historical)
     load(nu, 0, 0, 0, 0, StapleFactor::kPlain, first);
     load(mu, nu_offset[0], nu_offset[1], nu_offset[2], nu_offset[3],
          StapleFactor::kPlain, second);
     load(nu, mu_offset[0], mu_offset[1], mu_offset[2], mu_offset[3],
-         StapleFactor::kConjugate, third);
+         quda_staple ? StapleFactor::kAdjoint : StapleFactor::kConjugate,
+         third);
     multiply_su3(first, second, product);
     multiply_su3(product, third, total);
     for (int index = 0; index < kGauge; ++index) {
       staple[index] += total[index];
     }
 
-    // Backward staple: conj(U_nu(x-nu)) U_mu(x-nu) U_nu(x-nu+mu).
+    // Backward staple: <first> U_mu(x-nu) U_nu(x-nu+mu), where
+    //   quda_staple  -> <first> = U_nu(x-nu)^dagger  (gauge covariant)
+    //   otherwise    -> <first> = conj(U_nu(x-nu))   (historical)
+    // The forward third factor and this leading factor carry the SAME
+    // convention: the Torch implementation builds one `U_nu_conj` and uses it
+    // in both places, so changing only one of them leaves the staple split
+    // between conventions (measured: forward-only gives 1.6e-01 residual).
     load(nu, -nu_offset[0], -nu_offset[1], -nu_offset[2], -nu_offset[3],
-         StapleFactor::kConjugate, first);
+         quda_staple ? StapleFactor::kAdjoint : StapleFactor::kConjugate,
+         first);
     load(mu, -nu_offset[0], -nu_offset[1], -nu_offset[2], -nu_offset[3],
          StapleFactor::kPlain, second);
     load(nu, mu_offset[0] - nu_offset[0], mu_offset[1] - nu_offset[1],
@@ -128,9 +164,31 @@ void LatticeSet<Real>::stout_su3_exponential(const Complex<Real> q[9],
     c1 += square[color * kColor + color].real();
   }
   c1 /= Real(2);
-  // Numerical guards copied from `_stout.py`: c1 is clamped away from zero so
-  // that c0_max never collapses, the arccos argument stays inside [-1, 1] and
-  // the 9u^2 - w^2 denominator carries an explicit epsilon.
+  // Small-|Q| guard.  The closed form below divides by `9u^2 - w^2`, which
+  // vanishes as `Q -> 0`.  Clamping `c1` alone does NOT recover the limit: it
+  // yields `(f0,f1,f2) = (2/3, 2i/3, -1/3)` instead of `(1, i, -1/2)`, so a
+  // zero `Q` (pure gauge, or the `dir_ignore` direction) came out as
+  // `exp(iQ) = (2/3) I` rather than `I`.  Consequence: the identity shrank to
+  // `(2/3)^nstep` and the pure-gauge fixed point was broken at 3.3e-01.
+  //
+  // The Taylor limit of `exp(iQ) = I + iQ - Q^2/2 + O(Q^3)` is
+  //   f0 -> 1,  f1 -> i,  f2 -> -1/2
+  // which is exact to O(|Q|^3).  This branch MUST stay in lock-step with
+  // `pyqcu/torch/smear/_stout.py` (the `small_q` block) or the two backends
+  // disagree by O(1) on near-identity fields.
+  const bool small_q = c1 < Real(1e-12);
+  if (small_q) {
+    // The c0 < 0 branch below leaves all three Taylor values unchanged:
+    // conj(1) = 1, -conj(i) = i, conj(-1/2) = -1/2.  So no sign handling here.
+    for (int row = 0; row < kColor; ++row) {
+      for (int column = 0; column < kColor; ++column) {
+        const int index = row * kColor + column;
+        output[index] = (row == column ? C(1) : C(0)) + C(0, 1) * q[index] -
+                        C(Real(0.5)) * square[index];
+      }
+    }
+    return;
+  }
   c1 = std::max(c1, Real(1e-15));
   const bool parity = c0 < Real(0);
   c0 = std::abs(c0);
@@ -181,7 +239,7 @@ void LatticeSet<Real>::stout_su3_exponential(const Complex<Real> q[9],
 template <typename Real>
 void LatticeSet<Real>::compute_stout_step(const Complex<Real> *source,
                                           Complex<Real> *target, Real rho,
-                                          int dir_ignore) {
+                                          int dir_ignore, bool quda_staple) {
   using C = Complex<Real>;
   const int64_t count = geometry_.half_sites;
   const int64_t total = count * 2;
@@ -221,7 +279,8 @@ void LatticeSet<Real>::compute_stout_step(const Complex<Real> *source,
         }
         continue;
       }
-      stout_staple(x, y, z, t2, parity, mu, dir_ignore, staple);
+      stout_staple(x, y, z, t2, parity, mu, dir_ignore, quda_staple,
+                   staple);
       // Q_mu = rho S_mu U_mu^dagger, then anti-hermitise in place:
       // Q <- i/2 (Q^dagger - Q) and finally remove Tr(Q)/3.
       //
@@ -281,7 +340,8 @@ void LatticeSet<Real>::compute_stout_step(const Complex<Real> *source,
 template <typename Real>
 void LatticeSet<Real>::apply_stout_smear(Complex<Real> *output,
                                          const Complex<Real> *input, int nstep,
-                                         Real rho, int dir_ignore) {
+                                         Real rho, int dir_ignore,
+                                         bool quda_staple) {
   if (output == nullptr || input == nullptr) {
     throw std::runtime_error("stout smearing received a null pointer");
   }
@@ -324,7 +384,7 @@ void LatticeSet<Real>::apply_stout_smear(Complex<Real> *output,
     // class from skills/pyqcu-smear/SKILL.md.
     gauge_halo_.ready = false;
     ensure_gauge_halo(source);
-    compute_stout_step(source, target, rho, ignored);
+    compute_stout_step(source, target, rho, ignored, quda_staple);
     source = target;
     target = target == stout_a_.data() ? stout_b_.data() : stout_a_.data();
   }

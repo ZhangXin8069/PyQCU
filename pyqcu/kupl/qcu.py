@@ -90,7 +90,7 @@ _SIGNATURES = {
     "applyCloversQcu": (_LL, _LL, _LL, _LL, _LL),
     "applyDslashQcu": (_LL, _LL, _LL, _LL, _LL, _LL),
     "applyLaplacianQcu": (_LL, _LL, _LL, _LL, _LL),
-    "applyStoutSmearQcu": (_LL, _LL, _LL, _LL, _I, _D, _I),
+    "applyStoutSmearQcu": (_LL, _LL, _LL, _LL, _I, _D, _I, _I),
     "applyGaussGaugeQcu": (_LL, _LL, _LL),
     "applyMultigridRestrictQcu": (_LL,) * 5,
     "applyMultigridProLongQcu": (_LL,) * 5,
@@ -337,7 +337,8 @@ def applyLaplacianQcu(out, src, gauge, set_ptrs, params) -> None:
 
 
 def applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep: int,
-                       rho: float, dir_ignore: int) -> None:
+                       rho: float, dir_ignore: int,
+                       staple_convention: str = "quda") -> None:
     """Apply ``nstep`` stout steps to a KUPL parity-compressed gauge field.
 
     ``gauge_out``/``gauge_in`` use the canonical KUPL layout
@@ -346,10 +347,20 @@ def applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep: int,
     (3D mode, the ignored link is copied through unchanged), anything else is
     4D.  ``rho`` and ``nstep`` are scalar ABI arguments, not ``argv`` slots,
     because ``params int32[58]``/``argv real[8]`` are fully allocated.
+
+    ``staple_convention`` mirrors :func:`pyqcu.torch.smear.stout_smear`:
+    ``"quda"`` (default) uses ``U_nu(x+mu)^dagger`` as the forward factor and is
+    gauge covariant; ``"legacy"`` uses ``conj(U_nu(x+mu))``, the historical
+    behaviour, which is not.
     """
+    if staple_convention not in ("quda", "legacy"):
+        raise ValueError(
+            "staple_convention must be 'quda' or 'legacy', got "
+            f"{staple_convention!r}")
     _LIBRARY.applyStoutSmearQcu(
         _pointer(gauge_out), _pointer(gauge_in), _pointer(set_ptrs),
-        _pointer(params), int(nstep), float(rho), int(dir_ignore))
+        _pointer(params), int(nstep), float(rho), int(dir_ignore),
+        0 if staple_convention == "quda" else 1)
 
 
 def applyGaussGaugeQcu(gauge, set_ptrs, params) -> None:
@@ -708,7 +719,8 @@ def _stout_params(lattice, data_type: int, grid, rank: int, size: int):
 
 
 def stout_smear(U, nstep: int = 1, rho: float = 0.12,
-                support_parallel: bool = False, dir_ignore: int = 4):
+                support_parallel: bool = False, dir_ignore: int = 4,
+                staple_convention: str = "quda"):
     """Stout-smear a PyQCU gauge field on the KUPL CPU backend.
 
     Signature mirrors :func:`pyqcu.torch.smear.stout_smear`:
@@ -760,7 +772,7 @@ def stout_smear(U, nstep: int = 1, rho: float = 0.12,
     applyInitQcu(set_ptrs_tensor, params_tensor, argv_tensor)
     try:
         applyStoutSmearQcu(output, compressed, set_ptrs_tensor, params_tensor,
-                           nstep, rho, dir_ignore)
+                           nstep, rho, dir_ignore, staple_convention)
     finally:
         applyEndQcu(set_ptrs_tensor, params_tensor)
     return _qcu_gauge_from_kupl(output)

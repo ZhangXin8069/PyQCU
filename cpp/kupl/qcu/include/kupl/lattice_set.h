@@ -81,7 +81,7 @@ public:
   // Stout smearing of the gauge field.  `nstep` and `rho` come from the C ABI
   // scalars, `dir_ignore` from params[_DIR_IGNORE_] (see include/kupl/define.h).
   virtual void stout_smear(void *out, const void *gauge, int nstep, double rho,
-                           int dir_ignore) = 0;
+                           int dir_ignore, bool quda_staple) = 0;
   virtual int strict_fine_matpc(
       void *out, const void *in, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
@@ -169,7 +169,7 @@ public:
       int window) override;
   void laplacian(void *out, const void *in, const void *gauge) override;
   void stout_smear(void *out, const void *gauge, int nstep, double rho,
-                   int dir_ignore) override;
+                   int dir_ignore, bool quda_staple) override;
   int strict_fine_matpc(
       void *out, const void *in, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
@@ -431,13 +431,15 @@ private:
   // `gauge_at_delta`.
   void require_stout_mode() const;
   void stout_staple(int x, int y, int z, int t2, int parity, int mu,
-                    int dir_ignore, Complex<Real> staple[9]) const;
+                    int dir_ignore, bool quda_staple,
+                    Complex<Real> staple[9]) const;
   void stout_su3_exponential(const Complex<Real> q[9],
                              Complex<Real> output[9]) const;
   void compute_stout_step(const Complex<Real> *source, Complex<Real> *target,
-                          Real rho, int dir_ignore);
+                          Real rho, int dir_ignore, bool quda_staple);
   void apply_stout_smear(Complex<Real> *output, const Complex<Real> *input,
-                         int nstep, Real rho, int dir_ignore);
+                         int nstep, Real rho, int dir_ignore,
+                         bool quda_staple);
 
   void build_local_stencil_serial(
       void *sitting, void *hop_nn, void *hop_diag, const void *null_vectors,
