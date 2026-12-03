@@ -10,6 +10,7 @@ cdef extern from "pyqcu.h":
     void applyWilsonCgQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyWilsonCgDslashQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyLaplacianQcu(long long _laplacian_out, long long _laplacian_in, long long _gauge, long long _set_ptrs, long long _params) nogil
+    void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in, long long _set_ptrs, long long _params, int _nstep, double _rho, int _dir_ignore, int _staple_convention) except + nogil
     void applyCloverQcu(long long _clover, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyDslashQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover, long long _set_ptrs, long long _params) nogil

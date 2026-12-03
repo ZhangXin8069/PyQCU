@@ -11,6 +11,7 @@
 #include "./lattice_laplacian.h"
 #include "./lattice_mpi.h"
 #include "./lattice_set.h"
+#include "./lattice_stout.h"
 #include "./lattice_wilson_bistabcg.h"
 #include "./lattice_wilson_cg.h"
 #include "./lattice_wilson_dslash.h"

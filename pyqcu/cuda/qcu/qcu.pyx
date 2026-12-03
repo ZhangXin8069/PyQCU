@@ -4,6 +4,7 @@ from qcu_api cimport applyCloverBistabCgPrepareQcu as _c_applyCloverBistabCgPrep
 from qcu_api cimport applyMultigridLocalOrthogonalizeQcu as _c_applyMultigridLocalOrthogonalizeQcu
 from qcu_api cimport applyMultigridBuildNullVectorsQcu as _c_applyMultigridBuildNullVectorsQcu
 from qcu_api cimport applyMultigridBuildStencilLocalQcu as _c_applyMultigridBuildStencilLocalQcu
+from qcu_api cimport applyStoutSmearQcu as _c_applyStoutSmearQcu
 import math
 import torch
 import pyqcu.cuda.define as define
@@ -203,6 +204,43 @@ def applyLaplacianQcu(_laplacian_out, _laplacian_in, _gauge, _set_ptrs, _params)
     params = _contiguous_pointer(_params, "params")
     with nogil:
         _c_applyLaplacianQcu(laplacian_out, laplacian_in, gauge, set_ptrs, params)
+def applyStoutSmearQcu(_gauge_out, _gauge_in, _set_ptrs, _params, nstep,
+                       rho, dir_ignore, staple_convention="quda"):
+    """Apply ``nstep`` stout steps to a parity-compressed CUDA gauge field.
+
+    ``_gauge_out``/``_gauge_in`` use the canonical CUDA layout
+    ``[2, 3, 3, 4, X, Y, Z, T/2]`` and must not alias.  ``dir_ignore`` follows
+    QUDA and :func:`pyqcu.torch.smear.stout_smear`: 0..3 ignore that direction
+    (3D mode, the ignored link is copied through unchanged), anything else is
+    4D.  ``rho``/``nstep`` are scalar ABI arguments, not ``params``/``argv``
+    slots, because both are fully allocated.
+
+    ``staple_convention`` mirrors :func:`pyqcu.torch.smear.stout_smear`:
+    ``"quda"`` (default) uses ``U_nu(x+mu)^dagger`` as the forward factor and is
+    gauge covariant; ``"legacy"`` uses ``conj(U_nu(x+mu))``, the historical
+    behaviour, which is not.
+
+    Multi-rank is not supported yet: the entry point raises when the process
+    grid is not 1x1x1x1.
+    """
+    if staple_convention not in ("quda", "legacy"):
+        raise ValueError(
+            "staple_convention must be 'quda' or 'legacy', got "
+            f"{staple_convention!r}")
+    cdef long long gauge_out, gauge_in, set_ptrs, params
+    cdef int nstep_c = int(nstep)
+    cdef double rho_c = float(rho)
+    cdef int dir_ignore_c = int(dir_ignore)
+    cdef int convention_c = 0 if staple_convention == "quda" else 1
+    if nstep_c < 0:
+        raise ValueError("QCU stout smearing requires nstep >= 0")
+    gauge_out = _contiguous_pointer(_gauge_out, "gauge_out")
+    gauge_in = _contiguous_pointer(_gauge_in, "gauge_in")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        _c_applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep_c,
+                              rho_c, dir_ignore_c, convention_c)
 def applyCloverQcu(_clover, _gauge, _set_ptrs, _params):
     cdef long long clover, gauge, set_ptrs, params
     clover = _contiguous_pointer(_clover, "clover")

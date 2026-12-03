@@ -140,6 +140,27 @@ def applyGaussGaugeQcu(
     gauge: torch.Tensor, set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> None: ...
 
+# --- Stout smearing ---
+def applyStoutSmearQcu(
+    gauge_out: torch.Tensor, gauge_in: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    nstep: int, rho: float, dir_ignore: int,
+    staple_convention: str = "quda",
+) -> None:
+    """Apply ``nstep`` stout steps to a parity-compressed gauge field.
+
+    ``gauge_out``/``gauge_in`` are ``[2,3,3,4,X,Y,Z,T/2]`` complex tensors on
+    the CUDA device and must not alias.  ``dir_ignore`` 0..3 excludes that
+    direction from the staple sum and copies its links through unchanged
+    (3D mode); any other value is 4D.  ``staple_convention`` is ``"quda"``
+    (forward factor ``U_nu(x+mu)^dagger``, gauge covariant, the default) or
+    ``"legacy"`` (elementwise ``conj(U_nu(x+mu))``, not covariant).
+
+    Multi-rank is not implemented yet; the entry point raises unless the
+    process grid is 1x1x1x1.
+    """
+    ...
+
 # --- Multigrid ---
 
 def applyMultigridRestrictQcu(

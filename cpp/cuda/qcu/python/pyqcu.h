@@ -32,6 +32,20 @@ void applyWilsonCgDslashQcu(long long _fermion_out, long long _fermion_in,
 void applyLaplacianQcu(long long _laplacian_out, long long _laplacian_in,
                        long long _gauge, long long _set_ptrs,
                        long long _params);
+// Stout smearing of the gauge field.  `_nstep`/`_rho`/`_dir_ignore`/
+// `_staple_convention` are scalar arguments because `params int32[58]` and
+// `argv real[8]` are fully allocated; this mirrors `applyStoutSmearQcu` in
+// cpp/kupl/qcu/include/kupl/qcu.h:72-76.
+//   `_dir_ignore`: 0..3 ignore that direction (3D; that link is copied
+//                  through unchanged), anything else is 4D.
+//   `_staple_convention`: 0 = QUDA `U_nu^dagger` (covariant), 1 = legacy
+//                  elementwise `conj(U_nu)` (not covariant).
+// `_gauge_out` must not alias `_gauge_in`.  Multi-rank is not supported yet:
+// the kernel wraps every hop inside the local lattice and the entry point
+// throws when the process grid is not 1x1x1x1.
+void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in,
+                        long long _set_ptrs, long long _params, int _nstep,
+                        double _rho, int _dir_ignore, int _staple_convention);
 void applyCloverQcu(long long _clover, long long _gauge, long long _set_ptrs,
                     long long _params);
 void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge,
