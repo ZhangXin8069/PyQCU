@@ -119,3 +119,46 @@ EOS
 
 读 `feature.out`，验收是**两段 summary 都 `PASS` 且没有 `FAIL`/`ERROR`**。作业脚本里
 `PYQCU_KUPL_LIB` 指向 41 符号的库，少于 41 会先被拒绝。
+
+## 遗留问题：KUPL 的 MRHS 能力缺口（归档）
+
+**原文（用户指定归档）**：
+
+> 需要 C++ 侧真的加批处理入口（例如 `_fermion_out` 变成 `_fermion_out0..N`
+> 或接受一个指针数组 + `num_src`），并在内核里共享 Krylov 空间。在那之前，把 kupl
+> 标成 True 只会制造一个测不出真假的开关。
+
+### 当前状态（已核实）
+
+| 事实 | 证据 |
+|---|---|
+| C ABI 无批量入口 | `grep -nE "num_src\|nrhs\|num_rhs\|_batch\|multi_rhs" cpp/kupl/qcu/include/kupl/qcu.h` → 0 命中 |
+| 求解器入口是单场 | `applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in, ...)`：单指针、无源数 |
+| `multigrid.cu` 的 `batch` 是**格点分块** | `pyqcu/solver/_mrhs.py:47-49` 点名"must not be confused with this capability" |
+| 能力表 | `pyqcu/solver/_mrhs.py:104-108`，`"kupl": (False, False)` |
+| 实测行为 | 抛 `MRHSNotSupportedError`，**算子调用 0 次**，能力矩阵 kupl/cuda 全 `False` |
+
+### 为什么拒绝而不循环
+
+`pyqcu/solver/_mrhs.py:19-27`：静默退回 N 次单源循环会报出一个"批量"计时，其实是 N 次
+顺序求解，并掩盖所请求的能力并不存在。该计时若与 torch 的 block Krylov 比较，会得出
+错误的性能结论。
+
+### 解除条件（三条同时满足才可把 `kupl` 改为 `True`）
+
+1. C++ ABI 出现批量入口（指针数组 + `num_src`，或 `_fermion_out0..N`），并同步
+   `pyqcu/kupl/qcu.py` 的 `_SIGNATURES`、`pyqcu/kupl/qcu.pxd`、
+   `cpp/kupl/qcu/python/pyqcu.h`；
+2. 内核真正共享 Krylov 空间（B×B Gram、块正交化），不是把单源循环藏进 C++；
+3. 能力矩阵改 True 的同时，`pyqcu/testing/` 增加"KUPL 批量 vs B 次单源"的独立真残差
+   与迭代数对照，且**迭代数必须不同**（相同说明没有真正的块耦合）。
+
+任一条不具备时保持 `False`。把开关打开而不满足上述条件，等于制造一个测不出真假的开关。
+
+### 相关但不同的东西（别混）
+
+- `pyqcu/torch/solver/_multishift_cg.py` 的 multi-shift 是**共享 Krylov 空间解
+  `(A+σ_i)x_i=b`**，与 MRHS（不同源、同一 A）不是一回事；
+- `pyqcu/torch/solver/_multigrid.py:417` 的 `_bistabcg_batch` **不是**块 Krylov：它按
+  秩本地标量做点积、**0 次 Allreduce**，多 rank 下实测 `|α|` 局部 `4.0355` vs 全局
+  `9.0637`（差 55.5%）。该文件标记为禁止修改，替代品是 `block_bicgstab` / `solve_mrhs`。

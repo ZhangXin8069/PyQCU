@@ -1,0 +1,164 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-03 16:41:37 +0800
+批次: nsls-feature-correctness
+主任务: 四个 KUPL 特性正确性实测与 MRHS 遗留问题归档
+触发原因: 阶段成果
+摘要: stout/laplace/boundary/mhrs 22 项 PASS；KUPL MRHS 能力缺口归档
+Git 根目录: /home/zhangxin/PyQCU
+
+## 关键日志
+
+### 1. 本轮交付：四个 KUPL 特性的正确性实测
+
+作业 `2379276` / `2379313`，节点 `cn12040`，`libqcu.so` 41 个导出符号，
+sha256 `3980ec0fd07556b50b91574897f9dee802fb214bdf837d0e8a2c78e77c240ab7`，
+格点 L4^4，c64。**22 项全部 PASS，0 FAIL / 0 ERROR**（主驱动 17 项 + 边界相位 5 项）。
+
+    PASS  stout/nstep=0 wrapper clone                    max|out-in| = 0.000e+00 (python-side, not the kernel)
+    PASS  stout/unitarity nstep=1                        max|U U^dag - 1| = 4.771e-07
+    PASS  stout/identity gauge -> 2/3 (Torch convention) U'_00 = 0.666667 (adjoint convention would give 1.0)
+    PASS  stout/composition 1+1 == 2                     max diff = 0.000e+00
+    PASS  stout/composition 1+2 == 3 (halo cache)        max diff = 0.000e+00
+    PASS  stout/dir_ignore=2 passes mu=2 through         max delta = 0.000e+00
+    PASS  stout/dir_ignore=2 still smear others          max delta = 2.366e-01
+    PASS  stout/dir_ignore isolates the ignored direction max delta on other dirs = 0.000e+00
+    PASS  stout/matches torch reference                  max diff = 3.014e-07 (contract: 1e-5 c64)
+    PASS  laplace/available                              applyLaplacianQcu present, spatial=(4, 4, 4)
+    PASS  laplace/constant is a zero mode                ||L c|| = 0.000e+00
+    PASS  laplace/hermitian                              |<phi,Lpsi>-<Lphi,psi>|/|<phi,Lpsi>| = 0.000e+00
+    PASS  laplace/plane-wave eigenvalue                  lambda=2.000000 expected=2.000000 rel=2.76e-16
+    PASS  mhrs/available                                 solve_mrhs facade present
+    PASS  mhrs/kupl fails closed                         raised MRHSNotSupportedError
+    PASS  mhrs/kupl does not touch the operator          operator calls = 0
+    PASS  mhrs/capability matrix reported                kupl/cuda all False, torch all True
+    PASS  boundary/periodic baseline                     norm=2.200000e+01 sum=7.680000e+03
+    PASS  boundary/temporal phase changes the operator   sum diff = 5.000e-02
+    PASS  boundary/spatial x phase changes the operator  sum diff = 1.250e-01
+    PASS  boundary/temporal != spatial                   sum diff = 1.750e-01
+    PASS  boundary/rejects a bad phase                   a non +-1 phase aborted the child (refused)
+
+`nstep=3` 是这一轮最关键的判据：两个 scratch 缓冲 ping-pong，`nstep >= 3` 时源指针
+重复（`stout_a_` 在 step 0 与 step 2），若 halo 缓存按指针判断会静默复用 step 0 的
+halo；`nstep=2` 永不重复指针、测不出该缺陷。实测 `1+2 == 3` 差 `0.000e+00`，证明
+`cpp/kupl/qcu/src/lattice_stout.cpp:325` 的 `gauge_halo_.ready = false` 生效。
+
+### 2. 三次判据写错（均为我方错误，已修正并留档）
+
+(a) **断言"单位规范场是 stout 不动点"** —— 错。KUPL 故意跟随 Torch 的 staple 约定
+（前向因子用 `conj(U_nu)`），而非 QUDA 的完整伴随；单位场被旋转到 **2/3**。
+KUPL 与 Torch 差 `4.6e-16`。现改为断言 2/3 这个值：约定若被换掉会以失败暴露。
+
+(b) **用"常数场是 kappa_c 处的 Wilson 零模"判定边界相位** —— 错。零模属于
+`(1 - kappa D)`，而 `applyWilsonDslashQcu` 是**裸 hop 算子**，周期基线实测
+`||D psi|| = 20.78` 而非 0。改用相位差：相位从未生效会给出逐位相同的数。
+
+(c) **假设计算节点上 `import torch` 必然可用** —— 错。需要 `GLIBCXX_3.4.29`，
+只有 conda 的 `libstdc++` 提供；不在 `LD_LIBRARY_PATH` 放 `$CONDA/lib` 时加载器
+回落到 `/usr/lib64`（只有 `3.4.28`），抛
+`ImportError: ... version GLIBCXX_3.4.29 not found`。**登录节点与计算节点都会发生**，
+`pyqcu/test/units.py` 里把它记成登录节点特有会误导。
+
+### 3. 调研纠正的两处
+
+- `set_ptrs[81..84]` 是**诱饵**：`cpp/kupl/qcu/src/backend.cpp:34` 调
+  `make_geometry(params)` 时 `set_ptrs` 默认 `nullptr`，该通道未接通，只有
+  `KUPL_BOUNDARY_PHASE` 环境变量生效。只设 `set_ptrs` 的测试会平凡通过。
+- `pyqcu/testing/kupl/test_stout_mpi.py` 是最好的 stout 门（逐位对比 np=1 与 Torch
+  参考），但它**没有 `test_*` 函数**，`pytest pyqcu/testing/kupl` 收集不到，必须
+  手工 `mpirun` 启动。
+
+### 4. 遗留问题归档：KUPL 的 MRHS 能力缺口
+
+**归档原文（用户指定）**：
+
+> 需要 C++ 侧真的加批处理入口（例如 `_fermion_out` 变成 `_fermion_out0..N`
+> 或接受一个指针数组 + `num_src`），并在内核里共享 Krylov 空间。在那之前，把 kupl
+> 标成 True 只会制造一个测不出真假的开关。
+
+**当前状态（已核实，不是推测）**：
+
+| 事实 | 证据 |
+|---|---|
+| KUPL 的 C ABI 无批量入口 | `grep -nE "num_src\|nrhs\|num_rhs\|_batch\|multi_rhs" cpp/kupl/qcu/include/kupl/qcu.h` → 0 命中 |
+| 求解器入口是单场 | `applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in, ...)`，单指针、无源数 |
+| `multigrid.cu` 的 `batch` 是格点分块 | `pyqcu/solver/_mrhs.py:47-49` 明确点名"must not be confused with this capability" |
+| 能力表 | `pyqcu/solver/_mrhs.py:104-108`，`"kupl": (False, False)` |
+| 实测行为 | 抛 `MRHSNotSupportedError`，**算子调用次数 0**，能力矩阵 kupl/cuda 全 False |
+
+**为什么拒绝而不循环**：`_mrhs.py:19-27` 记录的理由是——静默退回 N 次单源循环会报出
+一个"批量"计时，其实是 N 次顺序求解，并掩盖所请求的能力并不存在。该计时若被拿去
+与 torch 的 block Krylov 比较，会得出错误的性能结论。
+
+**解除条件（验收标准，三条同时满足才可把 `kupl` 改为 True）**：
+
+1. C++ ABI 出现批量入口（指针数组 + `num_src`，或 `_fermion_out0..N`），并同步
+   `pyqcu/kupl/qcu.py` 的 `_SIGNATURES`、`pyqcu/kupl/qcu.pxd`、`cpp/kupl/qcu/python/pyqcu.h`；
+2. 内核真正共享 Krylov 空间（B x B Gram、块正交化），而不是把单源循环藏在 C++ 里；
+3. 能力矩阵改为 True 的同时，`pyqcu/testing/` 增加一条"KUPL 批量 vs B 次单源"的
+   独立真残差与迭代数对照，且**迭代数必须不同**（相同则说明没有真正的块耦合）。
+
+任一条不具备时，`kupl` 必须保持 `False`；把开关打开而不满足上述条件，等于制造一个
+测不出真假的开关。
+
+### 5. 本轮变更文件
+
+    skills/pyqcu-env-nsls/SKILL.md                            （新增两节）
+    skills/pyqcu-env-nsls/references/feature-correctness.md    （新增）
+    skills/pyqcu-env-nsls/references/binding-benchmark.md      （前一轮）
+    skills/pyqcu-env-nsls/scripts/nsls_feature_correctness.py  （新增）
+    skills/pyqcu-env-nsls/scripts/_nsls_boundary_child.py      （新增）
+    skills/pyqcu-env-nsls/scripts/nsls_feature_job.sh          （新增，已重命名）
+    skills/pyqcu-env-nsls/scripts/nsls_binding_bench.sh        （前一轮）
+    skills/pyqcu-env-nsls/scripts/nsls_probe.sh                （前一轮）
+
+## Agent 全文报告
+
+### 结论
+
+四个特性（stout-smear、laplace、boundary_phase、mhrs）已完成吸收，并在 NSLS 计算
+节点上取得 22 项全部 PASS 的正确性证据。KUPL 的 MRHS 能力缺口已按用户指定归档为
+遗留问题，附三条可验收的解除条件。
+
+### 实测结果
+
+| 特性 | 判据 | 实测 |
+|---|---|---|
+| stout | 组合律 `1+1 == 2` | `0.000e+00` |
+| stout | 组合律 `1+2 == 3`（nstep=3 的 halo 缓存路径） | `0.000e+00` |
+| stout | 酉性 / 与 Torch 参考（契约 1e-5） | `4.771e-07` / `3.014e-07` |
+| stout | 单位场 → 2/3（Torch 约定） | `U'_00 = 0.666667` |
+| stout | `dir_ignore` 透传 / 孤立性 | `0.000e+00` / `0.000e+00` |
+| laplace | 常数色矢量精确零模 | `0.000e+00` |
+| laplace | 厄米性 | `0.000e+00` |
+| laplace | 平面波本征值 vs 解析 `6−2Σcos` | `rel = 2.76e-16` |
+| boundary | 时间 / 空间 / 周期三者互异 | `5.0e-02` / `1.25e-01` / 差 `1.75e-01` |
+| boundary | 非 ±1 被拒绝 | 子进程 abort（`rc=2`） |
+| mhrs | KUPL fail closed 且算子零调用 | `MRHSNotSupportedError`，`calls = 0` |
+
+### 三个易错判据（均已写入技能）
+
+1. **单位场不是 stout 不动点**：KUPL 跟随 Torch 的 `conj(U_nu)` 约定，单位场被旋转到
+   2/3；断言不动点会合法地失败。
+2. **裸 hop 算子没有零模**：`applyWilsonDslashQcu` 不含 `(1−κD)`，边界相位要用相位差
+   判定，不能用零模依据。
+3. **`import torch` 需要 conda 的 `GLIBCXX_3.4.29`**：作业脚本必须
+   `export LD_LIBRARY_PATH="$CONDA/lib:..."`，在登录节点与计算节点都成立。
+
+### 遗留问题
+
+KUPL 的 MRHS 能力缺口，原文与解除条件见「关键日志 §4」。核心：C++ ABI 无批量入口
+（无 `num_src`，求解器为单场指针），且 `multigrid.cu` 的 `batch` 是格点分块而非右端项
+批。在 ABI 真正加入批量入口并使内核共享 Krylov 空间之前，`kupl` 必须保持 `False`——
+把开关打开只会制造一个测不出真假的开关。
+
+### 复跑
+
+    scp skills/pyqcu-env-nsls/scripts/{nsls_feature_correctness.py,_nsls_boundary_child.py,nsls_feature_job.sh} \
+        nsls_yangyb@10.44.9.4:/home/share/nsls_yangyb/
+    ssh nsls_yangyb@10.44.9.4 'bash -ls' <<'EOS'
+    source /opt/batch/cli/envs/profile.env
+    cd /home/share/nsls_yangyb && dsub -s nsls_feature_job.sh
+    EOS
+
+读 `feature.out`，验收是两段 summary 都 PASS 且无 FAIL/ERROR。

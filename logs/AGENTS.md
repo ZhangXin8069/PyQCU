@@ -1508,3 +1508,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: stout NPU parity 修复与 dir_ignore、Laplacian matvec/特征向量/块 Krylov/MRHS 门面、KUPL 四方向边界相位（通道 INACTIVE + 与 MG 粗层冲突）、stdlib docs 与环境修复、QUDA c128 1-rank 首个 PASS；建立 60 格完成度台账（PASS 7/缺失 24/阻塞 4/未验证 25）+ 9 缺陷 + 13 未验证项
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## nsls-feature-correctness - stage - 2026-12-03 16:41:37 +0800
+- 主任务: 四个 KUPL 特性正确性实测与 MRHS 遗留问题归档
+- 日志文件: logs/v202612031641.txt
+- 文件大小: 9841 bytes
+- 触发原因: 阶段成果
+- 关键内容: stout/laplace/boundary/mhrs 22 项 PASS；KUPL MRHS 能力缺口归档
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
