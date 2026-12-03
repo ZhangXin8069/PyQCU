@@ -328,7 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
              "2x2x2x4, 32 ranks / 2 nodes): BiCGStab c64+c128, Legacy-MG "
              "c64+c128 (UNVERIFIED at 32 ranks), input/IO + independent "
              "residual; no Strict-MG and no CG (the L48 CG group is retired). "
-             "Tier 1, so --quick still selects only the 19 tier-0 cases; "
+             "Tier 1, so --quick still selects only the 26 tier-0 cases; "
              "needs a full mode (--mode list is enough) or --list")
     parser.add_argument(
         "--only", nargs="+", action="extend", default=None, metavar="TAG",

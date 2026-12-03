@@ -10,7 +10,7 @@ What is checked
 1. ``import pyqcu.test`` (and every sibling module) pulls in no ``torch``,
    ``numpy``, ``mpi4py``, ``pytest`` and no ``pyqcu.testing`` - verified in a
    fresh interpreter, because this process may already have torch loaded.
-2. ``python -m pyqcu.test --list --json`` returns the 19 tier-0 cases and
+2. ``python -m pyqcu.test --list --json`` returns the 26 tier-0 cases and
    still leaves those modules unloaded.
 3. ``--list --json`` carries the *effective* configuration: every new run flag
    (grids, solver/dslash selection, device, dtype aliases, source/gauge,
@@ -1165,7 +1165,7 @@ def _check_l48_matrix() -> Check:
     quick_tags = {case.tag for case in quick.cases}
     if quick_tags != set(policy.TIER0_TAGS):
         problems.append(
-            f"--quick tags {sorted(quick_tags)} != the 19 tier-0 tags")
+            f"--quick tags {sorted(quick_tags)} != the 26 tier-0 tags")
     if not set(l48.CG_TAGS) <= quick_tags:
         problems.append("the tier-0 CG cases disappeared from --quick")
     l48_plan = Test.default().select(lattice=l48.LATTICE, tier=1)
@@ -1173,7 +1173,7 @@ def _check_l48_matrix() -> Check:
     if len(l48_plan.cases) != expected:
         problems.append(
             f"L48 plan has {len(l48_plan.cases)} cases, expected {expected} "
-            f"(19 tier-0 - {len(l48.CG_TAGS)} retired CG)")
+            f"(26 tier-0 - {len(l48.CG_TAGS)} retired CG)")
     if any(l48.is_cg_tag(case.tag) for case in l48_plan.cases):
         problems.append("an L48 plan still carries a CG case")
 
