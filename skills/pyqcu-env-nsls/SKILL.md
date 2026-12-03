@@ -154,12 +154,45 @@ overall: PASS
 多 rank 下 kupl/cuda 两层会静默 SKIP——见
 [`references/traps.md`](references/traps.md) §17。
 
+## 探针（`scripts/nsls_probe.sh`）的用法与验收
+
+```bash
+scp skills/pyqcu-env-nsls/scripts/nsls_probe.sh nsls_yangyb@10.44.9.4:/home/share/nsls_yangyb/
+ssh nsls_yangyb@10.44.9.4 'bash -ls' <<'EOS'
+source /opt/batch/cli/envs/profile.env
+cd /home/share/nsls_yangyb
+PYQCU_KUPL_LIB=/home/share/nsls_yangyb/PyQCU-main/cpp/kupl/qcu/build-<tag>/libqcu.so \
+  dsub -s nsls_probe.sh
+EOS
+```
+
+读 `nsls_probe.out`，**验收是 10 个 section 都有内容**：
+
+```bash
+grep -cE '^=== [0-9]' "$SHARE/nsls_probe.out"    # 10
+```
+
+2026-12-03 在 `cn12042` 上的完整闭环实测（`PYQCU_KUPL_LIB` 指向重编的 41 符号库）：
+
+| section | 结果 |
+|---|---|
+| 1 host | `cn12042`，`nproc 592`，`CPU(s) 608`，32 NUMA |
+| 2 cpuset | 整节点 592 个 CPU（`-R cpu=38` 没裁剪） |
+| 3 NUMA | 16 个 CPU 域（每个 38）+ 16 个 4096 MB 域，`offset +16`，distance 61 |
+| 4 sysctl | `numa_balancing=0`，THP `[always]` |
+| 5 toolchain | `mpirun 4.1.6rc4`、`cmake 3.22.0`、`gcc 10.3.1`、Python 3.10.9 |
+| 6 stack | numpy 1.23.5 / h5py 3.7.0 (`mpi=False`) / torch **1.12.1** |
+| 7 MPI 绑定 | `--bind-to none` → 两 rank 各 **592**；`ppr:1:numa --bind-to numa` → 各 **37** |
+| 8 KUPL 绑定 | 库 41 符号；B `0-17`/`38-55`、A `0-36`/`38-74`（`bound_threads=0`）、C `memory_node=16`/`17` `policy=bind` |
+| 9 调度器 | 计算节点无 `djob`——按设计显式报告，不在作业里伪造 |
+| 10 DONE | — |
+
 ## 读取分支
 
 - 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
 - 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
 - 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)
-- 会让人误判的 22 个陷阱 → [`references/traps.md`](references/traps.md)
+- 会让人误判的 24 个陷阱 → [`references/traps.md`](references/traps.md)
 - 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)
 - 作业骨架 → [`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)
 

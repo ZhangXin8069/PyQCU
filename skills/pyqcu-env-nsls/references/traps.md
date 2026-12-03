@@ -333,3 +333,39 @@ NOTE: invoking MPI_ABORT causes Open MPI to kill all MPI processes.
 
 同理：任何 `| head -5` / `| tail -8` 都可能切掉 `SET_MEMPOLICY failed` 这类关键行，
 写探针时先不打过滤器跑一次，确认输出形状后再加。
+
+## 23. 计算节点的 PATH 里没有调度器 CLI
+
+`dsub`/`djob`/`dkill` 在 `/opt/batch/cli/bin/`，靠 `profile.env` 加进 `PATH`。
+作业内部实测：
+
+```text
+djob not on PATH here; run 'djob -n nsls-probe -ll' from a login node
+```
+
+所以在 9 段式探针里，**调度器视角必须在登录节点查**；作业内部只能打印这一句，
+不能假装查到了。另外**任务里没有暴露自己的 job id**：实测 env 只有
+`CCS_CLI_HOME`、`CCSCHEDULER_CLI_HOME`、`DONAU_UI_VERSION`、
+`DONAU_CLI_SHELL`、`SLURM_CONF`，**没有** `DSUB_JOB_ID`/`SLURM_JOB_ID`。
+想定位自己只能按作业名反查（`djob -n <name>`，支持模糊匹配）。
+
+## 24. 探针的设计原则（吃过四次亏后定下的）
+
+`scripts/nsls_probe.sh` 的每个 section 都遵循这四条：
+
+1. **不过滤再观察**：先用 `grep -vE '^\[ROCE\]|^SDMA ERROR'` 去掉已知噪声，
+   剩下的**原样打印**。不要用窄 `grep` 只留"期望的行"——导入失败、`set_mempolicy`
+   失败这些行不匹配期望模式，会被静默丢掉，section 看起来"没有绑定"而不是"库坏了"。
+2. **空输出要显式报错**：`probe_mpi` 在 `out` 为空时打印
+   `NO OUTPUT - ... do not treat an empty section as 'no binding'`。
+   本次第 7 段曾整段空过，就是因为没有这条。
+3. **先校验前提再下结论**：第 8 段先数导出符号（41），少于 41 就 `SKIP` 并说明
+   "rebuild first"，而不是拿过期库去测绑定、再得出"绑定没生效"的错误结论。
+4. **判据行用 grep 抓，不用 `tail`**：`--selftest` 之后 Open MPI 还会追加几行，
+   `| tail -8` 会把 PASS 挤出去（§22）。
+
+改探针后至少完整跑一次并在输出里确认 **10 个 section 全部有内容**：
+
+```bash
+grep -cE '^=== [0-9]' "$SHARE/nsls_probe.out"     # 期望 10（含 5-8 合并块）
+```

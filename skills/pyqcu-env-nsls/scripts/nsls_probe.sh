@@ -144,15 +144,35 @@ CBIND
   if ! mpicc -O0 "$SHARE/nsls_bind_probe.c" -o "$SHARE/nsls_bind_probe"; then
     echo "COMPILE FAILED - the error above is the finding, do not read it as a binding result"
   else
-    echo "-- --bind-to none (expect every rank to see the whole node)"
-    mpirun -np 2 --bind-to none "$SHARE/nsls_bind_probe" 2>/dev/null | grep -E '^rank|^ranks'
-    echo "-- --map-by ppr:1:numa --bind-to numa (expect one NUMA node each)"
-    mpirun -np 2 --map-by ppr:1:numa --bind-to numa "$SHARE/nsls_bind_probe" 2>/dev/null | grep -E '^rank|^ranks'
+    probe_mpi() {
+      echo "-- $1"
+      out=$(mpirun -np 2 $2 "$SHARE/nsls_bind_probe" 2>/dev/null | grep -E '^rank|^ranks')
+      if [ -z "$out" ]; then
+        echo "NO OUTPUT - mpirun produced nothing matching rank lines; report the run above,"
+        echo "do not treat an empty section as 'no binding'"
+      else
+        printf '%s\n' "$out"
+      fi
+    }
+    probe_mpi "--bind-to none (expect every rank to see the whole node)" "--bind-to none"
+    probe_mpi "--map-by ppr:1:numa --bind-to numa (expect one NUMA node each)" \
+      "--map-by ppr:1:numa --bind-to numa"
   fi
 
   echo
   echo "=== 8. KUPL topology report (configs A / B / C)"
-  if [ ! -d "$REPO" ]; then
+  # 先校验库本身：绑定结论只有在库对得上时才成立（陷阱 21）。少于 41 个导出符号
+  # 就是过期库，此时任何"绑定没生效"的结论都是误判。
+  KUPL_LIB="${PYQCU_KUPL_LIB:-$REPO/cpp/kupl/qcu/libqcu.so}"
+  KUPL_LIB=$(readlink -f "$KUPL_LIB" 2>/dev/null || echo "$KUPL_LIB")
+  exports=$(nm -D --defined-only "$KUPL_LIB" 2>/dev/null | grep -c ' T ')
+  echo "lib       : $KUPL_LIB"
+  echo "exports   : $exports (expect 41; fewer means a stale library)"
+  if [ "${exports:-0}" -lt 41 ]; then
+    echo "SKIP the three configurations: this library predates the current binding,"
+    echo "rebuild it first (references/traps.md section 21). A binding verdict from a"
+    echo "stale library would be a misdiagnosis."
+  elif [ ! -d "$REPO" ]; then
     echo "$REPO not present; skipping"
   else
     cat > "$SHARE/nsls_kupl_probe.py" <<'PYKUPL'
@@ -171,30 +191,41 @@ qcu.applyEndQcu(ptrs, params)
 print("INIT_OK")
 PYKUPL
     export PYTHONPATH="$REPO:${PYTHONPATH:-}"
+    # Each configuration: label | bind-to | env assignments.
+    # Do NOT pipe through a narrow grep: an import failure (undefined symbol) does not
+    # match the topology pattern and would vanish, leaving an empty section that looks
+    # like "no binding" instead of "no library".
     run_config() {
-      local label="$1"; shift
+      label="$1"; bindto="$2"; shift 2
       echo "-- $label"
-      env "$@" mpirun -np 2 --map-by ppr:1:numa --bind-to ${BINDTO} \
+      env KUPL_TOPOLOGY_REPORT=1 OMP_NUM_THREADS=18 "$@" \
+        mpirun -np 2 --map-by ppr:1:numa --bind-to "$bindto" \
         python3 "$SHARE/nsls_kupl_probe.py" 2>&1 |
         grep -vE '^\[ROCE\]|^SDMA ERROR' |
-        grep -E 'PYQCU::KUPL::TOPOLOGY|cpuset|INIT_OK|exceeds|memory policy|unsupported' |
-        head -6
+        grep -E 'PYQCU::KUPL::TOPOLOGY|cpuset=|INIT_OK|exceeds|memory policy|undefined symbol|AttributeError|ModuleNotFound' |
+        head -8
     }
-    BINDTO=none run_config "B: KUPL_NUMA_BIND=1, --bind-to none" \
-      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
-    BINDTO=numa run_config "A: KUPL_NUMA_BIND=0, --bind-to numa" \
-      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=0 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
-    BINDTO=none run_config "C: KUPL_NUMA_BIND=1 + MEMORY_NODE=local+16 policy=bind" \
-      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 \
-      KUPL_MEMORY_POLICY=bind KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
+    run_config "B: KUPL_NUMA_BIND=1 + bind-to none" none \
+      KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18
+    run_config "A: KUPL_NUMA_BIND=0 + bind-to numa" numa \
+      KUPL_NUMA_BIND=0 KUPL_OMP_THREADS=36
+    run_config "C: NUMA_BIND=1 + MEMORY_NODE=local+16 policy=bind" none \
+      KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 \
+      KUPL_MEMORY_POLICY=bind KUPL_REQUIRE_MEMORY_BIND=1 KUPL_OMP_THREADS=18
   fi
+
 )
-
 echo "=== 9. scheduler view of this job"
-source /opt/batch/cli/envs/profile.env >/dev/null 2>&1
-djob -ll "${DSUB_JOB_ID:-${CCS_JOB_ID:-}}" 2>/dev/null |
-  grep -E 'jobId|state|mainStateReasonMsg|reqAffinity|allocAffinity|execNode|timeout' |
-  head -12 || echo "job id not exposed in the environment; read it from djob -l"
+# 任务里**没有**暴露自己的 job id（实测 env 里只有 CCS_CLI_HOME / DONAU_UI_VERSION
+# 等，没有 DSUB_JOB_ID），所以按作业名反查。名字在 #DSUB -n 里固定为 nsls-probe。
+if command -v djob >/dev/null 2>&1; then
+  djob -n nsls-probe -l 2>&1 | head -4
+  echo "-- detail of the newest one:"
+  djob -n nsls-probe -ll 2>&1 |
+    grep -E 'jobId|state|execNode|reqAffinity|allocAffinity|timeout|mainStateReasonMsg' |
+    head -8
+else
+  echo "djob not on PATH here; run 'djob -n nsls-probe -ll' from a login node"
+fi
 
-echo
 echo "=== DONE"
