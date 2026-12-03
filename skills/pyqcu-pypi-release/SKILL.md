@@ -521,3 +521,47 @@ sha256 前缀 `5157b6150794f480eaefd5c3`。
 - wheel 构建（只做了 sdist）
 - DCU 上的 tier-0（登录节点无设备，3 个 cuda 用例 SKIP）
 
+
+## 0.1.21 已发布（2026-12-03）
+
+### 三端同 hash 核验
+
+```
+本地 main    a168133c942f39af2dc80f7841550cee774b6c9c
+本地 dev148  a168133c942f39af2dc80f7841550cee774b6c9c
+远端 main    a168133c942f39af2dc80f7841550cee774b6c9c
+远端 dev148^{}  a168133c942f39af2dc80f7841550cee774b6c9c   (tag object a787c172)
+```
+
+- PyPI：https://pypi.org/project/pyqcu/0.1.21/
+- 文件：`pyqcu-0.1.21.tar.gz`，1,149,331 B（与本地 `dist/` 字节数一致）
+- GitLab：`1e9fed1e..a168133c  main -> main`，`* [new tag] dev148`
+
+### 上传命令（本机可用）
+
+```bash
+data/tmp/venv-release/bin/python -m twine upload \
+    dist/pyqcu-0.1.21.tar.gz -u __token__ -p "$PYPI_ZHANGXIN8069_API_KEY"
+```
+
+**本机 `python3` 里没有 twine**，必须用 `data/tmp/venv-release/bin/python`；
+API key 已在环境变量 `PYPI_ZHANGXIN8069_API_KEY`，不要写进 `~/.pypirc`。
+
+### 标签 follow 链的实际顺序
+
+`dev147 → test42 → dev148`。
+
+`test42` 指向 `fc9339bf`（在 `dev147` 之后），所以 `dev148` 的 follow 必须写
+`follow test42` 而不是 `follow dev147`。先打 `dev148` 再用
+`tag-chain.sh --check` 会报 `[FIX] dev148: follow dev147 -> follow test42`，
+用 `git tag -a dev148 -F - --force` 重写注释即可（标签尚未推送时安全）。
+
+### 仍未处理的历史项（不属本次发布）
+
+- `[BLOCK] bug45`：peeled commit 不是 `dev106` 的祖先，无可验证共同祖先。
+  已书面接受，不为变绿而改写。
+- `[FIX] test42: follow test41 -> follow dev147`：`test42` **已推送**，
+  改写需 `tag-chain.sh --repair --apply --remote origin --confirm-remote-rewrite`
+  并单独授权。
+- `[BRANCH] dev72→bug30`、`dev109→dev110`：合法并行分支，检查器已标 `[BRANCH]` 保留。
+
