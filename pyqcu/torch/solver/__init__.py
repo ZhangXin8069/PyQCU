@@ -2,6 +2,7 @@
 
 from ._bistabcg import bistabcg as bistabcg
 from ._bistabcg import bistabcg_history as bistabcg_history
+from ._block_krylov import block_bicgstab as block_bicgstab
 from ._cacg import cacg as cacg
 from ._gmres import fgmres as fgmres
 from ._krylov_drivers import TorchBiCGStabDriver as TorchBiCGStabDriver
@@ -59,6 +60,7 @@ __all__ = [
     "TorchCGDriver",
     "bistabcg",
     "bistabcg_history",
+    "block_bicgstab",
     "cacg",
     "fgmres",
     "laplacian_eigenpairs",

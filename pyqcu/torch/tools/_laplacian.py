@@ -148,6 +148,13 @@ def laplacian_matvec(
 
     from pyqcu.cuda import define
 
+    # 原生 kernel 用**同一个** _DATA_TYPE_ 解释 gauge 与场指针，所以两者必须同
+    # dtype；不匹配时若靠 reinterpret 会静默给出 O(1e158) 的错解，必须失败关闭。
+    if gauge.dtype != x.dtype:
+        raise ValueError(
+            f"backend={backend!r} 需要 gauge 与场的 dtype 一致，"
+            f"收到 gauge={gauge.dtype} / x={x.dtype}")
+
     if backend == "cuda":
         from pyqcu.cuda import qcu as native
     else:
@@ -172,9 +179,30 @@ def laplacian_matvec(
     params[define._LAT_XYZT_] = lx * ly * lz
     params[define._SET_PLAN_] = define._SET_PLAN_N_2_
 
+    # 模块级模板的 _DATA_TYPE_ 恒为 _LAT_C64_（pyqcu/cuda/define.py 的 params
+    # 初始化），必须按实际场 dtype 覆盖：否则 c128 调用方的 16 字节元素会被
+    # KUPL 按 8 字节 reinterpret，实测相对误差 8.3e158（不是舍入噪声）。
+    params[define._DATA_TYPE_] = int(define.epytd(x.dtype).item())
+
     set_ptrs = define.set_ptrs.clone()
 
-    native.applyLaplacianQcu(out, x, gauge, set_ptrs, params)
+    # **两个后端都必须走 applyInitQcu -> 操作 -> applyEndQcu 的事务**
+    # （AGENTS.md「调用生命周期」）。Cython 桥的 applyLaplacianQcu 只是
+    # 把 5 个指针直接转给 C API（`qcu.pyx:197-205`），**不管理生命周期**。
+    # 早先 CUDA 分支直接调用它，`set_ptrs` 全零 -> C++ 侧解引用空指针
+    # -> SIGSEGV（实测 job 74786529：`define_set_ptrs_absmax: 0`）。
+    argv = define.make_argv(
+        float(define.argv[define._MASS_]),
+        atol=float(define.argv[define._ATOL_]),
+        sigma=float(define.argv[define._SIGMA_]),
+        csw=float(define.argv[define._CSW_]),
+        data_type=int(params[define._DATA_TYPE_]))
+    native.applyInitQcu(set_ptrs, params, argv)
+    try:
+        native.applyLaplacianQcu(out, x, gauge, set_ptrs, params)
+    finally:
+        native.applyEndQcu(set_ptrs, params)
+
     if dtype is not None and out.dtype != dtype:
         out = out.to(dtype)
     return out

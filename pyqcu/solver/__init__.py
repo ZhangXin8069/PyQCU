@@ -17,6 +17,7 @@ from pyqcu.torch.solver import StrictMultigrid as StrictMultigrid
 from pyqcu.torch.solver import StrictTransfer as StrictTransfer
 from pyqcu.torch.solver import bistabcg as bistabcg
 from pyqcu.torch.solver import bistabcg_history as bistabcg_history
+from pyqcu.torch.solver import block_bicgstab as block_bicgstab
 from pyqcu.torch.solver import cacg as cacg
 from pyqcu.torch.solver import fgmres as fgmres
 from pyqcu.torch.solver import laplacian_eigenpairs as laplacian_eigenpairs
@@ -24,6 +25,14 @@ from pyqcu.torch.solver import mr as mr
 from pyqcu.torch.solver import multishift_cg as multishift_cg
 from pyqcu.torch.solver import multishift_cg_true_residuals as multishift_cg_true_residuals
 from pyqcu.torch.solver import tr_lanczos as tr_lanczos
+from . import _mrhs as _mrhs
+from ._mrhs import BatchCallableOperator as BatchCallableOperator
+from ._mrhs import MRHSBackendCapabilities as MRHSBackendCapabilities
+from ._mrhs import MRHSNotSupportedError as MRHSNotSupportedError
+from ._mrhs import MRHSSolveResult as MRHSSolveResult
+from ._mrhs import mrhs_backend_matrix as mrhs_backend_matrix
+from ._mrhs import mrhs_capabilities as mrhs_capabilities
+from ._mrhs import solve_mrhs as solve_mrhs
 from .krylov import Krylov as Krylov
 from .krylov import Solver as Solver
 from .krylov import solve_bicgstab as solve_bicgstab
@@ -52,12 +61,16 @@ def __getattr__(name):
     raise AttributeError(f"module 'pyqcu.solver' has no attribute {name!r}")
 
 __all__ = [
+    "BatchCallableOperator",
     "Checkerboard",
     "CompactParityLayout",
     "CompactParityOperator",
     "LegacyMultigrid",
     "LegacyMultigridCache",
     "Krylov",
+    "MRHSBackendCapabilities",
+    "MRHSNotSupportedError",
+    "MRHSSolveResult",
     "MultiGpuMultigrid",
     "Multigrid",
     "MultigridCache",
@@ -70,15 +83,19 @@ __all__ = [
     "StrictTransfer",
     "bistabcg",
     "bistabcg_history",
+    "block_bicgstab",
     "cacg",
     "fgmres",
     "laplacian_eigenpairs",
     "mr",
+    "mrhs_backend_matrix",
+    "mrhs_capabilities",
     "multishift_cg",
     "multishift_cg_true_residuals",
     "Solver",
     "solve_bicgstab",
     "solve_cg",
+    "solve_mrhs",
     "tr_lanczos",
     "verify_multi_gpu_mg",
 ]

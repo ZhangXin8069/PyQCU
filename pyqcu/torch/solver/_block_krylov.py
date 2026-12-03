@@ -80,7 +80,17 @@ active-set 块 Krylov。``lock=False`` 退化为联合停机（与 ``_bistabcg_b
 * 库内不 ``import torch``，统一 ``import pyqcu.cann as _torch``（NPU 复数兼容层）；
   ``pyqcu.cann`` 尚未包装的算子（``cat``/``where``/SVD/三角回代等）走
   ``_torch.torch``，与 ``pyqcu/torch/tools/_linalg.py`` 的既有写法一致。
-* 不在 ``pyqcu/torch/solver/__init__.py`` 导出（本轮范围只到新增文件）。
+* **已导出**（2026-12-02）：``pyqcu.torch.solver.__all__`` 与 ``pyqcu.solver.__all__``
+  都按字典序导出 ``block_bicgstab``。后端无关的门面是
+  ``pyqcu/solver/_mrhs.py`` 的 ``solve_mrhs``（backend 能力门禁 + 独立真残差）。
+* **MPI**：所有标量都走 ``block_vdot``（单次 Allreduce 的全局 Gram），本模块
+  **没有任何** rank 局部内积，所以多 rank 下各 rank 的系数、活跃集与判停逐位一致。
+  与 ``_bistabcg_batch``（rank 局部标量）的根本区别就在这里。2 rank 实测
+  ALL PASS：``OMP_NUM_THREADS=1 prterun -n 2 python3
+  data/tmp/quda-pyqcu/test_block_krylov.py``。
+* **已知算法限制**：``variant="block"`` 在宽谱（cond=1e4）上不收敛（800 轮后
+  真残差 0.43）。块 BiCGStab 无残差极小化性质，块 ``omega`` 步失效是**算法
+  性质**，不是 bug。生产默认仍是 ``variant="diagonal"``。
 """
 
 from __future__ import annotations
