@@ -28,6 +28,7 @@ add_library(kupl_qcu SHARED
   src/apply_laplacian.cpp
   src/apply_multigrid.cpp
   src/apply_multigrid_strict.cpp
+  src/apply_stout.cpp
   src/apply_test.cpp
   src/apply_wilson_bistabcg.cpp
   src/apply_wilson_bistabcg_dslash.cpp
@@ -44,6 +45,7 @@ add_library(kupl_qcu SHARED
   src/lattice_linalg.cpp
   src/lattice_multigrid.cpp
   src/lattice_solver.cpp
+  src/lattice_stout.cpp
   src/lattice_strict.cpp
   src/lattice_wilson_dslash.cpp
 )

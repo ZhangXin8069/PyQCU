@@ -57,6 +57,16 @@ KUPL_QCU_API void applyDslashQcu(long long _fermion_out, long long _fermion_in,
 KUPL_QCU_API void applyLaplacianQcu(long long _laplacian_out,
                                    long long _laplacian_in, long long _gauge,
                                    long long _set_ptrs, long long _params);
+// Stout smearing of the gauge field, in place of the Torch backend's
+// `pyqcu.torch.smear.stout_smear`.  `_nstep`, `_rho` and `_dir_ignore` are
+// scalar ABI arguments because `params int32[58]` and `argv real[8]` are fully
+// allocated.  `_dir_ignore` follows QUDA/`_stout.py`: 0..3 ignore that direction
+// (3D smearing, the ignored link is copied through unchanged) and any other
+// value means 4D.  `_gauge_out` must not alias `_gauge_in`.
+KUPL_QCU_API void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in,
+                                     long long _set_ptrs, long long _params,
+                                     int _nstep, double _rho,
+                                     int _dir_ignore);
 
 KUPL_QCU_API void applyCloverBistabCgQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,

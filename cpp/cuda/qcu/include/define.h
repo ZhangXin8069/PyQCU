@@ -142,6 +142,27 @@ namespace qcu {
 #define _MG_MODE_BICGSTABL_ 128
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 #define _PARAMS_SIZE_ 58
+// Device-only extension of the params block: per-direction global boundary
+// hop signs.  `_PARAMS_SIZE_` (58) stays the public ABI seen by Python; the
+// device buffers are allocated `_HOP_PARAMS_SIZE_` ints so the eight signs
+// live right after the public block.  Kernel code reads them with
+// `params[_HOP_SIGN_BASE_ + 2*dim + {_HOP_BACK_|_HOP_FORWARD_}]`.
+//
+// Encode: +1 = read the neighbour unchanged (interior hop, or a periodic
+// global wrap), -1 = read the *negated* neighbour (hop across a global
+// boundary in an antiperiodic direction).  See include/boundary_phase.h.
+//
+// Channel choice: this is intentionally NOT set_ptrs[81..84].  Slots 30..98
+// are owned by the legacy/MG coarse region here, and the public params block
+// has no free slot (57 is the last).  Appending inside the internal device
+// buffer keeps every existing ABI size unchanged.
+#define _HOP_SIGN_BASE_ 58
+#define _HOP_SIGN_COUNT_ 8
+#define _HOP_BACK_ 0
+#define _HOP_FORWARD_ 1
+#define _HOP_PARAMS_SIZE_ (_PARAMS_SIZE_ + _HOP_SIGN_COUNT_)
+// Trivial-hop fast-path gate: kernel instantiations with `HopPhase=false`
+// never read the signs and are bit-identical to the pre-phase build.
 #define _MASS_ 0
 #define _ATOL_ 1
 #define _SIGMA_ 2
@@ -321,6 +342,29 @@ namespace qcu {
 #define move_forward_t(move, t, lat_t, eo, parity)                             \
   {                                                                            \
     move = (1 - (t == lat_t - 1) * lat_t) * (eo != parity);                    \
+  }
+// Boundary-phase-aware t hops.
+//
+// The `move_*_t` macros stay untouched: they are pure modulo wrap-arounds with
+// no phase, and the periodic default must keep them verbatim.  The phase is
+// applied at the CALL SITE instead, by negating the neighbour spinor that a
+// wrapping hop just loaded:
+//
+//   move_backward_t(move, t, lat_t, eo, parity);
+//   ...
+//   get_src(src, tmp_src, lat_xyzt);
+//   if (hop_b_t < 0) { negate_vals(src, _LAT_SC_); }
+//
+// `hop_b_t`/`hop_f_t` are per-kernel constants derived (on the host, once) from
+// params[_HOP_SIGN_BASE_ + 2*_T_ + {_HOP_BACK_|_HOP_FORWARD_}].  They are +1 for
+// every non-wrapping hop, so the negation is a no-op there; under the
+// `HopPhase == false` instantiation they are literal +1 and the compiler
+// removes the branch entirely, keeping the periodic operator bit-identical.
+#define negate_vals(vals, n)                                                   \
+  {                                                                            \
+    for (int i = 0; i < n; i++) {                                              \
+      vals[i] = -vals[i];                                                      \
+    }                                                                          \
   }
 #define get_u(U, tmp_U, lat_xyzt)                                              \
   {                                                                            \

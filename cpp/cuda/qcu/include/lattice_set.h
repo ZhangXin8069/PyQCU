@@ -1,6 +1,7 @@
 #ifndef _LATTICE_SET_H
 #define _LATTICE_SET_H
 #pragma once
+#include "./boundary_phase.h"
 #include "./define.h"
 #include "./lattice_cuda.h"
 namespace qcu {
@@ -39,7 +40,7 @@ template <typename T> struct LatticeSet {
   int grid_index_1dim[_1DIM_];
   MPI_Request send_request[_WARDS_];
   MPI_Request recv_request[_WARDS_];
-  int host_params[_PARAMS_SIZE_];
+  int host_params[_HOP_PARAMS_SIZE_];
   T host_argv[_ARGV_SIZE_];
   MPI_Comm comm = MPI_COMM_WORLD;
   bool owns_comm = false;
@@ -67,6 +68,13 @@ template <typename T> struct LatticeSet {
   void give(void *_params, void *_argv) {
     for (int i = 0; i < _PARAMS_SIZE_; i++) {
       host_params[i] = static_cast<int *>(_params)[i];
+    }
+    // Boundary-phase hop signs live in the device-only extension of the params
+    // block (slots _HOP_SIGN_BASE_ .. +7).  Zero first: a caller that never
+    // touches QCU_BOUNDARY_PHASE keeps every direction periodic, and any
+    // private params buffer that is zero-initialised does the same.
+    for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; i++) {
+      host_params[i] = 0;
     }
     if (host_params[_SET_PLAN_] ==
         _SET_PLAN_N_2_) // just for laplacian // no even-odd
@@ -96,6 +104,27 @@ template <typename T> struct LatticeSet {
     }
     for (int i = 0; i < _ARGV_SIZE_; i++) {
       host_argv[i] = static_cast<T *>(_argv)[i];
+    }
+    // Four-direction global boundary phase.  The environment variable
+    // QCU_BOUNDARY_PHASE="p_x,p_y,p_z,p_t" is the activation path (mirroring
+    // KUPL_BOUNDARY_PHASE); _NODE_RANK_ is refreshed in init() from the real
+    // communicator, so the hop signs are recomputed there as well.
+    fill_hop_signs();
+  }
+
+  // Recompute the eight global-boundary hop signs from the current grid/rank
+  // and QCU_BOUNDARY_PHASE.  Safe to call whenever _NODE_RANK_ changes.
+  void fill_hop_signs() {
+    int local[_HOP_PARAMS_SIZE_];
+    for (int i = 0; i < _PARAMS_SIZE_; i++) {
+      local[i] = host_params[i];
+    }
+    for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; i++) {
+      local[i] = 0;
+    }
+    fill_params_hop_signs(local);
+    for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; i++) {
+      host_params[i] = local[i];
     }
   }
 
@@ -139,6 +168,9 @@ template <typename T> struct LatticeSet {
         }
         checkMpiErrors(MPI_Comm_rank(comm, host_params + _NODE_RANK_));
         checkMpiErrors(MPI_Comm_size(comm, host_params + _NODE_SIZE_));
+        // The real rank/communicator is only final here, so the boundary hop
+        // signs must be (re)derived after this point, not in give().
+        fill_hop_signs();
         grid_1dim[_X_] = host_params[_GRID_X_];
         grid_1dim[_Y_] = host_params[_GRID_Y_];
         grid_1dim[_Z_] = host_params[_GRID_Z_];
@@ -332,41 +364,41 @@ template <typename T> struct LatticeSet {
         }
         { // give device params
           checkCudaErrors(cudaMallocAsync(&device_params,
-                                          _PARAMS_SIZE_ * sizeof(int), stream));
+                                          _HOP_PARAMS_SIZE_ * sizeof(int), stream));
           checkCudaErrors(cudaMallocAsync(&device_params_even_no_dag,
-                                          _PARAMS_SIZE_ * sizeof(int), stream));
+                                          _HOP_PARAMS_SIZE_ * sizeof(int), stream));
           checkCudaErrors(cudaMallocAsync(&device_params_odd_no_dag,
-                                          _PARAMS_SIZE_ * sizeof(int), stream));
+                                          _HOP_PARAMS_SIZE_ * sizeof(int), stream));
           checkCudaErrors(cudaMallocAsync(&device_params_even_dag,
-                                          _PARAMS_SIZE_ * sizeof(int), stream));
+                                          _HOP_PARAMS_SIZE_ * sizeof(int), stream));
           checkCudaErrors(cudaMallocAsync(&device_params_odd_dag,
-                                          _PARAMS_SIZE_ * sizeof(int), stream));
+                                          _HOP_PARAMS_SIZE_ * sizeof(int), stream));
           checkCudaErrors(cudaMemcpyAsync(device_params, host_params,
-                                          _PARAMS_SIZE_ * sizeof(int),
+                                          _HOP_PARAMS_SIZE_ * sizeof(int),
                                           cudaMemcpyHostToDevice, stream));
           checkCudaErrors(cudaMemcpyAsync(
               device_params_even_no_dag, host_params,
-              _PARAMS_SIZE_ * sizeof(int), cudaMemcpyHostToDevice, stream));
+              _HOP_PARAMS_SIZE_ * sizeof(int), cudaMemcpyHostToDevice, stream));
           give_param<T><<<1, 1, 0, stream>>>(device_params_even_no_dag,
                                              _PARITY_, _EVEN_);
           give_param<T><<<1, 1, 0, stream>>>(device_params_even_no_dag,
                                              _DAGGER_, _NO_USE_);
           checkCudaErrors(cudaMemcpyAsync(device_params_odd_no_dag, host_params,
-                                          _PARAMS_SIZE_ * sizeof(int),
+                                          _HOP_PARAMS_SIZE_ * sizeof(int),
                                           cudaMemcpyHostToDevice, stream));
           give_param<T>
               <<<1, 1, 0, stream>>>(device_params_odd_no_dag, _PARITY_, _ODD_);
           give_param<T><<<1, 1, 0, stream>>>(device_params_odd_no_dag, _DAGGER_,
                                              _NO_USE_);
           checkCudaErrors(cudaMemcpyAsync(device_params_even_dag, host_params,
-                                          _PARAMS_SIZE_ * sizeof(int),
+                                          _HOP_PARAMS_SIZE_ * sizeof(int),
                                           cudaMemcpyHostToDevice, stream));
           give_param<T>
               <<<1, 1, 0, stream>>>(device_params_even_dag, _PARITY_, _EVEN_);
           give_param<T>
               <<<1, 1, 0, stream>>>(device_params_even_dag, _DAGGER_, _USE_);
           checkCudaErrors(cudaMemcpyAsync(device_params_odd_dag, host_params,
-                                          _PARAMS_SIZE_ * sizeof(int),
+                                          _HOP_PARAMS_SIZE_ * sizeof(int),
                                           cudaMemcpyHostToDevice, stream));
           give_param<T>
               <<<1, 1, 0, stream>>>(device_params_odd_dag, _PARITY_, _ODD_);

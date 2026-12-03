@@ -313,6 +313,18 @@ void LatticeSet<Real>::laplacian(void *out, const void *in,
                   static_cast<const Complex<Real> *>(gauge));
 }
 
+// Stout smearing runs on the ordinary four-dimensional gauge geometry (never the
+// standalone 3D Laplacian geometry) and needs no parity selection, so it only
+// rejects Laplacian mode.  `dir_ignore` supplies the 3D behaviour instead.
+template <typename Real>
+void LatticeSet<Real>::stout_smear(void *out, const void *gauge, int nstep,
+                                   double rho, int dir_ignore) {
+  require_stout_mode();
+  apply_stout_smear(static_cast<Complex<Real> *>(out),
+                    static_cast<const Complex<Real> *>(gauge), nstep,
+                    static_cast<Real>(rho), dir_ignore);
+}
+
 template <typename Real> void LatticeSet<Real>::allocate_scratch() {
   const bool profile = init_profile_enabled();
   const auto started = std::chrono::steady_clock::now();
@@ -543,6 +555,20 @@ void LatticeSet<Real>::require_laplacian_mode() const {
   if (parameters_.get(kSetPlan) != kSetPlanLaplacian) {
     throw std::runtime_error(
         "Laplacian operation requires params[_SET_PLAN_]=-2");
+  }
+}
+
+// Stout smearing is a gauge-only operation on the parity-compressed four
+// dimensional geometry; it needs neither a parity target nor special scratch.
+template <typename Real>
+void LatticeSet<Real>::require_stout_mode() const {
+  if (geometry_.laplacian) {
+    throw std::runtime_error(
+        "stout smearing cannot run in Laplacian mode");
+  }
+  if (parameters_.get(kSetPlan) == kSetPlanLaplacian) {
+    throw std::runtime_error(
+        "stout smearing cannot run with params[_SET_PLAN_]=-2");
   }
 }
 

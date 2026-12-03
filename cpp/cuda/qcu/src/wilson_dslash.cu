@@ -5,7 +5,7 @@ namespace qcu {
 #define __Y__
 #define __Z__
 #define __T__
-template <typename T, bool ApplyClover>
+template <typename T, bool ApplyClover, bool HopPhase>
 __global__ void wilson_dslash(void *device_U, void *device_src,
                               void *device_dest, void *device_params,
                               void *device_clover, bool block_diagonal) {
@@ -35,6 +35,18 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
   parity = params[_PARITY_];
   T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
   int eo = (x + y + z) & 0x01; // (x+y+z)%2
+  // Global-boundary hop signs.  +1 means the hop reads the neighbour
+  // unchanged; -1 means it wraps a global boundary in an antiperiodic
+  // direction.  Under HopPhase == false every value is the literal +1,
+  // so the guarded negations below compile away.
+  const int hop_b_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_BACK_] : 1;
+  const int hop_f_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_FORWARD_] : 1;
+  const int hop_b_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_BACK_] : 1;
+  const int hop_f_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_FORWARD_] : 1;
+  const int hop_b_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_BACK_] : 1;
+  const int hop_f_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_FORWARD_] : 1;
+  const int hop_b_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_BACK_] : 1;
+  const int hop_f_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_FORWARD_] : 1;
                                //  LatticeComplex<T> I(0.0, 1.0);
   LatticeComplex<T> zero(0.0, 0.0);
   LatticeComplex<T> *origin_U =
@@ -63,6 +75,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_b_x < 0 && move == lat_x - 1) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -88,6 +103,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_f_x < 0 && move == 1 - lat_x) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -117,6 +135,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_b_y < 0 && move == lat_y - 1) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -142,6 +163,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_f_y < 0 && move == 1 - lat_y) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -171,6 +195,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_b_z < 0 && move == lat_z - 1) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -196,6 +223,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_f_z < 0 && move == 1 - lat_z) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -225,6 +255,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_b_t < 0 && move == lat_t - 1) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -250,6 +283,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
+      if (hop_f_t < 0 && move == 1 - lat_t) {
+        negate_vals(src, _LAT_SC_);
+      }
     }
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -671,7 +707,7 @@ wilson_dslash_x_send(void *device_U, void *device_src, void *device_params,
   }
 #endif
 }
-template <typename T>
+template <typename T, bool HopPhase>
 __global__ void
 wilson_dslash_x_recv(void *device_U, void *device_dest, void *device_params,
                      void *device_b_x_recv_vec, void *device_f_x_recv_vec) {
@@ -697,6 +733,8 @@ wilson_dslash_x_recv(void *device_U, void *device_dest, void *device_params,
   int t = parity - z * lat_t;
   parity = params[_PARITY_];
   T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
+  const int hop_b_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_BACK_] : 1;
+  const int hop_f_x = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _X_ + _HOP_FORWARD_] : 1;
   //  LatticeComplex<T> I(0.0, 1.0);
   LatticeComplex<T> zero(0.0, 0.0);
   LatticeComplex<T> *tmp_U;
@@ -726,6 +764,9 @@ wilson_dslash_x_recv(void *device_U, void *device_dest, void *device_params,
     // move_backward(move, x, lat_x);
     // recv in x-1 way
     get_recv(b_x_recv_vec, origin_b_x_recv_vec, lat_xyzt / lat_x);
+    if (hop_b_x < 0) {
+      negate_vals(b_x_recv_vec, _LAT_HALF_SC_);
+    }
     for (int c0 = 0; c0 < _LAT_C_; c0++) {
       dest[c0] += b_x_recv_vec[c0];
       dest[c0 + _LAT_1C_] += b_x_recv_vec[c0 + _LAT_1C_];
@@ -751,6 +792,9 @@ wilson_dslash_x_recv(void *device_U, void *device_dest, void *device_params,
     // move_forward(move, x, lat_x);
     // recv in x+1 way
     get_recv(f_x_recv_vec, origin_f_x_recv_vec, lat_xyzt / lat_x);
+    if (hop_f_x < 0) {
+      negate_vals(f_x_recv_vec, _LAT_HALF_SC_);
+    }
     tmp_U = (origin_U + (_X_ + (parity)*_LAT_CCD_) * lat_xyzt);
     get_u(U, tmp_U, lat_xyzt);
     {
@@ -868,7 +912,7 @@ wilson_dslash_y_send(void *device_U, void *device_src, void *device_params,
   }
 #endif
 }
-template <typename T>
+template <typename T, bool HopPhase>
 __global__ void
 wilson_dslash_y_recv(void *device_U, void *device_dest, void *device_params,
                      void *device_b_y_recv_vec, void *device_f_y_recv_vec) {
@@ -894,6 +938,8 @@ wilson_dslash_y_recv(void *device_U, void *device_dest, void *device_params,
   int t = parity - z * lat_t;
   parity = params[_PARITY_];
   T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
+  const int hop_b_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_BACK_] : 1;
+  const int hop_f_y = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Y_ + _HOP_FORWARD_] : 1;
   //  LatticeComplex<T> I(0.0, 1.0);
   LatticeComplex<T> zero(0.0, 0.0);
   LatticeComplex<T> *tmp_U;
@@ -923,6 +969,9 @@ wilson_dslash_y_recv(void *device_U, void *device_dest, void *device_params,
     move_backward(move, y, lat_y);
     // recv in y-1 way
     get_recv(b_y_recv_vec, origin_b_y_recv_vec, lat_xyzt / lat_y);
+    if (hop_b_y < 0) {
+      negate_vals(b_y_recv_vec, _LAT_HALF_SC_);
+    }
     for (int c0 = 0; c0 < _LAT_C_; c0++) {
       dest[c0] += b_y_recv_vec[c0];
       dest[c0 + _LAT_1C_] += b_y_recv_vec[c0 + _LAT_1C_];
@@ -949,6 +998,9 @@ wilson_dslash_y_recv(void *device_U, void *device_dest, void *device_params,
     // move_forward(move, y, lat_y);
     // recv in y+1 way
     get_recv(f_y_recv_vec, origin_f_y_recv_vec, lat_xyzt / lat_y);
+    if (hop_f_y < 0) {
+      negate_vals(f_y_recv_vec, _LAT_HALF_SC_);
+    }
     tmp_U = (origin_U + (_Y_ + (parity)*_LAT_CCD_) * lat_xyzt);
     get_u(U, tmp_U, lat_xyzt);
     {
@@ -1066,7 +1118,7 @@ wilson_dslash_z_send(void *device_U, void *device_src, void *device_params,
   }
 #endif
 }
-template <typename T>
+template <typename T, bool HopPhase>
 __global__ void
 wilson_dslash_z_recv(void *device_U, void *device_dest, void *device_params,
                      void *device_b_z_recv_vec, void *device_f_z_recv_vec) {
@@ -1092,6 +1144,8 @@ wilson_dslash_z_recv(void *device_U, void *device_dest, void *device_params,
   int t = parity - z * lat_t;
   parity = params[_PARITY_];
   T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
+  const int hop_b_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_BACK_] : 1;
+  const int hop_f_z = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _Z_ + _HOP_FORWARD_] : 1;
   //  LatticeComplex<T> I(0.0, 1.0);
   LatticeComplex<T> zero(0.0, 0.0);
   LatticeComplex<T> *tmp_U;
@@ -1121,6 +1175,9 @@ wilson_dslash_z_recv(void *device_U, void *device_dest, void *device_params,
     // move_backward(move, z, lat_z);
     // recv in z-1 way
     get_recv(b_z_recv_vec, origin_b_z_recv_vec, lat_xyzt / lat_z);
+    if (hop_b_z < 0) {
+      negate_vals(b_z_recv_vec, _LAT_HALF_SC_);
+    }
     for (int c0 = 0; c0 < _LAT_C_; c0++) {
       dest[c0] += b_z_recv_vec[c0];
       dest[c0 + _LAT_1C_] += b_z_recv_vec[c0 + _LAT_1C_];
@@ -1147,6 +1204,9 @@ wilson_dslash_z_recv(void *device_U, void *device_dest, void *device_params,
     // move_forward(move, z, lat_z);
     // recv in z+1 way
     get_recv(f_z_recv_vec, origin_f_z_recv_vec, lat_xyzt / lat_z);
+    if (hop_f_z < 0) {
+      negate_vals(f_z_recv_vec, _LAT_HALF_SC_);
+    }
     tmp_U = (origin_U + (_Z_ + (parity)*_LAT_CCD_) * lat_xyzt);
     get_u(U, tmp_U, lat_xyzt);
     {
@@ -1270,7 +1330,7 @@ wilson_dslash_t_send(void *device_U, void *device_src, void *device_params,
   }
 #endif
 }
-template <typename T>
+template <typename T, bool HopPhase>
 __global__ void
 wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
                      void *device_b_t_recv_vec, void *device_f_t_recv_vec) {
@@ -1296,6 +1356,8 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
   int t = parity - z * lat_t;
   parity = params[_PARITY_];
   T dagger_val = 2.0 * (params[_DAGGER_] == 0) - 1.0;
+  const int hop_b_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_BACK_] : 1;
+  const int hop_f_t = HopPhase ? params[_HOP_SIGN_BASE_ + 2 * _T_ + _HOP_FORWARD_] : 1;
   int eo = (x + y + z) & 0x01; // (x+y+z)%2
   //  LatticeComplex<T> I(0.0, 1.0);
   LatticeComplex<T> zero(0.0, 0.0);
@@ -1330,6 +1392,9 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
              lat_xyzt / lat_t / _EVEN_ODD_); // fake edge
     for (int c0 = 0; c0 < _LAT_C_; c0++) {
       dest[c0] += b_t_recv_vec[c0];
+    if (hop_b_t < 0) {
+      negate_vals(b_t_recv_vec, _LAT_HALF_SC_);
+    }
       dest[c0 + _LAT_1C_] += b_t_recv_vec[c0 + _LAT_1C_];
       dest[c0 + _LAT_2C_] += b_t_recv_vec[c0].multi_none(dagger_val);
       dest[c0 + _LAT_3C_] += b_t_recv_vec[c0 + _LAT_1C_].multi_none(dagger_val);
@@ -1357,6 +1422,9 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
     get_recv(f_t_recv_vec, origin_f_t_recv_vec,
              lat_xyzt / lat_t / _EVEN_ODD_); // fake edge
     tmp_U = (origin_U + (_T_ + (parity)*_LAT_CCD_) * lat_xyzt);
+    if (hop_f_t < 0) {
+      negate_vals(f_t_recv_vec, _LAT_HALF_SC_);
+    }
     get_u(U, tmp_U, lat_xyzt);
     {
       for (int c0 = 0; c0 < _LAT_C_; c0++) {
@@ -1381,10 +1449,10 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
 // LatticeComplex<double> ↔ _LAT_C128_ (complex128)
 // These are the only two precision modes currently used.
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
-template __global__ void wilson_dslash<double, false>(
+template __global__ void wilson_dslash<double, false, false>(
     void *device_U, void *device_src, void *device_dest, void *device_params,
     void *device_clover, bool block_diagonal);
-template __global__ void wilson_dslash<double, true>(
+template __global__ void wilson_dslash<double, true, false>(
     void *device_U, void *device_src, void *device_dest, void *device_params,
     void *device_clover, bool block_diagonal);
 template __global__ void wilson_dslash_inside<double>(void *device_U,
@@ -1396,7 +1464,7 @@ wilson_dslash_x_send<double>(void *device_U, void *device_src,
                              void *device_params, void *device_b_x_send_vec,
                              void *device_f_x_send_vec);
 template __global__ void
-wilson_dslash_x_recv<double>(void *device_U, void *device_dest,
+wilson_dslash_x_recv<double, false>(void *device_U, void *device_dest,
                              void *device_params, void *device_b_x_recv_vec,
                              void *device_f_x_recv_vec);
 template __global__ void
@@ -1404,7 +1472,7 @@ wilson_dslash_y_send<double>(void *device_U, void *device_src,
                              void *device_params, void *device_b_y_send_vec,
                              void *device_f_y_send_vec);
 template __global__ void
-wilson_dslash_y_recv<double>(void *device_U, void *device_dest,
+wilson_dslash_y_recv<double, false>(void *device_U, void *device_dest,
                              void *device_params, void *device_b_y_recv_vec,
                              void *device_f_y_recv_vec);
 template __global__ void
@@ -1412,7 +1480,7 @@ wilson_dslash_z_send<double>(void *device_U, void *device_src,
                              void *device_params, void *device_b_z_send_vec,
                              void *device_f_z_send_vec);
 template __global__ void
-wilson_dslash_z_recv<double>(void *device_U, void *device_dest,
+wilson_dslash_z_recv<double, false>(void *device_U, void *device_dest,
                              void *device_params, void *device_b_z_recv_vec,
                              void *device_f_z_recv_vec);
 template __global__ void
@@ -1420,14 +1488,14 @@ wilson_dslash_t_send<double>(void *device_U, void *device_src,
                              void *device_params, void *device_b_t_send_vec,
                              void *device_f_t_send_vec);
 template __global__ void
-wilson_dslash_t_recv<double>(void *device_U, void *device_dest,
+wilson_dslash_t_recv<double, false>(void *device_U, void *device_dest,
                              void *device_params, void *device_b_t_recv_vec,
                              void *device_f_t_recv_vec);
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
-template __global__ void wilson_dslash<float, false>(
+template __global__ void wilson_dslash<float, false, false>(
     void *device_U, void *device_src, void *device_dest, void *device_params,
     void *device_clover, bool block_diagonal);
-template __global__ void wilson_dslash<float, true>(
+template __global__ void wilson_dslash<float, true, false>(
     void *device_U, void *device_src, void *device_dest, void *device_params,
     void *device_clover, bool block_diagonal);
 template __global__ void wilson_dslash_inside<float>(void *device_U,
@@ -1439,7 +1507,7 @@ template __global__ void wilson_dslash_x_send<float>(void *device_U,
                                                      void *device_params,
                                                      void *device_b_x_send_vec,
                                                      void *device_f_x_send_vec);
-template __global__ void wilson_dslash_x_recv<float>(void *device_U,
+template __global__ void wilson_dslash_x_recv<float, false>(void *device_U,
                                                      void *device_dest,
                                                      void *device_params,
                                                      void *device_b_x_recv_vec,
@@ -1449,7 +1517,7 @@ template __global__ void wilson_dslash_y_send<float>(void *device_U,
                                                      void *device_params,
                                                      void *device_b_y_send_vec,
                                                      void *device_f_y_send_vec);
-template __global__ void wilson_dslash_y_recv<float>(void *device_U,
+template __global__ void wilson_dslash_y_recv<float, false>(void *device_U,
                                                      void *device_dest,
                                                      void *device_params,
                                                      void *device_b_y_recv_vec,
@@ -1459,7 +1527,7 @@ template __global__ void wilson_dslash_z_send<float>(void *device_U,
                                                      void *device_params,
                                                      void *device_b_z_send_vec,
                                                      void *device_f_z_send_vec);
-template __global__ void wilson_dslash_z_recv<float>(void *device_U,
+template __global__ void wilson_dslash_z_recv<float, false>(void *device_U,
                                                      void *device_dest,
                                                      void *device_params,
                                                      void *device_b_z_recv_vec,
@@ -1469,9 +1537,52 @@ template __global__ void wilson_dslash_t_send<float>(void *device_U,
                                                      void *device_params,
                                                      void *device_b_t_send_vec,
                                                      void *device_f_t_send_vec);
-template __global__ void wilson_dslash_t_recv<float>(void *device_U,
+template __global__ void wilson_dslash_t_recv<float, false>(void *device_U,
                                                      void *device_dest,
                                                      void *device_params,
                                                      void *device_b_t_recv_vec,
                                                      void *device_f_t_recv_vec);
+// Boundary-phase variants.  Only instantiated for the phase-aware
+// kernels; the phase-unaware ones above keep the periodic code path.
+
+template __global__ void wilson_dslash<double, false, true>(
+    void *device_U, void *device_src, void *device_dest,
+    void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash<double, true, true>(
+    void *device_U, void *device_src, void *device_dest,
+    void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_x_recv<double, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_x_recv_vec, void *device_f_x_recv_vec);
+template __global__ void wilson_dslash_y_recv<double, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_y_recv_vec, void *device_f_y_recv_vec);
+template __global__ void wilson_dslash_z_recv<double, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_z_recv_vec, void *device_f_z_recv_vec);
+template __global__ void wilson_dslash_t_recv<double, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_t_recv_vec, void *device_f_t_recv_vec);
+template __global__ void wilson_dslash<float, false, true>(
+    void *device_U, void *device_src, void *device_dest,
+    void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash<float, true, true>(
+    void *device_U, void *device_src, void *device_dest,
+    void *device_params, void *device_clover,
+    bool block_diagonal);
+template __global__ void wilson_dslash_x_recv<float, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_x_recv_vec, void *device_f_x_recv_vec);
+template __global__ void wilson_dslash_y_recv<float, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_y_recv_vec, void *device_f_y_recv_vec);
+template __global__ void wilson_dslash_z_recv<float, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_z_recv_vec, void *device_f_z_recv_vec);
+template __global__ void wilson_dslash_t_recv<float, true>(
+    void *device_U, void *device_dest, void *device_params,
+    void *device_b_t_recv_vec, void *device_f_t_recv_vec);
 } // namespace qcu

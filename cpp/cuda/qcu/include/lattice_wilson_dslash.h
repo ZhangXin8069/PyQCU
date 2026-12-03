@@ -99,7 +99,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_X_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_x_recv<T><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_X_],
             set_ptr->device_send_vec[_B_X_]);
@@ -133,7 +133,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Y_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_y_recv<T><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Y_],
             set_ptr->device_send_vec[_B_Y_]);
@@ -167,7 +167,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Z_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_z_recv<T><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Z_],
             set_ptr->device_send_vec[_B_Z_]);
@@ -201,7 +201,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_T_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_t_recv<T><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_T_],
             set_ptr->device_send_vec[_B_T_]);
@@ -293,28 +293,28 @@ template <typename T> struct LatticeWilsonDslash {
       // edge recv part
       if (set_ptr->host_params[_GRID_X_] != 1 || force_mpi) { // x part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_X_]));
-        wilson_dslash_x_recv<T><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_X_],
             set_ptr->device_recv_vec[_F_X_]);
       }
       if (set_ptr->host_params[_GRID_Y_] != 1 || force_mpi) { // y part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_Y_]));
-        wilson_dslash_y_recv<T><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Y_],
             set_ptr->device_recv_vec[_F_Y_]);
       }
       if (set_ptr->host_params[_GRID_Z_] != 1 || force_mpi) { // z part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_Z_]));
-        wilson_dslash_z_recv<T><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Z_],
             set_ptr->device_recv_vec[_F_Z_]);
       }
       if (set_ptr->host_params[_GRID_T_] != 1 || force_mpi) { // t part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_T_]));
-        wilson_dslash_t_recv<T><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_T_],
             set_ptr->device_recv_vec[_F_T_]);
@@ -373,9 +373,20 @@ template <typename T> struct LatticeWilsonDslash {
     // required.  In the normal fast path all consumers are on the main
     // stream; skip_final_sync_ therefore has the same meaning as below.
     if (single_rank) {
-      wilson_dslash<T, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
-                                set_ptr->stream>>>(
-          gauge, fermion_in, fermion_out, _device_params, nullptr, false);
+      // 四方向边界相位：signs 由 lattice_set.h:125 的 fill_params_hop_signs()
+      // 写进 params[_HOP_SIGN_BASE_ .. +7]（追加在公开 58 槽之后，ABI 不变）。
+      // 全为 +1 时走 HopPhase=false，与加相位前的代码逐位相同；
+      // 任一为 -1 时才实例化 HopPhase=true 的内核去读这些 signs。
+      // 判据用 hop_signs_trivial()（boundary_phase.h:151），只读 8 个 int。
+      if (qcu::hop_signs_trivial(set_ptr->host_params)) {
+        wilson_dslash<T, false, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                  set_ptr->stream>>>(
+            gauge, fermion_in, fermion_out, _device_params, nullptr, false);
+      } else {
+        wilson_dslash<T, false, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                 set_ptr->stream>>>(
+            gauge, fermion_in, fermion_out, _device_params, nullptr, false);
+      }
       if (!skip_final_sync_)
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
       return;
@@ -472,7 +483,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_X_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_x_recv<T><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_X_],
             set_ptr->device_send_vec[_B_X_]);
@@ -504,7 +515,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Y_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_y_recv<T><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Y_],
             set_ptr->device_send_vec[_B_Y_]);
@@ -536,7 +547,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Z_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_z_recv<T><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Z_],
             set_ptr->device_send_vec[_B_Z_]);
@@ -568,7 +579,7 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_T_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_t_recv<T><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_T_],
             set_ptr->device_send_vec[_B_T_]);
@@ -644,28 +655,28 @@ template <typename T> struct LatticeWilsonDslash {
       // edge recv part
       if (set_ptr->host_params[_GRID_X_] != 1 || force_mpi) { // x part recv
         sync_if_multi(set_ptr->stream_dims[_X_]);
-        wilson_dslash_x_recv<T><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_X_],
             set_ptr->device_recv_vec[_F_X_]);
       }
       if (set_ptr->host_params[_GRID_Y_] != 1 || force_mpi) { // y part recv
         sync_if_multi(set_ptr->stream_dims[_Y_]);
-        wilson_dslash_y_recv<T><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Y_],
             set_ptr->device_recv_vec[_F_Y_]);
       }
       if (set_ptr->host_params[_GRID_Z_] != 1 || force_mpi) { // z part recv
         sync_if_multi(set_ptr->stream_dims[_Z_]);
-        wilson_dslash_z_recv<T><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Z_],
             set_ptr->device_recv_vec[_F_Z_]);
       }
       if (set_ptr->host_params[_GRID_T_] != 1 || force_mpi) { // t part recv
         sync_if_multi(set_ptr->stream_dims[_T_]);
-        wilson_dslash_t_recv<T><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
                                   0, set_ptr->stream>>>(
             gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_T_],
             set_ptr->device_recv_vec[_F_T_]);
@@ -722,7 +733,7 @@ template <typename T> struct LatticeWilsonDslash {
   void run_eo_clover(void *fermion_out, void *fermion_in, void *gauge,
                      void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                              set_ptr->stream>>>(
         gauge, fermion_in, fermion_out, set_ptr->device_params_even_no_dag,
         clover, block_diagonal);
@@ -732,7 +743,7 @@ template <typename T> struct LatticeWilsonDslash {
   void run_oe_clover(void *fermion_out, void *fermion_in, void *gauge,
                      void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                              set_ptr->stream>>>(
         gauge, fermion_in, fermion_out, set_ptr->device_params_odd_no_dag,
         clover, block_diagonal);
@@ -742,7 +753,7 @@ template <typename T> struct LatticeWilsonDslash {
   void run_eo_dag_clover(void *fermion_out, void *fermion_in, void *gauge,
                          void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                              set_ptr->stream>>>(
         gauge, fermion_in, fermion_out, set_ptr->device_params_even_dag,
         clover, block_diagonal);
@@ -752,7 +763,7 @@ template <typename T> struct LatticeWilsonDslash {
   void run_oe_dag_clover(void *fermion_out, void *fermion_in, void *gauge,
                          void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                              set_ptr->stream>>>(
         gauge, fermion_in, fermion_out, set_ptr->device_params_odd_dag,
         clover, block_diagonal);

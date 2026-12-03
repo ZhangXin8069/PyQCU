@@ -78,6 +78,10 @@ public:
       int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
       int window) = 0;
   virtual void laplacian(void *out, const void *in, const void *gauge) = 0;
+  // Stout smearing of the gauge field.  `nstep` and `rho` come from the C ABI
+  // scalars, `dir_ignore` from params[_DIR_IGNORE_] (see include/kupl/define.h).
+  virtual void stout_smear(void *out, const void *gauge, int nstep, double rho,
+                           int dir_ignore) = 0;
   virtual int strict_fine_matpc(
       void *out, const void *in, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
@@ -164,6 +168,8 @@ public:
       int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
       int window) override;
   void laplacian(void *out, const void *in, const void *gauge) override;
+  void stout_smear(void *out, const void *gauge, int nstep, double rho,
+                   int dir_ignore) override;
   int strict_fine_matpc(
       void *out, const void *in, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
@@ -210,6 +216,8 @@ private:
   std::array<std::vector<Complex<Real>>, 8> laplacian_gauge_send_;
   std::array<std::vector<Complex<Real>>, 8> laplacian_gauge_recv_;
   std::vector<MPI_Request> laplacian_requests_;
+  std::vector<Complex<Real>> stout_a_;
+  std::vector<Complex<Real>> stout_b_;
   std::array<std::vector<Complex<Real>>, 2> cached_clover_inv_;
   std::array<const Complex<Real> *, 2> cached_gauge_{nullptr, nullptr};
   std::vector<Complex<Real>> r_;
@@ -417,6 +425,19 @@ private:
                                    Complex<Real> *output);
   void apply_laplacian(Complex<Real> *output, const Complex<Real> *input,
                        const Complex<Real> *gauge);
+
+  // Stout smearing (lattice_stout.cpp).  Reuses LatticeGeometry for the
+  // parity-compressed site decoding and the gauge halo machinery for
+  // `gauge_at_delta`.
+  void require_stout_mode() const;
+  void stout_staple(int x, int y, int z, int t2, int parity, int mu,
+                    int dir_ignore, Complex<Real> staple[9]) const;
+  void stout_su3_exponential(const Complex<Real> q[9],
+                             Complex<Real> output[9]) const;
+  void compute_stout_step(const Complex<Real> *source, Complex<Real> *target,
+                          Real rho, int dir_ignore);
+  void apply_stout_smear(Complex<Real> *output, const Complex<Real> *input,
+                         int nstep, Real rho, int dir_ignore);
 
   void build_local_stencil_serial(
       void *sitting, void *hop_nn, void *hop_diag, const void *null_vectors,
