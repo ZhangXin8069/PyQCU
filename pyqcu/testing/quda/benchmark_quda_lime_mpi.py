@@ -15,8 +15,10 @@ import json
 import math
 import os
 import platform
+import re
 import struct
 import sys
+import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -175,6 +177,43 @@ def build_parser() -> argparse.ArgumentParser:
             "under a --gres=dcu:1 QOS cap) by folding the rank->device map into "
             "range and sharing a single device; without it the benchmark still "
             "requires one visible device per rank"
+        ),
+    )
+    # ---- stout smearing of the gauge field --------------------------------
+    parser.add_argument(
+        "--stout-steps", type=_nonnegative_int, default=0,
+        help="stout smearing steps applied to the gauge before Clover setup "
+             "(0 = unsmeared baseline)",
+    )
+    parser.add_argument(
+        "--stout-rho", type=_finite_float, default=0.12,
+        help="stout step size rho (QUDA divides nothing: Omega = rho*S*U^dag)",
+    )
+    parser.add_argument(
+        "--stout-dir-ignore", type=int, default=4,
+        help=(
+            "0..3 = do not smear that direction (3 = spatial-only 3D stout), "
+            "anything else = full 4D.  NOTE: PyQCU defaults to 4, the QUDA "
+            "interface default for APE/STOUT is 3 (lib/interface_quda.cpp), so "
+            "always pass this explicitly when comparing backends"
+        ),
+    )
+    parser.add_argument(
+        "--stout-already-applied", action="store_true",
+        help=(
+            "the input gauge file has already been stout-smeared by PyQCU "
+            "(same-gauge protocol).  Records the nstep/rho/dir_ignore "
+            "provenance but does NOT re-smear; requires --stout-steps > 0"
+        ),
+    )
+    # ---- per-iteration residual trace -------------------------------------
+    parser.add_argument(
+        "--trace-residual", action="store_true",
+        help=(
+            "record every solver iteration's ||r||/||b|| into the JSON report. "
+            "Implemented by raising QudaInvertParam.verbosity to QUDA_VERBOSE "
+            "and parsing QUDA's per-iteration 'BiCGstab: k iterations, "
+            "<r,r> = ..., |r|/|b| = ...' lines from stdout"
         ),
     )
     return parser
@@ -1058,6 +1097,202 @@ def _verify_injected_quda(loaded: Path) -> dict[str, Any]:
     }
 
 
+def stout_smear_qdp(
+    qdp_gauge: np.ndarray,
+    nstep: int,
+    rho: float,
+    dir_ignore: int,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Stout-smear a *rank-local* QDP gauge with PyQCU's KUPL kernel.
+
+    Stout is a purely local operation given the 4-direction neighbour links, so
+    applying it to the rank-local slab gives exactly the same result as smearing
+    the whole configuration and then slicing it (KUPL rebuilds the MPI
+    face/corner halo itself, so cross-slab staples still see the right links).
+
+    Returns the smeared QDP gauge and a provenance record.  The ``"quda"``
+    staple convention is mandatory: only ``U_nu(x+mu)^dagger`` matches QUDA's
+    ``include/kernels/gauge_utils.cuh``, the ``"legacy"`` elementwise conjugate
+    is not gauge covariant.
+    """
+    record: dict[str, Any] = {
+        "implementation": "pyqcu.kupl.qcu.stout_smear",
+        "staple_convention": "quda",
+        "nstep": int(nstep),
+        "rho": float(rho),
+        "dir_ignore": int(dir_ignore),
+    }
+    if int(nstep) <= 0:
+        record.update({"applied": False, "library": None,
+                       "library_sha256": None})
+        return np.ascontiguousarray(qdp_gauge), record
+    try:
+        import torch
+        from pyqcu.kupl import qcu as kupl_qcu
+    except ImportError as exc:  # pragma: no cover - environment guarantee
+        raise BenchmarkFailure(
+            f"PyQCU KUPL stout backend is unavailable: {exc}") from exc
+    canonical = np.ascontiguousarray(np.transpose(
+        qdp_gauge, (5, 6, 0, 1, 2, 3, 4)), dtype=np.complex128)
+    tensor = torch.from_numpy(canonical)
+    smeared = kupl_qcu.stout_smear(
+        tensor, nstep=int(nstep), rho=float(rho),
+        dir_ignore=int(dir_ignore), staple_convention="quda")
+    smeared_np = np.ascontiguousarray(smeared.detach().cpu().numpy())
+    del tensor, smeared
+    library = Path(kupl_qcu.library_path()).expanduser()
+    record.update({
+        "applied": True,
+        "library": str(library),
+        "library_sha256": _sha256_file(library) if library.is_file() else None,
+        "output_sha256": _sha256_array(smeared_np),
+    })
+    # Unitarity must hold to c128 round-off; a real regression gate, because a
+    # stale libqcu.so silently loads the pre-stout-fix kernel.
+    unitarity = float(np.max(np.abs(
+        np.einsum("ai...,aj...->ij...", smeared_np.conj(), smeared_np)
+        - np.eye(3)[:, :, None, None, None, None, None])))
+    record["unitarity"] = unitarity
+    if not math.isfinite(unitarity) or unitarity > 1e-10:
+        raise BenchmarkFailure(
+            f"stout-smeared gauge is not unitary: max|U^dag U - I| = {unitarity:g}")
+    return np.ascontiguousarray(np.transpose(
+        smeared_np, (2, 3, 4, 5, 0, 1, 6))), record
+
+
+def _parse_quda_residual_trace(text: str) -> list[dict[str, Any]]:
+    """Extract QUDA's per-iteration residual lines.
+
+    ``lib/solver.cpp:PrintStats`` prints, once per iteration and gated on
+    ``QudaInvertParam.verbosity >= QUDA_VERBOSE``::
+
+        BiCGstab:     5 iterations, <r,r> = 1.234567e-03, |r|/|b| = 4.5e-03
+
+    ``|r|/|b|`` is exactly the relative iteration residual this task records.
+    """
+    pattern = re.compile(
+        r"^(?P<name>[A-Za-z0-9 _]+):\s*(?P<iter>\d+) iterations,\s*"
+        r"(?:n = (?P<src>\d+),\s*)?"
+        r"<r,r> = (?P<r2>[-+0-9.eE]+),\s*\|r\|/\|b\| = (?P<rel>[-+0-9.eE]+)",
+        re.MULTILINE)
+    records: list[dict[str, Any]] = []
+    for match in pattern.finditer(text or ""):
+        records.append({
+            "iteration": int(match.group("iter")),
+            "solver": match.group("name").strip(),
+            "source": int(match.group("src") or 0),
+            "residual_norm2": float(match.group("r2")),
+            "relative_norm": float(match.group("rel")),
+        })
+    # QUDA prints a preamble residual at iteration 0 plus one line per
+    # iteration; keep them ordered and de-duplicated per (solver, source, iter).
+    seen: set[tuple[str, int, int]] = set()
+    unique: list[dict[str, Any]] = []
+    for item in records:
+        key = (item["solver"], item["source"], item["iteration"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    unique.sort(key=lambda item: (item["source"], item["iteration"]))
+    return unique
+
+
+class _Tee:
+    """Capture **file descriptor 1** so QUDA's native ``printf`` is recorded.
+
+    QUDA's ``lib/solver.cpp:PrintStats`` writes with ``printf``/``std::printf``
+    from inside ``libquda.so``; that goes to file descriptor 1 and never passes
+    through a Python ``sys.stdout`` replacement.  A ``sys.stdout`` shim (the
+    previous implementation) therefore produced an empty capture, so
+    ``--trace-residual`` silently yielded no points for the native side.
+
+    This version pipes fd 1 and pumps it from a reader thread, echoing every
+    byte back to the original descriptor so the Slurm log stays complete.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._buffer: list[str] = []
+        self._lock = threading.Lock()
+        self._saved_fd: int | None = None
+        self._read_fd: int | None = None
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> "_Tee":
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        read_fd, write_fd = os.pipe()
+        self._saved_fd = os.dup(1)
+        self._read_fd = read_fd
+        self._thread = threading.Thread(
+            target=self._pump, args=(read_fd, self._saved_fd), daemon=True)
+        self._thread.start()
+        os.dup2(write_fd, 1)
+        os.close(write_fd)
+        return self
+
+    def _pump(self, read_fd: int, echo_fd: int) -> None:
+        while True:
+            try:
+                data = os.read(read_fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            with self._lock:
+                self._buffer.append(data.decode("utf-8", "replace"))
+            try:
+                os.write(echo_fd, data)
+            except OSError:
+                pass
+
+    def __exit__(self, *_exc: Any) -> bool:
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        if self._saved_fd is not None:
+            os.dup2(self._saved_fd, 1)
+        if self._thread is not None:
+            self._thread.join(timeout=30.0)
+            self._thread = None
+        if self._read_fd is not None:
+            try:
+                os.close(self._read_fd)
+            except OSError:
+                pass
+            self._read_fd = None
+        if self._saved_fd is not None:
+            try:
+                os.close(self._saved_fd)
+            except OSError:
+                pass
+            self._saved_fd = None
+        return False
+
+    def write(self, data: str) -> int:
+        with self._lock:
+            self._buffer.append(data)
+        return self._stream.write(data)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    @property
+    def captured(self) -> str:
+        with self._lock:
+            return "".join(self._buffer)
+
+
 def _build_fields(
     metadata: LimeMetadata,
     local_rhs: np.ndarray,
@@ -1067,8 +1302,14 @@ def _build_fields(
     LatticeFermion: Any,
     cb2: Any,
     core: Any,
+    smeared_qdp_gauge: np.ndarray | None = None,
 ) -> tuple[Any, Any, dict[str, Any]]:
-    global_qdp_gauge = read_lime_local_gauge(metadata, grid, coord)
+    if smeared_qdp_gauge is None:
+        global_qdp_gauge = read_lime_local_gauge(metadata, grid, coord)
+    else:
+        # Same-gauge protocol: the caller already ran PyQCU's KUPL stout kernel
+        # on this rank's slab, so QUDA solves exactly the field PyQCU solved.
+        global_qdp_gauge = np.ascontiguousarray(smeared_qdp_gauge)
     local_lattice = _local_lattice(metadata.lattice_xyzt, grid)
     qdp_rhs = _canonical_fermion_to_qdp(local_rhs)
     if hasattr(core, "LatticeInfo"):
@@ -1577,6 +1818,15 @@ def _config_payload(
         "seed": int(args.seed),
         "no_mma": bool(args.no_mma),
         "use_init_guess": False,
+        "stout": {
+            "nstep": int(args.stout_steps),
+            "rho": float(args.stout_rho),
+            "dir_ignore": (int(args.stout_dir_ignore)
+                           if 0 <= int(args.stout_dir_ignore) <= 3 else 4),
+            "dir_ignore_requested": int(args.stout_dir_ignore),
+            "already_applied": bool(args.stout_already_applied),
+        },
+        "trace_residual": bool(getattr(args, "trace_residual", False)),
     }
     # Only recorded when the opt-in switch is used, so the default (one device
     # per rank) config stays byte-identical to previous reports.
@@ -1716,6 +1966,10 @@ def _run_benchmark(
     lattice = tuple(int(item) for item in args.lat)
     _validate_geometry(mpi_size, lattice, grid)
     coord = _process_coord(rank, grid)
+    # The KUPL stout kernel rebuilds its own MPI face/corner halo, so it must be
+    # told this run's process grid; otherwise it guesses from MPI_COMM_WORLD's
+    # size alone and a 2-rank run can pair the wrong neighbour slabs.
+    os.environ["PYQCU_PROCESS_GRID"] = ",".join(str(item) for item in grid)
 
     device_record = _collective_guard(
         comm, "select_cuda_device",
@@ -1772,6 +2026,43 @@ def _run_benchmark(
     if any(item != configs[0] for item in configs[1:]):
         raise BenchmarkFailure("rank configurations differ")
 
+    # ---- stout provenance --------------------------------------------------
+    stout_dir_ignore = int(args.stout_dir_ignore)
+    if stout_dir_ignore < 0 or stout_dir_ignore > 3:
+        stout_dir_ignore = 4
+    stout_record: dict[str, Any] = {
+        "nstep": int(args.stout_steps),
+        "rho": float(args.stout_rho),
+        "dir_ignore": stout_dir_ignore,
+        "dir_ignore_requested": int(args.stout_dir_ignore),
+        "staple_convention": "quda",
+        "implementation": None,
+        "applied": False,
+        "already_applied": bool(args.stout_already_applied),
+        "policy": (
+            "PyQCU-applied (same-gauge protocol): the gauge is smeared once by "
+            "pyqcu.kupl.qcu.stout_smear on rank-local QDP slabs and the smeared "
+            "field feeds QUDA's Clover setup, so both backends solve the "
+            "identical smeared gauge"
+            if int(args.stout_steps) > 0 and not args.stout_already_applied
+            else "input file already smeared"
+            if args.stout_already_applied else "unsmeared baseline"
+        ),
+    }
+    if args.stout_already_applied:
+        if int(args.stout_steps) <= 0:
+            raise BenchmarkFailure(
+                "--stout-already-applied records provenance for a pre-smeared "
+                "gauge and therefore requires --stout-steps > 0")
+        stout_record.update({
+            "applied": True, "implementation": "external (pre-smeared input)",
+        })
+    elif int(args.stout_steps) > 0:
+        stout_record.update({
+            "applied": True,
+            "implementation": "pyqcu.kupl.qcu.stout_smear",
+        })
+
     # The file is hashed once on rank 0, outside all timed phases.
     gauge_sha256 = _broadcast_root_result(
         comm, "hash_lime_gauge", lambda: _sha256_file(metadata.path),
@@ -1783,14 +2074,45 @@ def _run_benchmark(
             comm, lattice, grid, coord, args.source, args.seed, args.dtype,
         ),
     )
-    gauge, rhs, layout = _collective_guard(
-        comm,
-        "build_local_fields",
-        lambda: _build_fields(
+    stout_details: dict[str, Any] = {}
+
+    def build_fields_with_stout() -> tuple[Any, Any, dict[str, Any]]:
+        if stout_record["applied"] and not stout_record["already_applied"]:
+            local_qdp = read_lime_local_gauge(metadata, grid, coord)
+            smeared, details = stout_smear_qdp(
+                local_qdp,
+                int(stout_record["nstep"]),
+                float(stout_record["rho"]),
+                int(stout_record["dir_ignore"]),
+            )
+            stout_details.update(details)
+            del local_qdp
+            gauge_field = smeared
+        else:
+            gauge_field = None
+        return _build_fields(
             metadata, local_rhs, grid, coord,
             LatticeGauge, LatticeFermion, cb2, core,
-        ),
+            gauge_field,
+        )
+
+    gauge, rhs, layout = _collective_guard(
+        comm, "build_local_fields", build_fields_with_stout,
     )
+    if stout_details:
+        # The library identity must agree across ranks: a stale libqcu.so on one
+        # node would silently smear with the pre-fix kernel.
+        lib_hashes = comm.allgather(stout_details.get("library_sha256"))
+        unique_hashes = {item for item in lib_hashes if item is not None}
+        if len(unique_hashes) > 1:
+            raise BenchmarkFailure(
+                f"ranks smeared with different libqcu.so: {sorted(unique_hashes)}")
+        unitarities = comm.allgather(stout_details.get("unitarity"))
+        stout_record = dict(stout_record)
+        stout_record.update(stout_details)
+        stout_record["library_sha256_all_ranks"] = lib_hashes
+        stout_record["unitarity_max_rank"] = max(
+            float(item) for item in unitarities if item is not None)
     del local_rhs
     dirac, parameter_contract = _collective_guard(
         comm,
@@ -1803,6 +2125,23 @@ def _run_benchmark(
             args.coarse_solver_maxiter, args.no_mma,
         ),
     )
+    if bool(getattr(args, "trace_residual", False)):
+        # QUDA prints one ``BiCGstab: k iterations, ... |r|/|b| = ...`` line per
+        # iteration only at QUDA_VERBOSE (lib/solver.cpp:PrintStats).  Applied
+        # after _build_dirac so the parameter-contract assertions there (which
+        # compare against the defaults PyQuda installed) stay untouched.
+        verbosity_enum = enum_quda.get("QudaVerbosity")
+        if verbosity_enum is None:
+            try:
+                from pyquda.enum_quda import QudaVerbosity as verbosity_enum
+            except ImportError as exc:
+                raise BenchmarkFailure(
+                    "pyquda has no QudaVerbosity enum; --trace-residual "
+                    "cannot raise QUDA's solver verbosity") from exc
+        dirac.invert_param.verbosity = verbosity_enum.QUDA_VERBOSE
+        dirac.invert_param.verbosity_precondition = verbosity_enum.QUDA_VERBOSE
+        parameter_contract = dict(parameter_contract)
+        parameter_contract["trace_verbosity"] = "QUDA_VERBOSE"
 
     _, setup_seconds = _collective_guard(
         comm,
@@ -1825,7 +2164,8 @@ def _run_benchmark(
         warmups.append(_collective_guard(comm, "warmup_solve", warmup_once))
 
     steady: list[dict[str, Any]] = []
-    for _ in range(int(args.repeats)):
+    residual_trace: list[dict[str, Any]] = []
+    for repeat_index in range(int(args.repeats)):
         def steady_once() -> dict[str, Any]:
             nonlocal last_solution
             solution, seconds = _timed_gpu_operation(
@@ -1835,7 +2175,20 @@ def _run_benchmark(
                 dirac.invert_param, seconds,
                 enum_quda["QudaMassNormalization"].QUDA_KAPPA_NORMALIZATION)
 
-        steady.append(_collective_guard(comm, "steady_solve", steady_once))
+        if bool(getattr(args, "trace_residual", False)):
+            with _Tee(sys.stdout) as tee:
+                record = _collective_guard(
+                    comm, "steady_solve", steady_once)
+            trace = _parse_quda_residual_trace(tee.captured)
+            for item in trace:
+                item["repeat"] = repeat_index
+            residual_trace.extend(trace)
+            record = dict(record)
+            record["residual_trace_points"] = len(trace)
+            steady.append(record)
+        else:
+            steady.append(_collective_guard(
+                comm, "steady_solve", steady_once))
 
     solution_output: dict[str, Any] | None = None
     if args.solution_output:
@@ -1872,6 +2225,9 @@ def _run_benchmark(
         "parameter_contract": parameter_contract,
         "gauge_load_setup_seconds": float(setup_seconds),
         "solution_output": solution_output,
+        "stout": stout_record,
+        "residual_trace": residual_trace if bool(
+            getattr(args, "trace_residual", False)) else None,
         "warmups": warmups,
         "steady": steady,
     }
@@ -1928,7 +2284,15 @@ def _run_benchmark(
                     "inverter_type"],
                 "true_res_source": "QudaInvertParam.true_res (compute_true_res=1)",
                 "true_res_tolerance": float(args.tol),
+                "operator": (
+                    "Clover Wilson, QUDA_DIRECT_PC_SOLVE (even-odd "
+                    "preconditioned Schur complement); QUDA solves the "
+                    "odd-parity Schur system (D_oo - D_oe D_ee^-1 D_eo)"),
             },
+            "stout": records[0]["stout"],
+            "residual_trace": (records[0]["residual_trace"]
+                               if bool(getattr(args, "trace_residual", False))
+                               else None),
             "fairness": {
                 "same_lime_sha256": True,
                 "same_rhs_sha256": True,

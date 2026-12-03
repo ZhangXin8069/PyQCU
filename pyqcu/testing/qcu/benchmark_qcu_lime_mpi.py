@@ -18,6 +18,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -711,6 +712,237 @@ def _measure_reused_stage(
     return result
 
 
+def _parse_iteration_residuals(text: str) -> list[dict[str, Any]]:
+    """Extract ``##LOOP:n##Residual(norm2):x##Relative(norm2):y`` records.
+
+    ``cpp/cuda/qcu/include/lattice_clover_bistabcg.h`` prints exactly that line
+    from both the single-rank fast path and the multi-rank reference path, so
+    the same parser covers 1, 2 and 4 ranks.  ``Relative`` is
+    ``||r||^2 / ||b||^2``; ``relative_norm`` below is ``||r||/||b||``, which is
+    the quantity the task asks to record.
+
+    The residual is a ``LatticeComplex<T>`` streamed by the C++ operator<<,
+    which renders it as ``(3032.11,1.48435e-08i)`` -- the imaginary part carries
+    a **trailing ``i``**.  The previous pattern ``([-+0-9.eE]+),([-+0-9.eE]+)``
+    could not match that suffix, so every record was dropped and
+    ``residual_trace.count`` stayed 0 even when the capture itself worked
+    (reproduced in job 74814840: 2 ``##LOOP`` lines in the log, 0 parsed).
+    """
+    import re
+
+    pattern = re.compile(
+        r"##RANK:(-?\d+)##LOOP:(-?\d+)##Residual\(norm2\):"
+        r"\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eEi]+)\s*\)"
+        r"##Relative\(norm2\):\s*([-+0-9.eE]+)")
+    records: list[dict[str, Any]] = []
+    for match in pattern.finditer(text or ""):
+        loop = int(match.group(2))
+        residual_norm2 = float(match.group(3))
+        relative = float(match.group(5))
+        records.append({
+            "loop": loop,
+            # loop - 1 is the 0-based index the native code printed; the
+            # iteration ordinal is loop + 1 values consumed.
+            "iteration": loop + 1,
+            "residual_norm2": residual_norm2,
+            "relative_norm2": relative,
+            "relative_norm": math.sqrt(abs(relative)),
+        })
+    return records
+
+
+class _Tee:
+    """Capture **file descriptor 1** so native ``std::cout`` is recorded too.
+
+    Replacing ``sys.stdout`` with a Python object (the previous implementation)
+    only intercepts Python-level writes.  The native Clover-Schur BiCGStab
+    prints its ``##LOOP:...##Residual(norm2):...`` records with ``std::cout``
+    (``cpp/cuda/qcu/include/lattice_clover_bistabcg.h:557/642``), which goes
+    straight to file descriptor 1 and therefore never reached
+    ``_Tee._buffer``: every report carried ``residual_trace.count == 0`` even
+    with ``--trace-residual`` (measured on jobs 74813191/74813250).
+
+    This version installs a pipe on fd 1 and pumps it from a reader thread, so
+    native writes are both echoed to the original descriptor (the Slurm log
+    keeps everything) and buffered for parsing.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._buffer: list[str] = []
+        self._lock = threading.Lock()
+        self._saved_fd: int | None = None
+        self._read_fd: int | None = None
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> "_Tee":
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        read_fd, write_fd = os.pipe()
+        self._saved_fd = os.dup(1)
+        self._read_fd = read_fd
+        self._thread = threading.Thread(
+            target=self._pump, args=(read_fd, self._saved_fd), daemon=True)
+        self._thread.start()
+        os.dup2(write_fd, 1)
+        os.close(write_fd)
+        return self
+
+    def _pump(self, read_fd: int, echo_fd: int) -> None:
+        while True:
+            try:
+                data = os.read(read_fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            with self._lock:
+                self._buffer.append(data.decode("utf-8", "replace"))
+            try:
+                os.write(echo_fd, data)
+            except OSError:
+                pass
+
+    def __exit__(self, *_exc: Any) -> bool:
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+        if self._saved_fd is not None:
+            # Closing the pipe's write end (fd 1) makes the pump see EOF; the
+            # original descriptor is restored first so later writes still land.
+            os.dup2(self._saved_fd, 1)
+        if self._thread is not None:
+            self._thread.join(timeout=30.0)
+            self._thread = None
+        if self._read_fd is not None:
+            try:
+                os.close(self._read_fd)
+            except OSError:
+                pass
+            self._read_fd = None
+        if self._saved_fd is not None:
+            try:
+                os.close(self._saved_fd)
+            except OSError:
+                pass
+            self._saved_fd = None
+        return False
+
+    @property
+    def captured(self) -> str:
+        with self._lock:
+            return "".join(self._buffer)
+
+
+def _stout_smear_gauge(
+    torch: Any, gauge: Any, *, nstep: int, rho: float, dir_ignore: int,
+    staple_convention: str, backend: str,
+) -> tuple[Any, dict[str, Any]]:
+    """Apply ``nstep`` stout steps to a canonical ``[3,3,4,x,y,z,t]`` gauge.
+
+    ``nstep == 0`` is the identity and returns the input unchanged, so the
+    unsmeared baseline costs nothing.  ``dir_ignore`` and
+    ``staple_convention`` are always recorded, because PyQCU defaults to
+    ``dir_ignore=4`` while QUDA defaults to 3, and only ``"quda"`` is gauge
+    covariant (hence comparable with QUDA).
+    """
+    record: dict[str, Any] = {
+        "nstep": int(nstep), "rho": float(rho),
+        "dir_ignore": int(dir_ignore),
+        "staple_convention": str(staple_convention),
+        "backend": str(backend) if int(nstep) > 0 else None,
+        "applied": bool(int(nstep) > 0),
+    }
+    if int(nstep) <= 0:
+        return gauge, record
+    if backend == "cuda":
+        smeared, record = _stout_smear_cuda_native(
+            torch, gauge, nstep=int(nstep), rho=float(rho),
+            dir_ignore=int(dir_ignore),
+            staple_convention=str(staple_convention), record=record)
+        return smeared, record
+    from pyqcu.torch.smear import stout_smear as torch_stout
+    smeared = torch_stout(
+        gauge.detach().cpu(), nstep=int(nstep), rho=float(rho),
+        dir_ignore=int(dir_ignore), staple_convention=str(staple_convention))
+    record["implementation"] = "pyqcu.torch.smear.stout_smear"
+    record["input_sha256"] = _sha256_array(gauge.detach().cpu().numpy())
+    record["output_sha256"] = _sha256_array(smeared.detach().cpu().numpy())
+    return smeared.contiguous(), record
+
+
+def _stout_smear_cuda_native(
+    torch: Any, gauge: Any, *, nstep: int, rho: float, dir_ignore: int,
+    staple_convention: str, record: dict[str, Any],
+) -> tuple[Any, dict[str, Any]]:
+    """Smear with ``applyStoutSmearQcu`` directly on a single rank.
+
+    ``pyqcu.cuda.stout.stout_smear`` cannot do this: it builds ``argv`` with
+    ``argv[_CSW_] = 1.0`` and leaves ``argv[_ATOL_] = 0.0``, and
+    ``qcu.applyInitQcu`` validates ``atol > 0`` *before* consulting the plan, so
+    the shipped wrapper raises ``ValueError: atol must be finite and positive``
+    on every call (reproduced in sbatch job 74812128).  This function issues the
+    identical ``applyInitQcu -> applyStoutSmearQcu -> applyEndQcu`` sequence
+    with a valid ``argv`` and reuses the layout conversion from the shipped
+    module, so the kernel under test is unchanged.
+    """
+    from pyqcu.cuda import define, qcu
+    from pyqcu.cuda.stout import _qcu_gauge_from_torch, _torch_gauge_from_qcu
+    from pyqcu.tools import give_grid_size
+
+    grid = [1, 1, 1, 1]   # whole-lattice buffer: a serial LatticeSet context,
+                          # explicitly supported while MPI_COMM_WORLD exceeds 1.
+
+    lattice = tuple(int(value) for value in gauge.shape[3:])
+    if lattice[3] % 2:
+        raise ValueError("CUDA stout requires an even time extent")
+    contiguous = gauge if gauge.is_contiguous() else gauge.contiguous()
+    compressed = _qcu_gauge_from_torch(contiguous)
+    output = torch.empty_like(compressed)
+
+    data_type = (define._LAT_C64_ if contiguous.dtype == torch.complex64
+                 else define._LAT_C128_)
+    params = np.zeros(58, dtype=np.int32)
+    params[0:4] = lattice
+    params[4] = int(np.prod(lattice))
+    params[5:9] = grid
+    params[9] = 0                         # _PARITY_
+    params[10] = 0                        # _NODE_RANK_ (serial context)
+    params[11] = 1                        # _NODE_SIZE_
+    params[13] = 0                        # _MAX_ITER_
+    params[14] = int(data_type)
+    params[15] = 0                        # _SET_INDEX_
+    params[16] = define._SET_PLAN_N_1_    # gauge-only plan (no solver scratch)
+    params[51] = 0                        # _VERBOSE_
+    real_dtype = (np.float32 if data_type == define._LAT_C64_
+                  else np.float64)
+    argv = np.zeros(8, dtype=real_dtype)
+    argv[0] = 0.05       # _MASS_  (not read by stout, must be finite)
+    argv[1] = 1.0e-6     # _ATOL_  (validated > 0 by applyInitQcu)
+    argv[2] = 0.1        # _SIGMA_
+    argv[7] = 1.0        # _CSW_   (not read by stout)
+
+    params_t = torch.from_numpy(params)
+    argv_t = torch.from_numpy(argv)
+    set_ptrs_t = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+    qcu.applyInitQcu(set_ptrs_t, params_t, argv_t)
+    try:
+        qcu.applyStoutSmearQcu(output, compressed, set_ptrs_t, params_t,
+                               int(nstep), float(rho), int(dir_ignore),
+                               str(staple_convention))
+    finally:
+        qcu.applyEndQcu(set_ptrs_t, params_t)
+    smeared = _torch_gauge_from_qcu(output)
+    record["implementation"] = (
+        "pyqcu.cuda.qcu.applyStoutSmearQcu (direct flat ABI)")
+    record["input_sha256"] = _sha256_array(contiguous.detach().cpu().numpy())
+    record["output_sha256"] = _sha256_array(smeared.detach().cpu().numpy())
+    return smeared.contiguous(), record
+
+
 def _build_params(
     torch: Any, define: Any, local_shape: Sequence[int],
     grid: Sequence[int], rank: int, size: int, data_type: int,
@@ -889,6 +1121,36 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="fixed seed for the generated global RHS")
     parser.add_argument("--report", default=None,
                         help="JSON report path; default under logs/qcu/")
+    # ---- stout smearing of the gauge field (applied before Clover setup) ----
+    parser.add_argument("--stout-nstep", type=int, default=0,
+                        help="stout steps applied to the gauge (0 = unsmeared)")
+    parser.add_argument("--stout-rho", type=float, default=0.12,
+                        help="stout step size (default 0.12)")
+    parser.add_argument(
+        "--stout-dir-ignore", type=int, default=None,
+        help="direction excluded from the staple sum.  PyQCU defaults to 4, "
+             "QUDA to 3, so this must be given explicitly for a QUDA "
+             "comparison; it is recorded verbatim in the report")
+    parser.add_argument(
+        "--stout-staple-convention", choices=("quda", "legacy"),
+        default=None,
+        help="'quda' uses U_nu^dagger (gauge covariant, required to match "
+             "QUDA); 'legacy' uses the elementwise conjugate and is NOT "
+             "covariant.  Default: 'quda' when --stout-nstep > 0")
+    parser.add_argument(
+        "--stout-backend", choices=("cuda", "torch"), default="cuda",
+        help="which backend smears the gauge (default: cuda)")
+    parser.add_argument(
+        "--stout-already-applied", action="store_true",
+        help="the input gauge file has already been stout-smeared.  Record "
+             "the nstep/rho/dir_ignore/convention provenance but do NOT "
+             "re-smear (stout is a global operation and the CUDA kernel has "
+             "no MPI halo, so a decomposed read cannot smear correctly)")
+    # ---- per-iteration residual trace ----
+    parser.add_argument(
+        "--trace-residual", action="store_true",
+        help="record every solver iteration's ||r||/||b|| (parsed from the "
+             "native ##LOOP/##Relative printout) into the JSON report")
     return parser.parse_args(argv)
 
 
@@ -968,8 +1230,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"--lat {lattice}")
     local_qdp = _slice_qdp_gauge(gauge_qdp, starts, local_shape)
     local_canonical = common.qdp_gauge_to_qcu(local_qdp)
-    local_gauge = _parity_compress(local_canonical).astype(dtype, copy=False)
-    del gauge_qdp, local_qdp, local_canonical
+    del gauge_qdp, local_qdp
+
+    stout_dir_ignore = (args.stout_dir_ignore if args.stout_dir_ignore is not None
+                        else 4)
+    stout_convention = (args.stout_staple_convention
+                        if args.stout_staple_convention is not None
+                        else "quda")
+    stout_record: dict[str, Any] = {
+        "nstep": int(args.stout_nstep), "rho": float(args.stout_rho),
+        "dir_ignore": int(stout_dir_ignore),
+        "staple_convention": str(stout_convention),
+        "backend": str(args.stout_backend) if int(args.stout_nstep) > 0 else None,
+        "applied": bool(int(args.stout_nstep) > 0),
+    }
 
     if args.source is not None:
         source_path = common.resolve_path(args.source, common.DATA_DIR / args.source)
@@ -1001,6 +1275,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"(visible={visible_devices})")
     device = torch.device("cuda", local_rank)
     torch.cuda.set_device(device)
+
+    # ---- stout smearing of the gauge, before any Clover setup --------------
+    if args.stout_already_applied:
+        stout_record["applied"] = True
+        stout_record["preapplied_input"] = True
+        print(json.dumps({"rank": rank, "stage": "stout_presmeared",
+                          **stout_record}), flush=True)
+    elif int(args.stout_nstep) > 0:
+        print(json.dumps({"rank": rank, "stage": "stout_start",
+                          "nstep": int(args.stout_nstep),
+                          "rho": float(args.stout_rho),
+                          "dir_ignore": int(stout_dir_ignore),
+                          "staple_convention": stout_convention,
+                          "backend": args.stout_backend}), flush=True)
+        smeared, stout_record = _stout_smear_gauge(
+            torch, torch.from_numpy(np.ascontiguousarray(local_canonical)),
+            nstep=int(args.stout_nstep), rho=float(args.stout_rho),
+            dir_ignore=int(stout_dir_ignore),
+            staple_convention=stout_convention, backend=args.stout_backend)
+        local_canonical = smeared.detach().cpu().numpy()
+        del smeared
+        print(json.dumps({"rank": rank, "stage": "stout_done",
+                          **stout_record}), flush=True)
+    local_gauge = _parity_compress(local_canonical).astype(dtype, copy=False)
+    del local_canonical
 
     from pyqcu.cuda import define, qcu
 
@@ -1047,14 +1346,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         repeats=args.repeats)
     print(json.dumps({"rank": rank, "stage": "clover_bistabcg"}),
           flush=True)
-    timings["clover_schur_bistabcg_solve"] = _measure_stage(
-        comm=comm, torch=torch, qcu=qcu, define=define, params=params,
-        argv=argv, set_ptrs=set_ptrs, device=device,
-        plan=define._SET_PLAN1_, parity=0,
-        operation=lambda: qcu.applyCloverBistabCgQcu(
-            out, rhs, g, ce, co, cei, coi, set_ptrs, params),
-        getter=lambda: qcu.getCloverBistabCgIterationsQcu(set_ptrs, params),
-        max_iter=args.max_iter, warmups=args.warmups, repeats=args.repeats)
+    if args.trace_residual:
+        # The native solver prints its ##LOOP/##Residual line with std::cout, so
+        # the capture has to happen at the file-descriptor level (see _Tee).
+        # The printout is not gated on _VERBOSE_, so no params change is needed.
+        with _Tee(sys.stdout) as tee:
+            timings["clover_schur_bistabcg_solve"] = _measure_stage(
+                comm=comm, torch=torch, qcu=qcu, define=define, params=params,
+                argv=argv, set_ptrs=set_ptrs, device=device,
+                plan=define._SET_PLAN1_, parity=0,
+                operation=lambda: qcu.applyCloverBistabCgQcu(
+                    out, rhs, g, ce, co, cei, coi, set_ptrs, params),
+                getter=lambda: qcu.getCloverBistabCgIterationsQcu(
+                    set_ptrs, params),
+                max_iter=args.max_iter, warmups=args.warmups,
+                repeats=args.repeats)
+        residual_trace = _parse_iteration_residuals(tee.captured)
+    else:
+        residual_trace = []
+        timings["clover_schur_bistabcg_solve"] = _measure_stage(
+            comm=comm, torch=torch, qcu=qcu, define=define, params=params,
+            argv=argv, set_ptrs=set_ptrs, device=device,
+            plan=define._SET_PLAN1_, parity=0,
+            operation=lambda: qcu.applyCloverBistabCgQcu(
+                out, rhs, g, ce, co, cei, coi, set_ptrs, params),
+            getter=lambda: qcu.getCloverBistabCgIterationsQcu(
+                set_ptrs, params),
+            max_iter=args.max_iter, warmups=args.warmups,
+            repeats=args.repeats)
     if args.reuse_runtime:
         print(json.dumps({"rank": rank, "stage": "clover_bistabcg_reused"}),
               flush=True)
@@ -1111,6 +1430,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             "set_index": int(params[define._SET_INDEX_].item()),
         },
         "timings": timings,
+        "residual_trace": {
+            "enabled": bool(args.trace_residual),
+            "source": ("native ##LOOP/##Relative printout; "
+                       "||r||/||b|| = sqrt(Relative(norm2))"),
+            "records": residual_trace,
+            "count": len(residual_trace),
+        },
         "solver_native": solver_native,
         "solver_native_reused": solver_native_reused,
         "independent_true_residual": {
@@ -1237,6 +1563,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "atol": float(args.atol),
                 "max_iter": int(args.max_iter),
                 "dtype": args.dtype,
+                "stout": stout_record,
+                "operator": {
+                    "pyqcu": "clover_schur_bistabcg_solve "
+                              "(even-odd Schur complement "
+                              "A_oo - kappa^2 D_oe A_ee^-1 D_eo)",
+                    "quda": "QUDA_DIRECT_PC_SOLVE (even-odd Schur complement)",
+                    "both_schur": True,
+                    "note": "Both sides solve the same odd-site Schur "
+                            "complement, so iteration counts are directly "
+                            "comparable.",
+                },
             },
             "execution": {
                 "mpi_size": size,

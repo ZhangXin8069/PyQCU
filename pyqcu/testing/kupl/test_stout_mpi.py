@@ -99,6 +99,25 @@ def relative_error(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.linalg.norm(left - right) / denominator)
 
 
+def site_field(lattice, seed: int) -> np.ndarray:
+    """Random SU(3) per site, ``[3,3,x,y,z,t]`` (no direction axis)."""
+    rng = np.random.default_rng(seed)
+    return to_pyqcu(random_su3(rng, (1, *lattice)))[:, :, 0]
+
+
+def gauge_transform(field: np.ndarray, g: np.ndarray) -> np.ndarray:
+    """``U_mu(x) -> g(x) U_mu(x) g(x+mu)^dagger`` on ``[3,3,4,x,y,z,t]``."""
+    matrix = np.moveaxis(field, (0, 1), (-2, -1))
+    g_matrix = np.moveaxis(g, (0, 1), (-2, -1))
+    out = np.empty_like(matrix)
+    for mu in range(4):
+        g_shift = np.roll(g_matrix, -1, mu)
+        # out[i,l] = g[i,j] U[j,k] conj(g_shift[l,k])
+        out[mu] = np.einsum("...ij,...jk,...lk->...il",
+                            g_matrix, matrix[mu], g_shift.conj())
+    return np.ascontiguousarray(np.moveaxis(out, (-2, -1), (0, 1)))
+
+
 def local_slices(coord, local):
     return tuple(slice(coord[index] * local[index],
                        (coord[index] + 1) * local[index])
@@ -127,6 +146,13 @@ def main(argv=None) -> int:
     parser.add_argument("--no-torch", action="store_true",
                         help="skip the MPI-free Torch reference (np>1 runs of "
                              "a matrix where it was already checked by np=1)")
+    parser.add_argument("--staple-convention", choices=("quda", "legacy"),
+                        default="quda")
+    parser.add_argument("--covariance-probe", action="store_true",
+                        help="extra gauge-covariance proof under MPI: smear a "
+                             "gauge-transformed field and require "
+                             "S(GU) == G S(U) (relative error ~1e-15 for the "
+                             "'quda' convention, O(1) for 'legacy')")
     parser.add_argument("--independence-probe", action="store_true",
                         help="extra dir_ignore proof: replace the ignored "
                              "direction of the global gauge with a different "
@@ -184,11 +210,37 @@ def main(argv=None) -> int:
     gauge_t = torch.from_numpy(gauge_local.copy())
     call_started = time.perf_counter()
     local_out = kupl_qcu.stout_smear(gauge_t, nstep=args.nstep, rho=args.rho,
-                                     dir_ignore=args.dir_ignore).numpy()
+                                     dir_ignore=args.dir_ignore,
+                                     staple_convention=args.staple_convention
+                                     ).numpy()
     call_seconds = time.perf_counter() - call_started
     gather_started = time.perf_counter()
     gathered = comm.gather(local_out, root=0)
     gather_seconds = time.perf_counter() - gather_started
+
+    # --- gauge-covariance probe under MPI ---------------------------------
+    # S(g U) must equal g S(U) for every site, *including* the ones whose
+    # staple reaches across a rank face: those links come from the halo, so a
+    # halo packing/indexing error that is invisible on an interior site shows
+    # up here as an O(1) violation once the transformation is non-trivial at
+    # the boundary.  `g` is a random SU(3) per site, so it is O(1) at every
+    # face by construction.
+    covariance_out = None
+    covariance_seconds = None
+    if args.covariance_probe:
+        transform_global = site_field(lattice, args.seed + 11)
+        transformed_global = gauge_transform(
+            gauge_global.astype(np.complex128),
+            transform_global.astype(np.complex128)).astype(dtype, copy=False)
+        transformed_local = np.ascontiguousarray(
+            transformed_global[(slice(None), slice(None), slice(None), *slab)])
+        covariance_started = time.perf_counter()
+        covariance_local = kupl_qcu.stout_smear(
+            torch.from_numpy(transformed_local.copy()), nstep=args.nstep,
+            rho=args.rho, dir_ignore=args.dir_ignore,
+            staple_convention=args.staple_convention).numpy()
+        covariance_seconds = time.perf_counter() - covariance_started
+        covariance_out = comm.gather(covariance_local, root=0)
 
     # --- convention-independent dir_ignore probe -------------------------
     # Re-run with a *different* random SU(3) field in the ignored direction.
@@ -220,6 +272,11 @@ def main(argv=None) -> int:
     # the `rank == 0` block.
     probe_seconds_max = (comm.allreduce(probe_seconds, op=MPI.MAX)
                          if probe_seconds is not None else None)
+    # Same rule as above: the reduction must be entered by every rank, so it
+    # cannot live inside the `rank == 0` diagnostic block (a rank-0-only
+    # Allreduce is a deadlock, not a slow path).
+    covariance_seconds_max = (comm.allreduce(covariance_seconds, op=MPI.MAX)
+                              if covariance_seconds is not None else None)
     payload: dict = {
         "lattice": list(lattice),
         "grid": list(grid),
@@ -230,6 +287,7 @@ def main(argv=None) -> int:
         "nstep": args.nstep,
         "rho": args.rho,
         "seed": args.seed,
+        "staple_convention": args.staple_convention,
         "library": str(kupl_qcu.library_path()),
         "call_seconds_max_rank": comm.allreduce(call_seconds, op=MPI.MAX),
         "gather_seconds": gather_seconds,
@@ -265,6 +323,43 @@ def main(argv=None) -> int:
                              gauge_global[:, :, mu]).max())
                 for mu in range(4) if mu != args.dir_ignore)
 
+        if covariance_out is not None:
+            covariance_assembled = np.empty_like(assembled)
+            for other_rank, block in enumerate(covariance_out):
+                other_coordinate = tuple(int(value) for value in
+                                         np.unravel_index(other_rank, grid,
+                                                          order="C"))
+                covariance_assembled[
+                    (slice(None), slice(None), slice(None),
+                     *local_slices(other_coordinate, local))] = block
+            # Reference: g S(U), i.e. transform the *already assembled* output.
+            expected = gauge_transform(
+                assembled.astype(np.complex128),
+                transform_global.astype(np.complex128)).astype(dtype,
+                                                              copy=False)
+            payload["covariance_seconds_max_rank"] = covariance_seconds_max
+            payload["covariance_rel_err"] = relative_error(
+                covariance_assembled.astype(np.complex128),
+                expected.astype(np.complex128))
+            payload["covariance_max_abs"] = float(
+                np.abs(covariance_assembled - expected).max())
+            # 'quda' must be covariant at machine precision; 'legacy' must NOT
+            # be, so a broken `staple_convention` plumbing (Python passing the
+            # wrong selector, or the C++ side ignoring it) is caught in both
+            # directions instead of only one.
+            want = 1e-12 if args.dtype == "c128" else 1e-5
+            if args.staple_convention == "quda":
+                if not payload["covariance_rel_err"] < want:
+                    failures.append(
+                        f"gauge covariance broken under MPI: rel="
+                        f"{payload['covariance_rel_err']:.6e} >= {want:.1e}")
+            else:
+                if not payload["covariance_rel_err"] > 1e-2:
+                    failures.append(
+                        "'legacy' staple convention unexpectedly covariant "
+                        f"(rel={payload['covariance_rel_err']:.6e}); the "
+                        "staple_convention selector did not reach the kernel")
+
         if probe_out is not None:
             probe_assembled = np.empty_like(assembled)
             for other_rank, block in enumerate(probe_out):
@@ -291,7 +386,8 @@ def main(argv=None) -> int:
             from pyqcu.torch.smear import stout_smear as torch_stout
             reference = torch_stout(
                 torch.from_numpy(gauge_global.copy()), nstep=args.nstep,
-                rho=args.rho, dir_ignore=args.dir_ignore).numpy()
+                rho=args.rho, dir_ignore=args.dir_ignore,
+                staple_convention=args.staple_convention).numpy()
             payload["max_abs_vs_torch"] = float(
                 np.abs(assembled - reference).max())
             payload["rel_vs_torch"] = relative_error(assembled, reference)
@@ -310,7 +406,9 @@ def main(argv=None) -> int:
                                     dir_ignore=np.asarray(args.dir_ignore),
                                     nstep=np.asarray(args.nstep),
                                     rho=np.asarray(args.rho),
-                                    seed=np.asarray(args.seed))
+                                    seed=np.asarray(args.seed),
+                                    staple_convention=np.asarray(
+                                        args.staple_convention))
                 payload["reference_written"] = str(args.reference)
             else:
                 if not args.reference.is_file():
