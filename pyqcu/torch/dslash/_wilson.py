@@ -7,6 +7,77 @@ force_use_npu = False
 tools_Eexyzt_exyzt2Exyzt = False
 
 
+def normalize_boundary_phase(boundary_phase,
+                             t_boundary=None) -> tuple:
+    """Resolve a per-direction boundary phase to a 4-tuple of ``+1.0``/``-1.0``.
+
+    ``boundary_phase`` follows the QUDA/MILC ``boundary_phase[4]`` convention:
+    one entry per direction ``(x, y, z, t)``; ``-1`` means the fermion field is
+    antiperiodic across the **global** boundary in that direction.  ``None``
+    means fully periodic, which is the historical (and still default) operator.
+
+    ``t_boundary`` is the QUDA ``QudaTboundary`` convenience parameter: it sets
+    only the time component.  Supplying both is allowed as long as they agree;
+    a contradiction raises instead of silently preferring one.
+    """
+    if boundary_phase is None:
+        phase = [1.0, 1.0, 1.0, 1.0]
+    else:
+        phase = [float(value) for value in boundary_phase]
+        if len(phase) != 4:
+            raise ValueError(
+                "boundary_phase 必须是 4 个方向的分量 (x, y, z, t)，"
+                f"收到 {len(phase)} 个")
+        for value in phase:
+            if value not in (-1.0, 1.0):
+                raise ValueError(
+                    f"boundary_phase 的分量只能是 +1 或 -1，收到 {value}")
+    if t_boundary is not None:
+        value = float(t_boundary)
+        if value not in (-1.0, 1.0):
+            raise ValueError(
+                f"t_boundary 只能是 +1 或 -1，收到 {t_boundary}")
+        if boundary_phase is not None and phase[3] != value:
+            raise ValueError(
+                f"t_boundary={t_boundary} 与 boundary_phase[3]={phase[3]} 矛盾")
+        phase[3] = value
+    return tuple(phase)
+
+
+def apply_wrap_sign(field: torch.Tensor, axis: int, *, at_start: bool):
+    """Multiply the global-boundary slice of ``axis`` by ``-1``.
+
+    ``_torch.roll(field, -1, axis)`` places ``x[0]`` at the **last** index, so
+    the forward hop wraps there; ``roll(field, +1, axis)`` places ``x[-1]`` at
+    the **first** index, so the backward hop wraps there.  This mirrors
+    ``pyqcu/torch/tools/_laplacian.py:_apply_boundary_sign``.
+    """
+    index = 0 if at_start else -1
+    selector = [slice(None)] * field.ndim
+    selector[axis] = index
+    result = field.clone()
+    result[tuple(selector)] = -result[tuple(selector)]
+    return result
+
+
+def wrap_slice_is_global(ward: int, *, at_start: bool) -> bool:
+    """Whether this rank's local boundary slice is the *global* boundary.
+
+    With an MPI process grid, only the rank at the top of ``ward`` owns the
+    global last slice and only the rank at the bottom owns the global first
+    slice; on interior ranks those local slices are ordinary interior links and
+    must not be negated.  A single-rank run satisfies both conditions, so this
+    is a no-op there.
+    """
+    grid_size = tools.give_grid_size()
+    if int(grid_size[ward]) == 1:
+        return True
+    grid_index = tools.give_grid_index()
+    if at_start:
+        return int(grid_index[ward]) == 0
+    return int(grid_index[ward]) == int(grid_size[ward]) - 1
+
+
 def _kappa_over_u0(kappa: Optional[torch.Tensor],
                    u_0: Optional[torch.Tensor]) -> float:
     """Return ``kappa/u_0`` as a Python float.
@@ -23,7 +94,8 @@ def _kappa_over_u0(kappa: Optional[torch.Tensor],
 
 def give_wilson(src: torch.Tensor,
                 U: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
-                u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), with_I: bool = True, verbose: bool = False) -> torch.Tensor:
+                u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), with_I: bool = True, verbose: bool = False,
+                boundary_phase=None, t_boundary=None) -> torch.Tensor:
     r"""
     Apply Wilson-Dirac operator to source field:
     $$
@@ -52,6 +124,7 @@ def give_wilson(src: torch.Tensor,
     I_minus_gamma = {wk: I - gamma_dev[wk] for wk in lattice.ward_keys}
     I_plus_gamma = {wk: I + gamma_dev[wk] for wk in lattice.ward_keys}
     # Apply Wilson-Dirac operator for each direction
+    phase = normalize_boundary_phase(boundary_phase, t_boundary)
     for ward_key in lattice.ward_keys:
         ward = lattice.wards[ward_key]
         if verbose:
@@ -60,6 +133,13 @@ def give_wilson(src: torch.Tensor,
         # Extract gauge field for current direction
         U_mu = U[..., ward, :, :, :, :]  # [c1, c2, x, y, z, t]
         U_dag_mu = U_dag[..., ward, :, :, :, :]  # [c1, c2, x, y, z, t]
+        # Antiperiodic boundary: the phase multiplies the single hop that wraps
+        # the global boundary in this direction, i.e. the link at the last
+        # slice (QUDA's `negate U[..., L-1, mu]` construction).
+        if phase[ward] < 0 and wrap_slice_is_global(ward, at_start=False):
+            U_mu = apply_wrap_sign(U_mu, ward, at_start=False)
+            U_dag_mu = apply_wrap_sign(
+                U_dag_mu, ward, at_start=False)
         # Term 1: (1 - γ_μ) U_{x,μ} src_{x+μ}
         src_plus = _torch.roll(src, shifts=-1, dims=ward)
         U_src_plus = _torch.einsum('Ccxyzt,scxyzt->sCxyzt', U_mu, src_plus)
@@ -242,7 +322,8 @@ def give_wilson_oe(
 
 
 def give_hopping_plus(ward: int, U: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
-                      u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False) -> torch.Tensor:
+                      u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
+                      boundary_phase=None, t_boundary=None) -> torch.Tensor:
     ward_key = lattice.ward_keys[ward]
     ward = lattice.wards[ward_key]
     I = lattice.I.to(U.device).type(U.dtype)
@@ -251,13 +332,20 @@ def give_hopping_plus(ward: int, U: torch.Tensor, kappa: Optional[torch.Tensor] 
     if verbose:
         print(f"PYQCU::DSLASH::WILSON:\n give_hopping_{ward_key}_plus......")
     U_mu = U[..., ward, :, :, :, :]
+    phase = normalize_boundary_phase(boundary_phase, t_boundary)
+    if phase[ward] < 0 and wrap_slice_is_global(ward, at_start=False):
+        # The forward hop out of the last slice crosses the global boundary;
+        # carry the phase on that link (identical to QUDA negating
+        # U[..., L-1, mu] for the temporal direction, generalised per axis).
+        U_mu = apply_wrap_sign(U_mu, ward, at_start=False)
     _factor = _kappa_over_u0(kappa, u_0)
     return - _factor * _torch.einsum(
         'Ss,Ccxyzt->SCscxyzt', I_minus_gamma, U_mu).reshape([12, 12]+list(U.shape[-4:]))  # sc->e
 
 
 def give_hopping_minus(ward: int, U: torch.Tensor, U_head: Optional[torch.Tensor] = None, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
-                       u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False) -> torch.Tensor:
+                       u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
+                       boundary_phase=None, t_boundary=None) -> torch.Tensor:
     ward_key = lattice.ward_keys[ward]
     ward = lattice.wards[ward_key]
     I = lattice.I.to(U.device).type(U.dtype)
@@ -273,6 +361,13 @@ def give_hopping_minus(ward: int, U: torch.Tensor, U_head: Optional[torch.Tensor
         U_head_dag_mu = U_head_dag[..., ward, :, :, :]
         U_dag_minus[tools.slice_dim(dims_num=6, ward=ward, point=0)
                     ] = U_head_dag_mu.clone()
+    phase = normalize_boundary_phase(boundary_phase, t_boundary)
+    if phase[ward] < 0 and wrap_slice_is_global(ward, at_start=True):
+        # The backward hop out of the first slice reads U_dag at the previous
+        # (global last) slice.  The phase is real and squares to 1, so negating
+        # the link is the same operation as for the forward case.
+        U_dag_minus = apply_wrap_sign(
+            U_dag_minus, ward, at_start=True)
     _factor = _kappa_over_u0(kappa, u_0)
     return - _factor * _torch.einsum(
         'Ss,Ccxyzt->SCscxyzt', I_plus_gamma, U_dag_minus).reshape([12, 12]+list(U.shape[-4:]))  # sc->e

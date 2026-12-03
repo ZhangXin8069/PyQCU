@@ -14,6 +14,7 @@ from .config import (
     FGMRESControl,
     LegacyMultigridConfig,
     MRConfig,
+    MRHSControl,
     SolverControl,
     StrictMultigridConfig,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "LegacyMultigridConfig",
     "LinearOperator",
     "MRConfig",
+    "MRHSControl",
     "MultigridHierarchy",
     "NativeSolve",
     "NormalOperator",

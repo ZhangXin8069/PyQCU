@@ -90,6 +90,7 @@ _SIGNATURES = {
     "applyCloversQcu": (_LL, _LL, _LL, _LL, _LL),
     "applyDslashQcu": (_LL, _LL, _LL, _LL, _LL, _LL),
     "applyLaplacianQcu": (_LL, _LL, _LL, _LL, _LL),
+    "applyStoutSmearQcu": (_LL, _LL, _LL, _LL, _I, _D, _I),
     "applyGaussGaugeQcu": (_LL, _LL, _LL),
     "applyMultigridRestrictQcu": (_LL,) * 5,
     "applyMultigridProLongQcu": (_LL,) * 5,
@@ -333,6 +334,22 @@ def applyLaplacianQcu(out, src, gauge, set_ptrs, params) -> None:
     _LIBRARY.applyLaplacianQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
+
+
+def applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep: int,
+                       rho: float, dir_ignore: int) -> None:
+    """Apply ``nstep`` stout steps to a KUPL parity-compressed gauge field.
+
+    ``gauge_out``/``gauge_in`` use the canonical KUPL layout
+    ``[2, 3, 3, 4, X, Y, Z, T/2]`` and must not alias.  ``dir_ignore`` follows
+    QUDA and :func:`pyqcu.torch.smear.stout_smear`: 0..3 ignore that direction
+    (3D mode, the ignored link is copied through unchanged), anything else is
+    4D.  ``rho`` and ``nstep`` are scalar ABI arguments, not ``argv`` slots,
+    because ``params int32[58]``/``argv real[8]`` are fully allocated.
+    """
+    _LIBRARY.applyStoutSmearQcu(
+        _pointer(gauge_out), _pointer(gauge_in), _pointer(set_ptrs),
+        _pointer(params), int(nstep), float(rho), int(dir_ignore))
 
 
 def applyGaussGaugeQcu(gauge, set_ptrs, params) -> None:
@@ -613,3 +630,141 @@ def verifyCloverMultigridQcu(fermion_out, fermion_in, gauge, ce, coo, cei,
         _pointer(fermion_out), _pointer(fermion_in), _pointer(gauge),
         _pointer(ce), _pointer(coo), _pointer(cei), _pointer(coi),
         _pointer(set_ptrs), _pointer(params)))
+
+
+# ---------------------------------------------------------------------------
+# High-level stout smearing
+# ---------------------------------------------------------------------------
+
+def _torch_module():
+    import torch
+
+    return torch
+
+
+def _kupl_gauge_from_qcu(gauge):
+    """PyQCU ``[3,3,4,x,y,z,t]`` -> KUPL ``[2,3,3,4,x,y,z,t/2]``."""
+    torch = _torch_module()
+    if tuple(gauge.shape[:3]) != (3, 3, 4):
+        raise ValueError("KUPL stout gauge must be [3,3,4,x,y,z,t]")
+    x, y, z, t = (int(value) for value in gauge.shape[3:])
+    if t % 2:
+        raise ValueError("KUPL stout gauge requires an even time extent")
+    xs, ys, zs, t2s = torch.meshgrid(
+        torch.arange(x), torch.arange(y), torch.arange(z),
+        torch.arange(t // 2), indexing="ij")
+    output = torch.empty((2, 3, 3, 4, x, y, z, t // 2),
+                         dtype=gauge.dtype, device=gauge.device)
+    for parity in range(2):
+        times = 2 * t2s + (((xs + ys + zs) & 1) ^ parity)
+        output[parity] = gauge[:, :, :, xs, ys, zs, times]
+    return output.contiguous()
+
+
+def _qcu_gauge_from_kupl(gauge):
+    """KUPL ``[2,3,3,4,x,y,z,t/2]`` -> PyQCU ``[3,3,4,x,y,z,t]``."""
+    torch = _torch_module()
+    if tuple(gauge.shape[:4]) != (2, 3, 3, 4):
+        raise ValueError(
+            "KUPL stout gauge must be [2,3,3,4,x,y,z,t/2]")
+    _, _, _, _, x, y, z, ht = (int(value) for value in gauge.shape)
+    xs, ys, zs, t2s = torch.meshgrid(
+        torch.arange(x), torch.arange(y), torch.arange(z),
+        torch.arange(ht), indexing="ij")
+    output = torch.empty((3, 3, 4, x, y, z, 2 * ht),
+                         dtype=gauge.dtype, device=gauge.device)
+    for parity in range(2):
+        times = 2 * t2s + (((xs + ys + zs) & 1) ^ parity)
+        output[:, :, :, xs, ys, zs, times] = gauge[parity]
+    return output.contiguous()
+
+
+def _stout_params(lattice, data_type: int, grid, rank: int, size: int):
+    """Build the flat ``params``/``argv``/``set_ptrs`` triple for a stout call.
+
+    Stout only reads the geometry slots: ``[0:4]`` lattice, ``[5:9]`` process
+    grid, ``[10:11]`` rank/size and ``[14]`` data type.  ``_SET_PLAN_`` is set to
+    the gauge plan because stout is a gauge-only transaction (see
+    ``require_stout_mode()``); ``_PARITY_`` and the solver slots are unused.
+    """
+    import numpy as np
+
+    params = np.zeros(58, dtype=np.int32)
+    params[0:4] = lattice
+    params[4] = int(np.prod(lattice))
+    params[5:9] = grid
+    params[9] = 0             # _PARITY_
+    params[10] = int(rank)
+    params[11] = int(size)
+    params[13] = 0            # _MAX_ITER_
+    params[14] = int(data_type)
+    params[15] = 0            # _SET_INDEX_
+    params[16] = -1           # _SET_PLAN_ = gauge
+    params[51] = 0            # _VERBOSE_
+    real_dtype = np.float32 if data_type == 2 else np.float64
+    argv = np.zeros(8, dtype=real_dtype)
+    argv[7] = 1.0             # _CSW_ (stout does not read it)
+    return params, argv, np.zeros(100, dtype=np.int64)
+
+
+def stout_smear(U, nstep: int = 1, rho: float = 0.12,
+                support_parallel: bool = False, dir_ignore: int = 4):
+    """Stout-smear a PyQCU gauge field on the KUPL CPU backend.
+
+    Signature mirrors :func:`pyqcu.torch.smear.stout_smear`:
+    ``U`` is ``[3, 3, 4, x, y, z, t]``, the result has the same shape, and
+    ``dir_ignore`` selects 3D/4D mode (0..3 ignore that direction, anything else
+    is 4D).  ``support_parallel`` is accepted for signature parity and ignored:
+    KUPL always exchanges MPI face/corner halos (rebuilt every step) because the
+    rank decomposition is owned by the C++ geometry, not by the Python caller.
+    """
+    torch = _torch_module()
+    if not isinstance(U, torch.Tensor):
+        raise TypeError("KUPL stout_smear expects a torch.Tensor gauge field")
+    if U.device.type != "cpu":
+        raise ValueError("KUPL stout_smear requires a CPU tensor")
+    if U.dtype not in (torch.complex64, torch.complex128):
+        raise TypeError("KUPL stout_smear requires complex64/complex128")
+    if tuple(U.shape[:3]) != (3, 3, 4) or U.dim() != 7:
+        raise ValueError("KUPL stout_smear gauge must be [3,3,4,x,y,z,t]")
+    nstep = int(nstep)
+    if nstep < 0:
+        raise ValueError("KUPL stout_smear requires nstep >= 0")
+    rho = float(rho)
+    dir_ignore = int(dir_ignore)
+    if nstep == 0:
+        return U.clone()
+
+    lattice = tuple(int(value) for value in U.shape[3:])
+    if lattice[3] % 2:
+        raise ValueError("KUPL stout_smear requires an even time extent")
+    contiguous = U if U.is_contiguous() else U.contiguous()
+    compressed = _kupl_gauge_from_qcu(contiguous)
+    output = torch.empty_like(compressed)
+
+    from mpi4py import MPI
+
+    try:
+        from pyqcu.tools import give_grid_size
+    except ImportError as exc:  # pragma: no cover - repository guarantee
+        raise RuntimeError("pyqcu.tools.give_grid_size is unavailable") from exc
+    grid = [int(value) for value in give_grid_size()]
+    data_type = 2 if contiguous.dtype == torch.complex64 else 3
+    params, argv, set_ptrs = _stout_params(
+        lattice, data_type, grid, MPI.COMM_WORLD.Get_rank(),
+        MPI.COMM_WORLD.Get_size())
+
+    params_tensor = torch.from_numpy(params)
+    argv_tensor = torch.from_numpy(argv)
+    set_ptrs_tensor = torch.from_numpy(set_ptrs)
+    applyInitQcu(set_ptrs_tensor, params_tensor, argv_tensor)
+    try:
+        applyStoutSmearQcu(output, compressed, set_ptrs_tensor, params_tensor,
+                           nstep, rho, dir_ignore)
+    finally:
+        applyEndQcu(set_ptrs_tensor, params_tensor)
+    return _qcu_gauge_from_kupl(output)
+
+
+__all__ = [name for name in globals() if name.endswith("Qcu")] + [
+    "stout_smear", "library_path"]

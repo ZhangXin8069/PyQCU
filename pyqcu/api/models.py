@@ -29,6 +29,7 @@ _CAPABILITY_FLAGS = frozenset({
     "schur_cg",
     "native_krylov",
     "python_krylov",
+    "block_krylov",
 })
 
 
@@ -241,6 +242,7 @@ class BackendCapabilities:
     schur_cg: bool = False
     native_krylov: bool = False
     python_krylov: bool = False
+    block_krylov: bool = False
     supported_precisions: Sequence[str] = ()
     max_levels: Optional[int] = None
     cache_schema: Optional[str] = None

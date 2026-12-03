@@ -18,6 +18,7 @@ from ._wilson import (
     give_hopping_plus,
     give_wilson_minus,
     give_wilson_plus,
+    normalize_boundary_phase,
 )
 
 
@@ -30,13 +31,23 @@ class hopping:
     the corresponding ``[12, 12, x, y, z, t]`` blocks, including the
     ``-kappa/u_0`` factor and gauge links. With ``support_parity`` the blocks
     are additionally stored as two compact target-parity sectors.
+
+    ``boundary_phase`` / ``t_boundary`` (see
+    :func:`pyqcu.torch.dslash._wilson.normalize_boundary_phase`) fold the
+    global-boundary phase into the link at the wrap site, which is exactly the
+    QUDA construction (``QudaTboundary`` negates ``U[..., L-1, t]``).  The
+    default ``None`` reproduces the historical periodic operator **bit for
+    bit** because no tensor is touched at all in that branch.
     """
 
-    def __init__(self,  U: Optional[torch.Tensor] = None, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), support_parity: bool = False, parity_only: bool = False):
+    def __init__(self,  U: Optional[torch.Tensor] = None, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), support_parity: bool = False, parity_only: bool = False, boundary_phase=None, t_boundary=None):
         self.comm = MPI.COMM_WORLD
         self.rank = self.comm.Get_rank()
         self.support_parity = bool(support_parity)
         self.parity_only = bool(parity_only and support_parity)
+        # Resolved once so every stencil below uses the same 4-tuple.
+        self.boundary_phase = normalize_boundary_phase(
+            boundary_phase, t_boundary)
         self.rank_plus_list = [tools.give_rank_plus(
             ward=ward) for ward in range(4)]
         self.rank_minus_list = [tools.give_rank_minus(
@@ -76,9 +87,11 @@ class hopping:
                 else:
                     U_head = None
                 M_plus = give_hopping_plus(
-                    ward=ward, U=self.U, kappa=kappa, u_0=u_0)
+                    ward=ward, U=self.U, kappa=kappa, u_0=u_0,
+                    boundary_phase=self.boundary_phase)
                 M_minus = give_hopping_minus(
-                    ward=ward, U=self.U, U_head=U_head, kappa=kappa, u_0=u_0)
+                    ward=ward, U=self.U, U_head=U_head, kappa=kappa, u_0=u_0,
+                    boundary_phase=self.boundary_phase)
                 if self.support_parity:
                     # Split each [12, 12, ...] stencil by destination parity.
                     # The compact sectors retain spin-color rows/columns and
@@ -289,16 +302,24 @@ class operator:
     instead materializes a Galerkin coarse operator on ``[E, X, Y, Z, T]``.
     """
 
-    def __init__(self,  U: Optional[torch.Tensor] = None, clover_term: Optional[torch.Tensor] = None, clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, fine_hopping: Optional[hopping] = None, fine_sitting: Optional[sitting] = None, local_ortho_null_vecs: Optional[torch.Tensor] = None, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), support_parity: bool = False, parity_only: bool = False, verbose: bool = True):
+    def __init__(self,  U: Optional[torch.Tensor] = None, clover_term: Optional[torch.Tensor] = None, clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, fine_hopping: Optional[hopping] = None, fine_sitting: Optional[sitting] = None, local_ortho_null_vecs: Optional[torch.Tensor] = None, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), support_parity: bool = False, parity_only: bool = False, verbose: bool = True, boundary_phase=None, t_boundary=None):
         """Build a fine operator, or materialize coarse ``P^H D_fine P``.
 
         Coarse construction is selected only when ``fine_hopping``,
         ``fine_sitting``, and ``local_ortho_null_vecs`` are all provided.
         Partial coarse inputs leave an ordinary fine operator in place.
+
+        ``boundary_phase`` (4 components, ``(x, y, z, t)``) and its
+        ``t_boundary`` convenience alias select the global fermion boundary
+        condition; ``None`` (the default) is fully periodic and reproduces the
+        historical operator bit for bit.
         """
         self.hopping = hopping(U=U, kappa=kappa, u_0=u_0,
                                support_parity=support_parity,
-                               parity_only=parity_only)
+                               parity_only=parity_only,
+                               boundary_phase=boundary_phase,
+                               t_boundary=t_boundary)
+        self.boundary_phase = self.hopping.boundary_phase
         self.sitting = sitting(clover_term=clover_term,
                                support_parity=support_parity,
                                parity_only=parity_only)

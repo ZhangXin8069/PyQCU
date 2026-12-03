@@ -110,6 +110,60 @@ class CGControl(SolverControl):
 
 
 @dataclass(frozen=True)
+class MRHSControl(SolverControl):
+    """Controls for a multi-right-hand-side (block) solve.
+
+    ``block_size`` is the expected leading batch extent of ``b_batch`` (``B``).
+    ``None`` means "take it from the array"; a declared value is validated
+    against the actual batch so a silently truncated block cannot be solved as
+    if it were complete.
+
+    ``convergence_policy`` selects the stopping rule of the block iteration:
+
+    ``"joint"``
+        Every right-hand side iterates until the **last** one meets its own
+        ``max(rtol*||b_i||, atol)`` threshold.  Identical to the historical
+        ``_bistabcg_batch`` (``pyqcu/torch/tools/_multigrid.py:475``) semantics,
+        and the only policy a backend without per-RHS locking can offer.
+
+    ``"per_rhs"``
+        Per-RHS locking: a right-hand side whose true residual is within
+        tolerance is removed from the active set, its ``x_i`` frozen, and the
+        remaining block keeps iterating.  Yields the same solution as ``joint``
+        (locking changes only when work stops, not the recurrence), but
+        ``sum(iterations_per_rhs)`` is strictly smaller whenever the
+        right-hand sides converge at different rates.
+
+    A backend that cannot implement ``per_rhs`` must reject it rather than
+    silently run ``joint``.
+    """
+
+    block_size: Optional[int] = None
+    convergence_policy: str = "joint"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        block_size = self.block_size
+        if block_size is not None:
+            block_size = int(block_size)
+            if block_size <= 0:
+                raise ValueError("block_size must be positive or None")
+        policy = _token(self.convergence_policy, "convergence_policy")
+        if policy not in ("joint", "per_rhs"):
+            raise ValueError(
+                "convergence_policy must be 'joint' or 'per_rhs', "
+                f"got {self.convergence_policy!r}")
+        object.__setattr__(self, "block_size", block_size)
+        object.__setattr__(self, "convergence_policy", policy)
+
+    @property
+    def locks_per_rhs(self) -> bool:
+        """True when the policy requires per-right-hand-side locking."""
+
+        return self.convergence_policy == "per_rhs"
+
+
+@dataclass(frozen=True)
 class CoarsenConfig:
     """Shared block-coarsening geometry."""
 
