@@ -788,8 +788,21 @@ def _check_policy_constants() -> Check:
            "repeat must be >= 1")
     expect("DTYPE_CHOICES", tuple(policy.DTYPE_CHOICES) == ("c64", "c128"),
            f"got {policy.DTYPE_CHOICES!r}")
-    expect("BACKENDS", tuple(policy.BACKENDS) == ("torch", "cuda", "kupl"),
+    expect("BACKENDS",
+           tuple(policy.BACKENDS) == ("torch", "cuda", "kupl", "quda"),
            f"got {policy.BACKENDS!r}")
+    expect("COMPUTE_BACKENDS",
+           tuple(policy.COMPUTE_BACKENDS) == ("torch", "cuda", "kupl"),
+           f"got {policy.COMPUTE_BACKENDS!r}")
+    # ``--backend all`` must stay a compute-only selection: adding QUDA there
+    # would start a reference process on every default run.
+    expect("all excludes quda",
+           "quda" not in policy.BACKEND_ALIASES["all"],
+           f"got {policy.BACKEND_ALIASES['all']!r}")
+    expect("compare includes quda",
+           policy.BACKEND_ALIASES.get("compare")
+           == tuple(policy.BACKENDS), 
+           f"got {policy.BACKEND_ALIASES.get('compare')!r}")
     expect("STATUSES",
            tuple(policy.STATUSES) == ("PASS", "FAIL", "SKIP", "TIMEOUT", "ERROR"),
            f"got {policy.STATUSES!r}")
@@ -799,6 +812,7 @@ def _check_policy_constants() -> Check:
     expect("SKIP_TOKENS",
            tuple(policy.SKIP_TOKENS) == (
                "kupl_library", "cuda_bridge", "cuda_device",
+               "quda_library", "quda_device",
                "mpi_single_rank", "h5py_mpi", "mpi_grid",
                "device_unavailable"),
            f"got {policy.SKIP_TOKENS!r}")
@@ -816,8 +830,8 @@ def _check_policy_constants() -> Check:
     expect("FORBIDDEN_IMPORT_PREFIXES",
            tuple(policy.FORBIDDEN_IMPORT_PREFIXES) == ("pyqcu.testing",),
            f"got {policy.FORBIDDEN_IMPORT_PREFIXES!r}")
-    expect("TIER0_RUNNERS", len(policy.TIER0_RUNNERS) == 26,
-           f"expected 26 entries, got {len(policy.TIER0_RUNNERS)}")
+    expect("TIER0_RUNNERS", len(policy.TIER0_RUNNERS) == 28,
+           f"expected 28 entries, got {len(policy.TIER0_RUNNERS)}")
     expect("TIER0_TAGS", tuple(policy.TIER0_TAGS) == tuple(policy.TIER0_RUNNERS),
            "TIER0_TAGS disagrees with TIER0_RUNNERS")
 
@@ -1002,6 +1016,14 @@ def _good_observation(case: Case) -> dict[str, Any]:
         # 2026-12-02 additions.  These are *satisfiable* placeholders: the same
         # "a gate that nothing can pass is a broken gate" check applies, so the
         # values sit inside the documented threshold of each policy group.
+        "quda_solve": {
+            "relative_residual": native, "iterations": 11,
+            "reference": True, "residual_recomputed": True,
+        },
+        "quda_dslash": {
+            "relative_error": compare, "reference": True,
+            "scale_error": compare,
+        },
         "smear_dir_ignore": {
             "su3": True,
             "default_bitwise": True,
@@ -1107,7 +1129,9 @@ def _check_units_contract() -> Check:
     by_backend = {backend: sum(1 for case in units.CASES
                                if case.backend == backend)
                   for backend in policy.BACKENDS}
-    expected_backends = {"torch": 18, "cuda": 3, "kupl": 5}
+    # QUDA rows are the reference: two of them, both skippable, so a checkout
+    # without the wheel still runs the 26 compute cases unchanged.
+    expected_backends = {"torch": 18, "cuda": 3, "kupl": 5, "quda": 2}
     if by_backend != expected_backends:
         problems.append(f"backend coverage {by_backend} != {expected_backends}")
 

@@ -744,10 +744,19 @@ def _native_failure(observations: dict[str, Any], started: float, *,
     for name in ("mass", "kappa", "csw"):
         if observations.get(name) is not None:
             kwargs[name] = observations[name]
-    if data.get("gauge_file") not in (None, ""):
-        kwargs["gauge_file"] = str(data["gauge_file"])
-    if data.get("source_file") not in (None, ""):
-        kwargs["source_file"] = str(data["source_file"])
+    # ``--gauge-file`` / ``--source-file`` arrive on ``options`` (the run-level
+    # settings), not on ``row`` (the matrix declaration).  Reading them from
+    # ``row`` meant both flags were silently ignored by every runner: the row
+    # never carries them, so the branch below never fired and a solve ran on a
+    # generated field while the ledger recorded the requested file.  Observed
+    # as ``source = point`` / ``b_norm = 1.0`` on a run whose ledger row already
+    # named the source artifact.
+    for _name in ("gauge_file", "source_file"):
+        _value = settings.get(_name)
+        if _value in (None, ""):
+            _value = data.get(_name)
+        if _value not in (None, ""):
+            kwargs[_name] = str(_value)
     cache_dir = layout.get("cache") or settings.get("cache_dir")
     if cache_dir and kind == "mg":
         # A ranked Legacy-MG artifact is a single HDF5 root with a sidecar

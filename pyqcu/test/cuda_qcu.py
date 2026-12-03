@@ -134,8 +134,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator, NoReturn
 
 from . import policy
-from .common import (Skip, grid_product, relative_error, relative_residual,
-                     time_samples)
+from .common import (Skip, export_solution, grid_product, relative_error,
+                     relative_residual, time_samples)
 
 __all__ = [
     "BACKEND",
@@ -1700,6 +1700,15 @@ def run_solve_bistabcg(lattice: Any = None, lattice_grid: Any = None,
     status = getattr(result.status, "value", str(result.status))
     scope = getattr(result.residual_scope, "value",
                     str(result.residual_scope))
+    # Full-lattice solution for the ledger and for element-by-element
+    # comparison against another backend.  CUDA runs one rank and
+    # ``full_solution`` already *is* the global ``[spin, color, x, y, z, t]``
+    # field (it is the parity expansion of the solver's result), so it is
+    # exported as-is instead of being expanded a second time.
+    solution_export = export_solution(
+        full_solution, lattice=opts.shape, grid=opts.lattice_grid,
+        tag=f"{BACKEND}/solve/bistabcg", backend=BACKEND, dtype=opts.dtype,
+        expanded=True)
     observations = _common_observations(
         probe, opts, runtime, check="solve_bistabcg", inputs=inputs,
         source_parity=parity)
@@ -1730,6 +1739,7 @@ def run_solve_bistabcg(lattice: Any = None, lattice_grid: Any = None,
             "the independent true residual uses the full Clover operator at "
             f"csw={opts.csw:g} (csw=0 is the Wilson operator)",
         ],
+        **solution_export,
     )
     return _finish(
         observations, probe, runtime, seconds=seconds,

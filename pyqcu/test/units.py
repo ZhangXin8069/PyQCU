@@ -1,6 +1,6 @@
 """Tier-0 case registry of the formal :mod:`pyqcu.test` port.
 
-This module is **declarative**: it names the 26 tier-0 cases, the runner that
+This module is **declarative**: it names the 28 tier-0 cases, the runner that
 produces each one's observations and the ``expect`` gates that decide the
 verdict.  It imports no backend (no torch, numpy, mpi4py or pytest), so
 ``python -m pyqcu.test --list`` can print the whole matrix in an interpreter
@@ -176,7 +176,7 @@ def _case(tag: str, runner: str, kind: str, *,
     )
 
 
-#: The 26 tier-0 cases, in plan order.  The first 14 are the original matrix,
+#: The 28 tier-0 cases, in plan order.  The first 14 are the original matrix,
 #: the next 5 are the gauge/Wuppertal/CG/clover additions, and the last 7
 #: (2026-12-02) cover stout ``dir_ignore``, the NPU parity branch, the block
 #: linear algebra, the Laplacian matvec/eigensolver and ``tr_lanczos(atol=...)``.
@@ -287,6 +287,23 @@ CASES: tuple[Case, ...] = (
         requires=("kupl_library", "mpi_single_rank"),
         expect=policy.RESIDUAL_GATES["native_solver"],
         timeout=_SOLVE,
+    ),
+    # -- QUDA reference ------------------------------------------------------
+    # The comparison object, not a fourth implementation: these rows answer
+    # "what does QUDA produce for this gauge/source/mass/csw".  Both skip with
+    # a named token when the PyQUDA wheel or the device is absent, so a
+    # checkout without QUDA still runs the other three backends unchanged.
+    _case(
+        "quda/solve/bistabcg", "quda_qcu:run_solve_bistabcg", "quda_solve",
+        requires=("quda_library", "quda_device", "mpi_single_rank"),
+        expect=policy.RESIDUAL_GATES["quda_solve"],
+        timeout=_SOLVE,
+    ),
+    _case(
+        "quda/dslash/wilson", "quda_qcu:run_dslash_wilson", "quda_dslash",
+        requires=("quda_library", "quda_device", "mpi_single_rank"),
+        expect=policy.RESIDUAL_GATES["quda_dslash"],
+        timeout=_QUICK,
     ),
     # -- 2026-12-02 capabilities ---------------------------------------------
     # Everything below covers a feature added this session that had no shipped

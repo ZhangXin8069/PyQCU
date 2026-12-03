@@ -648,9 +648,25 @@ class _Options:
     extras: Mapping[str, Any] = field(default_factory=dict)
 
     @property
+    def local(self) -> tuple[int, int, int, int]:
+        """Rank-local extents of ``shape`` under ``lattice_grid``.
+
+        ``shape`` is the *physical* (global) lattice; the native ABI is told
+        what one rank owns.  ``cpp/kupl/qcu/src/lattice_geometry.cpp`` reads
+        ``geometry.local[dim] = params[kLatX + dim]`` and
+        ``geometry.grid[dim] = params[kGridX + dim]``, so passing the global
+        extents here makes every rank read and write ``prod(grid)`` times its
+        own slab and the halo exchange pairs blocks that are not neighbours.
+        With one rank this is exactly ``shape``.
+        """
+        return tuple(extent // block for extent, block
+                     in zip(self.shape, self.lattice_grid))
+
+    @property
     def compact(self) -> tuple[int, int, int, int]:
         """Parity-compact ``[X, Y, Z, T/2]`` extents of the ABI tensors."""
-        return (*self.shape[:3], self.shape[3] // 2)
+        local = self.local
+        return (*local[:3], local[3] // 2)
 
     @property
     def mg_grid_valid(self) -> bool | None:
@@ -850,7 +866,15 @@ def _require_operator(option: _Options, expected_dslash: str | None = None,
 
 
 def _require_mpi_grid(option: _Options) -> tuple[int, int]:
-    """Return ``(size, rank)``, skipping ``mpi_grid`` on a product mismatch."""
+    """Return ``(size, rank)`` after validating the process grid.
+
+    A product that disagrees with the world size is an *environmental*
+    mismatch (the job was not launched with the ranks the case describes) and
+    raises the ``mpi_grid`` skip.  A grid that does not tile the lattice, or
+    that leaves an odd rank-local extent, is a *usage* error: no launch could
+    ever make it valid, because both native backends split an even
+    parity-compact field (``t`` is halved on every rank).
+    """
     size = mpi_size()
     rank = mpi_rank()
     requested = int(math.prod(option.lattice_grid))
@@ -859,6 +883,19 @@ def _require_mpi_grid(option: _Options) -> tuple[int, int]:
             f"lattice_grid {option.lattice_grid} describes {requested} rank(s) "
             f"but MPI_COMM_WORLD has {size}; the native ABI needs one process "
             f"grid matching the world size", token=_GRID_TOKEN)
+    for axis, (extent, block) in enumerate(
+            zip(option.shape, option.lattice_grid)):
+        if extent % block:
+            raise ValueError(
+                f"lattice_grid {option.lattice_grid} does not tile lattice "
+                f"{option.shape}: extent {extent} on axis {axis} is not "
+                f"divisible by {block}")
+    local = option.local
+    if any(extent % 2 for extent in local):
+        raise ValueError(
+            f"lattice_grid {option.lattice_grid} gives the odd local lattice "
+            f"{local}; both native backends split an even parity-compact "
+            f"field, so every rank-local extent must be even")
     return size, rank
 
 
@@ -1004,6 +1041,48 @@ def _compact_fermion_shape(shape: tuple[int, int, int, int]) -> tuple[int, ...]:
     return (2, 4, 3, *(*shape[:3], shape[3] // 2))
 
 
+def _rank_origin(option: _Options) -> tuple[int, int, int, int]:
+    """This rank's origin in the global lattice (native rank order).
+
+    ``cpp/kupl/qcu/src/lattice_geometry.cpp`` maps a rank to
+    ``rank = ((x*Gy + y)*Gz + z)*Gt + t`` - ``t`` fastest, ``x`` slowest -
+    which is the same order ``pyqcu.tools.give_grid_index`` produces from
+    ``arange(size).reshape(grid)``.  Every product of local extents is even, so
+    every origin is even too; that is what makes the parity-compact layout
+    separable per rank (the local checkerboard parity equals the global one on
+    every rank).
+    """
+    coordinate = [0, 0, 0, 0]
+    remainder = int(mpi_rank())
+    grid = option.lattice_grid
+    for axis in range(3, -1, -1):
+        stride = int(math.prod(grid[axis + 1:]))
+        coordinate[axis] = remainder // stride
+        remainder %= stride
+    return tuple(int(index * extent) for index, extent
+                 in zip(coordinate, option.local))  # type: ignore[return-value]
+
+
+def _localize(field: Any, option: _Options) -> Any:
+    """Cut this rank's slab out of a **global** field.
+
+    The last four axes are ``x, y, z, t``; a parity-compact field carries
+    ``t/2`` there and slices exactly like the full one, because both the extent
+    and the origin are even (see :func:`_rank_origin`).  With one rank the cut
+    is the identity, so the single-rank numbers are unchanged.
+    """
+    if int(math.prod(option.lattice_grid)) == 1:
+        return field
+    origin = _rank_origin(option)
+    local = option.local
+    cuts = [slice(None)] * (field.dim() - 4)
+    for index in range(4):
+        start = origin[index] if index < 3 else origin[3] // 2
+        length = local[index] if index < 3 else local[3] // 2
+        cuts.append(slice(start, start + length))
+    return field[tuple(cuts)].contiguous()
+
+
 def _build_gauge(option: _Options, torch: Any, torch_dtype: Any
                  ) -> dict[str, Any]:
     """Build the gauge field in both layouts (full ``oooxyzt`` and compact).
@@ -1020,7 +1099,26 @@ def _build_gauge(option: _Options, torch: Any, torch_dtype: Any
     full_shape = _full_gauge_shape(shape)
     compact_shape = _compact_gauge_shape(shape)
     value = option.gauge
-    if option.gauge_kind == "tensor":
+    # ``--gauge-file`` wins over every generated kind: a cross-backend
+    # comparison only means something when every backend solved on the *same*
+    # field, and a generated field can never match a file another backend read.
+    # The artifact is handled by the same ``tensor`` path below, so the layout
+    # conversion and the compact/full duality stay in one place.
+    artifact = (option.extras or {}).get("gauge_file")
+    # ``_Options`` is frozen and has no ``gauge_file`` field; the path arrives
+    # through ``extras``, which the driver fills from ``--gauge-file``.  The
+    # "treat this as a tensor" decision is a local flag for the same reason.
+    from_artifact = isinstance(artifact, str) and bool(artifact.strip())
+    if from_artifact:
+        from pyqcu.test import io as _test_io
+
+        value = torch.as_tensor(_test_io.load_gauge(artifact),
+                               dtype=torch_dtype)
+        if tuple(value.shape) != full_shape:
+            raise ValueError(
+                f"gauge artifact {artifact} has shape {tuple(value.shape)}, "
+                f"expected {full_shape}")
+    if from_artifact or option.gauge_kind == "tensor":
         if not hasattr(value, "shape"):
             raise TypeError(
                 f"gauge must be a tensor in a {full_shape} or {compact_shape} "
@@ -1159,8 +1257,11 @@ class _PrivateRuntime:
         self.define = define
         self.option = option
         self.dtype = _torch_dtype(option.dtype)
+        # ``params[_LAT_*]`` is what this rank owns, ``params[_GRID_*]`` how the
+        # ranks tile the physical lattice; ``from_lattice`` writes its argument
+        # straight into those slots, so it must be the **local** extents.
         self.runtime = QcuRuntime.from_lattice(
-            option.shape, mass=option.mass, csw=option.csw,
+            option.local, mass=option.mass, csw=option.csw,
             atol=option.atol, sigma=option.gauge_sigma,
             max_iter=option.max_iter, dtype=self.dtype, device="cpu",
             plan=plan, parity=parity, seed=option.seed, verbose=0,
@@ -1234,7 +1335,7 @@ class _PrivateRuntime:
             "lattice_applied": all(
                 int(self.params[index]) == extent for index, extent in zip(
                     (define._LAT_X_, define._LAT_Y_, define._LAT_Z_,
-                     define._LAT_T_), option.shape)),
+                     define._LAT_T_), option.local)),
             "dtype_applied": values["params_data_type"] == (
                 define._LAT_C128_ if option.dtype == "c128"
                 else define._LAT_C64_),
@@ -1680,10 +1781,21 @@ def _has_attribute(target: Any, name: str) -> bool:
 def _prepare(option: _Options, *, plan: int, parity: int
              ) -> tuple[Any, _PrivateRuntime, dict[str, Any],
                         dict[str, Any], float]:
-    """Probe, build the inputs and one private runtime for a numeric runner."""
+    """Probe, build the inputs and one private runtime for a numeric runner.
+
+    The builders return fields on the **global** lattice
+    (``option.shape`` is the physical lattice and is never divided by the
+    process grid here), so the same inputs are deterministic on every rank.
+    Turning them into rank-local operands is the caller's job:
+    :func:`_localized_prepare` cuts the slab the native ABI is told about.
+
+    Multi-rank is supported by the solve runners, whose residual is the
+    distributed ``||D_W x - b|| / ||b||`` of
+    :func:`_global_solution_residual`.  The dslash runners still require one
+    rank, because their reference is a whole-lattice torch apply.
+    """
     qcu = load_qcu()
     size, _ = _require_mpi_grid(option)
-    _require_single_rank(size)
     import torch  # noqa: F401 - the builders need a live torch
 
     started = time.perf_counter()
@@ -1691,6 +1803,29 @@ def _prepare(option: _Options, *, plan: int, parity: int
     gauge = _build_gauge(option, torch, torch_dtype)
     source = _build_source(option, torch, torch_dtype)
     runtime = _PrivateRuntime(qcu, option, plan=plan, parity=parity)
+    return qcu, runtime, gauge, source, started
+
+
+def _localized_prepare(option: _Options, *, plan: int, parity: int
+                       ) -> tuple[Any, _PrivateRuntime, dict[str, Any],
+                                  dict[str, Any], float]:
+    """``_prepare`` plus the rank-local cut of the generated fields.
+
+    Only the solve runners use this: they feed the operands to the native
+    solver, whose ABI carries ``prod(local) * prod(grid) == prod(global)``.
+    The dslash runners compare against a whole-lattice torch reference and
+    therefore stay single-rank.
+    """
+    qcu, runtime, gauge, source, started = _prepare(
+        option, plan=plan, parity=parity)
+    gauge = dict(gauge)
+    source = dict(source)
+    # Both layouts are cut: the solver reads ``compact`` and the independent
+    # residual reads ``full``, and neither may be the global field once the
+    # lattice is partitioned.
+    gauge["compact"] = _localize(gauge["compact"], option)
+    gauge["full"] = _localize(gauge["full"], option)
+    source["compact"] = _localize(source["compact"], option)
     return qcu, runtime, gauge, source, started
 
 
@@ -1702,6 +1837,7 @@ def _common_observations(option: _Options, runtime: _PrivateRuntime,
         "backend": BACKEND,
         "device": option.device,
         "lattice": list(option.shape),
+        "local_lattice": list(option.local),
         "dtype": option.dtype,
         "seed": int(option.seed),
         "mass": float(option.mass),
@@ -1855,6 +1991,12 @@ def run_dslash_wilson(case: Any = None, *, lattice: Any = None,
         source_color=source_color, options=options,
         default_csw=DEFAULT_CSW, default_source="random", extras=extras)
     _require_operator(option, expected_dslash="wilson")
+
+    # The reference is a whole-lattice torch apply compared element by element
+    # with the native output, so an unpartitioned lattice is required: on a
+    # partitioned one the "expected" side would be the global field while the
+    # native side is the rank-local block.
+    _require_single_rank()
 
     qcu, runtime, gauge_data, source_data, started = _prepare(
         option, plan=0, parity=0)
@@ -2060,6 +2202,10 @@ def run_dslash_clover(case: Any = None, *, lattice: Any = None,
         extras=extras)
     _require_operator(option, expected_dslash="clover")
 
+    # See run_dslash_wilson: the clover reference is a whole-lattice torch
+    # apply, so the case needs an unpartitioned lattice.
+    _require_single_rank()
+
     qcu, runtime, gauge_data, source_data, started = _prepare(
         option, plan=0, parity=0)
     import torch
@@ -2182,6 +2328,150 @@ def _resolve_parity(value: Any) -> int:
     return parity
 
 
+def _sum_squares(torch: Any, value: Any) -> float:
+    """``sum |value|^2`` accumulated in float64 (halves c64 rounding)."""
+    real = value.real
+    imag = value.imag
+    return (float(torch.sum(real * real, dtype=torch.float64))
+            + float(torch.sum(imag * imag, dtype=torch.float64)))
+
+
+def _solution_observations(option: _Options, solution: Any) -> dict[str, Any]:
+    """Export the **global** full-lattice solution for cross-backend comparison.
+
+    One call, no policy: :func:`pyqcu.test.common.export_solution` owns the
+    gather (the library's MPI-HDF5 path), the ``[spin, color, x, y, z, t]``
+    layout and the ledger key.  Everything this function adds is the KUPL-side
+    context that helper cannot know: which grid the solve ran on.
+
+    The export is unconditional (``PYQCU_TEST_SOLUTION=0`` turns it off) because
+    the whole point of a solve row is to be comparable element by element with
+    another backend's row.  A failure is reported in ``solution_export`` /
+    ``solution_export_error`` and never raised: the residual is the gate, the
+    file is evidence.
+    """
+    from .common import export_solution
+
+    return export_solution(
+        solution, lattice=option.shape, grid=option.lattice_grid,
+        tag=f"{BACKEND}/solve", backend=BACKEND, dtype=option.dtype)
+
+
+def _global_solution_residual(torch: Any, option: _Options, solution: Any,
+                              source: Any, full_gauge: Any,
+                              kappa: float) -> dict[str, Any]:
+    """Independent ``||D_W x - b|| / ||b||`` on the global lattice.
+
+    The native solve writes a **domain-local** parity-compressed buffer
+    ``[2, 4, 3, X, Y, Z, T/2]`` and the gate is defined on the *global*
+    lattice, so the residual can only be formed from every rank's block.
+
+    It is formed the way the rest of the port already does it
+    (:func:`pyqcu.test.native._residual_distributed`): each rank expands its own
+    block with :func:`pyqcu.tools.poooxyzt2oooxyzt`, applies the whole Wilson
+    operator to it with the periodic shift injected as
+    ``pyqcu.torch.tools._mpi_roll.roll`` - which moves only the two face slabs
+    of each partitioned axis - and contributes its local ``||r||^2``/``||b||^2``
+    to a ``MPI.COMM_WORLD`` Allreduce.  Every rank therefore reports the same
+    number without any rank ever holding the global field.
+
+    Why not the MPI-HDF5 pair
+    -------------------------
+    ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt`` stages the blocks into one global
+    file, but its reader :func:`pyqcu.tools.hdf5oooxyzt2gridoooxyzt` reads back
+    **only the caller's own slice** (``_io.py``::
+    ``dest = all_data[..., grid_index_x*glx:...]``), so a write/read round trip
+    returns the local block again and can never assemble the global solution.
+    A real gather would need a whole-file read on rank 0 - the 1.24 TB/9.5 GB
+    per-rank path the module's own comment calls out as the reason it exists -
+    plus a temporary file that all ranks must agree on.  The halo exchange
+    keeps the same physical definition with no file and no gather, so it is the
+    correct reference here; the deviation from "use mpi-h5py" is reported in
+    ``residual_source``.
+
+    With one rank this is exactly :func:`_full_wilson_residual` (no context is
+    activated, so ``roll`` falls back to ``torch.roll`` and the Allreduce is
+    skipped), so the single-rank numbers are unchanged.
+    """
+    started = time.perf_counter()
+    size = mpi_size()
+
+    if size == 1:
+        return _full_wilson_residual(
+            torch, solution, source, full_gauge, kappa)
+
+    from mpi4py import MPI
+
+    from pyqcu import tools
+    from pyqcu.torch import dslash
+    from pyqcu.torch.tools import _mpi_roll
+
+    comm = MPI.COMM_WORLD
+    if int(comm.Get_size()) != int(size):
+        raise RuntimeError(
+            f"mpi4py reports {comm.Get_size()} ranks but the KUPL ABI was "
+            f"built for {size}; the launcher environment is inconsistent")
+
+    local = option.local
+    shape = tuple(int(value) for value in option.shape)
+    compact = option.compact
+    kappa_tensor = torch.tensor([float(kappa)])
+
+    def roll(value: Any, shifts: int, dims: int) -> Any:
+        return _mpi_roll.roll(value, shifts=shifts, dims=dims)
+
+    # ``solution``/``source`` are the rank-local parity-compact blocks;
+    # ``full_gauge`` is already the rank-local **full** ``[3, 3, 4, *local]``
+    # layout (``_localized_prepare`` cut it), so only the two fermions need
+    # their parity expanded.
+    local_solution = tools.poooxyzt2oooxyzt(solution.contiguous())
+    local_source = tools.poooxyzt2oooxyzt(source.contiguous())
+    local_gauge = full_gauge
+
+    expected = (4, 3, *local)
+    if tuple(local_solution.shape) != expected:
+        raise RuntimeError(
+            f"solution expands to {tuple(local_solution.shape)}, the rank-local "
+            f"lattice is {expected}")
+    if tuple(local_gauge.shape) != (3, 3, 4, *local):
+        raise RuntimeError(
+            f"gauge is {tuple(local_gauge.shape)}, the rank-local lattice is "
+            f"{(3, 3, 4, *local)}")
+
+    with _mpi_roll.distributed_roll(comm=comm,
+                                    process_grid=option.lattice_grid,
+                                    local_extents=local):
+        applied = dslash.give_wilson(local_solution, local_gauge, kappa_tensor,
+                                     with_I=True)
+
+    residual = applied - local_source
+    residual_sum = _sum_squares(torch, residual)
+    source_sum = _sum_squares(torch, local_source)
+    solution_sum = _sum_squares(torch, local_solution)
+    residual_sum = float(comm.allreduce(residual_sum, op=MPI.SUM))
+    source_sum = float(comm.allreduce(source_sum, op=MPI.SUM))
+    solution_sum = float(comm.allreduce(solution_sum, op=MPI.SUM))
+    numerator = math.sqrt(max(residual_sum, 0.0))
+    denominator = math.sqrt(max(source_sum, 0.0))
+    value = math.inf if denominator == 0.0 else numerator / denominator
+    return {
+        "relative_residual": value,
+        "source_norm": denominator,
+        "residual_norm": numerator,
+        "solution_norm": math.sqrt(max(solution_sum, 0.0)),
+        "reference_seconds": time.perf_counter() - started,
+        "residual_source": (
+            "independent torch Wilson reconstruction of the rank-local blocks "
+            "(MPI halo from pyqcu.torch.tools._mpi_roll, allreduce of "
+            "||Dx-b||^2 and ||b||^2)"),
+        "residual_mode": "distributed",
+        "rank": int(comm.Get_rank()),
+        "mpi_size": int(size),
+        "gathered": False,
+        "lattice": list(shape),
+    }
+
+
 def _full_wilson_residual(torch: Any, solution: Any, source: Any,
                           full_gauge: Any, kappa: float) -> dict[str, Any]:
     """Independent ``||D_W x - b|| / ||b||`` on the full lattice.
@@ -2290,7 +2580,7 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
     _require_operator(option, expected_solver="bistabcg")
     parity = _resolve_parity(parity)
 
-    qcu, runtime, gauge_data, source_data, started = _prepare(
+    qcu, runtime, gauge_data, source_data, started = _localized_prepare(
         option, plan=1, parity=parity)
     import torch
 
@@ -2312,8 +2602,12 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
 
     samples = _time_samples(solve_once, option.repeat, option.warmup)
     iterations = int(state["iterations"])
-    residual = _full_wilson_residual(
-        torch, solution, source, gauge_data["full"], runtime.kappa)
+    residual = _global_solution_residual(
+        torch, option, solution, source, gauge_data["full"], runtime.kappa)
+    # Full-lattice solution, for the ledger and for element-by-element
+    # comparison against another backend.  One call: ``common.export_solution``
+    # owns the gather, the layout and the ``solution_path`` key.
+    solution_export = _solution_observations(option, solution)
 
     observations = _common_observations(
         option, runtime, gauge_data, parity, _library_text(qcu), started)
@@ -2336,6 +2630,7 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
         residual_norm=residual["residual_norm"],
         solution_norm=residual["solution_norm"],
         reference_seconds=residual["reference_seconds"],
+        **solution_export,
     )
     return _finish(observations, runtime, global_before, samples, {
         "gauge_unchanged": bool(torch.equal(gauge, gauge_before)),
@@ -2404,7 +2699,7 @@ def run_solve_cg(case: Any = None, *, lattice: Any = None,
     _require_operator(option, expected_solver="cg", expected_dslash="wilson")
     parity = _resolve_parity(parity)
 
-    qcu, runtime, gauge_data, source_data, started = _prepare(
+    qcu, runtime, gauge_data, source_data, started = _localized_prepare(
         option, plan=1, parity=parity)
     import torch
 
@@ -2429,8 +2724,10 @@ def run_solve_cg(case: Any = None, *, lattice: Any = None,
     samples = _time_samples(solve_once, option.repeat, option.warmup)
     moved = bool(state["after"] > state["before"])
     iterations = int(state["after"]) if moved else None
-    residual = _full_wilson_residual(
-        torch, solution, source, gauge_data["full"], runtime.kappa)
+    residual = _global_solution_residual(
+        torch, option, solution, source, gauge_data["full"], runtime.kappa)
+    # Same export as the BiCGStab runner: one key, ``solution_path``.
+    solution_export = _solution_observations(option, solution)
 
     observations = _common_observations(
         option, runtime, gauge_data, parity, _library_text(qcu), started)
@@ -2467,6 +2764,7 @@ def run_solve_cg(case: Any = None, *, lattice: Any = None,
             "a native CG failure aborts the process (KUPL ABI contract), so "
             "atol/max_iter are validated before the transaction",
         ],
+        **solution_export,
     )
     return _finish(observations, runtime, global_before, samples, {
         "gauge_unchanged": bool(torch.equal(gauge, gauge_before)),

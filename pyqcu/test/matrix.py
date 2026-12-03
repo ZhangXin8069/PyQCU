@@ -431,7 +431,10 @@ def _values_from_token(axis: Axis, token: Any) -> tuple[Any, ...]:
         if axis.kind == "backend":
             names = policy.expand_backends(token)
             if names == ("all",):
-                names = policy.BACKENDS
+                # ``--backend all`` means the compute backends; the QUDA
+                # reference is opt-in (``--backend quda``/``compare``) because
+                # it needs a wheel and a device the other three do not.
+                names = policy.COMPUTE_BACKENDS
             selected = set(names)
             return tuple(name for name in policy.BACKENDS if name in selected)
         if axis.kind == "lattice":

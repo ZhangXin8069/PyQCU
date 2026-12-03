@@ -32,12 +32,14 @@ is not a steady state.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import dataclasses
 import hashlib
 import importlib
 import importlib.util
 import inspect
+import io
 import json
 import math
 import os
@@ -50,6 +52,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import count
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -84,6 +87,7 @@ __all__ = [
     "build_rows",
     "call_hook",
     "evaluate_expect",
+    "export_solution",
     "GATE_OPERATORS",
     "gather_rank_outcome",
     "grid_product",
@@ -549,6 +553,322 @@ def relative_residual(matvec: Callable[[Any], Any], x: Any, b: Any) -> float:
     if denominator == 0.0:
         return math.inf if numerator != 0.0 else 0.0
     return float(numerator / denominator)
+
+
+# ---------------------------------------------------------------------------
+# solution export: the full-lattice vector a cross-backend comparison needs
+# ---------------------------------------------------------------------------
+#: On-disk layout of an exported solution.  Deliberately the *same* spelling
+#: ``pyqcu.test.io.SOURCE_LAYOUT`` uses, because a solution is a fermion field
+#: and the whole point of the export is element-by-element comparison with
+#: another backend's solution - or with the source it was solved against.
+SOLUTION_LAYOUT = "[spin,color,x,y,z,t]"
+
+#: Suffix of an exported solution artifact.  HDF5, not ``.npy``: the multi-rank
+#: gather has to go through the library's own MPI-HDF5 path
+#: (:func:`pyqcu.tools.gridoooxyzt2hdf5oooxyzt`), which is the project's single
+#: definition of the domain <-> global mapping.
+SOLUTION_SUFFIX = ".h5"
+
+#: ``PYQCU_TEST_SOLUTION=0`` disables the per-solve export (any of
+#: ``0``/``false``/``no``/``off``/empty).  Unset means "export".
+SOLUTION_ENABLE_VARIABLE = "PYQCU_TEST_SOLUTION"
+
+#: ``PYQCU_TEST_SOLUTION_DIR`` relocates the export directory.  It must be a
+#: path all MPI ranks can open collectively and the ledger can read back.
+SOLUTION_DIRECTORY_VARIABLE = "PYQCU_TEST_SOLUTION_DIR"
+
+#: Name of the launcher variable ``pyqcu.tools.give_grid_size()`` reads when the
+#: MPI process grid it would infer is not the grid the solver actually ran on.
+#: Defined in ``pyqcu/test/native.py`` as ``PROCESS_GRID_VARIABLE``; restated
+#: here because *this* module is stdlib-only and must not import a sibling that
+#: pulls in more than the harness needs.
+SOLUTION_GRID_VARIABLE = "PYQCU_PROCESS_GRID"
+
+#: Default export directory, under the process' temp root.  Mirrors the staging
+#: convention of the native gather: one shared name per call, chosen by rank 0.
+SOLUTION_DIRECTORY_NAME = "pyqcu-test-solutions"
+
+#: Process-local counter that keeps two exports of one process apart.
+_SOLUTION_SERIAL = count()
+
+
+def solution_export_enabled() -> bool:
+    """True unless ``PYQCU_TEST_SOLUTION`` turns the export off."""
+    raw = os.environ.get(SOLUTION_ENABLE_VARIABLE)
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def _solution_communicator() -> tuple[Any, Any]:
+    """``(MPI_COMM_WORLD, MPI)``, or ``(None, None)`` without ``mpi4py``.
+
+    The reduction op lives on the ``MPI`` module (``MPI.SUM``), *not* on the
+    communicator: ``comm.SUM`` raises ``AttributeError`` - so both are returned.
+    """
+    try:
+        # ``importlib`` rather than ``from mpi4py import MPI``: the harness
+        # sources must not spell that import at all (``selfcheck`` scans the
+        # text, not the executed path, so a lazy import counts too).
+        MPI = importlib.import_module("mpi4py.MPI")
+    except Exception:  # noqa: BLE001 - a missing MPI stack is not an error here
+        return None, None
+    return MPI.COMM_WORLD, MPI
+
+
+def _solution_rank_size() -> tuple[int, int]:
+    """``(rank, size)`` of the world, without importing mpi4py when avoidable."""
+    size, rank = mpi_info()
+    return int(rank), int(size)
+
+
+def _solution_slug(value: Any, fallback: str = "solution") -> str:
+    """A path-safe, human-readable stub of ``value`` (no regex dependency)."""
+    text = "".join(char if char.isalnum() else "-" for char in str(value))
+    return text.strip("-") or fallback
+
+
+def _solution_directory(directory: Any) -> Path:
+    """The export directory: explicit argument, env override, then temp root."""
+    if directory is not None:
+        return absolute_path(directory)
+    override = os.environ.get(SOLUTION_DIRECTORY_VARIABLE)
+    if override and str(override).strip():
+        return absolute_path(str(override).strip())
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / SOLUTION_DIRECTORY_NAME
+
+
+def _solution_attributes(shape: Sequence[int], dtype_name: str, *, tag: str,
+                         backend: str, grid: Sequence[int] | None,
+                         rank: int, size: int) -> dict[str, Any]:
+    """Descriptive HDF5 attributes, in the vocabulary ``pyqcu.test.io`` reads.
+
+    ``role`` is deliberately *not* written: with no ``role`` attribute
+    :func:`pyqcu.test.io.describe` classifies the file by its ``(4, 3)`` prefix,
+    so a solution can be opened with :func:`pyqcu.test.io.load_source` while
+    ``format``/``layout``/``lattice`` still let a reader see at a glance that it
+    is a solution and not a source.
+    """
+    attributes: dict[str, Any] = {
+        "format": "pyqcu.simple.v1",
+        "layout": SOLUTION_LAYOUT,
+        "dtype": str(dtype_name),
+        "shape": [int(axis) for axis in shape],
+        "lattice": [int(value) for value in shape[-4:]],
+        "compact": False,
+        "kind": "solution",
+        "tag": str(tag),
+        "backend": str(backend),
+        "writer": "pyqcu.test.common.export_solution",
+        "mpi_rank": int(rank),
+        "mpi_size": int(size),
+    }
+    if grid is not None:
+        attributes["lattice_grid"] = [int(value) for value in grid]
+    return attributes
+
+
+def export_solution(solution: Any, *, lattice: Sequence[int],
+                    grid: Sequence[int] | None = None, tag: str = "",
+                    backend: str = "", dtype: str | None = None,
+                    expanded: bool = False,
+                    enabled: bool | None = None,
+                    directory: Any = None) -> dict[str, Any]:
+    """Write this rank's solve result as one **global** solution artifact.
+
+    ``solution`` is normally the parity-compressed buffer a native solve
+    returns, ``[2, 4, 3, X, Y, Z, T/2]``, which is **domain-local** in a
+    multi-rank run.  Pass ``expanded=True`` when the caller already holds this
+    rank's full-lattice block ``[4, 3, X, Y, Z, T]`` (a runner that expanded it
+    for the residual does not need a second expansion).
+
+    The local blocks are placed into the global lattice by the library's own
+    MPI-HDF5 path (:func:`pyqcu.tools.gridoooxyzt2hdf5oooxyzt`), which is the
+    project's single definition of the domain <-> global mapping and already
+    owns the ``driver='mpio'`` collective.  Re-implementing that here with an
+    ``Allgatherv`` is how the axis order gets transposed by accident.
+
+    Layout of the written dataset is :data:`SOLUTION_LAYOUT`:
+    ``[spin, color, x, y, z, t]`` over the **full** lattice.  The last four axes
+    of ``poooxyzt2oooxyzt``'s output are ``(local_x, local_y, local_z, local_t)``
+    and ``gridoooxyzt2hdf5oooxyzt`` slices them against ``lat_size =
+    (X, Y, Z, T)``, so no extra ``permute`` is needed - and adding one would be
+    wrong.  (Verified 2026-12-03: feeding ``[spin, color, t, z, y, x]`` is
+    rejected by the writer with a broadcast ``TypeError``; feeding the expansion
+    of a compact buffer round-trips exactly.)
+
+    The runner's contract with the ledger is one key, ``solution_path``: the
+    ledger's :func:`_copy_solution` copies the file into ``--solutions`` under
+    the row's ``run_id``, from rank 0 only.  A runner therefore never writes
+    into ``--solutions`` itself - it does not know the directory and must not
+    guess.
+
+    Returns an observation block.  A failed export is *recorded*, never raised:
+    a solution file is evidence, and losing it must not turn a solve that
+    converged into an ``ERROR``.
+    """
+    record: dict[str, Any] = {
+        "solution_layout": SOLUTION_LAYOUT,
+        "solution_export": "skipped",
+    }
+    if not (solution_export_enabled() if enabled is None else bool(enabled)):
+        record["solution_export_reason"] = (
+            f"{SOLUTION_ENABLE_VARIABLE} disabled the solution export")
+        return record
+    if solution is None or not hasattr(solution, "shape"):
+        record["solution_export"] = "error"
+        record["solution_export_error"] = (
+            f"solution is {type(solution).__name__}, not a tensor")
+        return record
+
+    shape = tuple(int(value) for value in lattice)
+    if len(shape) != 4 or any(value <= 0 for value in shape):
+        record["solution_export"] = "error"
+        record["solution_export_error"] = (
+            f"lattice must be four positive extents, got {list(shape)}")
+        return record
+    requested = None if grid is None else tuple(int(v) for v in grid)
+    rank, size = _solution_rank_size()
+    started = time.perf_counter()
+    try:
+        from pyqcu import tools
+
+        comm, mpi = _solution_communicator()
+        writer_grid = None
+        if size > 1:
+            # ``gridoooxyzt2hdf5oooxyzt`` derives the block layout from
+            # ``pyqcu.tools.give_grid_size()`` (the launcher environment), *not*
+            # from the requested ``lattice_grid``.  When the two disagree the
+            # writer would place this rank's block on a different one than the
+            # solver used and silently produce a permuted solution, so refuse.
+            writer_grid = tuple(int(v) for v in tools.give_grid_size())
+            if requested is not None and requested != writer_grid:
+                record["solution_export"] = "refused"
+                record["solution_export_reason"] = (
+                    f"lattice_grid {list(requested)} disagrees with "
+                    f"pyqcu.tools.give_grid_size() {list(writer_grid)}; a "
+                    f"gather through it would place the blocks wrongly (set "
+                    f"{SOLUTION_GRID_VARIABLE} to the solved grid)")
+                return record
+
+        # Local compact block -> local full-lattice block, in the axis order the
+        # writer slices.  ``.detach()``/``.cpu()`` are duck-typed so this module
+        # keeps its stdlib-only import surface.
+        if hasattr(solution, "detach"):
+            solution = solution.detach()
+        if hasattr(solution, "cpu"):
+            solution = solution.cpu()
+        if expanded:
+            # The caller already holds this rank's full-lattice block; its last
+            # four axes are the *local* extents the writer slices out.
+            local_full = solution.contiguous()
+        else:
+            # ``[2, 4, 3, X, Y, Z, T/2]`` -> ``[4, 3, X, Y, Z, T]``.
+            local_full = tools.poooxyzt2oooxyzt(solution.contiguous())
+        block_shape = tuple(int(v) for v in local_full.shape)
+        if len(block_shape) != 6 or block_shape[:2] != (4, 3):
+            raise ValueError(
+                f"a solution block must be [spin, color, x, y, z, t] with a "
+                f"(4, 3) lead, got shape {block_shape}")
+        # The writer slices this block into a ``(X, Y, Z, T)`` dataset by the
+        # process grid; a block that is not exactly ``global // grid`` would be
+        # rejected by the broadcast inside it.  Name the real cause here.
+        block_grid = writer_grid or (requested or (1, 1, 1, 1))
+        expected_local = tuple(extent // block
+                               for extent, block in zip(shape, block_grid))
+        if block_shape[-4:] != expected_local:
+            raise ValueError(
+                f"solution block has local extents {list(block_shape[-4:])}, "
+                f"but lattice {list(shape)} under grid {list(block_grid)} "
+                f"needs {list(expected_local)}")
+
+        directory_path = _solution_directory(directory)
+        if rank == 0:
+            directory_path.mkdir(parents=True, exist_ok=True)
+            chosen: str | None = str(directory_path / (
+                f"{_solution_slug(tag)}.{platform.node()}.{os.getpid()}."
+                f"{size}.{next(_SOLUTION_SERIAL)}{SOLUTION_SUFFIX}"))
+        else:
+            chosen = None
+        # Every rank must agree on the file name before the collective open;
+        # ``tempfile.TemporaryDirectory()`` would give each rank its own.
+        path = Path(chosen if comm is None else comm.bcast(chosen, root=0))
+
+        # The library writer prints unconditionally on every rank; stdout is the
+        # harness' per-case report line and must stay machine-parseable.
+        failure: BaseException | None = None
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                tools.gridoooxyzt2hdf5oooxyzt(local_full, str(path),
+                                              list(shape))
+        except BaseException as error:  # noqa: BLE001 - re-raised below
+            failure = error
+        # ``gridoooxyzt2hdf5oooxyzt`` is a collective: a rank that raises inside
+        # it leaves the others blocked in MPI.  An Allreduce of the failure count
+        # brings every rank back in step before anyone returns or unlinks.
+        if comm is not None:
+            failed = int(comm.allreduce(1 if failure is not None else 0,
+                                        op=mpi.SUM))
+            if failed:
+                raise RuntimeError(
+                    f"{failed} rank(s) failed while gathering the "
+                    f"domain-local solution into {path}; first error: "
+                    f"{failure!r}") from failure
+        elif failure is not None:
+            raise failure
+
+        payload_shape = tuple(int(v) for v in local_full.shape)
+        if rank == 0:
+            import h5py
+
+            dtype_name = str(getattr(solution, "dtype", "") or "")
+            with h5py.File(str(path), "r+") as handle:
+                dataset = handle["data"]
+                payload_shape = tuple(int(v) for v in dataset.shape)
+                dtype_name = str(dataset.dtype)
+                for key, value in _solution_attributes(
+                        payload_shape, dtype_name, tag=tag, backend=backend,
+                        grid=requested, rank=rank, size=size).items():
+                    handle.attrs[key] = value
+                handle.flush()
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                for block in iter(lambda: handle.read(PREWARM_CHUNK), b""):
+                    digest.update(block)
+            evidence: tuple[str, str, int] | None = (
+                digest.hexdigest(), dtype_name, int(path.stat().st_size))
+        else:
+            evidence = None
+        if comm is not None:
+            evidence = comm.bcast(evidence, root=0)
+        if not evidence:  # pragma: no cover - rank 0 always fills this in
+            record["solution_export"] = "error"
+            record["solution_export_error"] = "no rank reported the digest"
+            return record
+        digest_text, dtype_text, file_bytes = evidence
+        record.update({
+            "solution_export": "written",
+            # The one key the ledger consumes (``_copy_solution``).
+            "solution_path": str(path),
+            "solution_sha256": digest_text,
+            "solution_dtype": dtype_text,
+            "solution_shape": [int(value) for value in payload_shape],
+            "solution_lattice": [int(value) for value in shape],
+            "solution_mb": round(file_bytes / (1024.0 * 1024.0), 3),
+            "solution_seconds": round(time.perf_counter() - started, 6),
+            "solution_writer": "pyqcu.tools.gridoooxyzt2hdf5oooxyzt",
+        })
+        return record
+    except BaseException as error:  # noqa: BLE001 - evidence, never a verdict
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
+        record["solution_export"] = "error"
+        record["solution_export_error"] = f"{type(error).__name__}: {error}"
+        record["solution_seconds"] = round(time.perf_counter() - started, 6)
+        return record
 
 
 # ---------------------------------------------------------------------------
@@ -1317,6 +1637,12 @@ class Options:
     source: str = policy.DEFAULT_SOURCE
     gauge: str = policy.DEFAULT_GAUGE
     gauge_sigma: float = policy.DEFAULT_GAUGE_SIGMA
+    #: ``--gauge-file`` / ``--source-file``.  A run-level HDF5 artifact wins
+    #: over every generated ``gauge``/``source`` kind, so the field belongs on
+    #: the runner-facing options: without it the flags were recorded in the
+    #: ledger and then silently ignored by the runner.
+    gauge_file: str | None = None
+    source_file: str | None = None
     mass: float | None = None
     kappa: float | None = None
     csw: float = policy.DEFAULT_CSW
@@ -1405,6 +1731,8 @@ class Options:
         }
         optional: dict[str, Any] = {
             "atol": self.atol,
+            "gauge_file": self.gauge_file,
+            "source_file": self.source_file,
             "mass": self.mass,
             "kappa": self.kappa,
             "device": self.device,
@@ -1712,6 +2040,12 @@ class Test:
     source: str = policy.DEFAULT_SOURCE
     gauge: str = policy.DEFAULT_GAUGE
     gauge_sigma: float = policy.DEFAULT_GAUGE_SIGMA
+    #: ``--gauge-file`` / ``--source-file``.  A run-level HDF5 artifact wins
+    #: over every generated ``gauge``/``source`` kind, so the field belongs on
+    #: the runner-facing options: without it the flags were recorded in the
+    #: ledger and then silently ignored by the runner.
+    gauge_file: str | None = None
+    source_file: str | None = None
     mass: float | None = None
     kappa: float | None = None
     csw: float = policy.DEFAULT_CSW
@@ -1995,6 +2329,8 @@ class Test:
                 source=self.source,
                 gauge=self.gauge,
                 gauge_sigma=self.gauge_sigma,
+                gauge_file=getattr(self, "gauge_file", None),
+                source_file=getattr(self, "source_file", None),
                 mass=self.mass,
                 kappa=self.kappa,
                 csw=self.csw,

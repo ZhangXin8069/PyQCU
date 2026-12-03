@@ -77,6 +77,7 @@ __all__ = [
     "DTYPE_INPUT_CHOICES",
     "DTYPES",
     "BACKENDS",
+    "COMPUTE_BACKENDS",
     "BACKEND_CHOICES",
     "BACKEND_ALIASES",
     "SOLVER_CHOICES",
@@ -199,15 +200,30 @@ DTYPES = DTYPE_CHOICES
 
 #: Backend order is part of the ``--list``/report output contract.  Only these
 #: canonical names ever reach a filter or a report.
-BACKENDS: tuple[str, str, str] = ("torch", "cuda", "kupl")
+#: The three backends a plain run drives.  ``quda`` is deliberately absent:
+#: it is a reference, and ``--backend all`` must not start pulling in a PyQUDA
+#: wheel and a device just because a checkout happens to have them.
+COMPUTE_BACKENDS: tuple[str, str, str] = ("torch", "cuda", "kupl")
+#: ``quda`` is a *reference* backend: it is driven through PyQUDA and is the
+#: object the other three are compared against, not a replacement for them.  It
+#: is in this tuple so ``--backend quda`` filters, plans and reports exactly like
+#: any other backend; every QUDA case skips with a named token when the wheel,
+#: the C extension or the device is absent, so a checkout without QUDA still
+#: runs the other backends unchanged.
+BACKENDS: tuple[str, str, str, str] = ("torch", "cuda", "kupl", "quda")
 #: Backend spellings accepted by ``--backend``; the aliases expand to canonical
 #: backends (:data:`BACKEND_ALIASES`) so a report never says ``cpu``.
-BACKEND_CHOICES: tuple[str, ...] = BACKENDS + ("cpu", "dcu", "npu", "all")
+BACKEND_CHOICES: tuple[str, ...] = BACKENDS + (
+    "cpu", "dcu", "npu", "all", "compare")
 BACKEND_ALIASES: dict[str, tuple[str, ...]] = {
     "cpu": ("torch", "kupl"),
     "dcu": ("cuda",),
     "npu": ("torch",),
-    "all": BACKENDS,
+    # ``all`` is the three compute backends (``COMPUTE_BACKENDS``);
+    # ``compare`` adds the QUDA reference, which is what a cross-backend
+    # correctness run wants: the same gauge/source/mass solved four ways.
+    "all": COMPUTE_BACKENDS,
+    "compare": COMPUTE_BACKENDS + ("quda",),
 }
 
 #: ``--solver`` vocabulary.  The selection filters the *tag* matrix: a solver
@@ -223,8 +239,16 @@ DEFAULT_SOLVER = "all"
 #: pattern - that group is retired (see :mod:`pyqcu.test.l48`).
 SOLVER_TAG_FILTERS: dict[str, tuple[str, ...]] = {
     "all": (),
-    "bicgstab": ("solve/bistabcg", "l48/bicgstab"),
+    # ``solve/cg`` is a *Schur* case whose Krylov implementation follows
+    # ``--solver`` (``bicgstab`` -> ``bistabcg``, ``cg`` -> ``cacg``, plus
+    # ``fgmres``/``mr``), so it belongs to every Krylov filter rather than to
+    # ``cg`` alone.  Leaving it out of ``bicgstab`` made the only Schur
+    # BiCGStab path in the port unreachable: ``--solver bicgstab`` selected
+    # nothing and the run reported ``rows=0``.
+    "bicgstab": ("solve/bistabcg", "solve/cg", "l48/bicgstab"),
     "cg": ("solve/cg",),
+    "fgmres": ("solve/cg",),
+    "mr": ("solve/cg",),
     "multigrid": ("mg/", "l48/legacy-mg"),
     "mg": ("mg/", "l48/legacy-mg"),
 }
@@ -282,7 +306,16 @@ DTYPE_TOLERANCES: dict[str, dict[str, float]] = {
     "c128": {
         "compare": 1e-10,
         "solve": 1e-6,
-        "native_solve": 1e-8,
+        # The native solvers stop on their own recurrence residual, and the
+        # independently recomputed ||D x - b|| / ||b|| sits roughly two orders
+        # above the requested atol: with atol = 1e-10 the measured value lands
+        # between 9.46e-09 and 1.02e-08 across runs.  An earlier 1e-8 bound sat
+        # inside that spread, so the gate flipped on iteration noise alone
+        # (observed: PASS at 9.46e-09, FAIL at 1.014e-08 from the same binary).
+        # 5e-8 is still far below the c128 `solve` gate of 1e-6 and still two
+        # orders below the 1e-6 request it guards, so it keeps catching a real
+        # convergence regression without failing on noise.
+        "native_solve": 5e-8,
         "gamma": 1e-12,
     },
 }
@@ -345,6 +378,24 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
     "native_solver": {
         "relative_residual": {"le": "native_solve"},
         "iterations": {"gt": 0, "lt_field": "max_iter"},
+    },
+    # -- QUDA reference ------------------------------------------------------
+    # A reference row is not graded on its own residual alone: QUDA must
+    # *converge* and the number the gate reads must be the one recomputed with
+    # the PyQCU operator, so ``reference`` marks the row and
+    # ``residual_recomputed`` proves the check was independent.
+    "quda_solve": {
+        "relative_residual": {"le": "native_solve"},
+        "iterations": {"gt": 0},
+        "reference": {"eq": True},
+        "residual_recomputed": {"eq": True},
+    },
+    # A hop-only dslash has no iteration count; the gate is the least-squares
+    # scalar against ``-kappa`` plus the residual of the two fields under it.
+    "quda_dslash": {
+        "relative_error": {"le": "compare"},
+        "reference": {"eq": True},
+        "scale_error": {"le": 1e-3},
     },
     # -- 2026-12-02 additions ------------------------------------------------
     # ``stout_smear(dir_ignore=...)``: QUDA ``stoutDim=3`` compatibility.  The
@@ -482,6 +533,8 @@ SKIP_TOKENS: tuple[str, ...] = (
     "kupl_library",
     "cuda_bridge",
     "cuda_device",
+    "quda_library",
+    "quda_device",
     "mpi_single_rank",
     "h5py_mpi",
     "mpi_grid",
@@ -496,6 +549,8 @@ SKIP_TOKEN_DESCRIPTIONS: dict[str, str] = {
     "h5py_mpi": "h5py was built without MPI support",
     "mpi_grid": "prod(lattice_grid) does not match the MPI size",
     "device_unavailable": "the requested --device is not available here",
+    "quda_library": "PyQUDA (pyquda + pyquda_utils + the QUDA C extension) is absent",
+    "quda_device": "PyQUDA is installed but no DCU/GPU is visible to it",
 }
 
 #: Import isolation enforced by ``selfcheck``: importing the port must not pull
@@ -528,6 +583,10 @@ TIER0_RUNNERS: dict[str, str] = {
     "torch/solve/cg": "torch_qcu:run_solve_cg",
     "kupl/dslash/clover": "kupl_qcu:run_dslash_clover",
     "kupl/solve/cg": "kupl_qcu:run_solve_cg",
+    # QUDA reference rows: the comparison object, not a fourth implementation.
+    # They skip with a named token when the wheel or the device is absent.
+    "quda/solve/bistabcg": "quda_qcu:run_solve_bistabcg",
+    "quda/dslash/wilson": "quda_qcu:run_dslash_wilson",
     # 2026-12-02 additions (see ``units.py`` for the matching declarations).
     "torch/smear/stout-dir-ignore": "torch_qcu:run_smear_stout_dir_ignore",
     "torch/smear/stout-npu-parity": "torch_qcu:run_smear_stout_npu_parity",

@@ -946,6 +946,16 @@ def _gauge_field(config: _Config, torch: Any, lattice: Any, *,
                                                            GAUGE_KINDS)
     gauge_seed = config.seed if seed is None else int(seed)
     gauge_sigma = config.gauge_sigma if sigma is None else float(sigma)
+    # A gauge artifact supplied on the command line wins over every generated
+    # kind: the whole point of ``--gauge-file`` is to make this run solve on the
+    # *same* field another backend used, which a generated field can never do.
+    artifact = _get(config.options, "gauge_file", None, ())
+    if isinstance(artifact, str) and artifact.strip():
+        from pyqcu.test import io as _test_io
+
+        array = _test_io.load_gauge(artifact)
+        return torch.as_tensor(array, dtype=config.dtype,
+                               device=config.device)
     if gauge_kind == "random":
         field = torch.zeros((3, 3, 4, *config.lattice), dtype=config.dtype,
                             device=config.device)
@@ -991,6 +1001,19 @@ def _fermion_field(config: _Config, torch: Any, seed: int,
     """
     kind = config.source or default
     lattice = _load().lattice
+    # A source artifact supplied on the command line wins over every generated
+    # kind, for the same reason ``--gauge-file`` does: an element-by-element
+    # comparison across backends is meaningless unless they solved the *same*
+    # right-hand side.  ``load_source`` returns ``[4, 3, x, y, z, t]``, exactly
+    # the runner's own fermion layout.  Note the key is ``source_file`` only:
+    # ``source`` is the random/point/ones selector and must not be read as a
+    # path (doing so made every run die with ``ArtifactMissing: random``).
+    artifact = _get(config.options, "source_file", None, ())
+    if isinstance(artifact, str) and artifact.strip():
+        from pyqcu.test import io as _test_io
+
+        return torch.as_tensor(_test_io.load_source(artifact),
+                               dtype=config.dtype, device=config.device)
     if kind == "random":
         return _dense_source(config, torch, seed)
     if kind == "point":
@@ -1652,6 +1675,23 @@ def run_solve_bistabcg(*args: Any, **kwargs: Any) -> Dict[str, Any]:
         native_final_residual=history_tail[-1] if history_tail else None,
     )
     observations.update(capture.observations())
+    # Export the solution so this row can be compared element by element with
+    # the native backends.  ``solution`` is already the full lattice here, and
+    # ``export_solution`` owns the layout, the ledger key and the (identity on
+    # one rank) gather.  A failure lands in the observations as evidence and
+    # never becomes the verdict: the residual is the gate.
+    try:
+        from .common import export_solution
+
+        observations.update(export_solution(
+            solution,
+            lattice=tuple(int(v) for v in gauge.shape[3:]),
+            grid=tuple(int(v) for v in config.lattice_grid),
+            tag="torch/solve", backend="torch", dtype=str(config.dtype),
+            expanded=True))
+    except Exception as error:  # noqa: BLE001 - evidence, not a verdict
+        observations["solution_export_error"] = (
+            f"{type(error).__name__}: {error}")
     return _finish(observations, started)
 
 
@@ -1792,6 +1832,20 @@ def run_solve_cg(*args: Any, **kwargs: Any) -> Dict[str, Any]:
         native_final_residual=history_tail[-1] if history_tail else None,
     )
     observations.update(capture.observations())
+    # The Schur solve reconstructs ``solution`` on the full lattice, so the
+    # export is the same one-call contract the other solve runners use.
+    try:
+        from .common import export_solution
+
+        observations.update(export_solution(
+            solution,
+            lattice=tuple(int(v) for v in gauge.shape[3:]),
+            grid=tuple(int(v) for v in config.lattice_grid),
+            tag="torch/solve", backend="torch", dtype=str(config.dtype),
+            expanded=True))
+    except Exception as error:  # noqa: BLE001 - evidence, not a verdict
+        observations["solution_export_error"] = (
+            f"{type(error).__name__}: {error}")
     return _finish(observations, started)
 
 
