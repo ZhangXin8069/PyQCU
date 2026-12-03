@@ -197,6 +197,31 @@ HBM 在 node 16–31，`node k → node k+16` 距离 61。**不要硬编码 16**
 要页级证据得读 `/proc/<pid>/numa_maps` 的 `N16=<pages>`；而且分配必须发生在
 `applyInitQcu` 之后（§4）。
 
+### 3.1b 复测结果（2026-12-03，`cn12042`，新构建的 41 符号库）
+
+四组配置一次作业内全部复现，这是"环境是否仍一致"的判据：
+
+```text
+B  2 rank, NUMA_BIND=1, bind-to none
+   rank0 cpu_node=0  cpuset=0-17   memory_node=0  bound_threads=18
+   rank1 cpu_node=1  cpuset=38-55  memory_node=1  bound_threads=18
+
+A  2 rank, NUMA_BIND=0, bind-to numa, TH=36
+   rank0 cpu_node=0  cpuset=0-36   memory_node=-1 memory_policy=default bound_threads=0
+   rank1 cpu_node=1  cpuset=38-74  memory_node=-1 memory_policy=default bound_threads=0
+
+C  2 rank, NUMA_BIND=1 + MEMORY_NODE=local+16 policy=bind
+   rank0 cpu_node=0  cpuset=0-17   memory_node=16 memory_policy=bind memory_bound=true
+   rank1 cpu_node=1  cpuset=38-55  memory_node=17 memory_policy=bind memory_bound=true
+
+E  32 rank, NUMA_BIND=1, ppr:2:numa, TH=18
+   16 distinct cpu_node values; rank0 cpuset=0-17, rank1 38-55, rank10 380-397,
+   rank15 570-587 ... 每域两个 rank，各 18 个 CPU，bound_threads=18
+```
+
+E 组是历史生产形态（32 rank × 18 thread），它同时证明了 §3.2 的 `ranks_on_node=2`
+分支：32 rank 分到 16 个域，每域 2 个 rank，切片 `37/2 = 18`。
+
 ### 3.2 线程上限的准确判据
 
 三个不同的数，别混：

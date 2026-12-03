@@ -23,8 +23,6 @@
 #DSUB -T 900
 #DSUB -oo /home/share/nsls_yangyb/nsls_probe.out
 
-set -u
-
 SHARE=/home/share/nsls_yangyb
 REPO=$SHARE/PyQCU-main
 HPCKIT=${HPCKIT:-/work_ssd/software/HPCKit/25.2.1}
@@ -84,19 +82,26 @@ echo "numa_balancing = $(cat /proc/sys/kernel/numa_balancing 2>/dev/null)"
 echo "thp_enabled    = $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
 
 echo
-echo "=== 5. toolchain"
-source "$HPCKIT/setvars.sh" >/dev/null 2>&1
-export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
-export OMPI_MCA_rmaps_base_oversubscribe=1
-echo "mpirun   : $(command -v mpirun)  ($(mpirun --version 2>&1 | head -1))"
-echo "mpicc    : $(command -v mpicc)"
-echo "cmake    : $(command -v cmake)  ($(cmake --version 2>&1 | head -1))"
-echo "gcc      : $(gcc --version 2>&1 | head -1)"
-echo "python3  : $(command -v python3)  ($(python3 -V 2>&1))"
+echo "=== 5-8. toolchain, python stack, MPI binding, KUPL binding"
+# 全部在**同一个子 shell** 里做：HPCKit 的 setvars.sh 必须用 `.` 载入，而它设的
+# PATH/LD_LIBRARY_PATH 只在那个 shell 里有效。把它写成一整块，别指望变量带回来
+# （实测：分开做时 mpicc 报 libopen-pal.so.40 找不到）。
+(
+  . "$HPCKIT/setvars.sh" >/dev/null 2>&1
+  export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
+  export OMPI_MCA_rmaps_base_oversubscribe=1
 
-echo
-echo "=== 6. Python stack"
-python3 - <<'PY'
+  echo
+  echo "=== 5. toolchain"
+  echo "mpirun   : $(command -v mpirun)  ($(mpirun --version 2>&1 | head -1))"
+  echo "mpicc    : $(command -v mpicc)"
+  echo "cmake    : $(command -v cmake)  ($(cmake --version 2>&1 | head -1))"
+  echo "gcc      : $(gcc --version 2>&1 | head -1)"
+  echo "python3  : $(command -v python3)  ($(python3 -V 2>&1))"
+
+  echo
+  echo "=== 6. Python stack"
+  python3 - <<'PYSTACK'
 import importlib
 for name in ("numpy", "h5py", "mpi4py", "Cython", "pytest", "torch", "psutil"):
     try:
@@ -109,11 +114,11 @@ try:
     print(f"  hdf5      {h5py.version.hdf5_version}  mpi={h5py.get_config().mpi}")
 except Exception:
     pass
-PY
+PYSTACK
 
-echo
-echo "=== 7. MPI binding behaviour (2 ranks, this is the discriminating test)"
-cat > "$SHARE/nsls_bind_probe.c" <<'C'
+  echo
+  echo "=== 7. MPI binding behaviour (the discriminating test)"
+  cat > "$SHARE/nsls_bind_probe.c" <<'CBIND'
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <sched.h>
@@ -135,18 +140,22 @@ int main(int argc, char **argv) {
   MPI_Finalize();
   return 0;
 }
-C
-mpicc -O0 "$SHARE/nsls_bind_probe.c" -o "$SHARE/nsls_bind_probe" 2>/dev/null &&
-  {
+CBIND
+  if ! mpicc -O0 "$SHARE/nsls_bind_probe.c" -o "$SHARE/nsls_bind_probe"; then
+    echo "COMPILE FAILED - the error above is the finding, do not read it as a binding result"
+  else
     echo "-- --bind-to none (expect every rank to see the whole node)"
     mpirun -np 2 --bind-to none "$SHARE/nsls_bind_probe" 2>/dev/null | grep -E '^rank|^ranks'
     echo "-- --map-by ppr:1:numa --bind-to numa (expect one NUMA node each)"
     mpirun -np 2 --map-by ppr:1:numa --bind-to numa "$SHARE/nsls_bind_probe" 2>/dev/null | grep -E '^rank|^ranks'
-  } || echo "skill probe did not compile; check mpicc"
+  fi
 
-echo
-echo "=== 8. KUPL topology report, library binding (this is the config-A/B/C evidence)"
-cat > "$SHARE/nsls_kupl_probe.py" <<'PY'
+  echo
+  echo "=== 8. KUPL topology report (configs A / B / C)"
+  if [ ! -d "$REPO" ]; then
+    echo "$REPO not present; skipping"
+  else
+    cat > "$SHARE/nsls_kupl_probe.py" <<'PYKUPL'
 import sys
 sys.path.insert(0, "/home/share/nsls_yangyb/PyQCU-main")
 import torch
@@ -160,32 +169,27 @@ params[14] = 2          # c64; 0 is rejected as "unsupported data type"
 qcu.applyInitQcu(ptrs, params, argv)
 qcu.applyEndQcu(ptrs, params)
 print("INIT_OK")
-PY
-if [ -d "$REPO" ]; then
-  ( cd "$REPO" && source ./env.sh >/dev/null 2>&1
-    export PYTHONPATH="${PYTHONPATH:-}:$REPO"
-    echo "-- B: KUPL_NUMA_BIND=1, --bind-to none"
-    KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18 \
-      mpirun -np 2 --map-by ppr:1:numa --bind-to none \
-      "$CONDA/bin/python3" "$SHARE/nsls_kupl_probe.py" 2>&1 |
-      grep -E 'PYQCU::KUPL::TOPOLOGY|INIT_OK|exceeds|unsupported' -A1 | head -10
-    echo "-- A: KUPL_NUMA_BIND=0, --bind-to numa"
-    KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=0 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18 \
-      mpirun -np 2 --map-by ppr:1:numa --bind-to numa \
-      "$CONDA/bin/python3" "$SHARE/nsls_kupl_probe.py" 2>&1 |
-      grep -E 'PYQCU::KUPL::TOPOLOGY|INIT_OK|exceeds' -A1 | head -10
-    echo "-- C: KUPL_MEMORY_NODE=local+16, policy=bind"
-    KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 \
-      KUPL_MEMORY_POLICY=bind KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18 \
-      mpirun -np 2 --map-by ppr:1:numa --bind-to none \
-      "$CONDA/bin/python3" "$SHARE/nsls_kupl_probe.py" 2>&1 |
-      grep -E 'PYQCU::KUPL::TOPOLOGY|INIT_OK|exceeds|memory policy' -A1 | head -10
-  )
-else
-  echo "$REPO not present; skipping the KUPL part"
-fi
+PYKUPL
+    export PYTHONPATH="$REPO:${PYTHONPATH:-}"
+    run_config() {
+      local label="$1"; shift
+      echo "-- $label"
+      env "$@" mpirun -np 2 --map-by ppr:1:numa --bind-to ${BINDTO} \
+        python3 "$SHARE/nsls_kupl_probe.py" 2>&1 |
+        grep -vE '^\[ROCE\]|^SDMA ERROR' |
+        grep -E 'PYQCU::KUPL::TOPOLOGY|cpuset|INIT_OK|exceeds|memory policy|unsupported' |
+        head -6
+    }
+    BINDTO=none run_config "B: KUPL_NUMA_BIND=1, --bind-to none" \
+      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
+    BINDTO=numa run_config "A: KUPL_NUMA_BIND=0, --bind-to numa" \
+      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=0 KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
+    BINDTO=none run_config "C: KUPL_NUMA_BIND=1 + MEMORY_NODE=local+16 policy=bind" \
+      KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 \
+      KUPL_MEMORY_POLICY=bind KUPL_OMP_THREADS=18 OMP_NUM_THREADS=18
+  fi
+)
 
-echo
 echo "=== 9. scheduler view of this job"
 source /opt/batch/cli/envs/profile.env >/dev/null 2>&1
 djob -ll "${DSUB_JOB_ID:-${CCS_JOB_ID:-}}" 2>/dev/null |

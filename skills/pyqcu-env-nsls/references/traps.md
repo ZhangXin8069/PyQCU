@@ -203,3 +203,133 @@ overall: PASS
 墙钟附近被截断。`--quick` 的 19 个 tier-0 用例是为单 rank、`8x8x8x16`、c64 设计的。
 要跑多 rank 的矩阵用 `pyqcu.test` 的 `--mode full` 台账，不要用 `--quick`。
 （该次实测 `torch/mg/legacy` 单层墙钟 144.3 s，是 `--quick` 里最慢的一项。）
+
+## 19. `setvars.sh` 会 `exit` 掉以 `bash script.sh` 运行的作业脚本
+
+`setvars.sh` 第 37 行：
+
+```bash
+if [ "$0" = "$BASH_SOURCE" ]; then
+    echo "Incorrect usage: ${_script_name} must be sourced."
+    show_help
+    exit
+fi
+```
+
+`dsub -s job.sh` 是以 **`bash job.sh`** 执行的，此时 `$0` 就等于 `$BASH_SOURCE`，
+判定为"未被 source"→ 打印用法后 **`exit`**，整个作业在这里结束。
+
+实测症状：作业输出停在 `=== 5. toolchain` 之后一片空白，`djob -l` 报
+`JOB_FINISH ... state is from RUNNING to FAILED, reason: job failed`，但**没有任何
+错误信息**——因为 `exit` 是正常退出码 0，只是后面全部没执行。
+
+绕法（本技能 `scripts/nsls_probe.sh` 用的就是这个）：
+
+```bash
+( . "$HPCKIT/setvars.sh" >/dev/null 2>&1
+  export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
+  ...需要 HPCKit 环境的命令...
+)
+# 子 shell 里的变量不会带回来，后续步骤显式设 PATH
+export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
+```
+
+在交互式登录 shell 里 `source setvars.sh` 不会有这个问题（`$0` 是 `bash`/`-bash`），
+所以**登录节点能跑、作业里不能跑**，这正是最容易误判的地方。
+
+## 20. `setvars.sh` 设的 `LD_LIBRARY_PATH` 不会跟着子 shell 出来
+
+把 `. setvars.sh` 放进子 shell 后能继续跑（§19），但**子 shell 里的
+`LD_LIBRARY_PATH` 带不回来**。实测：
+
+```text
+inside  : /work_ssd/HPCKit/25.2.1/{kutacc,kuqcd,kupl,kudnn,kml}/.../lib:...
+outside : /home/share/software/slurm/install/lib:
+```
+
+后果是 `mpicc` 能被打到（`PATH` 里），但一执行就：
+
+```text
+mpicc: error while loading shared libraries: libopen-pal.so.40: cannot open shared object file
+```
+
+判据：**需要 HPCKit 环境的每一条命令都必须在那一个子 shell 里执行**。不要写
+"先 source、后面再用"；写成
+
+```bash
+( . "$HPCKIT/setvars.sh" >/dev/null 2>&1
+  export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
+  mpicc ...   # 只有这行在这里才找得到 libopen-pal
+  mpirun ...
+)
+```
+
+`scripts/nsls_probe.sh` 的第 5–8 段因此是一整块，不是在多处分别 source。
+
+## 21. 换了源码就必须重编：`import pyqcu.kupl.qcu` 会校验每一个导出符号
+
+`pyqcu/kupl/qcu.py` 用 `_SIGNATURES` 对每个 C API 做 `getattr(_LIBRARY, _name)`，
+**缺任何一个就 import 失败**，错误信息还停在 `ctypes` 内部：
+
+```text
+File ".../pyqcu/kupl/qcu.py", line 147, in <module>
+    _function = getattr(_LIBRARY, _name)
+AttributeError: .../build/libqcu.so: undefined symbol: applyStoutSmearQcu
+```
+
+实测这个坑（2026-12-03）：远端仓库的 `cpp/kupl/qcu/libqcu.so` 是 11-25 构建的，
+而源码后来加了 stout smearing，于是
+
+| 库 | 导出符号数 | `applyStoutSmearQcu` |
+|---|---|---|
+| 旧库（11-25） | **40** | **0** |
+| 重编后（12-03） | **41** | 1 |
+
+**40 vs 41 就是 KUPL 与 CUDA 的 ABI 不对称**：KUPL 侧是 41 个、CUDA 侧是 40 个，
+多出来的正是 `applyStoutSmearQcu`（CUDA 没有 stout kernel，这是有意的，见根
+`AGENTS.md`）。所以"KUPL 库比 CUDA 库多一个符号"是正常状态；**少于 41 就是过期库**。
+
+判据（同步源码后先跑这个，再跑任何测试）：
+
+```bash
+nm -D --defined-only "$PYQCU_KUPL_LIB" | grep -c ' T '        # 期望 41
+```
+
+重编（用独立 build 目录，不动归档树）：
+
+```bash
+export PYQCU_KUPL_BUILD_DIR="$REPO/cpp/kupl/qcu/build-<tag>"
+export KUPL_BUILD_TESTS=OFF KUPL_ENABLE_NATIVE=OFF KUPL_ENABLE_LTO=OFF
+bash cpp/kupl/qcu/make.sh          # 实测 cn12042 上约 2 分钟，MAKE_RC=0
+export PYQCU_KUPL_LIB="$PYQCU_KUPL_BUILD_DIR/libqcu.so"
+```
+
+注意 `cpp/kupl/qcu/libqcu.so` 是**受跟踪的软链**。`make.sh` 会把它指向新 build 目录
+（本次实测 `libqcu.so -> build-nsls-verify/libqcu.so`），这会让工作树变脏；需要保持
+工作树干净时先把软链改回原目标，并显式用 `PYQCU_KUPL_LIB` 指新库。
+
+## 22. 别用 `tail -N` 截取判据行
+
+自检成功时以
+
+```text
+  torch : PASS iterations=77 residual=1.541e-06 cpu
+  kupl  : PASS iterations=17 residual=2.418e-07 cpu
+  cuda  : SKIP torch.cuda.is_available() is False
+overall: PASS
+```
+
+结尾，但 Open MPI 之后还会追加几行
+
+```text
+with errorcode 2.
+NOTE: invoking MPI_ABORT causes Open MPI to kill all MPI processes.
+[warn] Epoll MOD(1) on fd 11 failed ...
+```
+
+于是一个 `| tail -8` 会把 PASS 的三行挤出窗口，只留下这些收尾噪声，看起来像失败。
+**判据行要用 `grep -E 'PASS|FAIL|SKIP|overall'` 抓，不要用 `tail`。** 本次排查为此
+多花了一轮作业。
+
+同理：任何 `| head -5` / `| tail -8` 都可能切掉 `SET_MEMPOLICY failed` 这类关键行，
+写探针时先不打过滤器跑一次，确认输出形状后再加。

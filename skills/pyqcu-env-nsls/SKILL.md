@@ -19,7 +19,7 @@ metadata:
 所有数字都是 2026-12-02 在该集群上实测，不是推断。凡是本文件与仓库里更早的文档冲突，
 **以这里为准**并以实测输出为准。
 
-## 先看这里：九条硬约束
+## 先看这里：十条硬约束
 
 1. **登录节点不是计算节点，两者的 NUMA 拓扑完全不同**。`login05` 是 128 CPU / 4 个
    NUMA 域 / 每域 32 CPU；`cn120xx` 是 608 `CPU(s)`（`nproc` 报 **592**）/ **16 个
@@ -29,7 +29,10 @@ metadata:
 2. **`source /work_ssd/software/HPCKit/25.2.1/setvars.sh` 不可省**。不 source 则计算
    节点没有 `mpirun`（`RC=127`，十几秒结束）、`cmake` 报
    `Could not find CMAKE_ROOT`。`dsub --mpi hmpi` 只是调度器声明，**不会**把 MPI
-   加进 `PATH`。
+   加进 `PATH`。**但它不能直接在作业脚本里 `source`**：`dsub -s` 以 `bash job.sh`
+   执行，`$0 == $BASH_SOURCE`，`setvars.sh` 会判定"未被 source"并 `exit`，作业静默
+   结束（见 [`references/traps.md`](references/traps.md) §19）。必须在子 shell 里
+   用 `.` 载入，或改成 `bash -lc 'source ...; ...'`。
 3. **提交必须 `dsub -s job.sh`**。直接 `dsub job.sh` 会丢掉整个 `#DSUB` 资源块，
    作业按 1 CPU / 128 MB 启动。
 4. **`-R cpu=N` 不缩小 cpuset**。实测申请 `cpu=4` 的文件仍然能看到整节点 592 个
@@ -49,6 +52,10 @@ metadata:
    （`can't open file`）。作业要用的脚本一律放 `/home/share/nsls_yangyb/`。
 9. **本集群没有 GPU**。只有 KUPL（CPU）与 Torch 后端；`build-nv.sh` 不适用。
    `python -m pyqcu --selftest` 在此应为 `torch PASS / kupl PASS / cuda SKIP`。
+10. **同步源码后必须重编 KUPL，否则 `import pyqcu.kupl.qcu` 直接失败**。绑定在
+   import 时校验每个导出符号；KUPL 应有 **41** 个，缺任何一个（实测旧库缺
+   `applyStoutSmearQcu`，只有 40 个）就抛 `undefined symbol`。见
+   [`references/traps.md`](references/traps.md) §21。
 
 ## 快速套用（已配置好的机器）
 
@@ -106,7 +113,7 @@ EOS
 | 3 | `source HPCKit/25.2.1/setvars.sh` + conda `2023.3` 进 `PATH` | `mpirun --version` 是 4.1.6rc4 |
 | 4 | 在登录节点核对 Python 栈 | torch **1.12.1**、numpy 1.23.5、h5py 3.7.0（`mpi=False`） |
 | 5 | 提交 `scripts/nsls_probe.sh`，核对拓扑与绑定 | `nproc=592`、16 个 CPU 域、16 个 4096 MB 域 |
-| 6 | 构建 KUPL | `bash cpp/kupl/qcu/make.sh --check` 后 `bash ./install.sh kupl` |
+| 6 | 构建 KUPL（**每次同步源码后都要重做**） | `bash cpp/kupl/qcu/make.sh`，再 `nm -D ... \| grep -c ' T '` 应为 **41**（少于 41 = 过期库） |
 | 7 | 在计算节点跑 `python -m pyqcu --selftest` | `torch PASS / kupl PASS / cuda SKIP` |
 
 ## 实测基线（判断"是否复现成功"）
@@ -135,11 +142,11 @@ memory_node=-1 memory_policy=default memory_bound=false threads=18 bound_threads
 `cpu_node=-1` / `cpuset=none` / `bound_threads=0` 在**这个配置下是正常的**：库不接管
 CPU 放置。不要把它当失败去改配置。
 
-`python -m pyqcu --selftest` 的实测基线（单 rank，`cn12089`）：
+`python -m pyqcu --selftest` 的实测基线（单 rank，`cn12089` / `cn12042` 两次一致）：
 
 ```text
   torch : PASS iterations=77 residual=1.541e-06 cpu
-  kupl  : PASS iterations=17 residual=2.499e-07 cpu
+  kupl  : PASS iterations=17 residual=2.499e-07 cpu   （12-03 复测 2.418e-07）
   cuda  : SKIP torch.cuda.is_available() is False
 overall: PASS
 ```
@@ -152,7 +159,7 @@ overall: PASS
 - 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
 - 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
 - 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)
-- 会让人误判的 18 个陷阱 → [`references/traps.md`](references/traps.md)
+- 会让人误判的 22 个陷阱 → [`references/traps.md`](references/traps.md)
 - 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)
 - 作业骨架 → [`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)
 
