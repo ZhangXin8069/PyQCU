@@ -1,0 +1,361 @@
+# PyQCU 下一批次任务书：阻塞点与缺陷清单
+
+**写入时间**：2026-12-04
+**基线提交**：`2066ae78`（`2026-12-04-02-37-56`，已推送 origin/main）
+**当前工作区**：3 个未提交改动（`cpp/cuda/qcu/src/wilson_dslash.cu`、`pyqcu/test/quda_qcu.py`、`pyqcu/test/_quda_child.py`）
+
+本文件是**任务书**，不是完成报告。每条都给出：现象、证据、判据、验收条件。
+下一批次开工前必须先读 `AGENTS.md` 的资源硬性约束（≤2 作业、`--ntasks≤4`、
+`--cpus-per-task≤2`、`--time≤00:30:00`、结束必须 `scancel` 并确认队列为空）。
+
+---
+
+## 0. 优先级总表
+
+| 编号 | 阻塞/缺陷 | 级别 | 是否阻塞发布 |
+|---|---|---|---|
+| **B1** | `wilson_dslash.cu` 改动未编译 | 阻塞 | 是 |
+| **B2** | 构建作业因配额无法提交 | 阻塞 | 是 |
+| **B3** | PyQUDA `torch.uint16` 不兼容 | 阻塞 | 否（有 SKIP） |
+| **B4** | 4 个子代理任务书过大全部截断 | 阻塞 | 否 |
+| **D1** | `2066ae78` 提交信息违规且已推送 | 缺陷 | 是 |
+| **D2** | `params[58..65]` 越过公开 ABI | 缺陷 | 是 |
+| **D3** | MG 路径 58-int 缓冲区无断言保护 | 缺陷 | 是 |
+| **D4** | torch `give_wilson_eo/oe` 不支持相位 | 缺陷 | 是 |
+| **D5** | `set_periodic_hop_signs()` 零调用死代码 | 缺陷 | 否 |
+| **D6** | CUDA/KUPL trivial 判据不一致 | 缺陷 | 否 |
+| **D7** | 既有 dslash 用例永远周期，相位一开就红 | 缺陷 | 否 |
+| **D8** | `units.py` 关于 getenv 的论证是错的 | 缺陷 | 否 |
+| **D9** | 严格 MG fine 本地/全局相位不一致 | 缺陷 | 否 |
+| **D10** | `run_mpi_non_block` 死代码 | 清理 | 否 |
+| **D11** | `lap2r` 用了 4 核，违反 `--cpus-per-task≤2` | 违规 | 否 |
+| **D12** | 三处同步实际是四处硬编码字面量 | 缺陷 | 否 |
+
+---
+
+## B1. `wilson_dslash.cu` 的相位符号修复未编译进 `libqcu.so`
+
+**已完成的修改**（`cpp/cuda/qcu/src/wilson_dslash.cu`，工作区未提交）：
+
+`negate_vals` 原在 `for (int c0 = 0; c0 < _LAT_C_; c0++)` **循环体内**，每轮重复取反。
+12 个分量中 **5 个（0/2/4/7/10）符号错误**。已移到循环外，与同文件 `f_t` 分支
+（原 `:1425`）的正确写法对齐。
+
+**证据**：
+
+```
+cpp/cuda/qcu/libqcu.so            Dec 3 18:46   ← 旧库
+cpp/cuda/qcu/src/wilson_dslash.cu Dec 4 02:44   ← 新源
+```
+
+`libqcu.so` 早于源文件，改动**未生效**。静态扫描已确认全部 16 个 `negate_vals`
+**0 处**仍在颜色循环体内，文件花括号平衡为 0。
+
+**影响范围**：仅 `grid_t >= 2` 时触发。单 rank 不可见 —— 这解释了为什么历史上
+单 rank 与 QUDA 对照一直通过。
+
+**验收条件**：
+1. 重新编译后 `nm -D libqcu.so` 有 `applyWilsonDslashQcu`；
+2. `python -m pyqcu.test --only cuda/dslash/wilson --lattice-grid 1 1 1 2` 通过，
+   且与 `--lattice-grid 1 1 1 1` 结果逐元素一致（相位 `+1` 时）；
+3. 设相位为 `-1`（t 方向）后，`grid_t=2` 与 `grid_t=1` 一致。
+
+---
+
+## B2. 构建作业无法提交（配额）
+
+**现象**：
+
+```
+sbatch: ======= Tips: please contact group leader to check quota funds
+(if exceeded 0); contact administrator for group submit jobs limit (if exceeded N N>0) =======
+```
+
+`data/tmp/slurm/build.sbatch` 提交后**没有返回 job id**，`squeue` 为空。
+
+**已尝试**：登录节点 `make -j2` 增量编译 → 超时/被中止。
+
+**下一批次可选路线**（按优先级）：
+1. 向管理员确认配额状态（若是 jobs limit，等现有作业释放后重试）；
+2. 用 `QCU_DCU_BUILD_DIR` 指向已有构建树做**单文件增量编译**，
+   `PYQCU_BUILD_JOBS=1`，并在登录节点用 `timeout 280` 分多次跑；
+3. 只编译 `wilson_dslash.cu` 一个翻译单元（需先确认 `hipcc` 的完整命令行，
+   从 `data/build/cuda-qcu-dcu/CMakeFiles/*/build.make` 提取）。
+
+**验收条件**：`libqcu.so` 时间戳晚于 `wilson_dslash.cu`，且 B1 的三条验收通过。
+
+---
+
+## B3. PyQUDA 侧 `torch.uint16` 不兼容
+
+**现象**：
+
+```
+SKIP quda/solve/bistabcg  quda_library: AttributeError: module 'torch' has no attribute 'uint16'
+SKIP quda/dslash/wilson   quda_library: AttributeError: module 'torch' has no attribute 'uint16'
+```
+
+**根因**：PyQUDA 依赖链里有一张 numpy→torch 的 dtype 映射表，含
+`numpy.uint16: torch.uint16`，在导入时求值。
+
+**证据**：
+
+| 环境 | torch 版本 | `hasattr(torch,'uint16')` |
+|---|---|---|
+| `$PYQUDA_VENV`（`~/quda-build/venv-torch`） | **2.1.0**（DTK） | **False** |
+| base（miniforge3） | 2.6.0+cu124 | True |
+
+`pyquda` / `pyquda_comm` 只有 base 有（0.10.54）；`pyquda_utils` 只有 venv 有
+（0.10.54.post0）。venv 是 `include-system-site-packages = true`，两者混用。
+
+**已确认这不是 `pyqcu.test` 的缺陷**：probe 正确返回 `available: false`，
+token `quda_library`，用例正确 `SKIP` 而非 `ERROR`。
+
+**下一批次需要做的**：
+1. 定位是哪张映射表（`import pyquda_utils` 单独执行**成功**，说明是具体功能触发；
+   下一步应在子进程里逐层 `import` 并 `traceback.print_exc()` 定位到文件名与行号）；
+2. 判断能否用 `PYQCU_QUDA_ARRAY_BACKEND=torch` 之外的开关绕开该代码路径；
+3. 若不可绕开，**在 `skills/pyqcu-env-ac9r/SKILL.md` 新增一条坑位记录**，
+   标明"PyQUDA 0.10.54 + DTK torch 2.1.0 无法完成 solve/dslash，只能 SKIP"，
+   并写明解除条件（torch ≥ 2.3 或 PyQUDA 放宽 dtype 映射）。
+
+**验收条件**：要么 QUDA 两个用例真正 `PASS`，要么 skill 里有带证据的坑位条目。
+
+---
+
+## B4. 子代理任务书过大，4/5 全部触轮次上限
+
+| 代理 | 任务 | 结果 |
+|---|---|---|
+| bg-5 | boundary_phase | ✅ 574 行文档 + 发现 D2/D4/D5/D6/D7/D8/D9 + 真实 bug（已修） |
+| bg-2 | stout-smear | ❌ 100 轮上限，无报告 |
+| bg-3 | laplacian | ❌ 100 轮上限，无报告 |
+| bg-4 | laplacian-eigen | ❌ 100 轮上限，无报告 |
+| bg-6 | MRHS | ❌ 100 轮上限，无报告 |
+
+**教训**：单个任务书同时要求"摸清现状 + 设计判据 + 评估 QUDA 路线 + 写文档"
+四件事，100 轮不够。
+
+**下一批次的任务书必须拆成单点**，每个子代理**只做一件事**：
+- 任务 A：只回答"原生端有没有 X 的入口"，给出源码行号，不写文档；
+- 任务 B：只设计判据，不碰代码；
+- 任务 C：只改代码，不做调查。
+
+**验收条件**：每个子代理返回时 `turns < 80`。
+
+---
+
+## D1. `2066ae78` 提交信息违规且已推送
+
+**现象**：
+
+```
+2066ae78  2026-12-04-02-37-56
+Author: zhangxin <zhangxin8069@qq.com>
+origin/main == 2066ae78          ← 已推送，非仅本地
+```
+
+提交信息就是时间戳，不符合仓库 `type(scope): subject` 约定。
+包含本会话全部 2,344 行改动（12 个文件）。
+
+**处置选项**（需用户决定，不要自行选择）：
+- (a) 保留提交，只在下一批次提交里用规范信息补足说明；
+- (b) `git commit --amend` 改写信息 + `git push --force-with-lease`
+  （会重写他人已拉取的历史，需明确授权）；
+- (c) 完全不动。
+
+**验收条件**：用户明确选定其一，并在本文件末尾追加决定与时间。
+
+---
+
+## D2. `params[58..65]` 越过公开 ABI
+
+**证据**（bg-5 报告，含行号）：
+
+- Python 公开张量：**`int32[58]`**（`pyqcu/cuda/define.py:200-201`，`_PARAMS_SIZE_ = 58` 在 `:111`），有效索引 **`0..57`**；
+- C++ 内部：`host_params[_HOP_PARAMS_SIZE_]`（`lattice_set.h:43`）与 5 个 `device_params*`（`lattice_set.h:366-375`）全部是 **66 int**（`_HOP_PARAMS_SIZE_ = 58+8`，`define.h:163`）；
+- `define.h:157-158` 已明确写 **"the public params block has no free slot (57 is the last)"**。
+
+**后果**：hop sign 存在 `params[58+2μ+{0,1}]`（`boundary_phase.h:132-135`），
+设备侧安全（66-int 缓冲），但 **Python 既不能读也不能写这 8 个槽**。
+相位**只能靠环境变量激活**，`pyqcu.test` 无法通过参数控制。
+
+**下一批次需要做的**：决定二选一
+- (a) 把 hop sign 搬进公开 `params[]` 的空闲槽（需先确认是否真有空闲，或用 `argv` float[8] 的未用槽编码 ±1）；
+- (b) 明确接受"相位只能通过环境变量"，在 `pyqcu/test/AGENTS.md` 与
+  `docs/boundary_phase.md` 写明，并让 runner 显式设置/恢复该环境变量。
+
+**验收条件**：`pyqcu.test` 能通过**命令行参数**（而非仅环境变量）控制 t 方向相位，
+或者文档明确记载该限制及其理由。
+
+---
+
+## D3. MG 路径的 58-int 缓冲区无断言保护
+
+**证据**：`multigrid.cu:2687-2695` 与 `apply_multigrid_strict.cu:2287/2296-2304`
+只有 58 int，靠"写死 `HopPhase=false`"侥幸安全，**无任何断言**。
+
+**风险**：将来若有人打开 `HopPhase`，会**越界写 8 个 int**，且不会有任何报错。
+
+**下一批次需要做的**：在上述 3 处加编译期或运行期断言
+（`static_assert(_PARAMS_SIZE_ >= 58+8)` 或 `assert(!HopPhase)` 带消息）。
+
+**验收条件**：故意把 `HopPhase` 设为 true 时构建或运行**立即报错**并指出位置。
+
+---
+
+## D4. torch `give_wilson_eo` / `give_wilson_oe` 不支持相位
+
+**证据**（bg-5，含行号）：
+
+| 函数 | 支持相位 |
+|---|---|
+| `give_wilson`（`_wilson.py:95`，参数 `:127`、实现 `:139-142`） | ✅ |
+| `give_hopping_plus`（`:324`、`:335-340`） | ✅ |
+| `give_hopping_minus`（`:346`、`:365-370`） | ✅ |
+| **`give_wilson_eo`（`:168-171`）** | ❌ |
+| **`give_wilson_oe`（`:246-249`）** | ❌ |
+
+`give_wilson_eo(..., t_boundary=-1)` 会 `TypeError`。
+
+**后果**：`pyqcu.test` 所有 compact-parity 参考都走 `give_wilson_eo/oe`，
+所以**无法用奇偶参考验证相位**。
+
+**下一批次需要做的**：给这两个函数加 `boundary_phase` / `t_boundary` 参数，
+与 `give_wilson` 的语义一致。
+
+**验收条件**：`give_wilson_eo(..., t_boundary=-1)` 与
+`poooxyzt2oooxyzt(give_wilson(..., t_boundary=-1))` 的奇偶切片逐位一致。
+
+---
+
+## D5. `set_periodic_hop_signs()` 零调用死代码
+
+**证据**：`boundary_phase.h:142`，全仓库**零调用点**。
+
+**风险**：若 MG 本地窗口将来走公有路径，`grid == 1` 会被判成"两端都是全局边界"
+而错误施加相位。
+
+**下一批次需要做的**：删除，或在 MG 本地窗口路径上正确调用并加注释说明用途。
+
+---
+
+## D6. CUDA 与 KUPL 的 trivial 判据不一致
+
+| 端 | 判据 |
+|---|---|
+| CUDA | `params[...] < 0`（`boundary_phase.h:153`） |
+| KUPL | `!= 1`（`lattice_wilson_dslash.cpp:1344-1351`） |
+
+**当前值域被夹在 ±1 所以等价**，但跨后端对照**必须只喂 ±1**，否则结论无效。
+
+**下一批次需要做的**：统一判据，或在两处都加"值域必须是 ±1"的断言。
+
+---
+
+## D7. 既有 dslash 用例永远周期，相位一开就红
+
+**证据**：`cuda/dslash/wilson`、`kupl/dslash/wilson` 的参考实现恒周期。
+生产一旦设 `QCU_BOUNDARY_PHASE`，它们会失败，且**报错指向"原生实现错了"**
+（误导性诊断）。
+
+**下一批次需要做的**：在这两个 runner 的 observations 里记录当前相位设置，
+判据不通过时优先提示"相位不一致"而非"实现错误"。
+
+---
+
+## D8. `units.py` 关于 `getenv` 的论证是错的
+
+**证据**（bg-5 更正）：`units.py:359-394` 声称
+"`getenv` is read once per process (the geometry is cached)"。
+
+**该前提错误**：`make_geometry()`（`lattice_geometry.cpp:82`）**无任何 `static`/缓存**，
+每次 `applyInitQcu` 都新建 `LatticeSet`（`apply_init.cpp:30` → `lattice_cpu.cpp:865`
+→ `:401` → `backend.cpp:33`），`applyEndQcu` 会 `erase_lattice_set`
+（`apply_end.cpp:19`）。
+
+**结论**：同进程内 `os.environ` 切换相位 + 新 transaction **是生效的**，
+不需要子进程。这条必须更正，否则会误导下一批次采用错误的架构。
+
+---
+
+## D9. 严格 MG fine 本地/全局相位不一致
+
+**证据**：fine **本地**算符会分派相位（`apply_multigrid_strict.cu:2766-2767`
+→ `run_eo/run_oe`），fine **全局**副本恒周期（`:2396` 写死 `false`）。
+
+**后果**：设相位后两者不一致，MG 收敛性可能被破坏且难以定位。
+
+**下一批次需要做的**：统一两者，或明确禁止在相位非平凡时使用严格 MG。
+
+---
+
+## D10. `run_mpi_non_block` 死代码
+
+**证据**：`lattice_wilson_dslash.h:18` 定义，唯一引用是 `:750` 的注释。
+16 个调用点中 8 个不执行。
+
+**下一批次需要做的**：删除。
+
+---
+
+## D11. 资源违规：`lap2r` 用了 4 核
+
+```
+74828755  lap2r  FAILED  00:00:23  4核
+```
+
+**违反 `AGENTS.md`：`--cpus-per-task ≤ 2`**（bg-3 提交）。
+
+**下一批次需要做的**：任务书里把核数写成**可复制粘贴的完整 sbatch 指令**，
+不要只给数字约束。
+
+---
+
+## D12. "三处同步"实际是四处硬编码字面量
+
+新增用例需要同步：
+1. `policy.TIER0_RUNNERS`
+2. `units.CASES`
+3. `selfcheck.py` 的 `TIER0_RUNNERS == N` 计数
+4. `selfcheck.py` 的 `expected_backends` 分布
+
+第 3、4 项是**硬编码字面量**（`== 28`、`{"torch":18,"cuda":3,"kupl":5,"quda":2}`），
+每次加用例都要手改两处数字。
+
+**下一批次需要做的**：改为从 `policy`/`units` 推导（`len(policy.TIER0_RUNNERS)`、
+`Counter(case.backend for case in units.CASES)`），保留"数量变化需显式确认"的
+语义（例如与一个显式声明的 expected 常量比对，但常量只写一处）。
+
+---
+
+## 附：本次已完成、不要重复做的事
+
+| 项 | 状态 |
+|---|---|
+| `quda` 加入 `policy.BACKENDS` + `COMPUTE_BACKENDS` 分离 | ✅ 已提交 |
+| `--backend compare` 四后端选择器 | ✅ 已提交 |
+| `quda_library` / `quda_device` skip token | ✅ 已提交 |
+| `pyqcu/test/quda_qcu.py`（双进程隔离 runner） | ✅ 已提交 |
+| `pyqcu/test/_quda_child.py`（唯一 import pyquda 处） | ✅ 已提交 |
+| 用例 26 → 28 | ✅ 已提交 |
+| `selfcheck` 20/20 PASS | ✅ 已验证 |
+| 布局转换 `[c,c,d,x,y,z,t]` ↔ `[d,q,t,z,y,x/2,c,c]` | ✅ 往返误差 0.0 已验证 |
+| `QuDAUnavailable` 继承 `common.Skip` | ✅ 已修（否则 ERROR 而非 SKIP） |
+| 子进程 `pyquda.init(backend="torch")` | ✅ 已修（否则走 CuPy 崩溃） |
+| `from .. import cann`（不是 `cannon`） | ✅ 已修 |
+| `_evenodd_split_x` 用 `np.take(..., axis=t_axis)` | ✅ 已修 |
+| `LatticeGauge(info, value=...)` 带 `latt_info` | ✅ 已修 |
+| `wilson_dslash.cu` 的 `negate_vals` 移出循环 | ✅ 已改，**待编译（B1）** |
+
+---
+
+## 工作区现状
+
+```
+ M cpp/cuda/qcu/src/wilson_dslash.cu     ← B1，待编译
+ M pyqcu/test/quda_qcu.py                ← cann 修正 + residual_recomputed
+ M pyqcu/test/_quda_child.py             ← 布局转换 + Lattice 构造 + torch 后端
+```
+
+`selfcheck`：20/20 PASS。用例数：28。
