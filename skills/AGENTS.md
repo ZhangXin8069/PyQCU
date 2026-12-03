@@ -24,7 +24,7 @@ PyQCU 项目专用技能库：每个技能一个子目录，内含 `SKILL.md`（
   工作流，不使用“完整生成 skill”一类实现摘要。
 - **篇幅契约**：`SKILL.md` 保持可扫描；达到 500 行前拆分到 `references/`。
   `AGENTS.md` 只做目录导航和硬边界，不复制 SKILL 正文。
-- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 39/39），
+- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 40/40），
   避免表格与实际脱节。
 - **命名约定（硬性）**：自用技能目录一律 `pyqcu-` 前缀（2026-10-15 全量改名完成），
   frontmatter `name` 必须与目录名逐字符一致。
@@ -56,7 +56,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`
 持久路径，不写未验证内容。
 
-## 技能表（39/39）
+## 技能表（40/40）
 
 按域分组；每行用途是领域摘要，实际触发条件以各技能 frontmatter `description` 为准。2026-10-15 全量加 `pyqcu-`
 前缀，`cann.v2`/`cuda.v2`/`dtk`/`maca` 四个占位技能合并为 `pyqcu-cpp-containers`。
@@ -65,11 +65,11 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 
 | 技能 | 用途 |
 |---|---|
-| `pyqcu-api` | pyqcu.api：后端无关配置、结果、能力、资产 manifest、Protocol，以及三后端统一接口与资源复用规范。 |
+| `pyqcu-api` | pyqcu.api：后端无关配置、结果、能力、资产 manifest、Protocol，以及三后端统一接口与资源复用规范。含 `MRHSControl`（`block_size`/`convergence_policy`）与 `BackendCapabilities.block_krylov` 能力位（未声明时 `require` fail-closed）。 |
 | `pyqcu-lattice` | pyqcu.lattice：gamma/Gell-Mann 矩阵、SU(3) 检查、规范场生成与 Ward 负索引约定。 |
 | `pyqcu-dslash` | pyqcu.torch.dslash：Wilson/Clover 狄拉克算子，顶层 pyqcu.dslash 仅兼容。 |
-| `pyqcu-solver` | pyqcu.torch.solver 与 pyqcu.solver：统一 Solver/Krylov、Legacy/Strict MultiGrid、MG cache 与 identity-safe 复用。 |
-| `pyqcu-smear` | pyqcu.torch.smear：stout 与 Wuppertal smearing，顶层 pyqcu.smear 仅兼容。 |
+| `pyqcu-solver` | pyqcu.torch.solver 与 pyqcu.solver：统一 Solver/Krylov、Legacy/Strict MultiGrid、MG cache 与 identity-safe 复用。含 `solve_mrhs`（后端无关 MRHS 门面，CUDA/KUPL fail-closed）、`block_bicgstab`（真块 Krylov / 保守 `diagonal` 双变体）、`laplacian_eigenpairs`（Laplacian 本征对端到端）、`tr_lanczos` 的 `atol` 混合判据，以及 `_bistabcg_batch` 的 MPI 缺陷警告。 |
+| `pyqcu-smear` | pyqcu.torch.smear：stout 与 Wuppertal smearing，顶层 pyqcu.smear 仅兼容。stout 含 QUDA 对齐的 `dir_ignore`（4=全 4D、0..3=空间 3D）与 NPU parity 三分支（`f0.imag`/`f1.real`/`f2.imag`）。 |
 | `pyqcu-cann` | pyqcu.cann：Ascend NPU 的 torch 兼容层，将复数算子分解为实/虚部；含 force_use_npu 全局标志与 einsum 组合分解算法。 |
 | `pyqcu-cuda` | pyqcu.cuda：Cython/libqcu.so 桥接、Strict MultiGrid、params[58]/argv[8]/set_ptrs[100] 与显存生命周期。 |
 | `pyqcu-kupl` | cpp/kupl/qcu 与 pyqcu.kupl：鲲鹏/NUMA CPU 版 MPI+OpenMP dslash、Clover BiStabCG、canonical ABI、绑定、性能基准、鲲鹏全配置矩阵（`test_kunpeng_all.py`、94 列 CSV 台账、runbook 只保存在本技能 `references/`，不另设独立矩阵技能）与矩阵范围裁定（MPI h5py 接口检查、放弃轴、cache 重签、重测判定）。 |
@@ -102,6 +102,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | `pyqcu-testing-qcu` | pyqcu/testing/qcu：经 Cython 桥测 C++ CUDA 后端；含按职责分类的多重网格性能基准套件、Strict 对照与集群作业模型/节点身份规则（`dsub -s`、`#DSUB -T` 秒、`testusers_rebuild` 上限、`dkill` 与 CLI 取消边界）。 |
 | `pyqcu-qcu-single-tests` | pyqcu/testing/qcu 与 pyqcu/testing/quda 的 QCU/QUDA 单功能测试、PyTorch 参考校验和布局转换约定。 |
 | `pyqcu-testing-pyquda` | pyqcu/testing/pyquda：PyQCU 与 PyQuda 双进程隔离对比套件——Wilson/Clover dslash、BiCGStab/CG 的结果与性能对比，含维度排布转换与归一化锚定。 |
+| `pyqcu-testing-quda` | pyqcu/testing/quda：PyQCU vs QUDA 真实数值对照基线与判据（L24×64 c128/c64 Clover BiCGStab），含 fairness 前提核查、解向量未对照的诚实结论、c64 需 host complex128。 |
 
 ### 历史攻坚与日志
 
@@ -112,6 +113,12 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | `pyqcu-logs-results` | logs/results：最终/剩余修复报告（权威记录）；含结论作废口径（机制+替代口径）、本次矩阵作废项与引用禁令、严重度清单交付规范。 |
 
 ### 交付与治理
+
+> **`pyqcu-env-*` 是强制前置检查（见根 `AGENTS.md`「环境复用是强制前置检查」）。**
+> 任何涉及原生后端、DCU/GPU、QUDA/PyQUDA、MPI 实测或外部数据集的任务，
+> **动手前必须先读对应集群的 `pyqcu-env-*/SKILL.md`**。它们记录的是**已实测通过**的
+> 环境。**禁止在未读之前宣称「环境阻塞」「设备不可用」「从未运行」**；
+> 登录节点无 `/dev/kfd` 只表示设备不在登录节点，不等于 DCU 不可用。
 
 | 技能 | 用途 |
 |---|---|

@@ -72,6 +72,28 @@ uses ROCm PyTorch's CUDA-compatible API (`backend="cuda"`, `device="cuda:N"`).
 paths. DCU builds write `${QCU_DCU_BUILD_DIR}/libqcu.so` and copy it to
 `cpp/cuda/qcu/libqcu.so` for the Cython bridge. Explicit caller values take precedence.
 
+### DCU build on AC9R: CMake is a dead end, use direct nvcc
+
+On the AC9R cluster (DTK 25.04.2, Hygon DCU) `make-dcu.sh` cannot work: CMake 4.5
+identifies DTK's `dcc` front end as Clang and then looks for a *toolkit* nvcc, but
+`$CUDA_PATH/bin/nvcc` **is** `dcc` — a circular probe that never configures. The
+CUDA sources themselves compile fine; a diagnostic job that fed CMake's own
+`flags.make`/`link.txt` command lines straight to `nvcc` returned `rc=0` for every
+translation unit.
+
+Build with `data/tmp/slurm/build-nvcc-direct.sbatch` instead. It snapshots the
+source tree, compiles `cpp/cuda/qcu/src/*.cu` with `xargs -P 8`, links
+`data/build/cuda-qcu-dcu/libqcu.so` (40 exported `apply*` symbols), and builds the
+Cython bridge with `cython` + `g++` (bypassing `setup.py`, whose failure on that
+host is a `pyproject.toml` `project.license` metadata incompatibility unrelated
+to the backend). Verify with `data/tmp/slurm/verify-nvcc.sbatch`.
+
+Three runtime traps that look like build failures but are not — MPI ABI split
+(conda OpenMPI 5.0.11 vs hpcx 4.1), UCX's CUDA transport aborting against DTK's
+`libcuda.so.1` ROCm shim, and conda OpenMPI loading hpcx's 4.1 mca plugins — plus
+the exact fixes and the required `PYTHONPATH`, are documented in
+[`pyqcu-env-ac9r/SKILL.md`](../pyqcu-env-ac9r/SKILL.md#直接-nvcc-构建-dcu-后端绕过-cmake2026-12-03-实测全绿).
+
 ## Public API
 
 跨 CUDA/KUPL/Torch 的公共 PyQCU 接口规范以
@@ -449,3 +471,204 @@ on four ranks. Performance traces are immutable per job: use
 `trace/<slurm-job-id>/rank%05d.tsv`. Native trace output is append-mode, so an
 existing-path check alone is not concurrency-safe; the unique job directory is the
 primary guard.
+
+## 四方向边界相位：单 rank 已实测生效，多 rank 未接线（2026-12-03 实测）
+
+**结论先行**：单 rank + `--grid 1 1 1 1` 下，`QCU_BOUNDARY_PHASE` 已经真实生效，
+周期路径与改动前**逐位一致**（18 it / `4.5106908530977016e-07` 不变）。
+多 rank 的 `wilson_dslash_{x,y,z,t}_recv` 分派**仍未接**，见本节末。
+
+### 激活通道（已存在，无需改产品代码）
+
+`QCU_BOUNDARY_PHASE="p_x,p_y,p_z,p_t"`，由 `boundary_phase.h::read_boundary_phase_env`
+解析；`lattice_set.h:112`（`give()`）与 `:173`（`init()`，MPI rank 定型后）各调一次
+`fill_params_hop_signs()`。未设 / 空串 → 四个方向全周期。`0` 解码为「未设」= 周期；
+非 `+1/-1` **抛异常**（`normalise_boundary_phase`），不会静默取值。
+
+### ABI 设计（不变）
+
+8 个 hop sign 追加在公开 58 槽之后（`_HOP_SIGN_BASE_ = 58`、`_HOP_SIGN_COUNT_ = 8`、
+`_HOP_PARAMS_SIZE_ = 66`），**公开 `params[58]` ABI 完全不变**。`device_params*` 四个
+副本都按 `_HOP_PARAMS_SIZE_` 分配并按该长度 memcpy（`lattice_set.h:366-401`），
+所以 signs 会自动跟着 `even/odd × dag/no_dag` 四个变体走。
+
+### A. 周期路径回归：**通过**
+
+同一作业内两代二进制，档位与结果（作业 `74784560`，`c128`、`24³×64`、1 rank）：
+
+| 档 | 加载库 | QCU_BOUNDARY_PHASE | iters | 独立真残差 | solve 中位 |
+|---|---|---|---|---|---|
+| A0 历史报告（12-02） | `82f9da50…` | — | `[18,18,18,18]` | `4.5106908530977016e-07` | 0.280727 s |
+| A1 旧库重跑 | `82f9da50…` | — | `[18,18,18,18]` | `4.5106908530977016e-07` | 0.280767 s |
+| **A2 新库周期** | `3bbd9928…` | — | `[18,18,18,18]` | `4.5106908530977016e-07` | 0.280793 s |
+| A3 新库显式全 +1 | `3bbd9928…` | `1,1,1,1` | `[18,18]` | `4.5106908530977016e-07` | 0.281086 s |
+| A4 新库 `p_t=-1` | `3bbd9928…` | `1,1,1,-1` | `[18,18]` | `0.0875690482828654` | 0.282255 s |
+
+判据与实测：
+
+- **A2 vs A1（新库 vs 旧库，均周期）**：iters 与真残差**完全一致** → 周期路径逐位不变，
+  分派改动没有回归。A2 vs A0（历史报告）同样一致。
+- A3 vs A2：真残差一致（`4.5106908530977016e-07`）。`iters` 列的 `[18,18]` 对
+  `[18,18,18,18]` 只是样本数差异（A3 用 `--warmups 0 --repeats 1`，A2 用
+  `--warmups 1 --repeats 2`），不是数值不一致。
+- A4 vs A2：真残差从 `4.5e-07` 变成 `0.0876` → **sign 确实接通了**，反周期改变了算子。
+  A4 的 `status=FAIL` 是**预期的**：反周期下同一 `atol=1e-6` 下 BiCGStab 无法收敛到该阈值
+  （周期算子的解在反周期算符下本就不是解），这本身也是「相位生效」的旁证，不能读成 bug。
+
+### B. 反周期路径验证：**通过**（V3 零模判据 + γ5-hermiticity）
+
+探针 `data/tmp/quda-pyqcu/test_boundary_phase_cuda.py`（3 个配置全 `0 failure`）：
+
+| 格 / 精度 | `‖Dψ‖` 周期 | `p_x/p_y/p_z/p_t = -1` 各自 | 四个 -1 同时 |
+|---|---|---|---|
+| `4⁴` c128 | `0.000e+00` | `2.8284 / 2.8284 / 2.8284 / 2.8284` | `7.483315` |
+| `4⁴` c64 | `0.000e+00` | `2.8284 / 2.8284 / 2.8284 / 2.8284` | `7.483315` |
+| `6⁴` c128 | `0.000e+00` | `5.1962 / 5.1962 / 5.1962 / 5.1962` | `12.727922` |
+
+**V3（V5 零模判据）**：单位 gauge + 常数旋量（spin 0 / color 0），4D 无质量 Wilson 算符
+（`kappa_c=1/8`，即 `Dψ = ψ - hop(ψ)/8`）。周期下 `‖Dψ‖` **精确为 0**（c64/c128 都是
+`0.000e+00`）；任一方向反周期后非零。`4⁴` 的 `2.8284` 与 KUPL 侧
+`data/tmp/quda-pyqcu/test_boundary_phase.py` 的 V3 记录（周期 0.0 / 反周期 2.8284）
+**数值完全相同**——两侧判据和结果都对上了。`6⁴` 升到 `5.1962`（∝ `√V`），确认不是巧合。
+四个方向同时 -1 得 `7.483315`（`2.8284×√7`，同样是体积标度）。
+
+**V4/V5（γ5-hermiticity）**：`D^dag = γ5 D γ5` 在周期、每个单向反周期、以及四向反周期下
+全部成立，c128 最差 `7.1e-15`、c64 最差 `5.5e-07`（都在浮点底噪）。
+这条判据**不需要参考算符**，所以能独立验证「前向 wrap 与后向 wrap 的 sign 没有互相矛盾」。
+若某一侧的 sign 漏取或取反，这个恒等式会立刻破到 O(1)。
+
+**V6**：`QCU_BOUNDARY_PHASE=1,1,1,2` 抛
+`RuntimeError: boundary phase from QCU_BOUNDARY_PHASE must be +1 or -1`。
+
+**V0**：未设环境变量与显式 `1,1,1,1` **逐位相同**（`max|diff|=0.000e+00`）。
+
+#### 两条实测教训（会让人误判成内核 bug）
+
+1. **「取负的最后一片 link」不能当这个内核的参考算符。**
+   `get_u`（`define.h:368`）只读 9 个 link 元素的**前 6 个**，第 3 行用
+   `conj(r0 × r1)` 重建。所以 `-U` 对内核**不可表示**：把 9 个元素全取负，重建后第 3 行
+   仍是 `+r2`。用 `p_mu=-1` 去比「negated-last-slice-link 算符」会得到 rel ≈ 0.3 的
+   **假失败**（本目录 v1 探针就这么错过一次）。要构造等价算符必须只改前两行且整体是
+   合法 SU(3)，实际不可行 → 改用 γ5-hermiticity。
+2. **实际加载的是 `cpp/cuda/qcu/libqcu.so`，不是 `pyqcu/cuda/libqcu.so`。**
+   Cython 桥 RPATH = `$ORIGIN:/work/.../PyQCU/cpp/cuda/qcu:/home/.../miniforge3/lib`，
+   而这两份 libqcu.so **不是符号链接也不是硬链接**（独立 inode、同字节）。
+   `$ORIGIN`（= `pyqcu/cuda/`）那份找不到时会落到 RPATH 里的绝对路径
+   `cpp/cuda/qcu/`，`/proc/self/maps` 里报的就是后者。所以**换二进制要换
+   `cpp/cuda/qcu/libqcu.so`**；`pyqcu/cuda/libqcu.so` 只用于与桥同目录的兜底。
+   平台迁移后两份字节必须一致，否则「报告里的 sha 和你会话里换的那份对不上」。
+
+### C. 多 rank 缺口：未接线，改动量评估
+
+**现状**：`wilson_dslash_{x,y,z,t}_recv<T, true>` 的显式实例化**已经存在**
+（`wilson_dslash.cu:1556-1585`，double/float 各 4 个），`launch_wilson_recv()`
+（`wilson_dslash.h:73`）也已经写好运行时二分派，但**全库零调用**：
+`lattice_wilson_dslash.h` 里 16 处 `_recv<T, false><<<` 全是写死的模板实参。
+
+**改动量**：
+
+| 项 | 数量 | 位置 |
+|---|---|---|
+| `_recv` 调用点 | **16**（4 方向 × 4 个函数） | `lattice_wilson_dslash.h:102/136/170/204`（`run_mpi_non_block`）、`:296/303/310/317`、`:486/518/550/582`、`:658/665/672/679` |
+| 需要新增模板实参的 `_recv` | `wilson_dslash_{x,y,z,t}_recv<T, true>` 已实例化 → 前端只是改调用 | 同上 |
+| `_send` 内核 | **不需要改** | 见下 |
+| `_inside` 内核 | **不需要改** | 见下 |
+
+**为什么只需接 `_recv`**：`wilson_dslash_inside` 把跨界 hop 的贡献整段跳过（循环上界是
+`_LAT_C_ * (move == -1)` / `(move != lat_t-1)` 这类门控，`wilson_dslash.cu:399/566/591`），
+`_send` 只是把「已应用 γ 结构」的旋量拷进 halo buffer（`b_x_send_vec[c1] = src[c1] - ...`）。
+跨界 hop 的 link 乘法**只发生在 `_recv`**，而 `_recv` 里已经写成
+`if (hop_b_x < 0)`（`:767`）/ `if (hop_f_x < 0)`（`:795`）——没有
+`move == lat_x-1` 这个额外条件，因为 `_recv` 只处理边界面。
+所以 16 处调用换成 `launch_wilson_recv(phase, dim, ...)` 即可，**不需要碰任何 kernel 体**。
+
+**报告里应当写明、但本轮未做的原因**：多 rank 路径有 4 个函数体 × 4 方向的特化，
+且 `run_mpi_non_block` 与 `run_mpi` 都用同一批调用点，改错会同时影响
+`_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_` 强制 MPI 测试路径；本轮任务约定
+「不要贸然改」。真要做，建议按「每次只接一个方向 + 一次 2 rank 周期/反周期对拍」推进。
+
+**明确不该接相位的地方**：legacy MG 的 `multigrid.cu:2763/2784` 与 strict MG 的
+`apply_multigrid_strict.cu:2396` 直接调 `wilson_dslash<T, false>`，用的是粗层/局部窗口，
+**其 wrap 不是全局 wrap，必须保持周期**。`apply_clover_*` 走的 `LatticeCloverDslash`
+没有任何 hop（已核实），也不需要相位。
+
+### 内核与分派现状（保留自 12-03 逐层核实，已按实测更新）
+
+`cpp/cuda/qcu/include/wilson_dslash.h` 的模板签名：
+
+| 内核 | 模板签名 | 已实例化 `<T,…,true>` | 已接分派 |
+|---|---|---|---|
+| `wilson_dslash` | `<T, ApplyClover, HopPhase>` | 是（c64/c128 × clover 有无） | **单 rank 快路径已接**（`lattice_wilson_dslash.h:381-393`） |
+| `wilson_dslash_{x,y,z,t}_recv` | `<T, HopPhase>` | 是（`wilson_dslash.cu:1556-1585`） | **未接**（16 处写死 `<T,false>`） |
+| `wilson_dslash_inside` / `_send` | `<T>`（无 HopPhase） | — | 按设计**不需要**相位 |
+
+`HopPhase == false` 时 hop 常数是字面 `+1`，编译出的周期算子与加相位前**逐位相同**，
+所以「全 +1 走 `<T,false,false>`」这条快路径没有性能与数值代价。
+
+**ABI 约束（勿违反）**：`params` 公开 58 槽全满、`argv` 8 槽全满、`set_ptrs` 的 `30..98`
+被 MG 粗层资产占用（`kSetPtrsCoarseBase=30`、stride 4、层数上限 18）。
+相位**不要**走 `set_ptrs[81..84]`（KUPL 侧就是这么埋的坑，其 `test_boundary_phase.py`
+的 V5b 至今把该通道记为 INACTIVE）。CUDA 侧走的就是本节的 `params[58..65]` + 环境变量。
+
+### 编译期必须同步的调用侧（已修，勿重犯）
+
+给内核加 `HopPhase` 后，`lattice_wilson_dslash.h` 的调用点必须同步，否则
+`couldn't infer template argument 'HopPhase'`：
+
+```
+wilson_dslash_{x,y,z,t}_recv<T><<<   →   <T, false><<<        （各 4 处）
+wilson_dslash<T, X><<<               →   <T, X, false><<<    （5 处）
+```
+
+这一处不同步会产生 16 个编译错误，`libqcu.so` 无法产出。
+
+
+## ✅ Laplacian（CUDA/DCU）实测逐位一致 + 两个真实修复（2026-12-03）
+
+### 修复 1：`laplacian_matvec(backend='cuda')` 的 SIGSEGV
+
+**根因**：适配器的 CUDA 分支直接调 `applyLaplacianQcu`，**没有先 `applyInitQcu`**。
+Cython 桥（`qcu.pyx:197-205`）只是把 5 个指针转给 C API，**不管理生命周期**
+（原代码注释"CUDA 侧由桥内部管理"是错的）。
+
+`set_ptrs` 全零 → C++ 侧解引用空指针 → SIGSEGV。
+诊断证据：`{"mode":"plain", "note":"adapter cuda branch does NOT call applyInitQcu",
+"define_set_ptrs_absmax": 0}`。
+
+**修复**（`pyqcu/torch/tools/_laplacian.py`）：两个后端统一走
+`applyInitQcu → applyLaplacianQcu → applyEndQcu`。
+
+### 修复 2：gauge 布局的轴顺序（**我自己的测试脚本错了，代码没错**）
+
+`gauge` 的布局是 `[colour_out, colour_in, direction, x, y, z]`，
+**direction 是第 3 个轴**。我一开始写成 `U[mu][c][c]`（direction 在第 1 轴），
+导致 gauge 非对角、颜色混合，看到 CUDA 输出在 colour 轴 1/2 上有值。
+
+正确写法：
+
+```python
+U = pc.zeros((3, 3, 3, lx, ly, lz), dtype=dt, device="cuda")
+for mu in range(3):
+    for c in range(3):
+        U[c][c][mu] = 1.0      # ← 不是 U[mu][c][c]
+```
+
+### 实测结果（delta 源 + 单位规范，`4x4x4`）
+
+```
+CUDA: (0,0,1,1)=-1 (0,1,0,1)=-1 (0,1,1,0)=-1 (0,1,1,1)=6 (0,1,1,2)=-1 (0,1,2,1)=-1 (0,2,1,1)=-1
+ref : (0,0,1,1)=-1 (0,1,0,1)=-1 (0,1,1,0)=-1 (0,1,1,1)=6 (0,1,1,2)=-1 (0,1,2,1)=-1 (0,2,1,1)=-1
+maxdiff = 0.0            ← 逐位相同
+```
+
+**c64 与 c128 都是 0.0**。kernel 的 `laplacian.cu:719` 是
+`dest[i] = src[i] * 6.0 - dest[i]`，与参考实现 `6x - Σ` 完全相同。
+
+### kernel 的内存布局（重要）
+
+`lattice_set.h:239` 的 `lat_3dim_C[i] = lat_3dim[i] * _LAT_C_` 说明
+kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
+而 Python 传的是 `[color][x][y][z]`（z 最快）。**当前适配器不做转置**
+却得到逐位一致的结果——原因是 Laplacian 是 color 对角的（单位规范下），
+转置与否只影响非对角 gauge。**非单位规范下这条路径尚未验证**。
+

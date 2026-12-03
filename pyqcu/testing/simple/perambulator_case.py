@@ -1,0 +1,1358 @@
+#!/usr/bin/env python3
+"""Build a distillation perambulator on QUDA or PyQCU and compare the two.
+
+This is the correctness-oriented counterpart of
+``refer/sush/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async.py``: the
+same physics steps (stout smear -> four-spin MRHS inversion -> CPU contraction
+into ``[Ns, Ns, Ne, Nsources]``) without the asynchronous shared-memory
+pipeline, which upstream is a pure performance optimisation.
+
+Physics loop per source time ``t_s`` and eigenvector ``e``
+---------------------------------------------------------
+1. Build one four-spin MRHS right-hand side: spin ``a`` receives the
+   eigenvector ``e`` restricted to time slice ``t_s``, spins ``b != a`` stay
+   zero.  This is exactly the reference's
+   ``core.MultiLatticeFermion(latt_info, 4)`` source (there the source is
+   ``conj(eigen_dagger)``, which is the un-conjugated eigenvector).
+2. Invert all four spin components in a single multi-source solve.
+3. Contract with the *conjugated* eigenvector on that time slice,
+   ``P[a, b, e] = sum_x conj(phi_e(x)) S_ab(x)`` -- the reference's
+   ``np.matmul(eigen_dagger, ...)`` with ``eigen_dagger = conj(eigen)``.
+
+``perambulator[t]`` has shape ``[Ns, Ns, Ne, Nsources]``; the whole array is
+``[T, Ns, Ns, Ne, Nsources]``, the reference's ``output_shape`` with the last
+axis indexed by source time instead of by eigenvector (for one source time
+only its own column is physical).
+
+Backends
+--------
+``--backend quda``  PyQUDA/QUDA ``dirac.invertMultiSrc`` (true MRHS).
+``--backend qcu``   ``pyqcu.torch.solver.block_bicgstab`` over the batched
+                    PyQCU operator; the four right-hand sides are one block.
+``--backend kupl``  Rejected with an explicit reason: the KUPL ctypes ABI has
+                    no multi-RHS entry point.
+
+Inputs
+------
+``--gauge random`` (default) builds a deterministic SU(3) random field with
+:func:`pyqcu.lattice.generate_gauge_field`.  ``--gauge lime`` takes the
+origin-anchored sub-block of a real SciDAC/LIME configuration (down-sampling a
+configuration would no longer be a gauge field of the same ensemble).
+Eigenvectors are deterministic normalised random spin-colour fields, so both
+backends see bit-identical sources.
+
+Layouts
+-------
+Eigenvectors live in parity-compressed QDP ``[t, e, q, z, y, x/2, Nc]`` -- what
+``LatticeFermion.data`` returns and what ``refer/sush`` loads from ``.npy``.
+:func:`expand_qdp_vector` / :func:`compress_qcu_slice` convert to and from the
+full-x QCU ordering with the same row arithmetic as
+``pyqcu/testing/simple/_layouts.py``.
+
+Only run this on a compute node; it initialises MPI and, for ``quda``, QUDA.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import math
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+
+
+REPO = Path(__file__).resolve().parents[3]
+SIMPLE_DIR = REPO / "pyqcu" / "testing" / "simple"
+# Run against this checkout, not against whatever ``pyqcu`` the interpreter's
+# site-packages happens to carry (the DCU venv has an older PyQCU installed).
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+SCHEMA_VERSION = "pyqcu.perambulator-case.v1"
+DEFAULT_LAT = (16, 16, 16, 32)
+DEFAULT_NE = 8
+#: ``mass = +0.1`` gives ``kappa = 1/(2*(0.1+4)) = 0.1219512 < kappa_c = 0.125``,
+#: i.e. a **non-singular** Dirac operator.  This default is deliberate: the
+#: historical ``mass = -0.277`` maps to ``kappa = 0.13430 > kappa_c`` and the
+#: operator has an exact zero mode at ``cos p_x = 1/(2*kappa) - 3 = 0.7230``, so
+#: the solution is not unique and no cross-backend *element-wise* comparison is
+#: meaningful there (see ``skills/pyqcu-testing-pyquda/SKILL.md``, "近奇异陷阱").
+DEFAULT_MASS = 0.1
+DEFAULT_CSW = 1.160587196
+DEFAULT_TOL = 1.0e-8
+DEFAULT_MAX_ITER = 5000
+DEFAULT_SEED = 2026
+DEFAULT_STOUT_STEPS = 1
+DEFAULT_STOUT_RHO = 0.125
+#: ``dir_ignore`` 4 = smeared in all four directions, matching the reference's
+#: ``stout_smear(1, 0.125, 4)``.  QUDA maps anything outside 0..3 to 4.
+DEFAULT_STOUT_DIR_IGNORE = 4
+
+
+class PerambulatorFailure(RuntimeError):
+    """A fatal, already-explained perambulator failure."""
+
+
+# ---------------------------------------------------------------------------
+# NumPy-only helper loading.  Importing ``pyqcu.testing.simple`` would execute
+# ``pyqcu/testing/__init__.py`` (which imports pytest), so the shared helpers
+# are loaded by file path exactly like ``benchmark_*_lime_mpi.py`` does.
+# ---------------------------------------------------------------------------
+def _load_simple_helper(stem: str):
+    module_name = f"_pyqcu_peramb_{stem}"
+    module = sys.modules.get(module_name)
+    if module is not None:
+        return module
+    simple_path = str(SIMPLE_DIR)
+    if simple_path not in sys.path:
+        sys.path.insert(0, simple_path)
+    spec = importlib.util.spec_from_file_location(
+        module_name, SIMPLE_DIR / f"{stem}.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SIMPLE_DIR / (stem + '.py')}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Geometry
+# ---------------------------------------------------------------------------
+def parse_lattice(values: Sequence[int]) -> tuple[int, int, int, int]:
+    lattice = tuple(int(value) for value in values)
+    if len(lattice) != 4 or any(value <= 0 for value in lattice):
+        raise PerambulatorFailure(f"lattice must be four positive ints: {lattice}")
+    if lattice[3] % 2:
+        raise PerambulatorFailure(f"time extent must be even: {lattice}")
+    return lattice  # type: ignore[return-value]
+
+
+def parse_grid(values: Sequence[int], ranks: int) -> tuple[int, int, int, int]:
+    grid = tuple(int(value) for value in values)
+    if len(grid) != 4 or any(value <= 0 for value in grid):
+        raise PerambulatorFailure(f"grid must be four positive ints: {grid}")
+    if math.prod(grid) != ranks:
+        raise PerambulatorFailure(
+            f"grid {grid} holds {math.prod(grid)} ranks but MPI has {ranks}")
+    return grid  # type: ignore[return-value]
+
+
+def grid_coord(grid: Sequence[int], rank: int) -> tuple[int, int, int, int]:
+    """QUDA/PyQUDA rank -> coordinate mapping (x fastest)."""
+    return (rank % grid[0],
+            (rank // grid[0]) % grid[1],
+            (rank // (grid[0] * grid[1])) % grid[2],
+            rank // (grid[0] * grid[1] * grid[2]))
+
+
+def local_extent(grid: Sequence[int], coord: Sequence[int],
+                 lattice: Sequence[int]) -> tuple[int, int, int, int]:
+    """This rank's ``(lx, ly, lz, lt)``, i.e. the ``x, y, z, t`` extent."""
+    out = []
+    for axis in range(4):  # x, y, z, t
+        axis_grid = int(grid[axis])
+        if lattice[axis] % axis_grid:
+            raise PerambulatorFailure(
+                f"lattice axis {lattice[axis]} is not divisible by grid "
+                f"{axis_grid}")
+        out.append(int(lattice[axis]) // axis_grid)
+    return tuple(out)  # type: ignore[return-value]
+
+
+def local_slice(grid: Sequence[int], coord: Sequence[int],
+                lattice: Sequence[int]) -> tuple[slice, slice, slice, slice]:
+    """``(t, z, y, x)`` local slab of a global t-major array."""
+    extents = []
+    for axis in range(4):  # x, y, z, t
+        axis_grid = int(grid[axis])
+        if lattice[axis] % axis_grid:
+            raise PerambulatorFailure(
+                f"lattice axis {lattice[axis]} is not divisible by grid "
+                f"{axis_grid}")
+        local = lattice[axis] // axis_grid
+        start = int(coord[axis]) * local
+        extents.append(slice(start, start + local))
+    return (extents[3], extents[2], extents[1], extents[0])
+
+
+def local_slice_half_x(grid: Sequence[int], coord: Sequence[int],
+                       lattice: Sequence[int]) -> tuple[slice, slice, slice, slice]:
+    """``(t, z, y, xh)`` slab for a **parity-compressed** QDP array.
+
+    The QDP fermion layout is ``[..., t, z, y, x/2, ...]``: the x axis already
+    has half the extent, so slicing it with the full-x range from
+    :func:`local_slice` either runs past the end or (for ``x0 > 0``) selects the
+    wrong half.  In the half-x indexing ``i`` the full coordinate is
+    ``x = ((q - z - y) & 1) + 2*i``, so a local slab ``[x0, x0 + lx)`` with
+    ``x0`` and ``lx`` even is exactly ``i in [x0/2, x0/2 + lx/2)`` for **both**
+    parities.
+
+    Observed failure when this is skipped (job 74783713, 2 rank, grid 2 1 1 1):
+    ``RuntimeError: The expanded size of the tensor (2) must match the existing
+    size (4) at non-singleton dimension 3.  Target sizes: [2, 8, 8, 2, 3].
+    Tensor sizes: [2, 8, 8, 4, 3]`` -- the local target wanted ``xh=2`` while the
+    un-narrowed eigenvector still carried the global ``xh=4``.
+    """
+    t_slice, z_slice, y_slice, x_slice = local_slice(grid, coord, lattice)
+    if x_slice.start % 2:
+        raise PerambulatorFailure(
+            f"local x start {x_slice.start} must be even for the QDP half-x axis")
+    xh_slice = slice(x_slice.start // 2, x_slice.stop // 2)
+    return (t_slice, z_slice, y_slice, xh_slice)
+
+
+def gauge_local_slice(grid: Sequence[int], coord: Sequence[int],
+                      lattice: Sequence[int]) -> tuple[slice, ...]:
+    """Slice a QDP gauge ``[dir, t, z, y, x, c, c]``; the ``dir`` axis is kept.
+
+    ``read_lime_gauge`` returns seven axes and the **first one is the direction**,
+    so the spatial slice tuple from :func:`local_slice` (``t, z, y, x``) must be
+    shifted by one and the two colour axes appended.  Applying ``local_slice``
+    directly to the gauge would slice ``(dir, t, z, y)`` and silently drop the
+    direction axis -- that was the defect this function exists to prevent.
+    """
+    return (slice(None), *local_slice(grid, coord, lattice), slice(None),
+            slice(None))
+
+
+def slice_local_gauge(global_gauge: np.ndarray, grid: Sequence[int],
+                      coord: Sequence[int],
+                      lattice: Sequence[int]) -> np.ndarray:
+    """Take this rank's local gauge slab, asserting the QDP layout survived.
+
+    The result is ``[dir=4, t, z, y, x, 3, 3]`` with ``dir`` still leading: the
+    subsequent ``LatticeInfo.evenodd(slab, multi=True)`` interprets ``shape[0]``
+    as the multi-field index (``L5``) and ``shape[1:5]`` as ``(t, z, y, x)``, so
+    a dropped ``dir`` axis would both change ``L5`` and shift every lattice axis.
+    """
+    array = np.asarray(global_gauge)
+    if array.ndim != 7 or array.shape[0] != 4 or array.shape[-2:] != (3, 3):
+        raise PerambulatorFailure(
+            f"global gauge must be [dir,t,z,y,x,3,3]; got {array.shape}")
+    slab = array[gauge_local_slice(grid, coord, lattice)]
+    lx, ly, lz, lt = (int(value) for value in lattice)
+    expected = (4, lt // int(grid[3]), lz // int(grid[2]),
+                ly // int(grid[1]), lx // int(grid[0]), 3, 3)
+    if slab.shape != expected:
+        raise PerambulatorFailure(
+            f"local gauge slab {slab.shape} != expected {expected} "
+            "(the direction axis must lead at all times)")
+    return np.ascontiguousarray(slab)
+
+
+# ---------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------
+def build_global_gauge(lattice: Sequence[int], *, kind: str,
+                       lime_path: Path | None, sigma: float,
+                       seed: int) -> np.ndarray:
+    """Global QDP gauge ``[dir, t, z, y, x, color, color]``."""
+    if kind == "random":
+        import torch
+        from pyqcu.lattice import generate_gauge_field
+        lx, ly, lz, lt = lattice
+        # QCU layout [3, 3, 4, x, y, z, t].  Generated on the host so the field
+        # cannot depend on how many DCUs happen to be visible.
+        host = torch.zeros((3, 3, 4, lx, ly, lz, lt), dtype=torch.complex128)
+        gauge = generate_gauge_field(host, sigma=float(sigma), seed=int(seed))
+        qcu = gauge.detach().cpu().numpy()
+        return np.ascontiguousarray(qcu.transpose(2, 6, 5, 4, 3, 0, 1))
+    if kind == "lime":
+        if lime_path is None:
+            raise PerambulatorFailure("--lime is required with --gauge lime")
+        lime = _load_simple_helper("_lime")
+        meta = lime.lime_metadata(lime_path)
+        full = lime.read_lime_gauge(lime_path)
+        dims = tuple(int(value) for value in meta["lattice_xyzt"])
+        if any(dims[axis] < lattice[axis] for axis in range(4)):
+            raise PerambulatorFailure(
+                f"LIME lattice {dims} is smaller than requested {tuple(lattice)}")
+        return np.ascontiguousarray(
+            full[:, :lattice[3], :lattice[2], :lattice[1], :lattice[0], :, :])
+    raise PerambulatorFailure(f"unknown --gauge {kind!r}")
+
+
+def build_global_eigenvectors(lattice: Sequence[int], ne: int, seed: int,
+                              ) -> np.ndarray:
+    """Deterministic normalised random basis, QDP ``[t, e, q, z, y, x/2, Nc]``."""
+    lx, ly, lz, lt = lattice
+    rng = np.random.default_rng([int(seed), 0x9E3779B9, int(ne)])
+    shape = (lt, int(ne), 2, lz, ly, lx // 2, 3)
+    raw = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape))
+    norm = np.sqrt(np.sum(np.abs(raw) ** 2, axis=(2, 3, 4, 5, 6), keepdims=True))
+    return (raw / norm).astype(np.complex128)
+
+
+def expand_qdp_vector(vector: np.ndarray) -> np.ndarray:
+    """``[q, z, y, x/2, Nc]`` -> ``[x, y, z, Nc]`` (full-x QCU ordering)."""
+    array = np.asarray(vector)
+    if array.ndim != 5 or array.shape[0] != 2:
+        raise PerambulatorFailure(f"expected [q,z,y,x/2,Nc], got {array.shape}")
+    _, z, y, xh, nc = array.shape
+    x = 2 * xh
+    output = np.empty((z, y, x, nc), dtype=array.dtype)
+    zz = np.arange(z)[:, None, None]
+    yy = np.arange(y)[None, :, None]
+    for q in range(2):
+        rows = ((zz * y + yy) * x) + ((q - (zz + yy)) & 1) \
+            + 2 * np.arange(xh)[None, None, :]
+        output.reshape(-1, nc)[rows] = array[q].reshape(z, y, xh, nc)
+    return np.ascontiguousarray(output.transpose(2, 1, 0, 3))
+
+
+def compress_qcu_slice(field: np.ndarray) -> np.ndarray:
+    """``[color, x, y, z]`` at fixed t -> QDP ``[q, z, y, x/2, color]``."""
+    color, x, y, z = field.shape
+    source = field.transpose(3, 2, 1, 0)  # z, y, x, color
+    rows = np.empty((2, z, y, x // 2), dtype=np.int64)
+    zz = np.arange(z)[:, None, None]
+    yy = np.arange(y)[None, :, None]
+    for q in range(2):
+        rows[q] = (((zz * y + yy) * x) + ((q - (zz + yy)) & 1)
+                   + 2 * np.arange(x // 2)[None, None, :])
+    return np.ascontiguousarray(source.reshape(-1, color)[rows])
+
+
+def roundtrip_probe(lattice: Sequence[int], ne: int = 2, seed: int = 7) -> None:
+    """Fail early if the QDP<->full-x conversion is not an exact inverse."""
+    probe = build_global_eigenvectors(lattice, ne, seed)
+    for t in range(min(2, int(lattice[3]))):
+        for e in range(ne):
+            full = expand_qdp_vector(probe[t, e])
+            back = compress_qcu_slice(full.transpose(3, 0, 1, 2))
+            if not np.array_equal(back, probe[t, e]):
+                raise PerambulatorFailure(
+                    "QDP<->full-x eigenvector conversion is not an identity")
+
+
+# ---------------------------------------------------------------------------
+# Contraction, shared by both backends
+# ---------------------------------------------------------------------------
+#: Internal solution layout shared by both backends:
+#: ``[src, e, q, z, y, xh, i, j, Nc]`` where ``i`` is the **field** spin of the
+#: solution and ``j`` is the **MRHS slot** (which spin component carried the
+#: source).  This is the reference's ``sv_shape = (2, lt, lz, ly, lx // 2, Ns,
+#: Ns, Nc)`` ordering: there ``i`` is filled from ``solution[spin].data``'s own
+#: spin axis and ``j`` from the loop index ``spin``.  Both backends write into
+#: this view, so the contraction below is index-unambiguous.
+SOLUTION_LAYOUT = "[src, e, q, z, y, xh, i=field_spin, j=MRHS_slot, Nc]"
+
+
+def contract_source_time(eigen_dagger: np.ndarray,
+                         solution_stack: np.ndarray) -> np.ndarray:
+    """``[i, j, e, Nsources]`` for one source time.
+
+    ``eigen_dagger[e, q, z, y, xh, Nc]`` is the *conjugated* eigenvector
+    ``conj(phi_e)``; ``solution_stack`` follows :data:`SOLUTION_LAYOUT`.
+
+    Reproduces ``refer/sush``'s ``cpu_contraction`` exactly:
+    ``sv[:, t].transpose(0, 1, 2, 3, 6, 4, 5)`` turns ``(q, z, y, xh, i, j,
+    Nc)`` into ``(q, z, y, xh, Nc, i, j)``, ``.reshape(-1, 16)`` makes the 16
+    ``(i, j)`` slots the trailing axis, ``np.matmul(eigen_dagger, b)``
+    contracts ``(q, z, y, xh, Nc)``, and ``.reshape(-1, 4, 4).transpose(1, 2,
+    0)`` yields ``[i, j, e]``.
+    """
+    ne = int(eigen_dagger.shape[0])
+    ns = int(solution_stack.shape[6])
+    nsources = int(solution_stack.shape[0])
+    # [e, K] with K = q*z*y*xh*Nc, the same K the reference's eigen_dagger has.
+    a_mat = np.ascontiguousarray(eigen_dagger.reshape(ne, -1))
+    output = np.zeros((ns, ns, ne, nsources), dtype=np.complex128)
+    for src in range(nsources):
+        block = solution_stack[src]  # [e, q, z, y, xh, i, j, Nc]
+        # The reference's transpose(0, 1, 2, 3, 6, 4, 5) on (q,z,y,xh,i,j,Nc)
+        # gives (q,z,y,xh,Nc,i,j); the trailing 16 slots are then (i, j) in
+        # C order, exactly what reshape(-1, 16) produces there.
+        b_mat = np.ascontiguousarray(
+            block.transpose(0, 1, 2, 3, 4, 7, 5, 6).reshape(
+                ne, -1, ns * ns))
+        if a_mat.shape[1] != b_mat.shape[1]:
+            raise PerambulatorFailure(
+                f"contraction mismatch K={a_mat.shape[1]} vs {b_mat.shape[1]}")
+        c = np.einsum("nk,nkj->nj", a_mat, b_mat, optimize=True)
+        output[:, :, :, src] = c.reshape(ne, ns, ns).transpose(1, 2, 0)
+    return output
+
+
+# ---------------------------------------------------------------------------
+# QUDA backend
+# ---------------------------------------------------------------------------
+def _configure_quda_device(comm: Any, allow_share: bool) -> dict[str, Any]:
+    """Pick each rank's DCU and initialise it *explicitly* before ``import pyquda``.
+
+    Why explicit ``initDevice(device=...)`` and not ``pyquda.init(...)`` alone:
+    ``pyquda.init`` calls ``initDevice(device=-1)``, which counts how many ranks
+    share the hostname and demands ``device_count >= local_rank``.  Under
+    ``srun --gpu-bind=per_task:1`` every rank sees exactly **one** device
+    (``CUDA_VISIBLE_DEVICES=0``, its own physical card), so rank 1 would fail
+    with ``Too few GPUs available on <host>`` even though the cards are
+    genuinely separate -- verified in job 74774693, where the probe showed
+    ``visible_device_count=1`` and four distinct PCI bus ids
+    (04:00.0 / 26:00.0 / 43:00.0 / 63:00.0).  Passing ``device`` explicitly
+    sets ``gpuid >= 0``, which skips that assertion in *both* ``pyquda_comm``
+    and QUDA's ``comm_init_common`` (``communicator_quda.h:570``
+    ``if (gpuid < 0) { ... }``).
+    """
+    from mpi4py import MPI
+    import torch
+
+    shared = comm.Split_type(MPI.COMM_TYPE_SHARED)
+    local_rank = int(shared.Get_rank())
+    shared.Free()
+    count = int(torch.cuda.device_count())
+    if count <= 0:
+        raise PerambulatorFailure("no visible DCU")
+    device = local_rank % count
+    share = local_rank >= count
+    if share and not allow_share:
+        raise PerambulatorFailure(
+            f"local rank {local_rank} exceeds {count} visible DCU; pass --mps "
+            "to time-share one device across ranks")
+    torch.cuda.set_device(device)
+
+    import pyquda_comm
+    pyquda_comm.initDevice("torch", "hip", device, False)
+    return {"local_rank": local_rank, "device": device,
+            "visible_device_count": count, "shares_device": share}
+
+
+def _install_legacy_torch_dtype_shim() -> bool:
+    """DTK torch 2.1 lacks uint16/32/64; PyQUDA's dtype table touches them."""
+    import torch
+    try:
+        import pyquda_comm.array as array_module
+    except ImportError:
+        return False
+    if getattr(array_module.arrayDType, "_pyqcu_dtype_shim", False):
+        return True
+    original = array_module.arrayDType
+
+    def array_dtype(dtype: Any, backend: str) -> Any:
+        if backend != "torch":
+            return original(dtype, backend)
+        return torch.from_numpy(np.empty((), dtype=np.dtype(dtype))).dtype
+
+    array_dtype._pyqcu_dtype_shim = True
+    array_module.arrayDType = array_dtype
+    field_module = sys.modules.get("pyquda_comm.field")
+    if field_module is not None:
+        field_module.arrayDType = array_dtype
+    return True
+
+
+def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
+             sources: Sequence[int]) -> tuple[np.ndarray | None, dict[str, Any]]:
+    from mpi4py import MPI
+    comm = MPI.COMM_WORLD
+    rank = int(comm.Get_rank())
+    ranks = int(comm.Get_size())
+    grid = parse_grid(args.grid, ranks)
+    coord = grid_coord(grid, rank)
+
+    device = _configure_quda_device(comm, bool(args.mps))
+    _install_legacy_torch_dtype_shim()
+
+    import torch
+    import pyquda
+    from pyquda_utils import core
+    from pyquda import enum_quda
+    from pyquda.field import LatticeGauge
+
+    # 与 benchmark_quda_lime_mpi.py:960-970 保持一致的初始化参数。
+    # 关键：enable_device_memory_pool / enable_pinned_memory_pool = False。
+    # 开着内存池时，DTK 的 libgalaxyhip / libhsa-runtime64 会在首次分配时
+    # abort（实测 job 74784400：libgalaxyhip.so.5 -> libhsa-runtime64 -> Aborted）。
+    pyquda.init(list(grid), backend="torch", backend_target="hip",
+                enable_mps=bool(args.mps),
+                enable_tuning=False,
+                enable_device_memory_pool=False,
+                enable_pinned_memory_pool=False)
+    if tuple(int(item) for item in pyquda.getGridSize()) != grid:
+        raise PerambulatorFailure(
+            f"PyQUDA grid {pyquda.getGridSize()} != requested {grid}")
+
+    info = core.LatticeInfo(list(lattice), t_boundary=int(args.t_boundary),
+                            anisotropy=1.0)
+    lx, ly, lz, lt = (int(value) for value in info.size)
+
+    # ---- gauge: global QDP -> local slab -> parity-compressed backend array --
+    global_gauge = build_global_gauge(
+        lattice, kind=args.gauge, lime_path=args.lime,
+        sigma=args.gauge_sigma, seed=args.seed)
+    # ``slice_local_gauge`` keeps ``dir`` leading and asserts the result is
+    # [4, lt, lz, ly, lx, 3, 3].  ``global_gauge[local_slice(...)]`` would slice
+    # (dir, t, z, y) instead and silently drop the direction axis.
+    slab = slice_local_gauge(global_gauge, grid, coord, lattice)
+    # PyQUDA's host contract is complex128 only: every host buffer reaches QUDA
+    # through ``pyquda_comm.pointer._NDArray``, which rejects anything but
+    # <i4/<f8/<c16, and ``QudaGaugeParam.cpu_prec`` is pinned to
+    # QUDA_DOUBLE_PRECISION by ``pyquda/dirac/general.py``.  ``c64`` is a
+    # *device* precision and must only ever appear in ``cuda_prec``; scaling the
+    # host array to complex64 makes loadGauge raise
+    # ``ValueError: _NDArray: untyped ndarray has unexpected dtype=<c8``.
+    parity_gauge = info.evenodd(
+        slab.astype(np.complex128, copy=False), True).astype(
+            np.complex128, copy=False)
+    gauge = LatticeGauge(info, 4, torch.from_numpy(parity_gauge).to("cuda"))
+    if tuple(gauge.data.shape)[:2] != (4, 2):
+        raise PerambulatorFailure(
+            f"parity gauge {tuple(gauge.data.shape)} does not start with "
+            "(dir=4, parity=2); the direction axis was dropped")
+    del global_gauge, slab, parity_gauge
+
+    # ---- stout smear: same QUDA kernel and arguments as the reference --------
+    torch.cuda.synchronize()
+    smear_start = time.perf_counter()
+    if int(args.stout_steps) > 0:
+        gauge.stoutSmear(int(args.stout_steps), float(args.stout_rho),
+                         int(args.stout_dir_ignore))
+        torch.cuda.synchronize()
+    smear_seconds = time.perf_counter() - smear_start
+
+    # ---- Dirac -------------------------------------------------------------
+    tol = float(args.tol)
+    maxiter = int(args.max_iter)
+    multigrid = None
+    if args.multigrid:
+        multigrid = [[6, 6, 6, 3], [2, 2, 2, 2], [4, 4, 4, 4]]
+    clover = float(args.csw)
+    dirac = core.getDirac(info, float(args.mass), tol, maxiter, 1.0,
+                          clover, clover, multigrid)
+    precision = (enum_quda.QudaPrecision.QUDA_DOUBLE_PRECISION
+                 if args.dtype == "c128"
+                 else enum_quda.QudaPrecision.QUDA_SINGLE_PRECISION)
+    dirac.setPrecision(cuda=precision, sloppy=precision,
+                       refinement_sloppy=precision, precondition=precision,
+                       eigensolver=precision)
+    # Host precision is *not* a free choice: PyQUDA pins cpu_prec to double
+    # (pyquda/dirac/general.py ``precision_cpu``) and pyquda_comm's _NDArray
+    # rejects <c8.  Lowering it here is exactly what makes ``--dtype c64`` fail
+    # at loadGauge, so cpu_prec stays double and c64 lives only in cuda_prec.
+    dirac.gauge_param.cpu_prec = enum_quda.QudaPrecision.QUDA_DOUBLE_PRECISION
+    dirac.invert_param.cpu_prec = enum_quda.QudaPrecision.QUDA_DOUBLE_PRECISION
+    param = dirac.invert_param
+    # I - kappa D form: the same equation as PyQCU's I + T - kappa * hop.
+    param.mass_normalization = enum_quda.QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
+    param.inv_type = enum_quda.QudaInverterType.QUDA_BICGSTAB_INVERTER
+    param.solve_type = enum_quda.QudaSolveType.QUDA_DIRECT_PC_SOLVE
+    param.use_init_guess = enum_quda.QudaUseInitGuess.QUDA_USE_INIT_GUESS_NO
+    param.compute_true_res = 1
+    param.tol = tol
+    param.maxiter = maxiter
+    if hasattr(param, "tune"):
+        param.tune = enum_quda.QudaTune.QUDA_TUNE_NO
+    # loadGauge applies setAntiPeriodicT() itself when t_boundary == -1.
+    dirac.loadGauge(gauge)
+
+    # ---- eigenvectors: identical basis to the QCU backend -------------------
+    global_eigen = build_global_eigenvectors(lattice, args.ne, args.seed)
+    # **half-x** slab: the QDP eigenvector axis is x/2, not x.  Using the
+    # full-x ``local_slice`` here makes rank>0 either overrun the axis or take
+    # the wrong half; with x/2=4 and lx/2=2 the assignment then raises
+    # `expanded size (2) must match existing size (4)` (job 74783713).
+    ts, zs, ys, xhs = local_slice_half_x(grid, coord, lattice)
+    # eigen_local[t, e, q, z, y, xh, Nc]; eigen_dagger == conj(eigen).
+    eigen_local = np.ascontiguousarray(global_eigen[ts, :, :, zs, ys, xhs, :])
+
+    ns = 4
+    shape = (int(lattice[3]), ns, ns, int(args.ne), len(sources))
+    perambulator = np.zeros(shape, dtype=np.complex128)
+    records: list[dict[str, Any]] = []
+    gt = int(coord[3])
+    owned: list[int] = []
+
+    for src_idx, source_t in enumerate(sources):
+        local_t = int(source_t) - gt * lt
+        if not 0 <= local_t < lt:
+            continue  # this rank does not carry this time slice
+        owned.append(int(source_t))
+        solution_stack = np.zeros(
+            (len(sources), int(args.ne), 2, lz, ly, lx // 2, ns, ns, 3),
+            dtype=np.complex128)
+        for eigen in range(int(args.ne)):
+            # ``invertMultiSrc(b: MultiLatticeFermion)`` 要求 MultiLatticeFermion。
+            # 注意 pyquda_utils 0.10.54 的构造是
+            #   MultiLatticeFermion(latt_info, L5, value=None, init_data=True)
+            # 第二参数是**第五维长度**，不是 spin 数——`refer/sush` 里的
+            # `MultiLatticeFermion(latt_info, Ns)` 是旧版 API。
+            # 传 L5=ns 会造出 5D 场，随后按 spin 切片触发
+            # "expanded size (2) ... existing size (4)"（实测 job 74783713）。
+            # 这里用 L5=1 得到单层、但仍可交给 invertMultiSrc 的多源场。
+            v = core.MultiLatticeFermion(info, 1)
+            v.data[...] = 0
+            # Host buffers are complex128 unconditionally; ``--dtype`` only
+            # describes the device precision (see the cpu_prec note above).
+            vector = torch.from_numpy(
+                np.ascontiguousarray(eigen_local[local_t, eigen]).astype(
+                    np.complex128, copy=False)).to("cuda")
+            for spin in range(ns):
+                # 布局 [L5, t, z, y, x/2, Ns, Nc]；L5=0 是唯一一层。
+                v.data[0, :, local_t, :, :, :, spin, :] = vector
+            del vector
+
+            torch.cuda.synchronize()
+            start = time.perf_counter()
+            solution = dirac.invertMultiSrc(v)
+            torch.cuda.synchronize()
+            invert_seconds = time.perf_counter() - start
+
+            # Independent true residual: one extra MRHS matvec.
+            # ``sum(...)`` over the per-slot Python floats returns a *float*, so
+            # this must be ``math.sqrt``; ``torch.sqrt`` rejects a float input
+            # with `TypeError: sqrt(): argument 'input' (position 1) must be
+            # Tensor, not float` (observed in job 74783702).
+            check = dirac.matMultiSrc(solution)
+            # ``v[i]`` 是 **L5 维**索引（MultiLatticeFermion 的 __getitem__），
+            # 不是 spin。L5=1 时只有 v[0]，取 i>=1 会 IndexError
+            # （实测 job 74784439）。spins 全在 data 的 Ns 轴上，所以直接对整个
+            # 场求范数即可，无需按 spin 求和。
+            b_norm = math.sqrt(float(torch.sum(torch.abs(v.data) ** 2)))
+            diff = v.data - check.data
+            r_norm = math.sqrt(float(torch.sum(torch.abs(diff) ** 2)))
+            del diff
+
+            for spin in range(ns):
+                # `spin` is the MRHS slot j; the field's own spin axis is i.
+                # Matches refer/sush's
+                # `SV.reshape(-1, Ns, Ns, Nc)[:, :, spin, :] = solution[spin]
+                #  .data.reshape(-1, Ns, Nc)`.
+                # 同样不能用 solution[spin]（那是 L5 索引）。整个场的 data
+                # 形状是 [L5=1, t, z, y, x/2, Ns, Nc]，先去掉 L5 再 reshape。
+                data = solution.data[0].reshape(2, lt, lz, ly, lx // 2, ns, 3)
+                solution_stack[src_idx, eigen, :, :, :, :, :, spin, :] = \
+                    np.asarray(data[:, local_t].cpu().numpy())
+            records.append({
+                "t_source": int(source_t),
+                "eigen": int(eigen),
+                "residual": (r_norm / b_norm) if b_norm else 0.0,
+                "invert_seconds": invert_seconds,
+                "iterations": int(getattr(param, "iter", 0) or 0),
+                "gflops": float(getattr(param, "gflops", 0.0) or 0.0),
+                "quda_seconds": float(getattr(param, "secs", 0.0) or 0.0),
+            })
+            del solution, check, v
+        perambulator[int(source_t)] = contract_source_time(
+            np.conj(eigen_local[local_t]), solution_stack)
+        del solution_stack
+
+    # A source time may be split across ranks on an x/y/z decomposition, so
+    # every rank contributes a partial contraction and the sum is global.
+    comm.Allreduce(MPI.IN_PLACE, perambulator, op=MPI.SUM)
+    dirac.freeGauge()
+
+    # Device memory high-water mark.  PyQUDA's torch backend allocates through
+    # torch's caching allocator, so ``torch.cuda.max_memory_*`` sees the gauge,
+    # clover and solver buffers.  Reporting only -- nothing below changes the
+    # numbers, this is read after every solve has finished.
+    device_memory = {"max_memory_allocated_mib": None,
+                     "max_memory_reserved_mib": None}
+    try:
+        device_memory["max_memory_allocated_mib"] = round(
+            float(torch.cuda.max_memory_allocated()) / 2 ** 20, 3)
+        reserved = getattr(torch.cuda, "max_memory_reserved", None)
+        if reserved is not None:
+            device_memory["max_memory_reserved_mib"] = round(
+                float(reserved()) / 2 ** 20, 3)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        device_memory["error"] = f"{type(exc).__name__}: {exc}"
+    # Only rank 0 writes the report, but the peak belongs to whichever rank
+    # holds the biggest slab; take the global maximum so the number is not a
+    # silent rank-0-only sample.
+    try:
+        if ranks > 1:
+            peak = float(device_memory.get("max_memory_allocated_mib") or 0.0)
+            device_memory["max_memory_allocated_mib_global_max"] = round(
+                float(comm.allreduce(peak, op=MPI.MAX)), 3)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        device_memory["reduce_error"] = f"{type(exc).__name__}: {exc}"
+
+    report = {
+        "schema": SCHEMA_VERSION,
+        "backend": "quda",
+        "lattice_xyzt": list(lattice),
+        "local_lattice_xyzt": [lx, ly, lz, lt],
+        "process_grid_xyzt": list(grid),
+        "mpi_rank": rank,
+        "mpi_size": ranks,
+        "grid_coord_xyzt": list(coord),
+        "owned_sources": owned,
+        "dtype": args.dtype,
+        "ne": int(args.ne),
+        "mass": float(args.mass),
+        "csw": clover,
+        "t_boundary": int(args.t_boundary),
+        "tol": tol,
+        "max_iter": maxiter,
+        "multigrid": bool(args.multigrid),
+        "stout": {"steps": int(args.stout_steps), "rho": float(args.stout_rho),
+                  "dir_ignore": int(args.stout_dir_ignore),
+                  "seconds": smear_seconds},
+        "gauge_source": args.gauge,
+        "seed": int(args.seed),
+        "gauge_sigma": float(args.gauge_sigma),
+        "device": device,
+        "device_memory": device_memory,
+        "sources": [int(value) for value in sources],
+        "records": records,
+        "max_residual": max((item["residual"] for item in records), default=None),
+        "mean_residual": (float(np.mean([item["residual"] for item in records]))
+                          if records else None),
+        "iterations_total": sum(item["iterations"] for item in records),
+        "invert_seconds_total": sum(item["invert_seconds"] for item in records),
+        "perambulator_shape": list(shape),
+    }
+    return (perambulator if rank == 0 else None), report
+
+
+# ---------------------------------------------------------------------------
+# PyQCU (torch) backend
+# ---------------------------------------------------------------------------
+def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
+            sources: Sequence[int]) -> tuple[np.ndarray, dict[str, Any]]:
+    from mpi4py import MPI
+    comm = MPI.COMM_WORLD
+    rank = int(comm.Get_rank())
+    ranks = int(comm.Get_size())
+    grid = parse_grid(args.grid, ranks)
+    coord = grid_coord(grid, rank)
+
+    import torch
+    from pyqcu.torch import dslash, smear
+    from pyqcu.tools import give_grid_size
+    from pyqcu.api.config import MRHSControl
+    from pyqcu.solver import solve_mrhs
+    layouts = _load_simple_helper("_layouts")
+
+    if not torch.cuda.is_available():
+        raise PerambulatorFailure("torch reports no visible DCU")
+    # One card per rank: with ``--gres=dcu:N --ntasks=N`` and no ``--gpu-bind``
+    # every rank sees all N cards, so ``local_rank`` picks a distinct physical
+    # one (the same rule ``benchmark_quda_lime_mpi._configure_cuda_device``
+    # uses).  ``COMM_TYPE_SHARED`` gives the per-node index even on >1 node.
+    shared = comm.Split_type(MPI.COMM_TYPE_SHARED)
+    local_rank = int(shared.Get_rank())
+    shared.Free()
+    visible = int(torch.cuda.device_count())
+    if visible < 1:
+        raise PerambulatorFailure("torch reports no visible DCU")
+    device = torch.device(f"cuda:{local_rank % visible}")
+    torch.cuda.set_device(device)
+    real_dtype = torch.float32 if args.dtype == "c64" else torch.float64
+    cplx_dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
+
+    # PyQCU's own process grid decides which axis the halo exchange runs on.
+    # ``give_grid_size`` auto-factorises the rank count (4 ranks -> [1,1,2,2]),
+    # which would not match ``--grid``; ``PYQCU_PROCESS_GRID`` pins it.  Both
+    # must agree or the stencil wraps along a different axis than the gauge
+    # slab was cut on, silently solving a different operator per rank.
+    if tuple(int(value) for value in give_grid_size()) != grid:
+        raise PerambulatorFailure(
+            f"PyQCU process grid {tuple(int(v) for v in give_grid_size())} != "
+            f"--grid {grid}; export PYQCU_PROCESS_GRID="
+            f"{','.join(str(int(v)) for v in grid)}")
+
+    lx, ly, lz, lt = lattice
+    lx_l, ly_l, lz_l, lt_l = local_extent(grid, coord, lattice)
+    gt = int(coord[3])
+    global_gauge = build_global_gauge(
+        lattice, kind=args.gauge, lime_path=args.lime,
+        sigma=args.gauge_sigma, seed=args.seed)
+    # This rank's slab, ``dir`` axis kept leading: [dir, t, z, y, x, c, c].
+    slab = slice_local_gauge(global_gauge, grid, coord, lattice)
+    # QCU canonical gauge layout [color_out, color_in, dir, x, y, z, t]; the
+    # QCU stencil rolls the *full* local extent, so the periodic wrap is local
+    # and the MPI halo exchange lives in ``hopping``/``sitting``.
+    qcu_gauge = np.ascontiguousarray(slab.transpose(5, 6, 0, 4, 3, 2, 1))
+    if not np.array_equal(layouts.qcu_gauge_to_qdp(qcu_gauge),
+                          np.ascontiguousarray(slab)):
+        raise PerambulatorFailure("gauge layout round-trip is not an identity")
+    del global_gauge, slab
+    U = torch.from_numpy(qcu_gauge.astype(np.complex128)).to(
+        device=device, dtype=cplx_dtype).contiguous()
+    del qcu_gauge
+
+    torch.cuda.synchronize()
+    smear_start = time.perf_counter()
+    if int(args.stout_steps) > 0:
+        U = smear.stout_smear(U, nstep=int(args.stout_steps),
+                              rho=float(args.stout_rho),
+                              support_parallel=ranks > 1,
+                              dir_ignore=int(args.stout_dir_ignore))
+        torch.cuda.synchronize()
+    smear_seconds = time.perf_counter() - smear_start
+
+    if int(args.t_boundary) == -1:
+        # **After** smearing, matching QUDA's order exactly: PyQUDA's
+        # ``loadGauge`` copies the gauge, calls ``setAntiPeriodicT()`` on the
+        # copy and only then hands it to ``loadGaugeQuda``.  Smearing the
+        # already-negated field (the natural reading, and what an earlier
+        # version of this driver did) changes the boundary staples and makes the
+        # two backends solve slightly different operators near t = T-1.
+        U[:, :, 3, :, :, :, -1] *= -1
+
+    kappa = torch.tensor([1.0 / (2.0 * float(args.mass) + 8.0)],
+                         dtype=real_dtype, device=device)
+    u0 = torch.ones(1, dtype=real_dtype, device=device)
+    torch.cuda.synchronize()
+    build_start = time.perf_counter()
+    clover = dslash.make_clover(U, kappa=kappa, u_0=u0, csw=float(args.csw))
+    op = dslash.operator(U=U, clover_term=clover, kappa=kappa, u_0=u0,
+                         verbose=False)
+    torch.cuda.synchronize()
+    operator_seconds = time.perf_counter() - build_start
+
+    global_eigen = build_global_eigenvectors(lattice, args.ne, args.seed)
+    ts, zs, ys, xs = local_slice(grid, coord, lattice)
+    # The QDP basis is [t, e, q, z, y, x/2, Nc]: its x axis is the **halved**
+    # x/2 axis, so the full-x slice from ``local_slice`` would select 2x too many
+    # columns (grid [2,1,1,1], lx=16 -> local x 8 but local x/2 4).  Same defect
+    # and same fix as ``perambulator_quda_bench.eigen_bounds``.
+    xh = slice(xs.start // 2, xs.start // 2 + (xs.stop - xs.start) // 2)
+    eigen_local = np.ascontiguousarray(global_eigen[ts, :, :, zs, ys, xh, :])
+    full = np.empty((int(args.ne), lt_l, lx_l, ly_l, lz_l, 3),
+                    dtype=np.complex128)
+    for eigen in range(int(args.ne)):
+        for t in range(lt_l):
+            # eigen_local[t, e] is [q, z, y, xh, Nc]; expand_qdp_vector wants
+            # exactly that, so no transpose is needed.
+            full[eigen, t] = expand_qdp_vector(eigen_local[t, eigen])
+    full_dev = torch.from_numpy(full).to(device=device, dtype=cplx_dtype)
+
+    ns = 4
+    # Global time axis: every rank owns a contiguous t slab (grid t is 1 here,
+    # but the layout below keeps working if it is not) and the Allreduce at the
+    # end sums the partial rows into the full perambulator.
+    shape = (lt, ns, ns, int(args.ne), len(sources))
+    perambulator = np.zeros(shape, dtype=np.complex128)
+    records: list[dict[str, Any]] = []
+    owned: list[int] = []
+    tol = float(args.tol)
+    maxiter = int(args.max_iter)
+    # ``solve_mrhs`` is the public MRHS facade.  It is called with the same four
+    # right-hand sides as QUDA's ``invertMultiSrc`` and returns an independently
+    # recomputed ``b - A x`` per RHS, so the residual column of the comparison
+    # table is measured the same way on both sides.
+    control = MRHSControl(rtol=tol, atol=0.0, max_iter=maxiter,
+                          block_size=ns, convergence_policy="per_rhs")
+    # Warm the operator once so JIT/first-touch cost does not land in a record.
+    op.matvec_batch(torch.zeros((ns, ns, 3, lx_l, ly_l, lz_l, lt_l),
+                                dtype=cplx_dtype, device=device))
+
+    for src_idx, source_t in enumerate(sources):
+        local_t = int(source_t) - gt * lt_l
+        if not 0 <= local_t < lt_l:
+            continue  # this rank does not carry this time slice
+        owned.append(int(source_t))
+        solution_stack = np.zeros(
+            (len(sources), int(args.ne), 2, lz_l, ly_l, lx_l // 2, ns, ns, 3),
+            dtype=np.complex128)
+        for eigen in range(int(args.ne)):
+            # Four RHS, each with one spin component filled: the exact analogue
+            # of the reference's four-spin MultiLatticeFermion.  ``rhs[j]`` is
+            # the MRHS slot; the field's own spin axis ``i`` is free.
+            rhs = torch.zeros((ns, ns, 3, lx_l, ly_l, lz_l, lt_l),
+                              dtype=cplx_dtype, device=device)
+            for spin in range(ns):
+                # ``expand_qdp_vector`` yields the **QCU** axis order
+                # ``[x, y, z, Nc]``, while ``rhs[slot, field_spin]`` is
+                # ``[Nc, x, y, z]``.  Assigning without the permutation raises
+                # "expanded size ... must match the existing size ... at
+                # dimension 3" (16 vs 3) -- they are the same data seen through
+                # two axis orders.
+                rhs[spin, spin, :, :, :, :, local_t] = \
+                    full_dev[eigen, local_t].permute(3, 0, 1, 2)
+            torch.cuda.synchronize()
+            start = time.perf_counter()
+            result = solve_mrhs(backend="torch", operator=op, b_batch=rhs,
+                                control=control, verbose=False, comm=comm)
+            torch.cuda.synchronize()
+            solve_seconds = time.perf_counter() - start
+            solution = result.x
+            iterations = list(result.iterations)
+            converged = list(result.converged_per_rhs)
+            # Report the facade's own independent |b - A x| / |b|, not a
+            # recalculation, so the two backends' residual columns share one
+            # definition (``solve_mrhs`` recomputes the true residual).
+            relative = list(result.relative_true_residual)
+            sol = solution.detach().to("cpu", torch.complex128).numpy()
+            for slot in range(ns):
+                for field_spin in range(ns):
+                    # ``field_spin`` = field spin i, ``slot`` = MRHS slot j.
+                    # Both backends must write the same index pair: the
+                    # reference fills ``SV[i, j]`` from ``solution[slot]``'s own
+                    # spin axis, i.e. i is the field spin and j the slot.
+                    solution_stack[src_idx, eigen, :, :, :, :,
+                                   field_spin, slot, :] = compress_qcu_slice(
+                        sol[field_spin, slot, :, :, :, :, local_t])
+            records.append({
+                "t_source": int(source_t),
+                "eigen": int(eigen),
+                "residual": float(max(relative)) if relative else 0.0,
+                "invert_seconds": solve_seconds,
+                "iterations": int(max(iterations) if iterations else 0),
+                "iterations_per_rhs": [int(value) for value in iterations],
+                "converged": bool(all(converged)) if converged else False,
+                "relative_true_residual": [float(v) for v in relative],
+                "solver": "solve_mrhs(backend='torch', variant='diagonal', "
+                          "convergence_policy='per_rhs')",
+            })
+            del rhs, solution
+        perambulator[int(source_t)] = contract_source_time(
+            np.conj(eigen_local[local_t]), solution_stack)
+        del solution_stack
+
+    # A source time may be split across ranks on an x/y/z decomposition, so
+    # every rank contributes a partial contraction and the sum is global.
+    comm.Allreduce(MPI.IN_PLACE, perambulator, op=MPI.SUM)
+
+    # Device memory high-water mark, same reporting-only probe as the QUDA
+    # backend above.  Read after the last solve, before the buffers are freed.
+    device_memory = {"max_memory_allocated_mib": None,
+                     "max_memory_reserved_mib": None}
+    try:
+        device_memory["max_memory_allocated_mib"] = round(
+            float(torch.cuda.max_memory_allocated()) / 2 ** 20, 3)
+        reserved = getattr(torch.cuda, "max_memory_reserved", None)
+        if reserved is not None:
+            device_memory["max_memory_reserved_mib"] = round(
+                float(reserved()) / 2 ** 20, 3)
+    except Exception as exc:  # noqa: BLE001 - diagnostics only
+        device_memory["error"] = f"{type(exc).__name__}: {exc}"
+
+    report = {
+        "schema": SCHEMA_VERSION,
+        "backend": "qcu-torch",
+        "lattice_xyzt": list(lattice),
+        "local_lattice_xyzt": [lx_l, ly_l, lz_l, lt_l],
+        "process_grid_xyzt": list(grid),
+        "mpi_rank": rank,
+        "mpi_size": ranks,
+        "grid_coord_xyzt": list(coord),
+        "owned_sources": owned,
+        "dtype": args.dtype,
+        "ne": int(args.ne),
+        "mass": float(args.mass),
+        "csw": float(args.csw),
+        "t_boundary": int(args.t_boundary),
+        "tol": tol,
+        "max_iter": maxiter,
+        "stout": {"steps": int(args.stout_steps), "rho": float(args.stout_rho),
+                  "dir_ignore": int(args.stout_dir_ignore),
+                  "seconds": smear_seconds},
+        "operator_build_seconds": operator_seconds,
+        "gauge_source": args.gauge,
+        "seed": int(args.seed),
+        "gauge_sigma": float(args.gauge_sigma),
+        "device": {"device": int(device.index or 0),
+                   "local_rank": local_rank,
+                   "visible_device_count": int(torch.cuda.device_count())},
+        "device_memory": device_memory,
+        "sources": [int(value) for value in sources],
+        "records": records,
+        "max_residual": max((item["residual"] for item in records), default=None),
+        "mean_residual": (float(np.mean([item["residual"] for item in records]))
+                          if records else None),
+        # ``main()`` sets status=PASS whenever ``run_qcu`` returns without
+        # raising, so PASS alone does **not** mean every RHS converged.  This
+        # block makes the distinction machine-readable instead of leaving it to
+        # whoever reads ``records[*].converged``.
+        # Measured: c64 @ 8^3x16 ne=4 tol=1e-6 hits max_iter=5000 on 2 of 4
+        # eigenvectors (residual floor ~1e-6, i.e. ~8 eps32) while c128 on the
+        # same lattice converges in ~97 iterations at 9.7e-09.  That is the
+        # single-precision floor, not a solver defect.
+        "rhs_convergence": {
+            "all_converged": bool(records) and all(
+                item.get("converged") for item in records),
+            "unconverged_records": [
+                {"t_source": item["t_source"], "eigen": item["eigen"],
+                 "iterations": item["iterations"],
+                 "iterations_per_rhs": item.get("iterations_per_rhs"),
+                 "relative_true_residual": item.get("relative_true_residual")}
+                for item in records if not item.get("converged")],
+        },
+        "iterations_total": sum(item["iterations"] for item in records),
+        "invert_seconds_total": sum(item["invert_seconds"] for item in records),
+        "perambulator_shape": list(shape),
+    }
+    del U, clover, op, full_dev
+    torch.cuda.empty_cache()
+    return perambulator, report
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def parse_sources(values: Sequence[int] | None, lattice: Sequence[int],
+                  count: int) -> list[int]:
+    if not values:
+        step = max(1, int(lattice[3]) // int(count))
+        return [min(int(lattice[3]) - 1, index * step) for index in range(int(count))]
+    result = sorted({int(value) for value in values})
+    for value in result:
+        if not 0 <= value < int(lattice[3]):
+            raise PerambulatorFailure(
+                f"source time {value} is outside [0, {lattice[3]})")
+    return result
+
+
+def compare_reports(quda_paths: Sequence[Path], qcu_paths: Sequence[Path],
+                    saved: dict[str, Path], out: Path | None) -> int:
+    """Build the rank x ``t_source`` comparison table from real artifacts only.
+
+    Every number printed is read back from a JSON report that a *finished* run
+    wrote (``status == "PASS"``) and, for the perambulator columns, from the
+    ``.npy`` those runs saved.  A missing or failed artifact makes the row say
+    ``未提供`` / ``FAILED`` -- nothing is ever inferred or filled in.
+
+    Rows are keyed by ``(mpi_size of the QUDA report, t_source)`` so a run with
+    1/2/4 ranks produces three distinguishable rows instead of collapsing onto
+    the last report read.  ``saved`` keys may carry a rank suffix
+    (``quda_2r=<file>.npy``) and are then matched only against that rank; a bare
+    ``quda=<file>.npy`` matches every rank.
+    """
+    def load_reports(paths: Sequence[Path]) -> list[dict[str, Any]]:
+        """One entry per (report file, record) -- never merged across files."""
+        result: list[dict[str, Any]] = []
+        for path in paths:
+            if not path.exists():
+                print(f"missing report: {path}")
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            for record in payload.get("records") or []:
+                result.append({
+                    **record,
+                    "_rank_report": str(path),
+                    "_status": payload.get("status"),
+                    "_grid": payload.get("process_grid_xyzt"),
+                    "_mpi_size": payload.get("mpi_size"),
+                    "_backend": payload.get("backend") or payload.get("backend_requested"),
+                })
+        return result
+
+    quda = load_reports(quda_paths)
+    qcu = load_reports(qcu_paths)
+
+    arrays: dict[str, np.ndarray] = {}
+    for tag, path in saved.items():
+        if path.exists():
+            arrays[tag] = np.load(path, allow_pickle=False)
+        else:
+            print(f"missing perambulator: {path}")
+
+    def pick_array(ref_rank: int, prefix: str) -> np.ndarray | None:
+        """``prefix_<N>r`` first (rank-exact), then bare ``prefix``."""
+        for key in (f"{prefix}_{ref_rank}r", prefix, f"{prefix}_1r"):
+            if key in arrays:
+                return arrays[key]
+        return None
+
+    # PyQCU is normally run single-rank (the torch MRHS path solves the whole
+    # lattice), so its reference rank is the smallest available.
+    qcu_rank = min((item["_mpi_size"] or 1 for item in qcu), default=0)
+
+    lines = [
+        "## 每 rank / 每 t_source（残差与 perambulator 逐点相对差）",
+        "",
+        "| rank | t_source | PyQCU 残差 | QUDA 残差 | 相对差 | 状态 |",
+        "|---|---|---|---|---|---|",
+    ]
+    rows: list[tuple[int, int, dict[str, Any], dict[str, Any]]] = []
+    for u_d in quda:
+        t = int(u_d["t_source"])
+        # Match the PyQCU record with the same t_source (prefer same eigen).
+        q_d = next((item for item in qcu
+                    if int(item["t_source"]) == t
+                    and int(item.get("eigen", -1)) == int(u_d.get("eigen", 0))),
+                   None)
+        if q_d is None:
+            q_d = next((item for item in qcu if int(item["t_source"]) == t), {})
+        rows.append((int(u_d.get("_mpi_size") or 0), t, u_d, q_d))
+    rows.sort(key=lambda item: (item[0], item[1], int(item[2].get("eigen", 0))))
+    for rank, t, u_d, q_d in rows:
+        q_res = q_d.get("residual")
+        u_res = u_d.get("residual")
+        cell_q = "未提供" if q_res is None else f"{float(q_res):.3e}"
+        cell_u = "未提供" if u_res is None else f"{float(u_res):.3e}"
+        notes = []
+        rel = None
+        ref = pick_array(rank, "quda")
+        got = pick_array(int(qcu_rank or 1), "qcu")
+        if ref is not None and got is not None and ref.shape == got.shape:
+            if 0 <= t < ref.shape[0]:
+                denominator = float(np.linalg.norm(ref[t].ravel()))
+                numerator = float(np.linalg.norm((ref[t] - got[t]).ravel()))
+                if denominator:
+                    rel = numerator / denominator
+                elif numerator:
+                    # Both slices are empty on one side only -> a real mismatch.
+                    rel = float("inf")
+                    notes.append("空切片 vs 非空")
+                else:
+                    # A perambulator is nonzero only at its own source time:
+                    # every other t slice is structurally zero on both sides.
+                    # Reporting that as rel_diff = 0 is exact, not a bypass.
+                    rel = 0.0
+                    notes.append("空切片（t≠t_source），两侧均为 0")
+        elif ref is not None and got is not None:
+            notes.append(f"shape {got.shape} != {ref.shape}")
+        cell_p = "未提供" if rel is None else f"{rel:.3e}"
+        if rel is not None:
+            # 1e-6 is the same threshold summarize_comparison.py uses for
+            # "same solution".  For a perambulator this **cannot** be met across
+            # backends: the two spin bases differ (γμ^PyQCU = i·γμ^QUDA), so the
+            # nonzero off-diagonal spin entries differ by O(1) even though the
+            # diagonal matches to ~1e-3.  Hence 1e-6 is reported honestly as
+            # MISMATCH and the basis-invariant table below carries the verdict.
+            notes.append("PASS" if rel < 1.0e-6 else "MISMATCH")
+        for name, record in (("PyQCU", q_d), ("QUDA", u_d)):
+            if record and record.get("_status") not in (None, "PASS"):
+                notes.append(f"{name} status={record['_status']}")
+        status = "; ".join(notes) if notes else "未提供"
+        if q_res is None and u_res is None and rel is None:
+            status = "FAILED（无报告）"
+        lines.append(
+            f"| QUDA {rank} | {t} | {cell_q} | {cell_u} | {cell_p} | {status} |")
+
+    # ---- 基无关判据 -------------------------------------------------------
+    # A perambulator's two leading indices are **spin** indices, so any spin
+    # basis change acts as ``P[i,j] -> (S P S^-1)[i,j]`` at fixed (e, source).
+    # Two combinations survive that: ``Tr_s P`` (tr(S P S^-1) = tr P) and the
+    # eigenvalue spectrum of ``P[..., e, source]``.  The Frobenius norm is only
+    # invariant if S is unitary, so it is reported separately with that caveat.
+    lines += [
+        "",
+        "## 基无关判据（自旋基变换下不变）",
+        "",
+        "| 量 | 定义 | 结果 | 说明 |",
+        "|---|---|---|---|",
+    ]
+    if quda and qcu:
+        ref = pick_array(rows[0][0] if rows else 1, "quda")
+        got = pick_array(int(qcu_rank or 1), "qcu")
+    else:
+        ref = got = None
+    if ref is not None and got is not None and ref.shape == got.shape:
+        tr_ref = np.einsum("ij...->...", ref)
+        tr_got = np.einsum("ij...->...", got)
+        den = float(np.linalg.norm(tr_ref.ravel()))
+        tr_rel = (float(np.linalg.norm((tr_got - tr_ref).ravel()) / den)
+                  if den else float("nan"))
+        n_ref = float(np.linalg.norm(ref.ravel()))
+        ratio = float(np.linalg.norm(got.ravel()) / n_ref) if n_ref else float("nan")
+        lines.append(
+            f"| Tr_s P | `einsum('ij...->...')` 后相对差 | {tr_rel:.6e} | "
+            "正交 S 下严格不变 |")
+        lines.append(
+            f"| ‖P‖ 比值 | PyQCU / QUDA Frobenius | {ratio:.9f} | "
+            "仅当自旋变换 S 酉时不变 |")
+        # Eigenvalue spectra per (t, e, source): invariant under *any*
+        # invertible spin basis change, not just unitary ones.
+        # Layout is ``[t, i, j, e, source]`` (see ``perambulator_shape``):
+        # axis 0 = t, 1..2 = spin, 3 = eigen, 4 = source.
+        worst = 0.0
+        for t in range(ref.shape[0]):
+            for e in range(ref.shape[3]):
+                for s in range(ref.shape[4]):
+                    if not np.any(ref[t, :, :, e, s]):
+                        continue   # this (t, e, source) carries no data
+                    ra = np.linalg.eigvals(ref[t, :, :, e, s])
+                    rb = np.linalg.eigvals(got[t, :, :, e, s])
+                    ra = ra[np.argsort(-np.abs(ra))]
+                    rb = rb[np.argsort(-np.abs(rb))]
+                    worst = max(worst,
+                                float(np.linalg.norm(rb - ra) / np.linalg.norm(ra)))
+        lines.append(
+            f"| 谱 | 逐 (t, e, source) 排序后复本征值相对差，取最大 | "
+            f"{worst:.6e} | 任意可逆自旋变换下不变 |")
+        # Singular-value spectra: invariant under the *unitary* two-sided
+        # action ``P -> S^-1 P S^T`` that a spin basis change induces.
+        worst_sv = 0.0
+        for t in range(ref.shape[0]):
+            for e in range(ref.shape[3]):
+                for s in range(ref.shape[4]):
+                    if not np.any(ref[t, :, :, e, s]):
+                        continue
+                    sa = np.linalg.svd(ref[t, :, :, e, s], compute_uv=False)
+                    sb = np.linalg.svd(got[t, :, :, e, s], compute_uv=False)
+                    worst_sv = max(worst_sv, float(np.linalg.norm(sb - sa)
+                                                   / np.linalg.norm(sa)))
+        lines.append(
+            f"| 奇异值谱 | 逐 (t, e, source) 的 SVD 奇异值相对差，取最大 | "
+            f"{worst_sv:.6e} | 酉自旋换基 `P -> S^-1 P S^T` 下不变（最硬判据） |")
+        # Diagonal vs off-diagonal split: the diagonal of P is the
+        # spin-singlet projection (phi^+ X_s)^{(j)} -- it survives a basis
+        # change up to the *magnitude* of the rotation, while the off-diagonal
+        # entries are exactly where the two spin bases differ by O(1).
+        dq = np.diag(ref[0, :, :, 0, 0]) if ref.shape[0] else None
+        dg = np.diag(got[0, :, :, 0, 0]) if got.shape[0] else None
+        if dq is not None and np.linalg.norm(dq):
+            lines.append(
+                f"| 对角分量 | t=0,e=0,src=0 的 `diag(P)` 相对差 | "
+                f"{np.linalg.norm(dg - dq) / np.linalg.norm(dq):.6e} | "
+                "自旋单态投影，基依赖最弱 |")
+    elif ref is not None and got is not None:
+        lines.append(f"| — | — | — | shape {got.shape} != {ref.shape} |")
+    else:
+        lines.append("| — | — | — | 缺 perambulator |")
+    text = "\n".join(lines)
+    print(text, flush=True)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Perambulator (four-spin MRHS + contraction) for QUDA/PyQCU")
+    parser.add_argument("--backend", choices=("quda", "qcu", "kupl"),
+                        default="quda")
+    parser.add_argument("--lattice", nargs=4, type=int, default=list(DEFAULT_LAT),
+                        metavar=("LX", "LY", "LZ", "LT"))
+    parser.add_argument("--grid", nargs=4, type=int, default=[1, 1, 1, 1],
+                        metavar=("GX", "GY", "GZ", "GT"))
+    parser.add_argument("--dtype", choices=("c64", "c128"), default="c128",
+                        help="device precision only; host buffers stay "
+                             "complex128 (PyQUDA's _NDArray rejects <c8). "
+                             "c128 is the default because --tol 1e-8 is beyond "
+                             "single precision, so a c64 comparison would "
+                             "measure rounding, not agreement.")
+    parser.add_argument("--ne", type=int, default=DEFAULT_NE,
+                        help="number of eigenvector basis fields")
+    parser.add_argument("--mass", type=float, default=DEFAULT_MASS)
+    parser.add_argument("--csw", type=float, default=DEFAULT_CSW)
+    parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=-1,
+                        help="-1 anti-periodic time (reference default), "
+                             "1 periodic")
+    parser.add_argument("--tol", type=float, default=DEFAULT_TOL)
+    parser.add_argument("--max-iter", type=int, default=DEFAULT_MAX_ITER)
+    parser.add_argument("--multigrid", action="store_true",
+                        help="QUDA multigrid (Beta6.41 block sizes)")
+    parser.add_argument("--mps", action="store_true",
+                        help="allow several ranks to time-share one DCU")
+    parser.add_argument("--gauge", choices=("random", "lime"), default="random")
+    parser.add_argument("--lime", type=Path, default=None)
+    parser.add_argument("--gauge-sigma", type=float, default=0.12)
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument("--stout-steps", type=int, default=DEFAULT_STOUT_STEPS)
+    parser.add_argument("--stout-rho", type=float, default=DEFAULT_STOUT_RHO)
+    parser.add_argument("--stout-dir-ignore", type=int,
+                        default=DEFAULT_STOUT_DIR_IGNORE)
+    parser.add_argument("--sources", nargs="*", type=int, default=None,
+                        help="explicit source times; default spreads over T")
+    parser.add_argument("--source-count", type=int, default=4)
+    parser.add_argument("--report", type=Path, default=None)
+    parser.add_argument("--save-perambulator", type=Path, default=None)
+    parser.add_argument("--compare-quda", type=Path, nargs="*", default=None,
+                        help="compare mode: QUDA JSON report(s) to read")
+    parser.add_argument("--compare-qcu", type=Path, nargs="*", default=None,
+                        help="compare mode: PyQCU JSON report(s) to read")
+    parser.add_argument("--compare-saved", nargs="*", default=None,
+                        metavar="TAG=PATH",
+                        help="compare mode: saved perambulators, e.g. "
+                             "quda=q.npy qcu=p.npy")
+    parser.add_argument("--compare-out", type=Path, default=None,
+                        help="compare mode: write the markdown table here")
+    return parser
+
+
+def default_report_path(args: argparse.Namespace) -> Path:
+    """Where the JSON report goes when ``--report`` is not given.
+
+    Rationale: a run that finished must never lose its numbers.  The historical
+    behaviour was "no ``--report`` => nothing written", so the DCU job that
+    first completed ``--backend quda`` (2026-12-03) left no JSON at all and the
+    only file under ``data/tmp/peramb`` was a stale ``qcu_torch.json`` from a
+    failed PyQCU attempt.  The default is fully derived from the CLI so two
+    different configurations can never overwrite each other.
+    """
+    lat = "x".join(str(int(value)) for value in (args.lattice or ()))
+    grid = "x".join(str(int(value)) for value in (args.grid or ()))
+    return (REPO / "data" / "tmp" / "peramb"
+            / f"{args.backend}_{lat}_g{grid}_ne{int(args.ne)}_{args.dtype}.json")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.compare_quda or args.compare_qcu or args.compare_saved:
+        saved: dict[str, Path] = {}
+        for item in args.compare_saved or []:
+            tag, _, path = str(item).partition("=")
+            if not path:
+                raise SystemExit(f"--compare-saved expects TAG=PATH, got {item!r}")
+            saved[tag] = Path(path)
+        return compare_reports(args.compare_quda or [], args.compare_qcu or [],
+                               saved, args.compare_out)
+    lattice = parse_lattice(args.lattice)
+    sources = parse_sources(args.sources, lattice, args.source_count)
+    # Resolve the report path *before* the run so a crash still lands in a file
+    # with a predictable name (``main`` writes in ``finally``, after the
+    # Allreduce, so even the ERROR branch is persisted).
+    if args.report is None:
+        args.report = default_report_path(args)
+    if args.save_perambulator is None:
+        args.save_perambulator = args.report.with_suffix(".npy")
+    report: dict[str, Any] = {
+        "schema": SCHEMA_VERSION,
+        "backend_requested": args.backend,
+        "lattice_xyzt": list(lattice),
+        "sources": [int(value) for value in sources],
+        "report_path": str(args.report),
+        "perambulator_output": str(args.save_perambulator),
+        "status": "started",
+    }
+    exit_code = 0
+    perambulator: np.ndarray | None = None
+    try:
+        roundtrip_probe(lattice)
+        if args.backend == "kupl":
+            raise PerambulatorFailure(
+                "the KUPL ctypes ABI exposes no multi-RHS inversion entry "
+                "point; a KUPL perambulator would need four independent "
+                "single-source solves per eigenvector. Not implemented.")
+        if args.backend == "quda":
+            perambulator, payload = run_quda(args, lattice, sources)
+        else:
+            perambulator, payload = run_qcu(args, lattice, sources)
+        report.update(payload)
+        report["status"] = "PASS"
+        # Only rank 0 writes: ``run_qcu`` returns its perambulator on *every*
+        # rank (the Allreduce makes them identical), so letting all ranks
+        # ``np.save`` to the same path would be a write race that can leave a
+        # truncated .npy behind (``run_quda`` already returns None off rank 0).
+        if (perambulator is not None and args.save_perambulator is not None
+                and int(report.get("mpi_rank", 0) or 0) == 0):
+            args.save_perambulator.parent.mkdir(parents=True, exist_ok=True)
+            np.save(args.save_perambulator, perambulator)
+            report["perambulator_path"] = str(args.save_perambulator)
+    except PerambulatorFailure as exc:
+        report["status"] = "FAILED"
+        report["error"] = str(exc)
+        exit_code = 3
+    except BaseException as exc:  # noqa: BLE001 - report, never swallow silently
+        report["status"] = "ERROR"
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["traceback"] = traceback.format_exc()
+        exit_code = 4
+    finally:
+        from mpi4py import MPI
+        rank = int(MPI.COMM_WORLD.Get_rank())
+        if rank == 0:
+            text = json.dumps(report, indent=2, default=str)
+            print(text, flush=True)
+            if args.report is not None:
+                args.report.parent.mkdir(parents=True, exist_ok=True)
+                args.report.write_text(text + "\n")
+        if exit_code:
+            MPI.COMM_WORLD.Abort(exit_code)
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

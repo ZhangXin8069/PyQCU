@@ -135,3 +135,166 @@ PyQCU 为了兼容既有调用默认 **4**（4D）。要空间 smearing 必须**
 - 但 QUDA 3D 模式下时间方向**整个 link 不写出**，所以时间 link 严格 `|out−in| = 0`。
 - 判据必须写成"被忽略方向 link 等于输入"，写成"`dir_ignore=3` 与 `4` 在该方向相同"是**错的**——
   4D 会改时间 link，两者本就不同（作者第一版断言就写错并 FAIL 了 4 项）。
+
+## KUPL 后端 stout（CPU / MPI+OpenMP，已打通 2026-12-03）
+
+### 文件与入口
+
+| 路径 | 用途 |
+|---|---|
+| `cpp/kupl/qcu/src/lattice_stout.cpp` | staple、`exp(iQ)` 投影、逐步推进（核心实现） |
+| `cpp/kupl/qcu/src/apply_stout.cpp` | C ABI 薄封装 `applyStoutSmearQcu` |
+| `cpp/kupl/qcu/src/backend.cpp:320` | `LatticeSet<Real>::stout_smear` 门面 |
+| `cpp/kupl/qcu/include/kupl/qcu.h:66` | ABI 声明（`_nstep`/`_rho`/`_dir_ignore` 是标量参数） |
+| `pyqcu/kupl/qcu.py:710` | `stout_smear(U, nstep, rho, support_parallel, dir_ignore)`，签名与 Torch 端一致 |
+| `data/tmp/quda-pyqcu/test_kupl_stout.py` | V1–V5 差分门（151 项断言） |
+
+KUPL 侧 `_nstep`/`_rho`/`_dir_ignore` 走**标量 ABI 参数**，不塞 `params`/`argv`：
+`params int32[58]` 与 `argv real[8]` 已全部占用。`dir_ignore` 语义与 Torch/QUDA 逐字相同
+（0..3 忽略该方向，其它值 = 4D）。`support_parallel` 仅为签名对齐而接受、被忽略——
+KUPL 的 rank 分解由 C++ geometry 拥有，每步都重建 face/corner halo。
+
+### ⚠️ 根因：`Q = rho·S·U†` 的 in-place aliasing（本后端最严重的 stout bug）
+
+**位置**：`cpp/kupl/qcu/src/lattice_stout.cpp:242-251`（`compute_stout_step` 里的 `Q` 收缩；
+`rotated[...] = rho * value` 在 249 行）。
+
+**机理**：`Q[row][col] = rho · Σ_inner S[row][inner] · conj(U[col][inner])`。
+对**每个输出列 `col`** 都要读整行 `S[row][*]`。若把乘积直接写回 `S`（`staple`），
+则 `col=0` 写完就把该行覆盖了，`col=1,2` 再读到的已经是乘积而不是 staple。
+这不是数据竞争，而是**确定性的静默错误**——循环是串行 `for row / for column`，
+所以每次运行都错得一模一样，只有 `col=0` 是正确的。
+
+**实测影响**（4^4 随机 SU(3)，与 Torch 参考对比）：
+
+| 场景 | rel err（alias，pre-fix） | rel err（修复后） |
+|---|---|---|
+| `dir_ignore=4` nstep=1 | **1.132896e-01** | 1.3e-07 |
+| `dir_ignore=4` nstep=2 | **2.180698e-01** | 1.7e-07 |
+| `dir_ignore=3` nstep=1 | **8.090576e-02** | 1.3e-07 |
+| `dir_ignore=3` nstep=2 | **1.573718e-01** | 1.7e-07 |
+
+修复前 max|diff| 达 2.5e-01…4.6e-01，即**1/10 量级的解错**，旧 KUPL 库（1.9 MB、
+不含 stout）从未暴露过该路径。回归时把 `rotated` 换回 `staple` 即可复现上表左列。
+
+**修复**（最小改动）：`Q` 写进独立缓冲 `rotated[9]`，`staple` 全程只读。
+`link`（`U_mu`）在调 `stout_staple` **之前**已拷进局部 `link[9]`，故 `link`/`staple`/
+`source` 之间无别名。另外在 `apply_stout_smear` 里加了第二道保险：
+`target = (input == stout_a_.data()) ? stout_b_.data() : stout_a_.data()`，
+避免调用方把 scratch 地址当 `input` 传回来时 source/target 同址。
+
+**必须保留的两个设计点**（改成"想当然"的写法会立刻回归）：
+1. `U_keep` 式显式回填被忽略方向（`lattice_stout.cpp:211-222`），不能靠"`S_mu=0 ⇒ exp(iQ)=1"：
+   `c1` 被 clamp 到 `1e-15` 后 `f0 ≈ 1 + O(1e-8)i`，会给出 ~1e-8 的假旋转。
+2. **每步重建 halo**：`gauge_halo_.ready = false;` 再 `ensure_gauge_halo(source)`
+   （`lattice_stout.cpp:325-326`）。不能只靠 `ensure_gauge_halo` 的指针比较——
+   两个 scratch 交替使用，地址会周期性重复，缓存命中会拿到上一步的 halo。
+
+### 构建
+
+```bash
+cd cpp/kupl/qcu
+cmake -S . -B build -DKUPL_BUILD_TESTS=OFF      # 首次或换 checkout 后
+cmake --build build --parallel 4                 # 登录节点限 -j4
+# 产物：cpp/kupl/qcu/build/libqcu.so.0.1.0（2.13 MB，含 applyStoutSmearQcu）
+nm -D --defined-only build/libqcu.so.0.1.0 | grep Stout   # 确认符号已导出
+```
+
+登录节点单次全量重编 ≈ 2 分钟（仅改 `lattice_stout.cpp` 时增量 ≈ 1 分钟）。
+`qcu.map` 用 `apply*Qcu` 通配导出，新增 stout 无需改 map。
+
+### 实测验证（`data/tmp/quda-pyqcu/test_kupl_stout.py`，2026-12-03）
+
+```bash
+source ./env.sh
+OMP_NUM_THREADS=4 PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/build/libqcu.so \
+  data/tmp/venv-release/bin/python data/tmp/quda-pyqcu/test_kupl_stout.py \
+  --output data/tmp/quda-pyqcu/stout_kupl_result.json
+```
+
+**结果：151 项断言全 PASS**（`status=PASS`，`failures=[]`）。
+
+| 项 | 判据 | 实测 |
+|---|---|---|
+| V1 `dir_ignore=4` vs Torch | c64 rel < 1e-5 | **max 1.72e-07**（4^4 与 6x4x4x4 两个几何） |
+| V1同上 c128 | c128 rel < 1e-12 | **max 4.65e-16** |
+| V2 `dir_ignore=3` vs Torch | 同 V1 | **同上**；被忽略方向 `|out−in|` = **0.000e+00**（逐位，12 组） |
+| V3 幺正性 | `|U†U−I|` < 1e-5 (c64) / < 1e-12 (c128) | c64 **9.54e-07**、c128 **5.75e-14**（KUPL 与 Torch 同值） |
+| V4 `nstep=1` / `nstep=2` | 全部上面各项都跑两遍 | 均 PASS，误差随步数不放大 |
+| V5 真实配置 | L24x64 `cfg_9950`，t=0,1 两连续时间片 | c64 rel **max 1.46e-07**、c128 rel **max 2.61e-16**；plaquette 0.4014 → 0.4704(4D,n1) → 0.4820(4D,n2) |
+
+V5 细节：`read_lime_gauge` 返回 QDP `[dir,t,z,y,x,3,3]`，取 `qdp[:,0:2]` 得 2 个**连续**
+时间片（不是复制同一片），因此时间方向 staple 是真实的物理邻居；`/3` 归一后输入
+plaquette **0.401395**。c128 相对误差 ~1e-16 说明与 Torch 端在双精度下**逐位一致**。
+
+补充：2-rank MPI 冒烟（`mpirun -np 2`，grid `1,1,1,2`）`nstep=2` 幺正性 **9.537e-07**、
+link 变化 6.71e-01，无死锁——确认每步 halo 重建在跨 rank 下也不会串步。
+
+### 反模式（KUPL stout）
+
+- **不要**把 `Q` 写回 `staple`/`link`/`source`。任何"省一个 9 元素数组"的优化都会
+  精确复现 1e-1 量级的静默错误。
+- **不要**靠 `S_mu = 0 ⇒ exp(iQ) = 1` 实现 `dir_ignore`，必须显式回填（见上文设计点 1）。
+- **不要**把 `ensure_gauge_halo` 的指针缓存当成"每步自动失效"（见上文设计点 2）。
+- **不要**断言 `U=I` 是 stout 的不动点。常数场下 `Q_algebra = 0`，但 `c1 = max(c1,1e-15)`
+  使 `f0 = 2/3`，每步把 link 乘 `2/3`；Torch 端同样如此（nstep=1 `|out−I| = 3.3333e-01`）。
+  正确写法是断言 **KUPL == Torch** 且收缩因子恰为 `(2/3)^nstep`（仅对参与更新的方向；
+  `dir_ignore=3` 时时间方向原样透传）。第一版测试就是按"不动点"写的，FAIL 了 4 项，
+  但那是**参考实现的性质**而非 KUPL 缺陷。
+- **不要**用系统 `python` 跑该测试：`pyqcu/testing/__init__.py` 导入 `pytest`，base conda
+  环境没有 pytest，会 `ModuleNotFoundError`。用 `data/tmp/venv-release/bin/python`。
+
+
+## ✅ stout 三端一致性：151 项断言全过（2026-12-03）
+
+产物：`data/tmp/quda-pyqcu/stout_matrix_result.json`
+（`library: pyqcu.kupl.qcu`，`status: PASS`，`assertions: 151`，`failures: []`）
+
+### 判据与实测量级
+
+| 精度 | 场景 | KUPL vs Torch `rel_err` | 判据 |
+|---|---|---|---|
+| c64 | `4^4`（dir_ignore 3/4, nstep 1/2, rho 0.12/0.2） | 7.7e-08 ~ 1.7e-07 | < 1e-05 |
+| c64 | `6×4×4×4`（同上 8 组） | 7.4e-08 ~ 1.7e-07 | < 1e-05 |
+| c64 | real-L24x64（4 组） | 7.6e-08 ~ 1.5e-07 | < 1e-05 |
+| **c128** | `4^4`（8 组） | **1.3e-16 ~ 3.2e-16** | < 1e-12 |
+| **c128** | real-L24x64（4 组） | **1.3e-16 ~ 2.6e-16** | < 1e-12 |
+
+**c128 达到 1e-16 = 双精度机器精度极限**，说明 KUPL 与 Torch 的 stout
+在算法层面**完全等价**，c64 的 1e-07 只是单精度舍入。
+
+### 幺正性
+
+| 精度 | `unitarity` 实测 | 判据 |
+|---|---|---|
+| c64 | 5.96e-07 ~ 1.07e-06 | < 1e-05 |
+| c128 | 5.75e-14 ~ 8.32e-13 | < 1e-12 |
+
+### `dir_ignore` 的语义验证（V2 判据）
+
+| 配置 | `ignored_direction_vs_input` | `smoothed_directions_change` |
+|---|---|---|
+| dir_ignore=4 | （无此判据，4 个方向全涂抹） | — |
+| dir_ignore=3 | **0.0**（t 方向逐位不变） | 0.267 ~ 0.834（空间方向确实动了） |
+
+`dir_ignore=3` 时 **t 方向 link 与输入逐位相同（0.0）**，
+同时空间方向的变化量 0.267~0.834 远大于阈值 0.001——两条判据共同证明
+`dir_ignore=3` 正确实现为"不涂抹 t 方向"。
+
+### 退化路径
+
+| 场景 | 结果 |
+|---|---|
+| 单位规范（Q=0） | `kupl_vs_torch_on_identity = 0.0`（逐位相同） |
+| `nstep=0` | `returns_input = 0.0`（原样返回） |
+| `dir_ignore=5 vs 4` | 归一化 0.0（等价） |
+| `nstep 1 vs 2` | 0.397（涂抹确实改变场） |
+
+**注意**：单位规范下 `identity_shrinks_to_2_3_pow_nstep ≈ 1.1e-16`，
+这是 `c1` clamp 的**参考实现伪影**（`Q=0` 时 `c1` 被 clamp + `f_denom` epsilon），
+KUPL 与 Torch 都是这个行为，不是缺陷。
+
+### 仍未覆盖
+
+**MPI np>1 从未测**。上表全部是单进程。见 bg-65 的验证。
+

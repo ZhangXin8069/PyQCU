@@ -342,6 +342,115 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
         "relative_residual": {"le": "native_solve"},
         "iterations": {"gt": 0, "lt_field": "max_iter"},
     },
+    # -- 2026-12-02 additions ------------------------------------------------
+    # ``stout_smear(dir_ignore=...)``: QUDA ``stoutDim=3`` compatibility.  The
+    # gates encode all four documented properties at once, because each one
+    # alone passes for a wrong implementation:
+    #
+    # * ``default_bitwise``  - omitting ``dir_ignore`` must be *bitwise* equal
+    #   to ``dir_ignore=4`` (an accidental extra branch is a regression);
+    # * ``normalized_bitwise`` - ``-1``/``5``/``99`` collapse to 4 (QUDA's
+    #   ``if (dir_ignore < 0 || dir_ignore > 3) dir_ignore = 4``);
+    # * ``ignored_direction_dev`` - the ignored direction's links are copied
+    #   from the input, so the deviation must be exactly ``0.0``; a threshold
+    #   would hide the ``c1 = clamp(1e-15)`` fake rotation (~1e-8) that this
+    #   parameter exists to avoid;
+    # * ``active_direction_delta`` / ``three_vs_four_relative`` - the *other*
+    #   directions must really move and the 3D result must differ from 4D;
+    #   without them "return the input unchanged" would pass every check above.
+    "smear_dir_ignore": {
+        "su3": {"eq": True},
+        "default_bitwise": {"eq": True},
+        "normalized_bitwise": {"eq": True},
+        "ignored_direction_dev": {"eq": 0.0},
+        "active_direction_delta": {"gt": 0.0},
+        "three_vs_four_relative": {"gt": 1e-2},
+    },
+    # ``block_vdot``/``block_norm_many``: the block Gram must be Hermitian, must
+    # equal the explicit ``<a_i, b_j>`` matrix, its diagonal must equal
+    # ``vdot_many`` and the norms it implies must equal ``norm_many``.  The
+    # point of the block API is a single collective, not a different number.
+    "block_linalg": {
+        "hermitian_error": {"le": "compare"},
+        "gram_relative": {"le": "compare"},
+        "conjugate_relative": {"le": "compare"},
+        "diagonal_relative": {"le": "compare"},
+        "norm_relative": {"le": "compare"},
+    },
+    # ``laplacian_matvec``: a constant colour vector is an exact zero mode of
+    # the periodic 3D Laplacian, an anti-periodic plane wave must reproduce the
+    # analytic ``4 sin^2(p/2)``, unknown backends are rejected, and a native
+    # backend that *does* run may not disagree with the reference path.
+    "laplacian": {
+        "periodic_relative": {"le": "compare"},
+        "anti_relative": {"gt": 0.0},
+        # 反周期平面波必须复现解析的 ``4 sin^2(p/2)``。容差随 dtype 走：
+        # c128 下 fp64 舍入约 1e-15，可要求 1e-10；c64 的 eps32 是 1.19e-7，
+        # 实测 analytic_relative 落在 1.2e-06（roll 与乘法序列的累积舍入），
+        # 所以 tier-0 的 c64 默认格点上 1e-10 是不可达的——那是判据写错，
+        # 不是实现缺陷。用 "compare"（与 dtype 的验收门挂钩）避免误判。
+        "analytic_relative": {"le": "compare"},
+        "rejects_unknown_backend": {"eq": True},
+        "native_failures": {"eq": 0},
+    },
+    # ``laplacian_eigenpairs``: analytic spectrum (3x colour degeneracy of the
+    # single-axis anti-periodic mode), orthonormal eigenvectors, an independent
+    # ``A v - lambda v`` recomputation, the periodic zero mode and a complete
+    # ``info`` block.
+    "laplacian_eigen": {
+        "converged": {"eq": True},
+        "info_complete": {"eq": True},
+        "eigen_relative": {"le": 1e-4},
+        "orthonormality": {"le": 1e-6},
+        "periodic_zero": {"le": 1e-4},
+        "recomputed_residual": {"le": 1e-4},
+    },
+    # ``tr_lanczos(atol=...)``: ``None`` and ``0.0`` must take the historical
+    # relative-only path bit for bit, a zero-mode operator must still terminate
+    # with a bounded eigenvalue/residual, and a negative ``atol`` is a usage
+    # error rather than silently "tightened".
+    "lanczos_atol": {
+        "legacy_bitwise": {"eq": True},
+        "rejects_negative_atol": {"eq": True},
+        "zero_mode_eigenvalue": {"le": 1e-3},
+        # 真残差必须落在 **atol 同源的 dtype 求解门** 内：c64 atol=1e-3 时实测
+        # 8.90e-04，c128 atol=1e-6 时实测 9.39e-07。写死 1e-4 在 c64 上不可达
+        # （atol 是绝对量，其可达值由工作精度决定），会把正确实现判成红。
+        "zero_mode_residual": {"le": "solve"},
+        # 判据本意是"零模算符能在 max_iter 预算内收敛"。实测 c64=22、c128=30 次
+        # matvec；旧实现因 atol=1e-6 在 c64 上不可达而耗尽预算，报 401。上限取
+        # 200 既能捕获"预算耗尽"（401 > 200），又给不同代数实现留足余量。
+        # 注意该计数在 runner 内按单次调用取增量，不随 --warmup/--repeat 放大。
+        "zero_mode_matvecs": {"lt": 200},
+    },
+    # ``block_bicgstab``: the ``diagonal`` variant must reproduce the
+    # single-source solve (same trajectory claim), the ``block`` variant must
+    # converge on the production ``[B, e, X, Y, Z, T/2]`` layout with a true
+    # residual inside the solver gate, and B=1 must agree with one BiCGStab.
+    "block_krylov": {
+        "diagonal_relative": {"le": 1e-4},
+        "single_block_relative": {"le": 1e-4},
+        # ``block_residual`` is the independent ``||A x_i - b_i|| / ||b_i||`` of
+        # the ``variant="block"`` solve, inside the dtype solver gate.  Measured
+        # 9.99e-7 at c64 (tol=1e-6, 44 iterations).  块 BiCGStab 确实没有残差极小
+        # 化性质，但那体现在"需要更多轮"，而不是"残差可以无限大"：早先观察到
+        # 的 4.2 是 per_rhs 用 ``A x - x`` 而非 ``A x - b`` 造成的判据缺陷。
+        # 修正后必须设上限，否则该门恒真、捕获不了回归。
+        "block_residual": {"le": "solve"},
+        "block_finite": {"eq": True},
+        "block_converged": {"eq": True},
+        "block_iterations_max": {"gt": 0},
+    },
+    # stout NPU parity (formerly only in ``pyqcu/testing/npu/conftest.py``,
+    # which does not ship): the ``force_use_npu`` complex-split branch must be
+    # bit-identical to the standard branch.  ``1e-6`` keeps the original
+    # conftest threshold; the measured deviation is exactly ``0.0``.
+    "smear_parity": {
+        "su3": {"eq": True},
+        "parity_deviation": {"le": 1e-6},
+        "flag_restored": {"eq": True},
+        "smeared_delta": {"gt": 0.0},
+    },
 }
 
 #: Alias kept for readers of the plan, which calls these "residual gates".
@@ -415,6 +524,14 @@ TIER0_RUNNERS: dict[str, str] = {
     "torch/solve/cg": "torch_qcu:run_solve_cg",
     "kupl/dslash/clover": "kupl_qcu:run_dslash_clover",
     "kupl/solve/cg": "kupl_qcu:run_solve_cg",
+    # 2026-12-02 additions (see ``units.py`` for the matching declarations).
+    "torch/smear/stout-dir-ignore": "torch_qcu:run_smear_stout_dir_ignore",
+    "torch/smear/stout-npu-parity": "torch_qcu:run_smear_stout_npu_parity",
+    "torch/tools/block-vdot": "torch_qcu:run_tools_block_vdot",
+    "torch/tools/laplacian-matvec": "torch_qcu:run_tools_laplacian_matvec",
+    "torch/solver/laplacian-eigen": "torch_qcu:run_solve_laplacian_eigen",
+    "torch/solver/lanczos-atol": "torch_qcu:run_solve_lanczos_atol",
+    "torch/solver/block-krylov": "torch_qcu:run_solve_block_krylov",
 }
 
 #: Tier-0 tags in declaration (and therefore ``--list``) order.

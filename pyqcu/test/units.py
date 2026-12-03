@@ -1,6 +1,6 @@
 """Tier-0 case registry of the formal :mod:`pyqcu.test` port.
 
-This module is **declarative**: it names the 21 tier-0 cases, the runner that
+This module is **declarative**: it names the 26 tier-0 cases, the runner that
 produces each one's observations and the ``expect`` gates that decide the
 verdict.  It imports no backend (no torch, numpy, mpi4py or pytest), so
 ``python -m pyqcu.test --list`` can print the whole matrix in an interpreter
@@ -95,6 +95,28 @@ tag                         required observation keys
                             ``max_iter``
 ``cuda/solve/cg``           ``relative_residual``, ``iterations``,
                             ``max_iter``
+``torch/smear/stout-dir-ignore``  ``su3``, ``default_bitwise``,
+                            ``normalized_bitwise``, ``ignored_direction_dev``,
+                            ``active_direction_delta``,
+                            ``three_vs_four_relative``
+``torch/smear/stout-npu-parity``  ``su3``, ``parity_deviation``,
+                            ``flag_restored``, ``smeared_delta``
+``torch/tools/block-vdot``  ``hermitian_error``, ``gram_relative``,
+                            ``conjugate_relative``, ``diagonal_relative``,
+                            ``norm_relative``
+``torch/tools/laplacian-matvec``  ``periodic_relative``, ``anti_relative``,
+                            ``analytic_relative``,
+                            ``rejects_unknown_backend``, ``native_failures``
+``torch/solver/laplacian-eigen``  ``converged``, ``info_complete``,
+                            ``eigen_relative``, ``orthonormality``,
+                            ``periodic_zero``, ``recomputed_residual``
+``torch/solver/lanczos-atol``  ``legacy_bitwise``,
+                            ``rejects_negative_atol``,
+                            ``zero_mode_eigenvalue``, ``zero_mode_residual``,
+                            ``zero_mode_matvecs``
+``torch/solver/block-krylov``  ``diagonal_relative``,
+                            ``single_block_relative``, ``block_residual``,
+                            ``block_converged``, ``block_iterations_max``
 ==========================  ==================================================
 
 ``relative_error`` is the relative error against an independent reference path
@@ -154,10 +176,12 @@ def _case(tag: str, runner: str, kind: str, *,
     )
 
 
-#: The 21 tier-0 cases, in plan order (the first 14 are the original matrix,
-#: the last 7 are the gauge/Wuppertal/CG/clover additions).  Runner strings are
-#: part of the public contract (``policy.TIER0_RUNNERS`` restates them;
-#: ``selfcheck`` compares).
+#: The 26 tier-0 cases, in plan order.  The first 14 are the original matrix,
+#: the next 5 are the gauge/Wuppertal/CG/clover additions, and the last 7
+#: (2026-12-02) cover stout ``dir_ignore``, the NPU parity branch, the block
+#: linear algebra, the Laplacian matvec/eigensolver and ``tr_lanczos(atol=...)``.
+#: Runner strings are part of the public contract (``policy.TIER0_RUNNERS``
+#: restates them; ``selfcheck`` compares).
 CASES: tuple[Case, ...] = (
     _case(
         "torch/lattice", "torch_qcu:run_lattice", "lattice",
@@ -264,7 +288,98 @@ CASES: tuple[Case, ...] = (
         expect=policy.RESIDUAL_GATES["native_solver"],
         timeout=_SOLVE,
     ),
+    # -- 2026-12-02 capabilities ---------------------------------------------
+    # Everything below covers a feature added this session that had no shipped
+    # gate.  The kinds are new on purpose: a distinct ``kind`` gives each case
+    # its own gate shape (``selfcheck._good_observation`` is keyed by kind) and
+    # keeps them out of the ``--solver``/``--dslash`` tag filters, which are
+    # documented to select solve/mg and dslash cases only.
+    _case(
+        "torch/smear/stout-dir-ignore",
+        "torch_qcu:run_smear_stout_dir_ignore", "smear_dir_ignore",
+        expect=policy.RESIDUAL_GATES["smear_dir_ignore"],
+        timeout=_QUICK,
+    ),
+    _case(
+        "torch/smear/stout-npu-parity",
+        "torch_qcu:run_smear_stout_npu_parity", "smear_parity",
+        expect=policy.RESIDUAL_GATES["smear_parity"],
+        timeout=_QUICK,
+    ),
+    _case(
+        "torch/tools/block-vdot", "torch_qcu:run_tools_block_vdot",
+        "block_linalg",
+        expect=policy.RESIDUAL_GATES["block_linalg"],
+        timeout=_QUICK,
+    ),
+    _case(
+        "torch/tools/laplacian-matvec",
+        "torch_qcu:run_tools_laplacian_matvec", "laplacian",
+        expect=policy.RESIDUAL_GATES["laplacian"],
+        timeout=_QUICK,
+    ),
+    _case(
+        "torch/solver/laplacian-eigen",
+        "torch_qcu:run_solve_laplacian_eigen", "laplacian_eigen",
+        expect=policy.RESIDUAL_GATES["laplacian_eigen"],
+        timeout=_SOLVE,
+    ),
+    _case(
+        "torch/solver/lanczos-atol", "torch_qcu:run_solve_lanczos_atol",
+        "lanczos_atol",
+        expect=policy.RESIDUAL_GATES["lanczos_atol"],
+        timeout=_SOLVE,
+    ),
+    _case(
+        "torch/solver/block-krylov", "torch_qcu:run_solve_block_krylov",
+        "block_krylov",
+        expect=policy.RESIDUAL_GATES["block_krylov"],
+        timeout=_SOLVE,
+    ),
 )
+
+# ---------------------------------------------------------------------------
+# Why KUPL four-direction boundary phase is not a tier-0 case
+# ---------------------------------------------------------------------------
+# ``KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t"`` is read by
+# ``cpp/kupl/qcu/src/lattice_geometry.cpp:52`` (declared in
+# ``include/kupl/lattice_geometry.h``) with ``std::getenv`` on the first
+# geometry construction of a process.  There *is* a second, in-process channel -
+# a non-zero ``set_ptrs[81..84]`` wins over the environment
+# (``lattice_geometry.cpp:36-51``, ``kSetPtrsBoundaryPhaseBase``) - but the file's
+# own comment records that ``applyInitQcu -> LatticeSet`` does not yet thread
+# that table into ``make_geometry()``, which is exactly why the environment path
+# exists.  It cannot be exercised from this port:
+#
+# 1. **Process-level, one-shot.**  ``getenv`` is read once per process (the
+#    geometry is cached), so a runner cannot flip it between the ``+1`` and
+#    ``-1`` configurations of the same case; producing both would need a
+#    subprocess per phase.  ``kupl_qcu.py`` has no subprocess-based environment
+#    injection (its only ``subprocess`` use is ``nm`` for the ABI symbol set), and
+#    adding one would make a tier-0 case depend on being able to ``exec`` a fresh
+#    interpreter that resolves the same KUPL library - exactly the kind of
+#    environment coupling ``policy.SKIP_TOKENS`` has no token for.
+# 2. **Needs a rebuild.**  In this checkout KUPL reports
+#    ``SKIP(kupl_library)`` (``libqcu.so`` fails to load: missing
+#    ``GLIBCXX_3.4.20``), so no ``kupl/*`` case can run at all; and the phase
+#    support only exists in a library built from the current ``cpp/kupl``
+#    sources.  Asserting the semantics against a pre-existing ``.so`` would
+#    silently prove nothing about the C++ changes.  A temporary
+#    ``os.environ`` mutation from a runner is also not an option: the phase
+#    affects the *cache* inside the loaded library, so a "restore afterwards"
+#    probe would still leave the process in whichever geometry was built first.
+# 3. **The positive signal already exists elsewhere.**  The reference-side
+#    semantics (a ``-1`` component flips the hop that crosses that boundary, a
+#    ``+1`` component leaves it periodic) *are* covered by
+#    ``torch/tools/laplacian-matvec`` through
+#    ``pyqcu.torch.tools._laplacian.laplacian_reference_matvec``, which
+#    implements the same four-component convention in Python.  That case runs
+#    everywhere and pins the convention; only the native C++ path stays
+#    manual.
+#
+# Automating it needs a dedicated native integration test in the informal tree
+# (``pyqcu/testing/kupl/``), which may spawn subprocesses with different
+# environments - not this shipped port.
 
 #: Tag -> case, for lookups from the CLI and the self-check.
 BY_TAG: Mapping[str, Case] = MappingProxyType(

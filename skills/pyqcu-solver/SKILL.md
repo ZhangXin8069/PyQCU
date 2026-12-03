@@ -122,6 +122,8 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
 | `torch/solver/_mr.py` | `mr` — MR 最小残差迭代（quda `inv_mr` 思想，非 Krylov 平滑器）：`p=A†r; α=ω·<p,p>/<Ap,Ap>`，每迭代一次 A + 一次 A†，内存 O(1) 向量数；作 MG smoother 或粗略预求解 |
 | `torch/solver/_multishift_cg.py` | `multishift_cg` — 多质量 CG（quda `updateAlphaZeta` 递推）：一次 matvec 序列同时解全部移位系统 |
 | `torch/solver/_cacg.py` | `cacg` — CA-CG（s-step CG，quda `inv_ca_cg.cpp` 思想）：MGS 正交化基 + 极小残差块解，每外迭代一次同步块 |
+| `torch/solver/_block_krylov.py` | `block_bicgstab` — 块 BiCGStab（`variant="block"` 真块 Krylov / `"diagonal"` 保守路径），全部标量走 `block_vdot` 的全局 Gram，每轮 3 次 Allreduce、与 B 无关；2 rank ALL PASS |
+| `solver/_mrhs.py` | `solve_mrhs` — 后端无关 MRHS 门面（`MRHSSolveResult` / `BatchCallableOperator` / `MRHSNotSupportedError` / `mrhs_backend_matrix`）；CUDA/KUPL fail-closed，不静默循环单源 |
 | `torch/solver/_lanczos.py` | `tr_lanczos` — thick-restart Lanczos 特征底座（Wu–Simon arrowhead 重启，deflation 用 Ritz 对），服务 GMRES-DR/eigCG 类 deflation |
 | `torch/solver/_laplacian_eigen.py` | `laplacian_eigenpairs` — 3D Laplacian 本征对端到端入口（`laplacian_matvec` + `tr_lanczos` + 显式 deflation），对齐 QUDA `QudaEigParam`；见下「Laplacian 特征向量」节 |
 | `torch/tools/_laplacian.py` | `laplacian_matvec` / `laplacian_reference_matvec` — 把 `applyLaplacianQcu` 包成 `matvec` 级 callable（`reference`/`cuda`/`kupl` 三后端） |
@@ -459,57 +461,207 @@ setup cost but changes coarse-block precision; on c128 small it increases
 outer iterations from 14 to 35.  Treat it as a capacity/tuning experiment,
 not as a substitute for the double-coarse main protocol.
 
-## MRHS（多右端项）：PyQCU 只有"批内独立"，不是块 Krylov（2026-12-02）
+## MRHS（多右端项）：`solve_mrhs` 是公开入口（2026-12-02）
 
 先分清三种常被混称的 "MRHS"：
 
 | 含义 | 结构特征 | QUDA | PyQCU |
 |---|---|---|---|
 | (a) 逐 RHS 循环复用预条件器 | for 循环 N 次单源 | 否 | 单源 driver 即此形态 |
-| (b) 真块 Krylov | N 个 RHS 共享子空间、**B×B 块内积**、块正交化 | **是** | **否** |
-| (c) 批量 matvec + 独立 Krylov 序列 | 一次批量 matvec，但系数逐 RHS（对角内积） | — | **是** |
+| (b) 真块 Krylov | N 个 RHS 共享子空间、**B×B 块内积**、块正交化 | **是** | **是**（`variant="block"`） |
+| (c) 批量 matvec + 独立 Krylov 序列 | 一次批量 matvec，但系数逐 RHS（对角内积） | — | **是**（`variant="diagonal"`） |
 
 **QUDA 侧**（`invertMultiSrcQuda` 是真块 Krylov）：入口 `lib/interface_quda.cpp:3641-3649`
 → `solve(std::vector<void*>&)`（`lib/solve.cpp:325`）→ 底层
-`BiCGstab::operator()(cvector_ref<ColorSpinorField>&, ...)`（`lib/inv_bicgstab_quda.cpp:80`），
+`BiCGstab::operator()(cvector_ref<ColorSpinorField>&, ...)`（`lib/inv_bicgstab_quda.cpp:80-141`），
 内部用 `blas::norm2(b)`（`:85`）、`blas::xmyNorm(b, r)`（`:122`）这类**块 BLAS**，
 一次 kernel 处理 N 个场。迭代轨迹因块正交化而与 N 次单源**不同**。
 
 **不要混淆**：`lib/inv_multi_cg_quda.cpp` 是 **multi-shift**（多质量移位，`num_offset`/`offset[i]`，
 见 `:32,131,178`），共享同一 Krylov 空间解 `(A+σ_i)x_i=b`。这与多右端项是两件事。
+`pyqcu/torch/solver/_multishift_cg.py` 的 `multishift_cg` 对应的是后者。
 
-**PyQCU 侧**：`pyqcu/torch/tools/_multigrid.py:417` 的 `_bistabcg_batch` 属于 (c)：
+### `solve_mrhs(backend=, operator=, b_batch=, control=, variant=, lock=, comm=, verbose=)`
 
-- 批维在前导轴：`:421` `b_batch: [B, e, X, Y, Z, T/2]`、`:429` `B = b_batch.shape[0]`
-- 每迭代 2 次**批量** matvec：`:465` `v = matvec_batch(p)`、`:469` `t = matvec_batch(s)`
-- 内积是**对角**：`:480-485` `_vdot_batch → einsum("Bk,Bk->B")`，**没有 B×B Gram**
-- 系数逐 RHS：`:447-449` `rho_prev/alpha/omega = ones([B])`
-- 停机是**联合**：`:475` `if bool((r_norm < conv_tol).all()): break`，**无收敛锁定**
+后端无关门面，实现在 **`pyqcu/solver/_mrhs.py`**，从 `pyqcu.solver` 导出（`__all__` 字典序）。
+块内核是 **`pyqcu/torch/solver/_block_krylov.py` 的 `block_bicgstab`**，已从
+`pyqcu.torch.solver` 与 `pyqcu.solver` 两处导出。
 
-因此：**迭代数不会减少**（逐批轨迹恒等于 N 次独立单源），收益只来自
-内存带宽复用（`_schur_matvec_batch:749` 把 GEMV 变 GEMM）与 halo/发射摊销
-（`:779-780` 每方向一次 roll 而非逐 B 次）。联合停机还会让先收敛的 RHS 空转到最后一个收敛。
+```python
+from pyqcu.api import MRHSControl
+from pyqcu.solver import BatchCallableOperator, solve_mrhs
 
-**唯一实际用途**：MG 粗空间 null-vector 的**逆迭代**构建，不是物理求解。
-唯一真实调用 `:611` 位于 `give_null_vecs_mt`（`:581-623`），`:613 vb = vb - xb`；
-唯一生产入口 `pyqcu/cuda/_multi_gpu.py:173-179`，由 `:137-142,173` 门控，
-`build_schur_levels(batch_build=True)` 为默认（`:87`）。
-propagator / 多点关联 / warm-start 仍走单源路径（`:563`）。
+result = solve_mrhs(
+    backend="torch",
+    operator=BatchCallableOperator(batch_apply_fn=matvec_batch),  # 或裸 matvec 可调用
+    b_batch=b,                                # [B, ...]，生产布局 [B, e, X, Y, Z, T/2]
+    control=MRHSControl(rtol=1e-8, max_iter=1000,
+                        block_size=B,
+                        convergence_policy="per_rhs"),  # 或 "joint"
+    variant="diagonal",                       # 生产默认；"block" = 真块 Krylov
+)
+result.x                       # [B, ...]
+result.iterations              # 每 RHS 实际参与的轮数（锁定后不再增长）
+result.true_residual           # 每 RHS 的 ‖b_i − A x_i‖（**门面独立重算**，不抄递推量）
+result.relative_true_residual  # 每 RHS 的相对真残差
+result.converged_per_rhs       # 每 RHS bool
+result.per_rhs(i)              # → SolveResult（含 krylov_iterations / final_residual）
+result.solve_result()          # → 聚合 SolveResult（krylov_iterations = 实际块轮数）
+```
 
-**C++ 后端完全没有批量能力**：导出符号只收 `_fermion_out/_fermion_in` 单场指针
+- `operator` 必须有批量入口：`apply_batch` / `matvec_batch` / `block_apply` 任一，
+  或用 `BatchCallableOperator(batch_apply_fn=...)` 包一层。**`LinearOperator.apply()` 单独
+  不够**（契约上它是单场的），门面不猜。
+- `control` 是 **`pyqcu.api.MRHSControl`**（`pyqcu/api/config.py`，`SolverControl` 子类），
+  新增两个字段：`block_size`（`Optional[int]`，与实际 `b_batch.shape[0]` 不符时拒绝）与
+  `convergence_policy`（`"joint"` / `"per_rhs"`）。
+- `lock=` 是 `convergence_policy` 的显式覆盖；**与之矛盾时报错**，不静默覆盖。
+- 真残差是**门面自己重算**的（一次额外批量 matvec + 一次 `block_vdot`），
+  不信任求解器递推残差——这是"不声称未验证的东西"的唯一实现方式。
+- `diagnostics` 带 `solver_converged_mask` / `mask_mismatch_rhs`：当求解器自己的
+  收敛掩码与门面的独立重算不一致时，那一列会出现在 `mask_mismatch_rhs` 里。
+
+### 后端能力矩阵（fail-closed）
+
+| backend | batch matvec | `per_rhs` 锁定 | `variant="block"` | 行为 |
+|---|---|---|---|---|
+| `torch` | 是 | 是 | 是 | 支持 |
+| `cuda` | **否** | 否 | 否 | `MRHSNotSupportedError`，**不静默循环单源** |
+| `kupl` | **否** | 否 | 否 | 同上 |
+
+程序化读取：`pyqcu.solver.mrhs_backend_matrix()`（返回每后端一行）与
+`pyqcu.solver.mrhs_capabilities(backend)`（含 `.require(...)` / `.explain(...)`）。
+`pyqcu.api.models.BackendCapabilities` 新增能力位 **`block_krylov: bool`**，
+未声明时 `require("block_krylov")` 抛 `ValueError`（沿用既有 fail-closed 语义）。
+
+**CUDA/KUPL 为什么没有批量**：C++ ABI 只收 `_fermion_out`/`_fermion_in` 单场指针
 （`apply_clover_bistabcg.cu:6` 等 5 个入口同构）；`lattice_clover_bistabcg.h:276`
-用单基址 + `lat_4dim_SC` 偏移得到偶奇场，`_dot_mpi`（`:313`）只返回单标量；
-`grep num_src` 在 ABI 头与 Python define 中 0 命中。`multigrid.cu` 里的 `batch`
-是**格点**分块，与右端项批无关。
+用单基址 + `lat_4dim_SC` 偏移得到偶奇场；`_dot_mpi`（`:313`）只返回单标量；
+`grep num_src` 在 ABI 头与 Python define 中 **0 命中**。`multigrid.cu` 里的 `batch`
+是**格点**分块，与右端项批无关。所以"CUDA 批量"只能靠 N 次单源调用实现，
+而那会伪造一个批量计时、并掩盖请求的能力根本不存在 → 直接 `raise`。
+错误信息固定含 **"当前后端不支持批量，请用 backend='torch'"**。
 
-**若要真块 Krylov**，最小改造面是
-`pyqcu/torch/tools/_linalg.py`（新增 `block_vdot` 返回 B×B Gram）+ 
-`pyqcu/torch/solver/_krylov_drivers.py`（新增 `_block_bicgstab`，加收敛锁定）；
-ABI 侧只需把 `_PARAMS_SIZE_` 58→59 加一个 `_NUM_SRC_`——但
-`cpp/kupl/qcu/src/backend.cpp:36-37,68-69` 写死拷贝 58，属全局 ABI 改动。
+```python
+MRHSNotSupportedError          # 同时继承 NotImplementedError 与 ValueError
+                               # 捕获它再循环单源是**调用方**的显式决定，不是默认
+```
 
-**块内积已落地（2026-12-02）**：`block_vdot(a,b)` 返回 `[B,B]` Gram、单次 Allreduce；
-`block_norm_many(a)` 是其对角特化。这是真块 Krylov 的第一步，`_bistabcg_batch` 尚未切换到它。
+**CUDA/KUPL 的可行替代路径（已评估，未接入）**：`pyqcu/cuda/_multi_gpu.py` 的
+`build_schur_levels(batch_build=True)` → `give_null_vecs_mt(batch_matvec=...)` →
+`_schur_matvec_batch` / `_stencil_matvec_batch` 已具备**批量 matvec**
+（`batch_mv = lambda x: _schur_matvec_batch(op, x)`，`_multi_gpu.py:140`），
+只是这条批量链只服务 null-vector 逆迭代，没有被包成"给 N 个物理右端项求 N 个解"的
+入口；且它的内层批量求解器正是 `_bistabcg_batch`（下面的 MPI 缺陷）。
+要接入必须：① 把批量右端项的 halo/奇偶布局接进 `_schur_matvec_batch`；
+② 把内层换成 `block_bicgstab`（否则多 rank 下仍然错）。
+本轮**只评估不接入**。
+
+### `block_bicgstab` 的适用边界
+
+签名与返回（`pyqcu/torch/solver/_block_krylov.py:347`）：
+
+```python
+block_bicgstab(b, matvec_batch, tol=1e-6, max_iter=1000, atol=0.0, *,
+               if_rtol=True, lock=True, variant="block", rcond=1e-12,
+               reliable_update=None, comm=None, verbose=False, trace=None)
+    -> (x, iterations_per_rhs, converged_mask)
+```
+
+| 项 | `variant="diagonal"` | `variant="block"` |
+|---|---|---|
+| 系数 | 逐 RHS 标量（装成对角 `[a,a]`） | 真 `[a,a]` 矩阵（`rho`、`R~^H V`、`T^H T`、`T^H S` 全 Gram） |
+| 轨迹 | 与 B 次独立单源 BiCGStab **逐位相同** | 与单源不同（块间耦合） |
+| 每轮 Allreduce | 3 次（O(1) in B） | 3 次（O(1) in B） |
+| `reliable_update` 默认 | 0（关闭，保持逐位等价） | **20**（不开会假收敛） |
+| 宽谱（cond=1e4） | 收敛 | **不收敛** |
+| 生产默认 | **是** | 否，显式请求 |
+
+**宽谱不收敛是算法性质，不是 bug**：块 BiCGStab 没有残差极小化性质，块 `omega` 步
+（`omega = (T^H T)^{-1}(T^H S)`）只是在 `T` 张成的块空间上做正交投影，宽谱上解不出
+好的下降方向。实测（`test_block_krylov.py` V3f，cond=1e4 实对角谱、B=4、`max_iter=800`）：
+真残差 `2.27 / 2.55 / 0.693 / 0.346`（1 rank）/ `4.30e-01 4.66e-01 4.51e-01 2.32e-01`
+（早先 1 rank 运行），全部跑满 800 轮仍判未收敛。**不要**把它当"调参能修"的问题；
+良条件数算符上它是好的（V6 生产 6D 布局 34–35 轮，`rel < 1.6e-10`）——
+那也只是比保守路径（9 轮）**更慢**，所以生产默认仍是 `diagonal`。
+
+`reliable_update=0` 的块路径会**假收敛**（V2f：递归残差判据全 `False` 或提前收敛，
+真残差停在 `1e-7`~`1e-6`），所以块路径默认 20 轮做一次 `b − A x` 替换并重置块状态。
+
+### ⚠️ `_bistabcg_batch` 的 MPI 缺陷（已知问题，多 rank 下不要用）
+
+`pyqcu/torch/tools/_multigrid.py:417` 的 `_bistabcg_batch` **属禁改文件，缺陷未修**。
+它是**批内独立**求解器，且所有标量都是 **rank 局部**的：
+
+| 位置 | 代码 | 后果 |
+|---|---|---|
+| `:480-485` | `_vdot_batch` = `torch.einsum("Bk,Bk->B")` | 内积只做 rank 内求和，**0 次 Allreduce** |
+| `:432,474` | `torch.linalg.norm(...)` | 残差范数也是局部的 |
+| `:461-471` | `rho/beta/alpha/omega` 全由上述局部量导出 | 各 rank 走**不同**的系数 |
+| `:475` | `if bool((r_norm < conv_tol).all()): break` | `.all()` 只压**批维**，无 MPI 归约 → 各 rank 判停时机不同 |
+
+**实测（2 rank，`test_solve_mrhs.py` V4b–V4d）**：
+
+- V4b：`_bistabcg_batch` 全程 **0 次 Allreduce**（monkeypatch `_communicator` 计数）。
+- V4c：同一份代码在两个 rank 上分别跑，批量 matvec 调用次数 **6 vs 202**
+  （rank 局部 `r_norm` 只是全局范数的部分和）。生产 matvec
+  （`_schur_matvec_batch`）内部有 halo 交换，迭代数不同就等于集合调用次数失配
+  → 挂死或读到脏 halo。
+- V4d：局部内积算出的 `|alpha| = 4.0355` vs 全局 `9.0637`，相对差 **55.5%**。
+  这不是舍入误差。
+
+**所以：`_bistabcg_batch` 只在单 rank 上成立。多 rank 一律用 `block_bicgstab` /
+`solve_mrhs`（替代品，已 2 rank ALL PASS）。** 它的唯一真实调用点仍是
+`_multigrid.py:611`（`give_null_vecs_mt` 的逆迭代分支），生产入口
+`pyqcu/cuda/_multi_gpu.py:173-179`；那条路径的多 rank 正确性因此也**没有**保证——
+需要多 rank 建 null 向量时应显式换成 `block_bicgstab`，而不是相信旧路径。
+
+### V1–V4 实测（`data/tmp/quda-pyqcu/test_solve_mrhs.py`，真实运行）
+
+```bash
+OMP_NUM_THREADS=1 python3 data/tmp/quda-pyqcu/test_solve_mrhs.py            # 1 rank: ALL PASS
+OMP_NUM_THREADS=1 prterun -n 2 python3 data/tmp/quda-pyqcu/test_solve_mrhs.py  # 2 rank: ALL PASS
+```
+
+| 用例 | 配置 | 1 rank | 2 rank |
+|---|---|---|---|
+| **V1** `solve_mrhs(diagonal)` vs 4 次独立单源 `bistabcg` | `[4,96]` c128 HPD、`rtol=1e-8`、`per_rhs` | rel = `7.2e-16, 8.6e-16, 7.3e-16, 7.1e-16` | 同左（逐位相同） |
+| **V1b** 同上 vs 稠密精确解 | 同上 | `7.4e-09 … 5.2e-09` | 同左 |
+| **V1c** 每 RHS 迭代数 | 同上 | `(17, 18, 16, 18)`，`block_iterations=18` | 同左 |
+| **V1d** 每 RHS 真残差 / 阈值 | 同上 | `6.2e-8 … 7.5e-8` / `1.4e-7 … 1.6e-7` | `8.8e-8 … 1.1e-7` / `1.9e-7 … 2.2e-7` |
+| **V2** `variant="block"` 生产布局 `[4,2,4,4,4,2]` | f64、`rtol=1e-10`、`joint` | 34 轮收敛，真残差 `3.6e-10 … 1.2e-09`，vs 精确解 `4.6e-11 … 1.5e-10` | 35 轮，`4.8e-10 … 1.7e-09`，`4.5e-11 … 1.5e-10` |
+| **V2e** 同布局 `diagonal` | 同上 | **9 轮**，err `3.96e-16` | 同左 |
+| **V3** `backend='cuda'` / `'kupl'` | `_ExplodingOperator` 计数 | 抛 `MRHSNotSupportedError`，`operator.calls == 0` | 同左 |
+| **V4a** 2 rank 下 V1 | 同 V1 | （不适用） | rel `7.2e-16 … 7.1e-16` |
+| **V4a''** 各 rank 解/残差逐位一致 | 2 rank Allgather | （不适用） | `max|rank_i − rank_0| = 0.0` |
+| **V4b** `_bistabcg_batch` Allreduce 次数 | monkeypatch `_communicator` | 0 | **0** |
+| **V4c** `_bistabcg_batch` 各 rank 迭代数 | 域分解对角谱 | （不适用） | **6 vs 202** |
+| **V4d** 局部 vs 全局 `\|alpha\|` | 域分解手算 | （不适用） | `4.0355` vs `9.0637`，**差 55.5%** |
+
+`V4c`/`V4d` 是本轮把"`_bistabcg_batch` 的 MPI 缺陷"从断言变成**测量**的两个用例，
+不要删——它们是这份警告唯一的证据。
+
+`test_block_krylov.py`（块内核本身）同样 **1 rank 与 2 rank 各全 PASS**：
+
+```bash
+OMP_NUM_THREADS=1 python3 data/tmp/quda-pyqcu/test_block_krylov.py
+OMP_NUM_THREADS=1 prterun -n 2 python3 data/tmp/quda-pyqcu/test_block_krylov.py
+```
+
+2 rank 下的关键数字：V1a `rel=3.3e-16`、V2a `1.1e-08…1.4e-08`、
+V3a 锁定 `493` vs 联合 `1376`（2.79×）、V3f 块路径 800 轮后真残差
+`2.27/2.55/0.693/0.346`（未收敛，算法性质）、
+V4a `Allreduce = 1 + 3*rounds + 1`（`calls=8`，`rounds=2`）、
+V4d `B=1/2/4/8` 每轮恒 3 次、V5a/V5c Gram `max|diff| = 0.0`、
+V6a 生产布局 block `33–34` 轮 `err=1.30e-10`、V6b diagonal 9 轮 `err=3.96e-16`。
+
+### 仍未接入的部分
+
+`_bistabcg_batch` 本身没有切换到 `block_vdot`/`block_bicgstab`（禁改文件），
+ABI 层仍无 `_NUM_SRC_`（C++ 侧一次只能收单场）。`_multigrid.py:611` 的
+null-vector 逆迭代在多 rank 下仍走旧的 rank 局部路径。
+
+### 底座原语：`block_vdot` / `block_norm_many`
 
 实现在 `pyqcu/torch/tools/_linalg.py`（`block_vdot` / `block_norm_many` /
 `_allreduce_flat`），经 `pyqcu/tools/__init__.py` 惰性路由导出为 `pyqcu.tools.block_vdot` /
@@ -538,10 +690,12 @@ block_norm_many(a, *, comm=None)           # [B, ...] → B 个 float（取 Gram
 | V4 多维批 | `[3,4,5,6]`→`[3,3]`，`max abs diff = 1.8e-14`；`[4,2,2,3,3,2]`（PyQCU 真实 `[B,e,X,Y,Z,T/2]` 布局）→`[4,4]`，`0.0`；B=1 退化正确；非连续 transpose 视图正确；边界（B=0、内维 0、内维不匹配、无批维标量）均按预期返回或抛 `ValueError` |
 | V5 comm 回落 | 无 `_mpi_roll` 上下文时 `_communicator()` 确实回落到 `MPI.COMM_WORLD`（`is` 同一对象），不传 `comm` 直接调用结果正确 |
 
-**尚未接入**：`_bistabcg_batch`（`_multigrid.py:417`）仍用 `_vdot_batch`
-（`:480-485` 的 `einsum("Bk,Bk->B")`），所以当前批量求解仍是第 (c) 类"批内独立"。
-下一步才是把它换成 `block_vdot` 并加块正交化 + 收敛锁定。另外 ABI 层仍无 `_NUM_SRC_`，
-C++ 侧一次只能收单场。
+**接入状态（2026-12-02 更新）**：`_bistabcg_batch`（`_multigrid.py:417`）**仍**用
+`_vdot_batch`（`:480-485` 的 `einsum("Bk,Bk->B")`，禁改文件），所以它仍是第 (c) 类
+"批内独立"、且多 rank 下有 rank 局部标量缺陷（见上面「⚠️ `_bistabcg_batch` 的 MPI 缺陷」）。
+`block_vdot` 现在已被真正使用：`pyqcu/torch/solver/_block_krylov.py` 的
+`block_bicgstab` 全部标量都走它，`pyqcu/solver/_mrhs.py` 的 `solve_mrhs` 是它的公开门面。
+ABI 层仍无 `_NUM_SRC_`，C++ 侧一次只能收单场。
 
 ## tr_lanczos 的零模判据（2026-12-02）
 

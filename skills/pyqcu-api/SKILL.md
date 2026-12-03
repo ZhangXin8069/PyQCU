@@ -18,7 +18,7 @@ description: 当任务涉及 pyqcu.api、后端无关配置/结果/能力/资产
 | 文件 | 职责 |
 |---|---|
 | `pyqcu/api/models.py` | `LatticeGeometry`、`SolveResult`、`BackendCapabilities`、`AssetManifest`、残差/状态枚举 |
-| `pyqcu/api/config.py` | Krylov、CG、coarsening、MR、cycle、periodic correction 与 Legacy/Strict 配置 |
+| `pyqcu/api/config.py` | Krylov、CG、coarsening、MR、cycle、periodic correction 与 Legacy/Strict 配置；`MRHSControl`（多右端项：`block_size`、`convergence_policy`） |
 | `pyqcu/api/protocols.py` | `LinearOperator`、`TransferOperator`、`CoarseOperator`、`Smoother`、`KrylovDriver`、`MultigridHierarchy`、`PyQCUBackend` |
 | `pyqcu/api/operator.py` | `CallableLinearOperator` 与显式 `A†A` `NormalOperator` |
 | `pyqcu/api/native.py` | 原生整次 solve 的 `NativeSolve` 与 `WholeSolveKrylovDriver` |
@@ -31,7 +31,8 @@ description: 当任务涉及 pyqcu.api、后端无关配置/结果/能力/资产
 已经实现：
 
 - `LatticeGeometry` 与 full/parity 几何校验。
-- `SolverControl`、`BiCGStabControl`、`FGMRESControl`、`CGControl`。
+- `SolverControl`、`BiCGStabControl`、`FGMRESControl`、`CGControl`、`MRHSControl`。
+- `BackendCapabilities.block_krylov`（批量/块 Krylov 能力位，未声明时 `require` fail-closed）。
 - `CoarsenConfig`、`MRConfig`、`CycleConfig`、Legacy/Strict MG 组合配置。
 - `SolveResult`、`SolveStatus`、`ResidualScope`。
 - `BackendCapabilities.require()` 的 fail-closed 能力检查。

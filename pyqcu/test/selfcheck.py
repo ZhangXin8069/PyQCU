@@ -816,8 +816,8 @@ def _check_policy_constants() -> Check:
     expect("FORBIDDEN_IMPORT_PREFIXES",
            tuple(policy.FORBIDDEN_IMPORT_PREFIXES) == ("pyqcu.testing",),
            f"got {policy.FORBIDDEN_IMPORT_PREFIXES!r}")
-    expect("TIER0_RUNNERS", len(policy.TIER0_RUNNERS) == 19,
-           f"expected 19 entries, got {len(policy.TIER0_RUNNERS)}")
+    expect("TIER0_RUNNERS", len(policy.TIER0_RUNNERS) == 26,
+           f"expected 26 entries, got {len(policy.TIER0_RUNNERS)}")
     expect("TIER0_TAGS", tuple(policy.TIER0_TAGS) == tuple(policy.TIER0_RUNNERS),
            "TIER0_TAGS disagrees with TIER0_RUNNERS")
 
@@ -999,6 +999,60 @@ def _good_observation(case: Case) -> dict[str, Any]:
                "variant": case.tag.rsplit("/", 1)[-1]},
         "abi": {"count": 40, "set_match": True},
         "smoke": {"init_ok": True},
+        # 2026-12-02 additions.  These are *satisfiable* placeholders: the same
+        # "a gate that nothing can pass is a broken gate" check applies, so the
+        # values sit inside the documented threshold of each policy group.
+        "smear_dir_ignore": {
+            "su3": True,
+            "default_bitwise": True,
+            "normalized_bitwise": True,
+            "ignored_direction_dev": 0.0,
+            "active_direction_delta": 1e-3,
+            "three_vs_four_relative": 1.0,
+        },
+        "smear_parity": {
+            "su3": True,
+            "parity_deviation": 1e-12,
+            "flag_restored": True,
+            "smeared_delta": 1e-3,
+        },
+        "block_linalg": {
+            "hermitian_error": compare,
+            "gram_relative": compare,
+            "conjugate_relative": compare,
+            "diagonal_relative": compare,
+            "norm_relative": compare,
+        },
+        "laplacian": {
+            "periodic_relative": compare,
+            "anti_relative": 1.0,
+            "analytic_relative": 1e-12,
+            "rejects_unknown_backend": True,
+            "native_failures": 0,
+        },
+        "laplacian_eigen": {
+            "converged": True,
+            "info_complete": True,
+            "eigen_relative": 1e-5,
+            "orthonormality": 1e-7,
+            "periodic_zero": 1e-5,
+            "recomputed_residual": 1e-5,
+        },
+        "lanczos_atol": {
+            "legacy_bitwise": True,
+            "rejects_negative_atol": True,
+            "zero_mode_eigenvalue": 1e-4,
+            "zero_mode_residual": 1e-5,
+            "zero_mode_matvecs": 100,
+        },
+        "block_krylov": {
+            "diagonal_relative": 1e-5,
+            "single_block_relative": 1e-5,
+            "block_residual": solve,
+            "block_finite": True,
+            "block_converged": True,
+            "block_iterations_max": 12,
+        },
     }
     return dict(where[case.kind])
 
@@ -1053,7 +1107,7 @@ def _check_units_contract() -> Check:
     by_backend = {backend: sum(1 for case in units.CASES
                                if case.backend == backend)
                   for backend in policy.BACKENDS}
-    expected_backends = {"torch": 11, "cuda": 3, "kupl": 5}
+    expected_backends = {"torch": 18, "cuda": 3, "kupl": 5}
     if by_backend != expected_backends:
         problems.append(f"backend coverage {by_backend} != {expected_backends}")
 
@@ -1061,7 +1115,7 @@ def _check_units_contract() -> Check:
         return Check("units_contract", "FAIL", "; ".join(problems))
     return Check(
         "units_contract", "PASS",
-        f"{len(units.CASES)} cases: 11 torch, 5 kupl, 3 cuda; runners and "
+        f"{len(units.CASES)} cases: 18 torch, 5 kupl, 3 cuda; runners and "
         "gates match policy")
 
 

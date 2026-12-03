@@ -493,3 +493,80 @@ timeout --signal=TERM --kill-after=30s 1000s pytest -q .
   `git show <commit>:<path>` 读取。不得把历史 TeX 恢复到 `docs/`，也不得静默跳过。
 - `mg_cross_impl_parity.py` 的退出码旁路文件统一为 `*.exit_code.txt`；裸
   `*.exit_code` 不符合仓库 logs 扩展名规则。
+
+## 2026-12-02 新增 7 个 tier-0 用例（19 → 26）
+
+全部实跑通过（`--quick --backend cpu`，8×8×8×16，c64，`--repeat 1 --warmup 1`）：
+
+```bash
+data/tmp/venv-release/bin/python -m pyqcu.test --quick --backend cpu \
+  --only <tag> --repeat 1 --warmup 1
+```
+
+用 `--only` 逐个跑，不要跑全量 `--quick`（会超时）。`--quick` 已锁定
+`tier=0 / 8x8x8x16 / c64 / seed=42 / repeat=1`，所以不能与 `--repeat 2` 同用。
+
+| tag | 断言要点 | 实测（c64） |
+|---|---|---|
+| `torch/smear/stout-dir-ignore` | ① 不传 `dir_ignore` 与 `=4` **逐位**相同 ② `-1/5/99` 归一为 4 且逐位相同 ③ 被忽略方向 link 原样透传，偏差**必须恰为 0.0**（用阈值会漏掉 `c1=clamp(1e-15)` 的假旋转 ~1e-8）④ 其余方向真的动了 ⑤ **3D 必须不同于 4D** | `default_bitwise=True`, `normalized_bitwise=True`, `ignored_direction_dev=0`, `active_direction_delta=0.3840`, `three_vs_four_relative=0.1209` |
+| `torch/smear/stout-npu-parity` | `force_use_npu` 复分割分支与标准分支逐位一致（把 `pyqcu/testing/npu/conftest.py` 的断言搬进正式端口，安装用户也能验证） | `parity_deviation=0`, `flag_restored=True`, `smeared_delta=0.4170` |
+| `torch/tools/block-vdot` | Hermitian 误差；`G = <a_i,b_j>` 全矩阵（含**非对角元**）；`G(a,b)=G(b,a)^H`；对角 vs `vdot_many`；`block_norm_many` vs `norm_many` | `hermitian_error=2.4e-9`, `gram_relative=8.9e-7`, `conjugate_relative=2.0e-7`, `diagonal_relative=5.2e-7`, `norm_relative=1.9e-7` |
+| `torch/tools/laplacian-matvec` | 常数色向量在周期下 `‖Ax‖=0`；**反周期下 `‖Ax‖>0`**（证明 `boundary_phase` 真的生效而非被忽略）；反周期平面波复现解析 `4 sin²(p/2)`；未知 backend 抛 `ValueError`；native 只探绑定不进入（`applyLaplacianQcu` 未初始化会 `MPI_ABORT` 整个进程） | `periodic_relative=0`, `anti_relative=1.0`, `analytic_relative=1.19e-6`, `measured=analytic=0.152241`, `rejects_unknown_backend=True`, `native_failures=0` |
+| `torch/solver/laplacian-eigen` | 与解析谱 `3·4sin²(π/2L)` 比对；正交归一；`info` 15 字段齐全；独立重算 `‖Av-λv‖/|λ|`；周期零模 | `eigen_relative=7.3e-6`, `recomputed_residual=1.3e-5`, `orthonormality=6.0e-8`, `periodic_zero=3.4e-7`, `converged=True` |
+| `torch/solver/lanczos-atol` | `atol=None` 与 `atol=0.0` 与旧行为**逐位**一致；零模算符在 `atol` 下**能在预算内终止**；负 `atol` 抛 `ValueError` | `legacy_bitwise=True`, `rejects_negative_atol=True`, `zero_mode_eigenvalue=1.8e-7`, `zero_mode_residual=8.9e-4`, `zero_mode_matvecs=22`, `atol=1e-3` |
+| `torch/solver/block-krylov` | `diagonal` 变体复现 B 次单源 `bistabcg`；`block` 变体真残差落在 solver 门内、结果有限、迭代数 >0；B=1 的 `block` 折叠回单源 | `diagonal_relative=1.6e-6`, `single_block_relative=1.6e-6`, `block_residual=9.99e-7`, `block_finite=True`, `block_iterations_max=47` |
+
+### 修复的 3 个判据/runner 缺陷（重要教训）
+
+复核这一批用例时发现三处**用例侧**缺陷（产品代码 `pyqcu/torch/**` 与 `cpp/**` 无问题）：
+
+1. **`laplacian-matvec` 的 `analytic_relative` 原写 `<= 1e-10`** —— tier-0 默认是 **c64**，
+   `eps32 = 1.19e-7`，实测 `1.194e-06`（roll 与乘法序列的累积舍入）。**1e-10 在 c64 上不可达**。
+   改为 `{"le": "compare"}`（c64 1e-5 / c128 1e-10，随 dtype 走）。
+
+2. **`block-krylov` 的 `per_rhs()` 用错了被减数** —— 原实现是 `‖A x − x‖`，
+   本应是 `‖A x − b‖`。这个 bug 让 `block_residual` 恒为 ~4.2，
+   于是有人把门从 `{"le": "solve"}` 降成 `block_finite`（恒真、捕获不了回归）。
+   **根因不是"块 BiCGStab 没有残差极小化性质"**：修正被减数后实测 `block_residual = 9.99e-07`，
+   完全落在 solver 门内。已恢复 `{"le": "solve"}` 门。
+
+3. **`lanczos-atol` 的 matvec 计数跨 `--warmup/--repeat` 累加** —— `_measure()` 会重跑
+   `warmup+repeat` 次，而计数器从不复位，`zero_mode_matvecs` 于是报 `(warmup+repeat)×单次`，
+   **指标随计时参数漂移**（`--warmup 1 --repeat 1` → 802）。已改为在计时闭包里对
+   **最后一次调用**取增量。同时 `atol` 默认值原硬编码 `1e-6`（f64 常数），在 c64 上不可达，
+   导致求解器烧完 400 次预算仍无法验证收敛；改为按 dtype 取
+   `policy.tolerance(dtype, "solve")`（c64 1e-3 / c128 1e-6），与 `zero_mode_residual` 门同源。
+   修好后实测 **22 次 matvec**，门收紧为 `< 200`（原为掩盖问题而放宽到 `< 2000`，
+   那样连"预算耗尽 401"都放行）。
+
+### 另一处：selfcheck 的 `_good_observation()` 缺 `block_finite`
+
+`pyqcu/test/selfcheck.py` 的 `_good_observation()` 是"每个 kind 一份可满足的合成观测"，
+用于断言**没有恒假的门**（satisfies-nothing gate）。`block_krylov` 那份漏了 `block_finite`，
+导致 `--check` 报 `units_contract FAIL: block_finite: missing observation`。已补齐。
+
+**教训**：写 tier-0 判据必须先跑一次拿到真实量级；但更要紧的是**先确认指标本身算对了**。
+第 2、3 条最初都被误判成"算法性质/判据过严"，实际是 runner 里的实现 bug——
+放宽门槛只是把 bug 藏起来。复核一个失败用例时，顺序应是：
+先验算指标定义 → 再验算门限量级 → 最后才考虑放宽。
+
+### 断言质量抽查（变异测试）
+
+对 5 个新门做了变异测试（`evaluate_expect` + 构造的假观测），13 个变异体全部被捕获：
+
+| 变异 | 被哪个门捕获 |
+|---|---|
+| `boundary_phase` 被忽略 → `anti_relative=0` | `anti_relative > 0` ✅ |
+| 解析本征值算错 | `analytic_relative` ✅ |
+| 3D 结果 == 4D（原样返回输入） | `three_vs_four_relative > 1e-2` ✅ |
+| 被忽略方向上出现 ~1e-8 假旋转 | `ignored_direction_dev == 0.0` ✅ |
+| 完全没做 smearing | `active_direction_delta > 0` ✅ |
+| Gram 只算对角、非对角错 | `gram_relative` ✅ |
+| Gram 非 Hermitian | `hermitian_error` ✅ |
+| `atol` 预算耗尽（401 matvec） | `zero_mode_matvecs < 200` ✅ |
+| `atol=None` 旧路径被改动 | `legacy_bitwise` ✅ |
+| 负 `atol` 被接受 | `rejects_negative_atol` ✅ |
+| 残差仍用 `A x − x`（旧 bug） | `block_residual <= solve` ✅ |
+| 解出现 NaN/Inf | `block_finite` ✅ |
+
+复核命令：`python -m pyqcu.test --check` → 20/20 通过。

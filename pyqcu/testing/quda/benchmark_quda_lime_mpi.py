@@ -168,6 +168,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--solution-output", default=None,
         help="optional canonical HDF5 solution output gathered by rank 0",
     )
+    parser.add_argument(
+        "--allow-shared-device", action="store_true",
+        help=(
+            "permit more ranks per host than visible devices (e.g. one DCU "
+            "under a --gres=dcu:1 QOS cap) by folding the rank->device map into "
+            "range and sharing a single device; without it the benchmark still "
+            "requires one visible device per rank"
+        ),
+    )
     return parser
 
 
@@ -704,13 +713,16 @@ def _distribute_global_rhs(
     return np.ascontiguousarray(local_rhs), dict(shared["metadata"])
 
 
-def _configure_cuda_device(comm: Any) -> dict[str, Any]:
+def _configure_cuda_device(
+    comm: Any, allow_shared_device: bool = False,
+) -> dict[str, Any]:
     """Set the rank-local CUDA device before the first ``import pyquda``."""
     from mpi4py import MPI
     array_backend = _load_array_backend()
 
     shared_comm = comm.Split_type(MPI.COMM_TYPE_SHARED)
     local_rank = int(shared_comm.Get_rank())
+    shared_size = int(shared_comm.Get_size())
     if _array_backend_name() == "torch":
         device_count = int(array_backend.cuda.device_count())
     else:
@@ -718,6 +730,18 @@ def _configure_cuda_device(comm: Any) -> dict[str, Any]:
     if device_count <= 0:
         raise BenchmarkFailure("CUDA reports no visible devices")
     effective_device = local_rank
+    shared_device = False
+    if allow_shared_device and device_count < shared_size:
+        # Fewer visible devices than ranks on this host (e.g. the AC9R QOS cap
+        # of --gres=dcu:1).  Fold the rank->device map back into range and let
+        # the driver time-slice one card across all local ranks.
+        effective_device = local_rank % device_count
+        shared_device = True
+        # Both QUDA (comm_init_common) and pyquda_comm.initDevice() abort on a
+        # rank->device map that runs past the visible device count unless this
+        # switch is set: they read it as the "device sharing is allowed" flag
+        # and modulo the rank, so it must be set before ``import pyquda``.
+        os.environ["QUDA_ENABLE_MPS"] = "1"
     mps_enabled = os.environ.get("QUDA_ENABLE_MPS") == "1"
     if effective_device >= device_count:
         raise BenchmarkFailure(
@@ -729,13 +753,19 @@ def _configure_cuda_device(comm: Any) -> dict[str, Any]:
         array_backend.cuda.set_device(effective_device)
     else:
         array_backend.cuda.Device(effective_device).use()
-    return {
+    record = {
         "local_rank": local_rank,
         "device": effective_device,
         "visible_device_count": device_count,
         "mps_enabled": mps_enabled,
         "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
     }
+    # Only emitted on the opt-in path so the default (one device per rank)
+    # report keeps exactly the historical key set.
+    if allow_shared_device:
+        record["shared_device"] = shared_device
+        record["shared_local_size"] = shared_size
+    return record
 
 
 def _gpu_info(array_backend: Any, device: int) -> dict[str, Any]:
@@ -1044,16 +1074,18 @@ def _build_fields(
     if hasattr(core, "LatticeInfo"):
         array_backend = _load_array_backend()
         info = core.LatticeInfo(list(metadata.lattice_xyzt), 1, 1.0)
-        field_dtype = np.dtype(local_rhs.dtype)
-        # The pinned PyQuda field constructors only reshape backend arrays.  Keep
-        # the complex128 even/odd conversion for layout accuracy, then restore
-        # the requested c64/c128 storage dtype before QUDA sees the pointers.
+        # PyQuda's host field contract is complex128 only: every host buffer
+        # reaches QUDA through pyquda_comm.pointer._NDArray, which rejects
+        # anything but <i4/<f8/<c16, and QudaGaugeParam.cpu_prec /
+        # QudaInvertParam.cpu_prec are pinned to QUDA_DOUBLE_PRECISION
+        # (pyquda/dirac/general.py: precision_cpu).  c64 is a *device* precision
+        # and must only appear in cuda_prec, never in the host storage dtype.
         parity_gauge = info.evenodd(
-            global_qdp_gauge.astype(np.complex128), True,
-        ).astype(field_dtype, copy=False)
+            global_qdp_gauge.astype(np.complex128, copy=False), True,
+        ).astype(np.complex128, copy=False)
         parity_rhs = info.evenodd(
-            qdp_rhs.astype(np.complex128), False,
-        ).astype(field_dtype, copy=False)
+            qdp_rhs.astype(np.complex128, copy=False), False,
+        ).astype(np.complex128, copy=False)
         if _array_backend_name() == "torch":
             device_gauge = array_backend.from_numpy(parity_gauge).to("cuda")
             device_rhs = array_backend.from_numpy(parity_rhs).to("cuda")
@@ -1152,10 +1184,24 @@ def _build_dirac(
             precondition=device_precision,
             eigensolver=device_precision,
         )
-        # In PyQuda, cpu_prec also controls the element type of QDP-order
-        # gauge input, even when gauge_param.location is CUDA.  Keep it aligned
-        # with the backend array dtype rather than the legacy CPU default.
-        dirac.gauge_param.cpu_prec = device_precision
+        # PyQuda pins both QudaGaugeParam.cpu_prec and QudaInvertParam.cpu_prec
+        # to QUDA_DOUBLE_PRECISION (pyquda/dirac/general.py: precision_cpu) and
+        # that is also the only host dtype pyquda_comm.pointer._NDArray accepts
+        # for complex data (<c16).  Do not demote it to the device precision.
+        if int(dirac.gauge_param.cpu_prec) != int(
+                QudaPrecision.QUDA_DOUBLE_PRECISION):
+            raise BenchmarkFailure(
+                "PyQuda set gauge_param.cpu_prec to "
+                f"{_enum_name(dirac.gauge_param.cpu_prec, QudaPrecision)}; "
+                "the host gauge buffer is always complex128")
+        if int(dirac.invert_param.cpu_prec) != int(
+                QudaPrecision.QUDA_DOUBLE_PRECISION):
+            raise BenchmarkFailure(
+                "PyQuda set invert_param.cpu_prec to "
+                f"{_enum_name(dirac.invert_param.cpu_prec, QudaPrecision)}; "
+                "the host fermion buffer is always complex128")
+        dirac.gauge_param.cpu_prec = QudaPrecision.QUDA_DOUBLE_PRECISION
+        dirac.invert_param.cpu_prec = QudaPrecision.QUDA_DOUBLE_PRECISION
     else:
         for name in (
             "cuda_prec",
@@ -1505,7 +1551,7 @@ def _config_payload(
 ) -> dict[str, Any]:
     local_lattice = _validate_geometry(mpi_size, args.lat, args.grid)
     kappa = kappa_from_mass(mass)
-    return {
+    payload = {
         "gauge": str(metadata.path),
         "global_lattice_xyzt": list(args.lat),
         "process_grid_xyzt": list(args.grid),
@@ -1532,6 +1578,11 @@ def _config_payload(
         "no_mma": bool(args.no_mma),
         "use_init_guess": False,
     }
+    # Only recorded when the opt-in switch is used, so the default (one device
+    # per rank) config stays byte-identical to previous reports.
+    if getattr(args, "allow_shared_device", False):
+        payload["allow_shared_device"] = True
+    return payload
 
 
 def _phase_samples(rank_records: Sequence[Mapping[str, Any]], phase: str) -> list[dict[str, Any]]:
@@ -1667,7 +1718,10 @@ def _run_benchmark(
     coord = _process_coord(rank, grid)
 
     device_record = _collective_guard(
-        comm, "select_cuda_device", lambda: _configure_cuda_device(comm),
+        comm, "select_cuda_device",
+        lambda: _configure_cuda_device(
+            comm, allow_shared_device=bool(
+                getattr(args, "allow_shared_device", False))),
     )
     modules = _collective_guard(comm, "import_pyquda", _load_pyquda_modules)
     (pyquda, core, LatticeFermion, LatticeGauge, cb2, enum_quda,

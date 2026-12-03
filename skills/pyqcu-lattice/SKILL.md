@@ -114,6 +114,48 @@ Strict 侧另有 `60..79`（`_SET_PTRS_STRICT_COARSE_BASE_` + stride 4）与 `80
 `set_ptrs[81..98]` 经字面量实测（全库只用到 `0 1 29 60 62 63 80 99 100 109`）
 确认未被认领，是安全区。
 
+
+### `set_ptrs` 通道为何是 INACTIVE：证据链（2026-12-03 完整核实）
+
+这不是"漏了一行"，而是**通道在三个环节都被有意或无意截断**：
+
+| 环节 | 位置 | 现状 |
+|---|---|---|
+| 1. `applyInitQcu` 拿到 `_set_ptrs` | `apply_init.cpp:12` | ✅ 收到，并转成 `table`（`:24`） |
+| 2. `register_lattice_set` 收到 `set_ptrs` | `lattice_cpu.cpp:862` | ✅ 收到，用于 registry 的 key |
+| 3. **`make_lattice_set(params, argv)`** | `lattice_cpu.cpp:864` | ❌ **丢弃 `set_ptrs`** |
+| 4. `LatticeSet` 构造 | `backend.cpp:17` | ❌ 签名只有 `(params, argv)` |
+| 5. `make_geometry(params)` | `backend.cpp:34` | ❌ 只传 `params` |
+
+即：`applyInitQcu` → registry 拿到了表，但**构造 `LatticeSet` 时表被丢掉了**，
+所以 `make_geometry` 永远看到 `set_ptrs == nullptr`。
+
+**要打通需要改 3 处签名**（`make_lattice_set`、`create_lattice_set<T>`、
+`LatticeSet` 构造），属连锁改动；当前实现选择**不打通**，只保留环境变量通道。
+
+### 因此：环境变量是唯一生效通道，且它是完整的
+
+`lattice_geometry.cpp:33-69` 的 `read_boundary_phase()` 优先级：
+`set_ptrs[81..84]`（当前恒为 nullptr，永不生效）→ **`KUPL_BOUNDARY_PHASE="px,py,pz,pt"`** → 全 +1。
+
+实测（`data/tmp/quda-pyqcu/test_boundary_phase.py --precision c64`，11/12 PASS）：
+
+```
+V1b: periodic vs numpy reference           rel=9.543e-08   PASS
+V2 : p_t=-1 changes result                 max|diff|=9.061  PASS
+V2b: p_t=-1 vs QUDA-style negated last-t   rel=9.362e-08   PASS
+V2c-x/y/z: 各空间方向独立生效              rel≈9.4e-08     PASS
+V3 : 4D Wilson, 单位 gauge, 常数旋量
+     ‖Dψ‖_periodic=0.0000  ‖Dψ‖_anti_t=2.8284             PASS
+V4 : gamma5-厄米性 p_t=-1                  rel=2.274e-07   PASS
+V5 : 全反周期 vs 全取负link                rel=9.452e-08   PASS
+V1 : NOT RUN（缺 --baseline-library）       ——            FAIL(非缺陷)
+```
+
+**V3 是最硬的判据**：4D 无质量 Wilson 算符在单位 gauge 下，
+周期边界时常数旋量是**精确零模**（`‖Dψ‖ = 0`），反周期时 `‖Dψ‖ = 2.8284`。
+这条不依赖任何参考实现，纯解析。
+
 ### 引入相位的最小设计（推荐候选）
 
 **在几何层加 `boundary_phase[4]`**（KUPL 侧已实现，见 `lattice_geometry.h` 的

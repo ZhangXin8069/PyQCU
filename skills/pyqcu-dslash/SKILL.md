@@ -127,3 +127,49 @@ functions fall back to `1.0`, `make_clover` raises. Applies to `give_wilson`,
 - **Never** use `self.sitting` (an object) as a truthy check; use `self.sitting.clover_term is not None`
 - **Never** loop `torch.linalg.inv` per-site; use batched inversion (permute to batch dim, invert all at once, permute back)
 - **Never** add `MPI.Barrier()` before/after blocking `Sendrecv` — it's redundant and slows down execution
+
+## 四方向边界相位（Torch 4D，2026-12-03 实测通过）
+
+### API
+
+`pyqcu.torch.dslash._wilson.give_wilson(...)` 与 `_operator.operator.__init__`
+都接受两个等价参数：
+
+```python
+give_wilson(src, U, kappa=k, boundary_phase=[1, 1, 1, -1])
+give_wilson(src, U, kappa=k, t_boundary=-1)      # 等价写法
+```
+
+解析函数 `normalize_boundary_phase(boundary_phase, t_boundary)`（`_wilson.py:10`）
+把两者统一成 4 元组，**采用 QUDA/MILC 的 `boundary_phase[4]` 约定**：
+一维对应一个方向 `(x, y, z, t)`，`-1` 表示**全局**反周期。
+
+```python
+normalize_boundary_phase(None)            -> (1.0, 1.0, 1.0, 1.0)
+normalize_boundary_phase([1,1,1,-1])      -> (1.0, 1.0, 1.0, -1.0)
+normalize_boundary_phase(None, -1)        -> (1.0, 1.0, 1.0, -1.0)
+```
+
+### 实测（`4^4×8`，单位 gauge，c64）
+
+| 判据 | 结果 | 判定 |
+|---|---|---|
+| V1 默认 与 `t_boundary=+1` 逐位相同 | `0.0` | 默认路径不变 ✓ |
+| V2 `t_boundary=-1` 改变结果 | `0.9011` | 相位生效 ✓ |
+| V3 `t_boundary=-1` == `boundary_phase=[1,1,1,-1]` | `0.0` | 两种写法等价 ✓ |
+| V4 全反周期 `[-1,-1,-1,-1]` | `1.8864` | 各方向独立 ✓ |
+| **V5 零模判据** | 周期 `‖Dψ‖=0.0`<br>反周期 `‖Dψ‖=0.25` | **通过** ✓ |
+
+**V5 是最硬的判据**：单位 gauge 下常数旋量在**周期**边界是精确零模（`‖Dψ‖ = 0`），
+反周期时非零。不依赖任何参考实现。
+
+### 与 KUPL 的一致性
+
+KUPL 侧用环境变量 `KUPL_BOUNDARY_PHASE="px,py,pz,pt"`，Torch 侧用函数参数，
+**语义相同**（都是全局反周期）。两者都用 V5 零模判据验证过。
+
+### 注意
+
+- `boundary_phase` 与 `t_boundary` 同时给出且矛盾时会抛错（由
+  `normalize_boundary_phase` 校验），不会静默覆盖。
+- 相位只作用于**全局**边界；MPI 分域时的 rank 间 hop 不受影响。

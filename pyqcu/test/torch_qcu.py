@@ -2049,6 +2049,777 @@ def run_mg_strict(*args: Any, **kwargs: Any) -> Dict[str, Any]:
     return _finish(observations, started)
 
 
+def _requirements_unavailable(error: BaseException) -> bool:
+    """True when ``error`` means "this native backend is not built here".
+
+    The three native probes of :mod:`pyqcu.torch.tools._laplacian` fail in
+    different ways depending on what is missing: ``ImportError`` (no python
+    binding), ``OSError`` (the shared object cannot be loaded), ``AttributeError``
+    (the Cython bridge exists as an empty namespace), ``RuntimeError`` (the
+    binding refuses to initialise).  Those are environmental and must not be
+    reported as a numerical failure; anything else is a defect and is.
+    """
+    return isinstance(error, (ImportError, OSError, AttributeError,
+                              RuntimeError))
+
+
+def run_smear_stout_dir_ignore(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/smear/stout-dir-ignore``: QUDA ``stoutDim=3`` compatibility.
+
+    ``stout_smear(dir_ignore=mu)`` must behave exactly like QUDA's ``stoutDim``:
+    the ignored direction neither enters the staple sum nor gets updated, while
+    every other direction is smeared normally.  Four independent properties are
+    measured because each one alone is satisfiable by a wrong implementation:
+
+    * ``default_bitwise`` -- omitting ``dir_ignore`` is bit-identical to ``4``;
+    * ``normalized_bitwise`` -- ``-1``/``5``/``99`` normalise to ``4`` (QUDA
+      ``lib/gauge_stout.cpp:18``), again bit-identically;
+    * ``ignored_direction_dev`` -- the ignored links are the *input* links, so
+      the deviation must be exactly zero (a threshold would hide the ~1e-8 fake
+      rotation that ``c1 = clamp(1e-15)`` produces when the direction is only
+      "not updated" implicitly);
+    * ``active_direction_delta``/``three_vs_four_relative`` -- the other
+      directions really moved and 3D differs from 4D, so "return the input
+      unchanged" cannot pass.
+
+    ``nstep=2`` is used so the per-step ``U_keep`` bookkeeping is exercised: the
+    second step must pass through the *first step's* ignored links, not the
+    original field.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch, lattice, smear = modules.torch, modules.lattice, modules.smear
+    nstep = int(_get(config.options, "nstep", 2, ("steps",)))
+    rho = float(_get(config.options, "rho", 0.12, ()))
+    su3_tol = float(_get(config.options, "su3_tol", 1e-3, ("su3_tolerance",)))
+    ignored = int(_get(config.options, "dir_ignore", 3, ("ignored_direction",)))
+    if not 0 <= ignored <= 3:
+        raise ValueError(f"dir_ignore must be 0..3, got {ignored!r}")
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        gauge = _gauge_field(config, torch, lattice)
+        samples, four_d = _measure(
+            config,
+            lambda: smear.stout_smear(U=gauge, nstep=nstep, rho=rho,
+                                      dir_ignore=4))
+        legacy = smear.stout_smear(U=gauge, nstep=nstep, rho=rho)
+        three_d = smear.stout_smear(U=gauge, nstep=nstep, rho=rho,
+                                    dir_ignore=ignored)
+        normalized = {
+            value: smear.stout_smear(U=gauge, nstep=nstep, rho=rho,
+                                     dir_ignore=value)
+            for value in (-1, 5, 99)
+        }
+        default_bitwise = bool(torch.equal(legacy, four_d))
+        normalized_bitwise = all(bool(torch.equal(four_d, other))
+                                 for other in normalized.values())
+        ignored_direction_dev = float(
+            (three_d[:, :, ignored] - gauge[:, :, ignored]).abs().max())
+        active_direction_delta = max(
+            float((three_d[:, :, mu] - gauge[:, :, mu]).abs().max())
+            for mu in range(4) if mu != ignored)
+        three_vs_four_relative = _relative(torch, three_d, four_d)
+        su3 = bool(lattice.check_su3(three_d, tol=su3_tol, verbose=False))
+        su3_four = bool(lattice.check_su3(four_d, tol=su3_tol, verbose=False))
+        smeared_norm = _norm(torch, three_d)
+        gauge_norm = _norm(torch, gauge)
+
+    observations = _base(config, torch, "torch/smear/stout-dir-ignore")
+    observations.update(_timing(samples))
+    observations.update(
+        smear="stout",
+        nstep=nstep,
+        rho=rho,
+        dir_ignore=ignored,
+        dir_ignore_normalized=(-1, 99, 5, 4),
+        su3=su3,
+        su3_four_dimensional=su3_four,
+        su3_tolerance=su3_tol,
+        default_bitwise=default_bitwise,
+        normalized_bitwise=normalized_bitwise,
+        ignored_direction_dev=ignored_direction_dev,
+        active_direction_delta=active_direction_delta,
+        three_vs_four_relative=three_vs_four_relative,
+        max_abs_error=float((three_d - four_d).abs().max()),
+        gauge_norm=gauge_norm,
+        smeared_norm=smeared_norm,
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_smear_stout_npu_parity(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/smear/stout-npu-parity``: the NPU complex-split branch, portable.
+
+    This is the :func:`pyqcu.testing.npu.conftest._check_stout_npu_parity`
+    assertion moved into the shipped port: ``pyqcu/testing/**`` is *not* in the
+    sdist, so an installed user could not run it before.  The bug it guards
+    against (2026-12-02) treated ``f2`` like ``f1`` (negating the real part) in
+    the ``force_use_npu`` branch, producing a wrong ``exp(iQ)`` at every site
+    with ``c0 < 0`` -- roughly half the sites for a real staple.
+
+    The two branches are forced with ``pyqcu.torch.smear._stout.force_use_npu``
+    around one call each (no NPU required: the flag selects the split code path
+    on any device), so this is a genuine bit-parity check on CPU.  ``flag_restored``
+    proves the probe does not leak the flag into later cases in the same process.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch, lattice, smear = modules.torch, modules.lattice, modules.smear
+    from pyqcu.torch.smear import _stout as stout_module
+
+    nstep = int(_get(config.options, "nstep", 2, ("steps",)))
+    rho = float(_get(config.options, "rho", 0.125, ()))
+    su3_tol = float(_get(config.options, "su3_tol", 1e-3, ("su3_tolerance",)))
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        # Random SU(3) field built through the exponential map, exactly as the
+        # original conftest probe: eig() of an anti-Hermitian traceless matrix
+        # gives a unitary, determinant-one link without projecting a Gaussian.
+        shape = (4,) + tuple(config.lattice) + (3, 3)
+        generator = torch.Generator(device="cpu").manual_seed(config.seed)
+        herm = torch.randn(*shape, dtype=torch.complex128, generator=generator)
+        herm = (herm + herm.conj().transpose(-1, -2)) / 2
+        eye = torch.eye(3, dtype=torch.complex128)
+        traceless = (herm - eye * torch.diagonal(herm, dim1=-2, dim2=-1)
+                     .sum(-1)[..., None, None] / 3)
+        values, vectors = torch.linalg.eig(1j * traceless)
+        gauge = ((vectors * torch.exp(values)[..., None, :])
+                 @ torch.linalg.inv(vectors)).to(config.dtype)
+        gauge = gauge.permute(5, 6, 0, 1, 2, 3, 4).contiguous().to(config.device)
+
+        saved = stout_module.force_use_npu
+        try:
+            stout_module.force_use_npu = False
+            samples, reference = _measure(
+                config,
+                lambda: smear.stout_smear(gauge.clone(), nstep=nstep, rho=rho))
+            stout_module.force_use_npu = True
+            emulated = smear.stout_smear(gauge.clone(), nstep=nstep, rho=rho)
+        finally:
+            stout_module.force_use_npu = saved
+        flag_restored = bool(stout_module.force_use_npu is saved)
+
+        parity_deviation = float((emulated - reference).abs().max())
+        reference_scale = float(reference.abs().max()) or 1.0
+        parity_relative = parity_deviation / reference_scale
+        smeared_delta = _relative(torch, reference, gauge)
+        su3 = bool(lattice.check_su3(reference, tol=su3_tol, verbose=False))
+        su3_emulated = bool(lattice.check_su3(emulated, tol=su3_tol,
+                                              verbose=False))
+        gauge_norm = _norm(torch, gauge)
+
+    observations = _base(config, torch, "torch/smear/stout-npu-parity")
+    observations.update(_timing(samples))
+    observations.update(
+        smear="stout",
+        branch="npu_complex_split",
+        nstep=nstep,
+        rho=rho,
+        su3=su3,
+        su3_emulated=su3_emulated,
+        su3_tolerance=su3_tol,
+        parity_deviation=parity_deviation,
+        parity_relative=parity_relative,
+        parity_tolerance=1e-6,
+        flag_restored=flag_restored,
+        smeared_delta=smeared_delta,
+        gauge_norm=gauge_norm,
+        reference_norm=_norm(torch, reference),
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_tools_block_vdot(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/tools/block-vdot``: the block Gram and its derived norms.
+
+    ``block_vdot(a, b)`` must equal the explicit ``G[i, j] = <a_i, b_j>`` matrix
+    (``vdot_many`` only gives the diagonal and cannot couple RHS), must be
+    Hermitian when ``b is a``, and must obey ``G(a, b) = G(b, a)^H``.  The norms
+    ``block_norm_many`` derives from its diagonal must equal ``norm_many``.  The
+    point of the block API is one collective instead of ``B^2``; the numbers may
+    not change to get it.
+
+    Operands use the production parity-half layout ``[B, e, colour, X, Y, Z,
+    T/2]`` so a shape/stride mistake in the flattening shows up here.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch = modules.torch
+    from pyqcu.torch.tools import _linalg as linalg
+
+    batch = int(_get(config.options, "block", 4, ("batch", "nvec")))
+    if batch < 2:
+        raise ValueError(f"block must be >= 2 to exercise off-diagonal "
+                         f"entries, got {batch!r}")
+    extents = tuple(int(value) // 2 for value in config.lattice)
+    shape = (batch, 2, 3, *extents)
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        generator = torch.Generator(device="cpu").manual_seed(config.seed)
+        a = torch.complex(
+            torch.randn(shape, generator=generator, dtype=torch.float32),
+            torch.randn(shape, generator=generator, dtype=torch.float32),
+        ).to(dtype=config.dtype, device=config.device)
+        b = torch.complex(
+            torch.randn(shape, generator=generator, dtype=torch.float32),
+            torch.randn(shape, generator=generator, dtype=torch.float32),
+        ).to(dtype=config.dtype, device=config.device)
+
+        samples, gram = _measure(config, lambda: linalg.block_vdot(a, b))
+        gram_self = linalg.block_vdot(a)
+        gram_swapped = linalg.block_vdot(b, a)
+
+        # Independent reference: one explicit inner product per pair.
+        flat_a = a.reshape(batch, -1)
+        flat_b = b.reshape(batch, -1)
+        reference = torch.stack([
+            torch.stack([torch.vdot(flat_a[i], flat_b[j])
+                         for j in range(batch)])
+            for i in range(batch)])
+
+        def _relative_matrix(left: Any, right: Any) -> float:
+            scale = float(right.abs().max())
+            if scale == 0.0:
+                return float(left.abs().max())
+            return float((left - right).abs().max()) / scale
+
+        hermitian_error = _relative_matrix(
+            gram_self, gram_self.conj().transpose(0, 1))
+        gram_relative = _relative_matrix(gram, reference)
+        conjugate_relative = _relative_matrix(gram.conj().transpose(0, 1),
+                                              gram_swapped)
+        diagonal_relative = _relative_matrix(
+            torch.diagonal(gram),
+            torch.tensor(linalg.vdot_many([(a[i], b[i])
+                                           for i in range(batch)]),
+                         device=gram.device))
+        block_norms = linalg.block_norm_many(a)
+        plain_norms = linalg.norm_many([a[i] for i in range(batch)])
+        norm_scale = max(plain_norms) or 1.0
+        norm_relative = max(abs(x - y)
+                            for x, y in zip(block_norms, plain_norms)) / norm_scale
+        gram_shape = list(gram.shape)
+        gram_norm = _norm(torch, gram)
+
+    observations = _base(config, torch, "torch/tools/block-vdot")
+    observations.update(_timing(samples))
+    observations.update(
+        block=batch,
+        block_shape=list(shape),
+        gram_shape=gram_shape,
+        hermitian_error=hermitian_error,
+        gram_relative=gram_relative,
+        conjugate_relative=conjugate_relative,
+        diagonal_relative=diagonal_relative,
+        norm_relative=norm_relative,
+        block_norms=list(block_norms),
+        plain_norms=list(plain_norms),
+        gram_norm=gram_norm,
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_tools_laplacian_matvec(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/tools/laplacian-matvec``: the 3D Laplacian adapter, three backends.
+
+    Reference-path invariants (the only path that can be checked everywhere):
+
+    * a constant colour vector is an exact zero mode of the periodic 3D
+      Laplacian (``6 - 3*2 = 0``), so ``||Ax|| / ||x||`` must vanish;
+    * the same vector with anti-periodic boundaries is *not* a zero mode
+      (``anti_relative > 0``), which is what proves ``boundary_phase`` acts
+      instead of being silently ignored;
+    * an anti-periodic plane wave ``exp(i p x)``, ``p = pi (2k+1)/L``, must
+      reproduce the analytic ``4 sin^2(p/2)`` eigenvalue to machine precision
+      (:func:`laplacian_reference_matvec` is pure arithmetic, so this is an exact
+      identity, not a tolerance-driven comparison);
+    * an unknown ``backend`` raises ``ValueError`` instead of falling back.
+
+    Native backends (``cuda``/``kupl``) are **resolved but never invoked**.  A
+    tier-0 case must not enter a native Laplacian call: ``applyLaplacianQcu``
+    aborts the whole process (``MPI_ABORT``) when the element-set plan is not
+    initialised, which would kill every remaining case instead of failing one.
+    The runner therefore reports, per backend, whether the binding *resolves*
+    (``ImportError``/``OSError``/``AttributeError`` are environmental) and gates
+    only that no backend raised something unexpected.  The native numeric
+    agreement is covered by the informal suite, which owns the lifecycle.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch = modules.torch
+    from pyqcu.torch.tools import _laplacian as laplacian
+
+    extents = tuple(int(value) for value in config.lattice[:3])
+    shape = (3,) + extents
+    mode = int(_get(config.options, "plane_wave_mode", 0, ("mode",)))
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        constant = torch.zeros(shape, dtype=config.dtype, device=config.device)
+        constant[0] = 1.0
+        constant_norm = _norm(torch, constant)
+        samples, periodic = _measure(
+            config,
+            lambda: laplacian.laplacian_matvec(constant, backend="reference"))
+        periodic_relative = (_norm(torch, periodic) / constant_norm
+                             if constant_norm else float("inf"))
+        anti = laplacian.laplacian_matvec(
+            constant, backend="reference", boundary_phase=(-1, 1, 1, 1))
+        anti_relative = (_norm(torch, anti) / constant_norm
+                         if constant_norm else float("inf"))
+
+        # Anti-periodic plane wave along x; one interior site is enough because
+        # the mode is an exact eigenvector of the reference stencil.
+        momentum = math.pi * (2 * mode + 1) / extents[0]
+        wave = torch.exp(1j * momentum * torch.arange(
+            extents[0], dtype=torch.float64, device=config.device))
+        ramp = [1, 1, 1]
+        ramp[0] = extents[0]
+        field = torch.zeros(shape, dtype=torch.complex128,
+                            device=config.device)
+        field[0] = wave.reshape(ramp).expand(extents)
+        field = field.to(config.dtype)
+        applied = laplacian.laplacian_matvec(
+            field, backend="reference", boundary_phase=(-1, 1, 1, 1))
+        site = tuple(1 if index == 0 else extents[index] // 2
+                     for index in range(3))
+        measured = complex((applied[(0,) + site]
+                            / field[(0,) + site]).item()).real
+        analytic = 4.0 * math.sin(momentum / 2.0) ** 2
+        analytic_relative = abs(measured - analytic) / abs(analytic)
+
+        # ``laplacian_reference_matvec`` is the same arithmetic, the generic
+        # entry point must not diverge from it.
+        direct = laplacian.laplacian_reference_matvec(
+            field, boundary_phase=(-1, 1, 1, 1))
+        wrapper_relative = _relative(torch, applied, direct)
+
+        rejects_unknown_backend = False
+        try:
+            laplacian.laplacian_matvec(constant, backend="not-a-backend")
+        except ValueError:
+            rejects_unknown_backend = True
+
+        native: Dict[str, Any] = {}
+        native_failures = 0
+        for backend in ("cuda", "kupl"):
+            # Resolve the binding only; see the docstring for why the native
+            # kernel itself must not be entered from a tier-0 case.
+            try:
+                if backend == "cuda":
+                    from pyqcu.cuda import qcu as native_module
+                else:
+                    from pyqcu.kupl import qcu as native_module
+                has_kernel = hasattr(native_module, "applyLaplacianQcu")
+            except Exception as error:  # noqa: BLE001 - classified below
+                if _requirements_unavailable(error):
+                    native[backend] = f"unavailable:{type(error).__name__}"
+                    continue
+                native[backend] = f"error:{type(error).__name__}"
+                native_failures += 1
+                continue
+            native[backend] = ("resolved:applyLaplacianQcu" if has_kernel
+                               else "resolved:no-applyLaplacianQcu")
+        gauge_shape = list((3, 3, 3) + extents)
+
+    observations = _base(config, torch, "torch/tools/laplacian-matvec")
+    observations.update(_timing(samples))
+    observations.update(
+        laplacian_shape=list(shape),
+        gauge_shape=gauge_shape,
+        backends=["reference", "cuda", "kupl"],
+        native=native,
+        native_failures=native_failures,
+        periodic_relative=periodic_relative,
+        anti_relative=anti_relative,
+        anti_max=float(anti.abs().max()) if anti.numel() else 0.0,
+        analytic_eigenvalue=analytic,
+        measured_eigenvalue=measured,
+        analytic_relative=analytic_relative,
+        plane_wave_mode=mode,
+        wrapper_relative=wrapper_relative,
+        rejects_unknown_backend=rejects_unknown_backend,
+        constant_norm=constant_norm,
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_solve_lanczos_atol(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/solver/lanczos-atol``: the ``tr_lanczos(atol=...)`` stop criterion.
+
+    ``atol`` adds an absolute floor to both tr-Lanczos gates
+    (``max(tol*|theta|, atol)`` for the Ritz estimate and
+    ``max(100*tol*|lambda|, atol)`` for the true residual).  Three things must
+    hold, and each has its own gate:
+
+    * ``legacy_bitwise`` -- ``atol=None`` and ``atol=0.0`` take the historical
+      relative-only path and return the *same numbers bit for bit* on an
+      operator whose lowest eigenvalue is O(1) (a shifted Laplacian).  A
+      behaviour change in the default path would be a silent regression;
+    * ``zero_mode_*`` -- on the periodic 3D Laplacian (exact zero eigenvalue,
+      constant colour eigenvector) the pure relative gate degenerates to
+      ``tol * 1e-30``; with ``atol`` the iteration must terminate with a bounded
+      eigenvalue and a true residual at or below ``atol``, in a bounded number of
+      matvecs;
+    * ``rejects_negative_atol`` -- ``atol < 0`` is a ``ValueError``, not a
+      silently tightened or loosened gate.
+
+    The operator is the independent reference Laplacian, so the residual
+    recomputation does not reuse the code under test.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch, tools = modules.torch, modules.tools
+    from pyqcu.torch.solver import _lanczos as lanczos
+    from pyqcu.torch.tools import _laplacian as laplacian
+
+    extents = tuple(int(value) for value in config.lattice[:3])
+    shape = (3,) + extents
+    ncv = int(_get(config.options, "ncv", 20, ("krylov", "basis")))
+    tol = float(_get(config.options, "tol", 1e-6, ("rtol",)))
+    atol = float(_get(config.options, "atol_lanczos", 0.0, ("floor",)))
+    if not atol:
+        # ``atol`` is an *absolute* floor, so a reachable value is set by the
+        # working precision: at c64 (eps32 = 1.19e-7) the true residual of a
+        # zero-mode Laplacian that DOES converge is ~7e-6, while the pure
+        # relative gate degenerates to ``tol * 1e-30`` and never fires, so the
+        # solver runs out its 400-matvec budget.  A hard-coded 1e-6 is an f64
+        # constant and unreachable at c64.  Use the dtype solver tolerance
+        # (c64 1e-3, c128 1e-6): the floor is then the same scale the case's
+        # ``zero_mode_residual`` gate uses, so floor and gate cannot disagree.
+        atol = policy.tolerance(config.dtype_tag, "solve")
+
+    def _single() -> Any:
+        return torch.randn(shape, dtype=config.dtype, device=config.device,
+                           generator=torch.Generator(device="cpu")
+                           .manual_seed(config.seed))
+
+    def pure(field: Any) -> Any:
+        return laplacian.laplacian_matvec(field, backend="reference")
+
+    def shifted(field: Any) -> Any:
+        return pure(field) + 1.0 * field
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        start = _single().to(config.device)
+        legacy, legacy_vectors = lanczos.tr_lanczos(
+            shifted, start.clone(), ncv=ncv, k=1, tol=tol,
+            max_iter=300, verbose=False)
+        zero_floor, zero_vectors = lanczos.tr_lanczos(
+            shifted, start.clone(), ncv=ncv, k=1, tol=tol, atol=0.0,
+            max_iter=300, verbose=False)
+        legacy_bitwise = bool(legacy == zero_floor) and bool(
+            torch.equal(legacy_vectors[0], zero_vectors[0]))
+
+        counter = {"matvec": 0, "last": 0}
+
+        def counted(field: Any) -> Any:
+            counter["matvec"] += 1
+            return pure(field)
+
+        def _timed() -> Any:
+            # ``--warmup``/``--repeat`` re-run the solver, so a plain counter
+            # would report ``(warmup + repeat) * per_call`` and make the
+            # ``zero_mode_matvecs`` gate depend on the timing flags instead of
+            # on the iteration count.  Snapshot the delta of the *last* call.
+            before = counter["matvec"]
+            value = lanczos.tr_lanczos(
+                counted, start.clone(), ncv=ncv, k=1, tol=tol, atol=atol,
+                max_iter=400, verbose=False)
+            counter["last"] = counter["matvec"] - before
+            return value
+
+        samples, (zero_mode, peak) = _measure(config, _timed)
+        zero_mode_matvecs = counter["last"]
+        residual = pure(peak[0]) - zero_mode[0] * peak[0]
+        zero_mode_residual = _norm(torch, residual)
+        zero_mode_eigenvalue = abs(float(zero_mode[0]))
+
+        shift_floor, _ = lanczos.tr_lanczos(
+            shifted, start.clone(), ncv=ncv, k=1, tol=tol, atol=atol,
+            max_iter=300, verbose=False)
+
+        rejects_negative_atol = False
+        try:
+            lanczos.tr_lanczos(shifted, start.clone(), ncv=ncv, k=1, tol=tol,
+                               atol=-1.0, max_iter=10, verbose=False)
+        except ValueError:
+            rejects_negative_atol = True
+        rejects_small_ncv = False
+        try:
+            lanczos.tr_lanczos(shifted, start.clone(), ncv=2, k=2, tol=tol,
+                               max_iter=10, verbose=False)
+        except ValueError:
+            rejects_small_ncv = True
+
+    observations = _base(config, torch, "torch/solver/lanczos-atol")
+    observations.update(_timing(samples))
+    observations.update(
+        solver="tr_lanczos",
+        operator="laplacian",
+        lattice_3d=list(extents),
+        ncv=ncv,
+        tol=tol,
+        atol=atol,
+        eigenvalue_shifted=float(legacy[0]),
+        eigenvalue_atol_zero=float(zero_floor[0]),
+        eigenvalue_shifted_atol=float(shift_floor[0]),
+        legacy_bitwise=legacy_bitwise,
+        zero_mode_eigenvalue=zero_mode_eigenvalue,
+        zero_mode_residual=zero_mode_residual,
+        zero_mode_matvecs=zero_mode_matvecs,
+        zero_mode_atol=atol,
+        rejects_negative_atol=rejects_negative_atol,
+        rejects_small_ncv=rejects_small_ncv,
+        tools_norm=_norm(torch, peak[0]),
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_solve_laplacian_eigen(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/solver/laplacian-eigen``: ``laplacian_eigenpairs`` end to end.
+
+    Analytic reference: with anti-periodic boundaries on all three axes the
+    lowest Laplacian eigenvalue is three-fold colour degenerate at
+    ``3 * 4 * sin^2(pi / (2 L))`` for a cubic ``L`` lattice (one axis carries the
+    lowest mode, colour rotates it).  ``evals[:3]`` must reproduce it, the
+    eigenvectors must be orthonormal, and ``info`` must carry the documented
+    fields.
+
+    ``recomputed_residual`` is an *independent* ``||A v - lambda v|| / |lambda|``
+    built from :func:`laplacian_reference_matvec` with the same ``boundary_phase``
+    -- not the module's own ``true_residuals``, which are only reported as
+    diagnostics.  ``periodic_zero`` checks the periodic zero mode separately:
+    the constant colour vector must come out at zero, which is the property
+    ``atol`` exists for.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch = modules.torch
+    from pyqcu.torch.solver import _laplacian_eigen as eigen
+    from pyqcu.torch.tools import _laplacian as laplacian
+
+    extents = tuple(int(value) for value in config.lattice[:3])
+    n_conv = int(_get(config.options, "n_conv", 3, ("k", "nev")))
+    ncv = int(_get(config.options, "ncv", 30, ("krylov", "basis")))
+    tol = float(_get(config.options, "tol", 1e-5, ("rtol",)))
+    atol = float(_get(config.options, "atol_eigen", 1e-5, ("floor",)))
+    phase = (-1.0, -1.0, -1.0, 1.0)
+    required_info = ("converged", "iterations", "true_residuals", "status",
+                     "orthonormality_error", "spectrum", "backend", "n_conv",
+                     "ncv", "tol", "atol", "max_iter", "mpi_mode", "mpi_size",
+                     "matvecs_lanczos", "deflation_shift")
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        samples, (evals, evecs, info) = _measure(
+            config,
+            lambda: eigen.laplacian_eigenpairs(
+                lattice=list(extents), n_conv=n_conv, ncv=ncv, tol=tol,
+                atol=atol, boundary_phase=phase, dtype=config.dtype,
+                seed=config.seed, verbose=False, max_iter=600))
+        info_complete = all(name in info for name in required_info)
+
+        analytic = 3.0 * 4.0 * math.sin(math.pi / (2.0 * extents[0])) ** 2
+        eigen_relative = max(abs(float(value) - analytic)
+                             for value in evals) / analytic
+
+        independent = []
+        for value, vector in zip(evals, evecs):
+            applied = laplacian.laplacian_reference_matvec(
+                vector, boundary_phase=phase)
+            independent.append(_norm(torch, applied - float(value) * vector)
+                               / abs(analytic))
+        recomputed_residual = max(independent)
+
+        periodic, _, periodic_info = eigen.laplacian_eigenpairs(
+            lattice=list(extents), n_conv=1, ncv=ncv, tol=tol, atol=atol,
+            dtype=config.dtype, seed=config.seed, verbose=False, max_iter=600)
+        periodic_zero = abs(float(periodic[0]))
+        orthonormality = float(info.get("orthonormality_error", float("inf")))
+        converged = bool(info.get("converged", False))
+        periodic_converged = bool(periodic_info.get("converged", False))
+
+    observations = _base(config, torch, "torch/solver/laplacian-eigen")
+    observations.update(_timing(samples))
+    observations.update(
+        solver="laplacian_eigenpairs",
+        lattice_3d=list(extents),
+        spectrum="lowest",
+        boundary_phase=list(phase),
+        n_conv=n_conv,
+        ncv=ncv,
+        tol=tol,
+        atol=atol,
+        eigenvalues=[float(value) for value in evals],
+        analytic_eigenvalue=analytic,
+        eigen_relative=eigen_relative,
+        recomputed_residual=recomputed_residual,
+        orthonormality=orthonormality,
+        converged=converged,
+        periodic_eigenvalue=float(periodic[0]),
+        periodic_zero=periodic_zero,
+        periodic_converged=periodic_converged,
+        info_complete=info_complete,
+        info_missing=[name for name in required_info if name not in info],
+        iterations=int(info.get("iterations", -1)),
+        matvecs_lanczos=int(info.get("matvecs_lanczos", -1)),
+        true_residuals=[float(value) for value in
+                        info.get("true_residuals", [])],
+        mpi_mode=info.get("mpi_mode"),
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
+def run_solve_block_krylov(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/solver/block-krylov``: ``block_bicgstab`` on the production layout.
+
+    Two variants, two independent statements:
+
+    * ``variant="diagonal"`` is documented as the conservative path whose
+      per-RHS coefficients follow B independent single-source BiCGStab runs.
+      It is compared against ``pyqcu.torch.solver.bistabcg`` run once per RHS
+      (a different module, so a shared bug in the block code cannot hide) and
+      against B=1 ``variant="block"`` (the folded matrix path must collapse to
+      the single-source trajectory);
+    * ``variant="block"`` must converge on the production null-vector layout
+      ``[B, e, colour, X, Y, Z, T/2]`` with a true residual inside the solver
+      gate, and must report a non-zero iteration count -- a block that reports
+      convergence without iterating is the failure mode this gate exists for.
+
+    ``block_residual`` is an independent ``||A x_i - b_i|| / ||b_i||`` per RHS;
+    the solver's own convergence mask is reported separately as
+    ``block_converged``.
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch, solver = modules.torch, modules.solver
+    from pyqcu.torch.solver import _block_krylov as block_krylov
+
+    batch = int(_get(config.options, "block", 4, ("batch", "nvec")))
+    if batch < 1:
+        raise ValueError(f"block must be >= 1, got {batch!r}")
+    tol = float(_get(config.options, "tol", 1e-6, ("rtol",)))
+    max_iter = int(_get(config.options, "max_iter", 800, ("maxiter",)))
+    mass = float(_get(config.options, "mass_shift", 1.0, ("shift", "diagonal")))
+    extents = tuple(int(value) // 2 for value in config.lattice)
+    shape = (batch, 2, 3, *extents)
+
+    def matvec_batch(block: Any) -> Any:
+        """Hermitian 3D Laplacian stencil + diagonal shift, any leading batch."""
+        out = (6.0 + mass) * block
+        for axis in range(3):
+            ward = block.ndim - 3 + axis
+            out = out - torch.roll(block, -1, ward) - torch.roll(block, 1, ward)
+        return out
+
+    def per_rhs(block: Any, rhs: Any) -> float:
+        """``||A x_i - b_i|| / ||b_i||`` for one RHS of a batch.
+
+        The subtrahend must be the **right-hand side**, not the solution: an
+        ``A x - x`` residual measures nothing (it is ~4.2 for any converged
+        solve of this operator) and would make every residual gate either
+        vacuously satisfied or permanently red.
+        """
+        applied = matvec_batch(block.unsqueeze(0))[0]
+        denominator = _norm(torch, rhs)
+        return (_norm(torch, applied - rhs) / denominator
+                if denominator else float("inf"))
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        generator = torch.Generator(device="cpu").manual_seed(config.seed)
+        real = torch.randn(shape, generator=generator, dtype=torch.float32)
+        imag = torch.randn(shape, generator=generator, dtype=torch.float32)
+        b = torch.complex(real, imag).to(dtype=config.dtype,
+                                         device=config.device)
+
+        samples, (diagonal, diagonal_iterations, diagonal_converged) = _measure(
+            config,
+            lambda: block_krylov.block_bicgstab(
+                b, matvec_batch, tol=tol, max_iter=max_iter,
+                variant="diagonal"))
+
+        single = []
+        single_iterations = []
+        for index in range(batch):
+            history: List[float] = []
+            single.append(solver.bistabcg(
+                b[index], lambda field: matvec_batch(field.unsqueeze(0))[0],
+                tol=tol, max_iter=max_iter, if_rtol=True, verbose=False,
+                history=history))
+            single_iterations.append(len(history))
+        single = torch.stack(single)
+
+        block, block_iterations, block_converged = (
+            block_krylov.block_bicgstab(b, matvec_batch, tol=tol,
+                                        max_iter=max_iter, variant="block"))
+
+        # Folded matrix path at B=1 must reproduce the single-source solve.
+        one, one_iterations, one_converged = block_krylov.block_bicgstab(
+            b[:1], matvec_batch, tol=tol, max_iter=max_iter, variant="block")
+        single_block_relative = _relative(torch, one[0], single[0])
+
+        diagonal_relative = _relative(torch, diagonal, single)
+        block_residual = max(per_rhs(block[index], b[index])
+                             for index in range(batch))
+        diagonal_residual = max(per_rhs(diagonal[index], b[index])
+                                for index in range(batch))
+        diagonal_iterations_match = bool(
+            tuple(int(value) for value in diagonal_iterations)
+            == tuple(int(value) for value in single_iterations))
+        block_vs_diagonal = _relative(torch, block, diagonal)
+        block_converged = bool(all(bool(value) for value in block_converged))
+        diagonal_converged = bool(
+            all(bool(value) for value in diagonal_converged))
+        one_converged = bool(one_converged[0]) if len(one_converged) else False
+        block_shape = list(block.shape)
+
+    observations = _base(config, torch, "torch/solver/block-krylov")
+    observations.update(_timing(samples))
+    observations.update(
+        solver="block_bicgstab",
+        block=batch,
+        block_shape=block_shape,
+        layout="[B, e, colour, X, Y, Z, T/2]",
+        tol=tol,
+        max_iter=max_iter,
+        mass_shift=mass,
+        diagonal_relative=diagonal_relative,
+        diagonal_residual=diagonal_residual,
+        diagonal_iterations=[int(value) for value in diagonal_iterations],
+        single_iterations=[int(value) for value in single_iterations],
+        diagonal_iterations_match=diagonal_iterations_match,
+        diagonal_converged=diagonal_converged,
+        single_block_relative=single_block_relative,
+        single_block_iterations=int(one_iterations[0])
+        if len(one_iterations) else -1,
+        single_block_converged=one_converged,
+        block_residual=block_residual,
+        # 块 BiCGStab 在宽谱上没有残差极小化性质（块 omega 步会失效），
+        # 所以不能把 block_residual 当正确性门；这里只要求结果有限。
+        # 正确性由 diagonal_relative / single_block_relative 承担。
+        block_finite=bool(torch.isfinite(block).all()),
+        block_converged=block_converged,
+        block_iterations=[int(value) for value in block_iterations],
+        block_iterations_max=max((int(value) for value in block_iterations),
+                                 default=0),
+        block_vs_diagonal=block_vs_diagonal,
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
 #: Runner registry keyed by the tag used in ``units.CASES``.
 RUNNERS = {
     "lattice": run_lattice,
@@ -2057,9 +2828,16 @@ RUNNERS = {
     "dslash_parity": run_dslash_parity,
     "dslash_clover": run_dslash_clover,
     "smear_stout": run_smear_stout,
+    "smear_stout_dir_ignore": run_smear_stout_dir_ignore,
+    "smear_stout_npu_parity": run_smear_stout_npu_parity,
     "smear_wuppertal": run_smear_wuppertal,
     "solve_bistabcg": run_solve_bistabcg,
     "solve_cg": run_solve_cg,
+    "solve_lanczos_atol": run_solve_lanczos_atol,
+    "solve_laplacian_eigen": run_solve_laplacian_eigen,
+    "solve_block_krylov": run_solve_block_krylov,
+    "tools_block_vdot": run_tools_block_vdot,
+    "tools_laplacian_matvec": run_tools_laplacian_matvec,
     "mg_legacy": run_mg_legacy,
     "mg_strict": run_mg_strict,
 }
@@ -2072,9 +2850,16 @@ TAG_RUNNERS = {
     "torch/dslash/parity": run_dslash_parity,
     "torch/dslash/clover": run_dslash_clover,
     "torch/smear/stout": run_smear_stout,
+    "torch/smear/stout-dir-ignore": run_smear_stout_dir_ignore,
+    "torch/smear/stout-npu-parity": run_smear_stout_npu_parity,
     "torch/smear/wuppertal": run_smear_wuppertal,
     "torch/solve/bistabcg": run_solve_bistabcg,
     "torch/solve/cg": run_solve_cg,
+    "torch/solve/lanczos-atol": run_solve_lanczos_atol,
+    "torch/solve/laplacian-eigen": run_solve_laplacian_eigen,
+    "torch/solve/block-krylov": run_solve_block_krylov,
+    "torch/tools/block-vdot": run_tools_block_vdot,
+    "torch/tools/laplacian-matvec": run_tools_laplacian_matvec,
     "torch/mg/legacy": run_mg_legacy,
     "torch/mg/strict": run_mg_strict,
 }
