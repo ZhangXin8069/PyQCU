@@ -207,14 +207,40 @@ grep -cE '^=== [0-9]' "$SHARE/nsls_probe.out"    # 10
 注意 `solve_case.py` 内部硬编码 `--bind-to none` 并自己拉起 `mpirun`，所以这条入口
 只能测"库内绑定 vs 不绑定"；配置 A（调度器绑定）要直接调 `kupl_multigrid.py`。
 
+## 四个特性的正确性实测（stout / laplace / boundary phase / MRHS）
+
+`cn12040`，41 符号库，L4⁴ c64，[`scripts/nsls_feature_correctness.py`](scripts/nsls_feature_correctness.py)：
+驱动：`scripts/nsls_feature_correctness.py`（主）、`scripts/_nsls_boundary_child.py`（边界相位子进程）、`scripts/nsls_feature_job.sh`（作业外壳）。
+**22 项全部 PASS**。
+
+| 特性 | 判据 | 实测 |
+|---|---|---|
+| stout | 组合律 `1+1 == 2` 与 **`1+2 == 3`**（nstep=3 才触发 ping-pong 指针重复） | 都是 `0.000e+00` |
+| stout | 酉性 / 与 Torch 参考 | `4.771e-07` / `3.014e-07` |
+| stout | **单位场 → 2/3**（Torch 约定，不是不动点） | `U'_00 = 0.666667` |
+| laplace | 常数色矢量精确零模 / 厄米性 | `0.000e+00` / `0.000e+00` |
+| laplace | 平面波本征值 vs 解析 `6−2Σcos` | `λ=2.000000`，`rel=2.76e-16` |
+| boundary | 时间/空间相位都改变算子且彼此不同 | `5.0e-02` / `1.25e-01` / 差 `1.75e-01` |
+| mhrs | KUPL fail closed 且**算子零调用** | `MRHSNotSupportedError`，`calls=0` |
+
+三条容易写错的地方，都在 [`references/feature-correctness.md`](references/feature-correctness.md)：
+
+- **不要断言单位场是 stout 不动点**：KUPL 跟随 Torch 的 `conj(U_ν)` 约定而非 QUDA 的
+  伴随约定，单位场被旋转到 **2/3**；断言不动点会合法地失败。
+- **`applyWilsonDslashQcu` 是裸 hop 算子**，没有 `(1−κD)`，所以常数场不是零模；
+  边界相位要用"相位差"而不是零模来判。
+- **`import torch` 需要 `GLIBCXX_3.4.29`**，只有 conda 的 `libstdc++` 有；作业脚本必须
+  `export LD_LIBRARY_PATH="$CONDA/lib:..."`，否则登录节点和计算节点都会失败。
+
 ## 读取分支
 
 - 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
 - 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
 - 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)
 - 会让人误判的 24 个陷阱 → [`references/traps.md`](references/traps.md)
-- 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)、[`scripts/nsls_binding_bench.sh`](scripts/nsls_binding_bench.sh)
+- 复测脚本 → [`scripts/nsls_probe.sh`](scripts/nsls_probe.sh)、[`scripts/nsls_binding_bench.sh`](scripts/nsls_binding_bench.sh)、[`scripts/nsls_feature_correctness.py`](scripts/nsls_feature_correctness.py)
 - 绑定实测的设计与判读 → [`references/binding-benchmark.md`](references/binding-benchmark.md)
+- 四特性正确性实测 → [`references/feature-correctness.md`](references/feature-correctness.md)
 - 作业骨架 → [`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)
 
 ## 看门狗阈值速查
