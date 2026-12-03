@@ -2760,7 +2760,7 @@ int launch_multigrid_build_stencil_local(
         // window-local coordinates: a unit-gauge smoke cannot expose that
         // aliasing because its Clover term is site independent.  Apply the
         // mapped global Clover inverse explicitly after the Wilson hop.
-        wilson_dslash<T, false><<<dslash_blocks, threads, 0, set->stream>>>(
+        wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
             static_cast<LatticeComplex<T> *>(local_gauge) + gauge_offset,
             static_cast<LatticeComplex<T> *>(source) + field_offset +
                 source_parity * parity_field,
@@ -2781,7 +2781,7 @@ int launch_multigrid_build_stencil_local(
       for (int example = 0; example < batch; ++example) {
         const int64_t field_offset = static_cast<int64_t>(example) * field_stride;
         const int64_t gauge_offset = static_cast<int64_t>(example) * gauge_stride;
-        wilson_dslash<T, false><<<dslash_blocks, threads, 0, set->stream>>>(
+        wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
             static_cast<LatticeComplex<T> *>(local_gauge) + gauge_offset,
             static_cast<LatticeComplex<T> *>(even_inverse) + field_offset +
                 source_parity * parity_field,

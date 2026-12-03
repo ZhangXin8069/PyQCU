@@ -20,6 +20,14 @@ template <typename T> struct LatticeWilsonDslash {
     const bool force_mpi = _WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_ != 0;
     const bool device_mpi = qcu_mpi_can_use_buffer<T>(
         set_ptr->device_send_vec[_B_X_]);
+    // 多 rank 四方向边界相位：signs 由 lattice_set.h 的 fill_hop_signs() 写进
+    // host_params[_HOP_SIGN_BASE_ .. +7]（追加在公开 58 槽之后，ABI 不变）。
+    // 全 +1 -> launch_wilson_recv 走 HopPhase=false，与加相位前逐位相同；
+    // 任一 -1（本 rank 确实落在该方向的全局边上）才走 HopPhase=true。
+    // 边界 hop 的 link 乘法只发生在 _recv：_send 只是把已应用 gamma 结构的
+    // 旋量拷进 halo buffer，_inside 整段跳过跨界 hop，故两者都不需要相位；
+    // 见 wilson_dslash.cu 的 `hop_b_x < 0 && move == lat_x - 1` 门控。
+    const bool phase = !qcu::hop_signs_trivial(set_ptr->host_params);
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_X_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_Y_]));
@@ -99,10 +107,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_X_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_X_],
-            set_ptr->device_send_vec[_B_X_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 0, set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_X_], set_ptr->device_send_vec[_B_X_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_X_]
@@ -133,10 +141,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Y_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Y_],
-            set_ptr->device_send_vec[_B_Y_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 1, set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_Y_], set_ptr->device_send_vec[_B_Y_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_Y_]
@@ -167,10 +175,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Z_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Z_],
-            set_ptr->device_send_vec[_B_Z_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 2, set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_Z_], set_ptr->device_send_vec[_B_Z_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_Z_]
@@ -201,10 +209,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_T_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_T_],
-            set_ptr->device_send_vec[_B_T_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 3, set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_T_], set_ptr->device_send_vec[_B_T_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_T_]
@@ -293,31 +301,31 @@ template <typename T> struct LatticeWilsonDslash {
       // edge recv part
       if (set_ptr->host_params[_GRID_X_] != 1 || force_mpi) { // x part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_X_]));
-        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_X_],
-            set_ptr->device_recv_vec[_F_X_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 0, set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_X_], set_ptr->device_recv_vec[_F_X_]);
       }
       if (set_ptr->host_params[_GRID_Y_] != 1 || force_mpi) { // y part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_Y_]));
-        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Y_],
-            set_ptr->device_recv_vec[_F_Y_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 1, set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_Y_], set_ptr->device_recv_vec[_F_Y_]);
       }
       if (set_ptr->host_params[_GRID_Z_] != 1 || force_mpi) { // z part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_Z_]));
-        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Z_],
-            set_ptr->device_recv_vec[_F_Z_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 2, set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_Z_], set_ptr->device_recv_vec[_F_Z_]);
       }
       if (set_ptr->host_params[_GRID_T_] != 1 || force_mpi) { // t part recv
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream_dims[_T_]));
-        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_T_],
-            set_ptr->device_recv_vec[_F_T_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 3, set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_T_], set_ptr->device_recv_vec[_F_T_]);
       }
     }
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
@@ -391,6 +399,16 @@ template <typename T> struct LatticeWilsonDslash {
         checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
       return;
     }
+
+    // 多 rank 四方向边界相位：signs 由 lattice_set.h 的 fill_hop_signs() 写进
+    // host_params[_HOP_SIGN_BASE_ .. +7]（追加在公开 58 槽之后，ABI 不变）。
+    // 全 +1（single-rank 快路径已自行判定；这里给 split 路径用）
+    // -> launch_wilson_recv 走 HopPhase=false，与加相位前逐位相同；
+    // 任一 -1（本 rank 确实落在该方向的全局边上）才走 HopPhase=true。
+    // 边界 hop 的 link 乘法只发生在 _recv：_send 只是把已应用 gamma 结构的
+    // 旋量拷进 halo buffer，_inside 整段跳过跨界 hop，故两者都不需要相位；
+    // 见 wilson_dslash.cu 的 `hop_b_x < 0 && move == lat_x - 1` 门控。
+    const bool phase = !qcu::hop_signs_trivial(set_ptr->host_params);
 
     // Lambda: sync a stream, but ONLY in the multi-rank path (the
     // single-rank path serializes everything on the main stream).
@@ -477,16 +495,35 @@ template <typename T> struct LatticeWilsonDslash {
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               gauge, fermion_in, fermion_out, _device_params);
     }
+    // ====================================================================
+    // STAGE 1 (halo-perf, 2026-12-03): aggregate the four halo directions.
+    // --------------------------------------------------------------------
+    // The legacy body below posted ONE *blocking* MPI_Sendrecv pair per
+    // direction and only advanced to the next direction once that pair had
+    // completed, i.e. four sequential round trips per dslash.  The four
+    // directions are independent -- disjoint buffers, distinct neighbours,
+    // distinct tags -- so post all eight Isend/Irecv first and reap them with
+    // a single MPI_Waitall below: one round trip instead of four.
+    //
+    // Only the MPI wait structure changes.  The per-direction stream syncs stay
+    // where they were (each guards that direction's own send staging), the H2D
+    // copies and every `launch_wilson_recv` block are untouched, so receive-side
+    // stream ordering and the boundary-phase dispatch are exactly as before.
+    // The arithmetic does not change, so iteration count and true residual must
+    // stay bit-identical -- that is the acceptance gate for this stage.
+    // ====================================================================
+    MPI_Request s1_reqs[_DIM_ * 4];
+    int s1_nreq = 0;
     {
       // x edge part
       sync_if_multi(set_ptr->stream_dims[_X_]);
       if (set_ptr->host_params[_GRID_X_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_X_],
-            set_ptr->device_send_vec[_B_X_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 0, set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_X_], set_ptr->device_send_vec[_B_X_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_X_]
@@ -497,16 +534,18 @@ template <typename T> struct LatticeWilsonDslash {
                                   : set_ptr->host_recv_vec[_F_X_];
         void *recv_b = device_mpi ? set_ptr->device_recv_vec[_B_X_]
                                   : set_ptr->host_recv_vec[_B_X_];
-        _MPI_Sendrecv<T>(send_b,
-                         set_ptr->lat_3dim_SC[_X_], set_ptr->move_wards[_B_X_],
-                         _B_X_, recv_f,
-                         set_ptr->lat_3dim_SC[_X_], set_ptr->move_wards[_F_X_],
-                         _B_X_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        _MPI_Sendrecv<T>(send_f,
-                         set_ptr->lat_3dim_SC[_X_], set_ptr->move_wards[_F_X_],
-                         _F_X_, recv_b,
-                         set_ptr->lat_3dim_SC[_X_], set_ptr->move_wards[_B_X_],
-                         _F_X_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        checkMpiErrors(_MPI_Irecv<T>(recv_f, set_ptr->lat_3dim_SC[_X_],
+                                    set_ptr->move_wards[_F_X_], _B_X_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Irecv<T>(recv_b, set_ptr->lat_3dim_SC[_X_],
+                                    set_ptr->move_wards[_B_X_], _F_X_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_b, set_ptr->lat_3dim_SC[_X_],
+                                    set_ptr->move_wards[_B_X_], _B_X_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_f, set_ptr->lat_3dim_SC[_X_],
+                                    set_ptr->move_wards[_F_X_], _F_X_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
       }
     }
     {
@@ -515,10 +554,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Y_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Y_],
-            set_ptr->device_send_vec[_B_Y_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 1, set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_Y_], set_ptr->device_send_vec[_B_Y_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_Y_]
@@ -529,16 +568,18 @@ template <typename T> struct LatticeWilsonDslash {
                                   : set_ptr->host_recv_vec[_F_Y_];
         void *recv_b = device_mpi ? set_ptr->device_recv_vec[_B_Y_]
                                   : set_ptr->host_recv_vec[_B_Y_];
-        _MPI_Sendrecv<T>(send_b,
-                         set_ptr->lat_3dim_SC[_Y_], set_ptr->move_wards[_B_Y_],
-                         _B_Y_, recv_f,
-                         set_ptr->lat_3dim_SC[_Y_], set_ptr->move_wards[_F_Y_],
-                         _B_Y_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        _MPI_Sendrecv<T>(send_f,
-                         set_ptr->lat_3dim_SC[_Y_], set_ptr->move_wards[_F_Y_],
-                         _F_Y_, recv_b,
-                         set_ptr->lat_3dim_SC[_Y_], set_ptr->move_wards[_B_Y_],
-                         _F_Y_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        checkMpiErrors(_MPI_Irecv<T>(recv_f, set_ptr->lat_3dim_SC[_Y_],
+                                    set_ptr->move_wards[_F_Y_], _B_Y_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Irecv<T>(recv_b, set_ptr->lat_3dim_SC[_Y_],
+                                    set_ptr->move_wards[_B_Y_], _F_Y_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_b, set_ptr->lat_3dim_SC[_Y_],
+                                    set_ptr->move_wards[_B_Y_], _B_Y_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_f, set_ptr->lat_3dim_SC[_Y_],
+                                    set_ptr->move_wards[_F_Y_], _F_Y_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
       }
     }
     {
@@ -547,10 +588,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_Z_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_Z_],
-            set_ptr->device_send_vec[_B_Z_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 2, set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_Z_], set_ptr->device_send_vec[_B_Z_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_Z_]
@@ -561,16 +602,18 @@ template <typename T> struct LatticeWilsonDslash {
                                   : set_ptr->host_recv_vec[_F_Z_];
         void *recv_b = device_mpi ? set_ptr->device_recv_vec[_B_Z_]
                                   : set_ptr->host_recv_vec[_B_Z_];
-        _MPI_Sendrecv<T>(send_b,
-                         set_ptr->lat_3dim_SC[_Z_], set_ptr->move_wards[_B_Z_],
-                         _B_Z_, recv_f,
-                         set_ptr->lat_3dim_SC[_Z_], set_ptr->move_wards[_F_Z_],
-                         _B_Z_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        _MPI_Sendrecv<T>(send_f,
-                         set_ptr->lat_3dim_SC[_Z_], set_ptr->move_wards[_F_Z_],
-                         _F_Z_, recv_b,
-                         set_ptr->lat_3dim_SC[_Z_], set_ptr->move_wards[_B_Z_],
-                         _F_Z_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        checkMpiErrors(_MPI_Irecv<T>(recv_f, set_ptr->lat_3dim_SC[_Z_],
+                                    set_ptr->move_wards[_F_Z_], _B_Z_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Irecv<T>(recv_b, set_ptr->lat_3dim_SC[_Z_],
+                                    set_ptr->move_wards[_B_Z_], _F_Z_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_b, set_ptr->lat_3dim_SC[_Z_],
+                                    set_ptr->move_wards[_B_Z_], _B_Z_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_f, set_ptr->lat_3dim_SC[_Z_],
+                                    set_ptr->move_wards[_F_Z_], _F_Z_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
       }
     }
     {
@@ -579,10 +622,10 @@ template <typename T> struct LatticeWilsonDslash {
       if (set_ptr->host_params[_GRID_T_] == 1 && !force_mpi) {
         // no comm
         // edge recv part
-        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_send_vec[_F_T_],
-            set_ptr->device_send_vec[_B_T_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 3, set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_send_vec[_F_T_], set_ptr->device_send_vec[_B_T_]);
       } else {
         // comm
         const void *send_b = device_mpi ? set_ptr->device_send_vec[_B_T_]
@@ -593,20 +636,25 @@ template <typename T> struct LatticeWilsonDslash {
                                   : set_ptr->host_recv_vec[_F_T_];
         void *recv_b = device_mpi ? set_ptr->device_recv_vec[_B_T_]
                                   : set_ptr->host_recv_vec[_B_T_];
-        _MPI_Sendrecv<T>(
-            send_b,
-            set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_, set_ptr->move_wards[_B_T_],
-            _B_T_, recv_f,
-            set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_, set_ptr->move_wards[_F_T_],
-            _B_T_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        _MPI_Sendrecv<T>(
-            send_f,
-            set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_, set_ptr->move_wards[_F_T_],
-            _F_T_, recv_b,
-            set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_, set_ptr->move_wards[_B_T_],
-            _F_T_, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+        checkMpiErrors(_MPI_Irecv<T>(recv_f, set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_,
+                                    set_ptr->move_wards[_F_T_], _B_T_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Irecv<T>(recv_b, set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_,
+                                    set_ptr->move_wards[_B_T_], _F_T_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_b, set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_,
+                                    set_ptr->move_wards[_B_T_], _B_T_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_f, set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_,
+                                    set_ptr->move_wards[_F_T_], _F_T_,
+                                    MPI_COMM_WORLD, &s1_reqs[s1_nreq++]));
       }
     }
+    // STAGE 1: the single aggregate wait -- completes every Isend/Irecv posted
+    // above.  Skipped when no direction communicates (all grid sizes 1 and
+    // !force_mpi), where MPI_Waitall(0, ...) would be a pointless call.
+    if (s1_nreq > 0)
+      checkMpiErrors(MPI_Waitall(s1_nreq, s1_reqs, MPI_STATUSES_IGNORE));
     if (!device_mpi && (set_ptr->host_params[_GRID_X_] != 1 ||
                         force_mpi)) { // x part h2d
       checkCudaErrors(cudaMemcpyAsync(
@@ -655,31 +703,31 @@ template <typename T> struct LatticeWilsonDslash {
       // edge recv part
       if (set_ptr->host_params[_GRID_X_] != 1 || force_mpi) { // x part recv
         sync_if_multi(set_ptr->stream_dims[_X_]);
-        wilson_dslash_x_recv<T, false><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_X_],
-            set_ptr->device_recv_vec[_F_X_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 0, set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_X_], set_ptr->device_recv_vec[_F_X_]);
       }
       if (set_ptr->host_params[_GRID_Y_] != 1 || force_mpi) { // y part recv
         sync_if_multi(set_ptr->stream_dims[_Y_]);
-        wilson_dslash_y_recv<T, false><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Y_],
-            set_ptr->device_recv_vec[_F_Y_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 1, set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_Y_], set_ptr->device_recv_vec[_F_Y_]);
       }
       if (set_ptr->host_params[_GRID_Z_] != 1 || force_mpi) { // z part recv
         sync_if_multi(set_ptr->stream_dims[_Z_]);
-        wilson_dslash_z_recv<T, false><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_Z_],
-            set_ptr->device_recv_vec[_F_Z_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 2, set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_Z_], set_ptr->device_recv_vec[_F_Z_]);
       }
       if (set_ptr->host_params[_GRID_T_] != 1 || force_mpi) { // t part recv
         sync_if_multi(set_ptr->stream_dims[_T_]);
-        wilson_dslash_t_recv<T, false><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
-                                  0, set_ptr->stream>>>(
-            gauge, fermion_out, _device_params, set_ptr->device_recv_vec[_B_T_],
-            set_ptr->device_recv_vec[_F_T_]);
+        qcu::launch_wilson_recv<T>(
+            phase, 3, set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+            set_ptr->stream, gauge, fermion_out, _device_params,
+            set_ptr->device_recv_vec[_B_T_], set_ptr->device_recv_vec[_F_T_]);
       }
     }
     sync_if_multi(set_ptr->stream); // needed
