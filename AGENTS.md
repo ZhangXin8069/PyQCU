@@ -114,10 +114,19 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   `pyqcu.test` 不适用。
 
   **已知边界**：`kupl/solve/bistabcg` 与 `cuda/solve/bistabcg` 在
-  `MPI_COMM_WORLD` 大小 > 1 时会以 `mpi_single_rank` SKIP。这不是后端缺 MPI 能力，
-  而是这些用例拿**全格点 numpy 参考**作对照，而该参考不做 halo 交换。要测多 rank
-  一致性，用 `<backend>/dslash/*` 用例（支持分域）或显式写明「以单 rank 为基线、
-  多 rank 用解向量相对差判据」的专项脚本，并在报告中标注判据来源。
+  `MPI_COMM_WORLD` 大小 > 1 时会以 `mpi_single_rank` SKIP。这与后端的 MPI 能力无关
+  ——两个 runner 都在 `_prepare()` 里无条件调用 `_require_single_rank(size)`
+  （`pyqcu/test/kupl_qcu.py:1686`、`pyqcu/test/cuda_qcu.py` 对应处）。
+  物理原因是它们的残差判据要求**全局**重算
+  `‖D_W ψ − b‖ / ‖b‖`（`D_W = give_wilson(with_I=True)`，即 Torch 的 Wilson 算符），
+  而 runner 目前只从局部解构造，没有做 halo 交换把各 rank 的边界面拼起来，
+  所以在多 rank 下无法给出可信的全格点残差。
+
+  要测多 rank 一致性，三条路：
+  1. `<backend>/dslash/*` 用例——它们支持分域；
+  2. 给 runner 补上全局收集（`h5py` mpio 或 `MPI.Allgatherv`）后重算残差；或
+  3. 写专项脚本，但必须显式写明「以单 rank 为基线、多 rank 用解向量相对差判据」，
+     并在报告里标注判据来源，不得把 SKIP 当 PASS。
 - **CUDA 生产执行拓扑**：一个 Python 进程对应一个 MPI rank、对应一张 GPU/DCU/GPGPU。跨设备并行必须走 MPI 多进程格点分域；生产驱动不得在一个 Python 进程内创建多 GPU worker，也不得让 rank 数超过设备数后把共享设备当作加速路径。DCU/GPGPU 程序遵循同一进程-rank-设备映射。
 - **多 GPU 测试专用例外**：`pyqcu/cuda/_multi_gpu.py`（`MultiGpuMultigrid`）是显式 opt-in 的测试/基准驱动，不会在导入 `pyqcu` 时自动构造或启动。它在一个单 MPI rank 进程内用 N 线程分别绑定 N 张设备，每线程执行完整 Legacy MG，不是一次 solve 的跨卡分域；除非任务明确要求多卡一致性或吞吐测试，新 CUDA 程序不得使用。该测试驱动仍须保证每线程独立 `params/argv/set_ptrs`（`_SET_INDEX_` 各自从 0 计数）；Cython 桥的 `nogil` 调用与 pxd 声明规则保持不变。
 - **求解器停机语义（dev87 起）**：`applyCloverMultigridQcu` 主循环停机为相对判据 rn²<atol²·‖b__o‖²，且单 rank 每 50 迭代做周期真残差刷新（reliable-update，防 fp32 递推漂移）；多 rank 刷新未启用。
