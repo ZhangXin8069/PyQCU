@@ -1,0 +1,75 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-05 02:00:00 +0800
+批次: mg-mpi-diagnosis-20261205
+主任务: MG 判据口径更正、多 rank 分域方案、发布门 13/13
+触发原因: 阶段成果
+摘要: 用户指出 MG 首要判据是外层迭代数（当前 59 次说明 V-cycle 无效）；OOM 的正解是多 rank 分域（原生 MG 有 coarse halo）；twine/sphinx 装齐后发布门 13/13
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — MG 判据口径更正（用户指出）
+
+**MG 的首要判据是外层迭代数，不是单步耗时。** 真正的多重网格应把外层迭代从
+O(50) 量级降到 O(10) 量级。
+
+按此口径复核 8³×16 已测数据：
+
+| dof | MG 外层迭代 | fine-only | 判定 |
+|---|---:|---:|---|
+| 12, 12 | 59 | 52 | **MG 更多** → V-cycle 无效 |
+| 12, 24 | 46 | 52 | 仅降 12% |
+| 12, 48 | 41 | 52 | 仅降 21%，V-cycle 成本 4.3× |
+
+结论更正：**当前 legacy V-cycle 没有提供有效预条件**，这才是"加速存疑"的真义
+（不是"MG 稍慢"，而是"MG 基本没起作用"）。待查原因按优先级：
+粗层算符是否真为 Galerkin 投影、smoother 是否有效、`coarse_tol_factor=1e4` /
+`restart=5` 是否让粗层校正近零、null vector 质量（`nv_iters=2`）、
+`mg_grid` 与谱的匹配。
+
+### S2 — OOM 的正解是多 rank 分域（用户指出）
+
+`applyCloverMultigridQcu` 本身支持 MPI：C++ 层有 coarse halo 交换
+（`exchange_coarse_halo_typed`、`multigrid_coarse_dslash_wide_halo_region`）。
+每 rank 只持本地 slab，stencil 内存降为 1/(grid 乘积)。
+
+已改：
+- `prepare_case(..., grid=None)`：`lat` 在给定 `grid` 时是**本地**体积
+  （C++ `LatticeSet` 把 `_LAT_*` 当本地，grid 只用于邻居/全局边界 sign）。
+- `qcu_multigrid.py --grid`：并对 MPI size 校验。
+- 多 rank 必须按 local rank 选卡（`COMM_TYPE_SHARED`），否则所有 rank 挤在
+  `cuda:0`：实测 4 rank 每 rank 只用 3.62 GiB（分域确实降了 4.4 倍），
+  但四份挤一张 16 GiB 卡仍然 OOM。加绑定后
+  日志确认 `[rank 0..3] device cuda:0..3 of 4 visible`。
+
+### S3 — MG setup 在真实格点上很慢
+
+4 rank、本地 12×24×12×32（全局 L24x64）、dof 12,24：`build_schur_levels`
+超过 900 s 未完成（rc=124）。降 dof 到 12,12、延长到 1500 s 重试中。
+这说明 **MG 的 setup 成本本身**就是「加速存疑」的一部分——即使 V-cycle 有效，
+setup 也可能吃掉全部收益。
+
+### S4 — 发布门 13/13
+
+`~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
+（twine 7.0.0、sphinx 8.1.3）后，`release_check --offline` **13/13 passed**。
+执行方式需 `env -u LD_LIBRARY_PATH`（`env.sh` 的库路径会让 mpi4py SIGSEGV）
+且用 `~/miniforge3/bin/python`（release venv 的 mpi4py 与本机 MPI 不匹配）。
+
+### S5 — 环境事实
+
+- 计算节点 `/tmp` 会 `No space left on device`（作业 74870547 rc=139），
+  登录节点 `/` 尚有 192 GiB，`/work` 有 15 PiB。
+- 设备绑定日志可作为「一进程一 rank 一卡」拓扑生效的正向证据。
+
+## 验证与证据
+- 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
+  `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
+- 结果：MG 口径已更正；多 rank 分域路径打通（设备绑定正确），
+  但 L24 setup 仍超 900 s 待解决；发布门闭合。
+- 资源：作业 74866958 / 74867202 / 74867379 / 74867702 / 74867795 /
+  74869681 / 74870118 / 74870307 / 74870761，均 1 node、≤4 task、
+  2 CPU/task、≤4 DCU、≤30 min；已 scancel 残留并核对队列。
+- 下一步：MG setup 加速（否则 MG 无意义）；V-cycle 有效性诊断；
+  CUDA 多 rank solve；奇偶 MRHS 的原生后端。

@@ -1712,3 +1712,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: Laplacian 2/4 rank 与 1 rank 一致（KUPL 7.3e-17~1.0e-16、CUDA 1.39e-16，含此前缺的 4 rank [2,1,2,1] z-split）；新库 f217fcb7 上 cuda tier-0 三例全 PASS；表驱动相位六档矩阵两端逐档生效；奇偶(MATPC) MRHS 在 torch 打通，B×dtype 八档全部闭环（迭代近半：c64 24–26 vs 48–52、c128 44–47 vs 84–93），多 rank 仅证明 rank 无关、未做域分解
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## mg-mpi-diagnosis-20261205 - general - 2026-12-05 02:00:00 +0800
+- 主任务: MG 判据口径更正、多 rank 分域方案、发布门 13/13
+- 日志文件: logs/v20261205020000.txt
+- 文件大小: 3815 bytes
+- 触发原因: 阶段成果
+- 关键内容: MG 首要判据改为外层迭代数（59 次说明 V-cycle 无效）；OOM 正解是多 rank 分域（原生 MG 有 coarse halo，需按 local rank 绑卡）；MG setup 超 900 s 是新瓶颈；twine/sphinx 装齐后发布门 13/13
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
