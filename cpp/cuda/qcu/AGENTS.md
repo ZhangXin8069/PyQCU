@@ -190,6 +190,45 @@ nvec24 对应的 E48 约 `18.86 GB`，且当前 E12 local-stencil setup 已出�
 真实 MG，应先完成 compressed/matrix-free coarse operator 或降低 setup workspace，
 而不是继续给 E12 V-cycle 做微调。
 
+### 2026-12-05：MG 判据与分域实测（AC9R Z100SM，16 GiB）
+
+**判据更正**：MG 的第一判据是**外层迭代数**，不是单步耗时。真正的多重网格应把
+外层迭代从 O(50) 降到 O(10)；若与 fine-only 相当甚至更多，说明 V-cycle 没有
+提供有效预条件，此时讨论单步快慢没有意义。
+
+8³×16、c64、mass 0.1、csw 1.16、同源、`atol=1e-6`、单卡：
+
+| 配置 | 外层迭代 | 墙钟中位 | `vcycle` (ms) | 相对 fine-only |
+|---|---:|---:|---:|---:|
+| fine-only BiCGStab | **52** | **13.31 ms** | — | 1.00× |
+| MG dof 12,12 | **59** | 39.96 ms | 18.0 | 3.00× 慢 |
+| MG dof 12,24 | 46 | 53.14 ms | 35.1 | 3.99× 慢 |
+| MG dof 12,48 | 41 | 93.81 ms | 77.5 | 7.05× 慢 |
+
+- **dof 12,12 的 MG 外层迭代比 fine-only 还多（59 > 52）** → V-cycle 无效。
+- 放大粗空间只降 12–21% 外层迭代，而 V-cycle 成本近乎翻倍 → 收益递减为负。
+- 与下方 E12 生产筛查（V100：fine-only 0.365 s vs MG 0.402–1.366 s）方向一致。
+
+**待查的 V-cycle 无效原因**（按优先级）：
+1. 粗层算符是否真为 Galerkin 投影（`build_schur_levels` 的 `hop_nn`/`hop_diag`）。
+2. smoother 是否对当前谱有效。
+3. `coarse_tol_factor` 默认 1e4、`restart` 默认 5 是否让粗层校正近零。
+4. null vector 质量（`nv_iters=2`、`nv_tol=1e-2`）——用 `verify_nullvecs`
+   的 `||S v||/||v||` 判据量。
+5. `mg_grid` 2×2×2×2 是否把低频模切碎。
+
+**分域（OOM 的正解）**：
+`applyCloverMultigridQcu` 支持 MPI——C++ 层有 `exchange_coarse_halo_typed` 与
+`multigrid_coarse_dslash_wide_halo_region`。单 rank 在 L24x64 上需要
+8 × [12,12,...] ≈ 16.3 GiB 的 stencil，装不进 16 GiB 卡；分域后每 rank 只持
+本地 slab（实测 4 rank 时每 rank 3.62 GiB）。**但必须按 local rank 绑卡**
+（`COMM_TYPE_SHARED`），否则四个 rank 挤在 `cuda:0`，3.62×4 仍然 OOM。
+
+**setup 成本**：`build_schur_levels` 在全局 L24x64（4 rank，本地 12×24×12×32）
+上超过 900 s 未完成。它有 h5py 缓存（`use_cache=True` 时按
+lattice/dof/nv_iters/nv_tol 缓存），所以**首次 setup 慢、后续复用**。
+评估 MG 时必须把 setup 与 solve 分开报，且缓存命中与否要写明。
+
 ### Standalone Clover BiCGStab single-dot path
 
 Stage22 的 `bistabcg_dot_complete` 现已同时用于 standalone Clover BiCGStab 单
