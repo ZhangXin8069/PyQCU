@@ -1715,8 +1715,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## mg-mpi-diagnosis-20261205 - general - 2026-12-05 02:00:00 +0800
 - 主任务: MG 判据口径更正、多 rank 分域方案、发布门 13/13
 - 日志文件: logs/v20261205020000.txt
-- 文件大小: 3815 bytes
+- 文件大小: 5274 bytes
 - 触发原因: 阶段成果
-- 关键内容: MG 首要判据改为外层迭代数（59 次说明 V-cycle 无效）；OOM 正解是多 rank 分域（原生 MG 有 coarse halo，需按 local rank 绑卡）；MG setup 超 900 s 是新瓶颈；twine/sphinx 装齐后发布门 13/13
+- 关键内容: MG 首要判据改为外层迭代数（59 次说明 V-cycle 无效）；OOM 正解是多 rank 分域（原生 MG 有 coarse halo，需按 local rank 绑卡）；MG setup 在 L24x64 上 1500 s 未完成（决定性：目前无实用价值），须先量 setup 时间构成再提交长作业；twine/sphinx 装齐后发布门 13/13
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress

@@ -50,6 +50,31 @@ O(50) 量级降到 O(10) 量级。
 这说明 **MG 的 setup 成本本身**就是「加速存疑」的一部分——即使 V-cycle 有效，
 setup 也可能吃掉全部收益。
 
+### S3b — MG setup 在真实格点上不可用（决定性结论）
+
+作业 74870761：4 rank、本地 12×24×12×32（全局 L24x64）、dof 12,12、
+`use_cache=False`、`timeout 1500`。
+
+结果：**setup 在 1500 s 内未完成**（rc=124），设备绑定正常
+（`[rank 0..3] device cuda:0..3 of 4 visible`），无 OOM、无报错，纯粹是慢。
+
+**这比"慢 2.3 倍"是更根本的结论**：
+- 即使 V-cycle 有效，25 分钟建不起来的预条件也没有实用价值。
+- 之前 8³×16 上 MG 能跑，是因为格点小（setup 秒级）；一旦到生产格点
+  （L24x64），setup 成本压垮一切。
+- `build_schur_levels` 有 h5py 缓存，但我的脚本传了 `use_cache=False`，
+  所以每次都在从头建。缓存能救"第二次运行"，救不了"第一次"。
+
+**下一步（按性价比）**：
+1. **先量 setup 的时间构成**（null vector vs stencil vs Galerkin），而不是继续
+   猜。在 8³×16 上用 `PYQCU_MG_BUILD_PROGRESS=1` 之类已有开关拿分阶段耗时。
+2. 若 null vector 是主项，降 `nv_iters` / 放宽 `nv_tol` 或减少 `E`。
+3. 若 stencil 是主项，考虑 `local_stencil` 路径（`build_schur_levels` 有
+   `local_stencil` 与 `local_stencil_batch_size` 参数）。
+4. **开缓存后重测**：第二次运行的 setup 应接近 0，此时才是可比的金标准。
+
+在拿到 1–4 的数据之前，不应再提交 >25 min 的 MG 作业——那是浪费机时。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
