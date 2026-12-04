@@ -1,0 +1,83 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 16:07:00 +0800
+批次: peramb-rankmap-d7-20261204
+主任务: perambulator 4-rank 一致性根因修复、四方向边界相位矩阵收尾、qcu/quda 解级差异定位
+触发原因: 阶段成果
+摘要: rank 映射 x-fastest 改为 t-fastest，4-rank qcu/quda 与 1-rank 从 4.5e-3/3.9e-3 收敛到 2.4e-15/2.7e-15；KUPL/CUDA 相位矩阵全 PASS；QUDA perambulator 解在 torch 算符上的真残差 0.42，定位到 QUDA 求解路径而非收缩
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/peramb-rankmap-fix
+
+## 关键日志
+
+### S1 — perambulator rank→coordinate 映射 bug（根因、修复、验证）
+- 现象：`[16,16,16,32]` c128、同样的 gauge/source，qcu 4-rank vs 1-rank `4.53e-3`，
+  QUDA 4-rank vs 1-rank `3.90e-3`；2-rank x-split 却只有 `2.5e-15`(QUDA)/`2.1e-4`(qcu)。
+- 根因：`pyqcu/testing/simple/perambulator_case.py::grid_coord` 与
+  `perambulator_quda_bench.py::grid_coord` 用 x-fastest（`rank % grid[0]`）；
+  PyQUDA 默认 MPI grid map（`pyquda_comm._defaultCoordFromRank`，"t varying
+  fastest"）与 PyQCU torch halo（`pyqcu.tools.give_grid_index` =
+  `nonzero(arange(size).reshape(grid)==rank)`）都是 C 序（t 最快）。单轴分裂时两种
+  约定巧合一致，故 `[2,1,1,1]` 测不出；`[2,1,2,1]` 下 rank 1/2 互换 gauge slab。
+- 修复：`grid_coord` 改为 C 序
+  `(rank//(gy*gz*gt), (rank//(gz*gt))%gy, (rank//gt)%gz, rank%gt)`；`run_quda`
+  断言 `pyquda.getGridCoord()==coord`；`run_qcu` 断言
+  `tools.give_grid_index(rank)==coord`。C++ `LatticeSet` 的 x-fastest 约定不动（另一条代码路径）。
+- 验证（作业 74850956，4 rank，[16,16,16,32]，c128，tol 1e-8）：
+  qcu 4r vs 1r `2.35e-15`（修复前 4.53e-3），QUDA 4r vs 1r `2.71e-15`（修复前 3.90e-3），
+  qcu_4r vs quda_4r `1.942e-3` 与 1-rank 的 qcu-vs-quda 完全一致（问题与并行无关）。
+- 提交：worktree 分支 `worktree-peramb-rankmap-fix`，commit `5e3e9748`。
+
+### S2 — 四方向边界相位矩阵收尾（D7）
+- KUPL（登录节点，OMP=2）：`kupl/dslash/wilson` 8x8x8x16
+  - t 相位 c64 `PASS rel=0.0`；t 相位 c128 `PASS rel=0.0`；
+  - x/y/z 相位 c64 全部 `PASS rel=0.0`。
+- CUDA（作业 74851320，1 rank/1 DCU，主检出的编译桥）：
+  - c128 t 相位 `PASS rel=1.97e-17`；c128 周期 `PASS rel=1.97e-17`；
+  - c64 x/y/z 相位 `PASS rel=3.33e-07`；此前 c64 t 相位 `PASS rel=3.33e-07`。
+- 说明：相位只能经 `KUPL_BOUNDARY_PHASE` / `QCU_BOUNDARY_PHASE` 激活（D2 未做公开
+  参数通道）；参考实现由 `boundary_phase_from_env` 镜像同一环境变量，因此 PASS 同时
+  证明原生端与参考端读到了同一相位。
+- 反周期与周期的 CUDA 残差逐位相同是 ±1 精确符号翻转的必然结果（`|s·(native-ref)|`
+  与 s 无关）；已用同一 seed 的 CPU 参考验证相位翻转会改变结果 70.7%，排除假阳性。
+
+### S3 — qcu vs quda 解级差异定位（进行中）
+- 1-rank qcu vs quda perambulator `1.94e-3`，对角线 5.4e-5、非对角 2e-3；与 rank 无关。
+- 单 RHS 对照（clover_single，8^3x16，tol 1e-10）：QUDA 解在 torch 算符上残差
+  `2.07e-11`，S 变换后解差 `5.02e-10`——算符与基变换本身已验证。
+- 保存两侧 4-RHS 解（作业 74851202，16^3x32，c128，tol 1e-8）后直接比较：
+  - 两侧 RHS 源逐元素相同（rel `0.0`，含 QDP x/2 展开），排除源/布局；
+  - 组合重建的 QUDA 解在 torch 算符上的真残差 `||A x - b||/||b|| = 4.21e-1`，
+    而 torch 解为 `8.66e-9`；
+  - 因此 QUDA perambulator 的 `CloverWilsonDirac + invertMultiSrc` 实际求解的算符与
+    torch 不同，尽管 child 的单 RHS 路径（`dirac.invert`）已验证。
+- 已排除：源、x/2 展开、S 矩阵（与 `pyquda.test.quda_qcu._SPIN_BASIS` 逐元素相同）、
+  gauge 转置 (2,6,5,4,3,0,1)、`info.evenodd` 与 child `_evenodd_split_x` 的奇偶约定
+  （读源码一致：`(x+y+z+t)%2`，x 最快）。
+- 待查：`invertMultiSrc` vs `invert` 的参数/语义差异、perambulator 的 gauge 加载路径
+  与 child 的 `_gauge_to_quda` 实际数值是否一致、`param.kappa` 在 multi-src 路径是否
+  被重新推导。
+
+## 验证与证据
+- 作业与资源（`sacct`）：
+  - 74850956 peramb-1632fix：4 tasks × 2 cpu、4 DCU，Elapsed `00:02:11`；
+  - 74851202 peramb-sol：1 task × 2 cpu、1 DCU，Elapsed `00:09:30`；
+  - 74851320 d7-cuda-matrix：1 task × 2 cpu、1 DCU，Elapsed `00:01:20`；
+  - 74851076 peramb-tol：1 task × 2 cpu、1 DCU，`00:04:52`（已 scancel，1e-10 无收敛即停）；
+  - 74851204 d7-cuda-matrix（worktree，无编译桥）：`00:01:03`，全部 SKIP(cuda_bridge)。
+- 队列结束检查：`squeue -u $USER` 中无本批次残留作业（其他并行会话的 `peramb-*` /
+  `unit-cov` 未动）。
+- 其它：`python -m compileall`、`--help`、大文件闸门（2 文件，PASS）。
+
+## 变更与产物
+- 文件：`pyqcu/testing/simple/perambulator_case.py`、`perambulator_quda_bench.py`。
+- 提交：`5e3e9748` on `worktree-peramb-rankmap-fix`（含工作区已有的
+  QUDA MultiRHS L5、S 基重组、KAPPA 归一化、并行 clover staple 改动）。
+- 产物：`data/tmp/peramb-redo/1632fix/`（修复后 4r）、`data/tmp/d7-matrix/`（CUDA 相位）、
+  `data/tmp/d7/`（KUPL 相位）、`data/tmp/peramb-redo/sol/`（解向量与诊断脚本）、作业日志。
+
+## 风险、限制与下一步
+- 主检出仍是 x-fastest 的 `grid_coord`；并行会话从主检出跑 4-rank 会继续踩坑，必须
+  cherry-pick `grid_coord` 两处修改（仅约 20 行）。
+- qcu/quda 解级差异未闭合；在确认 QUDA 求解路径之前，perambulator 的“qcu 对得上 QUDA”
+  结论只能标为 **1.94e-3（待解级验证）**，不能当作最终通过。
+- D2（相位公开参数通道）仍未实现，当前限制是环境变量；D3/D5/D6/D8–D12 未动。
