@@ -393,12 +393,12 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
 
             torch.cuda.synchronize()
             start = time.perf_counter()
-            if args.per_spin:
-                solution = core.MultiLatticeFermion(info, ns)
-                for spin in range(ns):
-                    solution[spin] = dirac.invert(v[spin])
-            else:
-                solution = dirac.invertMultiSrc(v)
+            # QUDA's ``invertMultiSrc`` is not equivalent to independent solves
+            # for these full four-spinor (S-rotated) sources (slot-0 mismatch
+            # 2.5e-1, job 74852669); the single-solve path is the verified one.
+            solution = core.MultiLatticeFermion(info, ns)
+            for spin in range(ns):
+                solution[spin] = dirac.invert(v[spin])
             torch.cuda.synchronize()
             invert_seconds = time.perf_counter() - start
 
@@ -431,7 +431,7 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 "iterations": int(getattr(param, "iter", 0) or 0),
                 "gflops": float(getattr(param, "gflops", 0.0) or 0.0),
                 "quda_seconds": float(getattr(param, "secs", 0.0) or 0.0),
-                "mode": "per-spin invert" if args.per_spin else "invertMultiSrc",
+                "mode": "per-spin invert",
             })
             del solution, check, v
 

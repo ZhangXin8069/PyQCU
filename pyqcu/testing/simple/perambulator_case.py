@@ -690,7 +690,16 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
 
             torch.cuda.synchronize()
             start = time.perf_counter()
-            solution = dirac.invertMultiSrc(v)
+            # **Per-slot single solves.**  QUDA's ``invertMultiSrc`` is not
+            # equivalent to four independent solves for these full four-spinor
+            # (S-rotated) right-hand sides: slot 0 differed from
+            # ``dirac.invert(v[0])`` by 2.5e-1 (job 74852669), while the
+            # single-solve path matches the torch operator at 1.3e-10.  Unit
+            # single-spin sources did agree, so the defect is specific to the
+            # block/multi-RHS path and must not be used for the perambulator.
+            solution = core.MultiLatticeFermion(info, ns)
+            for slot in range(ns):
+                solution[slot] = dirac.invert(v[slot])
             torch.cuda.synchronize()
             invert_seconds = time.perf_counter() - start
 
