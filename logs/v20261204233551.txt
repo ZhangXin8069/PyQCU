@@ -1,0 +1,75 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 23:35:51 +0800
+批次: lap-mpi-cuda-tier0-20261204
+主任务: Laplacian 多 rank 数值门（KUPL + CUDA）、新库上 CUDA tier-0 重跑
+触发原因: 阶段成果
+摘要: Laplacian 2/4 rank 与 1 rank 一致（KUPL 7.3e-17~1.0e-16、CUDA 1.39e-16）；新库 f217fcb7 上 cuda/smoke、cuda/solve、cuda/dslash 全 PASS
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — Laplacian 多 rank（任务书 P0）
+
+探针 `data/tmp/lap-mpi/lap_mpi_probe.py`：8³、c128、随机色向量、单位 gauge；
+本地切片按 **C-order**（`give_grid_index`，t 最快）并对 rank→坐标加断言；
+每档 gather 回全格后与 1 rank 同算子结果逐点比。
+
+**KUPL**（作业 74865314）：
+
+| 档 | 本地形状 | rel | maxabs |
+|---|---|---|---|
+| 1 rank（自洽基线） | `[3,8,8,8]` | 0.0 | 0.0 |
+| 2 rank `[2,1,1]` | `[3,4,8,8]` | **7.33e-17** | 3.58e-15 |
+| 4 rank `[2,1,2]` | `[3,4,8,4]` | **7.80e-17** | 7.12e-15 |
+| 4 rank `[4,1,1]` | `[3,2,8,8]` | **1.03e-16** | 7.11e-15 |
+
+**CUDA/DCU**（作业 74865412）：
+
+| 档 | 本地形状 | rel | maxabs |
+|---|---|---|---|
+| 2 rank `[2,1,1]` | `[3,4,8,8]` | **1.40e-16** | 7.16e-15 |
+| 4 rank `[2,1,2]` | `[3,4,8,4]` | **1.39e-16** | 7.16e-15 |
+| 4 rank `[4,1,1]` | `[3,2,8,8]` | **1.39e-16** | 7.16e-15 |
+
+均远低于任务书的 1e-14 判据。**任务书 P0 的 Laplacian 多 rank 门已闭合**，
+包括此前缺的 4 rank 默认 `[2,1,2,1]` z-split 档。
+
+注意：多 rank 时 1-rank 参考不能用原生后端（每个 rank 都会再进
+`applyInitQcu`，C++ 侧会拿 params 的 grid 与 `MPI_COMM_WORLD` 交叉校验），
+改用 `laplacian_reference_matvec`（纯 torch、无网格约束、同一 stencil）。
+
+### S2 — 新库上的 CUDA tier-0（任务书 P1）
+
+上一轮 CUDA 三个用例的 PASS 用的是旧库 `d8ffebdf…`；当前库
+`f217fcb7…`（含 D3/D9 相位守卫、D10 删码、表驱动相位）上重跑（作业 74865467）：
+
+| 用例 | 状态 | 观测 |
+|---|---|---|
+| `cuda/smoke/init_end` | **PASS** | wall 8.5 s |
+| `cuda/solve/bistabcg` | **PASS** | 真残差 2.02e-05，32 it，wall 9.3 s |
+| `cuda/dslash/wilson` | **PASS** | rel 3.33e-07，wall 9.1 s |
+
+配置：c64、8×8×8×16、1 rank、1 DCU。
+
+### S3 — CUDA 多 rank 相位探针（部分结论）
+
+`data/tmp/lap-mpi/cuda_phase_mpi.py`：同一表相位词下 1/2/4 rank，gather 后留档。
+六档全部跑通（`word ∈ {0,8}` × `1r/2r_x/4r_z`）：
+
+- **相位效应在多 rank 下同样成立**：`w8 vs w0` 在 1 rank 为 2.446e-01、
+  在 4 rank 为 2.454e-01，两者一致。
+- **多 rank vs 1 rank 的绝对比较尚不可用**：探针的 x 压缩轴映射有缺陷
+  （1 rank 时 `hx=4`，2 rank 时每 rank `hx_l=2`，gather 回同一形状后
+  半场索引错位），测得 0.58 是**布局假象**，不是数值缺陷。该探针未用于结论。
+
+真实的多 rank 相位证据仍由两条既有路径承担：正式 `pyqcu.test` 在 2 rank
+t-split 下的探针（rel 5.25e-08），以及 1 rank 的五方向矩阵（25 档全 PASS）。
+
+## 验证与证据
+- 测试/检查：`make.sh SUCCESS`、`build-nv.sh SUCCESS`（库 `f217fcb7…`）、
+  三档 Laplacian（两端各四档）、CUDA tier-0 三用例、`git diff --check`。
+- 资源：作业 74865314 / 74865412 / 74865467 / 74865719，均 1 node、
+  ≤4 task、2 CPU/task、1 DCU、≤20 min；结束核对队列为空。
+- 下一步：任务书 `logs/v20261204213719.txt` 的 P0 表驱动相位回归（用新表重跑
+  25 档矩阵）、M 系列奇偶 MRHS、MG 系列；发布前 `release_check --offline` 13/13。
