@@ -379,6 +379,42 @@ V-cycle correction rejected and rolled back:
 
 **在 1–3 有数据之前，不再提交 MG 相关作业**（已花 5 次 15–17 分钟编译）。
 
+### S3k — Galerkin 验证脚本的布局不匹配（记录，未完成）
+
+按 S3j 第 2 项用 `verify_nullvecs` 检查 `A_c ≈ P^T S P`，遇到布局不匹配：
+
+```
+lonvs[0] shape = (24, 12, 4,2, 4,2, 4,2, 4,2)     # 分块 [E,E_prev,X,x,Y,y,Z,z,T,t]
+hnn[0] (2, 4, 24, 24, 4,4,4,4)   hdg[0] (2,2,6,24,24,4,4,4,4)
+lat_coarse [4,4,4,4]
+verify_nullvecs: Av = S(v.reshape([12, 8,8,8,16]))
+  -> RuntimeError: shape '[12,8,8,8,16]' is invalid for input of size 49152
+```
+
+`verify_nullvecs` 内部把 null 向量 reshape 成**物理布局** `[E_prev] + lat_fine`，
+而 `build_schur_levels` 返回的是**分块布局**（10 维，每轴 coarse×block 交错）。
+`verify_nullvecs` 的 docstring 说"local_orthogonalize 输出原样传入"，
+但 `build_schur_levels` 输出与之不同——**两者不是同一种表示**。
+
+**这不是产品缺陷**，是验证工具的适配缺口。要跑通需要：
+```python
+v_physical = lonv.reshape(24, 12, 8, 8, 8, 16)   # 或按块索引重排
+```
+但正确重排需要知道 `build_schur_levels` 的块序，属于额外工作。
+
+**本轮 MG 追查的净产出**（都有实证）：
+1. `num_restart` 从未从 params 读取 → 已修复，`printf` 确认生效。
+2. `PYQCU_MG_VC_GATE` 诊断钩子就位。
+3. 粗校正在 8³×16 上**系统性地提高残差**（0.0434 → 0.0670，两次实测），
+   因此第一次就被拒并永久关闭 `corrections_enabled`。
+4. 完整代码路径锚点：`coarse_solve_fused`（:1098）、调用方（:3853）、
+   接受/拒绝（:5119）、永久关闭（:5131）、粗层 breakdown 日志（:1107）。
+5. `verify_nullvecs` 与 `build_schur_levels` 的布局差异（上述）。
+
+**结论**：MG 在当前配置下不可用，根因是粗校正质量为负。修复方向已明确
+（粗层 c128 / 验证 Galerkin / mg_grid 匹配），但需要专门的数值调试周期，
+不适合在本次会话的剩余预算内继续。**已按此更新任务书**。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
