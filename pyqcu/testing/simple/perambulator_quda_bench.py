@@ -93,10 +93,18 @@ def load_lime():
 # Geometry (must agree with benchmark_quda_lime_mpi._local_bounds)
 # ---------------------------------------------------------------------------
 def grid_coord(grid: Sequence[int], rank: int) -> tuple[int, int, int, int]:
-    return (rank % grid[0],
-            (rank // grid[0]) % grid[1],
-            (rank // (grid[0] * grid[1])) % grid[2],
-            rank // (grid[0] * grid[1] * grid[2]))
+    """Rank -> ``(x, y, z, t)``; t-fastest, matching PyQUDA's default map.
+
+    PyQUDA's MPI default is ``_defaultCoordFromRank`` ("lexicographical with t
+    varying fastest"; ``pyquda_comm/__init__.py``), which for ``[2,1,2,1]``
+    puts rank 1 at z=1 and rank 2 at x=1.  An x-fastest map swaps those two
+    slabs; with a single split axis both maps coincide, so only multi-axis
+    grids expose the defect.
+    """
+    return (rank // (grid[1] * grid[2] * grid[3]),
+            (rank // (grid[2] * grid[3])) % grid[1],
+            (rank // grid[3]) % grid[2],
+            rank % grid[3])
 
 
 def local_bounds(lattice: Sequence[int], grid: Sequence[int],
@@ -266,6 +274,12 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     if tuple(int(v) for v in pyquda.getGridSize()) != grid:
         raise PerambulatorQudaFailure(
             f"PyQUDA grid {pyquda.getGridSize()} != requested {grid}")
+    observed_coord = tuple(int(v) for v in pyquda.getGridCoord())
+    if observed_coord != coord:
+        raise PerambulatorQudaFailure(
+            f"PyQUDA grid coordinate {observed_coord} != driver coordinate "
+            f"{coord}; the gauge/eigenvector slabs would be cut on a different "
+            "rank map (PyQUDA's default is t-fastest)")
 
     # ---- 4) gauge field on disk, then through _build_fields ---------------
     scratch = Path(tempfile.gettempdir()) / f"peramb_gauge_{os.getpid()}.lime"
@@ -389,12 +403,27 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 float(torch.sum(torch.abs(v[i].data - check[i].data) ** 2))
                 for i in range(ns)))
 
-            for slot in range(ns):
-                data = solution[slot].data.reshape(
+            # QUDA works in its own spin basis; rotate each RHS solution back
+            # to the PyQCU basis with S^T (field-spin axis) and combine the RHS
+            # axis with S[:, j], exactly as perambulator_case.run_quda.  Without
+            # this the two perambulators are expressed in different bases.
+            spin_basis = np.asarray(
+                case._SPIN_BASIS, dtype=np.complex128) / np.sqrt(2.0)
+            rotated = np.empty(
+                (ns, 2, lz, ly, lx // 2, ns, 3), dtype=np.complex128)
+            for rhs in range(ns):
+                data = solution[rhs].data.reshape(
                     2, lt, lz, ly, lx // 2, ns, 3)
-                # i = field spin (axis 5), j = slot.
+                block = np.asarray(data[:, local_t].cpu().numpy())
+                rotated[rhs] = np.einsum(
+                    "im,...mn->...in", spin_basis.conj().T, block)
+            for slot in range(ns):
+                combined = np.zeros_like(rotated[0])
+                for rhs in range(ns):
+                    combined += spin_basis[rhs, slot] * rotated[rhs]
+                # i = field spin, j = slot.
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
-                    np.asarray(data[:, local_t].cpu().numpy())
+                    combined
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
