@@ -368,7 +368,27 @@ fine-only 基线：**52 迭代、13.31 ms**、每迭代 0.256 ms。
 接下来若要 MG 真正加速，必须改**算法**（compressed/matrix-free coarse operator、
 更好的 smoother、或降低 coarse residual check 频率），而不是继续调 dof。
 
-### 【最高优先】V-cycle 只触发一次：精确诊断（2026-12-05 未完成）
+### 【最高优先】V-cycle 只触发一次：诊断打印未被命中（2026-12-05）
+
+**已加的诊断钩子（可复用）**：`lattice_clover_multigrid.h` 的 V-cycle 门控前有
+`PYQCU_MG_VC_GATE` 环境变量控制的条件打印。设 `PYQCU_MG_VC_GATE=1` 即可输出
+`total/since/nr/nl/rn/bnorm/atol`。
+
+**实测结果**：8³×16、`--restart 7`、库 `d5dc8e76…` —— **`VC_GATE` 一行都没打印**。
+
+**因此 59 次外层迭代不是 `run_bicgstab_l()` 的 block 循环**，而是更外层的调度。
+下一步必须：
+1. 在 `init()`（`:4060`）里对 `applyCloverMultigridQcu` 的主调度加同样的打印，
+   确认 59 次迭代由哪个循环驱动。
+2. 确认那条循环是否**根本没有调用** `run_bicgstab_l()` / `run_mixed()`。
+3. 若确实调用而打印未命中，则是编译产物未包含该分支（查 `use_bicgstab_l` 等
+   编译期条件）。
+
+**已确认的净收益**：`num_restart` 原本恒为 0（真实缺陷，已修复）；
+`profile_ms.coarse_*` 不覆盖混合精度路径（不能用它判断粗层是否运行）；
+诊断钩子已就位，下一批次无需改代码即可继续。
+
+### 【已更正】旧版诊断计划（保留作历史）
 
 **已修复的真实缺陷**：`lattice_clover_multigrid.h:612` 的类成员 `num_restart`
 只有 `= 0`，**从未从 params 读取**，导致

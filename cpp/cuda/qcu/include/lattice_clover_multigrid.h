@@ -4545,6 +4545,11 @@ template <typename T> struct LatticeCloverMultigrid {
       // shadow/search vectors are no longer a valid Krylov state.  This also
       // makes the mixed-precision path a real BiCGStabL+MG solve instead of
       // silently ignoring all child levels.
+      if (getenv("PYQCU_MG_VC_GATE") != nullptr && rank == 0) {
+        printf("VC_GATE total=%d since=%d nr=%d nl=%d rn=%.6e bnorm=%.6e "
+               "atol=%.3e\n", total, since_correction, num_restart, num_levels,
+               (double)rn, (double)bnorm, (double)atol);
+      }
       if (num_levels > 1 && num_restart > 0 &&
           since_correction >= num_restart &&
           rn / bnorm >= atol) {

@@ -179,6 +179,33 @@ if (num_restart <= 0) num_restart = 5;
 任务书已列明。**已确认的净收益**：`num_restart` 现在真的从 params 读取，
 这是所有后续 V-cycle 工作的前提。
 
+### S3f — 诊断打印未被触发：外层循环不在 `run_bicgstab_l` 内
+
+在 `run_bicgstab_l()` 的 V-cycle 门控前加了
+`PYQCU_MG_VC_GATE` 诊断打印（库 `d5dc8e76…`），在 8³×16、`--restart 7`
+下运行：**`VC_GATE` 一行都没输出**。
+
+这排除了"门控条件不满足"这一整类假设——**代码根本没有执行到那个位置**。
+
+结合已知事实：
+- `Total iterations: 59`（外层）
+- `n_vcycles = 1`、`vcycle = 18.0 ms`（只一次）
+- `Levels: 2, Restart: 7`（参数确实传到 C++）
+- `fine_iter = 13.3 ms` 覆盖全部 59 次
+
+**结论**：59 次外层迭代不是 `run_bicgstab_l()` 的 block 循环产生的，而是**更外层**
+（`init()` 里对 `applyCloverMultigridQcu` 的主调度，或另一个 solver 入口）。
+所以 `_MG_LEVEL1_NUM_RESTART_` 控制的粗校正频率，与这个 59 次外层循环**不在同一条
+控制链上**。
+
+**这意味着**：仅修 `num_restart` 不足以致动 V-cycle；需要先定位"59 次外层迭代
+由谁驱动"，再确认那条路径上粗校正的入口是否存在。
+
+**已确认的正向事实**（可复用的净收益）：
+1. `num_restart` 原本恒为 0，`can_correct` 恒假——这是真实缺陷，已修复。
+2. `profile_ms` 的 `coarse_*` 计数器不覆盖混合精度路径，不能用它判断粗层是否运行。
+3. 诊断打印已就位（`PYQCU_MG_VC_GATE=1`），下一批次可直接复用，无需再改代码。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
