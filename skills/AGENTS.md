@@ -90,7 +90,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 
 | 技能 | 用途 |
 |---|---|
-| `pyqcu-testing` | pyqcu.testing 非正式集成测试、正式 `pyqcu.test` 快速端口（19 个 tier 0 用例与 `--lattice-size`/`--mass`/`--solver`/`--device` 等展开选项，`--mode` full-mode 台账与 HDF5 输入）、Strict MultiGrid tier 0/1/2 快速闸门、MPI/缓存/QIO/显存验证协议。 |
+| `pyqcu-testing` | pyqcu.testing 非正式集成测试、正式 `pyqcu.test` 快速端口（28 个 tier 0 用例（含 2 个 QUDA 参考）与 `--lattice-size`/`--mass`/`--solver`/`--device` 等展开选项，`--mode` full-mode 台账与 HDF5 输入）、Strict MultiGrid tier 0/1/2 快速闸门、MPI/缓存/QIO/显存验证协议。 |
 | `pyqcu-testing-python` | pyqcu/testing/python：纯 Python 算子/求解器主测试套件（conftest 入口 + 各 conftest.*.py 变体）。 |
 | `pyqcu-testing-cpu` | pyqcu/testing/cpu：纯 Python 后端的 CPU 专用测试。 |
 | `pyqcu-testing-gpu` | pyqcu/testing/gpu：通用 GPU 测试占位。 |
@@ -102,7 +102,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | `pyqcu-testing-qcu` | pyqcu/testing/qcu：经 Cython 桥测 C++ CUDA 后端；含按职责分类的多重网格性能基准套件、Strict 对照与集群作业模型/节点身份规则（`dsub -s`、`#DSUB -T` 秒、`testusers_rebuild` 上限、`dkill` 与 CLI 取消边界）。 |
 | `pyqcu-qcu-single-tests` | pyqcu/testing/qcu 与 pyqcu/testing/quda 的 QCU/QUDA 单功能测试、PyTorch 参考校验和布局转换约定。 |
 | `pyqcu-testing-pyquda` | pyqcu/testing/pyquda：PyQCU 与 PyQuda 双进程隔离对比套件——Wilson/Clover dslash、BiCGStab/CG 的结果与性能对比，含维度排布转换与归一化锚定。 |
-| `pyqcu-testing-quda` | pyqcu/testing/quda：PyQCU vs QUDA 真实数值对照基线与判据（L24×64 c128/c64 Clover BiCGStab），含 fairness 前提核查、解向量未对照的诚实结论、c64 需 host complex128。 |
+| `pyqcu-testing-quda` | pyqcu/testing/quda：PyQCU vs QUDA 真实数值对照基线与判据（L24×64 c128/c64 Clover BiCGStab），含 fairness 前提核查、解向量经 V 换基+换源已闭环（朴素 0.73 是假阴性）、c64 需 host complex128。 |
 
 ### 历史攻坚与日志
 

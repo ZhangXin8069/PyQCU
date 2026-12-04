@@ -64,7 +64,7 @@ python -m pyqcu.test [--backend LIST [LIST ...]] [--profile NAME]
 
 | 选项 | 含义 |
 |---|---|
-| `--backend` | 逗号或空格分隔：`torch,cuda,kupl` 加别名 `cpu`（=`torch,kupl`）、`dcu`（=`cuda`）、`npu`（=`torch`），或 `all`（默认 = 全部规范后端）。`all` 不要求三条后端都可用，不可用的按 SKIP 处理；报告里只出现规范名，不出现别名 |
+| `--backend` | 逗号或空格分隔：`torch,cuda,kupl,quda` 加别名 `cpu`（=`torch,kupl`）、`dcu`（=`cuda`）、`npu`（=`torch`）、`compare`（=`torch,cuda,kupl,quda`），或 `all`（默认 = 全部规范后端，含 `quda`；QUDA 不可用时其用例按 SKIP 处理）。`all` 不要求各后端都可用；报告里只出现规范名，不出现别名 |
 | `--profile` | 命名配置：`quick`/`cpu`/`gpu`/`c128`/`clover`/`mg`/`full`；可重复，后给出的名字覆盖先前名字，显式 flag 始终优先于 profile。`full` 不锁 tier，`quick` 等其余 profile 锁 tier 0 与 `8 8 8 16`/`c64`/seed 42 |
 | `--tier` | `0`/`1`/`all`：跑 tier ≤ N 的用例（`--quick` 强制 `0`；full mode 未显式给 tier 时默认 `1`） |
 | `--only TAG ...` | 可重复，值可用逗号或空格分隔；接受完整 tag（`torch/dslash/wilson`）、backend、kind 段（`dslash`）或 tag 前缀（`torch/dslash`） |
@@ -334,8 +334,8 @@ torch 变成分布式运行。分域 MPI 覆盖属于非正式套件（`pyqcu/te
 
 **`--backend` 别名展开**：`cpu` → `torch,kupl`；`dcu` → `cuda`（DCU/ROCm 复用同一 C++
 桥与 `cuda/*` 用例，设备族由 `--device dcu` 指定）；`npu` → `torch`（经 `pyqcu.cann` 把
-复数运算分解为实/虚部）；`all` → 三个规范后端。展开发生在参数解析阶段，报告与
-`--list --json` 只出现规范名。
+复数运算分解为实/虚部）；`compare` → `torch,cuda,kupl,quda`；`all`（默认）→ 全部规范
+后端（含 `quda`）。展开发生在参数解析阶段，报告与 `--list --json` 只出现规范名。
 
 **`--device` 映射**：`auto` 不转发任何设备串（后端保留自己的默认，torch 即 CPU）；
 `cpu`→`cpu`、`gpu`→`cuda:0`、`dcu`→`dcu:0`、`npu`→`npu:0`；具体设备串（`cuda:3`）原样
@@ -369,8 +369,8 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 
 默认单 rank、`c64`、不读数据文件；`[8,8,8,16]` 是项目正确性门格点
 （`pyqcu/testing/_config.py`、根 `AGENTS.md`），**不是**发布验收用的 `8x8x16x16`；
-不要互换。共 **19** 个用例：前 14 个是原始矩阵，后 5 个是 gauge/Wuppertal/CG/clover
-补充。
+不要互换。共 **28** 个用例（18 torch / 3 cuda / 5 kupl / 2 quda）：前 14 个是原始
+矩阵，后 14 个是 2026-12-02/04 增补（含 2 个 QUDA 参考）。
 
 | # | tag | 判据 | 可能 SKIP |
 |---|---|---|---|
@@ -385,14 +385,23 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 | 9 | `kupl/abi/symbols` | C API 40 个符号，名称集合完全一致 | `kupl_library` |
 | 10 | `kupl/dslash/wilson` | vs torch 参考相对差 ≤ `compare` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
 | 11 | `kupl/solve/bistabcg` | 全解 + 独立残差 ≤ `native_solve`，`0 < iterations < max_iter` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
-| 12 | `cuda/smoke/init_end` | 桥 `applyInitQcu`/`applyEndQcu` 生命周期成功 | `cuda_bridge`、`cuda_device`、`device_unavailable` |
-| 13 | `cuda/dslash/wilson` | vs torch 参考相对差 ≤ `compare` | `cuda_bridge`、`cuda_device`、`device_unavailable` |
-| 14 | `cuda/solve/bistabcg` | 全解 + 独立残差 ≤ `native_solve` | `cuda_bridge`、`cuda_device`、`device_unavailable` |
+| 12 | `cuda/smoke/init_end` | 桥 `applyInitQcu`/`applyEndQcu` 生命周期成功 | `cuda_bridge`、`cuda_device`、`mpi_single_rank`、`device_unavailable` |
+| 13 | `cuda/dslash/wilson` | vs torch 参考相对差 ≤ `compare` | `cuda_bridge`、`cuda_device`、`mpi_single_rank`、`device_unavailable` |
+| 14 | `cuda/solve/bistabcg` | 全解 + 独立残差 ≤ `native_solve` | `cuda_bridge`、`cuda_device`、`mpi_single_rank`、`device_unavailable` |
 | 15 | `torch/gauge/random` | 生成并投影后的规范场 `check_su3` 为真（σ/seed 只作为观测记录在 `metrics`，不是额外门） | `device_unavailable` |
 | 16 | `torch/smear/wuppertal` | smearing 前后 SU(3) + 局部/全局一致相对差 ≤ `compare` | `device_unavailable` |
 | 17 | `torch/solve/cg` | CG（γ5-hermitian 算子）独立真残差 ≤ `solve` 且 `iterations > 0` | `device_unavailable` |
 | 18 | `kupl/dslash/clover` | clover dslash vs torch 参考相对差 ≤ `compare` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
 | 19 | `kupl/solve/cg` | 全解 + 独立残差 ≤ `native_solve`，`0 < iterations < max_iter` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
+| 20 | `torch/smear/stout-dir-ignore` | `dir_ignore=0..4` 与独立参考一致，忽略方向不参与 staple | `device_unavailable` |
+| 21 | `torch/smear/stout-npu-parity` | NPU 复实数分解三分支 vs CPU 参考相对差 ≤ `compare` | `device_unavailable` |
+| 22 | `torch/tools/block-vdot` | 块点积 vs 逐块 `vdot` 相对差 ≤ `compare` | `device_unavailable` |
+| 23 | `torch/tools/laplacian-matvec` | 3D Laplacian vs 参考相对差 ≤ `compare` | `device_unavailable` |
+| 24 | `torch/solver/laplacian-eigen` | 本征对 vs 解析谱 + 真残差 ≤ `solve` | `device_unavailable` |
+| 25 | `torch/solver/lanczos-atol` | 零模 `atol` 收敛判据与旧路径逐位一致 | `device_unavailable` |
+| 26 | `torch/solver/block-krylov` | block vs 单源残差 + `block_finite` | `device_unavailable` |
+| 27 | `quda/solve/bistabcg` | QUDA 解在 PyQCU 算符（源/解同时 S 变换）下独立残差 ≤ `solve`；`iterations > 0` | `quda_library`、`quda_device`、`mpi_single_rank` |
+| 28 | `quda/dslash/wilson` | QUDA bare hopping 在 S 基下 vs PyQCU 参考；`scale_error ≤ 1e-3` | `quda_library`、`quda_device`、`mpi_single_rank` |
 
 相对容差按 dtype 固定：`c64` 为 `compare` `1e-5`、`solve` `1e-3`、`native_solve`
 `2e-4`、`gamma` `1e-6`；`c128` 为 `1e-10`/`1e-6`/`1e-8`/`1e-12`。`--atol` 只能覆盖
@@ -400,6 +409,27 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 
 > CUDA 的正式 tier-0 只保留 smoke、Wilson dslash、BiCGStab 三个已实现路径；
 > CUDA clover/CG 目前不在正式矩阵中，不能把 SKIP 当成已验证。
+>
+> **AC9R 执行规则（QUDA）**：正式 QUDA 用例在 batch step 中直接运行
+> `python -m pyqcu.test ...`；不要把父进程包进 `srun`（嵌套 child 会在
+> `pyquda.init` 挂起，外部只能看到无输出超时）。QUDA 自旋基与 PyQCU 差实正交 S，
+> runner 对源与解同时变换后再用 PyQCU 算符判定。
+
+### 四方向边界相位（环境变量，不是 CLI 选项）
+
+`cuda/dslash/wilson` 与 `kupl/dslash/wilson` 的参考算符会读取进程环境变量，
+与原生库走同一套语义：
+
+| 后端 | 变量 | 示例 |
+|---|---|---|
+| CUDA/DCU | `QCU_BOUNDARY_PHASE` | `QCU_BOUNDARY_PHASE=1,1,1,-1 python -m pyqcu.test --tier 0 --only cuda/dslash/wilson --backend cuda` |
+| KUPL | `KUPL_BOUNDARY_PHASE` | `KUPL_BOUNDARY_PHASE=1,1,1,-1 python -m pyqcu.test --tier 0 --only kupl/dslash/wilson --backend kupl` |
+
+格式 `p_x,p_y,p_z,p_t`，分量只能是 `+1`/`-1`；未设或空串等于四个方向全周期，
+`0` 也解码为周期。非法值在原生库侧抛 `RuntimeError`（不会静默取周期）。观测字段
+`boundary_phase` 记录本次生效的四分量，便于审计。相位只翻转全局边界 hop，两次不同
+相位的 `relative_error` 可以逐位相同（差向量每个分量同步变号，范数不变），
+不能据此推断“相位未生效”；独立敏感性判据见 `skills/pyqcu-cuda/SKILL.md`。
 
 `case` 的 `expect` 是唯一的 PASS/FAIL 判据；runner 只回观测值。所有 solve 用例的
 真残差必须由 `||D x - b|| / ||b||` 独立重构，不得复用求解器内部递推；CG 用例额外要求
@@ -414,6 +444,8 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 | reason | 触发条件 |
 |---|---|
 | `kupl_library` | `pyqcu.kupl` 的 ctypes 加载抛 `FileNotFoundError`/`OSError`，或全部候选库路径不存在 |
+| `quda_library` | `pyquda` 导入/`libquda.so` 加载失败，或子进程没有可用 QUDA |
+| `quda_device` | QUDA 初始化/设备不可用（`pyquda.init` 失败） |
 | `cuda_bridge` | `pyqcu.cuda.qcu` 缺少 `applyInitQcu`，或 Cython 扩展未构建 |
 | `cuda_device` | `torch.cuda.is_available()` 为 False |
 | `mpi_single_rank` | MPI size > 1（用例要求单 rank） |

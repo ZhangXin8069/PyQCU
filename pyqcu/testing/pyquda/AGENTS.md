@@ -14,7 +14,8 @@ PyQCU vs PyQUDA（QUDA 1.1.0）双进程对比套件（结果 + 性能，含作�
   存放于 `pyqcu/testing/data/pyquda_cmp/<lat>/`（`.gitignore *.h5` 不入库，可再生）。
 - 维度排布以实际代码为准：pyqcu `[c,c,d,xyzt]`/`[s,c,xyzt]`（奇偶切 **t**）；
   pyquda `[d,q,tzyx,c,c]`/`[q,tzyx,s,c]`（奇偶切 **x**）；棋盘格约定一致。
-- 归一化锚定：κ=1/(2m+8)；当前 PyQUDA 侧设置 `QUDA_MASS_NORMALIZATION`，通过
-  `WilsonDirac`/`CloverWilsonDirac.invert` 求解。历史 0.3.2 的直接 `invertQuda` 与
-  `(m+4)` 缩放记录保留为时点证据，不作为 0.10.54 的默认结论。
+- 归一化锚定：κ=1/(2m+8)；本目录的 `run_pyquda.py` 与 `compare.py:36` 至今仍用
+  `QUDA_MASS_NORMALIZATION` 与 `(m+4)` 缩放。**这套口径与正式 `pyqcu.test` 的
+  `_quda_child.py` 不同**：后者用 `QUDA_KAPPA_NORMALIZATION`、`mass=1/(2κ)−4`。
+  两套结果不得混写或互相套用缩放；历史 0.3.2 的直接 `invertQuda` 只作时点证据。
 - 详细文档见 skills/pyqcu-testing-pyquda/SKILL.md（维度表 / API / 反模式 / 实测基线）。

@@ -142,7 +142,7 @@ All functions take raw pointers cast to `long long` from `tensor.contiguous().da
 
 Three flat tensors bridge Python ↔ C++:
 
-- **`params`** (CPU int32[58]) — lattice dims (`_LAT_X_`…`_LAT_XYZT_`), grid sizes (`_GRID_X_`…), data types (`_DATA_TYPE_`), iteration counts (`_MAX_ITER_`), plan selection (`_SET_PLAN_`), verbosity (`_VERBOSE_`), parity (`_PARITY_`), multigrid level configs and controls. The tail is `_MG_USE_GCR_` (54), `_MG_USE_DEFLATE_` (55), `_MG_MU_PRE_` (56), and `_MG_USE_INIT_GUESS_` (57); slot 57 is a 0/1 warm-start flag and does not extend the ABI.
+- **`params`** (CPU int32[58]) — lattice dims (`_LAT_X_`…`_LAT_XYZT_`), grid sizes (`_GRID_X_`…), data types (`_DATA_TYPE_`), iteration counts (`_MAX_ITER_`), plan selection (`_SET_PLAN_`), verbosity (`_VERBOSE_`), parity (`_PARITY_`), multigrid level configs and controls. `_LAT_*`/`_LAT_XYZT_` are the **local** volume; `_GRID_*` carries the process grid. Under MPI, `QcuRuntime.from_lattice` must receive the local lattice (2026-12-04: passing the global volume makes the kernels walk twice the operand and triggers an HSA VMFault). The tail is `_MG_USE_GCR_` (54), `_MG_USE_DEFLATE_` (55), `_MG_MU_PRE_` (56), and `_MG_USE_INIT_GUESS_` (57); slot 57 is a 0/1 warm-start flag and does not extend the ABI.
 - Multi-rank CUDA Legacy must set `params[_MG_USE_DEFLATE_]` explicitly. Leaving it unset can produce `n_vcycles=0`, which is a fine-only result and must not be reported as coarse MultiGrid performance. Verify actual `n_vcycles`/coarse iteration and correction counters instead of inferring execution from `levels` or `restart`.
 - **`argv`** (real dtype, size 8) — physical parameters: `_MASS_` (0), `_ATOL_` (1), `_SIGMA_` (2), per-level MG tolerances (3–6), `_CSW_` (7); c64 使用 float32，c128 使用 float64。Clover 项使用 `-kappa*csw/8` 且 `csw=0` 合法
 - **`set_ptrs`** (CPU int64[100]) — LatticeSet/scratch pointers managed by the C++ runtime. Strict transition `t` uses slots `60+4*t+0..3` for blocked `V`, optional raw `Y`, `Yhat`, and onsite pair `(X,X^-1)`; slot `80` stores the persistent hierarchy handle.
@@ -472,11 +472,13 @@ on four ranks. Performance traces are immutable per job: use
 existing-path check alone is not concurrency-safe; the unique job directory is the
 primary guard.
 
-## 四方向边界相位：单 rank 已实测生效，多 rank 未接线（2026-12-03 实测）
+## 四方向边界相位：单 rank 与多 rank 均已实测生效（2026-12-04 更新）
 
 **结论先行**：单 rank + `--grid 1 1 1 1` 下，`QCU_BOUNDARY_PHASE` 已经真实生效，
 周期路径与改动前**逐位一致**（18 it / `4.5106908530977016e-07` 不变）。
-多 rank 的 `wilson_dslash_{x,y,z,t}_recv` 分派**仍未接**，见本节末。
+多 rank 的 `wilson_dslash_{x,y,z,t}_recv` 分派已由提交 `5d4b9f4c` 接通
+（16 处调用改走 `launch_wilson_recv(phase, ...)`），2026-12-04 的 2 rank
+实测见本节末「D. 多 rank 相位实测」。
 
 ### 激活通道（已存在，无需改产品代码）
 
@@ -557,13 +559,20 @@ primary guard.
    `cpp/cuda/qcu/`，`/proc/self/maps` 里报的就是后者。所以**换二进制要换
    `cpp/cuda/qcu/libqcu.so`**；`pyqcu/cuda/libqcu.so` 只用于与桥同目录的兜底。
    平台迁移后两份字节必须一致，否则「报告里的 sha 和你会话里换的那份对不上」。
+3. **输入规范场必须是 SU(3)。** `get_u` 只读 9 个 link 元素的前 6 个，第 3 行用
+   `conj(r0 × r1)` 重建；相位的「取负 link」也因此不可表示。对**非 SU(3)** 的任意
+   复数场，重建结果与原矩阵不同，表现为**全格均匀 ~21%** 的 dslash 误差，极易误判成
+   内核 bug（2026-12-04 实测：非 SU(3) 随机场第三行重建相对误差 `2.115e-01`，
+   与观测到的 native-vs-torch 误差完全一致）。正式 runner 用
+   `lattice.generate_gauge_field` 生成 SU(3)（`check_su3=True`）；同一份代码在该场上
+   `cuda/dslash/wilson` PASS `3.33e-07`，V1 相位矩阵 1.2e-06。
 
-### C. 多 rank 缺口：未接线，改动量评估
+### C. 多 rank 接线前历史评估（`5d4b9f4c` 已接通）
 
-**现状**：`wilson_dslash_{x,y,z,t}_recv<T, true>` 的显式实例化**已经存在**
-（`wilson_dslash.cu:1556-1585`，double/float 各 4 个），`launch_wilson_recv()`
-（`wilson_dslash.h:73`）也已经写好运行时二分派，但**全库零调用**：
-`lattice_wilson_dslash.h` 里 16 处 `_recv<T, false><<<` 全是写死的模板实参。
+**现状（2026-12-04）**：`5d4b9f4c` 已把 16 处 `_recv<T, false><<<` 改为
+`launch_wilson_recv(phase, dim, ...)`，`phase = !qcu::hop_signs_trivial(
+set_ptr->host_params)`（`lattice_wilson_dslash.h:30/411`），因此多 rank 的
+`_recv<T, true>` 分支现在可达。下面保留接线前的改动量评估作为历史。
 
 **改动量**：
 
@@ -592,6 +601,63 @@ primary guard.
 **其 wrap 不是全局 wrap，必须保持周期**。`apply_clover_*` 走的 `LatticeCloverDslash`
 没有任何 hop（已核实），也不需要相位。
 
+### D. 多 rank 相位实测（2026-12-04，作业 74830532）
+
+矩阵：SU(3) 规范场、随机源、`c64`、全局 `8×8×8×16`，`QCU_BOUNDARY_PHASE="1,1,1,p_t"`，
+`p_t=±1`，grid `1 1 1 1`（1 rank）与 `1 1 1 2`（2 rank）。参考为
+`torch give_wilson(t_boundary=p_t)` 在全格上以 1 rank 构造；原生与参考都按
+compact parity 布局比较。脚本：`data/tmp/v1_phase_{native,reference,compare}.py`。
+
+| 相位 | target | 1 rank vs 参考 | 2 rank vs 参考 | 2 rank vs 1 rank |
+|---|---|---|---|---|
+| +1 | 0 / 1 | 1.21e-06 / 1.23e-06 | 1.21e-06 / 1.23e-06 | 5.25e-08 / 5.24e-08 |
+| −1 | 0 / 1 | 1.21e-06 / 1.23e-06 | 1.21e-06 / 1.23e-06 | 5.24e-08 / 5.27e-08 |
+
+判据 `tol=1e-5` 全部 PASS（`data/tmp/v1/summary.json`）。这同时证明：
+`negate_vals` 单次取负修复有效；`grid_t=2` 的 `_recv<T,true>` 分支可达且与
+周期性 1 rank 结果一致；`QcuRuntime.from_lattice` 必须接收**本地**格点
+（全局格点会让 kernel 越界并触发 HSA VMFault）。
+
+**`pyqcu.test` 的边界**：`cuda_qcu.py::_require_cuda` 在 `MPI_COMM_WORLD size != 1`
+时无条件 `SKIP(mpi_single_rank)`，所以正式 tier-0 用例无法覆盖 `--lattice-grid 1 1 1 2`；
+本矩阵因此使用 `data/tmp` 下的专项脚本，不从 SKIP 推断 PASS。
+
+#### 正式用例的相位入口（2026-12-04，作业 74846067）
+
+`cuda/dslash/wilson` 现在同时覆盖周期与反周期，判据是 runner 内的 torch 参考
+（`_compact_wilson_reference` 与 `_full_lattice_wilson_reference` 都接收
+`boundary_phase_from_env()`），不是 `srun` 外部脚本：
+
+| 档 | `QCU_BOUNDARY_PHASE` | 状态 | `relative_error` | `relative_error_full_wilson` |
+|---|---|---|---|---|
+| 周期 | 未设 → `[1,1,1,1]` | PASS | `3.326425299982494e-07` | `3.3316922686294246e-07` |
+| 反 t | `1,1,1,-1` | PASS | `3.326425299982494e-07` | `3.3316922686294246e-07` |
+
+条件：`c64`、`8×8×8×16`、`--backend cuda`、1 rank、1 DCU、`--tier 0`；
+作业 `74846067`（c10r3n05，1 node / 1 task / 2 CPU / 1 DCU），
+elapsed 19.3 s（周期）+ 9.6 s（反周期），队列结束为空。
+
+2026-12-04 17:20 补测的相位矩阵（同一用例，点源与随机源）：
+
+| dtype | `QCU_BOUNDARY_PHASE` | 源 | 状态 | `relative_error` |
+|---|---|---|---|---|
+| c128 | `[1,1,1,1]` / `[1,1,1,-1]` | 点源 | PASS | `1.969e-17` |
+| c64 | `[-1,1,1,1]` / `[1,-1,1,1]` / `[1,1,-1,1]` | 点源 | PASS | `3.326e-07` |
+| c64 | `[1,1,1,1]` / `[1,1,1,-1]` | 随机源 | PASS | `4.83e-06` |
+| c64 | x/y/z 单方向与全反周期 | 随机源 | PASS | 4.68e-06 ~ 4.97e-06 |
+
+作业 `74851320`（点源矩阵）与 `74850581`/`74851658`（随机源）；
+后者 sbatch 把 `--json` 写成根目录 `/cuda_xyz_*.json`，报告落盘 `PermissionError`
+（rc=2），但 stdout 的 `PASS` 行有效；重现时 JSON 必须落在仓库内。
+`_common_observations` 的 `boundary_phase` 分别记录 `[1,1,1,1]` 与 `[1,1,1,-1]`。
+
+**两次残差逐位相同是预期，不是“相位未生效”**：反周期只把边界 hop 的分量乘
+`-1`，native 与参考同步翻转时差向量 `native - reference` 的每个分量只是变号，
+`‖·‖` 不变。独立判据（离线 torch，单 spin/color 点源）：`give_wilson_oe` 与
+`give_wilson` 的输出在 `p_t=-1` 下都有 6 个分量（t=3）变号，`max|Δ|=1.9892`。
+**不要用全 spin 分量为 1 的源做这个敏感性判据**——`(I-γ_t)` 对全 1 spin 向量
+是零空间，full 路径会显示 0 变化（本轮先踩过这个假象）。
+
 ### 内核与分派现状（保留自 12-03 逐层核实，已按实测更新）
 
 `cpp/cuda/qcu/include/wilson_dslash.h` 的模板签名：
@@ -599,7 +665,7 @@ primary guard.
 | 内核 | 模板签名 | 已实例化 `<T,…,true>` | 已接分派 |
 |---|---|---|---|
 | `wilson_dslash` | `<T, ApplyClover, HopPhase>` | 是（c64/c128 × clover 有无） | **单 rank 快路径已接**（`lattice_wilson_dslash.h:381-393`） |
-| `wilson_dslash_{x,y,z,t}_recv` | `<T, HopPhase>` | 是（`wilson_dslash.cu:1556-1585`） | **未接**（16 处写死 `<T,false>`） |
+| `wilson_dslash_{x,y,z,t}_recv` | `<T, HopPhase>` | 是（`wilson_dslash.cu:1556-1585`） | **已接**（16 处走 `launch_wilson_recv(phase, ...)`；2 rank 相位实测 PASS） |
 | `wilson_dslash_inside` / `_send` | `<T>`（无 HopPhase） | — | 按设计**不需要**相位 |
 
 `HopPhase == false` 时 hop 常数是字面 `+1`，编译出的周期算子与加相位前**逐位相同**，

@@ -297,3 +297,14 @@ KUPL 与 Torch 都是这个行为，不是缺陷。
 ### 仍未覆盖
 
 **MPI np>1 从未测**。上表全部是单进程。见 bg-65 的验证。
+
+## 2026-12-04 QUDA `stoutSmear` 数值对照（新增）
+
+- 16³×32 随机 SU(3)（sigma=0.12、seed=2026），`stout(1, 0.125, dir_ignore=4)`：
+  QUDA `gauge.stoutSmear` vs torch `stout_smear(staple_convention="quda")` 的
+  `rel = 8.59e-15`、`max|diff| = 2.58e-13`（complex128，四个方向均 8.6e-15）；
+  plaquette `0.9853632311225394` vs `0.9853632311225115`，SU(3) 保持两侧均 ≤5.2e-13。
+- 诊断矩阵：torch `legacy` 约定 `rel=9.6e-2`、rho 反号 `4.4e-1`、`dir_ignore=3`
+  `1.4e-1`、转置/共轭/伴随 0.2–0.33，均远离主对照 → **`quda` 约定与 QUDA 一致**，
+  perambulator 的 `8.57e-3` **不是** stout 约定差异。
+- probe：`data/tmp/stout_quda_probe.py`、作业 74844541（1 rank，40 s）。

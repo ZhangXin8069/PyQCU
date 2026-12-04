@@ -29,6 +29,12 @@
   `dcu`→`cuda`、`npu`→`torch`、`all`→三后端）；`--device` 经 `device_for_runner`
   （`auto`→不转发，`gpu`→`cuda:0`，`dcu`→`dcu:0`，`npu`→`npu:0`，具体串透传）。
   CLI、`Options`、`Test` 和报告不得各自发明第二套解析。
+- **四方向边界相位不是 CLI 选项**（已发布 CLI 不新增）：CUDA 读
+  `QCU_BOUNDARY_PHASE`、KUPL 读 `KUPL_BOUNDARY_PHASE`，runner 用
+  `common.boundary_phase_from_env()` 同步 torch 参考，并把 `boundary_phase`
+  写进 `_common_observations`。原因是公开 `params[58]` 已无空闲槽（hop sign 位于
+  58..65 的内部扩展，见 `docs/boundary_phase.md` 第 7 节），相位属于库级环境
+  配置；需要非周期门时在进程环境里设置变量，不得为单个用例改公开 ABI。
 - `--gauge-sigma` 与历史拼写 `--guage-sigma` 是同一选项（argparse alias），不能只保留
   一个；报告只出现 `gauge_sigma`。
 - `--only` 的值在 CLI 层统一按逗号/空格拆分（`--only a,b` == `--only a b` ==
@@ -69,7 +75,7 @@
 ## 用例与报告
 
 - 用例 tag 固定 `<backend>/<area>/<variant>` 三段式，且必须以 `"<backend>/"` 开头
-  （`Case.__post_init__` 校验）；当前 19 个 tier-0 用例（含 `torch/gauge/random`、
+  （`Case.__post_init__` 校验）；当前 28 个 tier-0 用例（18 torch / 3 cuda / 5 kupl / 2 quda；含 `torch/gauge/random`、
    `torch/smear/wuppertal`、`torch/solve/cg`、`kupl/dslash/clover`、`kupl/solve/cg`）。
    `--only`/`--solver`/`--dslash`/`--list` 都按它匹配，改名等于破坏已发布的 CLI。
 - runner 字符串是 `<module>:<function>`（如 `torch_qcu:run_lattice`）；模块名不含点时

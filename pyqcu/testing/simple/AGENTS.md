@@ -72,3 +72,15 @@ python pyqcu/testing/simple/mpi/solve_case.py \
     `USER_GUIDE.md`，逐脚本参数见 `COMMAND_REFERENCE.md`。修改 CLI 或默认值时
     必须同步这三处，MPI 行为同时同步 `mpi/README.md` 与
     `mpi/USER_GUIDE.md`。
+
+## perambulator（2026-12-04）
+
+- `perambulator_case.py --backend quda` 的求解已改为**逐 slot `invert`**，
+  与正式 `pyqcu.test._quda_child._solve` 同一单场 API；`invertMultiSrc` 在本
+  build 上对 perambulator 源没有更好的一致性证据，保留会引入第二个未验证路径。
+- 已验证：正式 `quda/solve/bistabcg` 在 csw=0 与 csw=1.160587196 下 PASS
+  （7.07e-09，c128 8x8x8x16）；正式 child 在 perambulator gauge/源上
+  `D(Sx)-S b = 4.036e-11`。
+- **未闭合**：8x8x8x16、ne=1、源 t=0 的 P 仍比 QUDA 小 ~0.75%（总 rel
+  8.58e-03，与 tol 1e-8/1e-10 无关）。这是收缩/归一化层的差异，不得在报告或
+  文档中写成“perambulator 已与 QUDA 一致”。

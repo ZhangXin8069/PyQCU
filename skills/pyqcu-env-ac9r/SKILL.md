@@ -261,6 +261,16 @@ rc=0
    **DCU 计算必须用 `$PYQUDA_VENV/bin/python`**（`~/quda-build/venv-torch`，
    `include-system-site-packages = true`，里面是 DTK torch 2.1.0 + HIP 5.7）。
    用错解释器会得到 `torch.cuda.is_available() == False`。
+
+   **更硬的判据（2026-12-04 实测）**：base 的 torch 是 **CUDA 12.4 轮子**
+   （`2.6.0+cu124`，`torch.version.cuda=12.4`），在 DCU 节点上
+   **`import torch` 就会段错误**——栈顶是
+   `libcudart.so.12` → `libcuda.so.1(dcuGetProcAddress_v2)` → `cuGetProcAddress`，
+   `torch.cuda.device_count()` 触发。这不是「CUDA 不可用」的软失败，是进程级崩溃
+   （作业 74859970 / 74859984，`rc=139`）。所以**任何**要 import torch 的作业
+   （包括 `python -m pyqcu.test --quick`，即便 `--backend cpu`）都必须用
+   `$PYQUDA_VENV/bin/python`。用 base 跑出来的「段错误」不是 PyQCU 的缺陷。
+   venv 侧对应值：`torch 2.1.0`、`torch.version.hip=5.7.24164`。
 5. **`pyquda` 的 C 扩展加载 `libquda.so` 需要 `LD_LIBRARY_PATH` 含
    `$QUDA_PATH/lib`**，由 `quda_activate_pyquda` 设置；跳过它会 `ImportError`。
 6. **`LD_LIBRARY_PATH` 里不能有 DTK 的 CUDA 兼容层**（`*/dtk-25.04.2/cuda*`，

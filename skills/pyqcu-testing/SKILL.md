@@ -100,7 +100,7 @@ mpirun -np 4 python pyqcu/testing/python/conftest.py       # single file with MP
 
 | 端口 | 路径 | 发行 | 依赖与范围 |
 |---|---|---|---|
-| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；19 个 tier 0 跨后端正确性门，默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
+| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；28 个 tier 0 跨后端正确性门（18 torch / 3 cuda / 5 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
 | 非正式（本技能） | `pyqcu/testing/**` | 不进 sdist（`prune pyqcu/testing` + `find_packages(exclude=["pyqcu.testing", "pyqcu.testing.*"])`） | 模块级 import `torch`/`mpi4py`/`pytest`；集成、回归、性能、QUDA/HPCKit 矩阵与历史资产 |
 
 ```bash
@@ -151,8 +151,8 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
   `--allow-all-skipped`）；`2` 用法/环境错误。`pyqcu --selftest` 的 FAIL 退 2，两者不可混读。
 - **新增正式用例只写 `pyqcu/test/units.py`**；本目录不再新增“正式”用例，只保留探索性、
   研究性、性能性和历史回归资产。两个方向都不得互相 import，生产模块也不得 import `pyqcu.test`。
-- SKIP 必须带非空 reason（`kupl_library`/`cuda_bridge`/`cuda_device`/`mpi_single_rank`/
-  `h5py_mpi`/`mpi_grid`/`device_unavailable`）；当前 checkout 没有 `pyqcu/cuda/qcu/*.so` 时
+- SKIP 必须带非空 reason（`kupl_library`/`cuda_bridge`/`cuda_device`/`quda_library`/
+  `quda_device`/`mpi_single_rank`/`h5py_mpi`/`mpi_grid`/`device_unavailable`）；当前 checkout 没有 `pyqcu/cuda/qcu/*.so` 时
   CUDA 用例报 `SKIP(cuda_bridge)` 是预期结果，不是 FAIL；`prod(--lattice-grid)` 与 MPI size
   不一致时原生用例报 `SKIP(mpi_grid)`（torch 用例不读网格），加速器族不可用报 `device_unavailable`。
 - `pyqcu/test` 内不得出现 `test_*.py`（form 审计只在 `<repo>/testing/**` 内免除 `TEST_LOCATION`），
@@ -361,6 +361,39 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 120 python -m pyqcu.test --quick
 - 登录节点上的测量只能作为功能/容量参考，不得作为性能结论；性能一律记录计算节点、
   rank×thread、NUMA/cpuset 与 `load average`。
 
+### 标准 sbatch 模板（任务书必须可复制粘贴，D11）
+
+任务书只写“≤2 核 / ≤4 task”不够，必须给完整作业脚本；下面是最小模板，按需删除
+`--gres=dcu` 或改 `--ntasks`/`--cpus-per-task`，但不得越过 AGENTS.md 上限
+（同时 2 个作业、`--ntasks ≤ 4`、`--cpus-per-task ≤ 2`、`--time ≤ 00:30:00`）：
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=<name>
+#SBATCH --partition=xahdtest
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=2
+#SBATCH --gres=dcu:1
+#SBATCH --time=00:30:00
+#SBATCH --output=<repo>/data/tmp/slurm/<name>-%j.log
+set -uo pipefail
+REPO=/work/home/ac9rhm6bgh/PyQCU
+. "$HOME/miniforge3/etc/profile.d/conda.sh"; conda activate base
+source "$HOME/env.sh" >/dev/null 2>&1
+quda_activate_pyquda            # only for QUDA/PyQUDA jobs
+export UCX_MODULES=-cuda PYTHONPATH="$REPO:${PYTHONPATH:-}"
+PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
+cd "$REPO"
+timeout 1500 srun --mpi=pmix --ntasks=1 --cpus-per-task=2 --kill-on-bad-exit=1 \
+  "$PY" -u <script> <args>
+echo "rc=$?"
+```
+
+提交前 `squeue -u "$USER"`（已有 2 个作业时不得再交），结束后 `scancel` 残留作业并
+再次确认队列为空；报告必须写作业数、核数与实际 `Elapsed`。正式 `pyqcu.test` 的
+QUDA 用例例外：直接 `python -m pyqcu.test`，不要把父进程包进 `srun`。
+
 ## Strict MultiGrid Fast Gates
 
 Strict-MG 快速闸门分三层（tier 0 CPU 代数 smoke、tier 1 CUDA 小格、tier 2 真实
@@ -494,7 +527,7 @@ timeout --signal=TERM --kill-after=30s 1000s pytest -q .
 - `mg_cross_impl_parity.py` 的退出码旁路文件统一为 `*.exit_code.txt`；裸
   `*.exit_code` 不符合仓库 logs 扩展名规则。
 
-## 2026-12-02 新增 7 个 tier-0 用例（19 → 26）
+## 2026-12-02/04 新增 9 个 tier-0 用例（19 → 28，含 2 个 QUDA 参考）
 
 全部实跑通过（`--quick --backend cpu`，8×8×8×16，c64，`--repeat 1 --warmup 1`）：
 
@@ -570,3 +603,132 @@ data/tmp/venv-release/bin/python -m pyqcu.test --quick --backend cpu \
 | 解出现 NaN/Inf | `block_finite` ✅ |
 
 复核命令：`python -m pyqcu.test --check` → 20/20 通过。
+
+## 2026-12-04 QUDA child 修复与正式用例闭环
+
+- **dslash 第二参数是 parity，不是 dagger。** PyQUDA 0.10.54 的
+  `FermionDirac.dslash(x, parity=...)` 接收 `QudaParity`；旧代码传
+  `QudaDagType.QUDA_DAG_NO`，而 `QUDA_DAG_NO == 0 == QUDA_EVEN_PARITY`，
+  于是只算 even 半场、odd 恒零。已改为
+  `dirac.invert_param.dagger = QudaDagType.QUDA_DAG_NO` 并省略 parity，
+  让 `QUDA_INVALID_PARITY` 算两半；修复后 parity 范数 1256/1251。
+- **solve 使用 KAPPA 归一化与 mass 换算。** child 的 `_dirac` 现在把请求的
+  kappa 换成 `mass = 1/(2κ) - 4` 再交给 `WilsonDirac`/`CloverWilsonDirac`，
+  并设置 `QUDA_KAPPA_NORMALIZATION`；parent/benchmark 同用
+  `kappa = 1/(2m+8)`，不再需要 `(m+4)` 或 `2κ` 标量。
+- **Wilson 自旋基 S 必须同时作用于源与解。** QUDA dslash 内核用
+  `{γx,−γy,γz,γ5}`；只变换解（0.73）或只变换源都会失败。正式 runner 的
+  `_apply_spin_basis` 对 QUDA 输出和输入源同时施加 S；直接子进程实测
+  `rel = 2.76e-16`。
+- **runner 的算符导入路径**：`give_wilson`/`give_clover`/`make_clover` 在
+  `pyqcu.torch.dslash`，不在 `pyqcu.lattice`；旧导入会让正式用例直接
+  `ERROR ImportError`（此前被 SKIP 掩盖）。
+- **AC9R 执行规则（硬性）**：正式 QUDA 用例直接在 batch step 里运行
+  `python -m pyqcu.test ...`，**不要**把父进程再包进 `srun`。父进程在 srun task
+  内 spawn 的嵌套 QUDA child 会在 `pyquda.init` 挂起（单纯 probe 不挂），
+  外部 timeout 只能看到无输出。任务书的直接命令形式是正确的。
+- **闭环结果（2026-12-04，c128，8³×16，mass=0.17）**：
+  `quda/solve/bistabcg PASS relative_error=6.51e-09, it=30`；
+  `quda/dslash/wilson PASS relative_error=2.15e-16`；`overall PASS`（2/2）。
+  正式门从 SKIP 变为真正 PASS。
+- **c64 的 host 解 dtype**：PyQUDA 解总是 complex128；c64 参考的 gauge/源是
+  complex64，必须先把 S 变换后的 QUDA 解 `.to(full_source.dtype)` 再进
+  PyQCU 算符，否则 `RuntimeError: expected scalar type ComplexFloat but found
+  ComplexDouble`。c64 `quda/dslash/wilson` 已 PASS `8.37e-07`。
+
+## 2026-12-04 边界相位进入正式端口（D7 闭环）
+
+`cuda_qcu.py`/`kupl_qcu.py` 的 Wilson dslash runner 现在把
+`boundary_phase_from_env()`（CUDA 用 `QCU_BOUNDARY_PHASE`，KUPL 用
+`KUPL_BOUNDARY_PHASE`）同时传给原生调用与 torch 参考，`_common_observations`
+记录 `boundary_phase`。实测（`c64`、`8×8×8×16`、1 rank）：
+
+| 用例 | 相位 | 状态 | `relative_error` | `relative_error_full_wilson` |
+|---|---|---|---|---|
+| `kupl/dslash/wilson` | 未设 → `[1,1,1,1]` | PASS | `0.0` | `5.992769450381683e-08` |
+| `kupl/dslash/wilson` | `KUPL_BOUNDARY_PHASE=1,1,1,-1` | PASS | `0.0` | `5.992769450381683e-08` |
+| `cuda/dslash/wilson` | 未设 → `[1,1,1,1]` | PASS | `3.326425299982494e-07` | `3.3316922686294246e-07` |
+| `cuda/dslash/wilson` | `QCU_BOUNDARY_PHASE=1,1,1,-1` | PASS | `3.326425299982494e-07` | `3.3316922686294246e-07` |
+
+- KUPL 在登录节点跑（`OMP_NUM_THREADS=2`，21.6 s / 48.0 s）；CUDA 是作业
+  `74846067`（1 node / 1 task / 2 CPU / 1 DCU，19.3 s + 9.6 s），
+  两种相位都 PASS，队列结束为空。KUPL 写出 JSON 后的 rc=139 是既有 MPI/UCX
+  teardown，不影响 JSON 的 `status=PASS`。
+- **两次 `relative_error` 逐位相同是预期**：反周期只翻转边界 hop 的分量符号，
+  native 与参考同步翻转时差向量范数不变。独立敏感性判据：离线 torch 用单
+  spin/color 点源，`give_wilson_oe` 与 `give_wilson` 在 `p_t=-1` 下都有 6 个
+  t=3 分量变号（`max|Δ|=1.9892`）。**不要用全 spin=1 的源**——`(I-γ_t)` 对全 1
+  spin 向量是零空间，full 路径会显示 0 变化。
+- 正式用例仍受 `_require_cuda` 的 `mpi_single_rank` 限制；多 rank 相位一致性继续
+  用 `data/tmp` 专项矩阵（见 `skills/pyqcu-cuda/SKILL.md` D 节），不得从 SKIP
+  推断 PASS。
+
+**决定性探针（native-vs-native，2026-12-04）**：点源下两次 `relative_error`
+逐位相同，不能区分「两侧都应用了相位」与「两侧都忽略了相位」。随机源对照：
+
+- CUDA（作业 `74850636`，1 node / 1 task / 2 CPU / 1 DCU，20 s）：同一进程内用
+  `QCU_BOUNDARY_PHASE=1,1,1,1` 与 `1,1,1,-1` 各建一个全新 `QcuRuntime`，
+  `native_periodic_vs_anti_target0/1 = 0.248780 / 0.248354`；两个相位对 torch
+  参考的误差为 `1.212e-06 ~ 1.232e-06`。随机源下若 native 忽略 env 而参考应用，
+  误差会是 O(0.3) 而不是 1e-06。另一次随机源正式运行（作业 `74850581`，45 s）
+  周期/反周期均 PASS，`relative_error=4.83e-06`。
+- KUPL（登录节点，`OMP_NUM_THREADS=2`，`4×4×4×8`）：同进程切换
+  `KUPL_BOUNDARY_PHASE` 后新建 runtime，`phase_diff=0.3480 / 0.3435`，
+  两相位对参考误差 `6.45e-08 ~ 6.60e-08`。这也验证了 D8：
+  `make_geometry()` 每次 `applyInitQcu` 重建，同进程切换 env 生效，无需子进程。
+
+资源核算：上述作业均为 1 task / 2 CPU / 1 DCU（或纯 CPU），Elapsed 20–45 s，
+结束 `squeue` 为空。失败作业 `74850520` 是探针把 `device="cuda"` 传给
+`torch.cuda.set_device` 的自身笔误（缺索引），改 `cuda:0` 后 `74850636` PASS，
+不代表库缺陷。
+
+## 2026-12-04 perambulator 的 QUDA 后端三处修复（8³×16）
+
+`pyqcu/testing/simple/perambulator_case.py` 的 `run_quda` 原有三个独立缺陷，
+修复后 P 的逐点相对差从 0.866 降到 0.0077：
+
+1. **`invertMultiSrc` 的 L5 必须是 RHS 数**。旧代码用
+   `MultiLatticeFermion(info, 1)` 并把同一个 eigenvector 填进 4 个 spin 分量，
+   只解 1 个源、再把同一解复制到 4 个 slot（perambulator 在 source slot 上秩 1）。
+   正确写法是 `MultiLatticeFermion(info, ns)`，每个 L5 层只在自身 spin 分量填源。
+   QUDA 的 `invertMultiSrc` 拒绝零范数 RHS，这也是每个 slot 都必须有源的原因。
+2. **源/解要做 Wilson 自旋基变换**。QUDA 在 `{γx,−γy,γz,γ5}` 基，PyQCU 在
+   DeGrand-Rossi 基；`S`（`_SPIN_BASIS`，S²=−I，S^T=−S）作用于 spin 轴。
+   物理源 e_j 的 QUDA 像为 S e_j，所以
+   `x_p[j] = Σ_m S[m, j] (S^T y_q[m])`。缺这一步时 offdiag 块几乎为零，
+   P 的 offdiag 相对差为 1.0（假象，不是物理）。
+3. **qcu 侧 `sol[field_spin, slot]` 轴交换**。`solve_mrhs` 返回与 `b_batch`
+   同布局 `[slot, field_spin, ...]`，正确索引是 `sol[slot, field_spin]`；
+   旧写法给出 P^T。
+
+验证（同 gauge/κ/csw、8³×16、ne=1、t_source=0、stout=0）：
+`P` 逐点 rel 0.00864、offdiag rel 0.00765、Tr_s rel 0.00754；两侧残差
+9.9e-9 / 3.7e-9。单 RHS 对照（全 4D 源与 t=0 单切片源）QUDA 解在 torch
+clover 算符下残差 2.98e-11 / 2.07e-11；`invert` 与 `invertMultiSrc` 逐位一致；
+`B=4` 与 `B=1` 的 `solve_mrhs` 差 ≤1.7e-14；两侧 4×4 源逐位相同。
+**剩余**：P 仍差 0.75%（Tr_s），完整 4D 解的离线 S 组合差 0.25，尚未定位
+（下一步查 `solution_stack` 的 S 组合与 t 切片）。
+
+## 2026-12-04 AC9R 上跑 `--quick` 必须用 HIP venv
+
+`python -m pyqcu.test --quick` 在 AC9R 计算节点要用
+`$PYQUDA_VENV/bin/python`（`~/quda-build/venv-torch`，torch 2.1.0 + HIP 5.7）。
+miniforge base 的 torch 是 CUDA 12.4 轮子（`2.6.0+cu124`），在 DCU 上
+**`import torch` 即段错误**（`libcudart.so.12` → `libcuda.so.1` →
+`cuGetProcAddress`），与 `--backend` 选择无关——`--backend cpu` 也一样崩
+（作业 74859970 / 74859984，`rc=139`）。脚本模板：
+
+```bash
+. "$HOME/miniforge3/etc/profile.d/conda.sh"; conda activate base
+source "$HOME/env.sh" >/dev/null 2>&1
+quda_activate_pyquda
+export UCX_MODULES=-cuda PYTHONPATH="$REPO:${PYTHONPATH:-}"
+PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
+"$PY" -m pyqcu.test --quick --backend cpu --json "$REPO/data/tmp/quick-gate.json"
+```
+
+实测（作业 74860061，1 node / 1 task / 2 CPU / 1 DCU / 25 min）：
+**23 用例全 PASS、0 skip / 0 fail / 0 error / 0 timeout，总 639 s**
+（`torch/mg/strict` 单条 130 s 核心耗时，是 CPU 上最慢的一条）。
+该矩阵是 `--backend cpu`（torch + KUPL）；CUDA/QUDA 行需要 QCU 桥，不在这个
+venv 的路径里，不要在 `--backend cpu` 的结果里声称它们通过。

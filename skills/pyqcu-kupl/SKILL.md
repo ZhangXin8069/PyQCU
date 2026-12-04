@@ -497,3 +497,34 @@ c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c
 对照与“不可照搬”清单见
 [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md)；节点
 频率/拓扑核验记录见 [`docs/kupl_kunpeng_node_survey_20261114.md`](../../docs/kupl_kunpeng_node_survey_20261114.md)。
+
+## 2026-12-04 stout MPI 复核（当前库）
+
+- `pyqcu/testing/kupl/test_stout_mpi.py` 必须让 `PYQCU_PROCESS_GRID` 与 `--grid` 一致
+  （脚本 docstring 已写明）。只给 `--grid` 而库默认分解不同（2 rank `[1,1,1,2]`、
+  4 rank `[1,1,2,2]`）会报
+  `library process grid ... does not match --grid` 并段错误；这是运行配置，不是
+  stout/库缺陷。
+- 当前 `cpp/kupl/qcu/build/libqcu.so.0.1.0`，8³×16、dir_ignore=4：
+  c64/c128 × 1/2/4 rank 全部 `PASS`；2/4 rank 与 1 rank **逐位一致**
+  （`max_abs_vs_np1 = 0.0`）；torch 独立对照 `rel_vs_torch = 9.19e-8`（c64）/
+  `1.63e-16`（c128）。证据 `data/tmp/kupl_stout_rerun/*_gridenv.json`。
+- 进程写出 JSON 后的 `rc=139` 是 AC9R 的 MPI/UCX teardown 段错误；数值判据看 JSON
+  的 `status`，不能只看 srun 退出码。
+
+## 2026-12-04 四方向边界相位（KUPL 端实测）
+
+- 激活：`KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t"`，
+  `lattice_geometry.cpp::read_boundary_phase` 解析；`0` = 未设 = 周期，
+  非 ±1 抛 `runtime_error`；`set_ptrs[81..84]` 通道已实现但
+  `applyInitQcu` 尚未接线（INACTIVE）。
+- 正式端口：`kupl/dslash/wilson` 在 `8×8×8×16`、c64、1 rank 下，周期与
+  `KUPL_BOUNDARY_PHASE=1,1,1,-1` 均 PASS（`relative_error=0.0`，
+  `relative_error_full_wilson=5.99e-08`）。
+- 决定性探针（`4×4×4×8`，`OMP_NUM_THREADS=2`）：同进程切换 env 并新建
+  runtime，native 周期/反周期输出相对差 `0.3480 / 0.3435`，两相位对 torch
+  参考误差 `6.45e-08 ~ 6.60e-08` —— env 确实进入 native，且
+  `make_geometry()` 每次事务重建（同进程切换有效）。
+- 与 CUDA 的判据一致性：`boundary_phase_trivial()` 的 `!= 1` 与 CUDA
+  `hop_signs_trivial()` 的 `< 0` 等价，因为两侧解析器都把值域钳制为 ±1
+  （CUDA 额外允许 0 = 未设）。

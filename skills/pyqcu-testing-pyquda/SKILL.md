@@ -103,6 +103,30 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
 - pyquda 顶层不导出 LatticeGauge/getDslash：`from pyquda.field import ...`、`from pyquda.core import ...`。
 - egg 内 pyqcu.py 缺失（仅 .pyi）→ `import pyquda` 打印循环导入警告，被 try/except 吞掉，**不影响运行**。
 - `invert_param.residue` 是数组（list）不能 float()。
+- **`dirac.matMultiSrc(x)` 会原地覆写输入 `x`**（PyQUDA 0.10.54 + QUDA 1.1.0，
+  2026-12-04 作业 74854639 实测：调用后 `sol.data` 改变，`invertMultiSrc` 本身不改源）。
+  用 `matMultiSrc` 复核真残差时必须先克隆到独立 `MultiLatticeFermion`，否则随后保存/
+  收缩的是被 matvec 破坏的场——perambulator 与 QCU 差 ~1e-2，而求解器自报残差仍 1e-9。
+- **`invertMultiSrc` 对四个「满四旋量」RHS 不等价于四次 `invert`**（2026-12-04 作业
+  74852669）。每个 RHS 只在单个 spin 分量非零时两者逐位一致（≤1.6e-15），但
+  perambulator 必须喂 `S e_slot`（两个 0.707 分量），此时 `invertMultiSrc`
+  的 slot 0 与 `dirac.invert(v[0])` 相差 **2.5e-1**，而单源路径与 torch 算符
+  残差 1.3e-10。周期/反周期相位、κ 归一化都不改变这个结论。perambulator 的
+  QUDA 后端因此对每个 slot 单独 `dirac.invert(v[slot])`，不要"优化"回多源求解。
+- **随机 gauge 必须在 `pyquda.init` 之前生成**（2026-12-04 探针 74854271）。
+  `generate_gauge_field` 内部虽 `torch.manual_seed`，但 HIP/torch 设备初始化后
+  同一 seed 产出不同的场（maxabs 0.76）。QCU 后端不调用 `pyquda.init`，所以
+  在 init 之后建场会让两侧解**不同的规范场**：perambulator 差 ~1%、求解器残差却
+  完全正常，极难定位。此外建场张量要显式 `device="cpu"`（init 后默认设备可能是 HIP）。
+- **rank → 坐标是 t-fastest（C order），不是 x-fastest**。PyQUDA 的默认 MPI map
+  （`_defaultCoordFromRank`）与 `pyqcu.tools.give_grid_index` 都是 C order；
+  单轴切分时两种约定一致，`[2,1,2,1]` 下会交换 rank 1/2 的 gauge slab
+  （4 rank vs 1 rank 差 3.9e-3）。perambulator 驱动已改为 C order 并对
+  `pyquda.getGridCoord()` / `give_grid_index()` 加断言。注意 C++ `LatticeSet`
+  内部仍是 x-fastest，那是另一条代码路径。
+- **Wilson 自旋基 S 必须作用在源上**（`S e_j`），解再乘 `S^T` 回 PyQCU 基。
+  代数上 "解四个 q 基单位源再 `Σ_m S[m,j]` 组合" 等价，实测在 clover 算符上
+  差 2.5e-1；直接旋转源的路径与 torch 解吻合 1.3e-10。
 
 ## 已知局限
 
@@ -2012,3 +2036,118 @@ python3 pyqcu/testing/simple/peramb_compare_basis_free.py \
   --qcu  data/tmp/peramb-1632/qcu_1r_s0.npy \
   --out  data/tmp/peramb-1632/comparison_basis_free.md
 ```
+
+## perambulator 16³×32 验收矩阵（2026-12-04，c128）
+
+配置：mass 0.1、csw 1.160587196、随机 SU(3)（σ=0.12、seed 2026，init 前 CPU 生成）、
+stout 0、tol 1e-8、max-iter 2000、源时间 0。
+
+**ne=2，双本征向量，六档全 PASS**：
+
+| 档 | 网格 | qcu 真残差 | QUDA 真残差 | qcu 迭代 | QUDA 迭代 |
+|---|---|---|---|---|---|
+| 1 rank | [1,1,1,1] | 9.76e-09 | 6.29e-09 | 154 | 79 |
+| 2 rank | [2,1,1,1] | 9.76e-09 | 6.37e-09 | 154 | 79 |
+| 4 rank | [2,1,2,1] | 9.76e-09 | 6.38e-09 | 154 | 79 |
+
+判据：
+- **qcu vs QUDA：1/2/4 rank 都是 4.961e-10**（逐本征 6.217e-10 / 3.253e-10）。
+  三个 rank 数给出同一个值，说明残差来自后端差异而不是分区。
+- qcu 分区：2vs1 3.125e-15、4vs1 3.189e-15；QUDA 分区：4.599e-15 / 3.684e-15。
+- 4⁴×8 小格双源（t=0 与 t=3）交叉验证：qcu vs QUDA **1.23e-11**，
+  源 t=3 同时证明 t 相关 QDP parity 正确。
+
+**规模上限（硬约束）**：16³×32 + `--ne 4` 的 qcu 侧超出 30 min 作业预算
+（1 rank 单 RHS 16 分钟未完成；QUDA 侧已完成，残差 6.46e-11 / 405 it）。
+ne=4 的跨后端结论不成立，不要引用；要覆盖 4 个本征向量需拆成多个短作业或缩小格点。
+
+**合并版本的一个遗留缺陷**：分支同步过来的 `perambulator_case.py` 里
+`check = dirac.matMultiSrc(solution)` 仍直接作用于解。该调用原地覆写输入，
+于是保存与收缩的是被 matvec 破坏的场。必须
+`check_input.data[...] = solution.data.clone()` 后对副本调用；两个驱动都已修。
+
+## perambulator 跨后端验收矩阵（2026-12-04，最终代码）
+
+采用「gauge 在 `pyquda.init` 前生成 + 直接旋转源 `S e_slot` + 逐 slot
+`dirac.invert` + `matMultiSrc` 作用于克隆」之后，16³×32、c128 的验收矩阵：
+
+### ne=2、双源时间（`--sources 0`，tol 1e-8，mass 0.1，csw 1.160587196）
+
+| 档 | 网格 | 状态 | 真残差 | 迭代 |
+|---|---|---|---|---|
+| qcu 1/2/4 rank | [1,1,1,1] / [2,1,1,1] / [2,1,2,1] | PASS | 9.762e-9 | 154 |
+| QUDA 1/2/4 rank | 同上 | PASS | 6.29–6.38e-9 | 79 |
+
+| 对比 | 相对差 |
+|---|---|
+| qcu vs QUDA（1 / 2 / 4 rank） | **4.961e-10**（三档同值） |
+| qcu 2 vs 1 / 4 vs 1 | 3.1e-15 / 3.2e-15 |
+| QUDA 2 vs 1 / 4 vs 1 | 4.6e-15 / 3.7e-15 |
+
+三档跨后端给出同一个 4.961e-10，说明这是两侧算子/精度的固有差异（c128、tol 1e-8，
+两侧内部残差同量级），不是分区产物。
+
+### 小格双源（4⁴×8，t=0 与 t=3）
+qcu vs QUDA **1.230e-11**（t=0 1.55e-11、t=3 8.21e-12），两侧残差 9.15e-11 /
+6.47e-11。t=3 一档同时证明时间相关 parity 映射正确。
+
+### 规模边界（重要）
+`--ne 4` 的 16³×32 在**纯 torch 后端不可行**：单 rank 单槽 solve 需 12–16 分钟
+以上，超 900 s timeout 与 30 min 作业上限。QUDA 侧 ne=4 单独可完成
+（6.46e-11、405 it、形状 [32,4,4,4,2]），但没有 qcu 对侧数据时**不得**给出
+ne=4 的跨后端结论。要补这一档只能降格点（如 8³×16）或拆分多次短作业。
+
+### ne=2 六档矩阵（2026-12-04，作业 74859176 / 74859318，最终数据）
+
+配置：`[16,16,16,32]`、c128、mass 0.1、csw 1.160587196、`t_boundary=1`、
+`--tol 1e-8`、`--max-iter 2000`、随机 SU(3) seed 2026、`--sources 0`、`--ne 2`、stout=0。
+
+| 档 | 网格 | 真残差 | 迭代 | 形状 |
+|---|---|---|---|---|
+| qcu 1/2/4 rank | [1,1,1,1] / [2,1,1,1] / [2,1,2,1] | 9.76e-09 | 154 | `[32,4,4,2,1]` |
+| QUDA 1/2/4 rank | 同上 | 6.29/6.37/6.38e-09 | 79 | `[32,4,4,2,1]` |
+
+| 判据 | 相对差 |
+|---|---|
+| qcu 2r vs 1r / 4r vs 1r | 3.125e-15 / 3.189e-15 |
+| QUDA 2r vs 1r / 4r vs 1r | 4.599e-15 / 3.684e-15 |
+| **qcu vs QUDA（1/2/4 rank）** | **4.961e-10**（三档一致） |
+| `Tr_s P` qcu vs QUDA | 3.369e-10 |
+| 逐本征向量（4 rank） | 6.217e-10 / 3.253e-10 |
+
+qcu 三档与 QUDA 三档的迭代数、真残差各自完全一致，说明分区方式不改变求解轨迹。
+这组数字是「perambulator 与分区方式无关、且与 QUDA 一致」的最终证据；判据用
+`P` 本身（两侧已统一到 PyQCU 自旋基），不需要再做基变换。
+
+### ne=4（四个本征向量）闭环：8³×16、2 rank
+把格点降到 8³×16 后纯 torch 侧落入预算（34 s 求解）：
+
+| 后端 | 状态 | 真残差 | 迭代 |
+|---|---|---|---|
+| qcu | PASS | 9.790e-9 | 279 |
+| QUDA | PASS | 7.366e-9 | 141 |
+
+perambulator 相对差 **4.259e-10**（eigen 0/1/2/3：2.82e-10 / 5.06e-10 /
+4.13e-10 / 4.68e-10）。结论：ne=4 的算法路径正确；16³×32 的 ne=4 只是**机时**
+边界，不是缺陷——需要时拆多次短作业或降格点。
+
+### 四方向相位：CUDA 五档全 PASS
+`--tier 0 --only cuda/dslash/wilson --backend cuda`、c64、8×8×8×16、1 rank，
+`QCU_BOUNDARY_PHASE` 分别取 `1,1,1,1`、`-1,1,1,1`、`1,-1,1,1`、`1,1,-1,1`、
+`1,1,1,-1`：五档全 PASS，`relative_error` 均 3.326e-07，`boundary_phase` 正确
+记录。配合 KUPL 侧的同类矩阵（`KUPL_BOUNDARY_PHASE`），后端环境变量入口在两个
+原生后端上都有实测覆盖。
+
+### 16³×32 ne=4 闭环（2026-12-04）
+之前判为「机时边界」的 ne=4 其实是 **tol/max-iter 过严**：`1e-10 / 4000` 让单次
+求解工作量翻倍才超 30 min。改用 ne=2 成功档的 `tol=1e-8 / max-iter 2000`，
+4 rank 在 314 s 内完成：
+
+| 后端 | 状态 | 真残差 | 迭代 |
+|---|---|---|---|
+| qcu 4 rank | PASS | 9.753e-9 | 306 |
+| QUDA 4 rank | PASS | 6.118e-9 | 156 |
+
+perambulator 相对差 **3.878e-10**（eigen 0/1/2/3：5.61e-11 / 1.52e-10 /
+1.61e-10 / 7.41e-10）。教训：判定「超出机时预算」前先确认容差是否与已成功的
+档位一致，不要直接把更严的 tol 当作同一问题的配置。

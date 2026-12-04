@@ -56,7 +56,7 @@ _d_:           dot(r_tilde,v) → give_1alpha → dot(t,t) → give_1omega
 2. 每轮迭代底部全流同步 — 同步全部 5 个流
 3. 点积用 `_send_tmp_` scratch — cublasDot → scratch slot 7 → MPI_Allreduce → 复制到目标（绝不直接写目标）
 4. `mpi_real_type<T>()` 模板 — 按模板类型分发 `MPI_FLOAT`/`MPI_DOUBLE`
-5. `run_mpi` 用阻塞 `MPI_Sendrecv` — 无需 `MPI_Wait`（仅 `run_mpi_non_block` 需要）
+5. `run_mpi` 用非阻塞 `MPI_Isend/Irecv` + 单次 `MPI_Waitall` — 无需逐方向 `MPI_Wait`
 
 ## 分布式 strict MultiGrid（2026-09-18）
 

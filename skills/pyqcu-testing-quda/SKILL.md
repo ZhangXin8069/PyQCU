@@ -188,6 +188,28 @@ python pyqcu/testing/quda/summarize_comparison.py --dir data/tmp/quda-lime \
 sha256sum data/tmp/quda-lime/*.json
 ```
 
+## 2026-12-04：`pyquda.init` 之后重建随机规范场会换场
+
+`generate_gauge_field(seed=...)` 在 `pyquda.init` 前后对同一 seed 产生的 SU(3)
+场**不同**（4^4×8、seed 2026、sigma 0.12：checksum `5908.670314 / 16.119799`
+→ `5907.752114 / -5.108246`，maxabs `0.763`）；DTK torch 2.1 的全局 CPU RNG
+在 init 后不再复现 init 前的流。若 QCU 侧（不 init PyQUDA）与 QUDA 侧（init 后
+建场）各自 `--gauge random`，两侧实际解的是**不同规范场**：perambulator 解差
+25%、P 差 0.75%，而两侧自报残差都 <1e-9。
+
+修复（2026-12-04，worktree `peramb-direct-src`）：
+1. `pyqcu.lattice.generate_gauge_field` 用专用
+   `torch.Generator(device=U.device).manual_seed(seed)` 抽高斯系数；它与 init
+   前的全局流逐位相同，现有 seed 的场不变。
+2. `perambulator_case.run_quda` / `perambulator_quda_bench` 仍在
+   `pyquda.init` **之前**建全局 gauge（双保险）。
+
+修复后同一 4^4×8 配置解差 25%→4e-9、P `1.27e-2`→`1.36e-10`；8^3 参考配置
+（stout 10/0.12/dir3、t_boundary=-1）P fro `4.3e-3`→`7.3e-11`、trace
+`2.7e-3`→`4.6e-11`。
+
+判据：跨后端使用 `--gauge random` 时，先打印/比对 gauge checksum，再比较解。
+
 ## 读取分支
 
 - QUDA 基准脚本本体（fairness / phases / parameter_contract 字段定义） →

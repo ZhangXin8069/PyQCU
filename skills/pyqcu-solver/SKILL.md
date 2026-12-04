@@ -126,7 +126,7 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
 | `solver/_mrhs.py` | `solve_mrhs` — 后端无关 MRHS 门面（`MRHSSolveResult` / `BatchCallableOperator` / `MRHSNotSupportedError` / `mrhs_backend_matrix`）；CUDA/KUPL fail-closed，不静默循环单源 |
 | `torch/solver/_lanczos.py` | `tr_lanczos` — thick-restart Lanczos 特征底座（Wu–Simon arrowhead 重启，deflation 用 Ritz 对），服务 GMRES-DR/eigCG 类 deflation |
 | `torch/solver/_laplacian_eigen.py` | `laplacian_eigenpairs` — 3D Laplacian 本征对端到端入口（`laplacian_matvec` + `tr_lanczos` + 显式 deflation），对齐 QUDA `QudaEigParam`；见下「Laplacian 特征向量」节 |
-| `torch/tools/_laplacian.py` | `laplacian_matvec` / `laplacian_reference_matvec` — 把 `applyLaplacianQcu` 包成 `matvec` 级 callable（`reference`/`cuda`/`kupl` 三后端） |
+| `torch/tools/_laplacian.py` | `laplacian_matvec` / `laplacian_reference_matvec` — 把 `applyLaplacianQcu` 包成 `matvec` 级 callable（`reference`/`cuda`/`kupl` 三后端）。**2026-12-04**：每次调用刷新 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_`，把 `give_grid_size()` 的 t 因子折入 x（2 rank → `2,1,1,1`，t 必须为 1），并支持 `grid=` 显式覆盖；2 rank KUPL vs 1 rank gather 实测 `max|diff|=3.55e-15`、`rel=6.93e-17`（8³ c128）。MPI 调用方的本地切片必须使用同一 grid。 |
 | `torch/solver/_multigrid_core.py` | Strict transfer, coarse operator, MATPC and recursive hierarchy reference implementation |
 
 各模块的算法细节、与 quda 的有意偏差、以及实测收敛数字（含反模式，如 multishift
