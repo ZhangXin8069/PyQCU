@@ -2631,6 +2631,13 @@ int launch_multigrid_build_stencil_local(
     return 6;
   }
 
+  // D3: the window dslash below is instantiated with HopPhase=false and the
+  // device params blocks are _PARAMS_SIZE_ (58) ints, while a non-trivial
+  // four-direction boundary phase needs _HOP_PARAMS_SIZE_ (66).  Refuse the
+  // run instead of silently solving a periodic operator on a phased config.
+  if (!hop_signs_trivial(set->host_params)) {
+    return 7;
+  }
   int local_params[_PARAMS_SIZE_];
   std::copy(set->host_params, set->host_params + _PARAMS_SIZE_, local_params);
   local_params[_LAT_X_] = W0;

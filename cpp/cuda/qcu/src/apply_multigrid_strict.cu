@@ -2284,6 +2284,16 @@ class StrictFineGlobalDslash {
                       "strict fine global gauge host allocation");
     strict_check_cuda(cudaMallocHost(&host_gauge_send_, gauge_local_bytes),
                       "strict fine global gauge send allocation");
+    // D3: this fine-grid dslash is compiled with HopPhase=false and the
+    // params block is _PARAMS_SIZE_ (58) ints, while a non-trivial
+    // four-direction boundary phase needs _HOP_PARAMS_SIZE_ (66).  Refuse the
+    // hierarchy instead of silently running a periodic operator.
+    if (!hop_signs_trivial(set_->host_params)) {
+      throw std::invalid_argument(
+          "strict fine global dslash is compiled with HopPhase=false and "
+          "uses a 58-int params block; a non-trivial boundary phase is not "
+          "representable (D3, docs/boundary_phase.md)");
+    }
     std::vector<int> params(_PARAMS_SIZE_, 0);
     std::copy(set_->host_params, set_->host_params + _PARAMS_SIZE_,
               params.begin());
@@ -2759,6 +2769,15 @@ void strict_launch_fine_matpc(
     throw std::invalid_argument("invalid strict fine MATPC descriptor");
 
   LatticeSet<T> *set = strict_get_set<T>(set_ptrs, params);
+  // D9: the strict fine face-halo dslash dispatches the four-direction phase,
+  // while the coarse operator and the diagnostic global replica stay
+  // periodic.  Refuse a non-trivial phase here instead of running a hierarchy
+  // that mixes two different operators.
+  if (!hop_signs_trivial(set->host_params)) {
+    throw std::invalid_argument(
+        "strict MG does not support a non-trivial four-direction boundary "
+        "phase; keep QCU_BOUNDARY_PHASE periodic (D9)");
+  }
   const int n = set->lat_4dim_SC;
   if (n <= 0)
     throw std::invalid_argument("strict fine MATPC has empty compact field");

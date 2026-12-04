@@ -171,7 +171,10 @@ struct LatticeGeometry {
   }
 
   // True when every direction is periodic, i.e. the dslash reduces exactly to
-  // the pre-boundary-phase operator.
+  // the pre-boundary-phase operator.  make_geometry() normalises every entry to
+  // +1/-1 (normalise_phase rejects anything else), so this `!= 1` test is
+  // exactly the CUDA `hop_signs_trivial` (`< 0`) test; both see only the two
+  // legal values.  Keep the value-domain check at the write path, not here.
   bool boundary_phase_trivial() const {
     for (int dim = 0; dim < kDim; ++dim) {
       if (boundary_phase[dim] != 1) {

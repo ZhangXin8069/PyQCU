@@ -136,18 +136,11 @@ inline void fill_params_hop_signs(int params[_HOP_PARAMS_SIZE_]) {
   }
 }
 
-// Force every direction periodic.  Used by launches whose wrap is *not* a
-// global wrap (multigrid local stencil windows) or whose operator is an
-// internal replicated-global field whose coarse levels stay periodic.
-inline void set_periodic_hop_signs(int params[_HOP_PARAMS_SIZE_]) {
-  for (int i = 0; i < _HOP_SIGN_COUNT_; ++i) {
-    params[_HOP_SIGN_BASE_ + i] = 1;
-  }
-}
-
 // True when all eight hop signs are +1, i.e. this params block describes the
-// fully periodic operator.  Diagnostics only; the kernels do not need it
-// because a +1 sign already reduces a hop to the pre-phase expression.
+// fully periodic operator.  The kernels do not need it because a +1 sign
+// already reduces a hop to the pre-phase expression; it is the guard used by
+// paths that hard-code HopPhase=false (the legacy/strict MG local windows) to
+// refuse a phased params block instead of silently ignoring it (D3).
 inline bool hop_signs_trivial(const int params[_HOP_PARAMS_SIZE_]) {
   for (int i = 0; i < _HOP_SIGN_COUNT_; ++i) {
     if (params[_HOP_SIGN_BASE_ + i] < 0) {
