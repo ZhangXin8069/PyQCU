@@ -14,7 +14,8 @@
 namespace kupl::qcu {
 
 template <typename Real>
-LatticeSet<Real>::LatticeSet(const int32_t *params, const Real *argv)
+LatticeSet<Real>::LatticeSet(const int32_t *params, const Real *argv,
+                             const long long *set_ptrs)
     : threads_(1) {
   const bool profile = init_profile_enabled();
   const auto started = std::chrono::steady_clock::now();
@@ -31,7 +32,7 @@ LatticeSet<Real>::LatticeSet(const int32_t *params, const Real *argv)
   mark("constructor-start");
   threads_ = configured_threads();
   mark("threads");
-  geometry_ = make_geometry(params);
+  geometry_ = make_geometry(params, set_ptrs);
   mark("geometry");
   std::copy(params, params + kParamsSize, parameters_.ints.begin());
   std::copy(argv, argv + kArgvSize, parameters_.reals.begin());

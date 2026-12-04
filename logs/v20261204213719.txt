@@ -1,0 +1,350 @@
+[日志元数据]
+日志类型: taskbook
+生成时间: 2026-12-04 21:37:19 +0800
+批次: next-batch-taskbook-20261204
+主任务: 下一批次任务书：Laplacian 多 rank 测试补齐 + 表驱动相位收尾
+触发原因: 任务书
+摘要: Lap 多 rank 在当前 checkout 只有零散证据；正式端口刻意不调原生 Laplacian（会 MPI_ABORT），多 rank 必须落到非正式套件或专项脚本。同时记录表驱动相位的收尾项。
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+# 下一批次任务书（2026-12-04 21:37 起）
+
+## 0. 背景与当前事实
+
+### 0.1 Laplacian 多 rank 现状（必须先读）
+
+- **正式端口不调用原生 Laplacian**：`pyqcu/test/torch_qcu.py::run_tools_laplacian_matvec`
+  的 docstring 明确写着 native 后端（`cuda`/`kupl`）**只解析、不调用**。原因：
+  `applyLaplacianQcu` 在 element-set 计划未初始化时会 `MPI_ABORT`，会杀掉整个
+  tier-0 运行而不只是单个用例。**这是有意的设计，不要"修好"它去让原生 Laplacian
+  进正式门。**
+- 原生 Laplacian 完全**周期**：`applyLaplacianQcu` 的 `move_forward`/`move_backward`
+  只做取模，没有 hop sign 通道。`pyqcu/torch/tools/_laplacian.py` 的
+  `boundary_phase` 只在 `backend="reference"`（纯 PyTorch）生效。
+- 已有的多 rank 证据（2026-12-04 零散实测）：
+  | 场景 | 结果 |
+  |---|---|
+  | 2 rank 默认 grid `[2,1,1,1]` vs 1 rank gather | rel 6.93e-17 |
+  | 4 rank x-split `PYQCU_PROCESS_GRID=4,1,1,1` + `--grid 4,1,1,1` | rel 9.64e-17 |
+  | 4 rank 默认 grid | `[2,1,2,1]`（**z-split**，数值门**未做**） |
+- `_native_process_grid()` 的语义：把 `give_grid_size()` 的 t 因子折进 x
+  （2 rank → `[2,1,1,1]`，4 rank → `[2,1,2,1]`），并保证 `grid[3] == 1`。
+  每次调用都刷新 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_`。调用方必须用**同一个**
+  grid 切片与切片坐标系，否则 `MPI_ABORT` 或静默解错的算子。
+
+### 0.2 表驱动相位（本轮已完成，待验证）
+
+相位统一改为 **set_ptrs 表驱动**，槽位 `set_ptrs[100]`（表长度 100 → 101）：
+
+- 编码：四位符号掩码，bit `d` 置位 ⇔ `p_d = -1`（反周期）。方向序 `(x,y,z,t)`。
+- `0` = 全周期，因此零表与引入相位前的算子逐位相同。
+- C++ 两侧解码器：`cpp/cuda/qcu/include/boundary_phase.h::decode_boundary_phase_word`
+  与 `cpp/kupl/qcu/src/lattice_geometry.cpp::decode_phase_word`，都拒绝四方向之外的位。
+- Python 共享 API：`pyqcu.tools.{encode_boundary_phase, decode_boundary_phase,
+  normalize_boundary_phase, write_boundary_phase, SET_PTRS_BOUNDARY_PHASE_,
+  SET_PTRS_SIZE}`（`pyqcu/tools/_boundary.py`）。
+- KUPL 已打通四层调用链（`register_lattice_set → make_lattice_set →
+  create_lattice_set<T> → LatticeSet ctor → make_geometry`），`set_ptrs` 不再是
+  不可达路径。
+- CUDA 的 8 个 hop sign 仍在内部 `params[58..65]`（内核读设备缓冲），但**相位来源**
+  改为表优先、`QCU_BOUNDARY_PHASE` 回退。
+- 环境变量保留为兼容回退，不是主路径。
+
+## 0.3 MRHS（多右端）现状与目标（2026-12-04 新增）
+
+### 现状
+
+`pyqcu/solver/_mrhs.py::_BACKEND_MATRIX` 声明：
+
+| 后端 | `batch_matvec` | `per_rhs_locking` | 结论 |
+|---|---|---|---|
+| `torch` | True | True | 唯一可用的 MRHS 后端 |
+| `cuda` | **False** | False | 调用即 `MRHSNotSupportedError` |
+| `kupl` | **False** | False | 同上 |
+
+- 原生接口 `applyCloverBistabCgQcu(fermion_out, fermion_in, gauge, clover_*, _set_ptrs, _params)`
+  是**单源**签名，没有 `n_rhs`/`num_src` 维度；CUDA 与 KUPL 都没有多源求解内核。
+- `pyqcu/solver/_mrhs.py` 的 `apply/apply_adjoint/diagonal` 有 `parity` 形参但
+  `del parity`——**奇偶（MATPC）路径不存在**，当前 MRHS 只在全场上跑。
+- 现有多源能力全部来自 Python 侧：`solve_mrhs(backend="torch", ...)` 走
+  `block_bicgstab`（`_block_krylov.py`），一次块 Krylov 内用一次 Allreduce 完成
+  `B×B` Gram。实测 `B=4` 与 `B=1` 逐位一致（≤1.7e-14）。
+- perambulator 目前的四自旋 MRHS 在 **torch 后端**上跑；QUDA 侧是四个独立
+  `dirac.invert`（`invertMultiSrc` 对满旋量 RHS 不等价，见 skill）。
+
+### 目标：三端全功能、带奇偶处理的 qcu-mrhs
+
+要求 **torch / KUPL / CUDA(DCU) 三端**都支持，且**必须带奇偶（even-odd /
+MATPC）预处理**，与 `refer/sush` 的四自旋 MRHS 语义一致。
+
+#### M1 — 奇偶 MRHS 的算符契约（三端共享，先做）
+
+1. 定义奇偶 MRHS 的数学形式并写进 `docs/`：
+   - 直接法：`A x_i = b_i`，`A` 为全格 Wilson/Clover；
+   - MATPC 法：`A_ee x_e + A_eo x_o = b_e`、`A_oe x_e + A_oo x_o = b_o`，
+     消去后解 `(A_oo - A_oe A_ee^{-1} A_eo) x_o = ...`（或对称的 even 版本）。
+2. `MRHSControl` 增加奇偶开关（如 `parity_preconditioned: bool`），并在
+   `MRHSBackendCapabilities` 里新增 `parity_preconditioned` 能力位。
+   声明与实际必须一致：不支持就 `MRHSNotSupportedError`，**不得静默回退到全场**。
+3. 判据：奇偶路径与直接法在同一 `b` 上解出的 `x` 相对差 ≤ 1e-10（c128），
+   且独立真残差 `||A x - b||/||b||` 各自达标（奇偶路径的残差必须回到**全格**算子
+   上重算，不能只报 Schur 补的残差）。
+
+#### M2 — torch 端奇偶 MRHS
+
+- 用已有的 `operator.matvec_eo/oe/ee/oo`、`matvec_ee_inv/oo_inv`、`matvec_parity`
+  组装 MATPC 算符的**批量**版本（`matvec_batch` 已有；需补 Schur 的批量路径）。
+- 复用 `block_bicgstab`，`per_rhs` 锁定。
+- 覆盖：`B = 1, 2, 4, 8`；c64 与 c128；1/2/4 rank。
+- 与直接法对照的判据见 M1.3。
+
+#### M3 — KUPL 端奇偶 MRHS
+
+- 新增原生多源入口（**扩展许可已获准**）：建议
+  `applyCloverBistabCgMultiSrcQcu(out, in, gauge, clover_*, _set_ptrs, _params, n_rhs)`
+  ，`out`/`in` 布局 `[n_rhs, 4, 3, X, Y, Z, T/2]`；`n_rhs` 同时写进 `params`
+  的空闲槽或 `argv`，**不要在 `set_ptrs` 里放标量**。
+- 求解器层面二选一，必须在任务书里写明选了哪个及理由：
+  (a) 块 Krylov（共享搜索空间，一次归约）；(b) 逐 RHS 独立 Krylov 但共享
+  预条件与 halo（实现简单、加速有限）。**不得把 (b) 宣称成块 Krylov 的加速。**
+- 奇偶：复用 KUPL 已有的 `clover_ee_inv`/`clover_oo_inv` 构造 Schur 补，
+  在奇偶压缩场上做多源求解。
+- ABI：新增入口必须同步 `pyqcu/kupl/qcu.py` 的 ctypes 绑定与
+  `pyqcu/testing/kupl/` 的 ABI 符号表；`kSetPtrsSize = 101` 保持不变，
+  不得再扩。
+
+#### M4 — CUDA/DCU 端奇偶 MRHS
+
+- 同上新增多源入口（`applyCloverBistabCgMultiSrcQcu`），内核侧用现有 5-stream
+  架构，把每流的标量换成 `n_rhs` 分量向量；点积改成 `n_rhs × n_rhs` Gram 或
+  逐 RHS 对角，**并在报告里写明选的是哪一种**（前者一次归约，后者实现简单）。
+- 同步 `pyqcu/cuda/qcu/qcu.pyx`、`qcu.pxd`、`cpp/cuda/qcu/python/pyqcu.h`
+  三处（C API 目前 40 项，新增后必须同改）。
+- 奇偶：复用 `clover_ee_inv`/`clover_oo_inv`，在压缩场上做多源。
+
+#### M5 — 统一门与验收
+
+- `pyqcu.test` 增加 tier-0 用例（三端各一）：
+  - `torch/solve/mrhs-parity`、`kupl/solve/mrhs-parity`、`cuda/solve/mrhs-parity`
+  - 判据：奇偶 vs 直接法 `x` 相对差、独立全格真残差、`0 < iterations < max_iter`。
+  - `policy.TIER0_EXPECTED_COUNT`/`_BACKENDS` 必须同步（现在是 28 / {torch:18,
+    cuda:3, kupl:5, quda:2}）。
+- 非正式：`B = 1/2/4/8` × c64/c128 × 1/2/4 rank 的矩阵，落 `pyqcu/testing/`。
+- perambulator 切换：把 `refer/sush` 的四自旋 MRHS 换成奇偶 MRHS，并与 QUDA
+  对照（QUDA 侧继续用四个独立 `invert`，因为 `invertMultiSrc` 不可靠）。
+
+### M 系列已知坑
+
+- `invertMultiSrc` 对四个满旋量 RHS **不等价**于四次 `invert`（slot 0 差 2.5e-1），
+  不要拿它当"多源已验证"。
+- `matMultiSrc` **原地覆写输入**，复核残差必须克隆。
+- 块 Krylov 的 `lock=False`（joint 停机）历史上从未真正实现、恒定跑满 max_iter；
+  现已修，但新增后端不要复制旧逻辑。
+- 停机判据必须用**真残差**刷新，不能用递推残差（历史上 7 轮声称收敛而真残差 6e-02）。
+- `set_ptrs` 已扩到 101，**不要再往里塞标量**；标量走 `params`/`argv`。
+
+## 1. 目标（按优先级）
+
+### P0 — Laplacian 多 rank 数值门（非正式套件）
+
+**禁止**把原生 Laplacian 加进 `pyqcu.test`。落到 `pyqcu/testing/` 或
+`data/tmp/` 专项脚本，并满足：
+
+1. **三种 grid 都要有 1 rank 基线对照**：
+   - 2 rank `[2,1,1,1]`（x-split）
+   - 4 rank `[2,1,2,1]`（默认 z-split，**当前缺**）
+   - 4 rank `[4,1,1,1]`（x-split，已有 9.64e-17，需纳入统一表格）
+2. 判据：gather 到 1 rank 后逐点相对差 ≤ 1e-14（c128）。**不同 grid 之间不可
+   互相比较原点坐标**，必须与原 1 rank 场逐点比。
+3. 每次调用前显式设置 `PYQCU_PROCESS_GRID`，并在脚本里断言
+   `tools.give_grid_index(rank)` 与切片坐标一致（与 perambulator 的 C-order
+   教训一致：**t-fastest**）。
+4. 记录：grid、rank、本地格点、gather 方式（`Allgatherv` vs h5py mpio）、
+   rel、maxabs、作业号、核数、实际 Elapsed。
+
+### P0 — 表驱动相位的回归
+
+1. 重新构建 `libqcu.so`（DCU 与 CUDA 两份）与 Cython 桥，确认 101 长度通过桥的校验。
+2. 用表驱动跑五方向相位矩阵（周期 + x/y/z/t 各单向反周期），与既有环境变量
+   结果逐位对比。**期望完全相同**（解码逻辑等价）。
+3. 验证回退：表全零 + 环境变量 `QCU_BOUNDARY_PHASE=1,1,1,-1` 仍得到反周期。
+4. 验证拒绝：表里写入四方向之外的位（如 `16`）必须抛错而不是静默当周期。
+5. 三后端一致性：同一张表喂 CUDA 与 KUPL，`boundary_phase` 观测值必须相同。
+
+### P1 — CUDA 4 rank 与 solve/smoke 重跑（用户已确认后补）
+
+- `cuda/smoke/init_end`、`cuda/solve/bistabcg` 在**当前库** `6e6c0cdf…`
+  （含 D3/D9 守卫、D10 删码）上重跑。上一轮 PASS 用的是旧库 `d8ffebdf…`。
+- CUDA 4 rank 相位：正式 runner 多 rank 会 `SKIP(mpi_single_rank)`，需专项脚本
+  （参照已有的 2 rank `[1,1,1,2]` t-split 探针，rel 5.25e-08）。
+
+### P2 — 发布收尾
+
+- `docs examples` 检查因本机 MPI 运行时不可用而失败（`import mpi4py.MPI` 直接
+  abort / SIGSEGV）。**这不是代码缺陷**：`release_check.py` 与 `docs_examples.py`
+  零 MPI 代码，触发点在 `pyqcu/testing/__init__.py`。
+- 已在 `__init__.py` 把 `mpi4py` 改为可选导入 + 单进程回落，但 `import mpi4py.MPI`
+  自身就会 abort，Python 无法捕获——**要从环境侧解决**（找到可用的 MPI 运行时，
+  或让文档代码块不依赖 MPI）。
+- 通过后：`release_check --offline` 需 13/13；然后标签 `dev149 → test43 → dev150`、
+  上传 PyPI 0.1.22、推送 GitLab/Gitee、干净 venv 复验、写发布台账。
+
+## 0.4 真实组态上的三端带奇偶 multigrid（2026-12-04 新增）
+
+### 输入组态（已核实存在）
+
+| 组态 | 大小 | 用途 |
+|---|---|---|
+| `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` | 509,748,592 B | 小档，先跑通 |
+| `~/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime` | 1,208,077,112 B | 中档 |
+| `~/data/beta6.20_mu-0.2770_ms-0.2400_L48x96_cfg_7000.lime` | 6,115,435,952 B | 大档，最后做 |
+
+（另有 `L64x128_cfg_1020.lime` 19.3 GB，**不在本次范围**。）
+
+统一要求：**先 stout-smear，再施加 t 方向反周期**（与
+`perambulator_case.run_quda` 的顺序一致——QUDA 的 `loadGauge` 是在拷贝上
+`setAntiPeriodicT()`，先 smear 再取负才与 PyQCU 解同一算符）。
+
+### 「加速存疑」的具体所指（必须正视）
+
+`cpp/cuda/qcu/AGENTS.md` 的 E12 粗 V-cycle 生产筛查（L24x64、c64、cache-hit、
+单 V100、同一进程）：
+
+| mode | lifecycle 中位 | backend / 残差 |
+|---|---|---|
+| fine-only baseline | `0.365086 s` | `0.13245 s`, `4.125720e-7` |
+| BiCG + one deflate V-cycle | `0.401633 s` | `0.17246 s`, `2.666153e-7` |
+| FGMRES + MG, CG smoother | `1.160491 s` | `0.93003 s`, `7.181618e-7` |
+| FGMRES + MG, MR smoother | `0.832060 s` | `0.60251 s`, `4.818365e-7` |
+| FGMRES + MG, Chebyshev | `1.366174 s` | `1.12978 s`, `4.743437e-7` |
+
+**即：现有 MG 在这套配置上全部慢于 fine-only**（0.365 s → 0.402~1.366 s），
+且均仍执行 20 次 fine 迭代。单次 V-cycle 约 40 ms，其中 coarse residual check
+约 30 ms。E12、单个 null vector 的粗空间不足以抵消校正成本。
+
+因此本项**不是"把已有 MG 跑起来"**，而是**判断它到底能不能加速、并把不能加速的
+原因量化**。禁止把"跑通且残差达标"报告成"加速实现"。
+
+### MG1 — 基准与口径（先做，否则后面全是空话）
+
+1. 固定 fine-only 基线：同一组态、同 mass/csw、同 `atol`、同源、同 rank×thread、
+   同 warmup 次数与重复次数，报 **median / min / max**。
+2. 硬件身份必须写明：GPU 型号/compute_cap/显存/驱动、CPU 型号/核数、NUMA、
+   编译架构 `sm_XX` 与 cubin/PTX、库 SHA256、`OMP_NUM_THREADS`、CUDA/编译器版本。
+3. 判据分层：
+   - **算法层**：迭代次数、独立真残差（`||D x - b||/||b||`，全格重算）。
+   - **性能层**：lifecycle wall（含 setup+null vector 构建）与 solve-only wall
+     分开报。**setup 不计入"加速"**，单列。
+   - **成本层**：单次 V-cycle 耗时、coarse residual check 占比、内存峰值。
+4. 任何加速比必须给出绝对值与样本统计；跨机器比较先写硬件身份，否则标"不可比"。
+
+### MG2 — 三端统一实现
+
+要求 torch / KUPL / CUDA(DCU) 三端的 multigrid **接口与语义一致**、**带奇偶
+（MATPC）处理**：
+
+- 统一入口走 `pyqcu/solver/multigrid` 的 `Multigrid` 选择器（`variant="legacy"`
+  是默认，`"strict"` 仅显式启用）。
+- 奇偶：MG 的 fine 层必须与 M 系列的 MATPC 契约一致（见 0.3 M1），
+  粗层算符由奇偶压缩场上的 Galerkin 投影构造。
+- 三端的 `Multigrid` 必须能接受同一份输入（同一 LIME + 同一 stout 参数 +
+  同一 t_boundary），并在报告里各自给 fine-only 与 MG 两条曲线。
+
+### MG3 — 组态 × 规模矩阵
+
+| 组态 | 规模 | 优先级 |
+|---|---|---|
+| L24x64 | 1/2/4 rank | P0（先跑通并给出是否加速的结论） |
+| L32x64 | 1/2/4 rank | P1 |
+| L48x96 | 4 rank | P2（内存/机时受限，先算可行性） |
+
+每档都要：stout（`nstep`/`rho`/`dir_ignore` 明确记录）+ t 反周期 + 同一源。
+
+### MG4 — 必须回答的问题（任务书的验收核心）
+
+1. 在当前 null vector 数（E12）下，MG 是否**在任何**配置上快于 fine-only？
+   给出完整的 fine-only vs MG 对照表，**包括 MG 更慢的结果**。
+2. 若更慢，瓶颈是 coarse residual check（约 30 ms/次）、setup 成本、还是粗空间
+   维度不足？用分解数据回答，不要只给结论。
+3. 把 null vector 从 E12 提到 E24/E48 的**可行性边界**：按现有精确形状算内存
+   （E24 ≈ 5.22 GB、E48 ≈ 18.86 GB，且 E12 的 local-stencil setup 已见约
+   29.75 GB 峰值），在目标设备上是否装得下。装不下就明确记录"不可行"。
+4. 三端之间的 MG 加速比**不得合并成单一数字**；CPU 与 GPU 分开报。
+
+### MG 系列已知坑
+
+- 不得用"MG 跑通、残差达标"替代"加速"结论。
+- 不得把 setup 时间从小计里省掉再宣称加速。
+- 不得在 coarse V-cycle 上引用 fine 层单点积 fast path 的收益（历史上明确禁止）。
+- legacy MG 的 `multigrid.cu` / strict MG 的 `apply_multigrid_strict.cu` 现在有
+  相位守卫：非平凡相位会返回错误/抛异常（D3/D9）。**t 反周期 + MG 目前是被拒绝
+  的组合**——本任务必须先解决它（让粗层也正确携带边界条件，或明确证明 MG 在
+  t 反周期下不适用并记录），不能绕过守卫。
+- 粗层/局部窗口的 wrap **不是全局 wrap**，必须保持周期；只有 fine 层感知
+  t 反周期。这一点要在实现里写清楚，否则会算错算符。
+
+## 2. 硬性约束（每次派发都必须原文带上）
+
+1. **同时存在的作业数 ≤ 2**；提交前 `squeue -u $USER` 查队列，空闲才能提交。
+   **不得并行铺开多个节点做同类测量。**
+2. **单个作业 `--ntasks ≤ 4`、`--cpus-per-task ≤ 2`、`--time ≤ 00:30:00`**。
+   需要更长/更多核时先降规模（缩小格点、放宽 tol、减少配置档位）。
+3. **任务结束后必须 `scancel` 所有残留作业**，并在 `squeue -u $USER` 确认为空。
+4. **登录节点**只做限线程（`OMP_NUM_THREADS ≤ 4`）短命令（≤ 120 秒），
+   `mpirun`/`srun` 一律进调度器。
+5. 报告机时必须给出：作业数、核数、实际 `Elapsed`。
+
+## 3. 可复制粘贴的作业模板
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=<name>
+#SBATCH --partition=xahdtest
+#SBATCH --nodes=1
+#SBATCH --ntasks=4
+#SBATCH --cpus-per-task=2
+#SBATCH --gres=dcu:4
+#SBATCH --time=00:30:00
+#SBATCH --output=/work/home/ac9rhm6bgh/PyQCU/data/tmp/slurm/<name>-%j.log
+set -uo pipefail
+REPO=/work/home/ac9rhm6bgh/PyQCU
+. "$HOME/miniforge3/etc/profile.d/conda.sh"; conda activate base
+source "$HOME/env.sh" >/dev/null 2>&1
+quda_activate_pyquda          # only for QUDA/PyQUDA jobs
+export UCX_MODULES=-cuda PYTHONPATH="$REPO:${PYTHONPATH:-}"
+PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
+cd "$REPO"
+timeout 1500 srun --mpi=pmix --ntasks=${SLURM_NTASKS} --cpus-per-task=2 \
+  --kill-on-bad-exit=1 "$PY" -u <script> <args>
+echo "rc=$?"
+```
+
+注意：**正式 `pyqcu.test` 的 QUDA 用例不要包进 `srun`**（嵌套 child 会在
+`pyquda.init` 挂起）；`release_check`/`docs_examples` 也不要包 srun。
+
+## 4. 验收条件
+
+- [ ] Laplacian 2 rank `[2,1,1,1]`、4 rank `[2,1,2,1]`、4 rank `[4,1,1,1]`
+      三档各有 vs 1 rank 的逐点 rel，均 ≤ 1e-14（c128）。
+- [ ] 表驱动相位五方向矩阵与既有环境变量结果逐位一致。
+- [ ] 表全零 + 环境变量回退路径有效；非法相位位被拒绝。
+- [ ] CUDA 与 KUPL 对同一张表给出一致的 `boundary_phase`。
+- [ ] CUDA solve/smoke 在当前库上重跑并记录。
+- [ ] MRHS：`torch`/`kupl`/`cuda` 三端的 `mrhs_capabilities` 都声明
+      `batch_matvec` 与 `parity_preconditioned`；奇偶 vs 直接法 `x` 相对差
+      ≤ 1e-10（c128），全格真残差各自达标；`B = 1/2/4/8` × c64/c128 ×
+      1/2/4 rank 矩阵完成。
+- [ ] MG：L24x64 上给出 fine-only vs MG 的完整对照表（**允许且必须包含 MG 更慢的
+      结果**），回答 MG4 的四个问题；三端分开报，不合并成单一加速比。
+- [ ] `release_check --offline` 13/13（或明确记录剩余项的根因）。
+- [ ] 所有作业结束后 `squeue -u $USER` 为空，报告含作业数/核数/Elapsed。
+
+## 5. 已知坑（不要重复）
+
+- 原生 Laplacian 在 plan 未初始化时 `MPI_ABORT`，会杀掉整个进程组。
+- `_native_process_grid()` 4 rank 默认是 `[2,1,2,1]`（z-split），不是 x-split；
+  x 四等分必须显式 `grid=(4,1,1,1)` 并设 `PYQCU_PROCESS_GRID`。
+- rank→坐标是 **t-fastest（C order）**；C++ `LatticeSet` 内部是 x-fastest，
+  两者不同，切片必须用 C order。
+- 表长度从 100 改成 101 后，任何硬编码 100 的调用方都会在桥的精确校验处失败；
+  必须统一走 `define._SET_PTRS_SIZE_` / `tools.SET_PTRS_SIZE`。

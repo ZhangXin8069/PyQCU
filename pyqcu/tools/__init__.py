@@ -23,6 +23,13 @@ from ._bench_plots import plot_bench_report as plot_bench_report
 from ._bench_plots import plot_convergence as plot_convergence
 from ._bench_plots import plot_hotspot as plot_hotspot
 from ._bench_plots import plot_rank_metric as plot_rank_metric
+from ._boundary import PHASE_DIRECTIONS as PHASE_DIRECTIONS
+from ._boundary import SET_PTRS_BOUNDARY_PHASE_ as SET_PTRS_BOUNDARY_PHASE_
+from ._boundary import SET_PTRS_SIZE as SET_PTRS_SIZE
+from ._boundary import decode_boundary_phase as decode_boundary_phase
+from ._boundary import encode_boundary_phase as encode_boundary_phase
+from ._boundary import normalize_boundary_phase as normalize_boundary_phase
+from ._boundary import write_boundary_phase as write_boundary_phase
 from ._bench_plots import plot_speedup as plot_speedup
 from ._bench_plots import plot_sweep_curves as plot_sweep_curves
 from ._bench_plots import plot_time as plot_time
@@ -146,6 +153,9 @@ __all__ = [
     "HierarchicalCache",
     "HierarchicalTensor",
     "PAIRS",
+    "PHASE_DIRECTIONS",
+    "SET_PTRS_BOUNDARY_PHASE_",
+    "SET_PTRS_SIZE",
     "SIGN",
     "apply_stencil",
     "block_norm_many",
@@ -156,6 +166,8 @@ __all__ = [
     "cache_disk_mb",
     "ccdptzyx2ccdxyzt",
     "ccdxyzt2ccdptzyx",
+    "decode_boundary_phase",
+    "encode_boundary_phase",
     "check_mpi_support",
     "disk_cache_bytes",
     "dump_env_h5",
@@ -173,6 +185,8 @@ __all__ = [
     "give_rank_plus_minus",
     "give_rank_plus_plus",
     "gpu_snapshot",
+    "normalize_boundary_phase",
+    "write_boundary_phase",
     "gpu_used_mb",
     "gridoooxyzt2hdf5oooxyzt",
     "hdf5oooxyzt2gridoooxyzt",

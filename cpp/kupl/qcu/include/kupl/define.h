@@ -7,7 +7,11 @@ namespace kupl::qcu {
 
 inline constexpr int kParamsSize = 58;
 inline constexpr int kArgvSize = 8;
-inline constexpr int kSetPtrsSize = 100;
+// The table is 101 entries: the historical 100 plus the shared boundary-phase
+// word.  Keeping the phase in a new slot rather than reusing [81..84] keeps it
+// out of the strict-multigrid reserved window (slot 80 is kSetPtrsStrictHierarchy
+// and strict owns its stride blocks), so no existing consumer can collide.
+inline constexpr int kSetPtrsSize = 101;
 
 // Flat ABI indices shared with PyQCU/QCU.
 inline constexpr int kLatX = 0;
@@ -67,6 +71,11 @@ inline constexpr int kSetPtrsStrictPreconditionedLinks = 2;
 inline constexpr int kSetPtrsStrictOnsitePair = 3;
 inline constexpr int kSetPtrsStrictHierarchy = 80;
 inline constexpr int kSetPtrsLegacyLayout = 99;
+// Four-direction global boundary phase, packed as a four-bit sign word:
+// bit d set  <=>  p_d = -1 (antiperiodic), clear <=> +1 (periodic).
+// Shared by every native backend; 0 is the fully periodic default, so an
+// un-touched table reproduces the pre-phase operator bit for bit.
+inline constexpr int kSetPtrsBoundaryPhase = 100;
 inline constexpr long long kLegacyLayoutFullSite = 0;
 inline constexpr long long kLegacyLayoutOddSchur = 1;
 
@@ -83,7 +92,7 @@ inline constexpr int kVectorSize = 12;
 static_assert(sizeof(int32_t) == 4, "QCU params require 32-bit integers");
 static_assert(kParamsSize == 58, "QCU params ABI must remain 58 entries");
 static_assert(kArgvSize == 8, "QCU argv ABI must remain 8 entries");
-static_assert(kSetPtrsSize == 100, "QCU set_ptrs ABI must remain 100 entries");
+static_assert(kSetPtrsSize == 101, "QCU set_ptrs ABI is 100 entries plus the boundary-phase word");
 static_assert(kVectorSize == 12, "Wilson spin-color vectors have 12 entries");
 
 } // namespace kupl::qcu

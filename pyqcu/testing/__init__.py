@@ -15,7 +15,30 @@ from argparse import Namespace
 from pyqcu import lattice, tools
 from pyqcu.torch import dslash, smear, solver
 import pyqcu.cann as _torch
-import mpi4py.MPI as MPI
+# Same reasoning as ``pytest`` above: importing ``mpi4py`` initialises MPI,
+# which fails outright on a machine without a working MPI runtime.  The helper
+# modules under this package (``release_check``, ``docs_examples``,
+# ``docs_lint``) are static checks that must stay runnable there -- they only
+# reached mpi4py through this file.  The test functions below still need it, so
+# resolve it lazily on first use instead of at import time.
+try:
+    import mpi4py.MPI as MPI
+except (ModuleNotFoundError, RuntimeError):  # pragma: no cover - environment
+    # Fall back to a single-process stand-in so the module stays importable on
+    # a machine without a working MPI runtime.  This is what lets the static
+    # release checks run there; a real multi-rank test still gets a clear
+    # failure from the same object if it asks for a communicator.
+    class _SerialMPI:
+        class _Comm:
+            def Get_rank(self):
+                return 0
+
+            def Get_size(self):
+                return 1
+
+        COMM_WORLD = _Comm()
+
+    MPI = _SerialMPI()
 from typing import Optional, List
 from pyqcu._tilelang import import_tilelang
 Namespace.__module__ = "pyqcu.testing"

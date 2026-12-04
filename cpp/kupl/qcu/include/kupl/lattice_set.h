@@ -107,7 +107,8 @@ public:
 template <typename Real>
 class LatticeSet final : public LatticeSetBase {
 public:
-  LatticeSet(const int32_t *params, const Real *argv);
+  LatticeSet(const int32_t *params, const Real *argv,
+             const long long *set_ptrs = nullptr);
   ~LatticeSet();
 
   void update_params(const int32_t *params) override;
@@ -536,7 +537,8 @@ private:
 };
 
 std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,
-                                                 const void *argv);
+                                                 const void *argv,
+                                                 const long long *set_ptrs);
 std::shared_ptr<LatticeSetBase> register_lattice_set(const void *set_ptrs,
                                                      const int32_t *params,
                                                      const void *argv);

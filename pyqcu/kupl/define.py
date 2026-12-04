@@ -13,7 +13,8 @@ comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
 
-_SET_PTRS_SIZE_ = 100
+_SET_PTRS_SIZE_ = 101
+_SET_PTRS_BOUNDARY_PHASE_ = 100
 _PARAMS_SIZE_ = 58
 _ARGV_SIZE_ = 8
 _LAT_P_ = 2

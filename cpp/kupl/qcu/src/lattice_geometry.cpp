@@ -29,30 +29,37 @@ int normalise_phase(long long raw, const char *source) {
 
 // Per-direction global boundary phase {p_x, p_y, p_z, p_t}.
 //
-// Precedence: a non-zero set_ptrs[81..84] slot wins, then the
-// KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t" environment override, then periodic.
-// The environment path exists because applyInitQcu -> LatticeSet does not yet
-// thread the set_ptrs table into make_geometry(); see the header comment.
-std::array<int, kDim> read_boundary_phase(const long long *set_ptrs) {
-  std::array<long long, kDim> raw{0, 0, 0, 0};
-  bool any_set_ptr = false;
-  if (set_ptrs != nullptr) {
-    for (int dim = 0; dim < kDim; ++dim) {
-      raw[dim] = set_ptrs[kSetPtrsBoundaryPhaseBase + dim];
-      any_set_ptr = any_set_ptr || raw[dim] != 0;
-    }
+// Precedence: the shared table word ``set_ptrs[kSetPtrsBoundaryPhase]`` wins,
+// then the KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t" environment override, then
+// periodic.  The word is a four-bit sign mask (bit d set <=> p_d = -1), which
+// is the table channel every native backend now shares; the environment path
+// stays as a fallback so existing scripts and the tier-0 runners that only set
+// the variable keep working unchanged.
+std::array<int, kDim> decode_phase_word(long long word, const char *source) {
+  constexpr long long kKnownMask = 0xF;
+  if ((word & ~kKnownMask) != 0 || word < 0) {
+    throw std::runtime_error(std::string("boundary phase word from ") +
+                             source + " has bits outside the four directions");
   }
   std::array<int, kDim> phase{1, 1, 1, 1};
-  if (any_set_ptr) {
-    for (int dim = 0; dim < kDim; ++dim) {
-      phase[dim] = normalise_phase(raw[dim], "set_ptrs[81..84]");
+  for (int dim = 0; dim < kDim; ++dim) {
+    phase[dim] = ((word >> dim) & 1) != 0 ? -1 : 1;
+  }
+  return phase;
+}
+
+std::array<int, kDim> read_boundary_phase(const long long *set_ptrs) {
+  if (set_ptrs != nullptr) {
+    const long long word = set_ptrs[kSetPtrsBoundaryPhase];
+    if (word != 0) {
+      return decode_phase_word(word, "set_ptrs[kSetPtrsBoundaryPhase]");
     }
-    return phase;
   }
   const char *text = std::getenv("KUPL_BOUNDARY_PHASE");
   if (text == nullptr || *text == '\0') {
-    return phase;
+    return std::array<int, kDim>{1, 1, 1, 1};
   }
+  std::array<int, kDim> phase{1, 1, 1, 1};
   const char *cursor = text;
   for (int dim = 0; dim < kDim; ++dim) {
     char *end = nullptr;

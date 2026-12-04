@@ -14,7 +14,7 @@ void applyInitQcu(long long _set_ptrs, long long _params, long long _argv) {
     LatticeSet<float> *set_ptr = new LatticeSet<float>();
     static_cast<long long *>(set_ptrs)[set_index] = (long long)set_ptr;
     try {
-      set_ptr->give(params, argv);
+      set_ptr->give(params, argv, static_cast<const long long *>(set_ptrs));
       if (set_ptr->host_params[_VERBOSE_]) {
         printf("set_ptr:%p\n", set_ptr);
         printf("set_ptrs:%p\n", set_ptrs);
@@ -44,7 +44,7 @@ void applyInitQcu(long long _set_ptrs, long long _params, long long _argv) {
     LatticeSet<double> *set_ptr = new LatticeSet<double>();
     static_cast<long long *>(set_ptrs)[set_index] = (long long)set_ptr;
     try {
-      set_ptr->give(params, argv);
+      set_ptr->give(params, argv, static_cast<const long long *>(set_ptrs));
       if (set_ptr->host_params[_VERBOSE_]) {
         printf("set_ptr:%p\n", set_ptr);
         printf("set_ptrs:%p\n", set_ptrs);

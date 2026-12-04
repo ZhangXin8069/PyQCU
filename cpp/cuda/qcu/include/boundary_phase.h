@@ -109,14 +109,39 @@ inline void decode_grid_coordinate(int rank, const int grid[_DIM_],
   coord[_T_] = remainder - coord[_Z_] * grid[_T_];
 }
 
+// Decode the shared four-bit phase word (bit d set <=> p_d = -1).  The word
+// lives in `set_ptrs[_SET_PTRS_BOUNDARY_PHASE_]`, the same slot KUPL reads, so
+// one table drives every native backend.  Rejecting unknown bits keeps a stray
+// pointer value from being silently read as a phase.
+inline void decode_boundary_phase_word(long long word, int phase[_DIM_]) {
+  if (word < 0 || (word & ~0xFLL) != 0) {
+    throw std::runtime_error(
+        "boundary phase word in set_ptrs has bits outside the four directions");
+  }
+  for (int dim = 0; dim < _DIM_; ++dim) {
+    phase[dim] = ((word >> dim) & 1) != 0 ? -1 : 1;
+  }
+}
+
 // Write the eight hop signs (indexed `2*dim + {_HOP_BACK_, _HOP_FORWARD_}`)
 // into params[_HOP_SIGN_BASE_ ..].  `params` must already carry the grid
 // (_GRID_X_.._GRID_T_) and rank (_NODE_RANK_) of the launch being described.
-inline void fill_params_hop_signs(int params[_HOP_PARAMS_SIZE_]) {
+//
+// Precedence: a non-zero table word wins, then QCU_BOUNDARY_PHASE, then
+// periodic.  The environment path stays as a compatibility fallback for
+// scripts that only set the variable.
+inline void fill_params_hop_signs(int params[_HOP_PARAMS_SIZE_],
+                                  const long long *set_ptrs = nullptr) {
   int phase[_DIM_];
   int grid[_DIM_];
   int coord[_DIM_];
-  read_boundary_phase_env(phase);
+  const long long word =
+      set_ptrs == nullptr ? 0LL : set_ptrs[_SET_PTRS_BOUNDARY_PHASE_];
+  if (word != 0) {
+    decode_boundary_phase_word(word, phase);
+  } else {
+    read_boundary_phase_env(phase);
+  }
   for (int dim = 0; dim < _DIM_; ++dim) {
     grid[dim] = params[_GRID_X_ + dim];
     if (grid[dim] <= 0) {

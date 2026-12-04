@@ -65,7 +65,8 @@ template <typename T> struct LatticeSet {
   void *device_vec1;
   void *device_vec2;
   void *device_vals;
-  void give(void *_params, void *_argv) {
+  void give(void *_params, void *_argv, const long long *_set_ptrs = nullptr) {
+    set_ptrs_ = _set_ptrs;
     for (int i = 0; i < _PARAMS_SIZE_; i++) {
       host_params[i] = static_cast<int *>(_params)[i];
     }
@@ -122,7 +123,7 @@ template <typename T> struct LatticeSet {
     for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; i++) {
       local[i] = 0;
     }
-    fill_params_hop_signs(local);
+    fill_params_hop_signs(local, set_ptrs_);
     for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; i++) {
       host_params[i] = local[i];
     }
@@ -149,6 +150,11 @@ template <typename T> struct LatticeSet {
     give_param<T><<<1, 1, 0, stream>>>(
         device_params_odd_dag, _PARITY_, _ODD_);
   }
+  // Shared pointer table of the transaction that constructed this set.  Only
+  // the boundary-phase word is read from it (host side), so the kernels never
+  // see it.
+  const long long *set_ptrs_ = nullptr;
+
   void init() {
     {   // basic set
       { // give params

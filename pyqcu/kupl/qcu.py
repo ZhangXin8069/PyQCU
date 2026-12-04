@@ -3,9 +3,10 @@
 This module exposes the same flat Python ABI as the CUDA bridge. ``params`` is
 int32[58] for geometry, rank-grid, dtype, plan, parity, solver controls, and the
 current set slot. ``argv`` is real[8] for mass, tolerances, sigma, and ``csw``.
-``set_ptrs`` is int64[100]: ``[0:30)`` is ordinary transaction scratch while
+``set_ptrs`` is int64[101]: ``[0:30)`` is ordinary transaction scratch while
 ``[30:60)``, ``[60:80)``, and slot 80 hold reserved multigrid coarse/strict
-assets. Ordinary calls select the current slot before ``applyInitQcu`` and must
+assets, and slot 100 is the shared four-direction boundary-phase word
+(``encode_boundary_phase``). Ordinary calls select the current slot before ``applyInitQcu`` and must
 keep it unchanged through operations/getters until ``applyEndQcu``. Strict
 multigrid keeps one fixed private slot alive across its dedicated setup, solve,
 getter, and teardown sequence.
@@ -715,7 +716,7 @@ def _stout_params(lattice, data_type: int, grid, rank: int, size: int):
     real_dtype = np.float32 if data_type == 2 else np.float64
     argv = np.zeros(8, dtype=real_dtype)
     argv[7] = 1.0             # _CSW_ (stout does not read it)
-    return params, argv, np.zeros(100, dtype=np.int64)
+    return params, argv, np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
 
 
 def stout_smear(U, nstep: int = 1, rho: float = 0.12,

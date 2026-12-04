@@ -152,15 +152,23 @@ namespace qcu {
 // global wrap), -1 = read the *negated* neighbour (hop across a global
 // boundary in an antiperiodic direction).  See include/boundary_phase.h.
 //
-// Channel choice: this is intentionally NOT set_ptrs[81..84].  Slots 30..98
-// are owned by the legacy/MG coarse region here, and the public params block
-// has no free slot (57 is the last).  Appending inside the internal device
-// buffer keeps every existing ABI size unchanged.
+// Channel choice: the eight signs stay inside the internal device buffer
+// because the kernels read them from the params copy; the *phase* itself comes
+// from the shared set_ptrs word (see _SET_PTRS_BOUNDARY_PHASE_ below), which is
+// the same channel KUPL reads.  Slots 30..99 are owned by the legacy/MG coarse
+// region here and the public params block has no free slot (57 is the last), so
+// the shared word lives in the appended 101st entry.
 #define _HOP_SIGN_BASE_ 58
 #define _HOP_SIGN_COUNT_ 8
 #define _HOP_BACK_ 0
 #define _HOP_FORWARD_ 1
 #define _HOP_PARAMS_SIZE_ (_PARAMS_SIZE_ + _HOP_SIGN_COUNT_)
+// Shared four-direction boundary-phase word: bit d set <=> p_d = -1.  Lives in
+// the appended last entry of set_ptrs (see _SET_PTRS_SIZE_) and is read by every
+// native backend, so the phase is a table-driven configuration rather than a
+// process-global environment variable.  0 is the fully periodic default.
+#define _SET_PTRS_BOUNDARY_PHASE_ 100
+#define _SET_PTRS_SIZE_ 101
 // Trivial-hop fast-path gate: kernel instantiations with `HopPhase=false`
 // never read the signs and are bit-identical to the pre-phase build.
 #define _MASS_ 0

@@ -7,7 +7,8 @@ from typing import List, Optional
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
-_SET_PTRS_SIZE_ = 100
+_SET_PTRS_SIZE_ = 101
+_SET_PTRS_BOUNDARY_PHASE_ = 100
 _LAT_P_ = 2
 # Copy from PyQCU/cpp/cuda/qcu/include/define.h
 _LAT_X_ = 0

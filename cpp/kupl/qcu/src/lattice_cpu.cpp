@@ -397,9 +397,10 @@ bool clear_memory_policy(std::string &error) {
 
 template <typename Real>
 std::shared_ptr<LatticeSetBase> create_lattice_set(const int32_t *params,
-                                                   const void *argv) {
+                                                   const void *argv,
+                                                   const long long *set_ptrs) {
   return std::make_shared<LatticeSet<Real>>(
-      params, static_cast<const Real *>(argv));
+      params, static_cast<const Real *>(argv), set_ptrs);
 }
 
 int uniform_world_value(int value, const char *name) {
@@ -845,15 +846,16 @@ void initialize_mpi() {
 }
 
 std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,
-                                                 const void *argv) {
+                                                 const void *argv,
+                                                 const long long *set_ptrs) {
   if (params == nullptr || argv == nullptr) {
     throw std::runtime_error("null params or argv");
   }
   switch (params[kDataType]) {
   case kLatC64:
-    return create_lattice_set<float>(params, argv);
+    return create_lattice_set<float>(params, argv, set_ptrs);
   case kLatC128:
-    return create_lattice_set<double>(params, argv);
+    return create_lattice_set<double>(params, argv, set_ptrs);
   default:
     throw std::runtime_error("unsupported data type");
   }
@@ -862,7 +864,8 @@ std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,
 std::shared_ptr<LatticeSetBase> register_lattice_set(const void *set_ptrs,
                                                      const int32_t *params,
                                                      const void *argv) {
-  auto value = make_lattice_set(params, argv);
+  auto value = make_lattice_set(
+      params, argv, static_cast<const long long *>(set_ptrs));
   std::lock_guard<std::mutex> lock(registry_mutex());
   registry()[set_ptrs] = value;
   return value;
