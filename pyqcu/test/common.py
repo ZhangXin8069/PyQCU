@@ -178,6 +178,39 @@ GATE_OPERATORS: tuple[str, ...] = (
 _RESERVED_OBSERVATIONS = frozenset({"skip", "reason", "status", "seconds", "token"})
 
 
+def boundary_phase_from_env(
+        variable: str = "QCU_BOUNDARY_PHASE") -> tuple[int, int, int, int]:
+    """Read a native boundary-phase variable exactly as the C++ does.
+
+    Format ``p_x,p_y,p_z,p_t``; unset/empty means fully periodic; ``0`` is the
+    C++ "unset" spelling and normalises to ``+1``; any other value must be
+    ``+1`` or ``-1``.  CUDA reads ``QCU_BOUNDARY_PHASE`` and KUPL reads
+    ``KUPL_BOUNDARY_PHASE``; a runner that compares against a torch reference
+    must resolve the same variable with the same rules instead of assuming
+    periodicity.
+    """
+    text = os.environ.get(variable, "")
+    if not text:
+        return (1, 1, 1, 1)
+    parts = text.split(",")
+    if len(parts) != 4:
+        raise ValueError("QCU_BOUNDARY_PHASE must be p_x,p_y,p_z,p_t")
+    values: list[int] = []
+    for part in parts:
+        try:
+            raw = int(part)
+        except ValueError:
+            raise ValueError(
+                "QCU_BOUNDARY_PHASE must be p_x,p_y,p_z,p_t") from None
+        if raw == 0:
+            raw = 1
+        if raw not in (-1, 1):
+            raise ValueError(
+                "boundary phase from QCU_BOUNDARY_PHASE must be +1 or -1")
+        values.append(raw)
+    return tuple(values)
+
+
 def _format_value(value: Any) -> str:
     """Short, stable rendering of a gate value (floats in scientific form)."""
     if isinstance(value, bool):

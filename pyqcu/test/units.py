@@ -360,43 +360,37 @@ CASES: tuple[Case, ...] = (
 # ---------------------------------------------------------------------------
 # ``KUPL_BOUNDARY_PHASE="p_x,p_y,p_z,p_t"`` is read by
 # ``cpp/kupl/qcu/src/lattice_geometry.cpp:52`` (declared in
-# ``include/kupl/lattice_geometry.h``) with ``std::getenv`` on the first
-# geometry construction of a process.  There *is* a second, in-process channel -
-# a non-zero ``set_ptrs[81..84]`` wins over the environment
-# (``lattice_geometry.cpp:36-51``, ``kSetPtrsBoundaryPhaseBase``) - but the file's
-# own comment records that ``applyInitQcu -> LatticeSet`` does not yet thread
-# that table into ``make_geometry()``, which is exactly why the environment path
-# exists.  It cannot be exercised from this port:
+# ``include/kupl/lattice_geometry.h``) with ``std::getenv``.  There *is* a
+# second, in-process channel - a non-zero ``set_ptrs[81..84]`` wins over the
+# environment (``lattice_geometry.cpp:36-51``, ``kSetPtrsBoundaryPhaseBase``) -
+# but the file's own comment records that ``applyInitQcu -> LatticeSet`` does
+# not yet thread that table into ``make_geometry()``, which is why the
+# environment path exists.
 #
-# 1. **Process-level, one-shot.**  ``getenv`` is read once per process (the
-#    geometry is cached), so a runner cannot flip it between the ``+1`` and
-#    ``-1`` configurations of the same case; producing both would need a
-#    subprocess per phase.  ``kupl_qcu.py`` has no subprocess-based environment
-#    injection (its only ``subprocess`` use is ``nm`` for the ABI symbol set), and
-#    adding one would make a tier-0 case depend on being able to ``exec`` a fresh
-#    interpreter that resolves the same KUPL library - exactly the kind of
-#    environment coupling ``policy.SKIP_TOKENS`` has no token for.
-# 2. **Needs a rebuild.**  In this checkout KUPL reports
-#    ``SKIP(kupl_library)`` (``libqcu.so`` fails to load: missing
-#    ``GLIBCXX_3.4.20``), so no ``kupl/*`` case can run at all; and the phase
-#    support only exists in a library built from the current ``cpp/kupl``
-#    sources.  Asserting the semantics against a pre-existing ``.so`` would
-#    silently prove nothing about the C++ changes.  A temporary
-#    ``os.environ`` mutation from a runner is also not an option: the phase
-#    affects the *cache* inside the loaded library, so a "restore afterwards"
-#    probe would still leave the process in whichever geometry was built first.
-# 3. **The positive signal already exists elsewhere.**  The reference-side
-#    semantics (a ``-1`` component flips the hop that crosses that boundary, a
-#    ``+1`` component leaves it periodic) *are* covered by
-#    ``torch/tools/laplacian-matvec`` through
-#    ``pyqcu.torch.tools._laplacian.laplacian_reference_matvec``, which
-#    implements the same four-component convention in Python.  That case runs
-#    everywhere and pins the convention; only the native C++ path stays
-#    manual.
+# **Correction (2026-12-04, D8): the getenv read is NOT a one-shot process
+# cache.**  ``make_geometry()`` has no ``static``/cache: every ``applyInitQcu``
+# constructs a new ``LatticeSet`` (``apply_init.cpp`` -> ``lattice_cpu.cpp`` ->
+# ``backend.cpp``) and ``applyEndQcu`` erases it (``apply_end.cpp``).  Re-read
+# on each construction means flipping ``os.environ`` between transactions in
+# one process *is* effective; a subprocess per phase is not required.
 #
-# Automating it needs a dedicated native integration test in the informal tree
-# (``pyqcu/testing/kupl/``), which may spawn subprocesses with different
-# environments - not this shipped port.
+# The shipped port already consumes the variable where the comparison is
+# meaningful: ``kupl_qcu.py::run_dslash_wilson`` reads it with
+# ``boundary_phase_from_env("KUPL_BOUNDARY_PHASE")``, hands the same four
+# components to the torch reference and records ``boundary_phase``.  Measured
+# 2026-12-04 (c64, 8x8x8x16, one rank): periodic and ``1,1,1,-1`` both PASS
+# (``relative_error=0.0``, ``relative_error_full_wilson=5.99e-08``).
+#
+# It is still not a *tier-0* case with both phases inside one row: tier-0 rows
+# are single-transaction by contract, the phase is a process environment input
+# rather than a ``Case`` field, and the two-phase sweep belongs to the manual
+# native integration matrix in ``pyqcu/testing/kupl/``.
+#
+# The convention itself (a ``-1`` component flips the hop that crosses that
+# boundary, ``+1`` leaves it periodic) is additionally pinned by
+# ``torch/tools/laplacian-matvec`` through
+# ``pyqcu.torch.tools._laplacian.laplacian_reference_matvec``, which implements
+# the same four-component convention in Python.
 
 #: Tag -> case, for lookups from the CLI and the self-check.
 BY_TAG: Mapping[str, Case] = MappingProxyType(

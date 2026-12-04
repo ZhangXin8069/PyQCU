@@ -141,6 +141,11 @@ def _fermion_to_quda(pyqcu_fermion, lat):
 def _fermion_from_quda(quda_fermion, lat):
     """PyQUDA ``[2, T, Z, Y, X/2, 4, 3]`` -> PyQCU ``[4, 3, X, Y, Z, T]``."""
     import numpy as np
+    # ``x_axis=3`` makes _evenodd_merge_x's ``t_axis`` 0, so the leading
+    # parity axis is the ``0/1`` selector inside the merge loop and prefix is
+    # empty.  (Passing 4 would treat the parity axis as a prefix and the T
+    # axis as the selector.)  _gauge_from_quda uses 4 because its parity axis
+    # follows the direction axis.
     merged = _evenodd_merge_x(quda_fermion, lat, x_axis=3)
     return np.ascontiguousarray(np.transpose(merged, (4, 5, 3, 2, 1, 0)))
 
@@ -189,24 +194,64 @@ def _start(grid=None, lattice=None) -> None:
     pyquda.init(**kwargs)
 
 
-def _lattice_info(lat):
-    """``LatticeInfo`` with the pyqcu-compatible periodic time boundary.
+def _lattice_info(lat, t_boundary=1.0):
+    """``LatticeInfo`` with the requested time boundary.
 
-    ``t_boundary`` stays at its default ``+1``: PyQCU's tier-0 operator is
-    periodic in time, and setting an anti-periodic boundary here would make the
-    two sides solve different theories.
+    Tier-0 operators are periodic (``t_boundary=+1``); the four-direction
+    boundary probe passes ``-1`` for the anti-periodic time direction.
     """
     from pyquda_utils.core import LatticeInfo
-    return LatticeInfo(list(lat))
+    return LatticeInfo(list(lat), float(t_boundary), 1.0)
+
+
+def _device_field(value):
+    """Host NumPy field -> torch.cuda complex128 for PyQUDA's field objects.
+
+    PyQUDA decides host versus device storage from ``value.location``.  Passing
+    a NumPy array makes the field report CPU storage, and ``loadGauge`` /
+    ``dslash`` then hand a host pointer to a device kernel (observed as an HSA
+    VMFault).  The host contract is complex128 even when the device precision
+    is c64; only ``cuda_prec`` may be single.
+    """
+    import numpy as np
+    import torch
+
+    host = np.ascontiguousarray(value, dtype=np.complex128)
+    return torch.from_numpy(host).to("cuda")
+
+
+def _canonical_solution(field):
+    """PyQUDA field -> PyQCU ``[spin, color, X, Y, Z, T]`` complex128.
+
+    ``np.asarray(field)`` does not expose the lexicographic host view; the
+    supported path is ``latt_info.lexico(field.getHost(), False)``, whose
+    result is ``[T, Z, Y, X, spin, color]``.  This mirrors
+    ``benchmark_quda_lime_mpi.py::_local_solution_canonical``.
+    """
+    import numpy as np
+
+    full = field.latt_info.lexico(field.getHost(), False)
+    if full.ndim != 6 or full.shape[-2:] != (4, 3):
+        raise ValueError(
+            f"unexpected lexicographic solution shape {full.shape}")
+    return np.ascontiguousarray(full.transpose(4, 5, 3, 2, 1, 0))
 
 
 def _dirac(lattice_info, kappa, tol, max_iter, csw, precision):
-    """Build ``WilsonDirac`` or ``CloverWilsonDirac`` with the anchored mass
-    normalisation.
+    """Build ``WilsonDirac`` or ``CloverWilsonDirac`` in the KAPPA convention.
 
-    ``QUDA_MASS_NORMALIZATION`` plus a direct ``invertQuda`` call is the
-    documented convention: the PyQCU solution is then ``(m + 4)`` times QUDA's
-    for a solve and ``-kappa`` times QUDA's for the hop-only dslash.
+    PyQUDA's constructors take a *mass* and derive ``kappa = 1/(2*(mass+4))``.
+    The formal runner and the benchmark both use ``QUDA_KAPPA_NORMALIZATION``,
+    so convert the requested kappa to the equivalent mass and keep the same
+    normalization on both sides.  Passing kappa as a mass (the old behaviour)
+    built a different operator whenever kappa != 1/(2(kappa+4)).
+
+    The time boundary comes from ``lattice_info``: PyQUDA's
+    ``newQudaGaugeParam`` copies ``LatticeInfo.t_boundary`` into
+    ``QudaGaugeParam`` and ``loadGauge`` applies the anti-periodic sign, so the
+    plain constructors support both signs and no ``getDslash`` round trip is
+    needed.  (``core.getDslash`` takes a *local* lattice and multiplies it by
+    the process grid, which would disagree with the full-lattice fields here.)
     """
     from pyquda.dirac import CloverWilsonDirac, WilsonDirac
     from pyquda.enum_quda import QudaMassNormalization, QudaPrecision
@@ -214,16 +259,24 @@ def _dirac(lattice_info, kappa, tol, max_iter, csw, precision):
     selected = (QudaPrecision.QUDA_DOUBLE_PRECISION
                 if precision == "c128"
                 else QudaPrecision.QUDA_SINGLE_PRECISION)
+    if kappa <= 0.0:
+        raise ValueError(f"QUDA solve needs a positive kappa, got {kappa}")
+    mass = 1.0 / (2.0 * float(kappa)) - 4.0
     if csw != 0.0:
-        dirac = CloverWilsonDirac(lattice_info, kappa, tol, max_iter,
+        dirac = CloverWilsonDirac(lattice_info, mass, tol, max_iter,
                                   clover_csw=csw)
     else:
-        dirac = WilsonDirac(lattice_info, kappa, tol, max_iter)
+        dirac = WilsonDirac(lattice_info, mass, tol, max_iter)
+    expected_t = int(getattr(lattice_info, "t_boundary", 1))
+    if int(dirac.gauge_param.t_boundary) != expected_t:
+        raise RuntimeError(
+            f"QUDA t_boundary={int(dirac.gauge_param.t_boundary)} "
+            f"!= LatticeInfo {expected_t}")
     dirac.setVerbosity(QudaVerbosity.QUDA_SUMMARIZE)
     dirac.setPrecision(cuda=selected, sloppy=selected, precondition=selected,
                        refinement_sloppy=selected, eigensolver=selected)
     dirac.invert_param.mass_normalization = (
-        QudaMassNormalization.QUDA_MASS_NORMALIZATION)
+        QudaMassNormalization.QUDA_KAPPA_NORMALIZATION)
     dirac.invert_param.compute_true_res = 1
     return dirac
 
@@ -302,7 +355,8 @@ def _solve(request: dict, output: Path) -> dict:
     # ``init`` must precede any lattice object; ``LatticeInfo`` alone does not
     # start QUDA.  The array backend is named because a bare init picks CuPy.
     _start(lattice=lat)
-    info = _lattice_info(lat)
+    t_boundary = float(request.get("t_boundary", 1.0))
+    info = _lattice_info(lat, t_boundary)
     dirac = _dirac(info, float(request["kappa"]), float(request["tol"]),
                    int(request["max_iter"]), float(request["csw"]),
                    str(request["dtype"]))
@@ -312,17 +366,9 @@ def _solve(request: dict, output: Path) -> dict:
     # ``LatticeGauge``/``LatticeFermion`` take the ``LatticeInfo`` first; a bare
     # array lands in that slot and the field then reports
     # ``'numpy.ndarray' object has no attribute 'Ns'``.
-    dirac.loadGauge(LatticeGauge(info, value=gauge_q))
-    solution = dirac.invert(LatticeFermion(info, value=source_q))
-    expanded = solution.lexico() if hasattr(solution, "lexico") else solution
-    field = np.asarray(expanded)
-    # ``LatticeFermion.lexico()`` is ``[T, Z, Y, X, s, c]`` (no parity axis);
-    # the split layout is ``[q, T, Z, Y, X/2, s, c]``.  Merge whichever we got.
-    if field.ndim == 6:
-        pyqcu_field = np.ascontiguousarray(
-            np.transpose(field, (4, 5, 3, 2, 1, 0)))
-    else:
-        pyqcu_field = _fermion_from_quda(field, lat)
+    dirac.loadGauge(LatticeGauge(info, 4, _device_field(gauge_q)))
+    solution = dirac.invert(LatticeFermion(info, _device_field(source_q)))
+    pyqcu_field = _canonical_solution(solution)
     with h5py.File(str(output), "w") as handle:
         handle.create_dataset("solution", data=pyqcu_field)
     return {
@@ -345,23 +391,24 @@ def _dslash(request: dict, output: Path) -> dict:
         gauge = handle["gauge"][...]
         source = handle["source"][...]
     _start(lattice=lat)
-    info = _lattice_info(lat)
-    dirac = _dirac(info, 0.0, 1e-12, 1, float(request["csw"]),
-                   str(request["dtype"]))
+    t_boundary = float(request.get("t_boundary", 1.0))
+    info = _lattice_info(lat, t_boundary)
+    # The hop-only dslash is independent of kappa and of the clover term;
+    # build a plain WilsonDirac with the tier-0 default kappa (1/8).
+    dirac = _dirac(info, 0.125, 1e-12, 1, 0.0, str(request["dtype"]))
     from pyquda.field import LatticeFermion, LatticeGauge
     gauge_q = _gauge_to_quda(np.asarray(gauge), lat)
     source_q = _fermion_to_quda(np.asarray(source), lat)
-    dirac.loadGauge(LatticeGauge(info, value=gauge_q))
-    # ``QUDA_DAG_NO``: the hop operator without the daggered branch, which is
-    # what ``give_wilson(with_I=False)`` builds.
-    result = dirac.dslash(LatticeFermion(info, value=source_q),
-                          QudaDagType.QUDA_DAG_NO)
-    field = np.asarray(result)
-    if field.ndim == 6:
-        pyqcu_field = np.ascontiguousarray(
-            np.transpose(field, (4, 5, 3, 2, 1, 0)))
-    else:
-        pyqcu_field = _fermion_from_quda(field, lat)
+    dirac.loadGauge(LatticeGauge(info, 4, _device_field(gauge_q)))
+    # PyQUDA's ``dslash(x, parity=...)`` second positional argument is a
+    # QudaParity, not a QudaDagType.  ``QUDA_DAG_NO`` is 0, which equals
+    # ``QUDA_EVEN_PARITY``, so passing it silently computed only the even
+    # half and left the odd half zero.  The dagger choice lives in
+    # ``invert_param.dagger`` (QUDA_DAG_NO by default); omit the parity so
+    # both halves are computed.
+    dirac.invert_param.dagger = QudaDagType.QUDA_DAG_NO
+    result = dirac.dslash(LatticeFermion(info, _device_field(source_q)))
+    pyqcu_field = _canonical_solution(result)
     with h5py.File(str(output), "w") as handle:
         handle.create_dataset("solution", data=pyqcu_field)
     return {
@@ -374,8 +421,31 @@ def _dslash(request: dict, output: Path) -> dict:
 _OPERATIONS = {"solve": _solve, "dslash": _dslash}
 
 
+def _enable_torch_uint16_compat() -> None:
+    """Patch the unsigned dtypes missing from torch < 2.3 for PyQUDA.
+
+    ``pyquda_comm.array.arrayDType`` builds a NumPy-to-torch map containing
+    ``numpy.uint16/uint32/uint64`` and evaluates it while importing.  The AC9R
+    DTK venv ships torch 2.1.0, which has none of those attributes, so the
+    import dies before QUDA starts (uint16 first, then uint32).  The map is
+    only consulted for array dtypes; these cases use complex64/complex128
+    exclusively, so mapping the unused unsigned entries to existing integer
+    dtypes is safe.  A real torch >= 2.3 build is left untouched.
+    """
+    try:
+        import torch
+    except Exception:  # noqa: BLE001 - the probe reports the real failure
+        return
+    for name, fallback in (("uint16", torch.int16),
+                           ("uint32", torch.int32),
+                           ("uint64", torch.int64)):
+        if not hasattr(torch, name):
+            setattr(torch, name, fallback)
+
+
 def main(argv: list[str] | None = None) -> int:
     """``--probe`` or ``--run REQUEST RESULT``."""
+    _enable_torch_uint16_compat()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--run", nargs=2, metavar=("REQUEST", "RESULT"))
@@ -397,6 +467,9 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.redirect_stdout(io.StringIO()):
             payload = operation(request, Path(str(request[output_key])))
     except Exception as error:  # noqa: BLE001 - the verdict *is* the report
+        import traceback
+
+        traceback.print_exc()
         _write(result_path, {
             "ok": False, "token": "quda_library",
             "reason": f"{type(error).__name__}: {error}"})

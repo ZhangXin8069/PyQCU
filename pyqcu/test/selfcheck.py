@@ -830,8 +830,10 @@ def _check_policy_constants() -> Check:
     expect("FORBIDDEN_IMPORT_PREFIXES",
            tuple(policy.FORBIDDEN_IMPORT_PREFIXES) == ("pyqcu.testing",),
            f"got {policy.FORBIDDEN_IMPORT_PREFIXES!r}")
-    expect("TIER0_RUNNERS", len(policy.TIER0_RUNNERS) == 28,
-           f"expected 28 entries, got {len(policy.TIER0_RUNNERS)}")
+    expect("TIER0_RUNNERS",
+           len(policy.TIER0_RUNNERS) == policy.TIER0_EXPECTED_COUNT,
+           f"expected {policy.TIER0_EXPECTED_COUNT} entries, "
+           f"got {len(policy.TIER0_RUNNERS)}")
     expect("TIER0_TAGS", tuple(policy.TIER0_TAGS) == tuple(policy.TIER0_RUNNERS),
            "TIER0_TAGS disagrees with TIER0_RUNNERS")
 
@@ -1130,16 +1132,20 @@ def _check_units_contract() -> Check:
                                if case.backend == backend)
                   for backend in policy.BACKENDS}
     # QUDA rows are the reference: two of them, both skippable, so a checkout
-    # without the wheel still runs the 26 compute cases unchanged.
-    expected_backends = {"torch": 18, "cuda": 3, "kupl": 5, "quda": 2}
+    # without the wheel still runs the compute cases unchanged.  The declared
+    # distribution lives once in ``policy``; adding a case acknowledges it
+    # there instead of editing literals here.
+    expected_backends = dict(policy.TIER0_EXPECTED_BACKENDS)
     if by_backend != expected_backends:
         problems.append(f"backend coverage {by_backend} != {expected_backends}")
 
     if problems:
         return Check("units_contract", "FAIL", "; ".join(problems))
+    distribution = ", ".join(
+        f"{backend} {by_backend[backend]}" for backend in policy.BACKENDS)
     return Check(
         "units_contract", "PASS",
-        f"{len(units.CASES)} cases: 18 torch, 5 kupl, 3 cuda; runners and "
+        f"{len(units.CASES)} cases: {distribution}; runners and "
         "gates match policy")
 
 

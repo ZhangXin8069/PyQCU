@@ -134,7 +134,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterator, NoReturn
 
 from . import policy
-from .common import (Skip, export_solution, grid_product, relative_error,
+from .common import (Skip, boundary_phase_from_env, export_solution,
+                     grid_product, relative_error,
                      relative_residual, time_samples)
 
 __all__ = [
@@ -1089,26 +1090,30 @@ def _source_operand(inputs: _Inputs, target: int) -> Any:
 # torch references (independent of the native recurrence)
 # ---------------------------------------------------------------------------
 def _compact_wilson_reference(torch: Any, compact_source: Any, gauge: Any,
-                              parity: int) -> Any:
+                              parity: int, boundary_phase=None) -> Any:
     """``-kappa * hopping`` reference on the compact parity layout.
 
     ``applyWilsonDslashQcu`` applies the bare hopping sum (no ``I`` term and no
     ``-kappa`` factor) from the opposite compact parity; ``give_wilson_eo``/
     ``give_wilson_oe`` return the negated hopping sum at ``kappa = 1``.
+    ``boundary_phase`` mirrors ``QCU_BOUNDARY_PHASE`` so a non-periodic native
+    run is compared against the same operator.
     """
     from pyqcu.torch import dslash
 
     kappa_one = torch.tensor([1.0])
     if parity == 0:
         return -dslash.give_wilson_eo(
-            src_o=compact_source, U_eo=gauge, kappa=kappa_one)
+            src_o=compact_source, U_eo=gauge, kappa=kappa_one,
+            boundary_phase=boundary_phase)
     return -dslash.give_wilson_oe(
-        src_e=compact_source, U_eo=gauge, kappa=kappa_one)
+        src_e=compact_source, U_eo=gauge, kappa=kappa_one,
+        boundary_phase=boundary_phase)
 
 
 def _full_lattice_wilson_reference(probe: _CudaProbe, inputs: _Inputs,
                                    compact_source: Any, parity: int,
-                                   kappa: float) -> Any:
+                                   kappa: float, boundary_phase=None) -> Any:
     """Bare hopping implied by the full-lattice Wilson operator.
 
     The compact source is embedded in the opposite parity of a full field and
@@ -1132,7 +1137,8 @@ def _full_lattice_wilson_reference(probe: _CudaProbe, inputs: _Inputs,
         [float(kappa)],
         dtype=_real_tensor_dtype(torch, compact_source.dtype))
     applied = dslash.give_wilson(
-        full_field, inputs.full_gauge, kappa_tensor, with_I=True)
+        full_field, inputs.full_gauge, kappa_tensor, with_I=True,
+        boundary_phase=boundary_phase)
     target_block = tools.oooxyzt2poooxyzt(applied)[parity]
     return (-target_block / float(kappa)).contiguous()
 
@@ -1248,7 +1254,7 @@ def _clover_term_comparison(probe: _CudaProbe, native_terms: list[Any],
 
 
 def _full_clover_operator(probe: _CudaProbe, inputs: _Inputs, kappa: float,
-                          csw: float) -> tuple[Any, Any, Any]:
+                          csw: float, boundary_phase=None) -> tuple[Any, Any, Any]:
     """Return ``(clover_term, kappa_tensor, matvec)`` for the full operator.
 
     ``D = A - kappa * hop`` with ``A = I + csw*T``;
@@ -1269,7 +1275,8 @@ def _full_clover_operator(probe: _CudaProbe, inputs: _Inputs, kappa: float,
         return (dslash.give_clover(src=vector, clover_term=clover_term,
                                    verbose=False)
                 + dslash.give_wilson(vector, inputs.full_gauge, kappa_tensor,
-                                     with_I=False))
+                                     with_I=False,
+                                     boundary_phase=boundary_phase))
 
     return clover_term, kappa_tensor, _matvec
 
@@ -1292,6 +1299,7 @@ def _common_observations(probe: _CudaProbe, options: _RunOptions,
         "capability": probe.capability,
         "lattice": list(options.shape),
         "lattice_grid": list(options.lattice_grid),
+        "boundary_phase": list(boundary_phase_from_env()),
         "dtype": options.dtype,
         "seed": int(options.seed),
         "mass": float(options.mass),
@@ -1555,11 +1563,14 @@ def run_dslash_wilson(lattice: Any = None, lattice_grid: Any = None,
     full_references: dict[int, Any] = {}
     reference_norm = 0.0
     output_norm = 0.0
+    boundary_phase = boundary_phase_from_env()
     for target in (0, 1):
         compact_references[target] = _compact_wilson_reference(
-            torch, operands[target], inputs.gauge, target)
+            torch, operands[target], inputs.gauge, target,
+            boundary_phase=boundary_phase)
         full_references[target] = _full_lattice_wilson_reference(
-            probe, inputs, operands[target], target, runtime.kappa)
+            probe, inputs, operands[target], target, runtime.kappa,
+            boundary_phase=boundary_phase)
         errors[target] = relative_error(
             outputs[target], compact_references[target])
         full_errors[target] = relative_error(
@@ -1599,6 +1610,8 @@ def run_dslash_wilson(lattice: Any = None, lattice_grid: Any = None,
             "applyWilsonDslashQcu applies the bare hopping sum: mass/kappa "
             "reach argv[_MASS_] and the full-Wilson reference, csw only "
             "reaches argv[_CSW_]",
+            "the compact and full references mirror QCU_BOUNDARY_PHASE, the "
+            "same environment variable applyInitQcu reads",
         ],
     )
     return _finish(

@@ -22,10 +22,14 @@ the gauge and ``[q, t, z, y, x/2, s, c]`` for a fermion with parity split on
 helpers are copied from ``pyqcu.testing.pyquda.common`` rather than imported:
 that tree is not shipped in the wheel, so a packaged install could not reach it.
 
-**Normalisation.**  ``QUDA_MASS_NORMALIZATION`` with a direct ``invertQuda``
-call bypasses ``general.invert``'s ``2*kappa'`` factor.  The PyQCU solution is
-then ``(m + 4)`` times QUDA's for a solve, and the hop-only dslash is
-``-kappa`` times QUDA's.  Both scalars are reported, never silently applied.
+**Normalisation and spin basis.**  QUDA runs with
+``QUDA_KAPPA_NORMALIZATION`` and the same ``kappa = 1/(2*mass + 8)`` as PyQCU,
+so no scalar postscale is needed.  QUDA's dslash kernel uses the spin basis
+``{gx, -gy, gz, g5}`` instead of the declared DeGrand-Rossi set; the two are
+related by a real orthogonal matrix S (up to a global phase).  Every comparison
+applies S to BOTH the source and the QUDA field before evaluating the PyQCU
+operator; transforming only one side leaves an O(1) residual.  The hop-only
+dslash is ``-kappa`` times PyQCU's ``give_wilson(with_I=False)``.
 
 The module is import-light: only the standard library at module scope, so
 ``selfcheck``'s import isolation holds and a checkout without a QUDA wheel can
@@ -56,6 +60,45 @@ __all__ = [
 
 #: Canonical backend name this module drives.
 BACKEND = "quda"
+
+#: Real orthogonal representative of the QUDA-vs-PyQCU Wilson spin-basis
+#: change.  QUDA 1.1.0's dslash kernel uses ``{gx, -gy, gz, g5}`` instead of
+#: the declared DeGrand-Rossi ``{gx, gy, gz, gt}``; the unitary change is
+#: ``V = e^{i phi} S`` with this real ``S``.  A global phase does NOT cancel
+#: when the same matrix is applied to the source and the solution: ``S^2 = -I``
+#: and ``S^{-1} = S^T = -S`` make ``A_p(S q) = S s`` exact, while a phased
+#: representative would need ``V^{-1}`` on one side.  Keep these entries real.
+#: Derivation and numerical closure: ``skills/pyqcu-testing-pyquda/SKILL.md``
+#: (``t_dir_V_correct.json``).  Values are ``(1/sqrt(2)) * (+-1/0)``.
+_SPIN_BASIS = (
+    (0.0, 1.0, 0.0, 1.0),
+    (-1.0, 0.0, -1.0, 0.0),
+    (0.0, 1.0, 0.0, -1.0),
+    (-1.0, 0.0, 1.0, 0.0),
+)
+
+
+def _apply_spin_basis(field, torch):
+    """Apply the QUDA/PyQCU basis matrix to the leading spin axis."""
+    matrix = torch.tensor(
+        _SPIN_BASIS, dtype=torch.complex128,
+        device=field.device) / (2.0 ** 0.5)
+    rotated = torch.einsum(
+        "oi,ic...->oc...", matrix, field.to(torch.complex128))
+    return rotated.to(field.dtype)
+
+
+def _kappa_value(*, kappa, mass) -> float:
+    """Resolve the CLI mass/kappa pair to one kappa.
+
+    ``--mass`` and ``--kappa`` are the same physical quantity
+    (``kappa = 1/(2*mass + 8)``); the tier-0 default is ``1/8``.
+    """
+    if kappa is not None:
+        return float(kappa)
+    if mass is not None:
+        return 1.0 / (2.0 * float(mass) + 8.0)
+    return 0.125
 
 #: Set in the child's environment.  A runner that finds it already set refuses
 #: to nest: one QUDA case is one child, never a tree of them.
@@ -312,7 +355,7 @@ def run_solve_bistabcg(*, lattice: Any = None, lattice_grid: Any = None,
         gauge_sigma=gauge_sigma, gauge_file=gauge_file,
         source_file=source_file)
     shape = tuple(int(item) for item in lattice)
-    kappa_value = float(kappa if kappa is not None else (mass or 0.0))
+    kappa_value = _kappa_value(kappa=kappa, mass=mass)
     tolerance = float(atol if atol is not None else _solve_tolerance(dtype))
     limit = int(max_iter if max_iter is not None else 4000)
     with tempfile.TemporaryDirectory(prefix="pyqcu-quda-solve-") as work:
@@ -335,8 +378,16 @@ def run_solve_bistabcg(*, lattice: Any = None, lattice_grid: Any = None,
         seconds = time.perf_counter() - started
         solution = _load_field(output_path)
     quda_solution = _as_tensor(solution, torch, shape)
-    reference = _full_operator(gauge_field, kappa_value, float(csw), torch)
     full_source = _as_tensor(fermion_field.detach().cpu().numpy(), torch, shape)
+    # QUDA interprets the canonical source in its own Wilson spin basis and
+    # returns the solution in that basis.  The PyQCU equation is recovered by
+    # applying the same basis matrix to BOTH fields:
+    #   A_p (S x_quda) = S b.
+    # Transforming only one side leaves an O(1) residual (0.62 measured).
+    quda_solution = _apply_spin_basis(quda_solution, torch).to(
+        full_source.dtype)
+    full_source = _apply_spin_basis(full_source, torch)
+    reference = _full_operator(gauge_field, kappa_value, float(csw), torch)
     product = reference(quda_solution)
     difference = (product - full_source).reshape(-1)
     denominator = float(torch.linalg.vector_norm(full_source.reshape(-1)))
@@ -361,9 +412,9 @@ def run_solve_bistabcg(*, lattice: Any = None, lattice_grid: Any = None,
             "comparable to an in-process backend's timing",
         ],
         abi_symbol="pyquda:WilsonDirac/CloverWilsonDirac.invert",
-        mass_normalization="QUDA_MASS_NORMALIZATION",
+        mass_normalization="QUDA_KAPPA_NORMALIZATION",
         residual_recomputed=True,
-        recomputed_with="pyqcu.lattice.give_wilson(+give_clover)",
+        recomputed_with="pyqcu.torch.dslash.give_wilson(+give_clover)",
         quda_version=payload.get("quda_version"),
         pyquda_version=payload.get("pyquda_version"),
         quda_reported_true_res=payload.get("true_res"),
@@ -403,7 +454,7 @@ def run_dslash_wilson(*, lattice: Any = None, lattice_grid: Any = None,
         gauge_sigma=gauge_sigma, gauge_file=gauge_file,
         source_file=source_file)
     shape = tuple(int(item) for item in lattice)
-    kappa_value = float(kappa if kappa is not None else (mass or 0.0))
+    kappa_value = _kappa_value(kappa=kappa, mass=mass)
     with tempfile.TemporaryDirectory(prefix="pyqcu-quda-dslash-") as work:
         input_path = Path(work) / "input.h5"
         output_path = Path(work) / "output.h5"
@@ -421,7 +472,12 @@ def run_dslash_wilson(*, lattice: Any = None, lattice_grid: Any = None,
         seconds = time.perf_counter() - started
         quda_field = _load_field(output_path)
     quda_tensor = _as_tensor(quda_field, torch, shape)
-    reference = _hop_operator(gauge_field, fermion_field, kappa_value)
+    # Same basis covariance as the solve: transform the QUDA output and the
+    # source, then apply PyQCU's hop operator to the transformed source.
+    # QUDA returns +H_hop in its basis; the PyQCU reference is -kappa*H_hop.
+    quda_tensor = _apply_spin_basis(quda_tensor, torch)
+    basis_source = _apply_spin_basis(fermion_field, torch)
+    reference = _hop_operator(gauge_field, basis_source, kappa_value)
     quda_flat = quda_tensor.reshape(-1).to(torch.complex128)
     reference_flat = reference.reshape(-1).to(torch.complex128)
     scale = _least_squares_scale(reference_flat, quda_flat)
@@ -473,7 +529,7 @@ def _full_operator(gauge_field, kappa, csw, torch):
     Built from the public ``give_wilson``/``give_clover`` pair so the residual is
     measured with the operator the other backends are gated on.
     """
-    from ..lattice import give_clover, give_wilson, make_clover
+    from ..torch.dslash import give_clover, give_wilson, make_clover
     scalar = float(kappa)
     if csw == 0.0:
         return lambda field: give_wilson(field, gauge_field, scalar,
@@ -485,7 +541,7 @@ def _full_operator(gauge_field, kappa, csw, torch):
 
 def _hop_operator(gauge_field, fermion_field, kappa):
     """PyQCU's hop-only operator on the full 4D field."""
-    from ..lattice import give_wilson
+    from ..torch.dslash import give_wilson
     return give_wilson(fermion_field, gauge_field, float(kappa), with_I=False)
 
 

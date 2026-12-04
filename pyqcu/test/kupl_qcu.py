@@ -1833,11 +1833,15 @@ def _common_observations(option: _Options, runtime: _PrivateRuntime,
                          gauge: Mapping[str, Any], source_parity: int | None,
                          library: str, started: float) -> dict[str, Any]:
     """Observation block shared by every KUPL numerical runner."""
+    from .common import boundary_phase_from_env
+
     return {
         "backend": BACKEND,
         "device": option.device,
         "lattice": list(option.shape),
         "local_lattice": list(option.local),
+        "boundary_phase": list(
+            boundary_phase_from_env("KUPL_BOUNDARY_PHASE")),
         "dtype": option.dtype,
         "seed": int(option.seed),
         "mass": float(option.mass),
@@ -1892,7 +1896,7 @@ def _finish(observations: dict[str, Any], runtime: _PrivateRuntime,
 
 
 def _bare_dslash_reference(torch: Any, source: Any, gauge: Any,
-                           target: int) -> Any:
+                           target: int, boundary_phase=None) -> Any:
     """Bare hopping sum from the opposite parity, computed by torch.
 
     ``give_wilson_eo/oe`` return ``-kappa * hopping``; at ``kappa = 1`` they are
@@ -1904,13 +1908,16 @@ def _bare_dslash_reference(torch: Any, source: Any, gauge: Any,
     kappa_one = torch.tensor([1.0])
     if target == 0:
         return -dslash.give_wilson_eo(src_o=source, U_eo=gauge,
-                                      kappa=kappa_one)
-    return -dslash.give_wilson_oe(src_e=source, U_eo=gauge, kappa=kappa_one)
+                                      kappa=kappa_one,
+                                      boundary_phase=boundary_phase)
+    return -dslash.give_wilson_oe(src_e=source, U_eo=gauge, kappa=kappa_one,
+                                  boundary_phase=boundary_phase)
 
 
 def _full_wilson_reference(torch: Any, source: Any, gauge: Any, target: int,
                            kappa: float,
-                           shape: tuple[int, int, int, int]) -> Any:
+                           shape: tuple[int, int, int, int],
+                           boundary_phase=None) -> Any:
     """Bare hopping implied by the full-lattice Wilson operator.
 
     The native entry point applies ``hopping(x_other)``.  Composing it with the
@@ -1933,7 +1940,8 @@ def _full_wilson_reference(torch: Any, source: Any, gauge: Any, target: int,
                   else torch.float32)
     kappa_tensor = torch.tensor([float(kappa)], dtype=real_dtype)
     applied = dslash.give_wilson(
-        full_field, tools.poooxyzt2oooxyzt(gauge), kappa_tensor, with_I=True)
+        full_field, tools.poooxyzt2oooxyzt(gauge), kappa_tensor, with_I=True,
+        boundary_phase=boundary_phase)
     target_block = tools.oooxyzt2poooxyzt(applied)[target]
     return (-target_block / float(kappa)).contiguous()
 
@@ -2032,12 +2040,16 @@ def run_dslash_wilson(case: Any = None, *, lattice: Any = None,
     full_errors: dict[int, float] = {}
     reference_norm = 0.0
     output_norm = 0.0
+    from .common import boundary_phase_from_env
+
+    boundary_phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
     for target in (0, 1):
         reference = _bare_dslash_reference(
-            torch, hop_source[target], gauge, target)
+            torch, hop_source[target], gauge, target,
+            boundary_phase=boundary_phase)
         full_reference = _full_wilson_reference(
             torch, hop_source[target], gauge, target, runtime.kappa,
-            option.shape)
+            option.shape, boundary_phase=boundary_phase)
         errors[target] = _relative_error(outputs[target], reference)
         full_errors[target] = _relative_error(outputs[target], full_reference)
         reference_norm = max(reference_norm,

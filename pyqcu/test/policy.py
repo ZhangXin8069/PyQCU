@@ -102,6 +102,8 @@ __all__ = [
     "FORBIDDEN_IMPORT_PREFIXES",
     "TIER0_RUNNERS",
     "TIER0_TAGS",
+    "TIER0_EXPECTED_COUNT",
+    "TIER0_EXPECTED_BACKENDS",
     "quick_defaults",
     "validate_lattice",
     "validate_lattice_grid",
@@ -599,6 +601,13 @@ TIER0_RUNNERS: dict[str, str] = {
 
 #: Tier-0 tags in declaration (and therefore ``--list``) order.
 TIER0_TAGS: tuple[str, ...] = tuple(TIER0_RUNNERS)
+
+#: Declared size and backend distribution of the tier-0 matrix.  ``selfcheck``
+#: compares the *derived* ``TIER0_RUNNERS``/``units.CASES`` against these
+#: numbers, so adding a case forces one explicit acknowledgement here instead
+#: of hand-editing several literals in ``selfcheck.py``.
+TIER0_EXPECTED_COUNT = 28
+TIER0_EXPECTED_BACKENDS = {"torch": 18, "cuda": 3, "kupl": 5, "quda": 2}
 
 #: A concrete device string (``cuda:3``, ``dcu:0``, ``npu``...) passes through
 #: :func:`device_for_runner` unchanged; only the five vocabulary words are
