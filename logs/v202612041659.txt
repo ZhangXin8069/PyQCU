@@ -1,0 +1,88 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 16:59:00 +0800
+批次: four-direction-phase-laplacian-20261204
+主任务: KUPL F1/F2/F3 矩阵格补测（stout 多 rank、Laplacian 单 rank、eigenpairs c64/c128）
+触发原因: 阶段成果
+摘要: KUPL stout 1/2/4 rank × c64/c128 全部 PASS，2/4 rank 与 1 rank 逐位相同（max|diff|=0.0）；KUPL Laplacian 单 rank c64/c128 复测 OK（adapter c64 rel=1.33e-07、c128 0.0）；laplacian_eigenpairs(backend='kupl') c64/c128 1 rank 均 56 步收敛；P6 定性为 atol=1e-8 低于 fp32 残差底噪，不是算法缺陷
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## S1 — F1 KUPL stout 多 rank（P12 / F1 MPI 格）
+
+用 `pyqcu/testing/kupl/test_stout_mpi.py`（脚本自带 1 rank 参考生成 + 多 rank
+逐位比较），`4x4x4x8`、`dir_ignore=4`、`nstep=1`、`rho=0.12`、seed=20260101：
+
+| dtype | ranks | grid | status | max\|diff\| vs np1 | rel vs np1 | torch 参考 | unitarity |
+|---|---|---|---|---|---|---|---|
+| c64 | 1 | 1,1,1,1 | PASS | — | — | 3.157e-07 | 7.15e-07 |
+| c64 | 2 | 2,1,1,1 | PASS | **0.0** | **0.0** | (np1 已验) | 7.15e-07 |
+| c64 | 4 | 2,2,1,1 | PASS | **0.0** | **0.0** | (np1 已验) | 7.15e-07 |
+| c128 | 1 | 1,1,1,1 | PASS | — | — | 6.474e-16 | 1.66e-13 |
+| c128 | 2 | 2,1,1,1 | PASS | **0.0** | **0.0** | (np1 已验) | 1.66e-13 |
+| c128 | 4 | 2,2,1,1 | PASS | **0.0** | **0.0** | (np1 已验) | 1.66e-13 |
+
+- 判据是脚本内最强的陈述：多 rank 组装结果与单 rank **逐位相同**，另加
+  MPI-free torch 参考（np1）与幺正性。全部 `failures=[]`。
+- 这一步关闭 F1 `kupl` 的 MPI 2/4 “部分”格（旧台账 P12 的依据是
+  `test_kupl_stout.py` 头部只支持单 rank；新入口 `test_stout_mpi.py` 是
+  专门的域分解门）。
+- JSON：`data/tmp/kupl-matrix/np{1,2,4}_{c64,c128}.json`；参考场
+  `ref_np1_{c64,c128}.npz`。
+
+## S2 — F2 KUPL Laplacian 单 rank 复测（P1 剩余项）
+
+登录节点、`OMP_NUM_THREADS=1`、`test_precision_matrix.py --cell ...`：
+
+| cell | status | 数值 |
+|---|---|---|
+| `kupl_laplacian_c64` | OK | 单位规范场 9.426e-08、随机规范场 6.459e-08 |
+| `kupl_laplacian_c128` | OK | 0.0 / 0.0 |
+| `kupl_adapter_c64` | OK | `rel_err_vs_f64=1.329e-07` |
+| `kupl_adapter_c128` | OK | `rel_err_vs_f64=0.0` |
+
+- 修复后的**单 rank 门面不再 `MPI_Abort`**；P1 的“c64 与修复后单 rank 未复测”
+  已补齐。多 rank c64 仍不在本表（此前只测过 2 rank c128，`rel=6.93e-17`）。
+- 四个进程都在写出结果后出现既有的 MPI/UCX teardown 段错误；JSON/数值在
+  段错误前已落盘，结论不受影响。
+
+## S3 — F3 KUPL eigenpairs c64/c128（U-07）
+
+`laplacian_eigenpairs(backend='kupl', lattice=4, n_conv=3, ncv=24, seed=1004)`
+需要显式传 gauge `[3,3,3,4,4,4]`，且 **gauge dtype 必须与场 dtype 一致**：
+
+| cell | tol/atol | status | iterations | evals |
+|---|---|---|---|---|
+| `kupl_eig_c128` | 1e-10 / 1e-10 | converged | 56 | −2.508e-15, −1.666e-16, 8.882e-16 |
+| `kupl_eig_c64` | 1e-7 / 1e-5 | converged | 56 | 1.507e-07, 1.096e-06, 1.480e-06 |
+
+- c64 的三个本征值与 `reference` 后端在相同 atol 下**逐位相同**；零模在 fp32
+  下表现为 ~1e-7–1.5e-6 的绝对噪声，符合预期。
+- 这关闭 F3 `kupl` 的“未运行”状态（1 rank c64/c128）；多 rank 域分解仍受
+  `_lanczos.py` 归约口径限制（P7），不在本表结论内。
+
+## S4 — P6 定性：c64 不收敛是 atol 选择问题
+
+同一 L=4 问题，`reference` 与 `kupl` 两个后端：
+
+| atol | status | iterations | evals |
+|---|---|---|---|
+| 1e-5 | converged | 56 | 1.507e-07, 1.096e-06, 1.480e-06 |
+| 1e-4 | converged | 56 | 同上（逐位相同） |
+
+- 旧台账的 `status='not_converged'`（1231 matvec、相对残差 1.414e-02）来自
+  默认 `atol=1e-8`：周期 Laplacian 的零模使判据退化为绝对门 `atol`，而 c64
+  的真残差底噪约 1e-6，**1e-8 在 fp32 下不可达**。
+- 结论：TR-Lanczos 本身正常；c64 调用方必须传 `atol>=1e-5`（或由库按 dtype
+  给下限）。本日志只给实测判据，不改核心 solver 默认值。
+
+## 资源核算
+
+| 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
+|---|---|---|---|---|---|---|
+| 74853706 | 首次尝试（grid 参数与 gauge 广播写错） | 4 | 8 | 1 | 1:0x | 脚本参数错误，数值无效 |
+| 74854231 | KUPL 矩阵主作业 | 4 | 8 | 1 | **1:24** | stout 6/6 PASS；eigen c128 PASS |
+| 74854455 | c64 eigenpairs 补测 | 1 | 2 | 1 | <1 min | c64/c128 + atol 扫描全 converged |
+
+- 作业结束后 `squeue -u $USER` 为空。
+- 登录节点的 4 个精度矩阵 cell 为 `OMP_NUM_THREADS=1` 的短命令（每个 ≤1.5 s）。
+- 本会话在 16:5x 与其它续跑会话共享队列，提交前均检查 ≤1 个在跑作业。
