@@ -205,17 +205,24 @@ nvec24 对应的 E48 约 `18.86 GB`，且当前 E12 local-stencil setup 已出�
 | MG dof 12,24 | 46 | 53.14 ms | 35.1 | 3.99× 慢 |
 | MG dof 12,48 | 41 | 93.81 ms | 77.5 | 7.05× 慢 |
 
-- **dof 12,12 的 MG 外层迭代比 fine-only 还多（59 > 52）** → V-cycle 无效。
+- **dof 12,12 的 MG 外层迭代比 fine-only 还多（59 > 52）** → 在这个小格点上
+  E=12 的粗空间不足以降低外层迭代。**注意不要读成"MG 功能坏了"**：
+  `profile_ms` 的 `coarse_iters = 0` 是**计时口径**——当前走混合精度路径
+  （`mixed_v_cycle` → `mixed_solve`），它不写 `prof_coarse_*` 计数器，
+  粗层实际在解；`vcycle = 9.9 ms` 就是校正成本。
 - 放大粗空间只降 12–21% 外层迭代，而 V-cycle 成本近乎翻倍 → 收益递减为负。
 - 与下方 E12 生产筛查（V100：fine-only 0.365 s vs MG 0.402–1.366 s）方向一致。
 
-**待查的 V-cycle 无效原因**（按优先级）：
-1. 粗层算符是否真为 Galerkin 投影（`build_schur_levels` 的 `hop_nn`/`hop_diag`）。
-2. smoother 是否对当前谱有效。
-3. `coarse_tol_factor` 默认 1e4、`restart` 默认 5 是否让粗层校正近零。
-4. null vector 质量（`nv_iters=2`、`nv_tol=1e-2`）——用 `verify_nullvecs`
-   的 `||S v||/||v||` 判据量。
-5. `mg_grid` 2×2×2×2 是否把低频模切碎。
+**待查项（验证"粗空间是否够用"，不是"功能是否存在"）**：
+1. null vector 质量（`nv_iters=2`、`nv_tol=1e-2`）——用 `verify_nullvecs`
+   的 `||S v||/||v||` 判据量；E=12 很可能太少。
+2. 粗层算符是否真为 Galerkin 投影（`build_schur_levels` 的 `hop_nn`/`hop_diag`）。
+3. `coarse_tol_factor` 默认 1e4、`restart` 默认 5 是否让粗层校正过松。
+4. `mg_grid` 2×2×2×2 是否把低频模切碎。
+5. smoother 是否对当前谱有效。
+
+**判据本身**：MG 必须用**外层迭代数**衡量。E 小、格点小的时候 MG 迭代数可能
+不降反升，这是预期行为，不能据此判"MG 无效"。
 
 **分域（OOM 的正解）**：
 `applyCloverMultigridQcu` 支持 MPI——C++ 层有 `exchange_coarse_halo_typed` 与

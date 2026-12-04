@@ -75,6 +75,56 @@ setup 也可能吃掉全部收益。
 
 在拿到 1–4 的数据之前，不应再提交 >25 min 的 MG 作业——那是浪费机时。
 
+### S3c — 更正：`coarse_iters=0` 是计时口径，不是功能缺失
+
+我最初把 `profile_ms` 的 `coarse_iters = 0` 读成"粗层没跑"，**这是错的**。
+
+追代码后确认：`mg_multi`（多 rank）或 `graph_ready[lev]` 为假时
+`coarse_graph_run` 静默返回；但当前跑的是**混合精度路径**
+（`mixed_v_cycle` → `mixed_solve`，`lattice_clover_multigrid.h:1583/1677`），
+它**不写 `prof_coarse_*` 计数器**。所以 `coarse_solve/vec/dslash = 0.0` 与
+`coarse_iters = 0` 只是**计时覆盖不到**，粗层实际在解。
+
+`vcycle = 9.9 ms` 是真实的 coarse 校正成本，`残差比` 在 0.05–5.23 之间震荡
+（含上升），是 BiCGStab 的正常形态，不是"无预条件的线性下降"。
+
+**因此更准确的结论是**：在这个 8³×16 小格点上，E=12 的粗空间**不足以**把外层
+迭代从 52 降下来（59 > 52）；不是 MG 功能坏了。要验证 MG 是否有效，判据仍应是
+外层迭代数，但需要**足够大的 E 和足够大的格点**——而后者受 setup 成本限制
+（见 S3b）。
+
+### S3c-old — 【已更正，勿引用】V-cycle 无效的根因：粗层根本没跑
+
+在 8³×16 上用 `PYQCU_MG_BUILD_PROGRESS=1` 取 `profile_ms`（作业 74871453）：
+
+| 指标 | 值 |
+|---|---|
+| `fine_iter` | 13.3 ms |
+| **`vcycle`** | **9.9 ms** |
+| `n_vcycles` | 1 |
+| **`coarse_solve`** | **0.0 ms** |
+| **`coarse_vec`** | **0.0 ms** |
+| **`coarse_dslash`** | **0.0 ms** |
+| **`coarse_iters`** | **0** |
+
+**粗层四项全为 0，`coarse_iters = 0`。** 也就是说每轮 V-cycle 只做了
+限制 + 一次 coarse dslash + 延拓（9.9 ms），**从来没有解过粗层方程**。
+
+这解释了全部现象：
+- 外层迭代 59 ≈ fine-only 52：因为没有粗层校正，MG 退化成"多花 9.9 ms 做一次
+  无效的平滑"，预条件强度接近零。
+- 放大 dof 只降 12–21%：粗空间再大，不解也算不出校正。
+- 残差历史（`17.39 → 4.76 → 2.34 → ... → 1.24e-4`）几乎是线性下降，
+  典型的**无预条件 Krylov** 行为，不是 MG 应有的快速下降。
+
+**下一步必须查**：为什么 `coarse_iters = 0`。候选：
+1. `coarse_tol_factor` 默认 1e4 让粗层容差过松，第一次检查就"收敛"。
+2. `restart` / `coarse_max_iter` 配置让粗层被跳过。
+3. 粗层求解的入口条件没满足（如 E 维或 mg_grid 不匹配时静默跳过）。
+4. `params` 里 MG 层配置项与 C++ 期望不一致。
+
+**在此之前不应再讨论 MG 的墙钟或 dof 调参**——问题不在参数，在功能缺失。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
