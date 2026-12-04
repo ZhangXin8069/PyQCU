@@ -172,18 +172,28 @@ def generate_gauge_field(U: torch.Tensor, sigma: float = 0.1, seed: Optional[int
         print(
             f"PYQCU::TESTING::LATTICE:\n Generating gauge field with sigma={sigma}")
     # Random seed
+    generator = None
     if seed is not None:
         if verbose:
             print(f"PYQCU::TESTING::LATTICE:\n Setting random seed: {seed}")
         torch.manual_seed(seed)
         if U.device.type == 'cuda':
             torch.cuda.manual_seed_all(seed)
+        # Draw from a dedicated generator as well.  The global CPU generator
+        # is *not* reproducible across ``pyquda.init`` on the DTK stack: the
+        # same seed produced maxabs 0.76 different SU(3) fields before vs after
+        # init (measured 2026-12-04).  A private generator seeded identically
+        # reproduces the standard stream bit for bit pre-init, so existing
+        # seeds keep their historical fields while post-init callers (QUDA
+        # perambulator/bench) now see the QCU backend's gauge.
+        generator = torch.Generator(device=U.device).manual_seed(int(seed))
     # Random Gaussian coefficients: shape [4, Lx, Ly, Lz, Lt, 8]
     a = torch.normal(
         0.0, 1.0,
         size=(4, U.shape[-4], U.shape[-3], U.shape[-2], U.shape[-1], 8),
         dtype=_torch.real_dtype(U.dtype),
-        device=U.device
+        device=U.device,
+        generator=generator,
     )
     if verbose:
         print(

@@ -165,10 +165,38 @@ def give_wilson(src: torch.Tensor,
     return dest
 
 
+def _compact_parity_wilson(src: torch.Tensor, U_eo: torch.Tensor,
+                           kappa, u_0, target: int, phase) -> torch.Tensor:
+    """Full-lattice fallback for eo/oe with a non-trivial boundary phase.
+
+    The compact eo/oe kernels assume periodic links; a global boundary sign is
+    not a uniform slice in the compact t axis (the t/2 compression interleaves
+    both checkerboard parities).  Expand the compact gauge and the single
+    parity source, apply the phase-aware full Wilson hopping, and return the
+    requested parity block.  The result is the same operator as the compact
+    fast path when the phase is trivial, and the exact one otherwise.
+    """
+    compact_src = _torch.zeros(
+        (2, *src.shape), dtype=src.dtype, device=src.device)
+    compact_src[1 - target] = src
+    full_src = tools.poooxyzt2oooxyzt(compact_src)
+    full_gauge = tools.poooxyzt2oooxyzt(U_eo)
+    full_out = give_wilson(
+        full_src, full_gauge, kappa, u_0=u_0, with_I=False,
+        boundary_phase=phase)
+    compact_out = tools.oooxyzt2poooxyzt(full_out)
+    return compact_out[target].contiguous()
+
+
 def give_wilson_eo(
         src_o: torch.Tensor,
         U_eo: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
-        u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False) -> torch.Tensor:
+        u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
+        boundary_phase=None, t_boundary=None) -> torch.Tensor:
+    phase = normalize_boundary_phase(boundary_phase, t_boundary)
+    if any(value < 0 for value in phase):
+        return _compact_parity_wilson(
+            src_o, U_eo, kappa, u_0, 0, phase)
     if verbose:
         print("PYQCU::DSLASH::WILSON:\n Applying Dirac operator in eo...")
         print(f"PYQCU::DSLASH::WILSON:\n Source shape: {src_o.shape}")
@@ -246,7 +274,12 @@ def give_wilson_eo(
 def give_wilson_oe(
     src_e: torch.Tensor,
     U_eo: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
-        u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False) -> torch.Tensor:
+        u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
+        boundary_phase=None, t_boundary=None) -> torch.Tensor:
+    phase = normalize_boundary_phase(boundary_phase, t_boundary)
+    if any(value < 0 for value in phase):
+        return _compact_parity_wilson(
+            src_e, U_eo, kappa, u_0, 1, phase)
     if verbose:
         print("Applying Dirac operator in oe...")
         print(f"PYQCU::DSLASH::WILSON:\n Source shape: {src_e.shape}")

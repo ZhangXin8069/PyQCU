@@ -100,6 +100,27 @@ def _apply_boundary_sign(field, axis: int, *, at_start: bool):
     return result
 
 
+def _native_process_grid(define) -> tuple[int, int, int, int]:
+    """Return a valid 3D process grid for the native Laplacian.
+
+    ``tools.give_grid_size()`` factors the 4D lattice and sorts the axes
+    ascending, so two ranks become ``[1, 1, 1, 2]``: the factor sits on t,
+    which a 3D Laplacian cannot use.  Fold the time factor into x
+    (``[2, 1, 1, 1]``), matching the historical MPI probe, and keep t = 1.
+    For four ranks the same fold gives ``(2, 1, 2, 1)`` (the factoriser puts
+    the second 2 on z); a caller that splits x into four slabs must pass
+    ``grid=(4, 1, 1, 1)`` explicitly.  The default is a deterministic 3D
+    factorisation, not an x-split convention; the caller's local slicing and
+    rank-to-coordinate mapping must use exactly the same grid.
+    """
+    from pyqcu import tools
+
+    grid = [int(value) for value in tools.give_grid_size()]
+    grid[0] *= grid[3]
+    grid[3] = 1
+    return tuple(grid)
+
+
 def laplacian_matvec(
     x,
     *,
@@ -108,6 +129,7 @@ def laplacian_matvec(
     boundary_phase=None,
     device=None,
     dtype=None,
+    grid=None,
 ):
     """把 ``applyLaplacianQcu`` 或纯 torch 参考实现包装成 ``tr_lanczos`` 可用的 matvec。
 
@@ -119,6 +141,11 @@ def laplacian_matvec(
         boundary_phase: 仅 ``reference`` 后端支持（见 :func:`laplacian_reference_matvec`）。
         device: 输出设备，默认跟随 ``x``。
         dtype: 输出 dtype，默认跟随 ``x``。
+        grid: 原生后端的 3D 进程网格，四元组且 ``grid[3]`` 必须为 1。
+            默认把 ``give_grid_size()`` 的 t 因子折入 x（2 rank →
+            ``[2,1,1,1]``，4 rank → ``[2,1,2,1]``）；MPI 调用方的本地切片
+            与 rank 坐标必须使用同一个网格，若采用 x 四等分请显式传
+            ``grid=(4,1,1,1)``。
 
     Returns:
         与 ``x`` 同形状的张量。
@@ -178,6 +205,31 @@ def laplacian_matvec(
     params[define._LAT_T_] = 1
     params[define._LAT_XYZT_] = lx * ly * lz
     params[define._SET_PLAN_] = define._SET_PLAN_N_2_
+
+    # The module-level template is built at import time with the process
+    # grid, but the native Laplacian is a 3D operator and the C++ LatticeSet
+    # compares the params grid to MPI_COMM_WORLD.  Refresh the grid and the
+    # node identity on every call; otherwise a 2-rank invocation sends
+    # give_grid_size()'s t factor [1,1,1,2] and aborts with
+    # "process-grid product does not equal MPI_COMM_WORLD size".
+    selected_grid = (tuple(int(value) for value in grid)
+                     if grid is not None else _native_process_grid(define))
+    if len(selected_grid) != 4 or any(value <= 0 for value in selected_grid):
+        raise ValueError("grid must contain four positive integers")
+    if int(selected_grid[3]) != 1:
+        raise ValueError(
+            "the native 3D Laplacian requires grid[3] == 1, "
+            f"got {selected_grid}")
+    grid_product = (int(selected_grid[0]) * int(selected_grid[1]) *
+                    int(selected_grid[2]) * int(selected_grid[3]))
+    if grid_product != int(define.size):
+        raise ValueError(
+            f"grid {selected_grid} does not match MPI_COMM_WORLD size "
+            f"{int(define.size)}")
+    params[define._GRID_X_], params[define._GRID_Y_], \
+        params[define._GRID_Z_], params[define._GRID_T_] = selected_grid
+    params[define._NODE_RANK_] = int(define.rank)
+    params[define._NODE_SIZE_] = int(define.size)
 
     # 模块级模板的 _DATA_TYPE_ 恒为 _LAT_C64_（pyqcu/cuda/define.py 的 params
     # 初始化），必须按实际场 dtype 覆盖：否则 c128 调用方的 16 字节元素会被
