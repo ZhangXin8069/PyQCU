@@ -368,7 +368,36 @@ fine-only 基线：**52 迭代、13.31 ms**、每迭代 0.256 ms。
 接下来若要 MG 真正加速，必须改**算法**（compressed/matrix-free coarse operator、
 更好的 smoother、或降低 coarse residual check 频率），而不是继续调 dof。
 
-### 【最高优先】V-cycle 只触发一次：诊断打印未被命中（2026-12-05）
+### 【已定位】V-cycle 只触发一次：是残差地板保护，不是缺陷（2026-12-05）
+
+`run()`（`lattice_clover_multigrid.h:4771`）按 `solver_mode` 分派：只有
+`_MG_MODE_BICGSTABL_` 置位才走 `run_bicgstab_l()`；否则走 `run()` 内联的默认
+BiCGStab（4790–5279）。`qcu_multigrid.py` 未设该位 → 走内联路径，所以加在
+`run_bicgstab_l` 的诊断打印一次都没命中。
+
+内联路径的 V-cycle 触发条件（`:5075`）：
+
+```cpp
+if (corrections_enabled && mg_calib_done
+    && count_restart >= num_restart
+    && rn2 > (T)10000 * atol2 * bnorm2) { ... }
+```
+
+`atol=1e-6` → 阈值 `1e-8 * bnorm2`。残差从 17.39 快速下降，`rn2` 很早跌破该
+阈值，V-cycle 只触发 1 次就关闭。源码注释说明这是**有意设计**：粗层 fp32 地板
+约 1e-5，空/噪声校正只会重置 Krylov 空间并把残差弹回（实测 500 次全迭代）。
+
+**修正后的任务方向**：
+1. `num_restart` 未读是真实缺陷（已修复），但在该保护条件下它不改变行为。
+2. MG 外层迭代未降（59 vs 52）的真正原因是**粗校正只在早期生效一次**，
+   其余 58 次是纯 fine BiCGStab。
+3. 要让 MG 有意义，必须让粗校正在整个求解过程中持续有效——即**突破 fp32 粗层
+   地板**（粗层用 c128、改善 null space、或改成矩阵自由的精确粗算子），
+   而不是继续调 `num_restart` 或 `E`。
+
+**验收判据不变**：MG 的外层迭代数必须显著低于 fine-only，否则不算加速。
+
+### 【已过时】旧版诊断计划
 
 **已加的诊断钩子（可复用）**：`lattice_clover_multigrid.h` 的 V-cycle 门控前有
 `PYQCU_MG_VC_GATE` 环境变量控制的条件打印。设 `PYQCU_MG_VC_GATE=1` 即可输出

@@ -206,6 +206,45 @@ if (num_restart <= 0) num_restart = 5;
 2. `profile_ms` 的 `coarse_*` 计数器不覆盖混合精度路径，不能用它判断粗层是否运行。
 3. 诊断打印已就位（`PYQCU_MG_VC_GATE=1`），下一批次可直接复用，无需再改代码。
 
+### S3g — 真根因：V-cycle 被"残差已够小"的保护条件关闭（设计如此）
+
+`run()`（`lattice_clover_multigrid.h:4771`）按 `solver_mode` 分派：
+只有 `_MG_MODE_BICGSTABL_` 置位才走 `run_bicgstab_l()`；否则走 **`run()` 内联的
+默认 BiCGStab**（4790–5279 行）。`qcu_multigrid.py` 未设该位，所以走内联路径——
+这解释了我加在 `run_bicgstab_l` 的门控打印为何一次都没命中。
+
+**内联路径的 V-cycle 触发条件**（`:5075`）：
+
+```cpp
+if (corrections_enabled && mg_calib_done
+    && count_restart >= num_restart
+    && rn2 > (T)10000 * atol2 * bnorm2) { ... }
+```
+
+最后一项是**残差地板保护**。`atol = 1e-6` → `atol2 = 1e-12`，
+阈值 `10000 * atol2 * bnorm2 = 1e-8 * bnorm2`。而残差历史从 17.39 快速降到
+1.24e-4，`rn2`（平方）更早跌破该阈值，于是 V-cycle 只触发 1 次就永久关闭。
+
+源码注释明确说明这是**有意设计**：
+
+> Skip once the fine Schur residual is small: the coarse solve cannot deliver
+> corrections below its fp32 precision floor (~1e-5·||P^T·r||), and an
+> empty/noisy correction only resets the BiStabCG Krylov space, bouncing the
+> residual back to ~1e-5 (observed: 500 full iterations).
+
+**因此"MG 只有 1 次 V-cycle"不是缺陷**，而是当前实现对这个格点/精度组合的
+预期行为。真正的问题是：**外层迭代数没有因此降低**（59 vs fine-only 52），
+说明那唯一的 1 次粗校正收益极小。
+
+**修正后的 MG 结论**：
+1. `num_restart` 未读是真实缺陷（已修复），但在当前保护条件下它不改变行为
+   （V-cycle 只在第 1 次触发，`count_restart` 根本没机会累积）。
+2. MG 的外层迭代未降，原因是**粗校正只在求解早期生效一次**，其余 58 次迭代
+   是纯 fine BiCGStab。
+3. 要让 MG 有意义，需要的是**让粗校正在整个求解过程中持续提供有效校正**
+   （即提高粗层精度或改进 null space，使 fp32 地板不再是限制），而不是调
+   `num_restart` 或 `E`。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
