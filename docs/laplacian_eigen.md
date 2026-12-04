@@ -995,12 +995,14 @@ float64 `eigh`，但 $H$ 的元素来自场 dtype 的内积（c64 时只有约 1
 | 3D Laplacian（单位规范） | ✅ | ✅ | ✅（历史实测，本文未复跑） |
 | 3D Laplacian（一般规范） | ❌ | ✅ | ✅ |
 | 反周期 | ✅ | ❌ | ❌ |
-| 特征向量 | ✅ | ❌（走 reference 的 matvec 才可用） | ❌ |
-| 域分解（每 rank 持部分格点） | ❌ | 理论可行（有 halo） | 理论可行（有 `MPI_Sendrecv`） |
+| 特征向量 | ✅ | 未验证（matvec ✅，`laplacian_eigenpairs` 未跑） | 未验证（未跑） |
+| 域分解（每 rank 持部分格点） | ❌ | **matvec ✅**（2026-12-04 实测：2 rank KUPL vs 1 rank gather `rel=6.93e-17`） | 理论可行（有 `MPI_Sendrecv`） |
 
 `laplacian_eigenpairs(backend="cuda"|"kupl")` 会把 `laplacian_matvec` 的对应后端
-喂给 Lanczos，但**本机无 GPU**，这两个后端上的本征求解**未真实运行过**
-（`skills/pyqcu-solver/SKILL.md:945-947` 记录同一结论）。
+喂给 Lanczos，但这两个后端上的**本征求解**仍未真实运行过
+（`skills/pyqcu-solver/SKILL.md:945-947` 记录同一结论）。**2026-12-04 更新：**
+原生 `laplacian_matvec` 的 KUPL 2 rank 域分解已实测（8³、c128、`max|diff|=3.55e-15`、
+`rel=6.93e-17`）；这是 matvec 的结论，不能外推到 `laplacian_eigenpairs`/Lanczos。
 
 ### 7.3 `_lanczos.py` 的归约口径是**混的**
 
@@ -1023,7 +1025,9 @@ float64 `eigh`，但 $H$ 的元素来自场 dtype 的内积（c64 时只有约 1
 `replicated` 模式下检测到活动的**分布式** roll 上下文会直接
 `NotImplementedError`（`_laplacian_eigen.py:194-201`），不静默出错。
 
-**域分解当前不支持。** 这是 §7 里最实质的限制。
+**`laplacian_eigenpairs`/Lanczos 的域分解当前不支持。** 这是 §7 里最实质的限制。
+**2026-12-04 限定**：这条只针对本征求解的归约口径；`laplacian_matvec` 的原生 3D 分域
+本身已可用（2 rank KUPL 对 1 rank gather 实测 `rel=6.93e-17`，见 §7.2），不能把两者混为一谈。
 
 ### 7.4 与 QUDA `eigensolveQuda` 的差距
 

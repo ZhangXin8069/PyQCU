@@ -13,9 +13,9 @@
 | 1 | QUDA stout | 用 `exp(iQ)` 的 Cayley–Hamilton 闭式（`f0·I + f1·Q + f2·Q²`），parity 修正 `f0→f0*`、`f1→-f1*`、`f2→f2*` | 确证 |
 | 2 | PyQCU stout | 算法与 QUDA 等价，但**NPU 分支 `f2` 符号写错**，已在本次修复 | 确证（已数值验证） |
 | 3 | QUDA Laplacian | 规范协变、无对角常数、`nDim=4` 但 `dir=3` 退化为空间 3D；`dir=4` 全 4D | 确证 |
-| 4 | PyQCU Laplacian | 3D、规范协变、`6I − Σ`；**无任何特征向量求解路径** | 确证 |
+| 4 | PyQCU Laplacian | 3D、规范协变、`6I − Σ`；**无任何特征向量求解路径** | 确证（**12-02 时点；2026-12-04 更新：`pyqcu.torch.solver.laplacian_eigenpairs` 已存在并实测，见 `docs/laplacian_eigen.md`**） |
 | 5 | QUDA 边界 | `QudaTboundary` 只有 {-1,+1} 两个值，**只作用于时间方向**；空间方向无原生反周期 | 确证 |
-| 6 | PyQCU 边界 | **完全缺失**方向性边界相位；全部路径均为纯周期 | 确证 |
+| 6 | PyQCU 边界 | **完全缺失**方向性边界相位；全部路径均为纯周期 | 确证（**12-02 时点；2026-12-04 更新：已实现，部分 PASS——CUDA t 方向多 rank 相位已接线并 2 rank 实测 PASS（2r vs 1r `5.24e-8–5.27e-8`），KUPL 四方向相位经环境变量实现；x/y/z、c128、4 rank 未测**） |
 | 7 | QUDA MRHS | `invertMultiSrcQuda` → `cvector_ref` + 块 BLAS，是**真块 Krylov** | 确证 |
 | 8 | PyQCU MRHS | `_bistabcg_batch` 是**批内独立**（对角内积、无共享子空间）；C++ 后端**无批量能力** | 确证 |
 
@@ -296,7 +296,10 @@ kernel 不接收 `tBoundary`，但 **reconstruct=12/13 时它会隐式进入 U**
 
 入参 5 个裸指针：`out, in, gauge, set_ptrs, params`；**没有 argv**，MPI 走内部 `MPI_COMM_WORLD`。
 
-### 4.4 特征向量：完全缺失（确证）
+### 4.4 特征向量：12-02 时点完全缺失（2026-12-04 已补齐）
+
+> **2026-12-04 更新**：`pyqcu.torch.solver.laplacian_eigenpairs` 已存在并实测；
+> 下面保留 12-02 的检索证据，作为“当时没有该路径”的历史记录，不再是当前状态。
 
 全库 `eigen` 命中逐条判定后，**唯一与本征求解相关的是 `pyqcu/torch/solver/_lanczos.py`**，
 且它从未接到 Laplacian 上：
@@ -419,7 +422,11 @@ rank 内部的时间方向 halo 交换是纯周期的（`include/communicator_qu
 
 ---
 
-## 6. PyQCU 的边界周期性：完全缺失
+## 6. PyQCU 的边界周期性：12-02 时点完全缺失（2026-12-04 已实现，部分 PASS）
+
+> **2026-12-04 更新**：CUDA 的 t 方向多 rank 边界相位已接线并 2 rank 实测 PASS
+> （2r vs 1r `5.24e-8–5.27e-8`）；KUPL 四方向相位已实现（`KUPL_BOUNDARY_PHASE`
+> 环境变量入口）。x/y/z、c128、4 rank 仍未测。下面的 12-02 检索结果保留为历史证据。
 
 ### 6.1 证据（确证）
 
@@ -656,8 +663,8 @@ solution = self.dirac.invertMultiSrc(v)
 |---|---|---|---|
 | G1 | stout NPU parity 分支 `f2` 符号错 | **已修复** | 本次修复，1970 样本验证 |
 | G2 | stout 缺 `dir_ignore`（无空间 3D 模式） | 中 | QUDA 有，PyQCU 无 |
-| G3 | Laplacian 特征向量路径完全缺失 | **高** | `tr_lanczos` 存在但未接通，且有零模问题 |
-| G4 | 边界相位完全缺失 | **高** | 全库 0 命中 |
+| G3 | Laplacian 特征向量路径完全缺失 | **高** | **12-02 时点**：`tr_lanczos` 存在但未接通，且有零模问题。**2026-12-04 已补齐**：`laplacian_eigenpairs` 已存在并实测；多 rank 仍只走 replicated，见 `docs/laplacian_eigen.md` §7 |
+| G4 | 边界相位完全缺失 | **高** | **12-02 时点**：全库 0 命中。**2026-12-04 已实现（部分 PASS）**：CUDA t 方向多 rank 2 rank PASS；KUPL 四方向经环境变量；x/y/z、c128、4 rank 未测 |
 | G5 | MRHS 只有"批内独立"，无真块 Krylov | 中 | C++ 后端无批量能力 |
 | G6 | 测试未覆盖 NPU stout 路径 | 中 | `npu/conftest.py` 只测 solver |
 
@@ -696,6 +703,8 @@ solution = self.dirac.invertMultiSrc(v)
    再写 Laplacian matvec 适配器。
 4. **G4（边界相位）**：KUPL 侧几何层与 kernel 已实现（环境变量可激活），但 **ABI 通道受阻**——
    `set_ptrs[81..84]` 与 MG 粗层冲突，需先解决槽位分配才能接入生产路径。
+   **2026-12-04 更新**：CUDA 的 t 方向多 rank 相位已接线并 2 rank PASS；KUPL 四方向仍走
+   环境变量，ABI 槽位问题未变。
 5. **G5（真块 Krylov）**：先扩 `_linalg` 的块内积，再改 driver；C++ 批量留到最后。
 
 ---

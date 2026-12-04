@@ -268,7 +268,9 @@ inline bool hop_signs_trivial(const int params[_HOP_PARAMS_SIZE_]) {
 > |---|---|---|
 > | `normalise_boundary_phase()` | `boundary_phase.h:50-59` | 只接受 `0/±1`，其余抛 `std::runtime_error` |
 > | `fill_params_hop_signs()` | `:115-137` | 写入 `phase[dim] < 0 ? -1 : 1`（`:131`），恒为 `±1` |
-> | `set_periodic_hop_signs()` | `:142-146` | 显式写 `+1` |
+>
+> `set_periodic_hop_signs()` 已于 2026-12-04 删除（零调用点的死代码，D5）；MG
+> 本地窗口现在由 `hop_signs_trivial()` 守卫拒绝非周期 params（D3）。
 >
 > 其中 `normalise_boundary_phase()` 是上游闸门：它把 `0` 归一成 `+1`，把
 > `±1` 原样放过；`fill_params_hop_signs()` 只在归一化后的 `phase[]` 上取符号，
@@ -322,19 +324,18 @@ if (qcu::hop_signs_trivial(set_ptr->host_params)) {
 多 rank 不再有硬编码 `false` 的内核。所有跨界 `_recv` 启动都经由
 `launch_wilson_recv<T>(phase, dim, ...)`（`cpp/cuda/qcu/include/wilson_dslash.h:73`，
 内部用 `_QCU_LAUNCH_RECV_` 宏在 `wilson_dslash_<dim>_recv<T, true/false>` 之间选择）。
-`phase` 在两个多 rank 入口各算一次，表达式相同：
-`phase = !qcu::hop_signs_trivial(set_ptr->host_params)`
-（`run_mpi_non_block` 在 `lattice_wilson_dslash.h:30`，`run_mpi` 在 `:411`）。
+`phase` 在唯一的 `run_mpi` 入口算一次
+（`lattice_wilson_dslash.h:18`）：`phase = !qcu::hop_signs_trivial(set_ptr->host_params)`。
+`run_mpi_non_block` 与它逐行重复，已于 2026-12-04 删除（D10）；单 rank 快路径保留在
+`run_mpi` 内（`grid == 1` 且 `!force_mpi` 时走 "no comm" 分支）。
 
-`lattice_wilson_dslash.h` 内共 **16 个**调用点，`phase` 一律作为第一个实参
-（下表行号是 `qcu::launch_wilson_recv<T>(` 所在行，`phase` 在下一行）：
+`lattice_wilson_dslash.h` 内共 **8 个** `launch_wilson_recv` 调用点，`phase` 一律作为
+第一个实参（下表行号是 `qcu::launch_wilson_recv<T>(` 所在行）：
 
-| 路径组（所在成员函数） | 行号（x / y / z / t） |
+| 路径组（`run_mpi` 内） | 行号（x / y / z / t） |
 |---|---|
-| `run_mpi_non_block`（`:18`），单 rank 快路径 "no comm" | `110 / 144 / 178 / 212` |
-| `run_mpi_non_block`（`:18`），MPI 收端 | `304 / 311 / 318 / 325` |
-| `run_mpi`（`:346`），单 rank 快路径 "no comm" | `523 / 557 / 591 / 625` |
-| `run_mpi`（`:346`），MPI 收端 | `706 / 713 / 720 / 727` |
+| 单 rank 快路径 "no comm" | `195 / 229 / 263 / 297` |
+| MPI 收端（`edge recv part`） | `378 / 385 / 392 / 399` |
 
 `_send` 与 `_inside` 不需要相位，这是有意的：`_send` 只是把已应用 gamma 结构的
 旋量拷进 halo buffer，`_inside` 整段跳过跨界 hop，故边界 hop 的 link 乘法只发生在
@@ -376,6 +377,17 @@ geometry_ = make_geometry(params);
 还差把 `set_ptrs` 从 `applyInitQcu` 一路传到 `make_geometry`。
 在那之前，任何「KUPL 走 set_ptrs」的说法都不成立——代码路径存在但不可达。
 
+### 测试端口的入口（`pyqcu.test`，2026-12-04）
+
+正式端口**不新增 `--boundary-phase` CLI 选项**：公开 `params[58]` 没有空闲槽
+（hop sign 在 58..65 的内部扩展），而相位与 `KUPL_OMP_THREADS` 一样是库级环境
+配置。`cuda/dslash/wilson` 与 `kupl/dslash/wilson` 的 runner 用
+`pyqcu.test.common.boundary_phase_from_env()` 读取进程环境（CUDA 变量
+`QCU_BOUNDARY_PHASE`，KUPL 变量 `KUPL_BOUNDARY_PHASE`），把同一四分量传给
+torch 参考，并在 `_common_observations` 记录 `boundary_phase`。四档实测
+（周期 / `1,1,1,-1`，CUDA 与 KUPL）见 `skills/pyqcu-testing/SKILL.md`
+「2026-12-04 边界相位进入正式端口」。
+
 ---
 
 ## 8. 与 Laplacian 的区别
@@ -397,8 +409,9 @@ geometry_ = make_geometry(params);
 4. 8 个槽追加在 `params[58]` 之后，公开 ABI 不变。
 5. `hop_signs_trivial()` 为真时必须与引入相位前逐位相同——这是回归的判定标准。
 6. `hop_signs_trivial()` 用 `< 0` 判断，靠写入口保证值域；新增写入通道必须复用
-   `normalise_boundary_phase()`、`fill_params_hop_signs()` 或
-   `set_periodic_hop_signs()`。
+   `normalise_boundary_phase()` 或 `fill_params_hop_signs()`。KUPL 的
+   `boundary_phase_trivial()` 用 `!= 1`，在 `make_geometry()` 归一化后的 ±1 值域上
+   与 `< 0` 完全等价（D6）。
 7. CUDA 多 rank 已全程接通：16 个跨界 `_recv` 调用点统一走
    `launch_wilson_recv<T>(phase, ...)`，`_send` / `_inside` 不需要相位。
 8. **例外**：fused Wilson-Clover 的四个入口（`:784 / 794 / 804 / 814`）仍写死

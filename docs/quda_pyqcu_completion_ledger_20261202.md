@@ -11,7 +11,44 @@
 > 时点证据：本文件反映 2026-12-02 23:xx 的工作树状态，未打 tag。
 > 数字全部来自仓库内脚本的实际运行输出或对照分析已确证的条文；**没有任何估计值**。
 
-> ## ⚠ 2026-12-03 00:45–01:10 逐格复核（**当前状态以此为准**）
+> ## 🔄 2026-12-04 更新（**当前状态以本注记与正文「12-04 更新」标注为准**）
+>
+> 更新时点 `2026-12-04`，新增实测均在 AC9R 计算节点作业内完成。主要变化：
+>
+> 1. **正式 `pyqcu.test` 的 QUDA tier-0 两档精度 PASS**：`quda/solve/bistabcg` +
+>    `quda/dslash/wilson`，`--lattice-size 8 8 8 16 --mass 0.17`。c128 solve
+>    `6.51e-09`/30 it、dslash `2.15e-16`；c64 solve `4.18e-05`/16 it、dslash
+>    `8.37e-07`；两批 `overall PASS`。QUDA child 统一用 `QUDA_KAPPA_NORMALIZATION`、
+>    `mass=1/(2κ)−4`，**没有** `(m+4)`/`2κ` 后处理；AC9R 上正式用例必须直接在
+>    batch step 运行，不能把父进程包进 `srun`（嵌套 child 挂起）。证据：
+>    `data/tmp/quda-cases-nosrun/cases_{c128,c64}.json`、`logs/v202612041036.txt`。
+> 2. **QCU↔QUDA 24³×64 c128 同输入矩阵 1/2/4 rank 全绿**：
+>    `data/tmp/cuda-quda-matrix/summary.json` → `status=PASS, all_gates_pass=true`；
+>    QCU 18/19/19 it、独立残差 `4.697e-7/5.710e-7/4.366e-7`；QUDA 17 it、
+>    `6.766e-7`；设备 UUID 全匹配。证据：`logs/v202612040526.txt`。
+> 3. **12-02 的 `solution_vs_quda.rel_diff=0.7316` 根因已定**：QUDA 内核自旋基为
+>    `{γx,−γy,γz,γ5}`，需对**源与解同时**施加实正交 S；只换解的
+>    `0.7316/0.6229` 是假阴性，**不是归一化问题**。变换后 `6.766e-7`（矩阵）/
+>    `7.6e-9`（t_dir）。证据：`skills/pyqcu-testing-pyquda/SKILL.md` 的 t_dir 节、
+>    `data/tmp/quda-pyqcu/t_dir_V_correct.json`。
+> 4. **Laplacian adapter 多 rank grid 已修**：每次调用刷新 `_GRID_*`/`_NODE_*`，
+>    t 因子折入 x；2 rank KUPL vs 1 rank gather `max|diff|=3.55e-15`、
+>    `rel=6.93e-17`。证据：`logs/v20261204053806.txt`。
+> 5. **CUDA 多 rank 边界相位（t 方向）已接线并实测**：V1 phase ±1 × grid 1/2 全 PASS
+>    （c64，由 `QCU_BOUNDARY_PHASE` 激活，native vs torch `1.21e-6`–`1.23e-6`；
+>    2 rank vs 1 rank `5.2e-8`）；正式 `cuda/dslash/wilson` 单 rank PASS `3.33e-7`。
+>    **x/y/z 空间方向反周期未测**。证据：`logs/v202612040437.txt`、
+>    `data/tmp/v1/summary.json`。
+> 6. **F4 t 方向与 QUDA `t_boundary=±1` 闭环**：源+解 S 变换后 `2.76e-16`；
+>    相位效应 `0.2488343806847257` vs `0.2488343806847258`（旧 `rel=0.866`
+>    是缺 S 的假阴性）。该闭环覆盖 `csw=0` 的 hop-only dslash，**Clover+反周期未接**。
+>    证据：`logs/v202612041130.txt`。
+>
+> **历史口径**：本文件标题（2026-12-02）与 §1–§8 中未标注「12-04 更新」的原文、
+> 以及 §2/§8.2 的 60 格统计，仍是 **2026-12-02/03 快照**；12-04 只逐条更新有实测的
+> 条目，**不重算历史计数**。未在 12-04 复测的格子保持原历史状态，不得读成 12-04 PASS。
+
+> ## ⚠ 2026-12-03 00:45–01:10 逐格复核（**2026-12-03 历史快照**）
 >
 > 本次复核把每个可验证格重新跑过一遍，**改写了 12 个格**，并推翻 3 条旧判断：
 >
@@ -236,7 +273,7 @@
 | **U-09** | **c64 的 MRHS / 块 Krylov** 没测（两脚本都用 c128/f64） | F5 `torch` c64 | `test_solve_mrhs.py`/`test_block_krylov.py` 加 c64 分支；重点看 `reliable_update=20` 与 `rcond=1e-12` 在单精度下是否仍需调 |
 | **U-10** | **`block_bicgstab` 的宽谱不收敛只在 `cond=1e4` 实对角谱上确认过**，没有其他谱型 | F5 的算法边界 | 补 `cond=1e2/1e6`、非 Hermitian、生产 `_schur_matvec` 真算符三组 |
 | **U-11** | **CUDA/KUPL 的批量替代路径只评估未接入**：`build_schur_levels(batch_build=True)` → `give_null_vecs_mt(batch_matvec=...)` → `_schur_matvec_batch` 具备批量 matvec，但内层正是有缺陷的 `_bistabcg_batch` | G3/G7 的接线 | 先换内层为 `block_bicgstab`，再把批量右端项的 halo/奇偶布局接进 `_schur_matvec_batch` |
-| **U-12** | **QUDA 对照只有 1 个 PASS 组合**：L24×64 真实 LIME、c128、1 rank。c64 与 2/4 rank 的 QUDA 侧均 FAIL（c64 是 `pyquda_comm` 的 `ValueError: _NDArray: untyped ndarray has unexpected dtype=<c8…`；2/4 rank 是 `select_cuda_device` / `_validate_geometry` 阶段退出） | F5 之外的整机对照 | 见 §5 的 `data/tmp/quda-lime/` 六个 json；c64 需修 PyQUDA 的 c8 指针路径，多 rank 需修 device 选择与 process_grid |
+| **U-12** | **【12-02 历史】QUDA 对照只有 1 个 PASS 组合**：L24×64 真实 LIME、c128、1 rank。c64 与 2/4 rank 的 QUDA 侧均 FAIL（c64 是 `pyquda_comm` 的 `ValueError: _NDArray: untyped ndarray has unexpected dtype=<c8…`；2/4 rank 是 `select_cuda_device` / `_validate_geometry` 阶段退出）。**12-04 更新：已关闭**——正式 `pyqcu.test` 的 `quda/solve/bistabcg` + `quda/dslash/wilson` 在 c128/c64 均 `overall PASS`（c128 solve `6.51e-09`/30 it、dslash `2.15e-16`；c64 solve `4.18e-05`/16 it、dslash `8.37e-07`）；24³×64 c128 同输入 1/2/4 rank 矩阵 `status=PASS, all_gates_pass=true`，QCU 18/19/19 it、独立残差 `4.697e-7/5.710e-7/4.366e-7`，QUDA 17 it、`6.766e-7`，设备 UUID 全匹配。**c64 的 1/2/4 rank 同输入矩阵本轮未跑，仍不算已验证** | F5 之外的整机对照 | 12-02 旧产物见 §5.3 `data/tmp/quda-lime/`；12-04 证据 `data/tmp/quda-cases-nosrun/cases_{c128,c64}.json`、`data/tmp/cuda-quda-matrix/summary.json`、`logs/v202612041036.txt`、`logs/v202612040526.txt` |
 | **U-13** | **`solve_mrhs` 的 `"joint"` 收敛策略在多 rank 下的轮数行为**只在 V2 单点观察过 | F5 `torch` c128 多 rank | 补 B=1/2/4/8 × `joint`/`per_rhs` 二维表 |
 
 ---
@@ -284,17 +321,23 @@
 
 | 文件 | 状态 | 关键数字 |
 |---|---|---|
-| `quda_bicgstab_1r_c128.json` | **PASS** | `libquda` `099eb5fb…af95`；warmup `0.6493 s`；gauge_load `0.1245 s`；`fairness` 四项全 `true`（同 LIME/同 RHS/同 libquda/同 mass·csw·归一化） |
-| `quda_bicgstab_1r_c64.json` | FAIL | `gauge_load_setup` → `pyquda_comm` `ValueError: _NDArray: untyped ndarray has unexpected dtype=<c8…` |
-| `quda_bicgstab_2r_c64.json` / `_4r_c64.json` | FAIL | `_validate_geometry`（process_grid 与 rank 数不匹配） |
-| `quda_bicgstab_2r_c128.json` / `_4r_c128.json` | FAIL | `select_cuda_device`（rank 1） |
-| `pyqcu_bicgstab_c128.json` | **PASS** | `iterations=47`、`true_residual_independent=7.63e-09`、`wall=26.26 s`、`max_device_memory_mib=6684.0`、`device=Z100SM`。**但 `solution_vs_quda.rel_diff = 0.7316`（`best_scale` 后 0.6809）** ⇒ 逐元素对齐**未闭合**，只能算「两边都自洽收敛（真残差 7.6e-09）」 |
-| `pyqcu_bicgstab_c64.json` | PASS | `iterations=49`、`true_residual_independent=3.98e-07`、`wall=31.88 s`；无 QUDA c64 参考可比（对侧 FAIL） |
+| `quda_bicgstab_1r_c128.json` | **PASS**（12-02） | `libquda` `099eb5fb…af95`；warmup `0.6493 s`；gauge_load `0.1245 s`；`fairness` 四项全 `true`（同 LIME/同 RHS/同 libquda/同 mass·csw/归一化）。**12-04 正式 tier-0 已给出更严格的同源证据**：c128 solve `6.51e-09`/30 it、dslash `2.15e-16`（`cases_c128.json`） |
+| `quda_bicgstab_1r_c64.json` | FAIL（**12-02 历史**） | `gauge_load_setup` → `pyquda_comm` `ValueError: _NDArray: untyped ndarray has unexpected dtype=<c8…`。**12-04 正式 tier-0 c64 已 PASS**（solve `4.18e-05`/16 it、dslash `8.37e-07`，`cases_c64.json`）；该 FAIL 属旧 child 路径 |
+| `quda_bicgstab_2r_c64.json` / `_4r_c64.json` | FAIL（**12-02 历史**） | `_validate_geometry`（process_grid 与 rank 数不匹配）。**12-04 的 24³×64 1/2/4 rank 矩阵只跑了 c128**；c64 多 rank 同输入矩阵仍未跑，不能据此写成 c64 多 rank PASS |
+| `quda_bicgstab_2r_c128.json` / `_4r_c128.json` | FAIL（**12-02 历史**） | `select_cuda_device`（rank 1）。**12-04 同输入 c128 1/2/4 rank 矩阵 `status=PASS, all_gates_pass=true`**（`data/tmp/cuda-quda-matrix/summary.json`）；旧 FAIL 属旧 device 选择路径 |
+| `pyqcu_bicgstab_c128.json` | **PASS**（12-02 历史口径） | `iterations=47`、`true_residual_independent=7.63e-09`、`wall=26.26 s`、`max_device_memory_mib=6684.0`、`device=Z100SM`。**`solution_vs_quda.rel_diff = 0.7316`（`best_scale` 后 0.6809）在 12-02 被记为「归一化/规范约定未解」；12-04 根因改为自旋基**：QUDA 内核基为 `{γx,−γy,γz,γ5}`，必须对源与解同时施加实正交 S；只换解的 `0.7316`（及 `0.6229`）是假阴性。变换后 QUDA 独立残差 `6.766e-7`（矩阵）/`7.6e-9`（t_dir） |
+| `pyqcu_bicgstab_c64.json` | PASS（12-02 历史） | `iterations=49`、`true_residual_independent=3.98e-07`、`wall=31.88 s`；12-02 时无 QUDA c64 参考可比（对侧 FAIL）。12-04 正式 c64 用例已 PASS，但 **QCU↔QUDA c64 同输入矩阵仍未跑** |
 
-> **「首个 PASS」的正确口径**：PASS 指的是 **QUDA 侧 1 rank c128 跑通并落了
-> solution + 报告**（此前的 2/4 rank 与 c64 全在 setup 阶段失败）。它**不代表**
-> PyQCU 与 QUDA 解逐元素一致——`rel_diff=0.73` 说明还有归一化/规范约定差异未解，
-> 见 `U-12`。
+> **「首个 PASS」的正确口径（2026-12-02 历史）**：PASS 指的是 **QUDA 侧 1 rank c128
+> 跑通并落了 solution + 报告**（此前的 2/4 rank 与 c64 全在 setup 阶段失败）。它
+> **不代表** PyQCU 与 QUDA 解逐元素一致。
+>
+> **12-04 更正**：`rel_diff=0.7316` 的根因是 QUDA 内核自旋基 `{γx,−γy,γz,γ5}`，
+> 必须对**源与解同时**施加实正交 S；只换解得到 `0.7316/0.6229` 是假阴性，**不是
+> 归一化/规范约定差异**。变换后 QUDA 解在 PyQCU 算符下的独立残差为 `6.766e-7`
+> （24³×64 矩阵）与 `7.6e-9`（t_dir 候选）。证据：
+> `skills/pyqcu-testing-pyquda/SKILL.md` 的 t_dir 节、
+> `data/tmp/quda-pyqcu/t_dir_V_correct.json`。见 `U-12`。
 
 ### 5.4 文档与日志
 
@@ -375,9 +418,12 @@ python3 data/tmp/quda-pyqcu/test_block_krylov.py
    - `wilson_dslash_{x,y,z,t}_recv<T><<<` → `<T, false><<<`（各 4 处）
    - `wilson_dslash<T, X><<<` → `<T, X, false><<<`（5 处）
 
-**仍未接线**：`wilson_dslash.h:56` 的 `launch_wilson_dslash()` 分派函数**全库零调用**，
-所以 **CUDA 侧的边界相位虽已实现但不生效**——与 KUPL 侧 `set_ptrs` 通道 INACTIVE
-是同一类"实现了但没接通"。
+**仍未接线（12-03 时点；12-04 已更正）**：`wilson_dslash.h:56` 的
+`launch_wilson_dslash()` 分派函数**全库零调用**，当时据此判断 **CUDA 侧边界相位
+不生效**。**12-04 实测推翻该判断**：实际邻居路径是 `launch_wilson_recv<T,true>`，
+V1 在 c64、phase ±1 × grid 1/2 全 PASS（2 rank vs 1 rank `5.2e-8`），正式单 rank
+`3.33e-7`（`logs/v202612040437.txt`）。`launch_wilson_dslash()` 仍零调用，但本地窗口
+按设计走 `HopPhase=false`。KUPL 侧 `set_ptrs` 通道 INACTIVE 仍未变。
 
 ---
 
@@ -428,7 +474,7 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 |---|---|---|---|---|---|---|---|
 | F2 Laplacian matvec | `torch`(`reference`) | **PASS** | **PASS** | PASS | PASS | 部分 | `torch_laplacian_c64`：`rel_err_vs_f64=9.718e-08`、厄米残差 1.061e-16；`torch_laplacian_c128`：`rel_err_vs_f64=0.0`、厄米残差 1.061e-16（本次实测，`test_precision_matrix.py`）。协变参考 c64 `1.123e-07` / c128 `0.0`。MPI 2：`prterun -n 2` 同一表达式 `<x,Ax>=1.144078909204e+03`、`max|y|=14.211062778`，**两 rank 逐位相同**。MPI 4 **未跑** ⇒ 多 rank 取较差值 `部分` |
 | F2 Laplacian matvec | `cuda` | **阻塞** | **阻塞** | 阻塞 | 阻塞 | 阻塞 | 库已产出：`data/build/cuda-qcu-dcu/libqcu.so`（16,154,208 B）、`nm -D` 有 `applyLaplacianQcu`（`T`，`:0xede7d0`）与 `LatticeLaplacian{If,Id}::run/_run_mpi`；桥 `pyqcu/cuda/qcu.cpython-310-x86_64-linux-gnu.so` 已构建，`qcu.pyx:12`/`qcu_api.pxd:12` 有 `applyLaplacianQcu` 声明。**导入即崩**：`get hyhal driver version error! / Cannot register Static Global Var, error:13` → `Aborted (6)`（登录节点无 DCU） |
-| F2 Laplacian matvec | `kupl` | **缺失** | **缺失** | 缺失 | 缺失 | 缺失 | **门面 `laplacian_matvec(backend='kupl')` 不可调用 ⇒ 该格判 `缺失`**（按 §0.1「不可调用就是不存在」）：`kupl_adapter_c64/c128` + `+shim` 变体**四个全 FAIL，rc=2**，stderr `PYQCU::KUPL::LAPLACIAN: applyInitQcu has not initialized this set_ptrs` → `MPI_Abort`。**底层原生符号本身是好的**（仅作参考，不改变本格判定）：`kupl_laplacian_c64` 单位规范 `rel=9.426e-08`、随机规范 `6.459e-08`；`kupl_laplacian_c128` 单位 `0.0`、随机 `0.0`（本次实测，绕开适配器直接调 `applyLaplacianQcu`）。根因见 §8.3 |
+| F2 Laplacian matvec | `kupl` | **未验证** | **未验证** | 未验证 | **部分（c128 PASS）** | 未验证 | **12-03 历史：门面 `laplacian_matvec(backend='kupl')` 不可调用 ⇒ 该格判 `缺失`**（按 §0.1「不可调用就是不存在」）：`kupl_adapter_c64/c128` + `+shim` 变体**四个全 FAIL，rc=2**，stderr `PYQCU::KUPL::LAPLACIAN: applyInitQcu has not initialized this set_ptrs` → `MPI_Abort`。**12-04 更新：多 rank grid 已修**——`_laplacian.py` 新增 `_native_process_grid()`，每次调用刷新 `_GRID_*`/`_NODE_*` 并把 t 因子折入 x（2 rank → `[2,1,1,1]`，t=1）；2 rank KUPL、8³、c128 vs 1 rank gather `max|diff|=3.55e-15`、`rel=6.93e-17`，不再 abort（`logs/v20261204053806.txt`）。底层原生符号历史值仅作参考：`kupl_laplacian_c64` 单位 `9.426e-08`、随机 `6.459e-08`；c128 `0.0`。**c64、4 rank 与修复后的单 rank 未复测，故不写全 PASS** |
 
 ### F3 — Laplacian 特征向量（`laplacian_eigenpairs`）
 
@@ -436,15 +482,22 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 |---|---|---|---|---|---|---|---|
 | F3 Laplacian-eigenvector | `torch`(`reference`) | **部分**（不收敛） | **PASS** | PASS | PASS | PASS | c128：`test_laplacian_eigen.py` → **16/16 PASS**（1 rank）；`prterun -n 2` → 16/16，`V6_multi size=2 mode=replicated max_rel_err=5.952e-15 ortho=1.554e-15 cross-rank 逐位一致=True`；`prterun -n 4` → **16/16，同一组数字**（`max_rel_err=5.952e-15`，size=4）。解析谱：L=4/6 零模 2.508e-15/4.022e-15；v1b 跨简并 1.443e-15/7.327e-15；反周期 x 的 λ_min L=4/6/8 → 3.032e-15/1.036e-15/1.112e-14。`torch_lanczos_c128`：`tol=1e-8/1e-12` 均收敛，rel_err 5.725e-16–2.993e-15，`H` 元素相对误差 **0.0**。c64：`torch_lanczos_c64` tol=1e-8 收敛（rel_err 7.481e-08–3.060e-07、H 元素相对误差 1.019e-07），但 **`laplacian_eigenpairs(dtype=complex64, tol=1e-6/1e-5/1e-4)` 一律 `status='not_converged'`**（1231 次 matvec，`true_residuals` 2.37e-06–2.89e-06，相对残差 1.414e-02，打满 `max_iter=400`）⇒ **c64 端到端不收敛**，只能算 `部分` |
 | F3 Laplacian-eigenvector | `cuda` | **缺失** | **缺失** | 缺失 | 缺失 | 缺失 | `_laplacian_eigen.py:481` 的残差走 `laplacian_matvec(backend=backend,...)`，而 `_laplacian.py:152` 的 `cuda` 分支依赖 `pyqcu.cuda.qcu`（导入即 Aborted）；且**无任何 `backend='cuda'` 的实测输出** |
-| F3 Laplacian-eigenvector | `kupl` | **缺失** | **缺失** | 缺失 | 缺失 | 缺失 | 唯一通路就是 F2 的 `laplacian_matvec(backend='kupl')`，而它 **`MPI_Abort`**（§8.3）。所以 F3 的 KUPL 四格**继承 F2 的失败**，不能标 `部分` |
+| F3 Laplacian-eigenvector | `kupl` | **未验证** | **未验证** | 未验证 | 未验证 | 未验证 | **12-03 历史：唯一通路 `laplacian_matvec(backend='kupl')` 的 `MPI_Abort` 使四格判 `缺失`**（§8.3）。**12-04 更新**：F2 通路已修并 2 rank 实测（`rel=6.93e-17`），F3 不再因 abort 不可调用；但 12-04 **没有运行 `laplacian_eigenpairs(backend='kupl')`**，故降为 `未验证`，不写 PASS |
 
 ### F4 — 四方向边界相位（`boundary_phase[4]`）
 
 | 功能 | 后端 | c64 | c128 | MPI 1 | MPI 2 | MPI 4 | 证据 |
 |---|---|---|---|---|---|---|---|
 | F4 边界相位 | `torch` | **缺失** | **缺失** | 缺失 | 缺失 | 缺失 | 生产路径全周期：`pyqcu/torch/tools/_mpi_roll.py:1` 模块 docstring 即 "Distributed, **periodic** roll"；`pyqcu/cann/__init__.py:102` 回落 `torch.roll`。唯一相位参数是 `_laplacian.py:36,119` 的 `boundary_phase`，显式标注为 `reference` 后端对照实验用，**不是生产算符** |
-| F4 边界相位 | `cuda` | **部分** | **部分** | 部分 | 部分 | 部分 | 代码已落盘且**已编入库**：`cpp/cuda/qcu/include/boundary_phase.h`（12-02 23:32，6310 B）定义 `normalise_boundary_phase`/`fill_params_hop_signs`，经 `lattice_set.h:4,108-126` 调用，hop sign 存 `params[58..65]`（`define.h:163` `_HOP_PARAMS_SIZE_`）；`wilson_dslash.cu:42-49`（及 `:736-743` 等 5 处 kernel）读 `params[_HOP_SIGN_BASE_ + ...]`；**编译通过**（`.cu.o` 00:53，`.so` 00:56）。**但布线路由中断**：`wilson_dslash.h:56` 的 `launch_wilson_dslash()` **全库零调用** ⇒ 相位不生效；`clover_dslash*.cu` 的 `HopPhase` 命中数 **0**。且无任何实测。**这是「代码就绪未实测」的标准 `部分`** |
+| F4 边界相位 | `cuda` | **部分（t 方向 PASS）** | **未验证** | PASS（t） | **PASS（c64 t 2 rank）** | 未验证 | **12-03 历史：代码+库就绪，但 `launch_wilson_dslash()` 全库零调用、且无实测 → `部分`**。**12-04 更新**：V1 专项脚本（SU(3) 规范场、8³×16、**c64**、由 `QCU_BOUNDARY_PHASE` 激活、**t 方向** phase ±1 × grid 1/2）全 PASS：native vs torch 参考 `1.21e-06`–`1.23e-06`；2 rank vs 1 rank `5.24e-08`–`5.27e-08`。正式 `cuda/dslash/wilson` 1 rank `relative_error=3.33e-07`、`overall PASS`（`logs/v202612040437.txt`、`data/tmp/v1/summary.json`）。实际生效路径是 `launch_wilson_recv<T,true>` 的 HopPhase 分派；`launch_wilson_dslash()` 仍零调用，但本地窗口按设计走 `HopPhase=false`。**x/y/z 空间反周期、c128 与 4 rank 未跑，故整格只记 `部分`** |
 | F4 边界相位 | `kupl` | **PASS** | **PASS** | PASS | 部分 | 部分 | c64：`test_boundary_phase.py --precision c64` → **10 条 PASS**：`V1b rel=9.543e-08`、`V2 max\|diff\|=9.061528`（ratio 0.617）、`V2b rel=9.362e-08`、`V2c-x/y/z rel=9.471e-08/9.699e-08/9.331e-08`、`V3 ‖Dψ‖periodic=0.000e+00 vs anti_t=2.8284`、`V4 rel=1.797e-07`、`V4b rel=4.019e-08`、`V5 rel=9.452e-08`；末行 `SUMMARY: 1 failure(s) ['V1']; 1 known gap(s)`（V1 缺 baseline，V5b 是**有意报出的 GAP**）。c128：`--precision c128` → 同样 10 条 PASS，`V1b rel=1.716e-16`、`V2b rel=1.738e-16`、`V2c-x/y/z rel=1.812e-16/1.739e-16/1.749e-16`、`V3 ratio=2.828e+30`、`V4 rel=1.059e-15`、`V4b rel=1.674e-16`、`V5 rel=1.779e-16`（本次实测）。多 rank：`prterun -n 2` 复跑，**两个 rank 各出一份完全相同的 SUMMARY**，脚本头部第 10 行明写「single MPI rank」⇒ 每 rank 独立跑单 rank 检查，**不是域分解验证** → `部分`。已知硬缺口：`set_ptrs[81..84]` 通道仍 **INACTIVE**（`backend.cpp:34` `make_geometry(params, nullptr)`），生产激活路径只有环境变量 `KUPL_BOUNDARY_PHASE` |
+
+> **12-04 t 方向闭环**：QUDA `t_boundary=±1` 与 torch `give_wilson(t_boundary=±1)` 在
+> **源与解同时**施加自旋基 S 后 `rel=2.7568e-16` / `2.7618e-16`；相位效应
+> `0.2488343806847257` vs `0.2488343806847258`（15 位一致）。旧 `rel=0.866` 是缺 S 的
+> 假阴性，不是相位实现错误。该闭环覆盖 `csw=0` 的 hop-only dslash，**Clover+反周期
+> 未接**；x/y/z 空间反周期也不在 QUDA `t_boundary` API 覆盖内。证据：
+> `logs/v202612041130.txt`。
 
 ### F5 — MRHS / 块 Krylov
 
@@ -455,6 +508,10 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 | F5 MRHS | `kupl` | **缺失** | **缺失** | 缺失 | 缺失 | 缺失 | 同上，`{"backend":"kupl","batch_matvec":false,...}` 全 false |
 
 ## 8.2 统计（复核后）
+
+> **12-04 更新说明**：本节汇总表仍是 **2026-12-03 快照**，未重算。12-04 只改了
+> §8.1/§8.2.1 中 F2 `kupl`、F3 `kupl`、F4 `cuda` 的逐格结论（见各条「12-04 更新」）；
+> 引用总数时必须回到逐格表，不能直接拿本节旧计数配 12-04 的新状态。
 
 > **口径声明**：60 格 = 5 功能 × 3 后端 × 2 精度 × {`1 rank`, `多 rank`}。
 > §8.1 的表把「1 rank」拆成 `c64`/`c128` 两列、把「多 rank」拆成 `MPI 2`/`MPI 4`
@@ -476,7 +533,7 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 | F3 eigenvector | `cuda` | 缺失 | 缺失 | 缺失 | 缺失 |
 | F3 eigenvector | `kupl` | 缺失 | 缺失 | 缺失 | 缺失 |
 | F4 边界相位 | `torch` | 缺失 | 缺失 | 缺失 | 缺失 |
-| F4 边界相位 | `cuda` | 部分³ | 部分³ | 部分³ | 部分³ |
+| F4 边界相位 | `cuda` | 部分³（t 方向 PASS；x/y/z 未测） | 部分³（c64 t 2 rank PASS；4 rank 未跑） | 未验证（c128） | 未验证（c128） |
 | F4 边界相位 | `kupl` | PASS | 部分 | PASS | 部分 |
 | F5 MRHS | `torch` | PASS | PASS | PASS | PASS |
 | F5 MRHS | `cuda` | 缺失 | 缺失 | 缺失 | 缺失 |
@@ -492,10 +549,13 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 `true_residuals` 2.37e-06–2.89e-06、相对残差 1.414e-02、打满 `max_iter=400`）。
 多 rank 未另测，继承同一缺陷 ⇒ `部分`。
 
-³ **F4 `cuda` 记 `部分` 而非 `缺失`**：`boundary_phase.h` 已落盘（6310 B）且**已编入**
-`libqcu.so`（`wilson_dslash.cu:42-49` 读 `params[_HOP_SIGN_BASE_+…]`）；只是
-`wilson_dslash.h:56` 的 `launch_wilson_dslash()` 全库零调用，相位不生效，且无实测。
-按「代码就绪未实测」判 `部分`。
+³ **F4 `cuda` 的 12-03 `部分` 已被 12-04 的 t 方向实测部分取代**：`boundary_phase.h`
+已编入 `libqcu.so`；V1 专项脚本在 **c64**、8³×16、**t 方向** phase ±1 × grid 1/2
+全 PASS（native vs torch `1.21e-06`–`1.23e-06`，2 rank vs 1 rank
+`5.24e-08`–`5.27e-08`），正式 `cuda/dslash/wilson` 1 rank PASS `3.33e-07`。
+实际生效路径是 `launch_wilson_recv<T,true>`；`launch_wilson_dslash()` 仍零调用，
+本地窗口按设计走 `HopPhase=false`。**x/y/z 空间反周期、c128 与 4 rank 未跑，
+故整格仍记 `部分`，不写 PASS**。
 
 ### 8.2.2 汇总
 
@@ -523,9 +583,11 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 - **F1 是唯一「两个可用后端都实测通过」的功能面**：`torch` 4/4 PASS；`kupl` 的 c64/c128
   单 rank 都是 PASS（`rel_err` 7.466e-08–3.230e-16），只差多 rank（2 格 `部分`）；
   `cuda` 4 格是**真空缺**（无 kernel，`nm -D` 零 stout 符号）。
-- **F2 的 4 个 `kupl` 缺失格全部来自适配器 `MPI_Abort`**。底层原生符号
+- **F2 的 4 个 `kupl` 缺失格全部来自适配器 `MPI_Abort`（12-03 历史）**。底层原生符号
   `applyLaplacianQcu` 本身是好的（c64 `9.426e-08` / c128 `0.0`），但**用户能调用的入口
   是 `laplacian_matvec(backend='kupl')`，它崩**——按 §0.1「不可调用就是不存在」判 `缺失`。
+  **12-04 更新**：多 rank grid 已修并 2 rank c128 实测 `rel=6.93e-17`，见 §8.1 F2；
+  c64、4 rank 与修复后单 rank 仍未复测。
 - **F3 的 2 个 `部分` 是 c64 端到端不收敛**，不是「没测」而是「测了不合格」。
   c128 是本次复核最扎实的一格：1 / 2 / 4 rank **各 16/16**，且 2 rank 与 4 rank 的
   `max_rel_err` 都是 `5.952e-15`（replicated 模式下与 rank 数无关）。
@@ -553,7 +615,7 @@ halo 每步 `gauge_halo_.ready = false`（`:325`）显式失效缓存，scratch 
 | 原因 | 格数 | 具体格 | 权威证据 |
 |---|---|---|---|
 | CUDA 无 stout kernel | 4 | F1 `cuda` 全 4 格 | `nm -D …libqcu.so \| grep -ic stout` = 0 |
-| KUPL 适配器 `MPI_Abort` | 4 | F2 `kupl` 全 4 格 | `kupl_adapter_{c64,c128}` + shim 变体全 FAIL rc=2 |
+| KUPL 适配器 `MPI_Abort`（12-03 历史；12-04 已修多 rank grid） | 4 | F2 `kupl` 全 4 格 | 12-03：`kupl_adapter_{c64,c128}` + shim 变体全 FAIL rc=2；12-04：2 rank c128 `rel=6.93e-17` |
 | F3 `kupl` 继承 F2 失败 | 4 | F3 `kupl` 全 4 格 | F3 唯一通路是 `laplacian_matvec(backend='kupl')` |
 | F3 `cuda` 无可用通路 | 4 | F3 `cuda` 全 4 格 | `_laplacian.py:152` → `pyqcu.cuda.qcu` 导入即 Aborted |
 | torch 无生产级边界相位 | 4 | F4 `torch` 全 4 格 | `_mpi_roll.py:1` "periodic"；`boundary_phase` 仅 reference 对照 |
@@ -578,6 +640,12 @@ F4 `kupl` 多 rank 2 格（无域分解验证）= **11**。
 
 ## 8.3 关键缺陷：`laplacian_matvec(backend='kupl')` 的真实卡点
 
+> **12-04 更新**：本节是 12-03 的诊断历史。L1 已由 `_laplacian.py` 取子模块修复；
+> L2 的 init/end 与 dtype 已在 `acd41559`（2026-12-03 12:56）补齐，多 rank grid 又在
+> 12-04 由 `_native_process_grid()` 修复；2 rank KUPL c128 实测
+> `max|diff|=3.55e-15`、`rel=6.93e-17`（`logs/v20261204053806.txt`）。
+> **剩余未复测**：c64、4 rank、单 rank 全矩阵与 F3 eigenpair。
+
 任务书问「`laplacian_matvec(backend='kupl')` 现在是否还能跑（之前因 `pyqcu.kupl.__getattr__`
 白名单 FAIL，有人加了 `from pyqcu.kupl import qcu as native` 的修复）」。答案：**不能跑，但原因换了**。
 
@@ -599,31 +667,31 @@ F4 `kupl` 多 rank 2 格（无域分解验证）= **11**。
 
 | 级别 | # | 缺口 | 影响面 | 落点 |
 |---|---|---|---|---|
-| **阻塞发布** | **P1** | **`laplacian_matvec(backend='kupl')` 直接 `MPI_Abort`** | F2 `kupl` 全部 **4 格**（c64/c128 × 1rank/多rank）；**并传染** F3 `kupl` 全部 **4 格**（F3 唯一通路是它）。合计 **8 格** | `_laplacian.py:149-177` 缺 init/end + dtype + set_ptrs（§8.3） |
-| **阻塞发布** | **P2** | **CUDA 无一格实测**（库已就绪，导入即 `Aborted`） | F2/F3/F5 `cuda` 共 12 格；F1 `cuda` 是真空缺 | 登录节点无 DCU：`get hyhal driver version error! / Cannot register Static Global Var, error:13`。须 sbatch 到 `xahdtest`（模板 `data/tmp/slurm/build-dcu3.sbatch`、`skills/pyqcu-env-ac9r/SKILL.md`） |
+| **阻塞发布（部分解除）** | **P1** | **`laplacian_matvec(backend='kupl')` 的 `MPI_Abort`（12-03 历史）** | 12-03 影响 F2 `kupl` 4 格 + F3 `kupl` 4 格 = **8 格**。**12-04 更新**：多 rank grid 已修并 2 rank c128 实测 `rel=6.93e-17`，F2 的 c128 多 rank 格不再因 abort 判 `缺失`。**剩余**：c64、4 rank、修复后单 rank 与 F3 eigenpair 未复测，仍按 `未验证`/`部分` | `_laplacian.py` 的 `_native_process_grid()`（12-04）；§8.3 的 L2/L3 历史 |
+| **阻塞发布（部分解除）** | **P2** | **CUDA 的 F2/F3/F5 格仍无实测**（12-03 时点是全部 CUDA 格） | F2/F3/F5 `cuda` 共 12 格；F1 `cuda` 是真空缺 | 12-04 已在计算节点跑通 dslash/solve/边界相位，但未覆盖 F2/F3/F5；F5 门面 fail-closed，§8.1 判 `缺失`。剩余按功能面补测 |
 | **阻塞发布** | **P3** | **CUDA 无 stout kernel** | F1 `cuda` **4 格**（c64/c128 × 1rank/多rank）永久 `缺失` | `cpp/cuda/qcu/{src,include,python}` 零 `stout` 命中；`pyqcu/cuda/qcu.pyx` 无绑定。需要新写 kernel + C ABI + Cython |
-| **阻塞发布** | **P4** | **边界相位的两条通道都断**：KUPL `set_ptrs[81..84]` INACTIVE；CUDA `launch_wilson_dslash()` 零调用 | F4 `kupl` 生产默认恒周期（多 rank 2 格 `部分`）、F4 `cuda` **4 格**全 `部分` | `cpp/kupl/qcu/src/backend.cpp:34`（1 行，但**须先解 G4 与 MG 粗层 30..98 冲突**）；`cpp/cuda/qcu/include/wilson_dslash.h:56` |
+| **阻塞发布（部分解除）** | **P4** | **边界相位通道（12-03 历史）**：KUPL `set_ptrs[81..84]` INACTIVE；CUDA `launch_wilson_dslash()` 零调用 | **12-04 更新**：CUDA 邻居路径 `launch_wilson_recv<T,true>` 已接通并实测（V1 c64 **t 方向** 2 rank vs 1 rank `5.2e-8`；正式单 rank `3.33e-7`），F4 `cuda` 的 c64 t 方向改判 `PASS`（x/y/z 未测，整格仍 `部分`）；`launch_wilson_dslash()` 仍无调用，但本地窗口按设计走 `HopPhase=false`。KUPL `set_ptrs` 仍 INACTIVE，多 rank 域分解仍 `部分` | `cpp/kupl/qcu/src/backend.cpp:34`（仍须先解 G4 与 MG 粗层 30..98 冲突）；`cpp/cuda/qcu/include/wilson_dslash.h:56` |
 | **影响正确性** | **P5** | `_bistabcg_batch` 多 rank 标量不归约（**静默错误**） | 生产入口 `pyqcu/cuda/_multi_gpu.py:173-179` 的多 rank 建 null 向量 | `pyqcu/torch/tools/_multigrid.py:417,480-485,432,474`（禁改文件）。实测：Allreduce=0、迭代数 `[6,202]`、`\|alpha\|` 差 55.48%（V4b/c/d） |
 | **影响正确性** | **P6** | `laplacian_eigenpairs` 的 **c64 端到端不收敛** | F3 `torch` c64 | 实测 1231 matvec、`status='not_converged'`、相对残差 1.414e-02。需查 TR-Lanczos 在 fp32 下的 `atol`/breakdown 处理（`_lanczos.py` 属禁改文件） |
 | **影响正确性** | **P7** | `laplacian_eigenpairs` 多 rank 只有 `replicated`，无域分解 | F3 的 MPI 2/4 PASS **不能读成可扩展** | `_laplacian_eigen.py` 的 `mpi_mode` 表；`_lanczos.py` 的 H 列 rank 本地 vs `beta` 全局归约口径不成比例 |
 | **影响正确性** | **P8** | `kupl` stout 的 4 条测试断言写错（`U=I` 不是 nstep≥1 的不动点） | 会让人误判 KUPL stout 有缺陷 | `test_kupl_stout.py` 的 `identity_link_fixed_point` 断言应改为「与 torch 逐位一致」或用 `rho=0` |
 | **影响正确性** | **P9** | MRHS 的 C++ 批量能力不存在（已 fail-closed，**不是 bug**） | F5 `cuda`/`kupl` 共 **8 格**永久 `缺失` | ABI 无 `_NUM_SRC_`；门面已正确拒绝（`MRHSNotSupportedError`），不会伪造批量计时 |
 | **仅缺性能** | **P10** | `block_bicgstab variant="block"` 在宽谱不收敛（`cond=1e4` 真残差 0.43 / 800 迭代） | 只影响可选变体，`variant="diagonal"` 是生产默认 | `_block_krylov.py:347`；已在 `_mrhs.py` docstring 标注 |
-| **仅缺性能** | **P11** | 全部实测都在登录节点（`login10`），无 `xahdtest` 上的规模/性能数据 | 只影响性能结论，不影响功能完整度判断 | 需 sbatch |
+| **仅缺性能** | **P11** | 12-03 时全部实测都在登录节点（`login10`）；12-04 已在 AC9R 计算节点作业内跑正确性矩阵，但**仍无规模/性能采样** | 只影响性能结论，不影响功能完整度判断 | 需专门的性能作业（warmup/repeat/中位数），不能拿 12-04 的单次 wall 当性能 |
 | **仅缺性能** | **P12** | KUPL stout 的多 rank halo 路径（`ensure_gauge_halo` 每步重建）**无多 rank 实测** | F1 `kupl` MPI 2/4 停在 `部分` | `cpp/kupl/qcu/src/lattice_stout.cpp:325`（`gauge_halo_.ready = false`）；需给 `test_kupl_stout.py` 加多 rank 分支 |
 
 ## 8.5 无法核实的格与原因
 
 | 格 | 状态 | 无法核实的原因 | 下一步 |
 |---|---|---|---|
-| F2/F3/F5 `cuda` × 全部精度 × 全部 MPI（12 格） | `阻塞` | 登录节点 `login10` 无 DCU：导入 `pyqcu.cuda.qcu` 即 `get hyhal driver version error!` → `Aborted (6)`。**未提交作业**是本轮的唯一障碍（不等于 DCU 不可用） | `sbatch` 到 `xahdtest`，模板 `data/tmp/slurm/build-dcu3.sbatch` |
+| F2/F3/F5 `cuda` × 全部精度 × 全部 MPI（12 格） | 见 §8.1 | **12-03 时点**：登录节点 `login10` 无 DCU，导入 `pyqcu.cuda.qcu` 即 `get hyhal driver version error!` → `Aborted (6)`，尚未提交作业。**12-04 更新**：CUDA 已有 dslash/solve/边界相位的实际作业证据，但这些证据只覆盖 F4 与单 RHS solve；**F2/F3/F5 的 CUDA 格未逐格实测**。F5 的 `cuda` 门面本来 fail-closed，§8.1 判 `缺失` 而非 `阻塞` | 按功能面补测；不要把 dslash/solve 的成绩外推到 F2/F3/F5 |
 | F1 `cuda` c64/c128（**4 格**） | `缺失` | 与设备无关：CUDA 侧**没有 stout kernel**（`nm -D` 零符号、源码零命中）。即使有设备也调不出来 | 写 kernel + ABI + Cython 绑定 |
-| F2/F3 `kupl` 适配器与特征向量（**8 格**：F2 4 + F3 4） | `缺失` | `laplacian_matvec(backend='kupl')` 在 `applyInitQcu` 未初始化处 `MPI_Abort`，脚本进程被 `prterun` 杀死，拿不到任何数字 | 修 §8.3 的 L2/L3 |
-| F4 `kupl` MPI 2/4（4 格） | `部分` | `test_boundary_phase.py` 第 10 行明写 "single MPI rank"；`prterun -n 2` 只是两个 rank **各自独立**跑一遍单 rank 检查（两份相同 SUMMARY），**不是域分解**。任务书旧记录的「2 rank `rel=1.78e-16`」在本轮复跑中**无法复现**（脚本无多 rank 分支） | 给脚本加多 rank 分支（相位只乘全局边界 hop，rank 内 halo 保持周期） |
+| F2/F3 `kupl` 适配器与特征向量（**8 格**：F2 4 + F3 4） | `部分`/`未验证` | **12-03 历史**：`laplacian_matvec(backend='kupl')` 在 `applyInitQcu` 未初始化处 `MPI_Abort`，拿不到数字。**12-04 更新**：多 rank grid 已修，2 rank KUPL c128 vs 1 rank gather `rel=6.93e-17`（`logs/v20261204053806.txt`）；F2 c128 多 rank 不再 `缺失`。c64/4 rank/单 rank 与 F3 eigenpair 仍未复测 | F2 见 §8.1；F3 需补 `laplacian_eigenpairs(backend='kupl')` 实测 |
+| F4 `kupl` MPI 2/4（4 格） | `部分` | **12-03 历史**：`test_boundary_phase.py` 第 10 行明写 "single MPI rank"；`prterun -n 2` 只是两个 rank **各自独立**跑单 rank 检查，**不是域分解**；任务书旧记录的「2 rank `rel=1.78e-16`」当时无法复现。**12-04 更新**：CUDA 侧的 2 rank 相位已由 V1 专项脚本实测（2 rank vs 1 rank `5.2e-8`，`logs/v202612040437.txt`），但 **KUPL 脚本仍无多 rank 分支**，KUPL 的旧 `1.78e-16` 仍未复现 ⇒ 本行 4 格保持 `部分`，不能拿 CUDA 的数字替代 KUPL 域分解判据 | 给 KUPL 脚本加多 rank 分支（相位只乘全局边界 hop，rank 内 halo 保持周期）；CUDA 侧已由 V1 覆盖 c64 |
 | F1 `kupl` MPI 2/4（4 格） | `部分` | `test_kupl_stout.py` 头部第 10 行 "single MPI rank"；`lattice_stout.cpp:325` 的每步 halo 重建**从未被多 rank 触发** | 同 P12 |
 | F2 `torch` c64 的多 rank（1 格） | `部分` | 本轮只在 `prterun -n 2` 上确认了 c64 的 `<x,Ax>` 与 `max\|y\|` **两 rank 逐位相同**，但**没在 c64 下重跑「与 complex128 参考的 `rel_err`」**；MPI 4 也没跑 | `prterun -n 4` + c64 下重算 `rel_err_vs_f64`（期望 ~1e-07 量级） |
 | F4 `kupl` 的 V1 子项 | 已知缺口 | `--baseline-library` 未提供，改动前的 `.so` 未保留，无法证明「逐位不变」 | 重建改动前 `libqcu.so` 并落盘（带 `sha256`）后重跑 V1 |
-| F4 `kupl`/`cuda` 生产激活 | 已知缺口 | KUPL `set_ptrs[81..84]` 通道 **INACTIVE**（`backend.cpp:34` 不传表）；CUDA `launch_wilson_dslash()` **全库零调用**。两边的相位都只能靠非默认路径触发 | 见 P4（须先解 MG 粗层 30..98 冲突） |
+| F4 `kupl`/`cuda` 生产激活 | **部分关闭（12-04）** | **12-03 历史**：KUPL `set_ptrs[81..84]` INACTIVE；CUDA `launch_wilson_dslash()` 全库零调用。**12-04 更新**：CUDA 的邻居路径 `launch_wilson_recv<T,true>` 已接通并实测（V1 c64 2 rank vs 1 rank `5.2e-8`；正式单 rank `3.33e-7`）；`launch_wilson_dslash()` 仍零调用，但本地窗口按设计不应施加全局相位。KUPL `set_ptrs` 仍 INACTIVE，生产激活仍只有 `KUPL_BOUNDARY_PHASE` 环境变量 | KUPL 侧见 P4（须先解 MG 粗层 30..98 冲突）；CUDA 侧已由 V1 覆盖 c64，c128/4 rank 待测 |
 
 ## 8.6 复核命令（逐格可独立重跑）
 
@@ -634,7 +702,7 @@ cd /work/home/ac9rhm6bgh/PyQCU && export OMP_NUM_THREADS=1
 python3 data/tmp/quda-pyqcu/test_precision_matrix.py
 # 单格：
 python3 data/tmp/quda-pyqcu/test_precision_matrix.py --cell kupl_laplacian_c64
-python3 data/tmp/quda-pyqcu/test_precision_matrix.py --cell kupl_adapter_c64     # 期望 FAIL: MPI_Abort
+python3 data/tmp/quda-pyqcu/test_precision_matrix.py --cell kupl_adapter_c64     # 12-03 时期望 FAIL: MPI_Abort；12-04 已修多 rank grid，结果需重跑确认
 python3 data/tmp/quda-pyqcu/test_precision_matrix.py --cell kupl_dtype_mismatch  # 期望 8.129e+158
 
 # ---- F1 ----
@@ -720,8 +788,8 @@ PROBE rank=3 localid=3 cvd="0" visible=1 device=0 pci=0000:63:00.0 Z100SM
 | **Laplacian 特征向量** | Torch | PASS | PASS | PASS | PASS | — | **16/16**，解析谱 rel ~1e-15 |
 | | KUPL | 部分 | 部分 | — | — | — | 只有转发，无专属本征求解器 |
 | | CUDA | 缺失 | 缺失 | — | — | — | 同上 |
-| **四方向边界相位** | KUPL | PASS | PASS | PASS | PASS | — | 11/12 PASS；2 rank rel 1.78e-16；**环境变量通道** |
-| | CUDA | 部分 | 部分 | — | — | — | 内核已实现（读 12 个 sign），调用侧**已补分派**，未实测 |
+| **四方向边界相位** | KUPL | PASS | PASS | PASS | 部分 | — | 单 rank 10 条 PASS（V1 缺基线、V5b GAP）；`test_boundary_phase.py` 无多 rank 分支，旧「2 rank rel 1.78e-16」未复现（§8.5）；**环境变量通道** |
+| | CUDA | 部分（c64 t 方向 PASS） | 未验证 | PASS（t） | PASS（c64 t） | — | **12-04 V1**：t 方向 phase ±1 × grid 1/2 全 PASS（2 rank vs 1 rank `5.2e-8`）；正式单 rank `3.33e-7`；x/y/z、c128、4 rank 未跑 |
 | | Torch | 缺失 | 缺失 | — | — | — | 4D dslash 无 t_boundary |
 | **MRHS** | Torch | PASS | PASS | PASS | PASS | — | `solve_mrhs` 27/27 + 2 rank 28 项 |
 | | KUPL | 缺失 | 缺失 | — | — | — | C++ 无 `num_src`，fail-closed |
@@ -755,12 +823,12 @@ PROBE rank=3 localid=3 cvd="0" visible=1 device=0 pci=0000:63:00.0 Z100SM
 
 迭代数与残差完全一致 → MPI 分域正确。
 
-### 仍未解决
+### 未解决项与 2026-12-04 已关闭项
 
 | 问题 | 状态 |
 |---|---|
-| **解向量 rel_diff = 0.73** | QUDA 解在 PyQCU 算符下残差 0.623 → 两侧算符/旋子基不同，根因未定 |
+| **解向量 rel_diff = 0.73** | **已解决（2026-12-04）**：根因是 QUDA 内核自旋基 `{γx,−γy,γz,γ5}`，需对源与解**同时**施加实正交 S；只换解的 `0.7316/0.6229` 是假阴性，**不是归一化**。变换后 `6.766e-7`（24³×64 矩阵）/`7.6e-9`（t_dir）。12-03 的「根因未定」作废 |
 | `--selftest` 在 DCU abort | `pml_ucx → libuct_cuda → DTK libcuda`；6 种方案无效；改走 `benchmark_quda_lime_mpi.py` |
 | perambulator DCU 驱动 | 同一 abort 根因 |
-| CUDA 边界相位多 rank 路径 | `launch_wilson_recv` 分派未接 |
+| CUDA 边界相位多 rank 路径 | **已解决（2026-12-04）**：`launch_wilson_recv<T,true>` 分派已接线并实测；V1 2 rank vs 1 rank `5.2e-8`，正式单 rank `3.33e-7`（`logs/v202612040437.txt`） |
 | `set_ptrs` 相位通道 | 3 处签名被截断，选择不打通（环境变量已够用） |

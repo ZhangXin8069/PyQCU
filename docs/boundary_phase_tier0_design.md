@@ -2,6 +2,12 @@
 
 只读调查产出。**未修改任何源码**（除本文件）。行号于 2026-12-04 在当前工作树逐条核对。
 
+> **2026-12-04 更新注记**：本文主体是 2026-12-02 的只读调查。此后已实测确认：
+> 正式 `quda/solve/bistabcg` 与 `quda/dslash/wilson` 的 c128/c64 全部 PASS；
+> `wilson_dslash_t_recv` 的 `negate_vals` 已由 `01f59ac0` 修复；当前 checkout 的
+> KUPL `libqcu.so` 可加载；`_lattice_info` 已支持 `t_boundary`；PyQUDA venv 已装
+> `pyquda_utils 0.10.54.post0`。下文保留 12-02 的时点证据与推断，并在对应条目后标注更新。
+
 ---
 
 ## 0. 结论摘要
@@ -10,14 +16,14 @@
 |---|---|
 | 1 | **`params` 的真实长度是 66，不是 58。** `_PARAMS_SIZE_ = 58` 是**公开 ABI 长度**（Python 侧 `int32[58]`，有效索引 `0..57`），而 C++ 内部 `host_params[_HOP_PARAMS_SIZE_]` 与 5 个 `device_params*` 全部按 `_HOP_PARAMS_SIZE_ = 58 + 8 = 66` 分配。 |
 | 2 | **`params[58]` 在设备侧不越界**，因为内核读到的是 66-int 缓冲区。但 `hop sign` 存在 `params[58..65]`，**确实越过了公开的 `int32[58]` ABI**——只有 58 个 int 的调用方（`multigrid.cu:2634`、`apply_multigrid_strict.cu:2287`）若被送进 `HopPhase=true` 内核就会越界读。当前没有这条路径（两者都写死 `HopPhase=false`），属于**潜在**缺陷而非现行 bug。 |
-| 3 | **CUDA/DCU 端边界相位已完整实现**（单 rank 快路径 + 16 个多 rank `_recv` 分派点），但 **`wilson_dslash_t_recv` 的后向分支有真实符号 bug**：`negate_vals` 被错放进 `for (c0...)` 循环体内，导致 12 个分量里 5 个（0/2/4/7/10）符号错误。 |
+| 3 | **CUDA/DCU 端边界相位已完整实现**（单 rank 快路径 + 16 个多 rank `_recv` 分派点），但 **`wilson_dslash_t_recv` 的后向分支有真实符号 bug**：`negate_vals` 被错放进 `for (c0...)` 循环体内，导致 12 个分量里 5 个（0/2/4/7/10）符号错误。**2026-12-04 更新：已由 `01f59ac0` 修复（移到 `for` 之前），CUDA 多 rank t 方向 2 rank 实测 PASS（2r vs 1r `5.24e-8–5.27e-8`）；x/y/z、c128、4 rank 未测。** |
 | 4 | **KUPL 端已实现**（`VectorView::sign`，`boundary_hop_sign()`），但唯一生效入口是环境变量 `KUPL_BOUNDARY_PHASE`；`set_ptrs[81..84]` 通道 INACTIVE。 |
 | 5 | **torch 端部分实现**：`give_wilson` / `give_hopping_plus` / `give_hopping_minus` 支持 `boundary_phase`/`t_boundary`（按 QUDA 做法乘在 link 上）；但 `give_wilson_eo` / `give_wilson_oe` **不支持**，而后者正是 `pyqcu.test` 所有 compact-parity 参考算符的入口。 |
 | 6 | **`p_t = -1` 与 QUDA `t_boundary = -1` 是同一定义**（都等价于「全局最后时间片的 `U_t` 乘 -1」，只作用时间方向、只作用全局边界）。但**不能直接拿 `pyqcu.test` 的 compact-parity 参考去比 QUDA**，因为该参考走 `give_wilson_eo/oe`，那里没有相位。 |
 
 **还有两个必须先修/先钉住才能上线测试的缺陷**（详见 D）：
 
-- **D.1 高**：`wilson_dslash_t_recv` 的 `negate_vals` 位置错（`wilson_dslash.cu:1395-1397` 在 `for` 循环体内）。修法是把 3 行搬到 `get_recv` 之后、`for` 之前。**不修就上线，`grid_t ≥ 2` 的相位测试必红。**
+- **D.1 高**：`wilson_dslash_t_recv` 的 `negate_vals` 位置错（`wilson_dslash.cu:1395-1397` 在 `for` 循环体内）。修法是把 3 行搬到 `get_recv` 之后、`for` 之前。**不修就上线，`grid_t ≥ 2` 的相位测试必红。**（2026-12-04 更新：已按此修法由 `01f59ac0` 修复；条目保留为 12-02 时点记录。）
 - **D.2 高**：`HopPhase=true` 只对 66-int 缓冲区安全；`multigrid.cu:2687-2695` 与 `apply_multigrid_strict.cu:2287/2296-2304` 只有 58 int，靠"写死 `HopPhase=false`"侥幸安全，无任何断言保护。
 
 ---
@@ -291,7 +297,7 @@ def loadGauge(gauge: LatticeGauge, gauge_param: QudaGaugeParam):
 | `torch/dslash/boundary-phase` | `torch_qcu:run_dslash_boundary_phase` | `boundary_phase` | **参考侧语义**：`p_μ=+1` 逐位一致、`p_t=-1` 变化、解析判据、`p_μ` 只动全局边界、`U` 不变。跑在所有机器上（纯 torch，无库依赖）。 |
 | `cuda/dslash/t-boundary` | `cuda_qcu:run_dslash_t_boundary` | `t_boundary` | **原生侧实现**：`QCU_BOUNDARY_PHASE` 激活、单/多 rank 一致、`U` 不变、单 rank vs 全格点参考。 |
 
-**为什么不给 KUPL 加 tag（建议，非硬性）**：`units.py:377-380` 记录本 checkout 的 KUPL `libqcu.so` 加载失败（缺 `GLIBCXX_3.4.20`）。给一个恒 `SKIP(kupl_library)` 的 tag 会把 tier-0 的"28 个 case 全绿"变成"29 个 case 里 1 个永远 skip"，收益为零。**但 `units.py:359-394` 那段"not a tier-0 case"的论证必须改写**——它的第 1 条理由（`getenv` 进程级一次、几何被缓存）已被证伪（A.3）。正确表述应是：**KUPL 相位可以在同一进程内通过 `os.environ` + 新 transaction 切换（几何每次 `applyInitQcu` 重建）；不建 tag 的理由只是本 checkout 的 KUPL 库不可用，加上 `set_ptrs[81..84]` 通道仍是 INACTIVE（G5 已知缺口）。** 建议把 KUPL 的覆盖放到 `cuda/dslash/t-boundary` 里以**可选观察键**形式给出（库不可用就不报该键），而不是新 tag。
+**为什么不给 KUPL 加 tag（建议，非硬性）**：`units.py:377-380` 记录本 checkout 的 KUPL `libqcu.so` 加载失败（缺 `GLIBCXX_3.4.20`；**2026-12-04 更新：当前库可 `ctypes.CDLL` 加载，`strings` 含 `GLIBCXX_3.4.20`，该注释已是旧记录**）。给一个恒 `SKIP(kupl_library)` 的 tag 会把 tier-0 的"28 个 case 全绿"变成"29 个 case 里 1 个永远 skip"，收益为零。**但 `units.py:359-394` 那段"not a tier-0 case"的论证必须改写**——它的第 1 条理由（`getenv` 进程级一次、几何被缓存）已被证伪（A.3）。正确表述应是：**KUPL 相位可以在同一进程内通过 `os.environ` + 新 transaction 切换（几何每次 `applyInitQcu` 重建）；不建 tag 的理由是 `set_ptrs[81..84]` 通道仍是 INACTIVE（G5 已知缺口；2026-12-04 更新：当前 KUPL 库已可加载，库不可用已不再是理由）。** 建议把 KUPL 的覆盖放到 `cuda/dslash/t-boundary` 里以**可选观察键**形式给出（库不可用就不报该键），而不是新 tag。
 
 **为什么不是 `*/dslash/boundary-phase` 两处对称加**：`cuda/` 侧的相位入口是**环境变量**，与 `torch/` 侧的 Python 参数是两条完全不同的激活路径；一个 tag 只能测一条。拆成"参考语义"+"原生实现"两个 tag，失败时能直接定位是哪一侧破了。
 
@@ -410,11 +416,16 @@ $p_t = (2k+1)\pi/L_t$ 取 $k=0$ 给出反周期基态。**这个判据的价值*
 
 ### C.3 QUDA 对照路线：三选一
 
-#### (a) `pyqcu.test` 加 quda 后端 —— **已有基础设施，但当前不可用**
+#### (a) `pyqcu.test` 加 quda 后端 —— **已有基础设施；2026-12-04 起可用**
+
+> **2026-12-04 实测**：正式 `quda/solve/bistabcg` 与 `quda/dslash/wilson` 的 c128/c64
+> 全部 PASS（c128 solve `6.51e-9`/30 it、dslash `2.15e-16`；c64 solve `4.18e-5`/16 it、
+> dslash `8.37e-7`）。AC9R 上正式 QUDA 用例直接在 batch step 运行，不套 `srun`。
+> 以下 12-02 的 probe 记录保留为时点证据。
 
 现状核实：
 
-- `pyqcu/test/quda_qcu.py`（23 KB，**untracked**）与 `pyqcu/test/_quda_child.py`（15 KB，**untracked**）已在工作树里，是本会话并行推进的产物。
+- `pyqcu/test/quda_qcu.py`（23 KB，2026-12-04：已 tracked）与 `pyqcu/test/_quda_child.py`（15 KB，2026-12-04：已 tracked）已在工作树里，是本会话并行推进的产物。
 - `policy.TIER0_RUNNERS` 当前是 **28 项**（不是 26），已包含 `quda/solve/bistabcg`（`policy.py:588`）与 `quda/dslash/wilson`（`:589`）。
 - `policy.BACKENDS = ("torch","cuda","kupl","quda")`（`:213`），`COMPUTE_BACKENDS` 仍是前三者（`:206`）。
 - **`quda_qcu.probe()` 实测结果**（本机跑过）：
@@ -426,21 +437,21 @@ $p_t = (2k+1)\pi/L_t$ 取 $k=0$ 给出反周期基态。**这个判据的价值*
   pyquda_version: 0.10.54
   ```
 
-  即 `pyquda` 装了但 `pyquda_utils` 没装，且 `_quda_child.py` 依赖 `from pyquda_utils.core import LatticeInfo`（`:185`，探测点在 `:247-250`）。
-- `_quda_child.py:138-149` 的 `_lattice_info()` **写死周期**：注释明说 "``t_boundary`` stays at its default ``+1``: PyQCU's tier-0 operator is periodic in time"。要跑 t_boundary 对照必须给它加参数。
+  即 `pyquda` 装了但 `pyquda_utils` 没装，且 `_quda_child.py` 依赖 `from pyquda_utils.core import LatticeInfo`（`:185`，探测点在 `:247-250`）。**2026-12-04 更新：PyQUDA venv（`/work/home/ac9rhm6bgh/quda-build/venv-torch`）已装 `PyQUDA-Utils 0.10.54.post0`；base miniforge 的 `python` 仍没有该模块，正式子进程继承 `sys.executable`，运行时须选对解释器。**
+- `_quda_child.py:138-149` 的 `_lattice_info()` 在 12-02 **写死周期**：注释明说 "``t_boundary`` stays at its default ``+1``: PyQCU's tier-0 operator is periodic in time"。**2026-12-04 更新：已改为 `_lattice_info(lat, t_boundary=1.0)`，并把 `t_boundary` 烘焙进 `LatticeInfo`/`QudaGaugeParam`（`_quda_child.py:192-199`、`:236-268`）。父 runner `quda_qcu.run_dslash_wilson` 仍未暴露 `t_boundary` 形参，这仍是 TODO。**
 
-**(a) 的改动清单**（若要实施）：
+**(a) 的改动清单**（12-02 设计；括号内为 2026-12-04 状态）：
 
-1. `_quda_child.py`：`_lattice_info(lat, t_boundary=1)`；`_dslash`/`_solve` 的 request 里加 `"t_boundary"`；`LatticeInfo(list(lat), t_boundary=int(...))`。
-2. `quda_qcu.py`：`run_dslash_wilson` 加 `t_boundary` 形参并写进 request。
-3. `pyqcu.test` 需要一个新的 tag（如 `quda/dslash/t-boundary`）或给现有 `cuda/dslash/t-boundary` 加 `requires=("quda_library","quda_device")` 的可选分支。
-4. 依赖 `pyquda_utils` 安装 + 可见 GPU/DCU。
+1. `_quda_child.py`：`_lattice_info(lat, t_boundary=1)`；`_dslash`/`_solve` 的 request 里加 `"t_boundary"`；`LatticeInfo(list(lat), t_boundary=int(...))`。**（已完成）**
+2. `quda_qcu.py`：`run_dslash_wilson` 加 `t_boundary` 形参并写进 request。**（未完成；父 runner 仍无此形参）**
+3. `pyqcu.test` 需要一个新的 tag（如 `quda/dslash/t-boundary`）或给现有 `cuda/dslash/t-boundary` 加 `requires=("quda_library","quda_device")` 的可选分支。**（未做；正式 QUDA 两个用例已存在，t-boundary 子用例尚未新增）**
+4. 依赖 `pyquda_utils` 安装 + 可见 GPU/DCU。**（`pyquda_utils` 已具备；设备仍需作业环境）**
 
 #### (b) 产出解/场文件 + QUDA benchmark —— **不推荐**
 
 - 需要一整套 `pyqcu.testing.quda`（不在 wheel 里，`AGENTS.md` 也要求跨后端走 `pyqcu.test`）。
 - 场文件格式协商（h5 layout、parity split 在 x 还是 t）是主要成本，且这套转换已经**在 `quda_qcu.py` 里实现过一次**（`_quda_child.py` 的 `_evenodd_merge_x` / transpose 辅助）。重写一份是重复劳动。
-- 若 (a) 的 `pyquda_utils` 缺失是长期状态，(b) 同样跑不起来（benchmark 也要 QUDA）。
+- 若 (a) 的 `pyquda_utils` 缺失是长期状态，(b) 同样跑不起来（benchmark 也要 QUDA）。**（2026-12-04：该前提已不成立，`pyquda_utils` 已装。）**
 
 #### (c) 不用 QUDA，用解析判据 —— **推荐**
 
@@ -450,20 +461,24 @@ $p_t = (2k+1)\pi/L_t$ 取 $k=0$ 给出反周期基态。**这个判据的价值*
 
 1. **语义已经钉死了，不需要 QUDA 来定**（B.3）。`p_t=-1` ≡ `t_boundary=-1`，两边都是"全局末片 `U_t` 乘 −1"。既然语义唯一，就不必为了"定语义"而引入一个有安装依赖的外部库。
 2. **P1（规范协变）与 P2（单/多 rank）都不需要外部参考**，而这两条恰好是最强的两条。QUDA 能提供的增量判据几乎没有——它只能验证"我的数对不对"，而 P4 的解析式已经给了 gamma-free 的精确锚点。
-3. **(a) 当前实测不可用**：`pyquda_utils` 未安装。把它设成 tier-0 的**必需**依赖会让新增 tag 恒 skip，等于没覆盖。
+3. **(a) 在 12-02 实测不可用**：`pyquda_utils` 未安装（**2026-12-04 更新：已安装，见 §C.3(a)**）。把它设成 tier-0 的**必需**依赖会让新增 tag 恒 skip，等于没覆盖。
 4. **(a) 与 P0/P1/P3 天然冲突**：QUDA 的相位**就是**乘在 `U` 上的（`setAntiPeriodicT()` 改 `gauge_in`）。拿一个"改 `U`"的参考去验证"必须不改 `U`"的判据，会在 P0 上直接对峙——**这正是任务书担心的"误判"**。P0 必须由 PyQCU 内部自洽性给出（dslash 前后快照），不能由 QUDA 给。
 5. QUDA 对照的真正价值在 **Clover 与 solver**，而这两者在两边的 t_boundary 上都被绕开了（B.3 第 3 坑）——纯 Wilson 的 dslash 已由 P4 精确锚定。
 
 **建议的落地路径**：
 
 - **Phase 1（必做，零外部依赖）**：加 `torch/dslash/boundary-phase` + `cuda/dslash/t-boundary` 两个 tag，判据 P0/P1/P3/P4/P5/P6/P7。`cuda/` 侧通过 `os.environ["QCU_BOUNDARY_PHASE"]` 在**新 transaction 前**设置（`QcuRuntime.operation()` 每次 `applyInitQcu` 都重算 `fill_hop_signs()`，见 `lattice_set.h:112`、`:173`，因此**不需要子进程**）。
-- **Phase 2（可选增强）**：等 `pyquda_utils` 可用后，给 `_quda_child.py` 加 `t_boundary` 参数，把 `quda/dslash/wilson` 的 `t_boundary=-1` 一路作为**交叉验证的额外观察键**（`quda_t_boundary_relative`），**不作为 gate**。理由：它依赖外部安装，而 P0/P1/P2 已经把最强的错误类别抓住了。
+- **Phase 2（可选增强）**：等 `pyquda_utils` 可用后，给 `_quda_child.py` 加 `t_boundary` 参数，把 `quda/dslash/wilson` 的 `t_boundary=-1` 一路作为**交叉验证的额外观察键**（`quda_t_boundary_relative`），**不作为 gate**。理由：它依赖外部安装，而 P0/P1/P2 已经把最强的错误类别抓住了。**（2026-12-04 更新：`pyquda_utils` 与 child 的 `t_boundary` 都已具备；只差父 runner 暴露 `t_boundary` 形参。正式 QUDA 两个用例已 PASS，可直接作为交叉验证的基础。）**
 
 ---
 
 ## D. 风险与不确定项
 
 ### D.1 【高】`wilson_dslash_t_recv` 的符号 bug 必须先修，否则新 tag 一上线就红
+
+> **2026-12-04 更新：已修复（`01f59ac0`）**。`negate_vals` 现在位于 `get_recv` 之后、
+> `for` 之前；CUDA 多 rank t 方向 2 rank 实测 PASS（2r vs 1r `5.24e-8–5.27e-8`）。
+> 下面保留 12-02 的源码推演作为历史记录。
 
 - 位置：`cpp/cuda/qcu/src/wilson_dslash.cu:1395-1397`（在 `for` 循环体内，应在 `:1393` 之前）。
 - 暴露条件：`grid_t ≥ 2` + 本 rank `coord[T]==0` + `p_t=-1`。
@@ -479,6 +494,10 @@ $p_t = (2k+1)\pi/L_t$ 取 $k=0$ 给出反周期基态。**这个判据的价值*
 - **建议**：在 `wilson_dslash.cu` 的 `HopPhase=true` 分支入口加 `static_assert(_HOP_PARAMS_SIZE_ >= _HOP_SIGN_BASE_ + _HOP_SIGN_COUNT_)` 是无效的（宏自证）；真正需要的是**给那两个 58-int 缓冲区补注释**，或者把 `launch_wilson_dslash`/`launch_wilson_recv` 的 `phase` 参数改成必须检查调用方缓冲区大小。这是**设计债，不是本任务的阻塞项**，但应在并入前记录。
 
 ### D.3 【中】`set_periodic_hop_signs()` 是死代码（零调用点）
+
+> **2026-12-04 更新**：该函数已删除；`multigrid.cu` 与
+> `apply_multigrid_strict.cu` 的 58-int 路径现在用 `hop_signs_trivial()`
+> 显式拒绝非周期 params（返回错误/抛异常），不再静默按周期算子运行。
 
 - 声明 + 实现：`boundary_phase.h:142-147`。
 - 全仓 `grep` 只命中定义处，**无任何调用**。
@@ -523,7 +542,7 @@ $p_t = (2k+1)\pi/L_t$ 取 $k=0$ 给出反周期基态。**这个判据的价值*
 本会话期间观察到（`git status`）：
 
 - 已修改：`common.py`(+333)、`kupl_qcu.py`(+324)、`torch_qcu.py`(+62)、`policy.py`(+69)、`driver.py`、`matrix.py`、`cuda_qcu.py`、`units.py`、`selfcheck.py`。
-- 未跟踪：`pyqcu/test/quda_qcu.py`、`pyqcu/test/_quda_child.py`。
+- 未跟踪：`pyqcu/test/quda_qcu.py`、`pyqcu/test/_quda_child.py`。**（2026-12-04 更新：两者均已 tracked。）**
 - `TIER0_RUNNERS` 已从 26 涨到 **28**，`selfcheck.py:833` 的硬断言已同步为 `== 28`，`selfcheck.py:1134` 的 `expected_backends` 已同步为 `{"torch": 18, "cuda": 3, "kupl": 5, "quda": 2}`。
   - **注意**：这两处在本会话期间**先红后绿**（我一开始读到的是 `== 26` / 无 quda，几轮之后变成了 `== 28` / 含 quda）。说明有一个并行 agent 正在同一工作树上推进 QUDA 后端。
 

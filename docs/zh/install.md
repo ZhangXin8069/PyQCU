@@ -92,7 +92,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.21"
+assert report["version"] == "0.1.22"
 # KUPL 是可选原生后端：装了就有 "path"，没装就只有 "error"。
 # 断言必须两者都接受，否则纯 Torch 安装会被自己的文档判失败。
 kupl = report["backends"]["kupl"]
@@ -119,7 +119,7 @@ print("self-test:", {
 import importlib.util
 import pyqcu
 
-assert pyqcu.__version__ == "0.1.21"
+assert pyqcu.__version__ == "0.1.22"
 missing = [
     name for name in
     ("api", "lattice", "tools", "torch", "solver", "cuda", "kupl")
