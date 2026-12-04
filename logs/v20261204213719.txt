@@ -310,6 +310,34 @@ repeats 5、单 rank、单 Z100SM：
 第 2 问的答案：瓶颈是 V-cycle 本身（10.5 ms/次）与粗空间维度不足，不是 coarse
 residual check 单项。
 
+### ⚠️ 判据口径更正（2026-12-05，用户指出）
+
+**MG 的首要判据是外层迭代数，不是单步耗时。** 真正的多重网格应当把外层迭代
+从 O(50) 量级降到 O(10) 量级；如果 MG 的外层迭代数和 fine-only 相当（甚至更多），
+就说明 **V-cycle 根本没起作用**，此时讨论"每次迭代更快/更慢"没有意义。
+
+按这个口径复核已测数据（8³×16、c64、dof 12,12 / 12,24 / 12,48）：
+
+| dof | MG 外层迭代 | fine-only 迭代 | 判定 |
+|---|---:|---:|---|
+| 12, 12 | 59 | 52 | **MG 更多**，V-cycle 无效 |
+| 12, 24 | 46 | 52 | 仅降 12%，远未达到 MG 应有的量级 |
+| 12, 48 | 41 | 52 | 仅降 21%，且 V-cycle 成本 4.3× |
+
+**结论**：当前 legacy MG 的 V-cycle **没有提供有效预条件**，这才是"加速存疑"
+的真正含义——不是"MG 稍慢"，而是"MG 基本没起作用"。任务的重点因此是：
+先让外层迭代数降到应有量级（诊断 V-cycle 为什么无效），再谈墙钟。
+
+待查的 V-cycle 无效原因（按优先级）：
+1. **粗层算符是否正确**：`build_schur_levels` 生成的 `hop_nn`/`hop_diag` 是否
+   对应真正的 Galerkin 投影，还是只做了简单的限制/延拓。
+2. **smoother 是否起作用**：fine 层用的是不是对当前谱有效的平滑子。
+3. **`coarse_tol_factor` / `restart` 是否让粗层解得太松**（默认 1e4、
+   restart 5，可能让粗层校正几乎为零）。
+4. **null vector 质量**：`nv_iters=2` 生成的 null vector 是否真的近零
+   （`verify_nullvecs` 的 `||S v||/||v||` 判据）。
+5. **`mg_grid` 与谱的匹配**：2×2×2×2 的分块是否把低频模切碎。
+
 ### 【已实测】粗空间扫描：迭代数降 30%，墙钟涨 2.3 倍（作业 74867795）
 
 同一 8³×16 配置，只改 `--dof`：
@@ -339,6 +367,35 @@ fine-only 基线：**52 迭代、13.31 ms**、每迭代 0.256 ms。
 
 接下来若要 MG 真正加速，必须改**算法**（compressed/matrix-free coarse operator、
 更好的 smoother、或降低 coarse residual check 频率），而不是继续调 dof。
+
+### 【最高优先】V-cycle 只触发一次：精确诊断（2026-12-05 未完成）
+
+**已修复的真实缺陷**：`lattice_clover_multigrid.h:612` 的类成员 `num_restart`
+只有 `= 0`，**从未从 params 读取**，导致
+`can_correct = num_levels > 1 && num_restart > 0` 恒为 false。
+已在 `parse_params()`（`:2878`）补上读取，重编后 `printf` 确认
+**`Levels: 2, Restart: 7`**（库 `301a0813…`）。
+
+**但 `n_vcycles` 仍恒为 1**（59 次外层迭代、`--restart` 取 1/2/5/7/10/20 都一样）。
+已排除：
+- `_MG_USE_DEFLATE_` 默认 0 → 那 1 次不是 deflation。
+- `mixed_precision = false`（粗层/细层 dtype 相同）→ 走 `run_bicgstab_l()`
+  （`:4270`），不是 `run_mixed()`（`:4649`）。
+- `run_bicgstab_l` 里 `L = 2`、`since_correction += block_L`、
+  触发条件 `since_correction >= num_restart`（`:4538`）——按 59 次迭代、L=2、
+  restart=7 应触发约 7 次。
+- `continue`（`:4535`）只在 `cycle_bad`（breakdown）时走，看起来应能到 4538。
+
+**下一步（必须做，不能靠读代码猜）**：
+1. 在 `:4538` 条件前加一行诊断：
+   `printf("VC_GATE can=%d since=%d nr=%d rn=%g bnorm=%g atol=%g\n", ...)`
+2. 一次全量重编（约 15 min），在 8³×16 上跑 `--restart 7`，看每轮的
+   `since`/`nr` 实际值。
+3. 若 `since` 不增长，则 `block_L` 实际很小或该分支未进入；若 `nr` 为 0，
+   说明 `parse_params` 之后被覆写（查 `levels` 循环是否改了成员）。
+4. 定位后修 V-cycle 触发，再用**外层迭代数**判据重测 E 扫描。
+
+**在此之前，任何关于 MG 加速的结论都不成立。**
 
 ### MG1 — 基准与口径（先做，否则后面全是空话）
 
@@ -381,7 +438,16 @@ fine-only 基线：**52 迭代、13.31 ms**、每迭代 0.256 ms。
    给出完整的 fine-only vs MG 对照表，**包括 MG 更慢的结果**。
 2. 若更慢，瓶颈是 coarse residual check（约 30 ms/次）、setup 成本、还是粗空间
    维度不足？用分解数据回答，不要只给结论。
-3. 【已实测，2026-12-05】**在 16 GiB DCU 上，L24x64 的 MG setup 装不下。**
+3. **OOM 的正解是多 rank 分域（用户指出）。** `applyCloverMultigridQcu` 本身
+   支持 MPI：C++ 层有 coarse halo 交换（`exchange_coarse_halo_typed`、
+   `multigrid_coarse_dslash_wide_halo_region`）。每个 rank 只持本地 slab，
+   stencil 内存降为 1/(grid 乘积)。1 rank 装不下的格点应当直接上多 rank，
+   而不是判"不可行"。
+   多 rank 脚本：`data/tmp/mg-real/mg_mpi.py`（用 `QcuRuntime.from_lattice`
+   传**本地**格点 + `grid`），作业 `mg-mpi-l24`。
+
+3b. 【已实测，2026-12-05 单 rank 记录】**在 16 GiB DCU 上，L24x64 的
+   单 rank MG setup 装不下。**
    证据（作业 74866958 / 74867202 / 74867379）：
 
    - fine-only 基线：`solve_case.py --backend cuda`，18 迭代、
@@ -424,6 +490,16 @@ fine-only 基线：**52 迭代、13.31 ms**、每迭代 0.256 ms。
   t 反周期下不适用并记录），不能绕过守卫。
 - 粗层/局部窗口的 wrap **不是全局 wrap**，必须保持周期；只有 fine 层感知
   t 反周期。这一点要在实现里写清楚，否则会算错算符。
+
+## 1b. 发布门工具自装（2026-12-05）
+
+`~/miniforge3` 缺 `twine`/`sphinx` 时**直接装**，不要报"缺装"就跳过：
+
+```bash
+~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser
+```
+
+装完后 `release_check --offline` 应达到 13/13（此前 10/10 + 3 SKIP 的组合）。
 
 ## 2. 硬性约束（每次派发都必须原文带上）
 
