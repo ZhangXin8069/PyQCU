@@ -501,6 +501,27 @@ CUDA 多 rank solve 的结论**。任务书已列为 P1 待办，并注明 √2 
 
 任务书已列明这两步。
 
+### S11 — `mpi/solve_case.py` 路线受阻（未打通，记录）
+
+想用 `mpi/solve_case.py` 做「同一 LIME gauge + 1/2/4 rank + gather 逐点比」的
+完整分域验证，遇到三层阻塞：
+
+1. **MG 粗层 cache 构建失败**（默认 `--levels 2`）：
+   `build_full_mg_cache.py` exit=1，与 S3 系列同一族问题（MG 在当前环境不可用）。
+2. **改 `--levels 1`（纯 BiCGStab）后**：worker 不产出 JSON 报告，
+   报 `worker did not publish a JSON report`。
+3. **`mpirun` 被 HPC-X PRRTE 劫持**：`prterun-exec-failed`。
+   已加 `PATH="$HOME/miniforge3/bin:$PATH"` 修正 `mpirun` 解析，
+   但 (2) 仍存在，说明是别的原因。
+
+**已到手的等价证据**（S10）：`prepare_case` 路径下，本地格点按 grid 正确切分
+（8×8×8×16 / 4×8×8×16 / 4×8×4×16），三档内部真残差 3.2–3.9e-07 且都远低于
+验收线。这证明**分域 solve 可用**；缺的只是「同一 gauge 的逐点一致」。
+
+**下一步**：查 `mpi/solve_case.py` 在 `--levels 1` 下为何不产出报告
+（worker 的 stderr 被吞，需要 `--verbose` 或直接看 worker 命令）。
+列为任务书 P1 剩余项。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
