@@ -1519,8 +1519,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## kupl-matrix-cells-20261204 - stage - 2026-12-04 16:59:19 +0800
 - 主任务: KUPL F1/F2/F3 矩阵格补测（stout 多 rank、Laplacian 单 rank、eigenpairs c64/c128）
 - 日志文件: logs/v202612041659.txt
-- 文件大小: 5800 bytes
+- 文件大小: 7216 bytes
 - 触发原因: 阶段成果
-- 关键内容: KUPL stout np1/2/4 × c64/c128 全 PASS 且多 rank 逐位 0.0；KUPL Laplacian 单 rank c64/c128 复测 OK；KUPL eigenpairs c64/c128 56 步收敛；P6 定性为 c64 atol 选择问题；c64 MRHS 经 c128 独立重算 8.3e-7–9.6e-7
+- 关键内容: KUPL stout np1/2/4 × c64/c128 全 PASS 且多 rank 逐位 0.0；KUPL Laplacian 单 rank c64/c128 复测 OK；KUPL eigenpairs c64/c128 56 步收敛；P6 定性为 c64 atol 选择问题；c64 MRHS 经 c128 独立重算 8.3e-7–9.6e-7；最终 perambulator QCU vs QUDA 1/2/4 rank 均 rel=1.79e-11（t_boundary=-1、stout 10 步、[16,16,16,32]）
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress

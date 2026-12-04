@@ -94,6 +94,27 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
   精度；证明 c64 的块 Krylov 不是“只在自报口径里收敛”。
 - 作业 74855022（1 task / 2 CPU / 1 DCU，Elapsed < 1 min）。
 
+## S6 — 最终 perambulator：QCU vs QUDA 1/2/4 rank（独立复核）
+
+对并行会话在 `peramb-direct-src` 工作树产出的 `[16,16,16,32]` perambulator
+（已固化到 `data/tmp/peramb-1632-full/`；`ne=1`、`sources=[0]`、`mass=0.2334`、
+`csw=1.140825606017`、`t_boundary=-1`、stout 10 步 `rho=0.12 dir_ignore=3`、
+c128、随机场 seed 2026 sigma 0.12）做逐元素离线比较：
+
+| ranks | grid | QCU residual (it) | QUDA residual (it) | peramb rel | max\|Δ\| |
+|---|---|---|---|---|---|
+| 1 | 1,1,1,1 | 8.624e-10 (75) | 3.240e-10 (39) | 1.7903e-11 | 2.603e-11 |
+| 2 | 2,1,1,1 | 8.624e-10 (75) | 3.242e-10 (39) | 1.7900e-11 | 2.603e-11 |
+| 4 | 2,1,2,1 | 8.624e-10 (75) | 3.363e-10 (39) | 1.7902e-11 | 2.603e-11 |
+
+- 三个 rank 数的 rel 都在 1.79e-11 量级、彼此差 <1%，且远小于两侧的求解残差
+  （收缩把高频误差投掉）。
+- 覆盖任务书最终实测的关键条件：`[16,16,16,32]`、随机场、1/2/4 rank、
+  完整 stout + 反周期 + perambulator 收缩；QUDA 驱动的源/解按已验证的 S
+  约定旋转后，两侧物理 perambulator 逐元素一致。
+- 证据：`data/tmp/peramb-1632-full/{qcu,quda}_{1r,2r,4r}.{npy,json}`
+  （`peramb-direct-src` 工作树 17:18–17:24 的运行产出，已复制固化）。
+
 ## 资源核算
 
 | 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
@@ -106,3 +127,5 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
 - 作业结束后 `squeue -u $USER` 为空。
 - 登录节点的 4 个精度矩阵 cell 为 `OMP_NUM_THREADS=1` 的短命令（每个 ≤1.5 s）。
 - 本会话在 16:5x 与其它续跑会话共享队列，提交前均检查 ≤1 个在跑作业。
+- S6 的 1/2/4 rank perambulator 比较是离线 numpy，无新作业；运行由并行会话的
+  perambulator 矩阵作业产出。
