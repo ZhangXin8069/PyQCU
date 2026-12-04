@@ -313,6 +313,40 @@ V-cycle correction rejected and rolled back:
 **验收判据**：`corrections_accepted` 必须 > 0 且持续增长，`n_vcycles` 接近
 `iterations / num_restart`；否则 MG 未生效。
 
+### S3i — breakdown 修复尝试失败（已回滚，记录确切状态）
+
+按 S3h 的分析，在 `acceptable` 判定处加了一层保护：当
+`!levels[1].has_solution && !isfinite(post_correction_norm2)` 时判为
+"粗层求解失败"，回滚但**不**把 `corrections_enabled` 置 false。
+
+编译（库 `23943011…`）后实测：
+
+```
+FINAL STOP: reason=full_residual_gate_failed converged=false
+  correction_attempts=1 corrections_accepted=0 corrections_rejected=1
+```
+
+**`corrections_rejected` 仍是 1**，说明新分支没命中——即
+`levels[1].has_solution` 为 true（未被视为 breakdown），或
+`post_correction_norm2` 是有限值。
+
+而日志里确实有 `1: fused coarse solve breakdown; correction dropped`，
+两者矛盾，说明 `has_solution` 在 `v_cycle(1, ...)` 返回后被别的路径覆写，
+或 breakdown 发生在更深层而非 `lev=1` 的 `has_solution`。
+
+**该修复已回滚**（`git checkout`），因为它未通过验证，不应留在树里。
+
+**保留的净收益**（已验证）：
+1. `num_restart` 现在真的从 `_MG_LEVEL1_NUM_RESTART_` 读取（`printf` 确认
+   `Restart: 7`）。
+2. `PYQCU_MG_VC_GATE=1` 诊断钩子就位。
+3. 定位到 `coarse_solve_fused` 的 breakdown 路径（`:1098`）、调用方
+   `:3853`、接受/拒绝判定 `:5119`、永久关闭 `:5131`——全部有行号。
+
+**下一步（精确）**：在 `:3853` 前后打印
+`lev / has_solution / breakdown 值`，以及 `v_cycle(1,...)` 的返回值，
+确认为何 `has_solution` 与日志不一致。这需要再一次全量编译（约 17 min）。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
