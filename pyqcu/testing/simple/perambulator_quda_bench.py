@@ -375,11 +375,21 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             vector = torch.from_numpy(
                 np.ascontiguousarray(eigen_local[local_t, eigen]).astype(
                     np.complex128, copy=False)).to("cuda")
-            # v[slot].data is [q, t, z, y, xh, field_spin, Nc]: slot a carries
-            # the eigenvector in spin component a on this time slice.
-            for spin in range(ns):
-                v[spin].data[:, local_t, :, :, :, spin, :] = vector
-            del vector
+            # Rotate the *source* into the QUDA basis (S e_slot); the solution
+            # is rotated back with S^T below.  This is the path verified
+            # in-process against the torch solve (1.3e-10); the old
+            # unit-spin-source combination measured 2.5e-1 off on this clover
+            # operator.
+            spin_basis = np.asarray(
+                case._SPIN_BASIS, dtype=np.complex128) / np.sqrt(2.0)
+            spin_basis_t = torch.from_numpy(spin_basis).to("cuda")
+            # v[slot].data is [q, t, z, y, xh, field_spin, Nc]: physical
+            # p-source e_slot has q-basis image S e_slot.
+            for slot in range(ns):
+                for field_spin in range(ns):
+                    v[slot].data[:, local_t, :, :, :, field_spin, :] = \
+                        spin_basis_t[field_spin, slot] * vector
+            del vector, spin_basis_t
 
             torch.cuda.synchronize()
             start = time.perf_counter()
@@ -403,27 +413,16 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 float(torch.sum(torch.abs(v[i].data - check[i].data) ** 2))
                 for i in range(ns)))
 
-            # QUDA works in its own spin basis; rotate each RHS solution back
-            # to the PyQCU basis with S^T (field-spin axis) and combine the RHS
-            # axis with S[:, j], exactly as perambulator_case.run_quda.  Without
-            # this the two perambulators are expressed in different bases.
-            spin_basis = np.asarray(
-                case._SPIN_BASIS, dtype=np.complex128) / np.sqrt(2.0)
-            rotated = np.empty(
-                (ns, 2, lz, ly, lx // 2, ns, 3), dtype=np.complex128)
-            for rhs in range(ns):
-                data = solution[rhs].data.reshape(
+            # The RHS was already rotated into the QUDA basis, so each
+            # solution[slot] is the physical p-source e_slot's solution in the
+            # q basis.  Rotate the field-spin axis back with S^T; no cross-slot
+            # combination (i = field spin, j = slot).
+            for slot in range(ns):
+                data = solution[slot].data.reshape(
                     2, lt, lz, ly, lx // 2, ns, 3)
                 block = np.asarray(data[:, local_t].cpu().numpy())
-                rotated[rhs] = np.einsum(
-                    "im,...mn->...in", spin_basis.conj().T, block)
-            for slot in range(ns):
-                combined = np.zeros_like(rotated[0])
-                for rhs in range(ns):
-                    combined += spin_basis[rhs, slot] * rotated[rhs]
-                # i = field spin, j = slot.
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
-                    combined
+                    np.einsum("im,...mn->...in", spin_basis.conj().T, block)
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),

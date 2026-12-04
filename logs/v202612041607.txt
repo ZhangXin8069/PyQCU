@@ -4,7 +4,7 @@
 批次: peramb-rankmap-d7-20261204
 主任务: perambulator 4-rank 一致性根因修复、四方向边界相位矩阵收尾、qcu/quda 解级差异定位
 触发原因: 阶段成果
-摘要: rank 映射 x-fastest 改为 t-fastest，4-rank qcu/quda 与 1-rank 从 4.5e-3/3.9e-3 收敛到 2.4e-15/2.7e-15；KUPL/CUDA 相位矩阵全 PASS；保存解的 0.42 真残差是写盘损坏假象（saved-vs-raw 24.7%，内存组合残差 4.1e-11）；修复 t 无关的 x 奇偶映射
+摘要: rank 映射 x-fastest 改为 t-fastest，4-rank qcu/quda 与 1-rank 从 4.5e-3/3.9e-3 收敛到 2.4e-15/2.7e-15；KUPL/CUDA 相位矩阵全 PASS；保存解 0.42 真残差是写盘损坏假象；修复 t 无关的 x 奇偶映射；QUDA 源/解改为直接 S 旋转（旧组合偏 2.5e-1），t=1 端到端从 1.42 降到 6.56e-3
 Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/peramb-rankmap-fix
 
 ## 关键日志
@@ -67,6 +67,25 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/peramb-rankmap-fix
   本地 t 与全局 t 奇偶一致（所有本地 t 长度为偶数）。
 - 验证（纯 CPU）：t=0..3 的奇偶放置与往返全 OK；t=0/t=1 展开差异 `max|diff|=4.63`，
   证明旧公式在奇数 t 错误。
+
+### S5 — QUDA 源/解的自旋策略（旧组合的真实缺陷 + 直接旋转修复）
+- 旧策略：4 个 q 基单位自旋源 + `x_j = sum_m S[m,j] S^T y_m`。并行会话在
+  作业 74852066/74852136 的进程内验证中发现该组合在本 clover 算符上偏
+  **2.5e-1**；直接“旋转源 S e_slot + 解后 S^T 回旋”与 torch 解一致到 **1.3e-10**。
+- 旧策略的端到端症状（作业 74852496，[8,8,8,16]，`--sources 1`）：
+  qcu t=1 对角 0.9656/0.9647/0.9647/0.9653，QUDA t=1 对角≈0、非对角 0.677–0.683，
+  `P_quda(t=1) = S · P_qcu(t=1)` rel **1.13e-2**。t=0 的 `tol10_*` 两侧都对角主导
+  （rel 8.64e-3），说明问题只在 t≠0 时暴露、但根因是组合策略本身。
+- 修复（并行会话写入工作区）：`v.data[slot, ..., field_spin, :] =
+  S[field_spin, slot] * vector`，解后 `solution_stack[..., slot] =
+  S^T · solution.data[slot]`；`perambulator_quda_bench.py` 同样处理。不再做跨 slot 组合。
+- 端到端复核（作业 74853183，同配置、新代码）：
+  - qcu t=1 vs quda t=1 rel **6.56e-3**（旧代码 1.42）；
+  - qcu diag 0.9656/0.9647/0.9647/0.9653，quda diag 0.9606/0.9620/0.9613/0.9614，
+    两侧都是物理的对角主导。
+- 结论：S 旋转错位已解决；剩余 ~6.6e-3（8^3，tol=1e-8）与 t=0 的 8.6e-3 同量级，
+  属于求解器容差/条件数，不再是自旋基或源构造错误。16^3 t=0 的 qcu-vs-quda
+  需用新代码复测（旧 1.94e-3 是旧组合下的数）。
 
 ## 验证与证据
 - 作业与资源（`sacct`）：

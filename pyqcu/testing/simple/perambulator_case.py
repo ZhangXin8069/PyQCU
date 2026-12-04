@@ -661,12 +661,27 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             vector = torch.from_numpy(
                 np.ascontiguousarray(eigen_local[local_t, eigen]).astype(
                     np.complex128, copy=False)).to("cuda")
-            for spin in range(ns):
-                # Layout [L5, q, t, z, y, x/2, Ns, Nc]: RHS ``spin`` has one
-                # non-zero spin component, matching the reference's four-spin
-                # MultiLatticeFermion.
-                v.data[spin, :, local_t, :, :, :, spin, :] = vector
-            del vector
+            # **Rotate the source, not the solution.**  ``gpaths``/``peramb-
+            # both-sides`` verified in-process that feeding ``S b_p`` and
+            # rotating the result back with ``S^T`` solves the PyQCU operator
+            # (residual 1.3e-10 against the torch solve).  The old strategy --
+            # solve four q-basis unit-spin sources and combine them with
+            # ``S[m, j] S^T y_m`` -- is algebraically equivalent but measured
+            # 2.5e-1 off on this clover operator (jobs 74852066/74852136):
+            # the sum reproduces the direct solve only for slot 0's own unit
+            # source, not for the physical four-spin RHS.  Keep the direct
+            # path; it is the one with independent evidence.
+            spin_basis = np.asarray(_SPIN_BASIS, dtype=np.complex128) / np.sqrt(
+                2.0)
+            spin_basis_t = torch.from_numpy(spin_basis).to("cuda")
+            for slot in range(ns):
+                for field_spin in range(ns):
+                    # Layout [L5, q, t, z, y, x/2, Ns, Nc]; the q-basis image
+                    # of the p-basis unit source e_slot is S e_slot, i.e.
+                    # component ``field_spin`` carries S[field_spin, slot].
+                    v.data[slot, :, local_t, :, :, :, field_spin, :] = \
+                        spin_basis_t[field_spin, slot] * vector
+            del vector, spin_basis_t
             if args.save_solutions is not None and eigen == 0:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
@@ -695,34 +710,23 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             del diff
 
             # ``solution.data[slot]`` is the full four-component solution of
-            # RHS ``slot`` in the QUDA spin basis.  The reference source is the
-            # PyQCU-basis unit source e_j; its QUDA-basis image is S e_j, so
-            # the physical solution is
-            #     x_p[j] = S^T sum_m S[m, j] y_q[m].
-            # Rotate each y_q[m] by S^T (field-spin axis) and combine the L5
-            # axis with S[:, j].  Omitting this left the QUDA perambulator in a
-            # different spin basis (and, with the old L5=1 source, rank one).
-            spin_basis = np.asarray(_SPIN_BASIS, dtype=np.complex128) / np.sqrt(2.0)
-            rotated = np.empty(
-                (ns, 2, lz, ly, lx // 2, ns, 3), dtype=np.complex128)
+            # the already-rotated RHS ``slot`` (source S e_slot).  The physical
+            # PyQCU-basis solution is therefore just S^T acting on the field
+            # spin axis; no cross-slot combination is needed.  This is the
+            # path independently checked in-process against the torch solve
+            # (1.3e-10), unlike the old unit-source combination.
             if args.save_solutions is not None and eigen == 0:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
                     args.save_solutions / ("quda_solfull_t%d.npy" % int(source_t)),
                     np.asarray(solution.data.cpu().numpy()))
-            for rhs in range(ns):
-                data = solution.data[rhs].reshape(2, lt, lz, ly, lx // 2, ns, 3)
-                block = np.asarray(data[:, local_t].cpu().numpy())
-                # block is [q, z, y, xh, field_spin, Nc]; the spin axis is the
-                # second-to-last one, so name both trailing axes explicitly.
-                rotated[rhs] = np.einsum(
-                    "im,...mn->...in", spin_basis.conj().T, block)
             for slot in range(ns):
-                combined = np.zeros_like(rotated[0])
-                for rhs in range(ns):
-                    combined += spin_basis[rhs, slot] * rotated[rhs]
+                data = solution.data[slot].reshape(2, lt, lz, ly, lx // 2, ns, 3)
+                block = np.asarray(data[:, local_t].cpu().numpy())
+                # block is [q, z, y, xh, field_spin, Nc]; rotate the
+                # second-to-last (field-spin) axis back to the PyQCU basis.
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
-                    combined
+                    np.einsum("im,...mn->...in", spin_basis.conj().T, block)
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
