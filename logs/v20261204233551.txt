@@ -100,6 +100,41 @@ t-split 下的探针（rel 5.25e-08），以及 1 rank 的五方向矩阵（25 �
 两端的差异量级不同（CUDA 0.25–0.66、KUPL 0.35–0.95）是格点与源不同的结果，
 **不可横向比较**；可比较的判据是"每档都与周期不同"这一性质。
 
+### S5 — 奇偶（MATPC）MRHS：M1 + M2 完成
+
+`MRHSControl` 新增 `parity_preconditioned`；`solve_mrhs` 支持奇偶路径：
+
+```
+S_o = D_oo - D_oe D_ee^{-1} D_eo      # 奇序 Schur 补，压缩半格
+b'_o = b_o - D_oe D_ee^{-1} b_e
+x_e = D_ee^{-1}(b_e - D_eo x_o)       # 回代恢复偶半
+```
+
+关键约定：**报出的残差永远在全格算符上重算**。Schur 残差是预条件量，
+用它报收敛会高估精度。
+
+能力位 `parity_preconditioned` 加入 `MRHSBackendCapabilities`：
+`torch=True`、`cuda=False`、`kupl=False`。向原生后端请求奇偶路径会抛
+`MRHSNotSupportedError`，**不会**静默退回全场求解。奇偶路径还要求
+`convergence_policy='per_rhs'`（锁定后的 RHS 被冻结，joint 停机表达不了）。
+
+实测（4⁴×8、c128、clover csw=1.16、B=4，作业 74866309）：
+
+| 路径 | 状态 | 迭代 | 独立全格真残差 |
+|---|---|---|---|
+| 满算子 | CONVERGED | 88 / 92 / 88 / 89 | 4.40e-11 / 1.97e-11 / 7.73e-11 / 8.82e-11 |
+| **奇偶（MATPC）** | **CONVERGED** | **45 / 45 / 45 / 45** | 6.61e-11 / 5.92e-11 / 7.53e-11 / 6.79e-11 |
+
+两条路径解的相对差 **4.887e-10**（同一物理系统的两种解法互证）。奇偶路径
+迭代数约为满算子的一半，符合 MatPC 预条件预期。
+
+**多 rank 限制（必须写明）**：作业 74866449 在 1/2/4 rank 下都收敛，且各 rank
+数值完全相同（同一个 4.887e-10），但**每个 rank 跑的都是全格副本**，没有做
+域分解。因此这一点只证明"多进程环境下结果不依赖 rank 数"，**不构成分布式
+奇偶 MRHS 的证据**。真正的分域奇偶 MRHS 需要在 `matvec_parity` 上接 MPI halo
+（`support_parity=True` 已有 eo/oe 的 halo 交换，但批量 Schur 路径尚未在多 rank
+分域下验证），列为 M3/M4 的前置任务。
+
 ## 验证与证据
 - 测试/检查：`make.sh SUCCESS`、`build-nv.sh SUCCESS`（库 `f217fcb7…`）、
   三档 Laplacian（两端各四档）、CUDA tier-0 三用例、`git diff --check`。
