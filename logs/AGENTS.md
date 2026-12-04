@@ -1693,7 +1693,7 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 日志文件: logs/v20261204213719.txt
 - 文件大小: 14109 bytes
 - 触发原因: 任务书
-- 关键内容: Lap 多 rank 现有证据与正式端口不调原生 Lap 的原因（MPI_ABORT）；表驱动相位 set_ptrs[100] 收尾项；三端带奇偶的 qcu-mrhs（M1-M5）与真实组态（L24/L32/L48 LIME + stout + t 反周期）上的三端奇偶 multigrid（MG1-MG4，含「现有 MG 全部慢于 fine-only」的 E12 证据与必须回答的加速问题）；P0/P1/P2 优先级与验收清单
+- 关键内容: Lap 多 rank 现有证据与正式端口不调原生 Lap 的原因（MPI_ABORT）；表驱动相位 set_ptrs[100] 收尾项；三端带奇偶的 qcu-mrhs（M1-M5，含「单源本就奇偶、只缺批量」的前提更正）与真实组态（L24/L32/L48 LIME + stout + t 反周期）上的三端奇偶 multigrid（MG1-MG4，含「现有 MG 全部慢于 fine-only」的 E12 证据与必须回答的加速问题）；P0/P1/P2 优先级与验收清单
 - 验证: path, size, required sections, conflict markers
 - 批次状态: planned
 ## table-driven-phase-20261204 - general - 2026-12-04 22:37:56 +0800

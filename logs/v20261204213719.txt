@@ -72,6 +72,24 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
 - perambulator 目前的四自旋 MRHS 在 **torch 后端**上跑；QUDA 侧是四个独立
   `dirac.invert`（`invertMultiSrc` 对满旋量 RHS 不等价，见 skill）。
 
+### ⚠️ 前提更正（2026-12-05 00:05，实测后）
+
+**三端的单源 clover 求解器本来就是奇偶（MATPC）实现**，不是"缺奇偶"：
+
+- KUPL `lattice_solver.cpp::solve_clover`：`prepare_clover_schur` →
+  `solve_compact_bistabcg(apply_schur)` → `reconstruct_clover_schur`，
+  在压缩半格上解 `S_o = D_oo - D_oe D_ee^{-1} D_eo`。
+- CUDA `lattice_clover_bistabcg.h`：同样是 Schur 系统
+  （`argv[_ATOL_]` 的注释写明 "relative tolerance for the Schur-system solve"）。
+- torch：`operator.matvec_parity` / `give_b_parity` / `give_x_e` 已提供同一套。
+
+因此本项真正缺的只是**批量（MRHS）**这一维，而不是奇偶。M1–M5 的表述按此理解：
+"带奇偶的 qcu-mrhs" = 把**已有的奇偶单源求解**扩展到**块**，三端接口一致。
+
+torch 侧已完成（`MRHSControl.parity_preconditioned`，见
+`logs/v20261204233551.txt` S5）：4⁴×8、c128、clover、B=4 实测满算子
+88–92 迭代 vs 奇偶 45 迭代，两解相对差 4.887e-10。
+
 ### 目标：三端全功能、带奇偶处理的 qcu-mrhs
 
 要求 **torch / KUPL / CUDA(DCU) 三端**都支持，且**必须带奇偶（even-odd /
