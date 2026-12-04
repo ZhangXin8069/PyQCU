@@ -285,6 +285,31 @@ applyCloverBistabCgMultiSrcQcu(
 因此本项**不是"把已有 MG 跑起来"**，而是**判断它到底能不能加速、并把不能加速的
 原因量化**。禁止把"跑通且残差达标"报告成"加速实现"。
 
+### 【已实测】MG 在小格点上比 fine-only 慢 2.30 倍（作业 74867702）
+
+8³×16、c64、mass 0.1、csw 1.16、同一随机源、同一 `atol=1e-6`、warmup 1 +
+repeats 5、单 rank、单 Z100SM：
+
+| 求解器 | 迭代 | 墙钟中位 | 每迭代 | 峰值分配 |
+|---|---:|---:|---:|---:|
+| fine-only `applyCloverBistabCgQcu` | **52** | **13.31 ms** | 0.256 ms | 22.8 MB |
+| legacy MG `applyCloverMultigridQcu`（dof 12,12）| **59** | **30.64 ms** | 0.519 ms | 185.9 MB |
+
+- **墙钟慢 2.30×，迭代数还多 13%**（59 vs 52）。
+- `profile_ms` 给出根因：`fine_iter` 13.1 ms、**`vcycle` 10.5 ms**。也就是说
+  一次 V-cycle ≈ 41 次 fine 迭代的成本，而它只把外层迭代从 52 变成 59
+  ——**没有降下来**。
+- 均 PASS，真残差 3.82e-07（fine）与 2.79e-07（MG），都远低于验收线
+  2.4414e-4。所以这是**性能**结论，不是正确性缺陷。
+
+这与 `cpp/cuda/qcu/AGENTS.md` 里 E12 生产筛查的结论一致（V100 上 fine-only
+0.365 s、各 MG 变体 0.402–1.366 s），只是本机更极端：粗空间只有
+`dof = 12,12`，比 E12 还小。
+
+**任务书 MG4 第 1 问（"MG 是否在任何配置上快于 fine-only"）在本机目前是"否"。**
+第 2 问的答案：瓶颈是 V-cycle 本身（10.5 ms/次）与粗空间维度不足，不是 coarse
+residual check 单项。
+
 ### MG1 — 基准与口径（先做，否则后面全是空话）
 
 1. 固定 fine-only 基线：同一组态、同 mass/csw、同 `atol`、同源、同 rank×thread、
