@@ -1050,20 +1050,59 @@ def _hip_device_uuid(device_index: int) -> str | None:
     return None
 
 
+def _rocm_smi_unique_id(device_index: int) -> str | None:
+    """Read the card's real unique id from ROCm SMI.
+
+    The DTK HIP runtime returns the placeholder ``hip:XX`` from
+    ``hipDeviceGetUuid`` and torch 2.1.0 exposes the same placeholder, while
+    ``rocm-smi --showuniqueid`` returns the board id that QUDA also reports
+    (``TC...``).  Parse only the JSON form; any failure returns ``None``.
+    """
+    import json
+    import subprocess
+
+    try:
+        completed = subprocess.run(
+            ["rocm-smi", "--showuniqueid", "--json"],
+            capture_output=True, text=True, check=False, timeout=15)
+        if completed.returncode != 0:
+            return None
+        payload = json.loads(completed.stdout)
+    except Exception:  # noqa: BLE001 - provenance fallback must not raise
+        return None
+    if not isinstance(payload, dict):
+        return None
+    item = payload.get(f"card{int(device_index)}")
+    if not isinstance(item, dict):
+        return None
+    value = item.get("Unique ID")
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.lower() in ("", "n/a", "na", "none", "unknown", "0", "0x0"):
+        return None
+    return text
+
+
 def _device_record(torch: Any, device: Any) -> dict[str, Any]:
     properties = torch.cuda.get_device_properties(device)
     torch_uuid = getattr(properties, "uuid", None)
     uuid = None if torch_uuid is None else str(torch_uuid).strip()
-    if uuid in ("", "00000000-0000-0000-0000-000000000000"):
+    if uuid in ("", "00000000-0000-0000-0000-000000000000", "hip:XX", "XX"):
         uuid = None
     uuid_source = "torch"
     if uuid is None:
+        uuid = _rocm_smi_unique_id(int(device.index))
+        uuid_source = "rocm-smi"
+    if uuid is None:
         uuid = _hip_device_uuid(int(device.index))
         uuid_source = "hip"
+        if uuid in ("hip:XX", "hip:0000000000000000"):
+            uuid = None
     if uuid is None:
         raise RuntimeError(
-            "neither PyTorch nor HIP exposed a device UUID; refusing to omit "
-            "required GPU provenance")
+            "neither PyTorch, ROCm SMI nor HIP exposed a device UUID; refusing "
+            "to omit required GPU provenance")
     return {
         "index": int(device.index),
         "string": str(device),

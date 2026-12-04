@@ -93,10 +93,18 @@ def load_lime():
 # Geometry (must agree with benchmark_quda_lime_mpi._local_bounds)
 # ---------------------------------------------------------------------------
 def grid_coord(grid: Sequence[int], rank: int) -> tuple[int, int, int, int]:
-    return (rank % grid[0],
-            (rank // grid[0]) % grid[1],
-            (rank // (grid[0] * grid[1])) % grid[2],
-            rank // (grid[0] * grid[1] * grid[2]))
+    """Rank -> ``(x, y, z, t)``; t-fastest, matching PyQUDA's default map.
+
+    PyQUDA's MPI default is ``_defaultCoordFromRank`` ("lexicographical with t
+    varying fastest"; ``pyquda_comm/__init__.py``), which for ``[2,1,2,1]``
+    puts rank 1 at z=1 and rank 2 at x=1.  An x-fastest map swaps those two
+    slabs; with a single split axis both maps coincide, so only multi-axis
+    grids expose the defect.
+    """
+    return (rank // (grid[1] * grid[2] * grid[3]),
+            (rank // (grid[2] * grid[3])) % grid[1],
+            (rank // grid[3]) % grid[2],
+            rank % grid[3])
 
 
 def local_bounds(lattice: Sequence[int], grid: Sequence[int],
@@ -250,6 +258,14 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     bench = load_benchmark()
     lime_module = load_lime()
 
+    # The random gauge must be generated **before** any PyQUDA/torch.cuda
+    # initialisation: on this stack the seeded RNG produces a different field
+    # once the HIP device is initialised (peer probe 74854271: maxabs 0.76).
+    scratch = Path(tempfile.gettempdir()) / f"peramb_gauge_{os.getpid()}.lime"
+    lime_path, gauge_route = build_global_gauge(
+        case, lime_module, lattice, kind=args.gauge, lime_path=args.lime,
+        sigma=args.gauge_sigma, seed=args.seed, scratch=scratch)
+
     # ---- 1) device, using the benchmark's one-card-one-rank helper ----------
     # effective_device = local_rank; requires --gres=dcu:N --ntasks=N with
     # *no* --gpu-bind and no CUDA_VISIBLE_DEVICES (see the skill).
@@ -266,12 +282,14 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     if tuple(int(v) for v in pyquda.getGridSize()) != grid:
         raise PerambulatorQudaFailure(
             f"PyQUDA grid {pyquda.getGridSize()} != requested {grid}")
+    observed_coord = tuple(int(v) for v in pyquda.getGridCoord())
+    if observed_coord != coord:
+        raise PerambulatorQudaFailure(
+            f"PyQUDA grid coordinate {observed_coord} != driver coordinate "
+            f"{coord}; the gauge/eigenvector slabs would be cut on a different "
+            "rank map (PyQUDA's default is t-fastest)")
 
-    # ---- 4) gauge field on disk, then through _build_fields ---------------
-    scratch = Path(tempfile.gettempdir()) / f"peramb_gauge_{os.getpid()}.lime"
-    lime_path, gauge_route = build_global_gauge(
-        case, lime_module, lattice, kind=args.gauge, lime_path=args.lime,
-        sigma=args.gauge_sigma, seed=args.seed, scratch=scratch)
+    # ---- 4) gauge field (already generated above) through _build_fields ---
     metadata = bench.read_lime_metadata(lime_path)
     if tuple(metadata.lattice_xyzt) != lattice:
         raise PerambulatorQudaFailure(
@@ -361,25 +379,39 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             vector = torch.from_numpy(
                 np.ascontiguousarray(eigen_local[local_t, eigen]).astype(
                     np.complex128, copy=False)).to("cuda")
-            # v[slot].data is [q, t, z, y, xh, field_spin, Nc]: slot a carries
-            # the eigenvector in spin component a on this time slice.
-            for spin in range(ns):
-                v[spin].data[:, local_t, :, :, :, spin, :] = vector
-            del vector
+            # Rotate the *source* into the QUDA basis (S e_slot); the solution
+            # is rotated back with S^T below.  This is the path verified
+            # in-process against the torch solve (1.3e-10); the old
+            # unit-spin-source combination measured 2.5e-1 off on this clover
+            # operator.
+            spin_basis = np.asarray(
+                case._SPIN_BASIS, dtype=np.complex128) / np.sqrt(2.0)
+            spin_basis_t = torch.from_numpy(spin_basis).to("cuda")
+            # v[slot].data is [q, t, z, y, xh, field_spin, Nc]: physical
+            # p-source e_slot has q-basis image S e_slot.
+            for slot in range(ns):
+                for field_spin in range(ns):
+                    v[slot].data[:, local_t, :, :, :, field_spin, :] = \
+                        spin_basis_t[field_spin, slot] * vector
+            del vector, spin_basis_t
 
             torch.cuda.synchronize()
             start = time.perf_counter()
-            if args.per_spin:
-                solution = core.MultiLatticeFermion(info, ns)
-                for spin in range(ns):
-                    solution[spin] = dirac.invert(v[spin])
-            else:
-                solution = dirac.invertMultiSrc(v)
+            # QUDA's ``invertMultiSrc`` is not equivalent to independent solves
+            # for these full four-spinor (S-rotated) sources (slot-0 mismatch
+            # 2.5e-1, job 74852669); the single-solve path is the verified one.
+            solution = core.MultiLatticeFermion(info, ns)
+            for spin in range(ns):
+                solution[spin] = dirac.invert(v[spin])
             torch.cuda.synchronize()
             invert_seconds = time.perf_counter() - start
 
-            check = core.MultiLatticeFermion(info, ns)
-            check = dirac.matMultiSrc(solution)
+            # ``matMultiSrc`` overwrites its input in this QUDA build (job
+            # 74854639): calling it on ``solution`` would corrupt the field
+            # that is saved and contracted below.  Matvec a clone.
+            check_input = core.MultiLatticeFermion(info, ns)
+            check_input.data[...] = solution.data.clone()
+            check = dirac.matMultiSrc(check_input)
             # ``sum()`` over per-slot Python floats is a float: use math.sqrt.
             # ``torch.sqrt(float)`` raises `TypeError: sqrt(): argument 'input'
             # (position 1) must be Tensor, not float` (job 74783702).
@@ -389,12 +421,16 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 float(torch.sum(torch.abs(v[i].data - check[i].data) ** 2))
                 for i in range(ns)))
 
+            # The RHS was already rotated into the QUDA basis, so each
+            # solution[slot] is the physical p-source e_slot's solution in the
+            # q basis.  Rotate the field-spin axis back with S^T; no cross-slot
+            # combination (i = field spin, j = slot).
             for slot in range(ns):
                 data = solution[slot].data.reshape(
                     2, lt, lz, ly, lx // 2, ns, 3)
-                # i = field spin (axis 5), j = slot.
+                block = np.asarray(data[:, local_t].cpu().numpy())
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
-                    np.asarray(data[:, local_t].cpu().numpy())
+                    np.einsum("im,...mn->...in", spin_basis.conj().T, block)
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
@@ -403,7 +439,7 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 "iterations": int(getattr(param, "iter", 0) or 0),
                 "gflops": float(getattr(param, "gflops", 0.0) or 0.0),
                 "quda_seconds": float(getattr(param, "secs", 0.0) or 0.0),
-                "mode": "per-spin invert" if args.per_spin else "invertMultiSrc",
+                "mode": "per-spin invert",
             })
             del solution, check, v
 

@@ -122,8 +122,14 @@ class QcuRuntime:
         qcu_module: Any = None,
         slot_limit: int = define._SET_PTRS_COARSE_BASE_,
     ) -> "QcuRuntime":
-        """Create independent ABI arrays for one lattice and MPI rank grid.
+        """Create independent ABI arrays for one local lattice and MPI rank grid.
 
+        ``lattice`` is this rank's **local** volume, not the global lattice.
+        The C++ ``LatticeSet`` reads ``params[_LAT_*]`` and
+        ``params[_LAT_XYZT_]`` as local sizes and uses ``params[_GRID_*]`` only
+        to derive neighbours and global-boundary hop signs.  Passing the global
+        lattice with a nontrivial ``grid`` makes every kernel walk a volume
+        larger than the local operand and faults on the device.
         ``grid`` must match the process's MPI rank grid. The resulting arrays
         are private by default and begin at set slot zero. For production CUDA
         execution, ``device`` denotes the single device owned by this

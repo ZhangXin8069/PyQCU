@@ -366,10 +366,11 @@ def _run_captured_command(
 def _quda_residual_command(
     *, mpirun: str, ranks: int, lattice: Sequence[int], grid: Sequence[int], gauge: Path,
     source: Path, solution: Path, dtype: str, mass: float, csw: float,
-    atol: float, report: Path,
+    atol: float, report: Path, spin_transform: str | None = None,
+    spin_inverse: bool = False,
 ) -> list[str]:
     """Build the CPU-side independent QUDA residual command."""
-    return [
+    command = [
         *_mpirun_prefix(mpirun),
         "-np", str(ranks), sys.executable, "-B",
         str(QUDA_RESIDUAL_ENTRY),
@@ -385,6 +386,11 @@ def _quda_residual_command(
         "--atol", str(atol),
         "--report", str(report),
     ]
+    if spin_transform:
+        command.extend(("--spin-transform", str(spin_transform)))
+        if spin_inverse:
+            command.append("--spin-transform-inverse")
+    return command
 
 
 def _execute_one(
@@ -526,7 +532,9 @@ def _execute_one(
                     source=source, solution=solution, dtype=args.dtype,
                     mass=float(quda_config["mass"]),
                     csw=float(quda_config["csw"]), atol=args.atol,
-                    report=residual_report)
+                    report=residual_report,
+                    spin_transform=args.quda_spin_transform,
+                    spin_inverse=args.quda_spin_transform_inverse)
                 independent["command"] = residual_command
                 residual_returncode, residual_timed_out, residual_elapsed = (
                     _run_captured_command(
@@ -637,6 +645,11 @@ def _manifest_payload(
             "max_iter": args.max_iter,
             "warmups": args.warmups,
             "repeats": args.repeats,
+            "quda_spin_transform": (
+                None if args.quda_spin_transform is None else
+                str(Path(args.quda_spin_transform).expanduser().resolve())),
+            "quda_spin_transform_inverse": bool(
+                args.quda_spin_transform_inverse),
             "mpi_topology": "one Python process = one MPI rank = one DCU",
             "trace": "disabled; all environment names containing TRACE removed",
             "quda": {
@@ -769,7 +782,9 @@ def _run_deferred_residuals(
             mpirun=args.mpirun, ranks=ranks, lattice=lattice, grid=grid,
             gauge=gauge, source=source, solution=solution, dtype=dtype,
             mass=float(quda_config["mass"]), csw=float(quda_config["csw"]),
-            atol=atol, report=report_path)
+            atol=atol, report=report_path,
+            spin_transform=args.quda_spin_transform,
+            spin_inverse=args.quda_spin_transform_inverse)
         remaining = deadline - time.monotonic()
         timeout_seconds = min(float(args.child_timeout), remaining - 5.0)
         independent.update({
@@ -851,6 +866,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--wall-limit", type=float, default=DEFAULT_WALL_LIMIT)
     parser.add_argument("--slurm-time-limit", type=float, default=600.0)
     parser.add_argument("--child-timeout", type=float, default=DEFAULT_CHILD_LIMIT)
+    parser.add_argument(
+        "--quda-spin-transform", default=None,
+        help=("JSON with the QUDA-vs-PyQCU 4x4 Wilson spin-basis matrix V; "
+              "passed to quda_residual.py so the SAME V is applied to the "
+              "source and the QUDA solution before the independent residual"))
+    parser.add_argument(
+        "--quda-spin-transform-inverse", action="store_true",
+        help="apply V^-1 instead of V in the QUDA independent residual")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--defer-independent-residual", action="store_true",

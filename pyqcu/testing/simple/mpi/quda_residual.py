@@ -140,6 +140,27 @@ def _read_qcu_gauge(
     return np.ascontiguousarray(gauge.astype(dtype, copy=False)), gauge_format
 
 
+def _read_spin_transform(path: str) -> np.ndarray:
+    """Read the QUDA-vs-PyQCU 4x4 spin-basis matrix from a JSON file."""
+    resolved = resolve_path(path, Path(path).expanduser())
+    payload = json.loads(Path(resolved).read_text(encoding="utf-8"))
+    raw = payload.get("V") if isinstance(payload, dict) else payload
+    matrix = np.asarray(
+        [[complex(value) for value in row] for row in raw],
+        dtype=np.complex128)
+    if matrix.shape != (4, 4):
+        raise ValueError(f"spin transform must be 4x4, got {matrix.shape}")
+    return matrix
+
+
+def _apply_spin_transform(array: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    """Apply a 4x4 spin-basis matrix to the leading spin axis."""
+    rotated = np.einsum(
+        "oi,ic...->oc...", matrix, array.astype(np.complex128),
+        optimize=True)
+    return np.ascontiguousarray(rotated, dtype=array.dtype)
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gauge", required=True)
@@ -154,8 +175,19 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--clover", default=None)
     parser.add_argument("--atol", type=float, default=1.0e-6)
     parser.add_argument("--full-site-debug", action="store_true")
+    parser.add_argument(
+        "--spin-transform", default=None,
+        help=("JSON with the QUDA-vs-PyQCU 4x4 Wilson spin-basis matrix V; "
+              "the SAME matrix is applied to the source and the solution "
+              "before the residual is evaluated"))
+    parser.add_argument(
+        "--spin-transform-inverse", action="store_true",
+        help="apply V^-1 instead of V (the covariance of A_q=V A_p V^-1)")
     parser.add_argument("--report", required=True)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.spin_transform_inverse and not args.spin_transform:
+        parser.error("--spin-transform-inverse requires --spin-transform")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -179,6 +211,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         source_full, _, source_format = read_source_compatible(args.source, lattice, dtype)
         solution_full, _, solution_format = read_source_compatible(
             args.solution, lattice, dtype)
+        spin_transform = None
+        if args.spin_transform:
+            matrix = _read_spin_transform(args.spin_transform)
+            if args.spin_transform_inverse:
+                matrix = matrix.conj().T
+            source_full = _apply_spin_transform(source_full, matrix)
+            solution_full = _apply_spin_transform(solution_full, matrix)
+            spin_transform = {
+                "path": str(resolve_path(args.spin_transform,
+                                         Path(args.spin_transform))),
+                "inverse": bool(args.spin_transform_inverse),
+                "matrix": [[[float(value.real), float(value.imag)]
+                            for value in row] for row in matrix],
+            }
         gauge_qcu = _slice_last4(gauge_full, starts, local)
         gauge_local = np.ascontiguousarray(qcu_gauge_to_kupl(gauge_qcu))
         source_spin = np.ascontiguousarray(
@@ -254,6 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "mass": float(args.mass),
             "csw": float(args.csw),
             "kappa": float(kappa),
+            "spin_transform": spin_transform,
             "clover_source": clover_source,
             "inputs": {
                 "gauge": str(resolve_path(args.gauge, Path(args.gauge))),
@@ -370,4 +417,11 @@ def _add_clover_identity(clover: np.ndarray) -> np.ndarray:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # The residual computation itself is complete once the report is written.
+    # On AC9R the conda OpenMPI/UCX teardown segfaults after that point
+    # (observed rc=139 with a valid JSON), which would make the matrix harness
+    # treat a successful check as failed.  Skip interpreter/MPI teardown.
+    _exit_code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(int(_exit_code))
