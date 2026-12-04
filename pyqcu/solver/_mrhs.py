@@ -99,12 +99,15 @@ _TAG = "PYQCU::SOLVER::MRHS"
 
 _KNOWN_BACKENDS = ("torch", "cuda", "kupl")
 
-#: ``backend -> (batch_matvec, per_rhs_locking)``.  A backend missing from this
-#: table is unknown, and an unknown backend is refused rather than guessed.
-_BACKEND_MATRIX: Mapping[str, Tuple[bool, bool]] = MappingProxyType({
-    "torch": (True, True),
-    "cuda": (False, False),
-    "kupl": (False, False),
+#: ``backend -> (batch_matvec, per_rhs_locking, parity_preconditioned)``.
+#: A backend missing from this table is unknown, and an unknown backend is
+#: refused rather than guessed.  ``parity_preconditioned`` means the backend can
+#: solve through the odd-sector Schur complement (MATPC) for a block of RHS.
+#: Only torch implements it today; the native backends reject it explicitly.
+_BACKEND_MATRIX: Mapping[str, Tuple[bool, bool, bool]] = MappingProxyType({
+    "torch": (True, True, True),
+    "cuda": (False, False, False),
+    "kupl": (False, False, False),
 })
 
 #: Names accepted on an operator object for "apply the operator to a block".
@@ -132,10 +135,12 @@ class MRHSBackendCapabilities:
     batch_matvec: bool
     per_rhs_locking: bool
     block_krylov: bool
+    parity_preconditioned: bool = False
 
     def require(self, capability: str) -> "MRHSBackendCapabilities":
         name = _token(capability, "capability")
-        if name not in ("batch_matvec", "per_rhs_locking", "block_krylov"):
+        if name not in ("batch_matvec", "per_rhs_locking", "block_krylov",
+                        "parity_preconditioned"):
             raise ValueError(f"unknown MRHS capability {name!r}")
         if not bool(getattr(self, name)):
             raise MRHSNotSupportedError(self.explain(name))
@@ -145,8 +150,15 @@ class MRHSBackendCapabilities:
         """Return the fail-closed message for a missing capability."""
 
         name = _token(capability, "capability")
-        if name not in ("batch_matvec", "per_rhs_locking", "block_krylov"):
+        if name not in ("batch_matvec", "per_rhs_locking", "block_krylov",
+                        "parity_preconditioned"):
             raise ValueError(f"unknown MRHS capability {name!r}")
+        if name == "parity_preconditioned":
+            return (
+                f"backend={self.backend!r} 没有奇偶（MATPC）批量求解能力："
+                f"原生 ABI 只有全场单源入口，没有 clover Schur 补的批量路径；"
+                f"当前后端不支持奇偶 MRHS，请用 backend='torch'"
+                f"（不会静默回退成全场求解）。")
         if self.batch_matvec:
             return (f"backend={self.backend!r} 不支持 {name}"
                     f"（支持 batch matvec，但不支持该收敛策略）")
@@ -173,12 +185,13 @@ def mrhs_capabilities(backend: str) -> MRHSBackendCapabilities:
     if name not in _BACKEND_MATRIX:
         raise ValueError(
             f"backend must be one of {', '.join(_KNOWN_BACKENDS)}, got {backend!r}")
-    batch_matvec, per_rhs_locking = _BACKEND_MATRIX[name]
+    batch_matvec, per_rhs_locking, parity_ok = _BACKEND_MATRIX[name]
     return MRHSBackendCapabilities(
         backend=name,
         batch_matvec=batch_matvec,
         per_rhs_locking=per_rhs_locking,
         block_krylov=batch_matvec,
+        parity_preconditioned=parity_ok,
     )
 
 
@@ -193,6 +206,7 @@ def mrhs_backend_matrix() -> Tuple[Dict[str, Any], ...]:
             "batch_matvec": declared.batch_matvec,
             "block_krylov": declared.block_krylov,
             "per_rhs_locking": declared.per_rhs_locking,
+            "parity_preconditioned": declared.parity_preconditioned,
             "joint_locking": declared.batch_matvec,
         })
     return tuple(rows)
@@ -489,6 +503,17 @@ def solve_mrhs(
                 f"(per_rhs => lock=True, joint => lock=False)")
     if want_lock and not declared.per_rhs_locking:
         raise MRHSNotSupportedError(declared.explain("per_rhs_locking"))
+    parity = bool(getattr(control, "parity_preconditioned", False))
+    if parity and not declared.parity_preconditioned:
+        # Fail closed: the caller asked for the half-lattice Schur formulation
+        # on purpose, so solving the full operator instead would redefine the
+        # measurement without saying so.
+        raise MRHSNotSupportedError(declared.explain("parity_preconditioned"))
+    if parity and not control.locks_per_rhs:
+        raise MRHSNotSupportedError(
+            "parity_preconditioned requires convergence_policy='per_rhs': the "
+            "Schur path freezes locked right-hand sides, which joint stopping "
+            "cannot express")
 
     matvec_batch = _resolve_batch_matvec(operator, backend_name)
     shape = tuple(int(extent) for extent in b_batch.shape)
@@ -508,6 +533,77 @@ def solve_mrhs(
     from pyqcu.torch.tools._linalg import block_vdot
 
     start = perf_counter()
+    if parity:
+        # Odd-sector Schur complement on the compact half-lattice field:
+        #   S_o = D_oo - D_oe D_ee^{-1} D_eo,   b'_o = b_o - D_oe D_ee^{-1} b_e
+        # then x_o from the block solve and x_e = D_ee^{-1}(b_e - D_eo x_o).
+        # ``b_batch`` arrives in the caller's full-field layout; the operator
+        # must expose the parity helpers (Torch ``dslash.operator`` does).
+        schur, schur_rhs, recover_even = _parity_helpers(operator)
+        b_o = schur_rhs(b_batch)
+        x_o, iterations, solver_mask = block_bicgstab(
+            b_o,
+            schur,
+            tol=float(control.rtol),
+            max_iter=int(control.max_iter),
+            atol=float(control.atol),
+            if_rtol=True,
+            lock=want_lock,
+            variant=variant_name,
+            comm=comm,
+            verbose=verbose,
+        )
+        x = recover_even(b_batch, x_o)
+        # The residual below is recomputed on the FULL operator, which is the
+        # only residual that means anything physically (the Schur residual is a
+        # preconditioned quantity).
+        residual = b_batch - matvec_batch(x)
+        rhs_gram = block_vdot(b_batch, b_batch, comm=comm)
+        res_gram = block_vdot(residual, residual, comm=comm)
+        rhs_norm = tuple(_sqrt_diagonal(rhs_gram))
+        true_norm = tuple(_sqrt_diagonal(res_gram))
+        thresholds = tuple(
+            max(float(control.rtol) * value, float(control.atol))
+            for value in rhs_norm)
+        converged_per_rhs = tuple(
+            bool(true_norm[i] <= thresholds[i]) for i in range(batch))
+        relative = tuple(
+            0.0 if rhs_norm[i] == 0.0 else true_norm[i] / rhs_norm[i]
+            for i in range(batch))
+        elapsed = perf_counter() - start
+        all_converged = all(converged_per_rhs)
+        mask_mismatch = [i for i in range(batch)
+                         if bool(solver_mask[i]) != converged_per_rhs[i]]
+        return MRHSSolveResult(
+            x=x,
+            backend=backend_name,
+            variant=variant_name,
+            method="bicgstab",
+            status=(SolveStatus.CONVERGED if all_converged
+                    else SolveStatus.NOT_CONVERGED),
+            converged=all_converged,
+            iterations=tuple(int(value) for value in iterations),
+            true_residual=true_norm,
+            relative_true_residual=relative,
+            converged_per_rhs=converged_per_rhs,
+            thresholds=thresholds,
+            rhs_norm=rhs_norm,
+            residual_scope=ResidualScope.FULL,
+            block_size=batch,
+            convergence_policy=control.convergence_policy,
+            solve_seconds=elapsed,
+            diagnostics={
+                "block_iterations": int(max(iterations) if iterations else 0),
+                "iterations_per_rhs": tuple(int(v) for v in iterations),
+                "solver_converged_mask": tuple(bool(v) for v in solver_mask),
+                "mask_mismatch_rhs": tuple(mask_mismatch),
+                "collective_per_reduction": "1 block_vdot Allreduce",
+                "true_residual_recomputed": True,
+                "parity_preconditioned": True,
+                "true_residual_operator": "full (D x - b), not the Schur residual",
+                "batch_matvec_calls": None,
+            },
+        )
     x, iterations, solver_mask = block_bicgstab(
         b_batch,
         matvec_batch,
@@ -571,6 +667,83 @@ def solve_mrhs(
             "batch_matvec_calls": None,  # 由调用方的 operator 计量，门面不插桩
         },
     )
+
+
+def _parity_helpers(operator: Any) -> Tuple[Any, Any, Any]:
+    """Return ``(schur_batch, rhs_batch, recover_even)`` for a Torch operator.
+
+    The operator must provide the parity surface of
+    :class:`pyqcu.torch.dslash.operator` (``matvec_parity``, ``give_b_parity``,
+    ``give_x_e``) or a ``parity_helpers()`` method returning these three
+    callables.  Everything is lifted to the leading batch axis so the same block
+    Krylov runs unchanged on the Schur complement.
+
+    ``b_batch`` is a **full-field** batch ``[B, ...]``; the helpers split it into
+    the compact even/odd blocks with ``tools.oooxyzt2poooxyzt`` and reassemble
+    the solution the same way, so the caller never sees the compact layout.
+    """
+
+    custom = getattr(operator, "parity_helpers", None)
+    if callable(custom):
+        return custom()
+
+    required = ("matvec_parity", "give_b_parity", "give_x_e")
+    missing = [name for name in required if not callable(getattr(operator, name, None))]
+    if missing:
+        raise TypeError(
+            "parity_preconditioned needs an operator exposing "
+            f"{', '.join(required)} (Torch dslash.operator has them); "
+            f"missing: {', '.join(missing)}")
+
+    from pyqcu import tools
+
+    def _split(field: Any) -> Tuple[Any, Any]:
+        compact = tools.oooxyzt2poooxyzt(input_array=field)
+        return compact[0], compact[1]
+
+    def _join(even: Any, odd: Any) -> Any:
+        import pyqcu.cann as _torch
+        merged = tools.poooxyzt2oooxyzt(
+            input_array=_torch.stack([even, odd], dim=0))
+        # poooxyzt2oooxyzt keeps the flat [12, ...] form; the caller's batch is
+        # in the canonical [4, 3, ...] layout, so restore it here.
+        if merged.shape[0] == 12:
+            merged = merged.reshape([4, 3] + list(merged.shape[1:]))
+        return merged
+
+    def _flat(field: Any) -> Any:
+        """``[4, 3, ...]`` -> ``[12, ...]``; the parity helpers take the flat form."""
+        if field.shape[0] == 4 and field.shape[1] == 3:
+            return field.reshape([12] + list(field.shape[2:]))
+        return field
+
+    def _unflat(field: Any, like: Any) -> Any:
+        return field.reshape(list(like.shape))
+
+    def schur_batch(x_o: Any) -> Any:
+        # x_o is a compact batch; apply the Schur complement per member.
+        import pyqcu.cann as _torch
+        return _torch.stack(
+            [operator.matvec_parity(src_o=_flat(item)) for item in x_o], dim=0)
+
+    def rhs_batch(b_full: Any) -> Any:
+        import pyqcu.cann as _torch
+        out = []
+        for item in b_full:
+            b_e, b_o = _split(item)
+            out.append(operator.give_b_parity(b_e=_flat(b_e), b_o=_flat(b_o)))
+        return _torch.stack(out, dim=0)
+
+    def recover_even(b_full: Any, x_o: Any) -> Any:
+        import pyqcu.cann as _torch
+        out = []
+        for index, item in enumerate(b_full):
+            b_e, _ = _split(item)
+            x_e = operator.give_x_e(b_e=_flat(b_e), x_o=_flat(x_o[index]))
+            out.append(_join(x_e, x_o[index]))
+        return _torch.stack(out, dim=0)
+
+    return schur_batch, rhs_batch, recover_even
 
 
 def _sqrt_diagonal(gram: Any) -> Tuple[float, ...]:

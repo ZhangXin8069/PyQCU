@@ -140,9 +140,24 @@ class MRHSControl(SolverControl):
 
     block_size: Optional[int] = None
     convergence_policy: str = "joint"
+    #: ``True`` solves through the odd-sector Schur complement
+    #: ``S_o = D_oo - D_oe D_ee^{-1} D_eo`` on the compact half-lattice field,
+    #: then recovers ``x_e = D_ee^{-1}(b_e - D_eo x_o)``.  This is the MATPC
+    #: preconditioning the tier-0 CG/Schur paths already use, extended to a
+    #: block of right-hand sides.  ``False`` (the default) solves the full
+    #: operator, which is what every existing caller does.
+    #:
+    #: The two paths solve the same physical system; a backend that cannot do
+    #: the Schur path must reject the request (``MRHSNotSupportedError``) rather
+    #: than silently solving the full operator, because the caller asked for the
+    #: preconditioned formulation on purpose (half the lattice, better
+    #: conditioning) and silently changing it redefines the measurement.
+    parity_preconditioned: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        object.__setattr__(
+            self, "parity_preconditioned", bool(self.parity_preconditioned))
         block_size = self.block_size
         if block_size is not None:
             block_size = int(block_size)
