@@ -245,6 +245,74 @@ if (corrections_enabled && mg_calib_done
    （即提高粗层精度或改进 null space，使 fp32 地板不再是限制），而不是调
    `num_restart` 或 `E`。
 
+### S3h — 最终根因：第一次粗校正被判定为"有害"并永久禁用（决定性）
+
+`run()` 内联路径在每次 V-cycle 后判定 `accepted`（`:5123`）：
+
+```cpp
+if (accepted) {
+  ++corrections_accepted;
+  copy_c(st.r_tilde, st.r, 0);
+  reset_bistabcg_state_l0();
+} else {
+  ++corrections_rejected;
+  corrections_enabled = false;      // <-- 永久关闭
+  ...回滚 e_odd_buf 对 x_o 的修改...
+  copy_c(st.r, set_ptr->device_vec2, 0);
+}
+```
+
+**实测证据**（`data/logs/clover_multigrid.log:50075-50081`）：
+
+```
+V-cycle correction at iteration 31
+V-cycle correction rejected and rolled back:
+  before=4.342275e-02  candidate=9.956068e-02  corrections_enabled=false
+```
+
+粗校正把真残差从 **0.0434 推高到 0.0996**（变差 2.3 倍），因此被拒绝、回滚，
+并把 `corrections_enabled` 永久置为 false。这**不是推断，是日志原文**。
+
+**但紧挨着的上一行给出了更精确的根因**：
+
+```
+1: fused coarse solve breakdown; correction dropped
+1: FUSED-PARALLEL coarse solve (24 dof, 4x4x4x4, grid=24) in 36.292860 ms
+```
+
+**粗层求解器本身 breakdown 了**（`fused coarse solve breakdown`），校正被丢弃；
+但流程仍把这次"空校正"当作一次校正去评估，于是 `candidate` 变差、整条粗校正
+链条被永久关闭。
+
+**所以真正的缺陷在粗层求解器的数值稳定性**，不是 null space 质量、不是 E 太小、
+也不是 `num_restart`。粗层是 4×4×4×4、24 dof、`grid=24`，规模很小却 breakdown，
+指向粗层 BiCGStab 的 breakdown 处理或 preconditioner。
+第一次（也是唯一一次）粗校正被判定为让残差变差，于是
+`corrections_enabled=false`，整个求解剩余 58 次迭代是纯 fine BiCGStab。
+
+这解释全部现象，包括 `atol` 扫描的结果：
+
+| `atol` | `n_vcycles` | `vcycle` 时间 |
+|---|---:|---:|
+| 1e-6 | 1 | 17.9 ms |
+| 1e-8 | 1 | 29.9 ms |
+| 1e-10 | 1 | 36.8 ms |
+
+放宽地板让**那次**校正做更多粗迭代（时间上升），但由于它仍被拒绝，
+次数恒为 1。
+
+**真正的结论**：MG 的外层迭代不降，**不是因为 E 太小或 num_restart 没读，
+而是因为粗校正质量差到第一次就被判为有害**。要让 MG 有价值，必须让粗校正
+**能降低残差**：
+1. 粗层精度：fp32 粗层地板约 1e-5，在 atol 1e-6 下已接近极限；粗层用 c128。
+2. null space 质量：`nv_iters=2`、`nv_tol=1e-2` 生成的粗空间可能不足以表示
+   低频模；用 `verify_nullvecs` 量 `||S v||/||v||`。
+3. Galerkin 粗算符是否正确（`build_schur_levels` 的 `hop_nn`/`hop_diag`）。
+4. `mg_grid` 2×2×2×2 是否与谱匹配。
+
+**验收判据**：`corrections_accepted` 必须 > 0 且持续增长，`n_vcycles` 接近
+`iterations / num_restart`；否则 MG 未生效。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`

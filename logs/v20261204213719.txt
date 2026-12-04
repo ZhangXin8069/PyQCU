@@ -391,9 +391,20 @@ if (corrections_enabled && mg_calib_done
 1. `num_restart` 未读是真实缺陷（已修复），但在该保护条件下它不改变行为。
 2. MG 外层迭代未降（59 vs 52）的真正原因是**粗校正只在早期生效一次**，
    其余 58 次是纯 fine BiCGStab。
-3. 要让 MG 有意义，必须让粗校正在整个求解过程中持续有效——即**突破 fp32 粗层
-   地板**（粗层用 c128、改善 null space、或改成矩阵自由的精确粗算子），
-   而不是继续调 `num_restart` 或 `E`。
+3. **真正根因（日志实测）**：粗层求解器 breakdown。
+   `data/logs/clover_multigrid.log:50079` 写着
+   `1: fused coarse solve breakdown; correction dropped`，
+   随后那次"空校正"被评估为让残差从 0.0434 变差到 0.0996，于是整条粗校正
+   被永久关闭（`corrections_enabled=false`）。
+   粗层只有 4×4×4×4、24 dof、`grid=24`，规模很小却 breakdown——问题在
+   **粗层 BiCGStab 的数值稳定性或 breakdown 处理**，不在 E、null space 或
+   `num_restart`。
+4. **下一步按此优先级**：
+   a. 查 `fused coarse solve breakdown` 的触发条件与回退路径（是否应回退到
+      非 fused 的粗层求解器，而不是丢弃校正）。
+   b. 粗层改用 c128（fp32 地板 1e-5 在 4×4×4×4 上更容易触发 breakdown）。
+   c. 校正被丢弃时**不应**计入 `corrections_accepted/rejected` 的评估，
+      更不应因此永久关闭后续校正。
 
 **验收判据不变**：MG 的外层迭代数必须显著低于 fine-only，否则不算加速。
 
