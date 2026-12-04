@@ -155,6 +155,31 @@ x_e = D_ee^{-1}(b_e - D_eo x_o)       # 回代恢复偶半
 1e-06 量级、c128 为 1e-09 量级，均在各自容差附近（两路径停止点不同，
 不是不一致）。
 
+### S7 — 发布门 13/13 闭合（作业 74869927）
+
+装齐 `twine`/`sphinx` 后（`~/miniforge3/bin/pip install twine sphinx
+sphinx-rtd-theme myst-parser` → twine 7.0.0、sphinx 8.1.3），发布门满通过：
+
+```
+13/13 checks passed
+```
+
+关键项：
+- `version` pyproject=0.1.22 package=0.1.22
+- `sdist` 1,193,195 B、sha256 `cda8c1d2…`、无 `pyqcu/testing`、无 `.so`、
+  无 home 路径、含中文 README
+- `twine check` PASSED
+- `bilingual blocks` 全匹配
+- `docs examples` **ok=30 skipped=8 failed=0**
+- `sphinx en`/`sphinx zh` 均 exit=0
+
+执行方式（本机特有）：`env -u LD_LIBRARY_PATH` 去掉 `env.sh` 的库路径污染，
+并用 `~/miniforge3/bin/python`（其 mpi4py 与本机 MPI 匹配；
+`data/tmp/venv-release` 的 mpi4py 会 `orte_init failed`）。
+
+**发布就绪，但按用户指示暂不上传 PyPI**；main 已推送 GitLab 与 Gitee
+（`2b09bbdc`）。
+
 ## 验证与证据
 - 测试/检查：`make.sh SUCCESS`、`build-nv.sh SUCCESS`（库 `f217fcb7…`）、
   三档 Laplacian（两端各四档）、CUDA tier-0 三用例、`git diff --check`。
