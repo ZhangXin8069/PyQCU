@@ -347,6 +347,38 @@ FINAL STOP: reason=full_residual_gate_failed converged=false
 `lev / has_solution / breakdown 值`，以及 `v_cycle(1,...)` 的返回值，
 确认为何 `has_solution` 与日志不一致。这需要再一次全量编译（约 17 min）。
 
+### S3j — 最新日志修正：breakdown 是偶发，主因是粗校正质量差
+
+用最新库（`23943011…`，即回滚后的版本）跑出的日志（`04:31:08`）显示
+**这一次没有 breakdown**：
+
+```
+V-cycle correction at iteration 31
+1: FUSED-PARALLEL coarse solve (24 dof, 4x4x4x4, grid=24) in 29.37 ms
+V-cycle correction rejected and rolled back:
+  before=4.342275e-02 candidate=6.695468e-02 corrections_enabled=false
+```
+
+粗校正把残差从 **0.0434 推高到 0.0670**（变差 1.5 倍）→ 被拒 → 永久关闭。
+
+对比之前带 breakdown 的那次（`candidate=9.956e-02`，变差 2.3 倍）：
+**breakdown 是偶发**，两次都会被拒，只是程度不同。
+
+**因此根因修正为**：粗校正（E=24、fp32 粗层、4×4×4×4 粗格）在当前设置下
+**系统性地无法降低残差**，无论是否发生 breakdown。这与 E12 生产筛查的
+"粗空间不足以抵消校正成本"一致，但更严重——这里是**校正质量为负**。
+
+**真正要修的**（按优先级，已无歧义）：
+1. **粗层精度**：fp32 粗层地板 ~1e-5，而细层残差已到 4e-2 量级仍被推高，
+   说明问题不是精度地板而是粗算符本身。→ 先在 8³×16 上把粗层改 c128 验证。
+2. **Galerkin 粗算符正确性**：`build_schur_levels` 的 `hop_nn`/`hop_diag`
+   是否真为 `P^T S P`。用 `verify_nullvecs` 的 `||S v||/||v||` 与
+   `A_c ≈ P^T S P` 判据量。
+3. **`mg_grid` 2×2×2×2**：8³×16 → 粗层 4×4×4×8，再降 t 得 4×4×4×4。
+   如果聚合块与低频模不匹配，粗校正会指向错误方向。
+
+**在 1–3 有数据之前，不再提交 MG 相关作业**（已花 5 次 15–17 分钟编译）。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`
