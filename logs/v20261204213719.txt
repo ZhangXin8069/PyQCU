@@ -326,7 +326,34 @@ applyCloverBistabCgMultiSrcQcu(
    给出完整的 fine-only vs MG 对照表，**包括 MG 更慢的结果**。
 2. 若更慢，瓶颈是 coarse residual check（约 30 ms/次）、setup 成本、还是粗空间
    维度不足？用分解数据回答，不要只给结论。
-3. 把 null vector 从 E12 提到 E24/E48 的**可行性边界**：按现有精确形状算内存
+3. 【已实测，2026-12-05】**在 16 GiB DCU 上，L24x64 的 MG setup 装不下。**
+   证据（作业 74866958 / 74867202 / 74867379）：
+
+   - fine-only 基线：`solve_case.py --backend cuda`，18 迭代、
+     真残差 5.22e-07，正常完成。
+   - MG：`qcu_multigrid.py --dof 12 48 48` 先 OOM 于
+     `hopping.__init__ → give_hopping_plus`，要 972 MiB 而卡上 0 字节空闲，
+     已占 15.82 GiB。根因：`parity_only` 未开，保留了 8 个
+     `[12,12,24,24,24,64]` 全格 stencil，**8 × 2.04 GiB ≈ 16.3 GiB**，
+     单这一项就超过整卡容量。
+   - 给 `qcu_multigrid.py` 加 `parity_only=True`（该释放路径在
+     `hopping.__init__` 里本来就有，注释写明是为 L32 省 9.6 GiB 准备的，
+     只是这个脚本没请求）后，占用从 15.82 降到 15.11 GiB，OOM 点前移到
+     `build_schur_levels → give_null_vecs_mt → _schur_matvec_batch`，
+     仍缺 486 MiB。
+   - 把 `--dof` 从 `12 48 48` 降到 `12 24 24` **不改变**第一次 OOM 的
+     972 MiB 分配点（那是 stencil，不是 dof 相关），说明降 dof 不解决
+     setup 峰值。
+
+   **结论**：本机 DCU 只有 15.98 GiB，而 E12 记录的生产 setup 峰值约
+   29.75 GB（V100 32 GiB 上才跑得动）。L24x64 的 legacy MG 在本机**不可行**，
+   与「加速存疑」是两件事——这里连 setup 都完不成。
+   可行的下一步只有：换更大显存的设备、或改用
+   compressed/matrix-free coarse operator 把 setup workspace 降下来
+   （AGENTS.md 里已经把它列为"应先完成"的前置项）、或降到 L 更小的格点
+   （但真实组态没有更小的）。
+
+4. 把 null vector 从 E12 提到 E24/E48 的**可行性边界**：按现有精确形状算内存
    （E24 ≈ 5.22 GB、E48 ≈ 18.86 GB，且 E12 的 local-stencil setup 已见约
    29.75 GB 峰值），在目标设备上是否装得下。装不下就明确记录"不可行"。
 4. 三端之间的 MG 加速比**不得合并成单一数字**；CPU 与 GPU 分开报。

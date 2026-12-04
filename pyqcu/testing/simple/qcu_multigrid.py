@@ -197,10 +197,18 @@ def main(argv=None) -> int:
                                       device=u_full.device),
             u_0=torch.ones(1, dtype=torch.float32, device=u_full.device),
             csw=csw)
+        # ``parity_only`` is required, not an optimisation: the cached Legacy
+        # hierarchy consumes only the compact Schur blocks, and without it the
+        # operator keeps eight full-lattice [12,12,Lx,Ly,Lz,Lt] stencils alive.
+        # At 24^3x64 c128 that is 8 x 2.04 GiB ~ 16.3 GiB, which fills a 16 GiB
+        # DCU before the multigrid setup even starts (job 74867202, OOM at
+        # give_hopping_plus).  The release path in hopping.__init__ already
+        # exists for this case; it was simply not requested here.
         fine = dslash.operator(U=u_full, clover_term=clover_full,
                               kappa=torch.tensor([kappa_value], device=u_full.device),
                               u_0=torch.ones(1, dtype=torch.float32, device=u_full.device),
-                              support_parity=True, verbose=False)
+                              support_parity=True, parity_only=True,
+                              verbose=False)
         schur = getattr(fine, "matvec_parity", fine.matvec)
         lonvs, hop_nn, hop_diag, sitting = build_schur_levels(
             fine, schur, levels, list(args.dof), list(args.mg_grid),
