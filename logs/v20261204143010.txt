@@ -1,0 +1,84 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 14:30:10 +0800
+批次: d7-d10-peramb-fix-20261204
+主任务: PyQCU D7 闭环、D2–D12 代码/文档项、perambulator 多源与自旋基修复、全量构建
+触发原因: 阶段成果
+摘要: KUPL/CUDA 边界相位四档全 PASS；D2/D3/D5/D6/D8/D9/D10/D11/D12 落地；perambulator 修复 invertMultiSrc 的 L5=4 与 S 基变换，P 逐点差 0.86→0.0077；新库 6e6c0cdf… 构建成功
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — D7 边界相位正式端口（KUPL + CUDA）
+- KUPL（登录节点，OMP=2，c64、8³×16、1 rank）：周期与
+  `KUPL_BOUNDARY_PHASE=1,1,1,-1` 均 PASS，`relative_error=0.0`、
+  `relative_error_full_wilson=5.99e-08`，`boundary_phase` 记录正确。
+- CUDA（作业 74846067，1 node / 1 task / 2 CPU / 1 DCU）：周期与
+  `QCU_BOUNDARY_PHASE=1,1,1,-1` 均 PASS，`relative_error=3.33e-07`；
+  elapsed 19.3 s + 9.6 s；队列结束为空。
+- 两次残差逐位相同是预期（相位只翻转边界 hop 分量，差向量范数不变）。
+  离线敏感性判据：单 spin/color 点源下 `give_wilson_oe` 与 `give_wilson`
+  在 `p_t=-1` 时都有 6 个 t=3 分量变号（`max|Δ|=1.9892`）。**不要用全 spin=1
+  的源**——`(I-γ_t)` 对全 1 spin 向量是零空间，会显示假“0 变化”。
+
+### S2 — D2–D12 落地
+- D2：不新增 CLI 选项；在 `pyqcu/test/AGENTS.md` 与 `docs/boundary_phase.md`
+  写明相位是库级环境配置（公开 `params[58]` 无空闲槽，hop sign 在 58..65）。
+- D3：`multigrid.cu` 的 58-int 窗口在 `hop_signs_trivial` 非平凡时返回 7，
+  `apply_multigrid_strict.cu` 的 `StrictFineGlobalDslash` 抛 `invalid_argument`；
+  `qcu.pyx` 对非零 status 抛 RuntimeError。
+- D5：删除零调用点的 `set_periodic_hop_signs`；同步 `docs/boundary_phase.md`、
+  `docs/boundary_phase_tier0_design.md` 注记。
+- D6：KUPL `boundary_phase_trivial` 的 `!= 1` 与 CUDA `< 0` 在 `make_geometry`
+  归一化的 ±1 值域上等价，已加注释。
+- D8：更正 `pyqcu/test/units.py` 的“getenv 只读一次”错误论证——`make_geometry`
+  无缓存，每次 `applyInitQcu` 重建，同进程切换 env 生效。
+- D9：`strict_launch_fine_matpc` 入口拒绝非平凡相位，避免 fine face-halo 与
+  periodic coarse 混用。
+- D10：删除 `run_mpi_non_block`（`lattice_wilson_dslash.h` 从 835 行降到 506 行）。
+- D11：`skills/pyqcu-testing/SKILL.md` 加可复制粘贴的 sbatch 模板。
+- D12：`policy.TIER0_EXPECTED_COUNT`/`TIER0_EXPECTED_BACKENDS` 单点声明，
+  `selfcheck` 从 policy/units 派生；`--list` 仍 28 用例。
+
+### S3 — 全量构建（作业 74846423）
+- 1 node / 1 task / 2 CPU / `PYQCU_BUILD_JOBS=2` / 30 min；`build-nv.sh` SUCCESS。
+- 新库 `cpp/cuda/qcu/libqcu.so` 17,158,048 B，sha256
+  `6e6c0cdf1700a70db8a8d5406eae76fd02e9f0c1a6d250122c1f9d44789bee0b`；
+  已同步 `pyqcu/cuda/libqcu.so`（同一哈希）。
+
+### S4 — perambulator 的 QUDA 后端修复（8³×16，ne=1，t_source=0）
+三个独立缺陷：
+1. **`invertMultiSrc` 的 L5 误用**：旧代码 `MultiLatticeFermion(info, 1)` 把同一个
+   eigenvector 填进 4 个 spin 分量，只解 1 个源再把同一解复制到 4 个 slot，
+   perambulator 在源 slot 上秩 1。改为 `MultiLatticeFermion(info, ns)`，每个 RHS
+   只在自身 spin 分量非零。
+2. **缺 Wilson 自旋基变换**：QUDA 解与源都在 QUDA 基，未做
+   `x_p = Σ_m S[m,j] S^T y_q[m]`。补上后 P 的 offdiag 结构从“几乎为零”
+   恢复。
+3. **qcu 侧 `sol[field_spin, slot]` 轴交换**：改为 `sol[slot, field_spin]`。
+- 判据：修前逐点 rel 0.866、offdiag rel 1.0；修后逐点 rel **0.00864**、
+  offdiag rel **0.00765**、Tr_s rel **0.00754**（qcu/quda 各自 PASS，
+  残差 9.9e-9 / 3.7e-9）。
+
+### S5 — 单 RHS 一致性证据（排除算符/求解器）
+- 同 gauge（逐位相同，`info.evenodd` 与 `_gauge_to_quda` maxdiff 0.0）、同
+  kappa/csw（0.1219512 / 1.160587196）、同源：QUDA 解经 `S^T` 变回 PyQCU 基后
+  在 torch clover 算符下残差 **2.98e-11**（全 4D 源）与 **2.07e-11**（t=0 单切片源）。
+- `invert` 与 `invertMultiSrc` 逐位相同（0.0）；4 个不同单分量源的多源解与
+  4 次单源解差 ≤1.6e-15；`solve_mrhs` 的 B=4 与 B=1 差 ≤1.7e-14。
+- perambulator 两侧的 4×4 源逐位相同（`compress_qcu_slice` vs `v.data` 全 0 差）。
+- **剩余**：perambulator 的 P 仍差 0.75%（Tr_s），完整 4D 解的 S 组合离线复核
+  差 0.25，尚未定位；下一步从 `solution_stack` 的 S 组合与
+  `_fermion_from_quda` 布局继续。
+
+## 验证与证据
+- 测试/检查: D7 四档 `pyqcu.test`；构建 `build-nv.sh`；perambulator 8³×16
+  qcu/quda；gauge/multisrc/getDirac/clover 单 RHS 对照；`python -m pyqcu.test
+  --list` 28 用例；`git diff --check` 通过。
+- 结果: D7 全 PASS；D3/D5/D9/D10 编译通过；perambulator offdiag 修复，
+  逐点 0.0077。
+- 资源: 作业 74846067（1 DCU，19.3+9.6 s）、74846423（构建，1 DCU，2 CPU）、
+  74846715/74846837/74847551/74847646/74848175（perambulator，各 1 DCU，
+  ~1–3 min）；结束 `squeue` 为空。
+- 下一步: perambulator 0.75% 剩余差；[16,16,16,32] 1/2/4 rank 全功能实测；
+  十轮复查与发布（须显式确认）。

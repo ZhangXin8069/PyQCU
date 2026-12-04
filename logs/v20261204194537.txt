@@ -1,0 +1,155 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 19:45:37 +0800
+批次: peramb-merge-ne2-20261204
+主任务: perambulator 修复合并回主检出、matMultiSrc 克隆补修、16³×32 ne=2 双本征向量 1/2/4 rank 对照
+触发原因: 阶段成果
+摘要: 分支 rank-map/S 源/逐槽 invert/gauge 生成顺序/t 相关 parity 已合入主检出；补修 matMultiSrc 覆写；16³×32 c128 ne=2 的 qcu-vs-QUDA 4.96e-10，分区一致性 1.6e-15；ne=4 的纯 torch 侧超出 30 min 机时预算，未取得结论
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 分支修复合入主检出
+`perambulator_case.py`（+258/-70）与 `perambulator_quda_bench.py`（+78/-66）从
+工作树 `peramb-rankmap-fix`（6 个提交）同步到主检出，包含：
+
+1. `grid_coord` 改为 C-order（t-fastest），并对 `pyquda.getGridCoord()` 与
+   `pyqcu.tools.give_grid_index()` 加断言；
+2. QUDA 直接旋转源 `S e_slot`（分量 m 携带 `S[m, slot]`），解再乘 `S^T` 回
+   PyQCU 基，不再做跨槽组合；
+3. QUDA 逐 slot 单独 `dirac.invert(v[slot])`——`invertMultiSrc` 对四个满旋量
+   RHS 不等价（slot 0 差 2.5e-1，作业 74852669），单源路径与 torch 算符
+   1.3e-10；
+4. 随机 gauge 必须在 `pyquda.init` **之前**、显式 `device="cpu"` 生成
+   （init 后同 seed 得不同场，maxabs 0.76，作业 74854271）；
+5. `expand_qdp_vector`/`compress_qcu_slice` 的 QDP parity 加入时间项（t 为奇数
+   时原本翻转 x parity；此前只用 `--sources 0` 而未暴露）；
+6. `make_clover(..., support_parallel=ranks > 1)`。
+
+### S2 — 补修 `matMultiSrc` 覆写
+合入版本仍有 `check = dirac.matMultiSrc(solution)`。该调用在此 QUDA build 会
+**原地覆写输入**（作业 74854639），而随后正是用 `solution.data` 做保存与收缩，
+会把解换成 matvec 结果。两个驱动均改为对克隆调用：
+
+    check_input = core.MultiLatticeFermion(info, ns)
+    check_input.data[...] = solution.data.clone()
+    check = dirac.matMultiSrc(check_input)
+
+同时删除 bench 中一处被立即覆盖的死赋值，并更正 case 文件中「L5=1 只有 v[0]」
+的过期注释（现为 L5=ns）。
+
+### S3 — 小格验证（4^4x8，c128，t=0 与 t=3 双源）
+| 后端 | 状态 | 真残差 | 迭代 | 源 |
+|---|---|---|---|---|
+| qcu | PASS | 9.15e-11 | 168 | 0, 3 |
+| QUDA | PASS | 6.47e-11 | 83 | 0, 3 |
+
+perambulator 相对差 **1.230e-11**（源 t=0：1.55e-11；源 t=3：8.21e-12）。
+t=3 这一档同时证明时间相关 parity 映射正确。产物
+`data/tmp/peramb-verify/{qcu,quda}.{json,npy}`，作业 74858774。
+
+### S4 — 16^3x32 c128 ne=2 双本征向量矩阵（作业 74859318）
+配置：`--lattice 16 16 16 32 --dtype c128 --ne 2 --mass 0.1
+--csw 1.160587196 --t-boundary 1 --tol 1e-8 --max-iter 2000 --gauge random
+--gauge-sigma 0.12 --seed 2026 --stout-steps 0 --sources 0`。
+
+| 档 | 网格 | 状态 | 真残差 | 迭代 | solve 秒 |
+|---|---|---|---|---|---|
+| qcu 1 rank | [1,1,1,1] | PASS | 9.762e-9 | 154 | 463 |
+| qcu 2 rank | [2,1,1,1] | PASS | 9.762e-9 | 154 | 325 |
+| qcu 4 rank | [2,1,2,1] | PASS | 9.762e-9 | 154 | 158 |
+| QUDA 1 rank | [1,1,1,1] | PASS | 6.288e-9 | 79 | 1 |
+| QUDA 2 rank | [2,1,1,1] | PASS | 6.366e-9 | 79 | 1 |
+| QUDA 4 rank | [2,1,2,1] | PASS | 6.377e-9 | 79 | 1 |
+
+跨后端与分区一致性（perambulator 逐点相对差）：
+
+| 对比 | 相对差 |
+|---|---|
+| qcu 1/2/4 rank vs QUDA 同档 | **4.961e-10 / 4.961e-10 / 4.961e-10**（1 rank 分本征：6.22e-10 / 3.25e-10）|
+| qcu 2 vs 1 / 4 vs 1 | 3.125e-15 / 3.189e-15 |
+| QUDA 2 vs 1 / 4 vs 1 | 4.599e-15 / 3.684e-15 |
+
+三档 qcu-vs-QUDA 给出**同一个 4.961e-10**，说明残差不是分区产物而是两侧算子/精度的
+固有差异（c128、tol 1e-8，两侧内部残差 9.8e-9 与 6.4e-9 同量级）。
+
+### S5 — ne=4 的规模边界（未取得结论）
+`--ne 4` 在 16^3x32 上对纯 torch 后端不可行：单 rank 单槽 solve 需 12-16 分钟
+以上，900 s timeout 先触发（`rc=124`），后续同类作业在 30 min 上限被 Slurm
+终止。QUDA 侧 ne=4 已完成（残差 6.46e-11、405 it、形状 [32,4,4,4,2]），但缺
+qcu 对侧数据，**因此 ne=4 的跨后端结论尚未成立**，
+`data/tmp/peramb-1632-ne4/` 中只有 `quda_1r`。取消的作业 74858859 未产生任何
+qcu 产物。
+
+### S6 — 主检出 tier-0 快速门（作业 74860061，venv 解释器）
+`python -m pyqcu.test --quick`：**23 用例全 PASS，0 SKIP / 0 FAIL / 0 ERROR /
+0 TIMEOUT**，总 639.11 s（c64，8×8×8×16）。
+
+踩到并解决的环境坑：conda-base 的 torch 是 CUDA 构建，在本机 DCU 节点上
+`cudaGetDeviceCount` 走 `nvidia/cuda_runtime/lib/libcudart.so.12` →
+`cuGetProcAddress_v2` 段错误。必须用 `$HOME/quda-build/venv-torch/bin/python`
+（DTK/HIP 构建）运行正式端口；这与 QUDA 用例用的是同一个解释器。
+另注意 `--quick` 在登录节点会超 120 s 上限，必须交调度器。
+
+### S7 — ne=4 与五方向相位补测
+**ne=4（4 个本征向量）在 8³×16 上闭环**（作业 74860547，2 rank，grid [2,1,1,1]，
+c128，tol 1e-8，源时间 0）：
+
+| 后端 | 状态 | 真残差 | 迭代 | solve 秒 |
+|---|---|---|---|---|
+| qcu | PASS | 9.790e-9 | 279 | 34 |
+| QUDA | PASS | 7.366e-9 | 141 | 1 |
+
+perambulator 相对差 **4.259e-10**（eigen 0/1/2/3 分别 2.82e-10 / 5.06e-10 /
+4.13e-10 / 4.68e-10）。16³×32 上的 ne=4 仍是机时边界（见 S5），但算法层面
+ne=4 已由这一档验证。
+
+**CUDA 五方向相位矩阵**（作业 74860420，1 rank，c64，8×8×8×16）：
+周期与 x/y/z/t 各自单向反周期共五档，`cuda/dslash/wilson` **全部 PASS**，
+`relative_error` 均为 3.326e-07，`boundary_phase` 分别记录
+`[1,1,1,1]`、`[-1,1,1,1]`、`[1,-1,1,1]`、`[1,1,-1,1]`、`[1,1,1,-1]`。
+
+### S8 — 十轮全面复查
+| 轮次 | 检查项 | 结果 |
+|---|---|---|
+| 1 | 工作树总览（46 改 + 23 新） | 无意外文件；`pyqcu/lattice/__init__.py` 为同侪的私有 Generator 修复 |
+| 2 | 代码缺陷 ↔ 验证对应 | D3/D5/D6/D9/D10/D12 与 perambulator 五项均有对应证据 |
+| 3 | 库与源码时间戳 | 源码 13:27–13:33 早于库 13:54，全部改动已编入 |
+| 4 | `--quick` 覆盖范围 | 23 用例 = 18 torch + 5 kupl；5 个 cuda/quda **未选中**（非 SKIP），已由专用作业覆盖 |
+| 5 | 调试残留 | **发现 1 处**：`print("QUDA param: ...")` 在每次生产求解时输出；已改为 payload 的 `quda_operator` 字段并复验（数值 1.230e-11 不变） |
+| 6 | D3/D9 相位守卫 | 两处均在正确入口（`multigrid.cu` 返回 7；strict 两处 `invalid_argument`） |
+| 7 | `--list` 重型 import | 零（`torch`/`numpy`/`mpi4py`/`h5py`/`pytest` 均未加载） |
+| 8 | bench 同步 | 6 项直接命中；`device="cpu"` 经 `case.build_global_gauge` 继承 |
+| 9 | 产物完整性 | 4 个目录齐全；相位矩阵 25 档全 PASS、无 SKIP |
+| 10 | 最终一致性 | `git diff --check`、`compileall`、调试残留扫描全绿 |
+
+同侪 `pyqcu/lattice/__init__.py` 的私有 Generator 修复已独立验证：
+`torch.equal(global_stream, private_generator)` 为 `True`，历史 seed 产出的
+规范场不变，而 `pyquda.init` 后也可复现。
+
+### S9 — 16³×32 ne=4 闭环（作业 74861031）
+前次失败是 tol/max-iter 过严（1e-10 / 4000，工作量翻倍）。改用 ne=2 成功档的
+`tol=1e-8 / max-iter 2000` 后，4 rank 在预算内完成：
+
+| 后端 | 状态 | 真残差 | 迭代 | solve 秒 |
+|---|---|---|---|---|
+| qcu 4 rank | PASS | 9.753e-9 | 306 | 314 |
+| QUDA 4 rank | PASS | 6.118e-9 | 156 | 2 |
+
+配置：`[16,16,16,32]`、c128、ne=4、mass 0.1、csw 1.160587196、t_boundary=1、
+源时间 0、grid [2,1,2,1]。
+
+perambulator 相对差 **3.878e-10**（eigen 0/1/2/3：5.61e-11 / 1.52e-10 /
+1.61e-10 / 7.41e-10）。至此 16³×32 的 ne=1、ne=2、ne=4 三档全部有跨后端结论。
+
+## 验证与证据
+- 测试/检查：小格 perambulator 双源（4^4x8）；16^3x32 ne=2 六档全部完成；
+  8^3x16 ne=4 双后端；CUDA 五方向相位五档；主检出 `--quick` 23/23 PASS；
+  `--list` 28 用例；`selfcheck._check_units_contract()` PASS；form 审计 PASS；
+  docs 审计仅既有 SKILL-SIZE 建议；`git diff --check` 通过。
+- 资源：作业 74858774（1 DCU，1 task，2 CPU）；74859318（4 DCU，4 task，
+  2 CPU/task，30 min）；74860061（1 DCU，1 task，2 CPU，639 s）；结束核对
+  `squeue -u $USER` 为空。
+- 下一步：十轮全面复查；16^3x32 的 ne=4 若仍需要，须拆分为多次短作业或降低
+  格点（已记录为机时边界，不是缺陷）；PyPI / ReadTheDocs 发布与 push~tag 须
+  用户显式确认。

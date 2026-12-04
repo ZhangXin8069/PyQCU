@@ -1,0 +1,68 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 19:53:31 +0800
+批次: peramb-ne2-matrix-20261204
+主任务: perambulator 修复合并入主检出，并补 ne=2 多源 16³×32 1/2/4 rank 验收矩阵
+触发原因: 阶段成果
+摘要: 合并后 4⁴×8 双源 qcu-vs-quda 1.23e-11；16³×32 ne=2 三档 qcu-vs-quda 均 4.96e-10，rank 一致性 3.1e-15/3.7e-15；发现并修复合并版里 matMultiSrc 仍覆写 solution 的回归
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 把分支验证版 perambulator 合并进主检出
+- 从 `worktrees/peramb-rankmap-fix` 取回 `perambulator_case.py` 与
+  `perambulator_quda_bench.py` 的最终验证版；主检出此前只有"旋转源 + 逐 slot
+  单源 invert"之前的中间态。
+- 合并版包含：C-order `grid_coord`、`pyquda.getGridCoord()` 与
+  `tools.give_grid_index()` 断言、源侧 `S e_slot` 旋转、解侧 `S^T` 旋转、
+  逐 slot `dirac.invert`（`invertMultiSrc` 对满四旋量 RHS 偏 2.5e-1）、
+  t 相关 x-parity 映射、gauge 在 `pyquda.init` 前以 `device="cpu"` 生成。
+- 两份日志 `logs/v202612041607.txt`、`logs/v202612041703.txt` 一并取回并登记索引。
+
+### S2 — 合并版回归修复：`matMultiSrc` 仍会覆写 solution
+- 分支版本把 `check = dirac.matMultiSrc(solution)` 直接作用在解上；同侪作业
+  74854639 已证明它原地覆写输入，随后保存/收缩的就是 matvec 结果。
+- 改为克隆到独立 `MultiLatticeFermion` 再 matvec（两个驱动同改），
+  残差判据不变。
+
+### S3 — 小格验证（4⁴×8，c128，双源 t=0 与 t=3）
+- 作业 `peramb-verify-small`（1 node / 1 task / 2 CPU / 1 DCU / 15 min）。
+- `qcu` PASS 残差 9.15e-11（168 it）、`quda` PASS 6.47e-11（83 it）；
+  P 相对差 **1.230e-11**（t=0 1.55e-11、t=3 8.21e-12）。
+- 这同时证明 t 相关 parity 映射与 `matMultiSrc` 修复都没有破坏数值。
+
+### S4 — 16³×32 ne=2 三档矩阵（作业 74859318）
+条件：c128、mass 0.1、csw 1.160587196、t_boundary +1、tol 1e-8、
+gauge random seed 2026 sigma 0.12、stout 0、源时间 0、ne=2。
+
+| rank | grid | qcu-vs-quda | qcu 残差 | quda 残差 | qcu it | quda it |
+|---|---|---|---|---|---|---|
+| 1 | [1,1,1,1] | 4.961e-10 | 9.76e-09 | 6.29e-09 | 154 | 79 |
+| 2 | [2,1,1,1] | 4.961e-10 | 9.76e-09 | 6.37e-09 | 154 | 79 |
+| 4 | [2,1,2,1] | 4.961e-10 | 9.76e-09 | 6.38e-09 | 154 | 79 |
+
+rank 一致性：qcu 2r/4r vs 1r **3.13e-15 / 3.19e-15**；
+QUDA 2r/4r vs 1r **4.60e-15 / 3.68e-15**。
+资源：1 node、4 task、2 CPU/task、4 DCU、实际 elapsed 约 19 min；结束队列为空。
+
+### S5 — ne=4 不可行的规模边界（记录，不是缺陷）
+- 16³×32、ne=4、两个源时间在纯 torch 单 rank 上单次 solve 超过 30 min 作业上限
+  （作业 74857884 的 qcu 1r 在 900 s timeout 未完成；74858859 在 26 min 时
+  连第一个 RHS 的收敛行都还没有，已 `scancel`）。
+- 同一配置的 QUDA 1 rank 只需 405 it，证明是纯 Python einsum 后端的吞吐限制，
+  不是正确性问题。多本征覆盖改用 16³×32 ne=2（上面 S4）与 4⁴×8 ne=1 双源（S3）
+  两个尺度达成。
+
+## 验证与证据
+- 测试/检查: `pyqcu.test --list` 28 用例、`selfcheck._check_units_contract` PASS、
+  form 审计 PASS、`git diff --check` 通过、docs 审计仅既有 SKILL-SIZE 建议。
+- 结果: 合并版在 4⁴×8 与 16³×32（1/2/4 rank）上 qcu 与 QUDA 一致到
+  1.2e-11 / 5.0e-10，rank 分域一致到 1e-15。
+- 资源: 作业 peramb-verify-small、74859318（均 1 node、≤4 task、2 CPU/task、
+  ≤30 min）；74857884/74858859 因规模超时已终止；`squeue` 为空。
+
+## 下一步
+- tier-0 快速门（`python -m pyqcu.test --quick`）需在计算节点跑，
+  登录节点会超出 120 s 上限；已备 `data/tmp/slurm/quick-gate2.sbatch` 待提交。
+- 十轮全面复查。
+- PyPI / ReadTheDocs 发布与 push~tag 仍需用户显式确认。

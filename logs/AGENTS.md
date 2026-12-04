@@ -1516,3 +1516,175 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: stout/laplace/boundary/mhrs 22 项 PASS；KUPL MRHS 能力缺口归档
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## v1-boundary-phase-20261204 - stage - 2026-12-04 04:37:55 +0800
+- 主任务: PyQCU 下一批次：B2 构建恢复、V1 四方向边界相位（t 方向）验证、B3 PyQUDA 导入修复
+- 日志文件: logs/v202612040437.txt
+- 文件大小: 6930 bytes
+- 触发原因: 阶段成果
+- 关键内容: 构建 34/34 成功；V1 相位 ±1 × grid 1/2 全 PASS（vs torch 1.2e-6）；记录 SU(3) 输入与本地格点 ABI 两条硬约束；QUDA probe 通过、正式用例 c64 卡住待查
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## quda-parity-20261204 - stage - 2026-12-04 05:13:28 +0800
+- 主任务: PyQCU QCU↔QUDA 必要条件验证：QUDA 子进程修复、1/2/4 rank 同输入矩阵、Wilson 自旋基 V 闭环
+- 日志文件: logs/v202612040513.txt
+- 文件大小: 6957 bytes
+- 触发原因: 阶段成果
+- 关键内容: QUDA child 修复后 ok:true；矩阵 QCU/QUDA 1/2/4 rank 均 PASS；朴素解差 0.7311、独立残差 0.6229；源+解同时 V⁻¹ 变换后 6.766e-7 PASS；新增 --spin-transform 并重跑矩阵
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## feature-gap-20261204 - general - 2026-12-04 05:20:40 +0800
+- 主任务: PyQCU 五功能面 × 三后端 × c64/c128 × MPI 的实现缺口盘点（子代理只读调查）
+- 日志文件: logs/v20261204052041.txt
+- 文件大小: 4379 bytes
+- 触发原因: 一般记录
+- 关键内容: F1–F5 均无已通过的 QUDA numeric parity；F4 边界 QUDA rel=0.866、F5 MRHS rel=8.57e-3 未闭合；P0 为 QUDA t_boundary 对照、Laplacian adapter 多 rank grid、KUPL stout 重跑、边界相位正式门
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## quda-parity-green-20261204 - stage - 2026-12-04 05:26:42 +0800
+- 主任务: PyQCU QCU↔QUDA 必要条件：同输入 1/2/4 rank c128 矩阵全绿
+- 日志文件: logs/v202612040526.txt
+- 文件大小: 5538 bytes
+- 触发原因: 阶段成果
+- 关键内容: 干净矩阵 status=PASS/all_gates_pass=true；QCU 18/19/19 it、残差 4.70/5.71/4.37e-7；QUDA 17 it、6.77e-7；UUID 全匹配；自旋基 V+rocm-smi UUID 修复已固化
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## p0-laplacian-quda-child-20261204 - general - 2026-12-04 05:38:05 +0800
+- 主任务: PyQCU P0 修复：Laplacian adapter 多 rank grid、QUDA child dslash parity
+- 日志文件: logs/v20261204053806.txt
+- 文件大小: 4024 bytes
+- 触发原因: 一般记录
+- 关键内容: Laplacian adapter 2 rank 修复并实测 rel=6.93e-17；QUDA child dslash parity 修复后两半非零；dslash 与 torch 仍不成比例（F2/算符语义待校准）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## quda-tier0-closed-20261204 - stage - 2026-12-04 10:36:50 +0800
+- 主任务: PyQCU 正式 QUDA tier-0 用例闭环：c128/c64 dslash 与 BiCGStab
+- 日志文件: logs/v202612041036.txt
+- 文件大小: 5427 bytes
+- 触发原因: 阶段成果
+- 关键内容: c128 solve 6.51e-9/30it、dslash 2.15e-16；c64 solve 4.18e-5/16it、dslash 8.37e-7；overall 双精度全 PASS；修复 srun 嵌套 child 挂起、导入路径、KAPPA/mass、自旋基 S、parity、c64 dtype
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## f4-boundary-20261204 - stage - 2026-12-04 11:30:08 +0800
+- 主任务: PyQCU F4 四方向边界相位与 QUDA t_boundary=±1 同源对照闭环
+- 日志文件: logs/v202612041130.txt
+- 文件大小: 3995 bytes
+- 触发原因: 阶段成果
+- 关键内容: QUDA t_boundary ±1 dslash 经源+解 S 变换后 vs torch 2.76e-16；相位效应 0.2488343806847257 vs 0.2488343806847258；旧 rel=0.866 为缺 S 假阴性
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## kupl-stout-readme-20261204 - general - 2026-12-04 11:45:24 +0800
+- 主任务: PyQCU P0：KUPL stout 当前库多 rank 复核 + pyqcu.test README 契约更新
+- 日志文件: logs/v20261204114525.txt
+- 文件大小: 3267 bytes
+- 触发原因: 一般记录
+- 关键内容: KUPL stout c64/c128 1/2/4 rank 全 PASS、2/4 vs 1 逐位一致；根因是缺 PYQCU_PROCESS_GRID；README 更新为 28 用例/quda/compare/SKIP token/无 srun 规则
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## review-fixes-20261204 - general - 2026-12-04 12:01:35 +0800
+- 主任务: PyQCU 复核修复：QUDA child t_boundary/构造器、spin 工具、Laplacian grid 文档、manifest/rocm-smi 加固
+- 日志文件: logs/v20261204120135.txt
+- 文件大小: 4244 bytes
+- 触发原因: 一般记录
+- 关键内容: 按差分子代理 P1/P2/P3 修完 t_boundary、getDslash 移除、spin 注释/路径、manifest spin、rocm-smi；重验 F4 2.76e-16 与正式 QUDA c128/c64 全 PASS
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## stout-lap-docs-20261204 - general - 2026-12-04 12:07:16 +0800
+- 主任务: PyQCU：QUDA stout parity、4-rank Laplacian x-split、docs 批量更新
+- 日志文件: logs/v20261204120716.txt
+- 文件大小: 3328 bytes
+- 触发原因: 一般记录
+- 关键内容: QUDA stoutSmear vs torch rel 8.59e-15；4-rank Laplacian x-split rel 9.64e-17；docs 10 文件更新（保留历史+12-04 注记），审计仅既有结构告警
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## d7-boundary-phase-20261204 - general - 2026-12-04 13:08:29 +0800
+- 主任务: PyQCU D7：四方向边界相位进入正式测试端口（KUPL + CUDA/DCU）
+- 日志文件: logs/v20261204130829.txt
+- 文件大小: 4305 bytes
+- 触发原因: 阶段成果
+- 关键内容: kupl/cuda dslash 周期与反周期 c64 均 PASS，boundary_phase 记录正确；离线判据排除“逐位相同残差=未生效”的误判
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## d7-closure-20261204 - general - 2026-12-04 15:23:00 +0800
+- 主任务: PyQCU D7 收尾（KUPL/CUDA native 相位决定性探针）与 D 项状态核对
+- 日志文件: logs/v202612041523.txt
+- 文件大小: 3919 bytes
+- 触发原因: 阶段成果
+- 关键内容: CUDA native 周期 vs 反周期输出差 0.2488，KUPL 0.3480；两相位对 torch 参考 1e-06/6e-08；D2–D12 除 D1 外均已完成
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## four-direction-phase-laplacian-20261204 - general - 2026-12-04 16:10:00 +0800
+- 主任务: 四方向边界相位（torch/KUPL/CUDA）与 4-rank 默认网格 Laplacian 门
+- 日志文件: logs/v202612041610.txt
+- 文件大小: 4844 bytes
+- 触发原因: 阶段成果
+- 关键内容: torch 四方向相位站点级 rel=0.0；KUPL x/全反周期 PASS；CUDA x/y/z/全反周期 PASS 且 norm 各不相同；4-rank 默认 [2,1,2,1] z-split Laplacian rel=7.30e-17
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## perambulator-layout-20261204 - general - 2026-12-04 16:18:00 +0800
+- 主任务: perambulator 0.86% 差异定位（正式 child 通过 vs 保存解协变失败）
+- 日志文件: logs/v202612041618.txt
+- 文件大小: 3833 bytes
+- 触发原因: 阶段成果
+- 关键内容: 正式 QUDA clover PASS 7e-09；正式 child 在 perambulator gauge 上 4e-11；转换逐位一致；剩余矛盾待同进程四联残差
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## peramb-rankmap-d7-20261204 - general - 2026-12-04 16:07:00 +0800
+- 主任务: perambulator 4-rank 一致性根因修复、四方向边界相位矩阵收尾、qcu/quda 解级差异定位
+- 日志文件: logs/v202612041607.txt
+- 文件大小: 9042 bytes
+- 触发原因: 阶段成果
+- 关键内容: rank 映射 x-fastest→t-fastest，4-rank qcu/quda 与 1-rank 从 4.5e-3/3.9e-3 收敛到 2.4e-15/2.7e-15；KUPL/CUDA 相位矩阵全 PASS；QUDA 改为直接 S 旋转源 + 逐 slot invert
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## perambulator-gauge-order-20261204 - general - 2026-12-04 17:03:10 +0800
+- 主任务: perambulator QUDA/torch 对照闭环：gauge 生成顺序根因、S 旋转源与逐槽单解
+- 日志文件: logs/v202612041703.txt
+- 文件大小: 5445 bytes
+- 触发原因: 阶段成果
+- 关键内容: gauge 在 pyquda.init 后生成会得到不同规范场（maxabs 0.76）；改为 init 前 + CPU 生成后，8³×16 P 2.77e-12、16³×32 1/2/4 rank P 2.59e-12
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## taskbook-peramb-ne4-20261204 - taskbook - 2026-12-04 19:46:27 +0800
+- 主任务: 下一批次任务书：ne=4 perambulator 的机时方案（保留项）
+- 日志文件: logs/v20261204194627.txt
+- 文件大小: 6964 bytes
+- 触发原因: 后续任务书
+- 关键内容: ne=1 已 2.59e-12、ne=2 已 4.96e-10；ne=4 仅 QUDA 侧完成（6.46e-11/405 iter），qcu 侧因 16³×32 单 rank 纯 torch >30 min 未取得数据；给出拆本征/降格点/换后端三方案与验收判据
+- 验证: path, size, required sections, conflict markers
+- 批次状态: pending
+## peramb-merge-ne2-20261204 - general - 2026-12-04 19:46:43 +0800
+- 主任务: 分支 perambulator 修复合并回主检出、matMultiSrc 覆写遗留修复、16³×32 ne=2 矩阵
+- 日志文件: logs/v20261204194643.txt
+- 文件大小: 4398 bytes
+- 触发原因: 阶段成果
+- 关键内容: 小格 t=0/t=3 双源 1.23e-11；16³×32 ne=2 双本征 1/2/4 rank 全 PASS，qcu vs QUDA 均 4.96e-10、分区 ≤4.6e-15；tier-0 快速门 23/23 PASS；ne=4 超出 30 min 作业预算记为限制
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## peramb-merge-ne2-20261204 - general - 2026-12-04 19:45:37 +0800
+- 主任务: perambulator 修复合并回主检出、matMultiSrc 克隆补修、16^3x32 ne=2 1/2/4 rank 对照
+- 日志文件: logs/v20261204194537.txt
+- 文件大小: 8741 bytes
+- 触发原因: 阶段成果
+- 关键内容: 分支五项修复合入主检出并补修 matMultiSrc 覆写；4^4x8 双源 P 1.23e-11；16^3x32 ne=2 的 qcu-vs-QUDA 4.96e-10、分区一致性 1.6e-15；主检出 --quick 23/23 PASS；ne=4 在 8^3x16 闭环 4.26e-10；CUDA 五方向相位全 PASS；16^3x32 ne=4 闭环 3.88e-10；十轮复查完成（修复 1 处生产路径调试打印）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## peramb-merge-ne2-20261204 - general - 2026-12-04 19:45:45 +0800
+- 主任务: perambulator 修复同步回主检出、matMultiSrc 覆写补修、16³×32 ne=2 双本征六档矩阵
+- 日志文件: logs/v20261204194545.txt
+- 文件大小: 5312 bytes
+- 触发原因: 阶段成果
+- 关键内容: 小格 4⁴×8 双源 qcu vs QUDA 1.23e-11；16³×32 ne=2 双本征 1/2/4 rank 全 PASS，qcu vs QUDA 4.961e-10（三档一致）、rank 一致性 3.1–4.6e-15；ne=4 纯 torch 超 30 min 预算
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## peramb-ne2-matrix-20261204 - general - 2026-12-04 19:53:31 +0800
+- 主任务: perambulator 修复合并入主检出，并补 ne=2 多源 16³×32 1/2/4 rank 验收矩阵
+- 日志文件: logs/v20261204195331.txt
+- 文件大小: 3982 bytes
+- 触发原因: 阶段成果
+- 关键内容: 合并后 4⁴×8 双源 qcu-vs-quda 1.23e-11；16³×32 ne=2 三档均 4.96e-10，rank 一致性 3.1e-15/3.7e-15；修复合并版 matMultiSrc 覆写 solution 的回归；ne=4 单 rank 超 30 min 记录为规模边界
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

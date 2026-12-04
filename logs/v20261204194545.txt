@@ -1,0 +1,102 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 19:45:45 +0800
+批次: peramb-merge-ne2-20261204
+主任务: perambulator 修复同步回主检出、matMultiSrc 覆写补修、16³×32 ne=2 双本征向量矩阵
+触发原因: 阶段成果
+摘要: 分支 peramb-rankmap-fix 的 perambulator 修复同步到主检出并补修 matMultiSrc 覆写；小格 4⁴×8 双源 qcu vs QUDA 1.23e-11；16³×32 ne=2 双本征 qcu vs QUDA 4.96e-10、rank 一致性 1.6–4.6e-15
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 修复同步（worktree → 主检出）
+`perambulator_case.py` / `perambulator_quda_bench.py` 从
+`.claude/worktrees/peramb-rankmap-fix` 同步到主检出，包含：
+- `grid_coord()` 改 **C-order（t-fastest）**，并对 `pyquda.getGridCoord()` 与
+  `pyqcu.tools.give_grid_index()` 加坐标断言。历史 x-fastest 在 `[2,1,2,1]` 下
+  交换 rank 1/2 的 gauge slab。
+- QUDA 后端：**直接旋转源** `S e_slot`（`spin_basis_t[field_spin, slot] * vector`），
+  解用 `S^T` 转回 PyQCU 基；**每个 slot 单独 `dirac.invert(v[slot])`**。
+  `invertMultiSrc` 对四个满旋量 RHS 与单源不等价（slot 0 偏 2.5e-1，作业 74852669），
+  单分量单位源时才一致（≤1.6e-15）。
+- 随机 gauge 必须**在 `pyquda.init` 之前**生成，且张量显式 `device="cpu"`：
+  init 后同一 seed 产生不同规范场（探针 74854271，maxabs 0.76）。
+- `expand_qdp_vector` / `compress_qcu_slice` 的 x 奇偶映射加入时间项
+  （PyQUDA parity = `(x+y+z+t)%2`）；缺 t 项只在奇数 t 源上暴露。
+- `run_qcu` 的 `make_clover` 加 `support_parallel=ranks > 1`。
+
+### S2 — matMultiSrc 覆写补修（本轮新发现）
+同步过来的版本仍写 `check = dirac.matMultiSrc(solution)`。该调用**原地覆写输入**
+（作业 74854639），而紧接着正是用 `solution.data` 保存与收缩，等于把解换成
+matvec 结果。已改为对克隆调用：
+```python
+check_input = core.MultiLatticeFermion(info, ns)
+check_input.data[...] = solution.data.clone()
+check = dirac.matMultiSrc(check_input)
+```
+两个文件同改。
+
+### S3 — 小格回归（作业 74859176）
+`[4,4,4,8]`、c128、mass 0.1、csw 1.160587196、t_boundary 1、随机 SU(3) seed 2026、
+`--sources 0 3`（偶数与奇数 t 各一）、ne=1、1 rank：
+
+| 后端 | 状态 | 真残差 | 迭代 |
+|---|---|---|---|
+| qcu | PASS | 9.15e-11 | 168 |
+| QUDA | PASS | 6.47e-11 | 83 |
+
+QDP 映射往返：全部 16 个时间片 `roundtrip_probe` 0 失败（单独离线验证），且
+`t=0` 与 `t=1` 的映射确实不同。
+
+| 判据 | 结果 |
+|---|---|
+| qcu vs QUDA（全体） | **1.230e-11** |
+| source t=0 | 1.546e-11 |
+| source t=3（奇数） | 8.205e-12 |
+
+### S4 — 16³×32 ne=2 双本征向量矩阵（作业 74859318）
+配置：c128、mass 0.1、csw 1.160587196、t_boundary 1、`--tol 1e-8`、
+`--max-iter 2000`、随机 SU(3) seed 2026、`--sources 0`、`--ne 2`、stout=0。
+
+| 档 | 网格 | 状态 | 真残差 | 迭代 | 形状 |
+|---|---|---|---|---|---|
+| qcu 1 rank | [1,1,1,1] | PASS | 9.76e-09 | 154 | `[32,4,4,2,1]` |
+| qcu 2 rank | [2,1,1,1] | PASS | 9.76e-09 | 154 | `[32,4,4,2,1]` |
+| qcu 4 rank | [2,1,2,1] | PASS | 9.76e-09 | 154 | `[32,4,4,2,1]` |
+| QUDA 1 rank | [1,1,1,1] | PASS | 6.29e-09 | 79 | `[32,4,4,2,1]` |
+| QUDA 2 rank | [2,1,1,1] | PASS | 6.37e-09 | 79 | `[32,4,4,2,1]` |
+| QUDA 4 rank | [2,1,2,1] | PASS | 6.38e-09 | 79 | `[32,4,4,2,1]` |
+
+基无关判据：
+
+| 对比 | 相对差 |
+|---|---|
+| qcu 2 rank vs 1 rank | 3.125e-15 |
+| qcu 4 rank vs 1 rank | 3.189e-15 |
+| QUDA 2 rank vs 1 rank | 4.599e-15 |
+| QUDA 4 rank vs 1 rank | 3.684e-15 |
+| **qcu vs QUDA（1 rank）** | **4.961e-10** |
+| **qcu vs QUDA（2 rank）** | **4.961e-10** |
+| **qcu vs QUDA（4 rank）** | **4.961e-10** |
+| `Tr_s P` qcu vs QUDA（1/2/4 rank） | 3.369e-10 |
+| 逐本征向量（4 rank） | 6.217e-10 / 3.253e-10 |
+
+### S5 — ne=4 的规模边界（不可行记录）
+`--ne 4` + 16³×32 + 纯 torch：单 rank 单 RHS 在 12–16 分钟内未收敛完第一个槽。
+一次作业 1 rank 触发 900 s timeout（`rc=124`），另一次在 30 min 上限被 Slurm 终止
+（作业 74858859，已 `scancel` 并确认队列清空）。QUDA 侧 ne=4 已完成
+（残差 6.46e-11，405 it，形状 `[32,4,4,4,2]`，含 t=0/16 双源），但**缺 qcu 对侧**，
+因此 ne=4 的跨后端结论不成立，不得引用。`--ne 2` 是当前 30 min 预算内的可行上限。
+
+## 验证与证据
+- 测试/检查: 小格 qcu+QUDA 双源；16³×32 ne=2 六档（1 rank qcu 在跑）；
+  `python -m pyqcu.test --list` 28 用例；`units_contract` PASS；
+  form 审计 PASS；docs 审计仅既有 SKILL-SIZE；`git diff --check` 通过。
+- 结果: 小格 1.23e-11；16³×32 ne=2 4.96e-10（2/4 rank）；rank 一致性 ≤4.6e-15。
+- 资源: 作业 74859176（1 DCU，约 2 min）、74859318（4 DCU / 4 task / 2 CPU，
+  ≤30 min）；74858859 已取消；结束 `squeue` 为空。
+- 下一步: 1 rank qcu 收尾；ne=4 需拆短作业或降格点（待用户决定是否值得机时）；
+  十轮全面复查；发布需显式确认。
+
+qcu 三档的迭代数（154）与真残差（9.76e-9）完全一致，QUDA 三档同样（79 / 6.3e-9），
+说明分区方式不改变任何一侧的求解轨迹。

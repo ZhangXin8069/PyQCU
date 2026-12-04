@@ -1,0 +1,119 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 16:07:00 +0800
+批次: peramb-rankmap-d7-20261204
+主任务: perambulator 4-rank 一致性根因修复、四方向边界相位矩阵收尾、qcu/quda 解级差异定位
+触发原因: 阶段成果
+摘要: rank 映射 x-fastest 改为 t-fastest，4-rank qcu/quda 与 1-rank 从 4.5e-3/3.9e-3 收敛到 2.4e-15/2.7e-15；KUPL/CUDA 相位矩阵全 PASS；保存解 0.42 真残差是写盘损坏假象；修复 t 无关的 x 奇偶映射；QUDA 改为直接 S 旋转源 + 逐 slot invert（`invertMultiSrc` 对完整源偏 2.5e-1），t=1 端到端从 1.42 降到 6.56e-3
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/peramb-rankmap-fix
+
+## 关键日志
+
+### S1 — perambulator rank→coordinate 映射 bug（根因、修复、验证）
+- 现象：`[16,16,16,32]` c128、同样的 gauge/source，qcu 4-rank vs 1-rank `4.53e-3`，
+  QUDA 4-rank vs 1-rank `3.90e-3`；2-rank x-split 却只有 `2.5e-15`(QUDA)/`2.1e-4`(qcu)。
+- 根因：`pyqcu/testing/simple/perambulator_case.py::grid_coord` 与
+  `perambulator_quda_bench.py::grid_coord` 用 x-fastest（`rank % grid[0]`）；
+  PyQUDA 默认 MPI grid map（`pyquda_comm._defaultCoordFromRank`，"t varying
+  fastest"）与 PyQCU torch halo（`pyqcu.tools.give_grid_index` =
+  `nonzero(arange(size).reshape(grid)==rank)`）都是 C 序（t 最快）。单轴分裂时两种
+  约定巧合一致，故 `[2,1,1,1]` 测不出；`[2,1,2,1]` 下 rank 1/2 互换 gauge slab。
+- 修复：`grid_coord` 改为 C 序
+  `(rank//(gy*gz*gt), (rank//(gz*gt))%gy, (rank//gt)%gz, rank%gt)`；`run_quda`
+  断言 `pyquda.getGridCoord()==coord`；`run_qcu` 断言
+  `tools.give_grid_index(rank)==coord`。C++ `LatticeSet` 的 x-fastest 约定不动（另一条代码路径）。
+- 验证（作业 74850956，4 rank，[16,16,16,32]，c128，tol 1e-8）：
+  qcu 4r vs 1r `2.35e-15`（修复前 4.53e-3），QUDA 4r vs 1r `2.71e-15`（修复前 3.90e-3），
+  qcu_4r vs quda_4r `1.942e-3` 与 1-rank 的 qcu-vs-quda 完全一致（问题与并行无关）。
+- 提交：worktree 分支 `worktree-peramb-rankmap-fix`，commit `5e3e9748`。
+
+### S2 — 四方向边界相位矩阵收尾（D7）
+- KUPL（登录节点，OMP=2）：`kupl/dslash/wilson` 8x8x8x16
+  - t 相位 c64 `PASS rel=0.0`；t 相位 c128 `PASS rel=0.0`；
+  - x/y/z 相位 c64 全部 `PASS rel=0.0`。
+- CUDA（作业 74851320，1 rank/1 DCU，主检出的编译桥）：
+  - c128 t 相位 `PASS rel=1.97e-17`；c128 周期 `PASS rel=1.97e-17`；
+  - c64 x/y/z 相位 `PASS rel=3.33e-07`；此前 c64 t 相位 `PASS rel=3.33e-07`。
+- 说明：相位只能经 `KUPL_BOUNDARY_PHASE` / `QCU_BOUNDARY_PHASE` 激活（D2 未做公开
+  参数通道）；参考实现由 `boundary_phase_from_env` 镜像同一环境变量，因此 PASS 同时
+  证明原生端与参考端读到了同一相位。
+- 反周期与周期的 CUDA 残差逐位相同是 ±1 精确符号翻转的必然结果（`|s·(native-ref)|`
+  与 s 无关）；已用同一 seed 的 CPU 参考验证相位翻转会改变结果 70.7%，排除假阳性。
+
+### S3 — qcu vs quda 解级差异定位（已定位：保存解的写盘损坏）
+- 1-rank qcu vs quda perambulator `1.94e-3`，对角线 5.4e-5、非对角 2e-3；与 rank 无关。
+- 单 RHS 对照（clover_single，8^3x16，tol 1e-10）：QUDA 解在 torch 算符上残差
+  `2.07e-11`，S 变换后解差 `5.02e-10`——算符与基变换本身已验证。
+- 保存两侧 4-RHS 解（作业 74851202，16^3x32，c128，tol 1e-8）后，用保存的 QUDA 解
+  重建 x_j 并算 torch 真残差曾得 `4.21e-1`；该结果**是假象**：并行会话的
+  `data/tmp/peramb-redo/dirac_multi_compare.json` 显示同一个
+  `invertMultiSrc` 解的 `saved_vs_raw_rel = 2.469e-1`，而内存中组合解对源 b0 的
+  残差只有 `4.12e-11`（单解 `4.48e-11`）。即 `--save-solutions` 写出的 QUDA
+  `solution.data` 与内存解不一致，保存的解不能用于解级对照。
+- 已排除：源（保存 RHS 逐元素相同，rel `0.0`）、x/2 展开（gauge 两路径
+  `max|diff|=0.0`；RHS 展开 rel 0.0）、S 矩阵（与 `quda_qcu._SPIN_BASIS` 相同）、
+  gauge 转置 (2,6,5,4,3,0,1)、`info.evenodd` 与 child `_evenodd_split_x` 的奇偶约定
+  （源码与数值均一致）。
+- 结论：perambulator 的 **1.94e-3 仍在（需用内存解或更紧容差复核）**，但“QUDA 求解
+  20% 错误”的说法撤回；保存解路径需修复（`np.asarray(solution.data.cpu().numpy())`
+  的布局/时序）或禁用。
+
+### S4 — `expand_qdp_vector` / `compress_qcu_slice` 的 t 无关奇偶映射（真实缺陷，已修）
+- 两函数用 `(q - z - y) & 1` 选 x 奇偶，而 PyQUDA 的校验子是 `(x+y+z+t)%2`；缺 t 项
+  使**奇数 t 的 x 奇偶翻转**。当前所有测试 `--sources 0`（源在 t=0）故未暴露；
+  全 t 源或奇数 t 源会取错 x 站点。
+- 修复：加 `t` 参数，公式改为 `(q - (z+y+t)) & 1`；`roundtrip_probe`、qcu 源构造
+  （`full[eigen,t]`）与解压缩（`compress_qcu_slice(..., t=local_t)`）全部传入 t。
+  本地 t 与全局 t 奇偶一致（所有本地 t 长度为偶数）。
+- 验证（纯 CPU）：t=0..3 的奇偶放置与往返全 OK；t=0/t=1 展开差异 `max|diff|=4.63`，
+  证明旧公式在奇数 t 错误。
+
+### S5 — QUDA 源/解的自旋策略（旧组合的真实缺陷 + 直接旋转修复）
+- 旧策略：4 个 q 基单位自旋源 + `x_j = sum_m S[m,j] S^T y_m`。并行会话在
+  作业 74852066/74852136 的进程内验证中发现该组合在本 clover 算符上偏
+  **2.5e-1**；直接“旋转源 S e_slot + 解后 S^T 回旋”与 torch 解一致到 **1.3e-10**。
+- 旧策略的端到端症状（作业 74852496，[8,8,8,16]，`--sources 1`）：
+  qcu t=1 对角 0.9656/0.9647/0.9647/0.9653，QUDA t=1 对角≈0、非对角 0.677–0.683，
+  `P_quda(t=1) = S · P_qcu(t=1)` rel **1.13e-2**。t=0 的 `tol10_*` 两侧都对角主导
+  （rel 8.64e-3），说明问题只在 t≠0 时暴露、但根因是组合策略本身。
+- 修复分两步（并行会话写入工作区）：
+  1. 源直接旋转：`v.data[slot, ..., field_spin, :] = S[field_spin, slot] * vector`，
+     解后 `solution_stack[..., slot] = S^T · solution.data[slot]`；不再跨 slot 组合；
+  2. **`invertMultiSrc` 本身不可用于完整四分量源**：slot 0 与
+     `dirac.invert(v[0])` 差 **2.5e-1**（作业 74852669），而独立单解路径与 torch
+     算符一致到 **1.3e-10**；改为逐 slot `dirac.invert`（与 child 同一 API）。
+     `perambulator_quda_bench.py` 同步改为逐 slot。
+- 端到端复核（作业 74853183，同配置、源旋转 + `invertMultiSrc` 版本）：
+  - qcu t=1 vs quda t=1 rel **6.56e-3**（旧代码 1.42）；
+  - qcu diag 0.9656/0.9647/0.9647/0.9653，quda diag 0.9606/0.9620/0.9613/0.9614，
+    两侧都是物理的对角主导。
+- 结论：S 旋转错位与 `invertMultiSrc` 块路径均已定位并修复；逐 slot invert 版本
+  在 t=1 的端到端复测待补（预期优于 6.56e-3）。16^3 t=0 也需用最终代码复测
+  （旧 1.94e-3 是旧组合下的数）。
+- 归一化残差：旧 t=0 8^3 的 8.58e-3 被并行会话定位为约 0.75% 的全局比例
+  （对角比值 ~0.9925），属于收缩/归一化层，仍未在最终代码上复测。
+
+## 验证与证据
+- 作业与资源（`sacct`）：
+  - 74850956 peramb-1632fix：4 tasks × 2 cpu、4 DCU，Elapsed `00:02:11`；
+  - 74851202 peramb-sol：1 task × 2 cpu、1 DCU，Elapsed `00:09:30`；
+  - 74851320 d7-cuda-matrix：1 task × 2 cpu、1 DCU，Elapsed `00:01:20`；
+  - 74851076 peramb-tol：1 task × 2 cpu、1 DCU，`00:04:52`（已 scancel，1e-10 无收敛即停）；
+  - 74851204 d7-cuda-matrix（worktree，无编译桥）：`00:01:03`，全部 SKIP(cuda_bridge)。
+- 队列结束检查：`squeue -u $USER` 中无本批次残留作业（其他并行会话的 `peramb-*` /
+  `unit-cov` 未动）。
+- 其它：`python -m compileall`、`--help`、大文件闸门（2 文件，PASS）。
+
+## 变更与产物
+- 文件：`pyqcu/testing/simple/perambulator_case.py`、`perambulator_quda_bench.py`。
+- 提交：`5e3e9748` on `worktree-peramb-rankmap-fix`（含工作区已有的
+  QUDA MultiRHS L5、S 基重组、KAPPA 归一化、并行 clover staple 改动）。
+- 产物：`data/tmp/peramb-redo/1632fix/`（修复后 4r）、`data/tmp/d7-matrix/`（CUDA 相位）、
+  `data/tmp/d7/`（KUPL 相位）、`data/tmp/peramb-redo/sol/`（解向量与诊断脚本）、作业日志。
+
+## 风险、限制与下一步
+- 主检出仍是 x-fastest 的 `grid_coord`；并行会话从主检出跑 4-rank 会继续踩坑，必须
+  cherry-pick `grid_coord` 两处修改（仅约 20 行）。
+- qcu/quda 的 1.94e-3 仍未闭合，但已排除“QUDA 求解 20% 错误”；下一步用内存解或
+  tol=1e-9/1e-10 复核，且必须修复/禁用 `--save-solutions` 的 QUDA 写盘路径。
+- D2（相位公开参数通道）仍未实现，当前限制是环境变量；D3/D5/D6/D8–D12 未动。

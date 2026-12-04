@@ -1,0 +1,90 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 17:03:10 +0800
+批次: perambulator-gauge-order-20261204
+主任务: perambulator QUDA/torch 对照闭环：gauge 生成顺序根因、S 旋转源与逐槽单解、8³ P 达 2.8e-12
+触发原因: 阶段成果
+摘要: gauge 在 pyquda.init 后生成会得到不同规范场（maxabs 0.76）；改为 init 前 + CPU 生成后，8³×16 c128 P 2.77e-12、16³×32 c128 1/2/4 rank P 2.59e-12，rank 一致性 2–4e-15
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 根因：随机规范场依赖 pyquda.init 的调用顺序
+- 对照作业 74854271（peer ``gauge-order``）：
+  - ``gauge before init checksum 5908.670314123175 16.11979905235825``
+  - ``gauge after  init checksum 5907.752113702573 -5.108245842021587``
+  - ``same? False maxabs 0.7633263185379571``
+- 机理：``pyquda.init`` 之后 torch 的默认设备可变为 HIP；``generate_gauge_field``
+  里的 ``torch.normal`` 随之改从 CUDA RNG 取值，即使 ``torch.manual_seed(seed)``
+  相同，场的分量也不同。
+- 影响：``perambulator_case.run_quda`` 原先在 ``pyquda.init`` **之后**调用
+  ``build_global_gauge``，而 ``run_qcu`` 不初始化 pyquda。两侧因此求解**不同规范场**，
+  P 相差约 0.75%–0.9%，且逐步排查求解器、自旋基、布局都查不到原因。
+- 修复（worktree ``peramb-rankmap-fix``）：
+  1. ``run_quda`` 在 ``_configure_quda_device``/``pyquda.init`` 之前生成
+     ``global_gauge`` 与 ``slab``；
+  2. ``build_global_gauge`` 的 host 张量显式 ``device="cpu"``；
+  3. ``perambulator_quda_bench`` 同样把随机 gauge 提到
+     ``_configure_cuda_device``/``_activate_pyquda`` 之前。
+
+### S2 — S 旋转源与逐槽单解（QUDA 侧）
+- 已验证的正确约定（同进程 ``gpu_both_sides`` 作业 74852066）：
+  torch 解 p 源 b，QUDA 解 q 源 ``S b``，解回 ``S^T x_q``；
+  两解相对差 **1.32e-10**，两侧算子残差 3.3e-11 / 4.5e-11。
+- ``invertMultiSrc`` 对**全 4-spinor（S 旋转后）源**与逐槽 ``dirac.invert``
+  不一致：槽位 0 相差 **2.51e-1**（作业 74854141/74854188 复核：
+  hand 与 ``_dirac`` 在旋转源上逐位一致 0.0，均与 perambulator 保存解差 4e-8，
+  但与同进程单解差 0.2512）。对单分量单位源 ``invertMultiSrc`` 与单解一致
+  （旧槽位检查 ≤3e-8），所以缺陷只在全 spinor 多源路径。
+- 修复：QUDA 侧改为逐槽 ``dirac.invert(v[slot])``，源仍按 ``S[:, slot]``
+  旋转；解回 ``S^T``，不再做四单位源组合。
+
+### S3 — 8³×16 c128 闭环（作业 74854593，worktree 新代码）
+- 两侧 max_residual：PyQCU 9.226e-11，QUDA 4.248e-11（tol=1e-10）。
+- P 相对差 **2.7650e-12**；Tr_s **2.8100e-12**；offdiag 1.80e-10；
+  对角逐项 2.3e-13–2.3e-12；两侧 Frobenius 范数一致到 1e-14 量级。
+- 对照：修复前同配置 P 为 8.64e-3（Tr_s 7.50e-3），offdiag 3.06e-1。
+
+### S5 — [16,16,16,32] c128 1/2/4 rank 最终实测（作业 74854763 + 74854920）
+- 配置：`--ne 1 --mass 0.1 --csw 1.160587196 --t-boundary 1 --tol 1e-10
+  --max-iter 4000 --gauge random --gauge-sigma 0.12 --seed 2026
+  --stout-steps 0 --sources 0`；grid `1 1 1 1` / `2 1 1 1` / `2 1 2 1`
+  （t-fastest，与 PyQUDA/PyQCU C 序一致）。
+- 结果：
+
+  | rank | 跨后端 P | Tr_s | qcu vs 1r | quda vs 1r |
+  |---|---|---|---|---|
+  | 1 | 2.5930e-12 | 2.3412e-12 | — | — |
+  | 2 | 2.5944e-12 | 2.3423e-12 | 2.4756e-15 | 3.6556e-15 |
+  | 4 | 2.5956e-12 | 2.3437e-12 | 2.2845e-15 | 2.4237e-15 |
+
+- 残差：PyQCU 1/2/4 rank 均 7.76056e-11；QUDA 4.83e-11。
+- 结论：perambulator 的 qcu↔quda 对照在 16³×32 c128、1/2/4 rank 下达到 1e-12
+  量级；rank 分解只改变 1e-15 量级的舍入。旧的 8.64e-3/1.94e-3 全部来自
+  gauge 生成顺序与 `invertMultiSrc` 块路径，已不再复现。
+
+### S4 — 布局转换复核
+- ``_fermion_from_quda`` 与 PyQUDA ``latt_info.lexico(...).transpose(4,5,3,2,1,0)``
+  在随机全 4D 场上 maxdiff 0.0、rel 0.0（作业 74851762）。
+- ``compress_qcu_slice`` 与 ``expand_qdp_vector`` 在 t=0 互为逆（maxdiff 0.0），
+  且与 QUDA 源逐位一致。
+- ``_canonical_solution`` 的正确自旋轴是 ``[T,Z,Y,X,spin,color]`` 的 ``spin``；
+  even-odd 7 轴数组 ``[q,t,z,y,xh,spin,color]`` 的 spin 轴为 **axis 5**。
+
+## 验证与证据
+- 8³×16 c128，1 rank，stout=0，mass=0.1，csw=1.160587196：
+  P 2.77e-12；日志 ``data/tmp/slurm/peramb-redo6-*.log``，产物
+  ``data/tmp/peramb-redo6/{qcu_8,quda_8}.npy``。
+- 16³×32 1/2/4 rank（grid 1³ / [2,1,1,1] / [2,1,2,1]）最终实测已提交
+  ``peramb-1632-final``；结果待写入下一份日志。
+- 资源：每作业 1 node、≤4 task、2 CPU/task、≤30 min；结束核对
+  ``squeue -u $USER``。
+
+## 下一步
+- 将 gauge-order 约束写进 ``skills/pyqcu-testing-pyquda`` 与 simple 文档：
+  **任何跨 QUDA/QCU 的随机 gauge 必须在 pyquda.init 之前生成（且 CPU）**。
+- 检查其他在 ``pyquda.init`` 后调用 ``build_global_gauge`` 的驱动
+  （benchmark_qcu_lime_mpi、quda_residual 等），统一提前生成；检查是否存在
+  ``generate_gauge_field`` 在默认设备变化后仍依赖全局 RNG 的同类缺陷。
+- 用同一最终代码补跑 ``--ne 4`` / 多个 ``--sources`` 的 16³×32 1/2/4 rank，
+  覆盖参考脚本的多本征向量循环（当前 ne=1 已闭环）。
