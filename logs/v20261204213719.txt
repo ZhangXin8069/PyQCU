@@ -118,6 +118,48 @@ MATPC）预处理**，与 `refer/sush` 的四自旋 MRHS 语义一致。
 
 #### M3 — KUPL 端奇偶 MRHS
 
+##### 已核实的起点（2026-12-05 00:1x）
+
+- `applyCloverBistabCgQcu(out, in, gauge, clover_even, clover_odd,
+  clover_even_inv, clover_odd_inv, set_ptrs, params)` —— **单源**，无 `n_rhs`。
+- 内部 `LatticeSet::clover_bistabcg` → `solve_clover` 已经是**奇偶**路径：
+  `prepare_clover_schur` → `solve_compact_bistabcg(apply_schur)` →
+  `reconstruct_clover_schur`。
+- `solve_compact_bistabcg(solution, rhs, count, apply_operator, label, tol)`
+  的 `count` 是**格点分量数**（`12 * half_sites`），不是 RHS 数——它解的是
+  单个右端项。**不能**靠把 `count` 乘以 B 来"顺带"支持多源。
+- 因此 M3 需要新的块 Krylov 内核，而不是给现有入口加个参数。
+
+##### 实现选项（必须在任务书里选定并写明理由）
+
+(a) **块 BiCGStab（共享搜索空间）** —— 与 torch `block_bicgstab` 同构：
+    维护 `B` 个方向的块，一次 `B×B` Gram 归约完成所有内积。收益最大
+    （归约次数与 B 无关），但要新写块点积、块正交化与锁定逻辑，且
+    多 rank 下需要块 halo。
+(b) **逐 RHS 独立 Krylov，共享预条件与 halo** —— 复用现有
+    `solve_compact_bistabcg`，外层循环 B 次。实现小、风险低，但归约次数
+    随 B 线性增长。**不得**把 (b) 报告成"块 Krylov 的加速"。
+
+建议：先做 (b) 打通 ABI 与正确性门（三端一致、奇偶 vs 直接法对照），
+再用同一套门评估 (a) 的收益。理由：(b) 复用已验证的奇偶路径，能把风险
+压在 ABI 层；(a) 的收益必须用实测的归约次数与墙钟证明，不能假定。
+
+##### ABI 草案
+
+```
+applyCloverBistabCgMultiSrcQcu(
+    out, in, gauge, clover_even, clover_odd,
+    clover_even_inv, clover_odd_inv, set_ptrs, params, int n_rhs)
+```
+
+- `out`/`in` 布局 `[n_rhs, 4, 3, X, Y, Z, T/2]`（与 perambulator 的 MRHS 一致）。
+- `n_rhs` 走**函数参数**，不要塞进 `set_ptrs`（表已扩到 101，只留相位词；
+  标量一律走 `params` 空闲槽或函数参数）。
+- 必须同步：`pyqcu/kupl/qcu.py` 的 ctypes 绑定、`pyqcu/testing/kupl/` 的
+  ABI 符号表（当前 41 项，新增后更新下界与集合包含关系）。
+
+#### M3b — KUPL 端奇偶 MRHS（原始条目，保留）
+
 - 新增原生多源入口（**扩展许可已获准**）：建议
   `applyCloverBistabCgMultiSrcQcu(out, in, gauge, clover_*, _set_ptrs, _params, n_rhs)`
   ，`out`/`in` 布局 `[n_rhs, 4, 3, X, Y, Z, T/2]`；`n_rhs` 同时写进 `params`
