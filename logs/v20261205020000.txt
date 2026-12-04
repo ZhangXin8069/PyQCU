@@ -151,6 +151,34 @@ fine-only 基线：**52 迭代、13.31 ms**。
 **单次 V-cycle 的成本**（粗层算子更便宜：compressed/matrix-free；或减少
 coarse 检查频率），而不是继续扩 E。
 
+### S3e — 修复了 `num_restart` 未读取，但 V-cycle 仍只跑 1 次（未完全定位）
+
+**已修复的真实缺陷**：类成员 `num_restart` 在 `lattice_clover_multigrid.h:612`
+只有 `= 0` 初始化，**从未从 params 读取**，所以
+`can_correct = num_levels > 1 && num_restart > 0` 恒为 false，主 BiCGStab 循环
+**从不触发粗层校正**。修复（`:2878`）：
+
+```cpp
+num_restart = set_ptr->host_params[_MG_LEVEL1_NUM_RESTART_];
+if (num_restart <= 0) num_restart = 5;
+```
+
+修复后重新编译（库 `301a0813…`），`printf` 确认 **`Levels: 2, Restart: 7`**
+——C++ 确实读到了 `--restart 7`。
+
+**但 `n_vcycles` 仍是 1**（59 次外层迭代）。所以主循环走的不是
+`lattice_clover_multigrid.h:4715` 那条普通 BiCGStab 路径：
+- `_MG_USE_DEFLATE_` 未设（默认 0），那 1 次 vcycle 不是 deflation。
+- 4338 行的 BiCGStabL 路径用 `since_correction += block_L`，语义不同，
+  但该路径需要 `_MG_MODE_BICGSTABL_` 位，`qcu_multigrid.py` 未设。
+- `fine_iter = 13.3 ms` 覆盖全部 59 次迭代，`vcycle = 18.0 ms` 只在最前，
+  说明粗校正只在开头做了一次。
+
+**仍未定位**：哪条路径在主循环里，以及它为什么不再触发粗校正。
+需要加诊断打印，但一次全量重编约 15 分钟——按机时纪律，此项留给下一批次，
+任务书已列明。**已确认的净收益**：`num_restart` 现在真的从 params 读取，
+这是所有后续 V-cycle 工作的前提。
+
 ### S4 — 发布门 13/13
 
 `~/miniforge3/bin/pip install twine sphinx sphinx-rtd-theme myst-parser`

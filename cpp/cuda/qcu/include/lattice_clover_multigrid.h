@@ -2868,6 +2868,17 @@ template <typename T> struct LatticeCloverMultigrid {
     num_levels = requested_levels;
 
     max_iter = set_ptr->host_params[_MAX_ITER_];
+    // Fine-level V-cycle frequency.  The header comment (line 18) has always
+    // said this comes from _MG_LEVEL1_NUM_RESTART_, but the member was only
+    // ever initialised to 0 and never read, so `can_correct = num_levels > 1 &&
+    // num_restart > 0` was false and the main BiCGStab loop NEVER applied a
+    // coarse correction: a 59-iteration solve produced exactly one V-cycle
+    // (the deflation one) regardless of --restart.  Measured 2026-12-05 on
+    // 8^3x16 with --restart 1/2/5/10/20: n_vcycles stayed 1 for every value.
+    num_restart = set_ptr->host_params[_MG_LEVEL1_NUM_RESTART_];
+    if (num_restart <= 0) {
+      num_restart = 5;  // historical default when the slot is unset
+    }
     atol = set_ptr->host_argv[_ATOL_];
     kappa_val = set_ptr->kappa();
     if (max_iter <= 0) {
