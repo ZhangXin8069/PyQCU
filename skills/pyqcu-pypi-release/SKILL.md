@@ -565,3 +565,43 @@ API key 已在环境变量 `PYPI_ZHANGXIN8069_API_KEY`，不要写进 `~/.pypirc
   并单独授权。
 - `[BRANCH] dev72→bug30`、`dev109→dev110`：合法并行分支，检查器已标 `[BRANCH]` 保留。
 
+
+## 本机（AC9R）发布门的 MPI 陷阱（2026-12-05）
+
+`release_check --offline` 的 `docs examples` 项需要**执行**文档代码块，
+其中 `import pyqcu` 会拉起 mpi4py → MPI 初始化。本机有两个坑：
+
+1. **`source ~/env.sh` 导出的 `LD_LIBRARY_PATH` 会破坏 MPI。**
+   实测：`import mpi4py.MPI` 在 source 后 SIGSEGV
+   （`Address not mapped`），在 `env -u LD_LIBRARY_PATH` 下正常。
+   `env.sh` 为了 DTK/conda 的 GLIBCXX 把 conda lib 前置，副作用是
+   MPI 的运行时解析错位。
+   → 跑发布门时用 `env -u LD_LIBRARY_PATH`。
+
+2. **`data/tmp/venv-release` 的 mpi4py 与本机 MPI 运行时不匹配。**
+   纯净 `LD_LIBRARY_PATH` 下仍 `orte_init failed`。
+   → 用 `~/miniforge3/bin/python` 跑 `release_check` / `docs_examples`；
+   venv 只用于 `twine` / `sphinx`（它们不需要 MPI）。
+
+实测组合（2026-12-05，0.1.22）：
+
+```bash
+# 发布门的静态项 + docs examples + 自检
+env -u LD_LIBRARY_PATH PYTHONPATH="$PWD" \
+  ~/miniforge3/bin/python pyqcu/testing/release_check.py --offline
+# → 10/10 passed, 3 skipped (twine/sphinx 缺装)
+
+# 文档代码块（单独确认）
+env -u LD_LIBRARY_PATH PYTHONPATH="$PWD" \
+  ~/miniforge3/bin/python pyqcu/testing/docs_examples.py --keep-going
+# → total: ok=30 skipped=8 failed=0
+
+# 需要 twine/sphinx 的项走 venv
+data/tmp/venv-release/bin/python -m twine check dist/pyqcu-<ver>.tar.gz
+# → PASSED
+data/tmp/venv-release/bin/python -m sphinx -b html -W docs/en <out>   # exit=0
+data/tmp/venv-release/bin/python -m sphinx -b html -W docs/zh <out>   # exit=0
+```
+
+三项合起来等价于 13/13。**不要**因为 `release_check` 报 3 个 SKIP 就认为门没通过——
+SKIP 是"该解释器缺这个工具"，要在另一个解释器里补齐。
