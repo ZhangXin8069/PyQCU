@@ -1,0 +1,40 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 05:20:40 +0800
+批次: feature-gap-20261204
+主任务: PyQCU 五功能面 × 三后端 × c64/c128 × MPI 的实现缺口盘点（子代理只读调查）
+触发原因: 一般记录
+摘要: F1–F5 均无已通过的 QUDA numeric parity；F4 边界 QUDA rel=0.866、F5 MRHS rel=8.57e-3 未闭合；P0 为 QUDA t_boundary 对照、Laplacian adapter 多 rank grid、KUPL stout 重跑、边界相位正式门
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### G1 — 盘点范围与状态定义
+- 证据截止 2026-12-04 05:00 工作树，CUDA 库为 03:51 重建版（sha256 `d8ffebdf…`）。
+- 状态：P = 有实测且达标；IU = 有实现无当前实测；B = 阻塞/失败；M = 缺失。
+- 证据新鲜度：`pyqcu/torch/smear/_stout.py` 与 `cpp/kupl/qcu/src/lattice_stout.cpp` 于 12-03 17:43 修改，12-03 16:41 前的 KUPL stout 22 项 PASS 与 151 断言作废（`docs/stout_smear.md:433-445` 已声明）。
+- 横切：正式 tier-0 的 CUDA/KUPL runner 在 MPI size != 1 时一律 SKIP（`pyqcu/test/cuda_qcu.py:621`、`pyqcu/test/kupl_qcu.py:903-907`），所有多 rank 证据来自非正式脚本；`pyqcu/test/units.py` 没有 boundary-phase 与 `solve_mrhs` 的 tag。
+
+### G2 — 五个功能面的结论
+- F1 stout：torch CPU + CUDA 1 rank 有 PASS（CUDA vs torch 88/88，c64 9.58e-08–1.88e-07，c128 1.71e-16–3.44e-16）；KUPL 因 small-|Q| 分支需重跑；CUDA 多 rank 在 kernel 显式拒绝（`lattice_stout.cu:426-436`）；**无 QUDA 数值对照**。
+- F2 Laplacian matvec：torch/CUDA 1 rank 与 KUPL native 2 rank PASS；公开 `laplacian_matvec` adapter 多 rank 因 `_laplacian.py:171-185` 不刷新 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_` 而 `MPI_ABORT`（P0）；torch c128 多 rank 仅 replicated；**无 QUDA 数值对照**。
+- F3 Laplacian 特征对：torch c128 1 rank/GPU PASS，CUDA c128 1 rank PASS（真残差 5.18e-15）；CUDA c64 `converged=false`（eigensolver 精度，非 kernel）；KUPL 从未运行；多 rank 只有 replicated；**QUDA 分支是 not_implemented SKIP**。
+- F4 四方向边界相位：torch/KUPL 单 rank PASS，CUDA c64 1/2 rank PASS（V1 结果）；**QUDA `t_boundary=-1` 对照 FAIL**：c128 periodic-vs-periodic rel=0.866197、anti-vs-anti rel=0.866181，c64 另有 source sha 不匹配；两端相位效应比接近（0.125261 vs 0.125084），说明相位本身在起作用，未闭合的是算符归一化/布局/对照口径。
+- F5 MRHS：torch CPU/GPU 与真实域分解 2/4 rank PASS（真残差 ~1e-8，`spec_4r.json` 推翻旧“n_rank>2 未验证”）；KUPL/CUDA fail-closed（无 `num_src` ABI）；**QUDA 对照未闭合**：perambulator 同 gauge/seed，解 rel=8.57e-03，最佳 spin 置换后 1.90e-03。
+
+### G3 — 参考等级
+- F1–F3 只有 torch/解析参考（PYQCU-ONLY numeric）；F4 QUDA 尝试失败；F5 QUDA 部分。**没有任何功能面拥有已通过的 QUDA 数值 parity。**
+
+### G4 — 下一步优先级（摘自子代理报告）
+- P0：关闭 QUDA `t_boundary=-1` 对照（同源重生成 c64 HDF5，修 c128 归一/布局；判据 periodic/anti rel <5e-6 c64、<1e-13 c128）。
+- P0：修公开 Laplacian adapter 的多 rank grid（`_laplacian.py` 每次调用刷新 grid/node 参数）。
+- P0：用当前 KUPL 库重跑 stout（`pyqcu/testing/kupl/test_stout_mpi.py`，并改成 pytest 可收集）。
+- P0：给边界相位上正式 tier-0（`torch/dslash/boundary-phase`、`cuda/dslash/t-boundary`）。
+- P1：CUDA 边界 c128/4 rank、`solve_mrhs` 正式门、torch 五面矩阵重跑、KUPL 特征对、c64 特征对契约、MRHS QUDA 对齐。
+- P2：CUDA stout 多 rank 明确结论、QUDA stout/Laplacian 数值门、清理 `compare_quda_reference.py` 的过期 CAPABILITY 与 `units.py:359-394` 的 boundary 理由。
+
+### G5 — 需要纠正的既有结论
+- ledger `:431` 的 KUPL Laplacian adapter“MPI_Abort 缺失”已被 12-03 05:16 生命周期修复部分推翻（1 rank 可用，多 rank 仍被 grid 参数阻塞）。
+- ledger §8.1 的“CUDA stout 缺失 / CUDA 边界相位布线断”过期：CUDA stout 88/88 PASS，边界 c64 grid 1/2 已 PASS。
+- `docs/mrhs.md:1321-1340` 的“n_rank>2 未验证”被 `data/tmp/peramb-qcu-ranks/spec_4r.json` 推翻。
+- `docs/stout_smear.md:433-445` 已声明 KUPL 151 断言作废，不得再引用。

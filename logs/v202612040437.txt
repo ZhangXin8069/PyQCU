@@ -1,0 +1,65 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-04 04:37:55 +0800
+批次: v1-boundary-phase-20261204
+主任务: PyQCU 下一批次：B2 构建恢复、V1 四方向边界相位（t 方向）验证、B3 PyQUDA 导入修复
+触发原因: 阶段成果
+摘要: 构建 34/34 成功；V1 相位 ±1 × grid 1/2 全 PASS（vs torch 1.2e-6）；记录 SU(3) 输入与本地格点 ABI 两条硬约束；QUDA probe 通过、正式用例 c64 卡住待查
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — B1/B2：全量重建 libqcu.so（2026-12-04）
+- 目标: 让 `cpp/cuda/qcu/src/wilson_dslash.cu` 的 `negate_vals` 修复进入实际加载的库。
+- 命令/操作: `sbatch --wait --ntasks=2 --cpus-per-task=2 --gres=dcu:1 --time=00:30:00 --export=ALL,JOBS=4 data/tmp/slurm/build-nvcc-direct.sbatch`（作业 74829989，节点 c06r2n07）。
+- 关键输出: `compile wall: 564 s`；`produced objects: 34 / 34`；`link rc=0`；`libqcu.so: 17156944 bytes`；`sha256: d8ffebdf9d2e93f2f9e6a0a17cfe8d3766390dc8cc7e1ffb089b7df8d096a6b7`；`apply* symbols: 43`；`applyWilsonDslashQcu` 存在；Cython 桥重建 `bridge link rc=0`；`import OK`。
+- 退出码: `build_rc=0 bridge_rc=0 import_rc=0`。
+- 证据与判断: `libqcu.so` 时间戳 03:51 晚于源文件 02:44；`cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` 同步为同一字节（17,156,944 B）。
+
+### S2 — V1：边界相位 ±1 × grid 1 1 1 1 / 1 1 1 2
+- 目标: 验证 `wilson_dslash_t_recv` 的 `negate_vals` 单次取负修复，以及多 rank `_recv<T,true>` 分派。
+- 背景限制: `pyqcu.test` 的 `cuda_qcu.py::_require_cuda` 在 MPI size != 1 时无条件 `SKIP(mpi_single_rank)`，任务书的 `--lattice-grid 1 1 1 2` 不会 PASS；因此使用 `data/tmp/v1_phase_{native,reference,compare}.py` 专项脚本，参考为 torch `give_wilson(t_boundary=±1)` 的全格构造。
+- 第一次运行（全局格点误传）: 2 rank HSA VMFault；故障地址越过 2 MB 设备分配 8 KB。根因：C++ `LatticeSet` 把 `params[_LAT_*]`/`_LAT_XYZT_` 解释为**本地**体积，`QcuRuntime.from_lattice` 必须接收本地格点。
+- 第二次运行（本地格点，但规范场非 SU(3)）: native vs 参考差 21%，全格均匀。根因：`define.h::get_u` 只读 9 个 link 分量的前 6 个，第三行用 `conj(r0×r1)` 重建；非 SU(3) 输入的第三行重建误差实测 `2.115e-01`，与 21% 完全一致。
+- 第三次运行（SU(3) 规范场，作业 74830532）: 全部 PASS（`tol=1e-5`）。
+
+| 相位 | target | 1 rank vs 参考 | 2 rank vs 参考 | 2 rank vs 1 rank |
+|---|---|---|---|---|
+| +1 | 0 / 1 | 1.21e-06 / 1.23e-06 | 1.21e-06 / 1.23e-06 | 5.25e-08 / 5.24e-08 |
+| −1 | 0 / 1 | 1.21e-06 / 1.23e-06 | 1.21e-06 / 1.23e-06 | 5.24e-08 / 5.27e-08 |
+
+### S3 — 正式 tier-0 与 B3
+- `cuda/dslash/wilson`（作业 74830526，1 rank，dcu:1）: `PASS relative_error=3.33e-07`；`overall: PASS`。
+- 同作业的 2 rank 步骤: `srun: More processors requested than permitted`（sbatch `--ntasks=1` 与 srun `-n 2` 不匹配），未执行；该路径本就会 SKIP，不作为判据。
+- B3 根因: `$HOME/miniforge3/lib/python3.10/site-packages/pyquda_comm/array.py:96` 的 `numpy.uint16: torch.uint16`；venv torch 2.1.0 无 `torch.uint16`，base torch 2.6.0 有。
+- 修复: `pyqcu/test/_quda_child.py::main` 前调用 `_enable_torch_uint16_compat()`，仅在缺失时把未使用的 `torch.uint16` 映射到 `torch.int16`。
+- 验证: 计算节点 child probe 返回 `{"ok": true, "available": true}`（作业 74830537 的 probe 段）。
+- 未完成: 正式 QUDA 用例 c64 在 2:44 无输出，按资源纪律 `scancel`；随后提交 c128 优先、外部 `timeout` 有界诊断作业（quda-bounded），结果待回。
+
+## 验证与证据
+- 测试/检查: 全量 nvcc 构建；V1 4 档 × 2 target 对比；正式 `cuda/dslash/wilson`；QUDA child probe。
+- 结果: 构建 34/34；V1 `summary.json passed=true`；tier-0 PASS 3.33e-07；QUDA probe available=true。
+- 未验证项: QUDA 正式 dslash/solve 用例未跑通；QCU↔QUDA 直接同输入对照尚未开始；4 rank 未覆盖；c128 矩阵未跑。
+
+## 变更与产物
+- 文件: `pyqcu/cuda/_runtime.py`（from_lattice 文档：本地格点约定）；`pyqcu/test/_quda_child.py`（torch<2.3 uint16 shim）；`skills/pyqcu-cuda/SKILL.md`（多 rank 相位已接线、V1 实测、SU(3) 输入约束、本地格点 ABI）。
+- 产物: `cpp/cuda/qcu/libqcu.so`、`pyqcu/cuda/libqcu.so`、`pyqcu/cuda/qcu.cpython-310-x86_64-linux-gnu.so`（03:51）；`data/tmp/v1/` 结果与 `summary.json`；`data/tmp/slurm/` 作业日志。
+- 未改动范围: 未改 `wilson_dslash.cu`（修复已在 HEAD）、未改 C++ 头文件、未提交/推送。
+
+## 风险、限制与下一步
+- 风险: QUDA child 默认 1800 s 超时，正式用例若卡住会吞掉作业；已改用外部 `timeout` 有界诊断。
+- 阻塞: QUDA c64 路径未定界；c128 诊断作业待回。
+- 下一步: c128 QUDA dslash 结果 → 若 PASS 再跑 solve；随后用 `pyqcu/testing/simple/mpi/cuda_quda_matrix.py`（同输入、1/2/4 rank、独立残差）建立 QCU↔QUDA 必要条件证据；再扩 c128/c64 与四方向相位。
+
+## Agent 全文报告
+--- report begin ---
+本阶段完成了下一批次任务书的 B1/B2 与 V1，并推进了 B3。
+
+B1/B2：以 4 核、30 分钟上限的单个构建作业全量重编 34 个 `.cu`，`libqcu.so` 于 03:51 重建（sha256 d8ffebdf…，43 个 apply 符号），Cython 桥同步重建并通过导入自检。产物时间戳晚于 `wilson_dslash.cu`，B1 的编译阻塞解除。
+
+V1：正式 `pyqcu.test` 的 CUDA runner 在 MPI size>1 时固定 SKIP，无法覆盖任务书的 2 rank 验收，因此使用专项脚本以 torch `give_wilson(t_boundary=±1)` 为独立参考。期间定位并修正了两个会误导结论的问题：(1) `QcuRuntime.from_lattice` 必须接收本地格点，传全局格点会触发 HSA VMFault；(2) CUDA 内核的 `get_u` 只存 6 个色分量并重建第三行，非 SU(3) 输入会产生全格均匀 ~21% 的假失败。改用 SU(3) 规范场后，相位 +1/−1、grid 1 与 2、两个 target 全部通过：native vs torch 参考 1.21e-06～1.23e-06，2 rank vs 1 rank 5.2e-08。这同时验证了 `negate_vals` 修复与多 rank 相位分派。正式单 rank `cuda/dslash/wilson` 也 PASS（3.33e-07）。
+
+B3：`torch.uint16` 根因定位到 `pyquda_comm/array.py:96`，已在 QUDA 子进程入口加兼容 shim；计算节点 probe 返回 available=true。正式 QUDA 用例 c64 在 2:44 无输出后按资源纪律取消，已改为 c128 优先、外部 timeout 的有界诊断，结果待回。
+
+必须明确的限制：目前只证明了 QCU 对 torch 参考与单 rank 正式用例一致；QCU 与 QUDA 的直接同输入对照（1/2/4 rank、独立真残差）尚未完成，因此尚不能在“QCU 对得上 QUDA”这一必要条件上下结论。
+--- report end ---

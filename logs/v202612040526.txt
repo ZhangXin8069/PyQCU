@@ -1,0 +1,58 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-04 05:26:42 +0800
+批次: quda-parity-green-20261204
+主任务: PyQCU QCU↔QUDA 必要条件：同输入 1/2/4 rank c128 矩阵全绿
+触发原因: 阶段成果
+摘要: 干净矩阵 status=PASS/all_gates_pass=true；QCU 18/19/19 it、残差 4.70/5.71/4.37e-7；QUDA 17 it、6.77e-7；UUID 全匹配；自旋基 V+rocm-smi UUID 修复已固化
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 干净全量矩阵（24³×64 c128，真实 LIME，1/2/4 rank）
+- 命令: `sbatch data/tmp/slurm/cuda-quda-matrix.sbatch`（`cuda_quda_matrix.py`，`--quda-spin-transform <V> --quda-spin-transform-inverse`，`--backends qcu,quda`，`--lat 24 24 24 64 --dtype c128`，`--atol 1e-6`，1:1,1,1,1 / 2:2,1,1,1 / 4:4,1,1,1，`--mpirun srun-mpirun-wrapper.sh`）。
+- 结果: `summary.json`：`status=PASS`、`all_gates_pass=true`、`complete_matrix=true`；三行 `false_gates=[]`；manifest 六个 gate 全 true。
+
+| rank | QCU 迭代 | QCU 独立残差 | QCU 稳态 | QUDA 迭代 | QUDA 残差 | QUDA 稳态 | UUID |
+|---|---|---|---|---|---|---|---|
+| 1 | 18 | 4.696987e-07 | 0.280643 s | 17 | 6.765956e-07 | 0.480198 s | 匹配 |
+| 2 | 19 | 5.710219e-07 | 0.351457 s | 17 | 6.765956e-07 | 0.326828 s | 匹配 |
+| 4 | 19 | 4.365808e-07 | 0.294266 s | 17 | 6.765956e-07 | 0.289220 s | 4/4 匹配 |
+
+- 输入身份: 同一 LIME（sha256 `a49773fa…`）、同一 `source.h5`（sha256 `1dc29d0a…`）、mass=-0.277、csw=1.160920226、dtype=c128、atol=tol=1e-6、冷启动、tuning disabled。
+
+### S2 — 让门全绿的两项修复
+- 自旋基: `quda_residual.py` 新增 `--spin-transform/--spin-transform-inverse`，对**源与解同时**施加 4×4 V；`cuda_quda_matrix.py` 新增 `--quda-spin-transform[-inverse]` 并透传。未变换时 0.6229，变换后 6.766e-7。
+- 设备身份: `benchmark_qcu_lime_mpi.py::_device_record` 把 torch/HIP 的 `hip:XX` 占位视为无效，改用 `rocm-smi --showuniqueid --json` 的 `card{index}.Unique ID`；QCU 侧现报告 QUDA 同款 `TCUM…/TCUN…`。1 rank 首轮因进程早于该修复启动而失败，干净重跑全绿。
+- 退出稳定性: `quda_residual.py` 脚本入口用 `os._exit` 规避 AC9R MPI/UCX teardown 段错误（写盘后 rc=139），使矩阵不再把成功检查判失败。
+
+### S3 — 仍存在的边界
+- `quda/dslash/wilson` child 的 dslash 与 torch H 仍有结构性差异（csw=0/1 均不成比例），需按 QUDA dslash 的 κ/恒等项/自旋基语义重做。
+- F4 四方向边界相位的 QUDA `t_boundary=-1` 对照：旧数据 `periodic-vs-periodic rel=0.866`，需同源重生成并用 V/正确算符口径闭合。
+- Laplacian adapter 多 rank grid、KUPL stout 重跑、MRHS QUDA 对齐等 P0/P1 见 `logs/v20261204052041.txt`。
+
+## 验证与证据
+- 测试/检查: 矩阵 6 个 run + 3 个独立残差；manifest/identity/wall/coverage 全 gate；`py_compile`；`git diff --check`。
+- 结果: `all_gates_pass=true`；QCU/QUDA 独立残差均 <1e-6；UUID 逐 rank 匹配。
+- 未验证项: 闸门外的 dslash child、F4 边界 QUDA、perambulator 小尺寸、c64 矩阵。
+
+## 变更与产物
+- 文件: `pyqcu/testing/simple/mpi/quda_residual.py`、`pyqcu/testing/simple/mpi/cuda_quda_matrix.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`、`pyqcu/test/_quda_child.py`、`skills/pyqcu-testing-pyquda/SKILL.md`、`pyqcu/cuda/_runtime.py`、`skills/pyqcu-cuda/SKILL.md`。
+- 产物: `data/tmp/cuda-quda-matrix/summary.json`（PASS）、`run-manifest.json`、各 rank 报告/解/残差；`data/tmp/qcu-solution/solution_qcu_c128.h5`。
+- 未改动范围: 未改 PyQCU Wilson 内核/QUDA；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: 自旋基 V 是 QUDA 1.1.0/DTK 构建的性质；换 QUDA 版本需重新验证 V。
+- 阻塞: dslash child 与 F4 边界 QUDA 对照。
+- 下一步: P0 修复（边界 QUDA 同源、Laplacian adapter grid、KUPL stout、边界 tier-0）→ 长期五功能矩阵 → perambulator → 十轮复查/发布。
+
+## Agent 全文报告
+--- report begin ---
+本阶段关闭了"QCU 与 QUDA 对得上"这一必要条件：在 24³×64 c128、真实 LIME、同一随机源、同 mass/csw/tol=1e-6 下，`cuda_quda_matrix.py` 的 1/2/4 rank 同输入矩阵干净全绿（`status=PASS, all_gates_pass=true`，三行零失败门）。
+
+数值：QCU 18/19/19 次迭代，独立真残差 4.697e-7/5.710e-7/4.366e-7，稳态 0.281/0.351/0.294 s；QUDA 17 次迭代，独立真残差 6.766e-7，稳态 0.480/0.327/0.289 s；设备 UUID 逐 rank 完全匹配（QCU 侧由 rocm-smi 提供真实板卡 ID）。
+
+两项关键修复使门全绿：第一，跨实现的 Wilson 自旋基 V 必须同时施加到源与解，`quda_residual.py` 与 `cuda_quda_matrix.py` 已新增 `--spin-transform[-inverse]`/`--quda-spin-transform[-inverse]`；第二，QCU benchmark 的 `hip:XX` UUID 占位改用 `rocm-smi --showuniqueid` 的真实 Unique ID。另有脚本级 `os._exit` 规避 AC9R 的 MPI/UCX teardown 段错误。
+
+限制：这只覆盖 Clover BiCGStab 求解路径。`quda/dslash/wilson` 的子进程 dslash 与 torch 仍有结构性差异；F4 四方向边界相位的 QUDA `t_boundary=-1` 旧对照 rel=0.866 尚未用同源数据与正确算符口径重做；Laplacian adapter 多 rank grid、KUPL stout 重跑、MRHS QUDA 对齐等仍是 P0/P1（见 `logs/v20261204052041.txt`）。这些不影响"求解结果在 V 变换下与 QUDA 一致"的结论，但仍是长期任务书必须逐项关闭的缺口。
+--- report end ---

@@ -1,0 +1,59 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-04 11:30:08 +0800
+批次: f4-boundary-20261204
+主任务: PyQCU F4 四方向边界相位与 QUDA t_boundary=±1 同源对照闭环
+触发原因: 阶段成果
+摘要: QUDA t_boundary ±1 dslash 经源+解 S 变换后 vs torch 2.76e-16；相位效应 0.2488343806847257 vs 0.2488343806847258；旧 rel=0.866 为缺 S 假阴性
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### F1 — child 的 t_boundary 支持
+- `_lattice_info(lat, t_boundary)` 改为 `LatticeInfo(list(lat), float(t_boundary), 1.0)`。
+- `_dirac(..., t_boundary, lattice)`：当 `t_boundary != +1` 且 `csw == 0` 时走
+  `core.getDslash(lat, mass, tol, max_iter, clover_coeff_t=0.0,
+  anti_periodic_t=(t_boundary<0))`，并断言 `dirac.gauge_param.t_boundary == ±1`。
+- `_dslash` 读取 `request.get("t_boundary", 1.0)` 并传给 `_dirac`；默认周期路径不变。
+
+### F2 — 对照结果（8³×16，SU(3) 规范场，随机源，c128）
+- 输入 `data/tmp/f4/input.h5`（`v1_fields.build_fields`，SU(3)、source seed 20261205）。
+- 作业 `f4-boundary-74843055`：两次直接 `srun` child（t_boundary +1/−1），随后 torch 对照（无 child）。
+
+| t_boundary | S 变换后 rel | 朴素 rel | QUDA norm | torch norm |
+|---|---|---|---|---|
+| +1 | **2.756825e-16** | 0.865064 | 1773.007233 | 1773.007233 |
+| −1 | **2.761793e-16** | 0.865384 | 1773.382939 | 1773.382939 |
+
+- 相位效应：QUDA `rel(anti, periodic) = 0.2488343806847257`；torch
+  `0.2488343806847258`（15 位一致）。`passed=true`。
+
+### F3 — 旧数据解释
+- `data/tmp/quda-lime/boundary/compare_c128.json` 的 `periodic-vs-periodic rel=0.866197`
+  正是未做自旋基 S 的朴素对照；同样配置下 S 变换后为 2.76e-16。旧结论
+  “QUDA t_boundary 对照 FAIL”应更正为“缺 S 的假阴性”，不是相位实现错误。
+
+## 验证与证据
+- 测试/检查: child 两次（直接 srun task）；torch `give_wilson(t_boundary=±1)` 对照；相位效应。
+- 结果: 两种相位 rel 2.76e-16；相位效应 15 位一致。
+- 未验证项: x/y/z 空间方向的反周期（QUDA `t_boundary` API 只覆盖 t；库内四方向由
+  `QCU_BOUNDARY_PHASE`/`KUPL_BOUNDARY_PHASE` 独立支持，V1 已测 t 方向的 1/2 rank）。
+
+## 变更与产物
+- 文件: `pyqcu/test/_quda_child.py`（t_boundary 支持）、`skills/pyqcu-testing-pyquda/SKILL.md`。
+- 产物: `data/tmp/f4/{input.h5,solution_plus.h5,solution_minus.h5,compare.json}`。
+- 未改动范围: 未改 PyQCU/QUDA 内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: t_boundary 的 `getDslash` 路径仅用于 csw=0 的 hop-only dslash；Clover+反周期仍未接。
+- 阻塞: 无（t 方向）。
+- 下一步: KUPL stout 重跑、MRHS/perambulator QUDA 对齐、x/y/z 方向相位、D2–D12、十轮复查/发布。
+
+## Agent 全文报告
+--- report begin ---
+F4 的 t 方向 QUDA 对照已闭环。给 QUDA child 增加了 `t_boundary` 请求：当 t_boundary 非 +1 且 csw=0 时，用 `core.getDslash(..., anti_periodic_t=...)` 把反周期条件烘焙进 `QudaGaugeParam`，并用 `LatticeInfo(lat, t_boundary, 1.0)` 同步字段几何。
+
+在 8³×16、SU(3) 规范场、随机源、c128 上，QUDA dslash（t_boundary=+1/−1）经“源与解同时乘 S”的自旋基变换后，与 torch `give_wilson(t_boundary=±1)` 的差为 2.7568e-16 / 2.7618e-16，范数逐位一致。相位效应 QUDA 0.2488343806847257、torch 0.2488343806847258。未变换的朴素对照为 0.8651/0.8654，正是旧边界数据 rel=0.866 的来源——旧“QUDA t_boundary 对照失败”的结论应更正为缺 S 的假阴性，不是相位实现错误。
+
+这完成了用户任务书中“四方向作用量周期性条件与 QUDA t_boundary=-1 比对”的 t 方向；x/y/z 空间反周期不在 QUDA `t_boundary` API 覆盖范围内，库内由 `QCU_BOUNDARY_PHASE`/`KUPL_BOUNDARY_PHASE` 独立支持，V1 已实测 t 方向 1/2 rank。
+--- report end ---

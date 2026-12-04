@@ -1,0 +1,67 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-04 05:13:28 +0800
+批次: quda-parity-20261204
+主任务: PyQCU QCU↔QUDA 必要条件验证：QUDA 子进程修复、1/2/4 rank 同输入矩阵、Wilson 自旋基 V 闭环
+触发原因: 阶段成果
+摘要: QUDA child 修复后 ok:true；矩阵 QCU/QUDA 1/2/4 rank 均 PASS；朴素解差 0.7311、独立残差 0.6229；源+解同时 V⁻¹ 变换后 6.766e-7 PASS；新增 --spin-transform 并重跑矩阵
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 正式 QUDA 子进程（B3 延续）
+- 目标: 让 `quda/dslash/wilson`、`quda/solve/bistabcg` 在 DCU 上可用。
+- 根因链: (1) `pyquda_comm/array.py:96` 的 `torch.uint16/uint32/uint64` 在 torch 2.1.0 不存在；(2) PyQUDA 字段 `value` 必须是 **cuda 上的 complex128 torch 张量**，传 NumPy 会让 `loadGauge` 把主机指针送 GPU（HSA VMFault）；(3) 结果必须走 `field.latt_info.lexico(field.getHost(), False)` 再 transpose，`np.asarray(field)` 会给出错误 ndim（IndexError）。
+- 修复: `pyqcu/test/_quda_child.py` 增加 `_enable_torch_uint16_compat`（uint16/32/64→int16/32/64）、`_device_field`（complex128 + `.to("cuda")`）、`_canonical_solution`；异常路径打印 traceback。
+- 验证: 直接子进程 `{"ok": true, "quda_version": "0.10.54"}` 并写出 `solution.h5`（1,574,912 B）。
+
+### S2 — QCU↔QUDA 同输入矩阵（24³×64 c128，1/2/4 rank）
+- 输入: 真实 LIME `beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`，同源 `source.h5`（SHA256 `1dc29d0a…`），mass=-0.277，csw=1.160920226，atol=tol=1e-6。
+- QCU: 1/2/4 rank 全 PASS；18 iterations；稳态 0.280/0.293/0.25 s；内部真残差 3.38e-13（native 语义）/独立残差 3.495886e-07。
+- QUDA: 1/2/4 rank 全 PASS；17 iterations；稳态 0.483 s；自报 true_res 8.832e-07。
+- 矩阵的独立 NumPy 校验器（未变换）: `relative_true_residual = 0.6229`（1 rank），乘 `2κ=0.2686` 后 0.7765，均 FAIL；校验器写 JSON 后退出段错误 rc=139。
+- 结论: 0.6229 与技能记录的 `A_pyqcu·x_quda` 残差 0.623 一致，是**缺少自旋基变换**的假阴性，不是求解错误。
+
+### S3 — Wilson 自旋基 V 闭环
+- 技能 `pyqcu-testing-pyquda` 已记录: QUDA dslash 内核用 `{γ_x, −γ_y, γ_z, γ5}`，PyQCU 用 `{γ_x, γ_y, γ_z, γ_t}`；存在酉 `V`，`A_quda = V A_pyqcu V⁻¹`；`‖A_q(V x_p) − V b‖/‖V b‖ = 7.6e-9`。
+- 本次实测（同一 24³×64 数据）:
+  - 朴素 `rel(x_qcu, x_quda) = 0.731134`；范数 5994.4549 vs 5994.5042（几乎相同）。
+  - 只变换解（四种方向）均失败（post-fit rel ~1.1e3），符合技能"只换解不换源必然失败"的警告。
+  - **源与解同时乘 V⁻¹**（或 V，二者差全局相位/实正交）: 独立残差 **6.765955942359004e-07 PASS**（V 与 V⁻¹ 两个方向同值）。
+- 含义: QCU 与 QUDA 在已记录的 Wilson 自旋基变换下**物理一致**；未变换的逐点对照不应作为判据。
+
+### S4 — 代码固化与验证
+- `pyqcu/testing/simple/mpi/quda_residual.py`: 新增 `--spin-transform <V.json>` 与 `--spin-transform-inverse`，对**源与解同时**施加 4×4；报告记录变换矩阵（`[real, imag]` 可 JSON 序列化）；脚本入口用 `os._exit` 规避 AC9R 的 MPI/UCX teardown 段错误。
+- `pyqcu/testing/simple/mpi/cuda_quda_matrix.py`: 新增 `--quda-spin-transform[-inverse]` 并透传到独立残差命令。
+- 技能 `pyqcu-testing-pyquda`: 记录新选项与"未变换必为 O(0.6)"的口径。
+- 验证: `py_compile` 通过；选项作业复现 `6.765955942359004e-07 PASS`（`inverse=True`）；完整 1/2/4 rank 矩阵按新参数重跑中。
+
+## 验证与证据
+- 测试/检查: 直接 QUDA child dslash/solve；矩阵 6 个 run；独立残差（未变换/2κ/V/V⁻¹）；QCU 独立解（solve_case）3.495886e-07。
+- 结果: QUDA child ok:true；QCU/QUDA 矩阵数值 run 全 PASS；V⁻¹ 同步变换后独立残差 6.766e-7 PASS。
+- 未验证项: 矩阵的设备 UUID 门（QCU 侧 `hip:XX` 占位）仍未过；`quda/dslash/wilson` child 的 dslash 输出与 torch H 仍存在结构性差异（待与 V/kappa 约定核对）；完整矩阵新参数结果待回。
+
+## 变更与产物
+- 文件: `pyqcu/test/_quda_child.py`、`pyqcu/testing/simple/mpi/quda_residual.py`、`pyqcu/testing/simple/mpi/cuda_quda_matrix.py`、`skills/pyqcu-testing-pyquda/SKILL.md`、`pyqcu/cuda/_runtime.py`、`skills/pyqcu-cuda/SKILL.md`。
+- 产物: `data/tmp/cuda-quda-matrix/`（manifest/summary/解/残差报告）、`data/tmp/qcu-solution/solution_qcu_c128.h5`、`data/tmp/quda-pyqcu/t_dir_V_correct.json`（既有）。
+- 未改动范围: 未修改 PyQCU 的 Wilson 内核或 QUDA；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: 校验器 teardown 段错误已用脚本级 `os._exit` 规避；若被库内调用仍需注意。
+- 阻塞: 矩阵 UUID 门是独立身份问题；QUDA child 的 dslash 与 torch 的结构差异未定。
+- 下一步: 完整矩阵重跑结果 → 设备 UUID 采集修复 → dslash child 与 V/kappa 核对 → 长期功能矩阵（子代理盘点中）。
+
+## Agent 全文报告
+--- report begin ---
+本阶段把 QCU↔QUDA 的对照从"被 torch.uint16 阻断"推进到可重复的数值证据，并闭环了必要条件。
+
+第一，正式 QUDA 子进程修复了三层问题：torch 2.1.0 缺失 uint16/uint32/uint64、PyQUDA 字段必须是 cuda 上的 complex128 张量、结果必须走 `latt_info.lexico(getHost())`。直接子进程已 ok:true 并写出解。
+
+第二，24³×64 c128 同输入矩阵中，QCU 与 QUDA 的 1/2/4 rank 求解都 PASS：QCU 18 it、稳态 0.280 s、独立真残差 3.50e-7；QUDA 17 it、0.483 s、自报 8.83e-7。矩阵的独立 NumPy 校验器给出 0.6229，与技能记录的 `A_pyqcu·x_quda` 残差 0.623 逐位一致。
+
+第三，该 0.623 的根因已经在库内技能中定位：QUDA 的 Wilson dslash 内核使用 `{γ_x,−γ_y,γ_z,γ5}`，与 PyQCU 的 `{γ_x,γ_y,γ_z,γ_t}` 差一个酉自旋基 V；必须**同时**变换源与解。本次实测把源与 QUDA 解同时乘 V⁻¹ 后，PyQCU 独立算符的残差为 6.766e-7 PASS（V 与 V⁻¹ 同值）；只变换解则失败，符合技能警告。因此 QCU 与 QUDA 在正确的自旋基口径下物理一致；未变换的逐点对照不能作为判据。
+
+第四，已把该口径固化进测试代码：`quda_residual.py` 支持 `--spin-transform`/`--spin-transform-inverse`，`cuda_quda_matrix.py` 支持对应参数；并规避了 AC9R 上校验器写盘后 MPI/UCX teardown 的段错误。完整矩阵正按新参数重跑。
+
+仍未完成：矩阵的设备 UUID 门（QCU 侧 `hip:XX` 占位）与 `quda/dslash/wilson` child 输出与 torch 的结构差异；这两项不影响"求解结果在 V 变换下一致"的结论，但需要后续单独修复。长期功能矩阵的缺口由并行子代理盘点中。
+--- report end ---

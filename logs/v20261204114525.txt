@@ -1,0 +1,42 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 11:45:24 +0800
+批次: kupl-stout-readme-20261204
+主任务: PyQCU P0：KUPL stout 当前库多 rank 复核 + pyqcu.test README 契约更新
+触发原因: 一般记录
+摘要: KUPL stout c64/c128 1/2/4 rank 全 PASS、2/4 vs 1 逐位一致；根因是缺 PYQCU_PROCESS_GRID；README 更新为 28 用例/quda/compare/SKIP token/无 srun 规则
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### K1 — KUPL stout 当前库复核
+- 首次运行（只给 `--grid`）：c64/c128 的 n1 PASS（torch rel `9.19e-8`/`1.63e-16`），n2/n4 全部 rank 段错误、无 JSON；n4 日志明确报 `library process grid [1,1,2,2] does not match --grid [2,2,1,1] (set PYQCU_PROCESS_GRID='2,2,1,1')`。
+- 根因：测试脚本要求 `PYQCU_PROCESS_GRID` 与 `--grid` 一致（docstring 用法即如此），作业未设置；库默认 2 rank `[1,1,1,2]`、4 rank `[1,1,2,2]`。
+- 修复（运行配置，不改代码）：按 grid 导出 `PYQCU_PROCESS_GRID=2,1,1,1` / `2,2,1,1` 重跑。
+- 结果：c64/c128 × 2/4 rank 全部 `PASS`；与 1 rank **逐位一致**（`max_abs_vs_np1=0.0`）；torch 独立对照 `9.19e-8`（c64）/`1.63e-16`（c128）。证据 `data/tmp/kupl_stout_rerun/*_gridenv.json`。
+- 说明：进程写出 JSON 后 `rc=139` 是 AC9R 的 MPI/UCX teardown 段错误；数值判据看 JSON。
+
+### R1 — pyqcu.test README 契约更新
+- 实际用例数 28（18 torch / 3 cuda / 5 kupl / 2 quda），由 `python -m pyqcu.test --list` 核实。
+- `--backend` 增加 `quda` 与 `compare`（=`torch,cuda,kupl,quda`）；`all`（默认）实际选择全部 28（含 quda）。
+- 用例表追加 20–28（7 个 2026-12-02 torch 用例 + 2 个 QUDA 参考）。
+- SKIP 表补 `quda_library`/`quda_device`；CUDA 行补 `mpi_single_rank`。
+- 新增「AC9R 执行规则（QUDA）」：正式 QUDA 用例直接在 batch step 运行，不套 srun；runner 对源/解同时施加 S。
+
+### P1 — perambulator 的 8.57e-3 不是简单 S 基
+- `data/tmp/peramb-final/{qcu_1r,quda_1r}.npy`（`[32,4,4,1,2]`）做四种 S/Sᵀ 组合：最好 `8.11e-3`，与朴素 `8.55e-3` 同量级；S 不解释该差异。MRHS/perambulator 的 QUDA 对齐仍需单独调查（solver 约定/收缩/近零模）。
+
+## 验证与证据
+- 测试/检查: KUPL stout 1/2/4 rank 两次作业（无/有 PYQCU_PROCESS_GRID）；`python -m pyqcu.test --list` 的 28 用例与 backend 计数；README 修改。
+- 结果: KUPL stout 多 rank 全 PASS 且逐位；README 与实际一致。
+- 未验证项: perambulator 8.57e-3 根因；docs 其他过期条目（台账由子代理更新中）。
+
+## 变更与产物
+- 文件: `pyqcu/test/README.md`、`skills/pyqcu-kupl/SKILL.md`。
+- 产物: `data/tmp/kupl_stout_rerun/*_gridenv.json`、`data/tmp/slurm/kupl-stout-gridenv-*.log`。
+- 未改动范围: 未改 KUPL 库/内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: KUPL 测试的 srun 退出码受 teardown 段错误影响，CI 必须看 JSON。
+- 阻塞: perambulator 的 8.57e-3；docs 台账的其余 P0。
+- 下一步: 修 docs/skills 其余过期条目（子代理台账 + 我处理 pyquda/cuda 技能矛盾）、MRHS/perambulator 调查、x/y/z 相位、D2–D12、十轮复查/发布。

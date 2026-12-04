@@ -1,0 +1,53 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 12:01:35 +0800
+批次: review-fixes-20261204
+主任务: PyQCU 复核修复：QUDA child t_boundary/构造器、spin 工具、Laplacian grid 文档、manifest/rocm-smi 加固
+触发原因: 一般记录
+摘要: 按差分子代理 P1/P2/P3 修完 t_boundary、getDslash 移除、spin 注释/路径、manifest spin、rocm-smi；重验 F4 2.76e-16 与正式 QUDA c128/c64 全 PASS
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### R1 — 差分子代理发现（摘要）
+- P1-1：4 rank 的 `_native_process_grid` 默认是 `[2,1,2,1]`，与历史 x-split 探针预期不一致；2 rank `[2,1,1,1]` 已验证。
+- P1-2：`_solve` 不读 `request["t_boundary"]`，反周期 solve 会静默周期。
+- P2-1：`core.getDslash` 首参是 rank-local；`_dslash` 传全局 `lat`，多 rank 会重建错体积；且普通 `WilsonDirac(LatticeInfo(..., t_boundary))` 已能支持反周期（`newQudaGaugeParam`/`loadGauge`），该分支多余。
+- P2-2：矩阵 manifest 不记录 spin transform；deferred 路径需重新传参。
+- P2-3：`rocm-smi` 回退对非空占位/非 dict JSON/非零 rc 不严。
+- P3：`_SPIN_BASIS` 的“global phase 抵消”注释错误（S²=−I）；`recomputed_with` 仍是旧模块；spin 路径未走 `resolve_path`、inverse 单独出现被静默忽略；cupy override 与 `_device_field` 不一致。
+
+### R2 — 已应用的修复
+- `_solve` 读取 `t_boundary` 并传入 `_lattice_info`；`_dirac` 移除 `core.getDslash` 分支，改用普通构造器并断言 `gauge_param.t_boundary == LatticeInfo.t_boundary`。
+- `_SPIN_BASIS` 注释改为“实代表必需；S²=−I，带相位代表不抵消”；`recomputed_with` 改为 `pyqcu.torch.dslash.give_wilson(+give_clover)`。
+- Laplacian 文档补充 4 rank 默认 `(2,1,2,1)` 与 x 四等分需 `grid=(4,1,1,1)`。
+- `quda_residual.py` 的 spin 路径走 `resolve_path`；`--spin-transform-inverse` 无 transform 时报用法错误。
+- `cuda_quda_matrix.py` 的 manifest `configuration` 记录 `quda_spin_transform`/`inverse`。
+- `benchmark_qcu_lime_mpi.py` 的 `_rocm_smi_unique_id` 检查 rc、dict 形态与 `N/A`/`unknown`/`0x0` 占位。
+
+### R3 — 重验（作业 74844311，1 rank/2 cpu/20 min）
+- F4：t_boundary +1 `2.756825473682164e-16`、−1 `2.7617927062507644e-16`；相位效应 `0.2488343806847257` vs `0.2488343806847258`；`passed=true`。
+- 正式 QUDA：c128 solve `6.51e-09`/30 it、dslash `2.15e-16`；c64 solve `4.18e-05`/16 it、dslash `8.37e-07`；两批 `overall PASS`。
+- 结论：简化构造器与 `_solve` 透传无回归；F4 与正式门保持。
+
+### R4 — 仍未验证/待办
+- 4 rank Laplacian 数值闭合（默认 `[2,1,2,1]`，需按该 grid 切片或显式 `grid=(4,1,1,1)`）。
+- 反周期 **solve** 的数值对照（代码已透传，未跑）。
+- manifest deferred 路径在未重复 spin 参数时的行为（已记录 provenance，但读取仍靠 CLI）。
+- `rocm-smi` 边界 mocks、cupy override、probe 的 `pyquda_utils.core` 检查。
+- perambulator/MRHS 8.57e-3（QUDA stout 探针子代理进行中）、x/y/z 相位、D2–D12、十轮复查/发布。
+
+## 验证与证据
+- 测试/检查: `quda-recheck` 作业（F4 两相位 + 正式 c128/c64）；`py_compile` 全部改动文件；`git diff --check`。
+- 结果: 全部 PASS；队列为空。
+- 未验证项: 见 R4。
+
+## 变更与产物
+- 文件: `pyqcu/test/_quda_child.py`、`pyqcu/test/quda_qcu.py`、`pyqcu/torch/tools/_laplacian.py`、`pyqcu/testing/simple/mpi/quda_residual.py`、`pyqcu/testing/simple/mpi/cuda_quda_matrix.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`。
+- 产物: `data/tmp/slurm/quda-recheck-74844311.log`、`data/tmp/f4/compare.json`、`data/tmp/quda-recheck/`。
+- 未改动范围: 未改 PyQCU/QUDA 内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: 4-rank Laplacian 的默认 grid 若调用方切片不一致会静默错；文档已写明，需数值门。
+- 阻塞: perambulator/MRHS 的 8.57e-3 根因（QUDA stout 探针进行中）。
+- 下一步: QUDA stout 探针结论 → perambulator；4-rank Laplacian 数值门；反周期 solve；docs 剩余条目；x/y/z；D2–D12；十轮复查/发布。

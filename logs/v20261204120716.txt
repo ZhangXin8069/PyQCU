@@ -1,0 +1,51 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 12:07:16 +0800
+批次: stout-lap-docs-20261204
+主任务: PyQCU：QUDA stout parity、4-rank Laplacian x-split、docs 批量更新
+触发原因: 一般记录
+摘要: QUDA stoutSmear vs torch rel 8.59e-15；4-rank Laplacian x-split rel 9.64e-17；docs 10 文件更新（保留历史+12-04 注记），审计仅既有结构告警
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — QUDA `stoutSmear` 数值对照（子代理，作业 74844541）
+- 16³×32 随机 SU(3)（sigma=0.12, seed=2026），`stout(1,0.125,dir_ignore=4)`：
+  QUDA `gauge.stoutSmear` vs torch `stout_smear(staple_convention="quda")`
+  `rel=8.593e-15`、`max|diff|=2.584e-13`；四方向 8.57–8.62e-15。
+- Plaquette QUDA `0.9853632311225394` vs torch `0.9853632311225115`；SU(3) 保持 ≤5.2e-13。
+- 变体：torch `legacy` `9.6e-2`、rho 反号 `4.4e-1`、`dir_ignore=3` `1.4e-1`、
+  转置/共轭/伴随 0.2–0.33 → 排除约定/符号/相位/算法差异。
+- 结论：perambulator 的 `8.57e-3` **不是 stout**；转向求解器/收缩/源或 clover 路径。
+
+### S2 — 4-rank Laplacian x-split（作业 74844728）
+- `PYQCU_PROCESS_GRID=4,1,1,1`、`--grid 4,1,1,1`，4 rank、8³、c128、KUPL：
+  gather vs 1 rank `max|diff|=3.55e-15`、`rel=9.64e-17`；INIT `grid=4,1,1,1 local=2,8,8,1`。
+- 说明：默认 `_native_process_grid` 对 4 rank 是 `[2,1,2,1]`（t 折入 x 后）；采用 x 四等分的调用方
+  必须显式传 `grid=(4,1,1,1)` 或设置 `PYQCU_PROCESS_GRID`，文档已写明。
+
+### S3 — docs 批量更新（子代理，10 个文件）
+- `docs/boundary_phase_tier0_design.md`、`docs/laplacian_eigen.md`、
+  `docs/quda_pyqcu_completion_ledger_20261202.md`、`docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md`、
+  `docs/ORGANIZATION.md`、`skills/pyqcu-testing-pyquda/SKILL.md`、`skills/pyqcu-testing-quda/SKILL.md`、
+  `skills/pyqcu-testing-pyquda/AGENTS.md`、`pyqcu/testing/pyquda/AGENTS.md`、`pyqcu/testing/quda/AGENTS.md`、
+  `skills/pyqcu-docs/references/extracted-guidance.md`：保留历史 + 标注 12-04。
+- `python -m pyqcu.test --list --json` 的 count=28；`git diff --check` 通过；
+  docs 审计的 51 条均为既有结构告警（DOCS-COUNT/INDEX/MAP/GUIDANCE/UNIQUE + 既有 Ωψ LINK + SKILL-SIZE），
+  修改的 docs 未引入新错误。
+
+## 验证与证据
+- 测试/检查: QUDA stout probe（1 rank/2 cpu/10 min，实际 40 s）；4-rank Laplacian 作业（4 rank/2 cpu/10 min）；
+  docs 审计与 `--list` 计数。
+- 结果: stout rel 8.59e-15；Laplacian 4r x-split rel 9.64e-17；docs 更新无新错误。
+- 未验证项: perambulator 8.57e-3 根因；4-rank 默认 `[2,1,2,1]` 的 z-split 数值；x/y/z 相位；D2–D12。
+
+## 变更与产物
+- 文件: `skills/pyqcu-smear/SKILL.md`、docs/skills 的 10 个文件（见 S3）。
+- 产物: `data/tmp/stout_quda_probe.json`、`data/tmp/lap_4rank.h5`、作业日志。
+- 未改动范围: 未改 PyQCU/QUDA 内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: perambulator 的 8.57e-3 仍是未闭合的最终交付缺口。
+- 阻塞: 无（stout/Laplacian 已排除/验证）。
+- 下一步: perambulator 单 RHS 解对照（torch solver/operator vs QUDA）；x/y/z 相位；D2–D12；十轮复查/发布。

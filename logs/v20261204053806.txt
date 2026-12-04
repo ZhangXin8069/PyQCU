@@ -1,0 +1,43 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 05:38:05 +0800
+批次: p0-laplacian-quda-child-20261204
+主任务: PyQCU P0 修复：Laplacian adapter 多 rank grid、QUDA child dslash parity
+触发原因: 一般记录
+摘要: Laplacian adapter 2 rank 修复并实测 rel=6.93e-17；QUDA child dslash parity 修复后两半非零；dslash 与 torch 仍不成比例（F2/算符语义待校准）
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### L1 — Laplacian adapter 多 rank grid（P0）
+- 根因: `laplacian_matvec` 克隆模块级 `define.params` 后只改 `_LAT_*`，不刷新 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_`；`give_grid_size()` 对 2 rank 返回 `[1,1,1,2]`（t 带因子），3D Laplacian 直接 `MPI_ABORT: process-grid product does not equal MPI_COMM_WORLD size`（`logs/lap-probe-7386/lap_2rank.74828755.out`）。
+- 修复: `pyqcu/torch/tools/_laplacian.py` 新增 `_native_process_grid()`，把 t 因子折入 x（2 rank → `[2,1,1,1]`，t=1），每次调用写 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_`，并新增 `grid=` 显式覆盖；校验 grid 乘积 == `define.size` 且 `grid[3]==1`。
+- 验证: 重跑 `logs/lap-probe-7386/lap_2rank.sbatch`（KUPL，2 rank，8³ c128）→ 不再 abort，INIT `grid=2,1,1,1`；gather 结果与 1 rank 同源结果 `max|diff|=3.55e-15`、`rel=6.93e-17`。
+- 文档: `skills/pyqcu-solver/SKILL.md` 记录该约定。
+
+### Q1 — QUDA child dslash parity（高危）
+- 复核查明: `_quda_child.py` 的 `dirac.dslash(source, QudaDagType.QUDA_DAG_NO)` 第二参数实际是 `QudaParity`；`QUDA_DAG_NO=0 == QUDA_EVEN_PARITY`，旧代码只算 even 半场、odd 恒零，且 `_canonical_solution` 只查形状仍报 ok。
+- 修复: `dirac.invert_param.dagger = QudaDagType.QUDA_DAG_NO`，调用 `dirac.dslash(source)` 省略 parity（`QUDA_INVALID_PARITY` 算两半）。
+- 验证: 直接子进程重跑 ok:true；`solution.h5` 的 parity 范数 1256.0/1251.4（两半非零），总范数 1773.0 vs torch H 1772.3。
+- 未闭合: 与 torch `give_wilson(with_I=False)` 仍不成比例（最佳标量拟合 0.626、post 1.25）；parity 交换与 V/V†/Vᵀ/V* 四种方向均不匹配。需单位规范 delta 源定标 `dslashQuda` 的算符语义（I/κ、方向、dagger）。
+
+### Q2 — 复核发现的其余项（子代理）
+- solve 的 mass/kappa 口径: child 把 `request["kappa"]` 当 `mass` 传给 `WilsonDirac` 且用 `QUDA_MASS_NORMALIZATION`；parent/benchmark 用 `kappa=1/(2m+8)` + `QUDA_KAPPA_NORMALIZATION`。正式 solve 门在统一前不会真正通过。
+- uint shim: 当前全局 patch `torch.uint16/32/64` 可工作；更窄的 `arrayDType` 补丁（benchmark 已用）可避免污染，列为后续清理。
+- 正式 tier-0 consumer 仍缺 V 自旋基变换；矩阵路径已有 `--spin-transform`。
+- 自旋基 V 的约定子代理独立复核：0.6229 是未变换的假阴性；κ/2κ、clover、布局、近简并全部排除；V 同步变换后 6.766e-7。
+
+## 验证与证据
+- 测试/检查: 2 rank Laplacian vs 1 rank gather；直接 QUDA dslash 子进程；离线 parity/V 拟合；`py_compile`；docs/form 审计；`git diff --check`。
+- 结果: Laplacian rel 6.93e-17；dslash 两半非零；审计 PASS。
+- 未验证项: QUDA `dslashQuda` 算符语义；F2 mass/kappa；正式 QUDA solve/dslash 门。
+
+## 变更与产物
+- 文件: `pyqcu/torch/tools/_laplacian.py`、`pyqcu/test/_quda_child.py`、`skills/pyqcu-solver/SKILL.md`、`skills/pyqcu-testing/SKILL.md`。
+- 产物: `logs/lap-probe-7386/lap_2rank.74831158.out`、`lap_2rank.h5`；`data/tmp/quda-direct/solution.h5`（parity 修复后）。
+- 未改动范围: 未改 PyQCU Laplacian/QUDA 内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: dslash 的 `ok:true` 不能当作数值通过；必须用单位规范 delta 源定标。
+- 阻塞: F2 mass/kappa 与正式 QUDA 门。
+- 下一步: 单位规范 dslash 定标 → 修 F2/consumer V → F4 边界 QUDA 同源对照 → KUPL stout 重跑 → 五功能矩阵。

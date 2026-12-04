@@ -1,0 +1,58 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-04 10:36:50 +0800
+批次: quda-tier0-closed-20261204
+主任务: PyQCU 正式 QUDA tier-0 用例闭环：c128/c64 dslash 与 BiCGStab
+触发原因: 阶段成果
+摘要: c128 solve 6.51e-9/30it、dslash 2.15e-16；c64 solve 4.18e-5/16it、dslash 8.37e-7；overall 双精度全 PASS；修复 srun 嵌套 child 挂起、导入路径、KAPPA/mass、自旋基 S、parity、c64 dtype
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 执行路径：AC9R 上正式 QUDA 用例不能套 srun
+- 现象：`srun --mpi=pmix ... python -m pyqcu.test --only quda/...` 在 child 阶段无输出挂起（c128/c64 各 240 s 超时，rc=124）；直接子进程 probe 与直接 child 求解均正常。
+- 定位：单纯 `quda_qcu.probe()` 在 srun 内、以及 `import torch` 后 probe 都正常；挂起只发生在“父进程在 srun task 内再 spawn 用例 child”。`import torch` 探针（无 srun）正常。
+- 结论：正式 QUDA 用例在 batch step 里直接运行 `python -m pyqcu.test ...`（任务书的命令形式），不要包 `srun`。无 srun 路径下 child 正常返回。
+
+### S2 — 修复的代码缺陷
+- 算符导入：`_full_operator`/`_hop_operator` 原从 `pyqcu.lattice` 导入 `give_wilson/give_clover/make_clover`（不存在），改为 `pyqcu.torch.dslash`；此前被 SKIP 掩盖，正式路径直接 `ERROR ImportError`。
+- mass/kappa：child `_dirac` 原把 `request["kappa"]` 当 mass 传给 `WilsonDirac` 且用 `QUDA_MASS_NORMALIZATION`；改为 `mass = 1/(2κ) − 4` + `QUDA_KAPPA_NORMALIZATION`。parent 的 `kappa_value` 也改为 mass→kappa 或默认 1/8。
+- 自旋基：QUDA dslash 用 `{γx,−γy,γz,γ5}`；runner 新增 `_apply_spin_basis`，对**源与 QUDA 解同时**施加实正交 S（`2.76e-16` 闭环）。只变换一侧必然 O(0.6–0.7)。
+- dslash parity：child 原传 `QudaDagType.QUDA_DAG_NO` 作为 `dslash` 第二参数；它的值为 0，等于 `QUDA_EVEN_PARITY`，只算 even 半场。改为 `invert_param.dagger=QUDA_DAG_NO` 并省略 parity（算两半）。
+- c64 dtype：QUDA host 解恒为 complex128；c64 参考的 gauge/源是 complex64。先把 S 变换后的解 `.to(full_source.dtype)` 再进 PyQCU 算符，避免 `expected scalar type ComplexFloat but found ComplexDouble`。
+
+### S3 — 最终结果（8³×16，mass=0.17，无 srun）
+| 精度 | `quda/solve/bistabcg` | `quda/dslash/wilson` | overall |
+|---|---|---|---|
+| c128 | PASS `6.51e-09`，30 it | PASS `2.15e-16` | PASS 2/2 |
+| c64 | PASS `4.18e-05`，16 it | PASS `8.37e-07` | PASS 2/2 |
+
+c128 用例耗时约 63 s/批，c64 约 66 s/批。
+
+### S4 — 下一条 P0
+- F4 四方向边界相位与 QUDA `t_boundary=-1` 的同源对照（旧数据 rel=0.866；现在可用同一 child + S 变换重做）。
+- KUPL stout 重跑、MRHS/perambulator QUDA 对齐、D2–D12、perambulator [16,16,16,32] 1/2/4 rank、十轮复查/发布。
+
+## 验证与证据
+- 测试/检查: `python -m pyqcu.test --only quda/dslash/wilson quda/solve/bistabcg --backend quda --lattice-size 8 8 8 16 --dtype c128|c64 --mass 0.17`（直接 batch，无 srun）；作业 74840714/74840775/74841195。
+- 结果: 双精度均 `overall PASS`。
+- 未验证项: F4 边界 QUDA 对照；KUPL stout 现行库；MRHS QUDA 解对比；perambulator 小尺寸。
+
+## 变更与产物
+- 文件: `pyqcu/test/quda_qcu.py`、`pyqcu/test/_quda_child.py`、`skills/pyqcu-testing/SKILL.md`、`skills/pyqcu-testing-pyquda/SKILL.md`、`pyqcu/torch/tools/_laplacian.py`、`pyqcu/cuda/_runtime.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`、`pyqcu/testing/simple/mpi/{quda_residual,cuda_quda_matrix}.py`。
+- 产物: `data/tmp/quda-cases-nosrun/cases_{c128,c64}.json`；作业日志。
+- 未改动范围: 未改 PyQCU/QUDA 内核；未提交/推送。
+
+## 风险、限制与下一步
+- 风险: 自旋基 S 与 QUDA 1.1.0/DTK 构建绑定；换版本需重新验证。
+- 阻塞: 无（本阶段）。
+- 下一步: F4 边界 QUDA 同源 -> KUPL stout -> MRHS/perambulator -> 长期五功能矩阵 -> 十轮复查/发布。
+
+## Agent 全文报告
+--- report begin ---
+正式 QUDA tier-0 用例已从 SKIP 变为真正 PASS。c128：`quda/solve/bistabcg` 6.51e-09、30 it；`quda/dslash/wilson` 2.15e-16。c64：solve 4.18e-05、16 it；dslash 8.37e-07。两批均 `overall PASS`（2/2）。
+
+关键修复有五项。第一，AC9R 上正式 QUDA 用例必须在 batch step 里直接运行，不能把父进程包进 `srun`——嵌套 child 会在 pyquda 初始化阶段挂起（单纯 probe 不挂）。第二，runner 的算符导入路径错了：`give_wilson/give_clover/make_clover` 在 `pyqcu.torch.dslash`，不在 `pyqcu.lattice`；此前的 SKIP 掩盖了这个 ImportError。第三，child 的 solve 把 kappa 当 mass 且用 MASS 归一化；已统一为 `mass=1/(2κ)−4` + `QUDA_KAPPA_NORMALIZATION`。第四，QUDA 的 Wilson dslash 内核自旋基与 PyQCU 差一个实正交 S，必须对源与解同时施加；只换解是 0.73 的假阴性。第五，child 的 `dslash` 第二参数被误传为 `QUDA_DAG_NO`（数值 0 == `QUDA_EVEN_PARITY`），只算 even 半场；已改为省略 parity 并显式设置 `invert_param.dagger`。c64 还需把 host complex128 解 cast 回源 dtype。
+
+下一 P0 是 F4 四方向边界相位与 QUDA `t_boundary=-1` 的同源对照；现在同一 child + S 变换已具备条件。
+--- report end ---
