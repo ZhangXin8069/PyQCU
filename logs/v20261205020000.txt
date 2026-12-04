@@ -428,6 +428,32 @@ v_physical = lonv.reshape(24, 12, 8, 8, 8, 16)   # 或按块索引重排
   登录节点 `/` 尚有 192 GiB，`/work` 有 15 PiB。
 - 设备绑定日志可作为「一进程一 rank 一卡」拓扑生效的正向证据。
 
+### S8 — CUDA 多 rank solve 探针：残差恒为 √2，是基/布局差不是数值失败
+
+`data/tmp/lap-mpi/cuda_solve_mpi.py` 在 1/2/4 rank 下都能完成（`rc=0`），
+解范数 532.5 / 526.4 / 528.8。
+
+但把 gather 后的解代回 torch 全格 Clover 算符，**三档的真残差都是 1.414**
+（= √2）：
+
+| 档 | `‖Ax-b‖/‖b‖` |
+|---|---|
+| 1 rank | 1.413e+00 |
+| 2 rank | 1.414e+00 |
+| 4 rank | 1.414e+00 |
+
+**三档同值且精确为 √2**，说明不是分域错误，也不是数值发散，而是**归一化/基变换
+不匹配**（与 `pyqcu-quda-parity-rule` 记录的 QUDA 自旋基 S 同类的陷阱：
+源与解必须同时变换）。
+
+因此：**解范数 532.5 / 526.4 / 528.8 的差异同样不能作为分域不一致的证据**，
+它们是在错误的基上比较的结果。
+
+**结论**：CUDA 多 rank solve 的探针尚未打通（需要把 clover 源/解与 torch 算符
+的基、以及 `runtime.make_clover` 的 parity 约定对齐）。**本轮不宣称任何
+CUDA 多 rank solve 的结论**。任务书已列为 P1 待办，并注明 √2 这一具体症状，
+避免下一批次重复踩坑。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
