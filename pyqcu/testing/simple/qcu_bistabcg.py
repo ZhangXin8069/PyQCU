@@ -38,16 +38,24 @@ def qcu_available() -> bool:
 
 
 def prepare_case(lat, mass, csw, atol, max_iter, device, gauge_path=None,
-                 source_path=None, seed=42):
-    """Create a loaded QCU case and return (runtime, fields, references, kappa)."""
+                 source_path=None, seed=42, grid=None):
+    """Create a loaded QCU case and return (runtime, fields, references, kappa).
+
+    ``lat`` is this rank's **local** volume when ``grid`` is given; the C++
+    ``LatticeSet`` reads ``params[_LAT_*]`` as local sizes and uses the grid only
+    to derive neighbours and global-boundary hop signs, so passing the global
+    lattice with a partitioned grid makes every kernel walk past its operand.
+    """
     import torch
     from pyqcu import tools
     from pyqcu.torch import dslash
     from pyqcu.cuda import QcuRuntime, define
 
-    runtime = QcuRuntime.from_lattice(
-        lat, mass=mass, csw=csw, atol=atol, device=device, plan=1,
-        max_iter=max_iter, seed=seed)
+    runtime_kwargs = dict(mass=mass, csw=csw, atol=atol, device=device, plan=1,
+                          max_iter=max_iter, seed=seed)
+    if grid is not None:
+        runtime_kwargs["grid"] = grid
+    runtime = QcuRuntime.from_lattice(lat, **runtime_kwargs)
     compact = tuple(define.lat_shape(runtime.params))
     g = torch.empty((2, 3, 3, 4, *compact), dtype=torch.complex64,
                     device=runtime.device)

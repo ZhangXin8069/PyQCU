@@ -92,7 +92,15 @@ def parse_native_mg_log(
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16))
+    parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16),
+                        help="LOCAL lattice extents when --grid splits the "
+                             "work; the global volume is lat*grid")
+    parser.add_argument(
+        "--grid", nargs=4, type=int, default=None,
+        help="MPI process grid.  With more than one rank each rank owns "
+             "lat/grid sites, which is the way to fit a large volume: the "
+             "single-rank stencil footprint is 8 x [12,12,...] and does not "
+             "shrink with the coarse-space size")
     parser.add_argument("--mass", type=float, default=None,
                         help="QCU mass; defaults to LIME Mass or 0.05")
     parser.add_argument("--csw", type=float, default=None,
@@ -170,9 +178,15 @@ def main(argv=None) -> int:
     log_path = log_dir / "clover_multigrid.log"
     log_offset = log_path.stat().st_size if log_path.exists() else 0
 
+    from mpi4py import MPI
+    _comm = MPI.COMM_WORLD
+    _rank, _size = _comm.Get_rank(), _comm.Get_size()
+    _grid = tuple(args.grid) if args.grid is not None else None
+    if _grid is not None and _grid[0] * _grid[1] * _grid[2] * _grid[3] != _size:
+        parser.error(f"--grid {_grid} does not match MPI size {_size}")
     runtime, fields, operator, tools, kappa_value = prepare_case(
         tuple(args.lat), mass, csw, args.atol, args.max_iter, args.device,
-        args.gauge, args.source)
+        args.gauge, args.source, grid=_grid)
     import torch
     from pyqcu.torch import dslash
     from pyqcu.cuda import define
