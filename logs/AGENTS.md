@@ -1696,3 +1696,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: Lap 多 rank 现有证据与正式端口不调原生 Lap 的原因（MPI_ABORT）；表驱动相位 set_ptrs[100] 收尾项；三端带奇偶的 qcu-mrhs（M1-M5）与真实组态（L24/L32/L48 LIME + stout + t 反周期）上的三端奇偶 multigrid（MG1-MG4，含「现有 MG 全部慢于 fine-only」的 E12 证据与必须回答的加速问题）；P0/P1/P2 优先级与验收清单
 - 验证: path, size, required sections, conflict markers
 - 批次状态: planned
+## table-driven-phase-20261204 - general - 2026-12-04 22:37:56 +0800
+- 主任务: 边界相位改为 set_ptrs 表驱动（三端统一），并修通 KUPL 表传递
+- 日志文件: logs/v20261204223756.txt
+- 文件大小: 6115 bytes
+- 触发原因: 阶段成果
+- 关键内容: set_ptrs 扩到 101、槽 100 为四位相位掩码；KUPL 四层调用链打通；发现并修复「槽键≠表首地址」与「绑定优先加载包内旧库」两处缺陷；表驱动在 KUPL（rel 0.351）与 CUDA/DCU（rel 0.248）实测生效
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

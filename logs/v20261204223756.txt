@@ -1,0 +1,124 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 22:37:56 +0800
+批次: table-driven-phase-20261204
+主任务: 边界相位改为 set_ptrs 表驱动（三端统一），并修通 KUPL 表传递
+触发原因: 阶段成果
+摘要: set_ptrs 扩到 101、槽 100 为四位相位掩码；KUPL 四层调用链打通后发现 register_lattice_set 收到的是槽键而非表首地址，修复后表驱动在 KUPL（rel 0.351）与 CUDA/DCU（rel 0.248）上都实测生效
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 设计：set_ptrs 表驱动，槽位 100
+
+| 项 | 决定 |
+|---|---|
+| 表长度 | 100 → **101**（用户授权扩展 ABI） |
+| 槽位 | `set_ptrs[100]` = `kSetPtrsBoundaryPhase` |
+| 编码 | 四位符号掩码，bit `d` 置位 ⇔ `p_d = -1`；方向序 `(x,y,z,t)` |
+| 默认 | `0` = 全周期，零表与引入相位前逐位相同 |
+| 非法值 | `word & ~0xF` 或 `word < 0` 抛错，不静默当周期 |
+| 优先级 | 表非零 > 环境变量 > 周期（环境变量保留为兼容回退） |
+
+选槽 100 而不是复用 `81..84`：`80` 是 `kSetPtrsStrictHierarchy`，strict 的
+stride 块与 legacy 的 `99` 都在占用，`81..84` 落在 strict 保留窗口内。新增末位
+既不碰既有槽，也不让 strict 的指针写入覆盖相位。
+
+共享实现：
+- Python：`pyqcu/tools/_boundary.py`（`encode/decode/normalize/write_boundary_phase`、
+  `SET_PTRS_SIZE`、`SET_PTRS_BOUNDARY_PHASE_`），经 `pyqcu.tools` 导出。
+- CUDA：`cpp/cuda/qcu/include/boundary_phase.h::decode_boundary_phase_word`；
+  `define.h` 增加 `_SET_PTRS_BOUNDARY_PHASE_ = 100`、`_SET_PTRS_SIZE_ = 101`。
+- KUPL：`cpp/kupl/qcu/src/lattice_geometry.cpp::decode_phase_word`；
+  `define.h` 的 `kSetPtrsBoundaryPhase = 100`、`kSetPtrsSize = 101`。
+- 三处常量已核对一致（`tools` / `cuda.define` / `kupl.define`）。
+
+### S2 — KUPL 四层调用链
+
+`applyInitQcu` 早就拿到了表，断点在签名：
+
+```
+register_lattice_set(slot_key, params, argv)          # 表被当"键"
+  → make_lattice_set(params, argv)                     # 表丢弃
+    → create_lattice_set<T>(params, argv)
+      → LatticeSet(params, argv)
+          → make_geometry(params)                      # 只能 nullptr
+```
+
+四个签名各加一个 `const long long *set_ptrs` 参数（带默认值，其他调用点不变），
+`make_geometry(params, set_ptrs)` 生效。
+
+### S3 — 关键缺陷：槽键 ≠ 表首地址
+
+第一版修完后 KUPL 相位**仍不生效**（同一 gauge/源，`word=0` 与 `word=8` 输出逐位
+相同）。加诊断后确认 `make_geometry` 收到的是 `nullptr`。
+
+根因：`api::slot_key(set_ptrs, params)` 返回的是 **`table + index`**（注册表键，
+让多个 set 共存），不是表首地址。我把这个槽键当表传进去，读偏移 100 落在表外。
+
+修复：`register_lattice_set` 增加**独立的 `table` 参数**（表首），槽键继续用于
+注册表。两者语义不同，不能合并。
+
+### S4 — 第二个陷阱：加载的是包内库
+
+修好 S3 后相位**仍不生效**。`/proc/self/maps` 显示绑定加载的是
+`pyqcu/kupl/libqcu.so`（17:47 的旧库），而不是刚编译的
+`cpp/kupl/qcu/build/libqcu.so.0.1.0`（22:24）。
+
+`pyqcu/kupl/qcu.py` 的查找顺序：`PYQCU_KUPL_LIB` → 包内
+`pyqcu/kupl/libqcu.so` → 包内 `build/libqcu.so` → 源码树
+`cpp/kupl/qcu/libqcu.so`。所以改完 `cpp/kupl/qcu` **必须拷到
+`pyqcu/kupl/libqcu.so`**，否则 `make.sh: SUCCESS` 但行为完全不变。
+
+判据：`strings pyqcu/kupl/libqcu.so | grep <新符号>`，或 `sha256sum` 对比
+`cpp/kupl/qcu/build/libqcu.so.0.1.0`。
+
+### S5 — 实测：三端表驱动均生效
+
+**KUPL**（`data/tmp/phase-table/verify_kupl_table.py`，走官方
+`kupl_bistabcg.make_params` 的布局，8⁴ 无关格点的 4⁴×8、c128、随机源）：
+
+| 表相位词 | `geometry.boundary_phase` | `‖Dψ‖` |
+|---|---|---|
+| `0`（周期） | `{1,1,1,1}` | 315.35395637374177 |
+| `8`（t 反周期） | `{1,1,1,-1}` | 314.3173303832881 |
+
+differ 110.790，**rel 0.3513**。
+
+**CUDA/DCU**（`data/tmp/phase-table/verify_cuda_table.py`，8³×16、c128、随机源）：
+
+| 表相位词 | `‖Dψ‖` |
+|---|---|
+| `0` | 914.721697811968 |
+| `8` | 915.4169361089672 |
+
+differ 227.084，**rel 0.2483**。
+
+**回退路径**（作业 74863104）：表零 + `QCU_BOUNDARY_PHASE=1,1,1,-1` 仍 PASS
+（`rel=3.33e-07`），与旧路径一致；表零 + 无环境变量（周期）也 PASS。
+
+**拒绝非法位**：`decode_boundary_phase(16)` 抛
+`boundary phase word has bits outside the four directions: 0x10`。
+
+### S6 — 硬编码长度
+
+`kupl_bistabcg.py` 与 `benchmark_kupl_lime_mpi.py` 写死 `SET_PTRS_SIZE = 100`。
+表扩到 101 后这些脚本会把真实表判短、并在写 `[100]` 时越界。已改为从
+`pyqcu.kupl.define._SET_PTRS_SIZE_` 导入。
+
+### S7 — 新增任务书（同日写入 `logs/v20261204213719.txt`）
+- **0.3 MRHS**：三端全功能带奇偶处理的 qcu-mrhs（M1 算符契约、M2 torch、
+  M3 KUPL、M4 CUDA、M5 统一门），含 `cuda`/`kupl` 当前 `batch_matvec=False`
+  的现状与奇偶路径缺失。
+- **0.4 MG**：真实组态（`~/data` 的 L24x64 / L32x64 / L48x96 LIME，stout-smear
+  后 t 反周期）上的三端带奇偶 multigrid；记录了 E12 筛查「MG 全部慢于
+  fine-only」（0.365 s → 0.402~1.366 s）作为「加速存疑」的量化依据，并要求
+  回答四个问题而不是只报跑通。
+
+## 验证与证据
+- 测试/检查：KUPL 与 CUDA 的表驱动探针、回退路径、非法位拒绝、三处常量一致性、
+  `make.sh SUCCESS`、`build-nv.sh SUCCESS`（库 `f217fcb7…`）、`git diff --check`。
+- 结果：表驱动在两原生后端实测生效（rel 0.351 / 0.248）；回退与拒绝路径正确。
+- 资源：本段作业均 1 node / 1 task / 2 CPU / 1 DCU / ≤20 min；队列核对为空。
+- 下一步：按 `logs/v20261204213719.txt` 的 P0（Laplacian 多 rank、表驱动回归）、
+  M 系列（奇偶 MRHS）、MG 系列推进；发布前需 `release_check --offline` 13/13。
