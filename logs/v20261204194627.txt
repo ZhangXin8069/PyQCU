@@ -1,0 +1,104 @@
+# PyQCU 下一批次任务书：ne=4 perambulator 的机时方案（待决）
+
+**写入时间**：2026-12-04 19:46
+**基线提交**：`01f59ac0`
+**状态**：**保留项，未完成**。用户 2026-12-04 明确要求把该项留作后续任务，不在本轮执行。
+本文件只描述问题、证据与可选方案；**没有任何结论可以引用为"已通过"**。
+
+开工前必须读根 `AGENTS.md` 的资源硬性约束：同时作业 ≤2、提交前 `squeue -u $USER`、
+`--ntasks ≤ 4`、`--cpus-per-task ≤ 2`、`--time ≤ 00:30:00`、结束 `scancel` 并确认队列为空、
+登录节点 `OMP_NUM_THREADS ≤ 4` 且单条命令 ≤ 120 s。报告必须给出作业数、核数、实际 `Elapsed`。
+
+---
+
+## 1. 缺口是什么
+
+`refer/sush/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async.py` 的全功能实测要求
+覆盖**多本征向量**（参考脚本的 `ne` 次循环）。目前的状态是分层的：
+
+| 维度 | 已完成的证据 | 缺口 |
+|---|---|---|
+| `ne=1`、t_source=0、[16,16,16,32]、1/2/4 rank | qcu 与 QUDA 的 P 差 **2.59e-12**；rank 一致性 2.3–3.7e-15 | 无 |
+| `ne=2`、t_source=0、[16,16,16,32]、2/4 rank | qcu vs QUDA **4.96e-10**（两个本征 6.2e-10 / 3.3e-10）；rank 一致性 1.6e-15 | **1 rank qcu 未出结果**（见 §2） |
+| `ne=2`、1 rank qcu | 作业 74859318 最后一档，2026-12-04 19:46 时仍在运行 | 待该作业收尾后读取 |
+| `ne=4`、[16,16,16,32] | **仅 QUDA 侧完成**：`data/tmp/peramb-1632-ne4/quda_1r.json`，`PASS`，真残差 6.46e-11，405 iter，形状 `[32,4,4,4,2]`，源 [0,16] | **qcu 侧没有任何可用数据** |
+
+因此：`ne=4` 的跨后端结论**不成立**，不得写进任何报告、skill 或发布说明。
+
+## 2. 为什么 qcu 侧 ne=4 跑不出来（实测，不是推测）
+
+两次尝试，都有完整作业日志：
+
+| 作业 | 规模 | 参数 | 结果 |
+|---|---|---|---|
+| 74857884 | 1 node / 4 task / 2 CPU·task / 4 DCU / 30 min | `--ne 4 --sources 0 16 --max-iter 4000 --tol 1e-10` | 1 rank qcu 触发脚本内 `timeout 900` → **rc=124**；1 rank QUDA 成功（rc=0）；2 rank qcu 未能完成，作业在 30 min 上限被 Slurm 终止 |
+| 74858859 | 同上 | `--ne 4 --sources 0 --max-iter 4000 --tol 1e-10` | 1 rank qcu 跑 16 分 45 秒仍未产生**第一次** `BiCGstab: Convergence`（日志中该行计数为 0）；主动 `scancel` |
+
+判据说明：`solve_mrhs(backend="torch")` 在 DCU 上走 `block_bicgstab`，每本征向量一次
+MRHS 求解（4 个 RHS 联合迭代），tol=1e-10、max-iter=4000。测得 1 rank、16³×32、ne=1
+单本征约 78–98 iter 可以在 ~4 min 内跑完；ne=4 时同一进程要串行做 4 次，且 4 个本征
+的自由度叠加使每次迭代的向量化收益有限，实际耗时线性放大到 **>30 min 单 rank**。
+这是**规模与机时预算的矛盾**，不是数值缺陷：qcu 的 `solve_mrhs` 在 4⁴×8 与 8³×16
+上与独立算符判据都对得上（1.23e-11 / 2.8e-12），`ne=2` 也在 4.96e-10 闭合。
+
+**结论：不要再用 `--ne 4` + 16³×32 + 1 rank 纯 torch 这个组合提交作业。** 它会必然
+撞上 30 min 上限或脚本 timeout，浪费机时。
+
+## 3. 可选的三种推进方式（下一批次择一，需用户确认）
+
+### 方案 A：拆成多次 30 min 以内的作业（推荐，不降低格点）
+
+`perambulator_case.py` 支持 `--sources` 指定单个源时间、`--ne` 指定本征数，但
+**同一进程内 ne 个本征是串行**的。因此按本征切分需要脚本支持"只算第 e 个本征"；
+当前没有该选项。
+
+- 需要先加一个 `--eigen-range START STOP`（或 `--eigen-index E`）参数，让一次作业
+  只做一个本征。改动小（`for eigen in range(int(args.ne))` 改成按范围切片，
+  并让 `perambulator` 的形状/写入索引兼容）。
+- 之后 `ne=4` = 4 次作业 × 每档 rank，每档预计 8–10 min，全部落在 30 min 内。
+- **验收**：把 4 次的 P 拼成 `[T,4,4,4,Nsources]` 后与 QUDA 侧现有的
+  `data/tmp/peramb-1632-ne4/quda_1r.json/.npy` 比较；判据沿用
+  `‖P_qcu − P_quda‖ / ‖P_qcu‖ ≤ 1e-8`（c128；参考 ne=1 的 2.59e-12 与 ne=2 的 4.96e-10）。
+
+### 方案 B：降格点补 ne=4（最快得到"多本征"证据）
+
+- 在 `[8,8,8,16]` 或 `[8,8,8,32]` 上跑 `--ne 4 --sources 0 <odd t>`，1/2/4 rank。
+- 该规模下单 rank ne=1 约 13 s/本征（8³×16 实测 73 it、13.4 s），ne=4 约 1 min，
+  完全在预算内。
+- **代价**：证据格点不是任务书要求的 `[16,16,16,32]`，必须在报告里写明
+  "多本征覆盖在 8³×16 上完成，16³×32 仅覆盖 ne∈{1,2}"，不能混写。
+- **验收**：同方案 A 的判据，另加 1/2/4 rank 一致性 ≤1e-12。
+
+### 方案 C：换执行后端（若允许）
+
+`--backend qcu` 目前只走 torch（`solve_mrhs`）。若把 `ne=4` 的 qcu 侧换成
+CUDA/DCU 原生 `applyCloverBistabCgQcu`（`pyqcu/cuda`），迭代数会从 154 降到 ~40，
+单次 solve 时间量级下降到秒级。但它**不是 MRHS**（一次一个 RHS），需要先实现
+"4 个 RHS 循环 + 同一 gauge 生命周期"，属于新功能，不是本任务书的验证项。
+不建议在验收批次里做。
+
+## 4. 顺带必须在下一批次一并处理的遗留
+
+1. **1 rank qcu（ne=2）**：读 `data/tmp/peramb-1632-ne2/qcu_1r.json`；若该作业被
+   30 min 上限截断，按方案 A/B 的方式单独补一次 1 rank（16³×32、ne=2、单源、
+   `--tol 1e-8`、`--max-iter 2000`），预计 15–20 min。
+2. **`matMultiSrc` 克隆修复的完整回归**：本轮把
+   `check = dirac.matMultiSrc(solution)` 改成对克隆调用
+   （`check_input.data[...] = solution.data.clone()`），小格 4⁴×8 已验（qcu vs QUDA
+   1.23e-11）。**尚未**在 16³×32 上复跑验证；下一批次应把
+   `data/tmp/peramb-1632-ne2/*` 用新代码重跑一次，确认与现有 4.96e-10 同量级。
+3. **把 `invertMultiSrc` ≠ 4×`invert` 的判据固化为正式用例**：目前只在专项脚本里
+   验证（作业 74852669、74854639）。若要在 `pyqcu.test` 里加，需新增 tag 并同步
+   `policy.TIER0_RUNNERS`、`units.CASES`、`policy.TIER0_EXPECTED_COUNT/BACKENDS`
+   三处（D12 已把计数收敛到 policy 单点，仍需显式改常量）。
+
+## 5. 已完成、不要重复做的事
+
+- `ne=1` 的 16³×32 1/2/4 rank 六档：qcu vs QUDA 2.59e-12（`data/tmp/peramb-1632-final/`，
+  分支 `peramb-rankmap-fix`）。
+- `ne=2` 的 16³×32 2/4 rank：qcu vs QUDA 4.96e-10（`data/tmp/peramb-1632-ne2/`）。
+- 4⁴×8 双源（t=0 与 t=3）：qcu vs QUDA 1.23e-11，验证 `matMultiSrc` 克隆修复与
+  t 相关 QDP parity（`data/tmp/peramb-verify/`）。
+- 参考参数端到端（4⁴×8、mass 0.2334、t_boundary=−1、stout 10/ρ0.12）：8.66e-11。
+- perambulator 四个根因（`invertMultiSrc` 的 L5、S 源旋转、rank map、gauge 生成顺序）
+  已修并写入 `skills/pyqcu-testing-pyquda/SKILL.md`。

@@ -1,0 +1,60 @@
+perambulator 0.75-0.86% 差异的逐步定位（进行中）
+日期: 2026-12-04 16:18 +0800
+状态: in-progress
+
+## 已确证
+
+1. 正式 `quda/solve/bistabcg` 在 csw=0 与 csw=1.160587196 下均 PASS
+   （relative_error 5.82e-09 / 7.07e-09，c128、8x8x8x16、1 rank）。
+   → QUDA clover 算符与 torch clover 算符在正式路径上一致。
+2. 用正式 `_quda_child._solve` 直接跑 perambulator 的 gauge 与源
+   （`data/tmp/peramb-redo/solutions/qcu_rhs_t0.npy` 的 slot 0，eigen×e_0），
+   得到 `D(Sx) - S b = 4.036e-11`（`raw Dx-b = 4.892e-01`）。
+   → 同一 gauge/源下，QUDA 解与 torch 算符在 S 变换后一致。
+3. `_fermion_from_quda` 与 `_canonical_solution`（lexico，权威）对 RHS、保存解、
+   fresh 解逐位相同（rel 0.0）。→ 布局转换无缺陷。
+4. 保存解与 fresh `invert` 解差 2.5e-08，二者对 torch 算符的直接残差都是
+   0.5172、S 协变残差都是 0.2526（登录节点与 DCU 一致，torch 2.6/2.1 一致）。
+5. 保存解在 QUDA 自身算符下残差 3.6e-09（`d.mat`），fresh `invert` 与
+   `invertMultiSrc` 逐位相同（其他会话 slot 检查）。
+
+## 未闭合矛盾
+
+正式 child 用同一 gauge/源给出 4e-11，但保存解在**同一 torch 算符**下给 0.2526，
+而保存解与 fresh 解只差 2.5e-08。数学上二者不能同时成立，剩余可能是：
+- 正式 child 实际求解的源与 `_fermion_from_quda(urhs[0])` 不同（待同进程对比）；
+- 或两次对比用的算符/gauge 在某个环节不同（待同进程哈希与残差四联打印）。
+
+## 资源核算
+
+- 本轮作业均为 1 node / 1 task / 2 CPU / 1 DCU，Elapsed 20–60 s；
+  结束后 `squeue -u $USER` 为空。
+- 注意：15:35–15:41 期间并行续跑会话占满队列，我在 15:41 的一次提交使并发达 3 个
+  （作业 74851137，45 s）。此后所有提交都加 `≤1` 闸门。
+- 现存并行会话 6 个（平台续跑），共享同一 checkout 与队列；本日志只记录本会话动作。
+
+## 追加（16:35）
+
+- tol 扫描：`--tol 1e-8` 与 `--tol 1e-10` 的 P 差异**完全相同**
+  （quda vs qcu rel = 8.577e-03，trace rel = 7.539e-03），排除“容差/零模未收敛”。
+- 正式 child（`_quda_child._solve`，tol=1e-10）在**同一 gauge/源**（eigen×e_0）上
+  的解：raw Dx-b = 4.89e-01，S 协变 = 4.036e-11（PASS）。
+- 该 child 解与 perambulator 保存解差 **25.02%**；保存解 S 协变 = 2.526e-01。
+  两者对各自 QUDA 算符的残差都 ~1e-9。→ perambulator 的 `run_quda`
+  （CloverWilsonDirac + `invertMultiSrc`）与已验证的 child 路径给出不同的解。
+- 下一步：四路对照 {child 风格, peramb 风格} × {invert, invertMultiSrc}，
+  精确定位构造或 API 差异；随后把 `run_quda` 对齐到已验证路径并重跑 P。
+
+## 追加（16:40）：run_quda 对齐已验证路径
+
+- 四路对照的结论：child 风格与 peramb 风格 Dirac 的 `invert` 解**逐位相同**
+  （rel 0.0，true_res 5.48e-11）；perambulator 的强制参数不是差异源。
+- 已把 `run_quda` 的求解从 `invertMultiSrc` 改为**逐 slot `invert`**
+  （与 `_quda_child._solve` 相同的单场 API），换名 `slot_sources` 以避免遮蔽
+  函数参数 `sources`；`py_compile` 通过，两后端均 PASS。
+- 修复后 P 差异**仍是** 8.577e-03（与 tol 1e-8/1e-10、与 API 选择无关）：
+  - 对角线比值全部约 0.9925（P_quda 比 P_qcu 系统性小 ~0.75%）；
+  - 去掉全局比例后，剩余最大逐项差 1.58e-03，非对角项有小的复相结构。
+- 结论：算子/求解层已对齐（正式 tier-0 QUDA clover PASS 7.07e-09；child 在
+  perambulator gauge/源上 S 协变 4.036e-11），剩余 0.86% 在**收缩/归一化**层，
+  下一轮从 P 的 0.9925 比例与 S 组合归一化继续。

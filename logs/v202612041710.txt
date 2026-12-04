@@ -1,0 +1,73 @@
+perambulator QCU/QUDA 不一致的根因与修复（matMultiSrc 原地覆写）
+日期: 2026-12-04 17:10 +0800
+状态: in-progress
+
+## 1. 现象
+
+perambulator_case.py 的 QUDA 后端与 QCU(torch) 后端在同一 gauge/source/参数下
+perambulator 差 8.57e-3 ~ 1.94e-3（[16,16,16,32]，mass 0.1）以及 4.3e-3 ~ 1.3e-2
+（[4,4,4,8]/[8,8,8,16]，mass 0.2334、csw 1.140825606017、t_boundary=-1、stout10）。
+两端自报真残差都是 1e-9 ~ 1e-10，看似都已收敛。
+
+## 2. 排除项（全部有实测依据）
+
+- 自旋基：源与解的 S 映射恒等式逐位成立（S-mapped source vs saved RHS rel 0.0）。
+- 规范场：`_gauge_to_quda(qcu_gauge)` 与 `info.evenodd(slab, True)` maxabs diff 0.0；
+  `build_global_gauge(seed=2026)` 跨进程 SHA256 相同（0a29d398…a5a4bc）。
+- Dirac 构造：`_dirac` 与 perambulator 的直接 `CloverWilsonDirac` + 显式 param
+  参数字典仅差 4e-16 的 mass 舍入；同源求解 A vs B rel 0.0。
+- 源：保存的 `quda_rhs_t0.npy` 与 S 映射后的 QCU 源逐位相同；`compress_qcu_slice`
+  与 `eigen_local` 也逐位相同。
+- rank map / t 依赖 QDP parity：代码已改为 t-fastest 并给 `expand_qdp_vector` /
+  `compress_qcu_slice` 加 `t_offset`（源 t=3 的端到端验证见 §4）。
+- 求解器：多源 vs 单源 block vs single 差 1e-15；QUDA 多源解对 QCU 解 4e-9
+  （未调用 matvec 复核的干净路径，作业 74852458）。
+
+## 3. 根因（作业 74854639，which-src）
+
+对同一 `quda_rhs_t0.npy`：
+
+| 量 | 值 |
+|---|---|
+| 新鲜 QUDA 解 `sol1` 对 urhs 的真残差 | 6.349e-10 |
+| 保存的 `quda_solfull_t0.npy` 对 urhs 的真残差 | 2.504e-01 |
+| sol1 vs 保存解 | 2.545e-01 |
+| `matMultiSrc` 调用后 `sol1.data` 是否改变 | **True** |
+| `invertMultiSrc` 调用后源 `v1` 是否改变 | False（等于 urhs） |
+
+即：**`dirac.matMultiSrc(x)` 在本 QUDA 构建中会原地覆写输入 `x`**。
+perambulator_case.py 在 `check = dirac.matMultiSrc(solution)` 之后才保存
+`quda_solfull_t0.npy` 并构造 `solution_stack`，因此保存与收缩的是被 matvec
+破坏后的场。求解器自报残差之所以仍很小，是因为 `diff = v - check` 用的是未被破坏的
+源 v 与刚算出的 check。旧版 ccache 里 multsrc 语义探针没有调用 matMultiSrc，
+所以没有暴露。
+
+## 4. 修复与验证
+
+- `pyqcu/testing/simple/perambulator_case.py`：matvec 前克隆解到独立
+  `MultiLatticeFermion`（`check_input.data[...] = solution.data.clone()`），
+  `solution` 保持原样；注释记录作业号与症状。
+- `pyqcu/testing/simple/perambulator_quda_bench.py`：同样修复。
+- 端到端复验（作业 74854856）：`[4,4,4,8]`、c128、mass 0.2334、csw 1.140825606017、
+  t_boundary=-1、stout10/rho0.12/dir_ignore3、gauge random seed 2026、源时间 0 与 3：
+  - perambulator 总相对差 **8.6603e-11**（maxabs 9.83e-11）；
+  - 源 t=0：1.0419e-10；源 t=3：6.5658e-11；
+  - QCU/QUDA 内部残差 9.7e-10 / 4.6e-10，均 PASS。
+- 这同时验证了 S 源映射、t_offset QDP parity、stout（torch vs QUDA）、
+  t_boundary=-1、clover/mass 约定在参考参数下一致。
+
+## 5. 资源
+
+| 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
+|---|---|---|---|---|---|---|
+| 74853800 | Dirac 参数差分 | 1 | 2 | 1 | 33 s | A vs B 0.0 |
+| 74854476 | 源归属（布局错误） | 1 | 2 | 1 | 23 s | FAILED（脚本 qrhs 布局） |
+| 74854639 | 源归属（修正） | 1 | 2 | 1 | 20 s | 根因确认 |
+| 74854856 | 修复后端到端 | 1 | 2 | 1 | ~4 min | 8.66e-11 |
+
+## 6. 下一步
+
+- [16,16,16,32] 1/2/4 rank 验收矩阵（链式作业 peramb-1632-{1r,2r,4r}）。
+- 把 matMultiSrc 覆写陷阱写入 skills（已加 pyqcu-testing-pyquda）。
+- 将本工作树的 perambulator 修复（S 源、t_offset、rank map、matMultiSrc）合并回主检出。
+- 十轮全面复查与发布仍需用户显式确认。

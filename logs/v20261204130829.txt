@@ -1,0 +1,68 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 13:08:29 +0800
+批次: d7-boundary-phase-20261204
+主任务: PyQCU D7：四方向边界相位进入正式测试端口（KUPL + CUDA/DCU）
+触发原因: 阶段成果
+摘要: kupl/dslash/wilson 与 cuda/dslash/wilson 在周期与反周期 c64 下均 PASS；observations 正确记录 boundary_phase；离线判据确认参考算符随相位变化，逐位相同的 relative_error 不是假阳性
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — KUPL 正式用例（登录节点，OMP_NUM_THREADS=2）
+- 周期：`python3 -B -m pyqcu.test --tier 0 --only kupl/dslash/wilson --backend kupl
+  --lattice-size 8 8 8 16 --dtype c64 --json data/tmp/d7/kupl_periodic.json`
+  → `PASS`，`relative_error=0.0`、`relative_error_full_wilson=5.992769450381683e-08`，
+  `boundary_phase=[1,1,1,1]`；wall 48.0 s（首次预热）。
+- 反周期：`KUPL_BOUNDARY_PHASE=1,1,1,-1` 同命令（`data/tmp/d7/kupl_phase.json`）
+  → `PASS`，`relative_error=0.0`、`relative_error_full_wilson=5.992769450381683e-08`，
+  `boundary_phase=[1,1,1,-1]`；wall 21.6 s。
+- 两次写出 JSON 后进程 rc=139 是既有 MPI/UCX teardown，与 `status=PASS`、
+  `exit_code=0` 不矛盾。
+
+### S2 — CUDA/DCU 正式用例（作业 74846067）
+- 作业：`xahdtest`，1 node / 1 ntasks / 2 cpus-per-task / 1 DCU / `00:15:00`，
+  batch step 内 `srun --ntasks=1` 直接跑 `python -m pyqcu.test`（无嵌套 child），
+  宿主 `c10r3n05`。
+- 周期（不设 env）：`cuda/dslash/wilson PASS`，`relative_error=3.326425299982494e-07`、
+  `relative_error_full_wilson=3.3316922686294246e-07`、`boundary_phase=[1,1,1,1]`，
+  elapsed 19.3 s。
+- 反周期：`QCU_BOUNDARY_PHASE=1,1,1,-1` → 同用例 `PASS`，
+  `relative_error=3.326425299982494e-07`、`relative_error_full_wilson=3.3316922686294246e-07`、
+  `boundary_phase=[1,1,1,-1]`，elapsed 9.6 s。
+- 两档均 `overall: PASS`，`periodic_rc=0`、`phase_rc=0`；结束后 `squeue -u $USER` 为空。
+
+### S3 — 判据：逐位相同残差不是假阳性
+- 反周期只把全局边界 hop 的分量乘 −1；native 与参考同步翻转时
+  `native − reference` 的每个分量只是变号，范数不变，所以两次 `relative_error`
+  可以逐位相同。
+- 独立敏感性判据（离线 torch，4⁴、SU(3) seed 42、单 spin/color 点源 [0,0,0,0]）：
+  `give_wilson_oe` compact 输出在 `p_t=-1` 下有 6 个 t=3 分量变号
+  （`max|Δ|=1.9892`）；full `give_wilson(with_I=False)` 同样 6 个分量变号。
+- 先踩过的假象：用**全 spin 分量为 1** 的源时 full 输出在 `p_t=-1` 下 0 变化。
+  根因是 `(I−γ_t)` 对全 1 spin 向量有零空间（`(I−γ_t)(1,1,1,1)=0`），不是相位
+  未接线；敏感性判据必须用单分量点源。
+- 正式 runner 的参考路径（`_compact_wilson_reference`、
+  `_full_lattice_wilson_reference`）与原生调用同用 `boundary_phase_from_env()`；
+  观测 `boundary_phase` 由 `_common_observations` 写入 metrics。
+
+### S4 — 文档
+- `pyqcu/test/README.md` 新增“四方向边界相位（环境变量，不是 CLI 选项）”表，
+  明确 CUDA 用 `QCU_BOUNDARY_PHASE`、KUPL 用 `KUPL_BOUNDARY_PHASE`，`0`/未设 =
+  周期，非法值抛错，并写明逐位残差相同的原因。
+- `skills/pyqcu-cuda/SKILL.md` 的 D 节补“正式用例的相位入口（作业 74846067）”
+  表与敏感性判据。
+- `skills/pyqcu-testing/SKILL.md` 追加“2026-12-04 边界相位进入正式端口（D7 闭环）”，
+  记录四档结果、KUPL teardown 说明与多 rank SKIP 边界。
+
+## 验证与证据
+- 测试/检查: 两条 `pyqcu.test` KUPL 命令（登录节点，OMP=2）；作业 74846067 内两条
+  CUDA 命令；离线 torch 相位敏感性脚本；`python -m pyqcu.test --list --json` 计数
+  仍为 28。
+- 结果: KUPL 周期/反周期 PASS；CUDA 周期/反周期 PASS；`boundary_phase` 均正确；
+  离线判据确认参考随相位改变。
+- 资源: 作业数 1；1 task / 2 CPU / 1 DCU；实际 elapsed 19.3 s + 9.6 s；
+  结束 `squeue` 为空。
+- 下一步: perambulator `8.57e-3` 的单 RHS 对照（torch solver/operator vs QUDA
+  `Dirac.invert`，同 gauge/clover/mass，S 基）；D2–D12；perambulator
+  `[16,16,16,32]` 1/2/4 rank。

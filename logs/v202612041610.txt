@@ -1,0 +1,76 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-04 16:10:00 +0800
+批次: four-direction-phase-laplacian-20261204
+主任务: 四方向边界相位（torch/KUPL/CUDA）与 4-rank 默认网格 Laplacian 门
+触发原因: 阶段成果
+摘要: torch 四方向相位对站点级独立参考逐位为 0；KUPL/CUDA 的 x/y/z/全反周期均 PASS 且 JSON 齐全；4-rank 默认 [2,1,2,1] z-split 的 Laplacian rel=7.30e-17
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## S1 — torch 四方向相位（站点级独立参考）
+- 独立实现：对每个方向逐站点做前向/后向 hop，在全局边界的 hop 上显式乘相位，
+  gauge/ψ 直接用 numpy 收缩（不复用 `apply_wrap_sign`），与
+  `pyqcu.torch.dslash.give_wilson(..., boundary_phase=...)` 对比。
+- 4^4、随机 SU(3)（sigma=0.4）、随机源、c64 与 c128，相位
+  (1,1,1,1)、(-1,1,1,1)、(1,-1,1,1)、(1,1,-1,1)、(1,1,1,-1)、(-1,-1,-1,-1)：
+  `max|diff|=0`，`rel=0.0`（逐位相同）；相对周期输出的敏感性
+  0.23–0.24（单方向）、0.463–0.471（全反周期）。
+- `give_wilson_eo/oe` 对同一组相位与全算符的对应奇偶块：`rel=0.0`
+  （c64/c128 全部相位），证明 eo/oe 的相位回退路径精确。
+- 判据意义：four-direction action 的空间方向没有 QUDA API 对照，torch 侧用
+  独立站点级参考闭环；t 方向另有 QUDA `t_boundary=-1` 对照（2.76e-16）。
+
+## S2 — KUPL x/全反周期（登录节点，OMP=2）
+- `KUPL_BOUNDARY_PHASE=-1,1,1,1` 与 `-1,-1,-1,-1`，`kupl/dslash/wilson`、
+  `8x8x8x16`、c64、随机源：均 PASS，`relative_error=1.53e-07`；
+  `output_norm` 1254.643/1254.533（周期为 1254.326），证明相位真实生效。
+- JSON：`data/tmp/d7/kupl_xyz_m1p1p1p1.json`、`kupl_xyz_m1pm1pm1pm1.json`。
+  写出 JSON 后的 rc=139 是既有 MPI/UCX teardown，`status=PASS`。
+
+## S3 — CUDA/DCU x/y/z/全反周期（作业 74851760）
+- 1 node / 1 task / 2 CPU / 1 DCU，`8x8x8x16`、c64、随机源，
+  `cuda/dslash/wilson`：
+  - `QCU_BOUNDARY_PHASE=-1,1,1,1` → PASS，rel 4.97e-06，norm 890.694；
+  - `1,-1,1,1` → PASS，4.68e-06，890.608；
+  - `1,1,-1,1` → PASS，4.83e-06，890.730；
+  - `-1,-1,-1,-1` → PASS，4.75e-06，890.745。
+  周期随机源为 891.049（`cuda_random_periodic.json`），四个相位 norm 均不同。
+- JSON：`data/tmp/d7/cuda_xyz_*.json`。首次作业 74851658 的 JSON 路径在生成
+  sbatch 时被 `$OUT` 空展开成 `/cuda_xyz_*.json`，四个子步骤以
+  `pyqcu.test: error: cannot write JSON report` 退出 2；用例本身已 PASS，
+  修正路径后 74851760 全部 rc=0。`mpi_single_rank` 限制仍适用于正式 CUDA 用例，
+  多 rank 相位一致性不在本表结论内。
+
+## S4 — 4-rank 默认网格 Laplacian（作业 74851814）
+- 探针：`data/tmp/lap_4rank_zsplit.py`，4 rank（`--ntasks=4 --cpus-per-task=2`），
+  KUPL 3D Laplacian，c128，8^3，单位规范场，周期边界；
+  不设 `PYQCU_PROCESS_GRID`，由 `_native_process_grid()` 求默认网格。
+- 打印 `default_grid=(2,1,2,1)`，各 rank `local=4,8,4,1`；按
+  `decode_grid_coordinate` 的 x-slowest/z-next 坐标切本地 slab，手动 gather。
+- 与 `laplacian_reference_matvec` 对比：`max|diff|=3.552713678800501e-15`，
+  `rel=7.299331314044003e-17`（4 个方向周期、x-z 2x2 分域）。
+- 产物：`data/tmp/lap_4rank_zsplit.npy`、`data/tmp/slurm/lap-4rank-zsplit-74851814.log`。
+
+## 资源核算
+| 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
+|---|---|---|---|---|---|---|
+| 74851658 | CUDA x/y/z（JSON 路径笔误） | 1 | 2 | 1 | 1:20 | 用例 PASS，报告写失败 |
+| 74851760 | CUDA x/y/z 重跑 | 1 | 2 | 1 | 1:07 | 全部 PASS，rc=0 |
+| 74851814 | 4-rank Laplacian z-split | 4 | 8 | 1 | 0:23 | rel 7.30e-17 |
+KUPL 两档在登录节点（OMP_NUM_THREADS=2，39 s + 15 s）。结束 `squeue -u $USER` 为空。
+
+## 下一步
+- perambulator 残余差由并行会话在 worktree 追（`peramb-rankmap-fix` /
+  `peramb-direct-src` / `peramb-gridfix`）；本轮不重复提交。
+- 等待 perambulator 的 [16,16,16,32] 1/2/4 rank 全功能矩阵与十轮复查。
+
+## 补记 — KUPL 四方向补全与 8³×16 torch 复核
+- KUPL 单方向相位补全（登录节点，OMP=2，`8x8x8x16`，c64，随机源）：
+  - `KUPL_BOUNDARY_PHASE=1,-1,1,1` → PASS，rel 1.51e-07，norm 1254.112；
+  - `1,1,-1,1` → PASS，rel 1.39e-07，norm 1254.614；
+  - 加上此前的 x（1254.643）与全反周期（1254.533），四个相位 norm 互不相同。
+  - JSON：`data/tmp/d7/kupl_xyz_*.json`。
+- torch 在 8³×16 上复核（c64/c128）：相位 (-1,-1,-1,-1)、(-1,1,-1,1)、
+  (1,-1,1,-1) 的敏感性 0.187–0.287；`t_boundary=-1` 与
+  `boundary_phase=(1,1,1,-1)` 输出逐位相同（rel 0.0）；eo/oe 对全反周期
+  的奇偶块 rel=0.0。

@@ -1,0 +1,103 @@
+D7 收尾与 D2/D3/D5/D6/D8/D9/D10/D11/D12 状态核对
+日期: 2026-12-04 15:23 +0800
+状态: in-progress
+
+## 1. D7 正式端口（KUPL + CUDA/DCU）
+
+### KUPL（登录节点，OMP_NUM_THREADS=2）
+- `python3 -B -m pyqcu.test --tier 0 --only kupl/dslash/wilson --backend kupl
+  --lattice-size 8 8 8 16 --dtype c64 --json data/tmp/d7/kupl_periodic.json`
+  → PASS；metrics.boundary_phase=[1,1,1,1]，relative_error=0.0，
+  relative_error_full_wilson=5.992769450381683e-08。
+- `KUPL_BOUNDARY_PHASE=1,1,1,-1` 同配置 → PASS；
+  metrics.boundary_phase=[1,1,1,-1]，相对误差同上。
+- 两次写 JSON 后进程 rc=139 是既有 MPI/UCX teardown，不影响 JSON。
+
+### CUDA / DCU（作业 74846067、74848516）
+- 1 node / 1 task / 2 CPU / 1 DCU，`8×8×8×16`、c64、1 rank。
+- 周期与 `QCU_BOUNDARY_PHASE=1,1,1,-1` 均 PASS，
+  relative_error=3.326425299982494e-07（两次逐位相同）。
+
+### 决定性 native-vs-native 探针（为什么需要）
+点源下相位只给整条 hop 贡献乘 -1，native 与参考同步变号，差向量范数不变，
+所以“两次 relative_error 逐位相同”本身不能证明 env 进入 native。
+
+- 随机源正式运行（作业 74850581）：周期/反周期均 PASS，
+  relative_error=4.83e-06；随机源下若 native 忽略 env，反周期会报 O(0.3)。
+- 直接探针（作业 74850636，20 s）：同进程内用两种 env 各建全新
+  `QcuRuntime`，`native_periodic_vs_anti_target0/1 = 0.248780 / 0.248354`；
+  两相位对 torch 参考误差 1.212e-06 ~ 1.232e-06（Z100SM，digest
+  070a9806…f99f93）。
+- KUPL 同类探针（`4×4×4×8`）：phase_diff=0.3480/0.3435，
+  对参考误差 6.45e-08 ~ 6.60e-08。
+- 失败作业 74850520 是探针自身把 `device="cuda"` 传给
+  `torch.cuda.set_device`（缺索引）；改 `cuda:0` 后 PASS，非库缺陷。
+
+## 2. D 项状态
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| D1 | **待用户决定**（a/b/c） | 任务书明确要求不自行选择 |
+| D2 | 已按 (b) 文档化 | `pyqcu/test/AGENTS.md` 相位 env 段；`docs/boundary_phase.md` §7 |
+| D3 | 已加三处守卫 | `multigrid.cu:2638`、`apply_multigrid_strict.cu:2291/2776` 用 `hop_signs_trivial` 拒绝非周期 |
+| D4 | 已实现并验证 | `give_wilson_eo/oe` 相位；离线 rel=0.0 |
+| D5 | 已删除 | 全仓库无 `set_periodic_hop_signs` |
+| D6 | 等价判据 + 解析器钳制 | KUPL `normalise_phase` 与 CUDA `normalise_boundary_phase` 均只接受 ±1；trivial 判据语义等价 |
+| D7 | 已闭环 | 本日志第 1 节 |
+| D8 | 已更正 | `pyqcu/test/units.py` 的 2026-12-04 注记；KUPL 同进程探针实测 |
+| D9 | 已拒绝混用 | strict MG 对非周期相位抛 `invalid_argument` |
+| D10 | 已删除并同步文档 | `run_mpi_non_block` 删除；`docs/boundary_phase.md` §7 与 `cpp/cuda/qcu/AGENTS.md` 更新为 8 个调用点 |
+| D11 | 已模板化 | `skills/pyqcu-testing/SKILL.md` §标准 sbatch 模板 |
+| D12 | 已推导 | `selfcheck` 用 `by_backend` 推导 + `policy.TIER0_EXPECTED_*` 单点常量 |
+
+## 3. 资源核算
+
+| 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
+|---|---|---|---|---|---|---|
+| 74846067 | cuda dslash 周期+反周期 | 1 | 2 | 1 | 40 s（sacct 74848516 同类） | PASS |
+| 74848516 | 同上（重跑） | 1 | 2 | 1 | 40 s | PASS |
+| 74850581 | 随机源周期+反周期 | 1 | 2 | 1 | 45 s | PASS |
+| 74850520 | 探针（device 笔误） | 1 | 2 | 1 | 25 s | FAILED（已修正） |
+| 74850636 | native-vs-native 探针 | 1 | 2 | 1 | 20 s | PASS |
+
+结束 `squeue -u $USER` 为空。
+
+## 4. 下一步
+
+- perambulator `8.57e-3` 的单 RHS 解对照：同 gauge/clover/mass、S 自旋基变换，
+  分辨是 torch 求解器/算符还是收缩/源。
+- x/y/z 空间相位数值门（QUDA `t_boundary` API 只覆盖 t）。
+- 4-rank Laplacian 默认 `[2,1,2,1]` 的 z-split 门。
+- 十轮全面复查后再谈发布（发布需用户显式确认）。
+
+## 5. D7 相位矩阵补全（2026-12-04 17:20）
+
+### 5.1 CUDA/DCU 点源矩阵（作业 74851320，1 node / 1 task / 2 CPU / 1 DCU）
+- c128 周期：PASS，`relative_error=1.969e-17`，
+  `relative_error_full_wilson=1.114e-16`，`boundary_phase=[1,1,1,1]`。
+- c128 反周期 t：PASS，同上误差，`boundary_phase=[1,1,1,-1]`。
+- c64 x/y/z 单方向反周期：均 PASS，
+  `relative_error=3.326425299982494e-07`，
+  `relative_error_full_wilson=3.3316922686294246e-07`，
+  `boundary_phase` 分别为 `[-1,1,1,1]`、`[1,-1,1,1]`、`[1,1,-1,1]`。
+- 产物：`data/tmp/d7-matrix/{c64_xphase,c64_yphase,c64_zphase,c128_periodic,c128_tphase}.json`。
+
+### 5.2 CUDA/DCU 随机源矩阵（作业 74850581 与 74851658）
+- 随机源周期/反周期 t（c64）：PASS，`relative_error=4.83e-06`。
+- 随机源 x/y/z 与全反周期（作业 74851658，c64）：
+  `relative_error` 4.68e-06 ~ 4.97e-06，四档均 `PASS`。
+- 注意：该作业的 sbatch 把 `--json` 写成了根目录绝对路径
+  `/cuda_xyz_*.json`，报告落盘失败（`PermissionError`，rc=2），
+  但用例本身 PASS；证据以 stdout 的 PASS 行与 slurm 日志为准。
+  重现时 JSON 路径必须用仓库内相对/绝对路径。
+
+### 5.3 KUPL 点源 x/y/z（登录节点，OMP=2）
+- `KUPL_BOUNDARY_PHASE=-1,1,1,1` 与 `-1,-1,-1,-1`：
+  `kupl/dslash/wilson` 均 PASS，`relative_error` 1.528e-07 / 1.532e-07，
+  `boundary_phase` 记录正确。
+- 产物：`data/tmp/d7/kupl_xyz_m1p1p1p1.json`、`kupl_xyz_m1pm1pm1pm1.json`。
+
+### 5.4 结论
+- t 方向反周期已在 c64/c128、点源/随机源、CUDA/KUPL 上闭环；
+- x/y/z 单方向与全反周期在 CUDA（点源+随机源）与 KUPL（点源）上闭环；
+- perambulator 的多 rank 相位测试仍待最终检查（stout/边界组合见 §6）。
