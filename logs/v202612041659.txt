@@ -75,6 +75,25 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
 - 结论：TR-Lanczos 本身正常；c64 调用方必须传 `atol>=1e-5`（或由库按 dtype
   给下限）。本日志只给实测判据，不改核心 solver 默认值。
 
+## S5 — F5 c64 MRHS（U-09）
+
+`solve_mrhs(backend='torch', variant='diagonal', convergence_policy='per_rhs')`，
+`4x4x4x8`、clover `csw=1.160587196`、`mass=0.1`、4 RHS、c64 块解；再用 **c128
+算符**对 c64 解做独立真残差重算：
+
+| rhs | c64 自报 | c128 独立重算 | x64 vs x128 rel |
+|---|---|---|---|
+| 0 | 8.995e-07 | 8.930e-07 | 8.62e-06 |
+| 1 | 8.452e-07 | 8.375e-07 | 3.19e-06 |
+| 2 | 8.436e-07 | 8.335e-07 | 2.49e-06 |
+| 3 | 9.667e-07 | 9.601e-07 | 3.12e-06 |
+
+- `converged_c64=true`、`converged_c128=true`；c128 对照的 `rtol=1e-10`，自报残差
+  3.2e-11–8.2e-11。
+- c64 的独立重算与自报在 1e-8 绝对量级内一致，x64↔x128 差 ~1e-6，符合 fp32
+  精度；证明 c64 的块 Krylov 不是“只在自报口径里收敛”。
+- 作业 74855022（1 task / 2 CPU / 1 DCU，Elapsed < 1 min）。
+
 ## 资源核算
 
 | 作业 | 用途 | task | CPU | DCU | Elapsed | 结果 |
@@ -82,6 +101,7 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
 | 74853706 | 首次尝试（grid 参数与 gauge 广播写错） | 4 | 8 | 1 | 1:0x | 脚本参数错误，数值无效 |
 | 74854231 | KUPL 矩阵主作业 | 4 | 8 | 1 | **1:24** | stout 6/6 PASS；eigen c128 PASS |
 | 74854455 | c64 eigenpairs 补测 | 1 | 2 | 1 | <1 min | c64/c128 + atol 扫描全 converged |
+| 74855022 | c64 MRHS 独立重算 | 1 | 2 | 1 | <1 min | c64/c128 全 converged，重算 8.3e-7–9.6e-7 |
 
 - 作业结束后 `squeue -u $USER` 为空。
 - 登录节点的 4 个精度矩阵 cell 为 `OMP_NUM_THREADS=1` 的短命令（每个 ≤1.5 s）。
