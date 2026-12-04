@@ -528,3 +528,54 @@ c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c
 - 与 CUDA 的判据一致性：`boundary_phase_trivial()` 的 `!= 1` 与 CUDA
   `hop_signs_trivial()` 的 `< 0` 等价，因为两侧解析器都把值域钳制为 ±1
   （CUDA 额外允许 0 = 未设）。
+
+## 表驱动边界相位（2026-12-04）与「加载了哪个库」的陷阱
+
+### 表驱动语义
+
+相位不再是进程级环境变量，而是 **set_ptrs 表**的一项：
+
+- 表长度 **100 → 101**；槽位 `set_ptrs[100] = kSetPtrsBoundaryPhase`
+  （Python 侧 `pyqcu.tools.SET_PTRS_BOUNDARY_PHASE_` / `SET_PTRS_SIZE`）。
+- 编码：**四位符号掩码**，bit `d` 置位 ⇔ `p_d = -1`（反周期），方向序 `(x,y,z,t)`。
+  `0` = 全周期，所以零表与引入相位前的算子逐位相同。
+- 解码器拒绝四方向之外的位（`word & ~0xF`），避免把野指针值当相位。
+- 优先级：**表非零 > `KUPL_BOUNDARY_PHASE` 环境变量 > 周期**。环境变量保留为
+  兼容回退。
+- 四层调用链已打通：`applyInitQcu → register_lattice_set(..., table) →
+  make_lattice_set → create_lattice_set<T> → LatticeSet ctor → make_geometry`。
+
+### 两个必须知道的实现细节
+
+1. **`slot_key` 是槽位地址，不是表首地址。**
+   `register_lattice_set` 的第一个参数是 `table + index`（注册表键，让多个 set
+   共存），而相位词在**表首偏移 100** 处。把槽键当表传进去会读到越界内存，
+   而且不会崩——只是相位恒为 0。正确做法是**额外传一个 `table` 参数**。
+
+2. **`pyqcu/kupl/qcu.py` 优先加载 `pyqcu/kupl/libqcu.so`，不是源码树产物。**
+   查找顺序是 `PYQCU_KUPL_LIB` → 包内 `pyqcu/kupl/libqcu.so` →
+   包内 `build/libqcu.so` → 源码树 `cpp/kupl/qcu/libqcu.so`。
+   改完 `cpp/kupl/qcu` 后**必须把新库拷到 `pyqcu/kupl/libqcu.so`**，否则跑的是
+   旧库：`make.sh: SUCCESS`、`cpp/kupl/qcu/libqcu.so` 时间戳更新，但 Python 侧
+   行为完全不变。本次实测症状是"相位词写进去了、`decode` 也对、但 dslash 输出
+   逐位不变"，排查了很久。
+   **判据**：`strings pyqcu/kupl/libqcu.so | grep <新符号/新字符串>`，或
+   `sha256sum` 对比 `cpp/kupl/qcu/build/libqcu.so.0.1.0`。
+
+### 验证记录
+
+`data/tmp/phase-table/verify_kupl_table.py`（走官方 `kupl_bistabcg.make_params`
+的布局）：同一 gauge/源，只改表里的相位词：
+
+| 表相位词 | `geometry.boundary_phase` | `‖Dψ‖` |
+|---|---|---|
+| `0`（周期） | `{1,1,1,1}` | 315.354 |
+| `8`（t 反周期） | `{1,1,1,-1}` | 314.317 |
+
+相对差 **0.351** —— 相位真实改变了算子。
+
+### 硬编码长度的坑
+
+`kupl_bistabcg.py` 与 `benchmark_kupl_lime_mpi.py` 曾把 `SET_PTRS_SIZE = 100`
+写死。表扩到 101 后，这些脚本既会把真实表判短，又会在写 `[100]` 时越界。
+两处已改为从 `pyqcu.kupl.define._SET_PTRS_SIZE_` 导入。**新增脚本不要写死长度。**

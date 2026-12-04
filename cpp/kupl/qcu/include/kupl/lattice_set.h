@@ -539,9 +539,15 @@ private:
 std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,
                                                  const void *argv,
                                                  const long long *set_ptrs);
+// ``set_ptrs`` is the slot key (``table + index``) used by the registry;
+// ``table`` is the base of the 101-entry ABI table, which the set reads for the
+// boundary-phase word.  They are distinct on purpose: the registry keys on the
+// slot so several sets can coexist, while the phase is a whole-table setting.
+// ``table`` may be null, which leaves the phase fully periodic.
 std::shared_ptr<LatticeSetBase> register_lattice_set(const void *set_ptrs,
                                                      const int32_t *params,
-                                                     const void *argv);
+                                                     const void *argv,
+                                                     const long long *table);
 std::shared_ptr<LatticeSetBase> find_lattice_set(const void *set_ptrs);
 void erase_lattice_set(const void *set_ptrs);
 

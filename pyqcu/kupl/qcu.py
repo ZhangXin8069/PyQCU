@@ -31,6 +31,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from pyqcu.kupl import define
+
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _REPO = Path(__file__).resolve().parents[2]

@@ -102,6 +102,7 @@ LatticeGeometry make_geometry(const int32_t *params,
   };
   LatticeGeometry geometry;
   geometry.boundary_phase = read_boundary_phase(set_ptrs);
+
   int initialized = 0;
   MPI_Initialized(&initialized);
   if (!initialized) {

@@ -863,9 +863,9 @@ std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,
 
 std::shared_ptr<LatticeSetBase> register_lattice_set(const void *set_ptrs,
                                                      const int32_t *params,
-                                                     const void *argv) {
-  auto value = make_lattice_set(
-      params, argv, static_cast<const long long *>(set_ptrs));
+                                                     const void *argv,
+                                                     const long long *table) {
+  auto value = make_lattice_set(params, argv, table);
   std::lock_guard<std::mutex> lock(registry_mutex());
   registry()[set_ptrs] = value;
   return value;

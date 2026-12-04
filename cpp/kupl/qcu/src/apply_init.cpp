@@ -29,7 +29,7 @@ void applyInitQcu(long long _set_ptrs, long long _params, long long _argv) {
     }
     kupl::qcu::register_lattice_set(
         kupl::qcu::api::slot_key(_set_ptrs, host_params), host_params,
-        kupl::qcu::api::pointer(_argv));
+        kupl::qcu::api::pointer(_argv), table);
     table[index] = kupl::qcu::api::kSlotToken;
     if (profile) {
       const double elapsed = std::chrono::duration<double>(

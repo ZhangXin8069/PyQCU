@@ -39,7 +39,11 @@ except ImportError:
 
 PARAMS_SIZE = 58
 ARGV_SIZE = 8
-SET_PTRS_SIZE = 100
+# Single source of truth: the table grew to 101 entries when the shared
+# boundary-phase word was appended.  A hard-coded 100 here would both reject the
+# real table and index out of bounds when a driver writes the phase slot.
+from pyqcu.kupl import define as _kupl_define
+SET_PTRS_SIZE = _kupl_define._SET_PTRS_SIZE_
 
 LAT_X, LAT_Y, LAT_Z, LAT_T = range(4)
 LAT_XYZT, GRID_X, GRID_Y, GRID_Z, GRID_T = range(4, 9)
