@@ -1707,8 +1707,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## lap-mpi-cuda-tier0-20261204 - general - 2026-12-04 23:35:51 +0800
 - 主任务: Laplacian 多 rank 数值门（KUPL + CUDA）、新库上 CUDA tier-0 重跑
 - 日志文件: logs/v20261204233551.txt
-- 文件大小: 3661 bytes
+- 文件大小: 5242 bytes
 - 触发原因: 阶段成果
-- 关键内容: Laplacian 2/4 rank 与 1 rank 一致（KUPL 7.3e-17~1.0e-16、CUDA 1.39e-16，含此前缺的 4 rank [2,1,2,1] z-split）；新库 f217fcb7 上 cuda/smoke、cuda/solve（2.02e-05/32it）、cuda/dslash（3.33e-07）全 PASS
+- 关键内容: Laplacian 2/4 rank 与 1 rank 一致（KUPL 7.3e-17~1.0e-16、CUDA 1.39e-16，含此前缺的 4 rank [2,1,2,1] z-split）；新库 f217fcb7 上 cuda tier-0 三例全 PASS；表驱动相位六档矩阵在 CUDA（0.248–0.659）与 KUPL（0.351–0.949）都逐档生效
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
