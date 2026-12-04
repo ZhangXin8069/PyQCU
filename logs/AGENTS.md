@@ -1519,8 +1519,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## peramb-rankmap-d7-20261204 - stage - 2026-12-04 16:07:00 +0800
 - 主任务: perambulator rank 映射修复（4-rank 一致性）、四方向边界相位矩阵收尾、qcu/quda 解级差异定位
 - 日志文件: logs/v202612041607.txt
-- 文件大小: 5984 bytes
+- 文件大小: 6947 bytes
 - 触发原因: 阶段成果
-- 关键内容: x-fastest→t-fastest 的 rank 映射修复（qcu 4r/1r 2.35e-15、quda 2.71e-15）；KUPL/CUDA 相位矩阵全 PASS；保存解显示 QUDA perambulator 解在 torch 算符真残差 0.42，定位到 QUDA 求解路径
+- 关键内容: x-fastest→t-fastest 的 rank 映射修复（qcu 4r/1r 2.35e-15、quda 2.71e-15）；KUPL/CUDA 相位矩阵全 PASS；保存解 0.42 真残差是写盘损坏假象（saved-vs-raw 24.7%，内存组合残差 4.1e-11）；修复 t 无关的 x 奇偶映射
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress

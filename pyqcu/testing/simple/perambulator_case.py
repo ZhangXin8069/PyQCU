@@ -305,8 +305,17 @@ def build_global_eigenvectors(lattice: Sequence[int], ne: int, seed: int,
     return (raw / norm).astype(np.complex128)
 
 
-def expand_qdp_vector(vector: np.ndarray) -> np.ndarray:
-    """``[q, z, y, x/2, Nc]`` -> ``[x, y, z, Nc]`` (full-x QCU ordering)."""
+def expand_qdp_vector(vector: np.ndarray, t: int = 0) -> np.ndarray:
+    """``[q, z, y, x/2, Nc]`` at time ``t`` -> ``[x, y, z, Nc]``.
+
+    PyQUDA's parity is ``(x + y + z + t) % 2``, so for a **fixed time slice**
+    the x parity of checkerboard ``q`` is ``(q + y + z + t) % 2``.  The
+    ``t`` term is not optional: omitting it flips the x parity on every odd
+    time slice.  This was dormant while every run used ``--sources 0`` (the
+    source lives at t=0), but any source at odd ``t`` would have been expanded
+    into the wrong x sites; ``roundtrip_probe`` cannot see it because
+    ``compress_qcu_slice`` had the same omission and the pair round-trips.
+    """
     array = np.asarray(vector)
     if array.ndim != 5 or array.shape[0] != 2:
         raise PerambulatorFailure(f"expected [q,z,y,x/2,Nc], got {array.shape}")
@@ -315,22 +324,24 @@ def expand_qdp_vector(vector: np.ndarray) -> np.ndarray:
     output = np.empty((z, y, x, nc), dtype=array.dtype)
     zz = np.arange(z)[:, None, None]
     yy = np.arange(y)[None, :, None]
+    phase = int(t) & 1
     for q in range(2):
-        rows = ((zz * y + yy) * x) + ((q - (zz + yy)) & 1) \
+        rows = ((zz * y + yy) * x) + ((q - (zz + yy + phase)) & 1) \
             + 2 * np.arange(xh)[None, None, :]
         output.reshape(-1, nc)[rows] = array[q].reshape(z, y, xh, nc)
     return np.ascontiguousarray(output.transpose(2, 1, 0, 3))
 
 
-def compress_qcu_slice(field: np.ndarray) -> np.ndarray:
-    """``[color, x, y, z]`` at fixed t -> QDP ``[q, z, y, x/2, color]``."""
+def compress_qcu_slice(field: np.ndarray, t: int = 0) -> np.ndarray:
+    """``[color, x, y, z]`` at time ``t`` -> QDP ``[q, z, y, x/2, color]``."""
     color, x, y, z = field.shape
     source = field.transpose(3, 2, 1, 0)  # z, y, x, color
     rows = np.empty((2, z, y, x // 2), dtype=np.int64)
     zz = np.arange(z)[:, None, None]
     yy = np.arange(y)[None, :, None]
+    phase = int(t) & 1
     for q in range(2):
-        rows[q] = (((zz * y + yy) * x) + ((q - (zz + yy)) & 1)
+        rows[q] = (((zz * y + yy) * x) + ((q - (zz + yy + phase)) & 1)
                    + 2 * np.arange(x // 2)[None, None, :])
     return np.ascontiguousarray(source.reshape(-1, color)[rows])
 
@@ -340,8 +351,8 @@ def roundtrip_probe(lattice: Sequence[int], ne: int = 2, seed: int = 7) -> None:
     probe = build_global_eigenvectors(lattice, ne, seed)
     for t in range(min(2, int(lattice[3]))):
         for e in range(ne):
-            full = expand_qdp_vector(probe[t, e])
-            back = compress_qcu_slice(full.transpose(3, 0, 1, 2))
+            full = expand_qdp_vector(probe[t, e], t=t)
+            back = compress_qcu_slice(full.transpose(3, 0, 1, 2), t=t)
             if not np.array_equal(back, probe[t, e]):
                 raise PerambulatorFailure(
                     "QDP<->full-x eigenvector conversion is not an identity")
@@ -924,8 +935,10 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     for eigen in range(int(args.ne)):
         for t in range(lt_l):
             # eigen_local[t, e] is [q, z, y, xh, Nc]; expand_qdp_vector wants
-            # exactly that, so no transpose is needed.
-            full[eigen, t] = expand_qdp_vector(eigen_local[t, eigen])
+            # exactly that, so no transpose is needed.  ``t`` is required:
+            # PyQUDA's parity is (x+y+z+t)%2 and the local time parity equals
+            # the global one because every local t extent is even.
+            full[eigen, t] = expand_qdp_vector(eigen_local[t, eigen], t=t)
     full_dev = torch.from_numpy(full).to(device=device, dtype=cplx_dtype)
 
     ns = 4
@@ -1004,7 +1017,8 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                     # i/j and produced P^T.
                     solution_stack[src_idx, eigen, :, :, :, :,
                                    field_spin, slot, :] = compress_qcu_slice(
-                        sol[slot, field_spin, :, :, :, :, local_t])
+                        sol[slot, field_spin, :, :, :, :, local_t],
+                        t=local_t)
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
