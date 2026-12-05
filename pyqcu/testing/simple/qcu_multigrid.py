@@ -86,29 +86,43 @@ def _build_native_schur_levels(runtime, define, fields, args, levels, cdt):
     coarse = tuple(fine_odd[a] // mg[a] for a in range(4))
     E, e = int(args.dof[1]), 12
 
-    null_vectors = torch.zeros(
-        (E, e, coarse[0], mg[0], coarse[1], mg[1],
-         coarse[2], mg[2], coarse[3], mg[3]),
-        dtype=cdt, device=runtime.device)
+    # applyMultigridBuildNullVectorsQcu does NOT validate shapes (unlike
+    # applyMultigridBuildStencilLocalQcu, which checks expected_sit /
+    # expected_null); it forwards raw pointers to C++.  Check here, because a
+    # wrong shape silently reads/writes out of bounds instead of raising.
+    for axis in range(4):
+        if fine_odd[axis] % mg[axis] or fine_odd[axis] // mg[axis] != coarse[axis]:
+            raise ValueError(
+                f"mg_grid {mg} does not divide the odd lattice {fine_odd}")
+    null_shape = (E, e, coarse[0], mg[0], coarse[1], mg[1],
+                  coarse[2], mg[2], coarse[3], mg[3])
+    null_vectors = torch.zeros(null_shape, dtype=cdt, device=runtime.device)
     sitting = torch.zeros((E, E, *coarse), dtype=cdt, device=runtime.device)
     hop_nn = torch.zeros((2, 4, E, E, *coarse), dtype=cdt, device=runtime.device)
     hop_diag = torch.zeros((2, 2, 6, E, E, *coarse), dtype=cdt,
                            device=runtime.device)
 
+    # The builders read set_ptrs[params[_SET_INDEX_]] and dereference it as a
+    # live LatticeSet whose geometry must match Xf/Yf/Zf/Tf
+    # (cpp/cuda/qcu/src/multigrid.cu:2447-2471 returns 1 otherwise).  Calling
+    # them outside a QCU transaction therefore fails with status 1, not with a
+    # Python error.  ``session()`` keeps one slot open across several calls,
+    # which is exactly the contract this two-step build needs.
     old_plan = int(runtime.params[define._SET_PLAN_])
     old_parity = int(runtime.params[define._PARITY_])
     try:
         runtime.params[define._PARITY_] = 1
         runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
-        qcu.applyMultigridBuildNullVectorsQcu(
-            null_vectors, g, ce, co, cei, coi,
-            runtime.set_ptrs, runtime.params,
-            E, e, *fine_odd, *coarse,
-            max(1, int(args.nv_iters)), 42, float(args.nv_tol))
-        qcu.applyMultigridBuildStencilLocalQcu(
-            sitting, hop_nn, hop_diag, null_vectors,
-            g, ce, co, cei, coi, runtime.set_ptrs, runtime.params,
-            E, e, *fine_odd, *coarse)
+        with runtime.session():
+            qcu.applyMultigridBuildNullVectorsQcu(
+                null_vectors, g, ce, co, cei, coi,
+                runtime.set_ptrs, runtime.params,
+                E, e, *fine_odd, *coarse,
+                max(1, int(args.nv_iters)), 42, float(args.nv_tol))
+            qcu.applyMultigridBuildStencilLocalQcu(
+                sitting, hop_nn, hop_diag, null_vectors,
+                g, ce, co, cei, coi, runtime.set_ptrs, runtime.params,
+                E, e, *fine_odd, *coarse)
     finally:
         runtime.params[define._SET_PLAN_] = old_plan
         runtime.params[define._PARITY_] = old_parity
@@ -160,6 +174,11 @@ def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
         # with stencil ordered (hop_nn, hop_diag, sitting) -- see the
         # canonical construction in pyqcu/cuda/_multi_gpu.py:238.  geo is the
         # operator's OUTPUT geometry (the level being built), E its dof.
+        # CudaCoarseSchurOp calls applyInitQcu in its constructor and reads the
+        # plan out of params, so the solver plan must already be selected --
+        # exactly as pyqcu/cuda/_multi_gpu.py does before it builds coarse ops.
+        old_plan = int(runtime.params[define._SET_PLAN_])
+        runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
         parent_op = CudaCoarseSchurOp(
             runtime.argv, dof[lev - 1], [int(v) for v in cur_fine],
             (hnn_l[-1], hdg_l[-1], sit_l[-1]), runtime.device,
@@ -181,6 +200,7 @@ def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
                 mass=args.mass, csw=args.csw, verbose=False)
         finally:
             parent_op.release()
+            runtime.params[define._SET_PLAN_] = old_plan
         lonvs.extend(nv)
         hnn_l.extend(hnn)
         hdg_l.extend(hdg)
