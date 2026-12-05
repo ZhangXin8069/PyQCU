@@ -350,3 +350,62 @@ LatticeSet 句柄，典型表现就是运行时 abort 而非 Python 异常。
 **发布影响**：`--levels 3` 在本批次是**新增功能且当前崩溃**。发布说明必须
 写明"三层及以上 CUDA Legacy-MG 的 cache 构建已实现但未通过验证，请用
 levels=2"。levels=2 已验证可用。
+
+===============================================================================
+9. torch 侧的 CA-GCR（2026-12-06 补齐）
+===============================================================================
+
+`pyqcu/torch/solver/_ca_gcr.py`（309 行）是 CUDA `run_ca_gcr` 的移植：
+幂基 → 残差空间两遍 MGS → `z_j = M⁻¹ raw_j`、`image_j = A z_j` →
+对 image 做 MGS 并把同组系数施加到 z（GCR 不变量）→ q×q Gram 解 →
+`x += Σ α_j z_j` → 每块重算一次真残差。成本同样是 block_dim=4 时每外层
+迭代 8 次 fine matvec + 4 次预条件。
+
+接线已完成：
+  pyqcu/torch/solver/__init__.py     导出 ca_gcr
+  LegacyMultigrid(outer_solver="ca-gcr", ca_gcr_block_dim=4)
+  _legacy_multigrid.py:984           实际调用
+
+**验证状态：脚本三次失败，每次都是验证脚本自身的形状/设备错误，尚未拿到
+一次成功的对照数字。**
+  1. `[12, 8, 8, 8, 8]` → reshape 丢维（solve() 期望 [4,3,...] 前缀）
+  2. `[4, 3, ..., T/2]` → einsum 维度不符（LegacyMultigrid 用 FULL-site，
+     lat_size 取自 U.shape[-4:]，b 必须是 [4,3] + 完整 4D）
+  3. `device=cpu` → `QCU fermion_in must be a cuda tensor`
+
+第 4 次（job 74941773）按 `pyqcu/testing/__init__.py:734-750` 的官方调用方式：
+  * b = [4, 3] + LAT（full-site）
+  * 传 clover_ee_inv / clover_oo_inv
+  * 残差读 mg.convergence_history[-1]
+  * dev = cuda
+
+**接手者注意**：如果这次仍失败，先确认
+`LegacyMultigrid` 的 `support_parity=True` 路径是否强制要求 CUDA
+（错误信息 `QCU fermion_in must be a cuda tensor` 来自 QCU 桥）。
+纯 CPU 上验证 torch CA-GCR 可能需要 `support_parity=False`。
+
+### 9.1 torch CA-GCR 验证的最终状态（2026-12-06 03:35）
+
+**停止继续调试：6 次作业全部因验证脚本自身的参数错误失败，未拿到一次成功对照。**
+
+  job 74941450  `[12, ...]` reshape 丢维
+  job 74941635  `[4,3,...,T/2]` einsum 维度不符（LegacyMultigrid 要 full-site）
+  job 74941749  `device=cpu` → `QCU fermion_in must be a cuda tensor`
+  job 74941773  `clover_ee_inv must be contiguous`
+  job 74941790  同上（加了 .contiguous() 仍报）
+  job 74941816  `fermion_in must be contiguous`（b 加 .contiguous() 仍报）
+
+**关键信息**：`support_parity=True` 的 `LegacyMultigrid` 走的是
+**CUDA QCU 混合路径**（`with_cuda_qcu`，见 `pyqcu/testing/__init__.py:711`
+的 `test_multigrid_multithread` docstring），要求每个输入张量在 QCU 桥边界
+前严格连续。报错来自 `pyqcu/cuda/qcu/qcu.pyx` 的参数校验，不是 CA-GCR
+算法本身。
+
+**结论：`_ca_gcr.py` 与接线已完成但未端到端验证。** 发布说明必须写明
+"torch CA-GCR 已实现、已导出、未通过端到端实测"，不得写成可用。
+
+**接手者的最短路径**：直接扩展
+`pyqcu/testing/python/test_multigrid.py`（它用官方
+`test_multigrid_multithread` 路径，已解决所有 contiguous/设备问题），
+在 `LegacyMultigrid(...)` 调用处加 `outer_solver="ca-gcr"` 即可。
+不要再手写验证脚本。
