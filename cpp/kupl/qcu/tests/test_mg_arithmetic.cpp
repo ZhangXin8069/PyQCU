@@ -22,6 +22,8 @@ using kupl::qcu::kMgGateWindow;
 using kupl::qcu::mg_contraction_mean;
 using kupl::qcu::mg_givens_rotation;
 using kupl::qcu::mg_guarded_divide;
+using kupl::qcu::mg_kupl_rejected_mode_bits;
+using kupl::qcu::mg_solve_small_system;
 using kupl::qcu::mg_mu_pre_steps;
 
 namespace {
@@ -148,10 +150,133 @@ void run(const char *name) {
   std::printf("mg_arithmetic %s: %s\n", name, failures == 0 ? "PASS" : "FAIL");
 }
 
+// _MG_USE_GCR_ acceptance; not templated because the decision does not depend on
+// the element type. The accepted values are exactly the ones that describe the
+// solver this backend runs (FGMRES(10) + MR smoothing), so a caller may pass
+// CUDA's params[54] = 1 (run_gcr's bit) and get the same algorithm instead of a
+// refusal. Every other bit must be refused: the mode word is what a
+// CUDA-vs-KUPL comparison is keyed on, so silently running FGMRES under the
+// CA-GCR bit would make the two arms the same arm.
+void check_mode_bits() {
+  check(mg_kupl_rejected_mode_bits(0) == 0,
+        "mode 0 (default word) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres) == 0,
+        "mode 1 (FGMRES/GCR bit) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeMrSmoother) == 0,
+        "mode 2 (MR smoother bit) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
+                                   kupl::qcu::kMgModeMrSmoother) == 0,
+        "mode 3 (FGMRES + MR) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeChebyshev) != 0,
+        "mode 4 (Chebyshev) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr) == 0,
+        "mode 8 (CA-GCR) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr |
+                                   kupl::qcu::kMgModeMrSmoother) == 0,
+        "mode 10 (CA-GCR + MR) is accepted");
+  // FGMRES and CA-GCR are two different outer solvers; a word that asks for both
+  // is a contradiction, exactly as CUDA's parse_params() treats it.
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
+                                   kupl::qcu::kMgModeCaGcr) != 0,
+        "mode 9 (FGMRES | CA-GCR) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle) != 0,
+        "mode 16 (W-cycle) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFCycle) != 0,
+        "mode 32 (F-cycle) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeKCycle) != 0,
+        "mode 64 (K-cycle) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeBicgstabL) != 0,
+        "mode 128 (BiCGStabL) must be refused");
+  // CUDA's CG bit (256) has no constant in kupl/define.h on purpose: it must not
+  // be representable as "supported". The raw value still has to be refused.
+  check(mg_kupl_rejected_mode_bits(256) != 0,
+        "mode 256 (CG on an indefinite Schur complement) must be refused");
+  // FGMRES | CG must not sneak through by way of the accepted bit.
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres | 256) != 0,
+        "mode 257 (FGMRES | CG) must be refused");
+  check(mg_kupl_rejected_mode_bits(-1) < 0, "a negative word is refused");
+  std::printf("mg_modes: %s\n", failures == 0 ? "PASS" : "FAIL");
+}
+
+// The dense Gram solve inside the CA-GCR block. Two properties matter and a
+// solve-level test cannot see either: it must solve a system whose norm is far
+// below one (CA-GCR residuals live there, and the old max(1, ||A||_inf) guard
+// rejected those blocks as singular), and it must fail closed on a singular
+// block rather than return a partial vector.
+void check_small_system() {
+  using Complex = kupl::qcu::Complex<double>;
+  // Hermitian-positive-definite 3x3 built as M = A^H A + I, so the exact answer
+  // is known and the matrix is genuinely invertible.
+  const Complex a[9] = {
+      Complex(1.0, 0.5), Complex(0.2, -0.3), Complex(-0.4, 0.1),
+      Complex(0.7, 0.0), Complex(-0.1, 0.6), Complex(0.3, 0.2),
+      Complex(0.0, -0.5), Complex(0.9, 0.1), Complex(0.2, 0.0)};
+  std::vector<Complex> matrix(9, Complex(0));
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      Complex sum(0);
+      for (int k = 0; k < 3; ++k) {
+        sum += std::conj(a[k * 3 + i]) * a[k * 3 + j];
+      }
+      matrix[static_cast<std::size_t>(i * 3 + j)] = sum;
+    }
+  }
+  for (int i = 0; i < 3; ++i) {
+    matrix[static_cast<std::size_t>(i * 3 + i)] += Complex(1.0);
+  }
+  const Complex expected[3] = {Complex(0.3, -1.0), Complex(1.0, 0.5),
+                               Complex(-0.25, 0.75)};
+  std::vector<Complex> rhs(3);
+  for (int i = 0; i < 3; ++i) {
+    Complex sum(0);
+    for (int j = 0; j < 3; ++j) {
+      sum += matrix[static_cast<std::size_t>(i * 3 + j)] * expected[j];
+    }
+    rhs[static_cast<std::size_t>(i)] = sum;
+  }
+  std::vector<Complex> solution;
+  check(mg_solve_small_system(matrix, rhs, 3, solution),
+        "Gram solve returns true on an invertible block");
+  double error = 0.0;
+  for (int i = 0; i < 3; ++i) {
+    error = std::max(error, std::abs(solution[static_cast<std::size_t>(i)] -
+                                     expected[i]));
+  }
+  check(error <= 1e-12, "Gram solve reproduces the known solution", error);
+
+  // Scaled down by 1e-30: the same system, norm far below the old absolute
+  // floor. It must still solve.
+  std::vector<Complex> tiny(matrix);
+  std::vector<Complex> tiny_rhs(rhs);
+  for (auto &value : tiny) value *= Complex(1e-30);
+  for (auto &value : tiny_rhs) value *= Complex(1e-30);
+  std::vector<Complex> tiny_solution;
+  check(mg_solve_small_system(tiny, tiny_rhs, 3, tiny_solution),
+        "Gram solve accepts a block with norm << 1");
+  check(std::abs(tiny_solution[0] - expected[0]) <= 1e-10,
+        "scaled Gram solve keeps the solution");
+
+  // Singular: row 1 = 2 * row 0, so the block has rank 2 and the caller must be
+  // told. A partial answer must not be returned.
+  std::vector<Complex> singular(matrix);
+  for (int j = 0; j < 3; ++j) {
+    singular[static_cast<std::size_t>(3 + j)] =
+        Complex(2) * singular[static_cast<std::size_t>(j)];
+  }
+  std::vector<Complex> singular_solution;
+  check(!mg_solve_small_system(singular, rhs, 3, singular_solution),
+        "Gram solve fails closed on a rank-deficient block");
+  check(mg_solve_small_system(matrix, rhs, 0, singular_solution) == false,
+        "Gram solve rejects a zero-size system");
+  std::printf("mg_ca_gcr: %s\n", failures == 0 ? "PASS" : "FAIL");
+}
+
 } // namespace
 
 int main() {
   run<float>("float");
   run<double>("double");
+  check_mode_bits();
+  check_small_system();
   return failures == 0 ? 0 : 1;
 }

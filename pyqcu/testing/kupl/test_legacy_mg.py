@@ -110,6 +110,65 @@ def make_identity_state(
     return params, argv, set_ptrs, gauge, even, odd, coarse_assets
 
 
+def run_mode_case(library: ctypes.CDLL) -> tuple[int, int, int, float]:
+    """The CUDA FGMRES mode bit must drive the same C++ solver, not be refused.
+
+    ``_MG_USE_GCR_`` = 1 is CUDA's ``run_gcr`` arm (right-preconditioned
+    FGMRES(10)); KUPL's C++ Legacy-MG has always run that solver, so the bit is
+    accepted now and the two words must produce the identical solution.  The
+    solve runs entirely inside libqcu.so: this function only binds the ctypes
+    ABI, seeds the fields and reads the recorded iteration count back.
+
+    This is the positive twin of the CA-GCR refusal in
+    ``cpp/kupl/qcu/tests/test_failure_modes.py``.  A regression to the old
+    unconditional refusal aborts the call, and a regression that silently routed
+    the bit somewhere else would show up as a non-zero solution difference.
+    """
+    comm = MPI.COMM_WORLD
+    dtype = np.dtype(np.complex64)
+    dims = env_dims("KUPL_LEGACY_TEST_DIMS", (4, 2, 2, 4))
+    grid = env_dims("KUPL_LEGACY_TEST_GRID", (comm.size, 1, 1, 1))
+    coarse_dims = env_dims("KUPL_LEGACY_TEST_COARSE_DIMS", (2, 2, 2, 2))
+    (params, argv, set_ptrs, gauge, even, odd,
+     _) = make_identity_state(
+        dtype, dims, grid, 2, True, 3, coarse_dims)
+    rng = np.random.default_rng(4242 + comm.rank)
+    source = (
+        rng.normal(size=2 * 12 * int(np.prod(dims)) // 2) +
+        1j * rng.normal(size=2 * 12 * int(np.prod(dims)) // 2)
+    ).astype(dtype)
+    outputs: dict[int, np.ndarray] = {}
+    iterations: dict[int, int] = {}
+    library.applyInitQcu(
+        strict.pointer(set_ptrs), strict.pointer(params),
+        strict.pointer(argv))
+    try:
+        for solver_mode in (0, 1):
+            params[54] = solver_mode
+            params[57] = 0
+            result = np.zeros_like(source)
+            library.applyCloverMultigridQcu(
+                strict.pointer(result), strict.pointer(source),
+                strict.pointer(gauge), strict.pointer(even),
+                strict.pointer(odd), strict.pointer(even), strict.pointer(odd),
+                strict.pointer(set_ptrs), strict.pointer(params))
+            outputs[solver_mode] = result
+            # The getter reads the live LatticeSet, so it must run before END.
+            iterations[solver_mode] = (
+                library.getCloverBistabCgIterationsQcu(
+                    strict.pointer(set_ptrs), strict.pointer(params)))
+    finally:
+        library.applyEndQcu(
+            strict.pointer(set_ptrs), strict.pointer(params))
+    # The mode word selects no branch, so the two solves must agree.
+    difference = float(strict.relative(outputs[1], outputs[0]))
+    if not np.isfinite(difference) or difference > 1.0e-6:
+        raise AssertionError(
+            f"FGMRES mode bit changed the solve: relative={difference:.3e}")
+    return (int(iterations[0]), int(iterations[1]), int(params[17]),
+            difference)
+
+
 def run_case(library: ctypes.CDLL, dtype: np.dtype,
              num_levels: int, deflate: bool,
              restart: int) -> tuple[float, int]:
@@ -183,6 +242,8 @@ def main() -> int:
     parser.add_argument("--library", type=Path, required=True)
     args = parser.parse_args()
     library = bind_library(args.library)
+    (mode_default_iterations, mode_fgmres_iterations, mode_levels,
+     mode_difference) = run_mode_case(library)
     results = []
     for dtype, levels, deflate, restart in (
             (np.dtype(np.complex64), 1, False, 0),
@@ -198,6 +259,8 @@ def main() -> int:
         print(
             "status=PASS ranks="
             f"{MPI.COMM_WORLD.size} "
+            f"fgmres_mode:levels={mode_levels} it={mode_default_iterations}/"
+            f"{mode_fgmres_iterations} rel={mode_difference:.3e} "
             + " ".join(
                 f"{dtype}/{levels}/deflate={int(deflate)}/restart={restart}:"
                 f"err={error:.3e},verify={verify},it="

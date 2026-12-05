@@ -80,6 +80,20 @@ MG_LEVEL_MAX_ITER = 5
 MG_LEVEL_DATA_TYPE = 6
 MG_LEVEL_NUM_RESTART = 7
 MG_USE_DEFLATE = 55
+# CUDA's outer-solver mode word.  KUPL Legacy-MG implements TWO outer solvers:
+# right-preconditioned FGMRES(10) with MR smoothing (`fgmres_solve`) and the
+# communication-avoiding block GCR (`ca_gcr_solve`, ported from CUDA's
+# run_ca_gcr).  It accepts _MG_MODE_FGMRES_(1), _MG_MODE_MR_SMOOTHER_(2) and
+# _MG_MODE_CA_GCR_(8) and rejects every other bit
+# (kMgKuplAcceptedModeBits in cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp).
+# This entry can therefore issue the same CUDA arms the GPU runs, which is what
+# makes a fine-only x MG x outer ablation comparable across backends.
+MG_USE_GCR = 54
+MG_MODE_FGMRES = 1
+MG_MODE_CA_GCR = 8
+# Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
+# cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp.  The report names the arm it ran.
+MG_CA_GCR_BLOCK_DIM = 4
 SET_PTRS_COARSE_BASE = 30
 SET_PTRS_LEGACY_LAYOUT = 99
 LEGACY_LAYOUT_ODD_SCHUR = 1
@@ -1292,6 +1306,18 @@ def main(argv=None) -> int:
         help="skip the in-band Galerkin self-check of each rank's overlap patch")
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--no-deflate", action="store_true")
+    parser.add_argument(
+        "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
+        help="outer-solver mode word written to params[54].\n"
+             "  default (0):     right-preconditioned FGMRES(10) + MR smoothing\n"
+             "  fgmres  (1):     the same solver, CUDA's _MG_MODE_FGMRES_ arm\n"
+             "  ca-gcr  (8):     communication-avoiding block GCR, CUDA's\n"
+             "                   _MG_MODE_CA_GCR_ arm (ca_gcr_solve)\n"
+             "Both FGMRES spellings run one code path; the two names exist so a\n"
+             "cross-backend ablation can issue the same CUDA arm here. There is\n"
+             "no BiCGStab outer option: the in-loop BiCGStab corrector was\n"
+             "deleted on 2026-11-25. Chebyshev, W/F/K cycles, BiCGStabL and\n"
+             "CUDA's CG bit are still refused by the C++ gate.")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--verbose-build", action="store_true")
     parser.add_argument("--local-stencil", action="store_true")
@@ -1444,6 +1470,11 @@ def main(argv=None) -> int:
         local_lattice, mass, args.atol, csw, dtype, args.max_iter,
         grid=grid, rank=rank, size=size)
     params[MG_NUM_LEVEL] = args.levels
+    params[MG_USE_GCR] = {
+        "default": 0,
+        "fgmres": MG_MODE_FGMRES,
+        "ca-gcr": MG_MODE_CA_GCR,
+    }[args.outer]
     if args.verbose:
         params[51] = 1
     wrapped = {
@@ -1497,12 +1528,19 @@ def main(argv=None) -> int:
                 args.gauge, Path(args.gauge).expanduser())
             if rank == 0:
                 gauge_file_digest = file_sha256(gauge_path)
-                if gauge_full is not None:
-                    gauge_canonical_digest = logical_array_sha256(gauge_full)
-                else:
-                    hash_gauge, _ = load_gauge(args.gauge, lattice, dtype)
-                    gauge_canonical_digest = logical_array_sha256(hash_gauge)
-                    del hash_gauge
+        # The canonical digest is required by legacy_mg_cache_identity() in
+        # every case, not only for file-backed gauges: a generated gauge has no
+        # file hash but its logical content still identifies the asset.  Keying
+        # this on args.gauge alone left the digest None for generated gauges and
+        # the identity builder then raised "requires a gauge SHA256", which made
+        # a levels>=2 run impossible without --gauge.
+        if rank == 0:
+            if gauge_full is not None:
+                gauge_canonical_digest = logical_array_sha256(gauge_full)
+            elif args.gauge is not None:
+                hash_gauge, _ = load_gauge(args.gauge, lattice, dtype)
+                gauge_canonical_digest = logical_array_sha256(hash_gauge)
+                del hash_gauge
             if comm is not None:
                 gauge_file_digest = comm.bcast(gauge_file_digest, root=0)
                 gauge_canonical_digest = comm.bcast(
@@ -1793,6 +1831,14 @@ def main(argv=None) -> int:
         "mpi_size": size, "dtype": str(dtype), "mass": mass,
         "kappa": kappa, "mass_normalization": "kappa", "csw": csw,
         "atol": args.atol, "max_iter": args.max_iter, "levels": args.levels,
+        # Record the outer-solver word the C++ actually received: a row that
+        # asks for one arm and silently runs another is the failure this file's
+        # own header comment warns about.
+        "outer": args.outer,
+        "outer_solver_mode": int(params[MG_USE_GCR]),
+        "outer_solver": ("ca-gcr-block%d" % MG_CA_GCR_BLOCK_DIM
+                         if args.outer == "ca-gcr"
+                         else "fgmres10+mr"),
         "dof": list(args.dof[:args.levels]), "mg_grid": list(args.mg_grid),
         "restart": args.restart, "coarse_max_iter": args.coarse_max_iter,
         "coarse_tol_factor": args.coarse_tol_factor,

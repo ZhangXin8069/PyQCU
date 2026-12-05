@@ -88,7 +88,10 @@ def child_multigrid_null(library: ctypes.CDLL) -> None:
 def child_multigrid_unsupported_mode(library: ctypes.CDLL) -> None:
     params, argv, set_ptrs, _ = make_state()
     params[17] = 1
-    params[54] = 1
+    # _MG_MODE_CA_GCR_, not 1: bit 1 is CUDA's run_gcr / FGMRES arm, which this
+    # backend implements and therefore accepts (see kupl/mg_arithmetic.hpp).
+    # CA-GCR is the genuinely unsupported request this gate exists for.
+    params[54] = 8
     dummy = np.zeros(1, dtype=np.complex64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     library.applyCloverMultigridQcu(
@@ -225,9 +228,9 @@ def main() -> int:
             f"returncode={null_mg.returncode} "
             f"stderr={null_mg.stderr[-2000:]}")
     mode_mg = run_child(args.library, "multigrid-mode")
-    if mode_mg.returncode == 0 or "CUDA-only" not in mode_mg.stderr:
+    if mode_mg.returncode == 0 or "_MG_USE_GCR_ mode bits=8" not in mode_mg.stderr:
         raise AssertionError(
-            "Clover-MG unsupported CUDA mode did not fail explicitly: "
+            "Clover-MG unsupported mode did not fail explicitly: "
             f"returncode={mode_mg.returncode} "
             f"stderr={mode_mg.stderr[-2000:]}")
     correction_mg = run_child(args.library, "multigrid-require-correction")
