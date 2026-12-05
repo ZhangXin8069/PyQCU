@@ -1,0 +1,83 @@
+[日志元数据]
+日志类型: release
+生成时间: 2026-12-05 18:11:43 +0800
+批次: release-0.1.22-20261205
+主任务: PyQCU 0.1.22 发布（PyPI + GitLab + Gitee + 标签）
+触发原因: 发布
+摘要: sdist 1,199,775 B sha256 69d244ad 上传 PyPI 成功；发布门 13/13；main 与 dev149/test48 已同步 GitLab 与 Gitee，三端 commit 6c3cda36 一致
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 发布门 13/13（作业 74903364）
+`env -u LD_LIBRARY_PATH PYTHONPATH=$PWD ~/miniforge3/bin/python
+pyqcu/testing/release_check.py --offline`：
+
+```
+13/13 checks passed
+```
+
+- version：pyproject=0.1.22 package=0.1.22
+- sdist 存在、无 `pyqcu/testing`、24 个 `pyqcu.test` 模块、无 `.so/.o/.dylib`、
+  KUPL+CUDA 源齐全、无 home 路径、含中文 README
+- twine **PASSED**
+- bilingual blocks 全匹配
+- docs examples **ok=30 skipped=8 failed=0**
+- sphinx en / zh 均 exit=0
+
+**执行环境**：必须 `env -u LD_LIBRARY_PATH`（`env.sh` 的 conda 库路径会让
+`import mpi4py.MPI` SIGSEGV）且用 `~/miniforge3/bin/python`（release venv 的
+mpi4py 与本机 MPI 运行时不匹配，会 `orte_init failed`）。twine/sphinx 已装进
+miniforge（twine 7.0.0、sphinx 8.1.3）。
+
+### S2 — 产物
+- `dist/pyqcu-0.1.22.tar.gz`，**1,199,775 B**
+- sha256 `69d244adf440050968e368a8f51d9221eace2d630510de3d7ce73b4364437b26`
+- 构建：`python -m build --sdist --no-isolation`（build isolation 在计算节点
+  无网络装依赖，失败）
+
+### S3 — PyPI
+上传命令：
+
+```bash
+data/tmp/venv-release/bin/python -m twine upload --non-interactive \
+  --username __token__ --password "$PYPI_ZHANGXIN8069_API_KEY" \
+  dist/pyqcu-0.1.22.tar.gz
+```
+
+结果：**成功**，https://pypi.org/project/pyqcu/0.1.22/
+
+索引核验（`https://pypi.org/pypi/pyqcu/0.1.22/json`）：
+`pyqcu-0.1.22.tar.gz`、**1,199,775 B**、sha256 前缀 `69d244adf4400509`
+—— 与本地字节数与哈希一致。
+
+### S4 — Git 标签与双远端
+- `dev149` follow `dev148`（`test43`/`test44` 已推送占用，故补 `test48`
+  follow `dev149`；`test45/46/47` 亦已占用）
+- main `6c3cda36`
+- 三端同 hash：本地 / GitLab / Gitee 均 `6c3cda364e95b94f62a73094b01d0bd77ba9301c`
+- 两个标签的 peeled commit 经 `git ls-remote` 核验，均指向 `6c3cda36`
+
+推送记录：
+```
+GitLab  468699ae..6c3cda36  main -> main
+GitLab  * [new tag] dev149 / test48
+Gitee   468699ae..6c3cda36  main -> main
+Gitee   * [new tag] dev149 / test48
+```
+
+### S5 — 本次发布包含的功能
+1. 表驱动边界相位（set_ptrs 扩到 101、槽 100 四位掩码、三端统一编解码）
+2. 奇偶（MATPC）MRHS：`MRHSControl.parity_preconditioned` + 能力位 fail-closed
+3. Laplacian 多 rank 数值门（1e-16 量级）
+4. legacy MG 的 V-cycle 接受判据修复（`rn2` 过期 → `device_vec2` 快照）
+   与 `num_restart` 修复
+5. `docs/mrhs_parity.md` 契约文档
+
+## 验证与证据
+- 测试/检查：`release_check --offline` 13/13、twine PASSED、PyPI JSON 核验、
+  `git ls-remote` 标签 peeled commit、三端 main hash。
+- 结果：0.1.22 已发布；sdist 字节数与哈希在本地与 PyPI 一致。
+- 资源：作业 74903364（1 DCU，1 task，2 CPU）；构建作业 74902833；队列已空。
+- 未发布：ReadTheDocs 需在 RTD 侧触发构建（本机无法直接推送站点）；
+  其源文（`docs/en`、`docs/zh`）已通过 Sphinx `-W` 构建验证。

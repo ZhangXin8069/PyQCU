@@ -1720,3 +1720,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: MG 首要判据改为外层迭代数（59 次说明 V-cycle 无效）；OOM 正解是多 rank 分域（原生 MG 有 coarse halo，需按 local rank 绑卡）；MG setup 在 L24x64 上 1500 s 未完成（决定性：目前无实用价值），须先量 setup 时间构成再提交长作业；twine/sphinx 装齐后发布门 13/13
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## release-0.1.22-20261205 - release - 2026-12-05 18:11:43 +0800
+- 主任务: PyQCU 0.1.22 发布（PyPI + GitLab + Gitee + 标签）
+- 日志文件: logs/v20261205181143.txt
+- 文件大小: 3426 bytes
+- 触发原因: 发布
+- 关键内容: sdist 1,199,775 B sha256 69d244ad 上传 PyPI 成功；发布门 13/13；main 与 dev149/test48 同步双远端，三端 commit 6c3cda36 一致
+- 验证: path, size, required sections, conflict markers
+- 批次状态: released
