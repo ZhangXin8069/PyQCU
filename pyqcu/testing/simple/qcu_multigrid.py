@@ -115,6 +115,12 @@ def main(argv=None) -> int:
     parser.add_argument("--coarse-max-iter", type=int, default=200)
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=2)
+    parser.add_argument(
+        "--nv-tol", type=float, default=1e-2,
+        help="relative tolerance of each null-vector inverse iteration. "
+             "Looser values under-resolve the low modes and the coarse "
+             "correction then points the wrong way; this is the first knob to "
+             "try when corrections get rejected")
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--warmup", type=int, default=1,
                         help="untimed solves before sampling")
@@ -228,6 +234,7 @@ def main(argv=None) -> int:
             fine, schur, levels, list(args.dof), list(args.mg_grid),
             list(args.lat), list(args.dof)[1], torch.complex64, runtime.device,
             nv_iters=args.nv_iters, use_cache=not args.no_cache,
+            nv_tol=args.nv_tol,
             cache_dir=DATA_DIR / "logs" / "nullvec_cache", verbose=False,
             mass=mass, csw=csw, cache_tag=cache_tag)
         for level in range(len(lonvs)):
