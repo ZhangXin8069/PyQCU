@@ -485,6 +485,16 @@ def main(argv=None) -> int:
                         help="untimed solves before sampling")
     parser.add_argument("--repeats", type=int, default=3,
                         help="timed solves; report the median")
+    parser.add_argument(
+        "--dtype", choices=("c64", "c128"), default="c128",
+        help="field precision.  Kept at c128 here for backward compatibility; "
+             "QUDA multigrid on a QUDA_PRECISION=14 build needs c64 (the "
+             "double-precision MG kernels are not compiled), so "
+             "quda_multigrid.py defaults to c64 instead.")
+    parser.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=1,
+        help="-1 makes the time direction antiperiodic, matching "
+             "qcu_multigrid.py --t-boundary -1")
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_quda_bistabcg.json")
     args = parser.parse_args(argv)
@@ -496,7 +506,8 @@ def main(argv=None) -> int:
     solution, csw, _, metrics = solve_case(args)
     converged, status, residual_acceptance = convergence_status(
         float(metrics.get("true_residual", math.nan)), args.tol,
-        dtype=np.complex128)
+        dtype=np.complex64 if getattr(args, "dtype", "c128") == "c64"
+        else np.complex128)
     report = {
         "backend": "quda", "solver": "Dirac.invert",
         "lattice": list(args.lat), "csw": csw,
