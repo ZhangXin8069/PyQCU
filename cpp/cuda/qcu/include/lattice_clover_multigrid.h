@@ -5113,6 +5113,20 @@ template <typename T> struct LatticeCloverMultigrid {
 
         const T post_correction_norm2=fine_dot_host(
             st.r, st.r, static_cast<int>(st.vec_sz)).real();
+        if (getenv("PYQCU_MG_VC_GATE") != nullptr && rank == 0) {
+          const T rhs2 = fine_dot_host(st.rhs, st.rhs,
+                                       static_cast<int>(st.vec_sz)).real();
+          const T xo2 = fine_dot_host(x_o, x_o,
+                                      static_cast<int>(st.vec_sz)).real();
+          const T eb2 = fine_dot_host(e_odd_buf, e_odd_buf,
+                                      static_cast<int>(st.vec_sz)).real();
+          log_write<T>(std::string("VC_DETAIL rn2=") + std::to_string((double)rn2)
+                       + " rhs2=" + std::to_string((double)rhs2)
+                       + " post=" + std::to_string((double)post_correction_norm2)
+                       + " xo2=" + std::to_string((double)xo2)
+                       + " eb2=" + std::to_string((double)eb2),
+                       rank, true);
+        }
         const bool accepted=std::isfinite(post_correction_norm2) &&
                             post_correction_norm2<rn2;
 

@@ -666,6 +666,35 @@ MG 的任何加速结论都不成立。
 **这是本轮 MG 追查的终点**：所有外围假设已排除，问题锁定在 V-cycle 内部的
 rhs/解/残差三者的别名与更新顺序。
 
+### S15 — 诊断打印未触发（未定位，记录确切状态）
+
+在 `run()` 的 V-cycle 内部（`lattice_clover_multigrid.h:5108-5126`）加了
+`PYQCU_MG_VC_GATE` 诊断，打印 `rn2 / rhs2 / post / xo2 / eb2`。
+编译（库含 `VC_DETAIL` 字符串，`strings` 确认 1 处）后运行：
+
+- `PYQCU_MG_VC_GATE=1` 已 export（sbatch 第 15 行），脚本无 `srun`，env 直接继承；
+- 同一函数内**更早**的 `V-cycle correction at iteration 31`（`:5083`，
+  同样 `log_write(..., rank, true)`）**正常输出**；
+- 但 `VC_DETAIL` **零输出**。
+
+即：诊断点之前的那条日志能打，诊断点本身不能。已核对：
+- 诊断在 `run()`（`:4771-5279`）内，控制流 5083 → 5123 无 `continue`/`return`；
+- `rank = host_params[_NODE_RANK_]`（`:823`），单进程为 0；
+- `verbose` 由 `_VERBOSE_=1` 设为真；
+- 库确实包含该字符串。
+
+**结论**：无法用本轮预算继续（一次全量重编 17 分钟）。**下一步是把同一诊断移到
+`:5083` 旁边**（已知会打印的位置），先确认诊断机制有效，再逐步下移定位。
+这是纯粹的二分定位工作，不需要新的数值洞察。
+
+**本轮 MG 追查的完整净产出**：
+1. `num_restart` 从未从 params 读取 → **已修复**（`printf` 确认 `Restart: 7`）。
+2. **Galerkin 一致**（单点 rel 6.8e-08）——粗算符与 restrict/prolong 匹配。
+3. 排除了 6 类假设：粗层容差（5 个数量级）、null vector 精度与迭代数、
+   E（24→96）、Galerkin、`num_restart`、缓冲区尺寸。
+4. 定位到 V-cycle 内部（`run()` 的 5083-5151）是唯一剩余区域。
+5. 诊断钩子 `PYQCU_MG_VC_GATE` 已就位（含 `VC_GATE` 与 `VC_DETAIL` 两处）。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
