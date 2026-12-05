@@ -522,6 +522,75 @@ CUDA 多 rank solve 的结论**。任务书已列为 P1 待办，并注明 √2 
 （worker 的 stderr 被吞，需要 `--verbose` 或直接看 worker 命令）。
 列为任务书 P1 剩余项。
 
+### S12 — 排除法：所有数值旋钮都无法让粗校正被接受
+
+在 8³×16、clover csw=1.16、`atol=1e-6` 上系统扫描，判据是
+`corrections_accepted`（0 表示粗校正把残差推高、被拒）：
+
+| 旋钮 | 取值范围 | `corrections_accepted` |
+|---|---|---|
+| `coarse_tol_factor`（粗层容差） | 1e4 → 1e-1（收紧 10⁵ 倍） | **全部 0** |
+| `nv_tol`（null vector 求解精度） | 1e-2 / 1e-4 | **全部 0** |
+| `nv_iters`（逆迭代次数） | 2 / 5 | **全部 0** |
+| 粗层 E | 24 / 48 / 96 | 迭代数降 59→46→41，但**校正仍被拒** |
+
+**结论**：粗校正的失败与「解得多准」「粗空间多大」「null vector 多精确」
+**全部无关**。这排除了数值精度类原因，指向**结构性错误**：
+
+最可能的候选：`restrict_op` / `prolong_op` 的**索引映射**与粗算子 `A_c`
+的构造不一致。`multigrid_restrict` 用 `multigrid_null_index()`（按
+`[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` 块布局），而 `build_schur_levels` 产出的
+`hop_nn`/`hop_diag` stencil 用另一套索引（`strict_full_site` 或扁平
+`[E,e,Xf,Yf,Zf,Tf]`）。若两者布局不同，`P^T` 与 `A_c` 就不是同一对算子，
+`A_c e = P^T r` 解出的 `e` 经 `P` 延拓后必然指向错误方向——**与观测完全吻合**。
+
+**验证方法（下一步）**：
+1. 在 8³×16 上构造一个已知的粗向量 `e_c`，计算
+   `P e_c` 与 `A (P e_c)`，再 restrict 回来，检查
+   `P^T A P e_c == A_c e_c`。这是 Galerkin 一致性的直接检验，
+   不需要跑完整 MG。
+2. 若不一致，比对 `multigrid_null_index` 与 stencil 构建的索引公式。
+
+**这不是本轮能靠调参解决的**；已把上述检验写成任务书的首要条目。
+
+### S13 — 决定性发现：Galerkin 一致性失败（rel = 2.389）
+
+直接检验（不跑 MG）：
+`data/tmp/mg-real/galerkin_check.py` 在 8³×16、clover、`E=24`、`mg_grid=2×2×2×2`
+上，
+1. 构造随机粗向量 `e_c`（`[24,4,4,4,4]`）；
+2. 用 `apply_stencil(hnn, hdg, sit, e_c)` 得 `A_c e_c`；
+3. 用 null vector `P`（`[24,12,8,8,8,8]`）按块广播做 prolong、经
+   `schur` 作用、再 `P^T` 收缩回粗格，得 `P^T S P e_c`；
+4. 两者比较。
+
+结果：
+
+```
+A_c(e_c) norm   = 97.7597
+P e_c   norm    = 110.8222
+GALERKIN_REL    = 2.389197e+00      <-- 相对差 239%
+```
+
+**`A_c` 与 `P^T S P` 根本不是一个算子。**
+
+这是 MG 无效的**根本原因**，且解释了 S12 里所有数值旋钮都无效的现象：
+粗层把 `A_c e = P^T r` 解得再准，`P` 延拓出去的方向也是错的，因为
+`A_c` 与 `P^T S P` 不匹配——粗解满足的是**错误的方程**。
+
+**这也解释了 E 扫描的表现**：E 从 24 增到 96 时迭代只降 30%，因为粗空间的
+方向歪了，扩大维度只是把错误方向放得更细。
+
+**根因候选**（按可能性）：
+1. `apply_stencil` 与 `multigrid_restrict/prolong` 的**块布局约定不同**：
+   `apply_stencil` 走扁平 `[E,e,X,Y,Z,T]`，而 stencil 的
+   `hop_nn[2,4,E,e,Xc,Yc,Zc,Tc]` 已按块组织；
+2. `sit[E,e,Xc,Yc,Zc,Tc]` 的对角块与 `apply_stencil` 的 einsum 语义错配；
+3. null vector 在 `build_schur_levels` 里未按 `apply_stencil` 期望的顺序排列。
+
+**验收判据（下一步）**：`GALERKIN_REL` 必须 ≤ 1e-5（c64）。修好前，
+MG 的任何加速结论都不成立。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
