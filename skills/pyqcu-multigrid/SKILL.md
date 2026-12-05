@@ -60,7 +60,19 @@ setup 产物。不得用 Torch 的 Python builder 生成 CUDA/KUPL solve 的粗�
 只测 MG 一侧没有意义——必须同时测 fine-only（`--levels 1`）的同样三种外层，
 否则无法区分"MG 起作用"和"换了更强的外层算法"。
 
-外层用 `--outer`：`bicgstab` / `fgmres` / `ca-gcr`（`cg` 已 fail-closed）。
+三端的外层能力**不同**，不要跨端照抄 `--outer` 的取值：
+
+| 后端 | `--outer` 可取值 | 默认 | 说明 |
+|---|---|---|---|
+| **CUDA / DCU** | `bicgstab` / `cg` / `fgmres` / `ca-gcr` | **`ca-gcr`** | `cg` 在参数解析阶段 fail-fast |
+| **KUPL** | `default` / `fgmres` | `default`（= FGMRES(10)+MR） | 只有一种外层；写 `_MG_MODE_CA_GCR_` 会被 fail-closed 拒绝 |
+| **Torch** | 由 `solver.LegacyMultigrid` 的选择器决定 | — | 不走 `_MG_USE_GCR_` 模式字 |
+
+`_MG_MODE_CA_GCR_`(8) 是 **CUDA 专属**：KUPL 的
+`mg_kupl_rejected_mode_bits()` 明确拒绝它（`pyqcu/kupl/define.py:125-141`）。
+CUDA 的 `_MG_MODE_CG_`(256) 则三端都不接受。
+
+下面的实测数据全部来自 **CUDA/DCU**。
 
 `8³×16`、c128 + stout + t 反周期、`atol=1e-9`、单 DCU（作业 74933732）：
 
