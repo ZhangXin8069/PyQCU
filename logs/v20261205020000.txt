@@ -889,6 +889,34 @@ candidate=6.695468e-02` 打印的是 `rn`（非平方），看起来 `candidate 
 **这正是 E12 生产筛查表里 FGMRES+MG 全部慢于 fine-only 的同一现象**，
 现在有了更精确的解释。
 
+### S22 — 校正频率不是瓶颈：所有 restart 下 MG 都慢于 fine-only
+
+在 c128 + stout + `atol=1e-9` 下扫 `--restart`（作业 74906701）：
+
+| 配置 | `n_vcycles` | 迭代 | 墙钟 |
+|---|---:|---:|---:|
+| **fine-only** | — | **72** | **0.0209 s** |
+| MG restart=5 | 4 | 93 | 0.0372 s |
+| MG restart=15 | 2 | **86** | **0.0333 s** |
+| MG restart=40 | 1 | 88 | 0.0338 s |
+
+**结论**：`n_vcycles` 随 `restart` 正确变化（4/2/1），说明频率控制本身工作
+正常；但**最优配置（restart=15，86 迭代）仍比 fine-only 多 19%**，
+墙钟慢 59%。
+
+**这否定了"校正太频繁"的假设**。真正的问题是：**每次粗校正虽然降低了
+残差，但其后 BiCGStab 需要重新爬升（`reset_bistabcg_state_l0` 清空搜索
+方向），净损失大于校正收益**。
+
+**在 c128、stout、1e-9 这个"MG 该赢"的工况下依然如此**，
+说明当前 legacy MG 的实现方式（BiCGStab + 周期性粗校正 + 强制重置 Krylov）
+**结构上不具备加速能力**。要让 MG 真正有效，需要换外层迭代器
+（FGMRES 天然支持变预条件，不需要重置搜索空间），这与 E12 筛查里
+FGMRES+MG 仍慢的现象一致——但 E12 那组是 smoother 层面的问题，
+这里是外层 Krylov 与校正的交互。
+
+**这是一个需要重新设计而非调参的结论**，已写入任务书。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
