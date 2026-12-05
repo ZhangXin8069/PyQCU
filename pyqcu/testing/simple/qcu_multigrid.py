@@ -134,9 +134,15 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--outer", choices=("bicgstab", "cg", "fgmres", "ca-gcr"),
         default="bicgstab",
-        help="outer Krylov solver.  FGMRES tolerates a preconditioner that "
-             "changes between applications, so it need not reset its search "
-             "space after each coarse correction")
+        help="outer Krylov solver.  Together with --levels this is the single "
+             "biggest factor in whether MG reduces the iteration count.  "
+             "Measured 8^3x16 c128 + stout + t-antiperiodic at 1e-9: fine-only "
+             "107 / 326 / 82 for bicgstab / fgmres / ca-gcr, versus 83 / 36 / "
+             "19 with MG.  So MG's own gain is 1.29x with bicgstab, 9.06x with "
+             "fgmres and 4.32x with ca-gcr -- pick fgmres or ca-gcr when the "
+             "goal is fewer iterations.  NOTE: 'cg' is rejected at runtime; the "
+             "Schur complement is gamma5-Hermitian but indefinite, so CG "
+             "diverges regardless of the preconditioner.")
     parser.add_argument("--nv-iters", type=int, default=2)
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
@@ -157,6 +163,20 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.warmup < 0 or args.repeats < 1:
         parser.error("--warmup must be >= 0 and --repeats >= 1")
+
+    # Reject --outer cg up front instead of burning a full setup.  The native
+    # kernel already refuses it (run_cg_mg logs and skips), but by then the
+    # Gauge/Clover/hierarchy build has been paid for and the result is just a
+    # FAIL.  Reason: the Clover Schur complement is gamma5-Hermitian but
+    # INDEFINITE -- measured eig(g5 S) in [-1.243731, +1.244085] on 2x2x2x4 --
+    # so CG's <p,Ap> changes sign and the recurrence diverges.
+    if args.outer == "cg":
+        parser.error(
+            "--outer cg is not supported: the Clover Schur complement is "
+            "gamma5-Hermitian but indefinite, so CG diverges (measured "
+            "eig(g5 S) in [-1.2437, +1.2441]).  Use 'fgmres' or 'ca-gcr': on "
+            "8^3x16 c128 + stout + t-antiperiodic at 1e-9 they reach 36 and 19 "
+            "iterations with MG, against 326 and 82 without.")
 
     if not qcu_available():
         print(json.dumps({"status": "SKIP", "reason": "QCU extension/CUDA unavailable"}))

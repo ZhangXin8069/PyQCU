@@ -163,6 +163,95 @@ _c_:           dot(t,s), convergence-check dot(r,r)
 _d_:           dot(r_tilde,v) → give_1alpha → dot(t,t) → give_1omega
 ```
 
+## 外层 Krylov 的选择决定 MG 能否降低迭代数
+
+**这是 2026-12-05 在 AC9R Z100SM 上实测确立的判据。** 评估 Legacy-MG 时，
+如果只看"MG 跑起来没有"，会得出"MG 无效"的错误结论；真正决定成败的是
+`_MG_USE_GCR_` 选哪个外层算法。
+
+### 2×3 消融矩阵（唯一正确的评估方法）
+
+只测 MG 一侧不够——必须同时测 **fine-only（`--levels 1`）** 的同样三种外层，
+否则无法区分"MG 起作用"和"换了个更强的外层算法"。
+
+`8³×16`、c128、stout 1 步 ρ=0.125、t 方向反周期、`atol=1e-9`、
+mass 0.05、csw 1.1609、`--dof 12 24`、`--mg-grid 2 2 2 2`、单 DCU：
+
+| 外层 (`--outer`) | fine-only | MG | **MG 纯收益** |
+|---|---:|---:|---:|
+| `bicgstab` | 107 | 83 | 1.29× |
+| `fgmres` (`_MG_MODE_GCR_`) | 326 | 36 | **9.06×** |
+| `ca-gcr` (`_MG_MODE_CA_GCR_`) | **82** | **19** | **4.32×** |
+
+四档真残差 5.22e-09 ~ 5.30e-09，全部 PASS——解的是同一个方程，判据可比。
+
+**MG 确实在加强收敛**：同一外层加不加 MG 差 1.29×–9.06×。c64、无 stout、
+t 周期的对照（63/58/24/12）给出同样的排序，结论稳健。
+
+### 迭代数不是全部：每迭代代价
+
+`run_ca_gcr()` 用 `block_dim = 4`，一次外层迭代执行 **8 次 fine dslash**
+（4 次幂基生成 + 4 次 `A·Z`，见 `run_ca_gcr` 内 `image[j]` 的两处
+`fine_dslash_op`）而非 BiCGStab 的 2 次，外加 4 次 V-cycle。
+
+| 配置 | 迭代 | 每次迭代 | 总 wall |
+|---|---:|---:|---:|
+| fine-bicgstab | 107 | 0.58 ms | **0.062 s** |
+| fine-ca-gcr | 82 | 4.19 ms | 0.343 s |
+| mg-bicgstab | 83 | 1.54 ms | 0.128 s |
+| mg-fgmres | 36 | 26.4 ms | 0.950 s |
+| **mg-ca-gcr** | **19** | **121 ms** | **2.298 s** |
+
+**算法优势真实，但当前被单步代价吃掉**（19 次仍比 fine-BiCGStab 的 107 次慢
+37×）。单步性能是明确分离的后续工作。
+
+### `_MG_MODE_CG_` 是死路，已 fail-closed
+
+**不要试图给 CG 加 γ5 来"修好"它。** 稠密谱实测（`2×2×2×4`，odd 向量 192 维，
+显式构造 `S` 的 192×192 矩阵）：
+
+```
+|S - g5 S^dag g5| / |S| = 4.24e-08   → S 确实是 γ5-Hermitian
+|S - S^dag|      / |S| = 3.87e-01   → 但不是 Hermitian
+eig(g5 S):  min = -1.243731,  max = +1.244085
+```
+
+**`γ5 S` 是 Hermitian 但不定**（谱跨零对称）。CG 要求正定，`⟨p, A p⟩` 会变号：
+
+```
+it=0  rz=-369.4  pq=-59.5   |r|^2 122046
+it=1  rz=-425.8  pq=-1229   |r|^2 679732   ← 涨 5.6 倍
+```
+
+`run_cg_mg()` 现在记录原因后跳过求解（不抛异常——它位于无 try/catch 的
+C ABI 入口内，异常会终止进程而不是到达 Python）。调用方会看到独立的
+真残差判据报 FAIL，这是对不支持的配置唯一诚实的输出。
+
+### 两个测量陷阱
+
+1. **不要用单个随机向量的 Rayleigh 商判断正定性。**
+   `Re⟨v, S v⟩ = +1.0004 > 0` 曾让人误判 `S` 正定，而稠密谱的
+   `min Re(λ) = -0.721`。判正定性只能看最小特征值。
+2. **fine-only FGMRES 比 BiCGStab 更差**（326 vs 107）。FGMRES 的价值
+   恰恰在于允许变化的预条件子；没有 MG 时它的长递推只是更贵。
+
+### 复现命令
+
+```bash
+# 六格消融矩阵（每个 ≤3 min）
+PY=$HOME/quda-build/venv-torch/bin/python      # 必须，见 pyqcu-env-ac9r 硬约束 0
+for LV in 1 2; do for OUT in bicgstab fgmres ca-gcr; do
+  $PY pyqcu/testing/simple/qcu_multigrid.py \
+    --lat 8 8 8 16 --atol 1e-9 --max-iter 500 --warmup 0 --repeats 1 --no-cache \
+    --dtype c128 --stout-steps 1 --stout-rho 0.125 --t-boundary -1 \
+    --levels $LV $([ $LV = 2 ] && echo "--dof 12 24 --mg-grid 2 2 2 2 --coarse-max-iter 300 --restart 5") \
+    --outer $OUT --report /tmp/ab-$LV-$OUT.json
+done; done
+```
+
+`profile_ms` 的注意：`ca-gcr` 路径**不写** `prof_*` 计数器，所以
+`profile_ms` 为空、`n_vcycles` 为 0；不要把"没有计数"读成"没跑 V-cycle"。
+
 ## Critical Invariants (from bug fixes)
 
 0. **Error expressions execute once** — `checkCudaErrors(expr)` and

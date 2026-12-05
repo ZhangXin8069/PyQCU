@@ -4558,6 +4558,16 @@ template <typename T> struct LatticeCloverMultigrid {
     }
   }
 
+  // BiCGStab(L) on the fine Schur complement WITHOUT an MG outer loop.
+  //
+  // Do not expect this path to benefit much from the V-cycle.  Measured
+  // 8^3x16 c128 + stout + t-antiperiodic at atol=1e-9 (job 74933732):
+  // fine-only 107 iterations, with MG 83 -- a 1.29x gain, versus 9.06x for
+  // FGMRES+MG and 4.32x for CA-GCR+MG on the same configuration.  The reason
+  // is structural, not a bug: BiCGStab's short recurrence has to reset its
+  // Krylov space every time the preconditioner moves the residual, so most
+  // of the correction is spent re-building directions it already had.
+  // Use _MG_MODE_GCR_ or _MG_MODE_CA_GCR_ when the goal is fewer iterations.
   void run_bicgstab_l() {
     auto t0 = std::chrono::high_resolution_clock::now();
     auto &st = levels[0];
@@ -5064,6 +5074,33 @@ template <typename T> struct LatticeCloverMultigrid {
     // after init(); fail before launching any kernel if one transition is
     // incomplete instead of dereferencing a null device pointer.
     validate_coarse_ops();
+    // ------------------------------------------------------------------
+    // Outer-solver dispatch.
+    //
+    // WHICH OUTER SOLVER IS CHOSEN DECIDES WHETHER THE V-CYCLE HELPS AT ALL.
+    // Measured on AC9R Z100SM, 8^3x16, c128, stout rho=0.125, t-antiperiodic,
+    // atol=1e-9, single DCU (job 74933732).  This is a fine-only x MG x outer
+    // ablation: without the fine-only column the numbers below would not show
+    // whether MG or the solver change caused the drop.
+    //
+    //   outer      fine-only   + MG    MG-only gain
+    //   BiCGStab      107        83        1.29x
+    //   FGMRES        326        36        9.06x
+    //   CA-GCR         82        19        4.32x
+    //
+    // All four residuals land in 5.22e-09 .. 5.30e-09, so the cells solve the
+    // same system.  The V-cycle genuinely accelerates convergence; BiCGStab
+    // just cannot exploit it, because its short recurrence loses the Krylov
+    // space whenever the preconditioner moves the residual.
+    //
+    // Iteration count is only half the story: run_ca_gcr's block_dim=4 makes
+    // one outer iteration cost 8 fine dslash applications (4 power-basis +
+    // 4 A*Z) against BiCGStab's 2, plus 4 V-cycles -- 121 ms/iteration vs
+    // 0.58 ms.  mg-ca-gcr therefore needs 2.298 s wall to reach 19 iterations
+    // where fine-bistabcg needs 0.062 s for 107.  Closing that gap is
+    // single-step performance work, tracked separately; do not read it as the
+    // MG algorithm being useless.
+    // ------------------------------------------------------------------
     if ((solver_mode & _MG_MODE_CA_GCR_) != 0) { run_ca_gcr(); return; }
     if ((solver_mode & _MG_MODE_GCR_) != 0) { run_gcr(); return; }
     if ((solver_mode & _MG_MODE_BICGSTABL_) != 0) {
@@ -6119,6 +6156,13 @@ template <typename T> struct LatticeCloverMultigrid {
     // dev84 GATE: 预条件子自适应门控 —— 窗口(W=6 步)几何平均残差因子 g,
     // g>=0.9 连续 2 窗即永久停用 MG 预条件子(退化为无预条件 FGMRES),
     // 防止弱预条件子纯烧 V-cycle。粗空间有效时门控永不触发。
+    //
+    // 2026-12-05 AC9R 实测补注（作业 74933732）：在 c128 + stout +
+    // t 反周期的生产工况上，用 FGMRES 外层时门控**没有触发**，
+    // 即 36 次迭代全程都在用 V-cycle（fine-only 同算符要 326 次）。
+    // 所以那条"FGMRES+MG 仍是 20 次迭代、MG 无效"的旧记录，
+    // 根因是当时用 BiCGStab 外层（107→83，只 1.29×），不是门控关掉了 MG。
+    // 排查 MG 是否生效时，先看外层是不是 GCR/FGMRES，再看门控日志。
     const int gW = 6; const double gTH = 0.9;
     int g_win_n=0, g_fail=0; double g_win_ln=0; bool g_prec_off=false;
     for(int restart=0; restart < (max_iter + m -1)/m; restart++){
