@@ -114,6 +114,18 @@ def main(argv=None) -> int:
     parser.add_argument("--restart", type=int, default=5)
     parser.add_argument("--coarse-max-iter", type=int, default=200)
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
+    parser.add_argument(
+        "--dtype", choices=("c64", "c128"), default="c64",
+        help="field precision.  The multigrid verdict depends on it: with c64 "
+             "the coarse level sits at the fp32 floor (~1e-7) and a 1e-9 target "
+             "stalls there, so c128 is the configuration to judge MG on")
+    parser.add_argument("--stout-steps", type=int, default=0,
+                        help="stout smearing steps applied to the gauge before "
+                             "the clover term (0 = none)")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
+                        help="-1 makes the time direction antiperiodic")
     parser.add_argument("--nv-iters", type=int, default=2)
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
@@ -190,9 +202,15 @@ def main(argv=None) -> int:
     _grid = tuple(args.grid) if args.grid is not None else None
     if _grid is not None and _grid[0] * _grid[1] * _grid[2] * _grid[3] != _size:
         parser.error(f"--grid {_grid} does not match MPI size {_size}")
+    import torch as _torch
+    cdt = _torch.complex64 if args.dtype == "c64" else _torch.complex128
     runtime, fields, operator, tools, kappa_value = prepare_case(
         tuple(args.lat), mass, csw, args.atol, args.max_iter, args.device,
-        args.gauge, args.source, grid=_grid)
+        args.gauge, args.source, grid=_grid, dtype=cdt,
+        stout_steps=args.stout_steps, stout_rho=args.stout_rho,
+        stout_dir_ignore=args.stout_dir_ignore,
+        boundary_phase=(1, 1, 1, args.t_boundary)
+        if args.t_boundary == -1 else None)
     import torch
     from pyqcu.torch import dslash
     from pyqcu.cuda import define
@@ -212,10 +230,11 @@ def main(argv=None) -> int:
                  args.restart, args.coarse_max_iter, args.coarse_tol_factor)
     if levels >= 2:
         u_full = tools.poooxyzt2oooxyzt(g)
+        rdt = torch.float32 if cdt is torch.complex64 else torch.float64
         clover_full = dslash.make_clover(
-            u_full, kappa=torch.tensor([kappa_value], dtype=torch.float32,
+            u_full, kappa=torch.tensor([kappa_value], dtype=rdt,
                                       device=u_full.device),
-            u_0=torch.ones(1, dtype=torch.float32, device=u_full.device),
+            u_0=torch.ones(1, dtype=rdt, device=u_full.device),
             csw=csw)
         # ``parity_only`` is required, not an optimisation: the cached Legacy
         # hierarchy consumes only the compact Schur blocks, and without it the
@@ -232,7 +251,7 @@ def main(argv=None) -> int:
         schur = getattr(fine, "matvec_parity", fine.matvec)
         lonvs, hop_nn, hop_diag, sitting = build_schur_levels(
             fine, schur, levels, list(args.dof), list(args.mg_grid),
-            list(args.lat), list(args.dof)[1], torch.complex64, runtime.device,
+            list(args.lat), list(args.dof)[1], cdt, runtime.device,
             nv_iters=args.nv_iters, use_cache=not args.no_cache,
             nv_tol=args.nv_tol,
             cache_dir=DATA_DIR / "logs" / "nullvec_cache", verbose=False,

@@ -38,28 +38,46 @@ def qcu_available() -> bool:
 
 
 def prepare_case(lat, mass, csw, atol, max_iter, device, gauge_path=None,
-                 source_path=None, seed=42, grid=None):
+                 source_path=None, seed=42, grid=None, dtype=None,
+                 stout_steps=0, stout_rho=0.125, stout_dir_ignore=4,
+                 boundary_phase=None):
     """Create a loaded QCU case and return (runtime, fields, references, kappa).
 
     ``lat`` is this rank's **local** volume when ``grid`` is given; the C++
     ``LatticeSet`` reads ``params[_LAT_*]`` as local sizes and uses the grid only
     to derive neighbours and global-boundary hop signs, so passing the global
     lattice with a partitioned grid makes every kernel walk past its operand.
+
+    ``dtype`` is a torch complex dtype (``torch.complex64`` by default).  It
+    matters for the multigrid decision: with c64 the coarse level sits at the
+    fp32 floor (~1e-7) and a solve targeting 1e-9 stalls there, while c128 has
+    room below it.  ``stout_steps``/``stout_rho``/``stout_dir_ignore`` apply
+    stout smearing to the gauge **before** the clover term is built, which is
+    the configuration real MG studies use.
     """
     import torch
     from pyqcu import tools
-    from pyqcu.torch import dslash
+    from pyqcu.torch import dslash, smear
     from pyqcu.cuda import QcuRuntime, define
 
+    cdt = torch.complex64 if dtype is None else dtype
+    rdt = torch.float32 if cdt is torch.complex64 else torch.float64
     runtime_kwargs = dict(mass=mass, csw=csw, atol=atol, device=device, plan=1,
-                          max_iter=max_iter, seed=seed)
+                          max_iter=max_iter, seed=seed, dtype=cdt)
     if grid is not None:
         runtime_kwargs["grid"] = grid
     runtime = QcuRuntime.from_lattice(lat, **runtime_kwargs)
+    # Four-direction boundary phase travels in the shared set_ptrs word (slot
+    # SET_PTRS_BOUNDARY_PHASE_); t_boundary=-1 is the antiperiodic time
+    # direction every finite-temperature study uses.
+    if boundary_phase is not None:
+        tools.encode_boundary_phase(boundary_phase)  # validate
+        runtime.set_ptrs[tools.SET_PTRS_BOUNDARY_PHASE_] = \
+            tools.encode_boundary_phase(boundary_phase)
     compact = tuple(define.lat_shape(runtime.params))
-    g = torch.empty((2, 3, 3, 4, *compact), dtype=torch.complex64,
+    g = torch.empty((2, 3, 3, 4, *compact), dtype=cdt,
                     device=runtime.device)
-    src = torch.empty((2, 4, 3, *compact), dtype=torch.complex64,
+    src = torch.empty((2, 4, 3, *compact), dtype=cdt,
                       device=runtime.device)
     out = torch.empty_like(src)
 
@@ -76,18 +94,28 @@ def prepare_case(lat, mass, csw, atol, max_iter, device, gauge_path=None,
             raise ValueError(
                 f"gauge lattice {tuple(qcu_gauge.shape[-4:])} does not match "
                 f"--lat {tuple(runtime.lattice)}")
-        full_gauge = torch.from_numpy(qcu_gauge).to(dtype=torch.complex64)
+        full_gauge = torch.from_numpy(qcu_gauge).to(dtype=cdt)
         g.copy_(tools.oooxyzt2poooxyzt(full_gauge).to(device=runtime.device))
 
     if source_path is None:
         gen = torch.Generator(device="cpu").manual_seed(int(seed) + 1)
-        real = torch.randn((2, 4, 3, *compact), generator=gen, dtype=torch.float32)
-        imag = torch.randn((2, 4, 3, *compact), generator=gen, dtype=torch.float32)
+        real = torch.randn((2, 4, 3, *compact), generator=gen, dtype=rdt)
+        imag = torch.randn((2, 4, 3, *compact), generator=gen, dtype=rdt)
         src.copy_(torch.complex(real, imag).to(runtime.device))
     else:
         source = read_h5(resolve_path(source_path, resolve_path(None, source_path)))
         src.copy_(tools.oooxyzt2poooxyzt(torch.from_numpy(source).to(
-            device=runtime.device, dtype=torch.complex64)))
+            device=runtime.device, dtype=cdt)))
+
+    # Stout smearing happens on the full-site gauge BEFORE the clover term, the
+    # same order the production drivers and QUDA use.
+    if int(stout_steps) > 0:
+        full_g = tools.poooxyzt2oooxyzt(input_array=g)
+        full_g = smear.stout_smear(
+            full_g, nstep=int(stout_steps), rho=float(stout_rho),
+            support_parallel=grid is not None,
+            dir_ignore=int(stout_dir_ignore))
+        g.copy_(tools.oooxyzt2poooxyzt(input_array=full_g))
 
     runtime.configure(plan=define._SET_PLAN2_)
     ce, cei = runtime.make_clover(g, with_inverse=True, parity=0)
@@ -100,18 +128,20 @@ def kappa(mass: float) -> float:
 
 
 def true_residual(fields, operator, tools, kappa_value: float,
-                  csw: float) -> float:
+                  csw: float, boundary_phase=None) -> float:
     import torch
     g, src, out, _, _, _, _ = fields
     u = tools.poooxyzt2oooxyzt(g)
     x = tools.poooxyzt2oooxyzt(out)
     b = tools.poooxyzt2oooxyzt(src)
-    u0 = torch.ones(1, dtype=torch.float32, device=u.device)
+    rdt = torch.float32 if u.dtype is torch.complex64 else torch.float64
+    u0 = torch.ones(1, dtype=rdt, device=u.device)
     clover = operator.make_clover(
-        u, kappa=torch.tensor([kappa_value], dtype=torch.float32, device=u.device),
+        u, kappa=torch.tensor([kappa_value], dtype=rdt, device=u.device),
         u_0=u0, csw=csw)
     residual = (operator.give_wilson(x, u, torch.tensor([kappa_value], device=u.device),
-                                     u_0=u0, with_I=True) +
+                                     u_0=u0, with_I=True,
+                                     boundary_phase=boundary_phase) +
                 operator.give_clover(x, clover) - b)
     return float(torch.linalg.vector_norm(residual) / torch.linalg.vector_norm(b))
 
@@ -127,6 +157,15 @@ def main(argv=None) -> int:
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--dtype", choices=("c64", "c128"), default="c64",
+                        help="field precision (c128 is the one where a 1e-9 "
+                             "target is reachable)")
+    parser.add_argument("--stout-steps", type=int, default=0,
+                        help="stout smearing steps before the clover term")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
+                        help="-1 makes the time direction antiperiodic")
     parser.add_argument("--gauge", default=None, help="QCU HDF5 or QUDA .lime")
     parser.add_argument("--source", default=None, help="QCU full fermion HDF5")
     parser.add_argument("--seed", type=int, default=42)
@@ -179,9 +218,14 @@ def main(argv=None) -> int:
         comparison_valid = False
         warnings.append(
             f"requested csw={csw:g} differs from LIME metadata csw={gauge_csw:g}")
+    import torch as _torch
+    _cdt = _torch.complex64 if args.dtype == "c64" else _torch.complex128
+    _phase = (1, 1, 1, args.t_boundary) if args.t_boundary == -1 else None
     runtime, fields, operator, tools, kappa_value = prepare_case(
         tuple(args.lat), mass, csw, args.atol, args.max_iter, args.device,
-        args.gauge, args.source, args.seed)
+        args.gauge, args.source, args.seed, dtype=_cdt,
+        stout_steps=args.stout_steps, stout_rho=args.stout_rho,
+        stout_dir_ignore=args.stout_dir_ignore, boundary_phase=_phase)
     import torch
     from pyqcu.cuda import define
     g, src, out, ce, co, cei, coi = fields
@@ -204,7 +248,8 @@ def main(argv=None) -> int:
             samples.append(wall)
         memory = cuda_memory_snapshot(runtime.device)
     wall_seconds = median(samples)
-    residual = true_residual(fields, operator, tools, kappa_value, csw)
+    residual = true_residual(fields, operator, tools, kappa_value, csw,
+                             boundary_phase=_phase)
     converged, status, residual_acceptance = convergence_status(
         residual, args.atol, comparison_valid=comparison_valid)
     if args.output:

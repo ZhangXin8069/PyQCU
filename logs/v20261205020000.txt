@@ -856,6 +856,39 @@ candidate=6.695468e-02` 打印的是 `rn`（非平方），看起来 `candidate 
   - docs examples **ok=30 skipped=8 failed=0**
   - sphinx en / zh 均 exit=0
 
+### S21 — c128 + stout + tol 1e-9 的对照（用户指出的正确工况）
+
+按用户指出的工况重测：c128、stout（1 步 ρ=0.125）、`atol=1e-9`、t 方向
+周期与反周期各一档（作业 74906429）。
+
+**先修了一个真实缺陷**：`true_residual` 没把边界相位传给 torch 参考算符，
+导致 t 反周期下 fine-only 报残差 **0.141**（假失败）。修后同工况
+**收敛，残差 1.63e-08**。
+
+四档数据：
+
+| 工况 | fine-only | MG |
+|---|---|---|
+| t 周期 | **72 it**，1.6367e-08，converged | **93 it**，1.6373e-08，PASS（`n_vcycles=4`） |
+| t 反周期 | **70 it**，1.6291e-08，converged | 失败（`n_vcycles=1`，rc=1） |
+
+**诚实结论**：
+
+1. **c128 + stout + 1e-9 下 MG 仍未加速**：93 次迭代对 72 次，**多 29%**。
+   这否定了"该工况下 MG 应明显加速"的预期。
+2. MG 确实在执行（`n_vcycles=4`，非 1），残差也达标（1.64e-08），
+   但**每次 V-cycle 后外层迭代反而增加**——粗校正重置了 BiCGStab 的
+   Krylov 空间，净值是负的。
+3. **t 反周期下 MG 路径失败**（`n_vcycles=1` 且 rc=1），而 fine-only 正常
+   （70 it）。说明 t 反周期与 MG 的组合有独立缺陷。
+
+**因此当前 MG 实现的瓶颈不是精度地板**（c128 已排除），
+**而是 V-cycle 与 Krylov 空间的交互**：每次校正后 `reset_bistabcg_state_l0()`
+清空搜索方向，代价大于粗校正带来的收益。
+
+**这正是 E12 生产筛查表里 FGMRES+MG 全部慢于 fine-only 的同一现象**，
+现在有了更精确的解释。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
