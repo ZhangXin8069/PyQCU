@@ -28,8 +28,10 @@
    CG 目标函数也不同（KUPL CG 解正规方程 `A A†`，CUDA CG 直接解 Schur 系统）。
 5. **多级菜单**：KUPL 的 Legacy 外层自 2026-11-25 起与 CUDA 同构（右预条件
    FGMRES(m=10)，V-cycle 只做预条件；删除前的细层 BiCGStab 外层、阻尼搜索与周期
-   粗修正已不存在），Strict 是 full-field/MATPC + 右预条件 FGMRES，两者都显式拒绝
-   GCR/CA-GCR/BiCGStabL/W-F-K/混合精度；CUDA 全部保留，另有 mixed
+   粗修正已不存在；`_MG_USE_GCR_` 接受 `_MG_MODE_FGMRES_`/`_MG_MODE_MR_SMOOTHER_` 这两位），
+  Strict 是 full-field/MATPC + 右预条件 FGMRES，两者都显式拒绝
+   CA-GCR 也接受（`ca_gcr_solve()`，2026-12-06 从 CUDA `run_ca_gcr()` 移植）、
+   BiCGStabL/W-F-K/混合精度仍拒绝；CUDA 全部保留，另有 mixed
    restrict/prolong、融合粗层求解、deflate 初值与预条件子自适应关闭。
 
 ## 1. 硬件约束如何决定实现（先看物理）
@@ -207,13 +209,13 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 | 项 | KUPL | CUDA |
 |---|---|---|
 | 默认层数 | 2；**2026-11-25 起 2 层与 3 层都有独立残差证据**（3 层：`level0=59 level1=12 level2=12`、12 次被采用的修正、3.19e-06，`logs/v20261123.txt` §184），4/5 层仍未验证。`src/lattice_clover_multigrid.cpp` 接受 1..5 层，上限是 ABI 槽位而非算法 | 最多 5 层（参数平铺） |
-| 外层 | 右预条件 FGMRES(m=10)，按真残差 restart（2026-11-25 起与 CUDA 同构；删除前的 odd-preconditioned BiCGStab + 每 `num_restart` 步一次粗校正已不存在） | 同一 FGMRES 结构 + V-cycle 预条件；另有 GCR/CA-GCR/BiCGStabL 可选模式（`include/lattice_clover_multigrid.h:4755-4769`） |
+| 外层 | 右预条件 FGMRES(m=10)，按真残差 restart（2026-11-25 起与 CUDA 同构；删除前的 odd-preconditioned BiCGStab + 每 `num_restart` 步一次粗校正已不存在）。`_MG_USE_GCR_` 接受 CUDA 的 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)（二者描述的就是这条路径），跨后端消融可两边同写 `params[54]=1`；也接受 `_MG_MODE_CA_GCR_`(8)，对应 `ca_gcr_solve()` 的块 GCR | 同一 FGMRES 结构 + V-cycle 预条件；另有 GCR/CA-GCR/BiCGStabL 可选模式（`include/lattice_clover_multigrid.h:4755-4769`） |
 | 平滑器 | **整 2 次 BiCGStab 迭代**（`:933`、`:951`） | MR/Chebyshev 可选，默认 BiCGStab 系 |
 | 最粗层 | BiCGStab 到收敛，不收敛 throw（`:911-931`） | 单核融合 BiCGStab（cooperative `grid.sync()`），体积阈值 262144 且多 rank 禁用（`include/lattice_clover_multigrid.h:3838-3847`） |
 | 粗层角色 | V-cycle 只作预条件子：`M⁻¹` = 4 步 MR 前平滑 → restrict → 一次 coarse cycle → prolong → 权重 1 加回，无 post-smooth；没有"接受/回滚"决策（阻尼 `{1,0.5,0.25,0.125}` 线搜索已于 2026-11-25 删除） | V-cycle 预条件子 + deflate 一次性初值（`:4795-4844`） |
 | 粗算子 | 33 点 stencil（sitting + 8 近邻 + 24 对角）；宽版按 512-site tile 预解码 32 邻居（`src/lattice_multigrid.cpp:508-708`） | 同样 33 点；setup 用 batched local stencil（逐 coarse 中心、逐 probe 调完整 Wilson 核，`src/multigrid.cu:2576-2818`） |
 | 混合精度 | **拒绝**（`:263-266`） | legacy 支持 float↔double restrict/prolong（`src/multigrid.cu:2107-2130`） |
-| 其它模式 | 显式拒绝 GCR/MR/Chebyshev/W-F-K（`:198-201,1104-1107`） | 全部保留 |
+| 其它模式 | 拒绝 Chebyshev/W-F-K/BiCGStabL/CG（`mg_kupl_rejected_mode_bits()`）；`_MG_MODE_FGMRES_`(1)、`_MG_MODE_MR_SMOOTHER_`(2) 与 `_MG_MODE_CA_GCR_`(8) 接受（FGMRES 与 CA-GCR 互斥） | 全部保留 |
 | null vector | 逆迭代 + 5 次确定性重试 + CGS2（`src/lattice_solver.cpp:822-956`、`src/apply_multigrid.cpp:24-140`） | 随机 → `M M†` 平滑 → 归一化 → CGS2（`src/multigrid.cu:2447-2573`） |
 
 **为什么 KUPL 砍掉一半菜单**：CPU 每次迭代的固定开销（归约、线程唤醒）高，
@@ -262,7 +264,7 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
 | 混合精度 | 无；跨层不一致即 throw | legacy MG 有 mixed restrict/prolong；Strict 拒绝 |
 | 半精度 | 无 | 无 |
 | 数值失败 | 真残差超容差 / Krylov breakdown / 6×6 奇异 → throw | CUDA 错误检查 + 调用方 verify；求解器内不强制真残差 |
-| 枚举保留 | GCR/MR/Chebyshev/W-F-K 等位显式拒绝 | 全部实现 |
+| 枚举保留 | Chebyshev/W-F-K/BiCGStabL/CG 等位显式拒绝；`_MG_MODE_FGMRES_`/`_MG_MODE_MR_SMOOTHER_`/`_MG_MODE_CA_GCR_` 接受 | 全部实现 |
 
 ## 10. 已有一致性证据（跨后端）
 

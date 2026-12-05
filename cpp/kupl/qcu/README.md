@@ -160,10 +160,20 @@ Convergence uses a relative criterion with the numerical floor
 this prevents an impossible fp32 target from being reported as converged.
 
 The CPU MG paths currently require homogeneous c64 or c128 assets. Legacy
-Clover-MG supports the V-cycle and optional one-time deflation; CUDA-only
-mixed-precision, GCR, CA-GCR and BiCGStabL mode bits are rejected rather than
-silently downgraded. LIME/HDF5 I/O and GPU execution remain outside this
-library.
+Clover-MG supports the V-cycle and optional one-time deflation, and its outer
+solver is always right-preconditioned FGMRES(m = 10) with MR smoothing as the
+start of the preconditioner. `_MG_USE_GCR_` (params slot 54) therefore accepts
+the two CUDA bits that name exactly this solver, `_MG_MODE_FGMRES_` (1) and
+`_MG_MODE_MR_SMOOTHER_` (2); both, and 0, select the same code, so a cross-backend
+ablation can set CUDA's params[54] = 1 on either backend. Every other bit is
+rejected rather than silently downgraded: Chebyshev (4), W/F/K cycles
+(16/32/64), BiCGStabL (128), CG (256) and CUDA-only mixed precision. `_MG_MODE_CA_GCR_`
+(8) is the one other accepted bit: `ca_gcr_solve()` is a port of CUDA's
+`run_ca_gcr()` (block GCR with a q x q Gram solve over a 4-direction block). It
+is mutually exclusive with `_MG_MODE_GCR_`, as on CUDA. The
+decision is one function, `mg_kupl_rejected_mode_bits()` in
+`include/kupl/mg_arithmetic.hpp`, pinned by `tests/test_mg_arithmetic.cpp`.
+LIME/HDF5 I/O and GPU execution remain outside this library.
 
 ## Build and test
 

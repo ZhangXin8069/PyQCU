@@ -17,12 +17,162 @@
 // In all three cases the code can be silently reverted and the 497-test suite
 // stays green.  tests/test_mg_arithmetic.cpp is the guard.
 
+#include "kupl/define.h"
 #include "kupl/lattice_complex.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 
 namespace kupl::qcu {
+
+// Which outer solvers this backend can actually run, and what `_MG_USE_GCR_`
+// is allowed to say.
+//
+// Measured on CUDA (AC9R Z100SM, 8^3x16, c128, stout, t-antiperiodic, atol 1e-9,
+// job 74933732; see cpp/cuda/qcu/include/lattice_clover_multigrid.h:5077-5103):
+// the outer Krylov decides whether a V-cycle lowers the iteration count at all.
+// BiCGStab's short recurrence loses the Krylov space whenever the preconditioner
+// moves the residual (107 -> 83, 1.29x), FGMRES' long recurrence keeps it
+// (326 -> 36, 9.06x), CA-GCR is the strongest arm (82 -> 19, 4.32x).
+//
+// KUPL runs both long-recurrence arms: right-preconditioned FGMRES(m = 10) in
+// fgmres_solve(), and the communication-avoiding block GCR in ca_gcr_solve().
+// The preconditioner is shared by both (nu_pre MR smoothing steps, one coarse
+// cycle, prolongation with weight 1), so the CUDA mode bits that describe them
+// select real code here:
+//
+//   _MG_USE_GCR_ == 0                 historical default: FGMRES + MR
+//   kMgModeFgmres        (1)             CUDA's `run_gcr()`: FGMRES(10) outer
+//   kMgModeMrSmoother (2)             CUDA's QUDA-style MR coarse smoother
+//   kMgModeCaGcr      (8)             CUDA's `run_ca_gcr()`: block GCR outer
+//   1 | 2, 2 | 8 ...                  the above, with MR smoothing named too
+//
+// FGMRES and CA-GCR are mutually exclusive, as on CUDA: a word carrying both is
+// refused rather than silently preferring one. The remaining bits name
+// algorithms that are not ported - Chebyshev (4), W/F/K cycles (16/32/64),
+// BiCGStabL (128) - and CUDA's CG bit (256) is deliberately absent from this
+// header because CG cannot solve the Clover Schur complement (S is only
+// gamma5-Hermitian and gamma5 S is indefinite, eig in -1.244..+1.244). Accepting
+// such a bit and silently running something else would make a CUDA-vs-KUPL
+// comparison measure the same arm twice - the exact defect that removed the old
+// in-loop corrector - so they are rejected and the refusal names the bits.
+inline constexpr int kMgKuplAcceptedModeBits =
+    kMgModeFgmres | kMgModeMrSmoother | kMgModeCaGcr;
+
+// Block size of the CA-GCR outer solver. CUDA hard-codes 4 in run_ca_gcr()
+// (lattice_clover_multigrid.h:5891); keeping the same value is what lets the two
+// backends be compared at all. It is named here rather than inlined because it
+// sizes the power basis, the correction block and the Gram matrix together.
+inline constexpr int kMgCaGcrBlockDim = 4;
+
+// Mode bits this backend cannot honour, or 0 when the word is satisfiable.
+// Kept as a free function so tests/test_mg_arithmetic.cpp can pin the accepted
+// set without constructing a hierarchy.
+inline int mg_kupl_rejected_mode_bits(const int mode) {
+  if (mode < 0) {
+    return mode;
+  }
+  int rejected = mode & ~kMgKuplAcceptedModeBits;
+  if ((mode & kMgModeFgmres) != 0 && (mode & kMgModeCaGcr) != 0) {
+    // Same rule as CUDA parse_params(): "FGMRES and CA-GCR outer solvers are
+    // mutually exclusive". Report the two bits as the conflict they are.
+    rejected |= kMgModeFgmres | kMgModeCaGcr;
+  }
+  return rejected;
+}
+
+// Solve one small dense complex system by Gauss elimination with partial
+// (row) pivoting. This is the Gram solve inside the CA-GCR block: the matrix is
+// q x q with q = the block size (4 by default), so a direct method is both
+// faster and easier to bound than any iteration.
+//
+// The pivot floor is 32*epsilon*max|a_ij|, not an absolute epsilon. CUDA's
+// original definition of the same helper used max(1, ||A||_inf), which rejected
+// valid Gram blocks whose norm is far below one, and that is exactly the regime
+// CA-GCR residuals live in.
+//
+// Returns false on a singular, non-finite or non-positive-definite-looking
+// block; the caller then shrinks the block or falls back to FGMRES. It never
+// returns a partially solved vector as if it were a solution.
+template <typename Real>
+bool mg_solve_small_system(const std::vector<Complex<Real>> &matrix,
+                           const std::vector<Complex<Real>> &rhs, int n,
+                           std::vector<Complex<Real>> &solution) {
+  if (n <= 0 || static_cast<int>(matrix.size()) < n * n ||
+      static_cast<int>(rhs.size()) < n) {
+    return false;
+  }
+  std::vector<Complex<Real>> a(matrix.begin(), matrix.begin() + n * n);
+  solution.assign(rhs.begin(), rhs.begin() + n);
+  Real scale = Real(0);
+  for (int index = 0; index < n * n; ++index) {
+    const Real magnitude = std::abs(a[static_cast<std::size_t>(index)]);
+    if (magnitude > scale) {
+      scale = magnitude;
+    }
+  }
+  if (!std::isfinite(static_cast<double>(scale)) || scale <= Real(0)) {
+    return false;
+  }
+  const Real pivot_eps = Real(32) * std::numeric_limits<Real>::epsilon() * scale;
+  for (int column = 0; column < n; ++column) {
+    int pivot = column;
+    Real pivot_abs = std::abs(a[static_cast<std::size_t>(column * n + column)]);
+    for (int row = column + 1; row < n; ++row) {
+      const Real candidate =
+          std::abs(a[static_cast<std::size_t>(row * n + column)]);
+      if (candidate > pivot_abs) {
+        pivot = row;
+        pivot_abs = candidate;
+      }
+    }
+    if (!std::isfinite(static_cast<double>(pivot_abs)) ||
+        pivot_abs <= pivot_eps) {
+      return false;
+    }
+    if (pivot != column) {
+      for (int j = column; j < n; ++j) {
+        std::swap(a[static_cast<std::size_t>(column * n + j)],
+                  a[static_cast<std::size_t>(pivot * n + j)]);
+      }
+      std::swap(solution[static_cast<std::size_t>(column)],
+                solution[static_cast<std::size_t>(pivot)]);
+    }
+    const Complex<Real> diagonal = a[static_cast<std::size_t>(column * n + column)];
+    for (int row = column + 1; row < n; ++row) {
+      const Complex<Real> factor =
+          a[static_cast<std::size_t>(row * n + column)] / diagonal;
+      a[static_cast<std::size_t>(row * n + column)] = Complex<Real>(0);
+      for (int j = column + 1; j < n; ++j) {
+        a[static_cast<std::size_t>(row * n + j)] -=
+            factor * a[static_cast<std::size_t>(column * n + j)];
+      }
+      solution[static_cast<std::size_t>(row)] -=
+          factor * solution[static_cast<std::size_t>(column)];
+    }
+  }
+  for (int row = n - 1; row >= 0; --row) {
+    Complex<Real> value = solution[static_cast<std::size_t>(row)];
+    for (int j = row + 1; j < n; ++j) {
+      value -= a[static_cast<std::size_t>(row * n + j)] *
+               solution[static_cast<std::size_t>(j)];
+    }
+    const Complex<Real> diagonal = a[static_cast<std::size_t>(row * n + row)];
+    if (std::abs(diagonal) <= pivot_eps) {
+      return false;
+    }
+    solution[static_cast<std::size_t>(row)] = value / diagonal;
+    if (!std::isfinite(static_cast<double>(
+            solution[static_cast<std::size_t>(row)].real())) ||
+        !std::isfinite(static_cast<double>(
+            solution[static_cast<std::size_t>(row)].imag()))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // The preconditioner gate: sample one residual estimate per iteration, and after
 // every `kMgGateWindow` samples compare the geometric mean of the contraction

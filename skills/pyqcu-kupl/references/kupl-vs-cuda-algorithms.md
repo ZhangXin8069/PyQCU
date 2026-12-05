@@ -24,9 +24,28 @@
 | 停机 | 双容差 + 循环后**强制真残差** | 递推残差；每 2 迭代检查；真残差由外层 | 在 CPU 上照搬会放宽精度；在 GPU 上照搬会多一次全算 |
 | 初值 | 冷启动置零 | 冷启动随机（seed 23333） | 跨后端比较迭代数时口径不一致 |
 | CG | 正规方程 `A A†`，相对 `0.01*atol` | 直接 Schur CG，绝对 `atol²` | 迭代数不可直接比较 |
-| Legacy MG 菜单 | 外层与 CUDA 同构：右预条件 FGMRES(m=10)，V-cycle 只做预条件（平滑 = 整 2 次 BiCGStab，仅两级以上运行）；阻尼搜索与周期粗修正已于 2026-11-25 删除；拒绝 GCR/CA-GCR/W-F-K/mixed | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、deflate） | 在 CPU 上开额外 Krylov 通常是净负收益 |
+| Legacy MG 菜单 | 外层与 CUDA 同构：右预条件 FGMRES(m=10)，V-cycle 只做预条件（平滑 = 整 2 次 BiCGStab，仅两级以上运行）；阻尼搜索与周期粗修正已于 2026-11-25 删除。`_MG_USE_GCR_` **接受** `_MG_MODE_FGMRES_`(1)、`_MG_MODE_MR_SMOOTHER_`(2) 与 `_MG_MODE_CA_GCR_`(8)（前两位描述的就是这条路径；第 8 位走块 GCR `ca_gcr_solve()`，与 FGMRES 互斥）；仍拒绝 Chebyshev/W-F-K/BiCGStabL/CG/mixed | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、deflate） | 在 CPU 上开额外 Krylov 通常是净负收益；但**同算法**的 CUDA 位必须能透传，否则跨后端消融无法表达 |
 | Strict halo | 阻塞 `MPI_Sendrecv` | 非阻塞 + event 解耦 | 在 CPU 上用 event 模型没有对应物；在 GPU 上改阻塞会丢重叠 |
 | Gauss gauge | 确定性**正态**（mix64+Box-Muller） | `curand_uniform` **均匀** | 同 seed 不同场；跨后端先统一生成方式 |
+
+### 2.1 为什么外层 Krylov 的模式位必须能透传（2026-12-06）
+
+CUDA 侧 2×3 消融（`8³×16`、c128、stout、t 反周期、`atol=1e-9`，作业 74933732）
+确立的结论是：**MG 能否降低外层迭代数取决于外层是不是长递推 Krylov**——
+BiCGStab 107→83（1.29×），FGMRES 326→36（9.06×），CA-GCR 82→19（4.32×）。
+同一结论在 KUPL 上的对照（`8³×16`、c128、随机 SU(3)、`atol=1e-9`、odd-Schur）：
+
+| 外层 | 迭代（level0） | 独立真残差 |
+|---|---:|---:|
+| fine-only BiCGStab（levels=1，C++ parity-Schur） | 10 | 2.47e-11 |
+| MG，`params[54]=0` | 5 | 6.25e-11 |
+| MG，`params[54]=_MG_MODE_FGMRES_`(1) | 5 | 6.25e-11 |
+
+KUPL 只有一个外层的**实现**（FGMRES(10)+MR），所以两列的迭代数相同、解相对差
+`1.5e-16`；有意义的对照是 fine-only 10 → MG 5。正因为如此，`params[54]` 必须
+**接受** 描述这条路径的两个 CUDA 位，否则连“两边跑同一个外层”都无法用共享协议
+表达。验收脚本经 ctypes 驱动 libqcu.so，计算全在 C++ 内核内；拒绝路径
+（`_MG_MODE_CA_GCR_`）实测仍以 `mode bits=8` 终止调用。
 
 ## 3. 内核路径门限（调参前先查）
 

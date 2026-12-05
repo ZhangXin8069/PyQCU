@@ -2855,7 +2855,7 @@ template <typename T> struct LatticeCloverMultigrid {
   // ==================================================================
   void parse_params() {
     solver_mode = set_ptr->host_params[_MG_USE_GCR_];
-    const int known_modes = _MG_MODE_GCR_ | _MG_MODE_MR_SMOOTHER_ |
+    const int known_modes = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ |
                             _MG_MODE_CHEBYSHEV_ | _MG_MODE_CA_GCR_ |
                             _MG_MODE_CYCLE_MASK_ | _MG_MODE_BICGSTABL_ |
                             _MG_MODE_CG_;
@@ -2871,12 +2871,12 @@ template <typename T> struct LatticeCloverMultigrid {
       throw std::invalid_argument(
           "Clover Multigrid: MR and Chebyshev smoothers are mutually exclusive");
     }
-    if ((solver_mode & _MG_MODE_GCR_) && (solver_mode & _MG_MODE_CA_GCR_)) {
+    if ((solver_mode & _MG_MODE_FGMRES_) && (solver_mode & _MG_MODE_CA_GCR_)) {
       throw std::invalid_argument(
           "Clover Multigrid: FGMRES and CA-GCR outer solvers are mutually exclusive");
     }
     if (use_bicgstab_l &&
-        ((solver_mode & _MG_MODE_GCR_) || (solver_mode & _MG_MODE_CA_GCR_))) {
+        ((solver_mode & _MG_MODE_FGMRES_) || (solver_mode & _MG_MODE_CA_GCR_))) {
       throw std::invalid_argument(
           "Clover Multigrid: BiCGStabL and FGMRES/CA-GCR outer solvers are mutually exclusive");
     }
@@ -4356,7 +4356,7 @@ template <typename T> struct LatticeCloverMultigrid {
           "PYQCU::SOLVER::MULTIGRID::\n _MG_MODE_CG_ is not supported: the "
           "Clover Schur complement is gamma5-Hermitian but INDEFINITE "
           "(eig(g5 S) in [-1.244, +1.244]), so CG cannot converge. "
-          "Use _MG_MODE_GCR_ (FGMRES) or _MG_MODE_CA_GCR_ instead. "
+          "Use _MG_MODE_FGMRES_ (FGMRES) or _MG_MODE_CA_GCR_ instead. "
           "The solve is being skipped; the output holds the initial guess.",
           rank, true);
     }
@@ -4567,7 +4567,7 @@ template <typename T> struct LatticeCloverMultigrid {
   // is structural, not a bug: BiCGStab's short recurrence has to reset its
   // Krylov space every time the preconditioner moves the residual, so most
   // of the correction is spent re-building directions it already had.
-  // Use _MG_MODE_GCR_ or _MG_MODE_CA_GCR_ when the goal is fewer iterations.
+  // Use _MG_MODE_FGMRES_ or _MG_MODE_CA_GCR_ when the goal is fewer iterations.
   void run_bicgstab_l() {
     auto t0 = std::chrono::high_resolution_clock::now();
     auto &st = levels[0];
@@ -5102,7 +5102,7 @@ template <typename T> struct LatticeCloverMultigrid {
     // MG algorithm being useless.
     // ------------------------------------------------------------------
     if ((solver_mode & _MG_MODE_CA_GCR_) != 0) { run_ca_gcr(); return; }
-    if ((solver_mode & _MG_MODE_GCR_) != 0) { run_gcr(); return; }
+    if ((solver_mode & _MG_MODE_FGMRES_) != 0) { run_gcr(); return; }
     if ((solver_mode & _MG_MODE_BICGSTABL_) != 0) {
       run_bicgstab_l();
       return;
@@ -5659,9 +5659,12 @@ template <typename T> struct LatticeCloverMultigrid {
   //   a) 无平滑 → 高频误差全留给外层 FGMRES, ρ≈0.5+ 无加速;
   //   b) 粗 RHS < 1e-4 时 v_cycle 跳过解 → 返回零向量 → Arnoldi 崩溃
   //      (实测 dev84 GCR 轮: 1100 iters 残差卡在 0.77)。
-  //   平滑器选固定步数 CG: Schur 补 S = D_oo − κ²H_oe D_ee⁻¹ H_eo 是
-  //   Hermitian 正定 (D_ee⁻†=D_ee⁻¹, H_oe†=H_eo), CG 等效 Chebyshev,
-  //   每步恰 1 次 matvec、无收敛分支 (quda smoother_tol/Nsteps 语义)。
+  //   平滑器选固定步数 CG。注意: 这里用 CG 只在"固定步数、不做收敛判断"
+  //   的意义上成立 (quda smoother_tol/Nsteps 语义, 每步恰 1 次 matvec) ——
+  //   **不能**据此认为 S 正定。稠密谱实测 (2×2×2×4, odd 192 维, 2026-12-05):
+  //   S 只是 γ5-Hermitian, γ5S Hermitian 但不定 (eig 跨 −1.244..+1.244),
+  //   有限步 CG 因此是被外层 Krylov 吸收的近似平滑步, 不是收敛迭代。
+  //   想让 CG 真正收敛到 S 的解是错的, 见 _MG_MODE_CG_ 的 fail-closed。
   //   复用 levels[0] 的 BiCGStab 空闲缓冲 rt0(r_s)/p0(p_s)/device_vec1(Ap_s)
   //   —— GCR 模式下 run() 主循环不在运行, 无冲突。
   // ==================================================================

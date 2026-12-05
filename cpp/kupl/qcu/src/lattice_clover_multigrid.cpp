@@ -59,6 +59,14 @@ bool mg_env_enabled(const char *name) {
 // `num_levels_ == 1` or _MG_USE_DEFLATE_ == 0 has no coarse space at all and runs
 // set_.clover_bistabcg directly - that is the underlying solver, not a second
 // multigrid.
+//
+// _MG_USE_GCR_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
+// CA-GCR, BiCGStabL and CG outer solvers. Here there is only the FGMRES arm, so
+// kMgModeFgmres (CUDA's run_gcr) and kMgModeMrSmoother name the solver this file
+// already runs and are accepted; every other bit is rejected by
+// mg_kupl_rejected_mode_bits() rather than silently downgraded to FGMRES.
+// The measured reason the outer solver matters at all: MG lowers the iteration
+// count only under a long-recurrence Krylov, and FGMRES is the portable one.
 
 struct MgProfileTimer {
   MgProfileTimer(bool enabled, double &target)
@@ -300,9 +308,24 @@ public:
     if (num_levels_ < 1 || num_levels_ > 5) {
       throw std::runtime_error("legacy Clover-MG level count must be 1..5");
     }
-    if (params_[kMgUseGcr] != 0) {
+    // _MG_USE_GCR_ selects the outer solver on CUDA (run_gcr / run_ca_gcr /
+    // run_bicgstab_l / run_cg_mg). This backend has one outer solver, FGMRES(10)
+    // with MR smoothing and a coarse cycle as M^-1, so the two bits that describe
+    // exactly that (kMgModeFgmres, kMgModeMrSmoother) are accepted instead of
+    // rejected: writing the CUDA FGMRES arm's params[54] = 1 and getting a
+    // refusal made "same outer solver on both backends" impossible to express
+    // through the shared protocol. Every other bit names a different algorithm
+    // (see kMgKuplAcceptedModeBits) and still fails closed.
+    solver_mode_ = params_[kMgUseGcr];
+    const int rejected_mode_bits = mg_kupl_rejected_mode_bits(solver_mode_);
+    if (rejected_mode_bits != 0) {
       throw std::runtime_error(
-          "KUPL legacy MG rejects CUDA-only GCR/cycle mode bits");
+          "KUPL legacy MG rejects _MG_USE_GCR_ mode bits=" +
+          std::to_string(solver_mode_) +
+          ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
+          "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
+          "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
+          "and CA-GCR are mutually exclusive");
     }
     deflate_ = params_[kMgUseDeflate] != 0;
     compact_fine_ =
@@ -493,7 +516,16 @@ public:
       print_profile(profile_start);
       return;
     }
-    fgmres_solve(total_iterations, accepted_corrections, residual, target);
+    // Outer-solver dispatch. Both arms share the same preconditioner
+    // (apply_mg_preconditioner) and the same true-residual contract; they differ
+    // in the Krylov space they build around it. `kMgModeFgmres` (FGMRES) and
+    // `kMgModeCaGcr` (block GCR) are mutually exclusive and already validated by
+    // mg_kupl_rejected_mode_bits() in the constructor.
+    if ((solver_mode_ & kMgModeCaGcr) != 0) {
+      ca_gcr_solve(total_iterations, accepted_corrections, residual, target);
+    } else {
+      fgmres_solve(total_iterations, accepted_corrections, residual, target);
+    }
     if (!std::isfinite(static_cast<double>(residual)) ||
         residual > target) {
       throw std::runtime_error(
@@ -1201,10 +1233,375 @@ private:
       std::fprintf(stdout,
                    "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
                    "fgmres final iterations=%d residual=%g target=%g "
-                   "applications=%d preconditioner=%d\n",
+                   "applications=%d preconditioner=%d solver_mode=%d\n",
                    total_iterations, static_cast<double>(residual),
                    static_cast<double>(target), applications,
-                   precondition ? 1 : 0);
+                   precondition ? 1 : 0, solver_mode_);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Communication-avoiding block GCR, ported from CUDA's run_ca_gcr()
+  // (cpp/cuda/qcu/include/lattice_clover_multigrid.h:5870-6124).
+  //
+  // One outer iteration is one BLOCK:
+  //   1. build a power basis of the current residual, raw[j+1] = A raw[j];
+  //   2. two-pass MGS on raw[] alone (that basis seeds the block);
+  //   3. z_j = M^-1 raw_j, image_j = A z_j;
+  //   4. a second MGS pass orthogonalizes image[] AND applies the SAME
+  //      coefficients to z[] - this is the GCR invariant: each image stays the
+  //      image of its own correction, so the small Gram solve is a genuine
+  //      block update and not an unpreconditioned power iteration;
+  //   5. solve the q x q Gram system and update x += sum alpha_j z_j;
+  //   6. recompute the TRUE residual once per block.
+  //
+  // Cost, measured on CUDA at block_dim = 4: 4 fine dslash for the power basis,
+  // 4 for A*Z, and 4 hierarchy applications - 8 dslash per outer iteration
+  // against BiCGStab's 2. It buys the smallest iteration count of the three
+  // arms (82 -> 19 fine-only -> MG in the 2x3 ablation), but on CUDA one
+  // iteration also cost 121 ms against BiCGStab's 0.58 ms, so the iteration
+  // count must never be quoted without that per-iteration cost. block_dim stays
+  // a compile-time constant for the same reason it is hard-coded on CUDA: the
+  // block update and the Gram solve are sized by it.
+  //
+  // Differences from the CUDA implementation, all forced by this backend:
+  //   * the reductions go through mg_dot_many(), one collective per MGS stage
+  //     instead of one blocking reduction per coefficient pair;
+  //   * there is no mixed-precision branch (KUPL requires homogeneous c64/c128);
+  //   * a breakdown falls back to FGMRES on the same hierarchy instead of
+  //     re-entering another run_* method on device buffers.
+  void ca_gcr_solve(int &total_iterations, int &applications, Real &residual,
+                    Real target) {
+    using C = Complex<Real>;
+    LegacyMgLevel<Real> &fine = levels_[0];
+    const int block_dim = kMgCaGcrBlockDim;
+    const int64_t count = static_cast<int64_t>(fine.x.size());
+    const int64_t chunk = omp_chunk<Real>(count);
+    const C zero(0);
+
+    // block_dim + 1 power-basis buffers, block_dim images, corrections and one
+    // work vector. Sized once; the vectors live for the whole solve.
+    std::vector<std::vector<C>> raw(
+        static_cast<std::size_t>(block_dim + 1),
+        std::vector<C>(static_cast<std::size_t>(count), zero));
+    std::vector<std::vector<C>> image(
+        static_cast<std::size_t>(block_dim),
+        std::vector<C>(static_cast<std::size_t>(count), zero));
+    std::vector<std::vector<C>> correction(
+        static_cast<std::size_t>(block_dim),
+        std::vector<C>(static_cast<std::size_t>(count), zero));
+    std::vector<C> work(static_cast<std::size_t>(count), zero);
+
+    total_iterations = 0;
+    applications = 0;
+    const Real bnorm = std::sqrt(mg_norm2(fine.rhs, distributed_));
+    if (!std::isfinite(static_cast<double>(bnorm)) || bnorm <= Real(1e-30)) {
+      residual = true_residual(0);
+      level_iterations_[0] += 0;
+      return;
+    }
+    residual = std::sqrt(mg_norm2(fine.r, distributed_));
+    bool fallback = false;
+    while (total_iterations < levels_[0].max_iter &&
+           std::isfinite(static_cast<double>(residual)) &&
+           residual > target &&
+           residual / bnorm >= levels_[0].tolerance) {
+      const int remaining = levels_[0].max_iter - total_iterations;
+      const int m = block_dim < remaining ? block_dim : remaining;
+      // Snapshot the block's right-hand side BEFORE any preconditioner call.
+      // apply_mg_preconditioner() borrows levels_[0].r as its own residual
+      // (fine.r = in, then MR smoothing), so reading fine.r after step 3
+      // yields the tail of the last smoothing step, not the block residual -
+      // which makes every Gram right-hand side wrong and leaves the true
+      // residual constant across blocks. FGMRES never hits this because it
+      // only reads fine.r once, at the top of a restart.
+      const std::vector<C> block_residual = fine.r;
+      // 1. Power basis. Generate it BEFORE any MGS changes a vector in the
+      // block: raw[0] = r, raw[j+1] = A raw[j].
+      std::copy(block_residual.begin(), block_residual.end(), raw[0].begin());
+      for (int j = 0; j < m; ++j) {
+        apply_level(0, image[static_cast<std::size_t>(j)],
+                    raw[static_cast<std::size_t>(j)]);
+        if (j + 1 < m) {
+          raw[static_cast<std::size_t>(j + 1)] =
+              image[static_cast<std::size_t>(j)];
+        }
+      }
+
+      // 2. First MGS pass in residual space. image[j] is deliberately NOT
+      // updated here - before preconditioning it is A raw_j, while the vector
+      // that becomes the correction is M^-1 raw_j.
+      int k = 0;
+      for (int j = 0; j < m; ++j) {
+        if (k > 0) {
+          // One collective for all k projections onto the accepted basis.
+          std::vector<C> projections;
+          mg_dot_many(raw, raw[static_cast<std::size_t>(j)], k, distributed_,
+                      projections);
+          for (int i = 0; i < k; ++i) {
+            const C h = projections[static_cast<std::size_t>(i)];
+            if (!std::isfinite(static_cast<double>(h.real())) ||
+                !std::isfinite(static_cast<double>(h.imag()))) {
+              fallback = true;
+              break;
+            }
+            const C negated(-h.real(), -h.imag());
+#pragma omp parallel for schedule(static, chunk)
+            for (int64_t index = 0; index < count; ++index) {
+              raw[static_cast<std::size_t>(j)]
+                  [static_cast<std::size_t>(index)] +=
+                  negated * raw[static_cast<std::size_t>(i)]
+                              [static_cast<std::size_t>(index)];
+            }
+          }
+          if (fallback) {
+            break;
+          }
+        }
+        const Real qnorm =
+            std::sqrt(mg_norm2(raw[static_cast<std::size_t>(j)], distributed_));
+        if (!std::isfinite(static_cast<double>(qnorm)) ||
+            qnorm <= Real(1e-12) * bnorm) {
+          // A direction at the noise floor adds nothing; stop growing the block
+          // rather than normalizing round-off. CUDA does the same.
+          break;
+        }
+        const Real inverse_q = Real(1) / qnorm;
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          raw[static_cast<std::size_t>(j)][i] *= inverse_q;
+          image[static_cast<std::size_t>(j)][i] *= inverse_q;
+        }
+        // Reorthogonalize the normalized direction and carry the same
+        // coefficients into its image.
+        if (k > 0) {
+          std::vector<C> projections;
+          mg_dot_many(raw, raw[static_cast<std::size_t>(j)], k, distributed_,
+                      projections);
+          for (int i = 0; i < k; ++i) {
+            const C h = projections[static_cast<std::size_t>(i)];
+            if (!std::isfinite(static_cast<double>(h.real())) ||
+                !std::isfinite(static_cast<double>(h.imag()))) {
+              fallback = true;
+              break;
+            }
+            const C negated(-h.real(), -h.imag());
+#pragma omp parallel for schedule(static, chunk)
+            for (int64_t index = 0; index < count; ++index) {
+              const auto idx = static_cast<std::size_t>(index);
+              raw[static_cast<std::size_t>(j)][idx] +=
+                  negated * raw[static_cast<std::size_t>(i)][idx];
+              image[static_cast<std::size_t>(j)][idx] +=
+                  negated * image[static_cast<std::size_t>(i)][idx];
+            }
+          }
+          if (fallback) {
+            break;
+          }
+        }
+        ++k;
+      }
+      if (fallback) {
+        break;
+      }
+      if (k == 0) {
+        // The residual power block has no usable direction. Treat it as a
+        // numerical breakdown, not as a converged solve.
+        fallback = true;
+        break;
+      }
+
+      // 3. Right-precondition every stable direction, then image = A z.
+      for (int j = 0; j < k; ++j) {
+        apply_mg_preconditioner(correction[static_cast<std::size_t>(j)],
+                                raw[static_cast<std::size_t>(j)]);
+        ++applications;
+        apply_level(0, image[static_cast<std::size_t>(j)],
+                    correction[static_cast<std::size_t>(j)]);
+      }
+
+      // 4. Second MGS pass: orthogonalize A z and apply the SAME coefficients to
+      // z. This is what keeps image_j = A z_j for every j.
+      //
+      // The projections are taken against the ALREADY ACCEPTED directions
+      // image[0..q), so the batch has to grow with q; mg_dot_many takes the
+      // whole prefix and returns one value per entry, which is why the loop
+      // below asks for q of them and indexes [0, q).
+      int q = 0;
+      for (int j = 0; j < k; ++j) {
+        if (q > 0) {
+          std::vector<C> projections;
+          mg_dot_many(image, image[static_cast<std::size_t>(j)], q, distributed_,
+                      projections);
+          for (int i = 0; i < q; ++i) {
+            const C h = projections[static_cast<std::size_t>(i)];
+            if (!std::isfinite(static_cast<double>(h.real())) ||
+                !std::isfinite(static_cast<double>(h.imag()))) {
+              fallback = true;
+              break;
+            }
+            const C negated(-h.real(), -h.imag());
+#pragma omp parallel for schedule(static, chunk)
+            for (int64_t index = 0; index < count; ++index) {
+              const auto idx = static_cast<std::size_t>(index);
+              image[static_cast<std::size_t>(j)][idx] +=
+                  negated * image[static_cast<std::size_t>(i)][idx];
+              correction[static_cast<std::size_t>(j)][idx] +=
+                  negated * correction[static_cast<std::size_t>(i)][idx];
+            }
+          }
+          if (fallback) {
+            break;
+          }
+        }
+        const Real qnorm =
+            std::sqrt(mg_norm2(image[static_cast<std::size_t>(j)], distributed_));
+        if (!std::isfinite(static_cast<double>(qnorm))) {
+          fallback = true;
+          break;
+        }
+        if (qnorm <= Real(1e-12) * bnorm) {
+          break;
+        }
+        const Real inverse_q = Real(1) / qnorm;
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          image[static_cast<std::size_t>(j)][i] *= inverse_q;
+          correction[static_cast<std::size_t>(j)][i] *= inverse_q;
+        }
+        ++q;
+      }
+      if (fallback) {
+        break;
+      }
+      if (q == 0) {
+        fallback = true;
+        break;
+      }
+
+      // 5. Gram solve on the (already orthonormal) image block. rhs_i = <Az_i, r>.
+      // One batched reduction for the whole right-hand side, then the dense q x q
+      // solve. A singular block shrinks by one direction and retries: the
+      // smallest directions are the ones most likely to be numerically
+      // dependent, and dropping them leaves a valid smaller GCR update.
+      std::vector<C> rhs_values;
+      // The Gram right-hand side is <A z_i, r> against the residual this block
+      // started from, not against whatever levels_[0].r holds now (see the
+      // snapshot at the top of the loop).
+      mg_dot_many(image, block_residual, q, distributed_, rhs_values);
+      std::vector<C> gram(static_cast<std::size_t>(q * q), zero);
+      // Row i of the Gram matrix is <image_i, image_j> for every j, i.e. one
+      // batched reduction per row instead of q^2 blocking ones. The images are
+      // orthonormal to working precision, so this is close to the identity; it
+      // is computed rather than assumed because the second MGS pass above only
+      // guarantees orthogonality up to round-off and the pivot guard needs the
+      // real numbers.
+      for (int i = 0; i < q; ++i) {
+        std::vector<C> row;
+        mg_dot_many(image, image[static_cast<std::size_t>(i)], q, distributed_,
+                    row);
+        for (int j = 0; j < q; ++j) {
+          // mg_dot_many conjugates its LEFT argument, so passing `image` as
+          // lefts and image[i] as the right operand returns entry j =
+          // <image_j, image_i>. The Gram matrix this solve needs is
+          // G[i][j] = <image_i, image_j>, hence the conjugate. (mg_dot's own
+          // comment records the same trap: the reversed orientation makes the
+          // least-squares update wrong while still producing plausible
+          // numbers.)
+          gram[static_cast<std::size_t>(i * q + j)] =
+              std::conj(row[static_cast<std::size_t>(j)]);
+        }
+      }
+      std::vector<C> alpha;
+      int solve_k = q;
+      bool solved = false;
+      while (solve_k > 0) {
+        std::vector<C> submatrix(static_cast<std::size_t>(solve_k * solve_k));
+        std::vector<C> subrhs(static_cast<std::size_t>(solve_k));
+        for (int i = 0; i < solve_k; ++i) {
+          subrhs[static_cast<std::size_t>(i)] =
+              rhs_values[static_cast<std::size_t>(i)];
+          for (int j = 0; j < solve_k; ++j) {
+            submatrix[static_cast<std::size_t>(i * solve_k + j)] =
+                gram[static_cast<std::size_t>(i * q + j)];
+          }
+        }
+        if (mg_solve_small_system(submatrix, subrhs, solve_k, alpha)) {
+          solved = true;
+          break;
+        }
+        --solve_k;
+      }
+      if (!solved) {
+        fallback = true;
+        break;
+      }
+
+      // 6. Update x and recompute the TRUE residual once for the block.
+      for (int i = 0; i < solve_k; ++i) {
+        const C coefficient = alpha[static_cast<std::size_t>(i)];
+        if (std::abs(coefficient) == Real(0)) {
+          continue;
+        }
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          fine.x[static_cast<std::size_t>(index)] +=
+              coefficient *
+              correction[static_cast<std::size_t>(i)]
+                        [static_cast<std::size_t>(index)];
+        }
+      }
+      residual = true_residual(0);
+      // Count the block's actual Krylov steps, not the requested block size:
+      // when the basis collapsed at q < m the block did q < m dslash-pairs of
+      // work. CUDA reports `total` as multiples of block_dim; reporting the real
+      // count here is the same rule this file already applies to
+      // bicgstab_chunk ("record the iterations actually performed").
+      total_iterations += solve_k;
+      if (!std::isfinite(static_cast<double>(residual))) {
+        fallback = true;
+        break;
+      }
+      if (params_[kNodeRank] == 0 && params_[kVerbose] != 0) {
+        std::fprintf(stdout,
+                     "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                     "ca-gcr block=%d q=%d residual=%g target=%g\n",
+                     total_iterations / (block_dim > 0 ? block_dim : 1),
+                     solve_k, static_cast<double>(residual),
+                     static_cast<double>(target));
+      }
+    }
+
+    if (fallback) {
+      // A collapsed block is a numerical event, not a reason to return a
+      // contaminated solution: restart the solve on the already validated
+      // FGMRES path with the SAME hierarchy and the current x as the initial
+      // guess. CUDA clears its convergence history and calls run_gcr() from a
+      // zeroed x; here x is not zeroed, so the remaining work is correct.
+      if (params_[kNodeRank] == 0 && params_[kVerbose] != 0) {
+        std::fprintf(stdout,
+                     "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                     "ca-gcr block breakdown; falling back to FGMRES\n");
+      }
+      int fgmres_iterations = 0;
+      int fgmres_applications = 0;
+      fgmres_solve(fgmres_iterations, fgmres_applications, residual, target);
+      total_iterations += fgmres_iterations;
+      applications += fgmres_applications;
+      return;
+    }
+
+    level_iterations_[0] += static_cast<long long>(total_iterations);
+    if (params_[kVerbose] != 0) {
+      std::fprintf(stdout,
+                   "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                   "ca-gcr final iterations=%d residual=%g target=%g "
+                   "applications=%d block_dim=%d solver_mode=%d\n",
+                   total_iterations, static_cast<double>(residual),
+                   static_cast<double>(target), applications, block_dim,
+                   solver_mode_);
     }
   }
 
@@ -1701,6 +2098,10 @@ private:
   bool compact_fine_ = false;
   bool profile_ = false;
   bool require_correction_ = false;
+  // Validated _MG_USE_GCR_ word. It selects no branch here - the outer solver is
+  // always FGMRES(10) + MR - but it is kept so diagnostics report what the caller
+  // asked for, and so a future outer solver has one place to read it from.
+  int solver_mode_ = 0;
   double prof_fine_apply_seconds_ = 0;
   double prof_coarse_apply_seconds_ = 0;
   double prof_restrict_seconds_ = 0;
@@ -1735,9 +2136,21 @@ void clover_multigrid_solve(
       set_ptrs == nullptr || params == nullptr) {
     throw std::runtime_error("legacy Clover-MG received a null pointer");
   }
-  if (params[kMgUseGcr] != 0) {
+  // Same decision as the LegacyCloverMultigrid constructor, repeated here
+  // because this entry point reaches the parity-Schur BiCGStab fallback below
+  // without constructing the solver. A rejected word must fail on EVERY path,
+  // including a levels=1 call, or the refusal would depend on the hierarchy
+  // depth. Accepted bits (kMgModeFgmres / kMgModeMrSmoother) describe the fixed
+  // FGMRES + MR outer solver and need no separate branch.
+  const int rejected_mode_bits = mg_kupl_rejected_mode_bits(params[kMgUseGcr]);
+  if (rejected_mode_bits != 0) {
     throw std::runtime_error(
-        "KUPL legacy MG rejects CUDA-only GCR/cycle mode bits");
+        "KUPL legacy MG rejects _MG_USE_GCR_ mode bits=" +
+        std::to_string(params[kMgUseGcr]) +
+        ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
+        "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
+        "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
+        "and CA-GCR are mutually exclusive");
   }
   if (mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION") &&
       (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0)) {

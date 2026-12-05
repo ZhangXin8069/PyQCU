@@ -98,7 +98,7 @@ _SET_PTRS_STRICT_ONSITE_PAIR_ = 3
 _SET_PTRS_STRICT_HIERARCHY_ = 80
 # _MG_USE_GCR_ is a backwards-compatible mode bit mask.  Keep these values
 # synchronized with cpp/cuda/qcu/include/define.h; the params ABI stays 58.
-_MG_MODE_GCR_ = 1
+_MG_MODE_FGMRES_ = 1
 _MG_MODE_MR_SMOOTHER_ = 2
 # Alternative coarse smoothers / outer solver.
 _MG_MODE_CHEBYSHEV_ = 4
@@ -108,10 +108,19 @@ _MG_MODE_W_CYCLE_ = 16
 _MG_MODE_F_CYCLE_ = 32
 _MG_MODE_K_CYCLE_ = 64
 _MG_MODE_BICGSTABL_ = 128
-#: CG outer solver with multigrid preconditioning (QUDA's default pairing).
-#: CG needs no Krylov reset when the preconditioner changes, which is what
-#: makes periodic coarse corrections pay off (measured: QUDA 28 it vs our
-#: BiCGStab 72-93 on the same lattice).
+#: CG outer solver with multigrid preconditioning.  **UNSUPPORTED, fail-closed.**
+#: The Clover Schur complement is only gamma5-Hermitian (S^dag = g5 S g5), and
+#: ``g5 S`` is Hermitian but INDEFINITE: dense diagonalisation on 2x2x2x4
+#: (odd vector 192-dimensional) gives eig(g5 S) in [-1.244, +1.244].  CG needs
+#: a positive-definite operator, so <p, A p> changes sign and the recurrence
+#: diverges.  ``run_cg_mg`` in lattice_clover_multigrid.h logs the reason and
+#: skips the solve; nothing on the Python side may re-enable it.
+#:
+#: Use _MG_MODE_FGMRES_ (FGMRES) or _MG_MODE_CA_GCR_ instead.  Measured 2x3
+#: ablation (8^3x16, c128, stout, t-antiperiodic, atol 1e-9, job 74933732):
+#: fine-only -> MG iteration counts are 107 -> 83 for BiCGStab, 326 -> 36 for
+#: FGMRES and 82 -> 19 for CA-GCR.  The outer Krylov's recurrence length, not
+#: the hierarchy, decides whether MG reduces the iteration count.
 _MG_MODE_CG_ = 256
 _MG_MODE_CYCLE_MASK_ = _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_
 _PARAMS_SIZE_ = 58

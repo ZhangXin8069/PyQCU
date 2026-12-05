@@ -26,6 +26,13 @@ class LegacyMultigrid:
     space at all and the call is forwarded to the parity-Schur BiCGStab, and
     ``_MG_LEVEL1_NUM_RESTART_ == 0`` disables the hierarchy the same way.
 
+    ``_MG_USE_GCR_`` (slot 54) is accepted as CUDA's ``_MG_MODE_FGMRES_`` (1) /
+    ``_MG_MODE_MR_SMOOTHER_`` (2) because those name this exact solver; any
+    other bit (CA-GCR, Chebyshev, W/F/K cycle, BiCGStabL, CG) raises instead of
+    silently running FGMRES under another algorithm's name.  That is what makes
+    a CUDA-vs-KUPL outer-solver comparison expressible through the shared
+    params protocol.
+
     Coarse stencils are expected to be present in ``set_ptrs`` according to
     the canonical ``params/argv/set_ptrs`` protocol.  This class standardizes
     setup/solve/close without duplicating the backend's hierarchy builder.

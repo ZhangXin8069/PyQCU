@@ -132,7 +132,7 @@ namespace qcu {
 // that write 0/1 retain their original semantics; the additional algorithms
 // deliberately live in the unused high bits so the params[58] ABI remains
 // unchanged.
-#define _MG_MODE_GCR_ 1
+#define _MG_MODE_FGMRES_ 1
 #define _MG_MODE_MR_SMOOTHER_ 2
 #define _MG_MODE_CHEBYSHEV_ 4
 #define _MG_MODE_CA_GCR_ 8
@@ -140,7 +140,13 @@ namespace qcu {
 #define _MG_MODE_F_CYCLE_ 32
 #define _MG_MODE_K_CYCLE_ 64
 #define _MG_MODE_BICGSTABL_ 128
-/* CG outer solver with MG preconditioning; see pyqcu/cuda/define.py. */
+/* CG outer solver with MG preconditioning.  UNSUPPORTED, fail-closed: the
+ * Clover Schur complement is only gamma5-Hermitian and gamma5*S is Hermitian
+ * but INDEFINITE (eig(gamma5 S) measured in [-1.2437, +1.2441]), so CG's
+ * <p, A p> changes sign and the recurrence diverges.  run_cg_mg() logs the
+ * reason and skips the solve.  Use _MG_MODE_FGMRES_ (FGMRES) or
+ * _MG_MODE_CA_GCR_; see pyqcu/cuda/define.py and
+ * skills/pyqcu-cpp-qcu/SKILL.md for the 2x3 fine-only-vs-MG ablation. */
 #define _MG_MODE_CG_ 256
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 #define _PARAMS_SIZE_ 58

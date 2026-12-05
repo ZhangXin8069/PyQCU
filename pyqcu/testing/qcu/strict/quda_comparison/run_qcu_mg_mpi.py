@@ -187,7 +187,7 @@ def main():
     p[define._MG_LEVEL1_NUM_RESTART_] = args.restart
     mode = 0
     if selected == "gcr":
-        mode |= define._MG_MODE_GCR_
+        mode |= define._MG_MODE_FGMRES_
     elif selected == "bicgstab-l":
         mode |= define._MG_MODE_BICGSTABL_
     elif selected == "ca-gcr":

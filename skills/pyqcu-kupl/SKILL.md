@@ -185,8 +185,11 @@ identity 不一致时才重建。
 - 求解器是双容差 + 强制真残差；冷启动置零。CUDA 冷启动随机、递推残差停机，
   迭代数口径不可直接比较。
 - Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
-  2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。仍显式拒绝 GCR/CA-GCR/W-F-K/
-  混合精度；不要因为 CUDA 有就默认在 CPU 上开。
+  2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
+- **`_MG_USE_GCR_`(54) 接受 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)**，
+  其余位仍显式拒绝：见
+  [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
+  不要因为 CUDA 有位就默认在 CPU 上开。
 - `half_sites` 跌破 65536 时 block SIMD 自动关闭；固定全局格点增加 rank 会触发，
   是多 rank 性能断崖的候选机制之一。调参必须同时记录
   `half_sites`/`grid`/`local[3]`/命中内核。
@@ -455,8 +458,10 @@ MPI 使用 `--map-by ppr:P:numa` 与 `--bind-to none`；`dsub` 资源参数写�
 supplied Clover dslash、Clover Schur prepare/reconstruct、Clover BiStabCG、
 3D Laplacian、Gaussian gauge、legacy 递归 Clover-MG/verify（2026-11-25 起外层为
 右预条件 FGMRES(m=10)）、strict coarse/MATPC/R-P、持久 V-cycle 与右预条件 FGMRES。
-当前限制为同精度 c64/c128；CUDA 专用 mixed-precision、GCR/CA-GCR/BiCGStabL 模式
-必须显式拒绝，不得静默降级。LIME/HDF5 I/O 与 GPU 执行仍不属于 KUPL。
+当前限制为同精度 c64/c128；CUDA 专用 mixed-precision 与 Chebyshev/W-F-K/
+BiCGStabL/CG 模式必须显式拒绝，不得静默降级（`_MG_MODE_FGMRES_` 与
+`_MG_MODE_MR_SMOOTHER_` 是例外：它们描述的就是现有 FGMRES+MR，见上文）。
+LIME/HDF5 I/O 与 GPU 执行仍不属于 KUPL。
 
 `levels=1`（无粗空间）走全格点 parity-Schur BiCGStab，不调用 coarse hierarchy；
 c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c128 coarse 性能。

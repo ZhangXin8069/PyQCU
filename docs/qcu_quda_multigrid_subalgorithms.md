@@ -630,7 +630,7 @@ $$
 
 ### 当前采用
 
-- `_MG_MODE_GCR_` 实际选择 FGMRES(10)。
+- `_MG_MODE_FGMRES_` 实际选择 FGMRES(10)。
 - 每个 Arnoldi 方向执行一次 `apply_mg_prec()`。
 - MG 预条件为固定 `mu_pre` 步 CG/MR/Cheb + 一次 coarse cycle，无 fine post-smooth。
 - 预条件子无改善时可通过 gate 退化为 identity。
