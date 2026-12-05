@@ -695,6 +695,42 @@ rhs/解/残差三者的别名与更新顺序。
 4. 定位到 V-cycle 内部（`run()` 的 5083-5151）是唯一剩余区域。
 5. 诊断钩子 `PYQCU_MG_VC_GATE` 已就位（含 `VC_GATE` 与 `VC_DETAIL` 两处）。
 
+### S16 — 诊断的最终状态：VC_ENTRY 不触发，n_vcycles 来源未定
+
+核对到最后一层：
+
+| 检查项 | 结果 |
+|---|---|
+| `PYQCU_MG_VC_GATE` 传到 Python 进程 | **确认**（`PY_SEES 1`） |
+| 库含 `VC_ENTRY` 字符串 | **确认**（`strings` 1 处） |
+| `cpp/cuda` 与 `pyqcu/cuda` 两份库 | **同一 sha256** |
+| 诊断位置（`:5088`）在 `run()` 内、缩进独立 | **确认** |
+| `solver_mode = params[54] = 0` | 确认（走 `run()` 内联路径） |
+| `mixed_precision` | false（粗细层 dtype 相同） |
+| `_MG_USE_DEFLATE_ = params[55] = 0` | 确认（deflate 分支不执行） |
+| `corrections_enabled = 2>1 && 7>0 = true` | 确认 |
+
+**但 `VC_ENTRY` 零输出，且 `V-cycle correction at iteration 31` 这次也不出现**，
+而 `profile_ms.n_vcycles = 1.0` 仍然有值。
+
+**因此**：`n_vcycles` 的自增点（4541/4677/4717/4803/5079）中，实际执行的那一处
+**不在这条链上**，或 `run()` 的 `mg_calib_done` 为 0 使主循环从未进入 5079。
+`mg_calib_iters` 的来源尚未核对（`:4998`）。
+
+**结论**：本轮无法在合理预算内定位（每次全量重编 17 分钟，已用 8 次）。
+**这是本轮 MG 工作的终点**，剩余问题被精确表述为两条可执行的检查：
+1. 核对 `mg_calib_iters`（`:4994-4998`）与 `total` 的关系，确认主循环是否进入；
+2. 在 `run()` 入口（4771）直接打印 `solver_mode / mixed_precision /
+   corrections_enabled / mg_calib_iters`，一次看清走的是哪条路径。
+
+**本轮 MG 净产出（全部实测，可复现）**：
+1. `num_restart` 从未从 params 读取 → **已修复**。
+2. **Galerkin 一致**（单点 rel 6.8e-08）。
+3. 排除 6 类假设（粗层容差 5 个量级、nv_tol、nv_iters、E 24→96、Galerkin、
+   缓冲区尺寸）。
+4. `corrections_accepted` 恒为 0 是**实测事实**，不是推断。
+5. 诊断钩子 `PYQCU_MG_VC_GATE` 与 `VC_ENTRY`/`VC_DETAIL` 两处打印已就位。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。

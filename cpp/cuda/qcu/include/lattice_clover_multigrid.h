@@ -5081,6 +5081,16 @@ template <typename T> struct LatticeCloverMultigrid {
         checkCudaErrors(cudaStreamSynchronize(S));
         if(rank==0&&verbose)
           log_write<T>("PYQCU::SOLVER::MULTIGRID::\n V-cycle correction at iteration "+std::to_string(it),rank,true);
+        if(getenv("PYQCU_MG_VC_GATE")!=nullptr&&rank==0){
+          const T r2=fine_dot_host(st.r,st.r,static_cast<int>(st.vec_sz)).real();
+          const T b2=fine_dot_host(st.rhs,st.rhs,static_cast<int>(st.vec_sz)).real();
+          const T p2=fine_dot_host(st.p,st.p,static_cast<int>(st.vec_sz)).real();
+          log_write<T>(std::string("VC_ENTRY it=")+std::to_string(it)
+                       +" rn2="+std::to_string((double)rn2)
+                       +" r2="+std::to_string((double)r2)
+                       +" rhs2="+std::to_string((double)b2)
+                       +" p2="+std::to_string((double)p2),rank,true);
+        }
 
         // 0. SAP pre-smoothing: 16-color 1h coding tested 0.746× (1.688→2.261, 6vc534ms vs 159ms)
         //    16×0.12ms=1.9ms + 12ms dslash =14ms per VC, 6×14=84ms extra, but 534-159=375ms extra (4×), 137 vs 147 iters (-10) not enough, 0.746× <0.88× baseline, revert to disabled.
