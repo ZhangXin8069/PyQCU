@@ -423,6 +423,46 @@ All test output uses: `PYQCU::TESTING::<MODULE>::\n message`
 - The `path` variable in tests is computed from `pyqcu.__file__` to locate data files
 - **R3 fix:** Tests now include `assert` statements so pytest can detect failures
 
+## 登录节点跑 `--backend cpu` 也必须给 HIP 库路径（2026-12-06 实测）
+
+**症状**：`python -m pyqcu.test --only torch/dslash/wilson --backend cpu`
+报 `ImportError: libgalaxyhip.so.5: cannot open shared object file`，
+`overall: ERROR`。看起来像 dslash 实现坏了，其实**代码完全正常**——
+`torch/dslash/{wilson,parity,clover}` 三例补齐库路径后全部
+`relative_error=0.00e+00` PASS。
+
+**原因**：本机 venv 里的 torch 是 **HIP 轮子**，`import torch` 在
+`torch._C` 阶段就要解析 `libgalaxyhip.so.5` / `libomp.so`，
+**与用哪个 `--backend` 无关**（`cpu` 也不例外）。
+
+**可用环境**（登录节点，2026-12-06 实测三个 dslash 例全 PASS）：
+
+```bash
+PY=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+LD_LIBRARY_PATH=/public/software/compiler/dtk-25.04.2/dcc/lib:\
+/public/software/compiler/dtk-25.04.2/hip/lib:\
+/public/software/compiler/dtk-25.04.2/lib:\
+/public/software/compiler/dtk-25.04.2/lib64:\
+/opt/hyhal/lib:/opt/hyhal/lib64:\
+/work/home/ac9rhm6bgh/miniforge3/lib:\
+/work/home/ac9rhm6bgh/quda-build/openssl11/lib \
+PYTHONPATH=<repo> $PY -m pyqcu.test --only torch/dslash/wilson --backend cpu
+```
+
+各部分缺一不可：
+
+| 路径 | 缺了会报 |
+|---|---|
+| `dtk-25.04.2/hip/lib` | `libgalaxyhip.so.5` |
+| `dtk-25.04.2/dcc/lib` | `libomp.so` |
+| `quda-build/openssl11/lib` | `libssl.so.1.1` |
+| `miniforge3/lib` | 其它 Python 扩展依赖 |
+
+`get hyhal driver version error!` 这行是**预期的**（登录节点无 DCU），
+不影响 CPU 后端用例。
+
+**不要**因为看到 ImportError 就判断 dslash 实现有缺陷——先补路径。
+
 ## 分层 trace / matrix tests（2026-09-16）
 
 `test_bench_strict_protocol.py` covers variable `--lattice/--levels`,
