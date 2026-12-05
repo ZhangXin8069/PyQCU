@@ -25,6 +25,27 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
    编译、`pip download`、建 venv、元数据查询**都在登录节点做**；只有真正需要 DCU 的
    `pyquda.init()` / 设备内存运算才 `sbatch`。判据与违规实例见
    [`references/job-templates.md`](references/job-templates.md) §1。
+    **CUDA/DCU 后端的编译也在登录节点做，用 `-j8`**（2026-12-05 实测）：
+
+    ```bash
+    cd /work/home/ac9rhm6bgh/PyQCU
+    source ./env.sh
+    PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 全量 34 个 .cu，约 12-17 min
+    ```
+
+    登录节点有 64 核和 DTK 自带的 nvcc
+    （`/public/software/compiler/dtk-25.04.2/cuda/cuda/bin/nvcc`），`env.sh` 会把它
+    放进 `PATH`。**不要把编译提交到 `xahdtest`**——那是把稀缺的 DCU 机时花在纯 CPU
+    工作上；一次全量编译占 1 张卡 15 分钟，而登录节点 8 核并行是空闲资源。
+    编译不需要设备，`nvcc` 只是交叉编译。
+
+    长编译放后台并轮询，不要卡在前台：
+
+    ```bash
+    nohup env PYQCU_BUILD_JOBS=8 bash ./build-nv.sh > data/tmp/build-login.log 2>&1 &
+    # 之后 grep -E "error:|SUCCESS" data/tmp/build-login.log
+    ```
+
 2. **登录节点没有 DCU**。`rocm-smi` 报 `No DRM devices available`，`/dev/kfd` 不存在。
    任何 `pyquda.init(...)` 都会失败；这是缺设备，不是安装错误。
 3. **每作业可用 `--gres=dcu:N`，`N ≤ 4`；"QOS 每作业最多 1 块"是过时记录**。
