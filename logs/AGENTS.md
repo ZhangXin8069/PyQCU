@@ -1691,9 +1691,9 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## next-batch-taskbook-20261204 - taskbook - 2026-12-04 21:37:19 +0800
 - 主任务: 下一批次任务书：Laplacian 多 rank 测试补齐 + 表驱动相位收尾
 - 日志文件: logs/v20261204213719.txt
-- 文件大小: 23153 bytes
+- 文件大小: 42067 bytes
 - 触发原因: 任务书
-- 关键内容: Lap 多 rank 现有证据与正式端口不调原生 Lap 的原因（MPI_ABORT）；表驱动相位 set_ptrs[100] 收尾项；三端带奇偶的 qcu-mrhs（M1-M5，含「单源本就奇偶、只缺批量」的前提更正与 M3 的内核级实现方案）与真实组态（L24/L32/L48 LIME + stout + t 反周期）上的三端奇偶 multigrid（MG1-MG4，含「现有 MG 全部慢于 fine-only」的 E12 证据与必须回答的加速问题）；P0/P1/P2 优先级与验收清单
+- 关键内容: Lap 多 rank 现有证据与正式端口不调原生 Lap 的原因（MPI_ABORT）；表驱动相位 set_ptrs[100] 收尾项；三端带奇偶的 qcu-mrhs（M1-M5，含「单源本就奇偶、只缺批量」的前提更正与 M3 的内核级实现方案）与真实组态（L24/L32/L48 LIME + stout + t 反周期）上的三端奇偶 multigrid（MG1-MG4，含「现有 MG 全部慢于 fine-only」的 E12 证据与必须回答的加速问题）；P0/P1/P2 优先级与验收清单；2026-12-05 重写 MG 章节（正确性已修，CG+MG 外层为唯一阻塞项，附 QUDA 28 it 基准与已排除的 7 类假设）
 - 验证: path, size, required sections, conflict markers
 - 批次状态: planned
 ## table-driven-phase-20261204 - general - 2026-12-04 22:37:56 +0800

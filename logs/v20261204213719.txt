@@ -249,7 +249,136 @@ applyCloverBistabCgMultiSrcQcu(
 - 通过后：`release_check --offline` 需 13/13；然后标签 `dev149 → test43 → dev150`、
   上传 PyPI 0.1.22、推送 GitLab/Gitee、干净 venv 复验、写发布台账。
 
-## 0.4 真实组态上的三端带奇偶 multigrid（2026-12-04 新增）
+## 0.4 multigrid：实测结论与剩余工作（2026-12-05 重写）
+
+> **本节取代此前所有 MG 条目。** 早先的"V-cycle 无效""coarse_iters=0 说明粗层没跑"
+> "Galerkin 不一致（2.389）"三条均已被实测推翻，见下方"已推翻的旧结论"。
+
+### 0.4.1 正确性（已完成）
+
+| 项 | 状态 |
+|---|---|
+| `num_restart` 从未从 params 读取（恒 0 使 `can_correct` 恒假） | **已修** |
+| `accepted` 用进入时的过期缓存 `rn2` 比较（实测 `rn2=0.001886` vs 现场 `0.009912`），把降低残差 55% 的校正判为有害并永久关闭 | **已修**（改用 `device_vec2` 校正前快照） |
+| `true_residual` 未把边界相位传给 torch 参考，t 反周期下假失败（残差 0.141） | **已修** |
+| MG 的粗空间用周期算符构建，而求解用反周期 | **已修**（`fine` 算符传 `boundary_phase`） |
+| c128 下 `kappa/u_0` 仍用 float32 | **已修** |
+| t 反周期 + MG 四档全部 PASS | **已验证** |
+
+四档实测（8³×16、c128、stout 1 步 ρ=0.125、`atol=1e-9`）：
+
+| 工况 | fine-only | MG（BiCGStab） |
+|---|---|---|
+| t 周期 | 72 it，1.6367e-08，PASS | 93 it，1.6373e-08，PASS |
+| t 反周期 | 70 it，1.6291e-08，PASS | 79 it，1.6291e-08，PASS |
+
+### 0.4.2 核心问题：MG 没有减少迭代（未解决）
+
+**这是当前唯一阻塞项。** 用户明确指出 MG 的价值就是大幅减少迭代次数
+（QUDA multigrid 如此），单步性能是后续工作。
+
+同一工况的四方对照：
+
+| 求解器 | 迭代 | 说明 |
+|---|---:|---|
+| fine-only（BiCGStab） | 72 | 基线 |
+| 我们的 legacy MG（BiCGStab 外层） | **93** | 更多 |
+| 我们的 legacy MG（deflate-only） | 88 | 仍更多 |
+| **QUDA multigrid** | **28** | **快 2.6 倍** |
+
+**已排除的假设**（全部实测）：
+
+| 假设 | 检验 | 结论 |
+|---|---|---|
+| 粗层求解不够准 | `coarse_tol_factor` 1e4 → 1e-1（5 个量级） | 全部 `accepted=0`（修复前） |
+| null vector 精度 | `nv_tol` 1e-2/1e-4、`nv_iters` 2/5 | 无改善 |
+| 粗空间太小 | E = 24/48/96 | 迭代 59→46→41，仍不如 fine-only |
+| Galerkin 不一致 | 单点检验 `A_c` vs `P^T S P` | **一致，rel 6.8e-08** |
+| 校正太频繁 | `--restart` 5/15/40 | 93/86/88，最优仍多 19% |
+| 外层求解器 | BiCGStab vs FGMRES | FGMRES **慢 8.1×**（每次迭代都跑 V-cycle） |
+| 精度地板 | c64 vs c128 | c128 已排除 |
+
+**已定位的根因（两个结构性差异，从 QUDA 日志直接读出）**：
+
+1. **QUDA 用 CG，我们用 BiCGStab**。CG 在 γ5-Hermitian 的 Clover 算符上成立，
+   预条件变化后**不需要重置搜索方向**，所以每次 V-cycle 只是移动残差。
+   BiCGStab 是短递推非对称方法，校正后必须 `reset_bistabcg_state_l0()`，
+   代价就是多出来的 21 次迭代。
+2. **QUDA 有 `Reliable updates = 5`**（每 5 次迭代用真残差刷新递推）。
+
+### 0.4.3 进行中的工作：CG+MG 外层（`_MG_MODE_CG_`）
+
+已实现（`cpp/cuda/qcu/include/lattice_clover_multigrid.h::run_cg_mg()`）：
+
+```
+r = b - S x;  z = M^-1 r (一次 V-cycle);  p = z
+loop: q = S p; alpha = <r,z>/<p,q>; x += alpha p; r -= alpha q
+      z = M^-1 r; beta = <r_new,z_new>/<r,z>; p = z + beta p
+```
+
+- 模式位：`_MG_MODE_CG_ = 256`（`pyqcu/cuda/define.py` 与
+  `cpp/cuda/qcu/include/define.h` 已同步）
+- 分派：`run()` 里 `if (solver_mode & _MG_MODE_CG_) { run_cg_mg(); return; }`
+- CLI：`qcu_multigrid.py --outer cg`
+- **状态：已编译通过（登录节点 `-j8`），尚未取得迭代数实测**
+
+**下一步（唯一任务）**：跑 `--outer cg` 在 c128 + stout + 1e-9 下的四档
+（t 周期/反周期 × fine-only/MG），确认迭代数是否降到 QUDA 的量级（~28）。
+若 CG 仍不降，检查：
+- `precondition()` 里 `restrict_op(levels[1].rhs, r_in, 0)` 的输入是**残差**还是
+  **Schur RHS**（`setup_b__o` 之后的 `st.rhs` 与 `st.r` 必须分清）；
+- 粗层 V-cycle 是否被正确调用（`levels[1].has_solution=false` 会强制冷启动）。
+
+### 0.4.4 编译纪律（用户要求，2026-12-05）
+
+**CUDA/DCU 后端在登录节点用 `-j8` 编译，禁止提交到 `xahdtest`。**
+
+```bash
+cd /work/home/ac9rhm6bgh/PyQCU
+source ./env.sh
+PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 实测约 5 min（计算节点需 17 min）
+```
+
+编译不需要设备（nvcc 是交叉编译），登录节点 64 核空闲。已写入
+`skills/pyqcu-env-ac9r/SKILL.md` 硬约束第 1 条。
+
+### 0.4.5 已推翻的旧结论（不要再引用）
+
+| 旧结论 | 实际 |
+|---|---|
+| "V-cycle 只触发一次，是残差地板保护" | 是 `accepted` 用过期 `rn2` 判错后**永久关闭**，已修 |
+| "`coarse_iters=0` 说明粗层没跑" | 混合精度路径不写 `prof_coarse_*` 计数器，是**计时口径**问题 |
+| "Galerkin 不一致，rel=2.389" | 我的 Python 复现轴序错；生产路径单点检验 **6.8e-08** |
+| "MG 在小格点上比 fine-only 慢 2.30 倍，所以 MG 无效" | 慢是因为上面两个缺陷；修后 c128 下 79 vs 70（t 反周期），仍需 CG 外层 |
+
+### 0.4.6 真实组态（仍待做，等 CG 外层验证后）
+
+| 组态 | 大小 | 优先级 |
+|---|---|---|
+| `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` | 509,748,592 B | P0 |
+| `~/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime` | 1,208,077,112 B | P1 |
+| `~/data/beta6.20_mu-0.2770_ms-0.2400_L48x96_cfg_7000.lime` | 6,115,435,952 B | P2 |
+
+统一要求：先 stout-smear，再施加 t 方向反周期（与 `perambulator_case.run_quda`
+一致：先 smear 再取负）。
+
+**L24x64 单 rank 装不下**：stencil 是 8 × [12,12,24,24,24,64] ≈ 16.3 GiB，
+超过 16 GiB DCU。必须多 rank 分域（每 rank 只持本地 slab），且**按 local rank
+绑卡**（`COMM_TYPE_SHARED`），否则所有 rank 挤在 `cuda:0`。
+
+**setup 成本**：`build_schur_levels` 在全局 L24x64（4 rank、本地 12×24×12×32）上
+超过 900 s 未完成。它有 h5py 缓存（`use_cache=True`），首次 setup 慢、后续复用。
+评估 MG 时必须把 setup 与 solve 分开报。
+
+## 0.5 已完成的其余批次（2026-12-05）
+
+- 表驱动边界相位三端生效（KUPL rel 0.351、CUDA rel 0.248，六档矩阵全测）
+- 奇偶（MATPC）MRHS：`MRHSControl.parity_preconditioned`，B×dtype 八档迭代近似减半
+- Laplacian 多 rank 数值门：1e-16 量级（含 4 rank `[2,1,2,1]`）
+- CUDA tier-0 新库全 PASS；CUDA 分域 solve 本地形状正确
+- **0.1.22 已发布**（PyPI + GitLab + Gitee，发布门 13/13）
+
+## 0.6 真实组态上的三端带奇偶 multigrid（原始条目，保留）
 
 ### 输入组态（已核实存在）
 
@@ -612,8 +741,11 @@ echo "rc=$?"
       `batch_matvec` 与 `parity_preconditioned`；奇偶 vs 直接法 `x` 相对差
       ≤ 1e-10（c128），全格真残差各自达标；`B = 1/2/4/8` × c64/c128 ×
       1/2/4 rank 矩阵完成。
+- [x] MG 正确性：四档（t 周期/反周期 × fine-only/MG）全部 PASS，残差 1.6e-08。
+- [ ] **MG 加速（唯一阻塞项）**：`--outer cg` 的迭代数必须显著低于 fine-only，
+      目标是 QUDA 的量级（同工况 28 it vs 我们 72）。未达成前不得宣称 MG 可用。
 - [ ] MG：L24x64 上给出 fine-only vs MG 的完整对照表（**允许且必须包含 MG 更慢的
-      结果**），回答 MG4 的四个问题；三端分开报，不合并成单一加速比。
+      结果**）；三端分开报，不合并成单一加速比。
 - [ ] `release_check --offline` 13/13（或明确记录剩余项的根因）。
 - [ ] 所有作业结束后 `squeue -u $USER` 为空，报告含作业数/核数/Elapsed。
 
