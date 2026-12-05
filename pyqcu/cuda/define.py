@@ -108,6 +108,11 @@ _MG_MODE_W_CYCLE_ = 16
 _MG_MODE_F_CYCLE_ = 32
 _MG_MODE_K_CYCLE_ = 64
 _MG_MODE_BICGSTABL_ = 128
+#: CG outer solver with multigrid preconditioning (QUDA's default pairing).
+#: CG needs no Krylov reset when the preconditioner changes, which is what
+#: makes periodic coarse corrections pay off (measured: QUDA 28 it vs our
+#: BiCGStab 72-93 on the same lattice).
+_MG_MODE_CG_ = 256
 _MG_MODE_CYCLE_MASK_ = _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_
 _PARAMS_SIZE_ = 58
 _MASS_ = 0

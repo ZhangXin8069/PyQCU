@@ -132,7 +132,8 @@ def main(argv=None) -> int:
              "plain Krylov (no periodic corrections, so the search space is "
              "reset only once instead of every num_restart iterations)")
     parser.add_argument(
-        "--outer", choices=("bicgstab", "fgmres", "ca-gcr"), default="bicgstab",
+        "--outer", choices=("bicgstab", "cg", "fgmres", "ca-gcr"),
+        default="bicgstab",
         help="outer Krylov solver.  FGMRES tolerates a preconditioner that "
              "changes between applications, so it need not reset its search "
              "space after each coarse correction")
@@ -239,6 +240,7 @@ def main(argv=None) -> int:
         runtime.params[define._MG_USE_DEFLATE_] = 1
     runtime.params[define._MG_USE_GCR_] = {
         "bicgstab": 0,
+        "cg": define._MG_MODE_CG_,
         "fgmres": define._MG_MODE_GCR_,
         "ca-gcr": define._MG_MODE_CA_GCR_,
     }[args.outer]

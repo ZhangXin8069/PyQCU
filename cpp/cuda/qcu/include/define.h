@@ -140,6 +140,8 @@ namespace qcu {
 #define _MG_MODE_F_CYCLE_ 32
 #define _MG_MODE_K_CYCLE_ 64
 #define _MG_MODE_BICGSTABL_ 128
+/* CG outer solver with MG preconditioning; see pyqcu/cuda/define.py. */
+#define _MG_MODE_CG_ 256
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 #define _PARAMS_SIZE_ 58
 // Device-only extension of the params block: per-direction global boundary
