@@ -294,7 +294,7 @@ python pyqcu/testing/benchmark/conftest.py
 
 Strict benchmark records use the current bridge ABI: `params` is CPU
 `int32[58]`, `argv` is an eight-element real tensor (`float32` for c64 and
-`float64` for c128), and `set_ptrs` is CPU `int64[100]`. `params[57]` is
+`float64` for c128), and `set_ptrs` is CPU `int64[101]`. `params[57]` is
 `_MG_USE_INIT_GUESS_`: formal cold solves set it to `0`; only an explicitly
 prefilled `fermion_out` warm start may set it to `1`. Do not report a speedup
 from a run whose side records use different ABI, initial-guess, or asset

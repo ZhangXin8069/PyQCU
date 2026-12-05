@@ -7,6 +7,32 @@
 > manifest 和认证，但不再调用 Torch-QCU 求解器生成这些数值资产。L24 4-rank DCU cache
 > 已完成 4/4 slab reconstruction。下文的“迁移完成前”只用于理解历史阶段，不是当前状态。
 
+> **2026-12-06 状态更新（重要）：还有一条入口没有遵守上面的规则。**
+> `pyqcu/testing/simple/qcu_multigrid.py` 一直在调
+> `pyqcu.torch.tools.build_schur_levels` 为一个**原生 CUDA solve** 生成粗空间资产，
+> 违反本文档第 1–3 条。后果是量化过的：那个 builder 逐粗格点循环、每个点分配整个
+> 细层缓冲并只填一个粗块（`pyqcu/torch/tools/_multigrid.py:943`），L24×64 两级需要
+> `Nc = 12×12×12×16 = 27648` 次细层 matvec，**约 97% 的算力在零区上**。这曾被误读成
+> “setup 需要 900 s 以上、装不进作业时限”，实际是走错后端，不是资源约束。
+>
+> 现在 transition 1 走 `applyMultigridBuildNullVectorsQcu` +
+> `applyMultigridBuildStencilLocalQcu`（C++ 内核），transition ≥2 走
+> `_build_native_schur_levels_deep`：null vector 由 `CudaCoarseSchurOp`
+> （`multigrid_coarse_dslash_wide`）生成，stencil 由 `build_schur_levels` 在
+> `matvec_ops` 指定时走 C++。**三层及以上 MG 此前在 CUDA 端根本建不出来**，
+> 因为 C++ builder 要求父层是 gauge+Clover，而 L≥2 的父层是 33-tensor stencil。
+>
+> 实现上有两个必须遵守的约束（都会静默失败）：
+> 1. 两个 builder 必须在**同一个 QCU 事务**里调用（`runtime.session()`）。它们读
+>    `set_ptrs[params[_SET_INDEX_]]` 并解引用成 `LatticeSet`
+>    （`cpp/cuda/qcu/src/multigrid.cu:2447-2471`），事务外该槽位是 0，返回 status 1。
+> 2. `applyMultigridBuildNullVectorsQcu` **不做形状校验**（对比
+>    `applyMultigridBuildStencilLocalQcu` 有 `expected_sit`/`expected_null` 检查），
+>    形状错了会越界而不是报错，所以调用方要自己校验几何。
+>
+> 状态：代码已提交，**尚未在硬件上验证**（`xahdtest` 分区 2026-12-06 01:16 起
+> `State=INACTIVE`）。分区恢复后第一件事是量 L24 两级 setup 的实际耗时。
+
 ## 目标
 
 Legacy MultiGrid 的以下三个 setup 阶段必须由 CUDA-QCU 或 KUPL-QCU 的 C++

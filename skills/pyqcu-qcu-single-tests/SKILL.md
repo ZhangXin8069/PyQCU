@@ -18,7 +18,7 @@ description: 当任务涉及 pyqcu/testing/qcu 或 quda 的单功能测试、PyT
 ## QCU 生命周期
 
 控制张量固定为 `params=int32[58]`、`argv=real[8]`（槽 7 为 `csw`）、
-`set_ptrs=int64[100]`。每次普通单操作事务严格执行：
+`set_ptrs=int64[101]`。每次普通单操作事务严格执行：
 
 ```text
 applyInitQcu(set_ptrs, params, argv)

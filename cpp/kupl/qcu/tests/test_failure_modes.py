@@ -228,7 +228,7 @@ def main() -> int:
             f"returncode={null_mg.returncode} "
             f"stderr={null_mg.stderr[-2000:]}")
     mode_mg = run_child(args.library, "multigrid-mode")
-    if mode_mg.returncode == 0 or "_MG_USE_GCR_ mode bits=8" not in mode_mg.stderr:
+    if mode_mg.returncode == 0 or "_MG_USE_OUTER_MODE_ mode bits=8" not in mode_mg.stderr:
         raise AssertionError(
             "Clover-MG unsupported mode did not fail explicitly: "
             f"returncode={mode_mg.returncode} "

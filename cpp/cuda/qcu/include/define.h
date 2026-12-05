@@ -111,7 +111,7 @@ namespace qcu {
 #define _VERBOSE_ 51
 #define _SEED_ 52
 #define _TEST_IN_CPU_ 53
-#define _MG_USE_GCR_ 54
+#define _MG_USE_OUTER_MODE_ 54
 #define _MG_USE_DEFLATE_ 55
 #define _MG_MU_PRE_ 56
 #define _MG_USE_INIT_GUESS_ 57
@@ -128,10 +128,15 @@ namespace qcu {
 // Persistent strict hierarchy handle.  Keep it outside both the LatticeSet
 // slots (1..24) and the four-slot coarse-asset region (60..79).
 #define _SET_PTRS_STRICT_HIERARCHY_ 80
-// _MG_USE_GCR_ is a backwards-compatible mode bit mask.  Existing callers
-// that write 0/1 retain their original semantics; the additional algorithms
-// deliberately live in the unused high bits so the params[58] ABI remains
-// unchanged.
+// _MG_USE_OUTER_MODE_ (slot 54) is a backwards-compatible mode bit mask that
+// selects the outer Krylov solver.  Existing callers that write 0/1 retain
+// their original semantics; the additional algorithms deliberately live in the
+// unused high bits so the params[58] ABI remains unchanged.
+//
+// Note the spelling: bit 1 runs run_gcr(), which is an FGMRES(10) with Givens
+// QR, so the bit is named _MG_MODE_FGMRES_.  The block GCR is bit 8.  Both the
+// slot and the bit used to be spelled "GCR", which made a FGMRES run look like
+// a GCR run in every log and report; do not reintroduce that name.
 #define _MG_MODE_FGMRES_ 1
 #define _MG_MODE_MR_SMOOTHER_ 2
 #define _MG_MODE_CHEBYSHEV_ 4

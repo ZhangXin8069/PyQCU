@@ -84,7 +84,7 @@ _MG_PARAMS_SIZE_ = 8
 _VERBOSE_ = 51
 _SEED_ = 52
 _TEST_IN_CPU_ = 53
-_MG_USE_GCR_ = 54
+_MG_USE_OUTER_MODE_ = 54
 _MG_USE_DEFLATE_ = 55
 _MG_MU_PRE_ = 56
 _MG_USE_INIT_GUESS_ = 57
@@ -96,7 +96,7 @@ _SET_PTRS_STRICT_RAW_LINKS_ = 1
 _SET_PTRS_STRICT_PRECONDITIONED_LINKS_ = 2
 _SET_PTRS_STRICT_ONSITE_PAIR_ = 3
 _SET_PTRS_STRICT_HIERARCHY_ = 80
-# _MG_USE_GCR_ is a backwards-compatible mode bit mask.  Keep these values
+# _MG_USE_OUTER_MODE_ is a backwards-compatible mode bit mask.  Keep these values
 # synchronized with cpp/cuda/qcu/include/define.h; the params ABI stays 58.
 _MG_MODE_FGMRES_ = 1
 _MG_MODE_MR_SMOOTHER_ = 2

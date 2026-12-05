@@ -447,7 +447,7 @@ Schur BiCGStab
   + adaptive correction gate
 ```
 
-如果需要 QUDA-style MG 预条件，需要显式设置 `_MG_USE_GCR_` 的 FGMRES 或 CA-GCR
+如果需要 QUDA-style MG 预条件，需要显式设置 `_MG_USE_OUTER_MODE_` 的 FGMRES 或 CA-GCR
 模式，并配置 `_MG_MU_PRE_`、smoother 和 cycle 位；不能仅凭 `levels>1` 推断。
 
 ### QUDA

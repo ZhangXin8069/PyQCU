@@ -46,7 +46,7 @@ CUDA/DCU/GPGPU 生产运行遵循一 Python 进程 = 一 MPI rank = 一设备；
   cubin + PTX；需要复现或跨机型构建时用 `QCU_CUDA_ARCHITECTURES` 显式覆盖，
   并把架构写进 provenance。
 - **三数组 ABI**：`params`(int32[58]) / `argv`(real[8]，c64 为 float32、c128 为
-  float64) / `set_ptrs`(int64[100])；`_SET_PLAN_`(params[16]) 选内核路径。
+  float64) / `set_ptrs`(int64[101])；`_SET_PLAN_`(params[16]) 选内核路径。
 - **`_SET_INDEX_` 生命周期**：普通事务为
   `applyInitQcu → operation → applyEndQcu → _SET_INDEX_ += 1`；
   Strict 生命周期内复用同一槽位、不递增。

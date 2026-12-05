@@ -5,7 +5,7 @@
 - Keep the same backend layering as CUDA QCU: `include/kupl/` declarations,
   `src/apply_*.cpp` thin C ABI adapters, `src/lattice_*.cpp` numerical
   domains, and `backend.cpp` as the `LatticeSet` facade.
-- Public ABI: `params int32[58]`, real `argv[8]`, `set_ptrs int64[100]`.
+- Public ABI: `params int32[58]`, real `argv[8]`, `set_ptrs int64[101]`.
   `argv[7]` is `csw`; keep indices synchronized with `include/kupl/define.h`.
 - Canonical storage is C-order with parity-compressed time:
   gauge `[2,3,3,4,X,Y,Z,T/2]`,

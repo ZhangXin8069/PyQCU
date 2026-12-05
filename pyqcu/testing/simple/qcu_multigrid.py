@@ -426,10 +426,10 @@ def main(argv=None) -> int:
             f"{gauge_cache_path}:{stat.st_size}:{stat.st_mtime_ns}")
     if args.deflate:
         runtime.params[define._MG_USE_DEFLATE_] = 1
-    runtime.params[define._MG_USE_GCR_] = {
+    runtime.params[define._MG_USE_OUTER_MODE_] = {
         "bicgstab": 0,
         "cg": define._MG_MODE_CG_,
-        "fgmres": define._MG_MODE_GCR_,
+        "fgmres": define._MG_MODE_FGMRES_,
         "ca-gcr": define._MG_MODE_CA_GCR_,
     }[args.outer]
     configure_mg(runtime.params, runtime.argv, define, tuple(args.lat), levels,

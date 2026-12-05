@@ -52,7 +52,7 @@
 
 namespace qcu {
 
-// Recursive cycle selected by the _MG_USE_GCR_ mode bits.  V is the
+// Recursive cycle selected by the _MG_USE_OUTER_MODE_ mode bits.  V is the
 // backwards-compatible default (no cycle bit set).
 enum class MgCycleKind { V = 0, W = 1, F = 2, K = 3 };
 
@@ -2854,14 +2854,14 @@ template <typename T> struct LatticeCloverMultigrid {
   // Params parsing — reads MG configuration from host_params.
   // ==================================================================
   void parse_params() {
-    solver_mode = set_ptr->host_params[_MG_USE_GCR_];
+    solver_mode = set_ptr->host_params[_MG_USE_OUTER_MODE_];
     const int known_modes = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ |
                             _MG_MODE_CHEBYSHEV_ | _MG_MODE_CA_GCR_ |
                             _MG_MODE_CYCLE_MASK_ | _MG_MODE_BICGSTABL_ |
                             _MG_MODE_CG_;
     if (solver_mode < 0 || (solver_mode & ~known_modes) != 0) {
       throw std::invalid_argument(
-          "Clover Multigrid: unsupported _MG_USE_GCR_ mode bits=" +
+          "Clover Multigrid: unsupported _MG_USE_OUTER_MODE_ mode bits=" +
           std::to_string(solver_mode));
     }
     use_mr_smoother = (solver_mode & _MG_MODE_MR_SMOOTHER_) != 0;
@@ -5855,7 +5855,7 @@ template <typename T> struct LatticeCloverMultigrid {
 
   // ==================================================================
   // FGMRES(m) with MG preconditioning — DDalphaAMG C7 / QUDA FGMRES(10)
-  // Replaces GCR when params[_MG_USE_GCR_]!=0 (reused flag for FGMRES).
+  // Replaces GCR when params[_MG_USE_OUTER_MODE_]!=0 (reused flag for FGMRES).
   // FGMRES is more stable for variable MG preconditioning than GCR/BiStabCG.
   // m=10, max_iter from params, restart outer loop, Givens QR on host.
   // ==================================================================

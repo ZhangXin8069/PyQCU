@@ -95,7 +95,7 @@ _MG_PARAMS_SIZE_ = 8
 _VERBOSE_ = 51
 _SEED_ = 52
 _TEST_IN_CPU_ = 53
-_MG_USE_GCR_ = 54
+_MG_USE_OUTER_MODE_ = 54
 _MG_USE_DEFLATE_ = 55
 _MG_MU_PRE_ = 56
 _MG_USE_INIT_GUESS_ = 57
@@ -112,7 +112,7 @@ _SET_PTRS_LEGACY_LAYOUT_ = 99
 _LEGACY_LAYOUT_FULL_SITE_ = 0
 _LEGACY_LAYOUT_ODD_SCHUR_ = 1
 
-# _MG_USE_GCR_ (slot 54) is the shared, backwards-compatible outer-solver mode
+# _MG_USE_OUTER_MODE_ (slot 54) is the shared, backwards-compatible outer-solver mode
 # mask. The KUPL Legacy-MG has one outer solver - right-preconditioned
 # FGMRES(m=10) with MR smoothing as the start of M^-1 - so it ACCEPTS the two
 # bits that describe exactly that:

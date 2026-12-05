@@ -45,7 +45,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 
 ## 关键惯例
 
-- **参数协议**：`params`（int32[58]，dev84 起 `_MG_USE_DEFLATE_=55`/`_MG_MU_PRE_=56`，dev87 起 `_MG_USE_INIT_GUESS_=57`=x0 热启动开关，warm 时以 fermion_out 预填解为初值）、`argv`（float[8]，槽 7 为 `_CSW_`）、`set_ptrs`（int64[100]）三个扁平张量桥接 Python↔C++；`pyqcu/cuda/define.py` 与 `cpp/cuda/qcu/include/define.h` 必须同步。
+- **参数协议**：`params`（int32[58]，dev84 起 `_MG_USE_DEFLATE_=55`/`_MG_MU_PRE_=56`，dev87 起 `_MG_USE_INIT_GUESS_=57`=x0 热启动开关，warm 时以 fermion_out 预填解为初值）、`argv`（float[8]，槽 7 为 `_CSW_`）、`set_ptrs`（int64[101]，槽 100 是四位边界相位掩码）三个扁平张量桥接 Python↔C++；`pyqcu/cuda/define.py` 与 `cpp/cuda/qcu/include/define.h` 必须同步。
 - **`_SET_PLAN_` 计划选择**：-2 Laplacian、-1 Gauss gauge、0 Wilson dslash、1 BiStabCG/CG、2 Clover dslash。
 - **Multigrid 默认路线**：`Legacy-MultiGrid` 是 QCU 默认 multigrid 求解器，也是日常开发、调试和优化对象；`Strict-MultiGrid` 只在显式 `variant="strict"` 或直接构造 `StrictMultigrid` 时启用，用于对照、算法参考和特殊备选。
 - **调用生命周期**：普通单操作事务使用 `applyInitQcu` → 操作 → `applyEndQcu` →

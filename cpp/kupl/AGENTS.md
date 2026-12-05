@@ -25,7 +25,7 @@ ctypes 包装与 ABI 检查测试。
 
 - 修改 `qcu/` 前先读取 `qcu/AGENTS.md`；触及头文件或实现时，再读取对应
   `include/AGENTS.md` 或 `src/AGENTS.md`。
-- 保持扁平 ABI：`params int32[58]`、`argv real[8]`、`set_ptrs int64[100]`。
+- 保持扁平 ABI：`params int32[58]`、`argv real[8]`、`set_ptrs int64[101]`。
   `argv[7]` 是 `csw`，常量以 `qcu/include/kupl/define.h` 为准。
 - 外部数据使用时空轴在后的 canonical C-order 布局：gauge
   `[2,3,3,4,X,Y,Z,T/2]`、fermion `[2,4,3,X,Y,Z,T/2]`、Clover

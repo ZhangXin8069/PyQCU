@@ -67,7 +67,7 @@ Legacy/Strict cache 直接复用，包括 CUDA/Torch 生成的 canonical odd-Sch
 复用前执行统一 manifest 校验，命中后跳过 null-space/Galerkin setup；只有 miss、损坏或
 identity 不一致时才重建。
 
-- `params=int32[58]`、`argv=real[8]`、`set_ptrs=int64[100]`。
+- `params=int32[58]`、`argv=real[8]`、`set_ptrs=int64[101]`。
 - `argv[7]=csw`，`kappa=1/(2*mass+8)`，Clover onsite 项
   `T=-0.125*kappa*csw*sum(sigma*F)`。
 - `applyCloverQcu`/`applyCloversQcu` 返回 `A=I+T`；后者另返回 `A^-1`。
@@ -186,7 +186,7 @@ identity 不一致时才重建。
   迭代数口径不可直接比较。
 - Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
   2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
-- **`_MG_USE_GCR_`(54) 接受 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)**，
+- **`_MG_USE_OUTER_MODE_`(54) 接受 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)**，
   其余位仍显式拒绝：见
   [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
   不要因为 CUDA 有位就默认在 CPU 上开。

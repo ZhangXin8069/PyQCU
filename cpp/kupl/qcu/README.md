@@ -28,7 +28,7 @@ instantiates both `float` and `double`.
 - `argv`: real `[8]`; slots `0..6` remain
   `mass, atol, sigma, MG-level-1..4 tol`
 - `argv[7]`: `csw`
-- `set_ptrs`: `int64[100]`
+- `set_ptrs`: `int64[101]` (slot 100 is the four-direction boundary-phase word)
 
 The implemented C symbols are declared in `include/kupl/qcu.h`. `make.sh`
 creates the stable `libqcu.so` symlink at this directory, pointing to the actual
@@ -162,7 +162,7 @@ this prevents an impossible fp32 target from being reported as converged.
 The CPU MG paths currently require homogeneous c64 or c128 assets. Legacy
 Clover-MG supports the V-cycle and optional one-time deflation, and its outer
 solver is always right-preconditioned FGMRES(m = 10) with MR smoothing as the
-start of the preconditioner. `_MG_USE_GCR_` (params slot 54) therefore accepts
+start of the preconditioner. `_MG_USE_OUTER_MODE_` (params slot 54) therefore accepts
 the two CUDA bits that name exactly this solver, `_MG_MODE_FGMRES_` (1) and
 `_MG_MODE_MR_SMOOTHER_` (2); both, and 0, select the same code, so a cross-backend
 ablation can set CUDA's params[54] = 1 on either backend. Every other bit is
@@ -170,7 +170,7 @@ rejected rather than silently downgraded: Chebyshev (4), W/F/K cycles
 (16/32/64), BiCGStabL (128), CG (256) and CUDA-only mixed precision. `_MG_MODE_CA_GCR_`
 (8) is the one other accepted bit: `ca_gcr_solve()` is a port of CUDA's
 `run_ca_gcr()` (block GCR with a q x q Gram solve over a 4-direction block). It
-is mutually exclusive with `_MG_MODE_GCR_`, as on CUDA. The
+is mutually exclusive with `_MG_MODE_FGMRES_`, as on CUDA. The
 decision is one function, `mg_kupl_rejected_mode_bits()` in
 `include/kupl/mg_arithmetic.hpp`, pinned by `tests/test_mg_arithmetic.cpp`.
 LIME/HDF5 I/O and GPU execution remain outside this library.

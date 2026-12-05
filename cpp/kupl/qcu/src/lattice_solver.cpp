@@ -81,7 +81,7 @@ bool env_enabled(const char *name) {
 // old-basis/new-basis A/B can be attributed to the basis.  Selection is an
 // environment variable rather than a params slot because the flat params ABI has
 // no free word: kParamsSize is 58 (define.h:8), 19..50 are the level blocks and
-// 51..57 are kVerbose/kSeed/_TEST_IN_CPU_/kMgUseGcr/kMgUseDeflate/kMgMuPre/
+// 51..57 are kVerbose/kSeed/_TEST_IN_CPU_/kMgUseOuterMode/kMgUseDeflate/kMgMuPre/
 // kUseInitialGuess, and backend.cpp:36,69 copy exactly 58 entries.
 //
 //   KUPL_NV_BUILDER   unset/empty -> "inverse" (HEAD behaviour, bit-identical)

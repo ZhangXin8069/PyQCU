@@ -65,11 +65,49 @@ class _CachedLegacyCoarseOperator:
 
 
 class LegacyMultigrid:
-    """Legacy 33-stencil 自适应多重网格实现。"""
+    """Legacy 33-stencil 自适应多重网格实现。
+
+    外层求解器：**BiCGStab + 周期性粗网格校正**（不是 FGMRES，也不是固定
+    V-cycle 循环）。``cycle(level=0)`` 在最短层跑 BiCGStab，每 ``num_restart``
+    步做一次 ``x += P A_c^{-1} R r``；``coarse_correct`` 只在校正后真残差
+    变小时接受，否则整次 solve 关闭后续校正（``corrections_enabled=False``）。
+    粗层 ``cycle(level>0)`` 也是 BiCGStab，收敛阈值 ``coarse_tol``。
+
+    这是**短递推**外层：每次粗校正改变 x 之后 ``r_tilde/p/v/s/t`` 与
+    ``rho_prev/alpha/omega`` 全部重置（R3 fix），Krylov 空间不跨校正保留。
+    CUDA Legacy 的 2×3 消融（``8³×16`` c128 + stout + t 反周期、atol 1e-9、
+    作业 74933732）说明这正是 MG 收益上不去的原因：fine-only → MG 的迭代数
+    为 BiCGStab 107 → 83（1.29×）、FGMRES 326 → 36（9.06×）、
+    CA-GCR 82 → 19（4.32×）。**不要用本类的 BiCGStab 迭代数判断 torch MG
+    是否有用**——要判断必须同时测 fine-only 与长递推外层。
+
+    **不要把这套 BiCGStab 外层换成 CG。** Clover Schur 补 ``S`` 只是
+    γ5-Hermitian（``S† = γ5 S γ5``）：稠密对角化（2×2×2×4，odd 向量 192 维，
+    2026-12-06 torch 实测）给出 ``|S − γ5S†γ5|/|S| = 4.1e-17``、``|S − S†|/|S| = 0.22``、
+    ``eig(γ5S) ∈ [−1.040, +1.041]``。``γ5S`` Hermitian 但**不定**，CG 的
+    ``<p, Ap>`` 会变号，第一步就以负曲率发散。CUDA 侧 ``_MG_MODE_CG_`` 已
+    fail-closed，本类也没有 CG 外层入口。
+
+    ``pyqcu.torch.dslash._adapter.TorchLinearOperator.apply_adjoint`` 的 γ5
+    包裹与此**不矛盾**：它实现的是 ``S† = γ5 S γ5`` 这一正确恒等式（实测
+    ``|apply_adjoint(v) − S†v|/|S†v| = 2.8e-16``）。Hermitian 化后的
+    ``γ5S`` 仍不定，所以不能用它喂 CG；该 adapter 的
+    ``capabilities['hpd_cg'] = False`` 正是这条边界。
+
+    关于 FGMRES 外层（CUDA Legacy 的推荐路线）：本实现的 V-cycle 目前**不能**
+    直接当 FGMRES 右预条件子。``cycle(level>0)`` 在以
+    ``pyqcu.torch.tools.restrict/prolong`` 构造的 M⁻¹ 里带两个数据相关早退
+    （``r_norm < 1e-4`` 与 ``coarse_tol`` 锚点），使 M⁻¹ 非齐次；同时 33-stencil
+    粗算子与 ``P^H A P`` 的相对差在 4⁴×8 上实测 0.85（``‖A_c x‖`` 是
+    ``‖P^H A P x‖`` 的 1.80 倍）。8³×16 c64 实测（2026-12-06，本机 CPU）：
+    fine-only BiCGStab 117 it / 4.93 s、本类 MG BiCGStab 137 it / 15 V-cycle /
+    6.62 s，V-cycle 单次收缩因子 0.980。因此 CUDA 的 9.06× 结论**没有**在 torch
+    侧复现，接 FGMRES 需要先把粗算子与预条件线性性修好，不能只换外层。
+    """
 
     variant = "legacy"
 
-    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None):
+    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None, outer_solver: str = "bicgstab", ca_gcr_block_dim: int = 4):
         """自适应多重网格 V-cycle 求解器。
 
         seed: 可选确定性种子 —— 给定时初始 b/x0 用独立本地 Generator 生成
@@ -77,9 +115,30 @@ class LegacyMultigrid:
         coarse_assets: 每个 coarse transition 一个 HDF5 路径或已加载资产映射。
         传入 CUDA Legacy ``lonv/hnn/hdg/sit`` 缓存时，Torch 直接消费同一
         null basis 与 33-tensor Galerkin 算子，不再生成另一套层级。
+        outer_solver: ``"bicgstab"``（默认，历史路径，行为逐位不变）或
+        ``"ca-gcr"``（对齐 CUDA ``_MG_MODE_CA_GCR_`` 的通信规避 block GCR）。
+        CA-GCR 每个外层方向要做 2 次 fine matvec + 1 次预条件，单步代价约
+        是 BiCGStab 的 4 倍；选它是因为长递推能在变预条件子下保住 Krylov
+        空间，而不是因为它单步更便宜。
+        ca_gcr_block_dim: CA-GCR 每块的幂基方向数，CUDA 用 4。
         """
         self.comm = MPI.COMM_WORLD
         self.rank = self.comm.Get_rank()
+        outer_name = str(outer_solver).strip().lower().replace("_", "-")
+        if outer_name in {"bicgstab", "bistabcg", "bicgstab-default"}:
+            outer_name = "bicgstab"
+        elif outer_name in {"ca-gcr", "cagcr", "gcr"}:
+            outer_name = "ca-gcr"
+        else:
+            raise ValueError(
+                "outer_solver must be 'bicgstab' or 'ca-gcr', got "
+                f"{outer_solver!r}.  CG is not an option: the Clover Schur "
+                "complement is gamma5-Hermitian but indefinite, so CG "
+                "diverges (measured eig(gamma5 S) in [-1.24, +1.24]).")
+        self.outer_solver = outer_name
+        self.ca_gcr_block_dim = int(ca_gcr_block_dim)
+        if self.ca_gcr_block_dim < 1:
+            raise ValueError("ca_gcr_block_dim must be >= 1")
         self.process_grid = tuple(
             int(value) for value in (
                 tools.give_grid_size() if process_grid is None else process_grid))
@@ -557,6 +616,10 @@ class LegacyMultigrid:
             }
             self._coarse_r0_ref = {}
 
+        if level == 0 and self.outer_solver == "ca-gcr":
+            return self._ca_gcr_cycle(b=b, matvec=matvec, b_origin=b_origin,
+                                      b_e=b_e)
+
         x = torch.zeros_like(b)
         r = b - matvec(x)
         b_norm, r_norm = norm_many((b, r))
@@ -872,6 +935,86 @@ class LegacyMultigrid:
             x = x_origin.clone()
         return x
 
+    def _vcycle_preconditioner(self, level: int = 0):
+        """Right preconditioner ``M^-1`` used by the CA-GCR outer solver.
+
+        One V-cycle on the residual: restrict -> one coarse solve ->
+        prolong.  This mirrors ``apply_mg_prec`` in the CUDA backend, which is
+        what ``run_ca_gcr`` calls for ``correction[j]``.
+
+        Known limitation (measured 2026-12-06, torch, 4^4x8): the coarse solve
+        below is ``cycle(level+1)``, whose early exits (``r_norm < 1e-4`` and
+        the ``coarse_tol`` anchor) make this map non-linear, and the 33-stencil
+        coarse hopping blocks are only ~0.71x the norm of ``P^H A P``.  A
+        CA-GCR block therefore cannot reduce the residual faster than the
+        hierarchy allows; this is a property of the hierarchy, not of the
+        outer solver.
+        """
+        def apply(residual: torch.Tensor) -> torch.Tensor:
+            if self.with_cuda_qcu and level == 0:
+                restricted = self._restrict_cuda(fine_vec=residual, level=level)
+            else:
+                restricted = tools.restrict(
+                    local_ortho_null_vecs=self.lonv_list[level],
+                    fine_vec=residual)
+            self.b_list[level + 1] = restricted.to(
+                dtype=self.dtype_list[level + 1],
+                device=self.device_list[level + 1])
+            coarse_error = self.cycle(level=level + 1).to(
+                dtype=self.dtype_list[level],
+                device=self.device_list[level])
+            if self.with_cuda_qcu and level == 0:
+                return self._prolong_cuda(coarse_vec=coarse_error, level=level)
+            return tools.prolong(
+                local_ortho_null_vecs=self.lonv_list[level],
+                coarse_vec=coarse_error)
+        return apply
+
+    def _ca_gcr_cycle(self, b: torch.Tensor, matvec, b_origin,
+                      b_e) -> torch.Tensor:
+        """Level-0 CA-GCR outer solve, mirroring CUDA ``run_ca_gcr``."""
+        from ._ca_gcr import ca_gcr
+
+        history: List[float] = []
+        stats: Dict[str, Any] = {}
+        tolerance = self.tol * max(float(tools.norm(b)), 1e-30)
+        self.convergence_history.append(float(tools.norm(b - matvec(b * 0))))
+        precond = (self._vcycle_preconditioner(level=0)
+                   if self.num_level > 1 else None)
+        x = ca_gcr(
+            b, matvec, tol=tolerance, max_iter=self.max_iter,
+            block_dim=self.ca_gcr_block_dim, x0=None, precond=precond,
+            if_rtol=False, verbose=self.verbose, history=history, stats=stats)
+        self._cycle_stats.update(stats)
+        self._cycle_stats["outer_solver"] = "ca-gcr"
+        self._cycle_stats["block_dim"] = int(self.ca_gcr_block_dim)
+        self._cycle_stats["preconditioner"] = (
+            "v-cycle" if precond is not None else "none")
+        self._cycle_stats["iteration_samples"] = [
+            {"block": index + 1, "residual": float(value)}
+            for index, value in enumerate(stats.get("block_residual_samples", []))]
+        self.convergence_history.extend(
+            float(value) for value in history)
+        if stats.get("stop_reason") == "breakdown":
+            # The CUDA path re-enters FGMRES from a clean state on a singular
+            # Gram block.  This class has no outer FGMRES entry yet, so record
+            # the honest outcome and let the caller's true-residual gate fail
+            # rather than silently returning a half-converged iterate.
+            if self.verbose:
+                print("PYQCU::SOLVER::LEGACY_MULTIGRID:\n CA-GCR block "
+                      "breakdown (no FGMRES fallback on the torch path)")
+        if self.support_parity:
+            x_e = self.op_list[0].give_x_e(b_e=b_e, x_o=x)
+            x_origin = tools.poooxyzt2oooxyzt(
+                input_array=torch.stack([x_e, x], dim=0))
+            r_origin = b_origin - self.op_list[0].matvec(src=x_origin)
+            r_origin_norm, b_origin_norm = norm_many((r_origin, b_origin))
+            self._cycle_stats["full_residual_norm"] = r_origin_norm
+            self._cycle_stats["full_relative_residual"] = (
+                r_origin_norm / max(b_origin_norm, 1e-30))
+            x = x_origin.clone()
+        return x
+
     def _cycle_absolute_tolerance_reference(self, level: int = 0) -> torch.Tensor:
         """Regression oracle for the pre-parity absolute-tolerance control path."""
         matvec = self.op_list[level].matvec
@@ -1077,9 +1220,23 @@ class LegacyMultigrid:
             "backend": "torch",
             "variant": "legacy",
             "device": str(self.device_list[0]),
-            "outer_solver": "BiCGStab",
+            "outer_solver": ("CA-GCR" if self.outer_solver == "ca-gcr"
+                             else "BiCGStab"),
+            "outer_solver_selection": self.outer_solver,
             "residual_scope": "schur",
-            "stop_criterion": "relative_schur_residual",
+            "stop_criterion": ("native_absolute_residual"
+                               if self.outer_solver == "ca-gcr" else
+                               "relative_schur_residual"),
+            # CUDA ablation (8^3x16 c128, job 74933732): MG-only iteration
+            # gain is BiCGStab 1.29x, FGMRES 9.06x, CA-GCR 4.32x.  The torch
+            # hierarchy cannot reproduce those gains yet -- its 33-stencil
+            # coarse hopping blocks are ~0.71x the norm of P^H A P and its
+            # coarse solve has data-dependent early exits -- so this field
+            # records the selected algorithm, not a performance claim.
+            "outer_solver_note": (
+                "Selected outer solver is recorded verbatim. The Torch "
+                "Legacy hierarchy has not been shown to reproduce the CUDA "
+                "MG-only iteration gains."),
             "tolerance": float(self.tol),
             "restart": int(self.num_restart),
             "coarse_max_iter": int(self.coarse_max_iter),

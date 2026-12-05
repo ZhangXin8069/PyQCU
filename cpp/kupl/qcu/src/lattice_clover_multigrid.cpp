@@ -60,7 +60,7 @@ bool mg_env_enabled(const char *name) {
 // set_.clover_bistabcg directly - that is the underlying solver, not a second
 // multigrid.
 //
-// _MG_USE_GCR_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
+// _MG_USE_OUTER_MODE_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
 // CA-GCR, BiCGStabL and CG outer solvers. Here there is only the FGMRES arm, so
 // kMgModeFgmres (CUDA's run_gcr) and kMgModeMrSmoother name the solver this file
 // already runs and are accepted; every other bit is rejected by
@@ -308,7 +308,7 @@ public:
     if (num_levels_ < 1 || num_levels_ > 5) {
       throw std::runtime_error("legacy Clover-MG level count must be 1..5");
     }
-    // _MG_USE_GCR_ selects the outer solver on CUDA (run_gcr / run_ca_gcr /
+    // _MG_USE_OUTER_MODE_ selects the outer solver on CUDA (run_gcr / run_ca_gcr /
     // run_bicgstab_l / run_cg_mg). This backend has one outer solver, FGMRES(10)
     // with MR smoothing and a coarse cycle as M^-1, so the two bits that describe
     // exactly that (kMgModeFgmres, kMgModeMrSmoother) are accepted instead of
@@ -316,11 +316,11 @@ public:
     // refusal made "same outer solver on both backends" impossible to express
     // through the shared protocol. Every other bit names a different algorithm
     // (see kMgKuplAcceptedModeBits) and still fails closed.
-    solver_mode_ = params_[kMgUseGcr];
+    solver_mode_ = params_[kMgUseOuterMode];
     const int rejected_mode_bits = mg_kupl_rejected_mode_bits(solver_mode_);
     if (rejected_mode_bits != 0) {
       throw std::runtime_error(
-          "KUPL legacy MG rejects _MG_USE_GCR_ mode bits=" +
+          "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
           std::to_string(solver_mode_) +
           ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
           "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
@@ -2098,7 +2098,7 @@ private:
   bool compact_fine_ = false;
   bool profile_ = false;
   bool require_correction_ = false;
-  // Validated _MG_USE_GCR_ word. It selects no branch here - the outer solver is
+  // Validated _MG_USE_OUTER_MODE_ word. It selects no branch here - the outer solver is
   // always FGMRES(10) + MR - but it is kept so diagnostics report what the caller
   // asked for, and so a future outer solver has one place to read it from.
   int solver_mode_ = 0;
@@ -2142,11 +2142,11 @@ void clover_multigrid_solve(
   // including a levels=1 call, or the refusal would depend on the hierarchy
   // depth. Accepted bits (kMgModeFgmres / kMgModeMrSmoother) describe the fixed
   // FGMRES + MR outer solver and need no separate branch.
-  const int rejected_mode_bits = mg_kupl_rejected_mode_bits(params[kMgUseGcr]);
+  const int rejected_mode_bits = mg_kupl_rejected_mode_bits(params[kMgUseOuterMode]);
   if (rejected_mode_bits != 0) {
     throw std::runtime_error(
-        "KUPL legacy MG rejects _MG_USE_GCR_ mode bits=" +
-        std::to_string(params[kMgUseGcr]) +
+        "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
+        std::to_string(params[kMgUseOuterMode]) +
         ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
         "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
         "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "

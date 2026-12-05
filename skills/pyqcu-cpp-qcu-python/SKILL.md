@@ -34,12 +34,12 @@ CUDA 生产程序保持一 Python 进程 = 一 MPI rank = 一 GPU/DCU/GPGPU。AB
 
 所有需要运行时控制的入口共享以下 CPU 控制数组：
 
-- `set_ptrs`: `int64[100]`，低槽位为 `LatticeSet`/scratch 句柄；Strict transition
+- `set_ptrs`: `int64[101]`，低槽位为 `LatticeSet`/scratch 句柄；Strict transition
   `t` 使用 `60+4*t+0..3` 存放 `V`、可选 raw `Y`、`Yhat`、`(X,X^-1)`，槽位 `80`
   存放持久 Strict hierarchy 句柄。
 - `params`: `int32[58]`，索引常量由 `pyqcu/cuda/define.py` 与
   `cpp/cuda/qcu/include/define.h` 镜像；54、55、56、57 分别是
-  `_MG_USE_GCR_`、`_MG_USE_DEFLATE_`、`_MG_MU_PRE_`、`_MG_USE_INIT_GUESS_`。
+  `_MG_USE_OUTER_MODE_`、`_MG_USE_DEFLATE_`、`_MG_MU_PRE_`、`_MG_USE_INIT_GUESS_`。
   `params[57]` 只能为 0/1：0 表示冷启动，1 表示从调用方预填的 `fermion_out`
   奇半场读取 x0，不改变数组长度。
 - `argv`: 8 元实数张量：mass、atol、sigma、四个 MG 容差、csw；c64 使用

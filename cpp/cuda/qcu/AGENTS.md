@@ -29,10 +29,19 @@ nvcc-compatible compiler，使用 `CMakeLists-dcu.txt`，不得调用 NVIDIA 专
 ## 参数协议
 
 - `params` (int32[58])：格点维度、网格大小、数据类型、迭代次数、计划选择、MG 层级配置、`_MG_USE_INIT_GUESS_`(57, x0 热启动)
-- `_MG_USE_GCR_`(54) 保持 0/1 兼容，同时按位支持 `_MG_MODE_FGMRES_`(1) 与
-  `_MG_MODE_MR_SMOOTHER_`(2)；后者启用 QUDA 风格 MR 粗层平滑，不扩展协议长度。
+- `_MG_USE_OUTER_MODE_`(54) 是**外层 Krylov 的模式位掩码**，保持 0/1 兼容：
+  `_MG_MODE_FGMRES_`(1) 选 `run_gcr()`——那其实是 FGMRES(10)+Givens QR，名字是历史
+  误称；`_MG_MODE_CA_GCR_`(8) 选 `run_ca_gcr()`（block GCR），与前者互斥；
+  `_MG_MODE_MR_SMOOTHER_`(2) 启用 QUDA 风格 MR 粗层平滑；`_MG_MODE_CG_`(256) 已
+  fail-closed（见下）。不扩展协议长度。
+- **`_MG_MODE_CG_` 不可用**：Clover Schur 补只是 γ5-Hermitian，而 γ5S 是 Hermitian
+  但**不定**（稠密谱 `eig(γ5S) ∈ [−1.2437, +1.2441]`），CG 的 ⟨p,Ap⟩ 会变号。
+  `run_cg_mg()` 记录原因后跳过求解；`qcu_multigrid.py --outer cg` 在参数解析阶段
+  就 fail-fast。详见 `skills/pyqcu-cpp-qcu/SKILL.md`。
 - `argv` (float[8])：mass、atol、sigma、四级 MG 容差、csw
-- `set_ptrs` (int64[100])：scratch 缓冲指针
+- `set_ptrs` (int64[101])：scratch 缓冲指针；槽 100 是四位边界相位掩码
+  （`_SET_PTRS_BOUNDARY_PHASE_`），表优先于环境变量。`set_ptrs[0:30]` 是普通
+  scratch，30 之后留给 coarse/strict 指针。
 
 `_SET_PLAN_` (params[16])：-2 Laplacian、-1 Gauss gauge、0 Wilson dslash、1 BiStabCG/CG、2 Clover dslash。
 

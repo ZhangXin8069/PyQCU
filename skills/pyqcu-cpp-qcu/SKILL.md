@@ -83,10 +83,10 @@ python/
 
 Parameters are passed from Python as flat arrays. Index constants in `include/define.h` must stay in sync with `pyqcu/cuda/define.py`:
 
-- **`params`** (CPU int32[58]): lattice dims, grid sizes, data types, iteration counts, plan selection, MG level configs and controls. Slots 54–57 are `_MG_USE_GCR_`, `_MG_USE_DEFLATE_`, `_MG_MU_PRE_`, and `_MG_USE_INIT_GUESS_`; slot 57 is the 0/1 warm-start flag and the ABI remains length 58.
+- **`params`** (CPU int32[58]): lattice dims, grid sizes, data types, iteration counts, plan selection, MG level configs and controls. Slots 54–57 are `_MG_USE_OUTER_MODE_`, `_MG_USE_DEFLATE_`, `_MG_MU_PRE_`, and `_MG_USE_INIT_GUESS_`; slot 57 is the 0/1 warm-start flag and the ABI remains length 58.
 - **`argv`** (real[8]): mass, atol, sigma, MG tolerances, csw；c64 为 float32，
   c128 为 float64。csw 位于槽 7，Clover 系数为 `-kappa*csw/8`。
-- **`set_ptrs`** (CPU int64[100]): LatticeSet/scratch pointers. Per strict transition `t`, slots `60+4*t+0..3` are blocked `V`, optional raw `Y`, `Yhat`, and onsite pair `(X,X^-1)`; slot `80` is the persistent hierarchy handle.
+- **`set_ptrs`** (CPU int64[101]): LatticeSet/scratch pointers. Per strict transition `t`, slots `60+4*t+0..3` are blocked `V`, optional raw `Y`, `Yhat`, and onsite pair `(X,X^-1)`; slot `80` is the persistent hierarchy handle.
 
 `_SET_PLAN_` (params[16]) selects the kernel plan:
 - `-2` = Laplacian, `-1` = Gauss gauge, `0` = Wilson dslash, `1` = BiStabCG/CG, `2` = Clover dslash
@@ -167,7 +167,7 @@ _d_:           dot(r_tilde,v) → give_1alpha → dot(t,t) → give_1omega
 
 **这是 2026-12-05 在 AC9R Z100SM 上实测确立的判据。** 评估 Legacy-MG 时，
 如果只看"MG 跑起来没有"，会得出"MG 无效"的错误结论；真正决定成败的是
-`_MG_USE_GCR_` 选哪个外层算法。
+`_MG_USE_OUTER_MODE_` 选哪个外层算法。
 
 ### 2×3 消融矩阵（唯一正确的评估方法）
 

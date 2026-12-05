@@ -2,7 +2,7 @@
 
 KUPL 的公开声明与内联数值基础。保持该目录独立于 CUDA 源码头文件。
 
-- `define.h` 固定 `params int32[58]`、`argv real[8]`、`set_ptrs int64[100]`
+- `define.h` 固定 `params int32[58]`、`argv real[8]`、`set_ptrs int64[101]`
   及各计划/槽位常量；修改时必须同步 `pyqcu/cuda/define.py`、CUDA 头与 ABI 测试。
 - `qcu.h` 是 C ABI 的唯一声明面；函数名和签名必须继续与 CUDA 兼容边界一致。
 - `lattice_set.h` 只保留生命周期、注册表和门面声明；数值实现放在 `../src/`。

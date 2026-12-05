@@ -47,7 +47,7 @@ communicator is created only for local grid product one and freed in `end()`.
 
 - `define.h` 必须与 `pyqcu/cuda/define.py` 镜像：`_PARAMS_SIZE_=58` 是整个
   `params` 数组长度，`_MG_PARAMS_SIZE_=8` 是每个 coarse-level 描述块的长度。
-- `params[54..57]` 依次为 `_MG_USE_GCR_`、`_MG_USE_DEFLATE_`、`_MG_MU_PRE_`、
+- `params[54..57]` 依次为 `_MG_USE_OUTER_MODE_`、`_MG_USE_DEFLATE_`、`_MG_MU_PRE_`、
   `_MG_USE_INIT_GUESS_`；其中 57 是 `fermion_out` 奇半 x0 的 0/1 开关。
 - Strict 的 `set_ptrs[60..79]` 按 transition 每四槽存放 `V/raw-Y/Yhat/(X,X^-1)`，
   `set_ptrs[80]` 存放持久 hierarchy；这些槽位不替代

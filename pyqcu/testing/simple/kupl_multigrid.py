@@ -88,7 +88,7 @@ MG_USE_DEFLATE = 55
 # (kMgKuplAcceptedModeBits in cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp).
 # This entry can therefore issue the same CUDA arms the GPU runs, which is what
 # makes a fine-only x MG x outer ablation comparable across backends.
-MG_USE_GCR = 54
+MG_USE_OUTER_MODE = 54
 MG_MODE_FGMRES = 1
 MG_MODE_CA_GCR = 8
 # Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
@@ -1470,7 +1470,7 @@ def main(argv=None) -> int:
         local_lattice, mass, args.atol, csw, dtype, args.max_iter,
         grid=grid, rank=rank, size=size)
     params[MG_NUM_LEVEL] = args.levels
-    params[MG_USE_GCR] = {
+    params[MG_USE_OUTER_MODE] = {
         "default": 0,
         "fgmres": MG_MODE_FGMRES,
         "ca-gcr": MG_MODE_CA_GCR,
@@ -1835,7 +1835,7 @@ def main(argv=None) -> int:
         # asks for one arm and silently runs another is the failure this file's
         # own header comment warns about.
         "outer": args.outer,
-        "outer_solver_mode": int(params[MG_USE_GCR]),
+        "outer_solver_mode": int(params[MG_USE_OUTER_MODE]),
         "outer_solver": ("ca-gcr-block%d" % MG_CA_GCR_BLOCK_DIM
                          if args.outer == "ca-gcr"
                          else "fgmres10+mr"),

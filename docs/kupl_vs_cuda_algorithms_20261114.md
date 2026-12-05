@@ -28,7 +28,7 @@
    CG 目标函数也不同（KUPL CG 解正规方程 `A A†`，CUDA CG 直接解 Schur 系统）。
 5. **多级菜单**：KUPL 的 Legacy 外层自 2026-11-25 起与 CUDA 同构（右预条件
    FGMRES(m=10)，V-cycle 只做预条件；删除前的细层 BiCGStab 外层、阻尼搜索与周期
-   粗修正已不存在；`_MG_USE_GCR_` 接受 `_MG_MODE_FGMRES_`/`_MG_MODE_MR_SMOOTHER_` 这两位），
+   粗修正已不存在；`_MG_USE_OUTER_MODE_` 接受 `_MG_MODE_FGMRES_`/`_MG_MODE_MR_SMOOTHER_` 这两位），
   Strict 是 full-field/MATPC + 右预条件 FGMRES，两者都显式拒绝
    CA-GCR 也接受（`ca_gcr_solve()`，2026-12-06 从 CUDA `run_ca_gcr()` 移植）、
    BiCGStabL/W-F-K/混合精度仍拒绝；CUDA 全部保留，另有 mixed
@@ -209,7 +209,7 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 | 项 | KUPL | CUDA |
 |---|---|---|
 | 默认层数 | 2；**2026-11-25 起 2 层与 3 层都有独立残差证据**（3 层：`level0=59 level1=12 level2=12`、12 次被采用的修正、3.19e-06，`logs/v20261123.txt` §184），4/5 层仍未验证。`src/lattice_clover_multigrid.cpp` 接受 1..5 层，上限是 ABI 槽位而非算法 | 最多 5 层（参数平铺） |
-| 外层 | 右预条件 FGMRES(m=10)，按真残差 restart（2026-11-25 起与 CUDA 同构；删除前的 odd-preconditioned BiCGStab + 每 `num_restart` 步一次粗校正已不存在）。`_MG_USE_GCR_` 接受 CUDA 的 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)（二者描述的就是这条路径），跨后端消融可两边同写 `params[54]=1`；也接受 `_MG_MODE_CA_GCR_`(8)，对应 `ca_gcr_solve()` 的块 GCR | 同一 FGMRES 结构 + V-cycle 预条件；另有 GCR/CA-GCR/BiCGStabL 可选模式（`include/lattice_clover_multigrid.h:4755-4769`） |
+| 外层 | 右预条件 FGMRES(m=10)，按真残差 restart（2026-11-25 起与 CUDA 同构；删除前的 odd-preconditioned BiCGStab + 每 `num_restart` 步一次粗校正已不存在）。`_MG_USE_OUTER_MODE_` 接受 CUDA 的 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)（二者描述的就是这条路径），跨后端消融可两边同写 `params[54]=1`；也接受 `_MG_MODE_CA_GCR_`(8)，对应 `ca_gcr_solve()` 的块 GCR | 同一 FGMRES 结构 + V-cycle 预条件；另有 GCR/CA-GCR/BiCGStabL 可选模式（`include/lattice_clover_multigrid.h:4755-4769`） |
 | 平滑器 | **整 2 次 BiCGStab 迭代**（`:933`、`:951`） | MR/Chebyshev 可选，默认 BiCGStab 系 |
 | 最粗层 | BiCGStab 到收敛，不收敛 throw（`:911-931`） | 单核融合 BiCGStab（cooperative `grid.sync()`），体积阈值 262144 且多 rank 禁用（`include/lattice_clover_multigrid.h:3838-3847`） |
 | 粗层角色 | V-cycle 只作预条件子：`M⁻¹` = 4 步 MR 前平滑 → restrict → 一次 coarse cycle → prolong → 权重 1 加回，无 post-smooth；没有"接受/回滚"决策（阻尼 `{1,0.5,0.25,0.125}` 线搜索已于 2026-11-25 删除） | V-cycle 预条件子 + deflate 一次性初值（`:4795-4844`） |

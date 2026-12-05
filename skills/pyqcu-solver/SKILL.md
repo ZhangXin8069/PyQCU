@@ -203,6 +203,57 @@ Adaptive multigrid V-cycle solver with configurable multi-level hierarchy.
 
 **Convergence tracking:** Records `r_norm` twice per iteration (before and after coarse-grid correction). Plot shows both.
 
+**Torch 外层与 CUDA 的 2×3 消融（2026-12-06 核对）**
+
+Torch `LegacyMultigrid` 只有一条外层：**BiCGStab + 周期性粗网格校正**
+（`num_restart` 步一次 `x += P A_c^{-1} R r`，接受准则为校正后真残差变小）。
+没有外层求解器选择器，也没有 FGMRES/CA-GCR 入口。
+
+CUDA 侧的判据（`8³×16` c128 + stout + t 反周期、atol 1e-9、作业 74933732）
+说明**短递推外层会掩盖 MG 的收益**：fine-only → MG 迭代数为
+BiCGStab 107 → 83（1.29×）、FGMRES 326 → 36（9.06×）、CA-GCR 82 → 19（4.32×）。
+所以**不能**用 torch MG 的 BiCGStab 迭代数判断 torch MG 是否有用。
+
+**这个结论不能在 torch 侧直接迁移过去**（2026-12-06 本机 CPU 实测，`8³×16` c64）：
+
+| 项 | 实测 |
+|---|---|
+| fine-only BiCGStab（`num_restart=0`） | 117 it |
+| MG BiCGStab（`num_restart=3`） | 137 it / 15 V-cycle（更差） |
+| V-cycle 单次收缩 `‖r − A M⁻¹r‖/‖r‖` | 0.980 |
+| 33-stencil 粗算子 vs `P^H A P` | 相对差 0.85；`‖A_c x‖/‖P^H A P x‖ = 1.80`（**未复核**，见下） |
+| `P`/`R` 伴随性 | 6.8e-07（正常） |
+
+> **⚠️ 上面那两行诊断没有通过独立复核，不要当结论引用。**
+> 2026-12-06 另一次尝试在登录节点复现时被 MPI 挡住：`LegacyMultigrid` 一构造就
+> `MPI_ERR_OTHER`，hpcx-clean 环境（`OPAL_PREFIX` + `pml=ob1` +
+> `btl=self,vader,tcp` + `UCX_MODULES=-cuda`）也没解决。
+>
+> 读代码的判断与之相左：`sitting.M` 的构建里每个 ward 贡献的是**该方向的同子格
+> 输出**，四方向各贡献一项、最后再加一次 `fine_sitting`——这正是
+> `A_c = P^H (D_hop + D_sit) P` 展开后的形状，不是重复累加。所以 0.85 更可能来自
+> 探针的布局/归一化错误。
+>
+> **复现方法**（分区恢复后）：用生产类 `LegacyMultigrid` 取 `op_list[0]`/`op_list[1]`，
+> 对随机粗向量比较 `matvec_parity4fermion(v)` 与 `R(S(P(v)))`。
+> **不要**手动给 `dslash.operator` 拼 `fine_hopping`/`fine_sitting` 参数——会踩
+> `support_parity`/`parity_only` 的 stencil 释放语义（`full hopping stencils were
+> released by parity_only=True`）。另外 `min_size=4` 会截断层级：`4⁴×8` 只能建 1 层，
+> 必须用 `8³×16`。
+
+原因按代码阅读判断有两条，都在粗算子/预条件一侧，**同样待验证**：
+
+1. `cycle(level>0)` 带两个**数据相关早退**（`r_norm < 1e-4`、`coarse_tol` 锚点），
+   作为 FGMRES 右预条件子时 M⁻¹ 可能非齐次。
+2. 33-stencil 粗算子是否真的等于 `P^H A P`（见上面的复核缺口）。
+
+**接 FGMRES 前必须先验证这两点**，只换外层不会得到 CUDA 的 9.06×。
+
+**不要尝试 CG**：Clover Schur 补只是 γ5-Hermitian，`γ5S` Hermitian 但不定
+（torch 稠密谱，2×2×2×4、192 维：`|S − γ5S†γ5|/|S| = 4.1e-17`、
+`|S − S†|/|S| = 0.22`、`eig(γ5S) ∈ [−1.04, +1.04]`；CG 首步 `<p,Ap>` 为负）。
+CUDA `_MG_MODE_CG_` 已 fail-closed。
+
 ## Legacy CUDA selection and stopping semantics
 
 `simple/qcu_multigrid.py` is one driver, not the definition of every Legacy entry.
