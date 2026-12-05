@@ -40,8 +40,26 @@ def pyquda_available() -> bool:
     return _pyquda_api() is not None
 
 
+def _enable_torch_unsigned_shim() -> None:
+    """Give torch < 2.3 the uint16/uint32/uint64 names pyquda_comm imports.
+
+    ``pyquda_comm.array.arrayDType`` builds a NumPy-to-torch map containing those
+    dtypes and evaluates it at import time; on this stack torch has none of them,
+    so ``import pyquda`` dies with "module 'torch' has no attribute 'uint16'".
+    The same shim already existed in ``pyqcu.test._quda_child`` for the shipped
+    QUDA cases; this module reaches QUDA independently and needs its own.
+    """
+    import torch
+
+    for name, fallback in (("uint16", torch.int16), ("uint32", torch.int32),
+                           ("uint64", torch.int64)):
+        if not hasattr(torch, name):
+            setattr(torch, name, fallback)
+
+
 def _pyquda_api() -> str | None:
     configure_quda_runtime(preload=True)
+    _enable_torch_unsigned_shim()
     try:
         import torch
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -293,7 +311,12 @@ def solve_case(args, multigrid=None, nvec=None):
 
     lat = tuple(args.lat)
     pyquda.init(grid_size=[1, 1, 1, 1], latt_size=list(lat), backend="torch",
-                backend_target="cuda", enable_nvshmem=False, enable_tuning=False,
+                # The build target follows the torch build: on this DCU stack
+                # torch is a HIP build (torch.version.cuda is None), and
+                # pyquda_comm asserts version.cuda is not None if we claim
+                # "cuda" anyway.
+                backend_target=("hip" if torch.version.cuda is None else "cuda"),
+                enable_nvshmem=False, enable_tuning=False,
                 enable_device_memory_pool=False, enable_pinned_memory_pool=False)
     try:
         info = core.LatticeInfo(list(lat), 1, 1.0)

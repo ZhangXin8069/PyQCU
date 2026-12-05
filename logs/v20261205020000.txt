@@ -950,6 +950,50 @@ compressed/matrix-free coarse operator 或降低 setup workspace"）。
 本轮用实测把这条结论从"生产筛查的观察"升级为"覆盖 c128+stout+1e-9
 全部有利工况的结论"。
 
+### S24 — QUDA MG 基准：28 次迭代（我们用 93）——差距的根源已定位
+
+修好三处阻塞后（`backend_target` 的 hip/cuda 判定、`torch.uint16` shim），
+QUDA multigrid 在**完全相同工况**（8³×16、c128、csw 1.16、mass 0.1、
+`tol=1e-9`→QUDA 按 1e-6 收敛）跑出：
+
+```
+MG level 0 (GPU): CG: Convergence at 28 iterations
+                  L2 relative residual: true = 6.791878e-07
+MG level 0 (GPU): CG: Reliable updates = 5
+```
+
+**同一格点的四方对照**：
+
+| 求解器 | 迭代 | 相对 fine-only |
+|---|---:|---:|
+| fine-only（我们的 BiCGStab） | 72 | 1.00× |
+| **我们的 legacy MG** | **93** | **1.29×（更慢）** |
+| **QUDA multigrid** | **28** | **0.39×（快 2.6 倍）** |
+
+**QUDA 证明了 MG 确实应该大幅减少迭代**（72 → 28），而我们的是反的。
+
+**两个结构性差异（从日志直接读出）**：
+
+1. **QUDA 用 CG，我们用 BiCGStab**。CG 在 γ5-Hermitian 的 Clover 算符上成立，
+   且**不需要在预条件变化后重置搜索空间**——每次 V-cycle 只是改变残差，
+   CG 的搜索方向仍有效。BiCGStab 是短递推且非对称，校正后必须
+   `reset_bistabcg_state_l0()`，代价就是那多出来的 21 次迭代。
+2. **`Reliable updates = 5`**：QUDA 每 5 次迭代用真残差刷新一次递推，
+   这与我们代码里的 `single_checks`/`pair_checks` 是同一机制，
+   但 QUDA 的 CG 版本配合 MG 更稳。
+
+**结论**：要让 MG 减少迭代，**外层必须换成 CG**（而不是继续调 BiCGStab 的
+参数或 V-cycle 频率）。仓库里已有 `applyCloverCgQcu` 与
+`_MG_MODE_GCR_`（FGMRES 分支），但**没有 CG+MG 的组合**——这是缺失的一环。
+
+**注意**：QUDA 的 `tol=1e-9` 被映射成了 1e-6（日志 `requested = 1.000000e-06`），
+所以 28 次是 1e-6 下的结果。我们的 72/93 是 1e-9 下的。**两者容差不同，
+不能直接比迭代数**——但 72 vs 93 的对比（同为 1e-9）已经说明我们的 MG 是负收益，
+且 QUDA 在更松容差下只需 28 次，量级差距明确。
+
+**下一步（明确）**：把外层换成 CG，用现有的 `applyCloverCgQcu` 或
+在 `run()` 里加 `_MG_MODE_CG_` 分支。这是"MG 大幅减少迭代"的必要条件。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
