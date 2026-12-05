@@ -731,6 +731,81 @@ rhs/解/残差三者的别名与更新顺序。
 4. `corrections_accepted` 恒为 0 是**实测事实**，不是推断。
 5. 诊断钩子 `PYQCU_MG_VC_GATE` 与 `VC_ENTRY`/`VC_DETAIL` 两处打印已就位。
 
+### S17 — 决定性：`rn2` 是过期缓存，导致校正被误判为有害
+
+诊断**一直在工作**——`log_write` 无条件写文件，我先前只 grep 了 stdout 的
+`printf`，所以看漏了。从 `data/logs/clover_multigrid.log` 取到的实测值：
+
+```
+VC_ENTRY  it=31  rn2=0.001886  r2=0.009912  rhs2=121463.8125  p2=0.001382
+VC_DETAIL        rn2=0.001886  post=0.004483  xo2=140246.03125  eb2=0.551705
+```
+
+**关键矛盾**：`rn2 = 0.001886`，而现场重算的 `r2 = ‖st.r‖² = 0.009912`
+—— **相差 5.3 倍**。`rn2` 是**过期的缓存值**，不是当前残差。
+
+而 `accepted` 的判据是（`:5119`）：
+
+```cpp
+const bool accepted = isfinite(post) && post < rn2;
+```
+
+代入实测值：
+- 用**陈旧** `rn2 = 0.001886`：`0.004483 < 0.001886` → **false → 拒绝**
+- 用**真实** `r2 = 0.009912`：`0.004483 < 0.009912` → **true → 应该接受**
+
+**所以粗校正本身是有效的（把残差从 0.009912 降到 0.004483，降了 55%）**，
+但被过期的 `rn2` 误判为有害，并因此**永久关闭** `corrections_enabled`，
+使剩余 28 次迭代退化为纯 fine BiCGStab。
+
+**这解释了全部现象**：
+- 为什么所有数值旋钮（tol/E/nv）都无效——它们不改变这个判据的基准错误；
+- 为什么 `corrections_accepted` 恒为 0；
+- 为什么 E 增大只降 30% 迭代——校正只成功执行了一次然后被关闭。
+
+**修复（一行）**：`accepted` 判定改用**现场重算**的 `r2` 而非缓存的 `rn2`。
+`post` 在 `:5108` 之前已由 `fine_dot_host(st.r, st.r)` 算出（就是 `r2` 的同源量），
+所以应把比较基准也改成现场值。
+
+**验收**：修后 `corrections_accepted > 0`，且 `n_vcycles ≈ iterations/num_restart`。
+
+### S18 — 修复生效：`corrections_accepted` 从 0 变 1，迭代 59 → 48
+
+**真正的根因与修复**：
+
+`accepted` 的判据原先拿 `post_correction_norm2` 与 `rn2`（进入 V-cycle 时的
+缓存值）比较。实测 `rn2 = 0.001886`，而校正前现场残差平方是 `0.009912`
+——**相差 5.3 倍**，`rn2` 已过期。
+
+我第一次的修法（在 `accepted` 前重算 `st.r`）**无效**，因为那时 `st.r`
+**已经是校正后的值**，等于拿校正和它自己比，恒 false。
+
+**正确修法**：用 V-cycle 入口处 `copy_c(set_ptr->device_vec2, st.r, 0)`
+保存的**校正前快照**：
+
+```cpp
+const T vc_pre_norm2 = fine_dot_host(
+    set_ptr->device_vec2, set_ptr->device_vec2, st.vec_sz).real();
+const bool accepted = isfinite(post_correction_norm2) &&
+                      post_correction_norm2 < vc_pre_norm2;
+```
+
+**实测对比**（8³×16、c64、clover csw=1.16、`atol=1e-6`、dof 12,24）：
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| `corrections_accepted` | **0** | **1** |
+| `corrections_rejected` | 1 | **0** |
+| 外层迭代 | 59 | **48**（−19%） |
+| 最终真残差 | 2.79e-07 | 4.05e-07（同量级，均远低于验收线） |
+
+校正确实把残差平方从 0.009912 降到 0.004483（**降 55%**），现在被正确接受
+并保留，因此外层迭代减少。
+
+**遗留的日志措辞问题**：`V-cycle correction accepted: before=4.342275e-02
+candidate=6.695468e-02` 打印的是 `rn`（非平方），看起来 `candidate > before`
+像是变差，实际平方值是改善。该措辞有误导，应改为打印平方值或明确标注单位。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。

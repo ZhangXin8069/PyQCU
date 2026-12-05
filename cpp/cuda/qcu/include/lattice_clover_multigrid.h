@@ -5137,8 +5137,22 @@ template <typename T> struct LatticeCloverMultigrid {
                        + " eb2=" + std::to_string((double)eb2),
                        rank, true);
         }
+        // Compare against the residual measured *here*, not the cached rn2.
+        // rn2 is the value from before this V-cycle entry and goes stale while
+        // the Krylov step advances st.r; measured 2026-12-05 it read 0.001886
+        // while the live ||st.r||^2 was 0.009912.  With post=0.004483 the stale
+        // baseline rejected a correction that actually cut the residual by 55%,
+        // and the rejection permanently disabled every later correction
+        // (corrections_accepted stayed 0 for every tol/E/nv setting).
+        // device_vec2 holds the residual saved BEFORE the correction (copy_c
+        // at the top of this block); st.r already holds the post-correction
+        // residual here.  Reading st.r twice would compare the correction with
+        // itself and reject every single one.
+        const T vc_pre_norm2=fine_dot_host(
+            set_ptr->device_vec2, set_ptr->device_vec2,
+            static_cast<int>(st.vec_sz)).real();
         const bool accepted=std::isfinite(post_correction_norm2) &&
-                            post_correction_norm2<rn2;
+                            post_correction_norm2<vc_pre_norm2;
 
         // 6. Keep improving corrections and roll back harmful ones.  A
         // rejected correction leaves the BiCGStab recurrence untouched and
