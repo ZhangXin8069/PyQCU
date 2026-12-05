@@ -127,6 +127,11 @@ def main(argv=None) -> int:
     parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
                         help="-1 makes the time direction antiperiodic")
     parser.add_argument(
+        "--deflate", action="store_true",
+        help="apply ONE deflating V-cycle as the initial guess and then run "
+             "plain Krylov (no periodic corrections, so the search space is "
+             "reset only once instead of every num_restart iterations)")
+    parser.add_argument(
         "--outer", choices=("bicgstab", "fgmres", "ca-gcr"), default="bicgstab",
         help="outer Krylov solver.  FGMRES tolerates a preconditioner that "
              "changes between applications, so it need not reset its search "
@@ -230,6 +235,8 @@ def main(argv=None) -> int:
         stat = gauge_cache_path.stat()
         cache_tag = (
             f"{gauge_cache_path}:{stat.st_size}:{stat.st_mtime_ns}")
+    if args.deflate:
+        runtime.params[define._MG_USE_DEFLATE_] = 1
     runtime.params[define._MG_USE_GCR_] = {
         "bicgstab": 0,
         "fgmres": define._MG_MODE_GCR_,
@@ -253,10 +260,20 @@ def main(argv=None) -> int:
         # DCU before the multigrid setup even starts (job 74867202, OOM at
         # give_hopping_plus).  The release path in hopping.__init__ already
         # exists for this case; it was simply not requested here.
+        # The coarse space MUST be built from the same operator the native
+        # solve uses.  Without boundary_phase the hierarchy is periodic while
+        # the solver is antiperiodic, and the coarse correction points at the
+        # wrong operator entirely (measured: t_boundary=-1 gave n_vcycles=1 and
+        # rc=1 while fine-only converged normally).
+        _phase = ((1, 1, 1, args.t_boundary)
+                  if args.t_boundary == -1 else None)
         fine = dslash.operator(U=u_full, clover_term=clover_full,
-                              kappa=torch.tensor([kappa_value], device=u_full.device),
-                              u_0=torch.ones(1, dtype=torch.float32, device=u_full.device),
+                              kappa=torch.tensor([kappa_value], dtype=rdt,
+                                                 device=u_full.device),
+                              u_0=torch.ones(1, dtype=rdt,
+                                             device=u_full.device),
                               support_parity=True, parity_only=True,
+                              boundary_phase=_phase,
                               verbose=False)
         schur = getattr(fine, "matvec_parity", fine.matvec)
         lonvs, hop_nn, hop_diag, sitting = build_schur_levels(
@@ -288,7 +305,13 @@ def main(argv=None) -> int:
             samples.append(wall)
         memory = cuda_memory_snapshot(runtime.device)
     wall_seconds = median(samples)
-    residual = true_residual(fields, operator, tools, kappa_value, csw)
+    # The reference operator must carry the same boundary phase as the native
+    # solve; otherwise the recomputed residual is measured against a periodic
+    # operator and an antiperiodic solve looks broken (measured: 0.141).
+    residual = true_residual(
+        fields, operator, tools, kappa_value, csw,
+        boundary_phase=((1, 1, 1, args.t_boundary)
+                        if args.t_boundary == -1 else None))
     converged, status, residual_acceptance = convergence_status(
         residual, args.atol, comparison_valid=comparison_valid)
     if log_path.exists():
