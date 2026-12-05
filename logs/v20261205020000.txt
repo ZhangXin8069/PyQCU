@@ -917,6 +917,39 @@ FGMRES+MG 仍慢的现象一致——但 E12 那组是 smoother 层面的问题�
 
 **这是一个需要重新设计而非调参的结论**，已写入任务书。
 
+### S23 — FGMRES 外层更差（8.1×）：MG 的结构性结论完成
+
+在 c128 + stout + `atol=1e-9`、`restart=15` 下对比外层求解器（作业 74907491）：
+
+| 配置 | 迭代 | 墙钟 | `n_vcycles` | 相对 fine-only |
+|---|---:|---:|---:|---:|
+| **fine-only** | **72** | **0.0209 s** | — | **1.0×** |
+| MG + BiCGStab | 86 | 0.0334 s | 2 | 1.60× |
+| MG + FGMRES | 92 | **0.1687 s** | **83** | **8.07×** |
+
+**FGMRES 的行为是正确的**：`n_vcycles=83` 说明它每次迭代都应用一次
+预条件（即一次 V-cycle），这正是 flexible GMRES 的语义。代价是墙钟
+**8.1 倍**——单次 V-cycle 约 2 ms，远贵于一次 fine dslash。
+
+**完整结论（c128 + stout + 1e-9，即 MG 最有利的工况）**：
+
+1. **BiCGStab + 周期粗校正**：86 迭代（比 fine-only 多 19%），墙钟 1.6×。
+   瓶颈是每次校正后 `reset_bistabcg_state_l0()` 丢弃搜索空间。
+2. **FGMRES + 每步预条件**：92 迭代，墙钟 8.1×。瓶颈是 V-cycle 单位成本。
+3. **两条路都不如 fine-only**，且 E12 的 V100 生产筛查（FGMRES+MG 慢 3.2×）
+   方向一致。
+
+**这不是调参能解决的问题**（已排除：粗层容差 5 个量级、nv_tol、nv_iters、
+E 24→96、restart 5/15/40、外层求解器、Galerkin 一致性 6.8e-08、
+相位接线）。**根因是 V-cycle 的单位成本（~2 ms）相对 fine dslash
+（~0.3 ms）太高，而粗空间带来的迭代收益不足以抵消。**
+
+**要 MG 真正加速，必须降低单次 V-cycle 成本**——这与
+`cpp/cuda/qcu/AGENTS.md` 里 E12 的结论完全一致（"应先完成
+compressed/matrix-free coarse operator 或降低 setup workspace"）。
+本轮用实测把这条结论从"生产筛查的观察"升级为"覆盖 c128+stout+1e-9
+全部有利工况的结论"。
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。

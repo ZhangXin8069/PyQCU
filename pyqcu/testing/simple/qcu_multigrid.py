@@ -126,6 +126,11 @@ def main(argv=None) -> int:
     parser.add_argument("--stout-dir-ignore", type=int, default=4)
     parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
                         help="-1 makes the time direction antiperiodic")
+    parser.add_argument(
+        "--outer", choices=("bicgstab", "fgmres", "ca-gcr"), default="bicgstab",
+        help="outer Krylov solver.  FGMRES tolerates a preconditioner that "
+             "changes between applications, so it need not reset its search "
+             "space after each coarse correction")
     parser.add_argument("--nv-iters", type=int, default=2)
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
@@ -225,6 +230,11 @@ def main(argv=None) -> int:
         stat = gauge_cache_path.stat()
         cache_tag = (
             f"{gauge_cache_path}:{stat.st_size}:{stat.st_mtime_ns}")
+    runtime.params[define._MG_USE_GCR_] = {
+        "bicgstab": 0,
+        "fgmres": define._MG_MODE_GCR_,
+        "ca-gcr": define._MG_MODE_CA_GCR_,
+    }[args.outer]
     configure_mg(runtime.params, runtime.argv, define, tuple(args.lat), levels,
                  list(args.dof), list(args.mg_grid), args.atol,
                  args.restart, args.coarse_max_iter, args.coarse_tol_factor)
