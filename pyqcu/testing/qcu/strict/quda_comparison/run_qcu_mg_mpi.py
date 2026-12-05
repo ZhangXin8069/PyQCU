@@ -203,7 +203,7 @@ def main():
         "k": define._MG_MODE_K_CYCLE_,
     }
     mode |= cycle_bits[args.cycle]
-    p[define._MG_USE_GCR_] = mode
+    p[define._MG_USE_OUTER_MODE_] = mode
     p[define._MG_USE_DEFLATE_] = int(args.deflate)
     p[define._MG_MU_PRE_] = args.mu_pre
     av[define._ATOL_] = args.atol

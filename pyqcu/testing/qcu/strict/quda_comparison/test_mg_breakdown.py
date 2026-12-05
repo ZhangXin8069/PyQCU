@@ -56,7 +56,7 @@ def test_zero_coarse_operator_does_not_poison_solution():
     params[define._MG_LEVEL1_DATA_TYPE_] = data_type
     params[define._MG_LEVEL1_NUM_RESTART_] = 1
     params[define._MG_USE_DEFLATE_] = 0
-    params[define._MG_USE_GCR_] = 0
+    params[define._MG_USE_OUTER_MODE_] = 0
     params[define._MG_MU_PRE_] = 0
     params[define._MG_USE_INIT_GUESS_] = 0
     argv[define._MASS_] = 0.05

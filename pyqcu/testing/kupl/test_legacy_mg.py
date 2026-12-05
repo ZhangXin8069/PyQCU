@@ -113,7 +113,7 @@ def make_identity_state(
 def run_mode_case(library: ctypes.CDLL) -> tuple[int, int, int, float]:
     """The CUDA FGMRES mode bit must drive the same C++ solver, not be refused.
 
-    ``_MG_USE_GCR_`` = 1 is CUDA's ``run_gcr`` arm (right-preconditioned
+    ``_MG_USE_OUTER_MODE_`` = 1 is CUDA's ``run_gcr`` arm (right-preconditioned
     FGMRES(10)); KUPL's C++ Legacy-MG has always run that solver, so the bit is
     accepted now and the two words must produce the identical solution.  The
     solve runs entirely inside libqcu.so: this function only binds the ctypes

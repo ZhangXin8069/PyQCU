@@ -854,7 +854,7 @@ FGMRES 的原因。
 | BiCGStab | 非 Hermitian | 低存储；通常每轮约两次 operator apply | shadow residual、$\rho/\omega$ breakdown；残差可能非单调 | QUDA 提供；PyQCU fine/coarse 有 guarded BiStabCG recurrence |
 | BiCGStabL | 非 Hermitian、希望更高阶稳定多项式 | 每个 outer cycle 可处理更长 residual polynomial | 单轮 matvec/状态更多；breakdown 与参数更复杂 | QUDA factory 提供；PyQCU 与 FGMRES/CA-GCR mode 互斥 |
 | GCR | 非 Hermitian、可变预条件 | 正交化 image，适配 MG 变预条件 | basis storage 与 dot 随 restart 增长 | QUDA 的显式 MG preconditioner 主要接 GCR/PCG；源码 solver.cpp:47-113 |
-| FGMRES | 非 Hermitian、右预条件可变 | 对 variable MG 最稳健；可容纳 cycle、精度变化和 guard | 每步保存 $V/Z$，Arnoldi dot/host work 大 | PyQCU MG_USE_GCR 路径实际为 restarted FGMRES，默认 $m=10$ |
+| FGMRES | 非 Hermitian、右预条件可变 | 对 variable MG 最稳健；可容纳 cycle、精度变化和 guard | 每步保存 $V/Z$，Arnoldi dot/host work 大 | PyQCU MG_USE_OUTER_MODE 路径实际为 restarted FGMRES，默认 $m=10$ |
 | CA-GCR | 非 Hermitian、通信受限 | block 化 global reduction | Gram conditioning、额外 workspace、失败回退 | PyQCU block=4；QUDA solver factory 提供 CA-GCR |
 | GMRES-DR/deflation | 有稳定低模/可转移 deflation | 反复 RHS 时低模加速明显 | setup/eigenvector memory 和维护成本高 | QUDA coarse solver 可选 deflation；不是本次 PyQCU formal 主路径 |
 

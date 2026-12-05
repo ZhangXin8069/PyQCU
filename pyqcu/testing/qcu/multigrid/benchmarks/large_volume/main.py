@@ -404,7 +404,7 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
              rs=5, cf=3e3, cmi=200, nvi=20, mp=False, gcr=False, deflate=False,
              nvsuf=""):
     """applyCloverMultigridQcu (num_levels 层)。setup 走 data/ 缓存, 只计 solve 墙钟。
-    gcr=True 时 params[_MG_USE_GCR_]=1 → C++ run_gcr (FGMRES(10)⊕V-cycle 预条件子, quda 式)。
+    gcr=True 时 params[_MG_USE_OUTER_MODE_]=1 → C++ run_gcr (FGMRES(10)⊕V-cycle 预条件子, quda 式)。
     返回 (fo, t_solve, conv, prof, stat, err)。"""
     def _run():
         nonlocal U_full, clover_full
@@ -418,7 +418,7 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
         av = a.to(dtype=define.real_dtype(define.dtype(DT)))
         av[define._MASS_] = mass; av[define._ATOL_] = atol; av[define._SIGMA_] = 0.1
         p[define._MG_NUM_LEVEL_] = num_levels
-        p[define._MG_USE_GCR_] = 1 if gcr else 0
+        p[define._MG_USE_OUTER_MODE_] = 1 if gcr else 0
         p[define._MG_USE_DEFLATE_] = 1 if deflate else 0
         p[define._MG_MU_PRE_] = 4
         if num_levels >= 2:

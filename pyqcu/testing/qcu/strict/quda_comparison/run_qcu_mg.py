@@ -102,7 +102,7 @@ def main():
                     default="cg",
                     help="MG 粗层及 GCR 预条件器的固定步平滑器；ca-gcr 选择 CA-GCR 外层")
     ap.add_argument("--gcr", action="store_true",
-                    help="启用 C++ _MG_USE_GCR_ 路径（实现为 FGMRES(10)+MG 预条件）")
+                    help="启用 C++ _MG_USE_OUTER_MODE_ 路径（实现为 FGMRES(10)+MG 预条件）")
     ap.add_argument("--solver", choices=("bicgstab", "bicgstab-l", "gcr", "ca-gcr"),
                     default=None,
                     help="外层求解器；默认由 --gcr/--bicgstab-l/--smoother 推导")
@@ -209,7 +209,7 @@ def main():
         "k": define._MG_MODE_K_CYCLE_,
     }
     mode |= cycle_bits[args.cycle]
-    p[define._MG_USE_GCR_] = mode
+    p[define._MG_USE_OUTER_MODE_] = mode
     p[define._MG_USE_DEFLATE_] = int(args.deflate)
     p[define._MG_MU_PRE_] = args.mu_pre
     p[define._MAX_ITER_] = args.max_iter
