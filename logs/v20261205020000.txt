@@ -841,6 +841,21 @@ candidate=6.695468e-02` 打印的是 `rn`（非平方），看起来 `candidate 
 `residual_floor()`（`:355` 附近）、或 `rejected` 后的 `corrections_enabled=false`
 使后续无法恢复。
 
+### S20 — 最终发布门 13/13（当前代码）
+
+在修复 `accepted` 基准、`qcu_multigrid` 的 `--grid`/`--nv-tol` 之后重建 sdist：
+
+- `pyqcu-0.1.22.tar.gz`，**1,199,775 B**，sha256
+  `69d244adf440050968e368a8f51d9221eace2d630510de3d7ce73b4364437b26`
+- 发布门 **13/13**（作业 74903364，`env -u LD_LIBRARY_PATH` +
+  `~/miniforge3/bin/python`）：
+  - version / sdist 存在 / 无 testing / 24 个 pyqcu.test 模块 /
+    无 `.so` / KUPL+CUDA 源齐全 / 无 home 路径 / 含中文 README
+  - twine **PASSED**
+  - bilingual blocks 全匹配
+  - docs examples **ok=30 skipped=8 failed=0**
+  - sphinx en / zh 均 exit=0
+
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
   `release_check --offline` 13/13、`make.sh` / `build-nv.sh` SUCCESS。
