@@ -18,7 +18,35 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
 
 所有数字都是 2026-12-01 在本机实测，不是推断。
 
-## 先看这里：八条硬约束
+## 先看这里：九条硬约束
+
+0. **作业里必须用 `$PYQUDA_VENV/bin/python`，绝不用 `python` / `miniforge3` base
+   （2026-12-05 实测，最高优先级之一）**。
+
+   ```bash
+   PY=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+   $PY -c "import torch; print(torch.__version__, torch.version.hip)"
+   # 必须输出: 2.1.0 5.7.24164
+   ```
+
+   **为什么是硬约束**：`miniforge3` base 的 torch 是 **CUDA 12.4 轮子**
+   （`2.6.0+cu124`）。在 DCU 计算节点上会出现三种失败，**没有一种是 PyQCU 的缺陷**：
+
+   | 现象 | 真实含义 |
+   |---|---|
+   | `import torch` → **Segmentation fault (rc=139)** | base torch 崩在 `libcudart.so.12` → `libcuda.so.1(dcuGetProcAddress_v2)` |
+   | `torch.version.hip` 打印 `None`、`device_count()==0` | 不是 HIP 轮子 |
+   | `Cannot register Static Global Var, error:13` → `Aborted (rc=134)` | 无 HIP torch 的进程里加载 `libqcu.so` |
+
+   **设备是好的**：同一作业里 `rocm-smi` 正常列出 HCU 0、`/dev/kfd` 存在、
+   `CUDA_VISIBLE_DEVICES=0`。判据是**解释器选错**，不是设备缺失或库损坏。
+
+   **2026-12-05 违规实例（不要重复）**：连续 6 个作业
+   （74926332 / 74926495 / 74926623 / 74926738 / 74926867 / 74927125 / 74927224）
+   全部用 base `python` 提交，全部在 import 阶段崩溃。期间错误地怀疑
+   「libqcu.so 编译坏了」「节点驱动变了」「worktree 环境不一致」，
+   换了 4 个不同版本的库去试——**全都不是原因**。
+   提交前一行验证即可避免：`$PY -c "import torch; assert torch.version.hip"`。
 
 1. **计算资源不浪费（最高优先级）**。`xahdtest` 是全集群唯一分区，登录节点与计算节点
    共享同一批 21 台、672 核，实测登录节点常有 200+ 用户、`load average 37`。
@@ -282,6 +310,7 @@ rc=0
    **DCU 计算必须用 `$PYQUDA_VENV/bin/python`**（`~/quda-build/venv-torch`，
    `include-system-site-packages = true`，里面是 DTK torch 2.1.0 + HIP 5.7）。
    用错解释器会得到 `torch.cuda.is_available() == False`。
+   **这条已于 2026-12-05 升级为硬约束第 0 条，见本文档开头。**
 
    **更硬的判据（2026-12-04 实测）**：base 的 torch 是 **CUDA 12.4 轮子**
    （`2.6.0+cu124`，`torch.version.cuda=12.4`），在 DCU 节点上

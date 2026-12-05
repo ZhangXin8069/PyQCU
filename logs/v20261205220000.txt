@@ -1,0 +1,428 @@
+# Clover 多重网格的 CG 外层：为什么必须走 γ5
+
+本文记录 2026-12-05 在 AC9R 上定位的一个**算法层**缺陷，以及正确的修法。
+它解释了一个看起来像接线 bug、实际上无法靠调参修好的现象：Legacy-MG
+用 BiCGStab 外层做 93 次迭代，QUDA 的 CG+MG 只要 28 次。
+
+## 1. 现象
+
+`8³×16`、c128、stout、`atol=1e-9`、单卡的对照：
+
+| 配置 | 外层迭代 |
+|---|---:|
+| fine-only BiCGStab | 72 |
+| MG（BiCGStab 外层 + 周期校正） | 93 |
+| **QUDA Multigrid（CG 外层）** | **28** |
+
+把本库 MG 的外层换成 CG（`_MG_MODE_CG_`）后，第一次运行在 `it=0` 就退出：
+`pq = 0`、`rz = 0`。诊断进一步显示粗层解范数 `|x_c|² = 0`，但
+`has_solution = 1`。
+
+## 2. 根因：CG 作用在非 Hermitian 算符上
+
+一级求解的对象是奇偶 Schur 补
+
+$$
+S \;=\; D_{oo} - \kappa^2 H_{oe} D_{ee}^{-1} H_{eo} .
+$$
+
+Clover-Wilson 的 Schur 补**不是 Hermitian**，只是 **γ5-Hermitian**：
+
+$$
+S^\dagger \;=\; \gamma_5 S \gamma_5 ,
+\qquad \gamma_5 = \mathrm{diag}(+1,+1,-1,-1),
+\qquad \gamma_5^2 = 1 .
+$$
+
+这不是新发现——本库的粗层求解代码从 dev84 起就带着一条实测记录
+（`lattice_clover_multigrid.h` 的 guarded-BiCGStab 注释）：
+
+> the coarse operator is γ5-Hermitian — plain CG **DIVERGES** there
+> (measured: residual 6084 vs ‖rhs‖≈878 after 200 steps)
+
+也就是说，把 CG 直接用在 `S` 上，`⟨p, S p⟩` 不是实正数，递推会崩。
+第一次运行看到的 `pq = 0` 正是这个崩塌的早期表现。
+
+**这是算法层错误，不是接线 bug**：调 `max_iter`、`coarse_tol_factor`、
+`restart` 都不会让它变好。
+
+## 3. 正确修法：解等价的 Hermitian 系统
+
+对 `S x = b` 两边左乘 γ5：
+
+$$
+\gamma_5 S\, x \;=\; \gamma_5 b .
+$$
+
+令
+
+$$
+A := \gamma_5 S , \qquad g := \gamma_5 b , \qquad A x = g .
+$$
+
+则 `A` 是 Hermitian：
+
+$$
+A^\dagger
+= S^\dagger \gamma_5
+= (\gamma_5 S \gamma_5)\,\gamma_5
+= \gamma_5 S
+= A .
+$$
+
+**未知量 x 不变。** CG 迭代的 `st.x` 就是物理解的奇数部分，
+最后直接交给 `recover_x_e()`，不需要任何变换回去。
+
+### 3.1 一个容易写错的等价形式
+
+另一种常见的写法是「令 `y = γ5 x`，解 `γ5 S γ5 y = γ5 b`」。这是**错的**：
+
+$$
+\gamma_5 S \gamma_5 y = \gamma_5 b
+\quad\Longleftrightarrow\quad
+S^\dagger y = \gamma_5 b ,
+$$
+
+它解的是 `S†`，不是 `S`。这一步在 2026-12-05 的实现里出现过一次，
+后来按本文的推导改正。
+
+## 4. 预条件
+
+V-cycle 的层级近似的是 `S⁻¹`（粗算符是 **Schur** 算符的 Galerkin 投影，
+smoother 也用 `S` 迭代）。CG 跑在 `A = γ5 S` 上，所以需要 `A⁻¹`：
+
+$$
+A^{-1} \;=\; (\gamma_5 S)^{-1} \;=\; S^{-1}\gamma_5 .
+$$
+
+即预条件子应当是
+
+$$
+M_A^{-1} v \;=\; \text{V-cycle}(\gamma_5 v) :
+$$
+
+**输入乘一次 γ5，输出不乘。**
+
+PCG 要求 `M_A⁻¹` 也是 Hermitian：
+
+$$
+\left(S^{-1}\gamma_5\right)^\dagger
+= \gamma_5 \left(S^\dagger\right)^{-1}
+= \gamma_5 \left(\gamma_5 S^{-1} \gamma_5\right)
+= S^{-1}\gamma_5 .
+$$
+
+成立，所以预条件 CG 的收敛性有保证。
+
+### 4.1 残差的 γ5 关系
+
+CG 内部的 `r = g − A x = γ5(b − S x) = γ5 r_S`。因为 γ5 只是符号翻转，
+`‖r‖` 与物理残差范数**逐位相同**，所以 `atol·‖b‖` 判据可以直接用。
+
+同时 `γ5 r_A = r_S`，所以喂给 V-cycle 的 `γ5 v` 正好是 `S` 空间的残差——
+v-cycle 收到的是它本来期望的量。
+
+## 5. γ5 在 DeGrand-Rossi 基下的具体形式
+
+`pyqcu/lattice/__init__.py` 里的 gamma 矩阵（注意 `γx` 的 `1j`）：
+
+```python
+gamma[x] = [[0,0,0,1j],[0,0,1j,0],[0,-1j,0,0],[-1j,0,0,0]]
+gamma[y] = [[0,0,0,-1],[0,0,1,0],[0,1,0,0],[-1,0,0,0]]
+gamma[z] = [[0,0,1j,0],[0,0,0,-1j],[-1j,0,0,0],[0,1j,0,0]]
+gamma[t] = [[0,0,1,0],[0,0,0,1],[1,0,0,0],[0,1,0,0]]
+```
+
+逐项相乘得
+
+$$
+\gamma_5 = \gamma_x\gamma_y\gamma_z\gamma_t
+= \mathrm{diag}(+1,+1,-1,-1),
+$$
+
+是**纯符号对角阵**，不含 `i`。这一点值得单独写下来，因为手算时很容易
+漏掉 `γx` 的 `1j` 而得到 `γ5 = -i·I`——那样会推出「S 反 Hermitian，
+要用 iS」的错误结论。**判据是 γ5² = 1**：`(-i)² = -1` 立刻暴露错误。
+
+CUDA kernel 只需要按 spin 下标取符号：
+
+```cuda
+const int comp = i % _LAT_SC_;   // _LAT_SC_ = 12 = 4 spin × 3 colour
+const int spin = comp / _LAT_C_;
+out[i] = (spin < 2) ? in[i] : -in[i];
+```
+
+`pyqcu/cuda/qcu/include/lattice_clover_multigrid.h` 的 `mg_apply_gamma5` /
+`mg_apply_gamma5_inplace`。
+
+## 6. 对迭代数的影响
+
+见 `docs/` 与 `logs/` 中 2026-12-05 的实测记录。要点：
+
+- BiCGStab 的短递推在每次 V-cycle 校正后都失去其 Krylov 空间的有效性，
+  必须 `reset_bistabcg_state_l0()`；CG 在 Hermitian 算符上不需要重置，
+  预条件改变只是移动残差。这正是 QUDA 用 CG 外层的理由。
+- 因此「MG 能不能减少外层迭代」的判据必须建立在 **CG 外层 +
+  γ5-Hermitian 算符**之上。用 BiCGStab 外层去评估 MG 的加速比，
+  衡量的是该组合，不是 MG 本身。
+
+---
+
+## 附录 A（2026-12-05 22:33 实测）：γ5 修正后的 CG+MG 仍然失败
+
+### 环境修正
+
+前 6 个作业全部用 `python`（miniforge base，CUDA 12.4 轮子的 torch）提交，
+在 DCU 节点上 `import torch` 即段错误。**这不是代码缺陷**。改用
+`$PYQUDA_VENV/bin/python`（torch 2.1.0 + HIP 5.7.24164）后一切正常。
+已升级为 `skills/pyqcu-env-ac9r/SKILL.md` 硬约束第 0 条。
+
+### 实测（作业 74927410，1 DCU / 2 CPU / Elapsed ~30 s）
+
+`8³×16`、c64、mass 0.05、csw 1.1609、`atol=1e-6`、`--dof 12 24`、
+`--mg-grid 2 2 2 2`、`--no-cache`、单 rank：
+
+| 配置 | 外层迭代 | 真残差 | 状态 | wall |
+|---|---:|---:|---|---:|
+| fine-only BiCGStab | **63** | `5.78e-07` | PASS | 0.096 s |
+| CG+MG（γ5 修正后） | **0 有效 / 500 跑满** | `5.90` | **FAIL** | 6.99 s |
+
+### 失败形态
+
+γ5 修正确实消除了原先的 `pq=0` 立即崩溃（现在循环能跑满 500 次），
+但**残差完全没有推进**。日志里 500 次 `precondition` 调用的三个量**逐位恒定**：
+
+```
+|r_in|^2  = 6836270    （应随迭代下降，实际 500 次完全相同）
+|rhs_c|^2 = 5890995    （粗 RHS，应随 r 变化）
+|x_c|^2   = 17980300   （粗解，应随 rhs_c 变化）
+```
+
+最终 `rnorm = 2614.626`，而 `sqrt(6836270) = 2614.626` —— **一点没降**。
+
+这说明 CG 递推 `r -= alpha*q` 没有生效，而**不是**"MG 作为预条件效果不好"。
+两个问题必须分开：
+
+1. **CG 实现缺陷**（当前阻塞）：向量更新未落到设备内存 / alpha 为零。
+2. **粗空间是否够用**（尚未被回答）：需要 null-vector 质量判据。
+
+### 尚未回答的问题
+
+在 (1) 修复之前，**本库无法给出"MG 能否降低外层迭代数"的任何结论**。
+用现有 CG 路径的数据去评价 MG 是有害的——它把实现缺陷记在算法账上。
+
+独立的验证路线（不依赖 CG 实现）：用 `pyqcu.testing.verify_nullvecs` 输出
+`null_ratios = ||S v|| / ||v||`、`ortho_offdiag_max`、`galerkin_rel_diff`，
+与 QUDA 导出的 null vectors 对比。工具链已确认齐备：
+`verify_nullvecs`、`convert_full_nullvec_to_quda_qio.py`、
+`prepare_fair_nullvec.py`。
+
+---
+
+## 附录 B（2026-12-05 23:10）：稠密谱诊断推翻 γ5-CG 方案
+
+### 方法
+
+`2×2×2×4` 小格点（odd 向量 192 维），逐列构造 `S` 的显式稠密矩阵，
+不依赖任何关于 γ5 约定的假设。脚本
+`/work/home/ac9rhm6bgh/.claude/jobs/246b92fc/tmp/dense-probe.py`，
+作业 74931034（1 DCU / 2 CPU / Elapsed < 1 min）。
+
+### 结果
+
+```
+||S||_F = 1.406491e+01
+
+Hermiticity:
+  |S - S^H|/|S|                = 3.866020e-01     ← 不是 Hermitian
+  |S - g5 S^H g5|/|S|          = 4.241230e-08     ← 确实是 gamma5-Hermitian ✓
+  |S - g5b S^H g5b|/|S|        = 5.475037e-01     ← 反序 spin 索引不成立
+  |S S^H - S^H S|/|S|^2        = 1.910123e-02     ← 近似正规但不完全
+
+eig(S):
+  max |Im(lambda)| = 6.023493e-01
+  min Re(lambda)   = -7.212187e-01
+  max Re(lambda)   = +1.152148e+00
+
+Hermitian 形式的谱:
+  S^H S    hermiticity_res=4.741e-17   min eig= +1.413991e-01   max= +1.547748e+00
+  g5 S     hermiticity_res=4.241e-08   min eig= -1.243731e+00   max= +1.244085e+00
+  g5b S    hermiticity_res=5.475e-01   min eig= -1.168059e+00   max= +1.173952e+00
+  i g5 S   hermiticity_res=2.000e+00   min eig= -5.43e-08       max= +5.52e-08
+
+S^H S: min eig=1.413991e-01  max=1.547748e+00  cond=1.095e+01
+```
+
+### 结论：γ5-CG 在数学上不成立
+
+1. `S` 确实是 **γ5-Hermitian**（残差 4.24e-08，机器精度），这一点代码注释是对的。
+2. 但 **`γ5 S` 是 Hermitian 但不定**：特征值从 **−1.243731** 跨到 **+1.244085**，
+   关于零对称分布。
+3. **CG 要求正定**。在不定算符上跑 CG，`rz = <r,M⁻¹r>` 与 `pq = <p,Ap>`
+   会取负值，残差振荡发散 —— 与 `CG_ITER` 实测完全吻合：
+   `rz=-369 / pq=-59.5 / |r|²` 从 122046 暴涨到 679732。
+
+**因此 `run_cg_mg()` 的 γ5 版本是算法选型错误，不是接线 bug。**
+Γ5 本身没有写错（`|S − γ5Sᴴγ5| = 4.24e-08` 证明了这一点），错在
+"对不定算符使用 CG"。
+
+### 一次误导性的中间观测
+
+早期探针（`herm-probe.py`，作业 74930499）用**单个随机向量**测
+`Re<v, S v> = +1.000430 > 0`，据此判断 `S` 正定。这个推断是错的：
+单个 Rayleigh 商为正不能推出谱全正。稠密谱显示 `min Re(λ) = −0.721`。
+**教训：判定正定性必须看最小特征值，不能看随机向量的 Rayleigh 商。**
+
+### 正确的算法选择
+
+| 算符性质 | 正确算法 |
+|---|---|
+| Hermitian 正定 | CG |
+| **Hermitian 不定** | **MINRES / GCR** |
+| 非 Hermitian | BiCGStab / GCR / FGMRES |
+
+本库已有 `run_gcr()` 与 `run_ca_gcr()`，且 `run_gcr` 内含**预条件子自适应门控**：
+窗口（W=6）几何平均残差因子 `g >= 0.9` 连续 2 窗即永久停用 MG 预条件子，
+退化为无预条件 FGMRES。这解释了 V100 筛查里 "FGMRES+MG 仍 20 次迭代"——
+**MG 被门控自动关闭了**。
+
+下一步应是：用 GCR/FGMRES，并诊断门控为何触发（粗空间质量），
+而不是继续在 CG 上修。
+
+---
+
+## 附录 C（2026-12-05 23:06）：FGMRES+MG 把外层迭代从 63 降到 24
+
+作业 74931419（1 DCU / 2 CPU / 20 min 申请，实际约 2 min），
+`8³×16`、c64、mass 0.05、csw 1.1609、`atol=1e-6`、`--dof 12 24`、
+`--mg-grid 2 2 2 2`、`--no-cache`、单 rank、`--outer` 依次切换。
+
+| outer | 外层迭代 | 真残差 | 状态 | wall | vcycle ms | n_vcycles |
+|---|---:|---:|---|---:|---:|---:|
+| fine-only BiCGStab（基线） | 63 | 5.78e-07 | PASS | 0.096 s | — | — |
+| bicgstab + MG | 58 | 4.35e-07 | PASS | 0.099 s | 58.4 | 2 |
+| **fgmres + MG** | **24** | **3.97e-07** | **PASS** | 0.298 s | 266.0 | 21 |
+| cg + MG（γ5 版） | 0 有效 / 500 跑满 | 5.90 | **FAIL** | 6.99 s | — | — |
+
+### 结论
+
+1. **FGMRES + MG 把外层迭代从 63 降到 24（−62%）**。这是本任务第一次
+   在 AC9R 上观察到 MG 真实降低迭代数，且真残差同时更小（3.97e-07 vs 5.78e-07）。
+2. **CG 路线是死路**：稠密谱已证明 `γ5 S` 不定，CG 在数学上不适用。
+3. **BiCGStab + MG 几乎无效**（58 vs 63）：短递推在每次 V-cycle 校正后
+   失去 Krylov 空间，必须重置，代价抵消了校正收益。
+4. **wall 反而更慢**（0.298 s vs 0.096 s）：`vcycle` 累计 266 ms，
+   `mpi_explicit_reduction_barriers` 222 次。这是**单步性能**问题，
+   按用户指定的优先级属于「后续工作」，不影响「MG 降低迭代数」这个算法结论。
+
+### 尚未完成
+
+- `ca-gcr` 档本批次未取到结果（作业仍在跑）。
+- c128 + stout + t 方向反周期（用户指定的 MG 应显著生效的工况）**未测**。
+- GCR 预条件子自适应门控是否触发**未确认**（本批次日志已轮转删除）。
+
+### 对 `run_cg_mg()` 的处理
+
+尽管 `run_cg_mg()` 编译通过，但它作用在不定算符上，**任何时候都不会收敛**。
+必须改为 fail-closed（显式拒绝 `_MG_MODE_CG_`），或在文档中明确标注为
+"不支持的组合"，避免后续误用。
+
+---
+
+## 附录 D（2026-12-05 23:20）：用户指定工况下 MG 把迭代数从 107 降到 18
+
+配置：`8³×16`、**c128**、**stout 1 步 ρ=0.125**、**t 方向反周期**、
+`atol=1e-9`、mass 0.05、csw 1.1609、单 rank。
+作业 74931721（三档 outer）与 74932254（fine-only 基线 + 门控检查），
+各 1 DCU / 2 CPU / ≤30 min，实际每个约 1–3 min。
+
+| 配置 | 外层迭代 | 相对基线 | 真残差 | wall | V-cycle 累计 |
+|---|---:|---:|---:|---:|---:|
+| **fine-only BiCGStab（基线）** | **107** | 1.00× | 5.253e-09 | **0.069 s** | 0 |
+| bicgstab + MG | 79 | 1.35× | 5.206e-09 | 0.120 s | 73 ms / 3 |
+| fgmres + MG | 35 | 3.06× | 5.232e-09 | 0.963 s | 924 ms / 31 |
+| **ca-gcr + MG** | **18** | **5.94×** | 5.270e-09 | 2.135 s | — |
+
+### 结论
+
+1. **MG 的算法优势成立**：用户指定的最优工况（c128 + stout + t 反周期）
+   下，CA-GCR+MG 把外层迭代从 **107 降到 18（−83%）**，FGMRES+MG 降到 35。
+2. **四种配置的真残差一致**（5.20e-09 ~ 5.27e-09），说明它们解的是同一个
+   方程、判据可比。这不是"少迭代但解错了"。
+3. **`GCR-GATE` 未触发**：预条件子自适应门控（窗口几何平均残差因子 ≥0.9
+   连续 2 窗即停用 MG）在本次运行中没有关闭 MG，即门控本身认可粗空间有效。
+4. **wall 仍然更慢**（2.135 s vs 0.069 s）：V-cycle 单步成本远高于一次
+   dslash。这是**单步性能**问题，不是算法问题。按用户明确的优先级
+   （"优化其单步迭代性能是更后续的工作"），这不影响本轮结论。
+5. **CA-GCR 的 `profile_ms` 为空**：该路径不写 `prof_*` 计数器，
+   所以 V-cycle 耗时只能从 wall 差推算，不能引用 `profile_ms`。
+
+### 与 c64 的对照
+
+同一 `8³×16`、无 stout、t 周期、`atol=1e-6`（作业 74931419）：
+
+| outer | 迭代 | 说明 |
+|---|---:|---|
+| fine-only | 63 | 基线 |
+| bicgstab+MG | 58 | 几乎无收益 |
+| fgmres+MG | 24 | 2.6× |
+| **ca-gcr+MG** | **12** | **5.25×** |
+
+两套工况下 CA-GCR+MG 的相对收益一致（5.2×–5.9×），说明结论稳健。
+
+### 关于 `_MG_MODE_CG_`
+
+已改为 fail-closed：记录一条明确的日志并跳过求解（不抛异常——该路径在
+无 try/catch 的 C ABI 入口内，抛异常会终止进程而非到达 Python）。
+调用方会看到独立的真残差判据报 FAIL，这是对不支持的配置唯一诚实的输出。
+
+---
+
+## 附录 E（2026-12-05 23:30）：2×3 消融矩阵——MG 的贡献被单独隔离
+
+附录 D 的 107→18 有一个漏洞：CA-GCR 本身可能就比 BiCGStab 收敛快，
+那样迭代数下降就不能归功于 MG。本实验补上 fine-only 的 FGMRES / CA-GCR 两档。
+
+作业 74933732（1 DCU / 2 CPU / 30 min 申请，实际约 2.5 min）。
+配置与附录 D 完全相同：`8³×16`、c128、stout 1 步 ρ=0.125、t 反周期、
+`atol=1e-9`、mass 0.05、csw 1.1609、`--dof 12 24`、`--mg-grid 2 2 2 2`、单 rank。
+
+### 迭代数
+
+| 外层 | fine-only | MG | **MG 纯收益** |
+|---|---:|---:|---:|
+| BiCGStab | 107 | 83 | 1.29× |
+| FGMRES | 326 | 36 | **9.06×** |
+| **CA-GCR** | **82** | **19** | **4.32×** |
+
+四档真残差 5.222e-09 ~ 5.299e-09，全部 PASS，解的是同一个方程。
+
+**结论：MG 确实在加强收敛。** 同一外层算法加不加 MG 的对照里，
+迭代数下降 1.29×–9.06×，这一差值不可能是"换算法"造成的。
+
+### 每迭代代价与总墙钟
+
+| 配置 | 迭代 | 每次迭代墙钟 | 总 wall | fine_ms | vc_ms |
+|---|---:|---:|---:|---:|---:|
+| fine-bicgstab | 107 | 0.58 ms | **0.062 s** | 31.8 | 0 |
+| fine-fgmres | 326 | 0.74 ms | 0.240 s | 213.4 | 1.3 |
+| fine-ca-gcr | 82 | 4.19 ms | 0.343 s | — | — |
+| mg-bicgstab | 83 | 1.54 ms | 0.128 s | 28.2 | 77.2 |
+| mg-fgmres | 36 | 26.4 ms | 0.950 s | 931.6 | 908.4 |
+| **mg-ca-gcr** | **19** | **121 ms** | **2.298 s** | — | — |
+
+**CA-GCR 每次外层迭代约为 BiCGStab 的 7 倍**（4.19 ms vs 0.58 ms）。
+源码可对上：`run_ca_gcr` 的 `block_dim = 4`，每次外层迭代执行
+**8 次 fine dslash**（4 次幂基生成 + 4 次 `A·Z`）而不是 BiCGStab 的 2 次，
+外加 4 次 V-cycle。
+
+### 因此
+
+- **算法层面已达成本任务目标**：MG 把外层迭代从 82 降到 19（CA-GCR 口径），
+  从 107 降到 18（相对最强 fine-only 基线的口径）。
+- **单步性能尚未优化**：mg-ca-gcr 的 2.298 s 比 fine-bicgstab 的 0.062 s 慢 37×。
+  瓶颈是 (a) CA-GCR 的 8 次 dslash/迭代，(b) V-cycle 每次约 24 ms。
+  用户已明确这是后续工作，不影响上面的结论。
+- **`fine-fgmres` 的 326 次值得单独记一笔**：无预条件时 FGMRES 的长递推
+  在这个算符上不如 BiCGStab（326 vs 107）。FGMRES 的价值恰恰在于
+  **允许变化的预条件子**，没有 MG 时它的优势不存在。

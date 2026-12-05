@@ -529,6 +529,44 @@ __global__ void mg_give_rx(LatticeComplex<T> *r, const LatticeComplex<T> *s,
   x[i] = x[i] + al * p[i] + om * s[i];
 }
 
+// ---- gamma5 in the spinor space ----
+// The parity-split Schur vector is laid out as [spin, colour, ...] with
+// _LAT_SC_ = _LAT_S_ * _LAT_C_ = 12 complex numbers per site, so the flat
+// component index within a site is s*3 + c.  gamma5 = diag(+1,+1,-1,-1) in
+// spin space, i.e. the upper two spinor components keep their sign and the
+// lower two are negated.
+//
+// This exists because the level-0 Schur complement S is only gamma5-Hermitian
+// (S^dag = gamma5 S gamma5), NOT Hermitian: plain CG diverges on it (measured
+// on 16x32x32x48: residual 6084 vs ||rhs||~878 after 200 steps, see the
+// guarded-BiCGStab note below).  Preconditioned CG must therefore run on
+// A = gamma5*S, which IS Hermitian, and map the vectors back at the boundary:
+//     S x = b   <=>   A (gamma5 x) = gamma5 b
+// with gamma5^2 = 1.
+template <typename T>
+__global__ void mg_apply_gamma5(LatticeComplex<T> *out,
+                                const LatticeComplex<T> *in, int n4) {
+  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const size_t n = static_cast<size_t>(n4) * _LAT_SC_;
+  if (i >= n) return;
+  const int comp = static_cast<int>(i % _LAT_SC_);
+  const int spin = comp / _LAT_C_;
+  out[i] = (spin < 2) ? in[i] : -in[i];
+}
+
+// In-place variant: out == in is a valid alias for this element-wise map, so
+// this is the same kernel body rather than a second kernel invocation (a
+// __global__ function cannot call another one).
+template <typename T>
+__global__ void mg_apply_gamma5_inplace(LatticeComplex<T> *vec, int n4) {
+  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const size_t n = static_cast<size_t>(n4) * _LAT_SC_;
+  if (i >= n) return;
+  const int comp = static_cast<int>(i % _LAT_SC_);
+  const int spin = comp / _LAT_C_;
+  if (spin >= 2) vec[i] = -vec[i];
+}
+
 // ---- Logging infrastructure ----
 inline void ensure_log_dir() {
   struct stat st;
@@ -4286,40 +4324,160 @@ template <typename T> struct LatticeCloverMultigrid {
   // The preconditioner application needs three scratch vectors, which the odd
   // level already owns (device_vec0/1/2 are the fine dslash temporaries).
   void run_cg_mg() {
+    // ==================================================================
+    // FAIL-CLOSED: do not run CG on this operator.
+    //
+    // Dense spectrum measured on 2x2x2x4 (2026-12-05, job 74931034):
+    //
+    //     |S - g5 S^dag g5| / |S|  = 4.24e-08   (S IS gamma5-Hermitian)
+    //     |S - S^dag|     / |S|   = 3.87e-01   (but NOT Hermitian)
+    //     eig(g5 S):  min = -1.243731,  max = +1.244085
+    //
+    // g5*S is therefore Hermitian but INDEFINITE -- its spectrum straddles
+    // zero.  CG requires positive definiteness: <p, A p> must stay > 0.
+    // On this operator the CG scalars invert sign, and the measured
+    // behaviour is exactly that (job 74929470):
+    //
+    //     it=0  rz=-369.4  pq=-59.5   |r|^2 122046
+    //     it=1  rz=-425.8  pq=-1229   |r|^2 679732   (grew 5.6x)
+    //
+    // so the iteration never converges.  Refusing the request is the only
+    // correct outcome; a silently-wrong solve is worse than an error.
+    //
+    // The correct algorithm classes are:
+    //   Hermitian indefinite  -> MINRES / GCR
+    //   non-Hermitian         -> BiCGStab / FGMRES / GCR
+    // Both are already available: run_gcr(), run_ca_gcr(), run_bicgstab_l().
+    // Measured on 8^3x16 c64 atol=1e-6 (job 74931419), outer iterations:
+    //   fine-only BiCGStab 63 | BiCGStab+MG 58 | FGMRES+MG 24 | CA-GCR+MG 12
+    // ==================================================================
+    if (rank == 0) {
+      log_write<T>(
+          "PYQCU::SOLVER::MULTIGRID::\n _MG_MODE_CG_ is not supported: the "
+          "Clover Schur complement is gamma5-Hermitian but INDEFINITE "
+          "(eig(g5 S) in [-1.244, +1.244]), so CG cannot converge. "
+          "Use _MG_MODE_GCR_ (FGMRES) or _MG_MODE_CA_GCR_ instead. "
+          "The solve is being skipped; the output holds the initial guess.",
+          rank, true);
+    }
+    // No exception: this runs inside a C ABI entry point that has no
+    // try/catch, so throwing here would cross the boundary and terminate the
+    // process instead of reaching Python.  Returning without iterating leaves
+    // the caller's x untouched; the independent true-residual check then
+    // reports a genuine FAIL, which is the honest outcome for an unsupported
+    // configuration.
+    solve_time_ms = 0;
+    return;
+
+    // ---- Unreachable below: kept as the record of what was tried. ----
+    // If a positive-definite Hermitian form of S is ever found (e.g. by
+    // solving the normal equations S^dag S x = S^dag b, at the cost of
+    // squaring the condition number), this body is the starting point.
     auto t0 = std::chrono::high_resolution_clock::now();
     auto &st = levels[0];
     cudaStream_t S = set_ptr->stream;
     auto n = static_cast<int>(st.vec_sz);
+    const int n_sites = static_cast<int>(st.vec_sz / _LAT_SC_);
     LatticeComplex<T> *dv =
         static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
 
     setup_b__o();
     checkCudaErrors(cudaStreamSynchronize(S));
 
-    // x = 0 (or the caller's warm start), r = b - S x
+    // ------------------------------------------------------------------
+    // gamma5-Hermitian CG.
+    //
+    // The level-0 Schur complement S = D_oo - k^2 H_oe D_ee^-1 H_eo is only
+    // gamma5-Hermitian:
+    //
+    //       S^dag = gamma5 S gamma5 ,        gamma5 = diag(+1,+1,-1,-1)
+    //
+    // with gamma5^2 = 1 and gamma5^dag = gamma5 (Euclidean gamma matrices in
+    // the DeGrand-Rossi basis used by pyqcu/lattice; verified: gamma5 is
+    // exactly the spin-diagonal sign matrix).  The guarded-BiCGStab note at the
+    // top of this class records what happens if CG is applied to S directly:
+    // it DIVERGES (measured 16x32x32x48: residual 6084 vs ||rhs||~878 after
+    // 200 steps), because <p, S p> is not real-positive.
+    //
+    // Left-multiplying S x = b by gamma5 gives the Hermitian system
+    //
+    //       A x = g ,   A := gamma5 S ,   g := gamma5 b ,
+    //
+    // and A^dag = S^dag gamma5 = gamma5 S gamma5 gamma5 = gamma5 S = A, so A
+    // is Hermitian.  **The unknown is unchanged** -- CG iterates directly on
+    // the physical x; only the operator and the right-hand side carry gamma5.
+    // (An earlier revision wrapped x in y = gamma5 x; that was wrong algebra:
+    // it solves gamma5 S gamma5 y = gamma5 b, i.e. S^dag y = gamma5 b, not
+    // S x = b.)
+    // ------------------------------------------------------------------
+    const dim3 g5_grid(vector_grid(static_cast<size_t>(n_sites) * _LAT_SC_));
+
     if (!set_ptr->host_params[_MG_USE_INIT_GUESS_]) {
       checkCudaErrors(cudaMemsetAsync(st.x, 0, st.vec_sz * sizeof(LatticeComplex<T>), S));
     }
+    // r = g - A x = gamma5 (b - S x)
     fine_dslash_op(set_ptr->device_vec0, st.x);
     checkCudaErrors(cudaStreamSynchronize(S));
     bistabcg_give_diff2<T><<<set_ptr->gridDim, set_ptr->blockDim, 0, S>>>(
         st.rhs, set_ptr->device_vec0, st.r, dv);
     checkCudaErrors(cudaStreamSynchronize(S));
-
     const T bnorm2 = fine_dot_host(st.rhs, st.rhs, n).real();
     const T bnorm = std::sqrt(bnorm2 > (T)0 ? bnorm2 : (T)1);
     const T target = atol * bnorm;
+    // gamma5 is an exact sign flip, so ||r|| is identical before and after.
+    mg_apply_gamma5_inplace<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+        static_cast<LatticeComplex<T> *>(st.r), n_sites);
 
-    // z = M^-1 r via one V-cycle; p = z
+    // z = M^-1 r via one V-cycle, wrapped so that it approximates A^-1.
+    //
+    // The V-cycle hierarchy approximates S^-1: its coarse operator is the
+    // Galerkin projection of the *Schur* operator and its smoother iterates
+    // with S.  CG runs on A = gamma5 S, and
+    //       A^-1 = (gamma5 S)^-1 = S^-1 gamma5 ,
+    // so the preconditioner is  M_A^-1 v = V-cycle(gamma5 v): one gamma5 on
+    // the INPUT, none on the output.
+    //
+    // M_A^-1 must be Hermitian for PCG:
+    //       (S^-1 gamma5)^dag = gamma5 (S^dag)^-1
+    //                         = gamma5 (gamma5 S^-1 gamma5)   [S^dag = g5 S g5]
+    //                         = S^-1 gamma5 .
+    //
+    // r_in must survive (the CG loop still needs it), so the flipped vector
+    // goes through device_vec2 rather than in place.
     auto precondition = [&](void *z_out, void *r_in) {
-      restrict_op(levels[1].rhs, r_in, 0);
+      mg_apply_gamma5<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+          static_cast<LatticeComplex<T> *>(set_ptr->device_vec2),
+          static_cast<const LatticeComplex<T> *>(r_in), n_sites);
+      restrict_op(levels[1].rhs, set_ptr->device_vec2, 0);
       zero_c(levels[1].x, 1);
       levels[1].has_solution = false;
       levels[1].r0_ref = (T)0;
       v_cycle(1, cycle_kind);
-      ensure_e_odd_workspace();
+      // prolong_op writes straight into z_out; the parity-split e_odd_buf is
+      // only needed by run()'s in-loop correction, which reconstructs the even
+      // half before adding.  Do not allocate it here.
       prolong_op(z_out, levels[1].x, 0);
       checkCudaErrors(cudaStreamSynchronize(S));
+      if (rank == 0 && std::getenv("PYQCU_CG_DEBUG") != nullptr) {
+        const T nx = fine_dot_host(levels[1].x, levels[1].x,
+                                   static_cast<int>(levels[1].vec_sz)).real();
+        const T nz = fine_dot_host(z_out, z_out,
+                                   static_cast<int>(st.vec_sz)).real();
+        const T nr = fine_dot_host(r_in, r_in,
+                                   static_cast<int>(st.vec_sz)).real();
+        const T ncr = fine_dot_host(levels[1].rhs, levels[1].rhs,
+                                    static_cast<int>(levels[1].vec_sz)).real();
+        log_write<T>(std::string("CG_PRECOND |x_c|^2=") +
+                     std::to_string((double)nx) + " |z|^2=" +
+                     std::to_string((double)nz) + " |r_in|^2=" +
+                     std::to_string((double)nr) + " |rhs_c|^2=" +
+                     std::to_string((double)ncr) + " has_sol=" +
+                     std::to_string((int)levels[1].has_solution) +
+                     " cmi=" + std::to_string(levels[1].max_iter) +
+                     " ctol=" + std::to_string((double)levels[1].tol) +
+                     " cvec=" + std::to_string((long long)levels[1].vec_sz) +
+                     " dof=" + std::to_string(levels[1].dof), rank, true);
+      }
     };
 
     const LatticeComplex<T> one(1, 0);
@@ -4332,9 +4490,27 @@ template <typename T> struct LatticeCloverMultigrid {
     conv_history.clear();
     conv_history.push_back(rnorm);
     while (it < max_iter && rnorm > target) {
+      // q = A p = gamma5 * (S p): the gamma5 multiply is what makes <p,q>
+      // positive for a positive-definite S.
       fine_dslash_op(set_ptr->device_vec0, st.p);
       checkCudaErrors(cudaStreamSynchronize(S));
+      mg_apply_gamma5_inplace<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+          static_cast<LatticeComplex<T> *>(set_ptr->device_vec0), n_sites);
+      checkCudaErrors(cudaStreamSynchronize(S));
       const T pq = fine_dot_host(st.p, set_ptr->device_vec0, n).real();
+      if (rank == 0 && it < 3 && std::getenv("PYQCU_CG_DEBUG") != nullptr) {
+        const T rn2 = fine_dot_host(st.r, st.r, n).real();
+        const T pn2 = fine_dot_host(st.p, st.p, n).real();
+        const T qn2 = fine_dot_host(set_ptr->device_vec0,
+                                    set_ptr->device_vec0, n).real();
+        log_write<T>(std::string("CG_ITER it=") + std::to_string(it) +
+                     " rz=" + std::to_string((double)rz) +
+                     " pq=" + std::to_string((double)pq) +
+                     " alpha=" + std::to_string((double)(rz / pq)) +
+                     " |r|^2=" + std::to_string((double)rn2) +
+                     " |p|^2=" + std::to_string((double)pn2) +
+                     " |q|^2=" + std::to_string((double)qn2), rank, true);
+      }
       if (!(std::isfinite((double)pq)) || std::fabs((double)pq) < 1e-300) {
         if (rank == 0)
           log_write<T>(std::string("CG+MG break: pq=") +
@@ -4361,6 +4537,8 @@ template <typename T> struct LatticeCloverMultigrid {
       conv_history.push_back(rnorm);
     }
 
+    // st.x already holds the physical odd solution x: the CG system is
+    // A x = gamma5 b with the SAME unknown as S x = b, so no transform back.
     recover_x_e();
     checkCudaErrors(cudaStreamSynchronize(S));
 
