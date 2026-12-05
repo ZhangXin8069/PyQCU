@@ -55,6 +55,141 @@ def configure_mg(params, argv, define, lat, levels, dof_list, mg_grid,
         argv[define._MG_LEVEL2_ATOL_] = float(atol * coarse_tol_factor * 3.0)
 
 
+def _build_native_schur_levels(runtime, define, fields, args, levels, cdt):
+    """Build level-1 coarse assets with the CUDA-native builders.
+
+    Same-backend setup is a hard requirement: a CUDA solve must consume
+    CUDA-built coarse assets, not the Torch builder's output.  Only transition
+    1 is supported natively -- the C++ builders require the parent operator to
+    be a gauge + Clover pair whose fine extents equal the LatticeSet geometry,
+    which holds for the fine Wilson-Clover odd-Schur operator and never for a
+    33-tensor parent level.
+
+    Returns (lonvs, hop_nn, hop_diag, sitting) as one-element lists so the
+    caller's ``set_ptrs[30 + 4*level + slot]`` wiring is unchanged.
+    """
+    import torch
+    from pyqcu.cuda import qcu
+
+    # This function builds transition 1 only.  The dispatcher
+    # (_build_native_schur_levels_dispatch) routes deeper hierarchies here for
+    # transition 1 and then to the transition->=2 builder.
+    if levels != 2:
+        raise ValueError(
+            "_build_native_schur_levels builds exactly one transition; "
+            f"got levels={levels}")
+
+    g, src, out, ce, co, cei, coi = fields
+    lat = tuple(int(v) for v in args.lat)
+    fine_odd = (lat[0], lat[1], lat[2], lat[3] // 2)
+    mg = [int(v) for v in args.mg_grid]
+    coarse = tuple(fine_odd[a] // mg[a] for a in range(4))
+    E, e = int(args.dof[1]), 12
+
+    null_vectors = torch.zeros(
+        (E, e, coarse[0], mg[0], coarse[1], mg[1],
+         coarse[2], mg[2], coarse[3], mg[3]),
+        dtype=cdt, device=runtime.device)
+    sitting = torch.zeros((E, E, *coarse), dtype=cdt, device=runtime.device)
+    hop_nn = torch.zeros((2, 4, E, E, *coarse), dtype=cdt, device=runtime.device)
+    hop_diag = torch.zeros((2, 2, 6, E, E, *coarse), dtype=cdt,
+                           device=runtime.device)
+
+    old_plan = int(runtime.params[define._SET_PLAN_])
+    old_parity = int(runtime.params[define._PARITY_])
+    try:
+        runtime.params[define._PARITY_] = 1
+        runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
+        qcu.applyMultigridBuildNullVectorsQcu(
+            null_vectors, g, ce, co, cei, coi,
+            runtime.set_ptrs, runtime.params,
+            E, e, *fine_odd, *coarse,
+            max(1, int(args.nv_iters)), 42, float(args.nv_tol))
+        qcu.applyMultigridBuildStencilLocalQcu(
+            sitting, hop_nn, hop_diag, null_vectors,
+            g, ce, co, cei, coi, runtime.set_ptrs, runtime.params,
+            E, e, *fine_odd, *coarse)
+    finally:
+        runtime.params[define._SET_PLAN_] = old_plan
+        runtime.params[define._PARITY_] = old_parity
+
+    return [null_vectors], [hop_nn], [hop_diag], [sitting]
+
+
+def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
+    """Build every transition of a 3+-level hierarchy without leaving CUDA.
+
+    Transition 1 uses the C++ gauge+Clover builders.  Transitions >= 2 cannot:
+    ``launch_multigrid_build_null_vectors`` and
+    ``launch_multigrid_build_stencil_local`` take a gauge + Clover pair and
+    require the parent's fine extents to equal the LatticeSet geometry, while a
+    level >= 2 parent is a 33-tensor Galerkin stencil.
+
+    So for each deeper level this function:
+      1. generates the null vectors against ``CudaCoarseSchurOp`` (the native
+         ``multigrid_coarse_dslash_wide`` kernel) -- NOT a torch matvec,
+      2. builds the 33-tensor stencil with the native builder through the
+         existing local-patch path in ``build_schur_levels``.
+
+    Point 1 is what makes this same-backend: the inverse iteration the solver's
+    coarse space depends on runs in libqcu.so with the solver's own operator.
+    """
+    import torch
+    from pyqcu.cuda._schur_op import CudaCoarseSchurOp
+    from pyqcu.cuda._multi_gpu import build_schur_levels
+
+    g, src, out, ce, co, cei, coi = fields
+    lat = tuple(int(v) for v in args.lat)
+    mg = [int(v) for v in args.mg_grid]
+    dof = [int(v) for v in args.dof]
+
+    # Level 1 via the C++ builders (gauge + Clover parent).
+    lonvs, hnn_l, hdg_l, sit_l = _build_native_schur_levels(
+        runtime, define, fields, args, 2, cdt)
+
+
+    fine_odd = (lat[0], lat[1], lat[2], lat[3] // 2)
+    cur_fine = list(fine_odd)
+    for lev in range(2, levels):
+        cur_coarse = [cur_fine[a] // mg[a] for a in range(4)]
+        # Parent operator of transition lev is the stencil built for lev-1.
+        # The native wide-stencil kernel supplies the matvec used by the
+        # inverse iteration, so the null vectors come from the same operator
+        # the solver will use -- not from a torch reconstruction.
+        # Signature is CudaCoarseSchurOp(av, E, geo, stencil, device, params)
+        # with stencil ordered (hop_nn, hop_diag, sitting) -- see the
+        # canonical construction in pyqcu/cuda/_multi_gpu.py:238.  geo is the
+        # operator's OUTPUT geometry (the level being built), E its dof.
+        parent_op = CudaCoarseSchurOp(
+            runtime.argv, dof[lev - 1], [int(v) for v in cur_fine],
+            (hnn_l[-1], hdg_l[-1], sit_l[-1]), runtime.device,
+            runtime.params)
+        try:
+            # ``matvec_ops=[parent_op]`` drives BOTH the null-vector inverse
+            # iteration (give_null_vecs_mt) and the 33-tensor probe
+            # (build_stencil_mt) through the C++ wide-stencil kernel.  Do not
+            # pass parent_op.matvec instead of the object: the helper checks
+            # ``coarse_ops is not None`` and then calls it as an operator.
+            nv, hnn, hdg, sit = build_schur_levels(
+                None, None, 2, [dof[lev - 1], dof[lev]], mg,
+                [cur_fine[0], cur_fine[1], cur_fine[2], cur_fine[3] * 2],
+                dof[lev], cdt, runtime.device,
+                nv_iters=args.nv_iters, use_cache=not args.no_cache,
+                nv_tol=args.nv_tol, matvec_ops=[parent_op], nthreads=1,
+                av=runtime.argv, params_template=runtime.params,
+                batch_build=False,
+                mass=args.mass, csw=args.csw, verbose=False)
+        finally:
+            parent_op.release()
+        lonvs.extend(nv)
+        hnn_l.extend(hnn)
+        hdg_l.extend(hdg)
+        sit_l.extend(sit)
+        cur_fine = cur_coarse
+
+    return lonvs, hnn_l, hdg_l, sit_l
+
+
 def parse_native_mg_log(
         text: str) -> tuple[list[float], list[dict[str, float]], list[float],
                             int | None, dict[str, float]]:
@@ -133,16 +268,29 @@ def main(argv=None) -> int:
              "reset only once instead of every num_restart iterations)")
     parser.add_argument(
         "--outer", choices=("bicgstab", "cg", "fgmres", "ca-gcr"),
-        default="bicgstab",
+        default="ca-gcr",
         help="outer Krylov solver.  Together with --levels this is the single "
              "biggest factor in whether MG reduces the iteration count.  "
              "Measured 8^3x16 c128 + stout + t-antiperiodic at 1e-9: fine-only "
              "107 / 326 / 82 for bicgstab / fgmres / ca-gcr, versus 83 / 36 / "
-             "19 with MG.  So MG's own gain is 1.29x with bicgstab, 9.06x with "
-             "fgmres and 4.32x with ca-gcr -- pick fgmres or ca-gcr when the "
-             "goal is fewer iterations.  NOTE: 'cg' is rejected at runtime; the "
-             "Schur complement is gamma5-Hermitian but indefinite, so CG "
-             "diverges regardless of the preconditioner.")
+             "19 with MG (MG-only gain 1.29x / 9.06x / 4.32x).  c64 without "
+             "stout at 1e-6 gives the same ordering: 85 / 291 / 48 fine-only "
+             "versus 60 / 24 / 12 with MG.\n"
+             "  ca-gcr (DEFAULT): fewest iterations at both precisions\n"
+             "                    (c128 19, c64 12), most stable residual.\n"
+             "  fgmres: largest gain relative to its own fine-only baseline\n"
+             "          (9-12x), but that baseline is the slowest.\n"
+             "  bicgstab: 1.3x only -- do NOT use it to judge whether MG\n"
+             "            helps, its short recurrence resets after every\n"
+             "            correction.\n"
+             "  cg: rejected at argument parsing.  The Schur complement is\n"
+             "      gamma5-Hermitian but INDEFINITE (eig(g5 S) in\n"
+             "      [-1.2437, +1.2441]), so CG diverges regardless of the\n"
+             "      preconditioner.\n"
+             "  Caveat: ca-gcr's block_dim=4 makes one outer iteration cost\n"
+             "  8 fine dslash applications plus 4 V-cycles (measured 121 ms\n"
+             "  vs 0.58 ms for fine BiCGStab), so it wins on iterations but\n"
+             "  not yet on wall clock.")
     parser.add_argument("--nv-iters", type=int, default=2)
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
@@ -298,13 +446,32 @@ def main(argv=None) -> int:
                               boundary_phase=_phase,
                               verbose=False)
         schur = getattr(fine, "matvec_parity", fine.matvec)
-        lonvs, hop_nn, hop_diag, sitting = build_schur_levels(
-            fine, schur, levels, list(args.dof), list(args.mg_grid),
-            list(args.lat), list(args.dof)[1], cdt, runtime.device,
-            nv_iters=args.nv_iters, use_cache=not args.no_cache,
-            nv_tol=args.nv_tol,
-            cache_dir=DATA_DIR / "logs" / "nullvec_cache", verbose=False,
-            mass=mass, csw=csw, cache_tag=cache_tag)
+        # ------------------------------------------------------------------
+        # SAME-BACKEND SETUP IS A HARD REQUIREMENT.
+        #
+        # A CUDA solve must consume CUDA-built coarse assets.  The native
+        # builders below (applyMultigridBuildNullVectorsQcu +
+        # applyMultigridBuildStencilLocalQcu) run the inverse iteration and the
+        # 33-tensor Galerkin probe entirely inside libqcu.so, with the batched
+        # window kernels and the MPI halo path that match the solver.
+        #
+        # Do NOT fall back to pyqcu.torch.tools.build_schur_levels here.  Its
+        # stencil builder loops over every coarse site and allocates a
+        # full-fine-volume buffer per site (pyqcu/torch/tools/_multigrid.py:943,
+        # `for c_idx in range(Nc)`), so an L24x64 two-level setup performs
+        # Nc = 12*12*12*16 = 27648 fine matvecs with ~97% of the work spent on
+        # zero padding.  That path is what made setup look like a 900 s
+        # impossibility; it is a wrong-backend defect, not a resource limit.
+        # ------------------------------------------------------------------
+        if levels == 2:
+            lonvs, hop_nn, hop_diag, sitting = _build_native_schur_levels(
+                runtime, define, fields, args, levels, cdt)
+        else:
+            # Transition 1 uses the C++ gauge+Clover builders; every deeper
+            # transition is built against the parent 33-tensor stencil with the
+            # native wide-stencil kernel (see the docstring there).
+            lonvs, hop_nn, hop_diag, sitting = _build_native_schur_levels_deep(
+                runtime, define, fields, args, levels, cdt)
         for level in range(len(lonvs)):
             for slot, tensor in enumerate((lonvs[level], hop_nn[level],
                                            hop_diag[level], sitting[level])):

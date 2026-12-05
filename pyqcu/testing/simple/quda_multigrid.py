@@ -42,6 +42,18 @@ def main(argv=None) -> int:
     parser.add_argument("--levels", type=int, default=2)
     parser.add_argument("--nvec", type=int, default=DEFAULT_NVEC)
     parser.add_argument("--block", nargs=4, type=int, default=DEFAULT_BLOCK)
+    parser.add_argument(
+        "--dtype", choices=("c64", "c128"), default="c64",
+        help="field precision.  QUDA_PRECISION=14 on this cluster enables the "
+             "SINGLE-precision multigrid kernels but not the double ones, so "
+             "c128 + multigrid aborts in block_orthogonalize_launch with "
+             "'Double precision multigrid has not been enabled'.  c64 is the "
+             "default for that reason; pass c128 only on a QUDA built with "
+             "double-precision MG.")
+    parser.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=1,
+        help="-1 makes the time direction antiperiodic, matching "
+             "qcu_multigrid.py --t-boundary -1")
     parser.add_argument("--report", default="performance_quda_multigrid.json")
     args = parser.parse_args(argv)
     if args.levels < 2:
@@ -56,7 +68,7 @@ def main(argv=None) -> int:
     nvec_applied = bool(metrics.get("nvec_applied", True))
     converged, status, residual_acceptance = convergence_status(
         float(metrics.get("true_residual", math.nan)), args.tol,
-        dtype=np.complex128)
+        dtype=np.complex64 if args.dtype == "c64" else np.complex128)
 
     # n_vec and other QudaMultigridParam array getters return copies; the
     # worker above receives the geometry, while this snapshot records the

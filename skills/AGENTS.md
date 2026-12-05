@@ -56,7 +56,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`
 持久路径，不写未验证内容。
 
-## 技能表（40/40）
+## 技能表（41/41）
 
 按域分组；每行用途是领域摘要，实际触发条件以各技能 frontmatter `description` 为准。2026-10-15 全量加 `pyqcu-`
 前缀，`cann.v2`/`cuda.v2`/`dtk`/`maca` 四个占位技能合并为 `pyqcu-cpp-containers`。
@@ -81,6 +81,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 |---|---|
 | `pyqcu-cpp-containers` | cpp/ 四个后端容器目录（cuda 真实现 + cann/dtk/maca 占位）的镜像结构与构建入口索引。 |
 | `pyqcu-cpp-qcu` | cpp/cuda/qcu 主 C++ CUDA 后端：legacy/Strict MultiGrid、逐层 P/R/X/Y/Yhat、MATPC/DIRECT_PC、构建与显存不变量。含**外层 Krylov 决定 MG 成败**的 2×3 消融判据（fine-only × MG × BiCGStab/FGMRES/CA-GCR）、`_MG_MODE_CG_` fail-closed 的稠密谱依据（`γ5S` Hermitian 但不定）与每迭代代价分解。 |
+| `pyqcu-null-vec` | Legacy-MG null vector 的生成入口、`verify_nullvecs` 四重质量判据（`null_ratios`/`S_lambda_max`/`ortho_*`/`galerkin_rel_diff`）与调参结论：默认 `nv_iters=2, nv_tol=1e-2` 最优，加大 `nv_iters` 构建涨 32 倍而质量仅降 7%，收紧 `nv_tol` 反而退化（0.078→0.171）。含缓存口径与 QCU↔QUDA 对照的已知缺口。 |
 | `pyqcu-cpp-qcu-include` | cpp/cuda/qcu/include 的 24 个模板化 CUDA 头文件；define.h 镜像 params[58]、Strict 槽位和 pyqcu/cuda/define.py。 |
 | `pyqcu-cpp-qcu-src` | cpp/cuda/qcu/src 的 32 个 .cu 启动/模板源，含 apply_multigrid_strict.cu 的 full-coarse/MATPC/R/P/fused FGMRES。 |
 | `pyqcu-cpp-qcu-python` | cpp/cuda/qcu/python 的 C API 边界：pyqcu.h（37 入口）与 pyqcu/cuda/qcu 下 qcu_api.pxd、qcu.pyx/qcu.pyi 的同步。 |

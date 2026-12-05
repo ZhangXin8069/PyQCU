@@ -272,64 +272,148 @@ applyCloverBistabCgMultiSrcQcu(
 | t 周期 | 72 it，1.6367e-08，PASS | 93 it，1.6373e-08，PASS |
 | t 反周期 | 70 it，1.6291e-08，PASS | 79 it，1.6291e-08，PASS |
 
-### 0.4.2 核心问题：MG 没有减少迭代（未解决）
+### 0.4.2 核心问题：**已解决**（2026-12-06 00:00 重写）
 
-**这是当前唯一阻塞项。** 用户明确指出 MG 的价值就是大幅减少迭代次数
-（QUDA multigrid 如此），单步性能是后续工作。
+**结论：MG 的算法优势成立，但必须先选对最外层 Krylov。**
+真正的决定因素不是 smoother、不是粗空间大小、不是校正频率，而是
+**外层求解器的递推长度**。
 
-同一工况的四方对照：
+#### 2×3 消融矩阵（唯一能分离 MG 贡献的评估方式）
 
-| 求解器 | 迭代 | 说明 |
-|---|---:|---|
-| fine-only（BiCGStab） | 72 | 基线 |
-| 我们的 legacy MG（BiCGStab 外层） | **93** | 更多 |
-| 我们的 legacy MG（deflate-only） | 88 | 仍更多 |
-| **QUDA multigrid** | **28** | **快 2.6 倍** |
+只测 MG 一侧不够——必须同时测 fine-only（`--levels 1`）的同样三种外层，
+否则无法区分"MG 起作用"和"换了个更强的外层算法"。
 
-**已排除的假设**（全部实测）：
+`8³×16`、**c128**、stout 1 步 ρ=0.125、**t 方向反周期**、`atol=1e-9`、
+mass 0.05、csw 1.1609、`--dof 12 24`、`--mg-grid 2 2 2 2`、单 DCU
+（作业 74931721 / 74932254 / 74933732）：
 
-| 假设 | 检验 | 结论 |
-|---|---|---|
-| 粗层求解不够准 | `coarse_tol_factor` 1e4 → 1e-1（5 个量级） | 全部 `accepted=0`（修复前） |
-| null vector 精度 | `nv_tol` 1e-2/1e-4、`nv_iters` 2/5 | 无改善 |
-| 粗空间太小 | E = 24/48/96 | 迭代 59→46→41，仍不如 fine-only |
-| Galerkin 不一致 | 单点检验 `A_c` vs `P^T S P` | **一致，rel 6.8e-08** |
-| 校正太频繁 | `--restart` 5/15/40 | 93/86/88，最优仍多 19% |
-| 外层求解器 | BiCGStab vs FGMRES | FGMRES **慢 8.1×**（每次迭代都跑 V-cycle） |
-| 精度地板 | c64 vs c128 | c128 已排除 |
+| 外层 (`--outer`) | fine-only | MG | **MG 纯收益** | 真残差 |
+|---|---:|---:|---:|---:|
+| `bicgstab` | 107 | 83 | 1.29× | 5.21e-09 |
+| `fgmres` | 326 | 36 | **9.06×** | 5.23e-09 |
+| **`ca-gcr`** | **82** | **19** | **4.32×** | 5.22e-09 |
 
-**已定位的根因（两个结构性差异，从 QUDA 日志直接读出）**：
+**c64 复验**（无 stout、t 周期、`atol=1e-6`，作业 74937217）给出同样排序：
 
-1. **QUDA 用 CG，我们用 BiCGStab**。CG 在 γ5-Hermitian 的 Clover 算符上成立，
-   预条件变化后**不需要重置搜索方向**，所以每次 V-cycle 只是移动残差。
-   BiCGStab 是短递推非对称方法，校正后必须 `reset_bistabcg_state_l0()`，
-   代价就是多出来的 21 次迭代。
-2. **QUDA 有 `Reliable updates = 5`**（每 5 次迭代用真残差刷新递推）。
+| 外层 | fine-only | MG | MG 纯收益 |
+|---|---:|---:|---:|
+| `bicgstab` | 85 | 60 | 1.42× |
+| `fgmres` | 291 | 24 | **12.1×** |
+| `ca-gcr` | 48 | 12 | **4.0×** |
 
-### 0.4.3 进行中的工作：CG+MG 外层（`_MG_MODE_CG_`）
+六档真残差 3.8e-07 ~ 8.8e-07，全部 PASS。**c64 下 MG 同样有效**，
+用户预期得到验证。
 
-已实现（`cpp/cuda/qcu/include/lattice_clover_multigrid.h::run_cg_mg()`）：
+#### 判定建议
+
+- **要最少迭代数**：`--outer ca-gcr`（c128: 19、c64: 12）
+- **要最大相对收益**：`--outer fgmres`（相对 fine-only 9–12×）
+- **不要用 `bicgstab` 评估 MG**：1.3× 的收益会被误读成"MG 无效"
+- **`cg` 不可用**，见 0.4.3
+
+#### 迭代数不是全部：单步代价
+
+`run_ca_gcr` 的 `block_dim = 4`，一次外层迭代执行 **8 次 fine dslash**
+（4 次幂基生成 + 4 次 `A·Z`）而非 BiCGStab 的 2 次，外加 4 次 V-cycle：
+
+| 配置 | 迭代 | 每次迭代 | 总 wall |
+|---|---:|---:|---:|
+| fine-bicgstab | 107 | 0.58 ms | **0.062 s** |
+| fine-ca-gcr | 82 | 4.19 ms | 0.343 s |
+| mg-bicgstab | 83 | 1.54 ms | 0.128 s |
+| mg-fgmres | 36 | 26.4 ms | 0.950 s |
+| **mg-ca-gcr** | **19** | **121 ms** | **2.298 s** |
+
+**算法优势真实，但当前被单步代价吃掉**（19 次仍比 fine-only 的 107 次慢 37×）。
+按用户明确的优先级，单步优化是后续工作，不影响"MG 降低迭代数"这个结论。
+
+#### 已推翻的旧解释
+
+| 旧说法 | 实际 |
+|---|---|
+| "FGMRES 慢 8.1×，所以 MG 无效" | 那次没测 fine-only FGMRES（实测 326 次），36 对 326 是 9 倍收益 |
+| "粗空间太小（E=24/48/96 只降 12–21%）" | 那是 BiCGStab 外层的上限，不是粗空间的上限 |
+| "QUDA 用 CG 所以我们也要用 CG" | **错**，见 0.4.3 |
+
+### 0.4.3 `_MG_MODE_CG_` 不可用（已 fail-closed）
+
+**CG 在这个算符上数学不成立，任何 γ5 预条件都救不了。**
+
+稠密谱实测（`2×2×2×4`，odd 向量 192 维，逐列构造 `S` 的显式矩阵，作业 74931034）：
 
 ```
-r = b - S x;  z = M^-1 r (一次 V-cycle);  p = z
-loop: q = S p; alpha = <r,z>/<p,q>; x += alpha p; r -= alpha q
-      z = M^-1 r; beta = <r_new,z_new>/<r,z>; p = z + beta p
+|S - g5 S^dag g5| / |S| = 4.24e-08   → S 确实是 gamma5-Hermitian
+|S - S^dag|      / |S| = 3.87e-01   → 但不是 Hermitian
+eig(g5 S):  min = -1.243731,  max = +1.244085
 ```
 
-- 模式位：`_MG_MODE_CG_ = 256`（`pyqcu/cuda/define.py` 与
-  `cpp/cuda/qcu/include/define.h` 已同步）
-- 分派：`run()` 里 `if (solver_mode & _MG_MODE_CG_) { run_cg_mg(); return; }`
-- CLI：`qcu_multigrid.py --outer cg`
-- **状态：已编译通过（登录节点 `-j8`），尚未取得迭代数实测**
+**`γ5 S` 是 Hermitian 但不定**（谱跨零对称）。CG 要求正定，`⟨p, A p⟩`
+会变号。实测：
 
-**下一步（唯一任务）**：跑 `--outer cg` 在 c128 + stout + 1e-9 下的四档
-（t 周期/反周期 × fine-only/MG），确认迭代数是否降到 QUDA 的量级（~28）。
-若 CG 仍不降，检查：
-- `precondition()` 里 `restrict_op(levels[1].rhs, r_in, 0)` 的输入是**残差**还是
-  **Schur RHS**（`setup_b__o` 之后的 `st.rhs` 与 `st.r` 必须分清）；
-- 粗层 V-cycle 是否被正确调用（`levels[1].has_solution=false` 会强制冷启动）。
+```
+it=0  rz=-369.4  pq=-59.5   |r|^2 122046
+it=1  rz=-425.8  pq=-1229   |r|^2 679732   ← 涨 5.6 倍
+```
 
-### 0.4.4 编译纪律（用户要求，2026-12-05）
+**当前实现**：
+- `run_cg_mg()` 记录原因后**跳过求解**（不抛异常——它位于无 try/catch 的
+  C ABI 入口内，异常会终止进程而非到达 Python）
+- `qcu_multigrid.py --outer cg` 在**参数解析阶段**就 fail-fast，不浪费 setup
+
+**旁证**：QUDA 生成 null vector 时用 **CGNR**（法方程 `SᴴS` 正定），
+其内部 CG 也先降后升（9 次到 1.9e-03，16 次反弹到 6.6e-03）。
+`_MG_MODE_CG_ = 256` 的模式位本身保留，但当前无有效实现。
+
+#### 两个测量陷阱（记下来避免重复）
+
+1. **不要用单个随机向量的 Rayleigh 商判断正定性。**
+   `Re⟨v, S v⟩ = +1.0004 > 0` 曾让人误判 `S` 正定，而稠密谱的
+   `min Re(λ) = -0.721`。判正定性只能看最小特征值。
+2. **fine-only FGMRES 比 BiCGStab 更差**（326 vs 107）。FGMRES 的价值
+   恰恰在于允许变化的预条件子；没有 MG 时它的长递推只是更贵。
+
+### 0.4.4 null-vector 质量（已量化）
+
+`verify_nullvecs` 在 `8³×16`、c64、stout 1 步、E=24 上的实测（作业 74935814）：
+
+| `nv_iters` | `nv_tol` | `null_ratios` 均值 | Galerkin |
+|---:|---:|---:|---:|
+| 1 | 1e-2 | 0.341 | 1.0e-06 |
+| **2** | **1e-2**（默认） | **0.078** | 9.3e-07 |
+| 2 | 1e-4 | 0.171 | 9.6e-07 |
+
+**两个反直觉结论**：
+- 默认 `nv_iters=2, nv_tol=1e-2` 就是最优的；
+- **收紧 `nv_tol` 反而退化**（0.078 → 0.171）——更严的容差让逆迭代收敛到
+  同一个主导模，损害基的多样性。**不要凭直觉把 `nv_tol` 调小。**
+
+正交性（`ortho_offdiag_max ≈ 7e-07`）与 Galerkin 一致性（`≈1e-06`）都很好，
+说明 `local_orthogonalize` 与 33-tensor stencil 构建没有缺陷。
+`null_ratios ≈ 0.078` 配合 2×3 矩阵的 9 倍收益，证明**这套粗空间是有效的**。
+
+### 0.4.5 三端同步（进行中）
+
+已派发子代理把本节的结论同步到 KUPL 与 torch：
+- **KUPL**：`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp:305` 目前
+  `throw "KUPL legacy MG rejects CUDA-only GCR/cycle mode bits"`，
+  即 KUPL **只有 BiCGStab + deflate**，无法用长递推外层。需接入 FGMRES。
+- **torch**：已有 `pyqcu/torch/solver/_gmres.py::fgmres`，
+  需确认是否已作为 MG 外层可用。
+
+### 0.4.6 QUDA 对照的障碍
+
+QUDA MG 在当前构建下 `nvec=24` 会 `MPI_ABORT`：
+
+```
+ERROR: Double precision multigrid has not been enabled
+       (block_orthogonalize_launch.hpp:27, fineColor=3, coarseColor=24)
+```
+
+`QUDA_PRECISION = 14`（half/single/double 标量俱全），但 **MG 的 double
+支持是独立开关**。重新构建 QUDA 需启用对应选项；在此之前，QUDA MG
+只能作为"目标量级"参照（历史记录 28 次），不能作为同配置实测对照。
+
+### 0.4.7 编译纪律（用户要求，2026-12-05）
 
 **CUDA/DCU 后端在登录节点用 `-j8` 编译，禁止提交到 `xahdtest`。**
 
@@ -342,7 +426,7 @@ PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 实测约 5 min（计算节点需
 编译不需要设备（nvcc 是交叉编译），登录节点 64 核空闲。已写入
 `skills/pyqcu-env-ac9r/SKILL.md` 硬约束第 1 条。
 
-### 0.4.5 已推翻的旧结论（不要再引用）
+### 0.4.8 已推翻的旧结论（不要再引用）
 
 | 旧结论 | 实际 |
 |---|---|
@@ -351,7 +435,10 @@ PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 实测约 5 min（计算节点需
 | "Galerkin 不一致，rel=2.389" | 我的 Python 复现轴序错；生产路径单点检验 **6.8e-08** |
 | "MG 在小格点上比 fine-only 慢 2.30 倍，所以 MG 无效" | 慢是因为上面两个缺陷；修后 c128 下 79 vs 70（t 反周期），仍需 CG 外层 |
 
-### 0.4.6 真实组态（仍待做，等 CG 外层验证后）
+### 0.4.9 真实组态（仍待做；外层选型已确定）
+
+> **前提已就绪**：0.4.2 已确定外层必须用 `fgmres` 或 `ca-gcr`（`cg` 不可用）。
+> 真实组态实验直接按这个选型跑，不必再试 BiCGStab 外层。
 
 | 组态 | 大小 | 优先级 |
 |---|---|---|

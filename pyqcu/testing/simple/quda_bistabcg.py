@@ -299,6 +299,19 @@ def _solve_case_old(args, multigrid=None, nvec=None):
             pass
 
 
+def _precision_choice(args):
+    """Map ``--dtype`` to (host complex dtype, QUDA precision enum name).
+
+    Defaults to double for backward compatibility with every existing caller
+    that does not pass --dtype.  Single precision is what QUDA multigrid needs
+    on a QUDA_PRECISION=14 build (no double MG kernels).
+    """
+    import numpy as np
+    return {"c64": (np.complex64, "QUDA_SINGLE_PRECISION"),
+            "c128": (np.complex128, "QUDA_DOUBLE_PRECISION")}[
+                getattr(args, "dtype", "c128")]
+
+
 def solve_case(args, multigrid=None, nvec=None):
     if _pyquda_api() == "pyquda":
         return _solve_case_old(args, multigrid=multigrid, nvec=nvec)
@@ -318,34 +331,52 @@ def solve_case(args, multigrid=None, nvec=None):
                 backend_target=("hip" if torch.version.cuda is None else "cuda"),
                 enable_nvshmem=False, enable_tuning=False,
                 enable_device_memory_pool=False, enable_pinned_memory_pool=False)
+    # ``--t-boundary -1`` selects antiperiodic time BC, matching the QCU side.
+    # LatticeInfo carries it, and loadGauge applies setAntiPeriodicT() itself
+    # (same convention as pyqcu/testing/simple/perambulator_case.py:542).
+    t_boundary = int(getattr(args, "t_boundary", 1))
     try:
-        info = core.LatticeInfo(list(lat), 1, 1.0)
+        info = core.LatticeInfo(list(lat), 1, 1.0, t_boundary=t_boundary)
     except TypeError:
-        info = core.LatticeInfo(list(lat))
+        try:
+            info = core.LatticeInfo(list(lat), t_boundary=t_boundary)
+        except TypeError:
+            info = core.LatticeInfo(list(lat))
     qdp_gauge, csw, gauge_meta = _load_gauge(args)
     mass = (float(args.mass) if args.mass is not None
             else float(gauge_meta.get(
                 "reference_mass", gauge_meta.get("mass", DEFAULT_MASS))))
     canonical_source, qdp_source_full = _load_source(args, lat)
+    # ``--dtype c64`` runs the whole pipeline in single precision.  This is
+    # REQUIRED for QUDA multigrid on this build: QUDA_PRECISION=14 enables the
+    # single-precision MG kernels but NOT the double-precision ones, so a
+    # double-precision MG aborts in block_orthogonalize_launch with
+    # "Double precision multigrid has not been enabled".
+    host_dtype, quda_prec = _precision_choice(args)
     gauge = LatticeGauge(
         info, 4,
-        torch.from_numpy(info.evenodd(qdp_gauge.astype(np.complex128), True)).to("cuda"))
+        torch.from_numpy(info.evenodd(qdp_gauge.astype(host_dtype), True)).to("cuda"))
     source = LatticeFermion(
         info,
-        torch.from_numpy(info.evenodd(qdp_source_full.astype(np.complex128), False)).to("cuda"))
+        torch.from_numpy(info.evenodd(qdp_source_full.astype(host_dtype), False)).to("cuda"))
     dirac = make_dirac(info, mass, args.tol, args.max_iter, csw, multigrid)
     try:
         # PyQUDA's default "invert" precision group uses HALF for the sloppy and
-        # precondition slots.  A QUDA built with QUDA_PRECISION=12 (single +
-        # double, no half -- every tree in this repository) aborts in
-        # loadGauge with "QUDA_PRECISION=12 does not enable 2 precision".
-        # The host fields above are complex128, so pin every slot to DOUBLE:
-        # it matches the data and stays inside the compiled precision set.
+        # precondition slots.  A QUDA built without half precision aborts in
+        # loadGauge with "does not enable 2 precision".  Pin every slot to the
+        # precision the host fields actually use, which stays inside the
+        # compiled set.
+        #
+        # For multigrid this choice is not cosmetic: QUDA_PRECISION=14 on this
+        # cluster enables the SINGLE-precision MG kernels but not the double
+        # ones, so --dtype c128 with multigrid aborts in
+        # block_orthogonalize_launch ("Double precision multigrid has not been
+        # enabled").  Pass --dtype c64 to run QUDA MG here.
         from pyquda.enum_quda import QudaPrecision
-        double = QudaPrecision.QUDA_DOUBLE_PRECISION
-        dirac.setPrecision(cuda=double, sloppy=double, refinement_sloppy=double,
-                           precondition=double, eigensolver=double)
-        dirac.gauge_param.cpu_prec = double
+        qprec = getattr(QudaPrecision, quda_prec)
+        dirac.setPrecision(cuda=qprec, sloppy=qprec, refinement_sloppy=qprec,
+                           precondition=qprec, eigensolver=qprec)
+        dirac.gauge_param.cpu_prec = qprec
         dirac.invert_param.mass_normalization = (
             QudaMassNormalization.QUDA_KAPPA_NORMALIZATION)
         # A repeated solve must not inherit the previous solution from the
