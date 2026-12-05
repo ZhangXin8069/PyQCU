@@ -1,0 +1,121 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 01:30:00 +0800
+批次: ac9r-holdover-20261206
+主任务: 分区 inactive 期间的本库查缺补漏（CUDA 原生 MG setup、QUDA c64 MG、dslash 单测环境）
+触发原因: 阶段成果
+摘要: 三个"用错端"缺陷已修并提交；torch tier-0 前 7 例全 PASS（dslash 三项 0.00e+00）；dslash 单测失败根因是登录节点缺 HIP 库路径而非代码缺陷
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 分区不可用
+
+`xahdtest` 自 2026-12-06 01:16 起 `State=INACTIVE`（`scontrol show partition`
+确认，21 节点 672 核），`sbatch` 直接拒绝：
+
+```
+sbatch: error: Batch job submission failed: Required partition not available
+        (inactive or drain)
+```
+
+节点本身有 8 个 idle，是分区级停用，非 drain。**任何需要 DCU 的验证都无法执行。**
+
+用户指令：若 8 小时后（2026-12-06 09:16）仍未恢复，则全面更新任务书、
+更新所有相关注释与文档、为移交做准备，最后 push~tag 并发布 PyPI。
+
+### S2 — 修复：CUDA 的 MG setup 走了 torch builder
+
+**缺陷**：`qcu_multigrid.py` 调用 `pyqcu.torch.tools.build_schur_levels`
+为原生 CUDA solve 生成粗空间资产。该 builder 的 stencil 构建逐粗格点循环
+（`pyqcu/torch/tools/_multigrid.py:943` 的 `for c_idx in range(Nc)`），
+每次分配并清零整个细层缓冲、只填一个粗块。
+
+L24×64 两级：`Nc = 12×12×12×16 = 27648` 次细层 matvec，**97% 的算力在零区上**。
+这就是 setup 需要 900 s 以上的原因——**不是资源约束，是走错后端**。
+
+**修复**：transition 1 改走一直存在但从未被这个入口调用的 C++ builder
+（`applyMultigridBuildNullVectorsQcu` + `applyMultigridBuildStencilLocalQcu`）。
+
+### S3 — 补全：三层及以上的 cache 构建功能缺失
+
+C++ builder 要求父层是 gauge + Clover 对、且父层细格点尺寸等于 LatticeSet
+几何（`lattice_solver.cpp:898-899`、`lattice_multigrid.cpp:1653-1657`）。
+而 L≥2 的父层是 33-tensor Galerkin stencil，C++ 无法表示。
+
+**CUDA 端此前完全没有对应路径**，即三层 MG 建不出 cache。
+
+**新增** `_build_native_schur_levels_deep`：
+- null vector 用 `CudaCoarseSchurOp`（原生 `multigrid_coarse_dslash_wide` 内核）
+- stencil 用 `build_schur_levels` 并传 `matvec_ops=[parent_op]`，
+  使其逆迭代与探测都走 C++
+
+关键：`coarse_ops` 同时驱动 `give_null_vecs_mt` 与 `build_stencil_mt`
+（`pyqcu/cuda/_multi_gpu.py:180-214`），所以传 op 对象即可全程走原生。
+
+### S4 — 修复：QUDA MG 的精度误判
+
+**此前的错误结论**：QUDA MG 在 `nvec=24` 时 `MPI_ABORT`
+（`Double precision multigrid has not been enabled`），我据此判定
+"QUDA 不支持 MG，需要重建 QUDA"。
+
+**实际原因**：`quda_multigrid.py` 写死 `np.complex128`，
+`quda_bistabcg.py` 把所有精度槽位钉成 `QUDA_DOUBLE_PRECISION`，
+而本集群 `QUDA_PRECISION=14` **只编译了单精度 MG kernel**。
+这是精度选型缺陷，不是构建缺失。
+
+**修复**：`--dtype c64`（默认）选择 single 精度组，`--t-boundary -1` 通过
+`LatticeInfo` 设 t 方向反周期（与 `perambulator_case.py:542` 同一约定）。
+
+### S5 — dslash 单测一直失败的根因（环境，非代码）
+
+**症状**：`python -m pyqcu.test --only torch/dslash/wilson --backend cpu`
+报 `ImportError: libgalaxyhip.so.5: cannot open shared object file`，
+`overall: ERROR`。
+
+**根因**：本机 venv 的 torch 是 **HIP 轮子**，`import torch` 在
+`torch._C` 阶段就要解析 `libgalaxyhip.so.5` / `libomp.so`，
+**与 `--backend` 无关**（`cpu` 也不例外）。
+
+**补齐库路径后三个 dslash 用例全部 PASS，`relative_error=0.00e+00`。**
+
+已写入 `skills/pyqcu-testing/SKILL.md`「登录节点跑 --backend cpu 也必须给
+HIP 库路径」一节，含四段路径各自缺了会报什么。
+
+### S6 — 登录节点 tier-0 实测（部分）
+
+用补齐的库路径跑 `--only torch/ --backend cpu`，跑到 `torch/mg/strict` 时被
+OOM kill（exit 137）。已完成的 7 例全 PASS：
+
+| 用例 | core | wall | 判据 |
+|---|---:|---:|---|
+| `torch/lattice` | 0.000 s | 5.7 s | `gamma_deviation=0.00e+00` |
+| `torch/dslash/wilson` | 0.047 s | 1.2 s | `relative_error=0.00e+00` |
+| `torch/dslash/parity` | 0.109 s | 1.2 s | `relative_error=0.00e+00` |
+| `torch/dslash/clover` | 0.043 s | 1.6 s | `relative_error=0.00e+00` |
+| `torch/smear/stout` | 0.352 s | 3.4 s | `relative_error=0.00e+00` |
+| `torch/solve/bistabcg` | 13.252 s | 79.6 s | `relative_residual=2.35e-06`，106 it |
+| `torch/mg/legacy` | 17.359 s | 172.2 s | `relative_residual=3.26e-07`，124 it |
+
+**注意**：`torch/mg/legacy` 的 172 s 已接近登录节点纪律上限，且
+`torch/mg/strict` 直接 OOM。**登录节点不应跑全量 tier-0**，
+剩余用例应在分区恢复后进调度器。
+
+## 验证与证据
+
+- 测试/检查: `py_compile` 通过；AST 验证 `_build_native_schur_levels_deep`
+  → `_build_native_schur_levels` 传 `levels=2`；逐个核对 Cython 参数个数
+  （21 / 23）；stencil 顺序 `(hop_nn, hop_diag, sitting)` 对照
+  `pyqcu/cuda/_multi_gpu.py:238` 的官方构造
+- 结果: 代码静态检查通过但**未在硬件上运行**（分区 inactive）；
+  torch tier-0 前 7 例 PASS
+- 资源: 无 Slurm 作业（分区停用）；登录节点跑测试 7 例，总 wall 约 265 s
+- 下一步: 分区恢复后验证 (a) L24 两级 setup 从 900 s 降到什么量级，
+  (b) 三层 MG 能否建成，(c) QUDA c64 MG 的迭代数对照
+
+## 未完成项（分区恢复后优先）
+
+1. **L24 生产场景**（stout + t 反周期 + c128）的 MG 加速验证
+2. **三层及以上 MG 的实机验证**（代码已补，未运行）
+3. **QUDA c64 MG 与 QCU 的迭代数对照**
+4. 登录节点未跑完的 tier-0 用例（`torch/mg/strict` 及之后的 21 例）

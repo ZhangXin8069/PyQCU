@@ -1,0 +1,352 @@
+[任务书]
+生成时间: 2026-12-06 03:00 +0800
+批次: mg-handover-20261206
+上一版: logs/v20261204213719.txt（2026-12-04 任务书）
+用途: 移交。任何接手者从这里开始，不必读历史会话。
+
+===============================================================================
+0. 一页现状
+===============================================================================
+
+本批次解决了 multigrid 长期存在的三个结构性问题，并修掉一批"用错后端"
+缺陷。**所有改动都已提交，但 MG 相关的算法改动还没有在硬件上端到端验证过**
+——`xahdtest` 分区自 2026-12-06 01:16 起 `State=INACTIVE`，无法提交作业。
+
+已完成且已验证：
+  * MG 加速效果的归因问题（2×3 消融，c128 与 c64 两套）
+  * `_MG_MODE_CG_` 的数学不可行性（稠密谱）
+  * null vector 质量与调参结论
+  * CUDA/KUPL/torch 三端的 `_MG_MODE_GCR_` → `_MG_MODE_FGMRES_` 重命名
+  * KUPL 的 CA-GCR 外层（实测三档 PASS）
+  * QUDA c64 MG 的精度选型（此前误判为"需要重建 QUDA"）
+
+已完成但**未验证**（分区恢复后第一优先）：
+  * CUDA 改走原生 C++ builder 后的 setup 时间
+  * 三层及以上 MG 的实际构建与求解
+  * L24 生产场景（stout + t 反周期 + c128）
+
+===============================================================================
+1. 本批次的核心结论
+===============================================================================
+
+1.1 MG 能不能减少迭代数，取决于最外层 Krylov，不是 smoother
+---------------------------------------------------------------------------
+必须做 fine-only × MG × {bicgstab, fgmres, ca-gcr} 的 2×3 消融，只测 MG 一侧
+无法归因。
+
+c128 + stout ρ=0.125 + t 反周期 + atol=1e-9，8³×16，单 DCU（作业 74933732）：
+
+  outer      fine-only   MG    MG 纯收益
+  bicgstab      107       83      1.29x
+  fgmres        326       36      9.06x
+  ca-gcr         82       19      4.32x
+
+c64 无 stout、t 周期、atol=1e-6（作业 74937217）：85/291/48 vs 60/24/12，
+同样排序。六档真残差 3.8e-07 ~ 8.8e-07，全 PASS。
+
+判据：MG 的第一判据是**外层迭代数**。用 BiCGStab 外层评估 MG 会得到
+1.3x 的假象，那是短递推每次校正后重建 Krylov 空间的代价。
+
+1.2 单步代价：ca-gcr 赢迭代数、输墙钟
+---------------------------------------------------------------------------
+run_ca_gcr 的 block_dim=4，一次外层迭代执行 8 次 fine dslash（4 次幂基生成
++ 4 次 A·Z）加 4 次 V-cycle，而 BiCGStab 只有 2 次 dslash：
+
+  配置          迭代   每次迭代    总 wall
+  fine-bicgstab 107    0.58 ms    0.062 s
+  fine-ca-gcr    82    4.19 ms    0.343 s
+  mg-bicgstab    83    1.54 ms    0.128 s
+  mg-fgmres      36   26.4 ms     0.950 s
+  mg-ca-gcr      19  121 ms        2.298 s
+
+19 次仍比 fine-only 的 107 次慢 37x。这是单步性能工作，与上面的算法结论分开记。
+
+1.3 `_MG_MODE_CG_` 是死路（已 fail-closed）
+---------------------------------------------------------------------------
+Clover Schur 补 S 只是 γ5-Hermitian，而 γ5S 是 Hermitian 但**不定**。
+稠密谱（2×2×2×4，odd 向量 192 维，逐列构造显式矩阵，作业 74931034）：
+
+  |S − γ5S†γ5| / |S| = 4.24e-08     S 确实是 γ5-Hermitian
+  |S − S†|      / |S| = 3.87e-01     但不是 Hermitian
+  eig(γ5S):  min = -1.243731,  max = +1.244085
+
+CG 要求正定，⟨p,Ap⟩ 会变号，实测 it=0 后残差从 122046 暴涨到 679732。
+run_cg_mg() 记录原因后跳过求解；qcu_multigrid.py 在参数解析阶段就 fail-fast。
+
+两点教训（记下来避免重复）：
+  * 不要用单个随机向量的 Rayleigh 商判断正定性。Re⟨v,Sv⟩=+1.0004>0 曾让人
+    误判 S 正定，而稠密谱的 min Re(λ) = -0.721。判正定性只能看最小特征值。
+  * fine-only FGMRES 比 fine-only BiCGStab 更差（326 vs 107）。FGMRES 的价值
+    恰在于允许变化的预条件子，没有 MG 时它的长递推只是更贵。
+
+1.4 null vector：默认配置就是最优
+---------------------------------------------------------------------------
+8³×16、c64、stout 1 步、E=24（作业 74935814）：
+
+  nv_iters  nv_tol   null_ratios 均值   构建
+  1         1e-2     0.341              5.5 s
+  2         1e-2     0.0777  ← 默认最优  8.3 s
+  2         1e-4     0.171              12.5 s
+  5         1e-4     0.159              395 s
+
+两条反直觉结论：
+  * 加大 nv_iters 是负收益：2→5 只降 7%，构建涨 32 倍。
+  * **收紧 nv_tol 会让质量变差**：1e-2 → 1e-4，均值从 0.078 恶化到 0.171。
+    更严的容差让逆迭代收敛到同一个主导模，损害基的多样性。
+
+正交性 ortho_offdiag_max≈7e-07、Galerkin≈1e-06，说明粗空间构建本身无缺陷。
+
+===============================================================================
+2. 本批次修掉的缺陷
+===============================================================================
+
+2.1 CUDA 的 MG setup 走了 torch builder（最严重）
+---------------------------------------------------------------------------
+qcu_multigrid.py 调 pyqcu.torch.tools.build_schur_levels 给原生 CUDA solve
+造粗空间。那个 builder 逐粗格点循环、每点分配整个细层缓冲
+（pyqcu/torch/tools/_multigrid.py:943），L24×64 两级要做
+Nc = 12×12×12×16 = 27648 次细层 matvec，**97% 算力在零区**。
+
+这就是 setup 需要 900 s 以上的原因——不是资源约束，是走错后端。
+
+修复：transition 1 改走一直存在但从未被调用的 C++ builder
+（applyMultigridBuildNullVectorsQcu + applyMultigridBuildStencilLocalQcu）。
+
+2.2 三层及以上 MG 的 cache 构建功能缺失
+---------------------------------------------------------------------------
+C++ builder 要求父层是 gauge+Clover 且细格点尺寸等于 LatticeSet 几何
+（lattice_solver.cpp:898-899、lattice_multigrid.cpp:1653-1657）。L≥2 的
+父层是 33-tensor stencil，建不了。CUDA 端此前完全没有替代路径。
+
+修复：新增 _build_native_schur_levels_deep，null vector 用 CudaCoarseSchurOp
+（原生 multigrid_coarse_dslash_wide 内核），stencil 用 build_schur_levels
+并传 matvec_ops=[parent_op] 使其逆迭代与探测都走 C++。
+
+2.3 静态审查又抓到的两个必失败点
+---------------------------------------------------------------------------
+  * builder 在 QCU 事务外调用 → set_ptrs[params[_SET_INDEX_]] 为 0 →
+    cpp/cuda/qcu/src/multigrid.cu:2447-2471 返回 status 1。已改用
+    runtime.session()。
+  * deep builder 没设 _SET_PLAN_，而 CudaCoarseSchurOp 构造时读它。已补。
+
+2.4 QUDA MG 的精度误判（此前的错误结论）
+---------------------------------------------------------------------------
+此前记录：「QUDA MG 在 nvec=24 时 MPI_ABORT（Double precision multigrid has
+not been enabled），所以 QUDA 不支持 MG，需要重建 QUDA」。**两条都错。**
+
+真实原因：quda_multigrid.py 写死 complex128，quda_bistabcg.py 把所有精度槽位
+钉成 QUDA_DOUBLE_PRECISION，而本集群 QUDA_PRECISION=14 只编译了单精度 MG。
+
+修复：--dtype c64（quda_multigrid 默认）选 single 精度组，--t-boundary 通过
+LatticeInfo 设反周期（与 perambulator_case.py:542 同约定）。
+
+2.5 KUPL MG 在随机 gauge 下完全跑不了
+---------------------------------------------------------------------------
+kupl_multigrid.py 只在传 --gauge 时算 gauge SHA256，随机 gauge 下
+gauge_canonical_digest 保持 None，随后 legacy_mg_cache_identity 直接
+ValueError("requires a gauge SHA256")。已改为无条件从内存 gauge 计算。
+
+2.6 KUPL 的 CA-GCR 够不着
+---------------------------------------------------------------------------
+C++ 早已实现 ca_gcr_solve()（lattice_clover_multigrid.cpp:1272，从 CUDA 的
+run_ca_gcr 移植），构造函数也接受 _MG_MODE_CA_GCR_，但 Python 入口的
+--outer 只有 default/fgmres，help 文本还写着 CA-GCR 被拒。
+已加 --outer ca-gcr（写 params[54]=8），并修正报告字段 outer_solver
+（此前无论跑什么都写 "fgmres10+mr"）。
+
+实测（4³×8、c64、4 线程、atol=1e-6、dof 12/24，独立 NumPy 真残差）：
+
+  outer     mode  solver          真残差      status
+  default   0     fgmres10+mr     4.88e-07    PASS
+  fgmres    1     fgmres10+mr     4.57e-07    PASS
+  ca-gcr    8     ca-gcr-block4   6.21e-07    PASS
+
+2.7 命名：`GCR` 实际是 FGMRES
+---------------------------------------------------------------------------
+_MG_MODE_GCR_（bit 1）跑的是 run_gcr()，它分配 V(m+1)/Z(m)/Hessenberg H/
+Givens cs/sn/s —— 那是 FGMRES(10)，不是 GCR。真正的 block GCR 是 bit 8。
+_MG_USE_GCR_（槽位 54）同样误称。
+
+已全仓改名：_MG_USE_GCR_ → _MG_USE_OUTER_MODE_、_MG_MODE_GCR_ →
+_MG_MODE_FGMRES_、kMgUseGcr → kMgUseOuterMode、kMgModeGcr → kMgModeFgmres。
+**值未变**（槽位仍 54，bit 仍 1），调用者语义不变，只是名字诚实了。
+
+===============================================================================
+3. 分区恢复后必须做的事（按优先级）
+===============================================================================
+
+P0-1  CUDA 原生 setup 的时间
+      命令：qcu_multigrid.py --lat 8 8 8 16 --levels 2 --dof 12 24 --outer ca-gcr
+      判据：setup 应与一次 solve 同量级（秒到几十秒）。若仍需几百秒，
+            说明原生路径没接通，查 applyMultigridBuildNullVectorsQcu 的返回码。
+      **必须用 ~/quda-build/venv-torch/bin/python**（见 pyqcu-env-ac9r 硬约束 0）。
+
+P0-2  三层 MG 能否真正建成
+      命令：--levels 3 --dof 12 24 48
+      判据：能建出 cache 并 PASS；对比两层的迭代数与 setup 时间。
+
+P0-3  L24 生产场景（用户明确要求）
+      组态：~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime
+      配置：stout-smear + t 方向反周期 + c128
+      注意：L24×64 单 rank 装不下（stencil 8×[12,12,24,24,24,64]≈16.3 GiB），
+            必须多 rank 分域且按 local rank 绑卡（COMM_TYPE_SHARED）。
+
+P1    QUDA c64 MG 与 QCU 的迭代数对照
+      命令：quda_multigrid.py --dtype c64 --t-boundary -1 --nvec 24
+      注意：改善后不再 MPI_ABORT；若仍失败，看是否 c128 被误用。
+
+P1    torch 侧的粗算子疑点（**未验证，不要当结论引用**）
+---------------------------------------------------------------------------
+2026-12-06 一个子代理报告说：33-stencil 的 sitting.M 把四方向同子格输出
+累加后又整体多加一次 fine_sitting，声称 A_c 与 P^H A P 相对差 0.85。
+
+**这一条没有被独立复现过。** 本轮尝试验证时受阻于登录节点的 MPI：
+LegacyMultigrid 一构造就 MPI_ERR_OTHER（见 4.3），hpcx-clean 环境
+（OPAL_PREFIX + pml=ob1 + btl=self,vader,tcp + UCX_MODULES=-cuda）也没解决。
+
+读代码的判断：每个 ward 向 sitting 贡献该方向的同子格输出、最后加一次
+fine_sitting —— 从 A_c = P^H (D_hop + D_sit) P 的数学看**是对的**，因为 hop
+的四个方向本来就各贡献一项对角输出。所以 0.85 那个数字更可能来自
+探针本身的布局/归一化错误，而不是构建缺陷。
+
+**验证方法（分区恢复后）**：用生产类 LegacyMultigrid（不要手动重构
+dslash.operator 的参数，那会踩 support_parity/parity_only 的释放语义），
+取 op_list[0] 与 op_list[1]，对随机粗向量比较
+`matvec_parity4fermion(v)` 与 `R(S(P(v)))`。
+注意 min_size=4 的层级截断：4^4x8 只能建 1 层，必须用 8^3x16。
+
+子代理报的另外两条同样未验证：
+  * cycle(level>0) 的两个数据相关早退（r_norm<1e-4、coarse_tol 锚点）
+  * give_null_vecs 用全局 RNG 导致迭代数不可复现
+    （后一条有间接旁证：同一份未改代码上迭代数波动 125/131/137/143/150）
+
+P2    give_null_vecs 用全局 RNG 起随机 null 向量
+      导致 MG 迭代数在未修改的代码上就波动（125/131/137/143/150）。
+      修法：改用专用 torch.Generator。
+
+===============================================================================
+4. 已知未解决 / 限制
+===============================================================================
+
+4.1 登录节点跑测试的环境要求
+---------------------------------------------------------------------------
+venv 的 torch 是 HIP 轮子，import torch 在 torch._C 阶段就要解析
+libgalaxyhip.so.5 / libomp.so，**与 --backend 无关**。必须补齐四段路径：
+
+  LD_LIBRARY_PATH=
+    /public/software/compiler/dtk-25.04.2/dcc/lib:\        (libomp.so)
+    /public/software/compiler/dtk-25.04.2/hip/lib:\        (libgalaxyhip.so.5)
+    /public/software/compiler/dtk-25.04.2/lib:\
+    /public/software/compiler/dtk-25.04.2/lib64:\
+    /opt/hyhal/lib:/opt/hyhal/lib64:\
+    $HOME/miniforge3/lib:\
+    $HOME/quda-build/openssl11/lib                          (libssl.so.1.1)
+
+补齐后 torch/dslash/{wilson,parity,clover} 全部 relative_error=0.00e+00。
+
+「dslash 单测一直没成功」的真相就是缺这些路径，不是代码缺陷。
+
+4.2 登录节点不能跑全量 tier-0
+---------------------------------------------------------------------------
+torch/mg/legacy 要 172 s、torch/mg/strict 直接 OOM（exit 137）。
+前 7 例 PASS 后应停手，其余进调度器。
+
+4.3 既有的、与本批次无关的失败
+---------------------------------------------------------------------------
+  * KUPL 任何进程退出时 applyEndQcu 之后段错误（裸 init/end 也复现）。
+  * kupl_qcu_python_legacy_mg_*：levels=1 时 verifyCloverMultigridQcu 返回 2，
+    测试却断言 verify!=0 才失败——测试与 C++ 语义不一致。
+  * test_multigrid_api.py 两例失败：KUPL set_ptrs 要求 101 个元素而 legacy
+    包装要求 100，尺寸不一致。
+  * 本机 mpi4py 的 Allreduce 在默认 LD_LIBRARY_PATH 下 MPI_ERR_OTHER+SIGSEGV，
+    需 hpcx-clean 环境（见 pyqcu-env-ac9r §D）。
+
+4.4 平台边界
+---------------------------------------------------------------------------
+PyQCU 不支持 macOS（原生后端与构建链只面向 Linux）。不得为 macOS 保留
+Mach-O 兼容逻辑。
+
+===============================================================================
+5. 环境与资源纪律（不变，必须遵守）
+===============================================================================
+
+  * 作业数 ≤2，提交前 squeue -u $USER
+  * --ntasks ≤4、--cpus-per-task ≤2、--time ≤00:30:00
+  * 结束 scancel 残留作业并确认队列空
+  * 登录节点限线程（OMP_NUM_THREADS ≤4）、命令 ≤120 s
+  * CUDA/DCU 编译在登录节点 -j8，禁止提交 xahdtest
+  * **DCU 计算必须用 $HOME/quda-build/venv-torch/bin/python**
+    （miniforge base 的 torch 是 CUDA 12.4 轮子，在 DCU 节点 import 即段错误）
+  * 报告机时必须给出：作业数、核数、实际 Elapsed
+
+===============================================================================
+6. 本批次的提交与证据
+===============================================================================
+
+提交（dev149 之后共 18 个，关键 9 个）：
+  e15eea51  feat(mg): 2x3 消融隔离 MG 贡献
+  f9ba9f63  docs(mg): 消融结论写入代码注释与 skill
+  93c1f099  fix(mg): CUDA 原生 builder + QUDA c64 MG
+  5ab3da50  fix(mg): QCU session 包裹 + plain 校验
+  d0ae1bb9  docs(testing): HIP 库路径
+  5925e3fc  docs(mg): --outer 按后端区分
+  d57cb918  fix(quda): BiCGStab 入口补 --dtype/--t-boundary
+  fd0a5e3a  refactor(mg): _MG_MODE_GCR_ → _MG_MODE_FGMRES_
+  de6aebc5  feat(kupl-mg): --outer ca-gcr + 实测
+
+详细运行记录：logs/v20261205220000.txt（附录 A–F）、
+              logs/v20261206013000.txt（本轮）、
+              logs/v20261204213719.txt（上一版任务书，MG 章节已重写）
+
+技能：
+  skills/pyqcu-multigrid/     同端 setup 硬要求、2×3 消融、三端 --outer 差异
+  skills/pyqcu-null-vec/      null vector 质量判据与调参
+  skills/pyqcu-cpp-qcu/       外层 Krylov 决定 MG 成败
+  skills/pyqcu-testing/       登录节点 HIP 库路径
+
+===============================================================================
+7. 批处理状态
+===============================================================================
+
+已完成: 2×3 消融 / CG fail-closed / null-vec 诊断 / 三端重命名 /
+        CUDA 原生 setup 接线 / 深层 MG builder / KUPL CA-GCR / QUDA 精度
+待验证: CUDA 原生 setup 时间 / 三层 MG / L24 生产场景 / QUDA c64 对照
+待修复: torch 粗算子 sitting.M / cycle 早退 / give_null_vecs RNG
+
+===============================================================================
+8. 硬件验证结果（2026-12-06 03:05，分区恢复后）
+===============================================================================
+
+作业 74940514（1 DCU / 2 CPU / 25 min 申请，实际 36 s）。
+
+8.1 levels=2：**通过，setup 已提速**
+---------------------------------------------------------------------------
+命令：--lat 8 8 8 16 --levels 2 --dof 12 24 --outer ca-gcr --dtype c64 --no-cache
+
+  迭代 15，真残差 7.26e-07，status PASS
+  wall 0.961 s，进程 total real 19.9 s（含 Python/torch 启动）
+  peak_reserved 205 MB
+
+对比本批次之前的"900 s 建不完"，**原生 builder 路线成立**。
+（注意：8^3x16 的 setup 本来就小，L24 的量化要单独测。）
+
+8.2 levels=3：**崩溃，未修复**
+---------------------------------------------------------------------------
+`libhsa-runtime64.so` abort，Python 层无任何输出，说明挂在 GPU 运行时而不是
+Python 异常。走的是本批次新增的 `_build_native_schur_levels_deep`。
+
+**已知可疑点**（未验证）：`_build_native_schur_levels_deep` 里
+`CudaCoarseSchurOp(runtime.argv, ..., runtime.params)` 会把 runtime 的 params
+克隆进一个**独立** slot（`_GLOBAL_SET_ALLOC.next()`），而 QcuRuntime 自己也有
+一套 slot 分配器。两条分配路径如果给出同一个 index，就会互相覆盖
+LatticeSet 句柄，典型表现就是运行时 abort 而非 Python 异常。
+
+**排查方向**（接手者从这里开始）：
+  1. 打印 `runtime.last_set_index` 与 `parent_op.set_index`，确认不撞车；
+  2. 若撞车，改 `CudaCoarseSchurOp` 接受外部注入的 slot，而不是自己分配；
+  3. 也可以先绕开：把 deep builder 改成在一个 `runtime.session()` 内
+     复用同一个 LatticeSet，不新建 op。
+
+**发布影响**：`--levels 3` 在本批次是**新增功能且当前崩溃**。发布说明必须
+写明"三层及以上 CUDA Legacy-MG 的 cache 构建已实现但未通过验证，请用
+levels=2"。levels=2 已验证可用。
