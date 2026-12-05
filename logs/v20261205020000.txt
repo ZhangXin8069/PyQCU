@@ -553,7 +553,48 @@ CUDA 多 rank solve 的结论**。任务书已列为 P1 待办，并注明 √2 
 
 **这不是本轮能靠调参解决的**；已把上述检验写成任务书的首要条目。
 
-### S13 — 决定性发现：Galerkin 一致性失败（rel = 2.389）
+### S13 — 【已更正】Galerkin 不是失败：单点检验 rel = 6.8e-08
+
+**我先前写的 "Galerkin 一致性失败（rel=2.389）" 是错的**，那个数字来自我的
+Python 复现（用 `P.reshape(E, e, ...)` 做 prolong），轴序处理有误。
+
+用**生产探测路径**（`build_stencil` 的 `_probe_point_fast`）重做单点检验
+（`data/tmp/mg-real/galerkin_point.py`）：
+
+```
+lonv (24, 12, 4,2, 4,2, 4,2, 4,2)   coarse [4,4,4,4]
+production stencil built
+apply_stencil(delta) norm           = 0.8150801658630371
+probe (P^T S P delta)[:,0,0,0,0]    = 0.757922351360321
+apply_stencil same slice norm       = 0.757922351360321
+POINT_GALERKIN_REL                  = 6.786603e-08
+```
+
+**`A_c` 与 `P^T S P` 在单点上是同一个算子（6.8e-08，c64 精度级）。**
+
+所以：
+- 粗算符构造**正确**；
+- restrict/prolong 与 `A_c` **匹配**；
+- 之前"所有数值旋钮无效"的现象**不能用 Galerkin 不一致解释**。
+
+**仍未解释**：为什么 `corrections_accepted` 恒为 0。已知它不是粗层精度、
+不是 null vector 精度、不是 E、不是 Galerkin 不一致。剩下的候选：
+1. prolong 出来的 `e_odd_buf` 与 `x_o` 的**索引/奇偶约定**不匹配（`prolong_op(e_odd_buf, levels[1].x, 0)` 的 `fl=0` 是细层的 `e`，但目标缓冲是**奇序**场）；
+2. `x_o += e_odd_buf` 的符号（应减？）；
+3. `restrict_op(levels[1].rhs, st.r, 0)` 的 `st.r` 是**全**奇序残差，而 prolong 目标只要奇序的一半——尺寸/布局可能错配。
+
+**结论**：Galerkin 正确，问题在 V-cycle 里 restrict 输入 / prolong 输出 / axpy 的
+**奇偶与索引**环节。这是一处可定位的具体缺陷，不是设计问题。
+
+### S13-old — 【已作废】先前的误判（保留作对照）
+
+先前用 `P.reshape(E, e, ...)` 复现 prolong，得到 `GALERKIN_REL = 2.389`，
+并据此断言"A_c 与 P^T S P 不是同一算子"。**该复现有误**：
+`lonv` 的轴序是 `[E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt]`，直接
+`reshape(E, e, Xf, Yf, Zf, Tf)` 并把 `e_c` 按块广播后 `einsum`，与生产路径的
+块切片语义不同。生产路径见 S13 的实测。
+
+
 
 直接检验（不跑 MG）：
 `data/tmp/mg-real/galerkin_check.py` 在 8³×16、clover、`E=24`、`mg_grid=2×2×2×2`
@@ -590,6 +631,40 @@ GALERKIN_REL    = 2.389197e+00      <-- 相对差 239%
 
 **验收判据（下一步）**：`GALERKIN_REL` 必须 ≤ 1e-5（c64）。修好前，
 MG 的任何加速结论都不成立。
+
+### S14 — 已排除项汇总与剩余嫌疑（可执行的下一步）
+
+**已用实测排除**（8³×16、clover csw=1.16、`atol=1e-6`）：
+
+| 假设 | 检验方式 | 结果 |
+|---|---|---|
+| 粗层求解不够准 | `coarse_tol_factor` 1e4 → 1e-1 | `accepted` 恒 0 |
+| null vector 不够精 | `nv_tol` 1e-2/1e-4、`nv_iters` 2/5 | `accepted` 恒 0 |
+| 粗空间太小 | E = 24/48/96 | 迭代 59→46→41，`accepted` 仍 0 |
+| **Galerkin 不一致** | 单点检验 `A_c` vs `P^T S P` | **一致，rel 6.8e-08** |
+| `num_restart` 未读 | 修 + `printf` | 已修，`Restart: 7` 生效 |
+| 尺寸/布局错配 | 代码核对 `e_odd_buf`=12×4096、prolong 写 12×4096 | 匹配 |
+
+**剩余嫌疑（按可能性，均已缩小到具体代码位置）**：
+
+1. **`st.rhs` 的语义**（`:5108`）：
+   `bistabcg_give_diff2<T>(st.rhs, set_ptr->device_vec0, st.r, dv)` 重算
+   `st.r = st.rhs - S·x_o`。若 `st.rhs` 在 V-cycle 之前被 `restrict_op` 或
+   其他步骤改动过，`post_correction_norm2` 就是在错误的 rhs 上算的，
+   `accepted` 判定必然失真。**检查点**：在 `:5095` 前后打印
+   `‖st.rhs‖` 与 `‖st.r‖`，看 rhs 是否保持常数。
+2. **`x_o` 与 `st.x` 的关系**：`x_o` 是 `st.x` 的奇序视图吗？若 `x_o` 是独立
+   缓冲而 `st.x` 是求解器的工作解，`x_o += e_odd_buf` 可能改错了对象。
+   **检查点**：`grep x_o` 的全部初始化与别名关系。
+3. **`accepted` 的 `rn2` 基准**：`rn2` 是 V-cycle **之前**的残差平方。
+   若 `rn2` 在 `restrict_op` 之后被更新，比较基准就错了。
+
+**下一步（一次编译 + 一次运行）**：在 `:5108-5121` 加
+`log_write` 打印 `‖st.rhs‖`、`‖st.r‖`、`rn2`、`post_correction_norm2`、
+`‖e_odd_buf‖`，一次性看清哪个量不符预期。
+
+**这是本轮 MG 追查的终点**：所有外围假设已排除，问题锁定在 V-cycle 内部的
+rhs/解/残差三者的别名与更新顺序。
 
 ## 验证与证据
 - 测试/检查：MG 判据复核（三档 dof）、4 rank 设备绑定日志、
