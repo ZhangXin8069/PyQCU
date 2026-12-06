@@ -483,3 +483,33 @@ step 3 崩了说明**不是 L24 规模问题**。继续隔离（8^3x16，2 rank�
 L24x64 的 MG 加速**尚未取得数据**，被上面的多 rank 崩溃挡住。
 单 rank 在 L24x64 上装不下（stencil 8×[12,12,24,24,24,64] ≈ 16.3 GiB >
 16 GiB 卡），所以必须先修多 rank。
+
+### 10.6 定论：任何 2-rank 分域都越界（有对照数据）
+
+10.5 里我一度把崩溃归因为"调用方把全局格点当成本地格点"。**这条已被数据推翻**，
+撤销提交 be4a36f0。
+
+探针证据（作业 74990602）确认 rank/grid 全部正确：
+
+    rank=0/2  LAT=[8,4,8,16] GRID=[1,2,1,1] NODE_RANK=0 NODE_SIZE=2
+    rank=1/2  LAT=[8,4,8,16] GRID=[1,2,1,1] NODE_RANK=1 NODE_SIZE=2
+
+对照实验（作业 74990783，8^3x16 全局，c64，无 stout，无 t 反周期）：
+
+| 配置 | 结果 |
+|---|---|
+| A：1 rank，本地 8x4x8x16 | 跑完 14 迭代，**未崩溃**（残差 1.75e-3，max_iter=50 不够，属正常未收敛） |
+| B：2 rank，**t 轴**分域 `1,1,1,2` | **Invalid address access** → Aborted |
+| C：2 rank，**x 轴**分域 `2,1,1,1` | **Invalid address access** → Aborted |
+
+**结论：任何 2-rank 分域都越界，与分哪个轴无关。** 结合前面的 1-rank 单测
+（26 迭代 PASS），可以确定缺陷在 CUDA Legacy-MG 的多 rank 路径，不在调用侧。
+
+L24x64 的生产 MG 因此**必须先修多 rank**：单 rank 装不下（stencil ≈16.3 GiB
+> 16 GiB 卡），而多 rank 现在必崩。
+
+**排查建议**（按可疑度排序）：
+  1. `exchange_coarse_halo_typed` 的 face buffer 大小——1 rank 时不执行，
+     2 rank 才走，最符合"只在多 rank 出现"的特征；
+  2. `multigrid_coarse_dslash_wide_halo_region` 的 region 边界；
+  3. `mg_multi` 分支里 `fine_dot_host` 用本地还是全局尺寸。
