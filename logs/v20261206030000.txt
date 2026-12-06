@@ -483,33 +483,3 @@ step 3 崩了说明**不是 L24 规模问题**。继续隔离（8^3x16，2 rank�
 L24x64 的 MG 加速**尚未取得数据**，被上面的多 rank 崩溃挡住。
 单 rank 在 L24x64 上装不下（stencil 8×[12,12,24,24,24,64] ≈ 16.3 GiB >
 16 GiB 卡），所以必须先修多 rank。
-
-### 10.5 更正：多 rank 崩溃是**调用方传错格点尺寸**，不是内核缺陷
-
-10.4 里我把 `Invalid address access` 判为"CUDA MG 多 rank 路径的真实缺陷"，
-**这个判断需要修正**。
-
-`QcuRuntime.from_lattice` 的 docstring 写得很明确：
-
-> ``lattice`` is this rank's **local** volume, not the global lattice.
-> Passing the global lattice with a nontrivial ``grid`` makes every kernel walk
-> a volume larger than the local operand and **faults on the device**.
-
-`qcu_multigrid.py --lat` 的 help 也写着：
-
-> LOCAL lattice extents when --grid splits the work; the global volume is
-> lat*grid
-
-而我的作业传的是 `--lat 24 24 24 64 --grid 1,2,1,1`，即把**全局**格点当成本地
-格点。于是 C++ 的 `LatticeSet` 按 `24×24×24×64` 分配本地缓冲，而 halo 交换
-按 2 个 rank 计算邻居——越界。
-
-**正确写法**：y 轴分 2 份 → `--lat 24 12 24 64 --grid 1,2,1,1`，
-全局才是 `24×24×24×64`。
-
-这条与 10.2 的三个环境陷阱合起来说明：L24 生产场景一直跑不起来，
-**四个原因全在调用侧**（mpirun 不可用、PROCESS_GRID 格式、LIME 无 mass、
-全局/本地格点混淆），没有一条是内核缺陷。
-
-`Invalid address access` 是越界访问的通用报错，它既可能来自内核 bug 也可能
-来自调用方尺寸错误；**看到它先核对 `--lat` 与 `--grid` 的关系**，再怀疑内核。
