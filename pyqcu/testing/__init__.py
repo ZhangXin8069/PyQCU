@@ -753,8 +753,13 @@ def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8
         # 具统计方差(实测 3.7e-04~9.5e-06 波动),套件连跑时偶发假失败;
         # seed 确定性化后残差逐位可复现(8.39e-06/9.49e-06)。
         g = torch.Generator(device='cpu').manual_seed(42 + _)
+        # .contiguous(): solve() reshapes b to [12, ...] before handing it to
+        # the QCU bridge, and a non-contiguous source makes that reshape
+        # produce a view the bridge rejects ("QCU fermion_in must be
+        # contiguous"). The CPU->device copy is not guaranteed to leave the
+        # layout canonical, so pin it here.
         b = torch.randn([4, 3] + lat_size, generator=g, dtype=dt,
-                        device='cpu').to(dev)
+                        device='cpu').to(dev).contiguous()
         mg.solve(b)
         res = float(mg.convergence_history[-1])
         # 多实例资源管理(AGENTS.md): 显式释放防隐式 GC 与后续实例 C++ 操作竞争

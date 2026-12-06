@@ -355,7 +355,7 @@ class LegacyMultigrid:
                 self._mg_coarse_dslash_out.device != src.device):
             self._mg_coarse_dslash_out = torch.zeros_like(src)
         qcu.applyMultigridCoarseDslashQcu(
-            self._mg_coarse_dslash_out, src,
+            self._mg_coarse_dslash_out, src.contiguous(),
             self._mg_coarse_hopping_packed, sitting,
             self.set_ptrs, self.params)
         torch.cuda.synchronize()
@@ -596,8 +596,14 @@ class LegacyMultigrid:
             else:
                 def _matvec(src_o: torch.Tensor) -> torch.Tensor:
                     self.params[define._SET_INDEX_] = 0
+                    # src_o is a Krylov working vector; the CA-GCR/BiCGStab
+                    # recurrences build it with axpy/scal and it can be a
+                    # non-contiguous view. The Cython bridge validates
+                    # contiguity at the boundary ("QCU fermion_in must be
+                    # contiguous"), so pin the layout here rather than relying
+                    # on every recurrence to produce canonical storage.
                     qcu.applyCloverBistabCgDslashQcu(
-                        self.dest_o, src_o, self.gauge_eo,
+                        self.dest_o, src_o.contiguous(), self.gauge_eo,
                         self.clover_ee, self.clover_oo,
                         self.clover_ee_inv, self.clover_oo_inv,
                         self.set_ptrs, self.params)  # type: ignore
@@ -1206,11 +1212,15 @@ class LegacyMultigrid:
         return x
 
     def solve(self, b: Optional[torch.Tensor] = None, x0: Optional[torch.Tensor] = None) -> torch.Tensor:
+        # .contiguous() after the reshape: a non-contiguous b makes reshape
+        # return a view, and the QCU bridge rejects non-contiguous fermion
+        # arguments ("QCU fermion_in must be contiguous"). Guaranteeing the
+        # layout here keeps every caller from having to know about it.
         if b is not None:
-            self.b = b.reshape([12]+list(b.shape)[2:]).clone()  # sc->e
+            self.b = b.reshape([12]+list(b.shape)[2:]).contiguous().clone()  # sc->e
             self.b_list[0] = self.b.clone()
         if x0 is not None:
-            self.x0 = x0.reshape([12]+list(x0.shape)[2:]).clone()  # sc->e
+            self.x0 = x0.reshape([12]+list(x0.shape)[2:]).contiguous().clone()  # sc->e
         self.levels_back()
         start_time = perf_counter()
         x = self.cycle()
