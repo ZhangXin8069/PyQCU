@@ -707,12 +707,20 @@ def test_h5py_multithread(nthreads: int = 4, tmp_dir: str = None,
 
 def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8, 16],
                                mass: float = 0.05, tol: float = 1e-5,
-                               verbose: bool = False):
+                               verbose: bool = False,
+                               outer_solver: str = "bicgstab",
+                               max_level: int = 1):
     """Python multigrid 多线程实例并行验证。
 
     每线程独立 solver.LegacyMultigrid 实例（with_cuda_qcu 混合路径）并行求解，
     判据：各实例残差 < 1e-5。要求调用方已预热 torch lazy 初始化
     （MultiGpuMultigrid.solve 内置预热；本测试开头也预热）。
+
+    outer_solver: 传给 LegacyMultigrid 的外层求解器，``"bicgstab"``（历史默认）
+        或 ``"ca-gcr"``。用 ca-gcr 验证时请同时把 max_level 提到 2 以上，
+        否则 num_level==1 让 precond=None、CA-GCR 退化为无预条件求解，
+        测不到 MG 相关的路径。
+    max_level: 层级上限。默认 1 保持历史行为（只建细层）。
     """
     from concurrent.futures import ThreadPoolExecutor
     from pyqcu import lattice
@@ -735,9 +743,11 @@ def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8
                               clover_term=clover, kappa=kappa,
                               clover_ee_inv=op0.sitting.M_e_inv,
                               clover_oo_inv=op0.sitting.M_o_inv,
-                              tol=tol, max_iter=1000, max_level=1, num_restart=3,
+                              tol=tol, max_iter=1000, max_level=max_level,
+                              num_restart=3,
                               support_parity=True, verbose=False,
-                              seed=100 + _)  # bug38 后续: 初始 b/x0 亦确定性化
+                              seed=100 + _,
+                              outer_solver=outer_solver)
         mg.init()
         # bug38: 右端项固定 seed —— multigrid tol 为绝对容差,随机 b 使收敛残差
         # 具统计方差(实测 3.7e-04~9.5e-06 波动),套件连跑时偶发假失败;

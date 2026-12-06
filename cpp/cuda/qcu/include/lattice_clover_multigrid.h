@@ -5996,10 +5996,18 @@ template <typename T> struct LatticeCloverMultigrid {
       // generation above, so a mixed-precision child is never reinterpreted
       // as the fine precision T.
       for (int j = 0; j < k; ++j) {
+        // Time the preconditioner so a ca-gcr run reports where its per-block
+        // cost goes.  run_gcr/run_bicgstab_l already fill the same counters
+        // (prof_n_vcycles, prof_vcycle_ms); ca-gcr used to leave profile_ms
+        // empty, which made its 121 ms/iteration impossible to attribute.
+        const auto prec_t0 = std::chrono::high_resolution_clock::now();
         if (mixed_precision)
           apply_mg_prec_mixed(correction[j], raw[j]);
         else
           apply_mg_prec(correction[j], raw[j]);
+        prof_vcycle_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - prec_t0).count();
+        ++prof_n_vcycles;
         fine_dslash_op(image[j], correction[j]);
       }
 

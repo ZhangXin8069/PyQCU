@@ -316,7 +316,8 @@ def cut_I(clover_term: torch.Tensor, verbose: bool = False) -> torch.Tensor:
             f"PYQCU::DSLASH::CLOVER:\n _clover_term.shape:{_clover_term.shape}")
     eye = _torch.eye(12, dtype=_clover_term.dtype,
                      device=_clover_term.device)
-    dest = (_clover_term - eye.unsqueeze(-1)).reshape(clover_term.shape)
+    dest = (_clover_term - eye.unsqueeze(-1)).reshape(
+        clover_term.shape).contiguous()
     if verbose:
         print(f"PYQCU::DSLASH::CLOVER:\n dest.shape:{dest.shape}")
     return dest
@@ -332,7 +333,12 @@ def inverse(clover_term: torch.Tensor, verbose: bool = False) -> torch.Tensor:
     _clover_term = torch.linalg.inv(
         _clover_term.permute(2, 0, 1)
     ).permute(1, 2, 0)
-    dest = _clover_term.reshape(clover_term.shape)
+    # The two permutes above leave a non-contiguous view, and reshape can
+    # therefore return a tensor whose memory layout differs from the input's.
+    # Callers hand this result straight to the QCU bridge, which rejects
+    # non-contiguous tensors ("QCU clover_ee_inv must be contiguous"), so make
+    # the layout explicit here instead of at every call site.
+    dest = _clover_term.reshape(clover_term.shape).contiguous()
     if verbose:
         print(f"dest.shape:{dest.shape}")
     return dest
