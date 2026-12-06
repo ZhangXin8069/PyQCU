@@ -347,7 +347,10 @@ def main(argv=None) -> int:
             "iterations with MG, against 326 and 82 without.")
 
     if not qcu_available():
-        print(json.dumps({"status": "SKIP", "reason": "QCU extension/CUDA unavailable"}))
+        _why = qcu_unavailable_reason()
+        print(json.dumps({"status": "SKIP",
+                          "reason": "QCU extension/CUDA unavailable"
+                                    + (f": {_why}" if _why else "")}))
         return 0
     levels = int(args.levels)
     if levels < 1 or len(args.dof) < levels:

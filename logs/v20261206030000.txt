@@ -431,3 +431,55 @@ QCU 桥，桥拒绝非连续输入。
 **教训**：连续 6 次同一个错误类（shape/device/contiguity）时，应该更早怀疑
 "是不是库本身"而不是继续调脚本。判断办法就是切换到官方入口——如果官方
 入口也复现，那必然是库的问题。
+
+===============================================================================
+10. L24 生产场景：多 rank 崩溃（2026-12-06 15:00，新发现的缺陷）
+===============================================================================
+
+10.1 逐步剥离的结果
+---------------------------------------------------------------------------
+目标：L24x64 真实组态 + stout + t 反周期 + c128，2 rank（--grid 1,2,1,1）。
+
+  step 1  LIME 读取（单 rank，无 GPU）        ✅ (4,64,24,24,24,3,3) complex128
+  step 2  2-rank init + import                ✅ rank 0/1 都 OK，devs=2
+  step 3  8^3x16 + 全部 flags，2 rank         ❌ MPI_ERR_OTHER / Aborted
+
+step 3 崩了说明**不是 L24 规模问题**。继续隔离（8^3x16，2 rank）：
+
+  1 rank, c64, 无 stout 无 t反周期            ✅ PASS，26 迭代，8.81e-05
+  2 rank, c64, 无 stout 无 t反周期            ❌ `Invalid address access:
+                                                 0x2b4ebaa01000, Error code: 3`
+                                                 → Signal Aborted (6)
+
+**结论：2 rank 本身就是崩溃条件，与 stout / t 反周期 / c128 都无关。**
+`Invalid address access` 是设备端越界，属于 CUDA 内核的真实缺陷，不是
+环境问题（step 2 证明 import 与设备初始化都正常）。
+
+10.2 三个环境陷阱（都已解决，但不是崩溃主因）
+---------------------------------------------------------------------------
+  1. 本机 `mpirun` 不可用（`prterun-exec-failed`）→ 必须用 `srun --mpi=pmix -n N`
+  2. `PYQCU_PROCESS_GRID` 必须**逗号分隔**（"1,2,1,1"），用空格会抛
+     `ValueError: invalid PYQCU_PROCESS_GRID`。这个异常在 import
+     `pyqcu.cuda.qcu` 时抛出，`qcu_available()` 的裸 `except` 把它吞掉，
+     最终报成 `SKIP: QCU extension/CUDA unavailable`——**症状与根因完全无关**。
+     已在 qcu_bistabcg.py 加 `qcu_unavailable_reason()`，SKIP 消息现在带真实原因。
+  3. LIME 的 `lime_metadata` 对这个文件返回 `mass=None`，必须显式传 `--mass`。
+
+10.3 待查（接手者从这里开始）
+---------------------------------------------------------------------------
+`Invalid address access` 出现在 2 rank 的 MG 路径。可疑点按优先级：
+
+  1. `params[_NODE_RANK_]` / `_GRID_*` 与 `PYQCU_PROCESS_GRID` 的一致性——
+     若 rank 解码错误，halo 交换会越界；
+  2. `lat_4dim_SC` 在多 rank 下是**本地**尺寸，而 `fine_dot_host` 的
+     MPI 归约需要全局；查 `mg_multi` 分支是否正确使用本地尺寸；
+  3. `exchange_coarse_halo_typed` 的 face buffer 大小计算。
+
+**注意**：8^3x16 单 rank 是 PASS 的（26 迭代），所以细层算符与 V-cycle 本身
+没问题——问题只出现在进程网格 > 1 时。
+
+10.4 生产场景的现状
+---------------------------------------------------------------------------
+L24x64 的 MG 加速**尚未取得数据**，被上面的多 rank 崩溃挡住。
+单 rank 在 L24x64 上装不下（stencil 8×[12,12,24,24,24,64] ≈ 16.3 GiB >
+16 GiB 卡），所以必须先修多 rank。

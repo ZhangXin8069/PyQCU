@@ -28,13 +28,39 @@ if str(Path(__file__).resolve().parents[3]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
+_QCU_UNAVAILABLE_REASON: Optional[str] = None
+
+
+def qcu_unavailable_reason() -> Optional[str]:
+    """Why the last ``qcu_available()`` call returned False, or None if it worked.
+
+    ``qcu_available`` used to swallow every exception, so a malformed
+    environment variable surfaced to the caller as a bare
+    "QCU extension/CUDA unavailable" -- which points at the extension, not at
+    the variable. Record the real cause so the SKIP message can carry it.
+    """
+    return _QCU_UNAVAILABLE_REASON
+
+
 def qcu_available() -> bool:
+    global _QCU_UNAVAILABLE_REASON
     try:
         import torch
         from pyqcu.cuda import qcu
-        return torch.cuda.is_available() and hasattr(qcu, "applyCloverBistabCgQcu")
-    except Exception:
+    except Exception as exc:
+        # Import failures are the interesting case: a bad PYQCU_PROCESS_GRID or
+        # a missing DTK library both land here, and both look identical to a
+        # genuinely absent extension unless the exception is kept.
+        _QCU_UNAVAILABLE_REASON = f"{type(exc).__name__}: {exc}"
         return False
+    if not torch.cuda.is_available():
+        _QCU_UNAVAILABLE_REASON = "torch.cuda.is_available() is False"
+        return False
+    if not hasattr(qcu, "applyCloverBistabCgQcu"):
+        _QCU_UNAVAILABLE_REASON = "pyqcu.cuda.qcu lacks applyCloverBistabCgQcu"
+        return False
+    _QCU_UNAVAILABLE_REASON = None
+    return True
 
 
 def prepare_case(lat, mass, csw, atol, max_iter, device, gauge_path=None,
