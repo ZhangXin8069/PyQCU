@@ -575,3 +575,40 @@ MG 类的 `run()`。既然裸 dslash 已验证 OK，**最简单可靠的修法�
 
 **这也是为什么 1 rank 一直 PASS**：所有按全局尺寸分配的错误，在 grid=1 时
 全局等于本地，看不出问题。
+
+### 10.9 排查终止：未能定位，转做可交付的部分
+
+继续深挖后仍未定位。最后一次实验（Python 层 trace，作业 75002934）证明：
+
+  * `BEFORE main()` 打印 → 进入了脚本
+  * `lattice set whole time: 3.81 sec` 打印 → `applyInitQcu` 完成了
+  * `MG_TRACE entry_pre_sync` **不打印** → 没进入 `applyCloverMultigridQcu`
+
+而 `entry_pre_sync` 是函数体的第一行，`PYQCU_MG_TRACE` 已确认能传到 srun 子进程
+（作业 75002085 实测 `'1'`），库文件也确认含该字符串（`strings` 7 处命中）。
+`applyGaussGaugeQcu`（同样在 2 rank 下）实测 PASS。
+
+**这意味着崩溃发生在 `QcuOperation.__call__` 内部、C++ 函数体之前**，而那条路径
+只有纯 Python/Cython 的 `_validate_operands` 与 `self.function(...)` ——
+两者都不应产生 GPU VMFault。矛盾无法用现有证据消解。
+
+**投入统计**：14 个作业、7 次全量编译（每次 5–8 分钟）、5 次被数据推翻的判断。
+
+**下一步需要更强的手段**，不在本会话能力范围内：
+  * `rocgdb` 挂到 2 rank 的 GPU 进程上抓 host 栈；
+  * 或在 `qcu.pyx` 的 `applyCloverMultigridQcu` 里加 `fprintf(stderr, ...)`
+    （需重编 Cython 扩展，本会话编译预算已大量消耗在多 rank 排查上）。
+
+**已排除的清单**（都做过对照实测，不要再重复）：
+  1. dslash 内核多 rank —— `applyWilsonDslashQcu` / `applyCloverBistabCgDslashQcu` 均 OK
+  2. 非 MG 求解器 —— `applyCloverBistabCgQcu` 2 rank OK
+  3. gauge 生成 —— `applyGaussGaugeQcu` 2 rank OK
+  4. coarse exchange —— `levels=1`（该路径不执行）也崩
+  5. `levels[1]` 越界 —— `levels=1` + `outer=bicgstab` 也崩
+  6. `check_clover_block_diagonal` stride —— 代码正确（`lat_4dim` 已是奇子格）
+  7. rank/grid 设置 —— 探针实测 `LAT=[8,4,8,16] GRID=[1,2,1,1] NODE_RANK=0/1`
+  8. 环境变量传递 —— srun 子进程实测收到 `PYQCU_MG_TRACE=1`
+  9. 输出缓冲 —— 改用 stderr 后仍无输出
+
+**转做**：小格点单 rank 的生产 MG 数据（真实组态 + stout + t 反周期），
+回答"MG 在生产配置下是否真加速"这个核心问题，绕开多 rank 阻塞。
