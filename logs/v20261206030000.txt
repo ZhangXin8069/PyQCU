@@ -513,3 +513,34 @@ L24x64 的生产 MG 因此**必须先修多 rank**：单 rank 装不下（stenci
      2 rank 才走，最符合"只在多 rank 出现"的特征；
   2. `multigrid_coarse_dslash_wide_halo_region` 的 region 边界；
   3. `mg_multi` 分支里 `fine_dot_host` 用本地还是全局尺寸。
+
+### 10.7 二分定位：缺陷在 MG 类内部，不在 dslash 内核
+
+用逐层探针把 2-rank 崩溃精确到组件（作业 74991549 / 74991731 / 74991863）：
+
+| 探针 | 2 rank 结果 |
+|---|---|
+| `applyWilsonDslashQcu`（裸 Wilson dslash） | ✅ **OK** |
+| `applyCloverBistabCgDslashQcu`（奇偶 Clover dslash） | ✅ **OK** |
+| `applyCloverMultigridQcu --levels 1` | ❌ **VMFault** |
+
+1 rank 的 `applyCloverMultigridQcu --levels 1` 是 PASS（9 迭代）。
+
+**结论：dslash 内核本身在多 rank 下没问题，缺陷在 `LatticeCloverMultigrid`
+类内部**——`levels 1` 时它仍会走 `init()` 与自己的缓冲分配，而这些路径
+1 rank 不触发异常、2 rank 触发 VMFault（`HOSTQUEUE ... KERNEL VMFault Analysis`）。
+
+**下一步**（接手者）：
+  1. 重点看 `init()` 里 `mg_multi == true` 时的分配（`lattice_clover_multigrid.h:4123`
+     判定，`:4149` 分支）。`CloverMultigrid 5-stream` 架构里每个流都有自己的
+     scratch，多 rank 下若某个流的缓冲没按本地尺寸分配，就会越界。
+  2. `levels 1` 没有粗空间，所以 `_MG_NUM_LEVEL_=1` 时不该需要 coarse 缓冲；
+     若 `init()` 无条件分配 coarse 相关缓冲并按**全局**尺寸计算，2 rank 会越界。
+  3. 对照 `run()` 在 `num_levels==1` 时的分支（`lattice_clover_multigrid.h:3313/3348/3393`
+     附近）与 `mg_multi` 的交互。
+
+**注意**：`--levels 1` 的 MG 入口本质上等价于裸 Clover dslash 求解，但走的是
+MG 类的 `run()`。既然裸 dslash 已验证 OK，**最简单可靠的修法可能是让
+`applyCloverMultigridQcu` 在 `num_levels==1` 时直接分派到已验证的
+`applyCloverBistabCgQcu`**，绕开整个 MG 类。这既是修复也是性能收益
+（省掉无用的 MG 初始化）。建议先量这条路径与现有 `--levels 1` 的结果是否一致。
