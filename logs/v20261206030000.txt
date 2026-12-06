@@ -409,3 +409,25 @@ levels=2"。levels=2 已验证可用。
 `test_multigrid_multithread` 路径，已解决所有 contiguous/设备问题），
 在 `LegacyMultigrid(...)` 调用处加 `outer_solver="ca-gcr"` 即可。
 不要再手写验证脚本。
+
+### 9.2 更正：contiguous 报错是库的真实缺陷，不是验证脚本问题
+
+9.1 里我把 6 次失败都归因为"验证脚本自身的形状/设备错误"，**这个判断是错的**。
+
+决定性证据：改用**官方**的 `pyqcu.testing.test_multigrid_multithread`
+（只加了 `outer_solver` / `max_level` 两个透传参数，其余全是生产代码）后，
+仍然报
+
+    ValueError: QCU clover_ee_inv must be contiguous
+
+根因在 `pyqcu/torch/dslash/_clover.py`：`inverse()` 和 `subtract_I()` 先把
+site 轴 permute 到 batch 位、求逆、再 permute 回来 `reshape`。两次 permute
+留下非连续视图，`reshape` 可能返回与输入布局不同的张量。而
+`LegacyMultigrid(support_parity=True)` 把 `op0.sitting.M_e_inv` 直接喂给
+QCU 桥，桥拒绝非连续输入。
+
+**修复**：两个函数返回前 `.contiguous()`（提交 e6953598）。
+
+**教训**：连续 6 次同一个错误类（shape/device/contiguity）时，应该更早怀疑
+"是不是库本身"而不是继续调脚本。判断办法就是切换到官方入口——如果官方
+入口也复现，那必然是库的问题。
