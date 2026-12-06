@@ -544,3 +544,34 @@ MG 类的 `run()`。既然裸 dslash 已验证 OK，**最简单可靠的修法�
 `applyCloverMultigridQcu` 在 `num_levels==1` 时直接分派到已验证的
 `applyCloverBistabCgQcu`**，绕开整个 MG 类。这既是修复也是性能收益
 （省掉无用的 MG 初始化）。建议先量这条路径与现有 `--levels 1` 的结果是否一致。
+
+### 10.8 最终二分：缺陷严格限于 applyCloverMultigridQcu
+
+用同一组 2-rank 张量、同一 params，逐个入口调用（作业 74991549 / 74991731 /
+74994799），并用 `addr2line` 确认崩溃时的栈帧。
+
+| 入口 | 2 rank | 证据 |
+|---|---|---|
+| `applyWilsonDslashQcu` | ✅ OK | probe3 |
+| `applyCloverBistabCgDslashQcu` | ✅ OK | probe4 |
+| `applyCloverBistabCgQcu`（非 MG 求解器，完整迭代+归约） | ✅ OK | probe9 控制组 |
+| **`applyCloverMultigridQcu`** | ❌ **VMFault** | probe9 处置组 |
+
+崩溃栈 `0x27f87` 落在 `__pyx_pw_..._79applyCloverMultigridQcu`（符号起点
+`0x27cc0`）内，即崩在 MG 入口本身，不是它调用的 dslash 或求解器。
+
+**因此缺陷严格限于 `applyCloverMultigridQcu` 的实现**。与进程网格的交互点只有
+`mg_multi`（`lattice_clover_multigrid.h:4123`），而 `levels=1` 时
+`init_coarse_exchange` 的循环不执行（`:4149` 的 `for lev=1; lev<num_levels`），
+`levels=2` 时才执行——**但两种 levels 都崩**，所以不是 coarse exchange。
+
+剩下的可疑点：
+  1. `init()` 里 **5-stream 架构**的流/scratch 分配（`_a_`/`_b_`/`_c_`/`_d_`），
+     若某个流的缓冲按全局尺寸而非本地尺寸分配，多 rank 越界；
+  2. `mg_multi` 分支下 `host_vals` / `check_host` 的 pinned 缓冲
+     （`cudaHostAlloc` + `cudaHostGetDevicePointer`）在每 rank 都要独立，
+     若被共享或按 rank 0 的尺寸分配，2 rank 会写到未映射区；
+  3. `mpi_reduction_barrier()` 与 `_SET_INDEX_` 在多 rank 下的交互。
+
+**这也是为什么 1 rank 一直 PASS**：所有按全局尺寸分配的错误，在 grid=1 时
+全局等于本地，看不出问题。
