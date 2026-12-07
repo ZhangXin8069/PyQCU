@@ -51,7 +51,7 @@ in [`pyqcu-docs/references/extracted-guidance.md`](../pyqcu-docs/references/extr
 
 | Function | Purpose |
 |----------|---------|
-| `give_grid_size()` | Auto-factor MPI communicator size into 4D grid `[gx, gy, gz, gt]` via prime factorization (sorted ascending) |
+| `give_grid_size()` | Auto-factor MPI communicator size into 4D grid `[gx, gy, gz, gt]` via prime factorization (sorted ascending); if MPI is not initialized it uses the launcher-reported size or 1 (`_mpi_size()`, 2026-12-07) |
 | `give_grid_index(rank)` | Convert flat rank to 4D grid index `[ix, iy, iz, it]` |
 | `give_rank_plus(ward, rank)` | Neighbor rank in +direction |
 | `give_rank_minus(ward, rank)` | Neighbor rank in −direction |
