@@ -86,7 +86,8 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                        matvec_ops=None, nthreads=None, av=None, params_template=None,
                        nv_tol=1e-2, batch_build=True, mass=None, csw=None,
                        seed=None, cache_tag=None, local_stencil=None,
-                       local_stencil_batch_size=4, null_batch_chunk=None):
+                       local_stencil_batch_size=4, null_batch_chunk=None,
+                       E_parent=None):
     """构建 S 的 null 向量 + 33-tensor Galerkin 粗算子 A_c = P^T S P。
 
     返回 (lonvs, hnn_l, hdg_l, sit_l) 列表（每粗层一项）。
@@ -131,7 +132,14 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
     os.makedirs(cache_dir, exist_ok=True)
     lonvs, hnn_l, hdg_l, sit_l = [], [], [], []
     lat_fine_odd = [lat_full[0], lat_full[1], lat_full[2], lat_full[3] // 2]
-    E_prev = 12
+    # The fine level's parent dof is the 12 spin-color components.  A caller
+    # that builds a transition between two COARSE levels must declare the
+    # parent dof explicitly: the null vectors and the probe vectors then carry
+    # E_parent components, matching the supplied coarse operator.  Leaving the
+    # hardcoded 12 here made a 3-level build feed 12-component vectors to a
+    # 24-dof CudaCoarseSchurOp; the wide dslash read past them and the DCU
+    # aborted with a HSA VMFault (jobs 75043627).
+    E_prev = 12 if E_parent is None else int(E_parent)
     coarse_ops = matvec_ops  # 当前层 matvec 算子（细层 CudaSchurOp / 粗层 CudaCoarseSchurOp）
     created_ops = []         # 本函数创建的粗层 ops（结束时统一 release）
     # 批量 matvec（batch_build 模式）：细层用 dslash.operator 的批量 Schur，
@@ -236,7 +244,7 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
         if coarse_ops is not None and av is not None and params_template is not None:
             coarse_ops = [
                 CudaCoarseSchurOp(av, E_c, lat_coarse_odd,
-                                  (hnn.to(device), hdg.to(device), sit.to(device)),
+                                  (sit.to(device), hnn.to(device), hdg.to(device)),
                                   device=device, params=params_template)
                 for _ in range(len(matvec_ops))]
             created_ops.extend(coarse_ops)

@@ -177,3 +177,21 @@ params[_SET_INDEX_] += 1                           # end 之后再换槽
     coarse_tol_factor=1e5` → MG 加速比 median 2.36、min 2.18、最优 3.06
     （对比多线程 BiStabCG）；单线程 V100 基准 2.19。大格子（16³×16、
     8x16x16x32）MG 本身慢（coarse solve 开销，历史特性），用 r10。
+
+## 2026-12-07 多 rank 进程-设备绑定与 DTK 异步释放
+
+- `LatticeSet::init` 在多进程（`MPI_COMM_WORLD` size>1）下按 **shared-memory
+  local rank**（或 `PYQCU_MPI_DEVICE_ID`）执行 `cudaSetDevice`。Python 张量必须
+  在同一张卡上：把 `cuda:0` 发给所有 rank 时，rank 1 的内核在 device 1 访问
+  device 0 的分配，表现为 `pick_up_u_{x,y,z,t}` VMFault（fault 地址恰为
+  allocation base），对端 rank 的 MPI Isend 报 0016 只是次生错误。
+  `QcuRuntime.from_lattice` 现在对 size>1 的 cuda 调用做硬校验；生产驱动先设
+  `PYQCU_MPI_DEVICE_ID=local_rank` 再用 `cuda:<local_rank>`。
+- DTK 的 `cudaFreeAsync` 在流仍有排队工作时可能返回 801
+  `operation not supported`。MG 的 CA-GCR/FGMRES/k-cycle scratch 统一走
+  `mg_release_scratch`（先 `cudaStreamSynchronize` 再 `cudaFree`，逐次检查），
+  不要把未检查的 `cudaFreeAsync` 放进热路径清理。
+- `run_test()`（verbose 诊断路径）末尾的 `cudaGetLastError()` 在多 rank 下可能
+  读到 801：MG 自己的调用都已即时检查，该 last-error 来自 MG 之外的运行时
+  组件（MPI/UCX 或 cublas 内部 HIP 调用），尚未定位到具体调用。生产 `run()`
+  不消费它，不要把诊断模式的 801 当作求解失败。

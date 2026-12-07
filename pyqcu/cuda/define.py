@@ -89,6 +89,9 @@ _MG_USE_DEFLATE_ = 55
 _MG_MU_PRE_ = 56
 _MG_USE_INIT_GUESS_ = 57
 _SET_PTRS_COARSE_BASE_ = 30
+#: Left null vectors (U) for the Petrov-Galerkin restriction R = U^dag.
+#: Keep in sync with define.h; P = V stays in _SET_PTRS_COARSE_BASE_.
+_SET_PTRS_COARSE_LEFT_BASE_ = 46
 _SET_PTRS_STRICT_COARSE_BASE_ = 60
 _SET_PTRS_STRICT_STRIDE_ = 4
 _SET_PTRS_STRICT_NULL_ = 0
@@ -123,6 +126,22 @@ _MG_MODE_BICGSTABL_ = 128
 #: the hierarchy, decides whether MG reduces the iteration count.
 _MG_MODE_CG_ = 256
 _MG_MODE_CYCLE_MASK_ = _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_
+#: Post-smoothing count packed into bits 16..23 of ``_MG_USE_OUTER_MODE_``
+#: as ``value + 1`` (0 = unset, which lets the backend fall back to its own
+#: default or the PYQCU_MG_MU_POST experiment variable).  Packing keeps the
+#: int32[58] params ABI unchanged; keep in sync with define.h.
+_MG_MODE_MU_POST_SHIFT_ = 16
+_MG_MODE_MU_POST_MASK_ = 0xFF
+
+
+def encode_mu_post(mu_post: int) -> int:
+    """Pack a V-cycle post-smoothing count into the outer-mode word."""
+    value = int(mu_post)
+    if value < 0:
+        return 0
+    if value >= _MG_MODE_MU_POST_MASK_:
+        raise ValueError(f"mu_post={value} does not fit the 8-bit field")
+    return (value + 1) << _MG_MODE_MU_POST_SHIFT_
 _PARAMS_SIZE_ = 58
 _MASS_ = 0
 _ATOL_ = 1

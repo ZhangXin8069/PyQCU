@@ -163,9 +163,10 @@ inline void fill_params_hop_signs(int params[_HOP_PARAMS_SIZE_],
 
 // True when all eight hop signs are +1, i.e. this params block describes the
 // fully periodic operator.  The kernels do not need it because a +1 sign
-// already reduces a hop to the pre-phase expression; it is the guard used by
-// paths that hard-code HopPhase=false (the legacy/strict MG local windows) to
-// refuse a phased params block instead of silently ignoring it (D3).
+// already reduces a hop to the pre-phase expression.  It remains the
+// fail-closed gate for paths that hard-code HopPhase=false (the strict MG
+// entry points); the legacy local-window builder instead dispatches to the
+// HopPhase=true kernel and only checks this to keep the cheap periodic path.
 inline bool hop_signs_trivial(const int params[_HOP_PARAMS_SIZE_]) {
   for (int i = 0; i < _HOP_SIGN_COUNT_; ++i) {
     if (params[_HOP_SIGN_BASE_ + i] < 0) {

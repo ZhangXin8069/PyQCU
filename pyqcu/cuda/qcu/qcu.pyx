@@ -466,11 +466,17 @@ def applyMultigridBuildStencilLocalQcu(
         _sitting, _hop_nn, _hop_diag, _null_vectors, _gauge,
         _clover_even, _clover_odd, _clover_even_inv, _clover_odd_inv,
         _set_ptrs, _params, int E, int e, int Xf, int Yf, int Zf, int Tf,
-        int Xc, int Yc, int Zc, int Tc, int window=8, int batch_size=8):
-    """Build the Legacy 33-tensor Galerkin stencil in CUDA C++."""
+        int Xc, int Yc, int Zc, int Tc, int window=8, int batch_size=8,
+        _null_vectors_left=None):
+    """Build the Legacy 33-tensor Galerkin stencil in CUDA C++.
+
+    When ``_null_vectors_left`` is given, the restriction side of the Galerkin
+    block uses it (A_c = U^dag S V, Petrov-Galerkin).  Otherwise the historical
+    V^dag S V is built.
+    """
     cdef long long sitting, hop_nn, hop_diag, null_vectors, gauge
     cdef long long clover_even, clover_odd, clover_even_inv, clover_odd_inv
-    cdef long long set_ptrs, params
+    cdef long long set_ptrs, params, null_vectors_left
     cdef int status
     expected_sit = (E, E, Xc, Yc, Zc, Tc)
     if tuple(_sitting.shape) != expected_sit:
@@ -483,6 +489,10 @@ def applyMultigridBuildStencilLocalQcu(
         E, e, Xc, Xf // Xc, Yc, Yf // Yc, Zc, Zf // Zc, Tc, Tf // Tc)
     if tuple(_null_vectors.shape) != expected_null:
         raise ValueError("null-vector stencil shape does not match geometry")
+    if _null_vectors_left is not None:
+        if tuple(_null_vectors_left.shape) != expected_null:
+            raise ValueError(
+                "left null-vector stencil shape does not match geometry")
     if min(E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window, batch_size) <= 0:
         raise ValueError("stencil dimensions must be positive")
     if Xf % Xc or Yf % Yc or Zf % Zc or Tf % Tc:
@@ -491,6 +501,9 @@ def applyMultigridBuildStencilLocalQcu(
     hop_nn = _contiguous_pointer(_hop_nn, "hop_nn")
     hop_diag = _contiguous_pointer(_hop_diag, "hop_diag")
     null_vectors = _contiguous_pointer(_null_vectors, "null_vectors")
+    null_vectors_left = (
+        0 if _null_vectors_left is None
+        else _contiguous_pointer(_null_vectors_left, "null_vectors_left"))
     gauge = _contiguous_pointer(_gauge, "gauge")
     clover_even = _contiguous_pointer(_clover_even, "clover_even")
     clover_odd = _contiguous_pointer(_clover_odd, "clover_odd")
@@ -502,7 +515,8 @@ def applyMultigridBuildStencilLocalQcu(
         status = _c_applyMultigridBuildStencilLocalQcu(
             sitting, hop_nn, hop_diag, null_vectors, gauge, clover_even,
             clover_odd, clover_even_inv, clover_odd_inv, set_ptrs, params,
-            E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window, batch_size)
+            E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window, batch_size,
+            null_vectors_left)
     if status != 0:
         raise RuntimeError(
             f"applyMultigridBuildStencilLocalQcu failed with status {status}")

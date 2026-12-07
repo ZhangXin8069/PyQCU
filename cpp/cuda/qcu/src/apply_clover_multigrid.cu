@@ -98,8 +98,10 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
       void *hnn = (void *)sp[base + 1];
       void *hdg = (void *)sp[base + 2];
       void *sp_sit = (void *)sp[base + 3];
+      // Optional left null vectors for the Petrov-Galerkin coarse pair.
+      void *nv_left = (void *)sp[_SET_PTRS_COARSE_LEFT_BASE_ + fl];
       if (nv && hnn && hdg && sp_sit) {
-        _multigrid.set_coarse_ops(fl, nv, hnn, hdg, sp_sit);
+        _multigrid.set_coarse_ops(fl, nv, hnn, hdg, sp_sit, nv_left);
         if (set_ptr->host_params[_VERBOSE_] && set_ptr->host_params[_NODE_RANK_] == 0) {
           printf("MG: set coarse ops level %d→%d: nv=%p, hop_nn=%p, hop_diag=%p, sit=%p\n",
                  fl, fl+1, nv, hnn, hdg, sp_sit);
@@ -143,8 +145,10 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
       void *hnn = (void *)sp[base + 1];
       void *hdg = (void *)sp[base + 2];
       void *sp_sit = (void *)sp[base + 3];
+      // Optional left null vectors for the Petrov-Galerkin coarse pair.
+      void *nv_left = (void *)sp[_SET_PTRS_COARSE_LEFT_BASE_ + fl];
       if (nv && hnn && hdg && sp_sit) {
-        _multigrid.set_coarse_ops(fl, nv, hnn, hdg, sp_sit);
+        _multigrid.set_coarse_ops(fl, nv, hnn, hdg, sp_sit, nv_left);
         if (set_ptr->host_params[_VERBOSE_] && set_ptr->host_params[_NODE_RANK_] == 0) {
           printf("MG: set coarse ops level %d→%d (double)\n", fl, fl+1);
         }

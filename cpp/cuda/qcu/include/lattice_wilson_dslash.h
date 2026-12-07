@@ -449,43 +449,81 @@ template <typename T> struct LatticeWilsonDslash {
           "fused Wilson-Clover path requires a single MPI rank");
     }
   }
+  // The fused Wilson-Clover kernels used to be instantiated with
+  // HopPhase=false unconditionally.  That silently dropped a non-trivial
+  // four-direction boundary phase on the hopping term while the Clover term
+  // and every other consumer kept it: single-rank c64 solves with
+  // t_boundary=-1 then solved a periodic operator (measured 2026-12-06:
+  // 16^3x32 c64 antiperiodic fine-only stalled at a 5.16e-2 independent
+  // residual while the same input with t=+1 passed at 7.5e-7).  Dispatch on
+  // the signs exactly like run()/run_eo() do; <T,true,true> is already
+  // instantiated in wilson_dslash.cu and the device params blocks are
+  // _HOP_PARAMS_SIZE_.
   void run_eo_clover(void *fermion_out, void *fermion_in, void *gauge,
                      void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
-                             set_ptr->stream>>>(
-        gauge, fermion_in, fermion_out, set_ptr->device_params_even_no_dag,
-        clover, block_diagonal);
+    if (!qcu::hop_signs_trivial(set_ptr->host_params)) {
+      wilson_dslash<T, true, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_even_no_dag,
+          clover, block_diagonal);
+    } else {
+      wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_even_no_dag,
+          clover, block_diagonal);
+    }
     if (!skip_final_sync_)
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
   void run_oe_clover(void *fermion_out, void *fermion_in, void *gauge,
                      void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
-                             set_ptr->stream>>>(
-        gauge, fermion_in, fermion_out, set_ptr->device_params_odd_no_dag,
-        clover, block_diagonal);
+    if (!qcu::hop_signs_trivial(set_ptr->host_params)) {
+      wilson_dslash<T, true, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_odd_no_dag,
+          clover, block_diagonal);
+    } else {
+      wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_odd_no_dag,
+          clover, block_diagonal);
+    }
     if (!skip_final_sync_)
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
   void run_eo_dag_clover(void *fermion_out, void *fermion_in, void *gauge,
                          void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
-                             set_ptr->stream>>>(
-        gauge, fermion_in, fermion_out, set_ptr->device_params_even_dag,
-        clover, block_diagonal);
+    if (!qcu::hop_signs_trivial(set_ptr->host_params)) {
+      wilson_dslash<T, true, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_even_dag,
+          clover, block_diagonal);
+    } else {
+      wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_even_dag,
+          clover, block_diagonal);
+    }
     if (!skip_final_sync_)
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
   void run_oe_dag_clover(void *fermion_out, void *fermion_in, void *gauge,
                          void *clover, bool block_diagonal = false) {
     require_single_rank_clover();
-    wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
-                             set_ptr->stream>>>(
-        gauge, fermion_in, fermion_out, set_ptr->device_params_odd_dag,
-        clover, block_diagonal);
+    if (!qcu::hop_signs_trivial(set_ptr->host_params)) {
+      wilson_dslash<T, true, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_odd_dag,
+          clover, block_diagonal);
+    } else {
+      wilson_dslash<T, true, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                               set_ptr->stream>>>(
+          gauge, fermion_in, fermion_out, set_ptr->device_params_odd_dag,
+          clover, block_diagonal);
+    }
     if (!skip_final_sync_)
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }

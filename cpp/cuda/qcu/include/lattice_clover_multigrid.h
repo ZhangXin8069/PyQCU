@@ -721,6 +721,10 @@ template <typename T> struct LatticeCloverMultigrid {
   //   hop_diag[fl]   — diagonal hopping [2, 2, 6, E, E, X_c, Y_c, Z_c, T_c]
   //   sit_packed[fl] — on-site block [E, E, X_c, Y_c, Z_c, T_c]
   void **null_vecs, **hop_nn, **hop_diag, **sit_packed;
+  // Left null vectors U for the Petrov-Galerkin restriction R = U^dag.  When
+  // set, A_c was built as U^dag S V and the V-cycle restricts with U; nullptr
+  // keeps the historical V^dag S V Galerkin pair.
+  void **null_vecs_left = nullptr;
 
   // ---- Solver parameters ----
   int max_iter;
@@ -1284,8 +1288,15 @@ template <typename T> struct LatticeCloverMultigrid {
     int Xf=levels[fl].X,Yf=levels[fl].Y,Zf=levels[fl].Z,Ltf=levels[fl].Lt;
     int Xc=levels[l].X,Yc=levels[l].Y,Zc=levels[l].Z,Ltc=levels[l].Lt;
     int t=E*Xc*Yc*Zc*Ltc; dim3 g((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
+    // Petrov-Galerkin restriction: R = U^dag when the left set is wired, so
+    // the coarse operator A_c = U^dag S V is consistent with the correction
+    // P A_c^{-1} U^dag r.  Without it the historical V^dag is used.
+    void *restrict_vecs = (null_vecs_left != nullptr &&
+                           null_vecs_left[fl] != nullptr)
+                              ? null_vecs_left[fl]
+                              : null_vecs[fl];
     multigrid_restrict<T><<<g,_BLOCK_SIZE_,0,set_ptr->stream>>>(
-        co,fi,null_vecs[fl],E,e,Xf,Yf,Zf,Ltf,Xc,Yc,Zc,Ltc);
+        co,fi,restrict_vecs,E,e,Xf,Yf,Zf,Ltf,Xc,Yc,Zc,Ltc);
   }
 
   /**
@@ -2854,15 +2865,20 @@ template <typename T> struct LatticeCloverMultigrid {
   // Params parsing — reads MG configuration from host_params.
   // ==================================================================
   void parse_params() {
-    solver_mode = set_ptr->host_params[_MG_USE_OUTER_MODE_];
+    const int raw_mode = set_ptr->host_params[_MG_USE_OUTER_MODE_];
     const int known_modes = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ |
                             _MG_MODE_CHEBYSHEV_ | _MG_MODE_CA_GCR_ |
                             _MG_MODE_CYCLE_MASK_ | _MG_MODE_BICGSTABL_ |
                             _MG_MODE_CG_;
-    if (solver_mode < 0 || (solver_mode & ~known_modes) != 0) {
+    // Bits 16..23 carry the packed post-smoothing count; they are not mode
+    // bits and must not trip this validation.  mg_mu_post() reads them from
+    // host_params directly.
+    solver_mode = raw_mode &
+                  ~(_MG_MODE_MU_POST_MASK_ << _MG_MODE_MU_POST_SHIFT_);
+    if (raw_mode < 0 || (solver_mode & ~known_modes) != 0) {
       throw std::invalid_argument(
           "Clover Multigrid: unsupported _MG_USE_OUTER_MODE_ mode bits=" +
-          std::to_string(solver_mode));
+          std::to_string(raw_mode));
     }
     use_mr_smoother = (solver_mode & _MG_MODE_MR_SMOOTHER_) != 0;
     use_chebyshev_smoother = (solver_mode & _MG_MODE_CHEBYSHEV_) != 0;
@@ -3061,7 +3077,12 @@ template <typename T> struct LatticeCloverMultigrid {
     }
     null_vecs=new void*[num_levels]; hop_nn=new void*[num_levels];
     hop_diag=new void*[num_levels]; sit_packed=new void*[num_levels];
-    for(int i=0;i<num_levels;i++){null_vecs[i]=hop_nn[i]=hop_diag[i]=sit_packed[i]=nullptr;}
+    delete[] null_vecs_left;
+    null_vecs_left=new void*[num_levels];
+    for(int i=0;i<num_levels;i++){
+      null_vecs[i]=hop_nn[i]=hop_diag[i]=sit_packed[i]=nullptr;
+      null_vecs_left[i]=nullptr;
+    }
 
     if(rank==0){
       std::ostringstream oss;
@@ -3096,8 +3117,12 @@ template <typename T> struct LatticeCloverMultigrid {
    * @param hdg  Diagonal hopping [2, 2, 6, E, E, X_c, Y_c, Z_c, T_c]
    * @param sp   On-site block [E, E, X_c, Y_c, Z_c, T_c]
    */
-  void set_coarse_ops(int fl,void*nv,void*hnn,void*hdg,void*sp){
-    if(fl>=0&&fl<num_levels-1){null_vecs[fl]=nv;hop_nn[fl]=hnn;hop_diag[fl]=hdg;sit_packed[fl]=sp;}
+  void set_coarse_ops(int fl,void*nv,void*hnn,void*hdg,void*sp,
+                      void*nv_left=nullptr){
+    if(fl>=0&&fl<num_levels-1){
+      null_vecs[fl]=nv;hop_nn[fl]=hnn;hop_diag[fl]=hdg;sit_packed[fl]=sp;
+      null_vecs_left[fl]=nv_left;
+    }
   }
 
   void validate_coarse_ops() const {
@@ -3672,13 +3697,11 @@ template <typename T> struct LatticeCloverMultigrid {
     void *Xsol = nullptr;
     void *rhs_saved = nullptr;
     auto cleanup = [&]() {
-      for (void *p : V)
-        if (p) cudaFreeAsync(p, S);
-      for (void *p : Z)
-        if (p) cudaFreeAsync(p, S);
-      if (W) cudaFreeAsync(W, S);
-      if (Xsol) cudaFreeAsync(Xsol, S);
-      if (rhs_saved) cudaFreeAsync(rhs_saved, S);
+      for (void *&p : V) mg_release_scratch(p, S);
+      for (void *&p : Z) mg_release_scratch(p, S);
+      mg_release_scratch(W, S);
+      mg_release_scratch(Xsol, S);
+      mg_release_scratch(rhs_saved, S);
     };
     for (size_t i = 0; i < V.size(); ++i)
       checkCudaErrors(cudaMallocAsync(&V[i], bytes, S));
@@ -3698,7 +3721,12 @@ template <typename T> struct LatticeCloverMultigrid {
     auto real_norm = [&](void *v) {
       std::complex<T> z = coarse_dot_host(lev + 1, v, v);
       T value = z.real();
-      return sqrt(value > (T)0 && std::isfinite(value) ? value : (T)0);
+      // Propagate NaN/Inf instead of clamping it to zero: the breakdown
+      // guards test isfinite(rn), and a clamped NaN would masquerade as a
+      // perfectly converged residual (final residual 0.0, poisoned x).
+      if (!std::isfinite(value))
+        return std::numeric_limits<T>::quiet_NaN();
+      return sqrt(value > (T)0 ? value : (T)0);
     };
     T beta = real_norm(rhs_saved);
     if (!std::isfinite(beta) || beta <= (T)1e-30) {
@@ -3885,7 +3913,19 @@ template <typename T> struct LatticeCloverMultigrid {
     // as expensive as any other sync on this box) — SLOWER than graph-replay
     // segments (~50 ms).  Threshold restored to 262144; graphs win at sizes
     // beyond the fused sweet spot.
-    if (lev == num_levels - 1 && st.vec_sz < 262144 && !mg_multi) {
+    // PYQCU_MG_FUSED_COARSE=0 forces the ordinary iterative coarse solve
+    // instead of the fused cooperative kernel.  The fused kernel restarts its
+    // BiCGStab from x=0 on every V-cycle; the ordinary path warm-starts from
+    // the previous coarse solution (st.has_solution).  At the production
+    // 16^3x32 c64 coarsest size (vec_sz=98304) the fused kernel costs ~52 ms
+    // per V-cycle (88% of the V-cycle), so the warm-started path is worth
+    // measuring.
+    static const bool fused_coarse_disabled = []() {
+      const char *value = std::getenv("PYQCU_MG_FUSED_COARSE");
+      return value != nullptr && std::atoi(value) == 0;
+    }();
+    if (!fused_coarse_disabled && lev == num_levels - 1 &&
+        st.vec_sz < 262144 && !mg_multi) {
       // Fused single-launch coarse solve.  dev87: 多 rank 下 cooperative
       // grid.sync 与 MPI 组合在本平台触发 illegal access（实测 np=2 崩溃），
       // 回退普通迭代路径；单 rank 语义不变。
@@ -3948,6 +3988,13 @@ template <typename T> struct LatticeCloverMultigrid {
     // (observed with coarse max_iter=200 at fine residual ~6e-6).  The fine
     // BiStabCG tail converges by itself from ~1e-5 down to atol.
     if (r0 < (T)1e-4) {
+      // No usable coarse right-hand side.  CLEAR the coarse unknown as well:
+      // the V-cycle always prolongs st.x, so leaving the previous (warm-start)
+      // solution here injects a stale, arbitrarily large correction -- with the
+      // Petrov-Galerkin pair that turned a skipped solve into a 5x residual
+      // increase per V-cycle.
+      zero_c(st.x, lev);
+      st.has_solution = true;
       LatticeComplex<T> restore_vol(parent_lat_4dim, 0.0);
       checkCudaErrors(cudaMemcpyAsync(&dv[_lat_4dim_], &restore_vol,
           sizeof(LatticeComplex<T>), cudaMemcpyHostToDevice, S));
@@ -4036,8 +4083,13 @@ template <typename T> struct LatticeCloverMultigrid {
       // (target=r0_ref·tol, 爆炸即丢弃 x_c)。
       int done = 0;
       while (done < st.max_iter) {
-        coarse_graph_run(lev, GRAPH_SEG);
-        done += GRAPH_SEG; idx = done;
+        // Honor per-level max_iter even when it is smaller than the graph
+        // segment.  The old code always ran a full GRAPH_SEG=8 before the
+        // first check, so --coarse-max-iter 5 still did 8 iterations per
+        // V-cycle (measured: coarse_iters=256 with 32 V-cycles).
+        const int segment = std::min(GRAPH_SEG, st.max_iter - done);
+        coarse_graph_run(lev, segment);
+        done += segment; idx = done;
         auto ck0=std::chrono::high_resolution_clock::now();
         T rn_new = coarse_resid_norm(lev);
         auto ck1=std::chrono::high_resolution_clock::now();
@@ -4060,7 +4112,18 @@ template <typename T> struct LatticeCloverMultigrid {
       // The requested cycle controls only the coarse correction pattern.
       // Every correction helper recomputes the parent residual and resets its
       // BiStabCG state, so W/F can safely apply more than one correction.
-      const int steps = warm ? 64 : st.max_iter;
+      // The inner level is a SMOOTHER, not a standalone solve: a small fixed
+      // number of pre/post steps is what a V-cycle wants (QUDA nu_pre/nu_post
+      // is 2-4).  The historical ``warm ? 64 : max_iter`` step counts made
+      // one 3-level V-cycle apply 64 (warm) or 200 (cold) coarse dslash
+      // operators at level 1 -- more than the fused coarsest solve it was
+      // meant to replace, so 3-level MG could never win.
+      // slot semantics: <0 = explicitly zero pre-smoothing (QUDA nu_pre=0),
+      // 0 = unset/legacy default of 4, >0 = that many steps.
+      int mu_pre = set_ptr->host_params[_MG_MU_PRE_];
+      if (mu_pre < 0) mu_pre = 0;
+      else if (mu_pre == 0) mu_pre = 4;
+      const int steps = 2 * mu_pre;
       const int pre = steps / 2, post = steps - pre;
       idx = steps;
       coarse_smoother_run(lev, pre);
@@ -4591,10 +4654,8 @@ template <typename T> struct LatticeCloverMultigrid {
 
     std::vector<void *> r(L + 1, nullptr), u(L + 1, nullptr);
     auto cleanup = [&]() {
-      for (size_t i = 0; i < r.size(); ++i)
-        if (r[i]) cudaFreeAsync(r[i], S);
-      for (size_t i = 0; i < u.size(); ++i)
-        if (u[i]) cudaFreeAsync(u[i], S);
+      for (void *&p : r) mg_release_scratch(p, S);
+      for (void *&p : u) mg_release_scratch(p, S);
     };
     for (size_t i = 0; i < r.size(); ++i)
       checkCudaErrors(cudaMallocAsync(&r[i], bytes, S));
@@ -4620,7 +4681,12 @@ template <typename T> struct LatticeCloverMultigrid {
     };
     auto norm = [&](void *v) {
       T value = fine_norm2_host(v, n);
-      return sqrt(value > (T)0 && std::isfinite(value) ? value : (T)0);
+      // Propagate NaN/Inf instead of clamping it to zero: the breakdown
+      // guards test isfinite(rn), and a clamped NaN would masquerade as a
+      // perfectly converged residual (final residual 0.0, poisoned x).
+      if (!std::isfinite(value))
+        return std::numeric_limits<T>::quiet_NaN();
+      return sqrt(value > (T)0 ? value : (T)0);
     };
 
     T bnorm = norm(st.rhs);
@@ -4973,7 +5039,12 @@ template <typename T> struct LatticeCloverMultigrid {
 
     auto norm = [&](void *v) {
       T value = fine_norm2_host(v, n);
-      return sqrt(value > (T)0 && std::isfinite(value) ? value : (T)0);
+      // Propagate NaN/Inf instead of clamping it to zero: the breakdown
+      // guards test isfinite(rn), and a clamped NaN would masquerade as a
+      // perfectly converged residual (final residual 0.0, poisoned x).
+      if (!std::isfinite(value))
+        return std::numeric_limits<T>::quiet_NaN();
+      return sqrt(value > (T)0 ? value : (T)0);
     };
     T bnorm = norm(st.rhs);
     if (!std::isfinite(bnorm) || bnorm <= (T)1e-30) bnorm = (T)1;
@@ -5069,11 +5140,45 @@ template <typename T> struct LatticeCloverMultigrid {
     }
   }
 
+  // Stale-last-error tracing.  A CUDA/HIP call can set the thread's last
+  // error without the caller checking it; the final cudaGetLastError() at the
+  // end of run() would then abort a solve that already converged.  Enabled
+  // only by PYQCU_MG_TRACE_STALE_ERROR=1 so production paths pay nothing.
+  void report_stale_cuda_error(const char *tag) {
+    static const bool enabled = []() {
+      const char *value = std::getenv("PYQCU_MG_TRACE_STALE_ERROR");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (!enabled) return;
+    cudaError_t e = cudaGetLastError();
+    if (e != cudaSuccess) {
+      printf("MG_STALE_CUDA_ERROR: %s: %s\n", tag, cudaGetErrorString(e));
+      cudaGetLastError();
+    }
+  }
+
+  // Release a scratch allocation outside the timed solve path.
+  //
+  // This DTK build returns cudaErrorNotSupported from cudaFreeAsync while the
+  // stream still has queued work that references the allocation.  The CA-GCR
+  // and FGMRES cleanup blocks used to free asynchronously and ignore the
+  // return value, which left a stale last-error that a later
+  // cudaGetLastError() reported as a solve failure after a converged run.
+  // Drain first and free synchronously: the cost is one stream sync per
+  // solve, and every failure is surfaced at the call that caused it.
+  void mg_release_scratch(void *&p, cudaStream_t S) {
+    if (p == nullptr) return;
+    checkCudaErrors(cudaStreamSynchronize(S));
+    checkCudaErrors(cudaFree(p));
+    p = nullptr;
+  }
+
   void run() {
     // applyCloverMultigridQcu wires the external coarse assets immediately
     // after init(); fail before launching any kernel if one transition is
     // incomplete instead of dereferencing a null device pointer.
     validate_coarse_ops();
+    report_stale_cuda_error("run-entry");
     // ------------------------------------------------------------------
     // Outer-solver dispatch.
     //
@@ -5668,18 +5773,68 @@ template <typename T> struct LatticeCloverMultigrid {
   //   复用 levels[0] 的 BiCGStab 空闲缓冲 rt0(r_s)/p0(p_s)/device_vec1(Ap_s)
   //   —— GCR 模式下 run() 主循环不在运行, 无冲突。
   // ==================================================================
+  // Post-smoothing count.  Bits 16..23 of the outer-mode word carry the
+  // value + 1 (0 = unset), so the params[58] ABI stays unchanged.  The
+  // environment variable remains the fallback for experiment scripts.
+  int mg_mu_post() const {
+    const int packed =
+        (set_ptr->host_params[_MG_USE_OUTER_MODE_] >>
+         _MG_MODE_MU_POST_SHIFT_) & _MG_MODE_MU_POST_MASK_;
+    if (packed > 0) return packed - 1;
+    static const int from_env = []() {
+      const char *value = std::getenv("PYQCU_MG_MU_POST");
+      return value != nullptr ? std::atoi(value) : 0;
+    }();
+    return from_env;
+  }
+
   void apply_mg_prec(void *out, void *in) {
     cudaStream_t S=set_ptr->stream;
+    LatticeComplex<T> *dv =
+        static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
     if (num_levels <= 1) {
-      // No coarse level: identity preconditioner
-      checkCudaErrors(cudaMemcpyAsync(out, in, set_ptr->lat_4dim_SC*sizeof(LatticeComplex<T>), cudaMemcpyDeviceToDevice, S));
+      // No coarse level.  With an explicit post-smoothing count this becomes a
+      // smoothing-only preconditioner (identity + mu_post MR steps), which is
+      // the control experiment that isolates the coarse correction's
+      // contribution from the smoother's.
+      const int mu_only = mg_mu_post();
+      if (mu_only <= 0) {
+        checkCudaErrors(cudaMemcpyAsync(out, in, set_ptr->lat_4dim_SC*sizeof(LatticeComplex<T>), cudaMemcpyDeviceToDevice, S));
+        checkCudaErrors(cudaStreamSynchronize(S));
+        return;
+      }
+      const int n0 = (int)set_ptr->lat_4dim_SC;
+      // fine_dslash_op uses set_ptr->device_vec0 AND device_vec1 as internal
+      // scratch, so the MR residual must live in rt0 (the same buffers the
+      // V-cycle post-smoothing uses).  Keeping r in device_vec1 aliased the
+      // internal oe-hop output and silently destroyed the residual.
+      checkCudaErrors(cudaMemsetAsync(out, 0, n0 * sizeof(LatticeComplex<T>), S));
+      copy_c(rt0, const_cast<void *>(in), 0);
+      const int blocks0 = (n0 + 255) / 256;
+      for (int k = 0; k < mu_only; ++k) {
+        fine_dslash_op(set_ptr->device_vec1, rt0);
+        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n0,
+            set_ptr->device_vec1, 1, rt0, 1,
+            &dv[_tmp0_]));
+        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n0,
+            set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
+            &dv[_tmp1_]));
+        mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
+        mg_mr_update_xr<T><<<blocks0, 256, 0, S>>>(
+            static_cast<LatticeComplex<T> *>(out),
+            static_cast<LatticeComplex<T> *>(rt0),
+            static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
+            dv, n0);
+      }
       checkCudaErrors(cudaStreamSynchronize(S));
       return;
     }
-    LatticeComplex<T> *dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
     const int n=(int)set_ptr->lat_4dim_SC;
+    // dev84 default is 4 steps (quda smoother Nsteps semantics).  A
+    // negative slot requests zero pre-smoothing explicitly.
     int mu_pre = set_ptr->host_params[_MG_MU_PRE_];
-    if (mu_pre <= 0) mu_pre = 4;   // dev84 默认 4 步（quda smoother Nsteps 语义）
+    if (mu_pre < 0) mu_pre = 0;
+    else if (mu_pre == 0) mu_pre = 4;
 
     // ---- init: out=0, r_s=rt0←in, p_s=p0←r, rr=<r,r>, ω槽清零 ----
     // dev84: rr/rr_prev 驻留设备端 (_tmp0_/_rho_prev_)，循环内零 host 同步。
@@ -5748,22 +5903,122 @@ template <typename T> struct LatticeCloverMultigrid {
     // 两条路径语义均正确。
     checkCudaErrors(cudaStreamSynchronize(S));
     // ---- coarse solve ----
-    if (cycle_kind != MgCycleKind::V) {
+    static const bool warm_coarse = []() {
+      const char *value = std::getenv("PYQCU_MG_WARM_COARSE");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (cycle_kind != MgCycleKind::V || !warm_coarse) {
       // W/F/K are recursive cycle operators, not persistent coarse solves.
-      // Start each application from a clean child correction.
+      // For V this used to warm-start from the previous application's coarse
+      // solution, which is wrong in a preconditioner: every FGMRES/GCR
+      // application receives a fresh unit-norm Arnoldi vector, so the coarse
+      // RHS changes completely while a <=cap-iteration solve cannot track it.
+      // The stale x_c was prolonged again and again -- V-cycle trace showed
+      // |x_c| = 0.30, 0.71, 3.47, 161 ... and |in - S P x_c| growing 1.0 ->
+      // 1.2 -> 3.6 -> 161.  Every other v_cycle(1) call site already starts
+      // cold; PYQCU_MG_WARM_COARSE=1 restores the historical behaviour.
       zero_c(levels[1].x, 1);
       levels[1].has_solution = false;
       levels[1].r0_ref = (T)0;
     }
-    v_cycle(1, cycle_kind);
+    static const bool coarse_projection = []() {
+      const char *value = std::getenv("PYQCU_MG_COARSE_PROJECT");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (coarse_projection) {
+      // Deflation control experiment: use the orthogonal projection of the
+      // residual onto the coarse space instead of the Galerkin solve.  With
+      // block-orthonormal null vectors P^dag P = I, so x_c = P^dag r gives
+      // c = P P^dag r, which always reduces ||r||.  The Galerkin correction
+      // P A_c^{-1} P^dag r only manages 3-7% here because A_c is indefinite.
+      checkCudaErrors(cudaMemcpyAsync(
+          levels[1].x, levels[1].rhs,
+          levels[1].vec_sz * sizeof(LatticeComplex<T>),
+          cudaMemcpyDeviceToDevice, S));
+      levels[1].has_solution = true;
+      checkCudaErrors(cudaStreamSynchronize(S));
+    } else {
+      v_cycle(1, cycle_kind);
+    }
     // ---- P: 校正延拓回细层并累加 ----
     prolong_op(set_ptr->device_vec1, levels[1].x, 0);
     checkCudaErrors(cudaStreamSynchronize(S));
+    static const bool trace_vcycle = []() {
+      const char *value = std::getenv("PYQCU_MG_TRACE_VCYCLE");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (trace_vcycle) {
+      // Diagnostic only: how much of the RESIDUAL does the coarse correction
+      // remove before any post-smoothing runs?  The correction c = P x_c lives
+      // in solution space, so the residual must be recomputed as in - S c.
+      // (Comparing |in - c| directly is meaningless: it mixes the two spaces
+      // and always looks orthogonal.)
+      const T in_norm = fine_dot_host(
+          const_cast<void *>(in), const_cast<void *>(in), n).real();
+      const T xc_norm = coarse_dot_host(1, levels[1].x, levels[1].x).real();
+      // fine_dslash_op clobbers device_vec0 AND device_vec1 internally, so
+      // stage the correction in rt0 before applying S to it.
+      // Stage the correction in device_vec2: fine_dslash_op clobbers BOTH
+      // device_vec0 and device_vec1, and device_vec1 must survive intact for
+      // the axpy that adds the coarse correction to `out` below.
+      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
+          (T *)set_ptr->device_vec1, 1, (T *)set_ptr->device_vec2, 1));
+      fine_dslash_op(set_ptr->device_vec0, set_ptr->device_vec2);  // S·c
+      LatticeComplex<T> mone_trace(-1, 0);
+      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
+          (T *)in, 1, (T *)rt0, 1));
+      CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &mone_trace,
+          set_ptr->device_vec0, 1, rt0, 1));
+      const T after_norm = fine_dot_host(rt0, rt0, n).real();
+      const T sc_norm = fine_dot_host(
+          set_ptr->device_vec0, set_ptr->device_vec0, n).real();
+      if (rank == 0) {
+        log_write<T>(
+            "PYQCU::SOLVER::MULTIGRID::\n V-cycle coarse correction: "
+            "|in|=" + std::to_string(std::sqrt(std::max((T)0, in_norm))) +
+            " |x_c|=" + std::to_string(std::sqrt(std::max((T)0, xc_norm))) +
+            " |S P x_c|=" + std::to_string(std::sqrt(std::max((T)0, sc_norm))) +
+            " |in-SPxc|=" + std::to_string(std::sqrt(std::max((T)0, after_norm))) +
+            " rel_reduction=" +
+            std::to_string(std::sqrt(std::max((T)0, after_norm) /
+                                      std::max((T)1e-30, in_norm))),
+            rank, true);
+      }
+      // Restore the correction that fine_dslash_op clobbered so the trace
+      // does not change the solve itself.
+      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
+          (T *)set_ptr->device_vec2, 1, (T *)set_ptr->device_vec1, 1));
+    }
     LatticeComplex<T> one(1,0);
     CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &one,
         set_ptr->device_vec1, 1, out, 1));
     checkCudaErrors(cudaStreamSynchronize(S));
-    // ν_post 平滑省略 (v1): 外层 FGMRES 承担剩余高频误差
+    // ν_post 平滑：v1 依赖外层 Krylov 吸收高频误差，QUDA 则固定 nu_post=2-4。
+    // 通过 PYQCU_MG_MU_POST>0 启用 MR 后平滑（Schur 算子非 Hermitian，CG 不适用），
+    // 用于方向数/单步成本消融；默认 0 保持原行为。
+    const int mu_post = mg_mu_post();
+    if (mu_post > 0) {
+      fine_dslash_op(set_ptr->device_vec1, out);   // S·out
+      LatticeComplex<T> mone(-1, 0);
+      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
+          (T *)in, 1, (T *)rt0, 1));
+      CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &mone,
+          set_ptr->device_vec1, 1, rt0, 1));       // r = in - S·out
+      for (int k = 0; k < mu_post; ++k) {
+        fine_dslash_op(set_ptr->device_vec1, rt0); // Ar = S·r
+        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+            set_ptr->device_vec1, 1, rt0, 1, &dv[_tmp0_]));
+        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+            set_ptr->device_vec1, 1, set_ptr->device_vec1, 1, &dv[_tmp1_]));
+        mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
+        mg_mr_update_xr<T><<<smoother_blocks, 256, 0, S>>>(
+            static_cast<LatticeComplex<T> *>(out),
+            static_cast<LatticeComplex<T> *>(rt0),
+            static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
+            dv, n);
+      }
+      checkCudaErrors(cudaStreamSynchronize(S));
+    }
   }
 
   // Mixed-precision counterpart of apply_mg_prec().  The outer FGMRES still
@@ -5786,7 +6041,8 @@ template <typename T> struct LatticeCloverMultigrid {
     LatticeComplex<T> *dv =
         static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
     int mu_pre = set_ptr->host_params[_MG_MU_PRE_];
-    if (mu_pre <= 0) mu_pre = 4;
+    if (mu_pre < 0) mu_pre = 0;
+    else if (mu_pre == 0) mu_pre = 4;
     checkCudaErrors(cudaMemsetAsync(
         out, 0, levels[0].vec_sz * sizeof(LatticeComplex<T>), S));
     mixed_copy_typed<T>(rt0, in, levels[0].vec_sz);
@@ -5898,13 +6154,10 @@ template <typename T> struct LatticeCloverMultigrid {
     void *work = nullptr;
     const size_t bytes = st.vec_sz * sizeof(LatticeComplex<T>);
     auto cleanup = [&]() {
-      for (void *p : raw)
-        if (p) cudaFreeAsync(p, S);
-      for (void *p : image)
-        if (p) cudaFreeAsync(p, S);
-      for (void *p : correction)
-        if (p) cudaFreeAsync(p, S);
-      if (work) cudaFreeAsync(work, S);
+      for (void *&p : raw) mg_release_scratch(p, S);
+      for (void *&p : image) mg_release_scratch(p, S);
+      for (void *&p : correction) mg_release_scratch(p, S);
+      mg_release_scratch(work, S);
     };
     for (size_t i = 0; i < raw.size(); ++i)
       checkCudaErrors(cudaMallocAsync(&raw[i], bytes, S));
@@ -5918,7 +6171,12 @@ template <typename T> struct LatticeCloverMultigrid {
     auto norm = [&](void *v) {
       std::complex<T> z = fine_dot_host(v, v, n);
       T value = z.real();
-      return sqrt(value > (T)0 && std::isfinite(value) ? value : (T)0);
+      // Propagate NaN/Inf instead of clamping it to zero: the breakdown
+      // guards test isfinite(rn), and a clamped NaN would masquerade as a
+      // perfectly converged residual (final residual 0.0, poisoned x).
+      if (!std::isfinite(value))
+        return std::numeric_limits<T>::quiet_NaN();
+      return sqrt(value > (T)0 ? value : (T)0);
     };
     T bnorm = norm(st.rhs);
     if (!std::isfinite(bnorm) || bnorm <= (T)1e-30) bnorm = (T)1;
@@ -6115,13 +6373,26 @@ template <typename T> struct LatticeCloverMultigrid {
 
     recover_x_e();
     checkCudaErrors(cudaStreamSynchronize(S));
+    // Report the full-operator relative residual next to the internal Schur
+    // norm.  The Schur norm can differ from the driver's acceptance metric by
+    // orders of magnitude (measured 1.1e-3 vs 5.2e-2 while the c64 fused path
+    // ignored the boundary phase), so the log must carry both quantities.
+    T full_relative_residual = std::numeric_limits<T>::infinity();
+    {
+      T full_absolute_residual = std::numeric_limits<T>::infinity();
+      const std::complex<T> full_dot = fine_dot_host(
+          fermion_in_eo, fermion_in_eo, static_cast<int>(2 * st.vec_sz));
+      full_relative_residual =
+          compute_full_relative_residual(full_dot.real(), full_absolute_residual);
+    }
     auto t1 = std::chrono::high_resolution_clock::now();
     solve_time_ms =
         std::chrono::duration<double, std::milli>(t1 - t0).count();
     if (rank == 0) {
       std::ostringstream msg;
       msg << "PYQCU::SOLVER::MULTIGRID::\n CA-GCR iterations: " << total
-          << ", final residual: " << std::scientific << rn;
+          << ", final residual: " << std::scientific << rn
+          << ", full relative residual: " << full_relative_residual;
       log_write<T>(msg.str(), rank, true);
       std::ostringstream ch;
       ch << "CONVERGENCE_HISTORY: [";
@@ -6131,7 +6402,31 @@ template <typename T> struct LatticeCloverMultigrid {
       }
       ch << "]";
       log_write<T>(ch.str(), rank, false);
+      // CA-GCR previously left profile_ms empty, which made its 121 ms per
+      // direction impossible to attribute.  Emit the same counters the other
+      // outer paths write so the worker report and the task-book ablations see
+      // vcycle/coarse_solve/coarse_iters for this solver too.
+      std::ostringstream sect;
+      sect << "PROF_SECTIONS: fine_iter=" << std::fixed << std::setprecision(1)
+           << prof_fine_iter_ms << "ms vcycle=" << prof_vcycle_ms
+           << "ms n_vcycles=" << prof_n_vcycles
+           << " coarse_solve=" << prof_coarse_solve_ms
+           << "ms coarse_vec=" << prof_coarse_vec_ms
+           << "ms coarse_dslash=" << prof_coarse_dslash_ms
+           << "ms coarse_iters=" << prof_n_coarse_iters
+           << " single_checks=" << fine_dot_single_checks
+           << " pair_checks=" << fine_dot_pair_checks
+           << " mpi_logical_complex_reductions="
+           << n_mpi_logical_complex_reductions
+           << " mpi_pair_reductions=" << n_mpi_pair_reductions
+           << " mpi_scalar_reductions=" << n_mpi_scalar_reductions
+           << " mpi_real_reductions=" << n_mpi_real_reductions
+           << " mpi_allreduce_calls=" << n_mpi_allreduce_calls
+           << " mpi_explicit_reduction_barriers="
+           << n_mpi_explicit_reduction_barriers;
+      log_write<T>(sect.str(), rank, true);
     }
+    report_stale_cuda_error("ca-gcr-end");
   }
 
   void run_gcr() {
@@ -6194,6 +6489,10 @@ template <typename T> struct LatticeCloverMultigrid {
       }
       T r_norm = sqrt(r_norm2<0?0:r_norm2);
       conv_history.push_back(r_norm);
+      // A non-finite residual must stop the restart loop: the atol comparison
+      // is false for NaN, so without this guard the Arnoldi recurrence would
+      // keep running on NaN vectors and eventually return a poisoned x.
+      if (!std::isfinite(r_norm)) break;
       if(r_norm / b_norm < atol) break;
       T beta = r_norm;
       // v0 = r / beta
@@ -6227,7 +6526,12 @@ template <typename T> struct LatticeCloverMultigrid {
         for(int i=0;i<=j;i++){
           dot_mpi(w, V[i], _tmp0_, _a_);
           checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
-          std::complex<T> h_ij(host_vals[_tmp0_].real(), host_vals[_tmp0_].imag());
+          // dot_mpi(w, V[i]) is cublasDotc = w^dag V[i]; modified Gram-Schmidt
+          // needs h_ij = V[i]^dag w, i.e. the conjugate.  Without this the
+          // Arnoldi update w -= h_ij V[i] projected on the wrong phase and the
+          // V basis was not orthogonal (v_i^dag w' = 2i Im h != 0).
+          std::complex<T> h_ij = std::conj(std::complex<T>(
+              host_vals[_tmp0_].real(), host_vals[_tmp0_].imag()));
           H[Hidx(i,j)] = h_ij;
           LatticeComplex<T> neg_h(-h_ij.real(), -h_ij.imag());
           CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &neg_h, V[i],1,w,1));
@@ -6336,13 +6640,23 @@ template <typename T> struct LatticeCloverMultigrid {
       }
     }
     fgmres_done:
-    // Cleanup
-    for(int i=0;i<=m;i++) cudaFreeAsync(V[i],S);
-    for(int i=0;i<m;i++) cudaFreeAsync(Z[i],S);
-    cudaFreeAsync(w,S);
-    checkCudaErrors(cudaStreamSynchronize(S));
+    // Cleanup (drains the stream before each synchronous free; see
+    // mg_release_scratch for why cudaFreeAsync cannot be used here on DTK)
+    for(int i=0;i<=m;i++) mg_release_scratch(V[i],S);
+    for(int i=0;i<m;i++) mg_release_scratch(Z[i],S);
+    mg_release_scratch(w,S);
     recover_x_e();
     checkCudaErrors(cudaStreamSynchronize(S));
+    // Same diagnostic as run_ca_gcr: the internal Schur norm alone is not the
+    // driver's acceptance metric, so log the full-operator relative residual.
+    T full_relative_residual = std::numeric_limits<T>::infinity();
+    {
+      T full_absolute_residual = std::numeric_limits<T>::infinity();
+      const std::complex<T> full_dot = fine_dot_host(
+          fermion_in_eo, fermion_in_eo, static_cast<int>(2 * st.vec_sz));
+      full_relative_residual =
+          compute_full_relative_residual(full_dot.real(), full_absolute_residual);
+    }
     auto t1=std::chrono::high_resolution_clock::now();
     solve_time_ms=std::chrono::duration<double,std::milli>(t1-t0).count();
     if(rank==0){
@@ -6354,7 +6668,8 @@ template <typename T> struct LatticeCloverMultigrid {
       log_write<T>(tm.str(),rank,true);
       std::ostringstream am;am<<"PYQCU::SOLVER::MULTIGRID::\n Avg per iter: "<<std::fixed<<std::setprecision(6)<<avg<<" s";
       log_write<T>(am.str(),rank,true);
-      std::ostringstream fm;fm<<"PYQCU::SOLVER::MULTIGRID::\n Final res: "<<std::scientific<<fn;
+      std::ostringstream fm;fm<<"PYQCU::SOLVER::MULTIGRID::\n Final res: "<<std::scientific<<fn
+          <<" full relative: "<<full_relative_residual;
       log_write<T>(fm.str(),rank,true);
       std::ostringstream ch;ch<<"CONVERGENCE_HISTORY: ["; for(size_t j=0;j<conv_history.size();j++){if(j>0)ch<<",";ch<<std::scientific<<conv_history[j];} ch<<"]"; log_write<T>(ch.str(),rank,false);
       std::ostringstream sect;
@@ -6401,6 +6716,7 @@ template <typename T> struct LatticeCloverMultigrid {
     ensure_parity_workspace();
     auto t0=std::chrono::high_resolution_clock::now();run();
     auto t1=std::chrono::high_resolution_clock::now();
+    report_stale_cuda_error("run-return");
     double tm=std::chrono::duration<double,std::milli>(t1-t0).count();
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     cudaStream_t S=set_ptr->stream;
@@ -6471,6 +6787,7 @@ template <typename T> struct LatticeCloverMultigrid {
       T gbo=mpi_reduce_real(ht.real());mpi_reduction_barrier();
       T nb=sqrt(gbe+gbo);
       T rd=(nb>(T)1e-30)?dn/nb:dn;
+      report_stale_cuda_error("before-report");
       if(rank==0){
         printf("=== MULTIGRID SOLVER REPORT ===\nTotal time: %.3f ms (%.3f s)\n",tm,tm/1000.);
         printf("Solve time: %.3f ms\n",solve_time_ms);
@@ -6482,7 +6799,22 @@ template <typename T> struct LatticeCloverMultigrid {
         printf("VERIFY: |b_full|=%.6e |Dx-b|=%.6e (|b_e|^2=%.4e |b_o|^2=%.4e)\n",nb,dn,gbe,gbo);
       }
     }
-    set_ptr->err=cudaGetLastError();checkCudaErrors(set_ptr->err);
+    // DTK returns cudaErrorNotSupported (801) from cudaFreeAsync while the
+    // stream still has queued work.  A free issued by a scratch path can leave
+    // that code as the sticky last error and turn a converged solve into a
+    // spurious failure at this final check (observed on L24x64 2 rank with
+    // coarse_max_iter=0).  Only that specific code is cleared; every other
+    // sticky error still propagates.
+    set_ptr->err = cudaGetLastError();
+    if (set_ptr->err == cudaErrorNotSupported) {
+      if (rank == 0)
+        log_write<T>("PYQCU::SOLVER::MULTIGRID::\n cleared stale "
+                     "cudaErrorNotSupported (801) after a converged solve",
+                     rank, true);
+      set_ptr->err = cudaSuccess;
+      cudaGetLastError();
+    }
+    checkCudaErrors(set_ptr->err);
   }
 
   // ==================================================================
@@ -6528,6 +6860,7 @@ template <typename T> struct LatticeCloverMultigrid {
     delete[] levels;levels=nullptr;delete[] null_vecs;null_vecs=nullptr;
     delete[] hop_nn;hop_nn=nullptr;delete[] hop_diag;hop_diag=nullptr;
     delete[] sit_packed;sit_packed=nullptr;
+    delete[] null_vecs_left;null_vecs_left=nullptr;
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
 };

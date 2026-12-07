@@ -271,11 +271,15 @@ __global__ void multigrid_local_gather_gauge(
   rest /= W2;
   const int y = rest % W1;
   const int x = rest / W1;
+  // When the window spans a full local axis (3*block+3 >= extent, or a
+  // boundary-phase axis forced to the full extent) anchor it at 0: the
+  // window's local wrap then coincides with the global boundary, which is
+  // what the HopPhase kernel needs to apply the antiperiodic sign.
   const int start[4] = {
-      centers[example * 4] * bx - bx - 2,
-      centers[example * 4 + 1] * by - by - 2,
-      centers[example * 4 + 2] * bz - bz - 2,
-      centers[example * 4 + 3] * bt - bt - 1};
+      (W0 == Xf) ? 0 : centers[example * 4] * bx - bx - 2,
+      (W1 == Yf) ? 0 : centers[example * 4 + 1] * by - by - 2,
+      (W2 == Zf) ? 0 : centers[example * 4 + 2] * bz - bz - 2,
+      (W3 == Tf) ? 0 : centers[example * 4 + 3] * bt - bt - 1};
   const int gx = (start[0] + x + Xf) % Xf;
   const int gy = (start[1] + y + Yf) % Yf;
   const int gz = (start[2] + z + Zf) % Zf;
@@ -320,10 +324,12 @@ __global__ void multigrid_local_fill_source(
   const int y = centers[example * 4 + 1] * by + dy;
   const int z = centers[example * 4 + 2] * bz + dz;
   const int t = centers[example * 4 + 3] * bt + dt;
-  const int lx = (bx + 2 + dx) % W0;
-  const int ly = (by + 2 + dy) % W1;
-  const int lz = (bz + 2 + dz) % W2;
-  const int lt = (bt + 1 + dt) % W3;
+  // Same convention as multigrid_local_gather_gauge: a full-extent window is
+  // anchored at 0, so the global coordinate IS the window coordinate.
+  const int lx = (W0 == Xf) ? (x % W0) : ((bx + 2 + dx) % W0);
+  const int ly = (W1 == Yf) ? (y % W1) : ((by + 2 + dy) % W1);
+  const int lz = (W2 == Zf) ? (z % W2) : ((bz + 2 + dz) % W2);
+  const int lt = (W3 == Tf) ? (t % W3) : ((bt + 1 + dt) % W3);
   const int64_t local_site = ((static_cast<int64_t>(lx) * W1 + ly) * W2 + lz) * W3 + lt;
   const std::size_t null_index = multigrid_null_index(
       probe, component, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
@@ -331,6 +337,35 @@ __global__ void multigrid_local_fill_source(
       (static_cast<int64_t>(example) * 2 + parity) * e * local_sites +
       static_cast<int64_t>(component) * local_sites + local_site;
   static_cast<LatticeComplex<T> *>(local_source)[destination] =
+      static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
+}
+
+// Patch-wide source fill: unlike multigrid_local_fill_source (one coarse block
+// per example), this fills every odd site of the patch with the probe column
+// of the blocked null-vector tensor.  The patch is the whole periodic box the
+// builder owns, so local coordinates are the null-vector coordinates.
+template <typename T>
+__global__ void multigrid_patch_fill_source(
+    void *patch_source, const void *null_vectors, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int parity, int probe) {
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t index =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (index >= sites * e) return;
+  const int component = index % e;
+  const int64_t local_site = index / e;
+  int64_t rest = local_site;
+  const int t = rest % Tf;
+  rest /= Tf;
+  const int z = rest % Zf;
+  rest /= Zf;
+  const int y = rest % Yf;
+  const int x = rest / Yf;
+  const std::size_t null_index = multigrid_null_index(
+      probe, component, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+  const int64_t destination =
+      (static_cast<int64_t>(parity) * e + component) * sites + local_site;
+  static_cast<LatticeComplex<T> *>(patch_source)[destination] =
       static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
 }
 
@@ -358,10 +393,15 @@ __global__ void multigrid_local_onsite_inverse(
   rest /= W2;
   const int ly = rest % W1;
   const int lx = rest / W1;
-  const int start_x = centers[example * 4] * bx - bx - 2;
-  const int start_y = centers[example * 4 + 1] * by - by - 2;
-  const int start_z = centers[example * 4 + 2] * bz - bz - 2;
-  const int start_t = centers[example * 4 + 3] * bt - bt - 1;
+  // Full-extent windows are anchored at 0 (see gather_gauge).
+  const int start_x =
+      (W0 == Xf) ? 0 : centers[example * 4] * bx - bx - 2;
+  const int start_y =
+      (W1 == Yf) ? 0 : centers[example * 4 + 1] * by - by - 2;
+  const int start_z =
+      (W2 == Zf) ? 0 : centers[example * 4 + 2] * bz - bz - 2;
+  const int start_t =
+      (W3 == Tf) ? 0 : centers[example * 4 + 3] * bt - bt - 1;
   const int gx = (start_x + lx + Xf) % Xf;
   const int gy = (start_y + ly + Yf) % Yf;
   const int gz = (start_z + lz + Zf) % Zf;
@@ -407,10 +447,15 @@ __global__ void multigrid_local_onsite_subtract(
   rest /= W2;
   const int ly = rest % W1;
   const int lx = rest / W1;
-  const int start_x = centers[example * 4] * bx - bx - 2;
-  const int start_y = centers[example * 4 + 1] * by - by - 2;
-  const int start_z = centers[example * 4 + 2] * bz - bz - 2;
-  const int start_t = centers[example * 4 + 3] * bt - bt - 1;
+  // Full-extent windows are anchored at 0 (see gather_gauge).
+  const int start_x =
+      (W0 == Xf) ? 0 : centers[example * 4] * bx - bx - 2;
+  const int start_y =
+      (W1 == Yf) ? 0 : centers[example * 4 + 1] * by - by - 2;
+  const int start_z =
+      (W2 == Zf) ? 0 : centers[example * 4 + 2] * bz - bz - 2;
+  const int start_t =
+      (W3 == Tf) ? 0 : centers[example * 4 + 3] * bt - bt - 1;
   const int gx = (start_x + lx + Xf) % Xf;
   const int gy = (start_y + ly + Yf) % Yf;
   const int gz = (start_z + lz + Zf) % Zf;
@@ -448,7 +493,8 @@ __device__ __constant__ int multigrid_local_stencil_shifts[33][4] = {
 template <typename T>
 __global__ void multigrid_local_restrict_stencil(
     void *sitting, void *hop_nn, void *hop_diag, const void *schur,
-    const void *null_vectors, const int *centers, int E, int e, int Xf,
+    const void *null_vectors, const void *null_vectors_left,
+    const int *centers, int E, int e, int Xf,
     int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int W0, int W1,
     int W2, int W3, int bx, int by, int bz, int bt, int parity, int probe) {
   const int example = blockIdx.x;
@@ -490,14 +536,24 @@ __global__ void multigrid_local_restrict_stencil(
             const int gy = target[1] * by + dy;
             const int gz = target[2] * bz + dz;
             const int gt = target[3] * bt + dt;
-            const int lx = (target[0] * bx + dx -
-                            (centers[example * 4] * bx - bx - 2) + Xf) % Xf;
-            const int ly = (target[1] * by + dy -
-                            (centers[example * 4 + 1] * by - by - 2) + Yf) % Yf;
-            const int lz = (target[2] * bz + dz -
-                            (centers[example * 4 + 2] * bz - bz - 2) + Zf) % Zf;
-            const int lt = (target[3] * bt + dt -
-                            (centers[example * 4 + 3] * bt - bt - 1) + Tf) % Tf;
+            // Full-extent windows are anchored at 0 (see gather_gauge);
+            // the global coordinate is then the window coordinate.
+            const int lx = (W0 == Xf)
+                               ? (gx % W0)
+                               : ((gx - (centers[example * 4] * bx - bx - 2) +
+                                   Xf) % Xf);
+            const int ly = (W1 == Yf)
+                               ? (gy % W1)
+                               : ((gy - (centers[example * 4 + 1] * by - by - 2) +
+                                   Yf) % Yf);
+            const int lz = (W2 == Zf)
+                               ? (gz % W2)
+                               : ((gz - (centers[example * 4 + 2] * bz - bz - 2) +
+                                   Zf) % Zf);
+            const int lt = (W3 == Tf)
+                               ? (gt % W3)
+                               : ((gt - (centers[example * 4 + 3] * bt - bt - 1) +
+                                   Tf) % Tf);
             const int64_t local_site = ((static_cast<int64_t>(lx) * W1 + ly) * W2 + lz) * W3 + lt;
             for (int component = 0; component < e; ++component) {
               const std::size_t null_index = multigrid_null_index(
@@ -507,8 +563,14 @@ __global__ void multigrid_local_restrict_stencil(
                   (static_cast<int64_t>(example) * 2 + parity) * e *
                       local_sites +
                   static_cast<int64_t>(component) * local_sites + local_site;
-              sum += static_cast<const LatticeComplex<T> *>(null_vectors)
-                         [null_index].conj() *
+              // Petrov-Galerkin: conjugate with the LEFT vectors U when the
+              // caller supplies them (A_c = U^dag S V), otherwise fall back to
+              // the historical V^dag S V.
+              const LatticeComplex<T> *restrictor =
+                  null_vectors_left != nullptr
+                      ? static_cast<const LatticeComplex<T> *>(null_vectors_left)
+                      : static_cast<const LatticeComplex<T> *>(null_vectors);
+              sum += restrictor[null_index].conj() *
                      static_cast<const LatticeComplex<T> *>(schur)[field_index];
             }
           }
@@ -550,6 +612,112 @@ __global__ void multigrid_local_restrict_stencil(
       // Table order is (++), (--), (+-), (-+), while the kernel's
       // combination order is (++), (+-), (-+), (--).  The two orders are
       // not the same two-bit encoding.
+      const int kernel_combination =
+          opposite_encoding == 0 ? 0 :
+          opposite_encoding == 1 ? 3 :
+          opposite_encoding == 2 ? 1 : 2;
+      const int direction = kernel_combination * 6 + pair;
+      static_cast<LatticeComplex<T> *>(hop_diag)
+          [((static_cast<int64_t>(direction) * E + out) * E + probe) *
+               coarse_volume +
+           coarse_site] = sum;
+    }
+  }
+}
+
+// Patch-wide restriction: blockIdx.x is the coarse site, so the same kernel
+// serves every center without re-applying the fine operator.  `schur` holds
+// S(V_probe) over the whole patch ([parity][e][sites]); `null_vectors` and the
+// stencil outputs keep the historical layouts, so the cache files are
+// byte-identical to the window builder for every published local block.
+template <typename T>
+__global__ void multigrid_patch_restrict_stencil(
+    void *sitting, void *hop_nn, void *hop_diag, const void *schur,
+    const void *null_vectors, const void *null_vectors_left, int E, int e,
+    int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int bx,
+    int by, int bz, int bt, int parity, int probe) {
+  const int64_t coarse_volume =
+      static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t coarse_site = blockIdx.x;
+  if (coarse_site >= coarse_volume) return;
+  int64_t value = coarse_site;
+  const int ct = value % Tc;
+  value /= Tc;
+  const int cz = value % Zc;
+  value /= Zc;
+  const int cy = value % Yc;
+  const int cx = value / Yc;
+  const int center[4] = {cx, cy, cz, ct};
+  const int coarse_dims[4] = {Xc, Yc, Zc, Tc};
+  const int block[4] = {bx, by, bz, bt};
+  for (int task = threadIdx.x; task < 33 * E; task += blockDim.x) {
+    const int slot = task / E;
+    const int out = task % E;
+    int target[4];
+    for (int dim = 0; dim < 4; ++dim) {
+      target[dim] = (center[dim] + multigrid_local_stencil_shifts[slot][dim] +
+                     coarse_dims[dim]) % coarse_dims[dim];
+    }
+    int multiplicity = 0;
+    for (int other = 0; other < 33; ++other) {
+      bool same = true;
+      for (int dim = 0; dim < 4; ++dim) {
+        const int other_target =
+            (center[dim] + multigrid_local_stencil_shifts[other][dim] +
+             coarse_dims[dim]) % coarse_dims[dim];
+        same = same && other_target == target[dim];
+      }
+      multiplicity += same ? 1 : 0;
+    }
+    LatticeComplex<T> sum(0, 0);
+    for (int dt = 0; dt < bt; ++dt) {
+      for (int dz = 0; dz < bz; ++dz) {
+        for (int dy = 0; dy < by; ++dy) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int gx = target[0] * bx + dx;
+            const int gy = target[1] * by + dy;
+            const int gz = target[2] * bz + dz;
+            const int gt = target[3] * bt + dt;
+            const int64_t local_site =
+                ((static_cast<int64_t>(gx) * Yf + gy) * Zf + gz) * Tf + gt;
+            for (int component = 0; component < e; ++component) {
+              const std::size_t null_index = multigrid_null_index(
+                  out, component, gx, gy, gz, gt, e, Xf, Yf, Zf, Tf, Xc, Yc,
+                  Zc, Tc);
+              const int64_t field_index =
+                  (static_cast<int64_t>(parity) * e + component) * sites +
+                  local_site;
+              const LatticeComplex<T> *restrictor =
+                  null_vectors_left != nullptr
+                      ? static_cast<const LatticeComplex<T> *>(null_vectors_left)
+                      : static_cast<const LatticeComplex<T> *>(null_vectors);
+              sum += restrictor[null_index].conj() *
+                     static_cast<const LatticeComplex<T> *>(schur)[field_index];
+            }
+          }
+        }
+      }
+    }
+    sum = sum / static_cast<T>(multiplicity);
+    if (slot == 0) {
+      static_cast<LatticeComplex<T> *>(sitting)
+          [(static_cast<int64_t>(out) * E + probe) * coarse_volume +
+           coarse_site] = sum;
+    } else if (slot <= 8) {
+      const int raw = slot - 1;
+      const int dim = raw / 2;
+      const int shift_is_negative = raw % 2;
+      const int direction = (1 - shift_is_negative) * 4 + dim;
+      static_cast<LatticeComplex<T> *>(hop_nn)
+          [((static_cast<int64_t>(direction) * E + out) * E + probe) *
+               coarse_volume +
+           coarse_site] = sum;
+    } else {
+      const int raw = slot - 9;
+      const int pair = raw / 4;
+      const int shift_encoding = raw % 4;
+      const int opposite_encoding = shift_encoding ^ 1;
       const int kernel_combination =
           opposite_encoding == 0 ? 0 :
           opposite_encoding == 1 ? 3 :
@@ -2443,6 +2611,53 @@ int launch_multigrid_local_orthogonalize_cgs2(
   return status;
 }
 
+// Expand one blocked null-vector column back to the flat fine-odd layout.
+// multigrid_extract_null_vector is the exact inverse of the coordinate map used
+// by multigrid_local_orthogonalize_cgs2, so a blocked orthonormalization can be
+// followed by another inverse-iteration round without changing the basis.
+// Apply gamma5 on an odd-site vector.  The DeGrand-Rossi basis has
+// gamma5 = diag(+1,+1,-1,-1) on spin, so the flattened [spin,colour] index
+// pattern is six + components followed by six - components.
+template <typename T>
+__global__ void multigrid_gamma5_flip(void *vec, int n) {
+  // n is the number of LatticeComplex elements (sites x _LAT_SC_).
+  LatticeComplex<T> *v = static_cast<LatticeComplex<T> *>(vec);
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= n) return;
+  if ((idx % _LAT_SC_) >= 6) {
+    v[idx]._data.x = -v[idx]._data.x;
+    v[idx]._data.y = -v[idx]._data.y;
+  }
+}
+
+template <typename T>
+int launch_multigrid_gamma5_flip(void *vec, int n, cudaStream_t stream) {
+  if (vec == nullptr || n <= 0) return 1;
+  const int threads = 256;
+  multigrid_gamma5_flip<T>
+      <<<(n + threads - 1) / threads, threads, 0, stream>>>(vec, n);
+  return cudaGetLastError() == cudaSuccess ? 0 : 2;
+}
+
+template <typename T>
+int launch_multigrid_extract_null_vector(
+    void *flat_out, const void *blocked_in, int vector_index, int E, int e,
+    int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    cudaStream_t stream) {
+  if (flat_out == nullptr || blocked_in == nullptr || E <= 0 || e <= 0 ||
+      Xf <= 0 || Yf <= 0 || Zf <= 0 || Tf <= 0 || Xc <= 0 || Yc <= 0 ||
+      Zc <= 0 || Tc <= 0 || vector_index < 0 || vector_index >= E) {
+    return 1;
+  }
+  const int total = e * Xf * Yf * Zf * Tf;
+  const int threads = 256;
+  multigrid_extract_null_vector<T>
+      <<<(total + threads - 1) / threads, threads, 0, stream>>>(
+          flat_out, blocked_in, vector_index, E, e, Xf, Yf, Zf, Tf, Xc, Yc,
+          Zc, Tc);
+  return cudaGetLastError() == cudaSuccess ? 0 : 2;
+}
+
 template <typename T>
 int launch_multigrid_build_null_vectors(
     void *blocked_out, long long gauge_ptr, long long clover_even_ptr,
@@ -2474,10 +2689,13 @@ int launch_multigrid_build_null_vectors(
   const bool progress = std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
   const auto progress_start = std::chrono::steady_clock::now();
   void *flat = nullptr;
-  void *vector = nullptr;
-  void *schur = nullptr;
+  void *blocked_tmp = nullptr;
+  void *work = nullptr;
   void *full_rhs = nullptr;
   void *full_solution = nullptr;
+  const bool singular_basis =
+      std::getenv("PYQCU_MG_NV_SINGULAR") != nullptr &&
+      std::atoi(std::getenv("PYQCU_MG_NV_SINGULAR")) != 0;
   const T saved_atol = set->host_argv[_ATOL_];
   const int saved_guess = set->host_params[_MG_USE_INIT_GUESS_];
   const auto restore_solver_controls = [&]() {
@@ -2487,80 +2705,117 @@ int launch_multigrid_build_null_vectors(
   const auto release_buffers = [&]() noexcept {
     if (full_solution != nullptr) cudaFreeAsync(full_solution, set->stream);
     if (full_rhs != nullptr) cudaFreeAsync(full_rhs, set->stream);
-    if (schur != nullptr) cudaFreeAsync(schur, set->stream);
-    if (vector != nullptr) cudaFreeAsync(vector, set->stream);
+    if (blocked_tmp != nullptr) cudaFreeAsync(blocked_tmp, set->stream);
+    if (work != nullptr) cudaFreeAsync(work, set->stream);
     if (flat != nullptr) cudaFreeAsync(flat, set->stream);
   };
   int status = 2;
   try {
     checkCudaErrors(cudaMallocAsync(&flat, static_cast<size_t>(E) * bytes,
                                     set->stream));
-    checkCudaErrors(cudaMallocAsync(&vector, bytes, set->stream));
-    checkCudaErrors(cudaMallocAsync(&schur, bytes, set->stream));
+    checkCudaErrors(cudaMallocAsync(&blocked_tmp,
+                                    static_cast<size_t>(E) * bytes,
+                                    set->stream));
+    checkCudaErrors(cudaMallocAsync(&work, bytes, set->stream));
     checkCudaErrors(cudaMallocAsync(&full_rhs, full_bytes, set->stream));
     checkCudaErrors(cudaMallocAsync(&full_solution, full_bytes, set->stream));
     set->host_argv[_ATOL_] = static_cast<T>(nv_tol);
     set->host_params[_MG_USE_INIT_GUESS_] = 0;
-    LatticeComplex<T> scalar;
     status = 0;
+    // ---- Block subspace iteration on the odd Schur complement ----
+    // Each round solves S x_i = v_i for all E columns and then re-orthonormal-
+    // izes the set per aggregation block.  The single-pass builder used to
+    // solve and normalize each column independently and orthonormalize only
+    // once at the end; every column then collapsed onto the same lowest mode
+    // and the orthonormalized tail became high-frequency noise (measured block
+    // coherence of columns 3..11 ~ 0.007-0.02, i.e. the 1/N floor).  Repeating
+    // "solve then orthogonalize" turns that into a proper subspace iteration:
+    // the low-mode content is redistributed over the columns instead of being
+    // lost, which is what a coarse basis needs.
     for (int column = 0; column < E && status == 0; ++column) {
+      give_random_vals<T><<<set->gridDim, set->blockDim, 0, set->stream>>>(
+          reinterpret_cast<unsigned char *>(flat) +
+              static_cast<size_t>(column) * bytes,
+          static_cast<unsigned long>(seed + 10007ULL * column));
+    }
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+    for (int round = 0; round < nv_iters && status == 0; ++round) {
       if (progress) {
         const double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - progress_start).count();
         std::fprintf(stderr,
-                     "PYQCU::CUDA::MG_SETUP: null column=%d/%d elapsed=%.3fs\n",
-                     column + 1, E, elapsed);
+                     "PYQCU::CUDA::MG_SETUP: null round=%d/%d elapsed=%.3fs\n",
+                     round + 1, nv_iters, elapsed);
         std::fflush(stderr);
       }
-      give_random_vals<T><<<set->gridDim, set->blockDim, 0, set->stream>>>(
-          vector, static_cast<unsigned long>(seed + 10007ULL * column));
-      for (int iteration = 0; iteration < nv_iters; ++iteration) {
-        applyCloverBistabCgDslashQcu(
-            reinterpret_cast<long long>(schur),
-            reinterpret_cast<long long>(vector), gauge_ptr, clover_even_ptr,
-            clover_odd_ptr, clover_even_inv_ptr, clover_odd_inv_ptr,
-            set_ptrs_ptr, params_ptr);
-        checkCudaErrors(cudaMemsetAsync(full_rhs, 0, full_bytes, set->stream));
-        checkCudaErrors(cudaMemcpyAsync(
-            static_cast<unsigned char *>(full_rhs) + bytes, schur, bytes,
-            cudaMemcpyDeviceToDevice, set->stream));
-        applyCloverBistabCgQcu(
-            reinterpret_cast<long long>(full_solution),
-            reinterpret_cast<long long>(full_rhs), gauge_ptr, clover_even_ptr,
-            clover_odd_ptr, clover_even_inv_ptr, clover_odd_inv_ptr,
-            set_ptrs_ptr, params_ptr);
-        const int blocks = (count + set->blockDim.x - 1) / set->blockDim.x;
-        multigrid_vector_subtract<T><<<blocks, set->blockDim, 0, set->stream>>>(
-            vector, vector,
-            static_cast<unsigned char *>(full_solution) + bytes, count);
-        checkCudaErrors(cudaGetLastError());
+      for (int column = 0; column < E && status == 0; ++column) {
+        unsigned char *column_ptr =
+            static_cast<unsigned char *>(flat) +
+            static_cast<size_t>(column) * bytes;
+        // Real inverse iteration on the odd Schur complement: solve S x = v
+        // and use x as the next vector.  The historical loop computed
+        // v -= S^{-1}(S v), which is identically zero for an exact solve and
+        // therefore only accumulated solver noise -- the coarse basis was
+        // effectively random, so CUDA MG could not reduce the outer iteration
+        // count.  This mirrors KUPL's legacy-residual/1 fix.
+        //
+        // PYQCU_MG_NV_SINGULAR selects inverse iteration on the NORMAL
+        // operator instead: x <- (S S^dag)^{-1} x, implemented as
+        //   y = gamma5 x;  z = S^{-1} y;  w = gamma5 z = (S^dag)^{-1} x;
+        //   x = S^{-1} w.
+        // The Schur complement is only gamma5-Hermitian (S^dag = g5 S g5), so
+        // its eigenvectors are not orthogonal and the Galerkin operator built
+        // from them is indefinite: the coarse correction then rotates instead
+        // of reducing the fine residual (measured |r - P x_c|/|r| = 0.93-0.97
+        // per V-cycle).  The low SINGULAR vectors make P^dag S P approximately
+        // diag(sigma) > 0, which is what CGNR-based setups (QUDA) exploit.
+        const int solves = singular_basis ? 2 : 1;
+        for (int stage = 0; stage < solves && status == 0; ++stage) {
+          if (singular_basis) {
+            // x -> gamma5 x (stage 0);  z -> gamma5 z (stage 1).
+            status = launch_multigrid_gamma5_flip<T>(
+                column_ptr, count, set->stream);
+            if (status != 0) break;
+            checkCudaErrors(cudaStreamSynchronize(set->stream));
+          }
+          checkCudaErrors(cudaMemsetAsync(full_rhs, 0, full_bytes,
+                                          set->stream));
+          checkCudaErrors(cudaMemcpyAsync(
+              static_cast<unsigned char *>(full_rhs) + bytes,
+              column_ptr, bytes, cudaMemcpyDeviceToDevice, set->stream));
+          applyCloverBistabCgQcu(
+              reinterpret_cast<long long>(full_solution),
+              reinterpret_cast<long long>(full_rhs), gauge_ptr,
+              clover_even_ptr, clover_odd_ptr, clover_even_inv_ptr,
+              clover_odd_inv_ptr, set_ptrs_ptr, params_ptr);
+          checkCudaErrors(cudaMemcpyAsync(
+              column_ptr,
+              static_cast<unsigned char *>(full_solution) + bytes, bytes,
+              cudaMemcpyDeviceToDevice, set->stream));
+          checkCudaErrors(cudaGetLastError());
+        }
+        if (std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr) {
+          checkCudaErrors(cudaStreamSynchronize(set->stream));
+        }
       }
-      auto *device_scalar = static_cast<LatticeComplex<T> *>(set->device_vals) +
-                            _send_tmp_;
-      CUBLAS_CHECK(_cublasDot<T>(set->cublasH, count, vector, 1, vector, 1,
-                                 device_scalar));
-      checkCudaErrors(cudaMemcpyAsync(&scalar, device_scalar,
-                                      sizeof(LatticeComplex<T>),
-                                      cudaMemcpyDeviceToHost, set->stream));
+      if (status != 0) break;
       checkCudaErrors(cudaStreamSynchronize(set->stream));
-      T norm2 = scalar.real();
-      MPI_Allreduce(MPI_IN_PLACE, &norm2, 1, mpi_real_type<T>(), MPI_SUM,
-                    MPI_COMM_WORLD);
-      if (!std::isfinite(norm2) || norm2 <= std::numeric_limits<T>::min()) {
-        status = 3;
-        break;
+      void *ortho_dest = (round + 1 < nv_iters) ? blocked_tmp : blocked_out;
+      status = launch_multigrid_local_orthogonalize_cgs2<T>(
+          flat, ortho_dest, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+      if (status != 0 || round + 1 >= nv_iters) break;
+      for (int column = 0; column < E && status == 0; ++column) {
+        status = launch_multigrid_extract_null_vector<T>(
+            static_cast<unsigned char *>(flat) +
+                static_cast<size_t>(column) * bytes,
+            blocked_tmp, column, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+            set->stream);
       }
-      const LatticeComplex<T> inverse_norm(
-          static_cast<T>(1) / std::sqrt(norm2), 0);
-      CUBLAS_CHECK(_cublasScal<T>(set->cublasH, count, &inverse_norm, vector,
-                                 1));
-      checkCudaErrors(cudaMemcpyAsync(
-          static_cast<unsigned char *>(flat) +
-              static_cast<size_t>(column) * bytes,
-          vector, bytes, cudaMemcpyDeviceToDevice, set->stream));
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
     }
-    if (status == 0) {
-      checkCudaErrors(cudaStreamSynchronize(set->stream));
+    if (status == 0 && nv_iters == 0) {
+      // Preserve the legacy random-basis fallback for an explicit zero round
+      // count; the Schur contraction above should normally be positive.
       status = launch_multigrid_local_orthogonalize_cgs2<T>(
           flat, blocked_out, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
     }
@@ -2579,7 +2834,8 @@ int launch_multigrid_build_stencil_local(
     long long clover_odd_ptr, long long clover_even_inv_ptr,
     long long clover_odd_inv_ptr, long long set_ptrs_ptr,
     long long params_ptr, int E, int e, int Xf, int Yf, int Zf, int Tf,
-    int Xc, int Yc, int Zc, int Tc, int window, int batch_size) {
+    int Xc, int Yc, int Zc, int Tc, int window, int batch_size,
+    long long null_vectors_left_ptr = 0) {
   if (sitting == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
       null_vectors_ptr == 0 || gauge_ptr == 0 || clover_even_ptr == 0 ||
       clover_odd_ptr == 0 || clover_even_inv_ptr == 0 ||
@@ -2604,18 +2860,6 @@ int launch_multigrid_build_stencil_local(
       3 * bt + 2 > Tf) {
     return 1;
   }
-  const int W0 = std::min(Xf, 3 * bx + 3);
-  const int W1 = std::min(Yf, 3 * by + 3);
-  const int W2 = std::min(Zf, 3 * bz + 3);
-  const int W3 = Tf;
-  const int64_t local_sites =
-      static_cast<int64_t>(W0) * W1 * W2 * W3;
-  const int64_t field_stride = 2 * e * local_sites;
-  const int64_t gauge_stride = 2 * 3 * 3 * 4 * local_sites;
-  const int64_t coarse_count = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
-  const bool progress = std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
-  const auto progress_start = std::chrono::steady_clock::now();
-  auto last_progress = progress_start;
   auto *params = reinterpret_cast<int *>(params_ptr);
   auto *set_ptrs = reinterpret_cast<long long *>(set_ptrs_ptr);
   auto *set = reinterpret_cast<LatticeSet<T> *>(set_ptrs[params[_SET_INDEX_]]);
@@ -2631,20 +2875,38 @@ int launch_multigrid_build_stencil_local(
     return 6;
   }
 
-  // D3: the window dslash below is instantiated with HopPhase=false and the
-  // device params blocks are _PARAMS_SIZE_ (58) ints, while a non-trivial
-  // four-direction boundary phase needs _HOP_PARAMS_SIZE_ (66).  Refuse the
-  // run instead of silently solving a periodic operator on a phased config.
-  if (!hop_signs_trivial(set->host_params)) {
-    return 7;
-  }
-  int local_params[_PARAMS_SIZE_];
-  std::copy(set->host_params, set->host_params + _PARAMS_SIZE_, local_params);
+  // ---- Patch-wide S*V + 33-slot block reduction -----------------------
+  // The historical builder gathered a (3*block+3)^3 x Tf window around every
+  // coarse site and re-applied the two-hop Schur operator to each window.
+  // Adjacent windows overlap almost completely, so that path did roughly
+  // (3*block/2)^3 times the necessary fine dslash work and dominated the L24
+  // setup (187 s for 12 probes).  The patch is itself a periodic box that
+  // spans the full extent in every phased direction, so one patch-wide S*V
+  // per probe is exact for every published local block: patch-edge blocks
+  // live only in the halo, and the distributed writer publishes the local
+  // slab (see _asset_patch_view in _distributed_mg_cache.py).  Only the
+  // 33-slot block reduction stays per coarse site.
+  const bool build_phase = !hop_signs_trivial(set->host_params);
+  const int W0 = Xf;
+  const int W1 = Yf;
+  const int W2 = Zf;
+  const int W3 = Tf;
+  const int64_t local_sites =
+      static_cast<int64_t>(W0) * W1 * W2 * W3;
+  const int64_t field_stride = 2 * e * local_sites;
+  const int64_t coarse_count = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const bool progress = std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
+  const auto progress_start = std::chrono::steady_clock::now();
+  auto last_progress = progress_start;
+
+  int local_params[_HOP_PARAMS_SIZE_];
+  std::copy(set->host_params, set->host_params + _HOP_PARAMS_SIZE_,
+            local_params);
   local_params[_LAT_X_] = W0;
   local_params[_LAT_Y_] = W1;
   local_params[_LAT_Z_] = W2;
   // wilson_dslash consumes the already parity-compressed time extent in
-  // LatticeSet::host_params; the local window W3 is that extent, not a full
+  // LatticeSet::host_params; the patch W3 is that extent, not a full
   // physical time dimension that should be halved again.
   local_params[_LAT_T_] = W3;
   local_params[_LAT_XYZT_] = W0 * W1 * W2 * W3;
@@ -2656,15 +2918,13 @@ int launch_multigrid_build_stencil_local(
   constexpr int source_parity = _EVEN_;
   constexpr int target_parity = _ODD_;
   const int64_t parity_field = static_cast<int64_t>(e) * local_sites;
-  int parity_params[_PARAMS_SIZE_];
-  std::copy(local_params, local_params + _PARAMS_SIZE_, parity_params);
+  int parity_params[_HOP_PARAMS_SIZE_];
+  std::copy(local_params, local_params + _HOP_PARAMS_SIZE_, parity_params);
   // LatticeCloverBistabCg::dslash performs the first compact hop with the
   // even (0) Wilson parameters and the second with odd (1) parameters.
   parity_params[_PARITY_] = source_parity;
   local_params[_PARITY_] = target_parity;
-  local_params[_PARITY_] = target_parity;
 
-  void *local_gauge = nullptr;
   void *source = nullptr;
   void *even_dslash = nullptr;
   void *even_inverse = nullptr;
@@ -2672,145 +2932,117 @@ int launch_multigrid_build_stencil_local(
   void *device_centers = nullptr;
   int *device_params_other = nullptr;
   int *device_params_target = nullptr;
-  const int max_batch = batch_size;
   checkCudaErrors(cudaMallocAsync(
-      &local_gauge, static_cast<size_t>(max_batch) * gauge_stride *
-                         sizeof(LatticeComplex<T>), set->stream));
+      &source, static_cast<size_t>(field_stride) * sizeof(LatticeComplex<T>),
+      set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &source, static_cast<size_t>(max_batch) * field_stride *
-                   sizeof(LatticeComplex<T>), set->stream));
-  checkCudaErrors(cudaMallocAsync(
-      &even_dslash, static_cast<size_t>(max_batch) * field_stride *
+      &even_dslash, static_cast<size_t>(field_stride) *
                         sizeof(LatticeComplex<T>), set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &even_inverse, static_cast<size_t>(max_batch) * field_stride *
+      &even_inverse, static_cast<size_t>(field_stride) *
                          sizeof(LatticeComplex<T>), set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &schur, static_cast<size_t>(max_batch) * field_stride *
-                  sizeof(LatticeComplex<T>), set->stream));
+      &schur, static_cast<size_t>(field_stride) * sizeof(LatticeComplex<T>),
+      set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &device_centers, max_batch * 4 * sizeof(int), set->stream));
+      &device_centers, 4 * sizeof(int), set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &device_params_other, _PARAMS_SIZE_ * sizeof(int), set->stream));
+      &device_params_other, _HOP_PARAMS_SIZE_ * sizeof(int), set->stream));
   checkCudaErrors(cudaMallocAsync(
-      &device_params_target, _PARAMS_SIZE_ * sizeof(int), set->stream));
+      &device_params_target, _HOP_PARAMS_SIZE_ * sizeof(int), set->stream));
+  const int zero_centers[4] = {0, 0, 0, 0};
+  checkCudaErrors(cudaMemcpyAsync(device_centers, zero_centers,
+                                  4 * sizeof(int), cudaMemcpyHostToDevice,
+                                  set->stream));
   checkCudaErrors(cudaMemcpyAsync(device_params_other, parity_params,
-                                  _PARAMS_SIZE_ * sizeof(int),
+                                  _HOP_PARAMS_SIZE_ * sizeof(int),
                                   cudaMemcpyHostToDevice, set->stream));
   checkCudaErrors(cudaMemcpyAsync(device_params_target, local_params,
-                                  _PARAMS_SIZE_ * sizeof(int),
+                                  _HOP_PARAMS_SIZE_ * sizeof(int),
                                   cudaMemcpyHostToDevice, set->stream));
 
   const int threads = set->blockDim.x;
   const int dslash_blocks =
       static_cast<int>((local_sites + threads - 1) / threads);
-  const int64_t block_sites =
-      static_cast<int64_t>(bx) * by * bz * bt;
+  const int fill_blocks =
+      static_cast<int>((local_sites * e + threads - 1) / threads);
   const T kappa2 = set->kappa() * set->kappa();
-  for (int64_t base = 0; base < coarse_count; base += max_batch) {
+  for (int probe = 0; probe < E; ++probe) {
     if (progress) {
       const auto now = std::chrono::steady_clock::now();
-      if (base == 0 || now - last_progress >= std::chrono::seconds(30)) {
+      if (probe == 0 || now - last_progress >= std::chrono::seconds(30)) {
         const double elapsed = std::chrono::duration<double>(
             now - progress_start).count();
-        std::fprintf(
-            stderr,
-            "PYQCU::CUDA::MG_SETUP: stencil coarse=%lld/%lld elapsed=%.3fs "
-            "batch=%d\n",
-            static_cast<long long>(base), static_cast<long long>(coarse_count),
-            elapsed, batch_size);
+        std::fprintf(stderr,
+                     "PYQCU::CUDA::MG_SETUP: stencil probe=%d/%d elapsed=%.3fs "
+                     "patch=%lld\n",
+                     probe, E, elapsed,
+                     static_cast<long long>(local_sites));
         std::fflush(stderr);
         last_progress = now;
       }
     }
-    const int batch = static_cast<int>(std::min<int64_t>(
-        max_batch, coarse_count - base));
-    std::vector<int> host_centers(static_cast<size_t>(batch) * 4);
-    for (int example = 0; example < batch; ++example) {
-      int64_t value = base + example;
-      host_centers[example * 4 + 3] = value % Tc;
-      value /= Tc;
-      host_centers[example * 4 + 2] = value % Zc;
-      value /= Zc;
-      host_centers[example * 4 + 1] = value % Yc;
-      host_centers[example * 4] = value / Yc;
+    multigrid_patch_fill_source<T>
+        <<<fill_blocks, threads, 0, set->stream>>>(
+            source, reinterpret_cast<void *>(null_vectors_ptr), E, e,
+            Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
+    if (build_phase) {
+      wilson_dslash<T, false, true><<<dslash_blocks, threads, 0, set->stream>>>(
+          reinterpret_cast<void *>(gauge_ptr),
+          static_cast<LatticeComplex<T> *>(source) +
+              source_parity * parity_field,
+          static_cast<LatticeComplex<T> *>(even_dslash) +
+              source_parity * parity_field,
+          device_params_other, nullptr, false);
+    } else {
+      wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
+          reinterpret_cast<void *>(gauge_ptr),
+          static_cast<LatticeComplex<T> *>(source) +
+              source_parity * parity_field,
+          static_cast<LatticeComplex<T> *>(even_dslash) +
+              source_parity * parity_field,
+          device_params_other, nullptr, false);
     }
-    checkCudaErrors(cudaMemcpyAsync(
-        device_centers, host_centers.data(), host_centers.size() * sizeof(int),
-        cudaMemcpyHostToDevice, set->stream));
-    const int64_t gauge_values = static_cast<int64_t>(batch) * gauge_stride;
-    multigrid_local_gather_gauge<T>
-        <<<(gauge_values + threads - 1) / threads, threads, 0,
+    const int64_t onsite_values = local_sites * 12;
+    multigrid_local_onsite_inverse<T>
+        <<<(onsite_values + threads - 1) / threads, threads, 0,
             set->stream>>>(
-            reinterpret_cast<void *>(gauge_ptr), local_gauge,
-            static_cast<int *>(device_centers), batch, Xf, Yf, Zf, Tf, Xc, Yc,
-            Zc, Tc, W0, W1, W2, W3, bx, by, bz, bt);
-    for (int probe = 0; probe < E; ++probe) {
-      checkCudaErrors(cudaMemsetAsync(
-          source, 0,
-          static_cast<size_t>(batch) * field_stride *
-              sizeof(LatticeComplex<T>),
-          set->stream));
-      const int64_t source_values =
-          static_cast<int64_t>(batch) * block_sites * e;
-      multigrid_local_fill_source<T>
-          <<<(source_values + threads - 1) / threads, threads, 0,
-              set->stream>>>(
-              source, reinterpret_cast<void *>(null_vectors_ptr),
-              static_cast<int *>(device_centers), E, e, Xf, Yf, Zf, Tf, Xc,
-              Yc, Zc, Tc, W0, W1, W2, W3, bx, by, bz, bt,
-              source_parity, probe, batch);
-      for (int example = 0; example < batch; ++example) {
-        const int64_t field_offset = static_cast<int64_t>(example) * field_stride;
-        const int64_t gauge_offset = static_cast<int64_t>(example) * gauge_stride;
-        // The Clover inverse is a global parity field.  Do not index it with
-        // window-local coordinates: a unit-gauge smoke cannot expose that
-        // aliasing because its Clover term is site independent.  Apply the
-        // mapped global Clover inverse explicitly after the Wilson hop.
-        wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
-            static_cast<LatticeComplex<T> *>(local_gauge) + gauge_offset,
-            static_cast<LatticeComplex<T> *>(source) + field_offset +
-                source_parity * parity_field,
-            static_cast<LatticeComplex<T> *>(even_dslash) + field_offset +
-                source_parity * parity_field,
-            device_params_other, nullptr, false);
-      }
-      const int64_t onsite_values =
-          static_cast<int64_t>(batch) * local_sites * 12;
-      multigrid_local_onsite_inverse<T>
-          <<<(onsite_values + threads - 1) / threads, threads, 0,
-              set->stream>>>(
-              even_dslash, even_inverse,
-              reinterpret_cast<void *>(clover_even_inv_ptr),
-              static_cast<int *>(device_centers),
-              source_parity, Xf, Yf, Zf, Tf, W0, W1, W2,
-              W3, bx, by, bz, bt, batch);
-      for (int example = 0; example < batch; ++example) {
-        const int64_t field_offset = static_cast<int64_t>(example) * field_stride;
-        const int64_t gauge_offset = static_cast<int64_t>(example) * gauge_stride;
-        wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
-            static_cast<LatticeComplex<T> *>(local_gauge) + gauge_offset,
-            static_cast<LatticeComplex<T> *>(even_inverse) + field_offset +
-                source_parity * parity_field,
-            static_cast<LatticeComplex<T> *>(schur) + field_offset +
-                source_parity * parity_field,
-            device_params_target, nullptr, false);
-      }
-      multigrid_local_onsite_subtract<T>
-          <<<(onsite_values + threads - 1) / threads, threads, 0,
-              set->stream>>>(
-              source, reinterpret_cast<void *>(clover_odd_ptr), schur,
-              static_cast<int *>(device_centers), source_parity,
-              kappa2, Xf, Yf, Zf, Tf, W0, W1, W2, W3, bx, by, bz, bt, batch);
-      multigrid_local_restrict_stencil<T>
-          <<<batch, threads, 0, set->stream>>>(
-              sitting, hop_nn, hop_diag, schur,
-              reinterpret_cast<void *>(null_vectors_ptr),
-              static_cast<int *>(device_centers), E, e, Xf, Yf, Zf, Tf, Xc,
-              Yc, Zc, Tc, W0, W1, W2, W3, bx, by, bz, bt,
-              source_parity, probe);
-      checkCudaErrors(cudaGetLastError());
+            even_dslash, even_inverse,
+            reinterpret_cast<void *>(clover_even_inv_ptr),
+            static_cast<int *>(device_centers), source_parity,
+            Xf, Yf, Zf, Tf, W0, W1, W2, W3, bx, by, bz, bt, 1);
+    if (build_phase) {
+      wilson_dslash<T, false, true><<<dslash_blocks, threads, 0, set->stream>>>(
+          reinterpret_cast<void *>(gauge_ptr),
+          static_cast<LatticeComplex<T> *>(even_inverse) +
+              source_parity * parity_field,
+          static_cast<LatticeComplex<T> *>(schur) +
+              source_parity * parity_field,
+          device_params_target, nullptr, false);
+    } else {
+      wilson_dslash<T, false, false><<<dslash_blocks, threads, 0, set->stream>>>(
+          reinterpret_cast<void *>(gauge_ptr),
+          static_cast<LatticeComplex<T> *>(even_inverse) +
+              source_parity * parity_field,
+          static_cast<LatticeComplex<T> *>(schur) +
+              source_parity * parity_field,
+          device_params_target, nullptr, false);
     }
+    multigrid_local_onsite_subtract<T>
+        <<<(onsite_values + threads - 1) / threads, threads, 0,
+            set->stream>>>(
+            source, reinterpret_cast<void *>(clover_odd_ptr), schur,
+            static_cast<int *>(device_centers), source_parity, kappa2,
+            Xf, Yf, Zf, Tf, W0, W1, W2, W3, bx, by, bz, bt, 1);
+    multigrid_patch_restrict_stencil<T>
+        <<<static_cast<unsigned int>(coarse_count), threads, 0,
+            set->stream>>>(
+            sitting, hop_nn, hop_diag, schur,
+            reinterpret_cast<void *>(null_vectors_ptr),
+            reinterpret_cast<void *>(null_vectors_left_ptr), E, e,
+            Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, bx, by, bz, bt,
+            source_parity, probe);
+    checkCudaErrors(cudaGetLastError());
   }
   checkCudaErrors(cudaStreamSynchronize(set->stream));
   checkCudaErrors(cudaFreeAsync(device_params_target, set->stream));
@@ -2820,7 +3052,6 @@ int launch_multigrid_build_stencil_local(
   checkCudaErrors(cudaFreeAsync(even_inverse, set->stream));
   checkCudaErrors(cudaFreeAsync(even_dslash, set->stream));
   checkCudaErrors(cudaFreeAsync(source, set->stream));
-  checkCudaErrors(cudaFreeAsync(local_gauge, set->stream));
   return 0;
 }
 } // namespace qcu
@@ -2886,7 +3117,7 @@ extern "C" int applyMultigridBuildStencilLocalQcu(
     long long _clover_odd, long long _clover_even_inv,
     long long _clover_odd_inv, long long _set_ptrs, long long _params, int E,
     int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
-    int window, int batch_size) {
+    int window, int batch_size, long long _null_vectors_left) {
   try {
     cudaDeviceSynchronize();
     const int *params = reinterpret_cast<const int *>(_params);
@@ -2898,14 +3129,14 @@ extern "C" int applyMultigridBuildStencilLocalQcu(
           reinterpret_cast<void *>(_hop_diag), _null_vectors, _gauge,
           _clover_even, _clover_odd, _clover_even_inv, _clover_odd_inv,
           _set_ptrs, _params, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window,
-          batch_size);
+          batch_size, _null_vectors_left);
     } else if (params[_DATA_TYPE_] == _LAT_C128_) {
       status = qcu::launch_multigrid_build_stencil_local<double>(
           reinterpret_cast<void *>(_sitting), reinterpret_cast<void *>(_hop_nn),
           reinterpret_cast<void *>(_hop_diag), _null_vectors, _gauge,
           _clover_even, _clover_odd, _clover_even_inv, _clover_odd_inv,
           _set_ptrs, _params, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window,
-          batch_size);
+          batch_size, _null_vectors_left);
     }
     cudaDeviceSynchronize();
     return status;

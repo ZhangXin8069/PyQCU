@@ -115,6 +115,13 @@ namespace qcu {
 #define _MG_USE_DEFLATE_ 55
 #define _MG_MU_PRE_ 56
 #define _MG_USE_INIT_GUESS_ 57
+// Left null vectors (U) for the Petrov-Galerkin restriction R = U^dag.
+// With P = V and R = U^dag the coarse operator is A_c = U^dag S V ~ diag(sigma)
+// > 0 when U/V are the low left/right singular vectors of S, which is what
+// makes the coarse correction a least-squares projection that actually reduces
+// the residual (the plain Galerkin V^dag S V is indefinite for this
+// non-normal Schur operator).
+#define _SET_PTRS_COARSE_LEFT_BASE_ 46
 // Strict QUDA-style full-coarse hierarchy assets.  This region is disjoint
 // from LatticeSet handles (low slots) and the legacy 33-point MG region
 // [30,46).  Per transition: V, raw Y, Yhat, (X,X^-1).
@@ -154,6 +161,10 @@ namespace qcu {
  * skills/pyqcu-cpp-qcu/SKILL.md for the 2x3 fine-only-vs-MG ablation. */
 #define _MG_MODE_CG_ 256
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
+// V-cycle post-smoothing count packed into the outer-mode word bits 16..23 as
+// value + 1 (0 = unset).  Packing keeps the int32[58] params ABI unchanged.
+#define _MG_MODE_MU_POST_SHIFT_ 16
+#define _MG_MODE_MU_POST_MASK_ 0xFF
 #define _PARAMS_SIZE_ 58
 // Device-only extension of the params block: per-direction global boundary
 // hop signs.  `_PARAMS_SIZE_` (58) stays the public ABI seen by Python; the

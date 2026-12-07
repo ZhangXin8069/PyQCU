@@ -36,11 +36,17 @@ int run_clover_multigrid_verify(
     // operator.
     for (int fl = 0; fl < num_levels - 1; ++fl) {
       const int base = kCoarseOpsBase + 4 * fl;
+      // Bind the same optional left null vectors the solver binds, otherwise
+      // the verification hierarchy restricts with V while the cached coarse
+      // operator was built as U^dag S V and the Galerkin check compares two
+      // different operators.
       multigrid.set_coarse_ops(
           fl, reinterpret_cast<void *>(set_ptr_slots[base + 0]),
           reinterpret_cast<void *>(set_ptr_slots[base + 1]),
           reinterpret_cast<void *>(set_ptr_slots[base + 2]),
-          reinterpret_cast<void *>(set_ptr_slots[base + 3]));
+          reinterpret_cast<void *>(set_ptr_slots[base + 3]),
+          reinterpret_cast<void *>(
+              set_ptr_slots[_SET_PTRS_COARSE_LEFT_BASE_ + fl]));
     }
 
     result = multigrid.verify() ? 0 : 1;

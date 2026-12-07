@@ -105,7 +105,7 @@ int applyMultigridBuildStencilLocalQcu(
     long long _clover_odd, long long _clover_even_inv,
     long long _clover_odd_inv, long long _set_ptrs, long long _params, int E,
     int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
-    int window, int batch_size);
+    int window, int batch_size, long long _null_vectors_left);
 int applyMultigridStrictCoarseQcu(
     long long _fermion_out, long long _fermion_in, long long _links,
     long long _onsite_pair, long long _set_ptrs, long long _params,

@@ -38,6 +38,7 @@ multi-GPU test driver is not a production execution model.
 from __future__ import annotations
 
 import math
+import os
 import threading
 from collections.abc import Sequence
 from contextlib import contextmanager
@@ -56,6 +57,40 @@ _FORBIDDEN_TRANSACTION_OPERATIONS = frozenset({
     "applyMultigridStrictInitQcu",
     "applyMultigridStrictEndQcu",
 })
+
+
+def _expected_process_device() -> int | None:
+    """Return the device the C++ ``LatticeSet`` will bind this process to.
+
+    ``LatticeSet::init`` switches every process of a multi-rank job to the
+    shared-memory local rank (or ``PYQCU_MPI_DEVICE_ID`` when set) before it
+    allocates or launches anything.  Python tensors must live on that same
+    device: a rank whose operands sit on another device faults on the first
+    halo-packing kernel with the allocation's base address, not with an
+    out-of-bounds offset.
+    """
+    if define.size <= 1:
+        return None
+    override = os.environ.get("PYQCU_MPI_DEVICE_ID", "").strip()
+    if override:
+        try:
+            value = int(override)
+        except ValueError as exc:
+            raise ValueError(
+                "PYQCU_MPI_DEVICE_ID must be a non-negative integer, got "
+                f"{override!r}") from exc
+        if value < 0:
+            raise ValueError(
+                "PYQCU_MPI_DEVICE_ID must be a non-negative integer, got "
+                f"{override!r}")
+        return value
+    import mpi4py.MPI as MPI
+    local_comm = MPI.COMM_WORLD.Split_type(
+        MPI.COMM_TYPE_SHARED, 0, MPI.INFO_NULL)
+    try:
+        return int(local_comm.Get_rank())
+    finally:
+        local_comm.Free()
 
 
 @dataclass
@@ -157,6 +192,19 @@ class QcuRuntime:
             raise ValueError(
                 f"grid {grid_tuple} contains {int(torch.tensor(grid_tuple).prod())} "
                 f"ranks, but MPI_COMM_WORLD has {define.size}")
+        requested_device = torch.device(device)
+        if requested_device.type == "cuda":
+            expected_device = _expected_process_device()
+            requested_index = (0 if requested_device.index is None
+                               else int(requested_device.index))
+            if expected_device is not None and requested_index != expected_device:
+                raise ValueError(
+                    "multi-rank CUDA device mismatch: this process would launch "
+                    f"QCU kernels on device {expected_device} "
+                    "(shared-memory local rank / PYQCU_MPI_DEVICE_ID), but its "
+                    f"tensors are on device {requested_index}. One Python "
+                    "process = one MPI rank = one device; pass the per-rank "
+                    "device (e.g. --device cuda:$SLURM_LOCALID).")
         if not 1 <= int(slot_limit) <= define._SET_PTRS_COARSE_BASE_:
             raise ValueError(
                 "slot_limit must be in "
