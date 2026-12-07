@@ -103,6 +103,15 @@
     `EXC_OK ValueError: Clover Multigrid: coarse operator pointers are
     incomplete at level transition 0 ...`，不再 std::terminate。
   - 资源：1 作业、2 核、1 DCU、Elapsed 16 s；作业后队列为空。
+- **2 层回归**：首次尝试（job 75195659，E=48、`nv_iters=20`）粗空间构建
+  过重，11:33 / 2 核后主动 `scancel`（不是缺陷）；降为 E=12、
+  `nv_iters=2` 后 job 75196612（19 s、2 核、1 DCU、`build_schur_levels`
+  关闭 cache 写盘）：
+  - cold：**7 V-cycles / 0.194 s**；
+  - warm（x0=冷解）：**0 V-cycles / 0.0009 s**，solve 墙钟
+    0.2179 s → 0.0039 s，完整 Wilson 真残差 **3.003e-7**，`MG_WARM_2L PASS`。
+  - 两层粗算子经 `set_ptrs[30..33]` 绑定，证明 warm start 与真实 V-cycle
+    粗校正叠加时仍生效。
 
 ### 1.5 CUDA 生命周期边界与 getter（pre_existing）
 
