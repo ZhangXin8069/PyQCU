@@ -76,7 +76,7 @@ Every native call runs the documented ordinary transaction::
         -> _SET_INDEX_ = (slot + 1) % 30
 
 ``_SET_INDEX_`` is never advanced before ``applyEndQcu``.  The control arrays
-(``params`` int32[58], ``argv`` real[8], ``set_ptrs`` int64[100]) are a private
+(``params`` int32[58], ``argv`` real[8], ``set_ptrs`` int64[101]) are a private
 :class:`pyqcu.cuda._runtime.QcuRuntime` instance, so the module-level arrays of
 ``pyqcu.cuda.define``/``pyqcu.kupl.define`` are never passed to the library and
 every runner verifies afterwards that they are unchanged.  Slots from index 30

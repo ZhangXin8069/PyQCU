@@ -70,7 +70,7 @@ Every native call follows the documented ordinary transaction::
         -> applyEndQcu
 
 ``_SET_INDEX_`` is never advanced before ``applyEndQcu``.  All ABI control
-arrays (``params`` int32[58], ``argv`` real[8], ``set_ptrs`` int64[100]) belong
+arrays (``params`` int32[58], ``argv`` real[8], ``set_ptrs`` int64[101]) belong
 to a private :class:`pyqcu.cuda._runtime.QcuRuntime` created by
 ``QcuRuntime.from_lattice``; the module-level arrays in ``pyqcu.cuda.define``
 are never passed to the library and every runner verifies afterwards that they

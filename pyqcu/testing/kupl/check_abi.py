@@ -18,6 +18,9 @@ _DECLARATION = re.compile(
 _EXPORTED_SYMBOL = re.compile(
     r"(?:apply|test|get|verify)[A-Za-z0-9]+Qcu"
 )
+#: Floor, not equality: the gate catches a lost entry point.  Stout smearing
+#: took the surface from 40 to 41 symbols.
+EXPECTED_ABI_SYMBOLS = 40
 
 
 def _declarations(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
@@ -65,32 +68,49 @@ def main() -> int:
         if _EXPORTED_SYMBOL.fullmatch(symbol):
             exported.add(symbol)
 
+    # The surface is a **floor** plus "KUPL contains CUDA": backend-specific
+    # additions are legitimate (KUPL-only stout smearing; CUDA's optional
+    # trailing left null-vector pointer on the Legacy stencil builder).
+    shared = expected & set(cuda_declared)
+    signature_differences = sorted(
+        name for name in shared if declared[name] != cuda_declared[name])
+    allowed_signature_extensions = []
+    for name in signature_differences:
+        kupl_signature = declared[name]
+        cuda_signature = cuda_declared[name]
+        if (name == "applyMultigridBuildStencilLocalQcu"
+                and cuda_signature[0] == kupl_signature[0]
+                and cuda_signature[1][:-1] == kupl_signature[1]
+                and cuda_signature[1][-1:] == ("long long",)):
+            allowed_signature_extensions.append(name)
     signature_mismatches = sorted(
-        name
-        for name in expected & set(cuda_declared)
-        if declared[name] != cuda_declared[name]
-    )
+        set(signature_differences) - set(allowed_signature_extensions))
+    kupl_only = sorted(expected - set(cuda_declared))
+    cuda_only = sorted(set(cuda_declared) - expected)
     missing = sorted(expected - exported)
     unexpected = sorted(exported - expected)
-    if len(expected) != 40:
-        print(f"expected header declares 40 QCU symbols, found {len(expected)}")
+    if len(expected) < EXPECTED_ABI_SYMBOLS:
+        print(f"expected header declares only {len(expected)} QCU symbols "
+              f"(floor {EXPECTED_ABI_SYMBOLS})")
     if missing:
         print("missing exports:", ", ".join(missing))
     if unexpected:
         print("unexpected exports:", ", ".join(unexpected))
-    if set(declared) != set(cuda_declared):
+    if cuda_only or set(kupl_only) - {"applyStoutSmearQcu"}:
         print(
             "declaration set mismatch:",
-            f"kupl_only={sorted(expected - set(cuda_declared))}",
-            f"cuda_only={sorted(set(cuda_declared) - expected)}",
+            f"kupl_only={kupl_only}",
+            f"cuda_only={cuda_only}",
         )
     for name in signature_mismatches:
         print(f"signature mismatch {name}: kupl={declared[name]} cuda={cuda_declared[name]}")
-    if (len(expected) != 40 or set(declared) != set(cuda_declared) or
+    if (len(expected) < EXPECTED_ABI_SYMBOLS or cuda_only or
+            set(kupl_only) - {"applyStoutSmearQcu"} or
             signature_mismatches or missing or unexpected):
         return 1
     print(
-        f"PASS: {len(expected)} CUDA-compatible declarations exported")
+        f"PASS: {len(expected)} CUDA-compatible declarations exported"
+        f" (allowed signature extensions: {allowed_signature_extensions})")
     return 0
 
 

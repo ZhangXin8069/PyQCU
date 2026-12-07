@@ -1583,7 +1583,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     Required observations (the ``kupl/abi/symbols`` gate):
 
     ``symbol_count``
-        Number of ABI names bound on the loaded library (must be 40).
+        Number of ABI names bound on the loaded library (at least
+        ``EXPECTED_ABI_SYMBOLS`` = 40; 41 since stout smearing landed).
     ``count``
         Alias of ``symbol_count``, for readers that prefer the shorter name.
     ``set_match``
@@ -1603,7 +1604,10 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         authoritative header.
     ``name_set_matches_cuda`` / ``signatures_match_cuda``
         KUPL header vs CUDA header declaration parity (``None`` when a header
-        is not part of the distribution).
+        is not part of the distribution).  ``signature_differences`` lists the
+        shared names whose declaration differs; ``allowed_signature_extensions``
+        names the sanctioned one-sided optional arguments (currently CUDA's
+        trailing left null-vector pointer on the Legacy stencil builder).
     ``ctypes_signatures_match``
         Header declarations vs the bound ctypes signatures/return types
         (``None`` when no header is available).
@@ -1670,6 +1674,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
 
     name_set_matches_cuda = None
     signatures_match_cuda = None
+    signature_differences: list[str] = []
+    allowed_signature_extensions: list[str] = []
     if kupl_declared is not None and cuda_declared is not None:
         # KUPL is allowed to be a **superset** of the CUDA entry points, not an
         # exact match.  The two backends do not expose the same feature set:
@@ -1679,10 +1685,30 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         # after stout landed).  What the gate must still catch is a **missing**
         # entry point, so require CUDA's set to be contained in KUPL's.
         name_set_matches_cuda = set(cuda_declared) <= set(kupl_declared)
-        # The only sanctioned asymmetry today is stout smearing on KUPL.
+        # Shared names must keep the same declaration, but a one-sided
+        # *optional* trailing argument is a sanctioned capability extension:
+        # CUDA's Legacy stencil builder takes a left null-vector pointer for
+        # the Petrov-Galerkin restriction (A_c = U^dag S V); KUPL has no
+        # Petrov path, and each Python binding matches its own header.  Any
+        # other shared-name difference, or any other extra name besides
+        # stout smearing, still fails the gate.
+        shared_names = set(kupl_declared) & set(cuda_declared)
+        signature_differences = sorted(
+            name for name in shared_names
+            if kupl_declared[name] != cuda_declared[name])
+        for name in signature_differences:
+            kupl_signature = kupl_declared[name]
+            cuda_signature = cuda_declared[name]
+            if (name == "applyMultigridBuildStencilLocalQcu"
+                    and cuda_signature[0] == kupl_signature[0]
+                    and cuda_signature[1][:-1] == kupl_signature[1]
+                    and cuda_signature[1][-1:] == ("long long",)):
+                allowed_signature_extensions.append(name)
+        unexpected_signatures = sorted(
+            set(signature_differences) - set(allowed_signature_extensions))
         signatures_match_cuda = (
-            kupl_declared == cuda_declared
-            or set(kupl_declared) - set(cuda_declared) == {"applyStoutSmearQcu"})
+            not unexpected_signatures
+            and set(kupl_declared) - set(cuda_declared) <= {"applyStoutSmearQcu"})
 
     # A **floor**, not equality: the gate exists to catch a lost entry point.
     # Growing the C API (stout smearing took KUPL from 40 to 41) is additive
@@ -1750,6 +1776,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         "restype_mismatches": restype_mismatches,
         "name_set_matches_cuda": name_set_matches_cuda,
         "signatures_match_cuda": signatures_match_cuda,
+        "signature_differences": signature_differences,
+        "allowed_signature_extensions": allowed_signature_extensions,
         "ctypes_header": authority if authoritative is not None else None,
         "ctypes_signatures_match": ctypes_signatures_match,
         "kupl_header_count_ok": kupl_header_count_ok,
