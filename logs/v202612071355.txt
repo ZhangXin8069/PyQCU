@@ -369,3 +369,35 @@ prepare/prewarm 行）；技能同步：`pyqcu-cuda`（slot-57 三消费路径�
 plan=1、[0,30) 生命周期）、`pyqcu-kupl`（CA-GCR/mu_post 预校验、失败
 清理所有权）、`pyqcu-solver`（Torch warm start、Multigrid.solve setup）、
 `pyqcu-tools`（MPI 未初始化时 give_grid_size 回退）。
+
+## 5. 复查第 7 轮（共享基础设施 tools/api）
+
+- **`lonv_l` 在 canonical cache 路径被静默丢弃（important，已修）**：
+  `write_legacy_mg_assets`、`write_legacy_mg_asset_subset`、
+  `write_legacy_mg_rank_slice` 的写入循环只遍历四资产
+  `LEGACY_MG_ASSET_NAMES`，而 manifest/loader 已接受 `lonv_l`；rank 记录
+  (`_dataset_records`) 也只描述四资产。现在所有写入/记录/ranked 校验都按
+  `LEGACY_MG_ASSET_NAMES_WITH_LEFT` 过滤实际提供的名字，
+  `legacy_mg_local_shapes` 按输入键计算（含 lonv_l 的粗轴映射），
+  ranked manifest 的 global/local shapes 与 validator 按声明的 assets 遍历。
+- **`load_legacy_mg_cache_slab` 的 lonv_l 轴（important，已修）**：此前落入
+  `sit` 的 `(2,3,4,5)` 分支；现与 `lonv` 共用 `(2,4,6,8)`。合成测试验证
+  全量与 slab 读取形状均正确。
+- **`slice_dim_none_dim(point=X)`（pre_existing，已修）**：`slice(point)` →
+  `point`，点选择现在是整数索引而不是 `[:X]` 切片。
+- **`_io.gridooxyzt2hdf5oooxyzt` 文档轴序（pre_existing，已修）**：docstring
+  从 `t,z,y,x` 改为代码实际的 `x,y,z,t`，并注明不做转置。
+- **`argparse.Namespace.__module__` 全局改写（pre_existing，已移除）**：
+  `pyqcu/{cann,lattice,smear,testing,cuda,dslash,tools,solver}` 与
+  `pyqcu/torch/{solver,dslash,smear}` 共 11 处 import-time 改写全部删除；
+  `argparse.Namespace` 恢复标准 pickle 语义。
+- **`_env.dump_env_h5` 的 torch 字段（nit，已修）**：无 CUDA 时也记录
+  `torch.__version__`，不再写成 `"cpu"`。
+- 验证：合成 4^3×8 / 2⁴ 粗格的 5 资产 monolithic 写入、全量/slab 读取、
+  1-rank ranked 写入+manifest+validate 全 PASS；
+  `test_coarse_cache.py` + `test_legacy_mg_ranked_cache.py` 13 passed；
+  `pyqcu.test --check` 20/20；全包 `compileall` 通过。
+- 代理确认 clean 的区域：`_budget.py` 单位一致、`_bench_plots.py` 惰性
+  matplotlib、`api/models|config|native|operator|protocols` 的校验与
+  status↔converged 一致性、`solver/krylov` 与 `solver/multigrid` 选择器、
+  HDF5 MPI 路径与 `_define` 的网格/奇偶映射。
