@@ -3,6 +3,15 @@
 set -euo pipefail
 export LC_ALL=C
 
+# The shared auditor calls a repository "complex" only when its directory name
+# contains an uppercase letter.  PyQCU is normally checked out as .../PyQCU,
+# but git worktrees use lowercase paths (e.g. .claude/worktrees/mg-cg-debug),
+# where that heuristic falls back to "simple" and flags the project's own
+# documented top-level ``cpp/`` and ``pyqcu/`` trees.  Declare them explicitly
+# so the audit result is identical from every checkout; any other top-level
+# directory is still reported.
+export FORM_ALLOWED_TOP_DIRS="${FORM_ALLOWED_TOP_DIRS:-cpp:pyqcu}"
+
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
     printf 'form-audit: 当前目录不属于 Git 仓库。\n' >&2
     exit 2

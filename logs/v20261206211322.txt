@@ -1,0 +1,224 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 21:13:22 +0800
+批次: mg-vcycle-perf-20261206
+主任务: 排查 CUDA Legacy-MG 的 V-cycle 性能缺陷（生产输入 16^3x32、c64、t 反周期）
+触发原因: 阶段成果
+摘要: 生产档 V-cycle 88% 时间在粗层求解（52.4 ms/次）；默认 coarse-max-iter 200/tol 1e-2 对预条件子过解；cap 5 把粗层降到 12.1 ms、总墙钟 3.10→1.23 s（-60%），外层方向仅 52→64（+23%）；紧 tol 1e-4 使粗层 112 ms、墙钟 6.25 s；粗层每次 V-cycle 从零起算、无 warm start
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 方法
+生产输入（16³×32、真实 LIME 子体积、stout 1/ρ0.125、mass=-0.277、
+csw=1.160920226、t=-1、c64、levels 2、dof 12/24、mg-grid 2⁴、atol=1e-6、
+默认 outer=ca-gcr、1 DCU）。每次作业 1 warmup + 3 计时样本；从
+`data/logs/clover_multigrid.log` 的每次运行片段解析
+`FUSED-PARALLEL coarse solve ... in X ms`，统计每次 V-cycle 的粗层耗时。
+
+### S2 — V-cycle 成本分解（默认配置，作业 75036606 A 档）
+- 每次 solve：13 blocks × 4 方向 = **52 个 GCR 方向 = 52 次 V-cycle**；
+  墙钟中位 3.104 s → **59.7 ms/方向**。
+- 52 次粗层求解合计 **2736 ms/solve（88%）**，中位 **52.40 ms/次**
+  （min 45.2、max 64.4）。
+- 其余 ~7.3 ms/方向：4 步 MR 平滑（4 次 fine dslash）、restrict/prolong、
+  axpy 与同步。
+- 对照：同输入 fine-only（恒等预条件）2.36 ms/方向。
+  **粗层求解是 fine dslash 的约 22 倍。**
+
+### S3 — 粗层求解是迭代型的，且默认对预条件子过解
+| 档 | coarse-max-iter | coarse tol | 粗层中位 | 外层 blocks | 墙钟 | 残差 |
+|---|---:|---:|---:|---:|---:|---:|
+| A 默认 | 200 | 1e-2 | 52.40 ms | 13 | 3.104 s | 6.49e-7 |
+| B | 20 | 1e-2 | 47.62 ms | 13 | 2.826 s | 6.28e-7 |
+| C | **5** | 1e-2 | **12.06 ms** | 16 | **1.226 s** | 6.19e-7 |
+| D | 200 | **1e-4** | 111.79 ms | 13 | 6.245 s | 6.56e-7 |
+
+- cap 20 只省 9% → 默认粗层收敛约需 <20 次迭代；cap 5 截断后粗层降到
+  12 ms，外层从 52 方向涨到 64 方向（+23%），净墙钟 **-60%**。
+- 把粗层 tol 收紧 100×（1e-4）使粗层时间翻倍（112 ms）、墙钟翻倍，
+  外层方向数不变 → 粗层成本随迭代数线性增长，确认瓶颈是
+  **每次 V-cycle 都从头解一个 98k 自由度的稠密 33-tensor 粗系统**。
+- 继续收紧到 1e-6（E 档）出现更糟的结果：粗层 157 ms/次，
+  **外层方向数 52→~296（75 blocks）**，墙钟 **48.56 s**（PASS，
+  残差 7.42e-7）。过解粗层不仅本身贵，还改变了 flexible 预条件子的
+  行为，把外层 Krylov 效率拉坏。默认 1e-2 + cap 200 处于一个
+  “贵但可用”的中间点，并非最优；cap 5 是当前最佳的已知配置。
+- 粗层求解的到达率：coarse 52 ms / V-cycle，占总时间 88%。
+
+### S4 — 代码层根因
+- `coarse_solve_fused()`（`lattice_clover_multigrid.h:1085`）用
+  `cudaLaunchCooperativeKernel(multigrid_coarse_solve_cg, grid=192, 256)`
+  跑完整 BiCGStab，`max_iter=levels[lev].max_iter`（驱动默认 200），
+  停止判据 `||r||/||b|| < levels[lev].tol`（驱动默认 atol×1e4=1e-2）。
+- **融合内核每次都把 x 清零**（`multigrid.cu:1889` `xr[i]=0`），
+  即每个 V-cycle 的粗层求解都从零开始；非融合路径支持的
+  `has_solution` warm start 在融合路径被丢弃
+  （`lattice_clover_multigrid.h:5746` 注释明确“fused 路径内核从零起算”）。
+- 每次粗层迭代做 2 次稠密 33-tensor matvec（E=24，98304 个分量，
+  每 matvec ≈ 78M 复数乘加）加 2 次 grid 同步归约；默认 tol 1e-2 下
+  ~18 次迭代 → 52 ms。
+- 作为预条件子，粗层校正不需要解到 1e-2；QCD 多重网格通常用固定的
+  少量平滑步或与当前外层残差挂钩的粗层容差，而不是固定满解。
+
+### S5 — 拐点扫描（作业 75038310，同一生产输入）
+| 档 | coarse cap | coarse tol | 粗层中位 | 外层 blocks | 墙钟 | 残差 |
+|---|---:|---:|---:|---:|---:|---:|
+| A 默认 | 200 | 1e-2 | 52.40 ms | 13 | 3.104 s | 6.49e-7 |
+| B | 20 | 1e-2 | 47.62 ms | 13 | 2.826 s | 6.28e-7 |
+| C | **5** | 1e-2 | **12.06 ms** | 16 | **1.226 s** | 6.19e-7 |
+| K | 6 | 1e-2 | 14.44 ms | 16 | 1.292 s | 7.99e-7 |
+| I | 8 | 1e-2 | 19.17 ms | 19 | 1.994 s | 4.59e-7 |
+| J | 10 | 1e-2 | 23.94 ms | 15 | 1.739 s | 3.83e-7 |
+| G | 200 | **1e-1** | 19.16 ms | 14 | 1.422 s | 5.66e-7 |
+| H | 200 | 3e-2 | 31.01 ms | 13 | 1.985 s | 6.83e-7 |
+| D | 200 | 1e-4 | 111.79 ms | 13 | 6.245 s | 6.56e-7 |
+| E | 200 | 1e-6 | 156.96 ms | 74 | 48.56 s | 7.42e-7 |
+| L | 5 | 1e-1 | 12.06 ms | 17 | 1.227 s | 6.19e-7 |
+
+- 最佳为 **cap 5（1.226 s，粗层 12.06 ms，16 blocks）**；cap 6 次之
+  （1.292 s）；仅放宽 tol 到 1e-1（G）也有 1.42 s。
+- 外层 blocks 对粗层设置非单调（cap 5/6 为 16，cap 8 为 19，cap 10 为 15，
+  cap 200 为 13）：flexible CA-GCR 对预条件子变化敏感，不能只按
+  “更准的粗层=更少外层迭代”推断。
+- 所有配置都 PASS，残差 3.8e-7–7.4e-7；cap 5 与默认的残差同级。
+
+### S6 — 结论与后续
+1. **直接可用的配置修复**：生产档建议 `--coarse-max-iter 5`（或 6）。
+   同一输入墙钟 3.104→1.226 s（**-60%**），残差不变。这是驱动层参数，
+   不需要改库；是否改默认值要再在第二个输入上验证。
+2. **代码修复候选**：融合粗层求解支持 warm start（保留上一 V-cycle 的
+   x，先算 r=b-Ax 再迭代）；CA-GCR 是 flexible 方法，变预条件子合法。
+   但拐点数据的非单调性说明收益不一定线性，需实测。
+3. 长期：粗层稠密 33-tensor matvec 的单次成本（~2.9 ms/迭代）是
+   下一个量级问题，需要更快的粗层表示/内核（如压缩算子或混合精度）。
+
+## 验证与证据
+- 测试/检查：A–D 四档同一生产输入、同 gauge/source、1 DCU；
+  每次运行的 coarse solve 耗时从 C++ 日志逐条解析；报告残差全部 PASS。
+- 资源：作业 75036606（1 task/2 CPU/1 DCU；A–F 共 6 档）。
+- 下一步：knee 扫描与 warm-start 实现；本日志先记录已确认的
+  “粗层过解 + 每次从零起算”缺陷。
+
+### S7 — 修复落地验证（2026-12-06 21:4x）
+- NaN 传播 + FGMRES 非有限守卫：库 sha `0ed89fbe…`；回归三档
+  （生产默认 / cap 5 / 8³×16）逐项与修复前一致：
+  3.1063 s/6.486e-7、1.2254 s/6.187e-7、0.0800 s/1.801e-7。
+- CA-GCR/FGMRES 日志新增“全算符相对残差”（只读诊断，不改停机判据）：
+  库 sha `18230ccc…`；单次生产求解 PASS（14 blocks，3.118 s，
+  driver 真残差 6.486e-7），C++ 日志为
+  `CA-GCR iterations: 52, final residual: 1.124903e-03, full relative residual: 6.369311e-07`
+  —— 两个口径终于同时可见，且全算符值与 driver 一致。
+
+### S8 — 粗层求解优化与 3 层 MG（作业 75043627，进行中）
+- `v_cycle` 的融合 cooperative 粗层求解只在 **coarsest 层且
+  vec_sz < 262144** 时使用；生产 16³×32 的 coarsest 是 98,304，
+  于是每次都走 fused、每次从零起算（52 ms/次）。非融合路径原本就有
+  **warm start**（`st.has_solution`，先算 r=rhs−A_c x）与 CUDA graph
+  segment 回放，但被 fused 分支抢先。
+- 新增环境开关 `PYQCU_MG_FUSED_COARSE=0`：强制走非融合/warm-start 路径，
+  用于 A/B；默认行为不变。
+- 3 层 MG：修复两处几何缺陷后启用——
+  1. `_build_native_schur_levels_deep` 的父层起点改为
+     `fine_odd // mg`（level-1 粗格）；原实现从 level-0 odd 开始，
+     给 level-2 资产配了错位的父几何与父 stencil。
+  2. `configure_mg` 的 level-2 X/Y/Z/T 改为与 builder 一致的顺序整除
+     （`(lat//mg)//mg`、`((lat3//2)//mg)//mg`；旧闭式只在 mg=2 且整除时成立）。
+- 3 层时 level-1 变成 inner level，天然走 warm-start 的非融合路径，
+  coarsest 是 24×4⁴=6144 的 tiny 问题；预期大幅降低粗层求解压力。
+- 对照四档：2 层默认（fused 关）、2 层 cap5（fused 关）、
+  3 层（fused 开）、3 层（fused 关）；结果待补。
+
+### S9 — 非融合粗层路径实测（作业 75043627）
+| 档 | 外层 blocks | 墙钟 | 残差 |
+|---|---:|---:|---:|
+| 2 层默认（融合关，warm start） | 14 | 5.976 s | 6.59e-7 |
+| 2 层 cap5（融合关） | 87 | 11.03 s | 6.96e-7 |
+
+结论：本 DCU 上**融合路径仍优于非融合/graph+warm-start 路径**
+（3.104 s vs 5.976 s）；非融合在 cap5 下外层直接劣化到 87 blocks。
+`PYQCU_MG_FUSED_COARSE=0` 保留为诊断开关，生产仍用融合 + cap5
+（1.226 s，最佳）。
+
+### S10 — 三层 MG 的崩溃根因与修复
+三次层对照两档均以 `multigrid_coarse_dslash_wide` 的 HSA VMFault 崩溃
+（grid=98304、E=24、X/Y/Z/T=8）。根因不在几何，而在
+`build_schur_levels` 的 `E_prev = 12` 硬编码：该函数原本只服务细层
+（parent dof=12），深层调用时父层 dof 是 24，null-vector/stencil 探针
+却按 12 分量构造，`CudaCoarseSchurOp` 按 24 分量读 → 越界 VMFault。
+修复：
+1. `build_schur_levels(..., E_parent=None)`：`E_prev = 12 or E_parent`；
+   深层调用传 `E_parent=dof[lev-1]`，并把 parentE 写进 cache_tag。
+2. 同时修了 `_build_native_schur_levels_deep` 的父层起点
+   （`fine_odd // mg`）与 `configure_mg` 的 level-2 顺序整除（S8 已记）。
+3. 内层平滑步数从 `warm ? 64 : max_iter` 改为固定 `2*mu_pre`（默认 4+4）：
+   内层是 smoother 不是独立求解，旧步数会让一个三层 V-cycle 做 64–200 次
+   level-1 粗 dslash，比它要替代的融合粗解还贵。
+重建后的三层对照（作业待补）将验证这些修复。
+
+### S11 — 三层崩溃的真正根因：stencil 三元组顺序错位
+`CudaCoarseSchurOp` 的构造约定是 `stencil = (sitting, hop_nn, hop_diag)`，
+构造器按此解包并原样传给 C ABI `(sitting, hop_nn, hop_diag)`；但
+`_build_native_schur_levels_deep` 与 `_multi_gpu.build_schur_levels`
+（lvl>=2 创建下一层 op 处）都按 `(hnn, hdg, sit)` 传入。结果：
+`sit` 实际收到 hnn、`hop_nn` 收到 hdg（28 MB tensor）、`hop_diag` 收到
+sit（只有 4.7 MB）。宽版粗 dslash 按 24 对 hop_diag 的 stride 访问
+4.7 MB 的 sit 缓冲，越过段尾 → HSA VMFault（内核 dump 的指针范围与此
+完全吻合：hop_nn 段 28 MB、hop_diag 段 20 MB）。
+修复：两处调用改为 `(sit, hnn, hdg)`，并修正 deep builder 的注释。
+验证：8³×16 三层 smoke **PASS**（6 blocks，0.214 s，残差 1.80e-7），
+deep build 打印的几何/形状正确（cur_fine=[4,4,4,4]，
+hdg=(2,2,6,24,24,4,4,4,4)）。16³×32 三层（融合开/关）对照作业 75047223
+随后执行。
+
+### S12 — 三层 MG 16³×32 实测（作业 75047223，修复后）
+| 档 | 外层 blocks | 墙钟 | 残差 | 结论 |
+|---|---:|---:|---:|---|
+| 2 层融合默认（基线） | 13 | 3.104 s | 6.49e-7 | — |
+| **2 层融合 cap5（最佳）** | 16 | **1.226 s** | 6.19e-7 | 生产推荐 |
+| 3 层融合（4+4 smoother） | 126 | 24.25 s | 4.19e-5 | PASS（c64 地板内）但慢 20× |
+| 3 层非融合（warm start） | 126 | 23.42 s | 7.70e-2 | FAIL |
+
+- 三层现在**功能上可用**（smoke 8³×16 PASS 0.19 s/1.8e-7；16³ PASS 但残差只到
+  4.2e-5），但性能远差于 2 层：
+  1. **外层 126 blocks**（2 层为 13–16）：level-1 的 4+4 smoother + 2⁴=384 自由度的
+     level-2 粗校正构成一个很弱的预条件子，残差在 140–150 附近长期停滞。
+  2. 融合粗层 kernel 在 n=384 时仍有约 **26.5 ms 固定开销**（2000 次融合
+     coarse solve 中位 26.5 ms），cooperative launch/grid.sync 主导；三层 V-cycle
+     的“小粗层”优势被这笔固定开销吃掉。
+- 非融合三层在 level-2 上能收敛（B-2-bicg 24 it 到 3e-4），但外层仍 FAIL
+  （7.7e-2），说明问题在**层级结构/预条件质量**，不是 level-2 求解器。
+- 结论：对该 16³×32、E=24、8⁴→4⁴→2⁴ 的层级，**2 层仍是正确结构**；
+  三层保留为已验证的备选（三个真实缺陷已修：父层几何、E_prev、stencil 顺序），
+  不作为生产默认。后续若要探索三层，应同时增大粗空间（E 或更浅的 mg_grid）
+  并给融合 kernel 加小尺寸回退，而不是只加层数。
+
+### S13 — 口径更正与真实组态尝试
+- 用户指出：此前的 16³×32 输入是**真实 LIME 的子体积**（`prepare_case.py`
+  切出，`sub_volume: true`，接缝非周期），只能作受控尺寸/并行研究，
+  **不是物理组态**。这一点成立；16³×32 的数字不得当作物理性能结论。
+- 改跑完整 **L24×64** 真实组态（`beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`，
+  c64、mass −0.277、csw 1.160920226、t=−1、levels 2、dof 12/24、
+  mg-grid 2⁴、cap5），同作业先跑 QUDA MG 参考（nvec 24、block 2⁴、tol 1e-6），
+  再跑 QCU 单 rank native builder（作业 75050476）。
+- 若 QCU 单 rank 在 16 GiB 上 OOM 或 setup 超时，则记录边界；
+  多 rank `applyCloverMultigridQcu` 仍被已知 VMFault 阻塞（任务书 §10.9），
+  真实组态的多 rank 对照需要先修该缺陷。
+
+### S14 — 真实 L24×64 单 rank 尝试：两种后端都装不下
+- QUDA MG：本 build 的 MG 只实例化了部分 coarse color；`nvec 12/16`
+  直接 `Coarse Nc has not been instantiated`，唯一可用的 `nvec 24`
+  在创建 coarse Dirac 时 `hipMalloc failed`（84.9 MB 分配失败，
+  16 GiB 卡已满）。QUDA 单 rank 也无法在 16 GiB 上跑 L24×64 MG。
+- QCU MG 单 rank：
+  - E=24：`hop_diag = torch.zeros((2,2,6,24,24,12,12,12,16))` 需 2.85 GiB，
+    torch 已持有 14.99 GiB → OOM；
+  - E=12：C++ null-vector builder 的 `cudaMallocAsync` 在
+    `multigrid.cu:2523` OOM；
+  - 但 **QCU fine-only（levels 1）在同一 L24×64 c64 上 PASS**：
+    10 blocks、0.46 s、真残差 3.51e-7、torch 峰值仅 2.47 GiB。
+  说明 fine 算子本身可行，OOM 来自 MG setup 的 stencil/参考算子/scratch。
+- 结论：**16 GiB 单卡上不存在有效的物理组态 MG 对照**（两端都 OOM）。
+  物理对照必须走 MPI 2/4 rank；QUDA 支持，QCU 多 rank
+  `applyCloverMultigridQcu` 仍被任务书 §10.9 的 VMFault 阻塞。
+  在此之前，16³×32 子体积的 1.44× 只能算受控研究，不是物理结论。

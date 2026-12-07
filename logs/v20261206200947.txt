@@ -1,0 +1,83 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 20:09:47 +0800
+批次: mg-default-vs-quda-20261206
+主任务: QCU-MG 默认配置 vs QUDA MG 的同 gauge/source 受控微基准（8³×16），生产场景对照另批
+触发原因: 阶段成果
+摘要: 8^3x16 受控微基准：QCU 驱动默认 MG（outer=ca-gcr）6 it / 0.08025 s，QUDA MG 2 it / 0.02937 s；墙钟差 2.73x，迭代数 3x，单迭代 QCU 13.37 ms vs QUDA 14.68 ms（QCU 约快 9%）；顺带修复 QUDA c64 host dtype 缺陷。生产场景（16^3x32 真实 LIME 子体积 + stout + t 反周期）另见后续日志。
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 对照口径纠正
+此前引用的 "QUDA 28 it vs QCU 93 it"（logs/v20261205020000.txt S24）
+不是同 gauge 对照：`quda_multigrid.py` 在 `--gauge` 未给出时用
+**单位规范场**（`_identity_qdp`），而 `qcu_multigrid.py` 的默认是
+**Gaussian 随机规范场**（`prepare_case` 的 `applyGaussGaugeQcu`）。
+两者不是同一个算符，不能作为性能结论引用。本批改用
+`prepare_case.py` 从 L24x64 参考 LIME 切出的同一份 8³×16 gauge + source。
+
+另：QCU 驱动的默认外层是 **`--outer ca-gcr`**（`qcu_multigrid.py:328-330`
+的 parser default，本批之前一次提交改的）；`params[_MG_USE_OUTER_MODE_]=0`
+（库内 legacy BiCGStab 主循环）不是驱动默认。此前把两者混写是错误口径。
+
+### S2 — 输入与方法
+- `prepare_case.py --lat 8 8 8 16 --mass 0.1 --csw 1.16 --seed 42`
+  从 `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` 切子体积。
+- gauge SHA256 `5b974cf0…68bd`；source SHA256 `463eb6c5…f704`
+  （子体积接缝非周期，仅用于受控对照，不是物理结论）。
+- QCU：`qcu_multigrid.py --lat 8 8 8 16 --dtype c64 --mass 0.1 --csw 1.16
+  --gauge <h5> --source <h5> --levels 2 --dof 12 24 --mg-grid 2 2 2 2
+  --atol 1e-6 --max-iter 200 --warmup 2 --repeats 5`，**不传 --outer**
+  （默认 ca-gcr）；`--restart 5 --coarse-max-iter 200
+  --coarse-tol-factor 1e4` 均为默认。
+- QUDA：`quda_multigrid.py` 同一 gauge/source、`--dtype c64 --mass 0.1
+  --csw 1.16 --tol 1e-6 --max-iter 1000 --nvec 24 --block 2 2 2 2
+  --levels 2 --warmup 2 --repeats 5`。
+- 1 node / 1 task / 2 CPU / 1 DCU（Z100SM），同节点 c10r3n05；
+  作业 75030411，`Elapsed 00:00:32`。
+
+### S3 — 结果（median of 5 samples after 2 warmups）
+
+| 求解器 | 迭代 | 墙钟 | 真残差 | 单迭代 |
+|---|---:|---:|---:|---:|
+| **QCU MG 驱动默认（ca-gcr）** | **6** | **0.080248 s** | 1.801e-07 | 13.37 ms |
+| **QUDA MG（c64，nvec 24，block 2⁴）** | **2** | **0.029369 s** | 4.003e-07 | 14.68 ms |
+
+- 墙钟比 **2.73×**（QCU 慢）；迭代数比 **3.0×**（6 vs 2）。
+- **单迭代 QCU 反而约快 9%**（13.37 vs 14.68 ms）：当前差距在迭代效率，
+  不在每次外层迭代的吞吐。
+- 两者真残差都低于 tol=1e-6；QCU 的 1.8e-7 甚至更严。
+- 注意：本 QUDA build（QUDA_PRECISION=14）只有单精度 MG 内核，c64 是
+  唯一可比的公共精度；c128 MG 无法在本 build 上与 QUDA 对照。
+
+### S4 — 顺带修复：QUDA c64 的 host dtype 缺陷
+`quda_bistabcg.py` 的 `_precision_choice` 原先把 `--dtype c64` 映射为
+host `complex64`，在 `loadGaugeQuda` 触发
+`pyquda_comm._NDArray: untyped ndarray has unexpected dtype=<c8`
+（该层只接受 `<i4/<f8/<c16`）。已改为 host 恒 `complex128`、
+device precision 才跟 `--dtype` 走，并把 `gauge_param.cpu_prec` /
+`invert_param.cpu_prec` 钉在 `QUDA_DOUBLE_PRECISION`。修复后 QUDA MG
+c64 正常跑通（本日志 S3 数据即为修复后所得）。这与
+`pyqcu.test._quda_child._device_field` 的既有约定一致。
+
+## 验证与证据
+- 测试/检查：同 gauge/source 哈希记录；Qcu/QUDA 报告均为 PASS；
+  `git diff --check`；`perambulator` 与 MG 两条线互不干扰。
+- 结果：默认 MG 6 it / 0.08025 s vs QUDA 2 it / 0.02937 s；
+  单迭代 QCU 快 9%，墙钟慢 2.73×。
+- 资源：作业 75030411（1 task/2 CPU/1 DCU，`Elapsed 00:00:32`）；
+  `squeue` 已为空。
+- 下一步：若要把 2.73× 压到 1×，优先减少外层迭代（CG+MG 尚未跑通，
+  见任务书）；单迭代吞吐已不是主要矛盾。
+
+## 口径更正（2026-12-06 20:55，按 CA-GCR 的 C++ 日志复核）
+本日志 S3 的 "6 it vs 2 it / 单迭代 13.37 vs 14.68 ms" 是**错误口径**：
+驱动的 `iterations` 对 CA-GCR 是 `CONVERGENCE_HISTORY` 长度（block 数 + 1），
+而 C++ 的 "CA-GCR iterations" 才是方向数（每 block 4 个方向）。同一输入的
+正确单位应为：
+- QCU 默认 MG：**5 blocks = 20 个 GCR 方向**，0.080248 s → **4.01 ms/方向**；
+- QUDA MG：**2 次 CG 迭代**，0.029369 s → **14.68 ms/迭代**；
+- 方向数 20 vs 2（10×），单方向 QCU 快约 3.66×，墙钟仍慢 2.73×。
+结论方向不变（8³ 上 QCU 墙钟慢 2.73×），但“迭代数 3×”与“单迭代快 9%”
+作废；生产档的正确换算见 logs/v20261206204308.txt S5。

@@ -229,3 +229,40 @@ sha256sum data/tmp/quda-lime/*.json
 python -B skills/pyqcu-docs/scripts/audit-docs-skills.py
 git diff --check
 ```
+
+## 2026-12-07 四方向边界相位：t 已闭环，空间方向未闭合
+
+QCU 与 QUDA 都支持 `--boundary-phase PX PY PZ PT`；QCU 用 hop sign，QUDA 侧对
+空间方向采用「最后一片 link 取负」，`--t-boundary` 只是 QUDA 风格别名。
+
+实测（L24×64 真实 LIME、c64、2 rank、grid 1×2×1×1、t=−1 加一个空间 −1；
+两侧独立残差均 ≈4e-7、QUDA MG nvec6 均 4 outer it）：
+
+| 相位 | 解向量 rel（spin-transform 后） | 算符 matvec rel |
+|---|---:|---:|
+| t=−1 only | **8.649e-07 PASS** | **1.12e-07** |
+| x=−1,t=−1 | 2.155e-01 | 1.73e-01 |
+| y=−1,t=−1 | 2.040e-01 | — |
+| z=−1,t=−1 | 2.039e-01 | — |
+
+xneg 的算符差**只出现在 x=0,22,23 三个面**（其余面 <1e-3），说明是边界
+hopping 的 twist 表示问题，不是全局归一化/换基问题（tneg 的 matvec 一致
+排除了 spin 基与质量口径）。
+
+已排除：
+
+1. 「hop sign」与「最后一片 link 取负」在 NumPy 上**逐位等价**（4^4×8 随机
+   gauge、x 方向 rel=0.0）。整平面 link 取负等价于 Ω(x)=−1 的规范变换，
+   因此 Clover 严格不变（`make_clover` maxabs diff 0.0）。
+2. QUDA 默认 12/8-link reconstruction 假设 det=+1，−U 的 det=−1 会被重建
+   破坏；空间相位时已强制 `QUDA_RECONSTRUCT_NO`（parameter_contract
+   `reconstruct_spatial_twist=18`），但 xneg 仍差 0.215——**必要非充分**。
+3. 单个平面错位（x=21/22/23）与两种棋盘格 parity 混合 twist 都不匹配
+   QUDA matvec（rel 0.17–0.22）。
+
+下一步（需要 GPU 作业）：identity gauge + 单个 link 的 −1，dump PyQUDA
+`evenodd`/`loadGauge` 后 QUDA 实际使用的 gauge，逐 link 比对；或换用
+`QUDA_RECONSTRUCT_NO` + 显式 full-site `LatticeGauge` 构造路径。
+
+**报告口径**：t 方向相位可以写「QCU/QUDA 已闭环」；空间 x/y/z 相位不得写成
+「已与 QUDA 一致」，只能写「两侧各自收敛但解/算符不一致，原因未定位」。

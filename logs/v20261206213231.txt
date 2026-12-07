@@ -1,0 +1,104 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 21:32:31 +0800
+批次: code-review-fixes-20261206
+主任务: 三个只读审查子代理（CUDA MG / KUPL / Python 驱动）结果的处理与修复
+触发原因: 阶段成果
+摘要: 确认并修复 c64 融合 Clover 相位缺陷、NaN 钳位、cache t_boundary 漏比较、convergence_status dtype、100 槽 set_ptrs、KUPL ABI 长度校验、CUDA API 41 项同步；记录未修的高危项（KUPL 分布式 halo 交换方向/键、CA-GCR 无全算符残差门、null-builder 无失败重试等）与 perambulator t=-1 怀疑的实测排除（3.915e-10）
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 审查来源
+三个只读子代理分别覆盖：
+- CUDA MG：`multigrid.cu`、`lattice_clover_multigrid.h`、C ABI；
+- KUPL：`lattice_multigrid.cpp`、`lattice_solver.cpp`、`lattice_wilson_dslash.cpp`、
+  geometry、Python 绑定；
+- Python 驱动：`qcu_multigrid.py`、`kupl_multigrid.py`、`perambulator_case.py`、
+  `quda_bistabcg.py`、`quda_multigrid.py`、`_legacy_mg_cache.py`。
+
+### S2 — 本批已修复
+1. **c64 单 rank 融合 Wilson-Clover 相位**（CUDA 审查 D1，已单独记录在
+   `logs/v20261206204308.txt`）：`run_eo_clover` 等四处无条件 HopPhase=false，
+   单 rank c64 的 t 反周期解算错算符。已按 `hop_signs_trivial` 分派
+   `<T,true,true>`，重建库并验证（生产对照与 QUDA 对齐）。
+2. **NaN 钳位**（D3）：`lattice_clover_multigrid.h` 4 处
+   `sqrt(value > 0 && isfinite ? value : 0)` 改为
+   `isfinite 检查 → NaN，否则 sqrt(max(value,0))`；`run_gcr` 的 restart
+   残差加 `!isfinite(r_norm) → break`。否则 NaN 解会以
+   `final residual: 0.0` 静默退出。DCU 库已重建（sha `0ed89fbe…`）。
+3. **Legacy MG cache 漏比 `t_boundary`**（Python 审查 #2）：
+   `_check_identity` 现在显式比较 `t_boundary`（旧 manifest 归一化为 +1），
+   新增回归 `test_legacy_cache_rejects_a_mismatched_boundary_phase`；
+   `test_mg_cache_reuse.py` 15 passed。
+4. **`convergence_status` 未传 dtype**（Python 审查 #5）：
+   `qcu_multigrid.py` / `qcu_bistabcg.py` 现在按 `--dtype` 传
+   `complex64/complex128`，c128 不再用 fp32 地板 2.4e-4 判定。
+5. **剩余 100 槽 `set_ptrs`**（KUPL 审查 #4）：
+   `cpp/kupl/qcu/tests/{test_canonical_layout,test_failure_modes,test_multigrid}.py`
+   与 `pyqcu/testing/qcu/test_benchmark_qcu_lime_mpi.py` 全部改为 101；
+   接口审计测试里 `_SET_PTRS_SIZE_ == 100` 的陈旧断言改为 101。
+6. **KUPL Python ABI 校验**：`pyqcu/kupl/qcu.py` 新增
+   `_require_abi_tables`（params 58 int32、set_ptrs 101 int64、argv 8），
+   build-null/stencil 增加输出 dtype 与 `params[_DATA_TYPE_]` 一致性检查，
+   短表/错 dtype 在进入 C++ 前 fail-fast。
+7. **CUDA C API 实为 41 项**：`applyStoutSmearQcu` 已在 CUDA 落地
+   （commit b29e0414），审计测试 40→41、`qcu.pxd` 补声明（公开声明与
+   `qcu_api.pxd` 重新一致）、根 AGENTS 的 40/41 与 skills 42 计数同步。
+   审计测试 24 passed。
+
+### S3 — 已核查、判定不成立
+- **perambulator t=-1 在 clover 之前取负**（Python 审查 #1）：
+  4⁴×8、ne=1、mass 0.2334、t=-1、stout 10/ρ0.12、同 gauge seed，
+  qcu vs QUDA 的 P 相对差 **3.915e-10**（残差 2.27e-9 / 1.15e-9）。
+  当前“先取负再建 clover”与 QUDA 的组合是同一算符，不改代码；
+  多 rank t 分域的逐 rank 取负仍需更大格点复核（生产矩阵为 t=+1）。
+
+### S4 — 未修复、已登记的高危项
+- KUPL `stencil_exchange_halo` 的 halo 交换方向/push 键（审查 #1）：
+  只在 distributed ABI 路径触发；现有 2-rank 逐位一致证据需要确认实际
+  走的是哪条 builder 路径。属下一批专项（需多 rank 差分测试）。
+- KUPL `even_source` 对周期轴不回绕、gauge ghost 深度在局部 extent==2
+  时可能越界读（#2/#3）：条件性缺陷，需专门几何回归。
+- CA-GCR/FGMRES 没有全算符真残差门（D2）、`applyCloverMultigridQcu`
+  void 无异常通道（D4）、null-vector builder 不检查内层失败且无重试（D5）、
+  builder 窗口前置检查与相位扩窗不一致（D7）、null builder 归约域（D8）、
+  `--deflate`/`--restart` 对 ca-gcr 无语义（D9）、`run_cg_mg` fail-closed
+  输出（D10）。
+- Python：native-deep/torch 粗空间 cache 身份不完整（#3）、多 rank
+  并发写报告/输出（#8）、奇数 local extent（#4）、报告字段与默认文件名
+  （#7/#10 部分）等。
+- 驱动 `parse_native_mg_log` 不识别 `CA-GCR iterations`，报告 iterations
+  是 block+1 而非方向数（本批所有性能报告已按 C++ 日志换算）。
+
+## 验证与证据
+- 测试/检查：审计测试 24 passed；cache 测试 15 passed；生产 MG 修复后
+  PASS；perambulator t=-1 对照 3.915e-10；DCU 库两次重建成功
+  （34/34、link rc=0）。
+- 资源：作业 75039211（1 task/1 DCU，约 2 min）、75039579（回归，
+  1 task/1 DCU）；编译在登录节点 -j8（182 s/次），不占 DCU。
+- 下一步：按 S4 清单排优先级；KUPL 分布式 halo 需专项多 rank 差分；
+  CA-GCR 全算符残差门与 null-builder 失败重试是正确性/可诊断性的下一批。
+
+### S5 — NaN 修复的数值中性回归（作业 75039579，库 sha `0ed89fbe…`）
+| 档 | 状态 | blocks | 墙钟 | 残差 | 与修复前对比 |
+|---|---|---:|---:|---:|---|
+| 生产默认（cap 200） | PASS | 14 | 3.1063 s | 6.486e-7 | 3.1044 s / 6.486e-7（不变） |
+| 生产 cap 5 | PASS | 17 | 1.2254 s | 6.187e-7 | 1.226 s / 6.187e-7（不变） |
+| 8³×16 同 gauge | PASS | 6 | 0.0800 s | 1.801e-7 | 0.08025 s / 1.801e-7（不变） |
+
+结论：NaN 传播与 FGMRES 非有限守卫只影响非有限路径，正常解的迭代/墙钟/
+残差逐项一致。随后又加了“全算符相对残差”诊断日志（CA-GCR 与 FGMRES），
+需再重建一次并做一次快速求解确认日志字段；该改动只读、不改停机判据。
+
+### S6 — CA-GCR/FGMRES 全算符残差日志（D2 的最小修复）
+在 `run_ca_gcr()` 与 `run_gcr()` 的结束处（`recover_x_e()` 之后）调用
+`compute_full_relative_residual()`，把全算符相对残差写进 C++ 日志：
+- CA-GCR 行现在是
+  `CA-GCR iterations: N, final residual: <Schur 绝对范数>, full relative residual: <‖Dx-b‖/‖b‖>`；
+- FGMRES 的 `Final res` 行追加 `full relative: ...`。
+该改动只读、不改停机判据；每次 solve 多一次全算符 matvec（~0.5 ms）。
+验证（库 sha `18230ccc…`）：生产单次求解 PASS，日志
+`CA-GCR iterations: 52, final residual: 1.124903e-03, full relative residual: 6.369311e-07`，
+driver 独立真残差 6.486e-7——两口径一致，D2 的“日志与验收口径脱节”
+不再会发生。

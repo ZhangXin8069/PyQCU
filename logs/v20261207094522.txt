@@ -1,0 +1,164 @@
+PyQCU 多 rank MG / perambulator 边界相位 阶段记录
+时间: 2026-12-07 09:45 (+0800)
+工作树: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+库 SHA256: 8³ 验证 b7508c98fe62170ca47c357c862002c4584523aa539e2b20ab8bb468020abb9d
+          4 rank / 后续运行 0f3c1735f04764cb142b4e17dc59d3599c1cc0ce5e51ae08cba5b28ee7c5d4f8
+          （另一会话在 09:41 前重建；本记录标注每次运行实际加载的 sha）
+
+一、多 rank CUDA MG 阻塞的根因与修复
+1. 进程-设备绑定（真实 VMFault 根因）
+   LatticeSet::init 在多进程下按 shared-memory local rank（或
+   PYQCU_MPI_DEVICE_ID）cudaSetDevice；探针把 --device cuda:0 发给所有 rank，
+   rank 1 的内核在 device 1 访问 device 0 的分配。症状是 pick_up_u_{x,y,z,t}
+   VMFault（fault 地址恰为 allocation base），对端 rank 的 MPI Isend
+   (lattice_wilson_dslash.h:217) 报 MPI error 0016，后者是次生错误。
+   修复: QcuRuntime.from_lattice 对 size>1 的 cuda 调用硬校验
+   shared-memory local rank / PYQCU_MPI_DEVICE_ID；worker.py 与
+   _distributed_mg_cache.py 先设 PYQCU_MPI_DEVICE_ID=local_rank 再建张量。
+2. 生产链缺陷
+   - worker.py: LIME gauge + HDF5 source 组合下 _drop_file_cache 只在
+     gauge-HDF5 分支 import，运行到 source 分支抛 UnboundLocalError。已在该
+     分支补 import。
+   - mpi/_distributed_mg_cache.py: LIME 输入路径 gauge_canonical_sha 为 None，
+     在 main 的 assert 处失败（作业 75058891）。已用 rank0 gather 的 canonical
+     QCU 场计算 logical_array_sha256 并 bcast。
+3. DTK cudaFreeAsync
+   cudaFreeAsync 在流仍有排队工作时返回 801 operation not supported，
+   且 CA-GCR/FGMRES/k-cycle 的 scratch 释放未检查返回值，把 last-error 留给
+   末尾 cudaGetLastError。已改为 mg_release_scratch（先 cudaStreamSynchronize
+   再 cudaFree，逐次检查）。
+4. 诊断 run_test() 的 801
+   同步释放后 run_ca_gcr 结束处仍为 801（MG_TRACE_STALE_ERROR 实测），
+   run_ca_gcr 内其余 CUDA 调用均带 checkCudaErrors 且流同步成功，故只能来自
+   MG 之外的运行时组件（MPI/UCX 或 cublas 内部 HIP 调用）；尚未定位到具体调用。
+   生产 run() 不消费该 last-error，不受影响。
+
+二、实测结果（新数据，非历史）
+A. 8³×16、c64、t=-1、2 rank、grid 1×2×1×1（作业 75058615）
+   - coarse cache（E=12、mg 2^4、nv_iters=1）: PASS，setup 17.3 s，identity
+     t_boundary=-1。
+   - fine-only: PASS，独立分布式 NumPy 真残差 9.015e-7（atol 1e-6）。
+   - 2 层 MG: PASS，真残差 9.480e-7，n_vcycles=1、coarse_iters=8。
+   两 rank 的残差历史逐项一致；t=-1 已贯穿 clover/null/stencil/solve/residual。
+
+B. 真实 L24×64 LIME（~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime）、
+   c64、mass=-0.277、csw=1.160920226、t=-1、2 rank、grid 1×2×1×1
+   （作业 75059784，库 b7508c98）
+   - cache: PASS，setup 297.25 s，输出 1,560,688,640 B，gauge sha
+     a49773fa3742d310f4ea162a932cf559253aeab708bac08a8dd1f6847df4294b。
+   - fine-only: PASS，独立真残差 2.706797e-7，0.226557 s（两 rank 一致）。
+   - 2 层 MG（E=12，CA-GCR 默认）: PASS，独立真残差 5.263665e-7，
+     0.283906 s。
+   - 解向量对照（同一 source，QUDA MG nvec=6 且经
+     --spin-transform/--spin-transform-inverse 换基，data/tmp/l24-phase-matrix/
+     quda_tneg.json PASS 4 it、true_res 5.052e-7）：
+       QCU fine vs QUDA MG: 8.649019e-07
+       QCU MG   vs QUDA MG: 2.417521e-06
+       QCU MG   vs QCU fine: 2.662114e-06
+
+C. L24×64、t=-1、4 rank、grid 2×2×1×1（作业 75172790，库 0f3c1735）
+   - fine-only: PASS，独立真残差 6.590482e-7，median 0.174462 s，
+     Total FGMRES iters: 2。
+   - 2 层 MG（复用 2-rank 构建的全局 cache）: PASS，真残差 5.107535e-7，
+     median 0.205877 s，Total FGMRES iters: 2。
+   - 解向量: 4-rank MG vs 2-rank QCU MG 5.469334e-7；vs QUDA 2-rank MG
+     9.948296e-7，均为 PASS（≤1e-4 判据）。
+
+D. 工作树内并发会话的调优两层级对照（作业 75172571，同配置 2 rank）
+   - QCU FGMRES+MR post20 cap1: PASS，3.709443e-7，median 0.226998 s，
+     Total FGMRES iters: 2。
+   - QUDA MG nvec=6: PASS，4 it，0.235164–0.260095 s，true_res 5.052056e-7。
+   - 解向量 rel 8.190684e-7 PASS。
+   说明: QCU/QUDA 的外层算法与预条件不同（2 vs 4 outer、MR/QUDA-MG），
+   迭代数与墙钟只按各自口径并列，不合并成单一加速比。
+
+E. perambulator t=-1 边界修复与复核（作业 75172860）
+   旧实现: perambulator_case.py 在 make_clover 之前把 U 的最后一个 t link
+   乘 -1，且每个 rank 都翻本地最后一个 t link。PyQUDA 的 loadCloverQuda
+   强制 QUDA_PERIODIC_T（pyquda/dirac/general.py:601），Clover 必须用周期
+   规范场构造，反周期只作用于 dslash。
+   修复: U 保持周期，dslash.operator(..., boundary_phase=(1,1,1,-1))；
+   不再手工翻 link，同时消除 grid_t>1 时内部 rank 面被误翻的问题。
+   复核: 8³×16、ne=1、源 t=0、c128、t=-1，随机 gauge sigma=0.12。
+     QUDA: PASS，max/mean residual 6.679e-9，50 it。
+     QCU : PASS，max/mean residual 9.441e-9，100 it。
+     compare（--compare-quda/--compare-qcu/--compare-saved）:
+       P 逐点相对差 1.192e-09
+       Tr_s 1.330066e-09
+       ‖P‖ 比 1.000000000
+       奇异值谱（酉换基不变，最硬）5.264459e-10
+       diag 2.533943e-11
+       排序本征谱 1.891148e-02（非正规矩阵本征值条件数放大，不是算符差异）
+   历史 8.58e-03（0.75%）已闭合。
+
+三、资源
+本会话作业（均 ≤4 tasks、≤2 cpus/task、≤30 min；结束 squeue 为空）:
+  75057569 2 tasks×2 cpus ~2 min（探针）
+  75058610 2×2 ~2 min（探针）
+  75058615 2×2 ~2 min（8³ t=-1）
+  75058891 2×2 ~6 min（L24，LIME SHA 断言失败）
+  75059784 2×2 ~8 min（L24 cache+fine+MG）
+  75172790 4×2 ~2 min（L24 4-rank）
+  75172860 1×2 ~1.5 min（perambulator）
+并发会话作业（同一工作树，非本会话提交）:
+  75172325 l24-phase-matrix 2×2（四方向相位矩阵）
+  75172571 l24-2lvl-h2h 2×2
+  75172661 l24-weak-smooth 2×2
+
+四、结论
+- CUDA 多 rank MG 在真实 L24×64、t=-1、2/4 rank 上均 PASS；独立分布式真残差
+  2.7e-7 ~ 6.6e-7；4-rank 与 2-rank 解向量 5.5e-7，跨后端（QUDA MG）9.9e-7。
+- 反周期生产链（LIME 输入、全局 coarse cache、worker、独立残差、QUDA
+  LatticeInfo）已闭合；cache identity 含 t_boundary，文件名带 tba 标签。
+- perambulator t=-1 的 0.75% 差异根因是 Clover 边界口径，修复后 1.19e-9。
+- 仍需: 全量 pytest/回归、四方向相位矩阵的 KUPL/torch 端汇总（并发会话在做）、
+  10 轮复查、PyPI/ReadTheDocs 发布（需用户显式确认）。
+
+五、追加（2026-12-07 10:15）：四方向边界相位的空间方向仍未与 QUDA 对齐
+- 并发会话的 phase-matrix（作业 75172325，L24×64、c64、2 rank、grid 1×2×1×1，
+  t=−1 加上一个空间方向 −1）两侧都 PASS：
+    QCU fine-only 独立残差 3.94e-7 ~ 4.26e-7；
+    QUDA MG nvec6 true_res 3.65e-7 ~ 3.71e-7，均 4 outer it。
+  但解向量（QUDA 输出已经 --spin-transform 换回 QCU 基）：
+    tneg: 8.649e-7 PASS
+    xneg: 2.155e-1，yneg: 2.040e-1，zneg: 2.039e-1（无变换的 0.73 不是原因）
+- 算符级 matvec（--matvec-input/--matvec-output，同一 canonical source）：
+    tneg: D_quda vs D_qcu rel 1.12e-7（一致）
+    xneg: 1.73e-1，差异只出现在 x=0, 22, 23 三个面
+      （x=0 1.32e2、x=22 1.32e2、x=23 8.93e2；其余面 <1e-3）
+- 已排除的假设（均有实测）：
+  1. “hop sign 与最后一片 link 取负”不等价：错，NumPy 实测 rel 0.0
+     （x 方向，4^4×8 随机 gauge）。整平面 link 取负是 Ω(x)=−1 的规范变换，
+     Clover 因而严格不变（torch make_clover 实测 maxabs diff 0.0）。
+  2. QUDA 默认 12/8-link reconstruction 损坏非 SU(3) 的 −U link：已加
+     spatial phase 时 QUDA_RECONSTRUCT_NO（parameter_contract 记为 18），
+     重跑 xneg 解 rel 仍 2.154e-1、matvec 1.73e-1，不是唯一原因。
+  3. 单平面 twist 位置错位（x=21/22/23）与两种棋盘格 parity 混合 twist：
+     与 QUDA matvec 的相对差 0.17~0.22，均不匹配。
+- 结论：t 方向相位（QUDA setAntiPeriodicT）已闭环；空间方向的 QUDA twist
+  经 PyQUDA 奇偶压缩后的 link 表示仍有未定位的差异，PHASE-1 空间部分
+  不能写成“已与 QUDA 一致”。后续应在 identity gauge + 单 link twist 上
+  直接 dump QUDA 载入的 gauge 并做逐 link 比对（需要一次 GPU 作业）。
+- 相关代码：benchmark_quda_lime_mpi.py 在 spatial phase 时强制
+  QUDA_RECONSTRUCT_NO（必要但非充分）；注释已标注仍未定位。
+
+六、perambulator 修复的多 rank 复核（2026-12-07 10:22）
+- 2 rank（grid 1×2×1×1，需 PYQCU_PROCESS_GRID=1,2,1,1；否则
+  tools.give_grid_size() 自动分解为 (1,1,1,2) 与 --grid 冲突而 fail-closed）：
+    QUDA: PASS，max/mean residual 6.663e-9，50 it，mpi_size 2；
+    QCU : PASS，max/mean residual 9.441e-9，100 it；
+    compare: P 逐点 1.192e-9、Tr_s 1.330e-9、‖P‖ 比 1.000000000、
+    奇异值谱 5.264e-10、diag 2.534e-11，全部 PASS。
+  与 1 rank 结果一致，说明反周期 Clover 边界修复在多 rank 下同样成立，
+  且不再有“每个 rank 翻本地最后一个 t link”的问题。
+- 4 rank 复核作业已提交（grid 1×4×1×1，8³×16、ne=1、c128、t=−1），
+  结果在跑到后补记。
+- rank 一致性：同一 8³×16、ne=1、t=−1、c128 配置，QCU 的 1 rank 与 2 rank
+  perambulator 逐点 rel=1.487e-15；QUDA 两侧 rel=8.303e-16（规范场与源由
+  同一 seed 在 pyquda.init 前生成）。这同时证明修复后的边界相位与
+  `PYQCU_PROCESS_GRID` 在多 rank 下逐位一致。
+- 4 rank（作业 75176770，grid 1×4×1×1）：QUDA PASS（max_res 6.569e-9，50 it），
+  QCU PASS（max_res 9.441e-9，100 it）；P 逐点 1.192e-9、Tr_s 1.330e-9、
+  ‖P‖ 比 1.000000000、奇异值谱 5.264e-10、diag 2.534e-11；
+  QCU 4r vs 2r 8.201e-16、vs 1r 8.687e-16。至此 8³×16、ne=1、c128、t=−1
+  的 perambulator 在 1/2/4 rank 均与 QUDA 对齐，rank 间逐位一致。

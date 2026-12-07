@@ -282,3 +282,21 @@ include/src/python/logs 全文副本已于 2026-10-15 删除，避免与源文�
 | ~~`logs/`~~（2026-10-15 已删除） | `skills/pyqcu-cpp-qcu-logs/SKILL.md`（归档说明） |
 
 上级容器（`cpp/cuda`、`cpp/{cann,dtk,maca}`）见 `skills/pyqcu-cpp-containers/SKILL.md`。
+
+### 2026-12-07 CUDA Laplacian 多 rank 缺口（已修复：staging）
+
+`applyLaplacianQcu` 在 **1 rank** 上对 4×8×8 / 8³ / 8×4×4 / 4×4×8 都与纯
+torch 参考一致到 ~9e-16；但 **≥2 rank** 时 `laplacian_x_send<T>`（HSA 队列
+分析给出的确切内核）触发 kernel VMFault。复现条件：4³/8³、c64/c128、
+x/y 分域全部命中；故障地址始终等于该 rank 的 `src` 张量首地址（合法、
+已写过）。先做暖场内核（`src = src + 0.0`）+ `cuda.synchronize()` 后故障点
+从 x_send 后移到 inside 之后，说明更像是 **torch 显存池与 `stream_dims`
+非阻塞流之间的页有效性/复用问题**，不是内核索引错误。调试开关：
+`PYQCU_LAPLACIAN_DEBUG=1`（`lattice_laplacian.h` 里对每个 launch 做
+`cudaGetLastError` 打印，配合 `AMD_SERIALIZE_KERNEL=3`）。最小复现：
+`pyqcu/testing/python/conftest.laplacian_matvec_mpi.py --backend cuda`。
+**修复（2026-12-07）**：`applyLaplacianQcu` 入口把 gauge/src 拷到库自有
+`cudaMalloc` 缓冲（主 stream 上 D2D + 同步）再运行——默认开启，
+`PYQCU_LAPLACIAN_STAGING=0` 关闭。修复后 2 rank matvec 相对误差 9.52e-16，
+2 rank CUDA 分布式本征对残差 max 5.67e-15、正交性 2.9e-15。注意：staging
+绕过 `_VERBOSE_` 的 `run_test` 计时打印；`PYQCU_LAPLACIAN_DEBUG=1` 保留。

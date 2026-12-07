@@ -1,0 +1,147 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 18:06:59 +0800
+批次: mg-native-phase-20261206
+主任务: 三端 QCU 的 MG 粗空间构建器支持四方向边界相位（原生 C++ 实现，不使用 torch 回退）
+触发原因: 阶段成果
+摘要: CUDA local-window builder 扩全跨度并锚定原点 + HopPhase 内核，粗算子与精确 P^H S P 吻合 8e-16；8^3x16/16^3x32 c128+stout+t 反周期 MG 全 PASS 且与 torch builder 解一致 1.3e-9；KUPL 单 rank PASS（反周期 6.83e-7）、分布式 builder 补边界 link 取负；2-rank 完整链路（分布式 null vectors + stencil）反周期 PASS 6.8314e-7、与 1-rank 解 rel 1.024e-7；澄清 max-iter 耦合、修复 100 槽 set_ptrs 越界
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 需求与根因
+用户明确要求：不是让 CUDA 侧退回 torch builder，而是**在 C++ 原生 MG
+builder 里实现反周期构建**，并且三端 QCU（CUDA/DCU、KUPL、torch）都要有该能力。
+此前 D3 守卫在 `applyMultigridBuildStencilLocalQcu` 检测到非平凡相位时
+返回 status 7：local-window 的 dslash 以 `HopPhase=false` 编译、device params
+只有 58 个 int，无法携带 hop sign。
+
+### S2 — CUDA 原生相位实现（cpp/cuda/qcu/src/multigrid.cu）
+- 去掉 status 7；对每个**带相位**的方向把窗口扩到全本地跨度
+  （`W_d = Lf_d`），**并把窗口原点锚定在 0**。原 `start = center*b - b - pad`
+  会让全局边界落在窗口内部切片，HopPhase 内核在窗口 wrap 取负就作用错位置。
+- `local_params`/`parity_params` 改为 `_HOP_PARAMS_SIZE_`（66），整块拷贝
+  `set->host_params` 的 hop signs；周期方向窗口不是全跨度时把该方向的
+  sign 强制为 +1，防止相邻相位方向污染子格 wrap。
+- `device_params_other/target` 按 66 int 分配/拷贝；两处窗口 dslash 按
+  `build_phase` 分派 `wilson_dslash<T, false, true>` / `<T, false, false>`。
+- **五个窗口内核统一原点约定**：gather_gauge、fill_source、
+  onsite_inverse、onsite_subtract、restrict/project。前四个先改、漏掉
+  restrict 时，粗算子仍收敛但迭代数从 18 恶化到 50；五个全部锚定后才正确。
+- 证明：自建探针用同一组 null vectors 比较原生 33-tensor stencil 与精确
+  `R S P`（相位感知 torch `dslash.operator` 的 Schur 算子）：
+  **t=+1 rel=8.132e-16，t=-1 rel=8.154e-16**。
+
+### S3 — CUDA 硬件结果（c128、stout 1/ρ0.125、atol 1e-9）
+8³×16（作业 75011970，1 DCU/2 CPU，6:54）：
+
+| 档 | builder | 迭代 | 真残差 | wall | status |
+|---|---|---|---|---|---|
+| fine-only | none | 82 | 5.299e-09 | 0.36 s | PASS |
+| MG ca-gcr t=-1 | native | 39 | 5.234e-09 | 4.62 s | PASS |
+| MG ca-gcr t=-1 | torch（对照） | 19 | 5.208e-09 | 2.24 s | PASS |
+| MG ca-gcr t=+1 | native | 23 | 5.365e-09 | 3.03 s | PASS |
+
+- **native 与 torch 的 MG 最终解相对差 1.267e-09**——两种粗空间解同一方程，
+  迭代数差异来自 null-vector 基不同（native 用 C++ applyCloverBistabCgQcu
+  逆迭代，torch 用批量 BiCGStab），不是符号/算符错误。
+16³×32 生产档（同作业，t=-1，native builder）：
+  - ca-gcr：69 iter、5.190e-09、68.9 s、PASS
+  - fgmres：81 iter、5.174e-09、16.8 s、PASS
+  - 对照 fine-only 82 iter / 5.244e-09 / 1.43 s；该体积下 dof 12/24 的
+    粗空间偏小，MG 收益有限——属粗空间容量问题，不是相位能力问题。
+
+### S4 — KUPL 端
+- 单 rank 的 `build_local_stencil_serial` 走 `compute_dslash_site` →
+  `source_at_delta` → `boundary_hop_sign`，`VectorView::sign` 在累加时取负，
+  所以串行 builder **本来就支持相位**。
+- 多 rank 的 `build_local_stencil_distributed` 自己从扩展 gauge 帧做 hop，
+  不经 `source_at_delta`：已在填充 `gauge_ext` 时对带相位方向、本 rank 位于
+  全局最后一片的 link `U_mu(L-1)` 取负（parity-compressed t 上只取 full-time
+  奇偶为 1 的 field 条目），halo 交换把取负 link 传给邻居 ghost，反向 hop
+  用 `U^dagger` 自然同号。
+- 驱动 `kupl_multigrid.py` 新增 `--t-boundary {1,-1}`：在**任何**
+  `applyInitQcu` 之前设置 `KUPL_BOUNDARY_PHASE=1,1,1,-1`。
+- 独立残差参考 `bare_dslash_reference` / `_apply_hop` 新增 `phase=`，
+  在全局边界 hop 取负，否则正确的反周期解会被误判为 FAIL。
+- 粗空间缓存身份新增 `t_boundary` 字段（旧周期缓存归一化为 +1，
+  不会被反周期运行复用）。
+- 实测（8³×16、c64、levels 2、dof 12/24、mg-grid 2²、ca-gcr、atol 1e-6）：
+  - t=+1：PASS，真残差 7.959e-07，wall 381.6 s，builder 22.6 s（作业 75010869）
+  - t=-1：PASS，真残差 **6.829e-07**，wall 110.1 s，builder 21.4 s
+  - 作业 75010869：1 node / 1 task / 2 CPU / 9:23。
+
+### S5 — torch 端
+`build_schur_levels(op=phase-aware dslash.operator)` 一直支持相位；
+`qcu_multigrid.py --coarse-builder torch` 保留为独立交叉校验路径，
+不作为默认（16³×32 上 torch builder 单层次构建超过 15 min，900 s 预算打满）。
+
+### S6 — KUPL 2-rank 分布式 builder 验证与三个新发现
+1. **首轮“多 rank null-vector 构建失败”是探针配置假象，不是缺陷**：
+   当时的探针用 `--max-iter 3`/`30` 把外层求解缩到最小，但 KUPL
+   `multigrid_build_null_vectors` 的内层 BiCGStab 迭代上限也取
+   `params[_MAX_ITER_]`，3 次迭代不可能把随机 RHS 解到 `nv_tol=1e-2`，
+   于是报 `NULL_VECTOR_INVERSE_ITERATION`。改用生产的
+   `--max-iter 500` 后，2 rank 的 24 列 null-vector 构建在 t=+1 与 t=-1
+   都正常完成（约 20 s），整次 MG 求解 PASS（作业 75021670：
+   t=+1 残差 7.85e-3、t=-1 残差 5.70e-3，atol 1e-2）。
+   注意这是两后端共同的设计耦合：CUDA 的 `applyMultigridBuildNullVectorsQcu`
+   也把 `_MAX_ITER_` 交给内层 `applyCloverBistabCgQcu`，所以 setup 用的
+   `--max-iter` 不能设置得比 null-vector 内层需要的小。
+
+2. **真实 bug（已修）：CPU 粗空间 builder 的 `set_ptrs` 只有 100 槽**。
+   KUPL 的 `make_geometry` 在每次 `applyInitQcu` 读
+   `set_ptrs[_SET_PTRS_BOUNDARY_PHASE_]=set_ptrs[100]`。`build_coarse_assets`
+   的 CPU 分支、`_distributed_mg_cache.py` 与两个 ctypes 测试脚本都分配了
+   `np.zeros(100)`，第 100 槽是**越界读**：null-vector 构建刚在前台分配/释放过
+   堆内存时，相邻字节往往是一个指针，`decode_phase_word` 抛出
+   “bits outside the four directions”，rank 0 `MPI_Abort(2)`。
+   1 rank 与 `--reuse-lonv` 档此前只是恰好读到 0，所以问题看起来“只在
+   2 rank 出现”。已把上述分配统一改为 `_SET_PTRS_SIZE_`(101)。
+3. **真实 bug（已修）**：`kupl_multigrid.py` 在计算 gauge SHA256 后把
+   `comm.bcast` **缩进在 `if rank == 0` 内**，rank>0 永远拿不到 digest
+   （抛 `requires a gauge SHA256`），rank 0 则阻塞在集合通信里——早期的
+   2-rank “超时”就是它，不是 builder 慢。已把 broadcast 移出 rank 0 分支。
+4. **分布式 stencil builder 的相位验证**：用 1-rank 建好 t=-1 的 lonv，
+   2-rank 以 `--reuse-lonv` 跳过 null-vector 构建、只跑分布式
+   stencil。结果（作业 75017581，2 rank，8³×16 c64，t=-1）：
+   - 2-rank builder 15.3 s，rank-local export 完成；
+   - 把两个 rank 的 slab 拼回全局后与 1-rank 串行 builder 的产物比较：
+     `lonv`/`hnn`/`hdg`/`sit` **相对差全部 0.000e+00（逐位一致）**。
+   这证明新增的“对全局最后一片 `U_mu(L-1)` 取负”在分布式 builder 中
+   与串行 builder 的相位处理完全一致。
+5. **2/4-rank 完整链路（不跳过任何步骤）**：修复 101 槽问题后，各 rank
+   独立构建 null vectors（24 列，约 18–20 s）与分布式 stencil，再求解：
+   - t=-1、atol 1e-6：2 rank **PASS**，真残差 `6.8314e-07`
+     （作业 75022200，wall 55.3 s，builder 18.2 s）；同配置 1-rank 为
+     `6.8292e-07`；两解相对差 **1.024e-07**。
+   - t=-1、atol 1e-6：4 rank（grid 2×2×1×1）**PASS**，真残差
+     `6.8307e-07`（作业 75023536，wall 29.1 s，builder 17.5 s）；
+     与 1-rank 解相对差 **1.022e-07**。
+   - t=+1、atol 1e-6：2 rank **PASS**，真残差 `7.975e-07`
+     （作业 75022836，wall 193.3 s）；同配置 1-rank 为 `7.96e-07`；
+     t=+1、atol 1e-2 也 PASS（作业 75021670）。
+   （t=+1 atol 1e-6 与 4-rank 首次提交分别撞上 c10r3n01 的 `/tmp` 满，
+   PMIx 建会话目录失败导致 MPI 初始化段错误——环境故障，不是代码；
+   `--exclude=c10r3n01` 后重提均通过。）
+
+## 验证与证据
+- 测试/检查：自建 `data/tmp/mg_native_phase_probe.py`（粗算子 vs 精确
+  P^H S P，t=±1）；`qcu_multigrid.py` 8³×16 四档与 16³×32 两档；
+  `kupl_multigrid.py` 1 rank t=±1；2 rank `--reuse-lonv` 分布式 stencil
+  对比；2 rank 完整构建 + 求解（t=±1）；`data/tmp/stitch_compare.py`；
+  `pytest pyqcu/testing/python/test_mg_cache_reuse.py`（14 passed）；
+  `git diff --check`。
+- 结果：原生粗算子 8e-16 精确；CUDA MG 全部 PASS，native/torch 解一致
+  1.3e-9；KUPL 1/2/4-rank 反周期链路全 PASS（真残差 6.8292e-07 /
+  6.8314e-07 / 6.8307e-07），2/4-rank 解与 1-rank 相对差 1.02e-07；
+  KUPL 2-rank 分布式 stencil 与 1-rank 串行产物逐位一致。
+- 资源：作业 75011970（1 DCU/2 CPU，6:54）、75010869（2 CPU，9:23）、
+  75012421/75012521（2 CPU，19 s）、75017581（2 task/2 CPU，约 1 min）、
+  75020608/75021084/75021670（2 task/2 CPU，各 <3 min）、
+  75022084（约 1 min，参数错误即退）、75022200（2 task/2 CPU，约 1 min）、
+  75022696（2 task/2 CPU，节点 /tmp 满，环境失败）、75022836（2 task/2 CPU，
+  3:13）、75023484（4 task/2 CPU，节点 /tmp 满，环境失败）、
+  75023536（4 task/2 CPU，约 1 min）；`squeue` 收尾时确认为空。
+- 下一步：无遗留代码缺陷；KUPL 多 rank 的 max-iter 耦合与 101 槽约定已
+  写入 `skills/pyqcu-multigrid/SKILL.md` 与任务书。

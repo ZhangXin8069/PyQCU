@@ -1,0 +1,123 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 20:43:08 +0800
+批次: mg-prod-1632-20261206
+主任务: 生产场景（16^3x32、真实 LIME 子体积、stout、t 反周期、c64）MG 对照；定位并修复 c64 单 rank 融合 Clover 路径丢失边界相位
+触发原因: 阶段成果
+摘要: 定位并修复 c64 单 rank 融合 Wilson-Clover 路径丢失边界相位（run_eo_clover 等无条件 HopPhase=false）。修复后生产输入（16^3x32 真实 LIME 子体积、stout、t 反周期、c64）全部 PASS：QCU 默认 MG 14 it / 3.107 s / 6.49e-7，QUDA MG 15 it / 0.853 s / 5.64e-7；墙钟 QCU 慢 3.64x、单迭代慢 3.90x，迭代数反而少 1 次；QCU MG 相对自身 fine-only（65 it / 0.605 s）迭代降 4.6x 但墙钟慢 5.14x
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 生产输入与 QUDA 基线（作业 75033823）
+- `prepare_case.py` 从 `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+  切出 16³×32 子体积；mass=-0.277（kappa=0.13430029546）、csw=1.160920226。
+- 离线 stout 1 步 ρ=0.125（与驱动同一 `pyqcu.torch.smear.stout_smear`，
+  `dir_ignore=4`、`quda` staple）→ gauge SHA256 `1051d51c…4fdd`；
+  source 由 prepare_case 生成并共用。
+- 在该输入上 **QUDA MG：PASS，15 iter，wall 0.85297 s，true residual
+  5.637e-07**（c64、tol=1e-6、nvec 24、block 2×2×2×2、levels 2、t=-1）。
+
+### S2 — QCU 在生产输入上的失败与隔离（作业 75032846 / 75034181）
+所有 QCU 配置都判 FAIL，且独立（Python 全算符）残差是同一个数：
+- `--outer default`（ca-gcr）：14 it，5.164301e-02；
+- `--outer fgmres`：27 it，5.164301e-02；
+- `--outer bicgstab`：200 it 未收敛，3.0878e-04；
+- `--levels 1`（fine-only BiCGStab）：65 it，5.1643007e-02。
+
+C++ 内部的 Schur 残差在 fine-only 档从 1432 降到 1.28e-3（相对 8.9e-7 < atol）
+后停止，但 Python 全算符残差仍是 5.16e-2——两者相差约 7 万倍。
+
+四档隔离（`data/tmp/mg-isolate/`，都是 levels 1、c64、同一 gauge/source）：
+| 档 | 格子 | mass | t_boundary | 独立残差 | 状态 |
+|---|---|---|---|---|---|
+| A | 16³×32 | -0.277 | -1 | 5.1643e-02 | FAIL |
+| B | 16³×32 | -0.277 | **+1** | **7.541e-07** | **PASS** |
+| C | 16³×32 | 0.1 | -1 | 3.798e-02 | FAIL |
+| D | 8³×16 | -0.277 | -1 | 7.057e-02 | FAIL |
+
+**决定性结论：失败只与 `t_boundary=-1` 有关，与 mass、格子大小、stout 无关。**
+
+### S3 — 根因：c64 单 rank 的融合 Wilson-Clover 路径丢失 HopPhase
+`cpp/cuda/qcu/include/lattice_wilson_dslash.h` 的
+`run_eo_clover` / `run_oe_clover` / `run_eo_dag_clover` / `run_oe_dag_clover`
+四个融合入口无条件实例化 `wilson_dslash<T, true, false>`（HopPhase=false），
+**不读 `_HOP_SIGN_*`**。消费方：
+- `LatticeCloverMultigrid::fine_dslash_op` 的 c64 单 rank 快路径
+  （`sizeof(T)==sizeof(float)`）；
+- `LatticeCloverBistabCg::dslash`（公共 `applyCloverBistabCgDslashQcu` 与
+  所有 c64 单 rank Clover 求解器，含 null-vector 构建的内层 solve）。
+
+所以此前所有 **c64、单 rank、t_boundary=-1** 的 Clover 求解/粗空间构建都在
+用“跳步项周期、Clover 项反周期”的混合算符，而 Python/QUDA 参考用真正
+反周期算符。c128 不触发该快路径（`sizeof(T)!=sizeof(float)`），因此此前
+c128 的相位测试全部通过；t=+1 时相位平凡，也不触发。这也解释了随机场
+16³×32、mass=-0.277 上 null-vector builder 的内层 NaN：它同样用了错误算符。
+
+### S4 — 修复
+- 四个融合入口改为与 `run()`/`run_eo()` 相同的分派：
+  `!qcu::hop_signs_trivial(set_ptr->host_params)` 时用
+  `wilson_dslash<T, true, true>`，否则保持 `<T, true, false>`。
+- `<T,true,true>` 的 float/double 显式实例化已存在于
+  `src/wilson_dslash.cu`；device params 块本来就是 `_HOP_PARAMS_SIZE_`（66），
+  无需改 ABI。
+- 重建 DCU 库（worktree，直接 nvcc `-j8`，34 个 .cu）：**34/34 编译成功、
+  link rc=0**，编译墙钟 182 s（登录节点 8 核，不占 DCU）；产物
+  `data/build/cuda-qcu-dcu/libqcu.so` 17,196,888 B，
+  sha256 `0ef08a5c…4bb1`，37 个导出 `apply*` 符号，`ldd` 全解析；
+  同时复制到 `cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so`。
+  重跑生产输入由作业 75035009 执行（日志头已记录该 sha）。
+
+## 验证与证据
+- 测试/检查：隔离矩阵 A/B/C/D；QUDA MG 同输入 PASS；`git diff --check`；
+  构建日志 `data/tmp/build-wt.log`。
+- 结果（修复前）：QCU 生产输入 5.16e-2 固定失败；QUDA 5.64e-7 PASS。
+  修复后（S5）：QCU 默认 MG PASS 14 it / 3.107 s / 6.49e-7；QUDA 15 it /
+  0.853 s / 5.64e-7；QCU 墙钟慢 3.64×、单迭代慢 3.90×、迭代少 1 次。
+- 资源：作业 75032846、75033823、75034181、75035009（各 1 task/2 CPU/
+  1 DCU；75035009 `Elapsed 00:02:26`）；编译在登录节点 `-j8`，34 个 .cu，
+  编译墙钟 182 s，占 8 核，不占 DCU 机时；`squeue` 已空。
+- 下一步：主检出同步需用户确认；多 rank 生产 MG 仍被 VMFault 阻塞；
+  优化入口是 V-cycle 单步成本（单迭代 3.90× QUDA）。
+
+### S5 — 修复后的生产对照（作业 75035009，使用重建库 sha 0ef08a5c…4bb1）
+同一输入（16³×32、真实 LIME 子体积、stout 1/ρ0.125、mass=-0.277、
+csw=1.160920226、t=-1、c64、tol=1e-6、levels 2、dof 12/24、mg-grid 2⁴、
+同 gauge/source、1 DCU、warmup 1 + 3 样本）：
+
+| 求解器 | 迭代 | 墙钟中位 | 真残差 | 单迭代 |
+|---|---:|---:|---:|---:|
+| **QCU 默认 MG（ca-gcr）** | **14** | **3.1071 s** | 6.486e-07 | 221.9 ms |
+| QCU fine-only（levels 1） | 65 | 0.6045 s | 7.233e-07 | 9.30 ms |
+| **QUDA MG（nvec 24、block 2⁴）** | **15** | **0.8535 s** | 5.637e-07 | 56.9 ms |
+
+- 全 PASS；三者真残差都在 5.6–7.2e-7。
+- **迭代口径必须换算**：CA-GCR 每 block 生成 4 个方向，驱动报告里的
+  `iterations` 是 `CONVERGENCE_HISTORY` 长度（= block 数 + 1），不是
+  GCR 方向数；C++ 日志的 `CA-GCR iterations: 52` 才是方向数。
+  - QCU 默认 MG：**13 blocks = 52 个 GCR 方向**（52 次 V-cycle + 52 次
+    fine dslash），3.107 s → **59.75 ms/方向**。
+  - QUDA MG：**15 次 CG 迭代**（15 次 V-cycle + 15 次 fine dslash），
+    0.8535 s → **56.9 ms/迭代**。
+- **每单位 Krylov 代价：QCU 59.75 vs QUDA 56.9 ms，QCU 只慢约 5%**
+  （1.05×）。
+- **墙钟差 3.64× 来源**：QCU 需要 **52 个方向 vs QUDA 15 次**（3.47×），
+  再乘 1.05× 的单步差。即差距在 **Krylov 方向效率（算法/预条件质量）**，
+  不在 V-cycle 内核吞吐。
+- 与自身 fine-only 比（levels 1 + 默认 ca-gcr，`apply_mg_prec` 为恒等）：
+  **64 blocks = 256 个方向**，0.605 s → 2.36 ms/方向；MG 把方向数
+  256→52（4.9× 减少），但每方向从 2.36 ms 涨到 59.75 ms（25.3×，即
+  V-cycle 相对一次 fine dslash 的成本），墙钟 0.605→3.107 s（5.14× 变慢）。
+- 资源：1 node / 1 task / 2 CPU / 1 DCU，`Elapsed 00:02:26`；`squeue` 已空。
+- 驱动口径缺陷（审查子代理同时发现）：`parse_native_mg_log` 不识别
+  `CA-GCR iterations` 行，报告里的 `iterations` 退化为 history 长度，
+  容易被误读为 block 数或外层迭代数；本日志以 C++ 日志为准。
+
+### S6 — 影响面与限制
+- 该修复同时修正公共 `applyCloverBistabCgDslashQcu` 与所有 c64 单 rank
+  Clover 求解器（含 null-vector 构建内层 solve）的反周期算符；c128 与
+  多 rank 路径原本走相位感知的通用 dslash，不受影响。
+- t=+1 时 hop 平凡，走 `<T,true,false>` 原实例化，逐位不变。
+- 生产对照目前只能做 **c64、单 rank**：本 QUDA build 只有单精度 MG；
+  CUDA 多 rank MG（`applyCloverMultigridQcu`）仍被已知 VMFault 阻塞。
+- 主检出尚未包含该修复；需要用户确认后再同步。

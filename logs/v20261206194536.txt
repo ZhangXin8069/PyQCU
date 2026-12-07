@@ -1,0 +1,111 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-06 19:45:36 +0800
+批次: peramb-ne4-1632-20261206
+主任务: 补齐 perambulator ne=4、[16,16,16,32] 的 qcu 1/2/4 rank 矩阵（任务书 logs/v20261204194627.txt 方案 A）
+触发原因: 阶段成果
+摘要: ne=4、16^3x32 的 qcu 1/2/4 rank 全部补齐：qcu PASS 9.753e-9/306 it，QUDA 156 it；qcu vs QUDA 的 P 相对差在 1/2/4 rank 上均为 3.878e-10，rank 一致性 2.3e-15~3.1e-15；新增 --eigen-range（本批未动用）；1/2-rank 作业 Elapsed 16:27/11:50
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/mg-cg-debug
+
+## 关键日志
+
+### S1 — 盘点：缺口比任务书（2026-12-04 19:46）写的小
+任务书写“ne=4、16³×32 仅 QUDA 侧完成、qcu 无数据”。实际主检出
+`/work/home/ac9rhm6bgh/PyQCU/data/tmp/peramb-1632-ne4/` 在 20:38（任务书
+之后）已有：
+- `qcu_4r.json/.npy`：4 rank、`[2,1,2,1]`、sources=[0]、tol=1e-8、
+  max_iter=2000、c128、mass 0.1、csw 1.160587196、t=+1、stout 0、
+  gauge random seed 2026 σ0.12；PASS，9.753e-9，306 it，313.7 s。
+- `quda_4r.json/.npy`：同配置，PASS 6.118e-9，156 it。
+- 两者 P 的相对差 **3.878e-10**（本批复核）。
+另 `peramb-8316-ne4/` 有 8³×16 ne=4 2-rank 对照：**4.259e-10**。
+`peramb-1632-ne2/qcu_1r.json` 也已存在（PASS 9.762e-9，154 it），
+任务书 §4.1 的“1 rank ne=2 缺口”同样已闭合。
+
+因此本批真正缺的只是 **ne=4、16³×32 的 qcu 1 rank 与 2 rank**。
+
+### S2 — 新增 `--eigen-range START STOP`
+`pyqcu/testing/simple/perambulator_case.py`：
+- 只构建 `[START, STOP)` 的本征向量；输出仍保持完整 `--ne` 轴，范围外的
+  eigen 槽为零。收缩对 eigen 是线性的（`contract_source_time` 的
+  `einsum("nk,nkj->nj")`），所以多个 range 作业的 P 直接相加即完整 P。
+- `run_quda` / `run_qcu` 的 eigen 循环与 `save_solutions` 条件改为
+  `args.eigen_start`；报告新增 `eigen_range`；默认报告名在部分范围时加
+  `_eSTART-STOP` 后缀，避免互相覆盖。
+- 非法区间（如 `2 1`）在 `main` 里 fail-fast。
+本批 1/2-rank 作业仍用全范围（该改动对全范围运行是惰性的：start=0, stop=ne）。
+
+### S3 — 16³×32 ne=4 1-rank 结果（作业 75024747）
+配置与 4-rank 完全一致（c128、mass 0.1、csw 1.160587196、t=+1、stout 0、
+tol 1e-8、max_iter 2000、sources=[0]、seed 2026、σ0.12）。
+- qcu 1 rank：PASS，最大真残差 **9.753218e-09**，306 iter（与 4 rank
+  的 306 iter 完全一致）；四个本征分别 9.431/8.916/9.753/9.408e-9、
+  75/76/77/78 iter，全部 `converged=true`。作业内 qcu 段约 16 min。
+- QUDA 1 rank（同配置、tol 1e-8）：PASS，6.415654e-09，156 iter
+  （每本征 39 iter）。
+- P 相对差：**qcu_1r vs quda_1r = 3.878e-10**（与 4-rank 的
+  3.878e-10 同值，说明差异不是分区或 rank 带来的）。
+- rank 一致性：**qcu_1r vs qcu_4r = 2.251e-15**；
+  quda_1r vs quda_4r = 3.279e-15。
+- 资源：1 node / 1 task / 2 CPU / 1 DCU，`Elapsed 00:16:27`
+  （qcu step 00:15:37；solve 915.6 s，operator 构建 5.0 s；峰值显存
+  5.47 GiB allocated / 5.91 GiB reserved；作业 75024747）。
+  QUDA 侧 solve 仅 2.64 s——qcu 的 torch MRHS 是 CPU/GPU 通用实现，
+  不是本次验收的优化对象。
+
+### S4 — 16³×32 ne=4 2-rank 结果（作业 75027094）
+同一配置（c128、mass 0.1、csw 1.160587196、t=+1、stout 0、tol 1e-8、
+max_iter 2000、sources=[0]、seed 2026、σ0.12），grid `[2,1,1,1]`：
+- qcu 2 rank：PASS，最大真残差 **9.753218e-09**，306 iter，solve 644.3 s，
+  峰值显存 2.69 GiB allocated / 3.12 GiB reserved。
+- QUDA 2 rank（同配置）：PASS，6.254809e-09，156 iter，solve 2.18 s。
+- P 相对差：**qcu_2r vs quda_2r = 3.878e-10**。
+- rank 一致性：qcu_2r vs qcu_1r = **3.061e-15**；
+  quda_2r vs quda_1r = 3.444e-15。
+- 资源：1 node / 2 task / 2 CPU·task / 2 DCU，`Elapsed 00:11:50`。
+
+### S5 — ne=4、16³×32 最终矩阵（全部同配置、sources=[0]、tol 1e-8）
+
+| rank | qcu 迭代 | qcu 残差 | qcu solve | QUDA 迭代 | QUDA 残差 | qcu vs QUDA P 差 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 306 | 9.753e-9 | 915.6 s | 156 | 6.416e-9 | **3.878e-10** |
+| 2 | 306 | 9.753e-9 | 644.3 s | 156 | 6.255e-9 | **3.878e-10** |
+| 4 | 306 | 9.753e-9 | 313.7 s | 156 | 6.118e-9 | **3.878e-10** |
+
+- rank 一致性：qcu 2 vs 1 = 3.061e-15、4 vs 1 = 2.251e-15；
+  QUDA 2 vs 1 = 3.444e-15、4 vs 1 = 3.279e-15。
+- 跨后端差值在 1/2/4 rank 上完全相同（3.878e-10），说明它来自两套
+  MRHS 实现的算法差异（qcu torch vs QUDA 原生），与分区无关。
+- 精度口径：qcu/QUDA 均为 c128、tol=1e-8；qcu 306 it、每本征 75–78 it，
+  QUDA 156 it、每本征 39 it。P 差远小于 1e-8 判据。
+- 结论：任务书 `logs/v20261204194627.txt` 的 ne=4、16³×32 缺口
+  （当时只有 QUDA 侧数据）现已闭合；方案 A 的 `--eigen-range` 未动用
+  （全范围 1-rank 在 30 min 内跑完），但保留为未来更低预算的切分手段。
+
+## 验证与证据
+- 测试/检查：`perambulator_case.py --help` 与非法区间 fail-fast；
+  `pytest pyqcu/testing/python/test_mg_cache_reuse.py`（14 passed）、
+  `test_pyqcu_legacy_mg_ranked_cache.py`（11 passed）；`git diff --check`。
+- 结果：qcu vs QUDA 的 P 相对差在 1/2/4 rank 上均为 3.878e-10；
+  qcu rank 一致性 3.061e-15（2 vs 1）/ 2.251e-15（4 vs 1）。
+- 资源：作业 75024747（1 task/2 CPU/1 DCU，`Elapsed 00:16:27`）、
+  75027094（2 task/2 CPU/2 DCU，`Elapsed 00:11:50`）；`squeue` 已确认空。
+- 下一步：性能口径另批处理（CUDA 原生后端 perambulator 接线，任务书方案 C）；
+  正确性矩阵已闭合，不再提交重复作业。
+
+### S6 — 反周期 perambulator 算符的核查（2026-12-06 21:4x，作业 75039211）
+代码审查提出：`run_qcu` 在 `make_clover` **之前**把
+`U[:,:,3,:,:,:,-1]` 取负，而 QUDA 的 `loadClover` 用周期 t 建 clover，
+两者可能不是同一算符。用 4⁴×8、ne=1、mass 0.2334、csw 1.160920226、
+t=-1、stout 10/ρ0.12、1 rank、同一随机 gauge seed 2026 实测：
+
+| 后端 | 状态 | 最大残差 |
+|---|---|---:|
+| qcu | PASS | 2.2696e-09 |
+| QUDA | PASS | 1.1489e-09 |
+
+**P 相对差 3.915e-10**。即当前的“先取负再建 clover”与 QUDA 的
+`loadGauge`/`loadClover` 组合在该配置下是同一个算符；审查怀疑不成立，
+不改代码。该结论只覆盖 4⁴×8 单 rank；多 rank t 分域的
+`U[..., -1]` 逐 rank 取负仍建议用更大的格点复核（当前生产矩阵是 t=+1，
+不受影响）。

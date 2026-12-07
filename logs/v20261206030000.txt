@@ -612,3 +612,58 @@ MG 类的 `run()`。既然裸 dslash 已验证 OK，**最简单可靠的修法�
 
 **转做**：小格点单 rank 的生产 MG 数据（真实组态 + stout + t 反周期），
 回答"MG 在生产配置下是否真加速"这个核心问题，绕开多 rank 阻塞。
+
+===============================================================================
+11. 2026-12-06 18:xx 追加：原生 MG builder 的反周期支持（三端）
+===============================================================================
+
+用户要求不以 torch builder 回退替代，而是让 C++ 原生 MG builder 支持反周期。
+
+CUDA / DCU（已实现并验证）：
+  - `launch_multigrid_build_stencil_local` 对带相位方向把窗口扩到全本地跨度
+    **并锚定原点 0**（否则全局边界落在窗口内部切片，HopPhase 的 sign 作用
+    错位）；params 块扩到 66 int，窗口 dslash 分派
+    `wilson_dslash<T,false,true>`；五个窗口内核（gather/fill/onsite_inverse/
+    onsite_subtract/restrict）统一原点约定。
+  - 粗算子与精确 P^H S P 对照：t=+1 8.132e-16、t=-1 8.154e-16。
+  - 8³×16 c128+stout t=-1：fine 82 → native MG 39 it；16³×32：ca-gcr 69 it、
+    fgmres 81 it，全 PASS；native 与 torch MG 最终解一致 1.27e-9。
+  - 迭代数高于 torch builder（19 it）是 null-vector 基不同，不是符号错误。
+
+KUPL（已实现并验证）：
+  - 串行 builder 原本就经 `boundary_hop_sign` 支持相位；
+  - 分布式 builder 新增：填充 gauge 扩展帧时对带相位方向、本 rank 全局最后
+    一片的 `U_mu(L-1)` 取负，halo 交换把取负 link 传给 ghost；
+  - 驱动 `--t-boundary`（任何 applyInitQcu 之前设置 KUPL_BOUNDARY_PHASE）、
+    独立残差参考 `phase=`、粗空间缓存身份新增 `t_boundary`；
+  - 1-rank t=±1 均 PASS（7.96e-7 / 6.83e-7）；2-rank 用 `--reuse-lonv`
+    验证分布式 stencil 与 1-rank 串行产物逐位一致（rel 0.0）；
+  - 2/4-rank 完整链路（分布式 null vectors + 分布式 stencil，不跳过）：
+    t=-1、atol 1e-6 下 2 rank PASS 6.8314e-7、4 rank（2×2×1×1）
+    PASS 6.8307e-7，与 1-rank 解相对差 1.024e-7 / 1.022e-7；
+    t=+1 2 rank PASS 7.975e-7。见 S6.5。
+
+torch：`build_schur_levels(op=phase-aware dslash.operator)` 支持，
+保留为 `--coarse-builder torch` 交叉校验，不作默认。
+
+三个新发现（接手者注意）：
+  - **早先的 “KUPL 多 rank null-vector 构建失败” 是探针配置假象（已澄清）**：
+    KUPL `multigrid_build_null_vectors` 的内层 BiCGStab 迭代上限取自
+    `params[_MAX_ITER_]`（与 CUDA 的 `applyMultigridBuildNullVectorsQcu`
+    同一设计）。探针用 `--max-iter 3`/`30` 时，内层不可能把随机 RHS 解到
+    `nv_tol=1e-2`，才报 `NULL_VECTOR_INVERSE_ITERATION`。用生产的
+    `--max-iter 500` 后，2 rank 的 null-vector 构建在 t=±1 都正常完成。
+    **setup 阶段不要把 `--max-iter` 设得低于内层需要。**
+  - **CPU 粗空间 builder 的 `set_ptrs` 只有 100 槽（已修）**：KUPL
+    的 `make_geometry` 每次 init 读 `set_ptrs[100]`（相位字）。`build_coarse_assets`
+    的 CPU 分支、`_distributed_mg_cache.py`、`test_strict.py`、`test_legacy_mg.py`
+    分配 `np.zeros(100)`，第 100 槽是越界读；null-vector 构建刚动过堆时它会
+    读到一个指针值，`decode_phase_word` 抛 “bits outside the four directions”
+    并 `MPI_Abort(2)`。已统一改为 `_SET_PTRS_SIZE_`(101)。
+  - **`kupl_multigrid.py` 的 `comm.bcast` 缩进 bug（已修）**：gauge digest
+    的 broadcast 在 `if rank == 0` 内，rank>0 抛 `requires a gauge SHA256`、
+    rank 0 阻塞在集合通信——早期 2-rank “超时 13 分钟”的真因。
+    驱动现在无条件把 `KUPL_BOUNDARY_PHASE` 设为 args 对应的 ±1，避免
+    stale env 与缓存身份/residual 口径不一致。
+
+详细记录：logs/v20261206180659.txt

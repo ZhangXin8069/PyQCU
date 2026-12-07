@@ -1728,3 +1728,84 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: sdist 1,199,775 B sha256 69d244ad 上传 PyPI 成功；发布门 13/13；main 与 dev149/test48 同步双远端，三端 commit 6c3cda36 一致
 - 验证: path, size, required sections, conflict markers
 - 批次状态: released
+
+## mg-native-phase-20261206 - general - 2026-12-06 18:06:59 +0800
+- 主任务: 三端 QCU 的 MG 粗空间构建器支持四方向边界相位（原生 C++ 实现，不使用 torch 回退）
+- 日志文件: logs/v20261206180659.txt
+- 文件大小: 10244 bytes
+- 触发原因: 阶段成果
+- 关键内容: CUDA 窗口扩全跨度+原点锚定+HopPhase 内核，粗算子 vs 精确 P^H S P 8e-16；8^3x16/16^3x32 c128+stout+t 反周期 MG 全 PASS，native/torch 解一致 1.3e-9；KUPL 1/2/4-rank 反周期完整链路全 PASS（6.8292/6.8314/6.8307e-7，分区解 rel≈1.02e-7）；分布式 builder 补边界 link 取负；澄清 max-iter 耦合、修复 100 槽 set_ptrs 越界与 bcast 缩进
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## mg-handover-20261206 - handover - 2026-12-06 03:00:00 +0800
+- 主任务: MG 交接任务书（2×3 消融、CA-GCR、null-vector、三端重命名、多 rank 缺陷清单），并含 2026-12-06 18:xx 原生反周期 MG builder 交付追加
+- 日志文件: logs/v20261206030000.txt
+- 文件大小: 36101 bytes
+- 触发原因: 阶段成果
+- 关键内容: 2×3 消融与 CA-GCR 结论、null-vector 调参、三端 GCR→FGMRES 重命名、CUDA 原生 builder；追加 CUDA/KUPL 原生反周期构建（CUDA 粗算子 8e-16 精确、KUPL 2-rank 分布式 stencil 与 1-rank 逐位一致）、KUPL 多 rank null-vector 既有失败与 bcast 缩进修复
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## peramb-ne4-1632-20261206 - general - 2026-12-06 19:45:36 +0800
+- 主任务: 补齐 perambulator ne=4、[16,16,16,32] 的 qcu 1/2/4 rank 矩阵（任务书 logs/v20261204194627.txt 方案 A）
+- 日志文件: logs/v20261206194536.txt
+- 文件大小: 6697 bytes
+- 触发原因: 阶段成果
+- 关键内容: ne=4 16^3x32 qcu 1/2/4 rank 全 PASS（9.753e-9、306 it），与同配置 QUDA 的 P 相对差三档均 3.878e-10，rank 一致性 2.3e-15~3.1e-15；新增 perambulator_case.py --eigen-range（本批未动用）；主检出既有 4-rank 与 8^3x16 2-rank 数据一并复核
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## mg-default-vs-quda-20261206 - general - 2026-12-06 20:09:47 +0800
+- 主任务: QCU-MG 默认配置（outer=ca-gcr）vs QUDA MG 的同 gauge/source 新鲜性能对照
+- 日志文件: logs/v20261206200947.txt
+- 文件大小: 5090 bytes
+- 触发原因: 阶段成果
+- 关键内容: 同一 LIME 子体积 gauge/source、c64、8^3x16、tol 1e-6：QCU 默认 MG 6 it / 0.080248 s，QUDA MG 2 it / 0.029369 s；墙钟 2.73x、迭代 3x、单迭代 QCU 快 9%；纠正旧 28-vs-93 非同 gauge 口径；修复 QUDA c64 host dtype 缺陷
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## mg-prod-1632-20261206 - general - 2026-12-06 20:43:08 +0800
+- 主任务: 生产场景（16^3x32 真实 LIME 子体积 + stout + t 反周期 + c64）MG 对照；修复 c64 单 rank 融合 Clover 路径丢失边界相位
+- 日志文件: logs/v20261206204308.txt
+- 文件大小: 8036 bytes
+- 触发原因: 阶段成果
+- 关键内容: 根因 run_eo_clover 等四处无条件 HopPhase=false（影响公共 Clover dslash、求解器与 null-vector 构建）；已按 hop 符号分派并重建 DCU 库（34/34、sha 0ef08a5c）；修复后生产对照 QCU 默认 MG 13 blocks=52 GCR 方向/3.107 s/6.49e-7 vs QUDA 15 次 CG/0.853 s/5.64e-7：每方向 QCU 仅慢约 5%，墙钟慢 3.64x 来自 3.47x 更多方向；QCU MG 相对自身 fine-only（256 方向/0.605 s）方向减少 4.9x、墙钟慢 5.14x；驱动 iterations 字段对 CA-GCR 是 block+1，须按 C++ 日志换算
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## mg-vcycle-perf-20261206 - general - 2026-12-06 21:13:22 +0800
+- 主任务: 排查 CUDA Legacy-MG 的 V-cycle 性能缺陷（生产输入 16^3x32、c64、t 反周期）
+- 日志文件: logs/v20261206211322.txt
+- 文件大小: 14617 bytes
+- 触发原因: 阶段成果
+- 关键内容: 生产档 V-cycle 88% 时间在融合粗层求解（52.4 ms/次，默认 cap200/tol1e-2 约 18 次迭代）；cap5 使粗层 12.1 ms、墙钟 3.104→1.226 s（-60%）、残差不变；tol 1e-4/1e-6 分别 6.2/48.6 s；粗层每次从零起算无 warm start；建议生产 --coarse-max-iter 5，knee 与 A-L 全部 PASS
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## code-review-fixes-20261206 - general - 2026-12-06 21:32:31 +0800
+- 主任务: 三个只读审查子代理（CUDA MG / KUPL / Python 驱动）结果的处理与修复
+- 日志文件: logs/v20261206213231.txt
+- 文件大小: 6926 bytes
+- 触发原因: 阶段成果
+- 关键内容: 修复 c64 融合 Clover 相位、NaN 钳位（4 处 + FGMRES 守卫）、cache t_boundary 漏比较、convergence_status dtype、100 槽 set_ptrs、KUPL ABI 长度校验、CUDA API 41 项同步；记录未修高危项（KUPL 分布式 halo、CA-GCR 全算符门、null-builder 重试等）；perambulator t=-1 怀疑经 3.915e-10 实测排除；NaN 修复回归三档逐项一致
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+
+## next-batch-taskbook-20261207 - taskbook - 2026-12-07 01:09:48 +0800
+- 主任务: QCU 三端补全与 qcu↔quda 解向量一致性攻坚；MG 构建/粗层加速；四方向边界相位与 stout 生产链
+- 日志文件: logs/v20261207.txt
+- 文件大小: 16554 bytes
+- 触发原因: 任务书
+- 关键内容: 取代 2026-12-04 任务书；记录多 rank 设备绑定/LIME 生产链/独立残差修复；L24×64 2 rank 上 QCU BiCGStab 19 it/3.54e-7、QUDA 16 it、QCU qcu-mg CA-GCR 36/32 方向与 QUDA MG 4 it；每方向 77.3 vs 64.8 ms，方向数 32 vs 4 是主因；stencil batch 32 实测 -21% 且资产逐位一致；QCU vs QUDA 解向量 0.731 为硬性阻塞；四方向相位已贯通，stout 生产链与 4 rank 未完成
+- 验证: path, size, required sections, conflict markers
+- 批次状态: planned
+
+## multirank-mg-peramb-boundary-20261207 - results - 2026-12-07 09:45:22 +0800
+- 主任务: 多 rank CUDA MG 真实组态对照与 perambulator 反周期 Clover 边界修复
+- 日志文件: logs/v20261207094522.txt
+- 文件大小: 10438 bytes
+- 触发原因: 阶段成果
+- 关键内容: 定位多 rank VMFault 根因为进程-设备绑定并加硬校验；修 worker LIME+HDF5 source 的 _drop_file_cache、分布式 builder 的 LIME SHA 断言、DTK cudaFreeAsync→同步释放；L24×64 t=-1 2 rank 独立真残差 2.71e-7、MG 5.26e-7，4 rank 6.59e-7/5.11e-7，4-rank vs 2-rank 解 5.47e-7，vs QUDA MG 9.95e-7；perambulator Clover 改为周期 U+dslash boundary_phase，P 由历史 8.58e-3 闭合到 1.19e-9（1/2/4 rank 一致，P 均为 1.192e-9，rank 间 ≤8.7e-16；多 rank 需 PYQCU_PROCESS_GRID 与 --grid 匹配）；记录并发会话相位矩阵/两层级调优结果与全部作业资源；四方向相位 t 已闭环，空间 x/y/z 因 QUDA twist 的 parity 表示未对齐仍差 0.204（matvec 0.173，差异只在边界三面），PHASE-1 空间部分保持未闭合
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

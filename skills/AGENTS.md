@@ -24,7 +24,7 @@ PyQCU 项目专用技能库：每个技能一个子目录，内含 `SKILL.md`（
   工作流，不使用“完整生成 skill”一类实现摘要。
 - **篇幅契约**：`SKILL.md` 保持可扫描；达到 500 行前拆分到 `references/`。
   `AGENTS.md` 只做目录导航和硬边界，不复制 SKILL 正文。
-- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 40/40），
+- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 43/43），
   避免表格与实际脱节。
 - **命名约定（硬性）**：自用技能目录一律 `pyqcu-` 前缀（2026-10-15 全量改名完成），
   frontmatter `name` 必须与目录名逐字符一致。
@@ -56,7 +56,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`
 持久路径，不写未验证内容。
 
-## 技能表（42/42）
+## 技能表（43/43）
 
 按域分组；每行用途是领域摘要，实际触发条件以各技能 frontmatter `description` 为准。2026-10-15 全量加 `pyqcu-`
 前缀，`cann.v2`/`cuda.v2`/`dtk`/`maca` 四个占位技能合并为 `pyqcu-cpp-containers`。
@@ -111,6 +111,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | 技能 | 用途 |
 |---|---|
 | `pyqcu-benchmark` | PyQCU 性能基准与 dev87 Strict MultiGrid/QUDA 公平计时、显存证据协议；含 profiler/解析/STREAM/solve 四级带宽口径、启动摊销、`hdf5_mpio_read=false` 与"不重测/超时只留 partial 输出"判据。 |
+| `pyqcu-agent` | 子代理/模型调用的回退规则：模型名请求失败先重试一次，再换可用别名（本环境实测 `deepseek-flash` → `deepseek-v4.1-flash`），记录证据且不降低验收/资源纪律。 |
 | `pyqcu-logs-debug` | logs/debug：逐轮调试/修复日志（fix-log*.md），完成后升级为 logs/fix-report-*.md；含失败定位法（traceback 分类 source/gauge、逐位对照实验、资产身份与备份核对、台账审计脚本组）。 |
 | `pyqcu-logs-results` | logs/results：最终/剩余修复报告（权威记录）；含结论作废口径（机制+替代口径）、本次矩阵作废项与引用禁令、严重度清单交付规范。 |
 

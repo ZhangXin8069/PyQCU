@@ -996,3 +996,44 @@ V4 的 `reference` 独立重算与 `info["true_residuals"]` 逐位相同（同�
 8. **没有原生后端的实测**：`backend="cuda"`/`"kupl"` 代码路径复用
    `laplacian_matvec`（那部分已在 `test_laplacian_adapter.py` V1–V7 验证参考路径），
    但**本机无 GPU/NPU**，`laplacian_eigenpairs` 在这两个后端上**未真实运行过**。
+
+### 2026-12-07 Laplacian 本征对：三端与 2 rank（新增分布式驱动）
+
+`pyqcu/torch/solver/_laplacian_eigen_mpi.py`：面向**域分解**原生算符的
+Lanczos（全程 MPI 全局内积、全重正交、`numpy.linalg.eigh` 提取 Ritz 对）。
+**不要**用 `_laplacian_eigen` 在多 rank 上跑原生后端：它的 replicated 模式
+要求每 rank 持整格副本，且 `tr_lanczos` 的本地 H + 全局 beta 在域分解下
+不成比例（模块自身会拒绝）。
+
+实测（8³、U=I、周期、c128，解析 λ = 0×3 + 4sin²(π/8)=0.58578643762690）：
+- 1 rank：Torch/KUPL/CUDA 全部 PASS（参考算符残差 ≤2e-12，正交性 ≤4.4e-16，
+  KUPL↔CUDA 谱一致 8.5e-15）。
+- 2 rank（grid 2,1,1,1）：KUPL PASS（残差 6.6e-15，`ncv=120`）；
+  Torch reference（replicated）PASS（9.1e-13）；CUDA PASS（残差 5.7e-15，
+  正交性 2.9e-15）——依赖 `applyLaplacianQcu` 的 staging 修复（默认开启，
+  见 pyqcu-cpp-qcu 技能）。
+
+入口：`pyqcu/testing/python/conftest.laplacian_eigen_native.py`（1 rank）、
+`conftest.laplacian_eigen_mpi.py`（2 rank 分布式）。
+
+### 2026-12-07 MRHS 矩阵（Torch 驱动 + 原生 fail-closed）
+
+`pyqcu/solver/_mrhs.py` 的能力矩阵（`mrhs_backend_matrix()`）：torch 支持
+batch matvec / 块 Krylov / per-RHS locking / parity；cuda/kupl 全 False 且
+`solve_mrhs` 在触碰算子前抛 `MRHSNotSupportedError`——**不得**改成静默循环
+单源求解。
+
+实测（移项自由 Laplacian `A=I+L`、8³、全局真残差判据）：
+- 1 rank c64 B=2：diagonal 13 次、block 20 次；c128 B=4：diagonal 19 次、
+  block 89 次，全部在 `max(rtol‖b_i‖, atol)` 内。
+- 2 rank（grid 2,1,1,1、域分解 CUDA Laplacian 作批量算子、块内积全局
+  Allreduce）：c128 B=4 diagonal 19 次、残差 1.0–2.2e-9 PASS。
+- 精度地板：c64 用 `rtol 1e-5`（1e-8 时参考 BiCGStab 也停在 ~3e-5），
+  c128 用 `rtol 1e-10`。
+- 入口：`pyqcu/testing/python/conftest.mrhs_matrix.py`。
+
+奇偶路径（`parity_preconditioned=True`，Wilson-Clover Schur 补，4³×8、
+B=2、kappa=0.1）：c64 8 次 / 真残差 1.2–1.7e-4（容差 7.9e-4）、c128 10 次 /
+4.7–4.9e-7（容差 7.9e-7），facade 的完整算符残差与独立重算逐位一致；
+`joint + parity` 按契约抛 `MRHSNotSupportedError`。入口
+`pyqcu/testing/python/conftest.mrhs_parity.py`。

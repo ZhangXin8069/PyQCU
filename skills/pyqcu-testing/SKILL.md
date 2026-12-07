@@ -746,8 +746,14 @@ data/tmp/venv-release/bin/python -m pyqcu.test --quick --backend cpu \
 9.9e-9 / 3.7e-9。单 RHS 对照（全 4D 源与 t=0 单切片源）QUDA 解在 torch
 clover 算符下残差 2.98e-11 / 2.07e-11；`invert` 与 `invertMultiSrc` 逐位一致；
 `B=4` 与 `B=1` 的 `solve_mrhs` 差 ≤1.7e-14；两侧 4×4 源逐位相同。
-**剩余**：P 仍差 0.75%（Tr_s），完整 4D 解的离线 S 组合差 0.25，尚未定位
-（下一步查 `solution_stack` 的 S 组合与 t 切片）。
+**已定位并修复（2026-12-07）**：0.75% 的 P 差异来自 `perambulator_case.py`
+的 t 边界处理——旧代码在 `make_clover` 之前把 U 的最后一个 t link 乘 −1，
+且在每个 rank 上翻本地最后一个 t link。PyQUDA 的 `loadCloverQuda` 强制
+`QUDA_PERIODIC_T`（`pyquda/dirac/general.py:601`），Clover 必须用周期规范场，
+反周期只进 dslash。改为保持 U 周期，并把 `boundary_phase=(1,1,1,-1)` 传给
+`dslash.operator`。复核（作业 75172860，8³×16、ne=1、源 t=0、c128、t=−1）：
+P 逐点 1.192e-9、Tr_s 1.330e-9、‖P‖ 比 1.000000000、奇异值谱 5.264e-10、
+diag 2.534e-11；排序本征谱 1.9e-2 是非正规矩阵本征值的条件数放大。
 
 ## 2026-12-04 AC9R 上跑 `--quick` 必须用 HIP venv
 

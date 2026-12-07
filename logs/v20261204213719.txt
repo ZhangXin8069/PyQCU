@@ -767,6 +767,110 @@ if (corrections_enabled && mg_calib_done
 - 粗层/局部窗口的 wrap **不是全局 wrap**，必须保持周期；只有 fine 层感知
   t 反周期。这一点要在实现里写清楚，否则会算错算符。
 
+## 0.7 本批次追加任务（2026-12-07）：qcu-mg 构建加速与可落地优化
+
+### 0.7.1 实测基线（L24×64 真实 LIME cfg_9950、c64、t=−1、2 rank、grid 1×2×1×1、mass −0.277、csw 1.160920226、随机源 seed 42、atol 1e-6）
+
+| 配置 | 迭代/方向 | 独立真残差 | 墙钟 |
+|---|---:|---:|---:|
+| QCU 专用 `applyCloverBistabCgQcu`（`mpi/qcu_bistabcg.py`） | 19 | 3.54e-7 | 0.178 s |
+| QUDA BiCGStab（同 LIME/source） | 16 | 9.61e-7（QUDA true_res） | 0.177 s |
+| QCU qcu-mg levels=1，`--outer ca-gcr` | 36 | 3.37e-7 | 0.451 s |
+| QCU qcu-mg levels=2（E=12，mg 2⁴，restart 5） | 32 | 5.42e-7 | 2.475 s |
+| QUDA MG（nvec=6 = 12 粗自由度，与 E=12 对齐） | 4 | 5.01e-7（QUDA true_res） | 0.259 s |
+
+- 每方向成本：QCU 带 V-cycle 77.3 ms vs QUDA MG 64.8 ms（同量级）；fine-only
+  12.5 ms vs QUDA BiCGStab 11.1 ms。**总差距主要来自方向数 32 vs 4（约 8×），
+  不是粗层内核慢一个数量级。**
+- V-cycle 内部（原生 profile，同格点）：粗层求解 ~52 ms、粗层 dslash ~14 ms、
+  restrict/prolong/平滑 ~10 ms；粗层求解占约 2/3。
+- 多 rank 下 `v_cycle` 的融合 cooperative 粗层 kernel 被 `!mg_multi` 条件禁用，
+  退化为每 V-cycle 从零起算的 BiCGStab：8 次粗迭代 × 32 次 V-cycle =
+  256 次带 MPI 全局归约的粗迭代。
+- 冷构建：setup **297 s**（stencil 241 s/rank、资产 MPI 写出 40.5 s、
+  null 向量 5.8 s、LIME 读取 3.5 s），cache 1.56 GB；热运行只做 identity 校验
+  与 slab 读取。
+- 本次 L24 对照 **没有 stout smear**：生产 MPI 链（`solve_case.py`/`worker.py`/
+  `build_full_mg_cache.py`）目前没有 stout 选项；两边都是原始 LIME。
+  QCU 专用 benchmark 有 `--stout-nstep`，QUDA benchmark 有 `--stout-steps`，
+  但生产链缺失，属未完成项。
+
+### 0.7.2 MG 构建加速（G 系列）
+
+- [x] **G1 · native stencil batch**：`applyMultigridBuildStencilLocalQcu` 的
+      `batch_size` 原默认 4（kernel 允许 ≤64）。作业 75089667 实测同一 L24 cache：
+      batch 4 → 16 → 32 的 stencil 为 **240.8 → 198.4 → 190.0 s**，setup 为
+      297.3 → 257.7 → 251.5 s，**四份 asset SHA256 与 batch=4 逐位一致**；
+      `--batch-size`/`--build-batch-size` 生产默认已改为 **32**（stencil −21%）。
+      注意收益来自摊薄 kernel 启动/小批开销，剩余 ~190 s 仍是窗口探针计算量。
+- [ ] **G2 · patch 冗余与 rank 数**：2 rank 的 stencil patch 为 coarse
+      (12,10,12,16)=23,040 点；4 rank 构建测量每 rank 的 patch/墙钟，决定
+      "缓存一次、多 rank 复用"还是"按 rank 数选择性重建"。窗口 W=8 是当前
+      kernel 的硬下界（`required_window = 3*block+2`）；任何 W 改动必须先过
+      full-grid Galerkin 验证，不得直接放宽 kernel 守卫。
+- [ ] **G3 · 资产写出**：1.56 GB 用 40.5 s。检查单句柄 mpio、chunk 与
+      并行写路径；报告必须分开 cold setup 与 warm load。
+- [ ] **G4 · 冷/热口径**：所有 MG 报告同时给出 cold setup、cache 命中情形与
+      identity（含四方向 `boundary_phase`、stout 参数）。
+
+### 0.7.3 可落地优化（O 系列，按收益排序）
+
+- [ ] **O1 · null-vector 质量**：当前 `nv_iters=1`、`nv_tol=1e-2`。做
+      nv_iters 2/3 × nv_tol 1e-3/1e-4 的消融，判据是 **外层方向数从 32 下降**
+      （目标接近 QUDA 的 4），同时记录 V-cycle 成本；不得只看单步耗时。
+- [ ] **O2 · 多 rank 粗层融合**：为 `mg_multi` 实现"每 rank 局部融合 +
+      每粗迭代一次全局归约"的粗层求解，或为多 rank 打开 CUDA graph 段回放；
+      验收：粗层求解 ms 与总方向数、真残差均不回退。
+- [ ] **O3 · 粗层 cap**：生产默认显式 `--coarse-max-iter 5`（8³ 实测粗层
+      52→12 ms、总墙钟 −60%）；报告给出 `coarse_iters`、`coarse_solve` ms。
+- [ ] **O4 · 外层/平滑消融**：CA-GCR vs FGMRES vs BiCGStab × MR/CG/Chebyshev，
+      判据是"方向数 × 单方向成本"，禁止把迭代数与单步耗时混为单一加速比。
+- [ ] **O5 · 测量口径**：报告必须写明 CA-GCR 的"方向数 = block 数 × 4"、
+      V-cycle 次数、粗层迭代数、真残差来源（独立分布式 NumPy，含 halo 与
+      四方向相位）、硬件/库 SHA256；点源与随机源不可混比。
+- [ ] **S1 · stout 生产链（缺口）**：给 `solve_case.py`/`worker.py`/
+      `build_full_mg_cache.py`/`_distributed_mg_cache.py` 增加
+      `--stout-nstep/--stout-rho/--stout-dir-ignore`，在 Clover 构造前做
+      `support_parallel=True` 的 stout，并把 (nstep, rho, dir_ignore,
+      convention) 写进 coarse-cache identity；QUDA 侧已有同名选项，必须
+      同 gauge 同参数对照，报告中明确 "smeared/unsmeared"。
+
+### 0.7.4 QCU 与 QUDA 解向量必须对应（硬性验收，2026-12-07）
+
+- **判据**：同一 gauge（LIME SHA256）、同一 source（文件 SHA256）、同
+  mass/csw、同一四方向 `boundary_phase`、同 atol 下：
+  `||x_qcu - x_quda|| / ||x_quda|| <= 1e-4`（c64；目标 1e-5），且两份解在
+  **同一个独立算符**（PyQCU Torch Wilson-Clover，含四方向相位）下的真残差
+  都 <= acceptance。报告必须同时给出两份解的 norm、逐点相对差、各自独立
+  真残差与所用相位；**不得只报 norm，也不得用"各自残差都小"替代解向量对照**。
+- 不同外层/预条件造成的解差只允许在 solver tolerance 量级；若解差远大于
+  tolerance，必须按算符/布局/规范约定不一致处理，不得结案。
+- **当前状态（2026-12-07，L24×64、2 rank、t=−1）**：
+  - QCU qcu-mg CA-GCR 解：独立 Torch 真残差 **5.50e-7** ✓
+  - QUDA BiCGStab 与 QUDA MG 解彼此 rel **1.75e-6** ✓（QUDA 内部自洽）
+  - QCU 解 vs QUDA 解 rel **0.731** ✗ → 未通过
+  - 已排除：LIME gauge 读取（两个 reader 逐位相同）、t 相位（两边均
+    antiperiodic，QUDA 报告已记录 `boundary_phase=[1,1,1,-1]`）、源文件字节
+    一致。
+  - 待查：clover 项约定（csw 符号/场强归一化/γ 基）、spin/color 重排、RHS
+    布局、QUDA `loadGauge` 的边界处理；需要时用最小 8³ 系统做 D 矩阵元素
+    对拍（同一随机向量的 matvec 输出逐点比较）。
+- 每次跨端对照必须附独立复算脚本的输出（同
+  `data/tmp/check_solution_residual.py` 的方式），并把上述字段写进报告。
+
+### 0.7.5 已完成的相位接口更正（2026-12-07）
+
+- 所有 qcu-mg Python 入口默认 `--outer ca-gcr`：`worker.py`/`solve_case.py`
+  显式写 `_MG_USE_OUTER_MODE_=_MG_MODE_CA_GCR_`；levels=1 即纯 fine CA-GCR。
+  C++ 模式 0 的 legacy 内嵌 BiCGStab 仅为直接 ABI 调用的历史兼容，不是
+  qcu-mg 默认。
+- 生产链统一 `--boundary-phase PX PY PZ PT`（x,y,z,t），`--t-boundary` 仅为
+  QUDA 风格别名；coarse-cache identity 已改为完整四元组。
+- 专用 `mpi/qcu_bistabcg.py` 的独立真残差已从"gather + Torch give_wilson"
+  改为显式 coordinate/grid 的分布式 NumPy 路径；原实现用
+  `tools.give_grid_size()` 判断边界片，与 `--grid` 不一致时会漏掉相位符号
+  （8³ 2 rank 假 FAIL 0.149，1 rank PASS 1.03e-6）。
+
 ## 1b. 发布门工具自装（2026-12-05）
 
 `~/miniforge3` 缺 `twine`/`sphinx` 时**直接装**，不要报"缺装"就跳过：
@@ -833,6 +937,10 @@ echo "rc=$?"
       目标是 QUDA 的量级（同工况 28 it vs 我们 72）。未达成前不得宣称 MG 可用。
 - [ ] MG：L24x64 上给出 fine-only vs MG 的完整对照表（**允许且必须包含 MG 更慢的
       结果**）；三端分开报，不合并成单一加速比。
+- [ ] **跨端解向量一致性（硬性，用户明确要求）**：同一 gauge/source/mass/csw/
+      boundary_phase 下 `||x_qcu - x_quda|| / ||x_quda|| <= 1e-4`（目标 1e-5，
+      c64），且两份解在同一独立算符下的真残差均达标；报告含两份解 norm、逐点
+      相对差、独立残差与相位。当前 L24 2 rank 为 0.731，未通过，不得标记完成。
 - [ ] `release_check --offline` 13/13（或明确记录剩余项的根因）。
 - [ ] 所有作业结束后 `squeue -u $USER` 为空，报告含作业数/核数/Elapsed。
 
