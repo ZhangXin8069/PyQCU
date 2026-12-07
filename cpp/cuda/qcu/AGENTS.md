@@ -28,7 +28,10 @@ nvcc-compatible compiler，使用 `CMakeLists-dcu.txt`，不得调用 NVIDIA 专
 
 ## 参数协议
 
-- `params` (int32[58])：格点维度、网格大小、数据类型、迭代次数、计划选择、MG 层级配置、`_MG_USE_INIT_GUESS_`(57, x0 热启动)
+- `params` (int32[58])：格点维度、网格大小、数据类型、迭代次数、计划选择、MG 层级配置、`_MG_USE_INIT_GUESS_`(57, x0 热启动；
+  2026-12-07 起 `run_ca_gcr`、BiStabCG 与生产默认 `run_gcr` 都读取；
+  `levels[0].x` 别名 `fermion_out` 奇半，`LegacyMultigrid.setup()` 强制
+  `_SET_PLAN_=1`，`applyInit/End` 只接受普通槽 [0,30))
 - `_MG_USE_OUTER_MODE_`(54) 是**外层 Krylov 的模式位掩码**，保持 0/1 兼容：
   `_MG_MODE_FGMRES_`(1) 选 `run_gcr()`——那其实是 FGMRES(10)+Givens QR，名字是历史
   误称；`_MG_MODE_CA_GCR_`(8) 选 `run_ca_gcr()`（block GCR），与前者互斥；
