@@ -104,6 +104,10 @@
 
 - `--mode` 是编排层，不是第二套 runner：`solve` 的每一行必须走与单用例运行相同的
   `Test.run`/`Case.expect` 判据；不要为 full mode 复制阈值或另写 PASS/FAIL 判定。
+- `run_id` 的摘要覆盖所有影响计算的配置（含 `lattice_grid`、`device`、
+  `atol`、`max_iter`、`restart`、`mg_levels`/`mg_grid`/`mg_dof`、
+  `coarse_tol_factor`、`reference_budget`、`coarse_cache_level`）；改动这些字段
+  必须得到新 `run_id`，否则 `--resume` 会复用另一容差/预算下的 PASS。
 - `rows/<run_id>.json` 是唯一事实源；`reports/rows.csv`/`merged.json` 是派生视图，
   必须能从 rows 重建（`merge`）。`validate` 必须同时核对 rows、每行报告与 CSV。
 - `--mode list` 不写台账（行 `status` 保持 `null`）；`--mode prepare` 只创建布局、校验

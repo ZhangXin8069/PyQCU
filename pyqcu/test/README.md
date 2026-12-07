@@ -400,11 +400,11 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 | 24 | `torch/solver/laplacian-eigen` | 本征对 vs 解析谱 + 真残差 ≤ `solve` | `device_unavailable` |
 | 25 | `torch/solver/lanczos-atol` | 零模 `atol` 收敛判据与旧路径逐位一致 | `device_unavailable` |
 | 26 | `torch/solver/block-krylov` | block vs 单源残差 + `block_finite` | `device_unavailable` |
-| 27 | `quda/solve/bistabcg` | QUDA 解在 PyQCU 算符（源/解同时 S 变换）下独立残差 ≤ `solve`；`iterations > 0` | `quda_library`、`quda_device`、`mpi_single_rank` |
+| 27 | `quda/solve/bistabcg` | QUDA 解在 PyQCU 算符（源/解同时 S 变换）下独立残差 ≤ `native_solve`；`iterations > 0` | `quda_library`、`quda_device`、`mpi_single_rank` |
 | 28 | `quda/dslash/wilson` | QUDA bare hopping 在 S 基下 vs PyQCU 参考；`scale_error ≤ 1e-3` | `quda_library`、`quda_device`、`mpi_single_rank` |
 
 相对容差按 dtype 固定：`c64` 为 `compare` `1e-5`、`solve` `1e-3`、`native_solve`
-`2e-4`、`gamma` `1e-6`；`c128` 为 `1e-10`/`1e-6`/`1e-8`/`1e-12`。`--atol` 只能覆盖
+`2e-4`、`gamma` `1e-6`；`c128` 为 `1e-10`/`1e-6`/`5e-8`/`1e-12`。`--atol` 只能覆盖
 `compare`，不能放宽残差门。
 
 > CUDA 的正式 tier-0 只保留 smoke、Wilson dslash、BiCGStab 三个已实现路径；

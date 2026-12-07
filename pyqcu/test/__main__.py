@@ -328,7 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
              "2x2x2x4, 32 ranks / 2 nodes): BiCGStab c64+c128, Legacy-MG "
              "c64+c128 (UNVERIFIED at 32 ranks), input/IO + independent "
              "residual; no Strict-MG and no CG (the L48 CG group is retired). "
-             "Tier 1, so --quick still selects only the 26 tier-0 cases; "
+             "Tier 1, so --quick still selects only the 28 tier-0 cases; "
              "needs a full mode (--mode list is enough) or --list")
     parser.add_argument(
         "--only", nargs="+", action="extend", default=None, metavar="TAG",
@@ -1094,6 +1094,11 @@ def _resolve_config(args: argparse.Namespace) -> _Config:
             # below, after this construction.  An unset flag stays ``None`` so
             # the native runner keeps its own per-kind default.
             atol=_float_flag(args.atol, "--atol", minimum=0.0, exclusive=True),
+            # Native rows must see the same Krylov budget and device index as
+            # the built-in runner; without these two fields they ran the
+            # runner default 4000 / device 0 while the row recorded the flag.
+            max_iter=_int_flag(args.max_iter, "--max-iter"),
+            device_id=_int_flag(args.device_id, "--device-id", minimum=0),
             tier=(FULL_MODE_TIER if tier is None else int(tier)),
             repeat=int(repeat),
             warmup=int(warmup),

@@ -637,8 +637,10 @@ def check_py310_syntax(
                 tree = ast.parse(text, filename=str(path),
                                  feature_version=PY310_TARGET)
             except SyntaxError as error:
-                problems.append(f"{path.name}:{error.lineno}: {error.msg} "
-                                "(rejected by the Python 3.10 grammar)")
+                problems.append(
+                    f"{path.name}:{error.lineno}: {error.msg} "
+                    "(rejected by the Python 3.10 grammar; the construct "
+                    "requires Python 3.11+)")
         if tree is None:
             try:
                 tree = ast.parse(text, filename=str(path))

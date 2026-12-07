@@ -241,16 +241,15 @@ DEFAULT_SOLVER = "all"
 #: pattern - that group is retired (see :mod:`pyqcu.test.l48`).
 SOLVER_TAG_FILTERS: dict[str, tuple[str, ...]] = {
     "all": (),
-    # ``solve/cg`` is a *Schur* case whose Krylov implementation follows
-    # ``--solver`` (``bicgstab`` -> ``bistabcg``, ``cg`` -> ``cacg``, plus
-    # ``fgmres``/``mr``), so it belongs to every Krylov filter rather than to
-    # ``cg`` alone.  Leaving it out of ``bicgstab`` made the only Schur
-    # BiCGStab path in the port unreachable: ``--solver bicgstab`` selected
-    # nothing and the run reported ``rows=0``.
-    "bicgstab": ("solve/bistabcg", "solve/cg", "l48/bicgstab"),
+    # ``solve/cg`` is the CG runner: it rejects any solver other than ``cg``
+    # (``_require_operator(expected_solver="cg")``), so a filter must not
+    # select it for a different solver -- that produced a guaranteed ERROR row
+    # (observed with ``--solver bicgstab``).  The port has no fgmres/mr case;
+    # ``solve/__none__`` matches nothing so the dslash/ABI rows still run.
+    "bicgstab": ("solve/bistabcg", "l48/bicgstab"),
     "cg": ("solve/cg",),
-    "fgmres": ("solve/cg",),
-    "mr": ("solve/cg",),
+    "fgmres": ("solve/__none__",),
+    "mr": ("solve/__none__",),
     "multigrid": ("mg/", "l48/legacy-mg"),
     "mg": ("mg/", "l48/legacy-mg"),
 }

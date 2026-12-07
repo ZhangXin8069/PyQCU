@@ -730,6 +730,20 @@ def _native_failure(observations: dict[str, Any], started: float, *,
     # that is the 9ed2a6b8 mistake that silently dropped ``restart``.
     if settings.get("atol") is not None:
         kwargs["atol"] = settings["atol"]
+    # A non-default ``--seed`` must control the generated inputs too.  Native
+    # keeps distinct builder defaults (gauge 42, source 7); passing only
+    # ``seed`` left both fixed, so two different --seed values produced the
+    # same fields while the ledger recorded different seeds.
+    if int(observations["seed"]) != int(policy.DEFAULT_SEED):
+        kwargs["gauge_seed"] = int(observations["seed"])
+        kwargs["source_seed"] = int(observations["seed"])
+    # The native Krylov budget and device index are run-level flags; without
+    # these two the ``--native`` rows ran native.DEFAULT_MAX_ITER / device 0
+    # while the ledger recorded the requested values.
+    if kind in ("solve", "mg") and settings.get("max_iter") is not None:
+        kwargs["max_iter"] = settings["max_iter"]
+    if settings.get("device_id") is not None:
+        kwargs["device_id"] = settings["device_id"]
     # ``reference_budget`` is the per-rank workspace budget of the independent
     # residual, planned *before* the native call
     # (``native._preflight_reference``): a reference that does not fit skips the

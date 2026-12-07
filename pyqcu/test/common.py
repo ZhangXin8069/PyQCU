@@ -2479,9 +2479,11 @@ MODE_HOOKS: dict[str, tuple[str, ...]] = {
 #: appended as a suffix (not hashed) to keep cold/warm or before/after runs of
 #: the same configuration apart, exactly like the informal driver.
 ROW_DIGEST_FIELDS: tuple[str, ...] = (
-    "tag", "lattice", "dtype", "seed", "solver", "dslash", "mass", "kappa",
-    "csw", "ranks", "threads", "shm", "shared", "gauge", "source",
-    "gauge_file", "source_file", "combination")
+    "tag", "lattice", "lattice_grid", "dtype", "seed", "solver", "dslash",
+    "mass", "kappa", "csw", "ranks", "threads", "shm", "shared", "gauge",
+    "source", "gauge_file", "source_file", "combination", "device",
+    "device_id", "atol", "max_iter", "restart", "mg_levels", "mg_grid",
+    "mg_dof", "coarse_tol_factor", "reference_budget", "coarse_cache_level")
 
 #: Column order of the row ledger CSV.  A closed vocabulary: a row key outside
 #: it stays in ``rows/<run_id>.json`` only, so the CSV never grows silently.
@@ -2638,6 +2640,13 @@ class FullModeOptions:
     #: dropped ``--atol`` and two runs that looked matched solved to a decade
     #: apart (2026-11-24, rows 2245167 vs 2245127).
     atol: float | None = None
+    #: ``--max-iter``: the native Krylov budget of a solve/MG row.  Without
+    #: this field the flag reached the built-in runner but never a
+    #: ``--native`` row, which silently ran the runner default (4000).
+    max_iter: int | None = None
+    #: ``--device-id``: the accelerator index a native row must probe/use.
+    #: It was in ``Options`` only, so ``--native`` rows ignored it.
+    device_id: int | None = None
     #: ``--reference-budget`` in bytes (``None`` = the native default).  A
     #: *run* option: ``driver.run_row`` receives ``as_dict()`` and hands it to
     #: ``native.run_case``, which plans the independent residual against it.
@@ -2725,6 +2734,8 @@ class FullModeOptions:
             "coarse_cache_level": list(self.coarse_cache_level),
             "coarse_tol_factor": self.coarse_tol_factor,
             "atol": self.atol,
+            "max_iter": self.max_iter,
+            "device_id": self.device_id,
             "reference_budget": self.reference_budget,
             "allow_all_skipped": self.allow_all_skipped,
             "fail_fast": self.fail_fast,
@@ -2793,6 +2804,22 @@ def build_rows(test: "Test", options: FullModeOptions, *,
             "mass": test.mass,
             "kappa": test.kappa,
             "csw": float(test.csw),
+            # Full-mode knobs that change what the row computes.  They belong
+            # in the row (and therefore in its digest): otherwise --resume
+            # reuses a PASS written with another tolerance/budget, and a
+            # re-run with a different value silently keeps the old verdict.
+            "device_id": options.device_id,
+            "atol": options.atol,
+            "max_iter": options.max_iter,
+            "restart": options.restart,
+            "mg_levels": options.mg_levels,
+            "mg_grid": (None if options.mg_grid is None
+                        else [int(value) for value in options.mg_grid]),
+            "mg_dof": (None if options.mg_dof is None
+                       else [int(value) for value in options.mg_dof]),
+            "coarse_tol_factor": options.coarse_tol_factor,
+            "reference_budget": options.reference_budget,
+            "coarse_cache_level": list(options.coarse_cache_level),
             "seconds": None,
             "metrics": {},
             "failed": [],

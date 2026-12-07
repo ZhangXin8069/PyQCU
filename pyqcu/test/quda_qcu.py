@@ -559,8 +559,7 @@ def _least_squares_scale(reference, quda):
 
 def _solve_tolerance(dtype: str) -> float:
     """Tier-0 solve tolerance for ``dtype`` (``policy`` owns the numbers)."""
-    gates = getattr(policy, "DTYPE_GATES", None) or {}
-    entry = gates.get(str(dtype)) or {}
+    entry = policy.DTYPE_TOLERANCES.get(str(dtype)) or {}
     value = entry.get("solve")
     return float(value) if value is not None else (
         1e-8 if str(dtype) == "c128" else 1e-4)

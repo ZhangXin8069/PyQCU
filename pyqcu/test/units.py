@@ -90,10 +90,10 @@ tag                         required observation keys
                             ``max_iter``
 ``cuda/smoke/init_end``     ``init_ok`` (bool)
 ``cuda/dslash/wilson``      ``relative_error`` (float)
-``cuda/dslash/clover``      ``relative_error`` (float)
 ``cuda/solve/bistabcg``     ``relative_residual``, ``iterations``,
                             ``max_iter``
-``cuda/solve/cg``           ``relative_residual``, ``iterations``,
+``quda/dslash/wilson``      ``relative_error`` (float)
+``quda/solve/bistabcg``     ``relative_residual``, ``iterations``,
                             ``max_iter``
 ``torch/smear/stout-dir-ignore``  ``su3``, ``default_bitwise``,
                             ``normalized_bitwise``, ``ignored_direction_dev``,
