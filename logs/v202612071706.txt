@@ -1,0 +1,66 @@
+# v202612071706 — pyqcu 0.1.25 发布记录（阶段归档）
+
+## 1. 发布内容（0.1.24 → 0.1.25）
+
+0.1.24 之后十轮复查第 1–8 轮的修复全部进入本版本：
+
+- `fix(pyqcu)`：`python -m pyqcu --json` 不再依赖 MPI 初始化
+  （`_launcher.py`/`kupl/_paths.py`、define/grid 辅助函数 guard）。
+- `fix(cuda)`：Legacy-MG warm start（`run_ca_gcr`/BiStabCG/生产默认
+  `run_gcr` 均读 slot 57；`st.x` 别名 `fermion_out`）、`setup()` 强制
+  plan=1、`applyInit/End` 仅接受普通槽 [0,30)、getter 空槽防护；
+  `MultiGpuMultigrid` 层配置/缓存 shape 校验；MG 两个入口 `except +`。
+- `fix(kupl)`：失败清理只释放本次 setup 创建的槽位、`_DATA_TYPE_` 与
+  gauge dtype 校验、outer-mode 字预校验（接受 CA-GCR，拒绝 mu_post 位）。
+- `fix(torch)`：粗 Galerkin on-site 块（`has_clover`）、`_hierarchical`
+  RLock、NPU Clover 逆走 CANN、extent-1 粗轴 fail-closed、奇数局域维度
+  守卫、`clover_ee_inv/oo_inv` 转发、adapter diagonal 形状。
+- `fix(solver)`：native 零 RHS 全局范数、预算耗尽报 `MAX_ITERATIONS`、
+  Torch Legacy `x0` 真正生效、`Multigrid.solve()` 自动 setup、分布式
+  Laplacian 绝对残差与 ncv 校验。
+- `fix(test/cache/tools)`：full-mode `run_id` 摘要与 `steps.json` 重建、
+  native `--max-iter/--device-id` 与 `--seed` 传递、solver 过滤器、
+  `lonv_l` cache 全链路、point 切片、`_io` 轴序文档、
+  `argparse.Namespace.__module__` 全局改写移除、`_env` torch 版本、
+  ABI 门单项尾参豁免、tier-0 计数 28。
+
+## 2. 版本与提交
+
+- 版本 0.1.24 → 0.1.25：`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 各 2 个断言、
+  `docs/{en,zh}/overview.md` 散文。
+- 版本提交 `22295dc3`；本发布记录另起提交。发布内容来自已提交的树。
+- KUPL soname `0.1.0` 保持不变（原生库版本，与 Python 版本解耦）。
+
+## 3. sdist 与门禁（2026-12-07 17:03–17:06 CST 实测）
+
+- sdist：`dist/pyqcu-0.1.25.tar.gz`，**1,246,046 B**，
+  sha256 `55b84f3020b5a501adfd86a61c3f61d5c9b69404ca16f250cdc9d7dbca028e54`
+- 成员核对：无 `pyqcu/testing/`、无 `.so/.o/.dylib`、KUPL/CUDA 源都在、
+  `SOURCES.txt` 无绝对 home 路径、含 `README.zh-CN.md`、`pyqcu.test`
+  24 模块随包。
+- `release_check --offline`：**13/13 PASS**（version、sdist 6 项、twine、
+  bilingual、docs examples、sphinx en/zh）。
+- `docs examples`：**30 ok / 8 skipped / 0 failed**；`pyqcu.test --check`
+  20/20；正式快速门 **28 cases / 23 pass / 5 skip / 0 fail**（clean env）。
+- 复查期 DCU 实测：cuda 冒烟 3/3（job 75187582）；MG warm start
+  1-level 9→0 V-cycles（75194094）、2-level 7→0 V-cycles（75196612）；
+  KUPL 2-rank Laplacian eigen PASS（75187731）。
+- `release_check --check-version-free`：0.1.25 上架前为 free。
+
+## 4. 上传与 PyPI 回读
+
+- `twine upload --non-interactive dist/pyqcu-0.1.25.tar.gz` 成功：
+  https://pypi.org/project/pyqcu/0.1.25/
+- PyPI JSON 回读：version=0.1.25，唯一文件 `pyqcu-0.1.25.tar.gz`，
+  packagetype=sdist，size=1,246,046，sha256 与本地逐位一致。
+
+## 5. 标签与资源策略
+
+- 标签 `stab66`（follow stab65）打在本发布记录提交上，推送 GitLab/Gitee；
+  GitHub 由 Gitee 镜像同步，按 `ls-remote` 核验四端。
+- 用户 2026-12-07 17:00 指示「适当放开当前资源限制以进行更多实测」：
+  新的项目级上限（不改变调度器硬限制）为并发作业 ≤4、单作业
+  `--ntasks ≤8`、`--cpus-per-task ≤4`、`--time ≤02:00:00`；仍需提交前
+  `squeue` 检查、结束 `scancel` 并确认队列为空；per-job max 1 DCU 与
+  `-c ≤8` 是调度器限制，保持不变。AGENTS 与 env 技能随后同步。
