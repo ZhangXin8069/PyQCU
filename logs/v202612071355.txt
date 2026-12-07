@@ -240,3 +240,89 @@
 - 结果：`LAPLACIAN_EIGEN_MPI PASS`，`status=PASS`，
   `max_residual=6.6487e-15`（参考算符独立重算）。
 - 资源：1 个作业、4 核、1 卡、14 秒；作业后 `squeue -u $USER` 为空。
+
+## 4. 复查第 5–6 轮（Torch 执行层与测试/发布工具，2026-12-07 14:0x–15:0x）
+
+### 4.1 Torch/CANN 执行层
+
+- **粗 Galerkin 的 on-site 块被静默丢弃（important，已修）**：
+  `pyqcu/torch/dslash/_operator.py` 的 Galerkin 分支把
+  `self.sitting.M` 填成 `P^H D P` 后，`sitting.matvec` 仍因
+  `has_clover=False` 直接返回 `src`；Torch Legacy-MG（无 native Clover 逆资产）
+  的粗算子因此变成 `hop + I`。修复：materialize 后置
+  `self.sitting.has_clover = True`。验证：4^3×8 细格 / 2×2×2×4 粗格，
+  `coarse.matvec(v)` vs `restrict(fine.matvec(prolong(v)))` 相对差
+  **2.85e-7**（c64）。
+- **`_hierarchical.py` 自死锁（important，已修）**：`offload_to_ram` 持有
+  非重入 `threading.Lock` 时调用 `offload_to_disk` 再次加锁；RAM 不足或
+  CPU 拷贝异常会永久挂起。改为 `threading.RLock()`。
+- **Clover 逆绕过 CANN（pre_existing，已修）**：`_clover.inverse` 改为
+  `_torch.linalg_inv`，NPU 复数逆走 CPU 兼容路径。
+- **extent-1 粗轴的双计（pre_existing，已改为 fail-closed）**：33-tensor
+  probe 的 `dims[d]==1` 分支会重复计入 on-site 自耦合；精确处理属于 Strict
+  builder，因此 `build_stencil*` 现在拒绝任何粗轴 <2 并说明原因（默认
+  `min_size=4` 不会触发）。基线 2×2×2×4 仍与 `P^H D P` 差 **3.14e-7**。
+- **奇数局域空间维度混合全局奇偶（pre_existing，已加守卫）**：
+  `hopping` 在 `support_parallel` 且 MPI size>1 时要求每个被分解轴的局域
+  范围是偶数，否则一侧的 checkerboard 在 rank 边界翻转、单层 halo 会混入
+  邻 rank 的互补全局奇偶。
+- **Clover 逆参数被 `operator` 丢弃（nit，已修）**：`operator` 现将
+  `clover_ee_inv/oo_inv` 传给 `sitting`。
+- **`TorchLinearOperator.diagonal` 两种形状（nit，已修）**：Clover 分支
+  现返回与 Wilson 分支一致的 `[12,12,X,Y,Z,T]` 块对角矩阵，供 Strict
+  平滑器 `diagonal_apply/inverse` 使用。
+- **`give_wilson_eo/oe` 单 rank 限制（pre_existing，已补文档）**：二者使用
+  本地 `torch.roll`、无 MPI halo，docstring 明确要求单 rank；分域奇偶
+  dslash 走 `dslash.operator/hopping`。
+- 验证：`torch/mg/legacy` 与 `torch/mg/strict` 均 PASS
+  （legacy it=115 / rel 2.31e-7；strict it=25 / rel 1.78e-7）。
+
+### 4.2 测试端口与发布工具
+
+- **full-mode `run_id` 摘要缺关键字段（important，已修）**：此前只哈希
+  tag/lattice/dtype/seed/solver/...，`atol`、`max_iter`、`restart`、
+  `mg_levels/mg_grid/mg_dof`、`coarse_tol_factor`、`reference_budget`、
+  `coarse_cache_level`、`lattice_grid`、`device/device_id` 都不在摘要里，
+  `--resume` 会复用另一容差/预算下的 PASS。现在这些字段进入 row 和摘要；
+  旧 run 目录的 run_id 会变化（重新计算而非错误复用）。
+- **native full-mode 行拿不到 `--max-iter`/`--device-id`（important，已修）**：
+  `FullModeOptions` 增加两字段，`__main__` 从 CLI 填入，`driver.run_row`
+  传给 `native.run_case`。实测 `--quick --backend kupl --mode solve
+  --native solve --max-iter 50` 的 native 行 `metrics.max_iter=50`、6/6 PASS。
+- **`--seed` 不控制生成的 gauge/source（important，已修）**：非默认 seed 时
+  driver 同时传 `gauge_seed`/`source_seed`（默认 42/7 保持不变）。
+- **`--solver bicgstab` 选中 cg 用例导致 ERROR（important，已修）**：
+  `solve/cg` runner 要求 `solver="cg"`，但过滤器把它列入
+  `bicgstab`/`fgmres`/`mr`；现在 `bicgstab` 只选 `solve/bistabcg`，
+  `fgmres`/`mr` 用不匹配任何 tag 的占位模式。实测该组合 4/4 PASS。
+- **QUDA 容差表名拼写（nit，已修）**：`policy.DTYPE_GATES` →
+  `DTYPE_TOLERANCES`。
+- **docs 门证据硬化（pre_existing，已修）**：`docs_examples` 与
+  `release_check` 的 fence 现在接受 ```python/```py（大小写不敏感）；
+  assertion 检测改为语句级正则（`assert(x)` 不再误判、注释中的 assert
+  不再误通过）。
+- **计数/文档（nit，已修）**：units.py 的观测表移除不存在的
+  `cuda/dslash/clover`/`cuda/solve/cg` 并补 quda 两行；README 的 c128
+  `native_solve` 1e-8→5e-8、QUDA solve 判据 `solve`→`native_solve`；
+  `--l48-two-node` 帮助 26→28；`test_pyqcu_test_port/driver` 的 19→28
+  与 tag 列表补齐。
+- 验证：`test_multigrid.py`、`test_torch_distributed_stencil.py`、
+  `test_multigrid_nullvec_device.py`、`test_multigrid_depth_warning.py`、
+  `test_cli_selftest.py`、`test_pyqcu_test_port.py`、`test_pyqcu_test_driver.py`
+  合计 116 passed / 3 skipped / 3 failed（失败均为上述 19 计数，修正后
+  3/3 PASS）；KUPL/API 29 passed；ledger/full-mode 78 passed / 8 skipped；
+  `pyqcu.test --check` 20/20。
+- 全部第 5–6 轮修复后的最终快速门：**28 cases / 23 pass / 5 skip /
+  0 fail**，`overall: PASS`，374.47 s；`docs examples` 30 ok / 8 skipped /
+  0 failed（fence/assert 硬化后）。
+
+### 4.3 仍待处理（第 7–10 轮）
+
+- `validate_rows` 不接受 `policy.OBSERVATION_ALIASES` 的同义观测名。
+- `--mode merge --ledger-export` 无法重建 prepare/prewarm 的 input 行
+  （merge 文档不带 `inputs`/`steps`）。
+- 每次 solve 在 `/tmp/pyqcu-test-solutions` 留一份 HDF5，无清理。
+- `selfcheck.import_is_stdlib_only` 未覆盖 io/cache/native/driver 等模块。
+- `native.case(...)` 丢弃 mass/kappa/csw/atol/max_iter 等显式参数。
+- `--solver` 过滤不会保留 `kupl/native/solve` 行（标签不含 solver 段）。
+- `run_id` 重复行未在 validate 中拒绝。
