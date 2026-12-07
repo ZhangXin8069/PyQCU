@@ -57,7 +57,7 @@ def _kupl_status() -> dict:
         spec = importlib.util.find_spec("pyqcu.kupl.qcu")
         if spec is None:
             return {"available": False, "error": "KUPL binding is not installed"}
-        from pyqcu.kupl.qcu import _library_candidates
+        from pyqcu.kupl._paths import _library_candidates
 
         for candidate in _library_candidates():
             if candidate.is_file():
@@ -164,30 +164,16 @@ def _capture_native_stdout():
 
 def _launcher_rank() -> int | None:
     """Read the MPI rank from launcher variables without importing mpi4py."""
-    for name in ("OMPI_COMM_WORLD_RANK", "PMI_RANK", "I_MPI_RANK",
-                 "MV2_COMM_WORLD_RANK", "SLURM_PROCID"):
-        value = os.environ.get(name)
-        if value is None:
-            continue
-        try:
-            return int(value)
-        except ValueError:
-            continue
-    return None
+    from ._launcher import launcher_rank
+
+    return launcher_rank()
 
 
 def _launcher_size() -> int | None:
     """Read the MPI size from launcher variables without importing mpi4py."""
-    for name in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "I_MPI_SIZE",
-                 "MV2_COMM_WORLD_SIZE", "SLURM_NTASKS"):
-        value = os.environ.get(name)
-        if value is None:
-            continue
-        try:
-            return int(value)
-        except ValueError:
-            continue
-    return None
+    from ._launcher import launcher_size
+
+    return launcher_size()
 
 
 def _launcher_info() -> tuple[int, int]:

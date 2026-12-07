@@ -12,7 +12,6 @@ that runs must pass its independent residual check.
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from typing import Any, Iterable
@@ -22,38 +21,29 @@ import torch
 from . import __version__
 
 
-def _env_int(name: str) -> int | None:
-    value = os.environ.get(name)
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
-
-
 def mpi_info() -> tuple[int, int]:
-    """Return ``(size, rank)`` without importing mpi4py if it is unused."""
+    """Return ``(size, rank)`` without importing mpi4py if it is unused.
+
+    ``mpi4py.MPI`` being imported is not the same as MPI being initialized:
+    calling ``Get_size``/``Get_rank`` before ``MPI_Init`` aborts the process
+    inside the MPI library (it is not a Python exception).  Query the
+    communicator only when it is initialized, and otherwise fall back to the
+    launcher environment.
+    """
     if "mpi4py" in sys.modules:
         try:
             from mpi4py import MPI
 
-            communicator = MPI.COMM_WORLD
-            return int(communicator.Get_size()), int(communicator.Get_rank())
+            if MPI.Is_initialized():
+                communicator = MPI.COMM_WORLD
+                return (int(communicator.Get_size()),
+                        int(communicator.Get_rank()))
         except Exception:
             pass
-    rank = None
-    for name in ("OMPI_COMM_WORLD_RANK", "PMI_RANK", "I_MPI_RANK",
-                 "MV2_COMM_WORLD_RANK", "SLURM_PROCID"):
-        rank = _env_int(name)
-        if rank is not None:
-            break
-    size = None
-    for name in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "I_MPI_SIZE",
-                 "MV2_COMM_WORLD_SIZE", "SLURM_NTASKS"):
-        size = _env_int(name)
-        if size is not None:
-            break
+    from ._launcher import launcher_rank, launcher_size
+
+    rank = launcher_rank()
+    size = launcher_size()
     if rank is None:
         rank = 0
     if size is None:

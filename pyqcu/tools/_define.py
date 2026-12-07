@@ -124,8 +124,32 @@ def prime_factorization(n: int):
     return factors
 
 
+def _mpi_size() -> int:
+    """Process count, without requiring an initialized MPI session.
+
+    ``pyqcu --selftest`` and the CUDA/KUPL constant modules import this module
+    on machines where MPI has not been initialized; ``MPI_Comm_size`` before
+    ``MPI_Init`` aborts the process.  A single process (or the launcher's
+    reported size) is the only meaningful answer in that case.
+    """
+    if MPI.Is_initialized():
+        return int(MPI.COMM_WORLD.Get_size())
+    from pyqcu._launcher import launcher_size
+
+    return int(launcher_size() or 1)
+
+
+def _mpi_rank() -> int:
+    """Process rank, without requiring an initialized MPI session."""
+    if MPI.Is_initialized():
+        return int(MPI.COMM_WORLD.Get_rank())
+    from pyqcu._launcher import launcher_rank
+
+    return int(launcher_rank() or 0)
+
+
 def give_grid_size() -> List[int]:
-    comm = MPI.COMM_WORLD
+    size = _mpi_size()
     override = os.environ.get("PYQCU_PROCESS_GRID", "").strip()
     if override:
         try:
@@ -136,12 +160,12 @@ def give_grid_size() -> List[int]:
         if len(groups) != 4 or any(value <= 0 for value in groups):
             raise ValueError(
                 "PYQCU_PROCESS_GRID must contain four positive integers")
-        if int(np.prod(groups)) != int(comm.Get_size()):
+        if int(np.prod(groups)) != size:
             raise ValueError(
                 f"PYQCU_PROCESS_GRID={groups} does not match MPI size "
-                f"{comm.Get_size()}")
+                f"{size}")
         return groups
-    factors = prime_factorization(comm.Get_size())
+    factors = prime_factorization(size)
     groups = np.ones(4, dtype=int)
     for f in sorted(factors, reverse=True):
         idx = np.argmin(groups)   # index of smallest product
@@ -227,9 +251,8 @@ def slice_dim_none_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = 
 
 
 def give_grid_index(rank: Optional[int] = None) -> List[int]:
-    comm = MPI.COMM_WORLD
-    rank = comm.Get_rank() if rank is None else rank
-    size = comm.Get_size()
+    rank = _mpi_rank() if rank is None else rank
+    size = _mpi_size()
     dest = torch.nonzero(
         torch.arange(size).reshape(
             give_grid_size()) == rank).squeeze().tolist()
@@ -238,8 +261,7 @@ def give_grid_index(rank: Optional[int] = None) -> List[int]:
 
 
 def give_rank_plus(ward: int, rank: Optional[int] = None) -> int:
-    comm = MPI.COMM_WORLD
-    rank = comm.Get_rank() if rank is None else rank
+    rank = _mpi_rank() if rank is None else rank
     grid_size = give_grid_size()
     grid_index = give_grid_index(rank=rank)
     grid_index[ward] = 0 if grid_index[ward] == grid_size[ward] - \
@@ -249,8 +271,7 @@ def give_rank_plus(ward: int, rank: Optional[int] = None) -> int:
 
 
 def give_rank_minus(ward: int, rank: Optional[int] = None) -> int:
-    comm = MPI.COMM_WORLD
-    rank = comm.Get_rank() if rank is None else rank
+    rank = _mpi_rank() if rank is None else rank
     grid_size = give_grid_size()
     grid_index = give_grid_index(rank=rank)
     grid_index[ward] = grid_size[ward] - \

@@ -6,12 +6,23 @@ import math
 from typing import Any, List, Optional
 
 from mpi4py import MPI
+from pyqcu._launcher import launcher_rank, launcher_size
 from pyqcu.cann import real_dtype
 
 
-comm = MPI.COMM_WORLD
-rank = comm.Get_rank()
-size = comm.Get_size()
+# Importing this module must not require a live MPI session: the diagnostics
+# path imports the KUPL constants look-up helpers on machines where MPI has not
+# been initialized (``python -m pyqcu --json`` promises not to initialize it),
+# and ``MPI_Comm_rank`` before ``MPI_Init`` aborts the process.  Under a
+# launcher the geometry still comes from the standard environment variables.
+if MPI.Is_initialized():
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+    size = comm.Get_size()
+else:
+    comm = None
+    rank = launcher_rank() or 0
+    size = launcher_size() or max(1, rank + 1)
 
 _SET_PTRS_SIZE_ = 101
 _SET_PTRS_BOUNDARY_PHASE_ = 100
@@ -138,7 +149,10 @@ _MG_MODE_K_CYCLE_ = 64
 _MG_MODE_BICGSTABL_ = 128
 # The bits a KUPL Legacy-MG call may carry; anything outside this set fails
 # closed instead of silently running FGMRES under another algorithm's name.
-_MG_KUPL_ACCEPTED_MODE_BITS_ = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_
+# The KUPL C++ accepts CA-GCR as a third outer solver (mutually exclusive with
+# FGMRES); its free function mg_kupl_rejected_mode_bits() is the authority.
+_MG_KUPL_ACCEPTED_MODE_BITS_ = (
+    _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ | _MG_MODE_CA_GCR_)
 _MG_MODE_CYCLE_MASK_ = (
     _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 

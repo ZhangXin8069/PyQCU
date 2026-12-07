@@ -1,12 +1,22 @@
 import mpi4py.MPI as MPI
 import math
 from pyqcu import tools
+from pyqcu._launcher import launcher_rank, launcher_size
 from pyqcu.cann import real_dtype
 import torch
 from typing import List, Optional
-comm = MPI.COMM_WORLD
-rank = comm.Get_rank()
-size = comm.Get_size()
+# Do not query MPI at import time: `python -m pyqcu --selftest` imports the
+# CUDA layer on machines where MPI may not have been initialized, and
+# MPI_Comm_rank before MPI_Init aborts the process.  A launcher-provided
+# geometry is read from the standard environment variables in that case.
+if MPI.Is_initialized():
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+    size = comm.Get_size()
+else:
+    comm = None
+    rank = launcher_rank() or 0
+    size = launcher_size() or max(1, rank + 1)
 _SET_PTRS_SIZE_ = 101
 _SET_PTRS_BOUNDARY_PHASE_ = 100
 _LAT_P_ = 2
