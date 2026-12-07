@@ -16,7 +16,7 @@ def applyInitQcu(
     """Allocate CUDA scratch buffers from the C++ backend.
 
     Args:
-        set_ptrs: int64 tensor, shape [100]. Scratch pointer table.
+        set_ptrs: int64 tensor, shape [101]. Scratch pointer table.
         params: int32 tensor, shape [58]. Lattice dimensions,
                 grid sizes, data types, iteration counts, plan selection, MG config.
         argv: real-valued tensor, shape [8]. Physical params:
@@ -274,8 +274,13 @@ def applyMultigridBuildStencilLocalQcu(
     set_ptrs: torch.Tensor, params: torch.Tensor, E: int, e: int,
     Xf: int, Yf: int, Zf: int, Tf: int, Xc: int, Yc: int, Zc: int,
     Tc: int, window: int = ..., batch_size: int = ...,
+    null_vectors_left: Optional[torch.Tensor] = ...,
 ) -> int:
-    """C++ CUDA local 33-tensor Galerkin stencil construction."""
+    """C++ CUDA local 33-tensor Galerkin stencil construction.
+
+    ``null_vectors_left`` selects the Petrov-Galerkin restriction
+    (A_c = U^dag S V); ``None`` builds the historical V^dag S V.
+    """
     ...
 
 def applyMultigridStrictCoarseQcu(

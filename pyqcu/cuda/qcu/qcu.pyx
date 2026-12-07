@@ -38,13 +38,13 @@ cdef long long _contiguous_pointer(object tensor, object name):
 
 
 cdef int _set_index(object params):
-    """Return params[_SET_INDEX_] after proving it addresses set_ptrs[int64;100].
+    """Return params[_SET_INDEX_] after proving it addresses set_ptrs[int64;101].
 
     applyInitQcu/applyEndQcu in the native CUDA backend index
     ``static_cast<long long*>(set_ptrs)[params[_SET_INDEX_]]`` without any
     bounds check (cpp/cuda/qcu/src/apply_init.cu, apply_end.cu), so an
     out-of-range cursor is an unchecked out-of-bounds write.  The ABI slot
-    table is int64[100]; reject anything else here, before the pointer crosses
+    table is int64[101]; reject anything else here, before the pointer crosses
     into C++.  Slots >= _SET_PTRS_COARSE_BASE_ stay legal for the ordinary
     lifecycle because this module keeps enforcing only the table bound that the
     CUDA backend itself relies on.
@@ -872,9 +872,9 @@ def applyMultigridStrictFgmresQcu(
     if (_set_ptrs.is_cuda or _params.is_cuda or
             not _set_ptrs.is_contiguous() or not _params.is_contiguous()):
         raise ValueError("strict FGMRES controls must be contiguous CPU tensors")
-    if (_set_ptrs.dtype != torch.int64 or _set_ptrs.numel() < 100 or
+    if (_set_ptrs.dtype != torch.int64 or _set_ptrs.numel() < 101 or
             _params.dtype != torch.int32 or _params.numel() < 58):
-        raise ValueError("strict FGMRES requires int64[100]/int32[58] controls")
+        raise ValueError("strict FGMRES requires int64[101]/int32[58] controls")
     if restart < 1 or max_iter < 1 or restart > max_iter:
         raise ValueError("strict FGMRES requires 1 <= restart <= max_iter")
     if not (0.0 < tolerance < 1.0):

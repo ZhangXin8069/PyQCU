@@ -81,6 +81,10 @@ int getCloverBistabCgIterationsQcu(long long _set_ptrs, long long _params) {
   int set_index = static_cast<int *>((void *)_params)[_SET_INDEX_];
   int data_type = static_cast<int *>((void *)_params)[_DATA_TYPE_];
   long long *table = static_cast<long long *>((void *)_set_ptrs);
+  // A getter may be called after applyEndQcu (slot zeroed) or with a protocol
+  // slot selected; both would dereference a non-LatticeSet pointer.
+  if (set_index < 0 || set_index >= _SET_PTRS_COARSE_BASE_) return -1;
+  if (table[set_index] == 0) return -1;
   if (data_type == _LAT_C64_)
     return static_cast<LatticeSet<float> *>((void *)table[set_index])
         ->last_iterations;

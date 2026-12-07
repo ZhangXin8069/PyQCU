@@ -9,6 +9,15 @@ void applyEndQcu(long long _set_ptrs, long long _params) {
   int set_index = static_cast<int *>(params)[_SET_INDEX_];
   int data_type = static_cast<int *>(params)[_DATA_TYPE_];
   long long *table = static_cast<long long *>(set_ptrs);
+  // Only set_ptrs[0:_SET_PTRS_COARSE_BASE_) hold LatticeSet pointers created by
+  // applyInitQcu.  Slots >= 30 belong to the coarse/strict protocol and slot
+  // 100 is the four-direction boundary-phase mask; dereferencing any of them
+  // as a LatticeSet* crashes or corrupts the protocol.
+  if (set_index < 0 || set_index >= _SET_PTRS_COARSE_BASE_) {
+    printf("applyEndQcu: set index %d outside ordinary slots [0,%d)\n",
+           set_index, _SET_PTRS_COARSE_BASE_);
+    return;
+  }
   if (table[set_index] == 0) return;
   if (data_type == _LAT_C64_) {
     // end for lattice_set

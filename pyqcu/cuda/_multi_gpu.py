@@ -12,7 +12,7 @@ worker，仍可供单进程、单 rank、单设备的 Legacy MG 程序使用。
   → 完整 Clover Multigrid V-cycle（applyCloverMultigridQcu）。
 
 线程隔离约定：
-  * 每线程持独立 params/argv/set_ptrs 副本（int32[58]/float[8]/int64[100]），
+  * 每线程持独立 params/argv/set_ptrs 副本（int32[58]/float[8]/int64[101]），
     _SET_INDEX_ 在各自副本中从 0 起独立计数 —— 无共享写竞争。
   * 每线程独立 CUDA 上下文：worker 内先 torch.cuda.set_device(dev_id)
     （CUDA 运行时 API 的 current device 是线程局部的）。
@@ -162,6 +162,28 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
             hnn = tools.load_tensor_h5(cache_file, dataset="hnn", device=device)
             hdg = tools.load_tensor_h5(cache_file, dataset="hdg", device=device)
             sit = tools.load_tensor_h5(cache_file, dataset="sit", device=device)
+            # The cache name does not encode mg_grid / dtype / level geometry.
+            # Trusting the file would hand the C++ coarse operator pointers whose
+            # strides disagree with params (read past the buffer); validate the
+            # shapes and dtype before using the hit.
+            expected_shapes = {
+                "lonv": (E_c, E_prev, *lat_coarse_odd),
+                "hnn": (2, 4, E_c, E_prev, *lat_coarse_odd),
+                "hdg": (2, 2, 6, E_c, E_prev, *lat_coarse_odd),
+                "sit": (E_c, E_prev, *lat_coarse_odd),
+            }
+            loaded = {"lonv": lonv, "hnn": hnn, "hdg": hdg, "sit": sit}
+            for name, tensor in loaded.items():
+                if tuple(tensor.shape) != expected_shapes[name]:
+                    raise ValueError(
+                        f"coarse cache {cache_file} is stale: {name} has shape "
+                        f"{tuple(tensor.shape)}, expected {expected_shapes[name]} "
+                        "(mg_grid/dtype changed); remove it or use another "
+                        "cache_dir")
+                if tensor.dtype != dt:
+                    raise ValueError(
+                        f"coarse cache {cache_file} is stale: {name} has dtype "
+                        f"{tensor.dtype}, expected {dt}")
             if verbose:
                 print(f"  [level {lvl}] E={E_c} CACHED coarse={lat_coarse_odd}")
         else:
@@ -224,11 +246,13 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                 hnn, hdg, sit = build_stencil(S, lonv, E_c, E_prev,
                                               lat_fine_odd, lat_coarse_odd,
                                               dt=dt, device=device, verbose=verbose)
-            # 单句柄一次写入全部 dataset（避免逐 dataset 覆盖重建文件）
-            import h5py
-            with h5py.File(cache_file, 'w') as f:
-                for key, t in (("lonv", lonv), ("hnn", hnn), ("hdg", hdg), ("sit", sit)):
-                    f.create_dataset(key, data=t.detach().cpu().contiguous().numpy())
+            # 单句柄一次写入全部 dataset（避免逐 dataset 覆盖重建文件）。
+            # use_cache=False 表示调用方明确不要磁盘缓存：不写文件。
+            if use_cache:
+                import h5py
+                with h5py.File(cache_file, 'w') as f:
+                    for key, t in (("lonv", lonv), ("hnn", hnn), ("hdg", hdg), ("sit", sit)):
+                        f.create_dataset(key, data=t.detach().cpu().contiguous().numpy())
             if verbose:
                 print(f"  [level {lvl}] E={E_c} nv_time={time.perf_counter()-t0:.1f}s "
                       f"coarse={lat_coarse_odd}")
@@ -443,27 +467,28 @@ class MultiGpuMultigrid(object):
         av[define._CSW_] = self.csw
         params_t[define._MG_NUM_LEVEL_] = self.num_levels
         params_t[define._MG_USE_DEFLATE_] = int(self.use_deflate)
-        if self.num_levels >= 2:
-            params_t[define._MG_LEVEL1_E_] = self.dof_list[1]
-            params_t[define._MG_LEVEL1_X_] = Lx // self.mg_grid[0]
-            params_t[define._MG_LEVEL1_Y_] = Ly // self.mg_grid[1]
-            params_t[define._MG_LEVEL1_Z_] = Lz // self.mg_grid[2]
-            params_t[define._MG_LEVEL1_T_] = Lt // (2 * self.mg_grid[3])
-            params_t[define._MG_LEVEL1_MAX_ITER_] = self.coarse_max_iter
-            params_t[define._MG_LEVEL1_DATA_TYPE_] = define.epytd(self.dt)
-            params_t[define._MG_LEVEL1_NUM_RESTART_] = self.num_restart
-        if self.num_levels >= 3:
-            params_t[define._MG_LEVEL2_E_] = self.dof_list[2]
-            params_t[define._MG_LEVEL2_X_] = Lx // (self.mg_grid[0] * self.mg_grid[0])
-            params_t[define._MG_LEVEL2_Y_] = Ly // (self.mg_grid[1] * self.mg_grid[1])
-            params_t[define._MG_LEVEL2_Z_] = Lz // (self.mg_grid[2] * self.mg_grid[2])
-            params_t[define._MG_LEVEL2_T_] = Lt // (4 * self.mg_grid[3])
-            params_t[define._MG_LEVEL2_MAX_ITER_] = 200
-            params_t[define._MG_LEVEL2_DATA_TYPE_] = define.epytd(self.dt)
-            params_t[define._MG_LEVEL2_NUM_RESTART_] = 3
-        av[define._MG_LEVEL1_ATOL_] = self.atol * self.coarse_tol_factor
-        if self.num_levels >= 3:
-            av[define._MG_LEVEL2_ATOL_] = self.atol * self.coarse_tol_factor
+        # The coarse geometry is the builder's *sequential* division:
+        # level 1 sees the even-odd fine T (Lt/2), every further level divides
+        # by mg_grid again.  A closed form like Lt/(4*mg) disagrees with the
+        # tensors build_schur_levels actually stores as soon as mg != 2.
+        level_dims = [Lx, Ly, Lz, Lt // 2]
+        level_atols = (
+            define._MG_LEVEL1_ATOL_, define._MG_LEVEL2_ATOL_,
+            define._MG_LEVEL3_ATOL_, define._MG_LEVEL4_ATOL_)
+        for level in range(1, self.num_levels):
+            level_dims = [level_dims[axis] // self.mg_grid[axis]
+                          for axis in range(4)]
+            base = define._MG_LEVEL1_E_ + (level - 1) * 8
+            params_t[base + 0] = self.dof_list[level]
+            params_t[base + 1] = level_dims[0]
+            params_t[base + 2] = level_dims[1]
+            params_t[base + 3] = level_dims[2]
+            params_t[base + 4] = level_dims[3]
+            params_t[base + 5] = (self.coarse_max_iter if level == 1 else 200)
+            params_t[base + 6] = define.epytd(self.dt)
+            params_t[base + 7] = (self.num_restart if level == 1 else 3)
+            if level <= len(level_atols):
+                av[level_atols[level - 1]] = self.atol * self.coarse_tol_factor
 
     def _worker(self, tid, shared):
         """单线程完整 MG 流程（绑定 device_ids[tid % n]）。

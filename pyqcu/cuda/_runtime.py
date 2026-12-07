@@ -7,7 +7,7 @@ Every call crosses the backend boundary through three contiguous tensors:
     current ``_SET_INDEX_`` slot.
 ``argv`` (real[8])
     Mass, tolerance, sigma, four multigrid tolerances, and ``csw`` in slot 7.
-``set_ptrs`` (int64[100])
+``set_ptrs`` (int64[101])
     Backend-owned resource pointers for the selected slot. Slots ``[0:30)``
     are ordinary transactional scratch. ``[30:60)`` is reserved for regular
     multigrid coarse assets, ``[60:80)`` for strict per-level assets, and slot

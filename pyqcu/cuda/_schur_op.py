@@ -34,7 +34,7 @@ class _SetIndexAllocator:
 
     每个 CudaSchurOp/CudaCoarseSchurOp 实例在各自的 set_ptrs 副本中独占
     一个槽位（_SET_INDEX_ 对应 set_ptrs[_SET_INDEX_] = LatticeSet*）。
-    set_ptrs 为 int64[100]：槽位必须避开粗算子区
+    set_ptrs 为 int64[101]：槽位必须避开粗算子区
     （_SET_PTRS_COARSE_BASE_=30 起），上限 MAX_SLOTS=24。
     实例 release() 时归还槽位供复用 —— 长时间循环（bench/sweep 逐配置
     创建/释放实例）下槽位 = 同时活跃实例数，不会累积越界

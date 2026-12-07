@@ -81,6 +81,12 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
         static_cast<LatticeSet<float> *>((void *)(sp[set_index]));
     LatticeCloverMultigrid<float> _multigrid;
     _multigrid.give(set_ptr);
+    // The warm-start flag is chosen per solve (LegacyMultigrid.solve(x0=...)),
+    // but LatticeSet::host_params is a snapshot taken by applyInitQcu.  Refresh
+    // the one control slot the caller may change after init so a warm start is
+    // not silently ignored (the KUPL backend refreshes params on every call).
+    set_ptr->host_params[_MG_USE_INIT_GUESS_] =
+        static_cast<const int *>(params)[_MG_USE_INIT_GUESS_];
     auto ta = std::chrono::high_resolution_clock::now();
     _multigrid.init(fermion_out, fermion_in, gauge, clover_ee, clover_oo,
                     clover_ee_inv, clover_oo_inv);
@@ -133,6 +139,12 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
         static_cast<LatticeSet<double> *>((void *)(sp[set_index]));
     LatticeCloverMultigrid<double> _multigrid;
     _multigrid.give(set_ptr);
+    // The warm-start flag is chosen per solve (LegacyMultigrid.solve(x0=...)),
+    // but LatticeSet::host_params is a snapshot taken by applyInitQcu.  Refresh
+    // the one control slot the caller may change after init so a warm start is
+    // not silently ignored (the KUPL backend refreshes params on every call).
+    set_ptr->host_params[_MG_USE_INIT_GUESS_] =
+        static_cast<const int *>(params)[_MG_USE_INIT_GUESS_];
     _multigrid.init(fermion_out, fermion_in, gauge, clover_ee, clover_oo,
                     clover_ee_inv, clover_oo_inv);
 

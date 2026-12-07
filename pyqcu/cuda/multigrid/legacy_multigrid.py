@@ -99,6 +99,12 @@ class LegacyMultigrid:
         if self._closed:
             raise RuntimeError("CUDA LegacyMultigrid 已关闭")
         if not self._setup_done:
+            # LatticeSet::init only allocates the solver scratch (device_vec0,
+            # cublas handles, device_vals) for plan >= 1.  This wrapper exists
+            # solely for the Clover-MG solver, so a caller-supplied plan of 0
+            # (e.g. define.params) must not leave those buffers null while the
+            # multigrid dereferences them.
+            self.params[define._SET_PLAN_] = define._SET_PLAN1_
             qcu.applyInitQcu(self.set_ptrs, self.params, self.argv)
             self._setup_done = True
         return self
