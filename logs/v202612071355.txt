@@ -1,0 +1,242 @@
+# v202612071355 — 0.1.24 后十轮复查：第 1–3 轮（2026-12-07 13:20–13:55 CST）
+
+## 0. 方法与范围
+
+- 基线：`d79c106f`（代码与 0.1.24 发布提交 `4318655c` 相同，之后仅文档）。
+- 三个**只读**子代理并行审查：Python API/solver 门面、CUDA C++/Cython 后端、
+  KUPL C++/ctypes 后端；任务书均写明资源纪律（≤2 作业、单作业 ≤4 tasks /
+  ≤2 cpus / ≤30 min、结束 scancel），且明确禁止提交作业。子代理未运行
+  mpirun/srun，未提交 Slurm 作业。
+- 本会话对每个 important 发现逐条读代码复核后才修改；修改后按可行手段
+  做本地数值/构造验证。GPU 数值回归由单独 DCU 作业执行（见 §3）。
+
+## 1. 已修复
+
+### 1.1 `pyqcu --json` 的导入期 MPI 依赖（important）
+
+- 缺陷：`_kupl_status()` 的 docstring 承诺“不导入 native binding、不触发
+  `ctypes.CDLL`”，但 `pyqcu/kupl/qcu.py` 导入时先经 `pyqcu/kupl/define.py`
+  执行 `MPI.COMM_WORLD.Get_rank()/Get_size()`，再 `_LIBRARY = _load_library()`
+  （`ctypes.CDLL`）。`MPI4PY_RC_INITIALIZE=0` 时 `python -m pyqcu --json`
+  直接 `MPI_Comm_rank before MPI_INIT` abort；默认 rc 下则强制初始化 MPI 并在
+  本机 OpenMPI 5.0.11 上于退出时 SIGSEGV。
+- 修复：
+  - 新增 `pyqcu/_launcher.py`：从 `OMPI_COMM_WORLD_*`/`PMI_*`/`SLURM_*`
+    读取 rank/size，无 mpi4py、无副作用。
+  - 新增 `pyqcu/kupl/_paths.py`：`_library_candidates()`/`library_path()`，
+    只做文件系统解析；`pyqcu/kupl/qcu.py` 从这里导入，`__main__.py` 的
+    `_kupl_status` 也只导入它。
+  - `pyqcu/kupl/define.py`、`pyqcu/cuda/define.py`：`MPI.Is_initialized()`
+    为真才查 `COMM_WORLD`，否则用 launcher 值（缺省 rank 0 / size 1）。
+  - `pyqcu/tools/_define.py`：`give_grid_size()/give_grid_index()/
+    give_rank_plus()/give_rank_minus()` 改走 `_mpi_size()/_mpi_rank()`，
+    未初始化 MPI 时返回 launcher 值或 1/0（`pyqcu.cuda.define` 在模块级
+    调 `give_grid_size()`，这是第二个 abort 点）。
+  - `pyqcu/_selftest.py::mpi_info()` 先判 `MPI.Is_initialized()`。
+- 验证（本机、干净环境）：
+  - `MPI4PY_RC_INITIALIZE=0 python -m pyqcu --json` → rc 0，JSON 正常；
+  - `OMPI_COMM_WORLD_RANK=3 OMPI_COMM_WORLD_SIZE=4` 时
+    `define.rank=3, size=4`；
+  - 默认环境 `python -m pyqcu --json` → rc 0，KUPL/CUDA 路径不变；
+  - 默认环境 `python -m pyqcu --selftest --json --lattice 4 4 4 4`
+    → PASS（torch PASS / kupl PASS / cuda SKIP）。
+  - 说明：`--selftest` 仍要求 MPI 已初始化（native 层与 torch 算子的若干
+    构造器直接查 `COMM_WORLD`）；`--json` 的“不初始化 MPI”承诺现已成立。
+
+### 1.2 KUPL MG 包装层的槽位/精度校验（important）
+
+- 缺陷 A：`LegacyMultigrid.setup()` 在 `applyInitQcu` 失败时无条件
+  `applyEndQcu`；若失败原因是“该槽已被另一会话初始化”，end 会释放**别人的**
+  `LatticeSet`。修复：记录失败前后的槽值，只有本调用新写入的槽才 end。
+- 缺陷 B：`StrictMultigrid.setup()` 失败时无条件 `applyMultigridStrictEndQcu`；
+  若 slot 80 已有另一 hierarchy，C++ end 会按 magic/type 删除它。修复：setup
+  前记录 `set_ptrs[_SET_PTRS_STRICT_HIERARCHY_]`，已占用时只释放自己的
+  普通 LatticeSet，不碰 strict hierarchy。
+- 缺陷 C：两个包装层只校验 `argv` 与 gauge 的 dtype，不校验
+  `params[_DATA_TYPE_]`；c128 参数配 c64 缓冲会让 `LatticeSet<double>` 越界读
+  argv 并把 gauge 重新解释。修复：构造时强制
+  `params[_DATA_TYPE_]` 与 gauge dtype 对应（`_LAT_C64_`/`_LAT_C128_`）。
+- 验证（本机、真实 KUPL 库）：dtype 不匹配 → `ValueError`；CUDA 打包字
+  `0x150003` → `ValueError`；仅 CA-GCR 字（8）→ 接受。
+
+### 1.3 KUPL outer-mode 字预校验（important）
+
+- 缺陷：C++ 的 `mg_kupl_rejected_mode_bits()` 接受 CA-GCR，但 Python 常量
+  `_MG_KUPL_ACCEPTED_MODE_BITS_` 只有 FGMRES|MR；CUDA 包装层默认把 mu_post
+  打进 bits 16..23，KUPL 不实现该字段。共享 params 时 KUPL 在 `guarded()`
+  内 `MPI_Abort`，整个作业被杀。
+- 修复：`pyqcu/kupl/define.py` 接受位加入 `_MG_MODE_CA_GCR_`；
+  `pyqcu/kupl/multigrid/legacy_multigrid.py` 构造时预校验 mode 字
+  （未知位、FGMRES+CA-GCR 互斥、CUDA mu_post 位）并抛 Python `ValueError`，
+  不再进入会 abort 的 C++ 路径。
+
+### 1.4 CUDA Legacy-MG：warm start 与 plan（important）
+
+- 缺陷 A：`LegacyMultigrid.solve(x0=...)` 在 `setup()`（已执行
+  `applyInitQcu`）之后写 `params[57]`，但 C++ 读的是 `LatticeSet::host_params`
+  （init 时的快照），warm start 被静默忽略。
+- 修复：`cpp/cuda/qcu/src/apply_clover_multigrid.cu` 在 `_multigrid.give()`
+  之后、`init()`/`run()` 之前，把 live `params[_MG_USE_INIT_GUESS_]` 复制进
+  `set_ptr->host_params[...]`（c64/c128 两分支；KUPL 端本就在每次 API 调用
+  `update_params`）。
+- 缺陷 B：包装层不强制 `_SET_PLAN_=1`；`define.params` 默认 plan 0 时
+  `LatticeSet::init` 不分配 `device_vec0/cublasHs/device_vals`，MG 解引用空指针。
+- 修复：`setup()` 在 `applyInitQcu` 前写 `_SET_PLAN1_`。
+- 验证：DCU 重建成功（`data/build/cuda-qcu-dcu/libqcu.so`，
+  17,191,288 B，sha256 `a3ab1d07…`），桥库已同步到
+  `pyqcu/cuda/libqcu.so`；**MG warm-start 的运行时回归待下一次 DCU MG 作业**
+  （本次只做编译与代码复核）。
+
+### 1.5 CUDA 生命周期边界与 getter（pre_existing）
+
+- `apply_init.cu`/`apply_end.cu`：`_SET_INDEX_` 必须在普通槽
+  `[0, _SET_PTRS_COARSE_BASE_=30)`；否则拒绝并打印（槽 100 是相位掩码，
+  旧代码会把它当 `LatticeSet*` 解引用）。
+- `getCloverBistabCgIterationsQcu`：槽越界或空指针返回 -1，不再解引用。
+
+### 1.6 Torch Legacy-MG warm start（important）
+
+- 缺陷：`solve(b, x0)` 保存 `self.x0`，但 `cycle()` 固定
+  `x = zeros_like(b)`、`_ca_gcr_cycle` 固定 `x0=None`，x0 从未被使用。
+- 修复：新增 `self._warm_x0`（与构造期的随机模板 `self.x0` 分离），
+  `cycle()` 的 level 0 与 CA-GCR 都从它出发；`solve(x0=None)` 清空。
+- 验证（本机 CPU、4⁴×8、c64）：cold 71 iterations → warm 0 iterations，
+  完整 Wilson 算符相对残差 `7.750e-06`。
+
+### 1.7 原生 Krylov 适配器（important）
+
+- 缺陷 A：零 RHS 快捷路径用 rank-local `torch.norm`；点源在 MPI 下只有一个
+  rank 非零，其余 rank 提前返回、跳过 native solver 的集合通信 → 挂起。
+  修复：改用 `pyqcu.torch.tools._linalg.norm` 的**全局**范数。
+- 缺陷 B：native 返回后无条件 `CONVERGED`。ABI 没有收敛标志，只有迭代数；
+  修复：`iterations >= max_iter` 时报告 `MAX_ITERATIONS`/`converged=False`，
+  并在 diagnostics 记录 `iteration_budget_exhausted`。
+- 附加：diagnostics 同时记录 `requested_residual_scope` 与
+  `delivered_residual_scope`，暴露“控制要求 FULL、native 只给 SCHUR/NORMAL”
+  的已知缺口（见 §2）。
+- 验证（本机、真实 KUPL 库、4⁴×8）：`it=20 < 200`、`status=converged`、
+  `iteration_budget_exhausted=False`。`max_iter=1` 时 KUPL native 内部先
+  `MPI_ABORT`（既有 fail-closed 行为），该分支未在运行中触发。
+
+### 1.8 分布式 Laplacian 本征对（pre_existing）
+
+- `_laplacian_eigen_mpi.py` 的 `true_residuals` 原为
+  `||Av-λv|| / max(|λ|,1)`，与文档/测试的绝对判据
+  `max(tol|λ|, atol)` 不一致；改为绝对残差。
+- 新增 `n_conv > 0`、`ncv > 0`、`ncv >= n_conv` 校验（ncv=0 旧行为会返回空
+  结果并标 converged）。
+- 验证：导入/语法检查通过；2-rank 数值回归待调度器（见 §2 未完成项）。
+
+### 1.9 `Multigrid.solve()` 生命周期（nit）
+
+- `solve_result()` 调 `setup()` 而 `solve()` 不调，KUPL/CUDA 直接 `solve()`
+  会抛 “call setup first”。修复：`solve()` 先 `self.setup()`，与
+  `solve_result()` 同一契约（torch 侧 setup 幂等）。
+- 验证：上述 Torch warm-start 用例经 `Multigrid.solve()` 成功。
+
+### 1.10 `MultiGpuMultigrid` 测试驱动（important/pre_existing）
+
+- level 3/4 参数槽原为零 → C++ parse 抛异常（且 Cython 未声明 `except +`，
+  会 terminate）。修复：`_config_params` 用**顺序除法**生成任意层
+  `(E,X,Y,Z,T)` 并写 `LEVELn_MAX_ITER/DATA_TYPE/NUM_RESTART` 与
+  `argv[_MG_LEVELn_ATOL_]`。
+- 缓存：命中时校验四个张量的 shape/dtype（旧 cache 名不含 `mg_grid`），
+  不匹配抛清晰 `ValueError`；`use_cache=False` 不再写 h5。
+- 验证（本机、DTK 环境、构造级）：levels 2/3/4 的槽值
+  `(48,4,4,4,4)`、`(48,2,2,2,2)`、`(48,1,1,1,1)`，atol 0.1×层数。
+
+### 1.11 ABI 门（important）
+
+- `pyqcu/test/kupl_qcu.py`：`applyMultigridBuildStencilLocalQcu` 的 CUDA 侧
+  多一个**可选尾参** `_null_vectors_left`（Petrov），KUPL 无此路径；
+  名字集合仍要求“KUPL 包含 CUDA”，签名差异只豁免这一项，并输出
+  `signature_differences`/`allowed_signature_extensions`。
+- `pyqcu/testing/kupl/check_abi.py`：硬编码 40 → 下界 40；同样豁免
+  stout（KUPL-only 名称）与该尾参。
+- 验证：`check_abi.py` PASS “41 declarations exported”；正式
+  `kupl/abi/symbols` 单独运行 PASS。
+
+### 1.12 文档/计数一致性
+
+- tier-0 用例数：根 `AGENTS.md` 3 处 26 → 28，`pyqcu/AGENTS.md` 2 处 19 → 28
+  （registry 实际 28：18 torch / 3 cuda / 5 kupl / 2 quda）。
+- `set_ptrs` 长度：`pyqcu/cuda/AGENTS.md`、`_runtime.py`、`qcu.pyi`、
+  `qcu.pyx` 的 100/`<100` → 101/`<101`（槽 100 为相位掩码）。
+- KUPL：`cpp/kupl/qcu/include/kupl/qcu.h` 的 `int64[100]` → `int64[101]`
+  并注明槽 100；`README.md`、`pyqcu/kupl/AGENTS.md`、`skills/pyqcu-kupl`
+  的 40 → 41。
+- `qcu.pyi` 补齐 `null_vectors_left: Optional[torch.Tensor] = ...`。
+
+## 2. 已发现、未修改（进入后续轮次）
+
+1. CUDA `applyCloverMultigridQcu` 等入口没有 try/catch，Cython pxd 也没有
+   `except +`；任何 C++ 异常（如 `validate_coarse_ops` 失败）会
+   std::terminate，而不是 Python 异常。需要单独设计 C++ 错误返回或 pxd
+   `except +`（涉及重建 Cython 扩展）。
+2. native Krylov 没有全算符残差 getter；KUPL c64 的接受门槛含
+   `2048*eps ≈ 2.4e-4`，控制要求 `ResidualScope.FULL` 时只有 Schur/NORMAL
+   证据。已加 scope diagnostics；真正的 FULL 残差需要在适配器层重算。
+3. `laplacian_eigenpairs_mpi(comm=...)` 的文档说支持任意 communicator，但
+   `laplacian_matvec` 的 grid 校验对 `MPI_COMM_WORLD`；非 WORLD 子通信子会在
+   下层报错。
+4. `MultiGpuMultigrid` 的 cache 名仍不含 `mg_grid`；已改为命中时校验 shape/
+   dtype 并报错，未改 key（避免使既有 cache 全部失效）。
+5. `applyMultigridBuildStencilLocalQcu` 的 KUPL/CUDA 签名差异是能力差
+   （Petrov 仅 CUDA）；ABI 门已显式豁免并记录，未给 KUPL 增加忽略该参数的
+   假实现。
+
+## 3. 验证、资源与环境
+
+- 构建：`bash build-dcu.sh`（`QCU_DCU_CUDA_COMPILER`=DTK 25.04.2 nvcc，
+  `PYQCU_BUILD_JOBS=8`，13:53 完成，`SUCCESS`）；库
+  `sha256 a3ab1d071a58d88575dcd01678ddaaf2b65c8e3ec46e839cd358e21a4c7a47f0`。
+- 正式快速门：`python -m pyqcu.test --quick`（干净环境）重跑结果见
+  §3.1；CUDA 用例需 DCU 节点。
+- DCU 冒烟作业 `75187582`（1 node、1 DCU、2 cpus、20 min 上限）：
+  `cuda/smoke/init_end`、`cuda/dslash/wilson`、`cuda/solve/bistabcg`，
+  结果见 §3.2。
+- 磁盘清理：删除工作区根目录 61 个 ELF core dump（106 GiB）与主检出
+  398 个（124 GiB）；均为崩溃转储，非跟踪资产。
+- 未提交：本轮修改尚未 commit/push（待在 quick gate 与 DCU 冒烟结果后
+  分组提交）。
+
+### 3.1 快速门
+
+- `python -m pyqcu.test --quick`（干净环境，c64、8×8×8×16、单 rank）：
+  **28 cases, 23 pass, 5 skip, 0 fail**，`overall: PASS`，420.67 s。
+- skip 全部是环境缺设备/模块：3 个 `cuda/*`（登录节点无可见 DCU）、
+  2 个 `quda/*`（无 `pyquda_utils`）。此前的唯一失败项
+  `kupl/abi/symbols`（`set_match=False`）已 PASS —— 根因是
+  `applyMultigridBuildStencilLocalQcu` 的 CUDA 可选尾参与 KUPL 的签名差，
+  ABI 门现在显式豁免并记录该差异（§1.11）。
+- `python -m pyqcu.test --check`：20/20 PASS（import/packaging/policy/
+  3.10 语法/28 用例契约/runner 解析）。
+- `python -m pyqcu.testing.docs_examples --keep-going`（干净环境）：
+  **30 ok / 8 skipped / 0 failed**，覆盖 `python -m pyqcu --json`、
+  `--selftest` 与全部 torch 文档示例（含 `Multigrid.solve()`）。
+- `MPI4PY_RC_INITIALIZE=0 python -c "import
+  pyqcu.testing.simple.mpi.compare_three_way"` 正常（该编排器刻意在
+  `MPI4PY_RC_INITIALIZE=0` 下导入 pyqcu 模块，是 §1.1 的真实触发方）。
+
+### 3.2 DCU 冒烟
+
+- 作业 `75187582`（`xahdtest`，1 node、1 DCU、2 CPUs，`Elapsed 00:01:08`，
+  `State=COMPLETED`），解释器 `$PYQUDA_VENV`（torch 2.1.0+dtk），
+  `python -m pyqcu.test --quick --only cuda/smoke/init_end
+  cuda/dslash/wilson cuda/solve/bistabcg`。
+- 结果：`3 cases, 3 pass, 0 skip, 0 fail`，`overall: PASS`，
+  c64、8×8×8×16、point source、`true_residual=2.018e-05`、
+  `slots_released=True`。说明重建后的桥库可加载，且新的
+  `applyInitQcu/applyEndQcu` 普通槽边界检查不影响正常生命周期。
+- 资源：1 个作业、2 核、1 卡、1 分 08 秒；作业后 `squeue -u $USER` 为空。
+
+### 3.3 KUPL 2 rank 分布式 Laplacian 本征对（绝对残差改动回归）
+
+- 作业 `75187731`（`xahdtest`，2 tasks × 2 cpus，`Elapsed 00:00:14`，
+  `State=COMPLETED`），
+  `srun --mpi=pmix --ntasks=2 python
+  pyqcu/testing/python/conftest.laplacian_eigen_mpi.py --backend kupl
+  --lat 8 --n-conv 6 --ncv 120 --dtype c128 --grid 2 1 1 1`。
+- 结果：`LAPLACIAN_EIGEN_MPI PASS`，`status=PASS`，
+  `max_residual=6.6487e-15`（参考算符独立重算）。
+- 资源：1 个作业、4 核、1 卡、14 秒；作业后 `squeue -u $USER` 为空。
