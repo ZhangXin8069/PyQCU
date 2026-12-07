@@ -204,6 +204,10 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   → **qcu-mg 在 1/2/4 rank 上分别快 1.85× / 1.29× / 1.35×**，迭代数 2 vs 4。
   c128 2 rank（post16）0.475 s / 1.30e-7。2 层 MG 版（E12 cache +
   `--coarse-max-iter 1` + post20）是 3 次 / 0.228 s。
+- **FGMRES warm start（2026-12-07 修复）**：`run_gcr` 此前无条件清零
+  `st.x`，`_MG_USE_INIT_GUESS_` 只有 CA-GCR/BiStabCG 读取；现在同样从
+  `r = b - A x0` 起步。1-level DCU 实测 cold 9 V-cycles/0.0528 s →
+  warm 0/0.00104 s；2-level 7→0 V-cycles（真残差 3.0e-7）。
 - **`--outer fgmres` 已是统一默认**（2026-12-07）：worker、solve_case、
   mpi/qcu_multigrid、simple/qcu_multigrid、simple/kupl_multigrid 以及
   `pyqcu/cuda/multigrid/legacy_multigrid.py`（mode 字为 0 时自动写
