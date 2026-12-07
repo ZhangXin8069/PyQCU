@@ -293,8 +293,8 @@ def legacy_mg_local_shapes(
     if any(extent <= 0 for extent in coarse):
         raise ValueError(f"local coarse extents must be positive: {coarse}")
     local: dict[str, tuple[int, ...]] = {}
-    for name in LEGACY_MG_ASSET_NAMES:
-        if name not in shapes:
+    for name in shapes:
+        if name not in LEGACY_MG_ASSET_COARSE_AXES:
             continue
         global_shape = tuple(int(value) for value in shapes[name])
         axes = LEGACY_MG_ASSET_COARSE_AXES[name]
@@ -604,7 +604,9 @@ def write_legacy_mg_assets(
         with h5py.File(temporary, "w") as handle:
             for key, value in attrs.items():
                 handle.attrs[key] = value
-            for name in LEGACY_MG_ASSET_NAMES:
+            for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT:
+                if name not in datasets:
+                    continue
                 handle.create_dataset(name, data=np.asarray(datasets[name]))
         os.replace(temporary, path)
     finally:
@@ -638,7 +640,7 @@ def write_legacy_mg_asset_subset(
         handle.attrs["pyqcu_cache_schema"] = LEGACY_MG_CACHE_SCHEMA
         handle.attrs["pyqcu_cache_layout"] = LEGACY_MG_CACHE_LAYOUT
         handle.attrs["pyqcu_cache_identity_sha256"] = identity_sha256(normalized)
-        for name in LEGACY_MG_ASSET_NAMES:
+        for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT:
             if name not in datasets:
                 continue
             value = np.asarray(datasets[name])
@@ -658,12 +660,14 @@ def _dataset_records(
         handle: Any, local_shapes: Mapping[str, Sequence[int]],
         dtype: np.dtype[Any], *, complete: bool = True) -> dict[str, dict[str, Any]]:
     """Describe every dataset an already open rank file must contain."""
-    names = tuple(name for name in LEGACY_MG_ASSET_NAMES if name in handle)
+    names = tuple(name for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT
+                  if name in handle)
     if complete:
         missing = sorted(set(LEGACY_MG_ASSET_NAMES).difference(handle.keys()))
         if missing:
             raise ValueError(f"rank cache is missing datasets {missing}")
-        names = LEGACY_MG_ASSET_NAMES
+        names = tuple(name for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT
+                      if name in handle)
     records: dict[str, dict[str, Any]] = {}
     for name in names:
         dataset = handle[name]
@@ -736,14 +740,15 @@ def write_legacy_mg_rank_slice(
         "pyqcu_cache_coarse_starts": list(coarse_starts),
         "pyqcu_cache_local_coarse": list(coarse),
         "pyqcu_cache_global_shapes": json.dumps(
-            {name: list(global_shapes[name]) for name in LEGACY_MG_ASSET_NAMES
+            {name: list(global_shapes[name])
+             for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT
              if name in global_shapes}, sort_keys=True),
     }
 
     def populate(handle: Any) -> None:
         for key, value in attributes.items():
             handle.attrs[key] = value
-        for name in LEGACY_MG_ASSET_NAMES:
+        for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT:
             if name not in datasets:
                 continue
             value = np.asarray(datasets[name])
@@ -829,7 +834,7 @@ def build_legacy_mg_ranked_cache_manifest(
             f"ranked cache has {len(ranks)} rank records for grid {grid}")
     shapes = {
         name: tuple(int(value) for value in global_shapes[name])
-        for name in LEGACY_MG_ASSET_NAMES
+        for name in declared
     }
     expected = legacy_mg_cache_shapes(
         normalized["lattice"], normalized["mg_grid"], normalized["dof"])
@@ -877,10 +882,9 @@ def build_legacy_mg_ranked_cache_manifest(
         "coarse": {"global": list(coarse), "local": list(local)},
         "global_coarse": list(coarse),
         "local_coarse": list(local),
-        "global_shapes": {name: list(shapes[name])
-                          for name in LEGACY_MG_ASSET_NAMES},
+        "global_shapes": {name: list(shapes[name]) for name in declared},
         "local_shapes": {name: list(local_expected[name])
-                         for name in LEGACY_MG_ASSET_NAMES},
+                         for name in declared},
         "rank_directory": legacy_mg_rank_dir(cache_path).name,
         "ranks": ordered,
         "setup_method": str(setup_method),
@@ -1242,7 +1246,7 @@ def load_legacy_mg_cache_slab(
             if start_values is None:
                 selected = dataset[...]
             else:
-                if name == "lonv":
+                if name in ("lonv", "lonv_l"):
                     axes = (2, 4, 6, 8)
                 elif name == "hnn":
                     axes = (4, 5, 6, 7)
@@ -1500,7 +1504,8 @@ def _validate_legacy_mg_ranked_cache(
             f"manifest status {manifest['status']!r}")
     expected_shapes = legacy_mg_cache_shapes(
         expected["lattice"], expected["mg_grid"], expected["dof"])
-    for name in LEGACY_MG_ASSET_NAMES:
+    declared_assets = tuple(manifest.get("assets") or LEGACY_MG_ASSET_NAMES)
+    for name in declared_assets:
         declared = tuple(int(value) for value in
                          manifest["global_shapes"][name])
         if declared != expected_shapes[name]:
@@ -1561,7 +1566,7 @@ def _validate_legacy_mg_ranked_cache(
                 raise ValueError(
                     f"rank cache {rank_path} identity digest does not match "
                     f"the manifest")
-            for name in LEGACY_MG_ASSET_NAMES:
+            for name in declared_assets:
                 if name not in handle:
                     raise ValueError(f"rank cache {rank_path} lacks {name}")
                 dataset = handle[name]
