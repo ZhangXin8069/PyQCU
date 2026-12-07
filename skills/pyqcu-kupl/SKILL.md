@@ -186,10 +186,14 @@ identity 不一致时才重建。
   迭代数口径不可直接比较。
 - Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
   2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
-- **`_MG_USE_OUTER_MODE_`(54) 接受 `_MG_MODE_FGMRES_`(1) 与 `_MG_MODE_MR_SMOOTHER_`(2)**，
-  其余位仍显式拒绝：见
-  [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
-  不要因为 CUDA 有位就默认在 CPU 上开。
+- **`_MG_USE_OUTER_MODE_`(54) 接受 `_MG_MODE_FGMRES_`(1)、`_MG_MODE_CA_GCR_`(8)
+  与 `_MG_MODE_MR_SMOOTHER_`(2)**；FGMRES 与 CA-GCR 互斥，其余位仍显式拒绝：
+  见 [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
+  CUDA 的 mu_post 打包位（16..23）KUPL 不实现；Python `LegacyMultigrid` 构造时
+  预校验 mode 字并抛 `ValueError`，避免进入会 `MPI_Abort` 的 C++ 路径。
+- 2026-12-07：KUPL Legacy/Strict 包装层的失败清理只释放**本次 setup 创建**的
+  槽位（共享 `set_ptrs` 的第二个会话失败不会删掉第一个的 LatticeSet/hierarchy）；
+  构造时校验 `params[_DATA_TYPE_]` 与 gauge dtype 一致。
 - `half_sites` 跌破 65536 时 block SIMD 自动关闭；固定全局格点增加 rank 会触发，
   是多 rank 性能断崖的候选机制之一。调参必须同时记录
   `half_sites`/`grid`/`local[3]`/命中内核。

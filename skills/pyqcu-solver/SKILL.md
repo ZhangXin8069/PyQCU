@@ -173,10 +173,12 @@ Adaptive multigrid V-cycle solver with configurable multi-level hierarchy.
 
 **Key methods:**
 
+The unified `pyqcu.solver.Multigrid.solve()` calls `setup()` first, matching `solve_result()` and the CUDA/KUPL lifecycle contract.
+
 | Method | Purpose |
 |--------|---------|
 | `init()` | Build null-space vectors via inverse iteration, local-orthogonalize, construct coarse-grid operators (Galerkin) |
-| `solve(b, x0)` | Solve D x = b. Returns `[4, 3, Lx, Ly, Lz, Lt]` tensor. |
+| `solve(b, x0)` | Solve D x = b. Returns `[4, 3, Lx, Ly, Lz, Lt]` tensor. `x0` is really used since 2026-12-07 (a separate `_warm_x0` threaded through BiCGStab and CA-GCR; previously it was stored and ignored). |
 | `cycle(level)` | Recursive V-cycle: BiCGStab smoothing → restrict residual → recurse → prolong correction → continue smoothing |
 | `adaptive(iter)` | Level-back: drops to coarsest level if convergence stalls (≥3 counts in sample window) |
 | `levels_back()` | Reset adaptive state |
