@@ -89,7 +89,11 @@ def laplacian_eigenpairs_mpi(
         tol / atol: acceptance is ``residual <= max(tol*|lambda|, atol)``.
         v0: optional local start vector; otherwise a seeded random one.
         seed: seed for the random start (ignored when ``v0`` is given).
-        comm: MPI communicator, default ``MPI.COMM_WORLD``.
+        comm: MPI communicator used for the Lanczos reductions.  The native
+            Laplacian itself derives its process grid from
+            ``MPI.COMM_WORLD`` (``pyqcu.torch.tools._laplacian``), so the
+            current implementation supports ``MPI.COMM_WORLD`` only; a
+            sub-communicator raises the grid/size mismatch there.
     """
     from pyqcu.torch.tools._laplacian import laplacian_matvec
 
@@ -104,6 +108,10 @@ def laplacian_eigenpairs_mpi(
         raise ValueError(f"lattice must be [Lx,Ly,Lz], got {lattice}")
     if any(lattice[axis] % grid[axis] for axis in range(3)):
         raise ValueError(f"grid {grid} does not divide lattice {lattice}")
+    if int(n_conv) <= 0 or int(ncv) <= 0:
+        raise ValueError("n_conv and ncv must be positive")
+    if int(ncv) < int(n_conv):
+        raise ValueError("ncv must be at least n_conv")
     if int(np.prod(grid)) != int(comm.Get_size()):
         raise ValueError(
             f"grid {grid} product does not match communicator size {comm.Get_size()}")
@@ -173,7 +181,11 @@ def laplacian_eigenpairs_mpi(
             vector = term if vector is None else vector + term
         image = matvec(vector)
         difference = image - float(theta[index]) * vector
-        residual = _global_norm(comm, difference) / max(abs(float(theta[index])), 1.0)
+        # ``residuals`` is the absolute true residual ||A v - theta v||, the
+        # quantity the acceptance gate below compares.  Scaling it by
+        # max(|theta|, 1) made |theta|>1 accept up to tol*theta^2 while
+        # reporting a smaller number under the same name.
+        residual = _global_norm(comm, difference)
         evals.append(float(theta[index]))
         evecs.append(vector)
         residuals.append(float(residual))

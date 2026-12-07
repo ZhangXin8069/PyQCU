@@ -164,7 +164,12 @@ class FlatQcuLinearOperator:
             raise NotImplementedError(
                 f"{self.backend} does not provide a native CG adapter")
 
-        rhs_norm = float(_torch.norm(rhs))
+        # A rank-local norm is not the zero test under MPI: a point source
+        # lives on one rank and every other rank would take this shortcut and
+        # skip the solver's collectives (hang).  Use the global norm.
+        from pyqcu.torch.tools._linalg import norm as _global_norm
+
+        rhs_norm = float(_global_norm(rhs))
         if rhs_norm == 0.0:
             solution = _torch.zeros_like(rhs)
             return NativeSolve(
@@ -193,10 +198,20 @@ class FlatQcuLinearOperator:
             iterations = (
                 None if self._iteration_getter is None
                 else int(operation.read(self._iteration_getter)))
+        # The native ABI exposes no convergence flag; the only observable is
+        # the iteration count.  Reporting CONVERGED unconditionally would turn
+        # an exhausted budget into a false success, so treat hitting max_iter
+        # as NOT_CONVERGED (a solver that converges on its last iteration is
+        # indistinguishable, and the conservative verdict is the honest one).
+        exhausted = (
+            iterations is not None
+            and int(control.max_iter) > 0
+            and iterations >= int(control.max_iter))
         return NativeSolve(
             x=solution,
-            status=SolveStatus.CONVERGED,
-            converged=True,
+            status=(SolveStatus.MAX_ITERATIONS if exhausted
+                    else SolveStatus.CONVERGED),
+            converged=not exhausted,
             iterations=iterations,
             residual_scope=self._method_scope(method_name),
             diagnostics={
@@ -207,6 +222,14 @@ class FlatQcuLinearOperator:
                 "rhs_norm": rhs_norm,
                 "tolerance_semantics": self._tolerance_semantics,
                 "warm_start": x0 is not None,
+                "iteration_budget_exhausted": exhausted,
+                # The control may request a FULL residual (the native ABI has
+                # no full-operator getter); record both scopes so a reader can
+                # see that the delivered evidence is the Schur/normal
+                # recurrence, not the requested full-operator gate.
+                "requested_residual_scope": str(control.residual_scope),
+                "delivered_residual_scope": str(
+                    self._method_scope(method_name)),
             },
         )
 

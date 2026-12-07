@@ -234,6 +234,9 @@ class LegacyMultigrid:
                                   dtype=self.dtype_list[0], device=self.device_list[0])
             self.x0 = _torch.randn(
                 size=[12]+self.lat_size, dtype=self.dtype_list[0], device=self.device_list[0])
+        # ``self.x0`` is the hierarchy's fixed random template; the per-solve
+        # warm start is kept separately so solve(x0=None) stays a cold start.
+        self._warm_x0: Optional[torch.Tensor] = None
         self.b_list = [self.b.clone()]
         self.nv_list = []  # null_vecs_list
         self.lonv_list = []  # local_ortho_null_vecs_list
@@ -626,7 +629,10 @@ class LegacyMultigrid:
             return self._ca_gcr_cycle(b=b, matvec=matvec, b_origin=b_origin,
                                       b_e=b_e)
 
-        x = torch.zeros_like(b)
+        if level == 0 and self._warm_x0 is not None:
+            x = self._warm_x0.to(b.device).clone()
+        else:
+            x = torch.zeros_like(b)
         r = b - matvec(x)
         b_norm, r_norm = norm_many((b, r))
         if level == 0:
@@ -989,7 +995,10 @@ class LegacyMultigrid:
                    if self.num_level > 1 else None)
         x = ca_gcr(
             b, matvec, tol=tolerance, max_iter=self.max_iter,
-            block_dim=self.ca_gcr_block_dim, x0=None, precond=precond,
+            block_dim=self.ca_gcr_block_dim,
+            x0=(self._warm_x0.to(b.device) if self._warm_x0 is not None
+                else None),
+            precond=precond,
             if_rtol=False, verbose=self.verbose, history=history, stats=stats)
         self._cycle_stats.update(stats)
         self._cycle_stats["outer_solver"] = "ca-gcr"
@@ -1220,7 +1229,10 @@ class LegacyMultigrid:
             self.b = b.reshape([12]+list(b.shape)[2:]).contiguous().clone()  # sc->e
             self.b_list[0] = self.b.clone()
         if x0 is not None:
-            self.x0 = x0.reshape([12]+list(x0.shape)[2:]).contiguous().clone()  # sc->e
+            self._warm_x0 = x0.reshape(
+                [12]+list(x0.shape)[2:]).contiguous().clone()  # sc->e
+        else:
+            self._warm_x0 = None
         self.levels_back()
         start_time = perf_counter()
         x = self.cycle()

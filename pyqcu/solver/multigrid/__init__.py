@@ -73,7 +73,13 @@ class Multigrid:
         return self
 
     def solve(self, rhs: Any, x0: Any = None) -> Any:
-        """Solve ``D x = rhs`` with the selected hierarchy."""
+        """Solve ``D x = rhs`` with the selected hierarchy.
+
+        The native CUDA/KUPL wrappers require ``setup()`` before ``solve()``;
+        calling it here keeps ``solve`` and ``solve_result`` on the same
+        lifecycle contract for every backend.
+        """
+        self.setup()
         solve = getattr(self._implementation, "solve", None)
         if solve is None:
             raise TypeError(
