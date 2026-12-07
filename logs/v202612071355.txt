@@ -345,8 +345,6 @@
 
 ### 4.3 仍待处理（第 7–10 轮）
 
-- `--mode merge --ledger-export` 无法重建 prepare/prewarm 的 input 行
-  （merge 文档不带 `inputs`/`steps`）。
 
 已在本轮补齐：`validate_rows` 改用 `policy.OBSERVATION_ALIASES`
 （`rel_res`/`true_residual` 等不再被误判为缺观测）；重复 `run_id` 在
@@ -359,4 +357,8 @@ io/cache/native/driver/quda_qcu/ledger_*（新清单实测 20/20 PASS）；
 source/gauge/... 附着到 Case 上（文档示例 `case("mg", mass=-0.277,
 csw=1.0)` 不再被静默丢弃）；`solver_selects` 保留 `<backend>/native/*`
 行（solver 是转发给 runner 的运行参数），`--solver bicgstab --native
-solve` 实测 5/5 PASS 且 native 行带 max_iter=50。
+solve` 实测 5/5 PASS 且 native 行带 max_iter=50；`--mode run` 把
+prepare/prewarm 的 inputs 持久化为 `reports/steps.json`，`--mode merge`
+读取后重新挂到文档上——`--mode run --ledger-export csv` 与随后
+`--mode merge --ledger-export csv` 的参考 CSV **逐字节一致**（含
+prepare/prewarm 行）。

@@ -4023,6 +4023,15 @@ def merge_ledger(paths: ModePaths, *, notes: list[str] | None = None,
         "notes": [str(note) for note in notes],
         "paths": paths.as_dict(),
     }
+    steps_path = paths.reports / "steps.json"
+    if steps_path.is_file():
+        try:
+            steps = json.loads(steps_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            notes.append(f"steps.json unreadable: {error}")
+        else:
+            if isinstance(steps, dict):
+                document["steps"] = steps
     if not rows:
         notes.append(
             f"no row file under {paths.rows}: nothing to merge")
@@ -4279,6 +4288,15 @@ def _mode_run(options: FullModeOptions, test: "Test",
                       "merge": {key: merge_document.get(key) for key in
                                 ("status", "counts", "problems")}},
         })
+    # Persist the prepare/prewarm input records next to the rows so a later
+    # ``--mode merge --ledger-export`` can rebuild the same input half of the
+    # reference CSV/workbook; the merge document itself carries no inputs.
+    if ledger_owner():
+        try:
+            write_json_atomic(options.paths.reports / "steps.json", {
+                "prepare": prepare_document, "prewarm": prewarm_document})
+        except OSError as error:
+            notes.append(f"steps.json not written: {error}")
     if options.validate:
         validation, validation_exit = validate_ledger(
             options.paths, test.cases, notes=notes)
