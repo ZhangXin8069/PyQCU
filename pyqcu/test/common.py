@@ -3696,6 +3696,18 @@ def _copy_solution(row: dict[str, Any], paths: ModePaths) -> str | None:
         shutil.copyfile(source, target)
     except OSError:
         return str(source)
+    # The runner's default export lives under the system temp root.  Once the
+    # ledger owns a copy, drop the temp original: otherwise every solve leaves
+    # one HDF5 behind (a --quick run writes one per solve, forever).  A path
+    # supplied by the caller (--solutions/env override) is never deleted.
+    import tempfile
+
+    temp_root = Path(tempfile.gettempdir()) / SOLUTION_DIRECTORY_NAME
+    try:
+        if temp_root in source.parents:
+            source.unlink()
+    except OSError:
+        pass
     return str(target)
 
 
