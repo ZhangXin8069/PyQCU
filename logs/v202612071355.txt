@@ -195,11 +195,12 @@
 
 ## 2. 已发现、未修改（进入后续轮次）
 
-1. ~~CUDA `applyCloverMultigridQcu` 等入口没有 try/catch~~：MG 两个入口
-   （`applyCloverMultigridQcu`/`verifyCloverMultigridQcu`）的 pxd 已加
-   `except +` 并用 job 75194094 验证（C++ `std::invalid_argument` →
-   Python `ValueError`）。其余原生入口仍未声明 `except +`；它们大多在 C++
-   内 try/catch 并返回状态，但新增的抛异常路径仍需按同样方式补齐。
+1. ~~CUDA 原生入口的 C++ 异常通道~~：全树扫描后只有两处
+   "throw 无本地 catch"——`lattice_stout.cu`（其 `applyStoutSmearQcu`
+   早已声明 `except +`）和 `lattice_clover_multigrid.h`（MG 两个入口现已
+   声明 `except +`，job 75194094 验证 `std::invalid_argument` →
+   Python `ValueError`）。其余 `apply_*.cu` 均在 C++ 内 try/catch 并返回
+   状态。后续新增抛异常路径时仍须按同样方式声明。
 2. native Krylov 没有全算符残差 getter；KUPL c64 的接受门槛含
    `2048*eps ≈ 2.4e-4`，控制要求 `ResidualScope.FULL` 时只有 Schur/NORMAL
    证据。已加 scope diagnostics；真正的 FULL 残差需要在适配器层重算。
