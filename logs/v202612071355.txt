@@ -84,8 +84,25 @@
 - 修复：`setup()` 在 `applyInitQcu` 前写 `_SET_PLAN1_`。
 - 验证：DCU 重建成功（`data/build/cuda-qcu-dcu/libqcu.so`，
   17,191,288 B，sha256 `a3ab1d07…`），桥库已同步到
-  `pyqcu/cuda/libqcu.so`；**MG warm-start 的运行时回归待下一次 DCU MG 作业**
-  （本次只做编译与代码复核）。
+  `pyqcu/cuda/libqcu.so`。
+- **运行时回归（job 75192621）发现第二层缺陷**：1-level MG 的 cold/warm
+  都是 9 个 V-cycle（0.058 s / 0.0335 s，真残差 3.19e-7 PASS），说明
+  `host_params` 刷新本身正确，但生产默认外层 **`run_gcr`（FGMRES）无条件
+  `cudaMemsetAsync(st.x, 0)`**，根本不读 `_MG_USE_INIT_GUESS_`
+  （只有 `run_ca_gcr`/BiStabCG 读）。`levels[0].x` 本身别名
+  `fermion_out` 的奇半，所以 Python 侧每次 solve 的 `copy_` 能直达 C++；
+  缺陷纯粹在 `run_gcr` 的初始化。
+- 修复：`run_gcr` 开头按 `run_ca_gcr` 的同一模式加 warm 分支
+  （`r = b - A x0`，`bistabcg_give_diff2`），cold 分支逐位不变。
+- **复验（job 75194094，新库 sha256 `5374bc98…`）**：
+  - cold：**9 V-cycles / 0.0528 s**，final res 7.81e-5；
+  - warm（x0=冷解）：**0 V-cycles / 0.00104 s**（约 50×），
+    final res 8.95e-5，完整 Wilson 算符真残差 **2.899e-7**，`MG_WARM PASS`。
+  - Cython `except +`（`qcu.pxd`/`qcu_api.pxd` 的 MG 两个入口）同作业验证：
+    缺少粗算子指针的 3-level 配置返回
+    `EXC_OK ValueError: Clover Multigrid: coarse operator pointers are
+    incomplete at level transition 0 ...`，不再 std::terminate。
+  - 资源：1 作业、2 核、1 DCU、Elapsed 16 s；作业后队列为空。
 
 ### 1.5 CUDA 生命周期边界与 getter（pre_existing）
 
@@ -169,10 +186,11 @@
 
 ## 2. 已发现、未修改（进入后续轮次）
 
-1. CUDA `applyCloverMultigridQcu` 等入口没有 try/catch，Cython pxd 也没有
-   `except +`；任何 C++ 异常（如 `validate_coarse_ops` 失败）会
-   std::terminate，而不是 Python 异常。需要单独设计 C++ 错误返回或 pxd
-   `except +`（涉及重建 Cython 扩展）。
+1. ~~CUDA `applyCloverMultigridQcu` 等入口没有 try/catch~~：MG 两个入口
+   （`applyCloverMultigridQcu`/`verifyCloverMultigridQcu`）的 pxd 已加
+   `except +` 并用 job 75194094 验证（C++ `std::invalid_argument` →
+   Python `ValueError`）。其余原生入口仍未声明 `except +`；它们大多在 C++
+   内 try/catch 并返回状态，但新增的抛异常路径仍需按同样方式补齐。
 2. native Krylov 没有全算符残差 getter；KUPL c64 的接受门槛含
    `2048*eps ≈ 2.4e-4`，控制要求 `ResidualScope.FULL` 时只有 Schur/NORMAL
    证据。已加 scope diagnostics；真正的 FULL 残差需要在适配器层重算。

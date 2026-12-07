@@ -6435,8 +6435,19 @@ template <typename T> struct LatticeCloverMultigrid {
     LatticeComplex<T>*dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
     setup_b__o();
     checkCudaErrors(cudaStreamSynchronize(S));
-    checkCudaErrors(cudaMemsetAsync(st.x, 0, st.vec_sz*sizeof(LatticeComplex<T>), S));
-    copy_c(st.r, st.rhs, 0);
+    // Production default outer solver (FGMRES/GCR).  It must honour the same
+    // initial-guess flag as run_ca_gcr/BiStabCG: zeroing st.x unconditionally
+    // made LegacyMultigrid.solve(x0=...) a silent cold start on the default
+    // path (observed: identical 9 V-cycles for cold and warm on a 1-level MG).
+    if (set_ptr->host_params[_MG_USE_INIT_GUESS_]) {
+      fine_dslash_op(set_ptr->device_vec0, st.x);
+      checkCudaErrors(cudaStreamSynchronize(S));
+      bistabcg_give_diff2<T><<<set_ptr->gridDim, set_ptr->blockDim, 0, S>>>(
+          st.rhs, set_ptr->device_vec0, st.r, dv);
+    } else {
+      checkCudaErrors(cudaMemsetAsync(st.x, 0, st.vec_sz*sizeof(LatticeComplex<T>), S));
+      copy_c(st.r, st.rhs, 0);
+    }
     checkCudaErrors(cudaStreamSynchronize(S));
     const int m = 10;
     std::vector<void*> V(m+1), Z(m);
