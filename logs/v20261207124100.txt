@@ -52,3 +52,36 @@
   文档`（readthedocs 对默认 UA 返回 403，浏览器 UA 可读）。
 - 标签 `stab65`（follow stab64）打在本提交（`824f9289` 之后的发布记录
   提交）上并推送双远端。
+
+## 5. 发布门收尾：docs examples 14 项失败的根因与复验（2026-12-07 13:10–13:18 CST）
+
+上传后首次在线门禁为 19/20，唯一失败项
+`[FAIL] docs examples: total: ok=16 skipped=8 failed=14`。逐块 stderr 显示
+7 类失败（en/zh 各一份）：`usage#3`、`solvers#0/1` 为
+`MPI_ERR_OTHER: known error not in list`；`solvers#2` 为前序块失败的连带
+`AssertionError`；`install#0`、`troubleshooting#0` 为
+`python -m pyqcu --json` SIGSEGV；`install#1` 为 `--selftest` exit 2。
+
+根因是**登录 shell 的 MPI 环境污染，不是文档或库缺陷**：
+
+- 登录环境导出 hpcx 的 `OPAL_PREFIX=/opt/hpc/.../hpcx/v2.11.0/...`，且
+  `LD_LIBRARY_PATH` 同时含 hpcx 与 DTK 路径；conda OpenMPI 5.0.11
+  （`$HOME/miniforge3/lib/libmpi.so.40`）会加载 hpcx 4.1 的 mca 插件。
+- 在该环境下裸跑 `from mpi4py import MPI`（4.1.2）+ 缓冲模式
+  `Allreduce(sendbuf=..., recvbuf=..., op=MPI.SUM)` 即报
+  `MPI_ERR_OTHER`（float64 与 complex128 均复现；`COMM_SELF` 同样失败），
+  与 pyqcu 无关；进程退出时 `MPI.Finalize` 另行 SIGSEGV。
+- 清空该污染（`env -i HOME PATH PYTHONPATH`，不加载 hpcx/DTK/OPAL 变量）后，
+  同一 `mpi4py` 与同一 `libmpi.so.40` 的缓冲 Allreduce 正常，`--json`、
+  `--selftest` 均正常。对应 `skills/pyqcu-env-ac9r` 的记录「坑 3」。
+
+按此环境复验（均在 worktree、`PYTHONPATH=$PWD`）：
+
+- `docs examples`：**`ok=30 skipped=8 failed=0`**（30 = 全部可执行块，
+  8 = `# docs-skip`；不再有 `MPI_ERR_OTHER` / SIGSEGV / selftest 失败）。
+- `python3 pyqcu/testing/release_check.py --online --skip-sphinx`：
+  **18/18 PASS**（version、sdist 6 项、twine、bilingual、docs examples、
+  PyPI 6 项、RTD en/zh；`--skip-sphinx` 仅跳过本机 Sphinx 构建，
+  0.1.24 的英/中文 Sphinx 构建此前已 PASS，RTD 亦已显示 0.1.24）。
+- 结论：正是相同 sdist 的在线门禁应为 18/18；此前 19/20 的失败项已闭环，
+  发布记录与文档内容不需要修改。

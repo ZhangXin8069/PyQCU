@@ -701,6 +701,40 @@ export OPAL_PLUGIN_PATH="$HOME/miniforge3/lib/openmpi"
 unset PMIX_PREFIX
 ```
 
+**坑 3b — 登录 shell 下缓冲模式 `Allreduce` 报 `MPI_ERR_OTHER`、`MPI.Finalize` 段错误（`2026-12-07` 复现）**
+
+在**登录节点**直接继承登录 shell 的环境（hpcx `OPAL_PREFIX` + hpcx/DTK
+`LD_LIBRARY_PATH`）时，conda OpenMPI 5.0.11 + mpi4py 4.1.2 即使
+`MPI.Is_initialized()` 为真，缓冲模式归约也失败：
+
+```text
+mpi4py.MPI.Exception: MPI_ERR_OTHER: known error not in list
+```
+
+最小复现（`float64` 与 `complex128`、`COMM_WORLD`/`COMM_SELF` 均复现）::
+
+```python
+from mpi4py import MPI
+import numpy as np
+send = np.arange(4.0); recv = np.empty_like(send)
+MPI.COMM_WORLD.Allreduce(sendbuf=send, recvbuf=recv, op=MPI.SUM)  # MPI_ERR_OTHER
+```
+
+同一进程退出时 `MPI.Finalize` 还会 SIGSEGV。这是坑 3 的同一污染源，但
+上面「剔 hpcx + OPAL_PREFIX=miniforge3」的修法在登录 shell 里可能改为
+`pml` 无组件或继续段错误（本机 2026-12-07 实测）。**登录节点做纯 CPU
+的 docs/release 门（`pyqcu.testing.docs_examples`、`release_check`）时，
+直接用干净环境**：
+
+```bash
+env -i HOME="$HOME" PATH="$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin" \
+    PYTHONPATH="$PWD" TERM=dumb python3 -m pyqcu.testing.docs_examples
+```
+
+实测干净环境下同一 `libmpi.so.40` 的缓冲 Allreduce、`python -m pyqcu --json`、
+`--selftest` 全部正常；2026-12-07 的 0.1.24 在线门禁在此环境下 18/18。
+计算节点仍按本文档的作业模板 + `source ~/env.sh`，不要套用这条登录节点配方。
+
 **坑 4 — MPI 走了 CUDA device-aware 路径，多 rank 慢 66–96 倍（`2026-12-03` 定位并根治）**
 
 这是本项目在 AC9R 上**最贵的一个坑**：没有任何报错、迭代数与真残差完全正确，
