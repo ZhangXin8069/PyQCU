@@ -131,6 +131,9 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
   `OMP_NUM_THREADS`/`KUPL_OMP_THREADS`，行里给 `threads_requested`/`threads_applied`）。
 - full mode（`--mode`）是编排层，不是第二套 runner：row 仍走同一 `Test.run`/`Case.expect`。
   `rows/<run_id>.json` 是事实源，`reports/rows.csv`/`merged.json` 是派生视图；
+  `run_id` 摘要自 2026-12-07 起覆盖 atol/max_iter/device_id/restart/
+  MG 几何/reference_budget 等所有影响计算的字段（改容差即换 run_id）；
+  `--mode run` 另写 `reports/steps.json`，`--mode merge` 据此重建 input 行；
   `--resume` 复用 `PASS`/`SKIP`，`--skip-failed` 额外复用 `FAIL`（不再重试），
   `ERROR`/`TIMEOUT` 永远重试；`--run-label` 是 `run_id` 后缀。默认工作根
   `pyqcu-test-runs/`（可用 `--outdir`/`--rows`/`--reports`/`--solutions`/`--cache-dir` 覆盖）。
