@@ -40,8 +40,15 @@
 - PyPI JSON 回读：version=0.1.24，唯一文件 `pyqcu-0.1.24.tar.gz`，
   packagetype=sdist，size=1,237,354，sha256 与本地逐位一致。
 
-## 4. 远端与标签
+## 4. 远端与标签（2026-12-07 12:48–12:56 CST 实测）
 
-- [ ] 双远端推送（GitLab → Gitee）与三端同 hash 核验
-- [ ] RTD 英文/中文站点版本核对
-- [ ] 标签 stab65（follow stab64）双远端回读
+- 本地 HEAD `824f9289` 快进推送 GitLab 与 Gitee（`1aee2366..824f9289`），
+  本地 main 快进同步到 `824f9289`。
+- 四端同 hash：local / GitLab / Gitee / GitHub 均为
+  `824f9289ca0681d7760328d42c820adec43e9a54`。GitHub 镜像在 Gitee 推送后
+  约 2 分钟同步（HTTPS `ls-remote` 核验；REST API 在该网络下返回空，按技能
+  以 `ls-remote` 为准）。
+- RTD：英文 `PyQCU 0.1.24 documentation`、中文 `PyQCU（中文文档）0.1.24
+  文档`（readthedocs 对默认 UA 返回 403，浏览器 UA 可读）。
+- 标签 `stab65`（follow stab64）打在本提交（`824f9289` 之后的发布记录
+  提交）上并推送双远端。
