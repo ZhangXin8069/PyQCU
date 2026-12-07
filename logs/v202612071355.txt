@@ -340,6 +340,9 @@
   合计 116 passed / 3 skipped / 3 failed（失败均为上述 19 计数，修正后
   3/3 PASS）；KUPL/API 29 passed；ledger/full-mode 78 passed / 8 skipped；
   `pyqcu.test --check` 20/20。
+- 当前树离线发布门（`release_check --offline --skip-sphinx`，干净环境）：
+  **11/11 PASS**（version、sdist 6 项、twine、bilingual、docs examples）；
+  sdist 仍是 0.1.24 归档，0.1.25 发布需重建并复验。
 - 全部第 5–6 轮修复后的最终快速门：**28 cases / 23 pass / 5 skip /
   0 fail**，`overall: PASS`，374.47 s；`docs examples` 30 ok / 8 skipped /
   0 failed（fence/assert 硬化后）。
