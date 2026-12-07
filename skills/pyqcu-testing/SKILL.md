@@ -368,7 +368,7 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 120 python -m pyqcu.test --quick
 
 任务书只写“≤2 核 / ≤4 task”不够，必须给完整作业脚本；下面是最小模板，按需删除
 `--gres=dcu` 或改 `--ntasks`/`--cpus-per-task`，但不得越过 AGENTS.md 上限
-（同时 2 个作业、`--ntasks ≤ 4`、`--cpus-per-task ≤ 2`、`--time ≤ 00:30:00`）：
+（2026-12-07 起：同时 ≤4 个作业、`--ntasks ≤ 8`、`--cpus-per-task ≤ 4`、`--time ≤ 02:00:00`；调度器硬限制优先）：
 
 ```bash
 #!/bin/bash
