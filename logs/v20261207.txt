@@ -933,3 +933,7 @@ facade 的完整算符残差与独立重算（`matvec_batch(result.x) - b` 的�
 - 未完成：CUDA MG warm-start 的运行时回归（需带粗层的 DCU MG 作业）；
   C++ 异常穿越 Cython（缺 `except +`）；native FULL 残差重算；
   `MultiGpuMultigrid` cache key 仍不含 `mg_grid`（已做命中校验）。
+- 第 1–6 轮修复提交（`2074006c`、`469787ab`、`a4a2c5d4`、`3448df7f`、
+  `9788bc9d`、`96560500`、`e0087832`、`3a44afec`）与两份日志/发布记录
+  提交已推送 GitLab/Gitee/GitHub，三端 main 同一 hash；0.1.24 发布内容
+  未变（新修复留待下一版本）。
