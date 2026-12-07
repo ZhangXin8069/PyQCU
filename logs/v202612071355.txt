@@ -365,4 +365,7 @@ solve` 实测 5/5 PASS 且 native 行带 max_iter=50；`--mode run` 把
 prepare/prewarm 的 inputs 持久化为 `reports/steps.json`，`--mode merge`
 读取后重新挂到文档上——`--mode run --ledger-export csv` 与随后
 `--mode merge --ledger-export csv` 的参考 CSV **逐字节一致**（含
-prepare/prewarm 行）。
+prepare/prewarm 行）；技能同步：`pyqcu-cuda`（slot-57 三消费路径、
+plan=1、[0,30) 生命周期）、`pyqcu-kupl`（CA-GCR/mu_post 预校验、失败
+清理所有权）、`pyqcu-solver`（Torch warm start、Multigrid.solve setup）、
+`pyqcu-tools`（MPI 未初始化时 give_grid_size 回退）。
