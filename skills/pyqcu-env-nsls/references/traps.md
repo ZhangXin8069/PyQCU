@@ -200,7 +200,7 @@ overall: PASS
 ## 18. `python -m pyqcu.test --quick` 不是 2 rank 的形态
 
 2 rank 跑 `--quick`：Torch 各层全 PASS，但 native 行失败、最终 `RC=1`，并在 900 s
-墙钟附近被截断。`--quick` 的 19 个 tier-0 用例是为单 rank、`8x8x8x16`、c64 设计的。
+墙钟附近被截断。`--quick` 的 29 个 tier-0 用例是为单 rank、`8x8x8x16`、c64 设计的。
 要跑多 rank 的矩阵用 `pyqcu.test` 的 `--mode full` 台账，不要用 `--quick`。
 （该次实测 `torch/mg/legacy` 单层墙钟 144.3 s，是 `--quick` 里最慢的一项。）
 

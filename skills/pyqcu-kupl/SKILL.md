@@ -142,6 +142,12 @@ identity 不一致时才重建。
   CG 解 `S_W^dagger S_W`，二者迭代轨迹不同。
 - 3D Laplacian 使用独立 `gauge[3,3,3,X,Y,Z]`/`field[3,X,Y,Z]` 布局与
   三方向 MPI halo，不走 parity-compressed 四维 Wilson 几何。
+- 3D Laplacian **自 2026-12-08 读取四方向边界相位（G22）**：本地 wrap 在
+  global last/first 站点乘 `phase_sign(dim)`；多 rank 的 deferred halo 只有
+  拥有全局边界的 rank 乘符号。相位来源与 dslash 相同
+  （`set_ptrs[100]` 优先、`KUPL_BOUNDARY_PHASE` 回退）。契约测试
+  `pyqcu/testing/python/test_kupl_laplacian_phase.py`（5 组相位 vs torch
+  参考逐位 0.0）。
 - legacy Clover-MG 内部 full-site 向量在进入 `clover_full_apply` 前必须转换为
   parity-canonical，返回后再转回；direct full-site 指针会造成非平凡 κ 的静默
   错误解，近单位测试无法发现。
@@ -187,10 +193,11 @@ identity 不一致时才重建。
 - Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
   2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
 - **`_MG_USE_OUTER_MODE_`(54) 接受 `_MG_MODE_FGMRES_`(1)、`_MG_MODE_CA_GCR_`(8)
-  与 `_MG_MODE_MR_SMOOTHER_`(2)**；FGMRES 与 CA-GCR 互斥，其余位仍显式拒绝：
+  与 `_MG_MODE_MR_SMOOTHER_`(2)，以及 CUDA 的 mu_post 打包位（16..23，
+  value+1；G15 已实现）**；FGMRES 与 CA-GCR 互斥，其余位仍显式拒绝：
   见 [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
-  CUDA 的 mu_post 打包位（16..23）KUPL 不实现；Python `LegacyMultigrid` 构造时
-  预校验 mode 字并抛 `ValueError`，避免进入会 `MPI_Abort` 的 C++ 路径。
+  Python `LegacyMultigrid` 构造时预校验 mode 字并抛 `ValueError`，避免进入
+  会 `MPI_Abort` 的 C++ 路径。
 - 2026-12-07：KUPL Legacy/Strict 包装层的失败清理只释放**本次 setup 创建**的
   槽位（共享 `set_ptrs` 的第二个会话失败不会删掉第一个的 LatticeSet/hierarchy）；
   构造时校验 `params[_DATA_TYPE_]` 与 gauge dtype 一致。
@@ -470,6 +477,79 @@ LIME/HDF5 I/O 与 GPU 执行仍不属于 KUPL。
 `levels=1`（无粗空间）走全格点 parity-Schur BiCGStab，不调用 coarse hierarchy；
 c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c128 coarse 性能。
 
+## 多 RHS 共享 setup（2026-12-08，真加速路线）
+
+KUPL 的 Legacy-MG 把**层级构建**（`build_coarse_assets` 的 null-vector +
+33-stencil）与**求解**（`applyCloverMultigridQcu`）分开：构建一次，之后每个
+右端项只调用 solve。这是 CPU 上唯一真实的 MRHS 加速机理——批量 dslash 在
+CPU 上是 B 倍浮点，不会更快（Torch 端实测 8³×16 c128 B=4：批量 1.18 s 对
+顺序 0.120 s）。
+
+**驱动**：`pyqcu/testing/simple/kupl_mrhs.py`
+
+```bash
+env -i HOME="$HOME" PATH="$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin" \
+  PYTHONPATH="$PWD" OMP_NUM_THREADS=4 \
+  PYQCU_KUPL_LIB="$PWD/cpp/kupl/qcu/libqcu.so" \
+  python3 pyqcu/testing/simple/kupl_mrhs.py \
+    --lat 8 8 8 16 --mass 0.05 --batch 4 --levels 2 --dof 12 24 --atol 1e-6
+```
+
+流程（单 rank）：
+
+1. `make_params` → `applyInitQcu` → `applyCloversQcu`（parity 0/1）→
+   `applyEndQcu`，并**递增 `SET_INDEX`**（`set_ptrs[idx]=0; idx+=1`）。
+2. `build_coarse_assets(..., gauge_parity=gauge, clover_assets=clovers,
+   boundary_phase=(1,1,1,-1))` → **资产数组**。
+3. `configure_mg(params, argv, set_ptrs, ...)` 把资产指针写进 `set_ptrs`。
+4. `LegacyMultigrid(...).setup()` → `params[SET_PLAN]=PLAN_SOLVER`。
+5. 每个源一次 `solver.solve(rhs)`；最后 `solver.close()`。
+
+**实测（8³×16 c128、mass 0.05、levels=2、dof 12/24、B=4，登录节点）**：
+setup 15.1 s；共享求解 8.6–9.6 s/源，总 36.6–51.8 s；每源重建 14.1–21.1 s/源，
+总 68.0–82.7 s → **1.60–1.86×**（登录节点）；c06r2n07 独占 4 CPU +
+NUMA 绑定时测得 **2.66×**；独立 `relative_full_residual` 全部 ≤9.9e-7。
+共享与独立重建的解差 ~5e-5（重建时层级 RNG 状态推进，预条件器略有不同；
+残差都过门），这与 Torch 端逐位相同不同。
+粗层 BiCGStab 未收敛不再 `MPI_Abort`（2026-12-08）：非有限解→零粗修正，
+有限未达标→保留部分修正，均打印 WARNING；最终由外层与独立真残差判定。
+6³×12 cross-check 两次 PASS，4⁴×8 + dof 12/2 亦 PASS。
+
+**两个必须遵守的坑**：
+
+1. `KUPL_BOUNDARY_PHASE` 必须在**第一次 QCU 调用前**设置。后端在
+   `applyInitQcu` 建几何时读取它；事后设置会得到“细层周期、粗层反周期”
+   的错配，粗层 BiCGStab 发散。
+2. `build_coarse_assets` 返回的 NumPy 资产数组必须在求解期间**保持存活**
+   （返回值或挂到对象上）。`configure_mg` 只写裸指针；数组被 GC 后 C++ 读
+   悬空指针，实测在 `applyCloverMultigridQcu` 内 SIGSEGV。
+
+**交叉验证状态**：KUPL 独立残差 PASS；尚未与 Torch 在**同一 gauge/源**上
+逐项对照，按 `pyqcu-three-backend-parity` 标记为 **未交叉验证**。
+下一步：给两个驱动加 `--gauge-file/--source-file`，同输入对比解与残差。
+
+## mu_post 后平滑（G15，2026-12-08）
+
+KUPL 现在接受 CUDA 的 `_MG_USE_OUTER_MODE_` 编码：**bits 16..23 = 值+1**
+（0=未设置），`mg_mu_post()` 读取它（环境变量 `PYQCU_MG_MU_POST` 仅作回退），
+在预条件器的粗修正之后按 `r = in - A x` 做 N 步 MR 后平滑。CLI：
+
+```bash
+python pyqcu/testing/simple/kupl_multigrid.py ... --levels 2 --outer fgmres --mu-post 8
+```
+
+实测（8³×16 c64、levels=2、dof 12/24、同 gauge；墙钟为纯求解）：
+
+| mu_post | wall (s) | 真残差 |
+|---|---|---|
+| 0 | 7.57 | 4.16e-7 |
+| 4 | 4.01 | 2.87e-7 |
+| 8 | 3.06–3.50 | 5.9e-7 |
+| 32 | 3.04 | 1.32e-7 |
+
+**推荐 `--mu-post 8`（~2.4×）或 32（残差更低）**；默认 0 保持旧行为。
+C++ `tests/test_mg_arithmetic.cpp` 已加 mode-bit 用例，`kupl_qcu_tests` PASS。
+
 ## 反模式
 
 - 不要用 site-major 索引读写 PyQCU 的 fermion/Clover 外部张量。
@@ -588,3 +668,27 @@ c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c
 `kupl_bistabcg.py` 与 `benchmark_kupl_lime_mpi.py` 曾把 `SET_PTRS_SIZE = 100`
 写死。表扩到 101 后，这些脚本既会把真实表判短，又会在写 `[100]` 时越界。
 两处已改为从 `pyqcu.kupl.define._SET_PTRS_SIZE_` 导入。**新增脚本不要写死长度。**
+
+### 两段式混合精度与 NUMA（2026-12-07 实测）
+
+- **NUMA 绑定是性能硬前提**：无调度器/MPI 绑核时设 `KUPL_NUMA_BIND=1`
+  （可加 `KUPL_MEMORY_NODE=local`），库会做进程 CPU 亲和 + 每 OpenMP 线程
+  绑核 + 内存策略；此时必须清空 `OMP_PROC_BIND/OMP_PLACES/GOMP_CPU_AFFINITY/
+  KMP_AFFINITY`（env.sh 在 `KUPL_NUMA_BIND=1` 时自动清，库检测到残留会
+  直接报错）。16³×16 实测：5.58 → 2.74（仅绑定）→ 2.55 s（+内存策略），
+  **2.04–2.19×**；1/2/4 线程扩展 8.97/4.60/2.72 s（3.30×@4）。
+- **两段式（单命令）**：`kupl_two_stage.py --output ... --report ...`
+  在同一进程跑 c64 预解 + c128 热启动（自动拆 `--dtype/--atol`，stage1
+  报告写 `<report>.stage1.json`）。也可分两步用 `kupl_multigrid.py
+  --init-guess PATH`。C++ 的
+  `kUseInitialGuess`/`params[57]` 两条路径都已支持，无需改 C++）。
+  16³×16/mass 0.05：c64 预解 39 次/2.55 s + c128 热启动 **29 次/2.73 s**
+  （冷启动 57 次/4.95 s）。8³×16 的 c64 **levels=2 V-cycle** 预解
+  （builder 11.1 s，可用 `--coarse-cache` 复用为 0.2 s）把 c128 从
+  38 次降到 26 次。生产 mass −0.277 时 c64 阶段会跑满 max-iter
+  （c64 全残差地板 ~2.5e-6），用 `--max-iter 300` 限深即可。
+- **levels≥2 的 dtype 校验缺陷（已修）**：`kupl_bistabcg.NumpyTensor`
+  原先没有 `dtype` 属性，`applyMultigridBuildNullVectorsQcu` 的
+  “blocked null vectors must be complex64 ... got None” 即由此产生；
+  已补 `dtype` property。KUPL 的 Legacy MG **仍拒绝逐层混合精度**
+  （"KUPL legacy MG mixed precision is not supported"），混合精度请用两段式。

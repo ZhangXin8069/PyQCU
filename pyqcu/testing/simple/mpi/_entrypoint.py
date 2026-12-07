@@ -545,13 +545,28 @@ def run_delegated_mpi(
         report = json.loads(final_report.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         pass
-    print(json.dumps({
-        "status": report.get("status", "PASS"),
-        "backend_module": module_name,
-        "ranks": args.ranks,
-        "grid": args.grid,
-        "report": str(final_report),
-        "trace_enabled": False,
-        "quda_enable_tuning": "0",
-    }, ensure_ascii=False))
-    return 0 if report.get("status") != "FAIL" else 1
+    status = report.get("status")
+    if not isinstance(status, str) or not status:
+        # A malformed child report is not evidence of success.
+        status = "FAIL"
+        payload = {
+            "status": status,
+            "backend_module": module_name,
+            "error": "child report has no valid status",
+        }
+    else:
+        payload = {
+            "status": status,
+            "backend_module": module_name,
+            "ranks": args.ranks,
+            "grid": args.grid,
+            "report": str(final_report),
+            "trace_enabled": False,
+            "quda_enable_tuning": "0",
+        }
+        if report.get("error"):
+            payload["error"] = report["error"]
+    print(json.dumps(payload, ensure_ascii=False))
+    # SKIP/ERROR/FAIL must not be counted as a successful isolated-MPI job;
+    # WARN keeps its established meaning (converged, comparison invalid).
+    return 0 if status in ("PASS", "WARN") else 1

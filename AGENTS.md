@@ -26,7 +26,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - 生产求解：`python pyqcu/testing/simple/solve_case.py --backend cuda|quda|kupl`（原子写解，
   失败不发布）；性能测量用 `compare_three_way.py`，说明见 `pyqcu/testing/simple/README.md`
 - 测试：正式快速端口 `python -m pyqcu.test --quick`（随包发行，安装态可跑；`--list` 列出
-  28 个 tier 0 用例与生效配置，`--lattice-size`/`--lattice-grid`/`--mg-grid`、
+  29 个 tier 0 用例与生效配置，`--lattice-size`/`--lattice-grid`/`--mg-grid`、
   `--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`、
   `--backend` 的 `cpu`/`dcu`/`npu` 别名等选项只改参数与筛选；`--mode list/prepare/prewarm/
   solve/merge/run/validate` 是 full-mode 工作台账，`--threads` 只在 torch runner 应用、
@@ -87,8 +87,10 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   3. **任务结束后必须 `scancel` 所有残留作业**，并在 `squeue -u $USER` 确认为空。
      子代理结束时不检查队列是本仓库已发生过的浪费（24 核 × 30 分钟、日志仅 1–3 KB）。
   4. **子代理的任务书必须显式写出上述三条**；没有资源约束的任务书不得派发。
-  5. **登录节点**只做限线程（`OMP_NUM_THREADS ≤ 4`）短命令（≤ 120 秒），
-     `mpirun`/`srun` 一律进调度器；编译仍 `-j8`。
+  5. **登录节点**只做限线程（`OMP_NUM_THREADS ≤ 4`）的短命令（≤ 120 秒）
+     与**有节制的编译**（`-j8`，不并行铺开重负载；2026-12-07 20:34 用户
+     指示编译可放登录节点，无需占用计算节点）；`mpirun`/`srun` 一律进
+     调度器。不得终止已在计算节点上运行的编译任务，避免浪费。
   6. 报告机时必须给出：作业数、核数、实际 `Elapsed`。没有这些数字的"已完成"
      视为未报告资源成本。
 - **平台支持边界**：PyQCU **不支持 macOS**；仅 Torch 后端（`pyqcu.torch`、`pyqcu/` 的 lattice/tools/api 层）在 macOS 上可用。原生 KUPL/CUDA/DCU 后端、原生构建链与 PyPI 产物只面向 Linux（x86_64/aarch64）。因此不得为 macOS 保留 Mach-O 兼容逻辑（`libqcu.dylib` 落位、`install_name_tool`/`codesign` 重链、`otool`/`_dyld_*` 探测），也不得让 `*.dylib` 进入 sdist/wheel 或 `package_data`；发现此类残留按打包缺陷处理，不按平台适配处理。
@@ -144,13 +146,13 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 | `cpp/cuda/qcu/` | C++ CUDA 后端：`src/`（32 个 .cu 内核）、`include/`（24 个模板头）、`python/pyqcu.h`（C API 41 个入口，须与 `qcu_api.pxd`、`qcu.pxd` 同步）。KUPL 侧也是 41 个（同样包含 `applyStoutSmearQcu`）；`pyqcu/test/kupl_qcu.py` 的 ABI 门只要求**下界 + KUPL 包含 CUDA 集合**，允许未来单端新增入口，以及共享入口的**可选尾参**扩展（当前唯一豁免：CUDA `applyMultigridBuildStencilLocalQcu` 的 `_null_vectors_left`），不要求两边精确相等 |
 | `cpp/kupl/qcu/` | 独立 C++17 MPI+OpenMP CPU 后端：4D rank halo、NUMA/OpenMP 绑定、canonical c64/c128 Wilson/Clover dslash、Wilson/Clover 求解器、3D Laplacian、正确性与吞吐测试 |
 | `cpp/{cann,dtk,maca}/qcu/` | 占位 PASS，无实现 |
-| `pyqcu/test/` | 正式快速测试端口：`python -m pyqcu.test`（`--list`/`--quick`/`--json`，以及格点/MPI 网格/MG 网格、`--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`/`--threads`、`--backend cpu/dcu/npu` 等选项），stdlib-only 导入，随 sdist/wheel 发行；28 个 tier 0 跨后端正确性门（`[8,8,8,16]`、c64、单 rank、无数据文件），不承载性能结论；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账（rows/reports/solutions/caches，`--resume`/`--skip-failed`/`--run-label`），`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录 |
+| `pyqcu/test/` | 正式快速测试端口：`python -m pyqcu.test`（`--list`/`--quick`/`--json`，以及格点/MPI 网格/MG 网格、`--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`/`--threads`、`--backend cpu/dcu/npu` 等选项），stdlib-only 导入，随 sdist/wheel 发行；29 个 tier 0 跨后端正确性门（`[8,8,8,16]`、c64、单 rank、无数据文件），不承载性能结论；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账（rows/reports/solutions/caches，`--resume`/`--skip-failed`/`--run-label`），`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录 |
 | `pyqcu/testing/` | 非正式测试入口（仅 checkout，`MANIFEST.in` prune、`setup.py` 排除，安装用户没有该包）：`python/`（纯 Python 主套件）、`qcu/`（C++ CUDA 后端）、`kupl/`（CPU 后端 Python ABI/参考差分）、`quda/`、`pyquda/`、`cpu/npu/dcu/gpu/profiler/benchmark/`、`regression/session-2026-08-24/`、`data/`（参考 HDF5）；TileLang 无独立测试目录，按需调用 `pyqcu.testing.test_matmul()` |
-| `skills/` | 项目技能库（43 个技能目录：SKILL.md + 简短 AGENTS.md，目录级领域知识文档；目录名一律 `pyqcu-` 前缀；索引与技能表见 `skills/AGENTS.md`） |
-| `docs/` | 正式独立文档与指南（`.pdf`/`.tex`/`.md`）：`dims.md`、`env.md`、`install.md`、`examples.md`、`profiler.md`、`ORGANIZATION.md`；从 `data/**` 提升的文档位于 `docs/data/` |
-| `refer/` | 参考实现脚本（`huzc/`）、开发历史报告（`multigrid_analysis_20260717.*`）与 `git-rep/` 参考 Git 子库 |
-| `logs/` | 当前任务尚未归档的运行记录（JSON/LOG/TSV/TXT/STDOUT 和阶段报告/图表）；`logs/data/` 汇总从 `data/**` 提升出的运行摘要。阶段报告先进入待 tag 提交，打 tag 后在后续清理提交中删除；张量/cache 实体在 `data/logs/`。 |
-| `data/` | 数据、安装与构建产物（`.h5`、`.so`、`.dat`、`.csv`、`.svg` 等）；`data/docs/` 保存非文档 Office 文件，`data/logs/` 保存从 `logs/**` 提升的张量/cache；`quda-*`、`venv-*`、`p100-*` 作为自包含构建/安装树整体保留 |
+| `skills/` | 项目技能库（45 个技能目录：SKILL.md + 简短 AGENTS.md，目录级领域知识文档；目录名一律 `pyqcu-` 前缀；索引与技能表见 `skills/AGENTS.md`） |
+| `docs/` | 正式独立文档与指南（`.pdf`/`.tex`/`.md`）：`dims.md`、`env.md`、`install.md`、`examples.md`、`profiler.md`、`ORGANIZATION.md`；提升文档直接位于 `docs/**` |
+| `refer/` | 参考实现脚本（`huzc/`、`sush/`、`kunpeng/`）与 `git-rep/` 参考 Git 子库 |
+| `logs/` | 当前任务尚未归档的运行记录（JSON/LOG/TSV/TXT/STDOUT 和阶段报告/图表）。阶段报告先进入待 tag 提交，打 tag 后在后续清理提交中删除；张量/cache 实体在 `data/logs/`。 |
+| `data/` | 数据、安装与构建产物（`.h5`、`.so`、`.dat`、`.csv`、`.svg` 等）；非文档 Office 文件按 form 本地例外保存在文档资产目录，`data/logs/` 保存从 `logs/**` 提升的张量/cache；`quda-*`、`venv-*`、`p100-*` 作为自包含构建/安装树整体保留 |
 
 ## 已知反模式（勿重复）
 

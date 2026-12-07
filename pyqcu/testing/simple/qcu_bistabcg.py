@@ -13,14 +13,16 @@ import numpy as np
 
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
-                          convergence_status, cuda_memory_snapshot,
+                          acceptance_relaxed, convergence_status,
+                          cuda_memory_snapshot,
                           estimated_clover_gflops, csw_matches, lime_metadata,
                           qdp_gauge_to_qcu, read_h5, read_h5_metadata,
                           read_qdp_gauge, resolve_csw, resolve_path, write_h5,
                           write_json)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
-                         convergence_status, cuda_memory_snapshot,
+                         acceptance_relaxed, convergence_status,
+                         cuda_memory_snapshot,
                          estimated_clover_gflops, csw_matches, lime_metadata,
                          qdp_gauge_to_qcu, read_h5, read_h5_metadata,
                          read_qdp_gauge, resolve_csw, resolve_path, write_h5,
@@ -167,7 +169,9 @@ def true_residual(fields, operator, tools, kappa_value: float,
     clover = operator.make_clover(
         u, kappa=torch.tensor([kappa_value], dtype=rdt, device=u.device),
         u_0=u0, csw=csw)
-    residual = (operator.give_wilson(x, u, torch.tensor([kappa_value], device=u.device),
+    residual = (operator.give_wilson(x, u,
+                                     torch.tensor([kappa_value], dtype=rdt,
+                                                  device=u.device),
                                      u_0=u0, with_I=True,
                                      boundary_phase=boundary_phase) +
                 operator.give_clover(x, clover) - b)
@@ -315,6 +319,9 @@ def main(argv=None) -> int:
         "gflops": estimated_clover_gflops(tuple(args.lat), iterations, wall_seconds),
         "memory": memory,
         "residual_acceptance": residual_acceptance,
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            residual, args.atol,
+            dtype=np.complex64 if args.dtype == "c64" else np.complex128),
         "converged": converged,
         "status": status,
     }

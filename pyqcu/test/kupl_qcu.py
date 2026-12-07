@@ -2250,7 +2250,9 @@ def run_dslash_clover(case: Any = None, *, lattice: Any = None,
         option, plan=0, parity=0)
     import torch
 
+    from .common import boundary_phase_from_env
     from pyqcu.torch import dslash as dslash_module
+    boundary_phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
 
     gauge = gauge_data["compact"]
     source_full = source_data["compact"]
@@ -2304,7 +2306,8 @@ def run_dslash_clover(case: Any = None, *, lattice: Any = None,
     output_norm = 0.0
     for target in (0, 1):
         bare = _bare_dslash_reference(
-            torch, hop_source[target], gauge, target)
+            torch, hop_source[target], gauge, target,
+            boundary_phase=boundary_phase)
         reference = dslash_module.give_clover(
             src=bare, clover_term=native_inverses[target], verbose=False)
         errors[target] = _relative_error(outputs[target], reference)
@@ -2435,10 +2438,19 @@ def _global_solution_residual(torch: Any, option: _Options, solution: Any,
     """
     started = time.perf_counter()
     size = mpi_size()
+    from .common import boundary_phase_from_env
+    phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
 
     if size == 1:
         return _full_wilson_residual(
             torch, solution, source, full_gauge, kappa)
+    if tuple(phase) != (1, 1, 1, 1):
+        # The distributed manual reference below is periodic-only.  A SKIP is
+        # safer than grading an anti-periodic solve against a periodic
+        # operator; the shipped KUPL solve runners are single-rank anyway.
+        _skip("the distributed KUPL independent residual does not implement "
+              "a non-periodic boundary phase; run single-rank",
+              "boundary_phase_reference")
 
     from mpi4py import MPI
 
@@ -2530,9 +2542,18 @@ def _full_wilson_residual(torch: Any, solution: Any, source: Any,
     kappa_tensor = torch.tensor([float(kappa)])
     cache: dict[str, Any] = {}
 
+    from .common import boundary_phase_from_env
+    phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
+    # The native solver reads KUPL_BOUNDARY_PHASE from the environment; the
+    # reference must apply the same anti-periodic signs, otherwise an
+    # anti-periodic solve is graded against a periodic operator (guaranteed
+    # false FAIL).
+    reference_phase = None if tuple(phase) == (1, 1, 1, 1) else phase
+
     def _matvec(vector: Any) -> Any:
         applied = dslash.give_wilson(vector, full_gauge, kappa_tensor,
-                                     with_I=True)
+                                     with_I=True,
+                                     boundary_phase=reference_phase)
         cache["applied"] = applied
         return applied
 

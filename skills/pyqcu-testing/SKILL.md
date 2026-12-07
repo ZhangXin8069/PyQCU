@@ -100,7 +100,7 @@ mpirun -np 4 python pyqcu/testing/python/conftest.py       # single file with MP
 
 | 端口 | 路径 | 发行 | 依赖与范围 |
 |---|---|---|---|
-| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；28 个 tier 0 跨后端正确性门（18 torch / 3 cuda / 5 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
+| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；29 个 tier 0 跨后端正确性门（19 torch / 3 cuda / 5 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
 | 非正式（本技能） | `pyqcu/testing/**` | 不进 sdist（`prune pyqcu/testing` + `find_packages(exclude=["pyqcu.testing", "pyqcu.testing.*"])`） | 模块级 import `torch`/`mpi4py`/`pytest`；集成、回归、性能、QUDA/HPCKit 矩阵与历史资产 |
 
 ```bash
@@ -347,7 +347,7 @@ pip check
 登录节点是共享资源，**不得**在上面跑全量测试或长时求解：
 
 - 禁止在登录节点执行 `python -m pyqcu.test --quick` 以外的全量套件
-  （`pytest pyqcu/testing`、`pytest pyqcu/testing/python` 等）。`--quick` 只是 19 个
+  （`pytest pyqcu/testing`、`pytest pyqcu/testing/python` 等）。`--quick` 只是 28 个
   tier 0 用例的快速门；即便如此，一次离线跑也可能因 torch/MG 用例耗时数分钟，
   应在计算节点执行，或至少显式限制线程并接受“功能证据、非性能证据”的定位。
 - 任何超过数分钟的 Python/PyTorch 进程一律交给调度器（`sbatch`/`dsub`），不要在登录
@@ -414,6 +414,18 @@ MPI preflight 与 2026-09 回归记录见
 [`references/strict-mg-fast-gates.md`](references/strict-mg-fast-gates.md)。
 涉及 ABI、cache/schema v2、QIO 或显存断言时先读该参考，不要把 tier 0 的
 “20 checks”当成当前分母。
+
+## 独立残差门必须比求解器容差更宽（2026-12-08 实测）
+
+`torch/solver/mrhs-shared` 在 c06r2n07（venv torch 2.1.0）曾 FAIL：BiCGStab
+第 16 步按递推估计在 1e-6 停下，facade 独立重算的真残差是 **1.0702e-6**，
+刚好越过 1e-6 门；登录节点同一输入是 6.1e-7。这不是求解器缺陷，而是
+**求解器容差与独立残差门之间没有余量**。
+
+规则：正式 runner 让求解器按门的 **0.1×** 容差求解（`solver_tol = tol*0.1`），
+而验收观测仍用门的独立真残差、`control.rtol` 也保持门值（facade 的
+`converged` 与门同义）。修复后登录节点与 c06r2n07 均 PASS（5.4–7.6 s）。
+放宽的是**求解器目标**，不是判据；这样门测的才是它声称测的东西。
 
 ## Logging Convention
 

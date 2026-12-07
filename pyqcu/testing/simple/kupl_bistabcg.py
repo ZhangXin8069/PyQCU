@@ -16,7 +16,8 @@ import numpy as np
 
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_MASS,
-                          convergence_status, estimated_clover_gflops,
+                          acceptance_relaxed, convergence_status,
+                          estimated_clover_gflops,
                           lime_metadata, qcu_fermion_to_kupl,
                           qcu_gauge_to_kupl, qdp_gauge_to_qcu,
                           read_h5, read_h5_metadata, read_qdp_gauge,
@@ -24,7 +25,8 @@ try:
                           write_h5, write_json)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_MASS,
-                         convergence_status, estimated_clover_gflops,
+                         acceptance_relaxed, convergence_status,
+                         estimated_clover_gflops,
                          lime_metadata, qcu_fermion_to_kupl,
                          qcu_gauge_to_kupl, qdp_gauge_to_qcu, read_h5,
                          read_h5_metadata, read_qdp_gauge,
@@ -60,6 +62,14 @@ class NumpyTensor:
 
     def is_contiguous(self) -> bool:
         return bool(self.array.flags.c_contiguous)
+
+    @property
+    def dtype(self) -> str:
+        # The shared KUPL ctypes binding validates operand dtypes against the
+        # ABI ``params[_DATA_TYPE_]`` (applyMultigridBuildNullVectorsQcu and
+        # friends read ``blocked_out.dtype``).  Expose the NumPy dtype name so
+        # the adapter satisfies that contract instead of reporting None.
+        return str(self.array.dtype)
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -387,6 +397,8 @@ def main(argv=None) -> int:
         "iterations": iterations, "wall_seconds": wall_seconds,
         "seconds_per_iteration": wall_seconds / iterations if iterations else None,
         "final_true_residual": residual, "residual_acceptance": acceptance,
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            residual, args.atol, dtype=dtype),
         "residual_source": "independent NumPy full Wilson-Clover reconstruction",
         "converged": converged, "gflops": gflops,
         "memory": cpu_memory_snapshot(), "status": status,

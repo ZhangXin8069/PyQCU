@@ -174,7 +174,11 @@ void LatticeSet<Real>::compute_laplacian_local(
                 link *
                 source[static_cast<int64_t>(column) * count + plus_site];
           }
-          result[row] -= value;
+          const int phase_plus =
+              (coordinate[dim] == geometry_.local[dim] - 1)
+                  ? geometry_.phase_sign(dim)
+                  : 1;
+          result[row] -= static_cast<Real>(phase_plus) * value;
         }
       }
 
@@ -197,7 +201,10 @@ void LatticeSet<Real>::compute_laplacian_local(
                 link *
                 source[static_cast<int64_t>(column) * count + minus_site];
           }
-          result[row] -= value;
+          const int phase_minus = (coordinate[dim] == 0)
+                                      ? geometry_.phase_sign(dim)
+                                      : 1;
+          result[row] -= static_cast<Real>(phase_minus) * value;
         }
       }
     }
@@ -233,6 +240,12 @@ void LatticeSet<Real>::subtract_laplacian_boundary(
         if (coordinate[dim] != boundary) {
           continue;
         }
+        const bool global_boundary =
+            sign > 0 ? (geometry_.coord[dim] == geometry_.grid[dim] - 1)
+                     : (geometry_.coord[dim] == 0);
+        const Real phase_factor =
+            global_boundary ? static_cast<Real>(geometry_.phase_sign(dim))
+                            : Real(1);
         const int64_t face = geometry_.face_index(dim, x, y, z, 0);
         const Complex<Real> *source =
             source_buffer.data() + face * kColor;
@@ -247,7 +260,8 @@ void LatticeSet<Real>::subtract_laplacian_boundary(
                     : std::conj(link[column * kColor + row]);
             value += factor * source[column];
           }
-          output[static_cast<int64_t>(row) * count + site] -= value;
+          output[static_cast<int64_t>(row) * count + site] -=
+              phase_factor * value;
         }
       }
     }

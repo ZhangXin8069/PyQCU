@@ -584,7 +584,9 @@ def relative_residual(matvec: Callable[[Any], Any], x: Any, b: Any) -> float:
     denominator = _norm(b)
     numerator = _norm(matvec(x) - b)
     if denominator == 0.0:
-        return math.inf if numerator != 0.0 else 0.0
+        # Match the documented contract (and the native/KUPL observation
+        # helpers): a zero right-hand side is a degenerate 0/0, not a pass.
+        return math.inf
     return float(numerator / denominator)
 
 
@@ -2482,8 +2484,9 @@ ROW_DIGEST_FIELDS: tuple[str, ...] = (
     "tag", "lattice", "lattice_grid", "dtype", "seed", "solver", "dslash",
     "mass", "kappa", "csw", "ranks", "threads", "shm", "shared", "gauge",
     "source", "gauge_file", "source_file", "combination", "device",
-    "device_id", "atol", "max_iter", "restart", "mg_levels", "mg_grid",
-    "mg_dof", "coarse_tol_factor", "reference_budget", "coarse_cache_level")
+    "device_id", "atol", "max_iter", "restart", "mg_levels",
+    "mg_nu_pre", "mg_nu_post", "mg_grid", "mg_dof", "coarse_tol_factor",
+    "reference_budget", "coarse_cache_level")
 
 #: Column order of the row ledger CSV.  A closed vocabulary: a row key outside
 #: it stays in ``rows/<run_id>.json`` only, so the CSV never grows silently.
@@ -2617,6 +2620,11 @@ class FullModeOptions:
     # matrix declaration still supplies the reproducible default.
     restart: int | None = None
     mg_levels: int | None = None
+    #: ``--mg-nu-pre``/``--mg-nu-post``: MR pre/post-smoothing counts.  They
+    #: must reach native rows and their run_id, or a resume reuses a PASS from
+    #: another smoother configuration.
+    mg_nu_pre: int | None = None
+    mg_nu_post: int | None = None
     mg_grid: tuple[int, int, int, int] | None = None
     #: ``--mg-dof``: per-level component counts, ``(12, E)``.  ``E`` is the
     #: coarse basis dimension of level 1 and therefore the capacity of the
@@ -2727,6 +2735,8 @@ class FullModeOptions:
             "timeout": self.timeout,
             "restart": self.restart,
             "mg_levels": self.mg_levels,
+            "mg_nu_pre": self.mg_nu_pre,
+            "mg_nu_post": self.mg_nu_post,
             "mg_grid": (None if self.mg_grid is None
                         else [int(v) for v in self.mg_grid]),
             "mg_dof": (None if self.mg_dof is None
@@ -2799,8 +2809,13 @@ def build_rows(test: "Test", options: FullModeOptions, *,
             "shared": bool(options.shared),
             "gauge": test.gauge,
             "source": test.source,
-            "gauge_file": options.gauge_file,
-            "source_file": options.source_file,
+            # Only native rows receive --gauge-file/--source-file; the
+            # built-in tier-0 executor always builds the seeded fields.  A row
+            # must not name a file its numbers did not come from.
+            "gauge_file": (options.gauge_file
+                           if "/native/" in str(case.tag) else None),
+            "source_file": (options.source_file
+                            if "/native/" in str(case.tag) else None),
             "mass": test.mass,
             "kappa": test.kappa,
             "csw": float(test.csw),
@@ -2813,6 +2828,8 @@ def build_rows(test: "Test", options: FullModeOptions, *,
             "max_iter": options.max_iter,
             "restart": options.restart,
             "mg_levels": options.mg_levels,
+            "mg_nu_pre": options.mg_nu_pre,
+            "mg_nu_post": options.mg_nu_post,
             "mg_grid": (None if options.mg_grid is None
                         else [int(value) for value in options.mg_grid]),
             "mg_dof": (None if options.mg_dof is None
@@ -3352,6 +3369,15 @@ def _input_entry(role: str, path: Any, *, lattice: Sequence[int], dtype: str,
                 reason=(f"{role} file lattice {list(declared)} != run lattice "
                         f"{list(lattice)}"))
             return entry
+        declared_dtype = info.get("dtype")
+        expected_dtype = {"c64": "complex64", "c128": "complex128"}.get(
+            str(dtype), str(dtype))
+        if declared_dtype and str(declared_dtype) != expected_dtype:
+            entry.update(
+                status="FAIL",
+                reason=(f"{role} file dtype {declared_dtype} != run dtype "
+                        f"{expected_dtype}"))
+            return entry
 
     started = time.perf_counter()
     try:
@@ -3738,7 +3764,8 @@ _DRIVER_STATUSES = ("SKIP", "ERROR", "TIMEOUT")
 
 
 def _apply_driver(row: dict[str, Any], observations: Mapping[str, Any],
-                  case: Case | None) -> dict[str, Any]:
+                  case: Case | None, *, atol: float | None = None
+                  ) -> dict[str, Any]:
     """Merge one driver result into its row and let the harness judge it.
 
     ``pyqcu.test.driver.run_row`` is a *runner* in the full-mode pipeline: it
@@ -3783,7 +3810,8 @@ def _apply_driver(row: dict[str, Any], observations: Mapping[str, Any],
                    reason=f"tag {row.get('tag')!r} is not in the selected matrix")
         return row
     try:
-        failed = evaluate_expect(case.expect, observations, dtype=case.dtype)
+        failed = evaluate_expect(case.expect, observations, dtype=case.dtype,
+                                 atol=atol)
     except ValueError as error:
         row.update(status="ERROR", reason=f"invalid expect gate: {error}")
         return row
@@ -3839,7 +3867,7 @@ def _solve_row(row: dict[str, Any], case: Case | None, *, test: "Test",
                         "expected a mapping of observations or None"))
             return row
         else:
-            return _apply_driver(row, value, case)
+            return _apply_driver(row, value, case, atol=options.atol)
 
     executor = execute if execute is not None else _default_executor(test, options)
     try:
@@ -3935,7 +3963,12 @@ def _mode_solve(options: FullModeOptions, test: "Test",
     """
     owner = ledger_owner()
     if owner:
-        options.paths.ensure()
+        try:
+            options.paths.ensure()
+        except OSError as error:
+            raise UsageError(
+                f"cannot create the ledger directories: "
+                f"{type(error).__name__}: {error}") from error
     cases = {case.tag: case for case in test.cases}
     executed: list[dict[str, Any]] = []
     stopped = False
@@ -3957,7 +3990,14 @@ def _mode_solve(options: FullModeOptions, test: "Test",
             entry["metrics"] = metrics
         entry.setdefault("run_label", options.run_label)
         entry = _gather_row_verdict(entry, notes=notes)
-        write_row(options.paths, entry, owner=owner)
+        try:
+            write_row(options.paths, entry, owner=owner)
+        except OSError as error:
+            # A non-writable --rows/reports path is an environment usage
+            # error (exit 2), not an escaping traceback.
+            raise UsageError(
+                f"cannot write the ledger for {entry.get('run_id')!r}: "
+                f"{type(error).__name__}: {error}") from error
         executed.append(entry)
         if on_entry is not None:
             on_entry(entry)
@@ -4023,6 +4063,10 @@ def merge_ledger(paths: ModePaths, *, notes: list[str] | None = None,
         "notes": [str(note) for note in notes],
         "paths": paths.as_dict(),
     }
+    # ``problems`` are rows that could not be read/validated; the exit code
+    # already fails, and the document must not claim PASS next to them.
+    if problems:
+        document["status"] = "FAIL"
     steps_path = paths.reports / "steps.json"
     if steps_path.is_file():
         try:
@@ -4182,7 +4226,11 @@ def validate_ledger(paths: ModePaths, cases: Sequence[Case], *,
             "items": [json_safe(row) for row in rows],
         },
     }
-    return document, _mode_exit(status)
+    # An empty ledger is a failure exit, matching merge_ledger: a validate
+    # against a missing/empty rows directory must not look green.
+    return document, (policy.EXIT_CODES["fail"]
+                      if (problems or not rows)
+                      else policy.EXIT_CODES["pass"])
 
 
 # ---------------------------------------------------------------------------
@@ -4271,9 +4319,17 @@ def _mode_run(options: FullModeOptions, test: "Test",
         return document, policy.EXIT_CODES["fail"]
     solve_document, code = _mode_solve(
         options, test, rows, execute=execute, on_entry=on_entry, notes=notes)
-    merge_document, _ = merge_ledger(options.paths, notes=notes)
+    merge_document, merge_code = merge_ledger(options.paths, notes=notes)
+    # The run is only green when the derived ledger was also written and
+    # agreed with the rows; a FAIL/SKIP merge (unwritable CSV, unreadable
+    # rows) must not be hidden behind a green solve document.
+    run_status = solve_document["status"]
+    if merge_document.get("status") in ("FAIL", "ERROR", "TIMEOUT"):
+        run_status = "FAIL"
+    elif merge_code != policy.EXIT_CODES["pass"] and run_status == "PASS":
+        run_status = "FAIL"
     document = _mode_document(
-        "run", options, status=solve_document["status"],
+        "run", options, status=run_status,
         counts=solve_document["counts"],
         rows=solve_document.get("rows", {}).get("items", []), notes=notes,
         extra={

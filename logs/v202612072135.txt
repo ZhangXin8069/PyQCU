@@ -1,0 +1,137 @@
+# v202612072135 — L32 c128 生产求解器矩阵：BiCGStab 成为最优外层
+
+## 1. 工况与协议（不变）
+
+- L32 = 32³×64，c128，stout 1×0.125（dir_ignore=4），t 反周期
+  （`--boundary-phase 1 1 1 -1`），mass −0.277，csw 1.160920226。
+- 生产源：refer/sush Laplace-eigen（`laplace_e0_L32x64_c128.h5`，
+  λ=0.071554，仅 t0/spin0 非零）。求解 `--atol 5e-10`，独立验收 1e-9。
+- 硬件/环境：AC9R Z100SM，DTK 25.04.2；4 rank/4 DCU（grid 2×2×1×1），
+  `libqcu.so` md5 e594d410…（sm_75/gfx928 DTK 构建）。
+- 队列纪律：同时 ≤4 作业、单作业 ≤8 tasks；本阶段实测并发 DCU 组上限为 **8**。
+
+## 2. L32 c128 4-rank 求解器矩阵（同源、同 gauge、同容差）
+
+| 配置 | 外层 | 迭代 | 求解墙钟 | 独立真残差 | 结果 |
+|---|---|---|---:|---:|---|
+| levels=1, mu_post=35（门控未触发） | FGMRES(10) | 110 | 54.61 s | 6.24e-10 | PASS |
+| levels=1, **纯 fine（无预条件）** | FGMRES(10) | 2744 | 50.28 s | 6.27e-10 | PASS |
+| levels=1, **纯 fine** | **BiCGStab** | **1340** | **38.46 s** | **4.60e-10** | **PASS** |
+| levels=1, mu=15/20/25（门控触发→退化） | FGMRES | 2477/2297/2157 | 50.6/51.8/51.9 s | ~6.27e-10 | PASS |
+| levels=1, mu=4 + `PYQCU_MG_GATE=0` | FGMRES | 1217 | **90.0 s** | 6.19e-10 | PASS |
+
+- **结论：BiCGStab 纯 fine 是本工况最优外层**，比 FGMRES 快 1.31×、
+  比 mu35 V-cycle 快 1.42×。每迭代 28.7 ms（含 2 次 matvec，约
+  14.3 ms/matvec），FGMRES 18.3 ms/迭代但需要 2× 迭代数。
+- **门控（GCR-GATE）判定正确**：mu≤25 的 V-cycle 每 cycle 只降 8–9%，
+  门控触发后退化为无预条件 FGMRES。强制关闭门控（mu4、1217 次、
+  74 ms/迭代）总墙钟 90 s，远差于门控触发后的 50 s——便宜的 V-cycle
+  在墙钟上也是净损失，`PYQCU_MG_GATE=0` 只作消融开关，不用于生产。
+- 每用例完整进程时间（sacct step elapsed）≈ 85–95 s：其中求解 38–50 s，
+  **固定开销 ~45 s**（Python/MPI 启动、LIME 读、stout、clover、独立残差
+  5.4 s、解 gather+写盘）。
+
+## 3. c64 vs c128（mu35，atol 1e-6）
+
+| dtype | 迭代 | 求解墙钟 | 独立真残差 | 验收 |
+|---|---|---:|---:|---|
+| c64 | — | 15.38 s | 2.70e-6 | PASS（1e-5） |
+| c128 | — | 30.78 s | 1.154e-6 | FAIL（1e-6，超 15%） |
+
+- c64 恰好 **2.0×** 快于 c128（带宽减半、计算 1/4）。
+- c128 mu35 在 `atol=1e-6` 停机时独立真残差 1.154e-6（高 15%），
+  再次证实 native 自报残差低于独立真残差约 10–15%，两段式验收必须
+  用独立真残差。
+
+## 4. 两段式精化（c64 预解 + c128 修正）的预估
+
+- c64 BiCGStab @1e-6 ≈ 865 次 × 14 ms ≈ 12 s；c128 修正
+  （1e-6→5e-10，3.3 个数量级）≈ 475 次 × 28.7 ms ≈ 14 s，合计 ~26 s。
+- **但两段式若各起一个进程，各付 ~45 s 固定开销**，端到端反而更慢。
+  只有进程内共享 gauge/stout（c128 一份、c64 复制）才有意义；已给
+  worker 增加 `--init-guess`（HDF5 解作为 x0，`_MG_USE_INIT_GUESS_=1`），
+  供进程内/跨进程两段式复用。此方向在 L32 上优先级低于 8-rank 扩容。
+
+## 5. 8-rank 资源语义（实测）
+
+- 该 Slurm 的 `--gres=dcu:4` 在 batch 中按**每节点**计数（2 节点 = 8 卡），
+  但账户组**并发上限 8 DCU**：4 卡作业在跑时，8 卡作业 PENDING
+  （Reason=AssocGrpGRES），队列空后自动启动。
+- 2 节点/8 tasks 只有 `--cpus-per-task=1` 能拿到 4 卡/节点（AllocTRES
+  gres/dcu=8）；cpus=2 只分到 2 卡、cpus=3/4 分到 4 卡，语义不稳定。
+  生产 8-rank 脚本固定 cpus=1，并在 worker 侧 fail-closed（local rank ≥
+  可见设备数即报错）。
+
+## 6. 事故与修正（重要）
+
+- `PYQCU_BUILD_BACKEND=dcu bash ./install.sh dcu` 在未 source
+  `$HOME/env.sh` 的登录 shell 中失败（找不到 DTK nvcc），随后 setup.py
+  的“未产出副本清理”删除了 `pyqcu/cuda/libqcu.so`；**NFS 上被映射的库页
+  失效，两个正在运行的作业同时 SIGBUS**（75227833 step .4、75228862
+  step .0/.1）。
+- 恢复：从 `data/build/cuda-qcu-dcu/libqcu.so` 复制回 `pyqcu/cuda/`。
+  后续重建必须：① source `$HOME/env.sh` 并 `export
+  QCU_DCU_CUDA_COMPILER=$(command -v nvcc)`；② **不得在作业踩步期间
+  运行 setup.py/install.sh**（清理逻辑会删除副本）。
+- 新库（含 `PYQCU_MG_GATE`）md5 e594d410… 已部署到 `pyqcu/cuda/` 与
+  `data/build/cuda-qcu-dcu/`，验证作业 75229931 复现 mu4 1217 次、
+  0 条 GCR-GATE，证明开关生效且 ABI 兼容。
+
+## 7. QUDA 对照现状（4 rank）
+
+- 既有：QUDA mixed-MG（cuda double / sloppy single）359 次、求解
+  33.81 s（**含 MG setup**）、真残差 4.895e-10；gauge load 14.83 s；
+  整 step 98 s。QCU BiCGStab 整 step 85 s、求解 38.46 s。
+- 进行中：75230156（`--warmups 1 --repeats 3`）分离 QUDA MG setup 与
+  纯求解时间；8-rank 对照随后排队。
+
+## 8. 下一步
+
+1. QUDA 4-rank 纯求解时间（75230156）→ 确定对比口径。
+2. L32 8-rank（8 DCU）：BiCGStab 纯 fine + mu35 对照；QUDA 8-rank 同批。
+3. L48 8-rank（2×2×2×1）：BiCGStab 纯 fine（levels=1 无需 cache）。
+4. 若仍落后：进程内两段式精化 / 混合精度 V-cycle（c64 细层平滑）。
+5. 阶段证据同步 skills/docs/logs；工作树仍未提交（等用户确认）。
+
+## 9. 进程内两段式混合精度（21:50–22:30，更新 §4）
+
+- 已实现 worker `--two-stage`：同一进程、同一 smeared gauge 上先跑 c64
+  V-cycle（levels=1、FGMRES|MR、mu8–16、atol 1e-6），把解 upcast 作为
+  c128 BiCGStab 的 x0（`_MG_USE_INIT_GUESS_=1`）；c64 runtime 在
+  `applyEndQcu` 后删除并 `empty_cache()`，再建 c128 Clover。
+- 实测（L32 4 rank、atol 5e-10、验收 1e-9）：
+
+| stage1 | stage1 墙钟 | stage2 迭代 / 墙钟 | 合计求解 | 真残差 |
+|---|---:|---:|---:|---:|
+| c64 mu8 @1e-6 | 14.68 s | 581 / 16.75 s | **31.43 s** | 4.89e-10 |
+| c64 mu35 @1e-6 | 15.38 s | 574 / 16.45 s | 31.84 s | 4.86e-10 |
+| c64 mu16 @1e-4 | 8.50 s | 900 / 25.90 s | 34.40 s | 4.71e-10 |
+
+- c64 解在 c128 下的起始 Schur 残差 ~2e-5（c64 精度地板）；
+  1e-4 的 stage1 起点太浅，stage2 多 320 次，净值更差。
+- 端到端 step：两段式 **77 s**（单段 85 s、QUDA 98 s）。
+- 与 QUDA 4 rank 对比：求解 31.43 vs 33.81 s（1.08×），端到端 77 vs 98 s
+  （1.27×）；8 rank/2 节点：QCU 34.16 s vs QUDA 60.11 s（1.76×，QUDA 负扩展）。
+- worker 新增 `--init-guess`（HDF5 解作为 x0）用于跨进程两段式实验。
+
+## 10. LIME slab 读取（生产 setup 的 10 分钟瓶颈已修）
+
+- 根因：`read_lime_gauge` 在**每个 rank** 全量读整个文件并在 Python 里逐行
+  算 SciDAC CRC（L48 每 rank 4250 万行），L48 setup 超过 10 分钟。
+- 新增 `pyqcu/testing/simple/_lime.py::read_lime_gauge_slab`（memmap 只拷贝
+  本地 QDP slab，已与直接 memmap 参考逐位一致，3 个 rank 偏移验证）与
+  worker `--gauge-sha256`：rank 0 校验整文件 SHA256 后广播，其他 rank 只读
+  slab。未提供 SHA 时保持旧的“全量读 + CRC”路径（fail-closed 不变）。
+- L48 LIME SHA256：`e3b27a2ee9ee3b78b6512549ca84340f8f65c60122d84356ce5693a0324b6acb`。
+
+## 11. L48 进展与阻塞（22:00–22:30）
+
+- L48 4 rank/1 节点在 **stout 阶段显存 OOM**（PyTorch 已占 13.71 GiB，
+  再要 1.42 GiB；stout 的 einsum 临时量 + 4 个 Clover 张量 > 15.98 GiB）。
+  L48 必须 8 rank（每 rank 体积减半）。
+- 首次 L48 8 rank 作业（75232815，旧全量读路径）在 setup 阶段超过 10 分钟未
+  进入求解，已 `scancel`；随后提交带 `--gauge-sha256` 的 75233879。
+- **集群故障**：75232815 取消后其节点 c10r3n17/18 进入
+  `IDLE+COMPLETING+NOT_RESPONDING`，作业卡在 COMPLETING，占用账户 8 DCU
+  并发额度；之后 75233879、75234012（QUDA L48）、75234230（torch 验证）
+  全部 PENDING。这是节点级故障，不是提交错误；待 slurmctld 清理后自动恢复。

@@ -12,6 +12,11 @@
 | 重复计时或后端对照 | `compare_*.py`、`compare_three_way.py`；不是 pytest |
 | MPI 小格点验收 | `mpi/solve_case.py`；由脚本内部组织和启动 rank |
 | 单后端人工示例/格式检查 | `qcu_*.py`、`kupl_*.py`、`quda_*.py`、`check_*.py` |
+| 两段式混合精度（c64 预解 + c128 热启动） | `kupl_two_stage.py`（单命令，KUPL）、`torch_two_stage.py`（Torch，`--stage-mg` 可用 LegacyMultigrid 作 stage1） |
+| 多 RHS（共享一次 setup） | `torch_mrhs.py`（真实 Dirac，Torch）、`kupl_mrhs.py`（原生 KUPL）；`mrhs_cross_check.py` 同 gauge/源交叉验证 |
+| 单次求解真混合精度 | `torch_mixed_vcycle.py`（c128 外层 + c64 MG 预条件；`--precond cycle` 是实测加速配置） |
+| Torch parity 多层 MG | `torch_parity_mg.py`（Schur 紧凑层级 vs full-field；两层/三层对照） |
+| 跨端混合精度 | `mixed_cross_check.py`（同一 gauge/源：Torch vs KUPL 两段式） |
 
 本目录没有需要手工取消注释的 `conftest*` 入口。带 `main()` 的脚本不是 pytest node，
 不要通过 `pytest pyqcu/testing/simple` 期待执行生产求解。推荐命令：

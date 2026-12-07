@@ -1,0 +1,71 @@
+# v202612072035 — 真实生产 MG 阶段进展（2026-12-07 19:50–20:35）
+
+## 1. 目标与决策
+
+- 终局：**仅在 L32（32³×64）与 L48（48³×96）**，c128、stout 1×0.125
+  （dir_ignore=4）、t 反周期、求解 tol=1e-9；不跑 L64。
+- 生产源：**refer/sush Laplace-eigen 式**（本征规范场 stout 10×0.12，
+  3D 色空间 Laplacian 的 lowest Ritz，单时间片 t0、spin 0）。
+- cuda-qcu 为主线；达到生产 MG 加速后移植 torch/KUPL（小尺寸验证）；
+  瓶颈时开混合精度；最终须战胜满血 QUDA。
+- 资源：并发 ≤4；L32 4 tasks/1 节点；L48 允许 16 tasks/4 节点
+  （`--gres=dcu:16` 为每作业总数）；编译可放登录节点（用户 20:34 指示）。
+
+## 2. 数据与环境
+
+- 组态（均 c128、beta6.20、mass −0.277）：
+  - L32×64 cfg11000：1.2 GB，csw 1.160920226；
+  - L48×96 cfg7000：5.7 GiB，csw 1.160920225783。
+- QUDA：`QUDA_PRECISION=14`（double+single+half）、
+  `QUDA_MULTIGRID=ON`、`NVEC_LIST=6,24,32`。
+  - 第一次启用 `GPU_MULTIGRID_DOUBLE` 后，staggered coarse-op 模板
+    编译失败（`complex<float>`/`<double>` 冲突），旧 libquda 未替换。
+  - 已关闭 `QUDA_DIRAC_STAGGERED`/`QUDA_DIRAC_DOMAIN_WALL` 重建
+    （job 75226102，8 cpus、1 DCU、2 h 上限）；截至 20:35 在 35%，
+    正在编译 `block_orthogonalize_3_24_double_double` 等 double MG
+    模板。
+
+## 3. 生产源
+
+- L32：ncv=300 的 lowest Ritz vector，λ=0.07155398529344979，
+  Ritz 真残差 **8.45e-4**（`status=partial`）；文件
+  `data/tmp/production-sources/laplace_e0_L32x64_c128.h5`
+  （402,659,328 B，c128，仅 spin0/t0 非零）。
+- L48：生成中（job 75226507，4 tasks/1 节点，grid 2×2×1×1，
+  ncv=300）；首次 2 节点/8 tasks 因 gres 总数语义失败
+  （`--gres=dcu:4` 只给 4 张卡），已改单节点。
+- 说明：源是“lowest Ritz vector”而非严格收敛本征矢；QUDA 与
+  CUDA-QCU 共用同一文件，性能/解对照不受影响，报告中注明。
+
+## 4. L32 CUDA-QCU 结果（4 rank）
+
+| 配置 | 迭代 | 墙钟 | 真残差 | 验收 |
+|---|---:|---:|---:|---|
+| levels=1, mu_post=35 | 110 | 54.61 s | 6.242e-10 | PASS (1e-9) |
+| levels=2 E=12, mu_post=35 | 108 | 67.52 s | 5.768e-10 | PASS (1e-9) |
+
+- 求解用 `--atol 5e-10`，独立验收用新增的 `--acceptance-atol 1e-9`：
+  native 递推自报残差比独立真残差低约 10%，同一 atol 兼作两用会把
+  L32 误判 FAIL（首轮 1.108e-9/1.237e-9）。
+- 层次只减少 2 次迭代、墙钟 +24%；与 L24 结论一致。
+- E=12 c128 cache 6.9 GB（job 75224467）。
+
+## 5. 资源与作业
+
+| 作业 | 内容 | 资源 | 状态 |
+|---|---|---|---|
+| 75224467 | L32 E=12 c128 cache | 4 tasks/4 DCU | 完成 6.9 GB |
+| 75224926/75226065 | L32 eigen 源 ncv=120/300 | 4 tasks/4 DCU | 完成（λ=0.071554） |
+| 75226174 | L32 QCU atol=1e-9 | 4 tasks/4 DCU | 完成（FAIL 贴边） |
+| 75226329 | L32 QCU atol=5e-10/acc=1e-9 | 4 tasks/4 DCU | 完成 PASS |
+| 75226102 | QUDA double-MG 重建 | 8 cpus/1 DCU | 运行中 35% |
+| 75226507 | L48 eigen 源 | 4 tasks/4 DCU | 运行中 |
+
+## 6. 下一步
+
+1. QUDA 重建完成 → L24 c128 MG 冒烟 → L32 QUDA nvec6（tol 5e-10）
+   与 CUDA-QCU 成对对比（同源、同 gauge、同相位）。
+2. L48 源完成 → E=12 cache（16 tasks/4 节点，`--gres=dcu:16`）→
+   CUDA-QCU levels=1/2 与 QUDA nvec6。
+3. 优化 CUDA-QCU MG（粗空间/平滑器/门控/K-cycle）；瓶颈时混合精度。
+4. torch/KUPL 小尺寸移植；证据/技能/文档同步。

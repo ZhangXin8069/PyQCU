@@ -89,6 +89,16 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
 4. **`--cpus-per-task` 超过 8 会报 "node configuration is not available"**。
    实测 `-c 4`/`-c 8` 可用，`-c 16` 不可用。`--mem` 受 `DefMemPerCPU=3500MB` 约束
    （8 核最多 28G），最省事是不写 `--mem`。
+   **2026-12-07 多节点实测补充**：batch 的 `--gres=dcu:4` 在
+   `--nodes=2` 时是**每节点** 4 卡（ReqTRES gres/dcu=8），但账户
+   **并发上限 8 DCU**——已有 4 卡作业在跑时，8 卡作业以
+   `Reason=AssocGrpGRES` 挂起，队列空后自动启动。
+   `--mem-per-cpu=3500M` 是唯一可靠写法（`--mem=54G` + cpus=1 被
+   “too much memory relative to CPUs” 拒绝；`--mem=28G` 也因取整被拒）。
+   2 节点/8 tasks/cpus=1 → 28 GB 总额（**14 GB/节点**）。2 节点作业
+   只有 **cpus-per-task=1** 能稳定拿到 4 DCU/节点；cpus=2 实测只分到
+   1 卡/节点、cpus=3/4 分到 2 卡/节点。排错先看 `squeue -o %b` 与
+   `sacct -o AllocTRES`，不要假定请求值等于分配值。
 5. **DTK 必须统一到 25.04.2，且切换方式特殊**。本机 Modules 实现的 `purge`/`unload`
    **不生效**（`LOADEDMODULES` 残留），各 dtk 模块互相 `conflict`，直接 `module load`
    别的版本会失败。唯一可靠做法：`unset LOADEDMODULES _LMFILES_` 后再 `module load`
@@ -734,6 +744,20 @@ env -i HOME="$HOME" PATH="$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin" \
 实测干净环境下同一 `libmpi.so.40` 的缓冲 Allreduce、`python -m pyqcu --json`、
 `--selftest` 全部正常；2026-12-07 的 0.1.24 在线门禁在此环境下 18/18。
 计算节点仍按本文档的作业模板 + `source ~/env.sh`，不要套用这条登录节点配方。
+**坑 3c — 重建/安装期间删除 `pyqcu/*/libqcu.so` 会让在跑作业 SIGBUS（`2026-12-07` 实测）**
+
+`setup.py` 会删除“本次构建未产出”的 `pyqcu/*/libqcu.so` 副本。工作树在 **NFS** 上时，
+已把该库映射进进程的在跑作业会在换页时收到 **SIGBUS**（两个作业同时在 21:21 崩溃，
+step 退出码 135）。触发序列：登录 shell 缺 DTK 环境 → `install.sh dcu` 失败 →
+清理逻辑删除副本 → 运行中作业缺页。
+
+规则：
+- 重建前先 `source ~/env.sh` 并 `export QCU_DCU_CUDA_COMPILER=$(command -v nvcc)`，
+  预检 `bash cpp/cuda/qcu/make-dcu.sh --check`；
+- **不要在作业踩步期间运行 `setup.py build_ext` / `install.sh`**；确需重建时先让
+  队列空闲（`squeue -u $USER` 为空）；
+- 恢复：`cp data/build/cuda-qcu-dcu/libqcu.so pyqcu/cuda/libqcu.so`
+  （本机产物 md5 `1d9d4a21…`；2026-12-07 换页验证 1340 次/38.48 s 复现）。
 
 **坑 4 — MPI 走了 CUDA device-aware 路径，多 rank 慢 66–96 倍（`2026-12-03` 定位并根治）**
 
@@ -2102,3 +2126,21 @@ python -B skills/pyqcu-docs/scripts/audit-docs-skills.py
 bash skills/pyqcu-form/form-audit.sh
 git diff --check
 ```
+
+## QUDA c128（double）multigrid 重建（2026-12-07）
+
+- 现成 QUDA 构建默认只有 single MG；c128 MG 在运行时直接
+  `errorQuda("Double precision multigrid has not been enabled")`。
+- 启用：`$HOME/quda/include/multigrid.h` 把
+  `#define GPU_MULTIGRID_DOUBLE` 移出 `HOST_DEBUG`（原为注释）。
+- 仅启用宏会在 **staggered coarse-op** 模板上编译失败
+  （`complex<float>`/`<double>` 冲突）。生产只需 Wilson/Clover：
+  `build-quda.sh` 的 configure 增加
+  `-DQUDA_DIRAC_STAGGERED=OFF -DQUDA_DIRAC_DOMAIN_WALL=OFF`，
+  保留 `-DQUDA_PRECISION=14`（double+single+half）与
+  `-DQUDA_MULTIGRID=ON`。
+- `QUDA_MULTIGRID_NVEC_LIST=6,24,32`：nvec=12 未实例化，会报
+  `Coarse Nc = 12 has not been instantiated`。
+- **gres 语义**：本集群 `sbatch --gres=dcu:N` 是**每作业总数**，
+  不是每节点；N 个 task 需要 N 张卡（sacct 的 `gres/dcu` 字段核对）。
+  多节点作业按总数申请（如 16 tasks/4 节点用 `--gres=dcu:16`）。

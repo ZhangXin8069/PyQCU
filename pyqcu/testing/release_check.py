@@ -33,6 +33,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGES = ("overview", "usage", "solvers", "performance", "install",
          "troubleshooting")
 BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
+#: Any fenced block, language tag included: the bilingual gate must cover the
+#: bash reproduce/install commands too, not only Python examples.
+FENCE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
 RESULT: list[tuple[str, bool, str]] = []
 
 
@@ -63,8 +66,21 @@ def version() -> str:
 def check_version(ver: str) -> None:
     import pyqcu
 
-    record("version", pyqcu.__version__ == ver,
-           f"pyproject={ver} package={pyqcu.__version__}")
+    problems: list[str] = []
+    if pyqcu.__version__ != ver:
+        problems.append(f"pyqcu.__version__={pyqcu.__version__}")
+    for lang in ("en", "zh"):
+        conf = (ROOT / "docs" / lang / "conf.py").read_text(encoding="utf-8")
+        match = re.search(r'^release\s*=\s*["\']([^"\']+)', conf, re.M)
+        if match is None or match.group(1) != ver:
+            problems.append(f"docs/{lang}/conf.py release")
+        for page in ("overview.md", "install.md"):
+            text = (ROOT / "docs" / lang / page).read_text(encoding="utf-8")
+            if ver not in text:
+                problems.append(f"docs/{lang}/{page}")
+    record("version", not problems,
+           f"pyproject={ver} package={pyqcu.__version__}"
+           + ("" if not problems else "; drift: " + ", ".join(problems)))
 
 
 def port_modules() -> list[str]:
@@ -92,6 +108,40 @@ def check_sdist(ver: str) -> Path:
         sources = tar.extractfile(
             f"pyqcu-{ver}/pyqcu.egg-info/SOURCES.txt")
         sources_text = sources.read().decode() if sources else ""
+        init = tar.extractfile(f"pyqcu-{ver}/pyqcu/__init__.py")
+        init_text = init.read().decode() if init else ""
+        pkg = tar.extractfile(f"pyqcu-{ver}/PKG-INFO")
+        pkg_text = pkg.read().decode() if pkg else ""
+        # A gate over a stale archive blesses a release that omits reviewed
+        # fixes: compare every shipped pyqcu/**/*.py member with the checkout.
+        mismatched: list[str] = []
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            prefix = f"pyqcu-{ver}/pyqcu/"
+            if not member.name.startswith(prefix) or not member.name.endswith(
+                    ".py"):
+                continue
+            relative = member.name[len(f"pyqcu-{ver}/"):]
+            local = ROOT / relative
+            if not local.is_file():
+                mismatched.append(relative)
+                continue
+            if tar.extractfile(member).read() != local.read_bytes():
+                mismatched.append(relative)
+    version_line = re.search(r'^__version__\s*=\s*["\']([^"\']+)',
+                             init_text, re.M)
+    pkg_version = re.search(r"^Version:\s*(\S+)", pkg_text, re.M)
+    record("sdist version",
+           version_line is not None and version_line.group(1) == ver
+           and pkg_version is not None and pkg_version.group(1) == ver,
+           f"__init__={version_line.group(1) if version_line else None} "
+           f"PKG-INFO={pkg_version.group(1) if pkg_version else None}")
+    record("sdist matches checkout", not mismatched,
+           f"{len(mismatched)} stale/missing member(s)"
+           + (": " + ", ".join(mismatched[:5]) if mismatched else ""))
+    record("sdist SOURCES present", sources is not None,
+           "pyqcu.egg-info/SOURCES.txt present" if sources else "missing")
     record("sdist no testing", not any("pyqcu/testing/" in n for n in names),
            "pyqcu/testing is absent")
     expected = port_modules()
@@ -140,14 +190,18 @@ def check_sdist(ver: str) -> Path:
 def check_bilingual() -> None:
     failed = []
     for page in PAGES:
-        en = BLOCK.findall(
+        en = FENCE.findall(
             (ROOT / "docs" / "en" / f"{page}.md").read_text(encoding="utf-8"))
-        zh = BLOCK.findall(
+        zh = FENCE.findall(
             (ROOT / "docs" / "zh" / f"{page}.md").read_text(encoding="utf-8"))
-        if len(en) != len(zh) or any(a != b for a, b in zip(en, zh)):
+        # Compare language tag and body of every fenced block (python and bash).
+        normalized = [((lang or "").strip().lower(), body) for lang, body in en]
+        other = [((lang or "").strip().lower(), body) for lang, body in zh]
+        if normalized != other:
             failed.append(page)
     record("bilingual blocks", not failed,
-           "all pages match" if not failed else f"mismatch: {failed}")
+           "all fenced blocks match" if not failed
+           else f"mismatch: {failed}")
 
 
 def check_examples() -> None:
@@ -284,6 +338,11 @@ def main(argv=None) -> int:
     parser.add_argument("--online", action="store_true",
                         help="include PyPI/RTD probes")
     parser.add_argument("--skip-sphinx", action="store_true")
+    parser.add_argument(
+        "--allow-skips", action="store_true",
+        help="accept SKIPped checks (e.g. twine/Sphinx not installed); the "
+             "default is a failing gate, because an unverified release is not "
+             "a verified one")
     args = parser.parse_args(argv)
     ver = version()
     if args.check_version_free:
@@ -301,9 +360,16 @@ def main(argv=None) -> int:
     skipped = [name for name, ok, _ in RESULT if ok is None]
     passed = len(RESULT) - len(failed) - len(skipped)
     suffix = f", {len(skipped)} skipped" if skipped else ""
+    gate_ok = not failed and (not skipped or args.allow_skips)
     print(f"\n{passed}/{len(RESULT) - len(skipped)} checks passed{suffix}")
+    print("gate: " + ("PASS" if gate_ok else "FAIL"))
     if failed:
         print("failed: " + ", ".join(failed))
+        return 1
+    if skipped and not args.allow_skips:
+        print("skipped checks are fatal by default: " + ", ".join(skipped)
+              + "; install the tool or pass --allow-skips to accept an "
+              "unverified gate")
         return 1
     return 0
 

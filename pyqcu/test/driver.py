@@ -337,7 +337,10 @@ def _float_or(value: Any) -> float | None:
 
 def _split_skip(reason: Any, token: str | None) -> tuple[str, str | None]:
     """Split ``"token: reason"`` into ``(reason, token)`` when possible."""
-    text = str(reason or "").strip() or "native runner skipped without a reason"
+    # Do NOT invent a reason for an empty skip: ``common._apply_driver``
+    # turns an unexplained SKIP into ERROR, and a placeholder silently
+    # converted a broken probe into a non-failing row.
+    text = str(reason or "").strip()
     if token is not None and not policy.is_skip_token(token):
         token = None
     if token is None and ":" in text:
@@ -712,7 +715,8 @@ def _native_failure(observations: dict[str, Any], started: float, *,
                 kwargs[name] = value
         # The matrix declares neither of these, so settings is the only source;
         # an unset value stays unset so the runner keeps its own default.
-        for name in ("mg_grid", "coarse_tol_factor", "mg_nu_pre"):
+        for name in ("mg_grid", "coarse_tol_factor", "mg_nu_pre",
+                     "mg_nu_post"):
             if settings.get(name) is not None:
                 kwargs[name] = settings[name]
         # ``--mg-dof`` carries the coarse basis dimension ``E`` (``dof[1]``),
@@ -740,7 +744,10 @@ def _native_failure(observations: dict[str, Any], started: float, *,
     # The native Krylov budget and device index are run-level flags; without
     # these two the ``--native`` rows ran native.DEFAULT_MAX_ITER / device 0
     # while the ledger recorded the requested values.
-    if kind in ("solve", "mg") and settings.get("max_iter") is not None:
+    # ``run_dslash`` also accepts ``max_iter`` (it controls the Clover-inverse
+    # solve in the native Clover dslash); the row records it for every kind, so
+    # forwarding it only for solve/mg claimed a budget the ABI never saw.
+    if settings.get("max_iter") is not None:
         kwargs["max_iter"] = settings["max_iter"]
     if settings.get("device_id") is not None:
         kwargs["device_id"] = settings["device_id"]

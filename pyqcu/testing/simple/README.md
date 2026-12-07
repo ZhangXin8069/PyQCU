@@ -252,11 +252,49 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `solve_case.py` | 生产单次冷求解入口 |
 | `qcu_bistabcg.py` / `qcu_multigrid.py` | CUDA QCU 直接示例 |
 | `kupl_bistabcg.py` / `kupl_multigrid.py` | KUPL CPU 直接示例 |
+| `kupl_two_stage.py` | KUPL 单命令两段式（c64 预解 + c128 热启动；支持 `--stage-atol`，粗空间参数只作用于 stage1） |
+| `torch_two_stage.py` | Torch 两段式验证/驱动（`solve_two_stage`；`--stage-mg` 用 LegacyMultigrid 作 c64 stage，须显式 `init()` 且注意 CPU setup 成本） |
+| `torch_mrhs.py` | Torch 共享 setup 多 RHS（真实 stout+Clover 算子；共享 vs 每源重建，独立残差与解差） |
+| `kupl_mrhs.py` | KUPL 原生共享 setup 多 RHS（层级资产建一次、solve B 次；注意 `KUPL_BOUNDARY_PHASE` 与资产存活） |
+| `mrhs_cross_check.py` | 同 gauge/源 KUPL vs Torch 交叉验证（解差、本端残差、互算对方解的交叉残差） |
+| `torch_mixed_vcycle.py` | Torch 真混合精度（c128 外层 FGMRES + c64 MG 预条件；固定 V-cycle 与自适应 cycle 两模式） |
+| `torch_parity_mg.py` | Torch parity（Schur）多层 Legacy MG vs full-field：同源真残差/解差/墙钟 |
+| `mixed_cross_check.py` | 同一 gauge/源的 Torch vs KUPL 两段式混合精度对照（残差/解差） |
 | `quda_bistabcg.py` / `quda_multigrid.py` | QUDA/PyQUDA 直接示例 |
 | `compare_*` | 双后端正确性或三方性能对照 |
 | `benchmark_kupl*.py` | KUPL C++ 算子或 LIME MPI setup/solve 测量 |
 | `build_full_mg_cache.py` | 构建两级 33-tensor MG 缓存 |
 | `qcu_*2quda_*` / `quda_*2qcu_*` | 显式格式转换 |
+
+### 共享 setup MRHS 与真混合精度（2026-12-08）
+
+```bash
+# Torch：真实 stout+Clover 算子上共享层级 vs 每源重建
+python pyqcu/testing/simple/torch_mrhs.py --lat 4 4 4 8 --batch 4 \
+  --levels 2 --min-size 2 --mass 0.05
+
+# KUPL：原生层级资产建一次、solve B 次（先设 KUPL_BOUNDARY_PHASE）
+PYQCU_KUPL_LIB="$PWD/cpp/kupl/qcu/libqcu.so" \
+  python pyqcu/testing/simple/kupl_mrhs.py --lat 8 8 8 16 --batch 4 \
+  --levels 2 --dof 12 24 --atol 1e-6
+
+# 同 gauge/源交叉验证（KUPL vs Torch，必须用紧容差）
+python pyqcu/testing/simple/mrhs_cross_check.py --lat 6 6 6 12 \
+  --batch 4 --levels 2 --torch-dof 12 4 --kupl-dof 12 8 --atol 1e-9
+
+# 真混合精度：c128 外层 FGMRES + c64 MG 预条件
+python pyqcu/testing/simple/torch_mixed_vcycle.py --lat 8 8 8 16 \
+  --levels 2 --min-size 4 --precond cycle --inner-tol 0.6 --inner-iter 4 \
+  --repeat 3
+
+# Torch parity（Schur）多层 MG vs full-field（同一算符/源）
+python pyqcu/testing/simple/torch_parity_mg.py --lat 8 8 8 16 \
+  --levels 3 --min-size 2 --dof 12 4 4
+```
+
+判据：残差一律独立重算；交叉验证用 1e-9（松容差下 ~1e-5 的解差是容差
+效应，不是后端差异）；KUPL 的粗层 BiCGStab 在 6³×12 + dof 12/8 偶发 NaN，
+交叉验证脚本需重试或改 8³×16/dof 12/24。
 | `check_*.py` | 输入自检与往返布局验证 |
 | `give_gauss_gauge.py` | 生成 Gaussian SU(3) gauge |
 | `_common.py` | 兼容门面、路径/默认值、HDF5/JSON、残差与状态共享工具 |

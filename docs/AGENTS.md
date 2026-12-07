@@ -5,7 +5,7 @@ PyQCU 参考文档。
 > 2026-09-27 迁移：顶层 `examples/` 已迁入 `pyqcu/testing/`。本目录旧报告中若
 > 出现 `examples/...`，应映射为 `pyqcu/testing/...`；现行文档已统一使用新路径。
 
-当前 `docs/` 顶层共有 **67 份 Markdown 文档（含本索引）**。下表只维护文件职责；
+当前 `docs/` 顶层共有 **71 份 Markdown 文档（含本索引）**。下表只维护文件职责；
 权威级别、唯一主责技能和提取边界见
 [`skills/pyqcu-docs/references/project-docs-map.md`](../skills/pyqcu-docs/references/project-docs-map.md)。
 
@@ -31,6 +31,14 @@ PyQCU 参考文档。
 | `dcu_build_backend.md` | DCU/DTK 构建选路、ROCm/HIP 验证、测试、生产限制和故障排查 |
 | `kupl_only_deployment.md` | 纯 KUPL 无 CUDA 安装、旧版 PyTorch 兼容、环境检测、生产 BiStabCG/真实 Legacy-MG、HBM、升级和故障排查手册 |
 | `mrhs_parity.md` | 多右端（MRHS）与奇偶（MATPC）求解契约：两个正交维度、三端能力边界与 fail-closed 语义、批量 ABI 草案、实测迭代矩阵与已知坑 |
+| `boundary_phase.md` | 四方向作用量周期性条件（hop sign）的数学定义、存储布局与三端接线 |
+| `boundary_phase_tier0_design.md` | 边界相位并入 `pyqcu.test` 的只读调查与设计（C 级时点） |
+| `mrhs.md` | MRHS 块 BiCGStab 的形式化定义、停机语义与后端能力契约 |
+| `mrhs_shared_setup.md` | 共享一次 MG setup 的多 RHS 策略：契约、Torch/KUPL 实测与同输入交叉验证 |
+| `mixed_precision.md` | 两段式 vs 单次求解真混合精度：三端入口、实测、验收与边界 |
+| `quda_pyqcu_completion_ledger_20261202.md` | 2026-12-02 QUDA/PyQCU 功能完成度台账（60 格矩阵，C 级） |
+| `quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md` | QUDA 与 PyQCU 在 stout/Laplacian/边界/MRHS 的源码对照（C 级） |
+| `stout_smear.md` | Stout smearing 的数学定义、SU(3) 指数化与四端一致性 |
 | `examples.md` | 测试与示例迁移映射、运行入口与结果解读 |
 | `kupl_kunpeng_guide.md` | KUPL CPU 后端在鲲鹏上的构建、MPI/OpenMP 绑定、NUMA/HBM 策略、环境检测、生产算法选路、测试与性能证据规范 |
 | `kupl_kunpeng_progress_20261110.md` | 2026-11-05 至 11-10 鲲鹏真实环境进展：计算节点/登录节点硬件实测、HBM 早期失败与后期成功、计算节点与登录节点性能数据、dev108 以来代码改动、已否决路线与阻塞项（C 级时点证据，未打 tag） |

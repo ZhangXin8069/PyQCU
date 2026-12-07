@@ -59,7 +59,8 @@ namespace kupl::qcu {
 // comparison measure the same arm twice - the exact defect that removed the old
 // in-loop corrector - so they are rejected and the refusal names the bits.
 inline constexpr int kMgKuplAcceptedModeBits =
-    kMgModeFgmres | kMgModeMrSmoother | kMgModeCaGcr;
+    kMgModeFgmres | kMgModeMrSmoother | kMgModeCaGcr |
+    (kMgModeMuPostMask << kMgModeMuPostShift);
 
 // Block size of the CA-GCR outer solver. CUDA hard-codes 4 in run_ca_gcr()
 // (lattice_clover_multigrid.h:5891); keeping the same value is what lets the two

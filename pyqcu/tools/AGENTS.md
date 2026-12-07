@@ -13,6 +13,7 @@ MPI 网格、数据布局、HDF5 I/O、环境/预算和绘图公共工具。Torc
 | `_budget.py` | 显存/RSS/磁盘预算模型（2026-08-22 整合，dev74 主本，源套件 scaling 2026-10-15 删除）：`vram_model`(cold)/`vram_model_warm`/`rss_model`/`disk_cache_bytes`(E 参数化)/`fit_from_bench`(json 实测拟合 α)/`budget_table(mode, vram_gb)`；常量 CONST_PER_V=24192 B/V、α=2.6 KB/V、β=512 MB |
 | `_bench_plots.py` | 基准图表共用层（2026-10-15 整合自 dev73/dev74/volume24 的 5 处绘图副本，源套件 legacy/scaling 已删除）：调色板常量 `BENCH_PALETTE`/`BENCH_SEQ_BLUE`/`BENCH_INK*`/`BENCH_GRID`/`BENCH_SURF`，`mpl_cjk_setup`/`style_axes`/`save_figure`/`load_json`/`short_label`/`label_of`，以及 `plot_convergence`/`plot_hotspot`/`plot_speedup`/`plot_time`/`plot_sweep_curves`/`plot_bench_report`。**顶层不 import matplotlib**（惰性在函数内），故 `pyqcu.tools` 在无 matplotlib 环境仍可导入 |
 | `../torch/tools/` | Torch 专用线性代数、multigrid、strict Galerkin、TileLang 与分层存储实现 |
+| `tune.py` | 后端中立 autotune：`TuneKey`（backend/operation/geometry/dtype/device/aux）、`TuneCache`（JSON `pyqcu.tune.v1`，原子写 + merge-on-write）、`search()`（首调即调、预算跳过记录、平局保留更早候选）、`PYQCU_TUNE`/`PYQCU_TUNE_CACHE`/`PYQCU_TUNE_BUDGET_MS`；CLI `python -m pyqcu.tools.tune --list/--show/--clear`。参考 QUDA `TuneKey/TuneParam/tuneLaunch` 与 PyQCD einsum 的 `_autotune.py` 设计（2026-12-07） |
 
 ## 导出 API 要点
 

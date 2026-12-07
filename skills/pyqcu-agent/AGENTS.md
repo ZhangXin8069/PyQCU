@@ -1,7 +1,6 @@
-# AGENTS.md — skills/pyqcu-agent
+# AGENTS.md — pyqcu-agent
 
 子代理/模型回退技能。正文见 `SKILL.md`。
-
 ## 边界
 
 - 只规定模型请求失败时的重试、别名回退与证据记录；

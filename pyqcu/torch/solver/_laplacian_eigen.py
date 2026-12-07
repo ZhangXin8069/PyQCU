@@ -25,7 +25,17 @@ thick-restart Lanczos**（等价于 QUDA 的 ``QUDA_EIG_TR_LANCZOS``，非 block
 退化簇的重数由显式 deflation 逐个解锁（见下）。``use_poly_acc``/``a_min``/
 ``a_max``（Chebyshev 多项式加速）、``max_restarts``、``qr_tol``、
 ``require_convergence``、``preserve_deflation``、``use_dagger``/``use_norm_op``/
-``use_pc`` 均**未实现**。
+``use_pc`` 均**未实现**，且这里的“未实现”是有意边界：
+
+- ``max_restarts`` 由 ``max_iter``（每次 Lanczos 的 matvec 上限）承担；
+  thick-restart 由 ``tr_lanczos`` 自己的 ``ncv``/deflation 完成。
+- ``qr_tol`` 不适用：本实现不做 QR 迭代（单向量 Lanczos + 显式 deflation）。
+- ``use_pc``/``use_poly_acc``/``a_min``/``a_max``：Chebyshev 加速需要一个
+  **谱切割点**（把不需要的谱段映射到 [-1,1]、目标段放到区间外）；公开 API
+  只有谱上下界，没有切割点语义，强行实现会变成“参数看起来生效、实际
+  只缩放起点”的假加速，因此不提供。
+- ``spectrum`` 的 QUDA 别名：``SR/LR/SM/LM`` 已支持（SM/LM 按 PSD 规范
+  Laplacian 映射到 lowest/highest）；``LI/SI`` 在实谱上退化，显式拒绝。
 
 ## 为什么默认 ``atol`` 非 None —— 零模算符
 
@@ -130,8 +140,14 @@ from ..tools._laplacian import laplacian_matvec
 __all__ = ["laplacian_eigenpairs"]
 
 
-_LOWEST_ALIASES = ("lowest", "smallest", "sr", "smallest_real", "quda_spectrum_sr_eig")
-_HIGHEST_ALIASES = ("highest", "largest", "lr", "largest_real", "quda_spectrum_lr_eig")
+_LOWEST_ALIASES = ("lowest", "smallest", "sr", "smallest_real",
+                   "quda_spectrum_sr_eig", "sm", "smallest_magnitude",
+                   "quda_spectrum_sm_eig")
+_HIGHEST_ALIASES = ("highest", "largest", "lr", "largest_real",
+                    "quda_spectrum_lr_eig", "lm", "largest_magnitude",
+                    "quda_spectrum_lm_eig")
+_IMAGINARY_ALIASES = ("li", "si", "largest_imaginary", "smallest_imaginary",
+                      "quda_spectrum_li_eig", "quda_spectrum_si_eig")
 _MPI_MODES = ("auto", "replicated", "strict")
 # 多 rank 下必须让所有 rank 用同一条起点，否则各 rank 的 Ritz 轨迹分叉。
 _DEFAULT_MPI_SEED = 20261202
@@ -215,10 +231,22 @@ def _normalize_spectrum(spectrum: str) -> str:
         return "lowest"
     if token in _HIGHEST_ALIASES:
         return "highest"
+    if token in _IMAGINARY_ALIASES:
+        # QUDA's LI/SI select by the imaginary part.  The gauge Laplacian is
+        # Hermitian with a real spectrum, so every eigenvector has imaginary
+        # part exactly zero and the two selectors are degenerate; returning a
+        # real extremum under an imaginary-part name would silently redefine
+        # the request.
+        raise ValueError(
+            "PYQCU::SOLVER::LAPLACIENEIGEN:\n "
+            f"spectrum={spectrum!r}（QUDA LI/SI）不适用于实谱："
+            "gauge Laplacian 是 Hermitian 且本征值全为实数，所有本征向量的"
+            "虚部恒为 0，LI/SI 选择器退化。请用 'lowest'/'highest'。"
+            "（SM/LM 已按 PSD 规范 Laplacian 映射到 lowest/highest。）")
     raise ValueError(
         "PYQCU::SOLVER::LAPLACIENEIGEN:\n "
-        f"spectrum={spectrum!r} 不支持；只支持 'lowest'/'highest'"
-        "（QUDA 的 LI/SI/LM/SM 未实现——Laplacian 的本征值全为实数）")
+        f"spectrum={spectrum!r} 不支持；支持 'lowest'/'highest' 及其别名 "
+        "SR/LR/SM/LM；QUDA 的 LI/SI 在实谱上退化，显式拒绝")
 
 
 def _resolve_field(lattice: Any, dtype: Any, device: Any, seed: Optional[int]):

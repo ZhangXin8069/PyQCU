@@ -41,7 +41,8 @@ except ImportError:  # pragma: no cover - KUPL itself requires MPI.
 
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_BLOCK, DEFAULT_MASS,
-                          convergence_status, json_safe, kupl_fermion_to_qcu,
+                          acceptance_relaxed, convergence_status, json_safe,
+                          kupl_fermion_to_qcu,
                           qcu_fermion_to_kupl, qcu_gauge_to_kupl,
                           read_h5_metadata, resolve_csw, resolve_path,
                           solver_acceptance, write_h5, write_json)
@@ -56,7 +57,8 @@ try:
                                 gather_solution)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_BLOCK, DEFAULT_MASS,
-                         convergence_status, json_safe, kupl_fermion_to_qcu,
+                         acceptance_relaxed, convergence_status, json_safe,
+                         kupl_fermion_to_qcu,
                          qcu_fermion_to_kupl, qcu_gauge_to_kupl,
                          read_h5_metadata, resolve_csw, resolve_path,
                          solver_acceptance, write_h5, write_json)
@@ -89,6 +91,9 @@ MG_USE_DEFLATE = 55
 # This entry can therefore issue the same CUDA arms the GPU runs, which is what
 # makes a fine-only x MG x outer ablation comparable across backends.
 MG_USE_OUTER_MODE = 54
+# params[57]: warm start from the caller-prefilled fermion_out (same slot and
+# semantics as the CUDA worker's --init-guess / _MG_USE_INIT_GUESS_)
+MG_USE_INIT_GUESS = 57
 MG_MODE_FGMRES = 1
 MG_MODE_CA_GCR = 8
 # Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
@@ -1430,6 +1435,11 @@ def main(argv=None) -> int:
         "--skip-export-galerkin", action="store_true",
         help="skip the in-band Galerkin self-check of each rank's overlap patch")
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument(
+        "--mu-post", type=int, default=0, metavar="N",
+        help="MR post-smoothing steps, encoded in outer-mode bits 16..23 as "
+             "N+1 (CUDA's packing); 0 leaves the slot unset (default). "
+             "Range 1..254.")
     parser.add_argument("--no-deflate", action="store_true")
     parser.add_argument(
         "--outer", choices=("default", "fgmres", "ca-gcr"), default="fgmres",
@@ -1466,6 +1476,12 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--skip-independent-residual", action="store_true",
         help="skip the expensive Python full-operator residual for timing scans")
+    parser.add_argument(
+        "--init-guess", default=None,
+        help="HDF5 solution in the global QCU [4,3,x,y,z,t] layout used as the "
+             "initial guess (warm start, params[57]=1); the two-stage "
+             "mixed-precision recipe runs a c64 stage first and passes its "
+             "output here to a c128 stage.")
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_multigrid.json")
     args = parser.parse_args(argv)
@@ -1597,7 +1613,15 @@ def main(argv=None) -> int:
         source_local = source_local.astype(dtype, copy=False)
     source_read_seconds = time.perf_counter() - source_read_started
     source = qcu_fermion_to_kupl(source_local)
-    solution = np.zeros_like(source)
+    if args.init_guess is not None:
+        guess_local = _read_local_slab(
+            args.init_guess, local_starts, local_lattice)
+        if guess_local is None:
+            raise ValueError("--init-guess must be an HDF5 solution file")
+        solution = qcu_fermion_to_kupl(
+            guess_local.astype(dtype, copy=False))
+    else:
+        solution = np.zeros_like(source)
     clover_shape = (4, 3, 4, 3, *local_lattice[:3], local_lattice[3] // 2)
     clover_even = np.empty(clover_shape, dtype=dtype)
     clover_odd = np.empty_like(clover_even)
@@ -1611,11 +1635,16 @@ def main(argv=None) -> int:
         local_lattice, mass, args.atol, csw, dtype, args.max_iter,
         grid=grid, rank=rank, size=size)
     params[MG_NUM_LEVEL] = args.levels
+    params[MG_USE_INIT_GUESS] = 1 if args.init_guess is not None else 0
     params[MG_USE_OUTER_MODE] = {
         "default": 0,
         "fgmres": MG_MODE_FGMRES,
         "ca-gcr": MG_MODE_CA_GCR,
     }[args.outer]
+    if int(args.mu_post) < 0 or int(args.mu_post) > 254:
+        parser.error("--mu-post must be in 1..254 (0 = unset)")
+    if int(args.mu_post) > 0:
+        params[MG_USE_OUTER_MODE] |= ((int(args.mu_post) + 1) << 16)
     if args.verbose:
         params[51] = 1
     wrapped = {
@@ -1984,6 +2013,7 @@ def main(argv=None) -> int:
         # own header comment warns about.
         "outer": args.outer,
         "outer_solver_mode": int(params[MG_USE_OUTER_MODE]),
+        "mu_post": int(args.mu_post),
         "outer_solver": ("ca-gcr-block%d" % MG_CA_GCR_BLOCK_DIM
                          if args.outer == "ca-gcr"
                          else "fgmres10+mr"),
@@ -2005,6 +2035,9 @@ def main(argv=None) -> int:
         "residual_seconds": residual_seconds,
         "verify_status": verify_status,
         "final_true_residual": residual, "residual_acceptance": acceptance,
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            residual, args.atol, dtype=dtype,
+            strict=getattr(args, "strict_acceptance", False)),
         "residual_source": residual_source,
         "converged": converged, "memory": cpu_memory_snapshot(),
         "status": status,

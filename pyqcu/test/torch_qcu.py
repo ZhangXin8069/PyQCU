@@ -2874,6 +2874,121 @@ def run_solve_block_krylov(*args: Any, **kwargs: Any) -> Dict[str, Any]:
     return _finish(observations, started)
 
 
+def run_solve_mrhs_shared(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """``torch/solver/mrhs-shared``: one setup, ``B`` right-hand sides.
+
+    ``pyqcu.solver.solve_mrhs_shared`` must call ``setup`` **exactly once** for
+    the block, solve every source on that context, and recompute each true
+    residual with the caller's ``apply`` (never with the solver's recurrence
+    residual).  The reference is an independent cold ``bistabcg`` per right-hand
+    side; the shared-context solution must agree with it inside the solver
+    tolerance.  Timing is recorded but this tier-0 gate makes no performance
+    claim (the speedup is a property of the setup cost, measured by
+    ``pyqcu/testing/simple/torch_mrhs.py``).
+    """
+    config = _Config(args, kwargs)  # warms the lazy torch/pyqcu imports
+    started = time.perf_counter()
+    modules = _load()
+    torch, solver = modules.torch, modules.solver
+    from pyqcu.api.config import MRHSControl
+    from pyqcu.solver import solve_mrhs_shared
+
+    batch = int(_get(config.options, "block", 4, ("batch", "nvec")))
+    if batch < 1:
+        raise ValueError(f"block must be >= 1, got {batch!r}")
+    tol = float(_get(config.options, "tol", 1e-6, ("rtol",)))
+    # The facade's convergence gate is the *independently recomputed* true
+    # residual, which can land slightly above a solver that stopped on its own
+    # recurrence estimate.  Measured on c06r2n07 (venv torch 2.1.0): 16
+    # iterations, true residual 1.0702e-6 against a 1e-6 gate, while the same
+    # case passed on the login node.  Give the solver a 10x margin so the gate
+    # is a real correctness statement instead of a coin flip; the reported
+    # residual observation is still the facade's true residual.
+    solver_tol = tol * 0.1
+    max_iter = int(_get(config.options, "max_iter", 800, ("maxiter",)))
+    shift = float(_get(config.options, "mass_shift", 1.0, ("shift",)))
+    shape = (batch, *config.lattice[:3])
+    calls: Dict[str, Any] = {"setup": 0, "iterations": []}
+
+    def matvec_batch(block: Any) -> Any:
+        """SPD 3D Laplacian stencil ``(6+shift) - sum(roll+-)``."""
+        out = (6.0 + shift) * block
+        for axis in range(3):
+            ward = block.ndim - 3 + axis
+            out = out - torch.roll(block, -1, ward) - torch.roll(block, 1, ward)
+        return out
+
+    def apply_one(field: Any) -> Any:
+        return matvec_batch(field.unsqueeze(0))[0]
+
+    with _StdoutCapture(config.capture_stdout) as capture:
+        generator = torch.Generator(device="cpu").manual_seed(config.seed)
+        real = torch.randn(shape, generator=generator, dtype=torch.float32)
+        imag = torch.randn(shape, generator=generator, dtype=torch.float32)
+        b = torch.complex(real, imag).to(dtype=config.dtype,
+                                         device=config.device)
+
+        def run_once() -> Any:
+            calls["setup"] = 0
+            calls["iterations"] = []
+
+            def setup() -> Any:
+                calls["setup"] += 1
+                return apply_one
+
+            def solve(context: Any, rhs: Any) -> Any:
+                history: List[float] = []
+                solution = solver.bistabcg(
+                    rhs, context, tol=solver_tol, max_iter=max_iter,
+                    if_rtol=True, verbose=False, history=history)
+                calls["iterations"].append(len(history))
+                return solution
+
+            # The facade's ``converged`` flag is evaluated against
+            # ``control.rtol``; it must stay at the gate tolerance so the
+            # observation and the gate mean the same thing.  Only the solver
+            # is asked for a tighter target (``solver_tol``).
+            control = MRHSControl(
+                rtol=tol, atol=0.0, max_iter=max_iter,
+                block_size=batch, convergence_policy="per_rhs")
+            return solve_mrhs_shared(
+                backend="torch", setup=setup, solve=solve,
+                apply=lambda context, field: context(field),
+                iterations=lambda context, index: calls["iterations"][index],
+                b_batch=b, control=control)
+
+        samples, result = _measure(config, run_once)
+        reference = [
+            solver.bistabcg(b[index], apply_one, tol=solver_tol,
+                            max_iter=max_iter, if_rtol=True, verbose=False)
+            for index in range(batch)
+        ]
+        reference_relative = max(
+            _relative(torch, result.x[index], reference[index])
+            for index in range(batch))
+        residual = max(float(value) for value in result.relative_true_residual)
+        iterations = [int(value) for value in result.iterations]
+        finite = all(bool(torch.isfinite(solution).all())
+                     for solution in result.x)
+
+    observations = _base(config, torch, "torch/solver/mrhs-shared")
+    observations.update(_timing(samples))
+    observations.update(
+        solver="solve_mrhs_shared",
+        block=batch,
+        mrhs_shared_shape=list(shape),
+        mrhs_shared_setup_calls=int(calls["setup"]),
+        mrhs_shared_residual=residual,
+        mrhs_shared_reference_relative=reference_relative,
+        mrhs_shared_iterations=iterations,
+        mrhs_shared_iterations_min=min(iterations) if iterations else 0,
+        mrhs_shared_finite=finite,
+        mrhs_shared_converged=bool(result.converged),
+    )
+    observations.update(capture.observations())
+    return _finish(observations, started)
+
+
 #: Runner registry keyed by the tag used in ``units.CASES``.
 RUNNERS = {
     "lattice": run_lattice,
@@ -2890,6 +3005,7 @@ RUNNERS = {
     "solve_lanczos_atol": run_solve_lanczos_atol,
     "solve_laplacian_eigen": run_solve_laplacian_eigen,
     "solve_block_krylov": run_solve_block_krylov,
+    "solve_mrhs_shared": run_solve_mrhs_shared,
     "tools_block_vdot": run_tools_block_vdot,
     "tools_laplacian_matvec": run_tools_laplacian_matvec,
     "mg_legacy": run_mg_legacy,

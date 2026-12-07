@@ -1,0 +1,76 @@
+# v202612072018 — 十轮复查第 10 轮：docs/打包/发布链（2026-12-07 19:46–20:18）
+
+## 1. 方法
+
+- 只读 Explore 代理审查 `docs/**`、`setup.py`/`pyproject.toml`/`MANIFEST.in`、
+  `release_check`/`docs_examples`、`skills/AGENTS.md` 与技能脚本；
+  未修改文件、未提交作业。本会话逐条复核后修复。
+- 运行环境：worktree + venv；发布检查用文件路径加载模块（避免登录节点
+  `import pyqcu` 的设备探测）。
+
+## 2. 发布门（release_check.py）— 已修
+
+1. **SKIP 默认致命**：新增 `--allow-skips`；无该开关时任一 SKIP（twine/
+   Sphinx 未安装）使 gate FAIL 并返回 1，输出明确的 `gate: FAIL`。
+2. **sdist 版本与内容**：
+   - 读取归档内 `pyqcu/__init__.py` 与 `PKG-INFO` 的版本并要求匹配；
+   - 逐个比较归档内 `pyqcu/**/*.py` 与工作树字节，拦截“旧归档覆盖新修复”；
+   - `SOURCES.txt` 缺失不再空通过。
+3. **双语 fence 覆盖所有语言**：新 `FENCE` 正则比较每个代码块的语言标签与
+   内容（python 与 bash 都算），不再只比 Python。
+4. **版本门扩展**：`check_version` 同时校验 `docs/{en,zh}/conf.py` 的
+   `release`、`overview.md`、`install.md` 的版本出现。
+5. 实测（文件路径加载）：
+   - `bilingual blocks` PASS；
+   - `sdist version` PASS；
+   - `sdist matches checkout` **FAIL：11 个陈旧成员**（
+     `pyqcu/solver/multigrid/__init__.py`、`pyqcu/test/{__main__,common,
+     cuda_qcu,driver,...}.py`），证明新门能拦住 0.1.25 旧归档；
+     正式发布须重建 sdist。
+   - twine/其余成员检查 PASS。
+
+## 3. 文档与技能计数 — 已修
+
+- `docs/{en,zh}/performance.md` C ABI 导出数 40→**41**。
+- `skills/AGENTS.md`：`set_ptrs[100]`→`[101]`；`.cu` 32→**34**；
+  `pyqcu.h` 37→**41**；`skills/pyqcu-cpp-qcu-python/SKILL.md` 37→41（两处）。
+- 19→28 的 live guidance：`skills/pyqcu-testing/SKILL.md:350`、
+  `skills/pyqcu-env-bscc/references/job-templates.md:38`、
+  `skills/pyqcu-env-nsls/references/traps.md:203`。
+- `skills/pyqcu-env-nsls/references/feature-correctness.md:162` 模块路径
+  `pyqcu/torch/solver/_multigrid.py`→`pyqcu/torch/tools/_multigrid.py`。
+- `docs/{en,zh}/install.md`：Both/两条命令→All three/三条命令。
+- 根 `AGENTS.md` 目录表：删除不存在的 `docs/data/`、`logs/data/`、
+  `data/docs/`、`refer/multigrid_analysis_20260717.*` 引用，改为实际
+  存在的路径（提升文档直接位于 `docs/**`；参考实现 `huzc/sush/kunpeng/
+  git-rep`）。
+- 文档审计（`skills/pyqcu-docs/scripts/audit-docs-skills.py`）：
+  - `docs/AGENTS.md` 67→69，并登记 8 份未索引文档；
+  - `project-docs-map.md` 61→69，新增 8 行（级别/Primary/Consumers），
+    修正 `pyqcu-torch` 为 `pyqcu-solver`；
+  - `extracted-guidance.md` 新增 8 行表格登记；
+  - `boundary_phase_tier0_design.md` 的 `D[U^Ω](Ωψ)` 改为 LaTeX 数学，
+    消除误判本地链接；
+  - `skills/pyqcu-agent/AGENTS.md` 标题改为 `# AGENTS.md — pyqcu-agent`，
+    行数 13→12（≤12）。
+  - 审计错误 57→**9**：剩余 7 个 SKILL-SIZE（见 §4）、1 个 AGENTS-TITLE 已修、
+    1 个 AGENTS-SIZE 已修；复跑确认仅剩 SKILL-SIZE。
+
+## 4. 未修/延后（明确记录）
+
+- **7 个 SKILL.md 超过 500 行**：`pyqcu-cuda` 739、`pyqcu-env-ac9r` 2104、
+  `pyqcu-kupl` 590、`pyqcu-pypi-release` 607、`pyqcu-solver` 1041、
+  `pyqcu-testing` 783、`pyqcu-testing-pyquda` 2153。拆分到 `references/`
+  是独立的大批文档重构，本轮未做；审计会保留 7 个 SKILL-SIZE 错误。
+- **35 处 `data/tmp/quda-pyqcu/*.py` 引用已不存在**（目录只剩
+  `t_dir_V_correct.json`）：涉及 7 个技能。应把脚本提升到
+  `pyqcu/testing/` 或把段落标注为历史/不可复现；本轮未批量改写。
+- 根 `AGENTS.md` 的 form 托管块仍保留 `docs/张鑫 508应用测试报告-PyQCU/`
+  例外（该目录当前不存在）；托管块由 form 同步脚本维护，不手工改。
+- 发布流程文档需补 `--check-version-free` 前置步骤；`release_check`
+  现在默认拒绝 SKIP，相关技能里的“10/10 passed, 3 skipped”应改为失败示例。
+
+## 5. 资源
+
+- 本轮只读代理 1 个；无调度器作业。生产阶段作业（QUDA 重建 75223797、
+  L32 源 75224926、L32 cache 已完成 75224467）不受影响。

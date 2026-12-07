@@ -2667,6 +2667,17 @@ def _true_residual(torch: Any, *, solution: Any, source: Any, gauge: Any,
     """
     import pyqcu.tools as tools
 
+    # The native solver reads the phase from its backend environment variable,
+    # but the manual Wilson-Clover reference below is periodic-only.  Grading
+    # an anti-periodic solve with a periodic operator is a guaranteed false
+    # FAIL, so refuse instead of reporting a wrong number.
+    from .common import boundary_phase_from_env
+    for _variable in ("QCU_BOUNDARY_PHASE", "KUPL_BOUNDARY_PHASE"):
+        if tuple(boundary_phase_from_env(_variable)) != (1, 1, 1, 1):
+            raise VerificationUnavailable(
+                "the independent native residual does not implement a "
+                f"non-periodic boundary phase ({_variable})")
+
     started = time.perf_counter()
     if plan is None:
         plan = _reference_plan(
@@ -2771,6 +2782,10 @@ class NativeCase:
     #: (``params[_MG_MU_PRE_]``); 0 keeps the backend default of 4, and the
     #: backend clamps the value to 8.  This is not a correction interval.
     mg_nu_pre: int = 0
+    #: ``nu_post``: MR post-smoothing steps packed into the outer-mode word.
+    #: 0 keeps the backend default (which is 0 = no post-smoothing for the
+    #: native Legacy-MG path); the CUDA backend implements it, KUPL rejects it.
+    mg_nu_post: int = 0
     coarse_tol_factor: float = 1.0e4
     deflate: bool = True
     verify: bool = True
@@ -3141,6 +3156,8 @@ def _options(case: Any = None, *, kind: str = "solve", **explicit: Any
     coarse_max_iter = _resolve_int(_get("coarse_max_iter", 200),
                                     "coarse_max_iter", minimum=1)
     mg_nu_pre = _resolve_int(_get("mg_nu_pre", 0), "mg_nu_pre", minimum=0)
+    mg_nu_post = _resolve_int(
+        _get("mg_nu_post", 0), "mg_nu_post", minimum=0)
     coarse_tol_factor = float(_get("coarse_tol_factor", 1.0e4))
     if not math.isfinite(coarse_tol_factor) or coarse_tol_factor <= 0.0:
         raise ValueError(
@@ -3206,6 +3223,7 @@ def _options(case: Any = None, *, kind: str = "solve", **explicit: Any
         restart=restart,
         coarse_max_iter=coarse_max_iter,
         mg_nu_pre=mg_nu_pre,
+        mg_nu_post=mg_nu_post,
         coarse_tol_factor=coarse_tol_factor,
         deflate=bool(_get("deflate", True)),
         verify=bool(_get("verify", True)),
@@ -4529,6 +4547,15 @@ def _configure_legacy_mg(option: NativeCase, controls: _Controls,
     # the value to 8.  The in-loop corrector that slot's name once referred to
     # was deleted, so nothing reads a correction interval any more.
     params[define._MG_MU_PRE_] = int(getattr(option, "mg_nu_pre", 0) or 0)
+    mg_nu_post = int(getattr(option, "mg_nu_post", 0) or 0)
+    if mg_nu_post > 0:
+        # The KUPL engine does not consume the outer-mode word (its wrapper
+        # rejects CUDA mu_post bits); only CUDA implements post-smoothing.
+        if str(option.backend) != "cuda":
+            raise ValueError(
+                "mg_nu_post is only implemented by the CUDA native MG; "
+                f"backend {option.backend!r} cannot honor it")
+        params[define._MG_USE_OUTER_MODE_] = define.encode_mu_post(mg_nu_post)
     if len(assets) < depth - 1:
         raise ValueError(
             f"mg_levels={depth} needs {depth - 1} coarse transitions, got "
@@ -4813,7 +4840,7 @@ def run_mg(case: Any = None, *, lattice: Any = None, lattice_grid: Any = None,
            source_color: Any = None, backend: Any = None, mg_levels: Any = None,
            dof: Any = None, nv_iters: Any = None, restart: Any = None,
            coarse_max_iter: Any = None, coarse_tol_factor: Any = None,
-           mg_nu_pre: Any = None,
+           mg_nu_pre: Any = None, mg_nu_post: Any = None,
            deflate: Any = None, verify: Any = None, cache: Any = None,
            cache_policy: Any = None, cache_directory: Any = None,
            coarse_cache_level: Any = None,
@@ -4853,6 +4880,7 @@ def run_mg(case: Any = None, *, lattice: Any = None, lattice_grid: Any = None,
         reference_mode=reference_mode, options=options,
         mg_levels=mg_levels, dof=dof, nv_iters=nv_iters, restart=restart,
         coarse_max_iter=coarse_max_iter, mg_nu_pre=mg_nu_pre,
+        mg_nu_post=mg_nu_post,
         coarse_tol_factor=coarse_tol_factor, deflate=deflate, verify=verify,
         cache=cache, cache_policy=cache_policy,
         cache_directory=cache_directory,

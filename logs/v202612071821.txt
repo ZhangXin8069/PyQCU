@@ -1,0 +1,224 @@
+# v202612071821 — E=24/nvec24、stout 4-rank 与第 8 轮驱动修复（2026-12-07 17:40–18:21）
+
+## 1. 作业与资源（全部 xahdtest，1 node，4 DCU）
+
+| 作业 | 内容 | 核数 | Elapsed | 状态 |
+|---|---|---:|---:|---|
+| 75205389 | E=48 cache + QCU/QUDA nvec24（首次） | 8 | 6:58 | OOM kill |
+| 75206356 | E=48 cache（54G） + QUDA nvec24 | 16 | 8:54 | cache 被杀；QUDA PASS |
+| 75207499 | E=24 cache + QCU E=24 l2 + l1 | 16 | 2:51 | PASS |
+| 75207717 | E=12 stout cache + QCU l2/l1 + QUDA nvec6 | 16 | 5:xx | PASS（cache 旧 bug） |
+| 75209080 | 2 rank stout l1 控制 | 8 | 0:41 | PASS |
+| 75209829/75209922 | DCU/CPU stout 核对照 | 4/2 | <0:30 | 一致 |
+| 75210607 | 真实 L24 分布式 vs 串行 smeared 场 | 16 | ~2:30 | 逐位一致 |
+| 75210717 | 重建 stout cache（null 也 smear）+ QCU l2 | 16 | 2:xx | PASS（500 上限） |
+| 75211532 | stout 4-rank restart/预算扫描 | 16 | 2:12 | PASS |
+
+作业结束前均 `squeue -u $USER` 确认为空；无残留。
+
+## 2. 未 smeared：E=24 ↔ QUDA nvec24（4 rank，c64，t 反周期）
+
+| 配置 | 迭代 | 中位墙钟 | 真残差 | 样本 |
+|---|---:|---:|---:|---|
+| QCU levels=1 | 2 | 0.1732 s | 6.59e-7 | 0.1729/0.1732/0.1743 |
+| QCU levels=2 E=24 | 2 | 0.2216 s | 5.86e-7 | 0.2208/0.2216/0.2219 |
+| QUDA MG nvec=24 | 4 | 0.6199 s（wall 0.6246） | 1.364e-7 | 1 sample |
+
+- 层次 E=12→E=24 不减少外层迭代（均为 2），solver 反而 +28%。QCU 解 vs
+  QUDA nvec24：E=24 `rel=1.379e-6`、levels=1 `rel=1.534e-6`，PASS。
+- QUDA nvec=12 不可用：`Coarse Nc = 12 has not been instantiated`。
+- E=48 ↔ nvec=24 的 QCU 侧不可行：E=48 cache 的 `hdg` 全局 11.4 GiB，
+  每 rank 的 2-block halo 补丁 ~12.5 GiB；作业 4×4 CPU 上限 54 GB
+  （DefMemPerCPU=3500），两次构建分别 OOM 与 SIGTERM，均未写出 cache。
+
+## 3. stout（1×ρ=0.125、dir_ignore=4、4D，与 refer/sush 的
+`stoutSmear(1, 0.125, 4)` 一致）
+
+### 3.1 4 rank（2×2×1×1）结果
+
+| 配置 | 迭代 | 墙钟 | 真残差 | vs QUDA nvec6 解 |
+|---|---:|---:|---:|---:|
+| QCU levels=1（max-iter 2000） | 594 | 5.507 s | 8.268e-7 | 3.501e-5 PASS |
+| QCU levels=2 E=12（max-iter 2000） | 593 | 5.963 s | 8.236e-7 | 3.455e-5 PASS |
+| QUDA MG nvec=6（此前作业） | 137 | 6.372 s | 9.647e-7 | — |
+
+- 层次在 smeared、近临界算符上仍无加速：迭代相同，墙钟 +8%。
+- `--restart 5/10/20` 结果**逐位相同**（593 次、残差同为 8.235918931302952e-7），
+  `num_restart` 在 FGMRES 路径实际未生效，属待查缺陷。
+- 早期 500 次上限（max-iter 500）时真残差 1.64e-6、解差 2.0e-4；
+  给足预算（2000）后收敛到 8.2e-7、解差回到 3.45e-5。**不能把
+  上限截断当收敛**，也不能据 500 次结果判 parity 失败。
+
+### 3.2 迭代数的 rank 依赖
+
+同一 gauge/source/参数：2 rank（2×1×1×1）levels=1 为 **61 次 / 5.39 s**；
+4 rank（2×2×1×1）为 **594 次 / 5.51 s**。stout smearing 场已排除
+（见 3.3），差异来自本地 MR 平滑器的分域效应（每 rank 局域体积减半，
+块预条件变弱）；QUDA 的 MG 在 2/4 rank 均为 137 次，rank 稳定性更好。
+
+### 3.3 stout 一致性验证（排除实现缺陷）
+
+- CPU 合成 8⁴ 随机场：分布式（support_parallel=True）vs 串行全程
+  `max_abs_diff = 0.0`（2×2×1×1 与 2×1×1×1 均逐位一致）。
+- DCU 合成 8⁴：分布式 CUDA vs 串行 CUDA `0.0`；串行 CUDA vs CPU
+  `4.8e-7`（fp32 舍入）。
+- 真实 L24 LIME：4-rank 分布式 CUDA vs 串行 GPU **`0.0`**、vs 串行 CPU
+  `5.1e-7`；输入 slab 装配 `0.0`。此前一次 0.46 的“差异”是检查脚本
+  把已 smeared 场又做了一次 serial smearing（二次 smearing），已修正。
+
+### 3.4 修复：builder 的 null 向量与 stencil 算符不一致
+
+`pyqcu/testing/simple/mpi/_distributed_mg_cache.py` 原先只在 stencil
+patch 阶段做 stout，null 向量在**未 smeared** 规范场上构建，而 manifest
+记录 stout 参数、worker 只校验参数，导致“混合算符”cache 被接受。
+新增 `_smear_local_gauge()`，在 `_build_cuda_null_vectors` /
+`_build_kupl_null_vectors` 之前对 rank-local 规范场做同参数、分布式
+stout。重建 E=12 cache 后 `lonv` 与旧 cache 差 max 0.30 / rms 0.074，
+确认生效；但重建后 levels=2 仍需 593 次（粗校正本身无效，见 §3.1）。
+
+## 4. 第 8 轮 testing 驱动修复（仅 checkout，不进 sdist）
+
+- `_lime.py` / `prepare_case.py`：LIME 身份（SciDAC suma/sumb/size，
+  无 checksum 时 sha256）写入 gauge HDF5 元数据；复用前校验，
+  旧 cache 无摘要时 fail-closed。
+- `perambulator_case.py` / `perambulator_quda_bench.py`：状态改为
+  PASS-only 发布；每记录按“solver 收敛 + 独立真残差 ≤ dtype-aware
+  验收”判 `converged`，全局 Allreduce；QUDA 记录真实 per-slot 迭代
+  数（修正 4× 低估）；`mr_rhs_mode` 如实报告 per-spin；未收敛不写
+  perambulator。
+- `qcu_multigrid.py`：补 `qcu_unavailable_reason` 导入（无设备时不再
+  NameError）；MPI>1 时 fail-closed 指向 `mpi.worker`；报告新增
+  `atol_relaxed_by_dtype_floor`。
+- `solve_case.py`：`.partial` 临时名唯一化（pid+time_ns）。
+- `compare_three_way.py`：KUPL 子进程清洗继承的 `KUPL_*` 旋钮并显式设
+  `KUPL_OMP_THREADS`；orchestrator 单例守卫；summary 增加
+  hardware/gpu/库路径+sha256/gauge+source sha256；`--dtype` 转发。
+- `mpi/_entrypoint.py`：缺失 status 不再默认 PASS；SKIP/ERROR 返回非零。
+- `mpi/worker.py`：cache 复用校验从“仅 stout 三元组”扩展为完整
+  identity（lattice/dtype/mass/csw/dof/mg_grid/boundary_phase/
+  gauge_file_sha256 或 gauge_canonical_sha256）；报告新增 dtype-floor
+  标记。
+- `kupl_bistabcg/kupl_multigrid/quda_bistabcg/qcu_*`：新增
+  `atol_relaxed_by_dtype_floor` 机器可读字段（不改变 PASS 语义，
+  USER_GUIDE 已记录 c64 floor）。
+- `benchmark_quda_lime_mpi.py`：`--stout-rho` 默认 0.12→0.125，与
+  refer/sush 及 worker 对齐。
+
+## 5. 结论
+
+- **真实 MG 加速在本生产点仍不存在**：未 smeared E=24 与 smeared E=12
+  的 levels=2 相对 levels=1 均为 0 迭代收益，墙钟更慢（+28% / +8%）。
+  QCU 相对 QUDA MG 的墙钟优势来自外层/细层效率（2 vs 4 次；593 vs
+  137 次但每迭代快 ~4.4×），不是粗空间。
+- 粗校正质量（任务书测得 0.5–2%/cycle）在近临界 smeared 算符上不足
+  以改变外层迭代；下一步应针对粗空间/粗算符质量与本地平滑器分域
+  效应，而不是继续加大 E。
+- 4-rank smeared 解与 QUDA 在充足预算下 PASS（3.45e-5 ≤ 1e-4），
+  但未达 1e-5 目标；需收紧 atol 或提高求解精度后再评估。
+
+**注（18:26 追加）**：§5 写作时 594 次的根因尚未定位；§6 证明是
+`run_gcr` 预条件门控在 mu_post=20 下静默关闭，退化为无预条件
+FGMRES；门控保持开启后（mu_post=35）为 39 次 / 4.956 s。§5 中
+“粗校正不足”的结论仍成立，但不要把 594 次本身当作粗空间的证据。
+
+## 6. 平滑器强度与自适应预条件门控（18:23–18:26，job 75212246）
+
+| 配置（4 rank，stout 1×0.125） | 迭代 | 墙钟 | 真残差 | vs QUDA nvec6 |
+|---|---:|---:|---:|---:|
+| levels=1, mu_post=30 | **47** | **5.161 s** | 8.00e-7 | 2.87e-5 PASS |
+| levels=2 E=12, mu_post=30 | 51 | 7.672 s | 4.53e-7 | 5.72e-5 PASS |
+| levels=2, mu_post=20, coarse 5 / tol×1e2 | 588 | 6.951 s | 8.28e-7 | 3.50e-5 PASS |
+| levels=2, mu_post=40, coarse 10 / tol×10 | 34 | 7.499 s | 6.55e-7 | 6.18e-5 PASS |
+| QUDA MG nvec=6 | 137 | 6.372 s | 9.65e-7 | — |
+
+- **根因（594 次的解释）**：`run_gcr` 的自适应预条件门控（窗口 W=6，
+  几何平均残差因子 ≥0.9 连续 2 窗即永久关闭 MG）在 4 rank、stout、
+  mu_post=20 下触发，之后退化为**无预条件 FGMRES**；该消息仅在
+  `verbose` 下打印，默认运行静默。`PROF_SECTIONS` 的 `vcycle=2.5 s/500`
+  与无预条件每迭代 ~0.009 s 一致；mu_post=30 时 47 次全程 V-cycle，
+  `vcycle=4.87 s/47` ≈ 103 ms/cycle，门控未触发。
+- 迭代数 594→47（12.6×）来自**更强的 MR 平滑器**，不是粗空间；墙钟
+  5.51→5.16 s 几乎不变，因为每次迭代成本相应增加。
+- 粗空间仍无收益：mu30 下 levels=2 51 次 vs levels=1 47 次，墙钟
+  +49%；mu40 + coarse10 把迭代压到 34，但墙钟 7.50 s 仍慢于 l1。
+- 4-rank smeared 生产点最佳配置：**levels=1 + mu_post=30**
+  （47 次 / 5.16 s），相对 QUDA nvec6（137 次 / 6.37 s）快 1.23×。
+- `--restart 5/10/20` 逐位相同的原因是 `run_gcr` 的 FGMRES 重启长度
+  硬编码 `m=10`，`num_restart` 只作为粗校正间隔且在该路径未使用；
+  这不是参数传递 bug，但 CLI 语义需在文档/技能中写明。
+- 待实现：门控状态（是否关闭预条件）必须进入 worker 报告/CSV，
+  否则默认 verbose=0 时算法被静默替换，迭代数不可比。
+
+### 6.1 门控可观测性（已实现并验证，job 75212401）
+
+- `mpi/worker.py`：native runtime 的 verbose 固定为 1（仅为诊断，增量
+  日志每次求解几行）；求解前后读取 `$QCU_LOG_DIR`（缺省 `logs`）下
+  `clover_multigrid.log` 的增量，统计 `GCR-GATE` 事件；报告新增
+  `preconditioner_gate_events` 与 `preconditioner_gate_disabled`。
+- 验证：levels=2、mu_post=20、max-iter 600 → 593 次、真残差
+  **8.235918931302952e-07（与加诊断前逐位相同）**、
+  `preconditioner_gate_events=1`、`preconditioner_gate_disabled=true`。
+- 这意味着默认 verbose=0 时“算法被静默替换”的证据缺口已关闭；后续
+  CSV/JUnit 行可通过该字段区分“MG 预条件 FGMRES”与“无预条件 FGMRES”。
+
+## 7. E=24 stout 粗空间（job 75212530，18:29–18:33）
+
+E=24 stout cache（修复后的 builder，null 向量已 smeared）构建
+2.5 min、5.22 GB（与未 smeared 同形）；工具链在 54G/4 rank 内正常。
+
+| 配置（4 rank，stout，max-iter 2000） | 迭代 | 墙钟 | 真残差 | vs QUDA nvec6 |
+|---|---:|---:|---:|---:|
+| levels=2 E=24, mu_post=30 | 46 | 8.659 s | 8.31e-7 | 3.45e-5 PASS |
+| levels=2 E=24, mu_post=40, coarse 10/×10 | 35 | 10.314 s | 7.56e-7 | 4.51e-5 PASS |
+| levels=2 E=12, mu_post=30（§6） | 51 | 7.672 s | 4.53e-7 | 5.72e-5 |
+| levels=1, mu_post=30（§6，最佳墙钟） | 47 | **5.161 s** | 8.00e-7 | 2.87e-5 |
+| QUDA nvec6 | 137 | 6.372 s | 9.65e-7 | — |
+
+- E=12→E=24 把迭代 51→46（−10%），墙钟 7.67→8.66 s（+13%）：
+  粗空间的迭代收益仍小于其成本。
+- mu40 + coarse 10/×10 把迭代压到 35，但墙钟 10.31 s，是 l1 mu30 的
+  2 倍。层次加速在 4-rank smeared 生产点仍不成立。
+- 生产建议不变：levels=1 + mu_post=30（47 次 / 5.16 s），相对 QUDA
+  nvec6（137 次 / 6.37 s）快 1.23×，解差 2.87e-5 PASS。
+
+## 8. mu_post 调优（job 75213252，18:34–18:38，4 rank stout）
+
+| 配置 | 迭代 | 墙钟 | 真残差 | vs QUDA nvec6 |
+|---|---:|---:|---:|---:|
+| levels=1, mu_post=25 | 59 | 5.427 s | 7.73e-7 | 4.63e-5 PASS |
+| levels=1, mu_post=30 | 47 | 5.161 s | 8.00e-7 | 2.87e-5 PASS |
+| **levels=1, mu_post=35** | 39 | **4.956 s** | 8.15e-7 | 6.10e-5 PASS |
+| levels=1, mu_post=40 | 38 | 5.540 s | 6.80e-7 | **1.08e-4 FAIL** |
+| levels=2 E=12, mu30 + mu_pre=4 | 41 | 6.733 s | 5.98e-7 | 6.42e-5 PASS |
+| levels=2 E=12, mu30（§6） | 51 | 7.672 s | 4.53e-7 | 5.72e-5 |
+| QUDA MG nvec=6 | 137 | 6.372 s | 9.65e-7 | — |
+
+- 墙钟最优点：**levels=1 + mu_post=35**，39 次 / 4.956 s，相对 QUDA
+  nvec6 快 **1.29×**；mu25/30/40 均更慢。mu_pre=4 对 levels=2 略降
+  迭代（51→41）但仍慢于 levels=1。
+- mu40 的 `rel=1.08e-4` FAIL 不是求解失败（真残差 6.8e-7），而是
+  **解向量比较在近临界算符 + c64/atol1e-6 下被容差放大**：同一算符的
+  不同收敛路径在 ~1e-6 真残差处可差 ~1e-4（本轮 2.9e-5–1.1e-4）。
+  要达到 1e-5 的 parity 目标必须显著收紧真残差（c128 或更低 atol），
+  不能只看 c64 的 PASS/FAIL 结论。
+- 生产建议：4-rank stout 用 **levels=1, mu_post=35**（约 4.96 s）；
+  层次校正仍不进入最优配置。
+
+## 9. CA-GCR 外层对照（job 75214214，18:41–18:42）
+
+| 配置（4 rank stout, mu35, max-iter 2000） | 墙钟 | 真残差 | vs QUDA nvec6 |
+|---|---:|---:|---:|
+| CA-GCR levels=1 | 29.107 s | 7.81e-7 | 2.37e-5 PASS |
+| CA-GCR levels=2 E=12 | 36.155 s | 7.78e-7 | 2.53e-5 PASS |
+
+- CA-GCR 比 FGMRES（同 mu35，约 5.0 s）慢 6–7×，层次同样只增加成本
+  （29→36 s）；解差虽最小（2.4e-5），墙钟不可接受。
+- 最终生产建议：**FGMRES + levels=1 + mu_post=35**（4.956 s，
+  39 次，相对 QUDA nvec6 1.29×），层次不进最优配置。
+
+### 8.1 未 smeared 的 mu35 对照（job 75214587）
+
+- levels=1、mu_post=35、未 smeared：仍 **2 次**，真残差 4.29e-7，
+  但墙钟 **0.2817 s**（mu20 的 0.1732 s，+63%）。
+- 因此 mu_post=35 只适用于 smeared 近临界算符；未 smeared 生产默认
+  应保持 mu_post=20。

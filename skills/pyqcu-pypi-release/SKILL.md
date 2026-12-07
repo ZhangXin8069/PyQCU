@@ -173,8 +173,11 @@ site-packages/pyqcu/cuda/qcu.cpython-312-x86_64-linux-gnu.so   # Cython 桥
    [`pyqcu-tag`](../pyqcu-tag/SKILL.md) 打 tag；发布内容必须能由该 tag 复现。
    打 tag 前先跑 `bash skills/pyqcu-tag/tag-chain.sh --check`：既有 `[BLOCK] bug45`
    会让它退出 1（见「已知的 tag-chain 既有阻塞」），不得为变绿重写标签。
-3. `rm -rf dist && python -m build --sdist`。
-4. 发布门：`python -m pyqcu.testing.release_check --offline`，要求 13/13。
+3. 版本占用检查：`python -m pyqcu.testing.release_check --check-version-free`
+   必须报 free；再 `rm -rf dist && python -m build --sdist`。
+4. 发布门：`python -m pyqcu.testing.release_check --offline`，要求 13/13，
+   且 **SKIP 默认致命**：twine/Sphinx 缺装即 gate FAIL（`--allow-skips`
+   只用于本地排查，不用于发布）。
 5. `python -m twine check dist/pyqcu-<ver>.tar.gz`，要求 `PASSED`。
 6. 只上传那一个文件（不要 `dist/*`，避免误带 wheel）：
    `TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY" python -m twine upload --non-interactive dist/pyqcu-<ver>.tar.gz`。
@@ -481,6 +484,10 @@ $ python -m pyqcu.testing.release_check --offline
 10/10 checks passed, 3 skipped
 ```
 
+> **2026-12-07 起口径变化**：上面的 3 个 SKIP 在新门下为 **gate FAIL**；
+> 发布解释器必须同时装好 twine 与 Sphinx，不能再用“另一个解释器补齐”
+> 代替同一次 13/13。
+
 sdist：`pyqcu-0.1.21.tar.gz`，1,149,331 字节，
 sha256 前缀 `5157b6150794f480eaefd5c3`。
 
@@ -589,7 +596,8 @@ API key 已在环境变量 `PYPI_ZHANGXIN8069_API_KEY`，不要写进 `~/.pypirc
 # 发布门的静态项 + docs examples + 自检
 env -u LD_LIBRARY_PATH PYTHONPATH="$PWD" \
   ~/miniforge3/bin/python pyqcu/testing/release_check.py --offline
-# → 10/10 passed, 3 skipped (twine/sphinx 缺装)
+# → gate FAIL: 3 skipped (twine/sphinx 缺装)；发布须在同一解释器装齐
+#    twine+sphinx，或先看下面的 venv 做法
 
 # 文档代码块（单独确认）
 env -u LD_LIBRARY_PATH PYTHONPATH="$PWD" \
@@ -603,5 +611,6 @@ data/tmp/venv-release/bin/python -m sphinx -b html -W docs/en <out>   # exit=0
 data/tmp/venv-release/bin/python -m sphinx -b html -W docs/zh <out>   # exit=0
 ```
 
-三项合起来等价于 13/13。**不要**因为 `release_check` 报 3 个 SKIP 就认为门没通过——
-SKIP 是"该解释器缺这个工具"，要在另一个解释器里补齐。
+三项合起来在**同一个解释器**里才是 13/13。2026-12-07 起 SKIP 默认使
+gate FAIL：要么在发布解释器装齐 twine+Sphinx（推荐），要么明确使用
+`--allow-skips` 记录“未验证”的缺口；不得把跨解释器的结果拼成 13/13。

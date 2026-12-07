@@ -26,6 +26,7 @@ import numpy as np
 from mpi4py import MPI
 
 from pyqcu.testing.simple._common import (
+    acceptance_relaxed,
     convergence_status,
     json_safe,
     write_h5,
@@ -181,8 +182,35 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             gauge_path, starts, local_lattice, numpy_dtype)
         _drop_file_cache(gauge_path)
     else:
-        gauge_full, _, _ = read_gauge(args.gauge, args.lat, numpy_dtype)
-        gauge_local = slice_last4(gauge_full, starts, local_lattice)
+        expected_gauge_sha = getattr(args, "gauge_sha256", None)
+        if expected_gauge_sha:
+            # Production LIME path: verify the file by SHA256 (fail-closed)
+            # and read only this rank's QDP slab.  The SciDAC checksum covers
+            # the global field and its Python row loop costs minutes at L48,
+            # so it is replaced by the whole-file digest.
+            from pyqcu.testing.simple._layouts import qdp_gauge_to_qcu
+            from pyqcu.testing.simple._lime import (
+                is_lime_file,
+                read_lime_gauge_slab,
+            )
+            from pyqcu.tools._legacy_mg_cache import file_sha256
+
+            if not is_lime_file(gauge_path):
+                raise ValueError(
+                    "--gauge-sha256 is only implemented for LIME gauges")
+            # One rank reads the file; broadcasting the digest avoids eight
+            # concurrent whole-file reads on the shared filesystem.
+            actual_sha = file_sha256(gauge_path) if rank == 0 else None
+            actual_sha = str(comm.bcast(actual_sha, root=0))
+            if actual_sha != str(expected_gauge_sha).strip().lower():
+                raise ValueError(
+                    f"gauge file sha256 mismatch: {actual_sha} != "
+                    f"{expected_gauge_sha}")
+            gauge_local = qdp_gauge_to_qcu(
+                read_lime_gauge_slab(gauge_path, starts, local_lattice))
+        else:
+            gauge_full, _, _ = read_gauge(args.gauge, args.lat, numpy_dtype)
+            gauge_local = slice_last4(gauge_full, starts, local_lattice)
     if source_path.suffix.lower() in (".h5", ".hdf5"):
         import h5py
         # This helper is imported in the gauge-HDF5 branch above only; a LIME
@@ -206,11 +234,35 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     gauge_np = canonical_gauge(gauge_local)
     source_np = canonical_fermion(source_local)
 
+    # Optional warm-start guess (two-stage refinement).  The file uses the same
+    # global [4,3,x,y,z,t] layout the worker writes for --output, so the same
+    # rank slab slicing as the HDF5 source applies.
+    guess_np = None
+    if getattr(args, "init_guess", None):
+        import h5py
+        from pyqcu.testing.simple.mpi._distributed_mg_cache import (
+            _drop_file_cache,
+        )
+        guess_path = Path(args.init_guess).expanduser()
+        guess_spatial = tuple(
+            slice(int(starts[axis]), int(starts[axis] + local_lattice[axis]))
+            for axis in range(4))
+        with h5py.File(guess_path, "r") as handle:
+            guess_local = np.ascontiguousarray(
+                handle["data"][(slice(None), slice(None), *guess_spatial)],
+                dtype=numpy_dtype)
+        _drop_file_cache(guess_path)
+        guess_np = canonical_fermion(guess_local)
+
     runtime = QcuRuntime.from_lattice(
         local_lattice, mass=args.mass, csw=args.csw, atol=args.atol,
         dtype=tensor_dtype, device=device, plan=define._SET_PLAN2_,
         max_iter=args.max_iter, seed=args.seed,
-        verbose=1 if args.verbose else 0, grid=args.grid)
+        # Historical diagnostics (notably the GCR-GATE message that records
+        # a silent switch to unpreconditioned FGMRES) are gated on the native
+        # verbose flag.  Keep it on so the gate state can be reported; the
+        # incremental log volume is a few lines per solve.
+        verbose=1, grid=args.grid)
     gauge = torch.from_numpy(gauge_np).to(device=device, dtype=tensor_dtype)
     if int(getattr(args, "stout_nstep", 0)) > 0:
         # The worker gauge is KUPL parity-compressed [2,3,3,4,x,y,z,t/2];
@@ -255,6 +307,66 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
               else (1, 1, 1, int(args.t_boundary))))
     runtime.set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
         _tools.encode_boundary_phase(boundary_phase))
+
+    # Optional in-process two-stage refinement (mixed precision, QUDA style):
+    # a cheap complex64 V-cycle solve supplies the initial guess for the
+    # complex128 production solve on the same smeared gauge.  The c64 stage is
+    # only a preconditioner -- the final c128 solve and the independent
+    # residual check remain authoritative.  The c64 runtime is fully torn down
+    # (applyEndQcu runs inside operation()) before the c128 Clover tensors are
+    # built, so the two stages never hold both Clover sets in device memory.
+    warm_solution = None
+    two_stage_seconds = None
+    if bool(getattr(args, "two_stage", False)):
+        stage_atol = float(getattr(args, "two_stage_atol", 1.0e-4))
+        stage_mu = int(getattr(args, "two_stage_mu_post", 16))
+        stage_max_iter = int(getattr(args, "two_stage_max_iter", 2000))
+        stage_dtype = torch.complex64
+        # The stout smearing above leaves large cached blocks behind; release
+        # them before the c64 stage allocates its own Clover tensors so the
+        # L48 two-stage run stays inside the 16 GiB device budget.
+        torch.cuda.empty_cache()
+        runtime64 = QcuRuntime.from_lattice(
+            local_lattice, mass=args.mass, csw=args.csw, atol=stage_atol,
+            dtype=stage_dtype, device=device, plan=define._SET_PLAN2_,
+            max_iter=stage_max_iter, seed=args.seed, verbose=0,
+            grid=args.grid)
+        runtime64.set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+            _tools.encode_boundary_phase(boundary_phase))
+        gauge64 = gauge.to(dtype=stage_dtype)
+        source64 = source.to(dtype=stage_dtype)
+        clover64_even, clover64_even_inv = runtime64.make_clover(
+            gauge64, with_inverse=True, parity=0)
+        clover64_odd, clover64_odd_inv = runtime64.make_clover(
+            gauge64, with_inverse=True, parity=1)
+        runtime64.params[define._MG_USE_OUTER_MODE_] = (
+            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_
+            | int(define.encode_mu_post(stage_mu)))
+        runtime64.params[define._MG_MU_PRE_] = -1
+        runtime64.params[define._MG_NUM_LEVEL_] = 1
+        runtime64.configure(plan=define._SET_PLAN1_, parity=0,
+                            mass=args.mass, csw=args.csw, atol=stage_atol,
+                            max_iter=stage_max_iter)
+        stage_solution = torch.empty_like(source64)
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        stage_started = time.perf_counter()
+        with runtime64.operation("applyCloverMultigridQcu") as operation:
+            operation(stage_solution, source64, gauge64,
+                      clover64_even, clover64_odd,
+                      clover64_even_inv, clover64_odd_inv)
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        two_stage_seconds = float(comm.allreduce(
+            time.perf_counter() - stage_started, op=MPI.MAX))
+        warm_solution = stage_solution.to(dtype=tensor_dtype)
+        del stage_solution, runtime64, gauge64, source64
+        del clover64_even, clover64_even_inv
+        del clover64_odd, clover64_odd_inv
+        import gc as _gc
+        _gc.collect()
+        torch.cuda.empty_cache()
+
     clover_even, clover_even_inv = runtime.make_clover(
         gauge, with_inverse=True, parity=0)
     clover_odd, clover_odd_inv = runtime.make_clover(
@@ -263,29 +375,85 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     coarse_refs: list[torch.Tensor] = []
     coarse_pair = "galerkin-v"
     use_coarse = args.levels > 1 and args.restart != 0
-    if use_coarse and int(getattr(args, "stout_nstep", 0)) > 0:
-        # Stout smearing changes the operator, so the hierarchy must have been
-        # built on the same smeared gauge.  The cache identity records the
-        # stout record; compare it before any asset is loaded.
+    if use_coarse:
+        # A hierarchy is only reusable for the operator it was built from:
+        # verify the full manifest identity (gauge digest, discretisation
+        # parameters, boundary phase and stout record) before loading assets.
+        # Checking only the stout triple would silently accept a cache from a
+        # different mass, grid or configuration.
+        import hashlib as _hashlib
         import json as _json
         from pyqcu.tools._legacy_mg_cache import cache_manifest_path
         _sidecar = cache_manifest_path(Path(args.coarse_cache).expanduser())
         if not _sidecar.is_file():
             raise ValueError(
                 f"coarse cache {args.coarse_cache} has no sidecar manifest; "
-                "cannot verify its stout parameters")
-        _cached = (_json.loads(_sidecar.read_text(encoding="utf-8"))
-                   .get("identity", {}).get("stout", {"nstep": 0}))
-        _requested = (
-            int(args.stout_nstep), float(args.stout_rho),
-            int(args.stout_dir_ignore))
-        _present = (
-            int(_cached.get("nstep", 0)), float(_cached.get("rho", 0.0)),
-            int(_cached.get("dir_ignore", 4)))
-        if _present != _requested:
+                "cannot verify its identity")
+        _identity = _json.loads(
+            _sidecar.read_text(encoding="utf-8")).get("identity", {})
+
+        def _cache_mismatch(field, cached, wanted):
             raise ValueError(
-                f"coarse cache stout {_present} != requested {_requested}; "
+                f"coarse cache {field} {cached!r} != requested {wanted!r}; "
                 "a hierarchy built for another operator cannot be reused")
+
+        _checks = (
+            ("lattice", tuple(_identity.get("lattice", ())),
+             tuple(int(value) for value in args.lat)),
+            ("dof", tuple(_identity.get("dof", ())),
+             tuple(int(value) for value in args.dof[:2])),
+            ("mg_grid", tuple(_identity.get("mg_grid", ())),
+             tuple(int(value) for value in args.mg_grid)),
+            ("boundary_phase", tuple(_identity.get("boundary_phase", ())),
+             tuple(int(value) for value in boundary_phase)),
+        )
+        for _field, _cached, _wanted in _checks:
+            if _cached != _wanted:
+                _cache_mismatch(_field, _cached, _wanted)
+        for _field, _cached, _wanted in (
+                ("mass", _identity.get("mass"), args.mass),
+                ("csw", _identity.get("csw"), args.csw)):
+            try:
+                if abs(float(_cached) - float(_wanted)) > 1e-12:
+                    _cache_mismatch(_field, _cached, _wanted)
+            except (TypeError, ValueError):
+                _cache_mismatch(_field, _cached, _wanted)
+        _wanted_dtype = ("complex64" if numpy_dtype == np.complex64
+                         else "complex128")
+        if _identity.get("dtype") not in (None, _wanted_dtype):
+            _cache_mismatch("dtype", _identity.get("dtype"), _wanted_dtype)
+        _cached_stout = _identity.get("stout", {"nstep": 0}) or {"nstep": 0}
+        _present = (
+            int(_cached_stout.get("nstep", 0)),
+            float(_cached_stout.get("rho", 0.0)),
+            int(_cached_stout.get("dir_ignore", 4)))
+        _requested = (
+            int(getattr(args, "stout_nstep", 0)),
+            float(getattr(args, "stout_rho", 0.125)),
+            int(getattr(args, "stout_dir_ignore", 4)))
+        if _present != _requested:
+            _cache_mismatch("stout", _present, _requested)
+        _gauge_path = Path(args.gauge).expanduser()
+        if _gauge_path.suffix.lower() == ".lime":
+            _cached_sha = _identity.get("gauge_file_sha256")
+            if _cached_sha:
+                _digest = _hashlib.sha256()
+                with _gauge_path.open("rb") as _handle:
+                    for _block in iter(lambda: _handle.read(1 << 20), b""):
+                        _digest.update(_block)
+                if _digest.hexdigest() != _cached_sha:
+                    _cache_mismatch("gauge_file_sha256",
+                                    _digest.hexdigest(), _cached_sha)
+        else:
+            _cached_sha = _identity.get("gauge_canonical_sha256")
+            if _cached_sha:
+                from pyqcu.testing.simple.mpi._distributed_mg_cache import (
+                    _hdf5_gauge_canonical_sha256,
+                )
+                _current_sha = _hdf5_gauge_canonical_sha256(_gauge_path)
+                if _current_sha != _cached_sha:
+                    _cache_mismatch("gauge_canonical_sha256",
+                                    _current_sha, _cached_sha)
     runtime.params[define._MG_USE_DEFLATE_] = int(use_coarse)
     outer_mode = {
         "bicgstab": 0,
@@ -377,7 +545,18 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                       mass=args.mass, csw=args.csw, atol=args.atol,
                       max_iter=args.max_iter)
     solution = torch.empty_like(source)
-    runtime.params[define._MG_USE_INIT_GUESS_] = 0
+    guess = None
+    if guess_np is not None:
+        guess = torch.from_numpy(guess_np).to(
+            device=device, dtype=tensor_dtype)
+    if guess is None and warm_solution is not None:
+        # In-process c64 stage: use its upcast solution as x0.
+        guess = warm_solution
+    if guess is not None:
+        solution.copy_(guess)
+    runtime.params[define._MG_USE_INIT_GUESS_] = 0 if guess is None else 1
+    if bool(getattr(args, "residual_only", False)) and guess is None:
+        raise ValueError("--residual-only requires --init-guess")
 
     # Native five-part hierarchy diagnostics (projection, restriction/
     # prolongation adjointness, Galerkin stencil, Schur preconditioner,
@@ -394,9 +573,13 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                   flush=True)
 
     def solve_once() -> tuple[float, float]:
-        # Every sampled solve is a cold solve with the same source.  Keep the
-        # zeroing and synchronization outside the timed region.
-        solution.zero_()
+        # Every sampled solve is a cold solve with the same source (or the
+        # same warm-start guess).  Keep the reset and synchronization outside
+        # the timed region.
+        if guess is not None:
+            solution.copy_(guess)
+        else:
+            solution.zero_()
         torch.cuda.synchronize(device)
         comm.Barrier()
         started = time.perf_counter()
@@ -410,29 +593,156 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             local_seconds, op=MPI.MAX))
         return distributed_seconds, float(local_seconds)
 
+    # Optional solver autotuning (pyqcu.tools.tune): measure the production
+    # outer-solver/mu_post candidates with real solves on this exact operator
+    # and cache the winner under a key that includes lattice, grid, dtype,
+    # device name and operator identity.  A later production run with the
+    # same key hits the table and skips the search.  Disabled by default, so
+    # nothing changes unless --tune-solver is passed.
+    tune_result = None
+    tune_payload = None
+    if bool(getattr(args, "tune_solver", False)):
+        import pyqcu.tools.tune as _tune
+
+        def _mode_word(outer: str, mu_post: int) -> int:
+            base = {
+                "bicgstab": 0,
+                "fgmres": define._MG_MODE_FGMRES_,
+                "ca-gcr": define._MG_MODE_CA_GCR_,
+            }[outer]
+            base |= define._MG_MODE_MR_SMOOTHER_
+            base |= int(define.encode_mu_post(int(mu_post)))
+            return base
+
+        tune_key = _tune.TuneKey(
+            backend="cuda",
+            operation="clover-solve",
+            geometry="lat" + "x".join(str(int(v)) for v in args.lat)
+                     + "_grid" + "x".join(str(int(v)) for v in args.grid),
+            dtype=str(args.dtype),
+            device=torch.cuda.get_device_name(device_index),
+            aux=("mass=%.10g;csw=%.10g;stout=%d,%.10g,%d;phase=%s;"
+                 "levels=%d;two_stage=%d") % (
+                     args.mass, args.csw, int(args.stout_nstep),
+                     float(args.stout_rho), int(args.stout_dir_ignore),
+                     "".join(str(int(v)) for v in boundary_phase),
+                     int(args.levels), int(bool(args.two_stage))),
+        )
+        tune_candidates = [
+            ("fgmres-mu35", {"outer": "fgmres", "mu_post": 35}),
+            ("fgmres-mu24", {"outer": "fgmres", "mu_post": 24}),
+            ("fgmres-mu16", {"outer": "fgmres", "mu_post": 16}),
+            ("fgmres-mu8", {"outer": "fgmres", "mu_post": 8}),
+            ("fgmres-mu0", {"outer": "fgmres", "mu_post": 0}),
+            ("bicgstab", {"outer": "bicgstab", "mu_post": 0}),
+        ]
+
+        def _apply_candidate(config):
+            runtime.params[define._MG_USE_OUTER_MODE_] = _mode_word(
+                str(config["outer"]), int(config["mu_post"]))
+
+        def _measure_candidate(config):
+            _apply_candidate(config)
+            seconds, _ = solve_once()
+            return {"solve_seconds": seconds}
+
+        tune_cache = _tune.TuneCache(
+            getattr(args, "tune_cache", None) or _tune.default_cache_path())
+        tune_result = _tune.search(
+            tune_key, tune_candidates, _measure_candidate,
+            repeat=int(getattr(args, "tune_repeat", 1)),
+            budget=float(getattr(args, "tune_budget", 600.0)),
+            cache=tune_cache,
+            use_cache=not bool(getattr(args, "tune_force", False)),
+            log=(lambda message: print(message, flush=True)
+                 if rank == 0 else None))
+        _apply_candidate(tune_result.best_config)
+        # The report's outer/mu fields must name what actually ran, not the
+        # CLI request that the tuner overrode.
+        args.outer = str(tune_result.best_config.get("outer", args.outer))
+        args.mu_post = int(tune_result.best_config.get("mu_post",
+                                                       args.mu_post or 0))
+        if rank == 0:
+            print("PYQCU::TUNE::SOLVER::\n best="
+                  f"{tune_result.best_label} "
+                  f"seconds={tune_result.best_seconds} "
+                  f"cached={tune_result.cached} "
+                  f"searched={tune_result.searched}", flush=True)
+        tune_payload = tune_result.as_dict()
+
+    # The native solver logs to ``$QCU_LOG_DIR`` (or ``logs``) and only emits
+    # the preconditioner-gate message under verbose; read the appended region
+    # so a silently disabled MG preconditioner becomes machine-readable.
+    _native_log = (Path(os.environ.get("QCU_LOG_DIR", "logs"))
+                   / "clover_multigrid.log")
+
+    def _native_log_size() -> int:
+        try:
+            return _native_log.stat().st_size
+        except OSError:
+            return 0
+
+    _native_log_start = _native_log_size()
     warmup_seconds: list[float] = []
     warmup_local_seconds: list[float] = []
-    for _ in range(int(args.warmup)):
-        distributed, local = solve_once()
-        warmup_seconds.append(distributed)
-        warmup_local_seconds.append(local)
-
     steady_seconds: list[float] = []
     steady_local_seconds: list[float] = []
-    for _ in range(int(args.repeat)):
-        distributed, local = solve_once()
-        steady_seconds.append(distributed)
-        steady_local_seconds.append(local)
+    if not bool(getattr(args, "residual_only", False)):
+        for _ in range(int(args.warmup)):
+            distributed, local = solve_once()
+            warmup_seconds.append(distributed)
+            warmup_local_seconds.append(local)
+        for _ in range(int(args.repeat)):
+            distributed, local = solve_once()
+            steady_seconds.append(distributed)
+            steady_local_seconds.append(local)
+    else:
+        # Residual-only mode: the solution came from --init-guess; nothing is
+        # solved here, so report zero solve time instead of failing on an
+        # empty sample list.
+        steady_seconds = [0.0]
+        steady_local_seconds = [0.0]
 
     solve_seconds = float(median(steady_seconds))
     solve_mad_seconds = float(median(
         abs(value - solve_seconds) for value in steady_seconds))
     local_solve_seconds = float(median(steady_local_seconds))
+    try:
+        with _native_log.open("r", encoding="utf-8", errors="replace") as _fh:
+            _fh.seek(_native_log_start)
+            _native_delta = _fh.read()
+    except OSError:
+        _native_delta = ""
+    _gate_events = int(_native_delta.count("GCR-GATE"))
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
     solution_np = solution.detach().cpu().numpy().reshape(
         2, 12, *parity_shape)
     kappa = 1.0 / (2.0 * args.mass + 8.0)
+
+    # Publish the solution before the independent residual: the residual
+    # materializes one Clover parity on the host and can exhaust a tight
+    # per-node memory cap (L48 8-rank), and losing an already converged
+    # solution to that bookkeeping would be the worst failure mode.
+    solution_full = gather_solution(
+        solution_np, args.lat, args.grid, starts, comm)
+    if rank == 0 and args.output:
+        output = Path(args.output).expanduser()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        partial = output.with_name(output.name + ".partial")
+        write_h5(partial, solution_full, metadata={
+            "backend": "cuda",
+            "solver": "applyCloverMultigridQcu",
+            "mass": args.mass,
+            "kappa": kappa,
+            "csw": args.csw,
+            "atol": args.atol,
+            "lattice": list(args.lat),
+            "grid": list(args.grid),
+            "mpi_size": size,
+            "layout": "[spin,color,x,y,z,t]",
+        })
+        os.replace(partial, output)
 
     residual_started = time.perf_counter()
     if args.skip_independent_residual:
@@ -453,33 +763,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             comm, coordinate, args.grid,
             phase=(boundary_phase if boundary_phase != (1, 1, 1, 1)
                    else None))
+        accept_atol = float(
+            getattr(args, "acceptance_atol", None) or args.atol)
         converged, status, acceptance = convergence_status(
-            residual, args.atol, dtype=numpy_dtype)
+            residual, accept_atol, dtype=numpy_dtype)
         residual_source = (
             "independent distributed NumPy Wilson-Clover reconstruction "
             "with MPI halo exchange")
     residual_seconds = time.perf_counter() - residual_started
     residual_seconds = float(comm.allreduce(residual_seconds, op=MPI.MAX))
-
-    solution_full = gather_solution(
-        solution_np, args.lat, args.grid, starts, comm)
-    if rank == 0 and args.output:
-        output = Path(args.output).expanduser()
-        output.parent.mkdir(parents=True, exist_ok=True)
-        partial = output.with_name(output.name + ".partial")
-        write_h5(partial, solution_full, metadata={
-            "backend": "cuda",
-            "solver": "applyCloverMultigridQcu",
-            "mass": args.mass,
-            "kappa": kappa,
-            "csw": args.csw,
-            "atol": args.atol,
-            "lattice": list(args.lat),
-            "grid": list(args.grid),
-            "mpi_size": size,
-            "layout": "[spin,color,x,y,z,t]",
-        })
-        os.replace(partial, output)
 
     local_record = {
         "rank": rank,
@@ -523,6 +815,16 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "coarse_pair": coarse_pair if use_coarse else None,
         "mu_pre": args.mu_pre,
         "mu_post": args.mu_post,
+        "init_guess": (str(Path(args.init_guess).expanduser())
+                       if getattr(args, "init_guess", None) else None),
+        "two_stage": bool(getattr(args, "two_stage", False)),
+        "two_stage_atol": (float(getattr(args, "two_stage_atol", 0.0))
+                           if getattr(args, "two_stage", False) else None),
+        "two_stage_mu_post": (int(getattr(args, "two_stage_mu_post", 0))
+                              if getattr(args, "two_stage", False) else None),
+        "two_stage_seconds": two_stage_seconds,
+        "residual_only": bool(getattr(args, "residual_only", False)),
+        "tuning": tune_payload,
         "verify_status": verify_status,
         "levels": args.levels if use_coarse else 1,
         "dof": list(args.dof),
@@ -538,6 +840,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "residual_seconds": residual_seconds,
         "final_true_residual": residual,
         "residual_acceptance": acceptance,
+        "preconditioner_gate_events": _gate_events,
+        "preconditioner_gate_disabled": bool(_gate_events),
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            residual, float(getattr(args, "acceptance_atol", None)
+                            or args.atol), dtype=numpy_dtype),
         "residual_source": residual_source,
         "converged": converged and final_status != "FAIL",
         "ranks": records,
@@ -949,8 +1256,10 @@ def _run_torch(args, comm: MPI.Comm) -> int:
                     evaluate_residual)
                 residual_seconds = float(comm.allreduce(
                     local_residual_seconds, op=MPI.MAX))
+                accept_atol = float(
+                    getattr(args, "acceptance_atol", None) or args.atol)
                 converged, residual_status, acceptance = convergence_status(
-                    residual, args.atol, dtype=numpy_dtype)
+                    residual, accept_atol, dtype=numpy_dtype)
                 if residual_status == "FAIL":
                     raise RuntimeError(
                         f"independent residual failed: {residual:.6e} > "
@@ -1154,6 +1463,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "native backend."
         ))
     parser.add_argument("--atol", type=float, default=1.0e-6)
+    parser.add_argument(
+        "--acceptance-atol", type=float, default=None,
+        help="independent true-residual acceptance; defaults to --atol. "
+             "A production run can solve with a tighter --atol so the "
+             "independently recomputed residual lands at or below the "
+             "requested acceptance even though the recurrence stops earlier.")
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument(
         "--omp-threads", type=int,
@@ -1185,6 +1500,43 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--coarse-cache", default=None)
     parser.add_argument("--coarse-cache-level", action="append", default=[])
     parser.add_argument("--skip-independent-residual", action="store_true")
+    parser.add_argument(
+        "--gauge-sha256", default=None,
+        help="expected whole-file SHA256 of the LIME gauge.  When given, the "
+             "worker verifies it fail-closed and reads only this rank's QDP "
+             "slab instead of loading and checksumming the whole field on "
+             "every rank.")
+    parser.add_argument(
+        "--two-stage", action="store_true",
+        help="run one complex64 V-cycle solve on the same smeared gauge "
+             "before the production complex128 solve and use its upcast "
+             "solution as the initial guess (mixed-precision refinement).")
+    parser.add_argument("--two-stage-atol", type=float, default=1.0e-4)
+    parser.add_argument("--two-stage-mu-post", type=int, default=16)
+    parser.add_argument("--two-stage-max-iter", type=int, default=2000)
+    parser.add_argument(
+        "--tune-solver", action="store_true",
+        help="measure outer-solver/mu_post candidates with real solves on "
+             "this operator, cache the winner via pyqcu.tools.tune and use "
+             "it for the reported solves (disabled by default).")
+    parser.add_argument("--tune-cache", default=None)
+    parser.add_argument("--tune-budget", type=float, default=600.0,
+                        help="wall-clock budget for one tuning search, s")
+    parser.add_argument("--tune-repeat", type=int, default=1)
+    parser.add_argument("--tune-force", action="store_true",
+                        help="ignore a cached row and search again")
+    parser.add_argument(
+        "--residual-only", action="store_true",
+        help="skip the solve and only recompute the independent true "
+             "residual for the solution given by --init-guess (used when the "
+             "solve job saved its solution but a tight memory cap killed the "
+             "residual step).")
+    parser.add_argument(
+        "--init-guess", default=None,
+        help="HDF5 solution in the same global [4,3,x,y,z,t] layout as "
+             "--output; used as the initial guess with "
+             "params[_MG_USE_INIT_GUESS_]=1 (two-stage mixed-precision "
+             "refinement: c64 solve first, then a c128 correction).")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", required=True)

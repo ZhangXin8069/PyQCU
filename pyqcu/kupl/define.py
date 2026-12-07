@@ -150,8 +150,11 @@ _MG_MODE_BICGSTABL_ = 128
 # closed instead of silently running FGMRES under another algorithm's name.
 # The KUPL C++ accepts CA-GCR as a third outer solver (mutually exclusive with
 # FGMRES); its free function mg_kupl_rejected_mode_bits() is the authority.
+_MG_MODE_MU_POST_SHIFT_ = 16
+_MG_MODE_MU_POST_MASK_ = 0xFF
 _MG_KUPL_ACCEPTED_MODE_BITS_ = (
-    _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ | _MG_MODE_CA_GCR_)
+    _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ | _MG_MODE_CA_GCR_
+    | (_MG_MODE_MU_POST_MASK_ << _MG_MODE_MU_POST_SHIFT_))
 _MG_MODE_CYCLE_MASK_ = (
     _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 

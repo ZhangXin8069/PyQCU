@@ -818,7 +818,9 @@ acceptance = max(atol, precision_floor)
 
 因此 c64 即使请求 `atol=1e-6`，Python 侧验收门限也约为 `2.44e-4`。后端自身
 可能仍按 `argv[1]=1e-6` 停机；报告会同时记录 `final_true_residual` 和
-`residual_acceptance`。
+`residual_acceptance`。报告中的 `atol_relaxed_by_dtype_floor` 为真表示
+实际残差高于请求 `atol`、但被 dtype floor 接受——它把“按 atol 收敛”与
+“仅靠浮点噪声下限通过”区分开，自动化判据不应只看 `status`。
 
 生产入口只发布 `PASS` 解。`WARN` 不会发布正式解。直接示例可能对 `WARN` 或
 `SKIP` 返回 0，因此自动化必须同时检查 JSON `status`，不能只看进程退出码。

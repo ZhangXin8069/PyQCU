@@ -62,6 +62,12 @@ inline constexpr int kMgModeWCycle = 16;
 inline constexpr int kMgModeFCycle = 32;
 inline constexpr int kMgModeKCycle = 64;
 inline constexpr int kMgModeBicgstabL = 128;
+// CUDA packs the post-smoothing count into bits 16..23 of the outer-mode word
+// as value+1 (0 = unset), so the params[58] ABI stays unchanged.  KUPL mirrors
+// that encoding for G15; the count drives the MR post-smoothing in
+// apply_mg_preconditioner().
+inline constexpr int kMgModeMuPostShift = 16;
+inline constexpr int kMgModeMuPostMask = 0xFF;
 inline constexpr int kSetPtrsCoarseBase = 30;
 inline constexpr int kSetPtrsStrictCoarseBase = 60;
 inline constexpr int kSetPtrsStrictStride = 4;

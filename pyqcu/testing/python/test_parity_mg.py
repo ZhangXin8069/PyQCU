@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Contract tests for the Torch parity (Schur) two-level Legacy hierarchy.
+
+The hierarchy is built on the compact odd field ``[12, Lx, Ly, Lz, Lt//2]``
+with a Schur-based null vector and a lazy ``R S P`` coarse operator.  The
+solve still returns the full field (the even block is recovered with
+``give_x_e``), so the acceptance gate is the true residual of the **full**
+operator, plus agreement with the full-field hierarchy and a warm start.
+"""
+from __future__ import annotations
+
+import math
+
+import torch
+
+from pyqcu import lattice
+from pyqcu.torch import dslash, smear
+from pyqcu.torch.solver import LegacyMultigrid
+
+LAT = (4, 4, 4, 8)
+MASS = 0.05
+CSW = 1.160920226
+KAPPA = 1.0 / (2.0 * MASS + 8.0)
+PHASE = (1, 1, 1, -1)
+
+
+def _build(support_parity: bool):
+    torch.manual_seed(21)
+    U = torch.zeros([3, 3, 4, *LAT], dtype=torch.complex128)
+    lattice.generate_gauge_field(U, sigma=0.12, seed=21, verbose=False)
+    U = smear.stout_smear(U, nstep=1, rho=0.125, support_parallel=False,
+                          dir_ignore=4)
+    clover = dslash.make_clover(U, kappa=torch.Tensor([KAPPA]), csw=CSW)
+    operator = dslash.operator(
+        U=U, clover_term=clover, kappa=torch.Tensor([KAPPA]),
+        u_0=torch.Tensor([1.0]), support_parity=False,
+        boundary_phase=PHASE, verbose=False)
+    mg = LegacyMultigrid(
+        dtype_list=[torch.complex128, torch.complex128],
+        device_list=[torch.device("cpu"), torch.device("cpu")],
+        U=U, clover_term=clover, kappa=torch.Tensor([KAPPA]),
+        min_size=2, max_level=2, mg_grid_size=(2, 2, 2, 2),
+        dof_list=[12, 4], tol=1e-6, max_iter=2000,
+        support_parity=support_parity, verbose=False,
+        process_grid=(1, 1, 1, 1), boundary_phase=PHASE)
+    mg.init()
+    return mg, operator
+
+
+def _rel_residual(operator, x, b):
+    difference = operator.matvec(x) - b
+    return math.sqrt(float((difference.real ** 2
+                            + difference.imag ** 2).sum())) / max(
+        math.sqrt(float((b.real ** 2 + b.imag ** 2).sum())), 1e-300)
+
+
+def test_parity_two_level_solve_matches_the_full_operator():
+    parity, operator = _build(support_parity=True)
+    full, _ = _build(support_parity=False)
+    generator = torch.Generator().manual_seed(5)
+    b = torch.randn([4, 3, *LAT], dtype=torch.complex128, generator=generator)
+
+    x_parity = parity.solve(b)
+    assert tuple(x_parity.shape) == tuple(b.shape)
+    assert bool(torch.isfinite(x_parity).all())
+    parity_residual = _rel_residual(operator, x_parity, b)
+    assert parity_residual <= 1e-5, parity_residual
+
+    x_full = full.solve(b)
+    full_residual = _rel_residual(operator, x_full, b)
+    assert full_residual <= 1e-5, full_residual
+    difference = x_parity - x_full
+    relative = math.sqrt(float((difference.real ** 2
+                                + difference.imag ** 2).sum())) / max(
+        math.sqrt(float((x_full.real ** 2 + x_full.imag ** 2).sum())), 1e-300)
+    assert relative <= 1e-3, relative
+
+    # Warm start: the full-field x0 must be split to the odd block internally.
+    x_warm = parity.solve(b, x0=x_parity)
+    warm_residual = _rel_residual(operator, x_warm, b)
+    assert warm_residual <= max(parity_residual * 10.0, 1e-6)
+
+    parity.end()
+    full.end()
+
+
+if __name__ == "__main__":
+    test_parity_two_level_solve_matches_the_full_operator()
+    print("PARITY_MG_CONTRACTS PASS")

@@ -392,12 +392,18 @@ torch 参考，并在 `_common_observations` 记录 `boundary_phase`。四档实
 
 ## 8. 与 Laplacian 的区别
 
-3D Laplacian 的原生 kernel（`applyLaplacianQcu`）**是纯周期的**，没有 hop sign 通道：
-`move_forward` / `move_backward` 只做取模。
+3D Laplacian 的原生 kernel：**CUDA 仍是纯周期的**（`move_forward` /
+`move_backward` 只做取模）；**KUPL 自 2026-12-08 起读取与 dslash 相同的
+四方向相位（G22）**：
 
-`pyqcu/torch/tools/_laplacian.py` 的 `boundary_phase` 参数只在 `reference` 后端
-（纯 PyTorch 实现）生效，用于在 Python 侧做反周期对照实验；
-`backend="cuda"` / `"kupl"` 走原生 kernel，不接受非周期相位。
+- 本地 wrap 在 global last/first 站点乘 `phase_sign(dim)`；
+- 多 rank 的 deferred halo 只有拥有全局边界的 rank 乘符号，其余 rank 的
+  跨 rank 邻居因子为 1；
+- 相位来源与 dslash 相同：`set_ptrs[100]` 优先、`KUPL_BOUNDARY_PHASE` 回退。
+
+`pyqcu/torch/tools/_laplacian.py` 的 `boundary_phase` 参考与 KUPL 现在**逐位
+一致**（`pyqcu/testing/python/test_kupl_laplacian_phase.py`：周期、x/y/z
+反周期、全反周期 5 组，max relative error 0.0）；CUDA 仍不接受非周期相位。
 
 ---
 

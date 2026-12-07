@@ -1704,7 +1704,8 @@ def run_solve_bistabcg(lattice: Any = None, lattice_grid: Any = None,
     if result is None:
         raise RuntimeError("native CUDA solve returned no result")
     clover_full, _, matvec = _full_clover_operator(
-        probe, inputs, runtime.kappa, opts.csw)
+        probe, inputs, runtime.kappa, opts.csw,
+        boundary_phase=boundary_phase_from_env())
     full_source = tools.poooxyzt2oooxyzt(inputs.source)
     full_solution = tools.poooxyzt2oooxyzt(result.x)
     true_residual = relative_residual(matvec, full_solution, full_source)

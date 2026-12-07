@@ -301,8 +301,17 @@ def _report_mapping(report: Any) -> Mapping[str, Any]:
 
 
 def _report_cases(report: Mapping[str, Any]) -> Sequence[Any]:
-    """Return ``report["cases"]`` as a sequence (empty when absent)."""
+    """Return the report's case records.
+
+    Full-mode documents carry their executed cases under ``rows.items``, not
+    ``cases``; without this projection ``--junit/--markdown`` rendered an
+    empty suite (``tests="0"``) while rows had actually run.
+    """
     cases = report.get("cases")
+    if cases is None:
+        rows = report.get("rows")
+        if isinstance(rows, Mapping):
+            cases = rows.get("items")
     if cases is None:
         return ()
     if isinstance(cases, (str, bytes, bytearray, Mapping)):

@@ -15,18 +15,22 @@ import numpy as np
 
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
-                          convergence_status, cuda_memory_snapshot,
+                          acceptance_relaxed, convergence_status,
+                          cuda_memory_snapshot,
                           estimated_clover_gflops, csw_matches, lime_metadata,
                           read_h5_metadata, resolve_csw, resolve_path, write_h5,
                           write_json)
-    from .qcu_bistabcg import prepare_case, qcu_available, true_residual
+    from .qcu_bistabcg import (prepare_case, qcu_available,
+                               qcu_unavailable_reason, true_residual)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
-                         convergence_status, cuda_memory_snapshot,
+                         acceptance_relaxed, convergence_status,
+                         cuda_memory_snapshot,
                          estimated_clover_gflops, csw_matches, lime_metadata,
                          read_h5_metadata, resolve_csw, resolve_path, write_h5,
                          write_json)
-    from qcu_bistabcg import prepare_case, qcu_available, true_residual
+    from qcu_bistabcg import (prepare_case, qcu_available,
+                              qcu_unavailable_reason, true_residual)
 
 if str(Path(__file__).resolve().parents[3]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -425,6 +429,20 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_qcu_multigrid.json")
     args = parser.parse_args(argv)
+    # This is a single-process driver: its "independent" true residual is a
+    # local torch norm (no MPI Allreduce) and all ranks write the same report
+    # and output paths.  Multi-rank runs must go through mpi.worker, which has
+    # the distributed residual and rank-aware outputs.
+    try:
+        from mpi4py import MPI as _MPI
+
+        if _MPI.Is_initialized() and _MPI.COMM_WORLD.Get_size() > 1:
+            parser.error(
+                "qcu_multigrid.py is a single-process driver (local true "
+                "residual, fixed output paths); use "
+                "python -m pyqcu.testing.simple.mpi.worker for MPI runs")
+    except ImportError:
+        pass
     from pyqcu import tools as _phase_tools
     args.boundary_phase = _phase_tools.normalize_boundary_phase(
         args.boundary_phase if args.boundary_phase is not None
@@ -690,6 +708,9 @@ def main(argv=None) -> int:
         "gflops_estimate_note": "lower bound; coarse-grid applications are excluded",
         "memory": memory,
         "residual_acceptance": residual_acceptance,
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            residual, args.atol,
+            dtype=np.complex64 if args.dtype == "c64" else np.complex128),
         "converged": converged,
         "status": status,
     }

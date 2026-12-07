@@ -174,6 +174,16 @@ void check_mode_bits() {
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr |
                                    kupl::qcu::kMgModeMrSmoother) == 0,
         "mode 10 (CA-GCR + MR) is accepted");
+  // CUDA packs the post-smoothing count into bits 16..23 as value+1.
+  check(mg_kupl_rejected_mode_bits(
+            kupl::qcu::kMgModeFgmres |
+            (2 << kupl::qcu::kMgModeMuPostShift)) == 0,
+        "FGMRES + packed mu_post=2 (mu_post=1) is accepted");
+  check(mg_kupl_rejected_mode_bits(
+            (254 + 1) << kupl::qcu::kMgModeMuPostShift) == 0,
+        "packed mu_post=255 (the field maximum) is accepted");
+  check(mg_kupl_rejected_mode_bits(1 << 24) != 0,
+        "a bit above the mu_post field must still be refused");
   // FGMRES and CA-GCR are two different outer solvers; a word that asks for both
   // is a contradiction, exactly as CUDA's parse_params() treats it.
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |

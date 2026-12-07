@@ -30,12 +30,14 @@ import numpy as np
 
 try:
     from ._common import (DEFAULT_CSW, DEFAULT_LIME, DEFAULT_MASS,
-                          lime_metadata, qdp_gauge_to_qcu, read_h5_metadata,
-                          read_qdp_gauge, resolve_path, write_h5, write_json)
+                          lime_checksum, lime_metadata, qdp_gauge_to_qcu,
+                          read_h5_metadata, read_qdp_gauge, resolve_path,
+                          write_h5, write_json)
 except ImportError:
     from _common import (DEFAULT_CSW, DEFAULT_LIME, DEFAULT_MASS,
-                         lime_metadata, qdp_gauge_to_qcu, read_h5_metadata,
-                         read_qdp_gauge, resolve_path, write_h5, write_json)
+                         lime_checksum, lime_metadata, qdp_gauge_to_qcu,
+                         read_h5_metadata, read_qdp_gauge, resolve_path,
+                         write_h5, write_json)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -48,6 +50,46 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _lime_fingerprint(lime: Path) -> dict[str, int]:
+    """Content identity of the source LIME file (checksum, else sha256)."""
+    identity = lime_checksum(lime)
+    if identity is not None:
+        return {
+            "lime_suma": int(identity["suma"]),
+            "lime_sumb": int(identity["sumb"]),
+            "lime_size": int(identity["size"]),
+        }
+    return {"lime_sha256": _sha256(lime), "lime_size": int(lime.stat().st_size)}
+
+
+def _check_lime_identity(path: Path, existing: dict, lime: Path) -> None:
+    """Refuse to reuse a gauge cache whose source LIME cannot be proven equal."""
+    stored = {key: existing.get(key)
+              for key in ("lime_suma", "lime_sumb", "lime_sha256",
+                          "lime_size", "lime_path")}
+    has_digest = (
+        (stored.get("lime_suma") is not None and
+         stored.get("lime_sumb") is not None) or
+        stored.get("lime_sha256") is not None)
+    if not has_digest:
+        raise ValueError(
+            f"{path} has no recorded LIME content digest (cache predates the "
+            "fingerprint field); remove it or choose another --out-dir")
+    if stored.get("lime_path") is not None and \
+            str(stored["lime_path"]) != str(lime):
+        raise ValueError(
+            f"{path} was built from {stored['lime_path']}, requested {lime}; "
+            "remove it or choose another --out-dir")
+    identity = _lime_fingerprint(lime)
+    for key, value in identity.items():
+        recorded = stored.get(key)
+        if recorded is not None and int(recorded) != int(value):
+            raise ValueError(
+                f"{path} was built from a different LIME content "
+                f"({key} {recorded} != {value}); remove it or choose "
+                "another --out-dir")
+
+
 def prepare_gauge(lime: Path, lat, out_dir: Path, mass: float,
                   csw: float) -> Path:
     """Write the requested (sub-)volume as a QCU HDF5 gauge."""
@@ -58,7 +100,7 @@ def prepare_gauge(lime: Path, lat, out_dir: Path, mass: float,
         raise ValueError(f"requested lattice {target} exceeds LIME {full}")
     path = out_dir / f"gauge_{'x'.join(map(str, target))}_c64.h5"
     if path.is_file():
-        # Never silently reuse a cache written for another mass/Csw/shape.
+        # Never silently reuse a cache written for another mass/Csw/shape/LIME.
         existing = read_h5_metadata(path)
         if (tuple(int(v) for v in existing.get("lattice", ())) != target or
                 abs(float(existing.get("mass", mass)) - float(mass)) > 1e-12 or
@@ -67,12 +109,14 @@ def prepare_gauge(lime: Path, lat, out_dir: Path, mass: float,
                 f"{path} exists but does not match lattice={target}, "
                 f"mass={mass}, csw={csw}; remove it or choose another "
                 "--out-dir")
+        _check_lime_identity(path, existing, lime)
         return path
     gauge = read_qdp_gauge(lime)
     gauge = gauge[:, :target[3], :target[2], :target[1], :target[0]]
     is_full = target == full
     write_h5(path, qdp_gauge_to_qcu(gauge), metadata={
         "mass": mass, "csw": csw, "lattice": list(target),
+        "lime_path": str(lime), **_lime_fingerprint(lime),
         "provenance": (
             f"full reference lattice from {lime.name} at fixed mass and Csw"
             if is_full else

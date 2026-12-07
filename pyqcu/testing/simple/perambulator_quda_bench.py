@@ -215,8 +215,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         perambulator, payload = run(args, lattice, report)
         report.update(payload)
-        report["status"] = "PASS"
-        if perambulator is not None and args.save_perambulator is not None:
+        # PASS-only publish: every RHS must converge (solver iteration budget
+        # and independent true residual against the shared acceptance).
+        rhs = report.get("rhs_convergence") or {}
+        all_converged = bool(rhs.get("all_converged"))
+        report["all_converged"] = all_converged
+        if all_converged:
+            report["status"] = "PASS"
+        else:
+            report["status"] = "FAILED"
+            report["error"] = (
+                "not all perambulator RHS converged: "
+                f"{len(rhs.get('unconverged_records', []))} of "
+                f"{len(report.get('records', []))} record(s) exceed "
+                f"acceptance={report.get('residual_acceptance')}")
+            exit_code = 3
+        if (all_converged and perambulator is not None
+                and args.save_perambulator is not None):
             args.save_perambulator.parent.mkdir(parents=True, exist_ok=True)
             np.save(args.save_perambulator, perambulator)
             report["perambulator_path"] = str(args.save_perambulator)
@@ -257,6 +272,10 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     case = load_case()
     bench = load_benchmark()
     lime_module = load_lime()
+    acceptance = case._load_simple_helper("_common").solver_acceptance(
+        float(args.tol),
+        dtype=np.dtype(np.complex64 if args.dtype == "c64"
+                       else np.complex128))
 
     # The random gauge must be generated **before** any PyQUDA/torch.cuda
     # initialisation: on this stack the seeded RNG produces a different field
@@ -401,8 +420,11 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             # for these full four-spinor (S-rotated) sources (slot-0 mismatch
             # 2.5e-1, job 74852669); the single-solve path is the verified one.
             solution = core.MultiLatticeFermion(info, ns)
+            slot_iterations: list[int] = []
             for spin in range(ns):
                 solution[spin] = dirac.invert(v[spin])
+                slot_iterations.append(
+                    int(getattr(dirac.invert_param, "iter", 0) or 0))
             torch.cuda.synchronize()
             invert_seconds = time.perf_counter() - start
 
@@ -414,12 +436,18 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             check = dirac.matMultiSrc(check_input)
             # ``sum()`` over per-slot Python floats is a float: use math.sqrt.
             # ``torch.sqrt(float)`` raises `TypeError: sqrt(): argument 'input'
-            # (position 1) must be Tensor, not float` (job 74783702).
-            b_norm = math.sqrt(sum(
-                float(torch.sum(torch.abs(v[i].data) ** 2)) for i in range(ns)))
-            r_norm = math.sqrt(sum(
-                float(torch.sum(torch.abs(v[i].data - check[i].data) ** 2))
-                for i in range(ns)))
+            # (position 1) must be Tensor, not float` (job 74783702).  The
+            # squared norms are rank-local sums, so reduce them before the
+            # square root or the "independent" residual is only a slab norm.
+            b2 = sum(float(torch.sum(torch.abs(v[i].data) ** 2))
+                     for i in range(ns))
+            r2 = sum(float(torch.sum(torch.abs(v[i].data - check[i].data) ** 2))
+                     for i in range(ns))
+            if ranks > 1:
+                b2 = float(comm.allreduce(b2, op=MPI.SUM))
+                r2 = float(comm.allreduce(r2, op=MPI.SUM))
+            b_norm = math.sqrt(b2)
+            r_norm = math.sqrt(r2)
 
             # The RHS was already rotated into the QUDA basis, so each
             # solution[slot] is the physical p-source e_slot's solution in the
@@ -431,12 +459,19 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 block = np.asarray(data[:, local_t].cpu().numpy())
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
                     np.einsum("im,...mn->...in", spin_basis.conj().T, block)
+            residual = (r_norm / b_norm) if b_norm else 0.0
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
-                "residual": (r_norm / b_norm) if b_norm else 0.0,
+                "residual": residual,
                 "invert_seconds": invert_seconds,
-                "iterations": int(getattr(param, "iter", 0) or 0),
+                # Four independent single-slot solves per eigenvector; report
+                # the sum rather than the last slot's count.
+                "iterations": int(sum(slot_iterations)),
+                "iterations_per_slot": slot_iterations,
+                "converged": bool(
+                    math.isfinite(residual) and residual <= acceptance
+                    and max(slot_iterations, default=0) < int(args.max_iter)),
                 "gflops": float(getattr(param, "gflops", 0.0) or 0.0),
                 "quda_seconds": float(getattr(param, "secs", 0.0) or 0.0),
                 "mode": "per-spin invert",
@@ -454,6 +489,17 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     if args.gauge == "random" and scratch.exists():
         scratch.unlink()
 
+    # Convergence is global (see perambulator_case.run_quda).
+    local_unconverged = [r for r in records if not r.get("converged")]
+    local_ok = int(not local_unconverged)
+    total_records = len(records)
+    unconverged_count = len(local_unconverged)
+    if ranks > 1:
+        local_ok = int(comm.allreduce(local_ok, op=MPI.MIN))
+        total_records = int(comm.allreduce(len(records), op=MPI.SUM))
+        unconverged_count = int(comm.allreduce(len(local_unconverged),
+                                               op=MPI.SUM))
+    all_converged_global = bool(total_records) and bool(local_ok)
     payload = {
         "mpi_rank": rank,
         "mpi_size": ranks,
@@ -469,11 +515,27 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         "max_residual": max((r["residual"] for r in records), default=None),
         "mean_residual": (float(np.mean([r["residual"] for r in records]))
                           if records else None),
+        "residual_acceptance": acceptance,
+        "rhs_convergence": {
+            "all_converged": all_converged_global,
+            "records_total": int(total_records),
+            "unconverged_count": int(unconverged_count),
+            "unconverged_records": [
+                {"t_source": r["t_source"], "eigen": r["eigen"],
+                 "iterations": r["iterations"],
+                 "iterations_per_slot": r.get("iterations_per_slot"),
+                 "relative_true_residual": r["residual"]}
+                for r in local_unconverged],
+        },
         "iterations_total": sum(r["iterations"] for r in records),
         "invert_seconds_total": sum(r["invert_seconds"] for r in records),
         "perambulator_shape": list(perambulator.shape),
         "quda_api": api,
-        "mr_rhs_mode": "per-spin invert" if args.per_spin else "invertMultiSrc",
+        # Both code paths use four independent single-slot solves (the broken
+        # ``invertMultiSrc`` path was removed); ``--per-spin`` is accepted for
+        # CLI compatibility but no longer changes the method.
+        "mr_rhs_mode": "per-spin invert",
+        "per_spin_flag": bool(args.per_spin),
         "builders_reused": [
             "benchmark_quda_lime_mpi._configure_cuda_device",
             "benchmark_quda_lime_mpi._load_pyquda_modules",

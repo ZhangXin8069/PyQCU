@@ -1,6 +1,9 @@
 """Torch/CANN solver implementations."""
 
 from ._bistabcg import bistabcg as bistabcg
+from ._two_stage import solve_two_stage as solve_two_stage
+from ._mixed_mg import LegacyCyclePreconditioner as LegacyCyclePreconditioner
+from ._mixed_mg import MixedPrecisionVCycle as MixedPrecisionVCycle
 from ._bistabcg import bistabcg_history as bistabcg_history
 from ._block_krylov import block_bicgstab as block_bicgstab
 from ._ca_gcr import ca_gcr as ca_gcr
@@ -57,6 +60,9 @@ __all__ = [
     "TorchBiCGStabDriver",
     "TorchCGDriver",
     "bistabcg",
+    "solve_two_stage",
+    "LegacyCyclePreconditioner",
+    "MixedPrecisionVCycle",
     "bistabcg_history",
     "block_bicgstab",
     "ca_gcr",

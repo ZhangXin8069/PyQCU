@@ -19,14 +19,16 @@ import numpy as np
 
 try:
     from ._common import (DEFAULT_ATOL, DEFAULT_MASS,
-                          DATA_DIR, configure_quda_runtime, convergence_status,
+                          DATA_DIR, acceptance_relaxed, configure_quda_runtime,
+                          convergence_status,
                           cuda_memory_snapshot, lime_metadata, qcu_gauge_to_qdp,
                           qcu_fermion_to_qdp, qdp_fermion_to_qcu, read_h5,
                           read_h5_metadata, read_qdp_gauge, resolve_csw,
                           resolve_path, write_h5, write_json)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_MASS,
-                         configure_quda_runtime, convergence_status,
+                         acceptance_relaxed, configure_quda_runtime,
+                         convergence_status,
                          cuda_memory_snapshot, lime_metadata, qcu_gauge_to_qdp,
                          qcu_fermion_to_qdp, qdp_fermion_to_qcu, read_h5,
                          read_h5_metadata, read_qdp_gauge, resolve_csw,
@@ -218,6 +220,10 @@ def _solve_case_old(args, multigrid=None, nvec=None):
             anti_periodic_t=False, multigrid=old_multigrid)
     dirac.invert_param.mass_normalization = (
         QudaMassNormalization.QUDA_KAPPA_NORMALIZATION)
+    # true_res is only populated when compute_true_res is on; the gate reads
+    # it, so a build that cannot set it must fail here instead of passing a
+    # diverged solve with true_res=0.
+    dirac.invert_param.compute_true_res = 1
     try:
         dirac.invert_param.use_init_guess = 0
     except Exception:
@@ -521,6 +527,10 @@ def main(argv=None) -> int:
         "lattice": list(args.lat), "csw": csw,
         "solution_shape": list(solution.shape),
         "residual_acceptance": residual_acceptance,
+        "atol_relaxed_by_dtype_floor": acceptance_relaxed(
+            float(metrics.get("true_residual", math.nan)), args.tol,
+            dtype=np.complex64 if getattr(args, "dtype", "c128") == "c64"
+            else np.complex128),
         "converged": converged, "status": status, **metrics,
     }
     report_path = resolve_path(args.report, DATA_DIR / args.report)

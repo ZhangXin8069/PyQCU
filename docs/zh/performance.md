@@ -107,7 +107,7 @@ KUPL 单 rank 驱动持有四份 Clover 张量，常驻工作集约 52 MB；独�
 KUPL 原生化路径由源码仓库测试
 `pyqcu/testing/kupl/test_kupl_python.py` 覆盖：
 
-* 40 个导出符号与 C ABI 签名；
+* 41 个导出符号与 C ABI 签名；
 * Wilson dslash 对 Torch 参考，`rtol=2e-4`、`atol=2e-5`；
 * Clover dslash `rtol=5e-4`、`atol=5e-5`；
 * Clover BiStabCG 的独立全残差低于 `2.0e-4`；

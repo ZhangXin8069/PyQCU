@@ -126,6 +126,16 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
 
     gauge_full, metadata, gauge_format = read_gauge(source_input, lattice, dtype)
     mass, csw = mass_and_csw(metadata, args.mass, args.csw)
+    # The reuse key must include the requested RHS identity: a second run in
+    # the same work dir with a different --source (or generated vs file) used
+    # to reuse the first run's source_global_*.h5 silently.
+    if args.source:
+        source_candidate = resolve_path(
+            args.source, Path(args.source).expanduser())
+        source_key = (f"{source_candidate}:{file_sha256(source_candidate)}"
+                      if source_candidate.is_file() else str(source_candidate))
+    else:
+        source_key = f"generated:seed={int(args.seed)}"
     work_dir = (
         resolve_path(args.work_dir, Path(args.work_dir).expanduser())
         if args.work_dir else
@@ -143,6 +153,7 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
             "csw": csw,
             "seed": int(args.seed),
             "dtype": args.dtype,
+            "source_key": source_key,
         }
         if all(existing.get(key) == value for key, value in expected.items()):
             gauge_record = existing.get("gauge", {})
@@ -210,6 +221,7 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         "csw": csw,
         "seed": int(args.seed),
         "dtype": args.dtype,
+        "source_key": source_key,
         "gauge": {
             "path": str(gauge_path),
             "sha256": file_sha256(gauge_path),

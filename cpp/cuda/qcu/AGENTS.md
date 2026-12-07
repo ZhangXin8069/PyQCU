@@ -334,3 +334,29 @@ strict tier1、直接 c64/c128 Clover 8 项与 ABI 全绿。multi-rank 五流路
 null-space 段 `26.524 -> 26.677 s` 在噪声内，33-tensor stencil 仍占绝对主导。
 因此只能报告 BiCG 主循环的 2.85% 收益，不能声称 null-vector 构建已显著提速；
 冷构建下降也不能归因于单一 kernel。
+
+## 2026-12-07 GCR-GATE 自适应预条件门控与 `PYQCU_MG_GATE`
+
+`run_gcr`（FGMRES(10) 外层，`applyCloverMultigridQcu` 的默认路径）内置一个
+自适应门控：把外层残差按窗口 W=6 取几何平均因子，连续两个窗口因子 ≥0.9
+即**永久停用** MG 预条件子，退化为无预条件 FGMRES。`verbose=1` 时打印
+`PYQCU::SOLVER::MULTIGRID:: GCR-GATE: preconditioner disabled (...)`；
+worker 会把该消息计数写入报告（`preconditioner_gate_events/disabled`）。
+
+- L32 c128 4 rank 实测：mu15/20/25 的 V-cycle 每 cycle 只降 8–9%，门控触发
+  后退化为无预条件 FGMRES 约 50 s；**强制全程预条件反而更慢**（mu4、
+  `PYQCU_MG_GATE=0`：1217 次 / 90 s）。门控是对弱 V-cycle 的正确保护，
+  不要为了“用上 MG”而关闭。
+- `PYQCU_MG_GATE=0`（新增，默认 1）只用于消融/诊断；生产保持默认。
+- 门控标的 `s_next_abs` 是 FGMRES 的残差估计；它不改变收敛判据（仍是
+  `rn² < atol²‖b__o‖²`），只在预条件失效时省掉 V-cycle 成本。
+
+## C API 符号计数（2026-12-08 审计）
+
+- 公开 C API：`python/pyqcu.h`、`pyqcu/cuda/qcu/qcu.pxd`、KUPL 源码三处
+  的 `*Qcu` 唯一符号均为 **41**（37 个 apply + `getCloverBistabCgIterations`
+  + 2 个 test + 1 个 verify）。
+- `libqcu.so` 实际导出 **42**：`testMultigridStrictGlobalReductionQcu`
+  （`src/apply_multigrid_strict.cu:4897`）是 strict MPI 预检测试用 ctypes
+  直接调用的**测试钩子**，故意不进入公开头文件；ABI 门只要求下界与包含
+  关系，因此它不算漂移。新增公开入口仍必须三处同步。

@@ -2,6 +2,31 @@ import torch
 from pyqcu import lattice, tools
 import pyqcu.cann as _torch
 from typing import Optional
+
+#: Device/dtype-resident gamma tensors reused across matvecs.  Every
+#: ``give_wilson*`` call previously rebuilt ``lattice.I`` and the four gamma
+#: matrices with ``.to(device).type(dtype)`` -- on GPU that is a handful of
+#: host->device copies *per matvec*, pure overhead inside solver loops.  The
+#: tensors are immutable; the dict is only appended to, so concurrent callers
+#: race at worst into a duplicate construction.
+_GAMMA_TENSORS: dict[tuple[str, str], tuple] = {}
+
+
+def _gamma_tensors(device, dtype):
+    key = (str(device), str(dtype))
+    cached = _GAMMA_TENSORS.get(key)
+    if cached is not None:
+        return cached
+    identity = lattice.I.to(device).type(dtype)
+    # ``give_wilson`` indexes ward_keys while the eo/oe variants index
+    # ward_p_keys (which adds ``t_p``); build the union once so both find
+    # their entries in the shared cache.
+    keys = sorted(set(lattice.ward_keys) | set(lattice.ward_p_keys))
+    gamma_dev = {wk: lattice.gamma[lattice.wards[wk]].to(device).type(dtype)
+                 for wk in keys}
+    value = (identity, gamma_dev)
+    _GAMMA_TENSORS[key] = value
+    return value
 force_use_npu = False
 # tools_Eexyzt_exyzt2Exyzt = True
 tools_Eexyzt_exyzt2Exyzt = False
@@ -118,9 +143,7 @@ def give_wilson(src: torch.Tensor,
     # Precompute I, gamma, I±gamma on target device/dtype once
     _device = src.device
     _dtype = src.dtype
-    I = lattice.I.to(_device).type(_dtype)
-    gamma_dev = {wk: lattice.gamma[lattice.wards[wk]].to(_device).type(_dtype)
-                 for wk in lattice.ward_keys}
+    I, gamma_dev = _gamma_tensors(_device, _dtype)
     I_minus_gamma = {wk: I - gamma_dev[wk] for wk in lattice.ward_keys}
     I_plus_gamma = {wk: I + gamma_dev[wk] for wk in lattice.ward_keys}
     # Apply Wilson-Dirac operator for each direction
@@ -221,9 +244,7 @@ def give_wilson_eo(
     # Precompute I, gamma, I±gamma on target device/dtype once
     _device = src_o.device
     _dtype = src_o.dtype
-    I = lattice.I.to(_device).type(_dtype)
-    gamma_dev = {wk: lattice.gamma[lattice.wards[wk]].to(_device).type(_dtype)
-                 for wk in lattice.ward_p_keys}
+    I, gamma_dev = _gamma_tensors(_device, _dtype)
     I_minus_gamma = {wk: I - gamma_dev[wk] for wk in lattice.ward_p_keys}
     I_plus_gamma = {wk: I + gamma_dev[wk] for wk in lattice.ward_p_keys}
     # Precompute eo masks for t_p direction
@@ -309,9 +330,7 @@ def give_wilson_oe(
     # Precompute I, gamma, I±gamma on target device/dtype once
     _device = src_e.device
     _dtype = src_e.dtype
-    I = lattice.I.to(_device).type(_dtype)
-    gamma_dev = {wk: lattice.gamma[lattice.wards[wk]].to(_device).type(_dtype)
-                 for wk in lattice.ward_p_keys}
+    I, gamma_dev = _gamma_tensors(_device, _dtype)
     I_minus_gamma = {wk: I - gamma_dev[wk] for wk in lattice.ward_p_keys}
     I_plus_gamma = {wk: I + gamma_dev[wk] for wk in lattice.ward_p_keys}
     # Precompute eo masks for t_p direction

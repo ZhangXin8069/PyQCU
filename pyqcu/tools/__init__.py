@@ -125,7 +125,18 @@ _TORCH_EXPORTS = {
 }
 
 
+_TUNE_EXPORTS = frozenset({
+    "TuneKey", "TuneCache", "TuneResult", "budget_seconds",
+    "default_cache_path", "search", "tuning_enabled",
+})
+
+
 def __getattr__(name):
+    if name in _TUNE_EXPORTS:
+        # Lazy so ``python -m pyqcu.tools.tune`` does not execute the module
+        # twice (the package would otherwise import it before runpy does,
+        # which emits a RuntimeWarning and is not supported).
+        return getattr(import_module(".tune", __name__), name)
     module_name = name if name in _TORCH_MODULES else _TORCH_EXPORTS.get(name)
     if module_name is None:
         raise AttributeError(f"module 'pyqcu.tools' has no attribute {name!r}")
@@ -235,4 +246,11 @@ __all__ = [
     "vram_model_warm",
     "warp_size",
     "whole_xyzt2local_xyzt",
+    "TuneCache",
+    "TuneKey",
+    "TuneResult",
+    "budget_seconds",
+    "default_cache_path",
+    "search",
+    "tuning_enabled",
 ]

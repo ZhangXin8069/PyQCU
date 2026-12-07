@@ -558,6 +558,41 @@ def _cuda_local_rank(comm: Any) -> int:
         shared.Free()
 
 
+def _smear_local_gauge(
+    gauge: np.ndarray,
+    args: argparse.Namespace,
+    grid: tuple[int, int, int, int],
+    comm: Any,
+    dtype: np.dtype,
+) -> np.ndarray:
+    """Stout-smear the rank-local QCU gauge with the same recipe as the solver.
+
+    The cache's null vectors and its stencil assets must be built from the
+    *same* operator.  The stencil path smears each periodic patch serially;
+    this distributed path is bit-identical to it (verified rank by rank), so
+    both stages see one smeared field instead of one smeared and one bare.
+    """
+    if int(getattr(args, "stout_nstep", 0)) <= 0:
+        return gauge
+    import torch
+
+    from pyqcu.torch.smear import stout_smear
+
+    if int(comm.Get_size()) > 1:
+        os.environ["PYQCU_PROCESS_GRID"] = ",".join(
+            str(int(value)) for value in grid)
+    torch_dtype = (torch.complex64 if dtype == np.dtype(np.complex64)
+                   else torch.complex128)
+    tensor = torch.from_numpy(np.ascontiguousarray(gauge)).to(torch_dtype)
+    tensor = stout_smear(
+        tensor, nstep=int(args.stout_nstep), rho=float(args.stout_rho),
+        support_parallel=(int(comm.Get_size()) > 1),
+        dir_ignore=int(args.stout_dir_ignore))
+    result = np.ascontiguousarray(tensor.detach().cpu().numpy(), dtype=dtype)
+    del tensor
+    return result
+
+
 def _build_cuda_null_vectors(
     gauge: np.ndarray,
     local_lattice: tuple[int, int, int, int],
@@ -903,10 +938,12 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             }
         elif args.build_device == "cuda":
             local_lonv, null_timings = _build_cuda_null_vectors(
-                local_gauge, local, grid, comm, args, dtype)
+                _smear_local_gauge(local_gauge, args, grid, comm, dtype),
+                local, grid, comm, args, dtype)
         else:
             local_lonv, null_timings = _build_kupl_null_vectors(
-                local_gauge, local, grid, comm, args, dtype)
+                _smear_local_gauge(local_gauge, args, grid, comm, dtype),
+                local, grid, comm, args, dtype)
         setup_seconds = time.perf_counter() - stage
 
         shapes = legacy_mg_cache_shapes(lattice, args.mg_grid, args.dof[:2])

@@ -195,21 +195,64 @@ class hopping:
             dest += self.matvec_minus(ward=ward, src=src)
         return dest
 
+    #: MPI tag offset for the batched halo, so a batched exchange cannot be
+    #: mistaken for a single-source one (which tags by the destination rank).
+    _BATCH_HALO_TAG_OFFSET = 1000
+
+    def _batch_halo(self, src: torch.Tensor, ward: int, plus: bool):
+        """Exchange one batched halo face; ``None`` on a non-partitioned axis.
+
+        ``src`` is ``[B,E,X,Y,Z,T]``.  The single-source ``matvec_plus`` /
+        ``matvec_minus`` send one face and receive one face; this does the same
+        with the leading batch axis included in the message, so one Sendrecv
+        moves all B fields instead of B Sendrecv pairs.
+        """
+        if int(self.grid_size[ward]) == 1:
+            return None
+        index = [slice(None)] * src.ndim
+        index[ward - 4] = 0 if plus else -1
+        face = src[tuple(index)]
+        partner = (self.rank_minus_list[ward] if plus
+                   else self.rank_plus_list[ward])
+        source = (self.rank_plus_list[ward] if plus
+                  else self.rank_minus_list[ward])
+        sendtag = ((self.rank_minus_list[ward] if plus else self.rank)
+                   + self._BATCH_HALO_TAG_OFFSET)
+        recvtag = ((self.rank if plus else self.rank_minus_list[ward])
+                   + self._BATCH_HALO_TAG_OFFSET)
+        send = face.cpu().contiguous().numpy()
+        recv = np.zeros_like(send)
+        # Sendrecv is already blocking; the single-source path records that a
+        # Barrier here was redundant (OPT 2026-07-28).
+        self.comm.Sendrecv(sendbuf=send, dest=partner, sendtag=sendtag,
+                           recvbuf=recv, source=source, recvtag=recvtag)
+        return torch.from_numpy(recv).to(device=src.device)
+
+    def _batch_hop(self, ward: int, src: torch.Tensor, stencil: torch.Tensor,
+                   plus: bool) -> torch.Tensor:
+        dim = ward - 4
+        shifted = _torch.roll(src, shifts=-1 if plus else 1, dims=dim)
+        halo = self._batch_halo(src, ward, plus)
+        if halo is not None:
+            index = [slice(None)] * src.ndim
+            index[dim] = -1 if plus else 0
+            shifted[tuple(index)] = halo
+        return _torch.einsum(
+            "Eexyzt,bexyzt->bExyzt", stencil, shifted)
+
     def matvec_batch(self, src: torch.Tensor) -> torch.Tensor:
         """Apply the hopping term to independent ``[B,E,X,Y,Z,T]`` fields.
 
-        Galerkin probes are independent along ``B``.  On one MPI rank we can
-        therefore fuse them into the einsum batch dimension without changing
-        the periodic stencil.  The existing scalar path remains the correctness
-        fallback when any axis is partitioned because it already owns the halo
-        exchange protocol.
+        Galerkin probes are independent along ``B``.  The contraction fuses
+        them into the einsum batch dimension, and on a partitioned axis the
+        halo exchange moves the whole face block in **one** Sendrecv (the
+        message carries the leading batch axis), so the collective count is
+        independent of B.
         """
         if src.ndim != 6:
             raise ValueError(
                 "batch hopping source 应为 [B,E,X,Y,Z,T]，"
                 f"得到 {tuple(src.shape)}")
-        if any(int(size) != 1 for size in self.grid_size):
-            return _torch.stack([self.matvec(item) for item in src], dim=0)
 
         dtype = src.dtype
         device = src.device
@@ -221,19 +264,8 @@ class hopping:
         for ward in range(4):
             # Spacetime is always the final xyzt quartet, hence x..t map to
             # negative dimensions -4..-1 independently of the batch axis.
-            dim = ward - 4
-            shifted = _torch.roll(work, shifts=-1, dims=dim)
-            contribution = _torch.einsum(
-                "Eexyzt,bexyzt->bExyzt",
-                self.M_plus_list[ward], shifted)
-            dest += contribution
-            del shifted, contribution
-            shifted = _torch.roll(work, shifts=1, dims=dim)
-            contribution = _torch.einsum(
-                "Eexyzt,bexyzt->bExyzt",
-                self.M_minus_list[ward], shifted)
-            dest += contribution
-            del shifted, contribution
+            dest += self._batch_hop(ward, work, self.M_plus_list[ward], True)
+            dest += self._batch_hop(ward, work, self.M_minus_list[ward], False)
         return dest.to(dtype=dtype, device=device)
 
 
@@ -435,7 +467,15 @@ class operator:
         # This is safe because spin=4 and color=3 are physical constants in lattice QCD,
         # and spacetime dimensions are even (needed for parity splitting), so coarse-grid
         # DOF values (12, 24, ...) will never match the (4, 3) signature.
-        canonical = src.shape[0] == 4 and src.shape[1] == 3
+        # A canonical full field is [spin=4, color=3, x, y, z, t] -- six
+        # dimensions.  The old test used only the first two extents, which is
+        # ambiguous for a coarse operator whose dof E=4 and whose first coarse
+        # extent is 3 (e.g. a 6^3x12 lattice coarsened to [4,3,3,3,6]): the
+        # coarse field was reshaped to [12,...] and the stencil einsum then
+        # failed with "the number of subscripts (5) does not match the number
+        # of dimensions (4)".  Requiring ndim==6 removes the ambiguity.
+        canonical = (src.ndim == 6 and src.shape[0] == 4
+                     and src.shape[1] == 3)
         flat = src.reshape([12] + list(src.shape)[2:]) if canonical else src
         if self.parity_only:
             dest = self.matvec_all(flat)
@@ -572,6 +612,116 @@ class operator:
         eo/oe steps perform any MPI halo exchange required by their hopping.
         """
         return self.matvec_oo(src_o=src_o)-self.matvec_oe(src_e=self.matvec_ee_inv(src_e=self.matvec_eo(src_o=src_o)))
+
+    # ------------------------------------------------------------------
+    # Batched parity (Schur) kernels.  The compact fields carry a leading
+    # batch axis: ``[B, 12, X, Y, Z, T//2]``.  The hopping halo moves the
+    # whole face block in one Sendrecv per direction, exactly like the
+    # full-field ``matvec_batch``; the time-direction parity mask broadcasts
+    # over the batch axis.
+    # ------------------------------------------------------------------
+    _PARITY_BATCH_TAG_OFFSET = 2000
+
+    def _parity_batch_halo(self, src: torch.Tensor, ward: int, plus: bool):
+        if int(self.hopping.grid_size[ward]) == 1:
+            return None
+        index = [slice(None)] * src.ndim
+        index[ward - 4] = 0 if plus else -1
+        face = src[tuple(index)]
+        partner = (self.hopping.rank_minus_list[ward] if plus
+                   else self.hopping.rank_plus_list[ward])
+        source = (self.hopping.rank_plus_list[ward] if plus
+                  else self.hopping.rank_minus_list[ward])
+        sendtag = ((self.hopping.rank_minus_list[ward] if plus
+                    else self.hopping.rank)
+                   + self._PARITY_BATCH_TAG_OFFSET)
+        recvtag = ((self.hopping.rank if plus
+                    else self.hopping.rank_minus_list[ward])
+                   + self._PARITY_BATCH_TAG_OFFSET)
+        send = face.cpu().contiguous().numpy()
+        recv = np.zeros_like(send)
+        self.hopping.comm.Sendrecv(sendbuf=send, dest=partner,
+                                   sendtag=sendtag, recvbuf=recv,
+                                   source=source, recvtag=recvtag)
+        return torch.from_numpy(recv).to(device=src.device)
+
+    def _parity_batch_hop(self, src: torch.Tensor, ward: int,
+                          stencil: torch.Tensor, plus: bool,
+                          parity: Optional[int]):
+        dim = ward - 4
+        shifted = _torch.roll(src, shifts=-1 if plus else 1, dims=dim)
+        halo = self._parity_batch_halo(src, ward, plus)
+        if halo is not None:
+            index = [slice(None)] * src.ndim
+            index[dim] = -1 if plus else 0
+            shifted[tuple(index)] = halo
+        if parity is not None:
+            # The time-hop mask is direction-dependent: ``give_wilson_plus``
+            # keeps even sites for parity=1 (odd for parity=0), while
+            # ``give_wilson_minus`` keeps the opposite.  Using the plus rule
+            # for both left a 0.69 error in the minus t-hop.
+            if plus:
+                mask_eo = 0 if parity == 1 else 1
+            else:
+                mask_eo = 1 if parity == 1 else 0
+            mask = tools.give_eo_mask(oootzy_t_p=src, eo=mask_eo)
+            shifted[..., mask] = src[..., mask]
+        return _torch.einsum("Eexyzt,bexyzt->bExyzt", stencil, shifted)
+
+    def _sitting_batch(self, matrix, src: torch.Tensor) -> torch.Tensor:
+        if matrix is None or not self.sitting.has_clover:
+            return src
+        return _torch.einsum("EeXYZT,beXYZT->bEXYZT", matrix, src)
+
+    def matvec_eo_batch(self, src_o: torch.Tensor) -> torch.Tensor:
+        dest = _torch.zeros_like(src_o)
+        for ward in range(4):
+            dest += self._parity_batch_hop(
+                src_o, ward, self.hopping.M_e_plus_list[ward], True,
+                1 if ward == 3 else None)
+            dest += self._parity_batch_hop(
+                src_o, ward, self.hopping.M_e_minus_list[ward], False,
+                1 if ward == 3 else None)
+        return dest
+
+    def matvec_oe_batch(self, src_e: torch.Tensor) -> torch.Tensor:
+        dest = _torch.zeros_like(src_e)
+        for ward in range(4):
+            dest += self._parity_batch_hop(
+                src_e, ward, self.hopping.M_o_plus_list[ward], True,
+                0 if ward == 3 else None)
+            dest += self._parity_batch_hop(
+                src_e, ward, self.hopping.M_o_minus_list[ward], False,
+                0 if ward == 3 else None)
+        return dest
+
+    def matvec_ee_batch(self, src_e: torch.Tensor) -> torch.Tensor:
+        return self._sitting_batch(self.sitting.M_e, src_e)
+
+    def matvec_oo_batch(self, src_o: torch.Tensor) -> torch.Tensor:
+        return self._sitting_batch(self.sitting.M_o, src_o)
+
+    def matvec_ee_inv_batch(self, src_e: torch.Tensor) -> torch.Tensor:
+        return self._sitting_batch(self.sitting.M_e_inv, src_e)
+
+    def matvec_oo_inv_batch(self, src_o: torch.Tensor) -> torch.Tensor:
+        return self._sitting_batch(self.sitting.M_o_inv, src_o)
+
+    def matvec_parity_batch(self, src_o: torch.Tensor) -> torch.Tensor:
+        """Batched odd Schur complement on ``[B,12,X,Y,Z,T//2]`` fields."""
+        return self.matvec_oo_batch(src_o=src_o) - self.matvec_oe_batch(
+            src_e=self.matvec_ee_inv_batch(src_e=self.matvec_eo_batch(
+                src_o=src_o)))
+
+    def give_b_parity_batch(self, b_e: torch.Tensor,
+                            b_o: torch.Tensor) -> torch.Tensor:
+        return -self.matvec_oe_batch(
+            src_e=self.matvec_ee_inv_batch(src_e=b_e)) + b_o
+
+    def give_x_e_batch(self, b_e: torch.Tensor,
+                       x_o: torch.Tensor) -> torch.Tensor:
+        return self.matvec_ee_inv_batch(
+            src_e=b_e - self.matvec_eo_batch(src_o=x_o))
 
     def matvec_parity4fermion(self, fermion_in_o: torch.Tensor) -> torch.Tensor:
         """Apply the odd Schur complement to ``[4, 3, x, y, z, t // 2]``."""

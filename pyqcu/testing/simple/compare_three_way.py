@@ -29,8 +29,10 @@ seams are not periodic, so this is not a physics ensemble)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from statistics import median
@@ -62,13 +64,82 @@ def _lattice(value) -> tuple[int, int, int, int]:
     return dims
 
 
+def _sha256_file(path) -> str | None:
+    path = Path(path)
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _libqcu_path(env) -> Path | None:
+    """The libqcu.so the child will actually load (first on LD_LIBRARY_PATH)."""
+    for entry in (env.get("LD_LIBRARY_PATH") or "").split(":"):
+        candidate = Path(entry).expanduser() / "libqcu.so"
+        if entry and candidate.is_file():
+            return candidate
+    explicit = env.get("PYQCU_CUDA_LIB")
+    if explicit and Path(explicit).expanduser().is_file():
+        return Path(explicit).expanduser()
+    return None
+
+
+def _require_orchestrator_singleton(parser) -> None:
+    """Refuse to run N orchestrators under one MPI launch (same as mpi/_compare)."""
+    for name in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "PMIX_SIZE"):
+        value = os.environ.get(name)
+        if value is None:
+            continue
+        try:
+            size = int(value)
+        except ValueError:
+            parser.error(f"invalid {name}={value!r}")
+        if size > 1:
+            parser.error(
+                "compare_three_way is an orchestrator and must run outside "
+                "MPI; each backend child launches its own MPI job")
+
+
+def _hardware_identity(device: str) -> dict:
+    """Hardware/software identity required to compare wall times across hosts."""
+    identity: dict = {
+        "host": socket.gethostname(),
+        "device_argument": device,
+        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
+        "cpu_count": os.cpu_count(),
+    }
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            properties = torch.cuda.get_device_properties(
+                torch.cuda.current_device())
+            identity.update({
+                "gpu_name": properties.name,
+                "compute_capability": f"{properties.major}.{properties.minor}",
+                "total_memory_mib": round(
+                    float(properties.total_memory) / 2 ** 20, 1),
+                "torch_version": torch.__version__,
+            })
+    except Exception as exc:  # noqa: BLE001 - identity is diagnostic
+        identity["gpu_error"] = f"{type(exc).__name__}: {exc}"
+    return identity
+
+
 def run_cuda(args, out_dir: Path, gauge: Path, source: Path, mass: float,
              csw: float) -> list[dict]:
     env, device = cuda_environment(str(args.device))
     env = libqcu_environment(env, device, args.libqcu)
+    libqcu = _libqcu_path(env)
+    libqcu_sha = _sha256_file(libqcu) if libqcu is not None else None
     command = [sys.executable, str(SIMPLE / "qcu_bistabcg.py"),
                "--lat", *args.lat, "--mass", mass, "--csw", csw,
-               "--atol", args.atol, "--gauge", gauge, "--source", source,
+               "--atol", args.atol, "--dtype", args.dtype,
+               "--gauge", gauge, "--source", source,
                "--device", device, "--seed", args.seed,
                "--warmup", args.warmup, "--repeats", args.repeats]
     results = []
@@ -76,16 +147,21 @@ def run_cuda(args, out_dir: Path, gauge: Path, source: Path, mass: float,
     data = run_report(command + ["--report", report], env, report)
     data["label"] = "CUDA QCU BiCGStab"
     data["libqcu_variant"] = env.get("QCU_LIBCU_VARIANT", "default")
+    data["libqcu_path"] = str(libqcu) if libqcu is not None else None
+    data["libqcu_sha256"] = libqcu_sha
     results.append(data)
     mg_command = [sys.executable, str(SIMPLE / "qcu_multigrid.py"),
                   "--lat", *args.lat, "--mass", mass, "--csw", csw,
-                  "--atol", args.atol, "--levels", "1", "--gauge", gauge,
+                  "--atol", args.atol, "--dtype", args.dtype,
+                  "--levels", "1", "--gauge", gauge,
                   "--source", source, "--device", device,
                   "--warmup", args.warmup, "--repeats", args.repeats]
     report = out_dir / "cuda_mg_fine_only.json"
     data = run_report(mg_command + ["--report", report], env, report)
     data["label"] = "CUDA QCU MG (fine-only)"
     data["libqcu_variant"] = env.get("QCU_LIBCU_VARIANT", "default")
+    data["libqcu_path"] = str(libqcu) if libqcu is not None else None
+    data["libqcu_sha256"] = libqcu_sha
     results.append(data)
     return results
 
@@ -95,15 +171,22 @@ def run_quda(args, out_dir: Path, gauge: Path, source: Path, mass: float,
     env, device = cuda_environment(str(args.device))
     env = quda_environment(env, device, args.quda_variant)
     env.setdefault("DEV87_REDUCE_SYNC", "1")
+    quda_install = env.get("QUDA_INSTALL")
+    quda_lib = (Path(quda_install).expanduser() / "lib" / "libquda.so"
+                if quda_install else None)
+    quda_sha = _sha256_file(quda_lib) if quda_lib is not None else None
     command = [sys.executable, str(SIMPLE / "quda_bistabcg.py"),
                "--lat", *args.lat, "--mass", mass, "--csw", csw,
-               "--tol", args.atol, "--gauge", gauge, "--source", source,
+               "--tol", args.atol, "--dtype", args.dtype,
+               "--gauge", gauge, "--source", source,
                "--seed", args.seed, "--warmup", args.warmup,
                "--repeats", args.repeats]
     report = out_dir / "quda_bicg.json"
     data = run_report(command + ["--report", report], env, report)
     data["label"] = "QUDA Clover BiCGStab"
     data["quda_variant"] = env.get("QCU_QUDA_VARIANT", "default")
+    data["quda_lib_path"] = str(quda_lib) if quda_lib is not None else None
+    data["quda_lib_sha256"] = quda_sha
     return [data]
 
 
@@ -119,8 +202,15 @@ def run_kupl(args, out_dir: Path, gauge: Path, source: Path, mass: float,
     if int(np.prod(grid)) != ranks:
         raise ValueError(f"KUPL grid {grid} needs {np.prod(grid)} ranks, "
                          f"got --kupl-ranks {ranks}")
-    env = dict(os.environ)
+    # Drop inherited KUPL_* tuning knobs: several of them change the operator
+    # or the reported residual (KUPL_BOUNDARY_PHASE, KUPL_SKIP_FINAL_RESIDUAL)
+    # or the kernel mix, so an inherited value would silently invalidate both
+    # the timing and the "same case" claim.  Then set the thread count
+    # explicitly; the C++ side prefers KUPL_OMP_THREADS over OMP_NUM_THREADS.
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("KUPL_")}
     env["OMP_NUM_THREADS"] = str(args.kupl_threads)
+    env["KUPL_OMP_THREADS"] = str(args.kupl_threads)
     env = kupl_environment(env, args.kupl_lib)
     samples = []
     last = None
@@ -143,6 +233,10 @@ def run_kupl(args, out_dir: Path, gauge: Path, source: Path, mass: float,
     last["wall_seconds"] = median(samples)
     last["wall_samples"] = samples
     last["kupl_variant"] = env.get("QCU_KUPL_VARIANT", "default")
+    kupl_lib = Path(env["PYQCU_KUPL_LIB"]) if env.get("PYQCU_KUPL_LIB") else None
+    last["kupl_lib_path"] = str(kupl_lib) if kupl_lib is not None else None
+    last["kupl_lib_sha256"] = (_sha256_file(kupl_lib)
+                               if kupl_lib is not None else None)
     return [last]
 
 
@@ -211,6 +305,10 @@ def main(argv=None) -> int:
     parser.add_argument("--mass", type=float, default=None)
     parser.add_argument("--csw", type=float, default=None)
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
+    parser.add_argument("--dtype", choices=("c64", "c128"), default="c64",
+                        help="fermion precision forwarded to every backend; "
+                             "the previous code ran CUDA/KUPL in c64 and QUDA "
+                             "in c128 under one 'same case' row")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=3)
@@ -234,6 +332,7 @@ def main(argv=None) -> int:
                              "path to libqcu.so")
     parser.add_argument("--out-dir", default=None)
     args = parser.parse_args(argv)
+    _require_orchestrator_singleton(parser)
     args.lat = list(_lattice(args.lat))
     if args.warmup < 0 or args.repeats < 1:
         parser.error("--warmup must be >= 0 and --repeats >= 1")
@@ -255,6 +354,22 @@ def main(argv=None) -> int:
         gauge = resolve_path(args.gauge, Path(args.gauge).expanduser())
         if not gauge.is_file():
             raise FileNotFoundError(gauge)
+        # A caller-supplied HDF5 gauge carries its own mass/csw attrs; the
+        # LIME/default values above must not silently define a different
+        # operator than the file contains.
+        if args.mass is None or args.csw is None:
+            try:
+                import h5py
+
+                with h5py.File(gauge, "r") as handle:
+                    gauge_mass = handle.attrs.get("mass")
+                    gauge_csw = handle.attrs.get("csw")
+            except Exception:
+                gauge_mass = gauge_csw = None
+            if args.mass is None and gauge_mass is not None:
+                mass = float(gauge_mass)
+            if args.csw is None and gauge_csw is not None:
+                csw = float(gauge_csw)
     else:
         if not lime.is_file():
             raise FileNotFoundError(lime)
@@ -298,7 +413,7 @@ def main(argv=None) -> int:
         "schema": "pyqcu.three-way-bicgstab-benchmark.v1",
         "status": status,
         "lattice": args.lat, "mass": mass, "csw": csw,
-        "atol": args.atol, "seed": args.seed,
+        "dtype": args.dtype, "atol": args.atol, "seed": args.seed,
         "warmup": args.warmup, "repeats": args.repeats,
         "gauge": str(gauge), "source": str(source),
         "gauge_note": (
@@ -307,6 +422,30 @@ def main(argv=None) -> int:
             tuple(meta.get("lattice_xyzt", ())) else
             "sub-volume of the reference LIME; seams are not periodic"),
         "device": args.device,
+        "hardware": _hardware_identity(args.device),
+        "gauge_sha256": _sha256_file(gauge),
+        "source_sha256": _sha256_file(source),
+        "source_note": (
+            "user-provided source file" if args.source is not None else
+            f"generated PCG64 random source over the full lattice, seed {args.seed}"),
+        "libraries": {
+            "libqcu": next(({
+                "path": row.get("libqcu_path"),
+                "sha256": row.get("libqcu_sha256"),
+                "variant": row.get("libqcu_variant"),
+            } for row in results
+                if row.get("libqcu_path") or row.get("libqcu_variant")), None),
+            "quda": next(({
+                "path": row.get("quda_lib_path"),
+                "sha256": row.get("quda_lib_sha256"),
+                "variant": row.get("quda_variant"),
+            } for row in results if row.get("quda_variant")), None),
+            "kupl": next(({
+                "path": row.get("kupl_lib_path"),
+                "sha256": row.get("kupl_lib_sha256"),
+                "variant": row.get("kupl_variant"),
+            } for row in results if row.get("kupl_variant")), None),
+        },
         "kupl": {"ranks": args.kupl_ranks, "threads": args.kupl_threads,
                  "lib": next((row.get("kupl_variant") for row in results
                               if row.get("kupl_variant")), "default")},

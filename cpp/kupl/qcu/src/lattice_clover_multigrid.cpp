@@ -322,8 +322,9 @@ public:
       throw std::runtime_error(
           "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
           std::to_string(solver_mode_) +
-          ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
-          "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
+          ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
+          "smoothing (kMgModeMrSmoother=2) and the post-smoothing count in "
+          "bits 16..23 (value+1) are accepted; no other bit is "
           "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
           "and CA-GCR are mutually exclusive");
     }
@@ -890,6 +891,22 @@ private:
     return mg_mu_pre_steps(params_[kMgMuPre]);
   }
 
+  // Post-smoothing count.  CUDA's encoding: bits 16..23 of the outer-mode
+  // word carry value+1 (0 = unset), so params[58] is unchanged.  The
+  // environment variable remains the experiment fallback, read once.
+  int mg_mu_post() const {
+    const int packed =
+        (solver_mode_ >> kMgModeMuPostShift) & kMgModeMuPostMask;
+    if (packed > 0) {
+      return packed - 1;
+    }
+    static const int from_env = []() {
+      const char *value = std::getenv("PYQCU_MG_MU_POST");
+      return value != nullptr ? std::atoi(value) : 0;
+    }();
+    return from_env;
+  }
+
   // One MR smoothing pass on level's (x, r), matching CUDA's MR branch
   // (:5319-5336): alpha = <A r, r> / <A r, A r>, x += alpha r, r -= alpha A r.
   // mg_dot_pair returns {<a,a>, <a,b>}, so both scalars arrive in ONE collective
@@ -956,6 +973,20 @@ private:
         const auto i = static_cast<std::size_t>(index);
         fine.x[i] += fine.correction[i];
       }
+    }
+    const int mu_post = mg_mu_post();
+    if (mu_post > 0) {
+      // CUDA's post-smoothing (lattice_clover_multigrid.h:5997-6019):
+      // r = in - A x after the coarse correction, then mu_post MR steps.
+      apply_level(0, fine.v, fine.x);
+      const int64_t count = static_cast<int64_t>(fine.x.size());
+      const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        fine.r[i] = in[i] - fine.v[i];
+      }
+      mr_smooth(0, mu_post);
     }
     out = fine.x;
     fine.x = saved_solution;
@@ -1805,11 +1836,28 @@ private:
       if (!converged) {
         const Real rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
         const Real residual_norm = std::sqrt(mg_norm2(state.r, distributed_));
-        throw std::runtime_error(
-            "legacy Clover-MG coarsest BiCGStab failed: rhs=" +
-            std::to_string(static_cast<double>(rhs_norm)) +
-            " residual=" +
-            std::to_string(static_cast<double>(residual_norm)));
+        // A coarsest failure must not abort the whole solve: the coarse
+        // correction is a preconditioner ingredient, and the outer FGMRES
+        // plus the caller's independent true-residual gate decide the
+        // outcome.  Measured 2026-12-08 (6^3x12, dof 12/8): the coarse
+        // BiCGStab intermittently produced NaN and the old throw reached
+        // guarded() -> MPI_Abort, killing a run whose outer solve could
+        // still converge.  A non-finite state is discarded (zero
+        // correction); a finite but under-target state is kept, because the
+        // gate disables a preconditioner that does not help.
+        const bool finite = std::isfinite(static_cast<double>(rhs_norm)) &&
+                            std::isfinite(static_cast<double>(residual_norm));
+        if (!finite) {
+          std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
+        }
+        std::fprintf(
+            stdout,
+            "PYQCU::KUPL::CLOVER_MULTIGRID::WARNING:\n "
+            "coarsest BiCGStab did not converge (rhs=%g residual=%g); %s\n",
+            static_cast<double>(rhs_norm),
+            static_cast<double>(residual_norm),
+            finite ? "keeping the partial correction"
+                   : "using a zero correction");
       }
     } else {
       bicgstab_chunk(level, 2, false);
@@ -2147,8 +2195,9 @@ void clover_multigrid_solve(
     throw std::runtime_error(
         "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
         std::to_string(params[kMgUseOuterMode]) +
-        ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8) and MR "
-        "smoothing (kMgModeMrSmoother=2) are accepted and no other bit is "
+        ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
+        "smoothing (kMgModeMrSmoother=2) and the post-smoothing count in "
+        "bits 16..23 (value+1) are accepted; no other bit is "
         "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
         "and CA-GCR are mutually exclusive");
   }

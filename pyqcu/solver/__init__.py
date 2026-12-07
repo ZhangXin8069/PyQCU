@@ -33,6 +33,7 @@ from ._mrhs import MRHSSolveResult as MRHSSolveResult
 from ._mrhs import mrhs_backend_matrix as mrhs_backend_matrix
 from ._mrhs import mrhs_capabilities as mrhs_capabilities
 from ._mrhs import solve_mrhs as solve_mrhs
+from ._mrhs import solve_mrhs_shared as solve_mrhs_shared
 from .krylov import Krylov as Krylov
 from .krylov import Solver as Solver
 from .krylov import solve_bicgstab as solve_bicgstab
@@ -92,6 +93,7 @@ __all__ = [
     "solve_bicgstab",
     "solve_cg",
     "solve_mrhs",
+    "solve_mrhs_shared",
     "tr_lanczos",
     "verify_multi_gpu_mg",
 ]

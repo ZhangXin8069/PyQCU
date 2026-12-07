@@ -316,7 +316,7 @@ gauge_before == gauge_after  (逐字节)
 - **实现要点**：必须 `int(gauge.view(torch.uint8).sum())` 或 `torch.equal` 级的**逐位**比较，不能 `allclose`。
 - 现有基础：`cuda_qcu.py:1539-1540` 已有 `gauge_before = inputs.gauge.clone()` 与 `_controls(...)` 快照模式，可直接复用。
 
-#### P1（最强，抓"改 U 数据"这类错误实现）：规范协变性 `D[U^Ω](Ωψ) = Ω(D[U]ψ)`
+#### P1（最强，抓"改 U 数据"这类错误实现）：规范协变性 $D[U^{\Omega}]\,(\Omega\psi) = \Omega(D[U]\psi)$
 
 对随机 $\Omega(n)\in SU(3)$：
 

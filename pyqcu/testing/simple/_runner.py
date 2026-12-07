@@ -221,6 +221,7 @@ def kupl_command(args, grid, lattice, mass: float, csw: float,
             "--allow-run-as-root", sys.executable, str(script),
             "--lat", *lattice, "--grid", *grid,
             "--mass", mass, "--csw", csw, "--atol", args.atol,
-            "--dtype", "c64", "--levels", "1", "--restart", "0",
+            "--dtype", str(getattr(args, "dtype", "c64")),
+            "--levels", "1", "--restart", "0",
             "--gauge", gauge, "--source", source, "--seed", args.seed,
             "--report", report] + (["--output", output] if output else [])

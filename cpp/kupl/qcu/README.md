@@ -170,7 +170,9 @@ rejected rather than silently downgraded: Chebyshev (4), W/F/K cycles
 (16/32/64), BiCGStabL (128), CG (256) and CUDA-only mixed precision. `_MG_MODE_CA_GCR_`
 (8) is the one other accepted bit: `ca_gcr_solve()` is a port of CUDA's
 `run_ca_gcr()` (block GCR with a q x q Gram solve over a 4-direction block). It
-is mutually exclusive with `_MG_MODE_FGMRES_`, as on CUDA. The
+is mutually exclusive with `_MG_MODE_FGMRES_`, as on CUDA. Bits 16..23 carry
+the post-smoothing count as value+1 (0 = unset, CUDA's packing); the count
+drives MR post-smoothing after the coarse correction. The
 decision is one function, `mg_kupl_rejected_mode_bits()` in
 `include/kupl/mg_arithmetic.hpp`, pinned by `tests/test_mg_arithmetic.cpp`.
 LIME/HDF5 I/O and GPU execution remain outside this library.

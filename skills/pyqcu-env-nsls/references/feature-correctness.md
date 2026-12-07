@@ -159,6 +159,6 @@ EOS
 
 - `pyqcu/torch/solver/_multishift_cg.py` 的 multi-shift 是**共享 Krylov 空间解
   `(A+σ_i)x_i=b`**，与 MRHS（不同源、同一 A）不是一回事；
-- `pyqcu/torch/solver/_multigrid.py:417` 的 `_bistabcg_batch` **不是**块 Krylov：它按
+- `pyqcu/torch/tools/_multigrid.py:417` 的 `_bistabcg_batch` **不是**块 Krylov：它按
   秩本地标量做点积、**0 次 Allreduce**，多 rank 下实测 `|α|` 局部 `4.0355` vs 全局
   `9.0637`（差 55.5%）。该文件标记为禁止修改，替代品是 `block_bicgstab` / `solve_mrhs`。

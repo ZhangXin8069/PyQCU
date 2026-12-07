@@ -119,7 +119,7 @@ CUDA context and Torch allocator dominate on such a small lattice.
 The native KUPL path is covered by the source-checkout test
 `pyqcu/testing/kupl/test_kupl_python.py`:
 
-* 40 exported symbols with C ABI signatures;
+* 41 exported symbols with C ABI signatures;
 * Wilson dslash against a Torch reference at `rtol=2e-4`, `atol=2e-5`;
 * Clover dslash at `rtol=5e-4`, `atol=5e-5`;
 * Clover BiStabCG with an independent full residual below `2.0e-4`;

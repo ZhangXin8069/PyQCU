@@ -242,8 +242,10 @@ def build_parser() -> argparse.ArgumentParser:
              "(0 = unsmeared baseline)",
     )
     parser.add_argument(
-        "--stout-rho", type=_finite_float, default=0.12,
-        help="stout step size rho (QUDA divides nothing: Omega = rho*S*U^dag)",
+        "--stout-rho", type=_finite_float, default=0.125,
+        help="stout step size rho (QUDA divides nothing: Omega = rho*S*U^dag); "
+             "0.125 matches refer/sush perambulator stout_smear(1, 0.125, 4) "
+             "and the PyQCU worker default",
     )
     parser.add_argument(
         "--stout-dir-ignore", type=int, default=4,
@@ -1590,13 +1592,24 @@ def _build_dirac(
         anti_periodic_t=(int(t_boundary) == -1),
         multigrid=False if multigrid is None else multigrid,
     )
+    # QUDA's production multigrid is mixed precision: the outer solve and the
+    # final true residual are DOUBLE, while the sloppy/precondition operators
+    # (and therefore the coarse levels) are SINGLE.  Double coarse MG is not
+    # instantiated in upstream QUDA (it only compiles under HOST_DEBUG and
+    # fails in coarse_op_* on this HIP stack), so a c128 MG run must use this
+    # standard mixed-precision configuration.
+    sloppy_precision = device_precision
+    if (multigrid is not None
+            and int(device_precision)
+            == int(QudaPrecision.QUDA_DOUBLE_PRECISION)):
+        sloppy_precision = QudaPrecision.QUDA_SINGLE_PRECISION
     if modern_api:
         dirac.setPrecision(
             cuda=device_precision,
-            sloppy=device_precision,
-            refinement_sloppy=device_precision,
-            precondition=device_precision,
-            eigensolver=device_precision,
+            sloppy=sloppy_precision,
+            refinement_sloppy=sloppy_precision,
+            precondition=sloppy_precision,
+            eigensolver=sloppy_precision,
         )
         # PyQuda pins both QudaGaugeParam.cpu_prec and QudaInvertParam.cpu_prec
         # to QUDA_DOUBLE_PRECISION (pyquda/dirac/general.py: precision_cpu) and
@@ -1617,13 +1630,14 @@ def _build_dirac(
         dirac.gauge_param.cpu_prec = QudaPrecision.QUDA_DOUBLE_PRECISION
         dirac.invert_param.cpu_prec = QudaPrecision.QUDA_DOUBLE_PRECISION
     else:
+        setattr(dirac_general, "cuda_prec", device_precision)
         for name in (
-            "cuda_prec",
             "cuda_prec_sloppy",
+            "cuda_prec_refinement_sloppy",
             "cuda_prec_precondition",
             "cuda_prec_eigensolver",
         ):
-            setattr(dirac_general, name, device_precision)
+            setattr(dirac_general, name, sloppy_precision)
     invert = dirac.invert_param
     invert.mass_normalization = enum_quda["QudaMassNormalization"].QUDA_KAPPA_NORMALIZATION
     if solver == "bicgstab":
@@ -1768,14 +1782,16 @@ def _build_dirac(
         "cuda_precision_matches_request": (
             int(invert.cuda_prec) == int(device_precision)),
         "cuda_sloppy_precision_matches_request": (
-            int(invert.cuda_prec_sloppy) == int(device_precision)),
+            int(invert.cuda_prec_sloppy) == int(sloppy_precision)),
         "cuda_refinement_precision_matches_request": (
             int(invert.cuda_prec_refinement_sloppy)
-            == int(device_precision)),
+            == int(sloppy_precision)),
         "cuda_precondition_precision_matches_request": (
-            int(invert.cuda_prec_precondition) == int(device_precision)),
+            int(invert.cuda_prec_precondition) == int(sloppy_precision)),
         "cuda_eigensolver_precision_matches_request": (
-            int(invert.cuda_prec_eigensolver) == int(device_precision)),
+            int(invert.cuda_prec_eigensolver) == int(sloppy_precision)),
+        "mixed_precision_mg": (
+            int(sloppy_precision) != int(device_precision)),
         "environment_tuning_disabled": (
             os.environ.get("QUDA_ENABLE_TUNING") == "0"),
     }
@@ -1833,6 +1849,8 @@ def _build_dirac(
         "kappa": float(invert.kappa),
         "quda_clover_coeff": float(invert.clover_coeff),
         "cpu_precision": _enum_name(invert.cpu_prec, enum_quda["QudaPrecision"]),
+        "mixed_precision_mg": (
+            int(sloppy_precision) != int(device_precision)),
         "cuda_precision": _enum_name(
             invert.cuda_prec, enum_quda["QudaPrecision"]),
         "cuda_sloppy_precision": _enum_name(

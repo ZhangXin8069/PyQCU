@@ -558,11 +558,18 @@ def _least_squares_scale(reference, quda):
 
 
 def _solve_tolerance(dtype: str) -> float:
-    """Tier-0 solve tolerance for ``dtype`` (``policy`` owns the numbers)."""
+    """QUDA stopping tolerance for ``dtype``.
+
+    The same row is graded against ``native_solve`` (c64 2e-4, c128 5e-8), so
+    requesting the coarser ``solve`` entry (c64 1e-3) made a legitimately
+    converged QUDA solve fail its own gate.  Ask for one fifth of the gate;
+    QUDA's true residual in the tested c64 runs is already ~1e-7.
+    """
     entry = policy.DTYPE_TOLERANCES.get(str(dtype)) or {}
-    value = entry.get("solve")
-    return float(value) if value is not None else (
-        1e-8 if str(dtype) == "c128" else 1e-4)
+    gate = entry.get("native_solve")
+    if gate is not None:
+        return float(gate) / 5.0
+    return 1e-8 if str(dtype) == "c128" else 1e-4
 
 
 def _observations(*, backend, equation, system, iterations, true_residual,

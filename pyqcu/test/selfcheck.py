@@ -1079,6 +1079,14 @@ def _good_observation(case: Case) -> dict[str, Any]:
             "zero_mode_residual": 1e-5,
             "zero_mode_matvecs": 100,
         },
+        "mrhs_shared": {
+            "mrhs_shared_setup_calls": 1,
+            "mrhs_shared_residual": solve,
+            "mrhs_shared_reference_relative": 1e-5,
+            "mrhs_shared_iterations_min": 1,
+            "mrhs_shared_finite": True,
+            "mrhs_shared_converged": True,
+        },
         "block_krylov": {
             "diagonal_relative": 1e-5,
             "single_block_relative": 1e-5,

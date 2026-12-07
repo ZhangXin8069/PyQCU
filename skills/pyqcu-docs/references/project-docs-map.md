@@ -1,6 +1,6 @@
 # PyQCU `docs/**` 来源映射
 
-本表覆盖当前 `docs/` 顶层的 61 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
+本表覆盖当前 `docs/` 顶层的 71 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
 需要判断“原文应保留在哪里”时先读该文件和 `docs/ORGANIZATION.md`。
 
 ## 权威级别
@@ -85,6 +85,16 @@
 | [`docs/form_pyqcu_20261020.md`](../../../docs/form_pyqcu_20261020.md) | D | `pyqcu-form` | — | form 托管块、历史例外与标签交付门；不再作为当前操作命令的唯一来源。 |
 | [`docs/form_pyqcu_20261022.md`](../../../docs/form_pyqcu_20261022.md) | D | `pyqcu-form` | — | 标签名路径整改、目录索引、验证证据和恢复命令；当前规则回到根 `AGENTS.md` 与 `pyqcu-form`。 |
 
+| [`docs/boundary_phase.md`](../../../docs/boundary_phase.md) | B | `pyqcu-dslash` | `pyqcu-solver`, `pyqcu-testing` | 四方向 hop sign 的数学定义、槽 100 位掩码布局与三端接线；改相位路径时先读。 |
+| [`docs/boundary_phase_tier0_design.md`](../../../docs/boundary_phase_tier0_design.md) | P | `pyqcu-testing` | `pyqcu-docs` | 边界相位并入正式端口的只读调查与设计；2026-12-04 时点证据，落地状态以 `pyqcu.test` 为准。 |
+| [`docs/laplacian_eigen.md`](../../../docs/laplacian_eigen.md) | B | `pyqcu-solver` | `pyqcu-solver`, `pyqcu-kupl`, `pyqcu-cuda` | 3D 色空间 Laplacian、三端 matvec 差异与特征向量生成；生产源生成的口径来源。 |
+| [`docs/mrhs.md`](../../../docs/mrhs.md) | B | `pyqcu-solver` | `pyqcu-solver` | 块 BiCGStab 系数递推、`per_rhs`/`joint` 等价性与批量 ABI 边界。 |
+| [`docs/mrhs_shared_setup.md`](../../../docs/mrhs_shared_setup.md) | B | `pyqcu-solver` | `pyqcu-kupl`, `pyqcu-cuda`, `pyqcu-testing` | 共享一次 MG setup 的多 RHS 策略：`solve_mrhs_shared` 契约、Torch/KUPL 实测（2.04×/1.86×）、KUPL-vs-Torch 同输入交叉验证（解差 3.5–4.5e-8）与边界。 |
+| [`docs/mixed_precision.md`](../../../docs/mixed_precision.md) | A | `pyqcu-solver` | `pyqcu-cuda`, `pyqcu-kupl`, `pyqcu-testing` | 两段式与单次求解真混合精度的区分、三端入口与实测（CUDA 1.22×、KUPL 1.82×、Torch 1.17×）、验收判据与已知边界。 |
+| [`docs/mrhs_parity.md`](../../../docs/mrhs_parity.md) | B | `pyqcu-solver` | `pyqcu-testing` | MRHS×奇偶的能力矩阵与 fail-closed 契约；实测数字按文内日期引用。 |
+| [`docs/quda_pyqcu_completion_ledger_20261202.md`](../../../docs/quda_pyqcu_completion_ledger_20261202.md) | C | `pyqcu-docs` | `pyqcu-testing-quda` | 2026-12-02 的 5×3×2×拓扑完成度台账；只作时点证据，不作永久承诺。 |
+| [`docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md`](../../../docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md) | C | `pyqcu-docs` | `pyqcu-testing-quda`, `pyqcu-smear` | 上游 QUDA 与 PyQCU 的源码级对照与三级结论；引用时保留日期与 commit。 |
+| [`docs/stout_smear.md`](../../../docs/stout_smear.md) | B | `pyqcu-smear` | `pyqcu-cuda`, `pyqcu-kupl`, `pyqcu-solver` | stout 的数学定义、闭式指数化与四端一致性约束；`dir_ignore` 语义以此为准。 |
 ## 非提取项
 
 - `docs/.gitignore` 是目录元数据，不进入技能知识。

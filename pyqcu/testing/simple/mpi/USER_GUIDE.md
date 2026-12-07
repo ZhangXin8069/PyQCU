@@ -40,6 +40,20 @@ pyqcu/testing/simple/mpi/worker.py
 
 `worker.py` 的 `--verbose` 只用于内部调试：KUPL 会转发 verbose，CUDA 会把 verbose
 写入 QCU params。日常用户应通过 `solve_case.py` 启动，不需要直接传该选项。
+生产调优用的三个 worker 选项（2026-12-07）：
+
+- `--two-stage [--two-stage-atol 1e-6 --two-stage-mu-post 8]`：同一进程先在
+  同一 smeared gauge 上跑 c64 V-cycle（levels=1、MR 平滑），把解 upcast 作为
+  c128 BiCGStab 的初值（`_MG_USE_INIT_GUESS_=1`）。c64 阶段只为预条件，
+  最终 c128 解与独立真残差判据不变。
+- `--init-guess PATH`：读取 HDF5 解（全局 `[4,3,x,y,z,t]`）作为 x0；
+  跨进程两段式用。
+- `--gauge-sha256 HEX`：LIME 规范场走 slab 读取路径（rank 0 校验整文件
+  SHA256 后广播）。不传时保持旧的整文件读取 + SciDAC CRC；L48 上用旧路径
+  setup 会超过 10 分钟。
+- `--residual-only`：跳过求解，只对 `--init-guess` 给出的解重算独立真残差
+  （用于求解已写出解、但残差步骤因内存上限被杀的场合）。解的写出现已排在
+  残差之前，残差错杀不再丢解。
 
 `simple/` 的每个公开脚本在本目录都有同名 MPI 特化入口。完整的 source→MPI
 模式、后端和输出映射见 [`MAPPING.md`](MAPPING.md)。其中 `check_*`、`prepare_case`

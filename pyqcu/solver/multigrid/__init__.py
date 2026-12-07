@@ -72,6 +72,21 @@ class Multigrid:
         setup()
         return self
 
+    def _solve_impl(self, rhs: Any, x0: Any = None) -> Any:
+        """Call the backend ``solve`` without running ``setup`` again.
+
+        ``solve_result`` times ``setup`` and ``solve`` separately; calling the
+        public ``solve`` from there would set the hierarchy up a second time
+        inside the solve timing envelope.
+        """
+        solve = getattr(self._implementation, "solve", None)
+        if solve is None:
+            raise TypeError(
+                f"{type(self._implementation).__name__} 未实现 solve()")
+        if x0 is None:
+            return solve(rhs)
+        return solve(rhs, x0=x0)
+
     def solve(self, rhs: Any, x0: Any = None) -> Any:
         """Solve ``D x = rhs`` with the selected hierarchy.
 
@@ -80,13 +95,7 @@ class Multigrid:
         lifecycle contract for every backend.
         """
         self.setup()
-        solve = getattr(self._implementation, "solve", None)
-        if solve is None:
-            raise TypeError(
-                f"{type(self._implementation).__name__} 未实现 solve()")
-        if x0 is None:
-            return solve(rhs)
-        return solve(rhs, x0=x0)
+        return self._solve_impl(rhs, x0=x0)
 
     def solve_result(self, rhs: Any, x0: Any = None) -> SolveResult:
         """Solve once and return the backend-neutral evidence envelope.
@@ -100,7 +109,7 @@ class Multigrid:
         self.setup()
         setup_seconds = perf_counter() - setup_start
         solve_start = perf_counter()
-        result = self.solve(rhs, x0=x0)
+        result = self._solve_impl(rhs, x0=x0)
         solve_seconds = perf_counter() - solve_start
         return compatibility_result(
             implementation=self._implementation,

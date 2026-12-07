@@ -123,7 +123,7 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
 | `torch/solver/_multishift_cg.py` | `multishift_cg` — 多质量 CG（quda `updateAlphaZeta` 递推）：一次 matvec 序列同时解全部移位系统 |
 | `torch/solver/_cacg.py` | `cacg` — CA-CG（s-step CG，quda `inv_ca_cg.cpp` 思想）：MGS 正交化基 + 极小残差块解，每外迭代一次同步块 |
 | `torch/solver/_block_krylov.py` | `block_bicgstab` — 块 BiCGStab（`variant="block"` 真块 Krylov / `"diagonal"` 保守路径），全部标量走 `block_vdot` 的全局 Gram，每轮 3 次 Allreduce、与 B 无关；2 rank ALL PASS |
-| `solver/_mrhs.py` | `solve_mrhs` — 后端无关 MRHS 门面（`MRHSSolveResult` / `BatchCallableOperator` / `MRHSNotSupportedError` / `mrhs_backend_matrix`）；CUDA/KUPL fail-closed，不静默循环单源 |
+| `solver/_mrhs.py` | `solve_mrhs`（批 matvec 的 MRHS 门面；CUDA/KUPL fail-closed，不静默循环单源）与 `solve_mrhs_shared`（共享一次 setup 的多 RHS；真实 Dirac 4⁴×8 B=4 实测 1.84×）；`MRHSSolveResult` / `BatchCallableOperator` / `MRHSNotSupportedError` / `mrhs_backend_matrix` |
 | `torch/solver/_lanczos.py` | `tr_lanczos` — thick-restart Lanczos 特征底座（Wu–Simon arrowhead 重启，deflation 用 Ritz 对），服务 GMRES-DR/eigCG 类 deflation |
 | `torch/solver/_laplacian_eigen.py` | `laplacian_eigenpairs` — 3D Laplacian 本征对端到端入口（`laplacian_matvec` + `tr_lanczos` + 显式 deflation），对齐 QUDA `QudaEigParam`；见下「Laplacian 特征向量」节 |
 | `torch/tools/_laplacian.py` | `laplacian_matvec` / `laplacian_reference_matvec` — 把 `applyLaplacianQcu` 包成 `matvec` 级 callable（`reference`/`cuda`/`kupl` 三后端）。**2026-12-04**：每次调用刷新 `_GRID_*`/`_NODE_RANK_`/`_NODE_SIZE_`，把 `give_grid_size()` 的 t 因子折入 x（2 rank → `2,1,1,1`，t 必须为 1），并支持 `grid=` 显式覆盖；2 rank KUPL vs 1 rank gather 实测 `max|diff|=3.55e-15`、`rel=6.93e-17`（8³ c128）。MPI 调用方的本地切片必须使用同一 grid。 |
@@ -630,6 +630,10 @@ block_bicgstab(b, matvec_batch, tol=1e-6, max_iter=1000, atol=0.0, *,
 | 宽谱（cond=1e4） | 收敛 | **不收敛** |
 | 生产默认 | **是** | 否，显式请求 |
 
+**真实 Dirac 谱实测（2026-12-08，4⁴×4 c128、B=4、rtol 1e-5、
+max_iter 200）**：`diagonal` 28 轮/2.65 s 收敛（相对残差 5.7–8.7e-6）；
+`block` 跑满 200 轮仍发散（相对残差 **38–170**）。生产默认 `diagonal`。
+
 **宽谱不收敛是算法性质，不是 bug**：块 BiCGStab 没有残差极小化性质，块 `omega` 步
 （`omega = (T^H T)^{-1}(T^H S)`）只是在 `T` 张成的块空间上做正交投影，宽谱上解不出
 好的下降方向。实测（`test_block_krylov.py` V3f，cond=1e4 实对角谱、B=4、`max_iter=800`）：
@@ -640,6 +644,78 @@ block_bicgstab(b, matvec_batch, tol=1e-6, max_iter=1000, atol=0.0, *,
 
 `reliable_update=0` 的块路径会**假收敛**（V2f：递归残差判据全 `False` 或提前收敛，
 真残差停在 `1e-7`~`1e-6`），所以块路径默认 20 轮做一次 `b − A x` 替换并重置块状态。
+
+### 真混合精度：c128 外层 + c64 MG 预条件（2026-12-08）
+
+`pyqcu.torch.solver`（实现 `_mixed_mg.py`）实现单次求解内的真混合精度：外层 c128
+FGMRES，预条件器在 c64 层级上运行。两个预条件器：
+`MixedPrecisionVCycle`（固定 MR V-cycle）与 `LegacyCyclePreconditioner`
+（自适应 cycle，限 `inner_tol`/`inner_iter`；实测加速配置）。后者会改写
+层级的 `b_list`/`_cycle_stats`，**不可重入**，每个并发求解一个实例。与两段式的区别：只有一次外层
+求解，最终残差始终用 c128 算子重算。
+
+**实测（8³×16 c128、mass 0.05、levels=2、min_size=4、3 次配对中位数）**：
+
+| 策略 | 迭代 | 墙钟 | 真残差 |
+|---|---|---|---|
+| 冷 c128 BiCGStab | 84 | 7.88 s | 8.9e-7 |
+| 固定 c64 V-cycle 预条件 | 84 | 17.8 s | 9.3e-7 |
+| c64 自适应 cycle 预条件（inner tol 0.6/4） | **26** | **6.74 s（1.17×）** | 9.25e-7 |
+| 同上，c06r2n07（3 次配对） | **26** | 冷 18.01 s → **11.61 s（1.55×）** | PASS |
+
+**已知边界**：
+- Torch Legacy 层级在 8³×16 上对固定 V-cycle 没有迭代收益，V-cycle 不再加速；
+  自适应 cycle（`mg.cycle()`，限 `tol=0.6`、`max_iter=4`）才有 84→26。
+- `support_parity=True` + levels≥2 已于 2026-12-08 修复（可多层；两层/三层已实测）：
+  parity 分支在 `[12,Lx,Ly,Lz,Lt//2]` 上用 `matvec_parity` 建 null 向量，
+  粗算符用逐层惰性 `A_c = R A P`（`_LazyGalerkinOperator`）；`_level0_warm_start`
+  把全场 x0 拆到奇部；`initial_residual` 早退也重建全场解。
+  `test_parity_mg.py` PASS（两层）；三层 `torch_parity_mg.py` PASS
+  （8³×16：parity 3.71 s/7.34e-7 vs full 10.92 s/8.79e-7，解差 1.22e-5）。
+  逐层用上一层惰性算符的 `matvec` 建 null 向量。**cached assets 仍未实现**；
+  惰性粗算符每次应用含一次细层 matvec，是正确性优先形式，不是最终性能形式。
+- `operator.matvec` 的 canonical 判定已修为 `ndim==6`，否则粗算符
+  `[E=4, X=3, ...]` 会被误判为 `[spin=4,color=3,...]`。
+- 驱动：`pyqcu/testing/simple/torch_mixed_vcycle.py`（`--precond cycle`）。
+
+### `solve_mrhs_shared`：共享 setup 的多 RHS（2026-12-08，真加速路线）
+
+```python
+solve_mrhs_shared(*, backend, setup, solve, apply, b_batch, control,
+                  iterations=None, norm=None, verbose=False) -> MRHSSolveResult
+```
+
+契约：
+
+- `setup()` **只调用一次**，返回 context；`solve(context, b_i) -> x_i` 每个右端项一次；
+  `apply(context, x_i) -> A x_i` 只用来**独立重算** `||A x_i - b_i||/||b_i||`。
+- `diagnostics` 写 `setup_seconds` / `solve_seconds`（逐 RHS）/ `total_seconds` /
+  `setup_calls=1`；`method="shared_setup"`。
+- `norm` 默认是本端欧氏范数；**多 rank 必须传全局范数**（native 端是 NumPy 场，
+  门面不能假定 Torch communicator）。
+
+**为什么它是 CPU 上唯一真实的 MRHS 加速**：批量 dslash 收缩在 CPU 上是
+`B` 倍浮点（实测 `8^3x16` c128、B=4：`einsum('Eexyzt,bexyzt->bExyzt')` 0.122 s
+对 4 次单源 0.031 s，`roll` 只占 4 ms；`bmm` 形式同为 0.125 s），批处理只省
+发射/集合通信，不省算力。共享 setup 则直接去掉重复工作。
+
+**Torch 实测（真实 stout+Clover 算子，4⁴×8 c128、mass 0.05、levels=2、
+`min_size=2`、B=4）**：一次层级 setup 2.2 s + 每源 0.56–0.73 s，
+共享总 4.76 s；每源重新建层 2.10–2.27 s/源、总 9.70 s → **2.04×**；
+共享解与独立解**逐位相同（0.0）**。驱动 `pyqcu/testing/simple/torch_mrhs.py`，
+正式端口用例 `torch/solver/mrhs-shared`（tier 0，断言 `setup_calls==1`、
+独立残差、与冷启动解一致）。
+
+**三端状态（2026-12-08，遵循 `pyqcu-three-backend-parity`）**：
+
+| 端 | 批量 matvec | 共享 setup | 标记 |
+|---|---|---|---|
+| Torch | 单 rank 真批量（多 rank 回退逐项） | 已实测 **2.04×**（4⁴×8 B=4；驱动 1.84×，含不同运行） | 已交叉验证（合成算子 + 真实 Dirac） |
+| KUPL | 无（fail-closed） | 层级资产由驱动建一次、`applyCloverMultigridQcu` 可重复调用；驱动待落 | 未交叉验证 |
+| CUDA/DCU | 无（fail-closed） | 同一生命周期（build 一次 + 多次 solve）；设备缺失 | 未交叉验证 |
+
+**不要**再把 `variant="block"` 的批量 Krylov 当加速卖点：它在宽谱不收敛，
+良条件数上也比 `diagonal` 慢；批量 matvec 在 CPU 上本身不加速。
 
 ### ⚠️ `_bistabcg_batch` 的 MPI 缺陷（已知问题，多 rank 下不要用）
 
@@ -1039,3 +1115,39 @@ B=2、kappa=0.1）：c64 8 次 / 真残差 1.2–1.7e-4（容差 7.9e-4）、c12
 4.7–4.9e-7（容差 7.9e-7），facade 的完整算符残差与独立重算逐位一致；
 `joint + parity` 按契约抛 `MRHSNotSupportedError`。入口
 `pyqcu/testing/python/conftest.mrhs_parity.py`。
+
+### 两段式混合精度（三端统一配方，2026-12-07）
+
+生产配方：c64 预解 → upcast → c128 主解（`_MG_USE_INIT_GUESS_=1`，
+c64 阶段只作预条件，终解与独立真残差以 c128 为准）。
+
+- **Torch**：`pyqcu.torch.solver.solve_two_stage(build_operator, b, ...)`；
+  `build_operator(dtype)` 必须返回同一物理算符的不同精度实例。返回
+  `(x, report)`，report 含两阶段迭代/分阶段秒数/`stage_residual_in_final_precision`/
+  `final_true_residual`。验证脚本 `pyqcu/testing/simple/torch_two_stage.py`
+  （4⁴×8、8³×16，mass 0.05；解差 5–9e-9）。
+- **Torch 的 MG stage（推荐）**：`torch_two_stage.py --stage-mg` 用
+  `LegacyMultigrid`（c64、levels=2、dof 12 24）作为 stage1，等价 CUDA 的
+  c64 V-cycle。8³×16/mass 0.05：冷启动 177 次/18.2 s → 两段式 11.1 s
+  （1.64×），解差 6e-9。`solve_two_stage(..., stage_solve=b_stage,op_stage->x)`
+  可接入任意 stage1（MG、CA-GCR、外部解）。
+  **硬前提**：`LegacyMultigrid` 必须传 `boundary_phase=(1,1,1,-1)`（2026-12-07
+  新增参数）——不传时内部算子默认周期，与生产 t 反周期是不同算子（4⁴×8
+  实测全残差 0.444 vs 2.4e-7）。`adaptive()` 在 `convergence_tol>3` 时会把
+  `num_level` 降到 1，属预期行为。
+- **KUPL**：`kupl_multigrid.py --init-guess PATH`（读 HDF5 解 slab，params[57]=1）。
+  16³×16/mass 0.05：c64 39 次/2.55 s + c128 **29 次/2.73 s**（冷 57 次/4.95 s）。
+  生产 mass −0.277 时 c64 阶段会跑满 max-iter（c64 全残差地板 ~2.5e-6），
+  实用做法是 `--max-iter 300` 限深，热启动仍把 c128 从 72 次降到 43 次。
+- **NUMA（KUPL 性能硬前提）**：无调度器/MPI 绑核时必须
+  `KUPL_NUMA_BIND=1`（可加 `KUPL_MEMORY_NODE=local`），并清空
+  `OMP_PROC_BIND/OMP_PLACES/GOMP_CPU_AFFINITY/KMP_AFFINITY`（env.sh 在
+  `KUPL_NUMA_BIND=1` 时自动清）。16³×16 实测 5.58→2.74→2.55 s（2.04×/2.19×）。
+- **KUPL levels≥2 的 dtype 校验缺陷（已修）**：`NumpyTensor` 必须有
+  `dtype` 属性（返回 `str(array.dtype)`），否则
+  `applyMultigridBuildNullVectorsQcu` 报 “got None”。小体积上层级 setup
+  （10.9 s）远大于求解收益，与 CUDA 的“层级不加速”结论一致。
+
+要点：c64 解在 c128 下的 Schur 地板约 2e-5（L32 c128 4 rank）/2.5e-6
+（8³×16），stage1 推到地板即可，再深无益；性能收益随 c128 求解占比
+增大而出现（L32：38.5→31.4 s；小体积可能持平）。

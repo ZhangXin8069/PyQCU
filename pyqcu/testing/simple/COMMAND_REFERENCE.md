@@ -178,6 +178,18 @@ python pyqcu/testing/simple/kupl_bistabcg.py [options]
 BiStabCG 使用 `mpi/solve_case.py --levels 1 --restart 0`；真正 Legacy-MG 使用
 `--levels 2 --restart 5` 并复用身份匹配的全局 cache。
 
+### `kupl_two_stage.py`
+
+```bash
+python pyqcu/testing/simple/kupl_two_stage.py --output SOL.h5 --report SOL.json \
+  [kupl_multigrid.py 的其余参数]
+```
+
+单进程两段式：先按 `--dtype c64`、`--stage-atol`（默认 1e-6）求解，再把解
+作为 `--dtype c128`、`--atol` 会话的初值。`--levels/--dof/--coarse-cache/
+--write-coarse-cache` 只作用于 c64 stage；c128 stage 固定 `--levels 1`。
+stage1 报告写 `<report>.stage1.json`。
+
 ### `kupl_multigrid.py`
 
 ```bash

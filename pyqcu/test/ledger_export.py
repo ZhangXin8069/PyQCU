@@ -73,7 +73,9 @@ from __future__ import annotations
 
 import csv
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -344,12 +346,47 @@ def export_ledger(payload: Mapping[str, Any], *,
         return LedgerExport(mode=mode, rows=0,
                             note="no ledger row to export")
     written_csv: Path | None = None
-    if target_csv is not None:
-        written_csv = ledger_csv.write_ledger_csv(target_csv, records)
     written_excel: Path | None = None
     if target_excel is not None:
-        written_excel = ledger_excel.write_ledger_excel(
-            target_excel, records, payload=payload, csv_path=written_csv)
+        # Write the CSV first: sheet 18_CSV_Index stats the file this export
+        # wrote, so building the workbook before the CSV made two otherwise
+        # identical exports differ (None vs the previous run's size).  Keep
+        # the pair consistent by backing the old CSV up and restoring it if
+        # the workbook fails; the workbook itself is staged and published
+        # atomically.
+        target_excel.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(
+            prefix=".ledger-export-", dir=str(target_excel.parent)))
+        staged_excel = staging / target_excel.name
+        backup_csv: Path | None = None
+        csv_written = False
+        try:
+            if target_csv is not None:
+                if target_csv.is_file():
+                    backup_csv = staging / (target_csv.name + ".bak")
+                    shutil.copy2(target_csv, backup_csv)
+                written_csv = ledger_csv.write_ledger_csv(
+                    target_csv, records)
+                csv_written = True
+            written_excel = ledger_excel.write_ledger_excel(
+                staged_excel, records, payload=payload,
+                csv_path=target_csv)
+            os.replace(staged_excel, target_excel)
+            written_excel = target_excel
+        except BaseException:
+            if csv_written:
+                if backup_csv is not None:
+                    os.replace(backup_csv, target_csv)
+                else:
+                    try:
+                        target_csv.unlink()
+                    except OSError:
+                        pass
+            raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    elif target_csv is not None:
+        written_csv = ledger_csv.write_ledger_csv(target_csv, records)
     return LedgerExport(
         csv_path=written_csv,
         excel_path=written_excel,

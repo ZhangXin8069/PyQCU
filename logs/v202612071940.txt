@@ -1,0 +1,113 @@
+# v202612071940 — 十轮复查第 9 轮：正式测试端口 `pyqcu/test/`（2026-12-07 18:42–19:40）
+
+## 0. 方法与范围
+
+- 基线：HEAD `18cabf3b`；只读 Explore 代理审查 `pyqcu/test/`（__main__、
+  common、driver、policy、ledger*、native、cuda_qcu、kupl_qcu、quda_qcu、
+  torch_qcu、selfcheck、units、_quda_child）与 `solver/krylov`、
+  `solver/multigrid` 选择器；代理未修改文件、未提交作业。
+- 本会话逐条读代码复核后修复；有 1 条（`FullModeOptions` 缺
+  `mg_nu_pre/post`）首次复核时漏看类归属，由 `--check` 的 l48 用例暴露后
+  修正。
+- 运行环境：`PYTHONPATH=<worktree>` 的 venv（安装态 site-packages 是
+  0.1.19，不能用于本树验证）。
+
+## 1. important（7 项，全部修复）
+
+1. **`--mg-nu-pre/--mg-nu-post` 未进入 full-mode 摘要**：
+   `FullModeOptions` 缺这两个字段（CLI 值只进了 `Test`），
+   `ROW_DIGEST_FIELDS`/`build_rows` 也缺，导致 `--resume` 会用另一套
+   平滑器参数的 PASS；native MG 的 `mg_nu_post` 更是被静默丢弃。
+   修复：`FullModeOptions` 增字段并从 `__main__` 传入、`as_dict()`/
+   `ROW_DIGEST_FIELDS`/`build_rows` 全链路；`driver` 对 mg 转发
+   `mg_nu_post`；`NativeCase`/`run_mg` 支持 `mg_nu_post`（CUDA 写入
+   outer-mode word 的 mu_post 位，KUPL 明确报错拒绝）。
+2. **`--mode validate` 空台账退出 0**：`validate_ledger` 在无 rows 时
+   `status=SKIP` 且 `_mode_exit` 映射 0，与 `merge_ledger`（空即 exit 1）
+   矛盾。修复：无 rows 或 problems 时 exit 1。
+3. **merge 的 problems 与 `--mode run` 的合并不进总判据**：
+   merge 文档在 `problems` 非空时仍 `status=PASS`，`_mode_run` 丢弃
+   merge 的 status/exit code。修复：problems 时 merge 文档 FAIL；
+   `_mode_run` 在 merge FAIL/SKIP 时把 run 置 FAIL。
+4. **solve/MG 独立真残差未跟随边界相位**：KUPL/CUDA solve 与
+   `native._true_residual` 用周期算符重算，而 native 求解器读
+   `KUPL_BOUNDARY_PHASE`/`QCU_BOUNDARY_PHASE`；反周期解会被判成假 FAIL。
+   修复：KUPL 单 rank 传 `boundary_phase`；KUPL 分布式非周期明确
+   `SKIP(boundary_phase_reference)`；CUDA `_full_clover_operator` 传
+   `boundary_phase_from_env()`；native 非周期 fail-closed
+   `VerificationUnavailable`。
+5. **QUDA solve 请求容差比自身 gate 粗**：`_solve_tolerance` 原用
+   `solve`（c64 1e-3），但 `quda_solve` gate 是 `native_solve`
+   （c64 2e-4）。修复：请求 `native_solve / 5`（c64 4e-5、c128 1e-8）。
+6. **非 native 行记录 `gauge_file/source_file` 但未消费**：内置 tier-0
+   executor 总是生成场，行/参考 CSV 却引用用户文件。修复：仅
+   `"/native/"` 行记录文件路径。
+7. **native dslash 被 `--dslash wilson|clover` 过滤**：native dslash
+   标签无 `dslash/wilson` 段。修复：native dslash 对 wilson/both 保留、
+   clover 无对应（返回 False）。
+
+## 2. pre_existing（6 项，全部修复）
+
+8. 空 skip reason 被占位符掩盖为 SKIP：`driver._split_skip` 不再造
+   reason，交由 `_apply_driver` 判 ERROR。
+9. full-mode 的 JUnit/Markdown 渲染 0 cases：`_report_cases` 在无
+   `cases` 时投影 `rows.items`（实测 JUnit `tests=2 failures=1`）。
+10. `--max-iter` 只对 solve/mg 转发，但 dslash 行也记录：改为所有
+    native kind 转发。
+11. `_apply_driver` 判 gate 时未传 `--atol`：传 `options.atol`。
+12. `write_row`/`paths.ensure` 的 OSError 逃逸为 traceback：包成
+    `UsageError`（exit 2）。
+13. `Multigrid.solve_result` 双 setup：新增 `_solve_impl`，setup 只
+    计一次。
+
+## 3. nit（3 项，全部修复）
+
+14. `relative_residual` 的 0/0 返回 0.0 与文档不符：统一返回 `inf`。
+15. `--mode prepare` 只校验 lattice 不校验 dtype：补齐 dtype 校验。
+16. `--ledger-export both` 非成对原子：CSV 先写（workbook 的
+    `18_CSV_Index` 需要本次 CSV 大小）并备份旧 CSV，workbook 暂存后
+    发布；workbook 失败时回滚 CSV。首版把 workbook 写在 CSV 前导致
+    确定性测试失败，已修正。
+
+## 4. 测试漂移
+
+- `pyqcu/testing/python/test_pyqcu_test_l48_matrix.py` 仍硬编码 19 个
+  tier-0 用例（现为 28）：3 个断言改为 `len(policy.TIER0_TAGS)`；
+  28 passed。
+
+## 5. 验证
+
+- `python -m pyqcu.test --check`：**20/20 PASS**（修复 `FullModeOptions`
+  后）。
+- in-memory 探针：mg_nu_pre 1 vs 7 的 run_id 不同且 row 带值；
+  native dslash wilson=True/clover=False/both=True；0/0 → inf；
+  validate 空 → exit 1；merge 空 → SKIP/exit 1；JUnit/Markdown 正常
+  投影 rows。
+- 单测（调度器或登录节点短命令）：
+  `test_pyqcu_test_port.py` 47 passed；`test_ledger_export.py`
+  23 passed / 7 skipped；`test_pyqcu_test_l48_matrix.py` 28 passed；
+  `test_pyqcu_test_driver.py` 14 passed；
+  `test_pyqcu_test_full_mode_atol.py` 7 passed；
+  `test_pyqcu_test_mg_options.py` 13 passed；
+  `test_pyqcu_test_mg_levels.py` 20 passed；
+  `test_pyqcu_test_launch.py` 45 passed；
+  `test_pyqcu_test_mg_guards.py` 33 passed / 2 skipped；
+  `test_ledger_parity.py` 1 skipped。
+- 正式快速门 `python -m pyqcu.test --quick`：调度器作业结果见 §6。
+
+## 6. 资源
+
+- 作业：75219091（1 task × 4 cpus、1 DCU、Elapsed 见 sacct）、
+  75221555（quick gate，1 task × 4 cpus、1 DCU、30 min 上限）。
+- 登录节点只跑 ≤120 s 的命令；分钟级 pytest 改在调度器，符合资源纪律。
+
+## 7. 快速门结果（job 75221555，2026-12-07 19:37–19:44）
+
+- `python -m pyqcu.test --quick --json ...`（调度器，1 task × 4 cpus、
+  1 DCU、Elapsed 见 sacct）：
+  **28 cases, 28 pass, 0 skip, 0 fail, 0 error, 0 timeout, 424.63 s**,
+  `overall: PASS`（c64、8×8×8×16、单 rank；本节点有 DCU，CUDA 用例实跑
+  而非 SKIP）。
+- `--check`：20/20 PASS。
+- 资源：作业 75219091（4 核、1 DCU、Elapsed 00:09:20）、
+  75221555（4 核、1 DCU、Elapsed 00:07:11）；结束时队列为空。

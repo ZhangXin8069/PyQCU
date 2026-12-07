@@ -60,6 +60,25 @@ def bistabcg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], to
         t = matvec(s)
         tts, ts = vdot_many(((t, t), (t, s)))
         if abs(tts) < 1e-30:
+            # Lucky breakdown: t = A*s has vanished.  When the shadow residual
+            # s is already at or below the target this is convergence, not a
+            # failure -- the x + alpha*p update is the solution.  This fires
+            # for warm-started solves whose start residual sits just above the
+            # target and whose first BiCGStab step overshoots to machine
+            # precision; the old unconditional raise turned a converged solve
+            # into an exception.
+            s_norm = tools.norm(s)
+            if s_norm < _tol:
+                x = x + alpha * p
+                r = s
+                r_norm = s_norm
+                if history is not None:
+                    history.append(float(r_norm))
+                if verbose:
+                    print(
+                        f"PYQCU::SOLVER::BISTABCG:\n Lucky breakdown at "
+                        f"iteration {i} with residual {r_norm:.6e}")
+                break
             raise RuntimeError(
                 f"BiCGStab breakdown at iter {i}: vdot(t, t) ≈ 0 "
                 f"(t is zero or near-zero). The method cannot continue.")

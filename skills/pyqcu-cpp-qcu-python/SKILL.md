@@ -17,10 +17,10 @@ CUDA 生产程序保持一 Python 进程 = 一 MPI rank = 一 GPU/DCU/GPGPU。AB
 
 | File | 位置 | Purpose |
 |------|------|---------|
-| `pyqcu.h` | `cpp/cuda/qcu/python/` | C 侧 `extern "C"` 声明——37 个入口，字段指针统一以 `long long` 传递，包含 legacy 与 Strict 全部入口；由 `qcu.pyx` 用 `cdef extern from "pyqcu.h"` 引入 |
+| `pyqcu.h` | `cpp/cuda/qcu/python/` | C 侧 `extern "C"` 声明——41 个入口，字段指针统一以 `long long` 传递，包含 legacy 与 Strict 全部入口；由 `qcu.pyx` 用 `cdef extern from "pyqcu.h"` 引入 |
 | `qcu_api.pxd` | `pyqcu/cuda/qcu/` | **权威** Cython 声明（38 行）；每个 C 调用必须带 `nogil`，`applyInitQcu` 另用 `except +` 转译 C++ 初始化异常，与 `pyqcu.h` 逐项同步 |
 | `qcu.pxd` | `pyqcu/cuda/qcu/` | `qcu_api.pxd` 的逐字节副本（同 md5），供按模块名 `qcu` 引用时使用 |
-| `qcu.pyx` | `pyqcu/cuda/qcu/` | Python 包装：`from qcu_api cimport ...` 全部 37 个入口；扩展以 C++ 编译，负责控制数组长度/dtype/device/contiguous 门禁与结果转换 |
+| `qcu.pyx` | `pyqcu/cuda/qcu/` | Python 包装：`from qcu_api cimport ...` 全部 41 个入口；扩展以 C++ 编译，负责控制数组长度/dtype/device/contiguous 门禁与结果转换 |
 | `qcu.pyi` | `pyqcu/cuda/qcu/` | 390 行类型存根（IDE 支持）；`pyqcu/cuda/qcu.pyi` 是指向它的符号链接 |
 
 `pyqcu.h` 必须与 `pyqcu/cuda/qcu/qcu_api.pxd` 完全同步；声明、参数顺序或返回类型

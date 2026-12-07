@@ -64,6 +64,36 @@ class _CachedLegacyCoarseOperator:
                 self.hop_nn, self.hop_diag, self.sitting.M, src)
 
 
+class _LazyGalerkinOperator:
+    """Lazy coarse operator ``A_c = R A_fine P`` for a parity hierarchy.
+
+    The full-field hierarchy stores its Galerkin operator as hopping+sitting
+    blocks.  The odd Schur complement ``S = D_oo - D_oe D_ee^-1 D_eo`` is not
+    of that form, so the level-1 operator applies ``S`` through the compact
+    basis (prolong, one fine ``matvec_parity``, restrict); deeper levels use
+    the previous lazy operator's ``matvec`` in the same composition.  It is the
+    correctness-first form (one coarse application costs one fine-level
+    matvec); a stored 33-stencil is the performance follow-up.
+    """
+
+    def __init__(self, fine_matvec: Any, null_vectors: Any, *,
+                 fine_dtype: Any, fine_device: Any):
+        self.fine_matvec = fine_matvec
+        self.null_vectors = null_vectors
+        self.fine_dtype = fine_dtype
+        self.fine_device = fine_device
+
+    def matvec(self, coarse_vec: Any) -> Any:
+        fine = tools.prolong(
+            local_ortho_null_vecs=self.null_vectors,
+            coarse_vec=coarse_vec).to(dtype=self.fine_dtype,
+                                      device=self.fine_device)
+        image = self.fine_matvec(fine)
+        return tools.restrict(
+            local_ortho_null_vecs=self.null_vectors,
+            fine_vec=image.to(dtype=self.null_vectors.dtype))
+
+
 class LegacyMultigrid:
     """Legacy 33-stencil 自适应多重网格实现。
 
@@ -107,7 +137,7 @@ class LegacyMultigrid:
 
     variant = "legacy"
 
-    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None, outer_solver: str = "bicgstab", ca_gcr_block_dim: int = 4):
+    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None, outer_solver: str = "bicgstab", ca_gcr_block_dim: int = 4, boundary_phase=None, t_boundary=None):
         """自适应多重网格 V-cycle 求解器。
 
         seed: 可选确定性种子 —— 给定时初始 b/x0 用独立本地 Generator 生成
@@ -137,6 +167,15 @@ class LegacyMultigrid:
                 "diverges (measured eig(gamma5 S) in [-1.24, +1.24]).")
         self.outer_solver = outer_name
         self.ca_gcr_block_dim = int(ca_gcr_block_dim)
+        # Global fermion boundary condition.  The level-0 operator must carry
+        # it explicitly: dslash.operator defaults to fully periodic, which is a
+        # *different* operator near the t-boundary (measured 0.157 relative
+        # difference on a 4^4x8 random field -- the production t anti-periodic
+        # solve would otherwise converge to the wrong operator).  Coarse
+        # operators inherit the phase through the fine hopping/sitting
+        # stencils, so only the level-0 build needs the argument.
+        self.boundary_phase = boundary_phase
+        self.t_boundary = t_boundary
         if self.ca_gcr_block_dim < 1:
             raise ValueError("ca_gcr_block_dim must be >= 1")
         self.process_grid = tuple(
@@ -215,6 +254,8 @@ class LegacyMultigrid:
             parity_only=bool(self.coarse_assets),
             clover_ee_inv=self.clover_ee_inv,
             clover_oo_inv=self.clover_oo_inv,
+            boundary_phase=self.boundary_phase,
+            t_boundary=self.t_boundary,
         )]
         if seed is not None:
             # bug40 后续: 多线程实例并行时全局 RNG 竞争使初始 b/x0 非确定;
@@ -442,7 +483,51 @@ class LegacyMultigrid:
                 f"but the hierarchy requires {transitions}")
         self._use_cached_assets = bool(self.coarse_assets)
 
+        parity_fine = None
         for i in range(1, len(self.lat_size_list)):
+            if self.support_parity:
+                # The parity hierarchy lives on the compact odd (Schur) field
+                # [12, Lx, Ly, Lz, Lt//2], not on the full lattice.  Building
+                # the level-1 null vectors from the full operator (the old
+                # behaviour) made the lonv 9-D product twice the Schur
+                # residual size and tools.restrict raised a shape error.
+                if self.coarse_assets:
+                    raise NotImplementedError(
+                        "Legacy parity hierarchy does not support cached "
+                        "coarse assets")
+                fine = ([self.lat_size[0], self.lat_size[1],
+                         self.lat_size[2], self.lat_size[3] // 2]
+                        if i == 1 else parity_fine)
+                coarse = [fine[axis] // self.mg_grid_size[axis]
+                          for axis in range(4)]
+                _null_vecs = _torch.randn(
+                    size=[self.dof_list[i], self.dof_list[i - 1]] + fine,
+                    dtype=self.dtype_list[i - 1],
+                    device=self.device_list[i - 1])
+                fine_matvec = (self.op_list[0].matvec_parity if i == 1
+                               else self.op_list[i - 1].matvec)
+                _null_vecs = tools.give_null_vecs(
+                    null_vecs=_null_vecs,
+                    matvec=fine_matvec,
+                    verbose=self.verbose).to(
+                        dtype=self.dtype_list[i],
+                        device=self.device_list[i])
+                self.nv_list.append(_null_vecs)
+                _local_ortho_null_vecs = tools.local_orthogonalize(
+                    null_vecs=_null_vecs,
+                    coarse_lat_size=coarse,
+                    verbose=self.verbose)
+                self.lonv_list.append(_local_ortho_null_vecs)
+                self.b_list.append(torch.zeros(
+                    size=[self.dof_list[i]] + coarse,
+                    dtype=self.dtype_list[i],
+                    device=self.device_list[i]))
+                self.op_list.append(_LazyGalerkinOperator(
+                    fine_matvec, _local_ortho_null_vecs,
+                    fine_dtype=self.dtype_list[i - 1],
+                    fine_device=self.device_list[i - 1]))
+                parity_fine = coarse
+                continue
             if self.coarse_assets:
                 asset = load_legacy_mg_assets(
                     self.coarse_assets[i - 1],
@@ -578,6 +663,35 @@ class LegacyMultigrid:
         if count >= self.num_convergence_sample//2:
             self.convergence_tol += 1
 
+    def _level0_warm_start(self, b: Any) -> Any:
+        """Return the warm start in the level-0 working layout.
+
+        A parity level-0 solve works on the compact odd block, so a full-field
+        ``_warm_x0`` must be split before it can be used as ``x``.
+        """
+        warm = self._warm_x0.to(b.device).clone()
+        if self.support_parity:
+            warm = tools.oooxyzt2poooxyzt(input_array=warm)[1]
+        return warm
+
+    def _finalize_parity_solution(self, x: Any, b_e: Any, b_origin: Any) -> Any:
+        """Recover the even block and return the full-field solution.
+
+        Both the normal exit and the ``initial_residual`` early return must
+        call this: returning the compact odd block from the early path made a
+        warm-started parity solve look like a half-lattice field (measured:
+        the caller's full-operator residual then failed with t=4 vs t=8).
+        """
+        x_e = self.op_list[0].give_x_e(b_e=b_e, x_o=x)
+        x_origin = tools.poooxyzt2oooxyzt(
+            input_array=torch.stack([x_e, x], dim=0))
+        r_origin = b_origin - self.op_list[0].matvec(src=x_origin)
+        r_origin_norm, b_origin_norm = norm_many((r_origin, b_origin))
+        self._cycle_stats["full_residual_norm"] = r_origin_norm
+        self._cycle_stats["full_relative_residual"] = (
+            r_origin_norm / max(b_origin_norm, 1e-30))
+        return x_origin.clone()
+
     def cycle(self, level: int = 0) -> torch.Tensor:
         """Run the CUDA-aligned Legacy BiCGStab/V-cycle control path."""
         matvec = self.op_list[level].matvec
@@ -630,7 +744,7 @@ class LegacyMultigrid:
                                       b_e=b_e)
 
         if level == 0 and self._warm_x0 is not None:
-            x = self._warm_x0.to(b.device).clone()
+            x = self._level0_warm_start(b)
         else:
             x = torch.zeros_like(b)
         r = b - matvec(x)
@@ -656,6 +770,8 @@ class LegacyMultigrid:
         if r_norm < tolerance:
             if level == 0:
                 self._cycle_stats["stop_reason"] = "initial_residual"
+                if self.support_parity:
+                    return self._finalize_parity_solution(x, b_e, b_origin)
             return x
 
         def coarse_correct(current_x: torch.Tensor, current_r: torch.Tensor,
@@ -932,19 +1048,12 @@ class LegacyMultigrid:
             print(f"PYQCU::SOLVER::LEGACY_MULTIGRID:\n Final residual: {r_norm:.2e}")
 
         if level == 0 and self.support_parity:
-            x_e = self.op_list[0].give_x_e(b_e=b_e, x_o=x)
-            x_origin = tools.poooxyzt2oooxyzt(
-                input_array=torch.stack([x_e, x], dim=0))
-            r_origin = b_origin - self.op_list[0].matvec(src=x_origin)
-            r_origin_norm, b_origin_norm = norm_many((r_origin, b_origin))
-            self._cycle_stats["full_residual_norm"] = r_origin_norm
-            self._cycle_stats["full_relative_residual"] = (
-                r_origin_norm / max(b_origin_norm, 1e-30))
+            x = self._finalize_parity_solution(x, b_e, b_origin)
             if self.verbose:
                 print(
                     f"PYQCU::SOLVER::LEGACY_MULTIGRID:\n "
-                    f"Final residual(origin): {r_origin_norm:.2e}")
-            x = x_origin.clone()
+                    f"Final residual(origin): "
+                    f"{self._cycle_stats['full_residual_norm']:.2e}")
         return x
 
     def _vcycle_preconditioner(self, level: int = 0):
@@ -996,7 +1105,7 @@ class LegacyMultigrid:
         x = ca_gcr(
             b, matvec, tol=tolerance, max_iter=self.max_iter,
             block_dim=self.ca_gcr_block_dim,
-            x0=(self._warm_x0.to(b.device) if self._warm_x0 is not None
+            x0=(self._level0_warm_start(b) if self._warm_x0 is not None
                 else None),
             precond=precond,
             if_rtol=False, verbose=self.verbose, history=history, stats=stats)

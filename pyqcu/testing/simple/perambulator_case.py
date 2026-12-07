@@ -577,6 +577,12 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     # ---- Dirac -------------------------------------------------------------
     tol = float(args.tol)
     maxiter = int(args.max_iter)
+    # One acceptance definition shared with the simple QCU/QUDA drivers
+    # (c64 gets the fp32 floor, c128 uses the requested tol).
+    common = _load_simple_helper("_common")
+    acceptance = common.solver_acceptance(
+        tol, dtype=np.dtype(np.complex64 if args.dtype == "c64"
+                            else np.complex128))
     multigrid = None
     if args.multigrid:
         multigrid = [[6, 6, 6, 3], [2, 2, 2, 2], [4, 4, 4, 4]]
@@ -717,8 +723,11 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             # single-spin sources did agree, so the defect is specific to the
             # block/multi-RHS path and must not be used for the perambulator.
             solution = core.MultiLatticeFermion(info, ns)
+            slot_iterations: list[int] = []
             for slot in range(ns):
                 solution[slot] = dirac.invert(v[slot])
+                slot_iterations.append(
+                    int(getattr(dirac.invert_param, "iter", 0) or 0))
             torch.cuda.synchronize()
             invert_seconds = time.perf_counter() - start
 
@@ -736,10 +745,18 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             # ``v.data`` covers every RHS at once: the L5 axis is the number
             # of right-hand sides (``ns``), so the norm over the whole array is
             # exactly the block ``b`` norm the residual is measured against.
-            b_norm = math.sqrt(float(torch.sum(torch.abs(v.data) ** 2)))
+            # Both sums are squared norms: under MPI they are rank-local, so
+            # reduce them before taking the square root, otherwise the
+            # "independent" residual is only a slab norm.
+            b2 = float(torch.sum(torch.abs(v.data) ** 2))
             diff = v.data - check.data
-            r_norm = math.sqrt(float(torch.sum(torch.abs(diff) ** 2)))
+            r2 = float(torch.sum(torch.abs(diff) ** 2))
             del diff
+            if comm.Get_size() > 1:
+                b2 = float(comm.allreduce(b2, op=MPI.SUM))
+                r2 = float(comm.allreduce(r2, op=MPI.SUM))
+            b_norm = math.sqrt(b2)
+            r_norm = math.sqrt(r2)
 
             # ``solution.data[slot]`` is the full four-component solution of
             # the already-rotated RHS ``slot`` (source S e_slot).  The physical
@@ -759,12 +776,19 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 # second-to-last (field-spin) axis back to the PyQCU basis.
                 solution_stack[src_idx, eigen, :, :, :, :, :, slot, :] = \
                     np.einsum("im,...mn->...in", spin_basis.conj().T, block)
+            residual = (r_norm / b_norm) if b_norm else 0.0
             records.append({
                 "t_source": int(source_t),
                 "eigen": int(eigen),
-                "residual": (r_norm / b_norm) if b_norm else 0.0,
+                "residual": residual,
                 "invert_seconds": invert_seconds,
-                "iterations": int(getattr(param, "iter", 0) or 0),
+                # Four independent single-slot solves per eigenvector; report
+                # the sum, not just the last slot's count.
+                "iterations": int(sum(slot_iterations)),
+                "iterations_per_slot": slot_iterations,
+                "converged": bool(math.isfinite(residual)
+                                  and residual <= acceptance
+                                  and max(slot_iterations, default=0) < maxiter),
                 "gflops": float(getattr(param, "gflops", 0.0) or 0.0),
                 "quda_seconds": float(getattr(param, "secs", 0.0) or 0.0),
             })
@@ -808,6 +832,18 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     except Exception as exc:  # noqa: BLE001 - diagnostics only
         device_memory["reduce_error"] = f"{type(exc).__name__}: {exc}"
 
+    # Convergence is a global property: a rank with no unconverged record must
+    # not report PASS while another rank's RHS exceed acceptance.
+    local_unconverged = [item for item in records if not item.get("converged")]
+    local_ok = int(not local_unconverged)
+    total_records = len(records)
+    unconverged_count = len(local_unconverged)
+    if ranks > 1:
+        local_ok = int(comm.allreduce(local_ok, op=MPI.MIN))
+        total_records = int(comm.allreduce(len(records), op=MPI.SUM))
+        unconverged_count = int(comm.allreduce(len(local_unconverged),
+                                               op=MPI.SUM))
+    all_converged_global = bool(total_records) and bool(local_ok)
     report = {
         "schema": SCHEMA_VERSION,
         "backend": "quda",
@@ -841,6 +877,19 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         "max_residual": max((item["residual"] for item in records), default=None),
         "mean_residual": (float(np.mean([item["residual"] for item in records]))
                           if records else None),
+        "residual_acceptance": acceptance,
+        "rhs_convergence": {
+            "all_converged": all_converged_global,
+            "records_total": int(total_records),
+            "unconverged_count": int(unconverged_count),
+            # Rank-local detail; ``unconverged_count`` is the global count.
+            "unconverged_records": [
+                {"t_source": item["t_source"], "eigen": item["eigen"],
+                 "iterations": item["iterations"],
+                 "iterations_per_slot": item.get("iterations_per_slot"),
+                 "relative_true_residual": item["residual"]}
+                for item in local_unconverged],
+        },
         "iterations_total": sum(item["iterations"] for item in records),
         "invert_seconds_total": sum(item["invert_seconds"] for item in records),
         "perambulator_shape": list(shape),
@@ -991,6 +1040,10 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     owned: list[int] = []
     tol = float(args.tol)
     maxiter = int(args.max_iter)
+    common = _load_simple_helper("_common")
+    acceptance = common.solver_acceptance(
+        tol, dtype=np.dtype(np.complex64 if args.dtype == "c64"
+                            else np.complex128))
     # ``solve_mrhs`` is the public MRHS facade.  It is called with the same four
     # right-hand sides as QUDA's ``invertMultiSrc`` and returns an independently
     # recomputed ``b - A x`` per RHS, so the residual column of the comparison
@@ -1098,6 +1151,20 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     except Exception as exc:  # noqa: BLE001 - diagnostics only
         device_memory["error"] = f"{type(exc).__name__}: {exc}"
 
+    # Global convergence: see the identical block in ``run_quda``.
+    local_unconverged = [
+        item for item in records
+        if not item.get("converged")
+        or float(item.get("residual", float("inf"))) > acceptance]
+    local_ok = int(not local_unconverged)
+    total_records = len(records)
+    unconverged_count = len(local_unconverged)
+    if ranks > 1:
+        local_ok = int(comm.allreduce(local_ok, op=MPI.MIN))
+        total_records = int(comm.allreduce(len(records), op=MPI.SUM))
+        unconverged_count = int(comm.allreduce(len(local_unconverged),
+                                               op=MPI.SUM))
+    all_converged_global = bool(total_records) and bool(local_ok)
     report = {
         "schema": SCHEMA_VERSION,
         "backend": "qcu-torch",
@@ -1132,23 +1199,26 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         "max_residual": max((item["residual"] for item in records), default=None),
         "mean_residual": (float(np.mean([item["residual"] for item in records]))
                           if records else None),
-        # ``main()`` sets status=PASS whenever ``run_qcu`` returns without
-        # raising, so PASS alone does **not** mean every RHS converged.  This
-        # block makes the distinction machine-readable instead of leaving it to
-        # whoever reads ``records[*].converged``.
-        # Measured: c64 @ 8^3x16 ne=4 tol=1e-6 hits max_iter=5000 on 2 of 4
-        # eigenvectors (residual floor ~1e-6, i.e. ~8 eps32) while c128 on the
-        # same lattice converges in ~97 iterations at 9.7e-09.  That is the
-        # single-precision floor, not a solver defect.
+        # ``main()`` gates PASS on this block: every record must be flagged
+        # converged by the solver *and* its independent true residual must sit
+        # at or below the shared acceptance (requested tol, with the dtype
+        # floor for c64).  Measured: c64 @ 8^3x16 ne=4 tol=1e-6 hits
+        # max_iter=5000 on 2 of 4 eigenvectors (residual floor ~1e-6, i.e.
+        # ~8 eps32) while c128 on the same lattice converges in ~97 iterations
+        # at 9.7e-09.  That is the single-precision floor, not a solver defect;
+        # such a run is now reported FAILED instead of silently PASS.
+        "residual_acceptance": acceptance,
         "rhs_convergence": {
-            "all_converged": bool(records) and all(
-                item.get("converged") for item in records),
+            "all_converged": all_converged_global,
+            "records_total": int(total_records),
+            "unconverged_count": int(unconverged_count),
+            # Rank-local detail; ``unconverged_count`` is the global count.
             "unconverged_records": [
                 {"t_source": item["t_source"], "eigen": item["eigen"],
                  "iterations": item["iterations"],
                  "iterations_per_rhs": item.get("iterations_per_rhs"),
                  "relative_true_residual": item.get("relative_true_residual")}
-                for item in records if not item.get("converged")],
+                for item in local_unconverged],
         },
         "iterations_total": sum(item["iterations"] for item in records),
         "invert_seconds_total": sum(item["invert_seconds"] for item in records),
@@ -1523,12 +1593,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             perambulator, payload = run_qcu(args, lattice, sources)
         report.update(payload)
-        report["status"] = "PASS"
+        # PASS requires every RHS to be converged: the solver flag and the
+        # independent true residual (against the shared dtype-aware
+        # acceptance).  Saving the perambulator is PASS-only, like solve_case's
+        # atomic solution publish, so a numerically unconverged run never leaves
+        # a production-named .npy behind to be mistaken for evidence.
+        rhs = report.get("rhs_convergence") or {}
+        all_converged = bool(rhs.get("all_converged"))
+        report["all_converged"] = all_converged
+        if all_converged:
+            report["status"] = "PASS"
+        else:
+            report["status"] = "FAILED"
+            report["error"] = (
+                "not all perambulator RHS converged: "
+                f"{len(rhs.get('unconverged_records', []))} of "
+                f"{len(report.get('records', []))} record(s) exceed "
+                f"acceptance={report.get('residual_acceptance')}")
+            exit_code = 3
         # Only rank 0 writes: ``run_qcu`` returns its perambulator on *every*
         # rank (the Allreduce makes them identical), so letting all ranks
         # ``np.save`` to the same path would be a write race that can leave a
         # truncated .npy behind (``run_quda`` already returns None off rank 0).
-        if (perambulator is not None and args.save_perambulator is not None
+        if (all_converged and perambulator is not None
+                and args.save_perambulator is not None
                 and int(report.get("mpi_rank", 0) or 0) == 0):
             args.save_perambulator.parent.mkdir(parents=True, exist_ok=True)
             np.save(args.save_perambulator, perambulator)

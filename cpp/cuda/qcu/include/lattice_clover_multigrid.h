@@ -6482,6 +6482,15 @@ template <typename T> struct LatticeCloverMultigrid {
     // 排查 MG 是否生效时，先看外层是不是 GCR/FGMRES，再看门控日志。
     const int gW = 6; const double gTH = 0.9;
     int g_win_n=0, g_fail=0; double g_win_ln=0; bool g_prec_off=false;
+    // PYQCU_MG_GATE=0 keeps the preconditioner enabled for the whole solve.
+    // Ablation switch for cheap-V-cycle sweeps (mu_post small): the adaptive
+    // gate would otherwise disable a weak-but-cheap V-cycle after two windows
+    // and silently turn the run into unpreconditioned FGMRES.  Default stays
+    // 1 so production behaviour is unchanged.
+    static const bool g_gate_enabled = []() {
+      const char *value = std::getenv("PYQCU_MG_GATE");
+      return !(value != nullptr && std::atoi(value) == 0);
+    }();
     for(int restart=0; restart < (max_iter + m -1)/m; restart++){
       // Compute r = b - A x (true residual for restart)
       if(restart>0){
@@ -6603,7 +6612,7 @@ template <typename T> struct LatticeCloverMultigrid {
             g_win_n++;
             if(g_win_n>=gW){
               double gfac=std::exp((ln_r-g_win_ln)/g_win_n);
-              if(gfac>=gTH){ if(++g_fail>=2 && !g_prec_off){
+              if(g_gate_enabled && gfac>=gTH){ if(++g_fail>=2 && !g_prec_off){
                   g_prec_off=true;
                   if(rank==0&&verbose)
                     log_write<T>("PYQCU::SOLVER::MULTIGRID::\n GCR-GATE: preconditioner disabled"

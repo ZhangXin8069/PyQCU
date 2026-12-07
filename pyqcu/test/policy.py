@@ -483,6 +483,14 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
     # single-source solve (same trajectory claim), the ``block`` variant must
     # converge on the production ``[B, e, X, Y, Z, T/2]`` layout with a true
     # residual inside the solver gate, and B=1 must agree with one BiCGStab.
+    "mrhs_shared": {
+        "mrhs_shared_setup_calls": {"eq": 1},
+        "mrhs_shared_residual": {"le": "solve"},
+        "mrhs_shared_reference_relative": {"le": 1e-4},
+        "mrhs_shared_iterations_min": {"gt": 0},
+        "mrhs_shared_finite": {"eq": True},
+        "mrhs_shared_converged": {"eq": True},
+    },
     "block_krylov": {
         "diagonal_relative": {"le": 1e-4},
         "single_block_relative": {"le": 1e-4},
@@ -596,6 +604,7 @@ TIER0_RUNNERS: dict[str, str] = {
     "torch/solver/laplacian-eigen": "torch_qcu:run_solve_laplacian_eigen",
     "torch/solver/lanczos-atol": "torch_qcu:run_solve_lanczos_atol",
     "torch/solver/block-krylov": "torch_qcu:run_solve_block_krylov",
+    "torch/solver/mrhs-shared": "torch_qcu:run_solve_mrhs_shared",
 }
 
 #: Tier-0 tags in declaration (and therefore ``--list``) order.
@@ -605,8 +614,8 @@ TIER0_TAGS: tuple[str, ...] = tuple(TIER0_RUNNERS)
 #: compares the *derived* ``TIER0_RUNNERS``/``units.CASES`` against these
 #: numbers, so adding a case forces one explicit acknowledgement here instead
 #: of hand-editing several literals in ``selfcheck.py``.
-TIER0_EXPECTED_COUNT = 28
-TIER0_EXPECTED_BACKENDS = {"torch": 18, "cuda": 3, "kupl": 5, "quda": 2}
+TIER0_EXPECTED_COUNT = 29
+TIER0_EXPECTED_BACKENDS = {"torch": 19, "cuda": 3, "kupl": 5, "quda": 2}
 
 #: A concrete device string (``cuda:3``, ``dcu:0``, ``npu``...) passes through
 #: :func:`device_for_runner` unchanged; only the five vocabulary words are
@@ -919,6 +928,12 @@ def dslash_selects(kind: str, tag: str, dslash: Any) -> bool:
     patterns = DSLASH_TAG_FILTERS[choice]
     if not patterns or kind != "dslash":
         return True
+    if "/native/" in tag:
+        # The native dslash runner is the Wilson dslash and carries no
+        # ``dslash/wilson`` segment, so the generic patterns dropped it even
+        # for ``--dslash wilson``.  Keep it for all/both/wilson; a clover
+        # request genuinely has no native counterpart.
+        return choice != "clover"
     return _tag_matches_patterns(tag, patterns)
 
 

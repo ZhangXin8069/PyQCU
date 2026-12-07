@@ -60,7 +60,7 @@ prune、`setup.py` 排除，安装用户没有该包）。旧顶层 `examples/` 
 
 ```bash
 source ./env.sh
-python -m pyqcu.test --list                               # 正式：28 个 tier 0 用例，不 import 后端
+python -m pyqcu.test --list                               # 正式：29 个 tier 0 用例，不 import 后端
 python -m pyqcu.test --quick                              # 正式：tier 0，8 8 8 16，c64
 python -m pyqcu.test --mode list --json -                 # 正式：full-mode 台账行，不执行
 python -m pyqcu.test --backend cpu --dtype complex128 --solver cg
@@ -410,3 +410,18 @@ mpirun -np 1 python -u conftest.py
 | `docs/l64_matrix_cells_20261125-csv.md` | L64x128 矩阵 19 行的 CSV 明细（`-csv.md` 只为绕过渲染，内容是纯 CSV，14 列）：`{c64,c128} x {bistabcg,mg-2} x {16,32,64,128}` 全部 `status=PASS` 且 `residual_verified=true`，残差由独立 torch 全 Wilson-Clover 算符给出。三点不可省：16-rank 的放置只有四个 `*_16dual` 格在作业日志里有 `nnodes 2`，32/64/128 的节点数**未记录**（`launcher.nodes=None`）；MG 行 `iterations_available=False`（MG 不暴露迭代数），不能与 bistabcg 列比速率；`seconds` 只在同一分配内可比（同脚本跨分配 2.1x 摆幅）。`c128 bistabcg @16 单节点` 缺格。 | `pyqcu-testing`, `pyqcu-benchmark`, `pyqcu-solver` |
 | `docs/l48_cliff_fixed_20261125-csv.md` | L48 「两节点断崖」修复前/后的 CSV 明细（`-csv.md` 只是文件名，内容是纯 CSV）：16r 未绑定 186.08/196.00 s vs 绑定 2.0628 s，32r 未绑定 102.4651 s vs 绑定 3.0406 s，并列出 `us/site` 2.93 vs 3.13 —— 每站点成本本来就平坦，所以**不存在扩展性突变**，这是启动器漏掉 `KUPL_NUMA_BIND`/`KUPL_MEMORY_NODE`/`KUPL_HUGEPAGE` 的配置缺陷。`seconds` 只在同一分配内可比（同脚本跨分配 2.1x），且不得当作并行扩展曲线。 | `pyqcu-kupl`, `pyqcu-testing`, `pyqcu-benchmark` |
 | `docs/pyqcu_test_l48_review.md` | 发布前必须十轮（R1–R10）全 PASS；当前快照 R1/R2/R6/R7/R9 FAIL、R3/R4/R5 部分 PASS、R8 的 docs 计数已修复（PASS）、R10 UNVERIFIED；`0.1.17`/`test37` 已发布不可覆盖，下一版只能是 `0.1.18`/`test38`；`bug45` 是唯一历史 tag-chain `[BLOCK]`，不重写、不声称 tag gate 全绿。 | `pyqcu-testing`, `pyqcu-docs`, `pyqcu-tag` |
+
+## 形式化参考与完成度台账
+
+| 文档 | 要点 |
+|---|---|
+| `docs/boundary_phase.md` | 四方向 hop sign 的数学定义与槽 100 位掩码；相位接线先读。 |
+| `docs/boundary_phase_tier0_design.md` | 边界相位并入正式端口的时点设计（C 级）。 |
+| `docs/laplacian_eigen.md` | 3D Laplacian/特征向量的三端实现与生产源口径。 |
+| `docs/mrhs.md` | MRHS 块 BiCGStab 的形式化语义与批量 ABI 边界。 |
+| `docs/mrhs_shared_setup.md` | 共享 setup 多 RHS：契约、2.04×/1.86× 实测、交叉验证。 |
+| `docs/mixed_precision.md` | 两段式与真混合精度：配方、实测 1.17×、验收与边界。 |
+| `docs/mrhs_parity.md` | MRHS×奇偶能力矩阵与 fail-closed 契约。 |
+| `docs/quda_pyqcu_completion_ledger_20261202.md` | 2026-12-02 完成度台账（C 级）。 |
+| `docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md` | QUDA 源码对照（C 级）。 |
+| `docs/stout_smear.md` | stout 数学定义、指数化与 `dir_ignore` 语义。 |

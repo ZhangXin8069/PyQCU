@@ -273,13 +273,39 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   mpi/qcu_multigrid；worker 先把 KUPL 奇偶压缩规范场 `[2,3,3,4,...]` 展开成
   `[3,3,4,x,y,z,t]`，用 `support_parallel=True` 的 `stout_smear`（并把
   `--grid` 写进 `PYQCU_PROCESS_GRID`，否则多 rank halo 会按错误分解交换），
-  再压回后建 Clover。**levels≥2 + stout 目前 fail-closed**（cache identity
-  没有 stout 字段）。
-- Torch 核与 KUPL 参考核实测一致：max|A−B| 4.2e-7（8³ 随机场）。
-- L24×64 2 rank：未 smeared QCU 2 次/0.200 s vs QUDA 4 次/0.257 s；
-  stout(1,0.125,4) 下 QCU **60 次/6.00 s** vs QUDA **137 次/7.66 s**
-  （QCU 快 1.28×），解向量 rel 3.32e-5（≤1e-4）。stout 使同 κ 算符
-  靠近临界，两边迭代都大涨，属物理效应。
+  再压回后建 Clover。cache 复用现在校验**完整 identity**（lattice/dtype/
+  mass/csw/dof/mg_grid/boundary_phase/stout/gauge_file_sha256 或
+  gauge_canonical_sha256），不再只比 stout 三元组。
+- **builder 的 null 向量必须与 stencil 用同一 smeared 场（2026-12-07 修）**：
+  `_distributed_mg_cache.py` 原先只在 stencil patch 阶段做 stout，null 向量
+  建在未 smeared 场上；新增 `_smear_local_gauge()` 在
+  `_build_cuda_null_vectors/_build_kupl_null_vectors` 之前做同参数分布式
+  stout。修复后同一等级的 `lonv` 与旧 cache 差 max 0.30。
+- Torch 核与 KUPL 参考核实测一致：max|A−B| 4.2e-7（8³ 随机场）；
+  真实 L24 上 4-rank 分布式 CUDA smearing 与串行 GPU **逐位相同**
+  （max 0.0），与串行 CPU 差 5.1e-7。smearing 本身无缺陷。
+- **`run_gcr` 的自适应预条件门控是 4-rank stout 迭代暴涨的根因**：
+  窗口 W=6、几何平均残差因子 ≥0.9 连续 2 窗即永久关闭 MG，退化为无预条件
+  FGMRES；该消息只在 native verbose 下打印。4 rank + stout + 默认
+  `mu_post=20` 会触发（≈590 次、每迭代仅 ~0.009 s），`mu_post>=30` 不触发。
+  worker 现固定 native verbose=1 并把日志增量里的 `GCR-GATE` 计数写入报告
+  `preconditioner_gate_events`/`preconditioner_gate_disabled`；排查迭代数
+  异常时先看这两个字段。
+- **4 rank（2×2×1×1）stout 实测**（L24×64、max-iter 2000）：最佳是
+  **levels=1 + mu_post=35：39 次 / 4.956 s**（QUDA nvec6 137 次 /
+  6.372 s，QCU 快 1.29×，解差 6.1e-5）。levels=2 E=12 mu30 51 次/
+  7.672 s、E=24 mu30 46 次/8.659 s、CA-GCR 29–36 s：层次与 CA-GCR 都
+  不进入最优配置；粗校正仍未带来墙钟收益。**mu35 只用于 smeared
+  近临界算符**：未 smeared 时它仍收敛 2 次，但墙钟从 0.173 s 拉到
+  0.282 s，生产默认应保持 mu_post=20。
+- **`--restart` 对 FGMRES 外层无效**：`run_gcr` 的重启长度硬编码
+  `m=10`，`num_restart` 只作粗校正间隔且该路径不使用，因此
+  `--restart 5/10/20` 结果逐位相同；不要把它当调优旋钮。
+- 2 rank（2×1×1×1）stout(1,0.125,4)：QCU 60 次/6.00 s vs QUDA
+  137 次/7.66 s，解 rel 3.32e-5；4 rank 因本地平滑器分域效应迭代升到
+  39–59（mu35/30），仍靠每迭代更快保持墙钟优势。c64 下解向量差在
+  ~1e-6 真残差处可被容差放大到 1e-4 量级，1e-5 的 parity 目标需 c128
+  或更紧的 atol。
 - 顺带修：`pyqcu/kupl/qcu.py` 的 gauge 布局索引网格未跟随设备
   （PyQUDA 会话下 RuntimeError）；QUDA benchmark 的 `stout_smear_qdp`
   QDP 轴序错误且未设 `PYQCU_PROCESS_GRID`。
@@ -316,3 +342,58 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   post16 3 次/0.237 s、post28 2 次/0.262 s）。
 - **混合精度路径缺口**：`apply_mg_prec_mixed`（仅粗细层 dtype 不同时启用）
   没有 post-smoothing，是同源缺陷，未修；均匀精度路径不受影响。
+
+### 2026-12-07 c128 真实生产 MG 协议（L32/L48）
+
+- **工况**：L32=32³×64、L48=48³×96；c128；stout 1 步 ρ=0.125、
+  dir_ignore=4；t 反周期；求解 `--atol 5e-10`、独立验收
+  `--acceptance-atol 1e-9`（native 递推真残差比自报高约 10%，不能用
+  同一个 atol 兼作两用）。
+- **生产源**：refer/sush 式 Laplace-eigen——本征规范场 stout 10 步
+  ρ=0.12，在 3D 色空间 Laplacian 上求 lowest Ritz，取单时间片 t0、
+  spin 0。生成器 `make_eigen_source.py`（本会话脚本，未入库）；L32
+  实测 λ=0.071554、Ritz 真残差 8.45e-4（`partial`，报告中注明）。
+- **L32 基线（4 rank、c128、eigen 源）**：
+  levels=1 **110 次 / 54.61 s / 6.24e-10 PASS**；
+  levels=2 E=12 **108 次 / 67.52 s / 5.77e-10 PASS**。
+  层次仍只增加墙钟（+24%）。
+- **QUDA 对照**：现有 build 必须启用 `GPU_MULTIGRID_DOUBLE`
+  （`include/multigrid.h`；上游只在 HOST_DEBUG 下），并关闭
+  `QUDA_DIRAC_STAGGERED`/`QUDA_DIRAC_DOMAIN_WALL` 才能编译通过；
+  `QUDA_MULTIGRID_NVEC_LIST=6,24,32`（nvec=12 未实例化）。
+  QUDA L32 用 `--solver mg --dtype c128 --tol 5e-10 --nvec 6
+  --stout-steps 1 --spin-transform V --spin-transform-inverse`。
+- **L48 资源（2026-12-07 实测修正）**：该 Slurm batch 的
+  `--gres=dcu:4` 是**每节点**计数，2 节点即 8 卡；账户**并发上限
+  8 DCU**（4 卡作业在跑时 8 卡作业以 `AssocGrpGRES` PENDING）。
+  `--mem-per-cpu` 上限 3500 MB/CPU：2 节点/8 tasks 只有 28 GB
+  （14 GB/节点）。2 节点作业中只有 `--cpus-per-task=1` 能稳定拿到
+  4 DCU/节点（cpus=2 →1/节点、cpus=3/4 →2/节点）。L48 c128 4 rank
+  在 16 GB 显存上于 stout 阶段 OOM（PyTorch 已占 13.7 GB），必须
+  8 rank；8 rank 的宿主内存预算 3.5 GB/rank。
+- **L32 c128 生产求解器矩阵（4 rank、eigen 源、atol 5e-10）**：
+  纯 fine BiCGStab **1340 次 / 38.46 s** 最优；纯 fine FGMRES(10)
+  2744 次 / 50.28 s；levels=1 mu35 110 次 / 54.61 s。**BiCGStab 是
+  生产外层**（每迭代 28.7 ms，2 次 matvec）。
+- **门控（GCR-GATE）判定正确**：mu≤25 的 V-cycle 每 cycle 只降
+  8–9%，触发后退化为无预条件 FGMRES；`PYQCU_MG_GATE=0` 强制全程
+  预条件（mu4）反而 1217 次 / **90.0 s**。门控是对弱 V-cycle 的
+  正确保护，不要为“用上 MG”而关闭它。
+- **两段式混合精度（QUDA 式，worker `--two-stage`）**：同一进程先
+  跑 **c64 V-cycle**（levels=1、mu8–16、atol 1e-6），把解 upcast 作
+  c128 BiCGStab 的 x0（`_MG_USE_INIT_GUESS_=1`），c64 runtime 在
+  `applyEndQcu` 后释放、再建 c128 Clover。实测（L32 4 rank）：
+  c64 mu8 @1e-6 **14.68 s** + c128 修正 **16.75 s**（581 次）=
+  **31.43 s**（vs 单段 38.46 s）。端到端 step 77 s vs QUDA 98 s。
+  c64 解在 c128 下的 Schur 地板约 **2e-5**：c64 自报 1e-10 仍被
+  native “FULL residual gate” 拒绝（全残差 2.4e-5），stage1 只需
+  推到该地板，再深无益。
+- **8 rank / 2 节点（跨节点 MPI）**：QCU BiCGStab 1354 次 /
+  **34.16 s**（4 rank 38.46 s，仅 1.13×）；QUDA 同配置 **60.11 s**
+  （4 rank 33.81 s，**负扩展**），8 rank 时 QCU 反超 1.76×。
+  生产优先 4 rank/单节点；跨节点只用于显存/容量需要。
+- **LIME 读取是生产 setup 的主要开销**：`read_lime_gauge` 逐行
+  Python CRC（L48 每 rank 4250 万行）且每 rank 全量读整个文件。
+  worker 新增 `--gauge-sha256`：rank 0 校验整文件 SHA256 后广播，
+  各 rank 用 `read_lime_gauge_slab` 只读本地 QDP slab（已与 memmap
+  逐位对照）。生产提交必须带该参数，否则 L48 setup 会超过 10 分钟。

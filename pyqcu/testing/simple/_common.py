@@ -26,7 +26,8 @@ import h5py
 import numpy as np
 
 try:
-    from ._lime import lime_metadata, read_lime_gauge, write_lime_gauge
+    from ._lime import (lime_checksum, lime_metadata, read_lime_gauge,
+                        write_lime_gauge)
     from ._layouts import (
         kupl_fermion_to_qcu,
         kupl_gauge_to_qcu,
@@ -40,7 +41,8 @@ try:
         quda_clover_to_qcu,
     )
 except ImportError:  # direct script execution from this directory
-    from _lime import lime_metadata, read_lime_gauge, write_lime_gauge
+    from _lime import (lime_checksum, lime_metadata, read_lime_gauge,
+                       write_lime_gauge)
     from _layouts import (
         kupl_fermion_to_qcu,
         kupl_gauge_to_qcu,
@@ -340,6 +342,27 @@ def solver_acceptance(
     real_dtype = np.empty((), dtype=dtype).real.dtype
     multiplier = 2048 if real_dtype.itemsize <= 4 else 128
     return max(float(atol), float(np.finfo(real_dtype).eps) * multiplier)
+
+
+def acceptance_relaxed(
+        residual: float, atol: float, *,
+        dtype: np.dtype = np.dtype(np.complex64),
+        strict: bool = False) -> bool:
+    """True when the dtype floor (not the requested ``atol``) admitted the run.
+
+    ``convergence_status(..., strict=False)`` intentionally widens c64 to
+    ``max(atol, 2048*eps32)``; production reports make that automatic
+    relaxation machine-readable so a PASS at 1e-4 with ``--atol 1e-6`` is not
+    mistaken for a solve at the requested tolerance.
+    """
+    try:
+        value = float(residual)
+    except (TypeError, ValueError):
+        return False
+    if not np.isfinite(value):
+        return False
+    return float(atol) < value <= solver_acceptance(
+        atol, dtype=dtype, strict=strict)
 
 
 def convergence_status(

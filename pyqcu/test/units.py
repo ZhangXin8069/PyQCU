@@ -353,6 +353,12 @@ CASES: tuple[Case, ...] = (
         expect=policy.RESIDUAL_GATES["block_krylov"],
         timeout=_SOLVE,
     ),
+    _case(
+        "torch/solver/mrhs-shared", "torch_qcu:run_solve_mrhs_shared",
+        "mrhs_shared",
+        expect=policy.RESIDUAL_GATES["mrhs_shared"],
+        timeout=_SOLVE,
+    ),
 )
 
 # ---------------------------------------------------------------------------

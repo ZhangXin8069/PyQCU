@@ -369,13 +369,13 @@ def test_a_64_rank_plan_refuses_a_two_node_allocation() -> None:
 # ---------------------------------------------------------------------------
 def test_default_list_and_quick_stay_nineteen_with_cg() -> None:
     default = _json("--list")
-    assert default["count"] == 19
+    assert default["count"] == len(policy.TIER0_TAGS)
     tags = {case["tag"] for case in default["cases"]}
     assert tags == set(policy.TIER0_TAGS)
     assert {"torch/solve/cg", "kupl/solve/cg"} <= tags
 
     quick = _json("--quick", "--list", "--l48-two-node")
-    assert quick["count"] == 19
+    assert quick["count"] == len(policy.TIER0_TAGS)
     assert not [case for case in quick["cases"]
                 if "l48" in str(case.get("tag", ""))]
     assert {"torch/solve/cg", "kupl/solve/cg"} <= {
@@ -386,7 +386,7 @@ def test_l48_plan_retires_cg_but_keeps_the_rest() -> None:
     payload = _json("--mode", "list", "--lattice-preset", "L48")
     rows = payload["rows"]["items"]
     tags = {row["tag"] for row in rows}
-    assert len(rows) == 19 - len(l48.CG_TAGS) == 17
+    assert len(rows) == len(policy.TIER0_TAGS) - len(l48.CG_TAGS)
     assert not [tag for tag in tags if tag.endswith("/cg")]
     assert set(policy.TIER0_TAGS) - set(l48.CG_TAGS) <= tags
     assert {tuple(row["lattice"]) for row in rows} == {(48, 48, 48, 96)}
@@ -443,7 +443,7 @@ def test_l48_flag_needs_a_full_mode_or_list() -> None:
 def test_l48_matrix_has_no_strict_or_cg_case_in_the_cli() -> None:
     payload = _json("--list", "--l48-two-node")
     tags = [str(case["tag"]) for case in payload["cases"]]
-    assert len(tags) == 19 + len(l48.DECLARATIONS)
+    assert len(tags) == len(policy.TIER0_TAGS) + len(l48.DECLARATIONS)
     assert not [tag for tag in tags if tag.endswith("/cg") and "l48" in tag]
     assert not [tag for tag in tags if "strict" in tag and "l48" in tag]
     assert payload["retired_groups"][0]["group"] == "l48/cg"

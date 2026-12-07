@@ -72,7 +72,7 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
-Both commands compile the native library on the installing machine. If that
+All three commands compile the native library on the installing machine. If that
 machine also exports `PYQCU_KUPL_BUILD_DIR` (as a PyQCU `env.sh` checkout
 does), the pinned build directory may carry a `CMakeCache.txt` generated for a
 **different** source tree; since 0.1.20 both `cpp/kupl/qcu/make.sh` and

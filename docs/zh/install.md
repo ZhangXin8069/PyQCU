@@ -64,7 +64,7 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
-两条命令都在安装机上现场编译原生库。如果该机器还导出了 `PYQCU_KUPL_BUILD_DIR`
+三条命令都在安装机上现场编译原生库。如果该机器还导出了 `PYQCU_KUPL_BUILD_DIR`
 （PyQCU 的 `env.sh` 检出就是这样），那个被钉住的构建目录里可能留着为**另一棵源码树**
 生成的 `CMakeCache.txt`；0.1.20 起 `cpp/kupl/qcu/make.sh` 与 `setup.py` 都会识别这种
 情况，改在 `<build>-<tag>` 下构建而不是失败，因此轮子里依然会带上可用的

@@ -34,6 +34,20 @@ one operator".  It does three things and nothing else:
    block Krylov recurrence residual drifts; an independent gate is the only
    honest convergence claim.
 
+Two strategies, one module
+--------------------------
+``solve_mrhs`` (this module's original entry) is the **batched-matvec**
+strategy: it requires a backend block kernel and fails closed where none
+exists.  ``solve_mrhs_shared`` is the **shared-setup** strategy: it calls a
+caller-provided ``setup()`` exactly once, then one ``solve()`` per right-hand
+side, and independently recomputes every residual.  It works for every backend
+because the native hierarchies expose a build-once/solve-many lifecycle; it is
+also the acceleration mechanism that is real on a CPU, where a batched dslash
+contraction costs B times the flops (measured 0.122 s vs 0.031 s for B=4 at
+8^3x16 c128).  The Torch real-Dirac measurement is 2.04x at 4^4x8, B=4, with
+bit-identical shared/independent solutions; KUPL measures 1.60-1.86x at
+8^3x16.
+
 Backend capability matrix (see also :func:`mrhs_backend_matrix`)
 ----------------------------------------------------------------
 ===========  =================  ===================  ==========================
@@ -93,6 +107,7 @@ __all__ = [
     "mrhs_backend_matrix",
     "mrhs_capabilities",
     "solve_mrhs",
+    "solve_mrhs_shared",
 ]
 
 _TAG = "PYQCU::SOLVER::MRHS"
@@ -669,6 +684,184 @@ def solve_mrhs(
     )
 
 
+def _default_field_norm(field: Any) -> float:
+    """Euclidean norm of a field, for Torch tensors or NumPy arrays.
+
+    This is a *local* norm.  A multi-rank caller must pass its own ``norm``
+    callable that performs the global reduction; the shared-setup facade
+    cannot assume a Torch communicator because the native backends expose
+    NumPy fields.
+    """
+
+    reshape = getattr(field, "reshape", None)
+    if reshape is not None and hasattr(field, "abs") and hasattr(field, "pow"):
+        return float(field.reshape(-1).abs().pow(2).sum().sqrt().item())
+    import numpy as np
+    array = np.asarray(field)
+    return float(np.sqrt(np.sum(np.abs(array) ** 2)))
+
+
+def solve_mrhs_shared(
+    *,
+    backend: str,
+    setup: Any,
+    solve: Any,
+    apply: Any,
+    b_batch: Any,
+    control: MRHSControl,
+    iterations: Any = None,
+    norm: Any = None,
+    verbose: bool = False,
+) -> MRHSSolveResult:
+    """Solve ``A x_i = b_i`` for every ``i`` through **one shared setup**.
+
+    This is the second, backend-neutral MRHS strategy.  It does not batch the
+    Krylov recurrence; it amortizes the expensive part of a production solve -
+    the multigrid hierarchy / null-vector / coarse-stencil construction - over
+    the whole block, then runs one solve per right-hand side on that shared
+    context.  It is the same strategy QUDA exposes as ``invertMultiSrc``.
+
+    Why this is the acceleration mechanism that is real on a CPU: a batched
+    dslash contraction performs ``B`` times the flops of ``B`` sequential
+    applies (measured 0.122 s vs 0.031 s for ``B=4`` at ``8^3x16`` c128 on the
+    login node), so batching alone cannot be faster without a fused kernel
+    that reuses the gauge load.  Setup amortisation, by contrast, removes work
+    outright.  On the Torch Legacy hierarchy at ``4^4x8`` c128 (mass 0.05,
+    levels=2, ``min_size=2``) one setup cost 2.2 s and each solve 0.6-0.8 s:
+    ``B=4`` took 4.76 s shared versus 9.70 s with a fresh hierarchy per source
+    (**2.04x**), and the shared and independent solutions were bit-identical.
+
+    Parameters
+    ----------
+    backend
+        Backend name, used for reporting/validation only.  The callables are
+        caller-provided, so CUDA/KUPL drivers can use this facade without a
+        Python batch kernel: the native hierarchy is built by their own setup
+        routine and reused by repeated solve calls.
+    setup
+        ``setup() -> context``, called **exactly once**.  Everything expensive
+        (hierarchy build, cache load, native runtime init) belongs here.
+    solve
+        ``solve(context, b_i) -> x_i``.
+    apply
+        ``apply(context, x_i) -> A x_i``.  Used only to recompute the true
+        residual; it must be the same operator that ``solve`` solves.  The
+        facade never trusts the solver's recurrence residual.
+    b_batch
+        ``[B, ...]`` right-hand sides (any layout; the leading axis is the
+        batch axis by convention).
+    control
+        :class:`pyqcu.api.config.MRHSControl`; ``rtol``/``atol`` set the
+        per-RHS threshold ``max(rtol*||b_i||, atol)``.
+    iterations
+        Optional ``iterations(context, index) -> int``; the solver's own count
+        for right-hand side ``index``.  Recorded as evidence, not as the
+        convergence gate.
+    norm
+        Optional ``norm(field) -> float``.  **Multi-rank callers must pass a
+        global norm**; the default is the local Euclidean norm.
+    verbose
+        Print the per-RHS timing/residual summary.
+
+    Returns
+    -------
+    :class:`MRHSSolveResult`
+        ``method="shared_setup"``; ``diagnostics`` carries ``setup_seconds``,
+        ``solve_seconds`` (per RHS), ``total_seconds`` and
+        ``strategy="shared_setup"``.
+    """
+
+    backend_name = str(backend).strip().lower()
+    if backend_name not in _KNOWN_BACKENDS:
+        raise ValueError(
+            f"backend must be one of {', '.join(_KNOWN_BACKENDS)}, got {backend!r}")
+    if not isinstance(control, MRHSControl):
+        raise TypeError("control must be a MRHSControl")
+    for name, callable_ in (("setup", setup), ("solve", solve), ("apply", apply)):
+        if not callable(callable_):
+            raise TypeError(f"{name} must be callable")
+    shape = tuple(int(extent) for extent in b_batch.shape)
+    if not shape:
+        raise ValueError("b_batch must have a leading batch axis")
+    batch = shape[0]
+    if batch == 0:
+        raise ValueError("b_batch must contain at least one right-hand side")
+    if control.block_size is not None and int(control.block_size) != batch:
+        raise ValueError(
+            f"control.block_size={control.block_size} but b_batch has {batch} "
+            "right-hand sides")
+    field_norm = _default_field_norm if norm is None else norm
+
+    started = perf_counter()
+    context = setup()
+    setup_seconds = perf_counter() - started
+
+    solutions = []
+    solve_seconds = []
+    iteration_counts = []
+    true_norm = []
+    rhs_norm = []
+    for index in range(batch):
+        rhs = b_batch[index]
+        tick = perf_counter()
+        solution = solve(context, rhs)
+        solve_seconds.append(perf_counter() - tick)
+        solutions.append(solution)
+        difference = apply(context, solution) - rhs
+        true_norm.append(float(field_norm(difference)))
+        rhs_norm.append(float(field_norm(rhs)))
+        if iterations is not None:
+            iteration_counts.append(int(iterations(context, index)))
+        else:
+            iteration_counts.append(0)
+    total_seconds = perf_counter() - started
+
+    thresholds = tuple(
+        max(float(control.rtol) * value, float(control.atol))
+        for value in rhs_norm)
+    converged_per_rhs = tuple(
+        bool(true_norm[i] <= thresholds[i]) for i in range(batch))
+    relative = tuple(
+        0.0 if rhs_norm[i] == 0.0 else true_norm[i] / rhs_norm[i]
+        for i in range(batch))
+    all_converged = all(converged_per_rhs)
+    status = SolveStatus.CONVERGED if all_converged else SolveStatus.NOT_CONVERGED
+    if verbose:
+        print(f"{_TAG}:\n shared setup: {setup_seconds:.3f} s for {batch} RHS")
+        for index in range(batch):
+            print(f"{_TAG}:\n rhs {index}: solve {solve_seconds[index]:.3f} s, "
+                  f"||r||/||b|| = {relative[index]:.3e}, "
+                  f"threshold = {thresholds[index]:.3e}")
+    return MRHSSolveResult(
+        x=tuple(solutions),
+        backend=backend_name,
+        variant="shared_setup",
+        method="shared_setup",
+        status=status,
+        converged=all_converged,
+        iterations=tuple(iteration_counts),
+        true_residual=tuple(true_norm),
+        relative_true_residual=relative,
+        converged_per_rhs=converged_per_rhs,
+        thresholds=thresholds,
+        rhs_norm=tuple(rhs_norm),
+        residual_scope=ResidualScope.FULL,
+        block_size=batch,
+        convergence_policy=control.convergence_policy,
+        solve_seconds=total_seconds,
+        diagnostics={
+            "strategy": "shared_setup",
+            "setup_calls": 1,
+            "setup_seconds": setup_seconds,
+            "solve_seconds": tuple(solve_seconds),
+            "total_seconds": total_seconds,
+            "true_residual_recomputed": True,
+            "acceleration_mechanism": (
+                "one hierarchy/setup shared by B solves; no batched recurrence"),
+        },
+    )
+
+
 def _parity_helpers(operator: Any) -> Tuple[Any, Any, Any]:
     """Return ``(schur_batch, rhs_batch, recover_even)`` for a Torch operator.
 
@@ -697,50 +890,66 @@ def _parity_helpers(operator: Any) -> Tuple[Any, Any, Any]:
 
     from pyqcu import tools
 
-    def _split(field: Any) -> Tuple[Any, Any]:
-        compact = tools.oooxyzt2poooxyzt(input_array=field)
-        return compact[0], compact[1]
-
-    def _join(even: Any, odd: Any) -> Any:
-        import pyqcu.cann as _torch
-        merged = tools.poooxyzt2oooxyzt(
-            input_array=_torch.stack([even, odd], dim=0))
-        # poooxyzt2oooxyzt keeps the flat [12, ...] form; the caller's batch is
-        # in the canonical [4, 3, ...] layout, so restore it here.
-        if merged.shape[0] == 12:
-            merged = merged.reshape([4, 3] + list(merged.shape[1:]))
-        return merged
-
-    def _flat(field: Any) -> Any:
-        """``[4, 3, ...]`` -> ``[12, ...]``; the parity helpers take the flat form."""
-        if field.shape[0] == 4 and field.shape[1] == 3:
+    def _flat_any(field: Any) -> Any:
+        """Flatten canonical ``[4,3,...]`` / ``[B,4,3,...]`` to ``[12,...]``."""
+        if (field.ndim == 6 and field.shape[0] == 4
+                and field.shape[1] == 3):
             return field.reshape([12] + list(field.shape[2:]))
+        if field.ndim >= 3 and field.shape[1] == 4 and field.shape[2] == 3:
+            return field.reshape([field.shape[0], 12]
+                                 + list(field.shape[3:]))
         return field
 
-    def _unflat(field: Any, like: Any) -> Any:
-        return field.reshape(list(like.shape))
+    def _restore_layout(merged: Any, like: Any) -> Any:
+        """Restore the caller's canonical layout when it used one."""
+        if (like.ndim >= 3 and like.shape[1] == 4 and like.shape[2] == 3):
+            return merged.reshape(list(like.shape))
+        if like.ndim == 6 and like.shape[0] == 4 and like.shape[1] == 3:
+            return merged.reshape(list(like.shape))
+        return merged
 
     def schur_batch(x_o: Any) -> Any:
-        # x_o is a compact batch; apply the Schur complement per member.
+        # The operator's batched Schur kernel moves each halo face once for the
+        # whole block.  Fall back to the per-member path for operators that do
+        # not expose it (synthetic test operators).
+        batch_fn = getattr(operator, "matvec_parity_batch", None)
+        if callable(batch_fn):
+            return batch_fn(x_o)
         import pyqcu.cann as _torch
         return _torch.stack(
-            [operator.matvec_parity(src_o=_flat(item)) for item in x_o], dim=0)
+            [operator.matvec_parity(src_o=_flat_any(item)) for item in x_o],
+            dim=0)
 
     def rhs_batch(b_full: Any) -> Any:
+        flat = _flat_any(b_full)
+        compact = tools.oooxyzt2poooxyzt(input_array=flat)
+        batch_fn = getattr(operator, "give_b_parity_batch", None)
+        if callable(batch_fn):
+            return batch_fn(compact[0], compact[1])
         import pyqcu.cann as _torch
         out = []
         for item in b_full:
-            b_e, b_o = _split(item)
-            out.append(operator.give_b_parity(b_e=_flat(b_e), b_o=_flat(b_o)))
+            b_e, b_o = tools.oooxyzt2poooxyzt(input_array=_flat_any(item))
+            out.append(operator.give_b_parity(b_e=b_e, b_o=b_o))
         return _torch.stack(out, dim=0)
 
     def recover_even(b_full: Any, x_o: Any) -> Any:
         import pyqcu.cann as _torch
+        flat = _flat_any(b_full)
+        compact = tools.oooxyzt2poooxyzt(input_array=flat)
+        batch_fn = getattr(operator, "give_x_e_batch", None)
+        if callable(batch_fn):
+            x_e = batch_fn(compact[0], x_o)
+            merged = tools.poooxyzt2oooxyzt(
+                input_array=_torch.stack([x_e, x_o], dim=0))
+            return _restore_layout(merged, b_full)
         out = []
         for index, item in enumerate(b_full):
-            b_e, _ = _split(item)
-            x_e = operator.give_x_e(b_e=_flat(b_e), x_o=_flat(x_o[index]))
-            out.append(_join(x_e, x_o[index]))
+            b_e, _ = tools.oooxyzt2poooxyzt(input_array=_flat_any(item))
+            x_e = operator.give_x_e(b_e=b_e, x_o=x_o[index])
+            merged = tools.poooxyzt2oooxyzt(
+                input_array=_torch.stack([x_e, x_o[index]], dim=0))
+            out.append(_restore_layout(merged, item))
         return _torch.stack(out, dim=0)
 
     return schur_batch, rhs_batch, recover_even

@@ -166,8 +166,13 @@ def main(argv=None) -> int:
     if output.exists():
         print(f"note: overwriting existing solution {output}", file=sys.stderr)
     # Write next to the target and publish atomically only on PASS, so a crash
-    # never leaves a truncated HDF5 under the production name.
-    partial = output.parent / (output.name + ".partial")
+    # never leaves a truncated HDF5 under the production name.  The temp name
+    # is unique per run: two concurrent solves for the same backend/output must
+    # not write into one file (the loser would unlink the winner's bytes).
+    import time
+
+    partial = output.parent / (
+        output.name + f".partial.{os.getpid()}.{time.time_ns()}")
 
     gauge, source, mass, csw, meta = _resolve_case(args, out_dir)
     print(json.dumps({"backend": args.backend, "gauge": str(gauge),
