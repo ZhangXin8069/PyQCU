@@ -32,7 +32,7 @@ except ModuleNotFoundError:  # Python 3.9/3.10
 ROOT = Path(__file__).resolve().parents[2]
 PAGES = ("overview", "usage", "solvers", "performance", "install",
          "troubleshooting")
-BLOCK = re.compile(r"```[a-z]*\n(.*?)```", re.S)
+BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
 RESULT: list[tuple[str, bool, str]] = []
 
 

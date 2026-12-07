@@ -139,7 +139,13 @@ def test_pep646_syntax_is_reported_with_file_and_line(
 
     assert payload["status"] == "FAIL", payload
     assert location in payload["detail"], payload
-    assert "PEP 646" in payload["detail"], payload
+    if sys.version_info < (3, 11):
+        # This interpreter rejects the source in its own grammar before the
+        # AST star scan can label it PEP 646; the generic 3.11+ message is the
+        # honest report.
+        assert "3.11+" in payload["detail"], payload
+    else:
+        assert "PEP 646" in payload["detail"], payload
     assert "compatible.py" not in payload["detail"], payload
 
 
@@ -161,6 +167,10 @@ def test_feature_version_gated_syntax_is_reported(tmp_path: Path) -> None:
     assert "3.11" in payload["detail"], payload
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 11),
+    reason="on a 3.10 interpreter the except* probe is invalid regardless of "
+           "feature_version, so 'ignoring the flag' cannot be simulated")
 def test_gate_degrades_to_skip_when_feature_version_is_ignored(
         tmp_path: Path) -> None:
     """No fake PASS: a parser without the flag yields SKIP plus a reason."""

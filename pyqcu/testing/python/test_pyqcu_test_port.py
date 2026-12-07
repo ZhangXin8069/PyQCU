@@ -52,6 +52,15 @@ EXPECTED_TAGS = (
     "torch/solve/cg",
     "kupl/dslash/clover",
     "kupl/solve/cg",
+    "quda/solve/bistabcg",
+    "quda/dslash/wilson",
+    "torch/smear/stout-dir-ignore",
+    "torch/smear/stout-npu-parity",
+    "torch/tools/block-vdot",
+    "torch/tools/laplacian-matvec",
+    "torch/solver/laplacian-eigen",
+    "torch/solver/lanczos-atol",
+    "torch/solver/block-krylov",
 )
 
 QUICK_LATTICE = (8, 8, 8, 16)
@@ -215,10 +224,10 @@ def listed_tags() -> list[str]:
     return _case_tags(payload)
 
 
-def test_quick_report_lists_the_nineteen_tier0_tags(quick_report: dict) -> None:
+def test_quick_report_lists_the_twenty_eight_tier0_tags(quick_report: dict) -> None:
     cases = _cases(quick_report)
     tags = [str(case.get("tag", "")) for case in cases]
-    assert len(cases) == 19, f"expected 19 tier-0 cases, got {len(cases)}: {tags}"
+    assert len(cases) == 28, f"expected 28 tier-0 cases, got {len(cases)}: {tags}"
     assert len(set(tags)) == len(tags), f"duplicate tags in report: {tags}"
     missing = sorted(set(EXPECTED_TAGS) - set(tags))
     extra = sorted(set(tags) - set(EXPECTED_TAGS))
@@ -288,7 +297,7 @@ def test_cuda_cases_carry_a_reason_when_skipped(quick_report: dict) -> None:
 
 def test_list_json_agrees_with_the_quick_report(
         quick_report: dict, listed_tags: list[str]) -> None:
-    assert len(listed_tags) == 19, f"--list reported {len(listed_tags)} tags: {listed_tags}"
+    assert len(listed_tags) == 28, f"--list reported {len(listed_tags)} tags: {listed_tags}"
     quick_tags = [str(case.get("tag", "")) for case in _cases(quick_report)]
     assert sorted(listed_tags) == sorted(quick_tags), (
         f"--list tags {sorted(listed_tags)} != quick tags {sorted(quick_tags)}"

@@ -124,17 +124,16 @@ _LEGACY_LAYOUT_FULL_SITE_ = 0
 _LEGACY_LAYOUT_ODD_SCHUR_ = 1
 
 # _MG_USE_OUTER_MODE_ (slot 54) is the shared, backwards-compatible outer-solver mode
-# mask. The KUPL Legacy-MG has one outer solver - right-preconditioned
-# FGMRES(m=10) with MR smoothing as the start of M^-1 - so it ACCEPTS the two
-# bits that describe exactly that:
-#   _MG_MODE_FGMRES_          CUDA's run_gcr / FGMRES(10) outer solver
-#   _MG_MODE_MR_SMOOTHER_  CUDA's MR coarse smoother, which is KUPL's only one
-# Both 0 and either bit (and their union) select the same code, so passing
-# CUDA's params[54]=1 yields the same algorithm instead of a refusal.
+# mask. The KUPL Legacy-MG accepts the two outer solvers CUDA can select:
+#   _MG_MODE_FGMRES_       CUDA's run_gcr / FGMRES(10) outer solver
+#   _MG_MODE_CA_GCR_       CUDA's CA-GCR block outer solver (block size 4)
+# plus _MG_MODE_MR_SMOOTHER_, CUDA's MR coarse smoother and KUPL's only one.
+# FGMRES and CA-GCR are mutually exclusive, as on CUDA; a word carrying both is
+# refused.  Zero selects the backend's default (FGMRES with MR smoothing).
 #
 # Every other bit names an algorithm KUPL does not implement and is rejected by
 # cpp/kupl/qcu/src/lattice_clover_multigrid.cpp (mg_kupl_rejected_mode_bits):
-# Chebyshev smoothing, CA-GCR, W/F/K cycles, BiCGStabL, and CUDA's CG bit.
+# Chebyshev smoothing, W/F/K cycles, BiCGStabL, and CUDA's CG bit.
 # _MG_MODE_CG_ (256) is deliberately absent here: it is not representable as
 # "supported" on this backend because CG cannot solve the Clover Schur
 # complement (S is only gamma5-Hermitian, eig(gamma5 S) spans -1.244..+1.244).

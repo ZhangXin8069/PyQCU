@@ -152,9 +152,11 @@ def test_kupl_legacy_lifecycle_delegates_to_canonical_abi(monkeypatch):
     state = (
         torch.zeros(58, dtype=torch.int32),
         torch.zeros(8, dtype=torch.float32),
-        torch.zeros(100, dtype=torch.int64),
+        torch.zeros(101, dtype=torch.int64),
         torch.zeros(1, dtype=torch.complex64),
     )
+    state[0][kupl_legacy_module.define._DATA_TYPE_] = (
+        kupl_legacy_module.define._LAT_C64_)
     rhs = torch.randn(12, 4, 4, 4, 4, dtype=torch.complex64)
     mg = kupl_legacy_module.LegacyMultigrid(
         *state, torch.zeros_like(rhs), torch.zeros_like(rhs),
@@ -186,7 +188,7 @@ def test_cuda_legacy_lifecycle_delegates_to_monolithic_abi(monkeypatch):
     state = (
         torch.zeros(58, dtype=torch.int32),
         torch.zeros(8, dtype=torch.float32),
-        torch.zeros(100, dtype=torch.int64),
+        torch.zeros(101, dtype=torch.int64),
     )
     asset = torch.zeros(1, dtype=torch.complex64, device="cuda")
     rhs = torch.zeros(12, 4, 4, 4, 4, dtype=torch.complex64, device="cuda")
@@ -227,9 +229,11 @@ def test_kupl_strict_lifecycle_delegates_to_canonical_abi(monkeypatch):
     state = (
         torch.zeros(58, dtype=torch.int32),
         torch.zeros(8, dtype=torch.float32),
-        torch.zeros(100, dtype=torch.int64),
+        torch.zeros(101, dtype=torch.int64),
         torch.zeros(1, dtype=torch.complex64),
     )
+    state[0][kupl_strict_module.define._DATA_TYPE_] = (
+        kupl_strict_module.define._LAT_C64_)
     dims = (4, 4, 4, 4)
     source = torch.randn(12, *dims, dtype=torch.complex64)
     mg = kupl_strict_module.StrictMultigrid(

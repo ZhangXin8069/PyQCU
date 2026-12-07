@@ -10,6 +10,9 @@
 - `linear_operator.py` / `krylov.py` 提供 compact-Schur Operator 与原生整次 BiCGStab/CG
   driver；禁止逐 Krylov 迭代穿过 Python。
 - `define.py` 复用 canonical `params/argv/set_ptrs` 常量；`argv[7]` 为 `csw`。
+- `applyMultigridBuildStencilLocalQcu` 与 CUDA 头文件有一个可选尾参之差（CUDA
+  的 `_null_vectors_left`，Petrov 专用；KUPL 未实现）。两者同名 `libqcu.so`
+  但头文件不可混用：C/C++ 客户端必须按各自头文件编译。
 - 新代码优先配合 `pyqcu.cuda.QcuRuntime` 管理 init/end 和空闲槽位。
 - 后端能力与限制见 `../../cpp/kupl/qcu/README.md` 和
   `../../skills/pyqcu-kupl/SKILL.md`。

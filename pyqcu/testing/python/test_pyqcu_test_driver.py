@@ -155,7 +155,7 @@ def test_l48_preset_reaches_the_row_planner_but_not_quick() -> None:
     plain = _run_cli("--list", "--json", "-")
     assert plain.returncode == 0, plain.stderr[-2000:]
     listed = json.loads(plain.stdout)
-    assert listed["count"] == 19
+    assert listed["count"] == 28
     assert listed["lattice"] == [8, 8, 8, 16]
 
 

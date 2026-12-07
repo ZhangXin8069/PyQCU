@@ -53,7 +53,7 @@ class _SyntheticControls:
         self.define = define
         self.params = [0] * 58
         self.argv = [0.0] * 8
-        self.set_ptrs = [0] * 100
+        self.set_ptrs = [0] * 101
 
 
 def _define():
@@ -195,7 +195,11 @@ def test_the_first_transition_keeps_exactly_the_cache_shapes():
     chain = native._mg_level_chain(DEEP, GRID, 3, (12, 12, 12))
     shapes = native._mg_level_shapes(identity, chain)
     canonical = cache_module.asset_shapes(identity)
-    assert shapes[0] == canonical
+    # The shared cache schema also carries the optional Petrov left null-vector
+    # block (lonv_l); the native transition path uses the four legacy assets.
+    assert set(canonical) - set(native.MG_TRANSITION_ASSETS) == {"lonv_l"}
+    assert shapes[0] == {
+        name: tuple(canonical[name]) for name in native.MG_TRANSITION_ASSETS}
     # mg-2 asks for one transition, so its shape list is that single mapping.
     assert len(native._mg_level_shapes(
         _identity(dof=(12, 12)),

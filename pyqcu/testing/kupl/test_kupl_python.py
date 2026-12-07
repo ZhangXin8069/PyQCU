@@ -43,10 +43,17 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
     kupl_declarations = _declarations(kupl_header)
     cuda_names = set(cuda_declarations)
     kupl_names = set(kupl_declarations)
-    assert len(kupl_names) == 40
-    assert len(qcu._SIGNATURES) == 40
+    assert len(kupl_names) == 41
+    assert len(qcu._SIGNATURES) == 41
     assert kupl_names == cuda_names
-    assert kupl_declarations == cuda_declarations
+    # CUDA's Legacy stencil builder takes an optional trailing left
+    # null-vector pointer (Petrov-Galerkin); KUPL has no such path, and each
+    # binding matches its own header.  Every other shared declaration must be
+    # identical.
+    shared_differences = {
+        name for name in kupl_names & cuda_names
+        if kupl_declarations[name] != cuda_declarations[name]}
+    assert shared_differences == {"applyMultigridBuildStencilLocalQcu"}
     for name in sorted(cuda_names):
         assert getattr(qcu._LIBRARY, name)
         assert callable(getattr(qcu, name))

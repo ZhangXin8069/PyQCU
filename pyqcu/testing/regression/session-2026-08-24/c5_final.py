@@ -74,7 +74,7 @@ def t_gauss_conftest_protocol():
     from pyqcu.cuda import define
     import pyqcu.cuda.qcu as qcu_mod
     params = torch.zeros(54, dtype=torch.int32)
-    set_ptrs = torch.zeros(100, dtype=torch.int64)
+    set_ptrs = torch.zeros(101, dtype=torch.int64)
     argv = torch.zeros(define._ARGV_SIZE_, dtype=torch.float32)
     argv[define._MASS_] = -3.5
     argv[define._ATOL_] = 1e-9

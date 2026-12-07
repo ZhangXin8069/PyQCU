@@ -19,7 +19,10 @@ import sys
 
 PAGES = ("overview", "usage", "solvers", "performance", "install",
          "troubleshooting")
-BLOCK = re.compile(r"```python\n(.*?)```", re.S)
+BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
+#: ``assert`` as a statement (``assert(x)`` counts; a comment that
+#: merely contains the word does not).
+_ASSERT = re.compile(r"(?:^|;)\s*assert\b", re.M)
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -38,7 +41,7 @@ def run_page(lang: str, page: str, keep_going: bool) -> tuple[int, int, int]:
         if "# docs-skip" in code or "# pseudo-code" in code:
             skipped += 1
             continue
-        if "assert " not in code:
+        if _ASSERT.search(code) is None:
             failed += 1
             print(f"{lang}/{page}#{index}: no assertion", file=sys.stderr)
             if not keep_going:
