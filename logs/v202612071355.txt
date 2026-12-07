@@ -336,11 +336,13 @@
 
 ### 4.3 仍待处理（第 7–10 轮）
 
-- `validate_rows` 不接受 `policy.OBSERVATION_ALIASES` 的同义观测名。
 - `--mode merge --ledger-export` 无法重建 prepare/prewarm 的 input 行
   （merge 文档不带 `inputs`/`steps`）。
 - 每次 solve 在 `/tmp/pyqcu-test-solutions` 留一份 HDF5，无清理。
-- `selfcheck.import_is_stdlib_only` 未覆盖 io/cache/native/driver 等模块。
 - `native.case(...)` 丢弃 mass/kappa/csw/atol/max_iter 等显式参数。
 - `--solver` 过滤不会保留 `kupl/native/solve` 行（标签不含 solver 段）。
-- `run_id` 重复行未在 validate 中拒绝。
+
+已在本轮补齐：`validate_rows` 改用 `policy.OBSERVATION_ALIASES`
+（`rel_res`/`true_residual` 等不再被误判为缺观测）；重复 `run_id` 在
+validate 中报 problem；`selfcheck.import_is_stdlib_only` 的模块清单补上
+io/cache/native/driver/quda_qcu/ledger_*（新清单实测 20/20 PASS）。

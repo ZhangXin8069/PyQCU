@@ -4058,11 +4058,16 @@ def validate_rows(rows: Sequence[Mapping[str, Any]], *,
     """
     problems: list[str] = []
     known = {case.tag: case for case in cases} if cases else {}
+    seen_ids: set[str] = set()
     for row in rows:
         run_id = str(row.get("run_id") or "<missing>")
 
         def bad(message: str) -> None:
             problems.append(f"{run_id}: {message}")
+
+        if run_id in seen_ids:
+            bad("duplicate run_id (two rows claim the same configuration)")
+        seen_ids.add(run_id)
 
         status = row.get("status")
         if status not in policy.STATUSES:
@@ -4081,7 +4086,13 @@ def validate_rows(rows: Sequence[Mapping[str, Any]], *,
             if not isinstance(metrics, Mapping):
                 bad("metrics is not an object")
             elif case is not None:
-                missing = [key for key in case.expect if key not in metrics]
+                # ``evaluate_expect`` accepts policy.OBSERVATION_ALIASES
+                # (e.g. rel_res/true_residual for relative_residual); the
+                # validator must use the same rule or it rejects a row the
+                # driver itself judged PASS.
+                missing = [
+                    key for key in case.expect
+                    if not _resolve_observation(key, metrics)[1]]
                 if missing:
                     bad(f"PASS without the observation(s) "
                         f"{', '.join(missing)} required by {case.tag}")

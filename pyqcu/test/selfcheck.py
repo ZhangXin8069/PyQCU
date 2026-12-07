@@ -209,6 +209,14 @@ def _check_import_is_stdlib_only() -> Check:
         "import pyqcu.test.selfcheck\n"
         "import pyqcu.test.__main__\n"
         "import pyqcu.test.launch\n"
+        "import pyqcu.test.io\n"
+        "import pyqcu.test.cache\n"
+        "import pyqcu.test.native\n"
+        "import pyqcu.test.driver\n"
+        "import pyqcu.test.quda_qcu\n"
+        "import pyqcu.test.ledger_csv\n"
+        "import pyqcu.test.ledger_excel\n"
+        "import pyqcu.test.ledger_export\n"
         "import pyqcu.test.torch_qcu\n"
         "import pyqcu.test.kupl_qcu\n"
         "import pyqcu.test.cuda_qcu\n"
@@ -238,7 +246,7 @@ def _check_import_is_stdlib_only() -> Check:
 
 
 def _check_cli_list_light() -> Check:
-    """``--list --json`` must emit the 19 cases without loading a backend."""
+    """``--list --json`` must emit all 28 cases without loading a backend."""
     source = (
         "import contextlib, io, json, sys\n"
         "from pyqcu.test.__main__ import main\n"
