@@ -4918,6 +4918,12 @@ _CARRIED_OPTIONS: tuple[str, ...] = (
     "restart", "mg_levels", "mg_grid", "coarse_tol_factor", "coarse_max_iter",
     "nv_iters", "dof", "deflate", "verify", "cache", "cache_policy",
     "coarse_cache_level",
+    # Physical/solver knobs the documented ``case("mg", mass=..., csw=...)``
+    # example passes: they reached _options() for validation and were then
+    # dropped, so the runner silently used its defaults.
+    "mass", "kappa", "csw", "atol", "max_iter", "mg_nu_pre", "mg_nu_post",
+    "lattice_grid", "device", "device_id", "threads", "shm", "source",
+    "gauge", "gauge_sigma", "reference_budget", "seed", "repeat", "warmup",
 )
 
 

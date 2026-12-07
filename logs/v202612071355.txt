@@ -338,7 +338,6 @@
 
 - `--mode merge --ledger-export` 无法重建 prepare/prewarm 的 input 行
   （merge 文档不带 `inputs`/`steps`）。
-- `native.case(...)` 丢弃 mass/kappa/csw/atol/max_iter 等显式参数。
 - `--solver` 过滤不会保留 `kupl/native/solve` 行（标签不含 solver 段）。
 
 已在本轮补齐：`validate_rows` 改用 `policy.OBSERVATION_ALIASES`
@@ -347,4 +346,7 @@ validate 中报 problem；`selfcheck.import_is_stdlib_only` 的模块清单补�
 io/cache/native/driver/quda_qcu/ledger_*（新清单实测 20/20 PASS）；
 `_copy_solution` 在 ledger 复制成功后删除 `/tmp/pyqcu-test-solutions` 下的
 临时原件（用户显式 `--solutions`/env 路径不删），实测一次 cold solve 后
-临时目录计数不变、`--solutions/<run_id>.h5` 存在。
+临时目录计数不变、`--solutions/<run_id>.h5` 存在；`native.case(...)` 现在
+把 mass/kappa/csw/atol/max_iter/mg_nu_*/lattice_grid/device/threads/shm/
+source/gauge/... 附着到 Case 上（文档示例 `case("mg", mass=-0.277,
+csw=1.0)` 不再被静默丢弃）。
