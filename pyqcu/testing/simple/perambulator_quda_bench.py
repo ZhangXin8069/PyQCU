@@ -299,7 +299,7 @@ def run(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     # A dummy zero RHS only exists so _build_fields can stage the gauge and
     # report its layout; the physics RHS is built per eigenvector below.
     zeros_rhs = np.zeros((4, 3, *local_lat), dtype=np.complex128)
-    gauge, _, layout = bench._build_fields(
+    gauge, _, layout, _ = bench._build_fields(
         metadata, zeros_rhs, grid, coord, LatticeGauge, LatticeFermion, cb2, core)
     del zeros_rhs
     if tuple(gauge.data.shape)[:2] != (4, 2):

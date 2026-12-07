@@ -155,10 +155,11 @@ def test_build_fields_restores_requested_storage_dtype(monkeypatch) -> None:
 
     for dtype in (np.complex64, np.complex128):
         local_rhs = np.zeros((4, 3, *lattice), dtype=dtype)
-        gauge, rhs, layout = BENCH._build_fields(
+        gauge, rhs, layout, periodic_gauge = BENCH._build_fields(
             metadata, local_rhs, (1, 1, 1, 1), (0, 0, 0, 0),
             FakeLatticeGauge, FakeLatticeFermion, None, FakeCore,
         )
+        assert periodic_gauge is None
         assert gauge.data.dtype == np.dtype(dtype)
         assert rhs.data.dtype == np.dtype(dtype)
         assert layout["qdp_gauge_shape"] == list(global_qdp_gauge.shape)

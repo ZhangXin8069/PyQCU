@@ -115,10 +115,20 @@ def hop_gamma(direction: int, sign: int) -> np.ndarray:
 
 
 def bare_dslash_reference(field: np.ndarray, gauge: np.ndarray,
-                          target_parity: int) -> np.ndarray:
-    """Apply KUPL's D_bare to one parity using only NumPy."""
+                          target_parity: int,
+                          phase: tuple[int, int, int, int] | None = None
+                          ) -> np.ndarray:
+    """Apply KUPL's D_bare to one parity using only NumPy.
+
+    ``phase`` is the four-direction global boundary phase (x, y, z, t); a -1
+    component multiplies the hop that wraps the global boundary.  The field is
+    a single-rank (or already global) field, so every wrap is a global wrap.
+    """
     _, _, x_dim, y_dim, z_dim, ht = field.shape
     source_parity = 1 - target_parity
+    boundary_phase = (1, 1, 1, 1) if phase is None else tuple(int(v) for v in phase)
+    if len(boundary_phase) != 4 or any(v not in (-1, 1) for v in boundary_phase):
+        raise ValueError("phase must be four components of +1/-1")
     output = np.zeros((12, x_dim, y_dim, z_dim, ht), dtype=np.complex128)
     for x in range(x_dim):
         for y in range(y_dim):
@@ -138,6 +148,9 @@ def bare_dslash_reference(field: np.ndarray, gauge: np.ndarray,
                                      x, y, z, t2]
                         transported = np.einsum(
                             "ij,sj->si", link, forward_field)
+                        if (boundary_phase[direction] < 0 and
+                                coordinate[direction] == extent[direction] - 1):
+                            transported = -transported
                         output[:, x, y, z, t2] += np.einsum(
                             "st,tc->sc", hop_gamma(direction, 1),
                             transported).reshape(12)
@@ -153,6 +166,9 @@ def bare_dslash_reference(field: np.ndarray, gauge: np.ndarray,
                         transported = np.einsum(
                             "ji,sj->si", np.conj(backward_link),
                             backward_field)
+                        if (boundary_phase[direction] < 0 and
+                                coordinate[direction] == 0):
+                            transported = -transported
                         output[:, x, y, z, t2] += np.einsum(
                             "st,tc->sc", hop_gamma(direction, -1),
                             transported).reshape(12)
@@ -161,7 +177,9 @@ def bare_dslash_reference(field: np.ndarray, gauge: np.ndarray,
 
 def relative_full_residual(source: np.ndarray, solution: np.ndarray,
                            gauge: np.ndarray, clover_even: np.ndarray,
-                           clover_odd: np.ndarray, kappa: float) -> float:
+                           clover_odd: np.ndarray, kappa: float,
+                           phase: tuple[int, int, int, int] | None = None
+                           ) -> float:
     clover = (clover_even, clover_odd)
     numerator = 0.0
     denominator = 0.0
@@ -174,7 +192,8 @@ def relative_full_residual(source: np.ndarray, solution: np.ndarray,
         residual = (matrix_solution - kappa *
                     bare_dslash_reference(
                         solution.astype(np.complex128),
-                        gauge.astype(np.complex128), parity).reshape(12, -1) -
+                        gauge.astype(np.complex128), parity,
+                        phase=phase).reshape(12, -1) -
                     parity_source)
         numerator += float(np.linalg.norm(residual) ** 2)
         denominator += float(np.linalg.norm(parity_source) ** 2)

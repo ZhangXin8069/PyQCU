@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from statistics import median
 
+import numpy as np
+
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
                           convergence_status, cuda_memory_snapshot,
@@ -190,8 +192,15 @@ def main(argv=None) -> int:
                         help="stout smearing steps before the clover term")
     parser.add_argument("--stout-rho", type=float, default=0.125)
     parser.add_argument("--stout-dir-ignore", type=int, default=4)
-    parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
-                        help="-1 makes the time direction antiperiodic")
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t)")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="-1 makes the time direction antiperiodic (alias for "
+             "--boundary-phase 1 1 1 -1)")
     parser.add_argument("--gauge", default=None, help="QCU HDF5 or QUDA .lime")
     parser.add_argument("--source", default=None, help="QCU full fermion HDF5")
     parser.add_argument("--seed", type=int, default=42)
@@ -245,8 +254,14 @@ def main(argv=None) -> int:
         warnings.append(
             f"requested csw={csw:g} differs from LIME metadata csw={gauge_csw:g}")
     import torch as _torch
+    from pyqcu import tools as _phase_tools
+    _boundary_phase = _phase_tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
     _cdt = _torch.complex64 if args.dtype == "c64" else _torch.complex128
-    _phase = (1, 1, 1, args.t_boundary) if args.t_boundary == -1 else None
+    _phase = (_boundary_phase
+              if _boundary_phase != (1, 1, 1, 1) else None)
     runtime, fields, operator, tools, kappa_value = prepare_case(
         tuple(args.lat), mass, csw, args.atol, args.max_iter, args.device,
         args.gauge, args.source, args.seed, dtype=_cdt,
@@ -277,7 +292,8 @@ def main(argv=None) -> int:
     residual = true_residual(fields, operator, tools, kappa_value, csw,
                              boundary_phase=_phase)
     converged, status, residual_acceptance = convergence_status(
-        residual, args.atol, comparison_valid=comparison_valid)
+        residual, args.atol, comparison_valid=comparison_valid,
+        dtype=np.complex64 if args.dtype == "c64" else np.complex128)
     if args.output:
         output = resolve_path(args.output, resolve_path(None, args.output))
         write_h5(output, tools.poooxyzt2oooxyzt(out).detach().cpu().numpy(), metadata={

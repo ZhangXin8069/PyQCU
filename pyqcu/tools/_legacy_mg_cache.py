@@ -30,9 +30,15 @@ LEGACY_MG_RANKED_LAYOUT = "odd-schur-ranked"
 LEGACY_MG_RANK_DIR_SUFFIX = ".d"
 LEGACY_MG_RANK_FILE = "rank_{rank:05d}.h5"
 LEGACY_MG_ASSET_NAMES = ("lonv", "hnn", "hdg", "sit")
+#: Optional LEFT null vectors U for the Petrov-Galerkin coarse pair
+#: (A_c = U^dag S V).  Caches built before 2026-12-07 only have ``lonv`` and
+#: keep using the historical V^dag S V pair, so this name is never required by
+#: the canonical loader.
+LEGACY_MG_ASSET_NAMES_WITH_LEFT = LEGACY_MG_ASSET_NAMES + ("lonv_l",)
 #: Coarse axes of every cached tensor in the canonical HDF5 layout.
 LEGACY_MG_ASSET_COARSE_AXES = {
     "lonv": (2, 4, 6, 8),
+    "lonv_l": (2, 4, 6, 8),
     "hnn": (4, 5, 6, 7),
     "hdg": (5, 6, 7, 8),
     "sit": (2, 3, 4, 5),
@@ -134,12 +140,14 @@ def legacy_mg_cache_shapes(
             f"Legacy MG transition cache requires fine dof 12, got {values[0]}")
     out_dof = values[1]
     fine_dof = 12
+    blocked = (
+        out_dof, fine_dof, coarse[0], int(mg_grid[0]),
+        coarse[1], int(mg_grid[1]), coarse[2], int(mg_grid[2]),
+        coarse[3], int(mg_grid[3]),
+    )
     return {
-        "lonv": (
-            out_dof, fine_dof, coarse[0], int(mg_grid[0]),
-            coarse[1], int(mg_grid[1]), coarse[2], int(mg_grid[2]),
-            coarse[3], int(mg_grid[3]),
-        ),
+        "lonv": blocked,
+        "lonv_l": blocked,
         "hnn": (2, 4, out_dof, out_dof, *coarse),
         "hdg": (2, 2, 6, out_dof, out_dof, *coarse),
         "sit": (out_dof, out_dof, *coarse),
@@ -346,8 +354,56 @@ def _normalize_identity(identity: Mapping[str, Any]) -> dict[str, Any]:
         "nv_builder": str(identity.get("nv_builder")
                           or UNSPECIFIED_NULL_VECTOR_BUILDER),
     }
+    # Four-direction boundary phase (x, y, z, t).  Old manifests predate the
+    # key and were all periodic; a manifest that only carries ``t_boundary``
+    # normalises to (1, 1, 1, t), so no hierarchy can be served under a phase
+    # it was not built for.
+    if "boundary_phase" in identity:
+        phase = _tuple4(identity["boundary_phase"], "boundary_phase")
+    else:
+        phase = (1, 1, 1, int(identity.get("t_boundary", 1)))
+    if any(int(value) not in (-1, 1) for value in phase):
+        raise ValueError(
+            f"Legacy MG cache boundary_phase must be four +1/-1 values: {phase}")
+    if "t_boundary" in identity and int(identity["t_boundary"]) != int(phase[3]):
+        raise ValueError(
+            "Legacy MG cache t_boundary contradicts boundary_phase[3]: "
+            f"{identity['t_boundary']!r} vs {phase[3]!r}")
+    result["boundary_phase"] = [int(value) for value in phase]
+    result["t_boundary"] = int(phase[3])
+    # Stout smearing changes the operator, so a hierarchy built on one gauge
+    # must never be served for another.  The record is optional and defaults to
+    # the unsmeared operator, which keeps every pre-2026-12-07 cache valid.
+    stout = identity.get("stout")
+    if stout is None:
+        stout = {"nstep": 0}
+    if not isinstance(stout, Mapping):
+        raise ValueError("Legacy MG cache stout must be a mapping")
+    nstep = int(stout.get("nstep", 0))
+    rho = float(stout.get("rho", 0.0))
+    dir_ignore = int(stout.get("dir_ignore", 4))
+    convention = str(stout.get("convention", "quda"))
+    if nstep < 0:
+        raise ValueError("Legacy MG cache stout nstep must be non-negative")
+    if not math.isfinite(rho):
+        raise ValueError("Legacy MG cache stout rho must be finite")
+    if dir_ignore not in (0, 1, 2, 3, 4):
+        raise ValueError(
+            "Legacy MG cache stout dir_ignore must be 0..4 (QUDA maps "
+            "anything outside 0..3 to 4)")
+    if convention not in ("quda", "legacy"):
+        raise ValueError(
+            "Legacy MG cache stout convention must be 'quda' or 'legacy'")
+    result["stout"] = {
+        "nstep": nstep,
+        "rho": rho if nstep > 0 else 0.0,
+        "dir_ignore": dir_ignore,
+        "convention": convention,
+    }
     if int(result["nv_iters"]) <= 0:
         raise ValueError("Legacy MG cache nv_iters must be positive")
+    if result["t_boundary"] not in (-1, 1):
+        raise ValueError("Legacy MG cache t_boundary must be +1 or -1")
     for key in ("gauge_canonical_sha256", "gauge_file_sha256", "gauge_sha256"):
         value = identity.get(key)
         if value is None:
@@ -431,7 +487,11 @@ def build_legacy_mg_cache_manifest(
             if missing:
                 raise ValueError(
                     f"Legacy MG cache {path} is missing datasets {missing}")
-            for name in LEGACY_MG_ASSET_NAMES:
+            # Record the optional Petrov-Galerkin left vectors too, so the
+            # manifest fully identifies the coarse pair.
+            present = [name for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT
+                       if name in handle.keys()]
+            for name in present:
                 dataset = handle[name]
                 if tuple(dataset.shape) != expected_shapes[name]:
                     raise ValueError(
@@ -446,7 +506,9 @@ def build_legacy_mg_cache_manifest(
                     "sha256": logical_dataset_sha256(dataset),
                 }
     else:
-        for name in LEGACY_MG_ASSET_NAMES:
+        for name in LEGACY_MG_ASSET_NAMES_WITH_LEFT:
+            if name not in datasets:
+                continue
             value = np.asarray(datasets[name])
             if tuple(value.shape) != expected_shapes[name]:
                 raise ValueError(
@@ -569,7 +631,7 @@ def write_legacy_mg_asset_subset(
     normalized = _normalize_identity(identity)
     expected_shapes = legacy_mg_cache_shapes(
         normalized["lattice"], normalized["mg_grid"], normalized["dof"])
-    unknown = sorted(set(datasets).difference(LEGACY_MG_ASSET_NAMES))
+    unknown = sorted(set(datasets).difference(LEGACY_MG_ASSET_NAMES_WITH_LEFT))
     if unknown:
         raise ValueError(f"unknown Legacy MG datasets {unknown}")
     with h5py.File(path, "r+") as handle:
@@ -652,7 +714,7 @@ def write_legacy_mg_rank_slice(
     if int(np.prod(grid)) <= int(rank):
         raise ValueError(f"rank {rank} is outside process grid {grid}")
     expected_local = legacy_mg_local_shapes(global_shapes, coarse)
-    unknown = sorted(set(datasets).difference(LEGACY_MG_ASSET_NAMES))
+    unknown = sorted(set(datasets).difference(LEGACY_MG_ASSET_NAMES_WITH_LEFT))
     if unknown:
         raise ValueError(f"unknown Legacy MG datasets {unknown}")
     if not datasets:
@@ -755,7 +817,7 @@ def build_legacy_mg_ranked_cache_manifest(
     coarse = _tuple4(global_coarse, "global_coarse")
     local = _tuple4(local_coarse, "local_coarse")
     declared = tuple(str(name) for name in assets)
-    unknown = sorted(set(declared).difference(LEGACY_MG_ASSET_NAMES))
+    unknown = sorted(set(declared).difference(LEGACY_MG_ASSET_NAMES_WITH_LEFT))
     if unknown:
         raise ValueError(f"unknown Legacy MG datasets {unknown}")
     if not declared:
@@ -1096,7 +1158,7 @@ def assemble_legacy_mg_cache(
     """Assemble the global tensors of a multi-rank cache on one rank."""
     manifest = read_legacy_mg_ranked_manifest(cache_path)
     selected = tuple(str(name) for name in names)
-    unknown = sorted(set(selected).difference(LEGACY_MG_ASSET_NAMES))
+    unknown = sorted(set(selected).difference(LEGACY_MG_ASSET_NAMES_WITH_LEFT))
     if unknown:
         raise ValueError(f"unknown Legacy MG datasets {unknown}")
     canonical = canonical_dtype(dtype)
@@ -1161,7 +1223,8 @@ def load_legacy_mg_cache_slab(
     shape_values = None if local_shape is None else _tuple4(
         local_shape, "local_shape")
     selected_names = tuple(str(name) for name in names)
-    unknown = sorted(set(selected_names).difference(LEGACY_MG_ASSET_NAMES))
+    unknown = sorted(set(selected_names).difference(
+        LEGACY_MG_ASSET_NAMES_WITH_LEFT))
     if unknown:
         raise ValueError(f"unknown Legacy MG datasets {unknown}")
     if is_legacy_mg_ranked_cache(path):
@@ -1323,6 +1386,20 @@ def _check_identity(
         raise ValueError(
             f"Legacy MG cache nv_builder {actual['nv_builder']!r} != expected "
             f"{expected['nv_builder']!r}")
+    # The boundary phase is compared explicitly rather than through the flat
+    # manifest field tuple: manifests written before the key existed normalise
+    # to fully periodic (or (1, 1, 1, t) when only t_boundary is present), so a
+    # hierarchy built under any other four-direction phase can never be served.
+    def _phase_of(identity: Mapping[str, Any]) -> tuple[int, int, int, int]:
+        if "boundary_phase" in identity:
+            values = identity["boundary_phase"]
+            return tuple(int(value) for value in values)  # type: ignore[return-value]
+        return (1, 1, 1, int(identity.get("t_boundary", 1)))
+
+    if _phase_of(actual) != _phase_of(expected):
+        raise ValueError(
+            f"Legacy MG cache boundary_phase {_phase_of(actual)!r} != "
+            f"expected {_phase_of(expected)!r}")
     return expected
 
 

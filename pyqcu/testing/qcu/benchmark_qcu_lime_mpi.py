@@ -423,56 +423,92 @@ def _gather_local_blocks(value: Any, process_grid: Sequence[int],
 
 
 def _independent_true_residual(
-    *, torch: Any, solution_eo: Any, rhs_eo: Any, gauge_eo: Any,
+    *, solution_eo: Any, rhs_eo: Any, gauge_eo: Any,
     clover_even: Any, clover_odd: Any, mass: float,
-    process_grid: Sequence[int], comm: Any | None = None,
+    process_grid: Sequence[int], coordinate: Sequence[int],
+    comm: Any | None = None,
+    boundary_phase: Sequence[int] | None = None,
 ) -> float:
-    """Independent PyQCU full residual from globally gathered rank fields."""
-    from pyqcu import tools
-    from pyqcu.torch import dslash
+    """Independent distributed NumPy Wilson-Clover residual.
+
+    Deliberately does NOT use the Torch ``give_wilson`` helper: that helper
+    decides whether the wrap slice is the global boundary from
+    ``tools.give_grid_size()``, i.e. the auto-factorised MPI grid, which can
+    disagree with the benchmark's ``--grid``.  With ``--grid 1 2 1 1`` on two
+    ranks the auto grid split ``t``, so one rank silently skipped the
+    antiperiodic sign and an 8^3 solve that passes on one rank (1.0e-6)
+    reported 0.149 on two ranks (job 75084673).  The NumPy path below takes
+    this rank's explicit coordinate and grid, exactly like the production
+    worker.
+    """
+    from pyqcu.testing.simple.kupl_residual import (
+        distributed_relative_residual_streaming)
 
     if comm is None:
         from mpi4py import MPI
 
         comm = MPI.COMM_WORLD
 
-    local_solution = tools.poooxyzt2oooxyzt(solution_eo)
-    local_rhs = tools.poooxyzt2oooxyzt(rhs_eo)
-    local_gauge = tools.poooxyzt2oooxyzt(gauge_eo)
-    local_clover = tools.poooxyzt2oooxyzt(
-        torch.stack((clover_even, clover_odd), dim=0))
-    global_solution = _gather_local_blocks(
-        local_solution, process_grid, comm=comm)
-    global_rhs = _gather_local_blocks(local_rhs, process_grid, comm=comm)
-    global_gauge = _gather_local_blocks(local_gauge, process_grid, comm=comm)
-    global_clover = _gather_local_blocks(local_clover, process_grid, comm=comm)
-    if global_solution is not None:
-        # applyCloversQcu returns A=I+T; give_clover expects T alone.
-        global_clover = dslash.cut_I(global_clover)
-        kappa = torch.tensor(
-            [1.0 / (2.0 * float(mass) + 8.0)], dtype=gauge_eo.real.dtype,
-            device=gauge_eo.device)
-        u0 = torch.ones([1], dtype=gauge_eo.real.dtype, device=gauge_eo.device)
-        residual = (
-            dslash.give_wilson(
-                global_solution, global_gauge, kappa, u0, True) +
-            dslash.give_clover(global_solution, global_clover) - global_rhs)
-        numerator_local = residual
-        denominator_local = global_rhs
-    else:
-        numerator_local = torch.zeros(1, dtype=solution_eo.dtype,
-                                      device=solution_eo.device)
-        denominator_local = torch.zeros(1, dtype=solution_eo.dtype,
-                                        device=solution_eo.device)
-    numerator = float(tools.norm(numerator_local))
-    denominator = max(float(tools.norm(denominator_local)), 1.0e-30)
-    value = numerator / denominator
+    def _flatten(parity_field: Any) -> np.ndarray:
+        array = parity_field.detach().cpu().numpy()
+        if array.ndim != 7 or array.shape[:3] != (2, 4, 3):
+            raise RuntimeError(
+                f"expected [2,4,3,x,y,z,t/2] parity field, got {array.shape}")
+        return np.ascontiguousarray(
+            array.reshape(2, 12, *array.shape[3:]))
+
+    solution = _flatten(solution_eo)
+    rhs = _flatten(rhs_eo)
+    gauge = np.ascontiguousarray(gauge_eo.detach().cpu().numpy())
+    phase = (tuple(int(value) for value in boundary_phase)
+             if boundary_phase is not None and
+             tuple(int(value) for value in boundary_phase) != (1, 1, 1, 1)
+             else None)
+    value = distributed_relative_residual_streaming(
+        solution, rhs, gauge,
+        lambda target: (clover_even if target == 0 else clover_odd)
+        .detach().cpu().numpy(),
+        float(1.0 / (2.0 * float(mass) + 8.0)),
+        comm,
+        tuple(int(value) for value in coordinate),
+        tuple(int(value) for value in process_grid),
+        phase=phase,
+    )
     if not math.isfinite(value):
         raise RuntimeError(f"nonfinite independent true residual: {value!r}")
-    value = float(comm.bcast(value, root=0))
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
     return float(value)
+
+
+def _write_canonical_solution(
+    path_value: str, solution_eo: Any, process_grid: Sequence[int],
+    lattice: Sequence[int], comm: Any, t_boundary: int,
+) -> dict[str, Any] | None:
+    """Gather the even/odd solution and write canonical [spin,color,x,y,z,t]."""
+    from pyqcu import tools
+
+    local = tools.poooxyzt2oooxyzt(solution_eo)
+    global_solution = _gather_local_blocks(local, process_grid, comm=comm)
+    if global_solution is None:
+        return None
+    import h5py
+
+    path = Path(path_value).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.partial")
+    array = np.ascontiguousarray(global_solution.detach().cpu().numpy())
+    with h5py.File(temporary, "w") as handle:
+        handle.create_dataset("data", data=array)
+        handle.attrs["format"] = "pyqcu.simple.v1"
+        handle.attrs["layout"] = "[spin,color,x,y,z,t]"
+        handle.attrs["lattice"] = [int(value) for value in lattice]
+        handle.attrs["t_boundary"] = int(t_boundary)
+    os.replace(temporary, path)
+    return {
+        "path": str(path),
+        "shape": list(array.shape),
+        "dtype": str(array.dtype),
+        "sha256": hashlib.sha256(memoryview(array).cast("B")).hexdigest(),
+    }
 
 
 def _summary(values: Sequence[Any]) -> dict[str, Any]:
@@ -1147,6 +1183,17 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--csw", type=float, default=None,
                         help="Clover coefficient; default: LIME clovCoeff")
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help=(
+            "four-direction global boundary phase (x,y,z,t); each entry is "
+            "+1 periodic or -1 antiperiodic"
+        ))
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
     parser.add_argument("--max-iter", type=int, default=DEFAULT_MAX_ITER)
     parser.add_argument("--warmups", type=int, default=DEFAULT_WARMUPS)
@@ -1158,6 +1205,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="optional global canonical/QDP-compressed source")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
                         help="fixed seed for the generated global RHS")
+    parser.add_argument(
+        "--solution-output", default=None,
+        help="optional canonical HDF5 solution output gathered by rank 0")
     parser.add_argument("--report", default=None,
                         help="JSON report path; default under logs/qcu/")
     # ---- stout smearing of the gauge field (applied before Clover setup) ----
@@ -1195,6 +1245,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
+    from pyqcu import tools as _phase_tools
+    args.boundary_phase = _phase_tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
     lattice = _validate_lattice(args.lat)
     if not math.isfinite(float(args.atol)) or args.atol <= 0.0:
         raise ValueError("--atol must be finite and positive")
@@ -1352,6 +1407,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.max_iter, args.seed)
     argv = _build_argv(torch, define, mass, csw, args.atol, data_type)
     set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+    if tuple(args.boundary_phase) != (1, 1, 1, 1):
+        # Slot 100 is copied into every LatticeSet at applyInitQcu; without it
+        # the dedicated solver would run the periodic operator while the MG and
+        # QUDA sides run the same four-direction phase.
+        from pyqcu import tools as _tools
+        set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+            _tools.encode_boundary_phase(args.boundary_phase))
     tensor_dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
     g = torch.from_numpy(local_gauge).to(
         device=device, dtype=tensor_dtype).contiguous()
@@ -1431,9 +1493,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps({"rank": rank, "stage": "true_residual_start"}),
           flush=True)
     true_residual = _independent_true_residual(
-        torch=torch, solution_eo=out, rhs_eo=rhs, gauge_eo=g,
+        solution_eo=out, rhs_eo=rhs, gauge_eo=g,
         clover_even=ce, clover_odd=co, mass=mass, process_grid=grid,
-        comm=comm)
+        coordinate=coordinate, comm=comm,
+        boundary_phase=tuple(args.boundary_phase))
     print(json.dumps({"rank": rank, "stage": "true_residual_done",
                       "value": true_residual}), flush=True)
     residual_floor = common.solver_acceptance(args.atol, dtype=dtype)
@@ -1450,7 +1513,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         bool(solver_native_reused["all_samples_converged"])
         if solver_native_reused is not None else True)
     rank_pass = bool(native_pass and reused_pass and independent_pass)
+    solution_output = None
+    if args.solution_output:
+        solution_output = _write_canonical_solution(
+            args.solution_output, out, grid, lattice, comm,
+            int(args.boundary_phase[3]))
     rank_payload = {
+        "solution_output": solution_output,
         "rank": rank,
         "local_rank": local_rank,
         "grid": list(grid),
@@ -1602,6 +1671,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "atol": float(args.atol),
                 "max_iter": int(args.max_iter),
                 "dtype": args.dtype,
+                "boundary_phase": list(args.boundary_phase),
                 "stout": stout_record,
                 "operator": {
                     "pyqcu": "clover_schur_bistabcg_solve "

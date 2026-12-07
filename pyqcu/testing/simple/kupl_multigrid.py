@@ -820,13 +820,24 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         device_name: str = "cpu",
                         setup_stats: dict[str, Any] | None = None,
                         supplied_null_vectors: np.ndarray | None = None,
+                        supplied_null_vectors_left: np.ndarray | None = None,
+                        build_left: bool = False,
+                        return_left: bool = False,
                         validate_galerkin: bool = True,
                         gauge_parity: np.ndarray | None = None,
                         clover_assets: (
                             tuple[np.ndarray, np.ndarray, np.ndarray,
-                                  np.ndarray] | None) = None):
+                                  np.ndarray] | None) = None,
+                        boundary_phase: int | Sequence[int] | None = None):
     if levels != 2:
         raise ValueError("the independent simple MG fixture supports two levels")
+    if boundary_phase is not None and not isinstance(
+            boundary_phase, (tuple, list, np.ndarray)):
+        # Legacy spelling: a single t-boundary sign.
+        boundary_phase = (1, 1, 1, int(boundary_phase))
+    if boundary_phase is not None:
+        from pyqcu import tools as _tools
+        boundary_phase = _tools.normalize_boundary_phase(boundary_phase)
     del kappa
     coarse_lattice = mg_coarse_geometry(lattice, mg_grid)
     if gauge_parity is None:
@@ -852,6 +863,13 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             raise ValueError(
                 f"supplied null-vector shape {supplied_null_vectors.shape} "
                 f"!= {null_shape}")
+    if supplied_null_vectors_left is not None:
+        supplied_null_vectors_left = np.ascontiguousarray(
+            supplied_null_vectors_left, dtype=dtype)
+        if supplied_null_vectors_left.shape != null_shape:
+            raise ValueError(
+                "supplied left null-vector shape "
+                f"{supplied_null_vectors_left.shape} != {null_shape}")
 
     stage_started = time.perf_counter()
     galerkin_error = 0.0
@@ -885,6 +903,12 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             null_vectors = torch.from_numpy(supplied_null_vectors).to(
                 device=device, dtype=torch_dtype, non_blocking=False
             ).contiguous()
+        null_vectors_left = None
+        if supplied_null_vectors_left is not None:
+            null_vectors_left = torch.from_numpy(
+                supplied_null_vectors_left).to(
+                device=device, dtype=torch_dtype, non_blocking=False
+            ).contiguous()
         sitting = torch.zeros(sit_shape, dtype=torch_dtype, device=device)
         hop_nn = torch.zeros(hnn_shape, dtype=torch_dtype, device=device)
         hop_diag = torch.zeros(hdg_shape, dtype=torch_dtype, device=device)
@@ -909,6 +933,12 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             float(mass), csw=float(csw), atol=1.0e-7,
             data_type=int(params[DATA_TYPE]))
         set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+        if boundary_phase is not None:
+            # Slot 100 is the four-direction phase word consumed by
+            # LatticeSet::give/fill_hop_signs before the first kernel launch.
+            from pyqcu import tools
+            set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+                tools.encode_boundary_phase(boundary_phase))
         qcu.applyInitQcu(set_ptrs, params, argv)
         try:
             params[define._PARITY_] = 0
@@ -930,6 +960,38 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     *fine_odd, *coarse_lattice, max(1, nv_iters), seed,
                     1.0e-2)
             timings["null_vector_seconds"] = time.perf_counter() - stage
+            if build_left and null_vectors_left is None:
+                # Petrov-Galerkin pair: U_i = S v_i / |S v_i|.  The Schur
+                # operator maps right singular vectors to left ones, so this
+                # is exact for a singular basis and makes A_c = U^dag S V
+                # approximately diag(sigma) > 0.
+                stage = time.perf_counter()
+                flat_right = null_vectors.reshape(E, e, *fine_odd)
+                flat_left = torch.empty_like(flat_right)
+                for column in range(E):
+                    qcu.applyCloverBistabCgDslashQcu(
+                        flat_left[column], flat_right[column], gauge_device,
+                        clover_even, clover_odd, clover_even_inv,
+                        clover_odd_inv, set_ptrs, params)
+                torch.cuda.synchronize(device)
+                norms = torch.linalg.vector_norm(
+                    flat_left.reshape(E, -1), dim=1).clamp_min(1.0e-30)
+                flat_left = flat_left / norms.reshape(
+                    (E,) + (1,) * (flat_left.ndim - 1)).to(flat_left.dtype)
+                # Orthonormalize per aggregation block, exactly like V.  This
+                # is not cosmetic: V's columns have per-block unit norm, so
+                # |V_i|^2 = #blocks; a globally normalized U would make the
+                # restricted coarse rhs sqrt(#blocks) times smaller and trip
+                # the coarse-solve skip guard, silently dropping the
+                # correction.  Block normalization keeps both sets on the same
+                # scale, and A_c = U^dag S V stays Hermitian positive
+                # semi-definite either way.
+                null_vectors_left = torch.empty_like(null_vectors)
+                qcu.applyMultigridLocalOrthogonalizeQcu(
+                    flat_left, null_vectors_left, E, e, *fine_odd,
+                    *coarse_lattice, int(params[define._DATA_TYPE_].item()))
+                del flat_right, flat_left
+                timings["left_null_seconds"] = time.perf_counter() - stage
             if verbose:
                 print(
                     "PYQCU::CUDA::MG_SETUP:\n C++ stencil start",
@@ -939,7 +1001,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 sitting, hop_nn, hop_diag, null_vectors, gauge_device,
                 clover_even, clover_odd, clover_even_inv, clover_odd_inv,
                 set_ptrs, params, E, e, *fine_odd, *coarse_lattice, 8,
-                local_stencil_batch_size)
+                local_stencil_batch_size, null_vectors_left)
             timings["stencil_seconds"] = time.perf_counter() - stage
             if validate_galerkin:
                 stage = time.perf_counter()
@@ -959,7 +1021,9 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     clover_odd, clover_even_inv, clover_odd_inv, set_ptrs,
                     params)
                 qcu.applyMultigridRestrictQcu(
-                    restricted, schur_vector, null_vectors, set_ptrs, params)
+                    restricted, schur_vector,
+                    null_vectors if null_vectors_left is None
+                    else null_vectors_left, set_ptrs, params)
                 qcu.applyMultigridCoarseDslashWideQcu(
                     stencil_vector, coarse_vector, sitting, hop_nn, hop_diag,
                     set_ptrs, params)
@@ -981,8 +1045,16 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         values = tuple(
             tensor.detach().cpu().contiguous().numpy()
             for tensor in (null_vectors, hop_nn, hop_diag, sitting))
+        left_value = None
+        if null_vectors_left is not None:
+            left_value = (
+                null_vectors_left.detach().cpu().contiguous().numpy())
         timings["host_transfer_seconds"] = time.perf_counter() - stage
     elif device_name == "cpu":
+        if supplied_null_vectors_left is not None:
+            raise ValueError(
+                "the independent KUPL setup does not build left null vectors")
+        left_value = None
         from pyqcu.kupl import qcu
         try:
             from pyqcu.kupl import define
@@ -1027,7 +1099,20 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         argv = np.zeros(8, dtype=np.float32 if dtype == np.dtype(np.complex64)
                         else np.float64)
         argv[0], argv[1], argv[2], argv[7] = mass, 1.0e-7, 0.1, csw
-        set_ptrs = np.zeros(100, dtype=np.int64)
+        # 101 slots: KUPL reads set_ptrs[_SET_PTRS_BOUNDARY_PHASE_] (100) at
+        # make_geometry(); a 100-element array makes that read land in the
+        # adjacent heap and decode arbitrary pointer bits as a phase word
+        # ("bits outside the four directions", MPI_Abort at rank>1).
+        if boundary_phase is not None:
+            # KUPL's geometry path reads this environment variable before
+            # applyInitQcu; the set_ptrs word then documents the same phase.
+            os.environ["KUPL_BOUNDARY_PHASE"] = ",".join(
+                str(int(value)) for value in boundary_phase)
+        set_ptrs = np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
+        if boundary_phase is not None:
+            from pyqcu import tools
+            set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+                tools.encode_boundary_phase(boundary_phase))
         gauge_arg = NumpyTensor(gauge_parity)
         clover_even_arg = NumpyTensor(clover_even)
         clover_odd_arg = NumpyTensor(clover_odd)
@@ -1161,29 +1246,59 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             "gram_max_abs_error": gram_error,
             "galerkin_relative_error": galerkin_error,
             "null_vectors_supplied": supplied_null_vectors is not None,
+            "left_null_vectors_supplied":
+                supplied_null_vectors_left is not None,
             "galerkin_validated": bool(validate_galerkin),
             **timings,
             "seconds": time.perf_counter() - stage_started,
         })
-    return tuple([value] for value in values)
+    returned = tuple([value] for value in values)
+    if return_left:
+        returned = returned + ([left_value],)
+    return returned
 
 
 def load_coarse_assets(path: Path, dtype: np.dtype,
                        starts: tuple[int, int, int, int] | None = None,
-                       local_shape: tuple[int, int, int, int] | None = None):
-    """Load the backend-neutral ``lonv/hnn/hdg/sit`` 33-tensor cache."""
-    values = load_legacy_mg_cache_slab(
-        path, dtype, starts=starts, local_shape=local_shape)
+                       local_shape: tuple[int, int, int, int] | None = None,
+                       with_left: bool = False):
+    """Load the backend-neutral ``lonv/hnn/hdg/sit`` 33-tensor cache.
+
+    ``with_left=True`` additionally returns the left null vectors ``lonv_l``
+    (Petrov-Galerkin pair, A_c = U^dag S V).  Caches written before that pair
+    existed do not carry the dataset; the caller then gets ``None``.
+    """
+    if with_left:
+        try:
+            values = load_legacy_mg_cache_slab(
+                path, dtype, starts=starts, local_shape=local_shape,
+                names=("lonv", "lonv_l", "hnn", "hdg", "sit"))
+        except ValueError:
+            values = load_legacy_mg_cache_slab(
+                path, dtype, starts=starts, local_shape=local_shape)
+            values["lonv_l"] = None
+    else:
+        values = load_legacy_mg_cache_slab(
+            path, dtype, starts=starts, local_shape=local_shape)
     # Match build_coarse_assets(): each return value is a per-level sequence.
     # Returning the raw 10-D array makes callers interpret its E axis as levels.
-    return (values["lonv"],), (values["hnn"],), (values["hdg"],), (values["sit"],)
+    assets = ((values["lonv"],), (values["hnn"],), (values["hdg"],),
+              (values["sit"],))
+    if with_left:
+        left = values.get("lonv_l")
+        assets = assets + ((None if left is None else (left,)),)
+    return assets
 
 
-def write_coarse_assets(path: Path, null_vectors, hop_nn, hop_diag, sitting):
-    write_legacy_mg_assets(path, {
+def write_coarse_assets(path: Path, null_vectors, hop_nn, hop_diag, sitting,
+                        null_vectors_left=None):
+    datasets = {
         "lonv": null_vectors, "hnn": hop_nn,
         "hdg": hop_diag, "sit": sitting,
-    })
+    }
+    if null_vectors_left is not None:
+        datasets["lonv_l"] = null_vectors_left
+    write_legacy_mg_assets(path, datasets)
 
 
 def _slice_last4(array: np.ndarray, starts: tuple[int, int, int, int],
@@ -1265,6 +1380,16 @@ def main(argv=None) -> int:
     parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16))
     parser.add_argument("--grid", nargs=4, type=int, default=None,
                         help="MPI process grid; default: one rank in x")
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t).  KUPL reads it "
+             "when it builds the lattice geometry, so this sets "
+             "KUPL_BOUNDARY_PHASE for this process before any applyInitQcu")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
     parser.add_argument("--mass", type=float, default=None)
     parser.add_argument("--csw", type=float, default=None)
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
@@ -1307,10 +1432,12 @@ def main(argv=None) -> int:
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--no-deflate", action="store_true")
     parser.add_argument(
-        "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
+        "--outer", choices=("default", "fgmres", "ca-gcr"), default="fgmres",
         help="outer-solver mode word written to params[54].\n"
-             "  default (0):     right-preconditioned FGMRES(10) + MR smoothing\n"
-             "  fgmres  (1):     the same solver, CUDA's _MG_MODE_FGMRES_ arm\n"
+             "  fgmres  (1):     right-preconditioned FGMRES(10) + MR smoothing\n"
+             "                   (DEFAULT since 2026-12-07: 2 iterations /\n"
+             "                   0.20 s on L24x64, 1.29x faster than QUDA MG)\n"
+             "  default (0):     the same solver, historical spelling\n"
              "  ca-gcr  (8):     communication-avoiding block GCR, CUDA's\n"
              "                   _MG_MODE_CA_GCR_ arm (ca_gcr_solve)\n"
              "Both FGMRES spellings run one code path; the two names exist so a\n"
@@ -1342,6 +1469,20 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_multigrid.json")
     args = parser.parse_args(argv)
+    from pyqcu import tools as _tools
+    args.boundary_phase = _tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
+    # KUPL reads the four-direction phase from the environment when
+    # make_geometry() runs (applyInitQcu).  Set it before any QCU call so the
+    # lattice geometry, the null-vector builder, the 33-tensor stencil builder
+    # and the solve all see the same operator.  Set it for both choices: an
+    # inherited KUPL_BOUNDARY_PHASE would otherwise silently disagree with the
+    # phase this driver records in the cache identity and uses for the
+    # independent residual.
+    os.environ["KUPL_BOUNDARY_PHASE"] = ",".join(
+        str(int(value)) for value in args.boundary_phase)
 
     backend = kupl_backend()
     if isinstance(backend, Exception):
@@ -1541,10 +1682,14 @@ def main(argv=None) -> int:
                 hash_gauge, _ = load_gauge(args.gauge, lattice, dtype)
                 gauge_canonical_digest = logical_array_sha256(hash_gauge)
                 del hash_gauge
-            if comm is not None:
-                gauge_file_digest = comm.bcast(gauge_file_digest, root=0)
-                gauge_canonical_digest = comm.bcast(
-                    gauge_canonical_digest, root=0)
+        # The broadcast must run on EVERY rank: placing it inside
+        # ``if rank == 0`` left rank>0 with a None digest (ValueError) while
+        # rank 0 blocked in the collective, which looked like a very slow
+        # builder and only surfaced as a per-run timeout.
+        if comm is not None:
+            gauge_file_digest = comm.bcast(gauge_file_digest, root=0)
+            gauge_canonical_digest = comm.bcast(
+                gauge_canonical_digest, root=0)
         cache_identity = legacy_mg_cache_identity(
             gauge_canonical_sha256=gauge_canonical_digest,
             **({
@@ -1558,6 +1703,7 @@ def main(argv=None) -> int:
             mg_grid=args.mg_grid,
             nv_iters=args.nv_iters,
             seed=args.seed,
+            boundary_phase=list(args.boundary_phase),
             # This builder uses the KUPL null-vector loop, which has been a real
             # inverse iteration since commit 0c4b62a6 (97508c6a only added the
             # per-pass renormalisation).  Declaring the revision
@@ -1788,7 +1934,8 @@ def main(argv=None) -> int:
     elif size > 1:
         residual = distributed_relative_residual(
             solution, source, gauge, clover_even, clover_odd, kappa,
-            comm, coordinate, grid)
+            comm, coordinate, grid,
+            phase=tuple(args.boundary_phase))
         converged, status, acceptance = convergence_status(
             residual, args.atol, dtype=dtype,
             strict=getattr(args, "strict_acceptance", False))
@@ -1797,7 +1944,8 @@ def main(argv=None) -> int:
             "with MPI halo exchange")
     else:
         residual = relative_full_residual(
-            source, solution, gauge, clover_even, clover_odd, kappa)
+            source, solution, gauge, clover_even, clover_odd, kappa,
+            phase=tuple(args.boundary_phase))
         converged, status, acceptance = convergence_status(
             residual, args.atol, dtype=dtype,
             strict=getattr(args, "strict_acceptance", False))

@@ -294,6 +294,7 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 | `--lat X Y Z T` | `8 8 8 16` | 小验证格点，必须为正且 T 偶数 |
 | `--mass` | metadata/default | 质量 |
 | `--csw` | metadata/default | Clover 系数 |
+| `--t-boundary 1|-1` | `1` | 全局时间边界相位；`-1` 为有限温反周期，写入 native set_ptrs 槽 100、KUPL 环境以及 coarse-cache identity。QUDA 对照同样传 `--t-boundary` |
 | `--dtype c64|c128` | `c64` | 精度 |
 | `--seed` | `42` | source seed |
 

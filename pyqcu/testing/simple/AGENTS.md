@@ -81,6 +81,17 @@ python pyqcu/testing/simple/mpi/solve_case.py \
 - 已验证：正式 `quda/solve/bistabcg` 在 csw=0 与 csw=1.160587196 下 PASS
   （7.07e-09，c128 8x8x8x16）；正式 child 在 perambulator gauge/源上
   `D(Sx)-S b = 4.036e-11`。
-- **未闭合**：8x8x8x16、ne=1、源 t=0 的 P 仍比 QUDA 小 ~0.75%（总 rel
-  8.58e-03，与 tol 1e-8/1e-10 无关）。这是收缩/归一化层的差异，不得在报告或
-  文档中写成“perambulator 已与 QUDA 一致”。
+- **已闭合（2026-12-07）**：历史上 8x8x8x16、ne=1、源 t=0、t=-1 的 P 比
+  QUDA 小 ~0.75%（总 rel 8.58e-03）。根因是 `perambulator_case.py` 在
+  `make_clover` **之前**把 t 方向最后一个 link 乘了 -1，而且每个 rank 都翻
+  本地最后一个 t link；PyQUDA 的 `loadCloverQuda` 明确强制 `QUDA_PERIODIC_T`
+  （`pyquda/dirac/general.py:601`），Clover 必须用周期规范场构造，反周期只
+  作用于 dslash。修复为：保持 U 周期、把 `boundary_phase=(1,1,1,-1)` 传给
+  `dslash.operator`。复核（作业 75172860，随机 gauge sigma=0.12，ne=1，
+  源 t=0，c128，t=-1）：P 逐点相对差 **1.192e-09**，Tr_s 1.330e-09，
+  ‖P‖ 比 1.000000000，奇异值谱 5.264e-10，diag 2.534e-11，全部 PASS；
+  排序本征谱 1.9e-2 是非正规矩阵的本征值条件数放大，不是算符差异
+  （点值与奇异值同时到 1e-9）。2 rank（作业 75176617，grid 1×2×1×1）同样
+  P 逐点 1.192e-9；多 rank 必须让 `PYQCU_PROCESS_GRID` 与 `--grid` 一致，
+  否则 `tools.give_grid_size()` 的自动分解（2 rank → (1,1,1,2)）会被
+  `perambulator_case.py` fail-closed 拒绝。

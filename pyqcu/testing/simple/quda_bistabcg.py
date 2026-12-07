@@ -302,12 +302,16 @@ def _solve_case_old(args, multigrid=None, nvec=None):
 def _precision_choice(args):
     """Map ``--dtype`` to (host complex dtype, QUDA precision enum name).
 
-    Defaults to double for backward compatibility with every existing caller
-    that does not pass --dtype.  Single precision is what QUDA multigrid needs
-    on a QUDA_PRECISION=14 build (no double MG kernels).
+    The *host* buffers stay complex128 in both cases: pyquda_comm's
+    ``_NDArray`` only accepts ``<i4``/``<f8``/``<c16`` for untyped arrays, so a
+    complex64 host gauge aborts in ``loadGaugeQuda`` with
+    ``untyped ndarray has unexpected dtype=<c8`` (observed 2026-12-06).
+    Only the QUDA device precision follows ``--dtype``; single precision is
+    what QUDA multigrid needs on a QUDA_PRECISION=14 build (no double MG
+    kernels).  This mirrors ``pyqcu.test._quda_child._device_field``.
     """
     import numpy as np
-    return {"c64": (np.complex64, "QUDA_SINGLE_PRECISION"),
+    return {"c64": (np.complex128, "QUDA_SINGLE_PRECISION"),
             "c128": (np.complex128, "QUDA_DOUBLE_PRECISION")}[
                 getattr(args, "dtype", "c128")]
 
@@ -376,7 +380,11 @@ def solve_case(args, multigrid=None, nvec=None):
         qprec = getattr(QudaPrecision, quda_prec)
         dirac.setPrecision(cuda=qprec, sloppy=qprec, refinement_sloppy=qprec,
                            precondition=qprec, eigensolver=qprec)
-        dirac.gauge_param.cpu_prec = qprec
+        # Host precision stays double even for a single-precision device: the
+        # untyped _NDArray only accepts <c16 (see _precision_choice).
+        host_prec = QudaPrecision.QUDA_DOUBLE_PRECISION
+        dirac.gauge_param.cpu_prec = host_prec
+        dirac.invert_param.cpu_prec = host_prec
         dirac.invert_param.mass_normalization = (
             QudaMassNormalization.QUDA_KAPPA_NORMALIZATION)
         # A repeated solve must not inherit the previous solution from the

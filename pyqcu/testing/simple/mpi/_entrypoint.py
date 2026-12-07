@@ -162,6 +162,15 @@ def _stage_outputs(
         staged_arguments, _ = _replace_option(
             staged_arguments, flag, temporary)
         staged.append((temporary, final))
+        if final.suffix.lower() in (".h5", ".hdf5"):
+            # Atomic staging renames the cache, but the manifest sidecar is
+            # derived from the (staged) cache path by legacy_mg_cache, so it
+            # must be staged and published too.  It is optional: modules that
+            # write no sidecar simply skip it below.
+            sidecar_final = final.with_suffix(".json")
+            sidecar_temporary = sidecar_final.with_name(
+                f".{sidecar_final.stem}.{token}.partial{sidecar_final.suffix}")
+            staged.append((sidecar_temporary, sidecar_final))
     return staged_arguments, staged
 
 
@@ -178,8 +187,10 @@ def _publish_staged(staged: Sequence[tuple[Path, Path]]) -> None:
             return {key: replace_paths(item) for key, item in value.items()}
         return value
 
-    for temporary, _ in staged:
+    for temporary, final in staged:
         if not temporary.is_file():
+            if final.suffix.lower() == ".json":
+                continue  # optional cache manifest sidecar
             raise FileNotFoundError(
                 f"rank-zero parent entry did not produce {temporary}")
         if temporary.suffix.lower() == ".json":
@@ -190,7 +201,8 @@ def _publish_staged(staged: Sequence[tuple[Path, Path]]) -> None:
             else:
                 write_json(temporary, replace_paths(payload))
     for temporary, final in staged:
-        os.replace(temporary, final)
+        if temporary.is_file():
+            os.replace(temporary, final)
 
 
 def _discard_staged(staged: Sequence[tuple[Path, Path]]) -> None:

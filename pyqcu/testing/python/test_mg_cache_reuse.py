@@ -229,3 +229,26 @@ def test_unified_strict_cache_api_is_backend_independent(tmp_path, backend):
     np.testing.assert_array_equal(
         loaded.assets["levels"][0]["preconditioned_links"],
         transitions[0]["preconditioned_links"])
+
+
+def test_legacy_cache_rejects_a_mismatched_boundary_phase(tmp_path):
+    """A periodic hierarchy must not satisfy an antiperiodic request."""
+    assets, identity = _legacy_fixture()
+    periodic = dict(identity, t_boundary=1)
+    path = _write_legacy_cache(tmp_path, assets, periodic)
+    with pytest.raises(ValueError, match="t_boundary"):
+        validate_legacy_mg_cache(path, dict(identity, t_boundary=-1))
+
+
+def test_legacy_cache_rejects_a_mismatched_spatial_boundary_phase(tmp_path):
+    """A periodic hierarchy must not satisfy a spatial-antiperiodic request.
+
+    ``t_boundary`` alone cannot express the four-direction word: a cache built
+    with p_x=+1 must be refused for p_x=-1 even though both share p_t=+1.
+    """
+    assets, identity = _legacy_fixture()
+    periodic = dict(identity, boundary_phase=(1, 1, 1, 1))
+    path = _write_legacy_cache(tmp_path, assets, periodic)
+    with pytest.raises(ValueError, match="boundary_phase"):
+        validate_legacy_mg_cache(
+            path, dict(identity, boundary_phase=(-1, 1, 1, 1)))

@@ -20,6 +20,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source", default=None)
     parser.add_argument("--mass", type=float, default=None)
     parser.add_argument("--csw", type=float, default=None)
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"))
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None)
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
     parser.add_argument("--tol", type=float, default=1.0e-6)
     parser.add_argument("--max-iter", type=int, default=1000)
@@ -50,10 +56,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = finalize_mpi_job(parser, parser.parse_args(argv))
     if args.levels < 2:
         parser.error("QUDA multigrid requires --levels >= 2")
+    from pyqcu import tools as _tools
+    boundary_phase = _tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
     forwarded = [
         "--gauge", str(args.gauge),
         "--solver", "mg",
         "--lat", *(str(value) for value in args.lat),
+        "--boundary-phase", *(str(int(value)) for value in boundary_phase),
         "--dtype", args.dtype,
         "--tol", str(args.tol),
         "--max-iter", str(args.max_iter),

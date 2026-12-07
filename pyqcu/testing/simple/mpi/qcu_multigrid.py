@@ -21,12 +21,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--atol", type=float, default=1.0e-6)
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
+    parser.add_argument("--stout-nstep", type=int, default=0)
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
     parser.add_argument("--levels", type=int, default=2)
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
     parser.add_argument("--restart", type=int, default=5)
     parser.add_argument("--coarse-max-iter", type=int, default=200)
+    parser.add_argument(
+        "--outer", choices=("ca-gcr", "fgmres", "bicgstab"), default="fgmres",
+        help="outer Krylov solver (default fgmres, the measured-fastest qcu-mg "
+             "arm on L24x64: 2 iterations / 0.20 s)")
+    parser.add_argument(
+        "--smoother", choices=("default", "mr", "chebyshev"),
+        default="mr")
+    parser.add_argument("--mu-pre", type=int, default=0)
+    parser.add_argument("--mu-post", type=int, default=20)
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
@@ -65,11 +77,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--atol", str(args.atol),
         "--max-iter", str(args.max_iter),
         "--dtype", args.dtype,
+        "--stout-nstep", str(args.stout_nstep),
+        "--stout-rho", str(args.stout_rho),
+        "--stout-dir-ignore", str(args.stout_dir_ignore),
         "--levels", str(args.levels),
         "--min-size", str(args.min_size),
         "--dof", *(str(value) for value in args.dof[:args.levels]),
         "--mg-grid", *(str(value) for value in args.mg_grid),
         "--restart", str(args.restart),
+        "--outer", str(args.outer),
+        "--smoother", str(args.smoother),
+        *(["--mu-pre", str(args.mu_pre)] if args.mu_pre is not None else []),
+        *(["--mu-post", str(args.mu_post)]
+          if args.mu_post is not None else []),
         "--coarse-max-iter", str(args.coarse_max_iter),
         "--coarse-tol-factor", str(args.coarse_tol_factor),
         "--nv-iters", str(args.nv_iters),

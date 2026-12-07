@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from statistics import median
 
+import numpy as np
+
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
                           convergence_status, cuda_memory_snapshot,
@@ -45,10 +47,18 @@ def configure_mg(params, argv, define, lat, levels, dof_list, mg_grid,
         argv[define._MG_LEVEL1_ATOL_] = float(atol * coarse_tol_factor)
     if levels >= 3:
         params[define._MG_LEVEL2_E_] = int(dof_list[2])
-        params[define._MG_LEVEL2_X_] = int(lat[0] // (mg_grid[0] ** 2))
-        params[define._MG_LEVEL2_Y_] = int(lat[1] // (mg_grid[1] ** 2))
-        params[define._MG_LEVEL2_Z_] = int(lat[2] // (mg_grid[2] ** 2))
-        params[define._MG_LEVEL2_T_] = int(lat[3] // (4 * mg_grid[3]))
+        # Sequential divisions, matching the deep builder's
+        # ``cur_fine = fine_odd // mg`` then ``cur_coarse = cur_fine // mg``.
+        # The old closed forms (lat[0] // mg[0]**2, lat[3] // (4*mg[3])) only
+        # agree with the builder when mg == 2 and the extents divide exactly.
+        params[define._MG_LEVEL2_X_] = int(
+            (lat[0] // mg_grid[0]) // mg_grid[0])
+        params[define._MG_LEVEL2_Y_] = int(
+            (lat[1] // mg_grid[1]) // mg_grid[1])
+        params[define._MG_LEVEL2_Z_] = int(
+            (lat[2] // mg_grid[2]) // mg_grid[2])
+        params[define._MG_LEVEL2_T_] = int(
+            ((lat[3] // 2) // mg_grid[3]) // mg_grid[3])
         params[define._MG_LEVEL2_MAX_ITER_] = int(coarse_max_iter)
         params[define._MG_LEVEL2_DATA_TYPE_] = int(params[define._DATA_TYPE_])
         params[define._MG_LEVEL2_NUM_RESTART_] = int(max(2, restart // 2))
@@ -130,6 +140,44 @@ def _build_native_schur_levels(runtime, define, fields, args, levels, cdt):
     return [null_vectors], [hop_nn], [hop_diag], [sitting]
 
 
+def _build_torch_schur_levels(fine, schur, args, levels, cdt, device,
+                              cache_dir=None, mass=None, csw=None):
+    """Build the coarse hierarchy from the **phase-aware** torch operator.
+
+    This is an independent cross-check for the native C++ builder, not the
+    production path: every probe and every inverse-iteration matvec runs
+    through ``fine`` (a ``dslash.operator`` constructed with
+    ``boundary_phase``), so the 33-tensor stencil carries the boundary sign.
+    The native builder now supports the same phase by widening each phased
+    axis to the full local extent and dispatching the window dslash to
+    ``wilson_dslash<T, false, true>``; keeping this builder gives a
+    second, structurally different construction to compare against.
+
+    ``cache_tag`` includes the phase and the stout parameters: the shared
+    ``_coarse_cache_paths`` key only covers lattice/mass/csw/seed/nv, so
+    without the tag a periodic cache could be reused for an antiperiodic run.
+    """
+    from pyqcu.cuda._multi_gpu import build_schur_levels
+
+    tag = ("builder=torch"
+           f":bp={''.join('p' if int(v) > 0 else 'a' for v in args.boundary_phase)}"
+           f":dtype={args.dtype}"
+           f":stout={int(args.stout_steps)}"
+           f":rho={float(args.stout_rho):g}"
+           f":ignore={int(args.stout_dir_ignore)}"
+           f":gauge={args.gauge}"
+           f":mass={mass}"
+           f":csw={csw}")
+    lonvs, hnn_l, hdg_l, sit_l = build_schur_levels(
+        fine, schur, levels, [int(v) for v in args.dof], list(args.mg_grid),
+        [int(v) for v in args.lat], int(args.dof[1]), cdt, device,
+        nv_iters=args.nv_iters, use_cache=not args.no_cache,
+        nv_tol=args.nv_tol, batch_build=True, nthreads=1,
+        mass=mass, csw=csw, verbose=False,
+        cache_dir=cache_dir, cache_tag=tag)
+    return lonvs, hnn_l, hdg_l, sit_l
+
+
 def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
     """Build every transition of a 3+-level hierarchy without leaving CUDA.
 
@@ -163,17 +211,30 @@ def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
 
 
     fine_odd = (lat[0], lat[1], lat[2], lat[3] // 2)
-    cur_fine = list(fine_odd)
+    # The first transition of this loop is 1 -> 2, so the parent geometry is
+    # the level-1 COARSE lattice (fine_odd // mg), not the level-0 odd lattice.
+    # Starting at fine_odd built the level-2 assets with the level-1 geometry
+    # and a parent CudaCoarseSchurOp whose stencil geometry did not match its
+    # declared extents -- the historical three-level crash.
+    cur_fine = [fine_odd[a] // mg[a] for a in range(4)]
     for lev in range(2, levels):
         cur_coarse = [cur_fine[a] // mg[a] for a in range(4)]
+        if os.environ.get("PYQCU_MG_DEBUG"):
+            print(
+                "PYQCU::DEEP_BUILD:\n lev=%d cur_fine=%s cur_coarse=%s "
+                "hnn=%s hdg=%s sit=%s dof_prev=%d dof=%d"
+                % (lev, cur_fine, cur_coarse, tuple(hnn_l[-1].shape),
+                   tuple(hdg_l[-1].shape), tuple(sit_l[-1].shape),
+                   int(dof[lev - 1]), int(dof[lev])), flush=True)
         # Parent operator of transition lev is the stencil built for lev-1.
         # The native wide-stencil kernel supplies the matvec used by the
         # inverse iteration, so the null vectors come from the same operator
         # the solver will use -- not from a torch reconstruction.
         # Signature is CudaCoarseSchurOp(av, E, geo, stencil, device, params)
-        # with stencil ordered (hop_nn, hop_diag, sitting) -- see the
-        # canonical construction in pyqcu/cuda/_multi_gpu.py:238.  geo is the
-        # operator's OUTPUT geometry (the level being built), E its dof.
+        # with stencil ordered (sitting, hop_nn, hop_diag) -- the constructor
+        # unpacks it in that order and hands it to the C ABI as
+        # (sitting, hop_nn, hop_diag).  geo is the operator's OUTPUT geometry
+        # (the level being built), E its dof.
         # CudaCoarseSchurOp calls applyInitQcu in its constructor and reads the
         # plan out of params, so the solver plan must already be selected --
         # exactly as pyqcu/cuda/_multi_gpu.py does before it builds coarse ops.
@@ -181,7 +242,7 @@ def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
         runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
         parent_op = CudaCoarseSchurOp(
             runtime.argv, dof[lev - 1], [int(v) for v in cur_fine],
-            (hnn_l[-1], hdg_l[-1], sit_l[-1]), runtime.device,
+            (sit_l[-1], hnn_l[-1], hdg_l[-1]), runtime.device,
             runtime.params)
         try:
             # ``matvec_ops=[parent_op]`` drives BOTH the null-vector inverse
@@ -196,7 +257,8 @@ def _build_native_schur_levels_deep(runtime, define, fields, args, levels, cdt):
                 nv_iters=args.nv_iters, use_cache=not args.no_cache,
                 nv_tol=args.nv_tol, matvec_ops=[parent_op], nthreads=1,
                 av=runtime.argv, params_template=runtime.params,
-                batch_build=False,
+                batch_build=False, E_parent=int(dof[lev - 1]),
+                cache_tag=f"parentE{int(dof[lev - 1])}",
                 mass=args.mass, csw=args.csw, verbose=False)
         finally:
             parent_op.release()
@@ -267,8 +329,19 @@ def main(argv=None) -> int:
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 48, 48))
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
     parser.add_argument("--restart", type=int, default=5)
-    parser.add_argument("--coarse-max-iter", type=int, default=200)
-    parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
+    parser.add_argument(
+        "--coarse-max-iter", type=int, default=200,
+        help="cap on the coarse BiCGStab iterations per V-cycle.  Measured on "
+             "16^3x32 c64 t=-1 (production LIME): the default 200/tol 1e-2 "
+             "costs 52.4 ms per coarse solve (88%% of the V-cycle); cap 5 cuts "
+             "it to 12.1 ms and the full solve 3.104->1.226 s (-60%%) with the "
+             "same true residual.  The coarse solve is a preconditioner "
+             "correction, not a standalone solve.")
+    parser.add_argument(
+        "--coarse-tol-factor", type=float, default=1.0e4,
+        help="coarse relative tolerance = atol * factor.  Loosening it to "
+             "1e-1 (factor 1e5) also saves about half the wall time; "
+             "tightening it (1e-4 / 1e-6) doubled / exploded the wall time.")
     parser.add_argument(
         "--dtype", choices=("c64", "c128"), default="c64",
         help="field precision.  The multigrid verdict depends on it: with c64 "
@@ -279,8 +352,15 @@ def main(argv=None) -> int:
                              "the clover term (0 = none)")
     parser.add_argument("--stout-rho", type=float, default=0.125)
     parser.add_argument("--stout-dir-ignore", type=int, default=4)
-    parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=1,
-                        help="-1 makes the time direction antiperiodic")
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t)")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="-1 makes the time direction antiperiodic (alias for "
+             "--boundary-phase 1 1 1 -1)")
     parser.add_argument(
         "--deflate", action="store_true",
         help="apply ONE deflating V-cycle as the initial guess and then run "
@@ -288,29 +368,33 @@ def main(argv=None) -> int:
              "reset only once instead of every num_restart iterations)")
     parser.add_argument(
         "--outer", choices=("bicgstab", "cg", "fgmres", "ca-gcr"),
-        default="ca-gcr",
+        default="fgmres",
         help="outer Krylov solver.  Together with --levels this is the single "
              "biggest factor in whether MG reduces the iteration count.  "
-             "Measured 8^3x16 c128 + stout + t-antiperiodic at 1e-9: fine-only "
-             "107 / 326 / 82 for bicgstab / fgmres / ca-gcr, versus 83 / 36 / "
-             "19 with MG (MG-only gain 1.29x / 9.06x / 4.32x).  c64 without "
-             "stout at 1e-6 gives the same ordering: 85 / 291 / 48 fine-only "
-             "versus 60 / 24 / 12 with MG.\n"
-             "  ca-gcr (DEFAULT): fewest iterations at both precisions\n"
-             "                    (c128 19, c64 12), most stable residual.\n"
-             "  fgmres: largest gain relative to its own fine-only baseline\n"
-             "          (9-12x), but that baseline is the slowest.\n"
+             "2026-12-07 L24x64 production gauge (c64, MR post-smoothing, "
+             "atol 1e-6): FGMRES converges in 2 iterations / 0.20 s while "
+             "ca-gcr needs 12 directions / 1.40 s, and FGMRES is 1.29x faster "
+             "than QUDA MG (0.257 s).  The older 8^3x16 c128 + stout ablation "
+             "at 1e-9 (with the historical CG pre-smoother) had ca-gcr "
+             "ahead: fine-only 107 / 326 / 82 for bicgstab / fgmres / ca-gcr "
+             "versus 83 / 36 / 19 with MG.  The ordering depends on the "
+             "smoother; with MR post-smoothing FGMRES wins.\n"
+             "  fgmres (DEFAULT): right-preconditioned FGMRES(10).  With MR\n"
+             "      post-smoothing it is both the fewest-iteration and the\n"
+             "      fastest arm: 2 iterations / 0.20 s on L24x64, vs QUDA MG\n"
+             "      0.257 s.\n"
+             "  ca-gcr: communication-avoiding block GCR (4 directions per\n"
+             "      block + 4x4 Gram); kept for ablation and legacy.  Its\n"
+             "      block_dim=4 makes one outer iteration cost 8 fine dslash\n"
+             "      applications plus 4 V-cycles, so it needs 12 directions\n"
+             "      (1.40 s) where FGMRES needs 2.\n"
              "  bicgstab: 1.3x only -- do NOT use it to judge whether MG\n"
-             "            helps, its short recurrence resets after every\n"
-             "            correction.\n"
+             "      helps, its short recurrence resets after every\n"
+             "      correction.\n"
              "  cg: rejected at argument parsing.  The Schur complement is\n"
              "      gamma5-Hermitian but INDEFINITE (eig(g5 S) in\n"
              "      [-1.2437, +1.2441]), so CG diverges regardless of the\n"
-             "      preconditioner.\n"
-             "  Caveat: ca-gcr's block_dim=4 makes one outer iteration cost\n"
-             "  8 fine dslash applications plus 4 V-cycles (measured 121 ms\n"
-             "  vs 0.58 ms for fine BiCGStab), so it wins on iterations but\n"
-             "  not yet on wall clock.")
+             "      preconditioner.")
     parser.add_argument("--nv-iters", type=int, default=2)
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
@@ -318,7 +402,19 @@ def main(argv=None) -> int:
              "Looser values under-resolve the low modes and the coarse "
              "correction then points the wrong way; this is the first knob to "
              "try when corrections get rejected")
+    parser.add_argument(
+        "--coarse-builder", choices=("native", "torch"), default="native",
+        help="coarse-space builder. 'native' is the C++ builder (same backend "
+             "as the solve; supports the four-direction boundary phase by "
+             "widening phased axes to the full local extent so the global "
+             "boundary coincides with the window wrap). 'torch' is the "
+             "phase-aware python builder, kept for cross-checks only; it is "
+             "much slower at production volumes.")
     parser.add_argument("--no-cache", action="store_true")
+    parser.add_argument(
+        "--cache-dir", default=None,
+        help="coarse-asset cache directory for the phase-aware torch "
+             "builder (used only with --coarse-builder torch)")
     parser.add_argument("--warmup", type=int, default=1,
                         help="untimed solves before sampling")
     parser.add_argument("--repeats", type=int, default=3,
@@ -329,6 +425,11 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_qcu_multigrid.json")
     args = parser.parse_args(argv)
+    from pyqcu import tools as _phase_tools
+    args.boundary_phase = _phase_tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
     if args.warmup < 0 or args.repeats < 1:
         parser.error("--warmup must be >= 0 and --repeats >= 1")
 
@@ -411,8 +512,9 @@ def main(argv=None) -> int:
         args.gauge, args.source, grid=_grid, dtype=cdt,
         stout_steps=args.stout_steps, stout_rho=args.stout_rho,
         stout_dir_ignore=args.stout_dir_ignore,
-        boundary_phase=(1, 1, 1, args.t_boundary)
-        if args.t_boundary == -1 else None)
+        boundary_phase=(tuple(args.boundary_phase)
+                        if tuple(args.boundary_phase) != (1, 1, 1, 1)
+                        else None))
     import torch
     from pyqcu.torch import dslash
     from pyqcu.cuda import define
@@ -438,6 +540,7 @@ def main(argv=None) -> int:
     configure_mg(runtime.params, runtime.argv, define, tuple(args.lat), levels,
                  list(args.dof), list(args.mg_grid), args.atol,
                  args.restart, args.coarse_max_iter, args.coarse_tol_factor)
+    coarse_builder = "none"
     if levels >= 2:
         u_full = tools.poooxyzt2oooxyzt(g)
         rdt = torch.float32 if cdt is torch.complex64 else torch.float64
@@ -458,8 +561,8 @@ def main(argv=None) -> int:
         # the solver is antiperiodic, and the coarse correction points at the
         # wrong operator entirely (measured: t_boundary=-1 gave n_vcycles=1 and
         # rc=1 while fine-only converged normally).
-        _phase = ((1, 1, 1, args.t_boundary)
-                  if args.t_boundary == -1 else None)
+        _phase = (tuple(args.boundary_phase)
+                  if tuple(args.boundary_phase) != (1, 1, 1, 1) else None)
         fine = dslash.operator(U=u_full, clover_term=clover_full,
                               kappa=torch.tensor([kappa_value], dtype=rdt,
                                                  device=u_full.device),
@@ -478,21 +581,41 @@ def main(argv=None) -> int:
         # 33-tensor Galerkin probe entirely inside libqcu.so, with the batched
         # window kernels and the MPI halo path that match the solver.
         #
-        # Do NOT fall back to pyqcu.torch.tools.build_schur_levels here.  Its
-        # stencil builder loops over every coarse site and allocates a
-        # full-fine-volume buffer per site (pyqcu/torch/tools/_multigrid.py:943,
-        # `for c_idx in range(Nc)`), so an L24x64 two-level setup performs
-        # Nc = 12*12*12*16 = 27648 fine matvecs with ~97% of the work spent on
-        # zero padding.  That path is what made setup look like a 900 s
-        # impossibility; it is a wrong-backend defect, not a resource limit.
+        # For **periodic** configs do NOT fall back to
+        # pyqcu.torch.tools.build_schur_levels: its stencil builder probes
+        # every coarse site with a full-fine-volume buffer
+        # (pyqcu/torch/tools/_multigrid.py:943, `for c_idx in range(Nc)`), so
+        # an L24x64 two-level setup performs Nc = 12*12*12*16 = 27648 fine
+        # matvecs with ~97% of the work spent on zero padding.  That path is
+        # what made setup look like a 900 s impossibility; it is a
+        # wrong-backend defect, not a resource limit.
+        #
+        # A non-trivial boundary phase is handled by the *native* builder:
+        # for every phased direction it widens the window to the full local
+        # extent, so the global boundary coincides with the window wrap and
+        # the HopPhase=true window kernel applies the sign there (see
+        # launch_multigrid_build_stencil_local in multigrid.cu).  The torch
+        # builder remains available via --coarse-builder torch for an
+        # independent cross-check of the same hierarchical operator.
         # ------------------------------------------------------------------
-        if levels == 2:
+        if args.coarse_builder == "torch":
+            # Explicit cross-check path only.  The torch builder is much
+            # slower at this scale (16^3x32 needed >15 min for one hierarchy
+            # and hit the 900 s budget), so it is not the default even though
+            # it is phase-aware.
+            coarse_builder = "torch"
+            lonvs, hop_nn, hop_diag, sitting = _build_torch_schur_levels(
+                fine, schur, args, levels, cdt, args.device,
+                cache_dir=args.cache_dir, mass=mass, csw=csw)
+        elif levels == 2:
+            coarse_builder = "native"
             lonvs, hop_nn, hop_diag, sitting = _build_native_schur_levels(
                 runtime, define, fields, args, levels, cdt)
         else:
             # Transition 1 uses the C++ gauge+Clover builders; every deeper
             # transition is built against the parent 33-tensor stencil with the
             # native wide-stencil kernel (see the docstring there).
+            coarse_builder = "native-deep"
             lonvs, hop_nn, hop_diag, sitting = _build_native_schur_levels_deep(
                 runtime, define, fields, args, levels, cdt)
         for level in range(len(lonvs)):
@@ -522,10 +645,12 @@ def main(argv=None) -> int:
     # operator and an antiperiodic solve looks broken (measured: 0.141).
     residual = true_residual(
         fields, operator, tools, kappa_value, csw,
-        boundary_phase=((1, 1, 1, args.t_boundary)
-                        if args.t_boundary == -1 else None))
+        boundary_phase=(tuple(args.boundary_phase)
+                        if tuple(args.boundary_phase) != (1, 1, 1, 1)
+                        else None))
     converged, status, residual_acceptance = convergence_status(
-        residual, args.atol, comparison_valid=comparison_valid)
+        residual, args.atol, comparison_valid=comparison_valid,
+        dtype=np.complex64 if args.dtype == "c64" else np.complex128)
     if log_path.exists():
         with log_path.open("r", encoding="utf-8", errors="replace") as handle:
             handle.seek(log_offset)
@@ -550,7 +675,8 @@ def main(argv=None) -> int:
         "reference_mass": reference_mass, "comparison_valid": comparison_valid,
         "warnings": warnings,
         "levels": levels, "dof": list(args.dof[:levels]),
-        "mg_grid": list(args.mg_grid), "iterations": iterations,
+        "mg_grid": list(args.mg_grid), "coarse_builder": coarse_builder,
+        "iterations": iterations,
         "wall_seconds": wall_seconds,
         "wall_samples": samples, "warmup": args.warmup,
         "seconds_per_iteration": wall_seconds / iterations if iterations > 0 else None,

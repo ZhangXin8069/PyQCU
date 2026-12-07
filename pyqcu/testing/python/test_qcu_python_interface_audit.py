@@ -127,7 +127,9 @@ def test_cuda_c_header_and_cython_declarations_match_exactly() -> None:
         _PXD_DECLARATION, _CUDA_QCU / "qcu_api.pxd")
     qcu_public = _declarations(_PXD_DECLARATION, _CUDA_QCU / "qcu.pxd")
 
-    assert len(header) == 40
+    # 41 since applyStoutSmearQcu landed on the CUDA backend; the same 41 are
+    # exported by KUPL, so the two public ABI surfaces are identical now.
+    assert len(header) == 41
     assert qcu_api == header
     assert qcu_public == header
     for path in (_CUDA_QCU / "qcu_api.pxd", _CUDA_QCU / "qcu.pxd"):
@@ -207,7 +209,8 @@ def test_cuda_wrapper_return_types_match_python_contract() -> None:
 
 def test_cuda_init_and_end_validate_set_index_before_native_call() -> None:
     """The native CUDA backend indexes set_ptrs[params[15]] unchecked."""
-    assert define._SET_PTRS_SIZE_ == 100
+    # 101 slots: slot 100 is the shared four-direction boundary-phase word.
+    assert define._SET_PTRS_SIZE_ == 101
     pyx_source = (_CUDA_QCU / "qcu.pyx").read_text(encoding="utf-8")
     matches = list(_PYX_DEFINITION.finditer(pyx_source))
     bodies = {
@@ -224,7 +227,7 @@ def test_cuda_init_and_end_validate_set_index_before_native_call() -> None:
         assert guard != -1, name
         assert native != -1, name
         assert guard < native, name
-    # The helper itself must reject both sides of the int64[100] table.
+    # The helper itself must reject both sides of the int64[101] table.
     helper = pyx_source.split("cdef int _set_index(", 1)[1]
     assert "params[define._SET_INDEX_]" in helper
     assert "index < 0 or index >= define._SET_PTRS_SIZE_" in helper

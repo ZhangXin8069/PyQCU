@@ -51,6 +51,17 @@ def _affinity() -> list[int]:
         return []
 
 
+def _run_kupl_phase(args) -> tuple[int, int, int, int]:
+    """Resolve the four-direction phase for the KUPL child CLI."""
+    from pyqcu import tools
+    explicit = getattr(args, "boundary_phase", None)
+    if explicit is not None:
+        return tools.normalize_boundary_phase(explicit)
+    t_boundary = getattr(args, "t_boundary", None)
+    return tools.normalize_boundary_phase(
+        None if t_boundary is None else (1, 1, 1, int(t_boundary)))
+
+
 def _run_kupl(args, comm: MPI.Comm) -> int:
     from pyqcu.testing.simple.kupl_multigrid import main as kupl_multigrid_main
 
@@ -61,6 +72,8 @@ def _run_kupl(args, comm: MPI.Comm) -> int:
         "--grid", *(str(value) for value in args.grid),
         "--mass", str(args.mass),
         "--csw", str(args.csw),
+        "--boundary-phase", *(
+            str(int(value)) for value in _run_kupl_phase(args)),
         "--atol", str(args.atol),
         "--max-iter", str(args.max_iter),
         "--dtype", args.dtype,
@@ -172,6 +185,12 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         gauge_local = slice_last4(gauge_full, starts, local_lattice)
     if source_path.suffix.lower() in (".h5", ".hdf5"):
         import h5py
+        # This helper is imported in the gauge-HDF5 branch above only; a LIME
+        # gauge paired with an HDF5 source (the production LIME path) would
+        # otherwise raise UnboundLocalError before the solve starts.
+        from pyqcu.testing.simple.mpi._distributed_mg_cache import (
+            _drop_file_cache,
+        )
 
         spatial = tuple(
             slice(int(starts[axis]), int(starts[axis] + local_lattice[axis]))
@@ -193,15 +212,97 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         max_iter=args.max_iter, seed=args.seed,
         verbose=1 if args.verbose else 0, grid=args.grid)
     gauge = torch.from_numpy(gauge_np).to(device=device, dtype=tensor_dtype)
+    if int(getattr(args, "stout_nstep", 0)) > 0:
+        # The worker gauge is KUPL parity-compressed [2,3,3,4,x,y,z,t/2];
+        # stout_smear() works on the full [3,3,4,x,y,z,t] layout, so expand,
+        # smear with MPI halo support, and compress back.  Smearing runs BEFORE
+        # the clover term, the same order the QUDA benchmark and
+        # prepare_case() use.  The boundary phase stays in the hop-sign word on
+        # the QCU side and in QUDA's link flip at load, so both backends apply
+        # it to the same smeared links.
+        from pyqcu.testing.simple._layouts import (
+            kupl_gauge_to_qcu as _expand,
+            qcu_gauge_to_kupl as _compress,
+        )
+        from pyqcu.torch import smear as _smear
+        if int(comm.Get_size()) > 1:
+            # stout_smear() reads the process grid from this variable; without
+            # it the halo exchange would assume a factorised 2x1x1x1 grid and
+            # smear across the wrong neighbours.
+            os.environ["PYQCU_PROCESS_GRID"] = ",".join(
+                str(int(value)) for value in args.grid)
+        full = torch.from_numpy(
+            _expand(gauge.detach().cpu().numpy())).to(
+                device=device, dtype=tensor_dtype)
+        full = _smear.stout_smear(
+            full, nstep=int(args.stout_nstep), rho=float(args.stout_rho),
+            support_parallel=(int(comm.Get_size()) > 1),
+            dir_ignore=int(args.stout_dir_ignore))
+        gauge = torch.from_numpy(
+            _compress(full.detach().cpu().numpy())).to(
+                device=device, dtype=tensor_dtype)
+        del full
+        torch.cuda.synchronize(device)
     source = torch.from_numpy(source_np).to(device=device, dtype=tensor_dtype)
+    # Every native slot copies this word during applyInitQcu; set it before the
+    # first clover build so the gauge halo, the fine dslash and the independent
+    # residual all use the same four-direction global boundary phase.
+    from pyqcu import tools as _tools
+    boundary_phase = _tools.normalize_boundary_phase(
+        getattr(args, "boundary_phase", None)
+        if getattr(args, "boundary_phase", None) is not None
+        else (None if getattr(args, "t_boundary", None) is None
+              else (1, 1, 1, int(args.t_boundary))))
+    runtime.set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+        _tools.encode_boundary_phase(boundary_phase))
     clover_even, clover_even_inv = runtime.make_clover(
         gauge, with_inverse=True, parity=0)
     clover_odd, clover_odd_inv = runtime.make_clover(
         gauge, with_inverse=True, parity=1)
 
     coarse_refs: list[torch.Tensor] = []
+    coarse_pair = "galerkin-v"
     use_coarse = args.levels > 1 and args.restart != 0
+    if use_coarse and int(getattr(args, "stout_nstep", 0)) > 0:
+        # Stout smearing changes the operator, so the hierarchy must have been
+        # built on the same smeared gauge.  The cache identity records the
+        # stout record; compare it before any asset is loaded.
+        import json as _json
+        from pyqcu.tools._legacy_mg_cache import cache_manifest_path
+        _sidecar = cache_manifest_path(Path(args.coarse_cache).expanduser())
+        if not _sidecar.is_file():
+            raise ValueError(
+                f"coarse cache {args.coarse_cache} has no sidecar manifest; "
+                "cannot verify its stout parameters")
+        _cached = (_json.loads(_sidecar.read_text(encoding="utf-8"))
+                   .get("identity", {}).get("stout", {"nstep": 0}))
+        _requested = (
+            int(args.stout_nstep), float(args.stout_rho),
+            int(args.stout_dir_ignore))
+        _present = (
+            int(_cached.get("nstep", 0)), float(_cached.get("rho", 0.0)),
+            int(_cached.get("dir_ignore", 4)))
+        if _present != _requested:
+            raise ValueError(
+                f"coarse cache stout {_present} != requested {_requested}; "
+                "a hierarchy built for another operator cannot be reused")
     runtime.params[define._MG_USE_DEFLATE_] = int(use_coarse)
+    outer_mode = {
+        "bicgstab": 0,
+        "fgmres": define._MG_MODE_FGMRES_,
+        "ca-gcr": define._MG_MODE_CA_GCR_,
+    }[args.outer]
+    if args.smoother == "mr":
+        outer_mode |= define._MG_MODE_MR_SMOOTHER_
+    elif args.smoother == "chebyshev":
+        outer_mode |= define._MG_MODE_CHEBYSHEV_
+    if args.mu_post is not None:
+        outer_mode |= define.encode_mu_post(args.mu_post)
+    runtime.params[define._MG_USE_OUTER_MODE_] = outer_mode
+    if args.mu_pre is not None:
+        # Native sentinel: <0 means zero steps, 0 means "unset, default 4".
+        runtime.params[define._MG_MU_PRE_] = (
+            int(args.mu_pre) if int(args.mu_pre) > 0 else -1)
     if use_coarse:
         cache_paths = [args.coarse_cache, *args.coarse_cache_level]
         if len(cache_paths) < args.levels - 1:
@@ -230,19 +331,32 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             ]
             assets = load_coarse_assets(
                 cache_path, numpy_dtype,
-                starts=tuple(coarse_starts), local_shape=tuple(coarse_local))
+                starts=tuple(coarse_starts), local_shape=tuple(coarse_local),
+                with_left=True)
+            lonv, hnn, hdg, sit, lonv_left = assets
             lonv, hnn, hdg, sit = [
                 torch.from_numpy(value).to(
                     device=device, dtype=tensor_dtype).contiguous()
-                for value in assets
+                for value in (lonv, hnn, hdg, sit)
             ]
+            left_tensor = None
+            if lonv_left is not None:
+                left_tensor = torch.from_numpy(lonv_left).to(
+                    device=device, dtype=tensor_dtype).contiguous()
             coarse_refs.extend((lonv, hnn, hdg, sit))
+            if left_tensor is not None:
+                coarse_refs.append(left_tensor)
             _drop_file_cache(Path(cache_path))
             base = define._SET_PTRS_COARSE_BASE_ + 4 * (level_index - 1)
             runtime.set_ptrs[base + 0] = lonv.data_ptr()
             runtime.set_ptrs[base + 1] = hnn.data_ptr()
             runtime.set_ptrs[base + 2] = hdg.data_ptr()
             runtime.set_ptrs[base + 3] = sit.data_ptr()
+            if left_tensor is not None:
+                runtime.set_ptrs[
+                    define._SET_PTRS_COARSE_LEFT_BASE_ + (level_index - 1)
+                ] = left_tensor.data_ptr()
+                coarse_pair = "petrov-u-dag-s-v"
             level_base = define._MG_LEVEL1_E_ + 8 * (level_index - 1)
             runtime.params[level_base + 0] = int(lonv.shape[0])
             runtime.params[level_base + 1] = int(lonv.shape[2])
@@ -264,6 +378,20 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                       max_iter=args.max_iter)
     solution = torch.empty_like(source)
     runtime.params[define._MG_USE_INIT_GUESS_] = 0
+
+    # Native five-part hierarchy diagnostics (projection, restriction/
+    # prolongation adjointness, Galerkin stencil, Schur preconditioner,
+    # normal operator).  This is the only multi-rank check of the coarse
+    # operator that runs in the production geometry.
+    verify_status = None
+    if args.verify:
+        with runtime.operation("verifyCloverMultigridQcu") as operation:
+            verify_status = int(operation(
+                solution, source, gauge, clover_even, clover_odd,
+                clover_even_inv, clover_odd_inv))
+        if rank == 0:
+            print(f"PYQCU::VERIFY::MULTIGRID:: worker status={verify_status}",
+                  flush=True)
 
     def solve_once() -> tuple[float, float]:
         # Every sampled solve is a cold solve with the same source.  Keep the
@@ -322,7 +450,9 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             lambda target: (
                 clover_even if target == 0 else clover_odd
             ).detach().cpu().numpy(), kappa,
-            comm, coordinate, args.grid)
+            comm, coordinate, args.grid,
+            phase=(boundary_phase if boundary_phase != (1, 1, 1, 1)
+                   else None))
         converged, status, acceptance = convergence_status(
             residual, args.atol, dtype=numpy_dtype)
         residual_source = (
@@ -382,6 +512,18 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "kappa": kappa,
         "csw": args.csw,
         "atol": args.atol,
+        "boundary_phase": list(boundary_phase),
+        "outer": args.outer,
+        "smoother": args.smoother,
+        "stout": {
+            "nstep": int(args.stout_nstep),
+            "rho": float(args.stout_rho),
+            "dir_ignore": int(args.stout_dir_ignore),
+        },
+        "coarse_pair": coarse_pair if use_coarse else None,
+        "mu_pre": args.mu_pre,
+        "mu_post": args.mu_post,
+        "verify_status": verify_status,
         "levels": args.levels if use_coarse else 1,
         "dof": list(args.dof),
         "mg_grid": list(args.mg_grid),
@@ -958,18 +1100,83 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--grid", nargs=4, type=int, required=True)
     parser.add_argument("--mass", type=float, required=True)
     parser.add_argument("--csw", type=float, required=True)
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help=(
+            "four-direction global boundary phase (x,y,z,t); each entry is "
+            "+1 periodic or -1 antiperiodic.  This is the canonical spelling."
+        ))
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
+    parser.add_argument(
+        "--outer", choices=("ca-gcr", "fgmres", "bicgstab"), default="fgmres",
+        help=(
+            "outer Krylov solver of the multigrid entry.  Default fgmres "
+            "(measured fastest: L24x64, 2 rank, MR post-smoothing).  With "
+            "--levels 1 it runs the fine-only solver.  MEASURED: "
+            "fgmres converges in 2 iterations where ca-gcr needs 12 "
+            "(0.200 s vs 1.40 s, 1.29x faster than QUDA MG).  The standalone "
+            "BiCGStab entry is mpi/qcu_bistabcg.py, not this option."
+        ))
+    parser.add_argument(
+        "--smoother", choices=("default", "mr", "chebyshev"),
+        default="mr",
+        help=(
+            "inner-level smoother mode bit.  'default' keeps the historical "
+            "CG smoother; 'mr' selects the QUDA-style MR smoother and "
+            "'chebyshev' the Chebyshev smoother.  Both OR into the same "
+            "params[_MG_USE_OUTER_MODE_] word as --outer."
+        ))
+    parser.add_argument(
+        "--verify", action="store_true",
+        help=(
+            "run verifyCloverMultigridQcu on the wired hierarchy before the "
+            "solve and record the status in the report (CUDA backend only)"
+        ))
+    parser.add_argument(
+        "--mu-post", type=int, default=20,
+        help=(
+            "MR post-smoothing steps applied after the coarse correction "
+            "inside each V-cycle (packed into the outer-mode word so the "
+            "params ABI is unchanged).  Omit to keep the backend default "
+            "(no post-smoothing unless PYQCU_MG_MU_POST is set)."
+        ))
+    parser.add_argument(
+        "--mu-pre", type=int, default=0,
+        help=(
+            "pre-smoothing steps applied inside each V-cycle level "
+            "(params[_MG_MU_PRE_]).  Omit to keep the historical default of "
+            "4; --mu-pre 0 disables pre-smoothing (QUDA nu_pre=0) and is "
+            "encoded as a negative slot because 0 means 'unset' in the "
+            "native backend."
+        ))
     parser.add_argument("--atol", type=float, default=1.0e-6)
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument(
         "--omp-threads", type=int,
         default=int(os.environ.get("OMP_NUM_THREADS", "1")))
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
+    parser.add_argument(
+        "--stout-nstep", type=int, default=0,
+        help="stout smearing steps applied to the gauge before the clover term "
+             "(same recipe as the QUDA benchmark; requires --levels 1 until "
+             "the cache identity records the stout parameters)")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--dof", nargs="+", type=int, required=True)
     parser.add_argument("--mg-grid", nargs=4, type=int, required=True)
     parser.add_argument("--restart", type=int, default=5)
-    parser.add_argument("--coarse-max-iter", type=int, default=200)
+    parser.add_argument(
+        "--coarse-max-iter", type=int, default=5,
+        help="coarse-solve cap per V-cycle.  Measured on L24x64 2 rank: "
+             "the GRAPH_SEG=8 segment ignored smaller caps; after the "
+             "fix cap 5 cuts coarse_iters 256->160 and wall 2.475->1.973 s "
+             "with the same true residual.")
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)

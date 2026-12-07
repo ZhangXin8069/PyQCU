@@ -113,6 +113,19 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("GX", "GY", "GZ", "GT"),
         help="4D MPI process grid; product must equal MPI_COMM_WORLD size",
     )
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help=(
+            "four-direction global boundary phase (x,y,z,t).  QUDA has a "
+            "native t-boundary switch; a spatial -1 is applied as the "
+            "equivalent last-slice link flip (centre-of-mass twist)."
+        ),
+    )
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
     parser.add_argument(
         "--mass", type=_finite_float, default=None,
         help="QCU/KUPL bare mass; defaults to LIME record XML Mass",
@@ -147,6 +160,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-mma", action="store_true",
         help="disable QUDA multigrid setup/dslash/transfer MMA paths")
     parser.add_argument(
+        "--reconstruct-no", action="store_true",
+        help=(
+            "force QUDA_RECONSTRUCT_NO for every precision slot.  Required "
+            "when the input gauge contains non-SU(3) links (e.g. a spatial "
+            "boundary twist baked into the file); implicitly enabled when a "
+            "spatial --boundary-phase component is -1."))
+    parser.add_argument(
+        "--spatial-twist-periodic-clover", action="store_true",
+        help=(
+            "for a spatial antiperiodic direction, build QUDA's Clover term "
+            "from the PERIODIC gauge and then swap in the twisted dslash "
+            "links.  A true antiperiodic boundary signs only the hop; the "
+            "direct twisted-gauge load also changes the boundary plaquettes. "
+            "Requires --solver bicgstab."))
+    parser.add_argument(
         "--mg-block", nargs=4, type=_positive_int, default=(2, 2, 2, 2),
         metavar=("BX", "BY", "BZ", "BT"), help="MG block size",
     )
@@ -169,6 +197,34 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--solution-output", default=None,
         help="optional canonical HDF5 solution output gathered by rank 0",
+    )
+    parser.add_argument(
+        "--matvec-input", default=None,
+        help=(
+            "diagnostic mode: apply the QUDA operator to this canonical "
+            "[spin,color,x,y,z,t] HDF5 vector and exit; no solve is run"
+        ),
+    )
+    parser.add_argument(
+        "--matvec-output", default=None,
+        help="canonical HDF5 output for --matvec-input",
+    )
+    parser.add_argument(
+        "--matvec-identity-gauge", action="store_true",
+        help="diagnostic: replace the gauge by U=I before the matvec",
+    )
+    parser.add_argument(
+        "--spin-transform", default=None,
+        help=(
+            "JSON with the 4x4 QUDA-vs-PyQCU Wilson spin-basis matrix V.  "
+            "The RHS is rotated into the QUDA basis with V and the saved "
+            "solution is rotated back with V^-1, so the output is directly "
+            "comparable to PyQCU."
+        ),
+    )
+    parser.add_argument(
+        "--spin-transform-inverse", action="store_true",
+        help="swap V and V^-1 (see pyqcu/testing/simple/mpi/quda_residual.py)",
     )
     parser.add_argument(
         "--allow-shared-device", action="store_true",
@@ -610,6 +666,28 @@ def slice_global_rhs(
     )
 
 
+def _read_spin_matrix(path_value: str) -> np.ndarray:
+    """Load the 4x4 QUDA-vs-PyQCU Wilson spin-basis matrix from JSON."""
+    path = Path(path_value).expanduser()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw = payload.get("V", payload) if isinstance(payload, dict) else payload
+    matrix = np.asarray(
+        [[complex(value) for value in row] for row in raw],
+        dtype=np.complex128)
+    if matrix.shape != (4, 4):
+        raise BenchmarkFailure(
+            f"spin transform {path} must be 4x4, got {matrix.shape}")
+    return matrix
+
+
+def _apply_spin_matrix(array: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    if array.shape[0] != 4:
+        raise BenchmarkFailure(
+            f"spin transform expects [spin,color,...], got {array.shape}")
+    return np.ascontiguousarray(
+        np.einsum("ij,j...->i...", matrix, array))
+
+
 def _canonical_fermion_to_qdp(local_rhs: np.ndarray) -> np.ndarray:
     if local_rhs.ndim != 6 or local_rhs.shape[:2] != (4, 3):
         raise ValueError("local RHS must have shape [spin,color,x,y,z,t]")
@@ -948,6 +1026,7 @@ def _load_pyquda_modules(
         QudaInverterType,
         QudaMassNormalization,
         QudaPrecision,
+        QudaReconstructType,
         QudaResidualType,
         QudaSolveType,
         QudaUseInitGuess,
@@ -959,6 +1038,7 @@ def _load_pyquda_modules(
         "QudaInverterType": QudaInverterType,
         "QudaMassNormalization": QudaMassNormalization,
         "QudaPrecision": QudaPrecision,
+        "QudaReconstructType": QudaReconstructType,
         "QudaResidualType": QudaResidualType,
         "QudaSolveType": QudaSolveType,
         "QudaUseInitGuess": QudaUseInitGuess,
@@ -1102,6 +1182,7 @@ def stout_smear_qdp(
     nstep: int,
     rho: float,
     dir_ignore: int,
+    grid: Sequence[int] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Stout-smear a *rank-local* QDP gauge with PyQCU's KUPL kernel.
 
@@ -1132,8 +1213,19 @@ def stout_smear_qdp(
     except ImportError as exc:  # pragma: no cover - environment guarantee
         raise BenchmarkFailure(
             f"PyQCU KUPL stout backend is unavailable: {exc}") from exc
+    # read_lime_local_gauge returns QDP [dir, t, z, y, x, c, c]; the KUPL
+    # stout kernel wants the canonical [c, c, dir, x, y, z, t], so the four
+    # lattice axes must be REVERSED, not merely moved (transposing (5,6,0,1,2,
+    # 3,4) would feed the kernel (x, y, z, t) = (t, z, y, x)).
     canonical = np.ascontiguousarray(np.transpose(
-        qdp_gauge, (5, 6, 0, 1, 2, 3, 4)), dtype=np.complex128)
+        qdp_gauge, (5, 6, 0, 4, 3, 2, 1)), dtype=np.complex128)
+    if grid is not None:
+        # KUPL rebuilds the MPI halo from its own geometry, which it reads from
+        # this variable.  Without it a 1x2x1x1 run smears along a factorised
+        # 2x1x1x1 decomposition and exchanges the wrong neighbours.
+        import os
+        os.environ["PYQCU_PROCESS_GRID"] = ",".join(
+            str(int(value)) for value in grid)
     tensor = torch.from_numpy(canonical)
     smeared = kupl_qcu.stout_smear(
         tensor, nstep=int(nstep), rho=float(rho),
@@ -1157,7 +1249,7 @@ def stout_smear_qdp(
         raise BenchmarkFailure(
             f"stout-smeared gauge is not unitary: max|U^dag U - I| = {unitarity:g}")
     return np.ascontiguousarray(np.transpose(
-        smeared_np, (2, 3, 4, 5, 0, 1, 6))), record
+        smeared_np, (2, 6, 5, 4, 3, 0, 1))), record
 
 
 def _parse_quda_residual_trace(text: str) -> list[dict[str, Any]]:
@@ -1293,6 +1385,32 @@ class _Tee:
             return "".join(self._buffer)
 
 
+def _apply_spatial_twist(qdp_gauge: np.ndarray,
+                         boundary_phase: Sequence[int],
+                         coord: Sequence[int],
+                         grid: Sequence[int]) -> bool:
+    """Multiply the boundary hyperplane's links for each phased direction.
+
+    QDP layout is ``[dir, t, z, y, x, 3, 3]``, so direction ``d``'s spatial
+    axis is ``4 - d``.  Only the ``mu == d`` links may be flipped: flipping
+    every direction on the hyperplane twists the other three hops as well and
+    is a different operator (measured: 19% solution difference at csw=0).
+    """
+    phase = tuple(int(value) for value in boundary_phase)
+    touched = False
+    for direction in (0, 1, 2):
+        if phase[direction] > 0:
+            continue
+        if int(coord[direction]) != int(grid[direction]) - 1:
+            continue
+        selection = [slice(None)] * qdp_gauge.ndim
+        selection[0] = direction
+        selection[4 - direction] = -1
+        qdp_gauge[tuple(selection)] *= -1
+        touched = True
+    return touched
+
+
 def _build_fields(
     metadata: LimeMetadata,
     local_rhs: np.ndarray,
@@ -1303,46 +1421,95 @@ def _build_fields(
     cb2: Any,
     core: Any,
     smeared_qdp_gauge: np.ndarray | None = None,
-) -> tuple[Any, Any, dict[str, Any]]:
+    t_boundary: int = 1,
+    boundary_phase: Sequence[int] | None = None,
+    identity_gauge: bool = False,
+    spin_matrix: np.ndarray | None = None,
+    return_periodic_gauge: bool = False,
+) -> tuple[Any, Any, dict[str, Any], Any]:
     if smeared_qdp_gauge is None:
         global_qdp_gauge = read_lime_local_gauge(metadata, grid, coord)
     else:
         # Same-gauge protocol: the caller already ran PyQCU's KUPL stout kernel
         # on this rank's slab, so QUDA solves exactly the field PyQCU solved.
-        global_qdp_gauge = np.ascontiguousarray(smeared_qdp_gauge)
+        # Copy: the spatial-twist signs below must not mutate the caller's slab.
+        global_qdp_gauge = np.array(smeared_qdp_gauge, copy=True)
     local_lattice = _local_lattice(metadata.lattice_xyzt, grid)
+    if spin_matrix is not None:
+        # QUDA 1.1.0's dslash kernels use {gamma_x, -gamma_y, gamma_z,
+        # gamma_5}; the spinor must be rotated into that basis together with
+        # the source, otherwise the saved solution is in a different basis and
+        # a naive comparison is O(0.6) (measured 0.731).
+        local_rhs = _apply_spin_matrix(local_rhs, spin_matrix)
+    periodic_qdp_gauge = None
+    if boundary_phase is not None:
+        phase = tuple(int(value) for value in boundary_phase)
+        if len(phase) != 4 or any(value not in (-1, 1) for value in phase):
+            raise BenchmarkFailure(
+                f"boundary_phase must be four +1/-1 values, got {phase}")
+        # QUDA only has a native t-boundary switch.  A spatial antiperiodic
+        # direction is realised by flipping that direction's links on the last
+        # global slice (centre-of-mass twist) -- see _apply_spatial_twist.
+        # The Clover term, however, must be built from the PERIODIC gauge: a
+        # twisted link enters the boundary plaquettes and changes the clover
+        # at those sites, while a true antiperiodic boundary only signs the
+        # hop.  Keep a periodic copy when the caller requests the two-step
+        # load (periodic clover + twisted dslash links).
+        if (return_periodic_gauge and not identity_gauge
+                and any(phase[axis] < 0 for axis in (0, 1, 2))):
+            periodic_qdp_gauge = np.array(global_qdp_gauge, copy=True)
+        _apply_spatial_twist(global_qdp_gauge, phase, coord, grid)
+    if identity_gauge:
+        # Operator-convention bisection: both backends see U=I, so any
+        # remaining D x difference is in the spinor/hop conventions, not in
+        # the gauge data or its conversion.
+        global_qdp_gauge = np.zeros_like(global_qdp_gauge)
+        for color in range(global_qdp_gauge.shape[-1]):
+            global_qdp_gauge[..., color, color] = 1.0
     qdp_rhs = _canonical_fermion_to_qdp(local_rhs)
+    array_backend = None
+    info = None
     if hasattr(core, "LatticeInfo"):
         array_backend = _load_array_backend()
-        info = core.LatticeInfo(list(metadata.lattice_xyzt), 1, 1.0)
+        info = core.LatticeInfo(list(metadata.lattice_xyzt), int(t_boundary), 1.0)
+
+    def build_gauge(qdp_gauge):
         # PyQuda's host field contract is complex128 only: every host buffer
         # reaches QUDA through pyquda_comm.pointer._NDArray, which rejects
         # anything but <i4/<f8/<c16, and QudaGaugeParam.cpu_prec /
         # QudaInvertParam.cpu_prec are pinned to QUDA_DOUBLE_PRECISION
         # (pyquda/dirac/general.py: precision_cpu).  c64 is a *device* precision
         # and must only appear in cuda_prec, never in the host storage dtype.
-        parity_gauge = info.evenodd(
-            global_qdp_gauge.astype(np.complex128, copy=False), True,
-        ).astype(np.complex128, copy=False)
+        if info is not None:
+            parity_gauge = info.evenodd(
+                qdp_gauge.astype(np.complex128, copy=False), True,
+            ).astype(np.complex128, copy=False)
+            if _array_backend_name() == "torch":
+                device_gauge = array_backend.from_numpy(parity_gauge).to("cuda")
+            else:
+                device_gauge = array_backend.asarray(parity_gauge)
+            return LatticeGauge(info, 4, device_gauge)
+        parity_gauge = cb2(qdp_gauge, [1, 2, 3, 4])
+        return LatticeGauge(
+            list(local_lattice), parity_gauge,
+            t_boundary=(int(t_boundary) == -1 and
+                        int(coord[3]) == int(grid[3]) - 1),
+        )
+
+    gauge = build_gauge(global_qdp_gauge)
+    periodic_gauge = (None if periodic_qdp_gauge is None
+                      else build_gauge(periodic_qdp_gauge))
+    if info is not None:
         parity_rhs = info.evenodd(
             qdp_rhs.astype(np.complex128, copy=False), False,
         ).astype(np.complex128, copy=False)
         if _array_backend_name() == "torch":
-            device_gauge = array_backend.from_numpy(parity_gauge).to("cuda")
             device_rhs = array_backend.from_numpy(parity_rhs).to("cuda")
         else:
-            device_gauge = array_backend.asarray(parity_gauge)
             device_rhs = array_backend.asarray(parity_rhs)
-        gauge = LatticeGauge(
-            info, 4, device_gauge)
         rhs = LatticeFermion(
             info, device_rhs)
     else:
-        parity_gauge = cb2(global_qdp_gauge, [1, 2, 3, 4])
-        gauge = LatticeGauge(
-            list(local_lattice), parity_gauge,
-            t_boundary=int(coord[3]) == int(grid[3]) - 1,
-        )
         parity_rhs = cb2(qdp_rhs, [0, 1, 2, 3])
         rhs = LatticeFermion(list(local_lattice), parity_rhs)
     rhs.toDevice()
@@ -1352,7 +1519,7 @@ def _build_fields(
         "parity_gauge_shape": list(gauge.data.shape),
         "qdp_rhs_shape": list(qdp_rhs.shape),
         "parity_rhs_shape": list(rhs.data.shape),
-    }
+    }, periodic_gauge
 
 
 def _enum_name(value: Any, enum_type: Any = None) -> str:
@@ -1378,6 +1545,7 @@ def _build_dirac(
     nvec: int,
     mg_block: Sequence[int],
     global_lattice: Sequence[int],
+    t_boundary: int = 1,
     nu_pre: int | None = None,
     nu_post: int | None = None,
     smoother: str | None = None,
@@ -1414,7 +1582,12 @@ def _build_dirac(
         float(tol),
         int(max_iter),
         clover_coeff_t=float(csw),
-        anti_periodic_t=False,
+        # QUDA applies the antiperiodic time boundary by flipping the boundary
+        # t-links during loadGauge and then using periodic hops.  Leaving this
+        # False solves a periodic operator even when --t-boundary -1 is passed
+        # for the gauge/rhs, which is what produced a 0.63 cross-backend
+        # solution residual in job 75065955.
+        anti_periodic_t=(int(t_boundary) == -1),
         multigrid=False if multigrid is None else multigrid,
     )
     if modern_api:
@@ -1966,6 +2139,14 @@ def _run_benchmark(
     lattice = tuple(int(item) for item in args.lat)
     _validate_geometry(mpi_size, lattice, grid)
     coord = _process_coord(rank, grid)
+    spin_matrix = None
+    rhs_spin = None
+    out_spin = None
+    if getattr(args, "spin_transform", None):
+        spin_matrix = _read_spin_matrix(args.spin_transform)
+        inverse = bool(getattr(args, "spin_transform_inverse", False))
+        rhs_spin = spin_matrix.conj().T if inverse else spin_matrix
+        out_spin = spin_matrix if inverse else spin_matrix.conj().T
     # The KUPL stout kernel rebuilds its own MPI face/corner halo, so it must be
     # told this run's process grid; otherwise it guesses from MPI_COMM_WORLD's
     # size alone and a 2-rank run can pair the wrong neighbour slabs.
@@ -2076,7 +2257,7 @@ def _run_benchmark(
     )
     stout_details: dict[str, Any] = {}
 
-    def build_fields_with_stout() -> tuple[Any, Any, dict[str, Any]]:
+    def build_fields_with_stout() -> tuple[Any, Any, dict[str, Any], Any]:
         if stout_record["applied"] and not stout_record["already_applied"]:
             local_qdp = read_lime_local_gauge(metadata, grid, coord)
             smeared, details = stout_smear_qdp(
@@ -2084,6 +2265,7 @@ def _run_benchmark(
                 int(stout_record["nstep"]),
                 float(stout_record["rho"]),
                 int(stout_record["dir_ignore"]),
+                grid=grid,
             )
             stout_details.update(details)
             del local_qdp
@@ -2093,10 +2275,14 @@ def _run_benchmark(
         return _build_fields(
             metadata, local_rhs, grid, coord,
             LatticeGauge, LatticeFermion, cb2, core,
-            gauge_field,
+            gauge_field, t_boundary=int(args.boundary_phase[3]),
+            boundary_phase=tuple(args.boundary_phase),
+            spin_matrix=rhs_spin,
+            return_periodic_gauge=bool(
+                getattr(args, "spatial_twist_periodic_clover", False)),
         )
 
-    gauge, rhs, layout = _collective_guard(
+    gauge, rhs, layout, periodic_clover_gauge = _collective_guard(
         comm, "build_local_fields", build_fields_with_stout,
     )
     if stout_details:
@@ -2121,6 +2307,7 @@ def _run_benchmark(
             core, enum_quda, _local_lattice(lattice, grid),
             mass, csw, args.tol, args.max_iter, args.dtype, args.solver,
             args.levels, args.nvec, args.mg_block, lattice,
+            int(args.boundary_phase[3]),
             args.nu_pre, args.nu_post, args.smoother,
             args.coarse_solver_maxiter, args.no_mma,
         ),
@@ -2143,12 +2330,170 @@ def _run_benchmark(
         parameter_contract = dict(parameter_contract)
         parameter_contract["trace_verbosity"] = "QUDA_VERBOSE"
 
-    _, setup_seconds = _collective_guard(
-        comm,
-        "gauge_load_setup",
-        lambda: _timed_gpu_operation(
-            comm, array_backend, lambda: dirac.loadGauge(gauge)),
-    )
+    force_reconstruct_no = bool(getattr(args, "reconstruct_no", False))
+    if force_reconstruct_no or any(
+            int(value) < 0 for value in args.boundary_phase[:3]):
+        # A spatial antiperiodic direction is realised by multiplying the
+        # phased direction's links on the last global slice by -1.  Those
+        # links are NOT SU(3) (det = -1), while QUDA's default 12/8-link
+        # reconstruction assumes det = +1 and regenerates the third row from
+        # the first two.  Sending all 18 links keeps the twisted gauge exact.
+        # (Measured, job 75174874: required for correctness; on its own it did
+        # not explain the spatial-phase mismatch.)
+        #
+        # Root cause of that mismatch (2026-12-07): the twist used to flip
+        # every one of the four link directions on the boundary hyperplane.
+        # Only mu == d may be flipped -- see _apply_spatial_twist.  With the
+        # direction selected, the csw=0 spatial comparison agrees with QCU at
+        # 1.5e-6 (job 75177242).  At csw != 0 the Clover term must additionally
+        # be built from the periodic gauge (--spatial-twist-periodic-clover),
+        # because a twisted link changes the boundary plaquettes while a true
+        # antiperiodic boundary only signs the hop.
+        reconstruct_enum = enum_quda["QudaReconstructType"]
+        no_reconstruct = reconstruct_enum.QUDA_RECONSTRUCT_NO
+        if not hasattr(dirac, "setReconstruct"):
+            raise BenchmarkFailure(
+                "a spatial boundary phase requires QUDA_RECONSTRUCT_NO, but "
+                "this PyQuda build exposes no Dirac.setReconstruct")
+        dirac.setReconstruct(
+            cuda=no_reconstruct, sloppy=no_reconstruct,
+            refinement_sloppy=no_reconstruct, precondition=no_reconstruct)
+        parameter_contract = dict(parameter_contract)
+        parameter_contract["reconstruct_spatial_twist"] = int(no_reconstruct)
+
+    periodic_clover = bool(
+        getattr(args, "spatial_twist_periodic_clover", False))
+    if periodic_clover and periodic_clover_gauge is None:
+        raise BenchmarkFailure(
+            "--spatial-twist-periodic-clover requires a spatial phase whose "
+            "component is -1")
+    if periodic_clover:
+        if args.solver == "mg":
+            raise BenchmarkFailure(
+                "--spatial-twist-periodic-clover requires --solver bicgstab: "
+                "the multigrid hierarchy would be built from the periodic "
+                "gauge while the dslash runs on the twisted links")
+        from pyquda.dirac import general as dirac_general
+
+        def load_gauge_fields() -> None:
+            # PyQuda's loadGauge runs loadClover(gauge) then loadGauge(gauge).
+            # Load the periodic field first so the Clover term keeps the
+            # untwisted boundary plaquettes, then replace only the dslash
+            # links with the twisted field (as QUDA's t_boundary does).
+            dirac.loadGauge(periodic_clover_gauge)
+            dirac_general.loadGauge(gauge, dirac.gauge_param)
+
+        _, setup_seconds = _collective_guard(
+            comm, "gauge_load_setup",
+            lambda: _timed_gpu_operation(comm, array_backend,
+                                         load_gauge_fields),
+        )
+        parameter_contract = dict(parameter_contract)
+        parameter_contract["clover_gauge"] = (
+            "periodic; dslash links carry the spatial twist")
+    else:
+        _, setup_seconds = _collective_guard(
+            comm,
+            "gauge_load_setup",
+            lambda: _timed_gpu_operation(
+                comm, array_backend, lambda: dirac.loadGauge(gauge)),
+        )
+
+    if args.matvec_input:
+        # One-off operator cross-check: D_quda x for a canonical vector.  The
+        # field is built through the same _build_fields path as the solve, so
+        # gauge parity compression, spatial twists and the t boundary are
+        # identical to the production operator.
+        if not args.matvec_output:
+            raise BenchmarkFailure("--matvec-input requires --matvec-output")
+        matvec_local, _ = _collective_guard(
+            comm, "prepare_matvec_rhs",
+            lambda: _distribute_global_rhs(
+                comm, lattice, grid, coord, args.matvec_input, args.seed,
+                args.dtype))
+        _, matvec_field, _, _ = _collective_guard(
+            comm, "build_matvec_field",
+            lambda: _build_fields(
+                metadata, matvec_local, grid, coord,
+                LatticeGauge, LatticeFermion, cb2, core, None,
+                t_boundary=int(args.boundary_phase[3]),
+                boundary_phase=tuple(args.boundary_phase),
+                identity_gauge=bool(getattr(
+                    args, "matvec_identity_gauge", False)),
+                spin_matrix=rhs_spin))
+        # Conversion round-trip gates: if the canonical <-> parity <-> QDP
+        # transform is not an identity, D_quda x is compared on a different
+        # vector than PyQCU used and no operator conclusion is valid.
+        info_probe = core.LatticeInfo(
+            list(metadata.lattice_xyzt), int(args.boundary_phase[3]), 1.0)
+        input_back = _collective_guard(
+            comm, "matvec_input_roundtrip",
+            lambda: _local_solution_canonical(matvec_field))
+        input_roundtrip_rel = float(
+            np.sqrt(np.sum(np.abs(input_back - matvec_local) ** 2)) /
+            max(float(np.sqrt(np.sum(np.abs(matvec_local) ** 2))), 1.0e-30))
+        qdp_probe = read_lime_local_gauge(metadata, grid, coord)
+        parity_probe = info_probe.evenodd(
+            qdp_probe.astype(np.complex128, copy=False), True)
+        gauge_back = info_probe.lexico(parity_probe, True)
+        gauge_roundtrip_rel = float(
+            np.sqrt(np.sum(np.abs(gauge_back - qdp_probe) ** 2)) /
+            max(float(np.sqrt(np.sum(np.abs(qdp_probe) ** 2))), 1.0e-30))
+        # MatQuda follows solve_type: with DIRECT_PC it applies the Schur
+        # (single-parity preconditioned) operator rather than the full D that
+        # PyQCU applies.  The production solve keeps DIRECT_PC; this one-off
+        # operator check must request the full matrix.
+        solve_type_enum = enum_quda["QudaSolveType"]
+        saved_solve_type = dirac.invert_param.solve_type
+        solution_type_enum = enum_quda.get("QudaSolutionType")
+        saved_solution_type = (
+            dirac.invert_param.solution_type
+            if solution_type_enum is not None else None)
+        dirac.invert_param.solve_type = solve_type_enum.QUDA_DIRECT_SOLVE
+        if solution_type_enum is not None:
+            dirac.invert_param.solution_type = \
+                solution_type_enum.QUDA_MAT_SOLUTION
+        try:
+            out_field, matvec_seconds = _collective_guard(
+                comm, "quda_matvec",
+                lambda: _timed_gpu_operation(
+                    comm, array_backend, lambda: dirac.mat(matvec_field)))
+        finally:
+            dirac.invert_param.solve_type = saved_solve_type
+            if solution_type_enum is not None:
+                dirac.invert_param.solution_type = saved_solution_type
+        local_canonical = _collective_guard(
+            comm, "matvec_canonical",
+            lambda: _local_solution_canonical(out_field))
+        if out_spin is not None:
+            local_canonical = _apply_spin_matrix(local_canonical, out_spin)
+        rank_canonical = comm.gather(local_canonical, root=0)
+        matvec_output = _broadcast_root_result(
+            comm, "write_matvec_output",
+            lambda: _write_canonical_solution(
+                args.matvec_output, rank_canonical, lattice, grid))
+        report = {
+            "schema_version": SCHEMA_VERSION,
+            "status": "PASS",
+            "mode": "matvec",
+            "input": {
+                "lime": _metadata_json(metadata),
+                "matvec_input": str(args.matvec_input),
+                "boundary_phase": list(args.boundary_phase),
+                "mass": mass,
+                "csw": csw,
+            },
+            "matvec": {
+                "seconds": matvec_seconds,
+                "input_roundtrip_rel": input_roundtrip_rel,
+                "gauge_roundtrip_rel": gauge_roundtrip_rel,
+            },
+            "solution_output": matvec_output,
+            "mpi": {"rank_count": mpi_size,
+                    "process_grid_xyzt": list(grid)},
+        }
+        _write_report(args.report, report)
+        return 0, report
 
     last_solution: Any | None = None
     warmups: list[dict[str, Any]] = []
@@ -2198,6 +2543,8 @@ def _run_benchmark(
             comm, "lexicographic_solution",
             lambda: _local_solution_canonical(last_solution),
         )
+        if out_spin is not None:
+            local_solution = _apply_spin_matrix(local_solution, out_spin)
         rank_solutions = comm.gather(local_solution, root=0)
         solution_output = _broadcast_root_result(
             comm, "write_canonical_solution",
@@ -2256,6 +2603,14 @@ def _run_benchmark(
                 "lime": _metadata_json(metadata),
                 "lime_sha256": gauge_sha256,
                 "source": source_metadata,
+                "boundary_phase": list(args.boundary_phase),
+                "t_boundary": int(args.boundary_phase[3]),
+                "spin_transform": (
+                    None if spin_matrix is None else {
+                        "path": str(args.spin_transform),
+                        "inverse": bool(getattr(
+                            args, "spin_transform_inverse", False)),
+                    }),
             },
             "environment": {
                 "python": sys.version,
@@ -2353,6 +2708,11 @@ def _failure_report(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    from pyqcu import tools as _phase_tools
+    args.boundary_phase = _phase_tools.normalize_boundary_phase(
+        args.boundary_phase if args.boundary_phase is not None
+        else (None if args.t_boundary is None
+              else (1, 1, 1, int(args.t_boundary))))
     try:
         from mpi4py import MPI
     except ImportError as exc:

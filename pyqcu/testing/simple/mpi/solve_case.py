@@ -233,9 +233,22 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
 def _coarse_cache_path(args, case: dict[str, Any]) -> Path:
     dof = "_".join(str(value) for value in args.dof[:args.levels])
     block = "x".join(str(value) for value in args.mg_grid)
+    phase_tag = "".join(
+        "p" if int(value) > 0 else "a" for value in _boundary_phase(args))
     return Path(case["work_dir"]) / (
         f"coarse_{args.dtype}_lv{args.levels}_E{dof}_mg{block}"
-        f"_nvi{args.nv_iters}_s{args.seed}.h5")
+        f"_nvi{args.nv_iters}_s{args.seed}_bp{phase_tag}.h5")
+
+
+def _boundary_phase(args) -> tuple[int, int, int, int]:
+    """Resolve the canonical four-direction phase from the CLI spellings."""
+    from pyqcu import tools
+    explicit = getattr(args, "boundary_phase", None)
+    if explicit is not None:
+        return tools.normalize_boundary_phase(explicit)
+    t_boundary = getattr(args, "t_boundary", None)
+    return tools.normalize_boundary_phase(
+        None if t_boundary is None else (1, 1, 1, int(t_boundary)))
 
 
 def _coarse_cache_identity(args, case: dict[str, Any], *,
@@ -263,6 +276,8 @@ def _coarse_cache_identity(args, case: dict[str, Any], *,
         "mg_grid": args.mg_grid,
         "nv_iters": args.nv_iters if nv_iters is None else nv_iters,
         "seed": args.seed,
+        "boundary_phase": list(_boundary_phase(args)),
+        "t_boundary": int(_boundary_phase(args)[3]),
     }
     if nv_builder is not None:
         identity["nv_builder"] = nv_builder
@@ -616,6 +631,8 @@ def _cache_builder_arguments(args, case: dict[str, Any],
             "--lat", *(str(value) for value in entry["parent_lattice"]),
             "--mass", str(case["mass"]),
             "--csw", str(case["csw"]),
+            "--boundary-phase", *(
+                str(int(value)) for value in _boundary_phase(args)),
             "--dtype", args.dtype,
             "--dof", str(entry["parent_e"]), str(entry["child_e"]),
             "--mg-grid", *(str(value) for value in entry["block"]),
@@ -706,10 +723,20 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--grid", *(str(value) for value in grid),
         "--mass", str(case["mass"]),
         "--csw", str(case["csw"]),
+        "--boundary-phase", *(str(int(value)) for value in _boundary_phase(args)),
+        "--outer", str(args.outer),
+        "--smoother", str(args.smoother),
+        *(["--mu-pre", str(args.mu_pre)] if getattr(args, "mu_pre", None)
+          is not None else []),
+        *(["--mu-post", str(args.mu_post)] if getattr(args, "mu_post", None)
+          is not None else []),
         "--atol", str(args.atol),
         "--max-iter", str(args.max_iter),
         "--omp-threads", str(args.omp_threads),
         "--dtype", args.dtype,
+        "--stout-nstep", str(args.stout_nstep),
+        "--stout-rho", str(args.stout_rho),
+        "--stout-dir-ignore", str(args.stout_dir_ignore),
         "--levels", str(args.levels),
         "--min-size", str(args.min_size),
         "--dof", *(str(value) for value in args.dof[:args.levels]),
@@ -836,15 +863,56 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="small validation lattice; sub-volume of the input")
     parser.add_argument("--mass", type=float, default=None)
     parser.add_argument("--csw", type=float, default=None)
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t); each entry is "
+             "+1 periodic or -1 antiperiodic.  It is written to the native "
+             "set_ptrs phase word, the KUPL environment and the coarse-cache "
+             "identity.")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
+    parser.add_argument(
+        "--outer", choices=("ca-gcr", "fgmres", "bicgstab"), default="fgmres",
+        help="outer Krylov solver of the multigrid entry (default fgmres, "
+             "measured 1.29x faster than QUDA MG on L24x64; levels=1 then "
+             "means the fine-only solver)")
+    parser.add_argument(
+        "--mu-post", type=int, default=20,
+        help="MR post-smoothing steps per V-cycle forwarded to the native "
+             "worker")
+    parser.add_argument(
+        "--mu-pre", type=int, default=0,
+        help="V-cycle pre-smoothing steps forwarded to the native worker; "
+             "0 disables pre-smoothing (QUDA nu_pre=0), omission keeps the "
+             "historical default of 4")
+    parser.add_argument(
+        "--smoother", choices=("default", "mr", "chebyshev"),
+        default="mr",
+        help="inner V-cycle smoother forwarded to the native worker "
+             "(default keeps the historical CG smoother)")
     parser.add_argument("--atol", type=float, default=1.0e-6)
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
+    parser.add_argument(
+        "--stout-nstep", type=int, default=0,
+        help="stout smearing steps applied to the gauge before the clover "
+             "term (forwarded to the native worker)")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
     parser.add_argument("--restart", type=int, default=5)
-    parser.add_argument("--coarse-max-iter", type=int, default=200)
+    parser.add_argument(
+        "--coarse-max-iter", type=int, default=5,
+        help="coarse-solve cap per V-cycle.  Measured on L24x64 2 rank: "
+             "the GRAPH_SEG=8 segment ignored smaller caps; after the "
+             "fix cap 5 cuts coarse_iters 256->160 and wall 2.475->1.973 s "
+             "with the same true residual.")
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
@@ -887,7 +955,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--torch-device", choices=("auto", "cpu", "cuda"),
                         default="auto")
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
-    parser.add_argument("--build-batch-size", type=int, default=4)
+    parser.add_argument(
+        "--build-batch-size", type=int, default=32,
+        help="coarse sites per native local-stencil launch; batch 32 measured "
+             "21%% faster than 4 with bit-identical assets (L24x64 cache)")
     parser.add_argument("--work-dir", default=None)
     parser.add_argument("--coarse-cache", default=None)
     parser.add_argument("--coarse-cache-level", action="append", default=[])

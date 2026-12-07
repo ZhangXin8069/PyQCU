@@ -35,6 +35,8 @@ from pyqcu.testing.simple.mpi._common import (
 from pyqcu.testing.simple.mpi.mpi_ranks_power_of_two import validate_rank_count
 from pyqcu.tools._legacy_mg_cache import (
     LEGACY_MG_ASSET_NAMES,
+    LEGACY_MG_ASSET_NAMES_WITH_LEFT,
+    null_vector_builder,
     build_legacy_mg_cache_manifest,
     file_sha256,
     legacy_mg_cache_identity,
@@ -51,6 +53,7 @@ from pyqcu.tools._legacy_mg_cache import (
 
 ASSET_LATTICE_AXES = {
     "lonv": (2, 4, 6, 8),
+    "lonv_l": (2, 4, 6, 8),
     "hnn": (4, 5, 6, 7),
     "hdg": (5, 6, 7, 8),
     "sit": (2, 3, 4, 5),
@@ -73,11 +76,64 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
-    parser.add_argument("--nv-iters", type=int, default=1)
+    parser.add_argument(
+        "--stout-nstep", type=int, default=0,
+        help="stout smearing steps applied to the gauge before the hierarchy "
+             "is built; recorded in the cache identity so a smeared hierarchy "
+             "can never be served for an unsmeared operator")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument(
+        "--petrov", action="store_true",
+        help=("build the optional Petrov-Galerkin coarse pair (left null "
+              "vectors U = S V / |S V| for R = U^dag, A_c = U^dag S V).  "
+              "Experiment only; the historical Galerkin pair stays default"))
+    parser.add_argument(
+        "--nv-smooth-steps", type=int, default=0,
+        help=("smoothed-aggregation basis: run exactly this many fixed "
+              "BiCGStab steps per column (atol 0) instead of inverse "
+              "iteration.  A polynomial filter cannot collapse the columns "
+              "onto the lowest mode, which is what breaks inverse iteration "
+              "for the non-normal Schur operator on large lattices"))
+    parser.add_argument(
+        "--nv-singular", action="store_true",
+        help=("build the null space from low SINGULAR vectors: each round "
+              "runs x <- (S S^dag)^{-1} x as two Schur solves with a gamma5 "
+              "flip in between.  The Schur complement is only gamma5-Hermitian, "
+              "so eigenvector bases give an indefinite coarse operator whose "
+              "correction barely reduces the residual"))
+    parser.add_argument(
+        "--nv-tol", type=float, default=1.0e-4,
+        help=("relative tolerance of each null-vector inverse-iteration solve; "
+              "the historical value was 1e-2, which only filters the lowest "
+              "modes on a small lattice"))
+    parser.add_argument(
+        "--nv-iters", type=int, default=1,
+        help=("CUDA null-vector builder rounds.  1 keeps the historical "
+              "single inverse-iteration pass; N>1 enables block subspace "
+              "iteration (solve all E columns, then re-orthonormalize them per "
+              "aggregation block).  Subspace iteration gives a much better "
+              "basis on small lattices (8^3: block coherence 0.87-0.98) but "
+              "collapses to noise on L24x64 with the 1e-2 solve tolerance, so "
+              "it stays opt-in"))
     parser.add_argument("--seed", type=int, default=42)
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t) used by the "
+             "null-vector and stencil builders and recorded in the identity")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
     parser.add_argument("--build-device", choices=("cpu", "cuda"),
                         default="cpu")
-    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument(
+        "--batch-size", type=int, default=32,
+        help="coarse sites per native local-stencil launch.  Measured on the "
+             "L24x64 production cache: batch 4 -> 16 -> 32 cuts the stencil "
+             "from 240.8 s to 198.4 s to 190.0 s with bit-identical asset "
+             "SHA256; the kernel allows up to 64.")
     parser.add_argument("--grid", nargs=4, type=int, default=None)
     parser.add_argument("--ranks", type=int, default=None)
     parser.add_argument("--output", type=Path, required=True)
@@ -186,6 +242,81 @@ def _asset_slab_selection(
     return tuple(selection)
 
 
+def _write_rank_slabs_serial(
+    path: Path,
+    name: str,
+    local_value: np.ndarray,
+    global_shape: tuple[int, ...],
+    coarse_starts: tuple[int, int, int, int],
+    selection_builder: Any,
+    comm: Any,
+    *,
+    create: bool = False,
+) -> None:
+    """Funnel every rank slab through rank 0 and write with the serial driver.
+
+    h5py's mpio driver sustains only ~30 MB/s on the production filesystem
+    (52 s for the 1.56 GB L24x64 cache) while a serial HDF5 write reaches
+    >1 GB/s.  The ranks hand their slabs to rank 0 through point-to-point
+    messages and rank 0 writes them one by one; the resulting file is
+    logically identical to the historical collective path (verified by
+    bit-identical asset SHA256).
+    """
+    import h5py
+    import zlib
+
+    rank = int(comm.Get_rank())
+    size = int(comm.Get_size())
+    tag = 20000 + (zlib.crc32(name.encode("utf-8")) % 10000)
+    meta = comm.gather(
+        (tuple(int(value) for value in coarse_starts),
+         tuple(int(value) for value in local_value.shape)), root=0)
+    if rank != 0:
+        comm.Send(np.ascontiguousarray(local_value), dest=0, tag=tag)
+        comm.Barrier()
+        return
+    with h5py.File(path, "w" if create else "r+") as handle:
+        dataset = (
+            handle[name] if name in handle else
+            handle.create_dataset(name, shape=global_shape,
+                                  dtype=local_value.dtype))
+        own = np.ascontiguousarray(local_value)
+        dataset[selection_builder(meta[0][0], meta[0][1])] = own
+        del own
+        for source_rank in range(1, size):
+            starts, slab_shape = meta[source_rank]
+            chunk = np.empty(slab_shape, dtype=local_value.dtype)
+            comm.Recv(chunk, source=source_rank, tag=tag)
+            dataset[selection_builder(starts, slab_shape)] = chunk
+            del chunk
+    comm.Barrier()
+
+
+def _blocked_slab_selection(name: str) -> Any:
+    """Selection builder for blocked [E,e,Xc,bx,...] tensors."""
+
+    def build(starts: Any, slab_shape: tuple[int, ...]) -> tuple[slice, ...]:
+        return _asset_slab_selection(starts, slab_shape[2::2], name)
+
+    return build
+
+
+def _asset_slab_storage_selection(name: str) -> Any:
+    """Selection builder for tensors whose coarse axes follow the storage map."""
+    storage_axes = ASSET_LATTICE_AXES[name]
+    ndim = max(storage_axes) + 1
+
+    def build(starts: Any, slab_shape: tuple[int, ...]) -> tuple[slice, ...]:
+        selection = [slice(None)] * ndim
+        for axis, storage_axis in enumerate(storage_axes):
+            selection[storage_axis] = slice(
+                int(starts[axis]),
+                int(starts[axis]) + int(slab_shape[-4 + axis]))
+        return tuple(selection)
+
+    return build
+
+
 def _create_distributed_lonv(
     path: Path,
     local_lonv: np.ndarray,
@@ -193,14 +324,24 @@ def _create_distributed_lonv(
     coarse_starts: tuple[int, int, int, int],
     comm: Any,
 ) -> None:
-    """Write one rank's blocked lonv slab into the staged cache via MPI-IO."""
-    import h5py
+    """Write one rank's blocked lonv slab into the staged cache."""
+    _write_rank_slabs_serial(
+        path, "lonv", local_lonv, global_shape, coarse_starts,
+        _blocked_slab_selection("lonv"), comm, create=True)
 
-    with h5py.File(path, "w", driver="mpio", comm=comm) as handle:
-        dataset = handle.create_dataset(
-            "lonv", shape=global_shape, dtype=local_lonv.dtype)
-        dataset[_asset_slab_selection(
-            coarse_starts, local_lonv.shape[2::2], "lonv")] = local_lonv
+
+def _write_distributed_blocked_slab(
+    path: Path,
+    name: str,
+    local_value: np.ndarray,
+    global_shape: tuple[int, ...],
+    coarse_starts: tuple[int, int, int, int],
+    comm: Any,
+) -> None:
+    """Write one rank's slab of a blocked [E,e,Xc,bx,...] tensor."""
+    _write_rank_slabs_serial(
+        path, name, local_value, global_shape, coarse_starts,
+        _blocked_slab_selection(name), comm)
 
 
 def _stage_reused_lonv(path: Path, source: Path, comm: Any) -> None:
@@ -247,27 +388,10 @@ def _write_distributed_asset_slab(
     coarse_starts: tuple[int, int, int, int],
     comm: Any,
 ) -> None:
-    """Collectively create and fill one non-lonv cache tensor."""
-    import h5py
-
-    with h5py.File(path, "r+", driver="mpio", comm=comm) as handle:
-        dataset = (
-            handle[name] if name in handle else
-            handle.create_dataset(name, shape=shape, dtype=local_value.dtype))
-        storage_axes = ASSET_LATTICE_AXES[name]
-        for offset in range(int(local_value.shape[-4])):
-            source = [slice(None)] * local_value.ndim
-            destination = [slice(None)] * dataset.ndim
-            source[local_value.ndim - 4] = slice(offset, offset + 1)
-            destination[storage_axes[0]] = slice(
-                coarse_starts[0] + offset, coarse_starts[0] + offset + 1)
-            for axis, storage_axis in enumerate(storage_axes[1:], start=1):
-                source[local_value.ndim - 4 + axis] = slice(
-                    0, int(local_value.shape[-4 + axis]))
-                destination[storage_axis] = slice(
-                    coarse_starts[axis],
-                    coarse_starts[axis] + int(local_value.shape[-4 + axis]))
-            dataset[tuple(destination)] = local_value[tuple(source)]
+    """Write one non-lonv cache tensor through rank 0 (serial HDF5)."""
+    _write_rank_slabs_serial(
+        path, name, local_value, shape, coarse_starts,
+        _asset_slab_storage_selection(name), comm)
 
 
 def _existing_asset_slab_matches(
@@ -413,6 +537,17 @@ def _load_local_gauge(
     return gauge, dict(metadata or {}), "HDF5"
 
 
+def _resolve_boundary_phase(args: argparse.Namespace) -> tuple[int, int, int, int]:
+    """Four-direction phase from the canonical or legacy CLI spelling."""
+    from pyqcu import tools
+    explicit = getattr(args, "boundary_phase", None)
+    if explicit is not None:
+        return tools.normalize_boundary_phase(explicit)
+    t_boundary = getattr(args, "t_boundary", None)
+    return tools.normalize_boundary_phase(
+        None if t_boundary is None else (1, 1, 1, int(t_boundary)))
+
+
 def _cuda_local_rank(comm: Any) -> int:
     from mpi4py import MPI
 
@@ -434,8 +569,10 @@ def _build_cuda_null_vectors(
     local_rank = _cuda_local_rank(comm)
     os.environ["PYQCU_MPI_DEVICE_ID"] = str(local_rank)
     import torch
+    from pyqcu import tools as _tools
     from pyqcu.cuda import define, qcu
 
+    os.environ["PYQCU_MG_NV_SINGULAR"] = "1" if args.nv_singular else "0"
     device = torch.device(f"cuda:{local_rank}")
     torch_dtype = (
         torch.complex64 if dtype == np.dtype(np.complex64)
@@ -466,7 +603,8 @@ def _build_cuda_null_vectors(
     params[define._GRID_Z_], params[define._GRID_T_] = grid[2:]
     params[define._NODE_RANK_] = int(comm.Get_rank())
     params[define._NODE_SIZE_] = int(comm.Get_size())
-    params[define._MAX_ITER_] = 1000
+    smooth_steps = int(getattr(args, "nv_smooth_steps", 0) or 0)
+    params[define._MAX_ITER_] = (smooth_steps if smooth_steps > 0 else 1000)
     params[define._DATA_TYPE_] = int(define.epytd(torch_dtype).item())
     params[define._SET_INDEX_] = 0
     params[define._SET_PLAN_] = define._SET_PLAN2_
@@ -475,6 +613,8 @@ def _build_cuda_null_vectors(
         float(args.mass), csw=float(args.csw), atol=1.0e-7,
         data_type=int(params[define._DATA_TYPE_]))
     set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+    set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+        _tools.encode_boundary_phase(_resolve_boundary_phase(args)))
     timings = {"clover_seconds": 0.0, "null_vector_seconds": 0.0,
                "host_transfer_seconds": 0.0}
     qcu.applyInitQcu(set_ptrs, params, argv)
@@ -493,7 +633,8 @@ def _build_cuda_null_vectors(
             null_vectors, gauge_device, clover_even, clover_odd,
             clover_even_inv, clover_odd_inv, set_ptrs, params,
             int(args.dof[1]), 12, *fine_odd, *coarse, int(args.nv_iters),
-            int(args.seed), 1.0e-2)
+            int(args.seed),
+            (1.0e-30 if smooth_steps > 0 else float(args.nv_tol)))
         if int(status) != 0:
             raise RuntimeError(f"CUDA distributed null-vector setup failed: {status}")
         torch.cuda.synchronize(device)
@@ -514,6 +655,10 @@ def _build_kupl_null_vectors(
     args: argparse.Namespace,
     dtype: np.dtype,
 ) -> tuple[np.ndarray, dict[str, float]]:
+    # KUPL reads the global boundary phase from the environment when it builds
+    # its geometry; set it before the first applyInitQcu of this process.
+    os.environ["KUPL_BOUNDARY_PHASE"] = ",".join(
+        str(int(value)) for value in _resolve_boundary_phase(args))
     from pyqcu.kupl import define, qcu
 
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
@@ -548,7 +693,9 @@ def _build_kupl_null_vectors(
         else np.float64)
     argv[0], argv[1], argv[2], argv[7] = (
         args.mass, 1.0e-7, 0.1, args.csw)
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    # 101 slots: slot 100 is the shared boundary-phase word read by
+    # make_geometry(); a short array turns it into an out-of-bounds read.
+    set_ptrs = np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
     args_gauge = NumpyTensor(gauge_parity)
     args_even = NumpyTensor(clover_even)
     args_odd = NumpyTensor(clover_odd)
@@ -796,6 +943,13 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             gauge_canonical_sha = str(comm.bcast(gauge_canonical_sha, root=0))
         else:
             global_gauge = _global_gauge(local_gauge, lattice, grid, comm)
+            # LIME input has no HDF5 dataset to hash: rank 0 already holds the
+            # gathered canonical QCU field, so derive the same logical digest
+            # from it (the HDF5 path converts QDP->QCU before hashing).
+            if rank == 0:
+                assert global_gauge is not None
+                gauge_canonical_sha = logical_array_sha256(global_gauge)
+            gauge_canonical_sha = str(comm.bcast(gauge_canonical_sha, root=0))
 
         lonv_patch_starts = tuple(
             patch_starts[axis] // _asset_coarse_step(args.mg_grid, axis)
@@ -843,6 +997,22 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             _hdf5_gauge_patch(gauge_path, patch_starts, patch_extent, dtype)
             if hdf5_gauge else comm.scatter(gauge_patches, root=0))
         patch_lattice = tuple(int(value) for value in patch_extent)
+        if int(args.stout_nstep) > 0:
+            # The overlap patch wraps periodically and carries a 2-block halo,
+            # so a self-contained (non-MPI) stout on the patch is exact for the
+            # rank's own slab: the interior never sees the patch boundary.
+            import torch as _torch
+            from pyqcu.torch.smear import stout_smear as _stout_smear
+            _dtype = _torch.complex64 if dtype == np.dtype(np.complex64) \
+                else _torch.complex128
+            _patch = _torch.from_numpy(
+                np.ascontiguousarray(gauge_patch)).to(_dtype)
+            _patch = _stout_smear(
+                _patch, nstep=int(args.stout_nstep),
+                rho=float(args.stout_rho), support_parallel=False,
+                dir_ignore=int(args.stout_dir_ignore))
+            gauge_patch = _patch.detach().cpu().numpy()
+            del _patch
         stencil_stats: dict[str, Any] = {}
         stage = time.perf_counter()
         # The overlap patch is an independent serial geometry: grid=1x1x1x1
@@ -855,14 +1025,24 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             stencil_device = f"cuda:{cuda_local_rank}"
         else:
             stencil_device = "cpu"
+        # Optional Petrov-Galerkin pair (--petrov): the LEFT null vectors are
+        # derived from the supplied RIGHT ones as U_i = S v_i / |S v_i|, which
+        # makes A_c = U^dag S V Hermitian positive semi-definite at the uniform
+        # mode (measured eigenvalues 15.4..21.6) instead of the indefinite
+        # V^dag S V.  Off by default: with the current null-space quality it
+        # does not improve the V-cycle contraction (measured on 8^3: 2-4% per
+        # cycle against a random-subspace baseline of 6.25%), so the historical
+        # Galerkin pair stays the production default.
         patch_assets = build_coarse_assets(
             gauge_patch, patch_lattice, args.mass,
             1.0 / (2.0 * args.mass + 8.0), args.csw, dtype, 2,
             args.dof[:2], list(args.mg_grid), args.nv_iters, args.seed,
             verbose=bool(args.verbose), local_stencil=True,
             local_stencil_batch_size=args.batch_size,
+            boundary_phase=_resolve_boundary_phase(args),
             device_name=stencil_device,
             setup_stats=stencil_stats, supplied_null_vectors=lonv_patch,
+            build_left=bool(args.petrov), return_left=bool(args.petrov),
             validate_galerkin=False)
         stencil_seconds = time.perf_counter() - stage
         patch_coarse = tuple(
@@ -875,7 +1055,10 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
         local_asset_sha256: dict[str, str] = {}
         patch_values = list(patch_assets)
         _drop_file_cache(output)
-        for index, name in enumerate(LEGACY_MG_ASSET_NAMES):
+        asset_names = (
+            LEGACY_MG_ASSET_NAMES_WITH_LEFT if len(patch_assets) == 5
+            else LEGACY_MG_ASSET_NAMES)
+        for index, name in enumerate(asset_names):
             local_value = _asset_patch_view(
                 patch_values[index][0], name, coarse_centers, local_coarse)
             local_asset_sha256[name] = logical_array_sha256_chunked(local_value)
@@ -891,6 +1074,13 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                         output, name, local_value, shapes[name],
                         coarse_starts, comm)
                     _drop_file_cache(output)
+            elif name == "lonv_l":
+                # Blocked [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt] like lonv, so it needs
+                # the blocked slab writer rather than the last-four-axes one.
+                _write_distributed_blocked_slab(
+                    output, name, local_value, shapes[name],
+                    coarse_starts, comm)
+                _drop_file_cache(output)
             patch_values[index] = None
             del local_value
         asset_write_seconds = time.perf_counter() - stage
@@ -917,7 +1107,23 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                     gauge_file_sha256=file_sha256(gauge_path),
                     lattice=lattice, dtype=dtype, mass=args.mass, csw=args.csw,
                     dof=args.dof[:2], mg_grid=args.mg_grid,
-                    nv_iters=args.nv_iters, seed=args.seed)
+                    stout={
+                        "nstep": int(args.stout_nstep),
+                        "rho": float(args.stout_rho),
+                        "dir_ignore": int(args.stout_dir_ignore),
+                        "convention": "quda",
+                    },
+                    nv_iters=args.nv_iters, seed=args.seed,
+                    nv_builder=(
+                        "%s/6-smooth%d-tol%g"
+                        % ("cuda-petrov-left" if args.petrov
+                           else "cuda-subspace-iteration",
+                           int(getattr(args, "nv_smooth_steps", 0) or 0),
+                           args.nv_tol)
+                        if str(args.build_device) == "cuda"
+                        else null_vector_builder()),
+                    boundary_phase=list(_resolve_boundary_phase(args)),
+                    t_boundary=int(_resolve_boundary_phase(args)[3]))
                 write_legacy_mg_asset_subset(
                     output, {}, identity=identity)
                 report = build_legacy_mg_cache_manifest(

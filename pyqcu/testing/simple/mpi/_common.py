@@ -194,13 +194,32 @@ def canonical_fermion(fermion_full: np.ndarray) -> np.ndarray:
 
 def load_coarse_assets(path_value: str | Path, dtype: np.dtype,
                        starts: Sequence[int] | None = None,
-                       local_shape: Sequence[int] | None = None
-                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Load global 33-tensor assets or one rank-local hyperslab."""
+                       local_shape: Sequence[int] | None = None,
+                       with_left: bool = False,
+                       ):
+    """Load global 33-tensor assets or one rank-local hyperslab.
+
+    ``with_left=True`` additionally returns the optional left null vectors
+    ``lonv_l`` (Petrov-Galerkin pair, A_c = U^dag S V); caches written before
+    that pair existed return ``None`` in that slot.
+    """
     path = resolve_path(path_value, Path(path_value).expanduser())
-    values = load_legacy_mg_cache_slab(
-        path, dtype, starts=starts, local_shape=local_shape)
-    return values["lonv"], values["hnn"], values["hdg"], values["sit"]
+    if with_left:
+        try:
+            values = load_legacy_mg_cache_slab(
+                path, dtype, starts=starts, local_shape=local_shape,
+                names=("lonv", "lonv_l", "hnn", "hdg", "sit"))
+        except ValueError:
+            values = load_legacy_mg_cache_slab(
+                path, dtype, starts=starts, local_shape=local_shape)
+            values["lonv_l"] = None
+    else:
+        values = load_legacy_mg_cache_slab(
+            path, dtype, starts=starts, local_shape=local_shape)
+    assets = (values["lonv"], values["hnn"], values["hdg"], values["sit"])
+    if with_left:
+        assets = assets + (values.get("lonv_l"),)
+    return assets
 
 
 def mass_and_csw(metadata: dict[str, Any], mass: float | None,

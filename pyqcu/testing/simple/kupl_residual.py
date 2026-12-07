@@ -118,11 +118,21 @@ def _exchange_planes(array: np.ndarray, axis: int,
 
 def _apply_hop(psi: np.ndarray, gauge: np.ndarray,
                coordinate: tuple[int, int, int, int],
-               grid: tuple[int, int, int, int], comm) -> np.ndarray:
-    """Apply ``D_bare`` to a local full-site field ``[12,x,y,z,t]``."""
+               grid: tuple[int, int, int, int], comm,
+               phase: tuple[int, int, int, int] | None = None) -> np.ndarray:
+    """Apply ``D_bare`` to a local full-site field ``[12,x,y,z,t]``.
+
+    ``phase`` is the four-direction global boundary phase.  A hop crossing the
+    global boundary is negated exactly when this rank sits on that edge; the
+    halo exchange supplies the wrapped neighbour, so only the sign differs
+    from the periodic operator.
+    """
     if psi.shape[0] != 12:
         raise ValueError(f"expected 12 spin-color components, got {psi.shape}")
     dims = psi.shape[1:]
+    boundary_phase = (1, 1, 1, 1) if phase is None else tuple(int(v) for v in phase)
+    if len(boundary_phase) != 4 or any(v not in (-1, 1) for v in boundary_phase):
+        raise ValueError("phase must be four components of +1/-1")
     output = np.zeros((12, *dims), dtype=np.complex128)
 
     for direction in range(4):
@@ -138,6 +148,11 @@ def _apply_hop(psi: np.ndarray, gauge: np.ndarray,
         transported = np.einsum(
             "abn,sbn->san", link.reshape(3, 3, -1),
             shifted.reshape(12, -1).reshape(4, 3, -1))
+        if (boundary_phase[direction] < 0 and
+                coordinate[direction] == grid[direction] - 1):
+            mask = np.ones(dims, dtype=np.float64)
+            mask[(slice(None),) * direction + (dims[direction] - 1,)] = -1.0
+            transported = transported * mask.reshape(-1)[None, None, :]
         gamma = np.eye(4, dtype=np.complex128) - gamma_matrix(direction)
         output += np.einsum(
             "st,tcn->scn", gamma, transported).reshape(12, *dims)
@@ -148,6 +163,10 @@ def _apply_hop(psi: np.ndarray, gauge: np.ndarray,
         transported = np.einsum(
             "ban,sbn->san", np.conj(link_b.reshape(3, 3, -1)),
             shifted.reshape(12, -1).reshape(4, 3, -1))
+        if (boundary_phase[direction] < 0 and coordinate[direction] == 0):
+            mask = np.ones(dims, dtype=np.float64)
+            mask[(slice(None),) * direction + (0,)] = -1.0
+            transported = transported * mask.reshape(-1)[None, None, :]
         gamma = np.eye(4, dtype=np.complex128) + gamma_matrix(direction)
         output += np.einsum(
             "st,tcn->scn", gamma, transported).reshape(12, *dims)
@@ -158,7 +177,8 @@ def distributed_relative_residual(
         solution: np.ndarray, source: np.ndarray, gauge: np.ndarray,
         clover_even: np.ndarray, clover_odd: np.ndarray, kappa: float,
         comm, coordinate: tuple[int, int, int, int],
-        grid: tuple[int, int, int, int]) -> float:
+        grid: tuple[int, int, int, int],
+        phase: tuple[int, int, int, int] | None = None) -> float:
     """Return the global relative true residual on an MPI process grid.
 
     ``solution``/``source`` are KUPL parity blocks
@@ -170,14 +190,15 @@ def distributed_relative_residual(
     return distributed_relative_residual_streaming(
         solution, source, gauge,
         lambda target: clover_even if target == 0 else clover_odd,
-        kappa, comm, coordinate, grid)
+        kappa, comm, coordinate, grid, phase=phase)
 
 
 def distributed_relative_residual_streaming(
         solution: np.ndarray, source: np.ndarray, gauge: np.ndarray,
         clover_provider, kappa: float, comm,
         coordinate: tuple[int, int, int, int],
-        grid: tuple[int, int, int, int]) -> float:
+        grid: tuple[int, int, int, int],
+        phase: tuple[int, int, int, int] | None = None) -> float:
     """Compute the true residual while materializing one Clover parity at a time."""
     psi = kupl_fermion_to_qcu(solution).astype(np.complex128)
     rhs = kupl_fermion_to_qcu(source).astype(np.complex128)
@@ -187,7 +208,7 @@ def distributed_relative_residual_streaming(
     rhs = np.ascontiguousarray(rhs.reshape(12, *dims))
     links = np.ascontiguousarray(links)
 
-    dslash = _apply_hop(psi, links, coordinate, grid, comm)
+    dslash = _apply_hop(psi, links, coordinate, grid, comm, phase=phase)
 
     xs, ys, zs, ts = np.indices(dims, dtype=np.int16)
     parity = ((xs + ys + zs + ts) & 1).reshape(-1)

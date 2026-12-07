@@ -204,7 +204,7 @@ mpirun [OpenMPI options] -np <ranks> \
 | `--write-coarse-cache` | 无 | 单 rank 导出缓存 |
 | `--build-device` | `cpu` | `cpu/cuda` |
 | `--no-deflate` | 关闭 | 禁用初始 coarse correction |
-| `--outer` | `default` | 外层模式字：`default` 写 `params[54]=0`，`fgmres` 写 `_MG_MODE_FGMRES_`(1)（右预条件 FGMRES(10)+MR），`ca-gcr` 写 `_MG_MODE_CA_GCR_`(8)（块 GCR，`ca_gcr_solve()`，每外层迭代 4 个方向 + 4×4 Gram 解）。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。Chebyshev/W-F-K/BiCGStabL/CG 由 C++ 门拒绝 |
+| `--outer` | `fgmres` | 外层模式字：`fgmres` 写 `_MG_MODE_FGMRES_`(1)（右预条件 FGMRES(10)+MR，**2026-12-07 起默认**：L24x64 2 rank 2 次迭代 / 0.20 s，比 QUDA MG 0.257 s 快 1.29×），`default` 是同一求解器的历史拼写（`params[54]=0`），`ca-gcr` 写 `_MG_MODE_CA_GCR_`(8)（块 GCR，`ca_gcr_solve()`，每外层迭代 4 个方向 + 4×4 Gram 解；同问题 12 方向 / 1.40 s）。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。Chebyshev/W-F-K/BiCGStabL/CG 由 C++ 门拒绝 |
 | `--verbose` | 关闭 | 运行时 verbose |
 | `--verbose-build` | 关闭 | 粗算子构建 verbose |
 | `--local-stencil` | 关闭 | local stencil builder |

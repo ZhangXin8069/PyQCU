@@ -658,7 +658,7 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         solution_stack = np.zeros(
             (len(sources), int(args.ne), 2, lz, ly, lx // 2, ns, ns, 3),
             dtype=np.complex128)
-        for eigen in range(int(args.ne)):
+        for eigen in range(args.eigen_start, args.eigen_stop):
             # ``invertMultiSrc(b: MultiLatticeFermion)`` 要求 MultiLatticeFermion。
             # 注意 pyquda_utils 0.10.54 的构造是
             #   MultiLatticeFermion(latt_info, L5, value=None, init_data=True)
@@ -701,7 +701,7 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                     v.data[slot, :, local_t, :, :, :, field_spin, :] = \
                         spin_basis_t[field_spin, slot] * vector
             del vector, spin_basis_t
-            if args.save_solutions is not None and eigen == 0:
+            if args.save_solutions is not None and eigen == args.eigen_start:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
                     args.save_solutions / ("quda_rhs_t%d.npy" % int(source_t)),
@@ -747,7 +747,7 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             # spin axis; no cross-slot combination is needed.  This is the
             # path independently checked in-process against the torch solve
             # (1.3e-10), unlike the old unit-source combination.
-            if args.save_solutions is not None and eigen == 0:
+            if args.save_solutions is not None and eigen == args.eigen_start:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
                     args.save_solutions / ("quda_solfull_t%d.npy" % int(source_t)),
@@ -820,6 +820,7 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         "owned_sources": owned,
         "dtype": args.dtype,
         "ne": int(args.ne),
+        "eigen_range": [int(args.eigen_start), int(args.eigen_stop)],
         "mass": float(args.mass),
         "csw": clover,
         "t_boundary": int(args.t_boundary),
@@ -933,14 +934,16 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         torch.cuda.synchronize()
     smear_seconds = time.perf_counter() - smear_start
 
-    if int(args.t_boundary) == -1:
-        # **After** smearing, matching QUDA's order exactly: PyQUDA's
-        # ``loadGauge`` copies the gauge, calls ``setAntiPeriodicT()`` on the
-        # copy and only then hands it to ``loadGaugeQuda``.  Smearing the
-        # already-negated field (the natural reading, and what an earlier
-        # version of this driver did) changes the boundary staples and makes the
-        # two backends solve slightly different operators near t = T-1.
-        U[:, :, 3, :, :, :, -1] *= -1
+    # QUDA applies the antiperiodic time boundary to the **dslash gauge only**:
+    # ``loadGauge`` copies the field, calls ``setAntiPeriodicT()`` on the copy,
+    # and ``loadClover`` forces ``QUDA_PERIODIC_T`` because the Clover term is
+    # built from the periodic plaquettes.  Reproduce that ordering exactly by
+    # leaving ``U`` periodic and passing ``boundary_phase`` to the operator.
+    # The old manual ``U[..., -1] *= -1`` did two wrong things: it built the
+    # Clover term from a t-negated gauge (operator mismatch with QUDA at the
+    # t = T-1 boundary), and it flipped every rank's local last t link, so a
+    # ``grid_t > 1`` run also negated internal rank faces.
+    phase = ((1, 1, 1, -1) if int(args.t_boundary) == -1 else None)
 
     kappa = torch.tensor([1.0 / (2.0 * float(args.mass) + 8.0)],
                          dtype=real_dtype, device=device)
@@ -955,7 +958,7 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                                 support_parallel=ranks > 1,
                                 csw=float(args.csw))
     op = dslash.operator(U=U, clover_term=clover, kappa=kappa, u_0=u0,
-                         verbose=False)
+                         boundary_phase=phase, verbose=False)
     torch.cuda.synchronize()
     operator_seconds = time.perf_counter() - build_start
 
@@ -1006,7 +1009,7 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         solution_stack = np.zeros(
             (len(sources), int(args.ne), 2, lz_l, ly_l, lx_l // 2, ns, ns, 3),
             dtype=np.complex128)
-        for eigen in range(int(args.ne)):
+        for eigen in range(args.eigen_start, args.eigen_stop):
             # Four RHS, each with one spin component filled: the exact analogue
             # of the reference's four-spin MultiLatticeFermion.  ``rhs[j]`` is
             # the MRHS slot; the field's own spin axis ``i`` is free.
@@ -1021,7 +1024,7 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
                 # two axis orders.
                 rhs[spin, spin, :, :, :, :, local_t] = \
                     full_dev[eigen, local_t].permute(3, 0, 1, 2)
-            if args.save_solutions is not None and eigen == 0:
+            if args.save_solutions is not None and eigen == args.eigen_start:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
                     args.save_solutions / ("qcu_rhs_t%d.npy" % int(source_t)),
@@ -1040,7 +1043,7 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             # definition (``solve_mrhs`` recomputes the true residual).
             relative = list(result.relative_true_residual)
             sol = solution.detach().to("cpu", torch.complex128).numpy()
-            if args.save_solutions is not None and eigen == 0:
+            if args.save_solutions is not None and eigen == args.eigen_start:
                 args.save_solutions.mkdir(parents=True, exist_ok=True)
                 np.save(
                     args.save_solutions / ("qcu_solfull_t%d.npy" % int(source_t)),
@@ -1107,6 +1110,7 @@ def run_qcu(args: argparse.Namespace, lattice: tuple[int, int, int, int],
         "owned_sources": owned,
         "dtype": args.dtype,
         "ne": int(args.ne),
+        "eigen_range": [int(args.eigen_start), int(args.eigen_stop)],
         "mass": float(args.mass),
         "csw": float(args.csw),
         "t_boundary": int(args.t_boundary),
@@ -1395,6 +1399,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "measure rounding, not agreement.")
     parser.add_argument("--ne", type=int, default=DEFAULT_NE,
                         help="number of eigenvector basis fields")
+    parser.add_argument(
+        "--eigen-range", nargs=2, type=int, default=None,
+        metavar=("START", "STOP"),
+        help="build only eigenvectors [START, STOP).  The saved perambulator "
+             "keeps the full --ne axis with the other eigen slots zero, so "
+             "several range jobs add up to the full array.  This exists so a "
+             "16^3x32 ne=4 qcu run can be split into 30-minute-budget jobs "
+             "(see logs/v20261204194627.txt, option A).")
     parser.add_argument("--mass", type=float, default=DEFAULT_MASS)
     parser.add_argument("--csw", type=float, default=DEFAULT_CSW)
     parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=-1,
@@ -1447,8 +1459,12 @@ def default_report_path(args: argparse.Namespace) -> Path:
     """
     lat = "x".join(str(int(value)) for value in (args.lattice or ()))
     grid = "x".join(str(int(value)) for value in (args.grid or ()))
+    suffix = ""
+    if getattr(args, "eigen_range", None) is not None:
+        suffix = f"_e{int(args.eigen_start)}-{int(args.eigen_stop)}"
     return (REPO / "data" / "tmp" / "peramb"
-            / f"{args.backend}_{lat}_g{grid}_ne{int(args.ne)}_{args.dtype}.json")
+            / f"{args.backend}_{lat}_g{grid}_ne{int(args.ne)}{suffix}"
+              f"_{args.dtype}.json")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1462,6 +1478,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             saved[tag] = Path(path)
         return compare_reports(args.compare_quda or [], args.compare_qcu or [],
                                saved, args.compare_out)
+    # Resolve the eigen range once, before any backend runs.  Keeping the
+    # output shape at the full ``--ne`` (with unselected slots zero) is what
+    # makes the per-range perambulators add: the contraction is a linear sum
+    # over e, and a zero solution block contributes exactly zero.
+    ne = int(args.ne)
+    if args.eigen_range is None:
+        args.eigen_start, args.eigen_stop = 0, ne
+    else:
+        args.eigen_start, args.eigen_stop = (int(v) for v in args.eigen_range)
+    if not 0 <= args.eigen_start < args.eigen_stop <= ne:
+        raise SystemExit(
+            f"--eigen-range must satisfy 0 <= START < STOP <= ne ({ne}), "
+            f"got {args.eigen_start} {args.eigen_stop}")
     lattice = parse_lattice(args.lattice)
     sources = parse_sources(args.sources, lattice, args.source_count)
     # Resolve the report path *before* the run so a crash still lands in a file

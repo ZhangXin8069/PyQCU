@@ -129,7 +129,7 @@ def test_lifecycle_ends_before_advancing_and_recycles_slot() -> None:
     dummy_comm = SimpleNamespace(Barrier=lambda: events.append('barrier'))
     params = np.zeros(58, dtype=np.int32)
     params[define._SET_INDEX_] = 29
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     result = benchmark._run_lifecycle(
         comm=dummy_comm, torch=dummy_torch, qcu=FakeQcu(), define=define,
@@ -171,7 +171,7 @@ def test_reused_stage_initializes_once_and_recycles_slot() -> None:
     dummy_comm = SimpleNamespace(Barrier=lambda: events.append("barrier"))
     params = np.zeros(58, dtype=np.int32)
     params[define._SET_INDEX_] = 29
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     result = benchmark._measure_reused_stage(
         comm=dummy_comm, torch=dummy_torch, qcu=FakeQcu(), define=define,
@@ -223,7 +223,7 @@ def test_reused_stage_init_failure_cleans_slot_and_preserves_error() -> None:
     dummy_comm = SimpleNamespace(Barrier=lambda: None)
     params = np.zeros(58, dtype=np.int32)
     params[define._SET_INDEX_] = 29
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     with pytest.raises(RuntimeError, match="init failed"):
         benchmark._measure_reused_stage(
@@ -262,7 +262,7 @@ def test_reused_stage_end_failure_still_cleans_and_advances_slot() -> None:
     dummy_comm = SimpleNamespace(Barrier=lambda: None)
     params = np.zeros(58, dtype=np.int32)
     params[define._SET_INDEX_] = 29
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     def operation() -> None:
         events.append("operation")
