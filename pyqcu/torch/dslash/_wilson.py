@@ -193,6 +193,13 @@ def give_wilson_eo(
         U_eo: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
         u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
         boundary_phase=None, t_boundary=None) -> torch.Tensor:
+    """Apply the Wilson hopping from the odd to the even parity.
+
+    **Local operator, single rank only**: the compact eo/oe paths use
+    ``torch.roll`` and exchange no MPI halos.  A domain-decomposed parity
+    dslash must go through ``dslash.operator``/``hopping``, which owns the
+    halo exchange.
+    """
     phase = normalize_boundary_phase(boundary_phase, t_boundary)
     if any(value < 0 for value in phase):
         return _compact_parity_wilson(
@@ -276,6 +283,11 @@ def give_wilson_oe(
     U_eo: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]),
         u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), verbose: bool = False,
         boundary_phase=None, t_boundary=None) -> torch.Tensor:
+    """Apply the Wilson hopping from the even to the odd parity.
+
+    **Local operator, single rank only** (no MPI halo exchange); see
+    :func:`give_wilson_eo`.
+    """
     phase = normalize_boundary_phase(boundary_phase, t_boundary)
     if any(value < 0 for value in phase):
         return _compact_parity_wilson(

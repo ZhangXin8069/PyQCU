@@ -699,6 +699,11 @@ def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, N
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
         fwd = ccoords[:]; fwd[d] = (fwd[d] + 1) % dims[d]
+        if dims[d] == 1:
+            # 1-site periodic dim: both ± hops return to c itself and
+            # their full self-coupling is already in sit (dc[c] is the
+            # full-operator probe).  Writing the half-split doubled it.
+            continue
         if b[d] == fwd[d]:
             # 2-site periodic dim: ±1 neighbours coincide; kernel sums both
             # hops, each must carry HALF the coupling.
@@ -848,6 +853,11 @@ def _probe_point_batch(matvec_batch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
         fwd = ccoords[:]; fwd[d] = (fwd[d] + 1) % dims[d]
+        if dims[d] == 1:
+            # 1-site periodic dim: both ± hops return to c itself and
+            # their full self-coupling is already in sit (dc[c] is the
+            # full-operator probe).  Writing the half-split doubled it.
+            continue
         if b[d] == fwd[d]:
             hop_nn[0, d, :, :, b[0], b[1], b[2], b[3]] = 0.5 * dc_by_pt[tuple(b)]
             hop_nn[1, d, :, :, fwd[0], fwd[1], fwd[2], fwd[3]] = 0.5 * dc_by_pt[tuple(fwd)]
@@ -894,6 +904,11 @@ def _probe_point(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, Nc,
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
         fwd = ccoords[:]; fwd[d] = (fwd[d] + 1) % dims[d]
+        if dims[d] == 1:
+            # 1-site periodic dim: both ± hops return to c itself and
+            # their full self-coupling is already in sit (dc[c] is the
+            # full-operator probe).  Writing the half-split doubled it.
+            continue
         if b[d] == fwd[d]:
             # 2-site periodic dim: ±1 neighbours coincide; kernel sums both
             # hops, each must carry HALF the coupling.
@@ -917,6 +932,21 @@ def _probe_point(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, Nc,
                 hop_diag[s1i, s2i, pi, :, ee, key[0], key[1], key[2], key[3]] = w * dc[:, key[0], key[1], key[2], key[3]]
 
 
+def _require_coarse_extents(lat_coarse_odd) -> None:
+    """Reject a coarse geometry the 33-tensor half-split convention cannot hold.
+
+    The Legacy probes write the two ± directions as separate slots whenever
+    the coarse extent is 2; an extent-1 axis needs a different (fully on-site)
+    treatment that the Strict builder implements.  Silently probing it
+    produced an operator that disagreed with ``P^H D P``.
+    """
+    extents = [int(value) for value in lat_coarse_odd]
+    if any(value < 2 for value in extents):
+        raise ValueError(
+            "Legacy 33-tensor stencil requires every coarse extent >= 2; "
+            f"got {extents}. An extent-1 axis is handled by the Strict builder.")
+
+
 def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, verbose=True):
     """单线程 33-tensor 粗网格 Schur 算子构建。
 
@@ -931,6 +961,7 @@ def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, 
                + hop_nn[pm,d,j,e,c]·in[e, c + pm?(+1):(-1) e_d]
                + hop_diag[s1,s2,pair,j,e,c]·in[e, c + s1 e_d1 + s2 e_d2]
     """
+    _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd
     Nc = Xc * Yc * Zc * Tc
@@ -969,6 +1000,7 @@ def build_stencil_mt(matvec_ops, lonv, E, e, lat_fine_odd, lat_coarse_odd,
     _stencil_matvec_batch(stencil)），nthreads 仅用于分片探测点（单卡时
     nthreads=1 最优：多线程全设备同步竞争反而更慢）。
     """
+    _require_coarse_extents(lat_coarse_odd)
     from concurrent.futures import ThreadPoolExecutor
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd
@@ -1298,6 +1330,11 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
         b[d] = (b[d] - 1 + dims[d]) % dims[d]
         fwd = ccoords[:]
         fwd[d] = (fwd[d] + 1) % dims[d]
+        if dims[d] == 1:
+            # 1-site periodic dim: both ± hops return to c itself and
+            # their full self-coupling is already in sit (dc[c] is the
+            # full-operator probe).  Writing the half-split doubled it.
+            continue
         if b[d] == fwd[d]:
             hop_nn[0, d, :, :, b[0], b[1], b[2], b[3]] = 0.5 * dc_by_pt[tuple(b)]
             hop_nn[1, d, :, :, fwd[0], fwd[1], fwd[2], fwd[3]] = 0.5 * dc_by_pt[tuple(fwd)]
@@ -1511,6 +1548,7 @@ def build_stencil_local(lsch, lonv, E, lat_fine_odd, lat_coarse_odd,
     (hop_nn, hop_diag, sit)。批量工作区随 K 近似线性增长，显存紧张时可
     显式传入更小的 ``batch_size``。
     """
+    _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd
     Nc = Xc * Yc * Zc * Tc

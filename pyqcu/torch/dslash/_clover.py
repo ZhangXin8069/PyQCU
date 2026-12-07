@@ -330,7 +330,10 @@ def inverse(clover_term: torch.Tensor, verbose: bool = False) -> torch.Tensor:
         print(
             f"PYQCU::DSLASH::CLOVER:\n _clover_term.shape:{_clover_term.shape}")
     # Batched inversion: move site dim to batch, invert all 12x12 matrices at once
-    _clover_term = torch.linalg.inv(
+    # ``_torch.linalg_inv`` routes a complex NPU inverse through CPU; a bare
+    # ``torch.linalg.inv`` fails on NPU, which is the whole reason the CANN
+    # wrapper exists.
+    _clover_term = _torch.linalg_inv(
         _clover_term.permute(2, 0, 1)
     ).permute(1, 2, 0)
     # The two permutes above leave a non-contiguous view, and reshape can

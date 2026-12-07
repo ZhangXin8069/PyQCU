@@ -68,6 +68,21 @@ class hopping:
         self.U = U
         self.grid_size = tools.give_grid_size()
         self.grid_index = tools.give_grid_index()
+        if self.support_parity and self.comm.Get_size() > 1 and self.U is not None:
+            # The checkerboard is defined on global coordinates, while
+            # ``oooxyzt2poooxyzt``/``give_eo_mask`` use local coordinates.  A
+            # decomposed axis with an odd local extent flips the parity at the
+            # rank boundary, so the one-slab Sendrecv would mix the neighbour's
+            # complementary global parity into the local ghost (silent wrong
+            # Schur operator).  An odd *global* extent on a single rank is
+            # still fine and stays allowed.
+            local_extents = tuple(int(value) for value in self.U.shape[-4:])
+            for axis, count in enumerate(self.grid_size):
+                if count > 1 and local_extents[axis] % 2:
+                    raise ValueError(
+                        "domain-decomposed parity requires an even local "
+                        f"extent on every split axis: axis {axis} has "
+                        f"{local_extents[axis]} sites for a {count}-way split")
         if self.U is not None:
             for ward in range(4):  # xyzt
                 if self.grid_size[ward] != 1:
@@ -321,6 +336,8 @@ class operator:
                                t_boundary=t_boundary)
         self.boundary_phase = self.hopping.boundary_phase
         self.sitting = sitting(clover_term=clover_term,
+                               clover_ee_inv=clover_ee_inv,
+                               clover_oo_inv=clover_oo_inv,
                                support_parity=support_parity,
                                parity_only=parity_only)
         self.parity_only = self.hopping.parity_only
@@ -404,6 +421,13 @@ class operator:
                 _dest_c = tools.restrict(
                     local_ortho_null_vecs=local_ortho_null_vecs, fine_vec=_dest_f)
                 self.sitting.M[:, e] += _dest_c.clone()
+            # The coarse sitting block was just materialized into
+            # ``self.sitting.M``.  ``sitting.matvec`` short-circuits to the
+            # identity when ``has_clover`` is false, which is exactly the state
+            # of a Galerkin operator built with clover_term=None - so without
+            # this flag the entire on-site P^H D_sit P contribution (and the
+            # same-sublattice hopping probe) is silently dropped.
+            self.sitting.has_clover = True
 
     def matvec(self, src: torch.Tensor) -> torch.Tensor:
         """Apply ``D = D_hop + D_sit`` without changing the input layout."""

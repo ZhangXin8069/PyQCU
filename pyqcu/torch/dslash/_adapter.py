@@ -74,7 +74,14 @@ class TorchLinearOperator:
                 12, dtype=gauge.dtype, device=gauge.device).reshape(
                     12, 12, 1, 1, 1, 1).expand(
                         12, 12, *self._shape).clone()
-        return _torch.einsum("iixyzt->ixyzt", self.operator.sitting.M)
+        # ``diagonal`` is a block matrix [12,12,X,Y,Z,T] (the strict smoother
+        # inverts it and applies it to a block); the Wilson branch above
+        # already returns that shape.  A bare [12,X,Y,Z,T] vector here would be
+        # silently misused by the same consumer.
+        diagonal = _torch.einsum("iixyzt->ixyzt", self.operator.sitting.M)
+        identity = _torch.eye(
+            12, dtype=diagonal.dtype, device=diagonal.device)
+        return identity.reshape(12, 12, 1, 1, 1, 1) * diagonal[None, ...]
 
     def apply_normal(self, x: Any, *, parity: Optional[int] = None) -> Any:
         return self.apply_adjoint(self.apply(x, parity=parity), parity=parity)

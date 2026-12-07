@@ -103,7 +103,10 @@ class HierarchicalTensor:
         self.vram: Optional[torch.Tensor] = tensor
         self.ram: Optional[torch.Tensor] = None
         self.on_disk = False
-        self.lock = threading.Lock()
+        # Reentrant: offload_to_ram holds the lock and falls back to
+        # offload_to_disk, which acquires it again.  A plain Lock deadlocks the
+        # RAM-overflow path (and the exception fallback) forever.
+        self.lock = threading.RLock()
         self.last_access = time.time()
 
     def offload_to_ram(self) -> bool:
