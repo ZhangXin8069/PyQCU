@@ -1,0 +1,36 @@
+# v20261207124100 — pyqcu 0.1.24 发布记录（阶段归档）
+
+## 1. 本阶段提交清单（base 63e45890 → 0.1.24）
+
+- `e9bdc817 feat(cuda): boundary phases, legacy-MG rework, staged Laplacian inputs`
+- `9985b647 feat(kupl): canonical-layout MG updates and gauge-layout fixes`
+- `42c8f86b feat(testing): unified FGMRES/MG drivers, fast cache writes, QUDA twist fix`
+- `8d20ec46 feat(laplacian): domain-decomposed eigen solver; test(mrhs): matrix and parity`
+- `0352b2b0 docs: stage reports, skills and agent guidance`
+- 本提交：版本 0.1.23 → 0.1.24（`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 断言、`docs/{en,zh}/overview.md`
+  散文），并新增本发布记录。
+
+## 2. 阶段结论（完整证据见 logs/v20261207.txt §8）
+
+- MG：默认 FGMRES+MR；生产最优 levels=1 post20（L24 2 次/0.199 s，
+  L32 2 次/0.397 s；QUDA MG 4 次/0.257/0.548 s）。层次不加速：粗校正
+  0.5–2%/cycle，post24 决定性对照证明粗层净值 <2 步平滑。已修粗解热启动
+  bug。构建 stencil 17.6×、写盘 6×、L24 setup 260→26.5 s，资产逐位一致。
+- 四方向相位：QUDA 侧空间 twist 只翻转 μ=d 的边界 link；t/x/y/z 解对照
+  1.2–1.6e-6 全 PASS。
+- Laplacian eigenvector：1 rank 三端 + 2 rank Torch(replicated)/KUPL/CUDA
+  全 PASS（残差 ≤2e-12 / 5.7e-15）；CUDA 多 rank VMFault 以 staging 修复。
+- MRHS：三端能力矩阵、Torch B×dtype×rank（1/2 rank）、奇偶 Schur/MATPC
+  路径、原生 fail-closed 契约全部验证。
+- 正式 tier-0：除 QUDA（本节点 in-process 初始化卡住）与既有
+  `kupl/abi/symbols` 计数失败外全部 PASS。
+
+## 3. 构建与上传（发布时填充）
+
+- [ ] `python -m build --sdist`
+- [ ] sdist 成员核对（排除 pyqcu/testing、data、构建树）
+- [ ] `twine upload`（token 来自 `PYPI_ZHANGXIN8069_API_KEY`）
+- [ ] PyPI JSON 回读（版本、packagetype=sdist、sha256）
+- [ ] 双远端推送与三端同 hash 核验
+- [ ] 标签 stab65（follow stab64）双远端回读
