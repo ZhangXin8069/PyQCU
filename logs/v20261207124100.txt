@@ -26,11 +26,22 @@
 - 正式 tier-0：除 QUDA（本节点 in-process 初始化卡住）与既有
   `kupl/abi/symbols` 计数失败外全部 PASS。
 
-## 3. 构建与上传（发布时填充）
+## 3. 构建与上传（2026-12-07 12:42–12:47 CST 实测）
 
-- [ ] `python -m build --sdist`
-- [ ] sdist 成员核对（排除 pyqcu/testing、data、构建树）
-- [ ] `twine upload`（token 来自 `PYPI_ZHANGXIN8069_API_KEY`）
-- [ ] PyPI JSON 回读（版本、packagetype=sdist、sha256）
-- [ ] 双远端推送与三端同 hash 核验
+- sdist：`dist/pyqcu-0.1.24.tar.gz`，1,237,354 B，
+  sha256 `1b0036dcd80f04cb7107191ce22be7d3eada9f2842912d50098167fd8e1bacb1`
+- 成员核对：无 `pyqcu/testing`、无 `data/`/`build/`、无 `.so/.o/.dylib`；
+  `pyqcu.test` 24 模块随包；新模块 `_laplacian_eigen_mpi` 在包内。
+- `release_check --check-version-free`：0.1.24 上架前为 free。
+- `release_check --offline`（worktree 在 PYTHONPATH）：version/sdist/twine/
+  bilingual/sphinx 全 PASS；发布前的 `docs examples` 14 项因 0.1.24 尚未
+  上架而失败（预期，上传后复验）。
+- `twine upload` 成功：https://pypi.org/project/pyqcu/0.1.24/
+- PyPI JSON 回读：version=0.1.24，唯一文件 `pyqcu-0.1.24.tar.gz`，
+  packagetype=sdist，size=1,237,354，sha256 与本地逐位一致。
+
+## 4. 远端与标签
+
+- [ ] 双远端推送（GitLab → Gitee）与三端同 hash 核验
+- [ ] RTD 英文/中文站点版本核对
 - [ ] 标签 stab65（follow stab64）双远端回读
