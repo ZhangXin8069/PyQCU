@@ -87,6 +87,17 @@ class LegacyMultigrid:
             else None)
         if expected_real_dtype is None:
             raise TypeError("KUPL LegacyMultigrid gauge must be complex64/complex128")
+        # params[_DATA_TYPE_] selects the C++ template and how argv is cast;
+        # a mismatch against the gauge dtype reinterprets the buffers (OOB read
+        # for a c128 request over a c64 argv) instead of raising.
+        data_type = int(self.params[define._DATA_TYPE_])
+        expected_data_type = (define._LAT_C64_
+                              if self.data_dtype == _torch.torch.complex64
+                              else define._LAT_C128_)
+        if data_type != expected_data_type:
+            raise ValueError(
+                f"params[_DATA_TYPE_]={data_type} does not match gauge dtype "
+                f"{self.data_dtype} (expected {expected_data_type})")
         self.argv = _cpu_tensor(
             argv, "argv", dtype=expected_real_dtype, numel=define._ARGV_SIZE_)
         self.clover_even = _cpu_tensor(
@@ -98,6 +109,22 @@ class LegacyMultigrid:
         self.clover_odd_inv = _cpu_tensor(
             clover_odd_inv, "clover_odd_inv", dtype=self.data_dtype)
         self.output = output
+        # The C++ validates the outer-mode word and a rejection aborts the
+        # process (guarded() -> MPI_Abort), so refuse unsupported words here
+        # with a Python error instead.  In particular CUDA packs the
+        # post-smoothing count into bits 16..23, which KUPL does not implement;
+        # reusing a CUDA-defaulted params table must fail loudly, not silently
+        # change the smoothing.
+        mode = int(self.params[define._MG_USE_OUTER_MODE_])
+        rejected = mode & ~define._MG_KUPL_ACCEPTED_MODE_BITS_
+        if (mode < 0 or rejected or
+                (mode & define._MG_MODE_FGMRES_ and
+                 mode & define._MG_MODE_CA_GCR_)):
+            raise ValueError(
+                f"KUPL LegacyMultigrid rejects outer-mode word 0x{mode:x} "
+                f"(accepted bits 0x{define._MG_KUPL_ACCEPTED_MODE_BITS_:x}, "
+                "FGMRES and CA-GCR are mutually exclusive; CUDA's mu_post "
+                "packing bits 16..23 are not implemented on KUPL)")
         # Caller contract, measured on Kunpeng (jobs 2236451 vs 2236485): the
         # fine operator streams the gauge slab plus four Clover terms, so the
         # same L48 c64 16-rank solve took 196.00 s unbound and 2.06 s with
@@ -132,13 +159,21 @@ class LegacyMultigrid:
         if self._closed:
             raise RuntimeError("KUPL LegacyMultigrid 已关闭")
         if not self._setup_done:
+            # A failed init must only release a LatticeSet this call created.
+            # When the cursor already addresses another live session, the
+            # backend raises "slot is already initialized"; calling end here
+            # would erase that foreign set.
+            index = int(self.params[define._SET_INDEX_])
+            before = int(self.set_ptrs[index])
             try:
                 qcu.applyInitQcu(self.set_ptrs, self.params, self.argv)
             except BaseException:
-                try:
-                    qcu.applyEndQcu(self.set_ptrs, self.params)
-                except BaseException:
-                    pass
+                after = int(self.set_ptrs[index])
+                if after != 0 and after != before:
+                    try:
+                        qcu.applyEndQcu(self.set_ptrs, self.params)
+                    except BaseException:
+                        pass
                 raise
             self._setup_done = True
         return self

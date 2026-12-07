@@ -45,6 +45,17 @@ class StrictMultigrid:
             else None)
         if expected_real_dtype is None:
             raise TypeError("KUPL StrictMultigrid gauge must be complex64/complex128")
+        # params[_DATA_TYPE_] selects the C++ template and how argv is cast;
+        # a mismatch against the gauge dtype reinterprets the buffers instead
+        # of raising (see the same check in LegacyMultigrid).
+        data_type = int(self.params[define._DATA_TYPE_])
+        expected_data_type = (define._LAT_C64_
+                              if self.data_dtype == _torch.torch.complex64
+                              else define._LAT_C128_)
+        if data_type != expected_data_type:
+            raise ValueError(
+                f"params[_DATA_TYPE_]={data_type} does not match gauge dtype "
+                f"{self.data_dtype} (expected {expected_data_type})")
         self.argv = _cpu_tensor(
             argv, "argv", dtype=expected_real_dtype, numel=define._ARGV_SIZE_)
         self.clover_even = _cpu_tensor(
@@ -105,6 +116,14 @@ class StrictMultigrid:
         if self._setup_done:
             return self
         qcu.applyInitQcu(self.set_ptrs, self.params, self.argv)
+        # The strict-hierarchy slot is shared by every session that uses this
+        # set_ptrs table.  If it was already occupied, a failed init means
+        # "another hierarchy is live", and calling strict END here would delete
+        # that foreign hierarchy (it validates magic/type, not ownership).
+        # Only tear down a hierarchy this call created; always release the
+        # ordinary LatticeSet that applyInitQcu just allocated.
+        hierarchy_was_present = int(
+            self.set_ptrs[define._SET_PTRS_STRICT_HIERARCHY_]) != 0
         try:
             status = qcu.applyMultigridStrictInitQcu(
                 self.set_ptrs, self.params, self.start_level,
@@ -113,7 +132,9 @@ class StrictMultigrid:
                 raise RuntimeError(f"KUPL strict hierarchy init 失败: {status}")
         except BaseException as setup_error:
             try:
-                _release_failed_setup(self.set_ptrs, self.params)
+                if not hierarchy_was_present:
+                    qcu.applyMultigridStrictEndQcu(self.set_ptrs, self.params)
+                qcu.applyEndQcu(self.set_ptrs, self.params)
             except BaseException as cleanup_error:
                 raise setup_error from cleanup_error
             raise
@@ -188,13 +209,6 @@ class StrictMultigrid:
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         self.close()
-
-
-def _release_failed_setup(set_ptrs: Any, params: Any) -> None:
-    try:
-        qcu.applyMultigridStrictEndQcu(set_ptrs, params)
-    finally:
-        qcu.applyEndQcu(set_ptrs, params)
 
 
 def _cpu_tensor(

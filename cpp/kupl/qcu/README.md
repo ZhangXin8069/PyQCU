@@ -15,7 +15,7 @@ include/kupl/       public ABI, geometry, CPU runtime, and operator declarations
 src/apply_*.cpp     thin C ABI adapters, one file per CUDA-compatible entry family
 src/lattice_*.cpp   geometry, halo, Wilson/Clover, solver, Laplacian, Gauss, MG
 src/backend.cpp     LatticeSet facade, validation, and scratch ownership
-qcu.map             ELF export allow-list for the 40 QCU C symbols
+qcu.map             ELF export allow-list for the 41 QCU C symbols
 ```
 
 `src/backend.cpp` no longer contains the numerical implementation. Internal
@@ -130,7 +130,7 @@ for the complex phase structure used by the Clover matrix.
 
 ## Implemented operations
 
-The header exports all 40 CUDA QCU ABI entry names, and all 40 now have real
+The header exports all 41 CUDA QCU ABI entry names, and all 41 now have real
 CPU implementations.
 
 - `applyInitQcu`, `applyEndQcu`
@@ -195,13 +195,13 @@ ctest --test-dir build-lto --output-on-failure
 Use `-DKUPL_ENABLE_NATIVE=OFF` for a binary intended to run across different ARM64
 or x86 hosts.
 
-The 34 C++/Python differential tests check c64/c128, one/two/four MPI ranks,
+The C++/Python differential suite checks c64/c128, one/two/four MPI ranks,
 Wilson/Clover hopping, Clover construction/inversion, Wilson and Clover Schur
 operators, Wilson BiStabCG/CG true residuals, Clover prepare/reconstruct,
 Gaussian SU(3) generation, multigrid transfer/coarse stencil MPI halos,
 strict primitives/V-cycle/FGMRES, recursive legacy Clover-MG and verify,
 slot-isolated lifecycles, non-contiguous binding rejection, the 3D Laplacian,
-the exact 40-symbol dynamic ABI surface, synthetic dual-NUMA rank binding,
+the at-least-40-symbol dynamic ABI surface (41 since stout smearing), synthetic dual-NUMA rank binding,
 strict Kunpeng profile/rank-consistency rejection, runtime initialization RSS
 timing with post-binding input allocation, and explicit
 non-convergence/fail-closed behavior.
