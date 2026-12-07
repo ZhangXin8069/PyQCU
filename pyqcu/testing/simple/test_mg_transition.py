@@ -49,6 +49,8 @@ def test_transition_2_geometry_matches_the_canonical_shape_helper() -> None:
     assert geometry["shapes"] == helper
     assert geometry["shapes"] == {
         "lonv": (12, 12, 4, 2, 4, 2, 4, 2, 4, 2),
+        # Optional Petrov-Galerkin left basis: same blocked shape as lonv.
+        "lonv_l": (12, 12, 4, 2, 4, 2, 4, 2, 4, 2),
         "hnn": (2, 4, 12, 12, 4, 4, 4, 4),
         "hdg": (2, 2, 6, 12, 12, 4, 4, 4, 4),
         "sit": (12, 12, 4, 4, 4, 4),
@@ -58,6 +60,8 @@ def test_transition_2_geometry_matches_the_canonical_shape_helper() -> None:
     # why one cache root per transition is enough to describe the whole chain.
     assert legacy_mg_cache_shapes((16, 16, 16, 32), (2, 2, 2, 2), (12, 12)) == {
         "lonv": (12, 12, 8, 2, 8, 2, 8, 2, 8, 2),
+        # Optional Petrov left basis, same blocked shape as lonv.
+        "lonv_l": (12, 12, 8, 2, 8, 2, 8, 2, 8, 2),
         "hnn": (2, 4, 12, 12, 8, 8, 8, 8),
         "hdg": (2, 2, 6, 12, 12, 8, 8, 8, 8),
         "sit": (12, 12, 8, 8, 8, 8),

@@ -396,6 +396,8 @@ plan=1、[0,30) 生命周期）、`pyqcu-kupl`（CA-GCR/mu_post 预校验、失�
 - 验证：合成 4^3×8 / 2⁴ 粗格的 5 资产 monolithic 写入、全量/slab 读取、
   1-rank ranked 写入+manifest+validate 全 PASS；
   `test_coarse_cache.py` + `test_legacy_mg_ranked_cache.py` 13 passed；
+  `test_mg_transition.py` 的两处期望补上新增的可选 `lonv_l` 形状（5 passed）；
+
   `pyqcu.test --check` 20/20；全包 `compileall` 通过。
 - 代理确认 clean 的区域：`_budget.py` 单位一致、`_bench_plots.py` 惰性
   matplotlib、`api/models|config|native|operator|protocols` 的校验与
