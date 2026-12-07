@@ -899,6 +899,12 @@ def solver_selects(kind: str, tag: str, solver: Any) -> bool:
     patterns = SOLVER_TAG_FILTERS[choice]
     if not patterns or not _is_solve_like(kind, tag):
         return True
+    if "/native/" in tag:
+        # A native solve/MG row is solver-agnostic by construction: the
+        # requested --solver is forwarded to the runner and recorded in the
+        # row.  Filtering it out made ``--solver bicgstab --native solve``
+        # silently drop the native row entirely.
+        return True
     return _tag_matches_patterns(tag, patterns)
 
 

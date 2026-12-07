@@ -338,7 +338,6 @@
 
 - `--mode merge --ledger-export` 无法重建 prepare/prewarm 的 input 行
   （merge 文档不带 `inputs`/`steps`）。
-- `--solver` 过滤不会保留 `kupl/native/solve` 行（标签不含 solver 段）。
 
 已在本轮补齐：`validate_rows` 改用 `policy.OBSERVATION_ALIASES`
 （`rel_res`/`true_residual` 等不再被误判为缺观测）；重复 `run_id` 在
@@ -349,4 +348,6 @@ io/cache/native/driver/quda_qcu/ledger_*（新清单实测 20/20 PASS）；
 临时目录计数不变、`--solutions/<run_id>.h5` 存在；`native.case(...)` 现在
 把 mass/kappa/csw/atol/max_iter/mg_nu_*/lattice_grid/device/threads/shm/
 source/gauge/... 附着到 Case 上（文档示例 `case("mg", mass=-0.277,
-csw=1.0)` 不再被静默丢弃）。
+csw=1.0)` 不再被静默丢弃）；`solver_selects` 保留 `<backend>/native/*`
+行（solver 是转发给 runner 的运行参数），`--solver bicgstab --native
+solve` 实测 5/5 PASS 且 native 行带 max_iter=50。
