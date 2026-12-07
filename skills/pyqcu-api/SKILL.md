@@ -34,7 +34,10 @@ description: 当任务涉及 pyqcu.api、后端无关配置/结果/能力/资产
 - `SolverControl`、`BiCGStabControl`、`FGMRESControl`、`CGControl`、`MRHSControl`。
 - `BackendCapabilities.block_krylov`（批量/块 Krylov 能力位，未声明时 `require` fail-closed）。
 - `CoarsenConfig`、`MRConfig`、`CycleConfig`、Legacy/Strict MG 组合配置。
-- `SolveResult`、`SolveStatus`、`ResidualScope`。
+- `SolveResult`、`SolveStatus`、`ResidualScope`。原生整次 solve 的 ABI 无
+  收敛标志：迭代数达到 `max_iter` 时返回 `MAX_ITERATIONS`/`converged=False`，
+  diagnostics 同时记录 `requested_residual_scope` 与
+  `delivered_residual_scope`（原生只交付 SCHUR/NORMAL，2026-12-07）。
 - `BackendCapabilities.require()` 的 fail-closed 能力检查。
 - `AssetManifest` 的规范化 JSON SHA256 identity。
 - runtime-checkable Operator/Krylov/MG/backend Protocol。
