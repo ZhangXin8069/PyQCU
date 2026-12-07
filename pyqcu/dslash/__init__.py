@@ -18,9 +18,6 @@ from pyqcu.torch.dslash import make_clover as make_clover
 from pyqcu.torch.dslash import operator as operator
 from pyqcu.torch.dslash import sitting as sitting
 
-from argparse import Namespace
-
-Namespace.__module__ = "pyqcu.dslash"
 
 __all__ = [
     "give_clover",

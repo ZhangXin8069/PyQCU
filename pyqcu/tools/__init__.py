@@ -135,10 +135,6 @@ def __getattr__(name):
     return value
 
 
-from argparse import Namespace
-
-Namespace.__module__ = "pyqcu.tools"
-
 __all__ = [
     "BENCH_GRID",
     "BENCH_INK",

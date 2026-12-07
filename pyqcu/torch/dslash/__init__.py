@@ -16,5 +16,3 @@ from ._operator import hopping as hopping
 from ._operator import sitting as sitting
 from ._operator import operator as operator
 from ._adapter import TorchLinearOperator as TorchLinearOperator
-from argparse import Namespace
-Namespace.__module__ = "pyqcu.torch.dslash"

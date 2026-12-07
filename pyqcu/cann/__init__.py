@@ -1,6 +1,4 @@
 import torch
-from argparse import Namespace
-Namespace.__module__ = "pyqcu.cann"
 Tensor = torch.Tensor
 device = torch.device
 dtype = torch.dtype

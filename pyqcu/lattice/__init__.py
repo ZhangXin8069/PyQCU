@@ -4,9 +4,7 @@ import mpi4py.MPI as MPI
 import pyqcu.cann as _torch
 # Note: torch is imported for det() which doesn't have an NPU equivalent.
 import torch
-from argparse import Namespace
 from math import sqrt
-Namespace.__module__ = "pyqcu.lattice"
 # Ward indices use negative indexing by convention: the spatial/temporal dimensions
 # are always the last four axes of any tensor in this library (layout "...xyzt").
 # Using negative indices (e.g., -4 for x, -3 for y, -2 for z, -1 for t) makes

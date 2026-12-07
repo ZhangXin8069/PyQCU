@@ -26,9 +26,6 @@ from .multigrid.strict_multigrid import (
     StrictTransfer as StrictTransfer,
 )
 
-from argparse import Namespace
-
-Namespace.__module__ = "pyqcu.torch.solver"
 
 _MULTI_GPU_CACHE = {}
 

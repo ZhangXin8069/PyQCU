@@ -11,7 +11,6 @@ except ModuleNotFoundError:  # pragma: no cover - depends on the environment
     pytest = None
 
 import torch
-from argparse import Namespace
 from pyqcu import lattice, tools
 from pyqcu.torch import dslash, smear, solver
 import pyqcu.cann as _torch
@@ -41,7 +40,6 @@ except (ModuleNotFoundError, RuntimeError):  # pragma: no cover - environment
     MPI = _SerialMPI()
 from typing import Optional, List
 from pyqcu._tilelang import import_tilelang
-Namespace.__module__ = "pyqcu.testing"
 
 tilelang = import_tilelang()
 

@@ -34,5 +34,3 @@ def __getattr__(name):
             _LAZY_EXPORTS[name] = LegacyMultigrid
         return _LAZY_EXPORTS[name]
     raise AttributeError(f"module 'pyqcu.cuda' has no attribute {name!r}")
-from argparse import Namespace
-Namespace.__module__ = "pyqcu.cuda"

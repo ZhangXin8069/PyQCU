@@ -42,10 +42,6 @@ from .multigrid import Multigrid as Multigrid
 from .multigrid import MultigridCache as MultigridCache
 from .multigrid import StrictMultigridCache as StrictMultigridCache
 
-from argparse import Namespace
-
-Namespace.__module__ = "pyqcu.solver"
-
 _MULTI_GPU_CACHE = {}
 
 
