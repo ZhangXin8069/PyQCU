@@ -87,7 +87,9 @@ def dump_env_h5(path: Optional[str] = None,
     g = git_snapshot()
     env = {"branch": g["branch"], "head": g["head"],
            "gpu": gpu_snapshot(),
-           "torch": torch.__version__ if torch.cuda.is_available() else "cpu",
+           # Always the torch version: "cpu" here made a CPU/NPU snapshot
+           # unable to establish the software identity it exists to record.
+           "torch": torch.__version__,
            "cuda_devices": torch.cuda.device_count(),
            "host": socket.gethostname(),
            "cmdline": " ".join(sys.argv) if cmdline is None else cmdline}

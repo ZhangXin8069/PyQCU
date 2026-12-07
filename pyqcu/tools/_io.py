@@ -15,7 +15,9 @@ def gridoooxyzt2hdf5oooxyzt(
 ):
     """
     Write local PyTorch tensor blocks to a global HDF5 file using MPI parallel I/O.
-    input_tensor: [..., local_t, local_z, local_y, local_x]
+    input_tensor: [..., local_x, local_y, local_z, local_t]
+    (the last four axes are sliced as (x, y, z, t) into the dataset of
+    shape (lat_x, lat_y, lat_z, lat_t); no transpose is performed)
     comm: MPI communicator from mpi4py.MPI
     """
     comm = MPI.COMM_WORLD

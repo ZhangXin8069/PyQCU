@@ -245,8 +245,10 @@ def slice_dim_none_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = 
         slices[ward-4+(ward < ward_none) if ward >=
                0 else ward+(ward < ward_none)] = slice(start, stop, step)
     else:
+        # ``point`` is an integer index, not a stop offset: slice(point)
+        # would return [..., :point] instead of the requested plane.
         slices[ward-4+(ward < ward_none) if ward >=
-               0 else ward+(ward < ward_none)] = slice(point)
+               0 else ward+(ward < ward_none)] = point
     return tuple(slices)
 
 
