@@ -937,3 +937,9 @@ facade 的完整算符残差与独立重算（`matvec_batch(result.x) - b` 的�
   `9788bc9d`、`96560500`、`e0087832`、`3a44afec`）与两份日志/发布记录
   提交已推送 GitLab/Gitee/GitHub，三端 main 同一 hash；0.1.24 发布内容
   未变（新修复留待下一版本）。
+- 复查收尾（2026-12-07 16:0x）：第 1–6 轮修复、merge 台账重建、2 层 MG
+  warm-start 回归与异常通道审计均已推送，三端 main 为 `e61a6e2f`。
+- P1 剩余性能项受当前资源纪律限制，未在本集群执行：KUPL L24 qcu-mg 需要
+  鲲鹏多核（本集群作业上限 4 tasks × 2 cpus），4-rank L24 QUDA/QCU 需要
+  每作业 >1 DCU（当前 per-job max 1 DCU）。继续这些项需调整资源预算或在
+  LX2（`pyqcu-env-nsls`）提交；0.1.25 发布需用户显式确认。
