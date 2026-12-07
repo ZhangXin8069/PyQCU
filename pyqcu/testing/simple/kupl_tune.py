@@ -31,6 +31,7 @@ import torch
 from pyqcu.kupl import define as kupl_define
 from pyqcu.kupl import qcu
 from pyqcu.testing.simple import kupl_mrhs
+from pyqcu.testing.simple._layouts import qcu_fermion_to_kupl
 from pyqcu.testing.simple.kupl_bistabcg import (
     load_source,
     relative_full_residual,
@@ -86,7 +87,8 @@ def main(argv=None):
         coarse_tol_factor=args.coarse_tol_factor)
     solver, assets, gauge, params, kappa = kupl_mrhs.build_context(
         gauge_qdp, kupl_args, dtype)
-    source = load_source(None, lat, args.seed + 11, dtype)
+    source = qcu_fermion_to_kupl(
+        load_source(None, lat, args.seed + 11, dtype))
 
     solutions: dict[int, np.ndarray] = {}
 
