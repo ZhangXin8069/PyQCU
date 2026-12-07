@@ -431,7 +431,7 @@ def run_primitive_test(library: ctypes.CDLL, dtype: np.dtype,
     compact_scratch = np.empty(compact_size, dtype=dtype)
 
     params, argv = params_for(local_dims, (comm.size, 1, 1, 1), dtype)
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     errors = []
     try:
@@ -557,7 +557,7 @@ def run_fine_matpc_test(library: ctypes.CDLL, dtype: np.dtype,
     params, argv = params_for(
         local_dims, (comm.size, 1, 1, 1), dtype)
     kappa = 1.0 / (2.0 * float(argv[0]) + 8.0)
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     errors = []
     try:
@@ -624,7 +624,7 @@ def run_vcycle_test(library: ctypes.CDLL, dtype: np.dtype,
         num_levels=2)
     argv[3] = (1.0e-6 if dtype == np.dtype(np.complex64)
                else 1.0e-12)
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     set_ptrs[60 + 2] = pointer(local_links)
     set_ptrs[60 + 3] = pointer(local_onsite)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
@@ -783,7 +783,7 @@ def run_transfer_test(library: ctypes.CDLL, dtype: np.dtype,
         1j * rng.normal(size=E * int(np.prod(coarse_dims)))
     ).astype(dtype)
     params, argv = params_for(fine_dims, (comm.size, 1, 1, 1), dtype)
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     errors = []
     try:
@@ -884,7 +884,7 @@ def run_fgmres_test(library: ctypes.CDLL, dtype: np.dtype) -> tuple[int, float]:
     argv[0] = 1.0e6
     argv[1] = 1.0e-6
     argv[3] = 1.0e-6
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     set_ptrs[60] = pointer(fine_null)
     set_ptrs[62] = pointer(coarse_links)
     set_ptrs[63] = pointer(coarse_onsite)

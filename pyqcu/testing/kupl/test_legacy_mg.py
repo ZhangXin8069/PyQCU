@@ -76,7 +76,8 @@ def make_identity_state(
     argv[0] = 1.0e12
     argv[1] = 1.0e-6 if dtype == np.dtype(np.complex64) else 1.0e-11
     argv[3] = argv[1]
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    # 101 slots: make_geometry() reads slot 100 (boundary phase) on init.
+    set_ptrs = np.zeros(101, dtype=np.int64)
     coarse_assets: tuple[np.ndarray, ...] = ()
     if num_levels > 1:
         assert coarse_dims is not None

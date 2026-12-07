@@ -57,7 +57,7 @@ def make_state():
     argv[1] = 1.0e-7
     argv[2] = 0.1
     argv[7] = 0.0
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     return params, argv, set_ptrs, half_sites
 
 

@@ -91,7 +91,7 @@ def run_precision(
     params[15] = 0
     params[16] = 2
     params[51] = 0
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     clover_shape = (4, 3, 4, 3, x_extent, y_extent, z_extent, half_time)
     clover = np.empty(clover_shape, dtype=dtype, order="C")

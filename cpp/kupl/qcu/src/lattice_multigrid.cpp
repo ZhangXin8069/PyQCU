@@ -1804,6 +1804,20 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   std::vector<C> gauge_ext(
       static_cast<std::size_t>(gauge_frame.sites) * gauge_payload);
   {
+    // Four-direction boundary phase: the manual stencil dslash below reads
+    // gauge_ext directly instead of going through source_at_delta(), so the
+    // sign has to live in the gathered links.  Negative the link U_mu at the
+    // global last slice of a phased direction, on the rank that owns that
+    // slice.  The halo exchange that follows copies the negated links to the
+    // neighbouring ghost cells, so the backward hop from the first slice also
+    // sees the sign (it uses U_mu(last)^dagger).
+    bool forward_edge[kDim] = {false, false, false, false};
+    for (int dim = 0; dim < kDim; ++dim) {
+      forward_edge[dim] =
+          geometry_.phase_sign(dim) < 0 &&
+          geometry_.grid[dim] > 0 &&
+          geometry_.coord[dim] == geometry_.grid[dim] - 1;
+    }
     const int64_t chunk = omp_chunk<Real>(half_sites);
 #pragma omp parallel for schedule(static, chunk)
     for (int64_t site = 0; site < half_sites; ++site) {
@@ -1815,13 +1829,30 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       C *destination =
           gauge_ext.data() + gauge_frame.index(x, y, z, t2) * gauge_payload;
       for (int field = 0; field < 2; ++field) {
+        // Full time of this (site, field) entry.  The parity-compressed time
+        // axis interleaves the two full-time parities, so the global last
+        // slice T-1 is exactly one field value at t2 = T/2 - 1.
+        const int parity_offset = ((x + y + z) & 1) ^ field;
+        const bool t_boundary = t2 == geometry_.local[3] / 2 - 1 &&
+                                parity_offset == 1;
+        const int coordinate[kDim] = {x, y, z, t2};
+        bool link_at_boundary[kDim] = {false, false, false, false};
+        for (int direction = 0; direction < kDim; ++direction) {
+          link_at_boundary[direction] =
+              forward_edge[direction] &&
+              (direction == 3
+                   ? t_boundary
+                   : coordinate[direction] == geometry_.local[direction] - 1);
+        }
         for (int row = 0; row < kColor; ++row) {
           for (int column = 0; column < kColor; ++column) {
             for (int direction = 0; direction < kDim; ++direction) {
-              destination[(((field * kColor) + row) * kColor + column) * kDim +
-                          direction] =
+              const C value =
                   gauge_halo_.source[gauge_index(field, row, column,
                                                  direction, x, y, z, t2)];
+              destination[(((field * kColor) + row) * kColor + column) * kDim +
+                          direction] =
+                  link_at_boundary[direction] ? -value : value;
             }
           }
         }

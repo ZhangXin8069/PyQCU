@@ -152,6 +152,44 @@ for _name, _argtypes in _SIGNATURES.items():
     _function.restype = ctypes.c_int if _name in _STATUS_FUNCTIONS else None
 
 
+def _abi_array(value: Any) -> Any:
+    """Return the host array behind a torch tensor or a simple adapter."""
+    return getattr(value, "array", value)
+
+
+def _numel(value: Any) -> int:
+    numel = getattr(value, "numel", None)
+    if callable(numel):
+        return int(numel())
+    return int(getattr(value, "size"))
+
+
+def _require_abi_tables(params: Any, set_ptrs: Any) -> None:
+    """Reject short/wrong-dtype parameter tables before any native call.
+
+    The C ABI reads ``params[int32[58]]``, ``argv`` (length checked at the
+    caller when present) and ``set_ptrs[int64[101]]`` unconditionally.  A
+    short ``set_ptrs`` is an out-of-bounds read of slot 100 (the shared
+    boundary-phase word), and a wrong dtype reinterprets the bytes.  The
+    native side cannot see the Python lengths, so fail here with a clear
+    error instead of corrupting memory.
+    """
+    p = _abi_array(params)
+    if _numel(p) != define._PARAMS_SIZE_:
+        raise ValueError(
+            f"KUPL params must have {define._PARAMS_SIZE_} entries, "
+            f"got {_numel(p)}")
+    if "int32" not in str(getattr(p, "dtype", "")):
+        raise ValueError(f"KUPL params must be int32, got {getattr(p, 'dtype', None)}")
+    s = _abi_array(set_ptrs)
+    if _numel(s) != define._SET_PTRS_SIZE_:
+        raise ValueError(
+            f"KUPL set_ptrs must have {define._SET_PTRS_SIZE_} entries "
+            f"(slot 100 is the boundary-phase word), got {_numel(s)}")
+    if "int64" not in str(getattr(s, "dtype", "")):
+        raise ValueError(f"KUPL set_ptrs must be int64, got {getattr(s, 'dtype', None)}")
+
+
 def _pointer(tensor: Any) -> int:
     """Return a dense tensor's address for a raw ctypes call.
 
@@ -257,6 +295,11 @@ def applyInitQcu(set_ptrs, params, argv) -> None:
     and aborts, because the slots from 30 up belong to the multigrid asset
     protocols.
     """
+    _require_abi_tables(params, set_ptrs)
+    a = _abi_array(argv)
+    if _numel(a) != define._ARGV_SIZE_:
+        raise ValueError(
+            f"KUPL argv must have {define._ARGV_SIZE_} entries, got {_numel(a)}")
     _LIBRARY.applyInitQcu(_pointer(set_ptrs), _pointer(params), _pointer(argv))
 
 
@@ -265,6 +308,7 @@ def applyEndQcu(set_ptrs, params) -> None:
 
     Like :func:`applyInitQcu` this only accepts the ordinary ``[0:30)`` slots.
     """
+    _require_abi_tables(params, set_ptrs)
     _LIBRARY.applyEndQcu(_pointer(set_ptrs), _pointer(params))
 
 
@@ -429,6 +473,13 @@ def applyMultigridBuildNullVectorsQcu(
         raise ValueError("fine null-vector geometry must be block-divisible")
     if nv_iters < 0 or nv_tol <= 0.0:
         raise ValueError("null-vector iteration controls are invalid")
+    _require_abi_tables(params, set_ptrs)
+    data_type = int(_abi_array(params)[define._DATA_TYPE_])
+    expected_dtype = "complex64" if data_type == define.LAT_C64 else "complex128"
+    if expected_dtype not in str(getattr(blocked_out, "dtype", "")):
+        raise ValueError(
+            f"blocked null vectors must be {expected_dtype} to match "
+            f"params[_DATA_TYPE_], got {getattr(blocked_out, 'dtype', None)}")
     return int(_LIBRARY.applyMultigridBuildNullVectorsQcu(
         _pointer(blocked_out), _pointer(gauge), _pointer(clover_even),
         _pointer(clover_odd), _pointer(clover_even_inv),
@@ -457,6 +508,16 @@ def applyMultigridBuildStencilLocalQcu(
         raise ValueError("fine stencil geometry must be block-divisible")
     if window <= 0 or batch_size <= 0:
         raise ValueError("stencil window and batch size must be positive")
+    _require_abi_tables(params, set_ptrs)
+    data_type = int(_abi_array(params)[define._DATA_TYPE_])
+    expected_dtype = "complex64" if data_type == define.LAT_C64 else "complex128"
+    for name, field in (("sitting", sitting), ("hop_nn", hop_nn),
+                        ("hop_diag", hop_diag),
+                        ("null_vectors", null_vectors)):
+        if expected_dtype not in str(getattr(field, "dtype", "")):
+            raise ValueError(
+                f"{name} must be {expected_dtype} to match "
+                f"params[_DATA_TYPE_], got {getattr(field, 'dtype', None)}")
     return int(_LIBRARY.applyMultigridBuildStencilLocalQcu(
         _pointer(sitting), _pointer(hop_nn), _pointer(hop_diag),
         _pointer(null_vectors), _pointer(gauge), _pointer(clover_even),
@@ -664,11 +725,17 @@ def _kupl_gauge_from_qcu(gauge):
     x, y, z, t = (int(value) for value in gauge.shape[3:])
     if t % 2:
         raise ValueError("KUPL stout gauge requires an even time extent")
+    # The index grids must live on the gauge's device: PyQUDA-style sessions
+    # set a CUDA default device, and torch.arange() would then build CUDA
+    # indices while the gauge stays on CPU (observed as "indices should be
+    # either on cpu or on the same device as the indexed tensor (cpu)").
+    device = gauge.device
     xs, ys, zs, t2s = torch.meshgrid(
-        torch.arange(x), torch.arange(y), torch.arange(z),
-        torch.arange(t // 2), indexing="ij")
+        torch.arange(x, device=device), torch.arange(y, device=device),
+        torch.arange(z, device=device),
+        torch.arange(t // 2, device=device), indexing="ij")
     output = torch.empty((2, 3, 3, 4, x, y, z, t // 2),
-                         dtype=gauge.dtype, device=gauge.device)
+                         dtype=gauge.dtype, device=device)
     for parity in range(2):
         times = 2 * t2s + (((xs + ys + zs) & 1) ^ parity)
         output[parity] = gauge[:, :, :, xs, ys, zs, times]
@@ -682,11 +749,13 @@ def _qcu_gauge_from_kupl(gauge):
         raise ValueError(
             "KUPL stout gauge must be [2,3,3,4,x,y,z,t/2]")
     _, _, _, _, x, y, z, ht = (int(value) for value in gauge.shape)
+    device = gauge.device
     xs, ys, zs, t2s = torch.meshgrid(
-        torch.arange(x), torch.arange(y), torch.arange(z),
-        torch.arange(ht), indexing="ij")
+        torch.arange(x, device=device), torch.arange(y, device=device),
+        torch.arange(z, device=device),
+        torch.arange(ht, device=device), indexing="ij")
     output = torch.empty((3, 3, 4, x, y, z, 2 * ht),
-                         dtype=gauge.dtype, device=gauge.device)
+                         dtype=gauge.dtype, device=device)
     for parity in range(2):
         times = 2 * t2s + (((xs + ys + zs) & 1) ^ parity)
         output[:, :, :, xs, ys, zs, times] = gauge[parity]

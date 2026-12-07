@@ -156,7 +156,7 @@ def run_gaussian_test(library: ctypes.CDLL, dtype: np.dtype,
     argv[1] = 1.0e-7
     argv[2] = 0.12
     argv[7] = 0.8
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     gauge = np.empty((2, 3, 3, 4, *local[:3], local[3] // 2), dtype=dtype)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     try:
@@ -236,7 +236,7 @@ def run_transfer_test(library: ctypes.CDLL) -> tuple[float, float]:
     params[20:24] = coarse_dims
     argv = np.zeros(8, dtype=np.float32)
     argv[0], argv[1], argv[2], argv[7] = 0.17, 1.0e-7, 0.1, 0.8
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     try:
         library.applyMultigridRestrictQcu(
@@ -320,7 +320,7 @@ def run_coarse_dslash_test(library: ctypes.CDLL) -> tuple[float, float]:
     params[20:24] = local_dims
     argv = np.zeros(8, dtype=np.float32)
     argv[0], argv[1], argv[2], argv[7] = 0.17, 1.0e-7, 0.1, 0.8
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     try:
         library.applyMultigridCoarseDslashQcu(
@@ -491,7 +491,7 @@ def run_short_time_stencil_test(library: ctypes.CDLL) -> float:
     params[52] = 118
     argv = np.zeros(8, dtype=np.float32)
     argv[0], argv[1], argv[2], argv[7] = 0.17, 1.0e-7, 0.1, 0.8
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     try:
@@ -604,7 +604,7 @@ def run_null_vector_test(
     params[52] = 117
     argv = np.zeros(8, dtype=np.float32)
     argv[0], argv[1], argv[2], argv[7] = 0.17, 1.0e-7, 0.1, 0.8
-    set_ptrs = np.zeros(100, dtype=np.int64)
+    set_ptrs = np.zeros(101, dtype=np.int64)
 
     library.applyInitQcu(pointer(set_ptrs), pointer(params), pointer(argv))
     try:
