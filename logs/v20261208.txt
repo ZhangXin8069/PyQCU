@@ -1420,6 +1420,9 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
   4 cpus / Elapsed 19 s；MPI teardown 的 139 是已知环境现象，以 runner
   打印的 PASS 为准）。**4 rank（2×2×1×1）同样 PASS**：相对误差
   **1.56e-07**、25 次迭代、wall 5.46 s（作业 75282262）。
+  **新库 `99fdebf9` 复跑（作业 75285054）**：2 rank **1.55e-07**/25 次/
+  7.57 s、4 rank **1.56e-07**/25 次/5.50 s，均 PASS（rc 139 仅为已知
+  MPI teardown 现象）。
   `kupl/solver/mrhs-shared` 4 rank 为 **SKIP**：该 runner 的参考解是
   全格 Torch 求解，代码显式 `_require_single_rank()`；要实现多 rank 需先
   补分布式参考（G8/G27），不是本轮回归失败。
