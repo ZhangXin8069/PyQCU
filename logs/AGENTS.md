@@ -1882,3 +1882,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 十轮复查：快速门 31/31 PASS、四端 G41 最大解差 8.235e-8、Sphinx -W 双语通过、form/大文件闸门通过；披露 CUDA 迭代 +19.7%、G25 正式 2 rank 在 applyInitQcu 挂起、L48 未重跑
 - 验证: quick 75321032（427.9 s）、G41 cross-4end.json、sphinx-en/zh、form-audit、large-files
 - 批次状态: in-progress
+## release-0.1.27-20261209 - general - 2026-12-09 07:14:14 +0800
+- 主任务: PyQCU 0.1.27 发布准备：版本、sdist、离线发布门、标签与推送
+- 日志文件: logs/v20261209071414.txt
+- 文件大小: 3837 bytes
+- 触发原因: 阶段成果
+- 关键内容: 版本 0.1.27；sdist 1,313,321 B sha256 9ab81179…；release_check --offline 16/16 PASS；commits 5d9f5231/c05677f7/de9bfead 与 stab68/stab68_1 已推送；PyPI 上传被安全分类器拦截，待用户明确确认已知边界后发布
+- 验证: release_check 16/16、twine PASSED、docs examples ok=10/skipped=2/failed=0、sphinx -W 双语
+- 批次状态: in-progress

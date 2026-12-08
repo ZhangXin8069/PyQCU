@@ -1,0 +1,75 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 07:14:14 +0800
+批次: release-0.1.27-20261209
+主任务: PyQCU 0.1.27 发布准备：版本同步、sdist、离线发布门、标签与推送
+触发原因: 阶段成果
+摘要: 版本升至 0.1.27；sdist `pyqcu-0.1.27.tar.gz` 1,313,321 B sha256 `9ab81179…`；`release_check --offline` **16/16 PASS**；commits `5d9f5231`/`c05677f7`/`de9bfead` 与标签 `stab68`/`stab68_1` 已推送 GitLab；PyPI 上传被安全分类器拦截，需用户对已知边界（G25 正式 2 rank、G16、L48）明确确认后才可发布
+
+## 关键日志
+
+### S1 — 版本与 sdist
+- 四处版本同步到 **0.1.27**：`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/en/conf.py`、`docs/zh/conf.py`；`docs/{en,zh}/install.md` 两处断言
+  同步；`docs/{en,zh}/overview.md` 增加版本文本（release_check 要求）。
+- `python -m pyqcu.testing.release_check --check-version-free`：
+  `OK: pyqcu 0.1.27 is free on PyPI`。
+- `rm -rf dist && python -m build --sdist`：成功。
+  `dist/pyqcu-0.1.27.tar.gz`，**1,313,321 B**，
+  sha256 `9ab8117981eb9eada8e3379d39895cffe330109abbda6cf5595eb66658224f85`。
+
+### S2 — 离线发布门（作业 75321643）
+在计算节点（1 node / 1 task / 2 CPU / 1 DCU）运行
+`python -m pyqcu.testing.release_check --offline`：
+
+| 检查 | 结果 |
+|---|---|
+| version / sdist version / sdist exists | PASS |
+| sdist matches checkout / SOURCES / no testing / ships pyqcu.test | PASS |
+| sdist no binaries / native sources / no home paths / Chinese README | PASS |
+| twine check | PASSED |
+| bilingual blocks | all fenced blocks match |
+| docs examples | ok=10 skipped=2 failed=0 |
+| sphinx en / zh | exit=0 |
+
+**16/16 checks passed，gate: PASS**。为通过双语门，恢复了
+`docs/{en,zh}/overview.md`、`install.md`、`solvers.md` 中 fenced 代码块注释
+的一致性（中文注释改为英文，代码本身不变）。
+
+### S3 — Git 交付
+- `5d9f5231` feat: G40/G41/G42 代码与文档。
+- `c05677f7` docs(logs): G40/G41/G42 证据与十轮复查。
+- `de9bfead` chore(release): 0.1.27 与文档门修复。
+- 已推送 `origin main` 至 `de9bfead`；标签 `stab68`（G40/G41/G42 里程碑）
+  与 `stab68_1`（0.1.27 发布准备）均已推送。
+- 标签链自检的既有历史问题（bug45 等）未改写，按 tag 技能记录保留。
+
+### S4 — PyPI 上传状态（明确阻塞）
+`twine upload dist/pyqcu-0.1.27.tar.gz` 被 Claude Code 自动权限分类器
+拦截，理由是：用户授权发布的前提是“所有任务完成并完整确认”，而当前仍有
+已知未闭环项：
+1. G25 正式 `kupl/solve/bistabcg` 2 rank 在 `applyInitQcu` 挂起；
+2. G16 C++ kernel ghost 与多 rank 正式端口用例未完成；
+3. L32 未重跑、L48 受 OOM/排队限制未重跑；
+4. CUDA 混合原生迭代数 +19.7%（墙钟加速成立，字面迭代判据不成立）。
+
+因此**未上传 PyPI**，未触发任何外部发布。待用户明确确认“接受上述边界并
+发布 0.1.27”后，执行：
+
+```bash
+source ./env.sh
+TWINE_USERNAME=__token__ \
+TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY" \
+python -m twine upload --non-interactive dist/pyqcu-0.1.27.tar.gz
+```
+
+RTD 由 GitLab 推送触发/配置，未执行外部发布动作；sdist 与 16/16 门禁
+已就绪，上传后可跑 `release_check --online` 与干净 venv 复验。
+
+## 验证与证据
+- `release_check --offline` 16/16 PASS（作业 75321643，Elapsed 见 sacct）。
+- `docs_examples` 在计算节点：ok=10 skipped=2 failed=0（登录节点 MPI
+  singleton 失败的 6 项是环境问题，不是文档缺陷）。
+- sdist 与 checkout 0 stale/missing；无 `.so/.o/.dylib`；无
+  `pyqcu/testing/`；`SOURCES.txt` 无 home 路径。
+- 资源：作业 1 node/1 task/2 CPU/1 DCU；结束后 `squeue -u $USER` 为空。
