@@ -246,7 +246,7 @@ def _check_import_is_stdlib_only() -> Check:
 
 
 def _check_cli_list_light() -> Check:
-    """``--list --json`` must emit all 30 tier-0 cases without loading a backend."""
+    """``--list --json`` must emit all 31 tier-0 cases without loading a backend."""
     source = (
         "import contextlib, io, json, sys\n"
         "from pyqcu.test.__main__ import main\n"

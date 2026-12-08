@@ -75,7 +75,7 @@
 ## 用例与报告
 
 - 用例 tag 固定 `<backend>/<area>/<variant>` 三段式，且必须以 `"<backend>/"` 开头
-  （`Case.__post_init__` 校验）；当前 30 个 tier-0 用例（19 torch / 3 cuda / 6 kupl / 2 quda；含 `torch/gauge/random`、
+  （`Case.__post_init__` 校验）；当前 31 个 tier-0 用例（19 torch / 4 cuda / 6 kupl / 2 quda；含 `torch/gauge/random`、
    `torch/smear/wuppertal`、`torch/solve/cg`、`kupl/dslash/clover`、`kupl/solve/cg`）。
    `--only`/`--solver`/`--dslash`/`--list` 都按它匹配，改名等于破坏已发布的 CLI。
 - runner 字符串是 `<module>:<function>`（如 `torch_qcu:run_lattice`）；模块名不含点时

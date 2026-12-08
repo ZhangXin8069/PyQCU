@@ -100,7 +100,7 @@ mpirun -np 4 python pyqcu/testing/python/conftest.py       # single file with MP
 
 | 端口 | 路径 | 发行 | 依赖与范围 |
 |---|---|---|---|
-| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；30 个 tier 0 跨后端正确性门（19 torch / 3 cuda / 6 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
+| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；31 个 tier 0 跨后端正确性门（19 torch / 4 cuda / 6 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
 | 非正式（本技能） | `pyqcu/testing/**` | 不进 sdist（`prune pyqcu/testing` + `find_packages(exclude=["pyqcu.testing", "pyqcu.testing.*"])`） | 模块级 import `torch`/`mpi4py`/`pytest`；集成、回归、性能、QUDA/HPCKit 矩阵与历史资产 |
 
 ```bash

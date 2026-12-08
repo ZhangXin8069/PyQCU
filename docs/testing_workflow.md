@@ -47,7 +47,7 @@ env -i HOME="$HOME" PATH="$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin" \
 
 ## 2. 正式快速端口：`python -m pyqcu.test`
 
-这是随 sdist/wheel 发行的 tier-0 跨后端正确性门（当前 30 例），默认
+这是随 sdist/wheel 发行的 tier-0 跨后端正确性门（当前 31 例），默认
 `[8,8,8,16]`、c64、单 rank、无数据文件。
 
 ```bash

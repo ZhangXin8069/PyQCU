@@ -1359,6 +1359,82 @@ def _finish(observations: dict[str, Any], probe: _CudaProbe, runtime: Any,
 
 
 # ---------------------------------------------------------------------------
+# runner: native stout smearing against the Torch reference
+# ---------------------------------------------------------------------------
+def run_smear_stout(lattice: Any = None, lattice_grid: Any = None,
+                    dtype: Any = None, seed: Any = None,
+                    repeat: Any = None, warmup: Any = None,
+                    atol: Any = None, source: Any = None,
+                    gauge: Any = None, gauge_sigma: Any = None,
+                    mass: Any = None, kappa: Any = None, csw: Any = None,
+                    solver: Any = None, dslash: Any = None,
+                    device: Any = None, max_iter: Any = None,
+                    device_id: Any = None, source_site: Any = None,
+                    source_spin: Any = None, source_color: Any = None,
+                    options: Any = None, nstep: Any = None,
+                    rho: Any = None, **extras: Any) -> dict[str, Any]:
+    """``cuda/smear/stout``: native stout vs :mod:`pyqcu.torch.smear`.
+
+    ``applyStoutSmearQcu`` runs one complete smearing transaction; the result
+    is compared with the Torch reference on the same gauge.  ``su3`` is the
+    native result's SU(3) check and ``delta`` records how far the field moved.
+    The case is single-rank, matching the CUDA tier-0 contract.
+    """
+    opts = _options(
+        lattice=lattice, lattice_grid=lattice_grid, dtype=dtype, seed=seed,
+        repeat=repeat, warmup=warmup, atol=atol, source=source, gauge=gauge,
+        gauge_sigma=gauge_sigma, mass=mass, kappa=kappa, csw=csw,
+        solver=solver, dslash=dslash, device=device, max_iter=max_iter,
+        device_id=device_id, source_site=source_site,
+        source_spin=source_spin, source_color=source_color, options=options)
+    probe = _require_cuda(opts.device, opts.device_id)
+    _require_grid(probe, opts)
+    _require_symbols(probe.bridge, ("applyStoutSmearQcu",),
+                     "the stout smearing case")
+    torch = probe.torch
+    from pyqcu import lattice as lattice_module
+    from pyqcu.cuda import stout as cuda_stout
+    from pyqcu.torch import smear as torch_smear
+
+    nstep_value = int(_pick(nstep, options, "nstep", 1))
+    rho_value = float(_pick(rho, options, "rho", 0.12))
+    started = time.perf_counter()
+    inputs = _make_inputs(probe, opts)
+    runtime = _make_runtime(probe, opts, plan=0, parity=0)
+    gauge_before = inputs.full_gauge.clone()
+    seconds, output = _measure(
+        lambda: cuda_stout.stout_smear(
+            inputs.full_gauge, nstep=nstep_value, rho=rho_value,
+            support_parallel=False),
+        repeat=opts.repeat, warmup=opts.warmup)
+    reference = torch_smear.stout_smear(
+        U=inputs.full_gauge, nstep=nstep_value, rho=rho_value,
+        support_parallel=False)
+    relative = relative_error(output, reference)
+    delta = relative_error(output, inputs.full_gauge)
+    su3 = bool(lattice_module.check_su3(output, tol=1e-3, verbose=False))
+    observations = _common_observations(
+        probe, opts, runtime, check="smear_stout", inputs=inputs)
+    observations.update(
+        equation="stout",
+        abi_symbol="applyStoutSmearQcu",
+        nstep=nstep_value,
+        rho=rho_value,
+        relative=relative,
+        relative_error=relative,
+        delta=delta,
+        su3=su3,
+        output_norm=float(torch.linalg.vector_norm(output)),
+        reference_norm=float(torch.linalg.vector_norm(reference)),
+    )
+    return _finish(
+        observations, probe, runtime, seconds=seconds,
+        prepare_seconds=time.perf_counter() - started,
+        immutability={"gauge_unchanged": bool(
+            torch.equal(inputs.full_gauge, gauge_before))})
+
+
+# ---------------------------------------------------------------------------
 # runner: bridge/device init/end smoke test
 # ---------------------------------------------------------------------------
 def run_smoke_init_end(lattice: Any = None, lattice_grid: Any = None,

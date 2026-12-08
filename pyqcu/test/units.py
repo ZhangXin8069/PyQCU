@@ -266,6 +266,12 @@ CASES: tuple[Case, ...] = (
         timeout=_QUICK,
     ),
     _case(
+        "cuda/smear/stout", "cuda_qcu:run_smear_stout", "smear",
+        requires=("cuda_bridge", "cuda_device"),
+        expect=policy.RESIDUAL_GATES["smear"],
+        timeout=_QUICK,
+    ),
+    _case(
         "cuda/solve/bistabcg", "cuda_qcu:run_solve_bistabcg", "solve",
         requires=("cuda_bridge", "cuda_device"),
         expect=policy.RESIDUAL_GATES["native_solver"],
