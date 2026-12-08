@@ -176,7 +176,8 @@ c64，单 rank 实测 PASS：8× mixed c64 coarse、残差 2.85e-7），>1 rank 
 未检验；`pyqcu.test` 正式门待做。**2026-12-08 晚更新：2-rank 共享基
 混合 PASS**（作业 75284711/75284857：c128 细/c64 粗、grid 2×1×1×1、
 dof [12,24]、残差 **5.2515e-07**、50 次 `mixed c64 coarse converged=1`；
-4 rank 仍未测） |
+**4 rank（2×2×1×1）也 PASS**：残差 **6.6847e-07**、132 次标记，
+作业 75286008） |
 | G11 | ~~Torch `support_parity=True` + levels≥2 崩溃~~ **已修复（2026-12-08，可多层；两层/三层已实测）**：根因是 `init()` 用全场 `op_list[0].matvec` 建 level-1 null 向量，而 parity `cycle()` 对 Schur 半格残差 restrict（lonv 乘积 2×） | 修法：parity 分支在 `[12,Lx,Ly,Lz,Lt//2]` 上用 `matvec_parity` 建 null 向量；粗算符用逐层惰性 `A_c = R A P`（`_LazyGalerkinOperator`）；`_level0_warm_start` 拆全场 x0；`initial_residual` 早退也走 `_finalize_parity_solution` | 已可用（任意层；两层/三层实测） | `test_parity_mg.py` PASS（全场真残差 ≤1e-5、与 full-field 解相对 ≤1e-3、热启动 ≤10×）；`torch/mg/legacy` 正式门无回归（110 次/2.07e-7）；3 层已实测（`torch_parity_mg.py`：8³×16 levels=3，parity 3.71 s/7.34e-7 vs full 10.92 s/8.79e-7，解差 1.22e-5）；cached assets 仍 NotImplementedError（需存储型 Schur 33-stencil） |
 | G12 | ~~Torch 层 0（细层）matvec 固定算子 dtype~~ **已按设计解决（2026-12-08）**：单次求解真混合用**独立 c64 层级**（`dtype_list=[c64,c64]`，层 0 即 c64）+ 外层 c128 算子，不再依赖 `LegacyMultigrid` 内部 layer-0 换 dtype | `pyqcu/torch/solver/_mixed_mg.py`；8³×16 实测 1.17×/1.55× | 原“层 0 只能跟算子 dtype”只适用于单一 dtype_list 的旧用法 | 已满足；`LegacyMultigrid` 内 `dtype_list[0]` 与外层算子同精度是正常约束，不是缺口 |
 | G13 | ~~真 V-cycle 混合未实现~~ **已实现并实测（2026-12-08）**：`pyqcu/torch/solver/_mixed_mg.py` 提供 `MixedPrecisionVCycle`（固定 c64 V-cycle 预条件，数值正确但**不减少外层迭代**）与 `LegacyCyclePreconditioner`（自适应 c64 cycle，inner tol 0.6/4）；驱动 `pyqcu/testing/simple/torch_mixed_vcycle.py` | `_mixed_mg.py`、`torch_mixed_vcycle.py`、`docs/{en,zh}/mixed_precision.md` | 8³×16 c128 三次配对：冷 84 次/7.88 s → 外层 26 次/6.74 s **1.17×**；固定 V-cycle 无迭代收益，已如实写入文档 | 已完成；生产取自适应 cycle 路线，固定 V-cycle 不作默认 |
@@ -1451,6 +1452,9 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
     wall 4.33 s；C++ verbose **50 次**
     `mixed c64 coarse converged=1 iterations=8/9`，证明 c64 粗层分支
     确实执行（不是 c128 回退）。
+  - **4 rank（grid 2×2×1×1）也 PASS**（作业 75286008）：cache 导出
+    21.0 s，混合求解 `final_true_residual=6.6847e-07`、wall 3.71 s，
+    C++ verbose **132 次** `mixed c64 coarse converged=1 iterations=10`。
   - 期间修复两个工程缺陷：(a) `--write-coarse-cache/--coarse-cache`
     必须是 HDF5 **文件**而不是目录，否则 `os.replace(file, dir)` 抛
     `IsADirectoryError`，一个 rank 报错、另一个卡在集合操作直到超时
@@ -1468,9 +1472,9 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 1. **G25/G10 多 rank**：KUPL solve **2 rank 与 4 rank 均已 PASS**
    （1.55e-07 / 1.56e-07）；CUDA worker 2-rank 也 **PASS**
    （1.84e-07，两卡）；`mrhs-shared` 4 rank 为设计内 SKIP（单 rank 参考）。
-   下一步：**G10 `--mixed-coarse` 2-rank 已 PASS**（5.25e-07、50 次
-   c64 粗层标记）；剩余 4-rank 混合与用新库复跑 2/4-rank 正式门，再补
-   G8/G27 的 MRHS 分布式参考。
+   下一步：**G10 `--mixed-coarse` 2-rank 与 4-rank 均已 PASS**
+   （5.2515e-07 / 6.6847e-07，50/132 次 c64 粗层标记）；KUPL 2/4-rank
+   正式门已用新库复跑；剩余 G8/G27 的 MRHS 分布式参考。
 2. **G16 CUDA/DCU 多 rank stout**：原生 gauge halo + 每步 MPI 交换；
    2/4 rank 对照 torch 分布式 stout；正式端口增加多 rank 用例。
 3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
