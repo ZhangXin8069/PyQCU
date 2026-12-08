@@ -1599,6 +1599,18 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_multigrid.json")
     args = parser.parse_args(argv)
+    # The ranked cache root is a FILE (HDF5 manifest); per-rank slices live in
+    # ``<root>.d``.  A directory was passed here once and
+    # ``write_legacy_mg_ranked_cache`` only failed after a rank had already
+    # entered a collective, hanging the others until the job timeout
+    # (75282718: IsADirectoryError, 900 s wasted).  Fail before any MPI work.
+    for _name in ("coarse_cache", "write_coarse_cache"):
+        _value = getattr(args, _name, None)
+        if _value is not None and Path(_value).expanduser().is_dir():
+            parser.error(
+                f"--{_name.replace('_', '-')} must be an HDF5 file path, not "
+                f"a directory {str(_value)!r}; rank slices are written to "
+                f"<path>.d")
     from pyqcu import tools as _tools
     args.boundary_phase = _tools.normalize_boundary_phase(
         args.boundary_phase if args.boundary_phase is not None
