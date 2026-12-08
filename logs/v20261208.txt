@@ -1589,6 +1589,7 @@ kernel。
 | 全量 tier-0 回归（I/O + G16 halo 后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），432.79 s；覆盖 Torch/KUPL/CUDA/QUDA 全部实际执行 | 75300819 |
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
 | L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
+| L32 KUPL mpio 生产复核 | 同题重跑走新 `publish_solution`：32 次 / **6.559232254412988e-11**（与 gather 版逐位同残差）/ PASS；`solution_io` writer=mpio **0.361 s / 402,659,864 B**；新旧解 **max_abs_diff 0.0**；需 `--mem=24G`（4 cpu/task）否则 cgroup OOM（旧 7.32 GB → 新峰值 ~7.84 GB） | 75301765（对照 75294643） |
 | L32 生产（CUDA/DCU） | 32³×64、4 rank/4 DCU、c128、stout、t 反周期：**8.024e-10 / 49.48 s PASS**；2 rank 单卡 16 GB OOM | 75294988 |
 | L32 生产（Torch） | 4 rank/4 DCU、c128：Legacy MG 构建期 **HIP OOM**（已用 15.00 GiB，申请 1.12 GiB）；去掉 stout 后同样 OOM，排除 stout 因素，需 8 rank/2 节点或 ≥32 GB 卡 | 75301361 / 75301460 |
 | L48 生产尝试 | 账户组上限 **8 DCUs**（16 卡被拒）；8 rank/2 节点分配成功，但所有 `srun` 步骤报 `Invalid generic resource (gres)`（无 gres、`dcu:4`、`dcu:8`、完整匹配均失败） | 75296515/75296717/75296877/75296900/75296930/75296947 |
@@ -1652,6 +1653,13 @@ kernel。
      写放大与启动开销同时消掉；`save_tensor_h5` 增加可选
      `chunks`/`compression`/`compression_opts`，回归
      `pyqcu/testing/python/test_io.py`。
+   - **生产复核（2026-12-08 23:40）**：L32 32³×64 c128、2 rank、stout、
+     t 反周期走新 `publish_solution`：32 次、真残差
+     **6.559232254412988e-11**（与旧 gather 版逐位同值）、PASS；
+     `solution_io` = mpio **0.361 s / 402,659,864 B**，新旧解
+     **max_abs_diff 0.0**（作业 75301765 对照 75294643）。该路径峰值
+     RSS 比 gather 版高约 0.5 GB，L32 需 `--mem=24G`（默认 14 GB
+     cgroup 会 OOM）。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
 硬件/环境身份与样本统计。
