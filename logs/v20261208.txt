@@ -1569,6 +1569,7 @@ kernel。
 | G16 多 rank stout | ghost-patch 首版；2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 全量 tier-0 quick | **30/30 PASS**（0 SKIP/FAIL），421.82 s；CUDA 与 QUDA 均实际执行 | 75292998 |
+| L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
 | 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
 | 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
 
@@ -1589,7 +1590,8 @@ BiCGStab 补齐（2/4 rank PASS）。
 2. **G17 Strict 多 rank**：coarse halo 落地；2/4 rank 真残差与迭代回归。
 3. **G9 CUDA 细层 c64 smoother**：设备批次；L32 V-cycle 与真残差。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9；cache 复用与
-   性能（墙钟必须带硬件身份）。
+   性能（墙钟必须带硬件身份）。**L32 KUPL 2-rank 已 PASS**（32 次/
+   6.559e-11/100.1 s，作业 75294643）；待补 L32 CUDA/Torch 与 L48。
 5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
