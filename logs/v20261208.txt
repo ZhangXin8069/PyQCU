@@ -1573,6 +1573,7 @@ kernel。
 | L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
 | L32 生产（CUDA/DCU） | 32³×64、4 rank/4 DCU、c128、stout、t 反周期：**8.024e-10 / 49.48 s PASS**；2 rank 单卡 16 GB OOM | 75294988 |
 | L48 生产尝试 | 账户组上限 **8 DCUs**（16 卡被拒）；8 rank/2 节点分配成功，但所有 `srun` 步骤报 `Invalid generic resource (gres)`（无 gres、`dcu:4`、`dcu:8`、完整匹配均失败） | 75296515/75296717/75296877/75296900/75296930/75296947 |
+| I/O 优化（Torch 解） | 多 rank 改用 **mpio slab 直写**（rank-local，屏障后原子 rename），去掉 rank0 全解 gather；2-rank vs 1-rank 解差 **1.19e-07** | 75297243 |
 | 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
 | 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
 
