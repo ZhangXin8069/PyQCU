@@ -15,6 +15,7 @@
 | `test_api_contract.py` | P0 API 数据模型、能力、资产 manifest 与兼容结果契约 |
 | `test_krylov_api.py` | LinearOperator、Torch Krylov driver、三后端选择器与原生 adapter 契约 |
 | `test_tilelang_optional.py` | 无 TileLang 时单次 warning、CPU fallback 和 DCU 入口 skip 契约 |
+| `test_io.py` | `save_tensor_h5` 默认连续布局往返、可选 chunk/gzip 往返与磁盘占用、dataset 名/dtype |
 
 ## 用法
 
