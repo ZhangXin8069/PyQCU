@@ -1524,7 +1524,12 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 ≤4 节点）；提交前 `squeue`、结束 `scancel` 残留；报告给出作业数、核数、
 实际 `Elapsed`。当前 `xahdtest` 已恢复（8 节点 idle），队列干净。
 
-### 12.4 G16 原生多 rank stout：实现方案（设计，未开工）
+### 12.4 G16 多 rank stout：ghost-patch 首版与原生 halo 方案
+
+**状态**：ghost-patch 首版已实现并全部 PASS（2/4 rank、c64/c128、
+nstep 1/2、dir_ignore 4/0，全部与串行参考逐位 0.0；见 §12.1/§12.5）。
+下面的“改动清单”是**尚未开工的原生 halo 生产化方案**，用于替换
+当前每 rank 复制全局 gauge 的路径。
 
 **可复用资产**：CUDA dslash 已有一套 gauge 表面 halo：
 - `LatticeSet::device_u_1dim_send/recv_vec[8]` 与 `u_2dim_send/recv_vec[24]`
