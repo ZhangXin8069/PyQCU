@@ -107,7 +107,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 | MRHS 批量 | 未实现（fail-closed） | 未实现（fail-closed） | 未交叉验证（仅 Torch；合成算子 + 本端参考） |
 | mu_post 后平滑（bits 16..23） | 支持（CUDA apply_mg_prec） | 已实现（8³×16 c64 **~2.4×**，G15） | — |
 | MRHS 共享 setup | 未交叉验证（架构同构，待设备） | 已交叉验证（同 gauge/源、atol 1e-9，与 Torch 解差 3.5–4.5e-8；独立加速 1.86×） | 已交叉验证（真实 Dirac，4⁴×8 B=4 **1.84×**，逐位一致；多 rank 批量 G3 2-rank 1.35e-15） |
-| Strict MG | 单 rank 已实测；多 rank coarse halo 未实现 | 单 rank 已实测 | 单 rank 已实测；staggered/KD 未实现 |
+| Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 单 rank 已实测 | 单 rank 已实测；staggered/KD 未实现 |
 | Laplacian 相位 | 已实测；未同输入交叉验证（设备缺失） | 已交叉验证（5 组相位 vs torch 参考逐位 0.0，G22 已修复） | 已交叉验证 |
 | Laplacian eigen | 已交叉验证（1/2 rank） | 已交叉验证 | 已交叉验证 |
 
