@@ -195,3 +195,20 @@ params[_SET_INDEX_] += 1                           # end 之后再换槽
   读到 801：MG 自己的调用都已即时检查，该 last-error 来自 MG 之外的运行时
   组件（MPI/UCX 或 cublas 内部 HIP 调用），尚未定位到具体调用。生产 `run()`
   不消费它，不要把诊断模式的 801 当作求解失败。
+
+## Stout smearing（`stout.py`，2026-12-08 多 rank halo）
+
+- `stout_smear(U, nstep, rho, support_parallel, dir_ignore, staple_convention)`
+  接受完整 `[3,3,4,x,y,z,t]` gauge，内部转成 native 的奇偶压缩
+  `[2,3,3,4,x,y,z,t/2]` 后调用 `applyStoutSmearQcu`；`t` 必须为偶数。
+- native kernel 仍要求进程网格 `1x1x1x1`。多 rank 必须显式传
+  `support_parallel=True`：`_smear_multi_rank` 从 rank-local slab 出发，
+  按 x→y→z→t 逐轴与前后邻居 `Sendrecv` `max(2, nstep)`（向上取偶）个面层并
+  拼接 patch，再调用同一个串行 kernel，最后裁掉 halo；后面的轴交换携带
+  前面轴的 halo，因此角/边块不需要对角消息，也不会复制全局 gauge。
+- 约束：local 各轴 ≥ 2 且 rank origin 为偶数（奇偶压缩布局）；border 大于
+  最小 local 长度时 fail-closed。小格点上 patch 可能大于全局场，收益从
+  L32/L48 生产体积开始。
+- 回归：`pyqcu/testing/qcu/conftest.stout.multi_rank.py`（2/4 rank、c64/c128、
+  nstep 1/2、`dir_ignore` 4/0 与串行 CUDA 逐位 0.0）；正式单 rank 用例是
+  `cuda/smear/stout`。
