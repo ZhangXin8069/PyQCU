@@ -150,8 +150,9 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
         if not support_parallel:
             raise RuntimeError(
                 "CUDA stout smearing on more than one rank requires "
-                "support_parallel=True; the multi-rank path replicates the "
-                f"global gauge on every rank (process grid {grid})")
+                "support_parallel=True; the multi-rank path exchanges ghost "
+                "faces with the rank neighbours (process grid "
+                f"{grid})")
         return _smear_multi_rank(
             contiguous, nstep=nstep, rho=rho, dir_ignore=dir_ignore,
             staple_convention=staple_convention, grid=grid)
