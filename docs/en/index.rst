@@ -31,6 +31,7 @@ A first Clover solve (see :doc:`quickstart` for the full program):
    :maxdepth: 2
    :caption: User guide
 
+   overview
    quickstart
    usage
    solvers

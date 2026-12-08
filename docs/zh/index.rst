@@ -30,6 +30,7 @@ PyQCU
    :maxdepth: 2
    :caption: 用户指南
 
+   overview
    quickstart
    usage
    solvers
