@@ -1587,6 +1587,7 @@ kernel。
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 全量 tier-0 quick | **31/31 PASS**（0 SKIP/FAIL），458.54 s；新增 `cuda/smear/stout`，CUDA 与 QUDA 均实际执行 | 75295728 |
 | 全量 tier-0 回归（I/O + G16 halo 后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），432.79 s；覆盖 Torch/KUPL/CUDA/QUDA 全部实际执行 | 75300819 |
+| 全量 tier-0 回归（export 失败广播修复后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），469.18 s；`57b360d6` 后复跑 | 75302278 |
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
 | L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
 | L32 KUPL mpio 生产复核 | 同题重跑走新 `publish_solution`：32 次 / **6.559232254412988e-11**（与 gather 版逐位同残差）/ PASS；`solution_io` writer=mpio **0.361 s / 402,659,864 B**；新旧解 **max_abs_diff 0.0**；需 `--mem=24G`（4 cpu/task）否则 cgroup OOM（旧 7.32 GB → 新峰值 ~7.84 GB） | 75301765（对照 75294643） |
