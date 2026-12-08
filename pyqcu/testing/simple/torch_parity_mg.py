@@ -38,16 +38,16 @@ def _build(lat, support_parity, *, levels, dof, min_size, mass, csw, phase,
     lattice.generate_gauge_field(U, sigma=0.12, seed=seed, verbose=False)
     U = smear.stout_smear(U, nstep=1, rho=0.125, support_parallel=False,
                           dir_ignore=4)
-    clover = dslash.make_clover(U, kappa=torch.Tensor([kappa]), csw=csw)
+    clover = dslash.make_clover(U, kappa=float(kappa), csw=csw)
     operator = dslash.operator(
-        U=U, clover_term=clover, kappa=torch.Tensor([kappa]),
+        U=U, clover_term=clover, kappa=float(kappa),
         u_0=torch.Tensor([1.0]), support_parity=False,
         boundary_phase=phase, verbose=False)
     started = time.perf_counter()
     mg = LegacyMultigrid(
         dtype_list=[torch.complex128] * levels,
         device_list=[torch.device("cpu")] * levels,
-        U=U, clover_term=clover, kappa=torch.Tensor([kappa]),
+        U=U, clover_term=clover, kappa=float(kappa),
         min_size=min_size, max_level=levels, mg_grid_size=(2, 2, 2, 2),
         dof_list=list(dof[:levels]), tol=1e-6, max_iter=2000,
         support_parity=support_parity, verbose=False,

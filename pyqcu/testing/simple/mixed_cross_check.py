@@ -65,14 +65,14 @@ def main(argv=None):
     lattice.generate_gauge_field(U, sigma=0.12, seed=args.seed, verbose=False)
     U = smear.stout_smear(U, nstep=1, rho=0.125, support_parallel=False,
                           dir_ignore=4)
-    clover = dslash.make_clover(U, kappa=torch.Tensor([kappa]), csw=args.csw)
+    clover = dslash.make_clover(U, kappa=float(kappa), csw=args.csw)
     generator = torch.Generator().manual_seed(args.seed + 3)
     b = torch.randn([4, 3, *lat], dtype=dtype128, generator=generator)
 
     def build(dtype):
         return dslash.operator(
             U=U.to(dtype), clover_term=clover.to(dtype),
-            kappa=torch.Tensor([kappa]), u_0=torch.Tensor([1.0]),
+            kappa=float(kappa), u_0=torch.Tensor([1.0]),
             support_parity=False, boundary_phase=phase, verbose=False)
 
     operator128 = build(dtype128)

@@ -86,9 +86,9 @@ def main(argv=None) -> int:
                           support_parallel=False,
                           dir_ignore=args.stout_dir_ignore)
     phase = (1, 1, 1, -1)
-    clover = dslash.make_clover(U, kappa=torch.Tensor([kappa]), csw=args.csw)
+    clover = dslash.make_clover(U, kappa=float(kappa), csw=args.csw)
     op = dslash.operator(U=U, clover_term=clover,
-                         kappa=torch.Tensor([kappa]), u_0=torch.Tensor([1.0]),
+                         kappa=float(kappa), u_0=torch.Tensor([1.0]),
                          support_parity=False, boundary_phase=phase,
                          verbose=False)
 
@@ -132,9 +132,9 @@ def main(argv=None) -> int:
     def build_operator(dtype):
         gauge_dtype = U.to(dtype)
         clover_dtype = dslash.make_clover(
-            gauge_dtype, kappa=torch.Tensor([kappa]), csw=args.csw)
+            gauge_dtype, kappa=float(kappa), csw=args.csw)
         return dslash.operator(U=gauge_dtype, clover_term=clover_dtype,
-                               kappa=torch.Tensor([kappa]),
+                               kappa=float(kappa),
                                u_0=torch.Tensor([1.0]),
                                support_parity=False, boundary_phase=phase,
                                verbose=False)
@@ -150,14 +150,14 @@ def main(argv=None) -> int:
             from pyqcu.torch.solver._legacy_multigrid import LegacyMultigrid
             stage_dtype = torch.complex64
             U64 = U.to(stage_dtype)
-            C64 = dslash.make_clover(U64, kappa=torch.Tensor([kappa]),
+            C64 = dslash.make_clover(U64, kappa=float(kappa),
                                      csw=args.csw)
             stage_dof = args.stage_dof or [12] + [24] * max(
                 1, args.stage_max_level - 1)
             mg = LegacyMultigrid(
                 dtype_list=[stage_dtype] * max(1, args.stage_max_level),
                 device_list=[device] * max(1, args.stage_max_level),
-                U=U64, clover_term=C64, kappa=torch.Tensor([kappa]),
+                U=U64, clover_term=C64, kappa=float(kappa),
                 min_size=args.stage_min_size,
                 max_level=args.stage_max_level,
                 mg_grid_size=list(args.stage_mg_grid), dof_list=stage_dof,

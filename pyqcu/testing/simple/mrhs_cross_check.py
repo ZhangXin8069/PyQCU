@@ -40,7 +40,7 @@ from pyqcu.torch.solver import LegacyMultigrid as TorchMG
 
 def _torch_operator(U, clover, kappa):
     return dslash.operator(
-        U=U, clover_term=clover, kappa=torch.Tensor([kappa]),
+        U=U, clover_term=clover, kappa=float(kappa),
         u_0=torch.Tensor([1.0]), support_parity=False,
         boundary_phase=(1, 1, 1, -1), verbose=False)
 
@@ -101,7 +101,7 @@ def main(argv=None):
     # ---- Torch: one c128 hierarchy, B solves -----------------------------
     U_t = smear.stout_smear(U, nstep=1, rho=0.125,
                             support_parallel=False, dir_ignore=4)
-    clover_t = dslash.make_clover(U_t, kappa=torch.Tensor([kappa]),
+    clover_t = dslash.make_clover(U_t, kappa=float(kappa),
                                   csw=args.csw)
     operator_t = _torch_operator(U_t, clover_t, kappa)
     generator = torch.Generator().manual_seed(args.seed + 5)
@@ -110,7 +110,7 @@ def main(argv=None):
     torch_mg = TorchMG(
         dtype_list=[dtype128] * args.levels,
         device_list=[torch.device("cpu")] * args.levels,
-        U=U_t, clover_term=clover_t, kappa=torch.Tensor([kappa]),
+        U=U_t, clover_term=clover_t, kappa=float(kappa),
         min_size=args.torch_min_size, max_level=args.levels,
         mg_grid_size=tuple(args.mg_grid),
         dof_list=list(args.torch_dof[:args.levels]),

@@ -94,12 +94,12 @@ def main(argv=None):
                                  verbose=False)
     U = smear.stout_smear(U, nstep=1, rho=0.125, support_parallel=False,
                           dir_ignore=4)
-    clover = dslash.make_clover(U, kappa=torch.Tensor([kappa]), csw=args.csw)
+    clover = dslash.make_clover(U, kappa=float(kappa), csw=args.csw)
 
     def build(dtype):
         return dslash.operator(
             U=U.to(dtype), clover_term=clover.to(dtype),
-            kappa=torch.Tensor([kappa]), u_0=torch.Tensor([1.0]),
+            kappa=float(kappa), u_0=torch.Tensor([1.0]),
             support_parity=False, boundary_phase=phase, verbose=False)
 
     operator128 = build(dtype128)
@@ -139,7 +139,7 @@ def main(argv=None):
         dtype_list=[dtype64] * args.levels,
         device_list=[torch.device("cpu")] * args.levels,
         U=U.to(dtype64), clover_term=clover.to(dtype64),
-        kappa=torch.Tensor([kappa]), min_size=args.min_size,
+        kappa=float(kappa), min_size=args.min_size,
         max_level=args.levels, mg_grid_size=(2, 2, 2, 2),
         dof_list=list(args.dof[:args.levels]), tol=float(args.rtol),
         max_iter=args.max_iter, support_parity=False, verbose=False,

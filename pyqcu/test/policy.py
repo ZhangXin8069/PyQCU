@@ -584,6 +584,7 @@ TIER0_RUNNERS: dict[str, str] = {
     "kupl/abi/symbols": "kupl_qcu:run_abi_symbols",
     "kupl/dslash/wilson": "kupl_qcu:run_dslash_wilson",
     "kupl/solve/bistabcg": "kupl_qcu:run_solve_bistabcg",
+    "kupl/solver/mrhs-shared": "kupl_qcu:run_solve_mrhs_shared",
     "cuda/smoke/init_end": "cuda_qcu:run_smoke_init_end",
     "cuda/dslash/wilson": "cuda_qcu:run_dslash_wilson",
     "cuda/solve/bistabcg": "cuda_qcu:run_solve_bistabcg",
@@ -614,8 +615,8 @@ TIER0_TAGS: tuple[str, ...] = tuple(TIER0_RUNNERS)
 #: compares the *derived* ``TIER0_RUNNERS``/``units.CASES`` against these
 #: numbers, so adding a case forces one explicit acknowledgement here instead
 #: of hand-editing several literals in ``selfcheck.py``.
-TIER0_EXPECTED_COUNT = 29
-TIER0_EXPECTED_BACKENDS = {"torch": 19, "cuda": 3, "kupl": 5, "quda": 2}
+TIER0_EXPECTED_COUNT = 30
+TIER0_EXPECTED_BACKENDS = {"torch": 19, "cuda": 3, "kupl": 6, "quda": 2}
 
 #: A concrete device string (``cuda:3``, ``dcu:0``, ``npu``...) passes through
 #: :func:`device_for_runner` unchanged; only the five vocabulary words are

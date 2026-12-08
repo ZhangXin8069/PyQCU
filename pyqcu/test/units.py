@@ -86,6 +86,9 @@ tag                         required observation keys
 ``kupl/dslash/clover``      ``relative_error`` (float)
 ``kupl/solve/bistabcg``     ``relative_residual``, ``iterations``,
                             ``max_iter``
+``kupl/solver/mrhs-shared`` ``mrhs_shared_*`` (block, setup calls, max
+                            residual, Torch reference, min iterations,
+                            finite/converged)
 ``kupl/solve/cg``           ``relative_residual``, ``iterations``,
                             ``max_iter``
 ``cuda/smoke/init_end``     ``init_ok`` (bool)
@@ -241,6 +244,13 @@ CASES: tuple[Case, ...] = (
         "kupl/solve/bistabcg", "kupl_qcu:run_solve_bistabcg", "solve",
         requires=("kupl_library", "mpi_single_rank"),
         expect=policy.RESIDUAL_GATES["native_solver"],
+        timeout=_SOLVE,
+    ),
+    _case(
+        "kupl/solver/mrhs-shared", "kupl_qcu:run_solve_mrhs_shared",
+        "mrhs_shared",
+        requires=("kupl_library", "mpi_single_rank"),
+        expect=policy.RESIDUAL_GATES["mrhs_shared"],
         timeout=_SOLVE,
     ),
     _case(

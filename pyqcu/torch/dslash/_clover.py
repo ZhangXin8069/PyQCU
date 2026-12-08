@@ -1,3 +1,13 @@
+"""Clover-term construction, inversion, and application.
+
+``make_clover`` returns ``T`` without the identity; the coefficient is
+``-0.125 * kappa/u_0 * csw`` times the anti-Hermitian plaquette combination.
+``add_I``/``cut_I`` add or remove the identity and ``inverse`` inverts the
+12x12 on-site matrices in one batched call.  ``kappa``/``u_0`` are read with
+``float``: pass a Python float or a ``float64`` tensor for a complex128 field,
+because a default ``torch.Tensor([...])`` is float32 and rounds the coefficient
+by about ``2**-27``.
+"""
 import torch
 import numpy as np
 import math
@@ -22,6 +32,11 @@ def make_clover(U: torch.Tensor,
     ``csw`` follows the PyQUDA/QUDA convention and is independent of
     ``kappa = 1 / (2 * mass + 8)``.  The historical default ``csw=1`` keeps
     existing callers bit-compatible.
+
+    ``kappa`` and ``u_0`` are read with :func:`float`, so pass a Python float
+    or a ``float64`` tensor for complex128 fields.  The default float32 tensor
+    scalar rounds the coefficient to ~2^-27 relative — the measured cause of
+    the c128 torch-vs-native Clover difference (G23 in the task book).
     """
     if verbose:
         print("PYQCU::DSLASH::CLOVER:\n Applying Dirac operator...")

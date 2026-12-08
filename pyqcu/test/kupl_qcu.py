@@ -2165,9 +2165,15 @@ def _torch_clover_terms(torch: Any, shape: tuple[int, int, int, int],
     from pyqcu.torch import dslash
 
     compact = (*shape[:3], shape[3] // 2)
+    # Read the scalar at the field's real precision: a default float32
+    # tensor rounds kappa to ~2^-27 relative, which was exactly the reported
+    # native-vs-torch Clover difference in c128 (G23).
+    scalar_dtype = (torch.float64 if full_gauge.dtype is torch.complex128
+                    else torch.float32)
     term = dslash.add_I(
-        dslash.make_clover(full_gauge, kappa=torch.tensor([float(kappa)]),
-                           csw=float(csw), verbose=False),
+        dslash.make_clover(
+            full_gauge, kappa=torch.tensor([float(kappa)], dtype=scalar_dtype),
+            csw=float(csw), verbose=False),
         verbose=False)
     inverse = dslash.inverse(term, verbose=False)
     split_term = tools.oooxyzt2poooxyzt(term.reshape(12, 12, *shape))
@@ -2467,7 +2473,13 @@ def _global_solution_residual(torch: Any, option: _Options, solution: Any,
     local = option.local
     shape = tuple(int(value) for value in option.shape)
     compact = option.compact
-    kappa_tensor = torch.tensor([float(kappa)])
+    # Match the reference scalar to the field precision (G23/G24): a default
+    # float32 tensor rounds kappa to ~2^-27 relative and biases every
+    # independently recomputed c128 residual.
+    kappa_tensor = torch.tensor(
+        [float(kappa)],
+        dtype=(torch.float64 if solution.dtype is torch.complex128
+               else torch.float32))
 
     def roll(value: Any, shifts: int, dims: int) -> Any:
         return _mpi_roll.roll(value, shifts=shifts, dims=dims)
@@ -2539,7 +2551,10 @@ def _full_wilson_residual(torch: Any, solution: Any, source: Any,
     started = time.perf_counter()
     full_solution = tools.poooxyzt2oooxyzt(solution)
     full_source = tools.poooxyzt2oooxyzt(source)
-    kappa_tensor = torch.tensor([float(kappa)])
+    kappa_tensor = torch.tensor(
+        [float(kappa)],
+        dtype=(torch.float64 if full_source.dtype is torch.complex128
+               else torch.float32))
     cache: dict[str, Any] = {}
 
     from .common import boundary_phase_from_env
@@ -2696,6 +2711,191 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
     return _finish(observations, runtime, global_before, samples, {
         "gauge_unchanged": bool(torch.equal(gauge, gauge_before)),
         "source_unchanged": bool(torch.equal(source, source_before)),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Runner: multiple right-hand sides on one native runtime (shared setup)
+# ---------------------------------------------------------------------------
+
+
+def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
+                          dtype: Any = None, seed: Any = None,
+                          repeat: Any = None, warmup: Any = None,
+                          mass: Any = None, kappa: Any = None,
+                          csw: Any = None, gauge_seed: Any = None,
+                          source_seed: Any = None, gauge_sigma: Any = None,
+                          source: Any = None, gauge: Any = None,
+                          lattice_grid: Any = None, mg_grid: Any = None,
+                          max_iter: Any = None, atol: Any = None,
+                          device: Any = None, dslash: Any = None,
+                          solver: Any = None, parity: int = 1,
+                          source_site: Any = None, source_spin: Any = None,
+                          source_color: Any = None, options: Any = None,
+                          block: Any = None, **extras: Any) -> dict[str, Any]:
+    """``kupl/solver/mrhs-shared``: one runtime, ``B`` right-hand sides.
+
+    The setup is one :func:`_localized_prepare` (one gauge/Clover/runtime
+    context); every right-hand side re-enters only
+    ``applyWilsonBistabCgQcu``.  This is the native counterpart of the Torch
+    shared-setup MRHS route and the production mechanism behind
+    ``solve_mrhs_shared``.  Each residual is the independent full-Wilson
+    ``||D x_i - b_i|| / ||b_i||``; ``mrhs_shared_reference_relative`` compares
+    every native solution with an independent Torch Wilson BiCGStab solve on
+    the same source, so the gate is not a native self-check.
+
+    The gate reads the same observation names as the Torch case
+    (``mrhs_shared_*``), and the case is single-rank because the reference is
+    a whole-lattice Torch apply.
+    """
+    option = _options(
+        case, lattice=lattice, dtype=dtype, seed=seed, repeat=repeat,
+        warmup=warmup, mass=mass, kappa=kappa, csw=csw,
+        gauge_sigma=gauge_sigma, source=source, gauge=gauge,
+        lattice_grid=lattice_grid, mg_grid=mg_grid, max_iter=max_iter,
+        atol=atol, device=device, dslash=dslash, solver=solver,
+        gauge_seed=gauge_seed, source_seed=source_seed,
+        source_site=source_site, source_spin=source_spin,
+        source_color=source_color, options=options,
+        default_csw=DEFAULT_CSW, default_source="random", extras=extras)
+    _require_operator(option, expected_solver="bistabcg")
+    _require_single_rank()
+    parity = _resolve_parity(parity)
+    block = int(_pick(block, options, "block", 2))
+    if block < 2:
+        raise ValueError(
+            f"block must be >= 2 for a shared-setup MRHS case, got {block}")
+
+    qcu, runtime, gauge_data, source_data, started = _localized_prepare(
+        option, plan=1, parity=parity)
+    import torch
+
+    from pyqcu import tools
+    from pyqcu.torch import dslash as torch_dslash
+    from pyqcu.torch.solver import bistabcg as torch_bistabcg
+
+    gauge = gauge_data["compact"]
+    full_gauge = gauge_data["full"]
+    base = source_data["compact"]
+    real_dtype = _real_dtype(base.dtype)
+    generator = torch.Generator().manual_seed(int(option.source_seed) + 10007)
+    single_shape = (4, 3, *option.compact)
+    sources = []
+    for _index in range(block):
+        # Same convention as ``_build_source``: one random single-parity field
+        # in both parity blocks, so every RHS is a dense complex source.
+        single = torch.complex(
+            torch.randn(single_shape, generator=generator, dtype=real_dtype),
+            torch.randn(single_shape, generator=generator, dtype=real_dtype),
+        ).to(base.dtype)
+        sources.append(torch.stack((single, single)).contiguous())
+
+    global_before = _global_abi_snapshot()
+    gauge_before = gauge.clone()
+    sources_before = [value.clone() for value in sources]
+    per_rhs: list[dict[str, Any]] = []
+
+    def solve_block() -> None:
+        per_rhs.clear()
+        for index, source_field in enumerate(sources):
+            solution = torch.zeros_like(source_field)
+            with runtime.transaction("applyWilsonBistabCgQcu") as operation:
+                operation.check(
+                    (solution, source_field, gauge),
+                    (tuple(source_field.shape),
+                     tuple(source_field.shape), None))
+                operation(solution, source_field, gauge)
+                iterations = int(
+                    operation.read("getCloverBistabCgIterationsQcu"))
+            per_rhs.append({
+                "rhs": index,
+                "iterations": iterations,
+                "solution": solution,
+                "source": source_field,
+            })
+
+    samples = _time_samples(solve_block, option.repeat, option.warmup)
+
+    # Independent residuals are recomputed after the timed block so ``seconds``
+    # measures the native solves, not the reference operator applies.
+    for entry in per_rhs:
+        residual = _global_solution_residual(
+            torch, option, entry["solution"], entry["source"], full_gauge,
+            runtime.kappa)
+        entry["relative_residual"] = residual["relative_residual"]
+
+    # Independent Torch Wilson reference, solved after the timed block.  A
+    # Python-float kappa keeps the full precision of the complex128 path (the
+    # default float32 tensor would bias the operator by 2**-27, G23).
+    from .common import boundary_phase_from_env
+    boundary_phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
+    reference_phase = (None if tuple(boundary_phase) == (1, 1, 1, 1)
+                       else boundary_phase)
+    torch_gauge = full_gauge.to(dtype=base.dtype)
+    torch_operator = torch_dslash.operator(
+        U=torch_gauge, kappa=float(runtime.kappa), u_0=1.0,
+        support_parity=False, boundary_phase=reference_phase, verbose=False)
+    reference_relatives = []
+    for entry in per_rhs:
+        full_source = tools.poooxyzt2oooxyzt(entry["source"].contiguous())
+        reference = torch_bistabcg(
+            b=full_source, matvec=torch_operator.matvec, tol=option.atol,
+            max_iter=option.max_iter, x0=torch.zeros_like(full_source),
+            if_rtol=True, verbose=False)
+        full_solution = tools.poooxyzt2oooxyzt(entry["solution"].contiguous())
+        denominator = float(torch.linalg.vector_norm(reference))
+        reference_relatives.append(float(torch.linalg.vector_norm(
+            full_solution - reference)) / max(denominator, 1e-300))
+
+    residuals = [entry["relative_residual"] for entry in per_rhs]
+    iterations = [entry["iterations"] for entry in per_rhs]
+    from . import policy as _policy
+    # The native solver stops on its recurrence norm, so a true residual just
+    # above the requested atol is normal (the same 10x-margin lesson as the
+    # Torch shared-setup gate).  "converged" therefore means "inside the
+    # policy solve gate", while the exact atol margin is reported by the
+    # residual observation itself.
+    converged_gate = _policy.tolerance(option.dtype, "solve")
+    observations = _common_observations(
+        option, runtime, gauge_data, parity, _library_text(qcu), started)
+    observations.update(
+        check="solve_mrhs_shared",
+        equation="wilson",
+        abi_symbol="applyWilsonBistabCgQcu",
+        iteration_getter="getCloverBistabCgIterationsQcu",
+        csw_used_by_operator=False,
+        mass_used_by_operator=True,
+        parity=parity,
+        block=block,
+        mrhs_block=block,
+        # One ``_localized_prepare`` for the whole block; the counter is
+        # structural, not inferred from wall time.
+        mrhs_shared_setup_calls=1,
+        mrhs_shared_residual=max(residuals),
+        mrhs_shared_reference_relative=max(reference_relatives),
+        mrhs_shared_iterations_min=min(iterations),
+        mrhs_shared_finite=all(
+            bool(torch.isfinite(entry["solution"]).all())
+            for entry in per_rhs),
+        mrhs_shared_converged=all(value <= converged_gate for value in residuals),
+        mrhs_shared_per_rhs=[
+            {"rhs": entry["rhs"], "iterations": entry["iterations"],
+             "relative_residual": entry["relative_residual"]}
+            for entry in per_rhs],
+        relative_residual=max(residuals),
+        relative_error=max(residuals),
+        true_residual=max(residuals),
+        iterations=min(iterations),
+        iterations_available=min(iterations) > 0,
+        hit_max_iter=min(iterations) >= option.max_iter,
+        max_iter=int(option.max_iter),
+        reference_max_iter=int(option.max_iter),
+    )
+    return _finish(observations, runtime, global_before, samples, {
+        "gauge_unchanged": bool(torch.equal(gauge, gauge_before)),
+        "sources_unchanged": all(
+            bool(torch.equal(value, before))
+            for value, before in zip(sources, sources_before)),
     })
 
 

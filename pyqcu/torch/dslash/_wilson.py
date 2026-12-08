@@ -1,3 +1,12 @@
+"""Wilson hopping and dslash kernels for the Torch backend.
+
+The hopping factor is ``-kappa/u_0``; both scalars are read with ``float``, so
+a device-independent Python float is the safest input.  Full-field kernels use
+``[4, 3, X, Y, Z, T]``; the parity helpers ``give_wilson_eo``/``give_wilson_oe``
+return the hopping contribution only, and the caller adds the on-site term
+back.  The four-direction boundary phase is applied through the same
+``boundary_phase`` argument as the native backends.
+"""
 import torch
 from pyqcu import lattice, tools
 import pyqcu.cann as _torch
@@ -111,6 +120,13 @@ def _kappa_over_u0(kappa: Optional[torch.Tensor],
     routinely pass ``kappa`` on the field device while leaving ``u_0`` at its
     CPU default, which raised "Expected all tensors to be on the same device".
     Both values are scalars, so convert each one before dividing.
+
+    Precision contract: the scalar is read with :func:`float`, so a Python
+    float or a ``float64`` tensor keeps full double precision.  A default
+    ``torch.Tensor([kappa])`` is **float32** and rounds kappa to ~2^-27
+    relative, which is the exact source of the reported c128 Clover-term
+    disagreement between the torch reference and the native backends (G23);
+    pass a Python float (or a float64 tensor) when the field is complex128.
     """
     if kappa is None or u_0 is None:
         return 1.0

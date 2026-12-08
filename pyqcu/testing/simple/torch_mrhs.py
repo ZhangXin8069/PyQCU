@@ -43,9 +43,9 @@ def build_operator(lat, mass, csw, dtype, seed, sigma):
     lattice.generate_gauge_field(U, sigma=sigma, seed=seed, verbose=False)
     U = smear.stout_smear(U, nstep=1, rho=0.125, support_parallel=False,
                           dir_ignore=4)
-    clover = dslash.make_clover(U, kappa=torch.Tensor([kappa]), csw=csw)
+    clover = dslash.make_clover(U, kappa=float(kappa), csw=csw)
     op = dslash.operator(
-        U=U, clover_term=clover, kappa=torch.Tensor([kappa]),
+        U=U, clover_term=clover, kappa=float(kappa),
         u_0=torch.Tensor([1.0]), support_parity=False,
         boundary_phase=(1, 1, 1, -1), verbose=False)
     return U, clover, op, kappa
@@ -55,7 +55,7 @@ def make_mg(lat, U, clover, kappa, dtype, levels, min_size, atol, max_iter):
     return LegacyMultigrid(
         dtype_list=[dtype] * levels,
         device_list=[torch.device("cpu")] * levels,
-        U=U, clover_term=clover, kappa=torch.Tensor([kappa]),
+        U=U, clover_term=clover, kappa=float(kappa),
         min_size=min_size, max_level=levels, mg_grid_size=(2, 2, 2, 2),
         dof_list=[12, 4][:levels], tol=atol, max_iter=max_iter,
         support_parity=False, verbose=False,
