@@ -1270,7 +1270,9 @@ and bilingual gate pass`），标签 **`stab67_1`**（`follow stab67,
 ...; [claude code].`），peeled commit 相同。四端核验（实际 `ls-remote`
 回读）：本地、GitLab、Gitee、GitHub 的 `refs/heads/main` 与
 `refs/tags/stab67_1^{}` 全部为
-`4e0b459bc22ff70a4535dd5846720783457bd685`。
+`4e0b459bc22ff70a4535dd5846720783457bd685`。台账提交（`8ff3bf4f`
+及其后的说明提交）把三端 `main` 继续向前推进；标签、发布树和 PyPI
+产物不变，四端复核仍以 `4e0b459b` 的标签目标为准。
 
 **发布门**（登录节点干净环境
 `env -i HOME=... PATH=$HOME/miniforge3/bin:... PYTHONPATH=$PWD`）：
