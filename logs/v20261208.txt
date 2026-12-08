@@ -189,7 +189,7 @@ dof [12,24]、残差 **5.2515e-07**、50 次 `mixed c64 coarse converged=1`；
 
 | # | 缺口 | 证据 | 影响 | 完成判据 |
 |---|---|---|---|---|
-| G16 | **CUDA/DCU 多 rank stout-smear 未实现（用户 2026-12-08 点名：不得遗留；**03:19 补充：待计算节点完全恢复再推进**）** | `pyqcu/cuda/stout.py` docstring；`cpp/cuda/qcu/include/lattice_stout.h` 明写 “Multi-rank: NOT implemented”；C++ 入口在进程网格非 1×1×1×1 时 `RuntimeError` | 生产 L32/L48 目前由 **torch 分布式 stout** 预平滑（worker `support_parallel=True`），CUDA 后端不能独立完成多 rank stout；不阻塞当前生产，但不满足三端功能一致 | 实现原生多 rank stout：gauge ghost 层 + 每步 MPI halo（面 + 角；注意 t 的奇偶压缩）、边界站点用 ghost link；2/4 rank 对照 torch 分布式 stout（逐位或 ≤1e-15）+ 单 rank 串行回归；正式端口加 `cuda/smear/stout` 多 rank 用例 |
+| G16 | ~~CUDA/DCU 多 rank stout-smear 未实现~~ **首个 ghost-patch 实现已 PASS（2026-12-08）**：`pyqcu/cuda/stout.py` 的 `support_parallel=True` 路径 allgather 全局 gauge、切 2 层 ghost 周期 patch、调用串行 native kernel、裁掉 ghost。2-rank c64 8³×16（grid 2×1×1×1）与串行 CUDA 参考 **逐位一致（0.0）**，回归 `pyqcu/testing/qcu/conftest.stout.multi_rank.py` PASS。**局限**：每 rank 复制全局 gauge（正确性优先）；4 rank、c128、多 step、`dir_ignore`、正式端口用例待补；原生 gauge halo 仍是生产目标 | 见左 | 生产 L32/L48 目前仍由 torch 分布式 stout 预平滑；CUDA 后端已能独立完成小格多 rank stout | 已完成功能首版；下一步原生 halo + 4 rank/c128 + 正式端口用例 |
 | G17 | Strict 多 rank coarse halo 未实现 | `pyqcu/cuda/_strict_mpi.py`（约 963 行） | Strict 只能单 rank | coarse halo 落地；2/4 rank 真残差与迭代回归 |
 | G18 | Torch Strict staggered/KD 语义未实现 | `pyqcu/torch/solver/_multigrid_core.py`（约 2544 行） | 与 QUDA/DDalphaAMG 对照缺一类 | **边界已明确（2026-12-08，fail-closed + 原因）**：strict runtime 的 null 向量 `[Nv,12,...]`、`gamma5`-Hermitian 细层伴随与 12×12 `matpc/direct_pc` 粗层均以 spin-2 Wilson/Clover 为前提；spin-1 staggered/KD 需要不同的 taste/伴随/粗层结构，复用会静默错误。错误信息与注释已写明，并指向 `variant="legacy"` 或专用 staggered 层级。实现 staggered strict 层级属新算法开发，不作为半成品项混入 |
 | G19 | CUDA `_MG_MODE_CG_` 不支持（有意 FAIL） | `cpp/cuda/qcu/include/lattice_clover_multigrid.h`（约 4419 行） | CG 外形不可用 | 保持 fail-closed；如需支持另行验收 |
@@ -1476,6 +1476,17 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
     `KUPL legacy MG rejects CUDA-only GCR/cycle mode bits`。
 - **G39 已修复**（commit `98de99b0`）：8³×16/dof24 parity MG 30 次收敛、
   真残差 8.051e-07；回归与 `torch/mg/legacy` tier-0 PASS。
+- **G16 首个多 rank 实现（ghost-bordered patch）PASS**：
+  `pyqcu/cuda/stout.py` 新增 `support_parallel=True` 路径——allgather
+  全局 gauge、切 2 层 ghost 的周期 patch、调用串行 native kernel、
+  裁掉 ghost。2-rank c64 8³×16（grid 2×1×1×1）patch 与串行 CUDA
+  全局参考 **逐位一致（max diff 0.000e+00）**；回归
+  `pyqcu/testing/qcu/conftest.stout.multi_rank.py` 通过
+  （`STOUT_MULTI_RANK_CONTRACTS PASS`，作业 75287341）。**局限**：
+  每 rank 复制全局 gauge（正确性优先，不是最终生产 halo）；4 rank、
+  c128、多 step、`dir_ignore` 与正式端口 `cuda/smear/stout` 用例待补。
+  另修 `_stout_params` 的 argv 全零导致 `applyInitQcu` 报
+  `atol must be finite and positive`。
 
 ### 12.2 优先级（按缺口与依赖）
 
@@ -1485,8 +1496,10 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
    下一步：**G10 `--mixed-coarse` 2-rank 与 4-rank 均已 PASS**
    （5.2515e-07 / 6.6847e-07，50/132 次 c64 粗层标记）；KUPL 2/4-rank
    正式门已用新库复跑；剩余 G8/G27 的 MRHS 分布式参考。
-2. **G16 CUDA/DCU 多 rank stout**：原生 gauge halo + 每步 MPI 交换；
-   2/4 rank 对照 torch 分布式 stout；正式端口增加多 rank 用例。
+2. **G16 CUDA/DCU 多 rank stout**：**首个 ghost-patch 实现已 PASS**
+   （2 rank c64 逐位一致）；下一步换成原生 gauge halo（不再每 rank
+   复制全局 gauge），补 4 rank/c128/多 step/`dir_ignore` 与正式端口
+   `cuda/smear/stout` 用例。
 3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9 的回归与性能。
 5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
