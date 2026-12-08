@@ -747,10 +747,13 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # materializes one Clover parity on the host and can exhaust a tight
     # per-node memory cap (L48 8-rank), and losing an already converged
     # solution to that bookkeeping would be the worst failure mode.
-    solution_io = _native_publish_solution(
+    solution_io_record = _native_publish_solution(
         args, rank, local_lattice, starts=starts, coordinate=coordinate,
         comm=comm, solution_np=solution_np, mpi_size=size,
         backend="cuda", solver="applyCloverMultigridQcu", kappa=kappa)
+    # Keep the report schema identical to the Torch/KUPL paths: a list of
+    # per-source I/O records (CUDA currently publishes one source).
+    solution_io = [solution_io_record] if solution_io_record else []
 
     residual_started = time.perf_counter()
     if args.skip_independent_residual:

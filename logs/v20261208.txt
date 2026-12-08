@@ -1593,6 +1593,7 @@ kernel。
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
 | L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
 | L32 KUPL mpio 生产复核 | 同题重跑走新 `publish_solution`：32 次 / **6.559232254412988e-11**（与 gather 版逐位同残差）/ PASS；`solution_io` writer=mpio **0.361 s / 402,659,864 B**；新旧解 **max_abs_diff 0.0**；需 `--mem=24G`（4 cpu/task）否则 cgroup OOM（旧 7.32 GB → 新峰值 ~7.84 GB） | 75301765（对照 75294643） |
+| L32 CUDA mpio 生产复核 | 4 rank/4 DCU c128、stout、t 反周期：PASS **8.0237e-10 / 49.54 s**；`solution_io` mpio **0.2866 s / 402,659,680 B**；旧 chunked 文件 vs 新连续文件 **max_abs_diff 0.0**；同时把 CUDA 的 `solution_io` 统一为与 Torch/KUPL 相同的列表 schema | 75304407（对照 75294988） |
 | L32 生产（CUDA/DCU） | 32³×64、4 rank/4 DCU、c128、stout、t 反周期：**8.024e-10 / 49.48 s PASS**；2 rank 单卡 16 GB OOM | 75294988 |
 | L32 生产（Torch） | 4 rank/4 DCU、c128：Legacy MG 构建期 **HIP OOM**（已用 15.00 GiB，申请 1.12 GiB）；去掉 stout 后同样 OOM，排除 stout 因素，需 8 rank/2 节点或 ≥32 GB 卡 | 75301361 / 75301460 |
 | L48 生产尝试 | 账户组上限 **8 DCUs**；**gres 是每节点计**：2 节点申请 `--gres=dcu:4`（总 8）成功，`dcu:8` 因每节点×2=16 被拒。8 rank/2 节点分配成功后，所有 `srun` 步骤仍报 `Invalid generic resource (gres) specification`（无 gres、显式 `--nodes=2`、`--gres=dcu:4` 三种均复现，2026-12-08 23:43 探针 75301995），属调度器步骤 gres 语法问题 | 75296515/75296717/75296877/75296900/75296930/75296947/75301995 |
