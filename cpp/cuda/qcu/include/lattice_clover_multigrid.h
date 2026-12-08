@@ -770,7 +770,7 @@ template <typename T> struct LatticeCloverMultigrid {
   LatticeCloverDslash<float> fine64_ee_inv, fine64_oo;
   void *fine64_gauge = nullptr;
   void *fine64_vec0 = nullptr, *fine64_vec1 = nullptr;
-  void *fine64_x = nullptr, *fine64_r = nullptr;
+  void *fine64_x = nullptr, *fine64_r = nullptr, *fine64_tmp = nullptr;
   // SCHUR-consistent coarse operators (33-tensor stencil):
   //   null_vecs[fl]  — odd-lattice null vectors [E_{l+1}, 12, X_l, Y_l, Z_l, T_l/2]
   //   hop_nn[fl]     — nearest-neighbour hopping [2, 4, E, E, X_c, Y_c, Z_c, T_c]
@@ -1074,6 +1074,54 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaStreamSynchronize(stream));
   }
 
+  // Apply the fine Schur operator to a T vector through the c64 mirror.
+  // Returns false when the mirror is disabled so the caller keeps the T path.
+  bool fine64_dslash_apply(void *out, const void *in) {
+    if (!fine64_enabled) return false;
+    const size_t n = static_cast<size_t>(levels[0].vec_sz);
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_x),
+        static_cast<const LatticeComplex<double> *>(in), n,
+        fine64_set->stream);
+    fine_dslash_op64(fine64_r, fine64_x);
+    mg_cast_64_to_128(
+        static_cast<LatticeComplex<double> *>(out),
+        static_cast<const LatticeComplex<float> *>(fine64_r), n,
+        fine64_set->stream);
+    checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
+    return true;
+  }
+
+  // residual = in - S x, evaluated in c64 and returned as a T vector.  The
+  // T-typed MR loop updates its residual implicitly; the c64 sweep must form
+  // it explicitly before the coarse restriction.
+  bool fine64_residual(void *residual, const void *in, const void *x) {
+    if (!fine64_enabled) return false;
+    const size_t n = static_cast<size_t>(levels[0].vec_sz);
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_x),
+        static_cast<const LatticeComplex<double> *>(in), n,
+        fine64_set->stream);
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_r),
+        static_cast<const LatticeComplex<double> *>(x), n,
+        fine64_set->stream);
+    fine_dslash_op64(fine64_tmp, fine64_r);
+    LatticeComplex<float> mone(-1.0f, 0.0f);
+    CUBLAS_CHECK(_cublasAxpy<float>(
+        fine64_set->cublasH, static_cast<int>(n), &mone,
+        static_cast<float *>(fine64_tmp), 1,
+        static_cast<float *>(fine64_x), 1));
+    mg_cast_64_to_128(
+        static_cast<LatticeComplex<double> *>(residual),
+        static_cast<const LatticeComplex<float> *>(fine64_x), n,
+        fine64_set->stream);
+    checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
+    return true;
+  }
+
   // out = mu MR steps applied to S x = in, starting from x = 0, in c64.
   // Returns false when the mirror is disabled so the caller keeps the
   // T-typed loop.
@@ -1180,7 +1228,8 @@ template <typename T> struct LatticeCloverMultigrid {
       fine64_oo.make(fine64_gauge);
       fine64_set->sync_parity(set_ptr->host_params[_PARITY_]);
       const size_t n = static_cast<size_t>(levels[0].vec_sz);
-      for (void **slot : {&fine64_vec0, &fine64_vec1, &fine64_x, &fine64_r}) {
+      for (void **slot : {&fine64_vec0, &fine64_vec1, &fine64_x, &fine64_r,
+                          &fine64_tmp}) {
         checkCudaErrors(cudaMallocAsync(
             slot, n * sizeof(LatticeComplex<float>), fine64_set->stream));
       }
@@ -6098,6 +6147,7 @@ template <typename T> struct LatticeCloverMultigrid {
             dv, n);
       }
       }
+      if (fine64_enabled) fine64_residual(rt0, in, out);
     } else {
       // ---- μ_pre 步固定 CG (无收敛检查；α/β 设备端计算, quda Nsteps 语义) ----
       // 每步: Ap=S·p → pv=<p,Ap> → α=rr/pv → x+=αp, r-=αAp → rr=<r,r>
@@ -6187,7 +6237,8 @@ template <typename T> struct LatticeCloverMultigrid {
       // the axpy that adds the coarse correction to `out` below.
       CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
           (T *)set_ptr->device_vec1, 1, (T *)set_ptr->device_vec2, 1));
-      fine_dslash_op(set_ptr->device_vec0, set_ptr->device_vec2);  // S·c
+      if (!fine64_dslash_apply(set_ptr->device_vec0, set_ptr->device_vec2))
+        fine_dslash_op(set_ptr->device_vec0, set_ptr->device_vec2);  // S·c
       LatticeComplex<T> mone_trace(-1, 0);
       CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
           (T *)in, 1, (T *)rt0, 1));
@@ -6222,7 +6273,8 @@ template <typename T> struct LatticeCloverMultigrid {
     // 用于方向数/单步成本消融；默认 0 保持原行为。
     const int mu_post = mg_mu_post();
     if (mu_post > 0) {
-      fine_dslash_op(set_ptr->device_vec1, out);   // S·out
+      if (!fine64_dslash_apply(set_ptr->device_vec1, out))  // S·out
+        fine_dslash_op(set_ptr->device_vec1, out);
       LatticeComplex<T> mone(-1, 0);
       CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
           (T *)in, 1, (T *)rt0, 1));
@@ -7115,6 +7167,7 @@ template <typename T> struct LatticeCloverMultigrid {
       };
       F64(fine64_gauge);
       F64(fine64_vec0); F64(fine64_vec1); F64(fine64_x); F64(fine64_r);
+      F64(fine64_tmp);
       checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
       fine64_set->end();
       delete fine64_set;
