@@ -1423,15 +1423,35 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 - **KUPL 库重建**：`env.sh` 原先指向 12-04 的 `libqcu.so`，而源码在
   12-08 有改动；已用当前源码重建（sha256 `99fdebf9…`，`KUPL_BUILD_TESTS=OFF`，
   登录节点 4 线程）。多 rank 复测使用新库。
+- **CUDA tier-0 硬单 rank**：`pyqcu/test/cuda_qcu.py::_require_cuda` 对
+  `mpi_size != 1` 直接 `_skip`（`mpi_single_rank`）；2-rank
+  `cuda/dslash/wilson` 为 SKIP（作业 75282858）。CUDA 多 rank 只能走
+  生产 worker 路径。
+- **CUDA 旧库缺陷与重建**：12-05 的 `pyqcu/cuda/libqcu.so` 在 worker 中抛
+  `Clover Multigrid: unsupported _MG_USE_GCR_ mode bits=1376259`（旧代码
+  不认识 `_MG_USE_OUTER_MODE_` 的 mu_post 位 16..23）；已用 DTK 从当前
+  源码重建（sha256 `ff41c452…`），并落位 `pyqcu/cuda/libqcu.so`。
+- **CUDA worker 2-rank PASS（G25 CUDA 列）**：作业 `75283725`
+  （2 tasks / 2 DCUs / Z100SM ×2）：`status=PASS`，
+  `final_true_residual=1.8356e-07`（独立分布式 NumPy Wilson-Clover
+  重构），两 rank 各占 gpu 0/1，local `[4,8,8,16]`，wall 0.157 s；
+  配置 grid `2×1×1×1`、c64、levels=1、fgmres + mu_post 20。
+- **G10 多 rank 状态**：2-rank `--mixed-coarse` 作业 `75282718` 的
+  rank-local coarse cache 导出在 900 s 超时；`g10-cache-*.d` 只有
+  `rank_00000.h5`、缺 `rank_00001.h5`，说明 rank 1 停在 cache 构建或
+  MPI 路径（不是 h5py 写失败）。诊断作业 `75284126`（`--verbose-build`，
+  5 min）正在定位。**这不是混合求解本身失败**；单 rank 混合仍 PASS。
 - **G39 已修复**（commit `98de99b0`）：8³×16/dof24 parity MG 30 次收敛、
   真残差 8.051e-07；回归与 `torch/mg/legacy` tier-0 PASS。
 
 ### 12.2 优先级（按缺口与依赖）
 
 1. **G25/G10 多 rank**：KUPL solve **2 rank 与 4 rank 均已 PASS**
-   （1.55e-07 / 1.56e-07）；`mrhs-shared` 4 rank 为设计内 SKIP（单 rank
-   参考）。下一步：G10 `--mixed-coarse` 多 rank、G8/G27 的 MRHS 分布式
-   参考，以及 CUDA 侧多 rank 语义核对。
+   （1.55e-07 / 1.56e-07）；CUDA worker 2-rank 也 **PASS**
+   （1.84e-07，两卡）；`mrhs-shared` 4 rank 为设计内 SKIP（单 rank 参考）。
+   下一步：G10 `--mixed-coarse` 多 rank 需先修通 rank-local coarse cache
+   导出（当前 rank 1 缺失，诊断 75284126），再补 G8/G27 的 MRHS 分布式
+   参考。
 2. **G16 CUDA/DCU 多 rank stout**：原生 gauge halo + 每步 MPI 交换；
    2/4 rank 对照 torch 分布式 stout；正式端口增加多 rank 用例。
 3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
