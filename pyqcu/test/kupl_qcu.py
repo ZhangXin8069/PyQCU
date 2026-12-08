@@ -1055,21 +1055,30 @@ def _rank_origin(option: _Options) -> tuple[int, int, int, int]:
     coordinate = [0, 0, 0, 0]
     remainder = int(mpi_rank())
     grid = option.lattice_grid
+    # ``rank = ((x*Gy + y)*Gz + z)*Gt + t``: t is the fastest axis, so peel
+    # the coordinates off with modulo from t upwards.  The previous
+    # ``remainder // prod(grid[axis+1:])`` loop assumed the opposite order:
+    # with grid (2,1,1,1) rank 1 became t=1 instead of x=1, which produced an
+    # empty time slice (origin t=16, local t=16) and a null gauge pointer in
+    # the native solver.
     for axis in range(3, -1, -1):
-        stride = int(math.prod(grid[axis + 1:]))
-        coordinate[axis] = remainder // stride
-        remainder %= stride
+        coordinate[axis] = remainder % grid[axis]
+        remainder //= grid[axis]
     return tuple(int(index * extent) for index, extent
                  in zip(coordinate, option.local))  # type: ignore[return-value]
 
 
-def _localize(field: Any, option: _Options) -> Any:
+def _localize(field: Any, option: _Options, *, compact_time: bool = False
+              ) -> Any:
     """Cut this rank's slab out of a **global** field.
 
-    The last four axes are ``x, y, z, t``; a parity-compact field carries
-    ``t/2`` there and slices exactly like the full one, because both the extent
-    and the origin are even (see :func:`_rank_origin`).  With one rank the cut
-    is the identity, so the single-rank numbers are unchanged.
+    The last four axes are ``x, y, z, t``.  A parity-compact field carries
+    ``t/2`` there, so its time origin and length are also halved; the full
+    gauge field carries ``t`` and must be cut with the full extents.  Treating
+    both alike truncated the full gauge to ``t/2`` on every multi-rank run and
+    made the independent residual reject it as
+    ``gauge (3,3,4,X,Y,Z,T/2) != local (3,3,4,X,Y,Z,T)``.  With one rank the
+    cut is the identity, so the single-rank numbers are unchanged.
     """
     if int(math.prod(option.lattice_grid)) == 1:
         return field
@@ -1077,10 +1086,19 @@ def _localize(field: Any, option: _Options) -> Any:
     local = option.local
     cuts = [slice(None)] * (field.dim() - 4)
     for index in range(4):
-        start = origin[index] if index < 3 else origin[3] // 2
-        length = local[index] if index < 3 else local[3] // 2
+        if index == 3 and compact_time:
+            start = origin[3] // 2
+            length = local[3] // 2
+        else:
+            start = origin[index]
+            length = local[index]
         cuts.append(slice(start, start + length))
-    return field[tuple(cuts)].contiguous()
+    cut = field[tuple(cuts)]
+    if cut.numel() == 0:
+        raise ValueError(
+            f"rank-local slice is empty: rank={mpi_rank()} "
+            f"origin={origin} local={local} grid={option.lattice_grid}")
+    return cut.contiguous()
 
 
 def _build_gauge(option: _Options, torch: Any, torch_dtype: Any
@@ -1851,9 +1869,11 @@ def _localized_prepare(option: _Options, *, plan: int, parity: int
     # Both layouts are cut: the solver reads ``compact`` and the independent
     # residual reads ``full``, and neither may be the global field once the
     # lattice is partitioned.
-    gauge["compact"] = _localize(gauge["compact"], option)
+    gauge["compact"] = _localize(gauge["compact"], option,
+                                 compact_time=True)
     gauge["full"] = _localize(gauge["full"], option)
-    source["compact"] = _localize(source["compact"], option)
+    source["compact"] = _localize(source["compact"], option,
+                                  compact_time=True)
     return qcu, runtime, gauge, source, started
 
 
@@ -2473,14 +2493,6 @@ def _global_solution_residual(torch: Any, option: _Options, solution: Any,
     local = option.local
     shape = tuple(int(value) for value in option.shape)
     compact = option.compact
-    # Match the reference scalar to the field precision (G23/G24): a default
-    # float32 tensor rounds kappa to ~2^-27 relative and biases every
-    # independently recomputed c128 residual.
-    kappa_tensor = torch.tensor(
-        [float(kappa)],
-        dtype=(torch.float64 if solution.dtype is torch.complex128
-               else torch.float32))
-
     def roll(value: Any, shifts: int, dims: int) -> Any:
         return _mpi_roll.roll(value, shifts=shifts, dims=dims)
 
@@ -2502,11 +2514,22 @@ def _global_solution_residual(torch: Any, option: _Options, solution: Any,
             f"gauge is {tuple(local_gauge.shape)}, the rank-local lattice is "
             f"{(3, 3, 4, *local)}")
 
+    # ``dslash.give_wilson`` uses ``cann.roll`` directly, which wraps inside
+    # the rank-local block and ignores the distributed-roll context.  That
+    # made the 2-rank residual 2.61e-01 even though the gathered global
+    # solution was 1.68e-07.  Reuse the native reference apply, whose roll is
+    # injected, with the MPI halo.
+    from pyqcu.test import native as _native
+
+    def roll(value: Any, shifts: int, dims: int) -> Any:
+        return _mpi_roll.roll(value, shifts=shifts, dims=dims)
+
     with _mpi_roll.distributed_roll(comm=comm,
                                     process_grid=option.lattice_grid,
                                     local_extents=local):
-        applied = dslash.give_wilson(local_solution, local_gauge, kappa_tensor,
-                                     with_I=True)
+        applied = _native._wilson_clover_apply(
+            torch, roll, vector=local_solution, gauge=local_gauge,
+            clover=None, kappa=float(kappa))
 
     residual = applied - local_source
     residual_sum = _sum_squares(torch, residual)
