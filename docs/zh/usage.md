@@ -1,123 +1,241 @@
-# 使用
+# 生产用法
 
-下面的示例使用 `8^4` 小格点，便于在笔记本上快速运行。每个代码块都自校验：
-断言自己的结果，而不是打印一个可能错误的数字。
+本页给出 PyQCU 生产工作流的完整可运行配方。每个 Python 块都是自包含的；
+复制到文件即可运行。需要原生后端或站点数据的块标为 `# docs-skip:` 并给出
+完整命令。
 
-## 规范场与格点常数
+## 约定
+
+| 对象 | 布局 |
+|---|---|
+| 规范场 | `[3, 3, 4, X, Y, Z, T]` |
+| 费米子场 | `[4, 3, X, Y, Z, T]` |
+| Clover 项 | `[4, 3, 4, 3, X, Y, Z, T]` |
+| 奇偶分离场 | `[2, 4, 3, X, Y, Z, T/2]`（时间轴压缩） |
+
+`kappa = 1 / (2 * mass + 8)` 与 `csw` 独立。complex128 场请把 `kappa` 传成
+Python float 或 float64 张量：默认 `torch.Tensor([...])` 是 float32，会把
+Clover 系数舍入约 `2**-27`。
+
+权威残差始终用最终精度算子重算：`||D x - b|| / ||b||`。求解器内部递推
+残差只是停机诊断，不是结果。
+
+## 1. Torch：Clover 求解与独立残差
 
 ```python
 import torch
 from pyqcu import lattice
+from pyqcu.torch import dslash, solver
 
-shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, seed=7, sigma=0.1)
-kappa = torch.tensor([0.125])
-assert lattice.check_su3(U, tol=1e-3)
+lat = (8, 8, 8, 16)
+U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+
+kappa_value = 1.0 / (2.0 * 0.05 + 8.0)
+kappa = torch.tensor([kappa_value])          # c64 场：float32 足够
+clover = dslash.make_clover(U=U, kappa=kappa, csw=1.160920226, verbose=False)
+operator = dslash.operator(
+    U=U, clover_term=clover, kappa=kappa, u_0=torch.tensor([1.0]),
+    support_parity=False, verbose=False)
+
+b = torch.randn((4, 3, *lat), dtype=torch.complex64)
+x = solver.bistabcg(
+    b=b, matvec=operator.matvec, tol=1e-6, max_iter=2000,
+    x0=torch.zeros_like(b), if_rtol=True, verbose=False)
+residual = float(torch.linalg.vector_norm(operator.matvec(x) - b)
+                 / torch.linalg.vector_norm(b))
+print(f"true residual = {residual:.3e}")
+assert residual < 1e-5
 ```
 
-`kappa` 是 hopping 参数，`kappa = 1 / (2 * mass + 8)`。Clover 系数 `csw`
-单独存放（原生 ABI 中为 `argv[7]`）。
+complex128 求解请把 `U`、`clover`、`b` 设为 `torch.complex128`，并传
+Python float 的 `kappa`（原因见 {doc}`mixed_precision`）。
 
-## Wilson 与 Clover 算子
+## 2. Torch：经后端无关门面使用 Legacy 多重网格
+
+`pyqcu.solver.Multigrid` 选择后端，进入时 `setup()`、退出时 `close()`。
+Legacy 是默认与生产目标；Strict 需显式 `variant="strict"`。
 
 ```python
+import torch
+from pyqcu import lattice
+from pyqcu.solver import Multigrid
 from pyqcu.torch import dslash
 
-src = torch.randn((4, 3, *shape), dtype=torch.complex64)
-out = dslash.give_wilson(src=src, U=U, kappa=kappa)
-assert out.shape == src.shape
-assert torch.isfinite(out).all()
-```
-
-```python
+lat = (8, 8, 8, 16)
+U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+lattice.generate_gauge_field(U, sigma=0.1, seed=42, verbose=False)
+kappa = torch.tensor([0.125])
 clover = dslash.make_clover(U=U, kappa=kappa)
-assert clover.shape == (4, 3, 4, 3, *shape)
-assert torch.isfinite(clover).all()
-```
+src = torch.randn((4, 3, *lat), dtype=torch.complex64)
 
-## 一个小型 BiCGStab 求解
+with Multigrid(
+    variant="legacy", backend="torch",
+    dtype_list=[torch.complex64] * 2,
+    device_list=[torch.device("cpu")] * 2,
+    U=U, clover_term=clover, kappa=kappa,
+    max_level=2, min_size=4, mg_grid_size=[2, 2, 2, 2],
+    dof_list=[12, 24], tol=1e-6, max_iter=500, num_restart=5,
+    support_parity=True, verbose=False,
+) as mg:
+    x = mg.solve(src)
+    report = mg.implementation.last_solve_report
 
-```python
-from pyqcu.torch import solver
-
-b = torch.randn_like(src)
 operator = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
-x = solver.bistabcg(
-    b=b, matvec=operator.matvec, tol=1e-5, max_iter=200, verbose=False)
-residual = (
-    torch.linalg.vector_norm(operator.matvec(src=x) - b)
-    / torch.linalg.vector_norm(b))
-assert residual < 1e-3, residual
+residual = float(torch.linalg.vector_norm(operator.matvec(x) - src)
+                 / torch.linalg.vector_norm(src))
+print(f"iterations={report.get('iterations')} residual={residual:.3e}")
+assert residual < 1e-4
 ```
 
-纯 Wilson 算子可以传零 Clover 项，或走 Wilson-only 路径。
-`solver.bistabcg` 是 Torch 实现；CUDA/KUPL 的原生整次求解入口通过
-`pyqcu.solver.Krylov` 访问。多重网格、原生 Krylov、cache 与 MPI 求解用法见
-{doc}`solvers`。
+`support_parity=True` 在 compact 场上运行 Schur（奇）层级，返回全场解。
+粗层 33-stencil 资产可用 `coarse_assets=[...]` 复用；否则每次 `setup()`
+都会重建。
 
-## Stout smearing
+## 3. KUPL 原生：整体求解与统一 Krylov 门面
 
-```python
-from pyqcu.torch import smear
-
-U_smeared = smear.stout_smear(U=U, nstep=1, rho=0.12)
-assert U_smeared.shape == U.shape
-assert lattice.check_su3(U_smeared, tol=1e-2)
-```
-
-## HDF5 往返
+KUPL 后端是一次原生求解调用。`QcuRuntime` 拥有 ABI 表，
+`KuplLinearOperator` 绑定奇偶-Schur 算子。
 
 ```python
-import os
-import tempfile
-from pyqcu.tools import load_tensor_h5, save_tensor_h5
-
-with tempfile.TemporaryDirectory() as directory:
-    path = os.path.join(directory, "fermion.h5")
-    save_tensor_h5(src, path)
-    restored = load_tensor_h5(path)
-assert torch.equal(restored, src)
-```
-
-张量布局原样保存，布局约定由调用方负责。`pyqcu.tools.save_tensor_h5` 等
-生产工具每次调用新建独立 HDF5 句柄，因此不同线程可以安全地写不同文件。
-
-## 原生 KUPL 后端
-
-KUPL 绑定是惰性的：导入 `pyqcu.kupl` 不会加载库，直到导入
-`pyqcu.kupl.qcu`。它按以下顺序查找：
-
-1. 设置了的 `PYQCU_KUPL_LIB`；
-2. 安装包内的 `pyqcu/kupl/libqcu.so`；
-3. `pyqcu/kupl/build/libqcu.so`；
-4. 源码树中的 `cpp/kupl/qcu/libqcu.so`。
-
-```python
-# docs-skip: requires a native KUPL library built for this machine
+# docs-skip: 需要为本机构建的 KUPL libqcu.so
+import torch
+from pyqcu import lattice, tools
+from pyqcu.api import BiCGStabControl, ResidualScope
+from pyqcu.cuda import QcuRuntime
 from pyqcu.kupl import qcu
-print(qcu.library_path())
+from pyqcu.kupl.linear_operator import KuplLinearOperator
+from pyqcu.solver import Krylov
+from pyqcu.torch import dslash
+
+lat = (8, 8, 8, 16)
+compact = (*lat[:3], lat[3] // 2)
+full_gauge = torch.empty((3, 3, 4, *lat), dtype=torch.complex64)
+lattice.generate_gauge_field(full_gauge, sigma=0.1, seed=59, verbose=False)
+gauge = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
+g = torch.Generator().manual_seed(61)
+source = torch.complex(
+    torch.randn((2, 4, 3, *compact), generator=g),
+    torch.randn((2, 4, 3, *compact), generator=g))
+
+runtime = QcuRuntime.from_lattice(
+    lat, mass=0.17, atol=1e-7, max_iter=200,
+    device="cpu", plan=1, grid=(1, 1, 1, 1), qcu_module=qcu)
+operator = KuplLinearOperator(runtime=runtime, gauge=gauge, parity=1)
+result = Krylov(
+    backend="kupl", method="bicgstab", operator=operator,
+    control=BiCGStabControl(rtol=1e-6, max_iter=200),
+).solve_result(source)
+
+full_source = tools.poooxyzt2oooxyzt(source)
+full_solution = tools.poooxyzt2oooxyzt(result.x)
+residual = dslash.give_wilson(
+    full_solution, full_gauge, runtime.kappa, with_I=True) - full_source
+relative = float(torch.linalg.vector_norm(residual)
+                 / torch.linalg.vector_norm(full_source))
+print(f"converged={result.converged} iters={result.krylov_iterations} "
+      f"residual={relative:.3e}")
+assert result.converged and relative < 2e-4
 ```
 
-统一 Krylov 门面接受 `KuplLinearOperator`；参见 `pyqcu.solver.Krylov` 与
-`pyqcu.api.BiCGStabControl`。
+KUPL 库搜索顺序：`PYQCU_KUPL_LIB`、安装包内 `pyqcu/kupl/libqcu.so`、
+源码 checkout。`python -m pyqcu --json` 报告实际加载的库。
 
-## 命令行诊断
+## 4. CUDA/DCU 原生：调度器生产 worker
+
+生产拓扑是**一个 Python 进程 = 一个 MPI rank = 一张设备**。worker 读取
+LIME/HDF5 规范场与源，做 stout 涂抹、构建 Clover 层级，原子写 HDF5 解与
+JSON 报告。
 
 ```bash
-python -m pyqcu
-python -m pyqcu --json
+# docs-skip: 需要 DCU/GPU 节点与已构建的 pyqcu.cuda 桥
+mpirun -np 4 python -m pyqcu.testing.simple.mpi.worker \
+  --backend cuda --torch-device cuda \
+  --gauge beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime \
+  --source laplace_e0_L32x64_c128.h5 \
+  --lat 32 32 32 64 --grid 2 2 1 1 --mass -0.277 --csw 1.160920226 \
+  --boundary-phase 1 1 1 -1 --atol 5e-10 --acceptance-atol 1e-9 \
+  --max-iter 4000 --dtype c128 --levels 1 --dof 12 --mg-grid 2 2 2 2 \
+  --restart 5 --outer bicgstab --smoother mr --nv-iters 1 \
+  --stout-nstep 1 --stout-rho 0.125 --seed 42 \
+  --output out.h5 --report report.json
 ```
 
-报告会打印包版本与位置、依赖版本，以及 KUPL/CUDA 原生后端是否可用。
+报告中的 `final_true_residual` 是独立的 NumPy 全场 Wilson-Clover 重算，
+不是原生递推残差。`--two-stage` 增加 c64 预热两段式；`--num-src N` 在
+一次 setup 上解 HDF5 batch `[N,4,3,X,Y,Z,T]`（Torch/KUPL worker 路径；
+CUDA 路径 fail-closed）。
 
-## 常见陷阱
+## 5. 多右端项（真正的共享 setup）
 
-* `pyqcu.tools.norm()` 已经返回 Python float；再调用 `.item()` 会抛
-  `AttributeError`。
-* PyQCU 的奇偶分裂张量压缩的是 **时间** 轴。不要把 QUDA/QDP 费米子直接
-  reshape 成 PyQCU parity 布局。
-* CUDA 生产约定是一个 Python 进程对应一个 MPI rank 与一张设备；单进程内
-  多卡只是测试驱动。
-* 为不同 CPU/GPU 架构构建的原生库可能可以导入，但第一次调用就失败；基准
-  测试应记录库路径与 SHA256。
+一次 setup、B 个 RHS、逐 RHS 独立残差。CPU 生产机制是共享层级；对 matvec
+做批量**不是** CPU 加速路线。
+
+```bash
+# Torch
+python pyqcu/testing/simple/torch_mrhs.py --lat 4 4 4 8 --batch 4 --levels 2
+
+# KUPL（原生层级只建一次）
+python pyqcu/testing/simple/kupl_mrhs.py --lat 8 8 8 16 --batch 4 \
+  --levels 2 --dof 12 24 --mg-grid 2 2 2 2 --dtype c128
+```
+
+两个驱动都会打印逐 RHS 残差、共享 vs 逐源墙钟与解差。同输入交叉验证见
+`pyqcu/testing/simple/mrhs_cross_check.py`。
+
+## 6. 混合精度
+
+支持两种形式：
+
+**两段式精化**——c64 解为 c128 解提供初值：
+
+```bash
+python pyqcu/testing/simple/kupl_two_stage.py --lat 8 8 8 16 \
+  --mass 0.05 --csw 1.160920226 --stage-atol 1e-5 --atol 1e-8
+python pyqcu/testing/simple/torch_two_stage.py --lat 8 8 8 16 \
+  --mass 0.05 --csw 1.160920226
+```
+
+**原生逐层混合层级**——c128 细层 + c64 粗层（KUPL）：
+
+```bash
+python pyqcu/testing/simple/kupl_mixed_mg.py --lat 8 8 8 16 \
+  --dof 12 24 --mg-grid 2 2 2 2 --atol 1e-6
+```
+
+驱动会同时报告同构 c128 与混合求解及独立残差。KUPL worker 的
+`--mixed-coarse` 在生产 worker 路径中启用同一层级（单 rank、levels=2）。
+详见 {doc}`mixed_precision`。
+
+## 7. 涂抹与 HDF5
+
+```python
+import os, tempfile
+import torch
+from pyqcu import lattice
+from pyqcu.torch import smear
+from pyqcu.tools import load_tensor_h5, save_tensor_h5
+
+lat = (8, 8, 8, 16)
+U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+lattice.generate_gauge_field(U, seed=7, sigma=0.1, verbose=False)
+U_smeared = smear.stout_smear(U=U, nstep=1, rho=0.125)
+assert U_smeared.shape == U.shape
+assert lattice.check_su3(U_smeared, tol=1e-2)
+
+with tempfile.TemporaryDirectory() as directory:
+    path = os.path.join(directory, "gauge.h5")
+    save_tensor_h5(U_smeared, path)
+    assert torch.equal(load_tensor_h5(path), U_smeared)
+```
+
+`save_tensor_h5`/`load_tensor_h5` 保留张量布局；PyQCU 写出的 HDF5 内部使用
+`zyxt`，在边界处转换。
+
+## 8. MPI 与设备规则
+
+* 一个 Python 进程 = 一个 MPI rank = 一张 GPU/DCU。跨设备用 MPI 格点分域
+  （`--grid X Y Z T`），不要在一个进程内创建多设备 worker。
+* 原生奇偶压缩布局要求每个 rank-local 维度为偶数，且 rank 网格整除格点。
+* `pyqcu/cuda/_multi_gpu.py` 是测试专用驱动，不是生产路径。
+* 共享集群请走调度器，并遵守站点资源上限；上面的示例按一进程一设备使用。

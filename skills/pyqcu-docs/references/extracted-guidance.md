@@ -60,7 +60,7 @@ prune、`setup.py` 排除，安装用户没有该包）。旧顶层 `examples/` 
 
 ```bash
 source ./env.sh
-python -m pyqcu.test --list                               # 正式：29 个 tier 0 用例，不 import 后端
+python -m pyqcu.test --list                               # 正式：30 个 tier 0 用例，不 import 后端
 python -m pyqcu.test --quick                              # 正式：tier 0，8 8 8 16，c64
 python -m pyqcu.test --mode list --json -                 # 正式：full-mode 台账行，不执行
 python -m pyqcu.test --backend cpu --dtype complex128 --solver cg
@@ -425,3 +425,5 @@ mpirun -np 1 python -u conftest.py
 | `docs/quda_pyqcu_completion_ledger_20261202.md` | 2026-12-02 完成度台账（C 级）。 |
 | `docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md` | QUDA 源码对照（C 级）。 |
 | `docs/stout_smear.md` | stout 数学定义、指数化与 `dir_ignore` 语义。 |
+
+| `docs/testing_workflow.md` | 测试全流程（`python -m pyqcu.test` 判据、`pyqcu/testing`、MPI、生产驱动、失败复现与资源纪律）。 |

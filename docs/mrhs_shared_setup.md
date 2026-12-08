@@ -60,10 +60,12 @@ gauge and the same sources.  At 6³×12 c128, atol 1e-9:
 - per-source solution relative difference **3.48e-8 – 4.51e-8** — PASS;
 - cross-residuals (each backend's operator on the other's solution)
   **5.5e-9 – 6.1e-9**.  The script gates them with a separate
-  `--cross-atol 1e-8`: the known cross-backend Clover-construction
-  difference (~1e-9) is amplified to ~6e-9 here, and applying the 1e-9
-  own-residual gate to a cross-operator residual would misreport it as a
-  solver failure;
+  `--cross-atol 1e-8`.  These numbers predate the 2026-12-08 kappa-precision
+  fix (G23): the torch driver passed `kappa` as a float32 scalar, biasing the
+  torch operator by 2**-27 and amplifying to ~6e-9 across operators.  With a
+  float64 scalar the c128 Clover terms agree to 2.1e-16, so the cross
+  residuals must be re-measured before quoting them as an inherent backend
+  difference;
 - the difference is the operator difference plus solver tolerance, not a
   backend defect.
 
@@ -79,6 +81,7 @@ because each side stops at 1e-6; cross-validation must use a tight tolerance.
 | Same-input cross-check | `pyqcu/testing/simple/mrhs_cross_check.py` |
 | Facade contract tests | `pyqcu/testing/python/test_mrhs_shared.py` |
 | Formal port case | `python -m pyqcu.test --only torch/solver/mrhs-shared` |
+| Native formal port case | `python -m pyqcu.test --only kupl/solver/mrhs-shared` — one native runtime, B=2 RHS, per-RHS true residual and a Torch Wilson reference solve (c64: 2.23e-7 / 6.57e-6; c128: 7.45e-12 / 8.14e-10; both PASS) |
 
 ## Known boundaries
 

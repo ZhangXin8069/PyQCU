@@ -35,7 +35,7 @@ up 20 days, 122 users, load average: 101.14, 103.69, 100.52   # 仅 48 核
 |---|---|
 | 全量 `pytest pyqcu/testing` / `pytest pyqcu/testing/python` | 分钟级到小时级，且常驻内存数 GB |
 | 后台 `nohup ... &` 跑训练/求解/矩阵扫描 | 脱离终端后不会被会话回收，无人看管 |
-| `python -m pyqcu.test --quick` 之外的一切测试套件 | `--quick` 已是 29 个 tier 0 用例的快速门 |
+| `python -m pyqcu.test --quick` 之外的一切测试套件 | `--quick` 已是 30 个 tier 0 用例的快速门 |
 | 任何 `multiprocessing` / `torch` 多线程默认并行度的长任务 | `OMP_NUM_THREADS` 未限制时会吃满 48 核 |
 | **把编译/打包/`pip install` 提交到计算节点** | GPU 节点是稀缺资源，编译是纯 CPU 任务（见 §1.0） |
 

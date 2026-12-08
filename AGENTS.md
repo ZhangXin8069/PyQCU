@@ -26,7 +26,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - 生产求解：`python pyqcu/testing/simple/solve_case.py --backend cuda|quda|kupl`（原子写解，
   失败不发布）；性能测量用 `compare_three_way.py`，说明见 `pyqcu/testing/simple/README.md`
 - 测试：正式快速端口 `python -m pyqcu.test --quick`（随包发行，安装态可跑；`--list` 列出
-  29 个 tier 0 用例与生效配置，`--lattice-size`/`--lattice-grid`/`--mg-grid`、
+  30 个 tier 0 用例与生效配置，`--lattice-size`/`--lattice-grid`/`--mg-grid`、
   `--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`、
   `--backend` 的 `cpu`/`dcu`/`npu` 别名等选项只改参数与筛选；`--mode list/prepare/prewarm/
   solve/merge/run/validate` 是 full-mode 工作台账，`--threads` 只在 torch runner 应用、
@@ -93,10 +93,18 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
      调度器。不得终止已在计算节点上运行的编译任务，避免浪费。
   6. 报告机时必须给出：作业数、核数、实际 `Elapsed`。没有这些数字的"已完成"
      视为未报告资源成本。
+- **用户设置的监视器是硬性约束（不得自行停止）**：由用户明确要求布防的
+  轮询/监视器（Monitor、后台 focus 任务等）**只能由用户的明确指令停止**。
+  代理不得以“任务已完成”“暂无新进展”“节省资源”“避免空转”等任何理由
+  自行 `TaskStop`、杀死或不再续期。系统对单次监视器有硬到期上限（当前
+  Monitor 为 30 分钟），到期后代理**必须立即重新布防**，直到用户明确说停；
+  用户未说停而监视器消失即视为违规。新建监视器/续期的命令与间隔以用户
+  指定为准（默认 60 s）。
+
 - **平台支持边界**：PyQCU **不支持 macOS**；仅 Torch 后端（`pyqcu.torch`、`pyqcu/` 的 lattice/tools/api 层）在 macOS 上可用。原生 KUPL/CUDA/DCU 后端、原生构建链与 PyPI 产物只面向 Linux（x86_64/aarch64）。因此不得为 macOS 保留 Mach-O 兼容逻辑（`libqcu.dylib` 落位、`install_name_tool`/`codesign` 重链、`otool`/`_dyld_*` 探测），也不得让 `*.dylib` 进入 sdist/wheel 或 `package_data`；发现此类残留按打包缺陷处理，不按平台适配处理。
 - **测试源约定**：**性能测试统一点源**（`pyqcu.lattice.point_source`，单时空点、spin/color 全填），因为点源激发全部本征模、迭代次数更多、更接近真实生产且条件固定；**正确性测试在小格点上用「点源 + 随机源」双源**，随机源用于暴露与源无关的实现缺陷。性能数字必须记录源类型、源坐标（默认 `[0,0,0,0]`）与 gauge 身份；点源与随机源的迭代数不可互相比较。
 - **性能对比口径**：迭代数与独立真残差是机器无关的强判据，**任何机器之间都必须逐项核对**；墙钟**可以跨机器比较**，但前提是先写明硬件与环境身份（GPU 型号/compute_cap/显存/驱动、CPU 型号/核数、NUMA、编译架构 `sm_XX` 与 cubin/PTX、库 SHA256、`OMP_NUM_THREADS`、CUDA/编译器版本），并在报告中同时给出绝对值与样本统计（warmup 次数、重复次数、median/min/max）。硬件信息缺失的墙钟只能标注为「不可比」，不得据此宣称加速或回退。CPU 与 GPU 不合并成单一加速比。
-- **测试**：正式用例只在 `pyqcu.test`（`python -m pyqcu.test --quick`，28 个 tier 0 跨后端
+- **测试**：正式用例只在 `pyqcu.test`（`python -m pyqcu.test --quick`，30 个 tier 0 跨后端
   快速门，随 sdist/wheel 发行）；展开选项（格点/MPI 网格/MG 网格、规范场与源、
   `mass`/`kappa`/`csw`、`solver`/`dslash`、`device`/`threads`、`backend` 的
   `cpu`/`dcu`/`npu` 别名）只改参数与用例筛选，矩阵以 `--list` 为准；`--mode
@@ -117,14 +125,14 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   **只在这些用例确实没有覆盖目标时才写脚本**，并在报告里写明为什么
   `pyqcu.test` 不适用。
 
-  **已知边界**：`kupl/solve/bistabcg` 与 `cuda/solve/bistabcg` 在
-  `MPI_COMM_WORLD` 大小 > 1 时会以 `mpi_single_rank` SKIP。这与后端的 MPI 能力无关
-  ——两个 runner 都在 `_prepare()` 里无条件调用 `_require_single_rank(size)`
-  （`pyqcu/test/kupl_qcu.py:1686`、`pyqcu/test/cuda_qcu.py` 对应处）。
-  物理原因是它们的残差判据要求**全局**重算
-  `‖D_W ψ − b‖ / ‖b‖`（`D_W = give_wilson(with_I=True)`，即 Torch 的 Wilson 算符），
-  而 runner 目前只从局部解构造，没有做 halo 交换把各 rank 的边界面拼起来，
-  所以在多 rank 下无法给出可信的全格点残差。
+  **已知边界（2026-12-08 再次核对）**：`Case.requires` 里的
+  `mpi_single_rank` **只是 `--list`/selfcheck 的元数据，不会触发 SKIP**；
+  真正产生 SKIP 的是 runner 内的 `_require_single_rank()`。KUPL 的
+  `run_solve_bistabcg` 已无该调用（`_localized_prepare` 切分域、
+  `_global_solution_residual` 分布式重算、`export_solution` 全局收集），
+  因此它在 size>1 时**会直接运行**——只差一次 2/4 rank 实测。CUDA 侧
+  `cuda_qcu.py` 当前也未见 `_require_single_rank`，但多 rank 语义未核对。
+  旧说明“两个 runner 都在 `_prepare()` 无条件单 rank”已过时。
 
   要测多 rank 一致性，三条路：
   1. `<backend>/dslash/*` 用例——它们支持分域；
@@ -146,7 +154,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 | `cpp/cuda/qcu/` | C++ CUDA 后端：`src/`（32 个 .cu 内核）、`include/`（24 个模板头）、`python/pyqcu.h`（C API 41 个入口，须与 `qcu_api.pxd`、`qcu.pxd` 同步）。KUPL 侧也是 41 个（同样包含 `applyStoutSmearQcu`）；`pyqcu/test/kupl_qcu.py` 的 ABI 门只要求**下界 + KUPL 包含 CUDA 集合**，允许未来单端新增入口，以及共享入口的**可选尾参**扩展（当前唯一豁免：CUDA `applyMultigridBuildStencilLocalQcu` 的 `_null_vectors_left`），不要求两边精确相等 |
 | `cpp/kupl/qcu/` | 独立 C++17 MPI+OpenMP CPU 后端：4D rank halo、NUMA/OpenMP 绑定、canonical c64/c128 Wilson/Clover dslash、Wilson/Clover 求解器、3D Laplacian、正确性与吞吐测试 |
 | `cpp/{cann,dtk,maca}/qcu/` | 占位 PASS，无实现 |
-| `pyqcu/test/` | 正式快速测试端口：`python -m pyqcu.test`（`--list`/`--quick`/`--json`，以及格点/MPI 网格/MG 网格、`--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`/`--threads`、`--backend cpu/dcu/npu` 等选项），stdlib-only 导入，随 sdist/wheel 发行；29 个 tier 0 跨后端正确性门（`[8,8,8,16]`、c64、单 rank、无数据文件），不承载性能结论；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账（rows/reports/solutions/caches，`--resume`/`--skip-failed`/`--run-label`），`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录 |
+| `pyqcu/test/` | 正式快速测试端口：`python -m pyqcu.test`（`--list`/`--quick`/`--json`，以及格点/MPI 网格/MG 网格、`--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`/`--threads`、`--backend cpu/dcu/npu` 等选项），stdlib-only 导入，随 sdist/wheel 发行；30 个 tier 0 跨后端正确性门（`[8,8,8,16]`、c64、单 rank、无数据文件），不承载性能结论；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账（rows/reports/solutions/caches，`--resume`/`--skip-failed`/`--run-label`），`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录 |
 | `pyqcu/testing/` | 非正式测试入口（仅 checkout，`MANIFEST.in` prune、`setup.py` 排除，安装用户没有该包）：`python/`（纯 Python 主套件）、`qcu/`（C++ CUDA 后端）、`kupl/`（CPU 后端 Python ABI/参考差分）、`quda/`、`pyquda/`、`cpu/npu/dcu/gpu/profiler/benchmark/`、`regression/session-2026-08-24/`、`data/`（参考 HDF5）；TileLang 无独立测试目录，按需调用 `pyqcu.testing.test_matmul()` |
 | `skills/` | 项目技能库（45 个技能目录：SKILL.md + 简短 AGENTS.md，目录级领域知识文档；目录名一律 `pyqcu-` 前缀；索引与技能表见 `skills/AGENTS.md`） |
 | `docs/` | 正式独立文档与指南（`.pdf`/`.tex`/`.md`）：`dims.md`、`env.md`、`install.md`、`examples.md`、`profiler.md`、`ORGANIZATION.md`；提升文档直接位于 `docs/**` |

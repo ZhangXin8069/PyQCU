@@ -44,8 +44,28 @@ Implementations:
 - **CUDA/DCU**: not implemented yet — the fine-level MR smoother is fixed at
   the outer precision (`apply_mg_prec`); only the coarse levels can be c64.
   This is gap G9 in `logs/v20261208.txt` and the highest-value kernel work.
-- **KUPL**: the native Legacy-MG explicitly rejects per-level mixed precision;
-  the two-stage is the supported route (gap G10).
+- **KUPL**: the native Legacy-MG accepts one mixed shape: a two-level
+  hierarchy with a c128 fine level and a c64 coarse level.  The c64 coarse
+  hierarchy is built independently
+  (`build_coarse_assets(dtype=np.complex64)`) and registered as its own
+  `LatticeSet<float>`; the c128 solve references it through the registry-key
+  slots 48/49 plus the c64 stencils in slots 50/51/52 (never a raw pointer —
+  KUPL stores a `"KUPL"` slot token and resolves sets through
+  `find_lattice_set`).  Driver:
+  `pyqcu/testing/simple/kupl_mixed_mg.py`.  The float coarse Krylov is a
+  BiCGStab whose non-finite iterate is replaced by a zero correction; the
+  outer c128 FGMRES and the caller's true residual stay authoritative.
+  Single-rank 8³×16 is a functional PASS (both true residuals ≤1e-6 and the
+  verbose trace records the float coarse branch) but **not a reproducible
+  speedup**: five single-sample runs gave 0.79–1.30×.  When the outer
+  iteration counts line up (30/30) the mixed path is consistently slower
+  (0.79–0.92×); the 1.29–1.30× samples came from runs where the homogeneous
+  FGMRES took 46 iterations, and the count itself varies 30–46 because the
+  OpenMP reduction order is not deterministic. Repeated measurements on an exclusive node, with the coarse
+  BiCGStab iterations recorded separately, are required before making a
+  performance claim at this volume.  Multi-rank is **not** validated yet: the c64 set is
+  built on the fine geometry, so the coarse halo path must be measured
+  before claiming distributed support.
 
 ### Measured Torch result (8³×16 c128, mass 0.05, levels=2, min_size=4)
 
@@ -76,8 +96,12 @@ stout-smeared gauge and source and runs the two-stage recipe on each.  At
 - KUPL: 31 second-stage iterations, independent true residual 3.61e-10;
 - solution relative difference **1.07e-7** — PASS.
 
-The difference is the known cross-backend Clover-construction difference plus
-the two solver tolerances.
+These numbers predate the 2026-12-08 kappa-precision fix (G23): the torch
+driver passed `kappa` as a default float32 scalar, which biased the torch
+Clover coefficient by 2**-27.  With a float64 scalar the native and torch
+Clover terms agree to 2.1e-16 in complex128, so re-measurement is expected to
+shrink the solution difference; it is pending a working MPI environment (the
+login node currently fails even a single-rank `Allreduce`).
 
 ## Acceptance rules
 
@@ -91,11 +115,14 @@ the two solver tolerances.
 
 ## Known boundaries
 
-- Torch `support_parity=True` with `levels == 2` is fixed (2026-12-08):
-  Schur-based null vectors, a lazy ``R S P`` coarse operator, and full-field
-  reconstruction on both the normal and the ``initial_residual`` early exit.
-  ``levels > 2`` and cached coarse assets are still refused explicitly.
+- Torch `support_parity=True` is fixed for any level count (2026-12-08):
+  Schur-based null vectors, a lazy ``R S P`` coarse operator per level, and
+  full-field reconstruction on both the normal and the
+  ``initial_residual`` early exit.  Two and three levels are measured
+  (`test_parity_mg.py`, `torch_parity_mg.py`); cached coarse assets are
+  still refused explicitly because storing the Schur 33-stencil is not
+  implemented.
 - `operator.matvec` now requires `ndim == 6` for the canonical `[4,3,...]`
   layout; without that a coarse `[E=4, X=3, ...]` field was misidentified.
-- KUPL `_MG_USE_OUTER_MODE_` does not implement CUDA's mu_post packing bits
-  16..23 (G15).
+- KUPL `_MG_USE_OUTER_MODE_` implements CUDA's mu_post packing bits 16..23
+  (value+1, G15); `PYQCU_MG_MU_POST` is the environment fallback.

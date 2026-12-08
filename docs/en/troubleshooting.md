@@ -94,6 +94,10 @@ For multigrid details, see {doc}`solvers`. For the low-level native ABI, see
 * `TileLang is unavailable` is an optional-dependency notice. It does not
   affect Torch, KUPL, or CUDA paths.
 * `pyqcu.tools.norm()` already returns a Python `float`; do not call `.item()`.
+* For a complex128 field, pass `kappa` as a Python float or a `float64`
+  tensor. `torch.Tensor([kappa])` is float32 and rounds the Clover coefficient
+  by about `2**-27`; the solver still converges, but the operator differs from
+  the native backends at the 1e-9 level.
 * Torch Legacy `Multigrid.solve_result()` returns `UNKNOWN`/`None` for fields
   the backend does not expose. This is deliberate; do not infer them.
 * A native library built on another machine may import but fail at the first

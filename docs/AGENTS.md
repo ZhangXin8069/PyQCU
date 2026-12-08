@@ -5,7 +5,7 @@ PyQCU 参考文档。
 > 2026-09-27 迁移：顶层 `examples/` 已迁入 `pyqcu/testing/`。本目录旧报告中若
 > 出现 `examples/...`，应映射为 `pyqcu/testing/...`；现行文档已统一使用新路径。
 
-当前 `docs/` 顶层共有 **71 份 Markdown 文档（含本索引）**。下表只维护文件职责；
+当前 `docs/` 顶层共有 **72 份 Markdown 文档（含本索引）**。下表只维护文件职责；
 权威级别、唯一主责技能和提取边界见
 [`skills/pyqcu-docs/references/project-docs-map.md`](../skills/pyqcu-docs/references/project-docs-map.md)。
 
@@ -13,8 +13,8 @@ PyQCU 参考文档。
 
 `docs/en/` 与 `docs/zh/` 是 PyQCU Read the Docs 双语站点的唯一源文，各含
 `.readthedocs.yaml`、`conf.py`、`index.rst`、`requirements.txt` 与
-`overview.md`、`usage.md`、`solvers.md`、`performance.md`、`install.md`、
-`troubleshooting.md` 六页。沿用 PyQCD 的
+`overview.md`、`quickstart.md`、`usage.md`、`solvers.md`、`mixed_precision.md`、
+`performance.md`、`install.md`、`troubleshooting.md` 八页。沿用 PyQCD 的
 约定：站点根不设 `.readthedocs.yaml`，两份配置分别位于 `docs/en/` 与 `docs/zh/`，
 在 RTD 网页按语言指定；项目 slug 固定为 `pyqcu`。站点视角是已安装的
 `pip install pyqcu` 包，不引用仓库内 `pyqcu/testing` 路径；确需源码仓库的段落必须
@@ -28,6 +28,7 @@ PyQCU 参考文档。
 | `dims.md` | 维度命名方案（`s`=spin、`c`=color、`d`=direction、`p`=parity、`x/y/z/t`=时空）。`ccdxyzt`、`scxyzt`、`psctzyx` 等约定 |
 | `env.md` | Python 环境设置；`env.sh` 导出当前仓库优先的 `PYTHONPATH`、CUDA/DCU/KUPL 库路径与保守 KUPL 默认值，并配置可用 QUDA 安装树 |
 | `install.md` | 安装指南 — CUDA/DCU/KUPL 后端选择和 install.sh 工作流 |
+| `testing_workflow.md` | 测试全流程：环境准备、原生构建、`pyqcu.test` 快速/筛选/判据、`pyqcu.testing`、MPI、生产驱动、失败复现与资源纪律 |
 | `dcu_build_backend.md` | DCU/DTK 构建选路、ROCm/HIP 验证、测试、生产限制和故障排查 |
 | `kupl_only_deployment.md` | 纯 KUPL 无 CUDA 安装、旧版 PyTorch 兼容、环境检测、生产 BiStabCG/真实 Legacy-MG、HBM、升级和故障排查手册 |
 | `mrhs_parity.md` | 多右端（MRHS）与奇偶（MATPC）求解契约：两个正交维度、三端能力边界与 fail-closed 语义、批量 ABI 草案、实测迭代矩阵与已知坑 |

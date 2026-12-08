@@ -1,74 +1,64 @@
 # 概览
 
-PyQCU 是一个格点 QCD 算子与求解器工具库，提供 Wilson/Clover Dirac 算子、
-stout 与 Wuppertal smearing、BiCGStab/CG/FGMRES 求解器、Legacy/Strict 多重网格
-层级，以及 MPI rank 网格层。同一套 Python 公共接口驱动三条执行路径：
+PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
+Krylov 求解、多重网格层级与 3D Laplacian 本征对。同一套 Python API 驱动
+三条执行路径：
 
-* Torch 后端（`pyqcu.torch`），通过 `pyqcu.cann` 兼容层运行在 CPU、CUDA 或
-  昇腾 NPU 上；
-* KUPL CPU 后端（`pyqcu.kupl`），独立的 C++17 MPI+OpenMP 实现，经 `ctypes`
-  加载；
-* CUDA/DCU 后端（`pyqcu.cuda`），C++/CUDA 实现，经 Cython 桥暴露。
+| 后端 | 模块 | 运行位置 |
+|---|---|---|
+| Torch/CANN | `pyqcu.torch` | CPU、CUDA、昇腾 NPU |
+| KUPL CPU | `pyqcu.kupl` | 独立的 C++17 MPI+OpenMP CPU 库 |
+| CUDA/DCU | `pyqcu.cuda` | CUDA/DCU，经 Cython 桥 |
 
-本版本为 `0.1.25`。发行包是源码包：安装机具备工具链时现场构建 KUPL 库，
-CUDA/DCU 库则按机会构建。
+Torch 路径总是可用。KUPL 与 CUDA/DCU 是可选原生库；
+`python -m pyqcu --json` 会报告是否找到。
 
 ## 数据布局
 
-张量采用通道在前、四个时空轴在最后的布局：
+张量采用 channel-first，四个时空轴在最后：
 
 | 对象 | 形状 |
 |---|---|
 | 规范场 | `[3, 3, 4, X, Y, Z, T]` |
 | 费米子场 | `[4, 3, X, Y, Z, T]` |
 | Clover 项 | `[4, 3, 4, 3, X, Y, Z, T]` |
-| 奇偶分裂场 | `[2, 4, 3, X, Y, Z, T/2]` |
+| 奇偶分离场 | `[2, 4, 3, X, Y, Z, T/2]` |
 
-ward 索引用负整数（`wards["x"] == -4`、`wards["t"] == -1`），因此张量带额外
-前缀轴时仍然正确。
+ward 索引为负数（`wards["x"] == -4`、`wards["t"] == -1`），张量带额外
+前缀轴时仍正确。
 
-## 快速自检
+`kappa = 1 / (2 * mass + 8)` 与 `csw` 相互独立。complex128 场请把 `kappa`
+传成 Python float 或 float64 张量；默认 float32 张量标量会舍入 Clover
+系数。
 
-```python
-import torch
-from pyqcu import lattice
-
-shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, seed=42, sigma=0.1)
-assert U.shape == (3, 3, 4, *shape)
-assert lattice.check_su3(U, tol=1e-3)
-print("gauge field OK", tuple(U.shape))
-```
-
-安装好包与依赖后，Torch 后端总是可导入。原生 KUPL/CUDA 是否可用由下面的
-命令报告：
+## 验证安装
 
 ```bash
-pyqcu
-pyqcu --selftest
-pyqcu --json
+python -m pyqcu           # 版本、路径、后端可用性
+python -m pyqcu --json    # 机器可读
+python -m pyqcu --selftest
 ```
 
-`pyqcu` 是安装后的 console script；`python -m pyqcu` 等价。
-`--selftest` 会跑 Torch/KUPL/CUDA 三层，缺少原生后端时报告 `SKIP`。
+`--selftest` 在每个可用后端上解一个小系统。缺失 KUPL/CUDA 库会报告
+`SKIP`，不是失败。
 
-## 包结构
+## 包层次
 
 | 模块 | 用途 |
 |---|---|
-| `pyqcu.api` | 后端无关的配置、结果、能力与 Protocol 对象 |
-| `pyqcu.lattice` | Gamma/Gell-Mann 矩阵、SU(3) 检查、规范场与源场生成 |
-| `pyqcu.torch` | Torch/CANN 的 dslash、smearing、求解器与数值工具 |
-| `pyqcu.kupl` | KUPL CPU 库的 `ctypes` 绑定与多重网格封装 |
-| `pyqcu.cuda` | CUDA/DCU 库的 Cython 桥与多重网格封装 |
-| `pyqcu.solver` | 跨后端的统一 `Krylov` 与 `Multigrid` 选择器 |
+| `pyqcu.api` | 后端无关的配置、结果、能力与 Protocol |
+| `pyqcu.lattice` | gamma/Gell-Mann 矩阵、SU(3) 检查、规范场/源生成 |
+| `pyqcu.torch` | Torch/CANN dslash、涂抹、求解器与数值工具 |
+| `pyqcu.kupl` | KUPL CPU 库的 `ctypes` 绑定与 Legacy-MG 包装 |
+| `pyqcu.cuda` | CUDA/DCU 的 Cython 桥、runtime 与多重网格包装 |
+| `pyqcu.solver` | 跨后端的统一 Krylov 与 Multigrid 选择器 |
 | `pyqcu.tools` | MPI/布局、HDF5、环境、预算与绘图工具 |
 
-## 参见
+## 下一步
 
-* {doc}`usage`：算子、smearing、求解器与 HDF5 往返。
-* {doc}`solvers`：迭代、多重网格与原生求解路径的选择与完整调用。
-* {doc}`install`：安装、原生构建变量与验证。
-* {doc}`performance`：历史跨平台测量及其可复现性状态。
-* {doc}`troubleshooting`：安装、原生后端与求解器故障排查。
+* {doc}`quickstart` — 安装、首次求解、预期输出。
+* {doc}`usage` — 生产用法：多重网格、原生求解、多右端项、混合精度、
+  涂抹、HDF5。
+* {doc}`solvers` — 求解器选择与精确调用签名。
+* {doc}`install` — 原生构建与环境变量。
+* {doc}`troubleshooting` — 常见故障与修复。

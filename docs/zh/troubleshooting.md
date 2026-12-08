@@ -89,6 +89,9 @@ rpath，期望 `pyqcu/cuda/libqcu.so` 同目录。
 
 * `TileLang is unavailable` 是可选依赖提示，不影响 Torch/KUPL/CUDA 路径。
 * `pyqcu.tools.norm()` 已经返回 Python `float`，不要再调用 `.item()`。
+* complex128 场请把 `kappa` 传成 Python float 或 float64 张量。
+  `torch.Tensor([kappa])` 是 float32，会把 Clover 系数舍入约 `2**-27`；
+  求解仍会收敛，但算子与原生后端在 1e-9 量级不同。
 * Torch Legacy 的 `Multigrid.solve_result()` 对未暴露字段返回
   `UNKNOWN`/`None`；这是设计行为，不要根据配置推断。
 * 在其他机器构建的原生库可能可以导入，但第一次调用就失败；基准测试应记录库

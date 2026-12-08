@@ -1,24 +1,21 @@
 # Overview
 
-PyQCU is a lattice-QCD operator and solver toolkit. It provides Wilson and
-Clover Dirac operators, stout and Wuppertal smearing, BiCGStab/CG/FGMRES
-solvers, Legacy and Strict multigrid hierarchies, and an MPI rank-grid layer.
-The same public Python API drives three execution paths:
+PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
+Krylov solves, multigrid hierarchies, and 3D Laplacian eigenpairs on a
+four-dimensional lattice. The same Python API drives three execution paths:
 
-* the Torch backend (`pyqcu.torch`), running on CPU, CUDA, or Ascend NPU
-  through the `pyqcu.cann` compatibility layer;
-* the KUPL CPU backend (`pyqcu.kupl`), an independent C++17 MPI+OpenMP
-  implementation loaded through `ctypes`;
-* the CUDA/DCU backend (`pyqcu.cuda`), a C++/CUDA implementation exposed
-  through a Cython bridge.
+| Backend | Module | Runs on |
+|---|---|---|
+| Torch/CANN | `pyqcu.torch` | CPU, CUDA, Ascend NPU |
+| KUPL CPU | `pyqcu.kupl` | CPU via an independent C++17 MPI+OpenMP library |
+| CUDA/DCU | `pyqcu.cuda` | CUDA/DCU via a Cython bridge |
 
-This release is `0.1.25`. The package is distributed as a source archive; the
-KUPL library is built on the installing machine when the toolchain is
-available, and the CUDA/DCU library is built opportunistically.
+The Torch path is always available. KUPL and CUDA/DCU are optional native
+libraries; `python -m pyqcu --json` reports whether each was found.
 
 ## Data layout
 
-Tensors use a channel-first layout with the four spacetime axes last:
+Tensors are channel-first with the four spacetime axes last:
 
 | Object | Shape |
 |---|---|
@@ -27,53 +24,41 @@ Tensors use a channel-first layout with the four spacetime axes last:
 | Clover term | `[4, 3, 4, 3, X, Y, Z, T]` |
 | Parity-split field | `[2, 4, 3, X, Y, Z, T/2]` |
 
-Ward indices use negative indexing (`wards["x"] == -4`, `wards["t"] == -1`),
-so they remain correct when a tensor carries extra prefix axes.
+Ward indices are negative (`wards["x"] == -4`, `wards["t"] == -1`) so they
+remain valid when a tensor carries extra prefix axes.
 
-## Quick check
+`kappa = 1 / (2 * mass + 8)` and `csw` are independent. For complex128 fields
+pass `kappa` as a Python float or a `float64` tensor; the default float32
+tensor scalar rounds the Clover coefficient.
 
-```python
-import torch
-from pyqcu import lattice
-
-shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, seed=42, sigma=0.1)
-assert U.shape == (3, 3, 4, *shape)
-assert lattice.check_su3(U, tol=1e-3)
-print("gauge field OK", tuple(U.shape))
-```
-
-The Torch backend is always importable once the package and its dependencies
-are installed. Native KUPL/CUDA availability is reported by:
+## Verify the installation
 
 ```bash
-pyqcu
-pyqcu --selftest
-pyqcu --json
+python -m pyqcu           # version, paths, backend availability
+python -m pyqcu --json    # machine-readable
+python -m pyqcu --selftest
 ```
 
-`pyqcu` is the installed console script; `python -m pyqcu` is equivalent.
-`--selftest` runs the Torch/KUPL/CUDA layers and reports missing native
-backends as `SKIP`.
+`--selftest` solves a small system on every available layer. A missing KUPL or
+CUDA library is reported as `SKIP`, not as a failure.
 
 ## Package layers
 
 | Module | Purpose |
 |---|---|
-| `pyqcu.api` | Backend-neutral configuration, result, capability, and Protocol objects |
-| `pyqcu.lattice` | Gamma matrices, Gell-Mann matrices, SU(3) checks, gauge/source generation |
-| `pyqcu.torch` | Torch/CANN dslash, smearing, solvers, and numerical helpers |
-| `pyqcu.kupl` | `ctypes` binding and multigrid wrappers for the KUPL CPU library |
-| `pyqcu.cuda` | Cython bridge and multigrid wrappers for the CUDA/DCU library |
-| `pyqcu.solver` | Unified `Krylov` and `Multigrid` selectors across backends |
+| `pyqcu.api` | Backend-neutral configuration, results, capabilities, Protocols |
+| `pyqcu.lattice` | Gamma/Gell-Mann matrices, SU(3) checks, gauge/source generation |
+| `pyqcu.torch` | Torch/CANN dslash, smearing, solvers, numerical helpers |
+| `pyqcu.kupl` | `ctypes` binding and Legacy-MG wrapper for the KUPL CPU library |
+| `pyqcu.cuda` | Cython bridge, runtime, and multigrid wrappers for CUDA/DCU |
+| `pyqcu.solver` | Unified Krylov and Multigrid selectors across backends |
 | `pyqcu.tools` | MPI/layout, HDF5, environment, budget, and plotting helpers |
 
-## See also
+## Next
 
-* {doc}`usage` for operators, smearing, solvers, and HDF5 round-trips.
-* {doc}`solvers` for choosing iterative, multigrid, and native solver paths.
-* {doc}`install` for installation, native build variables, and verification.
-* {doc}`performance` for historical cross-platform measurements and their
-  reproducibility status.
-* {doc}`troubleshooting` for installation, native-backend, and solver failures.
+* {doc}`quickstart` — install, first solve, expected output.
+* {doc}`usage` — production recipes: multigrid, native solves, MRHS, mixed
+  precision, smearing, HDF5.
+* {doc}`solvers` — solver selection and exact call signatures.
+* {doc}`install` — native builds and environment variables.
+* {doc}`troubleshooting` — common failures and fixes.
