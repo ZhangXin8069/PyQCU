@@ -1482,3 +1482,33 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 同时 ≤4 作业；单作业 ≤8 tasks、≤4 cpus/task、≤2 h（L48 例外 ≤16 tasks/
 ≤4 节点）；提交前 `squeue`、结束 `scancel` 残留；报告给出作业数、核数、
 实际 `Elapsed`。当前 `xahdtest` 已恢复（8 节点 idle），队列干净。
+
+### 12.4 G16 原生多 rank stout：实现方案（设计，未开工）
+
+**可复用资产**：CUDA dslash 已有一套 gauge 表面 halo：
+- `LatticeSet::device_u_1dim_send/recv_vec[8]` 与 `u_2dim_send/recv_vec[24]`
+  （`lattice_set.h`），由 `pick_up_u_x/y/z/t` 和 `pick_up_u_xy/...` 打包；
+- `pick_up_u_x` 对 x 面每个 site 打包 **全部 `_LAT_PCCD_` 分量**
+  （4 方向 × 3×3 × 2 parity），所以 `u_1dim` 天然包含 staple 所需的
+  面邻居 link；`u_2dim` 提供两方向同时越界时的角 link；
+- `make_clover_all`（`clover_dslash_multi.cu`）已经示范了边界标志
+  （`if_b_x/if_f_x/...`）与 halos 的索引方式，可作为 stout 邻居读取的
+  参照。
+
+**改动清单**：
+1. 把 `LatticeCloverDslash::_make_mpi` 中的 gauge pack/send/recv/upload
+   抽成 `LatticeSet::exchange_gauge_halo(const Complex<T> *gauge)`，
+   使 stout 不必构造 Clover 也能填充同一套 halo；
+2. `stout_smear_step` 增加 halo 指针与 process-grid 信息；把
+   `stout_neighbour` 的“本地 wrap”改为：越界时按方向/面/角从
+   `u_1dim_recv` 或 `u_2dim_recv` 读取，t 方向必须按奇偶压缩索引
+   （与 `make_clover_all` 的 `move_backward_t` 一致）；
+3. 删除 `apply_stout_smear` 与 `pyqcu/cuda/stout.py` 的
+   `grid product == 1` fail-closed；
+4. 测试：2/4 rank c64/c128 对照 torch 分布式 stout（逐位或 ≤1e-15）；
+   正式端口增加 `cuda/smear/stout` 多 rank 用例（tier-0 计数需同步）。
+
+**风险**：t 方向 parity 压缩的 halo 索引、角 link 的 24 槽缓冲布局、
+halo 内存按面/角增长。实现前先用 2-rank c64 小格（8³×16）做
+`u_1dim/u_2dim` 逐 site 对照（torch 全局 gauge 切面），确认索引后再改
+kernel。
