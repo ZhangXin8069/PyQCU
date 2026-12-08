@@ -16,9 +16,11 @@ Two production extensions share the same setup:
   paths report per-RHS true residuals, iterations and wall time and write
   ``out.srcK.h5``; the CUDA path is fail-closed for now.
 * ``--mixed-coarse`` (KUPL only) builds a c128-fine/c64-coarse Legacy
-  hierarchy in the same process (``--levels 2``, currently single-rank and
-  file-gauge only).  The float coarse solve is recorded by the
-  ``mixed c64 coarse converged=`` diagnostic under ``--verbose``.
+  hierarchy in the same process (``--levels 2``).  Multi-rank runs need a
+  global ``--coarse-cache`` or a rank-local ``--write-coarse-cache`` export;
+  the driver's ``--mixed-coarse`` path has been verified on 2 and 4 ranks.
+  The float coarse solve is recorded by the ``mixed c64 coarse converged=``
+  diagnostic under ``--verbose``.
 """
 
 from __future__ import annotations
@@ -1513,7 +1515,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--mixed-coarse", action="store_true",
         help=("KUPL only: build a c128-fine/c64-coarse Legacy hierarchy "
-              "(single-rank for now; requires --levels 2)."))
+              "(requires --levels 2; multi-rank needs a global --coarse-cache "
+              "or --write-coarse-cache)."))
     parser.add_argument(
         "--num-src", type=int, default=1,
         help=("number of right-hand sides solved on one setup.  >1 requires "
