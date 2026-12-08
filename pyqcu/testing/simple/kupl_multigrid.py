@@ -1380,6 +1380,109 @@ def _rank_geometry(lattice: tuple[int, int, int, int],
     return coordinate, local, starts
 
 
+def build_mixed_coarse_set(qcu, gauge_full, local_lattice, mass, kappa, csw,
+                           args, params, set_ptrs, grid, rank, size,
+                           coarse_stencils=None):
+    """Build/register the c64 coarse ``LatticeSet`` for ``--mixed-coarse``.
+
+    The c128 solve references it through the registry-key slots 48/49 and the
+    c64 stencils 50/51/52; the c64 set stays registered until the caller's
+    solve finishes and must then be released with ``applyEndQcu``.
+    """
+    from pyqcu.kupl import define as kupl_define
+
+    if int(args.levels) != 2:
+        raise ValueError("--mixed-coarse requires --levels 2")
+    dtype = np.dtype(np.complex64)
+    if gauge_full is None:
+        # Distributed/slab path: reuse the already-built c128 coarse basis at
+        # c64 precision.  This is the QUDA "sloppy" composition (same basis,
+        # lower precision) and needs no full-gauge replica on each rank.  The
+        # c64 set is registered per rank; the C++ coarse halo keys on the
+        # process grid.  Not yet exercised on >1 rank (marked unverified).
+        if (coarse_stencils is None or len(coarse_stencils) < 4
+                or not coarse_stencils[1]):
+            raise ValueError(
+                "--mixed-coarse needs either a full gauge or the c128 coarse "
+                "stencils for the shared-basis c64 path; run with --restart > 0")
+        params64, argv64, set_ptrs64 = make_params(
+            local_lattice, mass, args.atol, csw, dtype, args.max_iter,
+            grid=grid, rank=rank, size=size)
+        params64[kupl_define._MG_NUM_LEVEL_] = int(args.levels)
+        params64_t = NumpyTensor(params64)
+        argv64_t = NumpyTensor(argv64)
+        set_ptrs64_t = NumpyTensor(set_ptrs64)
+        qcu.applyInitQcu(set_ptrs64_t, params64_t, argv64_t)
+        hop_nn = np.ascontiguousarray(np.asarray(
+            coarse_stencils[1][0], dtype=dtype))
+        hop_diag = np.ascontiguousarray(np.asarray(
+            coarse_stencils[2][0], dtype=dtype))
+        sitting = np.ascontiguousarray(np.asarray(
+            coarse_stencils[3][0], dtype=dtype))
+        params[kupl_define._MG_LEVEL1_DATA_TYPE_] = kupl_define._LAT_C64_
+        set_ptrs[kupl_define._SET_PTRS_COARSE64_SET_PTRS_] = int(
+            set_ptrs64.ctypes.data)
+        set_ptrs[kupl_define._SET_PTRS_COARSE64_PARAMS_] = int(
+            params64.ctypes.data)
+        set_ptrs[kupl_define._SET_PTRS_COARSE64_HNN_] = int(
+            hop_nn.ctypes.data)
+        set_ptrs[kupl_define._SET_PTRS_COARSE64_HDG_] = int(
+            hop_diag.ctypes.data)
+        set_ptrs[kupl_define._SET_PTRS_COARSE64_SIT_] = int(
+            sitting.ctypes.data)
+        return {
+            "params": params64, "argv": argv64, "set_ptrs": set_ptrs64,
+            "params_t": params64_t, "argv_t": argv64_t,
+            "set_ptrs_t": set_ptrs64_t, "assets": None, "clovers": None,
+            "hop_nn": hop_nn, "hop_diag": hop_diag, "sitting": sitting,
+        }
+    gauge64 = qcu_gauge_to_kupl(gauge_full.astype(dtype, copy=False))
+    params64, argv64, set_ptrs64 = make_params(
+        local_lattice, mass, args.atol, csw, dtype, args.max_iter,
+        grid=grid, rank=rank, size=size)
+    params64[kupl_define._MG_NUM_LEVEL_] = int(args.levels)
+    params64_t = NumpyTensor(params64)
+    argv64_t = NumpyTensor(argv64)
+    set_ptrs64_t = NumpyTensor(set_ptrs64)
+    qcu.applyInitQcu(set_ptrs64_t, params64_t, argv64_t)
+    shape = (4, 3, 4, 3, *local_lattice[:3], local_lattice[3] // 2)
+    clovers = [np.empty(shape, dtype=dtype) for _ in range(4)]
+    params64[SET_PLAN] = PLAN_CLOVER
+    for parity in (0, 1):
+        params64[PARITY] = parity
+        qcu.applyCloversQcu(
+            NumpyTensor(clovers[2 * parity]),
+            NumpyTensor(clovers[2 * parity + 1]),
+            NumpyTensor(gauge64), set_ptrs64_t, params64_t)
+    assets = build_coarse_assets(
+        gauge_full.astype(dtype, copy=False), local_lattice, mass, kappa,
+        csw, dtype, int(args.levels), list(args.dof[:int(args.levels)]),
+        list(args.mg_grid), args.nv_iters, args.seed, verbose=False,
+        device_name="cpu", gauge_parity=gauge64,
+        clover_assets=tuple(clovers),
+        boundary_phase=tuple(args.boundary_phase))
+    hop_nn = np.ascontiguousarray(assets[1][0])
+    hop_diag = np.ascontiguousarray(assets[2][0])
+    sitting = np.ascontiguousarray(assets[3][0])
+    params[kupl_define._MG_LEVEL1_DATA_TYPE_] = kupl_define._LAT_C64_
+    set_ptrs[kupl_define._SET_PTRS_COARSE64_SET_PTRS_] = int(
+        set_ptrs64.ctypes.data)
+    set_ptrs[kupl_define._SET_PTRS_COARSE64_PARAMS_] = int(
+        params64.ctypes.data)
+    set_ptrs[kupl_define._SET_PTRS_COARSE64_HNN_] = int(
+        hop_nn.ctypes.data)
+    set_ptrs[kupl_define._SET_PTRS_COARSE64_HDG_] = int(
+        hop_diag.ctypes.data)
+    set_ptrs[kupl_define._SET_PTRS_COARSE64_SIT_] = int(
+        sitting.ctypes.data)
+    return {
+        "params": params64, "argv": argv64, "set_ptrs": set_ptrs64,
+        "params_t": params64_t, "argv_t": argv64_t,
+        "set_ptrs_t": set_ptrs64_t, "assets": assets, "clovers": clovers,
+        "hop_nn": hop_nn, "hop_diag": hop_diag, "sitting": sitting,
+    }
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16))
@@ -1465,6 +1568,17 @@ def main(argv=None) -> int:
         help="canonical input layout used by the KUPL Legacy MG ABI")
     parser.add_argument("--gauge", default=None)
     parser.add_argument("--source", default=None)
+    parser.add_argument(
+        "--mixed-coarse", action="store_true",
+        help=("G10: build a c128-fine/c64-coarse Legacy hierarchy in this "
+              "process.  Single-rank only for now; requires --levels 2 and "
+              "a file-backed gauge (no slab-dir input)."))
+    parser.add_argument(
+        "--num-src", type=int, default=1,
+        help=("number of right-hand sides solved on one hierarchy/setup.  "
+              ">1 requires an HDF5 --source whose data has a leading batch "
+              "axis [B,4,3,x,y,z,t]; each RHS is solved on the same "
+              "applyInitQcu context and gets its own true residual."))
     # Preferred over the global --gauge/--source files for large lattices: a
     # slab directory skips the 384 B-request hyperslab pattern described in
     # _read_local_slab.
@@ -1599,29 +1713,72 @@ def main(argv=None) -> int:
                         if slab_path.is_file() else {})
     gauge_read_seconds = time.perf_counter() - input_read_started
     gauge = qcu_gauge_to_kupl(gauge_local)
+    num_src = int(getattr(args, "num_src", 1))
+    if num_src < 1:
+        parser.error("--num-src must be >= 1")
     source_read_started = time.perf_counter()
-    source_local = _read_local_slab(
-        args.source, local_starts, local_lattice,
-        hdf5_mpio=hdf5_mpio_read, comm=comm,
-        slab_dir=(resolve_path(args.source_slab_dir, args.source_slab_dir)
-                  if args.source_slab_dir is not None else None),
-        rank=rank)
-    if source_local is None:
-        source_full = load_source(args.source, lattice, args.seed, dtype)
-        source_local = _slice_last4(source_full, local_starts, local_lattice)
+    if num_src > 1:
+        # Multi-RHS: the HDF5 source carries a leading batch axis and every
+        # rank reads its own spatial slab from each member, so the B solves
+        # share one gauge/Clover/hierarchy setup (the production MRHS path).
+        if args.source_slab_dir is not None:
+            raise ValueError(
+                "--num-src > 1 does not support --source-slab-dir")
+        if args.source is None:
+            raise ValueError("--num-src > 1 requires an HDF5 --source")
+        source_path = resolve_path(
+            args.source, Path(args.source).expanduser())
+        if source_path.suffix.lower() not in (".h5", ".hdf5"):
+            raise ValueError(
+                "--num-src > 1 requires an HDF5 --source with data "
+                "[B,4,3,x,y,z,t]")
+        import h5py
+        spatial = tuple(
+            slice(int(local_starts[axis]),
+                  int(local_starts[axis] + local_lattice[axis]))
+            for axis in range(4))
+        with h5py.File(source_path, "r") as handle:
+            data = handle["data"]
+            if data.ndim != 7 or int(data.shape[0]) < num_src:
+                raise ValueError(
+                    f"batch source data must be [B,4,3,x,y,z,t] with B >= "
+                    f"{num_src}, got {tuple(data.shape)}")
+            batch = np.ascontiguousarray(
+                data[(slice(0, num_src), slice(None), slice(None), *spatial)],
+                dtype=dtype)
+        source_locals = [np.ascontiguousarray(batch[index])
+                         for index in range(num_src)]
     else:
-        source_local = source_local.astype(dtype, copy=False)
+        source_local = _read_local_slab(
+            args.source, local_starts, local_lattice,
+            hdf5_mpio=hdf5_mpio_read, comm=comm,
+            slab_dir=(resolve_path(args.source_slab_dir, args.source_slab_dir)
+                      if args.source_slab_dir is not None else None),
+            rank=rank)
+        if source_local is None:
+            source_full = load_source(args.source, lattice, args.seed, dtype)
+            source_local = _slice_last4(
+                source_full, local_starts, local_lattice)
+        else:
+            source_local = source_local.astype(dtype, copy=False)
+        source_locals = [source_local]
     source_read_seconds = time.perf_counter() - source_read_started
-    source = qcu_fermion_to_kupl(source_local)
+    sources = [qcu_fermion_to_kupl(value) for value in source_locals]
+    source = sources[0]
     if args.init_guess is not None:
         guess_local = _read_local_slab(
             args.init_guess, local_starts, local_lattice)
         if guess_local is None:
             raise ValueError("--init-guess must be an HDF5 solution file")
+        if num_src > 1:
+            raise ValueError(
+                "--init-guess is not supported with --num-src > 1")
         solution = qcu_fermion_to_kupl(
             guess_local.astype(dtype, copy=False))
+        solutions = [solution]
     else:
-        solution = np.zeros_like(source)
+        solutions = [np.zeros_like(value) for value in sources]
+        solution = solutions[0]
     clover_shape = (4, 3, 4, 3, *local_lattice[:3], local_lattice[3] // 2)
     clover_even = np.empty(clover_shape, dtype=dtype)
     clover_odd = np.empty_like(clover_even)
@@ -1905,6 +2062,9 @@ def main(argv=None) -> int:
     # 16-rank shared point is pathological (the node, not the rank count), so
     # 32-rank comparisons need an exclusive node.
     verify_status = None
+    wall_seconds_list = []
+    iterations_list = []
+    mixed64 = None
     qcu.applyInitQcu(wrapped["set_ptrs"], wrapped["params"], wrapped["argv"])
     try:
         if args.build_device != "cpu":
@@ -1917,24 +2077,42 @@ def main(argv=None) -> int:
             qcu.applyCloversQcu(
                 wrapped["odd"], wrapped["odd_inv"], wrapped["gauge"],
                 wrapped["set_ptrs"], wrapped["params"])
+        if getattr(args, "mixed_coarse", False):
+            mixed64 = build_mixed_coarse_set(
+                qcu, gauge_full, local_lattice, mass, kappa, csw, args,
+                params, set_ptrs, grid, rank, size,
+                coarse_stencils=(null_vectors, hop_nn, hop_diag, sitting))
         params[SET_PLAN] = PLAN_SOLVER
         if use_coarse_assets:
             verify_status = qcu.verifyCloverMultigridQcu(
-                wrapped["solution"], wrapped["source"], wrapped["gauge"],
-                wrapped["even"], wrapped["odd"], wrapped["even_inv"],
-                wrapped["odd_inv"], wrapped["set_ptrs"], wrapped["params"])
-        started = time.perf_counter()
-        qcu.applyCloverMultigridQcu(
-            wrapped["solution"], wrapped["source"], wrapped["gauge"],
-            wrapped["even"], wrapped["odd"], wrapped["even_inv"],
-            wrapped["odd_inv"], wrapped["set_ptrs"], wrapped["params"])
-        wall_seconds = time.perf_counter() - started
-        iterations = (None if use_coarse_assets else
-                      qcu.getCloverBistabCgIterationsQcu(
-                          wrapped["set_ptrs"], wrapped["params"]))
+                NumpyTensor(solutions[0]), NumpyTensor(sources[0]),
+                wrapped["gauge"], wrapped["even"], wrapped["odd"],
+                wrapped["even_inv"], wrapped["odd_inv"],
+                wrapped["set_ptrs"], wrapped["params"])
+        # One applyInitQcu context for every RHS: the hierarchy, Clover terms
+        # and scratch slots are shared; only the source/solution pair changes.
+        for index, source_value in enumerate(sources):
+            started = time.perf_counter()
+            qcu.applyCloverMultigridQcu(
+                NumpyTensor(solutions[index]), NumpyTensor(source_value),
+                wrapped["gauge"], wrapped["even"], wrapped["odd"],
+                wrapped["even_inv"], wrapped["odd_inv"],
+                wrapped["set_ptrs"], wrapped["params"])
+            wall_seconds_list.append(time.perf_counter() - started)
+            iterations_list.append(
+                None if use_coarse_assets else
+                qcu.getCloverBistabCgIterationsQcu(
+                    wrapped["set_ptrs"], wrapped["params"]))
     finally:
         qcu.applyEndQcu(wrapped["set_ptrs"], wrapped["params"])
+        if mixed64 is not None:
+            qcu.applyEndQcu(mixed64["set_ptrs_t"], mixed64["params_t"])
 
+    wall_seconds = max(wall_seconds_list)
+    iteration_values = [value for value in iterations_list
+                        if value is not None]
+    iterations = (iterations_list[0] if num_src == 1 else
+                  (min(iteration_values) if iteration_values else None))
     if comm is not None:
         builder_seconds = float(comm.allreduce(builder_seconds, op=MPI.MAX))
         wall_seconds = float(comm.allreduce(wall_seconds, op=MPI.MAX))
@@ -1948,58 +2126,96 @@ def main(argv=None) -> int:
     # solver wall.
     residual_seconds = 0.0
     residual_started = time.perf_counter()
-    if args.skip_independent_residual:
-        residual = None
-        acceptance = solver_acceptance(args.atol, dtype=dtype)
-        if verify_status == 0:
-            converged, status = True, "PASS"
-        elif verify_status is None:
-            # No independent residual and no native verification: the solve
-            # is unverified, so it must not be reported as PASS.
-            converged, status = False, "WARN"
+    residual_details = []
+    for index, (source_value, solution_value) in enumerate(
+            zip(sources, solutions)):
+        if args.skip_independent_residual:
+            value = None
+            acceptance = solver_acceptance(args.atol, dtype=dtype)
+            if verify_status == 0:
+                converged_i, status_i = True, "PASS"
+            elif verify_status is None:
+                # No independent residual and no native verification: the
+                # solve is unverified, so it must not be reported as PASS.
+                converged_i, status_i = False, "WARN"
+            else:
+                converged_i, status_i = False, "FAIL"
+            residual_source_i = (
+                "KUPL native fail-closed solve; independent check skipped")
+        elif size > 1:
+            value = distributed_relative_residual(
+                solution_value, source_value, gauge, clover_even, clover_odd,
+                kappa, comm, coordinate, grid,
+                phase=tuple(args.boundary_phase))
+            converged_i, status_i, acceptance = convergence_status(
+                value, args.atol, dtype=dtype,
+                strict=getattr(args, "strict_acceptance", False))
+            residual_source_i = (
+                "independent distributed NumPy full Wilson-Clover "
+                "reconstruction with MPI halo exchange")
         else:
-            converged, status = False, "FAIL"
-        residual_source = "KUPL native fail-closed solve; independent check skipped"
-    elif size > 1:
-        residual = distributed_relative_residual(
-            solution, source, gauge, clover_even, clover_odd, kappa,
-            comm, coordinate, grid,
-            phase=tuple(args.boundary_phase))
-        converged, status, acceptance = convergence_status(
-            residual, args.atol, dtype=dtype,
-            strict=getattr(args, "strict_acceptance", False))
-        residual_source = (
-            "independent distributed NumPy full Wilson-Clover reconstruction "
-            "with MPI halo exchange")
-    else:
-        residual = relative_full_residual(
-            source, solution, gauge, clover_even, clover_odd, kappa,
-            phase=tuple(args.boundary_phase))
-        converged, status, acceptance = convergence_status(
-            residual, args.atol, dtype=dtype,
-            strict=getattr(args, "strict_acceptance", False))
-        residual_source = "independent NumPy full Wilson-Clover reconstruction"
+            value = relative_full_residual(
+                source_value, solution_value, gauge, clover_even, clover_odd,
+                kappa, phase=tuple(args.boundary_phase))
+            converged_i, status_i, acceptance = convergence_status(
+                value, args.atol, dtype=dtype,
+                strict=getattr(args, "strict_acceptance", False))
+            residual_source_i = (
+                "independent NumPy full Wilson-Clover reconstruction")
+        residual_details.append({
+            "source": index + 1,
+            "residual": value,
+            "converged": converged_i,
+            "status": status_i,
+            "acceptance": acceptance,
+            "residual_source": residual_source_i,
+            "iterations": iterations_list[index],
+            "wall_seconds": wall_seconds_list[index],
+        })
     residual_seconds = time.perf_counter() - residual_started
     if comm is not None:
         residual_seconds = float(comm.allreduce(residual_seconds, op=MPI.MAX))
     if verify_status not in (None, 0):
+        for detail in residual_details:
+            detail["status"] = "FAIL"
+            detail["converged"] = False
+    residual_values = [detail["residual"] for detail in residual_details
+                       if detail["residual"] is not None]
+    residual = max(residual_values) if residual_values else None
+    converged = all(detail["converged"] for detail in residual_details)
+    if any(detail["status"] == "FAIL" for detail in residual_details):
         status = "FAIL"
-        converged = False
+    elif any(detail["status"] == "WARN" for detail in residual_details):
+        status = "WARN"
+    else:
+        status = "PASS"
+    acceptance = max(detail["acceptance"] for detail in residual_details)
+    residual_source = (
+        residual_details[0]["residual_source"] if num_src == 1 else
+        "per-source independent NumPy full Wilson-Clover reconstruction")
     if args.output:
         output = resolve_path(args.output, resolve_path(None, args.output))
-        if size > 1:
-            solution_full = gather_solution(
-                solution, lattice, grid, local_starts, comm)
-        else:
-            solution_full = kupl_fermion_to_qcu(solution)
-        if rank == 0:
-            write_h5(output, solution_full, metadata={
-                "backend": "kupl", "solver": "applyCloverMultigridQcu",
-                "mass": mass, "kappa": kappa, "csw": csw, "atol": args.atol,
-                "levels": args.levels, "dof": list(args.dof[:args.levels]),
-                "mg_grid": list(args.mg_grid), "mpi_size": size,
-                "grid": list(grid), "layout": "[spin,color,x,y,z,t]",
-            })
+        for index, solution_value in enumerate(solutions):
+            if size > 1:
+                solution_full = gather_solution(
+                    solution_value, lattice, grid, local_starts, comm)
+            else:
+                solution_full = kupl_fermion_to_qcu(solution_value)
+            target = output
+            if num_src > 1:
+                target = output.with_name(
+                    f"{output.stem}.src{index + 1}{output.suffix}")
+            if rank == 0:
+                write_h5(target, solution_full, metadata={
+                    "backend": "kupl", "solver": "applyCloverMultigridQcu",
+                    "mass": mass, "kappa": kappa, "csw": csw,
+                    "atol": args.atol, "levels": args.levels,
+                    "dof": list(args.dof[:args.levels]),
+                    "mg_grid": list(args.mg_grid), "mpi_size": size,
+                    "grid": list(grid), "num_src": num_src,
+                    "source": (index + 1 if num_src > 1 else None),
+                    "layout": "[spin,color,x,y,z,t]",
+                })
     report = {
         "backend": "kupl", "solver": "applyCloverMultigridQcu",
         "lattice": list(lattice), "local_lattice": list(local_lattice),
@@ -2031,6 +2247,10 @@ def main(argv=None) -> int:
         "source_read_seconds": source_read_seconds,
         "coarse_source": coarse_source,
         "coarse_export": coarse_export,
+        "num_src": num_src,
+        "per_source": residual_details,
+        "wall_seconds_per_source": wall_seconds_list,
+        "iterations_per_source": iterations_list,
         "wall_seconds": wall_seconds, "iterations": iterations,
         "residual_seconds": residual_seconds,
         "verify_status": verify_status,

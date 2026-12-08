@@ -122,6 +122,12 @@ def main(argv=None):
         log=None)
     search_seconds = time.perf_counter() - started
 
+    # A cache hit skips every measurement; run the winner once (outside the
+    # timed search) so the independent residual still has a solution to check.
+    best_mu = int(result.best_config.get("mu_post", 0))
+    if not solutions:
+        measure({"mu_post": best_mu})
+
     # Independent residuals after the timed search (never inside the window).
     residuals = {}
     for mu_post, solution in solutions.items():
@@ -132,7 +138,6 @@ def main(argv=None):
     del assets
 
     baseline = result.samples[0].median if result.samples else None
-    best_mu = int(result.best_config.get("mu_post", 0))
     best_seconds = result.best_seconds
     report = {
         "backend": "kupl",

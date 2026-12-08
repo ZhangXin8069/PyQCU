@@ -3,6 +3,8 @@
 #include "kupl/lattice_set.h"
 #include "kupl/mg_arithmetic.hpp"
 
+#include "api_common.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -392,9 +394,18 @@ public:
           reinterpret_cast<const Complex<Real> *>(set_ptrs_[slot + 2]);
       levels_[level].sitting =
           reinterpret_cast<const Complex<Real> *>(set_ptrs_[slot + 3]);
-      if (params_[base + 6] != params_[kDataType]) {
-        throw std::runtime_error(
-            "KUPL legacy MG mixed precision is not supported");
+      const int level_type = params_[base + 6];
+      if (level_type != params_[kDataType]) {
+        const bool supported_mixed =
+            level == 1 && num_levels_ == 2 &&
+            params_[kDataType] == kLatC128 && level_type == kLatC64;
+        if (!supported_mixed) {
+          throw std::runtime_error(
+              "KUPL legacy MG supports only a two-level c128-fine/c64-coarse "
+              "mixed hierarchy; other per-level dtype combinations are "
+              "rejected");
+        }
+        mixed_coarse_ = true;
       }
       if (levels_[level - 1].null_vectors == nullptr ||
           levels_[level].hop_nn == nullptr ||
@@ -404,6 +415,47 @@ public:
             "legacy Clover-MG coarse transition assets are incomplete");
       }
       allocate_level(levels_[level]);
+    }
+    if (mixed_coarse_) {
+      coarse64_hnn_ = reinterpret_cast<const Complex<float> *>(
+          set_ptrs_[kSetPtrsCoarse64Hnn]);
+      coarse64_hdg_ = reinterpret_cast<const Complex<float> *>(
+          set_ptrs_[kSetPtrsCoarse64Hdg]);
+      coarse64_sit_ = reinterpret_cast<const Complex<float> *>(
+          set_ptrs_[kSetPtrsCoarse64Sit]);
+      coarse64_set_ptrs_addr_ = set_ptrs_[kSetPtrsCoarse64SetPtrs];
+      coarse64_params_addr_ = set_ptrs_[kSetPtrsCoarse64Params];
+      if (coarse64_set_ptrs_addr_ == 0 || coarse64_params_addr_ == 0) {
+        throw std::runtime_error(
+            "legacy Clover-MG mixed coarse set addresses are missing "
+            "(set_ptrs slots 48/49)");
+      }
+      const auto c64_params = kupl::qcu::api::params_pointer(
+          coarse64_params_addr_);
+      if (c64_params[kupl::qcu::kDataType] != kupl::qcu::kLatC64) {
+        throw std::runtime_error(
+            "legacy Clover-MG mixed coarse set is not complex64");
+      }
+      coarse64_set_ = static_cast<LatticeSet<float> *>(
+          kupl::qcu::api::lattice_set(coarse64_set_ptrs_addr_,
+                                      coarse64_params_addr_).get());
+      if (coarse64_hnn_ == nullptr || coarse64_hdg_ == nullptr ||
+          coarse64_sit_ == nullptr || coarse64_set_ == nullptr) {
+        throw std::runtime_error(
+            "legacy Clover-MG mixed coarse assets are incomplete "
+            "(set_ptrs slots 48..52)");
+      }
+      int64_t n64 = levels_[1].E;
+      for (int dim = 0; dim < kDim; ++dim) {
+        n64 *= levels_[1].dims[dim];
+      }
+      x64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      r64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      rhat64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      p64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      v64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      s64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
+      t64_.assign(static_cast<std::size_t>(n64), Complex<float>(0));
     }
     if (num_levels_ > 1 && params_[kNodeRank] == 0) {
       const auto &coarse = levels_[num_levels_ - 1].dims;
@@ -1809,6 +1861,124 @@ private:
     return true;
   }
 
+  // Apply the c64 coarse operator through the caller-created LatticeSet<float>.
+  void apply_coarse64(std::vector<Complex<float>> &out,
+                      const std::vector<Complex<float>> &in) {
+    coarse64_set_->multigrid_coarse_dslash_wide(
+        out.data(), in.data(), coarse64_sit_, coarse64_hnn_, coarse64_hdg_,
+        levels_[1].E, levels_[1].dims[0], levels_[1].dims[1],
+        levels_[1].dims[2], levels_[1].dims[3]);
+  }
+
+  // Float coarse BiCGStab for the mixed hierarchy.  Deliberately simple: the
+  // coarse solve is a preconditioner ingredient, the outer c128 FGMRES and the
+  // caller's independent true residual stay authoritative, and a non-finite
+  // iterate is replaced by a zero correction instead of aborting the process.
+  bool bicgstab_coarse64(const std::vector<Complex<Real>> &rhs,
+                         std::vector<Complex<Real>> &out, Real tolerance) {
+    using F = Complex<float>;
+    const int64_t count = static_cast<int64_t>(rhs.size());
+    if (static_cast<int64_t>(x64_.size()) != count) {
+      x64_.assign(static_cast<std::size_t>(count), F(0));
+      r64_.assign(static_cast<std::size_t>(count), F(0));
+      rhat64_.assign(static_cast<std::size_t>(count), F(0));
+      p64_.assign(static_cast<std::size_t>(count), F(0));
+      v64_.assign(static_cast<std::size_t>(count), F(0));
+      s64_.assign(static_cast<std::size_t>(count), F(0));
+      t64_.assign(static_cast<std::size_t>(count), F(0));
+    }
+    std::fill(x64_.begin(), x64_.end(), F(0));
+    for (int64_t index = 0; index < count; ++index) {
+      r64_[static_cast<std::size_t>(index)] =
+          F(static_cast<float>(rhs[static_cast<std::size_t>(index)].real()),
+            static_cast<float>(rhs[static_cast<std::size_t>(index)].imag()));
+    }
+    rhat64_ = r64_;
+    std::fill(p64_.begin(), p64_.end(), F(0));
+    std::fill(v64_.begin(), v64_.end(), F(0));
+    std::fill(s64_.begin(), s64_.end(), F(0));
+    std::fill(t64_.begin(), t64_.end(), F(0));
+    const float b_norm = std::sqrt(mg_norm2(r64_, distributed_));
+    const float target = static_cast<float>(tolerance) * b_norm;
+    float r_norm = b_norm;
+    F rho_prev(1, 0);
+    F alpha(1, 0);
+    F omega(1, 0);
+    bool converged = r_norm <= target;
+    const int limit = std::max(1, levels_[1].max_iter);
+    const int64_t chunk = omp_chunk<float>(count);
+    int performed = 0;
+    for (int iteration = 0; iteration < limit && !converged; ++iteration) {
+      ++performed;
+      const F rho = mg_dot_pair(rhat64_, r64_, distributed_)[1];
+      if (std::abs(rho) < 1e-30f) {
+        break;
+      }
+      const F beta = (rho / rho_prev) * (alpha / omega);
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        p64_[i] = r64_[i] + beta * (p64_[i] - omega * v64_[i]);
+      }
+      apply_coarse64(v64_, p64_);
+      const F denominator = mg_dot_pair(rhat64_, v64_, distributed_)[1];
+      if (std::abs(denominator) < 1e-30f) {
+        break;
+      }
+      alpha = rho / denominator;
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        s64_[i] = r64_[i] - alpha * v64_[i];
+      }
+      r_norm = std::sqrt(mg_norm2(s64_, distributed_));
+      if (!std::isfinite(r_norm)) {
+        break;
+      }
+      if (r_norm <= target) {
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          x64_[i] += alpha * p64_[i];
+        }
+        converged = true;
+        break;
+      }
+      apply_coarse64(t64_, s64_);
+      const auto tt_ts = mg_dot_pair(t64_, s64_, distributed_);
+      if (std::abs(tt_ts[0]) < 1e-30f) {
+        break;
+      }
+      omega = tt_ts[1] / tt_ts[0];
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        x64_[i] += alpha * p64_[i] + omega * s64_[i];
+        r64_[i] = s64_[i] - omega * t64_[i];
+      }
+      r_norm = std::sqrt(mg_norm2(r64_, distributed_));
+      if (!std::isfinite(r_norm)) {
+        break;
+      }
+      converged = r_norm <= target;
+      rho_prev = rho;
+    }
+    if (!std::isfinite(r_norm)) {
+      std::fill(x64_.begin(), x64_.end(), F(0));
+      converged = false;
+    }
+    last_coarse64_iterations_ = performed;
+    out.resize(static_cast<std::size_t>(count));
+    for (int64_t index = 0; index < count; ++index) {
+      out[static_cast<std::size_t>(index)] =
+          Complex<Real>(static_cast<Real>(
+                            x64_[static_cast<std::size_t>(index)].real()),
+                        static_cast<Real>(
+                            x64_[static_cast<std::size_t>(index)].imag()));
+    }
+    return converged;
+  }
+
   void cycle(int level, const std::vector<Complex<Real>> &rhs,
              std::vector<Complex<Real>> &out) {
     LegacyMgLevel<Real> &state = levels_[level];
@@ -1817,6 +1987,20 @@ private:
     state.r = rhs;
     state.target = state.tolerance *
         std::sqrt(mg_norm2(state.rhs, distributed_));
+    if (level == num_levels_ - 1 && mixed_coarse_) {
+      std::vector<Complex<Real>> correction;
+      const bool coarse_ok = bicgstab_coarse64(rhs, correction,
+                                               state.tolerance);
+      out = std::move(correction);
+      if (params_[kVerbose] != 0) {
+        std::fprintf(
+            stdout,
+            "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+            "mixed c64 coarse converged=%d iterations=%d\n",
+            coarse_ok ? 1 : 0, last_coarse64_iterations_);
+      }
+      return;
+    }
     if (level == num_levels_ - 1) {
       const bool converged = bicgstab_chunk(level, state.max_iter, true);
       // The reduction is computed unconditionally: a collective behind a flag
@@ -2127,6 +2311,26 @@ private:
   }
 
   LatticeSetBase &set_;
+  // Mixed-precision coarse level (G10).  Only a two-level hierarchy with a
+  // complex128 fine level and a complex64 coarse level is accepted; the c64
+  // coarse operator lives on a caller-created LatticeSet<float> (slots
+  // 48..52), and the coarse Krylov runs in float before the correction is
+  // converted back to the fine precision.
+  bool mixed_coarse_ = false;
+  LatticeSet<float> *coarse64_set_ = nullptr;
+  long long coarse64_set_ptrs_addr_ = 0;
+  long long coarse64_params_addr_ = 0;
+  int last_coarse64_iterations_ = 0;
+  const Complex<float> *coarse64_hnn_ = nullptr;
+  const Complex<float> *coarse64_hdg_ = nullptr;
+  const Complex<float> *coarse64_sit_ = nullptr;
+  std::vector<Complex<float>> x64_;
+  std::vector<Complex<float>> r64_;
+  std::vector<Complex<float>> rhat64_;
+  std::vector<Complex<float>> p64_;
+  std::vector<Complex<float>> v64_;
+  std::vector<Complex<float>> s64_;
+  std::vector<Complex<float>> t64_;
   int last_chunk_iterations_ = 0;
   bool last_chunk_converged_ = false;
   std::vector<long long> level_iterations_;

@@ -25,6 +25,16 @@ else:
     size = launcher_size() or max(1, rank + 1)
 
 _SET_PTRS_SIZE_ = 101
+# G10 mixed hierarchy: the c64 coarse ``LatticeSet<float>`` is referenced by
+# its registry key, never by a raw pointer.  KUPL stores the "KUPL" slot token
+# in ``set_ptrs[index]`` and resolves the object via ``find_lattice_set``, so
+# slots 48/49 carry the c64 set_ptrs/params table addresses and 50/51/52 the
+# c64 hop-NN/hop-diagonal/sitting stencils.
+_SET_PTRS_COARSE64_SET_PTRS_ = 48
+_SET_PTRS_COARSE64_PARAMS_ = 49
+_SET_PTRS_COARSE64_HNN_ = 50
+_SET_PTRS_COARSE64_HDG_ = 51
+_SET_PTRS_COARSE64_SIT_ = 52
 _SET_PTRS_BOUNDARY_PHASE_ = 100
 _PARAMS_SIZE_ = 58
 _ARGV_SIZE_ = 8

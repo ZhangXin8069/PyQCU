@@ -81,6 +81,14 @@ inline constexpr int kSetPtrsLegacyLayout = 99;
 // bit d set  <=>  p_d = -1 (antiperiodic), clear <=> +1 (periodic).
 // Shared by every native backend; 0 is the fully periodic default, so an
 // un-touched table reproduces the pre-phase operator bit for bit.
+// Mixed-precision coarse level (G10): slots 48..52 carry the c64 coarse
+// stencils and the caller-created c64 LatticeSet.  They are free for the
+// two-level hierarchy (coarse slots 30..37) and the strict slots (60..84).
+inline constexpr int kSetPtrsCoarse64SetPtrs = 48;
+inline constexpr int kSetPtrsCoarse64Params = 49;
+inline constexpr int kSetPtrsCoarse64Hnn = 50;
+inline constexpr int kSetPtrsCoarse64Hdg = 51;
+inline constexpr int kSetPtrsCoarse64Sit = 52;
 inline constexpr int kSetPtrsBoundaryPhase = 100;
 inline constexpr long long kLegacyLayoutFullSite = 0;
 inline constexpr long long kLegacyLayoutOddSchur = 1;

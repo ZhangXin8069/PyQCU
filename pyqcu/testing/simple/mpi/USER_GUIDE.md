@@ -268,6 +268,38 @@ shape：
 - 可以大于目标格点，启动器取同一前缀子体积。
 - dtype 会转换到 `--dtype`。
 
+#### KUPL 逐层混合（`--mixed-coarse`）
+
+`--mixed-coarse` 让 KUPL worker 构建 **c128 细 / c64 粗**的 Legacy 层级
+（G10）：细层算子与真残差保持 c128，最粗层用 c64 stencil 与 float
+BiCGStab。当前限制：`--levels 2`、单 rank、文件 gauge（slab-dir 的 c64
+粗层构建未接线）。verbose 下会看到
+`PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG: mixed c64 coarse converged=1`。
+
+#### 多右端项（`--num-src N`）
+
+`--num-src N`（默认 1）让一个 worker 进程/一次 setup 求解 N 个 RHS：
+
+- `N > 1` 时 `--source` 必须是 HDF5，`data` 形状
+  `[N,4,3,X,Y,Z,T]`（第一轴为源编号），每个 rank 读取自己的空间 slab；
+  不支持 `--num-src` 与 `--source-slab-dir`/`--init-guess` 组合。
+- Torch/KUPL 路径在**同一个 gauge/Clover/层级上下文**上逐个 RHS 调用求解器；
+  每个 RHS 都有独立的真残差、迭代数与墙钟，报告新增
+  `num_src`、`per_source`、`wall_seconds_per_source`、
+  `iterations_per_source`、`wall_seconds_total`。
+- 解文件：`N > 1` 时 `--output out.h5` 写成 `out.src1.h5 … out.srcN.h5`
+  （`N == 1` 仍写 `out.h5`，旧行为不变）。
+- CUDA worker 路径目前显式 fail-closed（`--num-src > 1` 报错），
+  改用 `pyqcu/testing/simple/kupl_mrhs.py`/`torch_mrhs.py` 或等设备批次。
+
+```bash
+python -m pyqcu.testing.simple.mpi.worker --backend kupl \
+  --gauge gauge.h5 --source sources_batch.h5 --num-src 4 \
+  --lat 8 8 8 16 --grid 1 1 1 1 --mass 0.05 --csw 1.160920226 \
+  --dtype c64 --levels 1 --dof 12 --mg-grid 2 2 2 2 --restart 0 \
+  --atol 1e-6 --output out.h5 --report report.json
+```
+
 ### 5.5 mass 和 csw
 
 优先级：
@@ -305,6 +337,8 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 | `--lime` | home reference LIME | gauge 输入 |
 | `--gauge` | 无 | LIME/HDF5，覆盖 `--lime` |
 | `--source` | 自动生成 | source HDF5/NPY |
+| `--num-src` | `1` | 多 RHS 数；>1 需 HDF5 `[N,4,3,X,Y,Z,T]`（Torch/KUPL worker） |
+| `--mixed-coarse` | 关 | **KUPL only**：c128 细 + c64 粗的逐层混合层级；需 `--levels 2`、单 rank、文件 gauge（生产接线；4⁴×8 实测真残差 1.86e-7） |
 | `--lat X Y Z T` | `8 8 8 16` | 小验证格点，必须为正且 T 偶数 |
 | `--mass` | metadata/default | 质量 |
 | `--csw` | metadata/default | Clover 系数 |

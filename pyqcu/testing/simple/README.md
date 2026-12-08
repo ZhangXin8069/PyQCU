@@ -258,8 +258,11 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `kupl_mrhs.py` | KUPL 原生共享 setup 多 RHS（层级资产建一次、solve B 次；注意 `KUPL_BOUNDARY_PHASE` 与资产存活） |
 | `mrhs_cross_check.py` | 同 gauge/源 KUPL vs Torch 交叉验证（解差、本端残差、互算对方解的交叉残差） |
 | `torch_mixed_vcycle.py` | Torch 真混合精度（c128 外层 FGMRES + c64 MG 预条件；固定 V-cycle 与自适应 cycle 两模式） |
+| `kupl_mixed_mg.py` | KUPL 原生逐层混合（c128 细 + c64 粗两层；c64 层级独立构建并经注册表槽 48/49 引用；同构基线、独立真残差、解差、槽位结构证据） |
 | `torch_parity_mg.py` | Torch parity（Schur）多层 Legacy MG vs full-field：同源真残差/解差/墙钟 |
 | `mixed_cross_check.py` | 同一 gauge/源的 Torch vs KUPL 两段式混合精度对照（残差/解差） |
+| `kupl_tune.py` | KUPL Legacy-MG autotune：同层级扫 `mu_post`，JSON 缓存复跑命中 |
+| `torch_tune.py` | Torch 真混合 autotune：同层级扫 `(inner_tol, inner_iter)`，缓存复跑命中 |
 | `quda_bistabcg.py` / `quda_multigrid.py` | QUDA/PyQUDA 直接示例 |
 | `compare_*` | 双后端正确性或三方性能对照 |
 | `benchmark_kupl*.py` | KUPL C++ 算子或 LIME MPI setup/solve 测量 |

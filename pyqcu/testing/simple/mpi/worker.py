@@ -8,6 +8,17 @@ MPI rank, one GPU/DCU/GPGPU. Multi-device solves use MPI domain decomposition;
 the test-only ``MultiGpuMultigrid`` thread-per-GPU driver is intentionally not
 used here. The same 33-tensor coarse cache layout is retained, with a NumPy
 true-residual check independent of libqcu.
+
+Two production extensions share the same setup:
+
+* ``--num-src N`` (HDF5 source ``data`` shaped ``[N,4,3,x,y,z,t]``) solves N
+  right-hand sides on one gauge/Clover/hierarchy context.  The Torch and KUPL
+  paths report per-RHS true residuals, iterations and wall time and write
+  ``out.srcK.h5``; the CUDA path is fail-closed for now.
+* ``--mixed-coarse`` (KUPL only) builds a c128-fine/c64-coarse Legacy
+  hierarchy in the same process (``--levels 2``, currently single-rank and
+  file-gauge only).  The float coarse solve is recorded by the
+  ``mixed c64 coarse converged=`` diagnostic under ``--verbose``.
 """
 
 from __future__ import annotations
@@ -69,6 +80,9 @@ def _run_kupl(args, comm: MPI.Comm) -> int:
     forwarded = [
         "--gauge", args.gauge,
         "--source", args.source,
+        "--num-src", str(getattr(args, "num_src", 1)),
+        *(["--mixed-coarse"]
+          if getattr(args, "mixed_coarse", False) else []),
         "--lat", *(str(value) for value in args.lat),
         "--grid", *(str(value) for value in args.grid),
         "--mass", str(args.mass),
@@ -137,6 +151,11 @@ def _cuda_local_rank(comm: MPI.Comm) -> int:
 
 
 def _run_cuda(args, comm: MPI.Comm) -> int:
+    if int(getattr(args, "num_src", 1)) != 1:
+        raise ValueError(
+            "--num-src > 1 is not implemented in the CUDA worker; use the "
+            "KUPL/Torch paths or the dedicated MRHS drivers "
+            "(pyqcu/testing/simple/kupl_mrhs.py, torch_mrhs.py)")
     rank = int(comm.Get_rank())
     size = int(comm.Get_size())
     local_rank = _cuda_local_rank(comm)
@@ -189,10 +208,12 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             # the global field and its Python row loop costs minutes at L48,
             # so it is replaced by the whole-file digest.
             from pyqcu.testing.simple._layouts import qdp_gauge_to_qcu
-            from pyqcu.testing.simple._lime import (
-                is_lime_file,
-                read_lime_gauge_slab,
-            )
+            # ``is_lime_file`` lives in the MPI-side common helpers (it was
+            # moved out of ``_lime``); only the slab reader stays in ``_lime``.
+            # The stale import aborted every --gauge-sha256 LIME production
+            # run at startup (L32 job 75246021, 2026-12-08).
+            from pyqcu.testing.simple.mpi._common import is_lime_file
+            from pyqcu.testing.simple._lime import read_lime_gauge_slab
             from pyqcu.tools._legacy_mg_cache import file_sha256
 
             if not is_lime_file(gauge_path):
@@ -914,7 +935,8 @@ def _collective_call(comm: MPI.Comm, label: str, function):
 
 def _torch_publish_solution(
         args, rank: int, local_lattice: Sequence[int], *,
-        mpi_size: int, torch_num_threads: int, kappa: float, parts) -> None:
+        mpi_size: int, torch_num_threads: int, kappa: float, parts,
+        source_index: int | None = None) -> None:
     """Assemble and atomically publish rank-zero Torch output."""
     if rank != 0 or not args.output:
         return
@@ -933,6 +955,9 @@ def _torch_publish_solution(
             for axis in range(4)))
         solution_full[selection] = part
     output = Path(args.output).expanduser()
+    if source_index is not None:
+        output = output.with_name(
+            f"{output.stem}.src{source_index + 1}{output.suffix}")
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_name(output.name + ".partial")
     try:
@@ -949,6 +974,8 @@ def _torch_publish_solution(
             "torch_num_threads": torch_num_threads,
             "warmup_runs": args.warmup,
             "timed_samples": args.repeat,
+            "num_src": int(getattr(args, "num_src", 1)),
+            "source": (None if source_index is None else source_index + 1),
             "layout": "[spin,color,x,y,z,t]",
         })
         os.replace(partial, output)
@@ -1052,31 +1079,72 @@ def _run_torch(args, comm: MPI.Comm) -> int:
     real_dtype = _torch.float32 if args.dtype == "c64" else _torch.float64
     numpy_dtype = np.dtype(np.complex64 if args.dtype == "c64" else np.complex128)
 
+    num_src = int(getattr(args, "num_src", 1))
+    if num_src < 1:
+        raise ValueError(f"--num-src must be >= 1, got {num_src}")
+
+    def _read_source_batch():
+        """Return the B rank-local source fields for this rank.
+
+        ``--num-src 1`` keeps the historical single-file path.  A batch source
+        is HDF5 ``data`` with shape ``[B, 4, 3, x, y, z, t]``; every RHS is cut
+        with the same rank slab as the gauge, so all ranks read a consistent
+        partition and the solves share one gauge/Clover/hierarchy setup.
+        """
+        if num_src == 1:
+            full, _, _ = read_source(args.source, args.lat, numpy_dtype)
+            return [slice_last4(full, starts, local_lattice)]
+        source_path = Path(args.source).expanduser()
+        if source_path.suffix.lower() not in (".h5", ".hdf5"):
+            raise ValueError(
+                "--num-src > 1 requires an HDF5 source with a leading batch "
+                f"axis [B,4,3,x,y,z,t]; got {source_path.name}")
+        import h5py
+        spatial = tuple(
+            slice(int(starts[axis]), int(starts[axis] + local_lattice[axis]))
+            for axis in range(4))
+        from pyqcu.testing.simple.mpi._distributed_mg_cache import (
+            _drop_file_cache,
+        )
+        with h5py.File(source_path, "r") as handle:
+            data = handle["data"]
+            if data.ndim != 7 or int(data.shape[0]) < num_src:
+                raise ValueError(
+                    f"batch source data must be [B,4,3,x,y,z,t] with B >= "
+                    f"{num_src}, got {tuple(data.shape)}")
+            batch = np.ascontiguousarray(
+                data[(slice(0, num_src), slice(None), slice(None), *spatial)],
+                dtype=numpy_dtype)
+        _drop_file_cache(source_path)
+        return [np.ascontiguousarray(batch[index])
+                for index in range(num_src)]
+
     def prepare_fields():
         gauge_full, _, _ = read_gauge(args.gauge, args.lat, numpy_dtype)
-        source_full, _, _ = read_source(args.source, args.lat, numpy_dtype)
+        source_locals = _read_source_batch()
         gauge_local = slice_last4(gauge_full, starts, local_lattice)
-        source_local = slice_last4(source_full, starts, local_lattice)
         gauge_tensor = _torch.as_tensor(
             gauge_local, dtype=tensor_dtype, device=device)
-        source_tensor = _torch.as_tensor(
-            source_local, dtype=tensor_dtype, device=device)
+        sources = [
+            _torch.as_tensor(value, dtype=tensor_dtype, device=device)
+            for value in source_locals]
         kappa_tensor = _torch.tensor(
             [1.0 / (2.0 * args.mass + 8.0)], dtype=real_dtype,
             device=device)
         u_0 = _torch.tensor([1.0], dtype=real_dtype, device=device)
         kappa = float(kappa_tensor.item())
-        source_parity = None
+        source_parities = None
         gauge_parity = None
         if not args.skip_independent_residual:
             parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
-            source_parity = canonical_fermion(source_local).reshape(
-                2, 12, *parity_shape)
+            source_parities = [
+                canonical_fermion(value).reshape(2, 12, *parity_shape)
+                for value in source_locals]
             gauge_parity = canonical_gauge(gauge_local)
-        return (gauge_tensor, source_tensor, kappa_tensor, u_0, kappa,
-                source_parity, gauge_parity)
+        return (gauge_tensor, sources, kappa_tensor, u_0, kappa,
+                source_parities, gauge_parity)
 
-    (gauge, source, kappa_tensor, u_0, kappa, source_parity,
+    (gauge, sources, kappa_tensor, u_0, kappa, source_parities,
      gauge_parity) = _collective_call(
          comm, "Torch local field setup", prepare_fields)
     clover = dslash.make_clover(
@@ -1183,7 +1251,7 @@ def _run_torch(args, comm: MPI.Comm) -> int:
         setup_seconds = float(comm.allreduce(
             time.perf_counter() - setup_started, op=MPI.MAX))
 
-        def solve_once(label: str):
+        def solve_once(label: str, source_index: int = 0):
             def synchronize_before_solve():
                 if device_index is not None:
                     _torch.cuda.synchronize(device)
@@ -1194,7 +1262,7 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             started = time.perf_counter()
 
             def execute():
-                result = solver.solve(source)
+                result = solver.solve(sources[source_index])
                 if device_index is not None:
                     _torch.cuda.synchronize(device)
                 return result
@@ -1222,58 +1290,71 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             return result, utility, stop_reason, iterations[0]
 
         for warmup_index in range(args.warmup):
-            solve_once(f"Torch warmup {warmup_index + 1}")
+            for source_index in range(num_src):
+                solve_once(
+                    f"Torch warmup {warmup_index + 1} source "
+                    f"{source_index + 1}", source_index)
 
         timed_samples = []
-        solution = None
+        solutions = [None] * num_src
         for sample_index in range(args.repeat):
-            solution, solve_seconds, stop_reason, iterations = solve_once(
-                f"Torch timed solve {sample_index + 1}")
-            if args.skip_independent_residual:
-                residual = None
-                converged = True
-                acceptance = float(args.atol)
-                residual_seconds = None
-            else:
-                def prepare_residual_solution():
-                    return _torch_solution_parity(solution, local_lattice)
+            for source_index in range(num_src):
+                solution, solve_seconds, stop_reason, iterations = solve_once(
+                    f"Torch timed solve {sample_index + 1} source "
+                    f"{source_index + 1}", source_index)
+                solutions[source_index] = solution
+                if args.skip_independent_residual:
+                    residual = None
+                    converged = True
+                    acceptance = float(args.atol)
+                    residual_seconds = None
+                else:
+                    def prepare_residual_solution():
+                        return _torch_solution_parity(
+                            solution, local_lattice)
 
-                prepared_solution = _collective_call(
-                    comm,
-                    f"Torch residual solution preparation {sample_index + 1}",
-                    prepare_residual_solution)
+                    prepared_solution = _collective_call(
+                        comm,
+                        "Torch residual solution preparation "
+                        f"{sample_index + 1} source {source_index + 1}",
+                        prepare_residual_solution)
 
-                def evaluate_residual():
-                    started = time.perf_counter()
-                    value = _torch_true_residual(
-                        solution, source_parity, gauge_parity, clover_parity,
-                        kappa, comm, coordinate, selected_grid, local_lattice,
-                        solution_parity=prepared_solution)
-                    return value, time.perf_counter() - started
+                    def evaluate_residual():
+                        started = time.perf_counter()
+                        value = _torch_true_residual(
+                            solution, source_parities[source_index],
+                            gauge_parity, clover_parity, kappa, comm,
+                            coordinate, selected_grid, local_lattice,
+                            solution_parity=prepared_solution)
+                        return value, time.perf_counter() - started
 
-                residual, local_residual_seconds = _collective_call(
-                    comm, f"Torch independent residual {sample_index + 1}",
-                    evaluate_residual)
-                residual_seconds = float(comm.allreduce(
-                    local_residual_seconds, op=MPI.MAX))
-                accept_atol = float(
-                    getattr(args, "acceptance_atol", None) or args.atol)
-                converged, residual_status, acceptance = convergence_status(
-                    residual, accept_atol, dtype=numpy_dtype)
-                if residual_status == "FAIL":
-                    raise RuntimeError(
-                        f"independent residual failed: {residual:.6e} > "
-                        f"{acceptance:.6e}")
-            timed_samples.append({
-                "sample": sample_index + 1,
-                "iterations": iterations,
-                "stop_reason": stop_reason,
-                "solve_seconds": solve_seconds,
-                "residual_seconds": residual_seconds,
-                "true_residual": residual,
-                "residual_acceptance": acceptance,
-                "converged": converged,
-            })
+                    residual, local_residual_seconds = _collective_call(
+                        comm, "Torch independent residual "
+                        f"{sample_index + 1} source {source_index + 1}",
+                        evaluate_residual)
+                    residual_seconds = float(comm.allreduce(
+                        local_residual_seconds, op=MPI.MAX))
+                    accept_atol = float(
+                        getattr(args, "acceptance_atol", None) or args.atol)
+                    converged, residual_status, acceptance =                         convergence_status(
+                            residual, accept_atol, dtype=numpy_dtype)
+                    if residual_status == "FAIL":
+                        raise RuntimeError(
+                            f"independent residual failed on source "
+                            f"{source_index + 1}: {residual:.6e} > "
+                            f"{acceptance:.6e}")
+                timed_samples.append({
+                    "sample": sample_index + 1,
+                    "source": source_index + 1,
+                    "iterations": iterations,
+                    "stop_reason": stop_reason,
+                    "solve_seconds": solve_seconds,
+                    "residual_seconds": residual_seconds,
+                    "true_residual": residual,
+                    "residual_acceptance": acceptance,
+                    "converged": converged,
+                })
+        solution = solutions[-1]
 
         solve_median, solve_mad = _median_mad(
             [sample["solve_seconds"] for sample in timed_samples])
@@ -1288,20 +1369,39 @@ def _run_torch(args, comm: MPI.Comm) -> int:
         residual_time_median, residual_time_mad = (
             _median_mad(residual_times) if residual_times else (None, None))
         iterations = [sample["iterations"] for sample in timed_samples]
+        block_times = []
+        for sample_index in range(args.repeat):
+            block_times.append(sum(
+                sample["solve_seconds"] for sample in timed_samples
+                if sample["sample"] == sample_index + 1))
+        block_median, block_mad = _median_mad(block_times)
+        last_sample = max(sample["sample"] for sample in timed_samples)
+        per_source = [
+            {"source": sample["source"],
+             "iterations": sample["iterations"],
+             "true_residual": sample["true_residual"],
+             "converged": sample["converged"]}
+            for sample in timed_samples if sample["sample"] == last_sample]
 
-        assert solution is not None
-        def prepare_local_solution():
-            return solution.reshape(
-                4, 3, *local_lattice).detach().cpu().numpy()
+        for source_index, source_solution in enumerate(solutions):
+            assert source_solution is not None
 
-        local_solution = _collective_call(
-            comm, "Torch local solution extraction", prepare_local_solution)
-        parts = comm.gather((tuple(coordinate), local_solution), root=0)
-        _collective_call(
-            comm, "Torch rank-0 HDF5 output",
-            lambda: _torch_publish_solution(
-                args, rank, local_lattice, mpi_size=size,
-                torch_num_threads=torch_num_threads, kappa=kappa, parts=parts))
+            def prepare_local_solution(field=source_solution):
+                return field.reshape(
+                    4, 3, *local_lattice).detach().cpu().numpy()
+
+            local_solution = _collective_call(
+                comm, "Torch local solution extraction",
+                prepare_local_solution)
+            parts = comm.gather(
+                (tuple(coordinate), local_solution), root=0)
+            _collective_call(
+                comm, "Torch rank-0 HDF5 output",
+                lambda si=source_index, gathered=parts: _torch_publish_solution(
+                    args, rank, local_lattice, mpi_size=size,
+                    torch_num_threads=torch_num_threads, kappa=kappa,
+                    parts=gathered,
+                    source_index=(si if num_src > 1 else None)))
 
         converged = all(sample["converged"] for sample in timed_samples)
         failed = int(comm.allreduce(int(not converged), op=MPI.MAX))
@@ -1354,7 +1454,12 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             "warmup_runs": args.warmup,
             "timed_samples": timed_samples,
             "setup_seconds": setup_seconds,
+            "num_src": num_src,
+            "per_source": per_source,
+            "iterations_min": min(iterations),
             "wall_seconds": solve_median,
+            "wall_seconds_total": block_median,
+            "wall_seconds_total_mad": block_mad,
             "timing_summary": {
                 "solve_seconds": {
                     "samples": [sample["solve_seconds"]
@@ -1405,6 +1510,16 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         default="auto")
     parser.add_argument("--gauge", required=True)
     parser.add_argument("--source", required=True)
+    parser.add_argument(
+        "--mixed-coarse", action="store_true",
+        help=("KUPL only: build a c128-fine/c64-coarse Legacy hierarchy "
+              "(single-rank for now; requires --levels 2)."))
+    parser.add_argument(
+        "--num-src", type=int, default=1,
+        help=("number of right-hand sides solved on one setup.  >1 requires "
+              "an HDF5 source whose data has a leading batch axis "
+              "[B,4,3,x,y,z,t]; Torch and KUPL worker paths share one setup, "
+              "the CUDA path is fail-closed for now."))
     parser.add_argument("--lat", nargs=4, type=int, required=True)
     parser.add_argument("--grid", nargs=4, type=int, required=True)
     parser.add_argument("--mass", type=float, required=True)
