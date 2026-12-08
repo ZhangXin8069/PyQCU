@@ -1677,6 +1677,10 @@ kernel。
      （作业 75304881 / 75305415，`EXPORT_FAILURE_BROADCAST_PASS`）；
      2/4 rank 成功路径复测仍逐位 0.0（75302157 / 75305307），
      Torch gather/mpio 与 CUDA worker 报告正常（75305369 / 75305308）。
+     KUPL MG cache builder 的 rank-0 中间/最终 manifest 写入与 rank-0
+     校验也改为“捕获 + barrier + bcast”，rank-0 失败不再挂住其他 rank；
+     2-rank cache 构建 + 混合求解复测 PASS（真残差 5.2515e-07，
+     `solution_io` mpio 0.046 s，75305593），单 rank 缓存单测 13/13。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
 硬件/环境身份与样本统计。

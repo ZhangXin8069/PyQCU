@@ -677,23 +677,33 @@ def export_ranked_coarse_cache(
         stage_records = comm.gather(lonv_record, root=0)
     else:
         stage_records = [lonv_record]
+    interim_error = None
     if rank == 0:
-        interim = build_legacy_mg_ranked_cache_manifest(
-            cache_path, identity, process_grid=grid, ranks=stage_records,
-            global_shapes=shapes, local_shapes=geometry["local_shapes"],
-            global_coarse=geometry["coarse"], local_coarse=local_coarse,
-            setup_method="cxx-null-vector+overlap-local-33-stencil",
-            setup_backend="kupl-qcu-cxx-mpi",
-            mg_config=mg_config, source_metadata=metadata,
-            extra_metadata={
-                "mpi_size": int(size), "grid": list(grid),
-                "local_lattice": list(local_lattice),
-                "stage": "null-vectors",
-            },
-            assets=("lonv",), status="BUILDING")
-        write_legacy_mg_ranked_cache(cache_path, interim)
+        try:
+            interim = build_legacy_mg_ranked_cache_manifest(
+                cache_path, identity, process_grid=grid, ranks=stage_records,
+                global_shapes=shapes, local_shapes=geometry["local_shapes"],
+                global_coarse=geometry["coarse"], local_coarse=local_coarse,
+                setup_method="cxx-null-vector+overlap-local-33-stencil",
+                setup_backend="kupl-qcu-cxx-mpi",
+                mg_config=mg_config, source_metadata=metadata,
+                extra_metadata={
+                    "mpi_size": int(size), "grid": list(grid),
+                    "local_lattice": list(local_lattice),
+                    "stage": "null-vectors",
+                },
+                assets=("lonv",), status="BUILDING")
+            write_legacy_mg_ranked_cache(cache_path, interim)
+        except BaseException as error:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                raise
+            interim_error = f"{type(error).__name__}: {error}"
     if comm is not None:
         comm.Barrier()
+        interim_error = comm.bcast(interim_error, root=0)
+    if interim_error:
+        raise RuntimeError(
+            f"interim MG cache manifest failed: {interim_error}")
     timings["manifest_seconds"] += time.perf_counter() - stage
 
     stage = time.perf_counter()
@@ -743,52 +753,61 @@ def export_ranked_coarse_cache(
     final_records = (comm.gather(final_record, root=0) if comm is not None
                      else [final_record])
     manifest: dict[str, Any] = {}
+    final_error = None
     if rank == 0:
-        manifest = build_legacy_mg_ranked_cache_manifest(
-            cache_path, identity, process_grid=grid, ranks=final_records,
-            global_shapes=shapes, local_shapes=geometry["local_shapes"],
-            global_coarse=geometry["coarse"], local_coarse=local_coarse,
-            setup_method="cxx-null-vector+periodic-overlap-patch-serial-stencil",
-            setup_backend="kupl-qcu-cxx-mpi",
-            mg_config=mg_config,
-            setup_validation={
-                "schema": "pyqcu.legacy-mg-ranked.v1",
-                "mpi_size": int(size),
-                "grid": list(grid),
-                "local_lattice": list(local_lattice),
-                "local_starts": list(
-                    int(coordinate[axis]) * int(local_lattice[axis])
-                    for axis in range(4)),
-                "local_coarse": list(local_coarse),
-                "coarse_starts": list(geometry["coarse_starts"]),
-                "patch_starts": list(geometry["patch_starts"]),
-                "patch_extent": list(geometry["patch_extent"]),
-                "patch_coarse_starts": list(geometry["patch_coarse_starts"]),
-                "patch_coarse_extent": list(geometry["patch_coarse_extent"]),
-                "patch_coarse_center": list(geometry["patch_coarse_center"]),
-                "patch_halo": [
-                    int(geometry["patch_center"][axis]) for axis in range(4)],
-                "builder": "kupl-qcu-cxx-local-stencil-patch",
-                "builder_geometry": "serial-local 1x1x1x1 LatticeSet",
-                "patch_galerkin_error": max(
-                    (float(record.get("patch_galerkin_error", 0.0))
-                     for record in (final_records or [])), default=0.0),
-                "lonv_source": lonv_source,
-                "timings": timings,
-            },
-            source_metadata=metadata,
-            extra_metadata={
-                "mpi_size": int(size),
-                "grid": list(grid),
-                "build_device": "cpu",
-                "source": f"ranked-cache-export rank {rank} of {size}",
-                "source_file_sha256": source_digest,
-                "stage": "complete",
-            },
-            setup_seconds=time.perf_counter() - started)
-        write_legacy_mg_ranked_cache(cache_path, manifest)
+        try:
+            manifest = build_legacy_mg_ranked_cache_manifest(
+                cache_path, identity, process_grid=grid, ranks=final_records,
+                global_shapes=shapes, local_shapes=geometry["local_shapes"],
+                global_coarse=geometry["coarse"], local_coarse=local_coarse,
+                setup_method="cxx-null-vector+periodic-overlap-patch-serial-stencil",
+                setup_backend="kupl-qcu-cxx-mpi",
+                mg_config=mg_config,
+                setup_validation={
+                    "schema": "pyqcu.legacy-mg-ranked.v1",
+                    "mpi_size": int(size),
+                    "grid": list(grid),
+                    "local_lattice": list(local_lattice),
+                    "local_starts": list(
+                        int(coordinate[axis]) * int(local_lattice[axis])
+                        for axis in range(4)),
+                    "local_coarse": list(local_coarse),
+                    "coarse_starts": list(geometry["coarse_starts"]),
+                    "patch_starts": list(geometry["patch_starts"]),
+                    "patch_extent": list(geometry["patch_extent"]),
+                    "patch_coarse_starts": list(geometry["patch_coarse_starts"]),
+                    "patch_coarse_extent": list(geometry["patch_coarse_extent"]),
+                    "patch_coarse_center": list(geometry["patch_coarse_center"]),
+                    "patch_halo": [
+                        int(geometry["patch_center"][axis]) for axis in range(4)],
+                    "builder": "kupl-qcu-cxx-local-stencil-patch",
+                    "builder_geometry": "serial-local 1x1x1x1 LatticeSet",
+                    "patch_galerkin_error": max(
+                        (float(record.get("patch_galerkin_error", 0.0))
+                         for record in (final_records or [])), default=0.0),
+                    "lonv_source": lonv_source,
+                    "timings": timings,
+                },
+                source_metadata=metadata,
+                extra_metadata={
+                    "mpi_size": int(size),
+                    "grid": list(grid),
+                    "build_device": "cpu",
+                    "source": f"ranked-cache-export rank {rank} of {size}",
+                    "source_file_sha256": source_digest,
+                    "stage": "complete",
+                },
+                setup_seconds=time.perf_counter() - started)
+            write_legacy_mg_ranked_cache(cache_path, manifest)
+        except BaseException as error:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                raise
+            final_error = f"{type(error).__name__}: {error}"
     if comm is not None:
         comm.Barrier()
+        final_error = comm.bcast(final_error, root=0)
+    if final_error:
+        raise RuntimeError(f"final MG cache manifest failed: {final_error}")
     timings["manifest_seconds"] += time.perf_counter() - stage
     timings["seconds"] = time.perf_counter() - started
 
@@ -797,12 +816,22 @@ def export_ranked_coarse_cache(
     validate_legacy_mg_cache(
         cache_path, identity, verify_file_sha256=True,
         verify_dataset_sha256=True, ranks=(rank,))
+    validation_error = None
     if rank == 0:
-        validate_legacy_mg_cache(
-            cache_path, identity, verify_file_sha256=True,
-            verify_dataset_sha256=False, ranks=())
+        try:
+            validate_legacy_mg_cache(
+                cache_path, identity, verify_file_sha256=True,
+                verify_dataset_sha256=False, ranks=())
+        except BaseException as error:
+            if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                raise
+            validation_error = f"{type(error).__name__}: {error}"
     if comm is not None:
         comm.Barrier()
+        validation_error = comm.bcast(validation_error, root=0)
+    if validation_error:
+        raise RuntimeError(
+            f"rank-0 MG cache validation failed: {validation_error}")
     if verbose:
         print(
             f"PYQCU::CXX::MG_CACHE:\n rank={rank} local_coarse={local_coarse} "
