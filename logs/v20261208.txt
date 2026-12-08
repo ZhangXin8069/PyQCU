@@ -1666,13 +1666,17 @@ kernel。
      **max_abs_diff 0.0**（作业 75301765 对照 75294643）。该路径峰值
      RSS 比 gather 版高约 0.5 GB，L32 需 `--mem=24G`（默认 14 GB
      cgroup 会 OOM）。
-   - **原子发布失败路径（2026-12-08 23:48）**：`export_solution` 的
-     rank-0 后处理（属性/rename/digest）若抛错，现在把错误经
-     `comm.bcast` 同步给所有 rank 并统一返回 `solution_export="error"`，
-     不再让其他 rank 卡在证据广播；2/4 rank 成功路径复测仍逐位 0.0、
-     无 `.partial`（作业 75302157，commit `57b360d6`）。
-     注入测试（rank 0 的 `os.replace` 强制抛 `OSError`）2 rank 均收到
-     同一错误文本、目录无残留（作业 75304881，`EXPORT_FAILURE_BROADCAST_PASS`）。
+   - **原子发布失败路径（2026-12-08 23:48 / 2026-12-09 00:44）**：
+     `export_solution` 的 rank-0 后处理（属性/rename/digest）若抛错，
+     错误经 `comm.bcast` 同步给所有 rank 并统一返回
+     `solution_export="error"`；`publish_solution` 与 worker 的
+     Torch/native 发布器也把 rename 失败改成 `allgather` 传播，
+     不再让其他 rank 卡在后续 barrier。注入测试（rank 0 的
+     `os.replace` 强制抛 `OSError`）覆盖 export 与 publish 两条路径：
+     2 rank 均收到同一错误文本、目录无残留
+     （作业 75304881 / 75305415，`EXPORT_FAILURE_BROADCAST_PASS`）；
+     2/4 rank 成功路径复测仍逐位 0.0（75302157 / 75305307），
+     Torch gather/mpio 与 CUDA worker 报告正常（75305369 / 75305308）。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
 硬件/环境身份与样本统计。

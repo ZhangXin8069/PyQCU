@@ -924,6 +924,33 @@ def _collective_call(comm: MPI.Comm, label: str, function):
     return result
 
 
+def _publish_rename_or_raise(partial: Path, output: Path, comm, rank: int) -> None:
+    """Rename the staged file on rank 0 and release every other rank.
+
+    A rename failure used to raise on rank 0 while the other ranks blocked
+    in the following barrier.  The error text is now allgathered so every
+    rank raises the same exception.
+    """
+    error = None
+    if rank == 0:
+        try:
+            os.replace(partial, output)
+        except OSError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+    if comm is None:
+        if error:
+            raise RuntimeError(f"publishing {output} failed: {error}")
+        return
+    errors = comm.allgather(error)
+    first_error = next((text for text in errors if text), None)
+    if first_error:
+        raise RuntimeError(f"publishing {output} failed: {first_error}")
+
+
 def _native_publish_solution(
         args, rank: int, local_lattice: Sequence[int], *,
         starts: Sequence[int], coordinate: Sequence[int], comm,
@@ -993,9 +1020,7 @@ def _native_publish_solution(
                     if value is not None:
                         handle.attrs[key] = value
             comm.Barrier()
-            if rank == 0:
-                os.replace(partial, output)
-            comm.Barrier()
+            _publish_rename_or_raise(partial, output, comm, rank)
             return {
                 "writer": "mpio",
                 "path": str(output),
@@ -1007,18 +1032,12 @@ def _native_publish_solution(
             solution_np, args.lat, args.grid, starts, comm)
         if rank == 0:
             write_h5(partial, solution_full, metadata=metadata)
-            os.replace(partial, output)
-            return {
-                "writer": "gather",
-                "path": str(output),
-                "seconds": round(time.perf_counter() - started, 6),
-                "bytes": int(output.stat().st_size),
-            }
+        _publish_rename_or_raise(partial, output, comm, rank)
         return {
             "writer": "gather",
             "path": str(output),
             "seconds": round(time.perf_counter() - started, 6),
-            "bytes": None,
+            "bytes": int(output.stat().st_size) if rank == 0 else None,
         }
     except BaseException:
         if rank == 0:
@@ -1099,9 +1118,7 @@ def _torch_publish_solution(
                     if value is not None:
                         handle.attrs[key] = value
             comm.Barrier()
-            if rank == 0:
-                os.replace(partial, output)
-            comm.Barrier()
+            _publish_rename_or_raise(partial, output, comm, rank)
             return {
                 "writer": "mpio",
                 "path": str(output),
@@ -1123,18 +1140,12 @@ def _torch_publish_solution(
                     for axis in range(4)))
                 solution_full[selection] = part
             write_h5(partial, solution_full, metadata=metadata)
-            os.replace(partial, output)
-            return {
-                "writer": "gather",
-                "path": str(output),
-                "seconds": round(time.perf_counter() - started, 6),
-                "bytes": int(output.stat().st_size),
-            }
+        _publish_rename_or_raise(partial, output, comm, rank)
         return {
             "writer": "gather",
             "path": str(output),
             "seconds": round(time.perf_counter() - started, 6),
-            "bytes": None,
+            "bytes": int(output.stat().st_size) if rank == 0 else None,
         }
     except BaseException:
         if rank == 0:

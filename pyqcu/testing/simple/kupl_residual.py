@@ -271,6 +271,31 @@ def publish_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
     if metadata:
         attributes.update(metadata)
 
+    def rename_published() -> None:
+        """Move the staged file into place on rank 0, releasing every rank.
+
+        A rank-0 rename failure must not leave the others blocked in a
+        barrier; the error text is allgathered so every rank raises the same
+        exception.
+        """
+        if comm is None:
+            os.replace(partial, target)
+            return
+        rename_error = None
+        if rank == 0:
+            try:
+                os.replace(partial, target)
+            except OSError as exc:
+                rename_error = f"{type(exc).__name__}: {exc}"
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
+        errors = comm.allgather(rename_error)
+        first_error = next((text for text in errors if text), None)
+        if first_error:
+            raise RuntimeError(f"publishing {target} failed: {first_error}")
+
     if size > 1 and h5py.get_config().mpi:
         coordinate = tuple(
             int(v) for v in np.unravel_index(rank, grid, order="C"))
@@ -317,9 +342,7 @@ def publish_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
                     pass
             raise
         comm.Barrier()
-        if rank == 0:
-            os.replace(partial, target)
-        comm.Barrier()
+        rename_published()
         return "mpio"
 
     try:
@@ -330,9 +353,7 @@ def publish_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
     full = gather_solution(solution, lattice, grid, starts, comm)
     if rank == 0:
         write_h5(partial, full, metadata=metadata)
-        os.replace(partial, target)
-    if comm is not None:
-        comm.Barrier()
+    rename_published()
     return "gather"
 
 
