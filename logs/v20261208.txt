@@ -1568,6 +1568,7 @@ kernel。
 | G10 性能 A/B | 同构中位 **6.687 s** vs 混合 **4.489 s** → **1.49×**（3 样本，初步） | 75286441 |
 | G16 多 rank stout | ghost-patch 首版；2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
+| 全量 tier-0 quick | **30/30 PASS**（0 SKIP/FAIL），421.82 s；CUDA 与 QUDA 均实际执行 | 75292998 |
 | 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
 | 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
 
@@ -1577,3 +1578,19 @@ kernel。
 BiCGStab 补齐（2/4 rank PASS）。
 **资源**：本阶段作业保持在 ≤4 并发、单作业 ≤4 tasks/8 cpus/4 DCUs，
 全部结束，`squeue` 为空。
+
+### 12.6 下一批计划（据 2026-12-08 晚任务书）
+
+1. **G16 原生 halo**：把 `LatticeCloverDslash::_make_mpi` 的 gauge
+   halo 打包/交换抽成 `LatticeSet::exchange_gauge_halo`，kernel 越界时
+   从 `u_1dim/u_2dim` ghost 读取，替换当前 ghost-patch 的**全局 gauge
+   复制**；验收 2/4 rank c64/c128 与串行逐位一致、补 4-rank c128、
+   正式端口 `cuda/smear/stout` 多 rank 用例（tier-0 计数同步）。
+2. **G17 Strict 多 rank**：coarse halo 落地；2/4 rank 真残差与迭代回归。
+3. **G9 CUDA 细层 c64 smoother**：设备批次；L32 V-cycle 与真残差。
+4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9；cache 复用与
+   性能（墙钟必须带硬件身份）。
+5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
+
+验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
+硬件/环境身份与样本统计。
