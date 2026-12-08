@@ -192,7 +192,7 @@ dof [12,24]、残差 **5.2515e-07**、50 次 `mixed c64 coarse converged=1`；
 | # | 缺口 | 证据 | 影响 | 完成判据 |
 |---|---|---|---|---|
 | G16 | ~~CUDA/DCU 多 rank stout-smear 未实现~~ **首个 ghost-patch 实现已 PASS（2026-12-08）**：`pyqcu/cuda/stout.py` 的 `support_parallel=True` 路径 allgather 全局 gauge、切 2 层 ghost 周期 patch、调用串行 native kernel、裁掉 ghost。2-rank c64 8³×16（grid 2×1×1×1）与串行 CUDA 参考 **逐位一致（0.0）**，回归 `pyqcu/testing/qcu/conftest.stout.multi_rank.py` PASS；扩展 **2-rank c128、4-rank c64（2×2×1×1）、nstep=2、dir_ignore=0** 也全部 0.0。**局限**：每 rank 复制全局 gauge（正确性优先）；正式端口单 rank 用例已加入并通过（`cuda/smear/stout`，4.19e-07；tier-0 30→31）；多 rank 用例与原生 gauge halo 仍是生产目标 | 见左 | 生产 L32/L48 目前仍由 torch 分布式 stout 预平滑；CUDA 后端已能独立完成小格多 rank stout | 已完成功能首版；单 rank 正式用例已加；下一步原生 halo + 4 rank/c128 + 多 rank 正式用例 |
-| G17 | Strict 多 rank coarse halo 未实现 | `pyqcu/cuda/_strict_mpi.py`（约 963 行） | Strict 只能单 rank | coarse halo 落地；2/4 rank 真残差与迭代回归 |
+| G17 | ~~Strict 多 rank coarse halo 未实现~~ **实测已可用（2026-12-08 夜）**：`strict_mpi_solve_probe.py` 在 8³×16、c64 grid 1×2×1×1 / 2×2×1×1、c128 grid 1×2×1×1 上全部收敛；独立真残差 6.53e-07（1r）/6.76e-07（2r）/6.00e-07（4r）/5.64e-07（2r c128），外层迭代 25/27/28/28，所有 rank 数值一致；setup 诊断 c128 ~1e-16。此前“未实现”的结论已过时（C++ coarse halo 自 2026-09-18 存在），旧 30 次预算下 1r/2r 同为未收敛（0.0437/0.0684），不是多 rank 缺陷 | `pyqcu/testing/qcu/strict/quda_comparison/strict_mpi_solve_probe.py`；作业 75300660/75300693/75300724/75300725 | 无需新代码；结论修正 | 已闭环（2/4 rank c64、2 rank c128）；正式端口多 rank strict 用例仍未加入（G27） |
 | G18 | Torch Strict staggered/KD 语义未实现 | `pyqcu/torch/solver/_multigrid_core.py`（约 2544 行） | 与 QUDA/DDalphaAMG 对照缺一类 | **边界已明确（2026-12-08，fail-closed + 原因）**：strict runtime 的 null 向量 `[Nv,12,...]`、`gamma5`-Hermitian 细层伴随与 12×12 `matpc/direct_pc` 粗层均以 spin-2 Wilson/Clover 为前提；spin-1 staggered/KD 需要不同的 taste/伴随/粗层结构，复用会静默错误。错误信息与注释已写明，并指向 `variant="legacy"` 或专用 staggered 层级。实现 staggered strict 层级属新算法开发，不作为半成品项混入 |
 | G19 | CUDA `_MG_MODE_CG_` 不支持（有意 FAIL） | `cpp/cuda/qcu/include/lattice_clover_multigrid.h`（约 4419 行） | CG 外形不可用 | 保持 fail-closed；如需支持另行验收 |
 | G20 | CUDA `unsupported coarse halo precision` | `cpp/cuda/qcu/include/lattice_multigrid.h`（约 510 行） | 某些精度组合不可用 | 列出可用组合并回归；其余文档化 |
@@ -1524,7 +1524,9 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
    （2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部逐位 0.0），
    每 rank 不再复制全局 gauge；剩余 C++ kernel 直接读
    `u_1dim/u_2dim` ghost 与正式端口多 rank 用例。
-3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
+3. **G17 Strict 多 rank**：**实测已可用**（2/4 rank c64、2 rank c128，
+   独立真残差 5.6–6.8e-07，迭代 25–28，见 §12.5）；无需新 coarse halo
+   代码。**G9 CUDA 细层 c64**（设备批次）仍待做。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9 的回归与性能。
 5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
 
@@ -1581,6 +1583,7 @@ kernel。
 | G10 性能 A/B | 同构中位 **6.687 s** vs 混合 **4.489 s** → **1.49×**（3 样本，初步） | 75286441 |
 | G16 多 rank stout | ghost-patch 首版（allgather 全局 gauge）：2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
 | G16 halo（去全局复制） | `_smear_multi_rank` 改**逐轴 face Sendrecv**；2/4 rank × c64/c128 全部**逐位 0.0**（作业 75300176/75300276/75300238/75300304） | 75300176/75300276/75300238/75300304 |
+| G17 Strict 多 rank | 实测已可用：c64 1r/2r/4r 真残差 **6.53/6.76/6.00e-07**、迭代 25/27/28；c128 2r **5.64e-07**/28 次；各 rank 数值一致 | 75300660/75300693/75300724/75300725 |
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 全量 tier-0 quick | **31/31 PASS**（0 SKIP/FAIL），458.54 s；新增 `cuda/smear/stout`，CUDA 与 QUDA 均实际执行 | 75295728 |
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
@@ -1606,7 +1609,10 @@ kernel。
    halo 打包/交换抽成 `LatticeSet::exchange_gauge_halo`，让 kernel 越界
    时直接从 `u_1dim/u_2dim` ghost 读取，省掉 padded patch；以及正式端口
    `cuda/smear/stout` 多 rank 用例（**单 rank 用例已加入，30→31 例**）。
-2. **G17 Strict 多 rank**：coarse halo 落地；2/4 rank 真残差与迭代回归。
+2. **G17 Strict 多 rank**：**实测已可用**，无需新 coarse halo 代码
+   （2/4 rank c64、2 rank c128，真残差 5.6–6.8e-07、迭代 25–28，
+   作业 75300660/75300693/75300724/75300725）；正式端口多 rank
+   strict 用例仍属 G27。
 3. **G9 CUDA 细层 c64 smoother**：设备批次；L32 V-cycle 与真残差。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9；cache 复用与
    性能（墙钟必须带硬件身份）。**L32 KUPL 2-rank 已 PASS**（32 次/
