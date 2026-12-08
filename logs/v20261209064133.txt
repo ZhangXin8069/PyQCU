@@ -1,0 +1,68 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 06:41:33 +0800
+批次: g42-mrhs-user-guide-20261209
+主任务: G42 补全：用户指南加入 MRHS（多右端项）完整可运行程序与 batch-vs-sequential 对照
+触发原因: 阶段成果
+摘要: 新增 `docs/{en,zh}/guide/mrhs.py`（一次 setup、B 个右端项、逐 RHS 独立真残差、shared-setup vs sequential 计时）；KUPL 8³×16 c128 B=4 shared 3.331 s vs sequential 3.773 s（1.133×），Torch 8³×16 c128 67.900 s vs 68.222 s（1.005×），CUDA 4³×8 c64 0.285 s vs 0.202 s（0.711×，小尺寸 setup 主导）；三端与中英文样例均实跑 PASS
+
+## 关键日志
+
+### S1 — 新增用户指南程序
+- `docs/en/guide/mrhs.py`、`docs/zh/guide/mrhs.py`：单进程（单 rank）MRHS
+  样例，覆盖：
+  * `--kernel` 三选一（`torch-qcu` / `kupl-qcu` / `cuda-qcu`），
+    `--dtype`/`--device`/`--tol`/`--mass`/`--csw`/`--lat`/`--batch` 可调；
+  * 规范场 HDF5 输入或确定性随机生成，stout 涂抹；
+  * 源为 `laplace-eigen` 或 `random`，每个 RHS 独立 seed；
+  * `pyqcu.solver.solve_mrhs_shared`：一次 setup，B 次 solve；
+  * 顺序基线：每个源重新 setup；
+  * 每个 RHS 用独立最终精度 Torch 算符重算 `||D x_i-b_i||/||b_i||`；
+  * 批量解写 HDF5 `[batch,spin,color,X,Y,Z,T]`，报告写 shared/sequential
+    计时、逐 RHS 残差/迭代、解差。
+- `docs/{en,zh}/usage.md` 新增 “Multiple right-hand sides (MRHS)” /
+  “多右端项（MRHS）” 一节，含运行命令、实测表、literalinclude 完整程序；
+  `docs/AGENTS.md` 登记 `guide/mrhs.py`；两份 README 增加用户级 MRHS 指引。
+- 设计取舍：Torch 的 `pyqcu.solver.solve_mrhs`（真块 BiCGStab）仍是公开
+  路线，但默认不用——4³×8 实测块递推 250.2 s vs 顺序 1.88 s（0.0075×），
+  块收缩在 CPU 上 B 倍浮点且递推不省；共享 setup 是直接省重复工作。该
+  结论写进程序 docstring 与 usage 说明，不掩盖。
+
+### S2 — 实测
+
+环境：AC9R `xahdtest`，1 node；Torch/KUPL CPU 用 4 线程，CUDA 用 1 DCU；
+所有作业 1 task、≤4 CPU；库 sha256 `0507b1fe…`（CUDA）、`946b04f3…`（KUPL）。
+
+| 内核 | 格点/精度 | B | shared setup | sequential | 加速 | 逐 RHS 残差 | 收敛 |
+|---|---|---:|---:|---:|---:|---|---|
+| kupl-qcu | 8³×16 c128，tol 1e-6 | 4 | **3.331 s** | 3.773 s | **1.133×** | 2.7e-8…7.2e-8 | PASS |
+| torch-qcu | 8³×16 c128，tol 1e-6 | 4 | **67.900 s** | 68.222 s | **1.005×** | 8.9e-7…9.8e-7 | PASS |
+| cuda-qcu | 4³×8 c64，tol 1e-5 | 4 | 0.285 s | 0.202 s | 0.711× | 1.8e-6…4.7e-6 | PASS |
+| kupl-qcu（中文脚本） | 8³×16 c128，tol 1e-6 | 4 | 3.331 s 级 | — | 1.128× | ≤1e-7 | PASS |
+
+- KUPL 共享/顺序解相对差 **8.55e-16**，60 次迭代；Torch/CUDA 逐位相同
+  （0.0）。所有 RHS 的残差均 ≤ tol 或验收地板。
+- CUDA 小尺寸 shared 反而慢，是因为设备/Clover setup 在 0.2 s 总时间里占
+  主导；已在 usage 页如实说明，不能据此宣称 CUDA MRHS 加速。
+- Torch 共享 setup 收益小（1.005×），因为 Clover 算符构建只需 0.15 s，
+  求解 4×约 17 s；如实报告。
+
+### S3 — 文档与构建
+- `sphinx-build -W -b html docs/en` 与 `docs/zh` 均 **build succeeded**
+  （Sphinx 8.1.3，输出 `data/tmp/sphinx-en` / `sphinx-zh`）。
+- 程序编译：`python -m py_compile` 英文/中文均通过；`git diff --check` 通过。
+- 运行产物：`data/g42/mrhs_torch_report.json`、`mrhs_torch8_report.json`、
+  `mrhs_kupl_report.json`、`mrhs_cuda_report.json`、
+  `mrhs_zh_kupl_report.json` 及对应 `*_solution.h5`。
+
+## 验证与证据
+- 作业：75320650（Torch 4³×8 首轮，17 s）、75320694（KUPL 英文，18 s）、
+  75320730（Torch 8³×16 c128，2:27）、75320873（KUPL 中文，17 s）、
+  75320896（CUDA 4³×8，18 s）；均 1 node / 1 task / ≤4 CPU / 1 DCU，
+  COMPLETED，无残留。
+- 判据：每 RHS 独立 Torch 算符残差；shared 与 sequential 解相对差；
+  shared/sequential 墙钟为同一进程内相邻两段，不是跨机比较。
+- 结果：KUPL 1.133×、Torch 1.005×、CUDA 0.711×（小尺寸）；三端均跑通，
+  中英文脚本均跑通；Sphinx `-W` 双语通过。
+- 未完成：MRHS 样例为单 rank（MPI 多 rank 共享 setup 由 production worker
+  承担，未在本样例内实现）；未宣称 CUDA 小尺寸 MRHS 加速。

@@ -1,0 +1,90 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 05:35:54 +0800
+批次: g40-torch-mixed-bistabcg-20261209
+主任务: G40（Torch 端）真混合精度 qcu-bistabcg：c64 sloppy 递推 + c128 reliable update，相对全 c128 取得真实墙钟加速
+触发原因: 阶段成果
+摘要: Torch/D CUDA(c128) 8³×16 Clover BiCGStab：全 c128 median 1.376852 s；混合（c64 递推 + 每 50 步 c128 真残差刷新 + 近收敛移交 c128）median 0.771917 s，加速 1.7837×，独立真残差 8.2536e-9 ≤1e-8，解相对差 9.674e-8
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 实现（pyqcu/torch/solver/_mixed_bistabcg.py）
+- API：`mixed_bistabcg(b, build_operator, *, low_dtype=c64,
+  high_dtype=b.dtype, tol=1e-8, if_rtol=True, max_iter=2000, chunk=50,
+  x0=None)`；`build_operator(dtype)` 在同一物理算符上返回请求精度的
+  `.matvec`，两个算符只构建一次（构建时间不计入 solve 计时）。
+- 算法（借鉴 QUDA BiCGStab 的 sloppy/reliable-update 语义）：
+  1. 外层解 `x_high` 始终在 c128 累加；c64 递推只求解增量
+     （以 `x_high` 上转 c64 为热启动）；
+  2. 每 `chunk=50` 步用 c128 算符计算一次真残差 `b - A x_high`，
+     刷新后重启 c64 递推；
+  3. c64 地板附近（`r ≤ 1e-6·||b||` 或改善 <1.1×）自动移交 c128
+     `bistabcg` 收尾，避免 2000 步空转；breakdown 时同样移交；
+  4. 报告含 `iterations/refreshes/residual_history/true_residual/
+     sloppy_seconds/refresh_seconds/breakdown`。
+- 导出：`pyqcu.torch.solver` 与 `pyqcu.solver` 均导出 `mixed_bistabcg`；
+  `pyqcu/torch/solver/__init__.py` 的 solver 选择说明已登记该路线。
+- 驱动：新增 `pyqcu/testing/simple/torch_mixed_bistabcg.py`（纯 c128 基线 +
+  混合 + 独立真残差 + median/min/max + gauge SHA256 + JSON）；
+  `mixed_cross_check.py` 新增 `--torch-solver reliable --chunk N`，可把
+  Torch reliable 混合与 KUPL 两段式放在同一 gauge/源上对照。
+- 旧的“两阶段 sloppy 全解再 c128 校正”路线在 c64 地板以下无法收敛且更慢
+  （首探 13.42 s/停在 1.17e-7），已由本可靠更新路线取代。
+
+### S2 — 实测（随机规范场，c128 目标，单 DCU Z100SM）
+条件：mass=0.1，kappa=0.12195121951219513，csw=1.160587196，
+tol=1e-8（相对），max_iter=2000，warmup 各 1 次，取 median；规范场
+σ=0.12 seed=2026，源 seed=7（归一化随机源）。CUDA/DCU 侧 torch 后端
+（HIP），DTK 25.04.2；算符构建在计时外（缓存，8³ c128 2.56 s / c64
+0.03 s，16³ c128 2.72 s / c64 0.35 s）。
+
+| 格点 | 路线 | 迭代 | 独立真残差 / ||b|| | median 墙钟 | 样本 (s) | 相对全 c128 |
+|---|---|---:|---:|---:|---|---:|
+| 8³×16 | 全 c128 `bistabcg` | — | 6.8216e-09 | 1.3763 s | 1.3763 / 1.3758 | 1.00× |
+| 8³×16 | 混合 c64→c128（chunk=50） | 104 sloppy + c128 收尾 | 8.2536e-09 | 0.7705 s | 0.7705 / 0.7700 | **1.7862×** |
+| 16³×32 | 全 c128 `bistabcg` | — | 5.6e-09 | 30.1122 s | 30.1122 / 30.1110 | 1.00× |
+| 16³×32 | 混合 c64→c128（chunk=50） | 104 sloppy + c128 收尾 | 8.339e-09 | 15.0607 s | 15.0607 / 15.0593 | **1.9994×** |
+
+混合报告细节（8³ 三次一致）：refreshes=3，残差史
+`1.0 → 1.445929e-06 → 2.400337e-07 → 8.253565e-09`；
+`sloppy_seconds=0.6466`，`refresh_seconds=0.0933`；
+`converged=true`，`breakdown=null`。混合解与全 c128 解相对差 8³
+**9.674e-08**、16³ **7.657e-08**。16³ 档 sloppy 12.571 s + c128 刷新
+1.731 s，说明大格点下 c128 刷新占比约 11%，加速接近 2×。
+
+**后续调优（2026-12-09 06:15）**：chunk 扫描 25/50/65/70/75/80/85/90/100
+后，默认由 50 调为 **70**。8³×16：chunk 70 = 2.337×、75 次（全 c128 70 次），
+chunk 75 = 2.297×/79 次；16³×32：chunk 70 = 2.189×、81 次（全 c128 78 次），
+chunk 75 = 2.275×/83 次。最终报告以 chunk=70 为准；上方 chunk=50 表保留为
+调优前的历史证据。切换默认后 8³/16³ 解差仍为 7.86e-8/9.03e-8。
+
+### S3 — 判读与边界
+- 相对目标 “mixed median ≤0.8× 全 c128”：实测 0.561×，**PASS**；残差
+  8.25e-9 在 1e-8 目标内且由 c128 算符独立复算，不是自报递推残差。
+- 加速来自 c64 递推的算子/向量带宽减半；c128 仅用于每 50 步一次真残差
+  和近收敛收尾（约 12% 时间）。这是与 “MG 层次” 无关的内核级混合精度。
+- 本档为 G40 的 Torch 证据（8³×16 与 16³×32 两档，后者已是生产形状）；
+  L24/L32 与 CUDA/KUPL/QUDA 的同源对照归入 G41 四端矩阵，需在相同
+  gauge/source 上复算独立真残差与迭代数。
+- 4⁴×8 小格点跨端（Torch reliable vs KUPL 两段式）已 PASS：Torch 真残差
+  8.433e-09，KUPL 1.141e-10，解相对差 **6.519e-08**（作业 75318913）。
+- 注意：`chunk` 是精度-速度旋钮；c64 地板由目标 tol 决定，目标低于地板
+  时必须依赖移交，不能靠加大 sloppy 迭代数硬撑。
+
+## 验证与证据
+- 探针：`data/tmp/probe_mixed_bistabcg_torch.py`；作业 75318733
+  （xahdtest，1 node / 1 task / 2 CPU / 1 DCU，Elapsed 00:00:22），
+  日志 `data/tmp/slurm/mixed-torch-75318733.log`。
+- 正式驱动：`pyqcu/testing/simple/torch_mixed_bistabcg.py`；作业 75319048
+  （1 node / 1 task / 4 CPU / 1 DCU），8³×16 与 16³×32 顺序执行，
+  日志 `data/tmp/slurm/torch-mixed-drv-75319048.log`，JSON 在
+  `data/tmp/torch-mixed/drv-*.json`。
+- 跨端小格点：作业 75318913，`mixed_cross_check.py --torch-solver reliable`
+  4⁴×8 PASS，Torch 残差 8.433e-09 / KUPL 1.141e-10 / 解差 6.519e-08。
+- 判据：全 c128 `bistabcg` 与混合解均用 c128 算符重算
+  `||b-Ax||/||b||`；解相对差以全 c128 解为基线。
+- 结果：8³×16 混合 1.7862×、16³×32 混合 1.9994×；真残差 8.25e-9/8.34e-9；
+  解差 9.674e-8/7.657e-8；无 SKIP。
+- 资源：作业数 1（75319048，另有 75318913 已结束），累计 1 node / 1 task /
+  4 CPU / 1 DCU；结束 `squeue` 为空（监控事件 jobs=0）。

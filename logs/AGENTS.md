@@ -1809,3 +1809,76 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 定位多 rank VMFault 根因为进程-设备绑定并加硬校验；修 worker LIME+HDF5 source 的 _drop_file_cache、分布式 builder 的 LIME SHA 断言、DTK cudaFreeAsync→同步释放；L24×64 t=-1 2 rank 独立真残差 2.71e-7、MG 5.26e-7，4 rank 6.59e-7/5.11e-7，4-rank vs 2-rank 解 5.47e-7，vs QUDA MG 9.95e-7；perambulator Clover 改为周期 U+dslash boundary_phase，P 由历史 8.58e-3 闭合到 1.19e-9（1/2/4 rank 一致，P 均为 1.192e-9，rank 间 ≤8.7e-16；多 rank 需 PYQCU_PROCESS_GRID 与 --grid 匹配）；记录并发会话相位矩阵/两层级调优结果与全部作业资源；四方向相位 t 已闭环，空间 x/y/z 因 QUDA twist 的 parity 表示未对齐仍差 0.204（matvec 0.173，差异只在边界三面），PHASE-1 空间部分保持未闭合
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## strict-deprecate-outer-defaults-20261209 - general - 2026-12-09 04:56:05 +0800
+- 主任务: Strict-MG 事实弃用、qcu-mg outer 弃用标记与警告、FGMRES/GCR 命名分离、C++ 端口默认 outer 统一为 FGMRES
+- 日志文件: logs/v20261209045605.txt
+- 文件大小: 4178 bytes
+- 触发原因: 阶段成果
+- 关键内容: run_gcr→run_fgmres、GCR-GATE→FGMRES-GATE；CUDA C++ 零字默认 FGMRES|MR|post20，显式 512 为弃用 BiCGStab；探针零字 vs 显式 FGMRES 逐位相同（rel 0.0），512 走旧路径
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## l24-mg-quick-summary-20261209 - general - 2026-12-09 05:22:37 +0800
+- 主任务: L24 单卡 KUPL-QCU / CUDA-QCU 的 Legacy-MG 相对本端 BiCGStab 加速复核（子代理超时遗留产物汇总）
+- 日志文件: logs/v20261209052237.txt
+- 文件大小: 3874 bytes
+- 触发原因: 阶段成果
+- 关键内容: CUDA MG-L1 无真实加速（0.87–1.15×，跨驱动口径约 0.94×）；KUPL 原生 BiCGStab 10.743 s/19 次，MG-L1 慢约 5%、L2 慢约 43–48%，同样无加速
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## g40-torch-mixed-bistabcg-20261209 - general - 2026-12-09 05:35:54 +0800
+- 主任务: G40（Torch 端）真混合精度 qcu-bistabcg：c64 sloppy 递推 + c128 reliable update
+- 日志文件: logs/v20261209053554.txt
+- 文件大小: 6123 bytes
+- 触发原因: 阶段成果
+- 关键内容: 8³×16 c128 全 c128 1.3763 s vs 混合 0.7705 s（1.7862×），16³×32 30.1122 s vs 15.0607 s（1.9994×）；真残差 8.25e-9/8.34e-9、解差 9.67e-8/7.66e-8；chunk=50、refreshes=3、近收敛移交 c128 收尾；新增 `torch_mixed_bistabcg.py` 与 `mixed_cross_check.py --torch-solver reliable`；作业 75318733/75319048/75318913（1 node/1 task/≤4 CPU/1 DCU）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## g42-user-docs-production-sample-20261209 - final - 2026-12-09 05:53:46 +0800
+- 主任务: G42 用户/开发者文档分层 + 用户指南完整多 rank 生产样例
+- 日志文件: logs/v20261209055346.txt
+- 文件大小: 15086 bytes
+- 触发原因: 任务完成
+- 关键内容: README 中英与 RTD en/zh 重写为用户最短路径；新增 `docs/{en,zh}/guide/production.py`（三内核、dtype/device/tol/mass/lat/grid/solver/outer 可调、stout、laplace-eigen、HDF5 输入输出、setup/smear/source/solve/residual/I/O 计时）；torch-qcu CPU 1/2 rank、kupl-qcu 1/2 rank（含 level-1 MG）、cuda-qcu 1 DCU 两次全部 PASS；共享 HDF5 输入三端真残差 9.77e-7 / 5.30e-7 / 2.10e-6，解差 ≤9.34e-6；开发者内容移入 `docs/{en,zh}/dev/`；Sphinx `-W` en/zh 构建通过
+- 验证: py_compile、zh script run、sphinx-build -W、docs_examples ok=10/skipped=2/failed=0、作业 75318957/75319297/75319472/75319870/75319879 PASS
+- 原始作业日志: logs/v202612090539.txt…v202612090551.txt（6 个）、logs/v20261209060905.txt、logs/v20261209060931.txt
+- 批次状态: complete
+## g40-cuda-mixed-bistabcg-20261209 - general - 2026-12-09 06:04:18 +0800
+- 主任务: G40（CUDA/DCU 端）Clover BiCGStab 真混合精度：c64 Krylov + c128 解/真残差/reliable update
+- 日志文件: logs/v20261209060418.txt
+- 文件大小: 12589 bytes
+- 触发原因: 阶段成果
+- 关键内容: L24 24³×64 真实 LIME/stout/t 反周期/atol 1e-9：full c128 914 次/13.083 s vs mixed 856 c64+238 c128 polish/9.763 s，median 比值 0.746×（1.34× 加速），真残差 4.31e-10，解差 3.64e-8；原生迭代数 1094>914（+19.7%，如实记录）；8³×16 c128 解差 6.12e-9、真残差 1.25e-9、迭代 24=24，但 8³ 墙钟 1.94×（镜像建立不可摊销）；默认 c64 tier-0 回归 3/3 PASS；`libqcu.so` sha256 0507b1fe…；作业 75319609/75319626/75319657/75319846（1 node/4 CPU/1 DCU）
+- 验证: pyqcu.test 3/3 PASS、独立 torch 全算符真残差、`git diff --check`、作业 Elapsed 合计约 385 s
+- 批次状态: in-progress
+## g40-kupl-mixed-20261209 - general - 2026-12-09 06:17 +0800
+- 主任务: G40（KUPL 端）原生 Clover BiCGStab 真混合精度：c64 Krylov + c128 解/reliable update
+- 日志文件: logs/v202612090617.txt
+- 文件大小: 14802 bytes
+- 触发原因: 阶段成果
+- 关键内容: L24 24³×64 真实 LIME/c128/atol 1e-9：full 42.080 s/31 次 vs mixed 31.795 s/31 次 = 0.756×（1.32×），delta=0.01 为 28.911 s = 0.687×；真残差 4.10e-11/6.08e-11，解差 9.55e-11；8³×16 解差 ≤5.3e-10、迭代 60/60、63/63；开关 `KUPL_CLOVER_MIXED=1`，ABI 未改；库 sha256 946b04f3…；作业 75319643（1 node/1 task/4 CPU，Elapsed 15:21）、75319639/75320172 收尾
+- 验证: 独立真残差、pyqcu.test kupl/solve/bistabcg PASS、C++ 单 rank 两精度 PASS、相位驱动修正
+- 批次状态: in-progress
+## g40-g41-three-backend-four-end-20261209 - general - 2026-12-09 06:21:44 +0800
+- 主任务: G40 三端汇总 + G41 同一 8³×16 gauge/source 的 cuda/torch/kupl/quda 四端矩阵
+- 日志文件: logs/v20261209062144.txt
+- 文件大小: 7919 bytes
+- 触发原因: 阶段成果
+- 关键内容: Torch 16³×32 2.189×（13.761 vs 30.118 s，81 vs 78 次），CUDA L24 0.746×（9.763 vs 13.083 s，原生 1094>914 如实记录），KUPL L24 0.756×（31.795 vs 42.080 s，31=31 次）；四端解残差 9.25e-9/6.23e-9/3.08e-10/7.43e-9，迭代 75/48/41/34，相对 QUDA 解差最大 8.235e-8，G41 PASS；QUDA 自旋基 V 变换（未变换 0.62 是假阴性）；pyqcu.test compare solve 6/6 PASS
+- 验证: 同一独立 c128 Torch 算符重算残差、`g41_cross_check.py`、`pyqcu.test --backend compare --only solve`、作业 75319625/75319639/75319880/75320245
+- 批次状态: in-progress
+## g42-mrhs-user-guide-20261209 - general - 2026-12-09 06:41:33 +0800
+- 主任务: G42 补全：用户指南加入 MRHS 完整程序与 shared-setup vs sequential 对照
+- 日志文件: logs/v20261209064133.txt
+- 文件大小: 4462 bytes
+- 触发原因: 阶段成果
+- 关键内容: `docs/{en,zh}/guide/mrhs.py` + usage/README/docs AGENTS；KUPL 8³×16 c128 B=4 shared 3.331 s vs sequential 3.773 s（1.133×，逐 RHS 残差 2.7e-8…7.2e-8），Torch 67.900 vs 68.222 s（1.005×），CUDA 4³×8 c64 0.285 vs 0.202 s（0.711×，小尺寸 setup 主导）；中英文脚本实跑 PASS，Sphinx -W 双语通过
+- 验证: 独立 Torch 算符逐 RHS 残差、shared/sequential 解差 8.55e-16/0.0、py_compile、sphinx-build -W、作业 75320650/75320694/75320730/75320873/75320896
+- 批次状态: in-progress
+## final-ten-round-review-20261209 - general - 2026-12-09 06:58:40 +0800
+- 主任务: G40/G41/G42 十轮发布前复查
+- 日志文件: logs/v20261209065840.txt
+- 文件大小: 6287 bytes
+- 触发原因: 复查
+- 关键内容: 十轮复查：快速门 31/31 PASS、四端 G41 最大解差 8.235e-8、Sphinx -W 双语通过、form/大文件闸门通过；披露 CUDA 迭代 +19.7%、G25 正式 2 rank 在 applyInitQcu 挂起、L48 未重跑
+- 验证: quick 75321032（427.9 s）、G41 cross-4end.json、sphinx-en/zh、form-audit、large-files
+- 批次状态: in-progress

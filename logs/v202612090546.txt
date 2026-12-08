@@ -1,0 +1,132 @@
+>>> host=c06r2n07 srun ranks=2
+rank 0 size 1
+rank 0 allreduce [0. 1. 2. 3.]
+rank 0 size 1
+rank 0 allreduce [0. 1. 2. 3.]
+[c06r2n07:01379] *** Process received signal ***
+[c06r2n07:01379] Signal: Segmentation fault (11)
+[c06r2n07:01379] Signal code: Address not mapped (1)
+[c06r2n07:01379] Failing at address: 0x2b2a21f82540
+[c06r2n07:01380] *** Process received signal ***
+[c06r2n07:01380] Signal: Segmentation fault (11)
+[c06r2n07:01380] Signal code: Address not mapped (1)
+[c06r2n07:01380] Failing at address: 0x2b08fde94540
+srun: error: c06r2n07: tasks 0-1: Segmentation fault (core dumped)
+srun: Terminating StepId=75319250.0
+>>> probe rc=139
+>>> torch-qcu 2 ranks
+PYQCU::GUIDE::PRODUCTION: no --gauge given: generating a deterministic smoke-test gauge (provide an HDF5 configuration for production)
+PYQCU::GUIDE::PRODUCTION: no --gauge given: generating a deterministic smoke-test gauge (provide an HDF5 configuration for production)
+/work/home/ac9rhm6bgh/PyQCU/pyqcu/solver/multigrid/__init__.py:64: MultigridDepthWarning: torch legacy MultiGrid levels=2 (Torch LegacyMultigrid): coarsest shape (2, 2, 2, 2) has an extent below 4; coarsest volume 16 is below 1024; next coarsening (1, 1, 1, 1) would fall below extent 4. Legacy-MultiGrid defaults to 2 levels; deeper Legacy hierarchies are experimental and must pass native plus independent residual gates before use. Geometry: coarsest=(2, 2, 2, 2), next=(1, 1, 1, 1).
+  self._implementation = implementation_type(**kwargs)
+/work/home/ac9rhm6bgh/PyQCU/pyqcu/solver/multigrid/__init__.py:64: MultigridDepthWarning: torch legacy MultiGrid levels=2 (Torch LegacyMultigrid): coarsest shape (2, 2, 2, 2) has an extent below 4; coarsest volume 16 is below 1024; next coarsening (1, 1, 1, 1) would fall below extent 4. Legacy-MultiGrid defaults to 2 levels; deeper Legacy hierarchies are experimental and must pass native plus independent residual gates before use. Geometry: coarsest=(2, 2, 2, 2), next=(1, 1, 1, 1).
+  self._implementation = implementation_type(**kwargs)
+[c06r2n07:03065] *** Process received signal ***
+[c06r2n07:03065] Signal: Segmentation fault (11)
+[c06r2n07:03065] Signal code: Address not mapped (1)
+[c06r2n07:03065] Failing at address: (nil)
+[c06r2n07:03064] *** Process received signal ***
+[c06r2n07:03064] Signal: Segmentation fault (11)
+[c06r2n07:03064] Signal code: Address not mapped (1)
+[c06r2n07:03064] Failing at address: (nil)
+[c06r2n07:03065] [ 0] /usr/lib64/libpthread.so.0(+0xf5d0)[0x2b0ff50a95d0]
+[c06r2n07:03065] [ 1] /public/software/compiler/dtk-25.04.2/cuda/cuda/lib64/libcuda.so.1(cuGetProcAddress_v2+0x48)[0x2b100708dcf8]
+[c06r2n07:03065] [ 2] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x2a46c)[0x2b101906f46c]
+[c06r2n07:03065] [ 3] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x36983)[0x2b101907b983]
+[c06r2n07:03065] [ 4] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x39e00)[0x2b101907ee00]
+[c06r2n07:03065] [ 5] /usr/lib64/libpthread.so.0(pthread_once+0x50)[0x2b0ff50a6e40]
+[c06r2n07:03065] [ 6] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x83179)[0x2b10190c8179]
+[c06r2n07:03065] [ 7] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x2a3cf)[0x2b101906f3cf]
+[c06r2n07:03065] [ 8] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(cudaGetDeviceCount+0x4a)[0x2b1019092c5a]
+[c06r2n07:03065] [ 9] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libc10_cuda.so(_ZN3c104cuda28device_count_ensure_non_zeroEv+0x19)[0x2b101235b029]
+[c06r2n07:03064] [ 0] /usr/lib64/libpthread.so.0(+0xf5d0)[0x2b849ee5a5d0]
+[c06r2n07:03064] [ 1] /public/software/compiler/dtk-25.04.2/cuda/cuda/lib64/libcuda.so.1(cuGetProcAddress_v2+0x48)[0x2b84b0e3ecf8]
+[c06r2n07:03064] [ 2] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x2a46c)[0x2b84c2e6f46c]
+[c06r2n07:03064] [ 3] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x36983)[0x2b84c2e7b983]
+[c06r2n07:03064] [ 4] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x39e00)[0x2b84c2e7ee00]
+[c06r2n07:03064] [ 5] /usr/lib64/libpthread.so.0(pthread_once+0x50)[0x2b849ee57e40]
+[c06r2n07:03064] [ 6] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x83179)[0x2b84c2ec8179]
+[c06r2n07:03064] [ 7] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(+0x2a3cf)[0x2b84c2e6f3cf]
+[c06r2n07:03064] [ 8] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/../../nvidia/cuda_runtime/lib/libcudart.so.12(cudaGetDeviceCount+0x4a)[0x2b84c2e92c5a]
+[c06r2n07:03064] [ 9] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libc10_cuda.so(_ZN3c104cuda28device_count_ensure_non_zeroEv+0x19)[0x2b84c015b029]
+[c06r2n07:03065] [10] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libtorch_cuda.so(+0x104a736)[0x2b1141336736]
+[c06r2n07:03065] [11] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libtorch_python.so(+0xdd78f6)[0x2b111b5d78f6]
+[c06r2n07:03065] [12] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x13b395)[0x55cb91c37395]
+[c06r2n07:03065] [13] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x4d1d)[0x55cb91c2e27d]
+[c06r2n07:03065] [14] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55cb91c3973f]
+[c06r2n07:03065] [15] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55cb91c29892]
+[c06r2n07:03064] [10] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libtorch_cuda.so(+0x104a736)[0x2b85eb8a7736]
+[c06r2n07:03065] [16] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55cb91c3973f]
+[c06r2n07:03065] [17] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x4d1d)[0x55cb91c2e27d]
+[c06r2n07:03065] [18] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x1719aa)[0x55cb91c6d9aa]
+[c06r2n07:03065] [19] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x210120)[0x55cb91d0c120]
+[c06r2n07:03065] [20] /work/home/ac9rhm6bgh/miniforge3/bin/python(PyObject_CallFinalizerFromDealloc+0x3b)[0x55cb91c4ce2b]
+[c06r2n07:03065] [21] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x14d270)[0x55cb91c49270]
+[c06r2n07:03065] [22] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x12a0d6)[0x55cb91c260d6]
+[c06r2n07:03064] [11] /work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/torch/lib/libtorch_python.so(+0xdd78f6)[0x2b85d50078f6]
+[c06r2n07:03065] [23] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x14d03d)[0x55cb91c4903d]
+[c06r2n07:03065] [24] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x1367d8)[0x55cb91c327d8]
+[c06r2n07:03064] [12] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x13b395)[0x55aa342e6395]
+[c06r2n07:03065] [25] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0xa5)[0x55cb91c39775]
+[c06r2n07:03064] [13] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x4d1d)[0x55aa342dd27d]
+[c06r2n07:03065] [26] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55cb91c29892]
+[c06r2n07:03065] [27] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55cb91c3973f]
+[c06r2n07:03064] [14] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55aa342e873f]
+[c06r2n07:03065] [28] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55cb91c29892]
+[c06r2n07:03064] [15] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55aa342d8892]
+[c06r2n07:03065] [29] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55cb91c3973f]
+[c06r2n07:03065] *** End of error message ***
+[c06r2n07:03064] [16] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55aa342e873f]
+[c06r2n07:03064] [17] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x4d1d)[0x55aa342dd27d]
+[c06r2n07:03064] [18] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x1719aa)[0x55aa3431c9aa]
+[c06r2n07:03064] [19] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x210120)[0x55aa343bb120]
+[c06r2n07:03064] [20] /work/home/ac9rhm6bgh/miniforge3/bin/python(PyObject_CallFinalizerFromDealloc+0x3b)[0x55aa342fbe2b]
+[c06r2n07:03064] [21] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x14d270)[0x55aa342f8270]
+[c06r2n07:03064] [22] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x12a0d6)[0x55aa342d50d6]
+[c06r2n07:03064] [23] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x14d03d)[0x55aa342f803d]
+[c06r2n07:03064] [24] /work/home/ac9rhm6bgh/miniforge3/bin/python(+0x1367d8)[0x55aa342e17d8]
+[c06r2n07:03064] [25] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0xa5)[0x55aa342e8775]
+[c06r2n07:03064] [26] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55aa342d8892]
+[c06r2n07:03064] [27] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55aa342e873f]
+[c06r2n07:03064] [28] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyEval_EvalFrameDefault+0x332)[0x55aa342d8892]
+[c06r2n07:03064] [29] /work/home/ac9rhm6bgh/miniforge3/bin/python(_PyFunction_Vectorcall+0x6f)[0x55aa342e873f]
+[c06r2n07:03064] *** End of error message ***
+srun: error: c06r2n07: tasks 0-1: Segmentation fault (core dumped)
+srun: Terminating StepId=75319250.1
+>>> torch-qcu rc=139
+>>> kupl-qcu 2 ranks
+PYQCU::GUIDE::PRODUCTION: no --gauge given: generating a deterministic smoke-test gauge (provide an HDF5 configuration for production)
+PYQCU::GUIDE::PRODUCTION: no --gauge given: generating a deterministic smoke-test gauge (provide an HDF5 configuration for production)
+Traceback (most recent call last):
+  File "/work/home/ac9rhm6bgh/PyQCU/docs/en/guide/production.py", line 799, in <module>
+    raise SystemExit(main())
+  File "/work/home/ac9rhm6bgh/PyQCU/docs/en/guide/production.py", line 712, in main
+    stage("write_solution", write_output)
+  File "/work/home/ac9rhm6bgh/PyQCU/docs/en/guide/production.py", line 596, in stage
+    result = function()
+  File "/work/home/ac9rhm6bgh/PyQCU/docs/en/guide/production.py", line 697, in write_output
+    _write_solution_h5(output, gathered, {
+  File "/work/home/ac9rhm6bgh/PyQCU/docs/en/guide/production.py", line 290, in _write_solution_h5
+    with h5py.File(partial, "w") as handle:
+  File "/work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/h5py/_hl/files.py", line 555, in __init__
+PYQCU::GUIDE::PRODUCTION: kernel=kupl-qcu solver=bicgstab residual=2.928e-06 acceptance=2.441e-04 status=PASS
+PYQCU::GUIDE::PRODUCTION: iters=33 timers=generate_gauge=0.009s stout_smear=0.018s source=0.149s solve=0.207s write_solution=0.015s total=0.399s
+PYQCU::GUIDE::PRODUCTION: solution=data/g42/kupl_cpu_2rank_solution.h5 report=data/g42/kupl_cpu_2rank_report.json
+    fid = make_fid(name, mode, userblock_size, fapl, fcpl, swmr=swmr)
+  File "/work/home/ac9rhm6bgh/miniforge3/lib/python3.10/site-packages/h5py/_hl/files.py", line 238, in make_fid
+    fid = h5f.create(name, h5f.ACC_TRUNC, fapl=fapl, fcpl=fcpl)
+  File "h5py/_objects.pyx", line 54, in h5py._objects.with_phil.wrapper
+  File "h5py/_objects.pyx", line 55, in h5py._objects.with_phil.wrapper
+  File "h5py/h5f.pyx", line 126, in h5py.h5f.create
+BlockingIOError: [Errno 11] Unable to synchronously create file (unable to lock file, errno = 11, error message = 'Resource temporarily unavailable')
+[c06r2n07:04067] *** Process received signal ***
+[c06r2n07:04067] Signal: Segmentation fault (11)
+[c06r2n07:04067] Signal code: Address not mapped (1)
+[c06r2n07:04067] Failing at address: 0x2adcfae2a540
+[c06r2n07:04066] *** Process received signal ***
+[c06r2n07:04066] Signal: Segmentation fault (11)
+[c06r2n07:04066] Signal code: Address not mapped (1)
+[c06r2n07:04066] Failing at address: 0x2b220d28f540
+srun: error: c06r2n07: tasks 0-1: Segmentation fault (core dumped)
+srun: Terminating StepId=75319250.2
+>>> kupl-qcu rc=139

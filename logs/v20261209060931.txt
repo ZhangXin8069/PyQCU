@@ -1,0 +1,12 @@
+DTK: /public/software/compiler/dtk-25.04.2
+PyQUDA: 解释器 /work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+PyQUDA: 用法 init([1,1,1,1], backend='torch', backend_target='hip')
+>>> host=c06r2n07
+lattice set whole time:0.170324585 sec
+lattice set whole time:0.015545916 sec
+##RANK:0##LOOP:39##Residual(norm2):(2.69531e-12,7.8681e-23i)##Relative(norm2):9.23919e-13
+PYQCU::GUIDE::PRODUCTION: kernel=cuda-qcu solver=bicgstab residual=2.096e-06 acceptance=2.441e-04 status=PASS
+PYQCU::GUIDE::PRODUCTION: iters=40 timers=read_gauge=0.006s stout_smear=2.755s source=0.004s solve=0.324s residual=0.058s write_solution=0.010s total=3.225s
+PYQCU::GUIDE::PRODUCTION: solution=data/g42/cuda_h5in_solution.h5 report=data/g42/cuda_h5in_report.json
+lattice set whole time:0.034871193 sec
+>>> production rc=0

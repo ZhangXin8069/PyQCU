@@ -1,0 +1,278 @@
+# G42 用户/开发者文档分层 + 用户指南长样例 — 2026-12-09
+
+任务书：`logs/v20261209.txt` §0.2 / §3.8 G42。
+结论：README（中英）、ReadTheDocs（en/zh）已按“用户最短路径”重写；
+用户指南主体是一段完整可运行的多 rank 程序
+`docs/{en,zh}/guide/production.py`；该程序已在 torch-qcu CPU（1/2 rank）、
+kupl-qcu（1/2 rank、含 level-1 MG）和 cuda-qcu（1 DCU，生成场与 HDF5 输入
+两次）实际跑通，全部 PASS。开发者内容已移入 `docs/dev/`，不再出现在用户首屏。
+
+## 1. 改动文件与作用
+
+### 长样例（用户指南主体）
+
+- `docs/en/guide/production.py`
+  英文完整程序。读 HDF5 规范场（或生成冒烟场）→ rank 局部 stout 涂抹
+  （MPI halo）→ Laplace-eigen 源或 HDF5 源 → 三内核求解（`cuda-qcu` /
+  `kupl-qcu` / `torch-qcu`）→ 独立 Torch 全场 Wilson-Clover 真残差 →
+  gather 到 rank 0 写 HDF5 + JSON。暴露 `--dtype/--device/--tol/--mass/
+  --csw/--lat/--grid/--solver/--outer/--levels/--dof/--mg-grid/--restart/
+  --stout-*/--boundary-phase/--source/--output/--report`；`--grid` 默认按
+  MPI world size 自动分解。内嵌 read_gauge/generate_gauge、stout_smear、
+  source、solve、write_solution、total 计时。原生端不构建多级 coarse cache，
+  支持 `--solver bicgstab`（默认）与 `--solver mg --levels 1`。
+- `docs/zh/guide/production.py`
+  中文同实现（中文 docstring/help/日志）。同一份逻辑，避免中英文行为分叉。
+
+### README 与 RTD
+
+- `README.md`、`README.zh-CN.md`
+  重写为用户最短路径：安装/自检、一段生产运行命令、输入输出格式、
+  kernel 表、PASS/FAIL/SKIP 与常见错误、RTD 链接；末尾单列
+  “For developers” 指向 `docs/dev/`、`skills/`、`logs/`、`pyqcu/testing/`。
+  删除内部调优、消融、ABI、历史性能对照（历史表移入
+  `docs/{en,zh}/dev/performance.md`）。
+- `docs/en/index.rst`、`docs/zh/index.rst`
+  User guide 七页 + Developer guide 四页（`dev/index`、`dev/backends`、
+  `dev/performance`、`dev/testing`）；`performance` 从用户区移除。
+- `docs/en/dev/index.md`、`docs/zh/dev/index.md`
+  开发者入口；说明 Strict-MG 与 qcu-mg 的 `ca-gcr`/`bicgstab*`/`cg` 外层
+  已事实弃用，生产外层 FGMRES；独立原生 BiCGStab whole solve 不受影响。
+- `docs/en/dev/backends.md`、`docs/zh/dev/backends.md`
+  原生库查找、构建变量、params/argv/set_ptrs ABI、事务生命周期、一进程
+  一 rank 一设备、布局。
+- `docs/{en,zh}/dev/performance.md`
+  原 `docs/{en,zh}/performance.md` 移入；保留测量协议与验收地板，并追加
+  原 README 的历史性能表（明确“仅 provenance、不可作产品规格”）。
+- `docs/en/dev/testing.md`、`docs/zh/dev/testing.md`
+  正式 `python -m pyqcu.test --quick` 与源码 `pyqcu/testing/` 的分工、
+  生产 worker 表、SKIP≠PASS、资源纪律。
+- `docs/en/usage.md`、`docs/zh/usage.md`
+  重写为“生产程序”页：三内核运行命令、用户输入表、输入输出格式、
+  报告字段、`srun --mpi=pmix` 启动器说明、跨内核共享 HDF5 源的注意事项，
+  并用 MyST `literalinclude` 嵌入完整 `guide/production.py`。
+- `docs/{en,zh}/quickstart.md`、`overview.md`
+  精简为用户最短路径；移除 Strict/内部层表。
+- `docs/{en,zh}/solvers.md`
+  删除 Strict-MG 章节与已弃用 qcu-mg 外层示例；保留 BiCGStab、Legacy-MG、
+  原生 whole solve、Laplacian 本征对与容差口径。
+- `docs/{en,zh}/mixed_precision.md`
+  改为用户级两段式/逐层混合说明与验收，不再列内部测试脚本路径。
+- `docs/{en,zh}/install.md`
+  保留安装/验证/源码 checkout；构建变量表指向 `dev/backends`。
+- `docs/{en,zh}/troubleshooting.md`
+  原生 ABI 链接改为指向 `dev/backends`。
+- `docs/AGENTS.md`
+  更新 RTD 源文说明（用户七页 + 开发四页 + `guide/production.py`）。
+
+### 运行产物
+
+- `data/g42/`：`run_cuda.sbatch`、`run_cuda_h5.sbatch`、`run_cpu_mpi*.sbatch`、
+  `run_cpu_srun.sbatch`、`run_cpu_pmix.sbatch`；HDF5 输入/解与 JSON 报告。
+- `logs/v202612090539.txt` … `v202612090551.txt`：对应 6 个作业的原始日志
+  （其中 3 个为 MPI 启动器环境探针，见 §5）。
+
+## 2. 长样例运行证据
+
+环境：仓库 `/work/home/ac9rhm6bgh/PyQCU`；CPU/登录节点用
+`env -i HOME=... PATH=$HOME/miniforge3/bin:... PYTHONPATH=$PWD` 干净环境；
+集群作业用 `source ~/env.sh` + `quda_activate_pyenv`/`quda_activate_pyquda`。
+格点 `4×4×4×8`，c64，mass 0.05，csw 1.160920226，stout 1 步 ρ=0.125，
+t 反周期 `--boundary-phase 1 1 1 -1`。
+
+### 2.1 torch-qcu，CPU，1 rank（生成冒烟场 + Laplace-eigen 源）
+
+命令：
+
+```
+python docs/en/guide/production.py --kernel torch-qcu --dtype c64 --device cpu \
+  --lat 4 4 4 8 --mass 0.05 --csw 1.160920226 --tol 1e-6 --max-iter 500 \
+  --solver mg --levels 2 --dof 12 12 --mg-grid 2 2 2 2 --min-size 2 \
+  --stout-nstep 1 --stout-rho 0.125 --source laplace-eigen --seed 42 \
+  --output data/g42/torch_cpu_solution.h5 --report data/g42/torch_cpu_report.json
+```
+
+结果：`PASS`；独立真残差 `9.813e-07`；iterations 50；
+timers generate_gauge 0.016 s、stout 0.028 s、source 0.695 s、solve 3.726 s、
+write 0.069 s、total 4.536 s；输出 `torch_cpu_solution.h5`
+（`(4,3,4,4,4,8)` complex64，55,592 B）。
+
+### 2.2 kupl-qcu，CPU，1 rank
+
+```
+python docs/en/guide/production.py --kernel kupl-qcu --dtype c64 --device cpu \
+  --lat 4 4 4 8 --mass 0.05 --csw 1.160920226 --tol 1e-6 --max-iter 500 \
+  --solver bicgstab --stout-nstep 1 --stout-rho 0.125 \
+  --source laplace-eigen --seed 42 \
+  --output data/g42/kupl_cpu_solution.h5 --report data/g42/kupl_cpu_report.json
+```
+
+结果：`PASS`；真残差 `2.928e-06`；iters 33；timers generate_gauge 0.019 s、
+stout 0.037 s、source 1.048 s、solve 0.490 s、write 0.018 s、total 1.615 s；
+库 `cpp/kupl/qcu/libqcu.so` sha256 `99fdebf9672b49244cd8bfff997b0217630a6cf6f83fc4a560301d2134175057`
+（该次运行在 05:37，此后并发构建在 05:45 重建了该库）。
+
+`--solver mg --levels 1`（原生单层 legacy 路径）同样 PASS：真残差
+`2.928e-06`，timers total 0.786 s，报告 `data/g42/kupl_mg_report.json`；
+原生 MG 迭代数未通过 ABI 暴露，报告写 `iterations=null`。
+
+### 2.3 torch-qcu + kupl-qcu，2 rank（`srun --mpi=pmix`）
+
+作业 75319297（首轮，Elapsed 35 s）与 75319870（最终代码，Elapsed 32 s），
+均为 1 node、2 tasks × 2 CPU、1 DCU（分区要求）。
+
+```
+srun --mpi=pmix -n 2 $PY docs/en/guide/production.py --kernel torch-qcu \
+  ... --solver mg --levels 2 --dof 12 12 --mg-grid 2 2 2 2 ...
+srun --mpi=pmix -n 2 $PY docs/en/guide/production.py --kernel kupl-qcu \
+  ... --solver bicgstab ...
+```
+
+结果：
+
+| kernel | grid | local | status | true residual | iters | solve | residual | total |
+|---|---|---|---|---|---|---|---|---|
+| torch-qcu | `[1,1,1,2]` | `[4,4,4,4]` | PASS | `2.845e-06` | 57 | 3.202 s | 0.024 s | 3.393 s |
+| kupl-qcu | `[1,1,1,2]` | `[4,4,4,4]` | PASS | `2.882e-06` | 33 | 0.083 s | 0.023 s | 0.209 s |
+
+该表为最终代码作业 75319870（Elapsed 32 s）的复跑；早先作业 75319297 的
+数值相同（残差 `2.845e-06`/`2.882e-06`，iters 57/33）。
+
+报告：`data/g42/torch_cpu_2rank_report.json`、`kupl_cpu_2rank_report.json`；
+解：`torch_cpu_2rank_solution.h5`、`kupl_cpu_2rank_solution.h5`。
+
+### 2.4 cuda-qcu，1 DCU（生成冒烟场）
+
+作业 75318957，1 node，1 task × 4 CPU，1 DCU，Elapsed 22 s。
+
+```
+$PYQUDA_VENV/bin/python docs/en/guide/production.py --kernel cuda-qcu \
+  --dtype c64 --lat 4 4 4 8 --mass 0.05 --csw 1.160920226 --tol 1e-6 \
+  --max-iter 500 --solver bicgstab --stout-nstep 1 --source laplace-eigen \
+  --output data/g42/cuda_solution.h5 --report data/g42/cuda_report.json
+```
+
+结果：`PASS`；真残差 `8.745e-06`；iters 42；timers generate_gauge 0.007 s、
+stout 2.759 s、source 0.119 s、solve 0.400 s、write 0.012 s、total 3.325 s。
+库：bridge `pyqcu/cuda/qcu.cpython-310-x86_64-linux-gnu.so`
+sha256 `b1737d85be4d4c7f49ca79f61fb792507d7e0acbe4dc26ecf1cf4f55e4ada930`，
+`pyqcu/cuda/libqcu.so` sha256 `455b2aa656cb14704b0d79d9b547f80fb41cf53cdf3f52b782f89aecccbc440c`
+（该库随后在 05:48 被并发构建替换，见 §2.5）。
+
+### 2.5 共享 HDF5 输入的三端运行（同一 gauge/source）
+
+输入：
+
+- `data/g42/gauge_4x4x4x8_c64.h5`，sha256
+  `d9a9f77131ef7bea294250a4d86e71cd7c007055eee0240eb5ce46ca8c161e77`，
+  149,504 B；
+- `data/g42/source_4x4x4x8_c64_point.h5`，sha256
+  `5f270e30fbc665c52656727a278601b5ba4d78dede207ba2dc1ef35278343bfa`，
+  51,200 B（原点、spin/color 全填的点源）。
+
+| kernel | rank | status | iters | true residual | read g | stout | source | solve | residual | write | total |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| torch-qcu | 1 | PASS | 62 | `9.768e-07` | 0.007 | 0.032 | 0.004 | 0.625 | 0.026 | 0.015 | 0.712 s |
+| kupl-qcu | 1 | PASS | 34 | `5.304e-07` | 0.008 | 0.033 | 0.004 | 0.191 | 0.041 | 0.017 | 0.297 s |
+| cuda-qcu | 1 | PASS | 40 | `2.096e-06` | 0.006 | 2.755 | 0.004 | 0.324 | 0.058 | 0.010 | 3.225 s |
+
+以上为最终代码（独立 `residual` 计时器）的复跑；此前的生成场运行数值相同
+（真残差 9.813e-07 / 2.928e-06 / 8.745e-06），其 residual 时间包含在 solve
+计时内。
+
+CUDA 作业 75319472：1 node，1 task × 4 CPU，1 DCU，Elapsed 15 s；
+本轮 `pyqcu/cuda/libqcu.so` sha256
+`48ba5c2df2da9bb43011f3bfb5e6f94631791fa0b0f0636aa3ba499a136b027b`
+（05:48 的并发重建版本）。
+
+同一输入下的解向量相对差（c64，仅作一致性旁证，不是 G41 判据）：
+
+```
+torch vs kupl : 9.337e-06
+torch vs cuda : 8.570e-06
+kupl  vs cuda : 3.532e-06
+```
+
+说明：§2.1–2.4 各自重新生成 Laplace-eigen 源，简并子空间的选择可能不同，
+因此不能用这些运行的解向量互相比值；§2.5 用同一 HDF5 源才有可比性。
+文档已写明这一注意事项。
+
+环境限制（如实记录）：KUPL 库在 05:45、CUDA 库在 05:48 被并发会话重建，
+不同运行使用不同 SHA；每次报告都记录了自己的库 SHA。两库重建时我们的
+运行均正常完成。
+
+## 3. 用户/开发者分层：移出了什么、移到哪里
+
+从 README/用户指南移出：
+
+- 历史性能对照表 → `docs/{en,zh}/dev/performance.md`“Historical measurements”；
+- 原生库查找、构建变量、params/argv/set_ptrs ABI、事务生命周期 →
+  `docs/{en,zh}/dev/backends.md`；
+- 测试端口/生产 worker/基准驱动 →
+  `docs/{en,zh}/dev/testing.md` 与 README 的 “For developers”；
+- Strict-MG 与 qcu-mg 弃用外层（`ca-gcr`/`bicgstab*`/`cg`）→
+  `docs/{en,zh}/dev/index.md` 的“Deprecated paths”，不再出现在用户示例；
+- 混合精度的内部驱动/消融数据 → `docs/{en,zh}/dev/performance.md`，
+  用户页只保留两段式/逐层混合的用法与验收；
+- 源码 checkout 的 `pytest .`、`pyqcu/testing/` 命令 →
+  “For developers”与 `dev/testing`。
+
+用户首屏现在只保留：安装、一段完整程序、输入输出、kernel 选择、
+PASS/FAIL/SKIP、常见错误、RTD 链接。
+
+## 4. 资源账本
+
+| 作业 | 目的 | 配置 | 状态 | Elapsed |
+|---|---|---|---|---|
+| 75318957 | cuda-qcu 生成场 + Laplace 源 | 1 node / 1 task / 4 CPU / 1 DCU | COMPLETED | 22 s |
+| 75319021 | CPU 2-rank 探针（HPC-X mpirun） | 1 node / 2 task / 4 CPU / 1 DCU | FAILED（启动器） | 3 s |
+| 75319076 | CPU 2-rank 探针（conda OpenMPI 去 hpcx） | 1 node / 2 task / 4 CPU / 1 DCU | FAILED（无 PML 组件） | 4 s |
+| 75319250 | CPU 2-rank 探针（裸 srun） | 1 node / 2 task / 4 CPU / 1 DCU | FAILED（单例 MPI） | 30 s |
+| 75319297 | torch/kupl 2-rank 首轮（`srun --mpi=pmix`） | 1 node / 2 task / 4 CPU / 1 DCU | COMPLETED | 35 s |
+| 75319472 | cuda-qcu 共享 HDF5 输入首轮 | 1 node / 1 task / 4 CPU / 1 DCU | COMPLETED | 15 s |
+| 75319870 | torch/kupl 2-rank 最终代码 | 1 node / 2 task / 4 CPU / 1 DCU | COMPLETED | 32 s |
+| 75319879 | cuda-qcu 共享 HDF5 输入最终代码 | 1 node / 1 task / 4 CPU / 1 DCU | COMPLETED | 14 s |
+
+合计 8 个作业、每作业 1 节点 4 CPU、1 DCU（分区最小 gres），
+productive Elapsed 118 s，全部作业 Elapsed 155 s。同时作业数最多 3 个
+（另有两个同一用户的其他会话作业在跑，未干预）。本任务没有残留作业；
+`scancel` 未使用。结束时 `squeue -u $USER` 仍有其他会话的
+`75319958 cuda-interva`、`75319643 g40kupl-l24` 在运行，不是本任务的
+作业；本任务的 8 个作业均已 COMPLETED/FAILED 并退出队列。
+
+关键环境教训：本机 `mpirun` 是残缺的 conda OpenMPI（缺 PML 组件），
+HPC-X `OPAL_PREFIX` 下报 `prterun-exec-failed`；裸 `srun` 启动的是互相
+独立的单例 MPI 进程。可用启动方式是 `srun --mpi=pmix`。样例现在会检测
+“启动器请求多任务但 MPI 只有 1 rank”并报错，避免每个进程写同一输出。
+
+## 5. 验证
+
+- `python -m py_compile docs/{en,zh}/guide/production.py`：通过。
+- `docs/zh/guide/production.py --help` 与一次 KUPL 运行：通过
+  （`data/g42/zh_kupl_report.json`，PASS，残差 `5.304e-07`）。
+- `env -i ... python -m pyqcu.testing.docs_examples --keep-going`：
+  `total: ok=10 skipped=2 failed=0`（原 `performance.md` URL 保留为
+  不在导航中显示的兼容跳转页，避免旧链接 404 且不改测试端口）。
+- `sphinx-build -W --keep-going -b html docs/en /tmp/pyqcu-rtd-en`：通过。
+- `sphinx-build -W --keep-going -b html docs/zh /tmp/pyqcu-rtd-zh`：通过。
+- `bash skills/pyqcu-form/form-audit.sh`：`PASS: form 审计通过`。
+- 最终代码复跑：作业 75319870（torch/kupl 2 rank）与 75319879（cuda-qcu
+  1 DCU，HDF5 输入）均 PASS，报告含独立 `residual` 计时。
+- `git diff --check`：见任务收尾输出。
+- `bash skills/pyqcu-form/form-audit.sh`：见任务收尾输出。
+- 大文件闸门：新增 `docs/*/guide/production.py` 均 < 40 KB；
+  `data/g42/*.h5` 均 < 150 KB。
+
+## 6. 未完成与边界（如实记录）
+
+- CUDA 多 rank 未运行：分区每作业只允许 1 DCU，生产拓扑又是一进程一卡；
+  本轮 CUDA 只做了 1 rank（两次）。多 rank 的 MPI 分域由 torch/kupl 的
+  2-rank 运行覆盖。
+- `--dtype c128` 未在本轮样例中运行：c64 已覆盖三端；c128 路径使用同一
+  代码与 `_torch_dtype` 分支，但没有本轮实测数字，不能写成已通过。
+- 原生多级 MG（`--levels 2` + coarse cache）未运行：样例有意不构建 cache；
+  原生端只验证了 `bicgstab` 与 `mg --levels 1`。
+- LIME 输入未运行：本轮用 HDF5 输入（G42 允许“LIME 或 HDF5”）；LIME
+  路径由源码 checkout 的生产 worker 提供，样例文档指向它。
+- 性能数字仅是本机小格点（`4×4×4×8`）的计时，不是生产性能结论；
+  同一硬件/同一库 SHA 下才可比较。

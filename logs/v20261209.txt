@@ -1,0 +1,1896 @@
+# PyQCU 任务书（2026-12-09 版）
+
+> 本文件由 `logs/v20261208.txt` 整理、同步并更新而来，是**当前任务书**
+> （`logs/v20261209.txt`）。历史证据、逐阶段报告与命令输出仍以
+> `v20261208.txt` / `v20261207.txt` 为准；本文件只保留**当前状态、
+> 未完成缺口、执行顺序与验收判据**。
+>
+> 2026-12-09 主要改动：
+> 1. **明确跳过全部已弃用部分**（Strict-MG；qcu-mg outer 的
+>    `ca-gcr` / `bicgstab*` / `cg`）——保留接口与历史证据，不再更新、
+>    不再新增用例、不进入执行顺序。
+> 2. **新增任务 G40**：构建三端全功能、相对“不混合精度”有真实墙钟
+>    加速的混合精度 qcu-bistabcg，深度借鉴 quda-bistabcg。
+> 3. **交叉正确性验证列为硬性门（G41）**：cuda-qcu、torch-qcu、
+>    kupl-qcu、quda 四端必须同时给出解/残差/迭代对照。
+> 4. **划清“用户/开发者”（§0.2）**：本任务书中的“我”=开发者；其余
+>    PyQCU 使用者=用户，用户不会深度调试 PyQCU。README/ReadTheDocs
+>    只保留用户必要内容；用户指南主体是一段完整的多 rank 生产代码
+>    （qcu kernel 全程、kernel/dtype/device/tol/mass/lat-size 可调、
+>    grid 自动分配、refer/sush 式 stout + laplace-eigen 源 +
+>    LIME/HDF5 输入 + HDF5 输出、内嵌热点计时）。
+
+---
+
+## 0. 用户最新硬性要求（置顶，最高优先级）
+
+1. **真混合精度，必须有真实加速效果**（2026-12-08 01:10）：
+   “当前混合精度还是半成品，必须要有真正加速效果的真混合精度！”
+   —— 两段式（c64 预解 → c128 热启动）只是**求解器级**混合，不是单次
+   求解内的逐层混合；CUDA 细层 c64 smoother 缺失、KUPL 显式拒绝逐层
+   混合、Torch 细层 matvec 固定精度且 parity 多层崩溃（后者已于 2026-12-08 修复，见 G11）。必须补齐并用
+   独立真残差 + 墙钟验收。
+2. **三端真 MRHS，必须有真实加速效果**（2026-12-08 01:14–01:17）：
+   “当前的三端 pyqcu 真正的 mrhs 也没有完全完成，必须要有能够真正带来
+   加速的 mrhs！你不要偷懒！”
+   —— 当前仅 Torch 在**合成移位 Laplacian** 上验证了正确性；cuda/kupl
+   fail-closed；无真实 Dirac 算子的 batch-vs-sequential 墙钟；Torch 批量
+   matvec 在多 rank 与奇偶路径回退逐项循环；无生产驱动；无正式端口用例。
+3. **全部未完成缺口写入任务书**（2026-12-08 01:17）：已落为 §3 的
+   G1–G42 总表（2026-12-09 补登 G40–G42）；本文件是整理后的当前版。
+4. 既有长期要求不变：生产物理 L32/L48、c128、`refer/sush` 式 stout、
+   t 方向反周期、tol 1e-9；以 cuda-qcu 为实测对象，把生产级 MG 加速
+   移植/复现到 torch-qcu 与 kupl-qcu（小尺寸验证即可）；充分借鉴
+   QUDA，最终性能必须战胜满血 QUDA；每阶段更新技能/文档/日志；
+   **发布与 PyPI 必须用户显式确认**。
+5. **真加速混合精度 qcu-bistabcg（2026-12-09 新增，G40）**：三端
+   （cuda-qcu / kupl-qcu / torch-qcu）都必须实现相对“全 c128 不混合”
+   的**真实墙钟加速**，算法深度借鉴 quda-bistabcg（含可靠残差刷新、
+   重启与停机语义）。验收：同一 gauge/source/目标精度下，混合相对
+   全 c128 的 median 墙钟 ≤0.8×，且独立真残差与迭代数不劣化；三端
+   分别报告，不与 QUDA 混算。
+6. **交叉正确性验证是硬性门（G41）**：每一阶段必须同时给出
+   cuda-qcu、torch-qcu、kupl-qcu、quda 四端的解向量、独立真残差与
+   迭代数对照；任一端缺失只能写“未验证”，不得宣称完成。对照优先
+   走 `pyqcu.test`，手工脚本必须写明判据来源。
+7. **用户/开发者分层（§0.2）**：README/ReadTheDocs 不得把内部调优、
+   消融、历史对照当作“用户内容”；用户指南主体按 §0.2 的长代码口径
+   重写。
+
+## 0.2 角色定义与文档口径（2026-12-09，硬性）
+
+- **开发者**：本任务书中的“我”。负责修改、调试、性能优化本库，读
+  `skills/**`、`docs/**`、`logs/**`，可以讨论 ABI、缓存布局、调优门控。
+- **用户**：除开发者外的所有 PyQCU 使用者。**用户不会深度调试 PyQCU**；
+  文档不得要求用户理解内部 ABI、缓存 schema、内核分派、消融开关。
+- **README / ReadTheDocs**：只保留用户完成任务所需的最短路径——
+  安装、一段完整可运行代码、输入输出格式、常见错误与 SKIP/FAIL 含义；
+  不展示内部调优、消融实验、历史性能对照、开发者排障细节。
+- **用户指南主体（必须是一段完整代码）**：一段可直接运行的**多 rank
+  生产样例**，全程使用 qcu 内核：
+  - `kernel` 变量在 `cuda-qcu` / `kupl-qcu` / `torch-qcu` 之间切换；
+  - 暴露 `dtype`、`device`、`tol`、`mass`、`lat-size` 等全部用户可调
+    求解输入；`grid-size` 等按 rank 数自动分配（可显式覆盖）；
+  - refer/sush 风格：stout-smear、源为 laplace-eigen、LIME 或 HDF5
+    组态输入、HDF5 解输出；
+  - **包含 MRHS（多右端项）**：同一 setup 上一次求解 B 个源
+    （`pyqcu.solver.solve_mrhs` / `solve_mrhs_shared`，按后端能力选择），
+    给出 batch-vs-sequential 墙钟对照与逐 RHS 独立真残差；
+  - 代码内嵌多个计算热点 wall-time 计时器（setup、smear、solve、
+    residual、I/O 等），便于做关键性能参考；
+  - 该样例覆盖 PyQCU 绝大多数用户功能，整体定位为“pyqcubench 对标
+    pyquda”。
+- **开发者文档**：实现细节、缺陷台账、性能消融继续留在 `skills/**`、
+  `logs/**` 与 `docs/**` 的开发章节，不进入用户指南正文。
+
+## 0.3 已弃用部分（强制跳过，2026-12-09）
+
+以下内容**事实弃用**：保留接口与既有回归，但不再更新、不再优化、
+不再新增用例；相关任务项在执行顺序中一律 **SKIP**，除非开发者明确
+要求动它：
+
+- **Strict-MG**：`StrictMultigrid`、`StrictMultigridCache`、strict
+  诊断/对照脚本与 strict 正式门；构造会发出
+  `StrictMultigridDeprecationWarning`。
+- **qcu-mg outer 的 `ca-gcr` / `bicgstab*`（含 BiCGStabL）/ `cg`**：
+  显式选择会发出 `DeprecatedOuterSolverWarning`；生产 outer 统一
+  FGMRES。
+- 仅服务上述路径的消融脚本、历史对照与文档章节：保留为历史证据，
+  不再维护。
+
+对应 G 项（G17/G18/G27 的 strict 部分、G19 的 CG 外形等）只保留历史
+状态，不进入当前执行顺序；G5 的 MRHS block/diagonal 选择与 G20 的
+粗层精度组合不属于本次弃用范围，按原任务继续。
+
+---
+
+## 1. 任务总目标（长期，未变）
+
+实现矩阵：
+
+```
+[stout_smear, laplacian, laplacian-eigenvector,
+ 四方向边界相位, MRHS]
+  × [MPI 1/2/4 ranks]
+  × [独立 KUPL CPU, 独立 CUDA/DCU, Torch CPU/GPU/NPU]
+  × [c64, c128]
+```
+
+外加：QUDA 奇偶对照（`‖x_qcu − x_quda‖/‖x_quda‖ ≤ 1e-4`，目标 1e-5）、
+十轮全面复查、PyPI/RTD 发布、push + tag（发布需确认）。
+
+生产验收口径：物理 L32（32³×64）与 L48（48³×96），c128，stout 平滑，
+t 反周期，tol 1e-9；迭代数、独立真残差为机器无关强判据；墙钟对比必须
+写明硬件/环境身份。
+
+---
+
+## 2. 当前状态摘要（2026-12-08 发布后整理）
+
+### 2.0 结项总览（最新）
+
+| 项 | 最终状态 | 证据 |
+|---|---|---|
+| pyqcu 0.1.26 | **已发布 PyPI**（sdist 1,287,492 B，sha256 `f1b9a444…`，`2026-12-08T09:44:55Z`） | §11；PyPI JSON/simple 回读逐位一致 |
+| Git 交付 | 发布树 `4e0b459b`，标签 `stab67_1`（peeled 相同）；main 最终 `76ee01b4`；四端一致 | §11；GitLab/Gitee `ls-remote`，GitHub API |
+| 发布门 | 离线 **16/16 PASS**、在线 **23/23 PASS** | §11；干净环境 `env -i` |
+| 文档大整理 | **已完成**：RTD 双语重写为可运行生产示例，`docs/testing_workflow.md` 写全测试流程 | §10、§10.1 |
+| 全量 tier-0 | 30 例 **25 PASS / 5 SKIP / 0 FAIL**（干净环境两次运行 293.61 s / 319.8 s） | §9、§9.4b |
+| 干净 venv | 从 PyPI 安装 0.1.26，Torch selftest PASS；Clover 冒烟真残差 8.278e-07 | §11 |
+| G39 parity MG | **已修复（2026-12-08）**：8³×16/dof24 复现脚本 30 次收敛、独立真残差 8.051e-07；新增回归 PASS | §3.7、§8.13；commit `98de99b0` |
+| 剩余未闭环 | **G40 三端真加速混合精度 qcu-bistabcg**、**G41 四端交叉正确性门**、**G42 用户/开发者文档分层与用户指南长样例**；G9（CUDA 细层 c64，并入 G40）、G10 多 rank/L32/L48、G16（C++ kernel ghost + 正式端口多 rank）、G25 4 rank、G38（报告 tag 归档）；**Strict-MG 全部与 qcu-mg outer 的 ca-gcr/bicgstab*/cg 按 §0.3 强制跳过**（G17 等仅保留历史证据） | §3 对应行；新任务未开始，均未宣称修复 |
+
+### 2.1 生产与性能（发布前实测，历史）
+
+| 项 | 结果 |
+|---|---|
+| L32 c128 4 rank 最快 CUDA 求解器 | 细层 BiCGStab **38.46 s**（1340 次）；mu35 54.61 s |
+| L32 两段式（c64 V-cycle → c128 热启动） | 14.68 + 16.75 = **31.43 s**（单段 38.46 s，1.22×） |
+| L32 端到端（含 stout/build/残差） | **77 s** vs QUDA 98 s |
+| QUDA 同工况纯求解 | 33.81 s（4 rank）；8 rank/2 节点 60.11 s |
+| 8-rank 对照 | QCU 34.16 s vs QUDA 60.11 s = **1.76×** |
+| c64 精度地板 | L32 ~2e-5；小格点 ~2.5e-6（stage 只需到地板） |
+| KUPL NUMA 绑定 | 16³×16 加速 **2.04–2.19×**；4 线程扩展 3.30× |
+| L48 | 4 rank 显存 OOM；8 rank 两段式作业排队中（集群故障） |
+
+### 2.2 三端能力矩阵（代码事实）
+
+| 能力 | CUDA/DCU | Torch | KUPL |
+|---|---|---|---|
+| Wilson/Clover dslash（c64/c128） | ✅ | ✅ | ✅ |
+| stout（单 rank） | ✅ | ✅ | ✅ |
+| stout（多 rank 分域） | ❌ 明确报错 | ✅ | ✅ |
+| Legacy MG（levels≥1） | ✅ | ✅ | ✅ |
+| 逐层混合精度 | 仅粗层 c64（细层缺，G9） | 粗层可混；细层缺；parity 多层已修复（两层/三层实测） | ✅ 2 层 c128 细/c64 粗（单 rank 功能 PASS；**无复现加速**；多 rank 未检验） |
+| MRHS（batch matvec） | ❌ fail-closed（worker 多源亦 fail-closed） | ✅ 单 rank 真批量；多 rank/奇偶批量已实现（多 rank 未实测） | ✅ 共享 setup（G6，2.66×）；原生 batch 按 G1 裁决不做 |
+| 块 Krylov（真块） | — | ✅ 实现；宽谱不收敛 | — |
+| Strict MG | **事实弃用，跳过（§0.3）** | **事实弃用，跳过** | **事实弃用，跳过** |
+| 3D Laplacian 相位 | ✅ | ✅ | ✅（G22，1 rank 逐位；多 rank 待调度器） |
+| Laplacian eigen | ✅（1/2 rank） | ✅ + 分布式驱动 | ✅（2 rank PASS） |
+| Autotune | 未接生产路径 | 驱动已接（G30） | 驱动已接（G30） |
+
+### 2.3 三端单 rank 一致性（登录节点，已实测）
+
+- Wilson / Clover dslash：**逐位 0.0**（c64/c128、周期与 t=−1，修复参考相位后）。
+- stout：c128 **1.08e-16**、c64 **6.62e-8**。
+- 3D Laplacian（带规范）：**0.0**；Laplacian 本征对：λ 与矢量 **0.0**。
+- 求解器解差：c128 **~3.1e-8**、c64 **~6.2e-6**；主因是 Clover 项构造差异
+  **1.12e-9**（c128），非布局/相位/算法。
+- 残差参考链交叉重算 ~6e-9 已由 **G23 同一根因**（float32 kappa）修复；
+  c128 独立真残差 **3.49e-12**（G24，2026-12-08）。
+
+### 2.4 本轮已完成（2026-12-07 夜 – 2026-12-08 凌晨）
+
+- Autotune v1：`pyqcu/tools/tune.py`（TuneKey/TuneCache/search/CLI/env），
+  8 个契约测试通过；worker `--tune-solver` 接入；`skills/pyqcu-tune` 建立。
+- 两段式：CUDA `--two-stage`、KUPL `kupl_two_stage.py`、Torch
+  `solve_two_stage` + 驱动；stage 容差扫描；c64 V-cycle 变体。
+- KUPL：NUMA 绑定验证；levels≥2 dtype 缺陷修复；单命令两段式；
+  线程扩展测量。
+- Torch：LegacyMultigrid 边界相位修复（B8）；BiCGStab lucky-breakdown
+  修复；`_gamma_tensors` 缓存修复；两段式库函数。
+- 一致性：`kupl/dslash/clover` 参考相位缺陷修复（曾误报 1.928 → 0.0）；
+  c64 求解器跨端对照；MRHS 能力契约与奇偶路径测试。
+- 任务书：§22 全量缺口总表（G1–G38）已写入 `v20261207.txt`。
+
+### 2.5 进行中 / 下一步（01:25 时点，历史；G1/G2/G13 已在后续完成或裁决）
+
+- **G13 Torch 真混合 V-cycle**：已读 `fgmres`（支持 flexible 右预条件）与
+  `LegacyMultigrid` 的 `op_list/lonv_list/b_list`；准备实现
+  `pyqcu/torch/solver/_mixed_mg.py`：c64 预平滑 → restrict → 粗层解 →
+  prolong → 后平滑，作为 c128 外层 FGMRES 的预条件。
+- **G2 Torch MRHS 真实加速**：准备在真实 stout+clover 算子上测
+  `op.matvec_batch(B)` vs B 次 `op.matvec`，再做 solve_mrhs vs 顺序
+  BiCGStab 的端到端对比。
+- **G1 KUPL 原生批量 dslash**：已定位 ABI（`applyCloverDslashQcu` 单场）、
+  `bare_dslash` 核心与 ctypes 绑定；准备新增
+  `applyCloverDslashBatchQcu(_out,_in,_batch,_gauge,_set_ptrs,_params)`。
+
+---
+
+## 3. 未完成缺口总表（G1–G39）
+
+> 每条：缺口 → 证据 → 影响 → 完成判据。优先级见 §5。
+> B1–B14（§4）是外部阻塞，与本表交叉引用。
+> 编号说明：G37 为 §3.6 的文档缺口（已闭环）；§8.13 发现的 parity MG
+> 形状缺陷原误记为 G37，整理时补登为 **G39**。
+
+### 3.1 MRHS（G1–G8）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G1 | 原生端无批量能力：`cuda`/`kupl` 的 `batch_matvec=False`，`solve_mrhs` 在触碰数据前抛 `MRHSNotSupportedError` | `pyqcu/solver/_mrhs.py::_BACKEND_MATRIX`；`cpp/{cuda,kupl}/qcu/python/pyqcu.h` 只有单场 `_fermion_out/_fermion_in`，无 `num_src` | 三端 MRHS 矩阵不成立 | **设计裁决（2026-12-08，有实测依据，待用户确认）**：CPU 端不实现原生批量——每站点每源需 8 个邻居 spinor（≈192 doubles），gauge/clover 系数仅 ≈72 doubles；B=4 时系数复用最多省 ~8% 流量，而 Torch 批量在 CPU 实测慢 **10×**（1.18 s vs 0.120 s，B=4、8³×16 c128）。生产 MRHS 已由 `solve_mrhs_shared` 承担（Torch 2.02×、KUPL 2.66×）。若未来做原生 batch，只考虑 CUDA/DCU 端（kernel 发射摊销），且必须先有 ≥1.5× 设备实测；ABI 门随之只在 CUDA 端增加。 |
+| G2 | **无真实加速证据**：只有合成移位 3D Laplacian 正确性测试 | `pyqcu/testing/python/conftest.mrhs_matrix.py`；`MRHSSolveResult.diagnostics["batch_matvec_calls"]=None`；`v20261207.txt` §8.8 | 不满足“必须真加速” | 真实 stout gauge + 点源 B=4（c64/c128、单/多 rank）给出墙钟/迭代/独立真残差；至少一个生产相关配置 **≥1.5×**，否则如实给出不加速原因与替代路线 |
+| G3 | ~~Torch 批量 matvec 多 rank 回退逐项循环~~ **已修复（2026-12-08）**：`hopping.matvec_batch` 的分域分支改为 `_batch_halo`——每个方向一次 Sendrecv 移动整个 `[B,E,face]` 块（tag 偏移 1000），随后批量 einsum；`parity_only` 的 `operator.matvec_batch` 仍逐项（属 G4） | 2-rank 验证（x 分域，8×4×4×8）：批量 vs 单源 **1.35e-15** PASS；单 rank 批量 vs 顺序 1.34e-15 | 多 rank 批量不再回退逐项 | 已完成 2-rank；4-rank 与 c128 生产尺寸随集群套件回归 |
+| G4 | ~~Torch 奇偶（Schur/MATPC）MRHS 逐项循环~~ **已修复（2026-12-08，单 rank 验证）**：`operator` 新增批量 `matvec_eo/oe/oo/ee/ee_inv/give_b_parity/give_x_e_batch` 与 `matvec_parity_batch`（compact 批量 halo，tag 偏移 2000；时间 hop 的 plus/minus parity mask 各按 `_wilson.py` 的方向规则）；`_parity_helpers` 全部走批量路径，operator 无批量入口时回退 | 单 rank：批量 vs 逐项 eo/oe/parity **≤9.2e-16**；parity MRHS 端到端 PASS（真残差 3.9–7.5e-9，与冷 BiCGStab 解差 1.98e-7） | `parity_preconditioned=True` 每轮一次批量 Schur matvec | **多 rank 批量 halo 已实现但未验证**（2-rank 测试待运行）；4 rank/c128 随集群套件 |
+| G5 | ~~块 Krylov 宽谱不收敛~~ **已用真实 Dirac 谱实测并闭环（2026-12-08）**：`solve_mrhs` 在真实 stout+Clover 算符（4⁴×4、c128、B=4、rtol 1e-5）上，`diagonal` 28 轮/2.65 s 收敛（相对残差 5.7–8.7e-6）；`block` 跑满 200 轮仍发散（相对残差 **38–170**） | `pyqcu/torch/solver/_block_krylov.py`；本实测 | 块 Krylov 不能作为生产路线 | **生产默认 `diagonal` 有实测依据**；加速来源为批量发射、O(1) Allreduce、共享 setup（2.0–2.7×），不是 block 迭代减少；文档已写明 |
+| G6 | ~~MRHS 与 MG 未组合~~ **路线②已实现并实测（2026-12-08）**：`solve_mrhs_shared`（setup 一次、逐 RHS `mg.solve`、独立真残差）在 Torch （`torch_mrhs.py`，`LegacyMultigrid` 共享 setup）与 KUPL（`kupl_mrhs.py`，`build_context` 一次 + B 次 `solver.solve`）都落地；批量 V-cycle 路线①未采用。 | `pyqcu/solver/_mrhs.py::solve_mrhs_shared`、`pyqcu/testing/simple/torch_mrhs.py`、`kupl_mrhs.py` | Torch 4⁴×8 B=4 **2.02×**、KUPL 8³×16 B=4 **2.66×**（c06r2n07 独占 4 CPU）；同输入交叉验证解差 3.5–4.5e-8、交叉残差 5.5–6.1e-9 | 已完成（生产路线）；批量 MG V-cycle 明确不作为默认，除非未来有迭代减少证据 |
+| G7 | ~~无 MRHS 生产驱动~~ **已闭环（驱动 + worker 多源，2026-12-08）**：`torch_mrhs.py`/`kupl_mrhs.py` 为真实 gauge 的 B 源生产驱动（Torch 2.02×、KUPL 2.66×，c06r2n07）；`worker.py --num-src N` 现支持 HDF5 batch `[B,4,3,x,y,z,t]`：Torch/KUPL 路径在**同一 setup** 上逐 RHS 求解、逐 RHS 独立真残差、逐 RHS 解文件（`.srcK.h5`）与 `per_source` 报告。实测 4⁴×8 B=2：Torch 残差 **6.91e-7/3.53e-7**（30/30 次）、KUPL **8.11e-7/3.54e-7**（30/30 次），B=1 输出名与报告保持旧行为。CUDA 路径显式 fail-closed（`--num-src > 1` 直接报错），留待设备批次。 | `pyqcu/testing/simple/mpi/worker.py`、`kupl_multigrid.py`、`torch_mrhs.py`、`kupl_mrhs.py` | 生产 MRHS 的驱动与 worker 多源路径均已落地；Torch/KUPL 单进程实测 PASS | 驱动与 Torch/KUPL worker 已完成；CUDA worker 多源按设备批次后续实现 |
+| G8 | ~~正式端口无 MRHS 用例~~ **部分闭环（2026-12-08）**：新增 tier-0 `kupl/solver/mrhs-shared`——一次 `_localized_prepare`、B=2 个 RHS 复用同一 runtime、逐 RHS 独立全场 Wilson 真残差、并与 Torch Wilson BiCGStab 参考解对照。实测 PASS：c64 下 setup 1 次、最大残差 **2.23e-7**、Torch 参考解相对差 **6.57e-6**、迭代 25/25；c128 下最大残差 **7.45e-12**、参考解差 **8.14e-10**、迭代 40/40；finite/converged 均真。tier-0 计数 29→30（kupl 5→6），`--check` 20/20、`runner_availability` 30/30。 | `pyqcu/test/kupl_qcu.py::run_solve_mrhs_shared`、`pyqcu/test/units.py`、`pyqcu/test/policy.py` | KUPL 共享-setup MRHS 已有随包回归门；原生批量 ABI 门按 G1 裁决不在 CPU 端实现 | 已完成共享-setup 部分；**2026-12-08 晚多 rank（2/4）已用 `_distributed_wilson_bicgstab` 分布式参考 PASS**（4.23/3.92e-07，无全局 gather）；CUDA 端 MRHS 门随设备（G1 的 CUDA batch 若实现再加 ABI 门） |
+
+### 3.2 混合精度（G9–G15）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G9 | **CUDA 细层 c64 smoother 缺失**（=B6）：`apply_mg_prec` 细层 MR 固定 T；混合只作用 levels≥2 粗层 | `cpp/cuda/qcu/include/lattice_clover_multigrid.h::apply_mg_prec_mixed`（约 6030 行）、`mixed_precision` 判定（约 2985 行） | 内核级混合未落地，V-cycle 仍 ~0.496 s；与 QUDA `cuda_prec/sloppy` 不同构 | c64 细层镜像（LatticeSet/gauge/clover/缓冲按需下转）；`PYQCU_MG_FINE64=1` 消融；L32 4 rank 真残差/迭代不变或更优，V-cycle ≤0.30 s。**2026-12-09 首版已提交（`50d32c93`，默认关闭），但性能未达目的**：根因是 `make_clover()` 的奇偶 parity，修复后 L32 4 rank c128 生产 **PASS**（fine64=0 8.0237e-10/49.54 s，fine64=1 8.0279e-10/48.94 s，约 1.2%），c64/c128 Schur 组件相对差 7.96e-08。但 8³×16 两级 V-cycle（1 rank，同 cache）fine64=0 **0.1569 s**、fine64=1 **0.2527 s**（真残差均 4.2564e-07），镜像每次求解重建（约 0.1 s）+ c64 平滑收益不足以抵消；同 gauge/source 的 QUDA c128 BiCGStab 1 rank **0.0577 s/28 次/9.127e-07**。结论：功能正确、L32 单次求解略快，但 V-cycle 场景净回退，G9 未达“更优”目标；若要继续，需缓存镜像跨 solve 复用或把细层 residual/restrict 一并 c64 化。 |
+| G10 | ~~KUPL 拒绝逐层混合精度~~ **已实现（2026-12-08，单 rank 功能 PASS；性能无可复现加速；多 rank 未检验）**：`LegacyCloverMultigrid<Real>` 在构造处接受**唯一**混合形状（2 层、c128 细、c64 粗）；c64 粗层由调用方用 `build_coarse_assets(dtype=c64)` 建模板并以独立 c64 `LatticeSet<float>` 注册。**关键修正**：KUPL 的 `set_ptrs[index]` 存的是 `"KUPL"` 哨兵（`api::kSlotToken`），不是裸 `LatticeSet*`；槽 48/49 必须传 c64 `set_ptrs`/`params` 表地址，C++ 用 `api::lattice_set(set_ptrs, params)` 走注册表解析（`find_lattice_set(slot_key(...))`），槽 50/51/52 为 c64 hop-NN/hop-diag/sitting。`cycle()` 最粗层分支到 float BiCGStab（非有限→零修正；有限未达靶→保留部分修正，verbose 下打印 converged=0）。`pyqcu/kupl/define.py` 同步槽位；驱动 `pyqcu/testing/simple/kupl_mixed_mg.py`（同构 c128 基线 + 混合 + 独立真残差 + 结构证据 + JSON）。 | `cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`、`cpp/kupl/qcu/include/kupl/define.h`、`pyqcu/kupl/define.py`、`pyqcu/testing/simple/kupl_mixed_mg.py` | 8³×16、dof 12/24、t 反周期：**5 次单样本**同构 6.18–9.96 s/9.63–9.83e-7、混合 6.75–8.22 s/9.88e-7、speedup **0.79–1.30×**、解差 5.8e-7–3.25e-5；外层迭代同构 30–46、混合稳定 30（OpenMP 归约顺序非确定）。**迭代相同时（30/30）混合一致更慢：0.79–0.92×；1.29–1.30× 只出现在同构跑出 46 次的两个离群样本**。verbose 记 30× `mixed c64 coarse converged=1`（分支确实执行）。**8³×16 上无可复现加速**，不得把单次 1.30× 当作加速结论 | 单 rank **功能**已闭环（性能未成立）；**多 rank**：代码审查确认 coarse halo
+只依赖 `geometry_.grid/coord/comm` 与显式粗 `dims`（`ensure_coarse_halo(E,dims)`、
+`coarse_peer`、`coarse_direction_distributed`），c64 set 的细几何不参与粗 halo，
+结构上无害；**未检验**（多 rank 环境不可用，按用户 2026-12-08 规则标记
+“未检验”、跳过检验、视为本阶段完成）。L32/L48 生产尺寸**未检验**（生产环境不可用）。**KUPL 生产 worker 接线已实现**
+（`kupl_multigrid.main --mixed-coarse` + worker 转发）：c128 细/c64 粗、
+4⁴×8 单 rank PASS（真残差 **1.86e-7**、10× `mixed c64 coarse converged=1`、
+c64 粗层 6 次/应用）；另实现**多 rank 共享基路径**（c128 粗层资产降精度为
+c64，单 rank 实测 PASS：8× mixed c64 coarse、残差 2.85e-7），>1 rank 仍
+未检验；`pyqcu.test` 正式门待做。**2026-12-08 晚更新：2-rank 共享基
+混合 PASS**（作业 75284711/75284857：c128 细/c64 粗、grid 2×1×1×1、
+dof [12,24]、残差 **5.2515e-07**、50 次 `mixed c64 coarse converged=1`；
+**4 rank（2×2×1×1）也 PASS**：残差 **6.6847e-07**、132 次标记，
+作业 75286008。2-rank A/B 各 3 次：同构中位 6.687 s、混合 4.489 s，
+**1.49×**（初步，非生产结论）） |
+| G11 | ~~Torch `support_parity=True` + levels≥2 崩溃~~ **已修复（2026-12-08，可多层；两层/三层已实测）**：根因是 `init()` 用全场 `op_list[0].matvec` 建 level-1 null 向量，而 parity `cycle()` 对 Schur 半格残差 restrict（lonv 乘积 2×） | 修法：parity 分支在 `[12,Lx,Ly,Lz,Lt//2]` 上用 `matvec_parity` 建 null 向量；粗算符用逐层惰性 `A_c = R A P`（`_LazyGalerkinOperator`）；`_level0_warm_start` 拆全场 x0；`initial_residual` 早退也走 `_finalize_parity_solution` | 已可用（任意层；两层/三层实测） | `test_parity_mg.py` PASS（全场真残差 ≤1e-5、与 full-field 解相对 ≤1e-3、热启动 ≤10×）；`torch/mg/legacy` 正式门无回归（110 次/2.07e-7）；3 层已实测（`torch_parity_mg.py`：8³×16 levels=3，parity 3.71 s/7.34e-7 vs full 10.92 s/8.79e-7，解差 1.22e-5）；cached assets 仍 NotImplementedError（需存储型 Schur 33-stencil） |
+| G12 | ~~Torch 层 0（细层）matvec 固定算子 dtype~~ **已按设计解决（2026-12-08）**：单次求解真混合用**独立 c64 层级**（`dtype_list=[c64,c64]`，层 0 即 c64）+ 外层 c128 算子，不再依赖 `LegacyMultigrid` 内部 layer-0 换 dtype | `pyqcu/torch/solver/_mixed_mg.py`；8³×16 实测 1.17×/1.55× | 原“层 0 只能跟算子 dtype”只适用于单一 dtype_list 的旧用法 | 已满足；`LegacyMultigrid` 内 `dtype_list[0]` 与外层算子同精度是正常约束，不是缺口 |
+| G13 | ~~真 V-cycle 混合未实现~~ **已实现并实测（2026-12-08）**：`pyqcu/torch/solver/_mixed_mg.py` 提供 `MixedPrecisionVCycle`（固定 c64 V-cycle 预条件，数值正确但**不减少外层迭代**）与 `LegacyCyclePreconditioner`（自适应 c64 cycle，inner tol 0.6/4）；驱动 `pyqcu/testing/simple/torch_mixed_vcycle.py` | `_mixed_mg.py`、`torch_mixed_vcycle.py`、`docs/{en,zh}/mixed_precision.md` | 8³×16 c128 三次配对：冷 84 次/7.88 s → 外层 26 次/6.74 s **1.17×**；固定 V-cycle 无迭代收益，已如实写入文档 | 已完成；生产取自适应 cycle 路线，固定 V-cycle 不作默认 |
+| G14 | ~~内核级混合无跨端统一回归~~ **已补 Torch/KUPL 同输入回归（2026-12-08）** | 新增 `pyqcu/testing/simple/mixed_cross_check.py`：同一 stout-smeared gauge/源，Torch `solve_two_stage` vs KUPL `kupl_two_stage`（c64 stage → c128 warm），6³×12、atol 1e-8 | Torch 63+38 次/残差 8.42e-9；KUPL 31 次/真残差 3.61e-10；解相对差 **1.07e-7** PASS | CUDA 端（细层 c64）仍缺，随 G9 | 已交叉验证 Torch↔KUPL；CUDA 待设备 |
+| G15 | ~~KUPL 不接受 `_MG_USE_OUTER_MODE_` packing bits 16..23~~ **已实现（2026-12-08）**：C++ `mg_mu_post()`（value+1 编码 + `PYQCU_MG_MU_POST` 回退）、`apply_mg_preconditioner` 尾部 MR 后平滑、Python accepted-bits 与驱动 `--mu-post` 同步 | 8³×16 c64、levels=2、同 gauge：mu_post=0 **7.57 s** / 4.16e-7；8 **3.06–3.50 s** / 5.9e-7；32 **3.04 s** / 1.32e-7；均 PASS | KUPL 现在可复现 CUDA 的 mu_post 参数；默认 0 行为不变 | 可选 `--mu-post 8..32`（推荐 8，墙钟 ~2.4×）；C++ arithmetic 测试已加 mode-bit 用例并 PASS |
+
+### 3.3 后端功能边界（G16–G24）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G16 | ~~CUDA/DCU 多 rank stout-smear 未实现~~ **多 rank ghost-patch 已实现（2026-12-08），全局复制已去除**：`pyqcu/cuda/stout.py` 的 `support_parallel=True` 路径从 rank-local slab 出发，按 x→y→z→t 逐轴与前后邻居 `Sendrecv` 面层并拼接 patch（后面的轴携带前面轴的 halo），调用串行 native kernel 后裁掉 halo；每 rank 不再构造全局 gauge。2/4 rank × c64/c128、nstep 1/2、dir_ignore 4/0 与串行 CUDA 参考 **逐位一致（0.0）**（作业 75300176/75300276/75300238/75300304）；回归 `pyqcu/testing/qcu/conftest.stout.multi_rank.py`。正式端口单 rank 用例 `cuda/smear/stout` 4.19e-07（tier-0 30→31）。**剩余**：C++ kernel 内直接读 `u_1dim/u_2dim` ghost（当前仍是 padded patch + 串行 kernel）与多 rank 正式端口用例 | 见左 | 生产 L32/L48 仍由 torch 分布式 stout 预平滑；CUDA 后端已能独立完成小格多 rank stout | 已完成功能 + 去全局复制；剩余 kernel ghost 与多 rank 正式用例 |
+| G17 | **按 §0.3 跳过（Strict 弃用，2026-12-09）**。~~Strict 多 rank coarse halo 未实现~~ **实测已可用（2026-12-08 夜）**：`strict_mpi_solve_probe.py` 在 8³×16、c64 grid 1×2×1×1 / 2×2×1×1、c128 grid 1×2×1×1 上全部收敛；独立真残差 6.53e-07（1r）/6.76e-07（2r）/6.00e-07（4r）/5.64e-07（2r c128），外层迭代 25/27/28/28，所有 rank 数值一致；setup 诊断 c128 ~1e-16。此前“未实现”的结论已过时（C++ coarse halo 自 2026-09-18 存在），旧 30 次预算下 1r/2r 同为未收敛（0.0437/0.0684），不是多 rank 缺陷 | `pyqcu/testing/qcu/strict/quda_comparison/strict_mpi_solve_probe.py`；作业 75300660/75300693/75300724/75300725 | 无需新代码；结论修正 | 已闭环（2/4 rank c64、2 rank c128）；正式端口多 rank strict 用例仍未加入（G27） |
+| G18 | **按 §0.3 跳过（Strict 弃用，2026-12-09）**。Torch Strict staggered/KD 语义未实现 | `pyqcu/torch/solver/_multigrid_core.py`（约 2544 行） | 与 QUDA/DDalphaAMG 对照缺一类 | **边界已明确（2026-12-08，fail-closed + 原因）**：strict runtime 的 null 向量 `[Nv,12,...]`、`gamma5`-Hermitian 细层伴随与 12×12 `matpc/direct_pc` 粗层均以 spin-2 Wilson/Clover 为前提；spin-1 staggered/KD 需要不同的 taste/伴随/粗层结构，复用会静默错误。错误信息与注释已写明，并指向 `variant="legacy"` 或专用 staggered 层级。实现 staggered strict 层级属新算法开发，不作为半成品项混入 |
+| G19 | CUDA `_MG_MODE_CG_` 不支持（有意 FAIL） | `cpp/cuda/qcu/include/lattice_clover_multigrid.h`（约 4419 行） | CG 外形不可用 | 保持 fail-closed；如需支持另行验收 |
+| G20 | CUDA `unsupported coarse halo precision` | `cpp/cuda/qcu/include/lattice_multigrid.h`（约 510 行） | 某些精度组合不可用 | 列出可用组合并回归；其余文档化 |
+| G21 | ~~Laplacian eigen 的 LI/SI/LM/SM、`use_pc`、Chebyshev 等未实现~~ **已按 API 语义闭环（2026-12-08）** | `_laplacian_eigen.py`：新增 `SM/LM`（及 `smallest_magnitude/largest_magnitude/quda_spectrum_{sm,lm}_eig`）别名，按 PSD 规范 Laplacian 映射到 lowest/highest；`LI/SI` 显式 `ValueError`（实谱虚部恒 0，选择器退化）；`use_pc/use_poly_acc/a_min/a_max` 文档固化为有意边界（API 无谱切割点语义，强行实现是假加速）；`max_restarts` 由 `max_iter` 承担，`qr_tol` 不适用（单向量 Lanczos + 显式 deflation） | 实测 6³：SM 与 lowest、LM 与 highest λ 逐位一致（1e-8 内）；LI/SI 拒绝信息明确 | 已闭环；与 QUDA 的 λ/矢量对照已有（1/2 rank 三端） |
+| G22 | ~~KUPL 3D Laplacian 不读边界相位~~ **已修复（2026-12-08）**：`compute_laplacian_local` 在本地 wrap 的 global last/first 站点乘 `phase_sign(dim)`；多 rank deferred halo 只在拥有全局边界的 rank 乘符号 | `test_kupl_laplacian_phase.py`：周期、x/y/z 反周期、全反周期 5 组 vs torch `laplacian_reference_matvec` 均 **0.0** | 与 dslash 相位语义一致 | 已闭环；多 rank 相位对照待调度器（1 rank 已逐位） |
+| G23 | ~~跨端 Clover 构造差异 ~1e-9（c128）/1e-6（c64）~~ **根因已定位并修复（2026-12-08，c128 闭环到 1e-16）**：三方差分（native `applyCloversQcu` / torch `make_clover` / 独立 NumPy 参考，4⁴、c128、σ=0.12）给出 native↔NumPy **2.42–2.56e-15**、torch↔NumPy 恒为 **2⁻²⁷=7.45e-9**、torch/native 比值的均值偏差恰为 **−7.45e-9**（std 5.6e-15）。根因：`kappa` 以默认 **float32** 张量（`torch.Tensor([kappa])`）传入，`float(kappa)` 只能读回 float32 舍入值，Clover 系数整体偏 2⁻²⁷；改用 float64 标量后在最大元素上 native 与 torch **逐位一致（diff=0）**。修复：`pyqcu/test/kupl_qcu.py` 的 Clover 参照与两条残差参考链按场精度选 float64；7 个跨端驱动（`mixed_cross_check.py` 等）改传 Python float；`_clover.py`/`_wilson.py` 写明精度契约。 | `pyqcu/torch/dslash/_clover.py`、`_wilson.py`、`pyqcu/test/kupl_qcu.py`、跨端驱动 | 正式门 c128：`clover_term_relative` **2.11e-16**、`clover_inverse_relative` **6.30e-16**、`clover_identity_relative` 1.11e-15（此前 ~1e-9）；c64 仍受 float32 固有精度限制 | c128 已完成（≤1e-12）；c64 的 ~1e-6 是 float32 地板，不适用 1e-12 判据；跨端解差重测待 MPI 恢复 |
+| G24 | ~~求解器级残差参考链 ~1e-8 差异未定位~~ **同一根因（G23）已修复（2026-12-08）**：参考链把 kappa 构造为 float32 张量，参考算符与 native 算符相差 2⁻²⁷（δA），经求解放大为 ~1e-8 的交叉残差。修复后 `kupl/solve/bistabcg --dtype c128` 的独立真残差 **3.49e-12**（42 次；c64 旧参考链为 1.57e-7）。 | `pyqcu/test/kupl_qcu.py::_full_wilson_residual`、`_distributed_wilson_residual` | c128 参考链一致性从 ~6e-9 提升到 3.5e-12 | 已定位并修复；跨端解差/残差对（Torch vs KUPL）重测需 MPI 集合操作恢复（登录节点当前 Allreduce 报 `MPI_ERR_OTHER`） |
+
+### 3.4 测试端口与多 rank（G25–G29）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G25 | ~~`kupl/solve/bistabcg`、`cuda/solve/bistabcg` 多 rank 一律 `mpi_single_rank` SKIP~~ **已核对：KUPL runner 无单 rank gate，用例会直接运行** | **2026-12-08 核对：KUPL runner 已多 rank 化**——`run_solve_bistabcg` 无 `_require_single_rank`，用 `_localized_prepare` 切分域、`_global_solution_residual` 分布式 roll + `allreduce` 重算全局残差、`export_solution` 全局收集。`Case.requires=mpi_single_rank` 只是 `--list`/selfcheck 元数据，**不会触发 SKIP**；runner 也无 `_require_single_rank`，所以 size>1 时该用例会直接运行——只差一次 2/4 rank 实测。CUDA 侧当前 `cuda_qcu.py` 也未见 `_require_single_rank`，但多 rank 语义未核对。 | `pyqcu/test/kupl_qcu.py::run_solve_bistabcg`、`units.py`、`AGENTS.md` | 多 rank 残差路径已具备，只差实测与移除用例标志 | **下一调度器批次**：KUPL 直接跑 2/4 rank 并用全局真残差作判据（用例
+`requires` 不触发 SKIP）；CUDA 核对后同样处理。当前多 rank 环境不可用，按
+用户 2026-12-08 规则标记**未检验**、跳过检验、视为本阶段完成。**2026-12-08
+晚更新**：计算节点恢复后 2-rank 已实测 PASS——`kupl/solve/bistabcg`
+（x-split、8³×16）相对误差 **1.55e-07**、25 次迭代、wall 6.30 s（作业
+75282004）；期间修复 `_rank_origin`、`_localize` 与分布式残差三处缺陷。
+**4 rank（2×2×1×1）也 PASS**：rel **1.56e-07**、25 次、wall 5.46 s
+（作业 75282262）。`mrhs-shared` 4 rank 为设计内 SKIP（单 rank 参考）。
+CUDA 侧多 rank 语义仍待核对 |
+| G26 | `pyqcu/test/driver.py` 不启动 `mpirun`（无 rankfile/`CCS_ALLOC_FILE`） | `pyqcu/test/driver.py` docstring “explicit TODO” | 多 rank 行只能 SKIP | 实现 launcher 或调度器脚本；多 rank 行产出真实结果 |
+| G27 | **Strict 部分按 §0.3 跳过（2026-12-09）**；MRHS/混合精度部分继续。多 rank Strict/MRHS/混合精度正式用例缺失 | 同 G8/G14/G17 | 一致性矩阵多 rank 列不完整 | 每项至少 2 rank 用例，含独立真残差 |
+| G28 | `--threads` 只 torch runner 应用，KUPL/CUDA 仅记录 | AGENTS；`pyqcu/test/*_qcu.py` | 线程数不能作为被测变量 | 应用或文档固化“仅记录” |
+| G29 | 生产尺寸无自动回归门 | 生产验证靠手工 driver（§15、§17） | 回归依赖人 | 至少一条 L32 生产回归进 full-mode 台账 |
+
+### 3.5 工具与基础设施（G30–G35）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G30 | ~~Autotune v1 未接生产路径~~ **KUPL+Torch 驱动均已接入（2026-12-08）**：`kupl_tune.py`（mu_post 候选）+ `torch_tune.py`（`(inner_tol, inner_iter)` 候选），同一层级上对 `mu_post` 候选做 `tune.search`，计时只包 solve、残差搜索后独立重算，JSON 缓存按身份命中 | 8³×16 c64 levels=2：基线 `mu_post=0` 6.18 s，胜者 `mu_post=32` **1.64 s（3.76×）**，各候选独立残差 ≤9.8e-7 PASS；复跑 `cached=true`、search_seconds **9.8e-5**、胜者残差 5.59e-7 PASS | 生产默认不被噪声顶掉（候选首项 0）；缓存复跑命中。Torch：8³×16，胜者 `tol=0.4/iter=6` 6.17 s vs 基线 6.79 s（1.10×），残差 3.8e-7–6.7e-7；复跑 cached、search_seconds 1.5e-4 | KUPL/Torch 驱动已接；CUDA/L32 runner 待集群 |
+| G31 | LIME slab 读取只迁到 worker | `_lime.py::read_lime_gauge_slab`；`prepare_case.py`、MG cache builder 仍全量读 + CRC（=B12） | L48 建 cache/setup 可能 >10 分钟 | 其余 L48 驱动迁移 slab + `--gauge-sha256` |
+| G32 | ~~工作树未提交~~ **已提交并推送（2026-12-08）**：发布提交 `a9c5a5c0` 与文档/台账提交已进入 `main`；最终 `main` `76ee01b4`，四端一致 | `git log --oneline main`；§11 | 结果已入历史与标签 `stab67_1` | 已完成（发布树 `4e0b459b`） |
+| G33 | ~~发布/PyPI 未推进~~ **已发布 0.1.26（2026-12-08）** | §11；`https://pypi.org/project/pyqcu/0.1.26/` | 安装用户可获取 0.1.26 | 已完成；token 仅从环境读 |
+| G34 | 集群故障与 L48 资源阻塞（=B1–B5） | §4；4 个作业 PENDING | GPU/多 rank/QUDA 全部无法执行 | 恢复后按 §5 顺序执行 |
+| G35 | QUDA c128 double 粗层 MG 不可编译（=B13） | §14.18 `GPU_MULTIGRID_DOUBLE` | 只能 QUDA 混合精度 | 不修上游；文档固化 |
+
+### 3.6 文档与归档（G36–G38）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G36 | ~~技能/文档逐阶段同步未闭环~~ **已同步（2026-12-08）**：`skills/pyqcu-testing|docs|kupl|solver` 与 `docs/{en,zh}` 已更新到 0.1.26；文档计数 71→72、tier-0 30 例同步 | 发布提交 `d22b4346`/`534fa8b6` | 后续会话可按技能恢复上下文 | 已完成；Sphinx en/zh 与 docs examples 全绿 |
+| G37 | ~~无体系化混合精度/MRHS 用户文档~~ **已补齐（2026-12-08）**：双语 `docs/{en,zh}/mixed_precision.md`（两段式与逐层混合、验收口径、KUPL 无可复现加速的如实结论）；MRHS 写入 RTD `usage.md` §5（共享 setup、B 源命令、交叉验证），未单开 `mrhs.md` 以避免碎片化 | `docs/en|zh/mixed_precision.md`、`docs/en|zh/usage.md`、`docs/en|zh/solvers.md` | 安装用户可找到完整配方 | 已完成；docs examples `ok=16 skipped=6 failed=0` |
+| G38 | logs 归档规则未执行 | `docs/ORGANIZATION.md`；`logs/v20261208.txt` 仍在工作区 | 与组织规则不一致 | 报告已提交并推送（`8ff3bf4f`/`76ee01b4`）；**尚未打新 tag**（标签只在用户显式要求时创建），工作区副本待下一 tag 后清理 |
+
+### 3.7 遗留缺陷补登（G39）
+
+| # | 缺口 | 证据 | 影响 | 完成判据 |
+|---|---|---|---|---|
+| G39 | ~~Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误~~ **已修复（2026-12-08，commit `98de99b0`）**：parity 层 0 的 null 向量已在 compact `[12,Lx,Ly,Lz,Lt/2]` 上，`tools.prolong` 返回同形；删除 `coarse_correct` 中第二次全场 `oooxyzt2poooxyzt`（它把时间轴再压一半，8 vs 4） | `pyqcu/torch/solver/_legacy_multigrid.py::coarse_correct`；回归 `pyqcu/testing/python/test_parity_mg.py::test_parity_deflated_coarse_correction_accepts_dof24` | 8³×16、coarse dof>4 的 Torch parity 配置不再崩溃；4⁴×8 旧例无回归 | 已完成：复现脚本 30 次收敛、独立真残差 **8.051e-07**；回归与 `torch/mg/legacy` tier-0 均 PASS |
+
+### 3.8 2026-12-09 新增任务（G40–G42）
+
+| # | 任务 | 起点/证据 | 验收判据 |
+|---|---|---|---|
+| G40 | **三端全功能真加速混合精度 qcu-bistabcg**：cuda-qcu / kupl-qcu / torch-qcu 都以 quda-bistabcg 为算法参照，实现相对“全 c128 不混合”的真实墙钟加速 | G9（CUDA 细层 c64 首版，功能正确但 V-cycle 回退）、G10（KUPL 2 层 c128 细/c64 粗，2/4 rank PASS，A/B 初步 1.49×）、G13（Torch 自适应 c64 cycle 1.17×）；QUDA bistabcg 的 reliable update、restart 与残差语义 | 三端各自在同一 gauge/source 上：混合精度 median 墙钟 ≤0.8× 全 c128；独立真残差 c128 ≤1e-8、c64 路径 ≤1e-6；迭代数不劣化；同时给出 G41 四端交叉对照；小格点回退不得冒充生产加速 |
+| G41 | **四端交叉正确性验证矩阵（硬性门）**：cuda-qcu / torch-qcu / kupl-qcu / quda 对同一 gauge、源、mass/csw/tol/精度逐项对照 | 已有各端单端用例与 G23/G24 修复后的 c128 参考链；G17/G16 已有部分多 rank 证据 | 每阶段报告至少包含：四端解向量相对差 ≤1e-4（目标 1e-5）、各自独立真残差、迭代数；缺任一端只能写“未验证”；对照优先用 `pyqcu.test`，手工脚本须写明判据来源与为何 `pyqcu.test` 不适用 |
+| G42 | **用户/开发者文档分层 + 用户指南长样例**：按 §0.2 重写 README/ReadTheDocs，用户指南主体是一段完整可运行的多 rank 生产代码 | README/RTD 当前混杂开发细节；缺一段覆盖全功能的用户级样例 | 用户指南代码满足 §0.2 全部要素（kernel 三选一、dtype/device/tol/mass/lat-size 可调、grid 自动、stout、laplace-eigen 源、LIME/HDF5 输入、HDF5 输出、**MRHS 多右端项与 batch-vs-sequential 对照**、多个热点计时）；在 cuda-qcu 与 kupl-qcu 上各跑通一次并记录输入/输出/耗时；README 不再出现内部调优/消融/ABI 细节 |
+
+---
+
+## 4. 阻塞点（B1–B14，沿用 `v20261207.txt` §19）
+
+| # | 阻塞点 | 影响 | 对策 |
+|---|---|---|---|
+| B1 | xahdtest 21 节点中 20 个 `DOWN+NOT_RESPONDING`（22:30:44 起），4 作业 PENDING（75233879/75234012/75234230/75234928） | 全部 GPU/L48/QUDA 工作停滞 | 等恢复；作业已排队；脚本在 `$CLAUDE_JOB_DIR/tmp/` |
+| B2 | L48 4 rank 显存 OOM（stout 13.71+1.42 > 15.98 GiB） | 单节点 4 DCU 不可行 | 8 rank/2 节点（75233879） |
+| B3 | 8 rank 宿主内存上限（cpus=1 时 28 GB/2 节点；`--mem-per-cpu` ≤3500M） | 独立残差可能触 cgroup | 解先写出；`--residual-only`；必要时 t 分块（未实现） |
+| B4 | 2 节点 DCU 分配语义不稳定（只有 cpus=1 稳定 4 DCU/节点） | 无法用 CPU 换内存 | 固定 cpus=1 + `--mem-per-cpu=3500M` |
+| B5 | 账户并发 DCU 上限 8 | 8 rank 与 4 rank 不能并行 | 顺序执行；提交前 `squeue` |
+| B6 | CUDA 细层 c64 smoother 缺失 | 内核级混合未落地 | G9 |
+| B7 | ~~KUPL 拒绝混合精度~~ **已解除（G10）**：2 层 c128 细/c64 粗、单 rank 功能 PASS；**无复现加速**，多 rank/L32/L48 未检验 | 生产不宣称混合加速 | 见 G10 |
+| B8 | ~~Torch MG 全算子残差 0.444~~ **已修复**：边界相位缺失 | — | 已加 `boundary_phase/t_boundary` |
+| B9 | Torch 近临界小体积短递推破缺，已扩展到 8³×16：作业 75234230（c06r2n07，1 DCU，19:03）在 mass −0.277 的两段式 c128 阶段第 **1994** 步 `rho≈0`（breakdown），脚本如实报 FAIL | 小尺寸验证需 mass 0.05；近临界质量只适合更大体积或先修递推 | 已转 FAIL 报告；不伪造成功 |
+| B10 | 登录节点资源纪律（≤120 s、OMP≤4、`env -i`） | 生产尺寸不能上登录节点 | 小尺寸登录节点；生产交调度器 |
+| B11 | ~~工作树未提交~~ **已提交并推送**：发布树 `4e0b459b`，main `76ee01b4` | 已入历史与标签 | 已完成 |
+| B12 | 其它 L48 驱动仍全量 LIME 读 + CRC | setup 可能 >10 分钟 | G31 |
+| B13 | QUDA c128 double 粗层不可编译 | 只能混合精度 | 文档固化 |
+| B14 | ~~发布/PyPI 未推进~~ **已发布 0.1.26（2026-12-08）** | 安装用户可获取 | 见 §11 |
+
+---
+
+## 5. 执行顺序（用户两条硬性要求优先）
+
+> **2026-12-09 覆盖（优先于下方旧顺序）**：
+> 1. **G40 三端真加速混合精度 qcu-bistabcg**（cuda → kupl → torch），算法
+>    借鉴 quda-bistabcg；每端完成即以 G41 四端交叉门验收。
+> 2. **G41 四端交叉正确性门**：cuda-qcu / torch-qcu / kupl-qcu / quda
+>    同输入对照，作为每一阶段的必过门，不得后补。
+> 3. 生产 L32/L48、G16 kernel ghost、G25 4 rank、G9/G10 剩余项。
+> 4. **G42 用户文档分层与用户指南长样例**（与 G40 并行推进）。
+>
+> **强制跳过**：Strict-MG 全部、qcu-mg outer 的 ca-gcr/bicgstab*/cg，
+> 以及只服务这些路径的消融/正式用例（§0.3）。下方旧顺序中涉及这些
+> 内容的条目按 SKIP 处理。
+
+1. **MRHS G1/G2/G7**：先 KUPL（登录节点可编译/可测）→ CUDA（写码 +
+   登录节点编译检查，GPU 实测待集群）；同期 G3/G4（Torch 批量无回退、
+   奇偶批量）。先产出真实 Dirac 的 batch-vs-sequential 墙钟。
+2. **MRHS G6**：共享 MG setup + 多 RHS（最可能在生产尺寸真实加速），
+   与批量 dslash 路线并行评估。
+3. **混合精度 G13**：Torch 真 V-cycle（c128 外层 + c64 全 V-cycle）；
+   G11（parity 多层修复）已闭环；G12 按独立 c64 层级设计解决。
+4. **混合精度 G9**：CUDA 细层 c64（集群恢复后最高价值内核工作）。
+5. **G10/G15**：KUPL 逐层混合。
+6. **测试 G8/G25–G29** 随功能同步；**G23/G24** 长期项。
+7. **G30/G31** 工具接线；**G32/G33** 用户批准后提交/发布；**G34** 等集群。
+
+### 恢复后的集群执行顺序（B1 解除）
+
+1. `squeue -u $USER` 确认空 → 等 75233879（L48 QCU 8r）出结果；
+2. L48 残差 OOM 时用 `--residual-only --init-guess` 复算；
+3. 75234012（QUDA L48 4r）；OOM 用 `l48_quda_8r.sbatch`；
+4. torch/KUPL 排队验证 + L32 `--tune-solver` 实跑并复跑命中；
+5. 结果汇总进本任务书并同步技能。
+
+---
+
+## 6. 环境与纪律（不变，违反即任务失败）
+
+- **环境前置**：涉及原生后端/DCU/QUDA/MPI/外部数据前必须先读
+  `skills/pyqcu-env-*/SKILL.md`；登录节点纯 CPU 用 `env -i` 干净环境
+  （`PATH=$HOME/miniforge3/bin:...`、`PYTHONPATH=$PWD`），否则 mpi4py
+  缓冲 Allreduce 会 `MPI_ERR_OTHER`。
+- **资源**：同时作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
+  `--time ≤02:00:00`（L48 例外 ≤16 tasks/4 节点）；提交前 `squeue`，
+  结束后 `scancel` 残留并确认空；报告作业数/核数/Elapsed。
+- **登录节点**：OMP≤4、单命令 ≤120 s；编译 `-j8`；不得终止计算节点编译；
+  不得在作业消费 `libqcu.so` 时重建/安装（NFS SIGBUS）。
+- **安全**：PyPI token 只从 `PYPI_ZHANGXIN8069_API_KEY` 读，不写仓库/
+  日志/回显；禁止 `git add -A`/`git add .`；禁止 force push；不得 `cd`
+  到主仓根（用 `git -C`）；提交前跑大文件闸门与 `form-audit.sh`。
+- **测试口径**：跨端正确性对照优先 `python -m pyqcu.test`；不得把 SKIP
+  当 PASS；性能数字必须记录源类型/坐标/gauge 身份与硬件环境；
+  迭代数与独立真残差逐项核对。
+
+---
+
+## 7. 证据索引
+
+| 内容 | 位置 |
+|---|---|
+| 2026-12-07 全过程（§1–§22，含 G1–G38 原始登记） | `logs/v20261207.txt` |
+| L32 生产矩阵与两段式 | `v20261207.txt` §15 |
+| Autotune 设计与初版 | §16；`pyqcu/tools/tune.py`；`pyqcu/testing/python/test_tune.py` |
+| 迁移（KUPL/Torch）与混合精度状态 | §17–§18 |
+| 阻塞点 B1–B14 | §19 |
+| 全树复查与一致性矩阵 | §20–§21 |
+| 缺口总表（本文件整理版） | §3（G1–G39，G39 为整理补登） |
+| MRHS 合成矩阵测试 | `pyqcu/testing/python/conftest.mrhs_matrix.py` |
+| MRHS 奇偶测试 | `pyqcu/testing/python/conftest.mrhs_parity.py` |
+| 两段式驱动（Torch/KUPL/CUDA worker） | `pyqcu/testing/simple/torch_two_stage.py`、`kupl_two_stage.py`、`mpi/worker.py --two-stage` |
+| 正式快速端口 | `python -m pyqcu.test --quick`（30 个 tier 0） |
+| 环境技能 | `skills/pyqcu-env-ac9r|bscc|nsls/SKILL.md` |
+
+---
+
+## 8. 本轮进展（2026-12-08 01:20–01:45）
+
+### 8.1 硬性约定：三端进度统一与交叉验证（用户 01:29 指示）
+
+- 已写入 `skills/pyqcu-three-backend-parity/SKILL.md` + `AGENTS.md`，并在
+  `skills/AGENTS.md` 技能表登记（45/45）。
+- 五条规则：阶段进度统一；互相同输入交叉验证；优势实现共享；劣势实现互查；
+  环境缺失也要推进该端代码但必须在源文件 docstring/阶段报告/任务书三处标记
+  **“未交叉验证”**，禁止把未验证写成等价/已通过。
+- 四态词表：`已交叉验证` / `未交叉验证` / `未实现` / `环境缺失`；能力矩阵列固定
+  `CUDA/DCU | KUPL | Torch`。
+- 该约定同样适用于本任务书与后续所有阶段报告。
+
+### 8.2 MRHS：从“半成品”到可测加速（G2/G6 部分完成）
+
+**关键否证**：CPU 上批量 dslash 收缩不是加速，而是 B 倍浮点。
+
+- 真实算子（stout+Clover、t 反周期、c128、8³×16、B=4）：
+  `operator.matvec_batch` 1.18 s vs 4 次 `operator.matvec` 0.120 s →
+  **0.10×（慢 10×）**；`max_abs` 差 1.8e-15（正确但无用）。
+- 分解微基准：单源 einsum 0.031 s，批量 einsum 0.122 s，bmm 0.125 s，
+  `roll` 仅 0.004 s → 批量正好是 4 倍浮点，没有发射/带宽红利。
+- 结论：`variant="block"` 与批量 matvec 不能作为 CPU 加速卖点；生产加速必须
+  来自 **共享 MG setup** 或减少迭代。
+
+**已实现**：
+
+- `pyqcu/solver/_mrhs.py::solve_mrhs_shared`：`setup()` 只调一次，
+  `solve(context, b_i)` 逐 RHS，`apply` 独立重算真残差；`MRHSSolveResult.method
+  ="shared_setup"`，diagnostics 记 `setup_seconds`/`solve_seconds`/`total_seconds`。
+- `pyqcu/testing/simple/torch_mrhs.py`：真实算子、共享 vs 每源重建，报告墙钟/
+  迭代/独立残差/解差。
+- `pyqcu/testing/python/test_mrhs_shared.py`：3 个契约测试 PASS（setup 只调一次、
+  独立残差、阈值语义、fail-closed；用 SPD `I−L` 避免 `I+L` 在 6³ 的 BiCGStab
+  破缺）。
+- 正式端口新增 tier 0 用例 `torch/solver/mrhs-shared`（runner + policy 门 +
+  selfcheck 合成观测）；`--list` 现为 **29** 个用例。
+
+**实测（真实 Dirac，4⁴×8 c128、mass 0.05、levels=2、min_size=2、B=4）**：
+
+| 策略 | setup | 逐 RHS 求解 | 总墙钟 |
+|---|---|---|---|
+| 共享层级 | 2.2 s | 0.56–0.73 s | **4.76 s** |
+| 每源重建 | 每源 ~1.6–1.7 s | 每源 ~0.5–0.6 s | 9.70 s |
+| 加速 | — | — | **2.04×** |
+
+共享解与独立解**逐位相同（0.0）**；独立真残差 1.4e-7–9.6e-7，全部过门。
+`torch_mrhs.py` 驱动（含 facade 开销）测得 **1.84×**，同样 PASS。
+
+**三端状态（按新约定标记）**：
+
+| 端 | 批量 | 共享 setup | 标记 |
+|---|---|---|---|
+| Torch | 单 rank 真批量（多 rank 回退） | 已实现并实测 | **已交叉验证**（合成 + 真实 Dirac） |
+| KUPL | fail-closed | 已实现并实测 **1.86×**（8³×16 B=4，36.6 s vs 68.0 s；独立残差 ≤9.9e-7；驱动 `kupl_mrhs.py`） | **已交叉验证**（同 gauge/同源、atol 1e-9：KUPL vs Torch 解差 3.5–4.5e-8，两侧残差 ~1e-9；`mrhs_cross_check.py`） |
+| CUDA/DCU | fail-closed | 生命周期同构；设备缺失 | **未交叉验证** |
+
+### 8.3 KUPL 共享 setup 实测（01:40–01:50）
+
+- 驱动 `pyqcu/testing/simple/kupl_mrhs.py`（真实随机 gauge、stout+Clover、
+  t 反周期、c128、8³×16、levels=2、dof 12/24、B=4）。
+- setup 15.1 s；共享求解 8.6–9.6 s/源，总 36.6 s；每源重建总 68.0 s →
+  **1.86×**；独立 `relative_full_residual` ≤9.9e-7，全部 PASS。
+- 两个原生坑：`KUPL_BOUNDARY_PHASE` 必须在首次 QCU 调用前设置；资产数组
+  必须存活（否则 `applyCloverMultigridQcu` 内 SIGSEGV）。
+- 共享 vs 独立解差 ~5e-5（层级 RNG 状态推进导致预条件器略异；残差均过门）。
+- 状态：`未交叉验证`（未与 Torch 同 gauge/源对照）。
+
+### 8.4 Torch 真混合精度：c128 外层 + c64 MG 预条件（01:55–02:06）
+
+**实现**：`pyqcu/torch/solver/_mixed_mg.py` 提供两个预条件器：
+`MixedPrecisionVCycle`（固定成本 V-cycle：MR 预平滑 → restrict → 内联粗层
+MR → prolong → 后平滑；递推残差，每步 1 次 matvec）与
+`LegacyCyclePreconditioner`（自适应 cycle，限 `inner_tol`/`inner_iter`；
+实测加速配置，不可重入）。驱动 `pyqcu/testing/simple/torch_mixed_vcycle.py`；
+契约测试 `pyqcu/testing/python/test_mixed_mg.py`（4 项，含 dtype/形状/
+真残差下降/错误路径）。
+
+**修复的库缺陷**：`operator.matvec` 用前两维 `(4,3)` 判定 canonical 布局，
+粗算符 `[E=4, X=3, ...]`（如 6³×12 → 3³×6）被误判，einsum 维度错误；
+已加 `ndim==6` 约束。
+
+**实测（8³×16 c128、mass 0.05、levels=2、min_size=4、3 次配对中位数）**：
+
+| 策略 | 外层/求解迭代 | 墙钟 | 真残差 |
+|---|---|---|---|
+| 冷启动 c128 BiCGStab | 84 | 7.88 s | 8.9e-7 |
+| c128 FGMRES + c64 固定 V-cycle | 84 | 17.8 s | 9.3e-7 |
+| c128 FGMRES + c64 自适应 cycle（inner tol 0.6/4 次） | **26** | **6.74 s（1.17×）** | 9.25e-7 |
+| 同上，c06r2n07 计算节点（3 次配对） | **26** | 冷 18.01 s → 混合 **11.61 s（1.55×）** | PASS |
+
+**粗空间/层数调优（04:40–04:50，均为负结果）**：
+- `dof 12/8`（两层）：外层 27、墙钟 8.81 s、建层 23.5 s；
+- 三层 `dof 12/4/4`（min_size=2）：外层 27、墙钟 9.40 s、建层 10.9 s；
+- 对比两层 `dof 12/4`：外层 26–27、墙钟 6.17–6.74 s。
+- 三者外层迭代完全相同（残差 8.12e-7），说明在 8³×16 上外层收敛由
+  Torch Legacy 层级质量/算子谱决定，加深/加宽粗空间不能改善；
+  **1.17×（登录）/1.55×（c06r2n07）是该体积下的实际上限**。生产 L32
+  才能检验更大层级收益（受集群限制）。
+
+**结论**：
+- 固定 V-cycle 数值正确但**不加速**：Torch Legacy 层级在 8³×16 上没有迭代
+  收益（84→84），而 V-cycle 约 6 次细层 matvec；该实现保留为架构验证。
+- 自适应 cycle 预条件把外层降到 26 次，登录节点配对中位数 **1.17×**、
+  c06r2n07 计算节点 **1.55×**（冷 18.01 s → 混合 11.61 s），是 Torch 端
+  第一条实测加速的“单次求解真混合精度”。
+- 生产级加速仍取决于更强层级（CUDA L32 的 1340→110）；CUDA 细层 c64（G9）
+  仍是最高价值项，待集群。
+
+### 8.5 同输入交叉验证：KUPL vs Torch 共享 setup MRHS（02:07–02:11）
+
+- 驱动 `pyqcu/testing/simple/mrhs_cross_check.py`：同一 gauge（torch 生成并
+  stout 平滑后交给两端）、同一组 4 个源；两端各自建一次层级并求解。
+- 6³×12 c128、atol 1e-9：Torch 残差 4.5e-10–9.3e-10，KUPL 6.1e-10–1.0e-9；
+  逐源解相对差 **3.48e-8 / 4.14e-8 / 4.51e-8 / 3.60e-8** → PASS。
+- 加强判据（互算对方解的残差）：Torch 算符作用在 KUPL 解上 5.5–6.1e-9，
+  KUPL 算符作用在 Torch 解上 5.6–6.1e-9。这正是已知跨端 Clover 构造差异
+  ~1e-9 的放大（G24），不是求解失败；交叉残差门单独设 `--cross-atol 1e-8`，
+  不能沿用 1e-9 的本端残差门。
+- 稳定性边界：6³×12 + KUPL dof 12/8 的粗层 BiCGStab 偶发 NaN（首跑失败、
+  重跑成功），与粗层体积 81 的退化条件有关；生产小体积交叉验证需加重试或
+  改 8³×16/dof 12/24。
+- 该差异与已知跨端 Clover 构造差异（~1e-9）及求解容差一致，不是后端缺陷。
+- 更松容差（atol 1e-6）下解差 ~1e-5 是“各自只收敛到 1e-6”的容差效应；
+  交叉验证必须用紧容差，否则判据会被容差本身淹没。
+- 结论：共享 setup MRHS 在 KUPL 与 Torch 之间**已交叉验证**；CUDA 端仍
+  未实现/未验证。
+
+### 8.6 KUPL mu_post 后平滑（G15，02:55–03:06）
+
+- C++：`define.h` 新增 `kMgModeMuPostShift/Mask`；`mg_arithmetic.hpp` 接受 bits
+  16..23；`lattice_clover_multigrid.cpp` 新增 `mg_mu_post()`（CUDA 语义
+  `packed=value+1`，0=未设置，环境回退 `PYQCU_MG_MU_POST`），并在
+  `apply_mg_preconditioner` 的粗修正之后按 `r = in - A x` 做 mu_post 步 MR。
+- Python：`pyqcu/kupl/define.py` accepted bits、wrapper 错误文案、驱动
+  `kupl_multigrid.py --mu-post N`（编码 `(N+1)<<16`，范围 1..254）。
+- C++ 测试 `tests/test_mg_arithmetic.cpp` 增加 mu_post 位用例，`kupl_qcu_tests`
+  PASS（c64/c128）。
+- 实测（8³×16 c64、levels=2、dof 12/24、同 gauge，报墙钟为纯求解）：
+
+| mu_post | wall (s) | 真残差 | 状态 |
+|---|---|---|---|
+| 0 | 7.567 | 4.16e-7 | PASS |
+| 1 | 5.109 | 7.79e-7 | PASS |
+| 2 | 5.239 | 3.84e-7 | PASS |
+| 4 | 4.010 | 2.87e-7 | PASS |
+| 8 | **3.06–3.50** | 5.9e-7 | PASS |
+| 16 | 4.578 | 1.35e-7 | PASS |
+| 32 | **3.04** | 1.32e-7 | PASS |
+
+**结论**：mu_post 后平滑使 KUPL Legacy-MG 在此配置上墙钟下降 **~2.4×**
+（7.57 → 3.04–3.13 s），真残差保持 ≤6e-7；推荐 `--mu-post 8`（或 32，
+残差更低）。默认 0 保持旧行为，不改变生产默认。
+
+### 8.6b KUPL 粗层失败降级（2026-12-08 03:10）
+
+`LegacyCloverMultigrid::cycle` 的 coarsest BiCGStab 未收敛时不再
+`throw`（旧路径经 `guarded()` 触发 **MPI_Abort**，把本可继续的外层求解
+整进程杀掉）。新行为：
+
+- 残差非有限 → 零粗修正（`state.x` 清零）；
+- 有限但未达标 → 保留部分修正（外层 FGMRES 的 GCR-GATE 会禁用无益预条件）；
+- 两种情况都打印 `PYQCU::KUPL::CLOVER_MULTIGRID::WARNING`，由调用方的独立
+  真残差决定最终 PASS/FAIL。
+
+复测：6³×12 cross-check 两次 PASS（解差 4.3–4.5e-8）；4⁴×8 + dof 12/2
+（此前曾稳定触发粗层失败的配置）PASS（9.53e-7）；C++ `kupl_qcu_tests`
+PASS；`kupl/solve/bistabcg` 正式门 PASS（1.56e-7/25 次）。
+
+### 8.6c KUPL 两段式 + MG/mu_post stage 1（03:13–03:15）
+
+- **mass 0.05、8³×16、t=−1、levels=2、dof 12/24、`--mu-post 8`**：
+  stage1（c64 MG）求解 **8.18 s**、真残差 2.71e-7；stage2（c128 单层
+  热启动）**0.355 s / 24 次**、真残差 **5.61e-12**（atol 5e-10），PASS。
+  builder 12.9 s 属共享 setup，可缓存摊销。
+- **mass −0.277、8³×16（identity gauge）**：stage1 FGMRES 停滞——
+  GCR-GATE 在 12 次预条件应用后关闭，随后 1000+ 次残差仅 14.2→13.8，
+  115 s 内未收敛。这是近临界小体积的已知困难（与 Torch B9 同源），
+  **不是 mu_post 的缺陷**；该工况应保持 levels=1 BiCGStab stage（此前
+  kupl-2s：c64 3000 次/35 s → c128 热 38 次/0.64 s）。
+- 结论：MG+mu_post 作为两段式 stage1 适用于良态质量（如 0.05）；近临界
+  质量仍用 BiCGStab stage 或更大体积。
+
+### 8.6c2 Torch parity 三层（03:25–03:28）
+
+`init()` 的 parity 分支改为逐层构造：第 1 层在 `[12,Lx,Ly,Lz,Lt/2]` 上用
+`matvec_parity` 建 null 向量，第 i≥2 层用上一层惰性算符的 `matvec` 建
+null 向量；`_LazyGalerkinOperator`（原 `_SchurGalerkinOperator`）接受任意
+`fine_matvec`，逐层组合 `R A P`。
+
+实测 8³×16 c128、levels=3、min_size=2、dof 12/4/4、随机源：
+
+| 层级 | setup | solve | 真残差 |
+|---|---|---|---|
+| full-field | 22.1 s | 10.92 s | 8.79e-7 |
+| parity（Schur） | 14.6 s | **3.71 s** | 7.34e-7 |
+
+解相对差 1.22e-5（两者均停在同一 1e-6 容差）。驱动
+`pyqcu/testing/simple/torch_parity_mg.py`；cached assets 仍明确拒绝。
+
+### 8.6c3 Torch 多 rank 批量 hopping（G3，03:52–03:54）
+
+`hopping.matvec_batch` 原先在任一轴分域时 `stack([self.matvec(item) ...])`。
+新实现：
+
+- `_batch_halo(src, ward, plus)`：取 `[B,E,face]` 头/尾面，一次
+  `Sendrecv` 完成整个 block 的 halo；tag 加 1000 偏移，避免与单源路径
+  （按目标 rank 打 tag）混淆；
+- `_batch_hop`：`roll` + 用收到的面替换边界 + 批量 einsum
+  `Eexyzt,bexyzt->bExyzt`；
+- 单 rank 路径保持原批量 einsum；`parity_only` 分支仍逐项（G4）。
+
+验证：
+- 单 rank（4⁴×8 c128，真实 stout+Clover 算子、B=4）：批量 vs 顺序
+  **1.34e-15**；
+- 2 rank（x 分域 8×4×4×8，作业 75247221）：批量 vs 单源 **1.35e-15**，
+  `BATCH_HOPPING_2RANK PASS`。
+
+### 8.6c4 Torch 批量奇偶（Schur）MRHS（G4，03:55–04:05）
+
+- `operator` 新增批量奇偶核：`_parity_batch_halo`（每个方向一次 Sendrecv 移动
+  `[B,12,face]`，tag 偏移 2000）、`_parity_batch_hop`（roll + halo + 时间 hop
+  的 parity mask + 批量 einsum）、`matvec_eo/oe/oo/ee/ee_inv_batch`、
+  `matvec_parity_batch`、`give_b_parity_batch`、`give_x_e_batch`。
+- **关键修正**：时间 hop 的 mask 方向相关——`give_wilson_plus` 在 parity=1 保留
+  even，而 `give_wilson_minus` 在 parity=1 保留 odd；按同一规则处理会在 minus
+  t-hop 留下 0.69 误差。
+- `_mrhs._parity_helpers` 的 `schur_batch`/`rhs_batch`/`recover_even` 全部走
+  批量路径（`oooxyzt2poooxyzt`/`poooxyzt2oooxyzt` 本身支持 batch 前缀），
+  operator 无批量入口时回退逐项（合成测试算符）。
+- 验证（4⁴×8 c128、真实 stout+Clover）：批量 vs 逐项 eo 3.6e-16、oe 4.4e-16、
+  parity 9.2e-16；`solve_mrhs(parity_preconditioned=True)` PASS：真残差
+  3.93e-9–7.52e-9，与逐 RHS 冷 BiCGStab 解差 1.98e-7。
+- 多 rank 批量 halo 已实现，2-rank 运行待补；4 rank/c128 随集群套件。
+
+### 8.6e2 Torch Laplacian eigen 谱选择器（G21，04:05–04:10）
+
+- `SM/LM` 及 `smallest_magnitude/largest_magnitude/quda_spectrum_{sm,lm}_eig`
+  别名加入 `_LOWEST_ALIASES`/`_HIGHEST_ALIASES`。规范 Laplacian 是 PSD，
+  所以 SM=λ_min=lowest、LM=λ_max=highest；非 PSD 算符不适用，文档写明。
+- `LI/SI`（QUDA 按虚部选择）在实谱上退化：显式 `ValueError`，不悄悄映射。
+- `use_pc/use_poly_acc/a_min/a_max` 文档固化：Chebyshev 需要谱切割点语义，
+  公开 API 只有上下界；`max_restarts` 由 `max_iter` 承担；`qr_tol` 不适用。
+- 验证（6³、reference、n_conv=2）：SM 与 lowest、LM 与 highest 的 λ
+  在 1e-8 内一致；LI/SI 均抛明确 ValueError。
+
+### 8.6e3 跨端混合精度同输入对照（G14，04:10–04:15）
+
+- 驱动 `pyqcu/testing/simple/mixed_cross_check.py`：同一 gauge（torch 生成并
+  stout 平滑）、同一随机源；两端各自跑“c64 预解 → c128 热启动”。
+- 6³×12、mass 0.05、csw 1.160920226、t=−1、stage_atol 1e-5、atol 1e-8：
+  - Torch `solve_two_stage`：stage 63 次、correction 38 次，相对残差
+    **8.42e-9**；
+  - KUPL `kupl_two_stage`：stage2 31 次，独立真残差 **3.61e-10**；
+  - 解相对差 **1.07e-7**，PASS。
+- 说明：差异由已知跨端 Clover 构造（~1e-9）与两端求解容差共同决定，量级
+  与 §21.4/§21.5 一致。
+
+### 8.6e4 真实 Dirac 谱上的 block vs diagonal（G5，04:15–04:20）
+
+- 4⁴×4、c128、mass 0.05、csw 1.160920226、t=−1、B=4、rtol 1e-5、
+  max_iter 200，真实 stout+Clover 算符：
+
+| variant | 迭代 | 墙钟 | 相对残差 | 结论 |
+|---|---|---|---|---|
+| diagonal | 28 | 2.65 s | 5.7–8.7e-6 | 收敛 |
+| block | 200（跑满） | 17.54 s | **3.8e1–1.7e2** | 发散 |
+
+- 结论：块 BiCGStab 在真实 Dirac 谱上不可用，生产默认 `diagonal` 有实测
+  依据；MRHS 的加速来自批量发射、O(1) Allreduce 和共享 setup（2.0–2.7×），
+  不是块迭代减少。与 `_block_krylov.py` 的 cond=1e4 结论一致。
+
+### 8.6f KUPL autotune 接入（G30，04:20–04:30）
+
+- 驱动 `pyqcu/testing/simple/kupl_tune.py`：`kupl_mrhs.build_context` 建一次
+  层级；候选 `mu_post ∈ {0,4,8,32}`；`tune.search` 计时只包
+  `solver.solve`（独立残差在搜索后算，避免 0.7 s 的 NumPy 重构污染计时）；
+  候选首项是生产默认 0，平局保留默认。
+- 实测 8³×16 c64、levels=2、dof 12/24：基线 `mu_post=0` 6.18 s；胜者
+  `mu_post=32` **1.64 s（3.76×）**；独立残差 0→9.83e-7、4→4.89e-7、
+  8→5.89e-7、32→5.59e-7，全部 ≤atol 1e-6，PASS。
+- 复跑同一身份：`cached=true`，`search_seconds=9.76e-5`（不测量），胜者残差
+  5.59e-7，PASS。
+- 缓存：`data/tmp/kupl-tune-v2.json`（schema `pyqcu.tune.v1`）。
+
+### 8.6g Torch autotune（G30，04:30–04:35）
+
+- 驱动 `pyqcu/testing/simple/torch_tune.py`：同一 c64 Legacy 层级上对
+  `(inner_tol, inner_iter)` 候选做 `tune.search`；计时只包 c128 FGMRES
+  外层（层级构建 13 s 单独记 `hierarchy_seconds`）；残差搜索后独立重算。
+- 8³×16 c128、levels=2、min_size=4、dof 12/4：候选
+  (0.6,4)/(0.5,5)/(0.4,6)/(0.3,10)；胜者 **(0.4,6)** 6.17 s vs 基线
+  (0.6,4) 6.79 s（**1.10×**）；独立残差 3.79e-7–6.68e-7，全部 PASS。
+- 复跑：`cached=true`、`search_seconds=1.45e-4`（不测量），胜者残差
+  3.79e-7，PASS。缓存 `data/tmp/torch-tune.json`。
+- 说明：Torch 的调优维度收益小于 KUPL 的 mu_post（1.10× vs 3.76×），因为
+  c64 层级质量限制了预条件的迭代收益；这与 §8.4 的结论一致。
+
+### 8.6d CUDA 多 rank stout 专项（G16，用户 2026-12-08 03:17 点名）
+
+> **推进条件（用户 03:19）**：待计算节点**完全恢复**（可稳定拿到 ≥4 DCU /
+> 2 节点）后再实现；当前只登记，不改代码。曾试做的 Python gather 复制方案
+> 已撤回，`pyqcu/cuda/stout.py` 与工作树一致。
+
+**现状**：`pyqcu/cuda/stout.py` 与 `cpp/cuda/qcu/include/lattice_stout.h` 均
+明写多 rank 未实现；C++ 入口在进程网格非 `1×1×1×1` 时抛 `RuntimeError`。
+生产 L32/L48 由 worker 调用 **torch 分布式 stout**
+（`pyqcu.torch.smear.stout_smear(..., support_parallel=True)`，读
+`PYQCU_PROCESS_GRID`）预平滑后再交给 CUDA 求解，因此当前生产不被阻塞；
+但“CUDA 端独立完成 refer/sush stout”这一三端功能项仍缺。
+
+**实现方案**：
+1. 在 CUDA stout 入口增加 gauge ghost 层（每个方向一层，含角点；
+   t 方向的奇偶压缩要按现有 `[2,3,3,4,X,Y,Z,T/2]` 打包规则处理）。
+2. 每个 stout step 前做一次 MPI halo 交换（`lattice_mpi.h` 的
+   Isend/Irecv/Sendrecv 封装；复用 dslash/multigrid 的邻居与 tag 规则）。
+3. kernel 内部站点用本地 link，边界站点用 ghost link；staple 的
+   forward/backward 约定与 `quda_staple`/`dir_ignore` 保持一致。
+4. 单 rank 路径保持逐位不变；C++ 网格检查从“必须 1×1×1×1”改为
+   “支持分域”。
+5. 验收：2 rank 与 4 rank（c06r2n07，1/4 DCU）对照 torch 分布式 stout，
+   要求逐位或 ≤1e-15；单 rank 对串行逐位；正式端口新增
+   `cuda/smear/stout` 多 rank 用例。**在完成前标记“未交叉验证”**。
+
+**优先级**：用户点名不得遗留；排在 G22 之前，与 CUDA 多 RHS 驱动并列。
+预计为原生 CUDA+MPI 改动（面/角 halo + kernel 边界分支），需设备窗口；
+c06r2n07 当前有 3 张不可见 DCU 分配，需等 4 卡或先用 1 卡做单 rank 回归。
+
+### 8.6e KUPL Laplacian 边界相位（G22，03:20–03:23）
+
+- `lattice_laplacian.cpp::compute_laplacian_local`：在 forward 的本地 wrap
+  站点（`coordinate[dim] == local-1`）乘 `geometry_.phase_sign(dim)`，
+  backward 的本地 wrap（`coordinate[dim] == 0`）同样。
+- `subtract_laplacian_boundary`（多 rank deferred hop）：只有
+  `coord[dim] == grid[dim]-1`（sign=+1）或 `coord[dim] == 0`（sign=-1）的
+  rank 是**全局边界**，才对贡献乘相位；其余 rank 的 deferred hop 是普通
+  跨 rank 邻居，因子为 1。
+- 相位来源与 dslash 相同：`set_ptrs[100]` 优先、`KUPL_BOUNDARY_PHASE` 回退。
+- 验证：`pyqcu/testing/python/test_kupl_laplacian_phase.py` 对 5 组相位
+  （周期、x/y/z 反周期、全反周期）与 torch `laplacian_reference_matvec`
+  比较，max relative error **0.0**（逐位）。单 rank 已闭环；多 rank 相位
+  对照待调度器。
+
+### 8.7 回归与文档（02:15–02:25）
+
+- `operator.matvec` 的 canonical 判定加 `ndim==6` 后，正式端口回归：
+  `torch/dslash/wilson` PASS、`torch/dslash/clover` PASS、
+  `torch/dslash/parity` PASS（relative_error 0.00e+00）、
+  `torch/solve/bistabcg` PASS（4.35e-7 / 81 次）、
+  `torch/solve/cg` PASS（2.61e-7 / 14 次）。
+- `python -m pyqcu.test --check`：20/20 检查 PASS，29 用例
+  （19 torch / 3 cuda / 5 kupl / 2 quda）。
+- 新增文档：`docs/mixed_precision.md`、`docs/mrhs_shared_setup.md`
+  （原 1509 行 `docs/mrhs.md` 已从 HEAD 恢复，未被替换）；docs 计数 71，
+  技能表 45/45，tier0 28→29 全部同步；docs/skills 审计除既有 SKILL 体量
+  警告外无新增 finding。
+- 新增契约测试：`pyqcu/testing/python/test_mixed_mg.py`（4 项 PASS，含
+  `LegacyCyclePreconditioner`）；`mrhs_cross_check.py` 增加交叉残差门
+  （`--cross-atol 1e-8`，实测 5.5–6.1e-9）。
+- 驱动文档登记：`pyqcu/testing/simple/AGENTS.md` 与 `README.md` 加入
+  `torch_mrhs.py`、`kupl_mrhs.py`、`mrhs_cross_check.py`、
+  `torch_mixed_vcycle.py`。
+
+### 8.7 计算节点实测（c06r2n07，作业 75244487，02:22–02:27）
+
+- **Torch MRHS 共享 setup**：4⁴×8、B=4、levels=2 → **2.02×**（PASS）。
+- **KUPL MRHS 共享 setup**：8³×16、B=4、dof 12/24、NUMA 绑定 → **2.66×**
+  （比登录节点的 1.86× 更高；计算节点独占 4 CPU + NUMA 绑定）。
+- 契约测试（mrhs_shared/two_stage/tune/lime_slab/kupl_two_stage_args）全部
+  rc=0；`torch/solver/block-krylov` PASS。
+- **发现并修复一个环境相关的正式门缺陷**：`torch/solver/mrhs-shared` 在
+  计算节点（venv torch 2.1.0）FAIL，观测为第 16 步收敛、facade 独立真残差
+  **1.0702e-6**，刚好越过 1e-6 门（登录节点同输入为 6.1e-7）。
+  根因不是求解器缺陷，而是**求解器容差与独立残差门之间没有余量**：
+  BiCGStab 按递推估计在 1e-6 停下，真残差可略高于门。
+  修法（`pyqcu/test/torch_qcu.py::run_solve_mrhs_shared`）：求解器容差取门的
+  **0.1×**（`solver_tol = tol * 0.1`），而 `control.rtol` 保持门值 1e-6，
+  使 facade 的 `converged` 与门同义。登录节点复测 PASS（7.63 s）。
+  计算节点复核作业 75245509 **PASS**（5.43 s，残差 6.17e-7，17–18 步，
+  converged=True），修复在失败环境上确认。
+- 教训：**独立真残差门必须比求解器自报容差更宽**（至少 10× 余量），否则
+  门会随硬件/torch 版本的浮点细节随机翻红；这不是放宽判据，而是让门测量
+  它声称测量的东西。
+
+### 8.7b 聚焦窗口（2026-12-08 03:55–04:40，只做 KUPL/Torch 任务书）
+
+**已闭环（有代码+实测+文档）**：
+
+| 条目 | 结果 |
+|---|---|
+| G4 Torch 批量奇偶 MRHS | 批量 Schur 核（eo/oe/oo/ee_inv/parity），单 rank 1e-15；端到端真残差 3.9–7.5e-9 |
+| G3 Torch 多 rank 批量 hopping | 每方向一次 Sendrecv；2-rank 批量 vs 单源 **1.35e-15** |
+| G5 块 Krylov | 真实 Dirac：diagonal 28 轮/2.65 s 收敛；block 200 轮发散（38–170）→ 生产默认 diagonal 有据 |
+| G11 Torch parity 多层 | 两层契约 + 三层 8³×16：parity 3.71 s/7.34e-7 vs full 10.92 s/8.79e-7 |
+| G12 Torch 细层 c64 | 按“独立 c64 层级”设计解决 |
+| G14 跨端混合 | Torch vs KUPL 同输入：解差 **1.07e-7**，残差 8.42e-9/3.61e-10 |
+| G21 Laplacian eigen | SM/LM 别名与 lowest/highest 逐位一致；LI/SI 显式拒绝；use_pc 文档固化 |
+| G22 KUPL Laplacian 相位 | 5 组相位 vs torch 参考 **0.0** |
+| G30 autotune | KUPL `kupl_tune.py`（mu_post 3.76×，缓存命中）；Torch `torch_tune.py`（1.10×，缓存命中） |
+| G15 KUPL mu_post | ~2.4×（0→7.57 s，8/32→3.04–3.13 s） |
+| 粗层失败降级 | 不再 MPI_Abort；6³×12/4⁴×8 PASS |
+
+**G10 前置探针（负结果，04:40）**：尝试为 c64 粗层创建一个独立的 c64
+`LatticeSet`（粗几何 4⁴×8）并直接调 `applyMultigridCoarseDslashWideQcu`
+对照 c128 粗算子：
+- `dof 12/8`：c64 粗算子输出 **NaN**；
+- `dof 12/24`：独立 c64 set 路径 **SIGSEGV**。
+而已经验证可用的 c64 levels=2 求解（mu_post 扫描）用的是 **c64 细层 set**
+（同一 `LegacyCloverMultigrid<float>` 拥有全部层级），说明 c64 模板本身
+没有坏，坏的是“把粗层 set 当外部可插拔对象”的用法。结论：G10 必须由
+`LegacyCloverMultigrid` 自己持有 c64 层向量、c64 stencil 与 c64 set 的
+生命周期，并实现 float 版 `bicgstab_chunk`；不能靠 Python 侧另建 set 的
+捷径。该探针脚本仅留在 `$CLAUDE_JOB_DIR/tmp`，未进入仓库。补充：独立调
+`applyMultigridCoarseDslashWideQcu` 只设了 `kMgLevel1*`，而生产路径还依赖
+`configure_mg` 写入的 `MG_NUM_LEVEL`、每层 `max_iter/data_type/restart`、
+`argv[ARGV_MG_LEVEL_BASE+...]` 粗层容差与 `set_ptrs[30+4(l-1)]` 指针；
+独立探针不是等价环境，不能据此判定 c64 粗层内核不可用。下个批次应在
+`LegacyCloverMultigrid` 内部按生产参数路径构造 c64 层。
+后续用 `configure_mg` 补全参数后，c64 与 c128 粗算子在同一粗向量上的相对差
+为 **3.85**——这也不是内核缺陷：两边的 null 向量由各自的逆迭代生成，
+**粗基不同**，Galerkin 粗算子自然不同。跨精度比较粗算子不是有效判据；
+G10 只能以**端到端** c128 真残差/迭代/墙钟对照验收。
+
+**仍开放（均需专用批次）**：
+- **G1 KUPL 原生批量 dslash**：**设计裁决为“CPU 端不实现”**（依据见 G1 行：
+  系数复用最多省 ~8% 流量，Torch CPU 批量实测慢 10×）；生产 MRHS 走共享
+  setup。CUDA/DCU 端如要做批量，必须先在设备上实测 ≥1.5× 再动 ABI。
+- **G10 KUPL 逐层混合**：**单 rank 已闭环（见 §8.9）**；后续只剩多 rank
+  （c64 set 细几何 + 粗 halo）与 L32/L48 生产尺寸、正式端口。
+- **G8/G25**：G8 的共享-setup 正式门已加（`kupl/solver/mrhs-shared`）；
+  原生批量 ABI 门按 G1 裁决不在 CPU 端做。G25：KUPL runner 已具备多 rank
+  全局残差（`_localized_prepare` + 分布式 `_global_solution_residual` +
+  `export_solution`）；用例 `requires` 只是元数据、不触发 SKIP，2/4 rank
+  实测按用户规则标记**未检验**（环境不可用）；CUDA 侧语义待核对。
+- **G23/G24**：**已闭环（根因 float32 kappa，见 §8.10）**。
+- CUDA 侧 G9/G14-CUDA/G16/G30-CUDA：设备/节点恢复后。
+
+**条件性文档大整理（§10）**：环境缺失项（G10 多 rank/L32/L48、G25
+2/4 rank）已按用户规则标**未检验**；G7 worker 多源、G8/G23/G24 已闭环。
+但仍有**功能缺口**而非仅环境缺失：G10 的生产 worker 尚未接线混合层级、
+G1 的 CUDA 原生批量未实现、G18 staggered strict 仅为显式边界——因此
+“KUPL/Torch 条目全部真正解决”的条件**尚未完全满足**，§10 不启动。另：
+仓库与 `~/.claude/settings.json` 中没有用户所说的专用 hook（`hooks` 为空），
+即使后续条件满足也不会自动触发；需用户创建/启用 hook 或明确指示。
+
+### 8.8 待办（下一步，按当前状态重排）
+
+已完成（本轮）：
+- [x] 同输入交叉验证（`mrhs_cross_check.py`，KUPL vs Torch，PASS）。
+- [x] G13 Torch 真混合精度（固定 V-cycle + 自适应 cycle；实测 1.17×）。
+- [x] 小尺寸测试作业 75244487 结果回收（Torch 2.02× / KUPL 2.66×）；
+      `torch/solver/mrhs-shared` 的环境相关门缺陷已修并在 c06r2n07 复核 PASS。
+- [x] 重投 kupl-2s（75245538，完成）：8³×16、mass −0.277、t=−1、
+  levels=1；c128 冷 73 次/1.02 s（真残差 2.89e-11）→ 热启动 38 次/
+  0.64 s（2.76e-11），迭代 **1.92×**、墙钟 **1.6×**；c64 冷 3000 次/
+  35.1 s、真残差 3.19e-5（c64 地板，PASS 按 dtype 放宽）。
+- [x] G11 **已修复（可多层）**：Schur null 向量 + 惰性 `R S P` 粗算符 + 热启动/早退重建；两层 `test_parity_mg.py` PASS，三层 `torch_parity_mg.py` PASS（8³×16 levels=3：parity 3.71 s/7.34e-7 vs full 10.92 s/8.79e-7，解差 1.22e-5）；`torch/mg/legacy` 正式门无回归（110 次/2.07e-7）。cached assets 仍未实现。
+
+进行中/待办：
+1. 作业 75245538（kupl-2s）结果回收；作业 75245539（mrhs-cpu-test2：
+   全 `--quick` + 交叉验证重试 + 真混合 3 次配对）结果回收。
+2. G11 修复：parity 模式用 Schur null 向量 + parity Galerkin 粗算符
+   （不是 `levels_back()` 问题）；修复后 parity 多层与 full-field 解对照。
+3. **CUDA/DCU 多 rank stout（G16，用户点名，不得遗留；待计算节点完全恢复
+   再推进）**：gauge ghost + 每步 MPI halo（面/角、t 奇偶压缩），2/4 rank
+   对照 torch 分布式 stout；完成前标记未交叉验证。与 CUDA 多 RHS 驱动
+   （G1/G7）并列优先。
+4. G9 CUDA 细层 c64 smoother（最高价值内核项，待集群/DCU）。
+5. G10 KUPL 逐层混合：**单 rank 已闭环（§8.9）**；还剩多 rank 与生产尺寸。
+6. 恢复后的集群作业：L48 8r、QUDA L48、torch/KUPL 验证、L32 调优。
+7. 提交/发布：工作树仍未提交（G32），发布需用户显式批准（G33）。
+
+
+### 8.9 KUPL 逐层混合精度（G10，05:05–05:35，单 rank 闭环）
+
+**最终落地方案**：
+
+- `LegacyCloverMultigrid<Real>` 构造期只接受**唯一**混合形状：2 层、
+  c128 细层、c64 粗层；`mixed_coarse_` 持有 c64 粗向量
+  （`x64_/r64_/rhat64_/p64_/v64_/s64_/t64_`）并实现 float BiCGStab。
+- **关键修正（此前 SIGSEGV 的根因）**：KUPL 的 `set_ptrs[index]` 存的是
+  `"KUPL"` 哨兵（`api::kSlotToken = 0x4b55504c`），**不是**裸
+  `LatticeSet*`。槽 48/49 改为传 c64 的 `set_ptrs`/`params` **表地址**，
+  C++ 用 `kupl::qcu::api::lattice_set(...)` → `find_lattice_set(
+  slot_key(...))` 从注册表解析 `LatticeSet<float>*`；槽 50/51/52 传 c64
+  hop-NN/hop-diagonal/sitting。此前按裸指针 reinterpret_cast，崩溃时
+  debug 打印的 `0x4b55504c` 正是 ASCII "KUPL"。
+- 最粗层 `cycle()` 分支到 `bicgstab_coarse64`，修正回升 c128；非有限→
+  零修正，有限未达靶→保留部分修正；两者都不 MPI_Abort。verbose 下打印
+  `mixed c64 coarse converged=0 iterations=N`，并新增粗层迭代数诊断。实测
+  c64 粗层每应用 **4–6 次** BiCGStab（5×4 次、23×5 次、2×6 次），与 c128
+  粗层的 148/30≈5 次同量级——混合路径变慢不是粗层迭代多，而是
+  c128↔c64 转换与独立粗算符的净开销。
+- `pyqcu/kupl/define.py` 与 `cpp/kupl/qcu/include/kupl/define.h` 槽位同步：
+  `_SET_PTRS_COARSE64_SET_PTRS_=48`、`_PARAMS_=49`、`_HNN_=50`、
+  `_HDG_=51`、`_SIT_=52`。
+- 驱动 `pyqcu/testing/simple/kupl_mixed_mg.py`：同构 c128 基线 + 混合
+  + 两次独立真残差 + 解差 + 结构证据（level1 dtype 与五个槽地址）+ JSON。
+
+**实测**（登录节点，OMP_NUM_THREADS=4，8³×16，dof 12/24，t 反周期，
+atol=1e-6）：
+
+| 运行 | 同构墙钟 | 混合墙钟 | speedup | 同构/混合外层 |
+|---|---|---|---|---|
+| 探针 | 9.04 s | 6.97 s | 1.30× | 46 / 30 |
+| 仓库驱动 | 9.96 s | 7.71 s | 1.29× | 46 / 30 |
+| 仓库驱动（重跑） | 6.18 s | 6.75 s | 0.92× | 30 / 30 |
+| 仓库驱动（重跑） | 10.47 s | 8.22 s | 0.79× | 30 / 30 |
+| 仓库驱动（重跑） | 6.73 s | 8.11 s | 0.83× | 30 / 30 |
+
+独立真残差全部 ≤1e-6（9.63–9.88e-7）；解最大绝对差 5.8e-7–3.25e-5。
+verbose 记录 30× `mixed c64 coarse converged=1`，证明 float 粗层确实执行
+（不是静默同构）。**性能结论必须如实写：8³×16 上 0.79–1.30×，无可复现
+加速；迭代数对齐（30/30）后混合一致更慢（0.79–0.92×），1.3× 仅来自
+同构跑出 46 次的两个离群样本。** 外层迭代数本身在 30–46 之间波动
+（OpenMP 归约顺序不确定），共享登录节点的墙钟负载波动也大，单样本对比
+不构成性能证据。C++ 构建 +
+`kupl_qcu_tests` c64/c128 PASS。
+
+**解释与边界（不得夸大）**：初期的 1.29–1.30× 未复现——后三次同参数
+运行给出 0.92×、0.79×、0.83×，且这三次同构与混合的外层都是 30 次。
+这说明 8³×16 上粗层只占很小一部分工作，墙钟主要由细层与运行时负载
+决定；c64 粗层的外层迭代稳定在 30，但 float 粗 BiCGStab 的迭代成本
+没有单独记账，可能抵消外层收益。**在专用节点做
+重复测量（warmup + median/min/max）并补齐粗层迭代诊断前，不得宣称
+混合层级加速。** 另外，外层迭代在 30–46 间波动说明 OpenMP 归约顺序
+非确定，迭代数也不是这台机器上的稳定判据。**多 rank 未实测**：c64 set 建在细几何上，但粗 halo 路径
+（`ensure_coarse_halo(E,dims)`、`coarse_peer`、`coarse_direction_distributed`、
+`coarse_face_index`）只读 `geometry_.grid/coord/comm` 与显式粗 `dims`，不读
+细层 local 尺寸，结构上不冲突；仍需 2-rank 实测后才能声称可用。
+
+**登录节点退出码说明**：在 login01 上跑任何 import mpi4py 的进程，
+退出阶段会 SIGSEGV（rc=139），包括单独 `python -c "from mpi4py import
+MPI"`；这是 `pyqcu-env-ac9r` 已记录的 hyhal/MPI 环境污染（`get hyhal
+driver version error!`），与 KUPL 内核无关。KUPL 快速门 5/5 PASS
+（`kupl/abi/symbols`、`kupl/dslash/wilson`、`kupl/solve/bistabcg`、
+`kupl/dslash/clover`、`kupl/solve/cg`，12.61 s），判定以 runner 打印的
+PASS 行为准，不得据 rc=139 判失败。
+
+### 8.10 G23/G24：跨端 Clover 与残差参考链根因（06:00–06:40）
+
+**现象**：native `applyCloversQcu` 与 torch `make_clover` 的 c128 Clover 项
+相对差 ~1e-9；求解器级交叉残差 ~6e-9，两侧各自自洽 2e-11/5e-10。此前
+假设是“矩阵展开/求和顺序”差异，但两条链路都是 double，顺序差不可能到
+1e-9。
+
+**三方差分实验**（4⁴、c128、σ=0.12，脚本仅留在 `$CLAUDE_JOB_DIR/tmp`）：
+
+| 对比 | T 部分相对差（parity 0 / 1） |
+|---|---|
+| native vs 独立 NumPy 参考 | **2.42e-15 / 2.56e-15** |
+| torch vs 独立 NumPy 参考 | **7.4505804e-9 / 7.4505806e-9** |
+| native vs torch | **7.4505803e-9 / 7.4505806e-9** |
+
+7.45e-9 = **2⁻²⁷**，且逐元素 `native / torch` 比值的均值偏差恰为
+**−7.450580596923828e-9**（std 5.6e-15）——不是随元素变化的舍入噪声，而是
+**整体常数因子**。σ 扫描（0.02/0.12/0.30）下 T 部分相对差恒为 2⁻²⁷，
+排除规范场幅度/抵消放大。
+
+**根因**：`kappa` 在 torch 侧以默认 **float32** 标量张量传入
+（`torch.Tensor([kappa])` / `torch.tensor([float(kappa)])` 的默认 dtype），
+`make_clover` 与 `_kappa_over_u0` 用 `float(kappa)` 读取时只能得到
+float32 舍入值，Clover 系数整体偏差 2⁻²⁷。改用
+`torch.tensor([kappa], dtype=torch.float64)` 后，最大元素上 native 与
+torch **逐位一致（diff = 0j）**，比值均值 1.0。
+
+**修复**：
+
+1. `pyqcu/test/kupl_qcu.py`：Clover 参照按场精度选标量 dtype（c128 →
+   float64）；两条残差参考链（`_full_wilson_residual`、
+   `_distributed_wilson_residual`）同样按场精度构造 kappa。
+2. 7 个跨端/生产驱动（`mixed_cross_check.py`、`mrhs_cross_check.py`、
+   `torch_two_stage.py`、`torch_mrhs.py`、`torch_mixed_vcycle.py`、
+   `torch_parity_mg.py`、`torch_tune.py`）改传 Python float。
+3. `pyqcu/torch/dslash/_clover.py` 与 `_wilson.py::_kappa_over_u0` 写明
+   精度契约：c128 场必须传 Python float 或 float64 张量。
+
+**修复后正式门证据**（`--dtype c128`）：
+
+| 观测 | 数值 |
+|---|---|
+| `clover_term_relative` | **2.11e-16** |
+| `clover_inverse_relative` | **6.30e-16** |
+| `clover_identity_relative`（A·A⁻¹−I） | 1.11e-15 |
+| `kupl/solve/bistabcg` 独立真残差 | **3.49e-12**（42 次） |
+
+c64 仍受 float32 固有精度限制（~1e-6 地板），不适用 1e-12 判据。
+
+**登录节点 MPI 回归与干净环境（06:30–07:00）**：登录 shell 下
+`mpi4py.MPI.COMM_WORLD.Allreduce` 即使 size=1 也报 `MPI_ERR_OTHER`，
+随后退出阶段 SIGSEGV；这正是 `pyqcu-env-ac9r`「坑 3b」记录的同一 hyhal
+污染。按该技能的配方用干净环境
+（`env -i HOME=$HOME PATH=$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin
+PYTHONPATH=$PWD PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/libqcu.so OMP_NUM_THREADS=2
+TERM=dumb`）重跑，Allreduce 恢复正常，并得到：
+
+| 复测项 | 结果 |
+|---|---|
+| `torch/solve/bistabcg`（c64 快速门，干净环境） | PASS，真残差 4.42e-7，80 次 |
+| `torch/solver/mrhs-shared`（c64 快速门） | PASS |
+| `mixed_cross_check.py`（6³×12，修复后） | PASS；Torch 校正残差 6.57e-9、KUPL 3.30e-10，解相对差 **7.66e-8**（修复前 1.07e-7） |
+
+解差仍约为 1e-7 量级，由两段式求解容差（Torch 63+40 次、KUPL 31 次）主导，
+不再是 Clover 系数偏差；这就是 G24 修复后的诚实口径。新增契约测试
+`pyqcu/testing/python/test_kappa_precision.py` 固化“c128 场必须传 Python
+float/float64 标量”的约定（float32 标量的偏差恰为系数舍入 2⁻²⁷，逐元素一致）。
+
+### 8.11 L32 生产作业 75246021 失败根因与修复（13:54）
+
+作业在 c06r2n07 上 23 s 结束、`rc=1`、无报告/解。`l32_2s_slab.log` 的四
+个 rank 均在启动期抛同一异常：
+
+```
+ImportError: cannot import name 'is_lime_file' from
+'pyqcu.testing.simple._lime'
+```
+
+根因：接口漂移——`is_lime_file` 实际在
+`pyqcu/testing/simple/mpi/_common.py`（`_lime.py` 只保留
+`read_lime_gauge_slab` 等读写函数）。`worker.py` 的 LIME 分支仍从
+`_lime` 导入，导致所有带 `--gauge-sha256` 的 LIME 生产运行在**启动期**
+失败，与设备/数值无关。
+
+修复：`pyqcu/testing/simple/mpi/worker.py` 改为
+`from pyqcu.testing.simple.mpi._common import is_lime_file`，
+`read_lime_gauge_slab` 仍从 `_lime` 导入；已 `py_compile` 并在干净环境
+验证 worker 模块可导入。作业需在调度器恢复后重投（配置不变：L32
+32³×64、c128、4 tasks/grid 2×2×1×1、two-stage atol 1e-6/mu 8）。
+
+该缺陷不在 KUPL/Torch 聚焦范围内，但属于生产阻塞，已优先修复并记录。
+修复后重投作业 **75263771**（同一 sbatch 脚本与配置；1 作业、4 tasks ×
+4 cpus、1 h、4 DCU，c06r2n07；提交时队列另有 L48 8r 75233879 PENDING，
+共 2 作业、≤4 上限）。日志
+`data/tmp/slurm/l32-2s-slab-75263771.log`，后台等待、不阻塞。
+
+### 8.12 G10 生产接线（KUPL worker `--mixed-coarse`，已实现单 rank）
+
+**目标**：让 worker 的 KUPL 路径（`kupl_multigrid.main`）支持 c128 细 +
+c64 粗的混合层级，而不只依赖 `kupl_mixed_mg.py` 测试驱动。
+
+**落点与顺序**（单 rank 可测，多 rank 标未检验）：
+
+1. `kupl_multigrid.main` 增加 `--mixed-coarse`；worker `_run_kupl` 转发。
+2. 用 `make_params(..., dtype=np.complex64)` 建 c64 控制表，`applyCloversQcu`
+   在 c64 gauge 上建 Clover 项，`applyInitQcu` 注册独立的 c64 `LatticeSet`。
+3. 用 `build_coarse_assets(dtype=np.complex64)` 建 c64 粗层模板；slab 输入
+   模式下需要 QDP 全场的 rank 补丁（或先 gather），这是主要工作量。
+4. 在 c128 `applyInitQcu` 之后、`applyCloverMultigridQcu` 之前，把槽 48/49
+   设为 c64 `set_ptrs`/`params` 地址、50/51/52 设为 c64 stencil，并写
+   `params[_MG_LEVEL1_DATA_TYPE_]=c64`（与 `kupl_mixed_mg._install_mixed_slots`
+   相同）；求解结束后 `applyEndQcu` 释放 c64 注册。
+5. 验收：4⁴×8/8³×16 单 rank 与 `kupl_mixed_mg.py` 对照（同 gauge/源），
+   真残差与解差一致；多 rank 按用户规则标未检验。
+
+**已实现（2026-12-08，单 rank）**：`kupl_multigrid.main --mixed-coarse`
+构建 c64 set/资产并安装槽 48–52；worker `_run_kupl` 转发。4⁴×8 c128/c64
+验证 PASS：真残差 1.86e-7，10× `mixed c64 coarse converged=1`（c64 粗层
+4–6 次/应用）。**多 rank 路径已实现（未检验）**：当没有完整 gauge（分域/slab）时，直接把
+c128 粗层资产降精度为 c64（同一基、低精度，QUDA sloppy 组合），c64 set 按
+rank 注册；单 rank 下该分支已实测 PASS（残差 2.85e-7、8× mixed c64
+coarse），>1 rank 需调度器实测。L32/L48 生产尺寸同未检验。
+
+### 8.13 新发现：Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误（G39；原误记 G37；已修复 2026-12-08）
+
+**现象**：`LegacyMultigrid(support_parity=True, max_level=2, min_size=4,
+mg_grid=(2,2,2,2), dof_list=[12,24])` 在 8³×16（c64/c128 均复现）求解时，
+`cycle()` → `coarse_correct()` → `updated_x = current_x + fine_error` 抛
+
+```
+RuntimeError: The size of tensor a (8) must match the size of tensor b (4)
+at non-singleton dimension 4
+```
+
+**定位**：奇偶层级的 lonv 建在 compact `[12,Lx,Ly,Lz,T/2]` 上，
+`tools.prolong` 返回 compact 形状；随后
+`fine_error = tools.oooxyzt2poooxyzt(fine_error)[1]` 又按**全场**假设对
+时间轴做一次压缩，导致 `fine_error` 的时间维度是当前解的一半。4⁴×8 +
+`min_size=2` + `dof_list=[12,4]` 未触发（该组合的 compact 轴长恰好匹配），
+所以既有契约测试没暴露。**影响**：使用 8³×16、coarse dof>4 的 Torch 奇偶
+生产配置会直接失败；非奇偶（`support_parity=False`）与 4⁴×8 小例不受影响。
+
+**临时处置**：RTD 的 MG 示例改用已验证的 4⁴×8 + `min_size=2` + `dof=[12,4]`
+配置；本缺口登记为 **G39**（整理时纠正：原误记为 G37，与 §3.6 的文档
+缺口重号），需专用批次修复：确认 `coarse_correct` 在奇偶
+路径下是否应跳过二次 `oooxyzt2poooxyzt`（或用 compact 版 prolong），并补
+8³×16/dof 24 的回归。
+
+**复现**：`python -m pyqcu.testing.docs_examples --lang en`（旧 8³×16 示例块）
+或 `LegacyMultigrid(..., support_parity=True, dof_list=[12,24], min_size=4)`
++ 8³×16 源求解。
+
+**修复（2026-12-08，commit `98de99b0`）**：删除 `coarse_correct` 中第二次
+`tools.oooxyzt2poooxyzt(fine_error)[1]`。parity 层级的 `lonv_list[0]` 建在
+compact `[12,Lx,Ly,Lz,Lt/2]`，`tools.prolong` 已返回 compact；再按全场
+拆分会把时间轴压成 `Lt/4`，与 compact 解不匹配。修复后同一复现脚本
+30 次收敛、独立真残差 **8.051e-07**；新增
+`test_parity_deflated_coarse_correction_accepts_dof24`（8³×16/dof24/
+deflate，`max_iter=1` 触发 `coarse_correct`）PASS；`torch/mg/legacy`
+tier-0 无回归（114 次 / 3.25e-07）。
+
+---
+
+## 9. 本轮交付清单（2026-12-08 01:30–02:40）
+
+### 9.1 代码
+
+| 文件 | 内容 |
+|---|---|
+| `pyqcu/solver/_mrhs.py` | 新增 `solve_mrhs_shared`（setup 一次、逐 RHS solve、独立真残差）；模块文档改为双策略 |
+| `pyqcu/solver/__init__.py` | 导出 `solve_mrhs_shared` |
+| `pyqcu/torch/solver/_mixed_mg.py` | `MixedPrecisionVCycle`（固定 V-cycle）+ `LegacyCyclePreconditioner`（自适应 cycle，实测 1.17×） |
+| `pyqcu/torch/solver/__init__.py` | 导出两个预条件器 |
+| `pyqcu/torch/dslash/_operator.py` | `matvec` canonical 判定加 `ndim==6`，修复粗算符 `[E=4,X=3,...]` 误判 |
+| `pyqcu/test/torch_qcu.py` | 新增 `run_solve_mrhs_shared`；求解容差取门 0.1×、`control.rtol` 保持门值 |
+| `pyqcu/test/{units,policy,selfcheck}.py` | 新增 tier-0 `torch/solver/mrhs-shared`；计数 29（19 torch） |
+| `pyqcu/testing/simple/{torch_mrhs,kupl_mrhs,mrhs_cross_check,torch_mixed_vcycle,torch_parity_mg}.py` | 新驱动 |
+| `pyqcu/testing/python/{test_mrhs_shared,test_mixed_mg,test_parity_mg,test_kupl_laplacian_phase}.py` | 新契约测试 |
+| `pyqcu/torch/solver/_legacy_multigrid.py` | parity 多层层级（Schur null 向量 + 逐层惰性 `R A P` + 热启动/早退重建） |
+| `cpp/kupl/qcu/{include/kupl/define.h,include/kupl/mg_arithmetic.hpp,src/lattice_clover_multigrid.cpp,src/lattice_laplacian.cpp,tests/test_mg_arithmetic.cpp}` | G15 mu_post、粗层失败降级、G22 Laplacian 相位 |
+
+### 9.2 技能与文档
+
+| 文件 | 内容 |
+|---|---|
+| `skills/pyqcu-three-backend-parity/` | 新硬性约定技能（45/45）：四态词表、必备验证矩阵、环境缺失推进模板 |
+| `skills/pyqcu-solver/SKILL.md` | `solve_mrhs_shared` 与真混合精度章节；G11 根因 |
+| `skills/pyqcu-kupl/SKILL.md` | 共享 setup 驱动/两个原生坑/2.66× |
+| `skills/pyqcu-testing/SKILL.md` | 独立残差门余量规则 |
+| `docs/mixed_precision.md` | 两段式 vs 单次求解真混合；三端入口/实测/边界 |
+| `docs/mrhs_shared_setup.md` | 共享 setup 策略、实测、交叉验证、边界 |
+| `docs/AGENTS.md`、`skills/AGENTS.md`、`skills/pyqcu-docs/*` | 文档/技能计数与映射同步（71 docs、45 skills） |
+
+### 9.3 c06r2n07 上的全 quick gate（作业 75245539，02:32–02:41）
+
+**最终结果：29 cases, 29 pass, 0 skip, 0 fail, 0 error, 0 timeout,
+455.41 s（c64，8×8×8×16），overall PASS。**
+
+这是分区故障（B1，20/21 节点 DOWN）以来**首次完整全绿矩阵**，且包含
+CUDA 与 QUDA：
+
+- `cuda/smoke/init_end`、`cuda/dslash/wilson`（**参考由 Torch 计算**，
+  c64 relative_error 3.33e-7 → 同输入跨端交叉验证）、
+  `cuda/solve/bistabcg`（2.02e-5 / 32 次）全 PASS；
+- `quda/solve/bistabcg` PASS（相对误差 3.27e-5，30 次）；
+- `torch/mg/strict` PASS（未超时）；
+- Torch/KUPL 全部 PASS（dslash 逐位 0.0；KUPL solve 1.54e-7/25 次等）；
+- 新增的 `torch/solver/mrhs-shared` 在修复容差余量后 PASS。
+
+随后 `mrhs_cross_check.py` 第一次尝试即 PASS（无需重试）；
+`torch_mixed_vcycle.py --precond cycle --repeat 3` 完成：冷 18.01 s →
+混合 11.61 s，26 外层，**1.55×**，PASS。作业 75245539 于 02:42:47 结束。
+
+**结论**：c06r2n07 的 CPU、DCU 与 QUDA 均可用；在 B1 未解除期间，它是
+唯一能做 CUDA/QUDA 实测的设备。资源纪律仍按 ≤4 作业/≤4 CPU/≤2 h；
+L48 4r QUDA 与 L32 生产两段式（75246021）已排队。
+
+**新的阻塞细节（02:43）**：`scontrol show node c06r2n07` 显示
+AllocTRES cpu=17、gres/dcu=3，而 `squeue -w c06r2n07 -a -t RUNNING`
+看不到对应作业（外部/历史分配或记账残留）。因此 4-DCU 的
+L48 QUDA 4r（75234012）与 L32 两段式（75246021）只能继续 PENDING；
+L48 8r 还需 2 节点。需等剩余 3 张 DCU 释放或管理员清理节点记账。
+
+### 9.4 CUDA MG 冒烟（c06r2n07 的空闲 DCU，作业 75246193，02:47）
+
+利用 4-DCU 作业无法使用的**单张空闲 DCU** 做了分区故障以来首次 CUDA MG
+实测：
+
+- 输入：`data/tmp/mg-mr-gauge/global.h5`（8³×16 c64、mass 0.05、csw 1.0）。
+- 配置：`qcu_multigrid.py --levels 1 --dtype c64 --outer fgmres --warmup 1
+  --repeats 3`。
+- 结果：**92 次迭代 / 0.0613 s**（3 样本），独立真残差 **1.1215e-6**，
+  设备 Z100SM，峰值显存 22.8 MB，`converged=true`，**PASS**。
+- 意义：CUDA/DCU MG 路径在 c06r2n07 上健康；1 张 DCU 即可做小尺寸 CUDA
+  实测（4-DCU 的 L48/L32 仍被 3 张不可见分配阻塞）。
+
+### 9.5 证据（作业）
+
+| 作业 | 结果 |
+|---|---|
+| 75244487（c06r2n07，1 DCU/4 CPU） | Torch MRHS 2.02×；KUPL MRHS 2.66×；契约测试全过；mrhs-shared 门暴露容差余量缺陷 |
+| 75245509（c06r2n07，1 DCU/2 CPU） | 修复后 mrhs-shared 复核 PASS（残差 6.17e-7，17–18 步） |
+| 75245538（c06r2n07，1 DCU/2 CPU） | kupl-2s：c128 冷 73 次/1.02 s → 热 38 次/0.64 s（1.92× 迭代） |
+| 75245539（c06r2n07，1 DCU/4 CPU） | 全 `--quick` + 交叉验证重试 + 真混合 3 次配对（运行中） |
+| 登录节点 | 正式门 torch wilson/clover/parity/bistabcg/cg/block-krylov/mrhs-shared 全 PASS；KUPL wilson/clover（relative_error **0.0**）与 solve/bistabcg（1.54e-7 / 25 次）PASS |
+
+### 9.4 未交叉验证/未完成（按约定标记）
+
+- CUDA/DCU 共享 setup MRHS 驱动：**未交叉验证**（无驱动/无稳定设备）。
+- CUDA 细层 c64（G9）：**未实现**。
+- KUPL 逐层混合（G10）：**未实现**（显式拒绝）。
+- G11 parity 多层：**未实现**（根因已定位）。
+- 工作树提交：**未提交**（G32，需用户批准）；发布：**未推进**（G33）。
+
+### 9.4b 最终全量回归（作业 75246863，03:30 起，c06r2n07 空闲 DCU）
+
+提交 `mrhs_cpu_test2.sbatch`：全 `python -m pyqcu.test --quick`（29 例，
+含 CUDA/QUDA）+ `mrhs_cross_check.py`（6³×12，重试）+ 真混合 3 次配对。
+用于验证本轮所有改动：Torch parity 多层、`operator.matvec` ndim 修复、
+KUPL mu_post/粗层降级/Laplacian 相位、MRHS shared 门余量。
+**结果（03:41 完成）：29 cases, 29 pass, 0 skip, 0 fail, 0 error,
+0 timeout, 436.85 s，overall PASS。**
+关键行：torch/mg/legacy 117 次/3.12e-7（94.5 s）；torch/mg/strict 26 次/
+1.26e-7（227 s）；cuda/dslash/wilson 3.33e-7；cuda/solve/bistabcg
+2.02e-5/32 次；quda/solve/bistabcg 3.27e-5/30 次；quda/dslash/wilson
+8.37e-7；新增 torch/solver/mrhs-shared PASS。
+交叉验证第一次即 PASS；真混合 3 次配对 **1.49×**（cold→mixed），PASS。
+本轮所有改动（Torch parity 多层、operator ndim、KUPL mu_post/粗层降级/
+Laplacian 相位、MRHS shared 门余量）通过全量门禁。
+
+### 9.5 文档/技能审计（02:45）
+
+- `python -B skills/pyqcu-docs/scripts/audit-docs-skills.py`：
+  **docs=71、skills=45，登记/计数/命名错误 0**；仅 7 项 `SKILL-SIZE`
+  （SKILL.md 超过 500 行建议值：cuda 739、env-ac9r 2146、kupl 662、
+  pypi-release 616、solver 1147、testing 795、testing-pyquda 2153）。
+  其中 kupl/solver/testing 在本轮增加了新章节，但这三个文件在本轮之前
+  已超过阈值；整体拆分属于既有债务（G36），未在本轮展开。
+- `git diff --check` 干净；新增 Python 文件 `py_compile` 通过；
+  新 sbatch 脚本 `bash -n` 通过。
+- 正式端口 `--check`：20/20 PASS，29 用例（19 torch / 3 cuda / 5 kupl /
+  2 quda）。
+
+
+### 9.6 聚焦窗口增补（2026-12-08 05:00–07:30，只做 KUPL/Torch）
+
+**代码**：
+
+| 文件 | 内容 |
+|---|---|
+| `cpp/kupl/qcu/src/lattice_clover_multigrid.cpp` | G10 混合粗层：注册表解析 c64 set（`api::lattice_set`）、float BiCGStab、非有限降级 |
+| `cpp/kupl/qcu/include/kupl/define.h`、`pyqcu/kupl/define.py` | 槽 48/49=c64 set_ptrs/params 地址，50/51/52=c64 stencil |
+| `pyqcu/testing/simple/kupl_mixed_mg.py` | 新增 G10 驱动：同构基线、混合、独立真残差、结构证据、JSON |
+| `pyqcu/test/kupl_qcu.py` | G23/G24：Clover 参照与两条残差参考链按场精度选 float64 kappa |
+| `pyqcu/torch/dslash/_clover.py`、`_wilson.py` | 写明 kappa 精度契约（float32 标量偏 2⁻²⁷） |
+| `pyqcu/testing/python/test_kappa_precision.py` | 新增契约测试（float32 偏差=系数舍入，float64 可复现） |
+| 7 个跨端驱动 | `mixed_cross_check.py`、`mrhs_cross_check.py`、`torch_two_stage.py`、`torch_mrhs.py`、`torch_mixed_vcycle.py`、`torch_parity_mg.py`、`torch_tune.py` 改传 Python float kappa |
+
+**文档**：`docs/mixed_precision.md`（KUPL 原生混合路径 + 预修复数值标注）、
+`docs/mrhs_shared_setup.md`（G23 根因标注）、
+`pyqcu/testing/simple/README.md`/`AGENTS.md`（`kupl_mixed_mg.py` 入册）。
+
+**G10 生产接线**：`kupl_multigrid.main --mixed-coarse` + worker 转发已落地；
+c128 细/c64 粗 4⁴×8 单 rank PASS（真残差 1.86e-7 / 6.32e-7，10×
+`mixed c64 coarse converged=1`，c64 粗层 4–6 次/应用）；多 rank/L32/L48
+未检验（环境）。
+
+**G7 worker 多源**：`worker.py --num-src N` + HDF5 batch 源已落地；
+Torch 4⁴×8 B=2（残差 6.91e-7/3.53e-7）与 KUPL B=2（8.11e-7/3.54e-7）均 PASS，
+逐 RHS 输出 `.srcK.h5` 与 `per_source`；CUDA 路径 fail-closed。
+
+**结果**：新增 `kupl/solver/mrhs-shared` tier-0 用例（B=2 共享 runtime，c64/c128 均
+PASS：c64 残差 2.23e-7/参考解差 6.57e-6/25 次；c128 残差 7.45e-12/参考解差
+8.14e-10/40 次；tier-0 29→30、kupl 5→6）；
+G10 单 rank **功能 PASS**（8³×16 五次单样本 0.79–1.30×；迭代
+对齐时 0.79–0.92×，**无可复现加速**；c64 粗层 4–6 次/应用）；G23 c128 Clover 2.11e-16；G24 c128 独立
+真残差 3.49e-12、跨端解差 7.66e-8；`torch/solve/bistabcg`、
+`torch/solver/mrhs-shared`、`torch/dslash/{wilson,clover}` 干净环境 PASS；
+契约测试 KAPPA_PRECISION_CONTRACTS PASS。
+
+**全量 tier-0 快速矩阵（干净环境，OMP_NUM_THREADS=4）**：**30 用例，
+25 pass、5 skip、0 fail / 0 error / 0 timeout，293.61 s，overall PASS**。
+5 个 skip 是 3 个 CUDA + 2 个 QUDA（登录节点无设备/无 QUDA 库），所有
+torch 与 KUPL 用例（含 `torch/solver/mrhs-shared`、`kupl/solver/mrhs-shared`、
+`kupl/solve/bistabcg` c64）全绿。JSON：
+`$CLAUDE_JOB_DIR/tmp/quick_full30.json`。
+
+**审计**：`git diff --check` 干净；全部改动/新增 Python 文件 `py_compile`
+通过；`bash skills/pyqcu-form/form-audit.sh` **PASS**（45 个技能目录与索引
+一致，豁免 10 个既有资产 finding）。
+
+**驱动复验（kappa 精度修复后）**：`torch_mrhs.py` 4⁴×8 B=4 PASS，
+共享与逐源重建的解**逐位一致（max diff 0.0）**、4 个 RHS 真残差
+1.36e-7–9.62e-7；登录节点墙钟 shared/separate **0.92×**（共享运行时
+负载波动，**不作性能结论**；性能证据仍取 c06r2n07 的 2.02×，配硬件身份）。
+`kupl_mrhs.py` 8³×16 B=4 c128 复验 PASS：最大残差 **9.86e-7**、登录节点
+shared/separate **1.75×**（计算节点证据 2.66×；登录节点为负载受影响
+样本，不作性能结论）、共享与逐源解最大绝对差 3.2e-5–5.2e-5（求解容差
+量级，非逐位一致——KUPL 的 OpenMP 归约顺序非确定）。
+
+**计数同步**：新增用例后把全库当前状态计数从 28/29 统一到 **30**
+（19 torch / 3 cuda / 6 kupl / 2 quda）：根 `AGENTS.md`、`pyqcu/AGENTS.md`、
+`pyqcu/test/AGENTS.md`、`docs/ORGANIZATION.md`、`skills/AGENTS.md`、
+`skills/pyqcu-testing/SKILL.md` 与 3 个 env/docs 参考文件；
+`pyqcu/test/selfcheck.py` 的 `--list` 文档串同步。历史日志中的旧计数保留为
+当时记录。C++ 仅注释从 48..51 修正为 48..52；
+重建与 `kupl_qcu_tests` 在快速矩阵结束后执行（避免替换正在被进程映射的
+`libqcu.so`，坑 3c），**c64/c128 双精度 `overall_status=PASS`**：
+c128 `wilson_rel=1.23e-16`、`clover_rel=0.0`、`inverse_rel=1.50e-16`、
+`clover_true_res=8.48e-14`、`wilson_cg_true_res=6.38e-15`；c64 各分量
+~1e-8、`clover_rel=0.0`、真残差 1.5–3.2e-6（float32 地板）。
+
+---
+
+## 10. 条件性后续任务：全库注释与文档大整理（用户 2026-12-08 04:15）
+
+> **触发条件（硬性）**：仅当 **KUPL-QCU 与 Torch-QCU 的任务书条目在五小时内
+> 全部真正解决**（不是标记、不是文档化绕过，而是实现+验证）时，由本次新建
+> 的 hook 触发；未满足条件则本项不执行，也不得部分执行。当前任务不受影响。
+
+触发后的范围：
+
+1. **代码注释**：在保证准确性的前提下尽可能详尽；面向实现细节、参数语义、
+   边界条件与不变量，禁止空洞复述代码。
+2. **用户文档（含 Read the Docs）**：面向生产使用者，给**完整可运行的调用
+   代码实例**（真实 import、参数、输入输出、错误处理），删除用户不需要的
+   开发者冗余内容；现有 RTD 内容判定为不合格，需重写。
+3. **开发者文档（`docs/**`）**：明确写出**测试全流程**——环境准备、构建、
+   数据准备、命令、预期输出、判据与失败排查；不得只给一串难以复现的结果。
+
+执行前置：KUPL/Torch 任务书条目全部关闭并有证据；未关闭前本项保持
+`not started`。
+
+**状态：已完成（2026-12-08，发布前）。** 实际执行与验收：
+
+- **代码注释**：27 个非 testing 模块补齐模块 docstring；`api/` 协议/模型、
+  `tools/_define.py` 24 个 helper、`kupl/qcu.py` 19 个 ABI 入口、
+  `cann/__init__.py` 23 个 wrapper 均写明参数/边界；51 个 doctest 通过
+  （提交 `d22b4346`）。
+- **用户文档（RTD）**：双语 `docs/{en,zh}` 重写为可运行生产示例
+  （quickstart/usage/solvers/performance/install/troubleshooting/
+  mixed_precision），docs examples 门 `ok=16 skipped=6 failed=0`，
+  Sphinx `-W` 两语 exit=0（提交 `534fa8b6`、门修复 `4e0b459b`）。
+- **开发者文档**：新增 `docs/testing_workflow.md`，写明环境准备、
+  KUPL/CUDA 构建、`pyqcu.test`/`pyqcu.testing` 命令与判据、生产驱动、
+  登录节点 `env -i` 配方与资源纪律（提交 `534fa8b6`）。
+- **触发方式说明**：仓库与 `~/.claude/settings.json` 实际没有专用 hook
+  （hooks 为空）；本项由用户在 2026-12-08 的明确指示直接启动，任务书
+  前置条件（KUPL/Torch 条目闭环）已满足。逐项进展见 §10.1。
+
+### 10.1 条件性文档大整理进展（用户 2026-12-08 明确启动）
+
+**用户指令**：对全库注释与文档大整理；用户文档（RTD）面向生产，给完整可
+运行的调用实例，删除用户不需要的冗余；`docs/**` 开发者文档写清测试全流程。
+
+**已完成（RTD 用户文档，en + zh）**：
+
+| 页面 | 变更 |
+|---|---|
+| `index.rst` | 重写：安装 + 首个 Clover 求解 + 新 toctree（含 quickstart/mixed_precision） |
+| `quickstart.md` | **新增**：安装→自检→gauge→Clover→求解→独立残差，全部可运行 |
+| `overview.md` | 精简：后端/布局/验证/包层次，删除版本历史 |
+| `usage.md` | 重写为生产配方：Torch Clover、Torch Legacy MG、KUPL 原生、CUDA/DCU worker、MRHS 共享 setup、混合精度、涂抹/HDF5、MPI 规则 |
+| `solvers.md` | 重写：选择表 + 精确签名 + 可运行示例（Torch/KUPL/MG/Strict/eigen），删除内部细节 |
+| `mixed_precision.md` | **新增**：两段式 vs 逐层混合、KUPL `--mixed-coarse`、诚实性能口径 |
+| `install.md` | 精简：要求/extras/原生变量/验证/源码构建，删除离线 wheelhouse 等冗余 |
+| `performance.md` | 重写为测量协议（硬件身份、迭代/真残差、采样策略、参考配置），删除历史大表 |
+| `troubleshooting.md` | 保留并补 kappa float32 陷阱、MPI/布局/原生库排障 |
+
+所有 Python 示例已用 `docs_smoke.py` / `docs_mg_smoke.py` /
+`docs_kupl_smoke.py` 在干净环境实跑（Torch、MG 门面、KUPL Krylov 门面均
+PASS）；Sphinx `-W` 构建 en/zh。
+
+**开发者文档**：新增 `docs/testing_workflow.md`——环境准备、原生构建、
+`python -m pyqcu.test`（quick/list/check/json/筛选/判据）、`pyqcu/testing`
+pytest 与 MPI、生产驱动、失败复现、资源纪律、新增测试位置。
+
+**文档审计**：`testing_workflow.md` 已登记到 `docs/AGENTS.md`、
+`project-docs-map.md`、`extracted-guidance.md`；docs 计数 71→72、
+`pyqcu-docs/SKILL.md` 同步；审计只剩既有 `SKILL-SIZE` 警告。RTD en/zh
+`-W` 构建通过。
+
+**代码注释/docstring（已覆盖）**：全库 27 个非 testing 模块原先无模块级
+docstring，现已全部补齐（`pyqcu/cann`、`lattice/_source`、`tools/_io`、
+`tools/_define`、`smear/*`、`dslash/_wilson`/`_clover`、`solver/_bistabcg`
+/`_gmres`/`_mr`/`_cacg`/`_multishift_cg`/`_lanczos`/`_legacy_multigrid`、
+`torch/tools/*`、`cuda/define`/`krylov`/`strict_multigrid`、`kupl/krylov`、
+`solver/krylov`、`torch/tools/_roll`/`_matul`）。公开入口
+（`pyqcu`、`pyqcu.solver`、`pyqcu.torch.solver`、`pyqcu.torch.dslash`、
+`pyqcu.lattice`、`pyqcu.tools`、`pyqcu.api.config`、`pyqcu.cuda`、
+`pyqcu.kupl`）加入完整 doctest 示例：**51 项 doctest，0 失败**。
+扫描结果：非 testing 模块无低于 40 字符的模块 docstring。
+另补 `pyqcu/api/models.py`（`full_shape`/`volume`/`local_sites`/
+`supports_precision`/`require`/`identity`）、`pyqcu/api/operator.py`
+（`apply`/`apply_adjoint`/`diagonal`/`apply_normal`/`apply_matpc`）、
+`pyqcu/api/protocols.py`（全部 Protocol 方法：线性算子/转移/平滑器/
+Krylov/多重网格/后端工厂）与 `pyqcu/tools/_define.py`（24 个公开 layout/
+rank/parity 辅助函数）的方法 docstring，写明 fail-closed 语义、奇偶/
+残差作用域、ward 约定与缓存边界。KUPL 低层 ABI 的 19 个常用入口
+（init/end、Wilson/Clover dslash 与求解、Laplacian、stout、Gauss、
+MG restrict/prolong/coarse/null-vector/stencil）补充了操作语义、parity
+选择、迭代数 getter 与“真残差需独立重算”的边界说明。`pyqcu/cann` 的
+23 个 Torch/CANN 兼容包装（tensor/norm/vdot/roll/einsum/linalg/qr/
+inv/solve、随机数与线程控制）补充了 NPU 复数分解与旧版 ``torch.vdot``
+静默返回零的规避说明。
+
+**验收**：`python -m pyqcu.test --check` 20/20；`torch/dslash/clover` 与
+`kupl/solve/bistabcg` 快速门 PASS；RTD en/zh `-W` 构建通过；
+`audit-docs-skills.py` docs=72/skills=45，errors=7 全部是既有 `SKILL-SIZE`（非新增）；`form-audit.sh` 通过；
+`git diff --check` 干净。
+
+---
+
+## 11. pyqcu 0.1.26 发布记录（2026-12-08）
+
+**产物**：`dist/pyqcu-0.1.26.tar.gz`，**1,287,492 B**，sha256
+`f1b9a4441197ab28fe591d6e61a1a7f2303b2fd49a19c96279e190f12565f49e`。
+PyPI 上传时间 `2026-12-08T09:44:55Z`；PyPI JSON 的 `urls[0].size`/`sha256`
+与本地文件逐位一致，simple 索引已列出 `pyqcu-0.1.26.tar.gz`。
+
+**提交与标签**：发布树 `4e0b459b`（`fix(docs): make the released examples
+and bilingual gate pass`），标签 **`stab67_1`**（`follow stab67,
+...; [claude code].`），peeled commit 相同。四端核验（实际 `ls-remote`
+回读）：本地、GitLab、Gitee、GitHub 的 `refs/heads/main` 与
+`refs/tags/stab67_1^{}` 全部为
+`4e0b459bc22ff70a4535dd5846720783457bd685`。台账提交（`8ff3bf4f`
+及其后的说明提交）把三端 `main` 继续向前推进；标签、发布树和 PyPI
+产物不变，四端复核仍以 `4e0b459b` 的标签目标为准。
+
+**发布门**（登录节点干净环境
+`env -i HOME=... PATH=$HOME/miniforge3/bin:... PYTHONPATH=$PWD`）：
+
+- 离线 `release_check --offline`：**16/16 PASS**；sdist 与 checkout
+  0 差异成员，无 `pyqcu/testing`、无 `.so/.o`、KUPL+CUDA 源齐全、
+  `SOURCES.txt` 无 home 路径、含中文 README；twine `PASSED`；
+  docs examples `ok=16 skipped=6 failed=0`；Sphinx en/zh `-W` 均 exit=0。
+- 在线 `release_check --online`：**23/23 PASS**；PyPI JSON HTTP 200、
+  6 个项目链接、README 含 `## Repositories`、latest=0.1.26、simple 命中；
+  RTD `en/latest` 与 `zh-cn/latest` HTTP 200 且版本存在。
+- 口径说明：直接 `source ./env.sh` 跑同一门时 docs examples 出现 10 个
+  `MPI_ERR_OTHER`（登录节点 hyhal/MPI 环境污染）；干净环境 0 失败。
+  这不是包或文档缺陷，发布判定以干净环境为准（见
+  `docs/testing_workflow.md` 的登录节点配方）。
+
+**干净 venv 复验**：`data/pypi/venv-0126-clean`
+（`--system-site-packages`；从 PyPI 安装 `pyqcu==0.1.26`，
+`PYQCU_SKIP_NATIVE_BUILD=1`）：
+
+- `pip show`：Version 0.1.26，Location 在 venv 的 `site-packages`；
+- `python -m pyqcu --json`：version=0.1.26，路径在 venv 内；KUPL 报
+  `library not found`（跳过原生构建的合法状态，候选路径完整）；
+- `--selftest`：Torch **PASS**（73 迭代，真残差 **1.594e-06**），
+  KUPL/CUDA 为 SKIP，overall **PASS**；
+- 8³×8 c64 Clover BiCGStab 冒烟：独立真残差 **8.278e-07**（判据 <1e-5）。
+- 首次 `--no-build-isolation` 安装失败：venv 自带 setuptools 65.5.0，
+  不满足 `build-system.requires` 的 `setuptools>=77`（PEP 639
+  `license` 校验）；改用 pip 默认 build isolation 后一次成功。属于测试
+  方法问题，不是 sdist 缺陷。
+
+**资源与边界**：本次发布全部为登录节点小规模 CPU 命令与网络探测，
+未提交调度器作业；发布前 tier-0 全矩阵为 30 例
+**25 PASS / 5 SKIP / 0 FAIL**（干净环境两次运行 293.61 s / 319.8 s）。
+未在登录节点重复原生 KUPL
+构建安装（资源纪律）；原生 KUPL 数值门由树内 `libqcu.so` 与 tier-0
+用例覆盖。G10 多 rank 等仍为已记录未闭环项；G39（Torch parity Legacy
+MG 8³×16/dof24 形状缺陷，原误记 G37）已于 2026-12-08 新阶段开场修复
+（commit `98de99b0`），不在 0.1.26 发布树内。
+
+---
+
+**本任务书整理（2026-12-08 发布后）**：§2 增补结项总览并更新三端能力
+矩阵；§2.3 的 G24 标记为已修复；§3 补登 G39（原 §8.13 误记为 G37）、
+G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
+§10 标记为已完成，并把原误置于 §8 末的 §10.1 进展记录移回 §10 下。
+整理提交前的 `main` 为 `76ee01b4`；整理提交随后推进 `main`，标签
+`stab67_1`、发布树 `4e0b459b` 与 PyPI 产物均不变。
+
+---
+
+## 12. 新阶段执行计划（2026-12-08 18:00 起，计算节点恢复）
+
+**触发**：用户 2026-12-08 18:00 指示“计算节点已恢复，开始新一阶段的大
+任务”，任务书保持本文件。专用硬监视器已布防：60 s 轮询 `xahdtest`
+节点状态与 `squeue`，状态变化即上报，30 min 到期立即续期，只有用户明确
+指令才能停止。
+
+### 12.1 阶段 0：环境与恢复验证
+
+- **DCU 冒烟 PASS**：作业 `75280644`（c10r3n02，1 task / 4 cpus / 1 DCU，
+  Elapsed ~1.5 min）：`cuda/smoke/init_end` PASS（8.47 s）、
+  `cuda/dslash/wilson` PASS（rel **3.33e-07**，8.31 s）。
+- **环境硬约束（实测）**：PyQCU CUDA/DCU 路径必须用
+  `$HOME/quda-build/venv-torch/bin/python` + `source ~/env.sh`，
+  **不得** `quda_activate_pyquda`；后者把 PyQUDA venv 的 site-packages
+  混入 miniforge python，`import torch` 即段错误（作业 75280154）。
+- **KUPL 2-rank 从失败到 PASS（75280929 → 75282004）**：共定位并修复
+  四个真实缺陷：
+  1. `srun -n 2` 未带 `--mpi=pmix`，每 rank 是 singleton
+     （`MPI_COMM_WORLD=1`），runner 正确 SKIP 后 teardown 段错误；
+     改用 `srun --mpi=pmix --ntasks=2 --cpus-per-task=2`；
+  2. `_rank_origin` 秩分解方向写反：`(2,1,1,1)` 下 rank 1 被算成
+     `t=1`、origin `(0,0,0,16)`，切出 0 元素 gauge → native
+     `null gauge pointer`；改为 t-fastest 取模分解，并给 `_localize`
+     加空切片守卫；
+  3. `_localize` 对 **full gauge** 也按 compact `t/2` 切，rank 局部规范场
+     变成 `t=8` 而非 `t=16`；改为显式 `compact_time` 参数；
+  4. 分布式残差误用 `give_wilson`（其 `cann.roll` 不读
+     `distributed_roll` 上下文），2-rank 残差 **2.61e-01**；gather 诊断
+     证明 native 解本身 **1.68e-07**，改用注入 `_mpi_roll.roll` 的
+     `native._wilson_clover_apply`。
+  **最终 PASS**：`kupl/solve/bistabcg` 2-rank（x-split）相对误差
+  **1.55e-07**、25 次迭代、wall **6.30 s**（作业 75282004，2 tasks /
+  4 cpus / Elapsed 19 s；MPI teardown 的 139 是已知环境现象，以 runner
+  打印的 PASS 为准）。**4 rank（2×2×1×1）同样 PASS**：相对误差
+  **1.56e-07**、25 次迭代、wall 5.46 s（作业 75282262）。
+  **新库 `99fdebf9` 复跑（作业 75285054）**：2 rank **1.55e-07**/25 次/
+  7.57 s、4 rank **1.56e-07**/25 次/5.50 s，均 PASS（rc 139 仅为已知
+  MPI teardown 现象）。
+  `kupl/solver/mrhs-shared` 4 rank 为 **SKIP**：该 runner 的参考解是
+  全格 Torch 求解，代码显式 `_require_single_rank()`；要实现多 rank 需先
+  补分布式参考（G8/G27），不是本轮回归失败。
+- **KUPL 库重建**：`env.sh` 原先指向 12-04 的 `libqcu.so`，而源码在
+  12-08 有改动；已用当前源码重建（sha256 `99fdebf9…`，`KUPL_BUILD_TESTS=OFF`，
+  登录节点 4 线程）。多 rank 复测使用新库。
+- **CUDA tier-0 硬单 rank**：`pyqcu/test/cuda_qcu.py::_require_cuda` 对
+  `mpi_size != 1` 直接 `_skip`（`mpi_single_rank`）；2-rank
+  `cuda/dslash/wilson` 为 SKIP（作业 75282858）。CUDA 多 rank 只能走
+  生产 worker 路径。
+- **CUDA 旧库缺陷与重建**：12-05 的 `pyqcu/cuda/libqcu.so` 在 worker 中抛
+  `Clover Multigrid: unsupported _MG_USE_GCR_ mode bits=1376259`（旧代码
+  不认识 `_MG_USE_OUTER_MODE_` 的 mu_post 位 16..23）；已用 DTK 从当前
+  源码重建（sha256 `ff41c452…`），并落位 `pyqcu/cuda/libqcu.so`。
+- **CUDA worker 2-rank PASS（G25 CUDA 列）**：作业 `75283725`
+  （2 tasks / 2 DCUs / Z100SM ×2）：`status=PASS`，
+  `final_true_residual=1.8356e-07`（独立分布式 NumPy Wilson-Clover
+  重构），两 rank 各占 gpu 0/1，local `[4,8,8,16]`，wall 0.157 s；
+  配置 grid `2×1×1×1`、c64、levels=1、fgmres + mu_post 20。
+- **G10 多 rank 已 PASS（2-rank 共享基 c128 细/c64 粗）**：作业
+  `75284711` + 复核 `75284857`，grid `2×1×1×1`、levels 2、
+  dof `[12,24]`、restart 5、c128。
+  - cache 导出 PASS：builder **33.8 s**（null vectors 5.4 s、
+    stencil 26.9 s），rank-local 求解真残差 6.33e-07；
+  - 混合求解 `status=PASS`、`final_true_residual=5.2515e-07`、
+    wall 4.33 s；C++ verbose **50 次**
+    `mixed c64 coarse converged=1 iterations=8/9`，证明 c64 粗层分支
+    确实执行（不是 c128 回退）。
+  - **4 rank（grid 2×2×1×1）也 PASS**（作业 75286008）：cache 导出
+    21.0 s，混合求解 `final_true_residual=6.6847e-07`、wall 3.71 s，
+    C++ verbose **132 次** `mixed c64 coarse converged=1 iterations=10`。
+  - **2-rank 性能 A/B（作业 75286441）**：同一 cache/gauge/source，
+    同构 c128 vs 混合 c128/c64 各 3 次交替。同构 wall
+    **6.568/7.133/6.687 s（中位 6.687）**、残差 6.333e-07；混合
+    **4.465/4.503/4.489 s（中位 4.489）**、残差 5.251e-07 →
+    **中位 1.49×**。3 样本、共享节点、8³×16，属**初步可复现**，
+    不作生产结论；该 A/B 未开 `--verbose`，c64 分支证据仍以
+    75284857 的 50 次标记为准。此前“8³×16 无可复现加速”是单 rank
+    `kupl_mixed_mg.py` 的结论；2-rank 生产驱动给出不同结果，需在
+    专用节点扩样本后定论。
+  - 期间修复两个工程缺陷：(a) `--write-coarse-cache/--coarse-cache`
+    必须是 HDF5 **文件**而不是目录，否则 `os.replace(file, dir)` 抛
+    `IsADirectoryError`，一个 rank 报错、另一个卡在集合操作直到超时
+    （作业 75282718 浪费 900 s）；已在 `kupl_multigrid.py` 加
+    fail-fast 守卫。(b) 作业只 `source ~/env.sh` 时
+    `PYQCU_KUPL_LIB` 为空，`pyqcu/kupl/qcu.py` 会优先加载包内
+    12-04 旧副本；已同步 `pyqcu/kupl/libqcu.so` 到新库，并在作业中
+    显式导出 `PYQCU_KUPL_LIB`。旧库会报
+    `KUPL legacy MG rejects CUDA-only GCR/cycle mode bits`。
+- **G39 已修复**（commit `98de99b0`）：8³×16/dof24 parity MG 30 次收敛、
+  真残差 8.051e-07；回归与 `torch/mg/legacy` tier-0 PASS。
+- **G16 首个多 rank 实现（ghost-bordered patch）PASS**：
+  `pyqcu/cuda/stout.py` 新增 `support_parallel=True` 路径——allgather
+  全局 gauge、切 2 层 ghost 的周期 patch、调用串行 native kernel、
+  裁掉 ghost。2-rank c64 8³×16（grid 2×1×1×1）patch 与串行 CUDA
+  全局参考 **逐位一致（max diff 0.000e+00）**；回归
+  `pyqcu/testing/qcu/conftest.stout.multi_rank.py` 通过
+  （`STOUT_MULTI_RANK_CONTRACTS PASS`，作业 75287341）。扩展配置也
+  全部逐位一致（max **0.000e+00**）：2-rank c128（作业 75287451）、
+  4-rank c64/grid 2×2×1×1（作业 75287421）、`nstep=2` 与
+  `dir_ignore=0`（作业 75287501）。**局限**：每 rank 复制全局 gauge
+  （正确性优先，不是最终生产 halo）；正式端口 `cuda/smear/stout`
+  用例与原生 halo 仍待补。
+  另修 `_stout_params` 的 argv 全零导致 `applyInitQcu` 报
+  `atol must be finite and positive`。
+- **G16 全局复制已去除（2026-12-08 23:00）**：`_smear_multi_rank` 改为
+  **逐轴 face 交换**的 ghost patch——从 rank-local slab 出发，按 x→y→z→t
+  顺序每次只与前后邻居 `Sendrecv` 两个面包层并拼接；后面的轴交换携带
+  前面轴的 halo，因此角/边块无需对角消息即可填满。每 rank 不再构造全局
+  gauge（L48 4 rank 原 allgather 每 rank ~6.1 GB）。重复提交回归：
+  2 rank c64/c128、4 rank c64/c128（grid 2×1×1×1 / 2×2×1×1，nstep 1/2、
+  dir_ignore 4/0）全部与串行 CUDA 参考 **逐位 0.0**
+  （作业 75300176/75300276/75300238/75300304）；**生产体积 L32
+  32³×64 c128、4 rank（2×2×1×1）、nstep 1/2 也逐位 0.0**
+  （75304271，Elapsed 30 s，每 rank 本地 16×16×32×64）。
+  **仍未做**：C++ kernel 内直接读 `u_1dim/u_2dim` ghost（当前仍是
+  “padded patch + 串行 kernel”），以及正式端口 `cuda/smear/stout`
+  的多 rank 用例；小格点（8³×16）上 patch 体积可大于全局场，收益从
+  L32/L48 才开始。
+- **KUPL MRHS 多 rank 已 PASS（分布式参考）**：先尝试 gather 全局 +
+  Torch 参考，2/4-rank 超出用例 **300 s** 预算；改为
+  `_distributed_wilson_bicgstab`——rank-local Wilson 算符 + 注入
+  `_mpi_roll` 的 MPI halo、复数点积 Allreduce，无全局 gather。实测
+  **2 rank 4.23e-07 / 24 次 / 10.84 s**、**4 rank 3.92e-07 / 23 次 /
+  7.47 s**，均 PASS（作业 75292785）。单 rank 仍用整格 Torch 参考：
+  GPU **2.22e-07/14.6 s**、CPU-only **15.3 s**（收紧到 3e-5/50 反而
+  1.94e-4 超门，已恢复完整 `atol/200`）。
+
+### 12.2 优先级（按缺口与依赖）
+
+1. **G25/G10 多 rank**：KUPL solve 2/4 rank **PASS**（1.55/1.56e-07）；
+   CUDA worker 2-rank **PASS**（1.84e-07）；**MRHS 2/4 rank PASS**
+   （分布式参考 **4.23/3.92e-07**，无 gather）；**G10 混合 2/4 rank
+   PASS**（5.2515/6.6847e-07）；G16 多 rank stout 首版 PASS。剩余只列
+   G16 原生 halo/正式端口用例与 G17。
+2. **G16 CUDA/DCU 多 rank stout**：逐轴 face 交换的 halo patch 已 PASS
+   （2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部逐位 0.0），
+   每 rank 不再复制全局 gauge；剩余 C++ kernel 直接读
+   `u_1dim/u_2dim` ghost 与正式端口多 rank 用例。
+3. **G17 Strict 多 rank**：**实测已可用**（2/4 rank c64、2 rank c128，
+   独立真残差 5.6–6.8e-07，迭代 25–28，见 §12.5）；无需新 coarse halo
+   代码。**G9 CUDA 细层 c64**（设备批次）仍待做。
+4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9 的回归与性能。
+5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
+
+### 12.3 资源纪律（每批记录）
+
+同时 ≤4 作业；单作业 ≤8 tasks、≤4 cpus/task、≤2 h（L48 例外 ≤16 tasks/
+≤4 节点）；提交前 `squeue`、结束 `scancel` 残留；报告给出作业数、核数、
+实际 `Elapsed`。当前 `xahdtest` 已恢复（8 节点 idle），队列干净。
+
+### 12.4 G16 多 rank stout：ghost-patch 首版与原生 halo 方案
+
+**状态**：ghost-patch 已升级为**逐轴 face 交换**并通过全部回归
+（2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0，全部与串行参考
+逐位 0.0；见 §12.1/§12.5）；每 rank 不再复制全局 gauge。
+下面的“改动清单”是**尚未开工的 C++ kernel 内 ghost 读取方案**，
+用于把当前 “padded patch + 串行 kernel” 换成真正的原生 kernel halo。
+
+**可复用资产**：CUDA dslash 已有一套 gauge 表面 halo：
+- `LatticeSet::device_u_1dim_send/recv_vec[8]` 与 `u_2dim_send/recv_vec[24]`
+  （`lattice_set.h`），由 `pick_up_u_x/y/z/t` 和 `pick_up_u_xy/...` 打包；
+- `pick_up_u_x` 对 x 面每个 site 打包 **全部 `_LAT_PCCD_` 分量**
+  （4 方向 × 3×3 × 2 parity），所以 `u_1dim` 天然包含 staple 所需的
+  面邻居 link；`u_2dim` 提供两方向同时越界时的角 link；
+- `make_clover_all`（`clover_dslash_multi.cu`）已经示范了边界标志
+  （`if_b_x/if_f_x/...`）与 halos 的索引方式，可作为 stout 邻居读取的
+  参照。
+
+**改动清单**：
+1. 把 `LatticeCloverDslash::_make_mpi` 中的 gauge pack/send/recv/upload
+   抽成 `LatticeSet::exchange_gauge_halo(const Complex<T> *gauge)`，
+   使 stout 不必构造 Clover 也能填充同一套 halo；
+2. `stout_smear_step` 增加 halo 指针与 process-grid 信息；把
+   `stout_neighbour` 的“本地 wrap”改为：越界时按方向/面/角从
+   `u_1dim_recv` 或 `u_2dim_recv` 读取，t 方向必须按奇偶压缩索引
+   （与 `make_clover_all` 的 `move_backward_t` 一致）；
+3. 删除 `apply_stout_smear` 与 `pyqcu/cuda/stout.py` 的
+   `grid product == 1` fail-closed；
+4. 测试：2/4 rank c64/c128 对照 torch 分布式 stout（逐位或 ≤1e-15）；
+   正式端口增加 `cuda/smear/stout` 多 rank 用例（tier-0 计数需同步）。
+
+**风险**：t 方向 parity 压缩的 halo 索引、角 link 的 24 槽缓冲布局、
+halo 内存按面/角增长。实现前先用 2-rank c64 小格（8³×16）做
+`u_1dim/u_2dim` 逐 site 对照（torch 全局 gauge 切面），确认索引后再改
+kernel。
+
+### 12.5 阶段总结（2026-12-08 18:00–21:00）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 节点恢复/环境 | DCU 冒烟 PASS；CUDA worker 2-rank PASS **1.8356e-07** | 75280644 / 75283725 |
+| G39 | 修复；8³×16/dof24 30 次/真残差 **8.051e-07**；回归 PASS | `98de99b0` |
+| KUPL 多 rank（4 缺陷） | 2 rank **1.55e-07**、4 rank **1.56e-07**（25 次） | `faf51536`、75282004 / 75282262 |
+| G10 混合多 rank | 2 rank **5.2515e-07**（50 次 c64 标记）、4 rank **6.6847e-07**（132 次） | 75284711 / 75284857 / 75286008 |
+| G10 性能 A/B | 同构中位 **6.687 s** vs 混合 **4.489 s** → **1.49×**（3 样本，初步） | 75286441 |
+| G16 多 rank stout | ghost-patch 首版（allgather 全局 gauge）：2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
+| G16 halo（去全局复制） | `_smear_multi_rank` 改**逐轴 face Sendrecv**；2/4 rank × c64/c128 全部**逐位 0.0**（作业 75300176/75300276/75300238/75300304）；**生产体积 L32 32³×64 c128、4 rank（2×2×1×1）、nstep 1/2 与串行 CUDA 逐位 0.0**（75304271，Elapsed 30 s） | 75300176/75300276/75300238/75300304/75304271 |
+| G9 c64 镜像（正确性） | 8³×16 两级 V-cycle：fine64=0 真残差 4.256420e-07 / fine64=1 4.256389e-07（同 cache、同 gauge/source）；L32 levels=1 4 rank：fine64=0 8.0237e-10/49.54 s、fine64=1 8.0279e-10/48.94 s | 75311927 / 75310395 |
+| G9 QUDA 对照（同 gauge/source） | 8³×16 c128 BiCGStab 1 rank：**0.0577 s/28 次/9.127e-07**；L32 32³×64 c128 BiCGStab 1 rank：**1.655 s/26 次/7.116e-10**（QUDA 自报 gflops 269.3）。QCU L32 同题 levels=1 MG 4 rank 为 48.94–49.54 s，墙钟与迭代口径均不可直接相除，**per-iteration 与迭代数差距需另立课题** | 75311487 / 75312101 |
+| G17 Strict 多 rank | 实测已可用：c64 1r/2r/4r 真残差 **6.53/6.76/6.00e-07**、迭代 25/27/28；c128 2r **5.64e-07**/28 次；各 rank 数值一致 | 75300660/75300693/75300724/75300725 |
+| MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
+| 全量 tier-0 quick | **31/31 PASS**（0 SKIP/FAIL），458.54 s；新增 `cuda/smear/stout`，CUDA 与 QUDA 均实际执行 | 75295728 |
+| 全量 tier-0 回归（I/O + G16 halo 后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），432.79 s；覆盖 Torch/KUPL/CUDA/QUDA 全部实际执行 | 75300819 |
+| 全量 tier-0 回归（export 失败广播修复后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），469.18 s；`57b360d6` 后复跑 | 75302278 |
+| 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
+| L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
+| L32 KUPL mpio 生产复核 | 同题重跑走新 `publish_solution`：32 次 / **6.559232254412988e-11**（与 gather 版逐位同残差）/ PASS；`solution_io` writer=mpio **0.361 s / 402,659,864 B**；新旧解 **max_abs_diff 0.0**；需 `--mem=24G`（4 cpu/task）否则 cgroup OOM（旧 7.32 GB → 新峰值 ~7.84 GB） | 75301765（对照 75294643） |
+| L32 CUDA mpio 生产复核 | 4 rank/4 DCU c128、stout、t 反周期：PASS **8.0237e-10 / 49.54 s**；`solution_io` mpio **0.2866 s / 402,659,680 B**；旧 chunked 文件 vs 新连续文件 **max_abs_diff 0.0**；同时把 CUDA 的 `solution_io` 统一为与 Torch/KUPL 相同的列表 schema | 75304407（对照 75294988） |
+| L32 生产（CUDA/DCU） | 32³×64、4 rank/4 DCU、c128、stout、t 反周期：**8.024e-10 / 49.48 s PASS**；2 rank 单卡 16 GB OOM | 75294988 |
+| L32 生产（Torch） | 4 rank/4 DCU、c128：Legacy MG 构建期 **HIP OOM**（已用 15.00 GiB，申请 1.12 GiB）；去掉 stout 后同样 OOM，排除 stout 因素，需 8 rank/2 节点或 ≥32 GB 卡 | 75301361 / 75301460 |
+| L48 生产尝试 | 账户组上限 **8 DCUs**；**gres 是每节点计**：2 节点申请 `--gres=dcu:4`（总 8）成功，`dcu:8` 因每节点×2=16 被拒。8 rank/2 节点分配成功后，所有 `srun` 步骤仍报 `Invalid generic resource (gres) specification`（无 gres、显式 `--nodes=2`、`--gres=dcu:4` 三种均复现，2026-12-08 23:43 探针 75301995），属调度器步骤 gres 语法问题 | 75296515/75296717/75296877/75296900/75296930/75296947/75301995 |
+| I/O 优化（三端解发布） | Torch/CUDA/KUPL 统一 **mpio rank-slab 直写 + 连续布局**（避免 chunk 跨 slab），`.partial` 屏障后 rename；正式端口 `export_solution` 同样原子发布；2/4 rank 对 1-rank 参考**逐位 0.0**、无残留；同题 8³×16 写盘 gather 0.0154 s / mpio 0.0351 s（旧 `chunks=True` 3.59 s） | 75297243 / 75297495 / 75298984 / 75299043 / 75299088 |
+| 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
+| 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
+
+**未闭环**：G17 Strict 多 rank；G16 的 C++ kernel 内 ghost 读取
+（当前仍是 padded patch + 串行 kernel，但已无全局 gauge 复制）；
+正式端口 `cuda/smear/stout` 多 rank 用例。G8/G27 的 MRHS 多 rank
+参考已由分布式 BiCGStab 补齐（2/4 rank PASS）。
+**资源**：本阶段作业保持在 ≤4 并发、单作业 ≤4 tasks/8 cpus/4 DCUs，
+全部结束，`squeue` 为空。
+
+> **2026-12-09 覆盖**：本节 G17 Strict 多 rank 按 §0.3 强制跳过（保留
+> 历史证据，不再实测/更新）；G9 归入 G40 混合精度任务；其余保留。
+
+### 12.6 下一批计划（据 2026-12-08 晚任务书）
+
+1. **G16 原生 halo**：**Python 层的全局复制已去除**——`_smear_multi_rank`
+   按轴执行 face `Sendrecv` 并拼接 patch，2/4 rank × c64/c128 全部与
+   串行逐位 0.0。剩余：把 `LatticeCloverDslash::_make_mpi` 的 gauge
+   halo 打包/交换抽成 `LatticeSet::exchange_gauge_halo`，让 kernel 越界
+   时直接从 `u_1dim/u_2dim` ghost 读取，省掉 padded patch；以及正式端口
+   `cuda/smear/stout` 多 rank 用例（**单 rank 用例已加入，30→31 例**）。
+2. **G17 Strict 多 rank**：**实测已可用**，无需新 coarse halo 代码
+   （2/4 rank c64、2 rank c128，真残差 5.6–6.8e-07、迭代 25–28，
+   作业 75300660/75300693/75300724/75300725）；正式端口多 rank
+   strict 用例仍属 G27。
+3. **G9 CUDA 细层 c64 smoother**：设备批次；L32 V-cycle 与真残差。
+4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9；cache 复用与
+   性能（墙钟必须带硬件身份）。**L32 KUPL 2-rank 已 PASS**（32 次/
+   6.559e-11/100.1 s，作业 75294643）；**L32 CUDA 4-rank 已 PASS**
+   （8.024e-10/49.48 s，作业 75294988；2 rank 单卡 16 GB OOM，4 rank
+   为可行配置）。**L32 Torch 阻塞**：4 rank/4×16 GB 在 Legacy MG 构建期
+   OOM（15.00 GiB 已用 + 申请 1.12 GiB；去 stout 同样失败，排除 stout），
+   需 8 rank/2 节点或 ≥32 GB 卡。**L48 阻塞**：账户组最多 8 DCUs（gres
+   按**每节点**计，2 节点用 `--gres=dcu:4` 正好 8），且 2 节点 `srun`
+   步骤在该 Slurm 上始终报 `Invalid generic resource (gres)
+   specification`——无 gres、显式 `--nodes=2`、`--gres=dcu:4` 三种语法
+   均已复现（75301995），需调度器侧修正后再跑。
+5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
+6. **文件读写性能优化（正确性优先）**：在保证读取正确的前提下，把
+   gauge/source/solution/cache 的 I/O 调到最佳：
+   - LIME/HDF5 一律按 rank slab + `h5py` mpio 读取，禁止每 rank 全量；
+     读出的 slab 与全量读取逐位一致是硬判据；
+   - HDF5 数据集按访问模式选 chunk/压缩；全零点源用稀疏数据集
+     （只分配点所在 chunk，实测 4 GB→3.9 MB）；
+   - 解与报告原子发布（`.partial` 仅在 PASS 后 rename），失败不发布；
+   - cache 单句柄一次写完，避免逐 dataset 覆盖重建；
+   - 报告记录 I/O 字节数、读写墙钟与硬件身份；性能结论必须与
+     正确性证据（逐位/真残差）同时给出。
+   - **已完成（2026-12-08 夜）**：Torch/CUDA 与 KUPL 三端解发布统一为
+     mpio rank-slab 直写（`publish_solution` / `_torch_publish_solution` /
+     `_native_publish_solution`），数据集用**连续布局**而非 `chunks=True`
+     ——并行 chunked 写要求每个 chunk 落在单 rank slab 内，h5py 自动分块
+     可能跨 slab；连续布局由 MPI-IO 合并各 rank 超切片，与
+     `gridoooxyzt2hdf5oooxyzt` 相同。正式端口 `export_solution` 改为
+     `.partial` + 屏障 + rank0 rename 的原子发布。2 rank（2×1×1×1）与
+     4 rank（2×2×1×1）对 1-rank 参考**逐位 0.0**，无 `.partial` 残留
+     （作业 75299043）；worker 报告新增 `solution_io`
+     （writer/seconds/bytes），2-rank 实测 1.19e-07 vs 1-rank；8³×16
+     同题写盘 **gather 0.0154 s / mpio 0.0351 s**，文件同为 793,184 B
+     （作业 75299088）；同一 mpio 路径在旧 `chunks=True` 布局下为
+     **3.59 s / 1,060,496 B**（作业 75298984），连续布局把自动分块的
+     写放大与启动开销同时消掉；`save_tensor_h5` 增加可选
+     `chunks`/`compression`/`compression_opts`，回归
+     `pyqcu/testing/python/test_io.py`。
+   - **生产复核（2026-12-08 23:40）**：L32 32³×64 c128、2 rank、stout、
+     t 反周期走新 `publish_solution`：32 次、真残差
+     **6.559232254412988e-11**（与旧 gather 版逐位同值）、PASS；
+     `solution_io` = mpio **0.361 s / 402,659,864 B**，新旧解
+     **max_abs_diff 0.0**（作业 75301765 对照 75294643）。该路径峰值
+     RSS 比 gather 版高约 0.5 GB，L32 需 `--mem=24G`（默认 14 GB
+     cgroup 会 OOM）。
+   - **原子发布失败路径（2026-12-08 23:48 / 2026-12-09 00:44）**：
+     `export_solution` 的 rank-0 后处理（属性/rename/digest）若抛错，
+     错误经 `comm.bcast` 同步给所有 rank 并统一返回
+     `solution_export="error"`；`publish_solution` 与 worker 的
+     Torch/native 发布器也把 rename 失败改成 `allgather` 传播，
+     不再让其他 rank 卡在后续 barrier。注入测试（rank 0 的
+     `os.replace` 强制抛 `OSError`）覆盖 export 与 publish 两条路径：
+     2 rank 均收到同一错误文本、目录无残留
+     （作业 75304881 / 75305415，`EXPORT_FAILURE_BROADCAST_PASS`）；
+     2/4 rank 成功路径复测仍逐位 0.0（75302157 / 75305307），
+     Torch gather/mpio 与 CUDA worker 报告正常（75305369 / 75305308）。
+     KUPL MG cache builder 的 rank-0 中间/最终 manifest 写入与
+     **任意 rank** 的 cache 校验都改为“捕获 + allgather/barrier”，
+     单 rank 失败不再挂住其他 rank；2-rank cache 构建 + 混合求解复测
+     PASS（真残差 5.2515e-07，`solution_io` mpio 0.029 s，
+     75305593 / 75305803），单 rank 缓存单测 13/13。
+
+验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
+硬件/环境身份与样本统计。
+
+### 12.7 暂停点（2026-12-09 03:13）与快问快测快答模式
+
+**用户指令**：暂停监视器、暂停当前任务，把进度同步到任务书；之后进入
+“快问、快测、快答”模式（问题优先、只跑最小必要验证，不再自行铺开长作业/大改动）。
+监视器已按用户明确指令停止，本轮不再自动续期。
+
+**仓库状态**
+- `main` = `e2e32c5a`（G9 QUDA 对照记录）；最近代码提交 `b7c30d51`
+  （c64 residual 修复）。工作树干净。
+- 源码 `cpp/cuda/qcu/include/lattice_clover_multigrid.h` 为 `b7c30d51` 内容；
+  镜像跨 solve 缓存的实验改动已保存到 `data/tmp/g9-cache-wip.patch` 并
+  从工作树回退。
+- **注意**：`pyqcu/cuda/libqcu.so` 当前 sha256 `4820bb94…`，是含缓存实验的
+  构建，与源码 `b7c30d51` **不一致**；继续任何 CUDA 实测前必须先用当前源码
+  重建（预期 `8a83249e…` 同源构建）。暂停期间不要引用该库的 fine64 结果。
+
+**G9 当前结论（未闭环）**
+- 正确性修复：`make_clover` 的奇偶 parity 必须分别建块（`_EVEN_`/`_ODD_`）；
+  c64 平滑后必须显式形成 `in - S x` 再转回 T 供粗层限制。
+- 8³×16 两级 V-cycle 正确性（同 cache/gauge/source）：fine64=0
+  **4.256420e-07**、fine64=1 **4.256389e-07**；1 rank。
+- L32 32³×64 levels=1、4 rank、stout、t 反周期：fine64=0
+  **8.0237e-10/49.54 s**，fine64=1 **8.0279e-10/48.94 s**（约 1.2%）。
+- 8³ 重复求解稳态（镜像缓存、warmup 后）：fine64=1 0.1445 s vs 0.1201 s，
+  **小格点净回退**（用户已明确：小格点只作正确性，不作生产性能判据）。
+- L32 `warmup=1/repeat=3` 的镜像缓存实验 **失败**（fine64=1 三次均
+  ~0.447 s、无真残差），根因是按 gauge 指针做进程级缓存键不安全
+  （warmup 与计时求解可能复用同一地址但内容不同）；该缓存方案不采用。
+- **L24 单卡/小规模对照**（历史实测，回答“qcu-mg 对比 qcu-bistabcg”）：
+  QCU 专用 BiCGStab **0.178 s/19 次** vs qcu-mg levels=1 CA-GCR
+  **0.451 s/36 方向**、levels=2 **2.475 s/32 方向**；`levels=1 post20`
+  平滑型预条件 0.199 s。**没有加速，最快仍是 fine BiCGStab**；根因是
+  粗校正每 cycle 仅 0.5–2%，外层长递推降迭代数但单方向成本抵消。
+- **QUDA 对照（同 gauge/source）**：8³×16 c128 BiCGStab 1 rank
+  **0.0577 s/28 次/9.127e-07**；L32 c128 BiCGStab 1 rank
+  **1.655 s/26 次/7.116e-10**。QCU L32 4 rank levels=1 为 49 s 量级，
+  迭代数/每迭代差距需另立课题，不归因 G9。
+
+**其他未闭环**：G16 kernel 内 ghost 读取与正式端口多 rank 用例；L48
+多节点 `srun` gres 语法（调度器）；L32 Torch c128 显存 OOM（需 8 rank/
+2 节点或 ≥32 GB 卡）；G38 tag 归档需用户明确指令。
+
+**快问快测快答规则**：只做问题要求的最小验证（优先单测/单点脚本/已有
+数据），不启动长的生产/性能作业；需要大作业时先说明理由与资源量。
+
+---
+
+## 13. 2026-12-09 当前状态（本文件建立时）
+
+- **Strict-MG 事实弃用**：接口保留，torch/CUDA/KUPL 三个
+  `StrictMultigrid` 与 `StrictMultigridCache` 构造即发
+  `StrictMultigridDeprecationWarning`；后续不再更新/优化/新增用例，
+  除非开发者明确要求。
+- **qcu-mg outer 弃用**：`ca-gcr`、`bicgstab*`（含 BiCGStabL）、`cg`
+  显式选择即发 `DeprecatedOuterSolverWarning`；生产 outer 统一 FGMRES。
+- **FGMRES/GCR 命名已分离**：C++ `run_gcr()` 更名 `run_fgmres()`；
+  门控日志 `GCR-GATE` 更名 `FGMRES-GATE`；CA-GCR 仍是独立的
+  `run_ca_gcr()`（bit 8）。
+- **C++ 默认 outer 已统一 FGMRES**：CUDA `parse_params()` 把零字改写为
+  `FGMRES|MR|mu_post(20)`、`_MG_MU_PRE_=-1`；旧 plain-BiCGStab 移到
+  显式弃用位 `_MG_MODE_BICGSTAB_=512`。KUPL C++ 本来就只有 FGMRES。
+  探针（作业 75317081/75317141）证明零字与显式 FGMRES 的解逐位相同
+  （rel 0.0），显式 512 走旧 BiCGStab 路径。
+- **库**：`cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` 均为
+  sha256 `455b2aa656cb14704b0d79d9b547f80fb41cf53cdf3f52b782f89aecccbc440c`
+  （源码含上述改名与默认改动）。2026-12-08 暂停点记录的 `4820bb94…`
+  （含已回退缓存实验）作废。
+- **进行中**：L24 KUPL/CUDA MG 快测子代理已超时（1 h），已产出 KUPL
+  BiCGStab、MG-L1、L2 cache 与 CUDA 日志/产物，结果已汇总到
+  `logs/v20261209052237.txt`（结论：两端 MG 均无加速）。
+- **G40-Torch 已完成（2026-12-09 06:21）**：`mixed_bistabcg` 采用 c64
+  sloppy 递推 + 每 `chunk=70` 步 c128 真残差刷新 + 近收敛移交 c128；
+  8³×16 2.337×（75 vs 70 次）、16³×32 2.189×（81 vs 78 次），真残差
+  9.25e-9/9.60e-9，解差 7.86e-8/9.03e-8；驱动
+  `pyqcu/testing/simple/torch_mixed_bistabcg.py`，跨端入口
+  `mixed_cross_check.py --torch-solver reliable`；证据
+  `logs/v20261209053554.txt`、`logs/v20261209062144.txt`。
+- **G40-CUDA 已完成（2026-12-09 06:04）**：L24 真实 LIME/c128/atol 1e-9，
+  full 13.083 s/914 次 vs mixed 9.763 s/1094 次 = 0.746×（1.34×），真残差
+  4.31e-10、解差 3.64e-8；**原生迭代 +19.7% 不满足字面判据**，等效 c128
+  工作量 666/914，已在 `logs/v20261209060418.txt` 如实记录；8³ 混合
+  1.94× 慢，仅作正确性门；默认 c64 回归 3/3 PASS。
+- **G40-KUPL 已完成（2026-12-09 06:17）**：L24 真实 LIME/c128/atol 1e-9，
+  full 42.080 s/31 次 vs mixed 31.795 s/31 次 = 0.756×（1.32×），
+  delta=0.01 为 28.911 s（0.687×）；真残差 4.10e-11、解差 9.55e-11；
+  迭代 31=31；8³ 解差 ≤5.3e-10；`KUPL_CLOVER_MIXED=1`，ABI 未改；
+  证据 `logs/v202612090617.txt`。
+- **G41 四端矩阵已闭环（2026-12-09 06:21）**：共享 8³×16 c128 随机
+  gauge/source，t 反周期，mass 0.1，tol 1e-8；torch/cuda/kupl/quda
+  的解残差 9.25e-9/6.23e-9/3.08e-10/7.43e-9，迭代 75/48/41/34，
+  相对 QUDA 解差最大 8.235e-8（判据 ≤1e-4，目标 ≤1e-5）；QUDA 必须做
+  自旋基 V 变换（未变换 0.62 假阴性）；`pyqcu.test --backend compare
+  --only solve` 6/6 PASS。证据 `logs/v20261209062144.txt`。
+- **G42 文档分层已完成（2026-12-09 05:53）**：README/RTD 用户最短路径、
+  `docs/{en,zh}/guide/production.py` 三内核多 rank 样例实跑 PASS。
+- **G42 MRHS 已补全（2026-12-09 06:41）**：新增
+  `docs/{en,zh}/guide/mrhs.py` 与 usage/README 的 MRHS 章节；一次 setup、
+  B 个右端项、逐 RHS 独立残差、shared-setup vs sequential 计时。KUPL
+  8³×16 c128 B=4 为 1.133×（3.331 vs 3.773 s），Torch 1.005×，CUDA
+  4³×8 c64 为 0.711×（小尺寸 setup 主导，如实记录）；中英文脚本实跑 PASS，
+  Sphinx -W 双语通过；证据 `logs/v20261209064133.txt`。
+- **G25/G16/L32/L48 收尾状态（2026-12-09 06:56）**：
+  * G25：正式 `pyqcu.test --backend kupl --only kupl/solve/bistabcg
+    --lattice-grid 1 1 1 2` 2 rank 在 `applyInitQcu` 内挂起
+    （faulthandler 栈：`pyqcu/kupl/qcu.py:274`），作业 75320936/75321310
+    均取消/超时；KUPL 后端本身的 2 rank 混合冒烟 PASS（作业 75320172，
+    31→31 迭代、残差 9.15e-11），故是**正式 runner 多 rank 未闭环**，
+    不能写成 PASS。4 rank 未测。
+  * G16：CUDA 多 rank stout ghost-patch 已于 2026-12-08 逐位 PASS；
+    C++ kernel 直接读 ghost 与多 rank 正式端口用例仍未完成。
+  * L32：历史 4 rank c128 生产 PASS（8.02e-10/49.54 s）保留为证据，
+    本批未重跑；L48 受 4 rank OOM 与 8 rank 排队历史限制，未重跑。
+- **下一步**：十轮复查、整理、push/tag/发布；已知边界必须在发布说明中
+  如实列出（CUDA 原生迭代 +19.7%、G25 正式多 rank 挂起、L48 未重跑）。
+  发布前正式门 `python -m pyqcu.test --quick` 已 **31/31 PASS、0 SKIP、
+  0 FAIL**（作业 75321032，427.9 s）。

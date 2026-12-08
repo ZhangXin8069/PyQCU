@@ -1,0 +1,65 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 05:22:37 +0800
+批次: l24-mg-quick-summary-20261209
+主任务: L24 单卡 KUPL-QCU / CUDA-QCU 的 Legacy-MG 相对本端 BiCGStab 加速复核（子代理超时遗留产物汇总）
+触发原因: 阶段成果
+摘要: CUDA MG-L1 0.188–0.230 s vs BiCGStab 0.217 s（无真实加速，约 0.87–1.15×）；KUPL 原生 BiCGStab 10.743 s，MG-L1 11.2–11.3 s、L2 15.3–15.9 s——MG 均无加速（L1 慢约 5%，L2 慢约 43–48%）
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 条件与产物
+- 子代理运行 20261209T035047.lKUeWl，1 h 超时；产物在
+  `data/tmp/l24-mg-quick/`（JSON/H5/日志齐全）。
+- 输入：真实 LIME `beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+  （sha256 `0a087865…`），24³×64，c64，mass −0.277，kappa 0.1343002955，
+  csw 1.160920226，t 反周期（`[1,1,1,-1]`），atol 1e-6，max_iter 1000，
+  stout=0，源由 laplace-eigen/点源路径生成（各档 JSON 记录 seed 42）。
+- 硬件：CUDA 单 DCU Z100SM（1 node / 1 task / 2 CPU / 1 DCU）；
+  KUPL 1 rank CPU，OMP_NUM_THREADS=4，1 node / 1 task。
+
+### S2 — CUDA/DCU 结果
+| 档 | iters | 独立真残差 | median 墙钟 | 相对 BiCGStab |
+|---|---:|---:|---:|---:|
+| 原生 `applyCloverBistabCgQcu` | 28 | 6.344996e-05（c64 地板，acceptance 2.44e-4） | 0.216812 s | 1.00× |
+| MG levels=1（worker，FGMRES+MR+post20） | — | 3.922968e-07 | 0.188312 s | 1.15× |
+| MG levels=1（simple 驱动） | 38 | 5.408521e-07 | 0.230425 s | 0.94× |
+
+判读：0.188 s 与 0.230 s 的差异主要来自驱动/残差检查路径不同（同配置 MG
+三次样本 MAD 仅 8.06e-05 s）；以同一 simple 驱动口径看，**MG-L1 比
+BiCGStab 慢约 6%，没有真实加速**。CUDA BiCGStab 的 6.34e-5 残差是 c64
+dtype floor（`atol_relaxed_by_dtype_floor=true`），不是实现缺陷。
+
+### S3 — KUPL 结果
+| 档 | iters | 独立真残差 | 墙钟 | 说明 |
+|---|---:|---:|---:|---|
+| 原生 Clover BiCGStab | 19 | 5.326522e-07（独立 NumPy，PASS） | 10.742540 s | 作业 75318399（`srun -n1`，4 OMP） |
+| MG levels=1 | 19 | 5.967945e-07（一次完整独立检查） | 11.208–11.324 s（3 样本） | 计时样本跳过独立残差，故状态 WARN |
+| MG levels=2 | — | 2.166221e-07（build 档），运行档 PASS | 15.341–15.938 s（含 build 8.15 s） | 比 L1 慢 1.36–1.42× |
+
+判读：以本机同口径（1 rank、4 OMP、同一 LIME/源、c64、atol 1e-6）：
+BiCGStab **10.743 s/19 次**；MG-L1 **11.21–11.32 s/19 次**（慢约 5%）；
+MG-L2 **15.34–15.94 s**，相对 BiCGStab 慢约 43–48%（另有 8.15 s cache build）。
+**KUPL 也没有 MG 加速**。注意子代理早期用 `applyCloverMultigridQcu
+levels=1` 冒充 BiCGStab（该路径仍是 FGMRES+deflate），本次已用
+`benchmark_kupl_lime_mpi` 的真实 `applyCloverBistabCgQcu` 补齐；历史
+L24 的 0.248 s 是 32 rank×18 thread，与本轮 1 rank×4 OMP 不可直接比较。
+
+### S4 — 结论与后续
+- **CUDA：MG-L1 无真实加速**（约 0.94–1.15×，跨驱动口径），与历史 L24
+  结论一致；L2 未在 CUDA 上测（cache 缺失）。
+- **KUPL：BiCGStab 10.743 s 为最快；MG-L1 慢约 5%，L2 慢约 43–48%**，
+  无加速。CUDA 侧补 L2 cache 后再测 L2；所有对照进入 G41 四端矩阵。
+- 后续（G40/G41）：L24 结论只作“Legacy-MG 无加速”的证据；G40 必须走
+  内核级混合精度（减少每迭代成本），不能靠 MG 层次。
+
+## 验证与证据
+- 测试/检查: 解析 `data/tmp/l24-mg-quick/*.json` 与
+  `kupl-75316051.log`/`kupl-base-75316154.log`/`cuda-75315861.log`；
+  库 sha256：CUDA `455b2aa6…`，KUPL `99fdebf9…`。
+- 结果: CUDA 与 KUPL 的 Legacy-MG 均无相对 BiCGStab 的加速；CUDA MG-L1 约
+  0.94–1.15×，KUPL MG-L1 约 0.95–0.96×、L2 约 0.67–0.70×（相对 BiCGStab）。
+- 资源: 子代理期间作业 75315861/75316051/75316154/75316465 等，均 1 node /
+  1 task / ≤2 CPU / 1 DCU 或 CPU；补测 75318399（1 node、1 task、4 CPU、
+  1 DCU、Elapsed 约 60 s）；结束后 `squeue` 为空。

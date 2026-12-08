@@ -1,0 +1,116 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 06:21:44 +0800
+批次: g40-three-backend-g41-four-end-20261209
+主任务: G40 三端真加速混合精度 qcu-bistabcg（CUDA/Torch/KUPL）与 G41 四端交叉正确性矩阵
+触发原因: 阶段成果
+摘要: 三端均取得相对全 c128 的真实加速（Torch 16³×32 2.19×、CUDA L24 0.746×、KUPL L24 0.756×）；同一 8³×16 gauge/源上 cuda-qcu/torch-qcu/kupl-qcu/quda 四端解相对差最大 8.23e-8（QUDA 参考），独立真残差 3.08e-10…9.25e-9，G41 PASS
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — G40 三端汇总
+
+| 端 | 档位/输入 | 全 c128 | 混合 | 相对 full | 独立真残差 | 迭代 | 解差 vs full |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Torch | 16³×32 随机场 c128，mass 0.1，csw 1.160587196，tol 1e-8 | 30.118 s / 78 次 | **13.761 s / 81 次** | **2.189×** | 9.60e-9 | +3.8% | 9.03e-8 |
+| Torch | 8³×16 共享 G41 场，同参数 | 1.381 s / 70 次 | **0.591 s / 75 次** | **2.337×** | 9.25e-9 | +7.1% | 7.86e-8 |
+| CUDA | L24 24³×64 真实 LIME，mass −0.277，csw 1.160920226，stout 1，t 反周期，tol 1e-9 | 13.083 s / 914 次 | **9.763 s / 1094 次** | **0.746× (1.34×)** | 4.310e-10 | 原生 +19.7%，等效 c128 工作量 666 | 3.635e-8 |
+| KUPL | L24 24³×64 真实 LIME，同物理参数，tol 1e-9 | 42.080 s / 31 次 | **31.795 s / 31 次** | **0.756× (1.32×)** | 4.103e-11 | **31 = 31** | 9.55e-11 |
+| KUPL | 同 L24，delta=0.01 | 42.080 s / 31 次 | 28.911 s / 31 次 | 0.687× (1.46×) | 4.082e-11 | 31 = 31 | — |
+
+- 三端均使用“Krylov 递推 c64 + 解/真残差 c128”的单次求解内混合精度，默认关闭、
+  显式开关启用；ABI（58-int params / 8-real argv / 101-int set_ptrs）未改。
+- CUDA 开关：`PYQCU_CLOVER_BISTABCG_MIXED=1`（另 `_INTERVAL` 默认 48、
+  `_DELTA` 默认 1e-5）；KUPL 开关：`KUPL_CLOVER_MIXED=1`（`_DELTA` 默认 0.1）。
+- Torch：`pyqcu.torch.solver.mixed_bistabcg`，`chunk` 默认由 50 调为 **70**
+  （8³/16³ 扫描：chunk 70 的 75/81 次与 2.337×/2.189×；chunk 75 为 79/83 次与
+  2.297×/2.275×；chunk 50 为 104/104 次与 1.78×/2.00×）。
+- 加速结论边界：CUDA 在 8³×16 上混合反而慢 1.53×（15.0→22.9 ms），镜像
+  建立开销无法摊销；8³ 仅作正确性门，生产加速以 L24 为准。Torch/KUPL 的
+  8³ 墙钟受共享登录节点负载影响，不作加速结论；G41 只用其解/残差。
+
+#### S1.1 — CUDA 迭代数口径（重要）
+CUDA L24 原生计数 1094 = 856 c64 + 238 c128 polish > 914 全 c128（+19.7%）。
+按 c128 等效工作量 238 + 856/2 ≈ 666 < 914，墙钟也确实下降，但**字面“迭代数
+不劣化”不成立**，不得写成满足。扫描 `_INTERVAL` 12/24/48/96：
+980 次/13.50 s、998 次/12.18 s、1094 次/9.76 s、1360 次/11.55 s——默认 48 是
+墙钟最优，无法在保持 1.34× 加速的同时把原生计数压到 ≤914。根因是 c64 递推
+精度地板：最后约 3 个数量级必须由 c128 polish 完成。
+
+### S2 — G41 四端交叉矩阵（同一 gauge/source）
+
+输入（共享资产，`data/tmp/g41-shared-8x8x8x16/`）：
+- lattice `8×8×8×16`，c128，mass 0.1，kappa 0.12195121951219513，
+  csw 1.160587196，tol 1e-8（相对），t 反周期 `(1,1,1,-1)`；
+- gauge：σ=0.12 seed=2026，HDF5 sha256
+  `2eeda3a498ca25dcdaad1444eda7211e26489f35e707234561151a5cfafd0f1c`；
+- source：seed=7 归一化随机源，HDF5 sha256
+  `febb4b0efeb66e319dfb3b2db421817f004bbf41321441e611dee44fc2fc7491`。
+
+| 端 | 解文件 | 独立真残差 | 迭代 | 解 vs QUDA |
+|---|---|---:|---:|---:|
+| torch-qcu 混合 | `data/tmp/g41-solutions/torch-mixed.h5` | 9.249e-09 | 75 | 8.235e-08 |
+| cuda-qcu 混合 | `data/tmp/g41-solutions/cuda-mixed.h5` | 6.228e-09 | 48 | 6.192e-08 |
+| kupl-qcu 混合 | `data/tmp/g41-solutions/kupl-mixed.h5` | 3.081e-10 | 41 | 5.700e-08 |
+| quda c128（参考） | `data/tmp/g41-solutions/quda-c128-spin.h5` | 7.428e-09 | 34 | — |
+
+- 判据：四端解向量相对差 ≤1e-4（目标 1e-5），实测**最大 8.235e-8**（全部
+  两两组合最大 9.49e-8）；四端独立真残差均 ≤1e-8；**G41 PASS**。JSON:
+  `data/tmp/g41-solutions/cross-4end.json`。
+- 残差由**同一个独立 c128 Torch Wilson-Clover 算符**从共享 gauge/source 重算，
+  不是任何一端的自报递推残差。
+- full-vs-mixed 同端解差：Torch 7.86e-8、CUDA 5.99e-8、KUPL **2.71e-16**。
+
+#### S2.1 — QUDA 自旋基（必读）
+QUDA 1.1.0 的 dslash 核使用 `{γx,−γy,γz,γ5}`，PyQCU 使用
+`{γx,γy,γz,γt}`，`A_q = V A_p V⁻¹`。直接比较未变换的源/解会得到
+`rel≈0.62` 的假阴性（本轮复现：QUDA 解在 PyQCU 算符下残差 0.483）。
+正确做法：给 QUDA 的源乘 `V`、把 QUDA 解乘 `V⁻¹` 后再比较；本轮用
+`data/tmp/quda-pyqcu/t_dir_V_correct.json`，四端对照才回到 1e-8 量级。
+`quda_bistabcg.py` 已新增 `--spin-transform PATH`，专门用于该变换。
+
+### S3 — 正式端口与基线
+- `python -m pyqcu.test --backend compare --only solve --lattice-size 8 8 8 16
+  --dtype c128 --gauge random --source random --seed 42 --atol 1e-8
+  --max-iter 2000 --repeat 1 --warmup 1`（作业 75319639）：
+  **6 cases / 6 pass / 0 skip / 0 fail**，torch/kupl/cuda/quda 的
+  solve/bistabcg 与 torch/kupl 的 solve/cg 全部 PASS；89.28 s。JSON:
+  `data/tmp/g41-pyqcu-test-compare.json`。
+- 该正式门使用其自生成随机场，不是上面的共享资产；共享资产的四端对照由
+  `pyqcu/testing/simple/g41_cross_check.py` 完成。`pyqcu.test` 当前不导出
+  “四端混合精度解向量矩阵”，故该脚本是必要补充，判据已写在脚本 docstring。
+- KUPL 默认路径回归：`python -m pyqcu.test --only kupl/solve/bistabcg` PASS
+  （c64、8³×16、25 次、1.56e-7，见 `logs/v202612090617.txt`）。
+- CUDA 默认路径回归：`--backend dcu --quick` 的
+  `cuda/solve/bistabcg + cuda/dslash/wilson + cuda/smoke/init_end`
+  **3/3 PASS**（见 `logs/v20261209060418.txt`）。
+
+### S4 — 产物与库
+- CUDA 库 `pyqcu/cuda/libqcu.so` sha256
+  `0507b1feb5b8def9f7eb52b8a2cf0ff22b2e8aed00436d953632423e19ff908a`；
+- KUPL 库 `cpp/kupl/qcu/libqcu.so` → `build/libqcu.so.0.1.0`，sha256
+  `946b04f30bef5326bab6debfa2bbaaea410b7bde9da46d0570310a6719e7d92a`；
+- 新增/修改：`pyqcu/torch/solver/_mixed_bistabcg.py`（chunk 默认 70）、
+  `pyqcu/testing/simple/torch_mixed_bistabcg.py`、
+  `pyqcu/testing/simple/g41_cross_check.py`、
+  `pyqcu/testing/python/test_mixed_bistabcg.py`（3/3 PASS）、
+  `pyqcu/testing/simple/quda_bistabcg.py --spin-transform`；
+  C++ 侧由 CUDA/KUPL 子代理修改并各自记录在
+  `logs/v20261209060418.txt`、`logs/v202612090617.txt`。
+
+## 验证与证据
+- 单元契约：`pyqcu/testing/python/test_mixed_bistabcg.py` 3 passed（作业
+  75319290，1 node/1 task/2 CPU/1 DCU，Elapsed 14 s）。
+- Torch 驱动：作业 75319048（8³/16³）、75319465/75320071（共享资产解，
+  chunk 70）、75319711/75319787/75319847（chunk 扫描）；均 1 node/1 task/
+  ≤4 CPU/1 DCU。
+- G41：作业 75319880（CUDA 共享资产 full+mixed）、75320245（KUPL 共享资产
+  full+mixed，1 node/1 task/4 CPU）、75319625（QUDA 带自旋变换）；G41 脚本
+  在 CPU 上重算残差/解差。
+- pyqcu.test 四端：作业 75319639，1 node/1 task/4 CPU/1 DCU，Elapsed 89 s。
+- 资源：并发作业全程 ≤4；G40/G41 直属作业最多 1–2 个同时；各作业结束后
+  `squeue -u $USER` 为空（监控事件 jobs=0）。子代理作业清单见其各自日志。
+- 未完成/边界：CUDA 原生迭代计数不满足字面判据（见 S1.1）；CUDA 多 rank
+  混合未启用（单 rank 门控，多 rank 自动回退全 c128）；L32/L48 未测；
+  Torch 8³/16³ 是 DCU 单卡、随机场，不是 L24 真实 LIME。

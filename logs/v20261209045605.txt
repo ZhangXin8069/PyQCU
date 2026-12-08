@@ -1,0 +1,64 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 04:56:05 +0800
+批次: strict-deprecate-outer-defaults-20261209
+主任务: Strict-MG 事实弃用、qcu-mg outer 弃用标记与警告、FGMRES/GCR 命名分离、C++ 端口默认 outer 统一为 FGMRES
+触发原因: 阶段成果
+摘要: 三端 Strict 构造即警告；ca-gcr/bicgstab*/cg outer 选择即警告；run_gcr 更名 run_fgmres、GCR-GATE 更名 FGMRES-GATE；CUDA C++ 零字默认改写 FGMRES|MR|post20，显式 512 为弃用 BiCGStab；探针证明零字与显式 FGMRES 解逐位相同
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — Strict-MG 事实弃用
+- 新增 `pyqcu/_multigrid_warnings.py::StrictMultigridDeprecationWarning` 与
+  `warn_strict_multigrid_deprecated()`；torch/CUDA/KUPL 三个
+  `StrictMultigrid.__init__` 与 `StrictMultigridCache.__init__` 构造即警告。
+- 根 `AGENTS.md`、`pyqcu/testing/AGENTS.md`、6 个技能、4 份 docs、3 个 C++ 文件
+  与类 docstring 均标记：接口保留、仅对照/参考，除非用户强制要求否则后续不更新。
+
+### S2 — qcu-mg outer 的 ca-gcr / bicgstab* / cg 事实弃用
+- 新增 `DeprecatedOuterSolverWarning` 与 `warn_deprecated_outer_solver()`；
+  `--outer ca-gcr|bicgstab|bicgstab-l|cg` 显式选择时警告，`fgmres/default` 不警告。
+- 触发点：`simple/qcu_multigrid.py`、`simple/kupl_multigrid.py`、
+  `simple/mpi/worker.py`（覆盖 mpi/qcu_multigrid 与 mpi/solve_case）。
+- 各驱动 `--help`、`_MG_MODE_*` 常量注释、skills 与
+  `docs/qcu_quda_multigrid_algorithms.md` 同步标记。
+
+### S3 — FGMRES 与 GCR 命名分离
+- C++：`run_gcr()` → **`run_fgmres()`**（定义、`_MG_MODE_FGMRES_` 分派、
+  CA-GCR Gram 崩退备用调用、全部注释）；`run_ca_gcr()` 保持独立（bit 8）。
+- 日志：`GCR-GATE` → **`FGMRES-GATE`**；worker 统计同时接受历史名。
+- KUPL 注释/测试、`cpp/cuda/qcu/AGENTS.md`、`skills/pyqcu-cuda|multigrid|tune|testing-qcu`
+  同步；`large_volume` 基准参数 `gcr` → `fgmres`（标签 `_FGMRES`），
+  CLI 以 `--fgmres/--no-fgmres` 为主、`--gcr/--no-gcr` 仅历史别名。
+- 历史报告（`report.md`、strict comparison 等）保留旧名作为既往证据。
+
+### S4 — 所有 qcu-mg 端口默认 outer = FGMRES
+- Python 驱动原本已全默认 `fgmres`；本次补齐遗留：
+  `pyqcu/test/native.py` 的 CUDA full-mode native MG 显式写
+  `FGMRES|MR|mu_post(20)`（不再留 0），KUPL 写 `FGMRES|MR`；
+  `large_volume` 默认 `fgmres=True`。
+- **C++ CUDA 默认**（用户要求）：`parse_params()` 在零字时改写为
+  `FGMRES|MR|mu_post(20)` 并设 `_MG_MU_PRE_=-1`；新增
+  `_MG_MODE_BICGSTAB_ = 512` 作为显式弃用位，互斥校验覆盖
+  FGMRES/CA-GCR/BiCGStabL/CG。KUPL C++ 一直只有 FGMRES 一个外层。
+- Python 侧 `"bicgstab"` 映射改为 512（`qcu_multigrid.py`、`worker.py`
+  含 tune 的 `_mode_word`、`large_volume`），避免零字被默认成 FGMRES 后
+  失去消融入口。
+
+### S5 — 验证
+- 全量重建：`build-nv.sh` SUCCESS；`cpp/cuda/qcu/libqcu.so` =
+  `pyqcu/cuda/libqcu.so` = sha256 `455b2aa656cb14704b0d79d9b547f80fb41cf53cdf3f52b782f89aecccbc440c`。
+- 探针作业 `75317081`/`75317141`（1 node / 1 task / 2 CPU / 1 DCU）：
+  - 零字运行日志走 `run_fgmres`（`Final res: 2.612624e-07`，n_vcycles=56）；
+  - 零字与显式 `FGMRES|MR|mu_post(20)` 的解 **rel 0.0 / maxabs 0.0**（逐位相同）；
+  - 显式 `512` 走旧 BiCGStab 路径（日志 `FINAL TRUE residual (full-op)`、
+    `reason=iteration_limit after 200 iterations`，与 FGMRES 解差 3.30e-2）。
+- `--list` 仍 31 例；form 审计 PASS；`git diff --check` 通过；队列为空。
+
+## 验证与证据
+- 测试/检查: 全量 CUDA 构建、默认 outer 探针（零字 vs 显式 FGMRES vs 512）、
+  Python 语法、`pyqcu.test --list`、form 审计、`git diff --check`。
+- 结果: C++ 默认零字 = FGMRES 已实证（逐位解相同）；显式弃用 BiCGStab 位可用。
+- 资源: 探针 2 个作业，各 1 node / 1 task / 2 CPU / 1 DCU，各约 40–60 s；
+  构建在登录节点 `-j8`；结束 `squeue` 为空。

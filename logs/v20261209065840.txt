@@ -1,0 +1,109 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 06:58:40 +0800
+批次: final-ten-round-review-20261209
+主任务: G40/G41/G42 与弃用/文档改动的十轮发布前复查
+触发原因: 复查
+摘要: 十轮复查完成：正式快速门 31/31 PASS/0 SKIP/0 FAIL（427.9 s）；四端 G41 解差最大 8.235e-8；G40 三端加速成立（CUDA 迭代口径已披露）；Sphinx -W 双语通过；form 审计与大文件闸门通过；G25 正式 2 rank 仍在 applyInitQcu 挂起，L48 未重跑，均列为已知边界
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 十轮复查
+
+### R1 — 变更范围与格式
+- 81 个已跟踪文件修改 + 20 个新增文件（含 `docs/{en,zh}/guide/mrhs.py`、
+  `pyqcu/torch/solver/_mixed_bistabcg.py`、三个测试/驱动脚本）。
+- `git diff --check` 通过；`python -m py_compile` 对新 Python 文件全部通过。
+- `bash skills/pyqcu-form/form-audit.sh`：PASS（45 个技能目录一致，19 个既有
+  资产 finding 豁免）。
+- 大文件闸门：`form-large-files-check.sh --root .` 通过（无新增/修改文件
+  >10 MB）。
+
+### R2 — 正式快速门
+- 作业 75321032，1 node / 1 task / 4 CPU / 1 DCU，Elapsed 427.9 s：
+  `python -m pyqcu.test --quick --json ... --junit ... --markdown ...`。
+- **31 PASS / 0 SKIP / 0 FAIL**；覆盖 torch、kupl、cuda、quda 的 tier-0
+  用例。JSON/JUnit/Markdown 在 `data/tmp/quick-final.*`。
+- 同套件输出确认 Strict-MG deprecation warning 实际触发；Legacy-MG PASS。
+
+### R3 — 单元/契约
+- `pyqcu/testing/python/test_mixed_bistabcg.py`：3 passed（作业 75319290，
+  1 node / 1 task / 2 CPU / 1 DCU，Elapsed 14 s）。
+- `mixed_bistabcg` 的 c128 残差、绝对容差路径、chunk/max_iter 校验均通过。
+
+### R4 — G40 三端证据
+- Torch：8³×16 c128 全 c128 70 次/1.381 s vs 混合 75 次/0.591 s
+  = **2.337×**，真残差 9.25e-9；16³×32 78 次/30.118 s vs 81 次/13.761 s
+  = **2.189×**，真残差 9.60e-9；解差 7.86e-8/9.03e-8。
+- CUDA：L24 真实 LIME 全 c128 914 次/13.083 s vs 混合 1094 次/9.763 s
+  = **0.746×**（1.34×），真残差 4.31e-10，解差 3.64e-8；**原生迭代
+  +19.7%，字面判据不满足**，等效 c128 工作量 666/914；已在日志与发布说明
+  明确披露，未改判据。
+- KUPL：L24 全 c128 31 次/42.080 s vs 混合 31 次/31.795 s = **0.756×**
+  （1.32×），delta=0.01 为 0.687×；真残差 4.10e-11，解差 9.55e-11。
+- 三端默认路径均未被混合改动破坏：CUDA c64 回归 3/3 PASS；KUPL
+  `kupl/solve/bistabcg` PASS；Torch quick 用例 PASS。
+
+### R5 — G41 四端矩阵
+- 同一 8³×16 c128 gauge/source，t 反周期，mass 0.1，csw 1.160587196，
+  tol 1e-8。
+- torch/cuda/kupl/quda 独立真残差 9.249e-9 / 6.228e-9 / 3.081e-10 /
+  7.428e-9；迭代 75/48/41/34；相对 QUDA 解差 8.235e-8（判据 1e-4，
+  目标 1e-5）→ **PASS**。
+- QUDA 自旋基 V 变换已纳入 `quda_bistabcg.py --spin-transform`；未变换的
+  0.62 是假阴性，已在日志中固化。
+
+### R6 — G42 文档
+- `sphinx-build -W -b html docs/en`、`docs/zh` 均 build succeeded
+  （Sphinx 8.1.3）。
+- `docs/{en,zh}/guide/production.py` 已在 torch CPU 1/2 rank、kupl 1/2 rank、
+  cuda 1 DCU 实跑 PASS（G42 原日志）。
+- 新增 `docs/{en,zh}/guide/mrhs.py`：KUPL 8³×16 c128 B=4 1.133×、
+  Torch 1.005×、CUDA 4³×8 c64 0.711×；逐 RHS 独立残差；中英文脚本均实跑
+  PASS。README/usage 的用户/开发者分层已符合 §0.2。
+
+### R7 — 弃用与命名
+- Strict-MG 所有构造路径发出 `StrictMultigridDeprecationWarning`；
+  qcu-mg outer `ca-gcr`/`bicgstab*`/`cg` 显式选择发出
+  `DeprecatedOuterSolverWarning`；生产默认 outer 统一 FGMRES。
+- C++ `run_gcr`→`run_fgmres`、`GCR-GATE`→`FGMRES-GATE`；零字默认
+  `FGMRES|MR|mu_post(20)`；显式 512 走旧 BiCGStab。命名分离检查通过。
+- 未修改 Strict-MG 算法本体，未为 deprecated 项新增优化。
+
+### R8 — ABI 与生命周期
+- `params` 58、`argv` 8、`set_ptrs` 101；CUDA/KUPL 混合均为环境变量
+  opt-in，默认关闭，未改 C API 符号或签名。
+- `applyInitQcu` → 操作 → `applyEndQcu` → `_SET_INDEX_ += 1` 顺序未变；
+  KUPL 混合镜像使用独立 c64 `LatticeSet`，析构时恢复父 stream。
+- quick 套件的 ABI/生命周期用例 PASS。
+
+### R9 — 资源与清洁
+- 复查期间同时作业 ≤4；最后一次快速门 1 node/1 task/4 CPU/1 DCU，
+  Elapsed 427.9 s；G25 诊断作业 75321310 1 node/2 tasks/2 CPU，
+  Elapsed 48 s；结束后 `squeue -u $USER` 为空。
+- 所有新增/修改文件 <10 MB；未发现私钥/API token（仅技能文档中的环境
+  变量名与 KUPL 哨兵常量）。
+- `logs/AGENTS.md` 已登记本轮日志；`logs/v20261209.txt` §13 已更新。
+
+### R10 — 已知边界（必须披露）
+1. **G25**：正式 `pyqcu.test --backend kupl --only kupl/solve/bistabcg
+   --lattice-grid 1 1 1 2` 在 `applyInitQcu` 内挂起（faulthandler 栈
+   `pyqcu/kupl/qcu.py:274`），2 rank 正式 runner 未闭环；KUPL 后端自身的
+   2 rank 混合冒烟已 PASS（31→31、9.15e-11），但不得把正式 runner 写成
+   PASS。4 rank 未测。
+2. **G16**：CUDA 多 rank stout ghost-patch 已有逐位 PASS；C++ kernel 直接
+   读 ghost 与多 rank 正式端口用例仍未完成。
+3. **L32/L48**：L32 历史 4 rank c128 生产 PASS 保留；本批未重跑。L48 受
+   4 rank OOM、8 rank 排队历史限制，未重跑；不得宣称 L48 生产完成。
+4. **CUDA 原生迭代 +19.7%**：见 R4，墙钟加速成立但字面“迭代数不劣化”
+   不成立。
+5. 8³×16 CUDA 混合比 full 慢 1.53×（镜像建立不可摊销），只作正确性门。
+6. Torch 8³/16³ 使用随机场，不是 L24 真实 LIME；L24 加速由 CUDA/KUPL 端
+   证明。
+
+## 验证与证据
+- 正式门：`data/tmp/quick-final.json/xml/md`，31/31 PASS。
+- 四端：`data/tmp/g41-solutions/cross-4end.json`，PASS。
+- 文档：`data/tmp/sphinx-en`、`data/tmp/sphinx-zh`，build succeeded。
+- 复现命令与产物见 `logs/v20261209062144.txt`、`v20261209064133.txt`、
+  `v20261209060418.txt`、`v202612090617.txt`。
+- 资源：复查作业 75321032/75321310，均 COMPLETED/CANCELLED 后 queue 为空。

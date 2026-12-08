@@ -1,0 +1,205 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 06:17 +0800
+批次: g40-kupl-mixed-20261209
+主任务: G40 KUPL 端：原生 Clover BiCGStab 真混合精度（c64 Krylov 递推 + c128 解/reliable update），相对全 c128 的真实墙钟加速
+触发原因: 阶段成果
+摘要: KUPL 原生 Clover BiCGStab 新增单次求解内混合精度（默认关闭）：Krylov 向量 r/rhat/p/v/t 与 Schur 补 matvec 用 c64（c64 镜像算子，走既有 LatticeSet<float> 路径），解 x 与 reliable update 真残差用 c128。L24 24³×64 真实 LIME、点源、t 反周期、c128、atol 1e-9：混合 median 31.795 s vs 全 c128 42.080 s = 0.756×（1.32×），迭代 31/31、独立真残差 4.10e-11/6.08e-11、解相对差 9.55e-11；delta=0.01 时 28.911 s = 0.687×。8³×16 c128 解相对差 1.3e-11…5.3e-10、残差 ≤1.2e-10、迭代不劣化。ABI 不变，默认 c128 路径行为不变。
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 0. 结论（G40 KUPL 验收）
+
+| G40 判据 | 要求 | 实测（默认 delta 0.1） | 判定 |
+|---|---|---|---|
+| L24 混合 median 相对全 c128 | ≤0.8× | **0.756×**（31.795 s vs 42.080 s，同作业相邻两档） | PASS |
+| 独立真残差（c128） | ≤1e-8 | **4.103e-11**（全 c128 6.083e-11） | PASS |
+| 迭代数不劣化 | 不劣化 | **31 vs 31** | PASS |
+| 8³×16 c128 混合 vs 全解相对差 | ≤1e-5（目标 1e-6） | **2.13e-10**（点源/反周期）；1.33e-11…5.27e-10（其余档） | PASS |
+| 8³×16 独立真残差 | ≤1e-8 | **8.57e-11**（点源/反周期）；1.17e-11…9.00e-11（其余档） | PASS |
+
+- 显式开关 `KUPL_CLOVER_MIXED=1`，**默认关闭**；关闭时 c128 路径与改动前行为
+  等价（跨构建解差 ≤3.3e-16，等于同一库两次运行的 OpenMP 归约抖动），
+  58-int params / 8-real argv / 101-int set_ptrs **ABI 未改**。
+- 库 sha256 `946b04f30bef5326bab6debfa2bbaaea410b7bde9da46d0570310a6719e7d92a`
+  （`cpp/kupl/qcu/build/libqcu.so`，`cpp/kupl/qcu/libqcu.so` 同源软链）。
+- 默认路径回归：C++ `kupl_qcu_tests --lattice 4 2 2 4` 单 rank 两种精度 PASS；
+  正式端口 `python -m pyqcu.test --only kupl/solve/bistabcg` PASS
+  （c64、8³×16、25 迭代、相对误差 1.56e-7）。
+- 未完成：多 rank 混合（进行中，见 §5）、L32/L48、G41 四端汇总（本日志只给
+  KUPL 端输入/解/残差/迭代）。
+
+## 1. 设计与算法（借鉴 quda-bistabcg，不复制代码）
+
+参照 `~/quda/lib/inv_bicgstab_quda.cpp`（QUDA BiCGstab 非 pipeline 路径）：
+
+- **c64（sloppy）**：Krylov 递推向量 `r/rhat/p/v/t` 用 c64 存储；Schur 补 matvec
+  用 c64 镜像算子——`gauge`、`clover[parity]`、`inverse[1-parity]` 下采样成
+  `Complex<float>`，交给内部惰性构建的 `LatticeSet<float>`，因此 dslash、
+  clover onsite、MPI halo、OpenMP 分块全部复用既有 c64 代码，不是第二套 kernel。
+- **c128（high）**：解 `x` 每次迭代 `x += alpha p + omega r`（float 分量在
+  double 中乘加）；reliable update 的真残差 `r_true = b - S_c128 x` 用 c128
+  算符重算。
+- **标量**：`rho/alpha/omega/beta` 与三次融合归约（`(rhat,v)`、`(t,t)+(t,r)`、
+  `(rhat,r)+(r,r)`）的累加均为 double；QUDA 的 BiCGstab scalar 也是 double。
+- **reliable update**：`rNorm < delta*maxrr`（`delta` 默认 0.1，即 QUDA
+  `reliable_delta` 默认；`maxrr` 为上次更新以来的最大残差范数）时用 c128
+  重算真残差、替换递推残差并重置 `maxrr/maxrx`；`x` 始终在 c128，无需
+  QUDA 的 `y` 累加器拆分。
+- **停机与 fail-closed**：c64 递推达到 `max(rel_tol,4ε₂)·‖b‖` 后停止，最终再用
+  c128 Schur 真残差 ≤ `max(rel_tol, floor_c128)·‖b‖` 校验；随后照旧做全场
+  c128 真残差校验（`apply_full_operator` + 独立 Python torch 残差）。
+- **边界**：镜像 `LatticeSet<float>` 使用构造时复制的 101 项 `set_ptrs` 表，
+  因此与父集合读到同一个边界相位字（`set_ptrs[100]`），t 反周期一致。
+
+开关（环境变量，不改 ABI）：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `KUPL_CLOVER_MIXED` | 未设置 = 关 | 显式启用；`0/false/no/off` 关闭。仅 c128 集合生效；c64 求解忽略 |
+| `KUPL_CLOVER_MIXED_DELTA` | `0.1` | reliable update 阈值；0.01 = 每两阶一次 |
+
+内存代价（L24 1 rank）：c64 gauge 0.25 GB + clover/inverse 1.02 GB + 5 个 c64
+向量 0.21 GB + c64 scratch ~0.9 GB；作业 75319643 峰值 MaxRSS **10,967,024 KiB（10.46 GiB）**
+（14 GB cgroup 配额内）。
+
+## 2. 代码改动
+
+| 文件 | 改动 |
+|---|---|
+| `cpp/kupl/qcu/include/kupl/lattice_set.h` | 新增 c64 镜像状态（`sloppy_set_`、`set_ptrs` 表副本、gauge/clover/inverse 镜像、5 个混合向量）与 3 个私有方法 |
+| `cpp/kupl/qcu/src/backend.cpp` | 构造时复制 101 项 `set_ptrs`；`clover_bistabcg` 把 gauge 传给 `solve_clover` |
+| `cpp/kupl/qcu/src/lattice_solver.cpp` | 新增 `mixed_norm_dot_pair`（double 归约）、`mixed_clover_enabled`、`ensure_mixed_precision_state`、`solve_clover_mixed`；`solve_clover` 按开关分支；关闭路径原样保留 |
+| `pyqcu/testing/simple/benchmark_kupl_lime_mpi.py` | 新增 `--mixed-precision`、`--export-solution`、`--boundary-phase`、`--t-boundary`；独立真残差按同一相位计算；报告记录 mixed/delta/相位/导出解 sha256 |
+| `pyqcu/testing/simple/mpi/kupl_bistabcg.py` | 转发上述选项 |
+| `skills/pyqcu-kupl/SKILL.md` | 新增「真混合精度 Clover BiCGStab（G40）」一节 |
+| `skills/pyqcu-solver/SKILL.md` | CUDA 混合条目后补 KUPL 开关与实测 |
+
+构建：`cd cpp/kupl/qcu && PYQCU_BUILD_JOBS=8 KUPL_ENABLE_NATIVE=OFF
+KUPL_ENABLE_LTO=OFF bash make.sh` → SUCCESS；gcc 16.2.0（conda-forge）、
+C++17、`-O3 -DNDEBUG`、OpenMP、无 `-march=native`、LTO off。
+
+**修正的驱动缺陷（重要）**：原 `_independent_true_residual` 固定用周期边界，
+与 KUPL 的 t 反周期求解不匹配，L24 独立残差假失败 0.3096。现在
+`--t-boundary/--boundary-phase` 同时写 `set_ptrs[100]` 并传给 torch
+`give_wilson(boundary_phase=...)`；修正后同输入独立残差 6.08e-11。
+
+## 3. 8³×16 c128 正确性（登录节点，墙钟不可比）
+
+输入：Gaussian SU(3) 规范场 seed 42 / sigma 0.1，c128，mass 0.05、csw 1.0、
+atol 1e-9、max_iter 1000、1 rank × 4 OMP。源：点源 [0,0,0,0]（全 spin/color）
+与全局随机源（驱动 seed 42）。作业 ID：无（登录节点短命令）。
+
+| 源 | 边界 | 档 | iters | 独立真残差 | 解相对差 vs 全 c128 | median (min/max) 墙钟 | 相对全 c128 |
+|---|---|---|---|---:|---:|---:|---:|
+| 点源 | t 反周期 | 全 c128 | 60 | 9.788e-11 | — | 1.599 s（0.501/1.925） | 1.00 |
+| 点源 | t 反周期 | 混合 | 60 | 8.568e-11 | **2.13e-10** | 1.959 s（1.702/2.268） | 1.23 |
+| 点源 | 周期 | 全 c128 | 63 | 8.980e-11 | — | 0.585 s（0.551/0.809） | 1.00 |
+| 点源 | 周期 | 混合 | 63 | 9.001e-11 | 1.33e-11 | 0.451 s（0.438/0.463） | 0.77 |
+| 随机源 | 周期 | 全 c128 | 63 | 7.255e-11 | — | 0.572 s（0.544/0.647） | 1.00 |
+| 随机源 | 周期 | 混合 | 64 | 1.173e-11 | 5.27e-10 | 0.643 s（0.565/0.686） | 1.12 |
+
+判读：8³×16 是**正确性**档（用户口径：小格点不作生产性能判据）。同一 8³
+求解在不同时刻测得 0.45–1.96 s（3×），登录节点共享负载导致墙钟与加速比
+不可比（点源反周期 1.23×、点源周期 0.77×、随机源 1.12× 互相矛盾即为证据）；
+不使用其墙钟宣称加速或回退。正确性判据全部满足：解相对差 ≤5.3e-10（目标
+1e-6）、独立残差 ≤1.2e-10（≤1e-8）、迭代数 60/60、63/63（随机源 64/63，
+多 1 次）。
+
+## 4. L24 24³×64 c128 性能（作业 75319643，c10r3n00）
+
+输入：真实 LIME `beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+（sha256 `a49773fa3742d310f4ea162a932cf559253aeab708bac08a8dd1f6847df4294b`），
+点源 `data/tmp/l24-mg-quick/source_point_c64.h5`
+（sha256 `8ecbb7639db602e7e7c218875f3e917af868ddb720f8ed1576b460914afa1029`，
+坐标 [0,0,0,0]、spin/color 全填，c64 文件在 c128 运行中上转）；mass -0.277、
+kappa 0.13430029546065003、csw 1.160920226、atol 1e-9、max_iter 1000、
+target parity 0、t 反周期（`set_ptrs[100]=8`）。
+
+环境：1 node `c10r3n00` / 1 task / 4 CPU（`OMP_NUM_THREADS=KUPL_OMP_THREADS=4`、
+`KUPL_NUMA_BIND=0`）；Hygon C86 7285 32-core、1 socket、4 NUMA node、126.5 GB；
+节点当时 CPUAlloc=20/32（存在同宿其他租户）；库 sha256 `946b04f3…`；
+计时为 `applyCloverBistabCgQcu` 全调用（含 prepare/reconstruct/最终全场真残差），
+warmup 1、repeat 3，median/min/max 为 3 个 steady 样本。
+
+| 档 | iters | 独立真残差 | steady median (min/max) | 相对全 c128 | 作业 |
+|---|---|---:|---:|---:|---|
+| 全 c128（混合关） | 31 | 6.083e-11 | 42.080 s（42.045/42.085） | 1.000 | 75319643 |
+| **混合 c128（delta 0.1，默认）** | 31 | **4.103e-11** | **31.795 s（31.748/31.839）** | **0.756（1.32×）** | 75319643 |
+| 混合 c128（delta 0.01） | 31 | 4.082e-11 | 28.911 s（28.907/28.962） | 0.687（1.46×） | 75319643 |
+| c64 参照（atol 1e-6，c64 地板） | 19 | 5.317e-07 | 16.518 s（16.514/16.542） | —（不同精度，不作 c128 加速比） | 75320139 |
+
+- 混合解 vs 全 c128 解相对差 **9.5496e-11**（全场 [4,3,24,24,24,64] c128，
+  max|Δ| 1.97e-12）。
+- 两档 clover setup steady median 均为 3.43 s、cold/warmup/steady 各样本
+  MAD ≤0.005 s（混合）/0.045 s，说明两档之间节点负载稳定，加速比来自同一
+  作业的相邻两档。
+- 峰值 MaxRSS 10,967,024 KiB（10.46 GiB）；作业 Elapsed 15:21。
+
+**瓶颈分解（ARM P，`KUPL_PROFILE_OPT=1`，混合一次求解）**：
+
+- solve 相位 30.60 s；prepare 0.303 s、reconstruct 0.302 s。
+- 父 c128 算符（只统计 `apply_schur`）：dslash 4.103 s/20 次、clover onsite
+  1.731 s/20 次 → 10 次 c128 Schur apply = 5.83 s，即 **9 次 reliable
+  update + 1 次最终校验**。单次 c128 apply ≈0.583 s；31 次全 c128 迭代 =
+  62 次 apply ≈36.1 s，与全 c128 的 42.08 s（+向量/归约）一致。
+- 其余 ~24 s 为 62 次 c64 apply（≈0.31 s/次，约为 c128 的 0.53×，符合
+  c64 半字节/双 FP32 吞吐）加 x 的 c128 更新与 c64 向量/归约。
+- 结论：**reliable update 的 c128 真残差是主要额外开销**（delta 0.1 时约占
+  混合 solve 的 19%）。delta 0.01 把更新数降到 ~4–5 次，得 28.91 s（0.687×），
+  迭代数与独立残差不变（4.08e-11）；默认仍取 QUDA 的 0.1，保守防漂移。
+
+## 5. c64 参照与多 rank 冒烟（收尾作业）
+
+- 作业 75320139（c10r3n00，同一驱动/输入/边界）：c64、atol 1e-6（c64 地板
+  `max(atol,2048ε₃₂)=2.44e-4`；对 c64 要 1e-9 会迭代到 max_iter，故不采用）。
+  19 次迭代、独立真残差 5.317e-07、steady median 16.518 s
+  （16.514/16.542），Elapsed 2:22。与 2026-12-09 05:22 基线
+  （10.743 s/19 次/5.327e-07，无竞争节点）迭代数与残差一致，绝对值差异来自
+  本节点争用（同节点全 c128 42.08 s vs 空闲节点 24.74 s）。c64 与 c128 是
+  不同精度，**不作加速比**；仅作 G41 的 c64 参考与量级对照
+  （同节点 c128 full / mixed / c64 = 42.08 / 31.80 / 16.52 s）。
+- 作业 75320172 / 75320465（同一脚本，修驱动前后）：8³×16 c128、2 rank
+  （grid 1,1,1,2）、mixed vs full 冒烟。**根因不在 KUPL**：
+  - 2 rank 周期档：驱动独立残差 8.980e-11 PASS；导出解与 1 rank 周期解
+    逐位一致（相对差 2.68e-16）。
+  - 2 rank 反周期档（修前）：两档独立残差同为 0.22862（FAIL）。诊断导出解
+    与 1 rank **反周期**解逐位一致（2.60e-16），与周期解相对差 0.347；用导出
+    解在 1 rank 本地重算，反相位给 9.788e-11、周期位给 0.22862 —— 说明 KUPL
+    解正确，是驱动的 **torch 独立参考算符**没加反周期符号。
+  - 根因：`give_wilson` 用 `wrap_slice_is_global()`（基于 `tools.give_grid_size()
+    /give_grid_index()` 的 MPI 进程网格）决定是否给 wrap 切片乘 -1。独立残差
+    输入是 **root gather 后的全局场**，但 2 rank 时 rank 0 的 t 不是网格最后一
+    格（grid=(1,1,1,2)），函数误判“非全局”，静默跳过反周期符号；1 rank
+    网格为 (1,1,1,1) 故不受影响。
+  - 修复（驱动侧）：`_independent_true_residual` 先用 `apply_wrap_sign` 把
+    符号预乘到 gauge 副本，再以平凡相位调用 `give_wilson`，结果与 rank 数
+    无关；1 rank 反周期复测不变（9.787883e-11）。
+  - 修后作业 75320465：full PASS（60 迭代、独立残差 9.788e-11、median
+    0.514 s）、mixed PASS（60 迭代、9.151e-11、0.405 s）。**2 rank 混合
+    正确性冒烟通过**；不作多 rank 性能结论。
+
+## 6. 资源
+
+| 作业 | 节点/核数 | 用途 | Elapsed | MaxRSS |
+|---|---|---|---|---|
+| 75319551（已 scancel） | 1 node / 1 task / 4 CPU / 1 DCU（未用） | 首次 L24（驱动相位缺陷，取消） | 4:21 | 10,844,108 KiB（10.34 GiB） |
+| 75319643 | 1 node / 1 task / 4 CPU / 1 DCU（未用） | L24 全 c128 + 混合 0.1 + 混合 0.01 + profile | 15:21 | 10,967,024 KiB（10.46 GiB） |
+| 75320139 | 1 node / 1 task / 4 CPU / 1 DCU（未用） | L24 c64 参照 | 2:22 | 3,958,196 KiB（3.77 GiB） |
+| 75320255 | 1 node / 2 tasks / 2 CPU each / 1 DCU（未用） | 2 rank 相位诊断（定根因） | <1 min | — |
+| 75320465 | 1 node / 2 tasks / 2 CPU each / 1 DCU（未用） | 2 rank 混合冒烟（修驱动后） | <2 min | — |
+| 75320326 | 1 node / 2 tasks / 2 CPU each / 1 DCU（未用） | 2 rank 残差探针（脚本自身未初始化 odd clover，作废） | <1 min | — |
+
+登录节点只做 ≤120 s 的短命令（8³ 正确性、CTest、正式端口门）。同时作业数
+全程 ≤4（含并行任务方的作业）；本任务作业结束后 queue 中无本任务残留。
+
+## 7. 未完成 / 边界
+
+- 多 rank 混合：2 rank 反周期冒烟 PASS（修驱动后），仅正确性；4 rank、
+  多 rank 性能与 L24 多 rank 未测，不作结论。
+- L32/L48 未测（本任务只要求 8³ 与 L24）。
+- G41 四端矩阵：本日志只给 KUPL 端（同一 gauge/source 的输入清单、迭代、
+  独立真残差、导出解 sha256：L24 全 c128 `4c081d0a…`、混合 `db325463…`、
+  c64 `a08db1f3…`）。
+- 8³×16 墙钟因登录节点负载不可比，未用于加速结论。
+- 发现并修复的是**驱动参考算符**的多 rank 相位缺陷（§5），不是 KUPL 或
+  混合精度缺陷；KUPL 2 rank 解与 1 rank 解逐位一致。

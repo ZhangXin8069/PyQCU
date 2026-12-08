@@ -1,0 +1,28 @@
+DTK: /public/software/compiler/dtk-25.04.2
+PyQUDA: 解释器 /work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+PyQUDA: 用法 init([1,1,1,1], backend='torch', backend_target='hip')
+>>> host=c06r2n07 ranks=2 cpus-per-task=2
+standalone size 1
+[c06r2n07:20105] *** Process received signal ***
+[c06r2n07:20105] Signal: Segmentation fault (11)
+[c06r2n07:20105] Signal code: Address not mapped (1)
+[c06r2n07:20105] Failing at address: 0x2b68d574c540
+/opt/gridview/slurm/spool/slurmd/job75319021/slurm_script: line 23: 20105 Segmentation fault      (core dumped) "$PYQUDA_VENV/bin/python" -c "from mpi4py import MPI; print('standalone size', MPI.COMM_WORLD.Get_size())"
+>>> torch-qcu 2 ranks
+--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    prterun-exec-failed
+from the file:
+    /opt/hpc/software/mpi/hpcx/v2.11.0/gcc-7.3.1/share/openmpi/help-mpirun.txt: No such file or directory
+But I couldn't find that topic in the file.  Sorry!
+--------------------------------------------------------------------------
+>>> torch-qcu rc=1
+>>> kupl-qcu 2 ranks
+--------------------------------------------------------------------------
+Sorry!  You were supposed to get help about:
+    prterun-exec-failed
+from the file:
+    /opt/hpc/software/mpi/hpcx/v2.11.0/gcc-7.3.1/share/openmpi/help-mpirun.txt: No such file or directory
+But I couldn't find that topic in the file.  Sorry!
+--------------------------------------------------------------------------
+>>> kupl-qcu rc=1

@@ -1,0 +1,198 @@
+# G40 CUDA/DCU：Clover BiCGStab 真混合精度（2026-12-09）
+
+任务：为 `cuda-qcu` 原生 Clover BiCGStab 实现真混合精度，相对“全 c128 不混合”
+取得真实墙钟加速（median ≤0.8×），算法借鉴 quda-bistabcg 的 sloppy 递推 +
+reliable update + restart/停机语义。Strict-MG、CA-GCR、BiCGStabL、CG outer 未触碰。
+
+## 1. 设计
+
+入口 `applyCloverBistabCgQcu`（`LatticeCloverBistabCg<T>::run`）。
+
+- **精度拆分**：Krylov 递推 `r/p/v/s/t` 与全部 BiCGStab 标量在 **c64** 上迭代；
+  解 `x_o` 与周期真残差 `r = b - A x` 始终是 **c128**（T=double 实例）。
+- **c64 镜像算符**：每次求解创建一个独立 `LatticeSet<float>`（plan 1，same
+  params/argv/set_ptrs，`_LAT_T_` 恢复为全长），把 c128 的 gauge
+  （`_LAT_PCCD_*lat_4dim`）、`clover_oo`、`clover_ee_inv`（`_LAT_SCSC_*lat_4dim`）
+  一次性下采样到 c64；c64 dslash 走单 rank 融合的 `run_eo_clover` +
+  `run_oe` + `give_with_subtract`（与 c64 全精度求解器相同的核）。
+- **reliable update / restart**：每个可靠间隔把累积的 c64 修正
+  `x128 += cast(x64_delta)` 加入解，用 **c128 算符** 重算 `r = b - A x` 与
+  `r†r`，然后以 `r64 = cast(r128)` 重启 c64 BiCGStab（`p=v=0`,
+  `rho_prev=alpha=omega=1`，QUDA sloppy/reliable-update/restart 语义）。
+  **停机只在 c128 真残差上判定**（`r†r < atol²·‖b__o‖²`）。
+- **触发**（任一满足即做一次 reliable update）：
+  1. `‖r64‖² < DELTA² · ‖r64_at_last_update‖²`（QUDA reliable_delta，默认 1e-5）；
+  2. `‖r64‖² < 16·eps32²·‖b__o‖²`（c64 表示下限，触到即刷新）；
+  3. `‖r64‖² < 停机阈值`；
+  4. 距上次重启已跑满 `INTERVAL`（默认 48）次 c64 迭代。
+- **失败/停滞回退**：c64 分块出现非有限值 → 丢弃该分块（x128 不动）；
+  reliable update 后真残差非有限 → 回滚本次修正；连续 2 次 reliable update
+  真残差改善 <10% → 判定 c64 无法继续细化。以上都交给 c128 单 rank 循环
+  （`_fast_loop`）用剩余 `max_iter` 预算收尾。`last_iterations` = c64 迭代 +
+  c128 polish 迭代；verbose 行给出拆分。
+- **开关与默认值**（默认全部关闭，默认路径与旧 c128 求解器逐位一致）：
+  - `PYQCU_CLOVER_BISTABCG_MIXED=1` 启用；仅 c128 数据 + 单 rank
+    （`grid==1×1×1×1` 且 `MPI_COMM_WORLD` size 1）。c64 求解、`if_input==0`
+    自检、多 rank 一律走原 c128 路径。
+  - `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL`（默认 48）
+  - `PYQCU_CLOVER_BISTABCG_MIXED_DELTA`（默认 1e-5）
+  - `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE=1`
+- **ABI 影响**：无。58-int params / 101-set_ptrs 不变；开关只读环境变量；
+  `apply*` 的 C 符号与参数不变。镜像 `LatticeSet<float>` 的内部 stream 在
+  求解期换到主 stream，`end()` 前恢复并销毁自己的 stream，避免销毁外层 stream。
+
+## 2. 代码改动
+
+| 文件 | 位置 | 内容 |
+|---|---|---|
+| `cpp/cuda/qcu/include/bistabcg.h` | 60–78 | 新增 `bistabcg_cast_vec/add_vec/sub_vec<Dst,Src>` 声明 |
+| `cpp/cuda/qcu/src/bistabcg.cu` | 340–380 | 三个精度桥 kernel（grid-stride，c128→c64 正确舍入、c64→c128 逐位精确） |
+| 同上 | 431–438 | `<float,double>` / `<double,float>` 显式实例化 |
+| `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` | 37–345 | c64 镜像成员、`_mixed_env_on/_mixed_interval/_mixed_delta/_mixed_verbose`、`_mixed_should_run`、`_mixed_setup`（含 768 MiB 余量内存门）、`_mixed_teardown`、`_mixed_dslash64`、`_mixed_dot64/128` |
+| 同上 | 747–845 | `_fast_loop(budget, rhs_norm2, stop_tolerance2)`：原单 rank c128 循环抽出，默认路径与 polish 共用 |
+| 同上 | 847–1045 | `_run_mixed(budget, stop_tolerance2, rhs_norm2)`：c64 Krylov + reliable update/restart + 停滞检测 |
+| 同上 | 1061–1095 | `_run()` 单 rank 分派：混合成功→c64+polish；混合不可用/失败→原 `_fast_loop` |
+| 同上 | 1253 | `end()` 兜底 `_mixed_teardown()` |
+
+构建：`PYQCU_BUILD_JOBS=8 bash ./build-nv.sh`（登录节点，08 路；日志
+`data/tmp/build-g40b.log`，`make.sh: SUCCESS`）。
+产物 `cpp/cuda/qcu/libqcu.so` sha256
+`0507b1feb5b8def9f7eb52b8a2cf0ff22b2e8aed00436d953632423e19ff908a`
+（17,423,632 B）；同一 SHA256 部署到 Cython 桥实际加载的
+`pyqcu/cuda/libqcu.so`（桥 RUNPATH 是 `$ORIGIN`）。
+`git diff --check` 通过。
+
+## 3. 结果
+
+环境身份：AC9R `xahdtest`，节点 `c06r2n07`；1 DCU **Z100SM**
+（`device_total_bytes=17,163,091,968`，16 GiB）；DTK 25.04.2 / dcc
+（CUDA 12.6.77，clang 17.0.0）；每作业 1 node / 1 task / 4 CPU / 1 DCU；
+`libqcu.so` sha256 见上。墙钟只比较同一节点、同一库、同一输入的 full vs mixed。
+
+### 3.1 8³×16 c128 正确性门（作业 75319609）
+
+输入：`data/g40_mixed/gauge_8x8x8x16_c64.h5`（L24 LIME 前缀子体积，
+sha256 `93d71c5d…`）、`source_point_8x8x8x16_c64.h5`（[0,0,0,0] 点源，
+sha256 `82d076f7…`）；mass −0.277、csw 1.160920226、κ=0.13430029546065003、
+atol 1e-8、周期边界、无 stout。
+
+| 配置 | iters | 独立真残差 | median / min / max 墙钟 | 相对 full |
+|---|---|---|---|---|
+| full c128 | 24 | 2.743e-09 | 8.50 / 8.46 / 8.55 ms | 1.00× |
+| mixed c128 | 24（c64 24 + c128 polish 0；4 次 reliable update） | 1.249e-09 | 16.52 / 16.44 / 16.56 ms | 1.94×（更慢） |
+
+- 混合解 vs 全 c128 解的相对差：**6.124e-09**（判据 ≤1e-5，目标 1e-6；满足）。
+- 独立真残差 1.25e-9 ≤ 1e-8（满足）；迭代数 24 = 24（不劣化）。
+- 8³ 上混合更慢（1.94×）：一次求解只有 8.5 ms，镜像 c64 算符的建立
+  （`LatticeSet<float>::init` + gauge/Clover 下采样）约 8 ms，无法摊销。
+  该档定位是正确性门，不是加速档。
+- 同一 job 的 `pyqcu.test` 正式门（CUDA solve 分支忽略
+  `--gauge-file/--source-file`，因此用它自己生成的随机 gauge、mass 0.05）：
+  full PASS rel 3.90e-9，mixed PASS rel 1.11e-9，均为独立 torch 全算符残差。
+
+### 3.2 L24 24³×64 c128（真实 LIME，生产近似；作业 75319657）
+
+输入：LIME `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+（sha256 `a49773fa…`）；`source_point_24x24x24x64_c64.h5`（点源 [0,0,0,0]，
+sha256 `ba17e308…`）；mass −0.277、csw 1.160920226、κ=0.13430029546065003、
+**stout 1（rho 0.125，dir_ignore 4，quda staple，Clover 之前）**、
+**t 反周期 (1,1,1,−1)**、atol 1e-9、max_iter 2000。warmup 1，repeat 3。
+
+| 配置 | iters | 独立真残差 | median / min / max 墙钟 | mixed/full |
+|---|---|---|---|---|
+| full c128 | 914 | 5.526e-10 | **13.083** / 13.081 / 13.087 s | 1.000 |
+| mixed c128 | 1094 = 856 c64 + 238 c128 polish；27 次 reliable update | 4.310e-10 | **9.763** / 9.763 / 9.766 s | **0.746** |
+
+- 判据 median ≤0.8×：**满足（0.746×，即 1.34× 加速）**；样本间散布 <0.03%。
+- 独立真残差 4.31e-10 ≤ 1e-9（满足；full 为 5.53e-10）；混合解与全 c128 解
+  的相对差 **3.635e-08**（G41 判据 ≤1e-4，目标 1e-5；满足）。
+- **迭代数判据（字面）不满足**：原生计数 1094 > 914（+19.7%）。拆分是
+  856 次 c64 迭代 + 238 次 c128 polish；c64 单迭代约 7.2 ms、c128 约
+  14.4 ms，按 c128 等效工作量 ≈ 238 + 856/2 ≈ 666 < 914。因此“等效工作量”
+  下降，但**原生迭代数确实变多**，不得写成“迭代数不劣化”。
+- 瓶颈与原因（如实）：
+  1. c64 Krylov 递推的精度下限：本算符/质量下 refine 到真残差 ~1e-6 后，
+     每次 reliable update 收益 <10%，停滞检测在 856 次 c64 后切 c128 polish；
+     最后 3 个数量级由 c128 完成（238 次，约占混合墙钟 35%）。
+  2. reliable update 本身 27 次 ×（1 次 c128 dslash + 归约/同步）≈ 0.2 s
+     （约 2%），不是主要成本。
+  3. 镜像建立（`LatticeSet<float>::init` + 下采样 ~1.0 GB c64 Clover 数据）
+     在 L24 约几十 ms，相对 9.8 s 可忽略；在 8³ 则是主要开销。
+  4. 结果与单样本 smoke（作业 75319626：full 13.126 s，mixed 9.803 s，
+     0.747×）一致；两个不同作业、不同时段复现同一比值。
+
+### 3.3 默认路径回归（作业 75319846，env 未设）
+
+`python -m pyqcu.test --backend dcu --quick --only cuda/solve/bistabcg
+cuda/dslash/wilson cuda/smoke/init_end`：**3 cases, 3 pass, 0 skip, 0 fail**
+（8³×16 c64；solve relative_error 2.02e-5，32 次）。新库下默认 c64 路径
+未回归；默认 c128 路径在同一新库上的 L24 full 13.083 s / 914 次与 8³ full
+8.50 ms / 24 次也可对照（旧库 full 8³ 为 8.45–8.50 ms）。
+
+### 3.4 G41 四端交叉所需输入/输出
+
+清单：`data/g40_mixed/G41_inputs.json`（gauge/source/LIME 路径与 SHA256、
+mass/csw/κ/atol/dtype、边界相位、stout 参数、CUDA 解/残差/迭代/墙钟、
+其他三端 checklist）。CUDA 侧解文件：
+- `data/g40_mixed/sol_8_full_c128.h5`、`sol_8_mixed_c128.h5`
+- `data/g40_mixed/sol_24_full_and_mixed_full_c128.h5`、
+  `sol_24_full_and_mixed_mixed_c128.h5`
+
+torch-qcu / kupl-qcu / quda 三端本轮**未验证**（不在本代理任务内）。
+
+## 4. 资源使用（本代理作业）
+
+| 作业 | 用途 | 状态 | Elapsed | 资源 |
+|---|---|---|---|---|
+| 75319230 | 8³（旧库，无效混合） | COMPLETED | 53 s | 1 node / 4 CPU / 1 DCU |
+| 75319374 | 8³（旧库，无效混合） | COMPLETED | 51 s | 1 node / 4 CPU / 1 DCU |
+| 75319609 | 8³ 正确性 + 正式门 | COMPLETED | 64 s | 1 node / 4 CPU / 1 DCU |
+| 75319626 | L24 smoke（full+mixed） | COMPLETED | 68 s | 1 node / 4 CPU / 1 DCU |
+| 75319657 | L24 基准（full+mixed，4+4 次求解） | COMPLETED | 133 s | 1 node / 4 CPU / 1 DCU |
+| 75319839 | 默认 c64 回归（错误 tag，无效） | COMPLETED | 2 s | 1 node / 4 CPU / 1 DCU |
+| 75319846 | 默认 c64 回归（3/3 PASS） | COMPLETED | 14 s | 1 node / 4 CPU / 1 DCU |
+
+合计 7 个作业、约 385 s 机时、同时最多 1 个本代理作业（队列中的
+`torch-chunks*`/`g40kupl-l24` 等属于其它 G40 子代理，未取消）。本代理作业
+全部 COMPLETED，无残留。
+
+## 5. 已知限制 / 未完成
+
+1. **多 rank 混合未启用**：`_mixed_should_run()` 要求单 rank；多 rank 自动
+   走原 c128 路径（不报错、不静默降精度）。原因：c64 镜像的 halo 交换与
+   主 stream 排序未验证；本轮验收也只在 1 rank。
+2. **原生迭代数 +19.7%**（见 §3.2），不满足字面“迭代数不劣化”；等效
+   c128 工作量下降。若必须原生计数不增，需要让 c64 refine 到达更低残差
+   （受 c64 精度下限限制）或修改计数口径——后者属于改判据，未做。
+3. **8³ c128 上混合慢 1.94×**，原因是镜像建立开销无法在 8.5 ms 求解中摊销；
+   不得用 8³ 结果宣称加速。
+4. `pyqcu.test` 的 CUDA solve runner（`pyqcu/test/cuda_qcu.py`）忽略
+   `--gauge-file/--source-file`（`_RunOptions` 不携带这两个字段），因此正式
+   `pyqcu.test` 门只能用生成场；共享 LIME/点源的 CUDA 结果来自
+   `pyqcu/testing/simple/qcu_bistabcg.py`（自带独立 torch 全算符真残差）。
+   该 runner 缺口是既有问题，未在本任务修改。
+5. 首次三次 8³ 作业（75319230/75319374）在 `pyqcu/cuda/libqcu.so` 更新前
+   运行，实际加载旧库：其 “mixed” 与 full 逐位相同，**不得作为混合结果**。
+   有效结果从作业 75319609 开始。
+6. t 反周期、L24 子体积缝合、mass −0.277 的近临界性均按任务书；未做 L32/L48。
+
+## 6. 复现命令
+
+```bash
+source ./env.sh
+PYQCU_BUILD_JOBS=8 bash ./build-nv.sh                 # 登录节点编译
+cp -f cpp/cuda/qcu/libqcu.so pyqcu/cuda/libqcu.so     # 桥 $ORIGIN 实际加载
+
+# 8^3 正确性（全 c128 / 混合各一次进程）
+python pyqcu/testing/simple/qcu_bistabcg.py \
+  --lat 8 8 8 16 --gauge data/g40_mixed/gauge_8x8x8x16_c64.h5 \
+  --source data/g40_mixed/source_point_8x8x8x16_c64.h5 \
+  --mass -0.277 --csw 1.160920226 --atol 1e-8 --max-iter 1000 \
+  --dtype c128 --warmup 1 --repeats 3
+PYQCU_CLOVER_BISTABCG_MIXED=1 PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE=1 \
+  python pyqcu/testing/simple/qcu_bistabcg.py ...同上... --dtype c128
+
+# L24 基准：作业脚本 data/tmp/slurm/g40-l24.sbatch both
+#   （--lat 24 24 24 64 --gauge <LIME> --source <点源> --stout-steps 1
+#    --t-boundary -1 --atol 1e-9 --max-iter 2000 --warmup 1 --repeats 3）
+```
