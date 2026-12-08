@@ -10,7 +10,7 @@ Krylov 求解、多重网格层级与 3D Laplacian 本征对。同一套 Python 
 | KUPL CPU | `pyqcu.kupl` | 独立的 C++17 MPI+OpenMP CPU 库 |
 | CUDA/DCU | `pyqcu.cuda` | CUDA/DCU，经 Cython 桥 |
 
-Torch 路径总是可用。KUPL 与 CUDA/DCU 是可选原生库；
+本版本为 0.1.26。Torch 路径总是可用。KUPL 与 CUDA/DCU 是可选原生库；
 `python -m pyqcu --json` 会报告是否找到。
 
 ## 数据布局
@@ -34,8 +34,8 @@ ward 索引为负数（`wards["x"] == -4`、`wards["t"] == -1`），张量带额
 ## 验证安装
 
 ```bash
-python -m pyqcu           # 版本、路径、后端可用性
-python -m pyqcu --json    # 机器可读
+python -m pyqcu           # version, paths, backend availability
+python -m pyqcu --json    # machine-readable
 python -m pyqcu --selftest
 ```
 

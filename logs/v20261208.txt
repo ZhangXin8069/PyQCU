@@ -1016,6 +1016,34 @@ inv/solve、随机数与线程控制）补充了 NPU 复数分解与旧版 ``tor
 `audit-docs-skills.py` docs=72/skills=45，errors=7 全部是既有 `SKILL-SIZE`（非新增）；`form-audit.sh` 通过；
 `git diff --check` 干净。
 
+### 8.13 新发现：Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误（G37）
+
+**现象**：`LegacyMultigrid(support_parity=True, max_level=2, min_size=4,
+mg_grid=(2,2,2,2), dof_list=[12,24])` 在 8³×16（c64/c128 均复现）求解时，
+`cycle()` → `coarse_correct()` → `updated_x = current_x + fine_error` 抛
+
+```
+RuntimeError: The size of tensor a (8) must match the size of tensor b (4)
+at non-singleton dimension 4
+```
+
+**定位**：奇偶层级的 lonv 建在 compact `[12,Lx,Ly,Lz,T/2]` 上，
+`tools.prolong` 返回 compact 形状；随后
+`fine_error = tools.oooxyzt2poooxyzt(fine_error)[1]` 又按**全场**假设对
+时间轴做一次压缩，导致 `fine_error` 的时间维度是当前解的一半。4⁴×8 +
+`min_size=2` + `dof_list=[12,4]` 未触发（该组合的 compact 轴长恰好匹配），
+所以既有契约测试没暴露。**影响**：使用 8³×16、coarse dof>4 的 Torch 奇偶
+生产配置会直接失败；非奇偶（`support_parity=False`）与 4⁴×8 小例不受影响。
+
+**临时处置**：RTD 的 MG 示例改用已验证的 4⁴×8 + `min_size=2` + `dof=[12,4]`
+配置；本缺口登记为 **G37**，需专用批次修复：确认 `coarse_correct` 在奇偶
+路径下是否应跳过二次 `oooxyzt2poooxyzt`（或用 compact 版 prolong），并补
+8³×16/dof 24 的回归。
+
+**复现**：`python -m pyqcu.testing.docs_examples --lang en`（旧 8³×16 示例块）
+或 `LegacyMultigrid(..., support_parity=True, dof_list=[12,24], min_size=4)`
++ 8³×16 源求解。
+
 ---
 
 ## 9. 本轮交付清单（2026-12-08 01:30–02:40）

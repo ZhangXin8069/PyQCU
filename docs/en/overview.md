@@ -10,7 +10,7 @@ four-dimensional lattice. The same Python API drives three execution paths:
 | KUPL CPU | `pyqcu.kupl` | CPU via an independent C++17 MPI+OpenMP library |
 | CUDA/DCU | `pyqcu.cuda` | CUDA/DCU via a Cython bridge |
 
-The Torch path is always available. KUPL and CUDA/DCU are optional native
+This release is `0.1.26`.  The Torch path is always available. KUPL and CUDA/DCU are optional native
 libraries; `python -m pyqcu --json` reports whether each was found.
 
 ## Data layout

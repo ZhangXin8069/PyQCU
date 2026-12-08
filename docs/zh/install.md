@@ -40,13 +40,13 @@ PyQCU 以源码包发行。首次安装在有工具链时构建 KUPL CPU 库；�
 示例：
 
 ```bash
-# 仅 CPU：构建 KUPL，跳过 GPU
+# CPU-only: build KUPL, skip the GPU attempt
 PYQCU_BUILD_BACKEND=kupl pip install pyqcu
 
-# 要求 KUPL 构建成功
+# Require the KUPL build to succeed
 PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 
-# 有 nvcc 的机器上同时构建 KUPL 与 CUDA
+# Build KUPL and CUDA on a machine with nvcc
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
@@ -56,9 +56,9 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ## 验证
 
 ```bash
-pyqcu                    # 控制台脚本；python -m pyqcu 等价
-pyqcu --json             # 机器可读的版本/后端
-pyqcu --selftest         # 每个可用后端解一个小系统
+pyqcu                    # console script; python -m pyqcu is equivalent
+pyqcu --json             # machine-readable version/backends
+pyqcu --selftest         # solve one small system per available layer
 ```
 
 `--selftest` 把缺失的 KUPL/CUDA 库报告为 `SKIP`，不是安装失败。KUPL 的
@@ -74,8 +74,9 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
+assert report["version"] == "0.1.26"
 kupl = report["backends"]["kupl"]
-assert ("path" in kupl) or ("error" in kupl)  # 原生后端可选
+assert ("path" in kupl) or ("error" in kupl)  # native backends are optional
 print("pyqcu", report["version"], "at", report["path"])
 ```
 
@@ -86,8 +87,8 @@ git clone git@gitlab.itp.ac.cn:zhangxin8069/PyQCU.git
 cd PyQCU
 source ./env.sh
 
-bash ./install.sh kupl    # CPU KUPL 后端
-bash ./install.sh cuda    # CUDA 后端 + Cython 桥
+bash ./install.sh kupl    # CPU KUPL backend
+bash ./install.sh cuda    # CUDA backend + Cython bridge
 QCU_DCU_CUDA_COMPILER=/path/to/dtk/nvcc bash ./install.sh dcu
 ```
 

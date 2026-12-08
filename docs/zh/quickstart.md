@@ -8,7 +8,7 @@
 
 ```bash
 pip install pyqcu
-pyqcu --selftest        # Torch 总会运行；缺失的 KUPL/CUDA 显示 SKIP
+pyqcu --selftest        # Torch always runs; missing KUPL/CUDA shows SKIP
 ```
 
 `pyqcu --selftest` 会在每个可用后端上解一个小系统，`--json` 输出机器可读

@@ -55,18 +55,18 @@ JSON 报告的 `final_true_residual`。
 并输出 JSON。
 
 ```bash
-# 生成确定性规范场
+# Generate a deterministic gauge field
 python pyqcu/testing/simple/give_gauss_gauge.py \
   --lat 8 8 16 16 --seed 42 --sigma 0.1 --backend torch \
   --output gauge.h5
 
-# KUPL 整体求解 + 独立全场残差
+# KUPL whole solve + independent full-lattice residual
 python pyqcu/testing/simple/kupl_bistabcg.py \
   --lat 8 8 16 16 --dtype c64 --mass 0.17 --csw 1.0 \
   --atol 1e-6 --max-iter 1000 --seed 42 --gauge gauge.h5 \
   --output solution.h5 --report report_kupl.json
 
-# Torch MRHS 共享 setup 对照（共享 vs 逐源重建层级）
+# Torch MRHS shared-setup comparison (shared vs per-source hierarchy)
 python pyqcu/testing/simple/torch_mrhs.py --lat 4 4 4 8 --batch 4 --levels 2
 ```
 

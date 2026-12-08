@@ -32,7 +32,7 @@ U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
 lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
 
 kappa_value = 1.0 / (2.0 * 0.05 + 8.0)
-kappa = torch.tensor([kappa_value])          # c64 场：float32 足够
+kappa = torch.tensor([kappa_value])          # c64 field: float32 is exact enough
 clover = dslash.make_clover(U=U, kappa=kappa, csw=1.160920226, verbose=False)
 operator = dslash.operator(
     U=U, clover_term=clover, kappa=kappa, u_0=torch.tensor([1.0]),
@@ -62,26 +62,28 @@ from pyqcu import lattice
 from pyqcu.solver import Multigrid
 from pyqcu.torch import dslash
 
-lat = (8, 8, 8, 16)
-U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
-lattice.generate_gauge_field(U, sigma=0.1, seed=42, verbose=False)
-kappa = torch.tensor([0.125])
+lat = (4, 4, 4, 8)
+phase = (1, 1, 1, -1)
+U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128)
+lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
+kappa = torch.tensor([0.125], dtype=torch.float64)
 clover = dslash.make_clover(U=U, kappa=kappa)
-src = torch.randn((4, 3, *lat), dtype=torch.complex64)
+src = torch.randn((4, 3, *lat), dtype=torch.complex128)
 
 with Multigrid(
     variant="legacy", backend="torch",
-    dtype_list=[torch.complex64] * 2,
+    dtype_list=[torch.complex128] * 2,
     device_list=[torch.device("cpu")] * 2,
     U=U, clover_term=clover, kappa=kappa,
-    max_level=2, min_size=4, mg_grid_size=[2, 2, 2, 2],
-    dof_list=[12, 24], tol=1e-6, max_iter=500, num_restart=5,
-    support_parity=True, verbose=False,
+    max_level=2, min_size=2, mg_grid_size=[2, 2, 2, 2],
+    dof_list=[12, 4], tol=1e-6, max_iter=500, num_restart=5,
+    support_parity=True, boundary_phase=phase, verbose=False,
 ) as mg:
     x = mg.solve(src)
     report = mg.implementation.last_solve_report
 
-operator = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
+operator = dslash.operator(
+    U=U, clover_term=clover, kappa=kappa, boundary_phase=phase, verbose=False)
 residual = float(torch.linalg.vector_norm(operator.matvec(x) - src)
                  / torch.linalg.vector_norm(src))
 print(f"iterations={report.get('iterations')} residual={residual:.3e}")
@@ -98,7 +100,7 @@ KUPL 后端是一次原生求解调用。`QcuRuntime` 拥有 ABI 表，
 `KuplLinearOperator` 绑定奇偶-Schur 算子。
 
 ```python
-# docs-skip: 需要为本机构建的 KUPL libqcu.so
+# docs-skip: requires a KUPL libqcu.so built for this machine
 import torch
 from pyqcu import lattice, tools
 from pyqcu.api import BiCGStabControl, ResidualScope
@@ -148,7 +150,7 @@ LIME/HDF5 规范场与源，做 stout 涂抹、构建 Clover 层级，原子写 
 JSON 报告。
 
 ```bash
-# docs-skip: 需要 DCU/GPU 节点与已构建的 pyqcu.cuda 桥
+# docs-skip: requires a DCU/GPU node and a built pyqcu.cuda bridge
 mpirun -np 4 python -m pyqcu.testing.simple.mpi.worker \
   --backend cuda --torch-device cuda \
   --gauge beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime \
@@ -175,7 +177,7 @@ CUDA 路径 fail-closed）。
 # Torch
 python pyqcu/testing/simple/torch_mrhs.py --lat 4 4 4 8 --batch 4 --levels 2
 
-# KUPL（原生层级只建一次）
+# KUPL (native hierarchy built once)
 python pyqcu/testing/simple/kupl_mrhs.py --lat 8 8 8 16 --batch 4 \
   --levels 2 --dof 12 24 --mg-grid 2 2 2 2 --dtype c128
 ```

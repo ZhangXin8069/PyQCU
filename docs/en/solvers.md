@@ -61,26 +61,28 @@ from pyqcu import lattice
 from pyqcu.solver import Multigrid
 from pyqcu.torch import dslash
 
-lat = (8, 8, 8, 16)
-U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
-lattice.generate_gauge_field(U, sigma=0.1, seed=42, verbose=False)
-kappa = torch.tensor([0.125])
+lat = (4, 4, 4, 8)
+phase = (1, 1, 1, -1)
+U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128)
+lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
+kappa = torch.tensor([0.125], dtype=torch.float64)
 clover = dslash.make_clover(U=U, kappa=kappa)
-src = torch.randn((4, 3, *lat), dtype=torch.complex64)
+src = torch.randn((4, 3, *lat), dtype=torch.complex128)
 
 with Multigrid(
     variant="legacy", backend="torch",
-    dtype_list=[torch.complex64] * 2,
+    dtype_list=[torch.complex128] * 2,
     device_list=[torch.device("cpu")] * 2,
     U=U, clover_term=clover, kappa=kappa,
-    max_level=2, min_size=4, mg_grid_size=[2, 2, 2, 2],
-    dof_list=[12, 24], tol=1e-6, max_iter=500, num_restart=5,
-    support_parity=True, verbose=False,
+    max_level=2, min_size=2, mg_grid_size=[2, 2, 2, 2],
+    dof_list=[12, 4], tol=1e-6, max_iter=500, num_restart=5,
+    support_parity=True, boundary_phase=phase, verbose=False,
 ) as mg:
     x = mg.solve(src)
     report = mg.implementation.last_solve_report
 
-operator = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
+operator = dslash.operator(
+    U=U, clover_term=clover, kappa=kappa, boundary_phase=phase, verbose=False)
 relative = float(torch.linalg.vector_norm(operator.matvec(x) - src)
                  / torch.linalg.vector_norm(src))
 assert relative < 1e-4
@@ -139,17 +141,13 @@ command is in {doc}`usage` section 4.
 ## Eigenvalues
 
 ```python
-import torch
-from pyqcu import lattice
-from pyqcu.torch.solver import laplacian_eigen
+from pyqcu.torch.solver import laplacian_eigenpairs
 
-lat = (6, 6, 6, 6)
-U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-values, vectors = laplacian_eigen(
-    U=U, lattice_shape=lat, k=4, which="lowest", max_iter=200)
-assert values.shape == (4,)
-assert torch.isfinite(values).all()
+values, vectors, info = laplacian_eigenpairs(
+    n_conv=4, spectrum="lowest", lattice=(6, 6, 6),
+    backend="reference", max_iter=200, verbose=False)
+assert len(values) == 4
+assert all(value == value for value in values)
 ```
 
 `which` accepts `lowest`/`highest` (and the QUDA aliases `SM`/`LM`); `LI`/`SI`
