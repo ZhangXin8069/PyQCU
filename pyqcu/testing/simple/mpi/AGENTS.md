@@ -27,3 +27,10 @@
    小格点求解和一个 CUDA 小格点求解；设备缺失时记录未验证原因。
 8. 用户文档入口为 `README.md`，完整参数、OpenMPI 绑定、报告字段和排错见
    `USER_GUIDE.md`。CLI、默认值、环境变量或报告 schema 变化时必须同步更新。
+9. 解发布固定为 **rank-local slab + mpio 连续数据集 + `.partial` 原子
+   rename**（`worker.py` 的 `_torch_publish_solution`/`_native_publish_solution`
+   与 `kupl_multigrid.py` 的 `publish_solution`），非 MPI h5py 才回退 gather。
+   报告里的 `solution_io` 一律是列表（writer/seconds/bytes）。mpio 路径的
+   峰值 RSS 比 gather 高约 0.5 GB：L32 c128 的 Slurm 作业需 `--mem=24G`
+   （默认 14 GB cgroup 会 OOM；用 4 cpu/task 提高内存配额），L48 同理需
+   按最大 local slab 预算。
