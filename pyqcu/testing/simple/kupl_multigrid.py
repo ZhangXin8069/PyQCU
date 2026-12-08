@@ -812,26 +812,32 @@ def export_ranked_coarse_cache(
     timings["seconds"] = time.perf_counter() - started
 
     # Fail closed on the artifact we just published: every rank verifies its
-    # own slab digests and rank zero re-checks the manifest tiling.
-    validate_legacy_mg_cache(
-        cache_path, identity, verify_file_sha256=True,
-        verify_dataset_sha256=True, ranks=(rank,))
+    # own slab digests and rank zero re-checks the manifest tiling.  Any
+    # rank's failure is exchanged collectively so none blocks in the final
+    # barrier.
     validation_error = None
-    if rank == 0:
-        try:
+    try:
+        validate_legacy_mg_cache(
+            cache_path, identity, verify_file_sha256=True,
+            verify_dataset_sha256=True, ranks=(rank,))
+        if rank == 0:
             validate_legacy_mg_cache(
                 cache_path, identity, verify_file_sha256=True,
                 verify_dataset_sha256=False, ranks=())
-        except BaseException as error:
-            if isinstance(error, (KeyboardInterrupt, SystemExit)):
-                raise
-            validation_error = f"{type(error).__name__}: {error}"
+    except BaseException as error:
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            raise
+        validation_error = f"{type(error).__name__}: {error}"
     if comm is not None:
+        errors = comm.allgather(validation_error)
+        first_error = next((text for text in errors if text), None)
         comm.Barrier()
-        validation_error = comm.bcast(validation_error, root=0)
-    if validation_error:
+        if first_error:
+            raise RuntimeError(
+                f"MG cache validation failed: {first_error}")
+    elif validation_error:
         raise RuntimeError(
-            f"rank-0 MG cache validation failed: {validation_error}")
+            f"MG cache validation failed: {validation_error}")
     if verbose:
         print(
             f"PYQCU::CXX::MG_CACHE:\n rank={rank} local_coarse={local_coarse} "
