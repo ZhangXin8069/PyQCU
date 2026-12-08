@@ -937,55 +937,91 @@ def _collective_call(comm: MPI.Comm, label: str, function):
 
 def _torch_publish_solution(
         args, rank: int, local_lattice: Sequence[int], *,
-        mpi_size: int, torch_num_threads: int, kappa: float, parts,
+        mpi_size: int, torch_num_threads: int, kappa: float,
+        local_solution, coordinate, comm,
         source_index: int | None = None) -> None:
-    """Assemble and atomically publish rank-zero Torch output."""
-    if rank != 0 or not args.output:
-        return
-    if parts is None:
-        raise RuntimeError("rank 0 did not receive gathered Torch solution parts")
+    """Atomically publish the Torch solution, slab by slab when possible.
+
+    With ``h5py`` built against MPI and more than one rank, every rank writes
+    its own slab into the ``.partial`` file through the ``mpio`` driver and
+    rank 0 renames it after a barrier.  That removes the whole-solution gather
+    (L32 c128 ~1.6 GB, L48 ~4 GB on rank 0).  A non-MPI ``h5py`` falls back to
+    the historical gather-on-rank-0 path.
+    """
+    import h5py
+
     numpy_dtype = np.dtype(
         np.complex64 if args.dtype == "c64" else np.complex128)
-    solution_full = np.zeros((4, 3, *args.lat), dtype=numpy_dtype)
-    for part_coordinate, part in parts:
-        part_starts = tuple(
-            int(part_coordinate[axis]) * local_lattice[axis]
-            for axis in range(4))
-        selection = (slice(None), slice(None), *(
-            slice(part_starts[axis],
-                  part_starts[axis] + local_lattice[axis])
-            for axis in range(4)))
-        solution_full[selection] = part
     output = Path(args.output).expanduser()
     if source_index is not None:
         output = output.with_name(
             f"{output.stem}.src{source_index + 1}{output.suffix}")
     output.parent.mkdir(parents=True, exist_ok=True)
     partial = output.with_name(output.name + ".partial")
+    metadata = {
+        "backend": "torch",
+        "solver": "LegacyMultigrid",
+        "mass": args.mass,
+        "kappa": kappa,
+        "csw": args.csw,
+        "atol": args.atol,
+        "lattice": list(args.lat),
+        "grid": list(args.grid),
+        "mpi_size": mpi_size,
+        "torch_num_threads": torch_num_threads,
+        "warmup_runs": args.warmup,
+        "timed_samples": args.repeat,
+        "num_src": int(getattr(args, "num_src", 1)),
+        "source": (None if source_index is None else source_index + 1),
+        "layout": "[spin,color,x,y,z,t]",
+    }
+    attributes = {"format": "pyqcu.simple.v1", "source_path": str(partial)}
+    attributes.update(metadata)
+    parallel = bool(int(mpi_size) > 1 and h5py.get_config().mpi and comm)
     try:
-        write_h5(partial, solution_full, metadata={
-            "backend": "torch",
-            "solver": "LegacyMultigrid",
-            "mass": args.mass,
-            "kappa": kappa,
-            "csw": args.csw,
-            "atol": args.atol,
-            "lattice": list(args.lat),
-            "grid": list(args.grid),
-            "mpi_size": mpi_size,
-            "torch_num_threads": torch_num_threads,
-            "warmup_runs": args.warmup,
-            "timed_samples": args.repeat,
-            "num_src": int(getattr(args, "num_src", 1)),
-            "source": (None if source_index is None else source_index + 1),
-            "layout": "[spin,color,x,y,z,t]",
-        })
-        os.replace(partial, output)
+        if parallel:
+            with h5py.File(partial, "w", driver="mpio",
+                           comm=comm) as handle:
+                dataset = handle.create_dataset(
+                    "data", shape=(4, 3, *args.lat),
+                    dtype=numpy_dtype, chunks=True)
+                starts = tuple(
+                    int(coordinate[axis]) * local_lattice[axis]
+                    for axis in range(4))
+                dataset[(slice(None), slice(None), *(
+                    slice(starts[axis],
+                          starts[axis] + local_lattice[axis])
+                    for axis in range(4)))] = local_solution
+                for key, value in attributes.items():
+                    if value is not None:
+                        handle.attrs[key] = value
+            comm.Barrier()
+            if rank == 0:
+                os.replace(partial, output)
+            comm.Barrier()
+        else:
+            parts = comm.gather(
+                (tuple(coordinate), local_solution), root=0)
+            if rank == 0:
+                solution_full = np.zeros(
+                    (4, 3, *args.lat), dtype=numpy_dtype)
+                for part_coordinate, part in parts:
+                    part_starts = tuple(
+                        int(part_coordinate[axis]) * local_lattice[axis]
+                        for axis in range(4))
+                    selection = (slice(None), slice(None), *(
+                        slice(part_starts[axis],
+                              part_starts[axis] + local_lattice[axis])
+                        for axis in range(4)))
+                    solution_full[selection] = part
+                write_h5(partial, solution_full, metadata=metadata)
+                os.replace(partial, output)
     except BaseException:
-        try:
-            partial.unlink()
-        except OSError:
-            pass
+        if rank == 0:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
         raise
 
 
@@ -1395,14 +1431,13 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             local_solution = _collective_call(
                 comm, "Torch local solution extraction",
                 prepare_local_solution)
-            parts = comm.gather(
-                (tuple(coordinate), local_solution), root=0)
             _collective_call(
-                comm, "Torch rank-0 HDF5 output",
-                lambda si=source_index, gathered=parts: _torch_publish_solution(
+                comm, "Torch HDF5 output",
+                lambda si=source_index: _torch_publish_solution(
                     args, rank, local_lattice, mpi_size=size,
                     torch_num_threads=torch_num_threads, kappa=kappa,
-                    parts=gathered,
+                    local_solution=local_solution,
+                    coordinate=tuple(coordinate), comm=comm,
                     source_index=(si if num_src > 1 else None)))
 
         converged = all(sample["converged"] for sample in timed_samples)
