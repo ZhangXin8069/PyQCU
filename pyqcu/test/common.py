@@ -873,30 +873,45 @@ def export_solution(solution: Any, *, lattice: Sequence[int],
             raise failure
 
         payload_shape = tuple(int(v) for v in local_full.shape)
+        evidence: tuple[str, str, int] | None = None
+        evidence_error: str | None = None
         if rank == 0:
             import h5py
 
-            dtype_name = str(getattr(solution, "dtype", "") or "")
-            with h5py.File(str(partial), "r+") as handle:
-                dataset = handle["data"]
-                payload_shape = tuple(int(v) for v in dataset.shape)
-                dtype_name = str(dataset.dtype)
-                for key, value in _solution_attributes(
-                        payload_shape, dtype_name, tag=tag, backend=backend,
-                        grid=requested, rank=rank, size=size).items():
-                    handle.attrs[key] = value
-                handle.flush()
-            os.replace(partial, path)
-            digest = hashlib.sha256()
-            with path.open("rb") as handle:
-                for block in iter(lambda: handle.read(PREWARM_CHUNK), b""):
-                    digest.update(block)
-            evidence: tuple[str, str, int] | None = (
-                digest.hexdigest(), dtype_name, int(path.stat().st_size))
-        else:
-            evidence = None
+            try:
+                dtype_name = str(getattr(solution, "dtype", "") or "")
+                with h5py.File(str(partial), "r+") as handle:
+                    dataset = handle["data"]
+                    payload_shape = tuple(int(v) for v in dataset.shape)
+                    dtype_name = str(dataset.dtype)
+                    for key, value in _solution_attributes(
+                            payload_shape, dtype_name, tag=tag, backend=backend,
+                            grid=requested, rank=rank, size=size).items():
+                        handle.attrs[key] = value
+                    handle.flush()
+                os.replace(partial, path)
+                digest = hashlib.sha256()
+                with path.open("rb") as handle:
+                    for block in iter(lambda: handle.read(PREWARM_CHUNK), b""):
+                        digest.update(block)
+                evidence = (
+                    digest.hexdigest(), dtype_name, int(path.stat().st_size))
+            except BaseException as error:
+                if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                    raise
+                # Rank 0 is the only rank that touches the published file; an
+                # error here must still reach the other ranks, or they block
+                # forever in the broadcast below.
+                evidence_error = f"{type(error).__name__}: {error}"
+                discard_partial()
         if comm is not None:
             evidence = comm.bcast(evidence, root=0)
+            evidence_error = comm.bcast(evidence_error, root=0)
+        if evidence_error:
+            record["solution_export"] = "error"
+            record["solution_export_error"] = evidence_error
+            record["solution_seconds"] = round(time.perf_counter() - started, 6)
+            return record
         if not evidence:  # pragma: no cover - rank 0 always fills this in
             record["solution_export"] = "error"
             record["solution_export_error"] = "no rank reported the digest"
