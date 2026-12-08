@@ -29,6 +29,11 @@ from pyqcu.cuda import stout  # noqa: E402
 
 def main() -> None:
     torch.cuda.set_device(_local_id)
+    dtype_name = os.environ.get("G16_DTYPE", "c64").strip().lower()
+    if dtype_name not in ("c64", "c128"):
+        raise ValueError(f"G16_DTYPE must be c64 or c128, got {dtype_name!r}")
+    torch_dtype = torch.complex64 if dtype_name == "c64" else torch.complex128
+    numpy_dtype = np.complex64 if dtype_name == "c64" else np.complex128
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
     size = comm.Get_size()
@@ -39,23 +44,25 @@ def main() -> None:
     coordinate = tuple(int(value) for value in tools.give_grid_index(rank))
     starts = tuple(coordinate[axis] * local[axis] for axis in range(4))
 
-    U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+    U = torch.zeros((3, 3, 4, *lat), dtype=torch_dtype)
     lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
 
-    # Both ranks compute the same serial reference before any collective.
-    reference = stout._smear_serial(
-        U.to("cuda"), nstep=1, rho=0.125, dir_ignore=4,
-        staple_convention="quda").cpu().numpy()
     slab = U[..., starts[0]:starts[0] + local[0],
              starts[1]:starts[1] + local[1],
              starts[2]:starts[2] + local[2],
              starts[3]:starts[3] + local[3]].contiguous().to("cuda")
-    patched = stout.stout_smear(
-        slab, nstep=1, rho=0.125, support_parallel=True).cpu().numpy()
-    parts = comm.gather(patched, root=0)
-
-    if rank == 0:
-        assembled = np.zeros((3, 3, 4, *lat), dtype=np.complex64)
+    for nstep, dir_ignore in ((1, 4), (2, 4), (1, 0)):
+        # Both ranks compute the same serial reference before any collective.
+        reference = stout._smear_serial(
+            U.to("cuda"), nstep=nstep, rho=0.125, dir_ignore=dir_ignore,
+            staple_convention="quda").cpu().numpy()
+        patched = stout.stout_smear(
+            slab, nstep=nstep, rho=0.125, dir_ignore=dir_ignore,
+            support_parallel=True).cpu().numpy()
+        parts = comm.gather(patched, root=0)
+        if rank != 0:
+            continue
+        assembled = np.zeros((3, 3, 4, *lat), dtype=numpy_dtype)
         for other, part in enumerate(parts):
             other_coordinate = tuple(
                 int(value) for value in tools.give_grid_index(other))
@@ -66,8 +73,10 @@ def main() -> None:
                       other_starts[2]:other_starts[2] + local[2],
                       other_starts[3]:other_starts[3] + local[3]] = part
         difference = float(np.abs(assembled - reference).max())
-        print(f"patch_vs_serial_max={difference:.3e}", flush=True)
+        print(f"nstep={nstep} dir_ignore={dir_ignore} "
+              f"patch_vs_serial_max={difference:.3e}", flush=True)
         assert difference == 0.0, difference
+    if rank == 0:
         print("STOUT_MULTI_RANK_CONTRACTS PASS", flush=True)
 
 
