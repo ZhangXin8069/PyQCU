@@ -1255,3 +1255,56 @@ c128 `wilson_rel=1.23e-16`、`clover_rel=0.0`、`inverse_rel=1.50e-16`、
 
 执行前置：KUPL/Torch 任务书条目全部关闭并有证据；未关闭前本项保持
 `not started`。
+
+---
+
+## 11. pyqcu 0.1.26 发布记录（2026-12-08）
+
+**产物**：`dist/pyqcu-0.1.26.tar.gz`，**1,287,492 B**，sha256
+`f1b9a4441197ab28fe591d6e61a1a7f2303b2fd49a19c96279e190f12565f49e`。
+PyPI 上传时间 `2026-12-08T09:44:55Z`；PyPI JSON 的 `urls[0].size`/`sha256`
+与本地文件逐位一致，simple 索引已列出 `pyqcu-0.1.26.tar.gz`。
+
+**提交与标签**：发布树 `4e0b459b`（`fix(docs): make the released examples
+and bilingual gate pass`），标签 **`stab67_1`**（`follow stab67,
+...; [claude code].`），peeled commit 相同。四端核验（实际 `ls-remote`
+回读）：本地、GitLab、Gitee、GitHub 的 `refs/heads/main` 与
+`refs/tags/stab67_1^{}` 全部为
+`4e0b459bc22ff70a4535dd5846720783457bd685`。
+
+**发布门**（登录节点干净环境
+`env -i HOME=... PATH=$HOME/miniforge3/bin:... PYTHONPATH=$PWD`）：
+
+- 离线 `release_check --offline`：**16/16 PASS**；sdist 与 checkout
+  0 差异成员，无 `pyqcu/testing`、无 `.so/.o`、KUPL+CUDA 源齐全、
+  `SOURCES.txt` 无 home 路径、含中文 README；twine `PASSED`；
+  docs examples `ok=16 skipped=6 failed=0`；Sphinx en/zh `-W` 均 exit=0。
+- 在线 `release_check --online`：**23/23 PASS**；PyPI JSON HTTP 200、
+  6 个项目链接、README 含 `## Repositories`、latest=0.1.26、simple 命中；
+  RTD `en/latest` 与 `zh-cn/latest` HTTP 200 且版本存在。
+- 口径说明：直接 `source ./env.sh` 跑同一门时 docs examples 出现 10 个
+  `MPI_ERR_OTHER`（登录节点 hyhal/MPI 环境污染）；干净环境 0 失败。
+  这不是包或文档缺陷，发布判定以干净环境为准（见
+  `docs/testing_workflow.md` 的登录节点配方）。
+
+**干净 venv 复验**：`data/pypi/venv-0126-clean`
+（`--system-site-packages`；从 PyPI 安装 `pyqcu==0.1.26`，
+`PYQCU_SKIP_NATIVE_BUILD=1`）：
+
+- `pip show`：Version 0.1.26，Location 在 venv 的 `site-packages`；
+- `python -m pyqcu --json`：version=0.1.26，路径在 venv 内；KUPL 报
+  `library not found`（跳过原生构建的合法状态，候选路径完整）；
+- `--selftest`：Torch **PASS**（73 迭代，真残差 **1.594e-06**），
+  KUPL/CUDA 为 SKIP，overall **PASS**；
+- 8³×8 c64 Clover BiCGStab 冒烟：独立真残差 **8.278e-07**（判据 <1e-5）。
+- 首次 `--no-build-isolation` 安装失败：venv 自带 setuptools 65.5.0，
+  不满足 `build-system.requires` 的 `setuptools>=77`（PEP 639
+  `license` 校验）；改用 pip 默认 build isolation 后一次成功。属于测试
+  方法问题，不是 sdist 缺陷。
+
+**资源与边界**：本次发布全部为登录节点小规模 CPU 命令与网络探测，
+未提交调度器作业；发布前 tier-0 全矩阵为 30 例
+**25 PASS / 5 SKIP / 0 FAIL**（319.8 s）。未在登录节点重复原生 KUPL
+构建安装（资源纪律）；原生 KUPL 数值门由树内 `libqcu.so` 与 tier-0
+用例覆盖。G37（Torch parity Legacy MG 8³×16/dof24 形状缺陷）与 G10
+多 rank 仍为已记录未闭环项，不在本版本宣称修复。
