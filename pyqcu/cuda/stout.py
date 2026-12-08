@@ -12,10 +12,13 @@ conjugate, which is not.  ``dir_ignore`` 0..3 excludes that direction from the
 staple sum and copies its links through unchanged (3D mode); any other value is
 4D.
 
-Multi-rank is not implemented yet: the native kernel wraps every hop inside the
-local lattice, so a decomposed gauge field would smear across the wrong
-neighbour.  The C++ entry point raises ``RuntimeError`` unless the process grid
-is ``1x1x1x1``; this wrapper does not paper over that.
+Multi-rank uses a correctness-first ghost-bordered patch: with
+``support_parallel=True`` the wrapper rebuilds the global gauge with one
+``allgather``, cuts a periodic patch extending two sites beyond the rank-local
+slab, runs the serial native kernel on it and keeps the inner slab.  This
+replicates the global gauge on every rank; a native halo path is still the
+production target.  Without ``support_parallel`` a process grid larger than
+``1x1x1x1`` keeps the historical ``RuntimeError``.
 """
 
 import numpy as np
@@ -93,7 +96,12 @@ def _stout_params(lattice, data_type: int, grid, rank: int, size: int):
     params[51] = 0            # _VERBOSE_
     real_dtype = np.float32 if data_type == define._LAT_C64_ else np.float64
     argv = np.zeros(8, dtype=real_dtype)
-    argv[7] = 1.0             # _CSW_ (stout does not read it)
+    # ``applyInitQcu`` validates the shared control block even for the
+    # gauge-only plan: atol must be finite and positive.  Stout itself reads
+    # neither mass nor atol, but leaving them zero makes init fail closed.
+    argv[0] = 0.1            # _MASS_ (unused by stout)
+    argv[1] = 1e-6           # _ATOL_ (validation only)
+    argv[7] = 1.0            # _CSW_ (stout does not read it)
     return params, argv, np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
 
 
@@ -103,10 +111,10 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
     """Stout-smear a PyQCU gauge field on the CUDA/DCU backend.
 
     Signature and semantics are identical to
-    :func:`pyqcu.torch.smear.stout_smear`.  ``support_parallel`` is accepted for
-    signature parity and ignored: distributed stout smearing is not implemented
-    yet, so the underlying kernel only supports a single rank that owns the
-    whole lattice (process grid ``1x1x1x1``) and raises otherwise.
+    :func:`pyqcu.torch.smear.stout_smear`.  With ``support_parallel=True`` and a
+    process grid larger than ``1x1x1x1`` the call takes the ghost-bordered
+    patch path (global gauge replicated per rank); without it, a distributed
+    grid keeps the historical ``RuntimeError``.
     """
     if not isinstance(U, torch.Tensor):
         raise TypeError("CUDA stout_smear expects a torch.Tensor gauge field")
@@ -132,8 +140,6 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
     if lattice[3] % 2:
         raise ValueError("CUDA stout_smear requires an even time extent")
     contiguous = U if U.is_contiguous() else U.contiguous()
-    compressed = _qcu_gauge_from_torch(contiguous)
-    output = torch.empty_like(compressed)
 
     try:
         from pyqcu.tools import give_grid_size
@@ -141,14 +147,29 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
         raise RuntimeError("pyqcu.tools.give_grid_size is unavailable") from exc
     grid = [int(value) for value in give_grid_size()]
     if grid != [1, 1, 1, 1]:
-        raise RuntimeError(
-            "CUDA stout smearing is implemented for a single rank owning the "
-            f"whole lattice (process grid 1x1x1x1); got {grid}")
-    data_type = define._LAT_C64_ if contiguous.dtype == torch.complex64 \
+        if not support_parallel:
+            raise RuntimeError(
+                "CUDA stout smearing on more than one rank requires "
+                "support_parallel=True; the multi-rank path replicates the "
+                f"global gauge on every rank (process grid {grid})")
+        return _smear_multi_rank(
+            contiguous, nstep=nstep, rho=rho, dir_ignore=dir_ignore,
+            staple_convention=staple_convention, grid=grid)
+    return _smear_serial(contiguous, nstep=nstep, rho=rho,
+                         dir_ignore=dir_ignore,
+                         staple_convention=staple_convention)
+
+
+def _smear_serial(U: torch.Tensor, *, nstep: int, rho: float,
+                  dir_ignore: int, staple_convention: str) -> torch.Tensor:
+    """One serial ``applyStoutSmearQcu`` transaction on a whole lattice."""
+    lattice = tuple(int(value) for value in U.shape[3:])
+    compressed = _qcu_gauge_from_torch(U)
+    output = torch.empty_like(compressed)
+    data_type = define._LAT_C64_ if U.dtype == torch.complex64 \
         else define._LAT_C128_
     params, argv, set_ptrs = _stout_params(
-        lattice, data_type, grid, define.rank, define.size)
-
+        lattice, data_type, [1, 1, 1, 1], 0, 1)
     params_tensor = torch.from_numpy(params)
     argv_tensor = torch.from_numpy(argv)
     set_ptrs_tensor = torch.from_numpy(set_ptrs)
@@ -160,3 +181,70 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
     finally:
         qcu.applyEndQcu(set_ptrs_tensor, params_tensor)
     return _torch_gauge_from_qcu(output)
+
+
+def _smear_multi_rank(U: torch.Tensor, *, nstep: int, rho: float,
+                      dir_ignore: int, staple_convention: str,
+                      grid: list[int]) -> torch.Tensor:
+    """Distributed stout via a periodic ghost-bordered local patch.
+
+    The current native kernel wraps inside one lattice, so this path rebuilds
+    the global gauge with one ``allgather``, cuts a periodic patch that extends
+    **two** sites beyond the rank-local slab on every axis, runs the serial
+    kernel on that patch, and keeps the inner local slab.  The two-site border
+    keeps every kept site at least one full staple away from the patch
+    boundary; the even border also preserves the global checkerboard parity of
+    the parity-compressed native layout.
+
+    This is a correctness-first implementation: it replicates the global gauge
+    on every rank.  A later native halo path should replace it for production
+    volumes; the API and the exact serial kernel stay the same.
+    """
+    import numpy as np
+
+    from mpi4py import MPI
+    from pyqcu import tools
+
+    comm = MPI.COMM_WORLD
+    if int(comm.Get_size()) != int(define.size):
+        raise RuntimeError(
+            "CUDA stout multi-rank path sees a different MPI size than "
+            f"pyqcu.cuda.define ({comm.Get_size()} vs {define.size})")
+    local = np.ascontiguousarray(U.detach().cpu().numpy())
+    parts = comm.allgather(local)
+    local_shape = tuple(int(value) for value in local.shape[3:])
+    global_shape = tuple(local_shape[axis] * int(grid[axis])
+                         for axis in range(4))
+    full = np.zeros((3, 3, 4, *global_shape), dtype=local.dtype)
+    origin = None
+    for rank, part in enumerate(parts):
+        coordinate = tools.give_grid_index(rank)
+        starts = tuple(int(coordinate[axis]) * local_shape[axis]
+                       for axis in range(4))
+        if rank == int(define.rank):
+            origin = starts
+        full[..., starts[0]:starts[0] + local_shape[0],
+             starts[1]:starts[1] + local_shape[1],
+             starts[2]:starts[2] + local_shape[2],
+             starts[3]:starts[3] + local_shape[3]] = part
+    assert origin is not None
+    if any(int(value) % 2 for value in origin):
+        raise RuntimeError(
+            "CUDA stout multi-rank patch requires even rank-local origins; "
+            f"got {origin} for local shape {local_shape}")
+    halo = 2
+    patch = full
+    for axis in range(4):
+        first = int(origin[axis]) - halo
+        indices = np.arange(first, first + local_shape[axis] + 2 * halo)
+        indices %= int(global_shape[axis])
+        patch = np.take(patch, indices, axis=3 + axis)
+    patch_tensor = torch.from_numpy(np.ascontiguousarray(patch)).to(U.device)
+    patched = _smear_serial(patch_tensor, nstep=nstep, rho=rho,
+                            dir_ignore=dir_ignore,
+                            staple_convention=staple_convention)
+    inner = patched[..., halo:halo + local_shape[0],
+                    halo:halo + local_shape[1],
+                    halo:halo + local_shape[2],
+                    halo:halo + local_shape[3]]
+    return inner.contiguous()
