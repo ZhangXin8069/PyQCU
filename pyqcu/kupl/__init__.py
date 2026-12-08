@@ -1,4 +1,23 @@
-"""KUPL CPU backend Python bindings."""
+"""KUPL CPU backend: ctypes binding and multigrid wrappers.
+
+The native library is an independent C++17 MPI+OpenMP implementation.  The
+binding searches, in order, ``PYQCU_KUPL_LIB``, the installed
+``pyqcu/kupl/libqcu.so``, and the source checkout.  Importing this package is
+lazy; the library is loaded when :mod:`pyqcu.kupl.qcu` is imported.
+
+The public entry points are:
+
+* :mod:`pyqcu.kupl.qcu` — the flat ``params``/``argv``/``set_ptrs`` ABI;
+* :class:`pyqcu.kupl.multigrid.legacy_multigrid.LegacyMultigrid` — a
+  lifecycle-safe wrapper around the Legacy-MG solver;
+* :class:`pyqcu.kupl.linear_operator.KuplLinearOperator` — the operator
+  adapter used by :class:`pyqcu.solver.Krylov`.
+
+A complete native solve is in ``docs/en/usage.md`` section 3.  For the
+low-level ABI, an ordinary transaction is ``applyInitQcu`` → operation and
+same-slot getters → ``applyEndQcu``; the index must not advance before
+``applyEndQcu``.
+"""
 
 from __future__ import annotations
 

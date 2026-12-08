@@ -1,3 +1,10 @@
+"""Multi-shift CG for several masses at once.
+
+``multishift_cg`` solves ``(A + sigma_i I) x_i = b`` for every shift in one
+Krylov space when ``A`` is Hermitian positive definite.  The companion
+``multishift_cg_true_residuals`` recomputes each shifted true residual with the
+final-precision operator.
+"""
 import math
 from time import perf_counter
 from typing import Callable, Optional, List

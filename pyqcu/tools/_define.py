@@ -52,26 +52,11 @@ torch2tl_dtype = {
 
 def to_contiguous_real(tensor: torch.Tensor, channel: Optional[int],
                        *shape: int) -> torch.Tensor:
-    """
-    Extract one real/imaginary channel from a complex tensor and return a
-    fully contiguous (stride-1) real tensor with the requested shape.
-    Problem: view_as_real() produces an interleaved layout where the last
-    dimension has stride=2.  Slicing [..., 0] or [..., 1] preserves that
-    stride.  For tensors with more than one element, .contiguous() triggers
-    a memory copy and fixes the stride.  However, for single-element tensors
-    PyTorch may treat .contiguous() as a no-op because a single element is
-    trivially "contiguous" regardless of its stride value, so the stride=2
-    is silently retained and the TileLang kernel rejects it.
-    Fix: always force a real memory copy via torch.empty + copy_(), which
-    unconditionally allocates fresh stride-1 storage regardless of shape.
-    Parameters
-    ----------
-    tensor  : complex torch.Tensor (on any device)
-    channel : 0 → real part,  1 → imaginary part
-    *shape  : target shape for the output tensor
-    Returns
-    -------
-    A newly allocated, C-contiguous real torch.Tensor with the given shape.
+    """Return a contiguous real view with ``channel`` moved to the last axis.
+
+    The ABI expects contiguous real buffers; a complex tensor is split into a
+    trailing real/imaginary channel and any existing channel axis is moved to the
+    end.  Returns the tensor unchanged when it already satisfies the layout.
     """
     # Step 1: extract the channel slice — may have stride=2 on last axis.
     sliced = torch.view_as_real(tensor)[..., channel]
@@ -87,7 +72,11 @@ def to_contiguous_real(tensor: torch.Tensor, channel: Optional[int],
 
 
 def check_mpi_support():
-    """Check if h5py supports MPI parallel I/O"""
+    """Return whether the loaded MPI module provides a usable four-dimensional grid.
+
+    The result is cached; ``False`` means the package runs single-rank and the
+    native backends report ``SKIP`` instead of failing.
+    """
     try:
         # Try to check h5py configuration
         return h5py.get_config().mpi
@@ -111,7 +100,7 @@ HAS_MPI_SUPPORT = check_mpi_support()
 
 
 def prime_factorization(n: int):
-    """Return the prime factorization of n as a list (using numpy only)."""
+    """Factor ``n`` into primes (used to validate the MPI rank grid)."""
     factors = []
     d = 2
     while d * d <= n:
@@ -149,6 +138,12 @@ def _mpi_rank() -> int:
 
 
 def give_grid_size() -> List[int]:
+    """Return the four-dimensional MPI process grid ``[Gx, Gy, Gz, Gt]``.
+
+    The grid comes from ``PYQCU_PROCESS_GRID``/the launcher environment and must
+    multiply to the MPI world size.  It is the single source of truth for rank
+    neighbours and halo directions.
+    """
     size = _mpi_size()
     override = os.environ.get("PYQCU_PROCESS_GRID", "").strip()
     if override:
@@ -183,6 +178,11 @@ _eo_mask_cache = {}
 
 
 def give_eo_mask(oootzy_t_p: torch.Tensor, eo: Optional[int], verbose=False) -> torch.Tensor:
+    """Return the checkerboard mask over the last four axes.
+
+    ``eo=0`` selects even sites (``x+y+z+t`` even), ``eo=1`` odd, and ``None``
+    returns the full ``True`` mask.  The result is cached per shape/device.
+    """
     if verbose:
         print("PYQCU::TOOLS::DEFINE:\n give_eo_mask......")
     shape = oootzy_t_p.shape
@@ -207,8 +207,11 @@ def give_eo_mask(oootzy_t_p: torch.Tensor, eo: Optional[int], verbose=False) -> 
 
 
 def slice_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = None, stop: Optional[int] = None, step: int = 2, point: Optional[int] = None) -> tuple:
-    """
-    Slice tensor along a specific dimension. [oooxyzt]
+    """Build an index tuple selecting a slice/plane along one ward axis.
+
+    ``ward`` is a lattice direction (negative index, e.g. ``-4`` for x); positive
+    values are converted to the corresponding negative ward.  ``point`` selects a
+    single plane, otherwise ``start:stop:step`` is used.
     """
     slices = [slice(None)] * dims_num
     if point is None:
@@ -219,9 +222,7 @@ def slice_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = None, sto
 
 
 def slice_dim_dim(dims_num: int = 4, ward_a: int = 0, start_a: Optional[int] = None, stop_a: Optional[int] = None, step_a: int = 2, point_a: Optional[int] = None, ward_b: int = 0, start_b: Optional[int] = None, stop_b: Optional[int] = None, step_b: Optional[int] = 2, point_b: Optional[int] = None) -> tuple:
-    """
-    Slice tensor along two specific dimensions. [oooxyzt]
-    """
+    """Build an index tuple for two ward axes (two-dimensional plane selection)."""
     slices = [slice(None)] * dims_num
     if point_a is None:
         slices[ward_a-4 if ward_a >=
@@ -237,9 +238,8 @@ def slice_dim_dim(dims_num: int = 4, ward_a: int = 0, start_a: Optional[int] = N
 
 
 def slice_dim_none_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = None, stop: Optional[int] = None, step: int = 2, point: Optional[int] = None, ward_none: int = 0) -> tuple:
-    """
-    Slice tensor along two specific dimensions. [oooxyzt]
-    """
+    """Build an index tuple for one ward axis while accounting for an
+    earlier ``None``-sized axis (used by the parity/time-compressed layouts)."""
     slices = [slice(None)] * dims_num
     if point is None:
         slices[ward-4+(ward < ward_none) if ward >=
@@ -253,6 +253,7 @@ def slice_dim_none_dim(dims_num: int = 4, ward: int = 0, start: Optional[int] = 
 
 
 def give_grid_index(rank: Optional[int] = None) -> List[int]:
+    """Return this rank's coordinate in the four-dimensional process grid."""
     rank = _mpi_rank() if rank is None else rank
     size = _mpi_size()
     dest = torch.nonzero(
@@ -263,6 +264,7 @@ def give_grid_index(rank: Optional[int] = None) -> List[int]:
 
 
 def give_rank_plus(ward: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the positive neighbour in ``ward`` (periodic)."""
     rank = _mpi_rank() if rank is None else rank
     grid_size = give_grid_size()
     grid_index = give_grid_index(rank=rank)
@@ -273,6 +275,7 @@ def give_rank_plus(ward: int, rank: Optional[int] = None) -> int:
 
 
 def give_rank_minus(ward: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the negative neighbour in ``ward`` (periodic)."""
     rank = _mpi_rank() if rank is None else rank
     grid_size = give_grid_size()
     grid_index = give_grid_index(rank=rank)
@@ -283,18 +286,22 @@ def give_rank_minus(ward: int, rank: Optional[int] = None) -> int:
 
 
 def give_rank_plus_plus(ward_a: int, ward_b: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the (+1,+1) corner neighbour in two directions."""
     return give_rank_plus(ward=ward_b, rank=give_rank_plus(ward=ward_a, rank=rank))
 
 
 def give_rank_plus_minus(ward_a: int, ward_b: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the (+1,-1) corner neighbour in two directions."""
     return give_rank_minus(ward=ward_b, rank=give_rank_plus(ward=ward_a, rank=rank))
 
 
 def give_rank_minus_minus(ward_a: int, ward_b: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the (-1,-1) corner neighbour in two directions."""
     return give_rank_minus(ward=ward_b, rank=give_rank_minus(ward=ward_a, rank=rank))
 
 
 def give_rank_minus_plus(ward_a: int, ward_b: int, rank: Optional[int] = None) -> int:
+    """Return the rank of the (-1,+1) corner neighbour in two directions."""
     return give_rank_plus(ward=ward_b, rank=give_rank_minus(ward=ward_a, rank=rank))
 
 
@@ -302,6 +309,11 @@ def local_xyzt2whole_xyzt(
     local_array: torch.Tensor,
     root: int = 0
 ) -> Optional[torch.Tensor]:
+    """Convert a rank-local ``xyzt`` coordinate to the global coordinate.
+
+    ``starts`` is the rank origin and ``local_shape`` the local extents; the
+    result is the global coordinate used for boundary phases and HDF5 indices.
+    """
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
     size = comm.Get_size()
@@ -346,6 +358,11 @@ def whole_xyzt2local_xyzt(
     whole_array: Optional[torch.Tensor],
     root: int = 0,
 ) -> torch.Tensor:
+    """Convert a global ``xyzt`` coordinate to this rank's local coordinate.
+
+    Returns ``None`` when the global site is not owned by this rank; ``starts``
+    and ``local_shape`` define the ownership window.
+    """
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
     size = comm.Get_size()
@@ -386,6 +403,11 @@ def whole_xyzt2local_xyzt(
 
 
 def set_device(device: torch.device, verbose: bool = True):
+    """Select the Torch device used by the helper layer.
+
+    The device is stored for later helpers; ``verbose`` prints the selection.
+    Pass ``torch.device("cpu")`` for CPU-only runs.
+    """
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
     size = comm.Get_size()
@@ -424,6 +446,12 @@ def set_device(device: torch.device, verbose: bool = True):
 
 
 def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.Tensor:
+    """Split a full field into the two checkerboard parities.
+
+    The last four axes are ``xyzt``; the result is ``[2, prefix..., X, Y, Z, T/2]``
+    with the **time** axis compressed.  The parity convention matches the native
+    ABI, so do not reshape a QUDA/QDP field directly into this layout.
+    """
     if verbose:
         print("PYQCU::TOOLS::DEFINE:\n oooxyzt2poooxyzt......")
     shape = input_array.shape
@@ -471,6 +499,11 @@ def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.
 
 
 def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.Tensor:
+    """Restore a full field from the two checkerboard parity blocks.
+
+    Inverse of :func:`oooxyzt2poooxyzt`; the parity axis is removed and the time
+    axis is expanded back to ``T``.
+    """
     if verbose:
         print("PYQCU::TOOLS::DEFINE:\n poooxyzt2oooxyzt......")
     shape = input_array.shape
@@ -519,22 +552,26 @@ def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.
 
 
 def ccdptzyx2ccdxyzt(ccdptzyx: torch.Tensor) -> torch.Tensor:
+    """Convert gauge ``ccdptzyx`` to the canonical ``ccdxyzt`` layout."""
     pccdtzyx = ccdptzyx.permute(3, 0, 1, 2, 4, 5, 6, 7)
     ccdtzyx = poooxyzt2oooxyzt(input_array=pccdtzyx)
     return ccdtzyx.permute(0, 1, 2, 6, 5, 4, 3)
 
 
 def ccdxyzt2ccdptzyx(ccdxyzt: torch.Tensor) -> torch.Tensor:
+    """Convert gauge ``ccdxyzt`` to the HDF5-internal ``ccdptzyx`` layout."""
     ccdtzyx = ccdxyzt.permute(0, 1, 2, 6, 5, 4, 3)
     pccdtzyx = oooxyzt2poooxyzt(input_array=ccdtzyx)
     return pccdtzyx.permute(1, 2, 3, 0, 4, 5, 6, 7)
 
 
 def psctzyx2scxyzt(psctzyx: torch.Tensor) -> torch.Tensor:
+    """Convert a parity-compressed fermion from ``psctzyx`` to ``scxyzt``."""
     sctzyx = poooxyzt2oooxyzt(input_array=psctzyx)
     return sctzyx.permute(0, 1, 5, 4, 3, 2)
 
 
 def scxyzt2psctzyx(scxyzt: torch.Tensor) -> torch.Tensor:
+    """Convert a full fermion from ``scxyzt`` to the HDF5 ``psctzyx`` layout."""
     sctzyx = scxyzt.permute(0, 1, 5, 4, 3, 2)
     return oooxyzt2poooxyzt(input_array=sctzyx)

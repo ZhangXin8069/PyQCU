@@ -1,3 +1,12 @@
+"""HDF5 persistence and layout conversion.
+
+PyQCU stores tensors internally as ``...xyzt`` but writes HDF5 with ``zyxt``
+inside each dataset; ``gridoooxyzt2hdf5oooxyzt`` and
+``hdf5oooxyzt2gridoooxyzt`` convert between the two conventions (including the
+MPI rank-grid axis).  ``save_tensor_h5``/``load_tensor_h5`` open one file
+handle per call, so independent threads can write different files safely.
+``save_dict_h5``/``load_dict_h5`` handle nested metadata dictionaries.
+"""
 from pyqcu.tools import HAS_MPI_SUPPORT, give_grid_index, give_grid_size
 import h5py
 import os

@@ -1,3 +1,12 @@
+"""Torch/CANN compatibility layer.
+
+Every PyQCU library module imports this module as ``_torch`` instead of
+importing :mod:`torch` directly, so the same code runs on CPU, CUDA, and
+Ascend NPU.  The NPU backend has no complex tensor type; complex operations are
+decomposed into real/imaginary parts here.  Numerical helpers (``norm``,
+``vdot``, ``isfinite``, ``roll``, ``allclose``) also route through this layer
+so an unsupported device op fails in one place.
+"""
 import torch
 Tensor = torch.Tensor
 device = torch.device
@@ -32,22 +41,27 @@ def real_dtype(value: torch.dtype) -> torch.dtype:
 
 
 def as_tensor(data, dtype=None, device=None) -> torch.Tensor:
+    """``torch.as_tensor`` through the CANN compatibility layer."""
     return torch.as_tensor(data, dtype=dtype, device=device)
 
 
 def tensor(data, dtype=None, device=None) -> torch.Tensor:
+    """``torch.tensor`` through the CANN compatibility layer."""
     return torch.tensor(data, dtype=dtype, device=device)
 
 
 def get_num_threads() -> int:
+    """Return the Torch CPU thread count."""
     return int(torch.get_num_threads())
 
 
 def set_num_threads(threads: int) -> None:
+    """Set the Torch CPU thread count (no effect on NPU execution)."""
     torch.set_num_threads(int(threads))
 
 
 def isfinite(input: torch.Tensor) -> torch.Tensor:
+    """Return a boolean finiteness mask; complex NPU tensors are checked per part."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         return torch.isfinite(input.real) & torch.isfinite(input.imag)
     return torch.isfinite(input)
@@ -63,6 +77,7 @@ def _normalize_device(value):
 
 
 def abs(input: torch.Tensor) -> torch.Tensor:
+    """Return ``|x|``; complex NPU tensors use ``sqrt(re^2 + im^2)``."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         return torch.sqrt(input.real**2 + input.imag**2)
     else:
@@ -78,12 +93,19 @@ def vdot(input: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
     # the failure surfaces as a false breakdown in the caller, arbitrarily far from
     # the cause.  Observed as the "inner BiCGStab does not converge" gate refusing
     # a perfectly good Legacy-MG parent on a compute node.
+    """Return the conjugated inner product ``sum(conj(x) * y)``.
+
+    Complex tensors take the explicit sum because some Torch builds return a
+    silent zero from ``torch.vdot`` for complex input; a zero here surfaces as a
+    false BiCGStab breakdown far from the cause.
+    """
     if torch.is_complex(input):
         return torch.sum(torch.conj(input.flatten()) * other.flatten())
     return torch.vdot(input.flatten(), other.flatten())
 
 
 def norm(input: torch.Tensor, p='fro', dim=None, keepdim=False, out=None, dtype=None) -> torch.Tensor:
+    """``torch.norm`` with complex NPU tensors reduced through their magnitude."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         abs_input = abs(input)
         if dim is None:
@@ -98,6 +120,7 @@ def norm(input: torch.Tensor, p='fro', dim=None, keepdim=False, out=None, dtype=
 
 
 def roll(input: torch.Tensor, shifts, dims: int) -> torch.Tensor:
+    """``torch.roll``; complex NPU tensors roll the real and imaginary parts."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         real_rolled = torch.roll(input.real, shifts, dims)
         imag_rolled = torch.roll(input.imag, shifts, dims)
@@ -107,6 +130,7 @@ def roll(input: torch.Tensor, shifts, dims: int) -> torch.Tensor:
 
 
 def allclose(input: torch.Tensor, other: torch.Tensor, rtol=1e-05, atol=1e-08, equal_nan=False) -> bool:
+    """``torch.allclose``; complex NPU tensors compare real and imaginary parts."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         real_close = torch.allclose(
             input.real, other.real, rtol, atol, equal_nan)
@@ -118,6 +142,7 @@ def allclose(input: torch.Tensor, other: torch.Tensor, rtol=1e-05, atol=1e-08, e
 
 
 def einsum(equation: str, *operands) -> torch.Tensor:
+    """``torch.einsum`` with complex NPU operands decomposed into real/imag."""
     if any((op.device.type == 'npu' or force_use_npu) and torch.is_complex(op) for op in operands):
         real_parts = [op.real if torch.is_complex(
             op) else op for op in operands]
@@ -197,6 +222,7 @@ def einsum(equation: str, *operands) -> torch.Tensor:
 
 
 def linalg_qr(input: torch.Tensor, mode='reduced') -> tuple:
+    """Batched/normal QR through the CANN layer (NPU complex is decomposed)."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         input_cpu = input.cpu()
         Q_cpu, R_cpu = torch.linalg.qr(input_cpu, mode)
@@ -206,6 +232,7 @@ def linalg_qr(input: torch.Tensor, mode='reduced') -> tuple:
 
 
 def eye(n: int, m=None, out=None, dtype: torch.dtype = torch.complex64, layout=torch.strided, device: torch.device = torch.device('cpu'), requires_grad=False) -> torch.Tensor:
+    """Identity matrix with the CANN dtype/device handling."""
     device = _normalize_device(device)
     if device is not None and (device.type == 'npu' or force_use_npu) and dtype is not None and dtype.is_complex:
         real_component_dtype = real_dtype(dtype)
@@ -224,6 +251,7 @@ def eye(n: int, m=None, out=None, dtype: torch.dtype = torch.complex64, layout=t
 
 
 def zeros(*args, size=None, out=None, dtype: torch.dtype, layout=torch.strided, device: torch.device, requires_grad=False) -> torch.Tensor:
+    """Zero tensor with the CANN dtype/device handling."""
     device = _normalize_device(device)
     if size is not None:
         args = size
@@ -243,6 +271,7 @@ def zeros(*args, size=None, out=None, dtype: torch.dtype, layout=torch.strided, 
 
 
 def zeros_like(input: torch.Tensor) -> torch.Tensor:
+    """Zero tensor with the input shape/dtype/device."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         return torch.zeros_like(input.real) + torch.zeros_like(input.imag) * 1j
     else:
@@ -250,6 +279,7 @@ def zeros_like(input: torch.Tensor) -> torch.Tensor:
 
 
 def randn(*args, size=None, out=None, dtype: torch.dtype, layout=torch.strided, device: torch.device, requires_grad=False) -> torch.Tensor:
+    """Standard-normal tensor with the CANN dtype/device handling."""
     device = _normalize_device(device)
     if size is not None:
         args = size
@@ -269,6 +299,7 @@ def randn(*args, size=None, out=None, dtype: torch.dtype, layout=torch.strided, 
 
 
 def randn_like(input: torch.Tensor) -> torch.Tensor:
+    """Standard-normal tensor with the input shape/dtype/device."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         return torch.randn_like(input.real) + torch.randn_like(input.imag) * 1j
     else:
@@ -276,6 +307,7 @@ def randn_like(input: torch.Tensor) -> torch.Tensor:
 
 
 def sqrt(input: torch.Tensor) -> torch.Tensor:
+    """Elementwise square root through the CANN layer."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         input_cpu = input.cpu()
         result_cpu = torch.sqrt(input_cpu)
@@ -285,6 +317,7 @@ def sqrt(input: torch.Tensor) -> torch.Tensor:
 
 
 def matmul(input: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
+    """Matrix multiplication through the CANN layer."""
     if ((input.device.type == 'npu' or force_use_npu) and torch.is_complex(input)) or ((other.device.type == 'npu' or force_use_npu) and torch.is_complex(other)):
         input_real = input.real if torch.is_complex(input) else input
         input_imag = input.imag if torch.is_complex(
@@ -302,7 +335,7 @@ def matmul(input: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
 
 
 def linalg_inv(input: torch.Tensor) -> torch.Tensor:
-    """Batch matrix inverse with the NPU complex compatibility path."""
+    """Batched complex matrix inverse; NPU complex is decomposed."""
     if (input.device.type == 'npu' or force_use_npu) and torch.is_complex(input):
         input_cpu = input.cpu()
         result_cpu = torch.linalg.inv(input_cpu)
@@ -311,7 +344,7 @@ def linalg_inv(input: torch.Tensor) -> torch.Tensor:
 
 
 def linalg_solve(input: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
-    """Linear solve with the NPU complex compatibility path."""
+    """Batched linear solve through the CANN layer."""
     if (input.device.type == 'npu' or force_use_npu) and (
             torch.is_complex(input) or torch.is_complex(other)):
         input_cpu = input.cpu()
@@ -322,7 +355,7 @@ def linalg_solve(input: torch.Tensor, other: torch.Tensor) -> torch.Tensor:
 
 
 def stack(tensors, dim=0) -> torch.Tensor:
-    """Stack tensors while splitting complex inputs on NPU when necessary."""
+    """Stack tensors along a new axis through the CANN layer."""
     if tensors and (tensors[0].device.type == 'npu' or force_use_npu) and torch.is_complex(tensors[0]):
         real = torch.stack([tensor.real for tensor in tensors], dim=dim)
         imag = torch.stack([tensor.imag for tensor in tensors], dim=dim)
@@ -331,5 +364,5 @@ def stack(tensors, dim=0) -> torch.Tensor:
 
 
 def manual_seed(seed: int):
-    """Expose deterministic seeding without importing torch in pure-Python modules."""
+    """Seed the CPU/CUDA RNG; returns the value for reproducibility."""
     return torch.manual_seed(seed)

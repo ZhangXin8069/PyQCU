@@ -1,4 +1,11 @@
-"""KUPL whole-solve Krylov drivers."""
+"""KUPL whole-solve Krylov driver adapters.
+
+Each driver binds a :class:`pyqcu.solver.krylov.WholeSolveKrylovDriver` to the
+KUPL whole-solve ABI, so :class:`pyqcu.solver.Krylov` can run a native
+BiCGStab or CG call without iterating in Python.  The native solve stops on its
+own recurrence residual; the authoritative residual is recomputed by the
+caller with the final-precision operator.
+"""
 
 from __future__ import annotations
 

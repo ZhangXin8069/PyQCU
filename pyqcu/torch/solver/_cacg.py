@@ -1,3 +1,10 @@
+"""Communication-avoiding / s-step CG.
+
+``cacg`` builds a short Krylov basis per outer step to reduce global
+reductions, then solves the small projected system.  It requires a Hermitian
+positive-definite operator; the recurrence residual is not the final true
+residual, which the caller must recompute.
+"""
 from time import perf_counter
 from typing import Callable, Optional, List
 import torch

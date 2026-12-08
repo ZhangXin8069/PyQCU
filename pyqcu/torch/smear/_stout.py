@@ -1,3 +1,12 @@
+"""Stout smearing kernel.
+
+Links are ``[3, 3, 4, X, Y, Z, T]``.  Each step builds the four forward/back
+staples, projects the weighted sum onto SU(3), and applies the exponential
+update.  ``dir_ignore`` leaves that many directions untouched (4 = none).
+Parallel halo exchange is the caller's responsibility
+(``pyqcu.torch.smear.stout_smear``) so the kernel stays a pure tensor
+operation.
+"""
 import torch
 import numpy as np
 from pyqcu import tools

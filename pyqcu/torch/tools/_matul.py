@@ -1,3 +1,12 @@
+"""TileLang matrix multiplication with an upstream legalize hotfix.
+
+TileLang is an optional dependency: when it is absent the module imports
+cleanly and ``_require_tilelang`` raises ``TileLangUnavailable`` on first use.
+The local monkeypatch fixes a 0.1.7.post3 lowering bug in
+``TensorCoreIntrinEmitter._legalize_to_buffer_region`` and is applied only when
+the affected version is installed.
+"""
+
 from pyqcu._tilelang import TileLangUnavailable, import_tilelang
 
 _tilelang = import_tilelang()

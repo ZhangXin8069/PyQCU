@@ -1,3 +1,10 @@
+"""Batched complex linear algebra for Torch fields.
+
+``vdot_many``/``norm_many`` compute many inner products in one collective, and
+the reduction helpers route through the backend-neutral MPI layer so the same
+code works on one rank or a partitioned lattice.  Scalars are returned as
+Python floats where the API says so.
+"""
 from __future__ import annotations
 
 import os

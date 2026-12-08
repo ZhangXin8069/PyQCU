@@ -51,6 +51,7 @@ def _distributed_roll_method(method: Callable[..., Any]) -> Callable[..., Any]:
     """Run a hierarchy method inside its distributed roll context."""
     @wraps(method)
     def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
+        """Execute the wrapped hierarchy method inside its distributed roll context."""
         with self._distributed_roll_scope():
             return method(self, *args, **kwargs)
 
@@ -142,9 +143,11 @@ class QcuStrictAssetBinding:
 
     @property
     def closed(self) -> bool:
+        """True after :meth:`close`; the binding owns native strict asset slots."""
         return self._closed
 
     def memory_report(self) -> Dict[str, int]:
+        """Return a snapshot of the binding's memory accounting."""
         return {
             "resident_bytes": int(self.resident_bytes),
             "omitted_raw_bytes": int(self.omitted_raw_bytes),
@@ -152,6 +155,7 @@ class QcuStrictAssetBinding:
         }
 
     def close(self) -> None:
+        """Release the native strict assets; safe to call more than once."""
         if self._closed:
             return
         for slot, pointer in self._bound:
@@ -547,6 +551,7 @@ class StrictTransfer:
                 f"block={self.block_size}, CGS passes={self.n_block_ortho}")
 
     def spin_map(self, fine_spin: int, parity: int = 0) -> int:
+        """Map a fine spin index (and parity when ``spin_block_size==0``) to coarse spin."""
         if self.spin_block_size == 0:
             return int(parity)
         return int(fine_spin) // self.spin_block_size
@@ -655,6 +660,7 @@ class StrictTransfer:
             f"[{self.fine_spin},{self.fine_color},*fine_shape]，得到 {tuple(fine.shape)}")
 
     def prolong_spin_color(self, coarse: Tensor) -> Tensor:
+        """Expand coarse spin-color components into the fine spin-color basis."""
         dtype = coarse.dtype
         device = coarse.device
         coarse_sc = self._coarse_structured(coarse)
@@ -685,6 +691,7 @@ class StrictTransfer:
         return fine.to(dtype=dtype, device=device)
 
     def prolong(self, coarse: Tensor) -> Tensor:
+        """Prolong a coarse field to the fine field (``P``)."""
         return self.prolong_spin_color(coarse).reshape(self.fine_dof, *self.fine_shape)
 
     P = prolong
@@ -748,6 +755,7 @@ class StrictTransfer:
                 *self.fine_shape).permute(2, 3, 0, 1, 4, 5, 6, 7)
 
     def restrict_spin_color(self, fine: Tensor) -> Tensor:
+        """Project fine spin-color components onto the coarse basis."""
         dtype = fine.dtype
         device = fine.device
         fine_sc = self._fine_structured(fine)
@@ -809,6 +817,7 @@ class StrictTransfer:
         return coarse.to(dtype=dtype, device=device)
 
     def restrict(self, fine: Tensor) -> Tensor:
+        """Restrict a fine field to the coarse field (``R``)."""
         return self.restrict_spin_color(fine).reshape(self.coarse_dof, *self.coarse_shape)
 
     R = restrict
@@ -921,11 +930,17 @@ class _FineOperator:
             _callable_is_distributed(batch_matvec))
 
     def apply(self, value: Tensor) -> Tensor:
+        """Apply the operator to one field."""
         return _call_matvec(self._matvec, value)
 
     matvec = apply
 
     def batch_apply(self, value: Tensor) -> Tensor:
+        """Apply to a ``[B, dof, ...]`` block.
+
+        Falls back to a per-member loop when the operator has no batch callable;
+        the output shape always matches the input block.
+        """
         expected = (self.dof, *self.shape)
         if value.ndim != 6 or tuple(int(x) for x in value.shape[1:]) != expected:
             raise ValueError(
@@ -941,11 +956,13 @@ class _FineOperator:
     matvec_batch = batch_apply
 
     def adjoint_apply(self, value: Tensor) -> Tensor:
+        """Apply the adjoint; raises when the operator did not provide one."""
         if self._adjoint is None:
             raise RuntimeError("fine operator 未提供 adjoint")
         return _call_matvec(self._adjoint, value)
 
     def diagonal(self, reference: Optional[Tensor] = None) -> Tensor:
+        """Return the on-site diagonal (identity when not provided)."""
         if self._diagonal is not None:
             return self._diagonal
         if reference is None:
@@ -956,6 +973,7 @@ class _FineOperator:
                                   self.dof, self.dof, *self.shape)
 
     def diagonal_apply(self, value: Tensor) -> Tensor:
+        """Apply the on-site diagonal block to a field."""
         dtype = value.dtype
         device = value.device
         matrix = self.diagonal(value)
@@ -965,6 +983,11 @@ class _FineOperator:
         return _matvec_block(matrix, work).to(dtype=dtype, device=device)
 
     def diagonal_inverse(self, reference: Tensor) -> Tensor:
+        """Return the batched inverse of the on-site diagonal.
+
+        The inverse is cached per device/dtype and computed in chunks so a full
+        complex128 temporary does not dominate setup memory.
+        """
         matrix = self.diagonal(reference)
         key = (matrix.device, matrix.dtype)
         if key not in self._diagonal_inv:
@@ -988,6 +1011,7 @@ class _FineOperator:
         return self._diagonal_inv[key]
 
     def diagonal_inv_apply(self, value: Tensor) -> Tensor:
+        """Apply the cached inverse of the on-site diagonal."""
         dtype = value.dtype
         device = value.device
         matrix = self.diagonal_inverse(value)
@@ -998,6 +1022,7 @@ class _FineOperator:
         return _matvec_block(matrix, work).to(dtype=dtype, device=device)
 
     def diagonal_inv_apply_batch(self, value: Tensor) -> Tensor:
+        """Apply the inverse diagonal to a batch block."""
         dtype = value.dtype
         device = value.device
         matrix = self.diagonal_inverse(value)
@@ -1205,6 +1230,7 @@ class StrictCoarseOperator:
     matvec_batch = batch_apply
 
     def apply_decomposed(self, value: Tensor) -> Tensor:
+        """Apply the decomposed (link-wise) form of the coarse operator."""
         if self.blocks is None:
             raise RuntimeError("coarse operator 尚未 materialize")
         dtype = value.dtype
@@ -1578,6 +1604,7 @@ class StrictCoarseOperator:
 
     @property
     def dense_matrix(self) -> Tensor:
+        """Materialize the on-site dense matrix representation."""
         if self.blocks is None:
             self.build()
         if self._dense is not None:
@@ -1765,6 +1792,7 @@ class Checkerboard:
 
     @property
     def volume(self) -> int:
+        """Number of sites in the local lattice block."""
         return len(self.indices[0])
 
     def extract(self, field: Tensor, parity: int) -> Tensor:
@@ -2540,9 +2568,22 @@ class _MultigridHierarchy:
         self._transition_count = transitions
         if self._strict_mode:
             if self.fine_spin == 1:
+                # The strict runtime is built around a spin-2 fine operator: its
+                # null vectors are [Nv, 12, ...], the fine adjoint is
+                # gamma5-Hermitian, and the coarse matpc/direct_pc structure is
+                # the 12x12 Wilson/Clover one.  A standard staggered or
+                # Kahler-Dirac fine field is spin-1 and needs a different
+                # taste/adjoint construction; running it through this path
+                # would produce a silently wrong operator, so refuse instead.
+                # LegacyMultigrid (variant="legacy") or a dedicated staggered
+                # hierarchy is the correct entry point for that discretisation.
                 raise ValueError(
-                    "strict standard-staggered/KD 语义尚未实现；当前 strict "
-                    "入口只支持 Wilson/Clover 或 generic spin-2 算子")
+                    "strict standard-staggered/KD 语义未实现：strict runtime 的 "
+                    "null 向量按 [Nv,12,...]、细层伴随按 gamma5-Hermitian、"
+                    "粗层按 12x12 matpc/direct_pc 构造，均以 spin-2 "
+                    "Wilson/Clover 为前提；spin-1 staggered/KD 需要不同的 "
+                    "taste/伴随/粗层结构，强行复用会得到静默错误的算符。"
+                    "请使用 variant='legacy' 或专门的 staggered 层级")
             self._validate_strict_geometry(transitions)
         level_count = max(1, transitions + 1)
         self.coarse_grid_solution_types = self._normalise_level_modes(

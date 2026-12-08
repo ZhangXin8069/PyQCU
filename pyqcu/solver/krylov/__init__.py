@@ -1,4 +1,13 @@
-"""Backend-neutral BiCGStab/CG selector."""
+"""Backend-neutral Krylov selector.
+
+:class:`Krylov` dispatches ``backend="torch"|"kupl"|"cuda"`` and
+``method="bicgstab"|"cg"`` to the matching driver: a Python Torch iteration or
+one native whole-solve call.  The selector validates the operator/control pair
+(e.g. CG requires a declared Hermitian-positive-definite operator) and returns
+a :class:`~pyqcu.api.SolveResult`; it never silently substitutes a different
+method.  ``solve_bicgstab``/``solve_cg`` are convenience wrappers around the
+same path.
+"""
 
 from __future__ import annotations
 

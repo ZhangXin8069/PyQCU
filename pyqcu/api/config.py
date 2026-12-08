@@ -20,7 +20,38 @@ class CGOperator(str, Enum):
 
 @dataclass(frozen=True)
 class SolverControl:
-    """Common convergence and true-residual policy."""
+    """Common convergence and true-residual policy.
+
+    Parameters
+    ----------
+    rtol, atol:
+        Stop when the solver's residual norm is at most
+        ``max(rtol * ||b||, atol)``.  At least one must be positive.  This is a
+        recurrence norm; the caller must recompute the final-precision true
+        residual before publishing a result.
+    max_iter, min_iter:
+        Hard iteration budget and an optional floor (useful for timing
+        comparisons that must not stop early).
+    true_residual_every:
+        If set, recompute the true residual every N iterations.  This is a
+        diagnostic; it does not change the stopping rule.
+    require_true_residual:
+        If true, a solve that could not produce a true-residual check is
+        reported as failed rather than converged.
+    residual_scope:
+        What the residual measures: ``FULL`` for the full lattice, ``SCHUR``
+        for the odd-sector Schur complement, ``NORMAL`` for the normal
+        equations, ``MATPC`` for the parity-preconditioned operator.  A
+        ``SCHUR`` residual is not a full-lattice residual.
+
+    Example
+    -------
+    >>> from pyqcu.api import BiCGStabControl
+    >>> control = BiCGStabControl(rtol=1e-6, max_iter=2000,
+    ...                           require_true_residual=True)
+    >>> control.max_iter
+    2000
+    """
 
     rtol: float = 1e-8
     atol: float = 0.0
@@ -69,7 +100,13 @@ class SolverControl:
 
 @dataclass(frozen=True)
 class BiCGStabControl(SolverControl):
-    """BiCGStab controls for a general non-Hermitian operator."""
+    """BiCGStab controls for a general non-Hermitian operator.
+
+    ``breakdown_restarts`` is the number of times a lucky breakdown (a zero
+    inner product that is not convergence) may restart the recurrence from the
+    current iterate.  The default 0 reports the breakdown instead of masking
+    it.
+    """
 
     breakdown_restarts: int = 0
 
@@ -83,7 +120,12 @@ class BiCGStabControl(SolverControl):
 
 @dataclass(frozen=True)
 class FGMRESControl(SolverControl):
-    """Right-preconditioned FGMRES controls."""
+    """Right-preconditioned FGMRES controls.
+
+    ``restart`` is the Krylov dimension ``m``: every ``m`` iterations the
+    basis is restarted from the current solution.  It must satisfy
+    ``1 <= restart <= max_iter``.  The Legacy-MG backend uses ``m=10``.
+    """
 
     restart: int = 20
 
@@ -97,7 +139,14 @@ class FGMRESControl(SolverControl):
 
 @dataclass(frozen=True)
 class CGControl(SolverControl):
-    """CG controls with an explicit operator assumption."""
+    """CG controls with an explicit operator assumption.
+
+    ``operator_kind`` records which operator the caller is solving:
+    ``HPD`` (Hermitian positive definite), ``NORMAL`` (``A^H A``), or
+    ``SCHUR`` (the odd-sector Schur complement).  CG is only valid for the
+    declared kind; a backend should reject a mismatch rather than iterate on
+    an indefinite operator.
+    """
 
     operator_kind: CGOperator = CGOperator.HPD
 
@@ -180,7 +229,12 @@ class MRHSControl(SolverControl):
 
 @dataclass(frozen=True)
 class CoarsenConfig:
-    """Shared block-coarsening geometry."""
+    """Shared block-coarsening geometry for Strict-MultiGrid.
+
+    ``nvec`` is the number of null vectors per level, ``block_size`` the
+    four-dimensional aggregation block, and ``levels`` the total hierarchy
+    depth (at least 2).  The coarse lattice must keep every extent at least 1.
+    """
 
     nvec: int
     block_size: Sequence[int]
@@ -201,7 +255,11 @@ class CoarsenConfig:
 
 @dataclass(frozen=True)
 class MRConfig:
-    """Fixed-step MR smoother configuration."""
+    """Fixed-step MR smoother configuration.
+
+    ``steps`` is the number of minimal-residual smoothing applications before
+    and after the coarse correction; 0 disables smoothing on that side.
+    """
 
     steps: int = 2
 
@@ -214,7 +272,12 @@ class MRConfig:
 
 @dataclass(frozen=True)
 class CycleConfig:
-    """Recursive cycle shape and smoothing counts."""
+    """Recursive cycle shape and smoothing counts.
+
+    ``kind`` is ``V``, ``W``, ``F``, or ``K``.  ``pre`` and ``post`` are the
+    smoothing counts before and after the recursive coarse call; both must be
+    non-negative.
+    """
 
     kind: str = "V"
     pre: int = 2
@@ -235,7 +298,12 @@ class CycleConfig:
 
 @dataclass(frozen=True)
 class StrictMultigridConfig:
-    """Configuration for explicit Strict-MultiGrid reference/fallback use."""
+    """Configuration for explicit Strict-MultiGrid reference/fallback use.
+
+    ``coarsen`` defines the block hierarchy, ``smoother`` the MR steps,
+    ``cycle`` the cycle shape, and ``outer`` the right-preconditioned FGMRES
+    that wraps the cycle.  Strict is opt-in; Legacy is the production default.
+    """
 
     coarsen: CoarsenConfig
     smoother: MRConfig = field(default_factory=MRConfig)

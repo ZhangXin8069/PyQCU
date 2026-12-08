@@ -1,4 +1,46 @@
-"""Torch/CANN solver implementations."""
+"""Torch/CANN Krylov and multigrid implementations.
+
+Every solver takes a ``matvec`` callable, so the same function works on CPU,
+CUDA, and Ascend NPU through :mod:`pyqcu.cann`.  The authoritative residual is
+always recomputed by the caller with the final-precision operator.
+
+Quick example
+-------------
+
+>>> import torch
+>>> from pyqcu import lattice
+>>> from pyqcu.torch import dslash, solver
+>>> lat = (4, 4, 4, 4)
+>>> U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+>>> _ = lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+>>> kappa = torch.tensor([0.125])
+>>> clover = dslash.make_clover(U=U, kappa=kappa)
+>>> b = torch.randn((4, 3, *lat), dtype=torch.complex64)
+>>> op = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
+>>> x = solver.bistabcg(b=b, matvec=op.matvec, tol=1e-5, max_iter=500,
+...                     x0=torch.zeros_like(b), if_rtol=True,
+...                     verbose=False)
+
+Choosing a solver
+-----------------
+
+* :func:`bistabcg` — general non-Hermitian Wilson/Clover; the default.
+* :func:`fgmres` — right-preconditioned flexible GMRES; ``precond`` receives
+  the current residual and returns a correction.
+* :func:`cg` / :func:`cacg` — Hermitian positive-definite operators only.
+* :func:`mr` — minimal-residual smoothing, also used inside multigrid.
+* :func:`multishift_cg` — several masses at once for an HPD operator.
+* :func:`tr_lanczos` — lowest Hermitian eigenpairs.
+* :class:`LegacyMultigrid` — production multigrid hierarchy; normally built
+  through the backend-neutral :class:`pyqcu.solver.Multigrid` selector.
+* :class:`StrictMultigrid` — explicit Strict reference/comparison path.
+* :class:`LegacyCyclePreconditioner` / :class:`MixedPrecisionVCycle` — c64
+  cycle preconditioners for a c128 outer solve.
+
+For a complex128 field, pass ``kappa`` as a Python float or a ``float64``
+tensor: the legacy ``torch.Tensor([kappa])`` is float32 and rounds the Clover
+coefficient by about ``2**-27``.
+"""
 
 from ._bistabcg import bistabcg as bistabcg
 from ._two_stage import solve_two_stage as solve_two_stage

@@ -1,3 +1,12 @@
+"""Torch Legacy-MultiGrid hierarchy.
+
+The hierarchy owns per-level null vectors, Galerkin coarse operators (lazy
+``R A P`` composition for the parity/Schur path), and the V-cycle that
+supplies ``M^-1`` to the outer solver.  ``support_parity=True`` works on the
+compact odd-Schur field ``[12, X, Y, Z, T/2]`` and reconstructs the full
+solution.  Cached coarse assets are not supported on the parity path; the
+Legacy hierarchy is the production default, Strict is opt-in.
+"""
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,3 +1,10 @@
+"""Wuppertal (APE-like) smearing kernel.
+
+The kernel projects the weighted staple sum onto SU(3) and updates the links;
+``alpha`` controls the staple weight and ``nstep`` the number of iterations.
+As with stout, the parallel halo is handled by the public wrapper, not by the
+kernel.
+"""
 import numpy as np
 import torch
 import mpi4py.MPI as MPI

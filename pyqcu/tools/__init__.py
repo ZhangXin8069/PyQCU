@@ -1,8 +1,54 @@
 """Backend-neutral PyQCU utilities and Torch compatibility exports.
 
 MPI/layout, HDF5, environment, resource-budget and plotting helpers are common
-and implemented in this directory. Torch-only numerical helpers live in
+and implemented in this directory.  Torch-only numerical helpers live in
 ``pyqcu.torch.tools`` and are loaded lazily here for old public imports.
+
+HDF5 round-trip
+---------------
+
+>>> import os, tempfile, torch
+>>> from pyqcu.tools import load_tensor_h5, save_tensor_h5
+>>> field = torch.zeros((4, 3, 4, 4, 4, 4), dtype=torch.complex64)
+>>> with tempfile.TemporaryDirectory() as directory:
+...     path = os.path.join(directory, "field.h5")
+...     save_tensor_h5(field, path)
+...     bool(torch.equal(load_tensor_h5(path), field))
+True
+
+``save_tensor_h5`` opens a fresh file handle per call, so independent threads
+can write different files safely.  The tensor layout is preserved as-is.
+
+Layout conversions
+------------------
+
+``oooxyzt2poooxyzt`` splits a full field into the two checkerboard parities
+with the **time** axis compressed to ``T/2``; ``poooxyzt2oooxyzt`` restores the
+full field.  The ABI parity layouts are:
+
+* fermion ``[2, 4, 3, X, Y, Z, T/2]``,
+* gauge ``[2, 3, 3, 4, X, Y, Z, T/2]``,
+* Clover ``[4, 3, 4, 3, X, Y, Z, T/2]``.
+
+Do not reshape a QUDA/QDP fermion directly into PyQCU parity layout: the
+parity convention and the compressed axis must match.
+
+Boundary phase
+--------------
+
+``normalize_boundary_phase`` turns a legacy ``t_boundary`` sign into the
+four-direction tuple ``(px, py, pz, pt)``; ``encode_boundary_phase`` packs it
+into the shared ``set_ptrs`` word, and ``decode_boundary_phase`` reads it back.
+The native backends consume the same word, so a solve and its residual must be
+built with the same phase.
+
+Other helpers
+-------------
+
+* ``norm`` returns a Python ``float`` (it already calls ``.item()``); do not
+  call ``.item()`` again.
+* ``budget_table``/``vram_model`` estimate memory from a measured benchmark.
+* ``plot_*`` functions require the optional ``matplotlib`` extra.
 """
 
 from __future__ import annotations

@@ -258,14 +258,13 @@ def _strict_fgmres_geometry(
 
 
 def applyInitQcu(set_ptrs, params, argv) -> None:
-    """Allocate resources in ``params[_SET_INDEX_]`` and fill ``set_ptrs``.
+    """Allocate the backend resources for the current ``set_ptrs`` slot.
 
-    Select an ordinary slot in ``[0:30)`` before calling. Keep that index fixed
+    Select an ordinary slot in ``[0, 30)`` before calling; keep that index fixed
     through the operation and any getters, then release it with
-    :func:`applyEndQcu` before selecting the next slot. The backend bounds the
-    index itself: anything outside ``[0, _SET_PTRS_COARSE_BASE_)`` is rejected
-    and aborts, because the slots from 30 up belong to the multigrid asset
-    protocols.
+    :func:`applyEndQcu` before selecting the next slot.  The backend writes a slot
+    token into ``set_ptrs[index]`` and registers the set; the slot value is not a
+    raw pointer.
     """
     _require_abi_tables(params, set_ptrs)
     a = _abi_array(argv)
@@ -276,21 +275,33 @@ def applyInitQcu(set_ptrs, params, argv) -> None:
 
 
 def applyEndQcu(set_ptrs, params) -> None:
-    """Release the backend resource at the current ``_SET_INDEX_`` slot.
+    """Release the resource at the current ``set_ptrs`` index.
 
-    Like :func:`applyInitQcu` this only accepts the ordinary ``[0:30)`` slots.
+    The index must still be the one used by :func:`applyInitQcu`; advancing it
+    first releases the wrong slot.  Safe to call once per transaction.
     """
     _require_abi_tables(params, set_ptrs)
     _LIBRARY.applyEndQcu(_pointer(set_ptrs), _pointer(params))
 
 
 def applyWilsonDslashQcu(out, src, gauge, set_ptrs, params) -> None:
+    """Apply the bare Wilson hopping sum from the opposite parity.
+
+    No identity and no Clover term are added; the target parity is
+    ``params[_PARITY_]`` and the source is the complementary parity block.
+    """
     _LIBRARY.applyWilsonDslashQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
 
 
 def applyWilsonBistabCgQcu(out, src, gauge, set_ptrs, params) -> None:
+    """Run one complete Wilson BiCGStab solve.
+
+    Read the native iteration count with
+    :func:`getCloverBistabCgIterationsQcu`.  The returned solution must be
+    validated with an independently recomputed full-lattice residual.
+    """
     _LIBRARY.applyWilsonBistabCgQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
@@ -303,6 +314,11 @@ def applyWilsonBistabCgDslashQcu(out, src, gauge, set_ptrs, params) -> None:
 
 
 def applyWilsonCgQcu(out, src, gauge, set_ptrs, params) -> None:
+    """Run one complete Wilson CG solve (Hermitian positive-definite case).
+
+    Read the native iteration count with the shared getter and recompute the
+    true residual before publishing a result.
+    """
     _LIBRARY.applyWilsonCgQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
@@ -321,6 +337,13 @@ def testWilsonDslashQcu(out, src, gauge, set_ptrs, params) -> None:
 
 
 def applyCloverDslashQcu(out, src, gauge, set_ptrs, params) -> None:
+    """Apply ``A^{-1} D_W`` for the selected parity.
+
+    ``A = I + c_sw T`` is the Clover term and ``D_W`` the bare Wilson hopping
+    sum; this is the operator the Clover solver inverts.  The parity-specific
+    Clover term and its inverse must already be built with
+    :func:`applyCloversQcu`.
+    """
     _LIBRARY.applyCloverDslashQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
@@ -333,11 +356,20 @@ def testCloverDslashQcu(out, src, gauge, set_ptrs, params) -> None:
 
 
 def applyCloverQcu(clover, gauge, set_ptrs, params) -> None:
+    """Build the Clover term (without the inverse) for the selected parity.
+
+    Use :func:`applyCloversQcu` when the solver also needs ``A^{-1}``.
+    """
     _LIBRARY.applyCloverQcu(
         _pointer(clover), _pointer(gauge), _pointer(set_ptrs), _pointer(params))
 
 
 def applyCloversQcu(clover, clover_inv, gauge, set_ptrs, params) -> None:
+    """Build the Clover term and its inverse for the selected parity.
+
+    ``params[_PARITY_]`` selects even/odd.  The coefficient is
+    ``-0.125*kappa*csw/u_0`` times the anti-Hermitian plaquette combination.
+    """
     _LIBRARY.applyCloversQcu(
         _pointer(clover), _pointer(clover_inv), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
@@ -350,6 +382,11 @@ def applyDslashQcu(out, src, gauge, clover, set_ptrs, params) -> None:
 
 
 def applyLaplacianQcu(out, src, gauge, set_ptrs, params) -> None:
+    """Apply the 3D spatial Laplacian to ``src``.
+
+    The four-direction boundary phase applies to each spatial direction, matching
+    the dslash convention.
+    """
     _LIBRARY.applyLaplacianQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
         _pointer(set_ptrs), _pointer(params))
@@ -358,19 +395,10 @@ def applyLaplacianQcu(out, src, gauge, set_ptrs, params) -> None:
 def applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep: int,
                        rho: float, dir_ignore: int,
                        staple_convention: str = "quda") -> None:
-    """Apply ``nstep`` stout steps to a KUPL parity-compressed gauge field.
+    """Apply stout smearing to a gauge field.
 
-    ``gauge_out``/``gauge_in`` use the canonical KUPL layout
-    ``[2, 3, 3, 4, X, Y, Z, T/2]`` and must not alias.  ``dir_ignore`` follows
-    QUDA and :func:`pyqcu.torch.smear.stout_smear`: 0..3 ignore that direction
-    (3D mode, the ignored link is copied through unchanged), anything else is
-    4D.  ``rho`` and ``nstep`` are scalar ABI arguments, not ``argv`` slots,
-    because ``params int32[58]``/``argv real[8]`` are fully allocated.
-
-    ``staple_convention`` mirrors :func:`pyqcu.torch.smear.stout_smear`:
-    ``"quda"`` (default) uses ``U_nu(x+mu)^dagger`` as the forward factor and is
-    gauge covariant; ``"legacy"`` uses ``conj(U_nu(x+mu))``, the historical
-    behaviour, which is not.
+    ``nstep`` is the number of exponentiated updates, ``rho`` the staple weight,
+    and ``dir_ignore`` the number of directions left unsmeared (4 = none).
     """
     if staple_convention not in ("quda", "legacy"):
         raise ValueError(
@@ -383,12 +411,17 @@ def applyStoutSmearQcu(gauge_out, gauge_in, set_ptrs, params, nstep: int,
 
 
 def applyGaussGaugeQcu(gauge, set_ptrs, params) -> None:
+    """Generate a Gaussian SU(3) gauge configuration in place.
+
+    The random seed and sigma are taken from the params/argv protocol.
+    """
     _LIBRARY.applyGaussGaugeQcu(
         _pointer(gauge), _pointer(set_ptrs), _pointer(params))
 
 
 def applyMultigridRestrictQcu(coarse_out, fine_in, null_vectors, set_ptrs,
                               params) -> None:
+    """Restrict a fine field to the coarse space with the null vectors."""
     _LIBRARY.applyMultigridRestrictQcu(
         _pointer(coarse_out), _pointer(fine_in), _pointer(null_vectors),
         _pointer(set_ptrs), _pointer(params))
@@ -396,6 +429,7 @@ def applyMultigridRestrictQcu(coarse_out, fine_in, null_vectors, set_ptrs,
 
 def applyMultigridProLongQcu(fine_out, coarse_in, null_vectors, set_ptrs,
                              params) -> None:
+    """Prolong a coarse correction back to the fine field."""
     _LIBRARY.applyMultigridProLongQcu(
         _pointer(fine_out), _pointer(coarse_in), _pointer(null_vectors),
         _pointer(set_ptrs), _pointer(params))
@@ -403,6 +437,7 @@ def applyMultigridProLongQcu(fine_out, coarse_in, null_vectors, set_ptrs,
 
 def applyMultigridCoarseDslashQcu(out, src, hopping, sitting, set_ptrs,
                                   params) -> None:
+    """Apply the 3D coarse operator (hopping + sitting) on the coarse field."""
     _LIBRARY.applyMultigridCoarseDslashQcu(
         _pointer(out), _pointer(src), _pointer(hopping), _pointer(sitting),
         _pointer(set_ptrs), _pointer(params))
@@ -410,6 +445,7 @@ def applyMultigridCoarseDslashQcu(out, src, hopping, sitting, set_ptrs,
 
 def applyMultigridCoarseDslashWideQcu(out, src, sitting, hop_nn, hop_diag,
                                       set_ptrs, params) -> None:
+    """Apply the wide 33-stencil coarse operator on the coarse field."""
     _LIBRARY.applyMultigridCoarseDslashWideQcu(
         _pointer(out), _pointer(src), _pointer(sitting), _pointer(hop_nn),
         _pointer(hop_diag), _pointer(set_ptrs), _pointer(params))
@@ -435,6 +471,7 @@ def applyMultigridBuildNullVectorsQcu(
         clover_odd_inv, set_ptrs, params, E: int, e: int, Xf: int, Yf: int,
         Zf: int, Tf: int, Xc: int, Yc: int, Zc: int, Tc: int,
         nv_iters: int = 1, seed: int = 42, nv_tol: float = 1.0e-2) -> int:
+    """Build the null vectors used by the coarse space."""
     expected = (E, e, Xc, Xf // Xc, Yc, Yf // Yc, Zc, Zf // Zc, Tc,
                 Tf // Tc)
     if tuple(blocked_out.shape) != expected:
@@ -465,6 +502,7 @@ def applyMultigridBuildStencilLocalQcu(
         E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int, Xc: int,
         Yc: int, Zc: int, Tc: int, window: int = 8,
         batch_size: int = 8) -> int:
+    """Build the local 33-stencil coarse operator from the null vectors."""
     coarse_shape = (E, E, Xc, Yc, Zc, Tc)
     if tuple(sitting.shape) != coarse_shape:
         raise ValueError("sitting stencil shape does not match geometry")
@@ -500,6 +538,12 @@ def applyMultigridBuildStencilLocalQcu(
 
 def applyCloverBistabCgQcu(out, src, gauge, ce, coo, cei, coi,
                            set_ptrs, params) -> None:
+    """Run one complete Wilson-Clover BiCGStab solve.
+
+    The Clover terms/inverses for both parities are operands; the native
+    iteration count is read with :func:`getCloverBistabCgIterationsQcu`.  The
+    reported residual is a recurrence norm, not the final true residual.
+    """
     _LIBRARY.applyCloverBistabCgQcu(
         _pointer(out), _pointer(src), _pointer(gauge), _pointer(ce),
         _pointer(coo), _pointer(cei), _pointer(coi),
@@ -507,6 +551,8 @@ def applyCloverBistabCgQcu(out, src, gauge, ce, coo, cei, coi,
 
 
 def getCloverBistabCgIterationsQcu(set_ptrs, params) -> int:
+    """Return the native iteration count of the last Clover/Wilson BiCGStab.
+    """
     return int(_LIBRARY.getCloverBistabCgIterationsQcu(
         _pointer(set_ptrs), _pointer(params)))
 

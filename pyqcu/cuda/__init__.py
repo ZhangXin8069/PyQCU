@@ -1,3 +1,20 @@
+"""CUDA/DCU backend bridge and runtime.
+
+The backend is a C++/CUDA library exposed through the Cython extension
+:mod:`pyqcu.cuda.qcu`.  :class:`pyqcu.cuda._runtime.QcuRuntime` owns the three
+flat ABI arrays and the transaction lifecycle; the operator wrappers bind a
+parity-Schur or full-field operator for the unified
+:class:`pyqcu.solver.Krylov` selector.
+
+The production topology is one Python process, one MPI rank, one device.
+Distributed solves use MPI domain decomposition, never multiple devices inside
+one process.  A missing bridge or device is reported by
+``python -m pyqcu --json`` as an unavailable backend, not as an import error.
+
+See ``docs/en/usage.md`` section 4 for the complete worker command and
+``docs/en/install.md`` for building the bridge.
+"""
+
 # BUGFIX 2026-07-28 R3: pyqcu/cuda/__init__.py was missing, preventing the package
 # from being discovered by find_packages() in non-editable (pip install) mode.
 # Without this file, `from pyqcu.cuda import qcu, define` would raise ImportError

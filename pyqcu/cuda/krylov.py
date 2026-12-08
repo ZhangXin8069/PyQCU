@@ -1,4 +1,12 @@
-"""CUDA whole-solve Krylov drivers."""
+"""CUDA/DCU whole-solve Krylov driver adapters.
+
+Each driver binds a :class:`pyqcu.solver.krylov.WholeSolveKrylovDriver` to the
+CUDA/DCU whole-solve ABI, so :class:`pyqcu.solver.Krylov` can run a native
+BiCGStab or CG call without iterating in Python.  The returned
+:class:`~pyqcu.api.SolveResult` records the native iteration count and a
+``SCHUR`` or ``FULL`` residual scope; callers must recompute a full-lattice
+residual before publishing a result.
+"""
 
 from __future__ import annotations
 

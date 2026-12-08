@@ -1,3 +1,11 @@
+"""Point and random fermion sources in the canonical layout.
+
+Sources are ``[4, 3, X, Y, Z, T]``.  ``point_source`` places a unit charge at
+one spacetime site and optionally restricts spin/color; ``None`` fills every
+component.  The performance convention uses a single-site point source with
+all spin/color components, because it excites every eigenmode and gives a
+fixed, reproducible iteration count.
+"""
 import math
 from typing import Optional, List, Union
 import torch

@@ -1,8 +1,56 @@
-"""Stable public solver facade.
+"""Stable public solver facade shared by all three backends.
 
-Torch implementations live in :mod:`pyqcu.torch.solver`. Backend-neutral
-multigrid and Krylov selectors remain here so all three backends share stable
-public entry points.
+The Torch kernels live in :mod:`pyqcu.torch.solver`; this module re-exports
+them and adds the backend-neutral selectors :class:`Krylov` and
+:class:`Multigrid` so production code does not branch on the backend.
+
+Torch: a complete Clover solve
+------------------------------
+
+>>> import torch
+>>> from pyqcu import lattice
+>>> from pyqcu.torch import dslash
+>>> from pyqcu.solver import bistabcg
+>>> lat = (4, 4, 4, 4)
+>>> U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+>>> _ = lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+>>> kappa = torch.tensor([0.125])
+>>> clover = dslash.make_clover(U=U, kappa=kappa)
+>>> b = torch.randn((4, 3, *lat), dtype=torch.complex64)
+>>> op = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
+>>> x = bistabcg(b=b, matvec=op.matvec, tol=1e-5, max_iter=500,
+...              x0=torch.zeros_like(b), if_rtol=True, verbose=False)
+>>> bool(torch.isfinite(x).all())
+True
+
+Multigrid: use the backend-neutral selector
+-------------------------------------------
+
+``Multigrid(variant="legacy", backend="torch"|"kupl"|"cuda", ...)`` calls
+``setup()`` on entry and ``close()`` on exit and exposes the backend object as
+``.implementation``.  Legacy is the production default; Strict is opt-in with
+``variant="strict"``.  A complete example is in ``docs/en/usage.md`` and in
+``pyqcu/testing/simple/``.
+
+Multiple right-hand sides
+-------------------------
+
+``solve_mrhs_shared`` is the production MRHS route on CPUs: one hierarchy
+setup, one solve per right-hand side, and an independently recomputed residual
+for each.  ``solve_mrhs`` is the Torch batched-matvec route; it is faster only
+when the backend has a real batch kernel and is not a CPU acceleration
+mechanism.
+
+Native whole solves
+-------------------
+
+``Krylov(backend="kupl"|"cuda", method="bicgstab"|"cg", operator=...,
+control=...)`` calls the native whole-solve entry point.  ``QcuRuntime`` owns
+the ABI tables and ``KuplLinearOperator``/``CudaLinearOperator`` bind the
+operator; see ``docs/en/usage.md`` for the complete verified example.
+
+All public objects are re-exported here for backward compatibility; the
+implementation modules remain the place to read the algorithms.
 """
 
 from pyqcu.torch.solver import Checkerboard as Checkerboard

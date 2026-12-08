@@ -1,3 +1,10 @@
+"""Right-preconditioned flexible GMRES (FGMRES).
+
+``fgmres`` keeps an explicit preconditioned basis, so ``precond`` may change
+between iterations (an adaptive multigrid cycle is the production use).  The
+``restart`` parameter bounds the Krylov dimension; the returned solution must
+be validated with an independent full-lattice residual by the caller.
+"""
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List

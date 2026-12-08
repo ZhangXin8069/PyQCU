@@ -1,3 +1,50 @@
+"""Lattice constants, SU(3) helpers, and gauge/source generation.
+
+This module is backend-neutral: every tensor is a ``torch`` tensor, and the
+four spacetime axes are always last (``...xyzt``).  Ward indices are negative
+on purpose, so they stay correct when a tensor carries prefix axes such as
+spin, color, or parity:
+
+===========================  ==========================================
+``wards["x"] == -4``         first spacetime axis
+``wards["t"] == -1``         last spacetime axis
+===========================  ==========================================
+
+Generating and validating a gauge field
+---------------------------------------
+
+>>> import torch
+>>> from pyqcu import lattice
+>>> shape = (4, 4, 4, 4)
+>>> U = torch.zeros((3, 3, 4, *shape), dtype=torch.complex64)
+>>> _ = lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+>>> bool(lattice.check_su3(U, tol=1e-3, verbose=False))
+True
+
+The layout is ``[color, color, direction, X, Y, Z, T]``.
+
+Building a source
+-----------------
+
+>>> src = lattice.point_source([4, 4, 4, 4], [0, 0, 0, 0],
+...                            dtype=torch.complex64)
+>>> tuple(src.shape)
+(4, 3, 4, 4, 4, 4)
+
+``spin=None``/``color=None`` fill every component; pass an integer to select a
+single spin or color.  Random sources live in the test drivers; a point source
+is the fixed, reproducible choice for performance measurements because it
+excites every eigenmode.
+
+Gamma matrices
+--------------
+
+``gamma`` and ``gamma_gamma`` are the 4x4 Dirac matrices in the PyQCU basis;
+``gamma_gamma[ward]`` is the commutator used by the Clover term.  They are
+complex64 by construction (entries are 0/±1/±i, exactly representable); cast
+them to the field dtype before multiplying a complex128 field.
+"""
+
 from typing import Optional
 import mpi4py.MPI as MPI
 # BUGFIX 2026-07-28: removed duplicate `from typing import Optional` import.

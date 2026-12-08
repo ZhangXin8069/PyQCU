@@ -1,3 +1,10 @@
+"""CUDA/DCU flat-ABI constants.
+
+Mirrors the ``params`` (int32[58]), ``argv`` (real[8]), and ``set_ptrs``
+(int64[101]) slot definitions of the C++ headers.  Any change must be made in
+``cpp/cuda/qcu/include/define.h`` and ``pyqcu/cuda/qcu/qcu.pyx`` at the same
+time; the ABI gate checks symbol names and counts.
+"""
 import mpi4py.MPI as MPI
 import math
 from pyqcu import tools

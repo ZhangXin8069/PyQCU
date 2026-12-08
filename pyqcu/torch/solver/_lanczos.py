@@ -1,3 +1,10 @@
+"""Hermitian Lanczos for the lowest eigenpairs.
+
+``tr_lanczos`` builds a tridiagonal projection with full reorthogonalization
+and returns Ritz values/vectors.  It is used by the 3D Laplacian eigenvalue
+path; the caller should check the Ritz residual rather than assume convergence
+from the iteration count.
+"""
 from time import perf_counter
 from typing import Callable, Optional, List, Tuple
 import torch

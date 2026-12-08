@@ -1,4 +1,10 @@
-"""Torch/CANN-only numerical utilities."""
+"""Torch-only numerical helpers.
+
+Batched complex linear algebra (``vdot_many``, ``norm_many``), einsum helpers,
+and multigrid utilities used by the Torch solvers.  These helpers assume the
+canonical PyQCU layouts and a live Torch/CANN tensor; backend-neutral layout
+and HDF5 helpers live in :mod:`pyqcu.tools` instead.
+"""
 
 from ._linalg import norm as norm
 from ._linalg import norm_many as norm_many

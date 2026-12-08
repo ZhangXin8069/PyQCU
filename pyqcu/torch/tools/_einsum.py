@@ -1,3 +1,9 @@
+"""Einsum-based on-site contractions for the Torch backend.
+
+Small helpers that express the 3x3 color and 4x4 spin contractions in the
+canonical ``...xyzt`` layouts.  They are thin wrappers around
+``torch.einsum`` and deliberately contain no lattice geometry.
+"""
 import torch
 import pyqcu.cann as _torch
 from pyqcu.tools import torch2tl_dtype, warp_size, to_contiguous_real

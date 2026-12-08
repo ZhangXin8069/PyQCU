@@ -1,3 +1,10 @@
+"""Minimal-residual (MR) smoothing.
+
+``mr`` applies fixed-step minimal-residual updates for a Hermitian or
+non-Hermitian operator (``matvec_dag`` defaults to ``matvec``).  It is used as
+the smoother inside the multigrid hierarchy and is also available as a
+standalone iterative solver; ``omega`` overrides the step size.
+"""
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List

@@ -117,10 +117,17 @@ class LatticeGeometry:
 
     @property
     def full_shape(self) -> Tuple[int, int, int, int]:
+        """Full local lattice extents ``(X, Y, Z, T)``.
+
+        In this contract ``full_shape`` and ``local_shape`` are the same local
+        block; the global lattice is implicit in ``process_grid``.  Keeping the
+        alias makes call sites read naturally when they mean "all sites".
+        """
         return tuple(self.local_shape)  # type: ignore[return-value]
 
     @property
     def volume(self) -> int:
+        """Number of sites in the local lattice block."""
         result = 1
         for extent in self.local_shape:
             result *= extent
@@ -128,6 +135,7 @@ class LatticeGeometry:
 
     @property
     def local_sites(self) -> int:
+        """Sites actually stored: full volume, or half on a parity layout."""
         return self.volume if self.parity is None else self.volume // 2
 
 
@@ -270,9 +278,16 @@ class BackendCapabilities:
         object.__setattr__(self, "cache_schema", cache_schema)
 
     def supports_precision(self, precision: str) -> bool:
+        """True when this backend/variant declares support for ``precision``."""
         return _token(precision, "precision") in self.supported_precisions
 
     def require(self, capability: str) -> "BackendCapabilities":
+        """Fail closed unless ``capability`` is declared; returns ``self``.
+
+        Use this at the start of a backend path so an unsupported request is a
+        clear error instead of a silent fallback.  Unknown capability names
+        are rejected, not treated as false.
+        """
         name = _token(capability, "capability")
         if name not in _CAPABILITY_FLAGS:
             raise ValueError(f"unknown capability {name!r}")
@@ -353,6 +368,13 @@ class AssetManifest:
 
     @property
     def identity(self) -> str:
+        """Stable digest of the asset's logical identity.
+
+        The digest covers the schema version, kind, backend, variant,
+        precision, lattice, process grid, block size, and per-tensor digests;
+        it is used as the cache key.  A cache built for a different identity
+        must not be reused.
+        """
         payload = {
             "schema_version": self.schema_version,
             "kind": self.kind,

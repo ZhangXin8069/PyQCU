@@ -1,3 +1,12 @@
+"""BiCGStab for a general non-Hermitian Torch operator.
+
+``bistabcg`` iterates until the recurrence residual satisfies
+``max(rtol*||b||, atol)`` and returns the solution; ``history`` optionally
+collects the residual norms.  The solver never claims a true residual: the
+caller must recompute ``||D x - b|| / ||b||`` with the final-precision
+operator.  A lucky breakdown is reported, not masked; ``x0`` is an optional
+warm start.
+"""
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List
