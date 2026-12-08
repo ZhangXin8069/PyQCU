@@ -2781,6 +2781,85 @@ def _gather_global_compact(field: Any, option: _Options, comm: Any) -> Any:
     return global_field
 
 
+def _mpi_norm2(torch: Any, field: Any, comm: Any) -> float:
+    """Global ``sum |field|^2`` over the MPI world."""
+    from mpi4py import MPI
+
+    local = float(torch.vdot(field.reshape(-1), field.reshape(-1)).real)
+    return float(comm.allreduce(local, op=MPI.SUM))
+
+
+def _distributed_wilson_bicgstab(
+        torch: Any, option: _Options, source: Any, gauge: Any, kappa: float,
+        comm: Any, *, tol: float, max_iter: int) -> tuple[Any, int, bool]:
+    """Reference Wilson BiCGStab on rank-local blocks with MPI dotted sums.
+
+    This is the multi-rank counterpart of the whole-lattice Torch reference:
+    it applies :func:`pyqcu.test.native._wilson_clover_apply` with the
+    distributed roll and Allreduces the complex dot products, so no rank ever
+    assembles the global field.  The native solve and this reference then
+    solve the same equation.
+    """
+    from mpi4py import MPI
+
+    from pyqcu.test import native as _native
+    from pyqcu.torch.tools import _mpi_roll
+
+    def global_complex(value: Any) -> complex:
+        real = float(value.real)
+        imag = float(value.imag)
+        total = comm.allreduce([real, imag], op=MPI.SUM)
+        return complex(total[0], total[1])
+
+    def dot(left: Any, right: Any) -> Any:
+        local = torch.vdot(left.reshape(-1), right.reshape(-1))
+        return torch.tensor(global_complex(local), dtype=left.dtype,
+                            device=left.device)
+
+    def roll(value: Any, shifts: int, dims: int) -> Any:
+        return _mpi_roll.roll(value, shifts=shifts, dims=dims)
+
+    with _mpi_roll.distributed_roll(
+            comm=comm, process_grid=option.lattice_grid,
+            local_extents=option.local):
+        def apply(vector: Any) -> Any:
+            return _native._wilson_clover_apply(
+                torch, roll, vector=vector, gauge=gauge, clover=None,
+                kappa=float(kappa))
+
+        b_norm = math.sqrt(max(_mpi_norm2(torch, source, comm), 0.0))
+        target = float(tol) * max(b_norm, 1e-30)
+        x = torch.zeros_like(source)
+        r = source.clone()
+        r0 = r.clone()
+        rho = dot(r0, r)
+        p = r.clone()
+        for iteration in range(1, int(max_iter) + 1):
+            v = apply(p)
+            denominator = dot(r0, v)
+            if abs(denominator) < 1e-30:
+                return x, iteration, False
+            alpha = rho / denominator
+            s = r - alpha * v
+            t = apply(s)
+            tt = _mpi_norm2(torch, t, comm)
+            if tt <= 0.0:
+                return x, iteration, False
+            omega = dot(t, s) / tt
+            x = x + alpha * p + omega * s
+            r = s - omega * t
+            r_norm = math.sqrt(max(_mpi_norm2(torch, r, comm), 0.0))
+            if r_norm <= target:
+                return x, iteration, True
+            rho_new = dot(r0, r)
+            if abs(rho) < 1e-30 or abs(omega) < 1e-30:
+                return x, iteration, False
+            beta = (rho_new / rho) * (alpha / omega)
+            p = r + beta * (p - omega * v)
+            rho = rho_new
+    return x, int(max_iter), False
+
+
 def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
                           dtype: Any = None, seed: Any = None,
                           repeat: Any = None, warmup: Any = None,
@@ -2807,9 +2886,10 @@ def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
     the same source, so the gate is not a native self-check.
 
     The gate reads the same observation names as the Torch case
-    (``mrhs_shared_*``).  The case is single-rank: the reference is a
-    whole-lattice Torch apply, and gathering it for multi-rank runs exceeded
-    the 300 s case budget.  A distributed MRHS reference is still G8/G27.
+    (``mrhs_shared_*``).  Single-rank uses a whole-lattice Torch BiCGStab
+    reference; multi-rank uses :func:`_distributed_wilson_bicgstab` on the
+    rank-local blocks with MPI dotted sums, so no rank gathers the global
+    field.
     """
     option = _options(
         case, lattice=lattice, dtype=dtype, seed=seed, repeat=repeat,
@@ -2822,10 +2902,6 @@ def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
         source_color=source_color, options=options,
         default_csw=DEFAULT_CSW, default_source="random", extras=extras)
     _require_operator(option, expected_solver="bistabcg")
-    # The formal gate keeps the single-rank contract: the reference is a
-    # whole-lattice Torch solve, and the gathered multi-rank reference cost
-    # exceeded the 300 s case budget.  A distributed reference is G8/G27.
-    _require_single_rank()
     parity = _resolve_parity(parity)
     block = int(_pick(block, options, "block", 2))
     if block < 2:
@@ -2892,55 +2968,63 @@ def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
 
     # Independent Torch Wilson reference, solved after the timed block.  A
     # Python-float kappa keeps the full precision of the complex128 path (the
-    # default float32 tensor would bias the operator by 2**-27, G23).  For a
-    # multi-rank input the rank-local slabs are gathered into the global
-    # parity-compact layout first; every rank assembles the same global fields
-    # and rank 0 runs the reference solve, then broadcasts the scalar.  The
-    # formal gate is 8^3x16, so this reference is cheap; production sizes
-    # should rely on the distributed residual instead.
+    # default float32 tensor would bias the operator by 2**-27, G23).
     from mpi4py import MPI
     from .common import boundary_phase_from_env
-    boundary_phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
-    reference_phase = (None if tuple(boundary_phase) == (1, 1, 1, 1)
-                       else boundary_phase)
     comm = MPI.COMM_WORLD
-    # The reference is only a correctness check: put it on the GPU when the
-    # interpreter has one.  On a CPU-only build (the default miniforge python)
-    # this falls back to the old CPU reference.
-    reference_device = (torch.device("cuda")
-                        if torch.cuda.is_available() else torch.device("cpu"))
-    global_gauge_compact = _gather_global_compact(gauge, option, comm)
-    torch_gauge = tools.poooxyzt2oooxyzt(
-        torch.from_numpy(global_gauge_compact).to(base.dtype)
-    ).to(reference_device)
-    torch_operator = torch_dslash.operator(
-        U=torch_gauge, kappa=float(runtime.kappa), u_0=1.0,
-        support_parity=False, boundary_phase=reference_phase, verbose=False)
     reference_relatives = []
-    for entry in per_rhs:
-        global_source = tools.poooxyzt2oooxyzt(torch.from_numpy(
-            _gather_global_compact(entry["source"], option, comm)
-        ).to(base.dtype)).to(reference_device)
-        global_solution = tools.poooxyzt2oooxyzt(torch.from_numpy(
-            _gather_global_compact(entry["solution"], option, comm)
-        ).to(base.dtype)).to(reference_device)
-        value = None
-        if mpi_rank() == 0:
-            # Use the case tolerance on both devices.  A capped CPU fallback
-            # (3e-5 / 50 iterations) was measured at 1.94e-4, i.e. above the
-            # 1e-4 gate; the full solve is ~200 s on 4 threads and stays
-            # inside the case budget.
-            reference_tol = float(option.atol)
-            reference_max_iter = int(option.max_iter)
-            reference = torch_bistabcg(
-                b=global_source, matvec=torch_operator.matvec,
-                tol=reference_tol, max_iter=reference_max_iter,
-                x0=torch.zeros_like(global_source), if_rtol=True,
-                verbose=False)
-            denominator = float(torch.linalg.vector_norm(reference))
-            value = float(torch.linalg.vector_norm(
-                global_solution - reference)) / max(denominator, 1e-300)
-        reference_relatives.append(float(comm.bcast(value, root=0)))
+    if mpi_size() > 1:
+        # Distributed reference: rank-local blocks, MPI dotted sums.
+        for entry in per_rhs:
+            full_source = tools.poooxyzt2oooxyzt(entry["source"].contiguous())
+            full_solution = tools.poooxyzt2oooxyzt(
+                entry["solution"].contiguous())
+            reference, ref_iterations, ref_converged = (
+                _distributed_wilson_bicgstab(
+                    torch, option, full_source, full_gauge, runtime.kappa,
+                    comm, tol=option.atol, max_iter=option.max_iter))
+            difference = full_solution - reference
+            numerator = math.sqrt(
+                max(_mpi_norm2(torch, difference, comm), 0.0))
+            denominator = math.sqrt(
+                max(_mpi_norm2(torch, reference, comm), 0.0))
+            reference_relatives.append(numerator / max(denominator, 1e-300))
+            entry["reference_iterations"] = ref_iterations
+            entry["reference_converged"] = ref_converged
+    else:
+        boundary_phase = boundary_phase_from_env("KUPL_BOUNDARY_PHASE")
+        reference_phase = (None if tuple(boundary_phase) == (1, 1, 1, 1)
+                           else boundary_phase)
+        # Single-rank reference: whole-lattice Torch solve, GPU when available.
+        reference_device = (torch.device("cuda")
+                            if torch.cuda.is_available()
+                            else torch.device("cpu"))
+        global_gauge_compact = _gather_global_compact(gauge, option, comm)
+        torch_gauge = tools.poooxyzt2oooxyzt(
+            torch.from_numpy(global_gauge_compact).to(base.dtype)
+        ).to(reference_device)
+        torch_operator = torch_dslash.operator(
+            U=torch_gauge, kappa=float(runtime.kappa), u_0=1.0,
+            support_parity=False, boundary_phase=reference_phase,
+            verbose=False)
+        for entry in per_rhs:
+            global_source = tools.poooxyzt2oooxyzt(torch.from_numpy(
+                _gather_global_compact(entry["source"], option, comm)
+            ).to(base.dtype)).to(reference_device)
+            global_solution = tools.poooxyzt2oooxyzt(torch.from_numpy(
+                _gather_global_compact(entry["solution"], option, comm)
+            ).to(base.dtype)).to(reference_device)
+            value = None
+            if mpi_rank() == 0:
+                reference = torch_bistabcg(
+                    b=global_source, matvec=torch_operator.matvec,
+                    tol=float(option.atol), max_iter=int(option.max_iter),
+                    x0=torch.zeros_like(global_source), if_rtol=True,
+                    verbose=False)
+                denominator = float(torch.linalg.vector_norm(reference))
+                value = float(torch.linalg.vector_norm(
+                    global_solution - reference)) / max(denominator, 1e-300)
+            reference_relatives.append(float(comm.bcast(value, root=0)))
 
     residuals = [entry["relative_residual"] for entry in per_rhs]
     iterations = [entry["iterations"] for entry in per_rhs]

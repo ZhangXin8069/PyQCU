@@ -249,7 +249,7 @@ CASES: tuple[Case, ...] = (
     _case(
         "kupl/solver/mrhs-shared", "kupl_qcu:run_solve_mrhs_shared",
         "mrhs_shared",
-        requires=("kupl_library", "mpi_single_rank"),
+        requires=("kupl_library",),
         expect=policy.RESIDUAL_GATES["mrhs_shared"],
         timeout=_SOLVE,
     ),

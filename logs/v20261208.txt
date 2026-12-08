@@ -159,7 +159,7 @@ t 反周期，tol 1e-9；迭代数、独立真残差为机器无关强判据；�
 | G5 | ~~块 Krylov 宽谱不收敛~~ **已用真实 Dirac 谱实测并闭环（2026-12-08）**：`solve_mrhs` 在真实 stout+Clover 算符（4⁴×4、c128、B=4、rtol 1e-5）上，`diagonal` 28 轮/2.65 s 收敛（相对残差 5.7–8.7e-6）；`block` 跑满 200 轮仍发散（相对残差 **38–170**） | `pyqcu/torch/solver/_block_krylov.py`；本实测 | 块 Krylov 不能作为生产路线 | **生产默认 `diagonal` 有实测依据**；加速来源为批量发射、O(1) Allreduce、共享 setup（2.0–2.7×），不是 block 迭代减少；文档已写明 |
 | G6 | ~~MRHS 与 MG 未组合~~ **路线②已实现并实测（2026-12-08）**：`solve_mrhs_shared`（setup 一次、逐 RHS `mg.solve`、独立真残差）在 Torch （`torch_mrhs.py`，`LegacyMultigrid` 共享 setup）与 KUPL（`kupl_mrhs.py`，`build_context` 一次 + B 次 `solver.solve`）都落地；批量 V-cycle 路线①未采用。 | `pyqcu/solver/_mrhs.py::solve_mrhs_shared`、`pyqcu/testing/simple/torch_mrhs.py`、`kupl_mrhs.py` | Torch 4⁴×8 B=4 **2.02×**、KUPL 8³×16 B=4 **2.66×**（c06r2n07 独占 4 CPU）；同输入交叉验证解差 3.5–4.5e-8、交叉残差 5.5–6.1e-9 | 已完成（生产路线）；批量 MG V-cycle 明确不作为默认，除非未来有迭代减少证据 |
 | G7 | ~~无 MRHS 生产驱动~~ **已闭环（驱动 + worker 多源，2026-12-08）**：`torch_mrhs.py`/`kupl_mrhs.py` 为真实 gauge 的 B 源生产驱动（Torch 2.02×、KUPL 2.66×，c06r2n07）；`worker.py --num-src N` 现支持 HDF5 batch `[B,4,3,x,y,z,t]`：Torch/KUPL 路径在**同一 setup** 上逐 RHS 求解、逐 RHS 独立真残差、逐 RHS 解文件（`.srcK.h5`）与 `per_source` 报告。实测 4⁴×8 B=2：Torch 残差 **6.91e-7/3.53e-7**（30/30 次）、KUPL **8.11e-7/3.54e-7**（30/30 次），B=1 输出名与报告保持旧行为。CUDA 路径显式 fail-closed（`--num-src > 1` 直接报错），留待设备批次。 | `pyqcu/testing/simple/mpi/worker.py`、`kupl_multigrid.py`、`torch_mrhs.py`、`kupl_mrhs.py` | 生产 MRHS 的驱动与 worker 多源路径均已落地；Torch/KUPL 单进程实测 PASS | 驱动与 Torch/KUPL worker 已完成；CUDA worker 多源按设备批次后续实现 |
-| G8 | ~~正式端口无 MRHS 用例~~ **部分闭环（2026-12-08）**：新增 tier-0 `kupl/solver/mrhs-shared`——一次 `_localized_prepare`、B=2 个 RHS 复用同一 runtime、逐 RHS 独立全场 Wilson 真残差、并与 Torch Wilson BiCGStab 参考解对照。实测 PASS：c64 下 setup 1 次、最大残差 **2.23e-7**、Torch 参考解相对差 **6.57e-6**、迭代 25/25；c128 下最大残差 **7.45e-12**、参考解差 **8.14e-10**、迭代 40/40；finite/converged 均真。tier-0 计数 29→30（kupl 5→6），`--check` 20/20、`runner_availability` 30/30。 | `pyqcu/test/kupl_qcu.py::run_solve_mrhs_shared`、`pyqcu/test/units.py`、`pyqcu/test/policy.py` | KUPL 共享-setup MRHS 已有随包回归门；原生批量 ABI 门按 G1 裁决不在 CPU 端实现 | 已完成共享-setup 部分；CUDA 端 MRHS 门随设备（G1 的 CUDA batch 若实现再加 ABI 门） |
+| G8 | ~~正式端口无 MRHS 用例~~ **部分闭环（2026-12-08）**：新增 tier-0 `kupl/solver/mrhs-shared`——一次 `_localized_prepare`、B=2 个 RHS 复用同一 runtime、逐 RHS 独立全场 Wilson 真残差、并与 Torch Wilson BiCGStab 参考解对照。实测 PASS：c64 下 setup 1 次、最大残差 **2.23e-7**、Torch 参考解相对差 **6.57e-6**、迭代 25/25；c128 下最大残差 **7.45e-12**、参考解差 **8.14e-10**、迭代 40/40；finite/converged 均真。tier-0 计数 29→30（kupl 5→6），`--check` 20/20、`runner_availability` 30/30。 | `pyqcu/test/kupl_qcu.py::run_solve_mrhs_shared`、`pyqcu/test/units.py`、`pyqcu/test/policy.py` | KUPL 共享-setup MRHS 已有随包回归门；原生批量 ABI 门按 G1 裁决不在 CPU 端实现 | 已完成共享-setup 部分；**2026-12-08 晚多 rank（2/4）已用 `_distributed_wilson_bicgstab` 分布式参考 PASS**（4.23/3.92e-07，无全局 gather）；CUDA 端 MRHS 门随设备（G1 的 CUDA batch 若实现再加 ABI 门） |
 
 ### 3.2 混合精度（G9–G15）
 
@@ -1492,26 +1492,22 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
   用例与原生 halo 仍待补。
   另修 `_stout_params` 的 argv 全零导致 `applyInitQcu` 报
   `atol must be finite and positive`。
-- **KUPL MRHS 多 rank 尝试与裁决**：把 `run_solve_mrhs_shared` 的参考改为
-  gather 全局 + Torch 参考并解除单 rank 门；但 2/4-rank 的全局参考
-  （CPU 尤甚，GPU 上含 gather/传输）仍超出用例 **300 s** 预算，正式门
-  恢复单 rank。单 rank 参考改为 GPU 可用的全局求解（无 GPU 回退
-  CPU），复核 **PASS**：`mrhs_shared_reference_relative=2.22e-07`、
-  25 次、14.6 s（作业 75291890）。CPU-only 回退也用完整 `atol/200`
-  （收紧到 3e-5/50 反而 1.94e-4 超门）；登录节点 4 线程 **15.3 s
-  PASS**（2.22e-07）。多 rank MRHS 需要分布式参考解（G8/G27），不是
-  本轮可闭环项。
+- **KUPL MRHS 多 rank 已 PASS（分布式参考）**：先尝试 gather 全局 +
+  Torch 参考，2/4-rank 超出用例 **300 s** 预算；改为
+  `_distributed_wilson_bicgstab`——rank-local Wilson 算符 + 注入
+  `_mpi_roll` 的 MPI halo、复数点积 Allreduce，无全局 gather。实测
+  **2 rank 4.23e-07 / 24 次 / 10.84 s**、**4 rank 3.92e-07 / 23 次 /
+  7.47 s**，均 PASS（作业 75292785）。单 rank 仍用整格 Torch 参考：
+  GPU **2.22e-07/14.6 s**、CPU-only **15.3 s**（收紧到 3e-5/50 反而
+  1.94e-4 超门，已恢复完整 `atol/200`）。
 
 ### 12.2 优先级（按缺口与依赖）
 
-1. **G25/G10 多 rank**：KUPL solve **2 rank 与 4 rank 均已 PASS**
-   （1.55e-07 / 1.56e-07）；CUDA worker 2-rank 也 **PASS**
-   （1.84e-07，两卡）；`mrhs-shared` 4 rank 为设计内 SKIP（单 rank 参考）。
-   下一步：**G10 `--mixed-coarse` 2-rank 与 4-rank 均已 PASS**
-   （5.2515e-07 / 6.6847e-07，50/132 次 c64 粗层标记）；KUPL 2/4-rank
-   正式门已用新库复跑；G16 多 rank stout 首版 PASS。剩余 **G8/G27
-   的 MRHS 分布式参考**（多 rank gather 参考超 300 s 预算，已恢复
-   单 rank 正式门）。
+1. **G25/G10 多 rank**：KUPL solve 2/4 rank **PASS**（1.55/1.56e-07）；
+   CUDA worker 2-rank **PASS**（1.84e-07）；**MRHS 2/4 rank PASS**
+   （分布式参考 **4.23/3.92e-07**，无 gather）；**G10 混合 2/4 rank
+   PASS**（5.2515/6.6847e-07）；G16 多 rank stout 首版 PASS。剩余只列
+   G16 原生 halo/正式端口用例与 G17。
 2. **G16 CUDA/DCU 多 rank stout**：**首个 ghost-patch 实现已 PASS**
    （2 rank c64 逐位一致）；下一步换成原生 gauge halo（不再每 rank
    复制全局 gauge），补 4 rank/c128/多 step/`dir_ignore` 与正式端口
@@ -1571,12 +1567,13 @@ kernel。
 | G10 混合多 rank | 2 rank **5.2515e-07**（50 次 c64 标记）、4 rank **6.6847e-07**（132 次） | 75284711 / 75284857 / 75286008 |
 | G10 性能 A/B | 同构中位 **6.687 s** vs 混合 **4.489 s** → **1.49×**（3 样本，初步） | 75286441 |
 | G16 多 rank stout | ghost-patch 首版；2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
-| MRHS 多 rank | gather 参考超 **300 s** 用例预算，正式门恢复单 rank；单 rank GPU 参考 **2.22e-07**/14.6 s | 75291890 |
+| MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
 | 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
 
-**未闭环**：G8/G27 分布式 MRHS 参考；G17 Strict 多 rank；G16 原生
-gauge halo（当前多 rank 路径每 rank 复制全局 gauge）；正式端口
-`cuda/smear/stout` 多 rank 用例；4-rank c128 G16 未测。
+**未闭环**：G17 Strict 多 rank；G16 原生 gauge halo（当前多 rank 路径
+每 rank 复制全局 gauge）；正式端口 `cuda/smear/stout` 多 rank 用例；
+4-rank c128 G16 未测。G8/G27 的 MRHS 多 rank 参考已由分布式
+BiCGStab 补齐（2/4 rank PASS）。
 **资源**：本阶段作业保持在 ≤4 并发、单作业 ≤4 tasks/8 cpus/4 DCUs，
 全部结束，`squeue` 为空。
