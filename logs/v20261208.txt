@@ -71,7 +71,7 @@ t 反周期，tol 1e-9；迭代数、独立真残差为机器无关强判据；�
 | 全量 tier-0 | 30 例 **25 PASS / 5 SKIP / 0 FAIL**（干净环境两次运行 293.61 s / 319.8 s） | §9、§9.4b |
 | 干净 venv | 从 PyPI 安装 0.1.26，Torch selftest PASS；Clover 冒烟真残差 8.278e-07 | §11 |
 | G39 parity MG | **已修复（2026-12-08）**：8³×16/dof24 复现脚本 30 次收敛、独立真残差 8.051e-07；新增回归 PASS | §3.7、§8.13；commit `98de99b0` |
-| 剩余未闭环 | G9（CUDA 细层 c64）、G10 多 rank/L32/L48、G16/G17（原生多 rank stout/Strict）、G25 **4 rank**（2 rank 已 PASS 1.55e-07）、G38（报告 tag 归档） | §3 对应行；均未宣称修复 |
+| 剩余未闭环 | G9（CUDA 细层 c64）、G10 多 rank/L32/L48、G16（C++ kernel ghost + 正式端口多 rank）、G25 **4 rank**（2 rank 已 PASS 1.55e-07）、G38（报告 tag 归档）；**G17 已经实测闭环**（2/4 rank c64、2 rank c128，见 §12.5） | §3 对应行；均未宣称修复 |
 
 ### 2.1 生产与性能（发布前实测，历史）
 
@@ -1586,6 +1586,7 @@ kernel。
 | G17 Strict 多 rank | 实测已可用：c64 1r/2r/4r 真残差 **6.53/6.76/6.00e-07**、迭代 25/27/28；c128 2r **5.64e-07**/28 次；各 rank 数值一致 | 75300660/75300693/75300724/75300725 |
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 全量 tier-0 quick | **31/31 PASS**（0 SKIP/FAIL），458.54 s；新增 `cuda/smear/stout`，CUDA 与 QUDA 均实际执行 | 75295728 |
+| 全量 tier-0 回归（I/O + G16 halo 后） | **31/31 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），432.79 s；覆盖 Torch/KUPL/CUDA/QUDA 全部实际执行 | 75300819 |
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
 | L32 生产（KUPL） | 32³×64、2 rank、c128、stout、t 反周期：**32 次 / 6.559e-11 / 100.1 s PASS** | 75294643 |
 | L32 生产（CUDA/DCU） | 32³×64、4 rank/4 DCU、c128、stout、t 反周期：**8.024e-10 / 49.48 s PASS**；2 rank 单卡 16 GB OOM | 75294988 |

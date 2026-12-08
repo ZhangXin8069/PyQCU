@@ -373,8 +373,8 @@ $$
 |---|---|---|
 | **Torch**（`_stout.py`） | **参考实现**，约定以此为准 | ✅ |
 | **KUPL**（`lattice_stout.cpp`） | 必须与 Torch 数值一致 | ✅（`gauge_halo_` 每步重建） |
-| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见；**仅 `1x1x1x1`** | ❌ 显式抛错 |
-| **DCU** | 与 CUDA 同一份源码（`build-dcu.sh` 走 `cpp/cuda/qcu/make-dcu.sh`），能力同 CUDA | ❌ 同 CUDA |
+| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见；native kernel 仍只接受 `1x1x1x1` | ✅ `support_parallel=True` 时由 `pyqcu/cuda/stout.py` 做逐轴 face 交换的 ghost patch（不再复制全局 gauge） |
+| **DCU** | 与 CUDA 同一份源码（`build-dcu.sh` 走 `cpp/cuda/qcu/make-dcu.sh`），能力同 CUDA | ✅ 同 CUDA |
 
 CUDA 侧现在是**真实现**，不是 ABI 占位。`nm -D pyqcu/cuda/libqcu.so | grep -ci stout`
 = **7**（`grep` 需带 `-i`：`applyStoutSmearQcu` 的 S 是大写，纯 `grep -c stout` 只得 **6**）。
@@ -393,16 +393,20 @@ KUPL 侧为 1（`applyStoutSmearQcu`，`nm -D pyqcu/kupl/libqcu.so | grep -c Sto
 历史文档中"CUDA/DCU 无 stout kernel（有意缺失）"与 `nm -D | grep -c stout = 0`
 的说法已失效，不应再引用。
 
-**CUDA stout 的限制：进程网格必须是 `1x1x1x1`。**
+**CUDA stout 的 native kernel 限制：进程网格必须是 `1x1x1x1`。**
 `cpp/cuda/qcu/src/lattice_stout.cu:426-436` 检查 grid 乘积，
 非 1 时抛 `RuntimeError`（kernel 的每个 hop 都在局部格内绕回，分解后的规范场会
-跨 rank 边界取错邻居）。`pyqcu/cuda/stout.py` 的模块文档也写明了这一点，
-并且不掩盖它——`pyqcu/cuda/stout.py:143-146` 在 Python 侧先做同样的
-`grid != [1,1,1,1]` 检查，两处口径一致。
+跨 rank 边界取错邻居）。多 rank 由 Python 包装层补齐：`pyqcu/cuda/stout.py`
+在 `support_parallel=True` 时从 rank-local slab 出发，按 x→y→z→t 逐轴与
+前后邻居交换 `max(2, nstep)`（向上取偶）个面层并拼接 patch，再调用同一个
+native kernel，最后裁掉 halo。后面的轴交换携带前面轴的 halo，因此角/边块
+不需要对角消息，也没有任何 rank 复制全局 gauge。
 
-因此 CUDA/DCU 的 stout **不是**「功能缺失」，而是「单 rank 可用、多 rank 未接通」：
-$64^3\times128$ 这类生产规模若走 MPI 分域，stout 必须回落到 KUPL 或 Torch。
-这比旧文档「无 stout kernel」的说法更准确，也是本节其余数据的适用边界。
+验收（2/4 rank、c64/c128、nstep 1/2、`dir_ignore` 4/0）与串行 CUDA 参考
+**逐位一致（0.0）**，入口是
+`pyqcu/testing/qcu/conftest.stout.multi_rank.py`。注意小格点（8³×16）上
+patch 体积可能大于全局场，收益从 L32/L48 这类生产体积才开始；kernel 内
+直接读 `u_1dim/u_2dim` ghost 仍是后续优化，不是当前能力边界。
 
 ### 8.2 CUDA vs Torch（当前有效数据）
 
