@@ -807,9 +807,11 @@ class LegacyMultigrid:
                 fine_error = tools.prolong(
                     local_ortho_null_vecs=self.lonv_list[level],
                     coarse_vec=coarse_error)
-            if (level == 0 and self.support_parity and
-                    not self._use_cached_assets):
-                fine_error = tools.oooxyzt2poooxyzt(fine_error)[1]
+            # G39: in parity mode the level-0 null vectors live on the compact
+            # odd field [12, Lx, Ly, Lz, Lt/2], so tools.prolong already
+            # returns that compact shape.  Applying the full-field
+            # oooxyzt2poooxyzt split here compressed the time axis a second
+            # time, so current_x + fine_error failed (8 vs 4 at dim 4).
             updated_x = current_x + fine_error
             updated_r = b - matvec(updated_x)
             post_correction = float(tools.norm(updated_r))

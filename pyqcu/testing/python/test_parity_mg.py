@@ -84,6 +84,45 @@ def test_parity_two_level_solve_matches_the_full_operator():
     full.end()
 
 
+def test_parity_deflated_coarse_correction_accepts_dof24():
+    """G39: 8^3x16 + dof 24 must reach coarse_correct without shape error.
+
+    The level-0 null vectors live on the compact odd field
+    ``[12, Lx, Ly, Lz, Lt//2]``, so ``tools.prolong`` already returns that
+    compact shape.  A second full-field ``oooxyzt2poooxyzt`` split here used
+    to halve the time axis again and crash ``current_x + fine_error``
+    (8 vs 4 at dim 4).  ``max_iter=1`` keeps the test fast; the deflated
+    correction still runs before the first iteration.
+    """
+    lat = (8, 8, 8, 16)
+    kappa = torch.tensor([KAPPA], dtype=torch.float32)
+    U = torch.zeros([3, 3, 4, *lat], dtype=torch.complex64)
+    lattice.generate_gauge_field(U, sigma=0.12, seed=39, verbose=False)
+    clover = dslash.make_clover(U, kappa=kappa)
+    generator = torch.Generator().manual_seed(39)
+    b = torch.randn([4, 3, *lat], dtype=torch.complex64, generator=generator)
+    mg = LegacyMultigrid(
+        dtype_list=[torch.complex64, torch.complex64],
+        device_list=[torch.device("cpu"), torch.device("cpu")],
+        U=U, clover_term=clover, kappa=kappa,
+        min_size=4, max_level=2, mg_grid_size=(2, 2, 2, 2),
+        dof_list=[12, 24], tol=1e-6, max_iter=1, num_restart=1,
+        support_parity=True, verbose=False, deflate=True,
+        process_grid=(1, 1, 1, 1), boundary_phase=PHASE)
+    mg.init()
+    try:
+        x = mg.solve(b)
+        assert tuple(x.shape) == tuple(b.shape)
+        assert bool(torch.isfinite(x).all())
+        report = mg.last_solve_report
+        corrections = report.get("corrections") or []
+        assert corrections, "the deflated coarse correction did not run"
+        assert corrections[0].get("applied") is True
+    finally:
+        mg.end()
+
+
 if __name__ == "__main__":
     test_parity_two_level_solve_matches_the_full_operator()
+    test_parity_deflated_coarse_correction_accepts_dof24()
     print("PARITY_MG_CONTRACTS PASS")
