@@ -747,25 +747,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # materializes one Clover parity on the host and can exhaust a tight
     # per-node memory cap (L48 8-rank), and losing an already converged
     # solution to that bookkeeping would be the worst failure mode.
-    solution_full = gather_solution(
-        solution_np, args.lat, args.grid, starts, comm)
-    if rank == 0 and args.output:
-        output = Path(args.output).expanduser()
-        output.parent.mkdir(parents=True, exist_ok=True)
-        partial = output.with_name(output.name + ".partial")
-        write_h5(partial, solution_full, metadata={
-            "backend": "cuda",
-            "solver": "applyCloverMultigridQcu",
-            "mass": args.mass,
-            "kappa": kappa,
-            "csw": args.csw,
-            "atol": args.atol,
-            "lattice": list(args.lat),
-            "grid": list(args.grid),
-            "mpi_size": size,
-            "layout": "[spin,color,x,y,z,t]",
-        })
-        os.replace(partial, output)
+    _native_publish_solution(
+        args, rank, local_lattice, starts=starts, coordinate=coordinate,
+        comm=comm, solution_np=solution_np, mpi_size=size,
+        backend="cuda", solver="applyCloverMultigridQcu", kappa=kappa)
 
     residual_started = time.perf_counter()
     if args.skip_independent_residual:
@@ -933,6 +918,84 @@ def _collective_call(comm: MPI.Comm, label: str, function):
             f"{label} failed on rank {failed_rank} ({error_type}): "
             f"{message}\n{detail}") from None
     return result
+
+
+def _native_publish_solution(
+        args, rank: int, local_lattice: Sequence[int], *,
+        starts: Sequence[int], coordinate: Sequence[int], comm,
+        solution_np, mpi_size: int, backend: str, solver: str,
+        kappa: float) -> None:
+    """Atomically publish a native solution, slab by slab when possible.
+
+    ``solution_np`` is the rank-local parity-compact block
+    ``[2, 12, X, Y, Z, T/2]``.  With an MPI-enabled h5py every rank expands
+    its own block to the full local field and writes that slab through the
+    ``mpio`` driver; rank 0 renames the ``.partial`` file after a barrier.
+    A non-MPI h5py falls back to the historical ``gather_solution`` path.
+    """
+    import h5py
+    import torch
+    from pyqcu import tools
+
+    if not args.output:
+        return
+    numpy_dtype = np.dtype(
+        np.complex64 if args.dtype == "c64" else np.complex128)
+    output = Path(args.output).expanduser()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    partial = output.with_name(output.name + ".partial")
+    metadata = {
+        "backend": backend,
+        "solver": solver,
+        "mass": args.mass,
+        "kappa": kappa,
+        "csw": args.csw,
+        "atol": args.atol,
+        "lattice": list(args.lat),
+        "grid": list(args.grid),
+        "mpi_size": mpi_size,
+        "layout": "[spin,color,x,y,z,t]",
+    }
+    attributes = {"format": "pyqcu.simple.v1", "source_path": str(partial)}
+    attributes.update(metadata)
+    parallel = bool(int(mpi_size) > 1 and h5py.get_config().mpi and comm)
+    try:
+        if parallel:
+            compact = np.ascontiguousarray(
+                solution_np.reshape(2, 4, 3, *solution_np.shape[2:]))
+            local_full = tools.poooxyzt2oooxyzt(
+                torch.from_numpy(compact)).numpy()
+            with h5py.File(partial, "w", driver="mpio",
+                           comm=comm) as handle:
+                dataset = handle.create_dataset(
+                    "data", shape=(4, 3, *args.lat),
+                    dtype=numpy_dtype, chunks=True)
+                dataset[(slice(None), slice(None), *(
+                    slice(int(starts[axis]),
+                          int(starts[axis]) + local_lattice[axis])
+                    for axis in range(4)))] = local_full.astype(
+                        numpy_dtype, copy=False)
+                for key, value in attributes.items():
+                    if value is not None:
+                        handle.attrs[key] = value
+            comm.Barrier()
+            if rank == 0:
+                os.replace(partial, output)
+            comm.Barrier()
+            return
+        from pyqcu.testing.simple.kupl_residual import gather_solution
+        solution_full = gather_solution(
+            solution_np, args.lat, args.grid, starts, comm)
+        if rank == 0:
+            write_h5(partial, solution_full, metadata=metadata)
+            os.replace(partial, output)
+    except BaseException:
+        if rank == 0:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+        raise
 
 
 def _torch_publish_solution(
