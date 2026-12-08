@@ -1671,6 +1671,8 @@ kernel。
      `comm.bcast` 同步给所有 rank 并统一返回 `solution_export="error"`，
      不再让其他 rank 卡在证据广播；2/4 rank 成功路径复测仍逐位 0.0、
      无 `.partial`（作业 75302157，commit `57b360d6`）。
+     注入测试（rank 0 的 `os.replace` 强制抛 `OSError`）2 rank 均收到
+     同一错误文本、目录无残留（作业 75304881，`EXPORT_FAILURE_BROADCAST_PASS`）。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
 硬件/环境身份与样本统计。
