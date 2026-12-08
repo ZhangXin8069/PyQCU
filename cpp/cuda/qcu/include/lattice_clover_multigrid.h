@@ -47,6 +47,7 @@
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
+#include <type_traits>
 #include <vector>
 #include <complex>
 
@@ -55,6 +56,48 @@ namespace qcu {
 // Recursive cycle selected by the _MG_USE_OUTER_MODE_ mode bits.  V is the
 // backwards-compatible default (no cycle bit set).
 enum class MgCycleKind { V = 0, W = 1, F = 2, K = 3 };
+
+// G9: fine-layer c64 mirror.  These casts are only used when
+// PYQCU_MG_FINE64=1 and T = complex<double>; the c64 fine dslash then runs on
+// a dedicated LatticeSet<float> while the outer Krylov stays in T.
+static __global__ void mg_cast_128_to_64_kernel(
+    LatticeComplex<float> *dst, const LatticeComplex<double> *src, size_t n) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+  const size_t stride = (size_t)gridDim.x * blockDim.x;
+  for (; index < n; index += stride) {
+    dst[index] = LatticeComplex<float>(
+        static_cast<float>(src[index]._data.x),
+        static_cast<float>(src[index]._data.y));
+  }
+}
+static __global__ void mg_cast_64_to_128_kernel(
+    LatticeComplex<double> *dst, const LatticeComplex<float> *src, size_t n) {
+  size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+  const size_t stride = (size_t)gridDim.x * blockDim.x;
+  for (; index < n; index += stride) {
+    dst[index] = LatticeComplex<double>(
+        static_cast<double>(src[index]._data.x),
+        static_cast<double>(src[index]._data.y));
+  }
+}
+inline void mg_cast_128_to_64(
+    LatticeComplex<float> *dst, const LatticeComplex<double> *src, size_t n,
+    cudaStream_t stream) {
+  if (n == 0) return;
+  const int block = 256;
+  int grid = static_cast<int>((n + block - 1) / block);
+  if (grid > 65535) grid = 65535;
+  mg_cast_128_to_64_kernel<<<grid, block, 0, stream>>>(dst, src, n);
+}
+inline void mg_cast_64_to_128(
+    LatticeComplex<double> *dst, const LatticeComplex<float> *src, size_t n,
+    cudaStream_t stream) {
+  if (n == 0) return;
+  const int block = 256;
+  int grid = static_cast<int>((n + block - 1) / block);
+  if (grid > 65535) grid = 65535;
+  mg_cast_64_to_128_kernel<<<grid, block, 0, stream>>>(dst, src, n);
+}
 
 /**
  * @brief Single-block reduction dot product for tiny coarse-level vectors.
@@ -715,6 +758,19 @@ template <typename T> struct LatticeCloverMultigrid {
   MgLevelStateAny *mixed_levels = nullptr;
   int level_data_type[8] = {};
   bool mixed_precision = false;
+
+  // ---- Optional fine-layer c64 mirror (G9, PYQCU_MG_FINE64=1) ----
+  // Only instantiated when T = complex<double>.  The mirror owns a private
+  // LatticeSet<float> (face buffers included), a c64 gauge copy, and the two
+  // Clover blocks used by the odd Schur dslash.  The outer solver keeps all
+  // level-0 vectors in T; only the fine smoothing sweep runs here.
+  bool fine64_enabled = false;
+  LatticeSet<float> *fine64_set = nullptr;
+  LatticeWilsonDslash<float> fine64_wilson;
+  LatticeCloverDslash<float> fine64_ee_inv, fine64_oo;
+  void *fine64_gauge = nullptr;
+  void *fine64_vec0 = nullptr, *fine64_vec1 = nullptr;
+  void *fine64_x = nullptr, *fine64_r = nullptr;
   // SCHUR-consistent coarse operators (33-tensor stencil):
   //   null_vecs[fl]  — odd-lattice null vectors [E_{l+1}, 12, X_l, Y_l, Z_l, T_l/2]
   //   hop_nn[fl]     — nearest-neighbour hopping [2, 4, E, E, X_c, Y_c, Z_c, T_c]
@@ -973,6 +1029,166 @@ template <typename T> struct LatticeCloverMultigrid {
     wilson_dslash.run_oe(set_ptr->device_vec1,set_ptr->device_vec0,gauge);
     clover_dslash_oo.give_with_subtract(
         in, set_ptr->device_vec1, out, kappa_val * kappa_val);
+  }
+
+  // c64 counterpart of fine_dslash_op() used only by the G9 mirror.  All
+  // pointers are c64 (float) buffers owned by fine64_set.
+  void fine_dslash_op64(void *out, void *in) {
+    if (fine64_wilson.single_rank()) {
+      fine64_wilson.run_eo_clover(fine64_vec0, in, fine64_gauge,
+                                  fine64_ee_inv.clover, true);
+    } else {
+      fine64_wilson.run_eo(fine64_vec0, in, fine64_gauge);
+      fine64_ee_inv.give(fine64_vec0);
+    }
+    fine64_wilson.run_oe(fine64_vec1, fine64_vec0, fine64_gauge);
+    fine64_oo.give_with_subtract(
+        in, fine64_vec1, out,
+        static_cast<float>(kappa_val * kappa_val));
+  }
+
+  // x += MR steps on S x = r, all in c64.  Mirrors the T-typed loop in
+  // apply_mg_prec()/apply_mg_prec_mixed(): one dslash and two dots per step.
+  void fine64_mr_inplace(void *x, const void *r, int steps) {
+    const int n = static_cast<int>(levels[0].vec_sz);
+    cudaStream_t stream = fine64_set->stream;
+    checkCudaErrors(cudaMemcpyAsync(
+        fine64_r, r, (size_t)n * sizeof(LatticeComplex<float>),
+        cudaMemcpyDeviceToDevice, stream));
+    LatticeComplex<float> *dv =
+        static_cast<LatticeComplex<float> *>(fine64_set->device_vals);
+    const int blocks = (n + 255) / 256;
+    for (int k = 0; k < steps; ++k) {
+      fine_dslash_op64(fine64_vec1, fine64_r);
+      CUBLAS_CHECK(_cublasDot<float>(
+          fine64_set->cublasH, n, fine64_vec1, 1, fine64_r, 1, &dv[_tmp0_]));
+      CUBLAS_CHECK(_cublasDot<float>(
+          fine64_set->cublasH, n, fine64_vec1, 1, fine64_vec1, 1,
+          &dv[_tmp1_]));
+      mg_mr_give_alpha<float><<<1, 1, 0, stream>>>(dv);
+      mg_mr_update_xr<float><<<blocks, 256, 0, stream>>>(
+          static_cast<LatticeComplex<float> *>(x),
+          static_cast<LatticeComplex<float> *>(fine64_r),
+          static_cast<const LatticeComplex<float> *>(fine64_vec1), dv, n);
+    }
+    checkCudaErrors(cudaStreamSynchronize(stream));
+  }
+
+  // out = mu MR steps applied to S x = in, starting from x = 0, in c64.
+  // Returns false when the mirror is disabled so the caller keeps the
+  // T-typed loop.
+  bool fine64_pre_smooth(void *out, const void *in, int steps) {
+    if (!fine64_enabled) return false;
+    const size_t n = static_cast<size_t>(levels[0].vec_sz);
+    cudaStream_t stream = set_ptr->stream;
+    // The mirror owns a private stream; make the caller's input visible
+    // before the casts/dslash read it.
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    checkCudaErrors(cudaMemsetAsync(
+        fine64_x, 0, n * sizeof(LatticeComplex<float>), stream));
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_r),
+        static_cast<const LatticeComplex<double> *>(in), n, stream);
+    fine64_mr_inplace(fine64_x, fine64_r, steps);
+    mg_cast_64_to_128(
+        static_cast<LatticeComplex<double> *>(out),
+        static_cast<const LatticeComplex<float> *>(fine64_x), n, stream);
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    return true;
+  }
+
+  // out += mu MR steps applied to S x = residual, starting from the current
+  // out, in c64.  This mirrors the post-smoothing loop of apply_mg_prec().
+  bool fine64_post_smooth(void *out, const void *residual, int steps) {
+    if (!fine64_enabled) return false;
+    const size_t n = static_cast<size_t>(levels[0].vec_sz);
+    cudaStream_t stream = set_ptr->stream;
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_x),
+        static_cast<const LatticeComplex<double> *>(out), n, stream);
+    mg_cast_128_to_64(
+        static_cast<LatticeComplex<float> *>(fine64_r),
+        static_cast<const LatticeComplex<double> *>(residual), n, stream);
+    fine64_mr_inplace(fine64_x, fine64_r, steps);
+    mg_cast_64_to_128(
+        static_cast<LatticeComplex<double> *>(out),
+        static_cast<const LatticeComplex<float> *>(fine64_x), n, stream);
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    return true;
+  }
+
+  // Build the c64 mirror when PYQCU_MG_FINE64=1 (T = double only).  The
+  // tag-dispatch overload is only instantiated for T = double, so the float
+  // instantiation never references the c128 cast helpers.
+  void setup_fine64() {
+    setup_fine64_dispatch(std::is_same<T, double>{});
+  }
+  void setup_fine64_dispatch(std::false_type) {}
+  void setup_fine64_dispatch(std::true_type) {
+      const char *env = std::getenv("PYQCU_MG_FINE64");
+      if (env == nullptr || env[0] == '\0' ||
+          std::string(env) == "0" || std::string(env) == "false") {
+        return;
+      }
+      if (fine64_enabled) return;
+      if (mixed_precision) {
+        // A heterogeneous coarse hierarchy already owns its own precision
+        // bookkeeping; keep the two opt-ins separate for a clean ablation.
+        if (verbose && rank == 0)
+          log_write<T>("PYQCU::QCU::MULTIGRID::\n MG_FINE64 ignored: mixed coarse levels",
+                       rank, true);
+        return;
+      }
+      // set_ptr->host_params[_LAT_T_] is already the parity-halved extent;
+      // give() halves it again, so restore the full extent for the mirror.
+      int params64[_PARAMS_SIZE_];
+      for (int i = 0; i < _PARAMS_SIZE_; ++i)
+        params64[i] = set_ptr->host_params[i];
+      params64[_LAT_T_] *= 2;
+      params64[_DATA_TYPE_] = _LAT_C64_;
+      // The mirror builds Clover blocks, which need the plan-2 gauge face
+      // buffers; inheriting the outer plan-1 set leaves them null.
+      params64[_SET_PLAN_] = _SET_PLAN2_;
+      float argv64[_ARGV_SIZE_];
+      for (int i = 0; i < _ARGV_SIZE_; ++i)
+        argv64[i] = static_cast<float>(set_ptr->host_argv[i]);
+      fine64_set = new LatticeSet<float>();
+      fine64_set->give(params64, argv64, set_ptr->set_ptrs_);
+      fine64_set->init();
+      fine64_wilson.give(fine64_set);
+      const size_t gauge_n =
+          static_cast<size_t>(_LAT_PCCD_) * fine64_set->lat_4dim;
+      checkCudaErrors(cudaMallocAsync(
+          &fine64_gauge, gauge_n * sizeof(LatticeComplex<float>),
+          fine64_set->stream));
+      mg_cast_128_to_64(
+          static_cast<LatticeComplex<float> *>(fine64_gauge),
+          static_cast<const LatticeComplex<double> *>(gauge), gauge_n,
+          fine64_set->stream);
+      // make_clover() reads _PARITY_ from the device params to choose the
+      // even/odd time layout, so each block must be built with its own parity.
+      // The block pointers themselves are parity-specific afterwards.
+      fine64_set->sync_parity(_EVEN_);
+      fine64_ee_inv.give(fine64_set);
+      fine64_ee_inv.init();
+      fine64_ee_inv.make(fine64_gauge);
+      fine64_ee_inv.inverse();
+      fine64_set->sync_parity(_ODD_);
+      fine64_oo.give(fine64_set);
+      fine64_oo.init();
+      fine64_oo.make(fine64_gauge);
+      fine64_set->sync_parity(set_ptr->host_params[_PARITY_]);
+      const size_t n = static_cast<size_t>(levels[0].vec_sz);
+      for (void **slot : {&fine64_vec0, &fine64_vec1, &fine64_x, &fine64_r}) {
+        checkCudaErrors(cudaMallocAsync(
+            slot, n * sizeof(LatticeComplex<float>), fine64_set->stream));
+      }
+      checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
+      fine64_enabled = true;
+      if (verbose && rank == 0)
+        log_write<T>("PYQCU::QCU::MULTIGRID::\n MG_FINE64: c64 fine smoother enabled",
+                     rank, true);
   }
 
   /**
@@ -4311,6 +4527,8 @@ template <typename T> struct LatticeCloverMultigrid {
       fine_any.owned = false;
     }
 
+    setup_fine64();
+
     if(rank==0){
       std::ostringstream oss;
       oss<<"PYQCU::QCU::MULTIGRID::\n MG_INIT_COMPLETE: "<<num_levels
@@ -5804,6 +6022,9 @@ template <typename T> struct LatticeCloverMultigrid {
         return;
       }
       const int n0 = (int)set_ptr->lat_4dim_SC;
+      // G9: with PYQCU_MG_FINE64=1 the smoothing sweep runs in c64; the
+      // mirror owns its own zero-initialised x, so no T buffer is touched.
+      if (fine64_pre_smooth(out, in, mu_only)) return;
       // fine_dslash_op uses set_ptr->device_vec0 AND device_vec1 as internal
       // scratch, so the MR residual must live in rt0 (the same buffers the
       // V-cycle post-smoothing uses).  Keeping r in device_vec1 aliased the
@@ -5860,6 +6081,8 @@ template <typename T> struct LatticeCloverMultigrid {
       // 每步: Ar=S·r → α=<Ar,r>/<Ar,Ar> → x+=αr, r-=αAr。
       // MR 不要求 S 为 Hermitian；这正是 Schur 粗算子相对 CG 的稳健性
       // 优势。两个点积和标量更新均在主流设备端完成。
+      // G9: PYQCU_MG_FINE64=1 时这一整段改用 c64 镜像。
+      if (!fine64_pre_smooth(out, in, mu_pre)) {
       for (int k = 0; k < mu_pre; ++k) {
         fine_dslash_op(set_ptr->device_vec1, rt0);  // Ar = S·r
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
@@ -5873,6 +6096,7 @@ template <typename T> struct LatticeCloverMultigrid {
             static_cast<LatticeComplex<T> *>(rt0),
             static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
             dv, n);
+      }
       }
     } else {
       // ---- μ_pre 步固定 CG (无收敛检查；α/β 设备端计算, quda Nsteps 语义) ----
@@ -6004,6 +6228,8 @@ template <typename T> struct LatticeCloverMultigrid {
           (T *)in, 1, (T *)rt0, 1));
       CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &mone,
           set_ptr->device_vec1, 1, rt0, 1));       // r = in - S·out
+      // G9: c64 post-smoothing when the fine mirror is enabled.
+      if (!fine64_post_smooth(out, rt0, mu_post)) {
       for (int k = 0; k < mu_post; ++k) {
         fine_dslash_op(set_ptr->device_vec1, rt0); // Ar = S·r
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
@@ -6016,6 +6242,7 @@ template <typename T> struct LatticeCloverMultigrid {
             static_cast<LatticeComplex<T> *>(rt0),
             static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
             dv, n);
+      }
       }
       checkCudaErrors(cudaStreamSynchronize(S));
     }
@@ -6876,6 +7103,23 @@ template <typename T> struct LatticeCloverMultigrid {
       if(graph_exec[l]!=nullptr){cudaGraphExecDestroy(graph_exec[l]);graph_exec[l]=nullptr;}
       if(graph[l]!=nullptr){cudaGraphDestroy(graph[l]);graph[l]=nullptr;}
       graph_ready[l]=false;
+    }
+    if (fine64_set != nullptr) {
+      fine64_ee_inv.end();
+      fine64_oo.end();
+      auto F64 = [&](void *&p) {
+        if (p != nullptr) {
+          checkCudaErrors(cudaFreeAsync(p, fine64_set->stream));
+          p = nullptr;
+        }
+      };
+      F64(fine64_gauge);
+      F64(fine64_vec0); F64(fine64_vec1); F64(fine64_x); F64(fine64_r);
+      checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
+      fine64_set->end();
+      delete fine64_set;
+      fine64_set = nullptr;
+      fine64_enabled = false;
     }
     delete[] levels;levels=nullptr;delete[] null_vecs;null_vecs=nullptr;
     delete[] hop_nn;hop_nn=nullptr;delete[] hop_diag;hop_diag=nullptr;
