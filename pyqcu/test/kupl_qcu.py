@@ -2926,16 +2926,12 @@ def run_solve_mrhs_shared(case: Any = None, *, lattice: Any = None,
         ).to(base.dtype)).to(reference_device)
         value = None
         if mpi_rank() == 0:
-            # A GPU reference is cheap and can use the case tolerance
-            # directly.  On a CPU-only interpreter the full 200-iteration
-            # reference can outlive the 300 s case budget, so keep the
-            # tightened fallback (3e-5 is still 3x below the 1e-4 gate).
-            if reference_device.type == "cuda":
-                reference_tol = float(option.atol)
-                reference_max_iter = int(option.max_iter)
-            else:
-                reference_tol = max(float(option.atol), 3e-5)
-                reference_max_iter = min(int(option.max_iter), 50)
+            # Use the case tolerance on both devices.  A capped CPU fallback
+            # (3e-5 / 50 iterations) was measured at 1.94e-4, i.e. above the
+            # 1e-4 gate; the full solve is ~200 s on 4 threads and stays
+            # inside the case budget.
+            reference_tol = float(option.atol)
+            reference_max_iter = int(option.max_iter)
             reference = torch_bistabcg(
                 b=global_source, matvec=torch_operator.matvec,
                 tol=reference_tol, max_iter=reference_max_iter,
