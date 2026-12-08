@@ -1,5 +1,7 @@
 # Overview
 
+This release is PyQCU 0.1.27.
+
 PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
 Krylov solves, Legacy multigrid hierarchies, and 3D Laplacian eigenpairs on a
 four-dimensional lattice. One Python process is one MPI rank. The same Python

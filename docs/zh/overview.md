@@ -1,5 +1,7 @@
 # 概览
 
+本版本为 PyQCU 0.1.27。
+
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
 对应一个 MPI rank；同一段 Python 程序驱动三种内核：
@@ -33,8 +35,8 @@ ward 索引使用负整数（`wards["x"] == -4`、`wards["t"] == -1`），这样
 ## 验证安装
 
 ```bash
-python -m pyqcu           # 版本、路径、后端可用性
-python -m pyqcu --json    # 机器可读
+python -m pyqcu           # version, paths, backend availability
+python -m pyqcu --json    # machine-readable
 python -m pyqcu --selftest
 ```
 

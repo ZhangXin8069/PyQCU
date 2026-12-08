@@ -27,13 +27,13 @@ PyQCU 以源码包发行。首次安装时若工具链可用会构建 KUPL CPU �
 ## 选择原生后端
 
 ```bash
-# 仅 CPU：构建 KUPL，跳过 GPU 尝试
+# CPU-only: build KUPL, skip the GPU attempt
 PYQCU_BUILD_BACKEND=kupl pip install pyqcu
 
-# KUPL 构建失败即报错
+# Require the KUPL build to succeed
 PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
 
-# 在有 nvcc 的机器上构建 KUPL 与 CUDA
+# Build KUPL and CUDA on a machine with nvcc
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ```
 
@@ -44,9 +44,9 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 ## 验证
 
 ```bash
-pyqcu                    # console script；等价于 python -m pyqcu
-pyqcu --json             # 机器可读的版本/后端
-pyqcu --selftest         # 每个可用内核跑一次小规模求解
+pyqcu                    # console script; python -m pyqcu is equivalent
+pyqcu --json             # machine-readable version/backends
+pyqcu --selftest         # solve one small system per available kernel
 ```
 
 `--selftest` 把缺少的 KUPL 或 CUDA 库报告为 `SKIP`，不是安装失败。KUPL 的
@@ -62,7 +62,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.26"
+assert report["version"] == "0.1.27"
 print("pyqcu", report["version"], "at", report["path"])
 ```
 

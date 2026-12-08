@@ -103,7 +103,7 @@ assert relative < 1e-4
 原生路径是一次 C++ 求解调用，Python 侧只构建奇偶算符并检查返回证据：
 
 ```python
-# docs-skip: 需要原生 KUPL/CUDA 库与已准备好的奇偶场
+# docs-skip: requires a native KUPL/CUDA library and prepared parity fields
 from pyqcu import tools
 from pyqcu.api import BiCGStabControl
 from pyqcu.cuda import QcuRuntime
