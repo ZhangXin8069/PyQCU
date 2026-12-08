@@ -36,6 +36,12 @@ LatticeSet<Real>::LatticeSet(const int32_t *params, const Real *argv,
   mark("geometry");
   std::copy(params, params + kParamsSize, parameters_.ints.begin());
   std::copy(argv, argv + kArgvSize, parameters_.reals.begin());
+  // Keep a private copy of the flat pointer table.  The mixed-precision Clover
+  // solve builds a c64 mirror set with the same boundary-phase word, and that
+  // table belongs to the caller (Python) and may outlive nothing we control.
+  if (set_ptrs != nullptr) {
+    std::copy(set_ptrs, set_ptrs + kSetPtrsSize, set_ptrs_table_.begin());
+  }
   const int data_type = parameters_.get(kDataType);
   if (data_type != kLatC64 && data_type != kLatC128) {
     throw std::runtime_error("KUPL supports only c64 and c128");
@@ -186,7 +192,7 @@ void LatticeSet<Real>::clover_bistabcg(
       static_cast<const Complex<Real> *>(clover_odd_inv)};
   solve_clover(static_cast<Complex<Real> *>(out),
                static_cast<const Complex<Real> *>(in), parity, clover,
-               inverse);
+               inverse, static_cast<const Complex<Real> *>(gauge));
 }
 
 template <typename Real>

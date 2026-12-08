@@ -7,7 +7,7 @@
 
 - [ ] 4 个版本落点一致：`pyproject.toml`、`pyqcu/__init__.py`、`docs/en/conf.py`、`docs/zh/conf.py`
 - [ ] 两语 `docs/<lang>/install.md` 的两个版本断言改成新版本
-- [ ] 两语 `overview.md`（`This release is`/`本版本为`）与 `performance.md`
+- [ ] 两语 `overview.md`（`This release is`/`本版本为`）与 `dev/performance.md`
       的版本引用同步（无自动检查，必须 grep）
 - [ ] 旧版本 grep 只剩 `cpp/kupl/qcu/CMakeLists.txt:98` 的 soname `VERSION 0.1.0`
 - [ ] README 未引入版本字面量（`README.md`、`README.zh-CN.md`）

@@ -890,7 +890,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--outer", choices=("ca-gcr", "fgmres", "bicgstab"), default="fgmres",
         help="outer Krylov solver of the multigrid entry (default fgmres, "
              "measured 1.29x faster than QUDA MG on L24x64; levels=1 then "
-             "means the fine-only solver)")
+             "means the fine-only solver).\n"
+             "ca-gcr / bicgstab: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。")
     parser.add_argument(
         "--mu-post", type=int, default=20,
         help="MR post-smoothing steps per V-cycle forwarded to the native "

@@ -3,7 +3,8 @@
 
 Both backends receive the *same* stout-smeared gauge and the *same* source:
 
-* Torch: ``solve_two_stage`` (c64 BiCGStab -> c128 BiCGStab warm start);
+* Torch: ``solve_two_stage`` (c64 BiCGStab -> c128 BiCGStab warm start) or
+  ``mixed_bistabcg`` (c64 sloppy recurrence + c128 reliable update);
 * KUPL:  ``kupl_two_stage.py`` (c64 stage 1 -> c128 warm start), run
   in-process on an HDF5 copy of the same gauge/source.
 
@@ -16,6 +17,9 @@ Usage::
 
     python pyqcu/testing/simple/mixed_cross_check.py \
         --lat 6 6 6 12 --mass 0.05 --stage-atol 1e-5 --atol 1e-8
+    # reliable-update Torch solver (G40):
+    python pyqcu/testing/simple/mixed_cross_check.py \
+        --lat 8 8 8 16 --mass 0.05 --torch-solver reliable --chunk 70
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ import torch
 
 from pyqcu import lattice
 from pyqcu.torch import dslash, smear
-from pyqcu.torch.solver import solve_two_stage
+from pyqcu.torch.solver import mixed_bistabcg, solve_two_stage
 from pyqcu.testing.simple._common import write_h5, read_h5
 
 
@@ -50,6 +54,15 @@ def main(argv=None):
     parser.add_argument("--atol", type=float, default=1e-8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--solution-rtol", type=float, default=1e-4)
+    parser.add_argument(
+        "--torch-solver", choices=("reliable", "two-stage"),
+        default="two-stage",
+        help="Torch mixed solver: reliable-update mixed_bistabcg (G40) or "
+             "the historical two-stage solve")
+    parser.add_argument(
+        "--chunk", type=int, default=50,
+        help="sloppy iterations between c128 true-residual refreshes "
+             "(reliable solver only)")
     args = parser.parse_args(argv)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     os.environ["KUPL_BOUNDARY_PHASE"] = "1,1,1,-1"
@@ -77,10 +90,32 @@ def main(argv=None):
 
     operator128 = build(dtype128)
 
-    # ---- Torch two-stage ------------------------------------------------
-    x_torch, report_torch = solve_two_stage(
-        build, b, stage_atol=args.stage_atol, atol=args.atol,
-        if_rtol=True, max_iter=4000)
+    # ---- Torch mixed solve ----------------------------------------------
+    if args.torch_solver == "reliable":
+        x_torch, report_torch = mixed_bistabcg(
+            b, build, low_dtype=dtype64, high_dtype=dtype128,
+            tol=args.atol, if_rtol=True, max_iter=4000,
+            chunk=args.chunk)
+        torch_iterations = report_torch["iterations"]
+        torch_detail = {
+            "solver": "mixed_bistabcg",
+            "iterations": torch_iterations,
+            "refreshes": report_torch["refreshes"],
+            "refresh_history": report_torch["residual_history"],
+            "sloppy_seconds": report_torch["sloppy_seconds"],
+            "refresh_seconds": report_torch["refresh_seconds"],
+        }
+    else:
+        x_torch, report_torch = solve_two_stage(
+            build, b, stage_atol=args.stage_atol, atol=args.atol,
+            if_rtol=True, max_iter=4000)
+        torch_iterations = (report_torch["stage_iterations"]
+                            + report_torch["correction_iterations"])
+        torch_detail = {
+            "solver": "two-stage",
+            "stage_iterations": report_torch["stage_iterations"],
+            "correction_iterations": report_torch["correction_iterations"],
+        }
     torch_residual = _relative_residual(operator128, x_torch, b)
 
     # ---- KUPL two-stage (same gauge/source through HDF5) ----------------
@@ -114,11 +149,10 @@ def main(argv=None):
     report = {
         "lattice": list(lat), "mass": args.mass, "csw": args.csw,
         "stage_atol": args.stage_atol, "atol": args.atol,
-        "torch": {
-            "stage_iterations": report_torch["stage_iterations"],
-            "correction_iterations": report_torch["correction_iterations"],
-            "relative_residual": torch_residual,
-        },
+        "torch_solver": args.torch_solver,
+        "torch": dict(torch_detail,
+                      iterations=torch_iterations,
+                      relative_residual=torch_residual),
         "kupl": {
             "final_true_residual": kupl_residual,
             "status": kupl_meta.get("status"),

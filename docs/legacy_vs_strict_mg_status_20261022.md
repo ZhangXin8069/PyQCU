@@ -1,5 +1,8 @@
 # Legacy CUDA、Strict CUDA 与 KUPL 多重网格状态核对（2026-10-22）
 
+> **2026-12-09 政策**：Strict-MG 事实弃用，接口保留、调用警告；除非用户强制要求，
+> 后续批次不更新 Strict-MG。本文为历史证据，正文保留原样。
+
 状态：基于现有 JSON/stdout 的静态核查完成；本次未运行 GPU、CUDA、MPI 或新的数值 benchmark。
 
 相关弃用审计与历史测试入口见

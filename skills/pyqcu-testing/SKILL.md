@@ -4,6 +4,10 @@ description: 当任务涉及 pyqcu.testing 非正式集成测试、正式 pyqcu.
 ---
 # pyqcu.testing
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
+> **qcu-mg outer 的 `ca-gcr` / `bicgstab*` / `cg` 事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。
+
 Integration tests for all PyQCU components. Tests are Python functions imported by `pyqcu/testing/*/conftest.py` entry points.
 
 CUDA/DCU/GPGPU test launchers follow one Python process = one MPI rank = one

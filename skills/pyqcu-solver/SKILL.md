@@ -6,6 +6,8 @@ description: |
 ---
 # pyqcu.torch.solver + pyqcu.solver.multigrid
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
 Iterative solvers for the Dirac equation D ψ = η.
 
 `Legacy-MultiGrid` is the QCU default multigrid solver and the canonical
@@ -104,6 +106,17 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
   `torch.cuda.synchronize()`（C++ 私有流写固定输出缓冲，与 torch 默认流无跨流同步）。
 - BiCGStab breakdown 自动重启（保留 x/r，重置影子向量与系数，阈值 1e-20 +
   alpha/omega 有限性检查），不再抛 RuntimeError。
+- 原生 Clover BiCGStab 的真混合精度（c64 Krylov + c128 解/真残差、reliable
+  update/restart）是环境变量 opt-in：`PYQCU_CLOVER_BISTABCG_MIXED=1`（仅 c128 +
+  单 rank；多 rank 自动回退 full c128）。设计、阈值与 2026-12-09 实测（L24
+  median 0.746×，但原生迭代数 +19.7%）见
+  [`pyqcu-cuda/SKILL.md`](../pyqcu-cuda/SKILL.md#clover-bicgstab-真混合精度g402026-12-09)。
+- KUPL 原生 Clover BiCGStab 的真混合精度也是环境变量 opt-in：
+  `KUPL_CLOVER_MIXED=1`（c64 Krylov + c128 解/可靠残差；c128 集内惰性构建 c64
+  镜像算子）。默认关闭，`KUPL_CLOVER_MIXED_DELTA` 默认 0.1。2026-12-09 L24
+  实测：31 迭代不变、独立真残差 4.10e-11、median 0.756× 全 c128（同作业相邻
+  两档）；1 rank 与 2 rank 冒烟均已实测（2 rank 8³×16 反周期 PASS），4 rank 未测。设计与数据见
+  [`pyqcu-kupl/SKILL.md`](../pyqcu-kupl/SKILL.md#真混合精度-clover-bicgstabg402026-12-09)。
 
 ## Files
 
@@ -283,6 +296,8 @@ QUDA-style MG. Setting `levels>1` alone does not select FGMRES/CA-GCR preconditi
   performs a true restart every 8 cycles, FGMRES can gate a non-improving preconditioner
   to identity, and CA-GCR falls back to FGMRES on Gram breakdown. Default cycle is V;
   with two levels, W/F/K have no effective child-level difference.
+  **`ca-gcr`、`bicgstab*`（BiCGStab/BiCGStabL）与 `cg` 事实弃用（2026-12-09）**：保留接口，
+  仅作对照/消融；除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。
 - A cold coarse solve divides `max_iter` across pre/post relaxers; a warm coarse solve
   uses 32 pre + 32 post steps. The terminal is guarded BiCGStab despite the historical
   `multigrid_coarse_solve_cg` name. Single rank with `vec_sz < 262144` may use the fused

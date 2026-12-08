@@ -1584,7 +1584,8 @@ def main(argv=None) -> int:
              "                   (DEFAULT since 2026-12-07: 2 iterations /\n"
              "                   0.20 s on L24x64, 1.29x faster than QUDA MG)\n"
              "  default (0):     the same solver, historical spelling\n"
-             "  ca-gcr  (8):     communication-avoiding block GCR, CUDA's\n"
+             "  ca-gcr  (8):     **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。\n"
+             "                   Communication-avoiding block GCR, CUDA's\n"
              "                   _MG_MODE_CA_GCR_ arm (ca_gcr_solve)\n"
              "Both FGMRES spellings run one code path; the two names exist so a\n"
              "cross-backend ablation can issue the same CUDA arm here. There is\n"
@@ -1632,6 +1633,9 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_multigrid.json")
     args = parser.parse_args(argv)
+    from pyqcu._multigrid_warnings import warn_deprecated_outer_solver
+    warn_deprecated_outer_solver(args.outer, backend="kupl",
+                                 context="simple/kupl_multigrid")
     # The ranked cache root is a FILE (HDF5 manifest); per-rank slices live in
     # ``<root>.d``.  A directory was passed here once and
     # ``write_legacy_mg_ranked_cache`` only failed after a rank had already

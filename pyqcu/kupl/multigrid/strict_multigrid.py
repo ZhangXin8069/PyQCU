@@ -8,7 +8,10 @@ from typing import Any, Optional, Sequence
 import pyqcu.cann as _torch
 
 from pyqcu.kupl import define, qcu
-from pyqcu._multigrid_warnings import warn_excessive_multigrid_levels
+from pyqcu._multigrid_warnings import (
+    warn_excessive_multigrid_levels,
+    warn_strict_multigrid_deprecated,
+)
 
 
 class StrictMultigrid:
@@ -17,6 +20,10 @@ class StrictMultigrid:
     Runtime hierarchy assets must already be bound in ``set_ptrs``.  The
     wrapper owns the LatticeSet and persistent strict workspace lifecycle and
     exposes the common setup/solve/close contract.
+
+    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
+    ``StrictMultigridDeprecationWarning``。除非用户强制要求动 Strict-MG，
+    后续批次不更新或优化本类。
     """
 
     variant = "strict"
@@ -32,6 +39,8 @@ class StrictMultigrid:
             tolerance: float = 1e-8, nu_pre: int = 2, nu_post: int = 2,
             max_workspace_bytes: int = 512 << 20, start_level: int = 1,
             output: Optional[Any] = None):
+        warn_strict_multigrid_deprecated(backend="kupl",
+                                         context="StrictMultigrid")
         self.params = _cpu_tensor(
             params, "params", dtype=_torch.torch.int32, numel=define._PARAMS_SIZE_)
         self.set_ptrs = _cpu_tensor(

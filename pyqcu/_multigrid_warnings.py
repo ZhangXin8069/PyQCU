@@ -10,6 +10,55 @@ from typing import Sequence
 LEGACY_VALIDATED_LEVELS = 2
 STRICT_VALIDATED_LEVELS = 3
 
+#: Strict-MultiGrid is **de facto deprecated** as of 2026-12-09.  The public
+#: interface stays (comparison/reference and existing regressions keep running),
+#: but every construction warns and planned work must skip Strict-MG unless the
+#: user explicitly requires touching it.
+STRICT_MULTIGRID_DEPRECATION = (
+    "Strict-MultiGrid 事实弃用（2026-12-09）：接口保留，仅用于对照/参考；"
+    "调用会收到本警告。除非用户强制要求动 Strict-MG，后续批次不得更新或优化"
+    "它；生产请使用 Legacy-MultiGrid。"
+)
+
+
+class StrictMultigridDeprecationWarning(UserWarning):
+    """Strict-MultiGrid is de facto deprecated; the interface is retained."""
+
+
+#: qcu-mg outer selection: ``ca-gcr`` and ``bicgstab*`` are de facto deprecated.
+OUTER_SOLVER_DEPRECATION = (
+    "qcu-mg outer {name} 事实弃用（2026-12-09）：保留接口，仅作对照/消融；"
+    "除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。")
+
+
+class DeprecatedOuterSolverWarning(UserWarning):
+    """A de facto deprecated qcu-mg outer solver was explicitly selected."""
+
+
+def warn_deprecated_outer_solver(
+        name: object, *, backend: str = "", context: str | None = None) -> bool:
+    """Warn when ``ca-gcr`` / ``bicgstab*`` is explicitly selected."""
+    if name is None:
+        return False
+    normalised = str(name).strip().lower().replace("_", "-")
+    if normalised not in ("ca-gcr", "bicgstab", "bicgstab-l", "bicgstabl",
+                          "cg"):
+        return False
+    prefix = f"{backend} " if backend else ""
+    location = f" ({context})" if context else ""
+    warnings.warn(prefix + OUTER_SOLVER_DEPRECATION.format(name=normalised)
+                  + location, DeprecatedOuterSolverWarning, stacklevel=3)
+    return True
+
+
+def warn_strict_multigrid_deprecated(
+        *, backend: str = "", context: str | None = None) -> None:
+    """Emit the standard Strict-MG deprecation warning (once per location)."""
+    prefix = f"{backend} " if backend else ""
+    location = f" ({context})" if context else ""
+    warnings.warn(prefix + STRICT_MULTIGRID_DEPRECATION + location,
+                  StrictMultigridDeprecationWarning, stacklevel=3)
+
 
 class MultigridDepthWarning(UserWarning):
     """The requested hierarchy is deeper than the validated default path."""
@@ -131,6 +180,12 @@ def warn_excessive_multigrid_levels(
 __all__ = [
     "LEGACY_VALIDATED_LEVELS",
     "MultigridDepthWarning",
+    "STRICT_MULTIGRID_DEPRECATION",
     "STRICT_VALIDATED_LEVELS",
+    "OUTER_SOLVER_DEPRECATION",
+    "DeprecatedOuterSolverWarning",
+    "StrictMultigridDeprecationWarning",
+    "warn_deprecated_outer_solver",
     "warn_excessive_multigrid_levels",
+    "warn_strict_multigrid_deprecated",
 ]

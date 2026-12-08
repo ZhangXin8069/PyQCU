@@ -88,6 +88,25 @@ def _numpy(value):
     return np.asarray(value)
 
 
+def _read_spin_transform(path):
+    """Read the QUDA-vs-PyQCU 4x4 Wilson spin-basis matrix from JSON."""
+    resolved = resolve_path(path, resolve_path(None, path))
+    payload = json.loads(Path(resolved).read_text(encoding="utf-8"))
+    raw = payload.get("V") if isinstance(payload, dict) else payload
+    matrix = np.asarray([[complex(value) for value in row] for row in raw],
+                        dtype=np.complex128)
+    if matrix.shape != (4, 4):
+        raise ValueError(f"spin transform must be 4x4, got {matrix.shape}")
+    return matrix
+
+
+def _apply_spin_transform(array, matrix):
+    """Apply a 4x4 spin-basis matrix to the leading spin axis."""
+    rotated = np.einsum("oi,ic...->oc...", matrix,
+                        np.asarray(array, dtype=np.complex128), optimize=True)
+    return np.ascontiguousarray(rotated, dtype=np.asarray(array).dtype)
+
+
 def _scalar(value, default=None):
     if value is None:
         return default
@@ -161,13 +180,17 @@ def _load_gauge(args):
     raise ValueError("--gauge must be .lime, QDP .npy, or QCU .h5")
 
 
-def _load_source(args, lat):
+def _load_source(args, lat, spin_transform=None):
     if args.source is None:
         rng = np.random.default_rng(args.seed)
         canonical = (rng.normal(size=(4, 3, *lat)) +
                      1j * rng.normal(size=(4, 3, *lat))).astype(np.complex64)
     else:
         canonical = read_h5(resolve_path(args.source, resolve_path(None, args.source)))
+    if spin_transform is not None:
+        # Pass the QUDA-basis source: A_q = V A_p V^-1, so a PyQCU-basis
+        # source b_p becomes V b_p in QUDA's basis.
+        canonical = _apply_spin_transform(canonical, spin_transform)
     return canonical, np.ascontiguousarray(np.transpose(canonical, (5, 4, 3, 2, 0, 1)))
 
 
@@ -356,7 +379,10 @@ def solve_case(args, multigrid=None, nvec=None):
     mass = (float(args.mass) if args.mass is not None
             else float(gauge_meta.get(
                 "reference_mass", gauge_meta.get("mass", DEFAULT_MASS))))
-    canonical_source, qdp_source_full = _load_source(args, lat)
+    spin_matrix = (_read_spin_transform(args.spin_transform)
+                   if getattr(args, "spin_transform", None) else None)
+    canonical_source, qdp_source_full = _load_source(
+        args, lat, spin_matrix)
     # ``--dtype c64`` runs the whole pipeline in single precision.  This is
     # REQUIRED for QUDA multigrid on this build: QUDA_PRECISION=14 enables the
     # single-precision MG kernels but NOT the double-precision ones, so a
@@ -450,6 +476,8 @@ def solve_case(args, multigrid=None, nvec=None):
             "nvec_applied": nvec_applied if multigrid is not None else None,
             "mass": mass,
             "mass_normalization": "kappa",
+            "spin_transform": (str(args.spin_transform)
+                               if spin_matrix is not None else None),
             "iterations": iterations,
             "wall_seconds": wall_seconds,
             "solver_seconds": solver_seconds,
@@ -467,11 +495,18 @@ def solve_case(args, multigrid=None, nvec=None):
         }
         solution_qdp = _numpy(solution.data).astype(np.complex128)
         solution_qcu = qdp_fermion_to_qcu(solution_qdp)
+        if spin_matrix is not None:
+            # x_q = V x_p; recover the PyQCU-basis solution for the same
+            # physical source with V^-1 = V^dagger (V is unitary).
+            solution_qcu = _apply_spin_transform(
+                solution_qcu, spin_matrix.conj().T)
         if args.output:
             output = resolve_path(args.output, resolve_path(None, args.output))
             write_h5(output, solution_qcu, metadata={
                 "backend": "quda", "mass": mass, "csw": csw,
                 "layout": "[spin,color,x,y,z,t]",
+                "spin_transform": (str(args.spin_transform)
+                                   if spin_matrix is not None else None),
             })
         return solution_qcu, csw, canonical_source, metrics
     finally:
@@ -494,6 +529,11 @@ def main(argv=None) -> int:
     parser.add_argument("--csw", type=float, default=None)
     parser.add_argument("--gauge", default=None)
     parser.add_argument("--source", default=None)
+    parser.add_argument(
+        "--spin-transform", default=None,
+        help="JSON with the QUDA-vs-PyQCU 4x4 Wilson spin-basis matrix V; "
+             "the source is passed as V*b and the saved solution is V^-1*x, "
+             "so it is directly comparable to a PyQCU-basis solution")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=1,
                         help="untimed solves before sampling")

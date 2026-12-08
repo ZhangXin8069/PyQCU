@@ -4,6 +4,10 @@ description: 当任务涉及 pyqcu.cuda、libqcu.so Cython 桥、CUDA/DCU 构建
 ---
 # pyqcu.cuda
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
+> **qcu-mg outer 的 `ca-gcr` / `bicgstab*` / `cg` 事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。
+
 Cython bridge package for the C++ CUDA backend (`libqcu.so`).
 
 ## Files
@@ -142,7 +146,7 @@ All functions take raw pointers cast to `long long` from `tensor.contiguous().da
 
 Three flat tensors bridge Python ↔ C++:
 
-- **`params`** (CPU int32[58]) — lattice dims (`_LAT_X_`…`_LAT_XYZT_`), grid sizes (`_GRID_X_`…), data types (`_DATA_TYPE_`), iteration counts (`_MAX_ITER_`), plan selection (`_SET_PLAN_`), verbosity (`_VERBOSE_`), parity (`_PARITY_`), multigrid level configs and controls. `_LAT_*`/`_LAT_XYZT_` are the **local** volume; `_GRID_*` carries the process grid. Under MPI, `QcuRuntime.from_lattice` must receive the local lattice (2026-12-04: passing the global volume makes the kernels walk twice the operand and triggers an HSA VMFault). The tail is `_MG_USE_OUTER_MODE_` (54), `_MG_USE_DEFLATE_` (55), `_MG_MU_PRE_` (56), and `_MG_USE_INIT_GUESS_` (57); slot 57 is a 0/1 warm-start flag and does not extend the ABI. 2026-12-07: `run_ca_gcr`, BiStabCG and the production default `run_gcr` (FGMRES) all read it; `levels[0].x` aliases the odd half of `fermion_out`, so `LegacyMultigrid.solve(x0=...)` copy_ reaches C++ directly. `LegacyMultigrid.setup()` forces `_SET_PLAN_=1` (init only allocates solver scratch for plan >= 1), and `applyInitQcu`/`applyEndQcu` accept only ordinary slots [0,30).
+- **`params`** (CPU int32[58]) — lattice dims (`_LAT_X_`…`_LAT_XYZT_`), grid sizes (`_GRID_X_`…), data types (`_DATA_TYPE_`), iteration counts (`_MAX_ITER_`), plan selection (`_SET_PLAN_`), verbosity (`_VERBOSE_`), parity (`_PARITY_`), multigrid level configs and controls. `_LAT_*`/`_LAT_XYZT_` are the **local** volume; `_GRID_*` carries the process grid. Under MPI, `QcuRuntime.from_lattice` must receive the local lattice (2026-12-04: passing the global volume makes the kernels walk twice the operand and triggers an HSA VMFault). The tail is `_MG_USE_OUTER_MODE_` (54), `_MG_USE_DEFLATE_` (55), `_MG_MU_PRE_` (56), and `_MG_USE_INIT_GUESS_` (57); slot 57 is a 0/1 warm-start flag and does not extend the ABI. 2026-12-07: `run_ca_gcr`, BiStabCG and the production default `run_fgmres` (FGMRES) all read it; `levels[0].x` aliases the odd half of `fermion_out`, so `LegacyMultigrid.solve(x0=...)` copy_ reaches C++ directly. `LegacyMultigrid.setup()` forces `_SET_PLAN_=1` (init only allocates solver scratch for plan >= 1), and `applyInitQcu`/`applyEndQcu` accept only ordinary slots [0,30).
 - Multi-rank CUDA Legacy must set `params[_MG_USE_DEFLATE_]` explicitly. Leaving it unset can produce `n_vcycles=0`, which is a fine-only result and must not be reported as coarse MultiGrid performance. Verify actual `n_vcycles`/coarse iteration and correction counters instead of inferring execution from `levels` or `restart`.
 - **`argv`** (real dtype, size 8) — physical parameters: `_MASS_` (0), `_ATOL_` (1), `_SIGMA_` (2), per-level MG tolerances (3–6), `_CSW_` (7); c64 使用 float32，c128 使用 float64。Clover 项使用 `-kappa*csw/8` 且 `csw=0` 合法
 - **`set_ptrs`** (CPU int64[101]) — LatticeSet/scratch pointers managed by the C++ runtime. Strict transition `t` uses slots `60+4*t+0..3` for blocked `V`, optional raw `Y`, `Yhat`, and onsite pair `(X,X^-1)`; slot `80` stores the persistent hierarchy handle.
@@ -150,6 +154,49 @@ Three flat tensors bridge Python ↔ C++:
 Index constants in `define.py` MUST stay in sync with `cpp/cuda/qcu/include/define.h`.
 
 `define.py` also provides pre-built tensors `params`, `argv`, and `set_ptrs` for convenience. They are modified in-place by the solver code.
+
+## Clover BiCGStab 真混合精度（G40，2026-12-09）
+
+`applyCloverBistabCgQcu`（`CudaBiCGStabDriver` / `Krylov` 的底层入口）新增
+**显式 opt-in** 的逐次求解混合精度：c128 解 + c64 Krylov 递推 + c128 可靠残差刷新。
+
+- **精度拆分**：`r/p/v/s/t` 与全部 BiCGStab 标量在 c64 上迭代，跑在一个独立的
+  `LatticeSet<float>` 镜像算符上（gauge、`clover_oo`、`clover_ee_inv` 每次求解
+  一次性 c128→c64 下采样，走单 rank 融合 `run_eo_clover`）；解 `x_o` 与周期
+  真残差 `b - A x` 始终是 c128。
+- **reliable update / restart**：每个可靠间隔把累积的 c64 修正加到 `x`，用 c128
+  算符重算真残差，c64 递推从 `r64 = cast(r128)` 重启（`p=v=0`,
+  `rho_prev=alpha=omega=1`，QUDA sloppy/reliable-update/restart 语义）；
+  **停机只在 c128 真残差上判定**。
+- **触发**：`DELTA`（默认 1e-5，相对上次重启的残差下降）、c64 表示下限
+  `16*eps32^2*||b||^2`、c128 停机阈值、或最多 `INTERVAL`（默认 48）次 c64 迭代。
+- **失败回退**：c64 分块非有限、reliable update 后真残差非有限、或连续 2 次
+  reliable update 收益 <10% 时，回滚当前修正并用 c128 单 rank 循环
+  （`_fast_loop`）跑完剩余 `max_iter`；`last_iterations` 记 c64 + c128 polish
+  总数，verbose 行给出拆分。
+- **开关**（默认关闭；默认路径与旧 c128 求解器逐位一致；58/101 ABI 不变）：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `PYQCU_CLOVER_BISTABCG_MIXED` | unset | `1` 启用；仅 c128 + 单 rank |
+| `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL` | 48 | 两次 reliable update 之间最多 c64 迭代 |
+| `PYQCU_CLOVER_BISTABCG_MIXED_DELTA` | 1e-5 | reliable_delta 残差下降阈值 |
+| `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE` | unset | 打印 `mixed c64_iters=... c128_polish=... reliable_updates=...` |
+
+c64 求解、`if_input==0` 自检路径与多 rank 一律走原 c128 路径。
+
+**实测（2026-12-09，Z100SM，1 rank，`libqcu.so` sha256 `0507b1fe…`）**：
+
+- L24 24³×64、真实 LIME、stout 1、t 反周期、mass −0.277、csw 1.160920226、
+  atol 1e-9、warmup 1 / repeat 3：full c128 914 次 / 13.083 s（median），
+  mixed 856 c64 + 238 c128 polish / **9.763 s**，比值 **0.746×**（1.34× 加速），
+  独立真残差 4.31e-10（full 5.53e-10）PASS。
+- **原生迭代数 1094 > 914（+19.7%）**，字面“迭代数不劣化”不成立；按 c128
+  等效工作量 ≈666 < 914。报告不得写成“迭代数不劣化”。
+- 8³×16 c128（点源、atol 1e-8）：mixed 与 full 解相对差 6.12e-9、独立真残差
+  1.25e-9、迭代数 24=24；但混合墙钟 16.5 ms vs full 8.5 ms（镜像建立无法在
+  8.5 ms 求解中摊销），**8³ 只能作正确性门，不能宣称加速**。
+- 多 rank 混合未实现（自动回退 full c128，不静默降精度）。
 
 ## Strict MultiGrid Boundary and Lifetime
 

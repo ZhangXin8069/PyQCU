@@ -1,5 +1,6 @@
 #ifndef _BISTABCG_H
 #define _BISTABCG_H
+#include <cstddef>
 #include "./lattice_complex.h"
 namespace qcu {
 template <typename T> __global__ void bistabcg_give_1beta(void *device_vals);
@@ -59,5 +60,21 @@ __global__ void bistabcg_dot_pair_complete(
 template <typename T>
 __global__ void bistabcg_give_diff2(void *device_x, void *device_ans,
                                     void *device_vec, void *device_vals);
+// ---------------------------------------------------------------------------
+// True mixed precision (G40): element-wise precision bridges between the c128
+// solution/true-residual vectors and the c64 Krylov vectors.  These are
+// compiled only for the <float,double> / <double,float> pairs used by
+// LatticeCloverBistabCg<double>'s opt-in mixed mode; the c64-only solver never
+// calls them.
+// ---------------------------------------------------------------------------
+template <typename Dst, typename Src>
+__global__ void bistabcg_cast_vec(LatticeComplex<Dst> *dst,
+                                  const LatticeComplex<Src> *src, size_t n);
+template <typename Dst, typename Src>
+__global__ void bistabcg_add_vec(LatticeComplex<Dst> *dst,
+                                 const LatticeComplex<Src> *src, size_t n);
+template <typename Dst, typename Src>
+__global__ void bistabcg_sub_vec(LatticeComplex<Dst> *dst,
+                                 const LatticeComplex<Src> *src, size_t n);
 } // namespace qcu
 #endif

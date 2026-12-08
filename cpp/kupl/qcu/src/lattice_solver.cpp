@@ -196,6 +196,52 @@ global_norm_dot_pair(const Complex<Real> *left, const Complex<Real> *right,
   return {Complex<Real>(global[0], 0), Complex<Real>(global[1], global[2])};
 }
 
+// One fused reduction for the c64 Krylov vectors of the mixed-precision
+// Clover BiCGStab: norms of both operands plus (left, right).  The vectors are
+// single precision but every accumulator and the returned scalars are double:
+// the reduction cost is negligible next to the c64 matvec, and the recurrence
+// scalars must not inherit float rounding on top of the sloppy residual.  This
+// mirrors QUDA's BiCGstab, whose scalar type is double even when
+// precision_sloppy is single.  Three such calls per iteration reproduce QUDA's
+// (r0,v), (t, t)+(t, r) and (r0, r)+(r, r) reductions.
+struct MixedPair {
+  double left_norm2 = 0;
+  double right_norm2 = 0;
+  double dot_real = 0;
+  double dot_imag = 0;
+};
+
+template <typename SloppyReal>
+MixedPair mixed_norm_dot_pair(const Complex<SloppyReal> *left,
+                              const Complex<SloppyReal> *right, int64_t count,
+                              MPI_Comm comm, bool distributed) {
+  double left_sum = 0;
+  double right_sum = 0;
+  double real_sum = 0;
+  double imag_sum = 0;
+  const int64_t chunk = omp_chunk<SloppyReal>(count);
+#pragma omp parallel for schedule(static, chunk) reduction(+ : left_sum, right_sum, real_sum, imag_sum)
+  for (int64_t index = 0; index < count; ++index) {
+    const Complex<SloppyReal> &a = left[index];
+    const Complex<SloppyReal> &b = right[index];
+    const double ar = static_cast<double>(a.real());
+    const double ai = static_cast<double>(a.imag());
+    const double br = static_cast<double>(b.real());
+    const double bi = static_cast<double>(b.imag());
+    left_sum += ar * ar + ai * ai;
+    right_sum += br * br + bi * bi;
+    real_sum += ar * br + ai * bi;
+    imag_sum += ar * bi - ai * br;
+  }
+  if (!distributed) {
+    return {left_sum, right_sum, real_sum, imag_sum};
+  }
+  const double local[4] = {left_sum, right_sum, real_sum, imag_sum};
+  double global[4] = {0, 0, 0, 0};
+  MPI_Allreduce(local, global, 4, MPI_DOUBLE, MPI_SUM, comm);
+  return {global[0], global[1], global[2], global[3]};
+}
+
 } // namespace
 
 template <typename Real>
@@ -776,10 +822,340 @@ void LatticeSet<Real>::solve_wilson_cg(Complex<Real> *full_output,
 }
 
 template <typename Real>
+bool LatticeSet<Real>::mixed_clover_enabled() const {
+  if constexpr (sizeof(Real) != sizeof(double)) {
+    // c64 is already the sloppy precision; there is nothing to mix down to.
+    return false;
+  } else {
+    // Read on every solve instead of caching in a static: the Python driver
+    // toggles the mode between timed samples in one process, and the default
+    // (unset) must keep the c128 path bit-identical.
+    return env_enabled("KUPL_CLOVER_MIXED");
+  }
+}
+
+template <typename Real>
+void LatticeSet<Real>::ensure_mixed_precision_state(
+    const Complex<Real> *gauge,
+    const std::array<const Complex<Real> *, 2> &clover,
+    const std::array<const Complex<Real> *, 2> &inverse, int parity) {
+  if constexpr (sizeof(Real) == sizeof(double)) {
+    using S = Complex<float>;
+    if (gauge == nullptr) {
+      throw std::runtime_error("mixed Clover solve received a null gauge");
+    }
+    const int64_t half_sites = geometry_.half_sites;
+    const int64_t gauge_count =
+        static_cast<int64_t>(2 * kColor * kColor * kDim) * half_sites;
+    const int64_t onsite_count = static_cast<int64_t>(kOnsite) * half_sites;
+    sloppy_gauge_.resize(static_cast<std::size_t>(gauge_count));
+    sloppy_clover_.resize(static_cast<std::size_t>(onsite_count));
+    sloppy_inverse_.resize(static_cast<std::size_t>(onsite_count));
+    // Only clover[parity] and inverse[1-parity] are read by apply_schur();
+    // converting the other two would double the mirror for nothing.
+    const Complex<Real> *source_clover =
+        clover[static_cast<std::size_t>(parity)];
+    const Complex<Real> *source_inverse =
+        inverse[static_cast<std::size_t>(1 - parity)];
+    if (source_clover == nullptr || source_inverse == nullptr) {
+      throw std::runtime_error("mixed Clover solve received a null onsite");
+    }
+    const int64_t gauge_chunk = omp_chunk<float>(gauge_count);
+    const int64_t onsite_chunk = omp_chunk<float>(onsite_count);
+#pragma omp parallel for schedule(static, gauge_chunk)
+    for (int64_t index = 0; index < gauge_count; ++index) {
+      const Complex<Real> &value = gauge[index];
+      sloppy_gauge_[static_cast<std::size_t>(index)] = S(
+          static_cast<float>(value.real()), static_cast<float>(value.imag()));
+    }
+#pragma omp parallel for schedule(static, onsite_chunk)
+    for (int64_t index = 0; index < onsite_count; ++index) {
+      const Complex<Real> &term = source_clover[index];
+      const Complex<Real> &inv = source_inverse[index];
+      sloppy_clover_[static_cast<std::size_t>(index)] = S(
+          static_cast<float>(term.real()), static_cast<float>(term.imag()));
+      sloppy_inverse_[static_cast<std::size_t>(index)] = S(
+          static_cast<float>(inv.real()), static_cast<float>(inv.imag()));
+    }
+    if (mixed_r_.size() != static_cast<std::size_t>(geometry_.parity_vectors)) {
+      for (auto *field :
+           {&mixed_r_, &mixed_rhat_, &mixed_p_, &mixed_v_, &mixed_t_}) {
+        field->resize(static_cast<std::size_t>(geometry_.parity_vectors));
+      }
+    }
+    if (!sloppy_set_) {
+      std::array<int32_t, kParamsSize> params = parameters_.ints;
+      params[kDataType] = kLatC64;
+      std::array<float, kArgvSize> argv{};
+      for (int index = 0; index < kArgvSize; ++index) {
+        argv[static_cast<std::size_t>(index)] =
+            static_cast<float>(parameters_.reals[static_cast<std::size_t>(index)]);
+      }
+      // c64 kappa must match the c128 operator: choose the float mass whose
+      // kappa is nearest the double one instead of rounding mass directly.
+      const double kappa64 =
+          1.0 / (2.0 * static_cast<double>(parameters_.reals[kMass]) + 8.0);
+      argv[kMass] = static_cast<float>((1.0 / kappa64 - 8.0) / 2.0);
+      sloppy_set_ = make_lattice_set(
+          params.data(), static_cast<const void *>(argv.data()),
+          set_ptrs_table_.data());
+      log("CLOVER_MIXED",
+          "sloppy_set_ready=1 c64_gauge=%lld c64_onsite=%lld c64_vectors=%lld",
+          static_cast<long long>(gauge_count),
+          static_cast<long long>(onsite_count),
+          static_cast<long long>(geometry_.parity_vectors));
+    }
+  }
+}
+
+template <typename Real>
+void LatticeSet<Real>::solve_clover_mixed(
+    Complex<Real> *target, const Complex<Real> *compact_rhs, int parity,
+    const std::array<const Complex<Real> *, 2> &clover,
+    const std::array<const Complex<Real> *, 2> &inverse,
+    Real relative_tolerance) {
+  using C = Complex<Real>;
+  using S = Complex<float>;
+  using Scalar = std::complex<double>;
+  if constexpr (sizeof(Real) == sizeof(double)) {
+    const int64_t count = geometry_.parity_vectors;
+    const int64_t chunk = omp_chunk<float>(count);
+    const int64_t chunk_double = omp_chunk<Real>(count);
+    const bool distributed = geometry_.size > 1;
+    if (sloppy_set_ == nullptr || sloppy_gauge_.empty() ||
+        sloppy_clover_.empty() || sloppy_inverse_.empty()) {
+      throw std::runtime_error(
+          "mixed Clover solve used before ensure_mixed_precision_state");
+    }
+    const Real rhs_norm = std::sqrt(global_norm2(compact_rhs, count));
+    if (rhs_norm == Real(0)) {
+#pragma omp parallel for schedule(static, chunk_double)
+      for (int64_t index = 0; index < count; ++index) {
+        target[index] = C(0);
+      }
+      last_iterations_ = 0;
+      return;
+    }
+    const Real recurrence_tolerance =
+        std::max(relative_tolerance,
+                 std::numeric_limits<Real>::epsilon() * Real(4)) *
+        rhs_norm;
+    const Real acceptance_tolerance =
+        std::max(relative_tolerance, residual_floor()) * rhs_norm;
+    const double delta = positive_env_double("KUPL_CLOVER_MIXED_DELTA", 1.0e-1);
+
+    // The Schur operator on the c64 mirror.  The two unused clover slots point
+    // at the converted arrays; apply_schur() reads clover[parity] and
+    // inverse[1-parity] only.
+    const std::array<const S *, 2> sloppy_clover_ptrs = {
+        parity == 0 ? sloppy_clover_.data() : sloppy_inverse_.data(),
+        parity == 1 ? sloppy_clover_.data() : sloppy_inverse_.data()};
+    const std::array<const S *, 2> sloppy_inverse_ptrs = {
+        (1 - parity) == 0 ? sloppy_inverse_.data() : sloppy_clover_.data(),
+        (1 - parity) == 1 ? sloppy_inverse_.data() : sloppy_clover_.data()};
+    const auto apply_sloppy = [&](const S *input, S *output) {
+      sloppy_set_->clover_bistabcg_dslash(
+          output, input, sloppy_gauge_.data(),
+          sloppy_clover_ptrs[0], sloppy_clover_ptrs[1],
+          sloppy_inverse_ptrs[0], sloppy_inverse_ptrs[1]);
+    };
+
+    const bool warm = parameters_.get(kUseInitialGuess) != 0;
+    if (warm) {
+      apply_schur(target, work_a_.data(), parity, clover, inverse,
+                  tmp_a_.data(), tmp_b_.data());
+#pragma omp parallel for schedule(static, chunk_double)
+      for (int64_t index = 0; index < count; ++index) {
+        work_b_[static_cast<std::size_t>(index)] =
+            compact_rhs[index] - work_a_[static_cast<std::size_t>(index)];
+      }
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const C &value = work_b_[static_cast<std::size_t>(index)];
+        mixed_r_[static_cast<std::size_t>(index)] = S(
+            static_cast<float>(value.real()), static_cast<float>(value.imag()));
+      }
+    } else {
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const C &value = compact_rhs[index];
+        mixed_r_[static_cast<std::size_t>(index)] = S(
+            static_cast<float>(value.real()), static_cast<float>(value.imag()));
+      }
+    }
+    std::copy(mixed_r_.begin(), mixed_r_.begin() + count,
+              mixed_rhat_.begin());
+    std::copy(mixed_r_.begin(), mixed_r_.begin() + count, mixed_p_.begin());
+
+    const MixedPair initial = mixed_norm_dot_pair(
+        mixed_r_.data(), mixed_r_.data(), count, geometry_.comm, distributed);
+    double residual_norm2 = initial.right_norm2;
+    Real rNorm = static_cast<Real>(std::sqrt(residual_norm2));
+    Scalar rho(residual_norm2, 0);
+    Scalar rho_old(1, 0);
+    Scalar alpha(1, 0);
+    Scalar omega(1, 0);
+    Real maxrr = rNorm;
+    Real maxrx = rNorm;
+    const Real scalar_floor = std::numeric_limits<Real>::min();
+    int reliable_updates = 0;
+    last_iterations_ = 0;
+    bool converged = rNorm <= recurrence_tolerance;
+    const int max_iterations = parameters_.get(kMaxIter);
+    int iteration = 0;
+    while (!converged && iteration < max_iterations) {
+      apply_sloppy(mixed_p_.data(), mixed_v_.data());
+      const MixedPair r0v = mixed_norm_dot_pair(
+          mixed_rhat_.data(), mixed_v_.data(), count, geometry_.comm,
+          distributed);
+      const Scalar r0v_dot(r0v.dot_real, r0v.dot_imag);
+      if (std::abs(r0v_dot) <= scalar_floor) {
+        throw std::runtime_error(
+            "CLOVER_BISTABCG_SCHUR: mixed BiCGStab alpha breakdown");
+      }
+      alpha = rho / r0v_dot;
+      const S alpha_s(static_cast<float>(alpha.real()),
+                      static_cast<float>(alpha.imag()));
+#pragma omp parallel for simd schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        mixed_r_[static_cast<std::size_t>(index)] -=
+            alpha_s * mixed_v_[static_cast<std::size_t>(index)];
+      }
+
+      apply_sloppy(mixed_r_.data(), mixed_t_.data());
+      const MixedPair tr = mixed_norm_dot_pair(
+          mixed_t_.data(), mixed_r_.data(), count, geometry_.comm,
+          distributed);
+      if (!(tr.left_norm2 > 0.0) ||
+          !std::isfinite(tr.left_norm2) || !std::isfinite(tr.dot_real) ||
+          !std::isfinite(tr.dot_imag)) {
+        throw std::runtime_error(
+            "CLOVER_BISTABCG_SCHUR: mixed BiCGStab omega breakdown");
+      }
+      omega = Scalar(tr.dot_real, tr.dot_imag) / tr.left_norm2;
+
+      // x += alpha p + omega r, with x in c128 and p/r in c64.  The product is
+      // formed in double from the float components, matching QUDA's
+      // mixed-precision caxpbypz (scalars double, vectors sloppy).
+      const double ar = alpha.real();
+      const double ai = alpha.imag();
+      const double wr = omega.real();
+      const double wi = omega.imag();
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const S &p = mixed_p_[static_cast<std::size_t>(index)];
+        const S &r = mixed_r_[static_cast<std::size_t>(index)];
+        const double pr = static_cast<double>(p.real());
+        const double pi = static_cast<double>(p.imag());
+        const double rr = static_cast<double>(r.real());
+        const double ri = static_cast<double>(r.imag());
+        target[index] += C(static_cast<Real>(ar * pr - ai * pi + wr * rr -
+                                            wi * ri),
+                           static_cast<Real>(ar * pi + ai * pr + wr * ri +
+                                            wi * rr));
+      }
+      const S omega_s(static_cast<float>(omega.real()),
+                      static_cast<float>(omega.imag()));
+#pragma omp parallel for simd schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        mixed_r_[static_cast<std::size_t>(index)] -=
+            omega_s * mixed_t_[static_cast<std::size_t>(index)];
+      }
+
+      const MixedPair rr = mixed_norm_dot_pair(
+          mixed_rhat_.data(), mixed_r_.data(), count, geometry_.comm,
+          distributed);
+      rho_old = rho;
+      rho = Scalar(rr.dot_real, rr.dot_imag);
+      residual_norm2 = rr.right_norm2;
+      rNorm = static_cast<Real>(std::sqrt(residual_norm2));
+      ++iteration;
+      last_iterations_ = iteration;
+      if (!std::isfinite(rNorm)) {
+        throw std::runtime_error(
+            "CLOVER_BISTABCG_SCHUR: mixed BiCGStab non-finite residual");
+      }
+      if (rNorm < static_cast<Real>(delta) * maxrr) {
+        // Reliable update: rebuild the residual from the c128 solution with
+        // the c128 operator, then continue the c64 recurrence from it.  This
+        // is QUDA's reliable-update semantics (x stays c128 throughout, so
+        // nothing has to be folded into an accumulator).
+        apply_schur(target, work_a_.data(), parity, clover, inverse,
+                    tmp_a_.data(), tmp_b_.data());
+#pragma omp parallel for schedule(static, chunk_double)
+        for (int64_t index = 0; index < count; ++index) {
+          work_b_[static_cast<std::size_t>(index)] =
+              compact_rhs[index] - work_a_[static_cast<std::size_t>(index)];
+        }
+        const Real true_norm2 = global_norm2(work_b_.data(), count);
+        residual_norm2 = static_cast<double>(true_norm2);
+        rNorm = static_cast<Real>(std::sqrt(residual_norm2));
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const C &value = work_b_[static_cast<std::size_t>(index)];
+          mixed_r_[static_cast<std::size_t>(index)] = S(
+              static_cast<float>(value.real()),
+              static_cast<float>(value.imag()));
+        }
+        maxrr = rNorm;
+        maxrx = rNorm;
+        ++reliable_updates;
+      } else if (rNorm > maxrr) {
+        maxrr = rNorm;
+      }
+      converged = rNorm <= recurrence_tolerance;
+      if (converged) {
+        break;
+      }
+      if (std::abs(rho_old) <= scalar_floor ||
+          std::abs(omega) <= scalar_floor) {
+        throw std::runtime_error(
+            "CLOVER_BISTABCG_SCHUR: mixed BiCGStab beta breakdown");
+      }
+      const Scalar beta = (rho / rho_old) * (alpha / omega);
+      const S beta_s(static_cast<float>(beta.real()),
+                     static_cast<float>(beta.imag()));
+#pragma omp parallel for simd schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        mixed_p_[static_cast<std::size_t>(index)] =
+            mixed_r_[static_cast<std::size_t>(index)] +
+            beta_s * (mixed_p_[static_cast<std::size_t>(index)] -
+                      omega_s * mixed_v_[static_cast<std::size_t>(index)]);
+      }
+    }
+    (void)maxrx;
+
+    // Fail-closed final check in c128, independent of the c64 recurrence.
+    apply_schur(target, work_a_.data(), parity, clover, inverse, tmp_a_.data(),
+                tmp_b_.data());
+#pragma omp parallel for schedule(static, chunk_double)
+    for (int64_t index = 0; index < count; ++index) {
+      work_b_[static_cast<std::size_t>(index)] =
+          compact_rhs[index] - work_a_[static_cast<std::size_t>(index)];
+    }
+    const Real true_residual = std::sqrt(global_norm2(work_b_.data(), count));
+    log("CLOVER_BISTABCG_SCHUR",
+        "mixed=1 iterations=%d residual=%g recurrence_tolerance=%g "
+        "acceptance_tolerance=%g relative=%g reliable_updates=%d delta=%g",
+        last_iterations_, static_cast<double>(true_residual),
+        static_cast<double>(recurrence_tolerance),
+        static_cast<double>(acceptance_tolerance),
+        static_cast<double>(true_residual / rhs_norm), reliable_updates, delta);
+    if (!std::isfinite(true_residual) ||
+        true_residual > acceptance_tolerance) {
+      throw std::runtime_error(
+          "CLOVER_BISTABCG_SCHUR: mixed precision true residual exceeds "
+          "tolerance");
+    }
+  }
+}
+
+template <typename Real>
 void LatticeSet<Real>::solve_clover(
     Complex<Real> *full_output, const Complex<Real> *full_input, int parity,
     const std::array<const Complex<Real> *, 2> &clover,
-    const std::array<const Complex<Real> *, 2> &inverse) {
+    const std::array<const Complex<Real> *, 2> &inverse,
+    const Complex<Real> *gauge) {
   using C = Complex<Real>;
   ensure_solver_scratch();
   static const bool profile_dslash =
@@ -834,16 +1210,23 @@ void LatticeSet<Real>::solve_clover(
       return std::min(atol() * factor, std::max(atol(), residual_floor()));
     }
   }();
-  log("CLOVER_BISTABCG_SCHUR", "relative_tolerance=%g",
-      static_cast<double>(clover_relative_tolerance));
-  solve_compact_bistabcg(
-      target, bp_.data(), vectors,
-      [this, parity, &clover, &inverse](const Complex<Real> *input,
-                                        Complex<Real> *output) {
-        apply_schur(input, output, parity, clover, inverse, tmp_a_.data(),
-                    tmp_b_.data());
-      },
-      "CLOVER_BISTABCG_SCHUR", clover_relative_tolerance);
+  const bool mixed = mixed_clover_enabled();
+  log("CLOVER_BISTABCG_SCHUR", "relative_tolerance=%g mixed=%d",
+      static_cast<double>(clover_relative_tolerance), mixed ? 1 : 0);
+  if (mixed) {
+    ensure_mixed_precision_state(gauge, clover, inverse, parity);
+    solve_clover_mixed(target, bp_.data(), parity, clover, inverse,
+                       clover_relative_tolerance);
+  } else {
+    solve_compact_bistabcg(
+        target, bp_.data(), vectors,
+        [this, parity, &clover, &inverse](const Complex<Real> *input,
+                                          Complex<Real> *output) {
+          apply_schur(input, output, parity, clover, inverse, tmp_a_.data(),
+                      tmp_b_.data());
+        },
+        "CLOVER_BISTABCG_SCHUR", clover_relative_tolerance);
+  }
   const auto phase_solve = std::chrono::steady_clock::now();
   reconstruct_clover_schur(full_output, full_input, target, parity, inverse);
   const auto phase_reconstruct = std::chrono::steady_clock::now();

@@ -12,6 +12,10 @@ metadata:
 
 # pyqcu-kupl — 独立 MPI+OpenMP CPU 后端
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
+> **qcu-mg outer 的 `ca-gcr` / `bicgstab*` / `cg` 事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。
+
 ## 执行前置
 
 先读取工作目录 `AGENTS.md`、`cpp/kupl/qcu/AGENTS.md` 与本次触及目录的
@@ -549,6 +553,75 @@ python pyqcu/testing/simple/kupl_multigrid.py ... --levels 2 --outer fgmres --mu
 
 **推荐 `--mu-post 8`（~2.4×）或 32（残差更低）**；默认 0 保持旧行为。
 C++ `tests/test_mg_arithmetic.cpp` 已加 mode-bit 用例，`kupl_qcu_tests` PASS。
+
+## 真混合精度 Clover BiCGStab（G40，2026-12-09）
+
+KUPL 原生 `applyCloverBistabCgQcu` 现在支持**单次求解内**的逐精度混合（不是
+两段式 c64 预解 + c128 热启动）：
+
+- **c64**：Krylov 递推向量 `r/rhat/p/v/t` 与 Schur 补 matvec。算子用 c64 镜像
+  的 gauge / `clover[parity]` / `inverse[1-parity]`，走已有的
+  `LatticeSet<float>` 代码路径（dslash、clover onsite、halo、OpenMP 分块），
+  不是第二套 kernel。
+- **c128**：解 `x`（每次迭代 `x += alpha p + omega r`，乘积在 double 形成）与
+  reliable update 的真残差 `r = b - S_c128 x`。
+- 标量与归约都用 **double** 累加（QUDA BiCGstab 的 scalar 也是 double）。
+- reliable update 照 `quda/lib/inv_bicgstab_quda.cpp` 非 pipeline 路径：
+  `rNorm < delta*maxrr` 时用 c128 重算真残差并替换递推残差、重置
+  `maxrr/maxrx`，然后用同一 `x` 继续；默认 `delta=0.1`（QUDA
+  `reliable_delta` 默认）。最终仍用 c128 Schur 真残差和全场真残差 fail-closed。
+
+开关（ABI 不变：58 int params / 8 argv / 101 set_ptrs）：
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `KUPL_CLOVER_MIXED` | 未设置=关 | 显式启用；`0/false/no/off` 也关闭。关闭时 c128 路径与改动前等价（仅日志多 `mixed=0`），c64 求解忽略该开关 |
+| `KUPL_CLOVER_MIXED_DELTA` | `0.1` | reliable update 阈值；越小更新越少（0.01 = 每两阶） |
+
+实现：`cpp/kupl/qcu/src/lattice_solver.cpp` 的 `mixed_clover_enabled()` /
+`ensure_mixed_precision_state()` / `solve_clover_mixed()`；c64 镜像
+`LatticeSet<float>` 在首次混合求解时惰性构建；`backend.cpp` 保存 101 项
+`set_ptrs` 表副本，使镜像集合同样读到边界相位字（`set_ptrs[100]`）。
+
+驱动：
+
+```bash
+python -m pyqcu.testing.simple.benchmark_kupl_lime_mpi \
+  --gauge <LIME/H5> --source <point.h5> --lat 24 24 24 64 --dtype c128 \
+  --mass -0.277 --csw 1.160920226 --atol 1e-9 --t-boundary -1 \
+  --threads 4 --warmups 1 --repeats 3 --mixed-precision \
+  --export-solution data/tmp/g40/mixed_c128_l24_solution.h5
+```
+
+`--t-boundary/--boundary-phase` 同时写 `set_ptrs[100]` 并传给独立真残差的
+torch 算符；两处必须一致，否则独立残差会假失败（2026-12-09 实测：只给 KUPL
+反周期而 torch 用周期，L24 独立残差 0.31，求解本身正确）。
+
+**实测（2026-12-09，作业 75319643，c10r3n00；1 rank × 4 OMP，
+`KUPL_NUMA_BIND=0`；L24 24³×64 真实 LIME、点源 [0,0,0,0]、t 反周期、
+c128、atol 1e-9、库 sha256 `946b04f3…`）**：
+
+| 档 | iters | 独立真残差 | steady median (min/max) | 相对全 c128 |
+|---|---|---|---|---|
+| 全 c128（混合关） | 31 | 6.083e-11 | 42.080 s（42.045/42.085） | 1.000× |
+| 混合 c128（delta 0.1） | 31 | 4.103e-11 | 31.795 s（31.748/31.839） | **0.756×（1.32× 加速）** |
+
+混合解与全 c128 解相对差 **9.55e-11**；迭代数不变（31 vs 31）；峰值 RSS
+10,967,024 KiB（10.46 GiB，14 GB 配额内）。注意该节点当时 CPUAlloc=20/32，绝对值比空闲节点
+慢约 1.7×（同库同输入在 c06r2n07 全 c128 为 24.74 s）；**加速比取自同一
+作业内相邻两档**，clover setup 两档均为 3.43 s，说明负载稳定。
+
+8³×16 c128 正确性（登录节点，仅正确性；墙钟受共享登录节点负载影响不可比）：
+点源/反周期 mixed vs full 解相对差 2.13e-10、独立残差 8.57e-11 vs
+9.79e-11、迭代 60/60；点源/周期 1.33e-11；随机源/周期 5.27e-10、迭代 64/63。
+
+**多 rank**：2 rank（grid 1,1,1,2）8³×16 c128 反周期冒烟 PASS（full 9.79e-11 /
+mixed 9.15e-11，各 60 迭代）；KUPL 2 rank 解与 1 rank 解逐位一致（≤2.6e-16）。
+排查中发现并修复的是**驱动参考算符**的相位缺陷：`give_wilson` 用
+`wrap_slice_is_global()` 按 MPI 进程网格判断 wrap 是否全局，对 root-gather
+后的全局场在 2 rank 时 rank 0 会跳过反周期符号（独立残差假 FAIL 0.2286）；
+驱动现在先把符号乘到 gauge 副本再以平凡相位调用。**未做**：4 rank、多 rank
+性能、L32/L48。默认关闭，因此生产 c128 行为不受影响。
 
 ## 反模式
 

@@ -401,10 +401,12 @@ def parse_last_log(patterns=("CONVERGENCE_HISTORY", "PROF_SECTIONS")):
 
 def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
              num_levels, E, device_gen, timeout=300, verbose=False,
-             rs=5, cf=3e3, cmi=200, nvi=20, mp=False, gcr=False, deflate=False,
+             rs=5, cf=3e3, cmi=200, nvi=20, mp=False, fgmres=True, deflate=False,
              nvsuf=""):
     """applyCloverMultigridQcu (num_levels 层)。setup 走 data/ 缓存, 只计 solve 墙钟。
-    gcr=True 时 params[_MG_USE_OUTER_MODE_]=1 → C++ run_gcr (FGMRES(10)⊕V-cycle 预条件子, quda 式)。
+    fgmres=True（默认，2026-12-07 生产口径）时 params[_MG_USE_OUTER_MODE_]=1 →
+    C++ run_fgmres (FGMRES(10)⊕V-cycle 预条件子, quda 式)；fgmres=False 是已事实
+    弃用的 plain-BiCGStab 外层，仅作消融。FGMRES 与 CA-GCR 是不同算法。
     返回 (fo, t_solve, conv, prof, stat, err)。"""
     def _run():
         nonlocal U_full, clover_full
@@ -418,7 +420,8 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
         av = a.to(dtype=define.real_dtype(define.dtype(DT)))
         av[define._MASS_] = mass; av[define._ATOL_] = atol; av[define._SIGMA_] = 0.1
         p[define._MG_NUM_LEVEL_] = num_levels
-        p[define._MG_USE_OUTER_MODE_] = 1 if gcr else 0
+        p[define._MG_USE_OUTER_MODE_] = (define._MG_MODE_FGMRES_ if fgmres
+                                         else define._MG_MODE_BICGSTAB_)
         p[define._MG_USE_DEFLATE_] = 1 if deflate else 0
         p[define._MG_MU_PRE_] = 4
         if num_levels >= 2:
@@ -531,8 +534,10 @@ def cmd_bench(args):
             g, fi, ce, cei, coo, coi, U_full, clover_full, lat, args.mass, args.atol,
             nl, args.E, torch.device("cuda:0"), timeout=args.timeout, verbose=args.verbose,
             rs=args.rs, cf=args.cf, cmi=args.cmi, nvi=args.nvi,
-            mp=args.mp, gcr=args.gcr, deflate=args.deflate, nvsuf=args.nvsuf)
-        label = f"MG_{nl}L" + ("_GCR" if args.gcr else "") + ("_D" if args.deflate else "")
+            mp=args.mp, fgmres=args.fgmres, deflate=args.deflate,
+            nvsuf=args.nvsuf)
+        label = (f"MG_{nl}L" + ("_FGMRES" if args.fgmres else "") +
+                 ("_D" if args.deflate else ""))
         if fo_mg is None:
             print(f"  {label} {st_mg}: {err_mg}")
             results.append({"label": label, "t": None, "stat": st_mg, "err": err_mg})
@@ -548,7 +553,7 @@ def cmd_bench(args):
               f"prof={prof}")
         entry = {"label": label, "t": t_mg, "iters": len(conv), "res": mg_res,
                  "rel_vs_ref": rel, "stat": st_mg, "prof": prof}
-        suffix = "_GCR" if args.gcr else ""
+        suffix = "_FGMRES" if args.fgmres else "_BICGSTAB"
         if nl == 1 and len(conv) > 0:
             np.savetxt(OUT_DIR / f"conv_1L{suffix}.txt", np.array(conv))
         if nl >= 2 and len(conv) > 0:
@@ -735,8 +740,17 @@ def main():
         sp.add_argument("--rs", type=int, default=5)
         sp.add_argument("--cf", type=float, default=3e3)
         sp.add_argument("--cmi", type=int, default=200)
-        sp.add_argument("--gcr", action="store_true",
-                        help="C++ run_gcr: FGMRES(10) ⊕ V-cycle 预条件子 (quda 式)")
+        fgmres_group = sp.add_mutually_exclusive_group()
+        fgmres_group.add_argument(
+            "--fgmres", "--gcr", dest="fgmres", action="store_true",
+            default=True,
+            help="FGMRES(10) ⊕ V-cycle 预条件子 (quda 式)；默认开启"
+                 "（2026-12-07 生产口径）。--gcr 是历史别名（FGMRES 与 CA-GCR "
+                 "是不同算法，不要混用命名）")
+        fgmres_group.add_argument(
+            "--no-fgmres", "--no-gcr", dest="fgmres", action="store_false",
+            help="事实弃用（2026-12-09）：plain-BiCGStab 外层，仅作消融；"
+                 "除非开发者明确要求，后续不再更新")
         sp.add_argument("--mp", action="store_true",
                         help="粗层 fp32 (c32), 减半粗算子带宽")
         sp.add_argument("--gen", type=str, default="invit",

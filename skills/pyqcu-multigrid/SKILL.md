@@ -4,6 +4,8 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 ---
 # MultiGrid：setup 与 cache 的硬性要求
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
 ## 硬性要求 1：同端 solve 必须用同端 cache 生成器
 
 **这是原则问题，不是性能优化。** 任何后端的 MG solve 只能消费**该后端自己的**
@@ -204,14 +206,15 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   → **qcu-mg 在 1/2/4 rank 上分别快 1.85× / 1.29× / 1.35×**，迭代数 2 vs 4。
   c128 2 rank（post16）0.475 s / 1.30e-7。2 层 MG 版（E12 cache +
   `--coarse-max-iter 1` + post20）是 3 次 / 0.228 s。
-- **FGMRES warm start（2026-12-07 修复）**：`run_gcr` 此前无条件清零
+- **FGMRES warm start（2026-12-07 修复）**：`run_fgmres` 此前无条件清零
   `st.x`，`_MG_USE_INIT_GUESS_` 只有 CA-GCR/BiStabCG 读取；现在同样从
   `r = b - A x0` 起步。1-level DCU 实测 cold 9 V-cycles/0.0528 s →
   warm 0/0.00104 s；2-level 7→0 V-cycles（真残差 3.0e-7）。
 - **`--outer fgmres` 已是统一默认**（2026-12-07）：worker、solve_case、
   mpi/qcu_multigrid、simple/qcu_multigrid、simple/kupl_multigrid 以及
   `pyqcu/cuda/multigrid/legacy_multigrid.py`（mode 字为 0 时自动写
-  FGMRES|MR|post20|pre0）。`ca-gcr` 仅作消融/兼容。
+  FGMRES|MR|post20|pre0）。`ca-gcr`、`bicgstab*` 与 `cg` 事实弃用（2026-12-09）：保留接口，
+  仅作消融/兼容；除非开发者明确要求，后续不再更新。
 - FGMRES 的 MGS 已修共轭（`dot_mpi(w,V[i])` 返回 `w†V_i`，必须再共轭）；
   修正前后本工况结果逐位一致（0.1999 s / 4.12e-7）。
   关键教训：**外层 Krylov 是瓶颈，不是 MG 层级**——同一 V-cycle 下
@@ -284,11 +287,11 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 - Torch 核与 KUPL 参考核实测一致：max|A−B| 4.2e-7（8³ 随机场）；
   真实 L24 上 4-rank 分布式 CUDA smearing 与串行 GPU **逐位相同**
   （max 0.0），与串行 CPU 差 5.1e-7。smearing 本身无缺陷。
-- **`run_gcr` 的自适应预条件门控是 4-rank stout 迭代暴涨的根因**：
+- **`run_fgmres` 的自适应预条件门控是 4-rank stout 迭代暴涨的根因**：
   窗口 W=6、几何平均残差因子 ≥0.9 连续 2 窗即永久关闭 MG，退化为无预条件
   FGMRES；该消息只在 native verbose 下打印。4 rank + stout + 默认
   `mu_post=20` 会触发（≈590 次、每迭代仅 ~0.009 s），`mu_post>=30` 不触发。
-  worker 现固定 native verbose=1 并把日志增量里的 `GCR-GATE` 计数写入报告
+  worker 现固定 native verbose=1 并把日志增量里的 `FGMRES-GATE`（历史名 `GCR-GATE`）计数写入报告
   `preconditioner_gate_events`/`preconditioner_gate_disabled`；排查迭代数
   异常时先看这两个字段。
 - **4 rank（2×2×1×1）stout 实测**（L24×64、max-iter 2000）：最佳是
@@ -298,7 +301,7 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   不进入最优配置；粗校正仍未带来墙钟收益。**mu35 只用于 smeared
   近临界算符**：未 smeared 时它仍收敛 2 次，但墙钟从 0.173 s 拉到
   0.282 s，生产默认应保持 mu_post=20。
-- **`--restart` 对 FGMRES 外层无效**：`run_gcr` 的重启长度硬编码
+- **`--restart` 对 FGMRES 外层无效**：`run_fgmres` 的重启长度硬编码
   `m=10`，`num_restart` 只作粗校正间隔且该路径不使用，因此
   `--restart 5/10/20` 结果逐位相同；不要把它当调优旋钮。
 - 2 rank（2×1×1×1）stout(1,0.125,4)：QCU 60 次/6.00 s vs QUDA
@@ -375,7 +378,7 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   纯 fine BiCGStab **1340 次 / 38.46 s** 最优；纯 fine FGMRES(10)
   2744 次 / 50.28 s；levels=1 mu35 110 次 / 54.61 s。**BiCGStab 是
   生产外层**（每迭代 28.7 ms，2 次 matvec）。
-- **门控（GCR-GATE）判定正确**：mu≤25 的 V-cycle 每 cycle 只降
+- **门控（FGMRES-GATE）判定正确**：mu≤25 的 V-cycle 每 cycle 只降
   8–9%，触发后退化为无预条件 FGMRES；`PYQCU_MG_GATE=0` 强制全程
   预条件（mu4）反而 1217 次 / **90.0 s**。门控是对弱 V-cycle 的
   正确保护，不要为“用上 MG”而关闭它。

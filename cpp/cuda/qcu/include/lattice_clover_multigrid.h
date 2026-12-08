@@ -3130,11 +3130,25 @@ template <typename T> struct LatticeCloverMultigrid {
   // Params parsing — reads MG configuration from host_params.
   // ==================================================================
   void parse_params() {
-    const int raw_mode = set_ptr->host_params[_MG_USE_OUTER_MODE_];
+    int raw_mode = set_ptr->host_params[_MG_USE_OUTER_MODE_];
     const int known_modes = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ |
                             _MG_MODE_CHEBYSHEV_ | _MG_MODE_CA_GCR_ |
                             _MG_MODE_CYCLE_MASK_ | _MG_MODE_BICGSTABL_ |
-                            _MG_MODE_CG_;
+                            _MG_MODE_BICGSTAB_ | _MG_MODE_CG_;
+    // Production default (2026-12-09): an untouched zero word means
+    // right-preconditioned FGMRES(10) with MR and 20 post-smoothing steps,
+    // matching every Python entry.  Requesting the historical plain-BiCGStab
+    // outer now requires the explicit deprecated _MG_MODE_BICGSTAB_ bit.
+    if (raw_mode == 0) {
+      raw_mode = _MG_MODE_FGMRES_ | _MG_MODE_MR_SMOOTHER_ |
+                 ((20 + 1) << _MG_MODE_MU_POST_SHIFT_);
+      set_ptr->host_params[_MG_USE_OUTER_MODE_] = raw_mode;
+      if (set_ptr->host_params[_MG_MU_PRE_] == 0) {
+        // Zero pre-smoothing: the historical fixed-step CG pre-smoother is
+        // invalid on the indefinite Schur operator and inflates iterations.
+        set_ptr->host_params[_MG_MU_PRE_] = -1;
+      }
+    }
     // Bits 16..23 carry the packed post-smoothing count; they are not mode
     // bits and must not trip this validation.  mg_mu_post() reads them from
     // host_params directly.
@@ -3160,6 +3174,13 @@ template <typename T> struct LatticeCloverMultigrid {
         ((solver_mode & _MG_MODE_FGMRES_) || (solver_mode & _MG_MODE_CA_GCR_))) {
       throw std::invalid_argument(
           "Clover Multigrid: BiCGStabL and FGMRES/CA-GCR outer solvers are mutually exclusive");
+    }
+    if ((solver_mode & _MG_MODE_BICGSTAB_) &&
+        ((solver_mode & _MG_MODE_FGMRES_) || (solver_mode & _MG_MODE_CA_GCR_) ||
+         use_bicgstab_l || (solver_mode & _MG_MODE_CG_))) {
+      throw std::invalid_argument(
+          "Clover Multigrid: the deprecated BiCGStab bit is mutually exclusive "
+          "with FGMRES/CA-GCR/BiCGStabL/CG");
     }
     const int cycle_bits = solver_mode & _MG_MODE_CYCLE_MASK_;
     if (__builtin_popcount(static_cast<unsigned int>(cycle_bits)) > 1) {
@@ -4677,7 +4698,7 @@ template <typename T> struct LatticeCloverMultigrid {
     // The correct algorithm classes are:
     //   Hermitian indefinite  -> MINRES / GCR
     //   non-Hermitian         -> BiCGStab / FGMRES / GCR
-    // Both are already available: run_gcr(), run_ca_gcr(), run_bicgstab_l().
+    // Both are already available: run_fgmres(), run_ca_gcr(), run_bicgstab_l().
     // Measured on 8^3x16 c64 atol=1e-6 (job 74931419), outer iterations:
     //   fine-only BiCGStab 63 | BiCGStab+MG 58 | FGMRES+MG 24 | CA-GCR+MG 12
     // ==================================================================
@@ -5474,7 +5495,7 @@ template <typename T> struct LatticeCloverMultigrid {
     // MG algorithm being useless.
     // ------------------------------------------------------------------
     if ((solver_mode & _MG_MODE_CA_GCR_) != 0) { run_ca_gcr(); return; }
-    if ((solver_mode & _MG_MODE_FGMRES_) != 0) { run_gcr(); return; }
+    if ((solver_mode & _MG_MODE_FGMRES_) != 0) { run_fgmres(); return; }
     if ((solver_mode & _MG_MODE_BICGSTABL_) != 0) {
       run_bicgstab_l();
       return;
@@ -5606,7 +5627,7 @@ template <typename T> struct LatticeCloverMultigrid {
 
     // 4. Main BiStabCG loop (level-0 Schur)
     T atol2=atol*atol;
-    // dev87: 相对停机 —— atol 以 ‖b__o‖ 归一（与 run_gcr 的 r_norm/b_norm 语义
+    // dev87: 相对停机 —— atol 以 ‖b__o‖ 归一（与 run_fgmres 的 r_norm/b_norm 语义
     // 对齐）。fp32 真残差可达 ~1e-7 相对量级，绝对判据在大 ||b|| 下失真。
     T bnorm2=(T)1;
     if(mg_multi){
@@ -6390,8 +6411,8 @@ template <typename T> struct LatticeCloverMultigrid {
 
   // ==================================================================
   // FGMRES(m) with MG preconditioning — DDalphaAMG C7 / QUDA FGMRES(10)
-  // Replaces GCR when params[_MG_USE_OUTER_MODE_]!=0 (reused flag for FGMRES).
-  // FGMRES is more stable for variable MG preconditioning than GCR/BiStabCG.
+  // Selected by _MG_MODE_FGMRES_ (bit 1).  This is FGMRES, not GCR: the
+  // block GCR arm is run_ca_gcr() (bit 8) and is a separate algorithm.
   // m=10, max_iter from params, restart outer loop, Givens QR on host.
   // ==================================================================
   // Communication-avoiding GCR.
@@ -6534,7 +6555,7 @@ template <typename T> struct LatticeCloverMultigrid {
       // as the fine precision T.
       for (int j = 0; j < k; ++j) {
         // Time the preconditioner so a ca-gcr run reports where its per-block
-        // cost goes.  run_gcr/run_bicgstab_l already fill the same counters
+        // cost goes.  run_fgmres/run_bicgstab_l already fill the same counters
         // (prof_n_vcycles, prof_vcycle_ms); ca-gcr used to leave profile_ms
         // empty, which made its 121 ms/iteration impossible to attribute.
         const auto prec_t0 = std::chrono::high_resolution_clock::now();
@@ -6646,7 +6667,7 @@ template <typename T> struct LatticeCloverMultigrid {
       if (rank == 0 && verbose)
         log_write<T>("PYQCU::SOLVER::MULTIGRID::\n CA-GCR block "
                      "breakdown; falling back to FGMRES", rank, true);
-      run_gcr();
+      run_fgmres();
       return;
     }
 
@@ -6708,13 +6729,13 @@ template <typename T> struct LatticeCloverMultigrid {
     report_stale_cuda_error("ca-gcr-end");
   }
 
-  void run_gcr() {
+  void run_fgmres() {
     auto t0=std::chrono::high_resolution_clock::now();
     auto &st=levels[0]; cudaStream_t S=set_ptr->stream;
     LatticeComplex<T>*dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
     setup_b__o();
     checkCudaErrors(cudaStreamSynchronize(S));
-    // Production default outer solver (FGMRES/GCR).  It must honour the same
+    // Production default outer solver (FGMRES).  It must honour the same
     // initial-guess flag as run_ca_gcr/BiStabCG: zeroing st.x unconditionally
     // made LegacyMultigrid.solve(x0=...) a silent cold start on the default
     // path (observed: identical 9 V-cycles for cold and warm on a 1-level MG).
@@ -6894,7 +6915,7 @@ template <typename T> struct LatticeCloverMultigrid {
               if(g_gate_enabled && gfac>=gTH){ if(++g_fail>=2 && !g_prec_off){
                   g_prec_off=true;
                   if(rank==0&&verbose)
-                    log_write<T>("PYQCU::SOLVER::MULTIGRID::\n GCR-GATE: preconditioner disabled"
+                    log_write<T>("PYQCU::SOLVER::MULTIGRID::\n FGMRES-GATE: preconditioner disabled"
                       " (window factor "+std::to_string(gfac)+" >= "+std::to_string(gTH)+")",rank,true);
                 } }
               else g_fail=0;

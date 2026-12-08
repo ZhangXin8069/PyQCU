@@ -35,7 +35,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 import pyqcu.cann as _torch
 from pyqcu import lattice, tools
 from pyqcu.torch import dslash
-from pyqcu._multigrid_warnings import warn_excessive_multigrid_levels
+from pyqcu._multigrid_warnings import (
+    warn_excessive_multigrid_levels,
+    warn_strict_multigrid_deprecated,
+)
 
 
 Tensor = Any
@@ -3971,11 +3974,17 @@ class StrictMultigrid(_MultigridHierarchy):
     ``_MultigridHierarchy`` 的 legacy/compact 行为继续保留；本类只固定
     ``hierarchy_mode='strict'``，其余构造参数完全相同。直接构造本类或用
     ``Multigrid(variant='strict')`` 是显式选择 Strict 的两种方式。
+
+    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
+    :class:`pyqcu._multigrid_warnings.StrictMultigridDeprecationWarning`。
+    除非用户强制要求动 Strict-MG，后续批次不更新或优化本类。
     """
 
     residual_scope = "matpc"
 
     def __init__(self, *args: Any, **kwargs: Any):
+        warn_strict_multigrid_deprecated(backend="torch",
+                                         context="StrictMultigrid")
         requested = kwargs.pop("hierarchy_mode", "strict")
         if self._normalise_hierarchy_mode(requested) != "strict":
             raise ValueError(

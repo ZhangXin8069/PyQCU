@@ -32,6 +32,320 @@ template <typename T> struct LatticeCloverBistabCg {
   unsigned int *dot_pair_counter;
   LatticeComplex<T> host_vals[_vals_size_];
   int if_input, if_test;
+
+  // -------------------------------------------------------------------------
+  // G40 true mixed precision (opt-in, c128 solves only, single rank).
+  //
+  // The Krylov recursion (r/p/v/s/t and their scalars) runs in c64 on a
+  // dedicated LatticeSet<float> mirror of the gauge/Clover operator, while the
+  // solution x and the periodic true residual stay in c128.  Every
+  // "reliable interval" the accumulated c64 correction is added to x, the true
+  // residual r = b - A x is recomputed with the c128 operator, and the c64
+  // BiCGStab recursion is restarted from the cast residual (QUDA
+  // sloppy/reliable-update/restart semantics).  Stopping is decided ONLY on the
+  // c128 true residual.  The default (env unset) path is bit-for-bit the
+  // previous c128 solver.
+  // -------------------------------------------------------------------------
+  bool mixed_active = false;
+  bool mixed_converged = false;
+  bool mixed_broken = false;
+  int mixed_c64_iterations = 0;
+  int mixed_reliable_updates = 0;
+  LatticeSet<float> *m64_set = nullptr;
+  cudaStream_t m64_own_stream = nullptr;
+  LatticeWilsonDslash<float> m64_wilson;
+  LatticeCloverDslash<float> m64_clover_ee_inv;
+  LatticeCloverDslash<float> m64_clover_oo;
+  void *m64_gauge = nullptr;
+  void *m64_clover_ee_inv_ptr = nullptr;
+  void *m64_clover_oo_ptr = nullptr;
+  void *m64_r = nullptr;
+  void *m64_r_tilde = nullptr;
+  void *m64_p = nullptr;
+  void *m64_v = nullptr;
+  void *m64_s = nullptr;
+  void *m64_t = nullptr;
+  void *m64_x = nullptr;
+  void *m64_dot_partials = nullptr;
+  unsigned int *m64_dot_counter = nullptr;
+  int m64_dot_blocks = 1;
+
+  static bool _mixed_env_on() {
+    if (sizeof(T) != sizeof(double)) return false;
+    const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_MIXED");
+    if (env == nullptr || env[0] == '\0') return false;
+    if (env[0] == '0' && env[1] == '\0') return false;
+    return true;
+  }
+  static int _mixed_interval() {
+    const char *env =
+        std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL");
+    if (env != nullptr) {
+      const int value = std::atoi(env);
+      if (value >= 2) return value;
+    }
+    return 48; // QUDA-style single-rank reliable refresh scale
+  }
+  static double _mixed_delta() {
+    const char *env =
+        std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_DELTA");
+    if (env != nullptr) {
+      const double value = std::atof(env);
+      if (value > 0.0 && value < 1.0) return value;
+    }
+    return 1.0e-5; // QUDA reliable_delta scale
+  }
+  static bool _mixed_verbose() {
+    const char *env =
+        std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE");
+    return env != nullptr && env[0] != '\0' && env[0] != '0';
+  }
+  bool _mixed_should_run() {
+    if (!_mixed_env_on()) return false;
+    // The production entry solves the odd Schur system with an input RHS.
+    // The random-RHS self test (if_input == 0) keeps the reference path.
+    if (if_input != 1) return false;
+    // The c64 mirror builds a second LatticeSet and relies on the single-rank
+    // main-stream ordering; multi-rank mixed is left to the full c128 path.
+    if (!wilson_dslash.single_rank()) return false;
+    int world_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+    return world_size == 1;
+  }
+
+  void _mixed_cast_to_64(void *dst, const void *src, size_t n) {
+    if (n == 0) return;
+    const int block = 256;
+    int grid = static_cast<int>((n + block - 1) / block);
+    if (grid > 65535) grid = 65535;
+    bistabcg_cast_vec<float, double><<<grid, block, 0, set_ptr->stream>>>(
+        static_cast<LatticeComplex<float> *>(dst),
+        static_cast<const LatticeComplex<double> *>(src), n);
+    checkCudaErrors(cudaGetLastError());
+  }
+  void _mixed_add_64_to_128(void *dst, const void *src, size_t n) {
+    if (n == 0) return;
+    const int block = 256;
+    int grid = static_cast<int>((n + block - 1) / block);
+    if (grid > 65535) grid = 65535;
+    bistabcg_add_vec<double, float><<<grid, block, 0, set_ptr->stream>>>(
+        static_cast<LatticeComplex<double> *>(dst),
+        static_cast<const LatticeComplex<float> *>(src), n);
+    checkCudaErrors(cudaGetLastError());
+  }
+  void _mixed_sub_64_from_128(void *dst, const void *src, size_t n) {
+    if (n == 0) return;
+    const int block = 256;
+    int grid = static_cast<int>((n + block - 1) / block);
+    if (grid > 65535) grid = 65535;
+    bistabcg_sub_vec<double, float><<<grid, block, 0, set_ptr->stream>>>(
+        static_cast<LatticeComplex<double> *>(dst),
+        static_cast<const LatticeComplex<float> *>(src), n);
+    checkCudaErrors(cudaGetLastError());
+  }
+
+  bool _mixed_setup() {
+    const size_t gauge_n =
+        static_cast<size_t>(_LAT_PCCD_) * set_ptr->lat_4dim;
+    const size_t clover_n =
+        static_cast<size_t>(_LAT_SCSC_) * set_ptr->lat_4dim;
+    const size_t vec_n = static_cast<size_t>(set_ptr->lat_4dim_SC);
+    // c64 gauge + two c64 Clover fields + seven c64 vectors, plus headroom for
+    // the mirror LatticeSet's own buffers.  Refuse cleanly instead of letting
+    // an async allocation failure abort the process; the caller then runs the
+    // unchanged full c128 path.
+    const size_t need_bytes =
+        (gauge_n + 2 * clover_n) * sizeof(LatticeComplex<float>) +
+        7 * vec_n * sizeof(LatticeComplex<float>) + (size_t)768 * 1024 * 1024;
+    size_t free_bytes = 0, total_bytes = 0;
+    checkCudaErrors(cudaMemGetInfo(&free_bytes, &total_bytes));
+    if (free_bytes < need_bytes) {
+      if (_mixed_verbose()) {
+        printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
+               "free=%zu MiB need=%zu MiB\\n",
+               free_bytes >> 20, need_bytes >> 20);
+        fflush(stdout);
+      }
+      return false;
+    }
+    int params64[_HOP_PARAMS_SIZE_];
+    for (int i = 0; i < _PARAMS_SIZE_; ++i)
+      params64[i] = set_ptr->host_params[i];
+    for (int i = _PARAMS_SIZE_; i < _HOP_PARAMS_SIZE_; ++i) params64[i] = 0;
+    params64[_LAT_T_] *= 2; // give() halves the extents again
+    params64[_DATA_TYPE_] = _LAT_C64_;
+    params64[_SET_PLAN_] = _SET_PLAN1_;
+    float argv64[_ARGV_SIZE_];
+    for (int i = 0; i < _ARGV_SIZE_; ++i)
+      argv64[i] = static_cast<float>(set_ptr->host_argv[i]);
+    m64_set = new LatticeSet<float>();
+    m64_set->give(params64, argv64, set_ptr->set_ptrs_);
+    m64_set->init();
+    checkCudaErrors(cudaStreamSynchronize(m64_set->stream));
+    // Single-rank dslash kernels and our vector/dot kernels must share one
+    // stream so the main-stream ordering argument holds.  Keep the set's own
+    // stream alive: LatticeSet::end() destroys whatever m64_set->stream names.
+    m64_own_stream = m64_set->stream;
+    m64_set->stream = set_ptr->stream;
+
+    bool ok = true;
+    auto alloc = [&](void **ptr, size_t bytes) {
+      if (!ok) return;
+      cudaError_t err = cudaMallocAsync(ptr, bytes, set_ptr->stream);
+      if (err != cudaSuccess) {
+        ok = false;
+        return;
+      }
+    };
+    alloc(&m64_gauge, gauge_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_clover_ee_inv_ptr, clover_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_clover_oo_ptr, clover_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_r, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_r_tilde, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_p, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_v, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_s, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_t, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_x, vec_n * sizeof(LatticeComplex<float>));
+    alloc(&m64_dot_partials, 2 * 1024 * sizeof(LatticeComplex<float>));
+    alloc(reinterpret_cast<void **>(&m64_dot_counter), sizeof(unsigned int));
+    if (!ok) {
+      _mixed_teardown();
+      if (_mixed_verbose()) {
+        printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
+               "cudaMallocAsync failed\\n");
+        fflush(stdout);
+      }
+      return false;
+    }
+    checkCudaErrors(cudaMemsetAsync(m64_dot_counter, 0, sizeof(unsigned int),
+                                    set_ptr->stream));
+    // Downcast the operator exactly once per solve.
+    _mixed_cast_to_64(m64_gauge, gauge, gauge_n);
+    _mixed_cast_to_64(m64_clover_ee_inv_ptr, clover_ee_inv, clover_n);
+    _mixed_cast_to_64(m64_clover_oo_ptr, clover_oo, clover_n);
+    m64_wilson.give(m64_set);
+    m64_wilson.skip_final_sync_ = true;
+    m64_clover_ee_inv.give(m64_set);
+    m64_clover_oo.give(m64_set);
+    m64_clover_ee_inv.init(m64_clover_ee_inv_ptr);
+    m64_clover_oo.init(m64_clover_oo_ptr);
+    m64_clover_ee_inv.block_diagonal_ =
+        clover_dslash_ee_inv.block_diagonal_;
+    m64_clover_oo.block_diagonal_ = clover_dslash_oo.block_diagonal_;
+    int device_index = 0;
+    int sm_count = 0;
+    int active_blocks_per_sm = 0;
+    checkCudaErrors(cudaGetDevice(&device_index));
+    checkCudaErrors(cudaDeviceGetAttribute(
+        &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+    checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &active_blocks_per_sm, bistabcg_dot_complete<float, 256>, 256, 0));
+    int block_cap = sm_count * active_blocks_per_sm;
+    if (block_cap > 1024) block_cap = 1024;
+    if (block_cap < 1) block_cap = 1;
+    int blocks = (static_cast<int>(vec_n) + 256 * 8 - 1) / (256 * 8);
+    if (blocks > block_cap) blocks = block_cap;
+    if (blocks < 1) blocks = 1;
+    m64_dot_blocks = blocks;
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    mixed_active = true;
+    return true;
+  }
+
+  void _mixed_teardown() {
+    if (m64_set == nullptr) return;
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (m64_gauge != nullptr) cudaFreeAsync(m64_gauge, set_ptr->stream);
+    if (m64_clover_ee_inv_ptr != nullptr)
+      cudaFreeAsync(m64_clover_ee_inv_ptr, set_ptr->stream);
+    if (m64_clover_oo_ptr != nullptr)
+      cudaFreeAsync(m64_clover_oo_ptr, set_ptr->stream);
+    if (m64_r != nullptr) cudaFreeAsync(m64_r, set_ptr->stream);
+    if (m64_r_tilde != nullptr) cudaFreeAsync(m64_r_tilde, set_ptr->stream);
+    if (m64_p != nullptr) cudaFreeAsync(m64_p, set_ptr->stream);
+    if (m64_v != nullptr) cudaFreeAsync(m64_v, set_ptr->stream);
+    if (m64_s != nullptr) cudaFreeAsync(m64_s, set_ptr->stream);
+    if (m64_t != nullptr) cudaFreeAsync(m64_t, set_ptr->stream);
+    if (m64_x != nullptr) cudaFreeAsync(m64_x, set_ptr->stream);
+    if (m64_dot_partials != nullptr)
+      cudaFreeAsync(m64_dot_partials, set_ptr->stream);
+    if (m64_dot_counter != nullptr)
+      cudaFreeAsync(m64_dot_counter, set_ptr->stream);
+    m64_gauge = nullptr;
+    m64_clover_ee_inv_ptr = nullptr;
+    m64_clover_oo_ptr = nullptr;
+    m64_r = nullptr;
+    m64_r_tilde = nullptr;
+    m64_p = nullptr;
+    m64_v = nullptr;
+    m64_s = nullptr;
+    m64_t = nullptr;
+    m64_x = nullptr;
+    m64_dot_partials = nullptr;
+    m64_dot_counter = nullptr;
+    if (m64_own_stream != nullptr) {
+      m64_set->stream = m64_own_stream;
+      m64_own_stream = nullptr;
+    }
+    m64_set->end();
+    delete m64_set;
+    m64_set = nullptr;
+    mixed_active = false;
+  }
+
+  void _mixed_dslash64(void *out, void *in) {
+    if (m64_wilson.single_rank()) {
+      m64_wilson.run_eo_clover(m64_set->device_vec0, in, m64_gauge,
+                               m64_clover_ee_inv_ptr,
+                               m64_clover_ee_inv.block_diagonal_);
+    } else {
+      m64_wilson.run_eo(m64_set->device_vec0, in, m64_gauge);
+      m64_clover_ee_inv.give(m64_set->device_vec0);
+    }
+    m64_wilson.run_oe(m64_set->device_vec1, m64_set->device_vec0, m64_gauge);
+    const float kappa = m64_set->kappa();
+    m64_clover_oo.give_with_subtract(in, m64_set->device_vec1, out,
+                                     kappa * kappa);
+  }
+
+  void _mixed_dot64(const void *left, const void *right, void *result) {
+    const int n = static_cast<int>(m64_set->lat_4dim_SC);
+    bistabcg_dot_complete<float, 256>
+        <<<m64_dot_blocks, 256, 0, set_ptr->stream>>>(
+            static_cast<const LatticeComplex<float> *>(left),
+            static_cast<const LatticeComplex<float> *>(right), n,
+            m64_dot_blocks,
+            static_cast<LatticeComplex<float> *>(m64_dot_partials),
+            static_cast<LatticeComplex<float> *>(result), m64_dot_counter);
+    checkCudaErrors(cudaGetLastError());
+  }
+
+  void _mixed_dot128(const void *left, const void *right,
+                     LatticeComplex<T> *result) {
+    const int n = static_cast<int>(set_ptr->lat_4dim_SC);
+    int device_index = 0;
+    int sm_count = 0;
+    int active_blocks_per_sm = 0;
+    checkCudaErrors(cudaGetDevice(&device_index));
+    checkCudaErrors(cudaDeviceGetAttribute(
+        &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+    checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &active_blocks_per_sm, bistabcg_dot_complete<T, 256>, 256, 0));
+    int block_cap = sm_count * active_blocks_per_sm;
+    if (block_cap > 1024) block_cap = 1024;
+    if (block_cap < 1) block_cap = 1;
+    int blocks = (n + 256 * 8 - 1) / (256 * 8);
+    if (blocks > block_cap) blocks = block_cap;
+    if (blocks < 1) blocks = 1;
+    bistabcg_dot_complete<T, 256><<<blocks, 256, 0, set_ptr->stream>>>(
+        static_cast<const LatticeComplex<T> *>(left),
+        static_cast<const LatticeComplex<T> *>(right), n, blocks,
+        static_cast<LatticeComplex<T> *>(dot_pair_partials), result,
+        dot_pair_counter);
+    checkCudaErrors(cudaGetLastError());
+  }
+
   void give(LatticeSet<T> *_set_ptr) {
     set_ptr = _set_ptr;
     wilson_dslash.give(set_ptr);
@@ -426,6 +740,279 @@ template <typename T> struct LatticeCloverBistabCg {
               << "##lat_4dim  :" << host_vals[_lat_4dim_] << std::endl;
     // exit(1);
   }
+  // Single-rank c128 BiCGStab loop shared by the default path and the mixed
+  // precision c128 polish.  Expects r/r_tilde to hold the current residual,
+  // p/v = 0 and the scalar slots at their restart values; returns the number
+  // of iterations actually executed.
+  int _fast_loop(int iteration_budget, T rhs_norm2, T stop_tolerance2) {
+    // The reference iteration below uses five CUDA streams and several
+    // host drains per iteration.  Single-rank solves do not need those
+    // cross-stream synchronization points: queue reductions, scalar
+    // updates, dslash applications and vector updates on the main stream.
+    // Check the stopping norm every two iterations; this halves host
+    // synchronizations while preserving the BiCGStab trajectory.
+    cudaStream_t stream = set_ptr->stream;
+    LatticeComplex<T> *vals =
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
+    const int vector_count = static_cast<int>(set_ptr->lat_4dim_SC);
+    int device_index = 0;
+    int sm_count = 0;
+    int active_blocks_per_sm = 0;
+    checkCudaErrors(cudaGetDevice(&device_index));
+    checkCudaErrors(cudaDeviceGetAttribute(
+        &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+    checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &active_blocks_per_sm,
+        bistabcg_dot_pair_complete<T, 256>, 256, 0));
+    int block_cap = sm_count * active_blocks_per_sm;
+    if (block_cap > 1024) block_cap = 1024;
+    if (block_cap < 1) block_cap = 1;
+    int dot_pair_blocks =
+        (vector_count + 256 * 8 - 1) / (256 * 8);
+    if (dot_pair_blocks > block_cap) dot_pair_blocks = block_cap;
+    if (dot_pair_blocks < 1) dot_pair_blocks = 1;
+    auto dot_complete = [&](const void *left, const void *right,
+                            LatticeComplex<T> *result) {
+      bistabcg_dot_complete<T, 256>
+          <<<dot_pair_blocks, 256, 0, stream>>>(
+              static_cast<const LatticeComplex<T> *>(left),
+              static_cast<const LatticeComplex<T> *>(right), vector_count,
+              dot_pair_blocks,
+              static_cast<LatticeComplex<T> *>(dot_pair_partials), result,
+              dot_pair_counter);
+      checkCudaErrors(cudaGetLastError());
+    };
+    constexpr int convergence_chunk = 2;
+    int completed = 0;
+    for (int loop = 0; loop < iteration_budget;) {
+      const int remaining = iteration_budget - loop;
+      const int chunk =
+          remaining < convergence_chunk ? remaining : convergence_chunk;
+      for (int inner = 0; inner < chunk; ++inner) {
+        completed = loop + inner + 1;
+        dot_complete(r_tilde, r, vals + _rho_);
+        bistabcg_give_1beta_rp<T><<<1, 1, 0, stream>>>(vals);
+        bistabcg_give_p<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+                p, r, v, vals);
+        dslash(v, p);
+        dot_complete(r_tilde, v, vals + _tmp0_);
+        bistabcg_give_1alpha<T><<<1, 1, 0, stream>>>(vals);
+        bistabcg_give_s<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+                s, r, v, vals);
+        dslash(t, s);
+        bistabcg_dot_pair_complete<T, 256>
+            <<<dot_pair_blocks, 256, 0, stream>>>(
+                static_cast<const LatticeComplex<T> *>(t),
+                static_cast<const LatticeComplex<T> *>(s),
+                static_cast<const LatticeComplex<T> *>(t), vector_count,
+                dot_pair_blocks,
+                static_cast<LatticeComplex<T> *>(dot_pair_partials),
+                vals + _tmp0_, vals + _tmp1_, dot_pair_counter);
+        checkCudaErrors(cudaGetLastError());
+        bistabcg_give_1omega<T><<<1, 1, 0, stream>>>(vals);
+        bistabcg_give_r_x<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+                r, x_o, p, s, t, vals);
+        if (inner == chunk - 1) {
+          dot_complete(r, r, vals + _norm2_tmp_);
+        }
+      }
+      loop += chunk;
+      checkCudaErrors(cudaMemcpyAsync(
+          host_vals + _norm2_tmp_, vals + _norm2_tmp_,
+          sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
+      checkCudaErrors(cudaStreamSynchronize(stream));
+
+      if (host_vals[_norm2_tmp_]._data.x < stop_tolerance2 ||
+          loop == iteration_budget) {
+        std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
+                  << "##LOOP:" << loop - 1
+                  << "##Residual(norm2):" << host_vals[_norm2_tmp_]
+                  << "##Relative(norm2):"
+                  << host_vals[_norm2_tmp_]._data.x / rhs_norm2
+                  << std::endl;
+        break;
+      }
+    }
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    return completed;
+  }
+
+  // c64 Krylov recursion + c128 solution / true-residual reliable updates.
+  // Returns the number of c64 iterations executed; mixed_converged /
+  // mixed_broken report how the loop ended (x_o and r = b - A x_o are always
+  // left in a consistent state for the caller / c128 polish).
+  int _run_mixed(int iteration_budget, double stop_tolerance2,
+                 double rhs_norm2) {
+    cudaStream_t stream = set_ptr->stream;
+    const size_t vec_n = static_cast<size_t>(set_ptr->lat_4dim_SC);
+    LatticeComplex<float> *vals64 =
+        static_cast<LatticeComplex<float> *>(m64_set->device_vals);
+    LatticeComplex<T> *vals =
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
+    const int interval = _mixed_interval();
+    const double delta = _mixed_delta();
+    const double delta_norm2 = delta * delta;
+    // c64 representational floor, relative to the Schur RHS: once the sloppy
+    // residual reaches it, another c64 iteration cannot buy anything and a
+    // reliable update (true residual + restart) is due.
+    const double eps32 =
+        static_cast<double>(std::numeric_limits<float>::epsilon());
+    const double floor_norm2 = 16.0 * eps32 * eps32 * rhs_norm2;
+    const double trigger_norm2 =
+        stop_tolerance2 > floor_norm2 ? stop_tolerance2 : floor_norm2;
+    // _run_init() left the c128 residual (and r_tilde) of the starting x_o.
+    // If that start already meets the target (e.g. a good warm start) do not
+    // spend a c64 chunk just to discover it.
+    _mixed_dot128(r, r, vals + _norm2_tmp_);
+    checkCudaErrors(cudaMemcpyAsync(
+        host_vals + _norm2_tmp_, vals + _norm2_tmp_,
+        sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    const double initial_norm2 =
+        static_cast<double>(host_vals[_norm2_tmp_]._data.x);
+    if (std::isfinite(initial_norm2) && initial_norm2 < stop_tolerance2) {
+      mixed_converged = true;
+      return 0;
+    }
+    double ref_norm2 = std::isfinite(initial_norm2) ? initial_norm2 : 0.0;
+    double last_reliable_norm2 = initial_norm2;
+    int stagnant_updates = 0;
+    _mixed_cast_to_64(m64_r, r, vec_n);
+    checkCudaErrors(cudaMemcpyAsync(
+        m64_r_tilde, m64_r, vec_n * sizeof(LatticeComplex<float>),
+        cudaMemcpyDeviceToDevice, stream));
+    int total = 0;
+    bool first_chunk = true;
+    while (total < iteration_budget && !mixed_converged && !mixed_broken) {
+      if (!first_chunk) {
+        _mixed_cast_to_64(m64_r, r, vec_n);
+        checkCudaErrors(cudaMemcpyAsync(
+            m64_r_tilde, m64_r, vec_n * sizeof(LatticeComplex<float>),
+            cudaMemcpyDeviceToDevice, stream));
+      }
+      first_chunk = false;
+      // QUDA restart semantics: p = v = 0, rho_prev = alpha = omega = 1.  The
+      // first iteration then reproduces p = r before any direction is reused.
+      give_custom_vals<float>
+          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_p, 0.0,
+                                                               0.0);
+      give_custom_vals<float>
+          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_v, 0.0,
+                                                               0.0);
+      give_custom_vals<float>
+          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_x, 0.0,
+                                                               0.0);
+      give_1one<float><<<1, 1, 0, stream>>>(vals64, _rho_prev_);
+      give_1zero<float><<<1, 1, 0, stream>>>(vals64, _rho_);
+      give_1one<float><<<1, 1, 0, stream>>>(vals64, _alpha_);
+      give_1one<float><<<1, 1, 0, stream>>>(vals64, _omega_);
+      const int chunk_iters = interval < iteration_budget - total
+                                  ? interval
+                                  : iteration_budget - total;
+      bool chunk_finite = true;
+      for (int inner = 0; inner < chunk_iters; ++inner) {
+        ++total;
+        _mixed_dot64(m64_r_tilde, m64_r, vals64 + _rho_);
+        bistabcg_give_1beta_rp<float><<<1, 1, 0, stream>>>(vals64);
+        bistabcg_give_p<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(
+                m64_p, m64_r, m64_v, vals64);
+        _mixed_dslash64(m64_v, m64_p);
+        _mixed_dot64(m64_r_tilde, m64_v, vals64 + _tmp0_);
+        bistabcg_give_1alpha<float><<<1, 1, 0, stream>>>(vals64);
+        bistabcg_give_s<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(
+                m64_s, m64_r, m64_v, vals64);
+        _mixed_dslash64(m64_t, m64_s);
+        bistabcg_dot_pair_complete<float, 256>
+            <<<m64_dot_blocks, 256, 0, stream>>>(
+                static_cast<const LatticeComplex<float> *>(m64_t),
+                static_cast<const LatticeComplex<float> *>(m64_s),
+                static_cast<const LatticeComplex<float> *>(m64_t),
+                static_cast<int>(vec_n), m64_dot_blocks,
+                static_cast<LatticeComplex<float> *>(m64_dot_partials),
+                vals64 + _tmp0_, vals64 + _tmp1_, m64_dot_counter);
+        checkCudaErrors(cudaGetLastError());
+        bistabcg_give_1omega<float><<<1, 1, 0, stream>>>(vals64);
+        bistabcg_give_r_x<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(
+                m64_r, m64_x, m64_p, m64_s, m64_t, vals64);
+        if ((inner & 1) == 1 || inner == chunk_iters - 1) {
+          _mixed_dot64(m64_r, m64_r, vals64 + _norm2_tmp_);
+          // QUDA reliable_delta semantics: refresh the true residual as soon
+          // as the sloppy residual has dropped by delta since the last
+          // restart, or has reached the c64 floor / the c128 target.
+          LatticeComplex<float> host_norm64(0.0f, 0.0f);
+          checkCudaErrors(cudaMemcpyAsync(
+              &host_norm64, vals64 + _norm2_tmp_,
+              sizeof(LatticeComplex<float>), cudaMemcpyDeviceToHost,
+              stream));
+          checkCudaErrors(cudaStreamSynchronize(stream));
+          const double norm64 = static_cast<double>(host_norm64._data.x);
+          if (!std::isfinite(norm64)) {
+            chunk_finite = false;
+            break;
+          }
+          if (norm64 < trigger_norm2 || norm64 < delta_norm2 * ref_norm2)
+            break;
+        }
+      }
+      if (!chunk_finite) {
+        // Reject the chunk before it touches the c128 solution.
+        mixed_broken = true;
+        break;
+      }
+      // Reliable update: x += cast(delta), then recompute the true residual
+      // with the c128 operator.  Stopping is decided only here.
+      _mixed_add_64_to_128(x_o, m64_x, vec_n);
+      dslash(r, x_o);
+      bistabcg_give_rr<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+              r, b__o, r_tilde, vals);
+      _mixed_dot128(r, r, vals + _norm2_tmp_);
+      checkCudaErrors(cudaMemcpyAsync(
+          host_vals + _norm2_tmp_, vals + _norm2_tmp_,
+          sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
+      checkCudaErrors(cudaStreamSynchronize(stream));
+      ++mixed_reliable_updates;
+      const double true_norm2 =
+          static_cast<double>(host_vals[_norm2_tmp_]._data.x);
+      if (!std::isfinite(true_norm2)) {
+        // Roll the correction back and let the c128 polish finish from the
+        // last good solution.
+        _mixed_sub_64_from_128(x_o, m64_x, vec_n);
+        dslash(r, x_o);
+        bistabcg_give_rr<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+                r, b__o, r_tilde, vals);
+        checkCudaErrors(cudaStreamSynchronize(stream));
+        mixed_broken = true;
+        break;
+      }
+      if (true_norm2 < stop_tolerance2) {
+        mixed_converged = true;
+        break;
+      }
+      // Two consecutive reliable updates that buy <10% mean the sloppy inner
+      // solve can no longer refine x: hand the rest to the c128 polish.
+      if (true_norm2 > 0.9 * last_reliable_norm2) {
+        ++stagnant_updates;
+      } else {
+        stagnant_updates = 0;
+      }
+      last_reliable_norm2 = true_norm2;
+      ref_norm2 = true_norm2;
+      if (stagnant_updates >= 2) {
+        mixed_broken = true;
+        break;
+      }
+    }
+    return total;
+  }
+
   void _run() {
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
     if (debug) {
@@ -471,99 +1058,44 @@ template <typename T> struct LatticeCloverBistabCg {
     int comm_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
     if (comm_size == 1) {
-      // The reference iteration below uses five CUDA streams and several
-      // host drains per iteration.  Single-rank solves do not need those
-      // cross-stream synchronization points: queue reductions, scalar
-      // updates, dslash applications and vector updates on the main stream.
-      // Check the stopping norm every two iterations; this halves host
-      // synchronizations while preserving the BiCGStab trajectory.
-      cudaStream_t stream = set_ptr->stream;
-      LatticeComplex<T> *vals =
-          static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
-      const int vector_count = static_cast<int>(set_ptr->lat_4dim_SC);
-      int device_index = 0;
-      int sm_count = 0;
-      int active_blocks_per_sm = 0;
-      checkCudaErrors(cudaGetDevice(&device_index));
-      checkCudaErrors(cudaDeviceGetAttribute(
-          &sm_count, cudaDevAttrMultiProcessorCount, device_index));
-      checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-          &active_blocks_per_sm,
-          bistabcg_dot_pair_complete<T, 256>, 256, 0));
-      int block_cap = sm_count * active_blocks_per_sm;
-      if (block_cap > 1024) block_cap = 1024;
-      if (block_cap < 1) block_cap = 1;
-      int dot_pair_blocks =
-          (vector_count + 256 * 8 - 1) / (256 * 8);
-      if (dot_pair_blocks > block_cap) dot_pair_blocks = block_cap;
-      if (dot_pair_blocks < 1) dot_pair_blocks = 1;
-      auto dot_complete = [&](const void *left, const void *right,
-                              LatticeComplex<T> *result) {
-        bistabcg_dot_complete<T, 256>
-            <<<dot_pair_blocks, 256, 0, stream>>>(
-                static_cast<const LatticeComplex<T> *>(left),
-                static_cast<const LatticeComplex<T> *>(right), vector_count,
-                dot_pair_blocks,
-                static_cast<LatticeComplex<T> *>(dot_pair_partials), result,
-                dot_pair_counter);
-        checkCudaErrors(cudaGetLastError());
-      };
-      constexpr int convergence_chunk = 2;
-      int completed = 0;
-      for (int loop = 0; loop < set_ptr->max_iter();) {
-        const int remaining = set_ptr->max_iter() - loop;
-        const int chunk =
-            remaining < convergence_chunk ? remaining : convergence_chunk;
-        for (int inner = 0; inner < chunk; ++inner) {
-          completed = loop + inner + 1;
-          dot_complete(r_tilde, r, vals + _rho_);
-          bistabcg_give_1beta_rp<T><<<1, 1, 0, stream>>>(vals);
-          bistabcg_give_p<T>
-              <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
-                  p, r, v, vals);
-          dslash(v, p);
-          dot_complete(r_tilde, v, vals + _tmp0_);
-          bistabcg_give_1alpha<T><<<1, 1, 0, stream>>>(vals);
-          bistabcg_give_s<T>
-              <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
-                  s, r, v, vals);
-          dslash(t, s);
-          bistabcg_dot_pair_complete<T, 256>
-              <<<dot_pair_blocks, 256, 0, stream>>>(
-                  static_cast<const LatticeComplex<T> *>(t),
-                  static_cast<const LatticeComplex<T> *>(s),
-                  static_cast<const LatticeComplex<T> *>(t), vector_count,
-                  dot_pair_blocks,
-                  static_cast<LatticeComplex<T> *>(dot_pair_partials),
-                  vals + _tmp0_, vals + _tmp1_, dot_pair_counter);
-          checkCudaErrors(cudaGetLastError());
-          bistabcg_give_1omega<T><<<1, 1, 0, stream>>>(vals);
-          bistabcg_give_r_x<T>
-              <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
-                  r, x_o, p, s, t, vals);
-          if (inner == chunk - 1) {
-            dot_complete(r, r, vals + _norm2_tmp_);
-          }
+      if (_mixed_should_run() && _mixed_setup()) {
+        mixed_converged = false;
+        mixed_broken = false;
+        mixed_c64_iterations = 0;
+        mixed_reliable_updates = 0;
+        mixed_c64_iterations = _run_mixed(
+            set_ptr->max_iter(), static_cast<double>(stop_tolerance2),
+            static_cast<double>(rhs_norm2));
+        int completed = mixed_c64_iterations;
+        if (!mixed_converged) {
+          // The c64 recursion stagnated or broke down before the c128 target:
+          // finish from the last reliable-update state (x_o, r = b - A x_o).
+          const int remaining = set_ptr->max_iter() - mixed_c64_iterations;
+          if (remaining > 0)
+            completed += _fast_loop(remaining, rhs_norm2, stop_tolerance2);
         }
-        loop += chunk;
-        checkCudaErrors(cudaMemcpyAsync(
-            host_vals + _norm2_tmp_, vals + _norm2_tmp_,
-            sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
-        checkCudaErrors(cudaStreamSynchronize(stream));
-
-        if (host_vals[_norm2_tmp_]._data.x < stop_tolerance2 ||
-            loop == set_ptr->max_iter()) {
-          std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
-                    << "##LOOP:" << loop - 1
-                    << "##Residual(norm2):" << host_vals[_norm2_tmp_]
-                    << "##Relative(norm2):"
-                    << host_vals[_norm2_tmp_]._data.x / rhs_norm2
-                    << std::endl;
-          break;
+        set_ptr->last_iterations = completed;
+        checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+        if (_mixed_verbose()) {
+          printf("PYQCU::QCU::BISTABCG:\n mixed c64_iters=%d c128_polish=%d "
+                 "reliable_updates=%d converged=%d broken=%d\n",
+                 mixed_c64_iterations, completed - mixed_c64_iterations,
+                 mixed_reliable_updates, mixed_converged ? 1 : 0,
+                 mixed_broken ? 1 : 0);
+          fflush(stdout);
         }
+        _mixed_teardown();
+        if (debug) {
+          printf("QCU_BISTABCG rank=%d stage=run_end_fast\n",
+                 set_ptr->host_params[_NODE_RANK_]);
+          fflush(stdout);
+        }
+        return;
       }
+      int completed =
+          _fast_loop(set_ptr->max_iter(), rhs_norm2, stop_tolerance2);
       set_ptr->last_iterations = completed;
-      checkCudaErrors(cudaStreamSynchronize(stream));
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
       if (debug) {
         printf("QCU_BISTABCG rank=%d stage=run_end_fast\n",
                set_ptr->host_params[_NODE_RANK_]);
@@ -716,6 +1248,9 @@ template <typename T> struct LatticeCloverBistabCg {
     }
   }
   void end() {
+    // Safe no-op unless the opt-in mixed path was entered and its explicit
+    // teardown did not run (e.g. an exception escaped the solve loop).
+    _mixed_teardown();
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));

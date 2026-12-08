@@ -233,6 +233,23 @@ private:
   std::vector<Complex<Real>> work_a_;
   std::vector<Complex<Real>> work_b_;
   std::vector<Complex<Real>> work_c_;
+  // Mixed-precision Clover BiCGStab (G40).  A c128 solve keeps its solution
+  // and reliable-update residual in c128 while the Krylov recurrence (r/p/v/t)
+  // and the Schur-complement matvec run in c64.  ``KUPL_CLOVER_MIXED`` opts in;
+  // with the switch unset none of these fields is allocated and the c128 path
+  // is bit-identical to the pre-G40 solver.  The c64 mirror is a full
+  // ``LatticeSet<float>`` so the operator, halo exchange and OpenMP chunks are
+  // exactly the tested c64 path, not a second implementation.
+  std::shared_ptr<LatticeSetBase> sloppy_set_;
+  std::array<long long, kSetPtrsSize> set_ptrs_table_{};
+  std::vector<Complex<float>> sloppy_gauge_;
+  std::vector<Complex<float>> sloppy_clover_;
+  std::vector<Complex<float>> sloppy_inverse_;
+  std::vector<Complex<float>> mixed_r_;
+  std::vector<Complex<float>> mixed_rhat_;
+  std::vector<Complex<float>> mixed_p_;
+  std::vector<Complex<float>> mixed_v_;
+  std::vector<Complex<float>> mixed_t_;
   int coarse_halo_E_ = 0;
   std::array<int, kDim> coarse_halo_dims_{};
   std::array<std::vector<Complex<Real>>, kCoarseDirections>
@@ -533,7 +550,18 @@ private:
   void solve_clover(Complex<Real> *full_output,
                     const Complex<Real> *full_input, int parity,
                     const std::array<const Complex<Real> *, 2> &clover,
-                    const std::array<const Complex<Real> *, 2> &inverse);
+                    const std::array<const Complex<Real> *, 2> &inverse,
+                    const Complex<Real> *gauge);
+  bool mixed_clover_enabled() const;
+  void ensure_mixed_precision_state(
+      const Complex<Real> *gauge,
+      const std::array<const Complex<Real> *, 2> &clover,
+      const std::array<const Complex<Real> *, 2> &inverse, int parity);
+  void solve_clover_mixed(
+      Complex<Real> *target, const Complex<Real> *compact_rhs, int parity,
+      const std::array<const Complex<Real> *, 2> &clover,
+      const std::array<const Complex<Real> *, 2> &inverse,
+      Real relative_tolerance);
 };
 
 std::shared_ptr<LatticeSetBase> make_lattice_set(const int32_t *params,

@@ -26,6 +26,7 @@ from pyqcu.cuda._strict_mpi import (
     collective_validate_strict_runtime,
     strict_mpi_world_communicator,
 )
+from pyqcu._multigrid_warnings import warn_strict_multigrid_deprecated
 from pyqcu.torch.solver._multigrid_core import QcuStrictAssetBinding
 
 
@@ -102,6 +103,10 @@ class StrictMultigrid:
     协议；粗层几何由 hierarchy 覆盖写入。默认将 Krylov arena 限制在
     512 MiB，并按 fused 总 workspace（含两份 coarse transfer field）自动
     缩短 restart，而不是超预算分配。
+
+    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
+    ``StrictMultigridDeprecationWarning``。除非用户强制要求动 Strict-MG，
+    后续批次不更新或优化本类。
     """
 
     variant = "strict"
@@ -117,6 +122,8 @@ class StrictMultigrid:
             retain_raw_links: bool = False,
             release_setup_assets: bool = True,
             verbose: bool = False):
+        warn_strict_multigrid_deprecated(backend="cuda",
+                                         context="StrictMultigrid")
         strict_mpi_preflight = _collective_strict_cuda_preflight(
             hierarchy, params)
         if not getattr(hierarchy, "_strict_mode", False):

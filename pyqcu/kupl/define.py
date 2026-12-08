@@ -135,7 +135,7 @@ _LEGACY_LAYOUT_ODD_SCHUR_ = 1
 
 # _MG_USE_OUTER_MODE_ (slot 54) is the shared, backwards-compatible outer-solver mode
 # mask. The KUPL Legacy-MG accepts the two outer solvers CUDA can select:
-#   _MG_MODE_FGMRES_       CUDA's run_gcr / FGMRES(10) outer solver
+#   _MG_MODE_FGMRES_       CUDA's run_fgmres / FGMRES(10) outer solver
 #   _MG_MODE_CA_GCR_       CUDA's CA-GCR block outer solver (block size 4)
 # plus _MG_MODE_MR_SMOOTHER_, CUDA's MR coarse smoother and KUPL's only one.
 # FGMRES and CA-GCR are mutually exclusive, as on CUDA; a word carrying both is

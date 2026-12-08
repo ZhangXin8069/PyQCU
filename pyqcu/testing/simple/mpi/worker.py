@@ -281,7 +281,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         local_lattice, mass=args.mass, csw=args.csw, atol=args.atol,
         dtype=tensor_dtype, device=device, plan=define._SET_PLAN2_,
         max_iter=args.max_iter, seed=args.seed,
-        # Historical diagnostics (notably the GCR-GATE message that records
+        # Historical diagnostics (notably the FGMRES-GATE message that records
         # a silent switch to unpreconditioned FGMRES) are gated on the native
         # verbose flag.  Keep it on so the gate state can be reported; the
         # incremental log volume is a few lines per solve.
@@ -479,7 +479,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                                     _current_sha, _cached_sha)
     runtime.params[define._MG_USE_DEFLATE_] = int(use_coarse)
     outer_mode = {
-        "bicgstab": 0,
+        # Explicit deprecated bit: a zero word now means FGMRES in C++.
+        "bicgstab": define._MG_MODE_BICGSTAB_,
         "fgmres": define._MG_MODE_FGMRES_,
         "ca-gcr": define._MG_MODE_CA_GCR_,
     }[args.outer]
@@ -629,7 +630,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
 
         def _mode_word(outer: str, mu_post: int) -> int:
             base = {
-                "bicgstab": 0,
+                # Explicit deprecated bit: a zero word now means FGMRES.
+                "bicgstab": define._MG_MODE_BICGSTAB_,
                 "fgmres": define._MG_MODE_FGMRES_,
                 "ca-gcr": define._MG_MODE_CA_GCR_,
             }[outer]
@@ -736,7 +738,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             _native_delta = _fh.read()
     except OSError:
         _native_delta = ""
-    _gate_events = int(_native_delta.count("GCR-GATE"))
+    # Current library emits FGMRES-GATE; GCR-GATE is the historical spelling
+    # from before the FGMRES/GCR naming split and is still counted for logs
+    # produced by older builds.
+    _gate_events = int(_native_delta.count("FGMRES-GATE")
+                       + _native_delta.count("GCR-GATE"))
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
     solution_np = solution.detach().cpu().numpy().reshape(
@@ -1714,7 +1720,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             "--levels 1 it runs the fine-only solver.  MEASURED: "
             "fgmres converges in 2 iterations where ca-gcr needs 12 "
             "(0.200 s vs 1.40 s, 1.29x faster than QUDA MG).  The standalone "
-            "BiCGStab entry is mpi/qcu_bistabcg.py, not this option."
+            "BiCGStab entry is mpi/qcu_bistabcg.py, not this option.\n"
+            "ca-gcr and bicgstab arms: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。"
         ))
     parser.add_argument(
         "--smoother", choices=("default", "mr", "chebyshev"),
@@ -1841,6 +1848,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
+    from pyqcu._multigrid_warnings import warn_deprecated_outer_solver
+    warn_deprecated_outer_solver(getattr(args, "outer", None),
+                                 context="mpi/worker")
     comm = MPI.COMM_WORLD
     try:
         validate_rank_count(int(comm.Get_size()))

@@ -387,15 +387,18 @@ def main(argv=None) -> int:
              "      post-smoothing it is both the fewest-iteration and the\n"
              "      fastest arm: 2 iterations / 0.20 s on L24x64, vs QUDA MG\n"
              "      0.257 s.\n"
-             "  ca-gcr: communication-avoiding block GCR (4 directions per\n"
+             "  ca-gcr: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。\n"
+             "      Communication-avoiding block GCR (4 directions per\n"
              "      block + 4x4 Gram); kept for ablation and legacy.  Its\n"
              "      block_dim=4 makes one outer iteration cost 8 fine dslash\n"
              "      applications plus 4 V-cycles, so it needs 12 directions\n"
              "      (1.40 s) where FGMRES needs 2.\n"
-             "  bicgstab: 1.3x only -- do NOT use it to judge whether MG\n"
+             "  bicgstab: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。\n"
+             "      1.3x only -- do NOT use it to judge whether MG\n"
              "      helps, its short recurrence resets after every\n"
              "      correction.\n"
-             "  cg: rejected at argument parsing.  The Schur complement is\n"
+             "  cg: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，\n"
+             "      后续不再更新。Rejected at argument parsing: the Schur complement is\n"
              "      gamma5-Hermitian but INDEFINITE (eig(g5 S) in\n"
              "      [-1.2437, +1.2441]), so CG diverges regardless of the\n"
              "      preconditioner.")
@@ -429,6 +432,9 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_qcu_multigrid.json")
     args = parser.parse_args(argv)
+    from pyqcu._multigrid_warnings import warn_deprecated_outer_solver
+    warn_deprecated_outer_solver(args.outer, backend="cuda",
+                                 context="simple/qcu_multigrid")
     # This is a single-process driver: its "independent" true residual is a
     # local torch norm (no MPI Allreduce) and all ranks write the same report
     # and output paths.  Multi-rank runs must go through mpi.worker, which has
@@ -550,7 +556,8 @@ def main(argv=None) -> int:
     if args.deflate:
         runtime.params[define._MG_USE_DEFLATE_] = 1
     runtime.params[define._MG_USE_OUTER_MODE_] = {
-        "bicgstab": 0,
+        # Explicit deprecated bit: a zero word now means FGMRES in C++.
+        "bicgstab": define._MG_MODE_BICGSTAB_,
         "cg": define._MG_MODE_CG_,
         "fgmres": define._MG_MODE_FGMRES_,
         "ca-gcr": define._MG_MODE_CA_GCR_,

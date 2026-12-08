@@ -33,7 +33,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--outer", choices=("ca-gcr", "fgmres", "bicgstab"), default="fgmres",
         help="outer Krylov solver (default fgmres, the measured-fastest qcu-mg "
-             "arm on L24x64: 2 iterations / 0.20 s)")
+             "arm on L24x64: 2 iterations / 0.20 s).\n"
+             "ca-gcr / bicgstab: **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。")
     parser.add_argument(
         "--smoother", choices=("default", "mr", "chebyshev"),
         default="mr")

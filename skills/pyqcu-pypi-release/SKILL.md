@@ -57,7 +57,7 @@ metadata:
 - 0.1.1 相对 0.1.0 的全部增量（元数据修正版，无算法改动）：`pyproject.toml`
   增加 3 个中文项目链接；`README.md` 增加 `## Repositories` 表与中英互链；
   新增 `README.zh-CN.md` 并写入 `MANIFEST.in`；`docs/en|zh/conf.py`、两语
-  `install.md`、两语 `performance.md` 的版本引用改为 0.1.1；
+  `install.md`、两语 `dev/performance.md` 的版本引用改为 0.1.1；
   `pyqcu/testing/release_check.py` 增加 “sdist Chinese README”“PyPI project
   links”“PyPI repositories section” 三项检查。
 - `logs/v20261109.txt` 是本次两次发布的合并台账（0.1.0 节 + 0.1.1 节，含构建、
@@ -83,7 +83,7 @@ metadata:
 - README 不写死版本：`README.md` 与 `README.zh-CN.md` 全文没有 `0.1.x`
   字面量，只写 “source archive”。新增文案不要引入版本号，否则会多一个漏改点。
 - 两语 `overview.md`（英文 “This release is …” / 中文 “本版本为 …”）和
-  `performance.md`（`pyqcu==<ver>` 与本地实测段落）还有散文版本引用，没有
+  `dev/performance.md`（`pyqcu==<ver>` 与本地实测段落）还有散文版本引用，没有
   自动检查兜底，只能靠下一条的 grep 找全。
 - 改完必须 grep 旧版本：
   `grep -rn "<oldver>" --include=*.py --include=*.toml --include=*.md --include=*.txt --include=*.in . | grep -v '^./logs/' | grep -v '^./data/' | grep -v '^./build/'`。

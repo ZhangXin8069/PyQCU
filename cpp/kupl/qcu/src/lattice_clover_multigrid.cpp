@@ -64,7 +64,7 @@ bool mg_env_enabled(const char *name) {
 //
 // _MG_USE_OUTER_MODE_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
 // CA-GCR, BiCGStabL and CG outer solvers. Here there is only the FGMRES arm, so
-// kMgModeFgmres (CUDA's run_gcr) and kMgModeMrSmoother name the solver this file
+// kMgModeFgmres (CUDA's run_fgmres) and kMgModeMrSmoother name the solver this file
 // already runs and are accepted; every other bit is rejected by
 // mg_kupl_rejected_mode_bits() rather than silently downgraded to FGMRES.
 // The measured reason the outer solver matters at all: MG lowers the iteration
@@ -310,7 +310,7 @@ public:
     if (num_levels_ < 1 || num_levels_ > 5) {
       throw std::runtime_error("legacy Clover-MG level count must be 1..5");
     }
-    // _MG_USE_OUTER_MODE_ selects the outer solver on CUDA (run_gcr / run_ca_gcr /
+    // _MG_USE_OUTER_MODE_ selects the outer solver on CUDA (run_fgmres / run_ca_gcr /
     // run_bicgstab_l / run_cg_mg). This backend has one outer solver, FGMRES(10)
     // with MR smoothing and a coarse cycle as M^-1, so the two bits that describe
     // exactly that (kMgModeFgmres, kMgModeMrSmoother) are accepted instead of
@@ -1661,7 +1661,7 @@ private:
       // A collapsed block is a numerical event, not a reason to return a
       // contaminated solution: restart the solve on the already validated
       // FGMRES path with the SAME hierarchy and the current x as the initial
-      // guess. CUDA clears its convergence history and calls run_gcr() from a
+      // guess. CUDA clears its convergence history and calls run_fgmres() from a
       // zeroed x; here x is not zeroed, so the remaining work is correct.
       if (params_[kNodeRank] == 0 && params_[kVerbose] != 0) {
         std::fprintf(stdout,

@@ -4548,14 +4548,24 @@ def _configure_legacy_mg(option: NativeCase, controls: _Controls,
     # was deleted, so nothing reads a correction interval any more.
     params[define._MG_MU_PRE_] = int(getattr(option, "mg_nu_pre", 0) or 0)
     mg_nu_post = int(getattr(option, "mg_nu_post", 0) or 0)
-    if mg_nu_post > 0:
-        # The KUPL engine does not consume the outer-mode word (its wrapper
-        # rejects CUDA mu_post bits); only CUDA implements post-smoothing.
-        if str(option.backend) != "cuda":
-            raise ValueError(
-                "mg_nu_post is only implemented by the CUDA native MG; "
-                f"backend {option.backend!r} cannot honor it")
-        params[define._MG_USE_OUTER_MODE_] = define.encode_mu_post(mg_nu_post)
+    backend_name = str(option.backend)
+    # Production default outer (2026-12-07, all qcu-mg ports): right-
+    # preconditioned FGMRES(10).  A zero mode word would select the deprecated
+    # plain-BiCGStab outer arm on CUDA, so write the FGMRES bit explicitly.
+    if backend_name == "cuda":
+        post = mg_nu_post if mg_nu_post > 0 else 20
+        params[define._MG_USE_OUTER_MODE_] = (
+            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_
+            | int(define.encode_mu_post(post)))
+    else:
+        # KUPL's only outer solver is FGMRES; keep CUDA's mu_post packing
+        # bits out of its word (its wrapper rejects them).
+        params[define._MG_USE_OUTER_MODE_] = (
+            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_)
+    if mg_nu_post > 0 and backend_name != "cuda":
+        raise ValueError(
+            "mg_nu_post is only implemented by the CUDA native MG; "
+            f"backend {option.backend!r} cannot honor it")
     if len(assets) < depth - 1:
         raise ValueError(
             f"mg_levels={depth} needs {depth - 1} coarse transitions, got "

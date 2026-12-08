@@ -69,8 +69,8 @@ uses an `$ORIGIN` rpath and expects `pyqcu/cuda/libqcu.so`.
 | `coarse_assets ... does not match` | Cache identity, shape, or precision mismatch | Rebuild the cache with the same lattice/block/precision |
 | `process_grid ... does not match MPI size` | Wrong rank grid | Make `prod(process_grid) == MPI.COMM_WORLD.Get_size()` |
 
-For multigrid details, see {doc}`solvers`. For the low-level native ABI, see
-`docs/api_contract.md` in the source repository.
+For multigrid details, see {doc}`solvers`. Native build and ABI details are
+developer material in {doc}`dev/backends`.
 
 ## MPI and layout
 

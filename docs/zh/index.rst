@@ -36,5 +36,20 @@ PyQCU
    solvers
    mixed_precision
    install
-   performance
    troubleshooting
+
+.. toctree::
+   :maxdepth: 2
+   :caption: 开发者指南
+
+   dev/index
+   dev/backends
+   dev/performance
+   dev/testing
+
+.. Hidden compatibility page: the old /performance URL now redirects to the
+   developer guide.
+.. toctree::
+   :hidden:
+
+   performance

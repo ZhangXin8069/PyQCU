@@ -82,12 +82,14 @@ git check-ignore -v docs/en/conf.py docs/zh/conf.py   # 期望无输出（exit 1
 
 ## 3. 站点结构
 
-- 每侧一套独立的 Sphinx 源：`index.rst` + `overview.md`、`usage.md`、`solvers.md`、
-  `performance.md`、`install.md`、`troubleshooting.md` + `conf.py` +
-  `requirements.txt`。
-- `index.rst` 只放站点标题、一句定位、`pip install pyqcu` 代码块和
-  `toctree`（`overview → usage → solvers → performance → install →
-  troubleshooting`，中英顺序一致）。
+- 每侧一套独立的 Sphinx 源：`index.rst` + 用户指南七页（`overview.md`、
+  `quickstart.md`、`usage.md`、`solvers.md`、`mixed_precision.md`、
+  `install.md`、`troubleshooting.md`）+ 开发者指南四页（`dev/index.md`、
+  `dev/backends.md`、`dev/performance.md`、`dev/testing.md`）+ `conf.py` +
+  `requirements.txt`。`usage.md` 用 MyST literalinclude 嵌入完整程序
+  `guide/production.py`。
+- `index.rst` 只放站点标题、一句定位、`pip install pyqcu` 代码块和两个
+  `toctree`（用户指南 + 开发者指南，中英顺序一致）。
 - 正文用 MyST Markdown；`conf.py` 用 `extensions = ["myst_parser"]`、
   `source_suffix = {".rst": "restructuredtext", ".md": "markdown"}`、
   `master_doc = "index"`、`html_theme = "sphinx_rtd_theme"`、
@@ -134,8 +136,8 @@ python -m pyqcu.testing.docs_examples --keep-going
   重命名会连带打断后续块）。加入 `solvers.md` 与 `troubleshooting.md` 后的基线：
   **30 ok / 8 skipped / 0 failed**（en+zh 共 38 个 python 块）。
 - 两个容易踩的匹配细节：块必须写成行首的 python 围栏（带 info-string 后缀或缩进就
-  不会被收集）；未闭合围栏会让正则吞掉后续内容。`performance.md` 当前只有 bash 块，
-  **bash 块从不被执行**，其中的命令路径只能靠人工复核。
+  不会被收集）；未闭合围栏会让正则吞掉后续内容。`dev/performance.md` 当前只有
+  bash 块，**bash 块从不被执行**，其中的命令路径只能靠人工复核。
 - `# docs-skip` 只用于环境依赖块（例如需要本机原生 KUPL 库的 import）。用它掩盖
   真实失败会让门失效；跳过计数仍会打印，交付时要把 `ok/skipped/failed` 三个数字
   一起报。
@@ -186,7 +188,7 @@ done
 | `docs/{en,zh}/conf.py` | `version = "0.1"`、`release = "0.1.1"` | 站点页脚显示旧补丁号 |
 | `docs/{en,zh}/overview.md` | “This release is `0.1.1`” / “本版本为 `0.1.1`” | 概览与 PyPI 不一致 |
 | `docs/{en,zh}/install.md` | `assert report["version"] == "0.1.1"`、`assert pyqcu.__version__ == "0.1.1"` | **docs_examples 直接失败**，不是外观问题 |
-| `docs/{en,zh}/performance.md` | 本机验证段的 `pyqcu==0.1.1` | 本机构建基线失真 |
+| `docs/{en,zh}/dev/performance.md` | 本机验证段的 `pyqcu==0.1.1` | 本机构建基线失真 |
 
 ```bash
 rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
@@ -200,9 +202,9 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
 - 站点视角是**已发布包**：用户能做的是 `pip install pyqcu`、`python -m pyqcu`、
   公共 API import。首页和安装页必须能只靠 PyPI 走通“安装 → 自检”。
 - **不把仓库内 `pyqcu/testing/**` 写成用户入口**；这些驱动不在 sdist 里。0.1.1 的
-  现状偏差：`docs/{en,zh}/performance.md` 各有 5 行、`install.md` 各有 3 行仍带
-  `pyqcu/testing/...`（复现与正确性小节）。这是待清理项，不是可模仿的模板；
-  新增内容一律用公共 API 或 `python -m` 入口。
+  现状：用户页 `install.md` 仍有 3 行 `pyqcu/testing/...`（复现与正确性小节），
+  属于待清理项；`docs/{en,zh}/dev/performance.md` 是开发者页面，允许引用
+  源码 checkout 路径。新增用户内容一律用公共 API 或 `python -m` 入口。
 - 性能页每一行必须同时给出：平台（设备/CPU/GPU 型号与架构）、格点与精度、后端与
   求解器、线程/MPI 布局、结果（时间 + 迭代数 + 真残差）、比较值、来源文档与
   复现条件。缺任一项该行不能进表。
@@ -249,5 +251,6 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
 - `duration=35s` 是成功构建的单次观测值，不是耗时承诺。
 - RTD 的 per-language 配置文件选择、翻译添加、token 权限都在网页侧，仓库内无法
   自证，也无法用 CLI 复核。
-- `docs/{en,zh}/performance.md` 与 `install.md` 的 `pyqcu/testing/**` 路径属于 0.1.1
-  现状，是否在下一版移出站点需随发布决定，本文只登记偏差。
+- `docs/{en,zh}/dev/performance.md` 的 `pyqcu/testing/**` 路径属于开发者页面；
+  用户页 `install.md` 的少量源码路径是否在下一版移出站点需随发布决定，本文只
+  登记偏差。

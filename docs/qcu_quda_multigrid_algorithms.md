@@ -1,5 +1,11 @@
 # QCU 与 QUDA MultiGrid 算法组成
 
+> **2026-12-09 政策**：Strict-MG 事实弃用，接口保留、调用警告；除非用户强制要求，
+> 后续批次不更新 Strict-MG。本文为历史证据，正文保留原样。
+>
+> **同政策**：qcu-mg outer 的 `ca-gcr`、`bicgstab*` 与 `cg` 事实弃用，保留接口、仅作对照/消融；
+> 除非开发者明确要求，后续不再更新；生产 outer 用 FGMRES。
+
 本文对比 PyQCU 当前 legacy CUDA MultiGrid 与当前仓库实际使用的 QUDA/PyQUDA
 MultiGrid。重点是算法组成和执行顺序，不把 Strict-MG、Python 参考 MG 或 KUPL MG
 混入同一口径。
@@ -22,7 +28,7 @@ CUDA QCU 的生产进程、MPI rank 与设备映射，以及测试专用
 | 入口 | `applyCloverMultigridQcu` | `quda_multigrid.py` -> PyQUDA -> QUDA |
 | 当前主要实现 | `cpp/cuda/qcu/include/lattice_clover_multigrid.h` | 本地 QUDA 1.1.0-sm70 + PyQUDA 0.10.54 |
 | fine operator | Clover-Wilson even/odd Schur 补 | Clover-Wilson MATPC even-even direct solve |
-| 当前验证模型 | `simple/qcu_multigrid.py` 默认 mode=0 | `simple/quda_multigrid.py` 默认 PyQUDA MG 参数 |
+| 当前验证模型 | `simple/qcu_multigrid.py` 默认 FGMRES（mode 字 0 由 C++ 改写为 FGMRES\|MR） | `simple/quda_multigrid.py` 默认 PyQUDA MG 参数 |
 
 > 本文所述 QCU 是 legacy `applyCloverMultigridQcu`。Strict-MG 使用
 > `applyMultigridStrictFgmresQcu`、full-coarse hierarchy、MATPC 和 fused FGMRES，
@@ -33,9 +39,9 @@ CUDA QCU 的生产进程、MPI rank 与设备映射，以及测试专用
 | 组成 | QCU legacy MG | QUDA/PyQUDA MG |
 |---|---|---|
 | fine preconditioning | odd-site Schur 补 | even-even MATPC |
-| 默认 outer solver | BiCGStab | GCR，`gcrNkrylov=8` |
-| MG 与 outer 的关系 | 默认是周期 additive coarse correction；FGMRES/CA-GCR 模式下才是右预条件 | MG 作为 GCR 的右预条件 |
-| 默认 smoother | 默认 BiCGStab 外层路径无 fine smoother；MG 预条件路径默认固定步 CG | CA-GCR，默认 `nu_pre=0`、`nu_post=8` |
+| 默认 outer solver | FGMRES(10)；旧 BiCGStab 需显式弃用位 512 | GCR，`gcrNkrylov=8` |
+| MG 与 outer 的关系 | 默认 FGMRES 右预条件；仅旧 BiCGStab(512) 是周期 additive coarse correction | MG 作为 GCR 的右预条件 |
+| 默认 smoother | FGMRES 默认 MR 后平滑；旧 BiCGStab 消融路径无 fine smoother | CA-GCR，默认 `nu_pre=0`、`nu_post=8` |
 | cycle | 默认 V；可编码 W/F/K | 默认 `QUDA_MG_CYCLE_RECURSIVE` |
 | coarse operator | Schur `A_c=P^H S P`，33-tensor stencil | aggregate blocked Galerkin coarse operator |
 | 粗层求解 | guarded BiCGStab | 非终端 GCR；终端 CA-GCR |
@@ -70,10 +76,10 @@ flowchart TD
     A["Clover-Wilson D"] --> B["even/odd Schur 预处理"]
     B --> C["S x_o = b_o + k H_oe D_ee^-1 b_e"]
     C --> D{"params[54] 外层模式"}
-    D -->|"0: 默认"| E["BiCGStab"]
-    D -->|"128"| F["BiCGStabL(2)"]
-    D -->|"1"| G["FGMRES(10), MG 右预条件"]
-    D -->|"8"| H["CA-GCR block=4, MG 右预条件"]
+    D -->|"0（默认）/ 1"| G["FGMRES(10), MG 右预条件"]
+    D -->|"512（弃用）"| E["BiCGStab（仅消融）"]
+    D -->|"128（弃用）"| F["BiCGStabL(2)"]
+    D -->|"8（弃用）"| H["CA-GCR block=4, MG 右预条件"]
 
     E --> I["按 num_restart 做周期 coarse correction"]
     F --> I
@@ -144,14 +150,15 @@ mu_pre 步 CG/MR/Chebyshev
 
 注意：
 
-- 默认 mode=0 的 BiCGStab + 周期粗校正路径不调用 `apply_mg_prec()`，因此
-  `_MG_MU_PRE_` 在该默认路径中不参与 fine smoothing。
+- 显式 `_MG_MODE_BICGSTAB_`(512，弃用) 的旧 BiCGStab + 周期粗校正路径不调用
+  `apply_mg_prec()`，因此 `_MG_MU_PRE_` 在该消融路径中不参与 fine smoothing。
+  未写 mode 字（0）现在由 C++ 默认改写为 `FGMRES|MR`。
 - `LatticeSap`/SAP kernel 仍存在，但当前主路径没有调用；早期 SAP pre-smoothing
   实验因性能收益不足已停用。
 
 ### 3.4 主循环
 
-#### 默认 BiCGStab + 周期粗校正
+#### 旧 BiCGStab + 周期粗校正（显式 `_MG_MODE_BICGSTAB_`=512，弃用）
 
 ```mermaid
 flowchart TD
@@ -421,8 +428,8 @@ smoother 和下一层 cycle。
 | 维度 | QCU legacy MG | QUDA/PyQUDA MG |
 |---|---|---|
 | fine system | odd Schur \(S\) | even-even MATPC |
-| outer solver | 默认 BiCGStab；可选 BiCGStabL/FGMRES/CA-GCR | GCR(8) |
-| MG 角色 | 默认 additive periodic correction；部分模式为右预条件 | GCR 的右预条件 |
+| outer solver | 默认 FGMRES(10)；显式 512 为弃用 BiCGStab；BiCGStabL/CA-GCR 亦弃用 | GCR(8) |
+| MG 角色 | 默认 FGMRES 右预条件；旧 BiCGStab(512) 为 additive periodic correction | GCR 的右预条件 |
 | cycle | V/W/F/K；默认 V | recursive |
 | pre-smoother | MG 预条件路径为固定步 CG/MR/Cheb；周期校正路径无 fine pre-smooth | CA-GCR，默认 0 步 |
 | post-smoother | 粗中间层有 coarse relaxer；MG 预条件无 fine post-smooth | CA-GCR，默认 8 步 |
@@ -474,7 +481,7 @@ MATPC direct solve
 - 33-tensor coarse operator：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
 - mode bit 解析：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
 - coarse V/W/F/K：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
-- 默认 BiCGStab + correction gate：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
+- 旧 BiCGStab + correction gate（显式 512，弃用）：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
 - fixed-step CG/MR/Chebyshev MG preconditioner：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
 - FGMRES：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)
 - CA-GCR：[`lattice_clover_multigrid.h`](../cpp/cuda/qcu/include/lattice_clover_multigrid.h)

@@ -135,22 +135,28 @@ namespace qcu {
 // Persistent strict hierarchy handle.  Keep it outside both the LatticeSet
 // slots (1..24) and the four-slot coarse-asset region (60..79).
 #define _SET_PTRS_STRICT_HIERARCHY_ 80
-// _MG_USE_OUTER_MODE_ (slot 54) is a backwards-compatible mode bit mask that
-// selects the outer Krylov solver.  Existing callers that write 0/1 retain
-// their original semantics; the additional algorithms deliberately live in the
-// unused high bits so the params[58] ABI remains unchanged.
+// _MG_USE_OUTER_MODE_ (slot 54) is a mode bit mask that selects the outer
+// Krylov solver.  An untouched zero word now means FGMRES(10)+MR (2026-12-09,
+// unified with every Python entry); the historical plain-BiCGStab arm moved to
+// the explicit _MG_MODE_BICGSTAB_ bit so it remains available only as an
+// ablation.  The additional algorithms live in unused high bits, so the
+// params[58] ABI stays unchanged.
 //
-// Note the spelling: bit 1 runs run_gcr(), which is an FGMRES(10) with Givens
-// QR, so the bit is named _MG_MODE_FGMRES_.  The block GCR is bit 8.  Both the
-// slot and the bit used to be spelled "GCR", which made a FGMRES run look like
-// a GCR run in every log and report; do not reintroduce that name.
+// Bit 1 selects run_fgmres(): FGMRES(10) with Givens QR, so the bit is named
+// _MG_MODE_FGMRES_.  The block GCR is a different algorithm and lives in bit 8
+// (run_ca_gcr()).  Do not reuse "GCR" for the FGMRES arm: that historical
+// spelling made a FGMRES run look like a GCR run in every log and report.
 #define _MG_MODE_FGMRES_ 1
 #define _MG_MODE_MR_SMOOTHER_ 2
 #define _MG_MODE_CHEBYSHEV_ 4
+// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
+// 后续不再更新。
 #define _MG_MODE_CA_GCR_ 8
 #define _MG_MODE_W_CYCLE_ 16
 #define _MG_MODE_F_CYCLE_ 32
 #define _MG_MODE_K_CYCLE_ 64
+// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
+// 后续不再更新。
 #define _MG_MODE_BICGSTABL_ 128
 /* CG outer solver with MG preconditioning.  UNSUPPORTED, fail-closed: the
  * Clover Schur complement is only gamma5-Hermitian and gamma5*S is Hermitian
@@ -159,6 +165,11 @@ namespace qcu {
  * reason and skips the solve.  Use _MG_MODE_FGMRES_ (FGMRES) or
  * _MG_MODE_CA_GCR_; see pyqcu/cuda/define.py and
  * skills/pyqcu-cpp-qcu/SKILL.md for the 2x3 fine-only-vs-MG ablation. */
+// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
+// 后续不再更新。
+// 事实弃用（2026-12-09）：显式选择旧的 plain-BiCGStab 外层，仅作消融；
+// 除非开发者明确要求，后续不再更新。不写该位时 FGMRES 是默认外层。
+#define _MG_MODE_BICGSTAB_ 512
 #define _MG_MODE_CG_ 256
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)
 // V-cycle post-smoothing count packed into the outer-mode word bits 16..23 as

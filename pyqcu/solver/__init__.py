@@ -49,6 +49,14 @@ control=...)`` calls the native whole-solve entry point.  ``QcuRuntime`` owns
 the ABI tables and ``KuplLinearOperator``/``CudaLinearOperator`` bind the
 operator; see ``docs/en/usage.md`` for the complete verified example.
 
+Mixed precision
+---------------
+
+``pyqcu.torch.solver.mixed_bistabcg`` is the Torch reliable-update route: the
+Krylov recurrence runs in ``complex64`` while the solution and periodic true
+residual stay in the high precision.  It needs a ``build_operator(dtype)``
+factory and is exported here for backend-neutral callers.
+
 All public objects are re-exported here for backward compatibility; the
 implementation modules remain the place to read the algorithms.
 """
@@ -65,6 +73,7 @@ from pyqcu.torch.solver import StrictMultigrid as StrictMultigrid
 from pyqcu.torch.solver import StrictTransfer as StrictTransfer
 from pyqcu.torch.solver import bistabcg as bistabcg
 from pyqcu.torch.solver import bistabcg_history as bistabcg_history
+from pyqcu.torch.solver import mixed_bistabcg as mixed_bistabcg
 from pyqcu.torch.solver import block_bicgstab as block_bicgstab
 from pyqcu.torch.solver import cacg as cacg
 from pyqcu.torch.solver import fgmres as fgmres
@@ -128,6 +137,7 @@ __all__ = [
     "StrictTransfer",
     "bistabcg",
     "bistabcg_history",
+    "mixed_bistabcg",
     "block_bicgstab",
     "cacg",
     "fgmres",

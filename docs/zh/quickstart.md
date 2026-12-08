@@ -1,78 +1,55 @@
 # 快速开始
 
-本页是从 `pip install` 到一次可验证的 Clover 求解的最短路径。每个代码块
-都是完整程序：复制到文件里运行，并检查打印出的残差。更大的生产用法见
-{doc}`usage`。
+本页是从安装到一次可验证生产求解的最短路径。完整程序见 {doc}`usage`；
+这里只说明如何开始。
 
-## 1. 安装与自检
+## 1. 安装与验证
 
 ```bash
 pip install pyqcu
-pyqcu --selftest        # Torch always runs; missing KUPL/CUDA shows SKIP
+pyqcu --json        # 包位置与后端可用性
+pyqcu --selftest    # 每个可用内核跑一次小规模求解
 ```
 
-`pyqcu --selftest` 会在每个可用后端上解一个小系统，`--json` 输出机器可读
-报告。KUPL 或 CUDA 的 `SKIP` 只表示可选原生后端未构建，不是安装失败。
+KUPL 或 CUDA 显示 `SKIP` 表示该可选原生库没有安装，不是安装失败；
+`FAIL` 表示内核实际运行了，但独立残差检查未通过。
 
-## 2. 生成规范场
+## 2. 运行生产程序
 
-PyQCU 张量把四个时空轴放在最后：
+复制 [`docs/zh/guide/production.py`](guide/production.py) 并运行。它会读取或
+生成规范场，做 stout 涂抹，构造 Laplace 本征矢源，求解，验证真残差，并写出
+HDF5 + JSON：
 
-```python
-import torch
-from pyqcu import lattice
-
-lattice_shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *lattice_shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-assert lattice.check_su3(U, tol=1e-3)
+```bash
+# Torch 内核（CPU），小格点
+python production.py --kernel torch-qcu --dtype c64 --device cpu \
+  --lat 8 8 8 16 --mass 0.05 --csw 1.160920226 --tol 1e-6 \
+  --solver mg --levels 2 --dof 12 12 \
+  --stout-nstep 1 --source laplace-eigen \
+  --output solution.h5 --report report.json
 ```
 
-规范场 `[3, 3, 4, X, Y, Z, T]`；费米子 `[4, 3, X, Y, Z, T]`；
-Clover 项 `[4, 3, 4, 3, X, Y, Z, T]`。
+把 `--kernel` 换成 `kupl-qcu`（CPU）或 `cuda-qcu`（一个进程一张卡）。
+省略 `--grid` 时按 MPI world size 自动分配 rank 网格。
 
-## 3. 构建 Clover 算子
+## 3. 读取结果
 
-`kappa = 1 / (2 * mass + 8)`，与 Clover 系数 `csw` 相互独立。complex128
-场请把 `kappa` 传成 Python float（或 float64 张量）；默认的
-`torch.Tensor([...])` 是 float32，会把 Clover 系数舍入。
+程序打印一行摘要并写出 `report.json`：
 
-```python
-from pyqcu.torch import dslash
-
-kappa = torch.tensor([0.125])
-clover = dslash.make_clover(U=U, kappa=kappa, csw=1.0, verbose=False)
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=kappa, u_0=torch.tensor([1.0]),
-    support_parity=False, verbose=False)
+```text
+kernel=torch-qcu solver=legacy-mg residual=9.8e-07 acceptance=2.4e-04 status=PASS
+iters=50 timers=... total=4.5s
 ```
 
-`operator.matvec(x)` 作用完整 Wilson+Clover 算子
-`D = I + T_clover - (kappa/u_0) * hopping`。
+* `status=PASS`：独立重算的 `||D x - b|| / ||b||` 低于
+  `max(10*tol, 2048*eps)`。
+* `status=FAIL`：未达标；不发布解文件。
+* 退出码 2 且显示 `SKIP`：请求的原生内核不存在。
 
-## 4. 求解并复核真残差
+## 4. 下一步
 
-```python
-from pyqcu.torch import solver
-
-b = torch.randn((4, 3, *lattice_shape), dtype=torch.complex64)
-x = solver.bistabcg(
-    b=b, matvec=operator.matvec, tol=1e-5, max_iter=300,
-    x0=torch.zeros_like(b), if_rtol=True, verbose=False)
-
-residual = torch.linalg.vector_norm(operator.matvec(x) - b) \
-    / torch.linalg.vector_norm(b)
-print(f"true residual = {float(residual):.3e}")
-assert residual < 1e-3
-```
-
-求解器返回解；**独立重算**的 `||D x - b|| / ||b||` 才是应报告的数。不要把
-求解器内部的递推残差当成最终结果。
-
-## 5. 下一步
-
-* {doc}`usage` — 生产用法：多重网格、KUPL/CUDA 原生求解、多右端项、混合
-  精度、涂抹与 HDF5。
-* {doc}`solvers` — 求解器选择与精确调用签名。
-* {doc}`install` — 原生后端构建与环境变量。
-* {doc}`troubleshooting` — 安装与求解器故障。
+* {doc}`usage` — 完整注释程序、输入输出格式与全部用户选项。
+* {doc}`solvers` — 求解器选择与 MG 控制。
+* {doc}`mixed_precision` — c64/c128 精化。
+* {doc}`install` — 可选原生构建。
+* {doc}`troubleshooting` — 常见错误。

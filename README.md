@@ -1,17 +1,16 @@
 # PyQCU
 
-**English** | [中文](https://gitlab.itp.ac.cn/ZhangXin8069/PyQCU/-/blob/main/README.zh-CN.md)
+**English** | [中文](README.zh-CN.md)
 
-PyQCU is a lattice-QCD operator and solver toolkit with three execution
-paths:
+PyQCU solves lattice-QCD Dirac equations on CPUs and GPUs/DCUs. One Python
+process is one MPI rank. The same input and the same Python program run on
+three kernels:
 
-* a Torch/CANN backend for CPU, CUDA, and Ascend NPU;
-* an independent C++17 MPI+OpenMP CPU backend (KUPL);
-* a CUDA/DCU C++ backend exposed through a Cython bridge.
-
-It provides Wilson and Clover Dirac operators, stout and Wuppertal smearing,
-BiCGStab/CG/FGMRES solvers, Legacy and Strict multigrid hierarchies, HDF5
-helpers, and a four-dimensional MPI rank grid.
+| `--kernel` | Runs on | Implementation |
+|---|---|---|
+| `cuda-qcu` | NVIDIA GPU / Hygon DCU | C++ CUDA/DCU library through a Cython bridge |
+| `kupl-qcu` | CPU (x86_64 or aarch64) | independent C++17 MPI+OpenMP library |
+| `torch-qcu` | CPU, NVIDIA GPU, Ascend NPU | PyTorch/CANN |
 
 ## Install
 
@@ -19,105 +18,123 @@ helpers, and a four-dimensional MPI rank grid.
 pip install pyqcu
 ```
 
-Requirements: Python 3.9+, Linux, `numpy`, `torch`, `mpi4py`, and `h5py`
-(installed automatically). A C++17 compiler, CMake, and MPI are needed to
-build the KUPL CPU library; `nvcc` is needed for the optional CUDA library.
+Requirements: Python 3.9+, Linux, `numpy`, `torch`, `mpi4py`, and `h5py`.
+A C++17 compiler, CMake, and MPI are needed for the KUPL CPU library; `nvcc`
+(or a DTK `nvcc`) is needed for the optional CUDA/DCU library. A missing
+native toolchain leaves the Torch kernel usable; it does not fail the install.
 
-The package is distributed as a source archive. The first install builds KUPL
-when the toolchain is available and tries CUDA/DCU opportunistically; a
-missing toolchain leaves the pure-Torch paths usable and does not fail the
-install.
+Verify what this machine can run:
 
 ```bash
-# CPU-only
-PYQCU_BUILD_BACKEND=kupl pip install pyqcu
-
-# Require the KUPL build
-PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu
-
-# Build KUPL and CUDA on a machine with nvcc
-PYQCU_BUILD_BACKEND=cuda pip install pyqcu
+pyqcu --json        # package location and backend availability
+pyqcu --selftest    # one small solve per available kernel
 ```
 
-Verify the installation:
+`SKIP` for KUPL or CUDA means that optional native library was not built (or
+no device is visible); it is not a failed installation. `FAIL` means the
+kernel ran and its independent residual check failed.
+
+To build a native kernel explicitly:
 
 ```bash
-pyqcu                 # installed console script; python -m pyqcu is equivalent
-pyqcu --selftest      # Torch/KUPL/CUDA layers; missing native backends show SKIP
-pyqcu --json
+PYQCU_BUILD_BACKEND=kupl pip install pyqcu                       # CPU only
+PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu # hard error if KUPL is missing
+PYQCU_BUILD_BACKEND=cuda pip install pyqcu                       # KUPL + CUDA/DCU
 ```
 
-`pyqcu --selftest` runs a small independent-residual solve on every available
-layer. A missing KUPL or CUDA backend is reported as `SKIP`, not as a failed
+## Run a production solve
+
+The user guide is one complete, runnable program:
+[`docs/en/guide/production.py`](docs/en/guide/production.py). It reads an HDF5
+gauge configuration, stout-smears it, builds a Laplace-eigenvector source,
+solves with the selected kernel, recomputes the true residual independently,
+and writes HDF5 + a JSON timing report.
+
+```bash
+# 4 MPI ranks, native CPU kernel
+mpirun -np 4 python docs/en/guide/production.py \
+  --kernel kupl-qcu --dtype c64 --device cpu \
+  --gauge gauge_32x32x32x64_c64.h5 \
+  --lat 32 32 32 64 --grid 2 2 1 1 \
+  --mass -0.277 --csw 1.160920226 --tol 1e-9 \
+  --solver mg --levels 1 \
+  --stout-nstep 1 --stout-rho 0.125 \
+  --source laplace-eigen \
+  --output solution.h5 --report report.json
+```
+
+Switch the kernel with `--kernel cuda-qcu` (one process per GPU/DCU) or
+`--kernel torch-qcu` (CPU/GPU/NPU). Omit `--grid` to derive the rank grid from
+the MPI world size. `--dtype`, `--device`, `--tol`, `--mass`, `--csw`,
+`--lat`, `--solver`, and the MG parameters are ordinary user inputs; see
+`--help` and the guide page.
+
+For several right-hand sides on the same operator, use
+[`docs/en/guide/mrhs.py`](docs/en/guide/mrhs.py): one setup, `--batch B`
+solves with `pyqcu.solver.solve_mrhs_shared`, an independent true residual per
+source, and a shared-setup vs sequential wall-time comparison. The output is a
+batch HDF5 dataset `[batch, spin, color, X, Y, Z, T]`.
+
+The production solver in the source checkout is
+`pyqcu/testing/simple/mpi/worker.py`; it adds LIME input, native multi-level
+cache build/reuse, and the full JSON ledger.
+
+## Input and output
+
+PyQCU uses HDF5 dataset `data` with the four spacetime axes last:
+
+| Object | Shape | Notes |
+|---|---|---|
+| Gauge configuration | `[3, 3, 4, X, Y, Z, T]` | complex64 or complex128 |
+| Fermion source | `[4, 3, X, Y, Z, T]` | complex64 or complex128 |
+| Solution | `[4, 3, X, Y, Z, T]` | same dtype as the solve |
+
+`kappa = 1 / (2 * mass + 8)` is derived from `--mass`; `--csw` is independent.
+For a complex128 field pass a Python float or a float64 scalar to the Clover
+coefficient; a default float32 tensor scalar rounds it by about `2**-27`.
+
+## Exit status, SKIP, and FAIL
+
+In the production program:
+
+| Status | Meaning |
+|---|---|
+| `PASS` | The independently recomputed `||D x - b|| / ||b||` is below the acceptance threshold (`max(10*tol, 2048*eps)` for the chosen dtype). |
+| `FAIL` | The solve ran but the independent residual missed the threshold, or a non-finite value appeared. No solution file is published. |
+| `SKIP` (exit 2) | The requested native kernel is not installed or no device is visible. Nothing was measured. |
+
+For `pyqcu --selftest`, `SKIP` is reported per kernel and is not a failed
 installation.
 
-## Quick start
+Common problems:
 
-```python
-import torch
-from pyqcu import lattice
-from pyqcu.torch import dslash
-
-shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, seed=7, sigma=0.1)
-assert lattice.check_su3(U, tol=1e-3)
-
-src = torch.randn((4, 3, *shape), dtype=torch.complex64)
-kappa = torch.tensor([0.125])
-out = dslash.give_wilson(src=src, U=U, kappa=kappa)
-assert out.shape == src.shape
-assert torch.isfinite(out).all()
-```
-
-The public layers are `pyqcu.api` (backend-neutral contracts), `pyqcu.lattice`
-(gamma/SU(3) and gauge/source generation), `pyqcu.torch` (Torch operators and
-solvers), `pyqcu.kupl` (CPU ctypes binding), `pyqcu.cuda` (CUDA/DCU Cython
-bridge), `pyqcu.solver` (unified Krylov/Multigrid selectors), and `pyqcu.tools`
-(MPI/layout, HDF5, environment, and plotting helpers).
-
-## Native backends
-
-`python -m pyqcu` reports the package location and whether the KUPL and CUDA
-libraries are available. The KUPL binding searches `PYQCU_KUPL_LIB`, then the
-installed `pyqcu/kupl/libqcu.so`, then the source checkout. The CUDA bridge is
-built only when `nvcc` and the CUDA library are available; the extension uses
-an `$ORIGIN` rpath so it finds the library inside the installed package.
-
-Typical release verification uses a `8x8x16x16` complex64 lattice with a
-Gaussian SU(3) gauge field (`sigma=0.1`, `seed=42`), `mass=0.17`, `csw=1.0`,
-and `atol=1e-6`. On the release machine (WSL2, Intel i7-13620H, RTX 4060
-Laptop sm_89), both the installed KUPL and CUDA paths converged in 26
-iterations with full-lattice true residuals below `3e-7`; the acceptance
-threshold for complex64 is `max(atol, 2048*eps32) ≈ 2.4414e-4`.
-
-## Historical performance
-
-The table records measurements on hardware that is not part of this checkout.
-Absolute seconds are not comparable across machines, and CPU/GPU rows are
-never combined into one speed-up. Raw JSON files for these runs are not
-retained in the current tree; the linked report and git tag are the
-provenance.
-
-| Case | Platform | Lattice / precision | Result | Comparison | Reproducibility |
-|---|---|---|---|---|---|
-| CUDA BiCGStab vs QUDA | Tesla V100-SXM2-32GB, sm_70 | 24³×64, c64 | 0.147801 s / 18 iterations | QUDA 0.156680 s / 19 iterations → 1.060× | Historical; needs V100 and the `dev103`-era checkout |
-| KUPL parity-Schur BiCGStab | Intel Xeon E5-2696 v3, 18 cores | 24³×64, c64 | 8 ranks×2 threads: 7.532 s / 19 iterations | 1 rank×4 threads 19.229 s → 2.553× | Historical; same CPU class required |
-| CUDA Legacy-MG vs QUDA GCR-MG | A100-PCIE-40GB | 32³×64, c64 | 1/2/4 ranks: 0.2145 / 0.2195 / 0.2183 s | QUDA 0.4824 / 0.3144 / 0.2875 s → 2.2495× / 1.4323× / 1.3166× | Historical; needs A100, L32 LIME, E12 cache |
-| CUDA native BiCGStab | A100-PCIE-40GB | 32³×64, c64 | 1 rank 0.1224 s; 2 ranks 0.1154 s | QUDA 0.1304 / 0.0961 s → 1.065× / **0.833×** | Historical; shows the native solver is not universally faster |
-| CUDA Strict-MG vs QUDA aligned MG | Tesla V100-SXM2-32GB | 8×8×8×16, c64 | 0.021693 s / 10 iterations | QUDA 0.144755 s / 8 outer GCR → 6.673× | Time-point evidence; small-lattice fixed overhead dominates |
-| CUDA(HIP) Legacy-MG | DCU Pre-Wukong D160A1, gfx906 | 24³×64, c64 | 1/2/4 ranks: 0.3017 / 0.4619 / 1.0247 s | QUDA blocked; no ratio | Historical; needs the same DCU and DTK |
-
-The full table, including the historical tag-only rows and the local
-`8x8x16x16` measurement, is in the performance documentation.
+* **`grid does not divide lattice` / `local lattice must be even`** — choose a
+  rank grid whose factors divide `--lat` and leave every local extent even.
+* **KUPL `FileNotFoundError`** — no `libqcu.so`; reinstall with a C++/MPI
+  toolchain or point `PYQCU_KUPL_LIB` at an existing library.
+* **CUDA import fails after a successful build** — the library was built for a
+  different architecture; rebuild on the target GPU/DCU.
+* **c64 residual stuck near `2e-4`** — that is the complex64 floor
+  (`2048*eps32 ≈ 2.44e-4`). Use `--dtype c128` for production tolerances.
+* **One rank per device** — never create several GPU workers inside one
+  process; use an MPI rank grid.
+* **`srun` starts singleton MPI processes** — use `srun --mpi=pmix` (or
+  `mpirun`) so the ranks see each other. The program refuses to run when it
+  sees one MPI rank with a multi-task launcher, instead of silently writing
+  the same output from every process.
+* **Cross-kernel comparisons** — pass the same HDF5 source to every run.
+  Generating `--source laplace-eigen` independently can select a different
+  vector in a degenerate subspace, so the solutions are not comparable even
+  though each residual is valid.
 
 ## Documentation
 
 * English — https://pyqcu.readthedocs.io/en/latest/
 * 中文 — https://pyqcu.readthedocs.io/zh-cn/latest/
 
-The documentation sources live in `docs/en/` and `docs/zh/`. Both sites are
-built with Sphinx and MyST; the release check builds them with `-W`.
+The user guide covers installation, the complete production program, solver
+selection, mixed precision, and troubleshooting. Both sites are built with
+Sphinx from `docs/en/` and `docs/zh/`.
 
 ## Repositories
 
@@ -127,26 +144,34 @@ built with Sphinx and MyST; the release check builds them with `-W`.
 | Gitee | 国内发布 — China release mirror | https://gitee.com/zhangxin8069/PyQCU |
 | GitHub | 国外发布 — global release mirror | https://github.com/zhangxin8069/PyQCU |
 
-## From a source checkout
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
+## For developers
+
+The sections above are the user contract. Development material is deliberately
+kept out of the first screen:
+
+* `docs/dev/` — native build/ABI details, the performance measurement
+  protocol, historical comparisons, and the test/benchmark map.
+* `skills/` — the project skill library (environment recipes, backend
+  internals, tuning, release process).
+* `logs/` — current run logs and phase reports; archived reports are read from
+  git tags.
+* `pyqcu/testing/` — integration/performance/QUDA suites and production
+  drivers; intentionally not shipped in the wheel. Formal quick gates are
+  `python -m pyqcu.test --quick`.
+
+Build from a checkout:
 
 ```bash
 git clone git@gitlab.itp.ac.cn:zhangxin8069/PyQCU.git
 cd PyQCU
 source ./env.sh
-
 bash ./install.sh kupl    # CPU KUPL backend
 bash ./install.sh cuda    # CUDA backend + Cython bridge
 QCU_DCU_CUDA_COMPILER=/path/to/dtk/nvcc bash ./install.sh dcu
 ```
-
-Tests and benchmark drivers live under `pyqcu/testing/` and are intentionally
-excluded from the PyPI package:
-
-```bash
-cd pyqcu/testing
-pytest .
-```
-
-## License
-
-MIT. See `LICENSE`.

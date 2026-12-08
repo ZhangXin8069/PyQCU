@@ -29,12 +29,12 @@ nvcc-compatible compiler，使用 `CMakeLists-dcu.txt`，不得调用 NVIDIA 专
 ## 参数协议
 
 - `params` (int32[58])：格点维度、网格大小、数据类型、迭代次数、计划选择、MG 层级配置、`_MG_USE_INIT_GUESS_`(57, x0 热启动；
-  2026-12-07 起 `run_ca_gcr`、BiStabCG 与生产默认 `run_gcr` 都读取；
+  2026-12-07 起 `run_ca_gcr`、BiStabCG 与生产默认 `run_fgmres` 都读取；
   `levels[0].x` 别名 `fermion_out` 奇半，`LegacyMultigrid.setup()` 强制
   `_SET_PLAN_=1`，`applyInit/End` 只接受普通槽 [0,30))
 - `_MG_USE_OUTER_MODE_`(54) 是**外层 Krylov 的模式位掩码**，保持 0/1 兼容：
-  `_MG_MODE_FGMRES_`(1) 选 `run_gcr()`——那其实是 FGMRES(10)+Givens QR，名字是历史
-  误称；`_MG_MODE_CA_GCR_`(8) 选 `run_ca_gcr()`（block GCR），与前者互斥；
+  `_MG_MODE_FGMRES_`(1) 选 `run_fgmres()`（FGMRES(10)+Givens QR）；
+  `_MG_MODE_CA_GCR_`(8) 选 `run_ca_gcr()`（block GCR），两者是不同算法、互斥；
   `_MG_MODE_MR_SMOOTHER_`(2) 启用 QUDA 风格 MR 粗层平滑；`_MG_MODE_CG_`(256) 已
   fail-closed（见下）。不扩展协议长度。
 - **`_MG_MODE_CG_` 不可用**：Clover Schur 补只是 γ5-Hermitian，而 γ5S 是 Hermitian
@@ -335,12 +335,12 @@ null-space 段 `26.524 -> 26.677 s` 在噪声内，33-tensor stencil 仍占绝�
 因此只能报告 BiCG 主循环的 2.85% 收益，不能声称 null-vector 构建已显著提速；
 冷构建下降也不能归因于单一 kernel。
 
-## 2026-12-07 GCR-GATE 自适应预条件门控与 `PYQCU_MG_GATE`
+## 2026-12-07 FGMRES-GATE 自适应预条件门控与 `PYQCU_MG_GATE`
 
-`run_gcr`（FGMRES(10) 外层，`applyCloverMultigridQcu` 的默认路径）内置一个
+`run_fgmres`（FGMRES(10) 外层，`applyCloverMultigridQcu` 的默认路径）内置一个
 自适应门控：把外层残差按窗口 W=6 取几何平均因子，连续两个窗口因子 ≥0.9
 即**永久停用** MG 预条件子，退化为无预条件 FGMRES。`verbose=1` 时打印
-`PYQCU::SOLVER::MULTIGRID:: GCR-GATE: preconditioner disabled (...)`；
+`PYQCU::SOLVER::MULTIGRID:: FGMRES-GATE: preconditioner disabled (...)`；
 worker 会把该消息计数写入报告（`preconditioner_gate_events/disabled`）。
 
 - L32 c128 4 rank 实测：mu15/20/25 的 V-cycle 每 cycle 只降 8–9%，门控触发

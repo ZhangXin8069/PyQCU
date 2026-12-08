@@ -2,6 +2,11 @@
 
 Concrete Torch, CUDA and KUPL hierarchies remain in their backend packages;
 this module only normalizes the public selection and lifecycle interface.
+
+Strict-MultiGrid is **de facto deprecated (2026-12-09)**: the interface is
+retained for comparison/reference, construction emits
+``StrictMultigridDeprecationWarning``, and planned work must skip Strict-MG
+unless the user explicitly requires touching it.
 """
 
 from __future__ import annotations

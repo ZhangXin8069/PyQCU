@@ -8,6 +8,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from pyqcu._multigrid_warnings import warn_strict_multigrid_deprecated
+
 from pyqcu.tools._legacy_mg_cache import (
     LEGACY_MG_ASSET_NAMES,
     canonical_dtype,
@@ -114,6 +116,8 @@ class StrictMultigridCache:
     variant = "strict"
 
     def __init__(self, backend: str = "torch"):
+        warn_strict_multigrid_deprecated(backend=backend,
+                                         context="StrictMultigridCache")
         self.backend = _backend_name(backend)
 
     @staticmethod

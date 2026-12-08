@@ -88,7 +88,7 @@ def child_multigrid_null(library: ctypes.CDLL) -> None:
 def child_multigrid_unsupported_mode(library: ctypes.CDLL) -> None:
     params, argv, set_ptrs, _ = make_state()
     params[17] = 1
-    # _MG_MODE_CA_GCR_, not 1: bit 1 is CUDA's run_gcr / FGMRES arm, which this
+    # _MG_MODE_CA_GCR_, not 1: bit 1 is CUDA's run_fgmres / FGMRES arm, which this
     # backend implements and therefore accepts (see kupl/mg_arithmetic.hpp).
     # CA-GCR is the genuinely unsupported request this gate exists for.
     params[54] = 8

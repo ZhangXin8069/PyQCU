@@ -1,80 +1,58 @@
 # Quick start
 
-This page is the shortest path from `pip install` to a verified Clover solve.
-Every block is a complete program: copy it into a file, run it, and check the
-printed residual. Larger production recipes are in {doc}`usage`.
+This page is the shortest path from installation to a verified production
+solve. The full program is in {doc}`usage`; this page only shows how to start
+it.
 
 ## 1. Install and verify
 
 ```bash
 pip install pyqcu
-pyqcu --selftest        # Torch always runs; missing KUPL/CUDA shows SKIP
+pyqcu --json        # package location and backend availability
+pyqcu --selftest    # one small solve per available kernel
 ```
 
-`pyqcu --selftest` solves a small system on every available layer and prints a
-machine-readable report with `--json`. A `SKIP` for KUPL or CUDA means that
-optional native backend is absent, not that the installation failed.
+`SKIP` for KUPL or CUDA means that optional native library is not installed,
+not that the installation failed. `FAIL` means the kernel ran and its
+independent residual check failed.
 
-## 2. Generate a gauge field
+## 2. Run the production program
 
-PyQCU tensors put the four spacetime axes last:
+Copy [`docs/en/guide/production.py`](guide/production.py) and run it. It reads
+or generates a gauge field, stout-smears it, builds a Laplace-eigenvector
+source, solves, verifies the true residual, and writes HDF5 + JSON:
 
-```python
-import torch
-from pyqcu import lattice
-
-lattice_shape = (8, 8, 8, 8)
-U = torch.zeros((3, 3, 4, *lattice_shape), dtype=torch.complex64)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-assert lattice.check_su3(U, tol=1e-3)
+```bash
+# Torch kernel on CPU, small lattice
+python production.py --kernel torch-qcu --dtype c64 --device cpu \
+  --lat 8 8 8 16 --mass 0.05 --csw 1.160920226 --tol 1e-6 \
+  --solver mg --levels 2 --dof 12 12 \
+  --stout-nstep 1 --source laplace-eigen \
+  --output solution.h5 --report report.json
 ```
 
-Gauge: `[3, 3, 4, X, Y, Z, T]`; fermion: `[4, 3, X, Y, Z, T]`;
-Clover: `[4, 3, 4, 3, X, Y, Z, T]`.
+Switch `--kernel` to `kupl-qcu` (CPU) or `cuda-qcu` (one process per
+GPU/DCU). Omit `--grid` to derive the MPI rank grid from the world size.
 
-## 3. Build the Clover operator
+## 3. Read the result
 
-`kappa = 1 / (2 * mass + 8)` and the Clover coefficient `csw` are independent.
-For a complex128 field pass `kappa` as a Python float (or a `float64` tensor);
-a default `torch.Tensor([...])` is float32 and rounds the coefficient.
+The program prints one summary line and writes `report.json`:
 
-```python
-from pyqcu.torch import dslash
-
-kappa = torch.tensor([0.125])
-clover = dslash.make_clover(U=U, kappa=kappa, csw=1.0, verbose=False)
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=kappa, u_0=torch.tensor([1.0]),
-    support_parity=False, verbose=False)
+```text
+kernel=torch-qcu solver=legacy-mg residual=9.8e-07 acceptance=2.4e-04 status=PASS
+iters=50 timers=... total=4.5s
 ```
 
-`operator.matvec(x)` applies the full Wilson+Clover operator
-`D = I + T_clover - (kappa/u_0) * hopping`.
+* `status=PASS` means the independently recomputed
+  `||D x - b|| / ||b||` is below `max(10*tol, 2048*eps)`.
+* `status=FAIL` means it is not; no solution file is published.
+* Exit code 2 with `SKIP` means the requested native kernel is absent.
 
-## 4. Solve and verify the true residual
+## 4. Where to go next
 
-```python
-from pyqcu.torch import solver
-
-b = torch.randn((4, 3, *lattice_shape), dtype=torch.complex64)
-x = solver.bistabcg(
-    b=b, matvec=operator.matvec, tol=1e-5, max_iter=300,
-    x0=torch.zeros_like(b), if_rtol=True, verbose=False)
-
-residual = torch.linalg.vector_norm(operator.matvec(x) - b) \
-    / torch.linalg.vector_norm(b)
-print(f"true residual = {float(residual):.3e}")
-assert residual < 1e-3
-```
-
-The solver returns the solution; the **independently recomputed**
-`||D x - b|| / ||b||` is the number to report. Never quote the solver's
-internal recurrence residual as the final answer.
-
-## 5. Where to go next
-
-* {doc}`usage` — production recipes: multigrid, native KUPL/CUDA solves,
-  multiple right-hand sides, mixed precision, smearing, HDF5.
-* {doc}`solvers` — which solver to use and the exact call signatures.
-* {doc}`install` — native backend builds and environment variables.
-* {doc}`troubleshooting` — installation and solver failures.
+* {doc}`usage` — the complete annotated program, input/output formats, and
+  every user option.
+* {doc}`solvers` — solver selection and MG controls.
+* {doc}`mixed_precision` — c64/c128 refinement.
+* {doc}`install` — optional native builds.
+* {doc}`troubleshooting` — common errors.

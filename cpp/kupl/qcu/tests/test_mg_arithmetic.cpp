@@ -153,7 +153,7 @@ void run(const char *name) {
 // _MG_USE_GCR_ acceptance; not templated because the decision does not depend on
 // the element type. The accepted values are exactly the ones that describe the
 // solver this backend runs (FGMRES(10) + MR smoothing), so a caller may pass
-// CUDA's params[54] = 1 (run_gcr's bit) and get the same algorithm instead of a
+// CUDA's params[54] = 1 (run_fgmres's bit) and get the same algorithm instead of a
 // refusal. Every other bit must be refused: the mode word is what a
 // CUDA-vs-KUPL comparison is keyed on, so silently running FGMRES under the
 // CA-GCR bit would make the two arms the same arm.

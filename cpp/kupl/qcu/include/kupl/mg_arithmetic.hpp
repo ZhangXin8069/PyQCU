@@ -44,7 +44,7 @@ namespace kupl::qcu {
 // select real code here:
 //
 //   _MG_USE_GCR_ == 0                 historical default: FGMRES + MR
-//   kMgModeFgmres        (1)             CUDA's `run_gcr()`: FGMRES(10) outer
+//   kMgModeFgmres        (1)             CUDA's `run_fgmres()`: FGMRES(10) outer
 //   kMgModeMrSmoother (2)             CUDA's QUDA-style MR coarse smoother
 //   kMgModeCaGcr      (8)             CUDA's `run_ca_gcr()`: block GCR outer
 //   1 | 2, 2 | 8 ...                  the above, with MR smoothing named too

@@ -15,6 +15,9 @@ PyQCU is distributed as a source archive. The first install builds the KUPL
 CPU library when the toolchain is available; a missing toolchain leaves the
 pure-Torch paths usable and does not fail the install.
 
+Choose the CPU or CUDA build of `torch` that matches the machine **before**
+installing PyQCU.
+
 ## Optional extras
 
 | Extra | Adds |
@@ -23,23 +26,7 @@ pure-Torch paths usable and does not fail the install.
 | `pyqcu[monitor]` | `psutil` for memory/process monitoring |
 | `pyqcu[all]` | both |
 
-Choose the CPU or CUDA build of `torch` that matches the machine **before**
-installing PyQCU.
-
-## Native build variables
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `PYQCU_BUILD_BACKEND` | `cuda` | `kupl`, `cuda`, or `dcu`; controls the GPU attempt |
-| `PYQCU_SKIP_NATIVE_BUILD` | unset | `1` skips every native build |
-| `PYQCU_REQUIRE_NATIVE` | unset | `1` makes a missing requested backend a hard error |
-| `PYQCU_KUPL_BUILD_DIR` | `cpp/kupl/qcu/build` | KUPL CMake build directory |
-| `PYQCU_KUPL_LIB` | package library | Explicit KUPL runtime library path |
-| `KUPL_BUILD_TESTS` | `OFF` for pip | Build the KUPL CTest executables |
-| `KUPL_ENABLE_NATIVE` | `OFF` | Compile for the local CPU architecture |
-| `KUPL_ENABLE_LTO` | `OFF` | Link-time optimization |
-
-Examples:
+## Choose the native backend
 
 ```bash
 # CPU-only: build KUPL, skip the GPU attempt
@@ -54,14 +41,15 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu
 
 The installer copies the produced libraries into `pyqcu/kupl/libqcu.so` and
 `pyqcu/cuda/libqcu.so`, so the installed package does not depend on the source
-tree or `LD_LIBRARY_PATH`.
+tree or `LD_LIBRARY_PATH`. The full build-variable table and the native ABI are
+in {doc}`dev/backends`.
 
 ## Verify
 
 ```bash
 pyqcu                    # console script; python -m pyqcu is equivalent
 pyqcu --json             # machine-readable version/backends
-pyqcu --selftest         # solve one small system per available layer
+pyqcu --selftest         # solve one small system per available kernel
 ```
 
 `--selftest` reports a missing KUPL or CUDA library as `SKIP`, not as a failed
@@ -79,8 +67,6 @@ report = json.loads(subprocess.run(
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
 assert report["version"] == "0.1.26"
-kupl = report["backends"]["kupl"]
-assert ("path" in kupl) or ("error" in kupl)  # native backends are optional
 print("pyqcu", report["version"], "at", report["path"])
 ```
 
@@ -97,17 +83,7 @@ QCU_DCU_CUDA_COMPILER=/path/to/dtk/nvcc bash ./install.sh dcu
 ```
 
 The checkout additionally provides the test and benchmark drivers under
-`pyqcu/testing/`; they are excluded from the PyPI package. The full test
-workflow is documented in `docs/testing_workflow.md`.
+`pyqcu/testing/`; they are excluded from the wheel. Developer build and test
+details are in {doc}`dev/backends` and {doc}`dev/testing`.
 
-## Which execution path runs
-
-| Input | Path |
-|---|---|
-| Torch tensor, CPU/CUDA/NPU | `pyqcu.torch` (CPU/CUDA/NPU through `pyqcu.cann`) |
-| NumPy host array | KUPL `ctypes` ABI (`pyqcu.kupl`) |
-| Torch tensor with an explicit native operator | CUDA/DCU or KUPL bridge |
-| No native library | Torch only |
-
-For installation failures see {doc}`troubleshooting`; for solver failures see
-the same checklist.
+For installation failures see {doc}`troubleshooting`.

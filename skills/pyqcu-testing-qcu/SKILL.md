@@ -143,7 +143,7 @@ dev73 的 `multigrid/legacy/` 与 dev74 的 `multigrid/scaling/`（含
 
 ## Large-Volume Multigrid 攻坚套件（当前版）
 
-`pyqcu/testing/qcu/multigrid/benchmarks/large_volume/main.py` — 子命令 run / multi / run_gcr / hotspot（带 `--only` 门控），运行期间产物写入 `out/*.json` 与 `logs/`；阶段报告提交并打 tag 后，从工作区删除对应报告和日志副本。
+`pyqcu/testing/qcu/multigrid/benchmarks/large_volume/main.py` — 子命令 setup / bench / verify / multi / hotspot / check / report / setup_staged（`bench` 默认 FGMRES，`--no-fgmres` 才是弃用的 plain-BiCGStab 消融），运行期间产物写入 `out/*.json` 与 `logs/`；阶段报告提交并打 tag 后，从工作区删除对应报告和日志副本。
 
 结论（16×32×32×48 统一格子）：粗空间 ρ_V=0.9759（连续谱无孤立低模簇），MG>2 目标不可达；
 体积标度 1.5× 体量仅 0.421×，「大格子有利」证伪。但净优化使 V100 上 MG 首次稳定超 BiStabCG

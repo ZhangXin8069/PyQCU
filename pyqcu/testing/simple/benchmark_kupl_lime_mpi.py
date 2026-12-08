@@ -26,7 +26,7 @@ try:
         lime_metadata,
         kupl_fermion_to_qcu, qcu_fermion_to_kupl, qcu_gauge_to_kupl,
         qdp_gauge_to_qcu, read_h5, read_h5_metadata, read_qdp_gauge,
-        resolve_path, solver_acceptance, write_json)
+        resolve_path, solver_acceptance, write_h5, write_json)
 except ImportError:
     from kupl_bistabcg import prebind_kupl_inputs
     from _common import (
@@ -34,7 +34,7 @@ except ImportError:
         lime_metadata,
         kupl_fermion_to_qcu, qcu_fermion_to_kupl, qcu_gauge_to_kupl,
         qdp_gauge_to_qcu, read_h5, read_h5_metadata, read_qdp_gauge,
-        resolve_path, solver_acceptance, write_json)
+        resolve_path, solver_acceptance, write_h5, write_json)
 
 
 PARAMS_SIZE = 58
@@ -43,7 +43,9 @@ ARGV_SIZE = 8
 # boundary-phase word was appended.  A hard-coded 100 here would both reject the
 # real table and index out of bounds when a driver writes the phase slot.
 from pyqcu.kupl import define as _kupl_define
+from pyqcu.tools._boundary import encode_boundary_phase, normalize_boundary_phase
 SET_PTRS_SIZE = _kupl_define._SET_PTRS_SIZE_
+SET_PTRS_BOUNDARY_PHASE = _kupl_define._SET_PTRS_BOUNDARY_PHASE_
 
 LAT_X, LAT_Y, LAT_Z, LAT_T = range(4)
 LAT_XYZT, GRID_X, GRID_Y, GRID_Z, GRID_T = range(4, 9)
@@ -265,7 +267,8 @@ def _independent_true_residual(
         gauge_full: np.ndarray, source: np.ndarray, solution: np.ndarray,
         lattice: tuple[int, int, int, int],
         grid: tuple[int, int, int, int], mass: float, csw: float,
-        threads: int, comm: MPI.Comm) -> float:
+        threads: int, comm: MPI.Comm,
+        boundary_phase: tuple[int, int, int, int] = (1, 1, 1, 1)) -> float:
     """Compute a global full Wilson-Clover residual independently of KUPL."""
     local_solution = kupl_fermion_to_qcu(solution)
     local_source = kupl_fermion_to_qcu(source)
@@ -292,8 +295,29 @@ def _independent_true_residual(
         u0 = torch.ones([1], dtype=real_dtype)
         clover = dslash.make_clover(
             gauge, kappa=kappa_tensor, u_0=u0, csw=float(csw))
+        # This reference field is the root-gathered GLOBAL lattice, but
+        # give_wilson() decides whether a wrap slice is global from the MPI
+        # process grid (tools.give_grid_size/give_grid_index).  On more than
+        # one rank it would skip the antiperiodic sign on rank 0 even though
+        # this field wraps globally (measured 2026-12-09: 2-rank antiperiodic
+        # independent residual 0.2286 instead of 9.8e-11).  Apply the sign to
+        # a gauge copy with the same helper give_wilson() uses, then call the
+        # operator with a trivial phase so the result is rank-count agnostic.
+        wilson_gauge = gauge
+        phase = normalize_boundary_phase(boundary_phase)
+        if any(value < 0 for value in phase):
+            from pyqcu import lattice as _lattice
+            from pyqcu.torch.dslash._wilson import apply_wrap_sign
+
+            wilson_gauge = gauge.clone()
+            for key, value in zip(_lattice.ward_keys, phase):
+                if value < 0:
+                    ward = _lattice.wards[key]
+                    wilson_gauge[..., ward, :, :, :, :] = apply_wrap_sign(
+                        wilson_gauge[..., ward, :, :, :, :], ward,
+                        at_start=False)
         residual = (
-            dslash.give_wilson(src, gauge, kappa_tensor, u0, True) +
+            dslash.give_wilson(src, wilson_gauge, kappa_tensor, u0, True) +
             dslash.give_clover(src, clover) - rhs)
         numerator = float(torch.linalg.vector_norm(residual))
         denominator = max(float(torch.linalg.vector_norm(rhs)), 1.0e-30)
@@ -315,7 +339,7 @@ def _make_control(local: tuple[int, int, int, int],
                   grid: tuple[int, int, int, int], rank: int, size: int,
                   mass: float, atol: float, csw: float, dtype: np.dtype,
                   max_iter: int, seed: int, plan: int,
-                  parity: int) -> ControlState:
+                  parity: int, boundary_word: int = 0) -> ControlState:
     params = np.zeros(PARAMS_SIZE, dtype=np.int32)
     params[LAT_X:LAT_T + 1] = local
     params[LAT_XYZT] = math.prod(local)
@@ -337,6 +361,7 @@ def _make_control(local: tuple[int, int, int, int],
     argv[ATOL] = atol
     argv[CSW] = csw
     set_ptrs = np.zeros(SET_PTRS_SIZE, dtype=np.int64)
+    set_ptrs[SET_PTRS_BOUNDARY_PHASE] = int(boundary_word)
     return ControlState(
         params=np.ascontiguousarray(params),
         argv=np.ascontiguousarray(argv),
@@ -412,6 +437,9 @@ def _rank_environment(rank: int, coordinate: Sequence[int],
             "KUPL_FUSED_BICG_DOTS": os.environ.get("KUPL_FUSED_BICG_DOTS"),
             "KUPL_DISABLE_CLOVER_CACHE": os.environ.get(
                 "KUPL_DISABLE_CLOVER_CACHE"),
+            "KUPL_CLOVER_MIXED": os.environ.get("KUPL_CLOVER_MIXED"),
+            "KUPL_CLOVER_MIXED_DELTA": os.environ.get(
+                "KUPL_CLOVER_MIXED_DELTA"),
             "PYQCU_KUPL_PROFILE": os.environ.get("PYQCU_KUPL_PROFILE"),
         },
     }
@@ -424,10 +452,10 @@ def _run_setup_benchmark(
         grid: tuple[int, int, int, int], rank: int, size: int,
         coordinate: Sequence[int], mass: float, atol: float, csw: float,
         dtype: np.dtype, max_iter: int, seed: int, threads: int,
-        warmups: int, repeats: int) -> dict[str, Any]:
+        warmups: int, repeats: int, boundary_word: int = 0) -> dict[str, Any]:
     state = _make_control(
         local, grid, rank, size, mass, atol, csw, dtype, max_iter,
-        seed, PLAN_CLOVER, parity)
+        seed, PLAN_CLOVER, parity, boundary_word)
     gauge_tensor = NumpyTensor(gauge)
     clover_tensor = NumpyTensor(clover)
     inverse_tensor = NumpyTensor(clover_inv)
@@ -465,10 +493,10 @@ def _run_solver_benchmark(
         grid: tuple[int, int, int, int], rank: int, size: int,
         coordinate: Sequence[int], mass: float, atol: float, csw: float,
         dtype: np.dtype, max_iter: int, seed: int, threads: int,
-        warmups: int, repeats: int) -> dict[str, Any]:
+        warmups: int, repeats: int, boundary_word: int = 0) -> dict[str, Any]:
     state = _make_control(
         local, grid, rank, size, mass, atol, csw, dtype, max_iter,
-        seed, PLAN_SOLVER, TARGET_PARITY)
+        seed, PLAN_SOLVER, TARGET_PARITY, boundary_word)
     tensors = {
         "solution": NumpyTensor(solution),
         "source": NumpyTensor(source),
@@ -601,6 +629,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="optional global HDF5 [spin,color,x,y,z,t] source")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--report", default="performance_kupl_lime_mpi.json")
+    parser.add_argument(
+        "--mixed-precision", action="store_true",
+        help="c128 solve with the G40 mixed-precision Clover BiCGStab "
+             "(c64 Krylov recurrence + c128 solution and reliable updates)")
+    parser.add_argument(
+        "--export-solution", default=None,
+        help="optional HDF5 path for the root-gathered [4,3,x,y,z,t] solution")
+    parser.add_argument(
+        "--boundary-phase", nargs=4, type=float, default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction fermion boundary phase (+1/-1); default periodic")
+    parser.add_argument(
+        "--t-boundary", type=float, default=None,
+        help="QUDA-style temporal phase shortcut (-1 = antiperiodic)")
     args = parser.parse_args(argv)
 
     comm = MPI.COMM_WORLD
@@ -614,6 +656,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "with even local extents; pass --grid explicitly")
     _validate_args(parser, args, size)
 
+    try:
+        boundary_word = encode_boundary_phase(
+            args.boundary_phase, t_boundary=args.t_boundary)
+    except ValueError as error:
+        parser.error(str(error))
+    boundary_phase = normalize_boundary_phase(args.boundary_phase)
+    if args.t_boundary is not None:
+        boundary_phase = (
+            boundary_phase[0], boundary_phase[1], boundary_phase[2],
+            normalize_boundary_phase((1, 1, 1, args.t_boundary))[3])
+
     lattice = tuple(int(value) for value in args.lat)
     grid = tuple(int(value) for value in args.grid)
     local = tuple(global_extent // process_extent for global_extent,
@@ -624,6 +677,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     os.environ["KUPL_OMP_THREADS"] = str(args.threads)
     os.environ["OMP_NUM_THREADS"] = str(args.threads)
+    # G40: the C++ solver reads this switch on every solve, so one process can
+    # run a full-c128 and a mixed-c128 sample by toggling the environment.
+    os.environ["KUPL_CLOVER_MIXED"] = "1" if args.mixed_precision else "0"
     qcu, backend_error = _load_backend()
     if backend_error is not None:
         if rank == 0:
@@ -703,7 +759,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         grid=grid, rank=rank, size=size, coordinate=coordinate, mass=mass,
         atol=args.atol, csw=csw, dtype=dtype, max_iter=args.max_iter,
         seed=args.seed, threads=args.threads, warmups=args.warmups,
-        repeats=args.repeats)
+        repeats=args.repeats, boundary_word=boundary_word)
     setup_even_rank = _run_setup_benchmark(
         parity=0, clover=clover_even, clover_inv=clover_even_inv, **common)
     setup_odd_rank = _run_setup_benchmark(
@@ -716,9 +772,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     true_residual = _independent_true_residual(
         gauge_full=gauge_full, source=source, solution=solution,
         lattice=lattice, grid=grid, mass=mass, csw=csw,
-        threads=args.threads, comm=comm)
+        threads=args.threads, comm=comm, boundary_phase=boundary_phase)
     independent_pass = bool(
         math.isfinite(true_residual) and true_residual <= floor)
+    # G41 evidence: optionally export the root-gathered full solution so the
+    # full-c128 and mixed-c128 runs on the same gauge/source can be compared
+    # element by element outside the solver.
+    global_solution = None
+    if args.export_solution is not None:
+        global_solution = _gather_global_blocks(
+            kupl_fermion_to_qcu(solution), lattice, grid, comm)
 
     local_hashes = {
         "gauge_canonical_sha256": _sha256_array(gauge),
@@ -778,6 +841,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "warmups": args.warmups,
                 "repeats": args.repeats,
                 "rhs_seed": args.seed,
+                "mixed_precision": bool(args.mixed_precision),
+                "mixed_precision_delta": os.environ.get(
+                    "KUPL_CLOVER_MIXED_DELTA"),
+                "boundary_phase": list(boundary_phase),
+                "boundary_phase_word": int(boundary_word),
             },
             "input_prebind_seconds": input_prebind_seconds,
             "inputs": {
@@ -829,6 +897,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "PyQCU CPU Wilson-Clover operator"),
             },
         }
+        if args.export_solution is not None and global_solution is not None:
+            export_path = resolve_path(
+                args.export_solution, Path(args.export_solution).expanduser())
+            write_h5(
+                export_path, global_solution,
+                metadata={
+                    "layout": "[spin,color,x,y,z,t]",
+                    "backend": "kupl",
+                    "dtype": str(dtype),
+                    "mixed_precision": bool(args.mixed_precision),
+                    "mass": mass,
+                    "csw": csw,
+                    "atol": args.atol,
+                    "gauge_sha256": gauge_info["sha256"],
+                    "rhs_global_data_sha256":
+                        source_info["global_data_sha256"],
+                })
+            report["exported_solution"] = {
+                "path": str(export_path),
+                "shape": list(global_solution.shape),
+                "dtype": str(global_solution.dtype),
+                "sha256": _sha256_array(global_solution),
+            }
         write_json(report_path, _jsonable(report))
         summary = {
             "status": report["status"],

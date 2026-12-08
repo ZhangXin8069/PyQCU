@@ -114,6 +114,9 @@ python -m pytest -q \
 
 统一 `Multigrid` 的默认 `variant` 是 `legacy`。测试不得把 Strict 当作隐式默认；
 Strict 用例必须显式写 `variant="strict"` 或直接构造 `StrictMultigrid`。
+**Strict-MG 事实弃用（2026-12-09）**：接口与既有回归保留，但构造会发出
+`StrictMultigridDeprecationWarning`；除非用户强制要求动 Strict-MG，不得新增或
+更新 Strict 用例/实现，也不得把它当默认路径。
 
 模块级 `import tilelang`（try/except 回退）供 `test_matmul` 使用。
 

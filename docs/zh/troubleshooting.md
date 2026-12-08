@@ -67,8 +67,7 @@ rpath，期望 `pyqcu/cuda/libqcu.so` 同目录。
 | `coarse_assets ... does not match` | cache identity/形状/精度不匹配 | 用相同格点/块/精度重建 cache |
 | `process_grid ... does not match MPI size` | rank 网格错误 | 让 `prod(process_grid) == MPI.COMM_WORLD.Get_size()` |
 
-多重网格细节见 {doc}`solvers`；底层原生 ABI 见源码仓库的
-`docs/api_contract.md`。
+多重网格细节见 {doc}`solvers`；原生构建与 ABI 细节见 {doc}`dev/backends`。
 
 ## MPI 与布局
 

@@ -4,6 +4,8 @@ description: 当需要运行或解释 PyQCU/QCU/QUDA 性能基准、公平计时
 ---
 # pyqcu/testing/benchmark
 
+> **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
+
 Performance benchmarks comparing PyTorch, TileLang, and C++ CUDA backend implementations.
 
 GPU/DCU/GPGPU benchmarks keep one Python process = one MPI rank = one device.

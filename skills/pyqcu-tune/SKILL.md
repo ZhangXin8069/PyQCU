@@ -64,7 +64,7 @@ mu）。每个候选在**同一 runtime** 上用真实求解计时；胜者写�
 
 注意：worker 的 `--tune-solver` 只调“c128 外层 + mu_post”。两段式
 （c64 预解）是结构性分支，不在候选内；需要比较它时用两个作业。
-GCR-GATE 会在弱 V-cycle 上触发退化，tuner 测到的就是真实生产行为，
+FGMRES-GATE（历史名 GCR-GATE）会在弱 V-cycle 上触发退化，tuner 测到的就是真实生产行为，
 不要为了“用上 V-cycle”而关闭门控（`PYQCU_MG_GATE=0` 仅作消融，
 L32 实测 mu4 全程预条件 90 s，比退化后的 50 s 更差）。
 

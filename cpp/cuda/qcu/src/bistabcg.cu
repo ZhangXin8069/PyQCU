@@ -336,6 +336,44 @@ __global__ void bistabcg_give_diff2(void *device_x, void *device_ans,
     vec[i] = x[i] - ans[i];
   }
 }
+// ---------------------------------------------------------------------------
+// G40 precision bridges.  A grid-stride loop keeps every launch within the
+// 65535-block limit on large lattices (L24/L48); the arithmetic is a plain
+// element-wise conversion so it is bit-exact for c64 -> c128 and correctly
+// rounded for c128 -> c64.
+// ---------------------------------------------------------------------------
+template <typename Dst, typename Src>
+__global__ void bistabcg_cast_vec(LatticeComplex<Dst> *dst,
+                                  const LatticeComplex<Src> *src, size_t n) {
+  size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  for (; index < n; index += stride) {
+    dst[index] = LatticeComplex<Dst>(static_cast<Dst>(src[index]._data.x),
+                                     static_cast<Dst>(src[index]._data.y));
+  }
+}
+template <typename Dst, typename Src>
+__global__ void bistabcg_add_vec(LatticeComplex<Dst> *dst,
+                                 const LatticeComplex<Src> *src, size_t n) {
+  size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  for (; index < n; index += stride) {
+    dst[index] = LatticeComplex<Dst>(
+        dst[index]._data.x + static_cast<Dst>(src[index]._data.x),
+        dst[index]._data.y + static_cast<Dst>(src[index]._data.y));
+  }
+}
+template <typename Dst, typename Src>
+__global__ void bistabcg_sub_vec(LatticeComplex<Dst> *dst,
+                                 const LatticeComplex<Src> *src, size_t n) {
+  size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  for (; index < n; index += stride) {
+    dst[index] = LatticeComplex<Dst>(
+        dst[index]._data.x - static_cast<Dst>(src[index]._data.x),
+        dst[index]._data.y - static_cast<Dst>(src[index]._data.y));
+  }
+}
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
 template __global__ void bistabcg_give_1beta<double>(void *device_vals);
 template __global__ void bistabcg_give_1beta_rp<double>(void *device_vals);
@@ -390,6 +428,14 @@ template __global__ void bistabcg_give_diff2<double>(void *device_x,
                                                      void *device_ans,
                                                      void *device_vec,
                                                      void *device_vals);
+template __global__ void bistabcg_cast_vec<float, double>(
+    LatticeComplex<float> *dst, const LatticeComplex<double> *src, size_t n);
+template __global__ void bistabcg_cast_vec<double, float>(
+    LatticeComplex<double> *dst, const LatticeComplex<float> *src, size_t n);
+template __global__ void bistabcg_add_vec<double, float>(
+    LatticeComplex<double> *dst, const LatticeComplex<float> *src, size_t n);
+template __global__ void bistabcg_sub_vec<double, float>(
+    LatticeComplex<double> *dst, const LatticeComplex<float> *src, size_t n);
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
 template __global__ void bistabcg_give_1beta<float>(void *device_vals);
 template __global__ void bistabcg_give_1beta_rp<float>(void *device_vals);

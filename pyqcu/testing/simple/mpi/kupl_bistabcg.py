@@ -27,6 +27,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--mixed-precision", action="store_true")
+    parser.add_argument("--export-solution", default=None)
+    parser.add_argument("--boundary-phase", nargs=4, type=float, default=None)
+    parser.add_argument("--t-boundary", type=float, default=None)
     add_mpi_job_options(
         parser, lattice=(8, 8, 8, 16), ranks=2,
         report="kupl_bistabcg_mpi.json")
@@ -55,6 +59,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         forwarded.extend(("--mass", str(args.mass)))
     if args.csw is not None:
         forwarded.extend(("--csw", str(args.csw)))
+    if args.mixed_precision:
+        forwarded.append("--mixed-precision")
+    if args.export_solution is not None:
+        forwarded.extend(("--export-solution", str(args.export_solution)))
+    if args.boundary_phase is not None:
+        forwarded.append("--boundary-phase")
+        forwarded.extend(str(value) for value in args.boundary_phase)
+    if args.t_boundary is not None:
+        forwarded.extend(("--t-boundary", str(args.t_boundary)))
     return run_delegated_mpi(
         "pyqcu.testing.simple.benchmark_kupl_lime_mpi", args, forwarded,
         environment_updates={

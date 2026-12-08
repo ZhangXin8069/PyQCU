@@ -48,9 +48,13 @@ metadata:
   两份配置在 RTD 网页按语言分别指定。
 - `docs/.gitignore` 必须用 `!en/`、`!en/**`、`!zh/`、`!zh/**` 保住源目录；用
   `**/` 把 en/zh 整个忽略，RTD 看到的就是一个没有文档的仓库。
-- 每侧 `index.rst` + `overview.md`/`usage.md`/`solvers.md`/`performance.md`/`install.md`/`troubleshooting.md`，正文是
-  MyST；`conf.py` 不 import `pyqcu`；zh 侧 `language = "zh_CN"`（Sphinx locale）与
-  站点 URL 的 `zh-cn`（RTD 翻译 slug）是两个名字，不能互换。
+- 每侧 `index.rst` + 用户指南七页（`overview.md`/`quickstart.md`/`usage.md`/
+  `solvers.md`/`mixed_precision.md`/`install.md`/`troubleshooting.md`）+
+  开发者指南四页（`dev/index.md`/`dev/backends.md`/`dev/performance.md`/
+  `dev/testing.md`），正文是 MyST；`usage.md` 用 literalinclude 嵌入
+  `guide/production.py`；`conf.py` 不 import `pyqcu`；zh 侧
+  `language = "zh_CN"`（Sphinx locale）与站点 URL 的 `zh-cn`（RTD 翻译 slug）
+  是两个名字，不能互换。
 - 构建门（四条都要过）：
 
 ```bash

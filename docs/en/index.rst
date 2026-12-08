@@ -37,5 +37,20 @@ A first Clover solve (see :doc:`quickstart` for the full program):
    solvers
    mixed_precision
    install
-   performance
    troubleshooting
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Developer guide
+
+   dev/index
+   dev/backends
+   dev/performance
+   dev/testing
+
+.. Hidden compatibility page: the old /performance URL now redirects to the
+   developer guide.
+.. toctree::
+   :hidden:
+
+   performance
