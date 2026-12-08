@@ -12,12 +12,12 @@ conjugate, which is not.  ``dir_ignore`` 0..3 excludes that direction from the
 staple sum and copies its links through unchanged (3D mode); any other value is
 4D.
 
-Multi-rank uses a correctness-first ghost-bordered patch: with
-``support_parallel=True`` the wrapper rebuilds the global gauge with one
-``allgather``, cuts a periodic patch extending two sites beyond the rank-local
-slab, runs the serial native kernel on it and keeps the inner slab.  This
-replicates the global gauge on every rank; a native halo path is still the
-production target.  Without ``support_parallel`` a process grid larger than
+Multi-rank uses a ghost-bordered local patch: with ``support_parallel=True``
+the wrapper cuts a periodic patch extending ``max(2, nstep)`` (rounded up to
+an even width) beyond the rank-local slab, fills the face layers with
+point-to-point MPI exchanges against the six neighbours, runs the serial
+native kernel on the patch and keeps the inner slab.  No rank ever holds the
+global gauge.  Without ``support_parallel`` a process grid larger than
 ``1x1x1x1`` keeps the historical ``RuntimeError``.
 """
 
@@ -188,63 +188,111 @@ def _smear_multi_rank(U: torch.Tensor, *, nstep: int, rho: float,
                       grid: list[int]) -> torch.Tensor:
     """Distributed stout via a periodic ghost-bordered local patch.
 
-    The current native kernel wraps inside one lattice, so this path rebuilds
-    the global gauge with one ``allgather``, cuts a periodic patch that extends
-    **two** sites beyond the rank-local slab on every axis, runs the serial
-    kernel on that patch, and keeps the inner local slab.  The two-site border
-    keeps every kept site at least one full staple away from the patch
-    boundary; the even border also preserves the global checkerboard parity of
-    the parity-compressed native layout.
+    The native kernel wraps inside one lattice, so this path builds a patch
+    extending ``max(2, nstep)`` sites (rounded up to an even width) beyond
+    the rank-local slab on every axis, runs the serial kernel on the patch
+    and keeps the inner slab.  Every kept site is at least one full staple
+    away from the patch boundary, and the even border preserves the global
+    checkerboard parity of the parity-compressed native layout.
 
-    This is a correctness-first implementation: it replicates the global gauge
-    on every rank.  A later native halo path should replace it for production
-    volumes; the API and the exact serial kernel stay the same.
+    The border is ``max(2, nstep)`` rounded up to an even width (production
+    ``nstep`` is 1 or 2).  Axes are expanded one at a time with face
+    exchanges, so later exchanges carry the earlier halos along and the edge
+    and corner blocks are filled without diagonal messages: a kept site at a
+    corner needs the full ``nstep``-site neighbourhood in every axis.
+
+    This replaces the earlier ``allgather``-based patch, which replicated the
+    entire global gauge on every rank (L48: ~6.1 GB per rank) with O(surface)
+    traffic and a ``(local + 4)^4`` buffer.
     """
     import numpy as np
 
     from mpi4py import MPI
-    from pyqcu import tools
 
     comm = MPI.COMM_WORLD
-    if int(comm.Get_size()) != int(define.size):
+    rank = int(comm.Get_rank())
+    if int(comm.Get_size()) != int(define.size) or rank != int(define.rank):
         raise RuntimeError(
-            "CUDA stout multi-rank path sees a different MPI size than "
-            f"pyqcu.cuda.define ({comm.Get_size()} vs {define.size})")
+            "CUDA stout multi-rank path sees a different MPI rank/size than "
+            f"pyqcu.cuda.define ({rank}/{comm.Get_size()} vs "
+            f"{define.rank}/{define.size})")
     local = np.ascontiguousarray(U.detach().cpu().numpy())
-    parts = comm.allgather(local)
     local_shape = tuple(int(value) for value in local.shape[3:])
-    global_shape = tuple(local_shape[axis] * int(grid[axis])
-                         for axis in range(4))
-    full = np.zeros((3, 3, 4, *global_shape), dtype=local.dtype)
-    origin = None
-    for rank, part in enumerate(parts):
-        coordinate = tools.give_grid_index(rank)
-        starts = tuple(int(coordinate[axis]) * local_shape[axis]
-                       for axis in range(4))
-        if rank == int(define.rank):
-            origin = starts
-        full[..., starts[0]:starts[0] + local_shape[0],
-             starts[1]:starts[1] + local_shape[1],
-             starts[2]:starts[2] + local_shape[2],
-             starts[3]:starts[3] + local_shape[3]] = part
-    assert origin is not None
+    if any(value < 2 for value in local_shape):
+        raise RuntimeError(
+            "CUDA stout multi-rank patch requires every local extent >= 2; "
+            f"got {local_shape}")
+    grid_tuple = tuple(int(value) for value in grid)
+    coordinate = [int(value)
+                  for value in np.unravel_index(rank, grid_tuple, order="C")]
+    origin = tuple(coordinate[axis] * local_shape[axis] for axis in range(4))
     if any(int(value) % 2 for value in origin):
         raise RuntimeError(
             "CUDA stout multi-rank patch requires even rank-local origins; "
             f"got {origin} for local shape {local_shape}")
-    halo = 2
-    patch = full
+
+    halo = 2 * ((max(2, nstep) + 1) // 2)
+    if halo > min(local_shape):
+        raise RuntimeError(
+            "CUDA stout multi-rank patch needs a border of "
+            f"{halo} sites, larger than the smallest local extent "
+            f"{min(local_shape)}; use a coarser process grid or fewer steps")
+
+    def planes(array: "np.ndarray", axis: int, side: int) -> "np.ndarray":
+        extent = array.shape[3 + axis]
+        index = [slice(None)] * array.ndim
+        index[3 + axis] = (
+            slice(0, halo) if side == 0 else slice(extent - halo, extent))
+        return np.ascontiguousarray(array[tuple(index)])
+
+    def neighbor(axis: int, delta: int) -> int:
+        target = list(coordinate)
+        target[axis] = (target[axis] + delta) % grid_tuple[axis]
+        return int(np.ravel_multi_index(target, grid_tuple, order="C"))
+
+    # Expand one axis at a time.  After axis ``a`` is expanded, the next
+    # exchange sends faces of the *expanded* buffer, so a neighbour's plane
+    # already contains its own halos in the earlier axes.  That is what fills
+    # edge and corner blocks without a second, diagonal exchange: nested
+    # smearing reaches one site per axis per step, and kept sites near two
+    # boundaries read exactly those corners.
+    buffer = local
     for axis in range(4):
-        first = int(origin[axis]) - halo
-        indices = np.arange(first, first + local_shape[axis] + 2 * halo)
-        indices %= int(global_shape[axis])
-        patch = np.take(patch, indices, axis=3 + axis)
-    patch_tensor = torch.from_numpy(np.ascontiguousarray(patch)).to(U.device)
+        if grid_tuple[axis] == 1:
+            # This rank owns the whole axis: the global periodic wrap is
+            # local.
+            buffer = np.concatenate(
+                (planes(buffer, axis, 1), buffer, planes(buffer, axis, 0)),
+                axis=3 + axis)
+            continue
+        previous = neighbor(axis, -1)
+        following = neighbor(axis, +1)
+        # Each plane is sent and received by matching roles: my low planes go
+        # to my previous rank and become its high halo, while my high halo is
+        # my following rank's low planes.  Pairing send with the opposite
+        # neighbour in the same Sendrecv keeps the ring deadlock-free.
+        low_tag = 10 + 2 * axis
+        high_tag = low_tag + 1
+        low = planes(buffer, axis, 0)
+        high = planes(buffer, axis, 1)
+        from_following = np.empty_like(low)
+        comm.Sendrecv(low, dest=previous,
+                      sendtag=low_tag, recvbuf=from_following,
+                      source=following, recvtag=low_tag)
+        from_previous = np.empty_like(high)
+        comm.Sendrecv(high, dest=following,
+                      sendtag=high_tag, recvbuf=from_previous,
+                      source=previous, recvtag=high_tag)
+        buffer = np.concatenate(
+            (from_previous, buffer, from_following), axis=3 + axis)
+
+    patch = buffer
+    patch_tensor = torch.from_numpy(patch).to(U.device)
     patched = _smear_serial(patch_tensor, nstep=nstep, rho=rho,
                             dir_ignore=dir_ignore,
                             staple_convention=staple_convention)
-    inner = patched[..., halo:halo + local_shape[0],
-                    halo:halo + local_shape[1],
-                    halo:halo + local_shape[2],
-                    halo:halo + local_shape[3]]
-    return inner.contiguous()
+    inner_result = patched[..., halo:halo + local_shape[0],
+                           halo:halo + local_shape[1],
+                           halo:halo + local_shape[2],
+                           halo:halo + local_shape[3]]
+    return inner_result.contiguous()

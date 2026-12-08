@@ -1492,6 +1492,18 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
   用例与原生 halo 仍待补。
   另修 `_stout_params` 的 argv 全零导致 `applyInitQcu` 报
   `atol must be finite and positive`。
+- **G16 全局复制已去除（2026-12-08 23:00）**：`_smear_multi_rank` 改为
+  **逐轴 face 交换**的 ghost patch——从 rank-local slab 出发，按 x→y→z→t
+  顺序每次只与前后邻居 `Sendrecv` 两个面包层并拼接；后面的轴交换携带
+  前面轴的 halo，因此角/边块无需对角消息即可填满。每 rank 不再构造全局
+  gauge（L48 4 rank 原 allgather 每 rank ~6.1 GB）。重复提交回归：
+  2 rank c64/c128、4 rank c64/c128（grid 2×1×1×1 / 2×2×1×1，nstep 1/2、
+  dir_ignore 4/0）全部与串行 CUDA 参考 **逐位 0.0**
+  （作业 75300176/75300276/75300238/75300304）。
+  **仍未做**：C++ kernel 内直接读 `u_1dim/u_2dim` ghost（当前仍是
+  “padded patch + 串行 kernel”），以及正式端口 `cuda/smear/stout`
+  的多 rank 用例；小格点（8³×16）上 patch 体积可大于全局场，收益从
+  L32/L48 才开始。
 - **KUPL MRHS 多 rank 已 PASS（分布式参考）**：先尝试 gather 全局 +
   Torch 参考，2/4-rank 超出用例 **300 s** 预算；改为
   `_distributed_wilson_bicgstab`——rank-local Wilson 算符 + 注入
@@ -1508,10 +1520,10 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
    （分布式参考 **4.23/3.92e-07**，无 gather）；**G10 混合 2/4 rank
    PASS**（5.2515/6.6847e-07）；G16 多 rank stout 首版 PASS。剩余只列
    G16 原生 halo/正式端口用例与 G17。
-2. **G16 CUDA/DCU 多 rank stout**：**首个 ghost-patch 实现已 PASS**
-   （2 rank c64 逐位一致）；下一步换成原生 gauge halo（不再每 rank
-   复制全局 gauge），补 4 rank/c128/多 step/`dir_ignore` 与正式端口
-   `cuda/smear/stout` 用例。
+2. **G16 CUDA/DCU 多 rank stout**：逐轴 face 交换的 halo patch 已 PASS
+   （2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部逐位 0.0），
+   每 rank 不再复制全局 gauge；剩余 C++ kernel 直接读
+   `u_1dim/u_2dim` ghost 与正式端口多 rank 用例。
 3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9 的回归与性能。
 5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
@@ -1524,10 +1536,11 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 
 ### 12.4 G16 多 rank stout：ghost-patch 首版与原生 halo 方案
 
-**状态**：ghost-patch 首版已实现并全部 PASS（2/4 rank、c64/c128、
-nstep 1/2、dir_ignore 4/0，全部与串行参考逐位 0.0；见 §12.1/§12.5）。
-下面的“改动清单”是**尚未开工的原生 halo 生产化方案**，用于替换
-当前每 rank 复制全局 gauge 的路径。
+**状态**：ghost-patch 已升级为**逐轴 face 交换**并通过全部回归
+（2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0，全部与串行参考
+逐位 0.0；见 §12.1/§12.5）；每 rank 不再复制全局 gauge。
+下面的“改动清单”是**尚未开工的 C++ kernel 内 ghost 读取方案**，
+用于把当前 “padded patch + 串行 kernel” 换成真正的原生 kernel halo。
 
 **可复用资产**：CUDA dslash 已有一套 gauge 表面 halo：
 - `LatticeSet::device_u_1dim_send/recv_vec[8]` 与 `u_2dim_send/recv_vec[24]`
@@ -1566,7 +1579,8 @@ kernel。
 | KUPL 多 rank（4 缺陷） | 2 rank **1.55e-07**、4 rank **1.56e-07**（25 次） | `faf51536`、75282004 / 75282262 |
 | G10 混合多 rank | 2 rank **5.2515e-07**（50 次 c64 标记）、4 rank **6.6847e-07**（132 次） | 75284711 / 75284857 / 75286008 |
 | G10 性能 A/B | 同构中位 **6.687 s** vs 混合 **4.489 s** → **1.49×**（3 样本，初步） | 75286441 |
-| G16 多 rank stout | ghost-patch 首版；2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 全部与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
+| G16 多 rank stout | ghost-patch 首版（allgather 全局 gauge）：2/4 rank、c64/c128、nstep 1/2、dir_ignore 4/0 与串行**逐位 0.0** | `c18b5b7b`、75286872/75287341/75287421/75287451/75287501 |
+| G16 halo（去全局复制） | `_smear_multi_rank` 改**逐轴 face Sendrecv**；2/4 rank × c64/c128 全部**逐位 0.0**（作业 75300176/75300276/75300238/75300304） | 75300176/75300276/75300238/75300304 |
 | MRHS 多 rank | 分布式参考（无 gather）：2 rank **4.23e-07**/24 次、4 rank **3.92e-07**/23 次（10.84/7.47 s）；单 rank **2.22e-07** | 75292785 |
 | 全量 tier-0 quick | **31/31 PASS**（0 SKIP/FAIL），458.54 s；新增 `cuda/smear/stout`，CUDA 与 QUDA 均实际执行 | 75295728 |
 | 正式端口 `cuda/smear/stout` | 新增单 rank 用例，native vs Torch **4.19e-07**；tier-0 30→31（cuda 3→4） | 75295540 |
@@ -1577,21 +1591,21 @@ kernel。
 | 库重建 | KUPL `99fdebf9…`、CUDA/DCU `ff41c452…` | 18:25 / 18:55 |
 | 工程修复 | cache 目录 fail-fast、MRHS gather 前缀/秩坐标、G16 atol、worker 文档 | `80527072` 等 |
 
-**未闭环**：G17 Strict 多 rank；G16 原生 gauge halo（当前多 rank 路径
-每 rank 复制全局 gauge）；正式端口 `cuda/smear/stout` 多 rank 用例；
-4-rank c128 G16 未测。G8/G27 的 MRHS 多 rank 参考已由分布式
-BiCGStab 补齐（2/4 rank PASS）。
+**未闭环**：G17 Strict 多 rank；G16 的 C++ kernel 内 ghost 读取
+（当前仍是 padded patch + 串行 kernel，但已无全局 gauge 复制）；
+正式端口 `cuda/smear/stout` 多 rank 用例。G8/G27 的 MRHS 多 rank
+参考已由分布式 BiCGStab 补齐（2/4 rank PASS）。
 **资源**：本阶段作业保持在 ≤4 并发、单作业 ≤4 tasks/8 cpus/4 DCUs，
 全部结束，`squeue` 为空。
 
 ### 12.6 下一批计划（据 2026-12-08 晚任务书）
 
-1. **G16 原生 halo**：把 `LatticeCloverDslash::_make_mpi` 的 gauge
-   halo 打包/交换抽成 `LatticeSet::exchange_gauge_halo`，kernel 越界时
-   从 `u_1dim/u_2dim` ghost 读取，替换当前 ghost-patch 的**全局 gauge
-   复制**；验收 2/4 rank c64/c128 与串行逐位一致、补 4-rank c128、
-   正式端口 `cuda/smear/stout` 多 rank 用例（**单 rank 用例已加入，
-   30→31 例；多 rank 待原生 halo/runner 支持**）。
+1. **G16 原生 halo**：**Python 层的全局复制已去除**——`_smear_multi_rank`
+   按轴执行 face `Sendrecv` 并拼接 patch，2/4 rank × c64/c128 全部与
+   串行逐位 0.0。剩余：把 `LatticeCloverDslash::_make_mpi` 的 gauge
+   halo 打包/交换抽成 `LatticeSet::exchange_gauge_halo`，让 kernel 越界
+   时直接从 `u_1dim/u_2dim` ghost 读取，省掉 padded patch；以及正式端口
+   `cuda/smear/stout` 多 rank 用例（**单 rank 用例已加入，30→31 例**）。
 2. **G17 Strict 多 rank**：coarse halo 落地；2/4 rank 真残差与迭代回归。
 3. **G9 CUDA 细层 c64 smoother**：设备批次；L32 V-cycle 与真残差。
 4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9；cache 复用与

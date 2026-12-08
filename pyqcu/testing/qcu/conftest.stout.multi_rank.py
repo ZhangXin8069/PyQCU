@@ -6,11 +6,11 @@ one device via ``SLURM_LOCALID``).  Every rank builds the same global gauge,
 computes the serial CUDA reference on the whole lattice, slices its local
 slab, runs ``stout_smear(..., support_parallel=True)`` and gathers.  Rank 0
 asserts the assembled patch result is **bitwise** identical to the serial
-reference (the patch keeps two ghost layers, so the kept sites use exactly the
-same links and kernel).
+reference (the patch keeps ``max(2, nstep)`` ghost sites per axis, so the kept
+sites use exactly the same links and kernel).
 
-The current multi-rank path replicates the global gauge on every rank; this is
-a correctness-first step, not the final production halo implementation.
+The multi-rank path exchanges face planes with its neighbours axis by axis;
+it never materialises the global gauge on a rank.
 """
 from __future__ import annotations
 
