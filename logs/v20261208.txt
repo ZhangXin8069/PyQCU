@@ -68,7 +68,8 @@ t 反周期，tol 1e-9；迭代数、独立真残差为机器无关强判据；�
 | 文档大整理 | **已完成**：RTD 双语重写为可运行生产示例，`docs/testing_workflow.md` 写全测试流程 | §10、§10.1 |
 | 全量 tier-0 | 30 例 **25 PASS / 5 SKIP / 0 FAIL**（干净环境两次运行 293.61 s / 319.8 s） | §9、§9.4b |
 | 干净 venv | 从 PyPI 安装 0.1.26，Torch selftest PASS；Clover 冒烟真残差 8.278e-07 | §11 |
-| 剩余未闭环 | G9（CUDA 细层 c64）、G10 多 rank/L32/L48、G16/G17（原生多 rank stout/Strict）、G25 2/4 rank、G39（parity MG 形状 bug）、G38（报告 tag 归档） | §3 对应行；均未宣称修复 |
+| G39 parity MG | **已修复（2026-12-08）**：8³×16/dof24 复现脚本 30 次收敛、独立真残差 8.051e-07；新增回归 PASS | §3.7、§8.13；commit `98de99b0` |
+| 剩余未闭环 | G9（CUDA 细层 c64）、G10 多 rank/L32/L48、G16/G17（原生多 rank stout/Strict）、G25 **4 rank**（2 rank 已 PASS 1.55e-07）、G38（报告 tag 归档） | §3 对应行；均未宣称修复 |
 
 ### 2.1 生产与性能（发布前实测，历史）
 
@@ -199,7 +200,11 @@ c64，单 rank 实测 PASS：8× mixed c64 coarse、残差 2.85e-7），>1 rank 
 |---|---|---|---|---|
 | G25 | ~~`kupl/solve/bistabcg`、`cuda/solve/bistabcg` 多 rank 一律 `mpi_single_rank` SKIP~~ **已核对：KUPL runner 无单 rank gate，用例会直接运行** | **2026-12-08 核对：KUPL runner 已多 rank 化**——`run_solve_bistabcg` 无 `_require_single_rank`，用 `_localized_prepare` 切分域、`_global_solution_residual` 分布式 roll + `allreduce` 重算全局残差、`export_solution` 全局收集。`Case.requires=mpi_single_rank` 只是 `--list`/selfcheck 元数据，**不会触发 SKIP**；runner 也无 `_require_single_rank`，所以 size>1 时该用例会直接运行——只差一次 2/4 rank 实测。CUDA 侧当前 `cuda_qcu.py` 也未见 `_require_single_rank`，但多 rank 语义未核对。 | `pyqcu/test/kupl_qcu.py::run_solve_bistabcg`、`units.py`、`AGENTS.md` | 多 rank 残差路径已具备，只差实测与移除用例标志 | **下一调度器批次**：KUPL 直接跑 2/4 rank 并用全局真残差作判据（用例
 `requires` 不触发 SKIP）；CUDA 核对后同样处理。当前多 rank 环境不可用，按
-用户 2026-12-08 规则标记**未检验**、跳过检验、视为本阶段完成 |
+用户 2026-12-08 规则标记**未检验**、跳过检验、视为本阶段完成。**2026-12-08
+晚更新**：计算节点恢复后 2-rank 已实测 PASS——`kupl/solve/bistabcg`
+（x-split、8³×16）相对误差 **1.55e-07**、25 次迭代、wall 6.30 s（作业
+75282004）；期间修复 `_rank_origin`、`_localize` 与分布式残差三处缺陷。
+4 rank 与 CUDA 侧仍待跑 |
 | G26 | `pyqcu/test/driver.py` 不启动 `mpirun`（无 rankfile/`CCS_ALLOC_FILE`） | `pyqcu/test/driver.py` docstring “explicit TODO” | 多 rank 行只能 SKIP | 实现 launcher 或调度器脚本；多 rank 行产出真实结果 |
 | G27 | 多 rank Strict/MRHS/混合精度正式用例缺失 | 同 G8/G14/G17 | 一致性矩阵多 rank 列不完整 | 每项至少 2 rank 用例，含独立真残差 |
 | G28 | `--threads` 只 torch runner 应用，KUPL/CUDA 仅记录 | AGENTS；`pyqcu/test/*_qcu.py` | 线程数不能作为被测变量 | 应用或文档固化“仅记录” |
@@ -228,7 +233,7 @@ c64，单 rank 实测 PASS：8× mixed c64 coarse、残差 2.85e-7），>1 rank 
 
 | # | 缺口 | 证据 | 影响 | 完成判据 |
 |---|---|---|---|---|
-| G39 | **Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误**：`coarse_correct` 的 `fine_error` 被二次 `oooxyzt2poooxyzt` 按全场压缩时间轴，与 compact 解维度不匹配 | §8.13；`pyqcu/torch/solver/_legacy_multigrid.py::coarse_correct` | 8³×16、coarse dof>4 的 Torch parity 生产配置直接 `RuntimeError`；4⁴×8 + `min_size=2` + `dof=[12,4]` 不触发 | 修正奇偶路径的 prolong/重排（跳过二次压缩或改用 compact prolong）；补 8³×16/dof24 回归；RTD 示例恢复该配置或明确边界 |
+| G39 | ~~Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误~~ **已修复（2026-12-08，commit `98de99b0`）**：parity 层 0 的 null 向量已在 compact `[12,Lx,Ly,Lz,Lt/2]` 上，`tools.prolong` 返回同形；删除 `coarse_correct` 中第二次全场 `oooxyzt2poooxyzt`（它把时间轴再压一半，8 vs 4） | `pyqcu/torch/solver/_legacy_multigrid.py::coarse_correct`；回归 `pyqcu/testing/python/test_parity_mg.py::test_parity_deflated_coarse_correction_accepts_dof24` | 8³×16、coarse dof>4 的 Torch parity 配置不再崩溃；4⁴×8 旧例无回归 | 已完成：复现脚本 30 次收敛、独立真残差 **8.051e-07**；回归与 `torch/mg/legacy` tier-0 均 PASS |
 
 ---
 
@@ -978,7 +983,7 @@ c128 粗层资产降精度为 c64（同一基、低精度，QUDA sloppy 组合�
 rank 注册；单 rank 下该分支已实测 PASS（残差 2.85e-7、8× mixed c64
 coarse），>1 rank 需调度器实测。L32/L48 生产尺寸同未检验。
 
-### 8.13 新发现：Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误（G39；原误记 G37）
+### 8.13 新发现：Torch 奇偶 Legacy MG 在 8³×16/dof24 的形状错误（G39；原误记 G37；已修复 2026-12-08）
 
 **现象**：`LegacyMultigrid(support_parity=True, max_level=2, min_size=4,
 mg_grid=(2,2,2,2), dof_list=[12,24])` 在 8³×16（c64/c128 均复现）求解时，
@@ -1006,6 +1011,15 @@ at non-singleton dimension 4
 **复现**：`python -m pyqcu.testing.docs_examples --lang en`（旧 8³×16 示例块）
 或 `LegacyMultigrid(..., support_parity=True, dof_list=[12,24], min_size=4)`
 + 8³×16 源求解。
+
+**修复（2026-12-08，commit `98de99b0`）**：删除 `coarse_correct` 中第二次
+`tools.oooxyzt2poooxyzt(fine_error)[1]`。parity 层级的 `lonv_list[0]` 建在
+compact `[12,Lx,Ly,Lz,Lt/2]`，`tools.prolong` 已返回 compact；再按全场
+拆分会把时间轴压成 `Lt/4`，与 compact 解不匹配。修复后同一复现脚本
+30 次收敛、独立真残差 **8.051e-07**；新增
+`test_parity_deflated_coarse_correction_accepts_dof24`（8³×16/dof24/
+deflate，`max_iter=1` 触发 `coarse_correct`）PASS；`torch/mg/legacy`
+tier-0 无回归（114 次 / 3.25e-07）。
 
 ---
 
@@ -1350,9 +1364,9 @@ and bilingual gate pass`），标签 **`stab67_1`**（`follow stab67,
 **25 PASS / 5 SKIP / 0 FAIL**（干净环境两次运行 293.61 s / 319.8 s）。
 未在登录节点重复原生 KUPL
 构建安装（资源纪律）；原生 KUPL 数值门由树内 `libqcu.so` 与 tier-0
-用例覆盖。G39（Torch parity Legacy MG 8³×16/dof24 形状缺陷，原误记
-G37）与 G10
-多 rank 仍为已记录未闭环项，不在本版本宣称修复。
+用例覆盖。G10 多 rank 等仍为已记录未闭环项；G39（Torch parity Legacy
+MG 8³×16/dof24 形状缺陷，原误记 G37）已于 2026-12-08 新阶段开场修复
+（commit `98de99b0`），不在 0.1.26 发布树内。
 
 ---
 
@@ -1362,3 +1376,63 @@ G13/G32/G33/G36/G37 标为闭环；§4 的 B7/B11/B14 标为解除或完成；
 §10 标记为已完成，并把原误置于 §8 末的 §10.1 进展记录移回 §10 下。
 整理提交前的 `main` 为 `76ee01b4`；整理提交随后推进 `main`，标签
 `stab67_1`、发布树 `4e0b459b` 与 PyPI 产物均不变。
+
+---
+
+## 12. 新阶段执行计划（2026-12-08 18:00 起，计算节点恢复）
+
+**触发**：用户 2026-12-08 18:00 指示“计算节点已恢复，开始新一阶段的大
+任务”，任务书保持本文件。专用硬监视器已布防：60 s 轮询 `xahdtest`
+节点状态与 `squeue`，状态变化即上报，30 min 到期立即续期，只有用户明确
+指令才能停止。
+
+### 12.1 阶段 0：环境与恢复验证
+
+- **DCU 冒烟 PASS**：作业 `75280644`（c10r3n02，1 task / 4 cpus / 1 DCU，
+  Elapsed ~1.5 min）：`cuda/smoke/init_end` PASS（8.47 s）、
+  `cuda/dslash/wilson` PASS（rel **3.33e-07**，8.31 s）。
+- **环境硬约束（实测）**：PyQCU CUDA/DCU 路径必须用
+  `$HOME/quda-build/venv-torch/bin/python` + `source ~/env.sh`，
+  **不得** `quda_activate_pyquda`；后者把 PyQUDA venv 的 site-packages
+  混入 miniforge python，`import torch` 即段错误（作业 75280154）。
+- **KUPL 2-rank 从失败到 PASS（75280929 → 75282004）**：共定位并修复
+  四个真实缺陷：
+  1. `srun -n 2` 未带 `--mpi=pmix`，每 rank 是 singleton
+     （`MPI_COMM_WORLD=1`），runner 正确 SKIP 后 teardown 段错误；
+     改用 `srun --mpi=pmix --ntasks=2 --cpus-per-task=2`；
+  2. `_rank_origin` 秩分解方向写反：`(2,1,1,1)` 下 rank 1 被算成
+     `t=1`、origin `(0,0,0,16)`，切出 0 元素 gauge → native
+     `null gauge pointer`；改为 t-fastest 取模分解，并给 `_localize`
+     加空切片守卫；
+  3. `_localize` 对 **full gauge** 也按 compact `t/2` 切，rank 局部规范场
+     变成 `t=8` 而非 `t=16`；改为显式 `compact_time` 参数；
+  4. 分布式残差误用 `give_wilson`（其 `cann.roll` 不读
+     `distributed_roll` 上下文），2-rank 残差 **2.61e-01**；gather 诊断
+     证明 native 解本身 **1.68e-07**，改用注入 `_mpi_roll.roll` 的
+     `native._wilson_clover_apply`。
+  **最终 PASS**：`kupl/solve/bistabcg` 2-rank（x-split）相对误差
+  **1.55e-07**、25 次迭代、wall **6.30 s**（作业 75282004，2 tasks /
+  4 cpus / Elapsed 19 s；MPI teardown 的 139 是已知环境现象，以 runner
+  打印的 PASS 为准）。
+- **KUPL 库重建**：`env.sh` 原先指向 12-04 的 `libqcu.so`，而源码在
+  12-08 有改动；已用当前源码重建（sha256 `99fdebf9…`，`KUPL_BUILD_TESTS=OFF`，
+  登录节点 4 线程）。多 rank 复测使用新库。
+- **G39 已修复**（commit `98de99b0`）：8³×16/dof24 parity MG 30 次收敛、
+  真残差 8.051e-07；回归与 `torch/mg/legacy` tier-0 PASS。
+
+### 12.2 优先级（按缺口与依赖）
+
+1. **G25/G10 多 rank**：KUPL **2 rank 已 PASS**（solve 1.55e-07）；下一步
+   4 rank、`mrhs-shared` 2/4 rank 与 `--mixed-coarse` 多 rank；判据用全局
+   独立真残差。
+2. **G16 CUDA/DCU 多 rank stout**：原生 gauge halo + 每步 MPI 交换；
+   2/4 rank 对照 torch 分布式 stout；正式端口增加多 rank 用例。
+3. **G17 Strict 多 rank coarse halo**；**G9 CUDA 细层 c64**（设备批次）。
+4. **生产 L32/L48**：c128、stout、t 反周期、tol 1e-9 的回归与性能。
+5. **G38**：本阶段结束打 tag 后清理工作区报告副本；不自行新建 tag。
+
+### 12.3 资源纪律（每批记录）
+
+同时 ≤4 作业；单作业 ≤8 tasks、≤4 cpus/task、≤2 h（L48 例外 ≤16 tasks/
+≤4 节点）；提交前 `squeue`、结束 `scancel` 残留；报告给出作业数、核数、
+实际 `Elapsed`。当前 `xahdtest` 已恢复（8 节点 idle），队列干净。
