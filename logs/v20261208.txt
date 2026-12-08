@@ -1662,6 +1662,11 @@ kernel。
      **max_abs_diff 0.0**（作业 75301765 对照 75294643）。该路径峰值
      RSS 比 gather 版高约 0.5 GB，L32 需 `--mem=24G`（默认 14 GB
      cgroup 会 OOM）。
+   - **原子发布失败路径（2026-12-08 23:48）**：`export_solution` 的
+     rank-0 后处理（属性/rename/digest）若抛错，现在把错误经
+     `comm.bcast` 同步给所有 rank 并统一返回 `solution_export="error"`，
+     不再让其他 rank 卡在证据广播；2/4 rank 成功路径复测仍逐位 0.0、
+     无 `.partial`（作业 75302157，commit `57b360d6`）。
 
 验收口径不变：迭代数与独立真残差是机器无关强判据；墙钟需写明
 硬件/环境身份与样本统计。
