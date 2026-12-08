@@ -93,6 +93,10 @@ MPI 网格、数据布局、HDF5 I/O、环境/预算和绘图公共工具。Torc
 
 - `save_tensor_h5(tensor, file_name, dataset)` / `load_tensor_h5(file_name, dataset, device)` —
   每次调用独立 File 句柄（with 语句），多线程安全；null-vector/粗网格算子缓存 `.h5` 用。
+  可选关键字 `chunks`/`compression`/`compression_opts`（默认全 `None`，与历史连续无压缩
+  布局逐位一致）；低熵/稀疏内容用 `chunks=True, compression="gzip",
+  compression_opts=1`，密集随机内容不压缩。往返与磁盘占用回归在
+  `pyqcu/testing/python/test_io.py`。
 - 多 dataset 缓存须**单句柄一次写完**（`with h5py.File(f,'w') as f: create_dataset(...)` 多个），
   逐 dataset 用 'w' 模式会覆盖重建文件导致前序 dataset 丢失。
 

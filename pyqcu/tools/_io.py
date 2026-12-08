@@ -182,18 +182,37 @@ def hdf5oooxyzt2gridoooxyzt(
 
 
 def save_tensor_h5(tensor: torch.Tensor, file_name: str, dataset: str = 'data',
-                   verbose: bool = False):
+                   verbose: bool = False, *, chunks=None,
+                   compression: Union[str, None] = None,
+                   compression_opts=None):
     """单张量 HDF5 保存（h5py，多线程安全）。
 
     每次调用新建独立 File 句柄（with 语句），不持有全局句柄；
     多线程各线程独立调用即可安全并发（HDF5 线程安全模式），
     适用于 null-vector / 粗网格算子缓存等本地持久化。
     张量内部布局 xyzt 原样保存；用户自行保证与加载端布局约定一致。
+
+    ``chunks``/``compression``/``compression_opts`` 默认全为 ``None``，
+    此时与历史行为逐位一致（连续数据集、无压缩）。需要压缩时：
+
+    * 低熵/稀疏内容（全零点源、只填少量点的缓存）用
+      ``chunks=True, compression="gzip", compression_opts=1``，实测
+      4 GB 全零源降到数 MB；``compression_opts`` 是 gzip 级别 1–9。
+    * 密集随机内容（null 向量、随机规范场）压缩几乎没有收益、初始构建
+      还要付 CPU 代价，测量后仅在 I/O 占比高时启用。
+    * 读取端无需知道这些参数：``load_tensor_h5`` 直接按 dataset 读。
     """
     import numpy as np
     arr = tensor.detach().cpu().contiguous().numpy()
     with h5py.File(file_name, 'w') as f:
-        f.create_dataset(dataset, data=arr)
+        options = {}
+        if chunks is not None:
+            options["chunks"] = chunks
+        if compression is not None:
+            options["compression"] = compression
+            if compression_opts is not None:
+                options["compression_opts"] = compression_opts
+        f.create_dataset(dataset, data=arr, **options)
     if verbose:
         print(f"PYQCU::TOOLS::IO:\n Tensor {tuple(tensor.shape)} saved to "
               f"{file_name} (dataset='{dataset}')")

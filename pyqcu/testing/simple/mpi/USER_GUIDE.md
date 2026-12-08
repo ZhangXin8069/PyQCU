@@ -826,6 +826,7 @@ nv-iters 和 seed 组成的 cache identity。校验失败会重建或拒绝外�
 | `levels`、`dof`、`mg_grid`、`restart` | MG 配置 |
 | `wall_seconds` | 所有 rank 最大 solve wall |
 | `residual_seconds` | 所有 rank 最大残差 wall |
+| `solution_io` | 解发布证据列表：`writer`（`mpio` 或 `gather`）、`path`、`seconds`、`bytes`（rank 0 统计）；无 `--output` 时省略 |
 | `final_true_residual` | 全局相对真残差；独立检查被跳过时省略 |
 | `residual_acceptance` | Python 验收门限 |
 | `residual_source` | 独立残差或 skip 说明 |

@@ -236,6 +236,106 @@ def distributed_relative_residual_streaming(
                  max(np.sqrt(denominator), np.finfo(float).tiny))
 
 
+def publish_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
+                     grid: tuple[int, int, int, int],
+                     starts: tuple[int, int, int, int], comm, path,
+                     metadata=None) -> str:
+    """Write one domain-local KUPL solution as a global HDF5 artifact.
+
+    ``solution`` is the native parity-compact block
+    ``[2, 12, X, Y, Z, T/2]`` (the same layout the C++ returns).  With an
+    MPI-enabled ``h5py`` and more than one rank, every rank expands its own
+    block and writes its slab through ``driver='mpio'`` into
+    ``<path>.partial``; rank 0 renames it after a barrier.  That removes the
+    whole-solution gather to rank 0 (L32 c128 ~1.6 GB, L48 ~4 GB).
+
+    Without MPI-enabled ``h5py`` (or on one rank) the historical path is kept:
+    :func:`gather_solution` assembles the field on rank 0 and ``write_h5``
+    writes it.  Returns ``"mpio"`` or ``"gather"`` for the caller's report.
+    """
+    import os
+    from pathlib import Path
+
+    import h5py
+
+    local_full = kupl_fermion_to_qcu(solution)
+    local_shape = tuple(int(v) for v in local_full.shape[-4:])
+    lattice = tuple(int(v) for v in lattice)
+    grid = tuple(int(v) for v in grid)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    rank = 0 if comm is None else int(comm.Get_rank())
+    size = 1 if comm is None else int(comm.Get_size())
+    attributes = {"format": "pyqcu.simple.v1", "source_path": str(partial)}
+    if metadata:
+        attributes.update(metadata)
+
+    if size > 1 and h5py.get_config().mpi:
+        coordinate = tuple(
+            int(v) for v in np.unravel_index(rank, grid, order="C"))
+        expected = tuple(
+            coordinate[axis] * local_shape[axis] for axis in range(4))
+        passed = tuple(int(v) for v in starts)
+        problem = ""
+        if passed != expected:
+            problem = (
+                f"rank {rank} local_starts {list(passed)} disagree with the "
+                f"grid placement {list(expected)}; a slab written there would "
+                f"be permuted")
+        elif local_shape != tuple(
+                lattice[axis] // grid[axis] for axis in range(4)):
+            problem = (
+                f"local block {list(local_shape)} is not lattice "
+                f"{list(lattice)} // grid {list(grid)}")
+        # Fail on every rank together: a rank that raises alone would leave
+        # the others blocked inside the collective file open.
+        problems = comm.allgather(problem)
+        first_problem = next((text for text in problems if text), "")
+        if first_problem:
+            raise RuntimeError(first_problem)
+        try:
+            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
+            # parallel chunked writes are only safe when every chunk lies in
+            # one rank's slab, and h5py's auto chunking can straddle slab
+            # boundaries.  Contiguous lets MPI-IO coalesce each rank's slab.
+            with h5py.File(partial, "w", driver="mpio", comm=comm) as handle:
+                dataset = handle.create_dataset(
+                    "data", shape=(4, 3, *lattice), dtype=local_full.dtype)
+                selection = (slice(None), slice(None)) + tuple(
+                    slice(expected[axis], expected[axis] + local_shape[axis])
+                    for axis in range(4))
+                dataset[selection] = local_full
+                for key, value in attributes.items():
+                    if value is not None:
+                        handle.attrs[key] = value
+        except BaseException:
+            if rank == 0:
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
+            raise
+        comm.Barrier()
+        if rank == 0:
+            os.replace(partial, target)
+        comm.Barrier()
+        return "mpio"
+
+    try:
+        from ._common import write_h5
+    except ImportError:  # pragma: no cover - direct script execution
+        from _common import write_h5
+
+    full = gather_solution(solution, lattice, grid, starts, comm)
+    if rank == 0:
+        write_h5(partial, full, metadata=metadata)
+        os.replace(partial, target)
+    if comm is not None:
+        comm.Barrier()
+    return "gather"
+
+
 def gather_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
                     grid: tuple[int, int, int, int],
                     starts: tuple[int, int, int, int], comm):

@@ -97,6 +97,19 @@ def test_rank_local_setup_failure_is_collective_before_clover_halo(
     assert len(set(messages)) == 1
 
 
+# ``_torch_publish_solution`` maps the rank's own slab into the global dataset;
+# the synthetic case uses a 2x1x1x1 grid over [4,2,2,4], so every rank writes
+# a [4,3,2,2,2,4] block at x = rank.
+_LOCAL_LATTICE = (2, 2, 2, 4)
+_GLOBAL_LATTICE = (4, 2, 2, 4)
+
+
+def _rank_block(value: float) -> tuple[tuple[int, int, int, int], np.ndarray]:
+    rank = int(WORLD.Get_rank())
+    return (rank, 0, 0, 0), np.full(
+        (4, 3, *_LOCAL_LATTICE), value, dtype=np.complex64)
+
+
 def test_rank_zero_hdf5_failure_is_collective_and_preserves_final_output(
         monkeypatch: pytest.MonkeyPatch) -> None:
     rank = int(WORLD.Get_rank())
@@ -116,10 +129,16 @@ def test_rank_zero_hdf5_failure_is_collective_and_preserves_final_output(
         Path(path).write_bytes(b"partial")
         raise OSError("simulated rank-zero HDF5 write failure")
 
+    # Force the historical non-MPI fallback: this test injects a failure into
+    # ``write_h5``, which the mpio slab writer does not call.
+    import h5py
+
     monkeypatch.setattr(worker, "write_h5", fail_write_h5)
+    monkeypatch.setattr(h5py, "get_config",
+                        lambda: SimpleNamespace(mpi=False))
     args = _torch_args(output=str(output))
-    local_value = np.zeros((4, 3, 4, 2, 2, 4), dtype=np.complex64)
-    parts = [(tuple(0 for _ in range(4)), local_value)] if rank == 0 else None
+    args.lat = list(_GLOBAL_LATTICE)
+    coordinate, local_value = _rank_block(0.0)
     try:
         with pytest.raises(
                 RuntimeError,
@@ -127,9 +146,11 @@ def test_rank_zero_hdf5_failure_is_collective_and_preserves_final_output(
             worker._collective_call(
                 WORLD, "Torch rank-0 HDF5 output",
                 lambda: worker._torch_publish_solution(
-                    args, rank, (4, 2, 2, 4), mpi_size=WORLD.Get_size(),
-                    torch_num_threads=1,
-                    kappa=1.0 / (2.0 * args.mass + 8.0), parts=parts))
+                    args, rank, _LOCAL_LATTICE,
+                    mpi_size=WORLD.Get_size(), torch_num_threads=1,
+                    kappa=1.0 / (2.0 * args.mass + 8.0),
+                    local_solution=local_value, coordinate=coordinate,
+                    comm=WORLD))
         WORLD.Barrier()
         messages = WORLD.allgather(str(raised.value))
         assert len(set(messages)) == 1
@@ -154,15 +175,17 @@ def test_rank_zero_hdf5_output_publishes_atomically() -> None:
     shared_root = Path(WORLD.bcast(shared_root_text, root=0))
     output = shared_root / "solution.h5"
     args = _torch_args(output=str(output))
-    local_value = np.ones((4, 3, 4, 2, 2, 4), dtype=np.complex64)
-    parts = [(tuple(0 for _ in range(4)), local_value)] if rank == 0 else None
+    args.lat = list(_GLOBAL_LATTICE)
+    coordinate, local_value = _rank_block(1.0)
     try:
         worker._collective_call(
             WORLD, "Torch rank-0 HDF5 output",
             lambda: worker._torch_publish_solution(
-                args, rank, (4, 2, 2, 4), mpi_size=WORLD.Get_size(),
-                torch_num_threads=1,
-                kappa=1.0 / (2.0 * args.mass + 8.0), parts=parts))
+                args, rank, _LOCAL_LATTICE,
+                mpi_size=WORLD.Get_size(), torch_num_threads=1,
+                kappa=1.0 / (2.0 * args.mass + 8.0),
+                local_solution=local_value, coordinate=coordinate,
+                comm=WORLD))
         WORLD.Barrier()
         checks = WORLD.allgather(
             rank != 0 or (
@@ -174,8 +197,8 @@ def test_rank_zero_hdf5_output_publishes_atomically() -> None:
             published = read_h5(output)
             metadata = read_h5_metadata(output)
             publication_ok = (
-                published.shape == (4, 3, 4, 2, 2, 4) and
-                bool(np.all(published == local_value)) and
+                published.shape == (4, 3, *_GLOBAL_LATTICE) and
+                bool(np.all(published == 1.0)) and
                 metadata["backend"] == "torch" and
                 metadata["mpi_size"] == WORLD.Get_size())
         assert WORLD.bcast(publication_ok, root=0)

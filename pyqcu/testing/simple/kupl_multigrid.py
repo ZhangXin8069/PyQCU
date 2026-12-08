@@ -42,10 +42,9 @@ except ImportError:  # pragma: no cover - KUPL itself requires MPI.
 try:
     from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_BLOCK, DEFAULT_MASS,
                           acceptance_relaxed, convergence_status, json_safe,
-                          kupl_fermion_to_qcu,
                           qcu_fermion_to_kupl, qcu_gauge_to_kupl,
                           read_h5_metadata, resolve_csw, resolve_path,
-                          solver_acceptance, write_h5, write_json)
+                          solver_acceptance, write_json)
     from ._layouts import qcu_gauge_to_kupl as gauge_to_parity
     from ._layouts import qdp_gauge_to_qcu
     from .kupl_bistabcg import (NumpyTensor, PLAN_CLOVER, PLAN_SOLVER,
@@ -54,14 +53,13 @@ try:
                                 make_params, prebind_kupl_inputs,
                                 relative_full_residual)
     from .kupl_residual import (distributed_relative_residual,
-                                gather_solution)
+                                publish_solution)
 except ImportError:
     from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_BLOCK, DEFAULT_MASS,
                          acceptance_relaxed, convergence_status, json_safe,
-                         kupl_fermion_to_qcu,
                          qcu_fermion_to_kupl, qcu_gauge_to_kupl,
                          read_h5_metadata, resolve_csw, resolve_path,
-                         solver_acceptance, write_h5, write_json)
+                         solver_acceptance, write_json)
     from _layouts import qcu_gauge_to_kupl as gauge_to_parity
     from _layouts import qdp_gauge_to_qcu
     from kupl_bistabcg import (NumpyTensor, PLAN_CLOVER, PLAN_SOLVER,
@@ -70,7 +68,7 @@ except ImportError:
                                make_params, prebind_kupl_inputs,
                                relative_full_residual)
     from kupl_residual import (distributed_relative_residual,
-                               gather_solution)
+                               publish_solution)
 
 if str(Path(__file__).resolve().parents[3]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -2205,20 +2203,18 @@ def main(argv=None) -> int:
     residual_source = (
         residual_details[0]["residual_source"] if num_src == 1 else
         "per-source independent NumPy full Wilson-Clover reconstruction")
+    solution_io = []
     if args.output:
         output = resolve_path(args.output, resolve_path(None, args.output))
         for index, solution_value in enumerate(solutions):
-            if size > 1:
-                solution_full = gather_solution(
-                    solution_value, lattice, grid, local_starts, comm)
-            else:
-                solution_full = kupl_fermion_to_qcu(solution_value)
             target = output
             if num_src > 1:
                 target = output.with_name(
                     f"{output.stem}.src{index + 1}{output.suffix}")
-            if rank == 0:
-                write_h5(target, solution_full, metadata={
+            started = time.perf_counter()
+            writer = publish_solution(
+                solution_value, lattice, grid, local_starts, comm, target,
+                metadata={
                     "backend": "kupl", "solver": "applyCloverMultigridQcu",
                     "mass": mass, "kappa": kappa, "csw": csw,
                     "atol": args.atol, "levels": args.levels,
@@ -2228,6 +2224,12 @@ def main(argv=None) -> int:
                     "source": (index + 1 if num_src > 1 else None),
                     "layout": "[spin,color,x,y,z,t]",
                 })
+            solution_io.append({
+                "writer": writer,
+                "path": str(target),
+                "seconds": round(time.perf_counter() - started, 6),
+                "bytes": int(target.stat().st_size) if rank == 0 else None,
+            })
     report = {
         "backend": "kupl", "solver": "applyCloverMultigridQcu",
         "lattice": list(lattice), "local_lattice": list(local_lattice),
@@ -2272,6 +2274,7 @@ def main(argv=None) -> int:
             strict=getattr(args, "strict_acceptance", False)),
         "residual_source": residual_source,
         "converged": converged, "memory": cpu_memory_snapshot(),
+        "solution_io": solution_io,
         "status": status,
     }
     if comm is not None:

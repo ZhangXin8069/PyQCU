@@ -747,7 +747,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # materializes one Clover parity on the host and can exhaust a tight
     # per-node memory cap (L48 8-rank), and losing an already converged
     # solution to that bookkeeping would be the worst failure mode.
-    _native_publish_solution(
+    solution_io = _native_publish_solution(
         args, rank, local_lattice, starts=starts, coordinate=coordinate,
         comm=comm, solution_np=solution_np, mpi_size=size,
         backend="cuda", solver="applyCloverMultigridQcu", kappa=kappa)
@@ -855,6 +855,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                             or args.atol), dtype=numpy_dtype),
         "residual_source": residual_source,
         "converged": converged and final_status != "FAIL",
+        "solution_io": solution_io,
         "ranks": records,
     }
     if rank == 0:
@@ -932,13 +933,18 @@ def _native_publish_solution(
     its own block to the full local field and writes that slab through the
     ``mpio`` driver; rank 0 renames the ``.partial`` file after a barrier.
     A non-MPI h5py falls back to the historical ``gather_solution`` path.
+
+    Returns the I/O evidence for the report (``None`` without ``--output``):
+    wall seconds on every rank, byte count on rank 0 (the only rank that can
+    stat the published name).
     """
     import h5py
     import torch
     from pyqcu import tools
 
     if not args.output:
-        return
+        return None
+    started = time.perf_counter()
     numpy_dtype = np.dtype(
         np.complex64 if args.dtype == "c64" else np.complex128)
     output = Path(args.output).expanduser()
@@ -965,11 +971,16 @@ def _native_publish_solution(
                 solution_np.reshape(2, 4, 3, *solution_np.shape[2:]))
             local_full = tools.poooxyzt2oooxyzt(
                 torch.from_numpy(compact)).numpy()
+            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
+            # parallel chunked writes are only safe when every chunk lies in
+            # one rank's slab, and h5py's auto chunking can straddle slab
+            # boundaries (e.g. a 4-way grid against a chunk spanning a half
+            # axis).  Contiguous lets MPI-IO coalesce each rank's hyperslab.
             with h5py.File(partial, "w", driver="mpio",
                            comm=comm) as handle:
                 dataset = handle.create_dataset(
                     "data", shape=(4, 3, *args.lat),
-                    dtype=numpy_dtype, chunks=True)
+                    dtype=numpy_dtype)
                 dataset[(slice(None), slice(None), *(
                     slice(int(starts[axis]),
                           int(starts[axis]) + local_lattice[axis])
@@ -982,13 +993,30 @@ def _native_publish_solution(
             if rank == 0:
                 os.replace(partial, output)
             comm.Barrier()
-            return
+            return {
+                "writer": "mpio",
+                "path": str(output),
+                "seconds": round(time.perf_counter() - started, 6),
+                "bytes": int(output.stat().st_size) if rank == 0 else None,
+            }
         from pyqcu.testing.simple.kupl_residual import gather_solution
         solution_full = gather_solution(
             solution_np, args.lat, args.grid, starts, comm)
         if rank == 0:
             write_h5(partial, solution_full, metadata=metadata)
             os.replace(partial, output)
+            return {
+                "writer": "gather",
+                "path": str(output),
+                "seconds": round(time.perf_counter() - started, 6),
+                "bytes": int(output.stat().st_size),
+            }
+        return {
+            "writer": "gather",
+            "path": str(output),
+            "seconds": round(time.perf_counter() - started, 6),
+            "bytes": None,
+        }
     except BaseException:
         if rank == 0:
             try:
@@ -1010,9 +1038,13 @@ def _torch_publish_solution(
     rank 0 renames it after a barrier.  That removes the whole-solution gather
     (L32 c128 ~1.6 GB, L48 ~4 GB on rank 0).  A non-MPI ``h5py`` falls back to
     the historical gather-on-rank-0 path.
+
+    Returns the I/O evidence for the report: wall seconds on every rank and the
+    published byte count on rank 0.
     """
     import h5py
 
+    started = time.perf_counter()
     numpy_dtype = np.dtype(
         np.complex64 if args.dtype == "c64" else np.complex128)
     output = Path(args.output).expanduser()
@@ -1043,11 +1075,16 @@ def _torch_publish_solution(
     parallel = bool(int(mpi_size) > 1 and h5py.get_config().mpi and comm)
     try:
         if parallel:
+            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
+            # parallel chunked writes are only safe when every chunk lies in
+            # one rank's slab, and h5py's auto chunking can straddle slab
+            # boundaries (e.g. a 4-way grid against a chunk spanning a half
+            # axis).  Contiguous lets MPI-IO coalesce each rank's hyperslab.
             with h5py.File(partial, "w", driver="mpio",
                            comm=comm) as handle:
                 dataset = handle.create_dataset(
                     "data", shape=(4, 3, *args.lat),
-                    dtype=numpy_dtype, chunks=True)
+                    dtype=numpy_dtype)
                 starts = tuple(
                     int(coordinate[axis]) * local_lattice[axis]
                     for axis in range(4))
@@ -1062,23 +1099,40 @@ def _torch_publish_solution(
             if rank == 0:
                 os.replace(partial, output)
             comm.Barrier()
-        else:
-            parts = comm.gather(
-                (tuple(coordinate), local_solution), root=0)
-            if rank == 0:
-                solution_full = np.zeros(
-                    (4, 3, *args.lat), dtype=numpy_dtype)
-                for part_coordinate, part in parts:
-                    part_starts = tuple(
-                        int(part_coordinate[axis]) * local_lattice[axis]
-                        for axis in range(4))
-                    selection = (slice(None), slice(None), *(
-                        slice(part_starts[axis],
-                              part_starts[axis] + local_lattice[axis])
-                        for axis in range(4)))
-                    solution_full[selection] = part
-                write_h5(partial, solution_full, metadata=metadata)
-                os.replace(partial, output)
+            return {
+                "writer": "mpio",
+                "path": str(output),
+                "seconds": round(time.perf_counter() - started, 6),
+                "bytes": int(output.stat().st_size) if rank == 0 else None,
+            }
+        parts = comm.gather(
+            (tuple(coordinate), local_solution), root=0)
+        if rank == 0:
+            solution_full = np.zeros(
+                (4, 3, *args.lat), dtype=numpy_dtype)
+            for part_coordinate, part in parts:
+                part_starts = tuple(
+                    int(part_coordinate[axis]) * local_lattice[axis]
+                    for axis in range(4))
+                selection = (slice(None), slice(None), *(
+                    slice(part_starts[axis],
+                          part_starts[axis] + local_lattice[axis])
+                    for axis in range(4)))
+                solution_full[selection] = part
+            write_h5(partial, solution_full, metadata=metadata)
+            os.replace(partial, output)
+            return {
+                "writer": "gather",
+                "path": str(output),
+                "seconds": round(time.perf_counter() - started, 6),
+                "bytes": int(output.stat().st_size),
+            }
+        return {
+            "writer": "gather",
+            "path": str(output),
+            "seconds": round(time.perf_counter() - started, 6),
+            "bytes": None,
+        }
     except BaseException:
         if rank == 0:
             try:
@@ -1484,6 +1538,7 @@ def _run_torch(args, comm: MPI.Comm) -> int:
              "converged": sample["converged"]}
             for sample in timed_samples if sample["sample"] == last_sample]
 
+        solution_io = []
         for source_index, source_solution in enumerate(solutions):
             assert source_solution is not None
 
@@ -1494,14 +1549,14 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             local_solution = _collective_call(
                 comm, "Torch local solution extraction",
                 prepare_local_solution)
-            _collective_call(
+            solution_io.append(_collective_call(
                 comm, "Torch HDF5 output",
                 lambda si=source_index: _torch_publish_solution(
                     args, rank, local_lattice, mpi_size=size,
                     torch_num_threads=torch_num_threads, kappa=kappa,
                     local_solution=local_solution,
                     coordinate=tuple(coordinate), comm=comm,
-                    source_index=(si if num_src > 1 else None)))
+                    source_index=(si if num_src > 1 else None))))
 
         converged = all(sample["converged"] for sample in timed_samples)
         failed = int(comm.allreduce(int(not converged), op=MPI.MAX))
@@ -1556,6 +1611,7 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             "setup_seconds": setup_seconds,
             "num_src": num_src,
             "per_source": per_source,
+            "solution_io": solution_io,
             "iterations_min": min(iterations),
             "wall_seconds": solve_median,
             "wall_seconds_total": block_median,

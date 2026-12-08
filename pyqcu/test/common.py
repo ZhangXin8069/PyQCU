@@ -831,13 +831,28 @@ def export_solution(solution: Any, *, lattice: Sequence[int],
         # Every rank must agree on the file name before the collective open;
         # ``tempfile.TemporaryDirectory()`` would give each rank its own.
         path = Path(chosen if comm is None else comm.bcast(chosen, root=0))
+        # Write the collective into a sibling ``.partial`` and rename it only
+        # after every rank has closed it: a crash mid-write then cannot leave a
+        # truncated file under the name the ledger copies from.  The suffix is
+        # part of the pipeline's published-file convention (``worker.py`` uses
+        # the same one), and ``.partial`` files are never treated as evidence.
+        partial = path.with_name(path.name + ".partial")
+
+        def discard_partial() -> None:
+            # A leftover ``.partial`` is harmless (unique serial name); never
+            # mask the real failure with a cleanup error.
+            if rank == 0:
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
 
         # The library writer prints unconditionally on every rank; stdout is the
         # harness' per-case report line and must stay machine-parseable.
         failure: BaseException | None = None
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                tools.gridoooxyzt2hdf5oooxyzt(local_full, str(path),
+                tools.gridoooxyzt2hdf5oooxyzt(local_full, str(partial),
                                               list(shape))
         except BaseException as error:  # noqa: BLE001 - re-raised below
             failure = error
@@ -848,11 +863,13 @@ def export_solution(solution: Any, *, lattice: Sequence[int],
             failed = int(comm.allreduce(1 if failure is not None else 0,
                                         op=mpi.SUM))
             if failed:
+                discard_partial()
                 raise RuntimeError(
                     f"{failed} rank(s) failed while gathering the "
                     f"domain-local solution into {path}; first error: "
                     f"{failure!r}") from failure
         elif failure is not None:
+            discard_partial()
             raise failure
 
         payload_shape = tuple(int(v) for v in local_full.shape)
@@ -860,7 +877,7 @@ def export_solution(solution: Any, *, lattice: Sequence[int],
             import h5py
 
             dtype_name = str(getattr(solution, "dtype", "") or "")
-            with h5py.File(str(path), "r+") as handle:
+            with h5py.File(str(partial), "r+") as handle:
                 dataset = handle["data"]
                 payload_shape = tuple(int(v) for v in dataset.shape)
                 dtype_name = str(dataset.dtype)
@@ -869,6 +886,7 @@ def export_solution(solution: Any, *, lattice: Sequence[int],
                         grid=requested, rank=rank, size=size).items():
                     handle.attrs[key] = value
                 handle.flush()
+            os.replace(partial, path)
             digest = hashlib.sha256()
             with path.open("rb") as handle:
                 for block in iter(lambda: handle.read(PREWARM_CHUNK), b""):
