@@ -1,0 +1,61 @@
+[日志元数据]
+日志类型: release
+生成时间: 2026-12-09 20:38:28 +0800
+批次: release-0.1.30-20261209
+主任务: 发布 pyqcu 0.1.30（G16 stout 原生 halo + 弃用默认关闭）到 PyPI/RTD 并推送三端
+触发原因: 发布
+摘要: 0.1.30 sdist 1,326,555 B sha256 6fe11662…；离线发布门 16/16 PASS（docs ok=12/skip=6/fail=0，Sphinx en/zh exit 0）；PyPI 2026-12-09T12:33:39Z 上架，JSON/simple 与哈希一致；main 与标签推送 GitLab/Gitee 并核验 GitHub 镜像
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 发布内容与提交
+- `f073b290` feat(cuda): CUDA stout 多 rank kernel 直接读 rank 面/角 halo。
+- `e8bb0e71` feat(test): 弃用用例默认关闭（`Case.deprecated` +
+  `--include-deprecated`，`torch/mg/strict` 默认不选）。
+- `3432ce7a` docs(logs): G16 收尾与弃用策略日志。
+- `f85b3a65` release: 版本 0.1.30（pyproject/`__init__`/docs conf/install/overview）。
+- 发布分支 `main`，发布页 `https://pypi.org/project/pyqcu/0.1.30/`。
+
+### S2 — 离线发布门（作业 75353557，1 node / 1 task / 4 CPU / 1 DCU，Elapsed 2:18）
+- `release_check --offline` **16/16 PASS**：version/sdist exists/sdist version/
+  sdist matches checkout/sdist SOURCES/no testing/ships pyqcu.test/no binaries/
+  native sources/no home paths/Chinese README/twine check/bilingual blocks/
+  docs examples ok=12 skipped=6 failed=0/Sphinx en/Sphinx zh。
+- 首次尝试（作业 75353262，FAILED 1:50）是环境问题，不是代码/打包问题：
+  脚本未 `source ~/env.sh`，且继承的
+  `OMPI_MCA_mca_base_component_path=$HOME/miniforge3/lib/openmpi`（conda
+  OpenMPI 5.0.11 组件）与发布 venv 的 OpenMPI 4.1.6 运行时 ABI 不兼容，
+  `opal_shmem_base_select failed`，`MPI_Init` 前 abort。诊断作业
+  75353491/75353541 确认：`unset OMPI_MCA_mca_base_component_path
+  PMIX_MCA_mca_base_component_path` 后 venv-release 的 mpi4py 初始化成功
+  （vendor Open MPI 4.1.6）。
+
+### S3 — PyPI
+- `dist/pyqcu-0.1.30.tar.gz` **1,326,555 B**，sha256
+  `6fe11662e32cdff31457fff9973916d4fde5e330eba683938ed64cfae6ab4672`。
+- `twine upload` 成功（用户明确确认「发布 0.1.30 到 PyPI」）：
+  上传时间 **2026-12-09T12:33:39Z**；PyPI JSON version=0.1.30、
+  packagetype=sdist、size=1,326,555、sha256 与本地一致；
+  `https://pypi.org/simple/pyqcu/` 含 `pyqcu-0.1.30.tar.gz`。
+
+### S4 — Git 交付
+- `main` 提交 `f85b3a65`（版本 0.1.30）已推送 GitLab
+  （`874e4e93..f85b3a65`）与 Gitee（`874e4e93..f85b3a65`）；
+  GitHub API `https://api.github.com/repos/ZhangXin8069/PyQCU/commits/main`
+  返回同一 `f85b3a65…`，镜像已同步。
+- 本日志提交随 `main` 推送；`stab69` 以本日志提交为 peeled commit，
+  推送 GitLab/Gitee 后按三端 peeled commit 核验（GitHub 标签随镜像同步）。
+- RTD 跟踪 GitHub 镜像构建 en/zh，发布后轮询 `0.1.30` 出现。
+
+## 验证与证据
+- 发布门：作业 75353557，16/16 PASS；失败尝试与 MPI 根因见 S2。
+- 数值门：最终 DCU 库 sha256 `5dca3727…` 上 30 例快速门 30/30 PASS
+  （196.14 s，作业 75352437）；`--include-deprecated --only torch/mg/strict`
+  PASS（1.28e-07/26 次，作业 75352555）；G16 的 14 组 native/ghost 逐位 0.0。
+- PyPI：`https://pypi.org/pypi/pyqcu/0.1.30/json` 与 simple 索引。
+- 资源：发布门 75353557（1 node/1 task/4 CPU/1 DCU，2:18）；失败尝试
+  75353262（1:50）与诊断 75353491/75353541（各 3 s）；队列结束为空。
+
+## 下一步
+- 打完 `stab69` 后核验三端标签 peeled commit 与 RTD en/zh 0.1.30。

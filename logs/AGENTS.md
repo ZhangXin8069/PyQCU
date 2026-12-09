@@ -1946,3 +1946,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: plan -1 多 rank 分配 halo/stream、raw neighbour + stout_load_at、Python 原生多 rank 入口；8 组 2/4 rank × c64/c128 × nstep 1/2 中 native 与 ghost 逐位 0.0、vs torch 1.7e-16–1.3e-7；补 y/四角 grid 后四个面与六个角全部覆盖；最终库 sha256 5dca3727…；弃用用例默认关闭（`--include-deprecated`），30 例快速门 30/30、弃用用例开启路径 PASS
 - 验证: 作业 75350506/75350571/75350610/75351218/75351485/75352063/75352437/75352555，`git diff --check`、form/大文件闸门
 - 批次状态: in-progress
+## release-0.1.30-20261209 - release - 2026-12-09 20:38:28 +0800
+- 主任务: 发布 pyqcu 0.1.30（G16 stout 原生 halo + 弃用默认关闭）到 PyPI/RTD 并推送三端
+- 日志文件: logs/v20261209203828.txt
+- 文件大小: 3635 bytes
+- 触发原因: 发布
+- 关键内容: sdist 1,326,555 B sha256 6fe11662…；release_check --offline 16/16 PASS（docs ok=12/skip=6/fail=0，Sphinx en/zh exit=0）；PyPI 2026-12-09T12:33:39Z；main f85b3a65 三端同 hash；标签 stab69
+- 验证: 作业 75353557/75352437/75352555；PyPI JSON/simple；GitHub API
+- 批次状态: complete
