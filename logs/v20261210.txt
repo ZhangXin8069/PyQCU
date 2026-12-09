@@ -1,0 +1,303 @@
+# PyQCU 下一大阶段预任务书 — 真实鲲鹏（NSLS）L64 生产实测
+
+- 文件：`logs/v20261210.txt`
+- 状态：**预任务书（planning）**；本文件只定义下一大阶段的目标、环境、任务、判据与纪律，
+  不包含尚未产生的实测数字。
+- 前置：`0.1.30` 已发布（PyPI/RTD/三端同 hash），G16 闭环，弃用策略生效；
+  本大阶段收尾整理与 0.1.30 发布证据见 `logs/v20261209203828.txt`。
+- 环境权威：`skills/pyqcu-env-nsls/`（含 `references/environment-facts.md`、
+  `scheduler.md`、`node-binding.md`、`traps.md`、`feature-correctness.md` 与
+  `scripts/nsls_probe.sh`）。**任何派发/执行前必须先读该技能并按其「快速套用」核对。**
+
+---
+
+## 0. 继承与定位
+
+### 0.1 继承的长期目标（不因换环境而改变）
+
+矩阵：
+
+```
+[stout_smear, laplacian, laplacian-eigenvector,
+ 四方向边界相位, MRHS]
+  × [MPI 1/2/4/... ranks]
+  × [独立 KUPL CPU, 独立 CUDA/DCU, Torch CPU/GPU/NPU]
+  × [c64, c128]
+```
+
+以及：
+
+- **QCU 结果对得上 QUDA 是必要条件**；随输入/版本变化必须重新核对，不得用历史结论代替。
+- 生产验收：真实组态（LIME）、c128、stout 平滑、t 反周期、tol 1e-9 级；迭代数与
+  **独立真残差**是机器无关强判据；墙钟必须带硬件与环境身份。
+- `refer/sush/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async.py` 的
+  `[16,16,16,32]` 小尺寸并行实测已于前阶段闭环（1/2/4 rank，QCU↔QUDA ~2.6e-12/
+  4.96e-10/3.88e-10）。
+- 每个阶段：十轮复查、按 tag 归档日志、更新 docs/skills；发布须用户显式确认。
+
+### 0.2 本阶段新增目标（唯一）
+
+**在真实鲲鹏计算环境（NSLS，CPU-only）上完成 L64 真实生产实测**：
+`64³×128`、真实 LIME 组态、c128、stout、t 反周期，KUPL 原生后端多 rank 分布式求解，
+给出独立真残差、迭代数、墙钟/扩展性/内存与绑定证据，并把结果写回 docs/skills/logs。
+
+### 0.3 本大阶段已收尾的前置（不再作为本阶段任务）
+
+- G16：CUDA stout 多 rank kernel 直接读 rank halo（native vs ghost 逐位 0.0；
+  tier-0 30/30、tier-1 9.23e-08）。
+- 弃用策略：Strict-MG 与 qcu-mg 旧 outer 默认不进入回归；`pyqcu.test
+  --include-deprecated` 是唯一开启入口。
+- AC9R 的 L32 c128 4 rank 回归（8.0237e-10 / 49.5114 s）；**L48 经用户明确指示放弃**，
+  本阶段不在 AC9R 重跑 L48。
+- 0.1.30 释放：sdist 1,326,555 B sha256 `6fe11662…`；release gate 16/16；
+  PyPI/RTD/三端同 hash。
+
+---
+
+## 1. 环境基线（来自 `pyqcu-env-nsls`，执行前必须复测）
+
+| 项 | 实测值 | 备注 |
+|---|---|---|
+| 集群 | `nsls_yangyb@10.44.9.4`，队列 `q_hpcapp` | LX2/CCScheduler，**不是 Slurm** |
+| 仓库 | `/home/share/nsls_yangyb/PyQCU-main` | 共享盘；作业产物也放这里 |
+| 计算节点 | `cn120xx`：`nproc=592`、`CPU(s)=608`、16 个 CPU NUMA 域（每域 38，挖掉 1 个 → 37 可用）、16 个 HBM-only 域（16–31，各 4096 MB） | `numa_nodes=16`、`source=sysfs` 才可信 |
+| 内存 | 565 GiB / 节点；DDR 502 GiB（登录节点） | L64 预算见 §2 |
+| 架构 | aarch64（Kunpeng-920），**无 GPU** | 只有 KUPL 与 Torch CPU；CUDA 一律 SKIP |
+| 工具链 | HPCKit 25.2.1 + HMPI 4.1.6rc4；conda 2023.3；torch 1.12.1、numpy 1.23.5、h5py 3.7.0（无 MPI） | `source /work_ssd/software/HPCKit/25.2.1/setvars.sh` 不可省 |
+| KUPL | 41 个导出符号；源码同步后必须重编 | 少于 41 = 过期库，`import pyqcu.kupl.qcu` 会报 undefined symbol |
+| 绑定 | A 调度器 cpuset（`--bind-to numa`）；B 库内（`KUPL_NUMA_BIND=1`）；C HBM（`KUPL_MEMORY_NODE=local+16` + `KUPL_MEMORY_POLICY=bind`） | 同题 A/B 可差两个数量级；绑定是配置不是调优 |
+| 线程上限 | 每 rank 的 NUMA 切片：2/4/8/16 rank 各自独占整域（37）；32 rank 每域 2 rank → **18**；单 rank `KUPL_NUMA_BIND=1` 被拒 | 公式见 `node-binding.md` §3.3 |
+| 提交 | **`dsub -s job.sh`**；`single` task model：`#DSUB -N 1 -rpn 1 -R "cpu=<ranks*th>;mem=400G"`，作业**内部**只启动一次 `mpirun` | 外层再包 `mpirun` = 递归 MPI 必败 |
+| 陷阱 | `setvars.sh` 不能在 `bash script.sh` 里直接 source（会 exit）；`/tmp` 节点本地；`-R cpu=N` 不裁剪 cpuset；只写 `--map-by` 不写 `--bind-to` 不生效；`OMP_PROC_BIND` 与 `KUPL_NUMA_BIND=1` 互斥 | 详见 `references/traps.md` 1–24 条 |
+
+**已复现的 NSLS 基线**（新阶段开始前重跑一次作对照）：
+
+- `python -m pyqcu --selftest`：`torch PASS 77 it 1.541e-06`、`kupl PASS 17 it
+  2.499e-07`、`cuda SKIP`。
+- 8 rank × 9 thread、L24、`2x2x2x1`：绑定 0.5906/0.5865 s，不绑定 0.9076/0.9069 s
+  （1.54×），18 次、6.862e-07 全部一致。
+- 四特性（stout/laplace/boundary/MRHS）22/22 PASS（L4⁴ c64，41 符号库）。
+
+---
+
+## 2. L64 规模预算（必须写进作业计划）
+
+全局 `64³×128 = 33,554,432` 格点。
+
+| 对象 | c128 单精度元素 | 体积 |
+|---|---|---:|
+| 规范场 `[3,3,4,...]` = 36 complex/site | 36 × 16 B/site | **18.0 GiB**（19.33 GB） |
+| Clover 项 `[4,3,4,3]` = 144 complex/site | 144 × 16 B/site | **72.0 GiB**；项 + 逆 ≈ **144 GiB**（约 155 GB） |
+| 费米子场 `[4,3,...]` = 12 complex/site | 12 × 16 B/site | **6.0 GiB/场** |
+
+- 32 rank 单节点（本地 slab 1/32）：规范场 ≈0.56 GiB、Clover ≈4.5 GiB、约 8 个
+  BiCGStab 场 ≈1.5 GiB → **约 7 GiB/rank、224 GiB/节点**，在 565 GiB 内；HBM
+  每 rank 仅 4 GiB，Clover 4.5 GiB 已超过单片 HBM，**HBM 只能做部分驻留，不能承诺
+  整层进 HBM**（需要 `KUPL_MEMORY_NODE=local+16` 实测命中率/带宽，再决定是否保留）。
+- 64 rank（2 节点，32 rank/节点）：每节点约 112 GiB；多节点 task model 需先验证（§6）。
+- 单 rank 理论可放下（约 224 GiB），但 `KUPL_NUMA_BIND=1` 单 rank 被拒且线程切片
+  极小，**不作为生产配置**；1 rank 只在 `KUPL_NUMA_BIND=0` 下作对照，且不宣称性能。
+- I/O：LIME 约 19.3 GB；**禁止每 rank 全量读 + CRC**；必须 rank-slab 读 + 全局
+  SHA256；首次读取时间单列。
+
+---
+
+## 3. 输入与身份（真实生产）
+
+### 3.1 组态
+
+候选（按可获得性二选一，**不得混用**）：
+
+1. `beta6.20_mu-0.2825_ms-0.2310_L64x128_cfg_1020.lime`（AC9R 曾记录约 19.3 GB）；
+2. `beta6.41_mu-0.2334_ms-0.2030_L64x128`（`refer/sush` perambulator 同名配置）。
+
+要求：
+
+- 落地 `/home/share/nsls_yangyb/data/`（或技能约定的共享路径），记录**文件 SHA256、
+  字节数、LIME metadata（beta/mu/ms/机器精度/格点）**。
+- 每次作业把 SHA256 与 metadata 写入报告；不同 rank 必须一致（rank-0 广播/断言）。
+- 若 NSLS 上没有该文件：先评估传输（19.3 GB）与磁盘配额；**不得用小格点冒充 L64**。
+- mass/csw 必须从同一组态的 beta/mu/ms 与 `refer/sush` 脚本推导并记录公式；
+  禁止把 L24/L32 的 mass/csw 直接搬到 L64。`kappa = 1/(2*mass + 8)`。
+
+### 3.2 源与相位
+
+- 性能口径：`pyqcu.lattice.point_source` 单时空点 `[0,0,0,0]`、spin/color 全填；
+  正确性口径：点源 + 随机源（种子固定并记录）。
+- t 反周期：`--t-boundary -1`（驱动写入 `set_ptrs[100]` 相位字与 KUPL 环境）；
+  四方向空间相位在 L64 生产不作主链，仅按需消融（历史小格证据已闭环）。
+- stout：步数与 `rho` 由 `refer/sush` 配置决定（perambulator 为 10 步；生产 L32/L48
+  另用 1×0.125，**必须以本阶段选定的 `refer` 配置为准并在报告中写明**），
+  `dir_ignore=4`。smear 前后各记录 SU(3) 与规范协变门。
+
+---
+
+## 4. 任务分解与里程碑
+
+### P0 — 环境复现与构建（0.5 天）
+
+1. `ssh` 登录，按技能「快速套用」核对 `nproc/numa/HBM/内存/工具链`；
+   提交 `scripts/nsls_probe.sh`，期望 `nproc=592`、16 个 4096 MB 域。
+2. 同步本仓库到 `/home/share/nsls_yangyb/PyQCU-main`（含 0.1.30），
+   `bash cpp/kupl/qcu/make.sh` 重建 KUPL，`nm -D` 核对 **41** 符号。
+3. `python -m pyqcu --selftest`：`torch PASS / kupl PASS / cuda SKIP`。
+4. 绑定 A/B/C 各跑一次 2 rank 探针，记录 `cpuset/memory_node/bound_threads/source`；
+   **绑定未验证前不得开始性能测量**。
+5. 记录节点名、共享/独占、`dsub` 作业号与 `Elapsed`。
+
+### P1 — 输入落地与规模预算（0.5 天）
+
+1. 组态落地、SHA256/metadata 核对（§3.1）。
+2. 用 `pyqcu.testing.simple.mpi.solve_case --backend kupl --lat 64 64 64 128`
+   的 `--prepare` 路径或 `prepare_mpi_slab.py` 验证 rank-slab 读与 I/O 时间
+   （禁止全量读）。
+3. 以 4 rank/8 rank 小规模跑通「LIME → 全局 SHA → stout → 求解 → 独立真残差 →
+   解发布」全链，确认内存预算与绑定日志。
+
+### P2 — 单节点 32 rank 生产解（主结果，1–2 天）
+
+固定配置（先声明再测，不边测边改）：
+
+- 32 rank × 18 thread（592 上限内，`KUPL_NUMA_BIND=1`，`--bind-to none`，
+  `--map-by ppr:2:numa`）；备选 16 rank × 37 thread 作对照。
+- c128、stout、t=-1、atol 1e-9、max_iter 与 restart 显式记录；
+  `levels=1`（纯细层 BiCGStab）为主，`levels=2` 作消融（历史 L32/L48 上 MG 无加速，
+  L64 需要重新判定，不得沿用）。
+- 输出：迭代数、独立真残差 `||D x - b||/||b||`（分布式重算，禁止用求解器自报）、
+  读场/stout/setup/solve/真残差分段墙钟、峰值 RSS、绑定拓扑日志。
+- 至少 3 次重复 + 1 次 warmup；报 median/min/max；同一作业内预热。
+- 判据：真残差 ≤ **1e-9**（若 c128 在 L64 上受条件数限制，需给出 1e-8 的物理解释与
+  独立证据，且不得静默放宽）；解有限、迭代正常收敛、无 NaN。
+
+### P3 — 扩展性与对照（1–2 天）
+
+1. 单节点 rank 扫描：2/4/8/16/32（线程按切片上限，记录每档 `bound_threads`）；
+   给出 wall、每迭代、并行效率（以 8 或 16 rank 为基准；不以单 rank 为基准）。
+2. 多节点：先做 2 节点 64 rank 的**最小连通性探针**（`mpi` task model 或技能允许的
+   单任务跨节点启动方式），确认 HMPI 跨节点、共享盘与 grid 一致性；可行则跑 L64
+   64 rank，不可行则**明确记录阻塞点与证据**，不伪造多节点结果。
+3. 绑定 A/B/C 对照（至少 B vs C；A 仅在 `--bind-to numa` 下对照），
+   报告内存策略命中与带宽收益/回退。
+4. 与 L32/L48（历史 AC9R/KUPL 数据）按体积/迭代/每迭代折算，只做口径明确的比较；
+   不同机器墙钟必须先写硬件身份，否则标「不可比」。
+5. 与 Torch CPU 的小规模一致性（4⁴×8 或 8³×16 同 gauge/source/stout/phase），
+   不作 L64 性能对照。
+
+### P4 — 特性矩阵在 L64 尺度上的覆盖（1 天）
+
+按继承矩阵逐项给出「L64 上做/不做 + 理由 + 判据」：
+
+| 特性 | L64 计划 |
+|---|---|
+| stout | 生产主链；组合律/酉性/与 torch 小格对照；`nstep≥3` 检查 ping-pong halo |
+| laplacian | L64 上 1/2/4/8 rank matvec vs 分布式参考；常数零模/厄米性小格 + L64 随机矢量相对差 |
+| laplacian-eigenvector | L64 全谱不现实；在 L64 子体积（如前缀 8³×16/16³×32）上做 Lanczos 收敛与残差，L64 只做分布式 matvec 一致 |
+| 四方向边界相位 | t=-1 为生产主链；空间相位在子体积上做逐档生效判据（历史证据已闭环，不重复全矩阵） |
+| MRHS | KUPL 原生 fail-closed（设计边界）；L64 上不伪造批量；Torch MRHS 仅小格参考，若 L64 内存允许再做 |
+| c64/c128 | c128 生产；c64 只作收敛/内存对照，并声明精度地板 |
+
+### P5 — 证据、文档、技能与收尾（0.5 天）
+
+- 阶段日志 `logs/v2026121x.txt`（每阶段一档，含作业号/节点/Elapsed/队列状态）。
+- `data/` 保存解、报告、cache 实体与指纹；大文件不进 git（遵循 form 闸门）。
+- docs：在 `docs/`（RTD 双语）补 L64 生产页/章节；`docs/testing_workflow.md` 更新
+  生产口径；`docs/AGENTS.md` 索引同步。
+- skills：`pyqcu-env-nsls` 补 L64 实测事实（I/O、内存、HBM、rank 扫描、多节点结论）；
+  `pyqcu-kupl` 补 L64 生产数字与绑定配置；`pyqcu-testing` 补生产驱动命令。
+- 十轮复查后按 tag 技能归档；本阶段完成标记写入任务书。
+
+---
+
+## 5. 验收判据（硬性）
+
+1. **输入身份**：LIME SHA256、字节数、metadata 与配置（mass/csw/stout/phase/atol）
+   在报告中齐全且各 rank 一致。
+2. **数值**：独立真残差 ≤1e-9（或带证据的 1e-8 例外）；解有限；迭代数与独立残差
+   同时给出；不得用求解器递推残差代替。
+3. **一致性**：同配置 1/2/4/8/16/32 rank 的解向量相对差与残差在声明的判据内；
+   多节点若不可行，明确写「未验证 + 阻塞证据」。
+4. **绑定**：`numa_nodes=16`、`source=sysfs`、`bound_threads == threads` 三条同时成立；
+   记录 `cpuset/memory_node/memory_policy`。
+5. **性能口径**：warmup ≥1、重复 ≥3、median/min/max；硬件/环境身份完整；CPU 与
+   GPU 不合并加速比；跨机器墙钟仅在有身份时比较。
+6. **资源**：`dsub` 作业清单（作业号/节点/共享或独占/Elapsed）、结束 `dkill` 残留并
+   确认 `djob` 为空；登录节点只做限线程短命令与有节制编译。
+7. **交付**：日志、docs、skills、data 证据齐全；十轮复查记录；tag 有用户授权才打。
+
+---
+
+## 6. 风险与边界（先写，后验证）
+
+1. **多节点 task model 未验证**：`single` 模型一个 dsub 作业 = 一个 task = 整驱动；
+   跨节点 64 rank 需要 `mpi` 模型或其它技能明确允许的方式。**先探针后大作业**；
+   不得在外层重复 `mpirun`。
+2. **内存墙**：Clover 144 GiB + 规范场 18 GiB + 场 6 GiB×N；32 rank/节点约 224 GiB，
+   565 GiB 内但受共享节点邻居影响。若 OOM：优先加 rank（64/2 节点）、缩减同时驻留
+   场数、或按项目既有结论评估 on-the-fly Clover；**不得静默降精度/降格点**。
+3. **HBM 容量**：每 rank 4 GiB，Clover 单 rank 4.5 GiB 已超；`local+16` 是策略提示，
+   不是容量承诺；必须实测 `memory_bound=true` 与命中/带宽，再决定是否启用配置 C。
+4. **I/O**：19.3 GB LIME、共享盘带宽、rank-slab 读；禁止每 rank 全量读与逐行 CRC；
+   首次读时间单列，不计入 solve。
+5. **环境陷阱**：`setvars.sh` 的 `exit`、`/tmp` 节点本地、`-R cpu=` 不裁剪、
+   `--bind-to` 缺失、`OMP_PROC_BIND` 冲突、旧库 40 符号；按 `traps.md` 逐条核对。
+6. **无 GPU/无 QUDA**：本阶段不做 CUDA 数值与 QUDA 对照；QUDA 必要条件由历史
+   AC9R 证据承担，L64 的正确性判据是独立真残差 + 小格跨端一致性。
+7. **弃用项**：Strict-MG 与 qcu-mg 旧 outer（ca-gcr/bicgstab/cg）不再开发/优化；
+   KUPL MRHS 维持 fail-closed。
+8. **共享队列**：`q_hpcapp` 185 running / 46 pending；不为单条样本加 `-a`/`-x`；
+   任何独占/共享状态写入台账，否则邻居噪声会被误读为代码差异。
+
+---
+
+## 7. 工作方式（派发子代理时必须原文带上）
+
+1. 先读 `skills/pyqcu-env-nsls/SKILL.md` 与其 references，再动手；登录节点只做
+   `ssh`、短命令与有节制编译（`-j8`），计算必须 `dsub -s`。
+2. 每个作业写清：作业名、节点、rank×thread、绑定配置、`Elapsed`、共享/独占；
+   结束 `dkill` 残留并在 `djob` 确认无作业。
+3. 每个数字带身份：库 SHA256、提交 hash、LIME SHA256、mass/csw/stout/phase/atol、
+   dtype、rank×thread、绑定配置。
+4. 失败要留证据（日志尾部、`RC`、节点），不得把 SKIP/超时写成 PASS。
+5. 结论按「已验证 / 未验证 / 阻塞（原因+证据）」三态记录；不得用推断代替实测。
+6. 每阶段把经验写回 `pyqcu-env-nsls` 的 references 与阶段日志，避免重复踩坑。
+
+---
+
+## 8. 复现命令索引（模板，执行前按技能核对）
+
+```bash
+# 登录/同步（bash -ls 必需；banner 三行过滤）
+ssh -o BatchMode=yes nsls_yangyb@10.44.9.4 'bash -ls' <<'EOS'
+source /work_ssd/software/HPCKit/25.2.1/setvars.sh
+export PATH=/work_ssd/software/HPCKit/25.2.1/hmpi/bisheng/release/hmpi/bin:$PATH
+export PATH=/work_ssd/software/soft/tool/anaconda3/2023.3/bin:$PATH
+cd /home/share/nsls_yangyb/PyQCU-main && source ./env.sh
+python3 -m pyqcu --selftest
+EOS
+
+# KUPL 重建与 ABI
+bash cpp/kupl/qcu/make.sh
+nm -D cpp/kupl/qcu/build/libqcu.so | grep -c ' T '   # 期望 41
+
+# 生产驱动（作业脚本内部，single task model）
+source /work_ssd/software/HPCKit/25.2.1/setvars.sh
+export KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18 KUPL_TOPOLOGY_REPORT=1
+mpirun -np 32 --map-by ppr:2:numa --bind-to none \
+  python pyqcu/testing/simple/mpi/solve_case.py \
+  --backend kupl --lime <L64 LIME> --lat 64 64 64 128 \
+  --grid 2 2 2 4 --ranks 32 --omp-threads 18 --dtype c128 \
+  --stout-nstep <n> --stout-rho <rho> --t-boundary -1 \
+  --atol 1e-9 --levels 1 --report <report.json> --output <solution.h5>
+```
+
+> 具体 `--grid` 与 `--kupl-*` 选项以 `pyqcu/testing/simple/mpi/README.md` 和驱动
+> `--help` 为准；`--lat` 是相对于 LIME 的前缀子体积，L64 生产必须写全 `64 64 64 128`。
+
+---
+
+## 9. 阶段完成定义（DoD）
+
+- P0–P5 全部有证据；L64 生产主结果（32 rank 单节点）达到 §5 的数值/绑定/性能口径。
+- 多节点与 HBM 结论明确（完成或「未验证 + 阻塞证据」）。
+- docs/skills/logs 更新并十轮复查；`djob` 为空；本任务书所在大阶段标记完成。
+- 只有在用户明确要求时才发布/打 tag；本任务书本身不触发发布。

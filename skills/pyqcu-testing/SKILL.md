@@ -190,6 +190,10 @@ python -B -m pytest -q -p no:cacheprovider \
 `release_check --offline` 的 13 项为 version、sdist exists、sdist no testing、sdist ships
 pyqcu.test、sdist no binaries、sdist native sources（KUPL+CUDA 源码）、sdist no home paths、
 sdist Chinese README、twine check、bilingual blocks、docs examples、Sphinx en `-W`、Sphinx zh `-W`。
+**AC9R 陷阱（0.1.30 实测）**：发布 venv（OpenMPI 4.1.6）在继承 conda 的
+`OMPI_MCA_mca_base_component_path` 时 `release_check` 会在 `MPI_Init` 前
+`opal_shmem_base_select failed`；先 `source ~/env.sh` 并 unset 该变量与
+`PMIX_MCA_mca_base_component_path`（详见 `pyqcu-env-ac9r`）。
 检查项随打包契约增长（0.1.0 为 11/11，0.1.1 增加 `sdist Chinese README` 后为 12/12，端口随包后为 13/13），
 汇报时引用真实输出，不照抄历史分母。前提是先构建 `dist/pyqcu-<ver>.tar.gz` 并装好
 `twine`，否则 sdist/twine 项必然失败；`release_check.py` 以 `parents[2]` 定位仓库根，

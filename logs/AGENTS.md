@@ -1962,3 +1962,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: sdist 1,326,555 B sha256 6fe11662…；release_check --offline 16/16 PASS（docs ok=12/skip=6/fail=0，Sphinx en/zh exit=0）；PyPI 2026-12-09T12:33:39Z；main f85b3a65 三端同 hash；标签 stab69
 - 验证: 作业 75353557/75352437/75352555；PyPI JSON/simple；GitHub API
 - 批次状态: complete
+## taskbook-20261210-l64-nsls - taskbook - 2026-12-10
+- 主任务: 下一大阶段预任务书：真实鲲鹏 NSLS 环境 L64（64³×128）真实生产实测
+- 日志文件: logs/v20261210.txt
+- 文件大小: 17978 bytes
+- 触发原因: 任务书
+- 关键内容: 继承全部长期目标；环境以 skills/pyqcu-env-nsls 为准（592 nproc、16×38 CPU NUMA、16×4 GiB HBM、565 GiB、无 GPU、dsub single 模型、41 符号）；L64 体积预算（c128 规范场 18 GiB、Clover 项+逆约 144 GiB、场 6 GiB/个）；真实 LIME 身份/传输、32 rank 主结果、rank/HBM/多节点扩展、独立真残差 ≤1e-9、十轮复查与 docs/skills 回写；含风险、纪律与验收 DoD
+- 验证: 引用 skills/pyqcu-env-nsls 的实测基线与陷阱 1–24；未产生新实测数字（预任务书）
+- 批次状态: planned

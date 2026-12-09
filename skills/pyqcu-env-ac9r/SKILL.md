@@ -170,6 +170,14 @@ sbatch ~/quda-build/verify-env-final.sh
 # 300 s 预算 TIMEOUT、quda/dslash/wilson 报 probe TimeoutError 后 SKIP
 # （2026-12-09 实测作业 75351613）；补激活后同一库 31/31 PASS
 # （作业 75352063，279.75 s）。CUDA-only 作业不需要这一步。
+
+# 发布 venv（data/tmp/venv-release，mpi4py 链接 OpenMPI 4.1.6）与 conda
+# OpenMPI 5 的 MCA 组件路径不兼容：若继承
+# OMPI_MCA_mca_base_component_path=$HOME/miniforge3/lib/openmpi，
+# release_check 会在 MPI_Init 前报 opal_shmem_base_select failed。
+# 0.1.30 实测（作业 75353262/75353557）：发布门前
+# unset OMPI_MCA_mca_base_component_path PMIX_MCA_mca_base_component_path
+# 即可（不要对 venv-torch/CUDA 作业照搬，它们需要 conda 组件路径）。
 ```
 
 ## 家目录 `env.sh` 必须补的一行（2026-12-03 起，**已落地**）

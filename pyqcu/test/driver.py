@@ -521,7 +521,8 @@ def run_row(*, row: Mapping[str, Any] | None = None,
         declaration=declaration, data=data, layout=layout, settings=settings)
     # 6) The outcome is one logical row: the compact allgather of
     #    status/skip_token/reason/iterations/relative_residual/converged picks
-    #    the worst rank, so a single rank's ERROR cannot hide behind 31 PASSes.
+    #    the worst rank, so a single rank's ERROR cannot hide behind the
+    #    other ranks' PASSes.
     return _finish(observations, started, failure, world=world, rank=rank)
 
 

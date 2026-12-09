@@ -234,6 +234,8 @@ grep -cE '^=== [0-9]' "$SHARE/nsls_probe.out"    # 10
 
 ## 读取分支
 
+- **下一大阶段任务书（L64 真实生产实测）→ [`logs/v20261210.txt`](../../logs/v20261210.txt)**
+  （预任务书；执行时按本技能先复测环境）
 - 硬件 / 拓扑 / 工具链 / 版本 / 路径 → [`references/environment-facts.md`](references/environment-facts.md)
 - 调度器提交、查询、task model、作业模板 → [`references/scheduler.md`](references/scheduler.md)
 - 节点绑定 / 内存绑定 / HBM / 线程上限 → [`references/node-binding.md`](references/node-binding.md)

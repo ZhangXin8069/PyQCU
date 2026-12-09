@@ -137,6 +137,14 @@ C++ kernel ghost 已于 2026-12-09 18:59 完成（native 与 ghost-patch 逐位
 **PASS**（1.28e-07/26 次，作业 75352555）；证据
 `logs/v20261209185906.txt` S8。
 
+**2026-12-10 大阶段收尾**：**0.1.30 已发布**——PyPI
+`2026-12-09T12:33:39Z`，sdist 1,326,555 B sha256 `6fe11662…`；
+`release_check --offline` 16/16；`main` `820a5220`、标签 `stab69`
+（peeled `f8453a75`）已推送 GitLab/Gitee，GitHub 镜像同 hash，RTD en/zh
+均显示 0.1.30；干净安装 0.1.30 / `--check` PASS（`logs/v20261209203828.txt`）。
+`worktree-kupl-matrix-cells` 的 3 个 docs/log 提交已合并（`8b3dd8b6`）。
+**下一大阶段预任务书：`logs/v20261210.txt`（真实鲲鹏 NSLS L64 生产实测）。**
+
 ---
 
 ## 2. 当前状态摘要（2026-12-08 发布后整理）
@@ -1966,10 +1974,11 @@ kernel。
   `stab68_2`、`stab68_3`；GitLab/Gitee/GitHub 同 hash。
 
 ### 剩余 / 边界
-- **G16**：CUDA stout **C++ kernel 直接读 ghost** 尚未实现；Python
-  ghost-patch 多 rank 已逐位 PASS，tier-1 `cuda/smear/stout-mpi`
-  2/4 rank 正式端口 PASS（9.29e-8/9.22e-8）。
-- **L48**：用户 2026-12-09 16:35 明确放弃实测，不再派发/不宣称完成。
+- **G16**：**已闭环**（2026-12-09 18:59）。CUDA stout kernel 直接读 rank 面/角
+  halo；native vs ghost-patch 14 组逐位 0.0；tier-0 30/30、tier-1 9.23e-08；
+  证据 `logs/v20261209185906.txt`。
+- **L48**：用户 2026-12-09 16:35 明确放弃实测，不再派发/不宣称完成；
+  NSLS 的 L64 生产实测由 `logs/v20261210.txt` 接手。
 - CUDA 混合原生迭代 +19.7%（墙钟加速成立，字面判据不成立）。
 - 8³×16 CUDA 混合因镜像建立不可摊销而慢 1.53×，仅作正确性门。
 

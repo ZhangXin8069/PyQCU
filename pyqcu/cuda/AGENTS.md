@@ -196,19 +196,22 @@ params[_SET_INDEX_] += 1                           # end 之后再换槽
   组件（MPI/UCX 或 cublas 内部 HIP 调用），尚未定位到具体调用。生产 `run()`
   不消费它，不要把诊断模式的 801 当作求解失败。
 
-## Stout smearing（`stout.py`，2026-12-08 多 rank halo）
+## Stout smearing（`stout.py`，2026-12-09 原生 rank halo）
 
 - `stout_smear(U, nstep, rho, support_parallel, dir_ignore, staple_convention)`
   接受完整 `[3,3,4,x,y,z,t]` gauge，内部转成 native 的奇偶压缩
   `[2,3,3,4,x,y,z,t/2]` 后调用 `applyStoutSmearQcu`；`t` 必须为偶数。
-- native kernel 仍要求进程网格 `1x1x1x1`。多 rank 必须显式传
-  `support_parallel=True`：`_smear_multi_rank` 从 rank-local slab 出发，
-  按 x→y→z→t 逐轴与前后邻居 `Sendrecv` `max(2, nstep)`（向上取偶）个面层并
-  拼接 patch，再调用同一个串行 kernel，最后裁掉 halo；后面的轴交换携带
-  前面轴的 halo，因此角/边块不需要对角消息，也不会复制全局 gauge。
-- 约束：local 各轴 ≥ 2 且 rank origin 为偶数（奇偶压缩布局）；border 大于
-  最小 local 长度时 fail-closed。小格点上 patch 可能大于全局场，收益从
-  L32/L48 生产体积开始。
-- 回归：`pyqcu/testing/qcu/conftest.stout.multi_rank.py`（2/4 rank、c64/c128、
-  nstep 1/2、`dir_ignore` 4/0 与串行 CUDA 逐位 0.0）；正式单 rank 用例是
-  `cuda/smear/stout`。
+- 多 rank（`support_parallel=True` 且进程网格非 `1x1x1x1`）默认走**原生 halo**：
+  每 rank 传自己的 slab 与真实 process grid，C++ `apply_stout_smear` 每步用
+  `LatticeCloverDslash::_make_mpi(gauge, compute_clover=false)` 刷新
+  `u_1dim/u_2dim` 面/角缓冲，kernel 的 `stout_load_at` 直接读越界 link；
+  `LatticeSet` 为 gauge-only plan (-1) 在分解网格上分配这些缓冲与
+  `stream_dims`（`owns_gauge_halo_`）。**不再要求 `1x1x1x1`。**
+- `PYQCU_CUDA_STOUT_GHOST_PATCH=1` 选旧的 padded-patch 参考路径（按
+  x→y→z→t 逐轴 `Sendrecv` `max(2, nstep)` 向上取偶个面层 + 串行 kernel）；
+  两条路径在 14 组 2/4 rank × c64/c128 × nstep 1/2 中**逐位 0.0**。
+- 约束：多 rank 要求 local x/y/z 为偶数、t 为偶数（`stout_neighbour` 用未 wrap
+  的 -1/lat 计算 t 方向奇偶），入口显式抛错；`nstep=0` 直接 clone。
+- 回归：`pyqcu/testing/qcu/conftest.stout.multi_rank.py` 与 tier-1
+  `cuda/smear/stout-mpi`（4 rank 9.23e-08）；单 rank `cuda/smear/stout`
+  4.19e-07。
