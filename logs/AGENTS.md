@@ -1914,3 +1914,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: L32 c128 4 rank PASS，solve 49.5114 s，独立真残差 8.0237e-10，与历史 49.54 s/8.0237e-10 一致；证明 0.1.28 的 G25 修复未回归 CUDA 生产路径；L48 仍未重跑
 - 验证: 作业 75342937（1 node/4 tasks/8 CPU/4 DCU，Elapsed 2:22）
 - 批次状态: in-progress
+## tools-conversion-true-mg-20261209 - general - 2026-12-09 16:14:20 +0800
+- 主任务: pyqcu.tools 独立 HDF5/LIME/NPY/NPZ 转换（gauge/source/dest/laplace-eigen）与三内核 level>=2 真 MG 文档
+- 日志文件: logs/v20261209161420.txt
+- 文件大小: 3331 bytes
+- 触发原因: 阶段成果
+- 关键内容: 新增 `_convert.py`/`_lime.py`/CLI 与往返测试（全部 maxabs=0.0）；RTD conversion/true_mg 双语页；Torch 4³×8 level2 68 次/1.843 s/1.09e-6、KUPL 8³×16 c128 level2 setup 21.45 s/solve 6.16 s/9.83e-7、CUDA 同格点 level2 0.0916 s/3.16e-8；0.1.29 sdist 1,321,441 B，release gate 16/16
+- 验证: test_convert PASS、docs examples ok=12/skipped=6/failed=0、Sphinx -W、作业 75343612/75343693/75343763/75343807/75343837/75344330
+- 批次状态: in-progress

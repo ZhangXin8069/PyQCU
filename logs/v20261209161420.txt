@@ -1,0 +1,52 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 16:14:20 +0800
+批次: tools-conversion-true-mg-20261209
+主任务: 在 pyqcu.tools 增加 PyQCU/PyQUDA 独立格式转换，并在 RTD 增加 gauge/src/dest/laplace-eigen 转换页与三内核 level>=2 真 MG 实例页
+触发原因: 阶段成果
+摘要: 新增 `pyqcu.tools` 的 HDF5/LIME/NPY/NPZ 双向转换（gauge/source/dest/laplace-eigen，full/parity QDP 布局）、CLI 与往返测试；新增 RTD conversion/true_mg 双语页。实测 Torch 4³×8 level2（68 次、1.843 s、1.09e-6）、KUPL 8³×16 c128 level2（setup 21.45 s、solve 6.16 s、9.83e-7）、CUDA 8³×16 c128 level2（0.0916 s、3.16e-8）均 PASS；0.1.29 sdist 1,321,441 B，release_check 16/16
+
+## 关键日志
+
+### S1 — 转换 API
+- `pyqcu/tools/_lime.py`：独立 LIME 读写/元数据（无后端/MPI 依赖）。
+- `pyqcu/tools/_convert.py`：canonical PyQCU HDF5 ↔ PyQUDA/QDP：
+  * gauge `[3,3,4,X,Y,Z,T]` ↔ `[4,T,Z,Y,X,3,3]`；
+  * source/dest `[4,3,X,Y,Z,T]` ↔ full `[T,Z,Y,X,4,3]` 或 parity
+    `[2,T,Z,Y,X/2,4,3]`；
+  * Laplace eigenvector `[3,X,Y,Z]` ↔ `[Z,Y,X,3]`；
+  * `read_gauge`/`write_gauge`、`read_fermion`/`write_fermion`、
+    `read_laplace_eigen`/`write_laplace_eigen`，支持 `.h5/.hdf5/.npy/.npz/.lime`；
+  * HDF5 始终 canonical QCU；NPY/NPZ/LIME 由 `layout` 控制 full/parity/QDP。
+- `pyqcu/tools/convert.py`：`python -m pyqcu.tools.convert --kind
+  gauge|source|dest|laplace-eigen --input ... --output ...`；
+  `--input-layout`/`--output-layout`、`--key`、`--csw`、`--reference-mass`。
+- 往返测试 `pyqcu/testing/python/test_convert.py`：gauge/source/eigen 的
+  HDF5/NPY/NPZ/parity/LIME 全部 `maxabs=0.0`；CLI 实际转换测试同样 0.0。
+
+### S2 — 真 MG 实例（level >= 2）
+- **Torch**：`production.py --solver mg --levels 2 --dof 12 4`（4³×8 c64）：
+  PASS，68 次、solve 1.843 s、独立残差 1.09e-6。
+- **KUPL**：`kupl_mrhs.py --levels 2 --dof 12 24`（8³×16 c128）：
+  PASS，setup 21.45 s、solve 6.16 s、独立残差 9.83e-7。
+- **CUDA**：`build_full_mg_cache.py`（8³×16 c128，cache 96.7 MB，
+  `gram=2.22e-15`/`galerkin=1.41e-15`）+ `worker --levels 2 --coarse-cache`：
+  PASS，solve 0.0916 s、独立残差 3.16e-8。
+- RTD 新增 `conversion.md` 与 `true_mg.md`（en/zh），明确 `level=1` 不是
+  真 MG；`index.rst` 加入两页；`docs_examples.PAGES` 与
+  `release_check.PAGES` 同步，Python 示例块分别标 `# docs-skip`/`# pseudo-code`。
+
+### S3 — 0.1.29 发布门
+- 版本升至 **0.1.29**（pyproject/`__init__`/docs conf/install/overview）。
+- `dist/pyqcu-0.1.29.tar.gz` **1,321,441 B**，sha256
+  `a09a4cd438d1f72dcbd9068805c232aa568667e09e86222e106735af88653d42`。
+- 作业 75344330（1 node/1 task/2 CPU/1 DCU）：
+  **release_check --offline 16/16 PASS**；docs examples ok=12 skipped=6
+  failed=0；Sphinx en/zh exit=0；twine PASSED。
+
+## 验证与证据
+- 作业：75343612（KUPL 真 MG）、75343693（CUDA cache）、75343763/75343807
+  （CUDA 真 MG）、75343837（Torch 真 MG）、75344135/75344188（docs examples）、
+  75344330（release gate）；均 1 node/1 task/≤4 CPU/1 DCU，COMPLETED。
+- 转换测试：`test_convert.py` PASS（所有往返 0.0）。
+- 0.1.29 尚未上传 PyPI/RTD；待用户明确确认后发布。
