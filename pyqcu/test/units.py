@@ -1,10 +1,11 @@
 """Tier-0 case registry of the formal :mod:`pyqcu.test` port.
 
-This module is **declarative**: it names the 28 tier-0 cases, the runner that
-produces each one's observations and the ``expect`` gates that decide the
-verdict.  It imports no backend (no torch, numpy, mpi4py or pytest), so
-``python -m pyqcu.test --list`` can print the whole matrix in an interpreter
-that has none of them installed.
+This module is **declarative**: it names the 31 declared tier-0 cases (30
+enabled by default; ``torch/mg/strict`` is deprecated and opt-in via
+``--include-deprecated``), the runner that produces each one's observations
+and the ``expect`` gates that decide the verdict.  It imports no backend (no
+torch, numpy, mpi4py or pytest), so ``python -m pyqcu.test --list`` can print
+the whole matrix in an interpreter that has none of them installed.
 
 Runner contract
 ---------------
@@ -80,7 +81,7 @@ tag                         required observation keys
 ``torch/mg/legacy``         ``variant="legacy"``, ``converged``,
                             ``relative_residual``
 ``torch/mg/strict``         ``variant="strict"``, ``converged``,
-                            ``relative_residual``
+                            ``relative_residual`` (deprecated, opt-in)
 ``kupl/abi/symbols``        ``count`` (int, 40), ``set_match`` (bool)
 ``kupl/dslash/wilson``      ``relative_error`` (float)
 ``kupl/dslash/clover``      ``relative_error`` (float)
@@ -163,7 +164,8 @@ _ABI = 60.0
 def _case(tag: str, runner: str, kind: str, *,
           requires: tuple[str, ...] = (),
           expect: Mapping[str, Mapping[str, object]],
-          timeout: float, tier: int = 0) -> Case:
+          timeout: float, tier: int = 0,
+          deprecated: bool = False) -> Case:
     """Build one case, deriving ``backend`` from the tag prefix."""
     return Case(
         tag=tag,
@@ -176,13 +178,18 @@ def _case(tag: str, runner: str, kind: str, *,
         requires=requires,
         expect=expect,
         timeout=timeout,
+        deprecated=deprecated,
     )
 
 
-#: The 28 tier-0 cases, in plan order.  The first 14 are the original matrix,
-#: the next 5 are the gauge/Wuppertal/CG/clover additions, and the last 7
-#: (2026-12-02) cover stout ``dir_ignore``, the NPU parity branch, the block
-#: linear algebra, the Laplacian matvec/eigensolver and ``tr_lanczos(atol=...)``.
+#: The 31 declared tier-0 cases, in plan order.  The first 14 are the original
+#: matrix, the next 5 are the gauge/Wuppertal/CG/clover additions, and the
+#: following 7 (2026-12-02) cover stout ``dir_ignore``, the NPU parity branch,
+#: the block linear algebra, the Laplacian matvec/eigensolver and
+#: ``tr_lanczos(atol=...)``.  ``torch/mg/strict`` is declared but marked
+#: ``deprecated`` (Strict-MultiGrid, 2026-12-09): it is dropped from the
+#: default ``--quick``/``--list``/full-mode selection (30 enabled cases) and
+#: restored by ``--include-deprecated``.
 #: Runner strings are part of the public contract (``policy.TIER0_RUNNERS``
 #: restates them; ``selfcheck`` compares).
 CASES: tuple[Case, ...] = (
@@ -225,8 +232,13 @@ CASES: tuple[Case, ...] = (
     ),
     _case(
         "torch/mg/strict", "torch_qcu:run_mg_strict", "mg",
+        # Strict-MultiGrid is factually deprecated (2026-12-09): the case is
+        # kept as a reference regression, but it is dropped from --quick /
+        # --list / full-mode plans by default.  ``--include-deprecated``
+        # restores it for strict-vs-legacy comparison runs.
         expect={**policy.RESIDUAL_GATES["mg"], "variant": {"eq": "strict"}},
         timeout=_MG,
+        deprecated=True,
     ),
     _case(
         "kupl/abi/symbols", "kupl_qcu:run_abi_symbols", "abi",

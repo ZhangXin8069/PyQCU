@@ -47,11 +47,12 @@ env -i HOME="$HOME" PATH="$HOME/miniforge3/bin:/usr/local/bin:/usr/bin:/bin" \
 
 ## 2. 正式快速端口：`python -m pyqcu.test`
 
-这是随 sdist/wheel 发行的 tier-0 跨后端正确性门（当前 31 例），默认
+这是随 sdist/wheel 发行的 tier-0 跨后端正确性门（声明 31 例、默认启用 30 例；Strict-MG 弃用用例需 `--include-deprecated`），默认
 `[8,8,8,16]`、c64、单 rank、无数据文件。
 
 ```bash
-python -m pyqcu.test --quick          # 跑 tier 0
+python -m pyqcu.test --quick          # 跑 tier 0（默认 30 例）
+python -m pyqcu.test --quick --include-deprecated   # 含 Strict-MG 参考用例
 python -m pyqcu.test --quick --json report.json
 python -m pyqcu.test --list           # 列出用例与生效配置
 python -m pyqcu.test --check          # 元数据/自检，20 项

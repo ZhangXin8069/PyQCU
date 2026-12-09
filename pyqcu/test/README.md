@@ -71,7 +71,8 @@ python -m pyqcu.test [--backend LIST [LIST ...]] [--profile NAME]
 | `--sweep SPEC` / `--matrix SPEC` | 参数扫描：`key=value` 组用 `;` 分隔（`dtype=c64,c128;lattice=[8,8,8,16];[16,16,16,16]`），可重复；按固定轴序展开，上限 512 个组合。`--list` 只列展开行，执行时按序跑完 |
 | `--solver` | `all`（默认，不筛）/`bicgstab`/`cg`/`multigrid`/`mg`。只筛 solve/mg 用例：`bicgstab` 保留 `*/solve/bistabcg`，`cg` 保留 `*/solve/cg`，`multigrid`/`mg` 保留 `*/mg/*`；dslash、smear、gauge、lattice、ABI 用例不受影响 |
 | `--dslash` | `all`/`both`（默认，不筛）/`wilson`/`clover`。只筛 `kind == dslash` 的用例；其余用例不受影响 |
-| `--quick` | 只锁 **tier 0、格点 `8 8 8 16`、`c64`、`seed 42`、`repeat 1`**（`warmup` 仍为 1）。设备、求解器、算子、质量、clover、源、规范场、网格、线程等选项继续生效，可与 `--quick` 组合；只有与 `--lattice-size`/`--dtype`/`--seed`/`--tier` 冲突才按用法错误退出 `2` |
+| `--quick` | 只锁 **tier 0、格点 `8 8 8 16`、`c64`、`seed 42`、`repeat 1`**（`warmup` 仍为 1）。设备、求解器、算子、质量、clover、源、规范场、网格、线程等选项继续生效，可与 `--quick` 组合；只有与 `--lattice-size`/`--dtype`/`--seed`/`--tier` 冲突才按用法错误退出 `2`。默认选中 30 个启用的 tier-0 用例（弃用用例见下） |
+| `--include-deprecated` | 把标成 `deprecated` 的参考用例一并选中。当前只有 `torch/mg/strict`（Strict-MultiGrid，2026-12-09 事实弃用）：**默认关闭**，`--quick` 是 30 例而不是 31 例；`--only torch/mg/strict` 不带此 flag 是用法错误（退出 `2`），带上后恢复该例。`--list --json` 的 `include_deprecated` 字段记录本次选择 |
 | `--list` | 打印选中用例矩阵后退出；重型 import 之前短路，不 import torch / native 桥。`--list --json` 给出 `cases`/`count` 与本次生效配置；`--list --verbose` 把完整配置写到 stderr |
 | `--check` | 跑 `selfcheck`（导入隔离、打包包含性、策略常量）后退出，不跑数值 |
 | `--version` | 打印端口版本后退出 |
@@ -163,9 +164,10 @@ PASS/FAIL 判据，不另造第二套执行器。
 | `validate` | 交叉核对 rows、每行报告与 CSV 一致（缺行/多行/字段不符都算 problem） | 校验文档（`report.json`） |
 | `run` | `prepare` → `prewarm` → `solve` → `merge`；输入准备失败时跳过 solve 并返回 `1` | 上述全部 |
 
-**默认 tier**：full mode 未显式给 `--tier` 时默认 tier 1（当前 tier 0 覆盖全部已声明
-用例，因此 tier 1 选中同一批行）；`--quick` 仍锁 tier 0、`8 8 8 16`、c64、seed 42、
-repeat 1。`--quick --mode solve` 是合法组合，但仍是 tier-0 小格运行。`--validate`
+**默认 tier**：full mode 未显式给 `--tier` 时默认 tier 1（tier 0 覆盖全部已启用
+用例，因此 tier 1 选中同一批行；弃用参考用例需 `--include-deprecated`）；`--quick`
+仍锁 tier 0、`8 8 8 16`、c64、seed 42、repeat 1。`--quick --mode solve` 是合法
+组合，但仍是 tier-0 小格运行。`--validate`
 单独出现等价于 `--mode validate`；与 `--mode solve`/`run` 同时出现时作为该模式结束后的
 额外校验步骤。
 
@@ -369,8 +371,10 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 
 默认单 rank、`c64`、不读数据文件；`[8,8,8,16]` 是项目正确性门格点
 （`pyqcu/testing/_config.py`、根 `AGENTS.md`），**不是**发布验收用的 `8x8x16x16`；
-不要互换。共 **28** 个用例（18 torch / 3 cuda / 5 kupl / 2 quda）：前 14 个是原始
-矩阵，后 14 个是 2026-12-02/04 增补（含 2 个 QUDA 参考）。
+不要互换。共 **31** 个已声明用例（19 torch / 4 cuda / 6 kupl / 2 quda；
+**默认启用 30 个**——第 8 行 `torch/mg/strict` 是弃用的 Strict-MultiGrid
+参考，需 `--include-deprecated` 才选中）：前 14 个是原始矩阵，其后是
+2026-12-02/04 与后续增补（含 2 个 QUDA 参考、2 个 MRHS 共享 setup 用例）。
 
 | # | tag | 判据 | 可能 SKIP |
 |---|---|---|---|
@@ -381,7 +385,7 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 | 5 | `torch/smear/stout` | smearing 前后 SU(3) + 局部/全局一致相对差 ≤ `compare` | `device_unavailable` |
 | 6 | `torch/solve/bistabcg` | 独立真残差 ≤ `solve` 且 `iterations > 0` | `device_unavailable` |
 | 7 | `torch/mg/legacy` | 显式 legacy 变体收敛，相对残差 ≤ `solve` | `device_unavailable` |
-| 8 | `torch/mg/strict` | 显式 `strict` 变体收敛，相对残差 ≤ `solve` | `device_unavailable` |
+| 8 | `torch/mg/strict` | 显式 `strict` 变体收敛，相对残差 ≤ `solve`（**弃用，默认不选；`--include-deprecated` 开启**） | `device_unavailable` |
 | 9 | `kupl/abi/symbols` | C API 40 个符号，名称集合完全一致 | `kupl_library` |
 | 10 | `kupl/dslash/wilson` | vs torch 参考相对差 ≤ `compare` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
 | 11 | `kupl/solve/bistabcg` | 全解 + 独立残差 ≤ `native_solve`，`0 < iterations < max_iter` | `kupl_library`、`mpi_single_rank`、`mpi_grid` |
@@ -402,6 +406,9 @@ dtype 门而 FAIL，不会被“放宽成通过”。
 | 26 | `torch/solver/block-krylov` | block vs 单源残差 + `block_finite` | `device_unavailable` |
 | 27 | `quda/solve/bistabcg` | QUDA 解在 PyQCU 算符（源/解同时 S 变换）下独立残差 ≤ `native_solve`；`iterations > 0` | `quda_library`、`quda_device`、`mpi_single_rank` |
 | 28 | `quda/dslash/wilson` | QUDA bare hopping 在 S 基下 vs PyQCU 参考；`scale_error ≤ 1e-3` | `quda_library`、`quda_device`、`mpi_single_rank` |
+| 29 | `torch/solver/mrhs-shared` | 共享 setup 的逐 RHS 独立残差与 Torch 参考解一致 | `device_unavailable` |
+| 30 | `kupl/solver/mrhs-shared` | 共享 setup 的逐 RHS 独立残差与 Torch 参考解一致 | `kupl_library` |
+| 31 | `cuda/smear/stout` | native stout vs Torch：SU(3) + 相对差 ≤ `compare` | `cuda_bridge`、`cuda_device` |
 
 相对容差按 dtype 固定：`c64` 为 `compare` `1e-5`、`solve` `1e-3`、`native_solve`
 `2e-4`、`gamma` `1e-6`；`c128` 为 `1e-10`/`1e-6`/`5e-8`/`1e-12`。`--atol` 只能覆盖

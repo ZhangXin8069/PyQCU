@@ -10,8 +10,9 @@ What is checked
 1. ``import pyqcu.test`` (and every sibling module) pulls in no ``torch``,
    ``numpy``, ``mpi4py``, ``pytest`` and no ``pyqcu.testing`` - verified in a
    fresh interpreter, because this process may already have torch loaded.
-2. ``python -m pyqcu.test --list --json`` returns the 26 tier-0 cases and
-   still leaves those modules unloaded.
+2. ``python -m pyqcu.test --list --json`` returns the enabled tier-0 cases,
+   the deprecated ones only with ``--include-deprecated``, and still leaves
+   those modules unloaded.
 3. ``--list --json`` carries the *effective* configuration: every new run flag
    (grids, solver/dslash selection, device, dtype aliases, source/gauge,
    mass/kappa/csw, iteration and multigrid knobs, threads/device id) reaches
@@ -80,6 +81,14 @@ from .common import (
 __all__ = ["Check", "check_py310_syntax", "main", "run_checks",
            "test_policy_constants", "test_selfcheck"]
 
+#: Tier-0 tags enabled by default (deprecated cases such as Strict-MultiGrid
+#: are dropped from --quick/--list/full-mode unless --include-deprecated).
+TIER0_ENABLED_TAGS = tuple(case.tag for case in units.CASES
+                           if case.tier == 0 and not case.deprecated)
+#: Declared tier-0 cases whose component is kept only as a reference.
+TIER0_DEPRECATED_TAGS = tuple(case.tag for case in units.CASES
+                              if case.tier == 0 and case.deprecated)
+
 #: ``pyqcu/test`` directory (works from a checkout and from site-packages).
 PACKAGE_DIR = Path(__file__).resolve().parent
 #: Repository root when running from a checkout; ``site-packages`` otherwise.
@@ -105,7 +114,8 @@ HARNESS_MODULES = (
 #: ``--guage-sigma`` typo must keep parsing, so ``--help`` has to name them.
 REQUIRED_FLAGS = (
     "--backend", "--profile", "--lattice-size", "--lattice", "--lattice-grid",
-    "--mg-grid", "--quick", "--tier", "--only", "--sweep", "--matrix",
+    "--mg-grid", "--quick", "--include-deprecated", "--tier", "--only",
+    "--sweep", "--matrix",
     "--solver", "--dslash", "--device", "--source", "--gauge",
     "--gauge-sigma", "--guage-sigma", "--mass", "--kappa", "--csw",
     "--max-iter", "--restart", "--mg-levels", "--mg-nu-pre", "--mg-nu-post",
@@ -246,17 +256,24 @@ def _check_import_is_stdlib_only() -> Check:
 
 
 def _check_cli_list_light() -> Check:
-    """``--list --json`` must emit all 31 tier-0 cases without loading a backend."""
+    """``--list --json`` must emit the enabled tier-0 cases without a backend."""
     source = (
         "import contextlib, io, json, sys\n"
         "from pyqcu.test.__main__ import main\n"
-        "buffer = io.StringIO()\n"
-        "with contextlib.redirect_stdout(buffer):\n"
-        "    code = main(['--list', '--json', '--tier', '0'])\n"
-        "payload = json.loads(buffer.getvalue())\n"
+        "def listing(argv):\n"
+        "    buffer = io.StringIO()\n"
+        "    with contextlib.redirect_stdout(buffer):\n"
+        "        code = main(['--list', '--json'] + argv)\n"
+        "    return code, json.loads(buffer.getvalue())\n"
+        "code, payload = listing(['--tier', '0'])\n"
+        "dep_code, dep = listing(['--tier', '0', '--include-deprecated'])\n"
         + _offender_expression()
         + "print(json.dumps({'code': code, 'count': payload['count'],\n"
         "                   'tags': [case['tag'] for case in payload['cases']],\n"
+        "                   'deprecated_flag': payload.get('include_deprecated'),\n"
+        "                   'dep_code': dep_code, 'dep_count': dep['count'],\n"
+        "                   'dep_tags': [case['tag'] for case in dep['cases']],\n"
+        "                   'dep_flag': dep.get('include_deprecated'),\n"
         "                   'config': {key: payload.get(key) for key in\n"
         "                              ('lattice', 'lattice_grid',\n"
         "                               'mg_grid', 'dtype', 'solver',\n"
@@ -280,10 +297,28 @@ def _check_cli_list_light() -> Check:
     problems = []
     if payload["code"] != 0:
         problems.append(f"exit code {payload['code']} != 0")
-    if payload["count"] != len(policy.TIER0_TAGS):
-        problems.append(f"count {payload['count']} != {len(policy.TIER0_TAGS)}")
-    if tuple(payload["tags"]) != policy.TIER0_TAGS:
-        problems.append("declared tags differ from policy.TIER0_TAGS")
+    if payload["count"] != len(TIER0_ENABLED_TAGS):
+        problems.append(
+            f"count {payload['count']} != {len(TIER0_ENABLED_TAGS)}")
+    if tuple(payload["tags"]) != TIER0_ENABLED_TAGS:
+        problems.append("default tags differ from the enabled tier-0 set")
+    if payload["deprecated_flag"] is not False:
+        problems.append("--list reports include_deprecated=True by default")
+    if payload["dep_code"] != 0:
+        problems.append(
+            f"--include-deprecated exit code {payload['dep_code']} != 0")
+    if payload["dep_count"] != len(policy.TIER0_TAGS):
+        problems.append(
+            f"--include-deprecated count {payload['dep_count']} != "
+            f"{len(policy.TIER0_TAGS)}")
+    if tuple(payload["dep_tags"]) != policy.TIER0_TAGS:
+        problems.append(
+            "--include-deprecated tags differ from policy.TIER0_TAGS")
+    if payload["dep_flag"] is not True:
+        problems.append("--include-deprecated is not reported in the payload")
+    if not set(TIER0_DEPRECATED_TAGS) <= set(payload["dep_tags"]) - set(
+            payload["tags"]):
+        problems.append("deprecated tier-0 tags are not opt-in")
     if payload["offenders"]:
         problems.append("loaded " + ", ".join(payload["offenders"]))
     expected_config = {
@@ -308,8 +343,10 @@ def _check_cli_list_light() -> Check:
     if problems:
         return Check("cli_list_light", "FAIL", "; ".join(problems))
     return Check("cli_list_light", "PASS",
-                 f"{len(policy.TIER0_TAGS)} tier-0 cases listed without a "
-                 "backend import, effective defaults reported")
+                 f"{len(TIER0_ENABLED_TAGS)} enabled tier-0 cases listed "
+                 f"(+{len(policy.TIER0_TAGS) - len(TIER0_ENABLED_TAGS)} "
+                 "deprecated opt-in) without a backend import, effective "
+                 "defaults reported")
 
 
 def _check_cli_effective_config() -> Check:
@@ -1214,9 +1251,11 @@ def _check_l48_matrix() -> Check:
 
     quick = Test.default().select(quick=True)
     quick_tags = {case.tag for case in quick.cases}
-    if quick_tags != set(policy.TIER0_TAGS):
+    if quick_tags != set(TIER0_ENABLED_TAGS):
         problems.append(
-            f"--quick tags {sorted(quick_tags)} != the 26 tier-0 tags")
+            f"--quick tags {sorted(quick_tags)} != the enabled tier-0 tags")
+    if quick_tags & set(TIER0_DEPRECATED_TAGS):
+        problems.append("--quick selected a deprecated tier-0 case")
     if not set(l48.CG_TAGS) <= quick_tags:
         problems.append("the tier-0 CG cases disappeared from --quick")
     l48_plan = Test.default().select(lattice=l48.LATTICE, tier=1)
@@ -1224,11 +1263,11 @@ def _check_l48_matrix() -> Check:
     # part of the L48 two-node matrix; count only the tier-0 tags it inherits.
     l48_matrix_cases = [
         case for case in l48_plan.cases if case.tag in policy.TIER0_TAGS]
-    expected = len(policy.TIER0_TAGS) - len(l48.CG_TAGS)
+    expected = len(TIER0_ENABLED_TAGS) - len(l48.CG_TAGS)
     if len(l48_matrix_cases) != expected:
         problems.append(
             f"L48 plan has {len(l48_matrix_cases)} tier-0 cases, expected "
-            f"{expected} (26 tier-0 - {len(l48.CG_TAGS)} retired CG)")
+            f"{expected} (enabled tier-0 - {len(l48.CG_TAGS)} retired CG)")
     if any(l48.is_cg_tag(case.tag) for case in l48_matrix_cases):
         problems.append("an L48 plan still carries a CG case")
 
@@ -1270,10 +1309,10 @@ def _check_l48_matrix() -> Check:
             quick_payload = json.loads(buffer.getvalue())
         except ValueError:
             quick_payload = {}
-        if quick_payload.get("count") != len(policy.TIER0_TAGS):
+        if quick_payload.get("count") != len(TIER0_ENABLED_TAGS):
             problems.append(
                 f"--quick --l48-two-node selected {quick_payload.get('count')} "
-                f"cases, expected {len(policy.TIER0_TAGS)}")
+                f"cases, expected {len(TIER0_ENABLED_TAGS)}")
         if any("l48" in str(case.get("tag", ""))
                for case in quick_payload.get("cases", ())):
             problems.append("--quick selected an L48 matrix case")

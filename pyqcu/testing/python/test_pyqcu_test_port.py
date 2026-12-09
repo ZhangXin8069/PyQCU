@@ -40,12 +40,13 @@ EXPECTED_TAGS = (
     "torch/smear/stout",
     "torch/solve/bistabcg",
     "torch/mg/legacy",
-    "torch/mg/strict",
     "kupl/abi/symbols",
     "kupl/dslash/wilson",
     "kupl/solve/bistabcg",
+    "kupl/solver/mrhs-shared",
     "cuda/smoke/init_end",
     "cuda/dslash/wilson",
+    "cuda/smear/stout",
     "cuda/solve/bistabcg",
     "torch/gauge/random",
     "torch/smear/wuppertal",
@@ -61,7 +62,12 @@ EXPECTED_TAGS = (
     "torch/solver/laplacian-eigen",
     "torch/solver/lanczos-atol",
     "torch/solver/block-krylov",
+    "torch/solver/mrhs-shared",
 )
+
+#: Deprecated tier-0 cases, off by default and restored by
+#: ``--include-deprecated`` (Strict-MultiGrid, 2026-12-09).
+DEPRECATED_TAGS = ("torch/mg/strict",)
 
 QUICK_LATTICE = (8, 8, 8, 16)
 
@@ -214,7 +220,7 @@ def quick_report() -> dict:
 
 @pytest.fixture(scope="module")
 def listed_tags() -> list[str]:
-    completed = _run_cli("--list", "--json")
+    completed = _run_cli("--list", "--json", "--tier", "0")
     assert completed.returncode == 0, (
         f"pyqcu.test --list --json failed: rc={completed.returncode}\n"
         f"{completed.stdout[-2000:]}\n{completed.stderr[-2000:]}"
@@ -224,14 +230,32 @@ def listed_tags() -> list[str]:
     return _case_tags(payload)
 
 
-def test_quick_report_lists_the_twenty_eight_tier0_tags(quick_report: dict) -> None:
+def test_quick_report_lists_the_enabled_tier0_tags(quick_report: dict) -> None:
     cases = _cases(quick_report)
     tags = [str(case.get("tag", "")) for case in cases]
-    assert len(cases) == 28, f"expected 28 tier-0 cases, got {len(cases)}: {tags}"
+    assert len(cases) == len(EXPECTED_TAGS), (
+        f"expected {len(EXPECTED_TAGS)} tier-0 cases, got {len(cases)}: {tags}")
     assert len(set(tags)) == len(tags), f"duplicate tags in report: {tags}"
     missing = sorted(set(EXPECTED_TAGS) - set(tags))
     extra = sorted(set(tags) - set(EXPECTED_TAGS))
     assert not missing and not extra, f"missing={missing} extra={extra}"
+    assert not set(DEPRECATED_TAGS) & set(tags), (
+        f"deprecated cases ran without --include-deprecated: {tags}")
+
+
+def test_include_deprecated_restores_the_reference_case() -> None:
+    completed = _run_cli("--list", "--json", "--tier", "0",
+                         "--include-deprecated")
+    assert completed.returncode == 0, completed.stderr[-2000:]
+    payload = _decode_json_payload(
+        completed.stdout, "pyqcu.test --list --include-deprecated", completed)
+    assert payload.get("include_deprecated") is True
+    tags = set(_case_tags(payload))
+    assert set(EXPECTED_TAGS) | set(DEPRECATED_TAGS) == tags
+    rejected = _run_cli("--only", DEPRECATED_TAGS[0], "--list")
+    assert rejected.returncode == 2, (
+        "an explicit --only of a deprecated case must be a usage error "
+        "without --include-deprecated")
 
 
 def test_quick_report_uses_the_correctness_lattice(quick_report: dict) -> None:
@@ -297,7 +321,8 @@ def test_cuda_cases_carry_a_reason_when_skipped(quick_report: dict) -> None:
 
 def test_list_json_agrees_with_the_quick_report(
         quick_report: dict, listed_tags: list[str]) -> None:
-    assert len(listed_tags) == 28, f"--list reported {len(listed_tags)} tags: {listed_tags}"
+    assert len(listed_tags) == len(EXPECTED_TAGS), (
+        f"--list reported {len(listed_tags)} tags: {listed_tags}")
     quick_tags = [str(case.get("tag", "")) for case in _cases(quick_report)]
     assert sorted(listed_tags) == sorted(quick_tags), (
         f"--list tags {sorted(listed_tags)} != quick tags {sorted(quick_tags)}"

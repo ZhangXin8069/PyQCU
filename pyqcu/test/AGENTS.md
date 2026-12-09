@@ -54,6 +54,11 @@
   （workbook 的 `17_Data_Dictionary` 由它生成）。
 - `--resume` 只复用 `PASS`/`SKIP`；`--skip-failed` 额外复用 `FAIL`（此后不再重试）；
   `ERROR`/`TIMEOUT` 永远重试。`--run-label` 只能作为 `run_id` 后缀，不得含路径分隔符。
+- **弃用用例默认关闭**：`Case.deprecated` 的用例（当前 `torch/mg/strict`）默认不进入
+  `--quick`/`--list`/full mode；`--include-deprecated` 是唯一开启入口，并写入
+  `--list --json` 的 `include_deprecated`。`--only` 只命中弃用用例而不带该 flag
+  必须按用法错误退出 `2`（不得变成空选择）；新增弃用用例时只加 `deprecated=True`，
+  不要另造一套过滤。
 - `--gauge-file`/`--source-file` 是 full-mode 的显式 HDF5 输入（dataset `data`，
   canonical `xyzt` 布局，见 README「HDF5 输入」）。`--native` 规划的原生行由
   `pyqcu.test.driver.run_row` **真的消费**这两个文件，并必须在行里写
@@ -75,10 +80,13 @@
 ## 用例与报告
 
 - 用例 tag 固定 `<backend>/<area>/<variant>` 三段式，且必须以 `"<backend>/"` 开头
-  （`Case.__post_init__` 校验）；当前 31 个 tier-0 用例（19 torch / 4 cuda / 6 kupl / 2 quda；含 `torch/gauge/random`、
-   `torch/smear/wuppertal`、`torch/solve/cg`、`kupl/dslash/clover`、`kupl/solve/cg`）。
-   tier-1 多 rank 用例 `cuda/smear/stout-mpi`（2/4 rank ghost-patch stout）
-   只在 `--tier all`/非 quick 时运行，不改变 `--quick` 的 31 例计数。
+  （`Case.__post_init__` 校验）；当前声明 31 个 tier-0 用例（19 torch / 4 cuda /
+  6 kupl / 2 quda；含 `torch/gauge/random`、`torch/smear/wuppertal`、
+  `torch/solve/cg`、`kupl/dslash/clover`、`kupl/solve/cg`），其中
+  `torch/mg/strict` 标记 `deprecated`：**默认启用 30 例**，`--include-deprecated`
+  恢复第 31 例。
+   tier-1 多 rank 用例 `cuda/smear/stout-mpi`（2/4 rank 分布式 stout）
+   只在 `--tier all`/非 quick 时运行，不改变 `--quick` 的 30 例计数。
    `--only`/`--solver`/`--dslash`/`--list` 都按它匹配，改名等于破坏已发布的 CLI。
 - runner 字符串是 `<module>:<function>`（如 `torch_qcu:run_lattice`）；模块名不含点时
   按 `policy.RUNNER_PREFIX`（`pyqcu.test`）解析。`policy.TIER0_RUNNERS` 与 `units.CASES`

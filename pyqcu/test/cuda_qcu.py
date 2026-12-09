@@ -1456,14 +1456,14 @@ def run_smear_stout_mpi(lattice: Any = None, lattice_grid: Any = None,
                         options: Any = None, nstep: Any = None,
                         rho: Any = None, dir_ignore: Any = None,
                         **extras: Any) -> dict[str, Any]:
-    """``cuda/smear/stout-mpi``: distributed ghost-patch stout (tier 1).
+    """``cuda/smear/stout-mpi``: distributed stout (tier 1).
 
-    Every rank owns one local gauge slab, the CUDA wrapper exchanges the six
-    faces (x -> y -> z -> t), runs the serial native kernel on the padded
-    patch, and keeps the inner slab.  The torch distributed stout reference
-    runs the same protocol on the same local field; the case compares the two
-    local results, so a wrong halo or a stale neighbour is a numerical FAIL,
-    not a SKIP.
+    Every rank owns one local gauge slab and the CUDA wrapper runs the native
+    kernel against the rank face/corner halos (``PYQCU_CUDA_STOUT_GHOST_PATCH=1``
+    selects the padded-patch reference path).  The torch distributed stout
+    reference runs on the same local field; the case compares the two local
+    results, so a wrong halo or a stale neighbour is a numerical FAIL, not a
+    SKIP.
     """
     opts = _options(
         lattice=lattice, lattice_grid=lattice_grid, dtype=dtype, seed=seed,

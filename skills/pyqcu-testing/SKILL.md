@@ -104,7 +104,7 @@ mpirun -np 4 python pyqcu/testing/python/conftest.py       # single file with MP
 
 | 端口 | 路径 | 发行 | 依赖与范围 |
 |---|---|---|---|
-| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；31 个 tier 0 跨后端正确性门（19 torch / 4 cuda / 6 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
+| 正式 | `pyqcu/test/**` | 随 sdist/wheel（`recursive-include pyqcu *.py`） | stdlib-only 导入，安装态可跑；31 个已声明 tier 0 跨后端正确性门（默认启用 30 个，Strict-MG 弃用用例需 `--include-deprecated`；19 torch / 4 cuda / 6 kupl / 2 quda），默认格点 `[8,8,8,16]`、c64、单 rank、无数据文件；full-mode 工作台账 `--mode list/prepare/prewarm/solve/merge/run/validate` |
 | 非正式（本技能） | `pyqcu/testing/**` | 不进 sdist（`prune pyqcu/testing` + `find_packages(exclude=["pyqcu.testing", "pyqcu.testing.*"])`） | 模块级 import `torch`/`mpi4py`/`pytest`；集成、回归、性能、QUDA/HPCKit 矩阵与历史资产 |
 
 ```bash
@@ -351,8 +351,9 @@ pip check
 登录节点是共享资源，**不得**在上面跑全量测试或长时求解：
 
 - 禁止在登录节点执行 `python -m pyqcu.test --quick` 以外的全量套件
-  （`pytest pyqcu/testing`、`pytest pyqcu/testing/python` 等）。`--quick` 只是 28 个
-  tier 0 用例的快速门；即便如此，一次离线跑也可能因 torch/MG 用例耗时数分钟，
+  （`pytest pyqcu/testing`、`pytest pyqcu/testing/python` 等）。`--quick` 是 30 个
+  默认 tier 0 用例的快速门（`--include-deprecated` 才加回弃用的 Strict-MG 参考例）；
+  即便如此，一次离线跑也可能因 torch/MG 用例耗时数分钟，
   应在计算节点执行，或至少显式限制线程并接受“功能证据、非性能证据”的定位。
 - 任何超过数分钟的 Python/PyTorch 进程一律交给调度器（`sbatch`/`dsub`），不要在登录
   节点前台或后台常驻。本轮曾把 `--quick` 放在登录节点后台跑 10 分钟以上，被明确
@@ -402,6 +403,10 @@ echo "rc=$?"
 QUDA 用例例外：直接 `python -m pyqcu.test`，不要把父进程包进 `srun`。
 
 ## Strict MultiGrid Fast Gates
+
+> **2026-12-09 起 Strict-MG 事实弃用**：正式 `pyqcu.test` 的 `torch/mg/strict`
+> 默认不进入回归，只有 `--include-deprecated` 才选中；本节的
+> `run_strict_fast.py` 是显式调用的参考闸门，不属于默认套件。
 
 Strict-MG 快速闸门分三层（tier 0 CPU 代数 smoke、tier 1 CUDA 小格、tier 2 真实
 gauge + QUDA 正式门），由

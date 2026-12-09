@@ -60,7 +60,7 @@ prune、`setup.py` 排除，安装用户没有该包）。旧顶层 `examples/` 
 
 ```bash
 source ./env.sh
-python -m pyqcu.test --list                               # 正式：31 个 tier 0 用例，不 import 后端
+python -m pyqcu.test --list                               # 正式：30 个默认 tier 0 用例，不 import 后端
 python -m pyqcu.test --quick                              # 正式：tier 0，8 8 8 16，c64
 python -m pyqcu.test --mode list --json -                 # 正式：full-mode 台账行，不执行
 python -m pyqcu.test --backend cpu --dtype complex128 --solver cg

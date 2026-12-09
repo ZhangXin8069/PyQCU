@@ -1840,6 +1840,12 @@ class Case:
     (the L48 two-node matrix): :meth:`Test.select` will not rescale it to the
     run-level ``--lattice-size``/``--dtype``.  Every tier-0 case is unpinned,
     so the ``8x8x8x16`` matrix keeps its historical retarget behaviour.
+
+    ``deprecated`` marks a case for a component that is kept only as a
+    regression reference (currently Strict-MultiGrid).  Such cases are
+    declared, listed by ``--list --json --include-deprecated`` and runnable,
+    but :meth:`Test.select` drops them unless the caller passes
+    ``include_deprecated=True`` (``--include-deprecated`` on the CLI).
     """
 
     tag: str
@@ -1853,6 +1859,7 @@ class Case:
     expect: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     timeout: float | None = None
     pinned: bool = False
+    deprecated: bool = False
 
     def __post_init__(self) -> None:
         if not self.tag or "/" not in self.tag:
@@ -1899,6 +1906,7 @@ class Case:
         object.__setattr__(self, "expect", expect)
         object.__setattr__(self, "tier", int(self.tier))
         object.__setattr__(self, "pinned", bool(self.pinned))
+        object.__setattr__(self, "deprecated", bool(self.deprecated))
         object.__setattr__(self, "timeout",
                            None if self.timeout is None else float(self.timeout))
 
@@ -1916,6 +1924,7 @@ class Case:
             "expect": json_safe(self.expect),
             "timeout": self.timeout,
             "pinned": self.pinned,
+            "deprecated": self.deprecated,
         }
 
 
@@ -2184,6 +2193,7 @@ class Test:
 
     def select(self, *, backends: Any = None, tags: Any = None,
                tier: int | str | None = None, quick: bool = False,
+               include_deprecated: bool = False,
                lattice: Any = None, dtype: str | None = None,
                seed: int | None = None, solver: Any = None,
                dslash: Any = None, lattice_grid: Any = None,
@@ -2204,10 +2214,13 @@ class Test:
         filter; ``cpu`` expands to torch+kupl, ``dcu`` to cuda, ``npu`` to
         torch); ``tags`` accepts exact tags, ``backend``/``kind`` segments or
         tag prefixes (``"torch/dslash"``); ``tier`` keeps cases with
-        ``tier <= N``.  ``solver``/``dslash`` filter the matrix the same way
-        the CLI flags do (:func:`policy.solver_selects` /
-        :func:`policy.dslash_selects`); every other argument re-configures the
-        run and is propagated to :class:`Options` by :meth:`run`.
+        ``tier <= N``.  ``include_deprecated`` keeps cases whose component is
+        kept only as a reference (Strict-MultiGrid); they are dropped by
+        default and asking for one explicitly without it is a usage error.
+        ``solver``/``dslash`` filter the matrix the same way the CLI flags do
+        (:func:`policy.solver_selects` / :func:`policy.dslash_selects`);
+        every other argument re-configures the run and is propagated to
+        :class:`Options` by :meth:`run`.
 
         An unmatched tag or an unknown choice raises :class:`UsageError`
         instead of silently running nothing - a typo in ``--only`` must not
@@ -2260,9 +2273,26 @@ class Test:
             and (tier is None or case.tier <= int(tier))
             and (not patterns or any(_tag_matches(case, pattern)
                                      for pattern in patterns))
+            and (include_deprecated or not case.deprecated)
             and not (retired_cg and l48.is_cg_tag(case.tag))
             and policy.solver_selects(case.kind, case.tag, solver_choice)
             and policy.dslash_selects(case.kind, case.tag, dslash_choice))
+
+        if patterns and not include_deprecated:
+            # ``--only`` names a deprecated case: do not let the deprecation
+            # filter turn an explicit request into an empty (clean-looking)
+            # selection.  A pattern that also matches an enabled case is fine.
+            deprecated_only = [
+                pattern for pattern in patterns
+                if any(_tag_matches(case, pattern)
+                       for case in self.cases if case.deprecated)
+                and not any(_tag_matches(case, pattern)
+                            for case in self.cases if not case.deprecated)]
+            if deprecated_only:
+                raise UsageError(
+                    f"--only {', '.join(deprecated_only)} selects only "
+                    "deprecated case(s); pass --include-deprecated to run "
+                    "them")
 
         if patterns:
             unmatched = [

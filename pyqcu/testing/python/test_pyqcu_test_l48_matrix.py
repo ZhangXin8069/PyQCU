@@ -41,7 +41,7 @@ def _skip_if_port_missing() -> None:
 
 _skip_if_port_missing()
 
-from pyqcu.test import l48, launch, policy  # noqa: E402
+from pyqcu.test import l48, launch, policy, units  # noqa: E402
 from pyqcu.test.common import Test  # noqa: E402
 
 
@@ -367,15 +367,17 @@ def test_a_64_rank_plan_refuses_a_two_node_allocation() -> None:
 # ---------------------------------------------------------------------------
 # CLI: tier-0 unchanged, L48 plan CG-free
 # ---------------------------------------------------------------------------
-def test_default_list_and_quick_stay_nineteen_with_cg() -> None:
+def test_default_list_and_quick_stay_cg_friendly() -> None:
+    enabled = tuple(case.tag for case in units.CASES
+                    if case.tier == 0 and not case.deprecated)
     default = _json("--list")
-    assert default["count"] == len(policy.TIER0_TAGS)
     tags = {case["tag"] for case in default["cases"]}
-    assert tags == set(policy.TIER0_TAGS)
+    assert set(enabled) <= tags
+    assert "torch/mg/strict" not in tags  # deprecated, opt-in only
     assert {"torch/solve/cg", "kupl/solve/cg"} <= tags
 
     quick = _json("--quick", "--list", "--l48-two-node")
-    assert quick["count"] == len(policy.TIER0_TAGS)
+    assert quick["count"] == len(enabled)
     assert not [case for case in quick["cases"]
                 if "l48" in str(case.get("tag", ""))]
     assert {"torch/solve/cg", "kupl/solve/cg"} <= {

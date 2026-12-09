@@ -218,6 +218,9 @@ class _Config:
     #: Legacy-MG transition 2 (``--cache-dir`` names transition 1).  One root
     #: publishes one transition, so ``--mg-levels N`` consumes ``N - 1`` roots.
     coarse_cache_level: tuple[str, ...] = ()
+    #: ``--include-deprecated``: also select cases marked ``deprecated`` on the
+    #: registry (currently the Strict-MultiGrid reference).  Off by default.
+    include_deprecated: bool = False
 
 
 @dataclass(frozen=True)
@@ -312,6 +315,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--quick", action="store_true",
         help="lock tier 0, lattice 8 8 8 16, dtype c64, seed 42, repeat 1")
     parser.add_argument(
+        "--include-deprecated", action="store_true",
+        help="also select cases whose component is kept only as a reference "
+             "(Strict-MultiGrid); they are off by default since the "
+             "2026-12-09 deprecation")
+    parser.add_argument(
         "--tier", type=_tier_value, default=None, metavar="{0,1,all}",
         help="run cases with tier <= N (default: all declared tiers)")
     parser.add_argument(
@@ -328,7 +336,8 @@ def build_parser() -> argparse.ArgumentParser:
              "2x2x2x4, 32 ranks / 2 nodes): BiCGStab c64+c128, Legacy-MG "
              "c64+c128 (UNVERIFIED at 32 ranks), input/IO + independent "
              "residual; no Strict-MG and no CG (the L48 CG group is retired). "
-             "Tier 1, so --quick still selects only the 28 tier-0 cases; "
+             "Tier 1, so --quick still selects only the 30 enabled tier-0 "
+             "cases (31 with --include-deprecated); "
              "needs a full mode (--mode list is enough) or --list")
     parser.add_argument(
         "--only", nargs="+", action="extend", default=None, metavar="TAG",
@@ -1163,6 +1172,7 @@ def _resolve_config(args: argparse.Namespace) -> _Config:
         full=full,
         ledger_export=ledger_export_choice,
         coarse_cache_level=coarse_cache_level,
+        include_deprecated=bool(getattr(args, "include_deprecated", False)),
     )
 
 
@@ -1247,6 +1257,7 @@ def _build_test(config: _Config) -> Test:
         tags=config.tags,
         tier=config.tier,
         quick=config.quick,
+        include_deprecated=config.include_deprecated,
         lattice=config.lattice,
         dtype=config.dtype,
         seed=config.seed,
@@ -1321,6 +1332,9 @@ def _sweep_plan(config: _Config, test: Test) -> tuple[_SweepRun, ...]:
             kwargs = matrix.select_kwargs(combination)
         except ValueError as error:
             raise UsageError(f"--sweep row {index}/{total}: {error}") from error
+        # The deprecation opt-in is run-level, not a sweep axis: every row
+        # follows --include-deprecated exactly like the single-config path.
+        kwargs.setdefault("include_deprecated", config.include_deprecated)
         try:
             selected = test.select(**kwargs)
         except UsageError as error:
@@ -1399,6 +1413,7 @@ def _listing_payload(config: _Config, test: Test,
         "package": policy.PACKAGE,
         "version": __version__,
         "quick": config.quick,
+        "include_deprecated": config.include_deprecated,
         "tier": config.tier,
         "backends": list(config.backends),
         "tags_filter": list(config.tags),
