@@ -47,6 +47,11 @@
   `https://pypi.org/project/pyqcu/0.1.29/`；PyPI JSON version=0.1.29；
   RTD en/latest 与 zh-cn/latest 均含 **0.1.29**；GitLab/Gitee `main` 到
   `f4dfe100`，GitHub 镜像同 hash；标签 `stab68_3` 已双远端推送。
+- 干净 venv（`data/tmp/venv-0127`，`PYQCU_SKIP_NATIVE_BUILD=1`）从 PyPI
+  升级到 0.1.29：`pyqcu.__version__ == 0.1.29`，`pyqcu.tools.qcu_gauge_to_qdp`
+  与 `pyqcu.tools.convert.main` 可用；从 `/tmp` 且清空 `PYTHONPATH` 核验路径为
+  venv `site-packages`。退出时的 mpi4py finalize segfault 是登录节点已知环境
+  问题，发生在所有断言成功之后，不影响转换 API 的安装验证。
 
 ## 验证与证据
 - 作业：75343612（KUPL 真 MG）、75343693（CUDA cache）、75343763/75343807
