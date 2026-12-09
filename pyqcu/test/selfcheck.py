@@ -252,7 +252,7 @@ def _check_cli_list_light() -> Check:
         "from pyqcu.test.__main__ import main\n"
         "buffer = io.StringIO()\n"
         "with contextlib.redirect_stdout(buffer):\n"
-        "    code = main(['--list', '--json'])\n"
+        "    code = main(['--list', '--json', '--tier', '0'])\n"
         "payload = json.loads(buffer.getvalue())\n"
         + _offender_expression()
         + "print(json.dumps({'code': code, 'count': payload['count'],\n"
@@ -280,8 +280,8 @@ def _check_cli_list_light() -> Check:
     problems = []
     if payload["code"] != 0:
         problems.append(f"exit code {payload['code']} != 0")
-    if payload["count"] != len(units.CASES):
-        problems.append(f"count {payload['count']} != {len(units.CASES)}")
+    if payload["count"] != len(policy.TIER0_TAGS):
+        problems.append(f"count {payload['count']} != {len(policy.TIER0_TAGS)}")
     if tuple(payload["tags"]) != policy.TIER0_TAGS:
         problems.append("declared tags differ from policy.TIER0_TAGS")
     if payload["offenders"]:
@@ -308,8 +308,8 @@ def _check_cli_list_light() -> Check:
     if problems:
         return Check("cli_list_light", "FAIL", "; ".join(problems))
     return Check("cli_list_light", "PASS",
-                 f"{len(units.CASES)} cases listed without a backend import, "
-                 "effective defaults reported")
+                 f"{len(policy.TIER0_TAGS)} tier-0 cases listed without a "
+                 "backend import, effective defaults reported")
 
 
 def _check_cli_effective_config() -> Check:
@@ -1102,22 +1102,25 @@ def _good_observation(case: Case) -> dict[str, Any]:
 def _check_units_contract() -> Check:
     """Tags, runner strings, skip tokens and gates must match the contract."""
     problems: list[str] = []
-    tags = tuple(case.tag for case in units.CASES)
+    tier0_cases = tuple(case for case in units.CASES if case.tier == 0)
+    tags = tuple(case.tag for case in tier0_cases)
     if tags != policy.TIER0_TAGS:
-        problems.append(f"units tags {tags!r} != policy.TIER0_TAGS "
+        problems.append(f"units tier-0 tags {tags!r} != policy.TIER0_TAGS "
                         f"{policy.TIER0_TAGS!r}")
-    if tuple(units.TAGS) != tags:
+    if tuple(units.TAGS) != tuple(case.tag for case in units.CASES):
         problems.append("units.TAGS disagrees with units.CASES")
     if dict(units.BY_TAG) != {case.tag: case for case in units.CASES}:
         problems.append("units.BY_TAG disagrees with units.CASES")
 
     for case in units.CASES:
-        expected = policy.TIER0_RUNNERS.get(case.tag)
-        if expected != case.runner:
-            problems.append(
-                f"{case.tag}: runner {case.runner!r} != contract {expected!r}")
-        if case.tier != 0:
-            problems.append(f"{case.tag}: tier {case.tier} != 0")
+        if case.tier == 0:
+            expected = policy.TIER0_RUNNERS.get(case.tag)
+            if expected != case.runner:
+                problems.append(
+                    f"{case.tag}: runner {case.runner!r} != "
+                    f"contract {expected!r}")
+        elif case.tier != 1:
+            problems.append(f"{case.tag}: unsupported tier {case.tier}")
         if tuple(case.lattice) != policy.QUICK_LATTICE:
             problems.append(f"{case.tag}: lattice {case.lattice} != "
                             f"{policy.QUICK_LATTICE}")
@@ -1146,7 +1149,7 @@ def _check_units_contract() -> Check:
             problems.append(
                 f"{case.tag}: satisfies-nothing gate: {'; '.join(failed)}")
 
-    by_backend = {backend: sum(1 for case in units.CASES
+    by_backend = {backend: sum(1 for case in tier0_cases
                                if case.backend == backend)
                   for backend in policy.BACKENDS}
     # QUDA rows are the reference: two of them, both skippable, so a checkout
@@ -1217,12 +1220,16 @@ def _check_l48_matrix() -> Check:
     if not set(l48.CG_TAGS) <= quick_tags:
         problems.append("the tier-0 CG cases disappeared from --quick")
     l48_plan = Test.default().select(lattice=l48.LATTICE, tier=1)
+    # Auxiliary tier-1 cases (e.g. the multi-rank CUDA stout gate) are not
+    # part of the L48 two-node matrix; count only the tier-0 tags it inherits.
+    l48_matrix_cases = [
+        case for case in l48_plan.cases if case.tag in policy.TIER0_TAGS]
     expected = len(policy.TIER0_TAGS) - len(l48.CG_TAGS)
-    if len(l48_plan.cases) != expected:
+    if len(l48_matrix_cases) != expected:
         problems.append(
-            f"L48 plan has {len(l48_plan.cases)} cases, expected {expected} "
-            f"(26 tier-0 - {len(l48.CG_TAGS)} retired CG)")
-    if any(l48.is_cg_tag(case.tag) for case in l48_plan.cases):
+            f"L48 plan has {len(l48_matrix_cases)} tier-0 cases, expected "
+            f"{expected} (26 tier-0 - {len(l48.CG_TAGS)} retired CG)")
+    if any(l48.is_cg_tag(case.tag) for case in l48_matrix_cases):
         problems.append("an L48 plan still carries a CG case")
 
     buffer = io.StringIO()

@@ -77,6 +77,8 @@
 - 用例 tag 固定 `<backend>/<area>/<variant>` 三段式，且必须以 `"<backend>/"` 开头
   （`Case.__post_init__` 校验）；当前 31 个 tier-0 用例（19 torch / 4 cuda / 6 kupl / 2 quda；含 `torch/gauge/random`、
    `torch/smear/wuppertal`、`torch/solve/cg`、`kupl/dslash/clover`、`kupl/solve/cg`）。
+   tier-1 多 rank 用例 `cuda/smear/stout-mpi`（2/4 rank ghost-patch stout）
+   只在 `--tier all`/非 quick 时运行，不改变 `--quick` 的 31 例计数。
    `--only`/`--solver`/`--dslash`/`--list` 都按它匹配，改名等于破坏已发布的 CLI。
 - runner 字符串是 `<module>:<function>`（如 `torch_qcu:run_lattice`）；模块名不含点时
   按 `policy.RUNNER_PREFIX`（`pyqcu.test`）解析。`policy.TIER0_RUNNERS` 与 `units.CASES`

@@ -1930,3 +1930,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: §2.0 结项总览、§5 当前执行状态、§13 当前状态与 §14 最终交付摘要已同步到 0.1.29；G40 三端、G41 四端、G42 文档/MRHS、转换工具、真 MG、G25、L32 全部闭环；L48 按用户指示放弃；仅 G16 剩余
 - 验证: 0.1.29 PyPI/RTD、release gate 16/16、quick 31/31、G41 8.235e-8、G25 2/4 rank、L32 8.0237e-10
 - 批次状态: final
+## g16-stout-mpi-formal-port-20261209 - general - 2026-12-09 17:00:21 +0800
+- 主任务: G16 多 rank stout 正式端口用例
+- 日志文件: logs/v20261209170021.txt
+- 文件大小: 3050 bytes
+- 触发原因: 阶段成果
+- 关键内容: 新增 tier-1 `cuda/smear/stout-mpi` 与 `run_smear_stout_mpi`；2 rank（1,1,1,2）PASS 9.29e-8，4 rank（2,1,1,2）PASS 9.22e-8；tier0 仍 31 例；G16 仅剩 C++ kernel 直接读 ghost
+- 验证: 作业 75345928/75346084、`--quick --list` 31 行、`--tier all --list` 32 行
+- 批次状态: in-progress

@@ -1,0 +1,54 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 17:00:21 +0800
+批次: g16-stout-mpi-formal-port-20261209
+主任务: G16 多 rank stout 正式端口用例（多 rank ghost-patch 路径）
+触发原因: 阶段成果
+摘要: 新增 tier-1 `cuda/smear/stout-mpi` 与 `run_smear_stout_mpi`：各 rank 本地 slab 上运行 `support_parallel=True` 的 CUDA ghost-patch stout，与 torch 分布式 stout 同输入对照；2 rank（1,1,1,2）PASS 9.29e-8、4 rank（2,1,1,2）PASS 9.22e-8；tier-0 仍 31 例。G16 仅剩 C++ kernel 直接读 ghost
+
+## 关键日志
+
+### S1 — 正式端口实现
+- `pyqcu/test/units.py`：`_case` 增加 `tier` 参数；新增 tier-1 用例
+  `cuda/smear/stout-mpi`，`requires=("cuda_bridge","cuda_device","mpi_grid")`，
+  expect 沿用 `smear` 门。
+- `pyqcu/test/cuda_qcu.py`：
+  * `_require_cuda(..., allow_multi_rank=True)` 允许该用例在 MPI size>1 运行；
+  * `run_smear_stout_mpi`：设置 `PYQCU_PROCESS_GRID`，按 `lattice_grid`
+    切 rank-local full gauge slab，调用 `pyqcu.cuda.stout.stout_smear(
+    support_parallel=True)`，torch 参考同样使用 `support_parallel=True`；
+  * `_make_runtime`/`_common_observations`/`_controls_applied` 增加可选
+    `lattice` 参数，使 private ABI 的 `_LAT_*` 校验使用 local shape；
+  * 观测 `mpi_grid`、`local_lattice`、`local_starts`、`relative_error`、
+    `su3` 等，tier0 行为不变。
+- tier-0 用例数仍为 **31**（`--quick --list` 31 行；`--tier all --list` 32 行）。
+- `selfcheck` 同步：tier0 契约只统计 tier0；`--list` 轻量门加
+  `--tier 0`；L48 矩阵只统计继承的 tier0 标签。`python -m pyqcu.test
+  --quick --check` **20/20 PASS**。
+
+### S2 — 实测
+环境：1 node，2/4 tasks × 2 CPU，2/4 DCU（Z100SM），c64，8³×16，
+`PYQCU_MPI_DEVICE_ID=$SLURM_LOCALID`。
+
+| 配置 | rank/grid | 结果 | relative_error |
+|---|---|---|---:|
+| 2 rank | 2 / (1,1,1,2) | **PASS** | 9.29e-08 |
+| 4 rank | 4 / (2,1,1,2) | **PASS** | 9.22e-08 |
+
+- 作业 75345928（2 rank，1 node/2 tasks/2 CPU/2 DCU，Elapsed 约 10 s）、
+  75346084（4 rank，1 node/4 tasks/2 CPU/4 DCU，Elapsed 约 17 s）。
+- 对照是 torch 分布式 stout 的同样 ghost-patch 路径；local slab 上的
+  relative_error 是本地场差，不是自报残差。
+- 该结果关闭 G16 的“多 rank 正式端口用例”一半；C++ kernel 直接读
+  `u_1dim/u_2dim` ghost 仍未实现（当前仍是 padded patch + 串行 kernel）。
+
+### S3 — 交叉与边界
+- 单 rank `cuda/smear/stout` 仍 4.19e-7（历史值）；tier0 快速门未改变。
+- 该用例为 tier-1，不进入 `--quick`，不改变发布门的 31 例计数。
+- 生产 L32/L48 仍由 torch 分布式 stout 预平滑；L48 已按用户指示放弃实测。
+
+## 验证与证据
+- 作业 75345928/75346084 PASS；`data/tmp/stout-mpi.json`、
+  `data/tmp/stout-mpi4.json` 记录完整观测。
+- `python -m pyqcu.test --quick --list` 31 行；`--tier all --list` 32 行。
+- `python -m py_compile` 与 `git diff --check` 通过。

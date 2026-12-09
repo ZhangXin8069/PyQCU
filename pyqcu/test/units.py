@@ -163,8 +163,8 @@ _ABI = 60.0
 def _case(tag: str, runner: str, kind: str, *,
           requires: tuple[str, ...] = (),
           expect: Mapping[str, Mapping[str, object]],
-          timeout: float) -> Case:
-    """Build one tier-0 case, deriving ``backend`` from the tag prefix."""
+          timeout: float, tier: int = 0) -> Case:
+    """Build one case, deriving ``backend`` from the tag prefix."""
     return Case(
         tag=tag,
         backend=tag.split("/", 1)[0],
@@ -172,7 +172,7 @@ def _case(tag: str, runner: str, kind: str, *,
         runner=runner,
         lattice=policy.QUICK_LATTICE,
         dtype=policy.QUICK_DTYPE,
-        tier=0,
+        tier=int(tier),
         requires=requires,
         expect=expect,
         timeout=timeout,
@@ -270,6 +270,12 @@ CASES: tuple[Case, ...] = (
         requires=("cuda_bridge", "cuda_device"),
         expect=policy.RESIDUAL_GATES["smear"],
         timeout=_QUICK,
+    ),
+    _case(
+        "cuda/smear/stout-mpi", "cuda_qcu:run_smear_stout_mpi", "smear",
+        requires=("cuda_bridge", "cuda_device", "mpi_grid"),
+        expect=policy.RESIDUAL_GATES["smear"],
+        timeout=_SOLVE, tier=1,
     ),
     _case(
         "cuda/solve/bistabcg", "cuda_qcu:run_solve_bistabcg", "solve",

@@ -135,7 +135,7 @@ from typing import Any, Callable, Iterator, NoReturn
 
 from . import policy
 from .common import (Skip, boundary_phase_from_env, export_solution,
-                     grid_product, relative_error,
+                     grid_product, mpi_info, relative_error,
                      relative_residual, time_samples)
 
 __all__ = [
@@ -145,6 +145,7 @@ __all__ = [
     "SLOT_LIMIT",
     "probe_cuda",
     "run_dslash_wilson",
+    "run_smear_stout_mpi",
     "run_smoke_init_end",
     "run_solve_bistabcg",
 ]
@@ -602,7 +603,8 @@ def _changed_globals(probe: _CudaProbe) -> list[str]:
     return changed
 
 
-def _require_cuda(device: Any = None, device_id: Any = None) -> _CudaProbe:
+def _require_cuda(device: Any = None, device_id: Any = None,
+                  *, allow_multi_rank: bool = False) -> _CudaProbe:
     """Probe device, bridge, define and MPI size; raise :class:`Skip` on absence.
 
     The device is checked first and the bridge second, so a machine without a
@@ -619,7 +621,7 @@ def _require_cuda(device: Any = None, device_id: Any = None) -> _CudaProbe:
         raise RuntimeError(
             "pyqcu.cuda.define must expose integer 'size' and 'rank' "
             f"({type(error).__name__}: {error})") from error
-    if mpi_size != 1:
+    if mpi_size != 1 and not allow_multi_rank:
         _skip(f"native CUDA cases run on exactly one MPI rank; "
               f"MPI_COMM_WORLD size is {mpi_size}", _RANK_TOKEN)
     return _CudaProbe(
@@ -750,12 +752,12 @@ def _real_tensor_dtype(torch: Any, complex_dtype: Any) -> Any:
 
 
 def _make_runtime(probe: _CudaProbe, options: _RunOptions, *,
-                  plan: int, parity: int) -> Any:
+                  plan: int, parity: int, lattice: Any = None) -> Any:
     """Build one private :class:`QcuRuntime` for this case (never a global)."""
     from pyqcu.cuda._runtime import QcuRuntime
 
     return QcuRuntime.from_lattice(
-        options.shape,
+        options.shape if lattice is None else lattice,
         mass=options.mass,
         csw=options.csw,
         atol=options.atol,
@@ -783,7 +785,8 @@ def _controls(params: Any, argv: Any, define: Any) -> dict[str, Any]:
 
 
 def _controls_applied(probe: _CudaProbe, runtime: Any,
-                      options: _RunOptions) -> dict[str, bool]:
+                      options: _RunOptions, *, lattice: Any = None
+                      ) -> dict[str, bool]:
     """Prove that the private ABI arrays carry the requested run options.
 
     ``argv`` is float32 for c64, so an exact comparison against the Python
@@ -812,7 +815,7 @@ def _controls_applied(probe: _CudaProbe, runtime: Any,
         "max_iter": int(runtime.params[define._MAX_ITER_])
         == int(options.max_iter),
         "lattice": tuple(int(value) for value in runtime.lattice)
-        == tuple(options.shape),
+        == tuple(options.shape if lattice is None else lattice),
         "lattice_grid": grid == tuple(options.lattice_grid),
         "device": str(runtime.device) == str(probe.device),
         "dtype": int(runtime.params[define._DATA_TYPE_])
@@ -1287,7 +1290,8 @@ def _full_clover_operator(probe: _CudaProbe, inputs: _Inputs, kappa: float,
 def _common_observations(probe: _CudaProbe, options: _RunOptions,
                          runtime: Any, *, check: str,
                          inputs: _Inputs | None = None,
-                         source_parity: Any = None) -> dict[str, Any]:
+                         source_parity: Any = None,
+                         lattice: Any = None) -> dict[str, Any]:
     """Observation block shared by every CUDA runner."""
     observations: dict[str, Any] = {
         "backend": BACKEND,
@@ -1297,7 +1301,8 @@ def _common_observations(probe: _CudaProbe, options: _RunOptions,
         "device_id": options.device_id,
         "device_name": probe.device_name,
         "capability": probe.capability,
-        "lattice": list(options.shape),
+        "lattice": list(options.shape if lattice is None else lattice),
+        "global_lattice": list(options.shape),
         "lattice_grid": list(options.lattice_grid),
         "boundary_phase": list(boundary_phase_from_env()),
         "dtype": options.dtype,
@@ -1324,7 +1329,8 @@ def _common_observations(probe: _CudaProbe, options: _RunOptions,
         "solver_option": options.solver,
         "repeat": int(options.repeat),
         "warmup": int(options.warmup),
-        "controls_applied": _controls_applied(probe, runtime, options),
+        "controls_applied": _controls_applied(
+            probe, runtime, options, lattice=lattice),
     }
     if inputs is not None:
         observations["source_spec"] = {
@@ -1437,6 +1443,113 @@ def run_smear_stout(lattice: Any = None, lattice_grid: Any = None,
 # ---------------------------------------------------------------------------
 # runner: bridge/device init/end smoke test
 # ---------------------------------------------------------------------------
+def run_smear_stout_mpi(lattice: Any = None, lattice_grid: Any = None,
+                        dtype: Any = None, seed: Any = None,
+                        repeat: Any = None, warmup: Any = None,
+                        atol: Any = None, source: Any = None,
+                        gauge: Any = None, gauge_sigma: Any = None,
+                        mass: Any = None, kappa: Any = None, csw: Any = None,
+                        solver: Any = None, dslash: Any = None,
+                        device: Any = None, max_iter: Any = None,
+                        device_id: Any = None, source_site: Any = None,
+                        source_spin: Any = None, source_color: Any = None,
+                        options: Any = None, nstep: Any = None,
+                        rho: Any = None, dir_ignore: Any = None,
+                        **extras: Any) -> dict[str, Any]:
+    """``cuda/smear/stout-mpi``: distributed ghost-patch stout (tier 1).
+
+    Every rank owns one local gauge slab, the CUDA wrapper exchanges the six
+    faces (x -> y -> z -> t), runs the serial native kernel on the padded
+    patch, and keeps the inner slab.  The torch distributed stout reference
+    runs the same protocol on the same local field; the case compares the two
+    local results, so a wrong halo or a stale neighbour is a numerical FAIL,
+    not a SKIP.
+    """
+    opts = _options(
+        lattice=lattice, lattice_grid=lattice_grid, dtype=dtype, seed=seed,
+        repeat=repeat, warmup=warmup, atol=atol, source=source, gauge=gauge,
+        gauge_sigma=gauge_sigma, mass=mass, kappa=kappa, csw=csw,
+        solver=solver, dslash=dslash, device=device, max_iter=max_iter,
+        device_id=device_id, source_site=source_site,
+        source_spin=source_spin, source_color=source_color, options=options)
+    import numpy as np
+
+    grid = tuple(int(value) for value in opts.lattice_grid)
+    mpi_size, _ = mpi_info()
+    if int(np.prod(grid)) != int(mpi_size):
+        _skip(f"lattice_grid {list(grid)} does not match MPI size "
+              f"{mpi_size}", "mpi_grid")
+    if int(np.prod(grid)) <= 1:
+        _skip("cuda/smear/stout-mpi requires a multi-rank process grid",
+              "mpi_grid")
+    # ``cuda_stout``/``torch_smear`` read the process grid from this variable;
+    # set it before the backend probe so the rank/size and neighbour tables
+    # agree with the case options.
+    os.environ["PYQCU_PROCESS_GRID"] = ",".join(str(value) for value in grid)
+    probe = _require_cuda(opts.device, opts.device_id,
+                          allow_multi_rank=True)
+    _require_grid(probe, opts)
+    _require_symbols(probe.bridge, ("applyStoutSmearQcu",),
+                     "the stout smearing case")
+    torch = probe.torch
+    from pyqcu import lattice as lattice_module
+    from pyqcu.cuda import stout as cuda_stout
+    from pyqcu.torch import smear as torch_smear
+
+    nstep_value = int(_pick(nstep, options, "nstep", 1))
+    rho_value = float(_pick(rho, options, "rho", 0.12))
+    ignore_value = int(_pick(dir_ignore, options, "dir_ignore", 4))
+    started = time.perf_counter()
+    inputs = _make_inputs(probe, opts)
+    local_shape = tuple(int(opts.shape[axis] // grid[axis])
+                        for axis in range(4))
+    coordinate = tuple(int(value) for value in np.unravel_index(
+        probe.mpi_rank, grid, order="C"))
+    starts = tuple(coordinate[axis] * local_shape[axis] for axis in range(4))
+    selection = (slice(None),) * 3 + tuple(
+        slice(starts[axis], starts[axis] + local_shape[axis])
+        for axis in range(4))
+    local_gauge = inputs.full_gauge[selection].contiguous()
+    runtime = _make_runtime(probe, opts, plan=0, parity=0,
+                            lattice=local_shape)
+    gauge_before = local_gauge.clone()
+    seconds, output = _measure(
+        lambda: cuda_stout.stout_smear(
+            local_gauge, nstep=nstep_value, rho=rho_value,
+            support_parallel=True, dir_ignore=ignore_value),
+        repeat=opts.repeat, warmup=opts.warmup)
+    reference = torch_smear.stout_smear(
+        U=local_gauge, nstep=nstep_value, rho=rho_value,
+        support_parallel=True, dir_ignore=ignore_value)
+    relative = _relative_l2(output, reference)
+    delta = _relative_l2(output, local_gauge)
+    observations = _common_observations(
+        probe, opts, runtime, check="smear_stout_mpi", inputs=inputs,
+        lattice=local_shape)
+    observations.update(
+        equation="stout",
+        abi_symbol="applyStoutSmearQcu",
+        nstep=nstep_value,
+        rho=rho_value,
+        dir_ignore=ignore_value,
+        mpi_grid=list(grid),
+        local_lattice=list(local_shape),
+        local_starts=list(starts),
+        relative=relative,
+        relative_error=relative,
+        delta=delta,
+        su3=bool(lattice_module.check_su3(
+            output, tol=1e-3, verbose=False)),
+        output_norm=float(torch.linalg.vector_norm(output)),
+        reference_norm=float(torch.linalg.vector_norm(reference)),
+    )
+    return _finish(
+        observations, probe, runtime, seconds=seconds,
+        prepare_seconds=time.perf_counter() - started,
+        immutability={"gauge_unchanged": bool(
+            torch.equal(local_gauge, gauge_before))})
+
+
 def run_smoke_init_end(lattice: Any = None, lattice_grid: Any = None,
                        dtype: Any = None, seed: Any = None,
                        repeat: Any = None, warmup: Any = None,

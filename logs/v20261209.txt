@@ -149,7 +149,7 @@ t 反周期，tol 1e-9；迭代数、独立真残差为机器无关强判据；�
 | G25 | **已闭环**：2 rank 55.69 s、4 rank 5.42 s，24 次/3.98e-07 | `logs/v20261209145433.txt`；作业 75342063/75342199 |
 | L32 | 0.1.28 树 4 rank c128 回归 PASS：49.5114 s、8.0237e-10 | `logs/v20261209153940.txt`；作业 75342937 |
 | L48 | **用户 2026-12-09 16:35 明确指示放弃实测**；不再派发、不宣称完成 | §13；`logs/v20261209153940.txt` |
-| G16 | **唯一剩余**：CUDA stout C++ kernel 直接读 ghost + 多 rank 正式端口用例；Python ghost-patch 多 rank 已逐位 PASS | §3 G16 |
+| G16 | **仅剩 C++ kernel ghost**：CUDA stout 多 rank ghost-patch 已逐位 PASS，tier-1 `cuda/smear/stout-mpi` 2/4 rank 正式端口 PASS（9.29e-8/9.22e-8）；C++ kernel 直接读 `u_1dim/u_2dim` ghost 尚未实现 | §3 G16；`logs/v20261209170021.txt` |
 | 弃用项 | Strict-MG 全部与 qcu-mg outer 的 ca-gcr/bicgstab*/cg 按 §0.3 强制跳过，保留接口/历史证据 | §0.3 |
 
 ### 2.1 生产与性能（发布前实测，历史）
@@ -270,7 +270,7 @@ dof [12,24]、残差 **5.2515e-07**、50 次 `mixed c64 coarse converged=1`；
 
 | # | 缺口 | 证据 | 影响 | 完成判据 |
 |---|---|---|---|---|
-| G16 | ~~CUDA/DCU 多 rank stout-smear 未实现~~ **多 rank ghost-patch 已实现（2026-12-08），全局复制已去除**：`pyqcu/cuda/stout.py` 的 `support_parallel=True` 路径从 rank-local slab 出发，按 x→y→z→t 逐轴与前后邻居 `Sendrecv` 面层并拼接 patch（后面的轴携带前面轴的 halo），调用串行 native kernel 后裁掉 halo；每 rank 不再构造全局 gauge。2/4 rank × c64/c128、nstep 1/2、dir_ignore 4/0 与串行 CUDA 参考 **逐位一致（0.0）**（作业 75300176/75300276/75300238/75300304）；回归 `pyqcu/testing/qcu/conftest.stout.multi_rank.py`。正式端口单 rank 用例 `cuda/smear/stout` 4.19e-07（tier-0 30→31）。**剩余**：C++ kernel 内直接读 `u_1dim/u_2dim` ghost（当前仍是 padded patch + 串行 kernel）与多 rank 正式端口用例 | 见左 | 生产 L32/L48 仍由 torch 分布式 stout 预平滑；CUDA 后端已能独立完成小格多 rank stout | 已完成功能 + 去全局复制；剩余 kernel ghost 与多 rank 正式用例 |
+| G16 | ~~CUDA/DCU 多 rank stout-smear 未实现~~ **多 rank ghost-patch 已实现（2026-12-08），全局复制已去除**：`pyqcu/cuda/stout.py` 的 `support_parallel=True` 路径从 rank-local slab 出发，按 x→y→z→t 逐轴与前后邻居 `Sendrecv` 面层并拼接 patch（后面的轴携带前面轴的 halo），调用串行 native kernel 后裁掉 halo；每 rank 不再构造全局 gauge。2/4 rank × c64/c128、nstep 1/2、dir_ignore 4/0 与串行 CUDA 参考 **逐位一致（0.0）**（作业 75300176/75300276/75300238/75300304）；回归 `pyqcu/testing/qcu/conftest.stout.multi_rank.py`。正式端口单 rank 用例 `cuda/smear/stout` 4.19e-07（tier-0 30→31）。**多 rank 正式端口已补（2026-12-09 16:55）**：`pyqcu.test` 新增 tier-1 `cuda/smear/stout-mpi`，`run_smear_stout_mpi` 在各 rank 本地 gauge slab 上运行 `support_parallel=True` 并与 torch 分布式参考逐项对照；2 rank（grid 1,1,1,2，作业 75345928）与 4 rank（grid 2,1,1,2，作业 75346084）均 PASS，relative_error 9.29e-8 / 9.22e-8。tier-0 仍为 31 例。**剩余**：C++ kernel 内直接读 `u_1dim/u_2dim` ghost（当前仍是 padded patch + 串行 kernel） | 见左 | 生产 L32/L48 仍由 torch 分布式 stout 预平滑；CUDA 后端已能独立完成小格多 rank stout | 已完成功能 + 去全局复制 + 多 rank 正式端口；仅剩 kernel ghost |
 | G17 | **按 §0.3 跳过（Strict 弃用，2026-12-09）**。~~Strict 多 rank coarse halo 未实现~~ **实测已可用（2026-12-08 夜）**：`strict_mpi_solve_probe.py` 在 8³×16、c64 grid 1×2×1×1 / 2×2×1×1、c128 grid 1×2×1×1 上全部收敛；独立真残差 6.53e-07（1r）/6.76e-07（2r）/6.00e-07（4r）/5.64e-07（2r c128），外层迭代 25/27/28/28，所有 rank 数值一致；setup 诊断 c128 ~1e-16。此前“未实现”的结论已过时（C++ coarse halo 自 2026-09-18 存在），旧 30 次预算下 1r/2r 同为未收敛（0.0437/0.0684），不是多 rank 缺陷 | `pyqcu/testing/qcu/strict/quda_comparison/strict_mpi_solve_probe.py`；作业 75300660/75300693/75300724/75300725 | 无需新代码；结论修正 | 已闭环（2/4 rank c64、2 rank c128）；正式端口多 rank strict 用例仍未加入（G27） |
 | G18 | **按 §0.3 跳过（Strict 弃用，2026-12-09）**。Torch Strict staggered/KD 语义未实现 | `pyqcu/torch/solver/_multigrid_core.py`（约 2544 行） | 与 QUDA/DDalphaAMG 对照缺一类 | **边界已明确（2026-12-08，fail-closed + 原因）**：strict runtime 的 null 向量 `[Nv,12,...]`、`gamma5`-Hermitian 细层伴随与 12×12 `matpc/direct_pc` 粗层均以 spin-2 Wilson/Clover 为前提；spin-1 staggered/KD 需要不同的 taste/伴随/粗层结构，复用会静默错误。错误信息与注释已写明，并指向 `variant="legacy"` 或专用 staggered 层级。实现 staggered strict 层级属新算法开发，不作为半成品项混入 |
 | G19 | CUDA `_MG_MODE_CG_` 不支持（有意 FAIL） | `cpp/cuda/qcu/include/lattice_clover_multigrid.h`（约 4419 行） | CG 外形不可用 | 保持 fail-closed；如需支持另行验收 |
@@ -1904,7 +1904,9 @@ kernel。
     与 4 rank（75342199，5.42 s）均 PASS：24 次迭代、3.98e-07。修复与
     0.1.28 发布见 `logs/v20261209145433.txt`、`v20261209153318.txt`。
   * G16：CUDA 多 rank stout ghost-patch 已于 2026-12-08 逐位 PASS；
-    C++ kernel 直接读 ghost 与多 rank 正式端口用例仍未完成。
+    **多 rank 正式端口已补（2026-12-09 17:00）**：tier-1
+    `cuda/smear/stout-mpi` 2/4 rank PASS（9.29e-8/9.22e-8）。仍剩
+    C++ kernel 直接读 `u_1dim/u_2dim` ghost。
   * L32：**已在本批 0.1.28 树上重跑（2026-12-09 15:39）**，4 rank c128
     PASS：solve 49.5114 s、独立真残差 8.0237e-10，与历史 49.54 s/
     8.0237e-10 一致；证据 `logs/v20261209153940.txt`（作业 75342937）。
@@ -1923,9 +1925,10 @@ kernel。
   --offline` 16/16；0.1.29 快速门 **31/31 PASS、0 SKIP、0 FAIL**
   （作业 75344927，333.0 s）；转换/真 MG 证据
   `logs/v20261209161420.txt`。
-- **下一步**：当前仅 G16（CUDA stout C++ kernel ghost + 多 rank 正式端口
-  用例）未完成；L48 已按用户指示放弃；其余发布/复查已闭环。已知边界
-  仍在发布说明中保留（CUDA 原生迭代 +19.7%、G16、L48 放弃）。
+- **下一步**：当前仅 G16 的 C++ kernel 直接读 ghost 未完成（多 rank
+  正式端口已于 2026-12-09 17:00 补齐）；L48 已按用户指示放弃；其余发布/
+  复查已闭环。已知边界仍在发布说明中保留（CUDA 原生迭代 +19.7%、G16
+  kernel ghost、L48 放弃）。
 
 ---
 
@@ -1951,8 +1954,9 @@ kernel。
   `stab68_2`、`stab68_3`；GitLab/Gitee/GitHub 同 hash。
 
 ### 剩余 / 边界
-- **G16**：CUDA stout C++ kernel 直接读 ghost + 多 rank 正式端口用例；
-  Python ghost-patch 多 rank 已有逐位 PASS 证据。
+- **G16**：CUDA stout **C++ kernel 直接读 ghost** 尚未实现；Python
+  ghost-patch 多 rank 已逐位 PASS，tier-1 `cuda/smear/stout-mpi`
+  2/4 rank 正式端口 PASS（9.29e-8/9.22e-8）。
 - **L48**：用户 2026-12-09 16:35 明确放弃实测，不再派发/不宣称完成。
 - CUDA 混合原生迭代 +19.7%（墙钟加速成立，字面判据不成立）。
 - 8³×16 CUDA 混合因镜像建立不可摊销而慢 1.53×，仅作正确性门。
