@@ -51,4 +51,6 @@
 - 作业 75345928/75346084 PASS；`data/tmp/stout-mpi.json`、
   `data/tmp/stout-mpi4.json` 记录完整观测。
 - `python -m pyqcu.test --quick --list` 31 行；`--tier all --list` 32 行。
+- `python -m pyqcu.test --quick --check` 20/20 PASS；`--quick` 正式门
+  31/31 PASS、0 SKIP、0 FAIL（作业 75347214，442.5 s）。
 - `python -m py_compile` 与 `git diff --check` 通过。
