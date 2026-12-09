@@ -4,7 +4,7 @@
 批次: g25-formal-2rank-diagnosis-20261209
 主任务: G25 正式 KUPL 2 rank 求解用例挂起诊断（发布后补测）
 触发原因: 阶段成果
-摘要: 正式 `pyqcu.test --backend kupl --only kupl/solve/bistabcg --lattice-grid 1 1 1 2` 的 2 rank 运行在 `applyInitQcu` 内无进展；faulthandler 双 rank 诊断显示 rank 0 Python 栈停在 `pyqcu/kupl/qcu.py:274`，长超时运行 6 分钟仍只有两行 rank 启动信息，已取消；KUPL 后端自身 2 rank 混合冒烟仍为 PASS（31=31、9.15e-11），故是正式 runner 多 rank 未闭环，不是后端求解失败
+摘要: G25 正式 KUPL 多 rank 挂起已定位并修复：`_build_source` 的 random 源误用 rank-local 紧凑形状，rank>0 切出空 time slab 后抛 ValueError（仅 owner 打印，对外表现为 rank 0 卡在 `applyInitQcu`）；改为全局紧凑形状后 **2 rank 与 4 rank 均 PASS**（24 次迭代、相对误差 3.98e-07，wall 55.69 s / 5.42 s），G25 正式多 rank 闭环；修复在 0.1.27 之后提交，需进入 0.1.28
 
 ## 关键日志
 
@@ -33,12 +33,34 @@
   formal runner 的 MPI/线程初始化交互）。
 - 不能把该 2 rank 正式 runner 写成 PASS；4 rank 未测。
 
-### S3 — 结论
-- 保持 G25 为**未闭环**；发布 0.1.27 已在用户显式确认“接受该边界”后完成。
-- 后续修复入口：在 2 rank 下复现 `applyInitQcu` 的 C 层栈（gdb attach 或
-  给 `register_lattice_set`/`initialize_mpi` 加 profile 日志），重点检查
-  `QcuRuntime.from_lattice` 的 `params[_GRID_*]/[_NODE_SIZE_]/[_NODE_RANK_]`
-  与 `LatticeGeometry` 的 `MPI_Comm_split` 分支；不要在本轮改 release。
+### S3 — 根因与修复（2026-12-09 15:19）
+用 monkeypatch `pyqcu.test.common._invoke_runner` 打印非 owner rank 的异常，
+在 2 rank 下抓到真正错误：
+
+```
+RANKDBG rank=1 runner=run_solve_bistabcg
+ValueError: rank-local slice is empty:
+rank=1 origin=(0, 0, 0, 8) local=(8, 8, 8, 8) grid=(1, 1, 1, 2)
+  pyqcu/test/kupl_qcu.py:1875 _localized_prepare
+  pyqcu/test/kupl_qcu.py:1098 _localize
+```
+
+- `_build_source(..., source="random")` 用 `option.compact`（**rank-local**
+  的 `[X,Y,Z,T/2]`）构造随机源；builder 返回的应是**全局**场，随后由
+  `_localized_prepare` 切 rank slab。rank 0 的 `origin=0` 恰好不空，rank 1
+  的 `origin=(0,0,0,8)` 对 T=8 的局部场切出空片 → runner 在 rank 1 抛
+  `ValueError`；harness 只在 owner(rank 0) 打印结果，所以对外表现为 rank 0
+  卡在 `applyInitQcu` 等 MPI 对端。
+- 修复：`pyqcu/test/kupl_qcu.py::_build_source` 的随机源 `single_shape`
+  改为全局紧凑形状 `(4, 3, *shape[:3], shape[3] // 2)`；单 rank 行为不变。
+- **复测**：
+  * 2 rank（grid 1,1,1,2，作业 75342063）：**PASS**，24 次迭代，
+    相对误差 3.98e-07，wall 55.69 s。
+  * 4 rank（grid 2,1,1,2，作业 75342199）：**PASS**，24 次迭代，
+    相对误差 3.98e-07，wall 5.42 s。
+  * 1 rank 旧结果不变；KUPL 后端自身 2 rank 混合冒烟仍 PASS。
+- G25 正式多 rank 现在**闭环**；修复在发布后提交，0.1.27 sdist 不含该修复，
+  后续 0.1.28 应包含并重新跑 2/4 rank 门。
 
 ## 验证与证据
 - 作业 75320936/75321310/75341004/75341163/75341228，均 1 node /

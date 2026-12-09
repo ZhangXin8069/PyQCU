@@ -1201,9 +1201,12 @@ def _build_source(option: _Options, torch: Any, torch_dtype: Any
     from pyqcu import tools
 
     shape = option.shape
-    compact = option.compact
     full_shape = _compact_fermion_shape(shape)
-    single_shape = (4, 3, *compact)
+    # Builders return the **global** field; ``_localized_prepare`` cuts each
+    # rank's slab afterwards.  Using ``option.compact`` here made the random
+    # source already rank-local, so rank>0 cut an empty time slice and the
+    # formal 2-rank runner hung in the following native call.
+    single_shape = (4, 3, *shape[:3], shape[3] // 2)
     real_dtype = _real_dtype(torch_dtype)
     value = option.source
     layout = _COMPACT_LAYOUT

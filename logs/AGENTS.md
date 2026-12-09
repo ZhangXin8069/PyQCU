@@ -1893,8 +1893,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## g25-formal-2rank-diagnosis-20261209 - general - 2026-12-09 14:54:33 +0800
 - 主任务: G25 正式 KUPL 2 rank 求解用例挂起诊断
 - 日志文件: logs/v20261209145433.txt
-- 文件大小: 3094 bytes
+- 文件大小: 4175 bytes
 - 触发原因: 阶段成果
-- 关键内容: 正式 `kupl/solve/bistabcg` 2 rank 在 `applyInitQcu` 内无进展，长超时 6:24 仍只有 rank 启动信息；faulthandler 栈 `pyqcu/kupl/qcu.py:274`；后端自身 2 rank 混合冒烟 PASS（31=31、9.15e-11），故正式 runner 多 rank 未闭环
+- 关键内容: G25 正式 KUPL 多 rank 挂起根因为 `_build_source` random 源误用 rank-local 紧凑形状，rank>0 空切后 ValueError；改为全局形状后 **2 rank/4 rank 均 PASS**（24 次、3.98e-07，55.69 s/5.42 s），G25 闭环
 - 验证: 作业 75320936/75321310/75341004/75341163/75341228，队列已清空
 - 批次状态: in-progress
