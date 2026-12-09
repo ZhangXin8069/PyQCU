@@ -1922,3 +1922,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 新增 `_convert.py`/`_lime.py`/CLI 与往返测试（全部 maxabs=0.0）；RTD conversion/true_mg 双语页；Torch 4³×8 level2 68 次/1.843 s/1.09e-6、KUPL 8³×16 c128 level2 setup 21.45 s/solve 6.16 s/9.83e-7、CUDA 同格点 level2 0.0916 s/3.16e-8；0.1.29 sdist 1,321,441 B，release gate 16/16；PyPI/RTD 0.1.29 已发布
 - 验证: test_convert PASS、docs examples ok=12/skipped=6/failed=0、Sphinx -W、作业 75343612/75343693/75343763/75343807/75343837/75344330
 - 批次状态: in-progress
+## taskbook-20261209-final - general - 2026-12-09 16:38
+- 主任务: 2026-12-09 任务书最终整理：G40–G42、转换/真 MG、G25/L32、L48 放弃、剩余 G16
+- 日志文件: logs/v20261209.txt
+- 文件大小: 150759 bytes
+- 触发原因: 阶段成果
+- 关键内容: §2.0 结项总览、§5 当前执行状态、§13 当前状态与 §14 最终交付摘要已同步到 0.1.29；G40 三端、G41 四端、G42 文档/MRHS、转换工具、真 MG、G25、L32 全部闭环；L48 按用户指示放弃；仅 G16 剩余
+- 验证: 0.1.29 PyPI/RTD、release gate 16/16、quick 31/31、G41 8.235e-8、G25 2/4 rank、L32 8.0237e-10
+- 批次状态: final
