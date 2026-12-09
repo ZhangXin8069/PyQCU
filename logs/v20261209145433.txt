@@ -1,0 +1,49 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 14:54:33 +0800
+批次: g25-formal-2rank-diagnosis-20261209
+主任务: G25 正式 KUPL 2 rank 求解用例挂起诊断（发布后补测）
+触发原因: 阶段成果
+摘要: 正式 `pyqcu.test --backend kupl --only kupl/solve/bistabcg --lattice-grid 1 1 1 2` 的 2 rank 运行在 `applyInitQcu` 内无进展；faulthandler 双 rank 诊断显示 rank 0 Python 栈停在 `pyqcu/kupl/qcu.py:274`，长超时运行 6 分钟仍只有两行 rank 启动信息，已取消；KUPL 后端自身 2 rank 混合冒烟仍为 PASS（31=31、9.15e-11），故是正式 runner 多 rank 未闭环，不是后端求解失败
+
+## 关键日志
+
+### S1 — 复现
+- 作业 75320936：`srun --mpi=pmix -n 2 python -m pyqcu.test --backend kupl
+  --only kupl/solve/bistabcg --lattice-size 8 8 8 16 --lattice-grid 1 1 1 2
+  --dtype c64 --gauge random --source random --seed 42 --atol 1e-6
+  --max-iter 1000 --repeat 1 --warmup 1`；3 分钟内只有 rank 0/2、rank 1/2
+  两行启动信息，无 PASS/FAIL；取消。
+- 作业 75321310：faulthandler 20s/45s dump；rank 0 栈：
+  `pyqcu/kupl/qcu.py:274 applyInitQcu` → `_PrivateRuntime.transaction` →
+  `run_solve_bistabcg` → `pyqcu.test`。没有 Python 异常，说明卡在 C 扩展调用。
+- 作业 75341004：双 rank faulthandler（20s，不退出）；两 rank 都先卡在
+  `torch.serialization` 导入（c10r3n02 共享文件系统启动慢），说明启动慢会
+  叠加诊断。
+- 作业 75341163：预加载 torch 后 dump；rank 0 在 `applyInitQcu`；rank 1 的
+  Python dump 未出现（可能 GIL 在 C 内或仍在导入），无法定位 C 层。
+- 作业 75341228：长超时 1100s，6 分 24 秒仍只有两行 rank 启动信息，取消。
+
+### S2 — 对照
+- KUPL 后端自身 2 rank 混合冒烟（作业 75320172）PASS：31 次迭代、
+  独立真残差 9.151e-11、解与 1 rank 逐位一致；故 KUPL halo/求解器不是
+  根因。
+- 1 rank 正式用例 PASS；`kupl/solve/bistabcg` 的正式 runner 在多 rank 的
+  `applyInitQcu` 路径仍有未解问题（可能是 `QcuRuntime` 私有 ABI 表与
+  formal runner 的 MPI/线程初始化交互）。
+- 不能把该 2 rank 正式 runner 写成 PASS；4 rank 未测。
+
+### S3 — 结论
+- 保持 G25 为**未闭环**；发布 0.1.27 已在用户显式确认“接受该边界”后完成。
+- 后续修复入口：在 2 rank 下复现 `applyInitQcu` 的 C 层栈（gdb attach 或
+  给 `register_lattice_set`/`initialize_mpi` 加 profile 日志），重点检查
+  `QcuRuntime.from_lattice` 的 `params[_GRID_*]/[_NODE_SIZE_]/[_NODE_RANK_]`
+  与 `LatticeGeometry` 的 `MPI_Comm_split` 分支；不要在本轮改 release。
+
+## 验证与证据
+- 作业 75320936/75321310/75341004/75341163/75341228，均 1 node /
+  2 tasks × 2 CPU / 1 DCU（未用 DCU）；75341228 取消前 Elapsed 6:24。
+- 结束后 `squeue -u $USER` 为空。
+- 相关日志：`data/tmp/slurm/g25-kupl-2r-75320936.log`、
+  `g25-diag-75321310.log`、`g25-diag2-75341004.log`、
+  `g25-diag3-75341163.log`、`g25-long-75341228.log`。

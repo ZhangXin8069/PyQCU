@@ -1890,3 +1890,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 版本 0.1.27；sdist 1,313,321 B sha256 9ab81179…；release_check --offline 16/16 PASS；PyPI 0.1.27 已上传（用户显式确认边界），PyPI JSON/simple 与 RTD en/zh 0.1.27 均 PASS；在线门 22/23（仅登录节点 docs examples MPI 环境失败，计算节点 10/2/0 PASS）；commits 5d9f5231/c05677f7/de9bfead/a8bdf5cc 与 stab68/stab68_1 已双远端推送
 - 验证: release_check 16/16、twine PASSED、docs examples ok=10/skipped=2/failed=0、sphinx -W 双语
 - 批次状态: in-progress
+## g25-formal-2rank-diagnosis-20261209 - general - 2026-12-09 14:54:33 +0800
+- 主任务: G25 正式 KUPL 2 rank 求解用例挂起诊断
+- 日志文件: logs/v20261209145433.txt
+- 文件大小: 3094 bytes
+- 触发原因: 阶段成果
+- 关键内容: 正式 `kupl/solve/bistabcg` 2 rank 在 `applyInitQcu` 内无进展，长超时 6:24 仍只有 rank 启动信息；faulthandler 栈 `pyqcu/kupl/qcu.py:274`；后端自身 2 rank 混合冒烟 PASS（31=31、9.15e-11），故正式 runner 多 rank 未闭环
+- 验证: 作业 75320936/75321310/75341004/75341163/75341228，队列已清空
+- 批次状态: in-progress
