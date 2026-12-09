@@ -1917,8 +1917,8 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## tools-conversion-true-mg-20261209 - general - 2026-12-09 16:14:20 +0800
 - 主任务: pyqcu.tools 独立 HDF5/LIME/NPY/NPZ 转换（gauge/source/dest/laplace-eigen）与三内核 level>=2 真 MG 文档
 - 日志文件: logs/v20261209161420.txt
-- 文件大小: 3331 bytes
+- 文件大小: 3628 bytes
 - 触发原因: 阶段成果
-- 关键内容: 新增 `_convert.py`/`_lime.py`/CLI 与往返测试（全部 maxabs=0.0）；RTD conversion/true_mg 双语页；Torch 4³×8 level2 68 次/1.843 s/1.09e-6、KUPL 8³×16 c128 level2 setup 21.45 s/solve 6.16 s/9.83e-7、CUDA 同格点 level2 0.0916 s/3.16e-8；0.1.29 sdist 1,321,441 B，release gate 16/16
+- 关键内容: 新增 `_convert.py`/`_lime.py`/CLI 与往返测试（全部 maxabs=0.0）；RTD conversion/true_mg 双语页；Torch 4³×8 level2 68 次/1.843 s/1.09e-6、KUPL 8³×16 c128 level2 setup 21.45 s/solve 6.16 s/9.83e-7、CUDA 同格点 level2 0.0916 s/3.16e-8；0.1.29 sdist 1,321,441 B，release gate 16/16；PyPI/RTD 0.1.29 已发布
 - 验证: test_convert PASS、docs examples ok=12/skipped=6/failed=0、Sphinx -W、作业 75343612/75343693/75343763/75343807/75343837/75344330
 - 批次状态: in-progress

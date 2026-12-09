@@ -43,6 +43,10 @@
 - 作业 75344330（1 node/1 task/2 CPU/1 DCU）：
   **release_check --offline 16/16 PASS**；docs examples ok=12 skipped=6
   failed=0；Sphinx en/zh exit=0；twine PASSED。
+- 用户确认后 `twine upload dist/pyqcu-0.1.29.tar.gz` 成功：
+  `https://pypi.org/project/pyqcu/0.1.29/`；PyPI JSON version=0.1.29；
+  RTD en/latest 与 zh-cn/latest 均含 **0.1.29**；GitLab/Gitee `main` 到
+  `f4dfe100`，GitHub 镜像同 hash；标签 `stab68_3` 已双远端推送。
 
 ## 验证与证据
 - 作业：75343612（KUPL 真 MG）、75343693（CUDA cache）、75343763/75343807
