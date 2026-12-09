@@ -1906,3 +1906,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: G25 根因 `_build_source` 随机源局部形状，修复后 2 rank/4 rank 均 PASS（24 次/3.98e-07）；0.1.28 sdist 1,313,412 B sha256 53ddb83c…，release_check 16/16；PyPI 0.1.28 与 RTD en/zh 0.1.28 已确认；commits 0fcd822c/d61e1947、stab68_2 双远端
 - 验证: release gate 75342674、G25 75342063/75342199、PyPI JSON、RTD 页面
 - 批次状态: in-progress
+## l32-production-regress-20261209 - general - 2026-12-09 15:39:40 +0800
+- 主任务: 0.1.28 树上 L32 32³×64 c128 4 rank CUDA/DCU 生产回归
+- 日志文件: logs/v20261209153940.txt
+- 文件大小: 1872 bytes
+- 触发原因: 阶段成果
+- 关键内容: L32 c128 4 rank PASS，solve 49.5114 s，独立真残差 8.0237e-10，与历史 49.54 s/8.0237e-10 一致；证明 0.1.28 的 G25 修复未回归 CUDA 生产路径；L48 仍未重跑
+- 验证: 作业 75342937（1 node/4 tasks/8 CPU/4 DCU，Elapsed 2:22）
+- 批次状态: in-progress

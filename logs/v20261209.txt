@@ -1888,8 +1888,10 @@ kernel。
     0.1.28 发布见 `logs/v20261209145433.txt`、`v20261209153318.txt`。
   * G16：CUDA 多 rank stout ghost-patch 已于 2026-12-08 逐位 PASS；
     C++ kernel 直接读 ghost 与多 rank 正式端口用例仍未完成。
-  * L32：历史 4 rank c128 生产 PASS（8.02e-10/49.54 s）保留为证据，
-    本批未重跑；L48 受 4 rank OOM 与 8 rank 排队历史限制，未重跑。
+  * L32：**已在本批 0.1.28 树上重跑（2026-12-09 15:39）**，4 rank c128
+    PASS：solve 49.5114 s、独立真残差 8.0237e-10，与历史 49.54 s/
+    8.0237e-10 一致；证据 `logs/v20261209153940.txt`（作业 75342937）。
+    L48 仍受 4 rank OOM 与 8 rank 排队历史限制，未重跑。
 - **下一步**：十轮复查、整理、push/tag/发布；已知边界必须在发布说明中
   如实列出（CUDA 原生迭代 +19.7%、G25 正式多 rank 挂起、L48 未重跑）。
   发布前正式门 `python -m pyqcu.test --quick` 已 **31/31 PASS、0 SKIP、

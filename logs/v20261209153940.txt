@@ -1,0 +1,39 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 15:39:40 +0800
+批次: l32-production-regress-20261209
+主任务: 0.1.28 树上的 L32 32³×64 c128 4 rank CUDA/DCU 生产回归
+触发原因: 阶段成果
+摘要: L32 c128 4 rank（grid 2,2,1,1，4×Z100SM，fgmres+mr，mu_post=20，tol 1e-9）PASS：solve 49.5114 s，独立分布式 NumPy 真残差 8.0237e-10，与历史 49.54 s/8.0237e-10 一致；0.1.28 的 G25 修复未回归生产 CUDA 路径
+
+## 关键日志
+
+### S1 — 条件
+- 作业 75342937，1 node / 4 tasks / 2 CPU each / 4 DCU，Elapsed 2:22；
+  `pyqcu.testing.simple.mpi.worker --backend cuda --lat 32 32 32 64
+  --grid 2 2 1 1 --mass -0.277 --csw 1.160920226 --boundary-phase
+  1 1 1 -1 --dtype c128 --stout-nstep 1 --levels 1 --dof 12
+  --outer fgmres --smoother mr --mu-pre 0 --mu-post 20 --atol 1e-9
+  --max-iter 4000 --restart 5 --coarse-max-iter 5`.
+- 输入：`data/mpi_simple/...L32.../gauge_global_c128.h5` 与
+  `source_global_c128.h5`（既有生产资产）；输出
+  `solution_0128_l32_regress.h5`（402,659,680 B，mpio）与
+  `report_0128_l32_regress.json`。
+
+### S2 — 结果
+| 项 | 值 |
+|---|---:|
+| status | PASS |
+| solve wall | **49.5114 s** |
+| 独立分布式真残差 | **8.0237e-10**（acceptance 1e-9） |
+| preconditioner gate | 1 次，disabled（window 0.919418） |
+| 4 rank steady | 49.51141–49.51142 s，MAD 0 |
+| 历史基线 | 49.54 s / 8.0237e-10（G9 fine64=0） |
+
+- 与历史 L32 基线一致，说明 0.1.28 的 `_build_source` 全局形状修复没有改变
+  单 rank/solve 语义，也没有回归 CUDA 4 rank 生产路径。
+- 未测 L48：4 rank 历史 OOM、8 rank 排队历史；本轮不宣称 L48 完成。
+
+## 验证与证据
+- 作业 75342937 COMPLETED，1 node / 4 tasks / 8 CPU / 4 DCU，Elapsed 2:22。
+- 报告 JSON 与解 HDF5 见上述路径；`squeue -u $USER` 为空。
