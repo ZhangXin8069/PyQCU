@@ -1,0 +1,50 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 15:33:18 +0800
+批次: release-0.1.28-20261209
+主任务: PyQCU 0.1.28 发布：G25 KUPL 正式多 rank 修复
+触发原因: 阶段成果
+摘要: G25 根因为 `_build_source` 随机源误用 rank-local 紧凑形状，修复后 KUPL 正式 2 rank/4 rank 均 PASS；0.1.28 sdist 1,313,412 B sha256 `53ddb83c…`，release_check --offline 16/16 PASS；PyPI 0.1.28 与 RTD en/zh 0.1.28 均已回读确认；commits `0fcd822c`/`d61e1947`，标签 `stab68_2` 双远端推送
+
+## 关键日志
+
+### S1 — G25 修复
+- `pyqcu/test/kupl_qcu.py::_build_source` 的 `source="random"` 用
+  `option.compact`（rank-local `[X,Y,Z,T/2]`）构造随机源；builder 应返回
+  **全局**场，再由 `_localized_prepare` 切 rank slab。rank>0 在 T 方向
+  origin=(0,0,0,8) 上切空片，runner 抛 `ValueError`；harness 只在 owner
+  （rank 0）打印结果，所以对外表现为 rank 0 卡在 `applyInitQcu`。
+- 修复：`single_shape = (4, 3, *shape[:3], shape[3] // 2)`，单 rank 行为不变。
+- 复测：2 rank（75342063）PASS 24 次/3.98e-07/55.69 s；4 rank
+  （75342199，grid 2,1,1,2）PASS 24 次/3.98e-07/5.42 s。
+- 详细诊断栈与 monkeypatch 证据见 `logs/v20261209145433.txt`。
+
+### S2 — 0.1.28 构建与门
+- 四处版本到 **0.1.28**，`docs/{en,zh}/install.md` 与 overview 同步。
+- `release_check --check-version-free`：`OK: pyqcu 0.1.28 is free`。
+- `dist/pyqcu-0.1.28.tar.gz` **1,313,412 B**，sha256
+  `53ddb83ccc70b2d551e94af1cdeb31e01d0a6b5ce59a6657c72aa0e8d65f5468`。
+- 作业 75342674（1 node/1 task/2 CPU/1 DCU）：
+  **release_check --offline 16/16 PASS**；docs examples ok=10 skipped=2
+  failed=0；sphinx en/zh exit=0；twine check PASSED。
+
+### S3 — 发布与三端
+- 用户显式确认“确认发布 0.1.28”后，`twine upload
+  dist/pyqcu-0.1.28.tar.gz` 成功：
+  `https://pypi.org/project/pyqcu/0.1.28/`；PyPI JSON 回读 version=0.1.28。
+- GitLab/Gitee `main` 均到 `d61e1947`；标签 `stab68_2` 双远端推送；
+  GitHub 镜像 API 返回 `d61e1947…`。
+- RTD en/latest 与 zh-cn/latest 均 HTTP 200 且页面含 **0.1.28**。
+
+### S4 — 剩余边界
+- G16 C++ kernel 直接读 ghost 与多 rank 正式端口用例仍未完成。
+- L32 历史 4 rank c128 PASS 保留但本批未重跑；L48 受 OOM/排队历史限制未重跑。
+- CUDA 混合原生迭代 +19.7% 的字面判据仍不成立（墙钟 1.34× 加速成立）。
+- G25 已从“未闭环”移出；0.1.28 是包含该修复的版本。
+
+## 验证与证据
+- release gate：作业 75342674，16/16 PASS。
+- G25：作业 75342063（2 rank）、75342199（4 rank），均 PASS。
+- PyPI/PyPI JSON/RTD en/zh：0.1.28 均回读一致。
+- 资源：发布门 1 node/1 task/2 CPU/1 DCU；G25 2 个作业 1 node/2–4 tasks/
+  2 CPU/1 DCU；结束后 `squeue -u $USER` 为空。

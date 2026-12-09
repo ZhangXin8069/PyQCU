@@ -1898,3 +1898,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: G25 正式 KUPL 多 rank 挂起根因为 `_build_source` random 源误用 rank-local 紧凑形状，rank>0 空切后 ValueError；改为全局形状后 **2 rank/4 rank 均 PASS**（24 次、3.98e-07，55.69 s/5.42 s），G25 闭环
 - 验证: 作业 75320936/75321310/75341004/75341163/75341228，队列已清空
 - 批次状态: in-progress
+## release-0.1.28-20261209 - general - 2026-12-09 15:33:18 +0800
+- 主任务: PyQCU 0.1.28 发布：G25 KUPL 正式多 rank 修复
+- 日志文件: logs/v20261209153318.txt
+- 文件大小: 2874 bytes
+- 触发原因: 阶段成果
+- 关键内容: G25 根因 `_build_source` 随机源局部形状，修复后 2 rank/4 rank 均 PASS（24 次/3.98e-07）；0.1.28 sdist 1,313,412 B sha256 53ddb83c…，release_check 16/16；PyPI 0.1.28 与 RTD en/zh 0.1.28 已确认；commits 0fcd822c/d61e1947、stab68_2 双远端
+- 验证: release gate 75342674、G25 75342063/75342199、PyPI JSON、RTD 页面
+- 批次状态: in-progress

@@ -1880,12 +1880,12 @@ kernel。
   4³×8 c64 为 0.711×（小尺寸 setup 主导，如实记录）；中英文脚本实跑 PASS，
   Sphinx -W 双语通过；证据 `logs/v20261209064133.txt`。
 - **G25/G16/L32/L48 收尾状态（2026-12-09 06:56）**：
-  * G25：正式 `pyqcu.test --backend kupl --only kupl/solve/bistabcg
-    --lattice-grid 1 1 1 2` 2 rank 在 `applyInitQcu` 内挂起
-    （faulthandler 栈：`pyqcu/kupl/qcu.py:274`），作业 75320936/75321310
-    均取消/超时；KUPL 后端本身的 2 rank 混合冒烟 PASS（作业 75320172，
-    31→31 迭代、残差 9.15e-11），故是**正式 runner 多 rank 未闭环**，
-    不能写成 PASS。4 rank 未测。
+  * G25：**已闭环（2026-12-09 15:19）**。根因是 `pyqcu/test/kupl_qcu.py`
+    的 `_build_source` random 源误用 rank-local 紧凑形状，rank>0 在 T 方向
+    切出空片并抛 `ValueError`；harness 只在 owner 打印，故表现为 rank 0
+    卡在 `applyInitQcu`。改为全局紧凑形状后，2 rank（75342063，55.69 s）
+    与 4 rank（75342199，5.42 s）均 PASS：24 次迭代、3.98e-07。修复与
+    0.1.28 发布见 `logs/v20261209145433.txt`、`v20261209153318.txt`。
   * G16：CUDA 多 rank stout ghost-patch 已于 2026-12-08 逐位 PASS；
     C++ kernel 直接读 ghost 与多 rank 正式端口用例仍未完成。
   * L32：历史 4 rank c128 生产 PASS（8.02e-10/49.54 s）保留为证据，
