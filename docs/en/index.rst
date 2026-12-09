@@ -34,6 +34,8 @@ A first Clover solve (see :doc:`quickstart` for the full program):
    overview
    quickstart
    usage
+   conversion
+   true_mg
    solvers
    mixed_precision
    install

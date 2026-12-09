@@ -93,6 +93,13 @@ PyQCU uses HDF5 dataset `data` with the four spacetime axes last:
 For a complex128 field pass a Python float or a float64 scalar to the Clover
 coefficient; a default float32 tensor scalar rounds it by about `2**-27`.
 
+PyQUDA/QDP gauge, source, dest, and Laplace-eigenvector files (`.lime`, `.npy`,
+`.npz`, full or parity-compressed) convert to/from the PyQCU HDF5 layout with
+`pyqcu.tools.read_gauge`/`write_gauge`, `read_fermion`/`write_fermion`, and
+`read_laplace_eigen`/`write_laplace_eigen`, or the
+`python -m pyqcu.tools.convert` CLI. See the conversion and **true
+multigrid (level >= 2)** pages in the user guide.
+
 ## Exit status, SKIP, and FAIL
 
 In the production program:

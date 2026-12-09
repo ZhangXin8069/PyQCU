@@ -86,6 +86,13 @@ PyQCU 使用 HDF5 数据集 `data`，时空维永远是最后四轴：
 场的 Clover 系数要用 Python float 或 float64 标量；默认 float32 张量标量会带来
 约 `2**-27` 的舍入。
 
+PyQUDA/QDP 的规范场、源、解与 Laplace 本征矢文件（`.lime`、`.npy`、`.npz`，
+full 或 parity-compressed）与 PyQCU HDF5 布局之间的独立转换在
+`pyqcu.tools.read_gauge`/`write_gauge`、`read_fermion`/`write_fermion`、
+`read_laplace_eigen`/`write_laplace_eigen`，以及
+`python -m pyqcu.tools.convert` CLI。详见用户指南的“格式转换”与
+“真正的多重网格（level >= 2）”页。
+
 ## 退出状态、SKIP 与 FAIL
 
 生产程序中：

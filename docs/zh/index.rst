@@ -33,6 +33,8 @@ PyQCU
    overview
    quickstart
    usage
+   conversion
+   true_mg
    solvers
    mixed_precision
    install

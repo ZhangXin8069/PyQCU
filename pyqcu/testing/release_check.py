@@ -30,8 +30,8 @@ except ModuleNotFoundError:  # Python 3.9/3.10
     tomllib = None
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGES = ("overview", "usage", "solvers", "performance", "install",
-         "troubleshooting")
+PAGES = ("overview", "usage", "conversion", "true_mg", "solvers",
+         "performance", "install", "troubleshooting")
 BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
 #: Any fenced block, language tag included: the bilingual gate must cover the
 #: bash reproduce/install commands too, not only Python examples.

@@ -9,6 +9,9 @@ MPI 网格、数据布局、HDF5 I/O、环境/预算和绘图公共工具。Torc
 |---|---|
 | `_define.py` | MPI 网格尺寸分解、rank 邻居、奇偶拆分（oooxyzt2poooxyzt/poooxyzt2oooxyzt）、维度重排（ccdxyzt↔ccdptzyx、scxyzt↔psctzyx）、dtype 转换表、设备设置、slice 工具、质因数分解 |
 | `_io.py` | HDF5 I/O（`driver='mpio'` MPI 并行 I/O + 串行 gather/scatter 回退）+ dict 级序列化（`save_dict_h5`/`load_dict_h5`） |
+| `_lime.py` | 单文件 SciDAC/LIME 规范场读写与元数据（`read_lime_gauge`/`write_lime_gauge`/`lime_metadata`），无后端/MPI 依赖 |
+| `_convert.py` | 独立格式转换：PyQCU HDF5 canonical `[c,c,d,x,y,z,t]` / `[s,c,x,y,z,t]` / `[c,x,y,z]` ↔ PyQUDA/QDP `[d,t,z,y,x,c,c]`、full `[t,z,y,x,s,c]`、parity `[2,t,z,y,x/2,s,c]`、`[z,y,x,c]`；支持 `.h5/.npy/.npz/.lime`，`read_*` 返回 `(array, metadata)` |
+| `convert.py` | CLI `python -m pyqcu.tools.convert --kind gauge|source|dest|laplace-eigen --input ... --output ...`，布局由 `--input-layout`/`--output-layout` 控制 |
 | `_env.py` | 环境与资源快照（2026-08-22 整合自 logs/dev78_2 与 pyqcu/testing/qcu/multigrid/scaling，后者 2026-10-15 删除）：`git_snapshot`/`gpu_snapshot`/`gpu_used_mb`/`rss_kb`/`nullvec_cache_dir`/`cache_disk_mb`/`dump_env_h5`（写 env.h5 经 save_dict_h5） |
 | `_budget.py` | 显存/RSS/磁盘预算模型（2026-08-22 整合，dev74 主本，源套件 scaling 2026-10-15 删除）：`vram_model`(cold)/`vram_model_warm`/`rss_model`/`disk_cache_bytes`(E 参数化)/`fit_from_bench`(json 实测拟合 α)/`budget_table(mode, vram_gb)`；常量 CONST_PER_V=24192 B/V、α=2.6 KB/V、β=512 MB |
 | `_bench_plots.py` | 基准图表共用层（2026-10-15 整合自 dev73/dev74/volume24 的 5 处绘图副本，源套件 legacy/scaling 已删除）：调色板常量 `BENCH_PALETTE`/`BENCH_SEQ_BLUE`/`BENCH_INK*`/`BENCH_GRID`/`BENCH_SURF`，`mpl_cjk_setup`/`style_axes`/`save_figure`/`load_json`/`short_label`/`label_of`，以及 `plot_convergence`/`plot_hotspot`/`plot_speedup`/`plot_time`/`plot_sweep_curves`/`plot_bench_report`。**顶层不 import matplotlib**（惰性在函数内），故 `pyqcu.tools` 在无 matplotlib 环境仍可导入 |

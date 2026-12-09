@@ -126,6 +126,22 @@ from ._env import gpu_snapshot as gpu_snapshot
 from ._env import gpu_used_mb as gpu_used_mb
 from ._env import nullvec_cache_dir as nullvec_cache_dir
 from ._env import rss_kb as rss_kb
+from ._convert import canonical_fermion as canonical_fermion
+from ._convert import canonical_gauge as canonical_gauge
+from ._convert import qcu_eigenvector_to_qdp as qcu_eigenvector_to_qdp
+from ._convert import qcu_fermion_to_qdp as qcu_fermion_to_qdp
+from ._convert import qcu_fermion_to_qdp_compressed as qcu_fermion_to_qdp_compressed
+from ._convert import qcu_gauge_to_qdp as qcu_gauge_to_qdp
+from ._convert import qdp_compressed_fermion_to_qcu as qdp_compressed_fermion_to_qcu
+from ._convert import qdp_eigenvector_to_qcu as qdp_eigenvector_to_qcu
+from ._convert import qdp_fermion_to_qcu as qdp_fermion_to_qcu
+from ._convert import qdp_gauge_to_qcu as qdp_gauge_to_qcu
+from ._convert import read_fermion as read_fermion
+from ._convert import read_gauge as read_gauge
+from ._convert import read_laplace_eigen as read_laplace_eigen
+from ._convert import write_fermion as write_fermion
+from ._convert import write_gauge as write_gauge
+from ._convert import write_laplace_eigen as write_laplace_eigen
 from ._io import gridoooxyzt2hdf5oooxyzt as gridoooxyzt2hdf5oooxyzt
 from ._io import hdf5oooxyzt2gridoooxyzt as hdf5oooxyzt2gridoooxyzt
 from ._io import load_dict_h5 as load_dict_h5
@@ -217,6 +233,8 @@ __all__ = [
     "build_stencil",
     "build_stencil_mt",
     "cache_disk_mb",
+    "canonical_fermion",
+    "canonical_gauge",
     "ccdptzyx2ccdxyzt",
     "ccdxyzt2ccdptzyx",
     "decode_boundary_phase",
@@ -269,6 +287,17 @@ __all__ = [
     "prime_factorization",
     "prolong",
     "psctzyx2scxyzt",
+    "qcu_eigenvector_to_qdp",
+    "qcu_fermion_to_qdp",
+    "qcu_fermion_to_qdp_compressed",
+    "qcu_gauge_to_qdp",
+    "qdp_compressed_fermion_to_qcu",
+    "qdp_eigenvector_to_qcu",
+    "qdp_fermion_to_qcu",
+    "qdp_gauge_to_qcu",
+    "read_fermion",
+    "read_gauge",
+    "read_laplace_eigen",
     "reload_to_vram",
     "restrict",
     "rss_kb",
@@ -287,6 +316,9 @@ __all__ = [
     "to_contiguous_real",
     "torch2np_dtype",
     "torch2tl_dtype",
+    "write_fermion",
+    "write_gauge",
+    "write_laplace_eigen",
     "vdot",
     "vram_model",
     "vram_model_warm",

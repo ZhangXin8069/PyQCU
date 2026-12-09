@@ -17,8 +17,8 @@ import pathlib
 import re
 import sys
 
-PAGES = ("overview", "usage", "solvers", "performance", "install",
-         "troubleshooting")
+PAGES = ("overview", "usage", "conversion", "true_mg", "solvers",
+         "performance", "install", "troubleshooting")
 BLOCK = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.S | re.I)
 #: ``assert`` as a statement (``assert(x)`` counts; a comment that
 #: merely contains the word does not).

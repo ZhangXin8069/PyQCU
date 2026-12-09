@@ -13,8 +13,9 @@ PyQCU 参考文档。
 
 `docs/en/` 与 `docs/zh/` 是 PyQCU Read the Docs 双语站点的唯一源文，各含
 `.readthedocs.yaml`、`conf.py`、`index.rst`、`requirements.txt`。用户指南
-七页：`overview.md`、`quickstart.md`、`usage.md`、`solvers.md`、
-`mixed_precision.md`、`install.md`、`troubleshooting.md`；用户指南主体
+九页：`overview.md`、`quickstart.md`、`usage.md`、`conversion.md`、
+`true_mg.md`、`solvers.md`、`mixed_precision.md`、`install.md`、
+`troubleshooting.md`；用户指南主体
 `usage.md` 通过 MyST `literalinclude` 嵌入完整可运行程序
 `guide/production.py` 与多右端项程序 `guide/mrhs.py`。开发者指南四页：
 `dev/index.md`、`dev/backends.md`、
