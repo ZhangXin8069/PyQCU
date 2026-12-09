@@ -57,5 +57,16 @@ Git 根目录: /work/home/ac9rhm6bgh/PyQCU
 - 资源：发布门 75353557（1 node/1 task/4 CPU/1 DCU，2:18）；失败尝试
   75353262（1:50）与诊断 75353491/75353541（各 3 s）；队列结束为空。
 
+### S5 — 交付核验（tag 后）
+- GitLab/Gitee `refs/heads/main` = `f8453a75`；`refs/tags/stab69` =
+  `06b45db9…`，peeled `f8453a75`；GitHub API main=`f8453a75`、
+  tag object=`06b45db9…`；四端 `ls-remote` 一致（GitHub 轮询第 6 次命中）。
+- RTD：`https://pyqcu.readthedocs.io/en/latest/` 与
+  `https://pyqcu.readthedocs.io/zh-cn/latest/` 首次轮询即含 **0.1.30**。
+- 干净安装：`python -m venv --system-site-packages` +
+  `PYQCU_SKIP_NATIVE_BUILD=1 pip install --no-deps --no-build-isolation
+  dist/pyqcu-0.1.30.tar.gz`；`pyqcu.__version__ == 0.1.30`、
+  `python -m pyqcu.test --list` 31 行、`--check` overall PASS。
+
 ## 下一步
-- 打完 `stab69` 后核验三端标签 peeled commit 与 RTD en/zh 0.1.30。
+- 无（0.1.30 发布闭环）。
