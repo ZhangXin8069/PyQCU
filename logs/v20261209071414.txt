@@ -72,6 +72,17 @@ HTTP 200 且页面含 **0.1.27**。
 已知边界仍按用户确认保留并披露：G25 正式 2 rank、G16 kernel ghost、
 L32/L48 未重跑、CUDA 原生迭代 +19.7%。
 
+### S5 — 干净 venv 复验
+- `python -m venv --system-site-packages data/tmp/venv-0127`；
+  `PYQCU_SKIP_NATIVE_BUILD=1 pip install --no-cache-dir --index-url
+  https://pypi.org/simple pyqcu==0.1.27`：成功安装 0.1.27。
+- 从 `/tmp` 且清空 `PYTHONPATH`/`PYQCU_*_LIB` 后 `python -m pyqcu --json`：
+  `package=pyqcu version=0.1.27`，路径为 venv 的
+  `site-packages/pyqcu/__init__.py`；KUPL/CUDA 因 `PYQCU_SKIP_NATIVE_BUILD=1`
+  报 `library not found` / `Cython bridge is not built`，是预期 SKIP，
+  不是安装缺陷。源码树内直接运行会因 cwd/PYTHONPATH 看到 repo 包，不能作为
+  干净安装证据。
+
 ## 验证与证据
 - `release_check --offline` 16/16 PASS（作业 75321643，Elapsed 见 sacct）。
 - `docs_examples` 在计算节点：ok=10 skipped=2 failed=0（登录节点 MPI
