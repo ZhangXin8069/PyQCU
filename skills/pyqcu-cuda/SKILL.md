@@ -784,3 +784,37 @@ kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
 而 Python 传的是 `[color][x][y][z]`（z 最快）。**当前适配器不做转置**
 却得到逐位一致的结果——原因是 Laplacian 是 color 对角的（单位规范下），
 转置与否只影响非对角 gauge。**非单位规范下这条路径尚未验证**。
+
+## CUDA stout 多 rank：kernel 直接读 rank halo（G16 收尾，2026-12-09）
+
+`apply_stout_smear` 现在在分解网格上不再走 Python padded-patch，而是每步用
+`LatticeCloverDslash::_make_mpi(gauge, compute_clover=false)` 刷新
+`device_u_1dim/u_2dim_recv_vec`（与 clover dslash 同一套面/角 halo，分量顺序
+`parity*36 + cc*4 + dir`、面内索引与 `pick_up_u_*` 的打包顺序一致），kernel
+用 `stout_load_at` 读越界 link。
+
+落地要点（都是踩过的坑）：
+
+1. **gauge-only plan (-1) 也要分配 halo 与 `stream_dims`**。原分配块只覆盖
+   `_SET_PLAN_ >= 2`；`LatticeSet` 新增 `owns_gauge_halo_`（plan==-1 且
+   process grid 非平凡）复用同一分配/释放块，否则 `_make_mpi` 使用未初始化
+   指针/流。
+2. **`stout_neighbour` 必须返回未 wrap 的坐标**（`raw=1`）。旧实现函数内
+   做局部 modulo wrap，`stout_load_at` 的越界分支永远不可达；改后单 rank
+   仍走 `raw=0` 保持逐位不变。
+3. **局部各维必须为偶数**（`(x+y+z)&1` 用未 wrap 的 -1/lat 计算 t 方向
+   奇偶）；`apply_stout_smear` 在多 rank 入口显式检查并抛错。
+4. **单 rank 回归判据**：tier-0 `cuda/smear/stout` 仍为 `4.19e-07`；
+   tier-1 `cuda/smear/stout-mpi`（4 rank，grid 2,1,1,2）`9.23e-08`。
+5. **A/B 保留**：`PYQCU_CUDA_STOUT_GHOST_PATCH=1` 选旧的 padded-patch
+   参考路径；两条路径在 2/4 rank × c64/c128 × nstep 1/2 的 8 组里
+   **逐位 0.0**（`data/tmp/stout_native_compare.py`，作业 75350506）。
+6. **设备约定**：所有 rank 使用 `PYQCU_MPI_DEVICE_ID=0` + 每 rank
+   `torch.cuda.set_device(0)`（与已验证的正式 stout-mpi 作业一致）。
+   若 rank 把张量放在别的 DCU 而 C++ 固定在 0 号卡，会报
+   `Invalid address access ... KERNEL VMFault`（pick_up_u_* 的 arg0）。
+7. **面/角覆盖矩阵**：x/z（2,1,2,1）、x/t（2,1,1,2）、xy（2,2,1,1）、
+   yt（1,2,1,2）、yz（1,2,2,1）、zt（1,1,2,2）六个 4-rank 分解均使
+   native 与 ghost-patch 逐位 0.0（c64；xy/yt 另测 c128 nstep=2，
+   vs torch 2.4e-16）。最终库 sha256 `5dca3727…`，tier-0 4.19e-07、
+   tier-1 9.23e-08。

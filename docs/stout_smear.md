@@ -373,7 +373,7 @@ $$
 |---|---|---|
 | **Torch**（`_stout.py`） | **参考实现**，约定以此为准 | ✅ |
 | **KUPL**（`lattice_stout.cpp`） | 必须与 Torch 数值一致 | ✅（`gauge_halo_` 每步重建） |
-| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见；native kernel 仍只接受 `1x1x1x1` | ✅ `support_parallel=True` 时由 `pyqcu/cuda/stout.py` 做逐轴 face 交换的 ghost patch（不再复制全局 gauge） |
+| **CUDA**（`cpp/cuda/qcu/src/lattice_stout.cu`） | **已实现**，`applyStoutSmearQcu` 符号可见；多 rank 由 kernel 直接读 `u_1dim/u_2dim` 面/角 halo（`stout_load_at`） | ✅ `support_parallel=True` 默认走原生 halo；`PYQCU_CUDA_STOUT_GHOST_PATCH=1` 保留逐轴 face 交换的 padded-patch A/B |
 | **DCU** | 与 CUDA 同一份源码（`build-dcu.sh` 走 `cpp/cuda/qcu/make-dcu.sh`），能力同 CUDA | ✅ 同 CUDA |
 
 CUDA 侧现在是**真实现**，不是 ABI 占位。`nm -D pyqcu/cuda/libqcu.so | grep -ci stout`
@@ -393,20 +393,25 @@ KUPL 侧为 1（`applyStoutSmearQcu`，`nm -D pyqcu/kupl/libqcu.so | grep -c Sto
 历史文档中"CUDA/DCU 无 stout kernel（有意缺失）"与 `nm -D | grep -c stout = 0`
 的说法已失效，不应再引用。
 
-**CUDA stout 的 native kernel 限制：进程网格必须是 `1x1x1x1`。**
-`cpp/cuda/qcu/src/lattice_stout.cu:426-436` 检查 grid 乘积，
-非 1 时抛 `RuntimeError`（kernel 的每个 hop 都在局部格内绕回，分解后的规范场会
-跨 rank 边界取错邻居）。多 rank 由 Python 包装层补齐：`pyqcu/cuda/stout.py`
-在 `support_parallel=True` 时从 rank-local slab 出发，按 x→y→z→t 逐轴与
-前后邻居交换 `max(2, nstep)`（向上取偶）个面层并拼接 patch，再调用同一个
-native kernel，最后裁掉 halo。后面的轴交换携带前面轴的 halo，因此角/边块
-不需要对角消息，也没有任何 rank 复制全局 gauge。
+**CUDA stout 的多 rank 实现：kernel 直接读 rank 面/角 halo（2026-12-09，G16）。**
+分解网格上 `apply_stout_smear` 每步调用
+`LatticeCloverDslash::_make_mpi(gauge, compute_clover=false)` 刷新
+`device_u_1dim/u_2dim_recv_vec`（与 Clover dslash 同一套 MPI 面/角交换），
+kernel 的 `stout_load_at` 从这些缓冲读取越界 link；`LatticeSet` 为
+gauge-only plan (-1) 在分解网格上新增 `owns_gauge_halo_`，分配同一组缓冲与
+`stream_dims`。局部 x/y/z 必须为偶数（`stout_neighbour` 用未 wrap 的 -1/lat
+坐标计算 t 方向奇偶），入口显式检查并抛错；不再有 `1x1x1x1` 限制。
 
-验收（2/4 rank、c64/c128、nstep 1/2、`dir_ignore` 4/0）与串行 CUDA 参考
-**逐位一致（0.0）**，入口是
-`pyqcu/testing/qcu/conftest.stout.multi_rank.py`。注意小格点（8³×16）上
-patch 体积可能大于全局场，收益从 L32/L48 这类生产体积才开始；kernel 内
-直接读 `u_1dim/u_2dim` ghost 仍是后续优化，不是当前能力边界。
+`pyqcu/cuda/stout.py` 的 `support_parallel=True` 默认走这条原生路径；
+`PYQCU_CUDA_STOUT_GHOST_PATCH=1` 选旧的 padded-patch 参考路径（按
+x→y→z→t 逐轴与前后邻居交换 `max(2, nstep)` 向上取偶个面层并拼接 patch，
+再调用串行 kernel 后裁掉 halo），用于 A/B。两条路径在 2/4 rank ×
+c64/c128 × nstep 1/2 的 8 组中**逐位一致（0.0）**，与 torch 分布式参考差
+1.7e-16（c128）/9.1e-8–1.3e-7（c64）；补充 grid `2,2,1,1`、`1,2,1,2`、
+`1,2,2,1`、`1,1,2,2` 后，四个面与六个角（xy/xz/xt/yz/yt/zt）全部
+覆盖，xy/yt 另测 c128 nstep=2（vs torch 2.4e-16）。正式端口：tier-0
+`cuda/smear/stout` 4.19e-07、tier-1 `cuda/smear/stout-mpi`（4 rank，
+grid 2,1,1,2）9.23e-08。证据 `logs/v20261209185906.txt`。
 
 ### 8.2 CUDA vs Torch（当前有效数据）
 

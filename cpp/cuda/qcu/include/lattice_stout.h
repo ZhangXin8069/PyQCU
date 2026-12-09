@@ -21,11 +21,17 @@
 // Both factors must switch together; changing only one leaves the staple split
 // between the two conventions (measured 1.6e-01 residual on KUPL).
 //
-// Multi-rank: NOT implemented.  The kernel wraps every hop inside the local
-// lattice, so a decomposed field would smear across rank boundaries with the
-// wrong neighbour.  `apply_stout_smear` throws unless the process-grid product
-// is 1 (a serial rank inside a larger world is fine, exactly like the
-// `serial_local_context` path of `LatticeSet`).
+// Multi-rank: implemented through the gauge face/corner halos.  On a
+// decomposed process grid `apply_stout_smear` calls
+// `LatticeCloverDslash::_make_mpi(gauge, compute_clover=false)` before every
+// step, which fills `device_u_1dim_recv_vec` / `device_u_2dim_recv_vec` with
+// the rank-neighbour faces and corners of the *current* gauge, and the kernel
+// reads out-of-rank links from those buffers instead of wrapping locally.
+// `LatticeSet` allocates them for the gauge-only plan (-1) when the grid is
+// decomposed (`owns_gauge_halo_`).  Local extents must be even (the raw
+// neighbour parity uses (x+y+z)&1 on the unwrapped coordinate); the entry
+// point throws otherwise.  `PYQCU_CUDA_STOUT_GHOST_PATCH=1` on the Python side
+// still selects the padded-patch reference path.
 namespace qcu {
 template <typename T>
 void apply_stout_smear(void *gauge_out, void *gauge_in, void *set_ptr,

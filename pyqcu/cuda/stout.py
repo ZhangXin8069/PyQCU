@@ -12,14 +12,17 @@ conjugate, which is not.  ``dir_ignore`` 0..3 excludes that direction from the
 staple sum and copies its links through unchanged (3D mode); any other value is
 4D.
 
-Multi-rank uses a ghost-bordered local patch: with ``support_parallel=True``
-the wrapper cuts a periodic patch extending ``max(2, nstep)`` (rounded up to
-an even width) beyond the rank-local slab, fills the face layers with
-point-to-point MPI exchanges against the six neighbours, runs the serial
-native kernel on the patch and keeps the inner slab.  No rank ever holds the
-global gauge.  Without ``support_parallel`` a process grid larger than
-``1x1x1x1`` keeps the historical ``RuntimeError``.
+Multi-rank (``support_parallel=True``) uses the native rank halos: every rank
+hands its own slab to ``applyStoutSmearQcu`` with the real process grid, the
+C++ side refreshes the ``u_1dim``/``u_2dim`` gauge face/corner buffers and the
+kernel reads out-of-rank links from them.  ``PYQCU_CUDA_STOUT_GHOST_PATCH=1``
+selects the older padded-patch reference path (per-axis face exchanges plus a
+serial kernel on a ghost-bordered patch) for A/B comparison.  Without
+``support_parallel`` a process grid larger than ``1x1x1x1`` keeps the
+historical ``RuntimeError``.
 """
+
+import os
 
 import numpy as np
 import torch
@@ -112,9 +115,11 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
 
     Signature and semantics are identical to
     :func:`pyqcu.torch.smear.stout_smear`.  With ``support_parallel=True`` and a
-    process grid larger than ``1x1x1x1`` the call takes the ghost-bordered
-    patch path (global gauge replicated per rank); without it, a distributed
-    grid keeps the historical ``RuntimeError``.
+    process grid larger than ``1x1x1x1`` each rank hands its own slab to the
+    native kernel and the C++ side exchanges the gauge face/corner halos;
+    ``PYQCU_CUDA_STOUT_GHOST_PATCH=1`` selects the padded-patch reference path
+    for A/B.  Without it, a distributed grid keeps the historical
+    ``RuntimeError``.
     """
     if not isinstance(U, torch.Tensor):
         raise TypeError("CUDA stout_smear expects a torch.Tensor gauge field")
@@ -153,7 +158,13 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12,
                 "support_parallel=True; the multi-rank path exchanges ghost "
                 "faces with the rank neighbours (process grid "
                 f"{grid})")
-        return _smear_multi_rank(
+        if os.environ.get("PYQCU_CUDA_STOUT_GHOST_PATCH", "0").lower() in (
+                "1", "on", "true", "yes"):
+            # A/B reference path: padded local patch + serial kernel.
+            return _smear_multi_rank(
+                contiguous, nstep=nstep, rho=rho, dir_ignore=dir_ignore,
+                staple_convention=staple_convention, grid=grid)
+        return _smear_native_multi(
             contiguous, nstep=nstep, rho=rho, dir_ignore=dir_ignore,
             staple_convention=staple_convention, grid=grid)
     return _smear_serial(contiguous, nstep=nstep, rho=rho,
@@ -174,6 +185,67 @@ def _smear_serial(U: torch.Tensor, *, nstep: int, rho: float,
     params_tensor = torch.from_numpy(params)
     argv_tensor = torch.from_numpy(argv)
     set_ptrs_tensor = torch.from_numpy(set_ptrs)
+    qcu.applyInitQcu(set_ptrs_tensor, params_tensor, argv_tensor)
+    try:
+        qcu.applyStoutSmearQcu(output, compressed, set_ptrs_tensor,
+                               params_tensor, nstep, rho, dir_ignore,
+                               staple_convention)
+    finally:
+        qcu.applyEndQcu(set_ptrs_tensor, params_tensor)
+    return _torch_gauge_from_qcu(output)
+
+
+def _smear_native_multi(U: torch.Tensor, *, nstep: int, rho: float,
+                        dir_ignore: int, staple_convention: str,
+                        grid: list[int]) -> torch.Tensor:
+    """Distributed stout where the native kernel reads the rank halos.
+
+    Each rank passes **its own** gauge slab to ``applyStoutSmearQcu`` with the
+    real process grid in ``params``.  ``LatticeSet`` (gauge-only plan -1,
+    decomposed grid) allocates the same ``u_1dim``/``u_2dim`` face and corner
+    buffers the clover dslash uses, ``apply_stout_smear`` refreshes them from
+    the current step's gauge with ``LatticeCloverDslash::_make_mpi(...,
+    false)`` and the kernel reads out-of-rank links from them.  No padded
+    patch and no global gauge are built.
+
+    The decomposition follows ``np.unravel_index(rank, grid, order="C")`` —
+    the same C-order (t-fastest) map as ``LatticeSet``'s ``grid_index_1dim``
+    and ``pyqcu.tools.give_grid_index``.
+    """
+    from mpi4py import MPI
+
+    grid_tuple = tuple(int(value) for value in grid)
+    comm = MPI.COMM_WORLD
+    rank = int(comm.Get_rank())
+    size = int(comm.Get_size())
+    expected = 1
+    for value in grid_tuple:
+        expected *= value
+    if size != expected:
+        raise RuntimeError(
+            f"process grid {list(grid_tuple)} needs {expected} ranks, but "
+            f"MPI_COMM_WORLD has {size}")
+    local_shape = tuple(int(value) for value in U.shape[3:])
+    coordinate = tuple(int(value) for value in np.unravel_index(
+        rank, grid_tuple, order="C"))
+    starts = tuple(coordinate[axis] * local_shape[axis] for axis in range(4))
+    if any(start % 2 for start in starts) or any(
+            extent % 2 for extent in local_shape):
+        raise RuntimeError(
+            "CUDA stout native multi-rank requires even local extents and "
+            f"even rank origins; got shape {local_shape}, starts {starts}")
+
+    compressed = _qcu_gauge_from_torch(U)
+    output = torch.empty_like(compressed)
+    data_type = (define._LAT_C64_ if U.dtype == torch.complex64
+                 else define._LAT_C128_)
+    params, argv, set_ptrs = _stout_params(
+        local_shape, data_type, list(grid_tuple), rank, size)
+    params_tensor = torch.from_numpy(params)
+    argv_tensor = torch.from_numpy(argv)
+    set_ptrs_tensor = torch.from_numpy(set_ptrs)
+    # The C++ side derives rank/size from MPI_COMM_WORLD in LatticeSet::init;
+    # the params copies are written for symmetry and never win over that.
     qcu.applyInitQcu(set_ptrs_tensor, params_tensor, argv_tensor)
     try:
         qcu.applyStoutSmearQcu(output, compressed, set_ptrs_tensor,

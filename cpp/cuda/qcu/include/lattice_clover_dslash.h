@@ -22,13 +22,15 @@ template <typename T> struct LatticeCloverDslash {
     if_input = true;
     clover = (void *)_clover;
   }
-  void _make_mpi(void *gauge) {
+  void _make_mpi(void *gauge, bool compute_clover = true) {
     if (_CLOVER_TEST_MULTI_IN_SINGLE_) {
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
-      make_clover<T>
-          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
-              gauge, clover, set_ptr->device_params,
-              set_ptr->clover_coefficient());
+      if (compute_clover) {
+        make_clover<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                gauge, clover, set_ptr->device_params,
+                set_ptr->clover_coefficient());
+      }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
     } else {
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
@@ -559,42 +561,44 @@ template <typename T> struct LatticeCloverDslash {
       }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
       // edge recv part
-      make_clover_all<T>
-          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
-              gauge, clover, set_ptr->device_params,
-              set_ptr->clover_coefficient(),
-              set_ptr->device_u_1dim_recv_vec[_B_X_],
-              set_ptr->device_u_1dim_recv_vec[_F_X_],
-              set_ptr->device_u_1dim_recv_vec[_B_Y_],
-              set_ptr->device_u_1dim_recv_vec[_F_Y_],
-              set_ptr->device_u_1dim_recv_vec[_B_Z_],
-              set_ptr->device_u_1dim_recv_vec[_F_Z_],
-              set_ptr->device_u_1dim_recv_vec[_B_T_],
-              set_ptr->device_u_1dim_recv_vec[_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_B_Y_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_B_Y_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_F_Y_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_F_Y_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_B_Z_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_B_Z_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_F_Z_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_F_Z_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_X_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_X_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_Y_B_Z_],
-              set_ptr->device_u_2dim_recv_vec[_F_Y_B_Z_],
-              set_ptr->device_u_2dim_recv_vec[_B_Y_F_Z_],
-              set_ptr->device_u_2dim_recv_vec[_F_Y_F_Z_],
-              set_ptr->device_u_2dim_recv_vec[_B_Y_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_Y_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_Y_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_Y_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_Z_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_Z_B_T_],
-              set_ptr->device_u_2dim_recv_vec[_B_Z_F_T_],
-              set_ptr->device_u_2dim_recv_vec[_F_Z_F_T_]);
+      if (compute_clover) {
+        make_clover_all<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                gauge, clover, set_ptr->device_params,
+                set_ptr->clover_coefficient(),
+                set_ptr->device_u_1dim_recv_vec[_B_X_],
+                set_ptr->device_u_1dim_recv_vec[_F_X_],
+                set_ptr->device_u_1dim_recv_vec[_B_Y_],
+                set_ptr->device_u_1dim_recv_vec[_F_Y_],
+                set_ptr->device_u_1dim_recv_vec[_B_Z_],
+                set_ptr->device_u_1dim_recv_vec[_F_Z_],
+                set_ptr->device_u_1dim_recv_vec[_B_T_],
+                set_ptr->device_u_1dim_recv_vec[_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_B_Y_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_B_Y_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_F_Y_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_F_Y_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_B_Z_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_B_Z_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_F_Z_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_F_Z_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_X_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_X_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_Y_B_Z_],
+                set_ptr->device_u_2dim_recv_vec[_F_Y_B_Z_],
+                set_ptr->device_u_2dim_recv_vec[_B_Y_F_Z_],
+                set_ptr->device_u_2dim_recv_vec[_F_Y_F_Z_],
+                set_ptr->device_u_2dim_recv_vec[_B_Y_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_Y_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_Y_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_Y_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_Z_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_Z_B_T_],
+                set_ptr->device_u_2dim_recv_vec[_B_Z_F_T_],
+                set_ptr->device_u_2dim_recv_vec[_F_Z_F_T_]);
+      }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
     }
   }

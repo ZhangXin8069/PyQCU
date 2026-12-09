@@ -1,4 +1,5 @@
 #include "../include/lattice_stout.h"
+#include "../include/lattice_clover_dslash.h"
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
@@ -13,6 +14,14 @@ namespace qcu {
 // both work in the caller's precision and the c128 agreement is asserted at
 // 1e-13.
 // ---------------------------------------------------------------------------
+template <typename T> struct StoutHalo {
+  LatticeComplex<T> *recv1[8];
+  LatticeComplex<T> *recv2[24];
+  int face[4];
+  int edge[6];
+  int active;
+};
+
 template <typename T> struct StoutMath;
 template <> struct StoutMath<float> {
   __device__ __host__ static float cos_(float x) { return cosf(x); }
@@ -119,35 +128,150 @@ __device__ __forceinline__ void stout_conjugate(const LatticeComplex<T> in[9],
 // time coordinate:  t = 2*t2 + ((x+y+z)&1 ^ parity), hence
 //   +1  ->  t2' = t2 + e,       -1  ->  t2' = t2 + e - 1,   e = ((x+y+z)&1)^parity
 // modulo T/2.  This is the same arithmetic as move_forward_t/move_backward_t.
+//
+// ``raw == 1`` returns the neighbour **without** the local modulo wrap: a
+// coordinate of -1 or lat means the link lives on the previous/next rank (or,
+// on a non-decomposed axis, is the global periodic image), and
+// ``stout_load_at`` decides between the local wrap, the face halo and the
+// corner halo.  The parity arithmetic for t uses ``(x + y + z) & 1`` on these
+// raw coordinates; that equals the parity of the wrapped site because every
+// local extent is even (checked in ``apply_stout_smear``).
 template <typename T>
 __device__ __forceinline__ void stout_neighbour(int x, int y, int z, int t2,
                                                 int parity, int dim, int step,
                                                 int lat_x, int lat_y, int lat_z,
-                                                int lat_ht, int &nx, int &ny,
+                                                int lat_ht, int raw,
+                                                int &nx, int &ny,
                                                 int &nz, int &nt2, int &np) {
   nx = x;
   ny = y;
   nz = z;
   nt2 = t2;
   np = 1 - parity;
+  // ``raw == 0`` (single rank) keeps the historical local modulo wrap, so the
+  // single-rank result is bit-identical to the pre-halo kernel even for odd
+  // extents.  ``raw == 1`` (decomposed grid) leaves the coordinate at -1/lat
+  // so ``stout_load_at`` can pick the face/corner halo; that path requires
+  // every local extent to be even (checked in ``apply_stout_smear``).
   if (dim == _X_) {
     nx = x + step;
-    if (nx < 0) nx += lat_x;
-    if (nx >= lat_x) nx -= lat_x;
+    if (!raw) {
+      if (nx < 0) nx += lat_x;
+      if (nx >= lat_x) nx -= lat_x;
+    }
   } else if (dim == _Y_) {
     ny = y + step;
-    if (ny < 0) ny += lat_y;
-    if (ny >= lat_y) ny -= lat_y;
+    if (!raw) {
+      if (ny < 0) ny += lat_y;
+      if (ny >= lat_y) ny -= lat_y;
+    }
   } else if (dim == _Z_) {
     nz = z + step;
-    if (nz < 0) nz += lat_z;
-    if (nz >= lat_z) nz -= lat_z;
+    if (!raw) {
+      if (nz < 0) nz += lat_z;
+      if (nz >= lat_z) nz -= lat_z;
+    }
   } else {
     const int e = ((x + y + z) & 0x01) ^ parity;
     nt2 = t2 + (step > 0 ? e : e - 1);
-    if (nt2 < 0) nt2 += lat_ht;
-    if (nt2 >= lat_ht) nt2 -= lat_ht;
+    if (!raw) {
+      if (nt2 < 0) nt2 += lat_ht;
+      if (nt2 >= lat_ht) nt2 -= lat_ht;
+    }
   }
+}
+
+// Link at an arbitrary (possibly out-of-rank) site.  Coordinates are in the
+// local parity-compressed frame: ``x,y,z,t2``; an out-of-range coordinate is
+// serviced from the 1D/2D halo buffers filled by
+// ``LatticeCloverDslash::_make_mpi``.  ``halo.active == 0`` keeps the old
+// local-only path for a single rank.
+template <typename T>
+__device__ __forceinline__ void stout_load_at(
+    LatticeComplex<T> matrix[9], LatticeComplex<T> *base,
+    const StoutHalo<T> &halo, int x, int y, int z, int t2, int parity,
+    int dir, int lat_x, int lat_y, int lat_z, int lat_ht,
+    int lat_xyzt) {
+  int coord[4] = {x, y, z, t2};
+  const int lat[4] = {lat_x, lat_y, lat_z, lat_ht};
+  int axis[4];
+  int side[4];
+  int wrapped = 0;
+  for (int a = 0; a < 4; ++a) {
+    if (coord[a] < 0) {
+      axis[wrapped] = a;
+      side[wrapped] = 0;
+      coord[a] += lat[a];
+      ++wrapped;
+    } else if (coord[a] >= lat[a]) {
+      axis[wrapped] = a;
+      side[wrapped] = 1;
+      coord[a] -= lat[a];
+      ++wrapped;
+    }
+  }
+  if (wrapped == 0 || !halo.active) {
+    const int site = ((coord[0] * lat_y + coord[1]) * lat_z + coord[2])
+                         * lat_ht + coord[3];
+    stout_load(matrix, base, parity, dir, site, lat_xyzt);
+    return;
+  }
+  if (wrapped == 1) {
+    const int a = axis[0];
+    const int face_sites = halo.face[a];
+    int index = 0;
+    if (a == _X_) {
+      index = (coord[1] * lat_z + coord[2]) * lat_ht + coord[3];
+    } else if (a == _Y_) {
+      index = (coord[0] * lat_z + coord[2]) * lat_ht + coord[3];
+    } else if (a == _Z_) {
+      index = (coord[0] * lat_y + coord[1]) * lat_ht + coord[3];
+    } else {
+      index = (coord[0] * lat_y + coord[1]) * lat_z + coord[2];
+    }
+    LatticeComplex<T> *link = halo.recv1[a * 2 + side[0]];
+    for (int cc = 0; cc < _LAT_CC_; ++cc) {
+      const int component = parity * _LAT_CCD_ + cc * _LAT_D_ + dir;
+      matrix[cc] = link[component * face_sites + index];
+    }
+    return;
+  }
+  if (wrapped == 2) {
+    const int a = axis[0];
+    const int b = axis[1];
+    int pair = 0;
+    if (a == _X_ && b == _Y_) pair = _B_X_B_Y_;
+    else if (a == _X_ && b == _Z_) pair = _B_X_B_Z_;
+    else if (a == _X_ && b == _T_) pair = _B_X_B_T_;
+    else if (a == _Y_ && b == _Z_) pair = _B_Y_B_Z_;
+    else if (a == _Y_ && b == _T_) pair = _B_Y_B_T_;
+    else if (a == _Z_ && b == _T_) pair = _B_Z_B_T_;
+    else {
+      pair = -1;
+    }
+    if (pair >= 0) {
+      const int slot = pair + (side[0] ? 1 : 0) + (side[1] ? 2 : 0);
+      const int edge_sites = halo.edge[pair / 4];
+      int index = 0;
+      if (a == _X_ && b == _Y_) index = coord[2] * lat_ht + coord[3];
+      else if (a == _X_ && b == _Z_) index = coord[1] * lat_ht + coord[3];
+      else if (a == _X_ && b == _T_) index = coord[1] * lat_z + coord[2];
+      else if (a == _Y_ && b == _Z_) index = coord[0] * lat_ht + coord[3];
+      else if (a == _Y_ && b == _T_) index = coord[0] * lat_z + coord[2];
+      else index = coord[0] * lat_y + coord[1];
+      LatticeComplex<T> *link = halo.recv2[slot];
+      for (int cc = 0; cc < _LAT_CC_; ++cc) {
+        const int component = parity * _LAT_CCD_ + cc * _LAT_D_ + dir;
+        matrix[cc] = link[component * edge_sites + index];
+      }
+      return;
+    }
+  }
+  // Three/four simultaneous wraps need a 3D/4D halo; the stout staple never
+  // needs one for a single hop, so this is a defensive local fallback.
+  const int site = ((coord[0] * lat_y + coord[1]) * lat_z + coord[2])
+                       * lat_ht + coord[3];
+  stout_load(matrix, base, parity, dir, site, lat_xyzt);
 }
 
 // ---------------------------------------------------------------------------
@@ -247,8 +371,8 @@ stout_su3_exponential(const LatticeComplex<T> q[9], LatticeComplex<T> out[9]) {
 // ---------------------------------------------------------------------------
 template <typename T>
 __global__ void stout_smear_step(void *device_out, void *device_in,
-                                 void *device_params, T rho, int dir_ignore,
-                                 int quda_staple) {
+                                 void *device_params, StoutHalo<T> halo,
+                                 T rho, int dir_ignore, int quda_staple) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   int *params = static_cast<int *>(device_params);
   const int lat_x = params[_LAT_X_];
@@ -304,13 +428,13 @@ __global__ void stout_smear_step(void *device_out, void *device_in,
       {
         stout_load(first, in, parity, nu, site_index, lat_xyzt);
         stout_neighbour<T>(x, y, z, t2, parity, nu, +1, lat_x, lat_y, lat_z,
-                           lat_ht, nx, ny, nz, nt2, np);
-        const int site_nu = ((nx * lat_y + ny) * lat_z + nz) * lat_ht + nt2;
-        stout_load(second, in, np, mu, site_nu, lat_xyzt);
+                           lat_ht, halo.active, nx, ny, nz, nt2, np);
+        stout_load_at(second, in, halo, nx, ny, nz, nt2, np, mu,
+                      lat_x, lat_y, lat_z, lat_ht, lat_xyzt);
         stout_neighbour<T>(x, y, z, t2, parity, mu, +1, lat_x, lat_y, lat_z,
-                           lat_ht, nx, ny, nz, nt2, np);
-        const int site_mu = ((nx * lat_y + ny) * lat_z + nz) * lat_ht + nt2;
-        stout_load(third, in, np, nu, site_mu, lat_xyzt);
+                           lat_ht, halo.active, nx, ny, nz, nt2, np);
+        stout_load_at(third, in, halo, nx, ny, nz, nt2, np, nu,
+                      lat_x, lat_y, lat_z, lat_ht, lat_xyzt);
         if (quda_staple) {
           LatticeComplex<T> adjoint[9];
           stout_adjoint(third, adjoint);
@@ -336,9 +460,9 @@ __global__ void stout_smear_step(void *device_out, void *device_in,
       // conventions (measured 1.6e-01 residual on KUPL).
       {
         stout_neighbour<T>(x, y, z, t2, parity, nu, -1, lat_x, lat_y, lat_z,
-                           lat_ht, nx, ny, nz, nt2, np);
-        const int site_bnu = ((nx * lat_y + ny) * lat_z + nz) * lat_ht + nt2;
-        stout_load(first, in, np, nu, site_bnu, lat_xyzt);
+                           lat_ht, halo.active, nx, ny, nz, nt2, np);
+        stout_load_at(first, in, halo, nx, ny, nz, nt2, np, nu,
+                      lat_x, lat_y, lat_z, lat_ht, lat_xyzt);
         if (quda_staple) {
           LatticeComplex<T> adjoint[9];
           stout_adjoint(first, adjoint);
@@ -352,12 +476,13 @@ __global__ void stout_smear_step(void *device_out, void *device_in,
             first[index] = conjugate[index];
           }
         }
-        stout_load(second, in, np, mu, site_bnu, lat_xyzt);
+        stout_load_at(second, in, halo, nx, ny, nz, nt2, np, mu,
+                      lat_x, lat_y, lat_z, lat_ht, lat_xyzt);
         int mx, my, mz, mt2, mp;
         stout_neighbour<T>(nx, ny, nz, nt2, np, mu, +1, lat_x, lat_y, lat_z,
-                           lat_ht, mx, my, mz, mt2, mp);
-        const int site_bnu_mu = ((mx * lat_y + my) * lat_z + mz) * lat_ht + mt2;
-        stout_load(third, in, mp, nu, site_bnu_mu, lat_xyzt);
+                           lat_ht, halo.active, mx, my, mz, mt2, mp);
+        stout_load_at(third, in, halo, mx, my, mz, mt2, mp, nu,
+                      lat_x, lat_y, lat_z, lat_ht, lat_xyzt);
         stout_mul(first, second, product);
         stout_mul(product, third, total);
         for (int index = 0; index < _LAT_CC_; ++index) {
@@ -427,13 +552,43 @@ void apply_stout_smear(void *gauge_out, void *gauge_in, void *set_ptr,
                            set_ptr_->host_params[_GRID_Y_] *
                            set_ptr_->host_params[_GRID_Z_] *
                            set_ptr_->host_params[_GRID_T_];
-  if (grid_product != 1) {
-    // The kernel wraps every hop inside the local lattice.  A decomposed gauge
-    // field would need face/corner halos rebuilt after every step; feeding it
-    // to this kernel would silently smear across the wrong neighbour.
+  const bool multi_rank = grid_product != 1;
+  if (multi_rank && (set_ptr_->host_params[_LAT_X_] % 2 ||
+                     set_ptr_->host_params[_LAT_Y_] % 2 ||
+                     set_ptr_->host_params[_LAT_Z_] % 2)) {
+    // The halo path leaves a wrapped coordinate at -1/lat and derives the
+    // time parity from (x+y+z)&1 on that raw value; both are only valid when
+    // every local extent is even (the parity-compressed layout already
+    // assumes this).  Refuse instead of silently smearing the wrong links.
     throw std::runtime_error(
-        "CUDA stout smearing currently supports a single rank per lattice "
-        "(process grid 1x1x1x1); got grid product != 1");
+        "CUDA stout multi-rank requires even local spatial extents; got "
+        "local lattice x/y/z with an odd axis");
+  }
+  StoutHalo<T> halo{};
+  if (multi_rank) {
+    for (int i = 0; i < 8; ++i) {
+      halo.recv1[i] = static_cast<LatticeComplex<T> *>(
+          set_ptr_->device_u_1dim_recv_vec[i]);
+    }
+    for (int i = 0; i < 24; ++i) {
+      halo.recv2[i] = static_cast<LatticeComplex<T> *>(
+          set_ptr_->device_u_2dim_recv_vec[i]);
+    }
+    const int lat_x = set_ptr_->host_params[_LAT_X_];
+    const int lat_y = set_ptr_->host_params[_LAT_Y_];
+    const int lat_z = set_ptr_->host_params[_LAT_Z_];
+    const int lat_ht = set_ptr_->host_params[_LAT_T_];
+    halo.face[0] = lat_y * lat_z * lat_ht;
+    halo.face[1] = lat_x * lat_z * lat_ht;
+    halo.face[2] = lat_x * lat_y * lat_ht;
+    halo.face[3] = lat_x * lat_y * lat_z;
+    halo.edge[0] = lat_z * lat_ht;  // xy
+    halo.edge[1] = lat_y * lat_ht;  // xz
+    halo.edge[2] = lat_y * lat_z;   // xt
+    halo.edge[3] = lat_x * lat_ht;  // yz
+    halo.edge[4] = lat_x * lat_z;   // yt
+    halo.edge[5] = lat_x * lat_y;   // zt
+    halo.active = 1;
   }
   // dir_ignore outside [0,3] means "ignore nothing" (4D); mirrors QUDA
   // lib/gauge_stout.cpp:18 and _stout.py:27-28.
@@ -470,9 +625,18 @@ void apply_stout_smear(void *gauge_out, void *gauge_in, void *set_ptr,
   const bool in_place = (gauge_out == gauge_in);
   void *source = gauge_in;
   void *target = (in_place || (nstep % 2 == 0)) ? scratch : gauge_out;
+  LatticeCloverDslash<T> halo_maker;
+  if (multi_rank) {
+    halo_maker.give(set_ptr_);
+  }
   for (int step = 0; step < nstep; ++step) {
+    if (multi_rank) {
+      // Fill the same u_1dim/u_2dim gauge halos dslash uses, without paying
+      // for a Clover term: the kernel reads the face/corner links directly.
+      halo_maker._make_mpi(source, false);
+    }
     stout_smear_step<T><<<gridDim, set_ptr_->blockDim, 0, set_ptr_->stream>>>(
-        target, source, set_ptr_->device_params, rho, ignored,
+        target, source, set_ptr_->device_params, halo, rho, ignored,
         quda_staple ? 1 : 0);
     checkCudaErrors(cudaGetLastError());
     source = target;
@@ -494,6 +658,7 @@ void apply_stout_smear(void *gauge_out, void *gauge_in, void *set_ptr,
 template __global__ void stout_smear_step<double>(void *device_out,
                                                   void *device_in,
                                                   void *device_params,
+                                                  StoutHalo<double> halo,
                                                   double rho, int dir_ignore,
                                                   int quda_staple);
 template void apply_stout_smear<double>(void *gauge_out, void *gauge_in,
@@ -503,6 +668,7 @@ template void apply_stout_smear<double>(void *gauge_out, void *gauge_in,
 template __global__ void stout_smear_step<float>(void *device_out,
                                                  void *device_in,
                                                  void *device_params,
+                                                 StoutHalo<float> halo,
                                                  float rho, int dir_ignore,
                                                  int quda_staple);
 template void apply_stout_smear<float>(void *gauge_out, void *gauge_in,

@@ -44,6 +44,10 @@ template <typename T> struct LatticeSet {
   T host_argv[_ARGV_SIZE_];
   MPI_Comm comm = MPI_COMM_WORLD;
   bool owns_comm = false;
+  // The gauge-only plan (-1, gauss gauge / stout) allocates the gauge
+  // face/corner halos only when the process grid is decomposed, and only
+  // for the native multi-rank stout kernel that reads them directly.
+  bool owns_gauge_halo_ = false;
   void *device_send_vec[_WARDS_];
   void *device_recv_vec[_WARDS_];
   void *host_send_vec[_WARDS_];
@@ -336,6 +340,20 @@ template <typename T> struct LatticeSet {
       }
       if (host_params[_TEST_IN_CPU_] != 1) {
         {
+          const int gauge_grid_product =
+              host_params[_GRID_X_] * host_params[_GRID_Y_] *
+              host_params[_GRID_Z_] * host_params[_GRID_T_];
+          owns_gauge_halo_ =
+              host_params[_SET_PLAN_] == _SET_PLAN_N_1_ &&
+              gauge_grid_product != 1;
+          if (owns_gauge_halo_) {
+            for (int i = 0; i < _DIM_; i++) {
+              checkCudaErrors(cudaStreamCreateWithFlags(
+                  &stream_dims[i], cudaStreamNonBlocking));
+            }
+          }
+        }
+        {
           cudaEventCreate(&start);
           cudaEventCreate(&stop);
           cudaEventRecord(start, 0);
@@ -502,7 +520,7 @@ template <typename T> struct LatticeSet {
           checkCudaErrors(cudaStreamSynchronize(stream));
         }
       }
-      if (host_params[_SET_PLAN_] >= _SET_PLAN2_) // for clover dslash
+      if (host_params[_SET_PLAN_] >= _SET_PLAN2_ || owns_gauge_halo_) // for clover dslash / stout halo
       {
         // give memory malloc
         for (int i = 0; i < _DIM_; i++) { // u in 1dim move
@@ -657,7 +675,13 @@ template <typename T> struct LatticeSet {
           checkCudaErrors(cudaFreeAsync(device_vals, stream));
         }
       }
-      if (host_params[_SET_PLAN_] >= _SET_PLAN2_) // for clover dslash
+      if (owns_gauge_halo_) {
+        for (int i = 0; i < _DIM_; i++) {
+          checkCudaErrors(cudaStreamSynchronize(stream_dims[i]));
+          checkCudaErrors(cudaStreamDestroy(stream_dims[i]));
+        }
+      }
+      if (host_params[_SET_PLAN_] >= _SET_PLAN2_ || owns_gauge_halo_) // for clover dslash / stout halo
       {
         for (int i = 0; i < _DIM_; i++) {
           checkCudaErrors(
