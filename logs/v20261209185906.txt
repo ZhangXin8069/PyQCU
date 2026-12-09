@@ -1,0 +1,181 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-09 18:59:06 +0800
+批次: g16-stout-native-halo-20261209
+主任务: G16 收尾：CUDA stout C++ kernel 直接读 rank halo（不再用 padded patch）
+触发原因: 阶段成果
+摘要: 接管上一代理未完成的 G16 kernel-ghost 工作；补齐 plan -1 的 halo 缓冲/流分配、raw neighbour 与 stout_load_at、Python 原生多 rank 入口；8 组 2/4 rank × c64/c128 × nstep 1/2 中 native 与 ghost-patch 逐位 0.0、vs torch 1.7e-16–1.3e-7；补 y/四角 grid 后四个面与六个角全部覆盖；正式 tier-0 31/31 PASS；最终库哈希 5dca3727…
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 接管时的工作树状态与三个阻塞点
+上一代理留下了 `lattice_clover_dslash.h`（`_make_mpi(gauge, compute_clover)`）
+与 `lattice_stout.cu`（`StoutHalo<T>`、`stout_load_at`）的未提交改动，但：
+1. `stout_neighbour` 仍在函数内做局部 modulo wrap，坐标永远不会越界，
+   `stout_load_at` 的 halo 分支不可达；删掉 fail-closed 后多 rank 会静默
+   用错误邻居而不是报错。
+2. gauge-only plan (-1, gauss gauge/stout) 从不分配 `stream_dims` 与
+   `device_u_1dim/u_2dim_*`（只在 `_SET_PLAN_ >= _SET_PLAN2_` 分配），
+   `_make_mpi` 会使用未初始化指针/流。
+3. Python `stout.py` 的多 rank 仍走 padded-patch 路径，原生 kernel 分支不可达。
+
+### S2 — 完成实现
+- `lattice_set.h`：新增 `owns_gauge_halo_`；plan -1 且 process grid 非平凡时
+  创建 `stream_dims[4]` 并复用 plan>=2 的 u_1dim/u_2dim 分配块（`end()` 对称释放）。
+- `lattice_stout.cu`：
+  * `stout_neighbour` 增加 `raw` 开关——单 rank 保持原局部 wrap（逐位不变），
+    分解网格时返回 -1/lat 的未 wrap 坐标；t 方向奇偶用 raw 坐标的
+    `(x+y+z)&1` 计算（要求局部各维为偶数，入口显式检查并抛错）。
+  * `stout_load_at`：0/1/2 个方向越界分别走本地、面 halo、角 halo；
+    分量 `parity*36+cc*4+dir`、面内索引与 `pick_up_u_*` 的打包顺序逐一对照。
+  * `apply_stout_smear`：多 rank 时每步调用
+    `LatticeCloverDslash::_make_mpi(gauge, compute_clover=false)` 用**当前**
+    gauge 刷新 halo，然后启动 kernel。
+- `lattice_clover_dslash.h`：`_make_mpi` 的 `compute_clover=false` 跳过
+  `make_clover`/`make_clover_all`，只做 halo 打包/通信。
+- `lattice_stout.h`：更新多 rank 说明（不再是 NOT implemented）。
+- `pyqcu/cuda/stout.py`：新增 `_smear_native_multi`（本地 slab + 真实
+  `params[_GRID_*]`，rank/size 由 Matlabipython 校验，C-order 坐标与
+  `LatticeSet::grid_index_1dim` 一致）；`support_parallel=True` 默认走原生
+  路径，`PYQCU_CUDA_STOUT_GHOST_PATCH=1` 保留旧的 padded-patch 参考路径做 A/B。
+
+### S3 — 对照矩阵（作业 75350506，1 node / 4 tasks / 2 CPU·task / 4 DCU）
+8³×16 全局规范场（随机 SU(3)，seed 2026，σ=0.12），各 rank 本地 slab；
+C 序 (t-fastest) 切分，2 rank grid (2,1,1,1)、4 rank grid (2,1,2,1)。
+
+| 配置 | native vs ghost-patch | native vs torch |
+|---|---:|---:|
+| 2 rank c64 nstep=1 | 0.0 | 9.088e-08 / 9.116e-08 |
+| 2 rank c64 nstep=2 | 0.0 | 1.268e-07 / 1.279e-07 |
+| 4 rank c64 nstep=1 | 0.0 | 9.044e-08–9.147e-08 |
+| 4 rank c64 nstep=2 | 0.0 | 1.267e-07–1.281e-07 |
+| 2 rank c128 nstep=1 | 0.0 | 1.711e-16 |
+| 2 rank c128 nstep=2 | 0.0 | 2.430e-16 |
+| 4 rank c128 nstep=1 | 0.0 | 1.715e-16 |
+| 4 rank c128 nstep=2 | 0.0 | 2.443e-16 |
+
+`native vs ghost-patch` 逐位为 0 说明 halo 索引与打包顺序正确（两条路径的
+算术顺序相同）；与 torch 分布式 stout 的 1e-7(c64)/1e-16(c128) 是数值门。
+产物：`data/tmp/stout-native/*.json`，脚本 `data/tmp/stout_native_compare.py`。
+
+### S4 — 正式端口回归（作业 75350571，1 node / 4 tasks / 2 CPU·task / 4 DCU，Elapsed 32 s）
+- tier-0 `cuda/smear/stout`（单 rank）：PASS，`relative_error=4.19e-07`
+  ——与历史值一致，单 rank 路径逐位不变。
+- tier-1 `cuda/smear/stout-mpi`（4 rank，grid 2,1,1,2）：PASS，
+  `relative_error=9.23e-08`（上一版 ghost-patch 为 9.22e-08）。
+- 完整 tier-0 快速门（作业 75350610，1 node / 1 task / 4 CPU / 1 DCU，
+  Elapsed 约 12.7 min）：**31/31 PASS，0 SKIP / 0 FAIL / 0 ERROR /
+  0 TIMEOUT**，761.47 s。
+
+### S5 — 构建与资源
+- 增量构建在登录节点完成（`make-dcu.sh build`，`PYQCU_BUILD_JOBS=8`，
+  209 s，0 error）：`cpp/cuda/qcu/libqcu.so` 17,826,512 B，
+  sha256 `164bfd7032b7476cf9fd3a90ef9f50696684f6fcbd3f248e4db6e5f50dfbbfde`；
+  同步到 `pyqcu/cuda/libqcu.so`。
+- 复查清理后的最终重建（197 s，0 error，17,826,288 B）：
+  sha256 `5dca3727f87e74feb72855cf7699834ce5dbd948ba37b2aee8e6db2a20619674`
+  （删除 `StoutHalo::lat` 死字段改变了结构体布局，哈希变化属预期），
+  已同步到 `pyqcu/cuda/libqcu.so`；最终回归见 S6。
+- 作业：75350067（首次对照，脚本环境错误）、75350184（`PYQCU_PROCESS_GRID`
+  校验早于设置）、75350339（rank 1 张量在 DCU 1 而 C++ 固定 0 号卡，
+  HSA VMFault）、75350506（成功矩阵，Elapsed 1:35）、75350571（正式回归，
+  32 s）、75350610（快速门，12.7 min）。均在 1 节点内，`squeue` 结束为空。
+
+### S6 — 复查清理、y 轴覆盖与最终重建（2026-12-09 19:20）
+复查发现并修复 4 处非功能性缺陷：`lattice_clover_dslash.h` 的
+`make_clover_all` 参数表缩进不一致；`StoutHalo::lat[4]` 是死字段
+（`stout_load_at` 只用调用参数重建 lat）；`stout_neighbour` 的新注释
+误插在 `template <typename T>` 之后；`pyqcu/cuda/stout.py` 与
+`pyqcu/test/cuda_qcu.py` 的函数 docstring 仍描述旧的 padded-patch 路径。
+`docs/stout_smear.md` §8.1 的“native kernel 仍只接受 1x1x1x1”同步更新。
+
+首轮 8 组对照只分解了 x/z（grid 2,1,2,1）与 x/t（tier-1 grid 2,1,1,2），
+未覆盖 y 面及 xy/yz/yt/zt 角。补跑 4 个 4-rank grid（作业 75351485，
+1 node / 4 tasks / 2 CPU·task / 4 DCU，Elapsed 1:38）：
+
+| grid | dtype/nstep | native vs ghost | native vs torch |
+|---|---|---:|---:|
+| 2,2,1,1（xy） | c64/1 | 0.0 | 9.08–9.14e-08 |
+| 1,2,1,2（yt） | c64/1 | 0.0 | 9.07–9.12e-08 |
+| 1,2,2,1（yz） | c64/1 | 0.0 | 9.06–9.13e-08 |
+| 1,1,2,2（zt） | c64/1 | 0.0 | 9.08–9.12e-08 |
+| 2,2,1,1（xy） | c128/2 | 0.0 | 2.39–2.43e-16 |
+| 1,2,1,2（yt） | c128/2 | 0.0 | 2.41–2.44e-16 |
+
+结合已有 x/z 与 x/t 组，四个面与六个角（xy/xz/xt/yz/yt/zt）全部至少
+覆盖一次，native 与 ghost-patch 均逐位 0.0。同一作业在最终库上回归：
+tier-0 `cuda/smear/stout` PASS `4.19e-07`；tier-1
+`cuda/smear/stout-mpi`（4 rank，grid 2,1,1,2）PASS `9.23e-08`。
+清理前构建（哈希 `164bfd70…`）的最终冒烟（作业 75351218，1 node /
+2 tasks / 2 CPU·task / 2 DCU，Elapsed 38 s）：串行 4.19e-07、2-rank
+c128 n1 native_vs_ghost 0.0 / vs torch 1.711e-16。
+
+最终库上的完整快速门（作业 75352063，1 node / 1 task / 4 CPU / 1 DCU，
+Elapsed 4:46）：**31/31 PASS、0 SKIP、0 FAIL、279.75 s**（c64，
+8³×16），含 `quda/solve/bistabcg` 3.27e-05 与 `quda/dslash/wilson`
+8.37e-07。首次尝试（作业 75351613）漏掉 `quda_activate_pyquda`：
+QUDA 子进程 300 s 超时（`quda/solve/bistabcg` TIMEOUT、
+`quda/dslash/wilson` probe TimeoutError 后 SKIP），其余 29 例全 PASS；
+补上激活后同一最终库全部通过，确认是环境缺 `$QUDA_PATH/lib` 路径，
+不是代码回归。75351613 在出结果后卡在收尾，已 `scancel`
+（Elapsed 15:08，资源如实计入）。
+
+### S7 — 十轮复查记录（G16 增量）
+1. kernel 语义：`stout_load_at` 的单/双越界轴、t2 奇偶、分量
+   `parity*36+cc*4+dir`、面内索引与 `pick_up_u_*` 打包逐项核对。
+2. `LatticeSet` 生命周期：plan -1 分解网格与 `_SET_PLAN_N_2_`/`>=0`
+   分支互斥，`stream_dims` 无重复创建/销毁；`end()` 先同步再销毁流、
+   再释放 u 缓冲；重新 init 会重置 `owns_gauge_halo_`。
+3. `_make_mpi(gauge,false)`：入口同步 stream/stream_dims → pack → 同步 →
+   D2H → MPI → H2D → 同步，kernel 启动前 halo 已就绪；`compute_clover=false`
+   不触碰未初始化的 clover。
+4. Python 包装：C 序 t-fastest 坐标与 `grid_index_1dim` 一致；局部/起点
+   偶数校验；`applyInitQcu`→操作→`applyEndQcu` 在 `finally`；单 rank
+   路径逐位不变。
+5. ABI：`params`/`argv`/`set_ptrs` 长度、槽位与 `define.h` 均未改动。
+6. 覆盖：新增 y/四角矩阵（S6）；正式 tier-0/tier-1 与完整快速门
+   31/31 均在最终库上回归。
+7. 文档/技能/日志：修正 `stout.py`、`cuda_qcu.py`、`docs/stout_smear.md`
+   的过时描述；技能补充实现要点；本日志与索引同步。
+8. 格式门：`git diff --check`、`form-audit.sh`、大文件闸门均 PASS；
+   docs 审计仅剩 7 个既有 SKILL-SIZE（拆分延后项，非本轮新增）。
+9. 构建：0 error，哈希固化；示例脚本在 `data/tmp`（已忽略）。
+10. 打包：无新增发行文件；`python -m pyqcu.test --list` 31（tier 0）/
+    32（tier all），`--check` 20/20 PASS；本轮改动待下一次发布批次。
+
+### S8 — 弃用部分默认关闭（用户指示，2026-12-09 20:0x）
+用户指示「所有弃用部分在回归中默认关闭，可以选项开启」。实现（`pyqcu.test`）：
+- `Case.deprecated` 字段 + `Test.select(include_deprecated=False)`；
+  `torch/mg/strict` 标 `deprecated=True`（Strict-MG 弃用参考）。
+- 新 CLI `--include-deprecated`；`--list --json` 顶层 `include_deprecated`
+  记录本次选择；`--only torch/mg/strict` 不带该 flag 是用法错误（退出 2）。
+- 默认矩阵：`--quick` 30 例（原 31）、`--quick --include-deprecated` 31 例；
+  `--list` 31 行（30 tier-0 + 1 tier-1）、带 flag 32 行。
+- `python -m pyqcu.test --check` 20/20 PASS（`cli_list_light` 同时校验两种选择、
+  `--include-deprecated` 的 tags 与 `policy.TIER0_TAGS` 一致）；非正式契约测试
+  （`test_pyqcu_test_port.py`/`_l48_matrix.py`/`_driver.py`）同步通过。
+- 最终库 30 例默认快速门（作业 75352437，1 node / 1 task / 4 CPU / 1 DCU，
+  Elapsed 3:23）：**30/30 PASS、0 SKIP、0 FAIL、196.14 s**。
+- `--include-deprecated --only torch/mg/strict` 端到端 PASS（作业 75352555，
+  1 node / 1 task / 2 CPU / 1 DCU，Elapsed 5:58）：relative_residual
+  **1.28e-07**、26 次；该节点有其他用户训练作业争抢 CPU（core 119.7 s vs
+  历史 42 s），墙钟偏慢只作功能证据，不作性能结论。
+- 文档同步：`pyqcu/test/{README,AGENTS}.md`、`pyqcu/AGENTS.md`、根 `AGENTS.md`、
+  `docs/{ORGANIZATION,testing_workflow}.md`、`skills/pyqcu-testing`、
+  env 技能 references 与 `skills/AGENTS.md`。
+
+## 验证与证据
+- 测试/检查: 14 组 native/ghost/torch 对照（含 y/四角）；tier-0 +
+  tier-1 正式用例与完整 `--quick` 31/31 在最终库上回归；
+  `python -m pyqcu.test --list`/`--check`；`git diff --check`；
+  form 与大文件闸门。
+- 结果: G16 的“C++ kernel 直接读 ghost”已完成并通过全部数值与正式门。
+- 资源: 见 S5；作业 75351218（38 s）、75351485（1:38）、
+  75352063（4:46）、75352437（3:23）、75352555（5:58）、75351613
+  （环境缺激活导致 QUDA 超时，出结果后卡收尾被 `scancel`，15:08），
+  均 1 节点；结束 `squeue -u $USER` 为空。
+
+## 下一步
+- 十轮复查已完成（S7）；将本轮改动与日志按 form 提交并打 tag、以及
+  PyPI/ReadTheDocs 发布，均需用户显式确认。

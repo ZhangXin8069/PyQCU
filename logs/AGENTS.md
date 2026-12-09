@@ -1938,3 +1938,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 新增 tier-1 `cuda/smear/stout-mpi` 与 `run_smear_stout_mpi`；2 rank（1,1,1,2）PASS 9.29e-8，4 rank（2,1,1,2）PASS 9.22e-8；tier0 仍 31 例；G16 仅剩 C++ kernel 直接读 ghost
 - 验证: 作业 75345928/75346084、`--quick --list` 31 行、`--tier all --list` 32 行
 - 批次状态: in-progress
+## g16-stout-native-halo-20261209 - general - 2026-12-09 18:59:06 +0800
+- 主任务: G16 收尾：CUDA stout C++ kernel 直接读 rank halo（不再用 padded patch）
+- 日志文件: logs/v20261209185906.txt
+- 文件大小: 11758 bytes
+- 触发原因: 阶段成果
+- 关键内容: plan -1 多 rank 分配 halo/stream、raw neighbour + stout_load_at、Python 原生多 rank 入口；8 组 2/4 rank × c64/c128 × nstep 1/2 中 native 与 ghost 逐位 0.0、vs torch 1.7e-16–1.3e-7；补 y/四角 grid 后四个面与六个角全部覆盖；最终库 sha256 5dca3727…；弃用用例默认关闭（`--include-deprecated`），30 例快速门 30/30、弃用用例开启路径 PASS
+- 验证: 作业 75350506/75350571/75350610/75351218/75351485/75352063/75352437/75352555，`git diff --check`、form/大文件闸门
+- 批次状态: in-progress

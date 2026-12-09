@@ -164,6 +164,12 @@ python -c "import sys; sys.path[:0]=['$HOME/quda-build/venv-torch/lib/python3.10
 
 # 真正跑 DCU 必须提交作业
 sbatch ~/quda-build/verify-env-final.sh
+
+# 正式快速门（含 2 个 QUDA 用例）必须在 quda_activate_pyquda 之后运行：
+# 缺激活时 quda 子进程拿不到 $QUDA_PATH/lib，quda/solve/bistabcg 会到
+# 300 s 预算 TIMEOUT、quda/dslash/wilson 报 probe TimeoutError 后 SKIP
+# （2026-12-09 实测作业 75351613）；补激活后同一库 31/31 PASS
+# （作业 75352063，279.75 s）。CUDA-only 作业不需要这一步。
 ```
 
 ## 家目录 `env.sh` 必须补的一行（2026-12-03 起，**已落地**）
