@@ -52,6 +52,8 @@
   与 `pyqcu.tools.convert.main` 可用；从 `/tmp` 且清空 `PYTHONPATH` 核验路径为
   venv `site-packages`。退出时的 mpi4py finalize segfault 是登录节点已知环境
   问题，发生在所有断言成功之后，不影响转换 API 的安装验证。
+- 0.1.29 树上的正式快速门（作业 75344927，1 node/1 task/4 CPU/1 DCU）：
+  **31/31 PASS、0 SKIP、0 FAIL**，333.0 s；转换模块导入未影响任何后端。
 
 ## 验证与证据
 - 作业：75343612（KUPL 真 MG）、75343693（CUDA cache）、75343763/75343807
