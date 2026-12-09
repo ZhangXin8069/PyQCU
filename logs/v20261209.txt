@@ -1891,7 +1891,9 @@ kernel。
   * L32：**已在本批 0.1.28 树上重跑（2026-12-09 15:39）**，4 rank c128
     PASS：solve 49.5114 s、独立真残差 8.0237e-10，与历史 49.54 s/
     8.0237e-10 一致；证据 `logs/v20261209153940.txt`（作业 75342937）。
-    L48 仍受 4 rank OOM 与 8 rank 排队历史限制，未重跑。
+    L48 仍受 4 rank OOM 与 8 rank 排队历史限制，未重跑；**用户于
+    2026-12-09 16:35 明确指示“放弃 L48 实测”**，后续不再派发 L48 作业，
+    也不再宣称 L48 生产完成。
 - **转换工具与真 MG 用户页（2026-12-09 16:14）**：`pyqcu.tools` 新增
   HDF5/LIME/NPY/NPZ 独立转换（gauge/source/dest/laplace-eigen，full/parity
   QDP），CLI `python -m pyqcu.tools.convert` 与往返测试；RTD 新增

@@ -32,7 +32,8 @@
 
 - 与历史 L32 基线一致，说明 0.1.28 的 `_build_source` 全局形状修复没有改变
   单 rank/solve 语义，也没有回归 CUDA 4 rank 生产路径。
-- 未测 L48：4 rank 历史 OOM、8 rank 排队历史；本轮不宣称 L48 完成。
+- L48：4 rank 历史 OOM、8 rank 排队历史；用户于 2026-12-09 16:35 明确
+  指示“放弃 L48 实测”，后续不再派发 L48 作业，也不宣称 L48 完成。
 
 ## 验证与证据
 - 作业 75342937 COMPLETED，1 node / 4 tasks / 8 CPU / 4 DCU，Elapsed 2:22。
