@@ -44,27 +44,33 @@
   与 `stab68_1`（0.1.27 发布准备）均已推送。
 - 标签链自检的既有历史问题（bug45 等）未改写，按 tag 技能记录保留。
 
-### S4 — PyPI 上传状态（明确阻塞）
-`twine upload dist/pyqcu-0.1.27.tar.gz` 被 Claude Code 自动权限分类器
-拦截，理由是：用户授权发布的前提是“所有任务完成并完整确认”，而当前仍有
-已知未闭环项：
-1. G25 正式 `kupl/solve/bistabcg` 2 rank 在 `applyInitQcu` 挂起；
-2. G16 C++ kernel ghost 与多 rank 正式端口用例未完成；
-3. L32 未重跑、L48 受 OOM/排队限制未重跑；
-4. CUDA 混合原生迭代数 +19.7%（墙钟加速成立，字面迭代判据不成立）。
-
-因此**未上传 PyPI**，未触发任何外部发布。待用户明确确认“接受上述边界并
-发布 0.1.27”后，执行：
+### S4 — PyPI/RTD 实际发布
+用户通过交互确认“确认发布 0.1.27（接受已知边界）”后，执行：
 
 ```bash
-source ./env.sh
-TWINE_USERNAME=__token__ \
-TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY" \
+TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY" \
 python -m twine upload --non-interactive dist/pyqcu-0.1.27.tar.gz
 ```
 
-RTD 由 GitLab 推送触发/配置，未执行外部发布动作；sdist 与 16/16 门禁
-已就绪，上传后可跑 `release_check --online` 与干净 venv 复验。
+结果：**上传成功**，PyPI 页面
+`https://pypi.org/project/pyqcu/0.1.27/`；PyPI JSON 回读
+`version=0.1.27`、唯一文件 `pyqcu-0.1.27.tar.gz` 1,313,321 B、
+sha256 `9ab8117981eb9eada8e3379d39895cffe330109abbda6cf5595eb66658224f85`
+（与本地逐位一致）。
+
+三端同步：GitLab `origin`、Gitee `main` 均到 `a8bdf5cc`；标签
+`stab68`/`stab68_1` 双远端已推；GitHub 镜像 API
+`https://api.github.com/repos/ZhangXin8069/PyQCU/commits/main` 返回
+`a8bdf5cc…`（与本地 HEAD 相同）。RTD en/latest 与 zh-cn/latest 均为
+HTTP 200 且页面含 **0.1.27**。
+
+在线发布门：**22/23 PASS**；唯一 FAIL 是登录节点 `docs_examples` 的
+6 个 `MPI_ERR_OTHER`（known login-node MPI singleton 环境问题）；同一
+命令在计算节点为 `ok=10 skipped=2 failed=0`（作业 75321549），不是文档
+缺陷。PyPI JSON/project links/simple/RTD en/zh 全部 PASS。
+
+已知边界仍按用户确认保留并披露：G25 正式 2 rank、G16 kernel ghost、
+L32/L48 未重跑、CUDA 原生迭代 +19.7%。
 
 ## 验证与证据
 - `release_check --offline` 16/16 PASS（作业 75321643，Elapsed 见 sacct）。
