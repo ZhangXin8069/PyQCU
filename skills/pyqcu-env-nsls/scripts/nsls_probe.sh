@@ -182,7 +182,7 @@ import torch
 from pyqcu.kupl import qcu
 params = torch.zeros(58, dtype=torch.int32)
 argv = torch.zeros(8, dtype=torch.float64)
-ptrs = torch.zeros(100, dtype=torch.int64)
+ptrs = torch.zeros(101, dtype=torch.int64)
 params[0:4] = torch.tensor([4, 4, 4, 4], dtype=torch.int32)
 params[13] = 50
 params[14] = 2          # c64; 0 is rejected as "unsupported data type"
@@ -198,12 +198,22 @@ PYKUPL
     run_config() {
       label="$1"; bindto="$2"; shift 2
       echo "-- $label"
-      env KUPL_TOPOLOGY_REPORT=1 OMP_NUM_THREADS=18 "$@" \
+      # 不用窄 grep 直接吞掉输出：先保留原始输出，只有确实出现拓扑行时才裁剪；
+      # 否则把过滤噪声后的原始输出打出来，让 ValueError/ImportError 这类不匹配
+      # 期望模式的信息仍然可见（本脚本曾因 set_ptrs=100 的 ValueError 被吞而
+      # 留下空白的 B/A/C 段）。
+      raw=$(env KUPL_TOPOLOGY_REPORT=1 OMP_NUM_THREADS=18 "$@" \
         mpirun -np 2 --map-by ppr:1:numa --bind-to "$bindto" \
         python3 "$SHARE/nsls_kupl_probe.py" 2>&1 |
-        grep -vE '^\[ROCE\]|^SDMA ERROR' |
-        grep -E 'PYQCU::KUPL::TOPOLOGY|cpuset=|INIT_OK|exceeds|memory policy|undefined symbol|AttributeError|ModuleNotFound' |
-        head -8
+        grep -vE '^\[ROCE\]|^SDMA ERROR')
+      if printf '%s\n' "$raw" | grep -q 'PYQCU::KUPL::TOPOLOGY'; then
+        printf '%s\n' "$raw" |
+          grep -E 'PYQCU::KUPL::TOPOLOGY|cpuset=|INIT_OK|exceeds|memory policy|undefined symbol|AttributeError|ModuleNotFound|ValueError' |
+          head -8
+      else
+        echo "NO TOPOLOGY LINE - raw output (filtered for ROCE/SDMA noise):"
+        printf '%s\n' "$raw" | tail -20
+      fi
     }
     run_config "B: KUPL_NUMA_BIND=1 + bind-to none" none \
       KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18

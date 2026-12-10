@@ -35,6 +35,11 @@ PyQCU 是复杂库，主导语言为 C++/CUDA、Python/Cython 和 Bash。先只�
   对外 C API 使用小驼峰，内部函数使用小写下划线。
 - Python 公共函数使用 `snake_case`，私有函数使用 `_snake_case`，类型使用大驼峰；
   科学接口保留既有领域惯用名称时必须在根 `AGENTS.md` 登记。
+- **Python 端优先 PyTorch（硬性，2026-12-10 用户规定）**：能用 `torch`
+  就使用 `torch`（统一经 `pyqcu.cann` 兼容层），而不是 numpy/cupy；
+  `numpy` 仅保留在既有 ctypes/ABI 边界（如 `NumpyTensor`）、HDF5 I/O
+  与工具链不支持 torch 的场合。新代码与重构一律用 torch，保持
+  PyQCU 的 Python 端实现统一。
 - 主测试位于 `pyqcu/testing/**`。技能本身的 shell 回归与实现同目录，并由该技能
   `AGENTS.md` 固定调用入口。
 - `logs/` 的 agent 日志使用紧凑时间戳 `vYYYYMMDD[HH[MM[SS]]].txt`；同名冲突追加

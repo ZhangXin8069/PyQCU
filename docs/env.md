@@ -78,3 +78,20 @@ KUPL 的 `KUPL_OMP_THREADS`、`KUPL_NUMA_BIND`、HMPI/OpenMPI 绑定和内存策
 
 纯 KUPL 的端到端安装、测试和生产流程见
 [`kupl_only_deployment.md`](kupl_only_deployment.md)。
+
+## NSLS（鲲鹏/HBM）节点选择与 MG 构建陷阱（2026-12-10 实测）
+
+- **节点异构**：`q_hpcapp` 同时含 cn000xx 与 cn120xx。`dnode` 的
+  HUGE_PAGES 列可区分：cn12040/42/43/45/46 有 4.5–4.6 万预留大页，
+  cn00017 等为 0。同一份 KUPL MG 构建代码，cn12042 的 stencil 探针约
+  100 点/s，cn00017 仅 ~9.4 点/s（~10×）。**性能作业必须显式固定节点**：
+  `dsub -q q_hpcapp -nl cn12042 -s <script>`；不写 `-q` 会被
+  `job was refused by hook` 拒绝；`-nl cn12005` 等节点不属于该队列会被拒。
+- **作业级陷阱**：`kupl_multigrid.py` 的 MG 粗空间构建复用 `kMaxIter`，
+  `--max-iter` 小于 ~600 会让 null 向量内层 BiCGStab 达不到容差并抛
+  `KUPL null-vector setup failed: 1`。构建实际走**串行构建器**
+  `build_local_stencil_serial`（每 rank 加垫子格点，
+  `fine_odd=(14,14,24,32) coarse=(7,7,12,16)`、`window=8`），剖析用
+  `KUPL_MG_STENCIL_PROFILE=1` + `KUPL_MG_STENCIL_LIMIT=N`。
+- 细节与作业模板见 [`skills/pyqcu-env-nsls/SKILL.md`](../skills/pyqcu-env-nsls/SKILL.md)
+  与阶段记录 `logs/v20261210.txt` §20、`logs/v20261211.txt`。

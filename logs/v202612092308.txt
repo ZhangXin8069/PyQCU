@@ -1,0 +1,57 @@
+[日志元数据]
+日志类型: stage
+生成时间: 2026-12-09 23:08:51 +0800
+批次: l64-nsls-p0p1
+主任务: PyQCU L64 NSLS 真实生产实测（P0/P1）
+触发原因: 阶段成果
+摘要: P0/P1 完成：环境、构建、自检、绑定、L64 身份、L32 全链与 LIME 直读逐位一致；MPI h5py 构建中。
+Git 根目录: /Users/zhangxin/PyQCU
+
+## 关键日志
+### S1 — P0 环境复现与构建
+- 目标: 在真实 NSLS 环境复现 PyQCU 0.1.30 与 KUPL 41 符号库。
+- 命令/操作: ssh nsls_yangyb@10.44.9.4（login04，LINGSHENG_PASSWORD）；旧 0.1.21 非 git 树（126 GB）改名保留；rsync 本地 HEAD 96225d31；dsub 构建作业 2468386。
+- 关键输出: MAKE_RC=0；KUPL_T_SYMBOLS=41；lib sha256 e6d4e4e2…932b6；selftest torch PASS 77 it 1.541e-06 / kupl PASS 17 it 2.418e-07 / cuda SKIP / overall PASS。
+- 退出码: 0
+- 证据与判断: 作业 2468386 cn12040 Elapsed 2m23s；登录节点 cmake 坏、计算节点 /usr/bin/cmake 3.22.0。
+
+### S2 — P0 拓扑/绑定探针
+- 目标: 复测 592 nproc / 16 CPU NUMA + 16 HBM、A/B/C 绑定。
+- 命令/操作: 作业 2468802、2469120（cn12040，cpu=38，各约 55 s）。
+- 关键输出: 10 sections；CPU nodes 16；memory-only 16；offset +16 distance 61；--bind-to none → 592 cpus；ppr:1:numa --bind-to numa → 37；B cpuset 0-17/38-55 bound_threads=18 source=sysfs；A 0-36/38-74 bound_threads=0；C memory_node 16/17 policy=bind memory_bound=true。
+- 退出码: 0
+- 证据与判断: 探针脚本 set_ptrs 100→101 修复；无拓扑行时打印原始输出。
+
+### S3 — P1 输入身份与小规模全链
+- 目标: L64 LIME 身份 + L32 前缀全链（stout / t=-1 / c128 / 独立真残差）。
+- 命令/操作: 作业 2469440；L64 sha256/size/mtime；L32 16^3x32 4 rank x 8 thread levels=1 atol 1e-9。
+- 关键输出: L64 bytes 19,327,493,568 sha256 8c05e732…423d0；L32 final_true_residual 6.240e-11，29 it，PASS；gauge_read 1.32 s；RSS 549 MB。
+- 退出码: 0
+- 证据与判断: 物化路径 PASS；解 writer=gather（h5py 无 MPI）。
+
+### S4 — LIME rank-slab 直读路径
+- 目标: 避免 19 GB gauge HDF5 副本与每 rank 全量读。
+- 命令/操作: solve_case.py --gauge-direct/--gauge-sha256/--source-direct；kupl_multigrid.py --gauge-sha256（rank-0 SHA + read_lime_gauge_slab）；worker 转发；作业 2470084。
+- 关键输出: 直读解 vs 物化解 max_abs_diff=0.0、max_rel_diff=0.0；残差 6.240e-11/29 it PASS；工作目录无 gauge_global。
+- 退出码: 0
+- 证据与判断: 直读路径与物化路径逐位一致。
+
+## 验证与证据
+- 测试/检查: 上述 dsub 作业、py_compile、git diff --check。
+- 结果: P0/P1 PASS；MPI h5py 构建中（HDF5 1.10.8 + HL 并行库，h5py 3.7.0 venv）。
+- 未验证项: L64 32 rank 生产、P3 扩展、P4 特性、refer/sush 传播子链（KUPL 后端未实现）。
+
+## 变更与产物
+- 文件: pyqcu/testing/simple/mpi/solve_case.py、worker.py、pyqcu/testing/simple/kupl_multigrid.py、skills/pyqcu-env-nsls/scripts/nsls_probe.sh、logs/v20261210.txt。
+- 产物: /home/share/nsls_yangyb/data/pyqcu_l64_phase/{p1_small,p1_direct,inputs}；作业日志 pyqcu-*.out。
+- 未改动范围: 未提交 Git；未修改求解器数值路径。
+
+## 风险、限制与下一步
+- 风险: ControlMaster 过期后需显式密码重连；MPI h5py 构建链长。
+- 阻塞: 无。
+- 下一步: MPI h5py 验收 → P2 L64 32 rank 计时 → 生产 4 次采样 → P3。
+
+## Agent 全文报告
+--- report begin ---
+P0 与 P1 阶段完成：真实 NSLS 环境复现、0.1.30 同步、KUPL 41 符号构建、单 rank 自检 PASS、A/B/C 绑定探针、L64 LIME 身份、L32 前缀全链 PASS，以及 LIME rank-slab 直读路径与物化路径逐位一致（0.0）。MPI h5py 正在构建，P2 L64 32 rank 生产待其验收后提交。
+--- report end ---

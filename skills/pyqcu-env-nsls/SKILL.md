@@ -19,6 +19,29 @@ metadata:
 所有数字都是 2026-12-02 在该集群上实测，不是推断。凡是本文件与仓库里更早的文档冲突，
 **以这里为准**并以实测输出为准。
 
+## 生产默认配置（硬性，2026-12-10 用户指令）
+
+NSLS 每个计算节点的**默认优先配置**，所有生产与性能测试以此为基准：
+
+- **rank=16、thread=18**：`mpirun --oversubscribe -np 16 --map-by ppr:1:numa
+  --bind-to none`，`KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18`
+  （每 rank 一个 NUMA 域、18 线程；37 线程/rank 的单步迭代明显更慢）。
+- **强制使用 HBM**：`KUPL_MEMORY_NODE=local+16 KUPL_MEMORY_POLICY=bind
+  KUPL_REQUIRE_MEMORY_BIND=1`（16 rank ↔ 16 个 4 GiB HBM 域一一对应）。
+  严格绑定要求**每 rank 峰值 ≤4 GiB**：BiCGStab 实测 869 MB 可行；
+  KUPL MG 当前超域会 SIGKILL（需内存瘦身，见仓库 logs/v20261210.txt §13.8）。
+- 作业头：`#DSUB -N 1 -rpn 1 -R "cpu=288;mem=96G"`，或
+  `#DSUB --mpi hmpi -N 16 -rpn 16 -R "cpu=18;mem=8G"`。
+- **大页必须开启**：`KUPL_HUGEPAGE=1`（C++ 对分配 `madvise(MADV_HUGEPAGE)`；
+  无大页历史实测慢至 95×，当前 16×18 下实测单步 0.145 s vs 0.023 s）。
+- **4/8 rank 全面禁止**。
+- **多节点扩展**：以上是**每节点**默认配置；N 个节点 = **16N rank × 18 线程**，
+  每个节点各自强制 HBM（`local+16` 逐节点映射到该节点的 16 个 HBM 域）。
+  启动 `mpirun --oversubscribe -np $((16*N)) --map-by ppr:1:numa --bind-to none`；
+  作业头 `#DSUB -N N -rpn 1 -R "cpu=288;mem=96G"`（single）或
+  `#DSUB --mpi hmpi -N $((16*N)) -rpn 16 -R "cpu=18;mem=8G"`（mpi）。
+  网格随节点数扩展（如 t 切分 `grid=[1,1,1,16N]`）。
+
 ## 先看这里：十条硬约束
 
 1. **登录节点不是计算节点，两者的 NUMA 拓扑完全不同**。`login05` 是 128 CPU / 4 个
@@ -282,3 +305,115 @@ git diff --check
 
 否则技能会把过期数字当成当前契约——本集群的登录节点与计算节点拓扑不同，最容易
 在这里留下错误结论。
+
+## 多节点（跨节点）启动：`drun -mpi pmix`，禁用 mpirun/plm_rsh
+
+**已验证配方（2026-11-17 作业 2155536，cn[19544,19546]，2 节点 32 rank
+PASS；见 `docs/pyqcu_test_l48_remote.md` §0.1.6）**：
+
+```bash
+# 作业内从调度分配生成 32 行 rankfile（每 rank 18 core）
+export CCS_DRUN_RANK_FILE=$OUT/logs/$JOBTAG-rankfile
+/opt/batch/agent/tools/drun -mpi pmix -nn 2 -rpn 16 -R core=18 -v -- \
+  python3 -B pyqcu/testing/simple/kupl_multigrid.py --lat 48 48 48 96 \
+  --grid 2 2 2 4 ...
+```
+
+- `drun` 只在**计算节点**存在（`/opt/batch/agent/tools/drun`）；登录节点没有。
+- 设置 `CCS_DRUN_RANK_FILE` 后 `-nn/-rpn/-R/-N/--cpu-bind` 会被忽略，实际按
+  rankfile 启动；不要因告警误判 rank 数，必须用报告里的 `mpi_size`/`grid`/
+  `local_lattice` 复核。
+- rankfile 由 `CCS_ALLOC_FILE`（每行 `host total_cores rank_count`）生成；
+  `CCS_ALLOC_FILE`/`CCS_RG_0_NODES`/`CCS_JOB_EXEC_NODES` 是 dsub 的分配事实。
+- `-rpn` 与 `-R core=` 必须满足 `rank数 × core ≤ 节点可用核`；8 rank/节点 ×
+  18 core 超出容量时 `drun` 直接拒绝（改成 `core=9` 即 `rc=0`）。
+- 每 NUMA 域有保留核（每域 37 可用、核 37 被保留），连续 `local*width` 会跨过
+  保留核，rankfile 的物理槽位要按域拼接（如 `0-35,38-73,...`）。
+
+**不要用 `mpirun` / `plm_rsh` 做跨节点**（2026-12-10 复核）：
+- dsub 节点间 ssh 被计算节点 `sshd` 接受后仍 `Connection closed`（不允许 shell），
+  `plm_rsh_agent=ssh` 的 mpirun 在 ORTE daemon 阶段失败（"no route"）；
+- `plm_donau` 的 `query()` 被拒绝，不得恢复；
+- 计算节点没有 `srun`（Slurm 只作为 dsub 后端，`SLURM_CONF` 存在但 slurm 客户端
+  不在 PATH）。
+
+**2026-12-10 当前状态**：历史 L48 两节点数据目录已不在本账号（
+`PyQCU-main/data/l48_2node_20261117` 不存在）；跨节点生产需按上面的
+`drun + CCS_ALLOC_FILE → rankfile` 重新接线（正式端口/`solve_case` 的
+hostfile/rankfile 仍为 TODO）。单节点 16 rank 是当前唯一可直接复现的配置。
+
+**2026-12-10 `drun` 实测补充（作业 2475121）**：
+- `drun` 存在于计算节点 `/opt/batch/agent/tools/drun`（18 MB，ccs_agent）。
+- `drun -mpi pmix -nn 2 -rpn 2 -R core=4 -- hostname` 报
+  `drun -R/--cpu-bind/--distribution option is not allowed if dsub -R
+  affinity parameters [core|numa|socket] is not specified`
+  ⇒ **dsub 作业提交时必须在本作业的 `-R` 里给出 affinity**（如
+  `-R "cpu=...;mem=...;core=18"` 或 `numa`），drun 才能设置 rank 资源。
+- `CCS_ALLOC_FILE` 实测存在：`.../2475121_allocfile`，内容
+  `cn12047 16 2`（host 总核 可跑 rank 数），是 rankfile 的权威输入。
+- dsub `-N 2 -rpn 2` 只分到 1 节点（`CCS_NUM_NODES=1`）——`-rpn` 允许
+  同节点打包；要强制多节点需 `-rpn 1` 或让资源超出单节点。
+
+## 用户名与直连（2026-12-10 教训）
+
+- 账号名是 **`nsls_yangyb`**（n-s-l-s）。拼成 `nls_yangyb` 时 sshd 报
+  `Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password)`，
+  与"密码错误/密钥未授权/账号锁定"完全同形——**遇到认证被拒先核对用户名**。
+- 本机公钥（`~/.ssh/id_ed25519.pub`）已于 2026-12-10 按用户授权装入远端
+  `~/.ssh/authorized_keys`，`ssh -o BatchMode=yes nsls_yangyb@10.44.9.4`
+  公钥直连可用；密码认证仍可用（`LINGSHENG_PASSWORD` + askpass）。
+- 既有 `screen -S nsls` 会话可作为认证通道失效时的备用（`screen -S nsls
+  -X stuff "<cmd>"` + `screen -S nsls -X hardcopy /tmp/dump.txt`），但只是
+  权宜手段，直连仍是首选。
+
+## 多 rank MPI：禁用 RoCE，限定 UCX_TLS（2026-12-10 实测）
+
+单节点多 rank 作业出现**静默 RC=1 或 SIGABRT（134）**时，先看 stderr
+（dsub `-oo` 只收 stdout，必须 `2>&1`）：典型错误是
+
+```
+UCX WARN  ep timeout with send ...
+Fatal: UD endpoint ... unhandled timeout error with local dev name:roceroh0
+```
+
+即 UCX 选中 RoCE 设备且 UD endpoint 超时，`libuct_ib` 在 `PMPI_Waitall`
+中 abort。**单节点多 rank 不需要 RDMA**，在作业里加：
+
+```bash
+export UCX_TLS=shm,self,tcp
+export UCX_NET_DEVICES=      # 清空，避免再选 RoCE
+```
+
+后再用 `mpirun --bind-to numa --map-by ppr:1:numa` 启动即可稳定运行。
+跨节点若只能走 TCP，带宽显著低于 RoCE/IB，需与集群确认 fabric 状态。
+
+## 节点选择与大页池：`-nl cn1204x` 是硬性前置（2026-12-10 实测）
+
+- `dnode` 的 HUGE_PAGES 列区分两类节点：cn12040/42/43/45/46 有 4.5–4.6 万
+  预留大页；**cn00017 与 cn12044/48/49 的 HUGE_PAGES=0**。
+- 同一份代码、同一 16 rank×18 线程配置：cn12042 的 stencil 探针约
+  **100 点/s**，cn00017 只有 **~9.4 点/s（~10× 慢）**。`q_hpcapp` 队列同时
+  包含 cn000xx 与 cn120xx，默认 SEQUENCE 策略会连续把作业排到 cn00017。
+- 结论与做法：
+  1. **所有性能/构建作业显式固定节点**：`dsub -q q_hpcapp -nl cn12042 -s ...`；
+     `-nl cn12005` 等 idle 节点不属于 q_hpcapp，会被拒
+     （`prefer_nodes ... does not overlap the available nodes in the queue`）。
+  2. 不写 `-q q_hpcapp` 会被 hook 拒绝（`job was refused by hook`），必须显式给队列。
+  3. `-R "cpu=288;mem=96G"` 在节点只剩 <288 空闲 CPU 时会长期 PENDING；
+     纯正确性/比对作业改用 `cpu=64;mem=32G` 可立即排上。
+  4. 报告必须写 EXEC_NODES 与 HUGE_PAGES 状态；**跨节点绝对时间不可比**，
+     只允许同一 allocation 内 A/B。
+
+## KUPL MG 构建的两个作业级陷阱（2026-12-10）
+
+1. **null 向量构建复用 `kMaxIter`**：`--max-iter` 设成 1/2 等小值时，内层
+   BiCGStab 达不到验收容差，构建器抛异常（`KUPL null-vector setup failed: 1`
+   或 `null-vector inverse iteration failed after five deterministic retries`）。
+   任何要构建 MG 粗空间的运行都必须给 **`--max-iter ≥ 600`**。
+2. **构建走的是串行构建器**：`kupl_multigrid.py` 的 `CXX_NULL_STENCIL` 路径
+   每个 rank 用加垫子格点调用 `build_local_stencil_serial`
+   （日志 `fine_odd=(14,14,24,32) coarse=(7,7,12,16)`、进度
+   `stencil coarse=.../9408 ... window=8`），**不是** `build_local_stencil_distributed`。
+   调优/剖析必须针对前者；后者仅供单 rank 强制分布式路径使用。
+   串行构建器自带剖析：`KUPL_MG_STENCIL_PROFILE=1`、
+   `KUPL_MG_STENCIL_LIMIT=N`（限制粗点数，快速出 9 段耗时）。

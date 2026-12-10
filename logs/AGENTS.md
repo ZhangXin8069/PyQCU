@@ -1970,3 +1970,12 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 继承全部长期目标；环境以 skills/pyqcu-env-nsls 为准（592 nproc、16×38 CPU NUMA、16×4 GiB HBM、565 GiB、无 GPU、dsub single 模型、41 符号）；L64 体积预算（c128 规范场 18 GiB、Clover 项+逆约 144 GiB、场 6 GiB/个）；真实 LIME 身份/传输、32 rank 主结果、rank/HBM/多节点扩展、独立真残差 ≤1e-9、十轮复查与 docs/skills 回写；含风险、纪律与验收 DoD
 - 验证: 引用 skills/pyqcu-env-nsls 的实测基线与陷阱 1–24；未产生新实测数字（预任务书）
 - 批次状态: planned
+## l64-nsls-p0p1 - stage - 2026-12-09 23:08:51 +0800
+- 主任务: PyQCU L64 NSLS 真实生产实测（P0/P1）
+- 日志文件: logs/v202612092308.txt
+- 文件大小: 3837 bytes
+- 触发原因: 阶段成果
+- 关键内容: P0/P1 完成：环境、构建、自检、绑定、L64 身份、L32 全链与 LIME 直读逐位一致；MPI h5py 构建中。
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+

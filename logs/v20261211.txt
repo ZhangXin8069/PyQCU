@@ -1,0 +1,73 @@
+# 任务书 v20261211 — KUPL 生产场景 L24：QUDA 同款 MG 构建迁移（阶段 2）
+
+承接 `logs/v20261210.txt`（§20.1–20.18，已收尾）。本阶段唯一优先级：
+**按用户指示把 QUDA 的 MG setup 管线迁移到 KUPL**——粗算子改为 QUDA 的
+单跳 Galerkin（P†AP），目标 setup 3–8 s（当前 null 293 s + stencil 96–161 s）。
+
+## 硬性约束（继承，违反即失败）
+
+1. NSLS 每节点默认：**rank=16、thread=18、HBM 强制**（独占节点 bind，
+   共享节点 preferred；`KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16
+   KUPL_MEMORY_POLICY=preferred`，多节点 16N）；**禁 4/8 rank**；
+   `KUPL_HUGEPAGE=1`。
+2. 作业必须显式指定 HBM 大页节点：`dsub -q q_hpcapp -nl cn1204x ...`
+   （cn00017 无大页池，stencil 慢 ~10×；cn1200x 不属于 q_hpcapp）。
+   不显式给 `-q q_hpcapp` 会被 hook 拒绝（`job was refused by hook`）。
+3. 并发作业 ≤4；单作业 ≤1 节点；结束 `dkill`/确认 `djob` 无残留；
+   报告给出作业数、核数、Elapsed。
+4. 等待期间强制研读 `data/tmp/quda-ref` 源码并落到 KUPL 改动。
+5. 监视器只能由用户明确指令停止；30 分钟到期必须立即续期（100 s 轮询）。
+6. 性能结论只允许**同一 allocation 内 A/B**，跨节点绝对时间必须标注
+   EXEC_NODES 与 HUGE_PAGES 状态。
+
+## 已确认的现状（阶段 1 收尾数据）
+
+- 求解质量基线：FGMRES **164 迭代，残差 2.36419e-9**（目标 2.53e-9）。
+- setup 分解（cn12046，E=12，16×18）：null **293.2 s**、stencil **160.8 s**
+  （HBM 空闲节点可到 96 s）、其它 ~20 s。
+- 真正热路径：`build_local_stencil_serial`（每 rank 加垫子格点，
+  `fine_odd=(14,14,24,32)`、`coarse=(7,7,12,16)`=9408 点、`window=8`），
+  不是 `build_local_stencil_distributed`（后者的补丁保留为开关代码）。
+- stencil 9 段剖析（470 粗点，18 线程求和）：第二 dslash 30.2 s（44%）、
+  投影 16.4 s（24%）、写出 11.7 s（17%）、窗口清零+step1 10.0 s（15%）。
+- 投影索引提升已落地（`multigrid_null_index` → 按站点预计算 + 指针步长，
+  求和顺序不变）；本阶段验证：Galerkin 自检 1.08e-15（与旧一致），
+  SHA 与旧缓存不同属编译器级 FMA 差异，以 Galerkin+迭代数为准。
+- 节点异构：cn00017（HUGE_PAGES=0）stencil ~9.4 点/s vs cn12042 ~100 点/s。
+
+## 任务 1（唯一 P0）：`PYQCU_MG_QUDA_SETUP=1` 新路径
+
+在 `build_local_stencil_serial`（`cpp/kupl/qcu/src/lattice_multigrid.cpp`
+~1000–1610 行）新增分支，粗算子 = **P†A P**（A=细 clover 算子，单跳）：
+
+1. 对每列 j：`AP_j = clover_odd·P_j + Σ_μ γ_μ U_μ P_j(x+μ)`，在加垫子格点上
+   计算（复用 `compute_dslash_site` 的累加原语；E=12 列）。
+2. `UV_{μ,j}(x) = U_μ(x) P_j(x+μ)`（8 方向 × E 列，按列处理控制内存）。
+3. `Y_μ(c)[i,j] = Σ_{x∈block c} P_i†(x)·γ_μ UV_{μ,j}(x)`（E² 局部收缩，BLAS3 型）。
+4. `X(c)[i,j] = Σ_{x∈block c} P_i†(x)·(clover_odd + m)·P_j(x)`。
+5. 写出：`sit = X`、`hnn_μ = Y_μ`、`hdg = 0`（角块清零）；κ/γ 约定对齐
+   `apply_multigrid_coarse_dslash_wide`（用一次 coarse apply 与 Python
+   参考核对符号）。
+6. 验收：
+   a. 单 rank（grid 1·4）与 Python 参考 P†AP 对随机粗向量相对误差 <1e-12；
+   b. 16 rank×18 线程 L24 生产输入：stencil <8 s、Galerkin 自检 1e-15 量级；
+   c. FGMRES 迭代数与真残差按新算子记录（可能不再 164，不许伪造成旧值）；
+   d. 与旧窗口路径同节点 A/B。
+7. 回退：旧路径 default 保留；新路径 env 开关启用。
+
+## 任务 2（P1）：null 向量块 Krylov（QUDA `n_vec_batch` 结构）
+
+- `apply_schur_block`：halo 每面一条消息、载荷 E×；站点循环 gauge 只加载一次；
+- 块 BiCGStab：每列独立标量递推/停机，共享算子应用与点积批处理；
+- 目标 null 293 s → <30 s；逐列相对差 <1e-4，迭代数 164 不变。
+
+## 任务 3（P2）：粗层应用与角块清理
+
+- A-Galerkin 后 hdg=0，粗 dslash 的 24 角项分支可跳过（`multigrid_coarse_dslash_wide`）；
+- 记录粗层每步耗时，确认 setup 与 solve 的收益。
+
+## 资源与记录
+
+- 每轮报告：作业号、节点、rank×thread、Elapsed、djob 队列状态。
+- 本阶段文件：`logs/v20261211.txt`（本文件）、`docs/env.md`、
+  `skills/pyqcu-env-nsls/SKILL.md`（节点选择与坑）。
