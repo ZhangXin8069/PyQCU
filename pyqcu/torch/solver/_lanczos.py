@@ -105,15 +105,22 @@ def tr_lanczos(matvec: Callable[[torch.Tensor], torch.Tensor],
         j = len(V) - 1
         Av = matvec(V[j])
         n_mv += 1
-        col_all = _torch.matmul(Vm, Av.reshape(-1).conj()).real   # 单次批量归约
-        col = [float(col_all[l]) for l in range(j + 1)]
-        w = Av
-        for l in range(j + 1):
-            w = w - col[l] * V[l]
+        col_all = _torch.matmul(Vm, Av.reshape(-1).conj())       # 单次批量归约
+        col = [float(col_all[l].real) for l in range(j + 1)]
+        # 批量消去：w = Av - Vm^T col。逐项 `w -= col[l]*V[l]` 每步 O(ncv)
+        # 次张量调用，而 cann/torch 单次调用在 Kunpeng 上约 30-80 µs 固定
+        # 开销（2026-12-10 实测），ncv 步后会主导整解时间：8³ 每步 ~0.24 s，
+        # 64³ 与 0.331 s 的 matvec 同量级。归约口径不变——两者都是 rank
+        # 本地内积，与上面的 `col_all` matmul 完全一致（不引入 MPI 归约，
+        # 不影响 replicated/strict 语义）。
+        w = Av - _torch.matmul(
+            col_all[:j + 1].real.to(Vm.dtype), Vm[:j + 1]).reshape(Av.shape)
         for _ in range(2):
-            for u in V:
-                c = _torch.vdot(u, w)
-                w = w - c * u
+            # `Vm @ conj(w)` is conj(vdot(V[l], w)); conjugate it back before
+            # the subtraction so the projection is identical to the previous
+            # `c = vdot(u, w); w -= c * u` loop.
+            c = _torch.matmul(Vm, w.reshape(-1).conj()).conj()
+            w = w - _torch.matmul(c, Vm).reshape(w.shape)
         beta = float(tools.norm(w))
         # 填充第 j 列并对称双写（eigh 读下三角——单侧填充会让 H 读到垃圾）
         for l in range(j):
@@ -160,8 +167,8 @@ def tr_lanczos(matvec: Callable[[torch.Tensor], torch.Tensor],
             # 不变子空间：注入随机正交方向
             w = _torch.randn_like(V[0])
             for _ in range(2):
-                for u in V:
-                    w = w - _torch.vdot(u, w) * u
+                c = _torch.matmul(Vm, w.reshape(-1).conj()).conj()
+                w = w - _torch.matmul(c, Vm).reshape(w.shape)
             V.append(w / tools.norm(w))
             Vm = torch.cat([Vm, V[-1].reshape(1, -1)], 0)
             for row in H:

@@ -13,6 +13,11 @@ from typing import Any
 
 import numpy as np
 
+# Near-null vector inverse-iteration tolerance (the QUDA setup_tol analogue).
+# main() overrides it from --nv-tol; the module default keeps library users
+# on the historical 1e-2 behaviour.
+NV_TOL_DEFAULT = 1.0e-2
+
 from pyqcu.tools._legacy_mg_cache import (
     LEGACY_MG_ASSET_COARSE_AXES,
     LEGACY_MG_ASSET_NAMES,
@@ -578,7 +583,7 @@ def build_local_null_vectors(wrapped, params: np.ndarray, argv: np.ndarray,
         status = qcu.applyMultigridBuildNullVectorsQcu(
             null_arg, wrapped["gauge"], wrapped["even"], wrapped["odd"],
             wrapped["even_inv"], wrapped["odd_inv"], set_ptrs_arg, params_arg,
-            E, e, *fine_odd, *coarse, max(1, int(nv_iters)), int(seed), 1.0e-2)
+            E, e, *fine_odd, *coarse, max(1, int(nv_iters)), int(seed), NV_TOL_DEFAULT)
     finally:
         qcu.applyEndQcu(set_ptrs_arg, params_arg)
     seconds = time.perf_counter() - started
@@ -996,8 +1001,22 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     null_vectors, gauge_device, clover_even, clover_odd,
                     clover_even_inv, clover_odd_inv, set_ptrs, params, E, e,
                     *fine_odd, *coarse_lattice, max(1, nv_iters), seed,
-                    1.0e-2)
+                    NV_TOL_DEFAULT)
             timings["null_vector_seconds"] = time.perf_counter() - stage
+            if os.environ.get("PYQCU_MG_BLOCK_ORTHO", "1") not in ("0", ""):
+                stage = time.perf_counter()
+                flat_null = null_vectors.reshape(E, e, *fine_odd)
+                blocked_ortho = np.empty_like(null_vectors)
+                status = qcu.applyMultigridLocalOrthogonalizeQcu(
+                    NumpyTensor(flat_null), NumpyTensor(blocked_ortho),
+                    E, e, *fine_odd, *coarse_lattice, int(params[DATA_TYPE]))
+                if status != 0:
+                    raise RuntimeError(
+                        f"KUPL block orthogonalisation failed: {status}")
+                null_vectors = blocked_ortho
+                null_arg = NumpyTensor(null_vectors)
+                timings["block_ortho_seconds"] = (
+                    time.perf_counter() - stage)
             if build_left and null_vectors_left is None:
                 # Petrov-Galerkin pair: U_i = S v_i / |S v_i|.  The Schur
                 # operator maps right singular vectors to left ones, so this
@@ -1183,11 +1202,29 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     clover_even_inv_arg, clover_odd_inv_arg, set_ptrs_arg,
                     params_arg, E, e,
                     *fine_odd, *coarse_lattice, max(1, nv_iters), seed,
-                    1.0e-2)
+                    NV_TOL_DEFAULT)
                 if status != 0:
                     raise RuntimeError(
                         f"KUPL null-vector setup failed: {status}")
             timings["null_vector_seconds"] = time.perf_counter() - stage
+            if os.environ.get("PYQCU_MG_BLOCK_ORTHO", "1") not in ("0", ""):
+                # QUDA block_orthogonalize parity: orthonormalise the coarse
+                # basis inside every aggregation block (the builder only does
+                # a global Gram-Schmidt).  Required for P^dag P = I per block,
+                # which is what MG::verify's (1 - P P^dag) v check enforces.
+                stage = time.perf_counter()
+                flat_null = null_vectors.reshape(E, e, *fine_odd)
+                blocked_ortho = np.empty_like(null_vectors)
+                status = qcu.applyMultigridLocalOrthogonalizeQcu(
+                    NumpyTensor(flat_null), NumpyTensor(blocked_ortho),
+                    E, e, *fine_odd, *coarse_lattice, int(params[DATA_TYPE]))
+                if status != 0:
+                    raise RuntimeError(
+                        f"KUPL block orthogonalisation failed: {status}")
+                null_vectors = blocked_ortho
+                null_arg = NumpyTensor(null_vectors)
+                timings["block_ortho_seconds"] = (
+                    time.perf_counter() - stage)
             stage = time.perf_counter()
             status = qcu.applyMultigridBuildStencilLocalQcu(
                 sitting_arg, hop_nn_arg, hop_diag_arg, null_arg, gauge_arg,
@@ -1517,6 +1554,7 @@ def build_mixed_coarse_set(qcu, gauge_full, local_lattice, mass, kappa, csw,
 
 
 def main(argv=None) -> int:
+    global NV_TOL_DEFAULT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16))
     parser.add_argument("--grid", nargs=4, type=int, default=None,
@@ -1556,6 +1594,9 @@ def main(argv=None) -> int:
     parser.add_argument("--coarse-max-iter", type=int, default=200)
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=2)
+    parser.add_argument(
+        "--nv-tol", type=float, default=NV_TOL_DEFAULT,
+        help="near-null vector inverse-iteration tolerance (the QUDA setup_tol analogue; default 1e-2).  Tighter tolerances build a better coarse space at the cost of setup time.")
     # Observed (L48, 2026-11-17): reuse the cache instead of rebuilding it.  A
     # 16-rank E=2 (`--dof 12 2`) build measured 1.276 GiB and 1741.9 s of
     # builder, there is no matching 32r/two-node cache yet, and break-even
@@ -1571,6 +1612,17 @@ def main(argv=None) -> int:
         "--skip-export-galerkin", action="store_true",
         help="skip the in-band Galerkin self-check of each rank's overlap patch")
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument(
+        "--seed-null-from-source", action="store_true",
+        help="inject the source field as the first null vector (column 0) "
+             "and a seeded random field as column 1, instead of inverse "
+             "iteration (1-rank local path only). The coarse space then "
+             "contains the source direction, single-rank experiment arm.")
+    parser.add_argument(
+        "--mu-pre", type=int, default=0, metavar="N",
+        help="MR pre-smoothing steps per preconditioner application "
+             "(params[56], CUDA's _MG_MU_PRE_); 0 leaves the slot unset so "
+             "the backend default (4) applies. Range 1..8.")
     parser.add_argument(
         "--mu-post", type=int, default=0, metavar="N",
         help="MR post-smoothing steps, encoded in outer-mode bits 16..23 as "
@@ -1601,6 +1653,10 @@ def main(argv=None) -> int:
         default="auto",
         help="canonical input layout used by the KUPL Legacy MG ABI")
     parser.add_argument("--gauge", default=None)
+    parser.add_argument(
+        "--gauge-sha256", default=None,
+        help="whole-file SHA256 for a LIME --gauge; rank 0 verifies it once "
+             "and every rank reads only its own QDP slab")
     parser.add_argument("--source", default=None)
     parser.add_argument(
         "--mixed-coarse", action="store_true",
@@ -1633,6 +1689,7 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_multigrid.json")
     args = parser.parse_args(argv)
+    NV_TOL_DEFAULT = float(args.nv_tol)
     from pyqcu._multigrid_warnings import warn_deprecated_outer_solver
     warn_deprecated_outer_solver(args.outer, backend="kupl",
                                  context="simple/kupl_multigrid")
@@ -1747,8 +1804,38 @@ def main(argv=None) -> int:
         hdf5_mpio=hdf5_mpio_read, comm=comm,
         slab_dir=gauge_slab_dir, rank=rank)
     if gauge_local is None:
-        gauge_full, metadata = load_gauge(args.gauge, lattice, dtype)
-        gauge_local = _slice_last4(gauge_full, local_starts, local_lattice)
+        if args.gauge_sha256:
+            # Production LIME path: one rank hashes the whole file and
+            # broadcasts the digest; every rank then memory-maps only its own
+            # QDP slab.  The SciDAC checksum covers the global field and costs
+            # minutes at L64, so the whole-file SHA256 replaces it.
+            from pyqcu.testing.simple._lime import read_lime_gauge_slab
+            from pyqcu.testing.simple.mpi._common import (
+                is_lime_file, lime_metadata)
+
+            gauge_path = (resolve_path(args.gauge, resolve_path(None, args.gauge))
+                          if args.gauge is not None else None)
+            if gauge_path is None or not is_lime_file(gauge_path):
+                raise ValueError(
+                    "--gauge-sha256 requires a LIME --gauge")
+            expected_sha = str(args.gauge_sha256).strip().lower()
+            actual_sha = file_sha256(gauge_path) if rank == 0 else None
+            if comm is not None:
+                actual_sha = str(comm.bcast(actual_sha, root=0))
+            else:
+                actual_sha = str(actual_sha)
+            if actual_sha != expected_sha:
+                raise ValueError(
+                    f"gauge file sha256 mismatch: {actual_sha} != "
+                    f"{expected_sha}")
+            gauge_local = qdp_gauge_to_qcu(
+                read_lime_gauge_slab(
+                    gauge_path, local_starts, local_lattice))
+            metadata = lime_metadata(gauge_path)
+        else:
+            gauge_full, metadata = load_gauge(args.gauge, lattice, dtype)
+            gauge_local = _slice_last4(
+                gauge_full, local_starts, local_lattice)
     else:
         gauge_local = gauge_local.astype(dtype, copy=False)
         if args.gauge is not None:
@@ -1842,6 +1929,8 @@ def main(argv=None) -> int:
         grid=grid, rank=rank, size=size)
     params[MG_NUM_LEVEL] = args.levels
     params[MG_USE_INIT_GUESS] = 1 if args.init_guess is not None else 0
+    if getattr(args, "mu_pre", 0) and int(args.mu_pre) > 0:
+        params[56] = int(args.mu_pre)  # _MG_MU_PRE_
     params[MG_USE_OUTER_MODE] = {
         "default": 0,
         "fgmres": MG_MODE_FGMRES,
@@ -2067,11 +2156,46 @@ def main(argv=None) -> int:
             coarse_export = export_seconds
         else:
             coarse_export = None
+            supplied = None
+            if getattr(args, "seed_null_from_source", False):
+                # Column 0 is the source itself (odd-parity block); the rest
+                # is a seeded random field.  build_coarse_assets then skips
+                # the inverse-iteration builder and builds the stencil from
+                # these vectors, so the coarse solve sees the source directly.
+                odd = qcu_fermion_to_kupl(source_locals[0])[1]
+                fine_odd_local = (
+                    int(local_lattice[0]), int(local_lattice[1]),
+                    int(local_lattice[2]), int(local_lattice[3]) // 2)
+                E_prefill = int(args.dof[1])
+                e_prefill = 12
+                supplied = np.zeros(
+                    (E_prefill, e_prefill) + fine_odd_local, dtype=dtype)
+                supplied[0] = odd.reshape(e_prefill, *fine_odd_local)
+                if E_prefill > 1:
+                    rng = np.random.default_rng(int(args.seed))
+                    noise = (rng.standard_normal(
+                        (E_prefill - 1, e_prefill) + fine_odd_local)
+                        + 1j * rng.standard_normal(
+                            (E_prefill - 1, e_prefill) + fine_odd_local))
+                    supplied[1:] = noise.astype(dtype)
+                provided = tuple(
+                    int(fine_odd_local[axis]) // int(args.mg_grid[axis])
+                    for axis in range(4))
+                supplied = supplied.reshape(
+                    (E_prefill, e_prefill, provided[0], int(args.mg_grid[0]),
+                     provided[1], int(args.mg_grid[1]), provided[2],
+                     int(args.mg_grid[2]), provided[3], int(args.mg_grid[3])))
+                supplied = np.ascontiguousarray(supplied)
+                if args.verbose:
+                    print(
+                        "PYQCU::CXX::MG_SETUP:\n seed-null-from-source: "
+                        "column0=source column1=seeded-noise", flush=True)
             null_vectors, hop_nn, hop_diag, sitting = build_coarse_assets(
                 gauge_local, lattice, mass, kappa, csw, dtype, args.levels,
                 list(args.dof), list(args.mg_grid), args.nv_iters,
                 args.seed, verbose=args.verbose or args.verbose_build,
                 local_stencil=args.local_stencil,
+                supplied_null_vectors=supplied,
                 local_stencil_batch_size=args.local_stencil_batch,
                 device_name=args.build_device, gauge_parity=gauge,
                 clover_assets=(

@@ -124,7 +124,38 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         raise FileNotFoundError(source_input)
     lattice = validate_lattice(args.lat)
 
-    gauge_full, metadata, gauge_format = read_gauge(source_input, lattice, dtype)
+    gauge_direct = bool(getattr(args, "gauge_direct", False))
+    source_direct = bool(getattr(args, "source_direct", False))
+    if source_direct and not args.source:
+        raise ValueError("--source-direct requires --source")
+    if gauge_direct:
+        if is_lime_file(source_input):
+            expected_gauge_sha = str(
+                getattr(args, "gauge_sha256", "") or "").strip().lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_gauge_sha):
+                raise ValueError(
+                    "--gauge-direct requires --gauge-sha256 "
+                    "(64 lowercase hex digits)")
+            metadata = lime_metadata(source_input)
+            full = tuple(int(value) for value in metadata["lattice_xyzt"])
+            if any(lattice[axis] > full[axis] for axis in range(4)):
+                raise ValueError(
+                    f"requested lattice {lattice} exceeds LIME lattice {full}")
+            gauge_format = "LIME/SciDAC (direct rank slab)"
+        elif source_input.suffix.lower() in (".h5", ".hdf5"):
+            # Pre-smeared HDF5 gauge (e.g. the L64 stout field prepared once
+            # by the windowed native-stout job): every rank reads only its
+            # own slab, so the launcher must not materialise 19 GB first.
+            metadata = read_h5_metadata(source_input)
+            gauge_format = "HDF5 (direct rank slab)"
+        else:
+            raise ValueError(
+                "--gauge-direct requires a LIME or HDF5 gauge input")
+        gauge_full = None
+        gauge_stat = source_input.stat()
+    else:
+        gauge_full, metadata, gauge_format = read_gauge(
+            source_input, lattice, dtype)
     mass, csw = mass_and_csw(metadata, args.mass, args.csw)
     # The reuse key must include the requested RHS identity: a second run in
     # the same work dir with a different --source (or generated vs file) used
@@ -158,41 +189,76 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         if all(existing.get(key) == value for key, value in expected.items()):
             gauge_record = existing.get("gauge", {})
             source_record = existing.get("source", {})
+
+            def _record_matches(record_path: Path,
+                                record: dict[str, Any]) -> bool:
+                if not record_path.is_file():
+                    return False
+                if record.get("direct"):
+                    stat = record_path.stat()
+                    return (stat.st_size == record.get("bytes") and
+                            stat.st_mtime_ns == record.get("mtime_ns"))
+                return file_sha256(record_path) == record.get("sha256")
+
             gauge_existing = Path(str(gauge_record.get("path", "")))
             source_existing = Path(str(source_record.get("path", "")))
-            if (gauge_existing.is_file() and source_existing.is_file() and
-                    file_sha256(gauge_existing) == gauge_record.get("sha256") and
-                    file_sha256(source_existing) == source_record.get("sha256")):
+            if (_record_matches(gauge_existing, gauge_record) and
+                    _record_matches(source_existing, source_record)):
                 return {
                     **existing,
                     "work_dir": str(work_dir),
                     "manifest": str(manifest_path),
                     "gauge_path": str(gauge_existing),
                     "source_path": str(source_existing),
+                    "gauge_sha256": (
+                        gauge_record.get("sha256")
+                        if gauge_record.get("direct") else None),
                 }
 
-    gauge_path = work_dir / "gauge_global_c64.h5" if args.dtype == "c64" else \
-        work_dir / "gauge_global_c128.h5"
-    if args.dtype == "c128":
-        gauge_path = work_dir / "gauge_global_c128.h5"
-    write_h5(gauge_path, gauge_full, metadata={
-        "backend_input": gauge_format,
-        "source_path": str(source_input),
-        "lattice": list(lattice),
-        "mass": mass,
-        "csw": csw,
-        "layout": "[color,color,dir,x,y,z,t]",
-        "note": "small prefix sub-volume; seams are not periodic",
-    })
+    if gauge_direct:
+        gauge_path = source_input
+    else:
+        gauge_path = work_dir / "gauge_global_c64.h5" if args.dtype == "c64" else \
+            work_dir / "gauge_global_c128.h5"
+        if args.dtype == "c128":
+            gauge_path = work_dir / "gauge_global_c128.h5"
+        write_h5(gauge_path, gauge_full, metadata={
+            "backend_input": gauge_format,
+            "source_path": str(source_input),
+            "lattice": list(lattice),
+            "mass": mass,
+            "csw": csw,
+            "layout": "[color,color,dir,x,y,z,t]",
+            "note": "small prefix sub-volume; seams are not periodic",
+        })
 
     if args.source:
         source_input_path = resolve_path(
             args.source, Path(args.source).expanduser())
         if not source_input_path.is_file():
             raise FileNotFoundError(source_input_path)
-        source_full, source_metadata, source_format = read_source(
-            source_input_path, lattice, dtype)
-        source_provenance = str(source_input_path)
+        if source_direct:
+            import h5py
+
+            with h5py.File(source_input_path, "r") as handle:
+                if "data" not in handle:
+                    raise ValueError(
+                        "--source-direct HDF5 must contain dataset 'data'")
+                direct_shape = tuple(
+                    int(value) for value in handle["data"].shape)
+            expected_shape = (4, 3, *lattice)
+            if direct_shape != expected_shape:
+                raise ValueError(
+                    f"--source-direct data shape {direct_shape} != "
+                    f"{expected_shape}")
+            source_path = source_input_path
+            source_metadata = read_h5_metadata(source_input_path)
+            source_format = "HDF5 (direct)"
+            source_provenance = str(source_input_path)
+        else:
+            source_full, source_metadata, source_format = read_source(
+                source_input_path, lattice, dtype)
+            source_provenance = str(source_input_path)
     else:
         rng = np.random.default_rng(args.seed)
         source_full = (
@@ -201,14 +267,15 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         source_metadata = {"seed": int(args.seed), "generator": "PCG64"}
         source_format = "generated"
         source_provenance = "generated"
-    source_path = work_dir / f"source_global_{args.dtype}.h5"
-    write_h5(source_path, np.ascontiguousarray(source_full), metadata={
-        "source_format": source_format,
-        "source_path": source_provenance,
-        "seed": int(args.seed),
-        "lattice": list(lattice),
-        "layout": "[spin,color,x,y,z,t]",
-    })
+    if not source_direct:
+        source_path = work_dir / f"source_global_{args.dtype}.h5"
+        write_h5(source_path, np.ascontiguousarray(source_full), metadata={
+            "source_format": source_format,
+            "source_path": source_provenance,
+            "seed": int(args.seed),
+            "lattice": list(lattice),
+            "layout": "[spin,color,x,y,z,t]",
+        })
 
     manifest = {
         "input": str(source_input),
@@ -222,12 +289,21 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         "seed": int(args.seed),
         "dtype": args.dtype,
         "source_key": source_key,
-        "gauge": {
-            "path": str(gauge_path),
-            "sha256": file_sha256(gauge_path),
-            "canonical_sha256": logical_array_sha256(gauge_full),
-        },
-        "source": {"path": str(source_path), "sha256": file_sha256(source_path)},
+        "gauge": (
+            {"path": str(gauge_path), "direct": True,
+             "sha256": expected_gauge_sha,
+             "bytes": gauge_stat.st_size,
+             "mtime_ns": gauge_stat.st_mtime_ns}
+            if gauge_direct else
+            {"path": str(gauge_path), "sha256": file_sha256(gauge_path),
+             "canonical_sha256": logical_array_sha256(gauge_full)}),
+        "source": (
+            {"path": str(source_path), "direct": True,
+             "sha256": file_sha256(source_path),
+             "bytes": source_path.stat().st_size,
+             "mtime_ns": source_path.stat().st_mtime_ns}
+            if source_direct else
+            {"path": str(source_path), "sha256": file_sha256(source_path)}),
         "sub_volume_note": (
             "The requested lattice is a prefix sub-volume of the input gauge; "
             "its boundary seams are not periodic."),
@@ -239,6 +315,7 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         "manifest": str(manifest_path),
         "gauge_path": str(gauge_path),
         "source_path": str(source_path),
+        "gauge_sha256": expected_gauge_sha if gauge_direct else None,
     }
 
 
@@ -730,6 +807,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--torch-device", args.torch_device,
         "--kupl-legacy-layout", args.kupl_legacy_layout,
         "--gauge", case["gauge_path"],
+        *(["--gauge-sha256", str(case["gauge_sha256"])]
+          if case.get("gauge_sha256") else []),
         "--source", case["source_path"],
         "--lat", *(str(value) for value in args.lat),
         "--grid", *(str(value) for value in grid),
@@ -871,6 +950,17 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="LIME or HDF5 gauge; overrides --lime")
     parser.add_argument("--source", default=None,
                         help="optional HDF5 source [spin,color,x,y,z,t]")
+    parser.add_argument(
+        "--gauge-direct", action="store_true",
+        help="use the LIME gauge in place: rank 0 verifies --gauge-sha256 and "
+             "every rank reads only its own QDP slab (no gauge HDF5 copy)")
+    parser.add_argument(
+        "--gauge-sha256", default=None,
+        help="whole-file SHA256 of the LIME gauge; required by --gauge-direct")
+    parser.add_argument(
+        "--source-direct", action="store_true",
+        help="use the --source HDF5 in place instead of copying it into the "
+             "work directory (requires --source)")
     parser.add_argument("--lat", nargs=4, type=int, default=(8, 8, 8, 16),
                         help="small validation lattice; sub-volume of the input")
     parser.add_argument("--mass", type=float, default=None)

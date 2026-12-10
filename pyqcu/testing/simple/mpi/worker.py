@@ -81,6 +81,8 @@ def _run_kupl(args, comm: MPI.Comm) -> int:
 
     forwarded = [
         "--gauge", args.gauge,
+        *(["--gauge-sha256", str(args.gauge_sha256)]
+          if getattr(args, "gauge_sha256", None) else []),
         "--source", args.source,
         "--num-src", str(getattr(args, "num_src", 1)),
         *(["--mixed-coarse"]

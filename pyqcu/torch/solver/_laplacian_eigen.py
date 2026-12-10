@@ -124,6 +124,8 @@ import warnings
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import numpy as np
+
 # 裸 torch 的刻意例外（本库一般要求用 `import pyqcu.cann as _torch` 以兼容 NPU 复数）：
 #   - `torch.Generator` / `randn(..., generator=...)` 用于**可复现的固定起点**，
 #     而 `pyqcu.cann.randn` 的签名（pyqcu/cann/__init__.py:254）不接受 generator。
@@ -293,6 +295,88 @@ def _spectral_norm_estimate(matvec, v0, n_iter: int = 24) -> float:
     return float(estimate)
 
 
+def _plain_lanczos_lowest(matvec, v0, *, max_iter: int, tol: float,
+                          atol: Optional[float], verbose: bool = False):
+    """单向量三项递推 Lanczos，只求最低本征对（无全重正交、无重启）。
+
+    为 CPU 大格点本征生成而加。``tr_lanczos`` 每步做 O(ncv) 次全重正交，
+    c128 复数 matmul 在 Kunpeng/torch 1.12.1 上实测 6-8 s/步（L64、j≈50），
+    300 步不可接受。三项递推每步只有一次 matvec 和常数次向量运算
+    （~0.5 s/步），代价是基向量逐渐失去正交性（出现 ghost Ritz 值）——
+    对**最低**本征对的影响由末尾的直接真残差核验兜底：候选 Ritz 向量必须
+    通过 ``matvec(vec) - lam*vec`` 的独立核验才会被接受。
+
+    仅用于 ``n_conv == 1``；多本征对/重数仍走 ``tr_lanczos``。
+    """
+    if v0 is None:
+        raise ValueError("PYQCU::SOLVER::PLAINLANCZOS:\n v0 is required")
+    norm = tools.norm
+    v = v0 / norm(v0)
+    basis: List[Any] = [v]
+    alphas: List[float] = []
+    betas: List[float] = []
+    n_mv = 1
+
+    def _ritz():
+        # torch.linalg.eigh on the tridiagonal Hessenberg: the same LAPACK
+        # path `tr_lanczos._ritz` already uses, so no new dependency.  (Do not
+        # use numpy.linalg.eigh here: it measured unusably slow in this
+        # Kunpeng venv — a 400x400 real symmetric matrix did not return within
+        # two minutes, which was the growing per-step cost of the eigensolve.)
+        m = len(alphas)
+        matrix = torch.zeros((m, m), dtype=torch.float64)
+        for i in range(m):
+            matrix[i, i] = float(alphas[i])
+            if i + 1 < m:
+                matrix[i, i + 1] = float(betas[i])
+                matrix[i + 1, i] = float(betas[i])
+        theta, vectors = torch.linalg.eigh(matrix)
+        return float(theta[0]), vectors[:, :1].cpu().numpy()
+
+    def _combine(vectors) -> Any:
+        coeff = vectors[:, 0]
+        out = basis[0] * float(coeff[0])
+        for i in range(1, len(alphas)):
+            out = out + float(coeff[i]) * basis[i]
+        return out
+
+    def _threshold(lam: float, factor: float) -> float:
+        rel = factor * tol * max(abs(lam), 1e-30)
+        return rel if atol is None else max(rel, float(atol))
+
+    for j in range(int(max_iter)):
+        w = matvec(basis[-1])
+        n_mv += 1
+        alpha = float(_torch.vdot(basis[-1], w).real)
+        alphas.append(alpha)
+        w = w - alpha * basis[-1]
+        if j > 0:
+            w = w - betas[-1] * basis[-2]
+        beta = float(norm(w))
+        betas.append(beta)
+        if beta < 1e-14:
+            break
+        basis.append(w / beta)
+        if (j + 1) % 10 == 0 and len(alphas) >= 5:
+            lam, vectors = _ritz()
+            estimate = abs(beta * float(vectors[-1, 0]))
+            if verbose and ((j + 1) % 50 == 0 or estimate <= _threshold(lam, 1.0)):
+                print(f"PYQCU::SOLVER::PLAINLANCZOS:\n mv={n_mv} "
+                      f"lambda={lam:.12e} est_res={estimate:.3e}", flush=True)
+            if estimate <= _threshold(lam, 1.0):
+                vec = _combine(vectors)
+                true_res = float(norm(matvec(vec) - lam * vec))
+                n_mv += 1
+                if true_res <= _threshold(lam, 100.0):
+                    return ([lam], [vec],
+                            {"matvecs": n_mv, "iterations": j + 2})
+    if not alphas:
+        raise RuntimeError("PYQCU::SOLVER::PLAINLANCZOS:\n no Lanczos steps ran")
+    lam, vectors = _ritz()
+    vec = _combine(vectors)
+    return ([lam], [vec], {"matvecs": n_mv + 1, "iterations": len(alphas)})
+
+
 def laplacian_eigenpairs(
     *,
     n_conv: int = 1,
@@ -312,6 +396,7 @@ def laplacian_eigenpairs(
     deflation_shift: Optional[float] = None,
     mpi_mode: str = "auto",
     verbose: bool = True,
+    method: str = "tr_lanczos",
 ) -> Tuple[List[float], List[Any], Dict[str, Any]]:
     """求 3D Laplacian 的 ``n_conv`` 个最低（或最高）本征对。
 
@@ -402,6 +487,15 @@ def laplacian_eigenpairs(
             stacklevel=2,
         )
 
+    method_token = str(method).strip().lower()
+    if method_token not in ("tr_lanczos", "plain"):
+        raise ValueError(
+            "PYQCU::SOLVER::LAPLACIENEIGEN:\n "
+            f"method={method!r} 不支持；只支持 'tr_lanczos' / 'plain'")
+    if method_token == "plain" and int(n_conv) != 1:
+        raise ValueError(
+            "PYQCU::SOLVER::LAPLACIENEIGEN:\n "
+            "method='plain' 只实现 n_conv == 1（三项递推不带 deflation 基）")
     mpi_mode_token = str(mpi_mode).strip().lower()
     if mpi_mode_token not in _MPI_MODES:
         raise ValueError(
@@ -424,16 +518,23 @@ def laplacian_eigenpairs(
 
     counters = {"matvecs": 0, "lanczos": 0}
 
+    session = None
+    if str(backend) != "reference":
+        from pyqcu.torch.tools._laplacian import laplacian_matvec_session
+        session = laplacian_matvec_session(
+            start, backend=backend, gauge=gauge, device=device, dtype=None)
+
     def base_matvec(x):
         counters["matvecs"] += 1
-        out = laplacian_matvec(
-            x,
-            backend=backend,
-            gauge=gauge,
-            boundary_phase=boundary_phase,
-            device=device,
-            dtype=None,
-        )
+        out = (session.matvec(x) if session is not None else
+               laplacian_matvec(
+                   x,
+                   backend=backend,
+                   gauge=gauge,
+                   boundary_phase=boundary_phase,
+                   device=device,
+                   dtype=None,
+               ))
         return out if sign > 0.0 else -out
 
     with _reduction_scope(mpi_mode_token, verbose) as reduction:
@@ -479,16 +580,21 @@ def laplacian_eigenpairs(
                     start_i = start_i.to(start.device)
                 start_i = orthonormalize(start_i)
             counters["lanczos"] += 1
-            theta, ritz = tr_lanczos(
-                matvec=deflated_matvec,
-                v0=start_i,
-                ncv=int(ncv),
-                k=1,
-                tol=float(tol),
-                max_iter=int(max_iter),
-                verbose=verbose,
-                atol=atol,
-            )
+            if method_token == "plain":
+                theta, ritz, _plain_info = _plain_lanczos_lowest(
+                    deflated_matvec, start_i, max_iter=int(max_iter),
+                    tol=float(tol), atol=atol, verbose=verbose)
+            else:
+                theta, ritz = tr_lanczos(
+                    matvec=deflated_matvec,
+                    v0=start_i,
+                    ncv=int(ncv),
+                    k=1,
+                    tol=float(tol),
+                    max_iter=int(max_iter),
+                    verbose=verbose,
+                    atol=atol,
+                )
             lam = float(theta[0])
             vec = orthonormalize(ritz[0])
             kept.append(vec)
@@ -506,9 +612,11 @@ def laplacian_eigenpairs(
         # ---- 真残差 / 正交归一 ----
         true_residuals: List[float] = []
         for lam, vec in zip(evals, evecs):
-            residual = laplacian_matvec(vec, backend=backend, gauge=gauge,
-                                        boundary_phase=boundary_phase,
-                                        device=device, dtype=None) - lam * vec
+            residual = (session.matvec(vec) if session is not None else
+                        laplacian_matvec(
+                            vec, backend=backend, gauge=gauge,
+                            boundary_phase=boundary_phase,
+                            device=device, dtype=None)) - lam * vec
             counters["matvecs"] += 1
             true_residuals.append(float(tools.norm(residual)))
 
@@ -518,6 +626,9 @@ def laplacian_eigenpairs(
                 overlap = abs(complex(tools.vdot(evecs[i], evecs[j])))
                 target = 1.0 if i == j else 0.0
                 ortho_error = max(ortho_error, abs(overlap - target))
+
+    if session is not None:
+        session.close()
 
     def gate(lam: float) -> float:
         relative = float(tol) * max(abs(lam), 1e-30)

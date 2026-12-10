@@ -64,6 +64,10 @@ class NumpyTensor:
         return bool(self.array.flags.c_contiguous)
 
     @property
+    def size(self) -> int:
+        return int(self.array.size)
+
+    @property
     def dtype(self) -> str:
         # The shared KUPL ctypes binding validates operand dtypes against the
         # ABI ``params[_DATA_TYPE_]`` (applyMultigridBuildNullVectorsQcu and
@@ -309,7 +313,33 @@ def main(argv=None) -> int:
     parser.add_argument("--max-iter", type=int, default=1000)
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
     parser.add_argument("--gauge", default=None)
+    parser.add_argument("--gauge-sha256", default=None,
+                        help="expected SHA256 of a LIME gauge; every rank "
+                             "memory-maps only its own rank slab")
+    parser.add_argument("--gauge-h5", default=None,
+                        help="pre-smeared HDF5 gauge [3,3,4,x,y,z,t]; each "
+                             "rank reads only its own spatial slab")
     parser.add_argument("--source", default=None)
+    parser.add_argument("--source-eig", default=None,
+                        help="Laplacian eigenvector .npy [3,Lx,Ly,Lz]; inject "
+                             "it spin-diagonally at --source-t into the "
+                             "4-spin MRHS source (refer/sush convention)")
+    parser.add_argument("--source-random", type=int, default=None,
+                        help="seed for a per-rank random source; reference "
+                             "timing runs only (not a physics source)")
+    parser.add_argument("--source-t", type=int, default=0,
+                        help="global time slice filled by --source-eig")
+    parser.add_argument("--lattice-grid", nargs=4, type=int, default=None,
+                        help="4D process grid; the product must equal MPI size")
+    parser.add_argument("--boundary-phase", nargs=4, type=int, default=None,
+                        help="four-direction global boundary phase, e.g. 1 1 1 -1")
+    parser.add_argument("--stout-nstep", type=int, default=0,
+                        help="stout smearing steps applied to the 4D gauge "
+                             "before the Clover build (refer/sush: 1)")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument("--stout-convention", choices=("quda", "legacy"),
+                        default="quda")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_kupl_bistabcg.json")
@@ -325,13 +355,100 @@ def main(argv=None) -> int:
     if lattice[3] % 2:
         parser.error("KUPL requires an even time extent")
 
-    gauge_full, metadata = load_gauge(args.gauge, lattice, dtype)
-    gauge = qcu_gauge_to_kupl(gauge_full)
-    source_full = load_source(args.source, lattice, args.seed, dtype)
-    source = qcu_fermion_to_kupl(source_full)
+    # ---- MPI geometry ----
+    try:
+        from mpi4py import MPI
+        comm = MPI.COMM_WORLD
+    except Exception:  # noqa: BLE001 - single-process runs have no mpi4py
+        comm = None
+    rank = int(comm.Get_rank()) if comm is not None else 0
+    size = int(comm.Get_size()) if comm is not None else 1
+    grid = (tuple(int(value) for value in args.lattice_grid)
+            if args.lattice_grid is not None else (1, 1, 1, 1))
+    if int(np.prod(grid)) != size:
+        parser.error(f"--lattice-grid {grid} product != MPI size {size}")
+    from pyqcu.testing.simple.mpi._common import local_geometry
+    local_lattice, local_starts, coordinate = local_geometry(lattice, grid, rank)
+
+    # ---- gauge: rank slab (production LIME) or whole-field fallback ----
+    if args.gauge_sha256 is not None:
+        from pyqcu.testing.simple._lime import read_lime_gauge_slab
+        from pyqcu.testing.simple.mpi._common import (
+            is_lime_file, lime_metadata)
+        from pyqcu.tools._legacy_mg_cache import file_sha256
+        gauge_path = (resolve_path(args.gauge, resolve_path(None, args.gauge))
+                      if args.gauge is not None else None)
+        if gauge_path is None or not is_lime_file(gauge_path):
+            parser.error("--gauge-sha256 requires a LIME --gauge")
+        actual_sha = file_sha256(gauge_path) if rank == 0 else None
+        actual_sha = (str(comm.bcast(actual_sha, root=0))
+                      if comm is not None else str(actual_sha))
+        expected_sha = str(args.gauge_sha256).strip().lower()
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"gauge file sha256 mismatch: {actual_sha} != {expected_sha}")
+        gauge_local = qdp_gauge_to_qcu(
+            read_lime_gauge_slab(gauge_path, local_starts, local_lattice))
+        metadata = lime_metadata(gauge_path)
+    elif args.gauge_h5 is not None:
+        import h5py
+        gauge_path = resolve_path(
+            args.gauge_h5, resolve_path(None, args.gauge_h5))
+        spatial = tuple(
+            slice(int(local_starts[axis]),
+                  int(local_starts[axis] + local_lattice[axis]))
+            for axis in range(4))
+        with h5py.File(gauge_path, "r") as handle:
+            dataset = handle["data"]
+            expected = (3, 3, 4, *lattice)
+            if tuple(dataset.shape) != expected:
+                raise ValueError(
+                    f"--gauge-h5 expects {expected}, got {tuple(dataset.shape)}")
+            gauge_local = np.ascontiguousarray(
+                dataset[(slice(None), slice(None), slice(None), *spatial)],
+                dtype=dtype)
+        metadata = {}
+    elif size > 1:
+        parser.error("multi-rank runs require --gauge-sha256 or --gauge-h5")
+    else:
+        gauge_full, metadata = load_gauge(args.gauge, lattice, dtype)
+        gauge_local = gauge_full
+
+    gauge = qcu_gauge_to_kupl(gauge_local)
+
+    # ---- source: spin-diagonal eigenvector injection (refer/sush MRHS) ----
+    if args.source_eig is not None:
+        vector = np.load(
+            resolve_path(args.source_eig, resolve_path(None, args.source_eig)))
+        vector = np.asarray(vector)
+        expected = (3, *lattice[:3])
+        if vector.shape != expected:
+            raise ValueError(
+                f"--source-eig expects {expected}, got {vector.shape}")
+        lx, ly, lz, lt = local_lattice
+        xs, ys, zs, ts = local_starts
+        slab = vector[:, xs:xs + lx, ys:ys + ly, zs:zs + lz]
+        source_local = np.zeros((4, 3, lx, ly, lz, lt), dtype=dtype)
+        t_local = int(args.source_t) - ts
+        if 0 <= t_local < lt:
+            # Spin-diagonal MRHS (refer/sush): source spin component ``s``
+            # carries the colour eigenvector, the other spin components are 0.
+            for spin in range(4):
+                source_local[spin, :, :, :, :, t_local] = slab
+        del vector, slab
+    elif args.source_random is not None:
+        rng = np.random.default_rng(int(args.source_random) + 1000 * rank)
+        source_local = (
+            rng.standard_normal((4, 3, *local_lattice))
+            + 1j * rng.standard_normal((4, 3, *local_lattice))).astype(dtype)
+    elif size > 1:
+        parser.error("multi-rank runs require --source-eig or --source-random")
+    else:
+        source_local = load_source(args.source, lattice, args.seed, dtype)
+    source = qcu_fermion_to_kupl(source_local)
     solution = np.zeros_like(source)
-    clover_even = np.empty((4, 3, 4, 3, *lattice[:3], lattice[3] // 2),
-                           dtype=dtype)
+    clover_even = np.empty(
+        (4, 3, 4, 3, *local_lattice[:3], local_lattice[3] // 2), dtype=dtype)
     clover_odd = np.empty_like(clover_even)
     clover_even_inv = np.empty_like(clover_even)
     clover_odd_inv = np.empty_like(clover_even)
@@ -340,19 +457,44 @@ def main(argv=None) -> int:
         "reference_mass", metadata.get("mass", DEFAULT_MASS)))
     csw = resolve_csw(args.csw, metadata)
     kappa = 1.0 / (2.0 * mass + 8.0)
+    # The KUPL ABI reads params[_LAT_*_] as the rank's **local** extents
+    # (`make_geometry` uses them directly; the grid only selects neighbours).
+    # Passing the global lattice made every rank write grid-product times past
+    # its buffers and crashed compute_clover on all multi-rank runs.
     params, argv, set_ptrs = make_params(
-        lattice, mass, args.atol, csw, dtype, args.max_iter)
-    wrapped = {
-        name: NumpyTensor(array) for name, array in {
-            "gauge": gauge, "source": source, "solution": solution,
-            "even": clover_even, "odd": clover_odd,
-            "even_inv": clover_even_inv, "odd_inv": clover_odd_inv,
-            "params": params, "argv": argv, "set_ptrs": set_ptrs,
-        }.items()
+        local_lattice, mass, args.atol, csw, dtype, args.max_iter,
+        grid=grid, rank=rank, size=size)
+    phase = None
+    if args.boundary_phase is not None:
+        from pyqcu import tools as _tools
+        phase = _tools.normalize_boundary_phase(args.boundary_phase)
+        set_ptrs[_kupl_define._SET_PTRS_BOUNDARY_PHASE_] = int(
+            _tools.encode_boundary_phase(phase))
+    smeared_gauge = (np.zeros_like(gauge)
+                     if int(args.stout_nstep) > 0 else None)
+    entries = {
+        "gauge": gauge, "source": source, "solution": solution,
+        "even": clover_even, "odd": clover_odd,
+        "even_inv": clover_even_inv, "odd_inv": clover_odd_inv,
+        "params": params, "argv": argv, "set_ptrs": set_ptrs,
     }
+    if smeared_gauge is not None:
+        entries["smeared"] = smeared_gauge
+    wrapped = {name: NumpyTensor(array) for name, array in entries.items()}
 
     qcu.applyInitQcu(wrapped["set_ptrs"], wrapped["params"], wrapped["argv"])
     try:
+        if smeared_gauge is not None:
+            # Native KUPL stout on the parity-compressed gauge (MPI halo
+            # included).  Using the same kernel for the eigen basis and the
+            # solve guarantees both see the identical smeared field.
+            qcu.applyStoutSmearQcu(
+                wrapped["smeared"], wrapped["gauge"], wrapped["set_ptrs"],
+                wrapped["params"], int(args.stout_nstep),
+                float(args.stout_rho), int(args.stout_dir_ignore),
+                args.stout_convention)
+            gauge = smeared_gauge
+            wrapped["gauge"] = wrapped["smeared"]
         params[SET_PLAN] = PLAN_CLOVER
         params[PARITY] = 0
         qcu.applyCloversQcu(
@@ -374,12 +516,19 @@ def main(argv=None) -> int:
     finally:
         qcu.applyEndQcu(wrapped["set_ptrs"], wrapped["params"])
 
-    residual = relative_full_residual(
-        source, solution, gauge, clover_even, clover_odd, kappa)
+    if size > 1:
+        from pyqcu.testing.simple.kupl_residual import (
+            distributed_relative_residual)
+        residual = distributed_relative_residual(
+            solution, source, gauge, clover_even, clover_odd, kappa,
+            comm, coordinate, grid, phase=phase)
+    else:
+        residual = relative_full_residual(
+            source, solution, gauge, clover_even, clover_odd, kappa)
     converged, status, acceptance = convergence_status(
         residual, args.atol, dtype=dtype)
     solution_full = None
-    if args.output:
+    if args.output and size == 1:
         solution_full = kupl_fermion_to_qcu(solution)
         output = resolve_path(args.output, resolve_path(None, args.output))
         write_h5(output, solution_full, metadata={
@@ -399,13 +548,33 @@ def main(argv=None) -> int:
         "final_true_residual": residual, "residual_acceptance": acceptance,
         "atol_relaxed_by_dtype_floor": acceptance_relaxed(
             residual, args.atol, dtype=dtype),
-        "residual_source": "independent NumPy full Wilson-Clover reconstruction",
+        "residual_source": ("independent NumPy distributed Wilson-Clover "
+                            "reconstruction" if size > 1 else
+                            "independent NumPy full Wilson-Clover reconstruction"),
         "converged": converged, "gflops": gflops,
+        "process_grid": [int(value) for value in grid],
+        "rank_count": size,
+        "rank": rank,
+        "local_lattice": [int(value) for value in local_lattice],
+        "boundary_phase": None if phase is None else [int(value) for value in phase],
+        "mixed_precision": os.environ.get("KUPL_CLOVER_MIXED"),
+        "gauge_h5": (None if args.gauge_h5 is None
+                     else str(resolve_path(args.gauge_h5,
+                                           resolve_path(None, args.gauge_h5)))),
+        "source_mode": ("eigen" if args.source_eig is not None else "field"),
+        "source_t": int(args.source_t) if args.source_eig is not None else None,
+        "stout": {"nstep": int(args.stout_nstep),
+                  "rho": float(args.stout_rho),
+                  "dir_ignore": int(args.stout_dir_ignore),
+                  "convention": str(args.stout_convention)},
         "memory": cpu_memory_snapshot(), "status": status,
     }
-    report_path = resolve_path(args.report, DATA_DIR / args.report)
-    write_json(report_path, report)
-    print(json.dumps(report, ensure_ascii=False))
+    if rank == 0:
+        report_path = resolve_path(args.report, DATA_DIR / args.report)
+        write_json(report_path, report)
+        print(json.dumps(report, ensure_ascii=False))
+    if comm is not None:
+        comm.Barrier()
     return 0 if status != "FAIL" else 1
 
 

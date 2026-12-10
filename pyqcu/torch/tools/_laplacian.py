@@ -258,3 +258,118 @@ def laplacian_matvec(
     if dtype is not None and out.dtype != dtype:
         out = out.to(dtype)
     return out
+
+
+class NativeLaplacianSession:
+    """One ``applyInitQcu`` / many ``applyLaplacianQcu`` / one ``applyEndQcu``.
+
+    The eigensolver applies the same native Laplacian hundreds of times with
+    one fixed gauge.  Re-entering the single-operation transaction per matvec
+    re-initialises the backend and copies the full gauge each time (measured
+    ~17 s per matvec at L64 on one rank, which makes eigensolves at scale
+    infeasible).  A session keeps the native set alive across the iteration
+    and is closed explicitly by the caller; the one-shot ``laplacian_matvec``
+    behaviour is unchanged.
+    """
+
+    def __init__(self, x, *, backend: str = "kupl", gauge=None, grid=None,
+                 device=None, dtype=None):
+        if backend not in ("cuda", "kupl"):
+            raise ValueError(
+                f"NativeLaplacianSession 只支持 'cuda'/'kupl'，收到 {backend!r}")
+        if x.ndim != 4:
+            raise ValueError(f"原生 Laplacian 需要 [3, Lx, Ly, Lz]，收到 {tuple(x.shape)}")
+        if gauge is None:
+            raise ValueError(f"backend={backend!r} 需要传入 gauge（形状 [3,3,3,Lx,Ly,Lz]）")
+        color, lx, ly, lz = x.shape
+        if color != 3:
+            raise ValueError(f"色维必须是 3，收到 {color}")
+        if tuple(gauge.shape) != (3, 3, 3, lx, ly, lz):
+            raise ValueError(
+                f"gauge 形状应为 {(3, 3, 3, lx, ly, lz)}，收到 {tuple(gauge.shape)}")
+        if gauge.dtype != x.dtype:
+            raise ValueError(
+                f"backend={backend!r} 需要 gauge 与场的 dtype 一致，"
+                f"收到 gauge={gauge.dtype} / x={x.dtype}")
+
+        from pyqcu.cuda import define
+        if backend == "cuda":
+            from pyqcu.cuda import qcu as native
+        else:
+            from pyqcu.kupl import qcu as native
+
+        if device is not None and getattr(x, "device", None) != device:
+            x = x.to(device)
+        self._out = _torch.zeros_like(x)
+        self._gauge = gauge
+        self._out_dtype = dtype
+        self._native = native
+
+        params = define.params.clone()
+        params[define._LAT_X_] = lx
+        params[define._LAT_Y_] = ly
+        params[define._LAT_Z_] = lz
+        params[define._LAT_T_] = 1
+        params[define._LAT_XYZT_] = lx * ly * lz
+        params[define._SET_PLAN_] = define._SET_PLAN_N_2_
+        selected_grid = (tuple(int(value) for value in grid)
+                         if grid is not None else _native_process_grid(define))
+        if len(selected_grid) != 4 or any(value <= 0 for value in selected_grid):
+            raise ValueError("grid must contain four positive integers")
+        if int(selected_grid[3]) != 1:
+            raise ValueError(
+                "the native 3D Laplacian requires grid[3] == 1, "
+                f"got {selected_grid}")
+        grid_product = (int(selected_grid[0]) * int(selected_grid[1]) *
+                        int(selected_grid[2]) * int(selected_grid[3]))
+        if grid_product != int(define.size):
+            raise ValueError(
+                f"grid {selected_grid} does not match MPI_COMM_WORLD size "
+                f"{int(define.size)}")
+        params[define._GRID_X_], params[define._GRID_Y_], \
+            params[define._GRID_Z_], params[define._GRID_T_] = selected_grid
+        params[define._NODE_RANK_] = int(define.rank)
+        params[define._NODE_SIZE_] = int(define.size)
+        params[define._DATA_TYPE_] = int(define.epytd(x.dtype).item())
+        self._set_ptrs = define.set_ptrs.clone()
+        self._params = params
+        self._argv = define.make_argv(
+            float(define.argv[define._MASS_]),
+            atol=float(define.argv[define._ATOL_]),
+            sigma=float(define.argv[define._SIGMA_]),
+            csw=float(define.argv[define._CSW_]),
+            data_type=int(params[define._DATA_TYPE_]))
+        self._closed = False
+        native.applyInitQcu(self._set_ptrs, self._params, self._argv)
+
+    def matvec(self, x):
+        if self._closed:
+            raise RuntimeError("NativeLaplacianSession is closed")
+        if tuple(x.shape) != tuple(self._out.shape):
+            raise ValueError(
+                f"session matvec shape {tuple(x.shape)} != "
+                f"{tuple(self._out.shape)}")
+        self._native.applyLaplacianQcu(
+            self._out, x, self._gauge, self._set_ptrs, self._params)
+        out = self._out.clone()
+        if self._out_dtype is not None and out.dtype != self._out_dtype:
+            out = out.to(self._out_dtype)
+        return out
+
+    def close(self) -> None:
+        if not self._closed:
+            self._native.applyEndQcu(self._set_ptrs, self._params)
+            self._closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+
+def laplacian_matvec_session(x, *, backend: str = "kupl", gauge=None,
+                             grid=None, device=None, dtype=None):
+    """Open a reusable native-Laplacian session (see :class:`NativeLaplacianSession`)."""
+    return NativeLaplacianSession(
+        x, backend=backend, gauge=gauge, grid=grid, device=device, dtype=dtype)
