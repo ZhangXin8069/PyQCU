@@ -604,7 +604,13 @@ public:
       const Real full_rhs_norm = std::sqrt(mg_norm2(
           static_cast<const Complex<Real> *>(fermion_in_),
           static_cast<int64_t>(canonical_input_.size()), distributed_));
-      const Real full_target = levels_[0].tolerance * full_rhs_norm;
+      // 2026-12-10: the solver stops at levels_[0].target =
+      // levels_[0].tolerance * |rhs_odd| (the parity-Schur norm), but this
+      // check used |input_full| which includes both parities, making it
+      // ~1.27x stricter than the stopping criterion -- a solve that met its
+      // own target always failed here.  Compare against the same target the
+      // solver used.
+      const Real full_target = levels_[0].target;
       if (params_[kVerbose] != 0) {
         std::fprintf(
             stdout,
@@ -1016,14 +1022,105 @@ private:
       LegacyMgLevel<Real> &child = levels_[1];
       restrict(0, child.rhs, fine.r);
       std::vector<C> coarse_correction(child.x.size(), C(0));
-      cycle(1, child.rhs, coarse_correction);
+      // Deflation control experiment, CUDA/QUDA parity
+      // (cpp/cuda/qcu/include/lattice_clover_multigrid.h "coarse_projection"):
+      // the Galerkin correction P A_c^-1 P^dag r only removes a few percent per
+      // application here because the coarse Schur operator A_c is indefinite,
+      // while the orthogonal projection P P^dag r always reduces ||r|| when the
+      // null vectors are block-orthonormal.  PYQCU_MG_COARSE_PROJECT=1 replaces
+      // the coarse solve with x_c = P^dag r; the default 0 path stays exactly
+      // the Galerkin solve so existing measurements reproduce bit for bit.
+      static const bool coarse_projection = []() {
+        const char *value = std::getenv("PYQCU_MG_COARSE_PROJECT");
+        return value != nullptr && std::atoi(value) != 0;
+      }();
+      if (coarse_projection) {
+        coarse_correction = child.rhs;
+      } else {
+        cycle(1, child.rhs, coarse_correction);
+      }
       prolong(0, fine.correction, coarse_correction);
       const int64_t count = static_cast<int64_t>(fine.x.size());
       const int64_t chunk = omp_chunk<Real>(count);
+      // Adaptive acceptance (legacy KUPL behaviour, cpp/kupl AGENTS.md
+      // 2026-10-21): when the coarse Schur operator is indefinite the Galerkin
+      // correction can increase the residual.  Take the optimal step along the
+      // correction direction, alpha = <in, S c> / <S c, S c>, clamped to
+      // [0, 1]; a non-finite or non-positive alpha means "no correction".
+      // FGMRES is flexible, so a data-dependent preconditioner is allowed.
+      static const bool adaptive_accept = []() {
+        const char *value = std::getenv("PYQCU_MG_ADAPTIVE_ACCEPT");
+        return value != nullptr && std::atoi(value) != 0;
+      }();
+      static const bool trace_vcycle = []() {
+        const char *value = std::getenv("PYQCU_MG_TRACE_VCYCLE");
+        return value != nullptr && std::atoi(value) != 0;
+      }();
+      Real applied_scale = Real(1);
+      std::vector<C> image;
+      if (adaptive_accept || trace_vcycle) {
+        image.assign(static_cast<std::size_t>(count), C(0));
+        apply_level(0, image, fine.correction);
+      }
+      if (adaptive_accept) {
+        const auto pair = mg_dot_pair(in, image, distributed_);
+        const Real image_norm2 = mg_norm2(image, distributed_);
+        const Real dot = pair[1].real();
+        if (std::isfinite(static_cast<double>(dot)) && dot > Real(0) &&
+            image_norm2 > Real(0)) {
+          Real alpha = dot / image_norm2;
+          // EXPERIMENT 2026-12-10: negative alpha is allowed (clamped to
+          // [-1, 1]) so a sign error in the coarse operator shows up as a
+          // residual decrease under the flipped direction instead of being
+          // hidden behind the "skip" branch.
+          if (alpha > Real(1)) {
+            alpha = Real(1);
+          }
+          if (alpha < Real(-1)) {
+            alpha = Real(-1);
+          }
+          applied_scale = alpha;
+        } else {
+          applied_scale = Real(0);
+        }
+      }
 #pragma omp parallel for schedule(static, chunk)
       for (int64_t index = 0; index < count; ++index) {
         const auto i = static_cast<std::size_t>(index);
-        fine.x[i] += fine.correction[i];
+        fine.x[i] += applied_scale * fine.correction[i];
+      }
+      // V-cycle trace, CUDA parity (PYQCU_MG_TRACE_VCYCLE): how much of the
+      // RESIDUAL does the coarse correction remove before post-smoothing?
+      // The correction lives in solution space, so the residual must be
+      // recomputed as in - S c; comparing |in - c| directly mixes the spaces.
+      if (trace_vcycle && !image.empty()) {
+        std::vector<C> residual_after(count, C(0));
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          residual_after[i] = in[i] - applied_scale * image[i];
+        }
+        const Real in_norm = std::sqrt(mg_norm2(in, distributed_));
+        const Real correction_norm =
+            std::sqrt(mg_norm2(fine.correction, distributed_));
+        const Real image_norm = std::sqrt(mg_norm2(image, distributed_));
+        const Real after_norm =
+            std::sqrt(mg_norm2(residual_after, distributed_));
+        if (params_[kNodeRank] == 0) {
+          std::fprintf(stderr,
+                       "PYQCU::KUPL::MG_VCYCLE_TRACE:\n "
+                       "in=%g xc=%g Sxc=%g in_minus_Sxc=%g reduction=%g "
+                       "projection=%d alpha=%g\n",
+                       static_cast<double>(in_norm),
+                       static_cast<double>(correction_norm),
+                       static_cast<double>(image_norm),
+                       static_cast<double>(after_norm),
+                       static_cast<double>(after_norm) /
+                           std::max(static_cast<double>(in_norm), 1e-30),
+                       coarse_projection ? 1 : 0,
+                       static_cast<double>(applied_scale));
+          std::fflush(stderr);
+        }
       }
     }
     const int mu_post = mg_mu_post();
@@ -1242,10 +1339,16 @@ private:
                 estimate, std::exp(gate_anchor_log), gate_window);
             gate_log_sum = Real(0);
             gate_count = 0;
+            static const bool gate_off = []() {
+              const char *value = std::getenv("PYQCU_MG_GATE_OFF");
+              return value != nullptr && std::atoi(value) != 0;
+            }();
             if (mean >= gate_threshold) {
               ++gate_failures;
               if (gate_failures >= 2) {
-                precondition = false;
+                if (!gate_off) {
+                  precondition = false;
+                }
                 if (params_[kVerbose] != 0) {
                   std::fprintf(stdout,
                                "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "

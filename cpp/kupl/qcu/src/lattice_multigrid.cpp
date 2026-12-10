@@ -1414,33 +1414,71 @@ void LatticeSet<Real>::build_local_stencil_serial(
       }
       tick(4);
 
+      // multigrid_null_index(out, component, x, y, z, t, ...) is a mixed-radix
+      // index of the form out * (e * S) + component * S + site_part(x, y, z,
+      // t), S = Xc*bx*Yc*by*Zc*bz*Tc*bt.  Compute S and each block site's
+      // site_part once instead of eight divisions and ten multiplies per
+      // (out, component, site) triple.  The summation order is unchanged.
+      const int null_bx = Xf / Xc;
+      const int null_by = Yf / Yc;
+      const int null_bz = Zf / Zc;
+      const int null_bt = Tf / Tc;
+      const std::size_t null_component_stride =
+          static_cast<std::size_t>(Xc) * null_bx * Yc * null_by * Zc *
+          null_bz * Tc * null_bt;
+      const std::size_t null_out_stride = null_component_stride * e;
+      const int64_t projection_block_volume = static_cast<int64_t>(block[0]) *
+                                              block[1] * block[2] * block[3];
+      std::vector<std::size_t> projection_site_base(
+          static_cast<std::size_t>(projection_block_volume));
+      std::vector<int64_t> projection_site_index(
+          static_cast<std::size_t>(projection_block_volume));
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const auto &point = points[pi];
+        int64_t cursor = 0;
+        for (int dx = 0; dx < block[0]; ++dx) {
+          for (int dy = 0; dy < block[1]; ++dy) {
+            for (int dz = 0; dz < block[2]; ++dz) {
+              for (int dt = 0; dt < block[3]; ++dt) {
+                const int x = point[0] * block[0] + dx;
+                const int y = point[1] * block[1] + dy;
+                const int z = point[2] * block[2] + dz;
+                const int t = point[3] * block[3] + dt;
+                std::size_t base = static_cast<std::size_t>(point[0]);
+                base = base * null_bx + dx;
+                base = base * Yc + point[1];
+                base = base * null_by + dy;
+                base = base * Zc + point[2];
+                base = base * null_bz + dz;
+                base = base * Tc + point[3];
+                base = base * null_bt + dt;
+                projection_site_base[static_cast<std::size_t>(cursor)] = base;
+                projection_site_index[static_cast<std::size_t>(cursor)] =
+                    site_linear(x, y, z, t);
+                ++cursor;
+              }
+            }
+          }
+        }
         for (int out = 0; out < E; ++out) {
           C sum(0);
-          for (int dx = 0; dx < block[0]; ++dx) {
-            for (int dy = 0; dy < block[1]; ++dy) {
-              for (int dz = 0; dz < block[2]; ++dz) {
-                for (int dt = 0; dt < block[3]; ++dt) {
-                  const int x = point[0] * block[0] + dx;
-                  const int y = point[1] * block[1] + dy;
-                  const int z = point[2] * block[2] + dz;
-                  const int t = point[3] * block[3] + dt;
-                  const int64_t site = site_linear(x, y, z, t);
-                  for (int component = 0; component < e; ++component) {
-                    const C projector = lonv[multigrid_null_index(
-                        out, component, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc,
-                        Yc, Zc, Tc)];
-                    const C value =
-                        schur[static_cast<int64_t>(component) * half_sites +
-                              site];
-                    sum += C(projector.real() * value.real() +
-                                 projector.imag() * value.imag(),
-                             projector.real() * value.imag() -
-                                 projector.imag() * value.real());
-                  }
-                }
-              }
+          const C *null_out = lonv + static_cast<std::size_t>(out) *
+                                         null_out_stride;
+          for (int64_t slot = 0; slot < projection_block_volume; ++slot) {
+            const int64_t site =
+                projection_site_index[static_cast<std::size_t>(slot)];
+            const std::size_t base =
+                projection_site_base[static_cast<std::size_t>(slot)];
+            for (int component = 0; component < e; ++component) {
+              const C projector =
+                  null_out[base + static_cast<std::size_t>(component) *
+                                      null_component_stride];
+              const C value =
+                  schur[static_cast<int64_t>(component) * half_sites + site];
+              sum += C(projector.real() * value.real() +
+                           projector.imag() * value.imag(),
+                       projector.real() * value.imag() -
+                           projector.imag() * value.real());
             }
           }
           coefficient[pi][static_cast<std::size_t>(out) * E + probe] = sum;
@@ -1781,16 +1819,22 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   auto *hdg = static_cast<C *>(hop_diag);
 
   const bool stencil_trace = std::getenv("KUPL_MG_STENCIL_TRACE") != nullptr;
+  auto trace_clock = std::chrono::steady_clock::now();
   const auto trace_stage = [&](const char *stage) {
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed =
+        std::chrono::duration<double>(now - trace_clock).count();
+    trace_clock = now;
     if (!stencil_trace) {
       return;
     }
     std::fprintf(stderr,
                  "PYQCU::KUPL::MG_TRACE:\n rank=%d/%d stage=%s "
-                 "grid=%d,%d,%d,%d ghost=%d,%d,%d,%d\n",
-                 geometry_.rank, geometry_.size, stage, geometry_.grid[0],
-                 geometry_.grid[1], geometry_.grid[2], geometry_.grid[3],
-                 null_ghost[0], null_ghost[1], null_ghost[2], null_ghost[3]);
+                 "elapsed=%.3f grid=%d,%d,%d,%d ghost=%d,%d,%d,%d\n",
+                 geometry_.rank, geometry_.size, stage, elapsed,
+                 geometry_.grid[0], geometry_.grid[1], geometry_.grid[2],
+                 geometry_.grid[3], null_ghost[0], null_ghost[1],
+                 null_ghost[2], null_ghost[3]);
     std::fflush(stderr);
   };
   trace_stage("frames");
@@ -2032,6 +2076,46 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       static_cast<std::size_t>(stencil_threads));
   std::vector<std::vector<C>> coefficient_buffers(
       static_cast<std::size_t>(stencil_threads));
+  // Section 20.4 (logs/v20261210.txt): gauge views of a window site depend
+  // only on the site and the `other` parity, never on the probe column.  Cache
+  // them once per coarse site instead of rebuilding them for every probe.
+  using GaugeViews = std::array<GaugeView<Real>, kDim>;
+  std::vector<std::vector<GaugeViews>> probe_forward_gauge_buffers(
+      static_cast<std::size_t>(stencil_threads));
+  std::vector<std::vector<GaugeViews>> probe_backward_gauge_buffers(
+      static_cast<std::size_t>(stencil_threads));
+  // The second dslash runs with the target parity at the same sites for every
+  // probe column, so its eight gauge views per site are also probe-independent.
+  // The visited sites span [base-block, base+2*block) on periodically wrapped
+  // axes and [base-2, base+block+2) on distributed axes (see the spec windows
+  // below); cache that box once per coarse site.
+  // Stage timers (KUPL_MG_PROBE_TIMERS=1): setup / window dslash / second
+  // dslash / projection / output writes, accumulated per thread.
+  std::vector<double> stage_seconds(
+      static_cast<std::size_t>(5 * stencil_threads), 0.0);
+  const bool probe_timers = std::getenv("KUPL_MG_PROBE_TIMERS") != nullptr;
+  std::vector<std::vector<GaugeViews>> parity_forward_gauge_buffers(
+      static_cast<std::size_t>(stencil_threads));
+  std::vector<std::vector<GaugeViews>> parity_backward_gauge_buffers(
+      static_cast<std::size_t>(stencil_threads));
+  // Offsets are relative to the probe block base.  A periodically wrapped axis
+  // reaches the blocks at ±1 coarse step, i.e. [base-block, base+2*block); the
+  // cache index wraps those deltas modulo the fine extent so a raw coordinate
+  // and its wrapped twin share one slot.  A distributed axis stays inside
+  // [base-2, base+block+2).
+  std::array<int, kDim> parity_box_lower{};
+  std::array<int64_t, kDim> parity_box_extent{};
+  int64_t parity_box_volume = 1;
+  for (int dim = 0; dim < kDim; ++dim) {
+    if (null_ghost[dim] == 0) {
+      parity_box_lower[dim] = -block[dim];
+      parity_box_extent[dim] = 3 * block[dim];
+    } else {
+      parity_box_lower[dim] = -2;
+      parity_box_extent[dim] = block[dim] + 4;
+    }
+    parity_box_volume *= parity_box_extent[dim];
+  }
   for (int thread = 0; thread < stencil_threads; ++thread) {
     even_buffers[static_cast<std::size_t>(thread)].resize(
         static_cast<std::size_t>(expanded_volume) * e);
@@ -2039,10 +2123,33 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         static_cast<std::size_t>(block_volume) * e);
     coefficient_buffers[static_cast<std::size_t>(thread)].resize(
         static_cast<std::size_t>(E));
+    probe_forward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
+        static_cast<std::size_t>(expanded_volume));
+    probe_backward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
+        static_cast<std::size_t>(expanded_volume));
+    parity_forward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
+        static_cast<std::size_t>(parity_box_volume));
+    parity_backward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
+        static_cast<std::size_t>(parity_box_volume));
   }
   const Real kappa2 = kappa() * kappa();
 
   const auto progress = std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
+  // Section 20.4 A/B switch: unset/0 keeps the cached gauge views (default),
+  // 1 restores the historical per-probe gauge_view rebuild inside dslash_at
+  // so both paths can be timed on the same node in one allocation.
+  const bool gauge_cache_off = []() {
+    const char *value = std::getenv("PYQCU_MG_GAUGE_CACHE_OFF");
+    return value != nullptr && std::atoi(value) != 0;
+  }();
+  // The second dslash's parity-box gauge cache is opt-in: the 2026-12-10 A/B
+  // (job 2487533) measured it 5.6% SLOWER than rebuilding the views per site
+  // (stencil 114.4 s vs 108.3 s on the same node) because the box covers
+  // (block+4)^4 sites per coarse site while the spec windows visit far fewer.
+  const bool parity_cache_on = []() {
+    const char *value = std::getenv("PYQCU_MG_PARITY_CACHE");
+    return value != nullptr && std::atoi(value) != 0;
+  }();
   const auto progress_start = std::chrono::steady_clock::now();
   const int64_t progress_step = std::max<int64_t>(1, coarse_count / 20);
   std::atomic<int64_t> next_progress{0};
@@ -2052,6 +2159,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   #pragma omp parallel for schedule(dynamic, 1) num_threads(stencil_threads)
   for (int64_t center = 0; center < coarse_count; ++center) {
     const int thread = omp_get_thread_num();
+    double *stage = &stage_seconds[static_cast<std::size_t>(5 * thread)];
     C *even = even_buffers[static_cast<std::size_t>(thread)].data();
     C *schur = schur_buffers[static_cast<std::size_t>(thread)].data();
     C zero_vector[kVector];
@@ -2142,6 +2250,113 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       }
     };
 
+    const auto stage_begin = std::chrono::steady_clock::now();
+    GaugeViews *probe_forward_gauge =
+        probe_forward_gauge_buffers[static_cast<std::size_t>(thread)].data();
+    GaugeViews *probe_backward_gauge =
+        probe_backward_gauge_buffers[static_cast<std::size_t>(thread)].data();
+    for (int a = -1; a <= block[0] && !gauge_cache_off; ++a) {
+      for (int b = -1; b <= block[1]; ++b) {
+        for (int c = -1; c <= block[2]; ++c) {
+          for (int d = -1; d <= block[3]; ++d) {
+            std::array<int, kDim> point = {base[0] + a, base[1] + b,
+                                           base[2] + c, base[3] + d};
+            const int64_t box =
+                ((static_cast<int64_t>(a + 1) * expanded[1] + (b + 1)) *
+                     expanded[2] +
+                 (c + 1)) *
+                    expanded[3] +
+                (d + 1);
+            GaugeViews &forward = probe_forward_gauge[box];
+            GaugeViews &backward = probe_backward_gauge[box];
+            for (int dim = 0; dim < kDim; ++dim) {
+              std::array<int, kDim> delta{};
+              delta[dim] = -1;
+              forward[dim] = gauge_view(point, other, dim, unit);
+              backward[dim] = gauge_view(point, other, dim, delta);
+            }
+          }
+        }
+      }
+    }
+    const auto dslash_core =
+        [](const std::array<int, kDim> &point, const GaugeViews &forward_gauge,
+           const GaugeViews &backward_gauge, const auto &forward_source,
+           const auto &backward_source, C result[kVector]) {
+          VectorView<Real> forward[kDim];
+          VectorView<Real> backward[kDim];
+          for (int dim = 0; dim < kDim; ++dim) {
+            std::array<int, kDim> plus = point;
+            std::array<int, kDim> minus = point;
+            plus[dim] += 1;
+            minus[dim] -= 1;
+            forward[dim] = forward_source(plus);
+            backward[dim] = backward_source(minus);
+          }
+          for (int component = 0; component < kVector; ++component) {
+            result[component] = C(0);
+          }
+          stencil_accumulate_direction<Real, 0>(
+              forward[0], forward_gauge[0], backward[0], backward_gauge[0],
+              result);
+          stencil_accumulate_direction<Real, 1>(
+              forward[1], forward_gauge[1], backward[1], backward_gauge[1],
+              result);
+          stencil_accumulate_direction<Real, 2>(
+              forward[2], forward_gauge[2], backward[2], backward_gauge[2],
+              result);
+          stencil_accumulate_direction<Real, 3>(
+              forward[3], forward_gauge[3], backward[3], backward_gauge[3],
+              result);
+        };
+    const auto dslash_with_gauges =
+        [&](const std::array<int, kDim> &point, int64_t box,
+            const auto &forward_source, const auto &backward_source,
+            C result[kVector]) {
+          dslash_core(point, probe_forward_gauge[box],
+                      probe_backward_gauge[box], forward_source,
+                      backward_source, result);
+        };
+    GaugeViews *parity_forward_gauge =
+        parity_forward_gauge_buffers[static_cast<std::size_t>(thread)].data();
+    GaugeViews *parity_backward_gauge =
+        parity_backward_gauge_buffers[static_cast<std::size_t>(thread)].data();
+    if (parity_cache_on) {
+      for (int64_t slot = 0; slot < parity_box_volume; ++slot) {
+        int64_t rest = slot;
+        std::array<int, kDim> deltas{};
+        for (int dim = kDim - 1; dim >= 0; --dim) {
+          deltas[dim] = static_cast<int>(rest % parity_box_extent[dim]);
+          rest /= parity_box_extent[dim];
+        }
+        std::array<int, kDim> point{};
+        for (int dim = 0; dim < kDim; ++dim) {
+          point[dim] = base[dim] + parity_box_lower[dim] + deltas[dim];
+        }
+        GaugeViews &forward = parity_forward_gauge[slot];
+        GaugeViews &backward = parity_backward_gauge[slot];
+        for (int dim = 0; dim < kDim; ++dim) {
+          std::array<int, kDim> delta{};
+          delta[dim] = -1;
+          forward[dim] = gauge_view(point, parity, dim, unit);
+          backward[dim] = gauge_view(point, parity, dim, delta);
+        }
+      }
+    }
+    const auto parity_box_slot = [&](const std::array<int, kDim> &site) {
+      int64_t slot = 0;
+      for (int dim = 0; dim < kDim; ++dim) {
+        int64_t offset = static_cast<int64_t>(site[dim]) - base[dim] -
+                         parity_box_lower[dim];
+        if (null_ghost[dim] == 0) {
+          offset = stencil_mod(static_cast<int>(offset), fine[dim]);
+        }
+        slot = slot * parity_box_extent[dim] + offset;
+      }
+      return slot;
+    };
+    stage[0] += std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - stage_begin).count();
     for (int probe = 0; probe < E; ++probe) {
       const auto probe_source = [&](const std::array<int, kDim> &point) {
         if (!inside_probe_block(point[0], point[1], point[2], point[3])) {
@@ -2152,6 +2367,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         return VectorView<Real>{
             null_ext.data() + site * null_payload + probe * e, 1};
       };
+      const auto window_begin = std::chrono::steady_clock::now();
       // even = clover_inv[other] * D(probe) on the compact support of the
       // probe, i.e. the probe block plus one hop (the single-rank builder
       // computes exactly these sites through its sparse target list).
@@ -2161,23 +2377,31 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             for (int d = -1; d <= block[3]; ++d) {
               std::array<int, kDim> point = {base[0] + a, base[1] + b,
                                              base[2] + c, base[3] + d};
-              C result[kVector];
-              dslash_at(point, other, probe_source, probe_source, result);
-              const C *matrix =
-                  clover_ext.data() +
-                  clover_frame.index(point[0], point[1], point[2], point[3]) *
-                      clover_payload;
               const int64_t box =
                   ((static_cast<int64_t>(a + 1) * expanded[1] + (b + 1)) *
                        expanded[2] +
                    (c + 1)) *
                       expanded[3] +
                   (d + 1);
+              C result[kVector];
+              if (gauge_cache_off) {
+                dslash_at(point, other, probe_source, probe_source, result);
+              } else {
+                dslash_with_gauges(point, box, probe_source, probe_source,
+                                   result);
+              }
+              const C *matrix =
+                  clover_ext.data() +
+                  clover_frame.index(point[0], point[1], point[2], point[3]) *
+                      clover_payload;
               apply_matrix(matrix, result, even + box * e);
             }
           }
         }
       }
+      stage[1] += std::chrono::duration<double>(
+          std::chrono::steady_clock::now() - window_begin).count();
+      const auto second_begin = std::chrono::steady_clock::now();
       const auto even_source = [&](const std::array<int, kDim> &point) {
         std::array<int, kDim> offset{};
         for (int dim = 0; dim < kDim; ++dim) {
@@ -2241,7 +2465,14 @@ void LatticeSet<Real>::build_local_stencil_distributed(
               for (int t = low[3]; t < high[3]; ++t) {
                 std::array<int, kDim> site = {x, y, z, t};
                 C result[kVector];
-                dslash_at(site, parity, even_source, even_source, result);
+                if (parity_cache_on) {
+                  const int64_t slot = parity_box_slot(site);
+                  dslash_core(site, parity_forward_gauge[slot],
+                              parity_backward_gauge[slot], even_source,
+                              even_source, result);
+                } else {
+                  dslash_at(site, parity, even_source, even_source, result);
+                }
                 C onsite[kVector];
                 if (inside_probe_block(x, y, z, t)) {
                   int sx = x;
@@ -2290,6 +2521,9 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             }
           }
         }
+        stage[2] += std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - second_begin).count();
+        const auto projection_begin = std::chrono::steady_clock::now();
         // Projection onto the point block's null-vector columns.
         C *coefficient = coefficient_buffers[static_cast<std::size_t>(thread)].data();
         for (int out = 0; out < E; ++out) {
@@ -2317,6 +2551,9 @@ void LatticeSet<Real>::build_local_stencil_distributed(
           }
           coefficient[out] = sum;
         }
+        stage[3] += std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - projection_begin).count();
+        const auto write_begin = std::chrono::steady_clock::now();
         if (spec.kind == 0) {
           for (int out = 0; out < E; ++out) {
             sit[(static_cast<int64_t>(out) * E + probe) * coarse_count +
@@ -2349,6 +2586,8 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             destination[out * E + probe] = spec.scale * coefficient[out];
           }
         }
+        stage[4] += std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - write_begin).count();
       }
     }
     if (progress) {
@@ -2379,6 +2618,22 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         }
       }
     }
+  }
+
+  if (probe_timers && geometry_.rank == 0) {
+    std::array<double, 5> totals{};
+    for (int th = 0; th < stencil_threads; ++th) {
+      for (int st = 0; st < 5; ++st) {
+        totals[static_cast<std::size_t>(st)] +=
+            stage_seconds[static_cast<std::size_t>(5 * th + st)];
+      }
+    }
+    std::fprintf(
+        stderr,
+        "PYQCU::KUPL::MG_PROBE_TIMERS:\n setup=%.2f window=%.2f "
+        "second=%.2f projection=%.2f write=%.2f thread_seconds\n",
+        totals[0], totals[1], totals[2], totals[3], totals[4]);
+    std::fflush(stderr);
   }
 
   // ---- deliver the coefficients of neighbour rows ----

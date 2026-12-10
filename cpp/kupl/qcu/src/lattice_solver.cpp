@@ -1389,6 +1389,285 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     std::fflush(stdout);
   }
 
+  // Orthonormalise the just-stored column against every earlier one (two
+  // Gram-Schmidt passes).  Shared by the generated path and the pre-filled
+  // injection path below.
+  const auto orthonormalise_column = [&](int column) {
+    if (column <= 0) {
+      return;
+    }
+    C *current = output + static_cast<int64_t>(column) * count;
+    for (int pass = 0; pass < 2; ++pass) {
+      for (int prev = 0; prev < column; ++prev) {
+        const C *previous = output + static_cast<int64_t>(prev) * count;
+        const C overlap = global_dot(previous, current, count);
+#pragma omp parallel for schedule(static)
+        for (int64_t index = 0; index < count; ++index) {
+          current[index] -= overlap * previous[static_cast<std::size_t>(index)];
+        }
+      }
+    }
+    const Real after = global_norm2(current, count);
+    if (!std::isfinite(after) || after <= std::numeric_limits<Real>::min()) {
+      throw std::runtime_error("null-vector orthogonalisation lost its norm");
+    }
+    const Real inverse_after = Real(1) / std::sqrt(after);
+#pragma omp parallel for schedule(static)
+    for (int64_t index = 0; index < count; ++index) {
+      current[index] *= inverse_after;
+    }
+  };
+
+  // Deterministic random start shared by the inverse-iteration path and the
+  // Lanczos setup below.
+  const auto fill_random = [&](std::vector<C> &target, uint64_t attempt_seed) {
+    const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t local_index = 0; local_index < count; ++local_index) {
+      const int64_t component = local_index / geometry_.half_sites;
+      const int64_t site = local_index % geometry_.half_sites;
+      int x = 0;
+      int y = 0;
+      int z = 0;
+      int t2 = 0;
+      geometry_.decode_half(site, x, y, z, t2);
+      const int64_t global_x = geometry_.coord[0] * geometry_.local[0] + x;
+      const int64_t global_y = geometry_.coord[1] * geometry_.local[1] + y;
+      const int64_t global_z = geometry_.coord[2] * geometry_.local[2] + z;
+      const int global_t = geometry_.time_for_parity(x, y, z, t2, parity) +
+                           geometry_.coord[3] * geometry_.local[3];
+      const uint64_t site_key =
+          (((global_x * geometry_.grid[1] * geometry_.local[1] + global_y) *
+                 geometry_.grid[2] * geometry_.local[2] +
+             global_z) *
+                geometry_.grid[3] * geometry_.local[3] +
+            global_t) *
+               kVector +
+           component;
+      target[static_cast<std::size_t>(local_index)] = C(
+          deterministic_normal<Real>(attempt_seed, site_key, 0),
+          deterministic_normal<Real>(attempt_seed, site_key, 2));
+    }
+  };
+
+  // ---- Lanczos setup on the gamma5-Hermitian operator (route 1) ----------
+  // H = gamma5 * S is Hermitian because the Wilson-Clover Schur operator
+  // satisfies S^dag = gamma5 S gamma5.  We run m Lanczos steps with full
+  // reorthogonalisation, Jacobi-diagonalise the real tridiagonal and store the
+  // E Ritz vectors with the smallest |theta|.  This mirrors QUDA's
+  // MG::generateEigenVectors (lib/multigrid.cpp:1646) with the A^dag A choice
+  // replaced by gamma5*A for the non-Hermitian Schur complement.
+  // Env-gated: PYQCU_MG_EIG_SETUP=1, Krylov dimension PYQCU_MG_EIG_M (32).
+  const bool eig_setup = []() {
+    const char *value = std::getenv("PYQCU_MG_EIG_SETUP");
+    return value != nullptr && std::atoi(value) != 0;
+  }();
+  if (eig_setup && nv_iters > 0 && !legacy_builder && E > 0) {
+    int m = 32;
+    if (const char *mv = std::getenv("PYQCU_MG_EIG_M")) {
+      m = std::atoi(mv);
+    }
+    m = std::max(m, E + 4);
+    m = std::min(m, 96);
+    const uint64_t attempt_seed = mix64(seed ^ 0x5EED5EEDULL);
+    std::vector<std::vector<C>> krylov(
+        static_cast<std::size_t>(m) + 1,
+        std::vector<C>(static_cast<std::size_t>(count)));
+    std::vector<C> work(static_cast<std::size_t>(count));
+    std::vector<Real> alpha(static_cast<std::size_t>(m), Real(0));
+    std::vector<Real> beta(static_cast<std::size_t>(m), Real(0));
+    fill_random(krylov[0], attempt_seed);
+    {
+      const Real start_norm = std::sqrt(global_norm2(krylov[0].data(), count));
+      if (!std::isfinite(start_norm) || start_norm <= Real(0)) {
+        throw std::runtime_error("Lanczos setup start vector is zero");
+      }
+      const Real inverse_start = Real(1) / start_norm;
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        krylov[0][static_cast<std::size_t>(index)] *= inverse_start;
+      }
+    }
+    // A^dag A = S^dag S with S^dag = gamma5 S gamma5 (gamma5-Hermitian
+    // Schur operator): (S^dag S) x = gamma5 S (gamma5 (S x)).  Lanczos on
+    // this Hermitian positive-semidefinite operator yields the small-singular-
+    // value directions of S, which is what a coarse basis must span (QUDA
+    // DiagonalMdagM choice, lib/multigrid.cpp:1646).  The previous
+    // gamma5*S variant was wrong: for a non-normal S its smallest |theta|
+    // modes are not the low modes of S (measured: 465 iterations vs 164).
+    const auto apply_h = [&](const std::vector<C> &in, std::vector<C> &out) {
+      // rhs = S in;  correction = S (gamma5 rhs);  out = gamma5 correction.
+      application(in.data(), rhs.data());
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        const int64_t component = index / geometry_.half_sites;
+        if (component >= 6) {
+          rhs[static_cast<std::size_t>(index)] =
+              -rhs[static_cast<std::size_t>(index)];
+        }
+      }
+      application(rhs.data(), correction.data());
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        const int64_t component = index / geometry_.half_sites;
+        out[static_cast<std::size_t>(index)] =
+            component >= 6 ? -correction[static_cast<std::size_t>(index)]
+                           : correction[static_cast<std::size_t>(index)];
+      }
+    };
+    int steps = 0;
+    for (int j = 0; j < m; ++j) {
+      apply_h(krylov[static_cast<std::size_t>(j)], work);
+      const C projection = global_dot(krylov[j].data(), work.data(), count);
+      alpha[j] = projection.real();
+      const C alpha_c = C(alpha[j], Real(0));
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        work[static_cast<std::size_t>(index)] -=
+            alpha_c * krylov[static_cast<std::size_t>(j)]
+                            [static_cast<std::size_t>(index)];
+      }
+      if (j > 0) {
+        const C beta_c = C(beta[j - 1], Real(0));
+#pragma omp parallel for schedule(static)
+        for (int64_t index = 0; index < count; ++index) {
+          work[static_cast<std::size_t>(index)] -=
+              beta_c * krylov[static_cast<std::size_t>(j) - 1]
+                             [static_cast<std::size_t>(index)];
+        }
+      }
+      for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i <= j; ++i) {
+          const C overlap = global_dot(krylov[i].data(), work.data(), count);
+#pragma omp parallel for schedule(static)
+          for (int64_t index = 0; index < count; ++index) {
+            work[static_cast<std::size_t>(index)] -=
+                overlap * krylov[static_cast<std::size_t>(i)]
+                                [static_cast<std::size_t>(index)];
+          }
+        }
+      }
+      const Real remaining = std::sqrt(global_norm2(work.data(), count));
+      steps = j + 1;
+      if (!std::isfinite(remaining) || remaining <= Real(1e-14)) {
+        break;
+      }
+      if (j + 1 < m) {
+        beta[j] = remaining;
+        const Real inverse_remaining = Real(1) / remaining;
+#pragma omp parallel for schedule(static)
+        for (int64_t index = 0; index < count; ++index) {
+          krylov[static_cast<std::size_t>(j) + 1]
+                [static_cast<std::size_t>(index)] =
+              work[static_cast<std::size_t>(index)] * inverse_remaining;
+        }
+      }
+    }
+    if (steps < E) {
+      throw std::runtime_error(
+          "Lanczos setup produced fewer Ritz steps than E");
+    }
+    const int n = steps;
+    std::vector<std::vector<Real>> t(
+        static_cast<std::size_t>(n),
+        std::vector<Real>(static_cast<std::size_t>(n), Real(0)));
+    std::vector<std::vector<Real>> vec(
+        static_cast<std::size_t>(n),
+        std::vector<Real>(static_cast<std::size_t>(n), Real(0)));
+    for (int i = 0; i < n; ++i) {
+      t[i][i] = alpha[i];
+      vec[i][i] = Real(1);
+      if (i + 1 < n) {
+        t[i][i + 1] = beta[i];
+        t[i + 1][i] = beta[i];
+      }
+    }
+    for (int sweep = 0; sweep < 60; ++sweep) {
+      Real off = Real(0);
+      for (int i = 0; i < n; ++i) {
+        for (int k = i + 1; k < n; ++k) {
+          off += t[i][k] * t[i][k];
+        }
+      }
+      if (off <= Real(1e-30)) {
+        break;
+      }
+      for (int p = 0; p + 1 < n; ++p) {
+        for (int q = p + 1; q < n; ++q) {
+          if (t[p][q] == Real(0)) {
+            continue;
+          }
+          const Real theta = (t[q][q] - t[p][p]) / (Real(2) * t[p][q]);
+          const Real sign = theta >= Real(0) ? Real(1) : Real(-1);
+          const Real tan_v =
+              sign / (std::abs(theta) + std::sqrt(theta * theta + Real(1)));
+          const Real cos_v = Real(1) / std::sqrt(tan_v * tan_v + Real(1));
+          const Real sin_v = tan_v * cos_v;
+          for (int k = 0; k < n; ++k) {
+            if (k != p && k != q) {
+              const Real tpk = t[p][k];
+              const Real tqk = t[q][k];
+              t[p][k] = cos_v * tpk - sin_v * tqk;
+              t[q][k] = sin_v * tpk + cos_v * tqk;
+              t[k][p] = t[p][k];
+              t[k][q] = t[q][k];
+            }
+          }
+          const Real tpp = t[p][p];
+          const Real tqq = t[q][q];
+          const Real tpq = t[p][q];
+          t[p][p] = cos_v * cos_v * tpp - Real(2) * sin_v * cos_v * tpq +
+                    sin_v * sin_v * tqq;
+          t[q][q] = sin_v * sin_v * tpp + Real(2) * sin_v * cos_v * tpq +
+                    cos_v * cos_v * tqq;
+          t[p][q] = Real(0);
+          t[q][p] = Real(0);
+          for (int k = 0; k < n; ++k) {
+            const Real vkp = vec[k][p];
+            const Real vkq = vec[k][q];
+            vec[k][p] = cos_v * vkp - sin_v * vkq;
+            vec[k][q] = sin_v * vkp + cos_v * vkq;
+          }
+        }
+      }
+    }
+    std::vector<int> order(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      order[static_cast<std::size_t>(i)] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](int left, int right) {
+      return std::abs(t[left][left]) < std::abs(t[right][right]);
+    });
+    for (int column = 0; column < E; ++column) {
+      const int which = order[static_cast<std::size_t>(column % n)];
+      C *target = output + static_cast<int64_t>(column) * count;
+      std::fill(target, target + count, C(0));
+      for (int i = 0; i < n; ++i) {
+        const Real weight = vec[i][which];
+        const std::vector<C> &basis = krylov[static_cast<std::size_t>(i)];
+#pragma omp parallel for schedule(static)
+        for (int64_t index = 0; index < count; ++index) {
+          target[index] += weight * basis[static_cast<std::size_t>(index)];
+        }
+      }
+      const Real norm = std::sqrt(global_norm2(target, count));
+      if (!std::isfinite(norm) || norm <= Real(0)) {
+        throw std::runtime_error("Lanczos Ritz vector lost its norm");
+      }
+      const Real inverse_norm = Real(1) / norm;
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        target[index] *= inverse_norm;
+      }
+    }
+    for (int column = 1; column < E; ++column) {
+      orthonormalise_column(column);
+    }
+    log("NULL_VECTOR", "lanczos_setup m=%d steps=%d E=%d local_vectors=%lld",
+        m, steps, E, static_cast<long long>(count));
+    return;
+  }
+
   for (int column = 0; column < E; ++column) {
     if (progress) {
       const double elapsed = std::chrono::duration<double>(
@@ -1401,37 +1680,38 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     }
     bool accepted = false;
     std::string last_error;
+    if (nv_iters == 0 && !legacy_builder) {
+      // Injection path (QUDA loadVectors/generateEigenVectors analogue): the
+      // caller pre-filled flat_out with the columns, so use them as the basis
+      // instead of generating random starts and inverse-iterating.  Each
+      // column is normalised and orthonormalised against the earlier ones.
+      std::copy(output + static_cast<int64_t>(column) * count,
+                output + static_cast<int64_t>(column + 1) * count,
+                vector.begin());
+      const Real norm2_pre =
+          global_norm2(vector.data(), count);
+      if (!std::isfinite(norm2_pre) ||
+          norm2_pre <= std::numeric_limits<Real>::min()) {
+        throw std::runtime_error(
+            "pre-filled null-vector column is zero or non-finite");
+      }
+      const Real inverse_pre = Real(1) / std::sqrt(norm2_pre);
+#pragma omp parallel for schedule(static)
+      for (int64_t index = 0; index < count; ++index) {
+        output[static_cast<int64_t>(column) * count + index] =
+            vector[static_cast<std::size_t>(index)] * inverse_pre;
+      }
+      orthonormalise_column(column);
+      accepted = true;
+      log("NULL_VECTOR", "column=%d nv_iters=0 (pre-filled) E=%d local_vectors=%lld",
+          column, E, static_cast<long long>(count));
+      continue;
+    }
     for (int attempt = 0; attempt < 5 && !accepted; ++attempt) {
       const uint64_t attempt_seed =
           mix64(seed ^ (static_cast<uint64_t>(column) << 32) ^
                 static_cast<uint64_t>(attempt));
-      const int64_t chunk = omp_chunk<Real>(count);
-#pragma omp parallel for schedule(static, chunk)
-      for (int64_t local_index = 0; local_index < count; ++local_index) {
-        const int64_t component = local_index / geometry_.half_sites;
-        const int64_t site = local_index % geometry_.half_sites;
-        int x = 0;
-        int y = 0;
-        int z = 0;
-        int t2 = 0;
-        geometry_.decode_half(site, x, y, z, t2);
-        const int64_t global_x = geometry_.coord[0] * geometry_.local[0] + x;
-        const int64_t global_y = geometry_.coord[1] * geometry_.local[1] + y;
-        const int64_t global_z = geometry_.coord[2] * geometry_.local[2] + z;
-        const int global_t = geometry_.time_for_parity(x, y, z, t2, parity) +
-                             geometry_.coord[3] * geometry_.local[3];
-        const uint64_t site_key =
-            (((global_x * geometry_.grid[1] * geometry_.local[1] + global_y) *
-                   geometry_.grid[2] * geometry_.local[2] +
-               global_z) *
-                  geometry_.grid[3] * geometry_.local[3] +
-              global_t) *
-                 kVector +
-             component;
-        vector[static_cast<std::size_t>(local_index)] = C(
-            deterministic_normal<Real>(attempt_seed, site_key, 0),
-            deterministic_normal<Real>(attempt_seed, site_key, 2));
-      }
+      fill_random(vector, attempt_seed);
       try {
         for (int iteration = 0; iteration < nv_iters; ++iteration) {
           if (legacy_builder) {
@@ -1503,6 +1783,8 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
             output[static_cast<int64_t>(column) * count + index] =
                 vector[static_cast<std::size_t>(index)] * inverse_norm;
           }
+          // Block Gram-Schmidt (QUDA block_orthogonalize parity).
+          orthonormalise_column(column);
           accepted = true;
         }
       } catch (const std::runtime_error &error) {

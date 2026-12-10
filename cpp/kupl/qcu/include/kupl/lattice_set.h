@@ -217,6 +217,14 @@ private:
   std::array<std::vector<Complex<Real>>, 8> laplacian_gauge_send_;
   std::array<std::vector<Complex<Real>>, 8> laplacian_gauge_recv_;
   std::vector<MPI_Request> laplacian_requests_;
+  // Site-major gauge cache for the single-rank standalone Laplacian:
+  // 27 complex per half-site (3 directions x 9 colours), rebuilt whenever the
+  // caller hands in a different gauge pointer.  The original layout
+  // [row][column][direction][x][y][z] scatters the 54 matrix elements a site
+  // needs across lz-strided planes (4 MB apart at L64) and recomputes a 6-D
+  // index per element; the cache turns every site into contiguous streams.
+  std::vector<Complex<Real>> laplacian_gauge_cache_;
+  const Complex<Real> *laplacian_gauge_source_ = nullptr;
   std::vector<Complex<Real>> stout_a_;
   std::vector<Complex<Real>> stout_b_;
   std::array<std::vector<Complex<Real>>, 2> cached_clover_inv_;
@@ -439,6 +447,9 @@ private:
   void compute_laplacian_local(const Complex<Real> *source,
                                const Complex<Real> *gauge,
                                Complex<Real> *output);
+  void build_laplacian_gauge_cache(const Complex<Real> *gauge);
+  void compute_laplacian_local_streamed(const Complex<Real> *source,
+                                        Complex<Real> *output);
   void subtract_laplacian_boundary(const Complex<Real> *gauge,
                                    Complex<Real> *output);
   void apply_laplacian(Complex<Real> *output, const Complex<Real> *input,
