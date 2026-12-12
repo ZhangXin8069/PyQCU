@@ -905,6 +905,14 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   投影支撑（可能是 dump 读到了旧 probe/center 的缓冲状态），分布式
   的全块计算（7.48e-3）反而更接近。残余对齐需先核实串行投影在各
   站点的实际 schur 值（在投影时刻 dump，而非事后）。
+  **零值模式（2026-12-13 12:3x）**：串行 t-1 邻块的 S dump 中，
+  **dt=0（t=6）的 8 个槽全零、dt=1（t=7）的 8 个槽非零**——即
+  串行第二条 dslash 在 t=6 站点给出 0，而按 hop 分析（even(7) 非零、
+  经 U†_t(7)）应为非零。这与"串行通过 Galerkin 门"矛盾，说明串行
+  的 t-1 块第二条 dslash 还有未理解的机制（或其 schur 缓冲在投影时
+  与 dump 时不同）。回退后的库已验证恢复 7.477e-03。**下一会话需
+  从串行 `compute_dslash_site` 在 t-1 块 (x,y,z,6) 的输入（even(7)
+  的实际值）继续追。**
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
