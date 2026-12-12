@@ -74,7 +74,7 @@ PyQCU 参考文档。
 | 文件 | 内容 |
 |---|---|
 | `qcu_unified_backend_strategy_20261023.md` | Torch/CUDA/KUPL 的 Legacy/Strict 六实现对比、统一组件架构及扩展 dslash/BiCGStab/CG 方案 |
-| `mg_legacy_tune_20261212.md` | S 版 Legacy-MG 全参数 tune（cap=当前最佳一半 3.402 s）、grid4/fine64/c64-cache 最佳 set（t=0 **3.82 s/4.69e-10**、t=6 3.83 s/6.22e-10）、跨格子规律，以及批量生产 P1 MRHS / P2 块 Krylov 结项与持久 V-cycle ABI、KUPL 同步规格（2026-12-12，C 级） |
+| `mg_legacy_tune_20261212.md` | S 版 Legacy-MG 全参数 tune（cap=当前最佳一半 3.402 s）、grid4/fine64/c64-cache 最佳 set（**t-only [1,1,1,4] t=0 2.367 s/4.98e-10**，原 [2,1,2,1] 3.82 s 为历史基线）、强扩展性矩阵（1/2/4/8 rank、分维方向、halo 面守卫修复、t-split mpio 发布修复）、跨格子规律，以及批量生产 P1 MRHS / P2 块 Krylov 结项与持久 V-cycle ABI、KUPL 同步规格（2026-12-12，C 级） |
 | `multigrid_setup_cpp_migration.md` | Legacy MG 的 null-vector、局部正交化、33-tensor stencil 从 Python 迁移到 CUDA/KUPL C++ 的已完成内核边界、混合编排与验收门 |
 | `qcu_quda_multigrid_algorithms.md` | QCU legacy MG 与 QUDA/PyQUDA MG 的算法组成、流程图、默认参数和并排对照 |
 | `qcu_quda_multigrid_subalgorithms.md` | QCU/QUDA MG 子算法的独立流程图、数学摘要、默认配置与同类算法优劣 |

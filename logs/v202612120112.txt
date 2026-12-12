@@ -464,7 +464,7 @@ data/tmp/quda-tune/
   tune-cache/main-preclamp-evidence/        第一次未 clamp 崩溃留下的 18 条 cache
   tune-cache/coldstart/                     空 cache 冷启动的 tune table + profile
   ../tmp/l24_quda_mg_mpi.py                 旧探针（只读参照，未修改）
-  ../../logs/v20261212-quda-tune.txt        本报告
+  ../../logs/v202612120112.txt        本报告
 注意：data/tmp/quda-tune/ 是本任务新建目录；没有修改 PyQCU 源码、
       ~/quda-build/quda-install-c128mg*、quda-build-c128mg* 或 venv-*。
 

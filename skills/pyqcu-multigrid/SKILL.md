@@ -409,7 +409,9 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，FGMRES + MR，
   mu_pre 0 / mu_post 6、cmi 8、ctol 1e9、restart 5、atol **5e-10**
   （atol 1e-9 真残差会漂到 0.92–1.26e-9，必须 5e-10）。L24 4 rank
-  t=0 **3.82 s / 4.69e-10**，t=6 3.83 s / 6.22e-10；A/B 与 c128
+  原 [2,1,2,1] 基线 t=0 **3.82 s / 4.69e-10**、t=6 3.83 s / 6.22e-10；
+  **2026-12-12 强扩展性结论：4 rank 改用 t-only `[1,1,1,4]`，
+  t=0 中位 2.367 s / 4.98e-10（1.61×）**；A/B 与 c128
   cache 无回归。
 - **MRHS（`solve_case.py --num-src N`，P1 生产默认）**：源 HDF5
   `data` 为 `[N,4,3,x,y,z,t]`，一个进程/一份 gauge+Clover+层级解 N 源，

@@ -85,7 +85,7 @@
 - 作业模板：`data/tmp/s3/*.sbatch`、`data/tmp/s4/*.sbatch`、
   `data/tmp/layout/*.sbatch`。
 - 资产：`data/tmp/s3/l8.npz`、`data/tmp/s3/l24_E12_sit_hnn.npz`。
-- 报告：`logs/v20261211-quda-c128mg-resolve.txt`（QUDA c128 完整记录）。
+- 报告：`logs/v202612111442.txt`（QUDA c128 完整记录）。
 - 长期记忆：pyqcu-native-folding-map / pyqcu-cuda-lib-staging /
   pyqcu-torch-qcu-stream-race。
 - QUDA 新库：`~/quda-build/quda-install-c128mg4`（LD_PRELOAD 使用；旧安装未动）。
@@ -1623,7 +1623,7 @@ C++ 库与 Cython 扩展一致（lib sha 50aee012），工作区改动未提交�
 一次成功），另一次 `install.sh` 全链（含扩展）。squeue 中仅剩子代理
 （QUDA c128-MG）的作业。
 
-### QUDA c128 (double) MG 已解决（2026-12-11，子代理交付，报告见 logs/v20261211-quda-c128mg-resolve.txt）
+### QUDA c128 (double) MG 已解决（2026-12-11，子代理交付，报告见 logs/v202612111442.txt）
 
 **根因**：double MG 的粗链接仍用 32-bit int 定点累加（`coarse_op_kernel.cuh`
 的 `storeType=int`，与计算精度无关）；clover 预条件 backward links 使定点

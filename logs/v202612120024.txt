@@ -179,7 +179,7 @@ E12 不是免费捷径：粗空间质量掉档（门控 + 随机源变慢 + 真�
 - 1 rank E16 cmi16：52 it、16.78 s（**与 4 rank cmi8 不同配置，不可当
   scaling 依据**）；同配置 1/2/4 rank 测量是 V0 的内容。
 - 生产每源边际成本（换源复用 setup）：t=0 10.16–10.23 s、t=6 12.14 s。
-- **QUDA 调优后对照**（子代理已完成，报告 `logs/v20261212-quda-tune.txt`
+- **QUDA 调优后对照**（子代理已完成，报告 `logs/v202612120112.txt`
   513 行/34 KB）：autotune 经 HIP launch-bounds clamp shim 打开后，
   c128 nvec6 稳态 solve **8.70/8.67 s（t=0）、8.64/8.62 s（t=6）**，
   305/307 次、真残差 9.42e-10/9.72e-10、约 860 GFLOPS（4 rank、
@@ -881,7 +881,7 @@ tag 需用户明确指示。
 | 75492707 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~5 min | mixed 局部扫描：E24 4.563/mu12 4.574/cmi16 4.437 FAIL/cmi4 5.590；E20 基线 4.415 最优 |
 | 75492814 | 同上 | ~3 min | mixed mu：mu8 4.282/5.564e-10、mu6 4.265/5.982e-10（生产门 PASS） |
 | 75492852 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~3 min | **mixed mu8 确认：t=0 4.279 s/4.779e-10 PASS；t=6 4.275 s/5.774e-10**（生产门） |
-| 75479807/75479998/75480152/75481587 | 1 node / ≤4 tasks | — | QUDA autotune 子代理的作业（其报告 `logs/v20261212-quda-tune.txt`） |
+| 75479807/75479998/75480152/75481587 | 1 node / ≤4 tasks | — | QUDA autotune 子代理的作业（其报告 `logs/v202612120112.txt`） |
 
 结束作业必须 scancel 残留并确认 `squeue` 为空；本文件记录实际作业数/核数/
 Elapsed。
