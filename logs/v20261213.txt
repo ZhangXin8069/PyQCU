@@ -937,6 +937,13 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   回绕 hop 映射与相位都正确，**该时刻的源在压缩 0 处为零**——这是
   串行源填充的时序/初始化细节（首个 probe 为零、后续非零）。下一步
   核对 `source` 缓冲在首个 probe 的填充范围与压缩 t=0 的写入。
+  **首 probe 源为零的复核（2026-12-13 13:4x）**：第一条 dslash
+  （target=0）在 (0,0,0,7) 的 fwd hop 也读到 0——该 hop 目标正是
+  探针块内的压缩 0，理论上非零。故**首 probe 的 source 在压缩 0 处
+  确实未填充**（后续 probe 正常）。下一会话核对串行 fill 循环与
+  首个 probe 的 OpenMP 线程/缓冲对应关系，以及 fill 的
+  `multigrid_null_index` 在压缩 t=0 的写入。**这是修复的最后一步。**
+
 
 
 
