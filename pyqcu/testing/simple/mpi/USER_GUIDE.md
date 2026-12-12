@@ -283,14 +283,38 @@ BiCGStab。当前限制：`--levels 2`、单 rank、文件 gauge（slab-dir 的 
 - `N > 1` 时 `--source` 必须是 HDF5，`data` 形状
   `[N,4,3,X,Y,Z,T]`（第一轴为源编号），每个 rank 读取自己的空间 slab；
   不支持 `--num-src` 与 `--source-slab-dir`/`--init-guess` 组合。
-- Torch/KUPL 路径在**同一个 gauge/Clover/层级上下文**上逐个 RHS 调用求解器；
-  每个 RHS 都有独立的真残差、迭代数与墙钟，报告新增
+- Torch/KUPL/CUDA 路径都在**同一个 gauge/Clover/层级上下文**上逐个 RHS
+  调用求解器；每个 RHS 都有独立的真残差、迭代数与墙钟，报告新增
   `num_src`、`per_source`、`wall_seconds_per_source`、
   `iterations_per_source`、`wall_seconds_total`。
 - 解文件：`N > 1` 时 `--output out.h5` 写成 `out.src1.h5 … out.srcN.h5`
   （`N == 1` 仍写 `out.h5`，旧行为不变）。
-- CUDA worker 路径目前显式 fail-closed（`--num-src > 1` 报错），
-  改用 `pyqcu/testing/simple/kupl_mrhs.py`/`torch_mrhs.py` 或等设备批次。
+- CUDA 路径实测（L24x64、4 rank/4 DCU、c64 E20/grid4 cache）：4 自旋源
+  合计 solve 15.4 s，真残差 5.0–6.3e-10；同一作业一次 setup 对比 4 次
+  独立运行约 2.6× 作业墙钟。
+
+`--mrhs-warm`（实验，默认关）：每个额外源以上一源解为初值
+（`_MG_USE_INIT_GUESS_=1`）。4 自旋源实测**无收益**（迭代 234 vs 234，
+墙钟 15.50 vs 15.53 s），仅作为 Krylov recycling 的实验入口保留；
+报告新增逐源 `fgmres_iterations` 与 `fgmres_iterations_total`。
+
+#### 源列表批处理（`--source-list FILE`，P4）
+
+`--source-list FILE` 让**一个作业/进程**处理多个单源文件，把每个文件
+`[4,3,X,Y,Z,T]` 依次流式写入批源 `[N,4,3,X,Y,Z,T]`，随后走上面的 MRHS
+循环：
+
+- 列表文件每行一个 HDF5/NPY 源路径（相对路径按列表文件所在目录解析），
+  空行与 `#` 注释忽略；与 `--source`/`--source-direct` 互斥，不能再传
+  `--num-src`（数量由列表决定）。
+- 收益：进程启动（~25 s）、gauge 装载、Clover 构建、cache 读取与层级
+  只在作业开始时付一次；perambulator 式"每时间片一个源文件"的生产
+  不必为每个源单独提交作业。
+- 实测（作业 75562483，同作业/主机/环境，4 rank/4 DCU）：两个独立单源
+  进程 37+38=**75 s**，一个 2 源 campaign **44 s（1.70×）**；第二个源的
+  边际成本 **~9.5 s**（独立运行时 ~37 s）。N 源模型
+  ≈ 44 + (N−2)×9.5 s。
+- 解文件与报告行与 `--num-src` 相同（`out.srcK.h5` + `sources` 行）。
 
 ```bash
 python -m pyqcu.testing.simple.mpi.worker --backend kupl \
@@ -337,7 +361,8 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 | `--lime` | home reference LIME | gauge 输入 |
 | `--gauge` | 无 | LIME/HDF5，覆盖 `--lime` |
 | `--source` | 自动生成 | source HDF5/NPY |
-| `--num-src` | `1` | 多 RHS 数；>1 需 HDF5 `[N,4,3,X,Y,Z,T]`（Torch/KUPL worker） |
+| `--source-list` | 无 | P4：每行一个单源文件；一个作业批处理 N 个源（与 `--source`/`--num-src` 互斥） |
+| `--num-src` | `1` | 多 RHS 数；>1 需 HDF5 `[N,4,3,X,Y,Z,T]`（Torch/KUPL/CUDA worker） |
 | `--mixed-coarse` | 关 | **KUPL only**：c128 细 + c64 粗的逐层混合层级；需 `--levels 2`、单 rank、文件 gauge（生产接线；4⁴×8 实测真残差 1.86e-7） |
 | `--lat X Y Z T` | `8 8 8 16` | 小验证格点，必须为正且 T 偶数 |
 | `--mass` | metadata/default | 质量 |

@@ -107,6 +107,14 @@ python pyqcu/testing/simple/mpi/solve_case.py \
 ```
 
 `--libqcu auto` 按 logical `cuda:0` 所属物理卡的 compute capability 选择架构库。
+
+## 多源与源列表（P4）
+
+- `--num-src N`：`--source` 为批源 `[N,4,3,X,Y,Z,T]`，一个作业/一次 setup
+  解 N 个 RHS；解文件 `out.srcK.h5`，报告含逐源残差与墙钟。
+- `--source-list FILE`：每行一个单源文件（空行/`#` 注释忽略），驱动流式写成
+  批源后走同一 MRHS 循环——进程启动、gauge、Clover、cache 与层级只付一次，
+  适合 perambulator 式"每时间片一个源文件"的批量生产。
 混合架构节点若不存在兼容所有卡的库，应显式使用包含兼容 PTX 的 `default` 库，或把
 运行限制在同架构 GPU。
 

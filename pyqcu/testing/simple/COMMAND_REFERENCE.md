@@ -222,6 +222,8 @@ mpirun [OpenMPI options] -np <ranks> \
 | `--local-stencil` | 关闭 | local stencil builder |
 | `--local-stencil-batch` | `4` | local builder batch |
 | `--gauge` / `--source` | 自动 | 输入 |
+| `--num-src` | `1` | 多 RHS：`--source` 为 `[N,4,3,X,Y,Z,T]` 批源 |
+| `--source-list` | 无 | 每行一个单源文件；一个作业批处理 N 个源（与 `--source`/`--num-src` 互斥） |
 | `--gauge-slab-dir` | 无 | `prepare_mpi_slab.py` 生成的 gauge rank slab 目录 |
 | `--source-slab-dir` | 无 | `prepare_mpi_slab.py` 生成的 source rank slab 目录 |
 | `--seed` | `42` | source/随机 gauge |
@@ -318,6 +320,8 @@ python pyqcu/testing/simple/quda_bistabcg.py [options]
 | `--max-iter` | `1000` | 最大迭代 |
 | `--csw` | 自动 | csw |
 | `--gauge` / `--source` | 自动 | 输入 |
+| `--num-src` | `1` | 多 RHS：`--source` 为 `[N,4,3,X,Y,Z,T]` 批源 |
+| `--source-list` | 无 | 每行一个单源文件；一个作业批处理 N 个源（与 `--source`/`--num-src` 互斥） |
 | `--seed` | `42` | seed |
 | `--output` | 无 | 解 |
 | `--levels` | `2` | MG levels |

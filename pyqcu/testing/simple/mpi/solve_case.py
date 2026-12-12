@@ -240,7 +240,42 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
             "note": "small prefix sub-volume; seams are not periodic",
         })
 
-    if args.source:
+    if args.source_list is not None:
+        # P4 campaign: N single-source files -> one batched staged source.
+        # The worker then runs its existing MRHS loop, so the gauge, Clover
+        # terms, coarse hierarchy and the process itself are loaded once for
+        # the whole campaign instead of once per source job.
+        if args.source:
+            raise ValueError(
+                "--source-list and --source are mutually exclusive")
+        if source_direct:
+            raise ValueError(
+                "--source-list cannot be combined with --source-direct")
+        if int(getattr(args, "num_src", 1)) > 1:
+            raise ValueError(
+                "--source-list defines its own source count; do not pass "
+                "--num-src")
+        list_path = resolve_path(
+            args.source_list, Path(args.source_list).expanduser())
+        if not list_path.is_file():
+            raise FileNotFoundError(list_path)
+        entries = [
+            line.strip()
+            for line in list_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if not entries:
+            raise ValueError(f"--source-list {list_path} is empty")
+        source_paths = [
+            resolve_path(entry, list_path.parent) for entry in entries]
+        args.num_src = len(source_paths)
+        source_metadata = {
+            "source_list": str(list_path),
+            "count": len(source_paths),
+        }
+        source_format = "HDF5 (source list)"
+        source_provenance = [str(path) for path in source_paths]
+    elif args.source:
         source_input_path = resolve_path(
             args.source, Path(args.source).expanduser())
         if not source_input_path.is_file():
@@ -299,13 +334,35 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
         source_provenance = "generated"
     if not source_direct:
         source_path = work_dir / f"source_global_{args.dtype}.h5"
-        write_h5(source_path, np.ascontiguousarray(source_full), metadata={
-            "source_format": source_format,
-            "source_path": source_provenance,
-            "seed": int(args.seed),
-            "lattice": list(lattice),
-            "layout": "[spin,color,x,y,z,t]",
-        })
+        if args.source_list is not None:
+            # Stream one source at a time: a 64-slice campaign would need
+            # ~11 GB if the batch were materialized in memory first.
+            import h5py
+
+            with h5py.File(source_path, "w") as handle:
+                dataset = handle.create_dataset(
+                    "data", shape=(len(source_paths), 4, 3, *lattice),
+                    dtype=dtype)
+                for index, path in enumerate(source_paths):
+                    array, _, _ = read_source(path, lattice, dtype)
+                    dataset[index] = array
+                for key, value in {
+                    "source_format": source_format,
+                    "source_path": str(list_path),
+                    "seed": int(args.seed),
+                    "lattice": list(lattice),
+                    "layout": "[batch,spin,color,x,y,z,t]",
+                }.items():
+                    if value is not None:
+                        handle.attrs[key] = value
+        else:
+            write_h5(source_path, np.ascontiguousarray(source_full), metadata={
+                "source_format": source_format,
+                "source_path": source_provenance,
+                "seed": int(args.seed),
+                "lattice": list(lattice),
+                "layout": "[spin,color,x,y,z,t]",
+            })
 
     manifest = {
         "input": str(source_input),
@@ -908,6 +965,7 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         *(["--block-solver"] if getattr(args, "block_solver", False) else []),
         "--block-reliable-update",
         str(getattr(args, "block_reliable_update", 20)),
+        *(["--mrhs-warm"] if getattr(args, "mrhs_warm", False) else []),
         "--num-src", str(getattr(args, "num_src", 1)),
         "--seed", str(args.seed),
         "--warmup", str(args.warmup),
@@ -1024,6 +1082,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--source", default=None,
                         help="optional HDF5 source [spin,color,x,y,z,t]")
     parser.add_argument(
+        "--source-list", default=None,
+        help="P4 campaign: text file with one single-source HDF5 path per "
+             "line (blank lines and # comments ignored); the driver stages "
+             "them as one batched [N,4,3,x,y,z,t] source and solves all N in "
+             "one job/process, reusing the gauge, Clover terms and hierarchy")
+    parser.add_argument(
         "--gauge-direct", action="store_true",
         help="use the LIME gauge in place: rank 0 verifies --gauge-sha256 and "
              "every rank reads only its own QDP slab (no gauge HDF5 copy)")
@@ -1108,6 +1172,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--block-reliable-update", type=int, default=20,
                         help="block BiCGStab true-residual replacement period "
                              "(0 disables; 20 is the reference default)")
+    parser.add_argument(
+        "--mrhs-warm", action="store_true",
+        help="P5 experiment: solve each extra --num-src source with the "
+             "previous source's solution as the initial guess")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=1)

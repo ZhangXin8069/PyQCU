@@ -865,13 +865,18 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             print(f"PYQCU::VERIFY::MULTIGRID:: worker status={verify_status}",
                   flush=True)
 
-    def solve_once(source_override=None) -> tuple[float, float]:
+    def solve_once(source_override=None,
+                   keep_guess: bool = False) -> tuple[float, float]:
         # Every sampled solve is a cold solve with the same source (or the
         # same warm-start guess).  Keep the reset and synchronization outside
         # the timed region.  source_override issues the same solve with a
         # different right-hand side on the already-built hierarchy.
+        # keep_guess=True leaves a caller-seeded solution in place (P5
+        # cross-source warm start: params[_MG_USE_INIT_GUESS_]=1).
         rhs = source if source_override is None else source_override
-        if guess is not None and source_override is None:
+        if keep_guess:
+            pass
+        elif guess is not None and source_override is None:
             solution.copy_(guess)
         else:
             solution.zero_()
@@ -1042,6 +1047,17 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # produced by older builds.
     _gate_events = int(_native_delta.count("FGMRES-GATE")
                        + _native_delta.count("GCR-GATE"))
+    # Per-source outer-iteration evidence for the P5 warm-start experiment.
+    # The native log line is " Total FGMRES iters: <n>"; with warmup=0 and
+    # repeat=1 the delta above covers exactly the primary source.
+    import re as _re
+
+    def _fgmres_iters(text: str) -> int:
+        return int(sum(int(value) for value in _re.findall(
+            r"Total FGMRES iters:\s*(\d+)", text)))
+
+    _primary_fgmres_iters = _fgmres_iters(_native_delta)
+    _mrhs_log_pos = _native_log_size()
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
     solution_np = solution.detach().cpu().numpy().reshape(
@@ -1108,10 +1124,21 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             getattr(args, "acceptance_atol", None) or args.atol)
         _gauge_host = (None if args.skip_independent_residual
                        else gauge.detach().cpu().numpy())
+        _warm_mrhs = bool(getattr(args, "mrhs_warm", False))
+        _previous_solution = solution.clone() if _warm_mrhs else None
         for _index, _src_t in enumerate(source_extra_t, start=1):
             if precomputed_solutions is not None:
                 solution.copy_(precomputed_solutions[_index])
                 _seconds = float(block_seconds)
+            elif _warm_mrhs:
+                # P5 experiment: seed the next source with the previous
+                # solution (params[_MG_USE_INIT_GUESS_]=1).  The native MG
+                # refreshes that flag from params at call time, so no
+                # transaction rebuild is needed.
+                solution.copy_(_previous_solution)
+                runtime.params[define._MG_USE_INIT_GUESS_] = 1
+                _seconds, _ = solve_once(_src_t, keep_guess=True)
+                runtime.params[define._MG_USE_INIT_GUESS_] = 0
             else:
                 _seconds, _ = solve_once(_src_t)
             _sol_np = solution.detach().cpu().numpy().reshape(
@@ -1139,6 +1166,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                            if boundary_phase != (1, 1, 1, 1) else None))
                 _conv, _stat, _acc = convergence_status(
                     _res, _accept_mrhs, dtype=numpy_dtype)
+            _extra_iters = None
+            try:
+                with _native_log.open("r", encoding="utf-8",
+                                      errors="replace") as _fh:
+                    _fh.seek(_mrhs_log_pos)
+                    _extra_iters = _fgmres_iters(_fh.read())
+                _mrhs_log_pos = _native_log_size()
+            except OSError:
+                _extra_iters = None
             mrhs_rows.append({
                 "index": _index,
                 "wall_seconds": _seconds,
@@ -1146,8 +1182,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 "residual_acceptance": _acc,
                 "converged": bool(_conv),
                 "status": _stat,
+                "fgmres_iterations": _extra_iters,
                 "solution_io": [_io] if _io else [],
             })
+            if _warm_mrhs:
+                _previous_solution.copy_(solution)
         del _clover_host, _gauge_host
         for _row in mrhs_rows:
             solution_io.extend(_row["solution_io"])
@@ -1156,6 +1195,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "wall_seconds": solve_seconds,
         "final_true_residual": residual,
         "residual_acceptance": acceptance,
+        "fgmres_iterations": _primary_fgmres_iters,
         "converged": bool(converged),
         "status": status,
         "solution_io": [solution_io_record] if solution_io_record else [],
@@ -1214,6 +1254,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "two_stage_mu_post": (int(getattr(args, "two_stage_mu_post", 0))
                               if getattr(args, "two_stage", False) else None),
         "two_stage_seconds": two_stage_seconds,
+        "mrhs_warm": bool(getattr(args, "mrhs_warm", False)),
+        "fgmres_iterations_total": (
+            _primary_fgmres_iters
+            + sum((row.get("fgmres_iterations") or 0)
+                  for row in mrhs_rows if row.get("index") != 0)),
         "block_solver": bool(precomputed_solutions is not None),
         "block_reliable_update": (
             int(getattr(args, "block_reliable_update", 20))
@@ -2211,6 +2256,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         help="block BiCGStab true-residual replacement "
                              "period (0 disables; 20 is the reference "
                              "default).")
+    parser.add_argument(
+        "--mrhs-warm", action="store_true",
+        help="P5 experiment: solve each extra --num-src source with the "
+             "previous source's solution as the initial guess "
+             "(params[_MG_USE_INIT_GUESS_]=1); report per-source wall and "
+             "total FGMRES iterations.")
     parser.add_argument(
         "--tune-solver", action="store_true",
         help="measure outer-solver/mu_post candidates with real solves on "
