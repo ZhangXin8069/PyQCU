@@ -923,6 +923,14 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
+  **time_for_parity 复核（2026-12-13 13:0x）**：
+  `time_for_parity(x,y,z,t2,parity) = 2*t2 + ((x+y+z)&1 ^ parity)`；
+  对 t2=7、eo^parity=1 的 4 个站点 full=15，+1 hop 应 `moved_time=0`
+  （grid[3]=1 分支）→ 读压缩 0 的探针并带 `boundary_hop_sign=-1` →
+  D(probe)≠0 → even 应非零；串行实测为 0，说明该分支未被走到或其
+  结果未写入 even 缓冲。下一会话在 `compute_dslash_site` 的
+  (x,y,z,7) 处加一次性调试打印即可定论。
+
 
 ## 1.5 任务 2 执行计划（L32/L48 性能与 levels=3，任务 1 后启动）
 
