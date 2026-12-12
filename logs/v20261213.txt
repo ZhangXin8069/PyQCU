@@ -930,6 +930,14 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   D(probe)≠0 → even 应非零；串行实测为 0，说明该分支未被走到或其
   结果未写入 even 缓冲。下一会话在 `compute_dslash_site` 的
   (x,y,z,7) 处加一次性调试打印即可定论。
+  **调试打印（2026-12-13 13:2x，`KUPL_DSLASH_DEBUG_SITE=1`）**：串行在
+  (0,0,0,7) 的调用显示——第一条 dslash（target=0）：fwd/bwd 均 0；
+  第二条 dslash（target=1）：**fwd=(-0,-0) 但 fsign=-1**（回绕相位
+  正确、源为零）；后续 probe 的同一调用 fwd/bwd 均非零。即串行的
+  回绕 hop 映射与相位都正确，**该时刻的源在压缩 0 处为零**——这是
+  串行源填充的时序/初始化细节（首个 probe 为零、后续非零）。下一步
+  核对 `source` 缓冲在首个 probe 的填充范围与压缩 t=0 的写入。
+
 
 
 ## 1.5 任务 2 执行计划（L32/L48 性能与 levels=3，任务 1 后启动）

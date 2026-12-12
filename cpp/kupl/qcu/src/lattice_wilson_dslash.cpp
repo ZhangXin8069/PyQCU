@@ -2191,6 +2191,20 @@ void LatticeSet<Real>::compute_dslash_site(
       source_at_delta(local_source, x, y, z, t2, 3, -1, target),
       backward_gauge(x, y, z, t2, 3, target), result);
   }
+  if (std::getenv("KUPL_DSLASH_DEBUG_SITE") != nullptr &&
+      x == 0 && y == 0 && z == 0 && t2 == 7) {
+    const VectorView<Real> f0 =
+        source_at_delta(local_source, x, y, z, t2, 3, 1, target);
+    const VectorView<Real> b0 =
+        source_at_delta(local_source, x, y, z, t2, 3, -1, target);
+    std::fprintf(stderr,
+                 "DSLASH_DEBUG site=(0,0,0,7) target=%d "
+                 "fwd[0]=(%.9g,%.9g) fsign=%d bwd[0]=(%.9g,%.9g) bsign=%d\n",
+                 target, static_cast<double>(f0[0].real()),
+                 static_cast<double>(f0[0].imag()), f0.sign,
+                 static_cast<double>(b0[0].real()),
+                 static_cast<double>(b0[0].imag()), b0.sign);
+  }
   const int64_t site = site_linear(x, y, z, t2);
   if (part == 2) {
     C existing[kVector];
