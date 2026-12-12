@@ -2414,9 +2414,28 @@ void LatticeSet<Real>::build_local_stencil_distributed(
     // the serial builder's low_padding (2 spatial, 1 parity-compressed
     // time).  The frames wrap raw coordinates, so the window is periodic.
     std::array<int, kDim> window_start{};
+    std::array<int, kDim> window_extent{};
     for (int dim = 0; dim < kDim; ++dim) {
       const int low_padding = dim == 3 ? 1 : 2;
-      window_start[dim] = base[dim] - block[dim] - low_padding;
+      int start = base[dim] - block[dim] - low_padding;
+      int extent = expanded[dim];
+      if (null_ghost[dim] > 0) {
+        // Distributed axis: the window must stay inside the ghost layers,
+        // otherwise the frame index runs off the buffer.  The trimmed
+        // sites are outside the probe block's one-hop support, so their
+        // even is zero anyway.
+        const int low = base[dim] - null_ghost[dim];
+        const int high = base[dim] + block[dim] + null_ghost[dim];
+        if (start < low) {
+          extent -= low - start;
+          start = low;
+        }
+        if (start + extent > high) {
+          extent = high - start;
+        }
+      }
+      window_start[dim] = start;
+      window_extent[dim] = extent;
     }
     const auto inside_probe_block = [&](int x, int y, int z, int t2) {
       const int coordinate[kDim] = {x, y, z, t2};
@@ -2651,10 +2670,10 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       // even = clover_inv[other] * D(probe) on the compact support of the
       // probe, i.e. the probe block plus one hop (the single-rank builder
       // computes exactly these sites through its sparse target list).
-      for (int a = 0; a < expanded[0]; ++a) {
-        for (int b = 0; b < expanded[1]; ++b) {
-          for (int c = 0; c < expanded[2]; ++c) {
-            for (int d = 0; d < expanded[3]; ++d) {
+      for (int a = 0; a < window_extent[0]; ++a) {
+        for (int b = 0; b < window_extent[1]; ++b) {
+          for (int c = 0; c < window_extent[2]; ++c) {
+            for (int d = 0; d < window_extent[3]; ++d) {
               std::array<int, kDim> point = {
                   window_start[0] + a, window_start[1] + b,
                   window_start[2] + c, window_start[3] + d};
@@ -2668,10 +2687,10 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                 }
               }
               const int64_t box =
-                  ((static_cast<int64_t>(a) * expanded[1] + b) *
-                       expanded[2] +
+                  ((static_cast<int64_t>(a) * window_extent[1] + b) *
+                       window_extent[2] +
                    c) *
-                      expanded[3] +
+                      window_extent[3] +
                   d;
               C result[kVector];
               if (gauge_cache_off) {
@@ -2704,15 +2723,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             while (raw >= window_start[dim] + expanded[dim]) raw -= fine[dim];
           }
           offset[dim] = raw - window_start[dim];
-          if (offset[dim] < 0 || offset[dim] >= expanded[dim]) {
+          if (offset[dim] < 0 || offset[dim] >= window_extent[dim]) {
             return VectorView<Real>{zero_vector, 1};
           }
         }
         const int64_t box =
-            ((static_cast<int64_t>(offset[0]) * expanded[1] + offset[1]) *
-                 expanded[2] +
+            ((static_cast<int64_t>(offset[0]) * window_extent[1] + offset[1]) *
+                 window_extent[2] +
              offset[2]) *
-                expanded[3] +
+                window_extent[3] +
             offset[3];
         return VectorView<Real>{even + box * e, 1};
       };
@@ -3121,8 +3140,12 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         }
         const int64_t block_index =
             push_frame.index(point[0], point[1], point[2], point[3]);
+        // The producing centre stored the coefficient under its own
+        // reverse_slot (the displacement from the point back to the row);
+        // the row's displacement to the point is the reverse of that, so the
+        // consumer must read reverse_slot here as well.
         const C *source = push.data() + block_index * push_payload +
-                          spec.slot * push_slot;
+                          spec.reverse_slot * push_slot;
         C *destination = spec.kind == 1 ? hnn : hdg;
         for (int out = 0; out < E; ++out) {
           for (int in = 0; in < E; ++in) {
