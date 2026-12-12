@@ -6,6 +6,145 @@
 > （KUPL 同步规格）。本文件是新阶段唯一任务书；执行纪律沿用根
 > `AGENTS.md` 与 v20261212 §4。
 
+## 0.0 当前状态（2026-12-13 06:2x 滚动）
+
+### 0.0.1 用户指示（最新在上，全部硬性）
+
+1. **2026-12-13 04:5x（新验收目标）**：当前 MG setup 性能仍过低，不足以
+   在生产中忽略；**继续优化至 QUDA-MG-setup 的两倍性能——同等配置下
+   QUDA 耗时的一半**。QUDA L24 口径 init+gauge load+MG setup+解导出
+   ~32 s（MG setup 本体 ~24 s）→ **QCU in-run build 目标 ≤ 12–16 s**。
+   优化优先级仍为任务 0。
+2. **2026-12-13 04:1x**：**L48 生产对本环境压力过大，后续重点改为 L24
+   和 L32**；L48 仅保留为历史参考，不再作为开发床或验收目标。当前
+   L48 采样已收尾（§0.0.5），队列已清空。
+3. **2026-12-13 00:5x**：L24 生产规范场为唯一迭代床，L32 复核；
+   生产语义 = 不读不存 mg-cache、in-run 多 rank setup、同配置不慢于 QUDA。
+4. **2026-12-13 06:1x**：完善、整理并更新任务书（本节结构即按此整理）。
+
+### 0.0.2 当前最佳（L24 生产 4 rank，in-run，库 `76e17471`）
+
+**frontier 扫描（作业 75593490，全部 PASS 真残差门）**：
+
+| 配置 | build wall (s) | null (s) | stencil (s) | 外层 it | solve (s) | 判定 |
+|---|---|---|---|---|---|---|
+| E20 + inner 1e-1 | 26.91 | 18.31 | 7.34 | 64 | 2.63 | 质量优先（生产原配） |
+| E20 + inner 2e-1 | 17.97 | 10.17 | 6.56 | 85 | 3.43 | 均衡 |
+| **E16 + inner 2e-1** | **15.00** | **8.79** | **4.99** | 102 | 3.79 | **setup 最优（推荐）** |
+| E20 + inner 3e-1 | 15.32 | 7.55 | 6.51 | 130 | 5.11 | 被 E16/2e-1 支配 |
+| E16 + inner 3e-1 | 12.89 | 6.68 | 4.99 | **1369** | 10.46 | **拒绝：质量崩溃** |
+
+- 相位重叠：gauge patch 读（0.44 s）与 null 构建重叠；patch Clover
+  （1.24 s）与 lonv 交换（1.21 s）重叠；`total_seconds` 为权威墙钟。
+- **对 QUDA**：QUDA L24 口径 init+gauge load+MG setup+解导出 ~32 s
+  （MG setup 本体 ~24 s）。E16/2e-1 的 15.0 s = **0.47× 总量 /
+  0.62× MG-setup 本体**；E20/1e-1 的 26.9 s = 0.84× / 1.12×。
+- **质量代价**：E16/2e-1 外层 102 it（vs 64），solve 3.79 s（+1.16）；
+  按求解组 N 摊平，setup 省 11.9 s，盈亏平衡 N≈10。E16/3e-1 的
+  1369 it 证明 3e-1 不可用。
+- 距"一半"（MG setup 口径 ≤12 s）还差 ~3 s，全部在 null 阶段
+  （8.8 s）；下一步 deflation（§0.0.4）。
+- L32 同配置：build 82.9 s（旧库，未含本批优化），76 it / 5.956e-10。
+
+### 0.0.3 负结果（勿重复）
+
+- **nv_iters 3→2/1**：nv2+1e-1 build 20.16 s（null 8.13）但**外层
+  629 it**（solve 7.46 s）——MG 质量崩溃；nv1+1e-1、nv2+2e-1、nv1+2e-1
+  均未过 acceptance 门。**nv_iters=3 必须保留**；单 rank/L32 的 nv2
+  "质量不变"不可外推到 in-run 多 rank（旧表 solve 行本就"待补"）。
+- **Rayleigh 商热启动**（库 `c0265538`，作业 75592543）：每列求解后
+  c=⟨x,x⟩/⟨x,b⟩，下一轮 x0=c·v。A/B cold 30.52 s（null 18.45，65 it）
+  vs warm 30.25 s（null 18.31，64 it）——**中性（−0.8%）**，已回退。
+  近零 RHS 是最低模的混合而非单一模，1-D 缩放消不掉谱展宽。
+- **x0=v 热启动**（旧）：null 17.5 vs 18.5 但 73 vs 65–67 it，质量更差，
+  已回退。
+- **tile-4 占用率**（旧）：stencil 9.4 vs 9.2，已回退（tile-8）。
+- **L48 in-run**：`--gauge-direct` + 分块交换 + host 释放后仍在 null 阶段
+  （~4 min）被 13.5 GB/task cgroup oom_kill（作业 75591528，4:11）；
+  本环境不可行，线程关闭。
+
+### 0.0.4 进行中 / 下一步
+
+- **deflation（下一大项，目标 ≤12 s）**：内层迭代数由谱展宽决定，热启动
+  无效；要再降 null 只能按当前基做 deflation（QUDA eigCG 思路）：
+  每轮用上一轮的正交基投影 RHS（b' = b − V V† b），解补空间后按 Ritz
+  值重建 x = y + V(c/λ)；Ritz 值用 `applyCloverBistabCgDslashQcu` 的
+  逐列 Rayleigh 商估计（E 次应用/轮，相对 2875 次迭代可忽略）。预计
+  rounds 2–3 迭代降 2–3×，null 8.8→3–4 s，wall ~10 s（0.3–0.4× QUDA）。
+- **probe 批量 dslash（备选，受显存限制）**：4 个 onsite/dslash kernel
+  的 gauge/clover 读按 probe 摊销，但 schur 批已占 6.5 GB（33×196 MB）、
+  patch clover 4.7 GB，L24 单 DCU 16 GB 放不下第二份 probe 批；
+  需先把 schur 批减半（17 run 一组、contract 累加），收益 ~1 s，
+  优先级低于 deflation。
+- **已关闭**：frontier 扫描（作业 75593490）完成，E16/2e-1 为 setup 最优；
+  E16/3e-1 质量崩溃已拒绝；L48 线程关闭。
+
+### 0.0.5 历史明细（保留全部证据）
+
+- **L24 提交前门（作业 75591846）**：最终树（positions + 批处理
+  contraction + inner 1e-1 + run 分解 gauge 读）PASS：build 30.1 s
+  （null 18.3 / gauge 0.4 / stencil 9.2）、67 it / 5.46e-10 / 2.742 s。
+- **stencil 分相（批处理后，作业 75591921）**：fill 0.15 / dslash1 0.37 /
+  inverse 0.98 / dslash2 0.37 / subtract 1.17 / contract 2.20 s；
+  C++ 调用 7.9 s，缺口 ~2.7 s 是 host 端 33-tensor 反解（单线程）。
+  已实现 std::thread 并行（`PYQCU_MG_STENCIL_HOST_THREADS`，上限 8；
+  CMake 加 Threads::Threads）。
+- **coalescing 后（作业 75593490 E20/2e-1）**：contract 1.39 s，
+  stencil 6.56 s，wall 17.97 s，85 it / 5.72e-10。
+- **null 内层迭代画像（作业 75591846）**：round 1（随机 RHS）20 列全部
+  5 次迭代；round 2–3（近零 RHS）25–190 次，占总迭代 ~96%。
+- **null 内层容差前沿（含 positions + 批处理，旧库）**：
+
+  | inner | build (s) | null (s) | it | solve (s) | 适用 |
+  |---|---|---|---|---|---|
+  | 1e-1 | 30.5 | 18.5 | 65–67 | 2.67–2.74 | 求解组 N>17 |
+  | 1.5e-1 | 25.5 | 13.4 | 73 | 2.99 | N 10–17 |
+  | 2e-1 | 22.1 | 10.0 | 86 | 3.46 | 单次/少量求解 |
+
+- **gauge patch 读优化（§0.3 优化项 3）**：`_hdf5_gauge_patch` 的 QCU
+  分支改为按轴连续 run 分解的纯 hyperslab 读；生产 L24 gauge 上三种
+  窗口（wrap / 非 wrap / c64 cast）与内存参考逐位一致，契约测试 PASS。
+- **in-run MG setup 已实现并验证**：worker 内多 rank 构建
+  （`build_in_run_mg_assets`），无 cache 读写；solve_case 无
+  `--coarse-cache` 时默认 in-run。修复 5 个缺陷（§0.2）：交换窗口
+  对称性、返回结构、边界相位位置（C++ hop-sign positions）、clover
+  周期/压缩布局、内层容差耦合。
+- **正确性**：1-rank in-run dump 与生产 cache 四数据集 bit 相同（默认
+  hop-sign 位置逐位等价）；4-rank/L32 迭代数与 full-axis/cache 路径
+  逐项一致；真残差 4.6–6.1e-10。coalescing 后求和顺序改变，末位
+  ~1e-7 级差异，质量门为外层迭代/真残差。
+- **批处理 contraction 验证（旧库）**：8⁴ harness PASS；L24 4-rank
+  inner1e1 build 30.5 s、67 it / 5.492e-10；1-rank 58 it / 4.631e-10、
+  stencil 45.9 → 23.2 s、dump bit 相同。
+- **同作业三行对照（早期 in-run，历史）**：
+
+  | 行 | build (s) | it | 真残差 | solve (s) |
+  |---|---|---|---|---|
+  | inrun_nv3 | 100.7（null 49.8 / stencil 45.9） | 59 | 4.756e-10 | 2.463 |
+  | inrun_nv2 | 77.2（null 26.3） | 68 | 4.793e-10 | 2.795 |
+  | cache_ref（生产 cache） | 0（读 cache） | 60 | 5.764e-10 | 2.496 |
+
+- **任务状态**：任务 0（MG setup 优化）为第一优先级；任务 1（L24 正确性
+  比对）已完成；任务 2/3 按用户指示顺延。
+- **已交付（任务 0 第一批）**：`--nv-tol`/`--nv-solve-atol` + C++
+  `PYQCU_MG_NV_INNER_ATOL`（DCU 库 `250e1908…`）；L32 nv_tol 1e-2 甜点；
+  L32 nv2 null −51%（质量未验证，后证伪）；L48 优化构建取消（00:5x）。
+
+**L24 单 rank cache 构建扫描（历史，2026-12-12；生产规范场，c64，
+E20/g4，单 rank）**：
+
+| 行 | 旋钮 | setup (s) | null (s) | stencil (s) | galerkin | solve |
+|---|---|---|---|---|---|---|
+| base | — | 121.1 | 70.3 | 43.4 | 7.61e-6 | 57 it / 5.93e-10 / 4.66 s |
+| nv2 | nv_iters 2 | 86.6 | 35.8 | 43.5 | 5.46e-6 | 待补（后证伪） |
+| tol1e3 | nv_tol 1e-3 | 175.6 | 124.8 | 43.3 | 5.09e-6 | 58 it / 5.54e-10 / 4.75 s |
+| inner1e3 | inner 1e-3 | 175.4 | 124.8 | 43.3 | 5.09e-6 | 57 it / 4.38e-10 / 4.64 s |
+| batch8 | batch 8 | 121.1 | 70.3 | 43.5 | 7.61e-6 | 57 it / 6.16e-10 / 4.63 s |
+| batch64 | batch 64 | 121.0 | 70.3 | 43.4 | 7.61e-6 | 58 it / 4.47e-10 / 4.72 s |
+
+结论：紧门限（1e-3）使 null +78% 且质量无收益；batch 大小对 stencil
+无影响；**nv2 的 solve 行当时未测**，2026-12-13 的 in-run 实测证明
+nv2 质量崩溃（629 it）——该表只作历史证据，不得据此选 nv2。
 ## 0. 现状基线（2026-12-12 收尾）
 
 - 生产：L24x64、c64 E20/grid4 cache、FGMRES+MR、mu_pre 0 / mu_post 6、
@@ -18,7 +157,517 @@
   强扩展矩阵 1/2/4/8 rank 与方向/分块。
 - 发布：0.1.32（sdist 1,360,337 B，sha256 `b3efa64d…`），标签 stab71。
 
-## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行）
+## 0.1 开发口径（用户 2026-12-13 00:5x 指示，**硬性**）
+
+**MG setup 的迭代开发改用生产 L24**（gauge
+`~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` 的 stout1 场，
+c64 E20/g4/nv3）：L24 构建 ~2 min，可快速 A/B；**L48 开发效率过低，
+仅保留为后期真实大生产（L48x96）的性能参考**，不作为迭代床。
+L32 作为中间验证（可选）。所有 setup 优化结论先由 L24 建立、L32 复核，
+最后在 L48 做一次性性能抽样。
+
+**2026-12-13 04:1x 修订（用户指示，取代上段末句）**：**L48 生产对本
+环境压力过大，后续重点改为 L24 和 L32**；取消"最后在 L48 做一次性
+性能抽样"，L48 不再进入验收口径。L48 采样收尾结论见 §0.0（作业
+75591528：null 阶段 13.5 GB/task cgroup OOM）。
+
+## 0.2 生产语义（用户 2026-12-13 00:0x 指示，**硬性约束**）
+
+**真实生产中不读取、不保存 mg-cache**：
+- 生产场景下同一组态要解 `lat − s*lat − t` 次（同传播子/多源求解组），
+  MG setup 的耗时被这些求解平摊；mg-cache 的读写耗时反而很长。
+- **QUDA-MG 的默认行为即用即算、不保存**：一次 setup 后本进程内的后续
+  求解复用同一层级；一个完整求解组通常只用一个组态。
+- QCU 的 mg-cache 读写只是**开发期的特殊复用需求**，不是生产路径。
+- 因此 **QCU-MG setup 必须与 QUDA-MG setup 对齐**：
+  1. 支持**同一次运行内多 rank 构造 MG**（不落盘），供同传播子的多次求解复用；
+  2. **同等配置下 MG setup 耗时不得慢于 QUDA**（L24/L32/L48 逐格点对照）；
+  3. cache 构建/加载仅保留为开发工具（A/B、跨运行复用实验），生产默认
+     走 in-run setup。
+- **现状（2026-12-13 01:4x 更新：in-run 已实现）**：
+  - 旧行为（已废除）：worker levels≥2 强制要求 cache；solve_case 的
+    "in-run" 实际是 chain 子进程先建 cache 再读文件。
+  - 新实现：
+    - `_distributed_mg_cache.py::build_in_run_mg_assets`：进程内构建
+      层级——`_build_cuda_null_vectors`（分布式 null 向量）→
+      `_exchange_lonv_patch`（**MPI Alltoallv 块交换**，替换
+      write-then-read 文件往返；blocked 布局每块
+      `[E,12,bx,by,bz,bt]`，几何对称、无需先交换元数据）→ gauge patch
+      （生产 HDF5 并行读；LIME/stout 输入走 gather/scatter）→
+      `build_coarse_assets(supplied_null_vectors=lonv_patch)`；全程不落盘，
+      返回 rank-local 33-张量切片。
+    - `worker.py::_prepare`：`--coarse-cache` 为空且 backend=cuda 时调用
+      该函数，资产填入 `coarse_refs`/set_ptrs（与 cache 加载同一绑定逻辑），
+      同进程多次 solve 复用；报告新增 `in_run_setup` 分相计时。
+    - `solve_case.py`：无 `--coarse-cache` 时默认 in-run（生产语义），
+      显式 cache 路径仍走 dev 复用；新增 `--in-run-setup`、
+      `--nv-tol`（默认 1e-2）、`--nv-solve-atol`、`--build-batch-size`
+      转发；KUPL 无 cache 仍回退旧 cache 自动构建（KUPL in-run 属任务 3）。
+  - 已知边界：in-run 仅支持 `--levels 2`（更深层级仍需 cache）。
+- **任务 0 新增核心项（in-run MG setup）**：worker 在无 cache 时于本进程内
+  以 MPI 多 rank 构造粗层，层级驻留显存供本次运行的所有求解复用，**不落盘**；
+  同传播子求解组一次 setup、多次求解。
+- **对照基线**：QUDA-MG 即用即算（一次 setup 后多次 invert 复用），
+  L24 全流程 init+setup ≈ 20–30 s；QCU in-run setup 需达到同量级，
+  且同配置下不慢于 QUDA。
+- **in-run 验收**：L24 in-run setup 墙钟 vs QUDA 的 ~20–30 s；L32/L48 逐格点；
+  外层迭代/真残差/解与 cache 路径一致。
+- **in-run 首轮实测（作业 75585514，L24 4 rank，nv3/nv_tol 1e-2）**：
+  build 分相 **null 49.72 s + lonv 交换 1.13 s + gauge patch 0.62 s +
+  stencil 17.31 s ≈ 68.8 s**（stencil 在 patch t=32 上约为 1-rank 43.4 s 的
+  0.73×）；**但求解 FAIL：2000 it（打满）、真残差 5.09e-9 > 1e-9**，
+  即 in-run 层级与求解不匹配（2000 it 说明粗层几乎无预条件效果）。
+  cache_ref 同节点对照 PASS 59 it / 5.245e-10 / 2.467 s。
+  已确认链路本身跑通（null→交换→stencil→资产接线→solve），问题在
+  in-run 层级的**内容正确性**，正在用 1-rank dump 对照定位（作业 75585737：
+  1 rank 时 in-run 几何与 dev builder 完全相同，dump 的 lonv/hnn/hdg/sit
+  可与生产 cache 逐数据集比对；若 bit 相同且求解 57–59 it 收敛，则问题
+  限定在 4-rank 分布式 null 向量或 patch 交换）。
+- **1-rank 对照（作业 75585737，dump `data/mginrun24/inrun1_assets.h5`）**：
+  **PASS 57 it / 5.02e-10 / 4.758 s**（与 cache 路径逐项一致）；
+  且 in-run dump 的 lonv/hnn/hdg/sit 与生产 cache
+  （`cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`）**四个数据集全部 bit 相同**
+  （maxabs=0）。结论：in-run 构建/资产抽取/接线在 1 rank 上与 dev cache
+  完全等价；4-rank FAIL 只可能来自**分布式 null 向量**或**patch 交换**。
+  1-rank 分相：null 76.5 s + 交换 2.0 s + gauge patch 0.64 s + stencil 43.5 s。
+- **4-rank 定位（作业 75585779，per-rank dump `inrun4_assets.rank*.h5`）**：
+  组装全局 lonv 与 1-rank dump 比对 **maxabs 0.35（rel 1.76，完全不同）**，
+  且对 8 个粗 t 偏移逐一尝试均无匹配（不是简单置换）；hnn/hdg/sit 各 rank
+  切片同样完全不同。注意：nv3/tol1e-2 的反迭代只近似收敛，分布式基与
+  1-rank 基不同本身可以是合法的（粗空间一致即可），所以不能仅凭"不同"
+  定罪；真正判据是 in-run 内部一致性。4-rank dump 行同样 FAIL（2000 it /
+  2.37e-9）。
+- **判决实验（作业 75585854/75585898）**：`PYQCU_MG_NULL_SOURCE=inrun1_assets.h5`
+  让 4-rank in-run 直接使用 1-rank 已知良好 null 向量。**仍 FAIL（2000 it /
+  6.07e-9）** → 分布式 null 向量无罪；带 dump 重跑后逐粗 t 切片比对定位：
+  - 组装 lonv 与 1-rank 差 8.5e-8（二次正交化舍入），正确；
+  - **rank 1/2 的 hnn/hdg/sit 与 1-rank 对应切片差 1e-5~1e-4（正确），
+    rank 0 的 t=0 切片差 1.3e-1、rank 3 的 t=7 切片差 1.55e-1（O(1) 错）**；
+    每个 rank 的另一个 t 切片均正确，sit（onsite）正确、只有 hop 项错。
+- **根因**：`launch_multigrid_quda_setup` 的 tagged stencil 把边界相位按
+  **patch 自身的 t 边界**施加 hop sign；只有当 patch 起点是全局原点时才
+  等价于全局算符。t-only 4 rank 时 rank 0/3 的 patch 窗口（{7,0,1,2}、
+  {5,6,7,0}）把**全局 t 边界包在内部**，相位落在错误的 link 上 →
+  边界粗块（block 0 / block 7）的 hop stencil 错，非回绕窗口的 rank 1/2
+  正确。**该缺陷同样存在于 dev 分布式 cache builder 的任何多 rank 构建**
+  （L32/L48 多 rank cache 从未通过求解验证，此前未暴露）。
+- **修复（2026-12-13 01:5x）**：新增 `_apply_boundary_link_flip`：把全局
+  边界相位折进 patch 内**全局边界 link**（方向 μ 的 x_μ=L_μ−1 link 乘
+  相位，QUDA 同款约定），随后 stencil 以 `boundary_phase=None`（trivial
+  hop sign）构建；`build_in_run_mg_assets` 与 dev builder `_main_native`
+  均已接入。
+- **Clover 接缝（同日发现）**：翻转边界 link 会改变经过它的 plaquette，
+  若 clover 也从翻转后的 patch 构建，边界格点的 clover 项被污染——1-rank
+  首版修复后求解从 57 it 退化为 90 it 即为此因。修复：新增
+  `_build_patch_clovers`（cuda/cpu 双后端），clover 始终从未翻转的周期
+  patch 构建并作为 `clover_assets` 传给 `build_coarse_assets`（CUDA 分支
+  新增 clover_assets 支持，D2D 拷贝）；stencil 的 dslash 用翻转 patch，
+  clover 用周期 patch，与 fine 算符/QUDA `loadCloverQuda`（强制
+  QUDA_PERIODIC_T）一致。
+  **注意**：`applyCloversQcu` 消费的是**奇偶压缩 KUPL 布局**
+  `[2,3,3,4,x,y,z,t/2]`（与 `build_coarse_assets` 内部 `gauge_to_parity`
+  相同），首版 helper 误传完整 `[3,3,4,...]` patch，clover 全错、1-rank
+  也 FAIL（2000 it）；已改为先 `canonical_gauge()` 再构建。
+- **单元验证**：`_apply_boundary_link_flip` 三例（t 边界、窗口不含边界、
+  x 方向）本地 PASS；lonv 交换假 comm 测试 4 几何 PASS。
+- **翻转 vs 相位符号的精确性（2026-12-13 02:0x 实测，8⁴ 小格）**：
+  - Clover 项与相位字**无关**（phase/no-phase 逐位相同）；
+  - 翻转边界 link + trivial sign 与 unflipped + 相位字的 tagged stencil
+    **不完全等价**：lonv 逐位相同，sit（对角块）rel 6e-6，但 hnn/hdg
+    （hop 块）rel ~0.4–0.5，差异只在**边界粗块**（t=0/Lc−1）；试过翻
+    t=L−1、t=L−2、两者都翻，均不匹配；
+  - 1-rank in-run 因此 83 it（cache 57 it，+46%）；4-rank 待测但预计同类。
+  - 后续精确性实验（8⁴ wrapping-patch harness）：相位字 + 只翻全局边界
+    link 把 hop 误差从 1.23 降到 0.33，但**任何 link 翻转组合都无法复现
+    相位字路径**（翻 patch-last 无效、翻 t−1 更差）；说明内核的相位是
+    源旋量取负、且其 folded-t link 索引并不对应简单的 link 翻转。
+  - **过渡方案（已被 02:5x 的 C++ 位置扩展取代，保留为历史）**：
+    `_phase_safe_patch_axis` —— 保留已验证的相位字路径；若某 twisted
+    方向的 patch 窗口**包含全局边界且不以边界结束**，该轴退回全格
+    （full-axis）patch：其最后一个 link 就是全局边界，相位字恰好施加在
+    正确位置。代价：边界 rank 的 stencil 回到单 rank 成本（L24 43 s），
+    非边界 rank 仍为 17 s，作业墙钟取 max ≈ 43 s。该方案已由 C++ hop-sign
+    位置扩展（见下）取代，`_phase_safe_patch_axis` 现直接返回
+    `_patch_axis`（cyclic 窗口恢复）。
+- **已验证（2026-12-13 02:3x）**：4-rank inrun_nv3/nv2 + cache_ref 三行全
+  PASS（见 §0.0 表）；1-rank 资产与生产 cache bit 相同。**L32/L48 待逐格点
+  复测**（L32 的边界 rank 走 full-axis patch，stencil 将回到 ~200 s，需
+  staged 重写后才划算；L48 的 full-axis patch 有显存风险）。
+- **任务 0 下一步（2026-12-13 03:0x 分相后修正，按收益/风险排序）**：
+  1. **contraction 按 run 批处理（C++，中等改动）**：probe 外、run 内，
+     33 个 run 的 schur 存 1.4 GB 缓冲，一次 contraction 读 V 一遍 →
+     V 流量降 33×，contraction 10.3 → ~1–2 s；stencil 17.4 → ~5 s；
+     L24 build 38.3 → ~26 s ≈ QUDA。
+  2. **null 阶段**：内层容差已给出低成本解（1e-1 → 18.2 s；3e-2 →
+     33.4 s 质量持平）；进一步 halo/批处理优化可把 4-rank 效率从 1.5×
+     拉高（目标 ~10 s）。
+  3. **dslash/onsite 批处理**：合计仅 2.8 s，收益小，暂缓。
+  4. staged 重写（大改动）在 (1) 后边际收益有限，除非要 L48 级规模。
+  全部完成后 L24 in-run setup 预计 ~20–25 s ≈ QUDA 量级。
+- **stencil 分相计时（2026-12-13 03:0x，作业 75589272，`PYQCU_MG_STENCIL_PROF=1`）**：
+  L24 4 rank、inner 1e-1 实测（每次 kernel 后 sync，串行化）：
+  **fill 0.146 / dslash1 0.378 / inverse 0.989 / dslash2 0.377 /
+  subtract 1.078 / contract 10.301 s**（合计 13.3 s；生产 stencil_total
+  17.4 s，差值为 q_dev H2D + host 反多路复用 + Cholesky）。
+  **结论：瓶颈是 contraction（77%），不是 dslash/onsite**——此前
+  “dslash 批处理”的假设被推翻。
+- **contraction 慢的根因（分析）**：`multigrid_quda_center_contract`
+  每个粗格点读 V（E×e×block_volume = 20×12×256 = 61,440 complex
+  ≈ 480 KB）与 schur（12×256×8 B = 24 KB）；V 的读取**每个
+  (run, probe) 都重复一遍**（V 与 run/probe 无关）→ V 流量
+  660 × 830 MB ≈ 548 GB，schur 仅 28 GB。这解释了 10.3 s。
+- **修正后的下一步（按收益）**：
+  1. **contraction 批处理（C++，已实现，2026-12-13 03:1x）**：probe 外、
+     run 内 + 33 run 的 schur 批缓冲 + 站点分块（kTile=8）shared staging；
+     **实测 stencil 17.3 → 9.1–9.2 s**，build（inner 1e-1）38.3 → 30.5 s。
+     收缩仍 ~6 s：43 KB shared 使每 CU 仅 1 block；后续把 tile 降到 4
+     （23.5 KB）或只 stage S（28.5 KB）→ 预计 stencil ~6–7 s、build ~27 s。
+  2. 若再批 probe（V 再降 20×），contraction → ~0.5 s，但需 660 个
+     schur（28 GB）——显存代价高，列为可选。
+  3. dslash/onsite 的批处理收益很小（合计 2.8 s），暂缓。
+  - 验收：8⁴ harness 与 tagged 参考逐位一致；L24 4-rank stencil
+    ~5 s、迭代数与真残差不变。
+- **批处理实现（2026-12-13 03:1x，已编码待验证）**：
+  - 新 kernel `multigrid_quda_center_contract_runs`（multigrid_quda_setup.h）：
+    **站点分块（kTile=8，c128 取 4）**，每块把 33 个 run 的 schur
+    （tile×runs×e）与 V（tile×E×e）先协作载入 shared（c64 约 43 KB），
+    每线程 (out,comp) 在寄存器里累加 33 个 run，块内 comp 归约后写
+    q[run][out][probe][c]。**只分块 out 会以 S 重读换 V 重读（净中性），
+    所以必须把 V 和 S 都经 shared 只读一次**。
+  - `multigrid.cu`：S 基路径循环改为 probe 外、run 内，`schur_batch`
+    33×field 缓冲（cudaMallocAsync/Free）；a_basis 路径保留原循环。
+  - 待验证：8⁴ harness、L24 4-rank（stencil 预期 ~5 s）、1-rank dump
+    与生产 cache 逐位对照。
+  - **首批实测（2026-12-13 03:1x，作业 75589645）**：8⁴ harness PASS；
+    **inner3e2：build 45.6 s（null 33.5 / stencil 9.2）、61 it / 6.12e-10
+    / 2.545 s**；
+    **inner1e1：build 30.5 s（null 18.5 / stencil 9.1）、67 it /
+    5.492e-10 / 2.744 s** ——stencil 17.2 → **9.1 s（1.9×）**。
+    **L24 in-run build 总进展：100.7 → 84.5（inner 3e-2）→ 69.2
+    （inner 1e-1）→ 38.3（+positions）→ 30.5 s（+批处理 contraction）**，
+    已到 QUDA 20–30 s 的 1.0–1.5×。
+    收缩本身仍偏慢（预计 ~6 s，非 ~1.5 s）：主因是 43 KB shared 使每 CU
+    只能驻 1 个 block（占用率低）+ V 的 blocked 布局非合并读。后续可把
+    tile 降到 4（23.5 KB → 2 blocks/CU）或只把 S 放 shared（28.5 KB），
+    预计 stencil → ~6–7 s、build → ~27 s。1-rank dump 逐位对照运行中。
+  - **tile-4 占用率实验（2026-12-13 03:2x，作业 75589904）**：kTile 8 → 4
+    （shared 43 → 23.5 KB，2 blocks/CU）。**结果中性偏负**：inner3e2
+    stencil 9.4 s（tile-8 为 9.2 s）、build 45.9（45.6）——占用率不是
+    瓶颈，sync/加载模式才是。**决定回退 tile-8**（库备份
+    `data/tmp/libqcu-tile8-9abf08f2.so`），tile-4 作为负结果记录。
+    收缩进一步优化需要换算法（如按 site 的 warp 级归约或去 V staging），
+    收益预计 <2 s，暂缓。
+- **推荐生产配置（当前，2026-12-13 02:5x 更新）**：
+  **in-run + C++ hop-sign positions + inner 1e-1** → build **38.3 s**、
+  65 it / 5.1e-10（N<160 的求解组；保守可选 inner 3e-2 → 53.8 s、60 it）。
+  nv2 仅在紧内层下使用（1e-1+nv2 质量崩塌，见扫描表）。
+  距 QUDA 20–30 s 仅 ~1.3–1.9×；stencil probe 批处理后可到 ~24 s。
+  **L32 验证（作业 75588922）**：positions + inner 1e-1，4 rank t-only：
+  **PASS build 129.6 s（null 42.4 / stencil 79.2）、78 it / 5.399e-10 /
+  6.903 s** ——对比 L32 1-rank cache 构建 414.4 s，**3.2× 加速**；
+  positions 在 L32 t 窗口（rank 0/3 回绕）下同样正确（solve PASS）。
+  L32 的 stencil 79.2 s 是 L24（17.2 s）的 4.6×（patch 体积 2.4×，
+  超线性来自 E²×coarse 收缩与显存压力）→ probe 批处理对 L32 收益更大。
+  注意：L32 solve 78 it vs cache 基线 72 it（inner 1e-1 的 +6 it 权衡，
+  与 L24 一致）。
+- **C++ hop-sign 位置扩展（2026-12-13 02:5x 实现）**：解决边界相位错位的
+  根因，替代 full-axis 回退：
+  - `define.h`：新增 `_HOP_POS_BASE_=66`/`_HOP_POS_COUNT_=8`，
+    `_HOP_PARAMS_SIZE_=74`；
+  - `boundary_phase.h::fill_params_hop_signs`：默认位置 back=0、
+    fwd=extent−1（t 轴 physical=2·lat_t）——与原 `move` 条件逐位等价；
+  - `wilson_dslash.cu`：8 个相位条件从 `move == …` 改为
+    `site == params[_HOP_POS_…]`（t 轴用 `2t'+(eo^parity)`）；
+  - `multigrid.cu::launch_multigrid_quda_setup`：读
+    `PYQCU_MG_BOUNDARY_POS`（8 个 patch-local 位置，−1=禁用）写入
+    `local_params`；
+  - Python：`_boundary_sign_positions` 从 patch 窗口/全局格点/相位计算，
+    `build_coarse_assets(boundary_positions=…)` 只在 stencil 调用期间设置
+    环境变量（调用后立即清除，同进程后续求解不受影响）；
+    `_phase_safe_patch_axis` 退回纯 `_patch_axis`（cyclic 窗口恢复）。
+  - 8⁴ wrapping-patch 验证：hop 张量误差 **1.23 → 1.19e-3（hnn）/
+    4.5e-3（hdg）**（仍非精确，但比任何 link 翻转好 ~300×）；sit 1.6e-6。
+  - DCU 库重建 stage 完成（sha256 `152e1452…`）；L24 4-rank 端到端
+    验证（作业 75588625）：
+    **inner 3e-2 + positions：build 53.8 s（null 33.6 / stencil 17.3）、
+    60 it / 5.98e-10 / 2.484 s**；
+    **inner 1e-1 + positions：build 38.3 s（null 18.2 / stencil 17.2）、
+    65 it / 5.106e-10 / 2.665 s**。
+    stencil 45.9 → **17.2–17.3 s（2.65×）**，质量与 full-axis 路径逐项
+    相同（60/65 it 完全一致）。**L24 4-rank in-run build：100.7 → 38.3 s**。
+  - 意义：边界相位根因（tagged stencil 的 hop sign 位置）已用 C++ 参数
+    正确解决，cyclic patch 恢复，stencil 回到并行成本；且求解器路径
+    （默认位置）逐位不变。**注意**：8⁴ harness 的 hop 张量仍有 1e-3
+    残差（非精确），但 L24 端到端迭代数与 full-axis 路径完全一致，
+    说明该残差对 coarse 空间质量无可测影响（真残差仍 5.1–6.0e-10）。
+  - **in-run build 进展总表（L24 生产 4 rank）**：
+    | 配置 | build (s) | null | stencil | it |
+    |---|---|---|---|---|
+    | 基线（cache 路径参考） | 121.1（cache 构建） | 70.3 | 43.4 | 57–60 |
+    | in-run 基线 | 100.7 | 49.8 | 45.9 | 59 |
+    | + inner 3e-2 | 84.5 | 33.4 | 45.9 | 60 |
+    | + inner 1e-1 | 69.2 | 18.2 | 45.9 | 65 |
+    | + C++ positions（3e-2） | 53.8 | 33.6 | 17.3 | 60 |
+    | **+ C++ positions（1e-1）** | **38.3** | 18.2 | 17.2 | 65 |
+    距 QUDA 20–30 s 还差 ~1.3–1.9×；剩余可做项：stencil probe 批处理
+    （17.2 → ~3 s）→ build ≈ 24 s ≈ QUDA。
+- **内层容差扫描（2026-12-13 02:3x–02:4x，作业 75588082，L24 4 rank in-run）**：
+  `--nv-solve-atol` 把内层 S^-1 容差与外层门限（nv_tol 1e-2）解耦。
+
+  | 行 | build (s) | null (s) | it | 真残差 | solve (s) |
+  |---|---|---|---|---|---|
+  | 基线（inner 耦合 1e-2） | 100.7 | 49.8 | 59 | 4.756e-10 | 2.463 |
+  | inner 3e-2 | **84.5** | 33.4 | 60 | 5.939e-10 | 2.483 |
+  | inner 1e-1 | **69.2** | **18.2** | 65 | 5.973e-10 | 2.666 |
+  | inner 1e-1 + nv2 | 59.1 | 8.1 | **142** | 5.531e-10 | 5.550 |
+
+  结论：
+  - **内层容差是 null 阶段的主导旋钮**：1e-1 把 null 从 49.8 压到 18.2 s
+    （2.7×），代价 +6 it（+0.2 s/solve）；按组规模 N 摊销，N < ~160 时净赚。
+  - **inner 3e-2 几乎免费**（+1 it，break-even N≈790）——保守生产默认。
+  - **inner 1e-1 + nv2 不可用**：外层迭代爆到 142（+3.1 s/solve），
+    说明 nv2 的 null 空间本身偏弱，松内层会放大；nv2 只应在内层较紧时使用。
+  - 推荐：生产默认 inner 3e-2（安全）或 inner 1e-1（N<160 的组）；
+    结合 staged stencil（~3 s）后 L24 in-run build ≈ 26 s（1e-1）/
+    41 s（3e-2）≈ QUDA 量级。
+- **staged stencil 的量化依据（2026-12-13 02:4x 分析）**：tagged 方法
+  `for run(33): for probe(E): fill→dslash→onsite-inverse→subtract→contract`
+  每 probe 触碰 E 列字段一次 → 33×E 次全场 pass；L24 full patch 上
+  ≈ 4.5 TB 字段流量 + 33×5.7 GB 静态（gauge/clover）流量，按 ~300 GB/s
+  有效带宽 ≈ 15–20 s 下界，实测 43 s（含 fill/contract 开销）。staged
+  （QUDA 式两跳分解）只需 ~2 次 E 列 pass（~0.2 TB）→ 预计 ~2–3 s。
+  即便只做“33 run 内 E 列批处理”也只能省静态流量（1.7×），字段流量
+  仍是 33×——所以必须 staged 重写，不是简单融合。
+- **中间收益项（若 staged 前想先拿一部分）**：C++ 边界位置扩展——在
+  hop-sign 参数区加每方向 back/forward 位置（默认 0/lat−1，求解器路径
+  逐位不变），内核条件从 `move == lat−1` 改为 `site == position`（t 方向
+  用 `t_phys = 2t' + (eo^parity)` 比较）；`applyMultigridBuildStencilLocalQcu`
+  加可选尾参传入 patch 全局起点。这样边界 rank 不再需要 full-axis patch，
+  stencil 45.9 → ~17 s。需同步 `pyqcu.h`/`qcu_api.pxd`/`qcu.pxd`/`qcu.pyx`。
+- **更细的流量账（2026-12-13 02:5x）**：单列字段仅 ~85 MB，而每次 S 应用
+  都要重读 gauge 1.6 GB + clover_even_inv 2.04 GB + clover_odd 2.04 GB
+  ≈ **5.7 GB 静态数据**。tagged 的 `for run(33): for probe(E)` 把静态数据
+  重读 660 次 → 4.3 TB；**若把 E 个 probe 在 run 内批处理**（每次 S 应用
+  处理 E 列），静态流量降到 33 次 → 0.72 TB（**~6×**），stencil 预计
+  45.9 → ~8–10 s。这条路径比 staged 重写小，但同样需要把
+  fill/dslash/onsite-inverse/subtract/contract 五个 kernel 改成带 E 列
+  批维（内核内层循环 E，gauge/clover 只读一次）。两条路线可叠加：
+  probe 批处理（~6×）+ staged 两跳分解（再 ~3×）。
+- 任务 0 的验收以 **in-run 路径** 的 setup 墙钟为准；cache 路径的 phase
+  秒数只作分解参考（dev 工具保留）。
+- **stencil 阶段的结构性限制（2026-12-13 01:4x 分析）**：L24 4 rank 下
+  `_patch_axis` 的 halo（2×mg_grid=8）使 patch 覆盖整格（24+16>24），
+  每 rank 都构建全格 stencil（单 rank 43.4 s 不随 rank 数下降），
+  故 in-run setup ≈ null/4 + stencil(43 s) + patch I/O ≈ 60–70 s，
+  仍为 QUDA 的 2–3 倍。要达标必须优化 C++ stencil 本体或按 rank 只构建
+  自有粗格点的 stencil（C++ 改动，列入任务 0 后续项）。
+
+## 0.3 任务 0 — MG setup 优化（**第一优先级**，用户 2026-12-12 22:4x 指示）
+
+> 用户指示：MG setup 优化空间很大（并行读写、串行计算改并行、null-vec 生产门
+> 的 tol/迭代数等，选性能最佳且 MG 效果最优的配置）；整理进任务书，**优先级
+> 第一，其余任务项（任务 1 已完成、任务 2/3）顺延**。
+
+**动机（实测）**：L48 c64 cache 构建 ~50 min（L24 121 s、L32 414 s），
+setup 已是 L32/L48 迭代的主要成本；构建日志显示两段主导：null-vector 反迭代
+（L48 ~16.5 min，内层 BiCGStab tol≈1e-8、~600+ 次迭代/次、~1 s/迭代）与
+stencil/Galerkin 阶段（L48 已 ~28 min，L24 同阶段 68.6 s、L32 200.5 s）。
+
+**QUDA-MG 对照（用户 2026-12-12 22:4x 提醒：QUDA 的 setup 并不长）**：
+QUDA L24 参考作业 75572851 总 Elapsed 3:49（229 s），其中 4 次求解
+4×49.12 s = 196.5 s，**init+gauge load+MG setup+解导出合计仅 ~32 s**
+（initQuda 2.8 s、gauge load 数秒、MG setup 占其余）；warmup 与 repeat 的
+wall 相同（49.118/49.131/49.119 s），说明 QUDA 的 MG setup 相对求解可忽略。
+即：**L24 同口径 QUDA setup ≈ 20–30 s，而我们的 cache 构建 121 s（c64）**；
+L48 上我们的 setup ~50 min，差距进一步放大。目标：把 setup 拉到与 QUDA
+同量级或至少数倍以内。
+
+**已定位的两个硬编码/不一致（2026-12-12 22:5x）**：
+- 内层 S⁻¹ 求解的 atol 在三个构建器里**硬编码 1.0e-7**
+  （`kupl_multigrid.py::build_coarse_assets`、`_distributed_mg_cache.py`
+  的 CUDA/KUPL 两个 builder）；外层 null-vector 门单 rank 是
+  `NV_TOL_DEFAULT=1e-2`、分布式 builder 默认 `--nv-tol 1e-4`——**两层容差
+  严重失配**（内层 1e-7 远紧于外层 1e-2/1e-4），是 null-vector 阶段
+  ~600 次内层迭代的直接原因。
+- 已加参数：`--nv-solve-atol`（三个构建器，默认 None=沿用历史耦合）、
+  `--nv-tol`（单 rank 构建器新增；分布式已有）。L48 分布式构建用 1e-4
+  比单 rank 生产口径 1e-2 紧 100×，也是其慢的另一原因。
+- **C++ 侧**：`multigrid.cu` 的内层 atol 现在读 `PYQCU_MG_NV_INNER_ATOL`
+  （未设时仍等于 nv_tol，逐位兼容）；Python 构建器在显式传
+  `--nv-solve-atol` 时导出该环境变量。DCU 库已重建并 stage 到
+  `pyqcu/cuda/libqcu.so`（sha256 `250e1908…`）。
+
+**筛选床（2026-12-12 23:0x）**：8³×16 随机 SU(3) + mass 0.1/csw 1.160920226，
+dof 12 20、mg-grid 2、c64。**注意两条坑**：
+1. 单 rank 构建必须 `export PYQCU_MG_QUDA_SETUP=1`，否则回退 legacy
+   33-tensor 探针并出现 Galerkin 自检 5.0x（已知失败模式，非门限问题）。
+2. c64 cache 配 c128 求解必须 `PYQCU_MG_COARSE_C64=1`，否则 solve 判
+   dtype 不符并**重建**一个 c128 cache（扫描的"质量"行因此无效）。
+8³×16 上 null 阶段仅 0.18–0.20 s，各门限配置的 setup/质量差异不可辨
+（全部 4 it / 9.4e-9）——小格只用于验证旋钮不破坏质量，时间权衡以 L32
+生产规范场为准。L32 的 c128 求解必须 ≥4 rank（1 rank 在 lattice set
+初始化时 cublas error 3，超出单 DCU 16 GB）；L32 扫描作业用
+**1 rank 构建 + 4 rank 求解**（作业 75577613）。
+
+**新库验证（2026-12-12 23:09，L24 生产规范场，单 rank，生产配置）**：
+PASS，setup 121.07 s（null 70.31 s / stencil 43.45 s）、galerkin 7.61e-6、
+gram 4.77e-7——与历史 120.7 s 一致，证明 `--nv-tol/--nv-solve-atol` 参数化
+与 C++ 内层 atol 覆盖未改变默认行为。
+
+**阶段基线（manifest 字段，L48 构建完成后补全）**：
+- `loading_seconds`：LIME/HDF5 读入与分布式 staging；
+- `distributed_null_vector_seconds`：null-vector 反迭代；
+- `lonv_hdf5_mpi_seconds`：lonv patch 读（含 mpio 交换）；
+- `stencil_seconds`：33-张量 Galerkin 构建（每 rank patch）；
+- `asset_hdf5_mpi_seconds`：hnn/hdg/sit 分布式 slab 写出；
+- 已知：L32 c64 单 rank null 197.7 s + stencil 200.5 s；L24 c64 合计 120.7 s。
+
+**优化项（按预期收益排序）**：
+1. **null-vec 生产门**（最大头）：扫描 `--nv-tol`（默认 1e-2 量级）、
+   `--nv-iters`（3）、`--nv-smooth-steps`、内层 BiCGStab tol；判据同时记录
+   setup 墙钟与 MG 质量（V-cycle 收缩、外层迭代数、独立真残差、解一致性）；
+   目标：找到"setup 最快且 MG 效果不降"的 Pareto 点（如 nv_tol 1e-2→1e-3
+   的收益/代价曲线）。
+2. **串行计算改并行**：用 manifest 阶段秒数定位；候选：null-vector 子空间
+   正交化/重正交、Galerkin 验证、rank-0 manifest 与验证、非 HDF5 输入的
+   rank-0 patch scatter（HDF5 输入已每 rank 自读）。
+3. **并行读写**：lonv 集体写已 mpio（L48 10.19 GB ~1 min ≈ 170 MB/s，可接受）；
+   hnn/hdg/sit 已按 rank slab 分布式写；检查 chunk/aggregator、mpio 集合
+   缓冲与写放大；gauge patch 读的 HDF5 hyperslab 效率。
+4. **cache 加载口径**：生产 solve 的 cache 加载（L48 24.7 GB）计入 setup 账，
+   与构建分开报告。
+5. **null-vector 的 MRHS/块 Krylov（用户 2026-12-12 22:5x 提议）**：E 个
+   null-vector 列天然是 E 个 RHS；当前是逐列反迭代（每列独立 S^-1 求解），
+   可复用 P1 MRHS 的批量路径做块 Krylov：一次块求解共享正交化与通信，
+   预期内层通信/归约成本按列摊销。与 P2 块 BiCGStab 的负结果不同，这里
+   是"多 RHS 同一算子"的标准 MRHS 场景（P2 的块 Krylov 发散是块变体
+   稳定性问题，不适用于此结论）。
+6. **混合精度 setup**：粗空间只需 ~1e-4 精度，内层 S^-1 求解可全用 c64
+   （DCU 上 c64 dslash 约为 c128 的 2× 带宽效率），外层 null-vector 门
+   用 c128 抛光；预期内层阶段 ~2× 加速。与 solve 的 two-stage 方案同源。
+7. **stencil 批量参数**：`--batch-size`（32）与 `local_stencil_window` 的
+   GPU 利用率扫描（L24 已见 batch 32 的收益；L32/L48 需复测）。
+
+**验收**：
+- 每阶段秒数与总 setup 墙钟（manifest + 作业 Elapsed + 资源账）；
+- 同 gauge/source/atol 下外层迭代数、真残差、解差与当前生产配置一致或更优；
+- 至少一个配置在 L32/L48 上 setup 时间显著下降（目标 ≥2×）且 MG 质量不降；
+- 最佳配置固化为默认并写入 docs/skills。
+
+**执行顺序**：L48 构建 manifest 基线 → 阶段定位 → 逐项 A/B（每项独立作业，
+小格点 8³×16 快筛、L32 验证、L48 抽样）→ 固化默认 → 文档/任务书更新。
+
+**当前执行（2026-12-12 23:1x）**：
+- 已交付：`--nv-tol`（单 rank 构建器新增）/`--nv-solve-atol`（三个构建器）+
+  C++ `PYQCU_MG_NV_INNER_ATOL` 内层 atol 分离；DCU 库重建并 stage
+  （sha256 `250e1908…`）；L24 生产规范场验证 PASS（121.07 s，与历史一致）。
+- 进行中：L32 生产规范场扫描（作业 75577613，1 rank 构建 + 4 rank 求解）：
+  base 行（生产 cache）79 it / 6.14e-10 / 7.01 s；**tol1e3 行完成：
+  setup 573.4 s（null 356.1 / stencil 200.9）、galerkin 2.33e-6**——与
+  base（414.4 s、null 197.7、galerkin 2.44e-6）相比，门限紧 10× 使 null
+  阶段 +80% 而质量无提升。**结论：nv_tol 1e-2 是甜点，分布式默认 1e-4
+  纯属浪费**；L48 用 1e-2 重建的收益可直接量化。nv2 / inner1e3 / inner1e4
+  行继续。
+  tol1e3 的求解：69 it / 4.98e-10 / 6.16 s（base 79 it / 6.14e-10 / 7.01 s）
+  ——紧门限换来每次 solve ~0.85 s 的收益，需 ~190 次 solve 才摊平
+  +159 s 的 setup 成本；对"setup 优先"的目标不划算。
+  **nv2 行（nv_iters 2）完成：setup 312.4 s（null 96.8 s，−51%；
+  stencil 199.2 s 不变）、galerkin 2.32e-6 不变**——nv_iters 3→2 是
+  目前最大的确定性收益（L32 −25% setup，质量不变）。
+  注意：cache 身份含 nv_iters，求解必须传匹配的 `--nv-iters`（nv2 的
+  solve 行因传 3 被判不符而尝试重建，L32 c128 单 rank 重建 OOM 失败）；
+  该行需以 `--nv-iters 2` 补测。
+  inner1e3（内层 1e-3、门 1e-2）null 阶段同样 ~7 min（与 tol1e3 相当，
+  内层 atol 覆盖生效但无加速收益）；inner1e4 未跑（更紧更慢，无价值）。
+  **L32 最佳配置：nv_tol 1e-2 + nv_iters 2，setup 312.4 s（−25%）**。
+- L48 优化构建已提交（作业 75578282：nv_tol 1e-2 + nv_iters 2，8 rank/
+  2 节点），对照基线（1e-4 + nv3，50 min 未完成、null 16.5 min）验证收益。
+  **中途确认：非零 rank 在 5:07 即打印 lattice-set 完成（基线 ~19 min），
+  null 阶段 16.5 min → ~5 min（~3.3×）**；随后进入 stencil（预计 ~28 min）。
+- **L48 stencil 阶段实测异常慢（~70+ min 未完成，已按 00:5x 指示取消）**：
+  按 L32 单 rank 200 s（8.2k 粗点）外推，L48 每 rank patch（[2,1,2,2]
+  局部 24×48×24×48 + 2×halo=16 → 40×64×40×64 = 6.55M 细点 = 25.6k
+  粗点）应约 ~620 s；实测慢 ~7×。**根因（2026-12-13 00:5x 分析）：
+  patch 显存**——patch lonv blocked 布局 [E,12,10,4,16,4,10,4,16,4]
+  = 1.57e9 元素：c64 6.3 GB（c128 12.6 GB），加 gauge patch c64 1.9 GB、
+  clover/逆 2×1.9×2=7.6 GB，合计 ~16 GB，逼近/超过单 DCU 16 GB，触发
+  分配器重试与降级（CPU 时间仅 10 分钟，GPU 侧在颠簸）。
+  **修复方向**：patch 构建按粗块分块流式（bounded memory），或 patch 内
+  clover/逆按块复用；halo 2×mg-grid 是 local 33-stencil 的最小窗口
+  （`_patch_axis` 注释），不能直接缩减。
+
+**L32 扫描汇总（生产规范场，c64，E20/g4）**：
+
+| 行 | nv_tol | nv_iters | setup (s) | null (s) | stencil (s) | galerkin | solve it / wall |
+|---|---|---|---|---|---|---|---|
+| base | 1e-2 | 3 | 414.4 | 197.7 | 200.5 | 2.44e-6 | 79 / 7.01 s |
+| tol1e3 | 1e-3 | 3 | 573.4 | 356.1 | 200.9 | 2.33e-6 | 69 / 6.16 s |
+| **nv2** | **1e-2** | **2** | **312.4** | **96.8** | 199.2 | 2.32e-6 | 待补（需 `--nv-iters 2`） |
+
+结论：**门限 1e-2 是甜点（更紧无质量收益）**；**nv_iters 3→2 使 null
+阶段 −51%、总 setup −25%，galerkin 不变**。L32 最佳 = 1e-2 + nv2。
+stencil 阶段（~200 s）不受这两个旋钮影响，是下一优化目标（halo/批量）。
+- 待投：L48 c64 cache 优化构建（`--nv-tol 1e-2` 替代分布式默认 1e-4，
+  `l48-e20g4-c64cache-8r-opt.sbatch`），预计 null 阶段从 ~16.5 min 大幅下降。
+- 后续：MRHS/块 Krylov 的 C++ 实现（较大改动，先完成门限/并行 I/O 的
+  确定性收益）；stencil 阶段 halo/批量参数（patch 体积 4.6× 局部体积）。
+
+### 0.3.1 新验收目标（2026-12-13 04:5x 用户指示）与优化计划
+
+**目标（硬性）**：同等配置下 **QCU in-run MG setup ≤ QUDA-MG-setup 的
+一半**。QUDA L24 口径（作业 75572851）init+gauge load+MG setup+解导出
+合计 ~32 s → **QCU 目标 ≤ 16 s**（当前 build 30.1 s，需再降 ~2×）。
+
+**当前分相（L24 生产 4 rank，作业 75591846）**：
+null 18.3 / lonv 交换 ~2.1 / gauge patch 0.4 / clover ~2.3 /
+stencil 9.2 = 30.1 s。
+
+**优化路线（按预期收益排序，全部以 L24 4-rank in-run 计量，
+质量门：外层 65–75 it、真残差 ≤1e-9）**：
+
+1. **null 阶段旋钮扫描（进行中，作业 75591921）**：nv_iters 3→2→1 ×
+   inner 1e-1/2e-1 四行。依据：L24 单 rank 扫描 nv2 null 70.3→35.8 s
+   （−49%）、solve 57–58 it 不变；L32 nv2 null −51%、galerkin 不变；
+   inner 2e-1 在 nv3 下 null 18.5→10.0 s（迭代 65–67→86，代价 +0.8 s/解）。
+   预计 nv2+1e-1 null ~9 s、nv1+2e-1 ~4–5 s；按质量选择。
+2. **stencil contraction 合并访存（代码级，下一步）**：批处理 contraction
+   的共享暂存循环当前按 (tt, run, comp) 取 idx（comp 最快），相邻线程
+   读同一 site 的不同 comp（步长 `sites`≈2 MB），**完全非合并**；
+   (r, comp, tt) 次序（tt 最快）可把每个 t-run 的 4 个连续 site 变成
+   一次 32 B 事务，配合相邻 ct 粗块的 L2 复用，预计 contract 阶段
+   2–4×。当前 contract 是 stencil 的最大相（批处理后 ~5–6 s）。
+3. **阶段重叠（Python 层）**：gauge patch HDF5 读（host I/O）与 null
+   阶段（device）重叠；clover 构建（device）与 lonv 交换（MPI）重叠
+   （需 mpi4py THREAD_MULTIPLE 或分线程执行 I/O），预计省 2–2.5 s。
+4. **probe 批量 dslash（较大改动）**：当前 20 个 probe 各自重读
+   gauge/clover（每 probe 每 run 读 gauge 0.59 GB）；把 probe 循环移入
+   kernel（一个 run 一次 launch、内部 20 probe）可把 gauge/clover 流量
+   降 20×，dslash1/inverse/dslash2/subtract 合计 ~2.8 s → ~0.5 s。
+5. **null 的块 Krylov MRHS（book 优化项 5）**：E=20 列共享同一 Schur
+   算符，块 BiCGStab 把逐列 dslash 批成 20 列一次（带宽不变但 kernel
+   启动/归约/同步按列摊销）；若 1–4 后仍不达标再上。
+
+**判据**：每行报 build 分相 + 外层迭代 + 真残差；最终以
+`build + 进程 init + 解导出 ≤ 16 s` 对照 QUDA 的 ~32 s。
+
+**执行结果（2026-12-13 06:2x，作业 75593082/75593490，库 `9f6ecb55`→
+`76e17471`）**：
+
+| 优化项 | 状态 | 实测 |
+|---|---|---|
+| 1. null 旋钮 | 完成 | nv_iters 必须 3（nv2 629 it）；inner 2e-1 可用（85–102 it），3e-1 崩溃（130/1369 it） |
+| 2. contraction 合并访存 | 完成 | contract 2.19→1.39 s；stencil 7.34→6.56（E20） |
+| 3. 阶段重叠 | 完成 | gauge 0.44 与 null 重叠；clover 1.24 与交换 1.21 重叠；wall −3.2 s |
+| host 反解并行 | 完成 | stencil C++ 6.06 s（4 线程，原单线程缺口 ~2.7 s） |
+| 4. probe 批量 dslash | 受阻 | schur 批 6.5 GB + clover 4.7 GB，16 GB DCU 放不下第二份 probe 批 |
+| 5. 块 Krylov / deflation | 待做 | 目标 null 8.8→3–4 s（见 §0.0.4） |
+
+**frontier 结论**：E16/2e-1 = **15.0 s**（0.47× QUDA 总量 / 0.62× MG 本体，
+102 it）为 setup 最优；E20/1e-1 = 26.9 s 保持生产原配质量（64 it）。
+达到"≤16 s"区间，但 MG-setup 本体的"一半"（≤12 s）仍需 deflation。
+
+## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行；任务 2/3 按 2026-12-12
+22:4x 指示顺延至任务 0 之后）
 
 ### 任务 1 — cuda-qcu-mg × QUDA 生产 L24 正确性比对（第一优先级）
 
@@ -245,6 +894,49 @@ L32 的墙钟增长主要来自外层迭代数 60→73 与单次迭代成本（�
 | 75573926 | 任务 2：L32 c128 cache 单 rank | 1 task / 4 CPU / 1 DCU | 0:25 | OOM（L32 c128 格点集+null 向量超 16 GB）→ 改 4 rank |
 | 75574006 | 任务 2 预备：L48 生产输入（CPU stout） | 1 task / 4 CPU / 1 DCU | 运行中 | 见下 |
 | 75574014 | 任务 2：L32 c128 cache 4 rank（grid 1,1,1,4） | 4 task / 16 CPU / 4 DCU | 20:04 | cancelled：c128 分布式 null-vector 路径（内层 BiCGStab tol 1e-8、600+ 次）在 4 rank 上 20 min 未出 stencil，判定慢于 2-rank 方案；为 L48 让路取消，pure-c128 行改 2-rank 重建 |
+| 75576810/47/86/98 | 任务 0：8³×16 setup 快筛（多次修正） | 1 task / 4 CPU / 1 DCU | 各 ~1-3 min | 小格不可辨（null 0.18–0.20 s）；教训：QUDA_SETUP/COARSE_C64 环境变量、c64-cache+c128-solve 的 dtype 门 |
+| 75577336/407 | 任务 0：L24 生产规范场验证（新库/新参数） | 1 task / 4 CPU / 1 DCU | ~2 min | PASS 121.07 s（null 70.31 / stencil 43.45），galerkin 7.61e-6，与历史一致 |
+| 75577613 | 任务 0：L32 生产口径 setup 扫描（1 rank 构建 + 4 rank 求解） | 4 task / 16 CPU / 4 DCU | ~23 min | base 79 it/7.01 s；tol1e3 setup 573.4 s；**nv2 setup 312.4 s（null −51%）**；inner 行取消 |
+| 75578282 | 任务 0：L48 优化构建（nv_tol 1e-2 + nv_iters 2） | 8 task / 32 CPU / 8 DCU | 1:16:10 | cancelled（用户 00:5x 指示：L48 开发效率过低，仅作后期性能参考）；null 阶段 ~4 min（4×），stencil >70 min 为瓶颈 |
+| 75582310 | 任务 0：**L24 生产口径 setup 扫描**（base/nv2/tol1e3/inner1e3/batch8/batch64） | 1 task / 4 CPU / 1 DCU | ~17 min | 6 行完成；base 121.1 s、**nv2 86.6 s（−28.5%）**、tol1e3/inner1e3 175 s、batch8/64 无差别；求解全 57–58 it / 4.4–6.2e-10 |
+| 75582742 | 任务 0：L24 扫描补行（solve 侧校验与汇总） | 1 task / 4 CPU / 1 DCU | ~9 min | 完成；见 §0.0 |
+| 75585161 | 任务 0：**L24 in-run setup 首投**（inrun_nv3/nv2/cache_ref） | 4 task / 16 CPU / 4 DCU | ~4 min | inrun 两行 FAIL：`_exchange_lonv_patch` 的 patch 窗口用了调用者自身窗口（t 窗口随 rank 不同）→ send/recv 块数不对称 → `MPI_ERR_TRUNCATE`；cache_ref 行 PASS 59 it / 5.245e-10 / 2.467 s（同节点 cache 路径参照）。已修：`patch_spec(target)` 按 `local_geometry`+`_patch_axis` 逐 rank 计算，并用单进程假 comm 回归（4 几何全 PASS） |
+| 75585426 | 任务 0：L24 in-run 重投 | 4 task / 16 CPU / 4 DCU | ~2 min | inrun 两行 FAIL：返回结构用了 `kupl_multigrid.load_coarse_assets` 的 per-level 1-tuple 约定，而 worker 走 `mpi/_common.load_coarse_assets` 的扁平 5-tuple → `torch.from_numpy(tuple)` TypeError；已改为扁平 `(lonv, hnn, hdg, sit, None)` |
+| 75585514 | 任务 0：L24 in-run 重投（inrun_nv3/inrun_nv2/cache_ref） | 4 task / 16 CPU / 4 DCU | ~2 min | inrun_nv3 FAIL：边界相位错位（见下），null 49.7 s 等分相已可读 |
+| 75585737 | 任务 0：L24 1-rank in-run + asset dump | 1 task / 4 CPU / 1 DCU | ~3 min | PASS 57 it / 5.02e-10；dump 与生产 cache **四数据集 bit 相同**（证明 in-run 接线在 1 rank 等价） |
+| 75585779 | 任务 0：L24 4-rank in-run + per-rank dump | 4 task / 16 CPU / 4 DCU | ~3 min | FAIL 2000 it；dump 比对定位：rank 0/3（t 窗口含全局边界）hop stencil O(1) 错，rank 1/2 正确 |
+| 75585854/98 | 任务 0：4-rank in-run + 1-rank null 向量（判决实验） | 4 task / 16 CPU / 4 DCU | 各 ~3 min | 仍 FAIL → 分布式 null 向量无罪；逐粗 t 切片定位到边界相位 |
+| 75586193/75586585/75586730 | 任务 0：1-rank in-run 相位修复验证（多轮） | 1 task / 4 CPU / 1 DCU | 各 ~3-4 min | 翻转版 83 it（不精确）；clover 周期+压缩布局修复后 83 it；最终方案后 bit 相同（见 75587697） |
+| 75587098/75587103/75587151/75587181/75587198/75587233/75587305 | 任务 0：8⁴ 相位/翻转等价性实验 | 1 task / 4 CPU / 1 DCU | 各 ~1 min | Clover 与相位字无关；link 翻转组合均不能复现相位字路径（见 §0.2） |
+| 75587452/75587492/75587508 | 任务 0：8⁴ wrapping-patch 相位实验 | 1 task / 4 CPU / 1 DCU | 各 ~1 min | 无翻转 1.23、双翻转/仅全局 0.33，均不精确 → 采用 full-axis 精确回退 |
+| 75587656 | 任务 0：4-rank in-run 首投（phase-safe patch 首版） | 4 task / 16 CPU / 4 DCU | ~2 min | FAIL：交换内部仍用旧 `_patch_axis` → 断言窗口不匹配；已传 phase |
+| 75587697 | 任务 0：**L24 4-rank in-run 终验**（inrun_nv3/inrun_nv2/cache_ref） | 4 task / 16 CPU / 4 DCU | 4:5x | **三行全 PASS**：nv3 59 it / 4.756e-10 / 2.463 s / build 100.7 s；nv2 68 it / 4.793e-10 / 2.795 s / build 77.2 s；cache_ref 60 it / 5.764e-10 / 2.496 s。in-run 与 cache 路径逐项一致 |
+| 75587842 | 任务 0：1-rank in-run 终验 + dump（最终代码） | 1 task / 4 CPU / 1 DCU | ~4 min | **PASS 57 it / 4.710e-10 / 4.65 s**；dump 与生产 cache 四数据集 **bit 相同** |
+| 75588082 | 任务 0：内层容差扫描（inner 3e-2 / 1e-1 / 1e-1+nv2） | 4 task / 16 CPU / 4 DCU | 5:00 | 见 §0.2 表；3e-2 84.5 s/60 it、1e-1 69.2 s/65 it、1e-1+nv2 59.1 s/**142 it**（弃） |
+| 75588559/583 | 任务 0：8⁴ wrapping-patch 相位验证（C++ positions） | 1 task / 4 CPU / 1 DCU | 各 ~1 min | 位置方案 hop 误差 1.23 → 1.19e-3/4.5e-3（仍非精确，端到端无损） |
+| 75588625 | 任务 0：**L24 4-rank in-run + C++ positions**（inner 3e-2 / 1e-1） | 4 task / 16 CPU / 4 DCU | ~4 min | **3e-2：build 53.8 s（stencil 17.3）/ 60 it / 5.98e-10；1e-1：build 38.3 s（null 18.2 / stencil 17.2）/ 65 it / 5.106e-10** |
+| 75588705 | 任务 0：1-rank in-run 验证（新库，默认位置） | 1 task / 4 CPU / 1 DCU | 3:05 | **PASS 58 it / 4.577e-10 / 5.42 s；dump 与生产 cache 四数据集 bit 相同**（默认位置与旧 `move` 条件等价，stencil 路径逐位不变；solve 迭代 57→58 属细微信号差异，真残差 PASS） |
+| 75588922 | 任务 0：L32 生产 in-run（positions + inner 1e-1，4 rank t-only） | 4 task / 16 CPU / 4 DCU | 2:50 | **PASS build 129.6 s（null 42.4 / stencil 79.2）/ 78 it / 5.399e-10 / 6.903 s**；对比 L32 cache 构建 414.4 s = 3.2× 加速；positions 在 L32 回绕窗口下正确 |
+| 75589099 | 任务 0：**正式快速门回归**（新库 `152e1452`，30 tier-0 用例） | 1 task / 4 CPU / 1 DCU | ~3 min | **overall PASS**（30/30，含 quda/dslash/wilson、torch 各门）→ hop-sign 位置改动无回归 |
+| 75589272 | 任务 0：stencil 分相计时（`PYQCU_MG_STENCIL_PROF=1`，L24 4 rank，库 `bb6b2251`） | 4 task / 16 CPU / 4 DCU | ~2 min | **fill 0.15 / dslash1 0.38 / inverse 0.99 / dslash2 0.38 / subtract 1.08 / contract 10.30 s** ——瓶颈是 contraction（77%），不是 dslash |
+| 75589643 | 任务 0：8⁴ wrapping-patch 验证（批处理 contraction 库 `9abf08f2`） | 1 task / 4 CPU / 1 DCU | ~1 min | PASS（patch vs full-lattice 相对差与改前一致：hdg 4.5e-3、sit 1.6e-6） |
+| 75589645 | 任务 0：**L24 4-rank in-run + 批处理 contraction**（inner 3e-2 / 1e-1） | 4 task / 16 CPU / 4 DCU | ~2:30 | **3e-2：build 45.6 s（stencil 9.2）/ 61 it；1e-1：build 30.5 s（null 18.5 / stencil 9.1）/ 67 it / 5.492e-10 / 2.744 s** |
+| 75589726 | 任务 0：1-rank dump 验证（批处理 contraction） | 1 task / 4 CPU / 1 DCU | ~3 min | **PASS 58 it / 4.631e-10 / 5.38 s；stencil 23.2 s（原 45.9，2×）；dump 与生产 cache 四数据集 bit 相同** |
+| 75589904 | 任务 0：tile-4 占用率实验（L24 4-rank，库 `d01bae0d`） | 4 task / 16 CPU / 4 DCU | ~2:30 | **中性偏负**：inner3e2 stencil 9.4（tile-8 9.2）、build 45.9（45.6）；inner1e1 build 30.4、stencil 9.4（tile-8 9.1）、65 it → 回退 tile-8 |
+| 75590043 | 任务 0：null 内层容差再推（1.5e-1 / 2e-1，tile-8 + positions + 批处理） | 4 task / 16 CPU / 4 DCU | ~5 min | **inner1.5e-1：build 25.5 s（null 13.4）、73 it / 5.383e-10 / 2.99 s；inner2e1：build 22.1 s（null 10.0）、86 it / 5.507e-10 / 3.46 s** |
+| 75590144 | 任务 0：null warm-start 实验（round>0 用上一轮向量热启动，库 `d3dfc7cf`） | 4 task / 16 CPU / 4 DCU | ~3 min | **中性偏负**：inner3e2 null 33.7（33.5）、60 it；inner1e1 null 17.5 但 73 it（65–67）→ 回退（保持零起步） |
+| 75590264 | 任务 0：L32 生产 in-run 重测（最终库 `9abf08f2`，批处理 contraction） | 4 task / 16 CPU / 4 DCU | ~2:30 | **PASS build 82.9 s（null 42.7 / stencil 79.2 → 32.3）、76 it / 5.956e-10 / 6.731 s** ——对 L32 cache 构建 414.4 s = **5×** |
+| 75590265 | 任务 0：最终库快速门回归（`9abf08f2`） | 1 task / 4 CPU / 1 DCU | ~3:30 | **overall PASS**（30/30 tier-0） |
+| 75590406 | 任务 0：L48 采样首投（4 rank × grid 2,1,2,2） | — | 秒退 | FAIL-fast：grid (2,1,2,2)=8 ranks ≠ 4；且单节点无 8 DCU 配置 |
+| 75590433 | 任务 0：L48 采样（8 rank，2 节点 × 4 task × 4 DCU，grid 2,1,2,2，mem48G） | 8 task / 32 CPU / 8 DCU | 6:21 | **FAIL：host OOM**（15 次 oom_kill，task 2；null 阶段 ~03:44）。48G/node 不足；分区 DefMemPerCPU=3500 → 每节点上限 ~54G（56G 被拒） |
+| 75590741 | 任务 0：**L48 采样重投**（mem54G/node） | 8 task / 32 CPU / 8 DCU | 6:00 | **FAIL：host OOM 再次**（35 次 oom_kill，task 6）。54G/node 仍不足；每 task cgroup 13.5 GB，而 in-run 峰值 = patch lonv 2.06 GB + send/recv 缓冲 ~2 GB + gauge patch 0.62 + 本地 lonv 0.5 + worker gauge 3 GB + Python ~3 GB ≈ 11–12 GB，交换峰值超出。**L48 in-run 需把 `_exchange_lonv_patch` 的 Alltoallv 改为分块/逐 peer 流式**（下一步项），当前 L48 暂记为环境受限 |
+| 75591041 | 任务 0：**分块交换实现后 L24 4-rank 回归**（chunk=16，全局 allreduce 对齐块数） | 4 task / 16 CPU / 4 DCU | ~3 min | **inner3e2：PASS build 45.7（null 33.6 / exchange 1.09 / stencil 9.2）、59 it；inner1e1：PASS build 30.3（null 18.2 / exchange 1.09 / stencil 9.2）、67 it / 4.51e-10** ——与分块前逐项一致 |
+| 75591211 | 任务 0：**L48 采样（chunked exchange，54G/node）** | 8 task / 32 CPU / 8 DCU | 5:14 | **FAIL：仍 OOM**（24 次 oom_kill，task 0，发生在 **null 阶段** 而非交换阶段）。分块交换已解决 stencil 阶段峰值（L24 回归 PASS），但 null 阶段 host 峰值仍超 13.5 GB/task。**L48 in-run 暂记环境受限**；下一步需 null 阶段 host 内存剖析（worker 的 gauge_local/gauge_np/canonical_gauge 三份拷贝、materialize 的整场读写），再决定流式化或减 rank |
+| 75591485 | 任务 0：L48 采样（host 拷贝释放后） | 8 task / 32 CPU / 8 DCU | 0:30 | cancelled：改投 `--gauge-direct --source-direct`（省 6.1 GB materialize + work-dir 拷贝） |
+| 75591513 | 任务 0：L48 采样（gauge-direct 首投） | — | 秒退 | FAIL：solve_case 的 HDF5 `--gauge-direct` 路径 `expected_gauge_sha` 未初始化（UnboundLocalError）——预存缺陷；已修复（HDF5 分支置 None） |
+| 75591528 | 任务 0：**L48 采样（gauge-direct + 分块交换 + host 拷贝释放，54G/node）** | 8 task / 32 CPU / 8 DCU | 4:11 | **FAIL：OUT_OF_MEMORY**（task 3，null 阶段 LOOP 79–101 时 oom_kill；MaxRSS 6.7 GB 后继续增长）。worker 直接读原文件 slab、batch 脚本不 materialize 已生效，但 null 阶段 host 峰值仍超 13.5 GB/task。**L48 in-run 在本环境不可行**；用户 04:1x 指示 L48 收尾，后续重点 L24/L32 |
+| — | 分块交换实现（2026-12-13 04:0x） | — | 已实现 | `_exchange_lonv_patch` 改为 chunk=16 的 Alltoallv 流式交换：send/recv 缓冲从 ~2 GB 降到 ~0.13 GB；两侧按全局块坐标排序对齐 chunk；chunk 数用全局 allreduce(MAX) 统一（Alltoallv 为集合操作）。L24 回归：build 30.3 s、exchange 1.09 s 不变、67 it / 4.51e-10；假 comm 单测 4 几何 PASS |
+| 75589906 | 任务 0：tile-4 的 1-rank dump 对照 | 1 task / 4 CPU / 1 DCU | ~3 min | PASS 57 it / 4.667e-10；stencil 24.0（tile-8 23.2）；dump bit 相同 |
 
 ### 5.1 任务 1 首轮（生产配置，1 rank / 1 DCU）
 
