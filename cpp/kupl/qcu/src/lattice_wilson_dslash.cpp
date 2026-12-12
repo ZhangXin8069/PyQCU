@@ -15,6 +15,7 @@ namespace kupl::qcu {
 
 // Set while a stencil builder is running (debug phase tag).
 bool kupl_stencil_build_active = false;
+thread_local int kupl_stencil_debug_center = -1;
 namespace {
 
 // Bounded spin used by the node-local shared halo.  A mismatch means the
@@ -2201,9 +2202,10 @@ void LatticeSet<Real>::compute_dslash_site(
     const VectorView<Real> b0 =
         source_at_delta(local_source, x, y, z, t2, 3, -1, target);
     std::fprintf(stderr,
-                 "DSLASH_DEBUG build=%d site=(0,0,0,7) target=%d "
+                 "DSLASH_DEBUG build=%d center=%d site=(0,0,0,7) target=%d "
                  "fwd[0]=(%.9g,%.9g) fsign=%d bwd[0]=(%.9g,%.9g) bsign=%d\n",
-                 static_cast<int>(kupl_stencil_build_active), target,
+                 static_cast<int>(kupl_stencil_build_active),
+                 kupl_stencil_debug_center, target,
                  static_cast<double>(f0[0].real()),
                  static_cast<double>(f0[0].imag()), f0.sign,
                  static_cast<double>(b0[0].real()),

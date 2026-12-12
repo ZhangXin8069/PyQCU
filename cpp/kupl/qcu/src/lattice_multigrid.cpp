@@ -19,6 +19,7 @@
 namespace kupl::qcu {
 
 extern bool kupl_stencil_build_active;
+extern thread_local int kupl_stencil_debug_center;
 
 int coarse_shift_component(int direction, int dim) {
   static constexpr int shifts[kCoarseDirections][kDim] = {
@@ -1253,6 +1254,7 @@ void LatticeSet<Real>::build_local_stencil_serial(
     std::array<int, kDim> center{};
     decode_coarse_site(c_linear, coarse, center[0], center[1], center[2],
                        center[3]);
+    kupl_stencil_debug_center = static_cast<int>(c_linear);
     std::vector<std::array<int, kDim>> points;
     points.push_back(center);
     for (int dim = 0; dim < kDim; ++dim) {
@@ -2656,6 +2658,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
               std::array<int, kDim> point = {
                   window_start[0] + a, window_start[1] + b,
                   window_start[2] + c, window_start[3] + d};
+              // The dslash's parity/time arithmetic needs in-range
+              // coordinates: a raw negative compressed t2 (e.g. -3) would
+              // compute 2*t2 + parity and hop to nonsense sites.  Wrap the
+              // periodic axes before the dslash; the frames wrap as well.
+              for (int dim = 0; dim < kDim; ++dim) {
+                if (null_ghost[dim] == 0) {
+                  point[dim] = stencil_mod(point[dim], fine[dim]);
+                }
+              }
               const int64_t box =
                   ((static_cast<int64_t>(a) * expanded[1] + b) *
                        expanded[2] +
