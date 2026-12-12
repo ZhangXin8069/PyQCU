@@ -9,6 +9,14 @@ parent root's stencil instead of the gauge: a level-N hierarchy is
 ``op(L) = R_L . op(L-1) . P_L``, so transition 1 is gauge-built and every later
 transition consumes the root published by the transition before it.  One cache
 root per transition, in order.
+
+CUDA builds on production-size lattices must also export
+``PYQCU_MG_QUDA_SETUP=1``: without it the stencil falls back to the legacy
+33-tensor probe, whose gathered local patch cannot represent the L24 c128
+t=-1 operator (Galerkin self-check 3-5e0, jobs 75479054/75479498).  The
+tagged path is what produced the production E16 caches (galerkin 1.7e-6 at
+c64 precision).  Reusing an existing cache only needs the file, not the
+switch.
 """
 
 from __future__ import annotations
@@ -254,8 +262,48 @@ def main(argv=None) -> int:
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
     parser.add_argument("--nv-iters", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
+    phase_group = parser.add_mutually_exclusive_group()
+    phase_group.add_argument(
+        "--boundary-phase", nargs=4, type=int, choices=(1, -1), default=None,
+        metavar=("PX", "PY", "PZ", "PT"),
+        help="four-direction global boundary phase (x,y,z,t).  The production "
+             "chain runs t=-1; solve_case.py has always forwarded this flag, "
+             "so without it every level>=2 CUDA MG run died with "
+             "'unrecognized arguments: --boundary-phase' (job 75412230).")
+    phase_group.add_argument(
+        "--t-boundary", type=int, choices=(1, -1), default=None,
+        help="QUDA-style alias for --boundary-phase 1 1 1 PT")
     parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument(
+        "--left-gamma5", action="store_true",
+        help="with --build-left, use the gamma5-rotated left basis U = "
+             "gamma5 V instead of the default U = S V/|S V|.  A_c = "
+             "U^dag S V is then Hermitian (logs/v202612120024 §5.2).")
+    parser.add_argument(
+        "--build-left", action="store_true",
+        help="also build and publish the Petrov-Galerkin left null vectors "
+             "lonv_l (U_i = S v_i / |S v_i|).  The coarse pair becomes "
+             "A_c = U^dag S V, approximately diagonal positive, instead of "
+             "the indefinite G = V^dag S V; the solver reads the left set "
+             "from set_ptrs[46+] and restricts with R = U^dag "
+             "(logs/v202612120024 §5.2).")
+    parser.add_argument(
+        "--store-dtype", choices=("same", "c64"), default="same",
+        help="storage precision of the published tensors.  'c64' builds the "
+             "null vectors and Galerkin stencil in --dtype (e.g. c128) and "
+             "only rounds the stored tensors, so a mixed-precision V-cycle "
+             "keeps a high-precision basis.")
+    parser.add_argument(
+        "--stout-nstep", type=int, default=0,
+        help="stout record of the input gauge (provenance only; the gauge is "
+             "used as given).  Must match solve_case.py's --stout-nstep.")
+    parser.add_argument("--stout-rho", type=float, default=0.125,
+                        help="stout rho recorded in the cache identity; "
+                             "solve_case.py defaults to 0.125 even when no "
+                             "extra smearing is applied.")
+    parser.add_argument("--stout-dir-ignore", type=int, default=4,
+                        help="stout dir_ignore recorded in the cache identity")
     parser.add_argument("--parent-cache", type=Path, default=None,
                         help="parent transition root; selects the Galerkin "
                              "bridge builder instead of the gauge stencil")
@@ -271,6 +319,12 @@ def main(argv=None) -> int:
     parser.add_argument("--dry-run", action="store_true",
                         help="print the resolved dispatch and exit")
     args = parser.parse_args(argv)
+
+    boundary_phase = None
+    if args.boundary_phase is not None:
+        boundary_phase = tuple(int(value) for value in args.boundary_phase)
+    elif args.t_boundary is not None:
+        boundary_phase = (1, 1, 1, int(args.t_boundary))
 
     lattice = tuple(int(value) for value in args.lat)
     output = resolve_path(args.output, Path(args.output).expanduser())
@@ -304,6 +358,8 @@ def main(argv=None) -> int:
             "block": [int(value) for value in args.mg_grid],
             "dof": [int(value) for value in args.dof],
             "build_device": args.build_device,
+            "boundary_phase": (None if boundary_phase is None
+                               else list(boundary_phase)),
             "output": str(output),
             "report": None if report_path is None else str(report_path),
         }, ensure_ascii=False))
@@ -320,6 +376,13 @@ def main(argv=None) -> int:
             f"gauge lattice {tuple(gauge.shape[-4:])} does not match {lattice}")
 
     dtype = np.dtype(np.complex64 if args.dtype == "c64" else np.complex128)
+    # The cache identity must describe the physical gauge, not the build
+    # precision: a c64-stored stencil may drive a c128 fine solve, so the
+    # canonical digest is always computed from a complex128 view of the input
+    # gauge (the file's native precision).  Hashing the rounded c64 copy made
+    # every mixed-precision cache fail the solver's identity check.
+    canonical_gauge_sha256 = logical_array_sha256(
+        np.ascontiguousarray(gauge, dtype=np.complex128))
     gauge = np.ascontiguousarray(gauge, dtype=dtype)
     kappa = 1.0 / (2.0 * float(args.mass) + 8.0)
     started = time.perf_counter()
@@ -329,23 +392,43 @@ def main(argv=None) -> int:
         list(args.dof), list(args.mg_grid), args.nv_iters, args.seed,
         verbose=True, local_stencil=True,
         local_stencil_batch_size=args.batch_size,
-        device_name=args.build_device, setup_stats=setup_stats)
+        device_name=args.build_device, setup_stats=setup_stats,
+        boundary_phase=boundary_phase,
+        build_left=bool(args.build_left), return_left=bool(args.build_left),
+        left_mode=("gamma5" if args.left_gamma5 else "sv"))
     elapsed = time.perf_counter() - started
+    asset_names = ("lonv", "hnn", "hdg", "sit")
+    if args.build_left:
+        asset_names = asset_names + ("lonv_l",)
     datasets = {
-        name: value[0] for name, value in zip(
-            ("lonv", "hnn", "hdg", "sit"), assets)
+        name: value[0] for name, value in zip(asset_names, assets)
     }
+    store_dtype = (
+        np.dtype(np.complex64) if args.store_dtype == "c64" else dtype)
+    if store_dtype != dtype:
+        datasets = {
+            name: np.ascontiguousarray(value, dtype=store_dtype)
+            for name, value in datasets.items()
+        }
     identity = legacy_mg_cache_identity(
-        gauge_canonical_sha256=logical_array_sha256(gauge),
+        gauge_canonical_sha256=canonical_gauge_sha256,
         gauge_file_sha256=file_sha256(gauge_path),
         lattice=lattice,
-        dtype=dtype,
+        dtype=store_dtype,
         mass=args.mass,
         csw=args.csw,
         dof=args.dof,
         mg_grid=args.mg_grid,
         nv_iters=args.nv_iters,
         seed=args.seed,
+        boundary_phase=(list(boundary_phase) if boundary_phase is not None
+                        else [1, 1, 1, 1]),
+        stout={
+            "nstep": int(args.stout_nstep),
+            "rho": float(args.stout_rho),
+            "dir_ignore": int(args.stout_dir_ignore),
+            "convention": "quda",
+        },
     )
     report = save_legacy_mg_cache(
         output, datasets, identity=identity,

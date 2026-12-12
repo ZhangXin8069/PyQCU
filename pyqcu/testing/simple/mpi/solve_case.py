@@ -194,8 +194,16 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
                                 record: dict[str, Any]) -> bool:
                 if not record_path.is_file():
                     return False
+                stat = record_path.stat()
                 if record.get("direct"):
-                    stat = record_path.stat()
+                    return (stat.st_size == record.get("bytes") and
+                            stat.st_mtime_ns == record.get("mtime_ns"))
+                # S2: stat fast path for the materialised gauge/source files
+                # (PYQCU_CACHE_VERIFY=stat).  Records written before the
+                # bytes/mtime fields existed still fall back to the digest.
+                if (os.environ.get("PYQCU_CACHE_VERIFY") == "stat" and
+                        record.get("bytes") is not None and
+                        record.get("mtime_ns") is not None):
                     return (stat.st_size == record.get("bytes") and
                             stat.st_mtime_ns == record.get("mtime_ns"))
                 return file_sha256(record_path) == record.get("sha256")
@@ -255,6 +263,28 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
             source_metadata = read_h5_metadata(source_input_path)
             source_format = "HDF5 (direct)"
             source_provenance = str(source_input_path)
+        elif int(getattr(args, "num_src", 1)) > 1:
+            # P1 MRHS: the input must be a batched HDF5 source; pass the
+            # batch through to the worker unchanged (same layout as the
+            # single-source work file, one extra leading axis).
+            import h5py
+            num_src = int(getattr(args, "num_src", 1))
+            with h5py.File(source_input_path, "r") as handle:
+                if "data" not in handle:
+                    raise ValueError(
+                        "--num-src > 1 requires an HDF5 source with "
+                        "dataset 'data'")
+                _data = handle["data"]
+                if _data.ndim != 7 or int(_data.shape[0]) < num_src:
+                    raise ValueError(
+                        f"--num-src {num_src} requires a batched source "
+                        f"[num_src,4,3,x,y,z,t]; got {tuple(_data.shape)}")
+                source_full = np.ascontiguousarray(
+                    _data[(slice(0, num_src), slice(None), slice(None),
+                           slice(None), slice(None))], dtype=dtype)
+            source_metadata = read_h5_metadata(source_input_path)
+            source_format = "HDF5 (batched)"
+            source_provenance = str(source_input_path)
         else:
             source_full, source_metadata, source_format = read_source(
                 source_input_path, lattice, dtype)
@@ -296,6 +326,8 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
              "mtime_ns": gauge_stat.st_mtime_ns}
             if gauge_direct else
             {"path": str(gauge_path), "sha256": file_sha256(gauge_path),
+             "bytes": gauge_path.stat().st_size,
+             "mtime_ns": gauge_path.stat().st_mtime_ns,
              "canonical_sha256": logical_array_sha256(gauge_full)}),
         "source": (
             {"path": str(source_path), "direct": True,
@@ -303,7 +335,9 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
              "bytes": source_path.stat().st_size,
              "mtime_ns": source_path.stat().st_mtime_ns}
             if source_direct else
-            {"path": str(source_path), "sha256": file_sha256(source_path)}),
+            {"path": str(source_path), "sha256": file_sha256(source_path),
+             "bytes": source_path.stat().st_size,
+             "mtime_ns": source_path.stat().st_mtime_ns}),
         "sub_volume_note": (
             "The requested lattice is a prefix sub-volume of the input gauge; "
             "its boundary seams are not periodic."),
@@ -375,11 +409,41 @@ def _coarse_cache_identity(args, case: dict[str, Any], *,
 
 def _coarse_cache_valid(
         path: Path, identity: dict[str, Any]) -> bool:
+    # S2: PYQCU_CACHE_VERIFY=stat skips the full-file/dataset SHA-256 passes
+    # (4.8 s on the 2.06 GB L24 cache).  The manifest identity, dataset
+    # shapes and the solve's independent true residual still gate reuse; the
+    # default keeps the fail-closed whole-file verification.
+    # Measured 2026-12-12: parent in-main 7.7 -> 1.1 s, one-arm job
+    # 63 -> 41 s.  The stat path is opt-in; production keeps the hashes.
+    _stat_only = os.environ.get("PYQCU_CACHE_VERIFY") == "stat"
+    direct_error = None
     try:
-        validate_legacy_mg_cache(path, identity, verify_file_sha256=True)
-    except (OSError, ValueError, TypeError):
-        return False
-    return True
+        validate_legacy_mg_cache(
+            path, identity, verify_file_sha256=not _stat_only,
+            verify_dataset_sha256=not _stat_only)
+        return True
+    except (OSError, ValueError, TypeError) as direct_error:
+        pass
+    # Mixed-precision experiment: a complex64 coarse hierarchy may drive a
+    # complex128 fine solve.  The validate() above rejected only the dtype, so
+    # retry with the coarse dtype recorded in the cache identity.
+    if os.environ.get("PYQCU_MG_COARSE_C64") == "1":
+        alt = dict(identity)
+        alt["dtype"] = "complex64"
+        try:
+            validate_legacy_mg_cache(
+                path, alt, verify_file_sha256=not _stat_only,
+                verify_dataset_sha256=not _stat_only)
+            return True
+        except (OSError, ValueError, TypeError) as alt_error:
+            if os.environ.get("PYQCU_CACHE_DEBUG") == "1":
+                print(f"PYQCU::CACHE::DEBUG: direct={direct_error!r} "
+                      f"alt={alt_error!r}", flush=True)
+            return False
+    if os.environ.get("PYQCU_CACHE_DEBUG") == "1":
+        print(f"PYQCU::CACHE::DEBUG: direct={direct_error!r} (no alt retry)",
+              flush=True)
+    return False
 
 
 def _odd_lattice(lattice: Sequence[int]) -> list[int]:
@@ -825,6 +889,7 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--max-iter", str(args.max_iter),
         "--omp-threads", str(args.omp_threads),
         "--dtype", args.dtype,
+        "--second-source", str(getattr(args, "second_source", "none")),
         "--stout-nstep", str(args.stout_nstep),
         "--stout-rho", str(args.stout_rho),
         "--stout-dir-ignore", str(args.stout_dir_ignore),
@@ -836,6 +901,14 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--coarse-max-iter", str(args.coarse_max_iter),
         "--coarse-tol-factor", str(args.coarse_tol_factor),
         "--nv-iters", str(args.nv_iters),
+        *(["--two-stage"] if getattr(args, "two_stage", False) else []),
+        "--two-stage-atol", str(getattr(args, "two_stage_atol", 1.0e-4)),
+        "--two-stage-max-iter",
+        str(getattr(args, "two_stage_max_iter", 2000)),
+        *(["--block-solver"] if getattr(args, "block_solver", False) else []),
+        "--block-reliable-update",
+        str(getattr(args, "block_reliable_update", 20)),
+        "--num-src", str(getattr(args, "num_src", 1)),
         "--seed", str(args.seed),
         "--warmup", str(args.warmup),
         "--repeat", str(args.repeat),
@@ -992,6 +1065,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "0 disables pre-smoothing (QUDA nu_pre=0), omission keeps the "
              "historical default of 4")
     parser.add_argument(
+        "--second-source", choices=("none", "random"), default="none",
+        help=("CUDA only: after the timed samples, issue one more solve with "
+              "a deterministic random source in the same process so the MG "
+              "hierarchy is reused (setup-reuse timing)."))
+    parser.add_argument(
         "--smoother", choices=("default", "mr", "chebyshev"),
         default="mr",
         help="inner V-cycle smoother forwarded to the native worker "
@@ -1018,9 +1096,25 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "with the same true residual.")
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
+    parser.add_argument("--two-stage", action="store_true",
+                        help="In-process complex64 MG stage supplies the "
+                             "complex128 initial guess (reuses the c64 cache)")
+    parser.add_argument("--two-stage-atol", type=float, default=1.0e-4)
+    parser.add_argument("--two-stage-max-iter", type=int, default=2000)
+    parser.add_argument("--block-solver", action="store_true",
+                        help="P2: right-preconditioned block BiCGStab over "
+                             "the --num-src right-hand sides on one persistent "
+                             "MG hierarchy (CUDA, c128)")
+    parser.add_argument("--block-reliable-update", type=int, default=20,
+                        help="block BiCGStab true-residual replacement period "
+                             "(0 disables; 20 is the reference default)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--num-src", type=int, default=1,
+                        help="P1 MRHS: solve N right-hand sides from a "
+                             "batched HDF5 source [N,4,3,x,y,z,t] on one "
+                             "hierarchy (per-source out.srcK.h5 + residual)")
     parser.add_argument("--ranks", type=int, default=4)
     parser.add_argument("--grid", nargs=4, type=int, default=None)
     parser.add_argument("--omp-threads", type=int, default=8)
@@ -1283,12 +1377,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(dry_run_payload, indent=2, ensure_ascii=False))
         return 0
 
+    _case_prof = os.environ.get("PYQCU_SETUP_PROF") == "1"
+    _case_t0 = time.perf_counter()
+
+    def _case_mark(label):
+        if _case_prof:
+            print(f"PYQCU_CASE {label}: "
+                  f"{time.perf_counter() - _case_t0:.3f}s", flush=True)
+
+    _case_mark("main-start")
     case = _materialize_case(args, dtype)
+    _case_mark("materialize")
     cache_path: Path | None = None
     coarse_chain: list[dict[str, Any]] = []
     if args.levels > 1 and args.restart != 0:
         cache_path = _finest_cache_path(args, case)
         coarse_chain = _build_coarse_cache(args, case, cache_path)
+    _case_mark("coarse-cache-check")
 
     output = (
         resolve_path(args.output, Path(args.output).expanduser())
@@ -1319,7 +1424,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "worker_pythonpath": env["PYTHONPATH"],
     }, omit_none=True)
     print(json.dumps(launch_payload, ensure_ascii=False), flush=True)
+    _case_mark("launch")
     completed = subprocess.run(command, cwd=REPO, env=env, check=False)
+    _case_mark("worker-done")
     if not staged_report.is_file():
         try:
             staged_output.unlink()
@@ -1369,6 +1476,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     write_json(staged_report, payload, omit_none=True)
     if publish_output:
         os.replace(staged_output, output)
+        # P1 MRHS: the worker publishes extras as <staged>.srcK.partial;
+        # rename them to the final per-source names.
+        num_src = int(getattr(args, "num_src", 1))
+        for _index in range(1, num_src):
+            _staged_i = staged_output.with_name(
+                f"{staged_output.stem}.src{_index}{staged_output.suffix}")
+            _final_i = output.with_name(
+                f"{output.stem}.src{_index}{output.suffix}")
+            if _staged_i.is_file():
+                os.replace(_staged_i, _final_i)
     os.replace(staged_report, report)
     print(json.dumps(payload, ensure_ascii=False))
     return 0 if completed.returncode == 0 and payload.get("status") != "FAIL" else 1

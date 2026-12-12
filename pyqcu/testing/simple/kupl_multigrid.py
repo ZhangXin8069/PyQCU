@@ -866,6 +866,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         supplied_null_vectors_left: np.ndarray | None = None,
                         build_left: bool = False,
                         return_left: bool = False,
+                        left_mode: str = "sv",
                         validate_galerkin: bool = True,
                         gauge_parity: np.ndarray | None = None,
                         clover_assets: (
@@ -892,13 +893,37 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         fine_odd[index] // coarse_lattice[index] for index in range(4))
     local_stencil_window = max(3 * extent + 2 for extent in block)
     E, e = int(dof[1]), 12
+    if left_mode not in ("sv", "gamma5"):
+        raise ValueError(f"unsupported left_mode {left_mode!r}")
+    # S2b (U1): the full-operator (A) transfer basis stores one *full* 4-spinor
+    # per lattice site, so its blocked layout runs over the full time extent.
+    # The C++ null builder doubles the compressed T internally; the Python
+    # buffer, the block ortho and the block extents use the doubled extent.
+    a_basis = os.environ.get("PYQCU_MG_NULL_A", "") not in ("", "0")
+    fine_full = (fine_odd[0], fine_odd[1], fine_odd[2], 2 * fine_odd[3])
+    # The A transfer basis builds on the *full* lattice, so its coarse grid is
+    # the full extent divided by the aggregation grid (the S basis halves t
+    # first).  Both must reach the C++ builder through the geometry arguments
+    # and _MG_LEVEL1_*.
+    coarse_nv = tuple(
+        lattice[index] // int(mg_grid[index]) for index in range(4)) \
+        if a_basis else coarse_lattice
+    # Block extents must match the *storage* time axis: for the A basis the
+    # null vector runs over the full (doubled) time extent, for the S basis
+    # over the compressed odd-Schuhr extent.  Mixing the two here produced a
+    # 2x oversized allocation whose reshape failed (regression fixed
+    # 2026-12-12; always build an 8^3 cache in both the A and the S env after
+    # touching this function).
+    block_nv = (
+        tuple(fine_full[index] // coarse_nv[index] for index in range(4))
+        if a_basis else block)
     null_shape = (
-        E, e, coarse_lattice[0], block[0], coarse_lattice[1], block[1],
-        coarse_lattice[2], block[2], coarse_lattice[3], block[3])
+        E, e, coarse_nv[0], block_nv[0], coarse_nv[1], block_nv[1],
+        coarse_nv[2], block_nv[2], coarse_nv[3], block_nv[3])
     onsite_shape = (4, 3, 4, 3, *fine_odd)
-    sit_shape = (E, E, *coarse_lattice)
-    hnn_shape = (2, 4, E, E, *coarse_lattice)
-    hdg_shape = (2, 2, 6, E, E, *coarse_lattice)
+    sit_shape = (E, E, *coarse_nv)
+    hnn_shape = (2, 4, E, E, *coarse_nv)
+    hdg_shape = (2, 2, 6, E, E, *coarse_nv)
     if supplied_null_vectors is not None:
         supplied_null_vectors = np.ascontiguousarray(
             supplied_null_vectors, dtype=dtype)
@@ -915,6 +940,9 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 f"{supplied_null_vectors_left.shape} != {null_shape}")
 
     stage_started = time.perf_counter()
+    # ``torch`` is imported only on the CUDA build path; keep the name bound so
+    # the tensor-vs-numpy dispatch below cannot raise NameError on the CPU path.
+    torch = None
     galerkin_error = 0.0
     timings = {
         "null_vector_seconds": 0.0,
@@ -967,10 +995,10 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         params[define._SET_INDEX_] = 0
         params[define._SET_PLAN_] = define._SET_PLAN2_
         params[define._MG_LEVEL1_E_] = E
-        params[define._MG_LEVEL1_X_] = coarse_lattice[0]
-        params[define._MG_LEVEL1_Y_] = coarse_lattice[1]
-        params[define._MG_LEVEL1_Z_] = coarse_lattice[2]
-        params[define._MG_LEVEL1_T_] = coarse_lattice[3]
+        params[define._MG_LEVEL1_X_] = coarse_nv[0]
+        params[define._MG_LEVEL1_Y_] = coarse_nv[1]
+        params[define._MG_LEVEL1_Z_] = coarse_nv[2]
+        params[define._MG_LEVEL1_T_] = coarse_nv[3]
         params[define._SEED_] = int(seed)
         argv = define.make_argv(
             float(mass), csw=float(csw), atol=1.0e-7,
@@ -1000,22 +1028,66 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 qcu.applyMultigridBuildNullVectorsQcu(
                     null_vectors, gauge_device, clover_even, clover_odd,
                     clover_even_inv, clover_odd_inv, set_ptrs, params, E, e,
-                    *fine_odd, *coarse_lattice, max(1, nv_iters), seed,
+                    *fine_odd, *coarse_nv, max(1, nv_iters), seed,
                     NV_TOL_DEFAULT)
             timings["null_vector_seconds"] = time.perf_counter() - stage
+            fine_ortho = fine_full if a_basis else fine_odd
             if os.environ.get("PYQCU_MG_BLOCK_ORTHO", "1") not in ("0", ""):
                 stage = time.perf_counter()
-                flat_null = null_vectors.reshape(E, e, *fine_odd)
-                blocked_ortho = np.empty_like(null_vectors)
-                status = qcu.applyMultigridLocalOrthogonalizeQcu(
-                    NumpyTensor(flat_null), NumpyTensor(blocked_ortho),
-                    E, e, *fine_odd, *coarse_lattice, int(params[DATA_TYPE]))
-                if status != 0:
+                flat_null = null_vectors.reshape(E, e, *fine_ortho)
+                if torch is not None and isinstance(null_vectors, torch.Tensor):
+                    # CUDA build: null_vectors is a device tensor and the
+                    # bridge takes it directly.  np.empty_like(tensor) used to
+                    # raise "can't convert cuda:0 device type tensor to numpy"
+                    # (job 75413076), so build_coarse_assets with
+                    # --build-device cuda could never run.
+                    blocked_ortho = torch.empty_like(null_vectors)
+                    # The CUDA bridge raises on a non-zero status and
+                    # returns None on success (the KUPL ctypes wrapper
+                    # returns the int), so None must count as success here.
+                    status = qcu.applyMultigridLocalOrthogonalizeQcu(
+                        flat_null, blocked_ortho,
+                        E, e, *fine_ortho, *coarse_nv,
+                        int(params[DATA_TYPE]))
+                    if status not in (None, 0):
+                        raise RuntimeError(
+                            "CUDA block orthogonalisation failed: "
+                            f"{status}")
+                else:
+                    blocked_ortho = np.empty_like(null_vectors)
+                    status = qcu.applyMultigridLocalOrthogonalizeQcu(
+                        NumpyTensor(flat_null), NumpyTensor(blocked_ortho),
+                        E, e, *fine_ortho, *coarse_nv,
+                        int(params[DATA_TYPE]))
+                    # KUPL ctypes returns an int status; CUDA raises on error
+                    # and returns None, so only a non-zero int is a failure.
+                if status not in (None, 0):
                     raise RuntimeError(
-                        f"KUPL block orthogonalisation failed: {status}")
+                        f"block orthogonalisation failed: {status}")
                 null_vectors = blocked_ortho
-                null_arg = NumpyTensor(null_vectors)
+                # CUDA path: blocked_ortho is a device tensor and the bridge
+                # consumes it directly; wrapping it in NumpyTensor would call
+                # Tensor.__array__ (job 75414050).
+                null_arg = (null_vectors if torch is not None and
+                            isinstance(null_vectors, torch.Tensor)
+                            else NumpyTensor(null_vectors))
                 timings["block_ortho_seconds"] = (
+                    time.perf_counter() - stage)
+            if (build_left and null_vectors_left is None and
+                    left_mode == "gamma5"):
+                # gamma5-rotated left basis: U = gamma5 V.  gamma5 is
+                # unitary, so V's per-block orthonormality is preserved;
+                # A_c = U^dag S V = V^dag gamma5 S V is Hermitian for a
+                # gamma5-Hermitian S (S^dag = gamma5 S gamma5).  Unlike the
+                # default U = S V/|S V| this is the standard gamma5-Hermitian
+                # two-level pair, not the SVD deflation.
+                stage = time.perf_counter()
+                sign = torch.ones(e, dtype=torch_dtype, device=device)
+                sign[e // 2:] = -1   # spin-major s*3+c: gamma5=diag(+,+,-,-)
+                view_shape = (1, e) + (1,) * (null_vectors.ndim - 2)
+                null_vectors_left = (null_vectors *
+                                     sign.view(*view_shape)).contiguous()
+                timings["left_null_seconds"] = (
                     time.perf_counter() - stage)
             if build_left and null_vectors_left is None:
                 # Petrov-Galerkin pair: U_i = S v_i / |S v_i|.  The Schur
@@ -1048,54 +1120,74 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     flat_left, null_vectors_left, E, e, *fine_odd,
                     *coarse_lattice, int(params[define._DATA_TYPE_].item()))
                 del flat_right, flat_left
+                # The left-basis pass allocates two full E x e x fine_odd
+                # tensors (2.7 GB at E16/c128).  ``del`` only drops the Python
+                # references; torch keeps the blocks in its caching allocator,
+                # so the following C++ tagged setup hit CUDA OOM at
+                # multigrid.cu:3141 (job 75482926).  Return them to the driver
+                # before the setup allocates q_dev/tags.
+                torch.cuda.empty_cache()
                 timings["left_null_seconds"] = time.perf_counter() - stage
-            if verbose:
-                print(
-                    "PYQCU::CUDA::MG_SETUP:\n C++ stencil start",
-                    flush=True)
-            stage = time.perf_counter()
-            qcu.applyMultigridBuildStencilLocalQcu(
-                sitting, hop_nn, hop_diag, null_vectors, gauge_device,
-                clover_even, clover_odd, clover_even_inv, clover_odd_inv,
-                set_ptrs, params, E, e, *fine_odd, *coarse_lattice, 8,
-                local_stencil_batch_size, null_vectors_left)
-            timings["stencil_seconds"] = time.perf_counter() - stage
-            if validate_galerkin:
+            if a_basis and not os.environ.get("PYQCU_MG_QUDA_SETUP"):
+                # S2b gate: with no QUDA-style assembly requested, only the
+                # transfer basis is built; the S-layout tensors stay at zero.
+                if verbose:
+                    print(
+                        "PYQCU::CUDA::MG_SETUP:\n A-basis null vectors ready;"
+                        " 9-block stencil build requires PYQCU_MG_QUDA_SETUP",
+                        flush=True)
+            else:
+                stencil_geometry = (
+                    (*fine_full, *coarse_nv) if a_basis
+                    else (*fine_odd, *coarse_lattice))
+                if verbose:
+                    print(
+                        "PYQCU::CUDA::MG_SETUP:\n C++ stencil start",
+                        flush=True)
                 stage = time.perf_counter()
-                generator = torch.Generator(device="cpu").manual_seed(941)
-                coarse_vector = torch.randn(
-                    (E, *coarse_lattice), generator=generator,
-                    dtype=torch_dtype).to(device)
-                prolonged = torch.empty(
-                    (e, *fine_odd), dtype=torch_dtype, device=device)
-                schur_vector = torch.empty_like(prolonged)
-                restricted = torch.empty_like(coarse_vector)
-                stencil_vector = torch.empty_like(coarse_vector)
-                qcu.applyMultigridProLongQcu(
-                    prolonged, coarse_vector, null_vectors, set_ptrs, params)
-                qcu.applyCloverBistabCgDslashQcu(
-                    schur_vector, prolonged, gauge_device, clover_even,
-                    clover_odd, clover_even_inv, clover_odd_inv, set_ptrs,
-                    params)
-                qcu.applyMultigridRestrictQcu(
-                    restricted, schur_vector,
-                    null_vectors if null_vectors_left is None
-                    else null_vectors_left, set_ptrs, params)
-                qcu.applyMultigridCoarseDslashWideQcu(
-                    stencil_vector, coarse_vector, sitting, hop_nn, hop_diag,
-                    set_ptrs, params)
-                denominator = torch.linalg.vector_norm(
-                    restricted).clamp_min(1.0)
-                galerkin_error = float((
-                    torch.linalg.vector_norm(stencil_vector - restricted) /
-                    denominator).item())
-                if (not np.isfinite(galerkin_error) or
-                        galerkin_error > 2.0e-5):
-                    raise RuntimeError(
-                        f"CUDA C++ stencil Galerkin error {galerkin_error:.3e}")
-                timings["galerkin_validation_seconds"] = (
-                    time.perf_counter() - stage)
-                del prolonged, schur_vector, restricted, stencil_vector
+                qcu.applyMultigridBuildStencilLocalQcu(
+                    sitting, hop_nn, hop_diag, null_vectors, gauge_device,
+                    clover_even, clover_odd, clover_even_inv, clover_odd_inv,
+                    set_ptrs, params, E, e, *stencil_geometry, 8,
+                    local_stencil_batch_size, null_vectors_left)
+                timings["stencil_seconds"] = time.perf_counter() - stage
+                if validate_galerkin and not a_basis:
+                    stage = time.perf_counter()
+                    generator = torch.Generator(device="cpu").manual_seed(941)
+                    coarse_vector = torch.randn(
+                        (E, *coarse_lattice), generator=generator,
+                        dtype=torch_dtype).to(device)
+                    prolonged = torch.empty(
+                        (e, *fine_odd), dtype=torch_dtype, device=device)
+                    schur_vector = torch.empty_like(prolonged)
+                    restricted = torch.empty_like(coarse_vector)
+                    stencil_vector = torch.empty_like(coarse_vector)
+                    qcu.applyMultigridProLongQcu(
+                        prolonged, coarse_vector, null_vectors, set_ptrs, params)
+                    qcu.applyCloverBistabCgDslashQcu(
+                        schur_vector, prolonged, gauge_device, clover_even,
+                        clover_odd, clover_even_inv, clover_odd_inv, set_ptrs,
+                        params)
+                    qcu.applyMultigridRestrictQcu(
+                        restricted, schur_vector,
+                        null_vectors if null_vectors_left is None
+                        else null_vectors_left, set_ptrs, params)
+                    qcu.applyMultigridCoarseDslashWideQcu(
+                        stencil_vector, coarse_vector, sitting, hop_nn, hop_diag,
+                        set_ptrs, params)
+                    denominator = torch.linalg.vector_norm(
+                        restricted).clamp_min(1.0)
+                    galerkin_error = float((
+                        torch.linalg.vector_norm(stencil_vector - restricted) /
+                        denominator).item())
+                    if (not np.isfinite(galerkin_error) or
+                            galerkin_error > 2.0e-5):
+                        raise RuntimeError(
+                            "CUDA C++ stencil Galerkin error "
+                            f"{galerkin_error:.3e}")
+                    timings["galerkin_validation_seconds"] = (
+                        time.perf_counter() - stage)
+                    del prolonged, schur_vector, restricted, stencil_vector
         finally:
             qcu.applyEndQcu(set_ptrs, params)
         stage = time.perf_counter()
@@ -1290,11 +1382,11 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
     gram_error = 0.0
     if supplied_null_vectors is None:
         columns = null_vectors.reshape(
-            E, e, coarse_lattice[0], block[0], coarse_lattice[1], block[1],
-            coarse_lattice[2], block[2], coarse_lattice[3], block[3]
+            E, e, coarse_nv[0], block_nv[0], coarse_nv[1], block_nv[1],
+            coarse_nv[2], block_nv[2], coarse_nv[3], block_nv[3]
         ).transpose(2, 4, 6, 8, 0, 1, 3, 5, 7, 9).reshape(
-            int(np.prod(coarse_lattice)), E,
-            e * int(np.prod(block)))
+            int(np.prod(coarse_nv)), E,
+            e * int(np.prod(block_nv)))
         gram = columns.conj() @ np.swapaxes(columns, 1, 2)
         gram_error = float(np.max(np.abs(
             gram - np.eye(E, dtype=complex))))
@@ -1304,7 +1396,8 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         print(
             "PYQCU::CXX::MG_SETUP:\n "
             f"device={device_name} method=CXX_NULL_STENCIL "
-            f"fine_odd={fine_odd} coarse={coarse_lattice} "
+            f"fine_odd={fine_odd} "
+            f"coarse={coarse_nv if a_basis else coarse_lattice} "
             f"gram={gram_error:.3e} galerkin={galerkin_error:.3e} "
             f"seconds={time.perf_counter()-stage_started:.3f}",
             flush=True)
@@ -1315,7 +1408,9 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 "cuda-qcu-cxx" if device_name.startswith("cuda")
                 else "kupl-qcu-cxx"),
             "fine_odd": list(fine_odd),
-            "coarse": list(coarse_lattice),
+            "fine_full": list(fine_full),
+            "null_basis": "A" if a_basis else "S",
+            "coarse": list(coarse_nv),
             "local_stencil_window": 8,
             "local_stencil_batch_size": int(local_stencil_batch_size),
             "gram_max_abs_error": gram_error,

@@ -25,6 +25,9 @@ Two production extensions share the same setup:
 
 from __future__ import annotations
 
+import time as _time
+_PROCESS_T0 = _time.perf_counter()
+
 import argparse
 import json
 import os
@@ -155,11 +158,9 @@ def _cuda_local_rank(comm: MPI.Comm) -> int:
 
 
 def _run_cuda(args, comm: MPI.Comm) -> int:
-    if int(getattr(args, "num_src", 1)) != 1:
-        raise ValueError(
-            "--num-src > 1 is not implemented in the CUDA worker; use the "
-            "KUPL/Torch paths or the dedicated MRHS drivers "
-            "(pyqcu/testing/simple/kupl_mrhs.py, torch_mrhs.py)")
+    num_src = int(getattr(args, "num_src", 1))
+    if num_src < 1:
+        raise ValueError(f"--num-src must be >= 1, got {num_src}")
     rank = int(comm.Get_rank())
     size = int(comm.Get_size())
     local_rank = _cuda_local_rank(comm)
@@ -193,6 +194,20 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
 
     local_lattice, starts, coordinate = local_geometry(
         args.lat, args.grid, rank)
+    # S2 setup instrumentation: PYQCU_SETUP_PROF=1 prints the cumulative
+    # process time at each setup phase (gauge read, source read, runtime
+    # init, Clover build, coarse-cache load).  Off by default.
+    _setup_prof = os.environ.get("PYQCU_SETUP_PROF") == "1"
+    _setup_t0 = time.perf_counter()
+
+    def _setup_mark(label):
+        if _setup_prof:
+            print(f"PYQCU_SETUP {label}: "
+                  f"{time.perf_counter() - _setup_t0:.3f}s "
+                  f"proc={time.perf_counter() - _PROCESS_T0:.3f}s",
+                  flush=True)
+
+    _setup_mark("pre-gauge")
     gauge_path = Path(args.gauge).expanduser()
     source_path = Path(args.source).expanduser()
     if gauge_path.suffix.lower() in (".h5", ".hdf5"):
@@ -204,6 +219,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         gauge_local = _hdf5_gauge_slab(
             gauge_path, starts, local_lattice, numpy_dtype)
         _drop_file_cache(gauge_path)
+        _setup_mark("gauge-read")
     else:
         expected_gauge_sha = getattr(args, "gauge_sha256", None)
         if expected_gauge_sha:
@@ -236,6 +252,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         else:
             gauge_full, _, _ = read_gauge(args.gauge, args.lat, numpy_dtype)
             gauge_local = slice_last4(gauge_full, starts, local_lattice)
+    source_extra_local: list[np.ndarray] = []
     if source_path.suffix.lower() in (".h5", ".hdf5"):
         import h5py
         # This helper is imported in the gauge-HDF5 branch above only; a LIME
@@ -249,13 +266,34 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             slice(int(starts[axis]), int(starts[axis] + local_lattice[axis]))
             for axis in range(4))
         with h5py.File(source_path, "r") as handle:
-            source_local = np.ascontiguousarray(
-                handle["data"][(slice(None), slice(None), *spatial)],
-                dtype=numpy_dtype)
+            _source_data = handle["data"]
+            if num_src > 1:
+                # P1 MRHS: one batched source [num_src, 4, 3, x, y, z, t];
+                # every rank reads its own spatial slab of all sources.
+                if _source_data.ndim != 7 or int(_source_data.shape[0]) < num_src:
+                    raise ValueError(
+                        f"--num-src {num_src} requires an HDF5 source with "
+                        f"leading batch axis, got {tuple(_source_data.shape)}")
+                _batch = np.ascontiguousarray(
+                    _source_data[(slice(0, num_src), slice(None),
+                                  slice(None), *spatial)],
+                    dtype=numpy_dtype)
+                source_local = _batch[0]
+                source_extra_local = [
+                    _batch[index] for index in range(1, num_src)]
+            else:
+                source_local = np.ascontiguousarray(
+                    _source_data[(slice(None), slice(None), *spatial)],
+                    dtype=numpy_dtype)
         _drop_file_cache(source_path)
     else:
+        if num_src > 1:
+            raise ValueError(
+                "--num-src > 1 requires an HDF5 source with a leading "
+                "batch axis")
         source_full, _, _ = read_source(args.source, args.lat, numpy_dtype)
         source_local = slice_last4(source_full, starts, local_lattice)
+    _setup_mark("source-read")
     gauge_np = canonical_gauge(gauge_local)
     source_np = canonical_fermion(source_local)
 
@@ -279,6 +317,31 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         _drop_file_cache(guess_path)
         guess_np = canonical_fermion(guess_local)
 
+    # S2: prefetch the level-1 coarse assets before the runtime/Clover setup
+    # so the slab reads overlap the runtime init, the gauge H2D copy and the
+    # Clover build (h5py releases the GIL).  Deeper levels stay sequential; a
+    # failure surfaces on result() with the original exception.
+    # Measured 2026-12-12: the post-Clover remainder of the coarse load drops
+    # from +1.25 s to +0.66 s (GIL contention prevents full overlap).
+    _coarse_prefetch = None
+    _prefetch_pool = None
+    if args.levels > 1 and args.restart != 0 and args.coarse_cache:
+        import concurrent.futures as _futures
+        _pre_local = [int(local_lattice[0]), int(local_lattice[1]),
+                      int(local_lattice[2]), int(local_lattice[3]) // 2]
+        _pre_starts = [int(starts[0]), int(starts[1]), int(starts[2]),
+                       int(starts[3]) // 2]
+        for _axis in range(4):
+            _pre_local[_axis] //= int(args.mg_grid[_axis])
+            _pre_starts[_axis] //= int(args.mg_grid[_axis])
+        _pre_dtype = (np.dtype(np.complex64)
+                      if os.environ.get("PYQCU_MG_COARSE_C64") == "1"
+                      else numpy_dtype)
+        _prefetch_pool = _futures.ThreadPoolExecutor(max_workers=1)
+        _coarse_prefetch = _prefetch_pool.submit(
+            load_coarse_assets, args.coarse_cache, _pre_dtype,
+            starts=tuple(_pre_starts), local_shape=tuple(_pre_local),
+            with_left=True)
     runtime = QcuRuntime.from_lattice(
         local_lattice, mass=args.mass, csw=args.csw, atol=args.atol,
         dtype=tensor_dtype, device=device, plan=define._SET_PLAN2_,
@@ -288,7 +351,9 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         # verbose flag.  Keep it on so the gate state can be reported; the
         # incremental log volume is a few lines per solve.
         verbose=1, grid=args.grid)
+    _setup_mark("runtime-init")
     gauge = torch.from_numpy(gauge_np).to(device=device, dtype=tensor_dtype)
+    _setup_mark("gauge-to-device")
     if int(getattr(args, "stout_nstep", 0)) > 0:
         # The worker gauge is KUPL parity-compressed [2,3,3,4,x,y,z,t/2];
         # stout_smear() works on the full [3,3,4,x,y,z,t] layout, so expand,
@@ -321,6 +386,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         del full
         torch.cuda.synchronize(device)
     source = torch.from_numpy(source_np).to(device=device, dtype=tensor_dtype)
+    # P1 MRHS: additional right-hand sides on the same hierarchy.  They are
+    # canonicalised exactly like the primary source and only solved after the
+    # primary result is published.
+    source_extra_np = [canonical_fermion(value) for value in source_extra_local]
+    source_extra_t = [
+        torch.from_numpy(value).to(
+            device=device, dtype=tensor_dtype).contiguous()
+        for value in source_extra_np
+    ]
     # Every native slot copies this word during applyInitQcu; set it before the
     # first clover build so the gauge halo, the fine dslash and the independent
     # residual all use the same four-direction global boundary phase.
@@ -334,17 +408,27 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         _tools.encode_boundary_phase(boundary_phase))
 
     # Optional in-process two-stage refinement (mixed precision, QUDA style):
-    # a cheap complex64 V-cycle solve supplies the initial guess for the
-    # complex128 production solve on the same smeared gauge.  The c64 stage is
-    # only a preconditioner -- the final c128 solve and the independent
-    # residual check remain authoritative.  The c64 runtime is fully torn down
-    # (applyEndQcu runs inside operation()) before the c128 Clover tensors are
-    # built, so the two stages never hold both Clover sets in device memory.
+    # a cheap complex64 solve supplies the initial guess for the complex128
+    # production solve on the same smeared gauge.  The c64 stage is only a
+    # preconditioner -- the final c128 solve and the independent residual
+    # check remain authoritative.
+    #
+    # 2026-12-12: the stage now runs the same 2-level MG hierarchy in c64
+    # instead of a fine-only solve (fine-only c64 needed 7-10 s and never paid
+    # off; logs/v202612120330.txt direction 1).  The stage runtime/clover are
+    # prepared here and executed after the coarse cache is registered, so the
+    # already-loaded complex64 assets are reused.
+    # Measured with the c64 cache: stage 1.768 s, c128 polish 1.96 s /
+    # 28 cycles (was 57), t=0 3.727 s / 4.81e-10 and t=6 3.723 s /
+    # 5.48e-10 -- -2.6% for a single solve, 1.96 s per additional source.
+    # The stage costs the same ~54.6 ms/cycle as the c128 solve (the
+    # homogeneous c64 hierarchy takes the S-path coarse solve), which caps
+    # the single-solve win.
     warm_solution = None
     two_stage_seconds = None
+    stage_ctx = None
     if bool(getattr(args, "two_stage", False)):
         stage_atol = float(getattr(args, "two_stage_atol", 1.0e-4))
-        stage_mu = int(getattr(args, "two_stage_mu_post", 16))
         stage_max_iter = int(getattr(args, "two_stage_max_iter", 2000))
         stage_dtype = torch.complex64
         # The stout smearing above leaves large cached blocks behind; release
@@ -364,38 +448,23 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             gauge64, with_inverse=True, parity=0)
         clover64_odd, clover64_odd_inv = runtime64.make_clover(
             gauge64, with_inverse=True, parity=1)
-        runtime64.params[define._MG_USE_OUTER_MODE_] = (
-            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_
-            | int(define.encode_mu_post(stage_mu)))
-        runtime64.params[define._MG_MU_PRE_] = -1
-        runtime64.params[define._MG_NUM_LEVEL_] = 1
-        runtime64.configure(plan=define._SET_PLAN1_, parity=0,
-                            mass=args.mass, csw=args.csw, atol=stage_atol,
-                            max_iter=stage_max_iter)
         stage_solution = torch.empty_like(source64)
-        torch.cuda.synchronize(device)
-        comm.Barrier()
-        stage_started = time.perf_counter()
-        with runtime64.operation("applyCloverMultigridQcu") as operation:
-            operation(stage_solution, source64, gauge64,
-                      clover64_even, clover64_odd,
-                      clover64_even_inv, clover64_odd_inv)
-        torch.cuda.synchronize(device)
-        comm.Barrier()
-        two_stage_seconds = float(comm.allreduce(
-            time.perf_counter() - stage_started, op=MPI.MAX))
-        warm_solution = stage_solution.to(dtype=tensor_dtype)
-        del stage_solution, runtime64, gauge64, source64
+        stage_ctx = dict(
+            runtime=runtime64, gauge=gauge64, source=source64,
+            clover_even=clover64_even, clover_odd=clover64_odd,
+            clover_even_inv=clover64_even_inv,
+            clover_odd_inv=clover64_odd_inv,
+            solution=stage_solution, atol=stage_atol,
+            max_iter=stage_max_iter)
+        del runtime64, gauge64, source64, stage_solution
         del clover64_even, clover64_even_inv
         del clover64_odd, clover64_odd_inv
-        import gc as _gc
-        _gc.collect()
-        torch.cuda.empty_cache()
 
     clover_even, clover_even_inv = runtime.make_clover(
         gauge, with_inverse=True, parity=0)
     clover_odd, clover_odd_inv = runtime.make_clover(
         gauge, with_inverse=True, parity=1)
+    _setup_mark("clover-build")
 
     coarse_refs: list[torch.Tensor] = []
     coarse_pair = "galerkin-v"
@@ -445,16 +514,26 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 _cache_mismatch(_field, _cached, _wanted)
         _wanted_dtype = ("complex64" if numpy_dtype == np.complex64
                          else "complex128")
-        if _identity.get("dtype") not in (None, _wanted_dtype):
+        # Mixed-precision experiment: a complex64 coarse cache may drive a
+        # complex128 fine solve (fine operator and true residual stay exact).
+        _allowed_dtypes = {None, _wanted_dtype}
+        if os.environ.get("PYQCU_MG_COARSE_C64") == "1":
+            _allowed_dtypes.add("complex64")
+        if _identity.get("dtype") not in _allowed_dtypes:
             _cache_mismatch("dtype", _identity.get("dtype"), _wanted_dtype)
         _cached_stout = _identity.get("stout", {"nstep": 0}) or {"nstep": 0}
         _present = (
             int(_cached_stout.get("nstep", 0)),
             float(_cached_stout.get("rho", 0.0)),
             int(_cached_stout.get("dir_ignore", 4)))
+        # The manifest canonicalises rho to 0 when nstep == 0 (the smoothing
+        # parameter is meaningless without smearing); apply the same rule to
+        # the requested triple or every pre-smoothed-gauge cache is rejected.
+        _requested_nstep = int(getattr(args, "stout_nstep", 0))
         _requested = (
-            int(getattr(args, "stout_nstep", 0)),
-            float(getattr(args, "stout_rho", 0.125)),
+            _requested_nstep,
+            float(getattr(args, "stout_rho", 0.125))
+            if _requested_nstep > 0 else 0.0,
             int(getattr(args, "stout_dir_ignore", 4)))
         if _present != _requested:
             _cache_mismatch("stout", _present, _requested)
@@ -475,7 +554,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 from pyqcu.testing.simple.mpi._distributed_mg_cache import (
                     _hdf5_gauge_canonical_sha256,
                 )
-                _current_sha = _hdf5_gauge_canonical_sha256(_gauge_path)
+                # S2: hash the 509 MB gauge once on rank 0 and broadcast the
+                # digest; the old code hashed the whole file on every rank.
+                _current_sha = (_hdf5_gauge_canonical_sha256(_gauge_path)
+                                if rank == 0 else None)
+                _current_sha = str(comm.bcast(_current_sha, root=0))
                 if _current_sha != _cached_sha:
                     _cache_mismatch("gauge_canonical_sha256",
                                     _current_sha, _cached_sha)
@@ -523,24 +606,58 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             coarse_starts = [
                 coarse_starts[axis] // args.mg_grid[axis] for axis in range(4)
             ]
-            assets = load_coarse_assets(
-                cache_path, numpy_dtype,
-                starts=tuple(coarse_starts), local_shape=tuple(coarse_local),
-                with_left=True)
+            # Mixed-precision knob: load the coarse hierarchy in complex64
+            # while the fine operator remains complex128.  The C++ side
+            # detects the per-level dtype mismatch and uses the mixed path.
+            _coarse_c64 = (os.environ.get("PYQCU_MG_COARSE_C64") == "1")
+            _asset_np_dtype = (
+                np.dtype(np.complex64) if _coarse_c64 else numpy_dtype)
+            _asset_torch_dtype = (
+                torch.complex64 if _coarse_c64 else tensor_dtype)
+            if level_index == 1 and _coarse_prefetch is not None:
+                assets = _coarse_prefetch.result()
+                if _prefetch_pool is not None:
+                    _prefetch_pool.shutdown(wait=False)
+            else:
+                assets = load_coarse_assets(
+                    cache_path, _asset_np_dtype,
+                    starts=tuple(coarse_starts),
+                    local_shape=tuple(coarse_local), with_left=True)
             lonv, hnn, hdg, sit, lonv_left = assets
+            # R3-C experiment: re-lay the 33-tensor stencil site-major
+            # ([.., x,y,z,t, E_out, E_in]) so the coarse kernel can read each
+            # site's E x E block contiguously.  A load-time transpose keeps
+            # the on-disk cache format unchanged; the C++ side switches its
+            # index arithmetic on the same env flag.
+            if os.environ.get("PYQCU_MG_SITE_MAJOR") == "1":
+                hnn = np.ascontiguousarray(
+                    np.transpose(hnn, (0, 1, 4, 5, 6, 7, 2, 3)))
+                hdg = np.ascontiguousarray(
+                    np.transpose(hdg, (0, 1, 2, 5, 6, 7, 8, 3, 4)))
+                sit = np.ascontiguousarray(
+                    np.transpose(sit, (2, 3, 4, 5, 0, 1)))
             lonv, hnn, hdg, sit = [
                 torch.from_numpy(value).to(
-                    device=device, dtype=tensor_dtype).contiguous()
+                    device=device, dtype=_asset_torch_dtype).contiguous()
                 for value in (lonv, hnn, hdg, sit)
             ]
+            # Experimental preconditioner knob: dropping the 24 two-axis
+            # (corner) blocks turns the exact 33-block Schur Galerkin into a
+            # QUDA-style 9-block coarse operator.  The outer Krylov solve and
+            # the independent true residual remain on the exact operator, so
+            # this only trades preconditioner quality for a 3.7x smaller
+            # coarse stencil.
+            if os.environ.get("PYQCU_MG_SKIP_HDG") == "1":
+                hdg = torch.zeros_like(hdg)
             left_tensor = None
             if lonv_left is not None:
                 left_tensor = torch.from_numpy(lonv_left).to(
-                    device=device, dtype=tensor_dtype).contiguous()
+                    device=device, dtype=_asset_torch_dtype).contiguous()
             coarse_refs.extend((lonv, hnn, hdg, sit))
             if left_tensor is not None:
                 coarse_refs.append(left_tensor)
             _drop_file_cache(Path(cache_path))
+            _setup_mark(f"coarse-load-L{level_index}")
             base = define._SET_PTRS_COARSE_BASE_ + 4 * (level_index - 1)
             runtime.set_ptrs[base + 0] = lonv.data_ptr()
             runtime.set_ptrs[base + 1] = hnn.data_ptr()
@@ -559,13 +676,79 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             runtime.params[level_base + 4] = int(lonv.shape[8])
             runtime.params[level_base + 5] = int(args.coarse_max_iter)
             runtime.params[level_base + 6] = int(
-                define.epytd(tensor_dtype).item())
+                define.epytd(_asset_torch_dtype).item())
             runtime.params[level_base + 7] = int(args.restart)
             runtime.argv[define._MG_LEVEL1_ATOL_ + level_index - 1] = float(
                 args.atol * args.coarse_tol_factor *
                 (3 ** (level_index - 1)))
     else:
         runtime.params[define._MG_NUM_LEVEL_] = 1
+
+    # Two-stage c64 MG stage: execute only when the coarse assets were loaded
+    # in complex64 (the production PYQCU_MG_COARSE_C64=1 path); otherwise the
+    # stage keeps its historical fine-only behaviour.
+    if stage_ctx is not None:
+        _stage = stage_ctx
+        _r64 = _stage["runtime"]
+        if use_coarse and _asset_torch_dtype == torch.complex64:
+            _r64.params[define._MG_USE_DEFLATE_] = 1
+            _r64.params[define._MG_NUM_LEVEL_] = int(args.levels)
+            # One entry per coarse level (levels - 1); cache_paths holds one
+            # cache per transition, so it must not bound this loop.
+            for _level_index in range(1, args.levels):
+                _l = 4 * (_level_index - 1)
+                _lonv, _hnn, _hdg, _sit = coarse_refs[_l:_l + 4]
+                _base = define._SET_PTRS_COARSE_BASE_ + 4 * (_level_index - 1)
+                _r64.set_ptrs[_base + 0] = _lonv.data_ptr()
+                _r64.set_ptrs[_base + 1] = _hnn.data_ptr()
+                _r64.set_ptrs[_base + 2] = _hdg.data_ptr()
+                _r64.set_ptrs[_base + 3] = _sit.data_ptr()
+                _level_base = define._MG_LEVEL1_E_ + 8 * (_level_index - 1)
+                _r64.params[_level_base + 0] = int(_lonv.shape[0])
+                _r64.params[_level_base + 1] = int(_lonv.shape[2])
+                _r64.params[_level_base + 2] = int(_lonv.shape[4])
+                _r64.params[_level_base + 3] = int(_lonv.shape[6])
+                _r64.params[_level_base + 4] = int(_lonv.shape[8])
+                _r64.params[_level_base + 5] = int(args.coarse_max_iter)
+                _r64.params[_level_base + 6] = int(
+                    define.epytd(torch.complex64).item())
+                _r64.params[_level_base + 7] = int(args.restart)
+                _r64.argv[define._MG_LEVEL1_ATOL_ + _level_index - 1] = float(
+                    _stage["atol"] * args.coarse_tol_factor *
+                    (3 ** (_level_index - 1)))
+            _r64.params[define._MG_USE_OUTER_MODE_] = outer_mode
+            _r64.params[define._MG_MU_PRE_] = runtime.params[
+                define._MG_MU_PRE_]
+        _r64.configure(plan=define._SET_PLAN1_, parity=0,
+                       mass=args.mass, csw=args.csw, atol=_stage["atol"],
+                       max_iter=_stage["max_iter"])
+        if rank == 0 and os.environ.get("PYQCU_TWOSTAGE_DEBUG") == "1":
+            print("TWOSTAGE_DEBUG deflate=%d levels=%d dtype_l1=%d E_l1=%d "
+                  "outer=%d mu_pre=%d plan=%d" % (
+                      int(_r64.params[define._MG_USE_DEFLATE_]),
+                      int(_r64.params[define._MG_NUM_LEVEL_]),
+                      int(_r64.params[define._MG_LEVEL1_DATA_TYPE_]),
+                      int(_r64.params[define._MG_LEVEL1_E_]),
+                      int(_r64.params[define._MG_USE_OUTER_MODE_]),
+                      int(_r64.params[define._MG_MU_PRE_]),
+                      int(_r64.params[define._SET_PLAN_])), flush=True)
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        _stage_started = time.perf_counter()
+        with _r64.operation("applyCloverMultigridQcu") as operation:
+            operation(_stage["solution"], _stage["source"],
+                      _stage["gauge"], _stage["clover_even"],
+                      _stage["clover_odd"], _stage["clover_even_inv"],
+                      _stage["clover_odd_inv"])
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        two_stage_seconds = float(comm.allreduce(
+            time.perf_counter() - _stage_started, op=MPI.MAX))
+        warm_solution = _stage["solution"].to(dtype=tensor_dtype)
+        del _r64, _stage, stage_ctx
+        import gc as _gc
+        _gc.collect()
+        torch.cuda.empty_cache()
 
     runtime.configure(plan=define._SET_PLAN1_, parity=0,
                       mass=args.mass, csw=args.csw, atol=args.atol,
@@ -584,6 +767,90 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     if bool(getattr(args, "residual_only", False)) and guess is None:
         raise ValueError("--residual-only requires --init-guess")
 
+    # P2 block solver: one persistent MG hierarchy + block BiCGStab over the
+    # --num-src right-hand sides.  The native V-cycle (one apply per column)
+    # is the preconditioner; the Schur dslash is the operator.  The whole
+    # block solve runs inside ONE QcuSession slot so the hierarchy survives
+    # every call; the session is opened with synchronize=False and the ops
+    # closures perform their own stream hand-off syncs.
+    block_outcome = None
+    block_seconds = None
+    precomputed_solutions = None
+    if bool(getattr(args, "block_solver", False)):
+        if tensor_dtype != torch.complex128:
+            raise ValueError("--block-solver currently requires --dtype c128")
+        if guess is not None:
+            raise ValueError(
+                "--block-solver is incompatible with --init-guess/--two-stage")
+        parity_shape_blk = (*local_lattice[:3], local_lattice[3] // 2)
+        all_sources = [source] + list(source_extra_t)
+        from pyqcu.testing.simple.mpi.block_solver import (
+            block_bicgstab_native, make_gram, make_qcu_ops)
+        clovers = (clover_even, clover_odd, clover_even_inv, clover_odd_inv)
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        block_started = time.perf_counter()
+        session = runtime.session(synchronize=False)
+        with session:
+            try:
+                init_status = int(session(
+                    "applyCloverMultigridPreconditionerInitQcu", solution,
+                    source, gauge, *clovers))
+                if init_status != 0:
+                    raise RuntimeError(
+                        "MG preconditioner init failed: "
+                        f"status {init_status}")
+                # The Schur problem needs b__o = b_o + k H_oe D_ee^-1 b_e,
+                # not the raw odd half: the same prepare step the native
+                # BiStabCG solver runs before its iteration.
+                block_b = torch.empty(
+                    (len(all_sources), 12, *parity_shape_blk),
+                    dtype=tensor_dtype, device=device)
+                torch.cuda.synchronize(device)
+                for index, src in enumerate(all_sources):
+                    prepare_status = session(
+                        "applyCloverBistabCgPrepareQcu", block_b[index],
+                        src, gauge, *clovers)
+                    if prepare_status is not None and int(prepare_status) != 0:
+                        raise RuntimeError(
+                            "Schur rhs prepare failed: "
+                            f"status {int(prepare_status)}")
+                torch.cuda.synchronize(device)
+                ops = make_qcu_ops(session, gauge, clovers, device)
+                block_outcome = block_bicgstab_native(
+                    block_b, ops[0], ops[1], make_gram(comm),
+                    tol=float(args.atol), max_iter=int(args.max_iter),
+                    reliable_update=int(getattr(
+                        args, "block_reliable_update", 20)),
+                    lock=True,
+                    rcond=float(os.environ.get(
+                        "PYQCU_BLOCK_RCOND", "1e-12")),
+                    verbose=(rank == 0 and os.environ.get(
+                        "PYQCU_BLOCK_VERBOSE") == "1"))
+                solved_full = []
+                for index, src in enumerate(all_sources):
+                    full = torch.empty_like(src)
+                    ops[2](full, src, block_outcome["x"][index])
+                    solved_full.append(full)
+            finally:
+                try:
+                    session("applyCloverMultigridPreconditionerEndQcu")
+                except Exception:
+                    pass
+        torch.cuda.synchronize(device)
+        comm.Barrier()
+        block_seconds = float(comm.allreduce(
+            time.perf_counter() - block_started, op=MPI.MAX))
+        solution.copy_(solved_full[0])
+        precomputed_solutions = solved_full
+        if rank == 0:
+            print("PYQCU::SOLVER::BLOCK_MG:\n"
+                  f" blocks={block_outcome['blocks']} "
+                  f"iterations={block_outcome['iterations']} "
+                  f"true_norm={['%.3e' % value for value in block_outcome['true_norm']]} "
+                  f"seconds={block_seconds:.3f}", flush=True)
+        del block_b, all_sources
+
     # Native five-part hierarchy diagnostics (projection, restriction/
     # prolongation adjointness, Galerkin stencil, Schur preconditioner,
     # normal operator).  This is the only multi-rank check of the coarse
@@ -598,11 +865,13 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             print(f"PYQCU::VERIFY::MULTIGRID:: worker status={verify_status}",
                   flush=True)
 
-    def solve_once() -> tuple[float, float]:
+    def solve_once(source_override=None) -> tuple[float, float]:
         # Every sampled solve is a cold solve with the same source (or the
         # same warm-start guess).  Keep the reset and synchronization outside
-        # the timed region.
-        if guess is not None:
+        # the timed region.  source_override issues the same solve with a
+        # different right-hand side on the already-built hierarchy.
+        rhs = source if source_override is None else source_override
+        if guess is not None and source_override is None:
             solution.copy_(guess)
         else:
             solution.zero_()
@@ -610,7 +879,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         comm.Barrier()
         started = time.perf_counter()
         with runtime.operation("applyCloverMultigridQcu") as operation:
-            operation(solution, source, gauge, clover_even, clover_odd,
+            operation(solution, rhs, gauge, clover_even, clover_odd,
                       clover_even_inv, clover_odd_inv)
         torch.cuda.synchronize(device)
         comm.Barrier()
@@ -714,7 +983,12 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     warmup_local_seconds: list[float] = []
     steady_seconds: list[float] = []
     steady_local_seconds: list[float] = []
-    if not bool(getattr(args, "residual_only", False)):
+    if precomputed_solutions is not None:
+        # Block mode already solved every source jointly; report the joint
+        # wall time (the per-source rows share it) instead of re-solving.
+        steady_seconds = [float(block_seconds)]
+        steady_local_seconds = [float(block_seconds)]
+    elif not bool(getattr(args, "residual_only", False)):
         for _ in range(int(args.warmup)):
             distributed, local = solve_once()
             warmup_seconds.append(distributed)
@@ -730,6 +1004,29 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         steady_seconds = [0.0]
         steady_local_seconds = [0.0]
 
+    # MG setup-reuse timing: the first solve builds the hierarchy, a second
+    # solve with a DIFFERENT source reuses it.  The src-A solution is restored
+    # before the residual/output stages below.
+    second_source = str(getattr(args, "second_source", "none"))
+    second_solve_seconds = None
+    if (second_source == "random"
+            and not bool(getattr(args, "residual_only", False))):
+        generator = torch.Generator(device="cpu").manual_seed(20261211)
+        if tensor_dtype == torch.complex64:
+            real = torch.randn(source.shape, generator=generator)
+            imag = torch.randn(source.shape, generator=generator)
+        else:
+            real = torch.randn(source.shape, generator=generator,
+                               dtype=torch.float64)
+            imag = torch.randn(source.shape, generator=generator,
+                               dtype=torch.float64)
+        source_b = torch.complex(real, imag).to(
+            device=device, dtype=tensor_dtype).contiguous()
+        del real, imag
+        solution_a = solution.clone()
+        second_solve_seconds, _ = solve_once(source_b)
+        solution.copy_(solution_a)
+        del solution_a, source_b
     solve_seconds = float(median(steady_seconds))
     solve_mad_seconds = float(median(
         abs(value - solve_seconds) for value in steady_seconds))
@@ -792,6 +1089,78 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     residual_seconds = time.perf_counter() - residual_started
     residual_seconds = float(comm.allreduce(residual_seconds, op=MPI.MAX))
 
+    # P1 MRHS: publish/solve/verify the remaining sources on the same
+    # hierarchy.  The primary source above keeps the historical single-source
+    # schema; extras are accumulated into "sources" (index 0 = primary).
+    mrhs_rows: list[dict] = []
+    if num_src > 1:
+        import copy as _copy
+        _clover_host: dict[int, np.ndarray] = {}
+
+        def _clover_host_for(target):
+            key = int(target)
+            if key not in _clover_host:
+                tensor = clover_even if key == 0 else clover_odd
+                _clover_host[key] = tensor.detach().cpu().numpy()
+            return _clover_host[key]
+
+        _accept_mrhs = float(
+            getattr(args, "acceptance_atol", None) or args.atol)
+        _gauge_host = (None if args.skip_independent_residual
+                       else gauge.detach().cpu().numpy())
+        for _index, _src_t in enumerate(source_extra_t, start=1):
+            if precomputed_solutions is not None:
+                solution.copy_(precomputed_solutions[_index])
+                _seconds = float(block_seconds)
+            else:
+                _seconds, _ = solve_once(_src_t)
+            _sol_np = solution.detach().cpu().numpy().reshape(
+                2, 12, *parity_shape)
+            _args_i = _copy.copy(args)
+            if args.output:
+                _out = Path(args.output).expanduser()
+                _args_i.output = str(_out.with_name(
+                    f"{_out.stem}.src{_index}{_out.suffix}"))
+            _io = _native_publish_solution(
+                _args_i, rank, local_lattice, starts=starts,
+                coordinate=coordinate, comm=comm, solution_np=_sol_np,
+                mpi_size=size, backend="cuda",
+                solver="applyCloverMultigridQcu", kappa=kappa)
+            if _gauge_host is None:
+                _res, _conv, _stat, _acc = None, True, "PASS", _accept_mrhs
+            else:
+                _res = distributed_relative_residual_streaming(
+                    _sol_np,
+                    source_extra_np[_index - 1].reshape(
+                        2, 12, *parity_shape),
+                    _gauge_host,
+                    _clover_host_for, kappa, comm, coordinate, args.grid,
+                    phase=(boundary_phase
+                           if boundary_phase != (1, 1, 1, 1) else None))
+                _conv, _stat, _acc = convergence_status(
+                    _res, _accept_mrhs, dtype=numpy_dtype)
+            mrhs_rows.append({
+                "index": _index,
+                "wall_seconds": _seconds,
+                "final_true_residual": _res,
+                "residual_acceptance": _acc,
+                "converged": bool(_conv),
+                "status": _stat,
+                "solution_io": [_io] if _io else [],
+            })
+        del _clover_host, _gauge_host
+        for _row in mrhs_rows:
+            solution_io.extend(_row["solution_io"])
+    mrhs_rows.insert(0, {
+        "index": 0,
+        "wall_seconds": solve_seconds,
+        "final_true_residual": residual,
+        "residual_acceptance": acceptance,
+        "converged": bool(converged),
+        "status": status,
+        "solution_io": [solution_io_record] if solution_io_record else [],
+    })
+
     local_record = {
         "rank": rank,
         "coordinate": list(coordinate),
@@ -809,7 +1178,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
     }
     records = comm.gather(local_record, root=0)
-    failed = int(comm.allreduce(int(status == "FAIL"), op=MPI.MAX))
+    _mrhs_failed = (any(row["status"] == "FAIL" for row in mrhs_rows)
+                    if num_src > 1 else False)
+    failed = int(comm.allreduce(
+        int(status == "FAIL" or _mrhs_failed), op=MPI.MAX))
     final_status = "FAIL" if failed else status
     report = {
         "status": final_status,
@@ -842,6 +1214,19 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "two_stage_mu_post": (int(getattr(args, "two_stage_mu_post", 0))
                               if getattr(args, "two_stage", False) else None),
         "two_stage_seconds": two_stage_seconds,
+        "block_solver": bool(precomputed_solutions is not None),
+        "block_reliable_update": (
+            int(getattr(args, "block_reliable_update", 20))
+            if precomputed_solutions is not None else None),
+        "block_blocks": (int(block_outcome["blocks"])
+                         if block_outcome is not None else None),
+        "block_iterations": (list(block_outcome["iterations"])
+                             if block_outcome is not None else None),
+        "block_true_norm": (list(block_outcome["true_norm"])
+                            if block_outcome is not None else None),
+        "block_thresholds": (list(block_outcome["thresholds"])
+                             if block_outcome is not None else None),
+        "block_seconds": block_seconds,
         "residual_only": bool(getattr(args, "residual_only", False)),
         "tuning": tune_payload,
         "verify_status": verify_status,
@@ -851,6 +1236,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "restart": args.restart,
         "coarse_cache": args.coarse_cache,
         "wall_seconds": solve_seconds,
+        "second_source": second_source,
+        "second_solve_seconds": second_solve_seconds,
         "wall_seconds_samples": steady_seconds,
         "wall_seconds_mad": solve_mad_seconds,
         "warmup_seconds": warmup_seconds,
@@ -867,6 +1254,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "residual_source": residual_source,
         "converged": converged and final_status != "FAIL",
         "solution_io": solution_io,
+        "sources": mrhs_rows if num_src > 1 else None,
         "ranks": records,
     }
     if rank == 0:
@@ -1694,6 +2082,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
               "(requires --levels 2; multi-rank needs a global --coarse-cache "
               "or --write-coarse-cache)."))
     parser.add_argument(
+        "--second-source", choices=("none", "random"), default="none",
+        help=("CUDA only: after the timed solves, issue one more solve with a "
+              "deterministic random source in the same process (reuses the "
+              "loaded MG hierarchy) and report second_solve_seconds."))
+    parser.add_argument(
         "--num-src", type=int, default=1,
         help=("number of right-hand sides solved on one setup.  >1 requires "
               "an HDF5 source whose data has a leading batch axis "
@@ -1809,6 +2202,15 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--two-stage-atol", type=float, default=1.0e-4)
     parser.add_argument("--two-stage-mu-post", type=int, default=16)
     parser.add_argument("--two-stage-max-iter", type=int, default=2000)
+    parser.add_argument(
+        "--block-solver", action="store_true",
+        help="P2: solve the --num-src right-hand sides jointly with a "
+             "right-preconditioned block BiCGStab on one persistent MG "
+             "hierarchy (CUDA, c128 only).")
+    parser.add_argument("--block-reliable-update", type=int, default=20,
+                        help="block BiCGStab true-residual replacement "
+                             "period (0 disables; 20 is the reference "
+                             "default).")
     parser.add_argument(
         "--tune-solver", action="store_true",
         help="measure outer-solver/mu_post candidates with real solves on "
