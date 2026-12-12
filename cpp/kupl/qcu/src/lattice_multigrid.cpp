@@ -1597,6 +1597,18 @@ void LatticeSet<Real>::build_local_stencil_serial(
                   }
                 }
               }
+              for (std::size_t hop = 1; hop <= 8 && hop < points.size();
+                   ++hop) {
+                const int hop_dim = static_cast<int>((hop - 1) / 2);
+                const int hop_sign = ((hop - 1) % 2) == 0 ? 1 : -1;
+                for (int out = 0; out < E; ++out) {
+                  const C &value = coefficient[hop][static_cast<std::size_t>(out) * E + probe];
+                  std::fprintf(handle, "h %d %d %d %.17g %.17g\n", hop_dim,
+                               hop_sign, out,
+                               static_cast<double>(value.real()),
+                               static_cast<double>(value.imag()));
+                }
+              }
             }
             std::fclose(handle);
           }
@@ -2878,6 +2890,23 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                            spec.reverse_slot * push_slot;
           for (int out = 0; out < E; ++out) {
             destination[out * E + probe] = spec.scale * coefficient[out];
+          }
+        }
+        if (spec.kind == 1 && stencil_dump_path != nullptr &&
+            *stencil_dump_path != '\0' &&
+            center == stencil_dump_center && probe == 0) {
+          char dump_name[512];
+          std::snprintf(dump_name, sizeof(dump_name), "%s.dist",
+                        stencil_dump_path);
+          FILE *handle = std::fopen(dump_name, "a");
+          if (handle != nullptr) {
+            for (int out = 0; out < E; ++out) {
+              std::fprintf(handle, "h %d %d %d %.17g %.17g\n", spec.dim0,
+                           spec.sign0, out,
+                           static_cast<double>(coefficient[out].real()),
+                           static_cast<double>(coefficient[out].imag()));
+            }
+            std::fclose(handle);
           }
         }
         stage[4] += std::chrono::duration<double>(
