@@ -826,6 +826,17 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   `parity_box_slot` 的 mod 回绕会落到 box 外（越界读）；已改为
   `lower=-(block+1), extent=3*block+2`。该路径默认关闭，不影响已通过
   的配置。
+- **重大测试陷阱（2026-12-13 09:5x）**：上述 KUPL 作业只 source
+  `~/env.sh`，其中**没有 `PYQCU_KUPL_LIB`**；`pyqcu/kupl/_paths.py`
+  按 `PYQCU_KUPL_LIB → 包内 pyqcu/kupl/libqcu.so → 仓库构建` 的顺序
+  解析，于是 ctypes 一直加载**包内旧库**（`pyqcu/kupl/libqcu.so`，
+  2026-12-12 07:44），本轮的 KUPL 重建全部未被测试。修复：所有 KUPL
+  sbatch 显式 `export PYQCU_KUPL_LIB="$REPO/cpp/kupl/qcu/libqcu.so"`；
+  首次用新库复测后 Galerkin 误差从 8.502e-02 变为 **7.293e-02**
+  （最差点 (1,2,1,1)）——窗口修复已生效但仍有第二个缺陷，正在用
+  diff 工具继续定位。**教训**：KUPL/CUDA 测试必须确认实际加载的库
+  路径（CUDA 侧靠 stage 到 `pyqcu/cuda/libqcu.so`，KUPL 侧靠显式
+  `PYQCU_KUPL_LIB`）。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。

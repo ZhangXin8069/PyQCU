@@ -2067,7 +2067,13 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   std::array<int, kDim> expanded{};
   int64_t expanded_volume = 1;
   for (int dim = 0; dim < kDim; ++dim) {
-    expanded[dim] = block[dim] + 2;
+    // Match the serial window: 3*block+3 fine sites, clamped to the axis.
+    // The old block+2 window only covered the centre block's immediate
+    // neighbourhood, so every +/-1 coarse point block -- in particular the
+    // periodically wrapped one (e.g. centre x=0's -x point block at x=last)
+    // -- fell outside it and its second dslash and projection were exactly
+    // zero.  That left a whole zero plane in hnn/hdg at block=2.
+    expanded[dim] = std::min(fine[dim], 3 * block[dim] + 3);
     expanded_volume *= expanded[dim];
   }
   std::vector<std::vector<C>> even_buffers(
@@ -2179,6 +2185,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
     for (int dim = 0; dim < kDim; ++dim) {
       base[dim] = mc[dim] * block[dim];
     }
+    // Raw (possibly negative) start of the even window: the centre block
+    // plus the +/-1 coarse neighbourhood and the dslash padding, mirroring
+    // the serial builder's low_padding (2 spatial, 1 parity-compressed
+    // time).  The frames wrap raw coordinates, so the window is periodic.
+    std::array<int, kDim> window_start{};
+    for (int dim = 0; dim < kDim; ++dim) {
+      const int low_padding = dim == 3 ? 1 : 2;
+      window_start[dim] = base[dim] - block[dim] - low_padding;
+    }
     const auto inside_probe_block = [&](int x, int y, int z, int t2) {
       const int coordinate[kDim] = {x, y, z, t2};
       for (int dim = 0; dim < kDim; ++dim) {
@@ -2262,18 +2277,18 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         probe_forward_gauge_buffers[static_cast<std::size_t>(thread)].data();
     GaugeViews *probe_backward_gauge =
         probe_backward_gauge_buffers[static_cast<std::size_t>(thread)].data();
-    for (int a = -1; a <= block[0] && !gauge_cache_off; ++a) {
-      for (int b = -1; b <= block[1]; ++b) {
-        for (int c = -1; c <= block[2]; ++c) {
-          for (int d = -1; d <= block[3]; ++d) {
-            std::array<int, kDim> point = {base[0] + a, base[1] + b,
-                                           base[2] + c, base[3] + d};
+    for (int a = 0; a < expanded[0] && !gauge_cache_off; ++a) {
+      for (int b = 0; b < expanded[1]; ++b) {
+        for (int c = 0; c < expanded[2]; ++c) {
+          for (int d = 0; d < expanded[3]; ++d) {
+            std::array<int, kDim> point = {
+                window_start[0] + a, window_start[1] + b,
+                window_start[2] + c, window_start[3] + d};
             const int64_t box =
-                ((static_cast<int64_t>(a + 1) * expanded[1] + (b + 1)) *
-                     expanded[2] +
-                 (c + 1)) *
+                ((static_cast<int64_t>(a) * expanded[1] + b) * expanded[2] +
+                 c) *
                     expanded[3] +
-                (d + 1);
+                d;
             GaugeViews &forward = probe_forward_gauge[box];
             GaugeViews &backward = probe_backward_gauge[box];
             for (int dim = 0; dim < kDim; ++dim) {
@@ -2378,18 +2393,19 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       // even = clover_inv[other] * D(probe) on the compact support of the
       // probe, i.e. the probe block plus one hop (the single-rank builder
       // computes exactly these sites through its sparse target list).
-      for (int a = -1; a <= block[0]; ++a) {
-        for (int b = -1; b <= block[1]; ++b) {
-          for (int c = -1; c <= block[2]; ++c) {
-            for (int d = -1; d <= block[3]; ++d) {
-              std::array<int, kDim> point = {base[0] + a, base[1] + b,
-                                             base[2] + c, base[3] + d};
+      for (int a = 0; a < expanded[0]; ++a) {
+        for (int b = 0; b < expanded[1]; ++b) {
+          for (int c = 0; c < expanded[2]; ++c) {
+            for (int d = 0; d < expanded[3]; ++d) {
+              std::array<int, kDim> point = {
+                  window_start[0] + a, window_start[1] + b,
+                  window_start[2] + c, window_start[3] + d};
               const int64_t box =
-                  ((static_cast<int64_t>(a + 1) * expanded[1] + (b + 1)) *
+                  ((static_cast<int64_t>(a) * expanded[1] + b) *
                        expanded[2] +
-                   (c + 1)) *
+                   c) *
                       expanded[3] +
-                  (d + 1);
+                  d;
               C result[kVector];
               if (gauge_cache_off) {
                 dslash_at(point, other, probe_source, probe_source, result);
@@ -2412,18 +2428,25 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       const auto even_source = [&](const std::array<int, kDim> &point) {
         std::array<int, kDim> offset{};
         for (int dim = 0; dim < kDim; ++dim) {
-          offset[dim] = point[dim] - base[dim];
-          if (offset[dim] < -1 || offset[dim] > block[dim]) {
+          int raw = point[dim];
+          if (null_ghost[dim] == 0) {
+            // Periodic axis: move the raw coordinate into the window's raw
+            // range, so a wrapped point block (e.g. x = -1) maps onto the
+            // same slot as its in-range twin.
+            while (raw < window_start[dim]) raw += fine[dim];
+            while (raw >= window_start[dim] + expanded[dim]) raw -= fine[dim];
+          }
+          offset[dim] = raw - window_start[dim];
+          if (offset[dim] < 0 || offset[dim] >= expanded[dim]) {
             return VectorView<Real>{zero_vector, 1};
           }
         }
         const int64_t box =
-            ((static_cast<int64_t>(offset[0] + 1) * expanded[1] +
-              (offset[1] + 1)) *
+            ((static_cast<int64_t>(offset[0]) * expanded[1] + offset[1]) *
                  expanded[2] +
-             (offset[2] + 1)) *
+             offset[2]) *
                 expanded[3] +
-            (offset[3] + 1);
+            offset[3];
         return VectorView<Real>{even + box * e, 1};
       };
 
