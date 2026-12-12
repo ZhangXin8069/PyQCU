@@ -334,6 +334,18 @@ cache 时不需要它，构建新层级时必需。
   无破损依赖。完整原生 venv 未在登录节点做（setup.py 的 KUPL 构建按
   nproc 起 `-j64`，与登录节点 ≤-j8 纪律冲突，约 10 s 内已终止；后续
   安装验证统一 `PYQCU_SKIP_NATIVE_BUILD=1`）。
+- **数值复验（发布 sdist + DCU torch）**：把 sdist 装到
+  `data/pypi/site-0131`，用 `venv-torch` python 在作业里跑
+  （75513681，1 DCU/4 CPU，00:15）：`pyqcu 0.1.31 self-test` → torch
+  **PASS**（72 it，残差 1.587e-06，CPU）、kupl/cuda SKIP（no-native 安装）、
+  overall **PASS**。注意：用基础 python 的 `--system-site-packages` venv
+  （NVIDIA torch 2.6）在 DCU 节点跑 `--selftest` 会在
+  `torch.cuda.device_count` 处段错误（DTK libcuda 的
+  `cuGetProcAddress_v2`，作业 75513464，rc=139）——发布复验必须用
+  DCU torch venv。
+- **远端核验**：GitLab/Gitee/GitHub 的 `main` 均 **5c6ac65f**（GitHub 以
+  `git ls-remote` 复核），stab70 peeled commit 三端均 `25d0d1a5`；
+  RTD en/latest 与 zh-cn/latest `version_present=True`（`--online`）。
 - **已知非阻塞**：`pyqcu/testing/kupl/test_pure_kupl_install.py` 在
   venv-torch（setuptools 较新）下报 `project.license` 配置错误——sdist
   构建用隔离环境通过，属既有环境差异，不是 0.1.31 代码问题。
