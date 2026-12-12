@@ -979,6 +979,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         values.extend(["--coarse-cache-level", str(level_cache)])
     if args.skip_independent_residual:
         values.append("--skip-independent-residual")
+    if getattr(args, "acceptance_atol", None) is not None:
+        values.extend(["--acceptance-atol", str(args.acceptance_atol)])
     return values
 
 
@@ -1229,6 +1231,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--coarse-cache-level", action="append", default=[])
     parser.add_argument("--rebuild-coarse-cache", action="store_true")
     parser.add_argument("--skip-independent-residual", action="store_true")
+    parser.add_argument(
+        "--acceptance-atol", type=float, default=None,
+        help="independent true-residual acceptance threshold; defaults to "
+             "--atol.  Set it when the task criterion is looser than the "
+             "production solve target: --atol 5e-10 stops the FGMRES at 5e-10 "
+             "while --acceptance-atol 1e-9 lets a 5-6e-10 true residual "
+             "publish (the stop rule targets the recurred residual, so the "
+             "achieved true residual lands at roughly 0.9-1.2x --atol).")
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default=None)
     parser.add_argument("--dry-run", action="store_true")

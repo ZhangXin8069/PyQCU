@@ -54,6 +54,11 @@ def main(argv=None) -> int:
         "--t-boundary", type=int, choices=(1, -1), default=1,
         help="-1 makes the time direction antiperiodic, matching "
              "qcu_multigrid.py --t-boundary -1")
+    parser.add_argument(
+        "--spin-transform", default=None,
+        help="4x4 QUDA-vs-PyQCU Wilson spin-basis matrix JSON (a 'V' key or a "
+             "bare 4x4 array); the source is rotated into QUDA's basis, "
+             "matching the production benchmark protocol")
     parser.add_argument("--report", default="performance_quda_multigrid.json")
     args = parser.parse_args(argv)
     if args.levels < 2:
@@ -65,6 +70,12 @@ def main(argv=None) -> int:
     # PyQUDA appends the terminal level itself: pass one block per transition.
     transitions = [list(args.block) for _ in range(args.levels - 1)]
     solution, csw, _, metrics = solve_case(args, multigrid=transitions, nvec=args.nvec)
+    # ``solve_case`` already writes ``--output`` as the canonical
+    # [spin,color,x,y,z,t] solution and rotates the device-basis solution
+    # back with V^dagger when ``--spin-transform`` is set
+    # (quda_bistabcg.solve_case), so only record the path here.
+    solution_output = (str(Path(args.output).expanduser().resolve())
+                       if args.output else None)
     nvec_applied = bool(metrics.get("nvec_applied", True))
     converged, status, residual_acceptance = convergence_status(
         float(metrics.get("true_residual", math.nan)), args.tol,
@@ -82,7 +93,8 @@ def main(argv=None) -> int:
         "coarse_color": args.nvec * 2 if nvec_applied else None,
         "solution_shape": list(solution.shape),
         "residual_acceptance": residual_acceptance,
-        "converged": converged, "status": status, **metrics,
+        "converged": converged, "status": status,
+        "solution_output": solution_output, **metrics,
     }
     report_path = resolve_path(args.report, DATA_DIR / args.report)
     write_json(report_path, report)

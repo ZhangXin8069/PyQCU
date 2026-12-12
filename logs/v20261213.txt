@@ -96,6 +96,62 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 **判据**：小格点上 KUPL 与 CUDA 的迭代数/真残差/解向量一致（同 gauge/
 源/atol）；MRHS 逐源残差；发布/ABI 门；CPU 侧资源账。
 
+## 1.5 任务 2 执行计划（L32/L48 性能与 levels=3，任务 1 后启动）
+
+**输入准备**（`data/tmp/prod_prepare.py`，从 l24 版推广）：
+- L32：LIME → stout1 ρ0.125（CPU 4 核；实测 stout 22.2 s、eig 5.0 s）
+  → `gauge_L32x64_stout1_rho0.125_c128.h5`（**1.21 GB**，c128）→ t=0
+  Laplace 本征源（DCU，32³ 切片）→ 稀疏源 HDF5（6.3 MB，仅 t=0 chunk）。
+- L48：同流程；gauge **6.11 GB**（c128），CPU stout 峰值约 3–5×场 ≈ 20–30 GB
+  （节点 126 GB），按 L32 线性外推约 110 s；LIME 读入约 104 s。
+
+**cache**（`build_full_mg_cache.py`，生产 c64 E20/g4/nv3）：
+- L32 c64（coarse 8³×16，约 4.9 GB）+ c128 对照（约 9.8 GB）；
+- L48 c64（coarse 12³×24，约 24.7 GB）+ c128 按磁盘/时间决定；
+- levels=3 的 transition-2 cache（L1→L2，体量小），对比 levels=2 的迭代/墙钟。
+
+**测量矩阵**（先验 L24 规律再局部扫描）：
+- 生产基线：mu_post 6 / cmi 8 / ctol 1e9 / restart 5 / levels 2 / g4 /
+  t-only [1,1,1,4]；L32 4 rank/4 DCU，L48 ≤16 tasks/≤4 节点；
+- mu_post 10、cmi 16、纯 c128、[2,1,2,1] 对照、levels 3；
+- warmup 1 / repeat 2–3，报 median/min/max 与真残差；硬件/库身份与资源账。
+
+## 1.6 任务 2 进展（滚动）
+
+- **L32 输入**：gauge 1.21 GB（stout CPU 22.2 s）、λ=0.40163、稀疏源 6.3 MB；
+  c64 cache 2.45 GB（414 s，null 197.7 s + stencil 200.5 s，galerkin 2.44e-6）。
+- **L32 基线**：4 rank t-only [1,1,1,4]，PASS 6.390 s 中位 / ≈72 it/次 /
+  6.07e-10。
+- **L32 配置行**：mu10 6.497 s（迭代 −19%、墙钟 +1.7%）；cmi16 **5.982 s
+  （−6.4%）**；[2,1,2,1] 8.615 s（+34.8%）；纯 c128 待 2-rank c128 cache。
+- **L48 输入**：gauge 6.12 GB（stout CPU 50.2 s）、λ=0.39579、稀疏源 21 MB；
+  c64 cache 8 rank 构建中。
+- **L48 网格约束（实测）**：Legacy-MG 的 odd-Schur 先把 t 折半（96→48），
+  mg-grid 4 要求每 rank 局部 t 被 4 整除；因此 8 rank 不能用 [1,1,1,8]
+  （t=6，native 直接报 "local odd lattice not divisible by mg-grid"），
+  须用 [2,1,2,2]（t=24）或 [1,1,2,4]（t=12）。L48 的"纯 t 分维"上限是
+  4 rank（t=12）。
+- **资源教训**：GRES 配额 ≈8 DCU、每 task 一张；CPU 作业也要 ≥1 DCU 且
+  gres=ntasks；内存 cgroup = CPU×3.5 GB（L48 stout 需 16 CPU/56 GB）。
+- **L32 c128 cache**：单 rank OOM、4 rank 分布式 null-vector 20 min 未到
+  stencil → 改 2 rank（`l32-e20g4-c128cache-2r.sbatch`）。
+
+## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
+
+1. **t-only 规律延续**：L32 [1,1,1,4] 6.390 s vs [2,1,2,1] 8.615 s
+   （+34.8%），与 L24 的 t 轴结论一致；halo_pack 96→496 ms、halo_wait
+   32→185 ms 是主因。
+2. **mu_post 10 不改善墙钟**：迭代 72→58.5（−19%）但墙钟 +1.7%——
+   平滑成本抵消迭代收益；与 L24 结论一致。
+3. **cmi 16 有小幅正收益（L32 特有）**：5.982 s（−6.4%），迭代 72→68.3；
+   每 cycle 粗迭代恒为 8（cmi 8 与 16 相同），收益来自外层路径。
+   L24 上 cmi 8/16 无差别，L48 待测。
+4. **粗层成本占比稳定 ~37%**（L24/L32 的 4-rank t-split），单次 solve 的
+   粗层墙钟随体积线性增长；这是 cmi/粗层优化的上限所在。
+5. **纯 c128 对照**：L24 上 96 it / 9.99 s（混合的 2.1×）；L32 的 c128
+   cache 单 rank OOM、4-rank 分布式 null-vector 过慢（20 min 未到 stencil），
+   改 2-rank 重建后补测。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
@@ -103,6 +159,15 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 - 并发 ≤4 作业；单作业 ≤8 tasks / ≤4 cpus-per-task / ≤2h；L48 例外
   ≤16 tasks / ≤4 节点；登录节点 OMP≤4 / ≤120 s / -j8；结束 `scancel`
   并确认 `squeue` 空；报告作业数/核数/Elapsed。
+- **用户 GRES 配额（2026-12-12 实测）**：关联的 `gres/dcu` 上限约 8 张；
+  纯 CPU 作业（KUPL cache builder）不得申请 `--gres=dcu`，否则白占配额
+  并让后续 4-rank DCU 作业 pending（`Reason=AssocGrpGRES`）。该分区 QOS
+  要求 `gres/dcu ≥ 1` 且**每 task 一张**（1 task+1 DCU、4 task+4 DCU 合法；
+  4/8 task+1 DCU 报 "node configuration is not available"）。
+- **内存配额**：cgroup 内存 = CPU 数 × DefMemPerCPU（4 CPU ≈ 14 GB）；
+  L48 的 CPU stout 峰值 ~18–30 GB，需 ≥16 CPU 的作业（56 GB），且内层
+  `srun --cpus-per-task` 不得超过作业的每 task CPU 数（否则步骤降级）。
+  首次 L48 prep 因 4 CPU/14 GB 被 OOM 杀（rc=137）。
 - Strict-MG 事实弃用（除非用户强制）；A 版 P0/P1/P2 仅参考、始终顺延。
 - 监视器规则：用户布防的监视器不得自行停止；到期立即续期。
 
@@ -125,6 +190,147 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 
 ## 5. 台账（滚动）
 
+**L32 生产基线（任务 2 首行）**：4 rank t-only [1,1,1,4]，c64 E20/g4 cache，
+mu6/cmi8/ctol1e9/restart5，warmup 1 / repeat 3：
+**PASS，288 it / 4 次（≈72/次）、真残差 6.067e-10、solve 中位 6.390 s**
+（样本 5.979/6.400/6.390）。对照 L24 生产 2.367 s / 57 it：体积 2.37×、
+墙钟 2.70×、单次迭代 57→72（L32 的 V-cycle 质量略降）。
+
+**L32 配置行（4 rank，warmup1/repeat3）**：
+
+| 行 | it/次 | 真残差 | solve 中位 (s) | 对基线 |
+|---|---|---|---|---|
+| 基线 mu6/cmi8 | 72 | 6.07e-10 | 6.390 | — |
+| mu10 | 58.5 | 5.23e-10 | 6.497 | 迭代 −19%，墙钟 +1.7%（平滑成本抵消） |
+| cmi16 | 68.3 | 6.24e-10 | 5.982 | 迭代 −5%，墙钟 **−6.4%**（L32 上 cmi16 有小幅正收益，L24 上无差别） |
+| xz2121 | 73.3 | 5.73e-10 | 8.615 | 墙钟 **+34.8%**（t-only 结论在 L32 延续） |
+| purec128 | — | — | — | 首轮 SKIP（c128 cache 未就绪），待 cache 建成后单跑 |
+
+**L32 PROF_SECTIONS（每次 solve 的 V-cycle 级分解）**：基线 73 vcycle、
+coarse_solve 2257 ms / 总 6027 ms（37%）、coarse_iters 584（=8/cycle，打满
+cmi 8）；mu10 59 vcycle / 1828 ms；cmi16 68 vcycle / 2107 ms；xz2121
+75 vcycle / 3057 ms，halo_pack 496 ms + halo_wait 185 ms（t-only 的 5–6 倍）。
+即：L32 上粗层求解仍占 ~37%，cmi 8→16 不改变每 cycle 的粗迭代数（都是 8），
+收益来自外层迭代数下降；[2,1,2,1] 的损失主要来自 halo 与更弱的粗层。
+
+**跨格子对照（PROF_SECTIONS，单次 solve）**：
+- L24 1 rank：57 vcycle / fine_iter 4242 ms / coarse 1841 ms（43%）/ 456 coarse it；
+- L24 4 rank t-only：60 vcycle / 2210 ms / 816 ms（37%）/ 480；
+- L32 4 rank t-only：73 vcycle / 6027 ms / 2257 ms（37%）/ 584。
+粗层占比在 4-rank t-split 下稳定 ~37%，每 cycle 粗迭代恒为 8（cmi 上限）；
+L32 的墙钟增长主要来自外层迭代数 60→73 与单次迭代成本（体积 2.37×）。
+
 | 作业 | 用途 | 资源 | Elapsed | 状态 |
 |---|---|---|---|---|
-| 75572306 | 任务 3 预备：KUPL L24 生产 cache 构建（E20/grid4/nv3，4 rank） | 4 task / 16 CPU / 1 节点 | 运行中 | 见下 |
+| 75572306 | 任务 3 预备：KUPL L24 生产 cache 构建（E20/grid4/nv3，4 rank） | 4 task / 16 CPU / 1 节点（模板误带 gres dcu:4） | 49:39 | cancelled：builder 49 min 未完成且白占 4 DCU（触发用户 GRES 配额，l32-c128-4r 因此 pending）；改 8 rank/无 gres 重投 |
+| 75572656 | 任务 1：QUDA L24 MG 参考（c128、nvec6/block4、t-boundary -1、spin V） | 1 task / 4 CPU / 1 DCU | 0:50 | PASS 325 it / 4.85e-10 / 49.12 s |
+| 75572713 | 任务 1：QCU L24 1-rank 生产基线（c64 cache、t-only 无关单 rank） | 1 task / 4 CPU / 1 DCU | ~1:10 | PASS 57 it / 4.98e-10 / 4.646 s，解已存 |
+| 75572851 | 任务 1：QUDA 参考重跑 + 规范解导出（`--spin-transform` + `--output`） | 1 task / 4 CPU / 1 DCU | 3:49 | PASS；解 8.574e-9 vs QCU |
+| 75573231 | 任务 1：QCU 配置矩阵 8 行（1 rank 顺序执行） | 1 task / 4 CPU / 1 DCU | ~8 min | 8 行完成，见 §5.2 |
+| 75573232 | 任务 1：[2,1,2,1] 4 rank 带真残差门 | 4 task / 16 CPU / 4 DCU | 0:34 | 59 it / 5.478e-10 / 3.964 s，边缘门未发布解 |
+| 75573237 | 任务 1：QUDA 随机源参考 + 解导出 | 1 task / 4 CPU / 1 DCU | ~2:10 | PASS 279 it / 4.947e-10 / 42.10 s |
+| 75573548 | 任务 1：边缘 5 行 atol 1e-9 重跑（首行 cmi4_a9 仍 1.08e-9 擦线后取消，改 acceptance-atol 方案） | 1 task / 4 CPU / 1 DCU | 2:02 | cancelled |
+| 75573587 | 任务 1：[2,1,2,1] atol 1e-9 重跑（已取消，改为 acceptance-atol 方案） | — | — | cancelled |
+| 75573623 | 任务 1：边缘 5 行 `--acceptance-atol 1e-9` 重跑（发布解） | 1 task / 4 CPU / 1 DCU | ~5 min | 5 行 PASS@1e-9，解已发布 |
+| 75573626 | 任务 1：[2,1,2,1] `--acceptance-atol 1e-9`（发布解） | 4 task / 16 CPU / 4 DCU | 0:45 | PASS 58 it / 4.765e-10 / 3.943 s |
+| 75573852 | 任务 2 预备：L32 生产输入（stout CPU 22.2 s、eig 5.0 s、稀疏源） | 1 task / 4 CPU / 1 DCU | 1:05 | rc=0；gauge 1.21 GB、λ=0.40163 |
+| 75573924 | 任务 2：L32 c64 E20/g4/nv3 cache（1 rank） | 1 task / 4 CPU / 1 DCU | 8:12 | PASS 414 s（null 197.7 s / stencil 200.5 s），2.45 GB，galerkin 2.44e-6 |
+| 75574211 | 任务 2/3：KUPL L24 cache 8 rank 重投 | 8 task / 32 CPU / 4 DCU | — | cancelled（任务 2 优先，待任务 3 重投） |
+| 75574273 | 任务 2：L32 生产 solve（4 rank t-only，warmup1/repeat3） | 4 task / 16 CPU / 4 DCU | ~1:40 | **PASS** 288/4 次（≈72 it/次）/ 6.07e-10 / **6.390 s 中位**（5.979/6.400/6.390） |
+| 75574545 | 任务 2 预备：L48 生产输入重投（16 CPU/56 GB cgroup，4 DCU 占位） | 4 task / 16 CPU / 4 DCU | 3:18 | rc=0；stout 50.2 s、gauge 6.12 GB、λ=0.39579、稀疏源 21 MB |
+| 75574616 | 任务 2：L48 c64 cache 首投（grid 1,1,1,8） | 8 task / 32 CPU / 8 DCU | 1:10 | FAIL-fast：odd-Schur t=48，[1,1,1,8] 局部 t=6 不被 mg-grid 4 整除 |
+| 75575036 | 任务 2：L48 c64 E20/g4/nv3 cache（grid 2,1,2,2，t=24） | 8 task / 32 CPU / 8 DCU | 运行中 | 见下 |
+| （待投） | 任务 2：L32 c128 cache 2 rank（`l32-e20g4-c128cache-2r.sbatch`，L48 build 后） | 2 task / 8 CPU / 2 DCU | — | pure-c128 行的前置 |
+| 75574554 | 任务 2：L32 配置矩阵 4 行（mu10/cmi16/xz2121/purec128） | 4 task / 16 CPU / 4 DCU | 待调度 | 见下 |
+| 75573926 | 任务 2：L32 c128 cache 单 rank | 1 task / 4 CPU / 1 DCU | 0:25 | OOM（L32 c128 格点集+null 向量超 16 GB）→ 改 4 rank |
+| 75574006 | 任务 2 预备：L48 生产输入（CPU stout） | 1 task / 4 CPU / 1 DCU | 运行中 | 见下 |
+| 75574014 | 任务 2：L32 c128 cache 4 rank（grid 1,1,1,4） | 4 task / 16 CPU / 4 DCU | 20:04 | cancelled：c128 分布式 null-vector 路径（内层 BiCGStab tol 1e-8、600+ 次）在 4 rank 上 20 min 未出 stencil，判定慢于 2-rank 方案；为 L48 让路取消，pure-c128 行改 2-rank 重建 |
+
+### 5.1 任务 1 首轮（生产配置，1 rank / 1 DCU）
+
+- 输入：L24 生产 gauge（stout1 ρ0.125）+ t=0 Laplace 本征源，mass -0.277、
+  csw 1.160920226、t-boundary -1、atol 5e-10、levels 2、mg-grid 4×4×4×4。
+- QCU（`applyCloverMultigridQcu`，c64 粗层 cache + fine64，FGMRES+MR、
+  mu_pre 0 / mu_post 6、cmi 8、ctol 1e9、restart 5）：
+  **57 次外层 FGMRES、真残差 4.983958674720021e-10、solve 4.646 s**。
+- QUDA（c128 MG build `quda-install-c128mg4`、nvec 6、block 4×4×4×4、
+  自旋基 V 变换）：**325 it、真残差 4.849587842931403e-10、wall 49.12 s**。
+- 双方独立真残差均 ≤1e-9，正确性门通过；迭代数差异（57 vs 325）属不同
+  外层算法（FGMRES vs GCR）与 V-cycle 质量差异，按任务书判据记录并解释。
+- 解向量比对（作业 75572851，QUDA `--output` 直接写规范解，V† 回 PyQCU 基）：
+  **‖x_qcu−x_quda‖/‖x_quda‖ = 8.574e-9，逐点最大相对差 1.765e-7**；
+  ‖x_qcu‖=43.44656139、‖x_quda‖=43.44656134（差 9.4e-10）。
+  判据通过（两侧真残差 ~5e-10 的传播量级）。
+- 驱动缺陷：`quda_multigrid.py` 曾在 `solve_case` 已写 `--output` 后再做一次
+  V† 导出，对 numpy 数组调用 `_local_solution_canonical` 崩溃（rc=1）；
+  已删除重复块（`solve_case` 自身完成旋转与写出），仅记录路径。
+
+### 5.2 任务 1 配置矩阵（进行中）
+
+参考解：QUDA 生产解（`prof/quda_l24_mg/solution.h5`，V† 回 PyQCU 基）。
+判据：QCU 独立真残差 ≤5e-10 与 ‖x−x_quda‖/‖x_quda‖、逐点最大相对差。
+
+| 行 | 配置 | 状态 | it | 真残差 | 解差 rel / maxsite |
+|---|---|---|---|---|---|
+| prod-1r | 生产：mu_post 6 / cmi 8 / ctol 1e9 / E20 g4 / c64+fine64 / [1,1,1,1] | PASS | 57 | 4.98e-10 | 8.574e-9 / 1.765e-7 |
+| prod-t4 | 同上，4 rank t-only [1,1,1,4]（t4_final_prod） | PASS | 238/4 次 | 4.983e-10 | 8.381e-9 / 1.615e-7 |
+| prod-xz | 同上，4 rank [2,1,2,1]（5e-10 首跑 59 it / 5.478e-10 / 3.964 s；pub 重跑 58 it） | PASS@1e-9 | 58 | 4.765e-10 | 8.394e-9 / 1.724e-7 |
+| mu0 | mu_post 0（mu_pre 0，纯粗修正） | FAIL（未收敛） | 2000 | 2.10e-8 | 无可比解 |
+| mu10 | mu_post 10 | PASS | 48 | 4.324e-10 | 6.323e-9 / 1.366e-7 |
+| cmi4 | coarse-max-iter 4（首跑 5.954e-10 被 5e-10 门拒；pub 重跑 5.509e-10） | PASS@1e-9 | 79 | 5.509e-10 | 3.908e-9 / 8.098e-8 |
+| cmi16 | coarse-max-iter 16（首跑 57 it / 5.266e-10；pub 重跑 58 it） | PASS@1e-9 | 58 | 4.559e-10 | 8.851e-9 / 1.752e-7 |
+| ctol1e4 | coarse-tol-factor 1e4 | PASS | 57 | 4.348e-10 | 8.905e-9 / 1.826e-7 |
+| ctol1e8 | coarse-tol-factor 1e8（首跑 57 it / 5.322e-10；pub 重跑 56 it） | PASS@1e-9 | 56 | 6.116e-10 | 9.061e-9 / 1.883e-7 |
+| mg2_e16 | mg-grid 2×2×2×2，匹配 E16 c64 cache（dof 12 16；首跑 79 it / 5.064e-10） | PASS@1e-9 | 86 | 6.093e-10 | 4.268e-9 / 1.037e-7 |
+| purec128 | 纯 c128：c128 E20 cache，fine64=0、coarse-c64=0 | PASS@1e-9 | 96 | 5.060e-10 | 6.269e-9 / 1.235e-7 |
+| randsrc | 生产配置 + 确定性随机源 seed 42 | PASS | 50 | 4.028e-10 | 6.185e-8 / 5.491e-7（对 quda-rand） |
+| quda-rand | QUDA 同随机源参考解（作业 75573237） | PASS | 279 | 4.947e-10 | 参考解 42.10 s |
+
+注：`PASS@1e-9` 行 = 求解目标仍为 `--atol 5e-10`，验收用任务判据
+`--acceptance-atol 1e-9`；首跑在 5e-10 边缘门被判 FAIL（真残差 5.0–6.0e-10），
+重跑后按 ≤1e-9 验收 PASS 并发布解。首跑/重跑迭代数差（57↔58、79↔86）是
+GPU 归约末位导致的 Krylov 路径抖动，不是配置差异。
+
+**关键观察（边缘门）**：atol=5e-10 时 9 个收敛行里有 6 行的独立真残差落在
+5.0–6.0e-10（最大 5.95e-10），驱动 `converged` 门按 atol 严格判定为 FAIL，
+但全部满足任务判据 ≤1e-9；生产行 4.98e-10 也是擦线通过。外层 FGMRES 的
+停止判据瞄准 atol 本身，末位真残差 ±20% 散布是判据边界现象，不是配置缺陷。
+迭代行为可解释：mu_post 10 → 48 it（更强平滑）；cmi4 → 79 it（粗解变弱）；
+cmi16 ≈ cmi8 → 57 it（粗解已饱和）；ctol 1e4/1e8 与 1e9 迭代相同（57）；
+mg-grid 2 → 79 it 且墙钟 10.1 s（粗层更大更弱）；纯 c128 → 96 it / 9.97 s
+（约为混合路径 2.1×）；mu_post 0 无平滑不收敛。
+
+**驱动修正**：`solve_case.py` 新增 `--acceptance-atol`（转发到 worker 已有的
+同名参数），把「求解目标 atol」与「独立真残差验收」分开。任务 1 用
+`--atol 5e-10 --acceptance-atol 1e-9`：求解目标仍是生产 5e-10，验收用任务
+判据 1e-9，5–6e-10 的真残差不再被边缘门删除解文件。旧的 5e-10 门报告保留为
+`report_gate5e10.json`。
+
+### 5.3 任务 1 结论（正确性比对完成）
+
+1. **正确性通过**：全部收敛配置的独立真残差在 4.3–6.2e-10（≤1e-9 判据），
+   与 QUDA MG 参考解相对差 **3.9e-9–9.1e-9**、逐点最大相对差
+   8.1e-8–1.9e-7（本征源）；随机源行 6.2e-8 / 5.5e-7（源范数 7302，按相对
+   残差传播属同量级）。分维 [1,1,1,1]/[1,1,1,4]/[2,1,2,1] 三种分解的解一致。
+2. **参考解**：QUDA c128 MG（nvec 6、block 4×4×4×4、t-boundary -1、自旋基 V）
+   本征源 325 it / 4.85e-10 / 49.12 s；随机源 279 it / 4.95e-10 / 42.10 s。
+   QCU 生产 57 it / 4.98e-10 / 4.646 s（1 rank）。墙钟不可直接比：QUDA 的 MG
+   setup 在运行内，QCU 用持久化 c64 cache（构建另计）。
+3. **配置规律（正确性视角）**：
+   - mu_post 0（无平滑）不收敛（2000 it / 2.1e-8）→ 生产必须保留平滑；
+     mu_post 10 反而最优（48 it）。
+   - cmi 4 削弱粗解（79 it）；cmi 8 与 16 饱和（57–58 it）。
+   - ctol 1e4/1e8/1e9 迭代数相同（56–57 it）→ 该区间不敏感。
+   - mg-grid 2（E16 cache）79–86 it、10.9 s，明显劣于 g4（57 it、4.7 s）。
+   - 纯 c128（c128 cache、fine64 关）96 it、9.99 s，约为混合路径 2.1×，
+     且外层迭代更多——c64 fine smoother + c64 粗层在 L24 上同时更快更有效。
+4. **算法差异**：QCU FGMRES+MR 与 QUDA 内部 GCR 的迭代数不可直接比较
+   （57 vs 325），两者都到达同一真残差与同一解。
+5. **边缘门发现与修正**：atol=5e-10 时真残差散布 4.3–6.2e-10，驱动按 atol
+   严格验收会随机拒绝一半收敛解；新增 `--acceptance-atol` 分离求解目标与
+   验收阈值，任务 1 验收用 1e-9。首跑/重跑迭代数抖动（57↔58、79↔86）为
+   GPU 归约末位差异。
+6. **入口说明**：本任务用 `pyqcu/testing/simple` 的 QUDA/QCU 驱动而非
+   `pyqcu.test`——后者没有「生产 L24 + QUDA MG 参考 + 规范解导出」的跨后端
+   用例（其 QUDA 用例只覆盖 dslash/BiCGStab 级），故按任务书允许的专项
+   驱动执行，并保留报告/解/台账。
