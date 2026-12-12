@@ -26,12 +26,17 @@ if [[ -n "$compiler" ]]; then
     compiler=$(resolve_executable "$compiler")
 elif [[ -n ${ROCM_PATH:-} && -x "$ROCM_PATH/cuda/bin/nvcc" ]]; then
     compiler="$ROCM_PATH/cuda/bin/nvcc"
+elif [[ -n ${ROCM_PATH:-} && -x "$ROCM_PATH/cuda/cuda/bin/nvcc" ]]; then
+    # AC9R's DTK 25.04.2 ships nvcc under cuda/cuda/bin (the extra level is
+    # part of the vendor layout); the single-cuda path above covers the
+    # regular ROCm layout.
+    compiler="$ROCM_PATH/cuda/cuda/bin/nvcc"
 fi
 
 if [[ -z "$compiler" || ! -x "$compiler" ]]; then
     printf '%s\n' \
         'error: no DTK nvcc-compatible compiler found; set QCU_DCU_CUDA_COMPILER' \
-        'or ROCM_PATH with ROCM_PATH/cuda/bin/nvcc' >&2
+        'or ROCM_PATH with ROCM_PATH/cuda[/cuda]/bin/nvcc' >&2
     exit 2
 fi
 

@@ -598,3 +598,16 @@ cache 时不需要它，构建新层级时必需。
 - 内容：强扩展性矩阵与 t-only 生产建议（2.367 s/4.98e-10，1.61×）、
   t-split mpio 发布修复、8-rank halo 面守卫修复、P4 --source-list 与
   P5 --mrhs-warm 实验。
+- **原生 sdist 复验（2026-12-12 20:2x–20:3x）**：从已发布 sdist 以
+  `--no-build-isolation`（基础 python，setuptools 84/cython 3.3.2）构建
+  到 target 并跑 `--selftest`：
+  - 首次：KUPL 构建成功（kupl PASS 17 it/2.57e-07），**DCU 库未产出**
+    ——`make-dcu.sh` 只探测 `ROCM_PATH/cuda/bin/nvcc`，而 AC9R 的
+    DTK 25.04.2 在 `ROCM_PATH/cuda/cuda/bin/nvcc`（双 cuda 目录）；
+  - 显式 `QCU_DCU_CUDA_COMPILER=/public/software/compiler/dtk-25.04.2/cuda/cuda/bin/nvcc`
+    重跑：wheel 7.96 MB（含 DCU 库与 Cython 桥），
+    **torch PASS（72 it/1.587e-06）、kupl PASS（17 it/2.493e-07）、
+    cuda PASS（7.663e-07，Z100SM）**；
+  - `make-dcu.sh` 已补 `$ROCM_PATH/cuda/cuda/bin/nvcc` 探测（0.1.32
+    之后提交，下一版生效；0.1.32 用户在本机需显式设
+    `QCU_DCU_CUDA_COMPILER`）。
