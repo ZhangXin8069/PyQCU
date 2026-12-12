@@ -795,9 +795,21 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 - **KUPL `--mixed-coarse` 4-rank（8³×16、mg2、4 rank、grid 1,1,2,2）**：
   构建/求解运行但 **verify 失败：Galerkin 一致性 4.9e-2**（projection
   5e-16 正常；真残差 8.6e-13 仍达标）。**这是任务 3 的真实缺陷**：
-  KUPL 分布式构建的粗算符不是 R A P。诊断作业 75597465（KUPL 1-rank
-  mg2 / KUPL 4-rank mg4 / CUDA 4-rank mg2）定位是分布式 patch 还是
-  KUPL 构建器本身。
+  KUPL 分布式构建的粗算符不是 R A P。
+  **诊断矩阵（作业 75597465）**：
+
+  | 行 | 结果 |
+  |---|---|
+  | KUPL 1 rank, mg2 | **PASS**（verify 0，真残差 8.58e-13） |
+  | KUPL 4 rank, mg4 | **PASS**（verify 0，真残差 1.33e-12） |
+  | KUPL 4 rank, mg2 | **FAIL**（Galerkin 4.9e-2） |
+  | CUDA 4 rank, mg2 | 未测：srun 步骤被集群阻塞（Requested nodes busy），作业取消 |
+
+  结论：缺陷限定在 **KUPL 分布式 local-stencil 构建、mg_grid 2（block 2）
+  + 4 rank**；1 rank 与 mg_grid 4（生产配置）均正确。影响面：生产 L24/
+  L32（mg4）不受影响；`--mixed-coarse` 在小格 mg2 下不可用，需按 block
+  几何修复 KUPL 构建器的 halo/window 计算。**verify 门按设计拦截了它**
+  （verify_status=1），solve 本身仍收敛，不能以 solve 收敛替代 Galerkin 门。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
