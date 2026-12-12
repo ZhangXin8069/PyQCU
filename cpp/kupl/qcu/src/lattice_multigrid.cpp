@@ -1597,24 +1597,34 @@ void LatticeSet<Real>::build_local_stencil_serial(
                   }
                 }
               }
-              for (std::size_t hop = 1; hop <= 8 && hop < points.size();
-                   ++hop) {
-                const int hop_dim = static_cast<int>((hop - 1) / 2);
-                const int hop_sign = ((hop - 1) % 2) == 0 ? 1 : -1;
-                for (int out = 0; out < E; ++out) {
-                  const C &value = coefficient[hop][static_cast<std::size_t>(out) * E + probe];
-                  std::fprintf(handle, "h %d %d %d %.17g %.17g\n", hop_dim,
-                               hop_sign, out,
-                               static_cast<double>(value.real()),
-                               static_cast<double>(value.imag()));
-                }
-              }
             }
             std::fclose(handle);
           }
         }
       }
       tick(5);
+      if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
+          c_linear == stencil_dump_center && probe == 0) {
+        char dump_name[512];
+        std::snprintf(dump_name, sizeof(dump_name), "%s.serial",
+                      stencil_dump_path);
+        FILE *handle = std::fopen(dump_name, "a");
+        if (handle != nullptr) {
+          for (std::size_t hop = 1; hop <= 8 && hop < points.size(); ++hop) {
+            const int hop_dim = static_cast<int>((hop - 1) / 2);
+            const int hop_sign = ((hop - 1) % 2) == 0 ? 1 : -1;
+            for (int out = 0; out < E; ++out) {
+              const C &value =
+                  coefficient[hop][static_cast<std::size_t>(out) * E + probe];
+              std::fprintf(handle, "h %d %d %d %.17g %.17g\n", hop_dim,
+                           hop_sign, out,
+                           static_cast<double>(value.real()),
+                           static_cast<double>(value.imag()));
+            }
+          }
+          std::fclose(handle);
+        }
+      }
 
       const auto coefficient_for = [&](const std::array<int, kDim> &point) {
         const auto iterator =
