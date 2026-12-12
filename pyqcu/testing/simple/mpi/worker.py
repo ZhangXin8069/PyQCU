@@ -1442,16 +1442,20 @@ def _native_publish_solution(
                 solution_np.reshape(2, 4, 3, *solution_np.shape[2:]))
             local_full = tools.poooxyzt2oooxyzt(
                 torch.from_numpy(compact)).numpy()
-            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
-            # parallel chunked writes are only safe when every chunk lies in
-            # one rank's slab, and h5py's auto chunking can straddle slab
-            # boundaries (e.g. a 4-way grid against a chunk spanning a half
-            # axis).  Contiguous lets MPI-IO coalesce each rank's hyperslab.
+            # Chunk aligned to one (spin,color) plane of this rank's slab.
+            # A contiguous dataset makes a t-split slab strided in the file
+            # (t is the fastest axis) and MPI-IO then needs ~2 min for
+            # 170 MB, while an x/y/z slab is contiguous (~3 s).  With
+            # slab-aligned chunks every rank writes whole, disjoint chunks
+            # for every decomposition; the on-disk data and layout are
+            # unchanged.  h5py's *auto* chunking is still avoided: it can
+            # straddle slab boundaries.
+            local_shape = tuple(int(value) for value in local_lattice)
             with h5py.File(partial, "w", driver="mpio",
                            comm=comm) as handle:
                 dataset = handle.create_dataset(
                     "data", shape=(4, 3, *args.lat),
-                    dtype=numpy_dtype)
+                    dtype=numpy_dtype, chunks=(1, 1, *local_shape))
                 dataset[(slice(None), slice(None), *(
                     slice(int(starts[axis]),
                           int(starts[axis]) + local_lattice[axis])
@@ -1538,16 +1542,20 @@ def _torch_publish_solution(
     parallel = bool(int(mpi_size) > 1 and h5py.get_config().mpi and comm)
     try:
         if parallel:
-            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
-            # parallel chunked writes are only safe when every chunk lies in
-            # one rank's slab, and h5py's auto chunking can straddle slab
-            # boundaries (e.g. a 4-way grid against a chunk spanning a half
-            # axis).  Contiguous lets MPI-IO coalesce each rank's hyperslab.
+            # Chunk aligned to one (spin,color) plane of this rank's slab.
+            # A contiguous dataset makes a t-split slab strided in the file
+            # (t is the fastest axis) and MPI-IO then needs ~2 min for
+            # 170 MB, while an x/y/z slab is contiguous (~3 s).  With
+            # slab-aligned chunks every rank writes whole, disjoint chunks
+            # for every decomposition; the on-disk data and layout are
+            # unchanged.  h5py's *auto* chunking is still avoided: it can
+            # straddle slab boundaries.
+            local_shape = tuple(int(value) for value in local_lattice)
             with h5py.File(partial, "w", driver="mpio",
                            comm=comm) as handle:
                 dataset = handle.create_dataset(
                     "data", shape=(4, 3, *args.lat),
-                    dtype=numpy_dtype)
+                    dtype=numpy_dtype, chunks=(1, 1, *local_shape))
                 starts = tuple(
                     int(coordinate[axis]) * local_lattice[axis]
                     for axis in range(4))

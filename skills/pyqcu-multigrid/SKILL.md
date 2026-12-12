@@ -436,10 +436,12 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   **t 方向分维最优**（halo 面 = V/L_axis，t=64 最大且是内存最快轴）：
   4-rank t-only `[1,1,1,4]` solve **2.391 s**（warmup1/repeat3）vs 原
   现役 `[2,1,2,1]` 3.859 s = **1.61×**（同 4 DCU/同 cache）。8 rank
-  （2 节点）当前不可用：3D 网格 `[2,2,2,1]` 的 fine-only/MG/mixed 全部
-  停滞（3D 角 halo 缺陷），1D t8 跨节点正常但 t 分维 mpio 发布极慢
-  （4 rank ~2 min/170 MB）。mg-grid 2 对照需 E20/mg2 匹配 cache
-  （现有 E16 与 dof 20 不匹配，重建 OOM）。
+  （2 节点）：3D 网格 `[2,2,2,1]` 的 fine-only/MG/mixed 全部停滞（3D
+  角 halo 缺陷）；**t-only `[1,1,1,8]` 可用**（solve 2.534 s / 63 it /
+  4.81e-10），但比 4 rank 无增益且资源翻倍。t 分维的 mpio 发布慢已修
+  （slab 对齐 `chunks=(1,1,*local)`：4 rank 0.175 s，原 ~2 min）。
+  mg-grid 2 对照需 E20/mg2 匹配 cache（现有 E16 与 dof 20 不匹配，
+  重建 OOM）。
 - **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
   的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
   （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与
