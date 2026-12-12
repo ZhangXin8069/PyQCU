@@ -1006,6 +1006,15 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   dump（粗 halo 的 pack/消费逐站点），或对 `exchange_coarse_halo` 的
   mg2 粗面做单面校验。**注意：生产求解路径不调用该 verify**，故
   KUPL 生产（mg4）不受此缺陷影响。
+  **粗 halo 逐面 dump（2026-12-13 16:2x）**：`KUPL_COARSE_HALO_DUMP=1`
+  在 pack/消费两侧输出 dir 6/7（t±）的前两面。实测**数据完全一致**：
+  rank 0 的 dir=7 read（target (0,0,0,1)）=(0.9757,0.1534) = rank 3 的
+  dir=6 pack；rank 2 的 dir=6 read（(0,0,0,0)）=(1,0) = rank 3 的
+  dir=7 pack。**t 轴粗 halo 交换正确**。t-only 4-rank 同样失败
+  （0.0495）→ 缺陷不在 t halo 数据，而在**对角方向（24 个）或粗
+  dslash 在 4-rank 的其余环节**（mg4 4-rank 通过、1-rank 通过）。
+  下一步：dump 对角方向（如 dir 16 = x+t）的 pack/read 值。
+
 
 
 

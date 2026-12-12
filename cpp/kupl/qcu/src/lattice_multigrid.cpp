@@ -186,6 +186,19 @@ void LatticeSet<Real>::pack_coarse_direction(
       buffer[static_cast<std::size_t>(offset + face * E + e)] =
           input[static_cast<int64_t>(e) * volume + site];
     }
+    if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
+        (direction == 6 || direction == 7)) {
+      std::fprintf(stderr,
+                   "HALO_PACK rank=%d dir=%d face=%lld site=(%d,%d,%d,%d) "
+                   "v0=(%.9g,%.9g)\n",
+                   geometry_.rank, direction,
+                   static_cast<long long>(face), coordinate[0],
+                   coordinate[1], coordinate[2], coordinate[3],
+                   static_cast<double>(buffer[static_cast<std::size_t>(
+                                           offset + face * E)].real()),
+                   static_cast<double>(buffer[static_cast<std::size_t>(
+                                           offset + face * E)].imag()));
+    }
   }
 }
 
@@ -587,6 +600,21 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
     const int direction = halo_direction(crossing);
     if (direction >= 0) {
       const int64_t face = coarse_face_index(direction, target, dims);
+      if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
+          (direction == 6 || direction == 7)) {
+        const auto &halo = coarse_halo_recv_[direction];
+        const std::size_t index =
+            static_cast<std::size_t>(coarse_halo_offsets_[direction] +
+                                     face * E);
+        std::fprintf(stderr,
+                     "HALO_READ rank=%d dir=%d face=%lld target=(%d,%d,%d,%d) "
+                     "v0=(%.9g,%.9g)\n",
+                     geometry_.rank, direction,
+                     static_cast<long long>(face), target[0], target[1],
+                     target[2], target[3],
+                     static_cast<double>(halo[index].real()),
+                     static_cast<double>(halo[index].imag()));
+      }
       return NeighborView{
           coarse_halo_recv_[direction].data(),
           coarse_halo_offsets_[direction] + face * E, 1};
