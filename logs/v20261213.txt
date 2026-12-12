@@ -810,6 +810,22 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   L32（mg4）不受影响；`--mixed-coarse` 在小格 mg2 下不可用，需按 block
   几何修复 KUPL 构建器的 halo/window 计算。**verify 门按设计拦截了它**
   （verify_status=1），solve 本身仍收敛，不能以 solve 收敛替代 Galerkin 门。
+- **进一步定位（2026-12-13 09:3x，作业 75598204）**：
+  `KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1` 在 **1 rank** 同样失败
+  （Galerkin 8.5e-2）→ 是分布式实现的**算术**缺陷，与 MPI/ghost 无关。
+  加 `KUPL_MG_SKIP_GALERKIN=1` 诊断开关后导出串行/分布式两份 cache
+  逐位 diff：**lonv 完全一致（2.4e-16）**，但 **hnn 相对差 1.0（分布式
+  大量 0 值）、hdg 0.97、sit 5.9%**——分布式路径漏掉了部分 hop 贡献，
+  不是舍入。串行窗口为 `3*block+2` fine sites，分布式 even 窗口是
+  `[base-1, base+block]`（block=2 时 4 vs 8），且第二条 dslash 的
+  `even_source` 用**未回绕**的 `point-base` 偏移判界——block=2 的周期
+  边界处窗口覆盖不足。修复方向明确（窗口按 `3*block+2` 并对周期轴先
+  回绕再判界），但需逐 tensor 回归，转下一轮。
+- **顺带修复（latent bug）**：`PYQCU_MG_PARITY_CACHE=1` 的 parity 缓存
+  box 原为 `3*block`（周期轴），小于访问范围 `3*block+2`，block=2 时
+  `parity_box_slot` 的 mod 回绕会落到 box 外（越界读）；已改为
+  `lower=-(block+1), extent=3*block+2`。该路径默认关闭，不影响已通过
+  的配置。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。

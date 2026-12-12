@@ -2108,8 +2108,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   int64_t parity_box_volume = 1;
   for (int dim = 0; dim < kDim; ++dim) {
     if (null_ghost[dim] == 0) {
-      parity_box_lower[dim] = -block[dim];
-      parity_box_extent[dim] = 3 * block[dim];
+      // The tagged window reaches one fine site beyond the +/-1 coarse
+      // neighbourhood on both sides (the required window is 3*block + 2),
+      // and parity_box_slot wraps out-of-box offsets modulo the fine
+      // extent.  A 3*block box is only safe when that wrapped offset
+      // happens to land back inside the box (block=4/fine=8 does); at
+      // block=2 it spills past the slot range and the boundary coarse
+      // sites get wrong gauge views (Galerkin 4.9e-2 at 8x8x8x16/mg2).
+      parity_box_lower[dim] = -(block[dim] + 1);
+      parity_box_extent[dim] = 3 * block[dim] + 2;
     } else {
       parity_box_lower[dim] = -2;
       parity_box_extent[dim] = block[dim] + 4;

@@ -2348,6 +2348,11 @@ def main(argv=None) -> int:
                 supplied_null_vectors=supplied,
                 local_stencil_batch_size=args.local_stencil_batch,
                 device_name=args.build_device, gauge_parity=gauge,
+                # Diagnostic: KUPL_MG_SKIP_GALERKIN=1 exports the stencil even
+                # when the Galerkin gate fails, so the serial and distributed
+                # builds can be diffed tensor by tensor.
+                validate_galerkin=(
+                    os.environ.get("KUPL_MG_SKIP_GALERKIN") is None),
                 clover_assets=(
                     clover_assets if args.build_device == "cpu" else None))
         if int(null_vectors[0].shape[0]) != int(args.dof[1]):
