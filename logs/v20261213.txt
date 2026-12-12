@@ -837,6 +837,15 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   diff 工具继续定位。**教训**：KUPL/CUDA 测试必须确认实际加载的库
   路径（CUDA 侧靠 stage 到 `pyqcu/cuda/libqcu.so`，KUPL 侧靠显式
   `PYQCU_KUPL_LIB`）。
+- **sit 误差结构分析（2026-12-13 10:0x）**：分布式与串行的 sit 差在
+  **所有粗点均匀 4–5%**（非边界效应）；逐项比值散布大（std 1.9、
+  max 271），最佳线性拟合 α=1.03 后仍有 **3.8% 残差**、相位散布
+  0.8 rad——是 tagged 装配的**逐项系统性公式差异**（非尺度、非边界）。
+  下一步需对单个粗点逐阶段对比（探针源、even、第二条 dslash、投影
+  共轭约定、时间轴奇偶）。
+- **KUPL ABI 门（2026-12-13 10:0x）**：`python -m pyqcu.test --only
+  kupl/abi/symbols` **PASS**（8.85 s，符号集下界 + KUPL 包含 CUDA 集合
+  检查，当前库）。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
