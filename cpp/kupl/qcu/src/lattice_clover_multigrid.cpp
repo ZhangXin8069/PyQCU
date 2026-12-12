@@ -669,6 +669,19 @@ public:
       }
       const Real projection_error =
           std::sqrt(mg_norm2(projection_difference, distributed_)) / seed_norm;
+      if (std::getenv("KUPL_VERIFY_DUMP") != nullptr) {
+        std::fprintf(stderr,
+                     "VERIFY_DUMP transition=%d rank=%d size=%zu\n", parent,
+                     params_[kNodeRank], coarse.x.size());
+        for (std::size_t i = 0; i < coarse.x.size(); ++i) {
+          std::fprintf(stderr, "VD %d %zu %.17g %.17g %.17g %.17g\n",
+                       params_[kNodeRank], i,
+                       static_cast<double>(coarse_galerkin[i].real()),
+                       static_cast<double>(coarse_galerkin[i].imag()),
+                       static_cast<double>(coarse_direct[i].real()),
+                       static_cast<double>(coarse_direct[i].imag()));
+        }
+      }
       std::vector<Complex<Real>> difference(coarse.x.size());
       for (std::size_t i = 0; i < difference.size(); ++i) {
         difference[i] = coarse_galerkin[i] - coarse_direct[i];

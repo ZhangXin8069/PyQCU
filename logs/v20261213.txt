@@ -1024,6 +1024,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   非对角、非分维）。下一步：把 verify 的 `coarse_galerkin`（R A P）
   与 `coarse_direct`（A_c）逐站点 dump 对比，定位是 R、A 还是 P 的
   4-rank 行为。
+  **verify 逐站点 dump（2026-12-13 17:0x，`KUPL_VERIFY_DUMP=1`）**：
+  rank 2 的 768 个局部粗点中，`coarse_direct`（A_c）与
+  `coarse_galerkin`（R A P）**只在 t=0 槽不同**（site 0/2 差 ~10%、
+  site 1/3 逐位相同；局部 t 最快、粗 t 长度 2）——即**粗 dslash 的
+  t⁻ hop 在粗 t 边界处**与 R A P 不符。t 轴 halo 数据已验证一致、
+  hop 张量来自 patch+串行构建——下一步对比 4-rank 与 1-rank 的
+  **t⁻ hop 张量在 t=0 站点的取值**（需先让 `--write-coarse-cache` 的
+  张量导出在 verify 失败时也能落盘，或用 KUPL_VERIFY_DUMP 之外的方式
+  导出 4-rank 张量）。
+
 
 
 
