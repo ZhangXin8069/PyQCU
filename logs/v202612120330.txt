@@ -517,6 +517,9 @@
 | 75510014 | 块发散逐轮追踪（拿证据后撤） | 4 DCU / 16 CPU | 01:36 | CANCELLED（自撤） |
 | 75510331 | 标量 BiCGStab 对照（B=1） | 4 DCU / 16 CPU | 01:09 | COMPLETED |
 | 75510878 | 阶段收尾正式快速门（库 5f5535e7） | 1 DCU / 4 CPU | 03:29 | 30 PASS / 0 FAIL / 0 SKIP，rc=0 |
+| 75511843 | 0.1.31 离线发布门（基础 python，torch 收尾段错误） | 1 DCU / 4 CPU | 01:45 | FAIL（环境） |
+| 75512163 | docs-examples 段错误定位（全 stderr） | 1 DCU / 4 CPU | 00:20 | COMPLETED |
+| 75512236 | 0.1.31 离线发布门（DCU venv python） | 1 DCU / 4 CPU | 00:47 | 16/16 PASS，rc=0 |
 
 结束检查：`squeue -u $USER` 为空；本批并发始终为 1。
 
