@@ -1033,6 +1033,15 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   **t⁻ hop 张量在 t=0 站点的取值**（需先让 `--write-coarse-cache` 的
   张量导出在 verify 失败时也能落盘，或用 KUPL_VERIFY_DUMP 之外的方式
   导出 4-rank 张量）。
+  **边界 hop 项定位（2026-12-13 17:3x）**：t⁻ hop 的 halo 数据已逐值
+  验证正确（read = 对端 pack），hop 张量来自已验证的 patch+串行构建；
+  A_c 与 R A P 仅在 t=0 站点差 ~10%。**剩余唯一嫌疑：本地
+  `hop_nn[7]`（t⁻ 槽）在 t=0 站点的取值**——需对比 4-rank 与 1-rank
+  构建的该槽。注意 `--write-coarse-cache` 的 4-rank 张量导出未落盘
+  （20 KB 仅 manifest，rank 的 "r+" 写未完成——构建行在 verify 失败
+  后退出），下一步在 verify 内直接 dump 本地 `hop_nn[7]` 在 site 0 的
+  值，与 1-rank cache 的同名条目对比。
+
 
 
 
