@@ -863,6 +863,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   （1 rank 走分布式），对比 `<path>.serial` / `<path>.dist` 的
   c/s/e 行。注意 even 行必须与系数写在同一个 "w" 文件里（先前的
   独立 append 会被后续截断清掉——已修）。
+- **探针源与 gauge 探针（2026-12-13 10:5x）**：新增 `p`（中心块探针
+  源）与 `g`（中心块首点、方向 0、forward、field=other 的 9 个颜色
+  矩阵元）dump。实测：**p 相对差 3.5e-16、g 逐位相同（0.0）**，而
+  e 仍差 62%——**源布局翻译与 gauge 取值都正确**，差异在 hop 算术
+  （`compute_dslash_site`/`source_at_delta` 的 neighbor 查找/相位
+  vs `probe_source`/`stencil_accumulate_hop`）或其余方向/边界
+  （t 边界）的 gauge。gamma 变换已逐方向展开核对（Direction 0/1/2/3
+  的 h0..h3 与串行 out0..out3 代数一致）。下一步：对单个 hop 的
+  neighbor 源与各方向 gauge 做细粒度 dump（e 的最差项是块内 (1,1,0,0)
+  的 spin3/color0）。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
