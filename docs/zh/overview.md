@@ -1,6 +1,6 @@
 # 概览
 
-本版本为 PyQCU 0.1.31。
+本版本为 PyQCU 0.1.32。
 
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
