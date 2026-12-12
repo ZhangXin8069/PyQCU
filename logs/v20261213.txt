@@ -781,6 +781,27 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 **判据**：小格点上 KUPL 与 CUDA 的迭代数/真残差/解向量一致（同 gauge/
 源/atol）；MRHS 逐源残差；发布/ABI 门；CPU 侧资源账。
 
+### 1.4 任务 3 进展（2026-12-13 09:0x 滚动）
+
+- **跨后端 compare 门（作业 75597078）**：`pyqcu.test --backend compare
+  --only solve --lattice-size 8 8 8 16` **overall PASS 6/6**：
+  BiCGStab torch 106 it / kupl 25 / cuda 32 / quda 30；CG torch 14 /
+  kupl 40。各后端均过自身残差门（1.5e-7…3.3e-5）；**迭代数不要求跨
+  后端逐位一致**（求解器实现不同），真残差/解向量才是判据。
+- **修复 `nv_tol` NameError（2026-12-13 09:0x）**：`kupl_multigrid.py:587`
+  的 `build_local_null_vectors` 引用了不存在的 `nv_tol` 形参（本轮
+  `--nv-tol` 改动的遗漏），任何 KUPL 无 cache 自动构建路径都会崩。
+  改为使用模块级 `NV_TOL_DEFAULT`（main 已按 `--nv-tol` 更新）。
+- **KUPL `--mixed-coarse` 4-rank（8³×16、mg2、4 rank、grid 1,1,2,2）**：
+  构建/求解运行但 **verify 失败：Galerkin 一致性 4.9e-2**（projection
+  5e-16 正常；真残差 8.6e-13 仍达标）。**这是任务 3 的真实缺陷**：
+  KUPL 分布式构建的粗算符不是 R A P。诊断作业 75597465（KUPL 1-rank
+  mg2 / KUPL 4-rank mg4 / CUDA 4-rank mg2）定位是分布式 patch 还是
+  KUPL 构建器本身。
+- **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
+  `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
+  gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
+
 ## 1.5 任务 2 执行计划（L32/L48 性能与 levels=3，任务 1 后启动）
 
 **输入准备**（`data/tmp/prod_prepare.py`，从 l24 版推广）：

@@ -584,7 +584,7 @@ def build_local_null_vectors(wrapped, params: np.ndarray, argv: np.ndarray,
             null_arg, wrapped["gauge"], wrapped["even"], wrapped["odd"],
             wrapped["even_inv"], wrapped["odd_inv"], set_ptrs_arg, params_arg,
             E, e, *fine_odd, *coarse, max(1, int(nv_iters)), int(seed),
-            NV_TOL_DEFAULT if nv_tol is None else float(nv_tol))
+            NV_TOL_DEFAULT)
     finally:
         qcu.applyEndQcu(set_ptrs_arg, params_arg)
     seconds = time.perf_counter() - started
