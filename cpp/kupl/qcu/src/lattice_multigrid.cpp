@@ -18,6 +18,8 @@
 
 namespace kupl::qcu {
 
+extern bool kupl_stencil_build_active;
+
 int coarse_shift_component(int direction, int dim) {
   static constexpr int shifts[kCoarseDirections][kDim] = {
       {1, 0, 0, 0},   {-1, 0, 0, 0},  {0, 1, 0, 0},   {0, -1, 0, 0},
@@ -1086,6 +1088,10 @@ void LatticeSet<Real>::build_local_stencil_serial(
 
   require_wilson_mode();
   ensure_gauge_halo(static_cast<const C *>(gauge));
+  struct StencilBuildFlag {
+    StencilBuildFlag() { kupl_stencil_build_active = true; }
+    ~StencilBuildFlag() { kupl_stencil_build_active = false; }
+  } stencil_build_flag;
   const int parity = target_parity();
   const int other = 1 - parity;
   const int64_t half_sites = geometry_.half_sites;
@@ -2003,6 +2009,10 @@ void LatticeSet<Real>::build_local_stencil_distributed(
 
   require_wilson_mode();
   ensure_gauge_halo(static_cast<const C *>(gauge));
+  struct StencilBuildFlag {
+    StencilBuildFlag() { kupl_stencil_build_active = true; }
+    ~StencilBuildFlag() { kupl_stencil_build_active = false; }
+  } stencil_build_flag;
   const int parity = target_parity();
   const int other = 1 - parity;
   const int64_t half_sites = geometry_.half_sites;
