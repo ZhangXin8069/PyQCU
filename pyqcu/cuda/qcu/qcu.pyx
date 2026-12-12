@@ -1,4 +1,4 @@
-from qcu_api cimport applyInitQcu as _c_applyInitQcu, applyEndQcu as _c_applyEndQcu, testWilsonDslashQcu as _c_testWilsonDslashQcu, applyWilsonDslashQcu as _c_applyWilsonDslashQcu, testCloverDslashQcu as _c_testCloverDslashQcu, applyCloverDslashQcu as _c_applyCloverDslashQcu, applyWilsonBistabCgQcu as _c_applyWilsonBistabCgQcu, applyWilsonBistabCgDslashQcu as _c_applyWilsonBistabCgDslashQcu, applyWilsonCgQcu as _c_applyWilsonCgQcu, applyWilsonCgDslashQcu as _c_applyWilsonCgDslashQcu, applyLaplacianQcu as _c_applyLaplacianQcu, applyCloverQcu as _c_applyCloverQcu, applyCloversQcu as _c_applyCloversQcu, applyDslashQcu as _c_applyDslashQcu, applyGaussGaugeQcu as _c_applyGaussGaugeQcu, applyCloverBistabCgQcu as _c_applyCloverBistabCgQcu, getCloverBistabCgIterationsQcu as _c_getCloverBistabCgIterationsQcu, applyCloverBistabCgDslashQcu as _c_applyCloverBistabCgDslashQcu, applyMultigridRestrictQcu as _c_applyMultigridRestrictQcu, applyMultigridProLongQcu as _c_applyMultigridProLongQcu, applyMultigridCoarseDslashQcu as _c_applyMultigridCoarseDslashQcu, applyMultigridCoarseDslashWideQcu as _c_applyMultigridCoarseDslashWideQcu, applyCloverMultigridQcu as _c_applyCloverMultigridQcu, verifyCloverMultigridQcu as _c_verifyCloverMultigridQcu
+from qcu_api cimport applyInitQcu as _c_applyInitQcu, applyEndQcu as _c_applyEndQcu, testWilsonDslashQcu as _c_testWilsonDslashQcu, applyWilsonDslashQcu as _c_applyWilsonDslashQcu, testCloverDslashQcu as _c_testCloverDslashQcu, applyCloverDslashQcu as _c_applyCloverDslashQcu, applyWilsonBistabCgQcu as _c_applyWilsonBistabCgQcu, applyWilsonBistabCgDslashQcu as _c_applyWilsonBistabCgDslashQcu, applyWilsonCgQcu as _c_applyWilsonCgQcu, applyWilsonCgDslashQcu as _c_applyWilsonCgDslashQcu, applyLaplacianQcu as _c_applyLaplacianQcu, applyCloverQcu as _c_applyCloverQcu, applyCloversQcu as _c_applyCloversQcu, applyDslashQcu as _c_applyDslashQcu, applyGaussGaugeQcu as _c_applyGaussGaugeQcu, applyCloverBistabCgQcu as _c_applyCloverBistabCgQcu, getCloverBistabCgIterationsQcu as _c_getCloverBistabCgIterationsQcu, applyCloverBistabCgDslashQcu as _c_applyCloverBistabCgDslashQcu, applyMultigridRestrictQcu as _c_applyMultigridRestrictQcu, applyMultigridProLongQcu as _c_applyMultigridProLongQcu, applyMultigridCoarseDslashQcu as _c_applyMultigridCoarseDslashQcu, applyMultigridCoarseDslashWideQcu as _c_applyMultigridCoarseDslashWideQcu, applyCloverMultigridQcu as _c_applyCloverMultigridQcu, applyCloverMultigridPreconditionerInitQcu as _c_applyCloverMultigridPreconditionerInitQcu, applyCloverMultigridPreconditionerQcu as _c_applyCloverMultigridPreconditionerQcu, applyCloverMultigridPreconditionerEndQcu as _c_applyCloverMultigridPreconditionerEndQcu, verifyCloverMultigridQcu as _c_verifyCloverMultigridQcu, applyCloverDiracQcu as _c_applyCloverDiracQcu, applyMultigridPhysicalProlongQcu as _c_applyMultigridPhysicalProlongQcu, applyMultigridPhysicalRestrictQcu as _c_applyMultigridPhysicalRestrictQcu, applyMultigridACoarseSolveQcu as _c_applyMultigridACoarseSolveQcu
 from qcu_api cimport applyMultigridStrictCoarseQcu as _c_applyMultigridStrictCoarseQcu, applyMultigridStrictMatPCQcu as _c_applyMultigridStrictMatPCQcu, applyMultigridStrictFineMatPCQcu as _c_applyMultigridStrictFineMatPCQcu, applyMultigridStrictPrepareQcu as _c_applyMultigridStrictPrepareQcu, applyMultigridStrictReconstructQcu as _c_applyMultigridStrictReconstructQcu, applyMultigridStrictRestrictQcu as _c_applyMultigridStrictRestrictQcu, applyMultigridStrictProLongQcu as _c_applyMultigridStrictProLongQcu, applyMultigridStrictVCycleQcu as _c_applyMultigridStrictVCycleQcu, applyMultigridStrictInitQcu as _c_applyMultigridStrictInitQcu, applyMultigridStrictEndQcu as _c_applyMultigridStrictEndQcu, applyMultigridStrictFgmresQcu as _c_applyMultigridStrictFgmresQcu
 from qcu_api cimport applyCloverBistabCgPrepareQcu as _c_applyCloverBistabCgPrepareQcu, applyCloverBistabCgReconstructQcu as _c_applyCloverBistabCgReconstructQcu
 from qcu_api cimport applyMultigridLocalOrthogonalizeQcu as _c_applyMultigridLocalOrthogonalizeQcu
@@ -311,6 +311,85 @@ def applyCloverBistabCgDslashQcu(_fermion_out, _fermion_in, _gauge, _clover_ee, 
     params = _contiguous_pointer(_params, "params")
     with nogil:
         _c_applyCloverBistabCgDslashQcu(fermion_out, fermion_in, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params)
+def applyCloverDiracQcu(_fermion_out, _fermion_in, _gauge, _clover_ee,
+                        _clover_oo, _clover_ee_inv, _clover_oo_inv,
+                        _set_ptrs, _params):
+    """Full-site Clover-Dirac matvec ``out = A in`` (no solve, no Schur)."""
+    cdef long long fermion_out, fermion_in, gauge, clover_ee, clover_oo
+    cdef long long clover_ee_inv, clover_oo_inv, set_ptrs, params
+    fermion_out = _contiguous_pointer(_fermion_out, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in, "fermion_in")
+    gauge = _contiguous_pointer(_gauge, "gauge")
+    clover_ee = _contiguous_pointer(_clover_ee, "clover_ee")
+    clover_oo = _contiguous_pointer(_clover_oo, "clover_oo")
+    clover_ee_inv = _contiguous_pointer(_clover_ee_inv, "clover_ee_inv")
+    clover_oo_inv = _contiguous_pointer(_clover_oo_inv, "clover_oo_inv")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        _c_applyCloverDiracQcu(fermion_out, fermion_in, gauge, clover_ee,
+                               clover_oo, clover_ee_inv, clover_oo_inv,
+                               set_ptrs, params)
+
+
+def applyMultigridPhysicalProlongQcu(_fine_out, _coarse_in, _null_vectors,
+                                     _set_ptrs, _params, int E, int e,
+                                     int Xf, int Yf, int Zf, int Tf,
+                                     int Xc, int Yc, int Zc, int Tc):
+    """Physical-coordinate prolong for the full-operator (A) MG."""
+    cdef long long fine_out, coarse_in, null_vectors, set_ptrs, params
+    fine_out = _contiguous_pointer(_fine_out, "fine_out")
+    coarse_in = _contiguous_pointer(_coarse_in, "coarse_in")
+    null_vectors = _contiguous_pointer(_null_vectors, "null_vectors")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        _c_applyMultigridPhysicalProlongQcu(
+            fine_out, coarse_in, null_vectors, set_ptrs, params, E, e,
+            Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc)
+
+
+def applyMultigridPhysicalRestrictQcu(_coarse_out, _fine_in, _null_vectors,
+                                      _set_ptrs, _params, int E, int e,
+                                      int Xf, int Yf, int Zf, int Tf,
+                                      int Xc, int Yc, int Zc, int Tc):
+    """Physical-coordinate restrict for the full-operator (A) MG."""
+    cdef long long coarse_out, fine_in, null_vectors, set_ptrs, params
+    coarse_out = _contiguous_pointer(_coarse_out, "coarse_out")
+    fine_in = _contiguous_pointer(_fine_in, "fine_in")
+    null_vectors = _contiguous_pointer(_null_vectors, "null_vectors")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        _c_applyMultigridPhysicalRestrictQcu(
+            coarse_out, fine_in, null_vectors, set_ptrs, params, E, e,
+            Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc)
+
+
+def applyMultigridACoarseSolveQcu(_x_out, _b_in, _sitting, _hop_nn,
+                                 _hop_diag, _set_ptrs, _params,
+                                 int max_iter=100, double tol=1.0e-6):
+    """Coarse-grid BiCGStab for the full-operator (A) MG (returns iterations)."""
+    cdef long long x_out, b_in, sitting, hop_nn, hop_diag, set_ptrs, params
+    cdef int iters
+    x_out = _contiguous_pointer(_x_out, "x_out")
+    b_in = _contiguous_pointer(_b_in, "b_in")
+    sitting = _contiguous_pointer(_sitting, "sitting")
+    hop_nn = _contiguous_pointer(_hop_nn, "hop_nn")
+    if _hop_diag is None:
+        # The A basis is single-hop: skip the (zero) diagonal block entirely.
+        hop_diag = 0
+    else:
+        hop_diag = _contiguous_pointer(_hop_diag, "hop_diag")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        iters = _c_applyMultigridACoarseSolveQcu(
+            x_out, b_in, sitting, hop_nn, hop_diag, set_ptrs, params,
+            max_iter, tol)
+    return iters
+
+
 def applyCloverBistabCgPrepareQcu(_compact_rhs, _full_rhs, _gauge, _clover_ee, _clover_oo, _clover_ee_inv, _clover_oo_inv, _set_ptrs, _params):
     """Prepare the odd symmetric-Schur rhs from a parity-split full rhs."""
     cdef long long compact_rhs, full_rhs, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params
@@ -945,6 +1024,47 @@ def applyCloverMultigridQcu(_fermion_out, _fermion_in, _gauge, _clover_ee, _clov
     params = _contiguous_pointer(_params, "params")
     with nogil:
         _c_applyCloverMultigridQcu(fermion_out, fermion_in, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params)
+def applyCloverMultigridPreconditionerInitQcu(_fermion_out, _fermion_in, _gauge, _clover_ee, _clover_oo, _clover_ee_inv, _clover_oo_inv, _set_ptrs, _params):
+    """P2: build the persistent Legacy/mixed MG preconditioner for one slot.
+
+    Returns 0 on success.  The caller must pair it with
+    :func:`applyCloverMultigridPreconditionerEndQcu` (one V-cycle per
+    :func:`applyCloverMultigridPreconditionerQcu` call in between).
+    """
+    cdef long long fermion_out, fermion_in, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params
+    cdef int status
+    fermion_out = _contiguous_pointer(_fermion_out, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in, "fermion_in")
+    gauge = _contiguous_pointer(_gauge, "gauge")
+    clover_ee = _contiguous_pointer(_clover_ee, "clover_ee")
+    clover_oo = _contiguous_pointer(_clover_oo, "clover_oo")
+    clover_ee_inv = _contiguous_pointer(_clover_ee_inv, "clover_ee_inv")
+    clover_oo_inv = _contiguous_pointer(_clover_oo_inv, "clover_oo_inv")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        status = _c_applyCloverMultigridPreconditionerInitQcu(fermion_out, fermion_in, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params)
+    return status
+def applyCloverMultigridPreconditionerQcu(_fermion_out, _fermion_in, _set_ptrs, _params):
+    """P2: apply ONE Legacy/mixed MG V-cycle (preconditioner) in this slot."""
+    cdef long long fermion_out, fermion_in, set_ptrs, params
+    cdef int status
+    fermion_out = _contiguous_pointer(_fermion_out, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in, "fermion_in")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        status = _c_applyCloverMultigridPreconditionerQcu(fermion_out, fermion_in, set_ptrs, params)
+    return status
+def applyCloverMultigridPreconditionerEndQcu(_set_ptrs, _params):
+    """P2: release the persistent multigrid preconditioner for this slot."""
+    cdef long long set_ptrs, params
+    cdef int status
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        status = _c_applyCloverMultigridPreconditionerEndQcu(set_ptrs, params)
+    return status
 def verifyCloverMultigridQcu(_fermion_out, _fermion_in, _gauge, _clover_ee, _clover_oo, _clover_ee_inv, _clover_oo_inv, _set_ptrs, _params):
     """Run the five C++ multigrid consistency diagnostics.
 

@@ -18,6 +18,23 @@ void testCloverDslashQcu(long long _fermion_out, long long _fermion_in,
 void applyCloverDslashQcu(long long _fermion_out, long long _fermion_in,
                           long long _gauge, long long _set_ptrs,
                           long long _params);
+void applyCloverDiracQcu(long long _fermion_out, long long _fermion_in,
+                         long long _gauge, long long _clover_ee,
+                         long long _clover_oo, long long _clover_ee_inv,
+                         long long _clover_oo_inv, long long _set_ptrs,
+                         long long _params);
+void applyMultigridPhysicalProlongQcu(
+    long long _fine_out, long long _coarse_in, long long _null_vectors,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc);
+void applyMultigridPhysicalRestrictQcu(
+    long long _coarse_out, long long _fine_in, long long _null_vectors,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc);
+int applyMultigridACoarseSolveQcu(long long _x_out, long long _b_in,
+                                  long long _sitting, long long _hop_nn,
+                                  long long _hop_diag, long long _set_ptrs,
+                                  long long _params, int max_iter, double tol);
 void applyWilsonBistabCgQcu(long long _fermion_out, long long _fermion_in,
                             long long _gauge, long long _set_ptrs,
                             long long _params);
@@ -164,6 +181,16 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
                               long long _clover_oo_inv,
                               long long _set_ptrs,
                               long long _params);
+int applyCloverMultigridPreconditionerInitQcu(
+    long long _fermion_out, long long _fermion_in, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params);
+int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
+                                          long long _fermion_in,
+                                          long long _set_ptrs,
+                                          long long _params);
+int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs,
+                                             long long _params);
 int verifyCloverMultigridQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,
     long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,

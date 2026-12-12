@@ -1645,6 +1645,20 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     del options  # forward compatibility for harness keywords
     started = time.perf_counter()
     qcu = load_qcu()
+    # CUDA-only entry points sanctioned for the A-based MG (KUPL has no such
+    # path); kept at function scope because both the header-parity and the
+    # export checks consume it.
+    cuda_only_names = {
+        "applyCloverDiracQcu",
+        "applyMultigridPhysicalProlongQcu",
+        "applyMultigridPhysicalRestrictQcu",
+        "applyMultigridACoarseSolveQcu",
+        # P2 (2026-12-12): persistent Legacy/mixed MG preconditioner used by
+        # the CUDA block-Krylov path; KUPL has no block-Krylov backend yet.
+        "applyCloverMultigridPreconditionerInitQcu",
+        "applyCloverMultigridPreconditionerQcu",
+        "applyCloverMultigridPreconditionerEndQcu",
+    }
     signatures = dict(getattr(qcu, "_SIGNATURES", {}) or {})
     names = sorted(signatures)
     library = _library_text(qcu)
@@ -1705,7 +1719,10 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         # backend-specific addition turn this gate red (observed: 41 vs 40
         # after stout landed).  What the gate must still catch is a **missing**
         # entry point, so require CUDA's set to be contained in KUPL's.
-        name_set_matches_cuda = set(cuda_declared) <= set(kupl_declared)
+        # Sanctioned CUDA-only entry points (KUPL has no A-based MG path).
+        cuda_only = cuda_only_names
+        name_set_matches_cuda = (
+            set(cuda_declared) - cuda_only) <= set(kupl_declared)
         # Shared names must keep the same declaration, but a one-sided
         # *optional* trailing argument is a sanctioned capability extension:
         # CUDA's Legacy stencil builder takes a left null-vector pointer for
@@ -1757,7 +1774,7 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         declared_names = set()
         for declared in declarations.values():
             declared_names |= set(declared)
-        wanted = declared_names or set(names)
+        wanted = (declared_names or set(names)) - cuda_only_names
         missing_exports = sorted(wanted - set(exported))
         unexpected_exports = sorted(set(exported) - wanted)
         export_set_matches = not missing_exports and not unexpected_exports
