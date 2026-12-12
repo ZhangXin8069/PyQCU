@@ -1526,6 +1526,16 @@ void LatticeSet<Real>::build_local_stencil_serial(
                                    static_cast<double>(value.real()),
                                    static_cast<double>(value.imag()));
                     }
+                    for (int component = 0; component < e; ++component) {
+                      const C &value =
+                          even[static_cast<int64_t>(component) * half_sites +
+                               site];
+                      std::fprintf(handle, "E %lld %d %.17g %.17g\n",
+                                   static_cast<long long>(dump_slot),
+                                   component,
+                                   static_cast<double>(value.real()),
+                                   static_cast<double>(value.imag()));
+                    }
                     ++dump_slot;
                   }
                 }
@@ -2982,6 +2992,16 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                       for (int component = 0; component < e; ++component) {
                         const C &value = schur[dump_slot * e + component];
                         std::fprintf(handle, "S %lld %d %.17g %.17g\n",
+                                     static_cast<long long>(dump_slot),
+                                     component,
+                                     static_cast<double>(value.real()),
+                                     static_cast<double>(value.imag()));
+                      }
+                      const auto even_view = even_source(
+                          std::array<int, kDim>{x, y, z, t});
+                      for (int component = 0; component < e; ++component) {
+                        const C value = even_view[component];
+                        std::fprintf(handle, "E %lld %d %.17g %.17g\n",
                                      static_cast<long long>(dump_slot),
                                      component,
                                      static_cast<double>(value.real()),
