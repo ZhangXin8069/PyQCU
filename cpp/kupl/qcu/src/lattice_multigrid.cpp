@@ -2352,8 +2352,26 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             std::array<int, kDim> plus = point;
             std::array<int, kDim> minus = point;
             std::array<int, kDim> delta{};
-            plus[dim] += 1;
-            minus[dim] -= 1;
+            if (dim == 3) {
+              // Parity-compressed time: a dslash hop is one step in FULL
+              // time, so the neighbour's compressed coordinate depends on
+              // this site's full-time parity.  A naive +-1 on t2 is a
+              // two-step hop for half of the sites (measured: the 62%
+              // even-field difference against the serial builder).
+              const int full_t =
+                  2 * point[3] +
+                  (((point[0] + point[1] + point[2]) & 1) ^ field);
+              const int local_t = 2 * Tf;
+              int moved = full_t + 1;
+              if (moved >= local_t) moved -= local_t;
+              plus[3] = moved / 2;
+              moved = full_t - 1;
+              if (moved < 0) moved += local_t;
+              minus[3] = moved / 2;
+            } else {
+              plus[dim] += 1;
+              minus[dim] -= 1;
+            }
             delta[dim] = -1;
             forward[dim] = forward_source(plus);
             backward[dim] = backward_source(minus);
@@ -2417,16 +2435,32 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       }
     }
     const auto dslash_core =
-        [](const std::array<int, kDim> &point, const GaugeViews &forward_gauge,
-           const GaugeViews &backward_gauge, const auto &forward_source,
-           const auto &backward_source, C result[kVector]) {
+        [&](const std::array<int, kDim> &point,
+            const GaugeViews &forward_gauge,
+            const GaugeViews &backward_gauge, int field,
+            const auto &forward_source, const auto &backward_source,
+            C result[kVector]) {
           VectorView<Real> forward[kDim];
           VectorView<Real> backward[kDim];
           for (int dim = 0; dim < kDim; ++dim) {
             std::array<int, kDim> plus = point;
             std::array<int, kDim> minus = point;
-            plus[dim] += 1;
-            minus[dim] -= 1;
+            if (dim == 3) {
+              // Same full-time hop as dslash_at (parity-compressed time).
+              const int full_t =
+                  2 * point[3] +
+                  (((point[0] + point[1] + point[2]) & 1) ^ field);
+              const int local_t = 2 * Tf;
+              int moved = full_t + 1;
+              if (moved >= local_t) moved -= local_t;
+              plus[3] = moved / 2;
+              moved = full_t - 1;
+              if (moved < 0) moved += local_t;
+              minus[3] = moved / 2;
+            } else {
+              plus[dim] += 1;
+              minus[dim] -= 1;
+            }
             forward[dim] = forward_source(plus);
             backward[dim] = backward_source(minus);
           }
@@ -2451,7 +2485,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             const auto &forward_source, const auto &backward_source,
             C result[kVector]) {
           dslash_core(point, probe_forward_gauge[box],
-                      probe_backward_gauge[box], forward_source,
+                      probe_backward_gauge[box], other, forward_source,
                       backward_source, result);
         };
     GaugeViews *parity_forward_gauge =
@@ -2612,8 +2646,8 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                 if (parity_cache_on) {
                   const int64_t slot = parity_box_slot(site);
                   dslash_core(site, parity_forward_gauge[slot],
-                              parity_backward_gauge[slot], even_source,
-                              even_source, result);
+                              parity_backward_gauge[slot], parity,
+                              even_source, even_source, result);
                 } else {
                   dslash_at(site, parity, even_source, even_source, result);
                 }
@@ -2784,7 +2818,19 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                   for (int sign_index = 0; sign_index < 2; ++sign_index) {
                     const int sign = sign_index == 0 ? 1 : -1;
                     std::array<int, kDim> qn = qpoint;
-                    qn[dim] += sign;
+                    if (dim == 3) {
+                      // Same full-time hop as dslash_at.
+                      const int full_t =
+                          2 * qpoint[3] +
+                          (((qpoint[0] + qpoint[1] + qpoint[2]) & 1) ^ other);
+                      const int local_t = 2 * Tf;
+                      int moved = full_t + sign;
+                      if (moved >= local_t) moved -= local_t;
+                      if (moved < 0) moved += local_t;
+                      qn[3] = moved / 2;
+                    } else {
+                      qn[dim] += sign;
+                    }
                     const VectorView<Real> view = probe_source(qn);
                     for (int component = 0; component < e; ++component) {
                       const C value = view[component];
