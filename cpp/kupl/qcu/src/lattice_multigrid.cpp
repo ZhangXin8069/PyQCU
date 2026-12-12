@@ -1100,6 +1100,10 @@ void LatticeSet<Real>::build_local_stencil_serial(
   auto *hnn = static_cast<C *>(hop_nn);
   auto *hdg = static_cast<C *>(hop_diag);
   const char *stencil_dump_path = std::getenv("KUPL_MG_STENCIL_DUMP");
+  int stencil_dump_center = 0;
+  if (const char *center_text = std::getenv("KUPL_MG_STENCIL_DUMP_CENTER")) {
+    stencil_dump_center = std::atoi(center_text);
+  }
   const auto env_enabled = [](const char *name) {
     const char *value = std::getenv(name);
     return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0 &&
@@ -1489,7 +1493,7 @@ void LatticeSet<Real>::build_local_stencil_serial(
         // stage.  The distributed path writes the same format with the
         // ".dist" suffix.
         if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
-            c_linear == 0 && probe == 0 && pi == 0) {
+            c_linear == stencil_dump_center && probe == 0 && pi == 0) {
           char dump_name[512];
           std::snprintf(dump_name, sizeof(dump_name), "%s.serial",
                         stencil_dump_path);
@@ -1560,7 +1564,7 @@ void LatticeSet<Real>::build_local_stencil_serial(
                 }
               }
             }
-            if (c_linear == 0 && probe == 0) {
+            if (c_linear == stencil_dump_center && probe == 0) {
               const GaugeView<Real> gview =
                   local_gauge(other, 0, center[0] * block[0],
                               center[1] * block[1], center[2] * block[2],
@@ -1932,6 +1936,10 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   auto *hnn = static_cast<C *>(hop_nn);
   auto *hdg = static_cast<C *>(hop_diag);
   const char *stencil_dump_path = std::getenv("KUPL_MG_STENCIL_DUMP");
+  int stencil_dump_center = 0;
+  if (const char *center_text = std::getenv("KUPL_MG_STENCIL_DUMP_CENTER")) {
+    stencil_dump_center = std::atoi(center_text);
+  }
 
   const bool stencil_trace = std::getenv("KUPL_MG_STENCIL_TRACE") != nullptr;
   auto trace_clock = std::chrono::steady_clock::now();
@@ -2738,7 +2746,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                 center] = coefficient[out];
           }
           if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
-              center == 0 && probe == 0) {
+              center == stencil_dump_center && probe == 0) {
             char dump_name[512];
             std::snprintf(dump_name, sizeof(dump_name), "%s.dist",
                           stencil_dump_path);
@@ -2797,7 +2805,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                   }
                 }
               }
-              if (center == 0 && probe == 0) {
+              if (center == stencil_dump_center && probe == 0) {
                 const std::array<int, kDim> gpoint = {
                     base[0], base[1], base[2], base[3]};
                 const GaugeView<Real> gview =
