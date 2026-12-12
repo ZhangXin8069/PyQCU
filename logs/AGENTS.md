@@ -2026,3 +2026,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 10× 目标与口径微调（可含 P1–P6 增益）；当前 3.5×；P1 已交付、P2 负结果回退 MRHS、P3–P6 顺延；收尾三步已执行（stab70 / PyPI 0.1.31）
 - 验证: path, size, required sections, conflict markers
 - 批次状态: archived-by-tag
+## phase-v20261213 - general - 2026-12-12 20:5x +0800
+- 主任务: CUDA-QCU-MG × QUDA 生产 L24 正确性比对；L32/L48 性能与 levels=3 增益；KUPL-QCU 同步
+- 日志文件: logs/v20261213.txt
+- 文件大小: 9000 bytes
+- 触发原因: 用户新阶段指示（2026-12-12 20:5x）
+- 关键内容: 三项主线任务（按序）：1) 与 QUDA 的生产 L24 逐配置正确性比对；2) L32/L48 生产性能与最佳配置规律、levels=3+ 增益；3) KUPL 同步（AC9R CPU 弱，生产 L24 用小非物理格子做算法验证）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

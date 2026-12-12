@@ -320,13 +320,18 @@ def publish_solution(solution: np.ndarray, lattice: tuple[int, int, int, int],
         if first_problem:
             raise RuntimeError(first_problem)
         try:
-            # Contiguous, like ``pyqcu.tools.gridoooxyzt2hdf5oooxyzt``:
-            # parallel chunked writes are only safe when every chunk lies in
-            # one rank's slab, and h5py's auto chunking can straddle slab
-            # boundaries.  Contiguous lets MPI-IO coalesce each rank's slab.
+            # Chunk aligned to one (spin,color) plane of this rank's slab.
+            # A contiguous dataset makes a t-split slab strided in the file
+            # (t is the fastest axis) and MPI-IO then needs minutes for
+            # 170 MB, while an x/y/z slab is contiguous (CUDA-side fix
+            # 2026-12-12: 0.175 s with slab-aligned chunks).  With
+            # slab-aligned chunks every rank writes whole, disjoint chunks
+            # for every decomposition; the on-disk data is unchanged.
+            local_shape_tuple = tuple(int(v) for v in local_shape)
             with h5py.File(partial, "w", driver="mpio", comm=comm) as handle:
                 dataset = handle.create_dataset(
-                    "data", shape=(4, 3, *lattice), dtype=local_full.dtype)
+                    "data", shape=(4, 3, *lattice), dtype=local_full.dtype,
+                    chunks=(1, 1, *local_shape_tuple))
                 selection = (slice(None), slice(None)) + tuple(
                     slice(expected[axis], expected[axis] + local_shape[axis])
                     for axis in range(4))

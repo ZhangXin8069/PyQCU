@@ -1,0 +1,130 @@
+# 任务书 v20261213 — CUDA-QCU-MG × QUDA 正确性、L32/L48 性能与 KUPL 同步
+
+> 承接：`logs/v20261212.txt`（已关闭：stab71 / PyPI 0.1.32）、
+> `docs/mg_legacy_tune_20261212.md`（最佳 set、强扩展、修复）、
+> `logs/v202612120330.txt` §6.2 与 `docs/mg_legacy_tune_20261212.md` §9
+> （KUPL 同步规格）。本文件是新阶段唯一任务书；执行纪律沿用根
+> `AGENTS.md` 与 v20261212 §4。
+
+## 0. 现状基线（2026-12-12 收尾）
+
+- 生产：L24x64、c64 E20/grid4 cache、FGMRES+MR、mu_pre 0 / mu_post 6、
+  cmi 8、ctol 1e9、restart 5、atol 5e-10、**t-only [1,1,1,4]**；
+  solve **2.367 s 中位 / 4.98e-10 PASS**（4 rank / 4 DCU）。
+- 修复：t-split mpio 发布（slab 对齐 chunks，0.175 s）、8-rank halo 面
+  守卫（面大小非 128 倍数时尾部线程越界）。
+- 已完成：P1 MRHS（`--num-src`）、P2 块 Krylov 判负回退、P4
+  `--source-list`（2 源 1.70×、4 源 2.22×）、P5 热启动无收益、P6 no-go；
+  强扩展矩阵 1/2/4/8 rank 与方向/分块。
+- 发布：0.1.32（sdist 1,360,337 B，sha256 `b3efa64d…`），标签 stab71。
+
+## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行）
+
+### 任务 1 — cuda-qcu-mg × QUDA 生产 L24 正确性比对（第一优先级）
+
+**目标**：在同一 L24 生产输入（gauge
+`~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` 的 stout1
+ρ0.125 场、同一源、同 atol、同拓扑）下，逐配置核对 cuda-qcu-mg 与
+QUDA MG 的正确性：迭代数、独立真残差、解向量（按自旋基变换后）。
+
+**配置矩阵**（逐项记录双方迭代/残差/解差）：
+- 外层：QCU FGMRES+MR（生产）；QUDA `--solver mg`（其内部 GCR），
+  nvec 按 c128 MG build。
+- mu_post：0 / 6 / 10（QCU）；QUDA 对应 smoother 步数。
+- cmi：4 / 8 / 16；ctol：1e4 / 1e8 / 1e9；restart 5。
+- levels 2；mg-grid 4×4×4×4（E20 c64 cache）；mg-grid 2 对照需匹配 E 的
+  cache（否则按 cache 身份 fail-closed）。
+- 分维：t-only [1,1,1,4] 与 [2,1,2,1]。
+- 精度：生产（c64 粗层 + c128 外层，fine64 on）vs 纯 c128（c128 cache、
+  fine64 off）。
+- 源：t=0 Laplace 本征矢（生产点）；正确性另加随机源（QCU 内部双源门，
+  QUDA 同源）。
+- QUDA：`~/quda-build/quda-install-c128mg4`（c128 MG build）；
+  spin transform V；kappa 归一化与边界相位按历史对照协议对齐。
+
+**判据**：
+- 双方独立真残差 ≤1e-9（QUDA 侧用其真残差或独立重算）；
+- 迭代数逐项记录；不同算法/预条件不要求相等，但收敛行为需可解释
+  （V-cycle 质量、FGMRES 门控）；
+- 解向量：自旋基变换后逐点相对差与 ‖x−x_ref‖/‖x_ref‖ 记录；门槛按既有
+  对照协议（perambulator 1e-9 级；MG 粗精度差异需标注来源与量级）；
+- SKIP 不得当 PASS；QUDA 输入缺失必须 fail-closed 记录。
+
+**入口**：优先 `python -m pyqcu.test --only <tag>`（跨后端硬性）；
+QUDA 侧 `pyqcu/testing/quda/` 或
+`pyqcu/testing/simple/compare_three_way.py`；必要时专项脚本须在报告注明
+为何 pyqcu.test 不适用。
+
+### 任务 2 — cuda-qcu-mg 生产 L32/L48 性能实测与最佳配置规律（第二优先级）
+
+**输入**：
+- L32x64：`~/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime`；
+- L48x96：`~/data/beta6.20_mu-0.2770_ms-0.2400_L48x96_cfg_7000.lime`。
+
+**配置矩阵**（先按 L24 规律先验，再局部扫描）：
+- mu_post（6 / 10）、cmi（8 / 16）、ctol 1e9、restart 5、levels 2；
+- mg-grid 4×4×4×4（E20）为主，必要时调整 E；
+- 分维：t-only 优先（L24 结论），对照 [2,1,2,1] 或空间 2×2；
+- 精度：c64 粗层 + fine64（生产）；纯 c128 对照；
+- **levels=3+**：构建 transition-2 cache（level1→level2，dof/mg-grid
+  逐层），对比 levels=2 的迭代数与墙钟，回答"更多层是否有进一步增益"；
+- 资源：L32 单节点 4 rank / 4 DCU；L48 允许 ≤16 tasks / ≤4 节点
+  （L48 例外）。
+
+**判据**：
+- solve 墙钟中位（warmup≥1 / repeat≥2，报 min/max）；迭代数；独立真残差
+  ≤1e-9；
+- 硬件/环境身份（DCU 型号、CPU、NUMA、库 sha、OMP）与资源账（作业数/
+  核数/Elapsed）；
+- 跨格子规律：E、mg-grid、mu、cmi、分维的最佳配置在 L32/L48 是否延续
+  L24 结论；levels=3 增益须给出量化结论（正/负）。
+
+### 任务 3 — KUPL-QCU 同步（任务 1、2 完成后启动）
+
+**前提**：AC9R 的 CPU 算力较弱，生产 L24 的 KUPL 实测改用**更小的非物理
+格子**（如 8³×16、12³×24）做算法验证与一致性比对；真实物理生产（L24）
+仅在资源允许时作抽样参照。绝大多数情况下仍以真实物理生产为准。
+
+**内容**（规格见 `docs/mg_legacy_tune_20261212.md` §9）：
+- S 版最佳 set、c64 cache 格式、MRHS/two-stage 语义、持久 V-cycle ABI；
+- 两个新修复的 KUPL 等价检查：halo 面守卫（KUPL 为 CPU 精确面循环，需
+  确认无等价缺陷并记录）、t-split 发布分块（已镜像到
+  `kupl_residual.py`）；
+- KUPL `--mixed-coarse` 4-rank 路径（当前标记未验证）；
+- ABI 门 `pyqcu/test/kupl_qcu.py`。
+
+**判据**：小格点上 KUPL 与 CUDA 的迭代数/真残差/解向量一致（同 gauge/
+源/atol）；MRHS 逐源残差；发布/ABI 门；CPU 侧资源账。
+
+## 2. 判据与资源纪律（沿用）
+
+- 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
+  SKIP ≠ PASS。
+- 并发 ≤4 作业；单作业 ≤8 tasks / ≤4 cpus-per-task / ≤2h；L48 例外
+  ≤16 tasks / ≤4 节点；登录节点 OMP≤4 / ≤120 s / -j8；结束 `scancel`
+  并确认 `squeue` 空；报告作业数/核数/Elapsed。
+- Strict-MG 事实弃用（除非用户强制）；A 版 P0/P1/P2 仅参考、始终顺延。
+- 监视器规则：用户布防的监视器不得自行停止；到期立即续期。
+
+## 3. 执行顺序与门
+
+1 → 2 → 3（用户 2026-12-12 20:5x 指示）。任务 1 的配置矩阵先定稿并逐项
+登记；任务 2 先规划 L48 资源与 levels=3 cache，再开测；任务 3 在 1、2
+完成并记录后启动。
+
+## 4. 入口与环境
+
+- `source ./env.sh`；QUDA c128 MG：`~/quda-build/quda-install-c128mg4`；
+  PyQUDA venv（`$PYQUDA_VENV`）。
+- gauge 路径：L24 `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`、
+  L32 `~/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime`、
+  L48 `~/data/beta6.20_mu-0.2770_ms-0.2400_L48x96_cfg_7000.lime`。
+- L48 资源纪律与显存预算（c128 4 rank 16 GB 会 OOM，需 8 rank 或降规模，
+  见 `skills/pyqcu-multigrid`）。
+- 作业模板：`data/tmp/slurm/`。
+
+## 5. 台账（滚动）
+
+| 作业 | 用途 | 资源 | Elapsed | 状态 |
+|---|---|---|---|---|
+| 75572306 | 任务 3 预备：KUPL L24 生产 cache 构建（E20/grid4/nv3，4 rank） | 4 task / 16 CPU / 1 节点 | 运行中 | 见下 |
