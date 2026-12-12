@@ -254,7 +254,9 @@ t-only/现役 warmup1/repeat3 确认：
 内核守卫改为各自面大小 `lat_xyzt / params[_LAT_<axis>_]`（lib
 `e6537196…`）。验证：8-rank `[2,2,2,1]` fine-only 300 迭代收敛
 9.58e-3；完整生产 set **solve 4.009 s / 62 it / 真残差 4.90e-10 PASS**；
-4-rank t-only 回归真残差 4.82e-10 PASS。
+4-rank t-only 回归真残差 4.82e-10 PASS；最终生产路径（文档命令、
+warmup1/repeat3、含独立真残差）**solve 2.367 s / 4.98e-10 PASS**，
+对现役 [2,1,2,1] 3.822 s = **1.61×**。
 
 ## 6. 跨格子规律（定稿）
 
