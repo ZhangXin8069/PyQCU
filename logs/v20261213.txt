@@ -988,6 +988,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   的残余（≈4.9e-2，与分维无关、对三项修复不变）仍在**粗 halo 的
   实际数据**（对角面/多分维组合）——下一步对 4-rank mg2 的单个粗面
   做逐站点 dump 对比（pack 侧 vs 消费侧），确认对角面数据正确性。
+  **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
+  `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
+  CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
+  stencil_distributed`。因此 4-rank mg2 的失败点在 **verify 内的
+  A_c**（`apply_level(parent+1,...)` → 分布式粗 dslash 的粗 halo），
+  而非张量构建。`kCoarseDirections=32`、面序与消费一致、定长缓冲均
+  已核对——残余在粗 halo 的**实际数据/几何**（mg2 的粗面 16/32 站点
+  vs mg4 的 1/4 站点）。下一步：在 `exchange_coarse_halo` 的 pack 侧
+  与 `neighbor_view` 的消费侧对同一粗面做逐站点 dump。
+
 
 
 
