@@ -981,6 +981,14 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   与 1-rank 均 PASS。下一步：对 4-rank mg2 的粗 halo 面（16/32 站点）
   做逐面校验（pack/recv 尺寸、`ensure_coarse_halo` 的 max_face 复用
   与消费顺序）。
+  **粗 halo 核对（2026-12-13 15:3x）**：`kCoarseDirections=32`（8 轴
+  + 24 对角）均已纳入 `exchange_coarse_halo`；`decode_coarse_face` 的
+  面序（t 最快）与消费端 `coarse_face_index` 一致；pack/recv 按
+  `E*max_face` 定长（消息大于面，消费只读面内，无越界）。4-rank mg2
+  的残余（≈4.9e-2，与分维无关、对三项修复不变）仍在**粗 halo 的
+  实际数据**（对角面/多分维组合）——下一步对 4-rank mg2 的单个粗面
+  做逐站点 dump 对比（pack 侧 vs 消费侧），确认对角面数据正确性。
+
 
 
 
