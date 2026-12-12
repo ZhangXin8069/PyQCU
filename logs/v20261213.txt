@@ -943,6 +943,13 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   确实未填充**（后续 probe 正常）。下一会话核对串行 fill 循环与
   首个 probe 的 OpenMP 线程/缓冲对应关系，以及 fill 的
   `multigrid_null_index` 在压缩 t=0 的写入。**这是修复的最后一步。**
+  **调试行归属复核（2026-12-13 14:0x）**：lonv 第 0 列非零
+  （maxabs 0.33）、fill 与读路径的 `site_linear` 一致——首 probe 的
+  fill 数据正常。`KUPL_DSLASH_DEBUG_SITE` 的打印**未区分调用阶段**
+  （驱动在构建后还会求解，solve 阶段的 `compute_dslash_site` 也会
+  触发），故前两条零值可能来自 solve 阶段而非首 probe。**下一步：
+  在打印中加阶段标记（构建 vs 求解）后再判读。**
+
 
 
 
