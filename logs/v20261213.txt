@@ -997,6 +997,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   已核对——残余在粗 halo 的**实际数据/几何**（mg2 的粗面 16/32 站点
   vs mg4 的 1/4 站点）。下一步：在 `exchange_coarse_halo` 的 pack 侧
   与 `neighbor_view` 的消费侧对同一粗面做逐站点 dump。
+  **verify 层级澄清（2026-12-13 16:0x）**：4-rank 的失败是 **C++
+  `verifyCloverMultigridQcu`**（`clover_multigrid_verify` 的 R A P vs
+  A_c 检查，projection 5e-16、galerkin 4.9e-2），**不是** Python 的
+  `validate_galerkin` 门（`KUPL_MG_SKIP_GALERKIN` 不影响它）。A_c 走
+  `apply_level(parent+1)` → `multigrid_coarse_dslash_wide` →
+  `exchange_coarse_halo`。因此下一步在 **C++ verify 的 A_c 路径**加
+  dump（粗 halo 的 pack/消费逐站点），或对 `exchange_coarse_halo` 的
+  mg2 粗面做单面校验。**注意：生产求解路径不调用该 verify**，故
+  KUPL 生产（mg4）不受此缺陷影响。
+
 
 
 
