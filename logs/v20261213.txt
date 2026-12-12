@@ -1285,7 +1285,17 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
 - **资源教训**：GRES 配额 ≈8 DCU、每 task 一张；CPU 作业也要 ≥1 DCU 且
   gres=ntasks；内存 cgroup = CPU×3.5 GB（L48 stout 需 16 CPU/56 GB）。
 - **L32 c128 cache**：单 rank OOM、4 rank 分布式 null-vector 20 min 未到
-  stencil → 改 2 rank（`l32-e20g4-c128cache-2r.sbatch`）。
+  stencil → 改 2 rank（`l32-e20g4-c128cache-2r.sbatch`）。**2026-12-13
+  07:3x 作业 75609728（2 task / 8 CPU / 2 DCU）**：null 相 756 s
+  （60 个 solve、末轮残差 ~9e-9）+ stencil 完成，随后在 cache 写出/
+  校验阶段**被 Parastor DLM 锁死**——两 rank 停在 `dlm_wait_schedule`
+  （`dlm_enqueue_timeout`），partial 文件停在 lonv 的 4.03 GB（c128
+  lonv = 20×12×1.048M×16 B）；2026-12-12 的旧 partial 也停在
+  3.8 GB，**可复现**。处置：取消作业，重投 **75612197** 并加
+  `HDF5_USE_FILE_LOCKING=FALSE`（单写者 cache 文件不需要 HDF5 文件锁；
+  Parastor 的 fcntl/DLM 锁在 4 GB 写后卡住）。完成后接 pure-c128 L32 行
+  （`l32-pure128-prod.sbatch`，4 rank / 16 CPU / 4 DCU，warmup 1 +
+  repeat 3）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
