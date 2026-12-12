@@ -108,6 +108,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
               "the historical value was 1e-2, which only filters the lowest "
               "modes on a small lattice"))
     parser.add_argument(
+        "--nv-solve-atol", type=float, default=None,
+        help=("inner Krylov tolerance for every S^-1 application inside the "
+              "null-vector builder (argv[1]; historical hardcoded 1e-7).  "
+              "The MG-setup optimization task sweeps it: the inner solve "
+              "dominates the setup wall time, and the outer gate --nv-tol "
+              "(1e-4) is usually far looser, so 1e-7 can be wasteful"))
+    parser.add_argument(
         "--nv-iters", type=int, default=1,
         help=("CUDA null-vector builder rounds.  1 keeps the historical "
               "single inverse-iteration pass; N>1 enables block subspace "
@@ -180,7 +187,14 @@ def _hdf5_gauge_patch(
     extent: tuple[int, int, int, int],
     dtype: np.dtype,
 ) -> np.ndarray:
-    """Read one periodic QCU/QDP gauge patch without gathering MPI world."""
+    """Read one periodic QCU/QDP gauge patch without gathering MPI world.
+
+    The QCU layout is read with bounded memory: the modular index sequence on
+    each axis splits into maximal runs of consecutive file indices, and every
+    run combination is a pure HDF5 hyperslab.  The historical fancy-index
+    path read the full axis-3 slab (e.g. 5.1 GB per rank at L48) before
+    taking the remaining axes; the run path reads exactly the patch bytes.
+    """
     import h5py
 
     def sorted_axis(dataset: Any, values: np.ndarray, axis: int) -> np.ndarray:
@@ -190,6 +204,20 @@ def _hdf5_gauge_patch(
         selected = dataset[tuple(selection)]
         positions = np.searchsorted(ordered, values)
         return np.take(selected, positions, axis=axis)
+
+    def consecutive_runs(values: np.ndarray) -> list[tuple[slice, slice]]:
+        # (output slice, file slice) pairs for maximal runs of consecutive
+        # source indices; a modular window yields at most two runs per axis.
+        runs: list[tuple[slice, slice]] = []
+        begin = 0
+        for position in range(1, len(values) + 1):
+            if (position == len(values)
+                    or values[position] != values[position - 1] + 1):
+                runs.append((slice(begin, position),
+                             slice(int(values[begin]),
+                                   int(values[position - 1]) + 1)))
+                begin = position
+        return runs
 
     with h5py.File(path, "r") as handle:
         dataset = handle["data"]
@@ -201,10 +229,14 @@ def _hdf5_gauge_patch(
             for axis in range(4)
         )
         if tuple(dataset.shape[:3]) == (3, 3, 4):
-            value = sorted_axis(dataset, indices[0], 3)
-            value = np.take(value, indices[1], axis=-3)
-            value = np.take(value, indices[2], axis=-2)
-            value = np.take(value, indices[3], axis=-1)
+            value = np.empty(
+                (3, 3, 4, *(int(width) for width in extent)), dtype=dtype)
+            runs = tuple(consecutive_runs(values) for values in indices)
+            for combination in product(*runs):
+                source = tuple(item[1] for item in combination)
+                target = tuple(item[0] for item in combination)
+                value[(slice(None), slice(None), slice(None)) + target] = (
+                    dataset[(slice(None), slice(None), slice(None)) + source])
         elif int(dataset.shape[0]) == 4 and tuple(dataset.shape[-2:]) == (3, 3):
             value = sorted_axis(dataset, indices[0], 1)
             value = np.take(value, indices[1], axis=1)
@@ -415,6 +447,521 @@ def _existing_asset_slab_matches(
             matches = logical_array_sha256_chunked(slab) == local_sha256
             del slab
     return all(comm.allgather(bool(matches)))
+
+
+def _lonv_block_view(lonv: np.ndarray, coord: Sequence[int]) -> np.ndarray:
+    """Contiguous view of one blocked coarse block ``[E, 12, bx, by, bz, bt]``."""
+    return np.ascontiguousarray(
+        lonv[:, :, coord[0], :, coord[1], :, coord[2], :, coord[3], :])
+
+
+def _exchange_lonv_patch(
+        local_lonv: np.ndarray,
+        lattice: Sequence[int],
+        grid: Sequence[int],
+        mg_grid: Sequence[int],
+        patch_starts: Sequence[int],
+        patch_extent: Sequence[int],
+        comm: Any,
+        dtype: np.dtype,
+        phase: Sequence[int] | None = None) -> np.ndarray:
+    """Assemble the cyclic blocked-lonv patch from the rank-local tensors.
+
+    In-run replacement for the dev cache builder's write-then-read file round
+    trip: the blocked layout is ``[E, 12, Xc, bx, Yc, by, Zc, bz, Tc, bt]``
+    with the local coarse extents on the even axes, and the patch is the
+    cyclic coarse window ``[patch_starts, patch_starts + patch_extent)``.
+    The exchange is an Alltoallv of whole coarse blocks; the block data is
+    copied (the blocked layout makes a block a strided slice).
+
+    The geometry is symmetric: every rank can enumerate every rank's patch,
+    so no request metadata needs to be exchanged first.
+    """
+    E, sc = int(local_lonv.shape[0]), int(local_lonv.shape[1])
+    block = tuple(int(local_lonv.shape[3 + 2 * axis]) for axis in range(4))
+    local_coarse = tuple(
+        int(local_lonv.shape[2 + 2 * axis]) for axis in range(4))
+    step = tuple(_asset_coarse_step(mg_grid, axis) for axis in range(4))
+    coarse_global = tuple(
+        int(lattice[axis]) // step[axis] for axis in range(4))
+    grid = tuple(int(value) for value in grid)
+    size = int(comm.Get_size())
+    rank = int(comm.Get_rank())
+    my_coord = tuple(
+        int(value) for value in np.unravel_index(rank, grid, order="C"))
+    my_starts = tuple(my_coord[axis] * local_coarse[axis] for axis in range(4))
+    block_elems = E * sc
+    for value in block:
+        block_elems *= value
+
+    def owner_of(global_coord: tuple[int, ...]) -> int:
+        coord = tuple(
+            global_coord[axis] // local_coarse[axis] for axis in range(4))
+        return int(np.ravel_multi_index(coord, grid, order="C"))
+
+    def patch_spec(target_rank: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Coarse patch window of one rank, from the shared halo convention.
+
+        Every rank must enumerate every rank's window, otherwise the send and
+        receive block counts disagree and MPI aborts with MPI_ERR_TRUNCATE
+        (the partial-t window is rank-dependent: rank r starts at
+        (r*local_t - 2*mg_grid) mod lattice_t).
+        """
+        target_local, _, target_coord = local_geometry(
+            lattice, grid, target_rank)
+        signs = (tuple(int(value) for value in phase)
+                 if phase is not None else (1, 1, 1, 1))
+        spec = tuple(
+            _phase_safe_patch_axis(
+                int(lattice[axis]), int(target_local[axis]),
+                int(target_coord[axis]), int(mg_grid[axis]), signs[axis])
+            for axis in range(4))
+        starts = tuple(
+            int(item[0]) // step[axis] for axis, item in enumerate(spec))
+        extent = tuple(
+            int(item[1]) // step[axis] for axis, item in enumerate(spec))
+        return starts, extent
+
+    my_spec = patch_spec(rank)
+    if (my_spec[0] != tuple(int(value) for value in patch_starts)
+            or my_spec[1] != tuple(int(value) for value in patch_extent)):
+        raise ValueError(
+            f"lonv patch window {tuple(patch_starts)}/{tuple(patch_extent)} "
+            f"does not match the shared geometry {my_spec}")
+
+    def patch_blocks(target_rank: int) -> list[tuple[int, ...]]:
+        starts, extent = patch_spec(target_rank)
+        ranges = [
+            _periodic_dataset_ranges(
+                starts[axis] % coarse_global[axis],
+                extent[axis], coarse_global[axis])
+            for axis in range(4)
+        ]
+        blocks: list[tuple[int, ...]] = []
+        for xs, _ in ranges[0]:
+            for ys, _ in ranges[1]:
+                for zs, _ in ranges[2]:
+                    for ts, _ in ranges[3]:
+                        for gx in range(xs.start, xs.stop):
+                            for gy in range(ys.start, ys.stop):
+                                for gz in range(zs.start, zs.stop):
+                                    for gt in range(ts.start, ts.stop):
+                                        blocks.append((gx, gy, gz, gt))
+        return blocks
+
+    patches = [patch_blocks(target) for target in range(size)]
+    send_blocks: list[list[tuple[int, ...]]] = [[] for _ in range(size)]
+    recv_blocks: list[list[tuple[int, ...]]] = [[] for _ in range(size)]
+    for target in range(size):
+        if target == rank:
+            continue
+        for global_coord in patches[target]:
+            if owner_of(global_coord) == rank:
+                send_blocks[target].append(global_coord)
+    for global_coord in patches[rank]:
+        owner = owner_of(global_coord)
+        if owner != rank:
+            recv_blocks[owner].append(global_coord)
+
+    # Stream the exchange in bounded chunks.  A single Alltoallv with every
+    # send and receive block resident needs ~2 GB at L48 (patch 2 GB + send
+    # ~0.5 GB + recv ~1.5 GB), which pushed the 13.5 GB per-task cgroup over
+    # the limit and OOM-killed the 8-rank L48 sample.  Both sides sort the
+    # intersection by global block coordinate so chunk k carries the same
+    # blocks on both ends (the send and receive lists are the same set, but
+    # they are enumerated in different patch orders).
+    for values in send_blocks:
+        values.sort()
+    for values in recv_blocks:
+        values.sort()
+    patch_shape = (
+        E, sc, int(patch_extent[0]), block[0], int(patch_extent[1]), block[1],
+        int(patch_extent[2]), block[2], int(patch_extent[3]), block[3])
+    patch = np.empty(patch_shape, dtype=dtype)
+    for global_coord in patches[rank]:
+        if owner_of(global_coord) != rank:
+            continue
+        patch_coord = tuple(
+            (global_coord[axis] - int(patch_starts[axis])) % coarse_global[axis]
+            for axis in range(4))
+        local_coord = tuple(
+            global_coord[axis] - my_starts[axis] for axis in range(4))
+        patch[:, :, patch_coord[0], :, patch_coord[1], :, patch_coord[2], :,
+              patch_coord[3], :] = _lonv_block_view(
+                  local_lonv, local_coord).reshape(
+                      E, sc, block[0], block[1], block[2], block[3])
+    chunk_blocks = 16
+    longest = max(
+        [len(values) for values in send_blocks]
+        + [len(values) for values in recv_blocks] + [0])
+    # The chunk count must be identical on every rank (Alltoallv is
+    # collective); the per-rank list lengths differ, so take the global max.
+    from mpi4py import MPI as _MPI
+    longest = int(comm.allreduce(longest, op=_MPI.MAX))
+    for start in range(0, longest, chunk_blocks):
+        send_counts = [
+            (min(chunk_blocks, len(values) - start) * block_elems
+             if len(values) > start else 0)
+            for values in send_blocks]
+        recv_counts = [
+            (min(chunk_blocks, len(values) - start) * block_elems
+             if len(values) > start else 0)
+            for values in recv_blocks]
+        send_displs = [0] * size
+        recv_displs = [0] * size
+        for index in range(1, size):
+            send_displs[index] = (
+                send_displs[index - 1] + send_counts[index - 1])
+            recv_displs[index] = (
+                recv_displs[index - 1] + recv_counts[index - 1])
+        sendbuf = np.empty(sum(send_counts), dtype=dtype)
+        for target in range(size):
+            offset = send_displs[target]
+            for global_coord in send_blocks[target][start:start + chunk_blocks]:
+                local_coord = tuple(
+                    global_coord[axis] - my_starts[axis] for axis in range(4))
+                sendbuf[offset:offset + block_elems] = _lonv_block_view(
+                    local_lonv, local_coord).reshape(-1)
+                offset += block_elems
+        recvbuf = np.empty(sum(recv_counts), dtype=dtype)
+        comm.Alltoallv(
+            [sendbuf, (send_counts, send_displs)],
+            [recvbuf, (recv_counts, recv_displs)])
+        for owner in range(size):
+            offset = recv_displs[owner]
+            for global_coord in recv_blocks[owner][start:start + chunk_blocks]:
+                patch_coord = tuple(
+                    (global_coord[axis] - int(patch_starts[axis]))
+                    % coarse_global[axis] for axis in range(4))
+                patch[:, :, patch_coord[0], :, patch_coord[1], :,
+                      patch_coord[2], :, patch_coord[3], :] = recvbuf[
+                          offset:offset + block_elems].reshape(
+                              E, sc, block[0], block[1], block[2], block[3])
+                offset += block_elems
+    return patch
+
+
+def _build_patch_clovers(
+        gauge_patch: np.ndarray,
+        patch_lattice: Sequence[int],
+        mass: float,
+        csw: float,
+        dtype: np.dtype,
+        device_name: str) -> tuple[Any, ...]:
+    """Build the patch Clover term and inverse from the periodic gauge.
+
+    The boundary phase is a hopping twist, not a change of the Clover field:
+    the fine operator (and QUDA's ``loadCloverQuda``) builds the Clover from
+    the periodic gauge, so the stencil's Clover must come from the *unflipped*
+    patch even when its dslash runs on the flipped one.  Flipping the
+    boundary link changes the plaquettes through it, which would corrupt the
+    Clover exactly at the boundary sites the flip is meant to repair.
+    """
+    patch_lattice = tuple(int(value) for value in patch_lattice)
+    fine_odd = (*patch_lattice[:3], patch_lattice[3] // 2)
+    onsite_shape = (4, 3, 4, 3, *fine_odd)
+    # applyCloversQcu consumes the parity-compressed KUPL layout, exactly like
+    # the builder's gauge_to_parity() conversion (the C++ clover entry reads
+    # [2,3,3,4,x,y,z,t/2], not the full [3,3,4,...] field).
+    gauge_parity = canonical_gauge(gauge_patch)
+    if device_name.startswith("cuda"):
+        import torch
+        from pyqcu.cuda import define, qcu
+        device = torch.device(device_name)
+        torch_dtype = (torch.complex64 if dtype == np.dtype(np.complex64)
+                       else torch.complex128)
+        tensors = [
+            torch.empty(onsite_shape, dtype=torch_dtype, device=device)
+            for _ in range(4)]
+        gauge_device = torch.from_numpy(
+            gauge_parity).to(device=device, dtype=torch_dtype).contiguous()
+        params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
+        params[define._LAT_X_], params[define._LAT_Y_] = patch_lattice[:2]
+        params[define._LAT_Z_], params[define._LAT_T_] = patch_lattice[2:]
+        params[define._LAT_XYZT_] = int(np.prod(patch_lattice))
+        params[define._GRID_X_] = params[define._GRID_Y_] = 1
+        params[define._GRID_Z_] = params[define._GRID_T_] = 1
+        params[define._NODE_RANK_] = 0
+        params[define._NODE_SIZE_] = 1
+        params[define._DATA_TYPE_] = int(define.epytd(torch_dtype).item())
+        params[define._SET_INDEX_] = 0
+        params[define._SET_PLAN_] = define._SET_PLAN2_
+        argv = define.make_argv(
+            float(mass), csw=float(csw), atol=1.0e-7,
+            data_type=int(params[define._DATA_TYPE_]))
+        set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+        qcu.applyInitQcu(set_ptrs, params, argv)
+        try:
+            params[define._PARITY_] = 0
+            qcu.applyCloversQcu(
+                tensors[0], tensors[2], gauge_device, set_ptrs, params)
+            params[define._PARITY_] = 1
+            qcu.applyCloversQcu(
+                tensors[1], tensors[3], gauge_device, set_ptrs, params)
+            torch.cuda.synchronize(device)
+        finally:
+            qcu.applyEndQcu(set_ptrs, params)
+        return tuple(tensors)
+    from pyqcu.kupl import define as kdefine
+    from pyqcu.kupl import qcu as kqcu
+    tensors = [np.empty(onsite_shape, dtype=dtype) for _ in range(4)]
+    params = np.zeros(58, dtype=np.int32)
+    params[0:4] = patch_lattice
+    params[4] = int(np.prod(patch_lattice))
+    params[5:9] = 1
+    params[10], params[11] = 0, 1
+    params[13] = 1000
+    params[14] = (kdefine.LAT_C64 if dtype == np.dtype(np.complex64)
+                  else kdefine.LAT_C128)
+    params[15] = 0
+    params[kdefine._SET_PLAN_] = kdefine._SET_PLAN2_
+    argv = np.zeros(
+        8, dtype=np.float32 if dtype == np.dtype(np.complex64) else np.float64)
+    argv[0], argv[1], argv[2], argv[7] = float(mass), 1.0e-7, 0.1, float(csw)
+    set_ptrs = np.zeros(kdefine._SET_PTRS_SIZE_, dtype=np.int64)
+    args = {
+        name: NumpyTensor(value) for name, value in (
+            ("gauge", gauge_parity),
+            ("even", tensors[0]), ("odd", tensors[1]),
+            ("even_inv", tensors[2]), ("odd_inv", tensors[3]),
+            ("params", params), ("argv", argv), ("set_ptrs", set_ptrs))
+    }
+    kqcu.applyInitQcu(args["set_ptrs"], args["params"], args["argv"])
+    try:
+        params[kdefine._PARITY_] = 0
+        kqcu.applyCloversQcu(
+            args["even"], args["even_inv"], args["gauge"], args["set_ptrs"],
+            args["params"])
+        params[kdefine._PARITY_] = 1
+        kqcu.applyCloversQcu(
+            args["odd"], args["odd_inv"], args["gauge"], args["set_ptrs"],
+            args["params"])
+    finally:
+        kqcu.applyEndQcu(args["set_ptrs"], args["params"])
+    return tuple(tensors)
+
+
+def build_in_run_mg_assets(
+        gauge_full: np.ndarray,
+        lattice: Sequence[int],
+        grid: Sequence[int],
+        local_lattice: Sequence[int],
+        coordinate: Sequence[int],
+        comm: Any,
+        *,
+        mass: float,
+        csw: float,
+        dof: Sequence[int],
+        mg_grid: Sequence[int],
+        nv_iters: int,
+        nv_tol: float,
+        nv_solve_atol: float | None,
+        seed: int,
+        batch_size: int,
+        boundary_phase: Any,
+        dtype: np.dtype,
+        gauge_patch_path: Path | None,
+        device_name: str,
+        verbose: bool = False,
+) -> tuple[tuple[tuple[np.ndarray], ...], dict[str, float]]:
+    """Build the level-1 Legacy-MG hierarchy in-run on every MPI rank.
+
+    This is the production replacement for the dev cache builder: QUDA builds
+    the hierarchy on the fly and never touches a cache, and a propagator group
+    solves many right-hand sides on one hierarchy, so the setup cost is
+    amortised.  The pieces are the same as ``_main_native``'s cache build:
+
+    1. distributed null vectors from ``applyMultigridBuildNullVectorsQcu``;
+    2. the rank's cyclic lonv overlap patch, assembled by an MPI block
+       exchange (``_exchange_lonv_patch``) instead of the write-then-read
+       HDF5 round trip;
+    3. the gauge overlap patch (parallel HDF5 read of the production gauge,
+       or a gather for smeared/LIME inputs);
+    4. the 33-tensor coarse stencil via ``build_coarse_assets``.
+
+    Returns the rank-local asset slabs in the same flat structure as
+    ``mpi/_common.load_coarse_assets(with_left=True)``:
+    ``(lonv, hnn, hdg, sit, None)``.
+    """
+    import argparse
+
+    # The tagged-source QUDA-style setup is what makes the local 33-stencil
+    # build valid with window=8; without it build_coarse_assets silently
+    # leaves the S-layout tensors at zero (the Galerkin 5.0x trap).
+    os.environ.setdefault("PYQCU_MG_QUDA_SETUP", "1")
+    lattice = tuple(int(value) for value in lattice)
+    grid = tuple(int(value) for value in grid)
+    local_lattice = tuple(int(value) for value in local_lattice)
+    mg_grid = tuple(int(value) for value in mg_grid)
+    stats: dict[str, float] = {}
+    entry_stage = time.perf_counter()
+
+    namespace = argparse.Namespace(
+        mass=float(mass), csw=float(csw), dof=list(dof),
+        mg_grid=list(mg_grid), nv_iters=int(nv_iters),
+        nv_tol=float(nv_tol), nv_solve_atol=nv_solve_atol,
+        nv_smooth_steps=0, nv_singular=False, seed=int(seed),
+        boundary_phase=boundary_phase, t_boundary=None,
+        verbose=bool(verbose))
+    phase = tuple(int(value) for value in boundary_phase)
+    patch_spec = tuple(
+        _phase_safe_patch_axis(
+            lattice[axis], local_lattice[axis], coordinate[axis],
+            mg_grid[axis], phase[axis])
+        for axis in range(4))
+    patch_starts = tuple(item[0] for item in patch_spec)
+    patch_extent = tuple(item[1] for item in patch_spec)
+    patch_centers = tuple(item[2] for item in patch_spec)
+    coarse_centers = tuple(
+        patch_centers[axis] // _asset_coarse_step(mg_grid, axis)
+        for axis in range(4))
+    fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    local_coarse = tuple(
+        fine_odd[axis] // mg_grid[axis] for axis in range(4))
+    lonv_patch_starts = tuple(
+        patch_starts[axis] // _asset_coarse_step(mg_grid, axis)
+        for axis in range(4))
+    lonv_patch_extent = tuple(
+        patch_extent[axis] // _asset_coarse_step(mg_grid, axis)
+        for axis in range(4))
+
+    # Phase overlap (2026-12-13): the production HDF5 gauge patch is host I/O
+    # and the patch Clover build is device work; neither depends on the null
+    # vectors.  Read the patch in a background thread under the null-vector
+    # build, then let the Clover build overlap the MPI lonv exchange (the
+    # device is idle there).  The non-HDF5 gather path stays serial because it
+    # uses MPI collectives.
+    gauge_thread = None
+    threaded: dict[str, Any] = {}
+    null_done = None
+    if gauge_patch_path is not None:
+        import threading
+
+        null_done = threading.Event()
+
+        def _gauge_and_clovers() -> None:
+            try:
+                read_stage = time.perf_counter()
+                patch = _hdf5_gauge_patch(
+                    Path(gauge_patch_path), patch_starts, patch_extent, dtype)
+                threaded["gauge_patch"] = patch
+                threaded["gauge_seconds"] = time.perf_counter() - read_stage
+                # Never touch the device while the null builder owns it.
+                null_done.wait()
+                clover_stage = time.perf_counter()
+                threaded["clover_assets"] = _build_patch_clovers(
+                    patch, patch_extent, mass, csw, dtype, device_name)
+                threaded["clover_seconds"] = time.perf_counter() - clover_stage
+            except BaseException as exc:  # noqa: BLE001
+                threaded["error"] = exc
+
+        gauge_thread = threading.Thread(
+            target=_gauge_and_clovers, name="mg-gauge-clover")
+        gauge_thread.start()
+
+    stage = time.perf_counter()
+    null_source = os.environ.get("PYQCU_MG_NULL_SOURCE")
+    if null_source:
+        # Diagnostic: reuse a global blocked lonv (e.g. the 1-rank dump) and
+        # take this rank's slab, so the exchange/stencil path can be tested
+        # with a known-good null space.
+        import h5py
+        with h5py.File(null_source, "r") as handle:
+            global_lonv = handle["lonv"][...]
+        starts = tuple(
+            int(coordinate[axis]) * local_coarse[axis] for axis in range(4))
+        local_lonv = np.ascontiguousarray(global_lonv[
+            :, :,
+            slice(starts[0], starts[0] + local_coarse[0]), :,
+            slice(starts[1], starts[1] + local_coarse[1]), :,
+            slice(starts[2], starts[2] + local_coarse[2]), :,
+            slice(starts[3], starts[3] + local_coarse[3]), :], dtype=dtype)
+        stats["null_vector_total_seconds"] = 0.0
+        stats["null_vector_source"] = "external"
+    else:
+        local_lonv, null_timings = _build_cuda_null_vectors(
+            gauge_full, local_lattice, grid, comm, namespace, dtype)
+        stats.update(null_timings)
+        stats["null_vector_total_seconds"] = time.perf_counter() - stage
+        # Return the null builder's Clover blocks to the driver before the
+        # stencil build allocates its own patch-sized Clover tensors; the torch
+        # caching allocator otherwise keeps both generations resident.
+        import torch as _torch
+        _torch.cuda.empty_cache()
+    if null_done is not None:
+        null_done.set()
+
+    stage = time.perf_counter()
+    lonv_patch = _exchange_lonv_patch(
+        local_lonv, lattice, grid, mg_grid, lonv_patch_starts,
+        lonv_patch_extent, comm, dtype, phase=phase)
+    stats["lonv_exchange_seconds"] = time.perf_counter() - stage
+
+    if gauge_thread is not None:
+        gauge_thread.join()
+        if "error" in threaded:
+            raise threaded["error"]
+        gauge_patch = threaded["gauge_patch"]
+        clover_assets = threaded["clover_assets"]
+        stats["gauge_patch_seconds"] = threaded["gauge_seconds"]
+        stats["clover_patch_seconds"] = threaded["clover_seconds"]
+    else:
+        stage = time.perf_counter()
+        global_gauge = _global_gauge(gauge_full, lattice, grid, comm)
+        gauge_patches = None
+        if int(comm.Get_rank()) == 0:
+            assert global_gauge is not None
+            gauge_patches = []
+            for source_rank in range(int(comm.Get_size())):
+                source_local, _, source_coordinate = local_geometry(
+                    lattice, grid, source_rank)
+                source_spec = tuple(
+                    _phase_safe_patch_axis(
+                        lattice[axis], source_local[axis],
+                        source_coordinate[axis], mg_grid[axis], phase[axis])
+                    for axis in range(4))
+                gauge_patches.append(_periodic_patch(
+                    global_gauge,
+                    tuple(item[0] for item in source_spec),
+                    tuple(item[1] for item in source_spec)))
+            del global_gauge
+        gauge_patch = comm.scatter(gauge_patches, root=0)
+        gauge_patch = np.ascontiguousarray(gauge_patch, dtype=dtype)
+        stats["gauge_patch_seconds"] = time.perf_counter() - stage
+        stage = time.perf_counter()
+        clover_assets = _build_patch_clovers(
+            gauge_patch, patch_extent, mass, csw, dtype, device_name)
+        stats["clover_patch_seconds"] = time.perf_counter() - stage
+
+    stage = time.perf_counter()
+    patch_assets = build_coarse_assets(
+        gauge_patch, patch_extent, float(mass), 1.0 / (2.0 * float(mass) + 8.0),
+        float(csw), dtype, 2, list(dof[:2]), list(mg_grid), int(nv_iters),
+        int(seed), verbose=bool(verbose), local_stencil=True,
+        local_stencil_batch_size=int(batch_size),
+        # The phase-safe patch ends at the twisted global boundary whenever
+        # the window would contain it, so the validated hop-sign path applies
+        # the phase at the right link.
+        boundary_phase=phase,
+        boundary_positions=_boundary_sign_positions(
+            patch_starts, patch_extent, lattice, phase),
+        device_name=device_name,
+        setup_stats=stats, supplied_null_vectors=lonv_patch,
+        clover_assets=clover_assets, validate_galerkin=False)
+    stats["stencil_total_seconds"] = time.perf_counter() - stage
+    del lonv_patch, gauge_patch
+
+    local_assets = tuple(
+        _asset_patch_view(value[0], name, coarse_centers, local_coarse)
+        for name, value in zip(LEGACY_MG_ASSET_NAMES, patch_assets))
+    # Authoritative wall: the phase seconds overlap (gauge read under the
+    # null build, Clover build under the lonv exchange), so their sum
+    # overstates the cost.
+    stats["total_seconds"] = time.perf_counter() - entry_stage
+    # Match mpi/_common.load_coarse_assets(with_left=True): a flat 5-tuple
+    # whose optional left null-vector slot is empty (the in-run builder does
+    # not build the Petrov-Galerkin pair yet).
+    return local_assets + (None,), stats
 
 
 def _periodic_dataset_ranges(
@@ -644,8 +1191,14 @@ def _build_cuda_null_vectors(
     params[define._SET_INDEX_] = 0
     params[define._SET_PLAN_] = define._SET_PLAN2_
     params[define._SEED_] = int(args.seed)
+    if getattr(args, "nv_solve_atol", None) is not None:
+        # Separate the inner S^-1 tolerance from the outer gate; unset keeps
+        # the historical C++ coupling (inner atol = nv_tol).
+        os.environ["PYQCU_MG_NV_INNER_ATOL"] = repr(
+            float(args.nv_solve_atol))
     argv = define.make_argv(
-        float(args.mass), csw=float(args.csw), atol=1.0e-7,
+        float(args.mass), csw=float(args.csw),
+        atol=float(getattr(args, "nv_solve_atol", None) or 1.0e-7),
         data_type=int(params[define._DATA_TYPE_]))
     set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
     set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
@@ -726,8 +1279,12 @@ def _build_kupl_null_vectors(
     argv = np.zeros(
         8, dtype=np.float32 if dtype == np.dtype(np.complex64)
         else np.float64)
+    if getattr(args, "nv_solve_atol", None) is not None:
+        os.environ["PYQCU_MG_NV_INNER_ATOL"] = repr(
+            float(args.nv_solve_atol))
     argv[0], argv[1], argv[2], argv[7] = (
-        args.mass, 1.0e-7, 0.1, args.csw)
+        args.mass, float(getattr(args, "nv_solve_atol", None) or 1.0e-7),
+        0.1, args.csw)
     # 101 slots: slot 100 is the shared boundary-phase word read by
     # make_geometry(); a short array turns it into an out-of-bounds read.
     set_ptrs = np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
@@ -825,6 +1382,55 @@ def _drop_file_cache(path: Path) -> None:
         pass
     finally:
         os.close(descriptor)
+
+
+def _boundary_sign_positions(
+    patch_starts: Sequence[int],
+    patch_extent: Sequence[int],
+    lattice: Sequence[int],
+    phase: Sequence[int],
+) -> tuple[int, ...]:
+    """Patch-local hop-sign positions for the tagged stencil build.
+
+    For each direction: ``(back, forward)`` site coordinates at which the hop
+    sign applies, or ``(-1, -1)`` when the direction is untwisted or the
+    patch does not contain the global boundary link.  With the historical
+    patch-edge window this reduces to ``(0, extent - 1)`` — the kernel
+    default — so the solver path is unaffected.
+    """
+    positions: list[int] = []
+    for axis in range(4):
+        extent = int(patch_extent[axis])
+        if int(phase[axis]) == 1:
+            positions.extend((-1, -1))
+            continue
+        index = ((int(lattice[axis]) - 1 - int(patch_starts[axis]))
+                 % int(lattice[axis]))
+        if index < extent:
+            positions.extend(((index + 1) % extent, index))
+        else:
+            positions.extend((-1, -1))
+    return tuple(positions)
+
+
+def _phase_safe_patch_axis(
+    global_extent: int,
+    local_extent: int,
+    coordinate: int,
+    block: int,
+    phase: int,
+) -> tuple[int, int, int]:
+    """Single patch-geometry entry point for the tagged stencil build.
+
+    The historical cyclic window is used for every rank.  The tagged setup
+    applies the hop signs at the site positions passed via
+    ``PYQCU_MG_BOUNDARY_POS`` (see ``_boundary_sign_positions``), so a window
+    that contains the twisted global boundary in its interior is exact and no
+    full-axis fallback is needed.  The helper is kept as the one place that
+    computes the patch window so the exchange, the gauge read, the sign
+    positions and the asset extraction can never drift apart.
+    """
+    return _patch_axis(global_extent, local_extent, coordinate, block)
 
 
 def _patch_axis(
@@ -947,9 +1553,11 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
         setup_seconds = time.perf_counter() - stage
 
         shapes = legacy_mg_cache_shapes(lattice, args.mg_grid, args.dof[:2])
+        phase = _resolve_boundary_phase(args)
         patch_spec = tuple(
-            _patch_axis(lattice[axis], local[axis], coordinate[axis],
-                        int(args.mg_grid[axis]))
+            _phase_safe_patch_axis(
+                lattice[axis], local[axis], coordinate[axis],
+                int(args.mg_grid[axis]), phase[axis])
             for axis in range(4))
         patch_starts = tuple(item[0] for item in patch_spec)
         patch_extent = tuple(item[1] for item in patch_spec)
@@ -1022,9 +1630,10 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                 source_local, _, source_coordinate = local_geometry(
                     lattice, grid, source_rank)
                 source_spec = tuple(
-                    _patch_axis(
+                    _phase_safe_patch_axis(
                         lattice[axis], source_local[axis],
-                        source_coordinate[axis], int(args.mg_grid[axis]))
+                        source_coordinate[axis], int(args.mg_grid[axis]),
+                        phase[axis])
                     for axis in range(4))
                 gauge_patches.append(_periodic_patch(
                     global_gauge,
@@ -1050,18 +1659,26 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                 dir_ignore=int(args.stout_dir_ignore))
             gauge_patch = _patch.detach().cpu().numpy()
             del _patch
-        stencil_stats: dict[str, Any] = {}
-        stage = time.perf_counter()
-        # The overlap patch is an independent serial geometry: grid=1x1x1x1
-        # and no halo path. The CUDA local-stencil entry checks that geometry
-        # rather than MPI_COMM_WORLD size, so every rank can build its patch on
-        # its own GPU without entering CUDA halo collectives.
+        # The phase-safe patch spec above expands any window that would
+        # contain the twisted global boundary to the full axis, so the
+        # validated hop-sign path applies the phase at the right link.  The
+        # Clover stays periodic (the phase is a hopping twist, not a change
+        # of the Clover field).
         if args.build_device == "cuda":
             cuda_local_rank = _cuda_local_rank(comm)
             os.environ["PYQCU_MPI_DEVICE_ID"] = str(cuda_local_rank)
             stencil_device = f"cuda:{cuda_local_rank}"
         else:
             stencil_device = "cpu"
+        patch_clovers = _build_patch_clovers(
+            gauge_patch, patch_lattice, args.mass, args.csw, dtype,
+            stencil_device)
+        stencil_stats: dict[str, Any] = {}
+        stage = time.perf_counter()
+        # The overlap patch is an independent serial geometry: grid=1x1x1x1
+        # and no halo path. The CUDA local-stencil entry checks that geometry
+        # rather than MPI_COMM_WORLD size, so every rank can build its patch on
+        # its own GPU without entering CUDA halo collectives.
         # Optional Petrov-Galerkin pair (--petrov): the LEFT null vectors are
         # derived from the supplied RIGHT ones as U_i = S v_i / |S v_i|, which
         # makes A_c = U^dag S V Hermitian positive semi-definite at the uniform
@@ -1076,9 +1693,14 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             args.dof[:2], list(args.mg_grid), args.nv_iters, args.seed,
             verbose=bool(args.verbose), local_stencil=True,
             local_stencil_batch_size=args.batch_size,
-            boundary_phase=_resolve_boundary_phase(args),
+            # The phase word stays on; the positions tell the kernel where
+            # the global boundary link actually sits inside the patch.
+            boundary_phase=phase,
+            boundary_positions=_boundary_sign_positions(
+                patch_starts, patch_extent, lattice, phase),
             device_name=stencil_device,
             setup_stats=stencil_stats, supplied_null_vectors=lonv_patch,
+            clover_assets=patch_clovers,
             build_left=bool(args.petrov), return_left=bool(args.petrov),
             validate_galerkin=False)
         stencil_seconds = time.perf_counter() - stage

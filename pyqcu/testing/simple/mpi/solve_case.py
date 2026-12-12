@@ -147,6 +147,7 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
             # by the windowed native-stout job): every rank reads only its
             # own slab, so the launcher must not materialise 19 GB first.
             metadata = read_h5_metadata(source_input)
+            expected_gauge_sha = None
             gauge_format = "HDF5 (direct rank slab)"
         else:
             raise ValueError(
@@ -958,6 +959,11 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--coarse-max-iter", str(args.coarse_max_iter),
         "--coarse-tol-factor", str(args.coarse_tol_factor),
         "--nv-iters", str(args.nv_iters),
+        "--nv-tol", str(getattr(args, "nv_tol", 1.0e-2)),
+        *(["--nv-solve-atol", str(args.nv_solve_atol)]
+          if getattr(args, "nv_solve_atol", None) is not None else []),
+        "--build-batch-size",
+        str(getattr(args, "build_batch_size", 32)),
         *(["--two-stage"] if getattr(args, "two_stage", False) else []),
         "--two-stage-atol", str(getattr(args, "two_stage_atol", 1.0e-4)),
         "--two-stage-max-iter",
@@ -1162,6 +1168,19 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "with the same true residual.")
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
+    parser.add_argument(
+        "--nv-tol", type=float, default=1.0e-2,
+        help="outer null-vector gate of the in-run hierarchy build")
+    parser.add_argument(
+        "--nv-solve-atol", type=float, default=None,
+        help="inner S^-1 tolerance of every null-vector iteration step; "
+             "unset keeps the C++ coupling inner atol = --nv-tol")
+    parser.add_argument(
+        "--in-run-setup", action="store_true",
+        help=("build the multigrid hierarchy on the fly in the solve run "
+              "(QUDA-style production semantics: no cache read or write).  "
+              "This is the default whenever --coarse-cache is absent; the "
+              "flag forces it even when a cache path is given"))
     parser.add_argument("--two-stage", action="store_true",
                         help="In-process complex64 MG stage supplies the "
                              "complex128 initial guess (reuses the c64 cache)")
@@ -1469,8 +1488,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     cache_path: Path | None = None
     coarse_chain: list[dict[str, Any]] = []
     if args.levels > 1 and args.restart != 0:
-        cache_path = _finest_cache_path(args, case)
-        coarse_chain = _build_coarse_cache(args, case, cache_path)
+        # Production semantics (2026-12-13): QUDA builds the hierarchy on the
+        # fly and never reads or writes a cache, because one hierarchy serves
+        # every right-hand side of a propagator group and the cache I/O costs
+        # more than the setup it saves.  With no --coarse-cache the worker
+        # therefore builds the level-1 hierarchy in-run; an explicit cache
+        # path keeps the dev reuse workflow.
+        in_run_setup = (bool(getattr(args, "in_run_setup", False))
+                        or (not args.coarse_cache and args.backend == "cuda"))
+        if in_run_setup:
+            if args.levels > 2 or args.coarse_cache_level:
+                raise RuntimeError(
+                    "the in-run MG setup supports --levels 2 only; deeper "
+                    "hierarchies still need --coarse-cache")
+            print("PYQCU::SIMPLE::MPI_SOLVE:\n in-run MG setup "
+                  "(no coarse cache read or write)", flush=True)
+        else:
+            cache_path = _finest_cache_path(args, case)
+            coarse_chain = _build_coarse_cache(args, case, cache_path)
     _case_mark("coarse-cache-check")
 
     output = (

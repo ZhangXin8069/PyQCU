@@ -261,6 +261,19 @@ def main(argv=None) -> int:
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
     parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
     parser.add_argument("--nv-iters", type=int, default=1)
+    parser.add_argument(
+        "--nv-tol", type=float, default=1.0e-2,
+        help="outer null-vector inverse-iteration gate (default 1e-2, the "
+             "historical single-rank value; the MPI builder defaults to 1e-4). "
+             "Swept together with --nv-solve-atol in the MG-setup task.")
+    parser.add_argument(
+        "--nv-solve-atol", type=float, default=None,
+        help="inner Krylov tolerance for each S^-1 application in the "
+             "null-vector builder (argv[1]; historical hardcoded 1e-7).  "
+             "Loosening it trades coarse-space accuracy for setup time; the "
+             "MG-setup optimization task sweeps it against the outer "
+             "null-vector gate --nv-tol (1e-4 default) and the production "
+             "V-cycle quality.")
     parser.add_argument("--seed", type=int, default=42)
     phase_group = parser.add_mutually_exclusive_group()
     phase_group.add_argument(
@@ -395,7 +408,10 @@ def main(argv=None) -> int:
         device_name=args.build_device, setup_stats=setup_stats,
         boundary_phase=boundary_phase,
         build_left=bool(args.build_left), return_left=bool(args.build_left),
-        left_mode=("gamma5" if args.left_gamma5 else "sv"))
+        left_mode=("gamma5" if args.left_gamma5 else "sv"),
+        solve_atol=(None if args.nv_solve_atol is None
+                    else float(args.nv_solve_atol)),
+        nv_tol=float(args.nv_tol))
     elapsed = time.perf_counter() - started
     asset_names = ("lonv", "hnn", "hdg", "sit")
     if args.build_left:

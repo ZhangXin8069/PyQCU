@@ -583,7 +583,8 @@ def build_local_null_vectors(wrapped, params: np.ndarray, argv: np.ndarray,
         status = qcu.applyMultigridBuildNullVectorsQcu(
             null_arg, wrapped["gauge"], wrapped["even"], wrapped["odd"],
             wrapped["even_inv"], wrapped["odd_inv"], set_ptrs_arg, params_arg,
-            E, e, *fine_odd, *coarse, max(1, int(nv_iters)), int(seed), NV_TOL_DEFAULT)
+            E, e, *fine_odd, *coarse, max(1, int(nv_iters)), int(seed),
+            NV_TOL_DEFAULT if nv_tol is None else float(nv_tol))
     finally:
         qcu.applyEndQcu(set_ptrs_arg, params_arg)
     seconds = time.perf_counter() - started
@@ -872,7 +873,22 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         clover_assets: (
                             tuple[np.ndarray, np.ndarray, np.ndarray,
                                   np.ndarray] | None) = None,
-                        boundary_phase: int | Sequence[int] | None = None):
+                        boundary_phase: int | Sequence[int] | None = None,
+                        boundary_positions: Sequence[int] | None = None,
+                        solve_atol: float | None = None,
+                        nv_tol: float | None = None):
+    """Build the two-level coarse assets.
+
+    ``solve_atol`` separates the inner Krylov tolerance used for each S^-1
+    application from the outer null-vector gate ``nv_tol``.  The C++ builder
+    historically coupled them (it overwrote argv[_ATOL_] with nv_tol); it now
+    reads ``PYQCU_MG_NV_INNER_ATOL`` when set, which this function exports
+    whenever ``solve_atol`` is not None.  ``None`` (default) keeps the
+    historical coupling bit for bit.  The MG-setup optimization task sweeps
+    both because the inner solve dominates the setup wall time.
+    """
+    if solve_atol is not None:
+        os.environ["PYQCU_MG_NV_INNER_ATOL"] = repr(float(solve_atol))
     if levels != 2:
         raise ValueError("the independent simple MG fixture supports two levels")
     if boundary_phase is not None and not isinstance(
@@ -1001,7 +1017,8 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         params[define._MG_LEVEL1_T_] = coarse_nv[3]
         params[define._SEED_] = int(seed)
         argv = define.make_argv(
-            float(mass), csw=float(csw), atol=1.0e-7,
+            float(mass), csw=float(csw),
+            atol=(1.0e-7 if solve_atol is None else float(solve_atol)),
             data_type=int(params[DATA_TYPE]))
         set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
         if boundary_phase is not None:
@@ -1012,12 +1029,39 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 tools.encode_boundary_phase(boundary_phase))
         qcu.applyInitQcu(set_ptrs, params, argv)
         try:
-            params[define._PARITY_] = 0
-            qcu.applyCloversQcu(
-                clover_even, clover_even_inv, gauge_device, set_ptrs, params)
-            params[define._PARITY_] = 1
-            qcu.applyCloversQcu(
-                clover_odd, clover_odd_inv, gauge_device, set_ptrs, params)
+            if clover_assets is None:
+                params[define._PARITY_] = 0
+                qcu.applyCloversQcu(
+                    clover_even, clover_even_inv, gauge_device, set_ptrs,
+                    params)
+                params[define._PARITY_] = 1
+                qcu.applyCloversQcu(
+                    clover_odd, clover_odd_inv, gauge_device, set_ptrs,
+                    params)
+            else:
+                # Supplied Clover terms: the caller built them from the
+                # *unflipped* periodic gauge (the boundary phase is a hopping
+                # twist, not a change of the Clover field; QUDA's
+                # loadCloverQuda likewise forces a periodic T).  The gauge
+                # passed here may carry a folded boundary link for the dslash.
+                supplied = tuple(clover_assets)
+                if len(supplied) != 4:
+                    raise ValueError(
+                        "clover_assets must hold (even, odd, even_inv, odd_inv)")
+                for target, array in zip(
+                        (clover_even, clover_odd, clover_even_inv,
+                         clover_odd_inv), supplied):
+                    if isinstance(array, torch.Tensor):
+                        value = array.to(device=device, dtype=torch_dtype)
+                    else:
+                        value = torch.from_numpy(np.ascontiguousarray(
+                            array, dtype=dtype)).to(
+                                device=device, dtype=torch_dtype)
+                    if tuple(value.shape) != tuple(target.shape):
+                        raise ValueError(
+                            f"supplied Clover asset {tuple(value.shape)} does "
+                            f"not match {tuple(target.shape)}")
+                    target.copy_(value)
             params[define._SET_PLAN_] = define._SET_PLAN1_
             if verbose and supplied_null_vectors is None:
                 print(
@@ -1029,7 +1073,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     null_vectors, gauge_device, clover_even, clover_odd,
                     clover_even_inv, clover_odd_inv, set_ptrs, params, E, e,
                     *fine_odd, *coarse_nv, max(1, nv_iters), seed,
-                    NV_TOL_DEFAULT)
+                    NV_TOL_DEFAULT if nv_tol is None else float(nv_tol))
             timings["null_vector_seconds"] = time.perf_counter() - stage
             fine_ortho = fine_full if a_basis else fine_odd
             if os.environ.get("PYQCU_MG_BLOCK_ORTHO", "1") not in ("0", ""):
@@ -1145,11 +1189,22 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         "PYQCU::CUDA::MG_SETUP:\n C++ stencil start",
                         flush=True)
                 stage = time.perf_counter()
-                qcu.applyMultigridBuildStencilLocalQcu(
-                    sitting, hop_nn, hop_diag, null_vectors, gauge_device,
-                    clover_even, clover_odd, clover_even_inv, clover_odd_inv,
-                    set_ptrs, params, E, e, *stencil_geometry, 8,
-                    local_stencil_batch_size, null_vectors_left)
+                # Patch-local hop-sign positions: the tagged build may run on
+                # a cyclic patch whose window contains the global boundary in
+                # its interior.  Set them only for this synchronous call so a
+                # later solve in the same process keeps the default edges.
+                if boundary_positions is not None:
+                    os.environ["PYQCU_MG_BOUNDARY_POS"] = ",".join(
+                        str(int(value)) for value in boundary_positions)
+                try:
+                    qcu.applyMultigridBuildStencilLocalQcu(
+                        sitting, hop_nn, hop_diag, null_vectors, gauge_device,
+                        clover_even, clover_odd, clover_even_inv,
+                        clover_odd_inv, set_ptrs, params, E, e,
+                        *stencil_geometry, 8, local_stencil_batch_size,
+                        null_vectors_left)
+                finally:
+                    os.environ.pop("PYQCU_MG_BOUNDARY_POS", None)
                 timings["stencil_seconds"] = time.perf_counter() - stage
                 if validate_galerkin and not a_basis:
                     stage = time.perf_counter()

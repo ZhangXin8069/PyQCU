@@ -353,6 +353,9 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         verbose=1, grid=args.grid)
     _setup_mark("runtime-init")
     gauge = torch.from_numpy(gauge_np).to(device=device, dtype=tensor_dtype)
+    # The host parity copy is only a staging buffer for the device tensor; at
+    # L48 it is ~0.8 GB per rank and the per-task cgroup is 13.5 GB.
+    del gauge_np
     _setup_mark("gauge-to-device")
     if int(getattr(args, "stout_nstep", 0)) > 0:
         # The worker gauge is KUPL parity-compressed [2,3,3,4,x,y,z,t/2];
@@ -406,6 +409,64 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
               else (1, 1, 1, int(args.t_boundary))))
     runtime.set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
         _tools.encode_boundary_phase(boundary_phase))
+
+    # Production MG semantics (2026-12-13): QUDA builds the multigrid
+    # hierarchy on the fly and never reads or writes a cache; one hierarchy
+    # serves every right-hand side of the propagator group.  When no
+    # --coarse-cache is given the worker builds the level-1 hierarchy in-run
+    # from the distributed null vectors.  The lonv overlap patch is assembled
+    # by an MPI block exchange instead of the dev builder's write-then-read
+    # HDF5 round trip, and the gauge patch is a parallel HDF5 read of the
+    # production gauge (or a gather for smeared/LIME inputs).
+    in_run_assets = None
+    in_run_stats = None
+    if (args.levels > 1 and args.restart != 0 and not args.coarse_cache
+            and args.backend == "cuda"):
+        from pyqcu.testing.simple.mpi._distributed_mg_cache import (
+            build_in_run_mg_assets,
+        )
+        _in_run_dtype = (
+            np.dtype(np.complex64)
+            if os.environ.get("PYQCU_MG_COARSE_C64") == "1" else numpy_dtype)
+        _in_run_gauge = gauge_local
+        if int(getattr(args, "stout_nstep", 0)) > 0:
+            # The hierarchy must be built from the same smeared gauge the
+            # solve uses; gauge_local is the unsmeared input in that case.
+            from pyqcu.testing.simple._layouts import kupl_gauge_to_qcu
+            _in_run_gauge = kupl_gauge_to_qcu(
+                gauge.detach().cpu().numpy())
+        _gauge_patch_path = None
+        if (int(getattr(args, "stout_nstep", 0)) == 0
+                and gauge_path.suffix.lower() in (".h5", ".hdf5")):
+            _gauge_patch_path = gauge_path
+        in_run_assets, in_run_stats = build_in_run_mg_assets(
+            _in_run_gauge, args.lat, args.grid, local_lattice, coordinate,
+            comm, mass=args.mass, csw=args.csw, dof=args.dof,
+            mg_grid=args.mg_grid, nv_iters=args.nv_iters,
+            nv_tol=args.nv_tol, nv_solve_atol=args.nv_solve_atol,
+            seed=args.seed, batch_size=args.build_batch_size,
+            boundary_phase=boundary_phase, dtype=_in_run_dtype,
+            gauge_patch_path=_gauge_patch_path,
+            device_name=str(device), verbose=bool(args.verbose))
+        del _in_run_gauge
+        # The full host gauge is not needed after the hierarchy build (the
+        # solve runs from the device tensor); release it for the L48 budget.
+        del gauge_local
+        torch.cuda.empty_cache()
+        _dump_assets = os.environ.get("PYQCU_MG_DUMP_ASSETS")
+        if _dump_assets:
+            # Dev-only: write this rank's in-run assets so they can be
+            # compared against the dev cache builder's global datasets.
+            import h5py
+            _dump_path = Path(_dump_assets)
+            if int(comm.Get_size()) > 1:
+                _dump_path = _dump_path.with_name(
+                    f"{_dump_path.stem}.rank{int(rank)}{_dump_path.suffix}")
+            with h5py.File(_dump_path, "w") as _handle:
+                for _name, _value in zip(
+                        ("lonv", "hnn", "hdg", "sit"), in_run_assets[:4]):
+                    _handle.create_dataset(_name, data=_value)
+        _setup_mark("in-run-mg-setup")
 
     # Optional in-process two-stage refinement (mixed precision, QUDA style):
     # a cheap complex64 solve supplies the initial guess for the complex128
@@ -469,7 +530,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     coarse_refs: list[torch.Tensor] = []
     coarse_pair = "galerkin-v"
     use_coarse = args.levels > 1 and args.restart != 0
-    if use_coarse:
+    if use_coarse and args.coarse_cache:
         # A hierarchy is only reusable for the operator it was built from:
         # verify the full manifest identity (gauge digest, discretisation
         # parameters, boundary phase and stout record) before loading assets.
@@ -581,11 +642,16 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         runtime.params[define._MG_MU_PRE_] = (
             int(args.mu_pre) if int(args.mu_pre) > 0 else -1)
     if use_coarse:
-        cache_paths = [args.coarse_cache, *args.coarse_cache_level]
-        if len(cache_paths) < args.levels - 1:
+        cache_paths = ([args.coarse_cache, *args.coarse_cache_level]
+                       if args.coarse_cache else [])
+        if in_run_assets is None and len(cache_paths) < args.levels - 1:
             raise ValueError(
                 f"levels={args.levels} requires {args.levels - 1} coarse "
                 f"caches, got {len(cache_paths)}")
+        if in_run_assets is not None and args.levels > 2:
+            raise ValueError(
+                "the in-run hierarchy build supports --levels 2 only; deeper "
+                "hierarchies still need --coarse-cache")
         runtime.params[define._MG_NUM_LEVEL_] = args.levels
         # Runtime vectors are parity-compressed in time.  Slice caches in that
         # same geometry instead of relying on h5py to clip a full-T request.
@@ -595,9 +661,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         coarse_starts = [
             int(starts[0]), int(starts[1]), int(starts[2]),
             int(starts[3]) // 2]
-        for level_index, cache_path in enumerate(
-                cache_paths[:args.levels - 1], start=1):
-            if not cache_path:
+        for level_index in range(1, args.levels):
+            cache_path = (cache_paths[level_index - 1]
+                          if level_index <= len(cache_paths) else None)
+            if not cache_path and in_run_assets is None:
                 raise ValueError(
                     f"CUDA multigrid level {level_index} requires a cache")
             coarse_local = [
@@ -614,7 +681,9 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 np.dtype(np.complex64) if _coarse_c64 else numpy_dtype)
             _asset_torch_dtype = (
                 torch.complex64 if _coarse_c64 else tensor_dtype)
-            if level_index == 1 and _coarse_prefetch is not None:
+            if in_run_assets is not None and level_index == 1:
+                assets = in_run_assets
+            elif level_index == 1 and _coarse_prefetch is not None:
                 assets = _coarse_prefetch.result()
                 if _prefetch_pool is not None:
                     _prefetch_pool.shutdown(wait=False)
@@ -656,7 +725,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             coarse_refs.extend((lonv, hnn, hdg, sit))
             if left_tensor is not None:
                 coarse_refs.append(left_tensor)
-            _drop_file_cache(Path(cache_path))
+            if cache_path:
+                _drop_file_cache(Path(cache_path))
             _setup_mark(f"coarse-load-L{level_index}")
             base = define._SET_PTRS_COARSE_BASE_ + 4 * (level_index - 1)
             runtime.set_ptrs[base + 0] = lonv.data_ptr()
@@ -1280,6 +1350,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         "mg_grid": list(args.mg_grid),
         "restart": args.restart,
         "coarse_cache": args.coarse_cache,
+        "in_run_setup": in_run_stats,
         "wall_seconds": solve_seconds,
         "second_source": second_source,
         "second_solve_seconds": second_solve_seconds,
@@ -2235,6 +2306,20 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "with the same true residual.")
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
     parser.add_argument("--nv-iters", type=int, default=1)
+    parser.add_argument(
+        "--nv-tol", type=float, default=1.0e-2,
+        help=("outer null-vector gate for the in-run hierarchy build "
+              "(production caches were built with 1e-2); ignored when "
+              "--coarse-cache is given"))
+    parser.add_argument(
+        "--nv-solve-atol", type=float, default=None,
+        help=("inner S^-1 Krylov tolerance for every null-vector iteration "
+              "step (argv[1]); unset keeps the C++ coupling inner atol = "
+              "--nv-tol.  Ignored when --coarse-cache is given"))
+    parser.add_argument(
+        "--build-batch-size", type=int, default=32,
+        help=("coarse-stencil batch size of the in-run hierarchy build; "
+              "ignored when --coarse-cache is given"))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=1)
