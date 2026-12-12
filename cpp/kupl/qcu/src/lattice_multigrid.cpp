@@ -1560,6 +1560,22 @@ void LatticeSet<Real>::build_local_stencil_serial(
                 }
               }
             }
+            if (c_linear == 0 && probe == 0) {
+              const GaugeView<Real> gview =
+                  local_gauge(other, 0, center[0] * block[0],
+                              center[1] * block[1], center[2] * block[2],
+                              center[3] * block[3]);
+              for (int row = 0; row < kColor; ++row) {
+                for (int column = 0; column < kColor; ++column) {
+                  const C &value =
+                      gview.data[(static_cast<int64_t>(row) * kColor +
+                                  column) * gview.matrix_stride];
+                  std::fprintf(handle, "g %d %d %.17g %.17g\n", row, column,
+                               static_cast<double>(value.real()),
+                               static_cast<double>(value.imag()));
+                }
+              }
+            }
             std::fclose(handle);
           }
         }
@@ -2726,6 +2742,22 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                       }
                       ++dump_slot;
                     }
+                  }
+                }
+              }
+              if (center == 0 && probe == 0) {
+                const std::array<int, kDim> gpoint = {
+                    base[0], base[1], base[2], base[3]};
+                const GaugeView<Real> gview =
+                    gauge_view(gpoint, other, 0, unit);
+                for (int row = 0; row < kColor; ++row) {
+                  for (int column = 0; column < kColor; ++column) {
+                    const C &value =
+                        gview.data[(static_cast<int64_t>(row) * kColor +
+                                    column) * gview.matrix_stride];
+                    std::fprintf(handle, "g %d %d %.17g %.17g\n", row,
+                                 column, static_cast<double>(value.real()),
+                                 static_cast<double>(value.imag()));
                   }
                 }
               }
