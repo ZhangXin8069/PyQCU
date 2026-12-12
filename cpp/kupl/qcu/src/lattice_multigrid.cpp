@@ -187,7 +187,7 @@ void LatticeSet<Real>::pack_coarse_direction(
           input[static_cast<int64_t>(e) * volume + site];
     }
     if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
-        (direction == 6 || direction == 7)) {
+        (direction == 6 || direction == 7 || direction == 16)) {
       std::fprintf(stderr,
                    "HALO_PACK rank=%d dir=%d face=%lld site=(%d,%d,%d,%d) "
                    "v0=(%.9g,%.9g)\n",
@@ -601,7 +601,7 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
     if (direction >= 0) {
       const int64_t face = coarse_face_index(direction, target, dims);
       if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
-          (direction == 6 || direction == 7)) {
+          (direction == 6 || direction == 7 || direction == 16)) {
         const auto &halo = coarse_halo_recv_[direction];
         const std::size_t index =
             static_cast<std::size_t>(coarse_halo_offsets_[direction] +

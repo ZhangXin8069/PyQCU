@@ -1014,6 +1014,17 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   （0.0495）→ 缺陷不在 t halo 数据，而在**对角方向（24 个）或粗
   dslash 在 4-rank 的其余环节**（mg4 4-rank 通过、1-rank 通过）。
   下一步：dump 对角方向（如 dir 16 = x+t）的 pack/read 值。
+  **对角 halo 与 tile 复核（2026-12-13 16:4x）**：
+  `apply_multigrid_coarse_dslash_wide` 的 tile 循环**逐站点更新坐标与
+  neighbor 视图**（t 最快递增）✓；对角视图仅在**两个分布维**同时
+  越界时触发，t-only [1,1,1,4] 下**没有任何对角 halo 读取**——而
+  t-only 4-rank 仍失败（0.0495）。结合 t 轴 halo 数据已验证一致、
+  细层算符（solve 收敛 8.6e-13）与 stencil 构建（patch+串行）均正确：
+  **残余缺陷在 verify 的 R A P 侧或粗算符的其余环节**（非 halo 数据、
+  非对角、非分维）。下一步：把 verify 的 `coarse_galerkin`（R A P）
+  与 `coarse_direct`（A_c）逐站点 dump 对比，定位是 R、A 还是 P 的
+  4-rank 行为。
+
 
 
 
