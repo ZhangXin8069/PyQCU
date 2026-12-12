@@ -1,0 +1,936 @@
+# 任务书 v202612120024 — S 版 V-cycle（第一）与 setup（第二）加速
+
+本文件是 2026-12-12 00:24 起的**S 版（Legacy-MG，33 块 Schur Galerkin）
+专项优化任务书**。2026-12-12 00:3x 用户指示：**S 版 V-cycle 优化为第一
+优先级，S 版 setup 耗时加速为第二优先级，其余任务项按此顺序整理后顺延。**
+U1 总任务、A 版迁移状态与全量历史仍在 `logs/v20261212.txt`（承接
+`logs/v20261211.txt`）；**执行纪律与环境约束沿用 `logs/v20261212.txt`
+§5（违反即失败）。**
+
+## 1. 范围与目标
+
+**总目标（2026-12-12 00:3x 用户指示）：把 cuda-qcu 的 MG 优化到 AC9R 生产
+场景下的最佳性能；硬性验收为「同等配置下的 qcu-bistabcg 的 10×」。**
+
+- 对象主体：AC9R 的 cuda-qcu（S 版 Legacy-MG 为现役路径，A 版为迁移路径）。
+- 第一优先级：**V-cycle 加速**（粗层 33 块算子主导的每 cycle 成本）。
+- 第二优先级：**setup 加速**（离线 cache 构建与会话内 setup 分别定义、
+  分别优化，报告不得混用口径）。
+- 顺延项：A 版 E16 分块 demux、4 rank A 粗层 halo、A 版外层/预条件、
+  S5 回归归档（见 `logs/v20261212.txt` §3 与 §7）；本阶段不改 S 版
+  33 块精确性。
+
+### 1.1 10× 验收口径（统一生产场景）
+
+- 物理输入：L24（24³×64）生产 gauge（stout1 ρ=0.125）、t 反周期、
+  mass −0.277、csw 1.160920226、c128、atol 1e-9、独立真残差 ≤1e-9。
+- 配置：单节点 4 DCU、4 rank、grid [2,1,2,1]、OMP 4；源统一用
+  perambulator 式 t=0 与 t=6 Laplace 本征矢（自旋对角 MRHS），
+  点源/随机源只能做正确性辅助，不能进 10× 表。
+- 计分：solve 墙钟（不含 setup-A、独立真残差重算与 HDF5 写），稳态
+  ≥3 样本取 median（并报 min/max）；BiCGStab 与 MG 必须同 gauge、同源、
+  同 atol、同 rank 数、同机器。
+- 基线现状（2026-12-12 00:4x，作业 75481135，4 rank/4 DCU，同
+  gauge/源/atol；报告 `data/l24-prod/cuda_bistabcg_4r_t0.json` /
+  `..._t6.json`）：
+  - t=0：**916 it / 13.434 s / 6.946e-10 PASS**；
+  - t=6：900 it / 13.217 s / 1.423e-9（native 在 900 次判收敛，独立真残差
+    未过 1e-9 门；需收紧 atol 复测一条过门基线，预计 ≥13.2 s）。
+  - 1 rank/1 DCU 历史：914 it / 13.09 s → **BiCGStab 1→4 rank 几乎无加速**
+    （halo/带宽受限）。因此 10× 绝对目标：t=0 ≤ **1.34 s**，t=6 ≈1.32 s。
+- 差距：现行库 t=0 稳态 **13.98 s**（grid2，67 cycle；历史 11.78 s
+  未复现，见 §4.8）距 1.34 s 差 **10.4×**；**grid [4,4,4,4] +
+  `PYQCU_MG_FINE64=1` 已把 t=0 降到 5.487 s（真残差 9.113e-10 PASS，
+  §1.2/§4.15）**，距 1.34 s 差 **4.1×**。当前 MG/BiCGStab：
+  grid2 0.96×、grid4 1.97×、grid4+fine64 **2.45×**；10× 目标还差 ~4×。
+- **结构性约束（§4.8 实测）**：V-cycle 13.31 s = coarse_solve 8.87 s
+  + 其余 4.44 s（post-smoother/prolong/restrict）。即使 coarse_solve
+  归零，solve 仍有 ~5 s；因此 10× 必须同时削减 post-smoother 的 fine
+  matvec（更强粗空间把 mu 降下来，或更便宜的平滑算子），单靠粗层优化
+  不可能达标。
+
+### 1.2 当前最佳配置（2026-12-12 01:5x，grid [4,4,4,4]）
+
+| 项 | 值 |
+|---|---|
+| cache | `cache_c128_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（2.06 GB；coarse 6³×8，**E20**/nv3；worker 以 c64 加载 + `PYQCU_MG_COARSE_C64=1`） |
+| 求解参数 | levels 2、outer FGMRES、smoother MR、mu_pre 0 / **mu_post 8**、cmi 8、ctol 1e9、restart 5、nv_iters 3（mu10 为保守裕度选项：4.415/4.423 s，残差 4.88/4.22e-10 worker PASS） |
+| 拓扑 | 4 rank / grid [2,1,2,1] / 4 DCU / OMP 4 |
+| 源 | t=0 Laplace 本征矢（生产点） |
+| **solve 稳态（mixed+fine64，atol 5e-10，warmup1/repeat3）** | **4.279 s**（4.293/4.278/4.279，MAD 0.0007），真残差 **4.779e-10（worker PASS）**，49 V-cycle |
+| atol=1e-9 的问题 | E20+fine64 的残差在运行间 0.92–1.26e-9 漂移（mu10 4.841/1.241e-9、mu8 4.800/1.257e-9、mu6 5.119/1.145e-9 均 FAIL）⇒ **生产必须 atol 5e-10** |
+| 对照 | BiCGStab 13.434 s → **3.14×**；10× 目标 1.34 s → 差 **3.19×** |
+| 成本拆分 | vcycle 3.79 s（mixed c64 粗层 + fine64 10 步 post-smoothing）；49 cycle；mixed 路径的 coarse 计数器不更新，vcycle/fine_iter 可信 |
+
+> 为什么是 mu10 而不是 mu8：同一 fine64 配置下 mu8 墙钟 5.470 s 但真
+> 残差在多次运行间从 9.6e-10 漂到 1.074e-9（会掉出 1e-9 门）；
+> mu10 用 ~0.3% 的墙钟换到 9.11e-10 的稳定裕度。生产默认取 mu10。
+
+| t=6 生产源（同配置，atol 5e-10） | 值 |
+|---|---|
+| solve 稳态 | **4.275 s**（4.278/4.273/4.275，MAD 0.0021，warmup1/repeat3） |
+| 真残差 | **5.774e-10**（<1e-9 生产门通过；worker 按其 atol=5e-10 判 FAIL 差 15%；mu10 时为 4.22e-10 PASS） |
+| 对照 | grid2 t=6 14.91 s → **3.49×**；BiCGStab t=6 13.217 s → **3.09×** |
+| 参数敏感性（已测） | grid4 vs grid2 **2.05×**；mu8/cmi8 是 1e-9 门的最低配置（mu6 快 2% 但 1.03e-9 FAIL，cmi4 7.19 s/1.01e-9 FAIL，cmi2 17.4 s FAIL）；PG 左基被门控停用（暂停）；[4,4,4,8] 被 ortho 内核 64 KB shared-memory 限制阻塞 |
+
+**下一步的主杠杆**（E20+fine64）：vcycle 4.27 s = coarse 1.75 s（41%）
++ smoother/rest 2.5 s（59%）。已关闭：PG 两种左基（门控拒绝）、
+c64 mixed 粗层（no-op）、E24（掉门）、E12（掉门）、运行时旋钮（tune
+到边界）。**剩余可行项**：① mixed 外部 cache 接线修复（M–L，V3）；
+② c64 MR 核/平滑内核优化（M，V1/V4）；③ A 版 9 块生产移植（L）。
+
+### 1.3 普适规律（跨格子配置，定稿：tune reference + f64 扫描实测）
+
+1. **mg-grid 是唯一有量级的第一旋钮**：L24 上 2⁴→4⁴ 使粗张量
+   3.74 GB→234 MB、粗层成本 8.87→1.98 s、外层 67→60 cycle；tune
+   reference 同配置：grid2 14.038 s（FAIL 1.134e-9）vs grid4 6.803 s
+   （PASS）→ **2.06×**。其它 L 先按 block=4（Vc=V/256）起步，再用
+   1e-9 门复核实测。
+2. **ortho 内核限制**：CGS2 要求 block 体积 ≤4096（c128 的
+   local_dim×16 B ≤64 KB）；4⁴ 可，t-block 8（6144）→ status 4。
+   更粗的 t 块需要分块/global ortho。
+3. **E 在 grid4+fine64 上的最优点在 16 之上**：E16 5.553 s（56 cycle）、
+   **E20 4.892 s（47 cycle，PASS）**、E12 6.666 s（FAIL）——E20 用更强的
+   粗空间把 cycle 压低 16%，粗层成本（∝E²）仅微增。E12 在 grid2 上曾
+   显得更快（11.98 vs 14.04），但 grid4 上不成立。**E24 是边界**：
+   4.836 s（比 E20 快 1%）但 1.236e-9 FAIL ⇒ E20 是过门最优点；更大 L
+   可先 E16 再按 1e-9 门逐步升 E。
+4. **mu/cmi 是质量门，且最优点随 smoother 精度移动**（tune reference，
+   c128 smoother）：mu8 6.803 PASS；mu6 6.632 FAIL 1.030e-9；mu4
+   6.714 FAIL 1.201e-9；mu10 6.858 FAIL 1.093e-9；cmi8 6.803 PASS；
+   cmi4 7.285 FAIL 1.011e-9；cmi2 17.44 FAIL 1.263e-9；cmi16 6.812
+   PASS 无收益。fine64 下最优点移到 **mu10**（5.487 s / 9.113e-10）；
+   mu8 在 0.96–1.07e-9 间漂移。⇒ 质量门参数必须按 smoother 精度重扫。
+5. **halo wait 随消息字节缩放**：grid2 295 KB→4.47 s；grid4 18 KB→
+   0.15 s；粗张量/消息越小越好。
+6. **ctol 在 V 基下无影响**（1e6/1e8/1e9 的残差逐位相同）；restart 保持
+   5（10 等价 6.815；0 退化到 20.05 s / 3.885e-9）；outer 用 FGMRES
+   （bicgstab 13.379 s，+97%）；smoother MR/chebyshev 等价（6.798）。
+7. **PG（U=SV）暂停**：20.0–20.9 s，门控停用（残差 8.4–8.7e-9）。
+8. **报告 status 用的是 worker 的 atol，不等于生产门**：t=6 在
+   atol=5e-10 下真残差 5.042e-10 被 worker 判 FAIL（差 0.8%），但按
+   生产门 <1e-9 通过。引用数字时必须同时写 atol 与独立真残差。
+9. **运行时参数已到边界**：tune capped 相（3.402 s）**0 个候选达标**；
+   c128 smoother 配置全部 ≥6.6 s，ctol/restart/cheb/cmi16 的差异 <1%。
+   **增益来自 build-time 的 grid4（2.06×）与 env 的 fine64（1.24×），
+   不是运行时调参。**
+
+## 2. 口径定义（硬性，报告必须写明）
+
+| 口径 | 定义 | 当前值 |
+|---|---|---:|
+| setup-A（离线 cache 构建） | 每 gauge 一次，含 null 向量 + 33 块组装 + host demux + Galerkin 自检 | E16 c64 237.3 s；E12 c128 161.8 s |
+| setup-B（会话内 setup） | 同进程换源时重复付出的部分（gauge 装载、clover 逆、层级/缓冲初始化） | t=6：14.91→12.14 s（2.77 s）；t=0：11.78→10.16–10.23 s |
+| solve（V-cycle 段） | 外层 FGMRES 的墙钟，含粗层 V-cycle，不含独立真残差重算与 HDF5 写 | E16 4 rank 11.78 s；E12 4 rank 11.29 s |
+| QUDA 对照 | 双源协议：首测含 setup、二次换源复用 setup 分列 | nvec12 4 rank：setup 31.6 s、solve 30.4 s、276 it |
+
+跨机器比较墙钟必须先写硬件/环境身份（Z100SM、DTK 25.04.2、c128、4 rank、
+OMP 4、库 SHA256、cache identity）。
+
+## 3. 优先级总览（用户指示，硬性）
+
+**所有工作以 §1.1 的 10×（vs 同配置 cuda-qcu BiCGStab）为最终验收；
+BiCGStab 4 rank 基线已测（t=0 13.434 s PASS），10× 目标 ≤1.34 s。**
+
+1. **P1 — S 版 V-cycle 优化**（§5 的 V0–V6）。当前最佳是
+   **grid [4,4,4,4] + fine64：5.487 s / 61 cycle / 9.113e-10 PASS**
+   （mu_post 10，§1.2）；
+   - 正在执行：**全参数 tune**（75484590，逐候选 solve cap = 3.402 s，
+     即当前最佳的 1/2；cap 相 + reference 相），输出最佳 set 与敏感性；
+   - 下一主杠杆：fine smoother（4.2 s，占 vcycle 68%）；候选为 c64/混合
+     精度、更便宜 MR 核、或保持 1e-9 门下的 mu 削减。
+2. **P2 — S 版 setup 加速**（§6 的 S1–S6；grid4 已使 cache 构建
+   `q_dev` 降到 233 MB，E16 PG 构建不再 OOM；S1/S2/S3 视需要）。
+3. **顺延 — 其他**：A 版 E16 分块 demux（`v20261212` P0）、4 rank A 粗层
+   halo（P1）、A 版预条件与外层调度（P2）、S5 回归归档；Strict-MG 已
+   事实弃用，不参与。
+
+任何与本顺序冲突的既有计划，以本节为准；P0/P1 在 S 版两项完成前不启动。
+
+## 4. 实测现状（2026-12-12 新增，全部有作业日志）
+
+> 本节索引：4.1 E12/grid2 对比 · 4.2 成本模型 · 4.3 E12 cache 构建 ·
+> 4.4 E16 c64 对照 · 4.5 负结果 · 4.6 Hermiticity · 4.7 BiCGStab 基线 ·
+> 4.8 V0 PROF · 4.9 粗 dslash 微基准 · 4.10 overlap A/B · 4.11 halo
+> staging · 4.12 MPI 探针/Irecv · 4.13 PG 左基 · 4.14 grid [4,4,4,4] ·
+> 4.15 fine64 · 4.16 全参数 tune（待补）
+
+### 4.1 E12 vs E16 的 4 rank 求解（V-cycle 关键新证据）
+
+| 配置 | 粗张量/matvec | 每 cycle（按 96–97% 粗层） | solve 墙钟 | 迭代 | 独立真残差 | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| E16 c128 生产 | 3.74 GB | ~0.199 s | 11.78 s | 57 | 9.13e-10 | PASS |
+| E12 c128（今天） | 2.10 GB（−44%） | ~0.190 s | **11.29 s**（样本 11.28/11.30，MAD 0.010） | 未记录 | **1.1997e-9** | **FAIL（差 20%）** |
+
+E12 复跑还出现：预条件门控触发 1 次并停用（`preconditioner_gate_events=1`、
+`preconditioner_gate_disabled=true`）；随机第二源 14.67 s
+（E16/t=6 同口径 12.14–12.34 s）；独立真残差重算 2.06 s、解写出 2.84 s。
+**推论：粗张量流量减 44% 只换来 ~5% 每 cycle 收益 ⇒ 粗层是固定开销/延迟
+主导（halo 交换、逐 matvec 流同步、kernel 启动），或 E12 用了更多外层/
+粗层迭代（后者待补日志）。"打包张量"不能作为第一杠杆。**
+E12 不是免费捷径：粗空间质量掉档（门控 + 随机源变慢 + 真残差未过门），
+若走 E12 必须先重调 mu/cmi/ctol 并重新过 1e-9 门。
+
+### 4.2 V-cycle 成本模型
+
+- E16 c128 每粗 matvec 读：sit 0.11 GB + hnn 0.91 GB + hdg 2.72 GB
+  = **3.74 GB**；cmi8 → 每 cycle 约 16 次 matvec ≈ 60 GB。
+- 57 cycle ≈ 3.4 TB；4 rank 下每 rank 约 1/4（若粗张量按 rank 分布）。
+- 1 rank E16 cmi16：52 it、16.78 s（**与 4 rank cmi8 不同配置，不可当
+  scaling 依据**）；同配置 1/2/4 rank 测量是 V0 的内容。
+- 生产每源边际成本（换源复用 setup）：t=0 10.16–10.23 s、t=6 12.14 s。
+- **QUDA 调优后对照**（子代理已完成，报告 `logs/v20261212-quda-tune.txt`
+  513 行/34 KB）：autotune 经 HIP launch-bounds clamp shim 打开后，
+  c128 nvec6 稳态 solve **8.70/8.67 s（t=0）、8.64/8.62 s（t=6）**，
+  305/307 次、真残差 9.42e-10/9.72e-10、约 860 GFLOPS（4 rank、
+  grid [2,1,2,1]）；反超 S 版 1.35×/1.73×。nvec12 更慢（11.45–13.70 s），
+  nvec24 在 4 rank OOM；c64 为 4.66/4.96 s 但只能到 tol=1e-6（不可与
+  c128 1e-9 混比）。其 V-cycle 占 wall 89%，但**粗层 dslash+transfer
+  只占 solve kernel 的 21%**（fine_dslash 63.2%、blas 11%），主导是
+  level-0 的 8 步 CA-GCR fine smoother——与 S 版（coarse 67% +
+  smoother 33%）结构相反。S 版粗层优化方向正确，但也要对照 QUDA 的
+  fine-smoother 主导再平衡。子代理资源：6 作业、合计 54:59（约
+  3.67 DCU·h），结束 squeue 为空。
+
+### 4.3 E12 c128 root cache 构建（作业 75479983 STEP 1，PASS）
+
+cache `data/l24-prod/cache_c128_lv2_E12_tm1_nv3.h5`（3.12 GB，
+identity dof [12,12]、nv3、boundary [1,1,1,-1]）：
+
+| 阶段 | 秒 | 明细 |
+|---|---:|---|
+| null 向量 | 81.37 | E=12 列 × nv_iters=3 轮 = 36 次全格 A 求解 → 2.26 s/次 |
+| 33 块组装（tagged） | 73.95 | 33 runs × E=12 = 396 次算子应用 → 0.187 s/次 |
+| host demux + 传输 | 0.73 | 不是瓶颈 |
+| block 正交化 | 0.11 | — |
+| Galerkin 自检 | 0.12 | gram 2.442e-15、galerkin 2.125e-11 |
+| 合计 | 161.78 | setup_seconds 164.77（含 gauge 装载） |
+
+### 4.4 E16 c64 历史对照（作业 75443397，PASS）
+
+| 阶段 | 秒 | 明细 |
+|---|---:|---|
+| null 向量 | 53.73 | 48 次求解 → 1.12 s/次（c64） |
+| 33 块组装 | 177.03 | 528 次应用 → 0.335 s/次（旧版本代码） |
+| host demux | 0.90 | — |
+| 合计 | 237.28 | gram 1.431e-6、galerkin 1.744e-6（c64 门 <2e-5） |
+
+注意：E16 c64 与 E12 c128 的 per-app 数字来自不同代码版本/精度，
+**不能直接相除**；任何规划性对比必须同版本复测。
+
+### 4.5 已知负结果（S 版，勿重复）
+
+`PYQCU_MG_SKIP_HDG`（预条件失效、2000 it）、块对角 Jacobi 粗预条件、
+粗解段长 4/2（21–20 s 更差）、cmi4/6、sm3、legacy mixed c64 外部 cache
+（`apply_mg_prec_mixed` 粗修正近似空操作）、restart 10（同点劣 13×）。
+E12 单独换 cache 未过 1e-9 门（本文件 4.1）。
+
+### 4.6 Hermiticity 块关系验证：负结果（2026-12-12 00:4x）
+
+在 E12 c128 cache（`cache_c128_lv2_E12_tm1_nv3.h5`）上对 sit / hnn / hdg
+逐块检验四种候选关系（adj、adj_g5、tr、tr_g5；组件序 spin-major 与
+color-major 两种 γ5 都试），128 个随机 coarse 站点：
+
+| 关系 | 最坏残差（全块型） |
+|---|---:|
+| adj | 1.37e0 |
+| adj_g5 | 1.04e0 |
+| tr | 1.35e0 |
+| tr_g5 | 1.04e0 |
+
+**全部 O(1)，无逐块 Hermiticity 关系。** 原因（推导）：cache 的 33 块是
+V 基 Galerkin `G=V†SV`；S 的 γ5-Hermiticity 只给出 γ5 旋转基
+`W=γ5V` 下的 Hermiticity `G_W(c,c')=G_V(c',c)†`，V 基本身不满足。
+⇒ **V2/S3 的"Hermiticity 半存储"在当前 cache 格式下不可做**。
+若要半存储，必须把 cache 重建到 W 基（粗算符变为 Hermitian，粗层可用
+CG；prolong/restrict 与 cache 格式同步修改），列为 **V2′（中-大工作量，
+先做 8³ 等价性验证）**，不进入近期批次。
+
+### 4.7 BiCGStab 4 rank 基线（作业 75481135，报告 cuda_bistabcg_4r_t0/t6.json）
+
+| 源 | it | steady 中位 | 样本 | 独立真残差 | 判定 |
+|---|---:|---:|---|---:|---|
+| t=0 | 916 | **13.434 s** | 13.364/13.434/13.459（MAD 0.026） | 6.946e-10 | **PASS** |
+| t=6 | 900 | 13.217 s | 13.199/13.217/13.236（MAD 0.017） | 1.423e-9 | FAIL（独立门） |
+
+- 冷调用 13.454 s（t=0）；clover setup cold lifecycle 2.78 s / operation 0.19 s，
+  steady operation 0.12 s。
+- 1 rank/1 DCU 历史 914 it / 13.09 s → **1→4 rank 几乎无加速**（BiCGStab
+  halo/带宽受限）。因此 **10× 基线取 t=0 的 13.434 s，目标 ≤1.34 s**；
+  t=6 需收紧 atol 复测一条过门基线（预计 ≥13.2 s）。
+
+### 4.8 V0 PROF 首测与稳态复测（75481249 冷测、75481549 warmup1/repeat3）
+
+**稳态（75481549，4 rank，现行库 sha `f09caad6…`）**：
+- solve 稳态 **13.983 s**（样本 14.001/13.983/13.974，MAD 0.010）；
+  warmup 14.035 s；真残差 1.134e-9（未过 1e-9 门）；**67 V-cycle**；
+  `preconditioner_gate_events=0`。
+- **未复现历史 11.78 s / 57 cycle / 9.13e-10**（2026-12-11 库
+  `98675b50…`）。差异 ~19%，且 67/57=1.175 与墙钟比 1.187 吻合——先按
+  "外层多 10 个 cycle"追因，需对库版本/节点/cache identity 做 A/B；
+  在此之前 10× 差距按实测 13.98 s 计算（MG/BiCGStab=0.96×）。
+
+**PROF_SECTIONS（最后一次稳态样本，FGMRES 路径已补字段）**：
+
+| 字段 | 值 | 解读 |
+|---|---:|---|
+| fine_iter | 13.884 s | 外层总时间 |
+| vcycle | 13.313 s | 95.9% |
+| coarse_solve | 8.871 s | 粗解 timer（含等待） |
+| coarse_vec | 8.835 s | 向量内核 timer（含等待） |
+| coarse_dslash | 5.824 s | 粗 dslash timer（含 halo） |
+| **coarse_halo** | **5.807 s** | **halo begin+finish 的宿主等待** |
+| coarse_iters | 536 | =67×8 |
+
+- **halo/dslash ≈ 99.7%**：粗 dslash 的宿主墙钟几乎全是 halo begin/
+  finish 等待，内核执行时间被异步掩盖。按 §5.1 规则 1（halo_frac>0.3），
+  **V-cycle 是通信/同步主导**：V1（通信+同步）与"减少 matvec 次数"优先。
+- `coarse_vec` 8.8 s 与 `coarse_solve` 8.9 s 接近、且 dslash+vec>solve，
+  说明这些宿主 timer 把前一异步工作的等待重复计入了；不能当纯计算时间。
+- MPI 计数（per solve）：allreduce 2177、pair reductions 1968、
+  explicit barriers 850，对应 536 次粗迭代 ≈ 4 次 allreduce +
+  1.6 次 barrier/迭代，是 V1 的定量目标。
+- 1 rank（cmi8）稳态 20.28 s / 72 cycle / 1.244e-9；coarse_solve
+  13.86 s / 576 it（24.1 ms/iter），host timer 的 dslash/vec 只有毫秒级
+  （单 rank 走 graph/fused 路径，内核时间藏在 coarse_solve 里）。
+  4 rank 每 coarse 迭代 16.5 ms（536 it）→ 4 rank 相对 1 rank 仅 1.46×。
+- **V-cycle 拆分（4 rank，可信量）**：vcycle 13.31 s = coarse_solve
+  8.87 s（67%）+ 其余 4.44 s（post-smoother/prolong/restrict）+ 外层
+  其他 0.58 s。coarse_solve 内：halo 5.81 s（65%）+ 内核 ~2.7 s
+  （2.5 ms/matvec×1072，与微基准一致）+ vec/dot ~0.3 s。
+- **10× 的含义（关键）**：即使把 coarse_solve 全部消掉，V-cycle 仍剩
+  4.44 s（≈8.3 ms/次 × 536 次 post-smoother），solve 不可能到 1.34 s。
+  因此 10× 必须同时削减（a）粗层的 halo/内核与（b）post-smoother 的
+  fine matvec 次数/成本；后者只能靠更强的粗空间把 mu 降下来或换更便宜
+  的平滑算子。S 版现有杠杆（c64+MINRES+半存储）对 coarse 约 4–5×，
+  对整解约 2.5–3×（13.98→~5 s）；要到 1.34 s 还需 A 版 9 块（3.7×）
+  与 mu 削减叠加。
+- 新库已 stage（`pyqcu/cuda/libqcu.so`，sha `f09caad6…`）。
+- **粗 dslash 微基准**（75481571）：E16/E12 × c128/c64 的 CUDA-event
+  纯内核计时，用于把"内核计算"与"halo/等待"分开；结果见 §4.9。
+
+### 4.9 粗 dslash 纯内核微基准（75481571，1 DCU，CUDA event）
+
+`applyMultigridCoarseDslashWideQcu`，全局张量、单 rank、warmup 3 / repeat 30：
+
+| 臂 | matvec | 有效带宽 | GFLOPS | 相对 |
+|---|---:|---:|---:|---:|
+| E16 c128 | 10.04 ms | 373.6 GB/s | 186.1 | 1.00 |
+| E16 c64 | 4.42 ms | 424.1 GB/s | 422.5 | **2.27×** |
+| E12 c128 | 5.46 ms | 386.9 GB/s | 192.5 | 1.84×（字节比 1.78） |
+| E12 c64 | 2.36 ms | 448.6 GB/s | 446.3 | 4.26× vs E16c128 |
+
+**结论**：纯内核是**带宽主导**（GB/s 在四种组合下稳定在 375–450），
+c64 的收益 ≈ 流量比（2.27–2.32×），E12 的收益也≈字节比。4 rank 下每
+rank 的粗张量是全局的 1/4，纯内核约 2.5 ms/matvec（E16 c128），而
+V0 实测 halo begin+finish ≈ 5.4 ms/matvec → **通信约为内核的 2 倍**。
+因此粗层有三条可乘的杠杆：
+1. **V3 c64**：内核 2.27×，且 halo 字节同步减半；
+2. **V2′ MINRES**：matvec/交换次数减半（1 vs 2 per iteration）；
+3. **V2′ 半存储（W 基）**：内核与 halo 再 ≈1.8×。
+S 版三杠杆合计 ~4–5×（14 s → ~3 s）；要到 10×（≤1.34 s）还必须叠加
+A 版 9 块的 3.7× 或其它结构性削减。**S 版微优化单独无法达成 10×。**
+
+### 4.10 V1 overlap A/B（75481653，4 rank，warmup1/repeat2）
+
+| PYQCU_MPI_OVERLAP | wall | coarse_solve | coarse_halo | 真残差 |
+|---|---:|---:|---:|---:|
+| 1（默认） | **13.963 s** | 8.86 s | 5.82 s | 1.134e-9 |
+| 0 | 14.755 s | 9.64 s | 5.91 s | 1.134e-9 |
+
+- overlap 只省 **0.79 s（5.4%）**：它隐藏了 local region 内核（~0.78 s），
+  halo 等待几乎不变（5.82 vs 5.91 s）。
+- 每次 matvec 的交换约 **5.4 ms / ~1.18 MB ≈ 220 MB/s**（4 rank 同节点、
+  pinned-host staging + MPI_Waitall）；这是粗层的最大单项成本
+  （5.82 s / vcycle 13.29 s = 44%）。
+- 结论：V1 的重点不是"开关 overlap"，而是**交换本身**：
+  a) 节点内共享内存交换（4 rank 同节点；KUPL shm halo 先例 −14.8%）；
+  b) 减少交换次数（V2′ MINRES：1 vs 2 matvec/iter）；
+  c) 减半交换字节（V3 c64：内核 2.27× + halo 字节减半）。
+- 两个 arm 的 67 cycle 与 1.134e-9 完全一致 → 现行库的求解路径是确定性的；
+  67 vs 历史 57 的差异不是噪声，需按 §4.8 继续追因（库/驱动参数/cache）。
+
+### 4.11 V1 首个修复：halo 只 stage 活跃 slot（2026-12-12 01:1x）
+
+- 根因：非 compact 路径的 32-slot 交换在 `begin()` 里把**整个
+  `packed_bytes`**（32·E·max_face = **9.4 MB**，c128）从 device 拷到
+  pinned host，而 grid [2,1,2,1] 只有 x±、z± 四个跨 rank slot
+  （~1.18 MB）真正被 MPI 发送；finish 的 H2D 本来就是逐 slot 的。
+  即每次交换多拷 8 倍，是 5.4 ms/exchange 的主因。
+- 修复（`lattice_multigrid.h` CoarseHaloExchange::begin）：D2H 改为按
+  `peer[d] != rank && real_count[d] > 0` 逐 slot 拷贝。注意
+  `real_count` 的单位是 **U 标量**（实分量），一个 slot =
+  `real_count[d] * sizeof(U)` 字节，与 `real_slot` 的 U* 指针一致。
+- 预期：交换 5.4 → ~1.5–2.5 ms，halo 5.8 → ~2–3 s，solve
+  13.98 → ~10–11 s（1.3–1.4×）；8³/L24 迭代数与真残差必须不变。
+- **回归结果（75482084，负结果）**：wall **14.076 s**
+  （14.072/14.080），coarse_solve 8.98 s，coarse_halo **6.03 s**；
+  67 cycle、真残差 1.134e-9 完全不变。**逐 slot staging 没有降低
+  halo 墙钟** ⇒ 9.4 MB D2H 不是瓶颈（约 0.5 ms/exchange），成本在
+  同步/MPI 等待。修复保留（字节更少、行为不变），但不计入提速。
+- 下一步诊断：已加 `halo_pack`（begin 的 pack + staging + stream sync）
+  与 `halo_wait`（finish 的 MPI_Waitall）子计时，重建后复测；若
+  pack 主导 → 修同步策略；若 wait 主导 → MPI/交换次数（V2′ MINRES
+  直接减半）优先。
+
+### 4.12 MPI 传输微基准与 Irecv 提前实验（2026-12-12 01:2x）
+
+- 微基准（75482679，4 rank 同节点，4 条 295 KB 消息）：纯 MPI
+  `Waitall` 中位 **0.637 ms**（min 0.579 / max 0.984）。
+- 求解器实测 `halo_wait` = 4.47 s / 1072 = **4.17 ms/交换** ⇒ 多出的
+  ~3.5 ms **不是** MPI 带宽/延迟，而是交换调度等待：原实现先做
+  pack+sync 再 post Irecv，两侧串行化，且 wait 会吸收 rank 偏差。
+- 改动（`lattice_multigrid.h`）：非 compact 路径把 Irecv 提前到 pack
+  之前（`halo_ready` 事件同步保证上一交换的 H2D 已完成，避免
+  host_recv 竞态），pack+sync 后再发 Isend。compact 路径不改。
+- 预期：`halo_wait` 4.47 s → ~1 s，solve 13.98 → ~10.5 s；若无效则
+  恢复原顺序并把 V1 的重心转 V2′ MINRES（交换次数减半）。
+- 状态/结果（75483249，sha `b74fd00b…`）：稳态 wall **13.965 s**
+  （13.960/13.971），`halo_pack=1.05 s`、`halo_wait=4.48–4.50 s`，
+  67 cycle、1.134e-9——**与改前完全一致（中性）**。Irecv 提前不改变
+  等待，wait 来自 rank 到达偏差/与 allreduce 交织，而不是接收端 post
+  时机。改动保留（行为正确、无回归），V1 的实质杠杆转向减少交换次数
+  （PG 粗基把每 cycle 8 次粗迭代压到 1–2 次，或 MINRES）。
+
+### 4.13 Petrov-Galerkin 左基：已实现但生产 cache 未使用（2026-12-12 01:3x）
+
+- 代码链路已完整存在：builder 的 `build_left` 生成
+  **U_i = S v_i / |S v_i|**（左奇异向量），写 cache 的 `lonv_l`；
+  worker 读 `_SET_PTRS_COARSE_LEFT_BASE_=46` 并报告
+  `coarse_pair="petrov-u-dag-s-v"`；C++ 的 restrict 在左向量存在时用
+  R = U†。此时 A_c = U† S V ≈ **diag(σ) > 0**（对近似奇异基）。
+- **生产 E16/E12 cache 都没有 lonv_l**（`sorted(keys)` 只有 hdg/hnn/
+  lonv/sit）⇒ 实际跑的是 G = V†SV（不定、非 Hermitian），粗层
+  BiCGStab 在 8 次迭代内无法把残差降到 target（r0_ref），所以每 cycle
+  固定打满 8 次。
+- 已加 `build_full_mg_cache.py --build-left`（构建 lonv_l 并写 cache；
+  语法检查通过）。首次 E16 构建（75482926）在 `multigrid.cu:3141`
+  CUDA OOM：build_left 的 flat_left/blocked（2.7 GB）虽然 `del`，torch
+  缓存分配器仍占着；已在 `kupl_multigrid.py` 的 left 分支加
+  `torch.cuda.empty_cache()` 重提（75483295），**仍在同一行 OOM**。
+  E16 c128 的 PG 构建放不下：q_dev 3.73 GB + 左右基 2.72 GB + setup
+  缓冲 ~1.4 GB + gauge/clover ~0.9 GB > 16 GB 可用余量。
+- 解决路径（后续）：把 tagged demux 改成**两遍 run**（每遍 16/17 runs，
+  q_dev 减半到 1.87 GB，host 端累加 rhs）——与 A 版 E16 的 P0
+  chunked demux 设计一致。
+- 先用 **E12** 验证 PG 机制（E=12 的基/q_dev 都小）：构建
+  `cache_c128_lv2_E12_tm1_nv3_left.h5`（75483617）**成功**：
+  keys 含 `lonv_l`，gram 2.442e-15、galerkin 2.107e-11（与无左基
+  版本一致）——PG 对的组装与校验通过。
+- **E12 PG 解首测（75483895，t=6）**：`coarse_pair=petrov-u-dag-s-v`
+  生效；粗解 **~2.7 次迭代/cycle**（vs 非 PG 的 8 次），粗层成本明显
+  下降；但 **FGMRES 门控触发 3 次并停用预条件子** → 外层打满 2000 次、
+  wall 21.8 s、真残差 2.58e-9 FAIL。ctol 扫描 1e2/1e4 复跑
+  （75484134）：wall 22.0/22.8 s、coarse_iters 144/192、**仍是门控
+  3 次停用 + 2000 it + FAIL**。结论：U=SV 的 PG 修正在当前参数下
+  对 FGMRES 不够强，E12 上不可用；如需继续评估，先用
+  `PYQCU_MG_GATE=0` 消融看真实收敛，或换阻尼/左基。grid4 的 PG 测试
+  （75484316）仍在跑（粗层更小，门控行为可能不同）。
+- **预期**：A_c≈diag 后粗层 BiCGStab 应在 1–2 次迭代内达到 target
+  （cmi8 不再打满），coarse_solve 8.9 s → ~1–2 s，solve
+  13.98 → ~7 s；同时外层迭代/真残差需回归（预条件子改变）。
+- 若成立，这是 V2′ 的最低成本入口：无需 C++ 改动；进一步可把粗解
+  换 CG（1 matvec/iter）并做 17/33 半存储。
+
+### 4.14 更激进的 mg-grid [4,4,4,4]（用户 2026-12-12 01:3x 建议）
+
+- 结构收益：粗体积 12³×16=27648 → 6³×8=1728（**16×**）；33 张量
+  3.74 GB → 234 MB；粗内核 2.7 s → ~0.17 s；cache 构建 `q_dev`
+  3.73 → 0.23 GB（**E16 的 PG 左基因此可以构建**）。
+- 风险：
+  1. 同样 E=16 覆盖 4⁴ 块，粗自由度少 16×，粗修正变弱 → 外层迭代
+     可能上升（E12 的 1e-9 失败是 E 变小的先例；块变大是另一条退化
+     路径）。
+  2. 粗层 halo 消息 295 KB → ~18 KB；但实测 wait 4.17 ms/交换、纯 MPI
+     0.64 ms/295 KB，多出的部分是 rank 偏差/归约交织。若 wait 是延迟/
+     偏差主导，消息缩 16× 也不会降，粗层仍 ~4.5 s。
+- 实验（2026-12-12 01:4x）：
+  - 75484018：grid4 无左基 E16 c128 cache **PASS**：coarse (6,6,6,8)、
+    gram 8.9e-16、galerkin 1.79e-10、**文件 1.59 GB**（grid2 5.10 GB）、
+    构建 172 s（null 113 s + stencil 49 s）；`q_dev` 233 MB，PG 构建
+    的内存障碍消失。
+  - 75484053：grid4 + PG 左基 cache（构建中，同样应能放下）。
+  - 75484282：grid4 无左基 4 rank 生产解（t=0 源，cmi8/ctol1e9）
+    **PASS**：
+
+| 指标 | grid2 | **grid4** |
+|---|---:|---:|
+| wall（2 样本） | 13.98 s | **6.804 s**（6.8038/6.8040） |
+| n_vcycles | 67 | 60 |
+| coarse_iters | 536 | 480 |
+| coarse_solve | 8.87 s | **1.98 s** |
+| coarse_halo | 5.95 s | **1.16 s** |
+| halo_pack / wait | 1.05 / 4.47 s | **0.40 / 0.149 s** |
+| vcycle | 13.31 s | **6.20 s** |
+| 真残差 | 1.134e-9 FAIL | **8.990e-10 PASS** |
+| 门控 | 0 | 0 |
+
+    **结论：grid [4,4,4,4] 使 L24 t=0 生产点从 13.98 s 降到 6.804 s
+    （2.05×），外层迭代几乎不变（60 vs 67），且首次稳定过 1e-9 门。**
+    `halo_wait` 4.47→0.149 s，说明它主要随消息字节/工作量缩放（18 KB
+    vs 295 KB），此前"延迟/偏差主导"的担心被否定。剩余 V-cycle 6.20 s
+    = coarse 1.98 s + smoother/prolong/restrict ~4.2 s，**fine smoother
+    已成为第一大项**（与 QUDA 的 89%/21% 结构一致）。
+  - grid4+PG 解（75484316，cache `..._left.h5`）：wall **20.49 s**、
+    2000 cycle、门控 3 次停用、真残差 8.42e-9 FAIL。粗层本身极便宜
+    （coarse_solve 0.59 s、halo 0.35 s、wait 0.04 s、coarse_iters 144），
+    但 **PG 修正在 grid2/grid4 都被 FGMRES 门控判为无效** → PG 路线
+    暂停（如继续，需 `PYQCU_MG_GATE=0` 消融/阻尼/换左基）。
+    V 基 grid4 是 fine64 之前的候选（6.804 s PASS）；**当前生产候选是
+    grid4 + fine64（5.487 s PASS，§1.2/§4.15）**。
+  - 后续：mg-grid [4,4,4,8]（粗体积再减半）受内核限制：null builder 的
+    CGS2 ortho 要求 `local_dim × 16 B ≤ sharedMemPerBlock`（64 KB），
+    block 体积 ≤4096；[4,4,4,8] 的 block 体积 12×4×4×4×8=6144
+    （96 KB）→ status 4。要测 t-block 8 需先改 ortho 内核（分块/global
+    版本）。
+  - 已并行启动：grid4 的 mu_post 4/6/8 扫描（75484406）；grid4+PG 解
+    （75484316）仍在跑（疑似同样被门控停用，待确认）。
+- 判据：先看外层迭代是否可控（≤~1.5×67），再看粗层成本下降；
+  E16 的两遍 run demux 仍作为 grid2 的后备。
+
+### 4.15 fine64 混合精度平滑器（75484653）
+
+- `PYQCU_MG_FINE64=1`：外层与解保持 c128，MR 平滑在 c64 镜像上执行。
+  grid4 cache、4 rank、t=0：
+  **wall 5.481 s**（5.471/5.491）、61 cycle、**真残差 9.841e-10 PASS**、
+  门控 0。
+- vs 同配置 c128 smoother 6.804 s → **1.24×**；smoother/rest 4.2→2.8 s，
+  coarse 1.95 s 不变。**新最佳 = 5.481 s**（BiCGStab 2.45×，10× 目标
+  差 4.1×）。
+- 注意：fine64 额外构建 c64 镜像（显存 +~1/2 fine 场）；残差
+  9.84e-10 贴近门，需在 t=6 与更大格点上复核；tune 的 3.4 s cap 尚未
+  含 fine64，后续合并成 fine64 × mu × cmi 的联合扫描。
+- fine64 参数小扫描（75484747，单样本 warmup0/repeat1）：
+
+| 臂 | wall | 真残差 | 判定 |
+|---|---:|---:|---|
+| mu8 / cmi8（基线） | 5.621 s | 9.628e-10 | PASS |
+| mu6 | 5.715 s | 1.108e-9 | FAIL |
+| cmi4 | 5.700 s | 1.154e-9 | FAIL |
+| ctol1e8 | 5.632 s | 9.360e-10 | PASS |
+| **mu10** | **5.567 s** | **8.906e-10** | **PASS** |
+
+  单样本最好为 **mu10 5.567 s**（比 mu8 快 ~1%、残差更低），但单样本
+  噪声 ~1%，已提交 warmup1/repeat2 确认（75485078）。注意 mu10 在
+  c128 smoother 下是 FAIL（tune 6.881 s/1.09e-9）——**fine64 改变了
+  mu 的最优点**，参数规律必须按 smoother 精度分开记录。
+- **t=6 生产 perambulator 源**（75484928）：grid4+fine64 为
+  **5.673 s / 1.0387e-9**（FAIL 3.9%；同 t=6 在 grid2/atol1e-9 下是
+  1.0268e-9，属于已知的 t=6 尾部行为）。
+- **t=6 atol=5e-10 确认（75485145）**：**5.676 s**（5.682/5.670）、
+  真残差 **5.042e-10**。worker 按其 atol=5e-10 判 FAIL（差 0.8%），
+  但按生产门 <1e-9 通过。相对 grid2 t=6 14.91 s = **2.63×**、
+  BiCGStab t=6 13.217 s = **2.33×**。
+- fine64+PG 左基臂（75484928）：**20.79 s / 8.03e-9 FAIL，门控仍停用
+  PG（gate=1）**——更强的 c64 smoother 也没能改变门控对 PG 修正的
+  判定；PG 路线保持暂停。
+- **mu8 vs mu10 确认（75485078，warmup1/repeat2）**：
+  - **mu10：5.487 s**（5.444/5.530），**真残差 9.113e-10 PASS**；
+  - mu8：5.470 s（5.465/5.475），真残差 **1.074e-9 FAIL**（mu8 的
+    残差在多次运行间 0.96–1.07e-9 漂移，会掉出 1e-9 门）。
+  ⇒ **生产最佳 set 用 mu_post 10**（0.3% 墙钟换稳定裕度）。
+
+### 4.16 全参数 tune（75484590，cap = 6.804/2 = 3.402 s）
+
+- 规则（用户指示）：每个候选的 solve 耗时上限 = 调优开始时最佳
+  （c128 smoother grid4 6.804 s）的一半 = **3.402 s**；进程 timeout =
+  标定的非求解 overhead（g4 40.2 s / g2 46.0 s：gauge+cache 读取、
+  启动、独立残差、IO）+ cap + 1 s。超时者记 TIMEOUT。另跑 **reference
+  相**（同批候选、不设 cap、单样本）提取真实敏感度。
+- **capped 相结论：0 个候选达到 3.402 s。** c128 smoother 的成本结构
+  （coarse 1.98 + smoother ~4.2）决定了它不可能进入 3.4 s；capped 相
+  中所有 g4 候选都在 6.6–8.2 s（远高于 cap），g2/PG/E12/组合候选直接
+  TIMEOUT。最快的过门候选是 restart10 6.763 s，与基线的差异 <0.6%
+  （噪声内）。**运行时参数已到边界；真正的增益来自 build-time 的
+  grid4 与 env 的 fine64。**
+- reference 相（不设 cap，单样本，按 solve 排序；完整 48 行见
+  `data/tmp/mg_tune_results.json`，表格生成器 `data/tmp/mg_tune_report.py`）：
+
+| 候选（grid4 除注明外） | solve | 真残差 | 判定 |
+|---|---:|---:|---|
+| g4-mu6 | 6.632 s | 1.030e-9 | FAIL |
+| g4-mu6-cmi4 | 6.657 s | 1.123e-9 | FAIL |
+| g4-mu4 | 6.714 s | 1.201e-9 | FAIL |
+| g4-ctol1e6 | 6.785 s | 8.990e-10 | PASS |
+| g4-ctol1e8 | 6.788 s | 8.990e-10 | PASS |
+| g4-cheb | 6.798 s | 8.990e-10 | PASS |
+| **g4-base（mu8/cmi8/ctol1e9/r5）** | **6.803 s** | **8.990e-10** | **PASS** |
+| g4-cmi16 | 6.812 s | 8.990e-10 | PASS |
+| g4-restart10 | 6.815 s | 8.990e-10 | PASS |
+| g4-mu10 | 6.858 s | 1.093e-9 | FAIL |
+| g4-cmi4 | 7.285 s | 1.011e-9 | FAIL |
+| g4-mu2 | 8.231 s | 1.245e-9 | FAIL |
+| e12g2-base（E12） | 11.981 s | 9.631e-10 | PASS |
+| g4-bicgstab（outer） | 13.379 s | 9.110e-10 | PASS |
+| g4-mu4-cmi2-ctol1e6 | 13.736 s | 1.258e-9 | FAIL |
+| g4-mu4-cmi2 | 13.759 s | 1.258e-9 | FAIL |
+| g2-base（grid2） | 14.038 s | 1.134e-9 | FAIL |
+| g2-restart10 | 14.081 s | 1.134e-9 | FAIL |
+| g4-cmi2 | 17.438 s | 1.263e-9 | FAIL |
+| g2-mu6 | 18.741 s | 1.263e-9 | FAIL |
+| g4pg-mu6（PG 左基） | 20.035 s | 8.730e-9 | FAIL |
+| g4-restart0 | 20.052 s | 3.885e-9 | FAIL |
+| g4pg-base（PG 左基） | 20.879 s | 8.420e-9 | FAIL |
+| g2-cmi4 | 21.349 s | 1.257e-9 | FAIL |
+
+- 敏感度（reference，相对 g4-base 6.803 s）：
+  - **mg-grid 是唯一有量级的旋钮**：grid2 14.04 s（+106%）；E12 11.98 s
+    （+76%，t=0 能过门但慢）；grid4 是当前最优点。
+  - **mu**：c128 smoother 下 mu≠8 全部掉 1e-9 门（mu6 6.63 快 2.5% 但
+    残差 1.03e-9；mu4/mu2 更差）；fine64 下 mu10 才稳（§4.15）。
+  - **cmi**：cmi4 7.29（+7%，残差 1.011e-9 FAIL）、cmi2 17.44、cmi16
+    6.81（+0.1%，无收益）⇒ cmi8 是最优。
+  - **ctol**：1e6/1e8/1e9 完全相同（6.78–6.80，残差逐位同）⇒ 无影响。
+  - **restart**：10 6.815（同基线）；0 20.05 s / 3.885e-9（严重退化）
+    ⇒ 保持 5。
+  - **smoother**：chebyshev 6.798（与 MR 等价）；outer bicgstab
+    13.38 s（+97%）⇒ FGMRES 是正确选择。
+  - **PG 左基**：20.0–20.9 s，门控停用（残差 8.4–8.7e-9）⇒ 暂停。
+- fine64 不在本 tune 候选内（§4.15 的 f64 扫描：mu10 5.487 s PASS）。
+
+### 4.17 E 维度扩展：E12/E20 @ grid4（2026-12-12 02:3x）
+
+tune reference 给出反直觉信号：E12/grid2 11.981 s PASS 比 E16/grid2
+14.038 s 更快（粗层 ∝E²，质量仍过 t=0 门）。据此构建两套 grid4 cache
+并跑三臂对照（fine64、mu10、cmi8）：
+
+| cache | dof | 体积 | galerkin | 构建 |
+|---|---|---:|---|---|
+| `cache_c128_lv2_E12_mg4x4x4x4_tm1_nv3.h5` | 12 12 | 1.15 GB | 待查 | 75488223 ~2.2 min |
+| `cache_c128_lv2_E20_mg4x4x4x4_tm1_nv3.h5` | 12 20 | 2.06 GB | 1.665e-10 | 75488225 3:55（null 137.5 s + stencil 68.6 s） |
+| `cache_c128_lv2_E24_mg4x4x4x4_tm1_nv3.h5` | 12 24 | 2.56 GB | 1.539e-10 | 75488688 4:49 |
+
+- 三臂作业 75488458（grid4 + fine64 + mu10，warmup1/repeat2，t=0）：
+
+| E（cache） | wall | 真残差 | 判定 | n_vcycles | coarse_solve |
+|---|---:|---:|---|---:|---:|
+| E12 | 6.666 s | 1.144e-9 | FAIL | — | — |
+| **E20** | **4.892 s** | **9.607e-10** | **PASS** | **47**（E16 56） | 1.75 s（E16 1.81） |
+| E16（控制） | 5.553 s | 9.727e-10 | PASS | 56 | 1.81 s |
+
+- **结论：grid4 上 E 的最优点在 16 之上**。E20 用更强的粗空间把外层
+  cycle 从 56 压到 47（−16%），粗层成本仅 1.81→1.75 s（E² 增长被
+  cycle 下降抵消），整解 5.55→**4.89 s（−12%）**；E12 反而 FAIL。
+- **E24（75489002）**：4.836 s（4.835/4.836）/ **1.236e-9 FAIL**——比
+  E20 快 1% 但掉出 1e-9 门。**E20 是唯一过门的 E 最优**；E22 潜在收益
+  <1%，不再构建/测试。E24 cache 与结果作为“E 上界的质量边界”保留。
+- **E20 局部扫描（75489695，fine64、atol5e-10、t=0）**：控制
+  mu10/cmi8 **5.030 s / 5.865e-10**（生产门 PASS，最快）；cmi16
+  5.166 s / 4.375e-10（worker PASS，+2.7%）；mu12 5.134 s / 4.554e-10
+  （worker PASS，+2.1%）；restart10 5.067 s / 5.965e-10（生产门 PASS）。
+  ⇒ 按生产门 cmi8/mu10 最优；cmi16/mu12 是 +2% 的裕度加固选项。
+- **E20 的 atol 质量门（75489242/75489475）**：atol=1e-9 下
+  mu10 4.841/1.241e-9、mu8 4.800/1.257e-9、mu6 5.119/1.145e-9 全部
+  FAIL（E20+fine64 的残差在 0.92–1.26e-9 间漂移）。**生产 atol 取
+  5e-10**：t=0 **4.978 s（4.977/4.979）/ 5.976e-10**（生产门 <1e-9
+  通过；worker 按其 atol 判 FAIL 差 19.5%）；t=6 **5.014 s /
+  4.605e-10**（worker PASS）。对 BiCGStab：t=0 2.70×、t=6 2.64×；
+  10× 差距 3.71×。
+
+### 4.18 Hermitian PG 左基 U=γ5V（进行中，2026-12-12 02:5x）
+
+- 动机：§4.13/§5.2 的默认 PG 左基 U=SV/|SV| 使 A_c≈diag(σ)，但
+  FGMRES 门控判其修正无效（20 s 级、残差 8e-9）。标准 γ5-Hermitian
+  两级对是 **U=γ5V（左）、V（右）**：A_c=V†γ5SV，利用
+  S†=γ5Sγ5 得 A_c†=A_c，严格 Hermitian；γ5 是幺正旋转，保持 V 的
+  块正交性，且不需要 SV 的逐列 dslash（构建便宜）。
+- 实现：builder 新增 `left_mode="gamma5"`（组件 6–11 取负，spin-major
+  s*3+c），CLI `build_full_mg_cache.py --build-left --left-gamma5`。
+- 构建：75489795 **PASS** → `cache_c128_lv2_E20_mg4x4x4x4_tm1_nv3_leftg5.h5`（3.76 GB，galerkin 1.946e-10）。
+- 求解（75490136）：**21.44 s（21.36/21.52）/ 5.562e-9 FAIL，门控
+  3 次停用、2000 外层 cycle**；coarse 本身极便宜（0.67 s、144 次）。
+  **FGMRES 门控同样拒绝 γ5-Hermitian PG 修正**。
+- **PG 线正式关闭**：两种左基（U=SV/|SV| 的 SVD 型、U=γ5V 的
+  γ5-Hermitian 型）在 grid2/grid4、fine64 开/关下都被门控停用
+  （残差 5–9e-9、2000 cycle）。这不是参数问题，而是 PG 修正与现有
+  FGMRES 门控/粗解守卫的匹配问题；继续需要改门控或换粗解器，超出
+  当前范围。V 基 33 块仍是唯一稳定路径。
+
+### 4.19 V3 c64 粗层：mixed 外部 cache 路径仍为 no-op（75490318）
+
+- 配置：E20 cache（c128 存储）+ `PYQCU_MG_COARSE_C64=1`（worker 把
+  33 张量加载为 c64、fine 仍 c128）+ fine64 + mu10 + atol5e-10。
+- PROF：**n_vcycles=2000、coarse_solve=0.0 ms、coarse_iters=0**；
+  外层门控停用；最终 **19.43 s（19.41/19.44）/ 1.096e-8 FAIL**。
+  **混合精度粗层在外部 cache 路径下仍是完全 no-op**，复现
+  2026-12-11 的负结果（`apply_mg_prec_mixed` 的外部资产接线问题）。
+  另：日志明确 `MG_FINE64 ignored: mixed coarse levels`——fine64 与
+  mixed 粗层互斥，不能同时启用。
+- 结论（细化）：mixed 路径的剖面计数器不更新（`coarse_solve=0.0`），
+  因此"C++ no-op"这一读法不可从计数器直接得出；实际现象是 V-cycle
+  跑完但**粗修正太弱**（门控判 g≥0.9 → 2000 cycle）。原因是 c64 粗
+  空间质量 + `MG_FINE64 ignored: mixed coarse levels`（mixed 与 fine64
+  互斥，fine smoother 退回 c128）。
+- **2026-12-12 03:4x 根因修复（R1）**：真正的根因是
+  `apply_mg_prec_mixed` **缺少 mu_post fine 平滑**（只有 mu_pre=0 +
+  粗修正 = 纯粗校正）；补上与 S 路径一致的 10 步 post-smoothing
+  （含 `fine64_post_smooth` 分支）并解除 mixed/fine64 互斥后，
+  **mixed c64+fine64 工作正常**：4.425 s/5.398e-10（gate 0、49
+  cycle）、确认 t=0 **4.415 s/4.876e-10 PASS**、t=6 **4.423 s/
+  4.218e-10 PASS**。c64 粗层现在是新最佳配置的一部分（coarse 计数器
+  的 0 只是仪表缺口）。
+- 当前最佳仍是 E20+fine64+mu10（~5.0 s，生产门 <1e-9）。
+
+### 4.20 A 版 grid4/E16：新阶段第一步（2026-12-12 03:0x）
+
+S 版已到 5.0 s/2.7×，剩余 3.71× 只能靠结构性削减；A 版 9 块是主线。
+**grid4 使 A 版 E16 的内存障碍消失**（q_dev 467 MB，而非 grid2 的
+3.7 GB），原 P0 的 host 分块 demux 不再必要。
+
+- 构建（75490699）：`PYQCU_MG_NULL_A=1 PYQCU_MG_QUDA_SETUP=1`
+  build_full_mg_cache.py，gauge=work-dir global，lat 24³×64，dof 12 16，
+  mg-grid 4 4 4 4，nv3，c128，boundary [1,1,1,-1]。**资产写出成功**
+  （cache 3.19 GB；lonv (16,12,6,4,6,4,6,4,16,4)、sit (16,16,6,6,6,16)、
+  hnn (2,4,16,16,6,6,6,16)、hdg 全零），tagged setup 208 s；
+  但脚本 rc=1：**cache manifest 的 shape 表仍按 S 版 t 压缩几何**
+  （期望 t-block 8，A 基是 coarse t=16/block 4）→ `lonv shape != ...`
+  报错。原型直接读 h5；生产 worker 用 A cache 前需给 schema 加
+  null_basis/几何字段。
+- 转换：`data/tmp/a_cache_to_state.py`（h5+gauge → npz：
+  gauge/lonv/sit/hnn[/hdg]），供 A 原型
+  `data/tmp/a_fgmres_vcycle.py` 使用。
+- 验证（75490979）：转换器 + harness（--cpp-rp --cpp-coarse-solve --no-hdg）跑 L24 E16/grid4；
+  判据：真残差 ≤1e-9、外层 cycle 数、每 cycle 成本（9 块 vs 33 块）。
+- **结果（75490979）**：converged=true，**566 外层 cycle / 147.8 s /
+  真残差 9.989e-10**（1 DCU 原型；每 cycle ~0.26 s）。A 粗空间
+  （9 块、E16、grid4）的修正在 L24 上太弱：cycle 是 S 版 47 的 12×，
+  总墙钟 148 s vs S 版 5.0 s（4 rank）。**A E16/grid4 不具竞争力**。
+- 结论：A 版的结构优势（9 块/127 MB）被迭代数抵消；要进入生产，A 版
+  需要**更强的粗空间**（E24+、或换 null-vector 构造/粗化策略），这是
+  独立研究项，不是快速移植。当前 S 版 5.0 s / 2.7× 仍是唯一可交付
+  基线；10× 目标暂无可达路径（需 S 侧结构性削减或 A 侧粗空间突破）。
+
+### 4.21 正式快速回归门（S5，2026-12-12 03:2x）
+
+本会话修改了 C++ 库（`begin` 逐 slot D2H staging、Irecv 提前到 pack
+之前、`prof_halo_pack/wait` 字段、`multigrid_coarse_dslash_wide` 的
+no-hdg 分支）与 builder（`--build-left`/`--left-gamma5`、
+`torch.cuda.empty_cache`）。提交 `python -m pyqcu.test --quick`
+（75491637，1 node/1 task/4 CPU/1 DCU，1800 s 上限）确认 tier-0
+门无回归。**结果：30 PASS / 0 FAIL / 0 SKIP，quick_rc=0**
+（31 个已声明中 30 个默认启用；Strict-MG 弃用用例需
+`--include-deprecated`）。torch、KUPL、CUDA/DCU 用例全部通过，
+本会话的 halo staging、Irecv 提前、PROF 字段、no-hdg 分支与
+builder 改动均无回归。
+
+## 5. 第一优先级：V-cycle 加速方案（V0–V6）
+
+### 5.1 V0 判读规则（拿到 coarse 细分后按此选路）
+
+以 warmup1/repeat3 的稳态 PROF_SECTIONS 为准（vcycle = coarse_solve +
+外层其他）。设：
+- `halo_frac = coarse_halo / coarse_dslash`（halo 占粗 dslash 的比例）
+- `dot_frac`、`vec_frac` 相对 `vcycle`
+
+1. `halo_frac > 0.3` → **通信/延迟主导**：V1 先做（异步 halo、减少
+   explicit barriers、合并 halo begin/finish），V2′/V3 次之。
+2. `halo_frac ≤ 0.3` 且 `coarse_dslash` 占 vcycle 的 ≥60%：
+   - 若 per-matvec 时间随流量近似线性（E12 的 −44% 流量只给 −5% 说明
+     当前**不是**）→ 带宽主导：V3（c64）+ V2′（半存储）优先；
+   - 否则 → 内核延迟/发射主导：V1 的块读合并 + double2 向量化优先。
+3. `dot_frac + vec_frac > 0.25` → **归约/小内核主导**：V1 先做点积合并
+   与向量内核融合（当前每 solve 2177 allreduce、1968 pair、850
+   explicit barriers，是可量化的目标）。
+4. 若 `coarse_solve − (dslash+dot+vec) > 0.3·vcycle` → 剩余是宿主/启动
+   开销（检查同步、图回放段外循环）→ V1 的图/同步整并优先。
+5. E12 vs E16 的每 cycle 对比作为交叉校验：若 E12（−44% 流量）每 cycle
+   仍 ≥0.9× E16，则带宽假设被否定，直接走规则 1/4。
+
+### 5.2 V2′ 设计（Petrov-Galerkin 左基 + MINRES）
+
+- **数学**：S 是 γ5-Hermitian（S† = γ5 S γ5）。取右基 V、左基
+  U = γ5 V，则 A_c = U† S V = V† γ5 S V 满足
+  A_c† = V† S† U = V† γ5 S γ5 γ5 V = A_c，**严格 Hermitian**
+  （注意不是双侧 W=γ5V 的 W†SW：那只给出 G_W=G_V†，并不 Hermitian）。
+- **cache**：格式已支持 `lonv_l`（Petrov-Galerkin 左向量），
+  build_coarse_assets 已有 build_left/return_left，worker 已有 with_left
+  接线；只需构建时令 lonv_l = γ5·lonv，并用 left=U、right=V
+  重建 33 块（tagged builder 已支持 null_vectors_left）。
+- **solve**：restrict 用 U、prolong 用 V；粗层把 BiCGStab
+  （2 matvec/iter）换 MINRES（1 matvec/iter，交换次数减半）。粗谱不定
+  （g5S 实测跨 ±1.24），不能用 CG。
+- **半存储**：A_c Hermitian ⇒ 17/33（sit 1 + nn 4 + corner 12），
+  反向块用共轭转置重建。
+- **门**：8³ 等价性（外层迭代/解）、L24 真残差 ≤1e-9、galerkin 自检
+  与 cache v2 回归。
+- **风险**：左基改变的是同一 coarse 空间的投影（预条件子变化），外层
+  迭代可能升降；MINRES 的 warm start、breakdown 守卫与图路径都要重写。
+- **2026-12-12 实测负结果**：builder 已实现 `left_mode="gamma5"`
+  （U=γ5V），A_c 严格 Hermitian；但 E20+fine64 下仍被 FGMRES 门控
+  停用（21.44 s / 5.56e-9 / 2000 cycle）。PG 线关闭。
+
+| # | 方案 | 机制 | 预期收益 | 工作量/风险 | 判据 |
+|---|---|---|---|---|---|
+| V0 | **PROF 细分 + 同配置 scaling**（先做） | 现有 PROF 只到"粗层 96–97%"；拆 matvec kernel / halo exchange / dot / axpy / 粗解启动；补 E16 同配置 1/2/4 rank（现 16.78 s 是 cmi16，不可比） | 不直接提速，决定后续路线 | S（1 天） | 每 cycle 各分项占比表 + scaling 曲线 |
+| V1 | **粗层 halo 交换**（实测第一杠杆） | 每次交换 5.4 ms / ~1.18 MB ≈ **220 MB/s**（pinned-host staging + MPI_Waitall），占 vcycle 44%；overlap 开关只值 5.4%。方案：① **节点内共享内存/零拷贝交换**（4 rank 同节点；KUPL shm halo 先例 −14.8%）；② 去掉 begin 的无条件 `cudaStreamSynchronize`、合并/异步 Waitall；③ 减少交换次数（V2′ MINRES）与字节（V3 c64） | halo 5.8→2–4 s（整解 1.2–1.5×） | M–L | 8³/L24 迭代不变、真残差 ≤1e-9 |
+| V2 | ~~Hermiticity 半存储（17/33）~~ **当前格式不可用（4.6）**；**PG 左基两种都关闭（4.13/4.18）** | V 基无逐块关系；U=SV/|SV|（SVD 型）与 U=γ5V（γ5-Hermitian、A_c 严格 Hermitian）都被 FGMRES 门控停用（20–21 s、2000 cycle、残差 5.6–8.7e-9）。半存储与 MINRES 在基变换后理论上可行，但 PG 修正本身与现有门控/粗解守卫不匹配 | 理论 ~2×（半 matvec × 半流量），当前不可达 | **暂停**：继续需改门控/粗解器（超出本批） | — |
+| V3 | **粗层混合精度** | hdg 单独 c64 或全粗层 c64 | 流量再 −35–50% | **当前不可用（4.19）**：`PYQCU_MG_COARSE_C64=1` 的外部 cache mixed 路径完全 no-op（coarse_iters=0、19.43 s/1.096e-8、2000 cycle）；fine64 与 mixed 互斥。需重写外部资产接线（M–L） | 接线修复后按 8³/L24 门回归 |
+| V4 | **减少粗 matvec 次数** | cmi8 热启动上一 cycle 粗解（若未启用）、GMRES(2)、与 mu 联合调参；历史负结果勿重复（cmi4/6、段长 4/2、块 Jacobi） | 1.2–1.4× 或 0 | S–M | 整解迭代数与真残差 |
+| V5 | **分布式/重叠扩展** | 4 rank 已用 coarse halo + region 内核；测每 cycle 随 rank 变化找 halo 拐点；核对 Legacy 是否支持 `PYQCU_MPI_OVERLAP` 类异步（Strict 有） | 取决于 V0 | S（测量）→ M（异步） | scaling 曲线 |
+| V6 | **结构性：A 版 9 块**（顺延参照） | 粗层 9 块无 hdg；E12 流量 1.08 GB（Hermitian 前），是 S 的 1/3.7；当前 A 版外层 704 次（E12 质量不足），E16 分块 demux 后重评 | 长期唯一有量级 | 按 v20261212 P0/P1 | 同 v20261212 |
+
+**现状与 10× 路径（2026-12-12 02:0x 更新）**：grid [4,4,4,4] +
+`PYQCU_MG_FINE64=1` 已把 t=0 生产点从 13.98 s 降到 **5.481 s
+（61 cycle，9.841e-10 PASS）**，距 1.34 s 还差 **4.1×**。剩余成本：
+coarse 1.95 s（40%）+ smoother/rest 2.8 s（57%）+ 外层 0.55 s。
+粗层杠杆（V1 交换、V2′ 半存储/MINRES、V3 c64、V4 matvec 次数）最多把
+coarse 再压 2×（→~1 s）；smoother 仍需 ~2×（更便宜的 MR 核或更强粗空间
+降 mu）。任何绝对秒数都必须来自实测，不得外推。
+
+## 6. 第二优先级：Setup 加速方案（S1–S6）
+
+| # | 方案 | 机制 | 预期收益 | 工作量/风险 | 阶段门 |
+|---|---|---|---|---|---|
+| S1 | **4 rank 分布式构建** | 放开 `launch_multigrid_quda_setup` 的 `GRID==1×1×1×1` 守卫；null 的 A 求解与 stencil 的 dslash 走既有 MPI halo；每 rank 本地 coarse 块 demux，按全局 cache 布局收集（tags 只需 rank 内一致） | null/stencil 各 /2.5–3.5 → E12 c128 **55–70 s**、E16 c128 **75–100 s** | M。需核对 halo 语义、cache 写出布局、rank 间 identity | 8³ 逐位 + L24 galerkin ≤2e-5 + 外层迭代不增 |
+| S2 | **多 RHS 批处理** | null 阶段 E 列逆迭代互相独立；stencil 同一 run 的 E 个 probe 共享 gauge/tags。一次 matvec 多 RHS 摊薄 gauge 读（c128 gather 主导） | 两阶段各 **1.5–2.2×**（保守 1.5×） | M。C++ 多源 kernel；参考 torch matMultiSrc，注意其覆写输入的老坑 | 同 S1 |
+| S3 | ~~Hermiticity 减半 demux runs~~ **当前基不可用（4.6）**；W 基版本延后 | 原设想 runs 33→17 依赖 V 基逐块关系，实测不成立；W 基下 G_W 为 Hermitian，可减 runs，但 demux 必须用 γ5 旋转的 null 向量重建并同步 prolong/restrict | 潜在 stencil ~1.9×（E12 74→~40 s） | 中–大；与 V2′ 同一基变换工作 | 8³/L24 等价性 + galerkin + 外层迭代 |
+| S4 | **QUDA 式 fused coarse_op**（大工作量，视需要） | 用 E 次 fine 应用 + 按源块位移分类的融合收缩，替代 33E 次应用 + 33×33 demux（QUDA `coarse_op` 结构；其 4 rank nvec12 setup 31.6 s 是参照） | stencil **3–7×** | L。内核重写、正确性门复杂 | 8³/L24 全套回归 + 与 tagged 结果逐块比对 |
+| S5 | **质量旋钮** | nv_iters 3→2（null −25–30%）；E 选择（E12 需先解决 4.1 的质量问题） | E16 c64 null 53.7→~38 s | S。低模质量必须实测 | galerkin + 外层迭代 + 真残差 ≤1e-9 |
+| S6 | **摊销与协议**（非算法） | perambulator：一个 gauge 256 源，setup 162 s/256 ≈ 0.6 s/源；会话内 setup 用同进程多源（sush 式循环）摊销；setup 与 solve 分列报告 | 每源边际 → 纯 solve | S | 报告中 setup/solve 分列 |
+| S7 | **transition 的 stencil 探测** | 今天实测慢点是 `build_stencil` 的 Python 单线程逐点探测：**Nc×E 次 matvec**（E12 child 1728 块 × E=12 = 20736 次，1.4 s/块 ≈ 41 min，75480177 超时的直接原因）。正交化本身已走 C++ CUDA 快路径（`applyMultigridLocalOrthogonalizeQcu`），不是瓶颈。改用 C++ tagged 组装（对父层 coarse 算子）或批量/多线程探测 | 41 min → 分钟级 | M | child cache galerkin + 外层迭代回归 |
+
+**组合预期**：S1+S2+S3 后 E16 c128 **60–80 s**、E12 c128 **40–50 s**；
+加 S4 可望 <30 s。所有规划数字标注"预期"，实测后更新本文件。
+
+**grid4 带来的 setup 侧变化（实测）**：coarse 6³×8 使 tagged setup 的
+`q_dev` 从 3.73 GB 降到 233 MB，E16 c128 cache 构建 **172 s**（null
+113 s + stencil 49 s，文件 1.59 GB），且 PG 左基也能构建（2.95 GB，
+left 0.42 s）。因此 S1（分布式构建）的收益优先级下降：单 rank 构建
+已在 3 分钟内完成；S7（transition 探测）仍是 level≥3 的瓶颈。
+
+## 7. 执行顺序与阶段门（按优先级）
+
+- **Phase V0（第一优先级，立即；0 成本/登录节点）**：
+  a. PROF 细分粗层（matvec kernel / halo / dot / axpy / 启动）；
+  b. 同配置 1/2/4 rank 每 cycle 计时；
+  c. **补测 4 rank/4 DCU BiCGStab 基线**（同 gauge、t=0/t=6 源、atol 1e-9、
+     true residual ≤1e-9；报告 10× 对应的绝对秒数）；
+  d. Hermiticity 关系离线验证（读 E12/E16 cache 逐块比 `G(c,c+s)` 与
+     `G(c+s,c)†`，c128 阈值 1e-10）——同时为 V2 与 S3 供证据；
+  e. 补 E12 levels=2 的外层迭代数（判定 4.1 的推论）。
+- **Phase V1（第一优先级，V-cycle 近批）**：按 V0 结论先做 V1（固定
+  开销），随后 V4；V3 在 V1 之后评估；V2′ 仅在中长期评估（需基变换
+  回归）；每步过 8³ 与 L24 门。
+- **Phase S（第二优先级）**：S1 → S2 → S3，S5 并行试探；S4 仅在
+  S1–S3 后收益仍不足时启动。
+- **Phase A（顺延）**：A 版 E16 chunked demux（`v20261212` P0）→ 4 rank
+  粗层 halo（P1）→ 预条件/外层（P2）→ S5 回归归档。S 版两项完成前不启动。
+
+所有阶段结果（JSON/日志/报告）先进 `logs/**` 或 `data/logs/**`，提交与
+tag 需用户明确指示。
+
+## 8. 判据与风险边界
+
+- 正确性门：8³ 与 L24 的 galerkin ≤2e-5（c128 目标 1e-11）、Gram ≤1e-12
+  （c128）；任何内核/格式改动必须复跑 8³ 构建（A 与非 A 两种 env 各一次）。
+- 收敛门：L24 4 rank、独立真残差 ≤1e-9；迭代数 57±20%；E12 路线必须
+  先解决 4.1 的门控与随机源退化。
+- 口径门：setup-A/setup-B/solve 分列；QUDA 双源协议；墙钟附硬件身份。
+- 负结果清单（4.5）不得重复；新负结果写回本文件。
+- 资源纪律沿用 `v20261212` §5：并发 ≤4 作业、`--ntasks ≤8`、
+  `--cpus-per-task ≤4`、`--time ≤02:00:00`；结束 scancel 残留并确认
+  `squeue` 为空；登录节点只做 OMP≤4、≤120 s 短命令与 `-j8` 有节制编译。
+
+## 9. 资源台账（2026-12-12 00:0x–00:2x）
+
+| 作业 | 配置 | Elapsed | 结果 |
+|---|---|---:|---|
+| 75479054 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~14 min | legacy 探针 galerkin 4.809（缺 PYQCU_MG_QUDA_SETUP） |
+| 75479498 | 同上 | 9:34 | 缺开关致 STEP 1 失败；STEP 3 挂起后 scancel |
+| 75479983 | 同上 | 8:10 | E12 root cache PASS（161.8 s）；levels=2 11.29 s / 1.1997e-9 FAIL；transition `--lat` 语义错 → trans_rc=1 |
+| 75480177 | 同上 | 12:01 | transition 探测 1.4 s/块 × 1728 ≈ 41 min，超 900 s 步超时后取消（level-3 暂缓，见下） |
+| 75481135 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~5 min | **10× 基线**：t=0 13.434 s/916 it/6.95e-10 PASS；t=6 13.217 s/900 it/1.423e-9 FAIL |
+| 75481249 | 同上 | ~3 min | **V0 PROF 冷测**：4 rank 14.02 s/67 cycle；1 rank 20.31 s/72 cycle |
+| 75481549 | 同上 | 4:07 | **V0 稳态**：4 rank 13.983 s/67 cycle/1.134e-9；1 rank 20.28 s；PROF 细分见 §4.8 |
+| 75481571 | 1 node / 1 task / 1 DCU / 4 CPU | 1:15 | **粗 dslash 微基准**：E16 c128 10.04 ms/373.6 GB/s；c64 4.42 ms（2.27×）；E12 c128 5.46 ms；E12 c64 2.36 ms |
+| 75481653 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~3 min | V1 overlap A/B：ov1 13.963 s / ov0 14.755 s（overlap 只值 5.4%） |
+| 75482531 | 同上 | ~2 min | halo 子计时：pack 1.05 s、wait 4.47 s（wait 主导） |
+| 75482679 | 1 node / 4 tasks / 4 DCU | <1 min | MPI 微基准：4×295 KB 的纯 Waitall 中位 0.637 ms |
+| 75482926/75483295 | 1 node / 1 task / 1 DCU / 4 CPU | ~4 min | E16 PG cache 构建两次 OOM（multigrid.cu:3141） |
+| 75483562/75483617 | 同上 | ~1–4 min | E12 PG cache：路径笔误失败后修正，**PASS**（含 lonv_l，galerkin 2.107e-11） |
+| 75483895 | 1 node / 4 tasks / 4 DCU | ~4 min | E12 PG 解：2000 cycle / 21.8 s / 2.58e-9 FAIL（门控停用 PG） |
+| 75484018/75484053 | 1 node / 1 task / 1 DCU | 3:10/3:18 | grid4 E16 cache：无左基 1.59 GB PASS；PG 左基 2.95 GB PASS（含 lonv_l） |
+| 75484282 | 1 node / 4 tasks / 4 DCU | 1:15 | **grid4 生产解：6.804 s / 60 cycle / 8.990e-10 PASS（2.05×）** |
+| 75484316 | 同上 | ~4 min | grid4 PG 解：20.49 s / 2000 cycle / 8.42e-9 FAIL（门控停用） |
+| 75484376 | 1 node / 1 task / 1 DCU | <1 min | [4,4,4,8] cache：status 4（ortho local_dim 6144×16 B > 64 KB） |
+| 75484406 | 1 node / 4 tasks / 4 DCU | ~3 min | grid4 mu 扫描：mu4 6.731/1.20e-9 FAIL；mu6 6.605/1.03e-9 FAIL；mu8 6.743/8.99e-10 PASS |
+| 75484491 | 同上 | ~4 min | grid4 cmi 扫描：cmi2 17.39/1.26e-9 FAIL；cmi4 7.194/1.01e-9 FAIL；cmi8 6.804/8.99e-10 PASS |
+| 75484590 | 1 node / 4 tasks / 4 DCU / 4 CPU | 42:52 | **全参数 tune**：capped 相 0 个候选 ≤3.402 s；reference 表见 §4.16（grid2 14.04 vs grid4 6.80、E12 11.98、PG 20.9、bicgstab 13.38） |
+| 75484653 | 1 node / 4 tasks / 4 DCU | ~1:20 | **grid4 + fine64：5.481 s / 61 cycle / 9.841e-10 PASS**（1.24×） |
+| 75484747 | 同上 | ~5 min | f64 参数扫描：mu10 5.567 最好；mu6/cmi4 FAIL；ctol1e8 PASS |
+| 75484928 | 1 node / 4 tasks / 4 DCU | ~3 min | t=6：5.673 s/1.0387e-9（需 atol 5e-10）；fine64+PG 20.79 s/8.03e-9（门控停用） |
+| 75485078 | 1 node / 4 tasks / 4 DCU | ~2 min | fine64 mu10 **5.487 s/9.113e-10 PASS**；mu8 5.470 s/1.074e-9 FAIL |
+| 75485145 | 同上 | ~1 min | t=6 atol5e-10：**5.676 s/5.042e-10**（生产门通过，worker 按 atol 判 FAIL 差 0.8%） |
+| 75488223 | 1 node / 1 task / 1 DCU / 4 CPU | ~2.2 min | E12 grid4 cache（1.15 GB） |
+| 75488225 | 同上 | 3:55 | E20 grid4 cache（2.06 GB，galerkin 1.665e-10） |
+| 75488458 | 1 node / 4 tasks / 4 DCU / 4 CPU | 2:47 | E12 6.666 FAIL / **E20 4.892 PASS** / E16 5.553 PASS（grid4+fine64+mu10） |
+| 75488688 | 1 node / 1 task / 1 DCU / 4 CPU | 4:49 | E24 grid4 cache（2.56 GB，galerkin 1.539e-10） |
+| 75489002 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~2:30 | E24 **4.836 s/1.236e-9 FAIL** vs E20 **4.879 s/9.184e-10 PASS** |
+| 75489225 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~1:30 | **t=6 E20+fine64：5.014 s / 4.605e-10 PASS**（2.97× vs grid2 t6） |
+| 75489242 | 同上 | ~4 min | E20 mu 复扫：mu10 4.841/1.241e-9、mu8 4.800/1.257e-9、mu6 5.119/1.145e-9 均 FAIL |
+| 75489475 | 同上 | ~1:30 | **t=0 E20 atol5e-10：4.978 s / 5.976e-10**（生产门通过） |
+| 75489695 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~5 min | E20 局部扫描：控制 5.030/5.865e-10；cmi16 5.166/4.375e-10；mu12 5.134/4.554e-10；r10 5.067/5.965e-10 |
+| 75489795 | 1 node / 1 task / 1 DCU / 4 CPU | 3:34 | E20 γ5V 左基 cache（3.76 GB，galerkin 1.946e-10） |
+| 75490136 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~2:30 | E20 γ5V：21.44 s/5.56e-9 FAIL（门控停用，PG 线关闭） |
+| 75490318 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~2 min | V3 c64 粗层：19.43 s/1.096e-8 FAIL；mixed 路径 no-op（coarse_iters=0、2000 cycle） |
+| 75491637 | 1 node / 1 task / 1 DCU / 4 CPU | 3:39 | 正式快速门：30 PASS / 0 FAIL / 0 SKIP（rc=0） |
+| 75492126 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~2 min | mixed mu 对齐（未修好）：19.13 s/1.096e-8，2000 cycle |
+| 75492415 | 同上 | ~2 min | **mixed c64+fine64（R1 修复后）：4.425 s/5.398e-10，49 cycle，gate 0** |
+| 75492455 | 同上 | ~3 min | **mixed 确认：t=0 4.415 s/4.876e-10 PASS；t=6 4.423 s/4.218e-10 PASS** |
+| 75492577 | 1 node / 1 task / 1 DCU / 4 CPU | 3:29 | **R1 修复后正式门：30 PASS / 0 FAIL / 0 SKIP（rc=0）** |
+| 75492707 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~5 min | mixed 局部扫描：E24 4.563/mu12 4.574/cmi16 4.437 FAIL/cmi4 5.590；E20 基线 4.415 最优 |
+| 75492814 | 同上 | ~3 min | mixed mu：mu8 4.282/5.564e-10、mu6 4.265/5.982e-10（生产门 PASS） |
+| 75492852 | 1 node / 4 tasks / 4 DCU / 4 CPU | ~3 min | **mixed mu8 确认：t=0 4.279 s/4.779e-10 PASS；t=6 4.275 s/5.774e-10**（生产门） |
+| 75479807/75479998/75480152/75481587 | 1 node / ≤4 tasks | — | QUDA autotune 子代理的作业（其报告 `logs/v20261212-quda-tune.txt`） |
+
+结束作业必须 scancel 残留并确认 `squeue` 为空；本文件记录实际作业数/核数/
+Elapsed。
+
+## 10. 关键资产与入口
+
+- cache：
+  - `cache_c128_lv2_E16_mg4x4x4x4_tm1_nv3.h5`（**当前最佳**，1.59 GB，
+    galerkin 1.79e-10）；
+  - `cache_c128_lv2_E16_mg4x4x4x4_tm1_nv3_left.h5`（PG 左基，2.95 GB，
+    含 lonv_l，galerkin 1.88e-10；求解被门控停用，暂存）；
+  - `cache_c128_lv2_E16_mg2x2x2x2_tm1_nv3.h5`（grid2 生产基线，5.10 GB）；
+  - `cache_c128_lv2_E12_tm1_nv3.h5` 与 `..._left.h5`（E12 对照，
+    galerkin 2.1e-11）。
+- 报告：`data/l24-prod/prof/grid4_4r.json`（6.804 s PASS）、
+  `grid4_mu{4,6,8}.json`、`grid4_cmi{2,4,8}.json`、
+  `grid4pg_4r.json`、`pg12_*`、`v0_*`、`v1*`。
+- **正式文档**：`docs/mg_legacy_tune_20261212.md`（tune 方法、capped/reference 表、最佳 set、跨格子规律；已加入 docs/AGENTS.md 索引）。
+- 工具：`data/tmp/mg_tune.py`（全参数 tune，cap + reference 两相）、
+  `data/tmp/coarse_dslash_bench.py`（粗 dslash 微基准）、
+  `data/tmp/mpi_bench.py`（MPI 传输探针）。
+- 代码：`cpp/cuda/qcu/src/multigrid.cu`（tagged 组装、wide dslash、
+  `launch_multigrid_quda_setup`）、`cpp/cuda/qcu/include/
+  lattice_clover_multigrid.h`（`exchange_coarse_halo_typed`、region 内核）、
+  `pyqcu/testing/simple/build_full_mg_cache.py`、
+  `pyqcu/testing/simple/kupl_multigrid.py`、`pyqcu/testing/simple/
+  mg_transition.py`、`pyqcu/testing/simple/mpi/{solve_case,worker}.py`。
+- 作业模板：`data/tmp/slurm/l24-lv3-e12.sbatch`（今天修正了
+  `PYQCU_MG_QUDA_SETUP=1` 与 transition `--lat` 语义）、
+  `l24-t6-4r.sbatch`、`l24-quda-cache-e16*.sbatch`。
+
+## 11. 本批教训（写入防再犯）
+
+1. **cache 构建必须显式 `PYQCU_MG_QUDA_SETUP=1`**：否则落入 legacy
+   33-tensor 探针，在 L24 c128 t=-1 上自检 3–5e0（4.809/3.114）；
+   solver 复用磁盘 cache 时不需要。
+2. **transition 的 `--lat` 是父层全格点**（24³×64），不是子层细格点
+   （12³×16）；`transition_geometry` 由父层几何推导子层。
+3. **改 `build_coarse_assets` 必须在 A 与非 A 两种 env 下各跑一次 8³
+   构建**（`block_nv` 曾按 2× 时轴分配导致 reshape 失败）。
+4. **cache 构建作业的失败会级联**：root 失败 → transition 找不到 parent →
+   worker 现场重建 → OOM/挂起；按 STEP 顺序修，不把级联错误当独立问题。
+5. **CGS2 ortho 的 shared-memory 上限**：`local_dim × 16 B ≤ 64 KB`
+   ⇒ block 体积 ≤4096（c128）；4⁴ 块可，t-block 8（6144）会 status 4。
+   要更粗的 t 块必须先做分块/global ortho。
+6. **PG（U=SV）左基会被 FGMRES 门控停用**：粗解很便宜但修正不够强
+   （grid2/grid4、ctol 1e2/1e4 一致）；继续需 gate-off 消融/阻尼/换左基。
+7. **worker 的非求解开销 40–46 s**（gauge+cache 每 rank 全量读、启动、
+   独立残差、IO）——tune/时间预算必须把它与 solve 分开；grid2 的
+   5.1 GB cache × 4 rank 读到 ~46 s，grid4 的 1.6 GB 到 ~40 s。
+8. **粗层 halo wait 随消息字节缩放**：295 KB→4.47 s、18 KB→0.15 s；
+   粗张量/消息越小越好，grid4 把这项几乎消掉。

@@ -1,0 +1,66 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-11 00:18:49 +0800
+批次: l24-iteration-surge-20261210
+主任务: 任务 0：AC9R 生产场景 L24 的 BiCGStab / MG 迭代激增重现（cuda-qcu 主体 + QUDA 对照）
+触发原因: 阶段成果
+摘要: 生产输入就绪（λ 与 NSLS 逐位一致）；cuda-qcu BiCGStab 914 迭代、QUDA 818 迭代，激增重现且为算符/源本性；cuda-qcu Legacy-MG 在生产 L24 上不可用（驱动参数缺陷、块正交化张量缺陷、Galerkin 自检 4.8）；QUDA MG 单卡 c64/nvec6 304 迭代 PASS、4 卡收敛到 c64 地板
+Git 根目录: /work/home/ac9rhm6bgh/PyQCU
+
+## 关键日志
+
+### S1 — 生产输入在 AC9R 就绪
+- LIME `~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime` →
+  原生-level torch stout 1×ρ0.125×dir_ignore4（quda 约定）→
+  `data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`（509 MB，SHA
+  `bcfd2c30…`）→ t=0 空间链 3D Laplace 最低本征矢
+  `eigvec_L24_t0_c128.npy`（λ=**0.4128544799**，与 NSLS 历史值逐位一致；
+  真残差 4.75e-7，未过 1e-8 门但作为低模源足够）→ spin-diagonal MRHS 源
+  `source_eig_L24_t0_c128.h5`（SHA `6d93deac…`）。
+- 物理参数：mass=-0.277（κ=0.13430 > κ_c=0.125，算符近奇异）、
+  csw=1.160920226、t=-1、c128；作业 75411492（1 node/1 task/4 CPU/1 DCU）。
+
+### S2 — 迭代激增重现（核心结果）
+| 档 | 后端 | 精度 | 迭代 | 独立真残差 | 墙钟 | 状态 |
+|---|---|---|---|---|---|---|
+| A | cuda-qcu BiCGStab | c128 | **914** | 1.008e-9 | 13.09 s | 差 0.8% 未过 1e-9 门 |
+| C | QUDA BiCGStab | c128 | **818** | 6.66e-10 | 20.25 s | PASS |
+- 两后端同处 ~800–900 迭代，证明激增来自算符/源（近奇异 κ + 低模源），
+  不是某一后端的缺陷；随机源历史仅 ~30 次量级。
+
+### S3 — MG 档：cuda-qcu 生产路径不可用，QUDA 可用但受限
+- cuda-qcu Legacy-MG（`qcu_multigrid.py` torch 驱动）：c128 OOM
+  （8×2.04 GiB hopping 矩阵，14.67 GiB 后仍差 1.9 GiB）；c64 OOM 于
+  native builder `multigrid.cu:2715`。
+- cuda-qcu 原生生产路径（`mpi/solve_case.py --backend cuda --levels 2`）：
+  依次暴露三个缺陷，均已修复（测试基础设施）：
+  1. `build_full_mg_cache.py` 无 `--boundary-phase` 参数，而 solve_case 一直
+     转发它 → 任何 t=-1 MG cache 构建直接 `unrecognized arguments`；
+  2. CUDA 构建路径 `np.empty_like(null_vectors)` 把 device tensor 当 numpy；
+  3. 正交化后 `NumpyTensor(null_vectors)` 同样把 device tensor 当 numpy；
+     且 CUDA 桥成功时返回 None，旧的 `status != 0` 判据把 None 当失败。
+- 修完后原生 builder 运行到自检：**`CUDA C++ stencil Galerkin error 4.809e+00`**
+  ——cuda-qcu 的 Legacy 33-tensor 探针在 L24 c128 t=-1 生产输入上自检不通过，
+  这是移植主线的直接动机（新路径 P†AP 不再依赖该探针）。
+- QUDA MG（c64，QUDA_PRECISION=14 无 double MG 内核）：
+  - 1 卡 nvec=12 → `Coarse Nc = 12 has not been instantiated`（构建实例化
+    清单为 6,24）；nvec=24 → 建粗算子时 OOM（16 GB）；
+  - 1 卡 nvec=6 → **304 迭代**、真残差 1.07e-6（c64 地板）、23.4 s、PASS；
+  - 4 卡 4 rank grid [2,1,2,1]（`data/tmp/l24_quda_mg_mpi.py`，独立脚本，
+    因 stock 驱动硬编码 grid [1,1,1,1]）→ 收敛真残差 1.02e-6（c64 地板），
+    `solver_seconds`/`iterations` 字段为 0（QUDA MG 计数器位于 mg_inv_param，
+    脚本未取该字段——记录为已知缺口）。
+
+### S4 — 资源
+作业 75411492（准备）、75411622、75411643、75412055、75412057、75412228、
+75412230、75412323、75413076、75413637、75413757、75413918、75413920、
+75414050、75414051、75414113、75414115；均为 1 node，任务数 ≤4，
+CPU ≤4/task，DCU ≤4，≤45 min；结束 `squeue` 已清空。
+
+## 验证与证据
+- 测试/检查: 准备作业 rc=0 且 λ 与历史逐位一致；BiCGStab 两档报告
+  `data/l24-prod/cuda_bistabcg_c128.json`、`quda_bistabcg_c128.json`；
+  QUDA MG 报告 `quda_mg_l2_c64.json`（nvec6）、`quda_mg_l2_c64_4r.json`。
+- 结果: 迭代激增重现成立；cuda-qcu Legacy-MG 生产配置自检失败（4.809）。
+- 下一步: 回归主线——cuda-qcu 的 `PYQCU_MG_QUDA_SETUP=1`（P†AP 单跳
+  Galerkin，9 块、无角项）。

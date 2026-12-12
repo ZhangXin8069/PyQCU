@@ -1978,4 +1978,51 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: P0/P1 完成：环境、构建、自检、绑定、L64 身份、L32 全链与 LIME 直读逐位一致；MPI h5py 构建中。
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
-
+## l24-iteration-surge-20261210 - general - 2026-12-11 00:18:49 +0800
+- 主任务: 任务 0：AC9R 生产场景 L24 的 BiCGStab / MG 迭代激增重现（cuda-qcu 主体 + QUDA 对照）
+- 日志文件: logs/v20261211001849.txt
+- 文件大小: 4384 bytes
+- 触发原因: 阶段成果
+- 关键内容: λ 与 NSLS 逐位一致；cuda-qcu BiCGStab 914 it / QUDA 818 it（激增重现）；cuda-qcu Legacy-MG 生产 L24 不可用（驱动缺陷已修，builder Galerkin 自检 4.8）；QUDA MG 1 卡 c64/nvec6 304 it、4 卡收敛 c64 地板
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## l24-mg-quda-port-20261212 - general - 2026-12-11 14:42:45 +0800
+- 主任务: QUDA c128 MG 路线解析与 QCU Legacy-MG 迁移（AC9R cuda-qcu）
+- 日志文件: logs/v20261211-quda-c128mg-resolve.txt
+- 文件大小: 22010 bytes
+- 触发原因: 阶段成果
+- 关键内容: QUDA c128 MG 的 nvec/9-block Galerkin 结构与 S 版 33 块差异；迁移清单与验收门（Galerkin/Gram 自检、L24 生产口径）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: archived-by-tag
+## quda-port-tune-20261212 - general - 2026-12-12 01:12:51 +0800
+- 主任务: QUDA-port 后的 L24 tune（c128 MG、E 与 mu 扫描）
+- 日志文件: logs/v20261212-quda-tune.txt
+- 文件大小: 34096 bytes
+- 触发原因: 阶段成果
+- 关键内容: c128 MG E12/E16/E20 与 mu/grid 扫描；确定 E20/grid4 + mixed c64 + fine64 方向
+- 验证: path, size, required sections, conflict markers
+- 批次状态: archived-by-tag
+## s-version-vcycle-setup-20261212 - general - 2026-12-12 04:06:58 +0800
+- 主任务: S 版 V-cycle（第一）与 setup（第二）加速，10× 口径与差距分析
+- 日志文件: logs/v202612120024.txt
+- 文件大小: 65858 bytes
+- 触发原因: 阶段成果
+- 关键内容: 10× 验收口径（BiCGStab 13.434 s → 目标 1.34 s）；R3 地址外提/split/lb、S2 stat/prefetch、c64 cache；结构性约束（coarse_solve 8.87 s + 其余 4.44 s）
+- 验证: path, size, required sections, conflict markers
+- 批次状态: archived-by-tag
+## mg-phase-book-20261212 - general - 2026-12-12 08:07:50 +0800
+- 主任务: L24 MG 阶段任务书：R3/M1/S2、方向 1/2、P1–P6 多源生产
+- 日志文件: logs/v202612120330.txt
+- 文件大小: 50063 bytes
+- 触发原因: 阶段成果
+- 关键内容: 交付基线与最佳 set（3.82 s/4.69e-10）；P1 MRHS 4 源 15.4 s/5.0–6.3e-10；P2 持久 V-cycle ABI（1.08e-3 残差比）与块 BiCGStab 发散负结果；P3 吸收、P4–P6 顺延；资源台账与收尾计划
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## mg-umbrella-20261212 - general - 2026-12-12 08:06:45 +0800
+- 主任务: PyQCU MG 总任务书（QUDA 迁移 → S 版生产 → 多源批量化）
+- 日志文件: logs/v20261212.txt
+- 文件大小: 18952 bytes
+- 触发原因: 阶段成果
+- 关键内容: 10× 目标与口径微调（可含 P1–P6 增益）；当前 3.5×；P1 已交付、P2 负结果回退 MRHS、P3–P6 顺延；收尾三步
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

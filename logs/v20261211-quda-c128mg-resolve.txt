@@ -1,0 +1,380 @@
+================================================================================
+QUDA complex128 (double) multigrid 可用性解决报告
+任务：拿到可用的 c128 MG 并补上 L24 生产矩阵
+日期：2026-12-11（AC9R / Hygon DCU Z100SM gfx906 / DTK 25.04.2）
+================================================================================
+
+## 0. 结论
+上游 QUDA 1.1.0 与最新 develop 均未启用 double MG（GPU_MULTIGRID_DOUBLE 仍注释，
+coarse-op storeType 仍硬编码 int）。根因是 double MG 的粗链接仍走 32-bit int 定点
+累加，clover 预条件的 backward links 在 double 下使累加器饱和，native coarse
+operator 偏差 2.39e3。按上游未合并分支 feature/mglma 的最小 enablement
+（coarse_store_type<double> = double）打补丁重建后，QUDA MG 自检全部通过：
+8^4 nvec=6 6.871245e-16，L24 nvec=6 1.573817e-15，L24 nvec=12 3.990477e-15
+（阈值 1e-8）。L24 c128 nvec=6/12 的 4-rank 双源矩阵两段真残差均 <1e-9；
+nvec=24 在 4 rank/16 GiB 卡上 OOM，但在 8 rank（2 node x 4 DCU）上自检
+9.816986e-15，两段真残差 9.355510e-10 / 9.594400e-10。L24 nvec=[6,12,24]
+的 c128 生产矩阵已全部取得。
+
+## 1. 版本、commit 与上游状态
+- 基线源码：/work/home/ac9rhm6bgh/quda（QUDA v1.1.0 + develop）
+  - git describe: devel-pre-merge-1-25-22-4942-gaf7e15080
+  - commit: af7e15080e247795ef076b6d9284478755a9a683（2026-11-10）
+- 最新 release/tag：v1.1.0（远端 tag 列表最后一项）
+- 上游最新 develop（2026-12-11 git fetch）：
+  - commit 8a9f5ead73763dcb37e95d2d44422c79d84efd8b（相对基线 +110 commits）
+  - include/multigrid.h 仍为 `#ifdef HOST_DEBUG //#define GPU_MULTIGRID_DOUBLE`
+  - include/kernels/coarse_op_kernel.cuh 仍为 `using storeType = int;`
+  - af7e15080..8a9f5ead 没有 double-MG 相关修复；带 GPU_MULTIGRID_DOUBLE 的提交
+    只在未合并分支（feature/mglma 等）上。
+- 上游唯一显式启用 double MG 的分支：feature/mglma（未合入 develop）
+  - b79fda242（2026-01-16）“enable double precision MG”
+  - 0b9e3ac0f（2026-01-26）“add double precision MG as cmake flag”
+    （QUDA_MULTIGRID_DOUBLE -> GPU_MULTIGRID_DOUBLE，默认 OFF）
+  - b79fda242 的关键内容正是本任务的修复：coarse_store_type<double> = double。
+- 判定：不存在“上游已完成 double MG 的 release/tag/develop 版本”，因此采用
+  最小补丁路线；补丁与上游 mglma 的 enablement 一致。
+
+## 2. 构建/安装/venv 路径与配置（全部新目录，未改动既有构建/安装/venv）
+- 源码：~/quda-build/quda-src-c128mg4（~/quda 的完整拷贝，保留 3 个既有
+  double-MG 编译补丁，再叠加本次 store-type 补丁）
+- 构建：~/quda-build/quda-build-c128mg4
+- 安装：~/quda-build/quda-install-c128mg4
+  - libquda.so 437,402,656 字节，安装时间 2026-12-11 14:23
+- venv：复用 ~/quda-build/venv-pyquda-c128mg（PyQUDA 0.10.54、torch 2.1.0 +
+  HIP 5.7.24164、numpy 1.26.4）
+  - 该 venv 的 Cython 扩展 RPATH 固定指向 quda-install-c128mg3，运行时用
+    `env LD_PRELOAD=$QUDA_PATH/lib/libquda.so` 强制新库；每次运行都在
+    /proc/self/maps 中验证（日志行 `libquda mapped: .../quda-install-c128mg4/...`）
+- 构建配置（CMakeCache）：HIP / gfx906 / MPI=ON / SHAREDLIBS=ON /
+  QUDA_PRECISION=14（double+single+half）/ QUDA_MULTIGRID=ON /
+  QUDA_MULTIGRID_NVEC_LIST=6,12,24 / QUDA_DIRAC_STAGGERED=OFF /
+  QUDA_CLOVER_DYNAMIC=OFF / -DGPU_MULTIGRID_DOUBLE
+- 构建作业：75452848，1 task x 8 CPU x 1 DCU，Elapsed 01:12:14，ExitCode 0:0
+- 既有 quda-install-c128mg3 / quda-build-c128mg* / venv-torch 未被修改。
+
+## 3. 原始失败证据（c128mg3，任务起点与本任务诊断）
+- 作业 75428644（8^4 smoke，1 rank）：MG setup 的 CG/CGNR 收敛、Y/Yhat 生成完成，
+  随后 QUDA 自检失败：
+  `Coarse operator failed: L2 relative deviation = 2.390777e+03 > 1.000000e-08`
+  （multigrid.cpp:996）
+- 本任务诊断作业 75452222（8^4，1 rank，QUDA_VERBOSE，c64 对照 + c128）：
+  - c64：Y2 forward 7.933776e2/8.035110e2/7.982708e2/8.806357e2；
+    backward 7.948544e2/8.031355e2/7.999971e2/8.771492e2（正确）；
+    自检 L2 dev 5.470086e-06（c64 tol 2e-3）PASS。
+  - c128：Y2 forward 7.933775e2/8.035108e2/7.982707e2/8.806356e2（正确）；
+    Y2 backward 2.779421e9/5.362724e9/5.391876e9/5.357303e9（错误，约 2500x）；
+    继续到 X2 的 VERBOSE 打印时触发 QUDA 自身守卫：
+    `Fixed point override only enabled for 8-bit, 16-bit and 32-bit fields`
+    （gauge_norm.cu:77）。
+- 根因定位：include/kernels/coarse_op_kernel.cuh 的 `using storeType = int;` 与
+  计算精度无关。double MG 的 Y/X 粗链接仍走 scale=INT_MAX/500 的 int 定点累加；
+  clover 预条件 backward links 的逐元素贡献使 int 累加饱和（转换后 |Y| ~275–490，
+  即 int ~1.2e9–2.1e9），native coarse operator 因此错误，自检偏差 2.39e3。
+  QUDA 的 gauge_norm 明确拒绝 double 场的定点覆盖，进一步证明该路径对 double 非法。
+
+## 4. 补丁
+完整 diff 见 §4.1；文件：~/quda-build/c128mg-resolve/patches-c128mg4.diff（184 行）。
+共 4 个文件、7 个 hunk：
+1) include/kernels/coarse_op_kernel.cuh（关键正确性修复）
+   - 新增 coarse_store_type<Float>：默认 int；<double> 特化为 double
+   - shared-atomic cache 与两处 atomic_helper 改用按 Float 选择的 storeType
+2) lib/coarse_op.cuh / lib/coarse_op.in.cu / lib/coarsecoarse_op.hpp /
+   lib/staggered_coarse_op.in.cu：为各 calculateY/calculateYcoarse 加
+   `using storeType = typename coarse_store_type<Float>::type;`
+3) include/targets/hip/atomic_helper.h（编译必需）：新增
+   atomic_fetch_abs_max<double>（正定 double 位模式 + atomicMax(ull*)）
+4) lib/coarse_op_preconditioned.in.cu（编译必需）：double 构建下用
+   `if constexpr (!is_enabled_multigrid_double())` 丢弃硬编码 float Xinv 的
+   MMA 分支（gfx906 无 MMA，运行时 use_mma=false）
+5) lib/staggered_coarse_op.in.cu（编译必需）：double staggered 分支改为运行时
+   errorQuda（本构建 QUDA_DIRAC_STAGGERED=OFF，只需要 clover）
+理由：#1 是正确性修复，直接对应上游 b79fda242；#3/#4/#5 是让该源码在
+-DGPU_MULTIGRID_DOUBLE 下可编译（上游 double MG 从未实例化这些路径）。
+
+### 4.1 完整补丁 diff
+diff --git a/include/kernels/coarse_op_kernel.cuh b/include/kernels/coarse_op_kernel.cuh
+index 75baf99ce..bf33578d1 100644
+--- a/include/kernels/coarse_op_kernel.cuh
++++ b/include/kernels/coarse_op_kernel.cuh
+@@ -17,7 +17,20 @@ namespace quda {
+ 
+   /** This is the storage type used when computing the coarse link
+       variables: by using integers we have deterministic atomics */
+-  using storeType = int;
++  template <typename Float>
++  struct coarse_store_type {
++    using type = int; // default: fixed-point
++  };
++
++  /** Double-precision MG cannot use the 32-bit fixed-point accumulator:
++      the int accumulation of the clover-preconditioned backward links
++      saturates (observed Y backward ~2500x too large), and QUDA's gauge
++      norm explicitly rejects fixed-point overrides on double fields.
++      Fall back to direct double atomics for double MG. */
++  template <>
++  struct coarse_store_type<double> {
++    using type = double; // no fixed-point for double
++  };
+ 
+   /** This is the arg struct used for all multigrid coarse-grid
+       construction.  The same instance is reused for different
+@@ -1413,7 +1426,10 @@ namespace quda {
+ 
+   template <> struct storeCoarseSharedAtomic_impl<true> {
+     template <typename Arg>
+-    using CacheT = complex<storeType>[Arg::max_color_height_per_block][Arg::max_color_width_per_block][4]
++    using storeType = typename coarse_store_type<typename Arg::Float>::type;
++
++    template <typename Arg>
++    using CacheT = complex<storeType<Arg>>[Arg::max_color_height_per_block][Arg::max_color_width_per_block][4]
+                                      [Arg::coarseSpin][Arg::coarseSpin];
+     template <typename Arg> using Cache = SharedMemoryCache<CacheT<Arg>, DimsStaticConditional<2, 1, 1>>;
+     template <typename Arg> using Ops = KernelOps<Cache<Arg>>;
+@@ -1463,7 +1479,7 @@ namespace quda {
+             for (int s_row = 0; s_row < Arg::coarseSpin; s_row++) { // Chiral row block
+ #pragma unroll
+               for (int s_col = 0; s_col < Arg::coarseSpin; s_col++) { // Chiral column block
+-                atomic_helper<real, storeType>(&X[i_block0+i][j_block0+j][x_][s_row][s_col],
++                atomic_helper<real, storeType<Arg>>(&X[i_block0+i][j_block0+j][x_][s_row][s_col],
+                                                arg.X_atomic, vuv[s_row*Arg::coarseSpin+s_col](i,j));
+               }
+             }
+@@ -1472,7 +1488,7 @@ namespace quda {
+             for (int s_row = 0; s_row < Arg::coarseSpin; s_row++) { // Chiral row block
+ #pragma unroll
+               for (int s_col = 0; s_col < Arg::coarseSpin; s_col++) { // Chiral column block
+-                atomic_helper<real, storeType>(&Y[i_block0+i][j_block0+j][x_][s_row][s_col],
++                atomic_helper<real, storeType<Arg>>(&Y[i_block0+i][j_block0+j][x_][s_row][s_col],
+                                                arg.Y_atomic, vuv[s_row*Arg::coarseSpin+s_col](i,j));
+               }
+             }
+diff --git a/include/targets/hip/atomic_helper.h b/include/targets/hip/atomic_helper.h
+index cd1fd3eed..ef3dc59e3 100644
+--- a/include/targets/hip/atomic_helper.h
++++ b/include/targets/hip/atomic_helper.h
+@@ -74,6 +74,20 @@ namespace quda
+       uint32_t *addr_ = reinterpret_cast<uint32_t *>(addr);
+       atomicMax(addr_, val_);
+     }
++
++    /**
++       @brief Double-precision variant, required by the double multigrid
++       build (-DGPU_MULTIGRID_DOUBLE).  Same positive-definite reinterpret
++       trick as the float path: non-negative IEEE doubles compare the same
++       as their unsigned 64-bit bit patterns.
++    */
++    __device__ inline void operator()(double *addr, double val)
++    {
++      unsigned long long val_ = *reinterpret_cast<unsigned long long *>(&val);
++      unsigned long long *addr_ =
++          reinterpret_cast<unsigned long long *>(addr);
++      atomicMax(addr_, val_);
++    }
+   };
+ 
+   /**
+diff --git a/lib/coarse_op.cuh b/lib/coarse_op.cuh
+index 0f7130bfe..73e74486f 100644
+--- a/lib/coarse_op.cuh
++++ b/lib/coarse_op.cuh
+@@ -31,6 +31,7 @@ namespace quda
+   {
+   public:
+     using Float = typename Arg::Float;
++    using storeType = typename coarse_store_type<Float>::type;
+     static constexpr bool from_coarse = Arg::from_coarse;
+     static constexpr bool from_kd_op = Arg::from_kd_op;
+     static constexpr int fineSpin = Arg::fineSpin;
+diff --git a/lib/coarse_op.in.cu b/lib/coarse_op.in.cu
+index 92222bd7f..0749c3f0f 100644
+--- a/lib/coarse_op.in.cu
++++ b/lib/coarse_op.in.cu
+@@ -17,6 +17,8 @@ namespace quda {
+                   ColorSpinorField &av, const Transfer &T, const GaugeField &g, const CloverField &c, real_t kappa,
+                   real_t mass, real_t mu, real_t mu_factor, QudaDiracType dirac, QudaMatPCType matpc)
+   {
++    using storeType = typename coarse_store_type<Float>::type;
++
+     QudaFieldLocation location = Y.Location();
+     constexpr int fineSpin = 4;
+     constexpr int coarseSpin = 2;
+diff --git a/lib/coarse_op_preconditioned.in.cu b/lib/coarse_op_preconditioned.in.cu
+index 3782346fe..797973934 100644
+--- a/lib/coarse_op_preconditioned.in.cu
++++ b/lib/coarse_op_preconditioned.in.cu
+@@ -202,6 +202,10 @@ namespace quda
+     // Yhat_back(x-\mu) = Y_back(x-\mu) * Xinv^dagger(x) (positive projector)
+     // Yhat_fwd(x) = Xinv(x) * Y_fwd(x)                  (negative projector)
+     {
++      // The MMA branch hard-codes a single-precision Xinv (see the gCoarseInv
++      // typedef below), so it cannot be instantiated in a double-precision
++      // multigrid build.  setup_use_mma is off in such builds anyway.
++      if constexpr (!is_enabled_multigrid_double()) {
+       if (use_mma) {
+ 
+         auto create_gauge_copy = [](const GaugeField &X, QudaGaugeFieldOrder order, bool copy_content) -> auto
+@@ -248,7 +252,9 @@ namespace quda
+ 
+         if (Xinv_aos != &Xinv) { delete Xinv_aos; }
+ 
+-      } else {
++      }
++      }
++      if (!use_mma || is_enabled_multigrid_double()) {
+ 
+         // use spin-ignorant accessor to make multiplication simpler
+         using gCoarse = typename gauge::FieldOrder<Float, N, 1, gOrder, true, storeFloat>;
+diff --git a/lib/coarsecoarse_op.hpp b/lib/coarsecoarse_op.hpp
+index e81f4f245..a0068d9da 100644
+--- a/lib/coarsecoarse_op.hpp
++++ b/lib/coarsecoarse_op.hpp
+@@ -19,6 +19,8 @@ namespace quda
+                    real_t kappa, real_t mass, real_t mu, real_t mu_factor, QudaDiracType dirac, QudaMatPCType matpc,
+                    bool need_bidirectional)
+   {
++    using storeType = typename coarse_store_type<Float>::type;
++
+     constexpr int fineSpin = 2;
+     constexpr int coarseSpin = 2;
+     constexpr bool allow_truncation = false;
+@@ -108,6 +110,8 @@ namespace quda
+                                                    real_t mass, real_t mu, real_t mu_factor, QudaDiracType dirac,
+                                                    QudaMatPCType matpc, bool need_bidirectional)
+   {
++    using storeType = typename coarse_store_type<Float>::type;
++
+     constexpr int fineSpin = 2;
+     constexpr int coarseSpin = 2;
+     constexpr bool allow_truncation = false;
+diff --git a/lib/staggered_coarse_op.in.cu b/lib/staggered_coarse_op.in.cu
+index 5fe8d955c..3e1544ee5 100644
+--- a/lib/staggered_coarse_op.in.cu
++++ b/lib/staggered_coarse_op.in.cu
+@@ -104,6 +104,8 @@ namespace quda {
+                            const GaugeField &XinvKD, real_t mass, bool allow_truncation, QudaDiracType dirac,
+                            QudaMatPCType matpc)
+   {
++    using storeType = typename coarse_store_type<Float>::type;
++
+     // Actually create the temporaries like UV, etc.
+     auto location = Y.Location();
+ 
+@@ -277,11 +279,12 @@ namespace quda {
+       auto precision = Y.Precision();
+       if (!is_enabled(precision)) errorQuda("Precision %d not enabled by QUDA_PRECISION = %d", precision, QUDA_PRECISION);
+ 
++      // The staggered double-precision MG path does not compile in this QUDA
++      // revision (it was never instantiated upstream); the clover build only
++      // needs the single/half paths.  Keep the runtime guard instead of the
++      // broken instantiation.
+       if (precision == QUDA_DOUBLE_PRECISION) {
+-        if constexpr (is_enabled_multigrid_double())
+-          calculateStaggeredY<double, double, fineColor, coarseColor>(Y, X, T, g, l, XinvKD, mass, allow_truncation, dirac, matpc);
+-        else
+-          errorQuda("Double precision multigrid has not been enabled");
++        errorQuda("Double precision staggered multigrid is not supported");
+       } else if (precision == QUDA_SINGLE_PRECISION) {
+         if constexpr (is_enabled(QUDA_SINGLE_PRECISION)) {
+           calculateStaggeredY<float, float, fineColor, coarseColor>(Y, X, T, g, l, XinvKD, mass, allow_truncation, dirac, matpc);
+
+
+## 5. 验证（第一道门：QUDA MG 自检）
+### 5.1 8^4 smoke（作业 75456309，1 rank，1 DCU，QUDA_VERBOSE）
+- 新库确认：libquda mapped = .../quda-install-c128mg4/lib/libquda.so
+- c64 无回归：Y2 与历史基线同级；自检 5.470086e-06 < 2e-3
+- c128：Y2 backward 修正为 7.948544e2/8.031353e2/7.999969e2/8.771491e2
+  （与 forward 及 c64 一致）；Yhat 2.214872e3…2.480743e3、Xinv 7.830234e3
+  与 c64 一致到 6–7 位
+  自检：Emulated = 4.781001e+02，Native = 4.781001e+02，
+        L2 relative deviation = 6.871245e-16（<1e-8 PASS）
+  Deo：3.907663e-16；Doe：4.039768e-16
+  外层 GCR：10 iterations，true residual 1.299712e-10（<1e-9）
+### 5.2 L24（作业 75456380，4 rank / grid [2,1,2,1]，4 DCU）
+- nvec=6：自检 L2 dev 1.573817e-15；setup(loadGauge 含 clover+MG) 15.911 s；
+  solve A 22.625 s / 307 GCR it / true_res 9.721926e-10；
+  solve B（随机源，复用 setup）18.920 s / 257 it / true_res 9.535934e-10；
+  首次含 setup = 38.536 s
+- nvec=12：自检 L2 dev 3.990477e-15；setup 31.588 s；
+  solve A 30.442 s / 276 it / 9.517035e-10；
+  solve B 25.465 s / 231 it / 9.852124e-10；首次含 setup = 62.030 s
+
+## 6. L24 生产矩阵（c128，mass=-0.277，csw=1.160920226，t 反周期，tol=1e-9）
+输入（与主线两侧一致）：
+- gauge: data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5
+  sha256 bcfd2c30e625c9d212568f0f988218ff865e23fd5e822e164014e56e2d5c49dd
+- source: data/l24-prod/source_eig_L24_t0_c128.h5（Laplace 本征矢，t0）
+  sha256 6d93deac15636b1bc4d3ea672fa3a047361195ed445dc19d36e75566bfd0907d
+- 第二次源：确定性随机源（numpy default_rng(20261211)）
+- 协议：solve A = 本征矢源（首次含 MG setup）；solve B = 换随机源、复用同一
+  MG setup。setup 在 dirac.loadGauge() 中完成（clover + gauge + newMultigridQuda），
+  单独计时；“首次含 setup”= setup + solve A。
+### 6.1 4 rank / grid [2,1,2,1]（作业 75456380）
+| nvec | setup s | A wall s | A it | A true_res | B wall s | B it | B true_res | 自检 L2 dev |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6  | 15.911 | 22.625 | 307 | 9.721926e-10 | 18.920 | 257 | 9.535934e-10 | 1.573817e-15 |
+| 12 | 31.588 | 30.442 | 276 | 9.517035e-10 | 25.465 | 231 | 9.852124e-10 | 3.990477e-15 |
+（QUDA 自报 GFLOP/s：A 330.415 / B 330.747（nvec=6）；A 298.030 / B 298.150（nvec=12）。
+ 每 rank Device memory used：nvec=12 为 5361.5 MiB。）
+### 6.2 nvec=24，4 rank（作业 75456583）：OOM
+- Y/Yhat 之前的粗链接正确：forward 1.274633e6/1.288619e6/1.274439e6/1.356983e6；
+  backward 1.274592e6/1.288630e6/1.274454e6/1.356898e6。
+- 在 “About to build the preconditioned coarse clover” 处 OOM：
+  hipMalloc 509,607,936 B 失败（hipErrorOutOfMemory）= 486 MiB；
+  上一个 kernel 为 hipMemset 5,435,817,984 B（gauge_field.cpp:1226）。
+  即 4 rank x 16 GiB 不足以容纳 nvec=24 c128 的 Xinv/Yhat。
+### 6.3 nvec=24，8 rank / grid [2,2,2,1]（作业 75456688，2 node x 4 DCU）
+- 分配：AllocTRES=cpu=8,mem=28000M,node=2,billing=8,gres/dcu=8，
+  TresPerNode=gres/dcu:4；srun step 创建成功（此前 8 rank 失败时的
+  “Unable to create step: Invalid generic resource (gres) specification”
+  在本次 --cpus-per-task=1 配置下没有复现）。
+- Y/Yhat 构建成功（无 OOM）：Y2 forward 1.274632e6/1.288618e6/1.274438e6/
+  1.356982e6；backward 1.274591e6/1.288629e6/1.274453e6/1.356897e6（一致）。
+- 自检：Emulated = 8.189729e+05，Native = 8.189729e+05，
+  L2 relative deviation = 9.816986e-15（<1e-8 PASS）；
+  Deo 8.801240e-16；Doe 8.807092e-16。
+- setup(loadGauge 含 clover+MG) 139.363 s；solve A 58.505 s / 227 it /
+  true_res 9.355510e-10；solve B 49.581 s / 192 it / true_res 9.594400e-10；
+  首次含 setup = 197.869 s；每 rank Device memory used = 8233.7 MiB。
+- 口径说明：8 rank 是 2 node 跨节点、每 task 1 CPU，setup（24 个 CGNR null
+  vector）与每次迭代的通信成本明显高于 4 rank，因此本行墙钟不能与 §6.1 的
+  4-rank 数字直接合并不比；可比的判据是迭代数、真残差与自检偏差。
+
+## 7. 资源统计（本任务提交的作业）
+| 作业 | 用途 | tasks | cpus/task | 总核数 | DCU | Elapsed | 结果 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 75452222 | c128mg3 诊断（c64+c128 8^4） | 1 | 4 | 4 | 1 | 00:00:50 | c64 PASS；c128 复现失败 |
+| 75452848 | c128mg4 QUDA 构建 | 1 | 8 | 8 | 1 | 01:12:14 | Exit 0 |
+| 75456309 | c128mg4 8^4 smoke（c64+c128） | 1 | 4 | 4 | 1 | 00:01:13 | 两臂 rc=0 |
+| 75456380 | L24 4r nvec=6/12 | 4 | 4 | 16 | 4 | 00:03:10 | 两臂 rc=0 |
+| 75456583 | L24 4r nvec=24 | 4 | 4 | 16 | 4 | 00:01:20 | OOM（预期内存上限） |
+| 75456688 | L24 8r nvec=24 | 8 | 1 | 8 | 8（2x4） | 00:05:41 | rc=0（全部收敛） |
+合计：6 个作业；CPU 核时 = 200+34672+292+3040+1280+2728 = 42212 CPU-s
+（约 11.73 核·小时，其中构建占 9.63）；DCU 卡时约 2.30 DCU·小时
+（构建 1.204、诊断 0.014、smoke 0.020、L24 4r 0.211、n24-4r 0.089、8r 0.758）。
+并发峰值 2 个作业（本任务），任一时刻总作业数 <= 4。
+任务结束时 squeue -u $USER 为空（残留作业已全部结束）。
+
+## 8. 下一步建议
+1) 主线可把 QUDA-MG 的 c128 基线切到 quda-install-c128mg4：要么继续用
+   LD_PRELOAD，要么重编 PyQUDA 扩展去掉对 c128mg3 的 RPATH。
+2) 向上游提交 coarse_store_type<double>=double（feature/mglma 已有同样修改），
+   并建议给 double 的 VERBOSE 定点 norm 路径加保护。
+3) nvec=24：4 rank 已确认 OOM（16 GiB 卡）。8 rank 跨节点（2 node x 4 DCU）
+   在 --cpus-per-task=1 下可创建 srun step 并完整跑通（本报告已给出完整双源
+   数据）；此前 “Invalid generic resource (gres) specification” 的失败未在
+   该配置下复现，建议后续跨节点 DCU 作业沿用 --cpus-per-task=1。
+4) 注意：L24 的 CGNR setup 在 requested=1e-6 时于 ~207–216 次停在 1.3e-5
+   （QUDA 内部停机判据），但自检与最终求解均健康；若要求严格 1e-6，可增大
+   setup_maxiter 或检查 reliable-update 策略。
+5) 建议把 §4 的 4 个 patch 作为本地分支保存（已存于
+   ~/quda-build/quda-src-c128mg4），后续 QUDA 升级时逐一复核。
+
+## 9. 证据文件索引
+- 构建日志: ~/quda-build/quda-build-c128mg4-75452848.log
+- 诊断日志: ~/quda-build/c128mg-resolve/logs/diag_*.out（c128mg3）
+- smoke 日志: ~/quda-build/c128mg-resolve/logs/mg4_*.out 与 smoke4-75456309.log
+- L24 报告: ~/quda-build/c128mg-resolve/reports/quda_mg_l24_c128_nvec*.json
+- L24 完整 QUDA 日志: ~/quda-build/c128mg-resolve/reports/quda_mg_l24_c128_nvec*.out
+- 补丁: ~/quda-build/c128mg-resolve/patches-c128mg4.diff
+================================================================================

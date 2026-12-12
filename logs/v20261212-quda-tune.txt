@@ -1,0 +1,513 @@
+PyQCU / QUDA-MG autotune、参数扫描与 V-cycle profile 报告
+======================================================================
+日期：2026-12-12（AC9R xahdtest）
+任务：为 QUDA-MG 打开 autotune、扫描 MG 参数、建立 c128/c64 参考数据，
+      并用 QUDA profile 与 fine-only 对照量化 V-cycle 占外层求解的比例。
+对照基线：PyQCU S 版 Legacy-MG，L24 t=0 源 11.78 s、t=6 源 14.91 s
+          （4 rank / grid [2,1,2,1] / c128 / solve-only，见 logs/v20261212.txt）。
+
+所有新脚本、tune cache、profile TSV 与 JSON 都在
+/work/home/ac9rhm6bgh/PyQCU/data/tmp/quda-tune/。
+本任务没有修改 PyQCU 仓库源码，没有修改任何既有 QUDA/PyQUDA 安装或 venv。
+
+----------------------------------------------------------------------
+1. 环境与输入
+----------------------------------------------------------------------
+- 机器：AC9R / 分区 xahdtest / Hygon DCU Z100SM（gfx906）/ DTK 25.04.2。
+- QUDA：1.1.0（git 1.1.0-af7e15080-dirty-gfx906），
+  ~/quda-build/quda-install-c128mg4（double-MG 补丁：coarse_store_type<double>）。
+- PyQUDA：0.10.54，解释器 ~/quda-build/venv-pyquda-c128mg/bin/python。
+  运行时必须 LD_PRELOAD=$HOME/quda-build/quda-install-c128mg4/lib/libquda.so
+  （扩展 RPATH 指向 c128mg3；/proc/self/maps 已核对加载的是 c128mg4）。
+- 格点与输入：
+  lat 24 24 24 64，grid [2,1,2,1]（4 rank），t 反周期，mass -0.277，
+  csw 1.160920226，tol 1e-9，levels=2，block 2 2 2 2，nvec 默认 6。
+  gauge：data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5
+         sha256 bcfd2c30e625c9d212568f0f988218ff865e23fd5e822e164014e56e2d5c49dd
+  t=0 源：data/l24-prod/source_eig_L24_t0_c128.h5
+          sha256 6d93deac15636b1bc4d3ea672fa3a047361195ed445dc19d36e75566bfd0907d
+          （prepare.json：λ=0.412854，602 次，真残差 4.75e-7，status=not_converged）
+  t=6 源：data/l24-prod/source_eig_L24_t6_c128.h5
+          sha256 a08b19a3cc4b4e7f624662b4de9e4f36f204bc76993fca4966c3fb498844ca3a
+          （prepare_t6.json：λ=0.399562，484 次收敛，真残差 9.98e-9）
+- QUDA c128 MG 实例化列表：QUDA_MULTIGRID_NVEC_LIST=6,12,24（构建缓存），
+  因此 nvec 6/12/24 都有代码实例；coarse color 与 nvec 相同。
+- 环境：source ~/env.sh + UCX_MODULES 默认 -cuda（与 S 版基线一致）。
+  额外对照臂 best_ucx_t6 使用 UCX_MODULES=cma,ib,rdmacm（见 §4.4）。
+
+----------------------------------------------------------------------
+2. Autotune 的开启方式、证据与构建缺陷 workaround
+----------------------------------------------------------------------
+2.1 关闭的来源
+  旧探针 data/tmp/l24_quda_mg_mpi.py 调用
+      pyquda.init(..., enable_tuning=False, ...)
+  PyQUDA 在 initQUDA 前把 QUDA_ENABLE_TUNING=0 写进环境（日志有
+  "PyQUDA INFO: Using QUDA_ENABLE_TUNING=0"）。QUDA 随后打印
+      WARNING: Autotuning disabled
+  且因没有 QUDA_RESOURCE_PATH，另打印
+      WARNING: Caching of tuned parameters will be disabled
+      WARNING: Storing profile info disabled
+
+2.2 打开方式（本任务脚本副本）
+  - pyquda.init(enable_tuning=True)（默认值；不再传 False）。
+  - pyquda.init(resource_path=<dir>) → QUDA_RESOURCE_PATH，持久化 tune table；
+    同一目录也是 QUDA 写 profile TSV 的位置（saveProfile 要求 resource path 非空，
+    这是 "Storing profile info disabled" 的唯一开关，不需要另设 profile 开关）。
+  - pyquda.init(profile_output_base=<name>) → QUDA_PROFILE_OUTPUT_BASE，
+    给每次进程的 profile 文件命名 <name>_0.tsv（endQuda 时写出）。
+  - 证据（data/tmp/quda-tune/reports/）：
+      job1-75480152.log:48
+        Loaded 256 sets of cached parameters from
+        .../tune-cache/clamp512/tunecache.tsv
+      同一日志中 "Autotuning disabled" 出现 0 次。
+      job1-75480152.log:2018
+        Saving 201 sets of cached parameters to .../b0_t0_n6_0.tsv（profile）
+      smoke-c512-75480085.log:2013-2014
+        Saving 201 sets of cached parameters / 0 sets of cached profiles
+        → smoke_c512_0.tsv + smoke_c512_0_async.tsv
+     tune cache 文件：.../tune-cache/clamp512/tunecache.tsv
+     （最终 708 条、711 行、~263 KB；含 c128/c64 与各 nvec 变体）。
+
+2.3 构建缺陷：HIP 上 autotune 会触发 INVALID_ISA
+  第一次开 autotune（job 75479807，空 cache，未做任何 workaround）在
+  gauge upload 的 CopyGauge 调优阶段崩溃：
+      Launch params (320, 1, 1) ... larger than launch bounds (256)
+      Launch params (768, 1, 1) ... larger than launch bounds (256)
+      Callback: Queue ... HSA_STATUS_ERROR_INVALID_ISA: The instruction set
+      architecture is invalid. code: 0x100f
+  根因（QUDA 源码确认，不是猜测）：
+    - QUDA 1.1.0 HIP 目标用 __launch_bounds__(256) 编译 Kernel3D
+      （include/targets/hip/target_device.h:
+       get_default_kernel3D_launch_bounds() == 256）；
+    - 但 Tunable::maxBlockSize() 用 device::max_threads_per_block()，
+      HIP 实现返回 deviceProp.maxThreadsPerBlock = 1024；
+    - 于是 autotune 尝试 block 320..768，HIP 只打印 warning，
+      其中 block 576 的 launch 让 HSA queue 以 INVALID_ISA abort。
+  这是既有 c128mg4 构建的属性，不能改安装。Workaround（只在本任务目录）：
+    - scripts/hip_clamp_props.c → hip_clamp_props.so，LD_PRELOAD 拦截
+      hipGetDeviceProperties，把 maxThreadsPerBlock / maxThreadsDim 截到
+      环境变量 QUDA_HIP_MAX_THREADS 指定的值。
+    - 先试 cap=256：能跑过 gauge upload（161 条 tune 记录落盘），但 QUDA 自己的
+      checkLaunchParam 拒绝 coarse dslash 的合法默认 block 64x1x8=512：
+        ERROR: Requested block size 64x1x8=512 greater than max 256
+        (tune_quda.h:359)
+      该次失败留下 .../tune-cache/clamped/tunecache_error.tsv（161 条）。
+    - 最终 cap=512：把 161 条缓存复制为 .../tune-cache/clamp512/tunecache.tsv，
+      既跳过会崩的 gauge-copy 调优（这些 kernel 的缓存候选都 ≤256），
+      又允许 coarse dslash 的 512 默认块。smoke 作业 75480085 rc=0，autotune
+      与 profile 均正常写出。
+    - 结论：cap=512 是当前构建下可复现的 autotune 开启路径。空 cache 冷启动
+      也实测成功（job3 的 cold_start_t6，rc=0）：setup 117.19 s + first
+      solve 28.30 s，进程总 151.0 s。会崩的是未 clamp（max=1024）时的
+      候选 576（job 75479807 证据）。cap=256 的变体因 coarse dslash 的合法
+      512 默认块被 checkLaunchParam 拒绝而失败；预置的 161 条 cache 是
+      cap=256 实验的产物，cap=512 并不需要它（job1/job2 复用它只是省掉
+      首次调优时间）。这属于 QUDA 1.1.0 HIP 目标 + 该构建的缺陷，
+      不是 PyQUDA 开关问题。
+
+----------------------------------------------------------------------
+3. 测量协议与命令
+----------------------------------------------------------------------
+每个求解臂在同一个 MPI 进程内做三次 solve：
+  first  = t0/t6 本征矢源（含该进程的 MG setup；setup 单独计时）
+  second = 进程内生成的确定性随机源（复用 setup；用于“换源”口径）
+  repeat = 再用 t0/t6 本征矢源（复用 setup；给出稳态重复）
+计时分段：init（initQuda）、read（HDF5 读入+布局转换）、setup（loadGauge：
+gauge/clover 上传 + MG null-vector setup + 校验）、first/second/repeat。
+JSON 中的 first/second/repeat 计数器从 dirac.invert_param 读取（外层 GCR），
+旧探针读的是 MG setup 的 invert param，因此旧 JSON 的 iter/true_res 为 0；
+本任务已修正。
+
+命令模板（每个臂）：
+  srun --mpi=pmix --ntasks=4 --cpus-per-task=4 --kill-on-bad-exit=1 \
+    $PY -u data/tmp/quda-tune/scripts/l24_quda_mg_tune.py \
+    --lat 24 24 24 64 --grid 2 1 2 1 \
+    --gauge <gauge.h5> --source <source.h5> \
+    --mass -0.277 --csw 1.160920226 --t-boundary -1 \
+    --tol 1e-9 --max-iter 1000 --levels 2 --nvec <6|12|24> \
+    --block 2 2 2 2 --precision <double|single> \
+    --second-source random --repeat-first 1 \
+    --enable-tuning 1 --resource-path <tune-dir> --profile-base <arm> \
+    [--mu-factor ..] [--smoother ..] [--coarse-tol ..] [--gcr-nkrylov ..] \
+    --report reports/<arm>.json
+作业脚本：
+  data/tmp/quda-tune/sbatch/job1-tune-baseline.sbatch  (75480152)
+  data/tmp/quda-tune/sbatch/job2-param-scan.sbatch     (75480918)
+  data/tmp/quda-tune/sbatch/job3-profile-fineonly-c64.sbatch (75481587)
+  data/tmp/quda-tune/sbatch/smoke-clamp512.sbatch      (75480085)
+  data/tmp/quda-tune/sbatch/job4-nvec24-8rank.sbatch   (未提交，见 §4.1)
+
+----------------------------------------------------------------------
+4. 扫描结果（全部 4 rank / grid [2,1,2,1] / c128 tol 1e-9，除非注明）
+----------------------------------------------------------------------
+4.1 nvec 6/12/24 与 autotune 开关
+表 1：c128，4 rank，tune cache clamp512（除 smoke 外均为热 cache）
+臂              nvec src setup_s first_s second_s repeat_s iters(1/2) 真残差(1/2)        GFLOPS(1)
+b0_t0_n6          6  t0   6.03    8.70    7.27     8.67     307/257   9.722e-10/9.536e-10   859.2
+b0_t0_n6_rewarm   6  t0   6.04    8.76    7.34     8.76     307/257   9.722e-10/9.536e-10   853.6
+b0_t6_n6_warm     6  t6   6.02    8.64    7.28     8.62     305/257   9.424e-10/9.536e-10   860.0
+b1_t0_n12        12  t0 149.54*  32.49*  11.46    13.70     276/231   9.517e-10/9.852e-10   288.8*
+b1_t6_n12        12  t6  12.00   13.68   11.45    13.65     274/231   9.661e-10/9.852e-10   659.4
+smoke_c512        6  t0  16.23*  28.49*   7.31     8.69     307/257   9.722e-10/9.536e-10   428.8*
+b2_t0_n24        24  t0   —       —       —        —        —         —                OOM
+b2_t6_n24        24  t6   —       —       —        —        —         —                未跑（同 OOM，已 scancel）
+* 含首次调优成本：b1_t0_n12 的 setup/first 和 smoke_c512 的 setup/first 里包含
+  Nc=12 / 求解 kernel 的第一次 autotune；稳态看 second/repeat（或热 cache 的
+  b1_t6_n12）。b1_t6_n12 的 setup=12.0 s 才是 nvec12 的纯 setup。
+
+
+说明：
+- nvec6 是当前问题的最优规模；nvec12 的外层迭代更少（274/231），但每迭代更贵，
+  稳态 solve 11.45–13.70 s，比 nvec6 的 7.28–8.67 s 慢约 1.6×。
+- nvec12 的 t=0 first=32.49 s 与 setup=149.54 s 包含 Nc=12 求解 kernel 的
+  首次调优（同一 cache 的 t=6 臂 setup 12.0 s、first 13.68 s 即稳态）。
+- nvec24 在 4 rank OOM（不是 SKIP，是真实失败）：
+  MG setup 中 hipMalloc 失败，rank 0–3 各自申请 509,607,936 B 失败，
+  上一次 kernel 是 gauge_field.cpp:1226 的 5,435,817,984 B hipMemset
+  （Nc=24 coarse gauge field）。证据：job1-75480152.log 中
+  "hipMalloc failed ... hipErrorOutOfMemory"。
+  按“退回 8 rank 或跳过”的允许选项，本报告跳过 8 rank（nvec12 已明显慢于
+  nvec6，nvec24 的参考价值低；8 rank 会改变并行口径，不能与本表并列）。
+  job4-nvec24-8rank.sbatch 已准备但未提交。
+- autotune 加速（对比未调优的旧 c128 数据，同一 t=6 源、同一 4 rank）：
+    nvec6 : 首测 22.86 s → 8.64 s（2.65×），换源 19.06 s → 7.28 s（2.62×）
+    nvec12: 首测 30.45 s → 13.68 s（2.23×），换源 25.67 s → 11.45 s（2.24×）
+  旧数据来自 data/tmp/slurm/l24-t6-quda-75478361.log（日志
+  "WARNING: Autotuning disabled"，GCR 305/257 次，真残差 9.42e-10/9.54e-10）。
+
+4.2 MG 参数扫描
+表 2：c128 nvec6，4 rank，两源，热 cache。每行 first/second/repeat 均为
+solve-only；setup 列是该进程的 loadGauge（MG setup）耗时。默认行取自表 1。
+配置             src setup first second repeat iters(1/2) 真残差(1/2)        GFLOPS(1)
+default          t0  6.03  8.70  7.27   8.67   307/257  9.722e-10/9.536e-10   859.2
+default          t6  6.02  8.64  7.28   8.62   305/257  9.424e-10/9.536e-10   860.0
+mu_factor=0.5    t0  6.21  8.75  7.32   8.75   307/257  9.722e-10/9.536e-10   854.2
+mu_factor=0.5    t6  6.03  8.65  7.29   8.63   305/257  9.424e-10/9.536e-10   859.1
+mu_factor=2.0    t0  6.02  8.78  7.34   8.76   307/257  9.722e-10/9.536e-10   851.8
+mu_factor=2.0    t6  6.04  8.72  7.35   8.71   305/257  9.424e-10/9.536e-10   851.9
+smoother=GCR     t0  6.03 12.90  8.80  10.50   307/258  9.722e-10/9.502e-10   627.6
+smoother=GCR     t6  6.02 10.32  8.71  10.31   305/258  9.424e-10/9.502e-10   746.9
+smoother=CA-CG  t0/t6  —    —     —      —      —        —                    FAIL*
+coarse_tol=1e-4  t0  6.01 11.68  9.79  11.68   307/257  9.676e-10/9.514e-10   751.4
+coarse_tol=1e-4  t6  6.04 11.82  9.91  11.73   304/257  9.969e-10/9.514e-10   735.1
+coarse_tol=1e-6  t0  6.03 13.20 11.05  13.18   307/257  9.676e-10/9.514e-10   714.2
+coarse_tol=1e-6  t6  6.03 13.09 11.03  13.03   304/257  9.969e-10/9.514e-10   713.2
+gcrNkrylov=4     t0  6.01  8.78  7.29   8.74   311/259  9.984e-10/9.859e-10   864.8
+gcrNkrylov=4     t6  6.04  8.72  7.35   8.71   307/259  9.771e-10/9.859e-10   859.5
+gcrNkrylov=16    t0  6.02  8.61  7.26   8.54   294/249  9.703e-10/9.600e-10   841.6
+gcrNkrylov=16    t6  6.03  8.54  7.21   8.53   294/249  9.769e-10/9.600e-10   845.8
+
+* smoother=CA-CG 两个源都在 MG setup 后 QUDA 报
+  "ERROR: Cannot solve non-Hermitian system with Hermitian solver
+   (solver.cpp:161)" 并 MPI_ABORT。clover-Wilson 预条件算符非 Hermitian，
+  CA-CG 不是该 MG 的合法 smoother；该配置 rc=1，不是 SKIP。
+
+逐步结论：
+1. mu_factor：0.5/2.0 与默认 1.0 的外层迭代数、真残差、墙钟全部在噪声内
+   （真残差逐位相同），说明该 QUDA 1.1.0 的 clover-Wilson MG 粗算符不使用
+   mu_factor（或该参数对本次 mass=-0.277 无影响）。不推荐调它。
+2. smoother：默认 CA-GCR 最优；改成 GCR 后外层迭代数不变但每迭代更贵
+   （t0 稳态 8.67→10.50 s，慢 21%）；CA-CG 直接不可用。
+3. coarse tolerance（同时设 mg coarse_solver_tol 与外层 tol_precondition）：
+   1e-4 慢 35%（11.68/11.73 s），1e-6 慢 52%（13.18/13.03 s），外层迭代数
+   几乎不变（307/304），只是每个 V-cycle 的粗层 CA-GCR 从 4 次增到 12/16 次。
+   默认 0.25 最优。
+4. 外层 GCR restart：gcrNkrylov=4 与默认 8 等价（8.74/8.71 vs 8.67/8.62）；
+   16 略优：294 次（少 4%），稳态 8.54/8.53 s（快约 1.1–1.5%）。
+   这一差异接近运行间噪声（同一配置重复约 ±1%），只能算边际变体。
+5. 没有任何参数组合显著优于默认 nvec6 + CA-GCR + coarse_tol 0.25 +
+   gcrNkrylov 8；最优参考配置仍是默认，可选 gcrNkrylov=16。
+
+
+4.3 c64 精度参考
+表 3：c64（--precision single，tol=1e-6，max_iter=2000，其余同表 1）。
+c64 在 tol=1e-9 下不收敛（旧日志 l24-quda-mg-protocol-75424371.log：
+424 次停在 1.0165e-6、375 次停在 1.236e-7，请求 1e-9），所以这里用 1e-6；
+c64 的迭代数/墙钟/残差**不能**与 c128 的 1e-9 行混比。
+臂          src setup_s first_s second_s repeat_s iters(1/2) 真残差(1/2)        GFLOPS(1)
+c64_t0_n6    t0  67.98*  20.22*   2.60     4.66     243/136   9.993e-7/9.910e-7    537.5*
+c64_t6_n6    t6   3.66    5.06    2.51     4.96     266/136   1.152e-6/9.910e-7   1311.9
+c64_t0_n12   t0  85.41*  11.05*   3.37     6.03     220/123   9.994e-7/9.628e-7    690.1*
+c64_t6_n12   t6   7.11    6.36    3.36     6.31     230/123   1.156e-6/9.628e-7   1204.7
+* 含 c64 单精度 kernel 的首次 autotune（第一个 c64 臂 setup 67.98 s、first 20.22 s；
+  第二个 c64 臂 setup 3.66 s、first 5.06 s 即稳态）。
+注意：t=6 源的 c64 first/repeat 真残差为 1.152e-6/1.156e-6，比请求的 1e-6
+高 15%，即单精度在该源上没有严格过 1e-6 门；随机第二个源为 9.91e-7/9.63e-7。
+这是 c64 的精度地板（reliable-update 后仍在 ~1.15e-6 停），不是求解器 bug。
+c64 的稳态 solve（nvec6: 4.66/4.96 s；nvec12: 6.03/6.31 s）只作单精度
+参考，不参与“最优配置”结论。
+
+
+4.4 传输层对照（UCX cma,ib,rdmacm）
+一条 c128 nvec6 t=6 臂：env.sh 默认 UCX_MODULES=-cuda 换成 cma,ib,rdmacm。
+臂            setup_s first_s second_s repeat_s iters(1/2) 真残差(1/2)        GFLOPS(1)
+best_ucx_t6     6.00    8.62    7.30     8.60     305/257   9.424e-10/9.536e-10   861.7
+对比 §4.1 的 b0_t6_n6_warm（默认 -cuda）：setup 6.02、8.64/7.28/8.62。
+结论：在本 MG solve 上两种 UCX 设置没有可测差异（<0.3%，且在重复噪声内）。
+与 skill 里 4-rank BiCGStab 的 1.49× 不同，MG 的 V-cycle 以本地 kernel 为主，
+halo 占比低，所以 cma 传输不是瓶颈。最终推荐保持 env.sh 默认（-cuda），
+不需要为 MG 单独改 UCX_MODULES。
+
+
+4.5 与 PyQCU S 版并列
+表 4：同一 L24 生产点、4 rank / grid [2,1,2,1] / c128 / tol 1e-9。
+PyQCU S 版数字来自 logs/v20261212.txt（2026-12-12 00:0x 实测，
+E16/nv3、mu8、ctol1e9、cmi8，solve-only）。QUDA 的 first/repeat 也是
+solve-only；QUDA 另付 setup=6.0 s（loadGauge：gauge/clover 上传 + MG setup）。
+实现        源  外层迭代  solve 中位/稳态        真残差        GFLOPS   口径
+PyQCU S     t0   57      11.78 s (11.80/11.92/11.96) 9.13e-10   —      solve-only
+QUDA nvec6  t0  307       8.70 / 8.67 s            9.722e-10   859     solve-only
+QUDA nvec6  t6  305       8.64 / 8.62 s            9.424e-10   860     solve-only
+QUDA gcr16  t0  294       8.61 / 8.54 s            9.703e-10   842     solve-only
+QUDA gcr16  t6  294       8.54 / 8.53 s            9.769e-10   846     solve-only
+PyQCU S     t6   —*      14.91 s (14.61/14.91/14.98) 1.0268e-9  —      solve-only
+
+- QUDA 对 S 版的 solve-only 加速：t0 1.35×（11.78/8.70），t6 1.73×
+  （14.91/8.64）；gcr16 变体为 1.37×/1.75×。
+- 注意 t=6 的 S 版真残差 1.0268e-9 比 1e-9 门高 2.7%（logs/v20261212.txt
+  自己标注"差 2.7% 未过"）；QUDA 在同样请求 tol=1e-9 下达到 9.42e-10，
+  是严格通过。
+- 口径差异必须写明：
+  (a) 本表只比 solve-only。QUDA 的 MG setup 另计 6.0 s（热 tune cache）；
+      S 版的 setup/cache 构建不在本表内，不能把 8.6 s 与 11.78/14.91 s 之外
+      再加/减 setup 后混比。
+  (b) QUDA 首测（first）在热 cache 下只含 solve；若算进程冷启动，还需加
+      init≈2.58 s + HDF5 读入/布局≈2.87 s + setup≈6.0 s，合计≈20.2 s（t0/t6
+      几乎相同）。这个 20.2 s 对应"tune 表已存在"的首次进程启动。
+      空 tune cache 的冷启动已实测（job3 cold_start_t6，cap=512）：
+      init 2.57 + read 2.91 + setup 117.19 + first 28.30 = 151.0 s，
+      不崩；热 tune 表把 setup+solve 从 145.5 s 降到 14.7 s。
+  (c) 迭代数不可直接互比：S 版 t0 是 57 次外层迭代、每次 V-cycle 约
+      206.7 ms（11.78/57）；t6 的 S 版外层迭代数未被 logs/v20261212.txt
+      记录（该表没有迭代列），所以 t6 只能做墙钟对比。QUDA 294–307 次、
+      每次约 28 ms（t0 28.3 ms，与 S t0 的 206.7 ms 比约 7.3× 每迭代；
+      迭代少 5.4×，净快 1.35×）。S 版的 PROF 显示 96–97% 墙钟在粗层
+      V-cycle（33×E² 粗张量带宽）；QUDA 的 profile 见 §5。
+      * 表 4 的 S t6 迭代数标 "—"：未记录，不是 57。
+  (d) 算法参数未对齐：S 版 E16/nv3/mu8；QUDA nvec6、CA-GCR、coarse tol 0.25。
+      这是"各自当前最优"的端到端比较，不是单 kernel 对比。
+
+
+----------------------------------------------------------------------
+5. V-cycle 占外层求解的比例
+----------------------------------------------------------------------
+5.1 Profile 开关与数据来源
+  - QUDA 的 per-kernel profile 不是独立开关：saveProfile() 只在
+    QUDA_RESOURCE_PATH 非空时写出（否则就是 §2 的 "Storing profile info
+    disabled"）。打开 resource_path 后，endQuda 自动写
+    <QUDA_PROFILE_OUTPUT_BASE>_0.tsv；每行是
+    total_time = n_calls × tuned_time，并带 volume/name/aux。
+    这次三个 profile 文件：
+      .../tune-cache/clamp512/prof_mg1_0.tsv      （200 条）
+      .../tune-cache/clamp512/prof_setup_0.tsv    （170 条）
+      .../tune-cache/clamp512/prof_fine_gcr_0.tsv （ 75 条）
+    prof_mg1  = gauge load + clover + MG setup + 一次 c128 nvec6 t=6 solve；
+    prof_setup= 同一条路径但 --skip-solve 1（只到 MG setup 结束）；
+    prof_fine_gcr = levels=1（无 MG）、同一 t=6 源、外层 GCR(8)、tol 1e-9。
+  - per-key 相减（mg1 − setup）得到 MG solve 的 kernel profile。
+    setup profile 总 4.745 s；mg1 总 11.652 s；solve 部分 6.907 s
+    （相对 first_seconds=8.754 s，kernel/wall = 78.9%）。
+  - 数据来源说明：下面的家族表来自 profile TSV 行（不是日志汇总）；
+    外层迭代数/墙钟来自 JSON（由日志 GCR 行交叉核对，见附录 B）。
+
+5.2 MG solve 的 kernel 分解（c128 nvec6 t=6，305 次外层 GCR）
+表 5：mg1 − setup 后的 solve kernel（总 6.907 s）
+家族                     时间/s   占 solve kernel
+fine_dslash_clover       4.366    63.2%
+coarse_dslash            0.922    13.3%
+blas_reduce              0.757    11.0%
+transfer_coarse_op       0.530     7.7%   (Restrict/Prolong/BlockOrtho/CalculateY*)
+copy_pack_ghost          0.329     4.8%
+clover_construction      0.001     0.0%
+fine_wilson              0.001     0.0%
+other                    0.002     0.0%
+  - 明确的“粗层 + transfer”成本 = 0.922+0.530 = 1.452 s，
+    占 solve kernel 的 21.0%。这是 V-cycle 成本的下界（不含 fine smoother）。
+  - fine_dslash_clover 的调用数：3050 = 305 × 10。按 MG 配置
+    （nu_pre=0, nu_post=8），每次外层 GCR 迭代 = 1 次外层 matvec +
+    8 次 level-0 CA-GCR smoother 迭代 + 1 次额外 fine 应用；
+    即 fine-level dslash 的绝大多数也在 V-cycle 内。
+  - 顶层两条 WilsonCloverPreconditioned interior（各 1.52/1.49 s，3050 次）
+    就是 fine dslash 的两个 parity；coarse dslash 单条 0.891 s（3050 次）。
+
+5.3 fine-only 交叉验证
+  prof_fine_gcr：levels=1，外层 GCR(8)，tol=1e-9，同一 t=6 源。
+  结果：2180 次收敛，真残差 9.933e-10，墙钟 6.841 s，kernel 总 5.703 s。
+  该 profile 的 99.6% kernel 时间与 MG solve 的 key 交集重合，排除了
+  gauge/clover 一次性 kernel 的污染。
+  每外层迭代：
+    MG     : wall 8.754/305  = 28.702 ms；kernel 6.907/305  = 22.646 ms
+    fine   : wall 6.841/2180 =  3.140 ms；kernel 5.703/2180 =  2.616 ms
+  V-cycle 占比（公式：1 − fine 每迭代 / MG 每迭代）：
+    wall   : 1 − 3.140/28.702  = 89.06%
+    kernel : 1 − 2.616/22.646  = 88.45%
+  两个独立口径相差 0.6 个百分点，取 **V-cycle ≈ 88.5%–89.1%**。
+
+5.4 估算公式、假设与不确定性
+  - 假设：MG 的每个外层 GCR 迭代 = 1 次 fine matvec + 1 次 V-cycle；
+    fine-only 的每个 GCR 迭代 = 1 次 fine matvec + 同类 Krylov 向量运算。
+    两边都用 GCR(8)，restart 结构相同，所以 per-iteration 向量运算可比。
+  - 不确定性来源：
+    (i) 迭代数差异大（305 vs 2180），GCR restart 的摊销比例不同；
+    (ii) MG 外层迭代还包含 preconditioner 的 host 开销/通信，fine-only 没有；
+    (iii) wall 口径含 host gap（MG kernel/wall=79%，fine=83%）；
+    (iv) 估计把“MG 每迭代 − fine 每迭代”全部归给 V-cycle，实际还包含
+        MG 外层的额外向量/通信开销。
+    两个口径（wall 与 kernel）一致到 0.6 pp，说明 (i)–(iii) 的系统误差
+    在 ~1–2 pp 量级；把 V-cycle 占比记为 **89% ± 2%** 是稳妥的。
+  - 交叉检查：粗层+transfer kernel 只占 21.0%，所以 V-cycle 的其余
+    ~68 个百分点来自 level-0 fine smoother（8 次 CA-GCR），与
+    “10 次 fine 应用中 9 次在 V-cycle 内”的配置一致；不是粗层主导。
+  - 与 PyQCU S 版对照：S 版 PROF 报 96–97% 墙钟在粗层 V-cycle
+    （33×E² 粗张量带宽主导，logs/v20261212.txt §2.1）。QUDA 的结构相反：
+    粗层 dslash 仅 13.3%，fine-level smoother 才是 V-cycle 的主要成本。
+    这解释了两者“外层迭代数 57 vs 305、每迭代 207–262 ms vs 28 ms”的差异。
+
+
+----------------------------------------------------------------------
+6. 资源统计
+----------------------------------------------------------------------
+全部作业：1 节点、--ntasks=4、--cpus-per-task=4（16 CPU）、--gres=dcu:4、
+--mem-per-cpu=3000M。并发：最多 2 个（本任务自身；另有主线作业时合计 ≤4）。
+作业号        名称               Elapsed   资源
+75479807     quda-tune-base     00:04:21  16 CPU / 4 DCU / 1 node（空 cache autotune，崩）
+75479998     quda-smoke-clamp   00:02:21  16 CPU / 4 DCU / 1 node（cap=256，checkLaunchParam 失败）
+75480085     quda-smoke-c512    00:01:46  16 CPU / 4 DCU / 1 node（cap=512 smoke，rc=0）
+75480152     quda-tune-base     00:17:01  16 CPU / 4 DCU / 1 node（nvec 6/12/24 基线矩阵）
+75480918     quda-tune-scan     00:17:08  16 CPU / 4 DCU / 1 node（16 臂参数扫描）
+75481587     quda-tune-prof     00:12:22  16 CPU / 4 DCU / 1 node（profile/fine-only/c64）
+合计本任务机时 ≈ 3.67 DCU·h（4 DCU × 0.916 h）与 ≈14.7 CPU·h
+（16 CPU × 0.916 h；按六个作业 Elapsed 之和计算，不含主线作业）。
+提交前均用 squeue -u $USER 检查；结束态：squeue -u $USER 只剩主线作业
+l24-v1-halofix（不是本任务），本任务无残留作业/无 scancel 遗漏。
+本任务没有提交 8 rank/多节点作业（nvec24 8-rank 备用脚本未提交）。
+
+
+----------------------------------------------------------------------
+7. 结论与限制
+----------------------------------------------------------------------
+结论：
+1. QUDA autotune 可以在现有 c128mg4 构建上打开，但必须绕过 HIP 目标的
+   launch-bounds 缺陷：LD_PRELOAD 一个把 deviceProp.maxThreadsPerBlock
+   截到 512 的 shim（scripts/hip_clamp_props.c/.so），并用
+   QUDA_RESOURCE_PATH 持久化 tune table。打开后日志不再出现
+   "Autotuning disabled"/"Caching of tuned parameters will be disabled"，
+   profile TSV 正常写出。
+2. 打开 autotune 后 c128 MG 的 solve-only 时间是：
+     nvec6  t=0: 8.70 s 首测 / 8.67 s 重复（307 次，9.722e-10，859 GFLOPS）
+     nvec6  t=6: 8.64 s 首测 / 8.62 s 重复（305 次，9.424e-10，860 GFLOPS）
+   相比同 t=6 源的旧未调优数据 22.86/19.06 s（nvec6）与 30.45/25.67 s
+   （nvec12），autotune 带来 2.2–2.65× 加速。
+3. nvec6 是当前 L24 问题的最优 null-vector 规模。nvec12 稳态
+   11.45–13.70 s（更慢）；nvec24 在 4 rank OOM（coarse gauge field 分配失败，
+   证据见 §4.1），4 rank 下不可用。
+4. MG 参数扫描没有找到显著优于默认的组合：默认 CA-GCR + coarse_tol 0.25 +
+   gcrNkrylov 8 已接近最优；mu_factor 对该 clover-Wilson MG 无影响；
+   GCR smoother 慢 21%；CA-CG 因算符非 Hermitian 不可用；收紧 coarse tol
+   到 1e-4/1e-6 分别慢 35%/52%；gcrNkrylov=16 仅边际快 1.1–1.5%（294 次）。
+   UCX 传输（cma,ib,rdmacm vs 默认 -cuda）对 MG solve 无可测差异（<0.3%）。
+   最终推荐：nvec6 + 默认参数（可选 gcrNkrylov=16），保持 env.sh 默认 UCX。
+   推荐配置的数字：t0 8.70/8.67 s、t6 8.64/8.62 s（305/307 次，
+   9.42e-10/9.72e-10，约 860 GFLOPS），setup 6.0 s（热 tune 表）。
+5. V-cycle 占 QUDA 外层求解的 ~89%（wall 89.06%，kernel 88.45%，
+   取 89% ± 2%）；其中粗层 dslash+transfer 只占 solve kernel 的 21.0%，
+   主要成本是 level-0 的 8 次 CA-GCR fine smoother。与 PyQCU S 版
+   “96–97% 在粗层 V-cycle”的结构相反。
+6. 与 S 版并列（solve-only）：QUDA nvec6 在 t0 快 1.35×（8.70 vs 11.78 s）、
+   在 t6 快 1.73×（8.64 vs 14.91 s）；且 t6 真残差 9.42e-10 严格过 1e-9，
+   而 S 版 t6 为 1.0268e-9（高 2.7%，S 版日志自己标注未过门）。
+   QUDA 另付 MG setup 6.0 s（热 tune cache）与进程 init/读入 ~5.5 s。
+
+限制：
+- 现有 c128mg4 构建的 double 路径没有 MMA（QUDA_MULTIGRID_DSLASH_PROMOTE=OFF，
+  double 精度丢弃 MMA）；860 GFLOPS 是 gfx906 上 double 无 MMA 的水平。
+- QUDA 1.1.0 HIP 目标的 autotune launch-bounds 缺陷是本次 workaround 的根因；
+  shim 只改内存中的 deviceProp，不改安装。该缺陷意味着：一旦 tune cache 丢失，
+  冷启动必须带 cap=512 的 shim（未 clamp 时崩在候选 576）。带 shim 的冷启动
+  已实测可用：setup 117.19 s + first 28.30 s（进程总 151.0 s），
+  热 tune 表把同一路径降到 ~20.2 s。
+- 只在单节点 4 rank（一卡一 rank）测量；未做 8 rank/多节点扩展性测量。
+  nvec24 的 8-rank 备用作业脚本已写但未提交。
+- c64 在 tol=1e-9 下不收敛（旧日志显示在 ~1e-6/1.2e-7 处因真残差上升退出），
+  因此 c64 参考用 tol=1e-6，不能与 c128 的 1e-9 结果混比。
+- profile 的 per-kernel time 是 QUDA tune cache 的 n_calls×tuned_time，
+  不是硬件计数器；V-cycle 估计依赖“MG 每迭代 = 1 fine matvec + 1 V-cycle”
+  的假设，误差约 ±2 pp。
+- t=0 源的本征矢未完全收敛（4.75e-7），t=6 源本征矢真残差 9.98e-9；
+  两者都是与 S 版相同的输入，不影响同源对照，但不能当作严格本征模。
+- QUDA 的 first/second/repeat 是同一进程内三次 solve；first 在热 cache 下
+  不含 tune 成本，但包含 MG setup 之外的 solve 首次调用开销（很小）。
+  含 setup 的进程冷启动数字见 §4.5(b)。
+
+
+----------------------------------------------------------------------
+附录 A：文件清单
+----------------------------------------------------------------------
+data/tmp/quda-tune/
+  scripts/l24_quda_mg_tune.py     探针（autotune/MG 参数/profile/三段 solve）
+  scripts/hip_clamp_props.c/.so   maxThreadsPerBlock clamp shim（cap=QUDA_HIP_MAX_THREADS）
+  scripts/analyze.py              表 1/报告 JSON 汇总
+  scripts/scan_table.py           表 2 参数扫描汇总
+  scripts/vc_estimate.py          §5 的 V-cycle 估计（profile 相减 + fine-only）
+  sbatch/job1-tune-baseline.sbatch / job2-param-scan.sbatch
+  sbatch/job3-profile-fineonly-c64.sbatch / smoke-clamp.sbatch
+  sbatch/smoke-clamp512.sbatch / job4-nvec24-8rank.sbatch（未提交）
+  reports/*.json                  每臂的结果（nvec/param/c64/profile/cold）
+  reports/job1-*.log job2-*.log job3-*.log smoke-*.log
+  tune-cache/clamp512/tunecache.tsv        最终 tune table（708 条）
+  tune-cache/clamp512/prof_mg1_0.tsv        MG setup+1 solve 的 per-kernel profile
+  tune-cache/clamp512/prof_setup_0.tsv      setup-only profile
+  tune-cache/clamp512/prof_fine_gcr_0.tsv   fine-only GCR profile
+  tune-cache/clamp512/prof_fine_bi_0.tsv    fine-only BiCGStab profile
+  tune-cache/clamp512/*_0.tsv               各基线臂的 process profile
+  tune-cache/clamp512/tunecache_error.tsv   nvec24 OOM 时的 cache 快照
+  tune-cache/main-preclamp-evidence/        第一次未 clamp 崩溃留下的 18 条 cache
+  tune-cache/coldstart/                     空 cache 冷启动的 tune table + profile
+  ../tmp/l24_quda_mg_mpi.py                 旧探针（只读参照，未修改）
+  ../../logs/v20261212-quda-tune.txt        本报告
+注意：data/tmp/quda-tune/ 是本任务新建目录；没有修改 PyQCU 源码、
+      ~/quda-build/quda-install-c128mg*、quda-build-c128mg* 或 venv-*。
+
+附录 B：日志行证据
+----------------------------------------------------------------------
+B.1 autotune / profile 开关
+  reports/job1-75480152.log:48
+    Loaded 256 sets of cached parameters from .../clamp512/tunecache.tsv
+  reports/job1-75480152.log:2018
+    Saving 201 sets of cached parameters to .../b0_t0_n6_0.tsv（profile）
+  reports/smoke-c512-75480085.log:2013-2014
+    Saving 201 sets ... / 0 sets of cached profiles（profile TSV 写出）
+  同一批日志中 "Autotuning disabled" 出现 0 次。
+B.2 构建缺陷与 workaround
+  reports/job1-75479807.log:49-54
+    Launch params (320/768) larger than launch bounds (256) ...
+    HSA_STATUS_ERROR_INVALID_ISA（未 clamp，空 cache，gauge upload 崩）
+  reports/smoke-clamp-75479998.log:67
+    ERROR: Requested block size 64x1x8=512 greater than max 256
+  reports/smoke-c512-75480085.log:2295
+    smoke_rc=0（cap=512 成功）
+  reports/job3-75481587.log:2046-2077
+    空 cache 冷启动在 cap=512 下继续调优（18→31→39→192→203 条）并进入 solve
+B.3 关键数值（与 JSON 逐项核对）
+  job1-75480152.log:693-694 / 2980-2981 / 4108-4109
+    t0 nvec6 307 iter 8.699 s 9.721925e-10；t6 nvec6 305 iter 8.635 s
+    9.423734e-10；repeat 8.667/8.621 s
+  job1-75480152.log:5219-5221 / 8430-8431
+    nvec12 276 iter 32.487 s（首测含调优）；repeat 13.649 s
+  job1-75480152.log 中 b2_t0_n24 段
+    hipMalloc failed ... hipErrorOutOfMemory（509,607,936 B 分配失败）
+  job3-75481587.log:1678-1679
+    fine-only GCR 2180 iter 6.841 s true 9.933315e-10
+  job3-75481587.log:2687-2689
+    cold_start_t6 305 iter 28.290 s true 9.423733e-10
+  job3-75481587.log:865-866 / 1393-1394 / 1758-1759
+    prof_mg1 / prof_setup / prof_fine_gcr 的 profile 写出
+B.4 报告数字的来源映射
+  - 表 1/2/3 的 setup/first/second/repeat/iters/true_res/GFLOPs：
+    reports/*.json（first/second/repeat 计数器）+ 对应 job 日志的
+    "^GCR: Convergence" 与 "PyQUDA INFO: Time" 行交叉核对。
+  - 表 5 与 §5 的家族时间：profile TSV 行（mg1 − setup per-key 相减），
+    由 scripts/vc_estimate.py 生成 reports/vc_estimate.json。
+  - 冷启动：reports/cold_start_t6.json。
+  - 资源：sacct -j ... --format=JobID,State,Elapsed,AllocTRES。
+

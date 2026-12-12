@@ -1,0 +1,713 @@
+# 任务书 v202612120330 — S 版交付收束与后续研究议程
+
+承接 `logs/v20261212.txt`（总任务书 §2.5 收束）与
+`logs/v202612120024.txt`（S 版专项，§1.2/§4.1–4.21 全部实测）。
+本文件只保留：已交付基线、已关闭路线、研究议程（R1–R4）、判据与
+资源纪律。**执行纪律沿用 `v20261212` §5 与 AGENTS.md 的资源规则。**
+
+## 1. 已交付基线（2026-12-12 06:0x，R3 + c64 cache 收束）
+
+| 项 | 值 |
+|---|---|
+| cache | `data/l24-prod/cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（**1.03 GB，c64 构建**；coarse 6³×8，E20/nv3；c128 旧 cache 保留对照） |
+| solve | levels 2、FGMRES、MR、**mu_pre 4（0→4）/ mu_post 6**、cmi 8、ctol 1e9、restart 5、**`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`**、**atol 5e-10**；lib sha `48db7f7…`（R3：粗层地址外提 + 8-lane split + launch bounds + fine64 pair-dot + c64 预平滑 + mixed PROF 计数；site-major 分支默认关闭） |
+| 拓扑 | 4 rank / grid [2,1,2,1] / 4 DCU / OMP 4 |
+| t=0 | **3.824 s**（warmup1/repeat3：3.833/3.821/3.824）；真残差 **4.687e-10（worker PASS）**（c64 cache；c128 cache 对照 3.753/6.09e-10，跨作业 3.75–3.86） |
+| t=6 | **3.832 s**（3.899/3.832/3.754）；真残差 **6.219e-10**（生产门 <1e-9 过；worker atol5e-10 判 FAIL 差 24%） |
+| vs BiCGStab | 13.434/13.217 s → **3.51× / 3.45×** |
+| 10× 目标 | 单解口径 1.34 s；差 **2.85×**。**口径微调（07:0x）：10× 门可含 P1–P6 大批量生产增益**（需同 gauge/同源集合/同拓扑对比，单解墙钟与批量吞吐分列） |
+| PROF（t=0） | 57–58 cycle、vcycle 3.04 s、**coarse_solve 1.51 s**、coarse_iters 456、host dot ~2700、halo_pack 340 ms |
+| setup-A（cache 构建） | **120.7 s**（c64：null 70.3 + stencil 44.0；1 DCU；c128 旧值 216 s） |
+| setup-B（会话内） | 父进程 in-main ~1–2 s（`PYQCU_CACHE_VERIFY=stat`；默认全 SHA 时 +6.5 s）+ worker setup ~4.6 s（gauge slab 0.11、clover 3.97、cache 0.67 预取后）；进程启动 ~25 s；独立残差 2.1 + 解 IO 3.2（墙钟外） |
+| 正式快速门 | **75497460**（当前库 `48db7f7`）：**30 PASS / 0 FAIL / 0 SKIP，rc=0**；75496250/75495856/75493891 同结果 |
+| 说明 | 上述为 2026-12-12 06:0x 的 c64-cache 基线；c128-cache 对照 3.753/3.814（同噪声带）；早先 S 版 fine64 基线 4.976/4.972 s |
+
+优化链路（全部实测）：grid2 13.98 → grid4 6.80（2.05×）→ fine64 5.49
+（1.24×）→ E20 4.98（1.10×）→ mixed c64 粗层 4.42 → mu8 4.28
+→ R3 地址外提 3.94（-7.7%）→ mu6 3.87 → split+lb **3.77**
+→ c64 cache **3.82**（构建 216→121 s、文件 2.06→1.03 GB）。
+
+## 2. 已关闭路线（勿重复；证据见 v202612120024 §4.13–4.20）
+
+1. **PG 左基两种**（U=SV/|SV|、U=γ5V Hermitian）：FGMRES 门控拒绝
+   （2000 cycle、残差 5.6–8.7e-9、20–21 s）。
+2. **c64 mixed 粗层**（`PYQCU_MG_COARSE_C64=1`）：外部 cache 修正太弱
+   （19.43 s/1.096e-8），且与 fine64 互斥。
+3. **E24**（4.836 s/1.236e-9 FAIL）、**E12**（FAIL）、E22 未测（收益<1%）。
+4. **A 版 E16/grid4**：566 cycle/147.8 s（1 DCU），不具竞争力。
+5. **运行时旋钮**：tune capped 相 0 个候选 ≤3.402 s；cmi8/mu10/ctol1e9/
+   restart5/FGMRES 已到边界；cmi16/mu12 只是 +2% 的裕度选项。
+6. **halo 交换微优化**：逐 slot staging 与 Irecv 提前均中性（wait 来自
+   rank 偏差/归约交织）；grid4 已把 halo 成本降到 1.0 s。
+7. **粗层热启动**（`PYQCU_MG_COARSE_WARM`）：warm+cmi8 4.826 s/
+   71 cycle、cmi4 142 cycle、cmi2 2000 cycle——短步 BiCGStab 被上周期
+   解带偏；默认关闭（2026-12-12 05:3x）。
+8. **site-major 布局（naive）**：加载时转置 + 内核双索引，A/B
+   4.149 vs 3.800 s（coarse +24%）——warp 内各读自块破坏合并访问；
+   分支保留 env 默认关闭（05:4x）。
+9. **split 16-lane**：1.593 vs 1.510 s（+5%），8-lane 定为最优
+   （06:2x）；**`__ldg`** 对 `LatticeComplex` 无重载，编译失败（06:3x）。
+10. **K-cycle**：2 层结构下 coarsest 直接 `mixed_solve`，W/F/K 等价
+    （06:3x 代码核对）。
+11. **two-stage 单解**：c64 stage 54.6 ms/cycle = c128 的 54.5 ms，
+    单解仅 -2.6%；多解摊销 1.96 s/解（方向 1，06:3x）。
+
+## 3. 研究议程（剩余 2.85×）
+
+### 方向 1 — two-stage c64+MG 粗解（已实现，默认关闭）
+
+- **动机**：用一次 c64 MG 求解给出 c128 主求解的初值，把外层 FGMRES
+  的 cycle 数从 57 降到 28，并按"stage 一次、多解摊销"提高生产吞吐。
+- **实现（worker.py，Python-only）**：c64 阶段从 fine-only 改为复用同一
+  c64 cache 的 2-level MG（准备段延迟到粗层注册后执行）；CLI
+  `--two-stage --two-stage-atol 1e-5 --two-stage-max-iter 500`；
+  修复 argparse 重复定义、空循环（level 参数未写入）与 CLI 死代码。
+- **实测（c64 生产 cache，lib `48db7f7`）**：t=0 stage 1.768 +
+  polish 1.959 = **3.727 s / 4.81e-10**；t=6 = **3.723 s /
+  5.48e-10**（gate 0）；单解 -2.6% vs 3.824/3.832；多解摊销
+  **1.96 s/解（1.95× 吞吐）**。stage atol 扫描（1e-2/1e-3/1e-4）
+  权衡平坦，1e-5 摊销最优。
+- **诊断**：stage 54.6 ms/cycle = c128 的 54.5 ms/cycle（同构 c64
+  粗解走 S 路径，细层节省被 halo/归约抵消）——收益上限由此决定。
+- **状态**：生产默认关闭；多源生产推荐开启。进一步放大需 CUDA
+  MRHS（`--num-src`，未实现，solve_case+worker 需改批量源物化与
+  逐源 IO/残差/报告）。
+
+### 方向 2 — A 版 9 块粗空间（2026-12-12 用户指示加入任务书）
+
+- **动机**：A 版（9 块、无 hdg）粗算子的流量是 S 版 33 块的 1/3.7；
+  当前 S 版 3.82 s 距 10× 目标 1.34 s 差 2.85×，A 版是唯一可能
+  带来量级提升的结构性路线。
+- **现状（证据见 v202612120024 §4 与 `docs/mg_full_operator_a.md`）**：
+  A E16/grid4 原型 566 cycle / 147.8 s（1 DCU），结构优势被迭代数
+  抵消；E12 质量不足；A cache 的 manifest 仍假设 S 几何（缺
+  null_basis/geometry 字段）；4 rank 粗层 halo 未验证。
+- **执行内容**：① A cache manifest 加 null_basis/几何字段，使生产
+  worker 可直接加载；② 更强的 A 粗空间（E24+ 或改 null-vector
+  构造/粗化策略），目标外层 cycle ≤~100；③ 4 rank 粗层 halo
+  （`applyMultigridACoarseSolveQcu`）；④ 与 S 版同口径的 L24
+  1e-9 真残差 + 8³ 回归。
+- **判据**：L24 4 rank、独立真残差 ≤1e-9、外层 cycle ≤~100、
+  每 cycle 成本（9 块 vs 33 块）；与 S 版 3.82 s 直接对比。
+- **状态（2026-12-12 06:5x 用户指示）**：方向 2 **仅作参考保留，
+  优先级始终顺延，不立项**；上述执行内容与步骤 ① 计划仅作为未来
+  独立阶段的参考笔记，当前批次不启动，也不进入 P1–P6 的执行序列。
+- **步骤 ① 的文件级计划（2026-12-12 06:4x 调研）**：
+  1. `pyqcu/tools/_legacy_mg_cache.py`：`legacy_mg_geometry` /
+     `legacy_mg_cache_shapes` 目前假设 odd-Schur（fine t = L/2）；
+     A 版 null 向量在**全 t 格**上（Tf = full），需加 `null_basis`
+     参数（"S" 默认 / "A" 全 t）并让 coarse t = full/mg_grid；manifest
+     identity 增 `null_basis` 字段，`validate_legacy_mg_cache` 按字段
+     选择几何。
+  2. 现有 A cache `data/l24-prod/cache_c128_lv2_A_E16_mg4x4x4x4_tm1_nv3.h5`
+     （3.19 GB）**H5 数据集完好但无 sidecar**（构建在写 manifest 前
+     rc=1）——需用修好的 builder 重建或补写 sidecar。
+  3. worker `load_coarse_assets` 的 `coarse_starts/local` 目前按
+     S 几何（t//2）切片；A 需全 t 切片，且 C++ 侧要接到 A 的求解
+     入口（原型走的是独立驱动，不是 `applyCloverMultigridQcu`）。
+  4. 首个验收点：用生产 worker 跑通 A E16/grid4 一次，拿到与
+     566 cycle/147.8 s 原型一致的 cycle 数，再决定是否投入 ②（更强
+     粗空间）。
+
+> **2026-12-12 04:0x 用户指示：优先级重排 ——**
+> 1. **R3（fine dslash / MR 内核）与 mixed（混合精度深化）优先**：性价比最高；
+> 2. **MG setup 耗时优化明确立项**（S2），但排在求解器性能之后；
+> 3. **R2（A 版粗空间，即方向 2）工作量大、加速预期不清晰，作为
+>    可能的独立阶段项，优先级始终顺延**，当前批次不启动，只保留
+>    接口/笔记。**2026-12-12 06:5x 用户确认：方向 2 仅参考保留、
+>    始终顺延、不立项**；多源生产按 P1–P6 执行。
+
+### 优先级 1 — R3 — dslash / MR 内核优化（M）
+
+- 现状：vcycle 4.27 s = coarse 1.75 + smoother/rest 2.5；fine64 的
+  c64 MR 每步 = 1 dslash + 2 dot + 2 小 kernel，dslash 主导。
+- 方向：c64 Schur dslash 的向量化/访存融合；MR 两步 dot 合并；小 kernel
+  融合（alpha 并入 update）。参照 stage20–25 的 2–3%/项收益。
+- **评估（2026-12-12 03:3x，代码核对）**：MR 每步 = 1 c64 dslash +
+  2 cublas dot + alpha(1 线程) + update。dot 作用在 884k floats 上、
+  单次 ~0.05–0.1 ms；小 kernel 发射 ~10 µs。把两次 dot 融合（Strict
+  的 `strict_dot_pair_*` 可复用）、alpha 并入 update，每步最多省
+  ~0.1 ms ⇒ 470 步仅 ~0.05 s（~2%）。**smoother 的 2.5 s 由 c64
+  dslash 内核主导**；要 1.5× 必须优化 dslash 本身（向量化/访存融合，
+  参照 stage17/18 的 Clover 6×6 门控 16%），属中–大内核工作。
+- 目标：先做 dslash 微基准（1 DCU）确认 per-step 构成，再决定是否
+  投入内核优化；门：8³/L24 迭代与真残差不变。
+- **微基准（75493150，1 DCU，L24×64 全格 gauge+clover）**：
+  `data/tmp/fine_dslash_bench.py` 计时 `applyCloverBistabCgDslashQcu`
+  （奇宇称 Schur 作用；输出范数 2394 对照输入 2304，确认真实计算）。
+  **有效值（每次调用后同步，5 样本）**：
+  - c64：**3.755–3.800 ms（中位 3.767）**；流量 ≈1.10 GB（vec 85 MB +
+    clover 1.02 GB）⇒ **≈293 GB/s**；按 43,776 flop/site 模型 ≈5.1 TFLOPS；
+  - c128：**7.353–7.375 ms（中位 7.359）**；流量 ≈2.21 GB ⇒ **≈300 GB/s**；
+    ≈2.6 TFLOPS。
+  **两臂都停在 ~300 GB/s**，说明瓶颈是访问模式/合并而非算力；gfx906
+  级 HBM 峰值未在本环境标定（不得引用未测峰值），但 300 GB/s 明显不是
+  带宽上限，**内核优化有余量（目标 1.5×，即 ~2.5 ms c64）**。
+- **计时坑（已修）**：ABI 是异步的（`give()` 设 `skip_final_sync_=true`），
+  批量循环内不 drain 只测到入队开销（0.035 ms/次）；脚本已把
+  `torch.cuda.synchronize()` 放进计时窗口。CUDA events 记在默认流上
+  同样测不到私有流（75493079 的 0.037 ms 即此伪值）。
+- **下一步（R3 实施顺序）**：① fine64 MR 每步两次 dot 合并为 pair
+  reduction、alpha 并入 update（预计 ~0.1 ms/步，392 步 ≈0.04 s，低风险）；
+  ② c64 Schur dslash 的访存向量化（gauge 8-hop 预取、clover_inv 分块
+  读取、去掉中间 `device_vec0/1` 往返），目标 2.5 ms（省 ~0.5 s）；
+  ③ 视结果再评估 restrict/prolong 与 coarse dslash 的融合。
+  门：8³ 构建 + L24 迭代数/真残差逐位不变（数值路径不变）。
+- **实施（2026-12-12 04:4x，待测）**：
+  1. `fine64_mr_inplace`：两次 cuBLAS dot → 一次
+     `bistabcg_dot_pair_complete<float,256>`（共享 v 的单遍 pair
+     reduction），alpha/update kernel 不变；新增 fine64 专用
+     partials/counter 缓冲（≤1024 块）与按 float 占用率算的块数。
+  2. `apply_mg_prec_mixed` 预平滑：生产 `mu_pre 0` 实际映射为 **4 步
+     c128**（29.4 ms/cycle），改用 `fine64_pre_smooth`（c64，15.0
+     ms/cycle）并在末尾把更新后的残差回写 `rt0`（T 路径 MR 同时更新
+     x 与 r，后续 restrict 用 r）；fine64 未启用时回退原 T 循环。
+  3. mixed 路径补 `coarse_solve` 计时与 `coarse_iters` 计数（此前恒 0）。
+  预计：pre 省 ~0.7 s、pair-dot 省 ~0.04 s ⇒ 4.28 → ~3.5 s（若
+  cycle 保持 49）。验收：L24 PROF 单解（`l24-prof-mixed.sbatch`）先看
+  cycle/墙钟，再跑 t=0/t=6（warmup1/repeat3）+ `pyqcu.test --quick`。
+- **实测（2026-12-12 04:5x，PROF 75493587 + cmi 扫描 75493642）**：
+  新计数器给出 mixed 路径分解：**n_vcycles 52、vcycle 3.62 s、
+  coarse_solve 1.85 s（51%）、coarse_iters 416（8/cycle）、
+  mixed host dot 2450**；单解 wall **4.272 s**、真残差 5.05e-10
+  （worker atol5e-10 判 FAIL、生产门 <1e-9 过）。c64 预平滑把
+  vcycle 3.79→3.62 s，但 cycle 49→52 抵消，wall 与基线 4.279 持平
+  （pre 收益按 4 rank 分域只有 ~0.19 s，不是整格的 0.7 s）。
+- **粗层步数扫描**（cmi = coarse-max-iter，其余同生产）：
+  | cmi | wall | cycles | coarse_solve | coarse_iters | 残差 | 备注 |
+  |---|---|---|---|---|---|---|
+  | 2 | 16.743 | — | — | — | 6.31e-10 | 门控 3 次后停用 |
+  | 4 | 5.078 | 77 | 1.545 | 308 | 5.18e-10 | 循环上升抵消除 |
+  | 6 | **4.219** | 57 | 1.556 | 342 | 6.18e-10 | 略优于 cmi8 |
+  | 8（基线） | 4.272 | 52 | 1.850 | 416 | 5.05e-10 | 现网 |
+  ⇒ 粗层每迭代 ≈4.4 ms（2 次 dslash ≈4.2 ms），**步数已无空间**；
+  cmi6 是 +1.2% 的候选，但优先修内核。
+- **根因（2026-12-12 04:5x，代码核对）**：`multigrid_halo_read` 的
+  坐标/周期/local-remote 解析在 e 循环内被调用 33×E=660 次/线程，
+  每次 ~50 指令 ⇒ 每线程 ~33k 指令，正好对应 ~2.2 ms 的指令瓶颈
+  （不是带宽）。已把地址解析外提到每个偏移一次（`resolve_site`），
+  累加顺序不变（位级等价）。构建后待测（`l24-coarse-fix.sbatch`，
+  cmi 8/6 两臂）。
+- **地址外提实测（75493819，cmi8 臂）**：coarse_solve **1.85 → 1.49 s**
+  （每迭代 4.45 → 3.57 ms，-20%）、vcycle 3.62 → 3.27 s、cycle 仍 52；
+  单解 wall **3.946 s**（3.951/3.940，基线 4.272）⇒ **-7.7%**；真残差
+  5.75e-10、门控 0。说明原来确实是"每次牺牲 ~50 指令做地址解析"的
+  指令瓶颈，但改写后每 MAC 仍有 ~10 指令，粗层单次 dslash ≈1.7 ms
+  （91 MB/rank ⇒ 53 GB/s），**下一步要再降只能改矩阵布局**
+  （site-major 打包、float4 向量载入），属 cache schema 级改动。
+- 当前对 BiCGStab：13.434/13.219 ÷ 3.946 = **3.40×**；10× 目标
+  1.34 s，差距 **2.82×**。
+- **mu 微扫（75494043，R3 内核 + cmi8，warmup1/repeat2）**：
+  | pre/post | wall | 残差 | 门控 | 说明 |
+  |---|---|---|---|---|
+  | 2 / 8 | 4.077 | 4.71e-10 | 0 | pre 减半变弱 |
+  | **0(→4) / 6** | **3.879** | 5.50e-10 | 0 | **最优**（57 cycle） |
+  | 2 / 6 | 3.988 | 6.18e-10 | 0 | pre2 仍弱 |
+  ⇒ 生产候选改为 **mu_post 6**（比 8 快 1.5%，残差仍 <1e-9）；
+  mu_pre 必须保持 4。**确认（75494198，warmup1/repeat3）**：t=0
+  **3.872 s**（3.890/3.872/3.872）/ 5.665e-10；t=6 **3.884 s**
+  （3.884/3.867/3.884）/ 5.219e-10，均过 <1e-9 生产门。
+- **粗层热启动（2026-12-12 05:3x，待测）**：`mixed_solve_typed` 每个
+  V-cycle 都从 x=0 跑满 min_iters（8 步），而粗层 RHS 是缓变的受限
+  残差。新增 `PYQCU_MG_COARSE_WARM=1`：保留上一 cycle 的粗解、先用
+  r=rhs−A·x 形成真残差再进 BiCGStab（+1 次粗 dslash/cycle ≈1.7 ms）。
+  若 4 步热启动即可保持质量，粗解 1.49 s → ~0.8 s。测试
+  `l24-warm-sweep.sbatch`：warm × cmi 8/4/2（mu6）。
+- **热启动结果（75494670，否定）**：warm+cmi8 **4.826 s / 71 cycle**
+  （冷 3.872/57）；warm+cmi4 **142 cycle / 6.48 s**（冷 cmi4 77）；
+  warm+cmi2 **2000 cycle / 20.402 s**（门控 3 次后停用，残差 2.35e-9）。
+  热启动让短步 BiCGStab 的修正方向变差（初残差被上周期解主导），
+  **路线关闭**；`PYQCU_MG_COARSE_WARM` 默认关闭保留为诊断开关。
+  下一杠杆只剩粗层矩阵布局（site-major + float4），属 cache schema
+  级改动。
+- **R3-B 粗层并行度拆分（2026-12-12 05:0x，待测）**：粗层每 rank 仅
+  E*vol=8640 输出 ⇒ 34 个 block（60 CU 上过半空闲）。新增 8-lane 版本
+  `multigrid_coarse_dslash_wide_halo_region_split`（blockDim (64,8)，
+  e 维 8 路拆分 + 共享内存归约，135 个 block/69k 线程），
+  `PYQCU_MG_COARSE_SPLIT=0` 可回退旧内核。注意：拆分改变求和顺序，
+  非位级等价，须用 L24 真残差与 8³ 门验收。A/B 作业
+  `l24-split-ab.sbatch`（split on/off，其余同生产 mu6/cmi8）。
+- **split A/B 结果（75495808，同库同配置）**：on **3.764 s**
+  （3.769/3.759）/ 5.59e-10 / 57 cycle / coarse_solve 1.527 s；
+  off **3.908 s**（3.945/3.871）/ 5.65e-10 / 58 cycle / coarse_solve
+  1.666 s ⇒ **wall -3.7%、coarse -8.3%**（每迭代 3.35 vs 3.59 ms）。
+  拆分只拿到 ~7%/迭代——粗层更像 DRAM 访问模式受限而非纯占用率，
+  剩余空间需要 R3-C 的布局/协作式改造。新基线 3.764 s，
+  对 BiCGStab 3.55×，10× 差 2.82×。验收：快速门 75495856 与
+  t=0/t=6 作业 `l24-split-verify.sbatch`（sp_t0/sp_t6）。
+- **launch-bounds 修正（75496236）**：DTK 默认按 256 线程/块编译，
+  split 内核以 512 线程启动会打印 "larger than launch bounds" 告警；
+  加 `__launch_bounds__(512)` 后告警消除，单臂 **3.751 s**
+  （3.756/3.746）/ 5.70e-10 / coarse 1.516 s（与 3.786 同噪声内，
+  收益主要是正确代码生成）。
+- **__ldg 尝试（否定，05:3x）**：给粗层核心的只读载入加
+  `__ldg`/`__restrict__`，DTK 报 "no matching function for __ldg"
+  （`LatticeComplex<T>` 是自定义结构体，无 `__ldg` 重载）。已回退，
+  源码与 staged 库 `6e6f1d0` 一致；若再试需 reinterpret 到
+  `LatticeComplex<T>::_data_type` 再包装。
+- **旋钮饱和扫描（75496455，split+lb 库）**：mu_post 4 **3.974 s**
+  （68 cycle，偏弱）、cmi6 **3.766 s**（63 cycle、coarse 1.309）、
+  cmi10 **3.821 s**（58 cycle、coarse 1.545）——全部落在 cmi8/mu6
+  的 3.75–3.86 噪声带内或更差，**旋钮空间到此饱和**，生产保持
+  cmi8 + mu_post 6 + mu_pre 4。
+- **R3-C 粗层布局（下一批次，M–L）**：现状 hnn/hdg/sit 为
+  `[.., E_out, E_in, x,y,z,t]`（e 维跨 site 步长 432 / halo 336336），
+  每次粗 dslash 每线程 660 次 8 B 载入；改为 `[.., x,y,z,t, E_out,
+  E_in]` 后每 site 的 E×E 块连续，可用 float4 载入两个 complex，
+  粗 dslash 1.7 → ~1.1–1.2 ms，coarse_solve 1.49 → ~1.0 s，wall
+  ~3.4 s。影响面：`build_full_mg_cache.py`（写出）、
+  `kupl_multigrid.py`（读入 + manifest/shape 元数据）、
+  `multigrid_coarse_dslash_wide*`（索引）、coarse dot/axpy（flat，
+  布局无关）与 prolong/restrict（coarse 向量布局需一致）。门：8³
+  构建 + L24 迭代/真残差不变（精确重排应位级一致）。
+- **split lane 数扫描（75498645）**：8 lane（69k 线程、blockDim 64×8）
+  vs 16 lane（138k 线程、64×16、`__launch_bounds__(1024)`）：
+  16-lane 的 coarse_solve **1.593 s**，比 8-lane 的 1.51 s 慢 5%
+  （归约/占用粒度得不偿失）。**8 lane 定为最优**，源码已回退并重编。
+- **R3-C 首个实测（75497321，site-major 增量变体，否定）**：
+  加载时把 sit/hnn/hdg 转置为 `[.., x,y,z,t, E_out, E_in]`（Python
+  transpose，cache 格式不变），内核加 `PYQCU_MG_SITE_MAJOR=1` 索引
+  分支。同作业 A/B：**ON 4.149 s（4.189/4.110）、coarse_solve 1.87 s；
+  OFF 3.800 s（3.843/3.757）、coarse 1.51 s**——site-major 慢 9%、
+  粗 dslash 慢 24%，证实"warp 内 32 线程各读自己的块 → 非合并访问"
+  的预判。**路线关闭（naive 布局变换）**；分支保留 env 默认关闭
+  （实测关闭时中性：std 剖面与分支加入前一致）。若未来再做，必须
+  配 lane 沿 e 的 warp 协作 + 可能的 shared 中转，收益仍不确定。
+- **R3-C 增量实现路径（05:3x 调研）**：粗层资产由 Python/numpy 组装
+  （`build_coarse_assets` 返回 lonv/hnn/hdg/sit ndarray，再 h5 写出），
+  因此可做**加法式变体**而不动现有 cache：① 构建时对 sit/hnn/hdg
+  按 `[.., E_out, E_in, x,y,z,t] → [.., x,y,z,t, E_out, E_in]` 转置，
+  写成新数据集后缀（如 `_sm`）；② 加载端按数据集存在性选择布局并
+  设一个 C++ 标志；③ 内核在 `multigrid_coarse_wide_halo_sum` 里按标志
+  切换索引（`site*E*E + E_out*E + e`），并在 e 维用 16 B 向量载入；
+  ④ 门：新旧两套资产同解，迭代/真残差一致（重排是精确变换）。
+  关键风险：site-major 使 warp 内 32 个线程各读自己的块（非合并），
+  必须配合 warp 协作（lane 沿 e 切分）才可能跑赢现有内核——先做
+  单内核微基准再决定是否进生产。
+
+### 优先级 2 — M1 — mixed 路径深化（M；R1 已交付 mu8 基线）
+
+> **方向 1 实施（two-stage c64+MG，2026-12-12 06:3x，已完成）**：
+> 用户选定方向 1。改造 worker：two-stage 的 c64 阶段从 fine-only 改为
+> **复用同一 c64 cache 的 2-level MG**（准备段延迟到粗层注册后执行；
+> 修复 `range(1, min(levels, len(cache_paths)))` 空循环 bug）。实测
+> （lib `48db7f7`，c128 cache）：
+> | stage atol | 阶段 | polish/解 | 单解总时 | 残差 |
+> |---|---|---:|---:|---:|
+> | 1e-5 | 1.77 s | **1.96 s** | 3.73 | 4.38e-10 |
+> | 1e-4 | 1.42 | 2.33 | 3.75 | 4.99e-10 |
+> | 1e-3 | 1.07 | 2.71 | 3.78 | 4.57e-10 |
+> | 1e-2 | 0.72 | 3.16 | 3.88 | 5.15e-10 |
+> 结论：**单解与基线持平（3.73–3.88 vs 3.82）**，但 stage 只跑一次，
+> **多解/多源生产下每解 1.96 s（1.95× 吞吐）**；stage 1e-5 的摊销最优。
+> 生产默认仍关闭（单解无实质收益）；多源场景建议
+> `--two-stage --two-stage-atol 1e-5`。抛光后外层 28 cycle（原 57）。
+> **c64 生产 cache 最终确认（75501506）**：t=0 stage 1.768 + polish
+> 1.959 = **3.727 s / 4.81e-10**；t=6 stage 1.768 + polish 1.955 =
+> **3.723 s / 5.48e-10**（gate 0）——比单解基线 3.824/3.832 快 ~2.6%，
+> 多解摊销下每解 1.96 s（1.95× 吞吐）。CLI：
+> `--two-stage --two-stage-atol 1e-5 --two-stage-max-iter 500`。
+> **stage 为何只省 2.6%（诊断）**：stage PROF 显示 29 cycle / vcycle
+> 1582 ms ⇒ **54.6 ms/cycle，与 c128 polish 的 54.5 ms/cycle 相同**。
+> 同构 c64 runtime 的粗解走 S 路径（`coarse_vec` 733 ms、`dot_slot`
+> 464），细层 c64 dslash 的节省被 halo（201 ms）与归约抵消；因此
+> two-stage 的收益来自"把一部分 c128 cycle 换成等价的 c64 cycle"，
+> 单解仅 ~2.6%，多解才放大到 1.95×。
+
+> R1 的修复与实测记录如下（2026-12-12 03:3x–04:0x），全部已并入 §1 基线。
+> M1 是在此基础上的继续深化：mixed 粗层 c64 的计时/计数补全、mixed 与
+> fine64/mu 组合的进一步扫描、以及粗层算子本身的访存优化。
+
+（门控 g≥0.9）；剖面计数器不更新，
+  不能从 `coarse_solve=0` 断定 no-op。
+- 入口：`lattice_clover_multigrid.h` 的 `mixed_*`（restrict/prolong/
+  solve/coarse_correction）、`mixed_levels` 与外部 `sit_packed/hop_nn/
+  hop_diag` 的绑定；worker 的 `PYQCU_MG_COARSE_C64` 加载路径。
+- **诊断（2026-12-12 03:3x）**：
+  1. mixed V-cycle 硬编码 **2 步 pre + 1 步 post** 平滑
+     （`mixed_smooth(lev,2)`/`(lev,1)`），而 S 版生产是 **0+10**——
+     这是 mixed 预条件子远弱于 S 版、被门控拒绝的最可能原因。
+  2. restrict 的 dtype 核对：`multigrid_restrict_cast<Out,In>` 把
+     null 向量读成 `LatticeComplex<Out>`（子层 c64），与 worker
+     加载的 c64 lonv 一致，无错配。
+  3. mixed 路径仍忽略 fine64（日志 `MG_FINE64 ignored: mixed coarse
+     levels`），其 fine smoother 是 c128。
+- **修复**：`mixed_v_cycle` 改为按 `_MG_MU_PRE_`/`mg_mu_post()` 取
+  平滑步数（与 S 路径同一契约），重建 libqcu（sha `7be7e72f…`），
+  重测 75492126。**结果：仍 no-op/极弱**——首样本 n_vcycles=2000、
+  coarse_iters=0、coarse_solve=0.0 ms、vcycle 仅 0.23 ms/cycle，
+  门控停用。**mu 对齐不能修复 mixed**——根因随后定位：
+- **真正根因（2026-12-12 03:4x）**：`apply_mg_prec_mixed` 只有
+  mu_pre 平滑（生产 mu_pre=0）+ restrict→mixed_v_cycle(1)→prolong，
+  **完全没有 mu_post fine 平滑**——即纯粗校正预条件子（dev84 已知的
+  弱路径）；S 版 `apply_mg_prec` 有 10 步 post-smoothing。vcycle
+  0.23 ms/cycle 正好对应"无 fine 平滑"。
+- **修复**：在 `apply_mg_prec_mixed` 末尾补 mu_post 平滑（r=in−A·out，
+  10 步 MR，含 `fine64_post_smooth` 分支），并**解除 mixed 与 fine64
+  的互斥 guard**（fine64 镜像是独立 LatticeSet；否则 mixed 只能用
+  c128 平滑，约 5.6 s，仍慢于 S+fine64 的 4.98 s）。重建中，随后测
+  E20 mixed+fine64（`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）。
+- **结果（75492415，决定性）**：mixed+fine64 **门控接受**（gate=0、
+  **49 cycle**）；**wall 4.425 s**（4.426/4.424）、真残差 **5.398e-10**
+  （<1e-9 生产门通过；worker 按其 atol5e-10 判 FAIL 差 8%）。
+  相对 S 版 fine64 的 4.976 s **快 11%**；对 BiCGStab **3.04×**；
+  10× 差距降到 **3.30×**。vcycle 3.79 s（coarse c64 省 ~0.5 s）。
+  mu 边界（75492814/75492852）进一步：**mu8 t=0 4.279 s/4.779e-10
+  PASS、t=6 4.275 s/5.774e-10（生产门）** ⇒ 最终 3.14×/3.09×，
+  10× 差 2.82×（R3 地址外提 + split + mu6 后）。
+- **新最佳候选**：E20/grid4 cache（worker 加载 c64 资产）+
+  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` + mu10/cmi8/ctol1e9/
+  restart5 + atol5e-10。**确认作业 75492455**（t=0/t=6，warmup1/
+  repeat3）运行中；通过后替换 §1 的交付基线。
+- 注意：mixed 路径的剖面计数器仍不更新（coarse_solve=0）；
+  vcycle/fine_iter 是可信的。
+- **修复后正式门（75492577）：30 PASS / 0 FAIL / 0 SKIP（rc=0，
+  3:29）**——R1 的 C++ 改动（mixed post-smoothing、mixed/fine64
+  共存）无回归。
+- **mixed 局部扫描（75492707，E20 基线 4.415 s/4.876e-10 PASS）**：
+  E24 4.563/4.535e-10 PASS（慢 3.4%）；mu12 4.574/4.246e-10 PASS
+  （慢 3.6%）；cmi16 4.437/5.291e-10 FAIL（worker）；cmi4
+  5.590/5.033e-10 FAIL。**E20/cmi8 是局部最优**。
+- **mixed mu 边界（75492814，E20/cmi8）**：mu10 4.415/4.876e-10
+  （worker PASS）；**mu8 4.282/5.564e-10（生产门 PASS、worker FAIL）**；
+  mu6 4.265/5.982e-10（生产门 PASS）。mu 越低越快、残差越高，均
+  <1e-9。**mu8 是生产门下的最快候选**（比 mu10 快 3%），确认作业
+  75492852 运行中；若确认，交付基线在 mu8（并记录 worker 的
+  atol5e-10 状态为 FAIL、按生产门 <1e-9 通过）。
+- 目标：coarse_solve 1.75 → ~1.0 s；门：8³ 等价 + L24 真残差 ≤1e-9。
+
+### 优先级 3 — S2 — MG setup 耗时优化（M–L；排在求解器性能之后）
+
+> **2026-12-12 05:2x 实测（新阶段计时，PYQCU_SETUP_PROF=1）**：
+> 单臂作业 41–63 s，其中
+> - 父进程 in-main：materialize **2.8 s**（含 509 MB gauge SHA）+
+>   coarse-cache 复用校验 **4.8 s**（2.06 GB 全文件 SHA）+ 0.1 s；
+> - worker in-process setup **5.0 s**：gauge slab 读 0.11、source 0.15、
+>   runtime init 0.6、gauge→device 0.77、**clover 冷构建 3.7**、
+>   coarse cache 加载 1.25；
+> - 其余 ~25–30 s：进程/conda/torch/MPI 启动与 srun；
+> - solve 3.8 + 独立残差 2.1 + 解 IO 3.2（均在墙钟外）。
+> **已实现（env 门控）**：`PYQCU_CACHE_VERIFY=stat` 跳过 cache 的
+> 全文件/逐数据集 SHA、并对带 bytes/mtime 的 gauge/source 记录走 stat；
+> 实测父进程 in-main **7.7 → 1.1 s**（cache 校验 4.8→0.01、materialize
+> 2.8→1.0），单臂作业 **63 → 41 s**。默认仍为全 SHA 校验（fail-closed）。
+> 剩余大头：进程启动（~25 s）与 clover 冷构建（3.7 s/进程）；clover
+> 磁盘缓存需 ~4 GB IO，不划算。
+> **预取重叠（75497859/75497916）**：worker 在 runtime 创建前用后台
+> 线程 `load_coarse_assets`（h5py 释放 GIL），coarse-load 在
+> clover-build 之后的残留从 +1.25 s 降到 +0.66 s（净省 ~0.6 s）；
+> 作业级 41→44 s 在 ±3 s 噪声内。已保留（线程正确 join、失败原样
+> 抛回）；完全重叠受 GIL 限制不可达。
+> **c64 cache 构建（75499287/75499523，采纳）**：用户提出
+> "null-vec 及粗细操作能否降精度"。实测：cache 直接以 `--dtype c64`
+> 构建（生产本来就以 c64 加载）——**null 70.3 s（c128 137.5）+ stencil
+> 44.0 s（68.6）= 120.7 s（216 s，1.79×）**，文件 **1.03 GB（减半）**；
+> Galerkin 7.61e-06（≤2e-5 门）、Gram 4.77e-07 通过。求解 A/B：
+> c64 cache **3.801 s（6.18e-10，57 cycle，coarse 1.513）** vs c128
+> cache 3.876 s（4.52e-10）——**质量一致、墙钟噪声内略快**。
+> 生产 cache 改用 `cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`；
+> 解析/求解侧 restrict/prolong/粗求解本来就已 c64（`PYQCU_MG_COARSE_C64=1`）。
+> setup 阶段复核（75500193）：clover-build 3.97 s、coarse-load 4.64 s、
+> worker 步 31.5 s、父进程 in-main 2.33 s——与 c128 cache 同量级
+> （预取把加载差异掩盖）；c64 cache 的收益集中在**构建 -95 s** 与
+> **文件 -1 GB**。
+> 复现模板（`l24-split-verify.sbatch`、`l24-final-lib.sbatch`、
+> `l24-c64c-baseline.sbatch`、`l24-setup-prof-c64.sbatch`）已统一指向
+> c64 cache；其余 34 个历史实验模板保留 c128 路径作为当时证据。
+
+- 现状（§1 同源）：setup-A（cache 构建）**216 s** = null-vector 137.5 s +
+  33-block Galerkin/projection 68.6 s + 杂项（1 DCU，job 3:55）；setup-B
+  （会话内非求解开销）**40.2 s** = gauge 509 MB×4 + cache 2.06 GB×4 读 +
+  启动 + 独立残差 2.1 s + IO 3.3 s；纯 clover setup 冷 2.8 s/稳态 0.12 s。
+- 方向（按收益/工作量排序）：
+  1. **cache 读取并行化**：4 rank 各读 2.06 GB 全量（8.2 GB IO）→ 按 rank
+     slab h5 mpio 读或 MPI 分发，目标会话开销减半（~3–4 s）；
+  2. **gauge 读取/广播**：每 rank 全量 509 MB → 单 rank 读 + MPI_Bcast
+     或 mpiio，目标省 ~1–2 s；
+  3. **null-vector 构建**：E20×1728 block 求解是主体（137.5 s）；评估
+     c64 构建 + 少量 c128 精化、block 批内多流并发、或减少 E 的重算冗余；
+  4. **stencil 68.6 s**：33-block Galerkin 投影的 dump/读写占比，评估
+     c64 中间量与一次性 layout 写入（参照 KUPL 的 setup cache 经验）。
+- 门：8³ 构建逐位一致（或 ≤2e-5 Galerkin）、L24 solve 迭代/真残差不变；
+  记录 setup-A 与 setup-B 分列。
+- **注意**：本项在 R3/M1 有结论后启动，不与求解器内核优化并行占用设备。
+
+### 优先级 4 — R2 — A 版粗空间（L；见"方向 2"，**仅参考、始终顺延、不立项**）
+
+> 2026-12-12 04:0x 用户指示：工作量大、加速预期不清晰，作为可能的独立
+> 阶段项，优先级始终顺延；当前批次只保留诊断与接口笔记，不投入实现。
+
+- 现状：A E16/grid4 566 cycle；A 的结构优势被迭代数抵消。
+- 方向：E24+（build 内存 ~10 GB，需 16 GB 卡验证）；或改 null-vector
+  构造/粗化策略（更强的 A 粗空间）；A cache 的 manifest 需加
+  null_basis/几何字段才能进生产 worker。
+- 目标：外层 cycle ≤~100（才有与 S 版比较的意义）；门：L24 1e-9 +
+  8³ 回归 + 4 rank 粗层 halo（`applyMultigridACoarseSolveQcu`）。
+
+### 其他 — R4
+
+- 4 rank A 粗层 halo（R2 前置）；S 版 t=6 的 atol 裕度复核
+  （5.913e-10 在 atol5e-10 下有时 worker FAIL，生产门仍过）；
+- 任何新 cache 的 identity/schema 扩展（A 的 null_basis 字段）。
+
+## 3.6 本批资源账（R3 批次，2026-12-12 04:0x–05:0x）
+
+全部**串行**提交（并发 1，远低于 ≤4 上限）：
+
+| 作业 | 用途 | 资源 | Elapsed |
+|---|---|---|---|
+| 75492971 | fine dslash 微基准（plan2 修复） | 1 DCU / 4 CPU | 00:28 |
+| 75493079 | 微基准（CUDA events 假值） | 1 DCU / 4 CPU | 00:32 |
+| 75493116 | 微基准（主机钟入队假值） | 1 DCU / 4 CPU | 00:27 |
+| 75493150 | 微基准（逐次同步，有效值） | 1 DCU / 4 CPU | 00:27 |
+| 75493587 | mixed PROF 单解 | 4 DCU / 16 CPU | 00:55 |
+| 75493642 | cmi 扫描 2/4/6（3 臂） | 4 DCU / 16 CPU | 03:23 |
+| 75493819 | 粗层地址外提验证（cmi8/6） | 4 DCU / 16 CPU | 01:47 |
+| 75493855 | t=0/t=6 确认（mu8） | 4 DCU / 16 CPU | 02:02 |
+| 75493891 | 正式快速门（30 例） | 1 DCU / 4 CPU | 03:10 |
+| 75494043 | mu 微扫 3 臂 | 4 DCU / 16 CPU | 02:31 |
+| 75494198 | mu6 t=0/t=6 确认 | 4 DCU / 16 CPU | 02:1x |
+| 75494670 | warm 扫描 8/4/2（否定） | 4 DCU / 16 CPU | 03:59 |
+| 75495808 | split on/off A/B | 4 DCU / 16 CPU | 01:50 |
+| 75495856 | 快速门（split） | 1 DCU / 4 CPU | 03:12 |
+| 75495984 | split t=0/t=6 确认 | 4 DCU / 16 CPU | 01:47 |
+| 75496100/129/145/188/215 | S2 setup 计时与 stat 校验验证 | 4 DCU / 16 CPU | 45–63 s each |
+| 75496236 | launch-bounds 单臂验证 | 4 DCU / 16 CPU | 00:52 |
+| 75496250 | 快速门（launch-bounds） | 1 DCU / 4 CPU | 02:54（30 PASS/rc=0） |
+| 75496236 | launch-bounds 单臂验证 | 4 DCU / 16 CPU | 00:52 |
+| 75496313 | lb 库 t=0/t=6 最终基线 | 4 DCU / 16 CPU | 01:54 |
+| 75496455 | 旋钮饱和扫描（mu4/cmi6/cmi10） | 4 DCU / 16 CPU | 02:55 |
+| 75497321 | site-major A/B（否定） | 4 DCU / 16 CPU | 01:47 |
+| 75497460 | 快速门（sm 分支库） | 1 DCU / 4 CPU | 30 PASS/rc=0 |
+| 75497859/75497916 | S2 预取重叠测试 | 4 DCU / 16 CPU | 41/44 s |
+| 75498076 | 当前库最终基线 t=0/t=6 | 4 DCU / 16 CPU | 02:0x |
+| 75499287 | c64 cache 构建（1.79×） | 1 DCU / 4 CPU | 02:49 |
+| 75499523 | c64 vs c128 cache A/B | 4 DCU / 16 CPU | 01:34 |
+| 75499893 | c64 cache 基线 t=0/t=6 | 4 DCU / 16 CPU | 01:43 |
+| 75500193 | c64 cache setup 计时 | 4 DCU / 16 CPU | 00:48 |
+| 75500765/75500834/75501136 | two-stage 调试（argparse/空循环修复） | 4 DCU / 16 CPU | 26/34/47 s |
+| 75501242 | stage-atol 扫描（1e-3/1e-2/1e-4） | 4 DCU / 16 CPU | 02:24 |
+| 75501506 | two-stage 最终确认（c64 cache, t=0/6） | 4 DCU / 16 CPU | 01:32 |
+| 75501871 | 最终快速门（当前树） | 1 DCU / 4 CPU | 03:27（30 PASS/rc=0） |
+| 75505954/75506057 | P1 MRHS 2 源验证（首次失败/修复后通过） | 4 DCU / 16 CPU | 见 sacct |
+| 75506204 | P1 MRHS 4 源（4 自旋）验证 | 4 DCU / 16 CPU | 01:12 |
+| 75506057 | P1 MRHS 2 源验证 | 4 DCU / 16 CPU | 01:5x |
+| 75498645 | 16-lane 单臂扫描（否定） | 4 DCU / 16 CPU | 见 sacct |
+| 75499287 | c64 cache 构建（1.79×） | 1 DCU / 4 CPU | 04:0x |
+| 75499523 | c64 vs c128 cache A/B | 4 DCU / 16 CPU | 02:0x |
+| 75499893 | c64 cache 基线 t=0/t=6 | 4 DCU / 16 CPU | 02:0x |
+| 75500834/75501136 | two-stage 调试（argparse 冲突/空循环修复） | 4 DCU / 16 CPU | 各 ~1 min |
+| 75501242 | stage-atol 扫描 1e-3/1e-2/1e-4 | 4 DCU / 16 CPU | 03:0x |
+| 75501506 | two-stage 最终确认（c64 cache, t=0/6） | 4 DCU / 16 CPU | 02:0x |
+
+说明：srun 步骤的 FAILED 是 worker 按 atol5e-10 的判定（真残差
+5.0–5.8e-10），作业本身 COMPLETED；生产门按独立真残差 <1e-9。
+结束检查：`squeue -u $USER` 为空后才提交下一作业。
+
+**P2 批次资源账（2026-12-12 07:45–08:2x，全部串行、并发 1）**：
+
+| 作业 | 用途 | 资源 | Elapsed | 状态 |
+|---|---|---|---|---|
+| 75507999 | V-cycle 探针（首版缓冲=奇半，越界） | 1 DCU / 4 CPU | 00:14 | COMPLETED（rc1） |
+| 75508274 | V-cycle 探针（全宇称 2n 缓冲） | 1 DCU / 4 CPU | 00:20 | COMPLETED |
+| 75508395 | V-cycle 探针（残差门版本） | 1 DCU / 4 CPU | 00:15 | COMPLETED |
+| 75508512 | V-cycle 探针（odd-half 约定） | 1 DCU / 4 CPU | 00:14 | COMPLETED |
+| 75509361 | 4 源块作业（RHS 未 prepare，作废） | 4 DCU / 16 CPU | 00:31 | CANCELLED（自撤） |
+| 75509644 | L24 4 源：MRHS 基线 + 块臂 | 4 DCU / 16 CPU | 02:21 | COMPLETED |
+| 75510014 | 块发散逐轮追踪（拿证据后撤） | 4 DCU / 16 CPU | 01:36 | CANCELLED（自撤） |
+| 75510331 | 标量 BiCGStab 对照（B=1） | 4 DCU / 16 CPU | 01:09 | COMPLETED |
+| 75510878 | 阶段收尾正式快速门（库 5f5535e7） | 1 DCU / 4 CPU | 03:29 | 30 PASS / 0 FAIL / 0 SKIP，rc=0 |
+
+结束检查：`squeue -u $USER` 为空；本批并发始终为 1。
+
+### 多源生产优化方案（P1–P6，2026-12-12 用户指示）
+
+> 场景：sush 式生产，同一时间点 4 个自旋 point Laplace-eigen 源（4 个
+> 独立 RHS，同一规范场/同一层级）。基线：4 源求解 4×3.82 ≈ 15.3 s；
+> 每源进程/setup ~30 s 重复；two-stage 对本场景无效（每源各自 stage）。
+> **优先级按用户指示固定为 P1→P6；第七项"工作流减源"仅参考、始终顺延。**
+
+**P1 — MRHS 批量入口（工程层）— 已实现并完成 2 源验证（2026-12-12 07:2x）**
+- 内容：`--num-src N`，一次进程/一次 setup 解 N 源；逐源
+  `out.srcK.h5` + 逐源真残差与报告行。solve_case 批量源物化
+  （`[N,4,3,x,y,z,t]`）+ worker 逐源 IO/残差/报告；单源路径不变。
+- 实测（75506057，2 源 t=0+t=6，c64 cache）：src0 **3.98 s /
+  5.72e-10**、src1 **3.82 s / 5.99e-10**（worker atol5e-10 判 FAIL、
+  生产门 <1e-9 过）；两个解文件（mpio 各 170 MB）与 `sources` 报告行
+  均正确；作业 ~1 分钟（单源两次运行约 2×）。
+- 预期（4 源）：~135 s → **~45 s（~3×）**；单解 3.82 s 不变。
+- **4 源自旋场景（75506204，已通）**：把 t=0 Laplace-eigen 按 spin
+  分量拆成 4 个 point 源（batch [4,4,3,...]），一次层级求解：
+  src0–3 墙钟 **3.97/3.87/3.84/3.82 s，合计 15.50 s**；真残差
+  **4.53/5.50/4.58/5.50e-10**（全部 <1e-9 生产门；worker atol5e-10
+  令 src1/src3 判 FAIL）；4 个解文件与 `sources` 行正确。
+  对比 4 次独立运行（每次 setup ~45 s + solve 3.8 + IO/残差 5.4
+  ≈ 54 s → 总 ~216 s）：**单作业一次 setup ≈ 80 s 量级（~2.6×）**。
+- two-stage 仅对 src0 生效（初值为该源专用）；块 Krylov（P2）/块粗层
+  （P3）可直接在此 MRHS 框架上继续。
+
+**P2 — 块 Krylov（4 RHS 共享搜索空间，算法层）**
+- 内容：块 BiCGStab，共享 `[a,a]` Gram 系数与搜索空间；torch 参考实现
+  已存在（`pyqcu/torch/solver/_block_krylov.py::block_bicgstab`，
+  `kupl/solver/mrhs-shared` 门在用，含锁定/Cholesky/SVD 伪逆/
+  reliable_update=20）。
+- **关键前提（07:4x 核查）**：生产外层是 C++ FGMRES + 内部
+  `apply_mg_prec_mixed`；现有 ABI 只有 **Strict-MG** 的
+  `applyMultigridStrictVCycleQcu`（已弃用），Legacy/mixed 的"施加一次
+  V-cycle"没有 ABI 入口。P2 需先加
+  `applyCloverMultigridPreconditionerQcu(out,in,gauge,clovers...,set_ptrs,
+  params)`（调 `apply_mg_prec_mixed`，同步 `pyqcu.h`/`qcu_api.pxd`/
+  `qcu.pyx`/KUPL stub）。
+- 实施路径：① 加 V-cycle ABI（C++/Cython，~150 行）；② Python 块
+  BiCGStab 编排（复用 `_block_krylov` 语义：块 matvec = 逐 RHS
+  `applyCloverBistabCgDslashQcu`，块预条件 = 逐 RHS V-cycle，Gram 用
+  B² 次 dot 或块 dot；锁定 + reliable_update）；③ L24 4 自旋源实测
+  迭代数/墙钟 vs 4×FGMRES；④ 8³ + L24 真残差门。
+- **V-cycle ABI 设计（07:5x，可直接执行）**：
+  1. C++（`apply_clover_multigrid.cu`）：三个入口
+     `applyCloverMultigridPreconditionerInitQcu(out,in,gauge,clovers…,
+     set_ptrs,params)`（`new LatticeCloverMultigrid<T>`，`give/init`，
+     从 `_SET_PTRS_COARSE_BASE_` 逐层 `set_coarse_ops`，按
+     `(set_ptrs 地址, set_index)` 存入静态注册表 + mutex）、
+     `applyCloverMultigridPreconditionerQcu(out,in,set_ptrs,params)`
+     （查表后：同构调 `apply_mg_prec`、异构调 `apply_mg_prec_mixed`；
+     用 `host_params[_MG_LEVEL1_DATA_TYPE_]` 与 `_DATA_TYPE_` 判别）、
+     `…EndQcu(set_ptrs,params)`（`end()`+delete+erase）。
+  2. `pyqcu.h`/`qcu_api.pxd`/`qcu.pyx` 同步声明与包装（`nogil`）。
+  3. KUPL ABI 门：三个名字加入 `pyqcu/test/kupl_qcu.py` 的
+     `cuda_only_names`（与 A 版四个 CUDA-only 入口同一 sanctioned
+     机制），不改 `EXPECTED_ABI_SYMBOLS`。
+  4. 验证：init→apply×2→end 与生产 `applyCloverMultigridQcu` 的
+     首个 V-cycle 输出对比（诊断用 PROF 的 vcycle 计数），再进入块
+     求解器。
+- 预期：若块迭代数显著低于单源（例如 57→~35），配合每块迭代 2 次
+  matvec/预条件，收益 ~1.2–1.5×；否则回退为只保留 P1 的 MRHS。
+- 工作量：大；验收：8³ + L24 真残差/迭代一致。
+
+**P2 执行结果（2026-12-12 07:45–08:10）——按既定规则回退为只保留 P1 的 MRHS**
+- ① **V-cycle ABI 完成并验证**（jobs 75508274/75508395/75508512，
+  各 1 task/4 CPU/1 DCU，Elapsed 14–20 s）：
+  init→apply×2→end 状态全 0；两次 apply 输出逐位一致（diff 0.0）；
+  单次 V-cycle 后 Schur 真残差比 **‖b−Az‖/‖b‖ = 1.08e-3**（强预条件）、
+  输出有限非零；单次 V-cycle **84–99 ms**（L24x64 单 DCU，c128 fine +
+  c64 coarse mixed）。ABI 约定（已写入 `apply_clover_multigrid.cu` 注释）：
+  init 取全宇称场基址（b_e/b_o/x_o 按 lat_4dim_SC 偏移），apply 取
+  **odd-half Schur 向量**（lat_4dim_SC 个复数），与内部
+  `apply_mg_prec(Z,V)` 的既有约定一致。
+- ② **编排完成**：`pyqcu/testing/simple/mpi/block_solver.py`（右预条件
+  块 BiCGStab：块系数/锁定/Cholesky/SVD 伪逆/reliable_update，Gram 一次
+  MPI Allreduce），worker 新增 `--block-solver`/`--block-reliable-update`；
+  RHS 先经 `applyCloverBistabCgPrepareQcu` 组 Schur 右端（b__o，不是裸奇
+  半），解经 `applyCloverBistabCgReconstructQcu` 重建偶半后走既有发布/
+  真残差管线。
+- ③ **L24 4 自旋源实测（75509644 arm B，4 DCU/16 CPU，Elapsed 04:0x）**：
+  **真块 BiCGStab 数值发散**——递归残差 1.26 → 0.25（第 3 轮）后回升，
+  第 14 轮 7.6e1、第 20 轮 2e2（75510014 逐轮追踪），第 13 轮 NaN 中止
+  （75509644）；rcond 1e-12 与 1e-10 均发散。与
+  `pyqcu/torch/solver/_block_krylov.py` 记载的“块路径在宽谱上失效”一致。
+  合成 SPD 对照（本模块 vs 仓库参考实现，同一算子/容差）：两者轨迹与
+  真残差一致（x 差 4e-7），排除编排/系数方向错误——失效来自算法在
+  该非正规预条件算子上的数值不稳定，不是实现 bug。
+- ④ 对照基线（同作业 arm A，MRHS 4×FGMRES，同源同 cache）：
+  src0–3 墙钟 **3.93/3.77/3.84/3.84 s**，真残差
+  **6.05/6.31/5.00/5.34e-10**（合计 15.4 s），与 75506204 一致。
+- **判定**：按本节既定规则**回退为只保留 P1 的 MRHS**；块 BiCGStab 不
+  进入生产默认。V-cycle ABI、`block_solver.py` 与 `--block-solver`
+  保留为实验入口（P5 去膨胀 / Python 侧 FGMRES 可复用），不设默认。
+  8³ 小格门不再单独布防（L24 已给出决定性负结果）。
+
+**P3 — 块粗层求解（MRHS-lite，算法层）——P2 后判定为已被吸收，不单独立项**
+- 原内容：粗层 BiCGStab 一次服务多 RHS，粗层矩阵（91 MB/rank）只读一次；
+  粗解 1.5 s/源 → **0.6–0.8 s/源**。
+- **P2 后判定（2026-12-12 08:1x）**：跨源"粗层一次多 RHS"要求各源的外层
+  Krylov 同步推进（共享搜索空间），即依赖 P2 的块外层；P2 已回退，该前提
+  不成立。P3 的另一半收益（粗层矩阵/cache 每作业只读一次）已由 P1 的
+  MRHS（一次进程、一份层级、N 源）直接交付——4 源作业只加载一次 c64
+  cache。故 P3 不再单独实现；粗层多 RHS 留作未来若重启块外层时的子项。
+
+**P4 — 常驻 worker（架构层）——评估后顺延（参考保留）**
+- 内容：跨作业复用进程/CUDA 上下文，消每作业 ~25 s 进程启动。
+- **评估（2026-12-12 08:1x）**：P1 之后 setup 已在单作业内跨 4 源摊销；
+  批量作业的剩余开销主要是 gauge/源的物化与 HDF5 IO（S2 已用
+  `PYQCU_CACHE_VERIFY=stat` 削掉校验大头），进程启动仅 ~25 s/作业。
+  常驻 worker 需要跨 sbatch 的长生命周期分配与作业队列，违背当前
+  "一作业一进程组" 的调度模型，风险与工程量（中–大）不匹配收益。
+  顺延到后续阶段（与 KUPL-QCU 同步一起评估），本阶段不实现。
+
+**P5 — 跨源低模重用/去膨胀（算法层）——评估后顺延（参考保留）**
+- 内容：用首解的 Krylov/低模子空间加速后续 RHS（deflation/初始空间）。
+- **评估（2026-12-12 08:1x）**：MG 层级本身已携带算子的低模（E20 null
+  向量 + Galerkin），跨源可复用的部分是"解的谱投影"；perambulator 式
+  4 自旋源的解空间在自旋结构上不同，初值复用无效，只有 Krylov
+  recycling 有意义（预期 ~10–20%，需在原生 FGMRES 内加 deflation 与
+  跨源正交化）。工程量中、收益不足以缩短 10× 差距（还差 ~2.9×），
+  顺延；若后续重启块外层，可与 P3 的粗层多 RHS 一起做。
+
+**P6 — DCU+CPU（KUPL）混合执行（资源层）——评估后顺延（参考保留）**
+- 内容：4 个自旋源分发到 DCU 与 CPU 两路并行求解。
+- **评估（2026-12-12 08:1x）**：两路并行的墙钟 = max(2×DCU 3.9 s,
+  2×KUPL_T)。只有在 KUPL 单解 ≤~3.9 s（L24 4 rank CPU）时才不劣于纯
+  DCU 的 15.4 s 批量；KUPL 侧 L24 生产口径的 CPU 求解尚无同口径实测，
+  历史 CPU 路径显著慢于 DCU，先测 KUPL L24 再决定。且 KUPL-QCU 同步
+  明确不属于本大阶段任务，故顺延。
+
+**参考（始终顺延，不立项）— 工作流减源**
+- 若下游只需特定 γ 组合，可按线性组合减少独立 RHS（4→1–2）；
+  零代码，取决于物理需求，仅作参考保留。
+
+> 与既有议程的关系：P1–P6 是"多源生产"子议程；方向 1（two-stage）
+> 对本场景无效；方向 2（A 版 9 块，仅参考/始终顺延）与 P2/P3 正交，
+> 若未来立项可叠加。
+> 执行顺序：P1→P6 依序；每项完成后更新本小节与 §1 台账。
+
+## 4. 判据与资源纪律
+
+- 正确性：8³ + L24 的 Galerkin ≤2e-5（c128 目标 1e-11）、Gram ≤1e-12；
+  内核/格式改动必须复跑 8³ 构建（A 与非 A 两种 env）。
+- 收敛：L24 4 rank、独立真残差 ≤1e-9；引用同时写 atol 与真残差。
+- 性能：solve 墙钟中位（warmup1/repeat3）、硬件身份、setup/solve 分列。
+- 资源：并发 ≤4 作业；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
+  `--time ≤02:00:00`（L48 例外 ≤16 tasks/4 节点）；结束 scancel 并确认
+  `squeue` 为空；登录节点 OMP≤4/≤120 s/−j8。
+- 提交/tag 需用户明确指示；本文件与 v202612120024 的实测数字为唯一
+  引用来源。
+
+## 5. 入口
+
+- 最佳 set 复验：`data/tmp/slurm/l24-final-verify.sbatch`；
+- tune：`data/tmp/mg_tune.py --cap 3.402 --reference`（历史，已跑完）；
+- docs：`docs/mg_legacy_tune_20261212.md`、
+  `docs/mg_full_operator_a.md`；
+- 台账：`logs/v202612120024.txt` §9（作业号/核数/Elapsed）。
+
+## 6. 阶段收尾（L24 目标完成后执行，2026-12-12 07:0x 用户指示）
+
+在 L24 上的一系列目标（含 P1–P6 大批量生产优化）完成后，进入本大阶段
+的收尾，顺序如下：
+
+1. **文档/skills/日志/代码注释完善**
+   - `docs/**`：最佳 set、口径、复现步骤、A 版参考状态、批量生产
+     方案（P1–P6）与验收数字全部定稿；
+   - `skills/**`：新增/更新与 MG 批量生产、cache 构建（c64）、
+     two-stage、环境相关的技能条目与索引（`skills/AGENTS.md`）；
+   - `logs/**`：阶段报告先提交并打 tag，随后按规则删除工作区报告副本
+     （历史读取用 `git show <tag>:<path>`）；台账补齐所有作业号/
+     核数/Elapsed；
+   - 代码注释：所有实验分支（site-major、热启动、`__ldg` 已删、
+     split、two-stage、stat/prefetch）在注释中写明实测结论与默认值。
+2. **为后续 KUPL-QCU 同步做好铺垫（不是本大阶段的任务）**
+   - 固定 ABI/参数协议与 `pyqcu.h` ⇄ `qcu_api.pxd` ⇄ `qcu.pyx` ⇄
+     `pyqcu/kupl/qcu.py` 的同步清单与门（`pyqcu/test/kupl_qcu.py`）；
+   - 把 S 版生产最佳 set、cache 格式（c64）、two-stage/MRHS 语义
+     写成 KUPL 侧可复用的规格说明，不实现 KUPL 变更；
+   - 记录 KUPL 与 CUDA 的已知差异清单（布局、停机语义、ABI 豁免）。
+3. **提交与发布（用户已提前全部批准，2026-12-12 07:1x）**
+   - 分组提交（仅本任务文件，禁止 `git add -A/.` 与 force push），
+     大文件闸门 `${CONFIGURE_ROOT:-$HOME/configure}/skills/form/scripts/form-large-files-check.sh`
+     必须通过；
+   - tag 链按 `skills/pyqcu-tag`（`stab<N>`/`dev<N>`/`bug<N>` + 子版本）；
+   - PyPI 发布按发布技能/`setup.py` 流程，仅 Linux（x86_64/aarch64）
+     产物，不得包含 macOS/Mach-O 兼容逻辑；
+   - 说明：上述三步已获用户提前批准，收尾时可直接执行，不再逐项
+     等待确认；但硬性闸门（大文件检查、快速门、`git diff --check`、
+     tag 链校验）仍必须通过，失败则先修复再执行。
