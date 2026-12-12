@@ -846,6 +846,23 @@ QUDA 侧 `pyqcu/testing/quda/` 或
 - **KUPL ABI 门（2026-12-13 10:0x）**：`python -m pyqcu.test --only
   kupl/abi/symbols` **PASS**（8.85 s，符号集下界 + KUPL 包含 CUDA 集合
   检查，当前库）。
+- **逐阶段 dump 定位（2026-12-13 10:3x，库含 `KUPL_MG_STENCIL_DUMP`）**：
+  对 center 0 / probe 0 同时导出系数 c、中心块 schur s、中心块 even e
+  （串行 `.serial` / 分布式 `.dist`，同格式），实测相对差：
+  **c 3.8% / s 14% / e 62%**——差异在 **even（第一条 dslash +
+  clover_inv）**，投影与第二条 dslash 只是放大器。最差 e 项
+  (6,9) 串行 (-0.266-0.008i) vs 分布式 (0.087-0.058i)（符号都不同）。
+  根因范围：串行 even 用 `LatticeSet::compute_dslash_site` +
+  `local_gauge`/`backward_gauge`/`source_at_delta`（set 的 halo），
+  分布式用自带的 `dslash_at` + `gauge_view`/`gauge_frame`/`gauge_ext`
+  ——**两套 dslash/gauge 约定的差异**。下一步：把 `dslash_at` 与
+  `compute_dslash_site` 逐方向对比（gauge 的 forward/backward 约定、
+  相位、时间轴奇偶），这是修复的最后一段。
+- **dump 工具使用**：`KUPL_MG_STENCIL_DUMP=<path>` +
+  `KUPL_MG_SKIP_GALERKIN=1` + `KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1`
+  （1 rank 走分布式），对比 `<path>.serial` / `<path>.dist` 的
+  c/s/e 行。注意 even 行必须与系数写在同一个 "w" 文件里（先前的
+  独立 append 会被后续截断清掉——已修）。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
