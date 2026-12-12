@@ -969,6 +969,19 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   S/E dump 的串行侧读值可疑（缓冲/线程/时序伪影），此前基于它的
   "邻块差异"结论需在新会话中用**带阶段标记的逐站点 dump**重新建立
   基线。这是 KUPL 收尾的下一步，任务书已完整记录全部证据链。
+  **三项修复与 4-rank 定位（2026-12-13 15:0x）**：
+  1. **窗口原始坐标回绕**（`stencil_mod` before dslash_at）：1-rank
+     fd 门从 7.48e-3 变为 **PASS**（verify 0、真残差 8.58e-13）。
+  2. **窗口按 ghost 边界收紧**（分布轴 [base-ghost, base+block+ghost]）：
+     mg4 4-rank 与 1-rank 均 PASS 无回归。
+  3. **push 交换槽位**（read 改用 `spec.reverse_slot` 与 fill 对齐）。
+  **4-rank mg2 仍失败**：z+t [1,1,2,2] 与 t-only [1,1,1,4] 均报
+  galerkin≈4.9e-2（且对上述三项修复**逐位不变**）——缺陷在
+  **4-rank + block=2 的粗 halo/ghost 交互**，与分维无关；mg4 4-rank
+  与 1-rank 均 PASS。下一步：对 4-rank mg2 的粗 halo 面（16/32 站点）
+  做逐面校验（pack/recv 尺寸、`ensure_coarse_halo` 的 max_face 复用
+  与消费顺序）。
+
 
 
 
