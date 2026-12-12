@@ -1575,6 +1575,24 @@ void LatticeSet<Real>::build_local_stencil_serial(
                                static_cast<double>(value.imag()));
                 }
               }
+              const int qx = center[0] * block[0] + 1;
+              const int qy = center[1] * block[1] + 1;
+              const int qz = center[2] * block[2];
+              const int qt = center[3] * block[3];
+              for (int dim = 0; dim < kDim; ++dim) {
+                for (int sign_index = 0; sign_index < 2; ++sign_index) {
+                  const int sign = sign_index == 0 ? 1 : -1;
+                  const VectorView<Real> view = source_at_delta(
+                      source.data(), qx, qy, qz, qt, dim, sign, other);
+                  for (int component = 0; component < e; ++component) {
+                    const C value = view[component];
+                    std::fprintf(handle, "q %d %d %d %.17g %.17g\n", dim,
+                                 sign, component,
+                                 static_cast<double>(value.real()),
+                                 static_cast<double>(value.imag()));
+                  }
+                }
+              }
             }
             std::fclose(handle);
           }
@@ -2758,6 +2776,23 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                     std::fprintf(handle, "g %d %d %.17g %.17g\n", row,
                                  column, static_cast<double>(value.real()),
                                  static_cast<double>(value.imag()));
+                  }
+                }
+                const std::array<int, kDim> qpoint = {
+                    base[0] + 1, base[1] + 1, base[2], base[3]};
+                for (int dim = 0; dim < kDim; ++dim) {
+                  for (int sign_index = 0; sign_index < 2; ++sign_index) {
+                    const int sign = sign_index == 0 ? 1 : -1;
+                    std::array<int, kDim> qn = qpoint;
+                    qn[dim] += sign;
+                    const VectorView<Real> view = probe_source(qn);
+                    for (int component = 0; component < e; ++component) {
+                      const C value = view[component];
+                      std::fprintf(handle, "q %d %d %d %.17g %.17g\n", dim,
+                                   sign, component,
+                                   static_cast<double>(value.real()),
+                                   static_cast<double>(value.imag()));
+                    }
                   }
                 }
               }
