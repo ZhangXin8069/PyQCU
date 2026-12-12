@@ -1985,7 +1985,7 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 触发原因: 阶段成果
 - 关键内容: λ 与 NSLS 逐位一致；cuda-qcu BiCGStab 914 it / QUDA 818 it（激增重现）；cuda-qcu Legacy-MG 生产 L24 不可用（驱动缺陷已修，builder Galerkin 自检 4.8）；QUDA MG 1 卡 c64/nvec6 304 it、4 卡收敛 c64 地板
 - 验证: path, size, required sections, conflict markers
-- 批次状态: in-progress
+- 批次状态: archived-by-tag
 ## l24-mg-quda-port-20261212 - general - 2026-12-11 14:42:45 +0800
 - 主任务: QUDA c128 MG 路线解析与 QCU Legacy-MG 迁移（AC9R cuda-qcu）
 - 日志文件: logs/v20261211-quda-c128mg-resolve.txt
@@ -2013,16 +2013,16 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## mg-phase-book-20261212 - general - 2026-12-12 08:07:50 +0800
 - 主任务: L24 MG 阶段任务书：R3/M1/S2、方向 1/2、P1–P6 多源生产
 - 日志文件: logs/v202612120330.txt
-- 文件大小: 50063 bytes
+- 文件大小: 50908 bytes
 - 触发原因: 阶段成果
 - 关键内容: 交付基线与最佳 set（3.82 s/4.69e-10）；P1 MRHS 4 源 15.4 s/5.0–6.3e-10；P2 持久 V-cycle ABI（1.08e-3 残差比）与块 BiCGStab 发散负结果；P3 吸收、P4–P6 顺延；资源台账与收尾计划
 - 验证: path, size, required sections, conflict markers
-- 批次状态: in-progress
+- 批次状态: archived-by-tag
 ## mg-umbrella-20261212 - general - 2026-12-12 08:06:45 +0800
 - 主任务: PyQCU MG 总任务书（QUDA 迁移 → S 版生产 → 多源批量化）
 - 日志文件: logs/v20261212.txt
-- 文件大小: 18952 bytes
+- 文件大小: 22484 bytes
 - 触发原因: 阶段成果
-- 关键内容: 10× 目标与口径微调（可含 P1–P6 增益）；当前 3.5×；P1 已交付、P2 负结果回退 MRHS、P3–P6 顺延；收尾三步
+- 关键内容: 10× 目标与口径微调（可含 P1–P6 增益）；当前 3.5×；P1 已交付、P2 负结果回退 MRHS、P3–P6 顺延；收尾三步已执行（stab70 / PyPI 0.1.31）
 - 验证: path, size, required sections, conflict markers
-- 批次状态: in-progress
+- 批次状态: archived-by-tag
