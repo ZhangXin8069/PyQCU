@@ -111,6 +111,11 @@
   Ritz 向量/值，而不是用固定 λ 重建。属下一阶段的大改动（预计 1–2 天
   工作量），本轮不做；deflation 代码已完整回退，库恢复为已验证的
   `76e17471`（源码与 commit 2e2468ec 一致，重建后 sha256 相同）。
+  **后续诊断（2026-12-13 07:3x，作业 75608952/75608964）**：投影算子
+  H=V†g5SV 的 Ritz 谱跨正负、连续、无谱隙（生产容差 [−15.4,15.8]，
+  紧容差 [−20.5,18.2]），列残差 ‖Sv‖/‖v‖≈1.05 不随容差下降——eigCG
+  所需的"孤立低 Ritz 值"不存在，deflation 路线维持关闭（详见
+  §0.3.2 前置诊断）。
 - **probe 批量 dslash（可选小项，受显存限制）**：4 个 onsite/dslash
   kernel 的 gauge/clover 读按 probe 摊销，但 schur 批已占 6.5 GB
   （33×196 MB）、patch clover 4.7 GB，L24 单 DCU 16 GB 放不下第二份
@@ -710,6 +715,58 @@ stencil 9.2 = 30.1 s。
 **frontier 结论**：E16/2e-1 = **15.0 s**（0.47× QUDA 总量 / 0.62× MG 本体，
 102 it）为 setup 最优；E20/1e-1 = 26.9 s 保持生产原配质量（64 it）。
 达到"≤16 s"区间，但 MG-setup 本体的"一半"（≤12 s）仍需 deflation。
+
+### 0.3.2 eigCG 设计规格（下一阶段，预计 1–2 天）
+
+**前置诊断（2026-12-13 07:3x，作业 75608952/75608964，KUPL 8³×16 c128
+E16，`data/tmp/nv_ritz_spectrum.py`）**：对生产同款 null 基计算
+H = V†g5SV 的 Ritz 谱——
+- nv_iters=3 / nv_tol=1e-2（生产容差）：Ritz = [−15.43, −12.80, −10.51,
+  −9.05, −6.67, −4.48, −2.63, −1.64, 0.88, 2.19, 3.56, 5.51, 6.22,
+  8.29, 13.44, 15.76]，列残差 ‖Sv‖/‖v‖ ≈ 1.05；
+- nv_iters=5 / nv_tol=1e-4（紧容差）：Ritz = [−20.52, −15.52, −11.84,
+  −9.84, −7.59, −6.57, −3.11, −1.88, 1.57, 4.67, 5.97, 6.27, 7.99,
+  12.56, 15.89, 18.24]，残差仍 ≈1.05；hermiticity 4.8e-14。
+**结论**：S 的投影谱**跨正负、连续、无谱隙**，紧容差反而把极值推得更开
+（±20），没有"少数孤立低 Ritz 值"可供 deflation——与 dev84 的"连续谱
+无谱分离"一致。eigCG/deflation 的前提不成立，**§0.3.2 的设计暂缓**；
+四次负结果由此得到解释。剩余 setup 优化只能走"更深算法改动"
+（多项式滤波/不同粗空间），或接受当前 frontier。
+
+**（以下设计仅在出现谱隙时启用）**
+
+**目标**：null 8.8 s（E16/2e-1）→ 3–4 s，使总 setup 进入 ≤12 s；质量门
+保持外层 65–75 it、真残差 ≤1e-9。**前置结论**（§0.0.4 四次负结果）：
+朴素投影/零初值/残差形式/Ritz 重建都不行——RHS 是基向量（不动点）、
+S 非正规（仅 gamma5-Hermitian）、固定 λ 重建注入低模误差。eigCG 的差别
+在于**在 Krylov 内部**维护 deflation 空间并用 Rayleigh–Ritz 更新。
+
+**设计（CUDA 后端 `cpp/cuda/qcu/src/multigrid.cu::
+launch_multigrid_build_null_vectors`，环境变量默认关）**：
+1. **Krylov 累积**：inner solver（`applyCloverBistabCgQcu`）每 m=4–8 步
+   保存一个残差/Lanczos 向量到逐列复用的 `KrylovBuf`（一列 L24 c64
+   约 10 MB/rank，m=8 → 80 MB，逐列处理，峰值 < 1 GB）。
+2. **Rayleigh–Ritz**：每列构造 V_m（e×m），用 **gamma5 内积**算
+   H = V_m† S V_m（m×m Hermitian），对角化取最低 k=2–4 个 Ritz 向量
+   作为该列的 deflation 空间 U。
+3. **Deflated 求解**：后续 round 解 (I−UU†) S (I−UU†) x' =
+   (I−UU†) v，再回加 x = x' + U (U†SU)^{-1} U† v（k×k 预求逆）。
+4. **更新**：每 round 末用新的 V 重算 Ritz 对（Rayleigh–Ritz 更新）并
+   替换 U；块内正交化（`launch_multigrid_local_orthogonalize_cgs2`）
+   保持不变。
+5. **开关**：`PYQCU_MG_NV_EIGCG=1`、`PYQCU_MG_NV_EIGCG_K/_M`；关闭时
+   逐位不变（路径隔离）。
+
+**验收门**：
+- null 墙钟（L24 4 rank，E16/2e-1 与 E20/1e-1 两档）≤ 当前 ×0.5；
+- 外层 65–75 it、真残差 ≤1e-9（`pyqcu.test` 生产口径）；
+- 与关闭路径的解向量相对差 ≤1e-6（deflation 只改变收敛路径，不改变
+  null 空间）；
+- 失败即回退：默认关、代码隔离，负结果按 §0.0.4 格式记录。
+
+**风险**：BiCGStab restart 丢 Krylov 向量；S 非正规（gamma5 内积必须
+贯穿 H 的 Hermitian 性）；deflation 与 per-block orthonormalization 的
+相容性。
 
 ## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行；任务 2/3 按 2026-12-12
 22:4x 指示顺延至任务 0 之后）
