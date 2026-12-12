@@ -197,7 +197,17 @@ namespace qcu {
 #define _HOP_SIGN_COUNT_ 8
 #define _HOP_BACK_ 0
 #define _HOP_FORWARD_ 1
-#define _HOP_PARAMS_SIZE_ (_PARAMS_SIZE_ + _HOP_SIGN_COUNT_)
+// Patch-local positions at which the hop sign is applied (2026-12-13).  The
+// tagged stencil setup builds on a *cyclic* patch whose window may contain the
+// global boundary in its interior; the sign must then apply at that interior
+// link, not at the patch edge.  Each direction carries the site coordinate
+// whose forward hop crosses the boundary (`fwd`) and the site whose backward
+// hop crosses it (`back`); -1 disables the sign for that direction.  Defaults
+// reproduce the historical patch-edge behaviour exactly (back = 0,
+// fwd = extent-1), so the solver path is bit-identical.
+#define _HOP_POS_BASE_ 66
+#define _HOP_POS_COUNT_ 8
+#define _HOP_PARAMS_SIZE_ (_PARAMS_SIZE_ + _HOP_SIGN_COUNT_ + _HOP_POS_COUNT_)
 // Shared four-direction boundary-phase word: bit d set <=> p_d = -1.  Lives in
 // the appended last entry of set_ptrs (see _SET_PTRS_SIZE_) and is read by every
 // native backend, so the phase is a table-driven configuration rather than a

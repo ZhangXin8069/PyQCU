@@ -2,6 +2,7 @@
 #include "../include/multigrid_quda_setup.h"
 #include "../python/pyqcu.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <vector>
 #pragma optimize(5)
 namespace qcu {
@@ -2973,7 +2975,17 @@ int launch_multigrid_build_null_vectors(
     }
     checkCudaErrors(cudaMallocAsync(&full_rhs, full_bytes, set->stream));
     checkCudaErrors(cudaMallocAsync(&full_solution, full_bytes, set->stream));
-    set->host_argv[_ATOL_] = static_cast<T>(nv_tol);
+    // MG-setup optimization (2026-12-12): the inner S^-1 solves historically
+    // shared the outer null-vector gate tolerance.  PYQCU_MG_NV_INNER_ATOL
+    // separates them so the coarse space can be built with cheaper inner
+    // solves while the gate stays strict (or vice versa).  Unset keeps the
+    // historical coupling bit for bit.
+    {
+      const char *inner_atol_env = std::getenv("PYQCU_MG_NV_INNER_ATOL");
+      set->host_argv[_ATOL_] = static_cast<T>(
+          inner_atol_env != nullptr ? std::atof(inner_atol_env)
+                                    : static_cast<double>(nv_tol));
+    }
     set->host_params[_MG_USE_INIT_GUESS_] = 0;
     status = 0;
     // ---- Block subspace iteration on the odd Schur complement ----
@@ -3333,6 +3345,20 @@ int launch_multigrid_quda_setup(
     local_params[_NODE_RANK_] = 0;
     local_params[_NODE_SIZE_] = 1;
     local_params[_DAGGER_] = _NO_USE_;
+    // Patch-local hop-sign positions (2026-12-13): a cyclic stencil patch may
+    // contain the global boundary in its interior, so the builder passes the
+    // exact site positions (back/fwd per direction, -1 = no sign).  Unset
+    // keeps the patch-edge defaults from fill_params_hop_signs().
+    if (const char *pos_env = std::getenv("PYQCU_MG_BOUNDARY_POS")) {
+      int values[8];
+      if (std::sscanf(pos_env, "%d,%d,%d,%d,%d,%d,%d,%d",
+                      &values[0], &values[1], &values[2], &values[3],
+                      &values[4], &values[5], &values[6], &values[7]) == 8) {
+        for (int i = 0; i < _HOP_POS_COUNT_; ++i) {
+          local_params[_HOP_POS_BASE_ + i] = values[i];
+        }
+      }
+    }
     constexpr int source_parity = _EVEN_;
     constexpr int target_parity = _ODD_;
     int parity_params[_HOP_PARAMS_SIZE_];
@@ -3390,9 +3416,24 @@ int launch_multigrid_quda_setup(
                 reinterpret_cast<void *>(clover_odd_inv_ptr));
     }
 
-    for (int run = 0; run < kQudaSetupRuns; ++run) {
-      for (int probe = 0; probe < E; ++probe) {
-        if (a_basis) {
+    // Optional per-phase timing (PYQCU_MG_STENCIL_PROF): the tagged build is
+    // memory bound and the five kernels have very different static traffic,
+    // so measure before optimizing.  The syncs serialize the pipeline; the
+    // breakdown is indicative, not the production wall.
+    const bool stencil_prof =
+        std::getenv("PYQCU_MG_STENCIL_PROF") != nullptr;
+    double prof_phases[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    auto prof_now = []() { return std::chrono::steady_clock::now(); };
+    auto prof_acc = [&](int slot,
+                        std::chrono::steady_clock::time_point start) {
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+      prof_phases[slot] += std::chrono::duration<double>(
+          std::chrono::steady_clock::now() - start).count();
+    };
+
+    if (a_basis) {
+      for (int run = 0; run < kQudaSetupRuns; ++run) {
+        for (int probe = 0; probe < E; ++probe) {
           multigrid_quda_tagged_fill_physical<T>
               <<<fill_blocks, threads, 0, set->stream>>>(
                   src, reinterpret_cast<void *>(null_vectors_ptr),
@@ -3405,61 +3446,120 @@ int launch_multigrid_quda_setup(
                  contract_shared, set->stream>>>(
                   q_dev, schur, left, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
                   run, probe);
-          continue;
         }
-        multigrid_quda_tagged_fill<T>
-            <<<fill_blocks, threads, 0, set->stream>>>(
-                src, reinterpret_cast<void *>(null_vectors_ptr),
-                static_cast<LatticeComplex<T> *>(tags_dev) +
-                    static_cast<int64_t>(run) * coarse_volume,
-                E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
-        if (build_phase) {
-          wilson_dslash<T, false, true>
-              <<<dslash_blocks, threads, 0, set->stream>>>(
-                  reinterpret_cast<void *>(gauge_ptr), source_slot,
-                  even_dslash_slot, device_params_other, nullptr, false);
-        } else {
-          wilson_dslash<T, false, false>
-              <<<dslash_blocks, threads, 0, set->stream>>>(
-                  reinterpret_cast<void *>(gauge_ptr), source_slot,
-                  even_dslash_slot, device_params_other, nullptr, false);
-        }
-        multigrid_local_onsite_inverse<T>
-            <<<onsite_blocks, threads, 0, set->stream>>>(
-                even_dslash, even_inverse,
-                reinterpret_cast<void *>(clover_even_inv_ptr),
-                device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
-                Tf, bx, by, bz, bt, 1);
-        if (build_phase) {
-          wilson_dslash<T, false, true>
-              <<<dslash_blocks, threads, 0, set->stream>>>(
-                  reinterpret_cast<void *>(gauge_ptr),
-                  static_cast<LatticeComplex<T> *>(even_inverse) +
-                      source_parity * parity_field,
-                  static_cast<LatticeComplex<T> *>(schur) +
-                      source_parity * parity_field,
-                  device_params_target, nullptr, false);
-        } else {
-          wilson_dslash<T, false, false>
-              <<<dslash_blocks, threads, 0, set->stream>>>(
-                  reinterpret_cast<void *>(gauge_ptr),
-                  static_cast<LatticeComplex<T> *>(even_inverse) +
-                      source_parity * parity_field,
-                  static_cast<LatticeComplex<T> *>(schur) +
-                      source_parity * parity_field,
-                  device_params_target, nullptr, false);
-        }
-        multigrid_local_onsite_subtract<T>
-            <<<onsite_blocks, threads, 0, set->stream>>>(
-                src, reinterpret_cast<void *>(clover_odd_ptr), schur,
-                device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf, Yf,
-                Zf, Tf, bx, by, bz, bt, 1);
-        multigrid_quda_center_contract<T>
-            <<<static_cast<unsigned int>(coarse_volume), threads,
-               contract_shared, set->stream>>>(
-                q_dev, schur, left, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
-                source_parity, run, probe);
       }
+    } else {
+      // Batched S-basis build (2026-12-13): the applied field of every
+      // tagged run of one probe is written into a contiguous schur batch and
+      // one contraction reads the null vectors once per probe.  The
+      // single-run contraction re-read the null vectors for every
+      // (run, probe) — measured 548 GB of traffic and 77% of the stencil
+      // wall at L24.
+      void *schur_batch = nullptr;
+      checkCudaErrors(cudaMallocAsync(
+          &schur_batch,
+          static_cast<size_t>(kQudaSetupRuns) * field *
+              sizeof(LatticeComplex<T>),
+          set->stream));
+      // Site-tiled contraction shared layout: kTile applied-field sites +
+      // kTile null-vector sites + the per-out component reduction buffer.
+      // kTile must match multigrid_quda_center_contract_runs: 8 sites for
+      // c64, 4 for c128 (c128 with 8 sites would request 87.7 KB and fail
+      // the 48 KB launch limit).  Above 48 KB the opt-in attribute is set
+      // once per instantiation.
+      constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
+      const int contract_runs_shared = static_cast<int>(
+          (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
+           e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));
+      constexpr int kStaticSharedLimit = 48 * 1024;
+      if (contract_runs_shared > kStaticSharedLimit) {
+        static bool shared_limit_set = false;
+        if (!shared_limit_set) {
+          checkCudaErrors(cudaFuncSetAttribute(
+              multigrid_quda_center_contract_runs<T>,
+              cudaFuncAttributeMaxDynamicSharedMemorySize,
+              contract_runs_shared));
+          shared_limit_set = true;
+        }
+      }
+      for (int probe = 0; probe < E; ++probe) {
+        for (int run = 0; run < kQudaSetupRuns; ++run) {
+          auto *schur_run = static_cast<LatticeComplex<T> *>(schur_batch) +
+                            static_cast<int64_t>(run) * field;
+          auto prof_t0 = prof_now();
+          multigrid_quda_tagged_fill<T>
+              <<<fill_blocks, threads, 0, set->stream>>>(
+                  src, reinterpret_cast<void *>(null_vectors_ptr),
+                  static_cast<LatticeComplex<T> *>(tags_dev) +
+                      static_cast<int64_t>(run) * coarse_volume,
+                  E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
+          if (stencil_prof) prof_acc(0, prof_t0);
+          prof_t0 = prof_now();
+          if (build_phase) {
+            wilson_dslash<T, false, true>
+                <<<dslash_blocks, threads, 0, set->stream>>>(
+                    reinterpret_cast<void *>(gauge_ptr), source_slot,
+                    even_dslash_slot, device_params_other, nullptr, false);
+          } else {
+            wilson_dslash<T, false, false>
+                <<<dslash_blocks, threads, 0, set->stream>>>(
+                    reinterpret_cast<void *>(gauge_ptr), source_slot,
+                    even_dslash_slot, device_params_other, nullptr, false);
+          }
+          if (stencil_prof) prof_acc(1, prof_t0);
+          prof_t0 = prof_now();
+          multigrid_local_onsite_inverse<T>
+              <<<onsite_blocks, threads, 0, set->stream>>>(
+                  even_dslash, even_inverse,
+                  reinterpret_cast<void *>(clover_even_inv_ptr),
+                  device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
+                  Tf, bx, by, bz, bt, 1);
+          if (stencil_prof) prof_acc(2, prof_t0);
+          prof_t0 = prof_now();
+          if (build_phase) {
+            wilson_dslash<T, false, true>
+                <<<dslash_blocks, threads, 0, set->stream>>>(
+                    reinterpret_cast<void *>(gauge_ptr),
+                    static_cast<LatticeComplex<T> *>(even_inverse) +
+                        source_parity * parity_field,
+                    schur_run + source_parity * parity_field,
+                    device_params_target, nullptr, false);
+          } else {
+            wilson_dslash<T, false, false>
+                <<<dslash_blocks, threads, 0, set->stream>>>(
+                    reinterpret_cast<void *>(gauge_ptr),
+                    static_cast<LatticeComplex<T> *>(even_inverse) +
+                        source_parity * parity_field,
+                    schur_run + source_parity * parity_field,
+                    device_params_target, nullptr, false);
+          }
+          if (stencil_prof) prof_acc(3, prof_t0);
+          prof_t0 = prof_now();
+          multigrid_local_onsite_subtract<T>
+              <<<onsite_blocks, threads, 0, set->stream>>>(
+                  src, reinterpret_cast<void *>(clover_odd_ptr), schur_run,
+                  device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf,
+                  Yf, Zf, Tf, bx, by, bz, bt, 1);
+          if (stencil_prof) prof_acc(4, prof_t0);
+        }
+        auto prof_contract_start = prof_now();
+        multigrid_quda_center_contract_runs<T>
+            <<<static_cast<unsigned int>(coarse_volume), threads,
+               contract_runs_shared, set->stream>>>(
+                q_dev, schur_batch, left, E, e, kQudaSetupRuns, Xf, Yf, Zf,
+                Tf, Xc, Yc, Zc, Tc, source_parity, probe);
+        if (stencil_prof) prof_acc(5, prof_contract_start);
+      }
+      checkCudaErrors(cudaFreeAsync(schur_batch, set->stream));
+    }
+    if (stencil_prof) {
+      std::fprintf(stderr,
+                   "PYQCU::CUDA::MG_SETUP: stencil phases fill=%.3f "
+                   "dslash1=%.3f inverse=%.3f dslash2=%.3f subtract=%.3f "
+                   "contract=%.3f (serialized by per-phase syncs)\n",
+                   prof_phases[0], prof_phases[1], prof_phases[2],
+                   prof_phases[3], prof_phases[4], prof_phases[5]);
+      std::fflush(stderr);
     }
     checkCudaErrors(cudaStreamSynchronize(set->stream));
 
@@ -3481,11 +3581,18 @@ int launch_multigrid_quda_setup(
                   LatticeComplex<T>(0, 0));
     }
     const int coarse_dims[4] = {Xc, Yc, Zc, Tc};
-    std::vector<int> target_index(33);
-    std::vector<int64_t> targets;
-    std::vector<int> multiplicity;
-
-    for (int64_t c = 0; c < coarse_volume; ++c) {
+    // Host demultiplexing is embarrassingly parallel over coarse sites and
+    // was ~2.5 s of the L24 4-rank stencil wall (single-threaded Cholesky
+    // solves for every (out,in) pair at every site).  The C++ backend has no
+    // OpenMP dependency, so split the range with std::thread; the worker
+    // count follows PYQCU_MG_STENCIL_HOST_THREADS, capped at 8.
+    std::atomic<int> assembly_error{0};
+    auto assemble_sites = [&](int64_t begin, int64_t end) {
+      std::vector<int> target_index(33);
+      std::vector<int64_t> targets;
+      std::vector<int> multiplicity;
+    for (int64_t c = begin; c < end; ++c) {
+      if (assembly_error.load() != 0) return;
       int center[4];
       int64_t rest = c;
       center[3] = static_cast<int>(rest % Tc);
@@ -3534,8 +3641,8 @@ int launch_multigrid_quda_setup(
         }
       }
       if (!quda_setup_cholesky(normal.data(), nb)) {
-        release();
-        return 8;
+        assembly_error.store(8);
+        return;
       }
       std::vector<std::complex<double>> rhs(
           static_cast<size_t>(nb) * E * E);
@@ -3597,6 +3704,29 @@ int launch_multigrid_quda_setup(
           }
         }
       }
+    }
+    };
+    {
+      unsigned int workers = std::thread::hardware_concurrency();
+      if (const char *env = std::getenv("PYQCU_MG_STENCIL_HOST_THREADS")) {
+        const int parsed = std::atoi(env);
+        workers = parsed > 0 ? static_cast<unsigned int>(parsed) : 1u;
+      }
+      workers = std::min<unsigned int>(std::max<unsigned int>(workers, 1u), 8u);
+      const int64_t chunk =
+          (static_cast<int64_t>(coarse_volume) + workers - 1) / workers;
+      std::vector<std::thread> pool;
+      for (unsigned int w = 1; w < workers; ++w) {
+        const int64_t begin = std::min<int64_t>(coarse_volume, chunk * w);
+        const int64_t end = std::min<int64_t>(coarse_volume, chunk * (w + 1));
+        if (begin < end) pool.emplace_back(assemble_sites, begin, end);
+      }
+      assemble_sites(0, std::min<int64_t>(coarse_volume, chunk));
+      for (auto &worker : pool) worker.join();
+    }
+    if (assembly_error.load() != 0) {
+      release();
+      return 8;
     }
     checkCudaErrors(cudaMemcpyAsync(sitting, w_sit.data(),
                                     w_sit.size() * sizeof(LatticeComplex<T>),

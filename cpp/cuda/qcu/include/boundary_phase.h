@@ -158,6 +158,11 @@ inline void fill_params_hop_signs(int params[_HOP_PARAMS_SIZE_],
         back_at_edge ? value : 1;
     params[_HOP_SIGN_BASE_ + 2 * dim + _HOP_FORWARD_] =
         forward_at_edge ? value : 1;
+    // Default sign positions: the patch edges (the historical behaviour).
+    // The time axis is stored folded (T/2), so its physical extent doubles.
+    const int extent = dim == 3 ? 2 * params[_LAT_T_] : params[_LAT_X_ + dim];
+    params[_HOP_POS_BASE_ + 2 * dim + _HOP_BACK_] = 0;
+    params[_HOP_POS_BASE_ + 2 * dim + _HOP_FORWARD_] = extent - 1;
   }
 }
 

@@ -75,7 +75,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_x < 0 && move == lat_x - 1) {
+      if (hop_b_x < 0 &&
+          x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -103,7 +104,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_x < 0 && move == 1 - lat_x) {
+      if (hop_f_x < 0 &&
+          x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -135,7 +137,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_y < 0 && move == lat_y - 1) {
+      if (hop_b_y < 0 &&
+          y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -163,7 +166,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_z * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_y < 0 && move == 1 - lat_y) {
+      if (hop_f_y < 0 &&
+          y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -195,7 +199,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_z < 0 && move == lat_z - 1) {
+      if (hop_b_z < 0 &&
+          z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -223,7 +228,8 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move * lat_t);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_z < 0 && move == 1 - lat_z) {
+      if (hop_f_z < 0 &&
+          z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -255,7 +261,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_b_t < 0 && move == lat_t - 1) {
+      if (hop_b_t < 0 &&
+          (2 * t + (eo ^ parity)) ==
+              params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_BACK_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
@@ -283,7 +291,9 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
       get_u(U, tmp_U, lat_xyzt);
       tmp_src = (origin_src + move);
       get_src(src, tmp_src, lat_xyzt);
-      if (hop_f_t < 0 && move == 1 - lat_t) {
+      if (hop_f_t < 0 &&
+          (2 * t + (eo ^ parity)) ==
+              params[_HOP_POS_BASE_ + 2 * _T_ + _HOP_FORWARD_]) {
         negate_vals(src, _LAT_SC_);
       }
     }
