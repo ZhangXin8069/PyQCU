@@ -2021,7 +2021,7 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## mg-umbrella-20261212 - general - 2026-12-12 08:06:45 +0800
 - 主任务: PyQCU MG 总任务书（QUDA 迁移 → S 版生产 → 多源批量化）
 - 日志文件: logs/v20261212.txt
-- 文件大小: 37559 bytes
+- 文件大小: 38839 bytes
 - 触发原因: 阶段成果
 - 关键内容: 10× 目标与口径微调（可含 P1–P6 增益）；当前 3.5×；P1 已交付、P2 负结果回退 MRHS、P3–P6 顺延；收尾三步已执行（stab70 / PyPI 0.1.31）
 - 验证: path, size, required sections, conflict markers
