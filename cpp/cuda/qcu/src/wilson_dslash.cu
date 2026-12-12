@@ -624,7 +624,13 @@ wilson_dslash_x_send(void *device_U, void *device_src, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_X_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -721,7 +727,13 @@ wilson_dslash_x_recv(void *device_U, void *device_dest, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_X_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -829,7 +841,13 @@ wilson_dslash_y_send(void *device_U, void *device_src, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_Y_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -926,7 +944,13 @@ wilson_dslash_y_recv(void *device_U, void *device_dest, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_Y_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -1035,7 +1059,13 @@ wilson_dslash_z_send(void *device_U, void *device_src, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_Z_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -1132,7 +1162,13 @@ wilson_dslash_z_recv(void *device_U, void *device_dest, void *device_params,
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_Z_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -1241,7 +1277,13 @@ wilson_dslash_t_send(void *device_U, void *device_src, void *device_params,
   int lat_t = 1; // so let t=0 first, then t = lat_t -1
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_T_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;
@@ -1344,7 +1386,13 @@ wilson_dslash_t_recv(void *device_U, void *device_dest, void *device_params,
   int lat_t = 1; // so let t=0 first, then t = lat_t -1
   int lat_xyzt = params[_LAT_XYZT_];
   // BUGFIX 2026-07-28 R2: bounds guard (using parity = thread linear index).
-  if (parity >= lat_xyzt) return;
+  // Halo kernels enumerate ONE face (lat_xyzt / lat_axis sites); the
+  // launch grid is ceil(face / blockDim), so the tail threads of the
+  // last block must be rejected here.  The old guard used the full
+  // volume, and a face size that is not a multiple of _BLOCK_SIZE_
+  // (e.g. 12^3 = 1728 for an 8-rank 2x2x2 grid) let those threads
+  // write out of bounds and corrupted the halo buffers.
+  if (parity >= lat_xyzt / params[_LAT_T_]) return;
   int move;
   move = lat_y * lat_z * lat_t;
   int x = parity / move;

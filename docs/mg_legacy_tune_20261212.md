@@ -83,14 +83,17 @@ PASS）。结合同日的 fine64 扫描（§5.1），生产最佳 set 为：
   保守裕度选项：4.415/4.423 s、残差 4.88/4.22e-10）、**cmi 8**、
   ctol 1e9、restart 5、**`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`**
   （c64 粗层 + c64 fine 平滑 + c128 外层）；
-- 拓扑：4 rank / grid [2,1,2,1] / 4 DCU / OMP 4；
+- 拓扑：4 rank / grid **[1,1,1,4]**（t-only，2026-12-12 强扩展性结论；
+  solve 2.391 s 中位，比 [2,1,2,1] 的 3.859 s 快 **1.61×**，见 §5.4）
+  / 4 DCU / OMP 4；
 - **atol 必须取 5e-10**：E20+fine64 在 atol=1e-9 下真残差在
   0.92–1.26e-9 间漂移（mu10 4.841/1.241e-9、mu8 4.800/1.257e-9、
   mu6 5.119/1.145e-9 均 FAIL）；
 - **t=0：3.824 s（warmup1/repeat3：3.833/3.821/3.824）/ 4.687e-10
   （worker PASS）**；对同配置 BiCGStab 13.434 s = **3.51×**；距 10×
   目标 1.34 s 差 **2.85×**（c64 cache；c128 cache 对照 3.753/3.814，
-  跨作业 3.75–3.86）；
+  跨作业 3.75–3.86）。**该 3.82 s 为 [2,1,2,1] 网格基线；t-only
+  [1,1,1,4] 的 t=0 中位 2.391 s（§5.4），t=6 未在 t-only 下复测**；
 - **t=6：3.832 s（3.899/3.832/3.754）/ 6.219e-10**（对 BiCGStab
   t=6 13.217 s = 3.45×；生产门 <1e-9 过）；
 - 说明：上述为 2026-12-12 05:3x 的 R3 地址外提 + 8-lane split +
@@ -242,6 +245,17 @@ t-only/现役 warmup1/repeat3 确认：
 - **mg-grid 2 对照**：现有 E16/mg2 cache 与 dof 20 不匹配，重建 OOM；
   需 E20/mg2 匹配 cache（粗点数 64×，大构建），后续再做。
 
+**8-rank 3D 缺陷与修复（2026-12-12 19:4x）**：halo 的 send/recv 内核按面
+启动 `ceil(face/128)` 个块，越界守卫却用整体积 `lat_xyzt`；面大小不是
+128 的整数倍时最后一块的尾部线程越界写 halo 缓冲/场内存。t 面 = x·y·z：
+旧配置的 t 面都能被 128 整除（3456/6912/13824…），只有 8-rank
+`[2,2,2,1]` 的 t 面 12³=1728 中招 → fine-only/MG/mixed 全部停滞
+（TCP 传输与周期 t 边界同样停滞，排除传输/相位）。修复：8 个 halo
+内核守卫改为各自面大小 `lat_xyzt / params[_LAT_<axis>_]`（lib
+`e6537196…`）。验证：8-rank `[2,2,2,1]` fine-only 300 迭代收敛
+9.58e-3；完整生产 set **solve 4.009 s / 62 it / 真残差 4.90e-10 PASS**；
+4-rank t-only 回归真残差 4.82e-10 PASS。
+
 ## 6. 跨格子规律（定稿）
 
 1. **mg-grid 是唯一有量级的第一旋钮**：2⁴→4⁴ 使粗张量 3.74 GB→234 MB、
@@ -298,7 +312,7 @@ t-only/现役 warmup1/repeat3 确认：
 - 求解：`pyqcu/testing/simple/mpi/solve_case.py --backend cuda --levels 2
   --outer fgmres --smoother mr --mu-post 10 --coarse-max-iter 8
   --coarse-tol-factor 1e9 --restart 5 --dof 12 16 --mg-grid 4 4 4 4
-  --ranks 4 --grid 2 1 2 1 --coarse-cache <grid4 cache>`；fine64 需
+  --ranks 4 --grid 1 1 1 4 --coarse-cache <grid4 cache>`；fine64 需
   `PYQCU_MG_FINE64=1`。
 - 作业：tune 75484590（42:52，1 node/4 tasks/4 DCU）；grid4+fine64
   75484653/75485078；t=6 75484928/75485145；f64 扫描 75484747；

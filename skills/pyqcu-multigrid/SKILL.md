@@ -442,6 +442,13 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   （slab 对齐 `chunks=(1,1,*local)`：4 rank 0.175 s，原 ~2 min）。
   mg-grid 2 对照需 E20/mg2 匹配 cache（现有 E16 与 dof 20 不匹配，
   重建 OOM）。
+- **Halo 内核守卫必须用面大小（2026-12-12 实测）**：send/recv 内核按面
+  启动 `ceil(face/_BLOCK_SIZE_)` 个块；守卫若用整体积 `lat_xyzt`，当面
+  大小不是 128 的整数倍时最后一块的尾部线程会越界写 halo 缓冲/场内存。
+  典型中招：8-rank `[2,2,2,1]` 的 t 面 = 12³ = 1728 = 13.5×128（64 个
+  尾部线程），表现为 fine-only/MG/mixed 全部停滞而 1D/2D 网格正常；
+  所有旧配置面大小可被 128 整除，所以此前从未暴露。修复：守卫用
+  `lat_xyzt / params[_LAT_<axis>_]`（x/y/z/t 的 send+recv 共 8 个内核）。
 - **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
   的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
   （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与

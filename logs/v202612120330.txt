@@ -11,8 +11,8 @@
 |---|---|
 | cache | `data/l24-prod/cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（**1.03 GB，c64 构建**；coarse 6³×8，E20/nv3；c128 旧 cache 保留对照） |
 | solve | levels 2、FGMRES、MR、**mu_pre 4（0→4）/ mu_post 6**、cmi 8、ctol 1e9、restart 5、**`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`**、**atol 5e-10**；lib sha `48db7f7…`（R3：粗层地址外提 + 8-lane split + launch bounds + fine64 pair-dot + c64 预平滑 + mixed PROF 计数；site-major 分支默认关闭） |
-| 拓扑 | 4 rank / grid [2,1,2,1] / 4 DCU / OMP 4 |
-| t=0 | **3.824 s**（warmup1/repeat3：3.833/3.821/3.824）；真残差 **4.687e-10（worker PASS）**（c64 cache；c128 cache 对照 3.753/6.09e-10，跨作业 3.75–3.86） |
+| 拓扑 | 4 rank / grid [2,1,2,1] / 4 DCU / OMP 4（**2026-12-12 强扩展性结论：t-only [1,1,1,4] 快 1.61×，见 logs/v20261212.txt §11.3/§11.4；下表 3.82/3.83 s 为 [2,1,2,1] 基线**） |
+| t=0 | **3.824 s**（warmup1/repeat3：3.833/3.821/3.824）；真残差 **4.687e-10（worker PASS）**（c64 cache；c128 cache 对照 3.753/6.09e-10，跨作业 3.75–3.86）；**t-only [1,1,1,4] 中位 2.391 s / 5.84e-10（2026-12-12，§11）** |
 | t=6 | **3.832 s**（3.899/3.832/3.754）；真残差 **6.219e-10**（生产门 <1e-9 过；worker atol5e-10 判 FAIL 差 24%） |
 | vs BiCGStab | 13.434/13.217 s → **3.51× / 3.45×** |
 | 10× 目标 | 单解口径 1.34 s；差 **2.85×**。**口径微调（07:0x）：10× 门可含 P1–P6 大批量生产增益**（需同 gauge/同源集合/同拓扑对比，单解墙钟与批量吞吐分列） |
