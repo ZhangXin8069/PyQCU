@@ -1537,6 +1537,16 @@ void LatticeSet<Real>::build_local_stencil_serial(
                     const int64_t site = site_linear(x, y, z, t);
                     for (int component = 0; component < e; ++component) {
                       const C &value =
+                          source[static_cast<int64_t>(component) * half_sites +
+                                 site];
+                      std::fprintf(handle, "p %lld %d %.17g %.17g\n",
+                                   static_cast<long long>(dump_slot),
+                                   component,
+                                   static_cast<double>(value.real()),
+                                   static_cast<double>(value.imag()));
+                    }
+                    for (int component = 0; component < e; ++component) {
+                      const C &value =
                           even[static_cast<int64_t>(component) * half_sites +
                                site];
                       std::fprintf(handle, "e %lld %d %.17g %.17g\n",
@@ -2696,6 +2706,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                     for (int t = 0; t < block[3]; ++t) {
                       const std::array<int, kDim> point = {
                           base[0] + x, base[1] + y, base[2] + z, base[3] + t};
+                      const auto source_view = probe_source(point);
+                      for (int component = 0; component < e; ++component) {
+                        const C value = source_view[component];
+                        std::fprintf(handle, "p %lld %d %.17g %.17g\n",
+                                     static_cast<long long>(dump_slot),
+                                     component,
+                                     static_cast<double>(value.real()),
+                                     static_cast<double>(value.imag()));
+                      }
                       const auto view = even_source(point);
                       for (int component = 0; component < e; ++component) {
                         const C value = view[component];
