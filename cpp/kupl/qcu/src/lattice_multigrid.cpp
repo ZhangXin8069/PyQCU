@@ -1101,6 +1101,16 @@ void LatticeSet<Real>::build_local_stencil_serial(
   auto *hdg = static_cast<C *>(hop_diag);
   const char *stencil_dump_path = std::getenv("KUPL_MG_STENCIL_DUMP");
   int stencil_dump_center = 0;
+  int hop_dump_dim = -1;
+  int hop_dump_sign = 0;
+  if (const char *hop_text = std::getenv("KUPL_MG_STENCIL_DUMP_HOP")) {
+    int hop_dim = 0;
+    int hop_sign = 0;
+    if (std::sscanf(hop_text, "%d,%d", &hop_dim, &hop_sign) == 2) {
+      hop_dump_dim = hop_dim;
+      hop_dump_sign = hop_sign;
+    }
+  }
   if (const char *center_text = std::getenv("KUPL_MG_STENCIL_DUMP_CENTER")) {
     stencil_dump_center = std::atoi(center_text);
   }
@@ -1486,6 +1496,43 @@ void LatticeSet<Real>::build_local_stencil_serial(
             }
           }
           coefficient[pi][static_cast<std::size_t>(out) * E + probe] = sum;
+        }
+        if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
+            c_linear == stencil_dump_center && probe == 0 &&
+            hop_dump_dim >= 0 && pi == 1 + 2 * hop_dump_dim +
+                                        (hop_dump_sign > 0 ? 0 : 1)) {
+          char dump_name[512];
+          std::snprintf(dump_name, sizeof(dump_name), "%s.serial",
+                        stencil_dump_path);
+          FILE *handle = std::fopen(dump_name, "a");
+          if (handle != nullptr) {
+            int64_t dump_slot = 0;
+            for (int dx = 0; dx < block[0]; ++dx) {
+              for (int dy = 0; dy < block[1]; ++dy) {
+                for (int dz = 0; dz < block[2]; ++dz) {
+                  for (int dt = 0; dt < block[3]; ++dt) {
+                    const int x = points[pi][0] * block[0] + dx;
+                    const int y = points[pi][1] * block[1] + dy;
+                    const int z = points[pi][2] * block[2] + dz;
+                    const int t = points[pi][3] * block[3] + dt;
+                    const int64_t site = site_linear(x, y, z, t);
+                    for (int component = 0; component < e; ++component) {
+                      const C &value =
+                          schur[static_cast<int64_t>(component) * half_sites +
+                                site];
+                      std::fprintf(handle, "S %lld %d %.17g %.17g\n",
+                                   static_cast<long long>(dump_slot),
+                                   component,
+                                   static_cast<double>(value.real()),
+                                   static_cast<double>(value.imag()));
+                    }
+                    ++dump_slot;
+                  }
+                }
+              }
+            }
+            std::fclose(handle);
+          }
         }
         // Diagnostic (KUPL_MG_STENCIL_DUMP=<path>): dump the centre point's
         // coefficient and the centre block's schur for centre 0 / probe 0,
@@ -1959,6 +2006,16 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   auto *hdg = static_cast<C *>(hop_diag);
   const char *stencil_dump_path = std::getenv("KUPL_MG_STENCIL_DUMP");
   int stencil_dump_center = 0;
+  int hop_dump_dim = -1;
+  int hop_dump_sign = 0;
+  if (const char *hop_text = std::getenv("KUPL_MG_STENCIL_DUMP_HOP")) {
+    int hop_dim = 0;
+    int hop_sign = 0;
+    if (std::sscanf(hop_text, "%d,%d", &hop_dim, &hop_sign) == 2) {
+      hop_dump_dim = hop_dim;
+      hop_dump_sign = hop_sign;
+    }
+  }
   if (const char *center_text = std::getenv("KUPL_MG_STENCIL_DUMP_CENTER")) {
     stencil_dump_center = std::atoi(center_text);
   }
@@ -2915,6 +2972,26 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                            spec.sign0, out,
                            static_cast<double>(coefficient[out].real()),
                            static_cast<double>(coefficient[out].imag()));
+            }
+            if (spec.dim0 == hop_dump_dim && spec.sign0 == hop_dump_sign) {
+              int64_t dump_slot = 0;
+              for (int x = low[0]; x < high[0]; ++x) {
+                for (int y = low[1]; y < high[1]; ++y) {
+                  for (int z = low[2]; z < high[2]; ++z) {
+                    for (int t = low[3]; t < high[3]; ++t) {
+                      for (int component = 0; component < e; ++component) {
+                        const C &value = schur[dump_slot * e + component];
+                        std::fprintf(handle, "S %lld %d %.17g %.17g\n",
+                                     static_cast<long long>(dump_slot),
+                                     component,
+                                     static_cast<double>(value.real()),
+                                     static_cast<double>(value.imag()));
+                      }
+                      ++dump_slot;
+                    }
+                  }
+                }
+              }
             }
             std::fclose(handle);
           }
