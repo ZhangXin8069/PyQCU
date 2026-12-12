@@ -60,6 +60,23 @@ __global__ void multigrid_coarse_dslash_wide_halo(
     int grid_x, int grid_y, int grid_z, int grid_t);
 
 /**
+ * @brief 8-lane split of the wide halo stencil (R3).
+ *
+ * blockDim = (64, 8): threadIdx.x indexes the output, threadIdx.y is the
+ * E_in lane; partials are reduced in shared memory by lane 0.  The coarse
+ * volume is small (E*vol/256 blocks at thread-per-output), so this raises
+ * occupancy without changing the stencil or the boundary filter.  The
+ * kernel carries __launch_bounds__(512); without it DTK's 256-thread
+ * default makes every launch warn and compiles for the wrong block size.
+ */
+template <typename T>
+__global__ void multigrid_coarse_dslash_wide_halo_region_split(
+    void *fermion_out, void *fermion_in, void *halo, void *sitting,
+    void *hop_nn, void *hop_diag, int E, int X, int Y, int Z, int Lt,
+    int grid_x, int grid_y, int grid_z, int grid_t, int boundary_only,
+    bool site_major);
+
+/**
  * @brief Pack all 32 one-hop coarse-grid halo faces/edges/corners on device.
  *
  * ``packed`` is laid out as [direction, E, free-face-site] with a fixed

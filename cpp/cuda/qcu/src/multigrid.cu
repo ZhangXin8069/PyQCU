@@ -1,7 +1,12 @@
 #include "../include/qcu.h"
+#include "../include/multigrid_quda_setup.h"
 #include "../python/pyqcu.h"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <complex>
 #include <cooperative_groups.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -1394,13 +1399,129 @@ __device__ inline LatticeComplex<T> multigrid_halo_read(
   return halo[e * hvol + hsite];
 }
 
+// R3: shared accumulation core for the wide halo stencil.  The caller has
+// already decomposed ``global_idx`` and applied the boundary filter; this
+// function sums only the e range [e_begin, e_end) so the same code serves the
+// thread-per-output kernel and the 8-lane split kernel (more blocks, better
+// occupancy on the small coarse volume).
+template <typename T>
+__device__ inline LatticeComplex<T> multigrid_coarse_wide_halo_sum(
+    const LatticeComplex<T> *in, const LatticeComplex<T> *h,
+    const LatticeComplex<T> *sit, const LatticeComplex<T> *nn,
+    const LatticeComplex<T> *dg, int E, int X, int Y, int Z, int Lt,
+    int grid_x, int grid_y, int grid_z, int grid_t, int E_out, int site,
+    int x, int y, int z, int t, int e_begin, int e_end, bool site_major) {
+  int vol = X * Y * Z * Lt;
+  int str_Ein = vol;
+  int str_Eout = E * str_Ein;
+  int str_dir = E * str_Eout;
+  int str_pm = 4 * str_dir;
+  int dg_str_s2 = 6 * E * str_Eout;
+  int dg_str_s1 = 2 * dg_str_s2;
+  int dg_str_pair = E * str_Eout;
+
+  auto resolve_site = [&](int dx, int dy, int dz, int dt,
+                          const LatticeComplex<T> **ptr, int *stride) {
+    int nx = x + dx, ny = y + dy, nz = z + dz, nt = t + dt;
+    int coords[4] = {nx, ny, nz, nt};
+    int dims[4] = {X, Y, Z, Lt};
+    int grid[4] = {grid_x, grid_y, grid_z, grid_t};
+    bool remote = false;
+    for (int d = 0; d < 4; ++d) {
+      if (coords[d] >= 0 && coords[d] < dims[d]) continue;
+      if (grid[d] == 1) {
+        coords[d] %= dims[d];
+        if (coords[d] < 0) coords[d] += dims[d];
+      } else {
+        remote = true;
+      }
+    }
+    if (!remote) {
+      *ptr = in;
+      *stride = vol;
+      return ((coords[0] * Y + coords[1]) * Z + coords[2]) * Lt + coords[3];
+    }
+    *ptr = h;
+    *stride = (X + 2) * (Y + 2) * (Z + 2) * (Lt + 2);
+    return ((((coords[0] + 1) * (Y + 2) + (coords[1] + 1)) * (Z + 2) +
+             (coords[2] + 1)) * (Lt + 2) + (coords[3] + 1));
+  };
+
+  LatticeComplex<T> sum(0.0, 0.0);
+  // R3-C: site-major assets store each site's E x E block contiguously
+  // ([.., x,y,z,t, E_out, E_in]); the e index then steps by one element.
+  // Measured 2026-12-12: the naive site-major variant was 9% slower overall
+  // (4.149 vs 3.800 s; coarse +24%) because warp threads then read different
+  // sites' blocks (non-coalesced); the branch stays env-gated and off by
+  // default.  A warp-cooperative redesign would be needed to revisit it.
+  const int sit_base = site_major ? (site * E * E + E_out * E)
+                                  : (E_out * str_Eout + site);
+  const int sit_step = site_major ? 1 : str_Ein;
+  const int mat_step = site_major ? 1 : str_Ein;
+  for (int e = e_begin; e < e_end; ++e)
+    sum += sit[sit_base + e * sit_step] * in[e * vol + site];
+
+  int dir_dx[4] = {1, 0, 0, 0};
+  int dir_dy[4] = {0, 1, 0, 0};
+  int dir_dz[4] = {0, 0, 1, 0};
+  int dir_dt[4] = {0, 0, 0, 1};
+  for (int d = 0; d < 4; ++d) {
+    int sx = dir_dx[d], sy = dir_dy[d], sz = dir_dz[d], st = dir_dt[d];
+    int plus_base = site_major
+        ? ((d * vol + site) * E * E + E_out * E)
+        : (d * str_dir + E_out * str_Eout + site);
+    int minus_base = site_major
+        ? (((4 + d) * vol + site) * E * E + E_out * E)
+        : (str_pm + d * str_dir + E_out * str_Eout + site);
+    const LatticeComplex<T> *pp, *pm;
+    int sp, sm;
+    int plus_site = resolve_site(sx, sy, sz, st, &pp, &sp);
+    int minus_site = resolve_site(-sx, -sy, -sz, -st, &pm, &sm);
+    for (int e = e_begin; e < e_end; ++e) {
+      sum += nn[plus_base + e * mat_step] * pp[plus_site + e * sp];
+      sum += nn[minus_base + e * mat_step] * pm[minus_site + e * sm];
+    }
+  }
+
+  int pair_d1[6] = {0, 0, 0, 1, 1, 2};
+  int pair_d2[6] = {1, 2, 3, 2, 3, 3};
+  for (int pi = 0; pi < 6; ++pi) {
+    int d1 = pair_d1[pi], d2 = pair_d2[pi];
+    for (int s1i = 0; s1i < 2; ++s1i) {
+      for (int s2i = 0; s2i < 2; ++s2i) {
+        int s1 = s1i == 0 ? 1 : -1;
+        int s2 = s2i == 0 ? 1 : -1;
+        int dx = 0, dy = 0, dz = 0, dt = 0;
+        if (d1 == 0) dx = s1;
+        else if (d1 == 1) dy = s1;
+        else if (d1 == 2) dz = s1;
+        else dt = s1;
+        if (d2 == 0) dx = s2;
+        else if (d2 == 1) dy = s2;
+        else if (d2 == 2) dz = s2;
+        else dt = s2;
+        const int dg_lead = (s1i * 2 + s2i) * 6 + pi;
+        int dg_base = site_major
+            ? (dg_lead * vol * E * E + site * E * E + E_out * E)
+            : (s1i * dg_str_s1 + s2i * dg_str_s2 + pi * dg_str_pair +
+               E_out * str_Eout + site);
+        const LatticeComplex<T> *pd;
+        int sd;
+        int diag_site = resolve_site(dx, dy, dz, dt, &pd, &sd);
+        for (int e = e_begin; e < e_end; ++e)
+          sum += dg[dg_base + e * mat_step] * pd[diag_site + e * sd];
+      }
+    }
+  }
+  return sum;
+}
+
 template <typename T>
 __device__ inline void multigrid_coarse_dslash_wide_halo_impl(
     void *fermion_out, void *fermion_in, void *halo, void *sitting,
     void *hop_nn, void *hop_diag, int E, int X, int Y, int Z, int Lt,
     int grid_x, int grid_y, int grid_z, int grid_t, int boundary_only,
-    int global_idx) {
-  int vol = X * Y * Z * Lt;
+    int global_idx) {  int vol = X * Y * Z * Lt;
   int total_output = E * vol;
   if (global_idx >= total_output || E <= 0 || vol <= 0) return;
 
@@ -1433,67 +1554,92 @@ __device__ inline void multigrid_coarse_dslash_wide_halo_impl(
       (grid_t > 1 && (t == 0 || t == Lt - 1));
   if (boundary_only >= 0 && (is_boundary ? 1 : 0) != boundary_only) return;
 
-  int str_Ein = vol;
-  int str_Eout = E * str_Ein;
-  int str_dir = E * str_Eout;
-  int str_pm = 4 * str_dir;
-  int dg_str_s2 = 6 * E * str_Eout;
-  int dg_str_s1 = 2 * dg_str_s2;
-  int dg_str_pair = E * str_Eout;
-  LatticeComplex<T> sum(0.0, 0.0);
+  out[global_idx] = multigrid_coarse_wide_halo_sum<T>(
+      in, h, sit, nn, dg, E, X, Y, Z, Lt, grid_x, grid_y, grid_z, grid_t,
+      E_out, site, x, y, z, t, 0, E, false);
+}
 
-  int sit_base = E_out * str_Eout + site;
-  for (int e = 0; e < E; ++e)
-    sum += sit[sit_base + e * str_Ein] * in[e * vol + site];
-
-  int dir_dx[4] = {1, 0, 0, 0};
-  int dir_dy[4] = {0, 1, 0, 0};
-  int dir_dz[4] = {0, 0, 1, 0};
-  int dir_dt[4] = {0, 0, 0, 1};
-  for (int d = 0; d < 4; ++d) {
-    int sx = dir_dx[d], sy = dir_dy[d], sz = dir_dz[d], st = dir_dt[d];
-    int plus_base = d * str_dir + E_out * str_Eout + site;
-    int minus_base = str_pm + d * str_dir + E_out * str_Eout + site;
-    for (int e = 0; e < E; ++e) {
-      sum += nn[plus_base + e * str_Ein] *
-             multigrid_halo_read(in, h, E, X, Y, Z, Lt, e, x, y, z, t,
-                                 sx, sy, sz, st, grid_x, grid_y, grid_z,
-                                 grid_t);
-      sum += nn[minus_base + e * str_Ein] *
-             multigrid_halo_read(in, h, E, X, Y, Z, Lt, e, x, y, z, t,
-                                 -sx, -sy, -sz, -st, grid_x, grid_y, grid_z,
-                                 grid_t);
-    }
+// R3: 8-lane split of the same stencil.  The thread-per-output kernel launches
+// only E*vol/256 blocks (34 at L24 grid4, i.e. under one block per CU on a
+// 60-CU DCU), which leaves the device mostly idle; this kernel splits the
+// E_in loop across lanes and reduces the partials in shared memory.
+// Measured (2026-12-12): 8 lanes cut the L24 coarse solve 1.66 -> 1.53 s
+// (-3.7% wall in the same-job A/B); 16 lanes were 5% slower, so 8 is the
+// optimum.  The kernel carries __launch_bounds__(512) because DTK's default
+// 256-thread assumption otherwise makes every launch warn and codegen for
+// the wrong block size.
+template <typename T>
+__global__ void __launch_bounds__(512)
+multigrid_coarse_dslash_wide_halo_region_split(
+    void *fermion_out, void *fermion_in, void *halo, void *sitting,
+    void *hop_nn, void *hop_diag, int E, int X, int Y, int Z, int Lt,
+    int grid_x, int grid_y, int grid_z, int grid_t, int boundary_only,
+    bool site_major) {
+  constexpr int kLanes = 8;
+  // LatticeComplex has a constructor, which __shared__ cannot initialize;
+  // stage the partials as raw real/imag pairs instead.
+  __shared__ T sh[kLanes][64][2];
+  int vol = X * Y * Z * Lt;
+  int total_output = E * vol;
+  if (E <= 0 || vol <= 0) return;
+  const int out_idx = blockIdx.x * 64 + threadIdx.x;
+  const int lane = threadIdx.y;
+  if (out_idx >= total_output) {
+    sh[lane][threadIdx.x][0] = (T)0;
+    sh[lane][threadIdx.x][1] = (T)0;
+    __syncthreads();
+    return;
   }
 
-  int pair_d1[6] = {0, 0, 0, 1, 1, 2};
-  int pair_d2[6] = {1, 2, 3, 2, 3, 3};
-  for (int pi = 0; pi < 6; ++pi) {
-    int d1 = pair_d1[pi], d2 = pair_d2[pi];
-    for (int s1i = 0; s1i < 2; ++s1i) {
-      for (int s2i = 0; s2i < 2; ++s2i) {
-        int s1 = s1i == 0 ? 1 : -1;
-        int s2 = s2i == 0 ? 1 : -1;
-        int dx = 0, dy = 0, dz = 0, dt = 0;
-        if (d1 == 0) dx = s1;
-        else if (d1 == 1) dy = s1;
-        else if (d1 == 2) dz = s1;
-        else dt = s1;
-        if (d2 == 0) dx = s2;
-        else if (d2 == 1) dy = s2;
-        else if (d2 == 2) dz = s2;
-        else dt = s2;
-        int dg_base = s1i * dg_str_s1 + s2i * dg_str_s2 +
-                      pi * dg_str_pair + E_out * str_Eout + site;
-        for (int e = 0; e < E; ++e)
-          sum += dg[dg_base + e * str_Ein] *
-                 multigrid_halo_read(in, h, E, X, Y, Z, Lt, e, x, y, z, t,
-                                     dx, dy, dz, dt, grid_x, grid_y, grid_z,
-                                     grid_t);
-      }
-    }
+  const LatticeComplex<T> *in =
+      static_cast<const LatticeComplex<T> *>(fermion_in);
+  const LatticeComplex<T> *h = static_cast<const LatticeComplex<T> *>(halo);
+  const LatticeComplex<T> *sit =
+      static_cast<const LatticeComplex<T> *>(sitting);
+  const LatticeComplex<T> *nn =
+      static_cast<const LatticeComplex<T> *>(hop_nn);
+  const LatticeComplex<T> *dg =
+      static_cast<const LatticeComplex<T> *>(hop_diag);
+
+  int E_out = out_idx / vol;
+  int site = out_idx - E_out * vol;
+  int stride_YZT = Y * Z * Lt;
+  int stride_ZT = Z * Lt;
+  int x = site / stride_YZT;
+  int rest = site - x * stride_YZT;
+  int y = rest / stride_ZT;
+  rest -= y * stride_ZT;
+  int z = rest / Lt;
+  int t = rest - z * Lt;
+
+  const bool is_boundary =
+      (grid_x > 1 && (x == 0 || x == X - 1)) ||
+      (grid_y > 1 && (y == 0 || y == Y - 1)) ||
+      (grid_z > 1 && (z == 0 || z == Z - 1)) ||
+      (grid_t > 1 && (t == 0 || t == Lt - 1));
+  // A filtered-out site must not store at all: the boundary launch runs after
+  // the interior launch and an unconditional zero store would overwrite the
+  // interior result (the thread-per-output kernel returns early instead).
+  const bool active =
+      boundary_only < 0 || (is_boundary ? 1 : 0) == boundary_only;
+  LatticeComplex<T> part(0.0, 0.0);
+  if (active) {
+    const int e_begin = (lane * E) / kLanes;
+    const int e_end = ((lane + 1) * E) / kLanes;
+    part = multigrid_coarse_wide_halo_sum<T>(
+        in, h, sit, nn, dg, E, X, Y, Z, Lt, grid_x, grid_y, grid_z, grid_t,
+        E_out, site, x, y, z, t, e_begin, e_end, site_major);
   }
-  out[global_idx] = sum;
+  sh[lane][threadIdx.x][0] = part.real();
+  sh[lane][threadIdx.x][1] = part.imag();
+  __syncthreads();
+  if (lane == 0 && out_idx < total_output && active) {
+    LatticeComplex<T> sum(sh[0][threadIdx.x][0], sh[0][threadIdx.x][1]);
+    for (int l = 1; l < kLanes; ++l)
+      sum += LatticeComplex<T>(sh[l][threadIdx.x][0],
+                               sh[l][threadIdx.x][1]);
+    static_cast<LatticeComplex<T> *>(fermion_out)[out_idx] = sum;
+  }
 }
 
 template <typename T>
@@ -1702,6 +1848,9 @@ __global__ void multigrid_coarse_dslash_wide(void *fermion_out, void *fermion_in
     }
   }
 
+  // The A basis is a single-hop operator: hop_diag is identically zero and
+  // the caller may pass a null pointer to skip the 3 GB diagonal read.
+  if (hop_diag != nullptr) {
   // --- Diagonal couplings: 6 pairs × 4 sign combos ---
   // hop_diag [s1,s2,pair,E,E,X,Y,Z,T]: neighbour = c + s1*e_d1 + s2*e_d2
   int pair_d1[6] = {0, 0, 0, 1, 1, 2};  // (x,y),(x,z),(x,t),(y,z),(y,t),(z,t)
@@ -1735,6 +1884,7 @@ __global__ void multigrid_coarse_dslash_wide(void *fermion_out, void *fermion_in
       }
     }
   }
+  }  // hop_diag != nullptr
   out[global_idx] = sum;
 }
 /**
@@ -2518,6 +2668,12 @@ template __global__ void multigrid_coarse_dslash_wide_halo_region<float>(
 template __global__ void multigrid_coarse_dslash_wide_halo_region<double>(
     void*, void*, void*, void*, void*, void*, int, int, int, int, int, int,
     int, int, int, int);
+template __global__ void multigrid_coarse_dslash_wide_halo_region_split<float>(
+    void*, void*, void*, void*, void*, void*, int, int, int, int, int, int,
+    int, int, int, int, bool);
+template __global__ void multigrid_coarse_dslash_wide_halo_region_split<double>(
+    void*, void*, void*, void*, void*, void*, int, int, int, int, int, int,
+    int, int, int, int, bool);
 template __global__ void multigrid_fill_test_vector<float>(
     void*, int, unsigned long);
 template __global__ void multigrid_fill_test_vector<double>(
@@ -2658,6 +2814,82 @@ int launch_multigrid_extract_null_vector(
   return cudaGetLastError() == cudaSuccess ? 0 : 2;
 }
 
+// Native <-> plain permutation for the A transfer basis.
+//
+// The native field is [slot][e][X][Y][Z][T/2] with physical time
+// t' = 2*t + (eo ^ slot).  The null-vector ortho/extract kernels index the
+// flat buffer as plain [e][X][Y][Z][T]; storing the basis in the plain layout
+// makes those kernels correct and keeps P a physical-time field.  The solver
+// still consumes/produces native vectors, so every solve is bracketed by a
+// permutation pair.
+template <typename T>
+__global__ void multigrid_plain_to_native(const void *plain, void *native,
+                                          int e, int Xf, int Yf, int Zf,
+                                          int Tf) {
+  const int half_t = Tf / 2;
+  const int64_t sites32 =
+      static_cast<int64_t>(Xf) * Yf * Zf * half_t;
+  const int64_t total = static_cast<int64_t>(Xf) * Yf * Zf * Tf * e;
+  const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                      threadIdx.x;
+  if (idx >= total) return;
+  const int comp = static_cast<int>(idx % e);
+  const int64_t p = idx / e;
+  const int t = static_cast<int>(p % Tf);
+  int64_t rest = p / Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const int eo = (x + y + z) & 1;
+  const int slot = eo ^ (t & 1);
+  const int tc = t / 2;
+  const int64_t site32 =
+      ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * half_t + tc;
+  const int64_t src =
+      static_cast<int64_t>(comp) *
+          static_cast<int64_t>(Xf) * Yf * Zf * Tf +
+      ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * Tf + t;
+  const int64_t dst = (static_cast<int64_t>(slot) * e + comp) * sites32 +
+                      site32;
+  static_cast<LatticeComplex<T> *>(native)[dst] =
+      static_cast<const LatticeComplex<T> *>(plain)[src];
+}
+
+template <typename T>
+__global__ void multigrid_native_to_plain(const void *native, void *plain,
+                                          int e, int Xf, int Yf, int Zf,
+                                          int Tf) {
+  const int half_t = Tf / 2;
+  const int64_t sites32 =
+      static_cast<int64_t>(Xf) * Yf * Zf * half_t;
+  const int64_t total = static_cast<int64_t>(Xf) * Yf * Zf * Tf * e;
+  const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                      threadIdx.x;
+  if (idx >= total) return;
+  const int comp = static_cast<int>(idx % e);
+  const int64_t p = idx / e;
+  const int t = static_cast<int>(p % Tf);
+  int64_t rest = p / Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const int eo = (x + y + z) & 1;
+  const int slot = eo ^ (t & 1);
+  const int tc = t / 2;
+  const int64_t site32 =
+      ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * half_t + tc;
+  const int64_t src = (static_cast<int64_t>(slot) * e + comp) * sites32 +
+                      site32;
+  const int64_t dst =
+      static_cast<int64_t>(comp) *
+          static_cast<int64_t>(Xf) * Yf * Zf * Tf +
+      ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * Tf + t;
+  static_cast<LatticeComplex<T> *>(plain)[dst] =
+      static_cast<const LatticeComplex<T> *>(native)[src];
+}
+
 template <typename T>
 int launch_multigrid_build_null_vectors(
     void *blocked_out, long long gauge_ptr, long long clover_even_ptr,
@@ -2684,8 +2916,23 @@ int launch_multigrid_build_null_vectors(
     return 1;
   }
   const int count = set->lat_4dim_SC;
-  const size_t bytes = static_cast<size_t>(count) * sizeof(LatticeComplex<T>);
-  const size_t full_bytes = 2 * bytes;
+  const size_t parity_bytes =
+      static_cast<size_t>(count) * sizeof(LatticeComplex<T>);
+  // PYQCU_MG_NULL_A: the null vectors live on the FULL lattice (both
+  // parities, uncompressed time).  One column is then 2*lat_4dim_SC elements
+  // and the inverse iteration solves A x = v on the full-site vector.
+  const bool a_basis = std::getenv("PYQCU_MG_NULL_A") != nullptr;
+  const int Tfull = a_basis ? 2 * Tf : Tf;
+  const size_t bytes = a_basis ? 2 * parity_bytes : parity_bytes;
+  const size_t full_bytes = 2 * parity_bytes;
+  // PYQCU_MG_NULL_A_PROBE: after the last inverse-iteration solve of each
+  // column, report |b|/|x|.  The solve is A x = b, so |b|/|x| is
+  // ||A v||/||v|| for the normalized v = x/|x| up to the solver tolerance.
+  // Host buffer: one B column plus one X column (full-site vectors).
+  const bool a_probe =
+      a_basis && std::getenv("PYQCU_MG_NULL_A_PROBE") != nullptr;
+  std::vector<unsigned char> a_probe_host;
+  if (a_probe) a_probe_host.resize(2 * full_bytes);
   const bool progress = std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
   const auto progress_start = std::chrono::steady_clock::now();
   void *flat = nullptr;
@@ -2696,6 +2943,7 @@ int launch_multigrid_build_null_vectors(
   const bool singular_basis =
       std::getenv("PYQCU_MG_NV_SINGULAR") != nullptr &&
       std::atoi(std::getenv("PYQCU_MG_NV_SINGULAR")) != 0;
+  if (a_basis && singular_basis) return 1;
   const T saved_atol = set->host_argv[_ATOL_];
   const int saved_guess = set->host_params[_MG_USE_INIT_GUESS_];
   const auto restore_solver_controls = [&]() {
@@ -2713,10 +2961,16 @@ int launch_multigrid_build_null_vectors(
   try {
     checkCudaErrors(cudaMallocAsync(&flat, static_cast<size_t>(E) * bytes,
                                     set->stream));
-    checkCudaErrors(cudaMallocAsync(&blocked_tmp,
-                                    static_cast<size_t>(E) * bytes,
-                                    set->stream));
-    checkCudaErrors(cudaMallocAsync(&work, bytes, set->stream));
+    // The intermediate ortho destination is only consumed by the
+    // extract-between-rounds path; a single-round build writes the final ortho
+    // straight into the caller's buffer.  Skipping the temporary halves the
+    // builder's peak for the full-site (A) basis, where one column is
+    // 2*lat_4dim_SC elements (OOM at E=16, L24, c128).
+    if (nv_iters > 1) {
+      checkCudaErrors(cudaMallocAsync(&blocked_tmp,
+                                      static_cast<size_t>(E) * bytes,
+                                      set->stream));
+    }
     checkCudaErrors(cudaMallocAsync(&full_rhs, full_bytes, set->stream));
     checkCudaErrors(cudaMallocAsync(&full_solution, full_bytes, set->stream));
     set->host_argv[_ATOL_] = static_cast<T>(nv_tol);
@@ -2733,10 +2987,18 @@ int launch_multigrid_build_null_vectors(
     // the low-mode content is redistributed over the columns instead of being
     // lost, which is what a coarse basis needs.
     for (int column = 0; column < E && status == 0; ++column) {
-      give_random_vals<T><<<set->gridDim, set->blockDim, 0, set->stream>>>(
-          reinterpret_cast<unsigned char *>(flat) +
-              static_cast<size_t>(column) * bytes,
-          static_cast<unsigned long>(seed + 10007ULL * column));
+      if (a_basis) {
+        dim3 full_grid(2 * set->gridDim.x, set->gridDim.y, set->gridDim.z);
+        give_random_vals<T><<<full_grid, set->blockDim, 0, set->stream>>>(
+            reinterpret_cast<unsigned char *>(flat) +
+                static_cast<size_t>(column) * bytes,
+            static_cast<unsigned long>(seed + 10007ULL * column));
+      } else {
+        give_random_vals<T><<<set->gridDim, set->blockDim, 0, set->stream>>>(
+            reinterpret_cast<unsigned char *>(flat) +
+                static_cast<size_t>(column) * bytes,
+            static_cast<unsigned long>(seed + 10007ULL * column));
+      }
     }
     checkCudaErrors(cudaStreamSynchronize(set->stream));
     for (int round = 0; round < nv_iters && status == 0; ++round) {
@@ -2778,20 +3040,66 @@ int launch_multigrid_build_null_vectors(
             if (status != 0) break;
             checkCudaErrors(cudaStreamSynchronize(set->stream));
           }
-          checkCudaErrors(cudaMemsetAsync(full_rhs, 0, full_bytes,
-                                          set->stream));
-          checkCudaErrors(cudaMemcpyAsync(
-              static_cast<unsigned char *>(full_rhs) + bytes,
-              column_ptr, bytes, cudaMemcpyDeviceToDevice, set->stream));
+          const bool probe_this = a_probe && round + 1 == nv_iters;
+          const int64_t perm_total =
+              static_cast<int64_t>(e) * Xf * Yf * Zf * Tfull;
+          const int perm_blocks = static_cast<int>(
+              (perm_total + 255) / 256);
+          if (a_basis) {
+            multigrid_plain_to_native<T><<<perm_blocks, 256, 0, set->stream>>>(
+                column_ptr, full_rhs, e, Xf, Yf, Zf, Tfull);
+            if (probe_this) {
+              checkCudaErrors(cudaMemcpyAsync(
+                  a_probe_host.data(), full_rhs, bytes,
+                  cudaMemcpyDeviceToHost, set->stream));
+            }
+          } else {
+            checkCudaErrors(cudaMemsetAsync(full_rhs, 0, full_bytes,
+                                            set->stream));
+            checkCudaErrors(cudaMemcpyAsync(
+                static_cast<unsigned char *>(full_rhs) + bytes,
+                column_ptr, bytes, cudaMemcpyDeviceToDevice, set->stream));
+          }
           applyCloverBistabCgQcu(
               reinterpret_cast<long long>(full_solution),
               reinterpret_cast<long long>(full_rhs), gauge_ptr,
               clover_even_ptr, clover_odd_ptr, clover_even_inv_ptr,
               clover_odd_inv_ptr, set_ptrs_ptr, params_ptr);
-          checkCudaErrors(cudaMemcpyAsync(
-              column_ptr,
-              static_cast<unsigned char *>(full_solution) + bytes, bytes,
-              cudaMemcpyDeviceToDevice, set->stream));
+          if (a_basis) {
+            multigrid_native_to_plain<T><<<perm_blocks, 256, 0, set->stream>>>(
+                full_solution, column_ptr, e, Xf, Yf, Zf, Tfull);
+            if (probe_this) {
+              checkCudaErrors(cudaMemcpyAsync(
+                  a_probe_host.data() + bytes, full_solution, bytes,
+                  cudaMemcpyDeviceToHost, set->stream));
+              checkCudaErrors(cudaStreamSynchronize(set->stream));
+              const size_t entries = bytes / sizeof(LatticeComplex<T>);
+              const LatticeComplex<T> *pb =
+                  reinterpret_cast<const LatticeComplex<T> *>(
+                      a_probe_host.data());
+              const LatticeComplex<T> *px =
+                  reinterpret_cast<const LatticeComplex<T> *>(
+                      a_probe_host.data() + bytes);
+              double nb2 = 0.0;
+              double nx2 = 0.0;
+              for (size_t i = 0; i < entries; ++i) {
+                nb2 += static_cast<double>(pb[i].norm2());
+                nx2 += static_cast<double>(px[i].norm2());
+              }
+              const double ratio =
+                  nx2 > 0.0 ? std::sqrt(nb2 / nx2) : 0.0;
+              std::fprintf(stderr,
+                           "PYQCU::CUDA::MG_SETUP: A-basis column=%d "
+                           "|b|=%.6e |x|=%.6e ||A v||/||v||=%.6e\n",
+                           column, std::sqrt(nb2), std::sqrt(nx2), ratio);
+              std::fflush(stderr);
+            }
+          } else {
+            checkCudaErrors(cudaMemcpyAsync(
+                column_ptr,
+                static_cast<unsigned char *>(full_solution) + bytes, bytes,
+                cudaMemcpyDeviceToDevice, set->stream));
+          }
           checkCudaErrors(cudaGetLastError());
         }
         if (std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr) {
@@ -2802,13 +3110,13 @@ int launch_multigrid_build_null_vectors(
       checkCudaErrors(cudaStreamSynchronize(set->stream));
       void *ortho_dest = (round + 1 < nv_iters) ? blocked_tmp : blocked_out;
       status = launch_multigrid_local_orthogonalize_cgs2<T>(
-          flat, ortho_dest, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+          flat, ortho_dest, E, e, Xf, Yf, Zf, Tfull, Xc, Yc, Zc, Tc);
       if (status != 0 || round + 1 >= nv_iters) break;
       for (int column = 0; column < E && status == 0; ++column) {
         status = launch_multigrid_extract_null_vector<T>(
             static_cast<unsigned char *>(flat) +
                 static_cast<size_t>(column) * bytes,
-            blocked_tmp, column, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+            blocked_tmp, column, E, e, Xf, Yf, Zf, Tfull, Xc, Yc, Zc, Tc,
             set->stream);
       }
       checkCudaErrors(cudaStreamSynchronize(set->stream));
@@ -2817,13 +3125,503 @@ int launch_multigrid_build_null_vectors(
       // Preserve the legacy random-basis fallback for an explicit zero round
       // count; the Schur contraction above should normally be positive.
       status = launch_multigrid_local_orthogonalize_cgs2<T>(
-          flat, blocked_out, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+          flat, blocked_out, E, e, Xf, Yf, Zf, Tfull, Xc, Yc, Zc, Tc);
     }
   } catch (...) {
     status = 2;
   }
   restore_solver_controls();
   release_buffers();
+  return status;
+}
+
+// Exact Galerkin assembly of the Schur-complement coarse operator
+// (PYQCU_MG_QUDA_SETUP=1).  See include/multigrid_quda_setup.h for the
+// derivation; the tagged ensemble costs 33 * E global S applications and is
+// independent of the coarse volume.
+//
+// The current C++ reduction (multigrid_patch_restrict_stencil) restricts the
+// applied field over the *target* block of each shift; on 4^4 that is 0.478
+// away from P^dag S P, while restricting over the centre block is exact.  The
+// four probes in data/tmp/legacy_scheme_probe.py:
+//   legacy target-block reduction   4.78e-1
+//   exact centre-block reduction    4.4e-16
+//   tagged multiplex (this file)    1.7e-15
+//   wide-layout direction encoding  1.7e-15
+namespace {
+
+constexpr int kQudaSetupRuns = 33;
+constexpr int kQudaSetupShifts[33][4] = {
+    {0, 0, 0, 0}, {1, 0, 0, 0}, {-1, 0, 0, 0}, {0, 1, 0, 0}, {0, -1, 0, 0},
+    {0, 0, 1, 0}, {0, 0, -1, 0}, {0, 0, 0, 1}, {0, 0, 0, -1},
+    {1, 1, 0, 0}, {-1, -1, 0, 0}, {1, -1, 0, 0}, {-1, 1, 0, 0},
+    {1, 0, 1, 0}, {-1, 0, -1, 0}, {1, 0, -1, 0}, {-1, 0, 1, 0},
+    {1, 0, 0, 1}, {-1, 0, 0, -1}, {1, 0, 0, -1}, {-1, 0, 0, 1},
+    {0, 1, 1, 0}, {0, -1, -1, 0}, {0, 1, -1, 0}, {0, -1, 1, 0},
+    {0, 1, 0, 1}, {0, -1, 0, -1}, {0, 1, 0, -1}, {0, -1, 0, 1},
+    {0, 0, 1, 1}, {0, 0, -1, -1}, {0, 0, 1, -1}, {0, 0, -1, 1}};
+constexpr int kQudaSetupPairD1[6] = {0, 0, 0, 1, 1, 2};
+constexpr int kQudaSetupPairD2[6] = {1, 2, 3, 2, 3, 3};
+
+// Cholesky of a small Hermitian positive-definite matrix (row-major, lower
+// triangle stored on exit).  Returns false on a non-positive pivot.
+inline bool quda_setup_cholesky(std::complex<double> *a, int n) {
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j <= i; ++j) {
+      std::complex<double> sum = a[i * n + j];
+      for (int k = 0; k < j; ++k) {
+        sum -= a[i * n + k] * std::conj(a[j * n + k]);
+      }
+      if (i == j) {
+        if (sum.real() <= 0.0 || !std::isfinite(sum.real())) return false;
+        a[i * n + i] = std::sqrt(sum.real());
+      } else {
+        a[i * n + j] = sum / a[j * n + j];
+      }
+    }
+  }
+  return true;
+}
+
+inline void quda_setup_cholesky_solve(const std::complex<double> *l, int n,
+                                      std::complex<double> *x) {
+  for (int i = 0; i < n; ++i) {
+    std::complex<double> sum = x[i];
+    for (int k = 0; k < i; ++k) sum -= l[i * n + k] * x[k];
+    x[i] = sum / l[i * n + i];
+  }
+  for (int i = n - 1; i >= 0; --i) {
+    std::complex<double> sum = x[i];
+    for (int k = i + 1; k < n; ++k) sum -= std::conj(l[k * n + i]) * x[k];
+    x[i] = sum / l[i * n + i];
+  }
+}
+
+} // namespace
+
+template <typename T>
+int launch_multigrid_quda_setup(
+    void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
+    long long null_vectors_left_ptr, long long gauge_ptr,
+    long long clover_even_ptr, long long clover_odd_ptr,
+    long long clover_even_inv_ptr, long long clover_odd_inv_ptr,
+    long long set_ptrs_ptr, long long params_ptr, int E, int e, int Xf,
+    int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
+  auto *params = reinterpret_cast<int *>(params_ptr);
+  auto *set_ptrs = reinterpret_cast<long long *>(set_ptrs_ptr);
+  auto *set = reinterpret_cast<LatticeSet<T> *>(set_ptrs[params[_SET_INDEX_]]);
+  // PYQCU_MG_NULL_A: the A transfer basis lives on the full physical lattice,
+  // so Tf is the full time extent while the set stores the t-compressed value.
+  const bool a_basis = std::getenv("PYQCU_MG_NULL_A") != nullptr;
+  if (set == nullptr || E <= 0 || e != _LAT_SC_ || sitting == nullptr ||
+      hop_nn == nullptr || hop_diag == nullptr || null_vectors_ptr == 0 ||
+      gauge_ptr == 0 || clover_odd_ptr == 0 || clover_even_ptr == 0 ||
+      clover_even_inv_ptr == 0 || clover_odd_inv_ptr == 0 ||
+      set_ptrs_ptr == 0 || params_ptr == 0 || Xf <= 0 || Yf <= 0 || Zf <= 0 ||
+      Tf <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 || Xf % Xc ||
+      Yf % Yc || Zf % Zc || Tf % Tc) {
+    return 1;
+  }
+  const int expected_t = a_basis ? 2 * set->host_params[_LAT_T_]
+                                 : set->host_params[_LAT_T_];
+  if (set->host_params[_GRID_X_] != 1 || set->host_params[_GRID_Y_] != 1 ||
+      set->host_params[_GRID_Z_] != 1 || set->host_params[_GRID_T_] != 1 ||
+      set->host_params[_LAT_X_] != Xf || set->host_params[_LAT_Y_] != Yf ||
+      set->host_params[_LAT_Z_] != Zf || Tf != expected_t) {
+    return 6;
+  }
+  // The 33-shift stencil can only represent every two-hop path when a single
+  // fine step changes the coarse block index by at most one, i.e. block
+  // extent >= 2 on every axis.
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  if (bx < 2 || by < 2 || bz < 2 || bt < 2) return 7;
+
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t parity_field = static_cast<int64_t>(e) * sites;
+  // The S pipeline scatters each parity's compact vector into its own
+  // full-site slot (2*e*sites).  The A-basis buffers hold the native folded
+  // field instead: two slots of e*sites/2, i.e. e*sites in total.
+  const int64_t field = a_basis ? parity_field : 2 * parity_field;
+  const int64_t coarse_volume = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const int64_t q_entries =
+      static_cast<int64_t>(kQudaSetupRuns) * E * E * coarse_volume;
+
+  void *src = nullptr;
+  void *even_dslash = nullptr;
+  void *even_inverse = nullptr;
+  void *schur = nullptr;
+  void *tags_dev = nullptr;
+  void *q_dev = nullptr;
+  int *device_centers = nullptr;
+  int *device_params_other = nullptr;
+  int *device_params_target = nullptr;
+  const auto release = [&]() noexcept {
+    if (src != nullptr) cudaFreeAsync(src, set->stream);
+    if (even_dslash != nullptr) cudaFreeAsync(even_dslash, set->stream);
+    if (even_inverse != nullptr) cudaFreeAsync(even_inverse, set->stream);
+    if (schur != nullptr) cudaFreeAsync(schur, set->stream);
+    if (tags_dev != nullptr) cudaFreeAsync(tags_dev, set->stream);
+    if (q_dev != nullptr) cudaFreeAsync(q_dev, set->stream);
+    if (device_centers != nullptr) cudaFreeAsync(device_centers, set->stream);
+    if (device_params_other != nullptr) cudaFreeAsync(device_params_other, set->stream);
+    if (device_params_target != nullptr) cudaFreeAsync(device_params_target, set->stream);
+  };
+  int status = 2;
+  try {
+    checkCudaErrors(cudaMallocAsync(
+        &src, field * sizeof(LatticeComplex<T>), set->stream));
+    checkCudaErrors(cudaMallocAsync(
+        &even_dslash, field * sizeof(LatticeComplex<T>), set->stream));
+    checkCudaErrors(cudaMallocAsync(
+        &even_inverse, field * sizeof(LatticeComplex<T>), set->stream));
+    checkCudaErrors(cudaMallocAsync(
+        &schur, field * sizeof(LatticeComplex<T>), set->stream));
+    checkCudaErrors(cudaMallocAsync(
+        &tags_dev, static_cast<size_t>(kQudaSetupRuns) * coarse_volume *
+                       sizeof(LatticeComplex<T>),
+        set->stream));
+    checkCudaErrors(cudaMallocAsync(
+        &q_dev, static_cast<size_t>(q_entries) * sizeof(LatticeComplex<T>),
+        set->stream));
+    checkCudaErrors(cudaMallocAsync(&device_centers, 4 * sizeof(int),
+                                    set->stream));
+    checkCudaErrors(cudaMallocAsync(&device_params_other,
+                                    _HOP_PARAMS_SIZE_ * sizeof(int),
+                                    set->stream));
+    checkCudaErrors(cudaMallocAsync(&device_params_target,
+                                    _HOP_PARAMS_SIZE_ * sizeof(int),
+                                    set->stream));
+
+    // Deterministic Gaussian tags, one per (run, coarse block).  The host copy
+    // is used for the demultiplexing in double precision.
+    std::vector<std::complex<double>> tags_host(
+        static_cast<size_t>(kQudaSetupRuns) * coarse_volume);
+    uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
+    const auto next_uniform = [&rng_state]() {
+      rng_state = rng_state * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<double>(rng_state >> 11) *
+             (1.0 / 9007199254740992.0);
+    };
+    const auto next_gauss = [&next_uniform]() {
+      const double u1 = std::max(next_uniform(), 1e-300);
+      const double u2 = next_uniform();
+      return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * M_PI * u2);
+    };
+    std::vector<LatticeComplex<T>> tags_dev_host(tags_host.size());
+    for (size_t i = 0; i < tags_host.size(); ++i) {
+      tags_host[i] = std::complex<double>(next_gauss(), next_gauss());
+      tags_dev_host[i] =
+          LatticeComplex<T>(static_cast<T>(tags_host[i].real()),
+                            static_cast<T>(tags_host[i].imag()));
+    }
+
+    int local_params[_HOP_PARAMS_SIZE_];
+    std::copy(set->host_params, set->host_params + _HOP_PARAMS_SIZE_,
+              local_params);
+    local_params[_LAT_X_] = Xf;
+    local_params[_LAT_Y_] = Yf;
+    local_params[_LAT_Z_] = Zf;
+    local_params[_LAT_T_] = Tf;
+    local_params[_LAT_XYZT_] = static_cast<int>(sites);
+    local_params[_GRID_X_] = 1;
+    local_params[_GRID_Y_] = 1;
+    local_params[_GRID_Z_] = 1;
+    local_params[_GRID_T_] = 1;
+    local_params[_NODE_RANK_] = 0;
+    local_params[_NODE_SIZE_] = 1;
+    local_params[_DAGGER_] = _NO_USE_;
+    constexpr int source_parity = _EVEN_;
+    constexpr int target_parity = _ODD_;
+    int parity_params[_HOP_PARAMS_SIZE_];
+    std::copy(local_params, local_params + _HOP_PARAMS_SIZE_, parity_params);
+    parity_params[_PARITY_] = source_parity;
+    local_params[_PARITY_] = target_parity;
+    const bool build_phase = !hop_signs_trivial(set->host_params);
+    const int zero_centers[4] = {0, 0, 0, 0};
+    checkCudaErrors(cudaMemcpyAsync(device_centers, zero_centers,
+                                    4 * sizeof(int), cudaMemcpyHostToDevice,
+                                    set->stream));
+    checkCudaErrors(cudaMemcpyAsync(device_params_other, parity_params,
+                                    _HOP_PARAMS_SIZE_ * sizeof(int),
+                                    cudaMemcpyHostToDevice, set->stream));
+    checkCudaErrors(cudaMemcpyAsync(device_params_target, local_params,
+                                    _HOP_PARAMS_SIZE_ * sizeof(int),
+                                    cudaMemcpyHostToDevice, set->stream));
+    checkCudaErrors(cudaMemcpyAsync(tags_dev, tags_dev_host.data(),
+                                    tags_dev_host.size() *
+                                        sizeof(LatticeComplex<T>),
+                                    cudaMemcpyHostToDevice, set->stream));
+    // The DTK runtime does not reliably order small pageable H2D copies with
+    // subsequent kernel launches on a non-default stream; force completion
+    // before the run loop consumes the tags and parameter images.
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    const int threads = 256;
+    const int fill_blocks =
+        static_cast<int>((sites * e + threads - 1) / threads);
+    const int dslash_blocks =
+        static_cast<int>((sites + threads - 1) / threads);
+    const int onsite_values = static_cast<int>(sites) * 12;
+    const int onsite_blocks = (onsite_values + threads - 1) / threads;
+    const int contract_shared =
+        static_cast<int>(E * e * sizeof(LatticeComplex<T>));
+    const T kappa2 = set->kappa() * set->kappa();
+    void *left = null_vectors_left_ptr != 0
+                     ? reinterpret_cast<void *>(null_vectors_left_ptr)
+                     : reinterpret_cast<void *>(null_vectors_ptr);
+    auto *source_slot =
+        static_cast<LatticeComplex<T> *>(src) + source_parity * parity_field;
+    auto *even_dslash_slot = static_cast<LatticeComplex<T> *>(even_dslash) +
+                             source_parity * parity_field;
+    // A-basis fine operator: the same Clover-Dirac operator the solver
+    // solves, applied to the tagged full-site source in one call.  Building
+    // it outside the (run, probe) loops keeps the one-time Clover
+    // block-diagonal scan out of the 33*E applications.
+    LatticeCloverBistabCg<T> a_op;
+    if (a_basis) {
+      a_op.give(set);
+      a_op.init(reinterpret_cast<void *>(gauge_ptr),
+                reinterpret_cast<void *>(clover_even_ptr),
+                reinterpret_cast<void *>(clover_odd_ptr),
+                reinterpret_cast<void *>(clover_even_inv_ptr),
+                reinterpret_cast<void *>(clover_odd_inv_ptr));
+    }
+
+    for (int run = 0; run < kQudaSetupRuns; ++run) {
+      for (int probe = 0; probe < E; ++probe) {
+        if (a_basis) {
+          multigrid_quda_tagged_fill_physical<T>
+              <<<fill_blocks, threads, 0, set->stream>>>(
+                  src, reinterpret_cast<void *>(null_vectors_ptr),
+                  static_cast<LatticeComplex<T> *>(tags_dev) +
+                      static_cast<int64_t>(run) * coarse_volume,
+                  E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, probe);
+          a_op.dirac_full(schur, src);
+          multigrid_quda_center_contract_physical<T>
+              <<<static_cast<unsigned int>(coarse_volume), threads,
+                 contract_shared, set->stream>>>(
+                  q_dev, schur, left, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+                  run, probe);
+          continue;
+        }
+        multigrid_quda_tagged_fill<T>
+            <<<fill_blocks, threads, 0, set->stream>>>(
+                src, reinterpret_cast<void *>(null_vectors_ptr),
+                static_cast<LatticeComplex<T> *>(tags_dev) +
+                    static_cast<int64_t>(run) * coarse_volume,
+                E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
+        if (build_phase) {
+          wilson_dslash<T, false, true>
+              <<<dslash_blocks, threads, 0, set->stream>>>(
+                  reinterpret_cast<void *>(gauge_ptr), source_slot,
+                  even_dslash_slot, device_params_other, nullptr, false);
+        } else {
+          wilson_dslash<T, false, false>
+              <<<dslash_blocks, threads, 0, set->stream>>>(
+                  reinterpret_cast<void *>(gauge_ptr), source_slot,
+                  even_dslash_slot, device_params_other, nullptr, false);
+        }
+        multigrid_local_onsite_inverse<T>
+            <<<onsite_blocks, threads, 0, set->stream>>>(
+                even_dslash, even_inverse,
+                reinterpret_cast<void *>(clover_even_inv_ptr),
+                device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
+                Tf, bx, by, bz, bt, 1);
+        if (build_phase) {
+          wilson_dslash<T, false, true>
+              <<<dslash_blocks, threads, 0, set->stream>>>(
+                  reinterpret_cast<void *>(gauge_ptr),
+                  static_cast<LatticeComplex<T> *>(even_inverse) +
+                      source_parity * parity_field,
+                  static_cast<LatticeComplex<T> *>(schur) +
+                      source_parity * parity_field,
+                  device_params_target, nullptr, false);
+        } else {
+          wilson_dslash<T, false, false>
+              <<<dslash_blocks, threads, 0, set->stream>>>(
+                  reinterpret_cast<void *>(gauge_ptr),
+                  static_cast<LatticeComplex<T> *>(even_inverse) +
+                      source_parity * parity_field,
+                  static_cast<LatticeComplex<T> *>(schur) +
+                      source_parity * parity_field,
+                  device_params_target, nullptr, false);
+        }
+        multigrid_local_onsite_subtract<T>
+            <<<onsite_blocks, threads, 0, set->stream>>>(
+                src, reinterpret_cast<void *>(clover_odd_ptr), schur,
+                device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf, Yf,
+                Zf, Tf, bx, by, bz, bt, 1);
+        multigrid_quda_center_contract<T>
+            <<<static_cast<unsigned int>(coarse_volume), threads,
+               contract_shared, set->stream>>>(
+                q_dev, schur, left, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+                source_parity, run, probe);
+      }
+    }
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    // ---- host demultiplexing of the (tiny) coarse data ----
+    std::vector<LatticeComplex<T>> q_host(static_cast<size_t>(q_entries));
+    checkCudaErrors(cudaMemcpyAsync(q_host.data(), q_dev,
+                                    q_host.size() * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyDeviceToHost, set->stream));
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    const size_t coarse = static_cast<size_t>(coarse_volume);
+    std::vector<LatticeComplex<T>> w_sit(static_cast<size_t>(E) * E * coarse);
+    std::vector<LatticeComplex<T>> w_nn(static_cast<size_t>(8) * E * E * coarse);
+    // The A basis is single-hop: its diagonal/corner block is identically
+    // zero, so do not materialise the (24*E^2*Vc) host array at all.
+    std::vector<LatticeComplex<T>> w_dg;
+    if (!a_basis) {
+      w_dg.assign(static_cast<size_t>(24) * E * E * coarse,
+                  LatticeComplex<T>(0, 0));
+    }
+    const int coarse_dims[4] = {Xc, Yc, Zc, Tc};
+    std::vector<int> target_index(33);
+    std::vector<int64_t> targets;
+    std::vector<int> multiplicity;
+
+    for (int64_t c = 0; c < coarse_volume; ++c) {
+      int center[4];
+      int64_t rest = c;
+      center[3] = static_cast<int>(rest % Tc);
+      rest /= Tc;
+      center[2] = static_cast<int>(rest % Zc);
+      rest /= Zc;
+      center[1] = static_cast<int>(rest % Yc);
+      center[0] = static_cast<int>(rest / Yc);
+      targets.clear();
+      multiplicity.clear();
+      for (int s = 0; s < 33; ++s) {
+        int64_t target = 0;
+        for (int dim = 0; dim < 4; ++dim) {
+          const int coord = (center[dim] + kQudaSetupShifts[s][dim] +
+                             coarse_dims[dim]) %
+                            coarse_dims[dim];
+          target = target * coarse_dims[dim] + coord;
+        }
+        int slot = -1;
+        for (size_t k = 0; k < targets.size(); ++k) {
+          if (targets[k] == target) {
+            slot = static_cast<int>(k);
+            break;
+          }
+        }
+        if (slot < 0) {
+          slot = static_cast<int>(targets.size());
+          targets.push_back(target);
+          multiplicity.push_back(0);
+        }
+        target_index[s] = slot;
+        multiplicity[slot] += 1;
+      }
+      const int nb = static_cast<int>(targets.size());
+      std::vector<std::complex<double>> normal(
+          static_cast<size_t>(nb) * nb, 0.0);
+      for (int r = 0; r < kQudaSetupRuns; ++r) {
+        for (int a = 0; a < nb; ++a) {
+          const std::complex<double> ra =
+              tags_host[static_cast<size_t>(r) * coarse_volume + targets[a]];
+          for (int b = 0; b < nb; ++b) {
+            const std::complex<double> rb =
+                tags_host[static_cast<size_t>(r) * coarse_volume + targets[b]];
+            normal[static_cast<size_t>(a) * nb + b] += std::conj(ra) * rb;
+          }
+        }
+      }
+      if (!quda_setup_cholesky(normal.data(), nb)) {
+        release();
+        return 8;
+      }
+      std::vector<std::complex<double>> rhs(
+          static_cast<size_t>(nb) * E * E);
+      for (int r = 0; r < kQudaSetupRuns; ++r) {
+        for (int out = 0; out < E; ++out) {
+          for (int in = 0; in < E; ++in) {
+            const size_t q_index =
+                ((static_cast<size_t>(r) * E + out) * E + in) * coarse_volume +
+                c;
+            const LatticeComplex<T> qv = q_host[q_index];
+            const std::complex<double> qd(qv.real(), qv.imag());
+            for (int a = 0; a < nb; ++a) {
+              const std::complex<double> ra =
+                  tags_host[static_cast<size_t>(r) * coarse_volume +
+                            targets[a]];
+              rhs[static_cast<size_t>(a) * E * E + out * E + in] +=
+                  std::conj(ra) * qd;
+            }
+          }
+        }
+      }
+      std::vector<std::complex<double>> column(static_cast<size_t>(nb));
+      for (int out = 0; out < E; ++out) {
+        for (int in = 0; in < E; ++in) {
+          for (int a = 0; a < nb; ++a)
+            column[a] = rhs[static_cast<size_t>(a) * E * E + out * E + in];
+          quda_setup_cholesky_solve(normal.data(), nb, column.data());
+          for (int s = 0; s < 33; ++s) {
+            const int slot = target_index[s];
+            const double share = 1.0 / multiplicity[slot];
+            const std::complex<double> yv = column[slot] * share;
+            const LatticeComplex<T> value(static_cast<T>(yv.real()),
+                                          static_cast<T>(yv.imag()));
+            const int64_t site_index = c;
+            if (s == 0) {
+              w_sit[(static_cast<size_t>(out) * E + in) * coarse_volume +
+                    site_index] = value;
+            } else if (s <= 8) {
+              const int raw = s - 1;
+              const int dim = raw / 2;
+              const int negative = raw % 2;
+              const size_t direction =
+                  static_cast<size_t>((negative == 0 ? 0 : 1) * 4 + dim);
+              w_nn[(direction * E * E + static_cast<size_t>(out) * E + in) *
+                       coarse_volume +
+                   site_index] = value;
+            } else if (!a_basis) {
+              const int raw = s - 9;
+              const int pair = raw / 4;
+              const int encoding = raw % 4;
+              const int combination =
+                  encoding == 0 ? 0 : encoding == 1 ? 3 : encoding == 2 ? 1 : 2;
+              const size_t direction =
+                  static_cast<size_t>(combination * 6 + pair);
+              w_dg[(direction * E * E + static_cast<size_t>(out) * E + in) *
+                       coarse_volume +
+                   site_index] = value;
+            }
+          }
+        }
+      }
+    }
+    checkCudaErrors(cudaMemcpyAsync(sitting, w_sit.data(),
+                                    w_sit.size() * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyHostToDevice, set->stream));
+    checkCudaErrors(cudaMemcpyAsync(hop_nn, w_nn.data(),
+                                    w_nn.size() * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyHostToDevice, set->stream));
+    if (a_basis) {
+      checkCudaErrors(cudaMemsetAsync(
+          hop_diag,
+          static_cast<size_t>(24) * E * E * coarse_volume *
+              sizeof(LatticeComplex<T>),
+          0, set->stream));
+    } else {
+      checkCudaErrors(cudaMemcpyAsync(hop_diag, w_dg.data(),
+                                      w_dg.size() *
+                                          sizeof(LatticeComplex<T>),
+                                      cudaMemcpyHostToDevice, set->stream));
+    }
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+    status = 0;
+  } catch (...) {
+    status = 2;
+  }
+  release();
   return status;
 }
 
@@ -2844,6 +3642,16 @@ int launch_multigrid_build_stencil_local(
       Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 || Xf % Xc || Yf % Yc ||
       Zf % Zc || Tf % Tc || batch_size <= 0 || batch_size > 64) {
     return 1;
+  }
+  // The tagged-source Galerkin path does not use the probe window, so it must
+  // branch before the window-size checks below (a 4^4 lattice with block
+  // extent 2 fails 3*b+2 <= L and would otherwise return 1).
+  if (std::getenv("PYQCU_MG_QUDA_SETUP") != nullptr) {
+    return launch_multigrid_quda_setup<T>(
+        sitting, hop_nn, hop_diag, null_vectors_ptr, null_vectors_left_ptr,
+        gauge_ptr, clover_even_ptr, clover_odd_ptr, clover_even_inv_ptr,
+        clover_odd_inv_ptr, set_ptrs_ptr, params_ptr, E, e, Xf, Yf, Zf, Tf,
+        Xc, Yc, Zc, Tc);
   }
   const int bx = Xf / Xc;
   const int by = Yf / Yc;
@@ -2874,7 +3682,6 @@ int launch_multigrid_build_stencil_local(
       set->host_params[_LAT_Z_] != Zf || set->host_params[_LAT_T_] != Tf) {
     return 6;
   }
-
   // ---- Patch-wide S*V + 33-slot block reduction -----------------------
   // The historical builder gathered a (3*block+3)^3 x Tf window around every
   // coarse site and re-applied the two-hop Schur operator to each window.

@@ -2,8 +2,189 @@
 #include "../include/lattice_clover_multigrid.h"
 #include "../python/pyqcu.h"
 #include <chrono>
+#include <mutex>
+#include <stdexcept>
+#include <type_traits>
+#include <unordered_map>
 #pragma optimize(5)
 using namespace qcu;
+
+// P2 (2026-12-12): persistent Legacy/mixed multigrid preconditioner for the
+// block-Krylov path.  applyCloverMultigridQcu builds a LatticeCloverMultigrid
+// per solve; a block Krylov needs "apply ONE V-cycle" many times on the same
+// hierarchy, so these entries keep the object alive between calls, keyed by
+// (set_ptrs address, set_index).  Reported through the pyqcu.test ABI gate as
+// sanctioned CUDA-only entry points (the KUPL backend has no such path yet).
+template <typename T>
+static void warn_legacy_multigrid_depth(LatticeSet<T> *set_ptr);
+
+namespace {
+struct MgPrecondEntry {
+  void *object = nullptr;
+  int data_type = 0;
+};
+std::mutex g_mg_precond_mutex;
+std::unordered_map<long long, MgPrecondEntry> g_mg_precond;
+
+inline long long mg_precond_key(long long set_ptrs, int set_index) {
+  return set_ptrs * 131 + static_cast<long long>(set_index);
+}
+}  // namespace
+
+template <typename T>
+static int mg_precond_init_typed(void *_fermion_out, void *_fermion_in,
+                                 void *_gauge, void *_clover_ee,
+                                 void *_clover_oo, void *_clover_ee_inv,
+                                 void *_clover_oo_inv, void *_set_ptrs,
+                                 void *_params, long long key) {
+  long long *sp = static_cast<long long *>(_set_ptrs);
+  int *params = static_cast<int *>(_params);
+  LatticeSet<T> *set_ptr =
+      reinterpret_cast<LatticeSet<T> *>(sp[params[_SET_INDEX_]]);
+  auto *mg = new LatticeCloverMultigrid<T>();
+  mg->give(set_ptr);
+  set_ptr->host_params[_MG_USE_INIT_GUESS_] = params[_MG_USE_INIT_GUESS_];
+  mg->init(_fermion_out, _fermion_in, _gauge, _clover_ee, _clover_oo,
+           _clover_ee_inv, _clover_oo_inv);
+  const int num_levels = set_ptr->host_params[_MG_NUM_LEVEL_];
+  warn_legacy_multigrid_depth(set_ptr);
+  for (int fl = 0; fl < num_levels - 1; ++fl) {
+    const int base = _SET_PTRS_COARSE_BASE_ + 4 * fl;
+    void *nv = reinterpret_cast<void *>(sp[base + 0]);
+    void *hnn = reinterpret_cast<void *>(sp[base + 1]);
+    void *hdg = reinterpret_cast<void *>(sp[base + 2]);
+    void *sit = reinterpret_cast<void *>(sp[base + 3]);
+    void *nv_left =
+        reinterpret_cast<void *>(sp[_SET_PTRS_COARSE_LEFT_BASE_ + fl]);
+    if (nv && hnn && hdg && sit) {
+      mg->set_coarse_ops(fl, nv, hnn, hdg, sit, nv_left);
+    }
+  }
+  std::lock_guard<std::mutex> lock(g_mg_precond_mutex);
+  auto &entry = g_mg_precond[key];
+  if (entry.object != nullptr) {
+    if (entry.data_type == _LAT_C64_) {
+      static_cast<LatticeCloverMultigrid<float> *>(entry.object)->end();
+      delete static_cast<LatticeCloverMultigrid<float> *>(entry.object);
+    } else {
+      static_cast<LatticeCloverMultigrid<double> *>(entry.object)->end();
+      delete static_cast<LatticeCloverMultigrid<double> *>(entry.object);
+    }
+  }
+  entry.object = mg;
+  entry.data_type = std::is_same<T, float>::value ? _LAT_C64_ : _LAT_C128_;
+  return 0;
+}
+
+int applyCloverMultigridPreconditionerInitQcu(
+    long long _fermion_out, long long _fermion_in, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params) {
+  const int data_type = static_cast<int *>(reinterpret_cast<void *>(_params))
+                            [_DATA_TYPE_];
+  const long long key_real =
+      mg_precond_key(_set_ptrs, static_cast<int *>(reinterpret_cast<void *>(
+                                      _params))[_SET_INDEX_]);
+  try {
+    if (data_type == _LAT_C64_) {
+      return mg_precond_init_typed<float>(
+          reinterpret_cast<void *>(_fermion_out),
+          reinterpret_cast<void *>(_fermion_in),
+          reinterpret_cast<void *>(_gauge),
+          reinterpret_cast<void *>(_clover_ee),
+          reinterpret_cast<void *>(_clover_oo),
+          reinterpret_cast<void *>(_clover_ee_inv),
+          reinterpret_cast<void *>(_clover_oo_inv),
+          reinterpret_cast<void *>(_set_ptrs),
+          reinterpret_cast<void *>(_params), key_real);
+    }
+    if (data_type == _LAT_C128_) {
+      return mg_precond_init_typed<double>(
+          reinterpret_cast<void *>(_fermion_out),
+          reinterpret_cast<void *>(_fermion_in),
+          reinterpret_cast<void *>(_gauge),
+          reinterpret_cast<void *>(_clover_ee),
+          reinterpret_cast<void *>(_clover_oo),
+          reinterpret_cast<void *>(_clover_ee_inv),
+          reinterpret_cast<void *>(_clover_oo_inv),
+          reinterpret_cast<void *>(_set_ptrs),
+          reinterpret_cast<void *>(_params), key_real);
+    }
+    throw std::invalid_argument(
+        "Clover Multigrid preconditioner supports complex64/complex128");
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "PYQCU::SOLVER::MG_PRECOND_INIT: %s\n",
+                 error.what());
+    return 1;
+  }
+}
+
+// One V-cycle of the persistent hierarchy.  Unlike applyCloverMultigridQcu,
+// the buffers here are ODD-HALF Schur vectors of lat_4dim_SC complex numbers
+// (the same convention as the internal apply_mg_prec(Z, V) calls), not
+// parity-doubled full fields: a block Krylov stores its basis as [B, 12, odd]
+// and passes one column per call.  Only the init entry takes full fields.
+int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
+                                          long long _fermion_in,
+                                          long long _set_ptrs,
+                                          long long _params) {
+  void *out = reinterpret_cast<void *>(_fermion_out);
+  void *in = reinterpret_cast<void *>(_fermion_in);
+  const int set_index = static_cast<int *>(reinterpret_cast<void *>(_params))
+                            [_SET_INDEX_];
+  const long long key = mg_precond_key(_set_ptrs, set_index);
+  std::lock_guard<std::mutex> lock(g_mg_precond_mutex);
+  auto it = g_mg_precond.find(key);
+  if (it == g_mg_precond.end() || it->second.object == nullptr) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::MG_PRECOND: no preconditioner for slot %d\n",
+                 set_index);
+    return 2;
+  }
+  if (it->second.data_type == _LAT_C64_) {
+    auto *mg = static_cast<LatticeCloverMultigrid<float> *>(
+        it->second.object);
+    if (mg->mixed_precision) {
+      mg->apply_mg_prec_mixed(out, in);
+    } else {
+      mg->apply_mg_prec(out, in);
+    }
+  } else {
+    auto *mg = static_cast<LatticeCloverMultigrid<double> *>(
+        it->second.object);
+    if (mg->mixed_precision) {
+      mg->apply_mg_prec_mixed(out, in);
+    } else {
+      mg->apply_mg_prec(out, in);
+    }
+  }
+  return 0;
+}
+
+int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs,
+                                             long long _params) {
+  const int set_index = static_cast<int *>(reinterpret_cast<void *>(_params))
+                            [_SET_INDEX_];
+  const long long key = mg_precond_key(_set_ptrs, set_index);
+  std::lock_guard<std::mutex> lock(g_mg_precond_mutex);
+  auto it = g_mg_precond.find(key);
+  if (it == g_mg_precond.end()) return 0;
+  if (it->second.object != nullptr) {
+    if (it->second.data_type == _LAT_C64_) {
+      auto *mg = static_cast<LatticeCloverMultigrid<float> *>(
+          it->second.object);
+      mg->end();
+      delete mg;
+    } else {
+      auto *mg = static_cast<LatticeCloverMultigrid<double> *>(
+          it->second.object);
+      mg->end();
+      delete mg;
+    }
+  }
+  g_mg_precond.erase(it);
+  return 0;
+}
 
 template <typename T>
 static void warn_legacy_multigrid_depth(LatticeSet<T> *set_ptr) {

@@ -1,0 +1,311 @@
+#ifndef _MULTIGRID_QUDA_SETUP_H
+#define _MULTIGRID_QUDA_SETUP_H
+
+// Exact Galerkin assembly for the CUDA/DCU Legacy-MG coarse operator
+// (PYQCU_MG_QUDA_SETUP=1).
+//
+// The fine MG operator is the even-odd Schur complement of the clover Wilson
+// matrix,
+//     S = A_oo - kappa^2 D_oe A_ee^{-1} D_eo,
+// acting on one parity-compressed 12-component field (see
+// LatticeCloverBistabCg::dslash and LatticeCloverMultigrid).  The coarse
+// operator used by multigrid_coarse_dslash_wide is the exact Galerkin product
+//
+//   W_s(c)[i,j] = sum_{x in block(c)} P_i^dag(x) [S (P_j 1_{block(c+s)})](x)
+//
+// for the 33 coarse shifts s (0, +-e_d, and the 24 two-axis corners).  This
+// file only provides the two vector-level kernels; the S application itself
+// reuses the verified wilson_dslash / onsite pipeline.
+//
+// The 33 shifts are read back from a tagged ensemble instead of one masked
+// source per block:
+//   R_r(x) = sum_b tag_r(b) (S P_j 1_b)(x),
+//   Q_r(c) = sum_{x in block c} P_i^dag(x) R_r(x),
+//   Y_b(c) = sum_r pinv(N_c)[b,r] Q_r(c),        N_c[r,b] = tag_r(b).
+// Contracting over the centre block before demultiplexing keeps the number of
+// global S applications at RUNS * E, independent of the coarse volume.
+//
+// The caller stores the assembled tensors in the layout read by
+// multigrid_coarse_dslash_wide (verified on 4^4 against P^dag A P at 1.7e-15):
+//   sitting [out][in][c]
+//   hop_nn  [pm][dir][out][in][c], pm=0 multiplies v[c+e_d], pm=1 v[c-e_d]
+//   hop_diag[s1i][s2i][pair][out][in][c], s1i=0 -> +1, pairs
+//   (x,y),(x,z),(x,t),(y,z),(y,t),(z,t).
+// When a coarse axis has extent 2 both signs of a shift reach the same block;
+// every slot of that target then carries Y_b / multiplicity so the applied sum
+// recovers Y_b (the legacy builder used the same split).
+
+#include <cuda_runtime.h>
+#include <cstdint>
+
+namespace qcu {
+
+// Same blocked layout as multigrid_null_index in multigrid.cu:
+// [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt].  Duplicated here because this header
+// is included before that helper is defined.
+__device__ inline std::size_t quda_setup_null_index(
+    int E_idx, int e_idx, int ix_f, int iy_f, int iz_f, int it_f, int e,
+    int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  const int ix_c = ix_f / bx;
+  const int iy_c = iy_f / by;
+  const int iz_c = iz_f / bz;
+  const int it_c = it_f / bt;
+  const int dx = ix_f - ix_c * bx;
+  const int dy = iy_f - iy_c * by;
+  const int dz = iz_f - iz_c * bz;
+  const int dt = it_f - it_c * bt;
+  std::size_t idx = static_cast<std::size_t>(E_idx);
+  idx = idx * e + e_idx;
+  idx = idx * Xc + ix_c;
+  idx = idx * bx + dx;
+  idx = idx * Yc + iy_c;
+  idx = idx * by + dy;
+  idx = idx * Zc + iz_c;
+  idx = idx * bz + dz;
+  idx = idx * Tc + it_c;
+  idx = idx * bt + dt;
+  return idx;
+}
+
+// ---------------------------------------------------------------------------
+// Source fill: null vector column `probe`, weighted by the complex tag of the
+// coarse block that contains each site.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ void multigrid_quda_tagged_fill(
+    void *patch_source, const void *null_vectors, const void *tags,
+    int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc,
+    int Tc, int parity, int probe) {
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t index = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                        threadIdx.x;
+  if (index >= sites * e) return;
+  const int component = static_cast<int>(index % e);
+  const int64_t local_site = index / e;
+  int64_t rest = local_site;
+  const int t = static_cast<int>(rest % Tf);
+  rest /= Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  const int64_t coarse_site =
+      ((static_cast<int64_t>(x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+      t / bt;
+  const std::size_t null_index = quda_setup_null_index(
+      probe, component, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+  const int64_t destination =
+      (static_cast<int64_t>(parity) * e + component) * sites + local_site;
+  static_cast<LatticeComplex<T> *>(patch_source)[destination] =
+      static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] *
+      static_cast<const LatticeComplex<T> *>(tags)[coarse_site];
+}
+
+// ---------------------------------------------------------------------------
+// Centre-block restriction: Q[run][out][probe][c]
+//   = sum_{x in block c} P_out^dag(x) schur(x).
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ void multigrid_quda_center_contract(
+    void *q_out, const void *schur, const void *null_vectors, int E, int e,
+    int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    int parity, int run, int probe) {
+  extern __shared__ unsigned char shared_raw[];
+  LatticeComplex<T> *partial =
+      reinterpret_cast<LatticeComplex<T> *>(shared_raw);
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t coarse_volume = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const int64_t coarse_site = blockIdx.x;
+  if (coarse_site >= coarse_volume) return;
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  int64_t value = coarse_site;
+  const int ct = static_cast<int>(value % Tc);
+  value /= Tc;
+  const int cz = static_cast<int>(value % Zc);
+  value /= Zc;
+  const int cy = static_cast<int>(value % Yc);
+  const int cx = static_cast<int>(value / Yc);
+
+  for (int task = threadIdx.x; task < E * e; task += blockDim.x) {
+    const int out = task / e;
+    const int component = task - out * e;
+    LatticeComplex<T> sum(0.0, 0.0);
+    for (int dt = 0; dt < bt; ++dt) {
+      for (int dz = 0; dz < bz; ++dz) {
+        for (int dy = 0; dy < by; ++dy) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int gx = cx * bx + dx;
+            const int gy = cy * by + dy;
+            const int gz = cz * bz + dz;
+            const int gt = ct * bt + dt;
+            const int64_t local_site =
+                ((static_cast<int64_t>(gx) * Yf + gy) * Zf + gz) * Tf + gt;
+            const std::size_t null_index = quda_setup_null_index(
+                out, component, gx, gy, gz, gt, e, Xf, Yf, Zf, Tf, Xc, Yc,
+                Zc, Tc);
+            sum += static_cast<const LatticeComplex<T> *>(null_vectors)
+                       [null_index]
+                       .conj() *
+                   static_cast<const LatticeComplex<T> *>(schur)
+                       [(static_cast<int64_t>(parity) * e + component) *
+                            sites +
+                        local_site];
+          }
+        }
+      }
+    }
+    partial[task] = sum;
+  }
+  __syncthreads();
+  for (int out = threadIdx.x; out < E; out += blockDim.x) {
+    LatticeComplex<T> total(0.0, 0.0);
+    for (int component = 0; component < e; ++component) {
+      total += partial[out * e + component];
+    }
+    static_cast<LatticeComplex<T> *>(q_out)
+        [((static_cast<int64_t>(run) * E + out) * E + probe) *
+             coarse_volume +
+         coarse_site] = total;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A-basis (full-operator) variants.
+//
+// The fine field is the *native* QCU representation: two parity slots,
+// `[slot][e][X][Y][Z][Tf/2]`, with physical time `t' = 2*t + (eo ^ slot)`,
+// `eo = (x+y+z)&1` (authoritative map: simple/_layouts.py qcu_gauge_to_kupl).
+// The stored null-vector blocked layout is addressed with
+// The stored null-vector blocked layout is the *plain* physical-time layout:
+// the A-basis builder permutes every native solve back to
+// `[e][X][Y][Z][T]` before the ortho/extract, so P is a physical-time field
+// and the blocked t axis here is the physical t'.
+//
+// The fill enumerates *physical* sites (x,y,z,t'), so block membership and the
+// tags are physical; only the storage index is folded.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ void multigrid_quda_tagged_fill_physical(
+    void *patch_source, const void *null_vectors, const void *tags, int E,
+    int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    int probe) {
+  const int half_t = Tf / 2;
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * half_t;
+  const int64_t physical_sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t index =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (index >= physical_sites * e) return;
+  const int component = static_cast<int>(index % e);
+  const int64_t physical = index / e;
+  const int tprime = static_cast<int>(physical % Tf);
+  int64_t rest = physical / Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const int eo = (x + y + z) & 1;
+  const int slot = eo ^ (tprime & 1);
+  const int tc = tprime / 2;
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  const int64_t coarse_site =
+      ((static_cast<int64_t>(x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+      tprime / bt;
+  const std::size_t null_index = quda_setup_null_index(
+      probe, component, x, y, z, tprime, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+  const int64_t destination =
+      (static_cast<int64_t>(slot) * e + component) * sites +
+      ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * half_t + tc;
+  static_cast<LatticeComplex<T> *>(patch_source)[destination] =
+      static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] *
+      static_cast<const LatticeComplex<T> *>(tags)[coarse_site];
+}
+
+template <typename T>
+__global__ void multigrid_quda_center_contract_physical(
+    void *q_out, const void *schur, const void *null_vectors, int E, int e,
+    int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    int run, int probe) {
+  extern __shared__ unsigned char shared_raw[];
+  LatticeComplex<T> *partial =
+      reinterpret_cast<LatticeComplex<T> *>(shared_raw);
+  const int half_t = Tf / 2;
+  const int64_t sites32 = static_cast<int64_t>(Xf) * Yf * Zf * half_t;
+  const int64_t coarse_volume = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const int64_t coarse_site = blockIdx.x;
+  if (coarse_site >= coarse_volume) return;
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  int64_t value = coarse_site;
+  const int ct = static_cast<int>(value % Tc);
+  value /= Tc;
+  const int cz = static_cast<int>(value % Zc);
+  value /= Zc;
+  const int cy = static_cast<int>(value % Yc);
+  const int cx = static_cast<int>(value / Yc);
+
+  for (int task = threadIdx.x; task < E * e; task += blockDim.x) {
+    const int out = task / e;
+    const int component = task - out * e;
+    LatticeComplex<T> sum(0.0, 0.0);
+    for (int dt = 0; dt < bt; ++dt) {
+      const int tprime = ct * bt + dt;
+      const int tc = tprime / 2;
+      for (int dz = 0; dz < bz; ++dz) {
+        for (int dy = 0; dy < by; ++dy) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int gx = cx * bx + dx;
+            const int gy = cy * by + dy;
+            const int gz = cz * bz + dz;
+            const int eo = (gx + gy + gz) & 1;
+            const int slot = eo ^ (tprime & 1);
+            const std::size_t null_index = quda_setup_null_index(
+                out, component, gx, gy, gz, tprime, e, Xf, Yf, Zf, Tf, Xc, Yc,
+                Zc, Tc);
+            const int64_t site32 =
+                ((static_cast<int64_t>(gx) * Yf + gy) * Zf + gz) * half_t +
+                tc;
+            sum += static_cast<const LatticeComplex<T> *>(null_vectors)
+                       [null_index]
+                       .conj() *
+                   static_cast<const LatticeComplex<T> *>(schur)
+                       [(static_cast<int64_t>(slot) * e + component) *
+                            sites32 +
+                        site32];
+          }
+        }
+      }
+    }
+    partial[task] = sum;
+  }
+  __syncthreads();
+  for (int out = threadIdx.x; out < E; out += blockDim.x) {
+    LatticeComplex<T> total(0.0, 0.0);
+    for (int component = 0; component < e; ++component) {
+      total += partial[out * e + component];
+    }
+    static_cast<LatticeComplex<T> *>(q_out)
+        [((static_cast<int64_t>(run) * E + out) * E + probe) *
+             coarse_volume +
+         coarse_site] = total;
+  }
+}
+
+} // namespace qcu
+
+#endif

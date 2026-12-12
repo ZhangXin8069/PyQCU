@@ -470,6 +470,35 @@ template <typename T> struct LatticeCloverBistabCg {
       fflush(stdout);
     }
   }
+  // Full-site Clover-Dirac matvec of the operator run() solves (A, not the
+  // Schur complement):
+  //   out_e = A_ee v_e - kappa D_eo v_o
+  //   out_o = A_oo v_o - kappa D_oe v_e
+  // A is a single-hop operator in 4D; this entry is the fine operator of the
+  // full-operator Legacy MG (U1 option 4, 9-block Galerkin assembly).
+  void dirac_full(void *fermion_out, void *fermion_in) {
+    const T kappa = set_ptr->kappa();
+    LatticeComplex<T> *in = static_cast<LatticeComplex<T> *>(fermion_in);
+    LatticeComplex<T> *out = static_cast<LatticeComplex<T> *>(fermion_out);
+    const size_t n = static_cast<size_t>(set_ptr->lat_4dim_SC);
+    void *in_e = in;
+    void *in_o = in + n;
+    void *out_e = out;
+    void *out_o = out + n;
+    // Even row: A_ee v_e - kappa D_eo v_o.
+    wilson_dslash.run_eo(set_ptr->device_vec0, in_o, gauge);
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    clover_dslash_ee.give_with_subtract(in_e, set_ptr->device_vec0, out_e,
+                                        kappa);
+    // Odd row: A_oo v_o - kappa D_oe v_e.
+    wilson_dslash.run_oe(set_ptr->device_vec1, in_e, gauge);
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    clover_dslash_oo.give_with_subtract(in_o, set_ptr->device_vec1, out_o,
+                                        kappa);
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    err = cudaGetLastError();
+    checkCudaErrors(err);
+  }
   void dslash(void *fermion_out, void *fermion_in) {
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
     if (debug) {

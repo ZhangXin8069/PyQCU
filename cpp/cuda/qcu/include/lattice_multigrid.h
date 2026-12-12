@@ -85,6 +85,18 @@ struct CoarseHaloExchangeBase {
   virtual void *device_halo() const = 0;
   virtual bool pending() const = 0;
   virtual const char *transport_name() const = 0;
+
+  // Optional per-phase timers owned by the solver.  begin() accumulates the
+  // pack + device->host staging + stream sync; finish() accumulates the
+  // MPI_Waitall.  prof_coarse_halo_ms lumps them together, which hid whether
+  // the L24 4-rank halo cost is copy-bandwidth or synchronization
+  // (logs/v202612120024 §4.10/§4.11).
+  double *prof_pack_ms = nullptr;
+  double *prof_wait_ms = nullptr;
+  void set_profile(double *pack, double *wait) {
+    prof_pack_ms = pack;
+    prof_wait_ms = wait;
+  }
 };
 
 template <typename U, typename SetT> struct CoarseHaloExchange
@@ -282,6 +294,7 @@ template <typename U, typename SetT> struct CoarseHaloExchange
     if (request_active)
       throw std::logic_error("coarse halo exchange is already in flight");
 
+    const auto prof_t0 = std::chrono::high_resolution_clock::now();
     use_device_mpi = !use_nvshmem && qcu_mpi_can_use_buffer<U>(device_send);
     checkCudaErrors(cudaEventRecord(input_ready, compute_stream));
     checkCudaErrors(cudaStreamWaitEvent(exchange_stream, input_ready, 0));
@@ -299,6 +312,10 @@ template <typename U, typename SetT> struct CoarseHaloExchange
                                         exchange_stream));
       }
       checkCudaErrors(cudaStreamSynchronize(exchange_stream));
+      if (prof_pack_ms != nullptr) {
+        *prof_pack_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - prof_t0).count();
+      }
 
       // Slot 0 sends the low face to the previous rank and receives the
       // previous rank's high face.  Slot 1 is the symmetric high/low exchange.
@@ -320,6 +337,27 @@ template <typename U, typename SetT> struct CoarseHaloExchange
       }
       request_active = true;
       return;
+    }
+    // Post the receives before the pack kernel.  The receiver list and the
+    // host/device receive slots do not depend on the packed send buffer, so
+    // the peers' messages can start handshaking while this rank packs; the
+    // old order made every rank wait for its own pack+sync before posting
+    // Irecv, which serialized the two sides (L24 4-rank halo_wait 4.17 ms vs
+    // a 0.64 ms pure-MPI probe, logs/v202612120024 §4.10/§4.12).
+    // The previous exchange's H2D read host_recv; make sure that exchange has
+    // completed on the host before a new Irecv overwrites the pinned slots.
+    if (halo_ready != nullptr)
+      checkCudaErrors(cudaEventSynchronize(halo_ready));
+    if (!use_nvshmem) {
+      for (int h = 0; h < 32; ++h) {
+        const int source_direction = h ^ 1;
+        if (peer[h] == rank) continue;
+        void *buffer = use_device_mpi ? real_slot(device_recv, h)
+                                      : real_slot(host_recv, h);
+        checkMpiErrors(_MPI_Irecv<U>(
+            buffer, real_count[h], peer[h], 700 + source_direction,
+            set_ptr->comm, &recv_request[h]));
+      }
     }
     const long long total = static_cast<long long>(packed_elements);
     const int blocks = static_cast<int>((total + _BLOCK_SIZE_ - 1) /
@@ -351,27 +389,30 @@ template <typename U, typename SetT> struct CoarseHaloExchange
       checkCudaErrors(cudaGetLastError());
 #endif
     } else if (!use_device_mpi) {
-      // The pinned host buffer is used only after the pack kernel has written
-      // the device buffer.  Synchronizing this private stream makes it safe
-      // for MPI to read host_send while the main stream computes the interior.
-      checkCudaErrors(cudaMemcpyAsync(host_send, device_send, packed_bytes,
-                                      cudaMemcpyDeviceToHost, exchange_stream));
+      // Stage only the slots MPI will actually send.  The old code copied the
+      // whole 32-slot packed_bytes buffer (32*E*max_face) even though a 4D
+      // process grid uses at most 8 of the 32 direction slots; on the L24
+      // 4-rank hierarchy that copied 9.4 MB per exchange instead of ~1.2 MB
+      // and dominated the coarse halo time (logs/v202612120024 §4.10).
+      for (int d = 0; d < 32; ++d) {
+        if (peer[d] == rank) continue;
+        const size_t bytes = static_cast<size_t>(real_count[d]) * sizeof(U);
+        if (bytes == 0) continue;
+        checkCudaErrors(cudaMemcpyAsync(
+            slot(host_send, d), slot_const(device_send, d), bytes,
+            cudaMemcpyDeviceToHost, exchange_stream));
+      }
     }
     checkCudaErrors(cudaStreamSynchronize(exchange_stream));
+    if (prof_pack_ms != nullptr) {
+      *prof_pack_ms += std::chrono::duration<double, std::milli>(
+          std::chrono::high_resolution_clock::now() - prof_t0).count();
+    }
 
     if (!use_nvshmem) {
-      // Receive slot h is the data sent in direction h^1 by rank peer[h].
-      // Post receives first, then sends, so small and large MPI messages have
-      // the same deadlock-free ordering on every implementation.
-      for (int h = 0; h < 32; ++h) {
-        const int source_direction = h ^ 1;
-        if (peer[h] == rank) continue;
-        void *buffer = use_device_mpi ? real_slot(device_recv, h)
-                                      : real_slot(host_recv, h);
-        checkMpiErrors(_MPI_Irecv<U>(
-            buffer, real_count[h], peer[h], 700 + source_direction,
-            set_ptr->comm, &recv_request[h]));
-      }
+      // The receives were posted before the pack kernel (see above), so only
+      // the sends remain here.  Sending after packing keeps the payload
+      // ordering deadlock-free on every implementation.
       for (int d = 0; d < 32; ++d) {
         if (peer[d] == rank) continue;
         const void *buffer = use_device_mpi ? real_slot_const(device_send, d)
@@ -392,7 +433,12 @@ template <typename U, typename SetT> struct CoarseHaloExchange
       nvshmem_barrier_all();
 #endif
     } else {
+      const auto prof_w0 = std::chrono::high_resolution_clock::now();
       wait_requests();
+      if (prof_wait_ms != nullptr) {
+        *prof_wait_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - prof_w0).count();
+      }
       if (!use_device_mpi) {
         if (compact_axis >= 0) {
           checkCudaErrors(cudaMemcpyAsync(device_recv, host_recv, packed_bytes,
@@ -513,6 +559,10 @@ template <typename SetT> struct CoarseHaloExchangeAny {
   void begin(void *device_in, cudaStream_t compute_stream) {
     if (impl == nullptr) throw std::logic_error("coarse halo is not initialized");
     impl->begin(device_in, compute_stream);
+  }
+  void set_profile(double *pack, double *wait) {
+    if (impl == nullptr) throw std::logic_error("coarse halo is not initialized");
+    impl->set_profile(pack, wait);
   }
   void finish(cudaStream_t compute_stream) {
     if (impl == nullptr) throw std::logic_error("coarse halo is not initialized");

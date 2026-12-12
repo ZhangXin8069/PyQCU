@@ -516,6 +516,136 @@ __global__ void mg_give_1omega(LatticeComplex<T> *vals) {
   }
 }
 
+// Coarse-level BiCGStab p/s updates.  The fine-level bistabcg_give_p/give_s
+// kernels walk _LAT_SC_ components at the device_vals site stride, which is
+// only correct when the coarse dof equals _LAT_SC_ (12).  For E != 12 the
+// stride becomes vec_sz/12 and scrambles the components, so every E != 12
+// hierarchy had silently wrong coarse Krylov directions.
+template <typename T>
+__global__ void mg_give_p_dof(void *device_p, void *device_z, void *device_v,
+                              void *device_vals, int dof, int vol) {
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (site >= vol) return;
+  auto *p = static_cast<LatticeComplex<T> *>(device_p);
+  auto *z = static_cast<LatticeComplex<T> *>(device_z);
+  auto *v = static_cast<LatticeComplex<T> *>(device_v);
+  auto *vals = static_cast<LatticeComplex<T> *>(device_vals);
+  const LatticeComplex<T> beta = vals[_beta_];
+  const LatticeComplex<T> omega = vals[_omega_];
+  for (int k = 0; k < dof; ++k) {
+    const int i = k * vol + site;
+    p[i] = z[i] + (p[i] - v[i] * omega) * beta;
+  }
+}
+
+template <typename T>
+__global__ void mg_give_s_dof(void *device_s, void *device_r, void *device_v,
+                              void *device_vals, int dof, int vol) {
+  const int site = blockIdx.x * blockDim.x + threadIdx.x;
+  if (site >= vol) return;
+  auto *s = static_cast<LatticeComplex<T> *>(device_s);
+  auto *r = static_cast<LatticeComplex<T> *>(device_r);
+  auto *v = static_cast<LatticeComplex<T> *>(device_v);
+  auto *vals = static_cast<LatticeComplex<T> *>(device_vals);
+  const LatticeComplex<T> alpha = vals[_alpha_];
+  for (int k = 0; k < dof; ++k) {
+    const int i = k * vol + site;
+    s[i] = r[i] - v[i] * alpha;
+  }
+}
+
+// Block-Jacobi coarse preconditioner: invert the diagonal (sitting) block of
+// the Galerkin operator per coarse site, then apply M^-1 inside the coarse
+// BiCGStab (PYQCU_MG_COARSE_JACOBI=1).  The sit block dominates the coarse
+// operator (sample norms 4.89 vs 0.45/0.10 for the hopping blocks), so this is
+// the natural preconditioner for the indefinite Schur coarse operator.
+template <typename T>
+__global__ void mg_coarse_sit_inverse(const void *sit_ptr, void *inv_ptr,
+                                      int E, int vol) {
+  extern __shared__ unsigned char smem[];
+  LatticeComplex<T> *A = reinterpret_cast<LatticeComplex<T> *>(smem);
+  const int c = blockIdx.x;
+  if (c >= vol) return;
+  const LatticeComplex<T> *sit =
+      static_cast<const LatticeComplex<T> *>(sit_ptr);
+  LatticeComplex<T> *inv = static_cast<LatticeComplex<T> *>(inv_ptr);
+  const int W = 2 * E;
+  for (int idx = threadIdx.x; idx < E * W; idx += blockDim.x) {
+    const int r = idx / W;
+    const int col = idx - r * W;
+    A[idx] = col < E
+                 ? sit[(r * E + col) * vol + c]
+                 : LatticeComplex<T>((col - E) == r ? (T)1 : (T)0, (T)0);
+  }
+  __syncthreads();
+  for (int col = 0; col < E; ++col) {
+    __shared__ int prow;
+    if (threadIdx.x == 0) {
+      int best = col;
+      T bestv = (T)-1;
+      for (int r = col; r < E; ++r) {
+        const T v = fabs(A[r * W + col].real()) +
+                    fabs(A[r * W + col].imag());
+        if (v > bestv) { bestv = v; best = r; }
+      }
+      prow = best;
+      if (best != col) {
+        for (int j = 0; j < W; ++j) {
+          const LatticeComplex<T> tmp = A[col * W + j];
+          A[col * W + j] = A[best * W + j];
+          A[best * W + j] = tmp;
+        }
+      }
+    }
+    __syncthreads();
+    const LatticeComplex<T> pivot = A[col * W + col];
+    const T pmag = fabs(pivot.real()) + fabs(pivot.imag());
+    if (threadIdx.x == 0 && pmag < (T)1e-13) {
+      // singular block: fall back to the identity so z == r for this site
+      for (int j = 0; j < W; ++j)
+        A[col * W + j] = LatticeComplex<T>(0.0, 0.0);
+      A[col * W + col] = LatticeComplex<T>(1.0, 0.0);
+    }
+    __syncthreads();
+    const LatticeComplex<T> inv_pivot =
+        LatticeComplex<T>((T)1, (T)0) / A[col * W + col];
+    for (int j = threadIdx.x; j < W; j += blockDim.x)
+      A[col * W + j] = A[col * W + j] * inv_pivot;
+    __syncthreads();
+    if (threadIdx.x < E) {
+      const int r = threadIdx.x;
+      if (r != col) {
+        const LatticeComplex<T> f = A[r * W + col];
+        for (int j = 0; j < W; ++j)
+          A[r * W + j] = A[r * W + j] - f * A[col * W + j];
+      }
+    }
+    __syncthreads();
+  }
+  for (int idx = threadIdx.x; idx < E * E; idx += blockDim.x) {
+    const int r = idx / E;
+    const int col = idx - r * E;
+    inv[(r * E + col) * vol + c] = A[r * W + E + col];
+  }
+}
+
+template <typename T>
+__global__ void mg_coarse_block_solve(void *z_ptr, const void *r_ptr,
+                                      const void *inv_ptr, int E, int vol) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int total = E * vol;
+  if (idx >= total) return;
+  const int out = idx / vol;
+  const int site = idx - out * vol;
+  auto *z = static_cast<LatticeComplex<T> *>(z_ptr);
+  const auto *r = static_cast<const LatticeComplex<T> *>(r_ptr);
+  const auto *inv = static_cast<const LatticeComplex<T> *>(inv_ptr);
+  LatticeComplex<T> sum((T)0, (T)0);
+  for (int in = 0; in < E; ++in)
+    sum += inv[(out * E + in) * vol + site] * r[in * vol + site];
+  z[out * vol + site] = sum;
+}
+
 // dev84 kernel-count diet: β-update + ρ_prev←ρ fused (was 2 launches).
 template <typename T>
 __global__ void mg_give_1beta_rp(LatticeComplex<T> *vals) {
@@ -771,12 +901,47 @@ template <typename T> struct LatticeCloverMultigrid {
   void *fine64_gauge = nullptr;
   void *fine64_vec0 = nullptr, *fine64_vec1 = nullptr;
   void *fine64_x = nullptr, *fine64_r = nullptr, *fine64_tmp = nullptr;
+  void *fine64_dot_pair_partials = nullptr;
+  unsigned int *fine64_dot_pair_counter = nullptr;
+  int fine64_dot_pair_blocks = 0;
   // SCHUR-consistent coarse operators (33-tensor stencil):
   //   null_vecs[fl]  — odd-lattice null vectors [E_{l+1}, 12, X_l, Y_l, Z_l, T_l/2]
   //   hop_nn[fl]     — nearest-neighbour hopping [2, 4, E, E, X_c, Y_c, Z_c, T_c]
   //   hop_diag[fl]   — diagonal hopping [2, 2, 6, E, E, X_c, Y_c, Z_c, T_c]
   //   sit_packed[fl] — on-site block [E, E, X_c, Y_c, Z_c, T_c]
   void **null_vecs, **hop_nn, **hop_diag, **sit_packed;
+  // Block-Jacobi coarse preconditioner state (PYQCU_MG_COARSE_JACOBI=1).
+  void *sit_inv[8] = {};
+  void *coarse_z[8] = {};
+  static bool coarse_jacobi_enabled() {
+    static const bool enabled = []() {
+      const char *value = std::getenv("PYQCU_MG_COARSE_JACOBI");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    return enabled;
+  }
+  void ensure_coarse_jacobi(int lev) {
+    if (!coarse_jacobi_enabled() || lev <= 0) return;
+    const int slot = lev - 1;
+    if (sit_inv[slot] != nullptr) return;
+    if (sit_packed[slot] == nullptr) return;
+    const int E = levels[lev].dof;
+    const int vol = levels[lev].vol;
+    const size_t nbytes = static_cast<size_t>(E) * E * vol *
+                          sizeof(LatticeComplex<T>);
+    checkCudaErrors(cudaMallocAsync(&sit_inv[slot], nbytes, set_ptr->stream));
+    checkCudaErrors(cudaMallocAsync(&coarse_z[slot],
+                                    static_cast<size_t>(E) * vol *
+                                        sizeof(LatticeComplex<T>),
+                                    set_ptr->stream));
+    const int threads = 128;
+    const size_t shared = static_cast<size_t>(2) * E * E *
+                          sizeof(LatticeComplex<T>);
+    mg_coarse_sit_inverse<T><<<vol, threads, shared, set_ptr->stream>>>(
+        sit_packed[slot], sit_inv[slot], E, vol);
+    checkCudaErrors(cudaGetLastError());
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+  }
   // Left null vectors U for the Petrov-Galerkin restriction R = U^dag.  When
   // set, A_c was built as U^dag S V and the V-cycle restricts with U; nullptr
   // keeps the historical V^dag S V Galerkin pair.
@@ -836,7 +1001,10 @@ template <typename T> struct LatticeCloverMultigrid {
   double prof_coarse_solve_ms = 0;// total coarse-solve time inside v_cycle
   int    prof_n_vcycles = 0;
   // Coarse-iteration cost breakdown (accumulated for profiling)
-  double prof_coarse_dslash_ms = 0;   // wide coarse dslash kernels
+  double prof_coarse_dslash_ms = 0;   // wide coarse dslash (kernels + halo)
+  double prof_coarse_halo_ms = 0;     // coarse MPI halo begin/finish inside it
+  double prof_halo_pack_ms = 0;       // halo pack + staging + stream sync
+  double prof_halo_wait_ms = 0;       // halo MPI_Waitall
   double prof_coarse_dot_ms = 0;      // coarse dot products
   double prof_coarse_vec_ms = 0;      // coarse vector kernels
 
@@ -901,6 +1069,7 @@ template <typename T> struct LatticeCloverMultigrid {
   }
 
   int prof_n_coarse_iters = 0;   // dev84: total coarse BiStabCG iterations
+  int mixed_last_iters = 0;      // iterations of the last mixed_solve call
   int prof_n_mr_iters = 0;       // fixed MR smoother steps
   double prof_check_ms = 0;      // dev84: time inside block residual checks
   int prof_n_checks = 0;         // dev84: number of block residual checks
@@ -1060,11 +1229,20 @@ template <typename T> struct LatticeCloverMultigrid {
     const int blocks = (n + 255) / 256;
     for (int k = 0; k < steps; ++k) {
       fine_dslash_op64(fine64_vec1, fine64_r);
-      CUBLAS_CHECK(_cublasDot<float>(
-          fine64_set->cublasH, n, fine64_vec1, 1, fine64_r, 1, &dv[_tmp0_]));
-      CUBLAS_CHECK(_cublasDot<float>(
-          fine64_set->cublasH, n, fine64_vec1, 1, fine64_vec1, 1,
-          &dv[_tmp1_]));
+      // R3: one fused pass for both MR dots.  The old pair of cuBLAS dots
+      // read fine64_vec1 twice; bistabcg_dot_pair_complete reads it once and
+      // writes both results into the alpha slots the next kernel consumes.
+      checkCudaErrors(cudaMemsetAsync(
+          fine64_dot_pair_counter, 0, sizeof(unsigned int), stream));
+      bistabcg_dot_pair_complete<float, 256>
+          <<<fine64_dot_pair_blocks, 256, 0, stream>>>(
+              static_cast<const LatticeComplex<float> *>(fine64_vec1),
+              static_cast<const LatticeComplex<float> *>(fine64_r),
+              static_cast<const LatticeComplex<float> *>(fine64_vec1),
+              n, fine64_dot_pair_blocks,
+              static_cast<LatticeComplex<float> *>(fine64_dot_pair_partials),
+              &dv[_tmp0_], &dv[_tmp1_], fine64_dot_pair_counter);
+      checkCudaErrors(cudaGetLastError());
       mg_mr_give_alpha<float><<<1, 1, 0, stream>>>(dv);
       mg_mr_update_xr<float><<<blocks, 256, 0, stream>>>(
           static_cast<LatticeComplex<float> *>(x),
@@ -1125,7 +1303,8 @@ template <typename T> struct LatticeCloverMultigrid {
   // out = mu MR steps applied to S x = in, starting from x = 0, in c64.
   // Returns false when the mirror is disabled so the caller keeps the
   // T-typed loop.
-  bool fine64_pre_smooth(void *out, const void *in, int steps) {
+  bool fine64_pre_smooth(void *out, const void *in, int steps,
+                         void *residual_out = nullptr) {
     if (!fine64_enabled) return false;
     const size_t n = static_cast<size_t>(levels[0].vec_sz);
     cudaStream_t stream = set_ptr->stream;
@@ -1141,6 +1320,14 @@ template <typename T> struct LatticeCloverMultigrid {
     mg_cast_64_to_128(
         static_cast<LatticeComplex<double> *>(out),
         static_cast<const LatticeComplex<float> *>(fine64_x), n, stream);
+    if (residual_out != nullptr) {
+      // The T-typed MR loop updates the residual in place; the mixed
+      // preconditioner restricts that updated residual, so the mirror must
+      // publish it too (fine64_r already holds it after the last step).
+      mg_cast_64_to_128(
+          static_cast<LatticeComplex<double> *>(residual_out),
+          static_cast<const LatticeComplex<float> *>(fine64_r), n, stream);
+    }
     checkCudaErrors(cudaStreamSynchronize(stream));
     return true;
   }
@@ -1180,14 +1367,10 @@ template <typename T> struct LatticeCloverMultigrid {
         return;
       }
       if (fine64_enabled) return;
-      if (mixed_precision) {
-        // A heterogeneous coarse hierarchy already owns its own precision
-        // bookkeeping; keep the two opt-ins separate for a clean ablation.
-        if (verbose && rank == 0)
-          log_write<T>("PYQCU::QCU::MULTIGRID::\n MG_FINE64 ignored: mixed coarse levels",
-                       rank, true);
-        return;
-      }
+      // mixed_precision + fine64 is allowed: the fine mirror is a separate
+      // LatticeSet and the mixed path's post-smoothing explicitly uses it
+      // (logs/v202612120330 R1).  The old guard made every mixed run fall
+      // back to the c128 fine smoother, which is slower than S+fine64.
       // set_ptr->host_params[_LAT_T_] is already the parity-halved extent;
       // give() halves it again, so restore the full extent for the mirror.
       int params64[_PARAMS_SIZE_];
@@ -1232,6 +1415,34 @@ template <typename T> struct LatticeCloverMultigrid {
                           &fine64_tmp}) {
         checkCudaErrors(cudaMallocAsync(
             slot, n * sizeof(LatticeComplex<float>), fine64_set->stream));
+      }
+      // R3: fused pair-dot staging for the c64 MR smoother.  Two dots
+      // (<v,r> and <v,v>) share v; one pass halves v's traffic and removes
+      // one cuBLAS call per MR step.
+      checkCudaErrors(cudaMallocAsync(
+          &fine64_dot_pair_partials,
+          2 * 1024 * sizeof(LatticeComplex<float>), fine64_set->stream));
+      checkCudaErrors(cudaMallocAsync(
+          reinterpret_cast<void **>(&fine64_dot_pair_counter),
+          sizeof(unsigned int), fine64_set->stream));
+      checkCudaErrors(cudaMemsetAsync(
+          fine64_dot_pair_counter, 0, sizeof(unsigned int),
+          fine64_set->stream));
+      {
+        int device_index = 0, sm_count = 0, active_blocks_per_sm = 0;
+        checkCudaErrors(cudaGetDevice(&device_index));
+        checkCudaErrors(cudaDeviceGetAttribute(
+            &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+        checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+            &active_blocks_per_sm, bistabcg_dot_pair_complete<float, 256>,
+            256, 0));
+        int block_cap = sm_count * active_blocks_per_sm;
+        if (block_cap > 1024) block_cap = 1024;
+        if (block_cap < 1) block_cap = 1;
+        int blocks = static_cast<int>((n + 256 * 8 - 1) / (256 * 8));
+        if (blocks > block_cap) blocks = block_cap;
+        if (blocks < 1) blocks = 1;
+        fine64_dot_pair_blocks = blocks;
       }
       checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
       fine64_enabled = true;
@@ -1288,6 +1499,7 @@ template <typename T> struct LatticeCloverMultigrid {
   void init_coarse_exchange(int lev, int data_type, int E, int X, int Y,
                             int Z, int Lt) {
     coarse_exchange[lev].init(set_ptr, data_type, E, X, Y, Z, Lt);
+    coarse_exchange[lev].set_profile(&prof_halo_pack_ms, &prof_halo_wait_ms);
   }
 
   /**
@@ -1306,7 +1518,10 @@ template <typename T> struct LatticeCloverMultigrid {
     dim3 g((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
     auto p0=std::chrono::high_resolution_clock::now();
     if (mg_multi) {
+      auto h0=std::chrono::high_resolution_clock::now();
       exchange_coarse_halo_typed<T>(lev, in);
+      prof_coarse_halo_ms += std::chrono::duration<double,std::milli>(
+          std::chrono::high_resolution_clock::now()-h0).count();
       if (qcu_mpi_overlap_enabled()) {
         multigrid_coarse_dslash_wide_halo_region<T>
             <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
@@ -1315,7 +1530,10 @@ template <typename T> struct LatticeCloverMultigrid {
                 Xc, Yc, Zc, Ltc, set_ptr->host_params[_GRID_X_],
                 set_ptr->host_params[_GRID_Y_], set_ptr->host_params[_GRID_Z_],
                 set_ptr->host_params[_GRID_T_], 0);
+        auto f0=std::chrono::high_resolution_clock::now();
         coarse_exchange[lev].finish(set_ptr->stream);
+        prof_coarse_halo_ms += std::chrono::duration<double,std::milli>(
+            std::chrono::high_resolution_clock::now()-f0).count();
         multigrid_coarse_dslash_wide_halo_region<T>
             <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
@@ -1324,7 +1542,10 @@ template <typename T> struct LatticeCloverMultigrid {
                 set_ptr->host_params[_GRID_Y_], set_ptr->host_params[_GRID_Z_],
                 set_ptr->host_params[_GRID_T_], 1);
       } else {
+        auto f0=std::chrono::high_resolution_clock::now();
         coarse_exchange[lev].finish(set_ptr->stream);
+        prof_coarse_halo_ms += std::chrono::duration<double,std::milli>(
+            std::chrono::high_resolution_clock::now()-f0).count();
         multigrid_coarse_dslash_wide_halo<T>
             <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
@@ -1730,9 +1951,46 @@ template <typename T> struct LatticeCloverMultigrid {
     const int E = st.dof, X = st.X, Y = st.Y, Z = st.Z, Lt = st.Lt;
     const int n = E * X * Y * Z * Lt;
     dim3 g((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+    // R3: the thread-per-output kernel launches only E*vol/256 blocks; on the
+    // L24 grid4 coarse volume that is 34 blocks for a 60-CU DCU, so most of
+    // the device idles.  The 8-lane split spreads the E_in loop and reduces
+    // in shared memory.  PYQCU_MG_COARSE_SPLIT=0 restores the old kernel.
+    static const bool coarse_split = [] {
+      const char *env = std::getenv("PYQCU_MG_COARSE_SPLIT");
+      return env == nullptr || std::string(env) != "0";
+    }();
+    // R3-C experiment: the worker transposes sit/hop_nn/hop_diag to the
+    // site-major layout ([.., x,y,z,t, E_out, E_in]) when this is set.
+    // Measured 2026-12-12: 9% slower (4.149 vs 3.800 s; coarse +24%) --
+    // site-major breaks the coalesced warp access; off by default.
+    static const bool site_major = [] {
+      const char *env = std::getenv("PYQCU_MG_SITE_MAJOR");
+      return env != nullptr && std::string(env) == "1";
+    }();
+    dim3 g_split((n + 63) / 64);
+    dim3 b_split(64, 8);
     if (mg_multi) {
       exchange_coarse_halo_typed<U>(lev, in);
       if (qcu_mpi_overlap_enabled()) {
+        if (coarse_split) {
+          multigrid_coarse_dslash_wide_halo_region_split<U>
+              <<<g_split, b_split, 0, set_ptr->stream>>>(
+                  out, in, coarse_exchange[lev].device_halo(),
+                  sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E,
+                  X, Y, Z, Lt, set_ptr->host_params[_GRID_X_],
+                  set_ptr->host_params[_GRID_Y_],
+                  set_ptr->host_params[_GRID_Z_],
+                  set_ptr->host_params[_GRID_T_], 0, site_major);
+          coarse_exchange[lev].finish(set_ptr->stream);
+          multigrid_coarse_dslash_wide_halo_region_split<U>
+              <<<g_split, b_split, 0, set_ptr->stream>>>(
+                  out, in, coarse_exchange[lev].device_halo(),
+                  sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E,
+                  X, Y, Z, Lt, set_ptr->host_params[_GRID_X_],
+                  set_ptr->host_params[_GRID_Y_],
+                  set_ptr->host_params[_GRID_Z_],
+                  set_ptr->host_params[_GRID_T_], 1, site_major);
+        } else {
         multigrid_coarse_dslash_wide_halo_region<U>
             <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
@@ -1748,6 +2006,7 @@ template <typename T> struct LatticeCloverMultigrid {
                 Y, Z, Lt, set_ptr->host_params[_GRID_X_],
                 set_ptr->host_params[_GRID_Y_], set_ptr->host_params[_GRID_Z_],
                 set_ptr->host_params[_GRID_T_], 1);
+        }
       } else {
         coarse_exchange[lev].finish(set_ptr->stream);
         multigrid_coarse_dslash_wide_halo<U>
@@ -1897,8 +2156,24 @@ template <typename T> struct LatticeCloverMultigrid {
   void mixed_solve_typed(int lev) {
     MgLevelStateAny &st = mixed_levels[lev];
     const size_t n = st.vec_sz;
-    mixed_zero_typed<U>(st.x, n);
-    mixed_copy_typed<U>(st.r, st.rhs, n);
+    mixed_last_iters = 0;
+    // R3/M1: optional warm start from the previous V-cycle's coarse solution.
+    // The coarse RHS is the restricted fine residual and changes slowly, so
+    // the previous correction is a good initial guess; the loop still uses
+    // the true residual and the same tolerance contract.  Enabled only via
+    // PYQCU_MG_COARSE_WARM=1 so the cold baseline stays reproducible.
+    static const bool mixed_warm =
+        std::getenv("PYQCU_MG_COARSE_WARM") != nullptr &&
+        std::string(std::getenv("PYQCU_MG_COARSE_WARM")) != "0";
+    const bool warm = mixed_warm && st.has_solution;
+    if (warm) {
+      mixed_coarse_dslash_typed<U>(lev, st.v, st.x);
+      mixed_copy_typed<U>(st.r, st.rhs, n);
+      mixed_axpy_typed<U>(st.r, st.v, n, std::complex<U>(-1, 0));
+    } else {
+      mixed_zero_typed<U>(st.x, n);
+      mixed_copy_typed<U>(st.r, st.rhs, n);
+    }
     mixed_copy_typed<U>(st.r_tilde, st.r, n);
     mixed_zero_typed<U>(st.p, n);
     mixed_zero_typed<U>(st.v, n);
@@ -1913,7 +2188,16 @@ template <typename T> struct LatticeCloverMultigrid {
     U rn = mixed_norm_as_fine_typed<U>(lev, st.r);
     std::complex<U> rho_prev(1, 0), alpha(1, 0), omega(1, 0);
     const U scale = rhs_norm * rhs_norm > (U)1 ? rhs_norm * rhs_norm : (U)1;
-    for (int it = 0; it < st.max_iter && rn > target; ++it) {
+    // Always execute at least one coarse segment (8 BiCGStab steps, the same
+    // minimum the iterative coarse path gets from GRAPH_SEG) before honouring
+    // the tolerance.  With a loose coarse_tol_factor the target can exceed the
+    // initial residual; the old loop then ran ZERO iterations, produced x=0,
+    // and with mu_pre=0 made the mixed preconditioner return zero (spurious
+    // FGMRES "convergence").
+    const int min_iters = st.max_iter < 8 ? st.max_iter : 8;
+    for (int it = 0; it < st.max_iter && (it < min_iters || rn > target);
+         ++it) {
+      mixed_last_iters = it + 1;
       std::complex<U> rho = mixed_dot_host_typed<U>(lev, st.r_tilde, st.r);
       if (!std::isfinite(rho.real()) || !std::isfinite(rho.imag()) ||
           std::abs(rho) <= (U)1e-13 * scale ||
@@ -1949,7 +2233,7 @@ template <typename T> struct LatticeCloverMultigrid {
       mixed_axpy_typed<U>(st.s, st.v, n, -alpha);
       U sn = mixed_norm_as_fine_typed<U>(lev, st.s);
       mixed_axpy_typed<U>(st.x, st.p, n, alpha);
-      if (sn <= target) {
+      if (it + 1 >= min_iters && sn <= target) {
         mixed_copy_typed<U>(st.r, st.s, n);
         rn = sn;
         break;
@@ -1968,6 +2252,7 @@ template <typename T> struct LatticeCloverMultigrid {
       rho_prev = rho;
       if (!std::isfinite(rn)) break;
     }
+    st.has_solution = true;
   }
 
   void mixed_smooth(int lev, int n_iter) {
@@ -2030,7 +2315,12 @@ template <typename T> struct LatticeCloverMultigrid {
 
   void mixed_v_cycle(int lev, MgCycleKind requested_kind) {
     if (lev >= num_levels - 1) {
+      auto ms0 = std::chrono::high_resolution_clock::now();
       mixed_solve(lev);
+      auto ms1 = std::chrono::high_resolution_clock::now();
+      prof_coarse_solve_ms +=
+          std::chrono::duration<double, std::milli>(ms1 - ms0).count();
+      prof_n_coarse_iters += mixed_last_iters;
       return;
     }
     MgLevelStateAny &st = mixed_levels[lev];
@@ -2041,7 +2331,16 @@ template <typename T> struct LatticeCloverMultigrid {
       mixed_zero_typed<double>(st.x, st.vec_sz);
       mixed_copy_typed<double>(st.r, st.rhs, st.vec_sz);
     }
-    mixed_smooth(lev, 2);
+    // Smoothing counts must follow the same mu_pre/mu_post contract as the
+    // homogeneous S path.  The old hardcoded 2 pre + 1 post made the mixed
+    // preconditioner far weaker than the production 0 + 10, which is the
+    // most likely reason the FGMRES gate rejected every mixed coarse
+    // correction (logs/v202612120024 §4.19).
+    int mu_pre = set_ptr->host_params[_MG_MU_PRE_];
+    if (mu_pre < 0) mu_pre = 0;
+    else if (mu_pre == 0) mu_pre = 4;
+    const int mu_post = mg_mu_post();
+    mixed_smooth(lev, mu_pre);
     if (requested_kind == MgCycleKind::W) {
       mixed_coarse_correction(lev, MgCycleKind::W);
       mixed_coarse_correction(lev, MgCycleKind::W);
@@ -2053,7 +2352,7 @@ template <typename T> struct LatticeCloverMultigrid {
     } else {
       mixed_coarse_correction(lev, MgCycleKind::V);
     }
-    mixed_smooth(lev, 1);
+    mixed_smooth(lev, mu_post);
   }
 
   // ==================================================================
@@ -2582,22 +2881,34 @@ template <typename T> struct LatticeCloverMultigrid {
     auto cdot = [&](const LatticeComplex<T>* a, const LatticeComplex<T>* b,
                     int slot) { coarse_dot_slot(lev, a, b, slot); };
 
-    // 1. rho = <r_tilde, r>
-    cdot(rt, r, _rho_);
+    // 1. rho = <r_tilde, r>; with the block-Jacobi preconditioner the
+    //    left-preconditioned residual z = M^-1 r enters instead of r.
+    const bool jacobi = coarse_jacobi_enabled() && sit_inv[lev - 1] != nullptr;
+    void *p_source = st.r;
+    if (jacobi) {
+      const int jtotal = static_cast<int>(st.dof) * st.vol;
+      const int jblocks = (jtotal + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_;
+      mg_coarse_block_solve<T><<<jblocks, _BLOCK_SIZE_, 0, S>>>(
+          coarse_z[lev - 1], st.r, sit_inv[lev - 1], st.dof, st.vol);
+      p_source = coarse_z[lev - 1];
+      cdot(rt, static_cast<const LatticeComplex<T> *>(p_source), _rho_);
+    } else {
+      cdot(rt, r, _rho_);
+    }
     // 2. beta = (rho/rho_prev)*(alpha/omega);  rho_prev = rho
     //    dev84: GUARDED variants — post-convergence ρ→0 breakdown clamped to
     //    β=0 instead of 0/0 NaN (fixed-step sync-free loop never checks host).
     //    dev84 kernel-count diet: β+ρ_prev fused into one launch.
     mg_give_1beta_rp<T><<<1,1,0,S>>>(dv);
     // 3. p = r + beta*(p - omega*v)
-    bistabcg_give_p<T><<<gv,bv,0,S>>>(st.p, st.r, st.v, dv);
+    mg_give_p_dof<T><<<gv,bv,0,S>>>(st.p, p_source, st.v, dv, st.dof, st.vol);
     // 4. v = A_c·p
     coarse_dslash_op(st.v, st.p, lev);
     // 5. alpha = rho / <r_tilde, v>
     cdot(rt, static_cast<const LatticeComplex<T>*>(st.v), _tmp0_);
     mg_give_1alpha<T><<<1,1,0,S>>>(dv);
     // 6. s = r - alpha*v
-    bistabcg_give_s<T><<<gv,bv,0,S>>>(st.s, st.r, st.v, dv);
+    mg_give_s_dof<T><<<gv,bv,0,S>>>(st.s, st.r, st.v, dv, st.dof, st.vol);
     // 7. t = A_c·s
     coarse_dslash_op(st.t, st.s, lev);
     // 8. omega = <t,s>/<t,t>
@@ -4235,6 +4546,9 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaMemcpyAsync(&dv[_lat_4dim_], &coarse_vol_val,
         sizeof(LatticeComplex<T>), cudaMemcpyHostToDevice, S));
 
+    // Block-Jacobi coarse preconditioner: build M^-1 before any graph
+    // capture so the captured iteration sees a stable device pointer.
+    ensure_coarse_jacobi(lev);
     // dev84: capture the SEG-iteration graph BEFORE any other ops this entry
     // (capture scope must contain only the iteration kernels).  MR uses a
     // different recurrence and therefore bypasses the BiStabCG graph.
@@ -6362,19 +6676,27 @@ template <typename T> struct LatticeCloverMultigrid {
       // is already safe for a heterogeneous child hierarchy.
       chebyshev_smooth_fine(out, rt0, mu_pre);
     } else if (use_mr_smoother) {
-      for (int k = 0; k < mu_pre; ++k) {
-        fine_dslash_op(set_ptr->device_vec1, rt0);
-        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
-            set_ptr->device_vec1, 1, rt0, 1, &dv[_tmp0_]));
-        CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
-            set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
-            &dv[_tmp1_]));
-        mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-        mg_mr_update_xr<T><<<blocks, 256, 0, S>>>(
-            static_cast<LatticeComplex<T> *>(out),
-            static_cast<LatticeComplex<T> *>(rt0),
-            static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
-            dv, n);
+      // R3/M1: run the pre-smoothing sweep on the c64 mirror when it is
+      // enabled.  The post-smoothing already runs there; the T-typed loop
+      // here cost 7.36 ms/step against 3.76 ms in c64 (4 steps per cycle,
+      // mu_pre=0 maps to 4, so ~0.7 s over 49 cycles).  The MR step is the
+      // same recurrence, only the precision changes; the outer FGMRES gate
+      // and the independent true residual remain the acceptance test.
+      if (!fine64_pre_smooth(out, rt0, mu_pre, rt0)) {
+        for (int k = 0; k < mu_pre; ++k) {
+          fine_dslash_op(set_ptr->device_vec1, rt0);
+          CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+              set_ptr->device_vec1, 1, rt0, 1, &dv[_tmp0_]));
+          CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+              set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
+              &dv[_tmp1_]));
+          mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
+          mg_mr_update_xr<T><<<blocks, 256, 0, S>>>(
+              static_cast<LatticeComplex<T> *>(out),
+              static_cast<LatticeComplex<T> *>(rt0),
+              static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
+              dv, n);
+        }
       }
     } else {
       for (int k = 0; k < mu_pre; ++k) {
@@ -6407,6 +6729,66 @@ template <typename T> struct LatticeCloverMultigrid {
     mixed_axpy_typed<T>(out, set_ptr->device_vec1, levels[0].vec_sz,
                         std::complex<T>(1, 0));
     checkCudaErrors(cudaStreamSynchronize(S));
+    // mu_post fine smoothing.  Without it the mixed preconditioner is a pure
+    // coarse correction (mu_pre=0 in production): the FGMRES gate rejected
+    // every correction at ~g>=0.9 (logs/v202612120330 R1).  Mirror the S
+    // path's apply_mg_prec(): r = in - A*out, then mu_post MR steps, using
+    // the c64 fine mirror when it is enabled (mixed+fine64).
+    const int mu_post = mg_mu_post();
+    if (mu_post > 0) {
+      if (!fine64_dslash_apply(set_ptr->device_vec1, out))
+        fine_dslash_op(set_ptr->device_vec1, out);
+      LatticeComplex<T> mone(-1, 0);
+      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH, n * _REAL_IMAG_,
+          (T *)in, 1, (T *)rt0, 1));
+      CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &mone,
+          set_ptr->device_vec1, 1, rt0, 1));       // r = in - A*out
+      if (!fine64_post_smooth(out, rt0, mu_post)) {
+        for (int k = 0; k < mu_post; ++k) {
+          fine_dslash_op(set_ptr->device_vec1, rt0);
+          CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+              set_ptr->device_vec1, 1, rt0, 1, &dv[_tmp0_]));
+          CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
+              set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
+              &dv[_tmp1_]));
+          mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
+          mg_mr_update_xr<T><<<blocks, 256, 0, S>>>(
+              static_cast<LatticeComplex<T> *>(out),
+              static_cast<LatticeComplex<T> *>(rt0),
+              static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
+              dv, n);
+        }
+      }
+      checkCudaErrors(cudaStreamSynchronize(S));
+    }
+    if (std::getenv("PYQCU_MG_MIXED_DEBUG") != nullptr) {
+      const int ndbg = static_cast<int>(levels[0].vec_sz);
+      const std::complex<T> ni = fine_dot_host(in, in, ndbg);
+      const std::complex<T> no = fine_dot_host(out, out, ndbg);
+      // Check how well the preconditioner approximates A^-1: A*out vs in.
+      fine_dslash_op(set_ptr->device_vec0, out);
+      checkCudaErrors(cudaStreamSynchronize(S));
+      copy_c(rt0, in, 0);
+      std::complex<T> mone(-1.0, 0.0);
+      CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, ndbg, &mone,
+                                  set_ptr->device_vec0, 1, rt0, 1));
+      const std::complex<T> nres = fine_dot_host(rt0, rt0, ndbg);
+      const std::complex<T> naout =
+          fine_dot_host(set_ptr->device_vec0, set_ptr->device_vec0, ndbg);
+      const std::complex<T> cross = fine_dot_host(in, set_ptr->device_vec0, ndbg);
+      if (rank == 0) {
+        const T in_n = std::sqrt(std::max(ni.real(), (T)0));
+        const T out_n = std::sqrt(std::max(no.real(), (T)0));
+        const T aout_n = std::sqrt(std::max(naout.real(), (T)0));
+        const T res_n = std::sqrt(std::max(nres.real(), (T)0));
+        std::fprintf(stderr,
+                     "PYQCU::MG::MIXED_DEBUG: ||in||=%.3e ||out||=%.3e "
+                     "||Aout||=%.3e ||in-Aout||=%.3e cos=%.3f\n",
+                     in_n, out_n, aout_n, res_n,
+                     cross.real() / std::max(in_n * aout_n, (T)1e-30));
+        std::fflush(stderr);
+      }
+    }
   }
 
   // ==================================================================
@@ -6996,6 +7378,16 @@ template <typename T> struct LatticeCloverMultigrid {
       sect<<"PROF_SECTIONS: fine_iter="<<std::fixed<<std::setprecision(1)
           <<prof_fine_iter_ms<<"ms vcycle="<<prof_vcycle_ms
           <<"ms n_vcycles="<<prof_n_vcycles
+          // FGMRES used to drop the coarse breakdown here; the production
+          // outer solver is FGMRES, so without these fields the V0 profiling
+          // (logs/v202612120024.txt §7) could not attribute the V-cycle cost.
+          <<" coarse_solve="<<prof_coarse_solve_ms
+          <<"ms coarse_vec="<<prof_coarse_vec_ms
+          <<"ms coarse_dslash="<<prof_coarse_dslash_ms
+          <<"ms coarse_halo="<<prof_coarse_halo_ms
+          <<"ms halo_pack="<<prof_halo_pack_ms
+          <<"ms halo_wait="<<prof_halo_wait_ms
+          <<"ms coarse_iters="<<prof_n_coarse_iters
           <<" single_checks="<<fine_dot_single_checks
           <<" pair_checks="<<fine_dot_pair_checks
           <<" mpi_logical_complex_reductions="
@@ -7161,6 +7553,7 @@ template <typename T> struct LatticeCloverMultigrid {
       coarse_breakdown = nullptr;
     }
     if(check_host!=nullptr){cudaFreeHost(check_host);check_host=nullptr;check_dev=nullptr;}
+    for (int i = 0; i < 8; ++i) { F(sit_inv[i]); F(coarse_z[i]); }
     for (int i = 1; i < num_levels; ++i) {
       levels[i].free_all(set_ptr->stream);
       coarse_exchange[i].release();
@@ -7189,6 +7582,13 @@ template <typename T> struct LatticeCloverMultigrid {
       F64(fine64_gauge);
       F64(fine64_vec0); F64(fine64_vec1); F64(fine64_x); F64(fine64_r);
       F64(fine64_tmp);
+      F64(fine64_dot_pair_partials);
+      if (fine64_dot_pair_counter != nullptr) {
+        checkCudaErrors(cudaFreeAsync(fine64_dot_pair_counter,
+                                      fine64_set->stream));
+        fine64_dot_pair_counter = nullptr;
+      }
+      fine64_dot_pair_blocks = 0;
       checkCudaErrors(cudaStreamSynchronize(fine64_set->stream));
       fine64_set->end();
       delete fine64_set;
