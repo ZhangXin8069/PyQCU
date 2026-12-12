@@ -432,6 +432,14 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   `(set_ptrs, set_index)` 键控，必须与 `QcuSession` 同槽使用。
   1-rank L24 smoke：单次 V-cycle 把 Schur 真残差降到 **1.08e-3·‖b‖**、
   84–99 ms，apply 确定性逐位一致；init→apply×2→end 全 0。
+- **强扩展性与分维方向（L24x64，2026-12-12）**：1→4 rank 接近平坦；
+  **t 方向分维最优**（halo 面 = V/L_axis，t=64 最大且是内存最快轴）：
+  4-rank t-only `[1,1,1,4]` solve **2.391 s**（warmup1/repeat3）vs 原
+  现役 `[2,1,2,1]` 3.859 s = **1.61×**（同 4 DCU/同 cache）。8 rank
+  （2 节点）当前不可用：3D 网格 `[2,2,2,1]` 的 fine-only/MG/mixed 全部
+  停滞（3D 角 halo 缺陷），1D t8 跨节点正常但 t 分维 mpio 发布极慢
+  （4 rank ~2 min/170 MB）。mg-grid 2 对照需 E20/mg2 匹配 cache
+  （现有 E16 与 dof 20 不匹配，重建 OOM）。
 - **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
   的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
   （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与
