@@ -670,6 +670,23 @@ public:
       const Real projection_error =
           std::sqrt(mg_norm2(projection_difference, distributed_)) / seed_norm;
       if (std::getenv("KUPL_VERIFY_DUMP") != nullptr) {
+        const LegacyMgLevel<Real> &level_state = levels_[parent + 1];
+        const int64_t level_volume =
+            static_cast<int64_t>(level_state.dims[0]) * level_state.dims[1] *
+            level_state.dims[2] * level_state.dims[3];
+        const int64_t E_state = level_state.E;
+        const Complex<Real> *nn7 =
+            level_state.hop_nn + (7 * E_state * E_state) * level_volume;
+        std::fprintf(stderr,
+                     "VT rank=%d parent=%d dims=%d,%d,%d,%d E=%lld "
+                     "sit0=(%.17g,%.17g) nn7_00_0=(%.17g,%.17g)\n",
+                     params_[kNodeRank], parent, level_state.dims[0],
+                     level_state.dims[1], level_state.dims[2],
+                     level_state.dims[3], static_cast<long long>(E_state),
+                     static_cast<double>(level_state.sitting[0].real()),
+                     static_cast<double>(level_state.sitting[0].imag()),
+                     static_cast<double>(nn7[0].real()),
+                     static_cast<double>(nn7[0].imag()));
         std::fprintf(stderr,
                      "VERIFY_DUMP transition=%d rank=%d size=%zu\n", parent,
                      params_[kNodeRank], coarse.x.size());

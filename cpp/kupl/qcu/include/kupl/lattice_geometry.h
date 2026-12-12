@@ -28,6 +28,14 @@ struct LatticeGeometry {
   // direction.  QUDA exposes only the temporal entry as QudaTboundary; the
   // spatial entries are a PyQCU extension and have no QUDA counterpart.
   std::array<int, kDim> boundary_phase{{1, 1, 1, 1}};
+  // Patch-local hop-sign positions (PYQCU_MG_BOUNDARY_POS): [back, forward]
+  // per direction, -1 disables.  A cyclic overlap patch can hold the twisted
+  // global boundary in its interior, where its own wrap is untwisted, so the
+  // phase must follow these positions instead of the geometry edge.  Empty
+  // for every ordinary lattice (the edge rule applies).
+  std::array<std::array<int, kDim>, 2> hop_position{{{-1, -1, -1, -1},
+                                                     {-1, -1, -1, -1}}};
+  bool hop_position_active = false;
   bool laplacian = false;
   int rank = 0;
   int size = 1;
@@ -59,6 +67,8 @@ struct LatticeGeometry {
     grid = other.grid;
     coord = other.coord;
     boundary_phase = other.boundary_phase;
+    hop_position = other.hop_position;
+    hop_position_active = other.hop_position_active;
     laplacian = other.laplacian;
     rank = other.rank;
     size = other.size;

@@ -102,6 +102,23 @@ LatticeGeometry make_geometry(const int32_t *params,
   };
   LatticeGeometry geometry;
   geometry.boundary_phase = read_boundary_phase(set_ptrs);
+  // Patch-local hop-sign positions for a cyclic overlap patch.  The values are
+  // `back, forward` per direction (the CUDA _HOP_POS_BASE_ layout); -1
+  // disables a direction.  Ordinary lattices leave the variable unset and keep
+  // the geometry-edge rule.
+  if (const char *text = std::getenv("PYQCU_MG_BOUNDARY_POS");
+      text != nullptr && *text != '\0') {
+    int values[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    if (std::sscanf(text, "%d,%d,%d,%d,%d,%d,%d,%d", &values[0], &values[1],
+                    &values[2], &values[3], &values[4], &values[5],
+                    &values[6], &values[7]) == 8) {
+      for (int dim = 0; dim < kDim; ++dim) {
+        geometry.hop_position[0][dim] = values[2 * dim];
+        geometry.hop_position[1][dim] = values[2 * dim + 1];
+      }
+      geometry.hop_position_active = true;
+    }
+  }
 
   int initialized = 0;
   MPI_Initialized(&initialized);

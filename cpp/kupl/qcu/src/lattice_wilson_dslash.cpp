@@ -1361,12 +1361,27 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
   int coordinate[kDim] = {x, y, z, t2};
   bool remote = false;
   int hop_sign = 1;
+  // With explicit hop-sign positions the phase follows the tagged site
+  // instead of the geometry edge: a cyclic overlap patch can hold the twisted
+  // global boundary in its interior, where its own wrap is untwisted and the
+  // twisted hop does not wrap at all, so the sign is keyed on the site rather
+  // than on the wrap.
+  if (geometry_.hop_position_active) {
+    const int site_coordinate =
+        dim == 3 ? geometry_.time_for_parity(x, y, z, t2, target)
+                 : coordinate[dim];
+    if (site_coordinate == geometry_.hop_position[sign > 0 ? 1 : 0][dim]) {
+      hop_sign = geometry_.phase_sign(dim);
+    }
+  }
   if (dim == 3) {
     const int target_time =
         geometry_.time_for_parity(x, y, z, t2, target);
     int moved_time = target_time + sign;
     if (moved_time < 0 || moved_time >= geometry_.local[3]) {
-      hop_sign = boundary_hop_sign(geometry_, 3, sign);
+      if (!geometry_.hop_position_active) {
+        hop_sign = boundary_hop_sign(geometry_, 3, sign);
+      }
       if (geometry_.grid[3] == 1) {
         moved_time =
             moved_time < 0 ? geometry_.local[3] - 1 : 0;
@@ -1381,7 +1396,9 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
     coordinate[dim] += sign;
     if (coordinate[dim] < 0 ||
         coordinate[dim] >= geometry_.local[dim]) {
-      hop_sign = boundary_hop_sign(geometry_, dim, sign);
+      if (!geometry_.hop_position_active) {
+        hop_sign = boundary_hop_sign(geometry_, dim, sign);
+      }
       if (geometry_.grid[dim] == 1) {
         coordinate[dim] =
             coordinate[dim] < 0 ? geometry_.local[dim] - 1 : 0;

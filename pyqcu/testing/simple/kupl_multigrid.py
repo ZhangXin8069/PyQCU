@@ -300,6 +300,35 @@ def _patch_axis(global_extent: int, local_extent: int, coordinate: int,
         f"local={local_extent} block={block}")
 
 
+def _boundary_sign_positions(
+        patch_starts: Sequence[int],
+        patch_extent: Sequence[int],
+        lattice: Sequence[int],
+        phase: Sequence[int]) -> tuple[int, ...]:
+    """Patch-local hop-sign positions for the tagged stencil build.
+
+    Mirrors ``pyqcu/testing/simple/mpi/_distributed_mg_cache.py``: for each
+    direction ``(back, forward)`` site coordinates at which the hop sign
+    applies, or ``(-1, -1)`` when the direction is untwisted or the patch does
+    not contain the global boundary link.  A cyclic overlap patch can hold the
+    twisted global boundary in its interior, where the patch wrap itself is
+    untwisted, so the phase must be applied at these sites.
+    """
+    positions: list[int] = []
+    for axis in range(4):
+        extent = int(patch_extent[axis])
+        if int(phase[axis]) == 1:
+            positions.extend((-1, -1))
+            continue
+        index = ((int(lattice[axis]) - 1 - int(patch_starts[axis]))
+                 % int(lattice[axis]))
+        if index < extent:
+            positions.extend(((index + 1) % extent, index))
+        else:
+            positions.extend((-1, -1))
+    return tuple(positions)
+
+
 def _periodic_window(array: np.ndarray, starts, extents,
                      axes) -> np.ndarray:
     """Cut a periodically wrapped window over the listed axes."""
@@ -728,13 +757,19 @@ def export_ranked_coarse_cache(
 
     stage = time.perf_counter()
     stencil_stats: dict[str, Any] = {}
+    patch_phase = tuple(int(value) for value in identity.get(
+        "boundary_phase", (1, 1, 1, 1)))
     patch_assets = build_coarse_assets(
         gauge_patch, geometry["patch_extent"], mass, kappa, csw, dtype, 2,
         list(dof), list(mg_grid), nv_iters, seed,
         verbose=verbose, local_stencil=True,
         local_stencil_batch_size=batch_size, device_name="cpu",
         setup_stats=stencil_stats, supplied_null_vectors=lonv_patch,
-        validate_galerkin=patch_galerkin)
+        validate_galerkin=patch_galerkin,
+        boundary_phase=patch_phase,
+        boundary_positions=_boundary_sign_positions(
+            geometry["patch_starts"], geometry["patch_extent"], lattice,
+            patch_phase))
     del gauge_patch, lonv_patch
     timings["stencil_seconds"] = time.perf_counter() - stage
     patch_galerkin_error = float(stencil_stats.get("galerkin_relative_error", 0.0))
@@ -1312,6 +1347,14 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             # applyInitQcu; the set_ptrs word then documents the same phase.
             os.environ["KUPL_BOUNDARY_PHASE"] = ",".join(
                 str(int(value)) for value in boundary_phase)
+        if boundary_positions is not None:
+            # A cyclic overlap patch can hold the twisted global boundary in
+            # its interior, where its own wrap is untwisted; make_geometry()
+            # reads the tagged hop-sign positions so every dslash on this
+            # patch (builder and Galerkin gate alike) applies the phase at the
+            # true global boundary sites.
+            os.environ["PYQCU_MG_BOUNDARY_POS"] = ",".join(
+                str(int(value)) for value in boundary_positions)
         set_ptrs = np.zeros(define._SET_PTRS_SIZE_, dtype=np.int64)
         if boundary_phase is not None:
             from pyqcu import tools
@@ -1428,6 +1471,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 timings["galerkin_validation_seconds"] = (
                     time.perf_counter() - stage)
         finally:
+            os.environ.pop("PYQCU_MG_BOUNDARY_POS", None)
             qcu.applyEndQcu(set_ptrs_arg, params_arg)
         values = (null_vectors, hop_nn, hop_diag, sitting)
     else:

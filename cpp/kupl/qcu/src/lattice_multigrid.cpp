@@ -1699,8 +1699,10 @@ void LatticeSet<Real>::build_local_stencil_serial(
       if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
           c_linear == stencil_dump_center && probe == 0) {
         char dump_name[512];
-        std::snprintf(dump_name, sizeof(dump_name), "%s.serial",
-                      stencil_dump_path);
+        int world_rank = 0;
+        MPI_Comm_rank(MPI_COMM_WORLD, &world_rank);
+        std::snprintf(dump_name, sizeof(dump_name), "%s.w%d.serial",
+                      stencil_dump_path, world_rank);
         FILE *handle = std::fopen(dump_name, "a");
         if (handle != nullptr) {
           for (std::size_t hop = 1; hop <= 8 && hop < points.size(); ++hop) {

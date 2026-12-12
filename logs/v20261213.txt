@@ -81,6 +81,13 @@
 
 ### 0.0.4 进行中 / 下一步
 
+- **KUPL 4-rank ranked-cache 缺陷已关闭（2026-12-13 07:0x）**：根因是
+  周期重叠 patch 的 t 边界落在 patch 内部、串行 builder 只在 patch wrap
+  处加相位；已实现 CUDA 同款 `PYQCU_MG_BOUNDARY_POS` 站点相位
+  （`LatticeGeometry.hop_position` + `source_at_delta` 站点判定），
+  4-rank mg2 cache 与 1-rank 串行逐项一致（≤2e-15），verify 0；
+  A/B/C/D 四行回归全 PASS（详见 §1.4 末）。任务 3 剩余：MRHS 逐源残差、
+  t-split 发布、ABI 门（已 PASS）与 `--mixed-coarse` 4-rank（已 PASS）。
 - **deflation（2026-12-13 07:xx，四次尝试全部负结果，代码已回退）**：
   目标是把 null 的 rounds 2–3（占总迭代 ~96%）按当前基 deflate。
   1. **投影 RHS（库 `91179f5e`）**：b' = b − V V† b 后解补空间。内层解
@@ -1041,6 +1048,43 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   （20 KB 仅 manifest，rank 的 "r+" 写未完成——构建行在 verify 失败
   后退出），下一步在 verify 内直接 dump 本地 `hop_nn[7]` 在 site 0 的
   值，与 1-rank cache 的同名条目对比。
+
+**根因与修复（2026-12-13 07:0x，4-rank mg2 verify 0、PASS）**：
+- **根因**：多 rank ranked cache 的 stencil 不是分布式构建，而是每个
+  rank 在**周期重叠 patch** 上跑串行构建（rank 0 的 t patch
+  `patch_start=12`、extent 16，覆盖 global t 12..15,0..11）。反周期
+  时间边界因此落在 **patch 内部**（patch 局部 fine t 3↔4），而 KUPL
+  串行 builder 的相位规则是"patch 自己的 wrap 处乘 `phase_sign`"：
+  patch wrap 在全局 t 11↔12，不是全局边界；真正的边界 hop 在 patch 内
+  **不 wrap**，完全拿不到相位。
+  证据：修复前 patch 构建 center 0 的 t⁺ 列（= cache 原点 block
+  `M[global 0,3]`）= `+0.009972466021504086−0.009103746023738696i`，
+  1-rank 串行全局构建 = `−0.009972466021504084+0.009103746023738698i`
+  （即恰好无相位的值）；四个 rank 的 cache slab 与 1-rank 串行 cache
+  只在 t 边界 hop block 不同（4608 项，`A_c` 与 `R A P` 在 t=0 站点
+  差 4.88e-2）。
+- **修复**（对齐 CUDA 的 `_HOP_POS_BASE_` / `PYQCU_MG_BOUNDARY_POS`
+  机制）：
+  1. `LatticeGeometry` 新增 `hop_position[2][4]`（back/forward，-1 关闭）
+     与 `hop_position_active`；`make_geometry()` 从
+     `PYQCU_MG_BOUNDARY_POS` 解析（与 CUDA 同一环境变量、同一语义）。
+  2. `source_at_delta()`：位置激活时按**站点**判定相位
+     （`site == position` → ×`phase_sign`），与 hop 是否 wrap 无关；
+     未激活时保持原 edge 规则（1-rank 全局与分布式路径逐位不变）。
+  3. KUPL 分支的 `build_coarse_assets()` 在 patch `applyInitQcu` 之前设置
+     该环境变量、`applyEndQcu` 时清除；patch 的 fine dslash 与 stencil
+     因此使用同一相位（patch Galerkin 门仍 PASS，~1e-15）。
+  4. Python 侧 `_boundary_sign_positions()` 与 CUDA
+     `mpi/_distributed_mg_cache.py` 完全一致（同一公式）。
+- **关键坑**：第一版只在 wrap 分支里查位置，4-rank 仍 FAIL——patch 内
+  的真实边界 hop 不 wrap，必须改成站点判定才通过。
+- **验证**：4-rank mg2 ranked cache 四个 rank 的 hnn/sit 与 1-rank 串行
+  cache 逐项一致（maxdiff ≤ 2.0e-15）；C++ verify 0；真残差
+  8.580785e-13（1-rank 参考 8.580791e-13）；status PASS。回归作业
+  75608475：A 1-rank 全局 build（PASS，cache 与旧版 4.2e-17 逐位一致）、
+  B 1-rank forced-distributed 门（PASS，3.5e-17）、C 4-rank mg4
+  （PASS，verify 0，1.3306e-12）、D 4-rank mg2 `--mixed-coarse`
+  （PASS，verify 0，8.5808e-13）。
 
 
 
