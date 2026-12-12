@@ -768,6 +768,33 @@ launch_multigrid_build_null_vectors`，环境变量默认关）**：
 贯穿 H 的 Hermitian 性）；deflation 与 per-block orthonormalization 的
 相容性。
 
+### 0.3.3 probe 批量 dslash 设计（§0.3.1 item 4，下一阶段）
+
+**实测分相**（L24 4-rank in-run，`PYQCU_MG_STENCIL_PROF=1`，serialized）：
+- E16/2e-1（作业 75609013，frontier 最优）：fill 0.118 / dslash1 0.293 /
+  inverse 0.799 / dslash2 0.294 / subtract 0.860 / contract 0.783 s
+  （合计 3.15 s；真实 stencil 4.99 s）。solve 仍 PASS（真残差 5.81e-10）。
+- E20/1e-1（历史日志）：fill 0.15 / dslash1 0.37 / inverse 1.00 /
+  dslash2 0.37 / subtract 1.08 / contract 2.20 s。
+- **结论**：E16 的 dslash1+inverse+dslash2+subtract = **2.25 s** 是
+  item 4 的收益上限；contract 已由 coalescing 降到 0.78 s。
+
+**设计（run-major，probe 循环移入 kernel）**：
+1. 每个 run 一次 launch，kernel 内部循环 E 个 probe：fill → dslash1 →
+   inverse → dslash2 → subtract，gauge（dslash1/2）与 clover
+   （inverse/subtract）每个 run 只读一次（当前是 33×E 次）。
+2. 输出写 E×field 的 **probe 批**；收缩从"33-run 批 + probe-major"改为
+   run-major 累加：q_dev 用 per-run 部分缓冲（或分两组的 contract 累加），
+   避免复数 atomicAdd。
+3. **内存**：probe 批 E×field（E16 × 196 MB ≈ 3.1 GB）+ 现有 33-run
+   schur 批（6.5 GB）+ clover 4.7 GB 仍超 16 GB → 先把 schur 批减半
+   （17 run 一组 + contract 两次累加），即 book 的"先减半"前置项。
+4. **预期**：stencil 4.99 → ~3.5 s（省 ~1.5 s），总 setup 15.0 → ~13.5 s。
+5. **验收门**：分相 + 总 build + 外层 102 it 保持 + 真残差 ≤1e-9；
+   开关默认关（`PYQCU_MG_STENCIL_PROBE_BATCH=1`），失败回退。
+6. **风险**：kernel 内 probe 循环的寄存器/共享内存压力；run-major 收缩的
+   数值顺序改变（contract 累加顺序变化，需与现有 q_dev 逐位或容差对比）。
+
 ## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行；任务 2/3 按 2026-12-12
 22:4x 指示顺延至任务 0 之后）
 
