@@ -873,6 +873,17 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   的 h0..h3 与串行 out0..out3 代数一致）。下一步：对单个 hop 的
   neighbor 源与各方向 gauge 做细粒度 dump（e 的最差项是块内 (1,1,0,0)
   的 spin3/color0）。
+- **根因与修复（2026-12-13 11:2x）**：hop 探针（`q`，最差站点 8 个
+  neighbor 源）显示 **96 项中恰好 12 项不匹配，全部是 dim=3（t）、
+  sign=+1（forward）**。根因：串行 `source_at_delta` 的 t 方向 hop 是
+  **完整时间**的 ±1（`time_for_parity` 求全时 → `moved/2` 映射回压缩
+  坐标），而分布式 `dslash_at`/`dslash_core` 直接对压缩 t2 加 ±1——
+  对一半奇偶性的站点相当于跳了 2 步。**修复**（两处）：按全时 hop
+  计算 neighbor 的压缩坐标。效果：Galerkin 7.293e-02 → **7.477e-03**；
+  逐阶段 dump 在 **center 0 与 t 边界 center 3 全部一致到机器精度**
+  （c 6e-17 / s 4e-16 / e 3e-16 / q 3e-16 / g 0.0）。剩余 7.5e-3 的
+  来源待查（stencil 本身已一致，可能是 C++ Galerkin 检查的其他环节
+  或未采样的中心）；fd 门重跑确认中。
 - **资源口径修正**：本分区 QOS 强制 `QOSMinGRES`，**纯 CPU 作业也必须
   `--gres=dcu` 且每 task 一张**（0 DCU 提交被拒）；此前"纯 CPU 不申请
   gres"的表述与调度器不符，以 `scontrol`/提交实测为准。
