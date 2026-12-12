@@ -116,10 +116,11 @@
   紧容差 [−20.5,18.2]），列残差 ‖Sv‖/‖v‖≈1.05 不随容差下降——eigCG
   所需的"孤立低 Ritz 值"不存在，deflation 路线维持关闭（详见
   §0.3.2 前置诊断）。
-- **probe 批量 dslash（可选小项，受显存限制）**：4 个 onsite/dslash
-  kernel 的 gauge/clover 读按 probe 摊销，但 schur 批已占 6.5 GB
-  （33×196 MB）、patch clover 4.7 GB，L24 单 DCU 16 GB 放不下第二份
-  probe 批；需先把 schur 批减半（17 run 一组、contract 累加），收益 ~1 s。
+- **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
+  onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
+  run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵
+  乘），clover 读降 4× 后墙钟无收益（stencil 3.771→3.842，total 在噪声
+  内，作业 75609444）。代码已回退，详见 §0.3.3。
 - **已关闭**：frontier 扫描（作业 75593490）完成，E16/2e-1 为 setup 最优；
   E16/3e-1 质量崩溃已拒绝；L48 线程关闭；deflation 四次尝试负结果
   （需 eigCG 级改动，转下一阶段）。
@@ -779,21 +780,58 @@ launch_multigrid_build_null_vectors`，环境变量默认关）**：
 - **结论**：E16 的 dslash1+inverse+dslash2+subtract = **2.25 s** 是
   item 4 的收益上限；contract 已由 coalescing 降到 0.78 s。
 
-**设计（run-major，probe 循环移入 kernel）**：
-1. 每个 run 一次 launch，kernel 内部循环 E 个 probe：fill → dslash1 →
-   inverse → dslash2 → subtract，gauge（dslash1/2）与 clover
-   （inverse/subtract）每个 run 只读一次（当前是 33×E 次）。
-2. 输出写 E×field 的 **probe 批**；收缩从"33-run 批 + probe-major"改为
-   run-major 累加：q_dev 用 per-run 部分缓冲（或分两组的 contract 累加），
-   避免复数 atomicAdd。
-3. **内存**：probe 批 E×field（E16 × 196 MB ≈ 3.1 GB）+ 现有 33-run
-   schur 批（6.5 GB）+ clover 4.7 GB 仍超 16 GB → 先把 schur 批减半
-   （17 run 一组 + contract 两次累加），即 book 的"先减半"前置项。
-4. **预期**：stencil 4.99 → ~3.5 s（省 ~1.5 s），总 setup 15.0 → ~13.5 s。
-5. **验收门**：分相 + 总 build + 外层 102 it 保持 + 真残差 ≤1e-9；
-   开关默认关（`PYQCU_MG_STENCIL_PROBE_BATCH=1`），失败回退。
-6. **风险**：kernel 内 probe 循环的寄存器/共享内存压力；run-major 收缩的
-   数值顺序改变（contract 累加顺序变化，需与现有 q_dev 逐位或容差对比）。
+**设计修正（2026-12-13 07:5x，代码核对后）**：原"run-major + per-run
+部分收缩"方案会让收缩重新变成**每 (run, probe) 重读 null 向量**——
+`multigrid_quda_center_contract_runs` 的 33-run 批正是为了把 null 读取
+摊到 33 个 run 上（历史单 run 版本 548 GB、占 stencil 77%）。因此正确
+设计是**保持 probe-major 的 33-run 收缩不变**，只把 **onsite 两相
+（inverse/subtract）按 run 分块批处理**：
+1. 对每个 probe，按 `run_chunk`（如 4）把 run 分组：组内每个 run 先
+   fill + dslash1 到 `src_batch/dslash_batch`（`[example][parity][12]
+   [sites]` 连续布局）；然后**一次 batch=chunk 的 inverse**（clover 读
+   1 次/组）；组内每个 run 做 dslash2；再一次 batch=chunk 的 subtract
+   （clover 读 1 次/组）；最后仍用 33-run 收缩。
+2. 现有 `multigrid_local_onsite_inverse/subtract` 已支持 `batch`
+   参数（`example` 索引 + 连续布局），**无需新 kernel**；dslash/fill
+   仍按 run 调用（gauge 读不变）。
+3. **内存**：chunk×field 的 3 个缓冲（chunk=4、E16 ≈ 2.4 GB）叠加在
+   现有 33-run schur 批（6.5 GB）上 → 约 14 GB，仍在 16 GB 内；
+   chunk=8 会到 ~15.9 GB，不推荐。
+4. **预期**：clover 流量降 chunk 倍 → inverse+subtract 1.66 → ~0.45 s，
+   stencil 4.99 → ~3.8 s，总 setup 15.0 → ~13.8 s。
+5. **实现（2026-12-13 07:5x，已提交代码路径）**：
+   `PYQCU_MG_STENCIL_RUN_CHUNK=<n>`（默认 0 = 原路径逐位不变）；
+   分相计时沿用 `PYQCU_MG_STENCIL_PROF`。
+   `multigrid.cu` 的 tagged S-basis 循环改为：组内 fill+dslash1 写
+   `src_batch/dslash_batch`（`[example][parity][12][sites]` 连续布局）→
+   一次 batch=n 的 `multigrid_local_onsite_inverse`（clover 1 次/组）→
+   组内 dslash2 → 一次 batch=n 的 `multigrid_local_onsite_subtract`
+   （clover 1 次/组）→ 仍走 probe-major 33-run 收缩。chunk=0 时指针、
+   网格与 launch 序列与旧路径完全一致。
+6. **验收门**：分相 + 总 build + 外层 102 it 保持 + 真残差 ≤1e-9；
+   默认关，失败回退。
+7. **风险**：batch 布局的 parity/example 索引必须与 kernel 的
+   `(example*2+parity)*12*local_sites` 一致（已核对）；批处理改变
+   inverse/subtract 的浮点求和顺序（同 site 同 row，顺序不变，应逐位）。
+
+**A/B 验证（作业 75609444，2026-12-13 08:0x，L24 E16/2e-1 4-rank
+in-run，DCU 库 `d24ad390`）**：
+- base（chunk=0）：stencil 3.771 / stencil_total 4.985 / total 15.282；
+  105 it / 5.216e-10；分相 fill 0.118 / dslash1 0.297 / inverse 0.800 /
+  dslash2 0.295 / subtract 0.862 / contract 0.784。
+- chunk4：stencil 3.842 / stencil_total 5.052 / total 15.069；
+  104 it / 5.565e-10；分相 inverse 0.781 / subtract 0.935。
+- **结论：负结果，item 4 关闭**。onsite 两相（inverse/subtract）是
+  **计算受限**（每站点 12×12 复数矩阵乘 ~1728 次复乘），不是 clover
+  带宽受限：把 clover 读取按 run 分块降 4× 后墙钟无收益
+  （inverse 0.800→0.781、subtract 0.862→0.935，总 setup 在噪声内）。
+  book 的"gauge/clover 流量降 20×→2.8 s→0.5 s"带宽假设不成立；
+  probe 批量 dslash 路线同样关闭。
+- **run-to-run 噪声**：同一 chunk=0 配置在 102/105 it（±3）与
+  5.2–5.8e-10 之间波动（null 构建的 MPI 归约非确定性），A/B 不得用
+  单次迭代数差做判据。
+- 代码已回退（`git checkout cpp/cuda/qcu/src/multigrid.cu`），DCU 库
+  重建恢复验证态；生产路径逐位不变。
 
 ## 1. 主线任务（用户 2026-12-12 20:5x 指示，按序执行；任务 2/3 按 2026-12-12
 22:4x 指示顺延至任务 0 之后）
