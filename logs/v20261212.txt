@@ -228,7 +228,10 @@ reliable，184 s）✅。
 restart 10（同点劣 13×）、cmi4（600 打满未收敛）、cmi6（193 s）、
 sm3（333 s）、线搜索前粗修正（precond 比 >1）、E16 直接组装（host OOM）、
 全 Python 粗层（1354 s）、纯 S 版粗解段缩短至 4/2（21–20 s 更差）、
-块对角 Jacobi 粗预条件、丢角 `PYQCU_MG_SKIP_HDG`、legacy mixed c64 粗层。
+块对角 Jacobi 粗预条件、丢角 `PYQCU_MG_SKIP_HDG`、legacy mixed c64 粗层、
+**真块 BiCGStab 外层（P2，2026-12-12）**：L24 4 自旋源上递归残差
+1.26→0.25→2e2→NaN（rcond 1e-10/1e-12 同），合成 SPD 与参考实现一致
+（x 差 4e-7）排除实现错误——块变体的宽谱失效；多源生产保留 MRHS。
 
 ## 8. 资源台账（2026-12-11 下午–夜间摘要）
 
