@@ -65,19 +65,39 @@
 
 ### 0.0.4 进行中 / 下一步
 
-- **deflation（下一大项，目标 ≤12 s）**：内层迭代数由谱展宽决定，热启动
-  无效；要再降 null 只能按当前基做 deflation（QUDA eigCG 思路）：
-  每轮用上一轮的正交基投影 RHS（b' = b − V V† b），解补空间后按 Ritz
-  值重建 x = y + V(c/λ)；Ritz 值用 `applyCloverBistabCgDslashQcu` 的
-  逐列 Rayleigh 商估计（E 次应用/轮，相对 2875 次迭代可忽略）。预计
-  rounds 2–3 迭代降 2–3×，null 8.8→3–4 s，wall ~10 s（0.3–0.4× QUDA）。
-- **probe 批量 dslash（备选，受显存限制）**：4 个 onsite/dslash kernel
-  的 gauge/clover 读按 probe 摊销，但 schur 批已占 6.5 GB（33×196 MB）、
-  patch clover 4.7 GB，L24 单 DCU 16 GB 放不下第二份 probe 批；
-  需先把 schur 批减半（17 run 一组、contract 累加），收益 ~1 s，
-  优先级低于 deflation。
+- **deflation（2026-12-13 07:xx，四次尝试全部负结果，代码已回退）**：
+  目标是把 null 的 rounds 2–3（占总迭代 ~96%）按当前基 deflate。
+  1. **投影 RHS（库 `91179f5e`）**：b' = b − V V† b 后解补空间。内层解
+     跑到 **713 次迭代**（残差 1e-13 仍不满足 2e-1 相对门）——投影后
+     ‖b'‖ 远小于 ‖b‖，相对容差变成对舍入误差的追逐；按 ‖b‖/‖b'‖ 放大
+     atol 只降到 617，因为求解器默认**随机初值**（初始残差 O(1)）。
+  2. **投影 + 零初值（库 `16835137`）**：null 8.9→4.6 s 但**外层 2000 it /
+     残差 5.1e-9 未过门**——反迭代第 r 轮的 RHS 恰是当前基向量的正交化
+     结果，投影把它**整体消掉**（不动点），基不再纯化。
+  3. **残差形式（库 `58730859`）**：x0 = V(c/λ)、r = b − S x0、解 S δ = r。
+     内层解 1–33 次，但外层 **1862 it**：r 仍含基内耦合，且按 ‖b‖/‖r‖
+     放大的 atol 让修正解提前退出。
+  4. **完整 deflated refinement（库 `39fb3512`）**：再把 r 投影、按 Ritz
+     重建 V(c_r/λ)。内层解全部 1–23 次，null 8.9→6.5 s，但外层 **1795 it**
+     ——重建项 V(c_r/λ) 以 S V_j = λ_j V_j 为前提，基向量越不接近本征
+     向量，注入的低模误差越大，正好污染 coarse 基。
+  **结论**：朴素 Ritz 重建与反迭代结构不相容；要 deflate 必须实现
+  **Rayleigh–Ritz 更新（eigCG 式）**——把投影矩阵 V†SV 对角化、每轮更新
+  Ritz 向量/值，而不是用固定 λ 重建。属下一阶段的大改动（预计 1–2 天
+  工作量），本轮不做；deflation 代码已完整回退，库恢复为已验证的
+  `76e17471`（源码与 commit 2e2468ec 一致，重建后 sha256 相同）。
+- **probe 批量 dslash（可选小项，受显存限制）**：4 个 onsite/dslash
+  kernel 的 gauge/clover 读按 probe 摊销，但 schur 批已占 6.5 GB
+  （33×196 MB）、patch clover 4.7 GB，L24 单 DCU 16 GB 放不下第二份
+  probe 批；需先把 schur 批减半（17 run 一组、contract 累加），收益 ~1 s。
 - **已关闭**：frontier 扫描（作业 75593490）完成，E16/2e-1 为 setup 最优；
-  E16/3e-1 质量崩溃已拒绝；L48 线程关闭。
+  E16/3e-1 质量崩溃已拒绝；L48 线程关闭；deflation 四次尝试负结果
+  （需 eigCG 级改动，转下一阶段）。
+- **当前交付状态**：L24 生产 4 rank in-run build **E16/2e-1 = 15.0 s**
+  （0.47× QUDA 总量 / 0.62× MG 本体，102 it）；质量优先
+  **E20/1e-1 = 26.9 s**（0.84× / 1.12×，64 it）。距"MG 本体一半"
+  （≤12 s）还差 ~3 s，剩余路径只有 eigCG 级 deflation 或更深的
+  算法改动；本批不再扩大范围。
 
 ### 0.0.5 历史明细（保留全部证据）
 
