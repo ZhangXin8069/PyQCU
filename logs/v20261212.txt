@@ -355,3 +355,25 @@ cache 时不需要它，构建新层级时必需。
 - **已知非阻塞**：`pyqcu/testing/kupl/test_pure_kupl_install.py` 在
   venv-torch（setuptools 较新）下报 `project.license` 配置错误——sdist
   构建用隔离环境通过，属既有环境差异，不是 0.1.31 代码问题。
+
+## 10. 下一阶段候选（待用户指示；未启动）
+
+本大阶段已关闭（stab70 / PyPI 0.1.31）。以下方向均有现成依据，但**在用户
+明确立项/更新任务书之前不启动**：
+
+1. **KUPL-QCU 同步**（任务书已明确为下一阶段任务）：S 版最佳 set、c64
+   cache 格式、two-stage/MRHS 语义与 ABI 同步清单已定稿在
+   `docs/mg_legacy_tune_20261212.md` §9 与 `logs/v202612120330.txt` §6.2；
+   含 `pyqcu.h` ⇄ `qcu_api.pxd` ⇄ `qcu.pyx` ⇄ `pyqcu/kupl/qcu.py` 的
+   同步门与已知差异清单。
+2. **继续压缩 10× 差距**（当前 3.5×，距 1.34 s 约 2.85×）：结构性瓶颈
+   是每 cycle 的 fine matvec/后平滑与 coarse_solve（见
+   `logs/v202612120024.txt` §1.1/§4.8）。候选：更强粗空间（A 版/9 块，
+   研究级，当前仅参考）、更便宜平滑算子、粗层 halo 与粗解段继续优化。
+3. **P4 常驻 worker**（每作业 ~25 s 启动/设置摊销）与 **P5 跨源低模
+   重用**（预期 10–20%）——均为已评估、待立项项。
+4. **P6 已实测 no-go**（KUPL L24 单解 15.63 s vs DCU 3.82 s，阈值
+   ≤11.5 s 不满足），除非 KUPL 生产口径单解显著变快，否则不再评估。
+
+约束不变：Strict-MG 事实弃用（除非用户强制）；A 版 P0/P1/P2 仅参考、
+始终顺延；任何新作业遵守资源纪律与监视器规则。
