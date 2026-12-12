@@ -86,8 +86,10 @@
   处加相位；已实现 CUDA 同款 `PYQCU_MG_BOUNDARY_POS` 站点相位
   （`LatticeGeometry.hop_position` + `source_at_delta` 站点判定），
   4-rank mg2 cache 与 1-rank 串行逐项一致（≤2e-15），verify 0；
-  A/B/C/D 四行回归全 PASS（详见 §1.4 末）。任务 3 剩余：MRHS 逐源残差、
-  t-split 发布、ABI 门（已 PASS）与 `--mixed-coarse` 4-rank（已 PASS）。
+  A/B/C/D 四行回归全 PASS（详见 §1.4 末）。任务 3 的其余判据同日闭合：
+  MRHS 逐源真残差（75608776，max 9.907e-7 ≤1e-6，shared 2.976×）、
+  t-split 发布（已镜像）、halo 面守卫（KUPL 无等价缺陷）、ABI 门（PASS）、
+  `--mixed-coarse` 4-rank（PASS）。
 - **deflation（2026-12-13 07:xx，四次尝试全部负结果，代码已回退）**：
   目标是把 null 的 rounds 2–3（占总迭代 ~96%）按当前基 deflate。
   1. **投影 RHS（库 `91179f5e`）**：b' = b − V V† b 后解补空间。内层解
@@ -1086,6 +1088,28 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   （PASS，verify 0，1.3306e-12）、D 4-rank mg2 `--mixed-coarse`
   （PASS，verify 0，8.5808e-13）。
 
+**KUPL 等价检查（2026-12-13 07:1x）**：
+- **halo 面守卫**：CUDA 的缺陷是 8-rank 面大小非 128 倍数时尾部线程越界；
+  KUPL 的 `pack_fermion_face`/`post_fermion_halo` 是 CPU 精确循环
+  （`face_site < half_sites / surface_extent(dim)`，`omp_chunk` 只切分精确
+  计数，没有 128 线程块与尾部线程概念）——**无等价缺陷**
+  （`lattice_wilson_dslash.cpp:987-1035` 代码核对）。
+- **t-split 发布分块**：`pyqcu/testing/simple/kupl_residual.py:323-334`
+  已按 slab 对齐 chunks（`chunks=(1,1,*local_shape)`）走 mpio 写，
+  与 CUDA 侧 0.175 s 的修复一致——**已镜像，无需改动**。
+
+**MRHS 逐源真残差（作业 75608776，2026-12-13 07:1x）**：
+按 `kupl_mrhs.py` 文档配置（8³×16 c128、mass 0.05、dof 12/24、
+levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
+- **PASS**，逐源相对真残差 6.889e-7 / 9.907e-7 / 9.266e-7 / 9.721e-7
+  （max 9.907e-7 ≤ 1e-6）；shared 层级 setup 19.72 s、4 源合计 38.01 s，
+  相对 4 次 fresh 层级 **2.976×**；shared vs separate 解逐源最大绝对差
+  3.16e-7 / 5.36e-5 / 5.04e-5 / 4.34e-5（同 atol 下不同层级的正常差异）。
+- **负结果记录**：首次尝试（random gauge、mass −0.277、dof 12/12、
+  atol 1e-8）FGMRES 停滞在真残差 8.97（restart≥1 `preconditioner=0`）
+  ——近临界质量 + E12 粗空间不是有效 MRHS 配置，改用文档配置后收敛；
+  不得把该配置当作 MRHS 回归输入。
+
 
 
 
@@ -1293,6 +1317,10 @@ L32 的墙钟增长主要来自外层迭代数 60→73 与单次迭代成本（�
 | 75591528 | 任务 0：**L48 采样（gauge-direct + 分块交换 + host 拷贝释放，54G/node）** | 8 task / 32 CPU / 8 DCU | 4:11 | **FAIL：OUT_OF_MEMORY**（task 3，null 阶段 LOOP 79–101 时 oom_kill；MaxRSS 6.7 GB 后继续增长）。worker 直接读原文件 slab、batch 脚本不 materialize 已生效，但 null 阶段 host 峰值仍超 13.5 GB/task。**L48 in-run 在本环境不可行**；用户 04:1x 指示 L48 收尾，后续重点 L24/L32 |
 | — | 分块交换实现（2026-12-13 04:0x） | — | 已实现 | `_exchange_lonv_patch` 改为 chunk=16 的 Alltoallv 流式交换：send/recv 缓冲从 ~2 GB 降到 ~0.13 GB；两侧按全局块坐标排序对齐 chunk；chunk 数用全局 allreduce(MAX) 统一（Alltoallv 为集合操作）。L24 回归：build 30.3 s、exchange 1.09 s 不变、67 it / 4.51e-10；假 comm 单测 4 几何 PASS |
 | 75589906 | 任务 0：tile-4 的 1-rank dump 对照 | 1 task / 4 CPU / 1 DCU | ~3 min | PASS 57 it / 4.667e-10；stencil 24.0（tile-8 23.2）；dump bit 相同 |
+| 75608475 | 任务 3：KUPL patch 边界相位修复回归（A 1-rank 全局 / B 1-rank fd / C 4-rank mg4 / D 4-rank mg2 mixed） | 4 task / 16 CPU / 4 DCU | 0:55 | **四行全 PASS**：A/B cache 与旧版 4.2e-17 / 3.5e-17；C verify 0 / 1.3306e-12；D verify 0 / 8.5808e-13 |
+| 75608579 | 任务 3：清理调试打印后的最终库 4-rank mg2 复跑 | 4 task / 16 CPU / 4 DCU | 0:35 | PASS verify 0 / 8.5808e-13 |
+| 75608670 | 任务 3：KUPL MRHS 首次（random gauge，mass −0.277，dof 12/12，atol 1e-8） | 1 task / 4 CPU / 1 DCU | 1:00 | **FAIL**：FGMRES 停滞（真残差 8.97、restart≥1 preconditioner=0）——近临界质量 + E12 粗空间不是有效配置 |
+| 75608776 | 任务 3：KUPL MRHS 逐源真残差（文档配置，B=4，shared + separate） | 1 task / 4 CPU / 1 DCU | 3:10 | **PASS**：逐源 6.889/9.907/9.266/9.721e-7（≤1e-6）；shared 38.01 s vs 4×fresh **2.976×**；解差 ≤5.36e-5 |
 
 ### 5.1 任务 1 首轮（生产配置，1 rank / 1 DCU）
 
