@@ -82,7 +82,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 |---|---|
 | `pyqcu-cpp-containers` | cpp/ 四个后端容器目录（cuda 真实现 + cann/dtk/maca 占位）的镜像结构与构建入口索引。 |
 | `pyqcu-cpp-qcu` | cpp/cuda/qcu 主 C++ CUDA 后端：legacy/Strict MultiGrid、逐层 P/R/X/Y/Yhat、MATPC/DIRECT_PC、构建与显存不变量。含**外层 Krylov 决定 MG 成败**的 2×3 消融判据（fine-only × MG × BiCGStab/FGMRES/CA-GCR）、`_MG_MODE_CG_` fail-closed 的稠密谱依据（`γ5S` Hermitian 但不定）与每迭代代价分解。 |
-| `pyqcu-multigrid` | MultiGrid setup 与 cache 的硬性要求：**同端 solve 必须用同端 cache 生成器**（CUDA/KUPL 走各自 `applyMultigridBuildNullVectorsQcu`，禁止用 torch builder 代打；唯一豁免是 transition ≥2 的 `mg_transition`）；setup 慢是缺陷不是约束；2×3 消融是唯一有效的 MG 归因方法；三端 `--outer` 取值不同。 |
+| `pyqcu-multigrid` | MultiGrid setup 与 cache 的硬性要求：**同端 solve 必须用同端 cache 生成器**（CUDA/KUPL 走各自 `applyMultigridBuildNullVectorsQcu`，禁止用 torch builder 代打；唯一豁免是 transition ≥2 的 `mg_transition`）；setup 慢是缺陷不是约束；2×3 消融是唯一有效的 MG 归因方法；三端 `--outer` 取值不同。批量生产小节含 L24 最佳 set（c64 cache、mu6/atol5e-10）、MRHS `--num-src` 4 自旋源实测（2.6× 作业墙钟）、two-stage 的 c64-MG 版、持久 V-cycle ABI（odd-half 约定）与块 BiCGStab 的发散负结果。 |
 | `pyqcu-null-vec` | Legacy-MG null vector 的生成入口、`verify_nullvecs` 四重质量判据（`null_ratios`/`S_lambda_max`/`ortho_*`/`galerkin_rel_diff`）与调参结论：默认 `nv_iters=2, nv_tol=1e-2` 最优，加大 `nv_iters` 构建涨 32 倍而质量仅降 7%，收紧 `nv_tol` 反而退化（0.078→0.171）。含缓存口径与 QCU↔QUDA 对照的已知缺口。 |
 | `pyqcu-cpp-qcu-include` | cpp/cuda/qcu/include 的 24 个模板化 CUDA 头文件；define.h 镜像 params[58]、Strict 槽位和 pyqcu/cuda/define.py。 |
 | `pyqcu-cpp-qcu-src` | cpp/cuda/qcu/src 的 34 个 .cu 启动/模板源，含 apply_multigrid_strict.cu 的 full-coarse/MATPC/R/P/fused FGMRES。 |

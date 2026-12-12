@@ -400,3 +400,42 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   worker 新增 `--gauge-sha256`：rank 0 校验整文件 SHA256 后广播，
   各 rank 用 `read_lime_gauge_slab` 只读本地 QDP slab（已与 memmap
   逐位对照）。生产提交必须带该参数，否则 L48 setup 会超过 10 分钟。
+
+### 批量生产：MRHS、c64 cache、持久 V-cycle（2026-12-12，L24 AC9R 实测）
+
+- **生产最佳 set（2026-12-12）**：c64 构建的 cache
+  `cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（1.03 GB，null 70.3 +
+  stencil 44.0 = **120.7 s** 构建；c128 版 216 s / 2.06 GB），运行时
+  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，FGMRES + MR，
+  mu_pre 0 / mu_post 6、cmi 8、ctol 1e9、restart 5、atol **5e-10**
+  （atol 1e-9 真残差会漂到 0.92–1.26e-9，必须 5e-10）。L24 4 rank
+  t=0 **3.82 s / 4.69e-10**，t=6 3.83 s / 6.22e-10；A/B 与 c128
+  cache 无回归。
+- **MRHS（`solve_case.py --num-src N`，P1 生产默认）**：源 HDF5
+  `data` 为 `[N,4,3,x,y,z,t]`，一个进程/一份 gauge+Clover+层级解 N 源，
+  逐源 `out.srcK.h5`、逐源独立真残差与报告行。L24 4 自旋源
+  （t=0 Laplace 本征矢按 spin 拆分）实测 3.93/3.77/3.84/3.84 s
+  （合计 15.4 s），真残差 5.0–6.3e-10；对比 4 次独立生产运行
+  （~216 s 作业墙钟）约 **2.6×**。注意 `--num-src 1` 不能读
+  批格式源文件（shape 校验会报 `fermion must be [spin,color,x,y,z,t]`），
+  单源请用单源文件。
+- **two-stage（方向 1）**：c64 **MG** 阶段（不是 fine-only）给出 c128
+  初值，抛光 28 cycle；L24 单解 3.727 s（-2.6%），多解摊销
+  **1.96 s/解**（`--two-stage --two-stage-atol 1e-5`）。stage 每 cycle
+  54.6 ms 与 c128 相同，单解收益有限、批量才明显；默认关闭。
+- **持久 MG V-cycle ABI**（`applyCloverMultigridPreconditioner
+  {Init,Qcu,End}Qcu`，CUDA-only、`pyqcu/test/kupl_qcu.py` 的
+  `cuda_only_names` 豁免）：init 用全宇称场基址建层级（b_e/b_o/x_o 按
+  `lat_4dim_SC` 偏移），apply 施加**一次** V-cycle 且参数是
+  **odd-half Schur 向量**（`lat_4dim_SC` 个复数，与内部
+  `apply_mg_prec(Z,V)` 一致），end 析构；注册表按
+  `(set_ptrs, set_index)` 键控，必须与 `QcuSession` 同槽使用。
+  1-rank L24 smoke：单次 V-cycle 把 Schur 真残差降到 **1.08e-3·‖b‖**、
+  84–99 ms，apply 确定性逐位一致；init→apply×2→end 全 0。
+- **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
+  的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
+  （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与
+  `pyqcu/torch/solver/_block_krylov.py` 记载的块路径宽谱失效一致；
+  合成 SPD 对照与参考实现一致（x 差 4e-7），非实现错误。多源生产
+  仍走 MRHS；`--block-solver` 仅实验入口。标量 BiCGStab（B=1）虽能
+  收敛（49 轮/34.2 s），但每轮 2 matvec+2 V-cycle，远慢于 FGMRES。
