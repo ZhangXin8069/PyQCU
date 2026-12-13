@@ -433,8 +433,8 @@ def _boundary_phase(args) -> tuple[int, int, int, int]:
 
 
 def _coarse_dtype(args: Any) -> str:
-    """dtype string of the coarse cache roots of one solve."""
-    return "complex64" if os.environ.get("PYQCU_MG_COARSE_C64") == "1" \
+    """CLI dtype word of the coarse cache roots of one solve."""
+    return "c64" if os.environ.get("PYQCU_MG_COARSE_C64") == "1" \
         else str(args.dtype)
 
 
