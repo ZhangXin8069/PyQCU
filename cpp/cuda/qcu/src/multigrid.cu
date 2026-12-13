@@ -4007,6 +4007,17 @@ int launch_multigrid_transition_setup(
     checkCudaErrors(cudaMemcpy(q_host.data(), q_dev,
                                q_host.size() * sizeof(LatticeComplex<T>),
                                cudaMemcpyDeviceToHost));
+    if (std::getenv("PYQCU_MG_TRANSITION_DEBUG") != nullptr) {
+      std::fprintf(stderr,
+                   "PYQCU::CUDA::MG_TRANSITION_DEBUG: E=%d e=%d Xf=%d Yf=%d "
+                   "Zf=%d Tf=%d Xc=%d Yc=%d Zc=%d Tc=%d q0=(%.6f,%.6f) "
+                   "q1=(%.6f,%.6f) tags0=(%.6f,%.6f)\n",
+                   E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+                   (double)q_host[0].real(), (double)q_host[0].imag(),
+                   (double)q_host[1].real(), (double)q_host[1].imag(),
+                   tags_host[0].real(), tags_host[0].imag());
+      std::fflush(stderr);
+    }
     const size_t coarse = static_cast<size_t>(coarse_volume);
     std::vector<LatticeComplex<T>> w_sit(static_cast<size_t>(E) * E * coarse);
     std::vector<LatticeComplex<T>> w_nn(static_cast<size_t>(8) * E * E * coarse);

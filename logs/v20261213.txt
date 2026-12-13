@@ -1755,6 +1755,17 @@ component/probe、contraction 的 `(parity*e+comp)*sites` 读取、还是
 demux 的 `targets` 索引。诊断开关：`PYQCU_MG_TRANSITION_SKIP_GATES=1`
 （仅诊断用，勿用于生产）。
 
+**q 层诊断（作业 75676926，L8 E4→E2 block2）**：C++ 打印
+`q_host[0]`（run0/out0/probe0/site0）与 `tags[0]`，Python 用同一 lonv
+与同一 LCG 复算同一 q：
+- `tags0`：C++ (-0.939361,-0.073924) = torch (-0.939361,-0.073924) ✓
+  → RNG 正确；
+- `q0`：C++ **(-0.126142,-0.011378)** vs torch **(-0.728236,-0.056288)**
+  ✗ → **q 本身错误**，bug 在 **fill 或 contraction**（demux 与 RNG 已排除）。
+  两者比值非常数（0.173 / 0.202），提示块内求和范围或分量索引错位。
+  **下一步**：在 C++ 打印 `src`（fill 后）与 `schur_run`（dslash 后）的
+  前几个分量，与 Python 同参数值逐项对照，即可区分 fill 与 contraction。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
