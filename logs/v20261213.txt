@@ -1329,6 +1329,14 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   改为只构建这两个（scratch 用完即释放，返回元组里重复填槽），A-basis
   （`PYQCU_MG_NULL_A`）仍构建全部四个；预计峰值从 ~17 GB 降到
   ~12.5 GB。重投 **75624410**。
+  **成功（作业 75629281，2026-12-13 10:50）**：L32 c128 E20/g4/nv3
+  cache **PASS**——4 rank（grid 1,1,1,4）、batch 4、2-Clover、
+  `PYQCU_MG_BLOCK_ORTHO=0`（patch 侧重复正交化会扰动已块正交的分布式
+  基，导致 lonv slab 重建失配；关闭后逐位一致）、/tmp 输出 + cp。
+  文件 4.6 GB（4,891,617,280 B，sha256 `adb177c0…`），
+  reconstruction_verified=true（4/4 rank）；setup 740 s（null 596.9 /
+  lonv 交换 113.1 / stencil 25.8 / 写 3.8 / 读 0.46）。pure-c128 L32
+  行（`l32-pure128-prod.sbatch`，作业 75630610）已提交。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
