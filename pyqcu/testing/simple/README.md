@@ -268,6 +268,7 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `compare_*` | 双后端正确性或三方性能对照 |
 | `benchmark_kupl*.py` | KUPL C++ 算子或 LIME MPI setup/solve 测量 |
 | `build_full_mg_cache.py` | 构建两级 33-tensor MG 缓存 |
+| `nv_ritz_cuda.py` | CUDA null 基的 Ritz 谱诊断（H=V†γ5SV；eigCG/deflation 前提检查，只读，单 task 单 DCU） |
 | `qcu_*2quda_*` / `quda_*2qcu_*` | 显式格式转换 |
 
 ### 共享 setup MRHS 与真混合精度（2026-12-08）

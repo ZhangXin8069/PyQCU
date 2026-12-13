@@ -153,6 +153,24 @@ launcher 用 `dslash_blocks = (sites + threads - 1) / threads` 只覆盖
 **验收**：L8 E4→E2 c128 block-2，sit 1.364e-15 / hnn 1.895e-14 /
 hdg 1.221e-13，C++ 自检 galerkin 1.078e-15。
 
+## deflation/eigCG 路线关闭（2026-12-13 生产尺寸复核）
+
+null 构建占 MG setup 主体（L24 8.8 s / L32 18.5 s），deflation 是最直接的
+候选，但**四次实现全部负结果**（投影 RHS、零初值、残差形式、Ritz 重建；
+详见任务书 §0.0.4），根因是 Schur 补的投影谱没有可用的低 Ritz 谱隙。
+
+2026-12-13 用 `pyqcu/testing/simple/nv_ritz_cuda.py` 在**生产 L24**
+（24³×64、c128、E16、block 4、nv3/1e-2、inner 2e-1、t 反周期）复核：
+Ritz 值跨 `[-10.04, +10.37]`、最小间距 0.454、`|min|/|max| = 0.968`，
+列残差 `‖Sv‖/‖v‖` 全部 1.039–1.040（均匀）——**无谱隙，eigCG 的
+"孤立低 Ritz 值"前提不成立**（此前 8³×16 KUPL 的结论在真实尺寸上
+成立）。H 的厄米性 6.3e-13 说明 γ5 内积实现正确。
+
+**不要再尝试 deflation/eigCG**；剩余优化只能是多项式滤波、不同粗空间
+等更深改动，或接受当前 frontier。诊断脚本注意：`applyInitQcu` 必须在
+`params[_SET_PLAN_] = 2` 下调用（LatticeSet 按 plan 分配 Clover
+send/recv 缓冲；plan 0 初始化后 `pick_up_u_t` 会 VMFault）。
+
 ## 缓存
 
 `build_schur_levels(use_cache=True)` 按 lattice/dof/nv_iters/nv_tol 缓存到
