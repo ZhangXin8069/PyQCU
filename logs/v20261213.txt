@@ -1933,6 +1933,26 @@ E20→E8（子级粗盒 8³×16，c64）：
 
   迭代数完全一致、wall 差 0.1%、残差均 ≤1e-9 → **判据 3 PASS**。
 
+**transition null 容差扫描（2026-12-13 20:3x，作业 75685813，
+4 task / 16 CPU / 4 DCU，负结果）**：transition-2 的 null 构建
+（L2 构建 323.3 s 中的 **213.6 s**）用硬编码相对容差 5e-5，而 L1
+builder 用 2e-1。新增 `--transition-nv-tol`（默认 5e-5 不变；实际值
+记录在 `setup_validation.null_vector_build_tolerance`）并扫描：
+
+| tol | L2 build wall | null（推算） | galerkin | levels=3 | 判定 |
+|---|---|---|---|---|---|
+| 5e-5（基线） | 323.3 s | 213.6 s | 4.28e-6 | **101 it / 5.97e-10** | 参考 |
+| 1e-2 | 145 s | ≈35 s | 3.74e-6 | **2000 it FAIL**（3.74e-8） | 拒绝 |
+| 2e-1 | 105 s | ≈1 s | — | **2000 it FAIL**（4.90e-8） | 拒绝 |
+
+**结论**：transition 的基是**单轮逆迭代**（无轮间正交化），容差放宽
+直接毁掉粗空间；L1 能用 2e-1 是因为它做 3 轮子空间迭代 + 轮间块
+正交化。**容差不是可调项**，213.6 s 是质量必需的代价。L2 构建成本
+= 父 cache 读入 ≈100 s + null 213.6 s + stencil 5.7 s；判据 2
+（<2 min）只能靠**多轮 transition 子空间迭代**（L1 同款）和/或更快
+的父 cache 读入，属下一阶段（本轮不做）。`--transition-nv-tol`
+保留（默认 5e-5，逐位不变），供未来算子复核。
+
 **同轮改动**：
 - transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
   gauge/分布式 builder 同款；已发布 L32 block-2 torch 根实测

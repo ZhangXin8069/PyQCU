@@ -113,7 +113,8 @@ def give_null_vecs(
     null_vecs: torch.Tensor,
     matvec: Callable[[torch.Tensor], torch.Tensor],
     bistabcg: Optional[Callable] = None,
-    normalize: bool = True, ortho_r: bool = False, ortho_null_vecs: bool = False, verbose: bool = True
+    normalize: bool = True, ortho_r: bool = False, ortho_null_vecs: bool = False, verbose: bool = True,
+    tol: float = 5e-5,
 ) -> torch.Tensor:
     from pyqcu.torch import solver
 
@@ -137,14 +138,14 @@ def give_null_vecs(
         if bistabcg is not None:
             print("using custom bistabcg to give null vec......")
             null_vecs[i] -= bistabcg(b=matvec(null_vecs[i]),
-                                     tol=5e-5, verbose=verbose)
+                                     tol=tol, verbose=verbose)
         else:
             # dev84 修复: nv_tol/tol 此前为绝对容差语义 —— 大格子上 ‖Av‖~O(10²-10³)
             # 时 5e-5 绝对值近似精确解, v-A⁻¹(Av)≈舍入噪声, 归一化后得到的是
             # 随机向量而非近零模 (实测 ‖Sv‖/‖v‖≈0.4≈谱 RMS, ρ_V≈0.976,
             # 见 pyqcu/testing/qcu/multigrid/benchmarks/large_volume/report.md §3.2)。改相对容差。
             null_vecs[i] -= solver.bistabcg(b=matvec(null_vecs[i]),
-                                            matvec=matvec, tol=5e-5,
+                                            matvec=matvec, tol=tol,
                                             if_rtol=True, verbose=verbose)
         if ortho_null_vecs:
             # Gram-Schmidt orthogonalization of null_vecs (same optimization).

@@ -491,6 +491,14 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   `PYQCU_MG_TRANSITION_CPP=0` 回退 torch；CPU 永远走 torch。
   构建路径另加中心块条件数门（`gate_sit_condition`），坏 stencil
   不能发布。
+- **transition null 容差不可调（2026-12-13，作业 75685813，负结果）**：
+  transition-2 的 null 构建占 L2 构建 323.3 s 中的 213.6 s，硬编码
+  相对容差 5e-5。新增 `--transition-nv-tol` 后扫 1e-2 / 2e-1：构建
+  分别降到 145 s / 105 s，但 levels=3 均 **2000 it 不收敛**
+  （残差 3.7e-8 / 4.9e-8）。原因是 transition 基只做**单轮**逆迭代，
+  而 L1 builder 是 3 轮子空间迭代 + 轮间块正交化，所以 L1 能用 2e-1。
+  **容差不是可调项**；L2 构建要 <2 min 只能靠多轮 transition 子空间
+  迭代和/或更快的父 cache 读入（≈100 s）。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`

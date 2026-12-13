@@ -384,7 +384,8 @@ def _build_transition_stencil_cpp(lonv, parent_stencil, e_child, e_parent,
 
 def build_transition(
         parent: Mapping[str, Any], geometry: Mapping[str, Any], *,
-        seed: int = 42, verbose: bool = True) -> dict[str, Any]:
+        seed: int = 42, verbose: bool = True,
+        nv_tol: float = NULL_VECTOR_TOLERANCE) -> dict[str, Any]:
     """Run the probe construction for one transition of the chain."""
     import torch
     from pyqcu.torch.tools._multigrid import (
@@ -404,7 +405,7 @@ def build_transition(
     started = time.perf_counter()
     null_vecs = give_null_vecs(
         null_vecs=template, matvec=matvec,
-        verbose=verbose)
+        verbose=verbose, tol=float(nv_tol))
     null_seconds = time.perf_counter() - started
     started = time.perf_counter()
     basis = local_orthogonalize(
@@ -582,7 +583,8 @@ def build_transition_cache(
         parent_root: str | Path, output_root: str | Path,
         parent_lattice: Sequence[int], block: Sequence[int],
         dof: Sequence[int], *, dtype: Any = "c64", device: str = "cpu",
-        seed: int = 42, samples: int = 3, verbose: bool = True
+        seed: int = 42, samples: int = 3, verbose: bool = True,
+        nv_tol: float = NULL_VECTOR_TOLERANCE
         ) -> dict[str, Any]:
     """Build, gate and publish one transition of the Legacy-MG chain."""
     geometry = transition_geometry(parent_lattice, block, dof)
@@ -615,7 +617,8 @@ def build_transition_cache(
             f"{inner['tolerance']:.1e}.  A chain built on this parent is "
             "worthless - change the gauge/mass instead of coarsening it.")
 
-    built = build_transition(parent, geometry, seed=seed, verbose=verbose)
+    built = build_transition(parent, geometry, seed=seed, verbose=verbose,
+                             nv_tol=float(nv_tol))
     tensors = {name: built[name] for name in LEGACY_MG_ASSET_NAMES}
     gram_error = lonv_gram_error(tensors["lonv"], geometry)
     galerkin_error, galerkin_errors = galerkin_relative_errors(
@@ -691,6 +694,7 @@ def build_transition_cache(
         "stencil_offset_count": len(offsets),
         "inner_bicgstab": inner,
         "null_vector_tolerance": NULL_VECTOR_TOLERANCE,
+        "null_vector_build_tolerance": float(nv_tol),
         "timings": built["timings"],
     }
     mg_config = {
