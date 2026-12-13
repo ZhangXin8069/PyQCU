@@ -376,6 +376,60 @@ def _write_distributed_blocked_slab(
         _blocked_slab_selection(name), comm)
 
 
+def _write_rank_slabs_serial_batch(
+    path: Path,
+    entries: list[tuple[str, np.ndarray, tuple[int, ...], Any]],
+    coarse_starts: tuple[int, int, int, int],
+    comm: Any,
+    *,
+    create: bool = False,
+) -> None:
+    """Write every asset slab through rank 0 in ONE HDF5 handle.
+
+    The per-asset ``h5py.File(path, "r+")`` reopen stalls the AC9R Parastor
+    client once the cache file is multi-GB (measured: the L32 c128 build
+    froze right after the 4.03 GB lonv dataset in jobs 75609728/75612197/
+    75614184, both ranks in dlm_wait_schedule), so every dataset shares one
+    handle and one open.  The MPI staging is unchanged: rank 0 receives the
+    other ranks' slabs with the historical per-name tags and writes them.
+    """
+    import h5py
+    import zlib
+
+    rank = int(comm.Get_rank())
+    size = int(comm.Get_size())
+    staged = []
+    for name, local_value, global_shape, selection_builder in entries:
+        tag = 20000 + (zlib.crc32(name.encode("utf-8")) % 10000)
+        meta = comm.gather(
+            (tuple(int(value) for value in coarse_starts),
+             tuple(int(value) for value in local_value.shape)), root=0)
+        staged.append((name, local_value, global_shape, selection_builder,
+                       tag, meta))
+    if rank != 0:
+        for name, local_value, _, _, tag, _ in staged:
+            comm.Send(np.ascontiguousarray(local_value), dest=0, tag=tag)
+        comm.Barrier()
+        return
+    with h5py.File(path, "w" if create else "r+") as handle:
+        for name, local_value, global_shape, selection_builder, tag, meta in \
+                staged:
+            dataset = (
+                handle[name] if name in handle else
+                handle.create_dataset(name, shape=global_shape,
+                                      dtype=local_value.dtype))
+            own = np.ascontiguousarray(local_value)
+            dataset[selection_builder(meta[0][0], meta[0][1])] = own
+            del own
+            for source_rank in range(1, size):
+                starts, slab_shape = meta[source_rank]
+                chunk = np.empty(slab_shape, dtype=local_value.dtype)
+                comm.Recv(chunk, source=source_rank, tag=tag)
+                dataset[selection_builder(starts, slab_shape)] = chunk
+                del chunk
+    comm.Barrier()
+
+
 def _stage_reused_lonv(path: Path, source: Path, comm: Any) -> None:
     """Publish a validated lonv-only HDF5 scratch file into the staged cache."""
     status = 0
@@ -1724,6 +1778,7 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
         asset_names = (
             LEGACY_MG_ASSET_NAMES_WITH_LEFT if len(patch_assets) == 5
             else LEGACY_MG_ASSET_NAMES)
+        asset_entries: list[tuple[str, np.ndarray, tuple[int, ...], Any]] = []
         for index, name in enumerate(asset_names):
             local_value = _asset_patch_view(
                 patch_values[index][0], name, coarse_centers, local_coarse)
@@ -1736,19 +1791,22 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                         output, name, coarse_starts, local_value,
                         local_asset_sha256[name], comm))
                 if not reuse:
-                    _write_distributed_asset_slab(
-                        output, name, local_value, shapes[name],
-                        coarse_starts, comm)
-                    _drop_file_cache(output)
+                    asset_entries.append(
+                        (name, local_value, shapes[name],
+                         _asset_slab_selection(name)))
             elif name == "lonv_l":
                 # Blocked [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt] like lonv, so it needs
                 # the blocked slab writer rather than the last-four-axes one.
-                _write_distributed_blocked_slab(
-                    output, name, local_value, shapes[name],
-                    coarse_starts, comm)
-                _drop_file_cache(output)
+                asset_entries.append(
+                    (name, local_value, shapes[name],
+                     _blocked_slab_selection(name)))
             patch_values[index] = None
-            del local_value
+        # One handle for every dataset: a per-asset reopen of a multi-GB
+        # cache stalls the Parastor DLM (see _write_rank_slabs_serial_batch).
+        _write_rank_slabs_serial_batch(
+            output, asset_entries, coarse_starts, comm)
+        _drop_file_cache(output)
+        del asset_entries
         asset_write_seconds = time.perf_counter() - stage
         del patch_assets, patch_values
         rank_records = comm.gather({

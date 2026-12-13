@@ -1291,14 +1291,18 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   校验阶段**被 Parastor DLM 锁死**——两 rank 停在 `dlm_wait_schedule`
   （`dlm_enqueue_timeout`），partial 文件停在 lonv 的 4.03 GB（c128
   lonv = 20×12×1.048M×16 B）；2026-12-12 的旧 partial 也停在
-  3.8 GB，**可复现**。**根因（2026-12-13 08:1x 复核）**：卡死点是
-  `_drop_file_cache()` 的 `os.open(path, O_RDONLY)`（page-cache 驱逐
-  提示）——两个 rank 在 lonv 4.03 GB 写完后都对刚写完的文件做一次只读
-  open，Parastor DLM 在该 open 上卡住（两 rank 的 fd 均为 `lr-x`、
-  栈为 `dlm_enqueue_timeout`）；`HDF5_USE_FILE_LOCKING=FALSE` 无效
-  （与 HDF5 锁无关，作业 75612197 同样卡死）。修复：`_drop_file_cache`
-  增加 `PYQCU_MG_SKIP_FILE_CACHE_DROP` 开关（默认关），build 作业置 1，
-  重投 **75614184**。完成后接 pure-c128 L32 行
+  3.8 GB，**可复现**。**根因（2026-12-13 08:1x–08:3x 三轮复核）**：
+  卡死点是 **h5py 对刚写完的 4 GB 文件的再次 open**——每个 asset 用
+  独立 `h5py.File(path, "r+")` 打开（`_write_rank_slabs_serial`），
+  lonv（4.03 GB）写完后 hnn 的 reopen 让 Parastor 客户端卡在
+  `dlm_enqueue_timeout`（两 rank 的 fd 均为只读 `lr-x`，栈
+  `dlm_wait_schedule`）。排除项：`HDF5_USE_FILE_LOCKING=FALSE` 无效
+  （75612197 同样卡死）；`_drop_file_cache` 的 `os.open(O_RDONLY)` 也
+  不是唯一原因（75614184 置 `PYQCU_MG_SKIP_FILE_CACHE_DROP=1` 后仍在
+  同一位置卡死）。**修复**：新增 `_write_rank_slabs_serial_batch`——
+  所有 dataset 共用**一个 HDF5 句柄/一次 open**（符合 book 的"单句柄
+  一次写全部 dataset"约定），MPI 分片暂存与 tag 不变；重投
+  **75616181**。完成后接 pure-c128 L32 行
   （`l32-pure128-prod.sbatch`，4 rank / 16 CPU / 4 DCU，warmup 1 +
   repeat 3）。
 
