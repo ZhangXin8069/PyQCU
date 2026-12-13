@@ -632,7 +632,8 @@ def _transition_identity(args, case: dict[str, Any],
     return _coarse_cache_identity(
         args, case, lattice=entry["root_lattice"],
         dof=[entry["parent_e"], entry["child_e"]],
-        nv_iters=1, nv_builder=null_vector_builder())
+        nv_iters=int(getattr(args, "transition_nv_rounds", 1)),
+        nv_builder=null_vector_builder())
 
 
 def _finest_cache_path(args, case: dict[str, Any]) -> Path:
@@ -879,6 +880,8 @@ def _cache_builder_arguments(args, case: dict[str, Any],
         "--mg-grid", *(str(value) for value in entry["block"]),
         "--seed", str(args.seed),
         "--build-device", args.build_device,
+        "--transition-nv-rounds", str(getattr(args, "transition_nv_rounds", 1)),
+        "--transition-nv-tol", str(getattr(args, "transition_nv_tol", 5.0e-5)),
         "--output", entry["output"],
         "--report", entry["report"],
     ])
@@ -898,7 +901,12 @@ def _run_cache_builder(args, case: dict[str, Any],
     else:
         _require_transition_builder(entry)
         command = arguments
-    completed = subprocess.run(command, cwd=REPO, check=False)
+    # The Galerkin transition builder is a single-process tool; the solve's
+    # PYQCU_PROCESS_GRID (e.g. 1,1,1,4) would fail its MPI-size check inside
+    # the child (2026-12-13).
+    environment = dict(os.environ)
+    environment.pop("PYQCU_PROCESS_GRID", None)
+    completed = subprocess.run(command, cwd=REPO, check=False, env=environment)
     if completed.returncode != 0 or not Path(entry["output"]).is_file():
         raise RuntimeError(
             f"coarse-cache build for multigrid transition {entry['transition']} "
@@ -1187,6 +1195,15 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--nv-solve-atol", type=float, default=None,
         help="inner S^-1 tolerance of every null-vector iteration step; "
              "unset keeps the C++ coupling inner atol = --nv-tol")
+    parser.add_argument(
+        "--transition-nv-rounds", type=int, default=1,
+        help=("inverse-iteration rounds of the Galerkin transition basis "
+              "(default 1, the historical single pass); must match the "
+              "round count the supplied L2 root declares in nv_iters"))
+    parser.add_argument(
+        "--transition-nv-tol", type=float, default=5.0e-5,
+        help=("inner inverse-iteration tolerance of the Galerkin transition "
+              "null vectors (default 5e-5, the historical value)"))
     parser.add_argument(
         "--nv-smooth-steps", type=int, default=0,
         help=("smoothed-aggregation null basis: run exactly this many fixed "

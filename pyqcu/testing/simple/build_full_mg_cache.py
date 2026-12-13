@@ -108,7 +108,8 @@ def _call_transition_builder(builder: tuple[str, Any], parent_cache: Path,
                              block: Sequence[int], parent_e: int, child_e: int,
                              output: Path, *, level: int, dtype: str,
                              device: str, seed: int,
-                             nv_tol: float = 5.0e-5) -> Any:
+                             nv_tol: float = 5.0e-5,
+                             nv_rounds: int = 1) -> Any:
     """Call the bridge builder, forwarding only the keywords it declares.
 
     ``build_transition_cache`` needs the parent lattice and block and derives
@@ -123,6 +124,7 @@ def _call_transition_builder(builder: tuple[str, Any], parent_cache: Path,
         "device": device,
         "seed": int(seed),
         "nv_tol": float(nv_tol),
+        "nv_rounds": int(nv_rounds),
         "level": int(level),
         "parent_e": int(parent_e),
         "verbose": True,
@@ -207,7 +209,7 @@ def _build_transition(args, parser: argparse.ArgumentParser) -> int:
     result = _call_transition_builder(
         builder, parent_cache, lattice, block, parent_e, child_e, output,
         level=level, dtype=args.dtype, device=args.build_device, seed=args.seed,
-        nv_tol=args.transition_nv_tol)
+        nv_tol=args.transition_nv_tol, nv_rounds=args.transition_nv_rounds)
     elapsed = time.perf_counter() - started
     if isinstance(result, (str, Path)) and \
             Path(result).expanduser().resolve() != output.resolve():
@@ -278,6 +280,13 @@ def main(argv=None) -> int:
              "null-vector gate --nv-tol (1e-4 default) and the production "
              "V-cycle quality.")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--transition-nv-rounds", type=int, default=1,
+        help=("inverse-iteration rounds of the Galerkin transition basis "
+              "(default 1, the historical single pass).  The level-1 builder "
+              "uses three rounds at a loose tolerance; rounds > 1 apply the "
+              "same subspace iteration to the bridge basis and are recorded "
+              "in the identity's nv_iters"))
     parser.add_argument(
         "--transition-nv-tol", type=float, default=5.0e-5,
         help=("inner inverse-iteration tolerance of the Galerkin transition "
