@@ -1628,6 +1628,12 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     levels=2**；若要让 levels=3 进入生产，需要 block-4 上也有有意义
     的 L2（当前 2³×2 退化）或对 block-2 levels=3 再做参数扫描
     （cmi/ctol/mu）。
+  - **block-2 levels=3 配置扫描（作业 75670160，4 task/16 CPU/4 DCU，
+    Elapsed ~6 min）**：cmi 16/24 无影响（101 it / 14.21–14.22 s，
+    与 baseline 14.20 s 相同——L2 求解已足够廉价）；**mu_post 10 使
+    迭代 101→76（−25%）但墙钟 14.20→15.44 s（+9%）**，平滑成本抵消
+    收益（与 L24/L32 既有结论一致）。**最优仍为 baseline（cmi 8 /
+    mu 6）14.20 s**，仍慢于生产 block-4 levels=2（6.39 s）。
   - **顺带修复（levels=3 暴露）**：transition identity 继承父级
     `boundary_phase`/`t_boundary`（`27a74e30`）；混合 c64 链的
     transition 构建/identity 使用粗层 dtype（`f37003d2`/`b6b7d2d0`/
