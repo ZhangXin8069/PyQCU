@@ -1892,9 +1892,10 @@ E20→E8（子级粗盒 8³×16，c64）：
 - **默认切换**：CUDA 设备上 `build_transition` 默认走 C++ tagged 路径
   （`PYQCU_MG_TRANSITION_CPP=0` 显式回退 torch；CPU 仍走 torch）。
 
-**剩余**：正式快速门 30/30 + ABI 门（新库 `508518d6` 之后需重跑）；
-`data/l32-prod` 的 L2 根可在快速门后替换为 C++ 构建版本（当前两棵根
-在 solve 上等价，替换前需保留 A/B 记录）。
+**剩余（19:5x 更新）**：无。快速门 30/30 已跑（见下），block-4 层级
+A/B 已补；`data/l32-prod` 的 L2 根**保留已发布的 torch 版本**（与
+C++ 根在 solve 上等价，替换无收益且会动已验证产物；C++ 根已是默认
+构建器，未来重建自然使用）。
 
 **最终门（作业 75683129，1 task / 4 CPU / 1 DCU / Elapsed 3:05）**：
 正式快速门 **30/30 PASS，0 SKIP，0 FAIL**（165.8 s，含 ABI 门）；
