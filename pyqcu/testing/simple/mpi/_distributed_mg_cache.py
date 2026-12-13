@@ -1704,10 +1704,12 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
         stage = time.perf_counter()
         if args.reuse_lonv is None:
             assert local_lonv is not None
+            published_lonv_sha256 = logical_array_sha256_chunked(local_lonv)
             _create_distributed_lonv(
                 output, local_lonv, shapes["lonv"], coarse_starts, comm)
             del local_lonv
         else:
+            published_lonv_sha256 = None
             reused_source = Path(comm.bcast(
                 str(resolve_path(
                     args.reuse_lonv, args.reuse_lonv.expanduser()))
@@ -1952,7 +1954,9 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                         f"{tuple(coordinate[axis] * local_coarse[axis] for axis in range(4))} "
                         f"shape={cache_slab.shape} "
                         f"cache_sha={logical_array_sha256(cache_slab)[:16]} "
-                        f"local_sha={local_asset_sha256[name][:16]}",
+                        f"local_sha={local_asset_sha256[name][:16]} "
+                        f"published_lonv_sha="
+                        f"{str(published_lonv_sha256)[:16]}",
                         flush=True)
                     break
                 del cache_slab
