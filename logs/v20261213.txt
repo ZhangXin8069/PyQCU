@@ -194,12 +194,16 @@
   （wall stencil 13.8 s；其余为 demux/传输/真实重叠差）。
   L24 同口径：fill 0.118 / dslash1 0.293 / inverse 0.799 /
   dslash2 0.294 / subtract 0.860 / contract 0.783。
-  **下一目标（未开始）**：subtract（2.90 s）与 inverse（2.63 s）——
-  subtract 对每个 (example,row) 重读 12×12 的 Clover-odd
-  （`source[(row*12+col)*sites+site]`，列间 stride = sites），可按
-  站点把 144 个复数 stage 到 shared 并在 batch 上摊销；inverse 是
-  逐站点 12×12 复矩阵求逆，可评估 6×6 块结构门控（Clover 是
-  块对角的，AGENTS 的 legacy 6×6 检测思路可复用）。
+  **下一目标的成本性质（2026-12-13 23:3x 分析）**：tagged 方案对
+  33 runs × E probes **各做一遍全局部场流水线（528 次）**；subtract
+  每次读 12×12 Clover-odd（144 个场 × 局部体积，L32 4 rank 约
+  1.2 GB）→ 合计 **~640 GB** 的 Clover 流量，是 2.9 s 的主体（读
+  已跨线程 coalesced，不是索引问题）。因此 subtract 的优化必须是
+  **跨 528 次调用的摊销**（例如把 Clover 按站点 stage 到 shared 并
+  一次处理多个 run/probe，或把 subtract 融合进 contract 的批量
+  收缩），不是单调用内的重组。inverse（2.63 s）是逐站点 12×12 复
+  矩阵求逆，可评估 6×6 块结构门控（Clover 块对角，AGENTS 的
+  legacy 6×6 检测思路可复用）。两者均**未开始**。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵
