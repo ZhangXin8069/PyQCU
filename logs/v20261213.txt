@@ -320,6 +320,30 @@
   整数除法。进一步降本需重写 reduction（warp 级 comp 归约，
   需接受末位求和顺序变化）或提高占用（tile 2 → 15.4 KB），
   留作下一批，不在本批继续。
+- **L32 L2 transition 复测与「stencil A/B 0.149」的澄清（2026-12-14
+  01:2x，作业 75703695，4 task/16 CPU/4 DCU，Elapsed 2:35，库
+  4cea8c11）**：默认门控构建 **cpp_rc=0 / build_wall=42 s**，自检
+  **galerkin 4.549e-06 / gram 1.729e-06 / 33 offsets**；levels=3 解
+  107 it / 5.412e-10 / 15.02 s（C++ 根）与 101 it / 5.515e-10 /
+  14.20 s（torch 根），两行均 PASS——与历史「C++ 内层默认 107 it /
+  15.086 s」一致。
+  **重要澄清**：本作业的 stencil 对比 vs 已发布 torch 根给出
+  sit 1.489e-01 / hnn 9.337e-02 / hdg 1.108e-02，**不是回归**：
+  1. 已发布 torch 根的 on-disk logical sha256 与其 manifest 逐项
+     一致（sit 78a5f6e5、hnn 05c3e8c0、hdg 3a5edf1a、lonv
+     56c1241b）——参考根无损；
+  2. 历史 6.95e-6 的 A/B（作业 75682661）来自 **torch 内层**
+     C++ 构建（manifest `setup_backend: python-torch`，
+     `lonv` sha 56c1241b = torch 根的基），所以两者自然一致；
+  3. 融合 C++ 内层（当前默认，2026-12-13 晚起）构建的基不同
+     （`lonv` sha **709b57ac**），stencil 因此与 torch 根差 0.15
+     量级，等价地 levels=3 迭代 107 vs 101（历史已记录并接受）；
+  4. galerkin 自检（4.549e-06，与历史融合内层构建逐位同值）
+     才是融合根的验收判据——它用同一基在 Python 侧独立重算
+     R·op·P。
+  **文档口径需修正**：`docs/mg_transition_builder_20261213.md`
+  的「L32 stencil A/B 6.95e-6」只属于 torch 内层构建，不代表
+  当前默认。
 - **本批最终账（L32 levels=2，block-4，4 rank）**：stencil
   **15.1 → 6.6 s（2.3×）**、stencil_total **18.86 → 10.9 s**；
   相位 fill 0.25 / dslash1 0.72 / inverse 1.33 / dslash2 0.72 /

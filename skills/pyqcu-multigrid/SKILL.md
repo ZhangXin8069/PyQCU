@@ -556,6 +556,14 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   注意 `quda_setup_null_index` 的恒等式：blocked 元组
   [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt] 的 C-order 展平就是
   细格点 plain 索引——可直接换用，代价为零。
+- **融合内层 vs torch 根的 stencil 不可直接比（2026-12-14）**：
+  「L32 stencil A/B 6.95e-6」只属于 **torch 内层**构建（其 `lonv`
+  sha 与 torch 根相同）。融合 C++ 内层（当前默认）的基不同
+  （`lonv` sha 709b57ac vs 56c1241b），stencil 与 torch 根差
+  1.5e-1 量级**不是缺陷**；融合根以 galerkin 自检（4.55e-6）和
+  levels=3 迭代数（107 vs 101，均 PASS）验收。比对参考根前
+  先用 `logical_dataset_sha256` 核对 on-disk 数据与 manifest
+  是否一致（torch 根 78a5f6e5 等逐项一致）。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`

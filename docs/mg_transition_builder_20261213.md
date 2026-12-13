@@ -88,7 +88,8 @@ const int dslash_blocks = (sites * e + threads - 1) / threads;
 | L8 c128 E4→E2 block-2 A/B | sit 1.364e-15 / hnn 1.895e-14 / hdg 1.221e-13（门 ≤1e-10）；C++ galerkin 1.078e-15 |
 | L24 c128 E12→E8 block-2（生产 block-2 L1） | galerkin **2.802e-10**、gram 1.998e-15、33 offsets；setup 14.82 s（null 12.53 / stencil **2.11 s**） |
 | L32 c64 E20→E8 block-2（近生产） | **最终默认路径构建 39–40 s**（probe 6.6 s；C++ 内层）；torch 根 2364.6 s → **~60×**；stencil 段 2150.9 → 5.72 s（**376×**）。优化前的 323.3 s（torch 内层）作为对照 |
-| L32 stencil A/B（c64） | 绝对差 sit 6.95e-6 / hnn 1.06e-5 / hdg 1.96e-5（c64 舍入级；hdg 块本身只有 \|max\| 1.05e-2，故相对值 1.9e-3 被小尺度放大） |
+| L32 stencil A/B（c64，**torch 内层**构建） | 绝对差 sit 6.95e-6 / hnn 1.06e-5 / hdg 1.96e-5（c64 舍入级；hdg 块本身只有 \|max\| 1.05e-2，故相对值 1.9e-3 被小尺度放大） |
+| L32 stencil vs torch 根（c64，**融合 C++ 内层**，当前默认；2026-12-14 复测） | sit 1.49e-1 / hnn 9.34e-2 / hdg 1.11e-2 —— **基不同**（融合内层的 `lonv` sha 709b57ac vs torch 根 56c1241b），**不是缺陷**；融合根的验收判据是 galerkin 自检 4.55e-6 与 levels=3 的 107 it / 5.4e-10（torch 根 101 it），历史已按迭代数接受 |
 | L32 levels=3 solve（同一 L1，两棵 L2 根） | C++ 根 **101 it / 5.967e-10 / 14.1769 s**；torch 根 **101 it / 6.320e-10 / 14.1628 s** |
 | L32 levels=3（C++ 内层默认，作业 75687758） | **107 it / 5.662e-10 / 15.086 s**（+6% 迭代换取 8.1× 构建） |
 | L24 生产形状链（c64 E16 block-2 nv3 L1 → E16→E8，dof 12 16 8，4 rank） | 构建 **30 s**；levels=3 **89 it / 5.327e-10 / 4.578 s**（L24 首个可用 levels=3 行） |
