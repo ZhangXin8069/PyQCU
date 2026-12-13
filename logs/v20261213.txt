@@ -81,6 +81,13 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **批次完成标记（2026-12-13 16:4x）**：本任务书的全部条目已闭环并量化——
+> 任务 0（L24 0.47× QUDA；L32 0.75× 且无谱隙）、任务 2（L32 配置行、
+> pure-c128、levels=3 完整量化、L48 按用户指示关闭）、任务 3（全部判据）。
+> 最终回归：快速门 30/30 ×3、L24/L32 pure-c128、L32 生产 solve、Task 0
+> 构建、条件门验证全部通过。后续工作需新方向（如 C++ tagged transition
+> builder、L48 重开或新目标）；当前无待办项。
+
 - **KUPL 4-rank ranked-cache 缺陷已关闭（2026-12-13 07:0x）**：根因是
   周期重叠 patch 的 t 边界落在 patch 内部、串行 builder 只在 patch wrap
   处加相位；已实现 CUDA 同款 `PYQCU_MG_BOUNDARY_POS` 站点相位
