@@ -198,12 +198,17 @@
   33 runs × E probes **各做一遍全局部场流水线（528 次）**；subtract
   每次读 12×12 Clover-odd（144 个场 × 局部体积，L32 4 rank 约
   1.2 GB）→ 合计 **~640 GB** 的 Clover 流量，是 2.9 s 的主体（读
-  已跨线程 coalesced，不是索引问题）。因此 subtract 的优化必须是
-  **跨 528 次调用的摊销**（例如把 Clover 按站点 stage 到 shared 并
-  一次处理多个 run/probe，或把 subtract 融合进 contract 的批量
-  收缩），不是单调用内的重组。inverse（2.63 s）是逐站点 12×12 复
-  矩阵求逆，可评估 6×6 块结构门控（Clover 块对角，AGENTS 的
-  legacy 6×6 检测思路可复用）。两者均**未开始**。
+  已跨线程 coalesced，不是索引问题）。**摊销尝试（已回退）**：把
+  subtract 移出 run 循环、按 `run_group` 一次处理——**不成立**：
+  subtract 的 `source` 参数是**当前 run 的已填充奇数场**（`src`，
+  每次 fill 重写），不是 dslash2 输出（输出是 `schur`，原地
+  `schur = clover_odd·src - kappa2·schur`）；批量调用会读到陈旧
+  的 src。正确的摊销需要 **batched src**：fill 把每个 run 的源场写进
+  `src_batch + group_index*field`、subtract 以 `batch=group_runs`
+  读同一批；fill 核与 src 分配都要加 example 维，属于较大改动，
+  **未开始**（本轮代码已回退，库重建回原状）。inverse（2.63 s）
+  是逐站点 12×12 复矩阵求逆，可评估 6×6 块结构门控（Clover 块
+  对角，AGENTS 的 legacy 6×6 检测思路可复用）。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵
