@@ -3509,17 +3509,30 @@ int launch_multigrid_quda_setup(
       // the 48 KB launch limit).  Above 48 KB the opt-in attribute is set
       // once per instantiation.
       constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
+      // Size the shared request by the ACTUAL group (`run_group`), not the
+      // full 33-run batch: the kernel's layout uses `runs`, so the old
+      // 33-run request (47,040 B at c128 E20) only wasted headroom against
+      // the device's default dynamic-shared limit.  The attribute is set
+      // unconditionally (once per instantiation) because DTK can otherwise
+      // accept the launch while serving less shared memory than requested,
+      // which corrupts the contraction buffers (rank-dependent 10-100x
+      // stencil magnitudes, L32 c128, 2026-12-13).
       const int contract_runs_shared = static_cast<int>(
-          (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
-           e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));
-      constexpr int kStaticSharedLimit = 48 * 1024;
-      if (contract_runs_shared > kStaticSharedLimit) {
+          (kContractTile * run_group * e + kContractTile * E * e +
+           e * run_group) * sizeof(LatticeComplex<T>));
+      {
+        // The attribute is the per-kernel MAXIMUM; the launch still requests
+        // only contract_runs_shared.  Set it to the full 33-run size so any
+        // later group size stays valid.
+        const int shared_capacity = static_cast<int>(
+            (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
+             e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));
         static bool shared_limit_set = false;
         if (!shared_limit_set) {
           checkCudaErrors(cudaFuncSetAttribute(
               multigrid_quda_center_contract_runs<T>,
               cudaFuncAttributeMaxDynamicSharedMemorySize,
-              contract_runs_shared));
+              shared_capacity));
           shared_limit_set = true;
         }
       }
