@@ -587,7 +587,8 @@ def write_transition_cache(
     return dict(read_legacy_mg_ranked_manifest(path))
 
 
-def inner_solver_probe(parent: Mapping[str, Any], *, seed: int = 7) -> dict[str, Any]:
+def inner_solver_probe(parent: Mapping[str, Any], *, seed: int = 7,
+                       tol: float = NULL_VECTOR_TOLERANCE) -> dict[str, Any]:
     """Prove the inner BiCGStab converges on the parent operator.
 
     ``give_null_vecs`` hides its inner solve, so this probe solves one random
@@ -607,15 +608,15 @@ def inner_solver_probe(parent: Mapping[str, Any], *, seed: int = 7) -> dict[str,
                         device=parent["sit"].device, dtype=parent["sit"].dtype)
     matvec = stencil_matvec(parent)
     started = time.perf_counter()
-    x = solver.bistabcg(b=b, matvec=matvec, tol=NULL_VECTOR_TOLERANCE,
+    x = solver.bistabcg(b=b, matvec=matvec, tol=float(tol),
                         if_rtol=True, verbose=False)
     seconds = time.perf_counter() - started
     residual = torch.linalg.vector_norm(b - matvec(x)) / \
         torch.linalg.vector_norm(b)
     return {
         "relative_residual": float(residual.item()),
-        "tolerance": NULL_VECTOR_TOLERANCE,
-        "converged": bool(float(residual.item()) <= NULL_VECTOR_TOLERANCE),
+        "tolerance": float(tol),
+        "converged": bool(float(residual.item()) <= float(tol)),
         "seconds": seconds,
     }
 
@@ -650,7 +651,10 @@ def build_transition_cache(
             f"parent coarse box {tuple(parent['coarse'])} != child fine extent "
             f"{tuple(geometry['child_fine_odd'])}")
 
-    inner = inner_solver_probe(parent)
+    # The probe is the gate for the same inner solve the basis construction
+    # uses, so it runs at the build tolerance (2026-12-13: at L32 block-2 a
+    # 5e-5 probe costs ~70 s while the basis may be built at 2e-1).
+    inner = inner_solver_probe(parent, tol=float(nv_tol))
     if not inner["converged"]:
         raise RuntimeError(
             "the parent operator's inner BiCGStab does not reach its relative "
