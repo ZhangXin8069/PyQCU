@@ -1621,6 +1621,13 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     因为 L2 仅 2³×2（退化）。**代价**：L2 transition 的批量探测
     2150.9 s（~36 min，32768 probes），一次性构建、可缓存复用
     （`data/l32-prod/cache_c64_lv3_E8_mg2x2x2x2_tm1_nv3.h5`）。
+    **注意横向对照**：block-4 的 levels=2 生产行仍最快（76 it /
+    **6.39 s**）——block-2 的 levels=3（14.20 s）虽优于同层级
+    levels=2，但**不敌 block-4 levels=2**。因此 levels=3 的定位是
+    「block-2 层级内部的加速手段」，生产配置仍为 **block-4 +
+    levels=2**；若要让 levels=3 进入生产，需要 block-4 上也有有意义
+    的 L2（当前 2³×2 退化）或对 block-2 levels=3 再做参数扫描
+    （cmi/ctol/mu）。
   - **顺带修复（levels=3 暴露）**：transition identity 继承父级
     `boundary_phase`/`t_boundary`（`27a74e30`）；混合 c64 链的
     transition 构建/identity 使用粗层 dtype（`f37003d2`/`b6b7d2d0`/
