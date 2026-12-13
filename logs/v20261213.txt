@@ -1618,6 +1618,9 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   - **快速门复跑（作业 75663512，1 task/4 CPU/1 DCU，Elapsed ~8 min）**：
     上述 5 项修复 + 批量探针后 `python -m pyqcu.test --quick`
     → **30/30 PASS，0 FAIL，0 SKIP** ✓。
+  - **L24 纯 c128 回归（作业 75663879，2 task/8 CPU/2 DCU，Elapsed
+    ~3 min）**：新库下 **PASS 94 it / 5.243e-10 / 6.880 s**，与历史
+    （94 it / 5.243e-10 / 6.897 s）**逐项相同** → L24 c128 路径无回归。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
