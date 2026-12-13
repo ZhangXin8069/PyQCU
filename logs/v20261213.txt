@@ -1689,6 +1689,40 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
    5.83e-10 / 9.60 s**（混合 c64 为 76 it / 6.39 s / 5.10e-10）→
    **pure-c128 对照行闭环，可用于生产**。
 
+## 1.9 新任务（2026-12-13 16:5x，用户选定）：C++ tagged transition builder
+
+**动机**：levels=3 在 block-2 下已被证明有正收益（14.20 s vs 23.01 s），
+但 transition-2 的 stencil 仍由 PyTorch 逐点探测构建（批量后 block-2
+需 2150.9 s / 32768 probes），使 levels=3 在生产上不可摊销。改为
+**C++ 33-run 批量方案**（与 L1 同款：33 次全局 tagged matvec + 收缩），
+预期把 block-2 的 L2 构建降到 ~1 分钟量级。
+
+**设计**（不改动现有 tagged setup）：
+- 新 C ABI `applyMultigridBuildTransitionStencilQcu(child_sit,
+  child_hnn, child_hdg, child_lonv, parent_sit, parent_hnn, parent_hdg,
+  set_ptrs, params, E_child, E_parent, Xf,Yf,Zf,Tf, Xc,Yc,Zc,Tc,
+  batch_size)`——Xf..Tf 为父级粗格（"fine" 面），Xc..Tc 为子级粗格。
+- 管线：`fill(V2[probe]·tag)` → `multigrid_coarse_dslash_wide`（父级
+  33-tensor 算子）→ `multigrid_quda_center_contract_runs`（复用，
+  parity=0、schur 缓冲按 2×e×sites 分配）→ host demux（与 tagged setup
+  相同的 33-shift 拟合）。
+- 新 fill kernel：`multigrid_transition_tagged_fill`（无奇偶分槽，
+  E_parent 分量、父级粗格）。
+- 同款确定性 Gaussian tags（kQudaSetupRuns × 子级粗体积）。
+- Python `mg_transition.build_transition` 在 CUDA 设备上走 C++ 路径，
+  保留 PyTorch 路径作 CPU 回退。
+
+**验收判据**：
+1. L8 transition（E4→E2 或 E4→E4）C++ 与 PyTorch 构建的 sit/hnn/hdg
+   逐项 ≤1e-10（同一 lonv/seed）；
+2. L32 block-2 L2 构建 < 2 min（当前 2150.9 s）；
+3. levels=3 solve 与现有结果一致（101 it / 14.20 s / 真残差 ≤1e-9）；
+4. 正式快速门 30/30；ABI 门（`cuda_only_names` 登记新入口）；
+5. ranked cache 发布含 `.d` 旁挂目录。
+
+**风险**：ABI 同步（`pyqcu.h`/`qcu_api.pxd`/`qcu.pyx`/`qcu_api` 门）；
+新内核的共享内存与 E_parent 维度（按实际分组申请，条件数门兜底）。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
