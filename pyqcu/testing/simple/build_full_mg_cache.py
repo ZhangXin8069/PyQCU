@@ -414,6 +414,11 @@ def main(argv=None) -> int:
         nv_tol=float(args.nv_tol))
     elapsed = time.perf_counter() - started
     asset_names = ("lonv", "hnn", "hdg", "sit")
+    # The same centre-block condition gate the distributed patch builder
+    # applies: a corrupt stencil must never be published, and the Galerkin
+    # self-check above is the only other guard on this path (2026-12-13).
+    from .kupl_multigrid import gate_sit_condition
+    gate_sit_condition(assets[asset_names.index("sit")][0], 0)
     if args.build_left:
         asset_names = asset_names + ("lonv_l",)
     datasets = {
