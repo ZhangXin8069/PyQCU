@@ -1551,6 +1551,11 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     8×，单次 V-cycle 更贵）。L2 transition 首投因 CLI
     `--report` 不能等于 manifest 路径而失败（`L2_rc=2`），已修正并
     重投作业 75652114（重建 L1 + L2 + levels=3 solve）。
+  - **Task 0 回归（作业 75653722，4 task/16 CPU/4 DCU，Elapsed ~2 min）**：
+    共享内存修复后重跑 L24 E16/2e-1 frontier 行：**PASS**，build
+    **15.9 s**（历史 15.00；null 9.7 vs 8.79、stencil 5.0 vs 4.99）、
+    105 it（102）、真残差 6.26e-10、solve 3.96 s（3.79）——**无回归**
+    （差异在运行间波动范围内）。生产构建路径不受该修复影响。
   - **levels=3 结论（2026-12-13 14:2x，负结果/结构性阻塞）**：L2
     transition 构建被 `mg_transition.transition_geometry` 拒绝——
     `E_parent` 必须为 12，因为 `legacy_mg_cache_shapes()` 把 fine dof
