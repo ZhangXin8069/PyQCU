@@ -1610,6 +1610,17 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     校正，迭代 ×26、墙钟 ×4。**任务 2 的 levels=3 判据以「负结果 +
     结构性/计算限制」结项**：block-2（有意义粗体积）的 transition
     stencil 在 40 min 内不可完成，block-4 的 L2 过小且只能 2 rank。
+  - **levels=3 决定性正结果（作业 75665037，4 task/16 CPU/4 DCU，
+    Elapsed ~42 min）**：block-2 的 L2（E20→E8，子粗 **4³×4**，批量
+    stencil 2150.9 s / 32768 probes）构建成功后，**levels=3 solve
+    PASS：101 it / 5.43e-10 / 14.20 s**，对照同层级 levels=2
+    （103 it / 5.31e-10 / **23.01 s**）→ **迭代 −2%、墙钟 −38%
+    （0.62×）**。机制：L2 粗层把每 V-cycle 的 L1 粗求解换成廉价的
+    L2 求解，单 cycle 成本显著下降。**结论修正**：levels=3 在**有意义
+    粗层**（block-2）下为**正收益**；block-4 的负结果（1955 it）是
+    因为 L2 仅 2³×2（退化）。**代价**：L2 transition 的批量探测
+    2150.9 s（~36 min，32768 probes），一次性构建、可缓存复用
+    （`data/l32-prod/cache_c64_lv3_E8_mg2x2x2x2_tm1_nv3.h5`）。
   - **顺带修复（levels=3 暴露）**：transition identity 继承父级
     `boundary_phase`/`t_boundary`（`27a74e30`）；混合 c64 链的
     transition 构建/identity 使用粗层 dtype（`f37003d2`/`b6b7d2d0`/
