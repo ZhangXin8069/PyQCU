@@ -381,6 +381,10 @@
   共享需求更低）。
   （另：把 tile 改成 2 的尝试因这个条件缺陷产生了**逐字节相同**
   的二进制——哈希 4cea8c11 未变，正是发现该缺陷的线索。）
+- **最终库正式门（2026-12-14 03:0x，作业 75705551，1 task/4 CPU/
+  1 DCU，Elapsed 3:37，库 479e40b3）**：`pyqcu.test --quick`
+  **30/30 PASS（0 FAIL / 0 SKIP）**；`test_mg_transition.py`
+  **5 passed**。
 - **本批最终账（L32 levels=2，block-4，4 rank）**：stencil
   **15.1 → 6.6 s（2.3×）**、stencil_total **18.86 → 10.9 s**；
   相位 fill 0.25 / dslash1 0.72 / inverse 1.33 / dslash2 0.72 /
