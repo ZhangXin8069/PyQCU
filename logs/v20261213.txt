@@ -1615,6 +1615,9 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     transition 构建/identity 使用粗层 dtype（`f37003d2`/`b6b7d2d0`/
     `aa224d3f`）；ranked root 缺 `lonv_l` 时 `load_coarse_assets`
     捕获 `KeyError`（`88ad81b8`）。
+  - **快速门复跑（作业 75663512，1 task/4 CPU/1 DCU，Elapsed ~8 min）**：
+    上述 5 项修复 + 批量探针后 `python -m pyqcu.test --quick`
+    → **30/30 PASS，0 FAIL，0 SKIP** ✓。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
