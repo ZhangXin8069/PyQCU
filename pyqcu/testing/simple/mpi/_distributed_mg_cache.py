@@ -707,6 +707,38 @@ def _exchange_lonv_patch(
     return patch
 
 
+def _gate_sit_condition(sit: np.ndarray, rank: int) -> None:
+    """Fail closed when the published on-site coarse blocks are ill conditioned.
+
+    A correct Schur/Galerkin on-site block is well conditioned: every
+    validated cache measures ``smin/smax >= 0.36`` (L24 c128 E12 and L32 c64
+    E20, sampled over all sites).  The 2026-12-13 L32 c128 patch build
+    published blocks at ``<= 0.055`` with an all-zero rank-0 slab while its
+    own lonv slab reconstruction still passed, so the reconstruction check is
+    blind to a corrupt stencil.  This host-side gate costs a handful of
+    E x E SVDs and refuses to publish such a cache.
+    """
+    if os.environ.get("PYQCU_MG_SKIP_STENCIL_CONDITION_GATE") == "1":
+        return
+    E = int(sit.shape[0])
+    flat = np.asarray(sit).transpose(2, 3, 4, 5, 0, 1).reshape(-1, E, E)
+    sample = np.linspace(0, flat.shape[0] - 1,
+                         min(16, flat.shape[0])).astype(int)
+    worst = 1.0
+    scale_max = 0.0
+    for index in sample:
+        singular = np.linalg.svd(flat[index], compute_uv=False)
+        scale = float(singular[0])
+        ratio = float(singular[-1] / scale) if scale > 0.0 else 0.0
+        worst = min(worst, ratio)
+        scale_max = max(scale_max, scale)
+    if worst < 0.1:
+        raise RuntimeError(
+            f"rank {rank} coarse on-site block is ill conditioned "
+            f"(smin/smax={worst:.4f} < 0.1, largest singular value "
+            f"{scale_max:.3e}); refusing to publish the cache")
+
+
 def _build_patch_clovers(
         gauge_patch: np.ndarray,
         patch_lattice: Sequence[int],
@@ -1850,6 +1882,8 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             local_value = _asset_patch_view(
                 patch_values[index][0], name, coarse_centers, local_coarse)
             local_asset_sha256[name] = logical_array_sha256_chunked(local_value)
+            if name == "sit":
+                _gate_sit_condition(local_value, rank)
             if name in NON_LONV_ASSETS:
                 trusted = name in args.trust_existing_asset
                 reuse = trusted or (
