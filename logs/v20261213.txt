@@ -214,6 +214,118 @@
   复数 stage 到 shared、块内循环 examples」的 kernel（不是调用
   重排），属下一阶段；inverse（2.63 s）的 6×6 块结构门控同理
   **未开始**。
+- **shared-staging 批量 subtract（2026-12-14 00:4x，第一版负结果）**：
+  按任务书结论实现 `multigrid_local_onsite_subtract_batched`（每
+  block 一个站点：144 个 Clover 复数 + `examples×12` 源向量入
+  shared，块内循环 runs），launcher 引入 `src_batch`
+  （`run_group×field`，fill 直接写入各 run 槽、dslash1 读该槽），
+  每组一次批量 subtract。L32 levels=2 同模板实测（作业 75699422，
+  4 task/16 CPU/4 DCU，Elapsed 13:0x）：
+  **127 it / 6.0057e-10 / solve 10.378 s，逐位对齐历史
+  （127 it / 6.04e-10 / 10.33 s）→ 数学/index 正确**；但
+  **subtract 8.146 s（逐 run 3.3 s，慢 2.5×）**，stencil_total
+  15.1→18.86 s。根因：一站点一 block 时，144 个 Clover 元素
+  彼此相隔 `sites` 个复数（L32 每 16 B 个元素跨 8 MB），staging
+  的每次 load 独占一条 cache line，跨 block 的复用距离大于 L2。
+  **修复方向**：block 改为覆盖**连续站点 tile**（tile 内 staging
+  沿 site 连续 → 合并访问），tile 由 shared 上限自适应
+  （c128+32 runs 取 4 = 33.8 KB）。
+- **tile 版批量 subtract（2026-12-14 00:5x 实现）**：block =
+  连续 `tile` 站点，shared `clover[144×tile] + src[examples×12×tile]`，
+  staging 与 row 循环均以 `b = idx % tile` 连续寻址；launcher 按
+  `(144+group×12)×tile×16B ≤ 40 KB` 自适应缩小 tile
+  （c128/32 runs → 4）。待重建后 L32 复测。**本批资源**：作业
+  75699421（final-gates，1 task/4 CPU/1 DCU，Elapsed 3:58，30/30
+  PASS）、75699422（l32-subbatch，4 task/16 CPU/4 DCU，Elapsed
+  1:31）；两作业结束后 `squeue` 为空。
+- **tile 版实测（2026-12-14 01:1x，作业 75700393，4 task/16 CPU/
+  4 DCU，Elapsed 2:47）**：subtract **1.644 s**（逐 run 3.27 →
+  **2.0×**；首版 8.15 → 5.0×），stencil_total 18.86 → **12.25 s**，
+  相位和 8.40 s。**129 it / 5.9798e-10**（prof16b 为 127 it /
+  6.0057e-10）。两份解向量相对差 **8.2e-10**（= atol 量级），
+  即 stencil 仅末位扰动、无结构性差异；127↔129 属构建的
+  run-to-run 变化。**同库重复性作业 75701221（prof16d）在跑**，
+  用于把「同库重复是否仍 129」与「tile 内核引入差异」分开。
+- **6×6 结构门控（2026-12-14 01:2x 实现）**：`clover_schur_
+  matrices_block_diagonal(clover_ee_inv, clover_oo, set)`（与求解器
+  同一门、同一对缓冲）判定后，inverse 与批量 subtract 走
+  `multigrid_local_onsite_inverse<T,true>` /
+  `multigrid_local_onsite_subtract_batched<T,true>`：每行只读/只算
+  自己 6 列的块（跳过的块元素严格为 0，跳过它们不改变结果）；
+  `PYQCU_MG_STENCIL_PROF=1` 时打印 `clover6=0/1`。默认 12×12
+  回退保留。库 1011d650 已构建，待 prof16d 结束后 stage 实测。
+- **6×6 实测（2026-12-14 01:5x，作业 75701359，4 task/16 CPU/4 DCU，
+  Elapsed 1:26，库 1011d650）**：`clover6=1`（门通过，4 rank 各打
+  一次）。相位：fill 0.252 / dslash1 0.719 / **inverse 1.27–1.39**
+  （12×12 为 2.73，**2.0×**）/ dslash2 0.719 / **subtract 1.47**
+  （1.64 → 再 −10%）/ contract 2.32，相位和 **6.81 s**；stencil
+  6.88 s、stencil_total **11.13 s**（初始 18.86）。**127 it /
+  6.280e-10** PASS，在 prof16c/d 的同库分布（127–129 it，
+  5.87–6.28e-10）内。
+- **四版对照（L32 levels=2，同模板）**：
+
+  | 版本 | 库 | 127/129 it | 残差 | stencil | stencil_total |
+  |---|---:|---:|---:|---:|---:|
+  | 逐 run subtract（历史） | — | 127 | 6.04e-10 | 15.1 | — |
+  | block-per-site 批量 | 1a43def5 | 127 | 6.006e-10 | 14.64 | 18.86 |
+  | tile 批量 | 93e1bd95 | 129 / 127 | 5.98 / 5.87e-10 | 8.39 / 8.42 | 12.25 / 12.64 |
+  | tile + 6×6 | 1011d650 | 127 | 6.28e-10 | **6.88** | **11.13** |
+
+  subtract 3.27 → 1.47 s（**2.2×**）、inverse 2.73 → 1.33 s（**2.1×**）。
+- **contract 寄存器溢出（2026-12-14 02:0x 分析 + 实现）**：
+  `multigrid_quda_center_contract_runs` 每线程持 `sums[33]`
+  （c128 = 66 个 double），必然溢出到 local memory；相位 2.32 s
+  而纯 MAC 只有 ~0.05 s。改为 **run 分块**（`kRunChunk` =
+  c64 16 / c128 8）：块内保持 sums[kRunChunk] 在寄存器，逐 run
+  的 site 求和顺序与 comp 归约顺序不变 → **逐位一致**。
+  两处 launcher 的 shared 请求改为按编译期 kRunChunk 布局
+  （最后一块短于 chunk 也按全布局请求）。
+- **contract 分块实测（2026-12-14 02:3x，作业 75701976，4 task/
+  16 CPU/4 DCU，Elapsed 1:3x，库 ad5c9930）**：contract
+  **2.32 → 2.07 s（−11%）**，stencil 6.64、stencil_total 10.87；
+  **127 it / 5.810e-10**，在分布内。收益有限的原因：分块让
+  null-vector staging 按 chunk 重复（c128 chunk=8 → 5 遍），
+  且写回仍是**单线程**做 chunk×e 次顺序累加、绕 E 个分量 =
+  每 block 的最大串行段。**第二版（库构建中）**：
+  1. 写回改为 **chunk 个线程各归约一个 run**（comp 顺序不变 →
+     逐位一致）；
+  2. c128 chunk 8 → **16**（sums[16]=32 double，寄存器可容纳；
+     chunk 遍数 5 → 3，null staging 减半）。
+  待 prof16g。
+- **第二版实测（2026-12-14 00:5x，作业 75702800，库 2e228be1）**：
+  contract **2.108 s**（2.07 → 无变化），即写回串行段与 chunk=8
+  都不是瓶颈；**128 it / 6.134e-10** 仍在分布内。进一步分析：
+  contract 的 null staging 每元素调用 `quda_setup_null_index`，
+  该函数展开后**恒等于** `(o*e+comp)*sites + 细格点线性索引`
+  （blocked 元组 [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt] 的
+  C-order 展平 = 细格点 plain [E][e][Xf][Yf][Zf][Tf]，即任务书
+  已记录的 mixed-radix 恒等式），却付 10 次整数除法。kernel 里
+  `decode_site` 已算出 local_site，直接换成
+  `(o*e+comp)*sites + local_site`（逐位一致）。库构建中，待
+  prof16h。
+- **正式快速门 + transition 单测（2026-12-14 01:0x，作业 75702801，
+  1 task/4 CPU/1 DCU，Elapsed 4:33，库 2e228be1）**：
+  `python -m pyqcu.test --quick` **30/30 PASS（0 FAIL / 0 SKIP）**；
+  `test_mg_transition.py` **5 passed**。
+- **null 索引替换实测（2026-12-14 01:1x，作业 75703337，4 task/
+  16 CPU/4 DCU，Elapsed 1:2x，库 4cea8c11）**：contract **2.127 s**
+  ——与 2.108/2.07 同噪声，**中性**。**130 it / 5.758e-10**（同库
+  分布 127–130）。`test_mg_transition.py` 在最终库上复跑
+  **5 passed**（作业 75703344，1 task/4 CPU/1 DCU，Elapsed 0:21）。
+  **contract 相位结论（本批关闭）**：2.32 → 2.07 s 之后的两次尝试
+  （写回并行化+chunk16、null 索引）均中性。按 2048 block/launch ×
+  (64 tiles × 3 chunks × 2 + 16 o × 2 × 3) ≈ 500 个 `__syncthreads`
+  推算，相位是**低占用下的 barrier/延迟受限**（shared 27.6 KB
+  → 2 block/SM），不是 MAC、不是带宽（实测 ~62 GB/s）、也不是
+  整数除法。进一步降本需重写 reduction（warp 级 comp 归约，
+  需接受末位求和顺序变化）或提高占用（tile 2 → 15.4 KB），
+  留作下一批，不在本批继续。
+- **本批最终账（L32 levels=2，block-4，4 rank）**：stencil
+  **15.1 → 6.6 s（2.3×）**、stencil_total **18.86 → 10.9 s**；
+  相位 fill 0.25 / dslash1 0.72 / inverse 1.33 / dslash2 0.72 /
+  subtract 1.47 / contract 2.1。全部行 127–130 it、真残差
+  5.76–6.28e-10，与同库重复的分布一致；正式快速门 30/30、
+  transition 单测 5/5。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵

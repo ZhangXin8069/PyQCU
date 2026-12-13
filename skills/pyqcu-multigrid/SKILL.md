@@ -519,6 +519,43 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   仍是 host demux。两个实现陷阱：shared 里 double2 缓冲必须 16 B
   对齐（3×33 个 int = 396 B，需补到 400 B）；shifted 系数写到
   **center** 而不是 target（写错时 sit 对、hnn/hdg 全错）。
+- **subtract 的 shared-staging tile（2026-12-14，L32 实测）**：
+  逐 run subtract 每次读 144 个 Clover 复数，528 次调用 ≈ 640 GB。
+  批量摊销有两个坑：**调用重排无效**（`source` 是当前 run 的已填充
+  奇数场，不是 dslash2 输出——批量后会读到陈旧 src）；**一站点一
+  block 的 staging 更慢**（L32 subtract 8.15 s vs 逐 run 3.3 s：同一
+  站点的 144 个元素相隔 `sites` 个复数，每次 load 独占一条 cache
+  line）。正解是 **block 覆盖连续站点 tile**（staging 沿 site 连续
+  → 合并访问），shared `clover[144×tile]+src[examples×12×tile]`，
+  tile 按 `(144+group×12)×tile×16 ≤ 40 KB` 自适应（c128/32 runs → 4）。
+  L32：subtract **3.27 → 1.64 s**。
+- **Clover 6×6 结构门控也适用于 setup 相位（2026-12-14）**：用
+  `clover_schur_matrices_block_diagonal(clover_ee_inv, clover_oo,
+  set)`（与求解器同一门、同一对缓冲）判定后，onsite inverse 与
+  subtract 走 `<T,true>` 模板：每行只读/只算自己 6 列（跳过的块
+  元素严格为 0，跳过不改变结果）。L32：inverse **2.73 → 1.33 s**、
+  subtract 1.64 → 1.47 s；`PYQCU_MG_STENCIL_PROF=1` 打印
+  `clover6=0/1`。任意 dense/外部 Clover 自动回退 12×12。
+- **L32 setup 的 run-to-run 非确定性（2026-12-14 校准）**：同一库、
+  同一输入重复两次得到 **127 it / 5.87e-10** 与 **129 it /
+  5.98e-10**，两份解向量相对差 8.2e-10（= atol 量级）。因此
+  ±2 迭代、残差 ±3% 的变化**不能**作为「stencil 被改坏」的证据；
+  判据是量级（结构性错误会给 O(1) 解差或迭代爆炸）。
+- **contraction 的寄存器溢出（2026-12-14）**：`sums[33]`（c128 =
+  66 double/线程）必然溢出 local memory。run 分块（kRunChunk=16）
+  后 **2.32 → 2.07 s**；逐 run 的 site 求和与 comp 归约顺序不变 →
+  逐位一致。launcher 的 shared 请求按编译期 chunk 布局（最后一块
+  更短也按全布局），不能按实际 chunk 缩——kernel 的 `v_shared`
+  偏移是编译期常量。**之后两次尝试均中性**（写回并行化 + chunk16：
+  2.108；null staging 去掉 10 次整数除法的 `quda_setup_null_index`
+  → `(o*e+comp)*sites + local_site`：2.127）。相位受限于**低占用
+  下的 barrier/延迟**（c128 shared 27.6 KB → 2 block/SM；2048
+  block/launch × 约 500 个 syncthreads），不是 MAC、不是带宽
+  （实测 ~62 GB/s）、不是整数除法。再往下要重写 reduction
+  （warp 级 comp 归约，末位顺序会变）或减小 tile 提占用。
+  注意 `quda_setup_null_index` 的恒等式：blocked 元组
+  [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt] 的 C-order 展平就是
+  细格点 plain 索引——可直接换用，代价为零。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`

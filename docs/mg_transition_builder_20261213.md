@@ -143,3 +143,34 @@ python -m pyqcu.testing.simple.build_full_mg_cache \
 诊断开关：`PYQCU_MG_TRANSITION_DEBUG=1`（打印 src/schur 分量 0/1、
 q00/q01/q10/q11、tags0）、`PYQCU_MG_TRANSITION_SKIP_GATES=1`
 （仅诊断，发布坏根用，勿用于生产）。
+
+## 7. tagged setup 相位优化（2026-12-14）
+
+tagged S-basis 的 33×E 流水线（L1 构建与 transition 共用其 contraction
+内核）在三处降本，L32 block-4 levels=2 的 stencil 从 **15.1 s 降到
+6.6 s**（同模板作业 75700393/75701359/75701976）：
+
+| 相位 | 优化前 | 优化后 | 手段 |
+|---|---:|---:|---|
+| inverse | 2.73 s | 1.33 s | Clover 6×6 结构门控（与求解器同一检测器） |
+| subtract | 3.27 s | 1.47 s | 连续站点 tile 的 shared staging + 6×6 |
+| contract | 2.32 s | 2.07 s | run 分块（sums[16] 取代 sums[33] 的寄存器溢出） |
+
+contract 后续两次尝试（写回并行化、null staging 的整数除法消除）
+实测中性（2.108 / 2.127 s）：该相位受限于低占用下的 barrier/延迟
+（c128 shared 27.6 KB → 2 block/SM），进一步降本需重写 reduction，
+留作下一批。
+
+- **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
+  run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问
+  反而 8.15 s）。正解是按连续站点 tile 的块 staging，tile 由
+  shared 上限自适应（c128/32 runs → 4）。
+- **6×6 门控**：`clover_schur_matrices_block_diagonal(clover_ee_inv,
+  clover_oo, set)` 与求解器同一判定；跳过的块元素严格为零，跳过
+  不改变结果。dense/外部 Clover 自动回退 12×12。
+- **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
+  local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
+  一致。
+- **验收**：L32 levels=2 四版对照 127–129 it、真残差 5.8–6.3e-10
+  （同库重复本身即有 ±2 it / ±3% 残差的分布，见任务书）；
+  `PYQCU_MG_STENCIL_PROF=1` 打印 `clover6=0/1`。
