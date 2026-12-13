@@ -407,6 +407,14 @@ def transition_identity(
         # A python inverse iteration is a real inverse iteration; it is the
         # same revision the KUPL C++ builder declares.
         "nv_builder": NULL_VECTOR_BUILDER,
+        # The transition operator lives in the parent's gauge and boundary
+        # conditions, so the root must claim the parent's phase; defaulting to
+        # the periodic word made a t-antiperiodic chain rebuild forever
+        # (2026-12-13 levels=3, identity boundary_phase [1,1,1,1] vs
+        # [1,1,1,-1]).
+        "boundary_phase": list(
+            parent_identity.get("boundary_phase") or [1, 1, 1, 1]),
+        "t_boundary": int(parent_identity.get("t_boundary", 1)),
     }
     if parent_identity.get("gauge_canonical_sha256") is not None:
         identity["gauge_canonical_sha256"] = \
