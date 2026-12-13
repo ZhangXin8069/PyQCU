@@ -3612,7 +3612,7 @@ int launch_multigrid_quda_setup(
       // c64, 4 for c128 (c128 with 8 sites would request 87.7 KB and fail
       // the 48 KB launch limit).  Above 48 KB the opt-in attribute is set
       // once per instantiation.
-      constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
+      constexpr int kContractTile = (sizeof(LatticeComplex<T>) <= 8) ? 8 : 4;
       // Size the shared request by the ACTUAL group (`run_group`), not the
       // full 33-run batch: the kernel's layout uses `runs`, so the old
       // 33-run request (47,040 B at c128 E20) only wasted headroom against
@@ -4160,7 +4160,7 @@ int launch_multigrid_transition_setup(
     // ~1/e-magnitude q values (L8 A/B galerkin 8.079e-01, 2026-12-13).
     const int dslash_blocks =
         static_cast<int>((sites * e + threads - 1) / threads);
-    constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
+    constexpr int kContractTile = (sizeof(LatticeComplex<T>) <= 8) ? 8 : 4;
     const int contract_runs_shared = static_cast<int>(
         (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
          e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));

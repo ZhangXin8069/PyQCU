@@ -356,6 +356,31 @@
   **文档口径需修正**：`docs/mg_transition_builder_20261213.md`
   的「L32 stencil A/B 6.95e-6」只属于 torch 内层构建，不代表
   当前默认。
+- **L24 生产形状链复核（2026-12-14 01:5x，作业 75704742，4 task/
+  16 CPU/4 DCU，Elapsed 1:11，库 4cea8c11）**：从 c64 E16 block-2
+  L1 现场构建 L2（galerkin **1.352e-05** < 2e-5、gram 1.550e-06、
+  33 offsets），levels=3 **PASS / 90 it / 5.393e-10 / 4.63 s**
+  （历史 89 it / 5.327e-10 / 4.578 s，均在该链的 run-to-run 范围）。
+- **contract kTile 条件缺陷（2026-12-14 02:0x 发现）**：
+  `constexpr int kTile = (sizeof(T) <= 8) ? 8 : 4;` 中 `T` 是
+  float/double，**double 的 sizeof 也是 8**，所以 c128 从未走
+  `: 4` 分支——实际一直是 **tile=8**（shared 52.2 KB，1 block/SM，
+  高于 48 KB 默认值、靠 33-run 容量的 attribute 启动）。注释里
+  「c128 halves it」从未生效。修正为
+  `sizeof(LatticeComplex<T>) <= 8`（c64 → 8，c128 → 4，shared
+  27.6 KB、2 blocks/SM，无需 attribute）。三处（kernel + 两个
+  launcher）同步。**此前所有 contract 数字（2.32/2.07/2.108/
+  2.126）都是 tile=8 的口径**。tile=4 实测（2026-12-14 02:4x，
+  作业 75705468，4 task/16 CPU/4 DCU，库 479e40b3）：**contract
+  仍 2.126 s（与 tile=8 逐毫秒相同），128 it / 5.868e-10** ——
+  tile/占用/共享大小都不是该相位的限制因素。结合前面的
+  chunk/写回/null 索引实验（均中性），**contract 是 staging
+  数据流的带宽/延迟受限（~62 GB/s，130 GB/相位）**，进一步
+  降本只能改数据流（例如按 coarse 块常驻 null、减少每 chunk
+  重复 staging），本批不再深入。修正本身保留（与注释意图一致、
+  共享需求更低）。
+  （另：把 tile 改成 2 的尝试因这个条件缺陷产生了**逐字节相同**
+  的二进制——哈希 4cea8c11 未变，正是发现该缺陷的线索。）
 - **本批最终账（L32 levels=2，block-4，4 rank）**：stencil
   **15.1 → 6.6 s（2.3×）**、stencil_total **18.86 → 10.9 s**；
   相位 fill 0.25 / dslash1 0.72 / inverse 1.33 / dslash2 0.72 /

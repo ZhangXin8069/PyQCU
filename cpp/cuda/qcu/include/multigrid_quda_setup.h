@@ -245,11 +245,13 @@ __global__ void multigrid_quda_center_contract_runs(
   LatticeComplex<T> *s_shared =
       reinterpret_cast<LatticeComplex<T> *>(shared_raw);
   constexpr int kMaxRuns = 33;  // keep in sync with kQudaSetupRuns
-  // c64 keeps the shared staging under 48 KB with 8 sites per tile;
-  // c128 halves it.  (A 4-site tile halves the staging and doubles the
-  // resident blocks, but measured 9.4 s against 9.2 s at L24 4 rank:
-  // occupancy is not the limiter, so keep 8.)
-  constexpr int kTile = (sizeof(T) <= 8) ? 8 : 4;
+  // c64 keeps the shared staging under 48 KB with 8 sites per tile; c128
+  // halves it.  The predicate must test the COMPLEX size: sizeof(T) is 8
+  // for double too, so the old `sizeof(T) <= 8` always took the 8 branch
+  // and the c128 tile was silently 8 (52 KB shared, 1 block/SM) instead of
+  // 4 (27.6 KB, 2 blocks/SM).  Measured at L32: both give the same 2.126 s
+  // contract phase, so the tile is not what limits this kernel.
+  constexpr int kTile = (sizeof(LatticeComplex<T>) <= 8) ? 8 : 4;
   // Runs per chunk.  Keeping all 33 runs in registers means 33 complex
   // accumulators per thread (66 doubles at c128), which spills to local
   // memory and turns every update into a local load/store pair: the phase

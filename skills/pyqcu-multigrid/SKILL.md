@@ -548,14 +548,17 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   更短也按全布局），不能按实际 chunk 缩——kernel 的 `v_shared`
   偏移是编译期常量。**之后两次尝试均中性**（写回并行化 + chunk16：
   2.108；null staging 去掉 10 次整数除法的 `quda_setup_null_index`
-  → `(o*e+comp)*sites + local_site`：2.127）。相位受限于**低占用
-  下的 barrier/延迟**（c128 shared 27.6 KB → 2 block/SM；2048
-  block/launch × 约 500 个 syncthreads），不是 MAC、不是带宽
-  （实测 ~62 GB/s）、不是整数除法。再往下要重写 reduction
-  （warp 级 comp 归约，末位顺序会变）或减小 tile 提占用。
-  注意 `quda_setup_null_index` 的恒等式：blocked 元组
-  [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt] 的 C-order 展平就是
-  细格点 plain 索引——可直接换用，代价为零。
+  → `(o*e+comp)*sites + local_site`：2.127；c128 tile 8→4：
+  2.126，逐毫秒相同）。这些实验一起说明相位是 **staging 数据流
+  的带宽/延迟受限（~62 GB/s，130 GB 左右）**，对 chunk、写回
+  并行、整数索引、tile/占用都不敏感。再往下只能改数据流
+  （按 coarse 块常驻 null、减少每 chunk 重复 staging）。
+  **陷阱**：`kTile = (sizeof(T) <= 8) ? 8 : 4` 里 `sizeof(double)`
+  也是 8，c128 从未走 4 分支——predicate 必须用
+  `sizeof(LatticeComplex<T>)`（该缺陷曾让"改 tile"产生逐字节
+  相同的二进制）。注意 `quda_setup_null_index` 的恒等式：
+  blocked 元组 [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt] 的
+  C-order 展平就是细格点 plain 索引——可直接换用，代价为零。
 - **融合内层 vs torch 根的 stencil 不可直接比（2026-12-14）**：
   「L32 stencil A/B 6.95e-6」只属于 **torch 内层**构建（其 `lonv`
   sha 与 torch 根相同）。融合 C++ 内层（当前默认）的基不同
