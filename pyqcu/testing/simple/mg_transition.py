@@ -128,14 +128,11 @@ def transition_geometry(
             f"a transition needs (E_parent, E_child), got dof={dof}")
     if min(dof) <= 0:
         raise ValueError(f"dof must be positive, got {dof}")
-    if dof[0] != 12:
-        # legacy_mg_cache_shapes() hardcodes fine_dof = 12 (its lines 131-137)
-        # because the coarse field is always a 12-component odd-Schur field.
-        # A higher transition has E_parent parent components, so this helper
-        # only describes a transition whose parent basis is 12-dimensional.
-        raise ValueError(
-            f"this builder needs E_parent == 12 (the canonical fine dof the "
-            f"Legacy-MG cache format hardcodes), got {dof[0]}")
+    # E_parent is the parent level's coarse basis dimension: 12 for a
+    # gauge-built root, E1 (e.g. 20) for the next transition.  The blocked
+    # lonv layout carries it on the ``e`` axis, so both are valid as long as
+    # the parent cache really carries that many components (checked by
+    # build_transition_cache against the loaded parent).
     parent_fine_odd, parent_coarse = legacy_mg_geometry(parent_lattice, block)
     child_lattice = (*parent_coarse[:3], 2 * parent_coarse[3])
     child_fine_odd = parent_coarse

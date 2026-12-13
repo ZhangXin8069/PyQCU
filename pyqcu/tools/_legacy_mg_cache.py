@@ -132,14 +132,13 @@ def legacy_mg_cache_shapes(
     if len(values) < 2 or any(value <= 0 for value in values):
         raise ValueError(f"dof must contain at least two positive levels: {values}")
     _, coarse = legacy_mg_geometry(lattice, mg_grid)
-    # A transition cache always starts from the canonical 12-component fine
-    # odd field, while level 0 in the dof list describes that field.  The
-    # reusable coarse basis dimension is therefore dof[1].
-    if values[0] != 12:
-        raise ValueError(
-            f"Legacy MG transition cache requires fine dof 12, got {values[0]}")
+    # Level 0 in the dof list describes the field the transition operator
+    # acts on: 12 for a gauge-built root (the odd-Schur spin-color field) and
+    # E_parent for every higher transition (the parent's coarse basis).
+    # ``fine_dof`` is therefore dof[0], not a hardcoded 12 -- the blocked
+    # lonv layout carries E_parent on its ``e`` axis (2026-12-13 levels=3).
     out_dof = values[1]
-    fine_dof = 12
+    fine_dof = values[0]
     blocked = (
         out_dof, fine_dof, coarse[0], int(mg_grid[0]),
         coarse[1], int(mg_grid[1]), coarse[2], int(mg_grid[2]),
