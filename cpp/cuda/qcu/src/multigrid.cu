@@ -4034,6 +4034,18 @@ int launch_multigrid_transition_setup(
                    (double)q_host[0].real(), (double)q_host[0].imag(),
                    (double)q_host[1].real(), (double)q_host[1].imag(),
                    tags_host[0].real(), tags_host[0].imag());
+      std::fprintf(stderr,
+                   "PYQCU::CUDA::MG_TRANSITION_DEBUG: q00=(%.6f,%.6f) "
+                   "q01=(%.6f,%.6f) q10=(%.6f,%.6f) q11=(%.6f,%.6f)\n",
+                   (double)q_host[0].real(), (double)q_host[0].imag(),
+                   (double)q_host[(size_t)E * coarse_volume].real(),
+                   (double)q_host[(size_t)E * coarse_volume].imag(),
+                   (double)q_host[(size_t)E * E * coarse_volume].real(),
+                   (double)q_host[(size_t)E * E * coarse_volume].imag(),
+                   (double)q_host[(size_t)E * E * coarse_volume +
+                                  (size_t)E * coarse_volume].real(),
+                   (double)q_host[(size_t)E * E * coarse_volume +
+                                  (size_t)E * coarse_volume].imag());
       std::fflush(stderr);
     }
     const size_t coarse = static_cast<size_t>(coarse_volume);
