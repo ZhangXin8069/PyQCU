@@ -1370,6 +1370,13 @@ def _asset_patch_view(
 
 def _drop_file_cache(path: Path) -> None:
     """Ask the kernel to evict completed HDF5 writes from this cgroup."""
+    # The eviction is a page-cache hint, not a correctness step.  On the
+    # AC9R Parastor client an os.open(O_RDONLY) of a freshly written multi-GB
+    # cache file stalls in the DLM (measured: both ranks froze in
+    # dlm_wait_schedule right after the 4.03 GB lonv write, jobs 75609728 and
+    # 75612197), so allow the build to skip it.
+    if os.environ.get("PYQCU_MG_SKIP_FILE_CACHE_DROP") is not None:
+        return
     if not hasattr(os, "posix_fadvise"):
         return
     try:
