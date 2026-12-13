@@ -432,6 +432,12 @@ def _boundary_phase(args) -> tuple[int, int, int, int]:
         None if t_boundary is None else (1, 1, 1, int(t_boundary)))
 
 
+def _coarse_dtype(args: Any) -> str:
+    """dtype string of the coarse cache roots of one solve."""
+    return "complex64" if os.environ.get("PYQCU_MG_COARSE_C64") == "1" \
+        else str(args.dtype)
+
+
 def _coarse_cache_identity(args, case: dict[str, Any], *,
                            lattice: Sequence[int] | None = None,
                            dof: Sequence[int] | None = None,
@@ -450,7 +456,10 @@ def _coarse_cache_identity(args, case: dict[str, Any], *,
         "gauge_canonical_sha256": case["gauge"]["canonical_sha256"],
         "gauge_file_sha256": case["gauge"]["sha256"],
         "lattice": args.lat if lattice is None else lattice,
-        "dtype": args.dtype,
+        # A mixed-precision hierarchy stores its coarse roots in complex64
+        # (PYQCU_MG_COARSE_C64=1), so the identity of every transition root
+        # must claim that precision, not the fine solve's dtype.
+        "dtype": _coarse_dtype(args),
         "mass": case["mass"],
         "csw": case["csw"],
         "dof": args.dof[:args.levels] if dof is None else dof,
@@ -843,7 +852,7 @@ def _cache_builder_arguments(args, case: dict[str, Any],
             "--csw", str(case["csw"]),
             "--boundary-phase", *(
                 str(int(value)) for value in _boundary_phase(args)),
-            "--dtype", args.dtype,
+            "--dtype", _coarse_dtype(args),
             "--dof", str(entry["parent_e"]), str(entry["child_e"]),
             "--mg-grid", *(str(value) for value in entry["block"]),
             "--nv-iters", str(args.nv_iters),
