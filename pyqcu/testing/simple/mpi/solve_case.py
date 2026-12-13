@@ -987,6 +987,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         values.extend(["--coarse-cache-level", str(level_cache)])
     if args.skip_independent_residual:
         values.append("--skip-independent-residual")
+    if getattr(args, "verify", False):
+        values.append("--verify")
     if getattr(args, "acceptance_atol", None) is not None:
         values.extend(["--acceptance-atol", str(args.acceptance_atol)])
     return values
@@ -1195,6 +1197,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--block-reliable-update", type=int, default=20,
                         help="block BiCGStab true-residual replacement period "
                              "(0 disables; 20 is the reference default)")
+    parser.add_argument("--verify", action="store_true",
+                        help="run verifyCloverMultigridQcu on the wired "
+                             "hierarchy before the solve (five-part native "
+                             "diagnostic: projection, transfer adjointness, "
+                             "Galerkin stencil, preconditioner, normal)")
     parser.add_argument(
         "--mrhs-warm", action="store_true",
         help="P5 experiment: solve each extra --num-src source with the "

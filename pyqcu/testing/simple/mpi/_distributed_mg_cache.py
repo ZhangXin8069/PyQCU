@@ -62,6 +62,18 @@ ASSET_LATTICE_AXES = {
 NON_LONV_ASSETS = ("hnn", "hdg", "sit")
 
 
+def _patch_galerkin_enabled() -> bool:
+    """Opt-in Galerkin self-check for the distributed patch stencil.
+
+    The patch build normally skips the Galerkin validation (the production
+    path only trusts the single-process global build's check).  Setting
+    ``PYQCU_MG_PATCH_GALERKIN=1`` makes every rank compare its patch-built
+    wide coarse dslash against R A P on its own patch, which is the only
+    self-consistency gate the distributed builder has.
+    """
+    return os.environ.get("PYQCU_MG_PATCH_GALERKIN") == "1"
+
+
 def _asset_coarse_step(mg_grid: Sequence[int], axis: int) -> int:
     """Return the physical-fine to cache-coarse stride for one axis."""
     return int(mg_grid[axis]) * (2 if axis == 3 else 1)
@@ -1037,7 +1049,7 @@ def build_in_run_mg_assets(
             patch_starts, patch_extent, lattice, phase),
         device_name=device_name,
         setup_stats=stats, supplied_null_vectors=lonv_patch,
-        clover_assets=clover_assets, validate_galerkin=False)
+        clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled())
     stats["stencil_total_seconds"] = time.perf_counter() - stage
     del lonv_patch, gauge_patch
 
@@ -1801,7 +1813,7 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             setup_stats=stencil_stats, supplied_null_vectors=lonv_patch,
             clover_assets=patch_clovers,
             build_left=bool(args.petrov), return_left=bool(args.petrov),
-            validate_galerkin=False)
+            validate_galerkin=_patch_galerkin_enabled())
         stencil_seconds = time.perf_counter() - stage
         patch_coarse = tuple(
             patch_extent[axis] // _asset_coarse_step(args.mg_grid, axis)

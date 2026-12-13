@@ -1349,6 +1349,44 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   粗算符是否过松、或 E/nv_tol 需重调。**结论：L32 pure-c128 对照行
   阻塞于 c128 粗层质量，当前生产仍以混合 c64 粗层为准**
   （c64 粗层 76 it / 5.10e-10 正常）。
+  **2-rank 判别（作业 75633491，2 task/8 CPU/2 DCU，Elapsed ~3 min）**：
+  `--ranks 2 --grid 1 1 1 2` 同样 FAIL——gate 因子 0.998768、4 样本各
+  2000 it、真残差 1.95e-7。**2 rank 与 4 rank 同样失败，排除「4-rank
+  粗 halo 特有缺陷」**；日志首段还显示粗层 BiCGStab 残差在 8 次迭代内
+  从 ‖b‖≈0.37 涨到 7.8e3（随后 115/48/46），即**粗算符本身发散**，
+  不是「粗层质量差」。
+  **`--verify` 五段诊断（作业 75633981，2 task/8 CPU/2 DCU，Elapsed
+  ~2 min；新增 `solve_case.py --verify` 透传）**：projection=PASS、
+  restriction_prolongation=PASS（1.76e-15）、**galerkin=FAIL（相对误差
+  1.13，阈值 1e-6）**、preconditioned_operator=PASS（1.1e-16）、
+  normal_operator=PASS（2.1e-20）。→ **cache 的粗算符与 R A P 不一致，
+  而 null 向量、transfer、细层算符全部正常**。
+  **构建来源差异（关键线索）**：正常收敛的 c64 L32 cache 由**单进程全局
+  builder** 构建（`builder=cxx-null-vector+local-33-stencil`、
+  `grid=[1,1,1,1]`、galerkin 2.44e-6 构建期自检）；失败的 c128 L32
+  cache 由 **MPI 分布式 patch builder** 构建（`distributed=true`、
+  `reconstruction_verified=true` 只校验 lonv）。
+  **L8 小格对照（作业 75634628，4 task/16 CPU/4 DCU，Elapsed ~4 min）**：
+  L8³×16 c128 E4 mg2x2x2x2，4-rank patch 构建用 `--reuse-lonv`（同一
+  已发布基）+ `PYQCU_MG_BLOCK_ORTHO=0`，与单进程全局参考逐数据集比较：
+  lonv 逐位 0、sit 7.0e-12、hnn 4.4e-10、hdg 2.8e-9（纯舍入）→
+  **patch 机制在 L8 正确**（注意 `--reuse-lonv` 用硬链接，参考文件须先
+  另存副本，否则 stencil 会被就地覆盖）。
+  **1-rank L32 c128 判别不可行（作业 75634821，1 task/4 CPU/1 DCU，
+  Elapsed ~1 min）**：`applyInitQcu` 处 `cublas error 3`（显存不足），
+  L32 c128 单 rank 层级放不进 16 GB。
+  **patch 自带 Galerkin 自检（作业 75635005）**：新增
+  `PYQCU_MG_PATCH_GALERKIN=1`（`_distributed_mg_cache.py`），L32 真实
+  配置（4 rank、batch 4、reuse-lonv）自检 FAIL 6.68/6.72——但该自检
+  覆盖 patch **全部**粗点，边缘粗点 33 邻域不完整必然失败，**不能作为
+  判别**（方法学限制，已记录）。
+  **L24 2-rank 判别（作业 75635383，2 task/8 CPU/2 DCU，Elapsed ~3 min）**：
+  已知正确的单进程构建 L24 c128 E12/g4 cache（1-rank 参考 96 it /
+  9.99 s）在 `--ranks 2 --grid 1 1 1 2` 下 **PASS**——94 it、真残差
+  5.24e-10、gate 未触发；粗层 BiCGStab 残差 0.28→0.02 **收敛**。
+  → **c128 粗层 MPI halo 正常**；L32 失败确定在 **patch 构建的
+  stencil**，与 2/4-rank 无关。**下一步**：在 L8（参考已验证正确）上
+  二分 E20 与 batch 4（作业 75635543）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
