@@ -1533,8 +1533,11 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     「2000 it 不收敛、gate 关闭、残差 2.29e-7」形成鲜明对照。
     **pure-c128 对照行不再是「粗空间质量」问题，而是构建器共享内存
     缺陷；修复后该行可用于生产。** cache
-    `data/l32-prod/cache_c128_rebuild.h5`（4.89 GB，sit sha
-    `c9bbe464…`）。
+    已验证 cache 已替换生产路径上的污染版本：
+    `data/l32-prod/cache_c128_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（4.89 GB，
+    identity `cd6adf05…`，sit sha `c9bbe464…`，迹均值 **9.1342**，
+    与 c64 参考 9.1275 一致，条件门 PASS）；污染版本（rank 0 全零）
+    已删除，其 SHA 与失败记录保留在本节。
   - **经验（写入技能）**：DTK 对动态共享内存的「接受但少服务」是
     静默的；任何 c128/E≥20 的 contraction 必须按实际分组申请共享
     内存并无条件设置 `cudaFuncAttributeMaxDynamicSharedMemorySize`，
