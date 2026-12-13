@@ -209,7 +209,9 @@ def load_coarse_assets(path_value: str | Path, dtype: np.dtype,
             values = load_legacy_mg_cache_slab(
                 path, dtype, starts=starts, local_shape=local_shape,
                 names=("lonv", "lonv_l", "hnn", "hdg", "sit"))
-        except ValueError:
+        except (ValueError, KeyError):
+            # A ranked (transition) root publishes no lonv_l dataset and its
+            # loader raises KeyError, not ValueError (2026-12-13 levels=3).
             values = load_legacy_mg_cache_slab(
                 path, dtype, starts=starts, local_shape=local_shape)
             values["lonv_l"] = None
