@@ -87,6 +87,44 @@ def S4(v):
 `null_ratios ≈ 0.078` 配合 2×3 消融矩阵（CA-GCR：fine-only 82 → MG 19）
 说明**默认粗空间是有效的**；把 MG 无效归咎于 null vector 通常是误判。
 
+## c128 stencil 构建：共享内存与条件数门（2026-12-13 实测）
+
+**症状**：L32 c128（E20、mg4、patch builder、4 rank）发布的 cache 让
+V-cycle 完全无效（FGMRES 2000 it 不收敛、preconditioner gate 关闭），
+而 verify 的 `projection`/`transfer`/`preconditioned_operator`/
+`normal_operator` 全 PASS，只有 `galerkin` FAIL（误差 O(1)）。
+同一代码在 c64、L8、L24 上均正常。
+
+**根因**：tagged S-basis contraction 的动态共享内存请求按 33-run 布局
+计算（c128 E20 = **47,040 B**），逼近 48 KB 默认上限；DTK 接受 launch
+但共享 staging 失效，contraction 读到未写/零区，`q` 变成垃圾或全零。
+c64 的请求只有 23,520 B，所以从不触发。症状因此**随进程的分配历史
+变化**（同一作业内两次构建逐位相同，跨作业不同；rank 间量级差
+10–100×），极易误判成「粗空间质量」问题。
+
+**修复**（`multigrid.cu`，commit `66d0269a`）：
+
+- `contract_runs_shared` 按**实际分组** `run_group = min(batch_size, 33)`
+  计算（batch 4 → 19,200 B），不再按 33-run 上限申请；
+- **无条件**设置 `cudaFuncAttributeMaxDynamicSharedMemorySize`（取
+  33-run 上限，作为 per-kernel 最大值），不要只在 `> 48 KB` 时设置。
+
+**构建期门**（`_distributed_mg_cache.py`，commit `7a8763d3`）：patch
+构建在写出前对中心 `sit` 采样 16 个 E×E 块做 SVD，要求
+`smin/smax ≥ 0.1`。已验证：健康 cache（L24 c128 E12、L32 c64 E20）
+逐点 `smin/smax ∈ [0.36, 0.61]`；坏 cache ≤ 0.055（含全零块）。
+lonv slab 重建校验对 stencil 损坏**完全无感**，这个门是唯一廉价的
+兜底（`PYQCU_MG_SKIP_STENCIL_CONDITION_GATE=1` 可显式跳过）。
+
+**验收**：修复后 L32 c128 4 rank：verify 五段全 PASS（galerkin
+2.36e-12），solve 81 it / 5.83e-10 / 9.60 s（混合 c64 为 76 it /
+6.39 s / 5.10e-10）。
+
+**诊断开关**：`PYQCU_MG_SETUP_DEBUG=1`（每 rank 打印
+`q_max/sit_max/nn_max/dg_max`）、`PYQCU_MG_PATCH_NORMS=1`（每 rank
+打印 patch 资产与 Clover 范数）、`PYQCU_MG_SETUP_ZERO_BUFFERS=1`
+（清零工作缓冲：若输出全零，说明有内核没写入或读未写区）。
+
 ## 缓存
 
 `build_schur_levels(use_cache=True)` 按 lattice/dof/nv_iters/nv_tol 缓存到
