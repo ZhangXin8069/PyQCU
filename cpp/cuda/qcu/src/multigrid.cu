@@ -3747,6 +3747,39 @@ int launch_multigrid_quda_setup(
       release();
       return 8;
     }
+    if (std::getenv("PYQCU_MG_SETUP_DEBUG") != nullptr) {
+      // Per-rank magnitude probe for the tagged setup: separates a bad kernel
+      // pipeline (q_host garbage) from an ill-conditioned host demux
+      // (q_host fine, stencil blocks huge).
+      double q_max = 0.0, sit_max = 0.0, nn_max = 0.0, dg_max = 0.0;
+      for (const auto &v : q_host) {
+        const double a = std::hypot(static_cast<double>(v.real()),
+                                    static_cast<double>(v.imag()));
+        if (a > q_max) q_max = a;
+      }
+      for (const auto &v : w_sit) {
+        const double a = std::hypot(static_cast<double>(v.real()),
+                                    static_cast<double>(v.imag()));
+        if (a > sit_max) sit_max = a;
+      }
+      for (const auto &v : w_nn) {
+        const double a = std::hypot(static_cast<double>(v.real()),
+                                    static_cast<double>(v.imag()));
+        if (a > nn_max) nn_max = a;
+      }
+      for (const auto &v : w_dg) {
+        const double a = std::hypot(static_cast<double>(v.real()),
+                                    static_cast<double>(v.imag()));
+        if (a > dg_max) dg_max = a;
+      }
+      std::fprintf(stderr,
+                   "PYQCU::CUDA::MG_SETUP_DEBUG: rank=%d E=%d coarse=%lld "
+                   "q_max=%.3e sit_max=%.3e nn_max=%.3e dg_max=%.3e\n",
+                   set->host_params[_NODE_RANK_], E,
+                   static_cast<long long>(coarse_volume), q_max, sit_max,
+                   nn_max, dg_max);
+      std::fflush(stderr);
+    }
     checkCudaErrors(cudaMemcpyAsync(sitting, w_sit.data(),
                                     w_sit.size() * sizeof(LatticeComplex<T>),
                                     cudaMemcpyHostToDevice, set->stream));

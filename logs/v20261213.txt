@@ -1385,8 +1385,88 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   9.99 s）在 `--ranks 2 --grid 1 1 1 2` 下 **PASS**——94 it、真残差
   5.24e-10、gate 未触发；粗层 BiCGStab 残差 0.28→0.02 **收敛**。
   → **c128 粗层 MPI halo 正常**；L32 失败确定在 **patch 构建的
-  stencil**，与 2/4-rank 无关。**下一步**：在 L8（参考已验证正确）上
-  二分 E20 与 batch 4（作业 75635543）。
+  stencil**，与 2/4-rank 无关。
+  **混合 c64 verify 对照（作业 75636382，4 task/16 CPU/4 DCU，Elapsed
+  ~2 min）**：同 L32 几何、c64 cache 层级 verify **全 PASS**（galerkin
+  2.02e-6）→ verify 判据可靠。
+  **c64 粗层载入同一 c128 cache（作业 75636896，4 task/16 CPU/4 DCU，
+  Elapsed ~2 min）**：`PYQCU_MG_COARSE_C64=1` 仍 FAIL（galerkin 1.25、
+  gate 0.999）→ **缺陷在 stencil 本身，与粗层 dtype/应用无关**。
+  **L8 二分（作业 75635543，4 task/16 CPU/4 DCU，Elapsed ~3 min）**：
+  L8 上 batch 4 与已验证的全局参考一致（sit 7.0e-12、hnn 4.4e-10、
+  hdg 2.8e-9）→ **schur 分组正确**；E20 在 L8 连单进程参考都过不了自身
+  Galerkin（14.94，小格点退化，判别力有限）。
+  **stencil 内容定位（主机侧，零作业）**：基无关量 tr(A_c) 逐粗点对比
+  ——c64 L32 迹 ≈ **9.13**（8.71–9.66，全部站点正常），c128 L32 迹
+  ≈ **0**（-1.64–0.83）且非厄米性 1.1（c64 为 0.087）；**按粗 t 分块**：
+  **t=0,1（rank 0 的 slab）sit/hnn/hdg 全部精确为零**（std=0.0），
+  t=2..7（rank 1–3）非零但无迹；rank 0 的 lonv 正常（1.92e-1）。
+  **patch 输入核对（主机侧）**：rank 0 的 gauge patch 与全局 gauge
+  **逐位一致（max diff 0.0）**、lonv patch 与全局 lonv **逐位一致** →
+  输入正确，问题在构建内核：rank 0 产出全零。
+  rank 0 是唯一 patch 内含全局 t 边界的 rank（`patch_starts[3]=56`，
+  边界在 patch 局部 7/8），`PYQCU_MG_BOUNDARY_POS=(…,8,7)`；L8 上同类
+  rank 0 却正确（patch 12/16，边界局部 3/4），差异在 patch 尺寸与
+  L32 规模。**下一步**：per-rank 资产范数诊断（作业 75637412，batch 4
+  与 batch 8 各重建一次）确认确定性并排除分组/内存因素。
+  **根因：构建期 torch/QCU 流竞态（2026-12-13 11:4x）**。
+  - per-rank 范数诊断（作业 75637412，batch 4 与 batch 8 两次构建）：
+    两次结果**逐位相同**（rank 0 sit 1.14e1、rank 1 1.08e1、rank 2
+    1.12e1、rank 3 1.17e1），但**与已发布 cache（rank 0 全零）不同**
+    → 构建结果随运行变化。
+  - 旧代码再重建一次（作业 75638501）：rank 1 hnn 7.1e9 / rank 2 7.5e9 /
+    rank 3 2.3e8 / rank 0 4.0e1，solve FAIL → **竞态严重且非确定**。
+  - 机制：QCU 后端所有 kernel 跑在 `LatticeSet` 自建的
+    **non-blocking 流**上（`lattice_set.h` `cudaStreamCreateWithFlags
+    (..., cudaStreamNonBlocking)`），而 gauge / null-vector / Clover
+    张量由 torch 的 **默认流** H2D 拷贝填充；`build_coarse_assets` 在
+    `applyMultigridBuildStencilLocalQcu` 前、`_build_patch_clovers` 在
+    gauge 拷贝后都**没有同步**。L32 上这些拷贝是数 GB，竞态窗口大；
+    L8/L24/c64 构建只是拷贝小、侥幸通过（且单进程构建有构建期
+    Galerkin 自检兜底，patch 构建跳过自检，所以问题一直未暴露）。
+  - **修复（commit 73e4798d）**：`kupl_multigrid.build_coarse_assets`
+    在 stencil ABI 调用前、`_distributed_mg_cache._build_patch_clovers`
+    在 gauge H2D 拷贝后各加 `torch.cuda.synchronize(device)`；生产求解
+    路径不受影响（`QcuRuntime` 的 `QcuOperation` 每次调用前已同步）。
+  - **待办**：patch 构建应加**中心受限**的 Galerkin 自检（全 patch 自检
+    因边缘粗点 33 邻域不完整而必然失败，不能直接启用）。
+  - **验证**：用修复后代码重建 + solve + verify（作业 75639195）。
+  - **修复后仍不正确（作业 75640274，4 task/16 CPU/4 DCU，Elapsed
+    ~7 min）**：重建 cache 的 identity 与发布版一致（`cd6adf05…`），但
+    中心 `sit` 在 t=0,1（rank 0）仍为 0、t=2..7 达 **1e6–1e9**；solve 的
+    verify `galerkin` 误差**恰为 1.0**（A_c x = 0）。而同一代码在作业
+    75637412 的两次构建给出 patch 范数 ~11（两次逐位相同）——**跨作业
+    结果不同，构建仍非确定**。
+  - 说明：torch/QCU 流序修复（73e4798d）是必要的（消除了 H2D 拷贝竞态），
+    但**不是唯一根因**；剩余非确定性在 C++/DTK 侧（`cudaMallocAsync`
+    或 set 生命周期跨流的复用最可疑）。
+  - **下一步**：同一作业内构建两次比较文件 SHA（作业 75640992）；并用
+    `PYQCU_MG_SETUP_DEBUG=1`（新增，打印 `q_max/sit_max/nn_max/dg_max`）
+    区分「kernel 流水线产出垃圾」与「host demux 病态放大」。
+  - **确定性 + 探针结果（作业 75640992 / 75641733）**：同一作业内两次
+    构建的四个资产 SHA256 **逐位相同**（`lonv ff45432e… / hnn fa5faec9…
+    / hdg 381f4597… / sit 08c0ea2c…`，文件 SHA 因 HDF5 元数据差
+    4096 B 不同）→ 当前代码**确定**。但内容错：**rank 0 的 sit 全零**
+    （t=0,1），rank 1–3 的 `|sit|` 达 1e6–1e9。
+  - **探针（`PYQCU_MG_SETUP_DEBUG`）**：四个进程的
+    `q_max/sit_max/nn_max/dg_max` 分别为
+    `9.85e-2/1.03e-1/1.72e-1/1.81e-1`（rank 0，**量级正常**）、
+    `4.58e0/1.17e1/1.29e1/1.66e1`、`1.17e0/1.08e1/1.25e1/1.64e1`、
+    `4.58e0/1.12e1/1.24e1/1.73e1` → **kernel 流水线在 rank 1–3 产出
+    10–50× 偏大的 q**，host demux 只是把它放大到 ~100×；rank 0 的
+    流水线正常。**输入已逐位排除**：四个 rank 的 gauge patch、lonv
+    patch 均与全局**逐位一致**（max diff 0.0），每个 patch 窗口的中心
+    块 Gram 偏差 ≤1.1e-15（块正交）。
+  - **结论（阶段性）**：L32 c128 的 patch stencil 构建在**同一代码、
+    同一输入**下随 rank 产生 10–100× 量级偏差，且跨运行在「rank 0
+    正确 / rank 0 全零」之间跳变；这不是物理/算法限制，是构建器缺陷
+    （C++/DTK 侧的流与内存生命周期最可疑：`cudaMallocAsync` 缓冲、
+    set 的独立 non-blocking 流、跨 set 复用）。**L32 pure-c128 对照行
+    继续阻塞于该构建器缺陷；生产仍用混合 c64 粗层**（c64 cache 由
+    单进程 builder 构建并带构建期 Galerkin 自检，正常）。
+  - **已交付的修复**：torch/QCU 流序屏障（73e4798d）+ 可选
+    `PYQCU_MG_PATCH_GALERKIN` / `PYQCU_MG_PATCH_NORMS` /
+    `PYQCU_MG_SETUP_DEBUG` 三个诊断开关。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
