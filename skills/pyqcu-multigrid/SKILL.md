@@ -458,3 +458,34 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   合成 SPD 对照与参考实现一致（x 差 4e-7），非实现错误。多源生产
   仍走 MRHS；`--block-solver` 仅实验入口。标量 BiCGStab（B=1）虽能
   收敛（49 轮/34.2 s），但每轮 2 matvec+2 V-cycle，远慢于 FGMRES。
+
+## levels=3：何时有收益、代价与已知边界（2026-12-13 实测）
+
+**结论**：levels=3 的收益来自「每 V-cycle 的粗求解变便宜」，不是迭代数
+下降。是否划算取决于 **L2 粗层是否有意义**：
+
+| 层级 | L2 粗格 | 迭代 | 墙钟 | 判定 |
+|---|---|---|---|---|
+| block-4 levels=2（生产） | — | 76 | **6.39 s** | 最快，生产配置 |
+| block-2 levels=2 | — | 103 | 23.01 s | 基线 |
+| block-2 levels=3 | 4³×4（E8） | 101 | **14.20 s** | 同层级 −38%（正） |
+| block-4 levels=3 | 2³×2（E8） | 1955 | 40.66 s | 退化，负 |
+
+- **L2 必须足够大**：2³×2 的 L2 不提供有效校正且触发 FGMRES 预条件门
+  （迭代 ×26）；4³×4 才有效。
+- **cmi 对三层级无影响**（L2 求解已廉价）；**mu_post 10 使迭代 −25%
+  但墙钟 +9%**，不划算。最优仍是 cmi 8 / mu 6。
+- **构建代价**：transition-2 的 stencil 是 PyTorch 逐点探测（批量后
+  `build_stencil_mt(batch=True)`），成本 ∝ 父级粗体积：block-2 的
+  4096 个父级粗点需 **2150.9 s**（32768 probes）；block-4 的 512 点
+  仅 0.2 s。一次性构建、可缓存复用（ranked cache + `.d` 旁挂目录，
+  发布时必须连同目录一起拷贝）。要让 L32 block-2 的 levels=3 进入
+  生产还需 C++ tagged transition builder（33-run 方案，L1 实测 50 s）。
+- **链路要求**：transition 根的 identity 必须继承父级
+  `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
+  时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`
+  （E_parent），不是硬编码 12；ranked root 没有 `lonv_l`，
+  `load_coarse_assets(with_left=True)` 必须容忍 `KeyError`。
+- **粗层 t 维**：L2 的全局 t 必须 ≥ rank 数（t 分割），否则
+  `local coarse extents must be positive` 报 0；block-4 的 2³×2 只能
+  ≤2 rank。
