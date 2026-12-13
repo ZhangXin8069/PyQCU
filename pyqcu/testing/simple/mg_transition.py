@@ -54,6 +54,7 @@ single-file canonical cache; ``--output`` is always written as a ranked root.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -400,6 +401,87 @@ def _unblock_basis(basis: Any, geometry: Mapping[str, Any]) -> Any:
     return basis.reshape(E, e, Xf, Yf, Zf, Tf)
 
 
+@contextlib.contextmanager
+def _coarse_cuda_lifecycle(parent: Mapping[str, Any], shape: Sequence[int]):
+    """LatticeSet lifecycle for the fused coarse dslash/solver kernels.
+
+    ``shape`` is the coarse box the kernels act on (the parent root's
+    ``child_fine_odd``).  The ABI reads E and the extents from
+    ``_MG_LEVEL1_*``, so the set is initialised on that geometry.
+    """
+    import torch
+    from pyqcu.cuda import define, qcu
+
+    sit = parent["sit"]
+    e = int(sit.shape[0])
+    Xf, Yf, Zf, Tf = (int(value) for value in shape)
+    params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
+    params[define._LAT_X_], params[define._LAT_Y_] = Xf, Yf
+    params[define._LAT_Z_], params[define._LAT_T_] = Zf, Tf
+    params[define._LAT_XYZT_] = Xf * Yf * Zf * Tf
+    params[define._GRID_X_] = params[define._GRID_Y_] = 1
+    params[define._GRID_Z_] = params[define._GRID_T_] = 1
+    params[define._NODE_RANK_] = 0
+    params[define._NODE_SIZE_] = 1
+    params[define._DATA_TYPE_] = int(define.epytd(sit.dtype).item())
+    params[define._SET_INDEX_] = 0
+    params[define._SET_PLAN_] = define._SET_PLAN1_
+    params[define._MG_LEVEL1_E_] = e
+    params[define._MG_LEVEL1_X_] = Xf
+    params[define._MG_LEVEL1_Y_] = Yf
+    params[define._MG_LEVEL1_Z_] = Zf
+    params[define._MG_LEVEL1_T_] = Tf
+    argv = define.make_argv(0.0, csw=1.0, atol=1.0e-7,
+                            data_type=int(params[define._DATA_TYPE_]))
+    set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+    torch.cuda.synchronize(sit.device)
+    qcu.applyInitQcu(set_ptrs, params, argv)
+    try:
+        yield qcu, params, set_ptrs
+    finally:
+        qcu.applyEndQcu(set_ptrs, params)
+
+
+def _null_vecs_cpp(parent: Mapping[str, Any], template: Any,
+                   geometry: Mapping[str, Any], *, seed: int, tol: float,
+                   rounds: int) -> Any:
+    """Inverse iteration with the fused C++ coarse dslash + BiCGStab.
+
+    The torch loop materializes 33 rolled tensors per matvec and measured
+    ~27 s per column at L32 block-2; these are the same fused kernels the
+    V-cycle uses.  Semantics match ``give_null_vecs``:
+    ``v <- v - A^{-1}(A v)``, then per-block orthonormalization; rounds > 1
+    repeat the pass.
+    """
+    import torch
+    from pyqcu.torch.tools._multigrid import local_orthogonalize
+
+    sit, hnn, hdg = parent["sit"], parent["hnn"], parent["hdg"]
+    E = int(template.shape[0])
+    shape = tuple(int(value) for value in template.shape[2:])
+    device = sit.device
+    torch.manual_seed(int(seed))
+    vectors = torch.randn_like(template)
+    with _coarse_cuda_lifecycle(parent, shape) as (qcu, params, set_ptrs):
+        for _ in range(max(1, int(rounds))):
+            corrected = []
+            for index in range(E):
+                vector = vectors[index].contiguous()
+                product = torch.zeros_like(vector)
+                qcu.applyMultigridCoarseDslashWideQcu(
+                    product, vector, sit, hnn, hdg, set_ptrs, params)
+                solution = torch.zeros_like(vector)
+                qcu.applyMultigridACoarseSolveQcu(
+                    solution, product, sit, hnn, hdg, set_ptrs, params,
+                    1000, float(tol))
+                corrected.append(vector - solution)
+            vectors = local_orthogonalize(
+                null_vecs=torch.stack(corrected),
+                coarse_lat_size=list(geometry["child_coarse"]))
+            torch.cuda.synchronize(device)
+    return vectors
+
+
 def build_transition(
         parent: Mapping[str, Any], geometry: Mapping[str, Any], *,
         seed: int = 42, verbose: bool = True,
@@ -422,22 +504,31 @@ def build_transition(
         (e_child, e_parent, *geometry["child_fine_odd"]),
         dtype=dtype, device=device)
     started = time.perf_counter()
-    null_vecs = give_null_vecs(
-        null_vecs=template, matvec=matvec,
-        verbose=verbose, tol=float(nv_tol))
-    null_seconds = time.perf_counter() - started
-    started = time.perf_counter()
-    basis = local_orthogonalize(
-        null_vecs=null_vecs, coarse_lat_size=list(geometry["child_coarse"]),
-        verbose=verbose)
-    orthogonalize_seconds = time.perf_counter() - started
+    inner_cpp = (device.type == "cuda"
+                 and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP") == "1")
+    if inner_cpp:
+        basis = _null_vecs_cpp(
+            parent, template, geometry, seed=int(seed), tol=float(nv_tol),
+            rounds=int(nv_rounds))
+        null_seconds = time.perf_counter() - started
+        orthogonalize_seconds = 0.0
+    else:
+        null_vecs = give_null_vecs(
+            null_vecs=template, matvec=matvec,
+            verbose=verbose, tol=float(nv_tol))
+        null_seconds = time.perf_counter() - started
+        started = time.perf_counter()
+        basis = local_orthogonalize(
+            null_vecs=null_vecs, coarse_lat_size=list(geometry["child_coarse"]),
+            verbose=verbose)
+        orthogonalize_seconds = time.perf_counter() - started
     # Optional multi-round subspace iteration (2026-12-13): the historical
     # transition basis is ONE inverse-iteration pass solved to 5e-5, while
     # the level-1 builder runs three rounds at 2e-1 with block
     # orthonormalization between them -- far cheaper for the same coarse
     # space.  nv_rounds > 1 repeats the pass from the orthonormalized basis;
     # the default 1 keeps the historical path bit for bit.
-    if int(nv_rounds) > 1:
+    if int(nv_rounds) > 1 and not inner_cpp:
         from pyqcu.torch import solver as _solver
         rounds_started = time.perf_counter()
         for _ in range(int(nv_rounds) - 1):
@@ -608,8 +699,19 @@ def inner_solver_probe(parent: Mapping[str, Any], *, seed: int = 7,
                         device=parent["sit"].device, dtype=parent["sit"].dtype)
     matvec = stencil_matvec(parent)
     started = time.perf_counter()
-    x = solver.bistabcg(b=b, matvec=matvec, tol=float(tol),
-                        if_rtol=True, verbose=False)
+    if (parent["sit"].device.type == "cuda"
+            and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP") == "1"):
+        # Same fused C++ solve the basis construction uses; the torch
+        # BiCGStab costs ~70 s on the L32 block-2 parent operator.
+        x = torch.zeros_like(b)
+        shape = tuple(int(value) for value in b.shape[1:])
+        with _coarse_cuda_lifecycle(parent, shape) as (qcu, params, set_ptrs):
+            qcu.applyMultigridACoarseSolveQcu(
+                x, b, parent["sit"], parent["hnn"], parent["hdg"],
+                set_ptrs, params, 1000, float(tol))
+    else:
+        x = solver.bistabcg(b=b, matvec=matvec, tol=float(tol),
+                            if_rtol=True, verbose=False)
     seconds = time.perf_counter() - started
     residual = torch.linalg.vector_norm(b - matvec(x)) / \
         torch.linalg.vector_norm(b)

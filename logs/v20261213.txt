@@ -1961,6 +1961,33 @@ builder 用 2e-1。新增 `--transition-nv-tol`（默认 5e-5 不变；实际值
 的父 cache 读入，属下一阶段（本轮不做）。`--transition-nv-tol`
 保留（默认 5e-5，逐位不变），供未来算子复核。
 
+**transition 内层求解 C++ 化（2026-12-13 21:0x，作业 75686948 /
+75687220，4 task / 16 CPU / 4 DCU）——L2 构建 323 s → 39 s**：
+torch `give_null_vecs` 每列 ~27 s（每次 matvec 物化 33 个 rolled 张量），
+是 323.3 s 的主项；内层 probe 也是 torch（71.8 s）。新增
+`PYQCU_MG_TRANSITION_INNER_CPP=1`（CUDA）路径：用 V-cycle 同款融合核
+`applyMultigridCoarseDslashWideQcu`（A v）+ `applyMultigridACoarseSolveQcu`
+（A^{-1}，零初值、5e-5 相对容差）复现同一 `v <- v - A^{-1}(A v)`
+语义，再走同一块正交化；内层 probe 同路（`_coarse_cuda_lifecycle`
+共享生命周期）。
+
+| 行 | build wall | probe | levels=3 | 判定 |
+|---|---|---|---|---|
+| torch（基线） | 323.3 s | 71.8 s | 101 it / 5.97e-10 / 14.18 s | 参考 |
+| C++ null + torch probe（75686948） | **140 s** | 71.8 s | **107 it / 6.13e-10 / 14.94 s** | 质量等价 |
+| C++ null + C++ probe（75687220） | **39 s** | **6.6 s** | **107 it / 5.58e-10 / 14.99 s** | **8.3×，判据 2 达成** |
+
+- 零初值误差提取与 torch 随机初值给出等价粗空间（迭代 +6%，
+  wall +5.7%）；Galerkin 4.549e-6、gram 1.73e-6、33 offsets 全部通过。
+- **判据 2（L2 构建 <2 min）达成：39 s**（在 `INNER_CPP=1` 下）。
+  开关保持 opt-in：默认仍是已验证的 torch 路径（101 it），
+  C++ 路径的 basis 略有不同（+6% 迭代），跨格点（L24）质量未单独
+  验证，因此不改为默认。
+- **多轮子空间迭代（作业 75686656）同轮完成**：3×2e-1 = 176 s /
+  **2000 it**（质量崩溃）；3×1e-2 = 373 s / **106 it**（质量好但比基线
+  慢）；2×1e-2 = 见台账。**多轮不是正确杠杆，融合 C++ 内层求解才是**
+  （39 s / 107 it）。
+
 **同轮改动**：
 - transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
   gauge/分布式 builder 同款；已发布 L32 block-2 torch 根实测

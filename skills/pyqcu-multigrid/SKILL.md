@@ -497,8 +497,17 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   分别降到 145 s / 105 s，但 levels=3 均 **2000 it 不收敛**
   （残差 3.7e-8 / 4.9e-8）。原因是 transition 基只做**单轮**逆迭代，
   而 L1 builder 是 3 轮子空间迭代 + 轮间块正交化，所以 L1 能用 2e-1。
-  **容差不是可调项**；L2 构建要 <2 min 只能靠多轮 transition 子空间
-  迭代和/或更快的父 cache 读入（≈100 s）。
+  **容差不是可调项**；多轮子空间迭代（`--transition-nv-rounds`）
+  同轮实测：3×2e-1 质量崩溃（2000 it）、3×1e-2 质量好但更慢
+  （373 s）——也不是杠杆。
+- **transition 内层求解 C++ 化（2026-12-13，opt-in
+  `PYQCU_MG_TRANSITION_INNER_CPP=1`）**：torch 的 `give_null_vecs`
+  每列 ~27 s（每次 matvec 物化 33 个 rolled 张量），probe 71.8 s。
+  用 V-cycle 同款融合核（`applyMultigridCoarseDslashWideQcu` +
+  `applyMultigridACoarseSolveQcu`，零初值 5e-5）复现同一
+  `v <- v - A^{-1}(A v)`，L32 block-2 **L2 构建 323 → 39 s**
+  （probe 6.6 s），levels=3 **107 it**（参考 101，+6%）——判据
+  <2 min 达成。默认仍是 torch 路径（basis 略不同、L24 未单独验证）。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`
