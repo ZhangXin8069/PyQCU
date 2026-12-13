@@ -1993,6 +1993,23 @@ torch `give_null_vecs` 每列 ~27 s（每次 matvec 物化 33 个 rolled 张量�
 
   **多轮不是正确杠杆，融合 C++ 内层求解才是**（39 s / 107 it）。
 
+**L24 验证（2026-12-13 21:1x–21:2x，作业 75687395 / 75687558 /
+75687636 / 75687715）**：
+- C++ 内层构建：E12→E8 block-2 c128 **17–24 s**（torch 46 s）、
+  galerkin 1.865e-10、gram 2e-15；E16→E8 block-2 c64 **30 s**、
+  galerkin 1.352e-5（tol 2e-5）、gram 1.55e-6、33 offsets。
+- **c128 E12 nv1 L1 的 levels=3 链不可用**：4 rank 直接 OOM
+  （c128 粗层 4.2 GB + Clover 4 GB）；8 rank（2 节点）能跑但
+  **2000 it 不收敛**（门控触发、残差 4.95e-9）——该 L1 是 12-11 的
+  nv1 构建，基太弱，**不是内层求解的问题**。
+- **生产形状 c64 E16 block-2 nv3 L1 链**（dof 12 16 8、c128 fine +
+  c64 coarse、4 rank、grid 1,1,1,4）：**PASS，89 it / 5.327e-10 /
+  4.578 s**——C++ 内层在 L24 验证通过；这是 L24 levels=3 的首个可用
+  数据点（对比生产 levels=2 block-4：102 it / 3.79 s——levels=3 迭代
+  更少但 block-2 的 V-cycle 更贵，wall 略高）。
+- 开关保持 **opt-in**（默认 torch；L32 A/B 为 101 vs 107 it，
+  +6%）。两格点（L24/L32）均已验证。
+
 **同轮改动**：
 - transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
   gauge/分布式 builder 同款；已发布 L32 block-2 torch 根实测
