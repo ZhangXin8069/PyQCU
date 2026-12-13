@@ -970,6 +970,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--nv-tol", str(getattr(args, "nv_tol", 1.0e-2)),
         *(["--nv-solve-atol", str(args.nv_solve_atol)]
           if getattr(args, "nv_solve_atol", None) is not None else []),
+        *(["--nv-smooth-steps", str(args.nv_smooth_steps)]
+          if getattr(args, "nv_smooth_steps", 0) else []),
         "--build-batch-size",
         str(getattr(args, "build_batch_size", 32)),
         *(["--two-stage"] if getattr(args, "two_stage", False) else []),
@@ -1185,6 +1187,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--nv-solve-atol", type=float, default=None,
         help="inner S^-1 tolerance of every null-vector iteration step; "
              "unset keeps the C++ coupling inner atol = --nv-tol")
+    parser.add_argument(
+        "--nv-smooth-steps", type=int, default=0,
+        help=("smoothed-aggregation null basis: run exactly this many fixed "
+              "inner Krylov steps per column (atol 0) instead of solving to "
+              "a tolerance.  0 keeps the historical inverse iteration"))
     parser.add_argument(
         "--in-run-setup", action="store_true",
         help=("build the multigrid hierarchy on the fly in the solve run "

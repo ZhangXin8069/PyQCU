@@ -444,6 +444,7 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             comm, mass=args.mass, csw=args.csw, dof=args.dof,
             mg_grid=args.mg_grid, nv_iters=args.nv_iters,
             nv_tol=args.nv_tol, nv_solve_atol=args.nv_solve_atol,
+            nv_smooth_steps=getattr(args, "nv_smooth_steps", 0),
             seed=args.seed, batch_size=args.build_batch_size,
             boundary_phase=boundary_phase, dtype=_in_run_dtype,
             gauge_patch_path=_gauge_patch_path,
@@ -2316,6 +2317,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help=("inner S^-1 Krylov tolerance for every null-vector iteration "
               "step (argv[1]); unset keeps the C++ coupling inner atol = "
               "--nv-tol.  Ignored when --coarse-cache is given"))
+    parser.add_argument(
+        "--nv-smooth-steps", type=int, default=0,
+        help=("smoothed-aggregation null basis: run exactly this many fixed "
+              "inner Krylov steps per column (atol 0) instead of solving to "
+              "a tolerance.  0 keeps the historical inverse iteration.  "
+              "Ignored when --coarse-cache is given"))
     parser.add_argument(
         "--build-batch-size", type=int, default=32,
         help=("coarse-stencil batch size of the in-run hierarchy build; "

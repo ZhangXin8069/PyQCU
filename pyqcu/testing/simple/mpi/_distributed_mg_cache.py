@@ -868,6 +868,7 @@ def build_in_run_mg_assets(
         nv_iters: int,
         nv_tol: float,
         nv_solve_atol: float | None,
+        nv_smooth_steps: int = 0,
         seed: int,
         batch_size: int,
         boundary_phase: Any,
@@ -912,7 +913,8 @@ def build_in_run_mg_assets(
         mass=float(mass), csw=float(csw), dof=list(dof),
         mg_grid=list(mg_grid), nv_iters=int(nv_iters),
         nv_tol=float(nv_tol), nv_solve_atol=nv_solve_atol,
-        nv_smooth_steps=0, nv_singular=False, seed=int(seed),
+        nv_smooth_steps=int(nv_smooth_steps), nv_singular=False,
+        seed=int(seed),
         boundary_phase=boundary_phase, t_boundary=None,
         verbose=bool(verbose))
     phase = tuple(int(value) for value in boundary_phase)
