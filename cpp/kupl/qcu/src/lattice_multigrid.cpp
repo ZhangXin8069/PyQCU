@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -258,6 +259,46 @@ void LatticeSet<Real>::exchange_coarse_halo(
   if (!requests.empty()) {
     MPI_Waitall(static_cast<int>(requests.size()), requests.data(),
                 MPI_STATUSES_IGNORE);
+  }
+  // Coarse-halo face dump (2026-12-14): the 4-rank mg2 Galerkin residual
+  // survives every window fix and is independent of the rank split, so the
+  // remaining suspect is the face data itself.  KUPL_COARSE_HALO_DUMP=<path>
+  // writes, once per process, every distributed direction's packed send
+  // face and received face (E x face_sites complexes each).  Comparing
+  // rank A's send[direction] with rank B's recv[direction ^ 1] shows
+  // whether the exchange is correct or face-ordered differently.
+  if (const char *dump_path = std::getenv("KUPL_COARSE_HALO_DUMP")) {
+    static bool dumped = false;
+    if (!dumped) {
+      dumped = true;
+      char file[1024];
+      std::snprintf(file, sizeof(file), "%s.rank%d", dump_path,
+                    geometry_.rank);
+      std::ofstream out(file);
+      if (out) {
+        out.precision(17);
+        for (int direction = 0; direction < kCoarseDirections; ++direction) {
+          if (!coarse_direction_distributed(direction)) {
+            continue;
+          }
+          const int64_t face_sites = coarse_face_sites(direction, dims);
+          const std::size_t count =
+              static_cast<std::size_t>(E) * face_sites;
+          out << "dir " << direction << " sites " << face_sites << " E " << E
+              << "\n";
+          const auto &send = coarse_halo_send_[direction];
+          for (std::size_t i = 0; i < count; ++i) {
+            out << "s " << i << " " << send[i].real() << " "
+                << send[i].imag() << "\n";
+          }
+          const auto &receive = coarse_halo_recv_[direction];
+          for (std::size_t i = 0; i < count; ++i) {
+            out << "r " << i << " " << receive[i].real() << " "
+                << receive[i].imag() << "\n";
+          }
+        }
+      }
+    }
   }
 }
 

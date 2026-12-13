@@ -1442,6 +1442,19 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   的残余（≈4.9e-2，与分维无关、对三项修复不变）仍在**粗 halo 的
   实际数据**（对角面/多分维组合）——下一步对 4-rank mg2 的单个粗面
   做逐站点 dump 对比（pack 侧 vs 消费侧），确认对角面数据正确性。
+  **面级 dump 实测（2026-12-14 03:2x，作业 75705970，4 task/16 CPU/
+  4 DCU，Elapsed ~1 min）**：新增 `KUPL_COARSE_HALO_DUMP=<path>`
+  （`exchange_coarse_halo` 在 Waitall 后、每进程仅首次，dump 全部
+  32 个分布式方向的 send/recv 面，E×face_sites 个复数）。用
+  `compare_coarse_halo.py`（临时，$CLAUDE_JOB_DIR/tmp）做全 rank 对
+  的 send(d) vs recv(d^1) 最佳匹配：**32 个方向全部 maxabs=0.000e+00**
+  ——粗 halo 交换（含对角）**逐位正确**，对端映射 r0↔r2（z）、
+  r0↔r1（t）、r0↔r3（z+t）与 grid 1,1,2,2 完全一致。**结论：
+  4.9e-2 残余不在交换，而在消费侧**（`coarse_neighbor` 的
+  face 索引/回绕/方向查找或 coarse dslash 的算术）；下一步对比
+  消费端读到的面值与 dump 的 recv 面（同一 rank 内逐站点），或
+  直接核对 `coarse_direction_for_shift` 在"对角 shift 跨单轴
+  grid=1 + 另一轴 grid>1"时的方向选择。
   **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
   `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
   CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
