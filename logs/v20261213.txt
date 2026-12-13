@@ -1745,6 +1745,16 @@ component/probe 约定、contraction 的 `e=E_parent` 与 schur 缓冲布局
 已打通 ABI/绑定/调用链，但数值正确性未达标，**默认仍走 torch 路径**；
 修复需在 L8 上用 C++ vs torch 的 sit/hnn/hdg 逐项对照定位。
 
+**L8 逐项对照（作业 75670976，门旁路）**：C++ 与 torch 的
+**sit rel 0.887 / hnn rel 0.841 / hdg rel 0.949**——三个块全部系统性
+错位（非单块错），指向 **fill/contraction 的布局或 demux 索引**，
+而非父级算符或 lonv（同一 lonv/seed、同一 demux 代码在 tagged setup
+中正确）。**下一步**：在 L8 上打印 C++ 的 q_host 与 torch 的 q（由
+`_probe_point_batch` 同参数产生）逐项对照，定位是 fill 的
+component/probe、contraction 的 `(parity*e+comp)*sites` 读取、还是
+demux 的 `targets` 索引。诊断开关：`PYQCU_MG_TRANSITION_SKIP_GATES=1`
+（仅诊断用，勿用于生产）。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；

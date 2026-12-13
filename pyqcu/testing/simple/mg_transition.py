@@ -637,7 +637,13 @@ def build_transition_cache(
         failures.append(f"lonv Gram error {gram_error:.3e} > {GRAM_TOLERANCE:.1e}")
     if min(geometry["child_coarse"]) >= 3 and len(offsets) != 33:
         failures.append(f"stencil support is {len(offsets)} offsets, not 33")
-    if failures:
+    if failures and os.environ.get("PYQCU_MG_TRANSITION_SKIP_GATES") == "1":
+        # Diagnostic only (2026-12-13): publish a gate-failing root so the
+        # stencil can be diffed against the torch builder.  Never use this
+        # for production.
+        print("PYQCU::SIMPLE::MG_TRANSITION:\n WARNING gates bypassed: " +
+              "; ".join(failures), flush=True)
+    elif failures:
         raise RuntimeError(
             "transition gates failed, nothing was published: " +
             "; ".join(failures))
