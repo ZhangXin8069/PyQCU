@@ -1465,6 +1465,18 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   face<2 的 dump（不止 6/7/16），并同时 dump 发送侧 pack 的同一
   face，确认消费端读的 (dir,face) 与发送端 pack 的 (dir,face)
   一一对应；若对应，则回到 coarse dslash 的算术/输入本身。
+  **pack↔read 对照（2026-12-14 03:4x，同一日志）**：`pack_coarse_
+  direction` 也有同一门控的 HALO_PACK 打印。实测值逐项吻合：
+  rank2 pack dir6 face0 site(0,0,0,1)=0.97568 ↔ rank3 read dir7
+  face0 target(0,0,0,1)=0.97568；rank2/3 pack dir7 face0
+  site(0,0,0,0)=(1,0) ↔ rank3 read dir6 face0=(1,0)（两 rank 在
+  t=0 角点的同一输入值，非错位）。**发送/接收/消费三层数据全部
+  一致**，剩余 4.9e-2 只能在 coarse dslash 的算术（系数/方向配对）
+  或 verify 的 R/P 路径。下一入口：对同一输入向量分别跑
+  1-rank 与 4-rank 的 `apply_multigrid_coarse_dslash_wide`，
+  解包差异出现的站点/方向（系数配对表 `diagonal_shift`/
+  `halo_direction` 的两套 combination 编号已在源码核对，各自
+  自洽）。
   **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
   `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
   CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
