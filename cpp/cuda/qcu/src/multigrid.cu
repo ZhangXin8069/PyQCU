@@ -3990,6 +3990,24 @@ int launch_multigrid_transition_setup(
                   reinterpret_cast<void *>(parent_hop_nn_ptr),
                   reinterpret_cast<void *>(parent_hop_diag_ptr), e, Xf, Yf,
                   Zf, Tf);
+          if (probe == 0 && run == 0 &&
+              std::getenv("PYQCU_MG_TRANSITION_DEBUG") != nullptr) {
+            LatticeComplex<T> probe_host[8];
+            checkCudaErrors(cudaStreamSynchronize(set->stream));
+            checkCudaErrors(cudaMemcpy(probe_host, src, 4 * sizeof(LatticeComplex<T>),
+                                       cudaMemcpyDeviceToHost));
+            checkCudaErrors(cudaMemcpy(probe_host + 4, schur_run,
+                                       4 * sizeof(LatticeComplex<T>),
+                                       cudaMemcpyDeviceToHost));
+            std::fprintf(stderr,
+                         "PYQCU::CUDA::MG_TRANSITION_DEBUG: src0=(%.6f,%.6f) "
+                         "src1=(%.6f,%.6f) schur0=(%.6f,%.6f) schur1=(%.6f,%.6f)\n",
+                         (double)probe_host[0].real(), (double)probe_host[0].imag(),
+                         (double)probe_host[1].real(), (double)probe_host[1].imag(),
+                         (double)probe_host[4].real(), (double)probe_host[4].imag(),
+                         (double)probe_host[5].real(), (double)probe_host[5].imag());
+            std::fflush(stderr);
+          }
         }
         multigrid_quda_center_contract_runs<T>
             <<<static_cast<unsigned int>(coarse_volume), threads,

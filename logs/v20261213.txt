@@ -1766,6 +1766,14 @@ demux 的 `targets` 索引。诊断开关：`PYQCU_MG_TRANSITION_SKIP_GATES=1`
   **下一步**：在 C++ 打印 `src`（fill 后）与 `schur_run`（dslash 后）的
   前几个分量，与 Python 同参数值逐项对照，即可区分 fill 与 contraction。
 
+**src/schur 层诊断（作业 75678393）**：C++ 与 torch 在
+`src0/src1`（fill 后）与 `schur0/schur1`（dslash 后）**逐位相同**，
+但 `q0` 不同 → **bug 定位在 contraction**（`multigrid_quda_center_
+contract_runs` 在 E=2、e=4、runs=8 的调用上），fill/dslash/demux/RNG
+全部排除。**下一步**：核对 contraction 的 `contract_shared` 布局
+（kTile=4、E=2、e=4 → 192 complexes）、`(parity*e+comp)*sites` 读取
+与 block decode；对照 tagged setup（e=12、E≥12）确认差异点。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
