@@ -172,6 +172,10 @@
     A1 host 15.71 s / B1 GPU **13.84 s** / B2 GPU **13.81 s** /
     A2 host 15.78 s（stencil；wall 39.0/37.2/37.0/39.1）→
     **−1.9 s（12%）**，迭代 127/128、真残差 5.7–6.0e-10 不变。
+  - **transition launcher（L32 block-2 L2 构建 + levels=3，作业
+    75695299）**：build 42 s、galerkin 4.483e-6、solve **107 it /
+    5.782e-10 / 15.00 s**（host demux 为 107 it / 5.66e-10 /
+    15.09 s）——transition 的 demux 仅 8192 个粗点，差异在噪声内。
   - **实现期修复的三个 bug**：shared 的 double2 起始偏移 264 B 未
     16 字节对齐；shifted 系数写到了 target 而非 center（sit 对、
     hnn/hdg 错位的特征）；A 版 `cudaMemsetAsync` 的 value/count 互换

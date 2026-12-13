@@ -510,6 +510,15 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   **30 s**、levels=3 **89 it / 5.33e-10 / 4.58 s**。CUDA 默认走该路径，
   `PYQCU_MG_TRANSITION_INNER_CPP=0` 回退 torch（CPU 永远 torch）。
   `setup_validation.inner_solver` 记录 `cuda-fused` / `torch`。
+- **host demux 的 GPU 版本（2026-12-13，opt-in
+  `PYQCU_MG_DEMUX_GPU=1`，tagged 与 transition 两 launcher）**：每粗点
+  一 block（33-target 正规方程 + Cholesky + 逐 (out,in) 求解 +
+  multiplicity 分摊），q/tags 直读设备、stencil 直写设备。L24 stencil
+  **5.0 → 4.5 s**、L32 in-run ABBA **15.7 → 13.8 s（−12%）**，迭代/
+  真残差不变；stencil 值与 host 路径差 ~1e-9（GPU FMA 收缩），默认
+  仍是 host demux。两个实现陷阱：shared 里 double2 缓冲必须 16 B
+  对齐（3×33 个 int = 396 B，需补到 400 B）；shifted 系数写到
+  **center** 而不是 target（写错时 sit 对、hnn/hdg 全错）。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`
