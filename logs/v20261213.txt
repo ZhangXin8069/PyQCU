@@ -1487,6 +1487,20 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   （`ctest --test-dir cpp/kupl/qcu/build`，需按 make.sh 的构建
   树运行）。下一会话应走 CTest 或补一个最小独立 C++ harness 做
   同输入 1/4-rank dslash A/B，而不是在 venv 里裸跑。
+  **两条运行器路线的实测（2026-12-14 04:1x）**：
+  1. 直接 `ctest -R kupl_qcu_python_multigrid`：测试注册的
+     `MPIEXEC_EXECUTABLE`（/opt/hpc/.../mpiexec）对 `-n` 与 `-np`
+     **都**报 unknown option（重配 `-DMPIEXEC_NUMPROC_FLAG=-np`
+     后仍失败）——该 CMake MPI 启动器与集群调度器不兼容。
+  2. 项目 shim + miniforge3/bin/python3.10 裸跑 `--stage coarse`：
+     np=1/2/4 同样在打印前 Segmentation fault（本环境 mpi4py/库
+     绑定问题）。
+  结论：该算术 A/B 需要一个**最小独立 C++ harness**（直接链接
+  libqcu.so、自带 MPI 初始化）或修复 CMake 的 MPI 启动器，二者都
+  是下一会话的工作项；不要再在 venv/裸 python 上重试。
+  **本轮的正面结论仍然成立**：交换（32 方向 send/recv 逐位同）
+  与 pack↔read（值逐项吻合）已排除，残余只可能在 coarse dslash
+  的系数/方向配对或 verify 的 R/P。
   **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
   `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
   CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
