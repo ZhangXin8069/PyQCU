@@ -250,6 +250,17 @@ __global__ void multigrid_quda_center_contract_runs(
   // resident blocks, but measured 9.4 s against 9.2 s at L24 4 rank:
   // occupancy is not the limiter, so keep 8.)
   constexpr int kTile = (sizeof(T) <= 8) ? 8 : 4;
+  // Runs per chunk.  Keeping all 33 runs in registers means 33 complex
+  // accumulators per thread (66 doubles at c128), which spills to local
+  // memory and turns every update into a local load/store pair: the phase
+  // measured 2.34 s while its arithmetic is only ~0.05 s of MACs.
+  // Chunking keeps the accumulators in registers (16 complex = 32 doubles,
+  // comfortably inside the register budget).  A larger chunk also matters
+  // because the null-vector staging repeats once per chunk: 16 gives 33 ->
+  // 3 chunk passes instead of 5 at chunk 8.  For a given run the
+  // site-summation order is unchanged, so the result is bit-identical to
+  // the all-runs kernel.
+  constexpr int kRunChunk = 16;
   if (runs <= 0 || runs > kMaxRuns) return;
   const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
   const int64_t coarse_volume = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
@@ -268,14 +279,12 @@ __global__ void multigrid_quda_center_contract_runs(
   const int cx = static_cast<int>(value / Yc);
   const int block_volume = bx * by * bz * bt;
   const int64_t field = static_cast<int64_t>(2) * e * sites;
-  LatticeComplex<T> *v_shared = s_shared + kTile * runs * e;
+  LatticeComplex<T> *v_shared = s_shared + kTile * kRunChunk * e;
   LatticeComplex<T> *red_shared = v_shared + kTile * E * e;
   const int task = static_cast<int>(threadIdx.x);
   const bool active = task < E * e;
   const int out = active ? task / e : 0;
   const int component = active ? task - out * e : 0;
-  LatticeComplex<T> sums[kMaxRuns];
-  for (int r = 0; r < runs; ++r) sums[r] = LatticeComplex<T>(0.0, 0.0);
 
   // The tile is enumerated time-fastest: the fine layout has t as the
   // fastest axis, so four consecutive sites are one contiguous 32-byte run
@@ -298,67 +307,83 @@ __global__ void multigrid_quda_center_contract_runs(
     local_site = ((static_cast<int64_t>(gx) * Yf + gy) * Zf + gz) * Tf + gt;
   };
 
-  for (int tile_base = 0; tile_base < block_volume; tile_base += kTile) {
-    const int tile = (block_volume - tile_base < kTile)
-                         ? (block_volume - tile_base)
-                         : kTile;
-    __syncthreads();
-    for (int idx = static_cast<int>(threadIdx.x); idx < tile * runs * e;
-         idx += static_cast<int>(blockDim.x)) {
-      const int tt = idx % tile;
-      const int rem = idx / tile;
-      const int r = rem / e;
-      const int comp = rem - r * e;
-      int gx, gy, gz, gt;
-      int64_t local_site;
-      decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
-      s_shared[(tt * runs + r) * e + comp] =
-          static_cast<const LatticeComplex<T> *>(schur_batch)
-              [static_cast<int64_t>(r) * field +
-               (static_cast<int64_t>(parity) * e + comp) * sites + local_site];
-    }
-    for (int idx = static_cast<int>(threadIdx.x); idx < tile * E * e;
-         idx += static_cast<int>(blockDim.x)) {
-      const int tt = idx % tile;
-      const int rem = idx / tile;
-      const int o = rem / e;
-      const int comp = rem - o * e;
-      int gx, gy, gz, gt;
-      int64_t local_site;
-      decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
-      const std::size_t null_index = quda_setup_null_index(
-          o, comp, gx, gy, gz, gt, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
-      v_shared[(tt * E + o) * e + comp] =
-          static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
-    }
-    __syncthreads();
-    if (active) {
-      for (int tt = 0; tt < tile; ++tt) {
-        const LatticeComplex<T> v =
-            v_shared[(tt * E + out) * e + component].conj();
-        const LatticeComplex<T> *s_tile = s_shared + tt * runs * e + component;
-        for (int r = 0; r < runs; ++r) {
-          sums[r] += v * s_tile[r * e];
+  for (int run0 = 0; run0 < runs; run0 += kRunChunk) {
+    const int chunk = (runs - run0 < kRunChunk) ? (runs - run0) : kRunChunk;
+    LatticeComplex<T> sums[kRunChunk];
+    for (int r = 0; r < chunk; ++r) sums[r] = LatticeComplex<T>(0.0, 0.0);
+    for (int tile_base = 0; tile_base < block_volume; tile_base += kTile) {
+      const int tile = (block_volume - tile_base < kTile)
+                           ? (block_volume - tile_base)
+                           : kTile;
+      __syncthreads();
+      for (int idx = static_cast<int>(threadIdx.x); idx < tile * chunk * e;
+           idx += static_cast<int>(blockDim.x)) {
+        const int tt = idx % tile;
+        const int rem = idx / tile;
+        const int r = rem / e;
+        const int comp = rem - r * e;
+        int gx, gy, gz, gt;
+        int64_t local_site;
+        decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+        s_shared[(tt * chunk + r) * e + comp] =
+            static_cast<const LatticeComplex<T> *>(schur_batch)
+                [static_cast<int64_t>(run0 + r) * field +
+                 (static_cast<int64_t>(parity) * e + comp) * sites +
+                 local_site];
+      }
+      for (int idx = static_cast<int>(threadIdx.x); idx < tile * E * e;
+           idx += static_cast<int>(blockDim.x)) {
+        const int tt = idx % tile;
+        const int rem = idx / tile;
+        const int o = rem / e;
+        const int comp = rem - o * e;
+        int gx, gy, gz, gt;
+        int64_t local_site;
+        decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+        // The blocked layout [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt]
+        // flattens to [E][e][Xf][Yf][Zf][Tf] (fine x = xc*bx + dx), so the
+        // null vector is a plain fine-lattice field and its address is
+        // (o*e+comp)*sites + local_site.  The old quda_setup_null_index
+        // call recomputed that identity with ten integer divisions per
+        // staged element (2026-12-14).
+        const std::size_t null_index =
+            (static_cast<std::size_t>(o) * e + comp) * sites + local_site;
+        v_shared[(tt * E + o) * e + comp] =
+            static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
+      }
+      __syncthreads();
+      if (active) {
+        for (int tt = 0; tt < tile; ++tt) {
+          const LatticeComplex<T> v =
+              v_shared[(tt * E + out) * e + component].conj();
+          const LatticeComplex<T> *s_tile =
+              s_shared + tt * chunk * e + component;
+          for (int r = 0; r < chunk; ++r) {
+            sums[r] += v * s_tile[r * e];
+          }
         }
       }
     }
-  }
-  for (int o = 0; o < E; ++o) {
-    __syncthreads();
-    if (active && out == o) {
-      for (int r = 0; r < runs; ++r) {
-        red_shared[component * runs + r] = sums[r];
+    for (int o = 0; o < E; ++o) {
+      __syncthreads();
+      if (active && out == o) {
+        for (int r = 0; r < chunk; ++r) {
+          red_shared[component * chunk + r] = sums[r];
+        }
       }
-    }
-    __syncthreads();
-    if (threadIdx.x == 0) {
-      for (int r = 0; r < runs; ++r) {
+      __syncthreads();
+      // One thread per run does that run's component reduction: the old
+      // single-thread loop was chunk*e sequential adds per out component,
+      // i.e. the kernel's largest serial section (2026-12-14).  The
+      // reduction order over comp is unchanged.
+      if (static_cast<int>(threadIdx.x) < chunk) {
+        const int r = static_cast<int>(threadIdx.x);
         LatticeComplex<T> total(0.0, 0.0);
         for (int comp = 0; comp < e; ++comp) {
-          total += red_shared[comp * runs + r];
+          total += red_shared[comp * chunk + r];
         }
         static_cast<LatticeComplex<T> *>(q_out)
-            [((static_cast<int64_t>(r) * E + o) * E + probe) *
+            [((static_cast<int64_t>(run0 + r) * E + o) * E + probe) *
                  coarse_volume +
              coarse_site] = total;
       }

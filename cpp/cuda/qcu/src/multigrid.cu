@@ -379,7 +379,7 @@ __global__ void multigrid_patch_fill_source(
       static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
 }
 
-template <typename T>
+template <typename T, bool BlockDiagonal = false>
 __global__ void multigrid_local_onsite_inverse(
     const void *input, void *output, const void *inverse, const int *centers,
     int parity, int Xf, int Yf, int Zf, int Tf, int W0, int W1, int W2,
@@ -418,7 +418,13 @@ __global__ void multigrid_local_onsite_inverse(
   const int gt = (start_t + lt + Tf) % Tf;
   const int64_t global_site = ((static_cast<int64_t>(gx) * Yf + gy) * Zf + gz) * Tf + gt;
   LatticeComplex<T> sum(0, 0);
-  for (int column = 0; column < 12; ++column) {
+  // BlockDiagonal: the production Clover matrices are 6x6 block diagonal
+  // (the same structure clover_schur_matrices_block_diagonal gates for the
+  // solver), so a row only touches the six columns of its own spin block:
+  // half the matrix traffic and half the complex MACs (2026-12-14).
+  const int block_begin = (BlockDiagonal && row >= 6) ? 6 : 0;
+  const int block_end = BlockDiagonal ? block_begin + 6 : 12;
+  for (int column = block_begin; column < block_end; ++column) {
     const int64_t matrix_index =
         (static_cast<int64_t>(row) * 12 + column) * global_sites + global_site;
     const int64_t input_index =
@@ -487,6 +493,85 @@ __global__ void multigrid_local_onsite_subtract(
       static_cast<int64_t>(row) * local_sites + local_site;
   output[output_index] =
       onsite - LatticeComplex<T>(kappa2, 0) * output[output_index];
+}
+
+// Batched Schur subtract with tile staging (2026-12-13/14).
+//
+// The per-run subtract reads the onsite Clover block once per tagged run:
+// 33 runs x 144 complexes is ~640 GB of Clover traffic at L32, the largest
+// single phase of the stencil build (2.9-3.3 s).  This kernel amortises the
+// read over the whole group: one block owns `tile` CONSECUTIVE sites, stages
+// their 144 Clover complexes and the group's source vectors into shared
+// memory and computes every (example, row) from the staged copy.
+//
+// The tile must be a contiguous SITE range, not one site per block: the
+// Clover entries of one site are `sites` complexes apart, so a block-per-
+// site mapping makes every staged load its own cache line (measured 8.1 s
+// at L32, worse than the per-run 3.3 s).  With a site tile the staged loads
+// are contiguous and coalesced.
+//
+// The arithmetic of every row (ascending column sum, then -kappa2*dslash2)
+// is identical to multigrid_local_onsite_subtract.  Source and schur use
+// the [example][2][12][sites] layout of the tagged setup (e == _LAT_SC_).
+template <typename T, bool BlockDiagonal = false>
+__global__ void multigrid_local_onsite_subtract_batched(
+    const void *source, const void *odd_term, void *schur, T kappa2,
+    int Xf, int Yf, int Zf, int Tf, int examples, int parity, int tile) {
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t site0 = static_cast<int64_t>(blockIdx.x) * tile;
+  if (site0 >= sites) return;
+  const int64_t remaining = sites - site0;
+  const int width = static_cast<int>(remaining < tile ? remaining : tile);
+  extern __shared__ unsigned char shared_raw[];
+  LatticeComplex<T> *clover = reinterpret_cast<LatticeComplex<T> *>(shared_raw);
+  LatticeComplex<T> *src_s = clover + 144 * tile;
+  const int tid = static_cast<int>(threadIdx.x);
+  const LatticeComplex<T> *odd =
+      static_cast<const LatticeComplex<T> *>(odd_term);
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(source);
+  // Staging: consecutive threads walk consecutive sites of the tile, so the
+  // loads of one (row,col) are contiguous.
+  for (int idx = tid; idx < 144 * tile; idx += blockDim.x) {
+    const int b = idx % tile;
+    const int rc = idx / tile;
+    if (b >= width) continue;
+    // BlockDiagonal mode skips the off-block entries; they are exactly
+    // zero, so the skipped columns would contribute nothing to the row
+    // sums anyway (and adding exact zeros is exact).
+    if (BlockDiagonal && (rc / 12) / 6 != (rc % 12) / 6) continue;
+    clover[rc * tile + b] = odd[static_cast<int64_t>(rc) * sites + site0 + b];
+  }
+  for (int idx = tid; idx < examples * 12 * tile; idx += blockDim.x) {
+    const int b = idx % tile;
+    const int v = idx / tile;
+    if (b >= width) continue;
+    const int column = v % 12;
+    const int example = v / 12;
+    src_s[(example * 12 + column) * tile + b] =
+        src[(static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
+            static_cast<int64_t>(column) * sites + site0 + b];
+  }
+  __syncthreads();
+  auto *output = static_cast<LatticeComplex<T> *>(schur);
+  for (int idx = tid; idx < examples * 12 * tile; idx += blockDim.x) {
+    const int b = idx % tile;
+    const int v = idx / tile;
+    if (b >= width) continue;
+    const int row = v % 12;
+    const int example = v / 12;
+    LatticeComplex<T> onsite(0, 0);
+    const int block_begin = (BlockDiagonal && row >= 6) ? 6 : 0;
+    const int block_end = BlockDiagonal ? block_begin + 6 : 12;
+    for (int column = block_begin; column < block_end; ++column) {
+      onsite += clover[(row * 12 + column) * tile + b] *
+                src_s[(example * 12 + column) * tile + b];
+    }
+    const int64_t offset =
+        (static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
+        static_cast<int64_t>(row) * sites + site0 + b;
+    output[offset] = onsite - LatticeComplex<T>(kappa2, 0) * output[offset];
+  }
 }
 
 __device__ __constant__ int multigrid_local_stencil_shifts[33][4] = {
@@ -3269,6 +3354,11 @@ int launch_multigrid_quda_setup(
   void *even_dslash = nullptr;
   void *even_inverse = nullptr;
   void *schur = nullptr;
+  // One filled field per tagged run of the current group: the batched
+  // subtract stages the Clover once per site for the whole group, so the
+  // per-run filled fields must stay alive until the group's dslash2s are
+  // done (2026-12-13).
+  void *src_batch = nullptr;
   void *tags_dev = nullptr;
   void *q_dev = nullptr;
   int *device_centers = nullptr;
@@ -3293,6 +3383,7 @@ int launch_multigrid_quda_setup(
     drop(even_dslash);
     drop(even_inverse);
     drop(schur);
+    drop(src_batch);
     drop(tags_dev);
     drop(q_dev);
     drop(device_centers);
@@ -3497,9 +3588,19 @@ int launch_multigrid_quda_setup(
       alloc(&schur_batch,
             static_cast<size_t>(run_group) * field *
                 sizeof(LatticeComplex<T>));
+      // Per-run filled fields for the batched subtract: the Clover onsite
+      // block is staged once per site and shared by every run of the group
+      // (2026-12-13).  Same layout as `schur_batch`.
+      alloc(&src_batch, static_cast<size_t>(run_group) * field *
+                            sizeof(LatticeComplex<T>));
       if (std::getenv("PYQCU_MG_SETUP_ZERO_BUFFERS") != nullptr) {
         checkCudaErrors(cudaMemsetAsync(
             schur_batch, 0,
+            static_cast<size_t>(run_group) * field *
+                sizeof(LatticeComplex<T>),
+            set->stream));
+        checkCudaErrors(cudaMemsetAsync(
+            src_batch, 0,
             static_cast<size_t>(run_group) * field *
                 sizeof(LatticeComplex<T>),
             set->stream));
@@ -3520,9 +3621,15 @@ int launch_multigrid_quda_setup(
       // accept the launch while serving less shared memory than requested,
       // which corrupts the contraction buffers (rank-dependent 10-100x
       // stencil magnitudes, L32 c128, 2026-12-13).
+      // The contraction processes the group in run chunks of
+      // kContractRunChunk (keep kRunChunk in sync with
+      // multigrid_quda_center_contract_runs).  Its shared layout is fixed at
+      // that chunk size at compile time, so the request must be the same
+      // size even when the last chunk is shorter.
+      constexpr int kContractRunChunk = 16;  // sync with the kernel
       const int contract_runs_shared = static_cast<int>(
-          (kContractTile * run_group * e + kContractTile * E * e +
-           e * run_group) * sizeof(LatticeComplex<T>));
+          (kContractTile * kContractRunChunk * e + kContractTile * E * e +
+           e * kContractRunChunk) * sizeof(LatticeComplex<T>));
       {
         // The attribute is the per-kernel MAXIMUM; the launch still requests
         // only contract_runs_shared.  Set it to the full 33-run size so any
@@ -3539,6 +3646,20 @@ int launch_multigrid_quda_setup(
           shared_limit_set = true;
         }
       }
+      // 6x6 structure gate (2026-12-14): production Clover blocks are block
+      // diagonal, so the inverse and the subtract can read half the matrix
+      // and do half the complex MACs per row.  This scans the SAME buffers
+      // the solver's gate scans (clover_ee_inv and clover_oo), so the setup
+      // and the solve agree on the structure; any dense/imported Clover
+      // falls back to the full 12x12 kernels.
+      const bool clover6 = clover_schur_matrices_block_diagonal<T>(
+          reinterpret_cast<void *>(clover_even_inv_ptr),
+          reinterpret_cast<void *>(clover_odd_ptr), set);
+      if (stencil_prof) {
+        std::fprintf(stderr, "PYQCU::CUDA::MG_SETUP: clover6=%d\n",
+                     clover6 ? 1 : 0);
+        std::fflush(stderr);
+      }
       for (int probe = 0; probe < E; ++probe) {
         for (int run0 = 0; run0 < kQudaSetupRuns; run0 += run_group) {
           const int group_runs =
@@ -3549,10 +3670,12 @@ int launch_multigrid_quda_setup(
             auto *schur_run =
                 static_cast<LatticeComplex<T> *>(schur_batch) +
                 static_cast<int64_t>(group_index) * field;
+            auto *src_run = static_cast<LatticeComplex<T> *>(src_batch) +
+                            static_cast<int64_t>(group_index) * field;
             auto prof_t0 = prof_now();
             multigrid_quda_tagged_fill<T>
                 <<<fill_blocks, threads, 0, set->stream>>>(
-                    src, reinterpret_cast<void *>(null_vectors_ptr),
+                    src_run, reinterpret_cast<void *>(null_vectors_ptr),
                     static_cast<LatticeComplex<T> *>(tags_dev) +
                         static_cast<int64_t>(run) * coarse_volume,
                     E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
@@ -3561,22 +3684,33 @@ int launch_multigrid_quda_setup(
             if (build_phase) {
               wilson_dslash<T, false, true>
                   <<<dslash_blocks, threads, 0, set->stream>>>(
-                      reinterpret_cast<void *>(gauge_ptr), source_slot,
+                      reinterpret_cast<void *>(gauge_ptr),
+                      src_run + source_parity * parity_field,
                       even_dslash_slot, device_params_other, nullptr, false);
             } else {
               wilson_dslash<T, false, false>
                   <<<dslash_blocks, threads, 0, set->stream>>>(
-                      reinterpret_cast<void *>(gauge_ptr), source_slot,
+                      reinterpret_cast<void *>(gauge_ptr),
+                      src_run + source_parity * parity_field,
                       even_dslash_slot, device_params_other, nullptr, false);
             }
             if (stencil_prof) prof_acc(1, prof_t0);
             prof_t0 = prof_now();
-            multigrid_local_onsite_inverse<T>
-                <<<onsite_blocks, threads, 0, set->stream>>>(
-                    even_dslash, even_inverse,
-                    reinterpret_cast<void *>(clover_even_inv_ptr),
-                    device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
-                    Tf, bx, by, bz, bt, 1);
+            if (clover6) {
+              multigrid_local_onsite_inverse<T, true>
+                  <<<onsite_blocks, threads, 0, set->stream>>>(
+                      even_dslash, even_inverse,
+                      reinterpret_cast<void *>(clover_even_inv_ptr),
+                      device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
+                      Zf, Tf, bx, by, bz, bt, 1);
+            } else {
+              multigrid_local_onsite_inverse<T, false>
+                  <<<onsite_blocks, threads, 0, set->stream>>>(
+                      even_dslash, even_inverse,
+                      reinterpret_cast<void *>(clover_even_inv_ptr),
+                      device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
+                      Zf, Tf, bx, by, bz, bt, 1);
+            }
             if (stencil_prof) prof_acc(2, prof_t0);
             prof_t0 = prof_now();
             if (build_phase) {
@@ -3597,14 +3731,42 @@ int launch_multigrid_quda_setup(
                       device_params_target, nullptr, false);
             }
             if (stencil_prof) prof_acc(3, prof_t0);
-            prof_t0 = prof_now();
-            multigrid_local_onsite_subtract<T>
-                <<<onsite_blocks, threads, 0, set->stream>>>(
-                    src, reinterpret_cast<void *>(clover_odd_ptr), schur_run,
-                    device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf,
-                    Yf, Zf, Tf, bx, by, bz, bt, 1);
-            if (stencil_prof) prof_acc(4, prof_t0);
           }
+          // One batched subtract per group (2026-12-13/14): a block owns a
+          // tile of consecutive sites, stages their 144 Clover complexes
+          // once and loops the group's runs, so the Clover traffic drops by
+          // the group size.  The per-run arithmetic is unchanged.  The tile
+          // shrinks when the shared request would exceed the 48 KB launch
+          // limit (c128 + 32 runs needs tile 4).
+          auto prof_sub_start = prof_now();
+          int subtract_tile = 4;
+          while (subtract_tile > 1 &&
+                 (144 + group_runs * 12) * subtract_tile *
+                         sizeof(LatticeComplex<T>) >
+                     40 * 1024) {
+            subtract_tile /= 2;
+          }
+          const int subtract_shared = static_cast<int>(
+              (144 + group_runs * 12) * subtract_tile *
+              sizeof(LatticeComplex<T>));
+          if (clover6) {
+            multigrid_local_onsite_subtract_batched<T, true>
+                <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
+                                             subtract_tile),
+                   128, subtract_shared, set->stream>>>(
+                    src_batch, reinterpret_cast<void *>(clover_odd_ptr),
+                    schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
+                    source_parity, subtract_tile);
+          } else {
+            multigrid_local_onsite_subtract_batched<T, false>
+                <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
+                                             subtract_tile),
+                   128, subtract_shared, set->stream>>>(
+                    src_batch, reinterpret_cast<void *>(clover_odd_ptr),
+                    schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
+                    source_parity, subtract_tile);
+          }
+          if (stencil_prof) prof_acc(4, prof_sub_start);
           auto prof_contract_start = prof_now();
           multigrid_quda_center_contract_runs<T>
               <<<static_cast<unsigned int>(coarse_volume), threads,
@@ -4002,9 +4164,13 @@ int launch_multigrid_transition_setup(
     const int contract_runs_shared = static_cast<int>(
         (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
          e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));
+    // The contraction's shared layout is fixed at its compile-time run
+    // chunk (keep kRunChunk in sync with multigrid_quda_center_contract_runs),
+    // so the request does not depend on the group size.
+    constexpr int kContractRunChunk = 16;  // sync with the kernel
     const int contract_shared = static_cast<int>(
-        (kContractTile * run_group * e + kContractTile * E * e +
-         e * run_group) * sizeof(LatticeComplex<T>));
+        (kContractTile * kContractRunChunk * e + kContractTile * E * e +
+         e * kContractRunChunk) * sizeof(LatticeComplex<T>));
     if (contract_runs_shared > 48 * 1024) {
       static bool shared_limit_set = false;
       if (!shared_limit_set) {
