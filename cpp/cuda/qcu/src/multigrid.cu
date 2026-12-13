@@ -3949,8 +3949,14 @@ int launch_multigrid_transition_setup(
     const int threads = 256;
     const int fill_blocks =
         static_cast<int>((sites * e + threads - 1) / threads);
+    // multigrid_coarse_dslash_wide writes E * vol outputs (one per coarse
+    // component), not vol: sizing this grid by `sites` alone launched only
+    // the first `sites` global indices, i.e. component 0 of every applied
+    // field; components 1..e-1 kept uninitialized cudaMalloc memory, and
+    // the contraction over all e components then produced randomized
+    // ~1/e-magnitude q values (L8 A/B galerkin 8.079e-01, 2026-12-13).
     const int dslash_blocks =
-        static_cast<int>((sites + threads - 1) / threads);
+        static_cast<int>((sites * e + threads - 1) / threads);
     constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
     const int contract_runs_shared = static_cast<int>(
         (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
@@ -3992,20 +3998,31 @@ int launch_multigrid_transition_setup(
                   Zf, Tf);
           if (probe == 0 && run == 0 &&
               std::getenv("PYQCU_MG_TRANSITION_DEBUG") != nullptr) {
-            LatticeComplex<T> probe_host[8];
+            LatticeComplex<T> probe_host[10];
             checkCudaErrors(cudaStreamSynchronize(set->stream));
             checkCudaErrors(cudaMemcpy(probe_host, src, 4 * sizeof(LatticeComplex<T>),
                                        cudaMemcpyDeviceToHost));
             checkCudaErrors(cudaMemcpy(probe_host + 4, schur_run,
                                        4 * sizeof(LatticeComplex<T>),
                                        cudaMemcpyDeviceToHost));
+            // Component 1 of the applied field: the coarse wide dslash writes
+            // E*vol outputs, so a grid sized by `sites` alone leaves every
+            // component above 0 uninitialized (2026-12-13).
+            checkCudaErrors(cudaMemcpy(probe_host + 8,
+                                       static_cast<LatticeComplex<T> *>(schur_run) +
+                                           static_cast<int64_t>(e) * sites,
+                                       2 * sizeof(LatticeComplex<T>),
+                                       cudaMemcpyDeviceToHost));
             std::fprintf(stderr,
                          "PYQCU::CUDA::MG_TRANSITION_DEBUG: src0=(%.6f,%.6f) "
-                         "src1=(%.6f,%.6f) schur0=(%.6f,%.6f) schur1=(%.6f,%.6f)\n",
+                         "src1=(%.6f,%.6f) schur0=(%.6f,%.6f) schur1=(%.6f,%.6f) "
+                         "schur_c1_0=(%.6f,%.6f) schur_c1_1=(%.6f,%.6f)\n",
                          (double)probe_host[0].real(), (double)probe_host[0].imag(),
                          (double)probe_host[1].real(), (double)probe_host[1].imag(),
                          (double)probe_host[4].real(), (double)probe_host[4].imag(),
-                         (double)probe_host[5].real(), (double)probe_host[5].imag());
+                         (double)probe_host[5].real(), (double)probe_host[5].imag(),
+                         (double)probe_host[8].real(), (double)probe_host[8].imag(),
+                         (double)probe_host[9].real(), (double)probe_host[9].imag());
             std::fflush(stderr);
           }
         }
@@ -4034,18 +4051,21 @@ int launch_multigrid_transition_setup(
                    (double)q_host[0].real(), (double)q_host[0].imag(),
                    (double)q_host[1].real(), (double)q_host[1].imag(),
                    tags_host[0].real(), tags_host[0].imag());
+      // q layout is ((run*E + out)*E + in)*coarse_volume + site, so the
+      // in/out strides are coarse_volume and E*coarse_volume.  The earlier
+      // print used E*coarse_volume / E*E*coarse_volume, which selects
+      // (out=1,in=0) and run=1 -- the "q01/q10/q11" labels were wrong and
+      // made a correct contraction look transposed (2026-12-13).
       std::fprintf(stderr,
                    "PYQCU::CUDA::MG_TRANSITION_DEBUG: q00=(%.6f,%.6f) "
                    "q01=(%.6f,%.6f) q10=(%.6f,%.6f) q11=(%.6f,%.6f)\n",
                    (double)q_host[0].real(), (double)q_host[0].imag(),
+                   (double)q_host[(size_t)coarse_volume].real(),
+                   (double)q_host[(size_t)coarse_volume].imag(),
                    (double)q_host[(size_t)E * coarse_volume].real(),
                    (double)q_host[(size_t)E * coarse_volume].imag(),
-                   (double)q_host[(size_t)E * E * coarse_volume].real(),
-                   (double)q_host[(size_t)E * E * coarse_volume].imag(),
-                   (double)q_host[(size_t)E * E * coarse_volume +
-                                  (size_t)E * coarse_volume].real(),
-                   (double)q_host[(size_t)E * E * coarse_volume +
-                                  (size_t)E * coarse_volume].imag());
+                   (double)q_host[(size_t)(E + 1) * coarse_volume].real(),
+                   (double)q_host[(size_t)(E + 1) * coarse_volume].imag());
       std::fflush(stderr);
     }
     const size_t coarse = static_cast<size_t>(coarse_volume);

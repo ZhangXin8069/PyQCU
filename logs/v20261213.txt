@@ -1799,6 +1799,33 @@ probe 0）。故仅 q00 可对照：C++ (-0.126142,-0.011378) vs torch
 s_tile[r*e]` 的 r/e 语义；另注意 `sites`（父级粗体积 256）与
 `coarse_volume`（子级 16）在 staging 中的混用。
 
+**根因（2026-12-13 19:1x，静态定位，已修）**：不是 contraction，而是
+**父级粗 dslash 的 launch grid 少算了一个因子 `e`**。
+
+```cpp
+// 修改前（launch_multigrid_transition_setup）
+const int dslash_blocks = (sites + threads - 1) / threads;      // ✗
+// multigrid_coarse_dslash_wide 的输出是 E * vol（每个分量一个输出），
+// global_idx = blockIdx.x*blockDim.x + threadIdx.x，total_output = E*vol。
+```
+
+L8 诊断档 `sites=256`、`threads=256`、`e=4` → grid 只覆盖 256 个输出，
+即**只有分量 0 被写**；分量 1..3 保留 `cudaMalloc` 未初始化内存。收缩在
+全部 `e` 个分量上求和，于是 q 的对角项（由同一块的 V_out·V_in 主导）
+被 3/4 的垃圾破坏，只剩随机量级的块间项——正好解释四值表的
+“对角小、非对角大、幅值 ~1/6”。`src0/src1/schur0/schur1` 全部是分量 0，
+所以逐位相同，诊断被误导到 contraction。修复：
+
+```cpp
+const int dslash_blocks = (sites * e + threads - 1) / threads;
+```
+
+同时给 `PYQCU_MG_TRANSITION_DEBUG` 增加 `schur_c1_0/schur_c1_1`
+（`schur_run + e*sites`），这类“只有分量 0 被写”的缺陷以后可直接看见。
+
+**教训（写入技能）**：对照打印必须覆盖**非零分量**（或至少多个分量）；
+只比分量 0 会把“grid 少乘 E”误判成 contraction 内部索引错误。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
