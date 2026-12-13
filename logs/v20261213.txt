@@ -1321,6 +1321,14 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   （Clover 9.7 + null 1.9 + schur 1.6 + gauge 2.4 ≈ 15.6 GB，勉强
   进 16 GB；2 rank 的 Clover 14.3 GB 无解）；4-rank null 较慢
   （book 旧记录 20 min 未到 stencil），需 2h 上限内验证。
+  **4-rank batch-4 首投（75622835）**：null 仅 596.5 s（比 2-rank
+  756 s 更快），但 stencil 在 `multigrid.cu:3294` 的 `tags_dev` 分配处
+  OOM——4-rank patch 的 Clover 仍是 9.7 GB，叠加 null/gauge/缓冲超限。
+  **第二个显存修复（Python，无需重编译）**：tagged stencil 只用
+  `clover_even_inv` 与 `clover_odd` 两个张量，`_build_patch_clovers`
+  改为只构建这两个（scratch 用完即释放，返回元组里重复填槽），A-basis
+  （`PYQCU_MG_NULL_A`）仍构建全部四个；预计峰值从 ~17 GB 降到
+  ~12.5 GB。重投 **75624410**。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 

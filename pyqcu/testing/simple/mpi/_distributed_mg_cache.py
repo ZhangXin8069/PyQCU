@@ -724,9 +724,24 @@ def _build_patch_clovers(
         device = torch.device(device_name)
         torch_dtype = (torch.complex64 if dtype == np.dtype(np.complex64)
                        else torch.complex128)
-        tensors = [
-            torch.empty(onsite_shape, dtype=torch_dtype, device=device)
-            for _ in range(4)]
+        # The tagged stencil consumes only the even-parity Clover inverse and
+        # the odd-parity Clover matrix (multigrid_local_onsite_inverse uses
+        # clover_even_inv, multigrid_local_onsite_subtract uses clover_odd);
+        # the other two tensors are unused there.  Building all four costs
+        # 4 x 2.4 GB on the L32 c128 patch and OOMs the 16 GB DCU, so build
+        # the two needed tensors, free the scratch ones, and duplicate them
+        # into the (even, odd, even_inv, odd_inv) tuple.  The A-basis path
+        # (PYQCU_MG_NULL_A) really uses all four, so keep the full build
+        # there.
+        a_basis = os.environ.get("PYQCU_MG_NULL_A") is not None
+        if a_basis:
+            tensors = [
+                torch.empty(onsite_shape, dtype=torch_dtype, device=device)
+                for _ in range(4)]
+        else:
+            tensors = [
+                torch.empty(onsite_shape, dtype=torch_dtype, device=device)
+                for _ in range(2)]
         gauge_device = torch.from_numpy(
             gauge_parity).to(device=device, dtype=torch_dtype).contiguous()
         params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
@@ -746,16 +761,37 @@ def _build_patch_clovers(
         set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
         qcu.applyInitQcu(set_ptrs, params, argv)
         try:
-            params[define._PARITY_] = 0
-            qcu.applyCloversQcu(
-                tensors[0], tensors[2], gauge_device, set_ptrs, params)
-            params[define._PARITY_] = 1
-            qcu.applyCloversQcu(
-                tensors[1], tensors[3], gauge_device, set_ptrs, params)
+            if a_basis:
+                params[define._PARITY_] = 0
+                qcu.applyCloversQcu(
+                    tensors[0], tensors[2], gauge_device, set_ptrs, params)
+                params[define._PARITY_] = 1
+                qcu.applyCloversQcu(
+                    tensors[1], tensors[3], gauge_device, set_ptrs, params)
+            else:
+                # even_inv = tensors[0], odd = tensors[1]; the Clover and the
+                # unused inverse are built into a scratch tensor that is
+                # released before the next parity.
+                scratch = torch.empty(
+                    onsite_shape, dtype=torch_dtype, device=device)
+                params[define._PARITY_] = 0
+                qcu.applyCloversQcu(
+                    scratch, tensors[0], gauge_device, set_ptrs, params)
+                del scratch
+                torch.cuda.empty_cache()
+                scratch = torch.empty(
+                    onsite_shape, dtype=torch_dtype, device=device)
+                params[define._PARITY_] = 1
+                qcu.applyCloversQcu(
+                    tensors[1], scratch, gauge_device, set_ptrs, params)
+                del scratch
+                torch.cuda.empty_cache()
             torch.cuda.synchronize(device)
         finally:
             qcu.applyEndQcu(set_ptrs, params)
-        return tuple(tensors)
+        if a_basis:
+            return tuple(tensors)
+        return (tensors[0], tensors[1], tensors[0], tensors[1])
     from pyqcu.kupl import define as kdefine
     from pyqcu.kupl import qcu as kqcu
     tensors = [np.empty(onsite_shape, dtype=dtype) for _ in range(4)]
