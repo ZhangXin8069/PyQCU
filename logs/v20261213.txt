@@ -1481,6 +1481,14 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   - **磁盘清理（用户 2026-12-13 指示）**：删除两个 4.9 GB 诊断 cache
     （twice_a/b）、rebuild cache 4.9 GB、6 个 1.6 GB `work_pure128*`
     目录，`/work` 从 100%（0 可用）恢复到 79%（98 GB 可用）。
+  - **进行中（2026-12-13 13:0x）**：为定位「同一作业内确定、跨作业变化」
+    的残余非确定性，在 `multigrid.cu` 的 tagged setup 增加两个 env 门控
+    探针：`PYQCU_MG_SETUP_SYNC_ALLOC`（`cudaMalloc/cudaFree` + 设备同步
+    取代 async 池，含 `schur_batch`）与 `PYQCU_MG_SETUP_ZERO_BUFFERS`
+    （分配后清零 `src/even_dslash/even_inverse/schur/q_dev/schur_batch`
+    ——未初始化读探针）。重建库后跑同一作业三段 A/B
+    （`data/tmp/slurm/l32-c128-alloc-ab.sbatch`：baseline / zeroed /
+    synczero），看 rank 间 10–100× 偏差是否消失。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
@@ -1494,9 +1502,14 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
    L24 上 cmi 8/16 无差别，L48 待测。
 4. **粗层成本占比稳定 ~37%**（L24/L32 的 4-rank t-split），单次 solve 的
    粗层墙钟随体积线性增长；这是 cmi/粗层优化的上限所在。
-5. **纯 c128 对照**：L24 上 96 it / 9.99 s（混合的 2.1×）；L32 的 c128
-   cache 单 rank OOM、4-rank 分布式 null-vector 过慢（20 min 未到 stencil），
-   改 2-rank 重建后补测。
+5. **纯 c128 对照（2026-12-13 更新）**：L24 上 96 it / 9.99 s（混合的
+   2.1×）正常；**L32 的失败不是粗空间质量问题，而是分布式 patch
+   stencil builder 的缺陷**——cache 的粗算符与 R A P 不一致（verify
+   galerkin 1.13，其余四段 PASS），patch 构建在同一代码/同一输入下随
+   rank 产生 10–100× 量级偏差、跨运行在「rank 0 正常 / 全零」之间跳变，
+   与边界相位无关（周期边界重建同样出现）；单进程 L32 c128 构建需
+   ~19–21 GB > 16 GB 不可行。详见 §1.6。**生产仍用混合 c64 粗层**
+   （单进程构建 + 构建期 Galerkin 自检，正常）。
 
 ## 2. 判据与资源纪律（沿用）
 
