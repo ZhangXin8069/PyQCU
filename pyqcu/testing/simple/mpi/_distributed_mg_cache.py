@@ -1829,7 +1829,7 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                 if not reuse:
                     asset_entries.append(
                         (name, local_value, shapes[name],
-                         _asset_slab_selection(name)))
+                         _asset_slab_storage_selection(name)))
             elif name == "lonv_l":
                 # Blocked [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt] like lonv, so it needs
                 # the blocked slab writer rather than the last-four-axes one.
