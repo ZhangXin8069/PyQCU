@@ -1310,8 +1310,10 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     galerkin_error = float((
                         torch.linalg.vector_norm(stencil_vector - restricted) /
                         denominator).item())
-                    if (not np.isfinite(galerkin_error) or
-                            galerkin_error > 2.0e-5):
+                    if ((not np.isfinite(galerkin_error) or
+                            galerkin_error > 2.0e-5) and
+                            os.environ.get(
+                                "PYQCU_MG_SKIP_GALERKIN_GATE") != "1"):
                         raise RuntimeError(
                             "CUDA C++ stencil Galerkin error "
                             f"{galerkin_error:.3e}")

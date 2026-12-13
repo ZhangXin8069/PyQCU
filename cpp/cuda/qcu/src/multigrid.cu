@@ -3630,6 +3630,41 @@ int launch_multigrid_quda_setup(
     }
     checkCudaErrors(cudaStreamSynchronize(set->stream));
 
+    // ---- device demultiplexing (opt-in, PYQCU_MG_DEMUX_GPU=1) ----
+    // One block per coarse site: normal equations from the tags, Cholesky,
+    // E^2 rhs solves and the 33-shift multiplicity split, all on the device
+    // (q never leaves the GPU; the host demux below stays the default).
+    if (std::getenv("PYQCU_MG_DEMUX_GPU") != nullptr) {
+      int *demux_status = nullptr;
+      checkCudaErrors(cudaMallocAsync(&demux_status, sizeof(int), set->stream));
+      checkCudaErrors(cudaMemsetAsync(demux_status, 0, sizeof(int), set->stream));
+      if (a_basis) {
+        checkCudaErrors(cudaMemsetAsync(
+            hop_diag, 0,
+            static_cast<size_t>(24) * E * E * coarse_volume *
+                sizeof(LatticeComplex<T>),
+            set->stream));
+      }
+      const size_t demux_shared =
+          ((3 * 33 * sizeof(int) + 15) / 16) * 16 +
+          33 * 33 * sizeof(double2) + 33 * 33 * sizeof(double2);
+      const int demux_threads = std::min(1024, std::max(1, E * E));
+      multigrid_quda_demux<T>
+          <<<static_cast<unsigned int>(coarse_volume), demux_threads,
+             demux_shared, set->stream>>>(
+              sitting, hop_nn, hop_diag, q_dev, tags_dev, demux_status, E,
+              Xc, Yc, Zc, Tc, a_basis ? 0 : 1);
+      checkCudaErrors(cudaGetLastError());
+      int host_status = 0;
+      checkCudaErrors(cudaMemcpyAsync(&host_status, demux_status, sizeof(int),
+                                      cudaMemcpyDeviceToHost, set->stream));
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+      checkCudaErrors(cudaFreeAsync(demux_status, set->stream));
+      status = host_status == 0 ? 0 : 8;
+      release();
+      return status;
+    }
+
     // ---- host demultiplexing of the (tiny) coarse data ----
     std::vector<LatticeComplex<T>> q_host(static_cast<size_t>(q_entries));
     checkCudaErrors(cudaMemcpyAsync(q_host.data(), q_dev,
@@ -3835,11 +3870,14 @@ int launch_multigrid_quda_setup(
                                     w_nn.size() * sizeof(LatticeComplex<T>),
                                     cudaMemcpyHostToDevice, set->stream));
     if (a_basis) {
+      // cudaMemsetAsync(ptr, value, count, stream): the arguments were
+      // historically (ptr, bytes, 0), i.e. a zero-byte no-op that left the
+      // A-basis diagonal buffer uninitialised (2026-12-13).
       checkCudaErrors(cudaMemsetAsync(
-          hop_diag,
+          hop_diag, 0,
           static_cast<size_t>(24) * E * E * coarse_volume *
               sizeof(LatticeComplex<T>),
-          0, set->stream));
+          set->stream));
     } else {
       checkCudaErrors(cudaMemcpyAsync(hop_diag, w_dg.data(),
                                       w_dg.size() *
@@ -4039,6 +4077,31 @@ int launch_multigrid_transition_setup(
       }
     }
     checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    // ---- device demultiplexing (opt-in, PYQCU_MG_DEMUX_GPU=1) ----
+    if (std::getenv("PYQCU_MG_DEMUX_GPU") != nullptr) {
+      int *demux_status = nullptr;
+      checkCudaErrors(cudaMallocAsync(&demux_status, sizeof(int), set->stream));
+      checkCudaErrors(cudaMemsetAsync(demux_status, 0, sizeof(int), set->stream));
+      const size_t demux_shared =
+          ((3 * 33 * sizeof(int) + 15) / 16) * 16 +
+          33 * 33 * sizeof(double2) + 33 * 33 * sizeof(double2);
+      const int demux_threads = std::min(1024, std::max(1, E * E));
+      multigrid_quda_demux<T>
+          <<<static_cast<unsigned int>(coarse_volume), demux_threads,
+             demux_shared, set->stream>>>(
+              sitting, hop_nn, hop_diag, q_dev, tags_dev, demux_status, E,
+              Xc, Yc, Zc, Tc, 1);
+      checkCudaErrors(cudaGetLastError());
+      int host_status = 0;
+      checkCudaErrors(cudaMemcpyAsync(&host_status, demux_status, sizeof(int),
+                                      cudaMemcpyDeviceToHost, set->stream));
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+      checkCudaErrors(cudaFreeAsync(demux_status, set->stream));
+      status = host_status == 0 ? 0 : 8;
+      release();
+      return status;
+    }
 
     // ---- host demultiplexing (same 33-shift fit as the tagged setup) ----
     std::vector<LatticeComplex<T>> q_host(static_cast<size_t>(q_entries));

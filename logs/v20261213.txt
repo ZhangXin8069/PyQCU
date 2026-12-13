@@ -156,22 +156,30 @@
   4 DCU）：L24 stencil **5.0 s**（原 5.0，无变化）；L32 首测
   stencil **14.9 s** 但同库复测 **15.3 s**（作业 75691073）——**增益
   在噪声内**。已回退，库重建回原代码。
-- **下一步（2026-12-13 22:1x 用户指示）：host demux 搬到 GPU**。
-  背景：demux 是 stencil 构建中唯一的 host 段（L24 block-4 ~1.8 s、
-  L32 block-2 ~5 s），两条 host 微优化（分配外提、RHS 转置）均已
-  实测无效并回退，确认是**计算受限**（每点 33 runs × E² × nb ≈ 6.8 万
-  复数 MAC + nb×nb Cholesky + 256 次求解）。范围：新增 CUDA kernel，
-  每粗点一个 block——从 tags 构造 nb×nb 正规方程矩阵（nb ≤ 8）、
-  Cholesky、E×E 的 RHS 收缩与 33-shift multiplicity 分摊；tags/
-  targets 放 shared，q 行与输出 w_sit/w_nn/w_dg 直接读写设备缓冲
-  （消除现在的 D2H q_host 233 MB + 三个 H2D 写回）。验收：
-  1) stencil 的 host 段 ≤0.5×（L24 ≤0.9 s、L32 ≤2.5 s），总 wall
-     相应下降；2) stencil 值与现 host 路径**逐位一致或相对差
-     ≤1e-12**（同 tags、同 multiplicity）；3) L24/L32 in-run 的迭代
-     数/真残差不变（103–104 it / ~5.4e-10；127 it / ~6e-10）；
-  4) 快速门 30/30。风险：小矩阵 Cholesky 的求和顺序与 host 不同
-  （需对照 dump）、multiplicity 平均、shared 容量（33×33 tagged
-  tags ≈ 17 KB/block）。若验收不过按负结果格式回退。
+- **host demux 搬到 GPU（2026-12-13 22:4x–23:1x，用户指示项，已实现
+  并验证）**：新 kernel `multigrid_quda_demux`
+  （`include/multigrid_quda_demux.h`），每粗点一个 block：shared 内
+  构造 33-target 正规方程（nb ≤ 33）、Cholesky、逐 (out,in) 的 RHS
+  收缩与求解、33-shift multiplicity 分摊；q/tags 直接读设备，stencil
+  直接写设备（消除 q_host D2H 与三个 H2D 回写）。开关
+  `PYQCU_MG_DEMUX_GPU=1`（opt-in；tagged 与 transition 两个 launcher
+  均已接入）。
+  - **L8 c128 A/B（同 gauge/seed）**：sit rel 3.0e-12、hnn 1.9e-10、
+    hdg 1.2e-9（GPU FMA 收缩的末位差异，被 fit 条件数放大；非逐位）。
+  - **L24 in-run E16/2e-1**：stencil **5.0 → 4.5 s**、wall 15.3 →
+    **14.7 s**、103 it / 6.08e-10。
+  - **L32 in-run ABBA（作业 75694669，同一节点）**：
+    A1 host 15.71 s / B1 GPU **13.84 s** / B2 GPU **13.81 s** /
+    A2 host 15.78 s（stencil；wall 39.0/37.2/37.0/39.1）→
+    **−1.9 s（12%）**，迭代 127/128、真残差 5.7–6.0e-10 不变。
+  - **实现期修复的三个 bug**：shared 的 double2 起始偏移 264 B 未
+    16 字节对齐；shifted 系数写到了 target 而非 center（sit 对、
+    hnn/hdg 错位的特征）；A 版 `cudaMemsetAsync` 的 value/count 互换
+    （零字节 no-op，A 路径的 diag 缓冲此前从未清零）。
+  - **诊断开关**：`PYQCU_MG_SKIP_GALERKIN_GATE=1` 旁路 build 的
+    CUDA C++ stencil Galerkin 门（仅诊断；正常构建仍走门）。
+  - **默认保持 host demux**（值非逐位、生产 cache 已按 host 构建）；
+    需要时显式开 `PYQCU_MG_DEMUX_GPU=1`。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵

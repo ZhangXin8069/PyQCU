@@ -16,6 +16,7 @@
 #include "./lattice_wilson_cg.h"
 #include "./lattice_wilson_dslash.h"
 #include "./multigrid.h"
+#include "./multigrid_quda_demux.h"
 #include "./lattice_multigrid.h"
 #include "./lattice_clover_multigrid.h"
 #include "./lattice_sap.h"
