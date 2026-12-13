@@ -1291,20 +1291,20 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   校验阶段**被 Parastor DLM 锁死**——两 rank 停在 `dlm_wait_schedule`
   （`dlm_enqueue_timeout`），partial 文件停在 lonv 的 4.03 GB（c128
   lonv = 20×12×1.048M×16 B）；2026-12-12 的旧 partial 也停在
-  3.8 GB，**可复现**。**根因（2026-12-13 08:1x–08:3x 三轮复核）**：
-  卡死点是 **h5py 对刚写完的 4 GB 文件的再次 open**——每个 asset 用
-  独立 `h5py.File(path, "r+")` 打开（`_write_rank_slabs_serial`），
-  lonv（4.03 GB）写完后 hnn 的 reopen 让 Parastor 客户端卡在
-  `dlm_enqueue_timeout`（两 rank 的 fd 均为只读 `lr-x`，栈
-  `dlm_wait_schedule`）。排除项：`HDF5_USE_FILE_LOCKING=FALSE` 无效
-  （75612197 同样卡死）；`_drop_file_cache` 的 `os.open(O_RDONLY)` 也
-  不是唯一原因（75614184 置 `PYQCU_MG_SKIP_FILE_CACHE_DROP=1` 后仍在
-  同一位置卡死）。**修复**：新增 `_write_rank_slabs_serial_batch`——
-  所有 dataset 共用**一个 HDF5 句柄/一次 open**（符合 book 的"单句柄
-  一次写全部 dataset"约定），MPI 分片暂存与 tag 不变；重投
-  **75616181**。完成后接 pure-c128 L32 行
-  （`l32-pure128-prod.sbatch`，4 rank / 16 CPU / 4 DCU，warmup 1 +
-  repeat 3）。
+  3.8 GB，**可复现**。**根因（2026-12-13 08:1x–09:0x 四轮复核）**：
+  gdb 栈显示卡在 `H5FD__mpio_read` → `mca_fbtl_posix_unlock`
+  （ROMIO 的 posix fbtl 按 64 字节块加 fcntl 锁）；strace 确认对
+  4 GB partial 的 `F_SETLKW(F_RDLCK, 64B)` 每 512 字节一次——即
+  **构建期对多 GB cache 的 MPI-IO 读**在 Parastor DLM 上退化为逐块
+  锁，8M 次锁的进度远超 2h。排除项：`HDF5_USE_FILE_LOCKING=FALSE`
+  （75612197）、`PYQCU_MG_SKIP_FILE_CACHE_DROP=1`（75614184）、
+  单句柄批量写（75616181）均无效——卡的是**读**（重建校验），不是写。
+  **修复（作业 75618558）**：cache 构建输出改到**节点本地 /tmp**
+  （`TMP=/tmp/kupl_l32_c128_cache_${SLURM_JOB_ID}`），所有 h5py 读写
+  都在本地 FS，完成后普通 `cp` 拷回 `data/l32-prod`；代码侧保留
+  `_write_rank_slabs_serial_batch`（单句柄写全部 dataset）。完成后接
+  pure-c128 L32 行（`l32-pure128-prod.sbatch`，4 rank / 16 CPU /
+  4 DCU，warmup 1 + repeat 3）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
