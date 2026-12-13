@@ -1548,6 +1548,17 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     8×，单次 V-cycle 更贵）。L2 transition 首投因 CLI
     `--report` 不能等于 manifest 路径而失败（`L2_rc=2`），已修正并
     重投作业 75652114（重建 L1 + L2 + levels=3 solve）。
+  - **levels=3 结论（2026-12-13 14:2x，负结果/结构性阻塞）**：L2
+    transition 构建被 `mg_transition.transition_geometry` 拒绝——
+    `E_parent` 必须为 12，因为 `legacy_mg_cache_shapes()` 把 fine dof
+    硬编码为 12（粗场固定 12 分量 odd-Schur 布局），C++ 侧
+    `launch_multigrid_build_stencil_local` 也要求 `e == _LAT_SC_`。
+    **生产 E20 粗层无法构建 transition-2，levels=3 在当前 cache 格式
+    下不可用**；唯一可行路径是把 L1 降到 E12，但那是明显更弱的粗空间，
+    与生产配置不可比，不构成生产结论。**任务 2 的 levels=3 判据以
+    「结构性不支持（E_parent==12 硬编码）」结项**；如需 levels=3 必须
+    先扩展 cache 格式与 C++ stencil 的 e 维度（独立工程）。同层级
+    block-2 levels=2 基线已测：103 it / 5.31e-10 / 23.01 s。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
