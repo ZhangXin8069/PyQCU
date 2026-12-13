@@ -3852,6 +3852,325 @@ int launch_multigrid_quda_setup(
   return status;
 }
 
+// ---------------------------------------------------------------------------
+// Transition (level >= 2) tagged stencil build (2026-12-13).
+//
+// The Galerkin bridge builds A_c2 = V2^dag A_1 V2 where A_1 is the PARENT
+// root's 33-tensor coarse operator.  The historical implementation probes one
+// coarse site at a time in Python (2150.9 s for 4096 parent sites at L32);
+// this entry reuses the gauge-built root's 33-run tagged scheme:
+//   fill V2[probe] * tag over the parent's coarse lattice
+//   -> apply A_1 with the wide coarse dslash
+//   -> contract with V2 (centre-block restriction)
+//   -> fit the 33 shift blocks on the host (same demux as the tagged setup).
+// Xf..Tf are the parent root's coarse extents (the "fine" field of this
+// transition), Xc..Tc the child root's coarse extents, e == E_parent.
+// ---------------------------------------------------------------------------
+template <typename T>
+int launch_multigrid_transition_setup(
+    void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
+    long long parent_sitting_ptr, long long parent_hop_nn_ptr,
+    long long parent_hop_diag_ptr, long long set_ptrs_ptr,
+    long long params_ptr, int E, int e, int Xf, int Yf, int Zf, int Tf,
+    int Xc, int Yc, int Zc, int Tc, int batch_size) {
+  auto *params = reinterpret_cast<int *>(params_ptr);
+  auto *set_ptrs = reinterpret_cast<long long *>(set_ptrs_ptr);
+  auto *set = reinterpret_cast<LatticeSet<T> *>(set_ptrs[params[_SET_INDEX_]]);
+  if (set == nullptr || E <= 0 || e <= 0 || sitting == nullptr ||
+      hop_nn == nullptr || hop_diag == nullptr || null_vectors_ptr == 0 ||
+      parent_sitting_ptr == 0 || parent_hop_nn_ptr == 0 ||
+      parent_hop_diag_ptr == 0 || set_ptrs_ptr == 0 || params_ptr == 0 ||
+      Xf <= 0 || Yf <= 0 || Zf <= 0 || Tf <= 0 || Xc <= 0 || Yc <= 0 ||
+      Zc <= 0 || Tc <= 0 || Xf % Xc || Yf % Yc || Zf % Zc || Tf % Tc ||
+      batch_size <= 0 || batch_size > 64) {
+    return 1;
+  }
+  const int bx = Xf / Xc, by = Yf / Yc, bz = Zf / Zc, bt = Tf / Tc;
+  if (bx < 2 || by < 2 || bz < 2 || bt < 2) return 7;
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t coarse_volume = static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+  const int64_t field = static_cast<int64_t>(e) * sites;
+  const int64_t q_entries =
+      static_cast<int64_t>(kQudaSetupRuns) * E * E * coarse_volume;
+  const int run_group = std::min(std::max(batch_size, 1), kQudaSetupRuns);
+
+  void *src = nullptr;
+  void *schur = nullptr;
+  void *tags_dev = nullptr;
+  void *q_dev = nullptr;
+  // Synchronous allocation: a one-off build, and the async pool's DTK
+  // ordering gaps are not worth the risk here (2026-12-13).
+  const auto release = [&]() noexcept {
+    cudaDeviceSynchronize();
+    if (src != nullptr) cudaFree(src);
+    if (schur != nullptr) cudaFree(schur);
+    if (tags_dev != nullptr) cudaFree(tags_dev);
+    if (q_dev != nullptr) cudaFree(q_dev);
+  };
+  int status = 2;
+  try {
+    checkCudaErrors(cudaMalloc(&src, field * sizeof(LatticeComplex<T>)));
+    checkCudaErrors(cudaMalloc(
+        &schur, static_cast<size_t>(run_group) * 2 * field *
+                    sizeof(LatticeComplex<T>)));
+    checkCudaErrors(cudaMalloc(
+        &tags_dev, static_cast<size_t>(kQudaSetupRuns) * coarse_volume *
+                       sizeof(LatticeComplex<T>)));
+    checkCudaErrors(cudaMalloc(
+        &q_dev, static_cast<size_t>(q_entries) * sizeof(LatticeComplex<T>)));
+
+    // Deterministic Gaussian tags, one per (run, child coarse block).
+    std::vector<std::complex<double>> tags_host(
+        static_cast<size_t>(kQudaSetupRuns) * coarse_volume);
+    uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
+    const auto next_uniform = [&rng_state]() {
+      rng_state = rng_state * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<double>(rng_state >> 11) *
+             (1.0 / 9007199254740992.0);
+    };
+    const auto next_gauss = [&next_uniform]() {
+      const double u1 = std::max(next_uniform(), 1e-300);
+      const double u2 = next_uniform();
+      return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * M_PI * u2);
+    };
+    std::vector<LatticeComplex<T>> tags_dev_host(tags_host.size());
+    for (size_t i = 0; i < tags_host.size(); ++i) {
+      tags_host[i] = std::complex<double>(next_gauss(), next_gauss());
+      tags_dev_host[i] =
+          LatticeComplex<T>(static_cast<T>(tags_host[i].real()),
+                            static_cast<T>(tags_host[i].imag()));
+    }
+    checkCudaErrors(cudaMemcpyAsync(tags_dev, tags_dev_host.data(),
+                                    tags_dev_host.size() *
+                                        sizeof(LatticeComplex<T>),
+                                    cudaMemcpyHostToDevice, set->stream));
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    const int threads = 256;
+    const int fill_blocks =
+        static_cast<int>((sites * e + threads - 1) / threads);
+    const int dslash_blocks =
+        static_cast<int>((sites + threads - 1) / threads);
+    constexpr int kContractTile = (sizeof(T) <= 8) ? 8 : 4;
+    const int contract_runs_shared = static_cast<int>(
+        (kContractTile * kQudaSetupRuns * e + kContractTile * E * e +
+         e * kQudaSetupRuns) * sizeof(LatticeComplex<T>));
+    const int contract_shared = static_cast<int>(
+        (kContractTile * run_group * e + kContractTile * E * e +
+         e * run_group) * sizeof(LatticeComplex<T>));
+    if (contract_runs_shared > 48 * 1024) {
+      static bool shared_limit_set = false;
+      if (!shared_limit_set) {
+        checkCudaErrors(cudaFuncSetAttribute(
+            multigrid_quda_center_contract_runs<T>,
+            cudaFuncAttributeMaxDynamicSharedMemorySize,
+            contract_runs_shared));
+        shared_limit_set = true;
+      }
+    }
+
+    for (int probe = 0; probe < E; ++probe) {
+      for (int run0 = 0; run0 < kQudaSetupRuns; run0 += run_group) {
+        const int group_runs = std::min(run_group, kQudaSetupRuns - run0);
+        for (int group_index = 0; group_index < group_runs; ++group_index) {
+          const int run = run0 + group_index;
+          auto *schur_run =
+              static_cast<LatticeComplex<T> *>(schur) +
+              static_cast<int64_t>(group_index) * 2 * field;
+          multigrid_transition_tagged_fill<T>
+              <<<fill_blocks, threads, 0, set->stream>>>(
+                  src, reinterpret_cast<void *>(null_vectors_ptr),
+                  static_cast<LatticeComplex<T> *>(tags_dev) +
+                      static_cast<int64_t>(run) * coarse_volume,
+                  E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, probe);
+          multigrid_coarse_dslash_wide<T>
+              <<<dslash_blocks, threads, 0, set->stream>>>(
+                  schur_run, src,
+                  reinterpret_cast<void *>(parent_sitting_ptr),
+                  reinterpret_cast<void *>(parent_hop_nn_ptr),
+                  reinterpret_cast<void *>(parent_hop_diag_ptr), e, Xf, Yf,
+                  Zf, Tf);
+        }
+        multigrid_quda_center_contract_runs<T>
+            <<<static_cast<unsigned int>(coarse_volume), threads,
+               contract_shared, set->stream>>>(
+                static_cast<LatticeComplex<T> *>(q_dev) +
+                    static_cast<int64_t>(run0) * E * E * coarse_volume,
+                schur, reinterpret_cast<void *>(null_vectors_ptr), E, e,
+                group_runs, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, 0, probe);
+      }
+    }
+    checkCudaErrors(cudaStreamSynchronize(set->stream));
+
+    // ---- host demultiplexing (same 33-shift fit as the tagged setup) ----
+    std::vector<LatticeComplex<T>> q_host(static_cast<size_t>(q_entries));
+    checkCudaErrors(cudaMemcpy(q_host.data(), q_dev,
+                               q_host.size() * sizeof(LatticeComplex<T>),
+                               cudaMemcpyDeviceToHost));
+    const size_t coarse = static_cast<size_t>(coarse_volume);
+    std::vector<LatticeComplex<T>> w_sit(static_cast<size_t>(E) * E * coarse);
+    std::vector<LatticeComplex<T>> w_nn(static_cast<size_t>(8) * E * E * coarse);
+    std::vector<LatticeComplex<T>> w_dg(static_cast<size_t>(24) * E * E * coarse,
+                                        LatticeComplex<T>(0, 0));
+    const int coarse_dims[4] = {Xc, Yc, Zc, Tc};
+    std::atomic<int> assembly_error{0};
+    auto assemble_sites = [&](int64_t begin, int64_t end) {
+      std::vector<int> target_index(33);
+      std::vector<int64_t> targets;
+      std::vector<int> multiplicity;
+      for (int64_t c = begin; c < end; ++c) {
+        if (assembly_error.load() != 0) return;
+        int center[4];
+        int64_t rest = c;
+        center[3] = static_cast<int>(rest % Tc);
+        rest /= Tc;
+        center[2] = static_cast<int>(rest % Zc);
+        rest /= Zc;
+        center[1] = static_cast<int>(rest % Yc);
+        center[0] = static_cast<int>(rest / Yc);
+        targets.clear();
+        multiplicity.clear();
+        for (int s = 0; s < 33; ++s) {
+          int64_t target = 0;
+          for (int dim = 0; dim < 4; ++dim) {
+            const int coord = (center[dim] + kQudaSetupShifts[s][dim] +
+                               coarse_dims[dim]) %
+                              coarse_dims[dim];
+            target = target * coarse_dims[dim] + coord;
+          }
+          int slot = -1;
+          for (size_t k = 0; k < targets.size(); ++k) {
+            if (targets[k] == target) {
+              slot = static_cast<int>(k);
+              break;
+            }
+          }
+          if (slot < 0) {
+            slot = static_cast<int>(targets.size());
+            targets.push_back(target);
+            multiplicity.push_back(0);
+          }
+          target_index[s] = slot;
+          multiplicity[slot] += 1;
+        }
+        const int nb = static_cast<int>(targets.size());
+        std::vector<std::complex<double>> normal(
+            static_cast<size_t>(nb) * nb, 0.0);
+        for (int r = 0; r < kQudaSetupRuns; ++r) {
+          for (int a = 0; a < nb; ++a) {
+            const std::complex<double> ra =
+                tags_host[static_cast<size_t>(r) * coarse_volume + targets[a]];
+            for (int b = 0; b < nb; ++b) {
+              const std::complex<double> rb =
+                  tags_host[static_cast<size_t>(r) * coarse_volume + targets[b]];
+              normal[static_cast<size_t>(a) * nb + b] += std::conj(ra) * rb;
+            }
+          }
+        }
+        if (!quda_setup_cholesky(normal.data(), nb)) {
+          assembly_error.store(8);
+          return;
+        }
+        std::vector<std::complex<double>> rhs(
+            static_cast<size_t>(nb) * E * E);
+        for (int r = 0; r < kQudaSetupRuns; ++r) {
+          for (int out = 0; out < E; ++out) {
+            for (int in = 0; in < E; ++in) {
+              const size_t q_index =
+                  ((static_cast<size_t>(r) * E + out) * E + in) *
+                      coarse_volume + c;
+              const LatticeComplex<T> qv = q_host[q_index];
+              const std::complex<double> qd(qv.real(), qv.imag());
+              for (int a = 0; a < nb; ++a) {
+                const std::complex<double> ra =
+                    tags_host[static_cast<size_t>(r) * coarse_volume +
+                              targets[a]];
+                rhs[static_cast<size_t>(a) * E * E + out * E + in] +=
+                    std::conj(ra) * qd;
+              }
+            }
+          }
+        }
+        std::vector<std::complex<double>> column(static_cast<size_t>(nb));
+        for (int out = 0; out < E; ++out) {
+          for (int in = 0; in < E; ++in) {
+            for (int a = 0; a < nb; ++a)
+              column[a] = rhs[static_cast<size_t>(a) * E * E + out * E + in];
+            quda_setup_cholesky_solve(normal.data(), nb, column.data());
+            for (int s = 0; s < 33; ++s) {
+              const int slot = target_index[s];
+              const double share = 1.0 / multiplicity[slot];
+              const std::complex<double> yv = column[slot] * share;
+              const LatticeComplex<T> value(static_cast<T>(yv.real()),
+                                            static_cast<T>(yv.imag()));
+              if (s == 0) {
+                w_sit[(static_cast<size_t>(out) * E + in) * coarse + c] =
+                    value;
+              } else if (s <= 8) {
+                const int raw = s - 1;
+                const int dim = raw / 2;
+                const int negative = raw % 2;
+                const size_t direction =
+                    static_cast<size_t>((negative == 0 ? 0 : 1) * 4 + dim);
+                w_nn[(direction * E * E + static_cast<size_t>(out) * E + in) *
+                         coarse + c] = value;
+              } else {
+                const int raw = s - 9;
+                const int pair = raw / 4;
+                const int encoding = raw % 4;
+                const int combination = encoding == 0 ? 0
+                                       : encoding == 1 ? 3
+                                       : encoding == 2 ? 1 : 2;
+                const size_t direction =
+                    static_cast<size_t>(combination * 6 + pair);
+                w_dg[(direction * E * E + static_cast<size_t>(out) * E + in) *
+                         coarse + c] = value;
+              }
+            }
+          }
+        }
+      }
+    };
+    {
+      unsigned int workers = std::thread::hardware_concurrency();
+      if (const char *env = std::getenv("PYQCU_MG_STENCIL_HOST_THREADS")) {
+        const int parsed = std::atoi(env);
+        workers = parsed > 0 ? static_cast<unsigned int>(parsed) : 1u;
+      }
+      workers = std::min<unsigned int>(std::max<unsigned int>(workers, 1u), 8u);
+      const int64_t chunk =
+          (static_cast<int64_t>(coarse_volume) + workers - 1) / workers;
+      std::vector<std::thread> pool;
+      for (unsigned int w = 1; w < workers; ++w) {
+        const int64_t begin = std::min<int64_t>(coarse_volume, chunk * w);
+        const int64_t end = std::min<int64_t>(coarse_volume, chunk * (w + 1));
+        if (begin < end) pool.emplace_back(assemble_sites, begin, end);
+      }
+      assemble_sites(0, std::min<int64_t>(coarse_volume, chunk));
+      for (auto &worker : pool) worker.join();
+    }
+    if (assembly_error.load() != 0) {
+      status = 8;
+    } else {
+      checkCudaErrors(cudaMemcpyAsync(sitting, w_sit.data(),
+                                      w_sit.size() * sizeof(LatticeComplex<T>),
+                                      cudaMemcpyHostToDevice, set->stream));
+      checkCudaErrors(cudaMemcpyAsync(hop_nn, w_nn.data(),
+                                      w_nn.size() * sizeof(LatticeComplex<T>),
+                                      cudaMemcpyHostToDevice, set->stream));
+      checkCudaErrors(cudaMemcpyAsync(hop_diag, w_dg.data(),
+                                      w_dg.size() * sizeof(LatticeComplex<T>),
+                                      cudaMemcpyHostToDevice, set->stream));
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+      status = 0;
+    }
+  } catch (...) {
+    status = 2;
+  }
+  release();
+  return status;
+}
+
 template <typename T>
 int launch_multigrid_build_stencil_local(
     void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
@@ -4136,6 +4455,40 @@ extern "C" int applyMultigridBuildNullVectorsQcu(
           reinterpret_cast<void *>(_blocked_out), _gauge, _clover_even,
           _clover_odd, _clover_even_inv, _clover_odd_inv, _set_ptrs, _params,
           E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, nv_iters, seed, nv_tol);
+    }
+    cudaDeviceSynchronize();
+    return status;
+  } catch (...) {
+    cudaDeviceSynchronize();
+    return 2;
+  }
+}
+
+extern "C" int applyMultigridBuildTransitionStencilQcu(
+    long long _sitting, long long _hop_nn, long long _hop_diag,
+    long long _null_vectors, long long _parent_sitting,
+    long long _parent_hop_nn, long long _parent_hop_diag,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int batch_size) {
+  try {
+    cudaDeviceSynchronize();
+    const int *params = reinterpret_cast<const int *>(_params);
+    if (params == nullptr) return 1;
+    int status = 5;
+    if (params[_DATA_TYPE_] == _LAT_C64_) {
+      status = qcu::launch_multigrid_transition_setup<float>(
+          reinterpret_cast<void *>(_sitting),
+          reinterpret_cast<void *>(_hop_nn),
+          reinterpret_cast<void *>(_hop_diag), _null_vectors, _parent_sitting,
+          _parent_hop_nn, _parent_hop_diag, _set_ptrs, _params, E, e, Xf, Yf,
+          Zf, Tf, Xc, Yc, Zc, Tc, batch_size);
+    } else if (params[_DATA_TYPE_] == _LAT_C128_) {
+      status = qcu::launch_multigrid_transition_setup<double>(
+          reinterpret_cast<void *>(_sitting),
+          reinterpret_cast<void *>(_hop_nn),
+          reinterpret_cast<void *>(_hop_diag), _null_vectors, _parent_sitting,
+          _parent_hop_nn, _parent_hop_diag, _set_ptrs, _params, E, e, Xf, Yf,
+          Zf, Tf, Xc, Yc, Zc, Tc, batch_size);
     }
     cudaDeviceSynchronize();
     return status;

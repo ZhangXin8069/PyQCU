@@ -116,6 +116,12 @@ int applyMultigridBuildNullVectorsQcu(
     long long _clover_odd_inv, long long _set_ptrs, long long _params, int E,
     int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
     int nv_iters, unsigned long long seed, double nv_tol);
+int applyMultigridBuildTransitionStencilQcu(
+    long long _sitting, long long _hop_nn, long long _hop_diag,
+    long long _null_vectors, long long _parent_sitting,
+    long long _parent_hop_nn, long long _parent_hop_diag,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int batch_size);
 int applyMultigridBuildStencilLocalQcu(
     long long _sitting, long long _hop_nn, long long _hop_diag,
     long long _null_vectors, long long _gauge, long long _clover_even,

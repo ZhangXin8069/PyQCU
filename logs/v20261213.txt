@@ -1712,9 +1712,13 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
 - Python `mg_transition.build_transition` 在 CUDA 设备上走 C++ 路径，
   保留 PyTorch 路径作 CPU 回退。
 
+**开发节奏（用户 2026-12-13 指示）**：**先用 L24 快速迭代开发**（粗层小、
+构建秒级，便于逐项对照与调试），**再用 L32 做近生产实测**（block-2 的
+E20→E8，对照现有 PyTorch 构建的 L2 与 14.20 s 的 levels=3 行）。
+
 **验收判据**：
-1. L8 transition（E4→E2 或 E4→E4）C++ 与 PyTorch 构建的 sit/hnn/hdg
-   逐项 ≤1e-10（同一 lonv/seed）；
+1. **L24** transition（E12→E8，block 4）C++ 与 PyTorch 构建的
+   sit/hnn/hdg 逐项 ≤1e-10（同一 lonv/seed）——开发期的主对照；
 2. L32 block-2 L2 构建 < 2 min（当前 2150.9 s）；
 3. levels=3 solve 与现有结果一致（101 it / 14.20 s / 真残差 ≤1e-9）；
 4. 正式快速门 30/30；ABI 门（`cuda_only_names` 登记新入口）；
@@ -1722,6 +1726,24 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
 
 **风险**：ABI 同步（`pyqcu.h`/`qcu_api.pxd`/`qcu.pyx`/`qcu_api` 门）；
 新内核的共享内存与 E_parent 维度（按实际分组申请，条件数门兜底）。
+
+### 1.9.1 实现进展（2026-12-13 17:2x）
+
+**已落地（commit 待提交）**：`multigrid_transition_tagged_fill` 内核、
+`launch_multigrid_transition_setup`、C ABI
+`applyMultigridBuildTransitionStencilQcu`、Cython 绑定、
+`mg_transition._build_transition_stencil_cpp`、ABI 门
+（`cuda_only_names` 登记）；C++ 路径**默认关闭**，用
+`PYQCU_MG_TRANSITION_CPP=1` 显式启用。
+
+**首次 L8 A/B（作业 75670774）**：torch 路径 PASS（`L8torch_rc=0`）；
+**C++ 路径 FAIL：Galerkin 误差 8.079e-01**（阈值 2e-5）——stencil 与
+父级算符的 Galerkin 投影不一致，实现有 bug。**待查方向**：fill 的
+component/probe 约定、contraction 的 `e=E_parent` 与 schur 缓冲布局
+（当前按 2×e×sites 分配、parity=0 读前半）、父级 wide dslash 的
+`E=e` 传参、demux 的 coarse dims。**结论**：C++ transition builder
+已打通 ABI/绑定/调用链，但数值正确性未达标，**默认仍走 torch 路径**；
+修复需在 L8 上用 C++ vs torch 的 sit/hnn/hdg 逐项对照定位。
 
 ## 2. 判据与资源纪律（沿用）
 

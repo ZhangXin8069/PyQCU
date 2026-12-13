@@ -110,6 +110,46 @@ __global__ void multigrid_quda_tagged_fill(
 }
 
 // ---------------------------------------------------------------------------
+// Transition source fill: the child basis column `probe` weighted by the tag
+// of the coarse block that contains each site.  Unlike the gauge-built
+// tagged fill there is no parity slot: the "fine" field of a transition is
+// the PARENT root's coarse field with E_parent components.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ void multigrid_transition_tagged_fill(
+    void *field, const void *null_vectors, const void *tags, int E_child,
+    int E_parent, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc,
+    int Tc, int probe) {
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t index = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                        threadIdx.x;
+  if (index >= sites * E_parent) return;
+  const int component = static_cast<int>(index % E_parent);
+  const int64_t local_site = index / E_parent;
+  int64_t rest = local_site;
+  const int t = static_cast<int>(rest % Tf);
+  rest /= Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  const int64_t coarse_site =
+      ((static_cast<int64_t>(x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+      t / bt;
+  const std::size_t null_index = quda_setup_null_index(
+      probe, component, x, y, z, t, E_parent, Xf, Yf, Zf, Tf, Xc, Yc, Zc,
+      Tc);
+  static_cast<LatticeComplex<T> *>(field)
+      [static_cast<int64_t>(component) * sites + local_site] =
+          static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] *
+          static_cast<const LatticeComplex<T> *>(tags)[coarse_site];
+}
+
+// ---------------------------------------------------------------------------
 // Centre-block restriction: Q[run][out][probe][c]
 //   = sum_{x in block c} P_out^dag(x) schur(x).
 // ---------------------------------------------------------------------------

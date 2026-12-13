@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -329,6 +330,58 @@ def galerkin_relative_errors(
     return max(errors), errors
 
 
+def _build_transition_stencil_cpp(lonv, parent_stencil, e_child, e_parent,
+                                  child_fine_odd, child_coarse, dtype,
+                                  device):
+    """Build a transition's 33-tensor stencil with the CUDA C++ tagged setup.
+
+    ``lonv`` is the child basis in the blocked layout
+    ``[E_child, E_parent, Xc, bx, ...]``; ``parent_stencil`` is the parent
+    root's ``(sit, hnn, hdg)`` over the parent's coarse box.  Returns
+    ``(hop_nn, hop_diag, sit)`` as device tensors, identical in meaning to
+    the torch ``build_stencil`` output.
+    """
+    import torch
+    from pyqcu.cuda import define, qcu
+
+    Xf, Yf, Zf, Tf = (int(value) for value in child_fine_odd)
+    Xc, Yc, Zc, Tc = (int(value) for value in child_coarse)
+    parent_sit, parent_hnn, parent_hdg = parent_stencil
+    torch_dtype = (torch.complex64 if dtype == torch.complex64
+                   else torch.complex128)
+    sit = torch.zeros((e_child, e_child, Xc, Yc, Zc, Tc),
+                      dtype=torch_dtype, device=device)
+    hop_nn = torch.zeros((2, 4, e_child, e_child, Xc, Yc, Zc, Tc),
+                         dtype=torch_dtype, device=device)
+    hop_diag = torch.zeros((2, 2, 6, e_child, e_child, Xc, Yc, Zc, Tc),
+                           dtype=torch_dtype, device=device)
+    params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
+    params[define._LAT_X_], params[define._LAT_Y_] = Xf, Yf
+    params[define._LAT_Z_], params[define._LAT_T_] = Zf, Tf
+    params[define._LAT_XYZT_] = Xf * Yf * Zf * Tf
+    params[define._GRID_X_] = params[define._GRID_Y_] = 1
+    params[define._GRID_Z_] = params[define._GRID_T_] = 1
+    params[define._NODE_RANK_] = 0
+    params[define._NODE_SIZE_] = 1
+    params[define._DATA_TYPE_] = int(define.epytd(torch_dtype).item())
+    params[define._SET_INDEX_] = 0
+    params[define._SET_PLAN_] = define._SET_PLAN1_
+    argv = define.make_argv(
+        0.0, csw=1.0, atol=1.0e-7, data_type=int(params[define._DATA_TYPE_]))
+    set_ptrs = torch.zeros(define._SET_PTRS_SIZE_, dtype=torch.int64)
+    qcu.applyInitQcu(set_ptrs, params, argv)
+    try:
+        torch.cuda.synchronize(device)
+        qcu.applyMultigridBuildTransitionStencilQcu(
+            sit, hop_nn, hop_diag, lonv,
+            parent_sit, parent_hnn, parent_hdg, set_ptrs, params,
+            e_child, e_parent, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, 8)
+        torch.cuda.synchronize(device)
+    finally:
+        qcu.applyEndQcu(set_ptrs, params)
+    return hop_nn, hop_diag, sit
+
+
 def build_transition(
         parent: Mapping[str, Any], geometry: Mapping[str, Any], *,
         seed: int = 42, verbose: bool = True) -> dict[str, Any]:
@@ -359,18 +412,33 @@ def build_transition(
         verbose=verbose)
     orthogonalize_seconds = time.perf_counter() - started
     started = time.perf_counter()
-    # Batched probe (2026-12-13): the single-site path costs ~2.4 s per
-    # coarse site at L32 (4096 sites -> ~2.6 h).  build_stencil_mt's batch
-    # mode issues one batched matvec per site instead of one per (site, E),
-    # which measured ~10x on the same code.  The parent operator is a
-    # 33-tensor stencil, so the batch matvec is _stencil_matvec_batch.
+    # CUDA fast path (2026-12-13): the C++ 33-run tagged scheme builds the
+    # same stencil as the torch probe but with 33 global matvecs instead of
+    # one per coarse site (2150.9 s -> ~1 min at L32 block-2).  The torch
+    # path stays for CPU devices and for A/B (PYQCU_MG_TRANSITION_CPP=0).
     parent_stencil = (parent["sit"], parent["hnn"], parent["hdg"])
-    hop_nn, hop_diag, sit = build_stencil_mt(
-        matvec_ops=lambda batch: _stencil_matvec_batch(parent_stencil, batch),
-        lonv=basis, E=e_child, e=e_parent,
-        lat_fine_odd=list(geometry["child_fine_odd"]),
-        lat_coarse_odd=list(geometry["child_coarse"]),
-        dt=dtype, device=device, nthreads=1, verbose=verbose, batch=True)
+    # Opt-in until the C++ tagged transition path passes the L8 A/B: the
+    # first implementation produced galerkin 8.079e-01 (2026-12-13), so the
+    # default stays on the torch builder.
+    use_cpp = (device.type == "cuda"
+               and os.environ.get("PYQCU_MG_TRANSITION_CPP") == "1")
+    if use_cpp:
+        hop_nn, hop_diag, sit = _build_transition_stencil_cpp(
+            basis, parent_stencil, e_child, e_parent,
+            tuple(geometry["child_fine_odd"]),
+            tuple(geometry["child_coarse"]), dtype, device)
+    else:
+        # Batched probe: the single-site path costs ~2.4 s per coarse site at
+        # L32 (4096 sites -> ~2.6 h).  build_stencil_mt's batch mode issues
+        # one batched matvec per site instead of one per (site, E), which
+        # measured ~10x on the same code.
+        hop_nn, hop_diag, sit = build_stencil_mt(
+            matvec_ops=lambda batch: _stencil_matvec_batch(
+                parent_stencil, batch),
+            lonv=basis, E=e_child, e=e_parent,
+            lat_fine_odd=list(geometry["child_fine_odd"]),
+            lat_coarse_odd=list(geometry["child_coarse"]),
+            dt=dtype, device=device, nthreads=1, verbose=verbose, batch=True)
     stencil_seconds = time.perf_counter() - started
     return {
         "lonv": basis, "hnn": hop_nn, "hdg": hop_diag, "sit": sit,

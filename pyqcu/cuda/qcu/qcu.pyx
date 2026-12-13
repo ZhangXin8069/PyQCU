@@ -4,6 +4,7 @@ from qcu_api cimport applyCloverBistabCgPrepareQcu as _c_applyCloverBistabCgPrep
 from qcu_api cimport applyMultigridLocalOrthogonalizeQcu as _c_applyMultigridLocalOrthogonalizeQcu
 from qcu_api cimport applyMultigridBuildNullVectorsQcu as _c_applyMultigridBuildNullVectorsQcu
 from qcu_api cimport applyMultigridBuildStencilLocalQcu as _c_applyMultigridBuildStencilLocalQcu
+from qcu_api cimport applyMultigridBuildTransitionStencilQcu as _c_applyMultigridBuildTransitionStencilQcu
 from qcu_api cimport applyStoutSmearQcu as _c_applyStoutSmearQcu
 import math
 import torch
@@ -541,6 +542,62 @@ def applyMultigridBuildNullVectorsQcu(
     return status
 
 
+def applyMultigridBuildTransitionStencilQcu(
+        _sitting, _hop_nn, _hop_diag, _null_vectors,
+        _parent_sitting, _parent_hop_nn, _parent_hop_diag,
+        _set_ptrs, _params, int E, int e, int Xf, int Yf, int Zf, int Tf,
+        int Xc, int Yc, int Zc, int Tc, int batch_size=8):
+    """Build one transition's 33-tensor stencil in CUDA C++ (2026-12-13).
+
+    The "fine" field of a transition is the parent root's coarse field with
+    ``e == E_parent`` components, so this entry takes the parent's stencil
+    (sitting/hop_nn/hop_diag) instead of a gauge.  ``_null_vectors`` is the
+    child basis in the blocked layout ``[E_child, E_parent, Xc, bx, ...]``.
+    """
+    cdef long long sitting, hop_nn, hop_diag, null_vectors
+    cdef long long parent_sitting, parent_hop_nn, parent_hop_diag
+    cdef long long set_ptrs, params
+    cdef int status
+    expected_sit = (E, E, Xc, Yc, Zc, Tc)
+    if tuple(_sitting.shape) != expected_sit:
+        raise ValueError("transition sitting shape does not match geometry")
+    if tuple(_hop_nn.shape) != (2, 4, *expected_sit):
+        raise ValueError("transition nearest stencil shape does not match")
+    if tuple(_hop_diag.shape) != (2, 2, 6, *expected_sit):
+        raise ValueError("transition diagonal stencil shape does not match")
+    expected_null = (
+        E, e, Xc, Xf // Xc, Yc, Yf // Yc, Zc, Zf // Zc, Tc, Tf // Tc)
+    if tuple(_null_vectors.shape) != expected_null:
+        raise ValueError("transition null-vector shape does not match")
+    expected_parent = (e, e, Xf, Yf, Zf, Tf)
+    if tuple(_parent_sitting.shape) != expected_parent:
+        raise ValueError("parent sitting shape does not match")
+    if tuple(_parent_hop_nn.shape) != (2, 4, *expected_parent):
+        raise ValueError("parent nearest stencil shape does not match")
+    if tuple(_parent_hop_diag.shape) != (2, 2, 6, *expected_parent):
+        raise ValueError("parent diagonal stencil shape does not match")
+    if min(E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, batch_size) <= 0:
+        raise ValueError("transition stencil dimensions must be positive")
+    if Xf % Xc or Yf % Yc or Zf % Zc or Tf % Tc:
+        raise ValueError("transition geometry must be block-divisible")
+    sitting = _contiguous_pointer(_sitting, "sitting")
+    hop_nn = _contiguous_pointer(_hop_nn, "hop_nn")
+    hop_diag = _contiguous_pointer(_hop_diag, "hop_diag")
+    null_vectors = _contiguous_pointer(_null_vectors, "null_vectors")
+    parent_sitting = _contiguous_pointer(_parent_sitting, "parent_sitting")
+    parent_hop_nn = _contiguous_pointer(_parent_hop_nn, "parent_hop_nn")
+    parent_hop_diag = _contiguous_pointer(_parent_hop_diag, "parent_hop_diag")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        status = _c_applyMultigridBuildTransitionStencilQcu(
+            sitting, hop_nn, hop_diag, null_vectors, parent_sitting,
+            parent_hop_nn, parent_hop_diag, set_ptrs, params,
+            E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, batch_size)
+    if status != 0:
+        raise RuntimeError(
+            f"applyMultigridBuildTransitionStencilQcu failed with status {status}")
+    return status
 def applyMultigridBuildStencilLocalQcu(
         _sitting, _hop_nn, _hop_diag, _null_vectors, _gauge,
         _clover_even, _clover_odd, _clover_even_inv, _clover_odd_inv,
