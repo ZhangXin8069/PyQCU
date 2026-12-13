@@ -1455,6 +1455,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   消费端读到的面值与 dump 的 recv 面（同一 rank 内逐站点），或
   直接核对 `coarse_direction_for_shift` 在"对角 shift 跨单轴
   grid=1 + 另一轴 grid>1"时的方向选择。
+  **消费端首查（2026-12-14 03:3x，同一作业）**：`neighbor_view`
+  内已有 `KUPL_COARSE_HALO_DUMP` 门控的 HALO_READ 打印（dir 6/7/16、
+  face<2 的 v0）。实测其值与 dump 的 recv 面同址一致（构造一致），
+  **未见 face 映射错位**；但 **rank3 dir=6 face=0（target
+  (0,0,0,0)）读到精确 (1,0)**，与其它站点的随机基值不同——需核对
+  该输入向量在 t=0 角点是否本就应为源值（点源/基向量），或是
+  缓冲区复用残留。**下一入口**：在 `neighbor_view` 加全方向
+  face<2 的 dump（不止 6/7/16），并同时 dump 发送侧 pack 的同一
+  face，确认消费端读的 (dir,face) 与发送端 pack 的 (dir,face)
+  一一对应；若对应，则回到 coarse dslash 的算术/输入本身。
   **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
   `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
   CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
