@@ -475,12 +475,22 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   （迭代 ×26）；4³×4 才有效。
 - **cmi 对三层级无影响**（L2 求解已廉价）；**mu_post 10 使迭代 −25%
   但墙钟 +9%**，不划算。最优仍是 cmi 8 / mu 6。
-- **构建代价**：transition-2 的 stencil 是 PyTorch 逐点探测（批量后
+- **构建代价**：transition-2 的 stencil 曾是 PyTorch 逐点探测（批量后
   `build_stencil_mt(batch=True)`），成本 ∝ 父级粗体积：block-2 的
   4096 个父级粗点需 **2150.9 s**（32768 probes）；block-4 的 512 点
   仅 0.2 s。一次性构建、可缓存复用（ranked cache + `.d` 旁挂目录，
-  发布时必须连同目录一起拷贝）。要让 L32 block-2 的 levels=3 进入
-  生产还需 C++ tagged transition builder（33-run 方案，L1 实测 50 s）。
+  发布时必须连同目录一起拷贝）。
+- **C++ tagged transition builder（2026-12-13 已验收，CUDA 默认）**：
+  与 L1 同款 33-run tagged 方案，探针段 **5.72 s**（对 torch 的
+  2150.9 s 为 376×）。L32 block-2 的 L2 构建总耗时 **323.3 s**
+  （null 逆迭代 213.6 s + 探针 5.72 s + 8.9 GB 父 cache 读入约 104 s），
+  对 torch 根的 2364.6 s 为 **7.3×**；**剩余大头是两条路径共用的
+  null 构建**，不是 transition 探针。数值验收：L8 c128 A/B
+  sit/hnn/hdg ≤1.9e-13；L32 c64 与 torch 根的 levels=3 解**迭代数
+  完全一致**（101 it，14.18 s vs 14.16 s）。CUDA 上默认走 C++，
+  `PYQCU_MG_TRANSITION_CPP=0` 回退 torch；CPU 永远走 torch。
+  构建路径另加中心块条件数门（`gate_sit_condition`），坏 stencil
+  不能发布。
 - **链路要求**：transition 根的 identity 必须继承父级
   `boundary_phase`/`t_boundary`、用**粗层 dtype**（`PYQCU_MG_COARSE_C64=1`
   时为 c64），且 `legacy_mg_cache_shapes` 的 `fine_dof` 是 `dof[0]`

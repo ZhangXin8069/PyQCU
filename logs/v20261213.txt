@@ -1891,6 +1891,13 @@ E20→E8（子级粗盒 8³×16，c64）：
 `data/l32-prod` 的 L2 根可在快速门后替换为 C++ 构建版本（当前两棵根
 在 solve 上等价，替换前需保留 A/B 记录）。
 
+**最终门（作业 75683129，1 task / 4 CPU / 1 DCU / Elapsed 3:05）**：
+正式快速门 **30/30 PASS，0 SKIP，0 FAIL**（165.8 s，含 ABI 门）；
+`test_mg_transition.py` **5 passed**（含端到端合成父级用例）。
+**§1.9 全部判据闭环**：L8 c128 A/B ≤1.9e-13；L24 c128 自检
+galerkin 2.80e-10；L32 近生产构建 323.3 s（探针 5.72 s）且 levels=3
+与 torch 根迭代数一致；条件门与 provenance 落地；C++ 已是 CUDA 默认。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；
