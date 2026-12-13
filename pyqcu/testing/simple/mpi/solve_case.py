@@ -480,8 +480,10 @@ def _coarse_cache_valid(
             path, identity, verify_file_sha256=not _stat_only,
             verify_dataset_sha256=not _stat_only)
         return True
-    except (OSError, ValueError, TypeError) as direct_error:
-        pass
+    except (OSError, ValueError, TypeError) as error:
+        # Python 3 deletes the ``as`` name at the end of the except block, so
+        # keeping the exception for the debug print needs an explicit copy.
+        direct_error = error
     # Mixed-precision experiment: a complex64 coarse hierarchy may drive a
     # complex128 fine solve.  The validate() above rejected only the dtype, so
     # retry with the coarse dtype recorded in the cache identity.

@@ -1876,14 +1876,19 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                         "convention": "quda",
                     },
                     nv_iters=args.nv_iters, seed=args.seed,
+                    # Transition-1 stencil caches keep the null-vector
+                    # builder revision unclaimed: the solve's transition-1
+                    # identity is UNSPECIFIED (the historical caches match
+                    # it), so a claimed revision here is refused as a
+                    # mismatch (job 75631347: "nv_builder
+                    # 'cuda-subspace-iteration/6-smooth0-tol0.0001' !=
+                    # expected 'unspecified'").  Only the petrov left-basis
+                    # variant claims its own revision.
                     nv_builder=(
-                        "%s/6-smooth%d-tol%g"
-                        % ("cuda-petrov-left" if args.petrov
-                           else "cuda-subspace-iteration",
-                           int(getattr(args, "nv_smooth_steps", 0) or 0),
+                        "cuda-petrov-left/6-smooth%d-tol%g"
+                        % (int(getattr(args, "nv_smooth_steps", 0) or 0),
                            args.nv_tol)
-                        if str(args.build_device) == "cuda"
-                        else null_vector_builder()),
+                        if args.petrov else None),
                     boundary_phase=list(_resolve_boundary_phase(args)),
                     t_boundary=int(_resolve_boundary_phase(args)[3]))
                 write_legacy_mg_asset_subset(
