@@ -1489,6 +1489,30 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     ——未初始化读探针）。重建库后跑同一作业三段 A/B
     （`data/tmp/slurm/l32-c128-alloc-ab.sbatch`：baseline / zeroed /
     synczero），看 rank 间 10–100× 偏差是否消失。
+  - **c64 对照（作业 75648338，4 task/16 CPU/4 DCU，Elapsed ~4 min）**：
+    同一 L32 几何、c64、E20/g4/batch4、4 rank、复用单进程 c64 cache 的
+    lonv → 与参考**一致**：sit rel 7.8e-6、hnn 6.0e-5、hdg 1.1e-3、
+    lonv 逐位、**sit 迹逐 t 完全相同（9.136/9.122/…）** →
+    **patch builder 在 L32 对 c64 正确，缺陷是 c128 特有**。
+  - **三段 A/B（作业 75648221，4 task/16 CPU/4 DCU，Elapsed ~10 min）**：
+    baseline（async、不清零）通过新条件门但 rank 间仍不一致
+    （rank 1 `sit_max` 5.12 vs 其余 1.3–1.8，`q_max` 1.17 vs 0.22–0.25）；
+    **zeroed（async+清零）与 synczero（sync+清零）在四个 rank 上
+    `q_max` 全为 0、中心块全零（smax=0.0）** → 内核实际未写入/只读到
+    零区，**与 async 池无关**；Clover 四个 rank 量级一致
+    （even_inv 1.283–1.286、odd 1.169–1.183）→ Clover 无问题。
+  - **条件门（commit 7a8763d3）已实战拦截 4 次坏构建**：`smax=0`
+    （全零）、`smax=2.3e-9`、`smax=1.7e+22`；三份已知 cache 验证
+    通过/拒绝正确（好 cache smin/smax ≥0.36）。
+  - **共享内存假设与修复（commit 66d0269a）**：c128 E20 的
+    contraction 动态共享内存请求 **47040 B**（33-run 布局），c64 仅
+    **23520 B**；c128 逼近 48 KB 默认上限，DTK 可能接受 launch 却
+    只服务更小的共享区 → contraction 的共享 staging 读到零/垃圾 →
+    `q` 全零或垃圾。修复：按**实际分组** `run_group` 申请
+    （batch 4 → 19200 B），并**无条件**设置
+    `cudaFuncAttributeMaxDynamicSharedMemorySize`（33-run 上限）。
+    新库 `pyqcu/cuda/libqcu.so` sha256 `b8c32533…`，验证作业
+    75649552（c128 带 debug 构建）在跑。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
