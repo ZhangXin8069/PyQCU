@@ -1,6 +1,6 @@
 # PyQCU `docs/**` 来源映射
 
-本表覆盖当前 `docs/` 顶层的 72 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
+本表覆盖当前 `docs/` 顶层的 75 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
 需要判断“原文应保留在哪里”时先读该文件和 `docs/ORGANIZATION.md`。
 
 ## 权威级别
@@ -52,6 +52,9 @@
 | [`docs/api_contract.md`](../../../docs/api_contract.md) | A | `pyqcu-api` | `pyqcu-solver`, `pyqcu-cuda`, `pyqcu-kupl` | P0 数据模型/Protocol 与 P1 `LinearOperator`、统一 `Krylov`、Torch 迭代和 CUDA/KUPL 原生整次 solve 语义。 |
 | [`docs/qcu_unified_backend_strategy_20261023.md`](../../../docs/qcu_unified_backend_strategy_20261023.md) | P | `pyqcu-api` | `pyqcu-solver`, `pyqcu-cuda`, `pyqcu-kupl` | 六实现比较属于现状；P0 契约已落地，完整 backend factory 与组件迁移仍属于设计提案。 |
 | [`docs/multigrid_setup_cpp_migration.md`](../../../docs/multigrid_setup_cpp_migration.md) | B/C | `pyqcu-solver` | `pyqcu-cuda`, `pyqcu-kupl`, `pyqcu-testing` | Legacy setup 的 C++ kernel 已完成并接入 MPI builder；当前是 C++ 数值 kernel + Python HDF5 MPI-IO 编排，保留 ABI、认证和超时门。 |
+| [`docs/mg_transition_builder_20261213.md`](../../../docs/mg_transition_builder_20261213.md) | C | `pyqcu-solver` | `pyqcu-cuda`, `pyqcu-multigrid`, `pyqcu-null-vec` | levels=3 Galerkin 桥的 C++ tagged transition builder：ABI/管线、dslash grid 少乘 E 的缺陷与修复、L8/L24/L32 验收、条件门与 CUDA 默认切换；剩余成本是两条路径共用的 null 逆迭代。 |
+| [`docs/mg_legacy_tune_20261212.md`](../../../docs/mg_legacy_tune_20261212.md) | C | `pyqcu-benchmark` | `pyqcu-solver`, `pyqcu-multigrid`, `pyqcu-testing` | S 版 Legacy-MG 全参数 tune（cap=最佳一半）、grid4/fine64/c64-cache 最佳 set（t-only 2.367 s/4.98e-10）、强扩展矩阵与跨格子规律；带日期的耗时是时点证据。 |
+| [`docs/mg_full_operator_a.md`](../../../docs/mg_full_operator_a.md) | C | `pyqcu-solver` | `pyqcu-cuda`, `pyqcu-multigrid` | 全算符 A 版多重网格（U1 迁移）研究原型：已全链打通，但按用户指示仅参考保留、优先级始终顺延，不立项。 |
 | [`docs/qcu_quda_multigrid_algorithms.md`](../../../docs/qcu_quda_multigrid_algorithms.md) | B | `pyqcu-solver` | `pyqcu-cpp-qcu`, `pyqcu-cuda` | QCU legacy 与 QUDA/PyQUDA MG 的组成、默认算法、flow、版本边界和源码依据。 |
 | [`docs/qcu_quda_multigrid_subalgorithms.md`](../../../docs/qcu_quda_multigrid_subalgorithms.md) | B | `pyqcu-solver` | — | Schur、null vector、transfer、smoother、Krylov、cycle、reliable update 的公式与优劣。 |
 | [`docs/qcu_quda_multigrid_coarse_operator.md`](../../../docs/qcu_quda_multigrid_coarse_operator.md) | B | `pyqcu-solver` | `pyqcu-tools`, `pyqcu-cpp-qcu` | legacy 33-tensor 与 Strict/QUDA `X/Y/Yhat` 粗算子的表示差异；禁止把有效粗量解释成物理 gauge/clover。 |

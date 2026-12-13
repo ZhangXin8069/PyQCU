@@ -1,0 +1,135 @@
+# C++ tagged transition builder（levels=3 Galerkin 桥）
+
+状态：**已完成并验收**（2026-12-13，AC9R cuda-qcu；C 级时点证据）。
+工作日志与逐作业台账见 `logs/v20261213.txt` §1.9；代码提交
+`508518d6`（dslash grid 修复）与 `cd8da283`（默认切换、条件门、
+provenance）。
+
+## 1. 背景与目标
+
+Legacy-MG 的 levels=3 层级中，transition 2 把父级粗算符（33-tensor
+stencil）投影到子级粗空间。原实现用 PyTorch 逐点探测
+（`build_stencil_mt(batch=True)`）：每个子级粗点一次批量 matvec，
+成本 ∝ 父级粗体积。L32 block-2（4096 个父级粗点、E_child=8）
+需要 **2150.9 s**（L2 根总计 2364.6 s），levels=3 因此在生产上
+不可摊销。
+
+目标：用与 transition 1（gauge 级）相同的 **33-run tagged 方案**在
+C++ 中重建同一个 33-tensor stencil——33 次全局 tagged matvec +
+中心块收缩 + host 33-shift 拟合——把 L2 构建降到分钟级，并与
+PyTorch 构建逐项一致。
+
+## 2. 设计与调用链
+
+新 C ABI（`pyqcu.h` / `qcu_api.pxd` / `qcu.pyx` 三处同步，
+`pyqcu/test/kupl_qcu.py` 的 `cuda_only_names` 登记）：
+
+```
+applyMultigridBuildTransitionStencilQcu(
+    child_sit, child_hnn, child_hdg, child_lonv,
+    parent_sit, parent_hnn, parent_hop_diag,
+    set_ptrs, params,
+    E_child, E_parent, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, batch_size)
+```
+
+- `Xf..Tf` 是**父级粗格**（transition 的 "fine" 面，即父根 stencil
+  的定义域），`Xc..Tc` 是**子级粗格**；`E_parent` 同时是父级场分量数
+  与子级 lonv 的 `e` 轴。
+- 管线（`launch_multigrid_transition_setup`）：
+  `multigrid_transition_tagged_fill`（子级 basis 列 × 块 tag，写入
+  父级粗格，无奇偶分槽）→ `multigrid_coarse_dslash_wide`（父级
+  33-tensor 算子）→ `multigrid_quda_center_contract_runs`（复用
+  tagged setup 的收缩内核，`parity=0`，schur 缓冲按 `2×e×sites`
+  分配）→ host demux（与 tagged setup 相同的 33-shift Cholesky 拟合、
+  `targets`/multiplicity 处理）。
+- 确定性 Gaussian tags：`kQudaSetupRuns × 子级粗体积`，LCG 与
+  Python 参考逐位一致（`tags0` 实测相同）。
+- Python 入口 `pyqcu/testing/simple/mg_transition._build_transition_stencil_cpp`；
+  `build_transition` 在 CUDA 设备上**默认**走该路径。
+
+## 3. 缺陷与修复（2026-12-13）
+
+首次 L8 A/B 的 Galerkin 误差为 **8.079e-01**。诊断发现 fill 与父级
+dslash 的**前两个分量**（分量 0 的 site 0/1）与 torch 参考逐位相同，
+一度把问题定位到 contraction。
+
+根因：`multigrid_coarse_dslash_wide` 的输出是 `E * vol`（每个粗分量
+一个输出，`total_output = E * vol`），而 launcher 的 grid 只按
+`sites` 计算。`sites=256`、`threads=256` 时 launch 只覆盖 256 个
+全局下标——**只有分量 0 被写**，分量 1..e-1 保留 `cudaMalloc` 的
+未初始化内存；收缩在全部 `e` 个分量上求和，对角项被 3/4 的垃圾
+淹没，只剩随机量级的块间项（对角小、非对角大、幅值 ~1/e）。
+
+修复（commit `508518d6`）：
+
+```cpp
+const int dslash_blocks = (sites * e + threads - 1) / threads;
+```
+
+诊断教训（已写入 `skills/pyqcu-null-vec`）：
+
+- 对照打印必须覆盖**非零分量**；只比分量 0 会把 "grid 少乘 E"
+  误判成 contraction 索引错误。`PYQCU_MG_TRANSITION_DEBUG=1` 现在
+  同时打印分量 1（`schur_c1_*`）。
+- q 的布局是 `((run*E + out)*E + in)*coarse_volume + site`：`in=1`
+  的偏移是 `coarse_volume`，`out=1` 是 `E*coarse_volume`。早期四值表
+  用了 `E*coarse_volume`/`E*E*coarse_volume`，实际选中的是
+  `(out=1,in=0)` 与 `run=1`，把正确结果看成 "转置"。
+
+## 4. 验收（2026-12-13）
+
+| 判据 | 结果 |
+|---|---|
+| L8 c128 E4→E2 block-2 A/B | sit 1.364e-15 / hnn 1.895e-14 / hdg 1.221e-13（门 ≤1e-10）；C++ galerkin 1.078e-15 |
+| L24 c128 E12→E8 block-2（生产 block-2 L1） | galerkin **2.802e-10**、gram 1.998e-15、33 offsets；setup 14.82 s（null 12.53 / stencil **2.11 s**） |
+| L32 c64 E20→E8 block-2（近生产） | 构建 **323.3 s**（null 213.6 / stencil **5.72 s** / 父 cache 读入与 inner probe ≈104）；torch 根 2364.6 s → **7.3×**；stencil 段 2150.9 → 5.72 s（**376×**） |
+| L32 stencil A/B（c64） | 绝对差 sit 6.95e-6 / hnn 1.06e-5 / hdg 1.96e-5（c64 舍入级；hdg 块本身只有 \|max\| 1.05e-2，故相对值 1.9e-3 被小尺度放大） |
+| L32 levels=3 solve（同一 L1，两棵 L2 根） | C++ 根 **101 it / 5.967e-10 / 14.1769 s**；torch 根 **101 it / 6.320e-10 / 14.1628 s** |
+| 正式快速门 | 30/30 PASS（0 SKIP / 0 FAIL，含 ABI 门）；`test_mg_transition.py` 5 passed |
+
+L24 的 block-4 L1 无法喂任何 transition：transition CLI 的
+`--mg-grid` 是**父级 block**（`transition_geometry` 用
+`legacy_mg_geometry(parent_lattice, block)` 重导父粗盒），block-4 L1
+的父粗盒是 6³×16，6 % 4 ≠ 0。L24 的合法链只有 block 2
+（24→12→6），其 torch L2 参考约 4.5 h，不可负担，因此 L24 以 C++
+自检门为准；数值 A/B 由 L8（c128）与 L32（c64）承担。
+
+## 5. 控制、门与边界
+
+- **默认**：CUDA 设备上 `build_transition` 走 C++ tagged 路径；
+  `PYQCU_MG_TRANSITION_CPP=0` 显式回退 PyTorch；CPU 设备永远走
+  PyTorch（无 CUDA 后端）。
+- **中心块条件数门**：transition 发布前调用 `gate_sit_condition`
+  （采样 16 个 E×E 块，`smin/smax < 0.1` 拒绝发布；已发布 L32
+  block-2 torch 根实测 0.48–0.67）。坏 stencil（垃圾或全零块）
+  通过 lonv Gram 检查但过不了此门。
+- **provenance**：cache 清单的 `setup_backend` 如实记录
+  `cuda-qcu-cxx`（C++ 探针）或 `python-torch`，并写入
+  `setup_validation.stencil_backend`。
+- **几何约束**：solve 全链共用一个 `--mg-grid`；transition 的
+  `--mg-grid` 是父级 block，子粗盒 = 父粗盒 / block。
+- **剩余成本**：L32 L2 构建的大头是 null-vector 逆迭代
+  （213.6 s，E=8、1 次逆迭代、≈27 s/向量）与 8.9 GB 父 cache 读入，
+  两条路径共用；deflation 四次尝试均负（Ritz 谱无隙），下一阶段需
+  eigCG 级 Rayleigh–Ritz 改动。
+
+## 6. 复现
+
+```bash
+# L8 c128 A/B（C++ vs torch）
+PYQCU_MG_TRANSITION_CPP=1 python -m pyqcu.testing.simple.build_full_mg_cache \
+  --parent-cache L8L1.h5 --level 2 --lat 8 8 8 16 --mass -0.277 \
+  --csw 1.160920226 --dtype c128 --dof 4 2 --mg-grid 2 2 2 2 --seed 42 \
+  --build-device cuda --output L8cpp.h5
+
+# L32 block-2 L2（默认 C++ 路径）
+python -m pyqcu.testing.simple.build_full_mg_cache \
+  --parent-cache cache_c64_lv2_E20_mg2x2x2x2_tm1_nv3.h5 --level 2 \
+  --lat 32 32 32 64 --mass -0.277 --csw 1.160920226 --dtype c64 \
+  --dof 20 8 --mg-grid 2 2 2 2 --seed 42 --build-device cuda \
+  --output cache_c64_lv3_E8_mg2x2x2x2_tm1_nv3.h5
+```
+
+诊断开关：`PYQCU_MG_TRANSITION_DEBUG=1`（打印 src/schur 分量 0/1、
+q00/q01/q10/q11、tags0）、`PYQCU_MG_TRANSITION_SKIP_GATES=1`
+（仅诊断，发布坏根用，勿用于生产）。

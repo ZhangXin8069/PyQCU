@@ -425,5 +425,8 @@ mpirun -np 1 python -u conftest.py
 | `docs/quda_pyqcu_completion_ledger_20261202.md` | 2026-12-02 完成度台账（C 级）。 |
 | `docs/quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md` | QUDA 源码对照（C 级）。 |
 | `docs/stout_smear.md` | stout 数学定义、指数化与 `dir_ignore` 语义。 |
+| `docs/mg_transition_builder_20261213.md` | levels=3 的 C++ tagged transition builder：CUDA 默认、L8 c128 A/B ≤1.9e-13、L32 探针 5.72 s（376×）、条件门；剩余成本是 null 逆迭代。 |
+| `docs/mg_legacy_tune_20261212.md` | S 版 Legacy-MG 全参数 tune（C 级）：grid4/fine64/c64-cache 最佳 set、t-only 2.367 s、跨格子规律；日期化耗时不得升级为永久承诺。 |
+| `docs/mg_full_operator_a.md` | 全算符 A 版 MG 研究原型：已打通但仅参考保留、优先级顺延、不立项。 |
 
 | `docs/testing_workflow.md` | 测试全流程（`python -m pyqcu.test` 判据、`pyqcu/testing`、MPI、生产驱动、失败复现与资源纪律）。 |
