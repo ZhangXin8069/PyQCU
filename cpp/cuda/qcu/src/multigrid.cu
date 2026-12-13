@@ -3271,42 +3271,67 @@ int launch_multigrid_quda_setup(
   int *device_centers = nullptr;
   int *device_params_other = nullptr;
   int *device_params_target = nullptr;
+  // PYQCU_MG_SETUP_SYNC_ALLOC: allocate/free the tagged-setup buffers with
+  // the synchronous API.  The async pool is stream-ordered on CUDA, but the
+  // DTK runtime has known ordering gaps (see the pageable-H2D note below);
+  // a nondeterministic rank-dependent stencil magnitude (L32 c128, 2026-12-13)
+  // is consistent with a pool block being reused while a setup kernel still
+  // writes it.  Synchronous allocation removes that possibility at the cost
+  // of one device sync per buffer.
+  const bool sync_alloc = std::getenv("PYQCU_MG_SETUP_SYNC_ALLOC") != nullptr;
   const auto release = [&]() noexcept {
-    if (src != nullptr) cudaFreeAsync(src, set->stream);
-    if (even_dslash != nullptr) cudaFreeAsync(even_dslash, set->stream);
-    if (even_inverse != nullptr) cudaFreeAsync(even_inverse, set->stream);
-    if (schur != nullptr) cudaFreeAsync(schur, set->stream);
-    if (tags_dev != nullptr) cudaFreeAsync(tags_dev, set->stream);
-    if (q_dev != nullptr) cudaFreeAsync(q_dev, set->stream);
-    if (device_centers != nullptr) cudaFreeAsync(device_centers, set->stream);
-    if (device_params_other != nullptr) cudaFreeAsync(device_params_other, set->stream);
-    if (device_params_target != nullptr) cudaFreeAsync(device_params_target, set->stream);
+    if (sync_alloc) cudaDeviceSynchronize();
+    const auto drop = [&](void *ptr) {
+      if (ptr == nullptr) return;
+      if (sync_alloc) cudaFree(ptr);
+      else cudaFreeAsync(ptr, set->stream);
+    };
+    drop(src);
+    drop(even_dslash);
+    drop(even_inverse);
+    drop(schur);
+    drop(tags_dev);
+    drop(q_dev);
+    drop(device_centers);
+    drop(device_params_other);
+    drop(device_params_target);
   };
   int status = 2;
+  const auto alloc = [&](void **ptr, size_t bytes) {
+    if (sync_alloc)
+      checkCudaErrors(cudaMalloc(ptr, bytes));
+    else
+      checkCudaErrors(cudaMallocAsync(ptr, bytes, set->stream));
+  };
   try {
-    checkCudaErrors(cudaMallocAsync(
-        &src, field * sizeof(LatticeComplex<T>), set->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &even_dslash, field * sizeof(LatticeComplex<T>), set->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &even_inverse, field * sizeof(LatticeComplex<T>), set->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &schur, field * sizeof(LatticeComplex<T>), set->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &tags_dev, static_cast<size_t>(kQudaSetupRuns) * coarse_volume *
-                       sizeof(LatticeComplex<T>),
-        set->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &q_dev, static_cast<size_t>(q_entries) * sizeof(LatticeComplex<T>),
-        set->stream));
-    checkCudaErrors(cudaMallocAsync(&device_centers, 4 * sizeof(int),
-                                    set->stream));
-    checkCudaErrors(cudaMallocAsync(&device_params_other,
-                                    _HOP_PARAMS_SIZE_ * sizeof(int),
-                                    set->stream));
-    checkCudaErrors(cudaMallocAsync(&device_params_target,
-                                    _HOP_PARAMS_SIZE_ * sizeof(int),
-                                    set->stream));
+    alloc(&src, field * sizeof(LatticeComplex<T>));
+    alloc(&even_dslash, field * sizeof(LatticeComplex<T>));
+    alloc(&even_inverse, field * sizeof(LatticeComplex<T>));
+    alloc(&schur, field * sizeof(LatticeComplex<T>));
+    alloc(&tags_dev, static_cast<size_t>(kQudaSetupRuns) * coarse_volume *
+                         sizeof(LatticeComplex<T>));
+    alloc(&q_dev, static_cast<size_t>(q_entries) * sizeof(LatticeComplex<T>));
+    alloc(reinterpret_cast<void **>(&device_centers), 4 * sizeof(int));
+    alloc(reinterpret_cast<void **>(&device_params_other),
+          _HOP_PARAMS_SIZE_ * sizeof(int));
+    alloc(reinterpret_cast<void **>(&device_params_target),
+          _HOP_PARAMS_SIZE_ * sizeof(int));
+    if (std::getenv("PYQCU_MG_SETUP_ZERO_BUFFERS") != nullptr) {
+      // Uninitialized-read probe: a rank-dependent 10-100x stencil magnitude
+      // whose value changes between processes is the signature of a buffer
+      // being read before it is written.  Zeroing the work buffers makes the
+      // build deterministic if (and only if) such a read exists.
+      const size_t field_bytes = field * sizeof(LatticeComplex<T>);
+      checkCudaErrors(cudaMemsetAsync(src, 0, field_bytes, set->stream));
+      checkCudaErrors(cudaMemsetAsync(even_dslash, 0, field_bytes, set->stream));
+      checkCudaErrors(cudaMemsetAsync(even_inverse, 0, field_bytes, set->stream));
+      checkCudaErrors(cudaMemsetAsync(schur, 0, field_bytes, set->stream));
+      checkCudaErrors(cudaMemsetAsync(
+          q_dev, 0,
+          static_cast<size_t>(q_entries) * sizeof(LatticeComplex<T>),
+          set->stream));
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+    }
 
     // Deterministic Gaussian tags, one per (run, coarse block).  The host copy
     // is used for the demultiplexing in double precision.
@@ -3466,11 +3491,17 @@ int launch_multigrid_quda_setup(
       const int run_group = std::min(std::max(batch_size, 1),
                                      kQudaSetupRuns);
       void *schur_batch = nullptr;
-      checkCudaErrors(cudaMallocAsync(
-          &schur_batch,
-          static_cast<size_t>(run_group) * field *
-              sizeof(LatticeComplex<T>),
-          set->stream));
+      alloc(&schur_batch,
+            static_cast<size_t>(run_group) * field *
+                sizeof(LatticeComplex<T>));
+      if (std::getenv("PYQCU_MG_SETUP_ZERO_BUFFERS") != nullptr) {
+        checkCudaErrors(cudaMemsetAsync(
+            schur_batch, 0,
+            static_cast<size_t>(run_group) * field *
+                sizeof(LatticeComplex<T>),
+            set->stream));
+        checkCudaErrors(cudaStreamSynchronize(set->stream));
+      }
       // Site-tiled contraction shared layout: kTile applied-field sites +
       // kTile null-vector sites + the per-out component reduction buffer.
       // kTile must match multigrid_quda_center_contract_runs: 8 sites for
@@ -3569,7 +3600,8 @@ int launch_multigrid_quda_setup(
           if (stencil_prof) prof_acc(5, prof_contract_start);
         }
       }
-      checkCudaErrors(cudaFreeAsync(schur_batch, set->stream));
+      if (sync_alloc) checkCudaErrors(cudaFree(schur_batch));
+      else checkCudaErrors(cudaFreeAsync(schur_batch, set->stream));
     }
     if (stencil_prof) {
       std::fprintf(stderr,
