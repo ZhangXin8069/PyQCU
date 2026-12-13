@@ -1621,6 +1621,12 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   - **L24 纯 c128 回归（作业 75663879，2 task/8 CPU/2 DCU，Elapsed
     ~3 min）**：新库下 **PASS 94 it / 5.243e-10 / 6.880 s**，与历史
     （94 it / 5.243e-10 / 6.897 s）**逐项相同** → L24 c128 路径无回归。
+  - **条件门集成（2026-12-13 16:0x）**：`gate_sit_condition` 移入
+    `kupl_multigrid`（共享），**单进程 builder 与 patch builder 都在
+    发布前调用**（commit `8aedea4f`）；L8 c128 E4 构建验证 PASS
+    （galerkin 3.54e-12），三份已知 cache 验证通过/拒绝正确。
+  - **最终快速门（作业 75664368，1 task/4 CPU/1 DCU，Elapsed ~8 min）**：
+    **30/30 PASS，0 FAIL，0 SKIP** ✓。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
