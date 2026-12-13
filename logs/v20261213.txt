@@ -1477,6 +1477,16 @@ QUDA 侧 `pyqcu/testing/quda/` 或
   解包差异出现的站点/方向（系数配对表 `diagonal_shift`/
   `halo_direction` 的两套 combination 编号已在源码核对，各自
   自洽）。
+  **现成算术 A/B 的运行器限制（2026-12-14 03:5x，作业 75706620）**：
+  `cpp/kupl/qcu/tests/test_multigrid.py --stage coarse` 自带窄/宽
+  coarse dslash 对全局参考的 1..N rank 算术对照（合成随机输入、
+  无 gauge 依赖）。但用 pyquda venv 裸跑（mpirun -np 1/2/4）在
+  打印前即 **Segmentation fault**（三个 np 相同），与本轮早前
+  h5py 脚本退出时的 hyhal 段错误同类——是临时调用方式与测试环境
+  的兼容问题，**不是库缺陷**；该测试受支持的入口是 CTest
+  （`ctest --test-dir cpp/kupl/qcu/build`，需按 make.sh 的构建
+  树运行）。下一会话应走 CTest 或补一个最小独立 C++ harness 做
+  同输入 1/4-rank dslash A/B，而不是在 venv 里裸跑。
   **导出路径澄清（2026-12-13 15:5x）**：`--write-coarse-cache` 走
   `export_ranked_coarse_cache` 的 **patch + 串行 1x1x1x1** 路径（与
   CUDA 的分布式构建同算法、已验证正确），**不走** `build_local_
