@@ -588,13 +588,10 @@ def _validate_transition_geometry(lattice: Sequence[int],
                 f"multigrid transition {transition} publishes level-"
                 f"{transition} lattice {tuple(root)}, whose odd-Schur box is "
                 f"not divisible by --mg-grid {tuple(block)}: {exc}") from exc
-        if transition >= 2 and values[transition - 1] != 12:
-            raise ValueError(
-                f"multigrid transition {transition} cannot be built: the "
-                f"Legacy-MG cache format stores lonv with 12 parent "
-                f"components, so level-{transition - 1} must keep E=12, got "
-                f"{values[transition - 1]} "
-                f"(--dof {' '.join(str(value) for value in values)})")
+        # The blocked lonv layout carries the parent level's basis dimension
+        # on its e axis, so any positive E_parent is buildable (2026-12-13:
+        # the previous E_parent == 12 restriction was a shapes-helper
+        # hardcoding, not a format limit).
 
 
 def _missing_root_message(levels: int, count: int) -> str:
