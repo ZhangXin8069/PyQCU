@@ -1513,6 +1513,18 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     `cudaFuncAttributeMaxDynamicSharedMemorySize`（33-run 上限）。
     新库 `pyqcu/cuda/libqcu.so` sha256 `b8c32533…`，验证作业
     75649552（c128 带 debug 构建）在跑。
+  - **共享内存即根因（作业 75649552，4 task/16 CPU/4 DCU，Elapsed
+    ~4 min）**：修复后 c128 构建 **PASS**（`debug_rc=0`）、通过条件门、
+    reconstruction 4/4；四个 rank 的 stencil 量级
+    **sit 0.580–0.586 / nn 0.104–0.111 / dg 0.0078–0.0095**，与已知
+    正确的 c64 参考（0.587/0.111/0.0099）**逐项吻合**，`q_max` 一致
+    （2.40–2.54）。→ **根因确认：c128 的 contraction 动态共享内存
+    请求超过 DTK 实际可服务量，launch 被接受但共享 staging 失效**。
+  - **c64 清零对照（作业 75649227，4 task/16 CPU/4 DCU，Elapsed
+    ~4 min）**：c64 在清零缓冲下仍与参考一致（sit rel 7.8e-6）→
+    c64 流水线不依赖未初始化内存，与 c128 的失败形成干净对照。
+  - **待验证**：用修复后的库重建生产 cache 并跑 pure-c128 对照
+    （作业 75650104：带门构建 → 发布 → solve+verify）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
