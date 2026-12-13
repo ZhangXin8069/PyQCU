@@ -1467,6 +1467,20 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   - **已交付的修复**：torch/QCU 流序屏障（73e4798d）+ 可选
     `PYQCU_MG_PATCH_GALERKIN` / `PYQCU_MG_PATCH_NORMS` /
     `PYQCU_MG_SETUP_DEBUG` 三个诊断开关。
+  - **相位二分（作业 75645364，4 task/16 CPU/4 DCU，Elapsed ~15 min）**：
+    周期边界（`--boundary-phase 1 1 1 1`）全量重建：rank 0
+    `q 2.53e-1 / sit 9.66e-1`、rank 1 `q 1.17 / sit 1.42e1`（仍错）、
+    rank 2 `sit 1.59`、rank 3 `sit 1.93` → **与相位无关**，rank 相关
+    偏差在周期边界下依旧出现（只是换成了 rank 1）。**注**：该作业首次
+    运行因 /work 磁盘满导致日志截断、结果丢失，清理后重跑。
+  - **单进程构建可行性**：L32 c128 单进程需要 4 个 Clover（9.6 GB）
+    + null 向量 4.0 GB + 正交化缓冲 4.0 GB + gauge 1.2 GB + stencil
+    缓冲 ~2.5 GB ≈ 19–21 GB > 16 GB，**不可行**；2-Clover 裁剪只对
+    「外部提供 null 向量」的 patch 路径安全（`applyCloverBistabCgQcu`
+    的 null 构建需要全部四个张量），已尝试并回退。
+  - **磁盘清理（用户 2026-12-13 指示）**：删除两个 4.9 GB 诊断 cache
+    （twice_a/b）、rebuild cache 4.9 GB、6 个 1.6 GB `work_pure128*`
+    目录，`/work` 从 100%（0 可用）恢复到 79%（98 GB 可用）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
