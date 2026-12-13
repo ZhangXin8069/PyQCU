@@ -1556,6 +1556,11 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     **15.9 s**（历史 15.00；null 9.7 vs 8.79、stencil 5.0 vs 4.99）、
     105 it（102）、真残差 6.26e-10、solve 3.96 s（3.79）——**无回归**
     （差异在运行间波动范围内）。生产构建路径不受该修复影响。
+  - **L32 生产 solve 回归（作业 75653930，4 task/16 CPU/4 DCU，Elapsed
+    ~2 min）**：新库下 c64 混合生产行 **PASS**——4 样本共 292 it
+    （73/solve，历史 76）、真残差 **5.31e-10**（5.10e-10）、墙钟
+    **6.388 s**（6.390 s）→ **solve 路径无回归**。至此构建与求解两条
+    生产路径均已用新库复核。
   - **levels=3 结论（2026-12-13 14:2x，负结果/结构性阻塞）**：L2
     transition 构建被 `mg_transition.transition_geometry` 拒绝——
     `E_parent` 必须为 12，因为 `legacy_mg_cache_shapes()` 把 fine dof
