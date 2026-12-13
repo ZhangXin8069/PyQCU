@@ -1601,6 +1601,20 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     格点/更小粗体积有效，数学上与逐点等价）。**结论：L32 levels=3
     需 C++ tagged transition builder（33-run 批量方案，L1 实测 50 s）
     才能实用。**
+  - **levels=3 实测（2026-12-13 15:3x，作业 75662996/75663234，2 task/
+    8 CPU/2 DCU，Elapsed ~2 min）**：block-4 层级、E20→E8、L2 粗 2³×2
+    （t=2，只能 ≤2 rank；4 rank 会得到 local t=0）。**同层级对照**：
+    levels=2 **75 it / 6.26e-10 / 10.13 s** vs levels=3 **1955 it /
+    6.31e-10 / 40.66 s**（PASS，但 `preconditioner_gate_disabled=true`，
+    gate 触发 1 次）→ **levels=3 为负结果**：8 点的 L2 粗层不提供有效
+    校正，迭代 ×26、墙钟 ×4。**任务 2 的 levels=3 判据以「负结果 +
+    结构性/计算限制」结项**：block-2（有意义粗体积）的 transition
+    stencil 在 40 min 内不可完成，block-4 的 L2 过小且只能 2 rank。
+  - **顺带修复（levels=3 暴露）**：transition identity 继承父级
+    `boundary_phase`/`t_boundary`（`27a74e30`）；混合 c64 链的
+    transition 构建/identity 使用粗层 dtype（`f37003d2`/`b6b7d2d0`/
+    `aa224d3f`）；ranked root 缺 `lonv_l` 时 `load_coarse_assets`
+    捕获 `KeyError`（`88ad81b8`）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
