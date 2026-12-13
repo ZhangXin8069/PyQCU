@@ -1337,6 +1337,18 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   reconstruction_verified=true（4/4 rank）；setup 740 s（null 596.9 /
   lonv 交换 113.1 / stencil 25.8 / 写 3.8 / 读 0.46）。pure-c128 L32
   行（`l32-pure128-prod.sbatch`，作业 75630610）已提交。
+  **pure-c128 L32 求解：不收敛（作业 75633050，2026-12-13 11:2x）**：
+  cache identity 校验通过（`nv_builder=unspecified` 修复后直接加载，
+  无重建），但 FGMRES-GATE 因 V-cycle 窗口因子 0.998955 **停用预条件**
+  （`preconditioner_gate_events=4`、`disabled=true`），随后 4 样本各
+  2000 it 到顶（总 8000 it），真残差 2.29e-7 ≫ atol 5e-10，status
+  FAIL。对照 L24 纯 c128（96 it / 9.99 s）说明 **L32 的 c128 粗空间
+  V-cycle 无效**（E20、nv3、nv_tol 1e-4、4-rank grid 1,1,1,4）。
+  待查方向：c128 粗层在 4-rank 分布式粗 dslash/halo 下的正确性
+  （L24 纯 c128 为 1 rank，无粗 halo）、coarse-max-iter/ctol 对该
+  粗算符是否过松、或 E/nv_tol 需重调。**结论：L32 pure-c128 对照行
+  阻塞于 c128 粗层质量，当前生产仍以混合 c64 粗层为准**
+  （c64 粗层 76 it / 5.10e-10 正常）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
