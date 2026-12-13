@@ -1590,6 +1590,17 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     批量构建，L1 实测 50 s）。L1 block-2 cache（8.9 GB，c64 E20，
     粗 16³×16）已发布到
     `data/l32-prod/cache_c64_lv2_E20_mg2x2x2x2_tm1_nv3.h5` 供后续复用。
+  - **批量探针尝试（2026-12-13 15:5x，作业 75657128）**：把
+    `mg_transition.build_transition` 的 stencil 从逐点 `build_stencil`
+    换成 `build_stencil_mt(batch=True)` + `_stencil_matvec_batch`
+    （每粗点一次批量 matvec；代码注释记录同代码实测 ~10×）。L2
+    transition 的 inner BiCGStab（~5 min）、null 构建、CGS2（~3 min）
+    均正常，但 4096 个父级粗点的批量探测在 `timeout 2200`
+    （36.7 min）内**仍未完成**（`L2_rc=124`）→ **即使批量路径，
+    L32 的 levels=3 仍不可行**（预估 >40 min）；批量改动保留（对小
+    格点/更小粗体积有效，数学上与逐点等价）。**结论：L32 levels=3
+    需 C++ tagged transition builder（33-run 批量方案，L1 实测 50 s）
+    才能实用。**
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 

@@ -335,7 +335,8 @@ def build_transition(
     """Run the probe construction for one transition of the chain."""
     import torch
     from pyqcu.torch.tools._multigrid import (
-        build_stencil, give_null_vecs, local_orthogonalize)
+        _stencil_matvec_batch, build_stencil_mt, give_null_vecs,
+        local_orthogonalize)
 
     e_parent, e_child = geometry["dof"]
     dtype = parent["sit"].dtype
@@ -358,11 +359,18 @@ def build_transition(
         verbose=verbose)
     orthogonalize_seconds = time.perf_counter() - started
     started = time.perf_counter()
-    hop_nn, hop_diag, sit = build_stencil(
-        matvec=matvec, lonv=basis, E=e_child, e=e_parent,
+    # Batched probe (2026-12-13): the single-site path costs ~2.4 s per
+    # coarse site at L32 (4096 sites -> ~2.6 h).  build_stencil_mt's batch
+    # mode issues one batched matvec per site instead of one per (site, E),
+    # which measured ~10x on the same code.  The parent operator is a
+    # 33-tensor stencil, so the batch matvec is _stencil_matvec_batch.
+    parent_stencil = (parent["sit"], parent["hnn"], parent["hdg"])
+    hop_nn, hop_diag, sit = build_stencil_mt(
+        matvec_ops=lambda batch: _stencil_matvec_batch(parent_stencil, batch),
+        lonv=basis, E=e_child, e=e_parent,
         lat_fine_odd=list(geometry["child_fine_odd"]),
         lat_coarse_odd=list(geometry["child_coarse"]),
-        dt=dtype, device=device, verbose=verbose)
+        dt=dtype, device=device, nthreads=1, verbose=verbose, batch=True)
     stencil_seconds = time.perf_counter() - started
     return {
         "lonv": basis, "hnn": hop_nn, "hdg": hop_diag, "sit": sit,
