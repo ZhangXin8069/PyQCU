@@ -504,8 +504,13 @@ def build_transition(
         (e_child, e_parent, *geometry["child_fine_odd"]),
         dtype=dtype, device=device)
     started = time.perf_counter()
+    # CUDA default (2026-12-13): the fused coarse dslash + BiCGStab is the
+    # same math as the torch solver but 8.3x faster (L32 block-2 build
+    # 323 -> 39 s); it costs +6% outer iterations (107 vs 101).  The torch
+    # solver stays for CPU devices and as the explicit A/B path
+    # (PYQCU_MG_TRANSITION_INNER_CPP=0).
     inner_cpp = (device.type == "cuda"
-                 and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP") == "1")
+                 and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP", "1") != "0")
     if inner_cpp:
         basis = _null_vecs_cpp(
             parent, template, geometry, seed=int(seed), tol=float(nv_tol),
@@ -583,6 +588,7 @@ def build_transition(
         # torch builder are interchangeable numerically (L8/L24/L32 A/B) but
         # the manifest must not claim the other one ran.
         "stencil_backend": "cuda-qcu-cxx" if use_cpp else "python-torch",
+        "inner_solver": "cuda-fused" if inner_cpp else "torch",
         "timings": {
             "null_vector_seconds": null_seconds,
             "orthogonalize_seconds": orthogonalize_seconds,
@@ -700,7 +706,7 @@ def inner_solver_probe(parent: Mapping[str, Any], *, seed: int = 7,
     matvec = stencil_matvec(parent)
     started = time.perf_counter()
     if (parent["sit"].device.type == "cuda"
-            and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP") == "1"):
+            and os.environ.get("PYQCU_MG_TRANSITION_INNER_CPP", "1") != "0"):
         # Same fused C++ solve the basis construction uses; the torch
         # BiCGStab costs ~70 s on the L32 block-2 parent operator.
         x = torch.zeros_like(b)
@@ -823,6 +829,7 @@ def build_transition_cache(
         "schema": "pyqcu.legacy-mg-ranked.v1",
         "builder": "python-inverse-iteration+33-stencil-probe",
         "stencil_backend": built.get("stencil_backend", "python-torch"),
+        "inner_solver": built.get("inner_solver", "torch"),
         "parent_root": str(parent_root),
         "parent_identity_sha256": parent_identity.get("gauge_canonical_sha256"),
         "parent_lattice": list(geometry["parent_lattice"]),

@@ -2007,8 +2007,15 @@ torch `give_null_vecs` 每列 ~27 s（每次 matvec 物化 33 个 rolled 张量�
   4.578 s**——C++ 内层在 L24 验证通过；这是 L24 levels=3 的首个可用
   数据点（对比生产 levels=2 block-4：102 it / 3.79 s——levels=3 迭代
   更少但 block-2 的 V-cycle 更贵，wall 略高）。
-- 开关保持 **opt-in**（默认 torch；L32 A/B 为 101 vs 107 it，
-  +6%）。两格点（L24/L32）均已验证。
+- **CUDA 默认切换（2026-12-13 21:3x，作业 75687758）**：两格点验证后，
+  transition 的内层求解（null 构建 + probe）在 CUDA 上**默认**走融合
+  C++ 路径（`PYQCU_MG_TRANSITION_INNER_CPP=0` 回退 torch；CPU 永远
+  torch）；`setup_validation.inner_solver` 记录 `cuda-fused` / `torch`。
+  默认路径确认：build **40 s**（显式 39 s）、galerkin 4.549e-6、
+  `inner_solver=cuda-fused`、levels=3 **107 it / 5.662e-10 /
+  15.086 s**——与显式开关运行逐项一致（107 it）。
+- 已知代价：L32 的 levels=3 迭代 101 → 107（+6%）；L24 生产形状链
+  89 it（无 torch 对照行，但质量门通过）。
 
 **同轮改动**：
 - transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
