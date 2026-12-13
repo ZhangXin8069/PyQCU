@@ -1539,6 +1539,15 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     静默的；任何 c128/E≥20 的 contraction 必须按实际分组申请共享
     内存并无条件设置 `cudaFuncAttributeMaxDynamicSharedMemorySize`，
     构建后必须跑中心块条件数门（smin/smax ≥ 0.1）与 verify。
+  - **levels=3 实验（2026-12-13 14:0x，进行中）**：为使 L2 粗体积有意义，
+    用 block 2 重建 L1（c64 E20，粗 16³×16，8.9 GB，null 325.8 s /
+    lonv 104.1 / stencil 51.0 / write 21.5，reconstruction 4/4，条件门
+    通过；作业 75650973），再建 L1→L2 transition（E20→E8，粗 8³×8）。
+    **同层级 levels=2 基线（block 2）：PASS，103 it / 5.31e-10 /
+    23.01 s**（对比 block-4 生产 76 it / 6.39 s：block 2 的粗空间大
+    8×，单次 V-cycle 更贵）。L2 transition 首投因 CLI
+    `--report` 不能等于 manifest 路径而失败（`L2_rc=2`），已修正并
+    重投作业 75652114（重建 L1 + L2 + levels=3 solve）。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
