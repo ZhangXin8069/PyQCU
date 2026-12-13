@@ -1299,12 +1299,18 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   锁，8M 次锁的进度远超 2h。排除项：`HDF5_USE_FILE_LOCKING=FALSE`
   （75612197）、`PYQCU_MG_SKIP_FILE_CACHE_DROP=1`（75614184）、
   单句柄批量写（75616181）均无效——卡的是**读**（重建校验），不是写。
-  **修复（作业 75618558）**：cache 构建输出改到**节点本地 /tmp**
-  （`TMP=/tmp/kupl_l32_c128_cache_${SLURM_JOB_ID}`），所有 h5py 读写
-  都在本地 FS，完成后普通 `cp` 拷回 `data/l32-prod`；代码侧保留
-  `_write_rank_slabs_serial_batch`（单句柄写全部 dataset）。完成后接
-  pure-c128 L32 行（`l32-pure128-prod.sbatch`，4 rank / 16 CPU /
-  4 DCU，warmup 1 + repeat 3）。
+  **/tmp 方案（75618558/75620485）**：输出改到节点本地 /tmp 后
+  MPI-IO/DLM 卡死消失，但暴露**显存不可行**——2-rank patch =
+  32×32×32×48 = 1.57M sites，c128 patch Clover 四个张量约 14.3 GiB，
+  再加 null 向量张量 2.81 GiB 时 OOM（GPU 已分配 14.34 GiB、剩
+  936 MiB）；即便通过，tagged stencil 的 schur 批 33×field ≈ 19.9 GB
+  也放不下 16 GB。4 rank 也超（Clover 9.7 + schur 13.3 + gauge 2.4
+  ≈ 25 GB）。**结论：L32 c128 cache 在当前 tagged stencil 下显存不可行**
+  （patch 的 2×mg halo 与 33-run schur 批决定），pure-c128 L32 行由
+  此阻塞；需先做 schur 批分组（`--batch-size` 控制批大小）或换构建
+  策略才能产出。**注意**：这不是 DLM 问题，是显存上限问题；三次
+  DLM 卡死（/work 输出）与两次 OOM（/tmp 输出）分属两个独立缺陷，
+  前者已用 /tmp 输出规避，后者待 schur 批分组。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
