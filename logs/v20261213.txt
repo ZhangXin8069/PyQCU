@@ -2016,6 +2016,9 @@ torch `give_null_vecs` 每列 ~27 s（每次 matvec 物化 33 个 rolled 张量�
   15.086 s**——与显式开关运行逐项一致（107 it）。
 - 已知代价：L32 的 levels=3 迭代 101 → 107（+6%）；L24 生产形状链
   89 it（无 torch 对照行，但质量门通过）。
+- **默认路径 L8 回归（作业 75687847）**：C++ 内层 basis 上，
+  C++ tagged stencil vs torch stencil 仍为 **sit 1.32e-15 /
+  hnn 2.08e-14 / hdg 1.34e-13**（≤1e-13），与默认切换前一致。
 
 **同轮改动**：
 - transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
