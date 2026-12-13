@@ -1946,6 +1946,14 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
                     local_shape=local_coarse, names=(name,))[name]
                 if logical_array_sha256(cache_slab) != local_asset_sha256[name]:
                     reconstructed = False
+                    print(
+                        f"PYQCU::CXX::MG_CACHE:\n rank {rank} slab {name} "
+                        f"mismatch starts="
+                        f"{tuple(coordinate[axis] * local_coarse[axis] for axis in range(4))} "
+                        f"shape={cache_slab.shape} "
+                        f"cache_sha={logical_array_sha256(cache_slab)[:16]} "
+                        f"local_sha={local_asset_sha256[name][:16]}",
+                        flush=True)
                     break
                 del cache_slab
         except BaseException as exc:
