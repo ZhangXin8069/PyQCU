@@ -68,13 +68,17 @@ def test_transition_2_geometry_matches_the_canonical_shape_helper() -> None:
     }
 
 
-def test_transition_geometry_rejects_a_non_canonical_parent_dof() -> None:
-    try:
-        transition_geometry((16, 16, 16, 32), (2, 2, 2, 2), (4, 12))
-    except ValueError as error:
-        assert "E_parent == 12" in str(error)
-    else:  # pragma: no cover - the raise above is the assertion
-        raise AssertionError("E_parent != 12 must be refused")
+def test_transition_geometry_accepts_a_non_canonical_parent_dof() -> None:
+    # E_parent is the parent level's basis dimension and the blocked lonv
+    # layout carries it on its e axis, so any positive value is buildable.
+    # The historical E_parent == 12 restriction was a shapes-helper
+    # hardcoding, not a format limit (removed 2026-12-13; levels=3 chains
+    # move E20 -> E8 and E12 -> E8 through this path).
+    geometry = transition_geometry((16, 16, 16, 32), (2, 2, 2, 2), (4, 12))
+    assert geometry["dof"] == (4, 12)
+    assert tuple(geometry["shapes"]["lonv"][:2]) == (12, 4)
+    assert tuple(geometry["shapes"]["sit"][:2]) == (12, 12)
+    assert tuple(geometry["shapes"]["hnn"][2:4]) == (12, 12)
 
 
 def test_stencil_support_offsets_counts_the_33_point_star() -> None:

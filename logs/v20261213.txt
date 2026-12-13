@@ -1826,6 +1826,71 @@ const int dslash_blocks = (sites * e + threads - 1) / threads;
 **教训（写入技能）**：对照打印必须覆盖**非零分量**（或至少多个分量）；
 只比分量 0 会把“grid 少乘 E”误判成 contraction 内部索引错误。
 
+**修复后 L8 A/B（作业 75682377，1 task / 4 CPU / 1 DCU / 40 s）**：
+`L8 sit rel 1.364e-15`、`hnn 1.895e-14`、`hdg 1.221e-13`（门 ≤1e-10），
+C++ 自检 `galerkin=1.078e-15`（torch 8.666e-16），`q00=(-0.728236,
+-0.056288)` 与 torch 参考逐位一致。**验收判据 1 的 L8 前置已闭环**
+（commit `508518d6`）。
+
+**L24/L32 验收（2026-12-13 19:3x 提交）**：
+- L24（作业 75682660，1 task / 4 CPU / 1 DCU）：从生产 block-4 L1
+  `cache_c128_lv2_E12_mg4x4x4x4_tm1_nv3` 构建 E12→E8 的 transition，
+  C++ vs torch 的 sit/hnn/hdg 对照。**transition block 只能是 2**：
+  block-4 L1 粗盒为 6³×16，6 % 4 ≠ 0，block 4 几何非法；子级粗盒 3³×8。
+- L32（作业 75682661，4 task / 16 CPU / 4 DCU）：从 block-2 L1
+  `cache_c64_lv2_E20_mg2x2x2x2_tm1_nv3` 用 C++ 构建 E20→E8 的 L2
+  （对照已发布 torch 根 2150.9 s），逐项对照后分别用 C++ 根与 torch
+  根跑 levels=3（参考 101 it / 5.43e-10 / 14.20 s）。
+- **L24 不做 levels=3 solve**：solve 全链共用一个 `--mg-grid`，
+  24→12→6 只能 block 2，而 block-2 L1（12³×32）的 torch L2 构建
+  ~2 h，不适合快速迭代；端到端 solve 判据统一放 L32。
+
+### 1.9.2 验收结果（2026-12-13 19:4x）
+
+**L24（作业 75682723，1 task / 4 CPU / 1 DCU / Elapsed 46 s）**：
+从 block-2 L1 `cache_c128_lv2_E12_mg2x2x2x2_tm1` 用 C++ 构建
+E12→E8（子级粗盒 6³×8，c128）。自检：
+**galerkin 2.802e-10**（tol 2e-5）、gram 1.998e-15、33 offsets；
+setup 14.82 s（null 12.53 / stencil **2.11 s**）。
+**block-4 L1 无法喂任何 transition**（`transition_geometry` 用父级 block
+重导父粗盒，6 % 4 ≠ 0）；block-2 L1 的 torch L2 参考约 4.5 h，不可负担，
+因此 L24 以 C++ 自检门为准，数值 A/B 由 L8（c128）与 L32（c64）承担。
+
+**L32 近生产（作业 75682661，4 task / 16 CPU / 4 DCU / Elapsed 7:49）**：
+从 block-2 L1 `cache_c64_lv2_E20_mg2x2x2x2_tm1_nv3` 用 C++ 构建
+E20→E8（子级粗盒 8³×16，c64）：
+- **构建总 323.3 s**（null **213.6 s** / stencil **5.72 s** / 父 cache
+  加载与 inner probe ≈104 s）；已发布 torch 根 **2364.6 s**
+  → 总 **7.3×**，stencil 段 **2150 → 5.7 s（376×）**。
+  **判据 2「<2 min」未达**，但剩余 2/3 是两条路径共用的 null-vector
+  逆迭代与 8.9 GB 父 cache 读入，不是 transition 探针；下一优化目标
+  是 null 构建（E=8、1 次逆迭代，27 s/向量）。
+- **stencil A/B（c64）**：绝对差 sit 6.95e-6 / hnn 1.06e-5 /
+  hdg 1.96e-5；相对块尺度 1.30e-5 / 9.15e-5 / 1.87e-3（hdg 块本身只有
+  |max| 1.05e-2，相对值被小尺度放大）。c64 舍入级差异，**不是**
+  判据 1 的 ≤1e-10（那条是 c128 判据；L8 c128 已达 1e-13）。
+- **levels=3 solve**（同一 L1，两棵 L2 根，参数完全一致）：
+
+  | L2 根 | 外层 it | 真残差 | solve wall |
+  |---|---:|---:|---:|
+  | C++ 构建 | **101** | 5.967e-10 | **14.1769 s** |
+  | 已发布 torch 根 | **101** | 6.320e-10 | 14.1628 s |
+
+  迭代数完全一致、wall 差 0.1%、残差均 ≤1e-9 → **判据 3 PASS**。
+
+**同轮改动**：
+- transition 路径补上 **中心块条件数门**（`gate_sit_condition`，与
+  gauge/分布式 builder 同款；已发布 L32 block-2 torch 根实测
+  smin/smax 0.48–0.67，门限 0.1）——坏 stencil 不再能发布。
+- cache 清单的 `setup_backend` 现在如实记录 `cuda-qcu-cxx`
+  （C++ 探针）或 `python-torch`，并写入 `setup_validation.stencil_backend`。
+- **默认切换**：CUDA 设备上 `build_transition` 默认走 C++ tagged 路径
+  （`PYQCU_MG_TRANSITION_CPP=0` 显式回退 torch；CPU 仍走 torch）。
+
+**剩余**：正式快速门 30/30 + ABI 门（新库 `508518d6` 之后需重跑）；
+`data/l32-prod` 的 L2 根可在快速门后替换为 C++ 构建版本（当前两棵根
+在 solve 上等价，替换前需保留 A/B 记录）。
+
 ## 2. 判据与资源纪律（沿用）
 
 - 正确性对照优先 `pyqcu.test`；跨后端解向量相对差判据；真残差 ≤1e-9；

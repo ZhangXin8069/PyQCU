@@ -125,6 +125,34 @@ lonv slab 重建校验对 stencil 损坏**完全无感**，这个门是唯一廉
 打印 patch 资产与 Clover 范数）、`PYQCU_MG_SETUP_ZERO_BUFFERS=1`
 （清零工作缓冲：若输出全零，说明有内核没写入或读未写区）。
 
+## 粗层 wide dslash 的 launch grid 必须乘 E（2026-12-13 实测）
+
+**症状**：C++ transition builder（levels=3 的 Galerkin 桥）在 L8 上
+sit/hnn/hdg 全错（galerkin 8.079e-01），但 fill 与父级 dslash 的
+**前两个分量**与 torch 参考逐位相同，看起来像 contraction 内部
+(out,in) 配对错误。
+
+**根因**：`multigrid_coarse_dslash_wide` 的输出是 `E * vol`
+（`total_output = E * vol`，每个粗分量一个输出），而 transition
+launcher 用 `dslash_blocks = (sites + threads - 1) / threads` 只覆盖
+`sites` 个全局下标——**只有分量 0 被写**，分量 1..e-1 保留
+`cudaMalloc` 未初始化内存。contraction 在全部 `e` 个分量上求和，
+对角项被 3/4 的垃圾淹没，只剩随机量级的块间项（对角小、非对角大、
+幅值 ~1/e）。
+
+**修复**（commit `508518d6`）：
+`dslash_blocks = (sites * e + threads - 1) / threads`。
+
+**教训**：对照打印必须覆盖**非零分量**。只比分量 0（site 0/1 的
+`src`/`schur`）会把“grid 少乘 E”误判成 contraction 索引错误；
+`PYQCU_MG_TRANSITION_DEBUG=1` 现在同时打印分量 1。另外 q 的布局是
+`((run*E + out)*E + in)*coarse_volume + site`，取 `in=1` 的偏移是
+`coarse_volume`（不是 `E*coarse_volume`，后者是 `out=1`），
+四值表用错偏移会把正确结果看成“转置”。
+
+**验收**：L8 E4→E2 c128 block-2，sit 1.364e-15 / hnn 1.895e-14 /
+hdg 1.221e-13，C++ 自检 galerkin 1.078e-15。
+
 ## 缓存
 
 `build_schur_levels(use_cache=True)` 按 lattice/dof/nv_iters/nv_tol 缓存到

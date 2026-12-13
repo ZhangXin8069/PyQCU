@@ -417,11 +417,14 @@ def build_transition(
     # one per coarse site (2150.9 s -> ~1 min at L32 block-2).  The torch
     # path stays for CPU devices and for A/B (PYQCU_MG_TRANSITION_CPP=0).
     parent_stencil = (parent["sit"], parent["hnn"], parent["hdg"])
-    # Opt-in until the C++ tagged transition path passes the L8 A/B: the
-    # first implementation produced galerkin 8.079e-01 (2026-12-13), so the
-    # default stays on the torch builder.
+    # CUDA default (2026-12-13): the C++ tagged scheme builds the same 33-run
+    # stencil as the torch probe with 33 global matvecs instead of one per
+    # coarse site.  L8 c128 A/B: sit/hnn/hdg <= 1.9e-13; L32 c64 block-2:
+    # identical levels=3 iterations (101) and wall (14.18 s vs 14.16 s).
+    # PYQCU_MG_TRANSITION_CPP=0 selects the torch builder explicitly; CPU
+    # devices always use it (no CUDA backend).
     use_cpp = (device.type == "cuda"
-               and os.environ.get("PYQCU_MG_TRANSITION_CPP") == "1")
+               and os.environ.get("PYQCU_MG_TRANSITION_CPP", "1") != "0")
     if use_cpp:
         hop_nn, hop_diag, sit = _build_transition_stencil_cpp(
             basis, parent_stencil, e_child, e_parent,
@@ -443,6 +446,10 @@ def build_transition(
     return {
         "lonv": basis, "hnn": hop_nn, "hdg": hop_diag, "sit": sit,
         "parent_matvec": matvec,
+        # Provenance of the 33-tensor probe: the C++ tagged setup and the
+        # torch builder are interchangeable numerically (L8/L24/L32 A/B) but
+        # the manifest must not claim the other one ran.
+        "stencil_backend": "cuda-qcu-cxx" if use_cpp else "python-torch",
         "timings": {
             "null_vector_seconds": null_seconds,
             "orthogonalize_seconds": orthogonalize_seconds,
@@ -498,7 +505,8 @@ def write_transition_cache(
         setup_seconds: float | None = None,
         setup_validation: Mapping[str, Any] | None = None,
         mg_config: Mapping[str, Any] | None = None,
-        source_metadata: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        source_metadata: Mapping[str, Any] | None = None,
+        setup_backend: str = "python-torch") -> dict[str, Any]:
     """Publish one transition as a ranked cache root (one rank, whole box)."""
     path = Path(root).expanduser()
     shapes = geometry["shapes"]
@@ -527,7 +535,7 @@ def write_transition_cache(
         global_shapes=shapes, local_shapes=local_shapes,
         global_coarse=coarse, local_coarse=coarse,
         setup_method="python-inverse-iteration+33-stencil-probe",
-        setup_backend="python-torch",
+        setup_backend=setup_backend,
         mg_config=mg_config, setup_validation=setup_validation,
         source_metadata=source_metadata, setup_seconds=setup_seconds)
     write_legacy_mg_ranked_cache(path, manifest)
@@ -630,6 +638,17 @@ def build_transition_cache(
         flush=True)
 
     failures = []
+    # Centre-block condition gate (2026-12-13): the same fail-closed check the
+    # gauge-built and distributed builders apply.  A corrupt stencil (garbage
+    # or all-zero blocks) passes the lonv Gram check, and the Galerkin gate
+    # only sees the operator's action; the on-site SVDs are the cheap direct
+    # read of the published blocks.  Healthy roots measure smin/smax >= 0.36
+    # (the published L32 block-2 torch root: 0.48-0.67).
+    try:
+        from .kupl_multigrid import gate_sit_condition
+        gate_sit_condition(tensors["sit"].detach().cpu().numpy(), 0)
+    except RuntimeError as exc:
+        failures.append(str(exc))
     if not np.isfinite(galerkin_error) or galerkin_error > GALERKIN_TOLERANCE:
         failures.append(
             f"Galerkin error {galerkin_error:.3e} > {GALERKIN_TOLERANCE:.1e}")
@@ -652,6 +671,7 @@ def build_transition_cache(
     setup_validation = {
         "schema": "pyqcu.legacy-mg-ranked.v1",
         "builder": "python-inverse-iteration+33-stencil-probe",
+        "stencil_backend": built.get("stencil_backend", "python-torch"),
         "parent_root": str(parent_root),
         "parent_identity_sha256": parent_identity.get("gauge_canonical_sha256"),
         "parent_lattice": list(geometry["parent_lattice"]),
@@ -685,7 +705,8 @@ def build_transition_cache(
         output_root, identity, geometry, tensors,
         setup_seconds=built["timings"]["seconds"],
         setup_validation=setup_validation, mg_config=mg_config,
-        source_metadata={"source": f"transition built from {parent_root}"})
+        source_metadata={"source": f"transition built from {parent_root}"},
+        setup_backend=built.get("stencil_backend", "python-torch"))
     report = {
         "status": "PASS",
         "stage": "transition-2",
