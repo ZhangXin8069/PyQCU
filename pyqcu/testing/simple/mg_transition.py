@@ -382,10 +382,29 @@ def _build_transition_stencil_cpp(lonv, parent_stencil, e_child, e_parent,
     return hop_nn, hop_diag, sit
 
 
+def _unblock_basis(basis: Any, geometry: Mapping[str, Any]) -> Any:
+    """Map the blocked lonv layout back to the plain [E, e, Xf, Yf, Zf, Tf].
+
+    ``local_orthogonalize`` returns the blocked layout
+    ``[E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt]``; the parent stencil matvec
+    expects the plain field the probe construction works on.  The
+    multi-round subspace iteration has to alternate the two.
+    """
+    E = int(basis.shape[0])
+    e = int(basis.shape[1])
+    Xf, Yf, Zf, Tf = (int(value) for value in geometry["child_fine_odd"])
+    # The "blocked" tuple [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt] is a shape alias of
+    # the plain [E,e,Xf,Yf,Zf,Tf] memory: the mixed-radix index
+    # (((((((X*bx+dx)*Yc+dyc)*by+dy)*Zc+dzc)*bz+dz)*Tc+dtc)*bt+dt)
+    # equals ((x*Yf+y)*Zf+z)*Tf+t exactly (x = X*bx+dx, ...).  No permute.
+    return basis.reshape(E, e, Xf, Yf, Zf, Tf)
+
+
 def build_transition(
         parent: Mapping[str, Any], geometry: Mapping[str, Any], *,
         seed: int = 42, verbose: bool = True,
-        nv_tol: float = NULL_VECTOR_TOLERANCE) -> dict[str, Any]:
+        nv_tol: float = NULL_VECTOR_TOLERANCE,
+        nv_rounds: int = 1) -> dict[str, Any]:
     """Run the probe construction for one transition of the chain."""
     import torch
     from pyqcu.torch.tools._multigrid import (
@@ -412,6 +431,28 @@ def build_transition(
         null_vecs=null_vecs, coarse_lat_size=list(geometry["child_coarse"]),
         verbose=verbose)
     orthogonalize_seconds = time.perf_counter() - started
+    # Optional multi-round subspace iteration (2026-12-13): the historical
+    # transition basis is ONE inverse-iteration pass solved to 5e-5, while
+    # the level-1 builder runs three rounds at 2e-1 with block
+    # orthonormalization between them -- far cheaper for the same coarse
+    # space.  nv_rounds > 1 repeats the pass from the orthonormalized basis;
+    # the default 1 keeps the historical path bit for bit.
+    if int(nv_rounds) > 1:
+        from pyqcu.torch import solver as _solver
+        rounds_started = time.perf_counter()
+        for _ in range(int(nv_rounds) - 1):
+            plain = _unblock_basis(basis, geometry)
+            corrected = []
+            for index in range(int(plain.shape[0])):
+                vector = plain[index]
+                correction = _solver.bistabcg(
+                    b=matvec(vector), matvec=matvec, tol=float(nv_tol),
+                    if_rtol=True, verbose=False)
+                corrected.append(vector - correction)
+            basis = local_orthogonalize(
+                null_vecs=torch.stack(corrected),
+                coarse_lat_size=list(geometry["child_coarse"]))
+        null_seconds += time.perf_counter() - rounds_started
     started = time.perf_counter()
     # CUDA fast path (2026-12-13): the C++ 33-run tagged scheme builds the
     # same stencil as the torch probe but with 33 global matvecs instead of
@@ -462,7 +503,7 @@ def build_transition(
 
 def transition_identity(
         parent_identity: Mapping[str, Any], geometry: Mapping[str, Any], *,
-        seed: int = 42) -> dict[str, Any]:
+        seed: int = 42, nv_iters: int = 1) -> dict[str, Any]:
     """Return the identity the child cache root publishes.
 
     ``nv_iters`` is 1 because ``give_null_vecs`` performs exactly one
@@ -478,7 +519,7 @@ def transition_identity(
         "csw": float(parent_identity["csw"]),
         "dof": [int(geometry["dof"][0]), int(geometry["dof"][1])],
         "mg_grid": [int(value) for value in geometry["block"]],
-        "nv_iters": 1,
+        "nv_iters": int(nv_iters),
         "seed": int(seed),
         # A python inverse iteration is a real inverse iteration; it is the
         # same revision the KUPL C++ builder declares.
@@ -584,7 +625,7 @@ def build_transition_cache(
         parent_lattice: Sequence[int], block: Sequence[int],
         dof: Sequence[int], *, dtype: Any = "c64", device: str = "cpu",
         seed: int = 42, samples: int = 3, verbose: bool = True,
-        nv_tol: float = NULL_VECTOR_TOLERANCE
+        nv_tol: float = NULL_VECTOR_TOLERANCE, nv_rounds: int = 1
         ) -> dict[str, Any]:
     """Build, gate and publish one transition of the Legacy-MG chain."""
     geometry = transition_geometry(parent_lattice, block, dof)
@@ -618,7 +659,7 @@ def build_transition_cache(
             "worthless - change the gauge/mass instead of coarsening it.")
 
     built = build_transition(parent, geometry, seed=seed, verbose=verbose,
-                             nv_tol=float(nv_tol))
+                             nv_tol=float(nv_tol), nv_rounds=int(nv_rounds))
     tensors = {name: built[name] for name in LEGACY_MG_ASSET_NAMES}
     gram_error = lonv_gram_error(tensors["lonv"], geometry)
     galerkin_error, galerkin_errors = galerkin_relative_errors(
@@ -670,7 +711,8 @@ def build_transition_cache(
             "transition gates failed, nothing was published: " +
             "; ".join(failures))
 
-    identity = transition_identity(parent_identity, geometry, seed=seed)
+    identity = transition_identity(parent_identity, geometry, seed=seed,
+                                   nv_iters=int(nv_rounds))
     setup_validation = {
         "schema": "pyqcu.legacy-mg-ranked.v1",
         "builder": "python-inverse-iteration+33-stencil-probe",
@@ -702,7 +744,7 @@ def build_transition_cache(
         "transition": 2,
         "mg_grid": [int(value) for value in geometry["block"]],
         "dof": [int(geometry["dof"][0]), int(geometry["dof"][1])],
-        "nv_iters": 1,
+        "nv_iters": int(nv_rounds),
         "seed": int(seed),
     }
     manifest = write_transition_cache(

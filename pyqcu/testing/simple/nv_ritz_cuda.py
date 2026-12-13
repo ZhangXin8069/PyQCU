@@ -26,12 +26,16 @@ sys.path.insert(0, REPO)
 
 
 def unblock(blocked: np.ndarray, E: int, e: int, fine_odd, coarse, mg):
+    """Map the blocked lonv layout to the plain [E, e, Xf, Yf, Zf, Tf].
+
+    The blocked tuple [Xc,bx,Yc,by,Zc,bz,Tc,bt] is a SHAPE alias of the
+    plain memory order: the mixed-radix index equals
+    ((x*Yf+y)*Zf+z)*Tf+t exactly.  A transpose here is wrong -- it breaks
+    the per-block orthonormality (2026-12-13: plain Gram 8.9e-16 vs
+    permuted 0.31), so the earlier Ritz spectra were of a permuted basis.
+    """
     Xf, Yf, Zf, Tf = fine_odd
-    Xc, Yc, Zc, Tc = coarse
-    bx, by, bz, bt = mg
-    return blocked.reshape(E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt) \
-        .transpose(0, 1, 2, 4, 6, 8, 3, 5, 7, 9) \
-        .reshape(E, e, Xf, Yf, Zf, Tf)
+    return blocked.reshape(E, e, Xf, Yf, Zf, Tf)
 
 
 def main() -> int:

@@ -161,10 +161,17 @@ null 构建占 MG setup 主体（L24 8.8 s / L32 18.5 s），deflation 是最直
 
 2026-12-13 用 `pyqcu/testing/simple/nv_ritz_cuda.py` 在**生产 L24**
 （24³×64、c128、E16、block 4、nv3/1e-2、inner 2e-1、t 反周期）复核：
-Ritz 值跨 `[-10.04, +10.37]`、最小间距 0.454、`|min|/|max| = 0.968`，
-列残差 `‖Sv‖/‖v‖` 全部 1.039–1.040（均匀）——**无谱隙，eigCG 的
+Ritz 值跨 `[-6.68, +7.22]`、最小间距 ≈0.27、`|min|/|max| = 0.925`，
+列残差 `‖Sv‖/‖v‖` 全部 0.764–0.770（均匀）——**无谱隙，eigCG 的
 "孤立低 Ritz 值"前提不成立**（此前 8³×16 KUPL 的结论在真实尺寸上
-成立）。H 的厄米性 6.3e-13 说明 γ5 内积实现正确。
+成立）。H 的厄米性 3.3e-13 说明 γ5 内积实现正确。
+
+**布局陷阱**：blocked lonv 元组 `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` 与
+plain `[E,e,Xf,Yf,Zf,Tf]` 是**同一内存序**（混合基数恒等式
+`((x*Yf+y)*Zf+z)*Tf+t` 完全相等），映射就是 reshape。早期诊断脚本
+多做了一次转置，谱是置换基的谱（±10、残差 1.04）；判定实验（L8）：
+plain 的逐块 Gram 偏差 8.9e-16、转置版 0.31。写任何 lonv 消费者时
+**不要转置**。
 
 **不要再尝试 deflation/eigCG**；诊断脚本注意：`applyInitQcu` 必须在
 `params[_SET_PLAN_] = 2` 下调用（LatticeSet 按 plan 分配 Clover

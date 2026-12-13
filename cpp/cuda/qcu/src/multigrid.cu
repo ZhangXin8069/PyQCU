@@ -35,10 +35,13 @@ __global__ void multigrid_vector_subtract(void *destination,
 }
 
 // local_orthogonalize stores null vectors in the blocked layout
-// [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt].  This is not the same memory order as the
-// flattened [E,e,Xf,Yf,Zf,Tf] vector used by the solver: block-local
-// coordinates are interleaved with coarse coordinates.  Keep the address
-// calculation shared by homogeneous and mixed-precision transfer kernels.
+// [E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt].  That tuple is a SHAPE alias of the plain
+// [E,e,Xf,Yf,Zf,Tf] memory: the mixed-radix index below equals
+// ((x*Yf+y)*Zf+z)*Tf+t exactly (x = X*bx+dx, ...), so no permutation is
+// needed when a consumer wants the plain field.  A transpose here is wrong
+// and breaks the per-block orthonormality (measured 2026-12-13: plain
+// Gram 8.9e-16 vs permuted 0.31).  Keep the address calculation shared by
+// homogeneous and mixed-precision transfer kernels.
 __device__ inline size_t multigrid_null_index(
     int E_idx, int e_idx, int ix_f, int iy_f, int iz_f, int it_f, int e,
     int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
