@@ -138,6 +138,17 @@
   紧容差 [−20.5,18.2]），列残差 ‖Sv‖/‖v‖≈1.05 不随容差下降——eigCG
   所需的"孤立低 Ritz 值"不存在，deflation 路线维持关闭（详见
   §0.3.2 前置诊断）。
+- **host demux 分配外提（2026-12-13 21:3x–21:5x，负结果，已回退）**：
+  tagged 与 transition setup 的 host demux 在每个粗点内重新分配
+  `normal`/`rhs`/`column`（L24 block-4 1728 点、L32 block-2 4096 点）。
+  把三个缓冲提到 `assemble_sites` lambda 外、按点 `assign` 复用后实测
+  （作业 75688881 / 75688884，4 task / 16 CPU / 4 DCU）：
+  L24 stencil **5.1 s**（原 5.0）、wall 15.4 s / 103 it / 5.50e-10；
+  L32 stencil **15.3 s**（原 15.3）、wall 37.8 s / 128 it / 6.23e-10
+  ——**无收益**。demux 是**计算受限**（每点 RHS 收缩
+  33 runs × E² × nb ≈ 6.8 万次复数乘，1728 点 ≈ 1.2 亿），不是分配
+  受限。源码已回退（树干净），库重建回原代码（与 `508518d6` 构建
+  一致）。要降 demux 只能把它搬到 GPU（下一阶段）。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵
