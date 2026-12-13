@@ -1556,6 +1556,10 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     **15.9 s**（历史 15.00；null 9.7 vs 8.79、stencil 5.0 vs 4.99）、
     105 it（102）、真残差 6.26e-10、solve 3.96 s（3.79）——**无回归**
     （差异在运行间波动范围内）。生产构建路径不受该修复影响。
+  - **正式快速门回归（作业 75656792，1 task/4 CPU/1 DCU，Elapsed
+    ~8 min）**：本轮全部代码改动后 `python -m pyqcu.test --quick`
+    → **30/30 PASS，0 FAIL，0 SKIP**（`quick_rc=0`）——条件数门、
+    transition 格式扩展、链校验放宽、流序屏障均无回归。
   - **L32 生产 solve 回归（作业 75653930，4 task/16 CPU/4 DCU，Elapsed
     ~2 min）**：新库下 c64 混合生产行 **PASS**——4 样本共 292 it
     （73/solve，历史 76）、真残差 **5.31e-10**（5.10e-10）、墙钟
