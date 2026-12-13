@@ -805,6 +805,11 @@ def _build_patch_clovers(
             torch.cuda.synchronize(device)
         finally:
             qcu.applyEndQcu(set_ptrs, params)
+        if os.environ.get("PYQCU_MG_PATCH_NORMS") == "1":
+            print("PYQCU::CXX::MG_CACHE:\n patch clover maxabs "
+                  f"even_inv={float(tensors[0].abs().max()):.3e} "
+                  f"odd={float(tensors[1].abs().max()):.3e} "
+                  f"lattice={patch_lattice}", flush=True)
         if a_basis:
             return tuple(tensors)
         return (tensors[0], tensors[1], tensors[0], tensors[1])
