@@ -1572,6 +1572,20 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
     「结构性不支持（E_parent==12 硬编码）」结项**；如需 levels=3 必须
     先扩展 cache 格式与 C++ stencil 的 e 维度（独立工程）。同层级
     block-2 levels=2 基线已测：103 it / 5.31e-10 / 23.01 s。
+  - **levels=3 后续（2026-12-13 15:0x）：结构上已打通，计算上不可行**。
+    放宽三处 `E_parent==12` 守卫（`legacy_mg_cache_shapes` 的
+    `fine_dof = dof[0]`、`transition_geometry`、`solve_case._validate_
+    coarse_chain`，commits `0686b6ab`/`f6b2ab82`）后，L2 transition
+    （E20→E8、block 2）可以启动：inner BiCGStab 收敛、`local_
+    orthogonalize`（4096 blocks，e=20）正常、进入 stencil 探测。但
+    PyTorch transition builder 的 stencil 是**逐粗点探测**：
+    `probing 64/4096 (151.1 s)` → 全量约 **2.6 小时**，远超 40 min
+    作业上限（作业 75655937 已取消）。**结论：levels=3 在 L32 上
+    受 transition builder 的 O(粗体积) 探测限制，不可行**；若要启用，
+    须把 transition stencil 改为 C++ tagged 路径（与 L1 同款 33-run
+    批量构建，L1 实测 50 s）。L1 block-2 cache（8.9 GB，c64 E20，
+    粗 16³×16）已发布到
+    `data/l32-prod/cache_c64_lv2_E20_mg2x2x2x2_tm1_nv3.h5` 供后续复用。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
