@@ -184,6 +184,9 @@
     CUDA C++ stencil Galerkin 门（仅诊断；正常构建仍走门）。
   - **默认保持 host demux**（值非逐位、生产 cache 已按 host 构建）；
     需要时显式开 `PYQCU_MG_DEMUX_GPU=1`。
+  - **门（demux 库上，作业 75695460，1 task / 4 CPU / 1 DCU）**：
+    快速门 **30/30 PASS**（210.9 s）、`test_mg_transition.py`
+    **5/5 passed**。
 - **probe 批量 dslash（2026-12-13 08:0x 实测关闭，负结果）**：4 个
   onsite/dslash kernel 的 gauge/clover 读按 probe/run 摊销的假设经
   run-chunk 分块实测不成立——onsite 两相是**计算受限**（12×12 复数矩阵
