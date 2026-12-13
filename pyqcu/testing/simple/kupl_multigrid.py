@@ -1231,6 +1231,14 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 if boundary_positions is not None:
                     os.environ["PYQCU_MG_BOUNDARY_POS"] = ",".join(
                         str(int(value)) for value in boundary_positions)
+                # The QCU backend runs every kernel on its own non-blocking
+                # stream, while the gauge/null-vector/Clover tensors this call
+                # consumes were filled by torch H2D copies on the default
+                # stream.  Without this barrier the stencil kernels can read a
+                # partially copied tensor: the L32 c128 patch build (multi-GB
+                # copies) nondeterministically published an all-zero rank-0
+                # stencil slab (job 75629281 cache vs the 75637412 rebuild).
+                torch.cuda.synchronize(device)
                 try:
                     qcu.applyMultigridBuildStencilLocalQcu(
                         sitting, hop_nn, hop_diag, null_vectors, gauge_device,

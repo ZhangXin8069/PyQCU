@@ -756,6 +756,10 @@ def _build_patch_clovers(
                 for _ in range(2)]
         gauge_device = torch.from_numpy(
             gauge_parity).to(device=device, dtype=torch_dtype).contiguous()
+        # The Clover kernels run on the QCU set's non-blocking stream; the
+        # gauge H2D copy above is on torch's default stream.  Order them, or
+        # a large patch can build Clovers from a partially copied gauge.
+        torch.cuda.synchronize(device)
         params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
         params[define._LAT_X_], params[define._LAT_Y_] = patch_lattice[:2]
         params[define._LAT_Z_], params[define._LAT_T_] = patch_lattice[2:]
@@ -1814,6 +1818,14 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             clover_assets=patch_clovers,
             build_left=bool(args.petrov), return_left=bool(args.petrov),
             validate_galerkin=_patch_galerkin_enabled())
+        if os.environ.get("PYQCU_MG_PATCH_NORMS") == "1":
+            import numpy as _np
+            _names = ("lonv", "hnn", "hdg", "sit")
+            _norms = " ".join(
+                f"{name}={float(_np.abs(_np.asarray(value[0])).max()):.3e}"
+                for name, value in zip(_names, patch_assets))
+            print(f"PYQCU::CXX::MG_CACHE:\n rank {rank} patch asset "
+                  f"maxabs {_norms} starts={patch_starts}", flush=True)
         stencil_seconds = time.perf_counter() - stage
         patch_coarse = tuple(
             patch_extent[axis] // _asset_coarse_step(args.mg_grid, axis)
