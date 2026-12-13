@@ -3218,7 +3218,8 @@ int launch_multigrid_quda_setup(
     long long clover_even_ptr, long long clover_odd_ptr,
     long long clover_even_inv_ptr, long long clover_odd_inv_ptr,
     long long set_ptrs_ptr, long long params_ptr, int E, int e, int Xf,
-    int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
+    int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    int batch_size) {
   auto *params = reinterpret_cast<int *>(params_ptr);
   auto *set_ptrs = reinterpret_cast<long long *>(set_ptrs_ptr);
   auto *set = reinterpret_cast<LatticeSet<T> *>(set_ptrs[params[_SET_INDEX_]]);
@@ -3455,10 +3456,19 @@ int launch_multigrid_quda_setup(
       // single-run contraction re-read the null vectors for every
       // (run, probe) — measured 548 GB of traffic and 77% of the stencil
       // wall at L24.
+      // The schur batch holds one applied field per tagged run.  A full
+      // 33-run batch is ~20 GB for the c128 L32 patch and does not fit a
+      // 16 GB DCU, so `batch_size` (the --build-batch-size knob, validated
+      // to 1..64 by the caller) caps the group: the runs are processed in
+      // groups of `run_group`, and each group's contraction writes its own
+      // per-run q blocks.  The contraction sums over the group's runs only,
+      // so the result is bit-identical to the 33-run batch.
+      const int run_group = std::min(std::max(batch_size, 1),
+                                     kQudaSetupRuns);
       void *schur_batch = nullptr;
       checkCudaErrors(cudaMallocAsync(
           &schur_batch,
-          static_cast<size_t>(kQudaSetupRuns) * field *
+          static_cast<size_t>(run_group) * field *
               sizeof(LatticeComplex<T>),
           set->stream));
       // Site-tiled contraction shared layout: kTile applied-field sites +
@@ -3483,72 +3493,81 @@ int launch_multigrid_quda_setup(
         }
       }
       for (int probe = 0; probe < E; ++probe) {
-        for (int run = 0; run < kQudaSetupRuns; ++run) {
-          auto *schur_run = static_cast<LatticeComplex<T> *>(schur_batch) +
-                            static_cast<int64_t>(run) * field;
-          auto prof_t0 = prof_now();
-          multigrid_quda_tagged_fill<T>
-              <<<fill_blocks, threads, 0, set->stream>>>(
-                  src, reinterpret_cast<void *>(null_vectors_ptr),
-                  static_cast<LatticeComplex<T> *>(tags_dev) +
-                      static_cast<int64_t>(run) * coarse_volume,
-                  E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
-          if (stencil_prof) prof_acc(0, prof_t0);
-          prof_t0 = prof_now();
-          if (build_phase) {
-            wilson_dslash<T, false, true>
-                <<<dslash_blocks, threads, 0, set->stream>>>(
-                    reinterpret_cast<void *>(gauge_ptr), source_slot,
-                    even_dslash_slot, device_params_other, nullptr, false);
-          } else {
-            wilson_dslash<T, false, false>
-                <<<dslash_blocks, threads, 0, set->stream>>>(
-                    reinterpret_cast<void *>(gauge_ptr), source_slot,
-                    even_dslash_slot, device_params_other, nullptr, false);
+        for (int run0 = 0; run0 < kQudaSetupRuns; run0 += run_group) {
+          const int group_runs =
+              std::min(run_group, kQudaSetupRuns - run0);
+          for (int group_index = 0; group_index < group_runs;
+               ++group_index) {
+            const int run = run0 + group_index;
+            auto *schur_run =
+                static_cast<LatticeComplex<T> *>(schur_batch) +
+                static_cast<int64_t>(group_index) * field;
+            auto prof_t0 = prof_now();
+            multigrid_quda_tagged_fill<T>
+                <<<fill_blocks, threads, 0, set->stream>>>(
+                    src, reinterpret_cast<void *>(null_vectors_ptr),
+                    static_cast<LatticeComplex<T> *>(tags_dev) +
+                        static_cast<int64_t>(run) * coarse_volume,
+                    E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
+            if (stencil_prof) prof_acc(0, prof_t0);
+            prof_t0 = prof_now();
+            if (build_phase) {
+              wilson_dslash<T, false, true>
+                  <<<dslash_blocks, threads, 0, set->stream>>>(
+                      reinterpret_cast<void *>(gauge_ptr), source_slot,
+                      even_dslash_slot, device_params_other, nullptr, false);
+            } else {
+              wilson_dslash<T, false, false>
+                  <<<dslash_blocks, threads, 0, set->stream>>>(
+                      reinterpret_cast<void *>(gauge_ptr), source_slot,
+                      even_dslash_slot, device_params_other, nullptr, false);
+            }
+            if (stencil_prof) prof_acc(1, prof_t0);
+            prof_t0 = prof_now();
+            multigrid_local_onsite_inverse<T>
+                <<<onsite_blocks, threads, 0, set->stream>>>(
+                    even_dslash, even_inverse,
+                    reinterpret_cast<void *>(clover_even_inv_ptr),
+                    device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
+                    Tf, bx, by, bz, bt, 1);
+            if (stencil_prof) prof_acc(2, prof_t0);
+            prof_t0 = prof_now();
+            if (build_phase) {
+              wilson_dslash<T, false, true>
+                  <<<dslash_blocks, threads, 0, set->stream>>>(
+                      reinterpret_cast<void *>(gauge_ptr),
+                      static_cast<LatticeComplex<T> *>(even_inverse) +
+                          source_parity * parity_field,
+                      schur_run + source_parity * parity_field,
+                      device_params_target, nullptr, false);
+            } else {
+              wilson_dslash<T, false, false>
+                  <<<dslash_blocks, threads, 0, set->stream>>>(
+                      reinterpret_cast<void *>(gauge_ptr),
+                      static_cast<LatticeComplex<T> *>(even_inverse) +
+                          source_parity * parity_field,
+                      schur_run + source_parity * parity_field,
+                      device_params_target, nullptr, false);
+            }
+            if (stencil_prof) prof_acc(3, prof_t0);
+            prof_t0 = prof_now();
+            multigrid_local_onsite_subtract<T>
+                <<<onsite_blocks, threads, 0, set->stream>>>(
+                    src, reinterpret_cast<void *>(clover_odd_ptr), schur_run,
+                    device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf,
+                    Yf, Zf, Tf, bx, by, bz, bt, 1);
+            if (stencil_prof) prof_acc(4, prof_t0);
           }
-          if (stencil_prof) prof_acc(1, prof_t0);
-          prof_t0 = prof_now();
-          multigrid_local_onsite_inverse<T>
-              <<<onsite_blocks, threads, 0, set->stream>>>(
-                  even_dslash, even_inverse,
-                  reinterpret_cast<void *>(clover_even_inv_ptr),
-                  device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf, Zf,
-                  Tf, bx, by, bz, bt, 1);
-          if (stencil_prof) prof_acc(2, prof_t0);
-          prof_t0 = prof_now();
-          if (build_phase) {
-            wilson_dslash<T, false, true>
-                <<<dslash_blocks, threads, 0, set->stream>>>(
-                    reinterpret_cast<void *>(gauge_ptr),
-                    static_cast<LatticeComplex<T> *>(even_inverse) +
-                        source_parity * parity_field,
-                    schur_run + source_parity * parity_field,
-                    device_params_target, nullptr, false);
-          } else {
-            wilson_dslash<T, false, false>
-                <<<dslash_blocks, threads, 0, set->stream>>>(
-                    reinterpret_cast<void *>(gauge_ptr),
-                    static_cast<LatticeComplex<T> *>(even_inverse) +
-                        source_parity * parity_field,
-                    schur_run + source_parity * parity_field,
-                    device_params_target, nullptr, false);
-          }
-          if (stencil_prof) prof_acc(3, prof_t0);
-          prof_t0 = prof_now();
-          multigrid_local_onsite_subtract<T>
-              <<<onsite_blocks, threads, 0, set->stream>>>(
-                  src, reinterpret_cast<void *>(clover_odd_ptr), schur_run,
-                  device_centers, source_parity, kappa2, Xf, Yf, Zf, Tf, Xf,
-                  Yf, Zf, Tf, bx, by, bz, bt, 1);
-          if (stencil_prof) prof_acc(4, prof_t0);
+          auto prof_contract_start = prof_now();
+          multigrid_quda_center_contract_runs<T>
+              <<<static_cast<unsigned int>(coarse_volume), threads,
+                 contract_runs_shared, set->stream>>>(
+                  static_cast<LatticeComplex<T> *>(q_dev) +
+                      static_cast<int64_t>(run0) * E * E * coarse_volume,
+                  schur_batch, left, E, e, group_runs, Xf, Yf, Zf, Tf, Xc,
+                  Yc, Zc, Tc, source_parity, probe);
+          if (stencil_prof) prof_acc(5, prof_contract_start);
         }
-        auto prof_contract_start = prof_now();
-        multigrid_quda_center_contract_runs<T>
-            <<<static_cast<unsigned int>(coarse_volume), threads,
-               contract_runs_shared, set->stream>>>(
-                q_dev, schur_batch, left, E, e, kQudaSetupRuns, Xf, Yf, Zf,
-                Tf, Xc, Yc, Zc, Tc, source_parity, probe);
-        if (stencil_prof) prof_acc(5, prof_contract_start);
       }
       checkCudaErrors(cudaFreeAsync(schur_batch, set->stream));
     }
@@ -3781,7 +3800,7 @@ int launch_multigrid_build_stencil_local(
         sitting, hop_nn, hop_diag, null_vectors_ptr, null_vectors_left_ptr,
         gauge_ptr, clover_even_ptr, clover_odd_ptr, clover_even_inv_ptr,
         clover_odd_inv_ptr, set_ptrs_ptr, params_ptr, E, e, Xf, Yf, Zf, Tf,
-        Xc, Yc, Zc, Tc);
+        Xc, Yc, Zc, Tc, batch_size);
   }
   const int bx = Xf / Xc;
   const int by = Yf / Yc;

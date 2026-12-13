@@ -1311,6 +1311,16 @@ levels 2、atol 1e-6、B=4、random gauge sigma 0.12）：
   策略才能产出。**注意**：这不是 DLM 问题，是显存上限问题；三次
   DLM 卡死（/work 输出）与两次 OOM（/tmp 输出）分属两个独立缺陷，
   前者已用 /tmp 输出规避，后者待 schur 批分组。
+  **schur 批分组已实现（2026-12-13 09:2x，代码 `multigrid.cu`）**：
+  `launch_multigrid_quda_setup` 增加 `batch_size` 参数（由
+  `--build-batch-size` 经 ABI 透传），S-basis tagged 构建把 33 个
+  run 按 `run_group=min(batch_size,33)` 分组：schur 批只分配
+  `run_group×field`，每组收缩写各自的 per-run q 块（q 偏移
+  `run0*E²*coarse`，收缩只对该组 run 求和，结果与 33-run 批逐位
+  相同）。**下一步**：4 rank（grid 1,1,1,4）+ `--batch-size 4`
+  （Clover 9.7 + null 1.9 + schur 1.6 + gauge 2.4 ≈ 15.6 GB，勉强
+  进 16 GB；2 rank 的 Clover 14.3 GB 无解）；4-rank null 较慢
+  （book 旧记录 20 min 未到 stencil），需 2h 上限内验证。
 
 ## 1.7 任务 2 中期结论（L32，待 L48 完成后合并）
 
