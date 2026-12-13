@@ -42,6 +42,11 @@ applyMultigridBuildTransitionStencilQcu(
   tagged setup 的收缩内核，`parity=0`，schur 缓冲按 `2×e×sites`
   分配）→ host demux（与 tagged setup 相同的 33-shift Cholesky 拟合、
   `targets`/multiplicity 处理）。
+- **null-vector 基（2026-12-13 优化）**：逆迭代
+  `v <- v - A^{-1}(A v)` 与内层 probe 默认走**融合 C++ 核**
+  （`applyMultigridCoarseDslashWideQcu` + `applyMultigridACoarseSolveQcu`，
+  零初值、5e-5 相对容差），替代 torch 求解器（每列 ~27 s，每次 matvec
+  物化 33 个 rolled 张量）。`PYQCU_MG_TRANSITION_INNER_CPP=0` 回退。
 - 确定性 Gaussian tags：`kQudaSetupRuns × 子级粗体积`，LCG 与
   Python 参考逐位一致（`tags0` 实测相同）。
 - Python 入口 `pyqcu/testing/simple/mg_transition._build_transition_stencil_cpp`；
@@ -82,9 +87,12 @@ const int dslash_blocks = (sites * e + threads - 1) / threads;
 |---|---|
 | L8 c128 E4→E2 block-2 A/B | sit 1.364e-15 / hnn 1.895e-14 / hdg 1.221e-13（门 ≤1e-10）；C++ galerkin 1.078e-15 |
 | L24 c128 E12→E8 block-2（生产 block-2 L1） | galerkin **2.802e-10**、gram 1.998e-15、33 offsets；setup 14.82 s（null 12.53 / stencil **2.11 s**） |
-| L32 c64 E20→E8 block-2（近生产） | 构建 **323.3 s**（null 213.6 / stencil **5.72 s** / 父 cache 读入与 inner probe ≈104）；torch 根 2364.6 s → **7.3×**；stencil 段 2150.9 → 5.72 s（**376×**） |
+| L32 c64 E20→E8 block-2（近生产） | **最终默认路径构建 39–40 s**（probe 6.6 s；C++ 内层）；torch 根 2364.6 s → **~60×**；stencil 段 2150.9 → 5.72 s（**376×**）。优化前的 323.3 s（torch 内层）作为对照 |
 | L32 stencil A/B（c64） | 绝对差 sit 6.95e-6 / hnn 1.06e-5 / hdg 1.96e-5（c64 舍入级；hdg 块本身只有 \|max\| 1.05e-2，故相对值 1.9e-3 被小尺度放大） |
 | L32 levels=3 solve（同一 L1，两棵 L2 根） | C++ 根 **101 it / 5.967e-10 / 14.1769 s**；torch 根 **101 it / 6.320e-10 / 14.1628 s** |
+| L32 levels=3（C++ 内层默认，作业 75687758） | **107 it / 5.662e-10 / 15.086 s**（+6% 迭代换取 8.1× 构建） |
+| L24 生产形状链（c64 E16 block-2 nv3 L1 → E16→E8，dof 12 16 8，4 rank） | 构建 **30 s**；levels=3 **89 it / 5.327e-10 / 4.578 s**（L24 首个可用 levels=3 行） |
+| 默认路径 L8 c128 A/B（作业 75687847） | sit 1.32e-15 / hnn 2.08e-14 / hdg 1.34e-13 |
 | 正式快速门 | 30/30 PASS（0 SKIP / 0 FAIL，含 ABI 门）；`test_mg_transition.py` 5 passed |
 
 L24 的 block-4 L1 无法喂任何 transition：transition CLI 的
@@ -96,22 +104,24 @@ L24 的 block-4 L1 无法喂任何 transition：transition CLI 的
 
 ## 5. 控制、门与边界
 
-- **默认**：CUDA 设备上 `build_transition` 走 C++ tagged 路径；
-  `PYQCU_MG_TRANSITION_CPP=0` 显式回退 PyTorch；CPU 设备永远走
-  PyTorch（无 CUDA 后端）。
+- **默认**：CUDA 设备上 `build_transition` 的 stencil 走 C++ tagged
+  路径（`PYQCU_MG_TRANSITION_CPP=0` 回退），null 基与 probe 走融合
+  C++ 内层求解（`PYQCU_MG_TRANSITION_INNER_CPP=0` 回退）；CPU 设备
+  永远走 PyTorch（无 CUDA 后端）。
 - **中心块条件数门**：transition 发布前调用 `gate_sit_condition`
   （采样 16 个 E×E 块，`smin/smax < 0.1` 拒绝发布；已发布 L32
   block-2 torch 根实测 0.48–0.67）。坏 stencil（垃圾或全零块）
   通过 lonv Gram 检查但过不了此门。
 - **provenance**：cache 清单的 `setup_backend` 如实记录
   `cuda-qcu-cxx`（C++ 探针）或 `python-torch`，并写入
-  `setup_validation.stencil_backend`。
+  `setup_validation.stencil_backend` 与
+  `setup_validation.inner_solver`（`cuda-fused` / `torch`）。
 - **几何约束**：solve 全链共用一个 `--mg-grid`；transition 的
   `--mg-grid` 是父级 block，子粗盒 = 父粗盒 / block。
-- **剩余成本**：L32 L2 构建的大头是 null-vector 逆迭代
-  （213.6 s，E=8、1 次逆迭代、≈27 s/向量）与 8.9 GB 父 cache 读入，
-  两条路径共用；deflation 四次尝试均负（Ritz 谱无隙），下一阶段需
-  eigCG 级 Rayleigh–Ritz 改动。
+- **剩余成本**：C++ 内层优化后，L32 L2 构建 ≈40 s 中父 cache 读入
+  仍占一部分；null 与 probe 已从 285 s 降到 ~27 s。deflation 四次
+  尝试均负（生产尺寸 Ritz 谱无隙），多项式滤波/多轮子空间迭代亦负
+  （2000 it 或更慢），容差不是可调项。
 
 ## 6. 复现
 
