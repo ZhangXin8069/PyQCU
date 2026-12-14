@@ -1164,9 +1164,11 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     def _outer_iters(text: str) -> list[int]:
         """Per-solve outer iteration counts from the native log.
 
-        FGMRES prints 'Total FGMRES iters: N'; the BiCGStab MG outer prints
-        'Total iterations: N'.  One line is emitted per solve (warmup and
-        steady samples included), so the list length is warmup + repeat.
+        FGMRES prints 'Total FGMRES iters: N'; the uniform BiCGStab MG outer
+        prints 'Total iterations: N'; the mixed-precision c128 outer prints
+        'Mixed-precision BiCGStab: N fine iterations, final residual: ...'.
+        One line is emitted per solve (warmup and steady samples included),
+        so the list length is warmup + repeat.
         """
         values = [int(value) for value in _re.findall(
             r"Total FGMRES iters:\s*(\d+)", text)]

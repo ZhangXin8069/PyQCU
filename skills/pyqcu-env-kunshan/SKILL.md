@@ -415,11 +415,36 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     多 RHS 共享 stage 才摊薄；
   - 均匀 c128 2-level MG **0.8554 s / 8 it/解**（累计 32）、1.724e-9、
     `in_run_setup` 38.61 s。
-- **2026-12-15 补全输入与最佳 MG（作业状态）**：
+- **2026-12-15 补全输入与最佳 MG（实测结果）**：
   - 文档最佳 Legacy-MG 层级（E20、mg-grid 4 4 4 4、nv3、in-run；c128
     `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）+ `--tune-solver`：
-    L24 作业 `131314379`（PD），L32/L48 脚本待提交；旧 `grid2/E12/mu20`
-    MG 不是最佳，不能作为“PyQCU 最佳 MG”结论。
+    旧 `grid2/E12/mu20` MG 不是最佳，不能作为“PyQCU 最佳 MG”结论。
+  - **L32 最佳 MG（`131325785`，00:04:44，4-rank raw LIME point 源）**：
+    c64 **0.2458 s / 20 it/解**（真残差 2.410e-7，setup 47.03 s，tune
+    `bicgstab` 0.2468 s）；c128 **0.8131 s / 24 fine it/解**（真残差
+    2.720e-9，setup 43.11 s，tune `bicgstab` 0.8164 s；原生日志
+    `Mixed-precision BiCGStab: 24 fine iterations`）。c64 MG 快于 QUDA
+    c64 MG 0.2946 s（1.20×）；c128 MG 慢于 PyQCU 均匀 c128 BiCG
+    0.4512 s 及 QUDA 混合 MG 0.3413 s。
+  - **L24 raw×point 矩阵格（`131324513` 首格 rc=0，4-rank）**：
+    c64 PyQCU `bicg_c64` **0.1150 s / 20 it**（2.098e-7）vs QUDA
+    `bicg_c64` **0.0727 s / 17 it**（5.569e-7）→ QUDA 1.58×；PyQCU
+    `mg_best_c64` 0.1340 s / 20 it（tune `bicgstab`，2.022e-7）vs
+    QUDA `mg_n6_post8_c64` 0.1470 s / 4 it（1.432e-7）→ PyQCU MG 1.10×；
+    c128 PyQCU 均匀 `bicg_c128` **0.2083 s / 25 it**（3.272e-9）vs
+    QUDA **`bicg_c128_mixed`（`--sloppy-precision single`）0.1100 s /
+    23 it**（7.969e-9）→ QUDA 1.89×（QUDA c128 新最优；比其混合 MG
+    0.1794 s / 5 it 快 1.63×）；PyQCU `mg_best_c128` 0.8522 s / 10 it
+    （tune `fgmres-mu6`，7.643e-10）慢于 QUDA 混合 MG 0.1794 s。
+    公平性：QUDA 该档是 double 外层 + single sloppy Krylov；PyQCU
+    4-rank 无 G40 混合，按均匀 double 对比是 PyQCU 0.2083 s vs QUDA
+    0.3134 s。
+  - **解析器缺口（已修）**：混合外层 BiCGStab 日志是
+    `Mixed-precision BiCGStab: N fine iterations, final residual: ...`
+    （`lattice_clover_multigrid.h:5730`），`_outer_iters` 原先只认
+    `Total FGMRES iters`/`Total iterations`；worker 与 orchestrator
+    stdout 兜底已补该正则。`run_kunshan_matrix.sh` 支持 `CELLS` 子集
+    （L32 拆 raw/stout 两个 ≤2h 作业）。
   - 输入已生成（`data/tmp/kunshan-bench/`）：wall 源 L24/L32；
     stout 1×0.125 LIME L24 sha `c8fea067…`、L32 sha `dbf005f3…`；
     refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12，
@@ -437,7 +462,9 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     后 4 核/任务）。6 格矩阵 `run_kunshan_matrix.sh l24|l32` 用
     `--no-solution-output` 避免每 run 写 solution.h5；`131323559`
     因 bash 4.2 空数组 `"${arr[@]}"` + `set -u` 失败，已修并重提
-    `131324513`（PD）。
+    `131324513`（L24，运行中）；L32 矩阵拆 `131329790`（raw 3 格，
+    RUNNING）与待提的 stout 3 格；L48 最佳配置对比 `131330190`（2 节点/
+    8 task/8 DCU，PD）。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档。
 
