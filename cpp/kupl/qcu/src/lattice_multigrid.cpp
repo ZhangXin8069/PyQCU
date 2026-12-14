@@ -1310,7 +1310,7 @@ void LatticeSet<Real>::build_local_stencil_serial(
       text != nullptr && *text != '\0') {
     stencil_limit = std::min<int64_t>(coarse_count, std::atoll(text));
   }
-  std::vector<std::array<double, 9>> section_seconds(
+  std::vector<std::array<double, 11>> section_seconds(
       static_cast<std::size_t>(stencil_threads));
 
   #pragma omp parallel for schedule(dynamic, 1) num_threads(stencil_threads)
@@ -1480,13 +1480,26 @@ void LatticeSet<Real>::build_local_stencil_serial(
         }
       }
       for (const auto &target : dslash_targets) {
+        const auto call_start = section != nullptr
+                                    ? std::chrono::steady_clock::now()
+                                    : std::chrono::steady_clock::time_point{};
         compute_dslash_site(source.data(), even.data(), target[0], target[1],
                             target[2], target[3], other);
+        const auto call_mid = section != nullptr
+                                  ? std::chrono::steady_clock::now()
+                                  : std::chrono::steady_clock::time_point{};
         const int64_t site =
             site_linear(target[0], target[1], target[2], target[3]);
         apply_onsite_field_site(
             even.data(), inverse[static_cast<std::size_t>(other)], even.data(),
             site);
+        if (section != nullptr) {
+          const auto call_end = std::chrono::steady_clock::now();
+          section[9] += std::chrono::duration<double>(call_mid - call_start)
+                            .count();
+          section[10] += std::chrono::duration<double>(call_end - call_mid)
+                             .count();
+        }
       }
       tick(3);
       for (const auto &point : points) {
@@ -1943,20 +1956,25 @@ void LatticeSet<Real>::build_local_stencil_serial(
   }
 
   if (section_profile) {
-    static const char *labels[9] = {
+    // Labels follow the tick() regions, not the historical names: tick(2)
+    // closes the per-probe source write, tick(3) the clear + one-hop probe
+    // loop, tick(4) the block-site step2 dslash, tick(5) the coefficient
+    // projection, tick(6) the hnn/hdg assembly and tick(7) the source clear.
+    static const char *labels[11] = {
         "0 points+coefficient", "1 dslash_targets", "2 source_write",
-        "3 even_window_clear", "4 step1_dslash+inverse", "5 step2_dslash",
-        "6 project_coefficient", "7 sit_hnn_hdg_write", "8 source_clear"};
-    std::array<double, 9> total{};
+        "3 clear+step1_probe", "4 step2_dslash", "5 coefficient_projection",
+        "6 hnn_hdg_assembly", "7 source_clear", "8 unused",
+        "9 step1_dslash_call", "10 step1_onsite_call"};
+    std::array<double, 11> total{};
     for (const auto &entry : section_seconds) {
-      for (int slot = 0; slot < 9; ++slot) {
+      for (int slot = 0; slot < 11; ++slot) {
         total[static_cast<std::size_t>(slot)] +=
             entry[static_cast<std::size_t>(slot)];
       }
     }
     std::fprintf(stderr, "PYQCU::KUPL::MG_STENCIL_PROFILE limit=%lld\n",
                  static_cast<long long>(stencil_limit));
-    for (int slot = 0; slot < 9; ++slot) {
+    for (int slot = 0; slot < 11; ++slot) {
       std::fprintf(stderr, "PYQCU::KUPL::MG_STENCIL_PROFILE %s = %.3f s\n",
                    labels[slot], total[static_cast<std::size_t>(slot)]);
     }

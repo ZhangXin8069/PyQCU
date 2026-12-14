@@ -62,12 +62,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   **PASS 2657.2 s**、求解 **7.394e-7**；null ≈15 min、
   stencil+Galerkin+export ≈29 min。L24→L32 标度 2.77×
   （体积比 2.37×）。
-- **stencil 分节（L24 剖析，`logs/v2026121411.txt` §9）**：
-  step1 dslash+inverse ~57%、step2 dslash ~32%、
-  `even_window_clear` ~10.7%、其余 <1%。
+- **stencil 分节（L24 剖析，`logs/v2026121411.txt` §9/§13，映射已
+  按 tick 修正）**：**step2 块站点 dslash ~57%、系数投影 ~32%**、
+  clear+step1 ~11%、装配/清零 <1%；step1 内两个函数调用合计仅
+  ~157 s。历史「step1 57%」是标签错位误读。
   **收窄清零被 Galerkin 门否决并回退**（`ec17045a`，误差 1.364）：
-  `dslash_targets` 不覆盖第二趟 dslash 的全部读取；合成门不覆盖
-  该路径，真实 gauge 的 Galerkin 自检才是正确回归门。
+  清零本身确实从 ~126→14 s CPU（−9×），但 `dslash_targets` 不覆盖
+  第二趟 dslash 的全部读取，正确性不成立；合成门不覆盖该路径，
+  真实 gauge 的 Galerkin 自检才是正确回归门。
 - **KUPL 4-rank mg2 `--mixed-coarse` 缺陷：已闭合**（2026-12-13
   边界相位修复；12-14 HEAD 复跑 verify 0 / 8.58e-13）。
 - **NUMA（`logs/v2026121411.txt`）**：节点 32 核 = 4 NUMA×8；
@@ -103,10 +105,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      （builder 独立预算）已实现并做 rank 一致性与范围校验。
    - 与 CUDA 差距：L24 959.5–1588 s vs 86.6–269 s（约 3.6–18×）；
      L32 2657.2 s vs 137.5 s（c128）/507.8 s（c64 mg2）。
-   - **剩余优化**：先给 `compute_dslash_site`/`apply_onsite_field_site`
-     加函数级计时（step1 墙钟远超其算术量，疑似每站点坐标解码/
-     调用开销），再决定批处理/去虚化/列批处理；任何窗口类改动
-     必须过真实 gauge 的 Galerkin 门。
+   - **剩余优化（热点已重定位）**：step2 块站点 dslash（~57%）与
+     系数投影（~32%）是主成本；先做局部化/批处理设计，再实现。
+     任何窗口类改动必须过真实 gauge 的 Galerkin 门。
 5. **H4 语义与门**：MRHS/two-stage、边界相位四方向、持久 V-cycle、
    cache identity、ABI 门逐项复核；新增跨后端用例走
    `python -m pyqcu.test`。**优先修复分布式 stencil 三项 HIGH**
