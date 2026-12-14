@@ -110,3 +110,13 @@ H2 coarse 相位行原本已 PASS，本轮只会增大余量；判定记录不�
 | coarse-c128-4dcu | 93.444 ms | 159.571 ms | PASS **+41.44%** | +35.87% |
 
 判定记录：`hw_judge_H2_coarse_{c64,c128}_4dcu_optimized2.json`。
+
+## 7. 登录节点直跑 L8（用户指定，已实测）
+
+L8 快速迭代不再必须进调度器：登录节点上以
+`OMP_NUM_THREADS=4 KUPL_OMP_THREADS=4 KUPL_MG_NV_MAX_ITER=500`
+直接运行 `kupl_multigrid.py`（grid 1 1 1 1、c128、生产 gauge），
+结果：**cache PASS、setup_seconds=4.095 s**、无 Galerkin 错误；
+rc=139 为已知 teardown SIGSEGV（PASS 在打印前已算完）。
+- 用途：代码改动后的快速功能/门控检查（≤120 s、OMP≤4）。
+- 限制：性能数字仍以计算节点为准；DCU 对照与多节点仍进调度器。

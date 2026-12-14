@@ -158,7 +158,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   core 曾占满配额）；提交前留意 `df -h ~` 与 `data/logs` 体积，
   大缓存用完即删、只留小 JSON 证据。
 - **登录节点**：限线程（OMP≤4）短命令（≤120 s）；编译统一
-  `PYQCU_BUILD_JOBS=16`；`mpirun`/`srun` 一律进调度器。
+  `PYQCU_BUILD_JOBS=16`。**L8（8³×16）快速迭代允许在登录节点
+  直接运行**（2026-12-14 用户指定；单 rank singleton 或短 MPI 步骤
+  均可，仍须 OMP≤4、≤120 s）；DCU 对照与多节点仍进调度器。
 - **环境前置**：原生/DCU/QUPI 结论先读 `skills/pyqcu-env-ac9r`。
 - **跨后端对照**默认走 `python -m pyqcu.test`；手工脚本写明原因。
 - **NUMA**：默认使用 §2 的最优绑定；`KUPL_NUMA_BIND` 保持关闭。
