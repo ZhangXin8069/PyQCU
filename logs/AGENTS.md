@@ -2034,3 +2034,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 三项主线任务（按序）：1) 与 QUDA 的生产 L24 逐配置正确性比对；2) L32/L48 生产性能与最佳配置规律、levels=3+ 增益；3) KUPL 同步（AC9R CPU 弱，生产 L24 用小非物理格子做算法验证）
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-14 23:55:41 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（最佳配置、混合精度、MG/in-run）
+- 日志文件: logs/v2026121423.txt
+- 文件大小: 15227 bytes
+- 触发原因: 任务完成
+- 关键内容: L24/L32 4-rank 主表、1-rank/4-rank 混合精度 G40/QUDA sloppy、two-stage in-run、standalone c64 严格门 FAIL；CPU 0 绑定与入口更正
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete

@@ -5,7 +5,7 @@ PyQCU 参考文档。
 > 2026-09-27 迁移：顶层 `examples/` 已迁入 `pyqcu/testing/`。本目录旧报告中若
 > 出现 `examples/...`，应映射为 `pyqcu/testing/...`；现行文档已统一使用新路径。
 
-当前 `docs/` 顶层共有 **75 份 Markdown 文档（含本索引）**。下表只维护文件职责；
+当前 `docs/` 顶层共有 **76 份 Markdown 文档（含本索引）**。下表只维护文件职责；
 权威级别、唯一主责技能和提取边界见
 [`skills/pyqcu-docs/references/project-docs-map.md`](../skills/pyqcu-docs/references/project-docs-map.md)。
 
@@ -89,6 +89,7 @@ PyQCU 参考文档。
 | 文件 | 内容 |
 |---|---|
 | `three_way_benchmark_20261022.md` | CUDA QCU / KUPL QCU / QUDA 三方性能测评与并行扩展报告（2026-10-22） |
+| `kunshan_pyquda_pyqucu_benchmark.md` | 昆山超算 PyQCU 与 PyQUDA/QUDA 真实生产性能对照（2026-12-14）：任务书、环境指纹、同输入协议、c64/c128 候选、作业记录与实测结果 |
 | `qcu_six_way_benchmark_20261023.md` | Torch/CUDA/KUPL 六版本、QUDA 对照、真实 LIME 前缀、coarse 执行证据与同窗口性能结果（2026-10-23） |
 | `qcu_mg_benchmark_decisions_20261023.md` | 大格 Strict 初始化的 benchmark SKIP 决策、适用范围与证据边界（2026-10-23） |
 | `qcu_mg_refactor_validation_20261023.md` | 历史 16⁴ 六项矩阵及 L24 深度回归；该格点已被当前 `8x8x8x16` 正确性门替代，仅保留时点证据（2026-10-23） |

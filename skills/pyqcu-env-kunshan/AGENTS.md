@@ -1,0 +1,11 @@
+# AGENTS.md — pyqcu-env-kunshan
+昆山超算（`kshdnormal` / Hygon DCU Z100SM / DTK 25.04.4）上 PyQCU 与 PyQUDA/QUDA 的环境复现技能。
+- 规范全文：`SKILL.md`（frontmatter description 为触发依据）。
+- **硬边界 1**：PyQUDA 用 `$PYQUDA_VENV/bin/python`（py3.9，无 torch）；PyQCU 用 `/public/home/jiangxy_1/.venv/bin/python`（py3.8，DTK torch）。两者不得混用；`pyquda_use_torch`/`pyquda_activate` 切换。
+- **硬边界 2**：登录节点无 DCU；编译在登录节点 `-j8`，设备运算 `sbatch kshdnormal`。
+- **硬边界 3**：`install.sh dcu` 会踩 `pyproject.toml` license；原生库走 `cpp/cuda/qcu/make-dcu.sh build`，桥走手工 cython + g++。
+- **硬边界 4**：`libqcu.so` 复制到 `pyqcu/cuda/`（rpath `$ORIGIN`）；PyQCU 运行期 `PYTHONPATH=$REPO`、`LD_LIBRARY_PATH=$REPO/cpp/cuda/qcu:$REPO/pyqcu/cuda`。
+- **硬边界 5**：batch 内多 rank 必须用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；直接 `mpirun` 会继承单 CPU cpuset（`affinity_cpus` 全 `[0]`，PyQCU 假慢 10–100×）。全 `[0]` 的结果作废。
+- **硬边界 6**：PyQCU `c128 BiCGStab` 混合精度是 `PYQCU_CLOVER_BISTABCG_MIXED=1`（c64 递推 + c128 真残差，**仅 standalone `applyCloverBistabCgQcu` 入口、仅单 rank**；`solve_case` MG entry 不读该变量）；4-rank 自动回退 full c128，混合用 two-stage + `PYQCU_MG_COARSE_C64=1`（in-run c64 粗层，无需 cache）。QUDA 对应开关是 `--sloppy-precision single`。
+- **资源纪律**：同时作业 ≤4、单作业 ≤8 tasks/≤4 cpus/≤2h（L48 生产例外 ≤16 tasks/≤4 节点）；结束 `scancel` 并核 `squeue`。
+- 实测基线、作业模板、已知陷阱见 `SKILL.md`；环境原始配置在 `/public/home/sunpeng_1/configure/lib/kunshan-v20261214/`。

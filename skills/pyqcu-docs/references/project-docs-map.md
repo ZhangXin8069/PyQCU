@@ -1,6 +1,6 @@
 # PyQCU `docs/**` 来源映射
 
-本表覆盖当前 `docs/` 顶层的 75 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
+本表覆盖当前 `docs/` 顶层的 76 份 Markdown 文档。`docs/AGENTS.md` 是文件索引；
 需要判断“原文应保留在哪里”时先读该文件和 `docs/ORGANIZATION.md`。
 
 ## 权威级别
@@ -62,6 +62,7 @@
 | [`docs/progress_kupl_cuda_mg_20261021.md`](../../../docs/progress_kupl_cuda_mg_20261021.md) | C/D | `pyqcu-benchmark` | `pyqcu-kupl`, `pyqcu-cuda` | `dev99..1640349d` 的静态阶段归档；只作历史证据，未持久化测试明确视为未验证。 |
 | [`docs/progress_until_20261022_worktree.md`](../../../docs/progress_until_20261022_worktree.md) | C | `pyqcu-benchmark` | `pyqcu-cuda`, `pyqcu-kupl` | 已提交的时点工作区快照；状态为 `userinterlude`，不得写成 tag 后永久结论。 |
 | [`docs/three_way_benchmark_20261022.md`](../../../docs/three_way_benchmark_20261022.md) | C | `pyqcu-benchmark` | `pyqcu-kupl`, `pyqcu-cuda` | CUDA/KUPL/QUDA 同窗测量、正确性门、复现脚本、原始数据入口和限制。 |
+| [`docs/kunshan_pyquda_pyqucu_benchmark.md`](../../../docs/kunshan_pyquda_pyqucu_benchmark.md) | C | `pyqcu-env-kunshan` | `pyqcu-testing-quda`, `pyqcu-multigrid`, `pyqcu-benchmark` | 昆山超算 PyQCU vs PyQUDA/QUDA 同输入生产对照：双解释器、DCU 构建、c64/c128 候选、PASS 门与作业结果；时点证据，不升级为永久性能承诺。 |
 | [`docs/qcu_six_way_benchmark_20261023.md`](../../../docs/qcu_six_way_benchmark_20261023.md) | C | `pyqcu-benchmark` | `pyqcu-solver`, `pyqcu-cuda`, `pyqcu-kupl` | 六版本与 QUDA 的真实 LIME 前缀同窗结果；严格区分 fine-only、实际 correction/V-cycle、CPU/GPU 和不可比边界。 |
 | [`docs/qcu_mg_benchmark_decisions_20261023.md`](../../../docs/qcu_mg_benchmark_decisions_20261023.md) | C | `pyqcu-benchmark` | `pyqcu-solver`, `pyqcu-cuda`, `pyqcu-kupl` | 大格 Strict setup 不可接受的 benchmark skip 决策；只说明未完成下界和项目范围，不写成数值 FAIL。 |
 | [`docs/qcu_mg_refactor_validation_20261023.md`](../../../docs/qcu_mg_refactor_validation_20261023.md) | B/C | `pyqcu-benchmark` | `pyqcu-solver`, `pyqcu-cuda`, `pyqcu-kupl`, `pyqcu-api` | 16⁴ 六项矩阵、QUDA/BiCG 对照、跨实现解差、L24 单/多 rank 2/3/4 层回归、非 root 边界与已知未验证项。 |
