@@ -8,10 +8,11 @@ a *measured* hardware ratio instead of theoretical peaks::
     pass  <=>  kupl_wall <= cuda_wall * R_hw
 
 Both sides run the **same kernel through the same ABI entry point**
-(``applyWilsonDslashQcu`` on one parity block, spin/color-full point source at
-the origin, parity-compact gauge). The only differences are the backend
-module and the device, so the ratio is a property of the hardware, not of a
-hand-written benchmark loop on either side.
+(``applyWilsonDslashQcu`` by default; ``--kernel`` selects the clover or
+BiStabCG Schur entry), on one parity block with a spin/color-full point
+source, parity-compact gauge. The only differences are the backend module and
+the device, so the ratio is a property of the hardware, not of a hand-written
+benchmark loop on either side.
 
 The script has two subcommands and writes JSON records with hardware identity,
 library SHA256, dtype and lattice so every later performance row can cite them.
@@ -67,24 +68,33 @@ import time
 from pathlib import Path
 
 #: one entry point per kernel; all three take (out, src, gauge).
-#: (The BiStabCG Schur entry needs its own plan/clover contract and is not
-#: wired here yet; it aborts on a plain Wilson set.)
+#: ``schur`` is ``applyWilsonBistabCgDslashQcu`` (plan 1, same-parity in/out);
+#: the known-good contract is ``cpp/kupl/qcu/tests/test_dslash_block_mpi.py``
+#: plus ``test_new_abi.params_for(target_parity=1)``. It aborts when the set is
+#: initialized as a plan-0 Wilson set, so ``measure`` picks plan 1 and target
+#: parity 1 for it (see ``logs/v2026121404.txt`` §5).
 KERNEL_ENTRY = {
     "wilson": "applyWilsonDslashQcu",
     "clover": "applyCloverDslashQcu",
+    "schur": "applyWilsonBistabCgDslashQcu",
 }
 #: flops per target site. Wilson = bare hopping (8 hops * 4 spin * 9 complex
-#: MAC * 8 flops). Clover/Schur add one 12x12 complex matvec (144 * 8 = 1152)
-#: for the A^{-1} application. The gamma projection is add-only and excluded.
+#: MAC * 8 flops). Clover adds one 12x12 complex matvec (144 * 8 = 1152) for
+#: the A^{-1} application. Schur applies the hopping sum twice
+#: (``phi - kappa^2 D_W D_W phi``); the kappa^2 scaling and subtraction are
+#: O(12 complex) and excluded, like the add-only gamma projection.
 KERNEL_FLOPS = {
     "wilson": 8 * 4 * 9 * 8,
     "clover": 8 * 4 * 9 * 8 + 144 * 8,
+    "schur": 2 * 8 * 4 * 9 * 8,
 }
 #: complex numbers touched per target site: source 12 + output 12 + gauge 36;
-#: the clover kernels additionally read the 12x12 clover inverse (+144).
+#: the clover kernels additionally read the 12x12 clover inverse (+144) and
+#: the Schur kernel sweeps the gauge links twice (+36).
 KERNEL_COMPLEX = {
     "wilson": 12 + 12 + 4 * 9,
     "clover": 12 + 12 + 4 * 9 + 144,
+    "schur": 12 + 12 + 2 * 4 * 9,
 }
 
 
@@ -261,10 +271,19 @@ def measure(args: argparse.Namespace) -> int:
         lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
                                      seed=int(args.seed), verbose=False)
     gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
-    # Spin/color-full point source at the origin, compact layout [2,4,3,...].
+    # Target parity of the kernel: the parity dslash applies D_W to parity 0
+    # (fed by the odd block), while the Schur entry stays on one parity block
+    # and its known-good contract uses parity 1.
+    target_parity = 1 if args.kernel == "schur" else 0
+    source_parity = target_parity if args.kernel == "schur" \
+        else 1 - target_parity
+    # Spin/color-full point source on a site of the source parity, compact
+    # layout [2,4,3,...]. The origin is even; parity 1 needs [1,0,0,0].
+    point_site = [1, 0, 0, 0] if source_parity == 1 else [0, 0, 0, 0]
     source_global = torch.zeros(
         (2, 4, 3, *lattice_size[:3], lattice_size[3] // 2), dtype=dtype)
-    source_global[0, :, :, 0, 0, 0, 0] = 1.0 + 0.0j
+    source_global[(source_parity, slice(None), slice(None), *point_site)] = \
+        1.0 + 0.0j
     origin = _rank_origin(grid, local, rank)
     gauge = _localize(gauge_global, origin, local, compact_time=True).to(device)
     source = _localize(source_global, origin, local,
@@ -274,15 +293,24 @@ def measure(args: argparse.Namespace) -> int:
     # A clover session must be initialized with plan 2: applyCloversQcu builds
     # the term/inverse inside the set, and the CUDA backend aborts if the set
     # was initialized as a plain Wilson set (DCU job 75749097, HSA abort).
-    plan = define._SET_PLAN2_ if args.kernel == "clover" else 0
+    # The Schur entry needs plan 1 (BiStabCG/CG); under a plan-0 set it
+    # MPI_ABORTs (H2 attempts, logs/v2026121404.txt §5).
+    if args.kernel == "clover":
+        plan = define._SET_PLAN2_
+    elif args.kernel == "schur":
+        plan = define._SET_PLAN1_
+    else:
+        plan = define._SET_PLAN0_
+    csw = 0.0 if args.kernel == "schur" else 1.0
     runtime = QcuRuntime.from_lattice(
-        local, mass=float(args.mass), csw=1.0, atol=1.0e-6,
+        local, mass=float(args.mass), csw=csw, atol=1.0e-6,
         sigma=float(args.sigma), dtype=dtype, device=device, plan=plan,
-        parity=0, seed=int(args.seed), verbose=0, grid=grid,
+        parity=target_parity, seed=int(args.seed), verbose=0, grid=grid,
         qcu_module=_load_backend(args.backend))
     entry = KERNEL_ENTRY[args.kernel]
-    # A parity dslash with target parity 0 is fed by the odd source block.
-    kernel_source = source[1].contiguous()
+    # A parity dslash with target parity 0 is fed by the odd source block; the
+    # Schur entry consumes the target block itself (same-parity in/out).
+    kernel_source = source[source_parity].contiguous()
     output = torch.empty_like(kernel_source)
     clover_shape = (4, 3, 4, 3, *local[:3], local[3] // 2)
     term = torch.empty(clover_shape, dtype=dtype, device=device) \
@@ -323,8 +351,9 @@ def measure(args: argparse.Namespace) -> int:
     total_sites = sites_per_call * size
     flops_per_call = KERNEL_FLOPS[args.kernel] * total_sites
     bytes_per_call = KERNEL_COMPLEX[args.kernel] * element_bytes * total_sites
-    source_spec = {"kind": "point-full", "site": [0, 0, 0, 0],
-                   "parity": 0, "fed_by": 1}
+    source_spec = {"kind": "point-full", "site": point_site,
+                   "target_parity": target_parity,
+                   "source_parity": source_parity}
     record = {
         "kind": "hw_ratio_measure",
         "status": "PASS",
@@ -490,7 +519,8 @@ def build_parser() -> argparse.ArgumentParser:
                                 default="c64")
     measure_parser.add_argument(
         "--kernel", choices=tuple(KERNEL_ENTRY), default="wilson",
-        help="wilson: bare parity dslash; clover: A^-1 D_W")
+        help="wilson: bare parity dslash; clover: A^-1 D_W; "
+             "schur: BiStabCG Schur entry (two hopping sums)")
     measure_parser.add_argument("--calls", type=int, default=20)
     measure_parser.add_argument("--warmup", type=int, default=3)
     measure_parser.add_argument("--mass", type=float, default=0.05)
