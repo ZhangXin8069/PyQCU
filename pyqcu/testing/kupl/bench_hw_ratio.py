@@ -66,10 +66,26 @@ import sys
 import time
 from pathlib import Path
 
-#: flops per target site for the bare hopping sum (see module docstring).
-FLOPS_PER_SITE = 8 * 4 * 9 * 8
-#: complex numbers touched per target site: source 12 + output 12 + gauge 36.
-COMPLEX_PER_SITE = 12 + 12 + 4 * 9
+#: one entry point per kernel; all three take (out, src, gauge).
+#: (The BiStabCG Schur entry needs its own plan/clover contract and is not
+#: wired here yet; it aborts on a plain Wilson set.)
+KERNEL_ENTRY = {
+    "wilson": "applyWilsonDslashQcu",
+    "clover": "applyCloverDslashQcu",
+}
+#: flops per target site. Wilson = bare hopping (8 hops * 4 spin * 9 complex
+#: MAC * 8 flops). Clover/Schur add one 12x12 complex matvec (144 * 8 = 1152)
+#: for the A^{-1} application. The gamma projection is add-only and excluded.
+KERNEL_FLOPS = {
+    "wilson": 8 * 4 * 9 * 8,
+    "clover": 8 * 4 * 9 * 8 + 144 * 8,
+}
+#: complex numbers touched per target site: source 12 + output 12 + gauge 36;
+#: the clover kernels additionally read the 12x12 clover inverse (+144).
+KERNEL_COMPLEX = {
+    "wilson": 12 + 12 + 4 * 9,
+    "clover": 12 + 12 + 4 * 9 + 144,
+}
 
 
 def _sha256(path: Path) -> str:
@@ -260,20 +276,30 @@ def measure(args: argparse.Namespace) -> int:
         sigma=float(args.sigma), dtype=dtype, device=device, plan=0,
         parity=0, seed=int(args.seed), verbose=0, grid=grid,
         qcu_module=_load_backend(args.backend))
-    # Target parity 0 is fed by the odd-parity source block.
-    hop_source = source[1].contiguous()
-    output = torch.empty_like(hop_source)
+    entry = KERNEL_ENTRY[args.kernel]
+    # A parity dslash with target parity 0 is fed by the odd source block.
+    kernel_source = source[1].contiguous()
+    output = torch.empty_like(kernel_source)
+    clover_shape = (4, 3, 4, 3, *local[:3], local[3] // 2)
+    term = torch.empty(clover_shape, dtype=dtype, device=device) \
+        if args.kernel == "clover" else None
+    inverse = torch.empty(clover_shape, dtype=dtype, device=device) \
+        if args.kernel == "clover" else None
 
     def one_call(session: object) -> float:
         if args.backend == "dcu":
             torch.cuda.synchronize(device)
         begin = time.perf_counter()
-        session("applyWilsonDslashQcu", output, hop_source, gauge)
+        session(entry, output, kernel_source, gauge)
         if args.backend == "dcu":
             torch.cuda.synchronize(device)
         return time.perf_counter() - begin
 
     with runtime.session(synchronize=True) as session:
+        if term is not None:
+            # applyCloverDslashQcu (A^{-1} D_W) needs the clover term and its
+            # inverse registered in this slot first.
+            session("applyCloversQcu", term, inverse, gauge)
         for _ in range(int(args.warmup)):
             one_call(session)
         samples = [one_call(session) for _ in range(int(args.calls))]
@@ -291,13 +317,16 @@ def measure(args: argparse.Namespace) -> int:
     })
     sites_per_call = int(torch.tensor(local).prod()) // 2
     total_sites = sites_per_call * size
-    flops_per_call = FLOPS_PER_SITE * total_sites
-    bytes_per_call = COMPLEX_PER_SITE * element_bytes * total_sites
+    flops_per_call = KERNEL_FLOPS[args.kernel] * total_sites
+    bytes_per_call = KERNEL_COMPLEX[args.kernel] * element_bytes * total_sites
+    source_spec = {"kind": "point-full", "site": [0, 0, 0, 0],
+                   "parity": 0, "fed_by": 1}
     record = {
         "kind": "hw_ratio_measure",
         "status": "PASS",
         "backend": args.backend,
-        "entry": "applyWilsonDslashQcu",
+        "kernel": args.kernel,
+        "entry": entry,
         "protocol": "QcuRuntime.session (one applyInit/applyEnd, sync per call)",
         "lattice": list(lattice_size),
         "local_lattice": list(local),
@@ -311,11 +340,10 @@ def measure(args: argparse.Namespace) -> int:
         "mass": float(args.mass),
         "kappa": runtime.kappa,
         "gauge_sigma": float(args.sigma),
-        "source": {"kind": "point-full", "site": [0, 0, 0, 0],
-                   "parity": 0, "fed_by": 1},
+        "source": source_spec,
         "sites_per_call_total": total_sites,
-        "flops_per_site": FLOPS_PER_SITE,
-        "complex_per_site": COMPLEX_PER_SITE,
+        "flops_per_site": KERNEL_FLOPS[args.kernel],
+        "complex_per_site": KERNEL_COMPLEX[args.kernel],
         "wall_seconds": {
             "median_rank0": local_median,
             "min_rank0": local_min,
@@ -358,7 +386,7 @@ def judge(args: argparse.Namespace) -> int:
         if record.get("kind") != "hw_ratio_measure" or \
                 record.get("status") != "PASS":
             raise SystemExit(f"{name} record is not a completed measurement")
-    for field in ("dtype", "lattice", "flops_per_site",
+    for field in ("kernel", "dtype", "lattice", "flops_per_site",
                   "complex_per_site"):
         if cpu.get(field) != dcu.get(field):
             raise SystemExit(
@@ -442,6 +470,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      "cluster rule)")
     measure_parser.add_argument("--dtype", choices=("c64", "c128"),
                                 default="c64")
+    measure_parser.add_argument(
+        "--kernel", choices=tuple(KERNEL_ENTRY), default="wilson",
+        help="wilson: bare parity dslash; clover: A^-1 D_W")
     measure_parser.add_argument("--calls", type=int, default=20)
     measure_parser.add_argument("--warmup", type=int, default=3)
     measure_parser.add_argument("--mass", type=float, default=0.05)
