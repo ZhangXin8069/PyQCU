@@ -375,10 +375,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   vs 丢弃 vs fail-closed）；cap=5 在 L24 生产 fail-closed
   （`logs/v2026121420.txt` §4）暴露两端行为差异。**已核对出的具体
   差异（待改）**：
-  - 容差缺省：KUPL 在 argv[3..6] 未设时用 dtype 缺省 1e-5(c64)/
-    1e-11(c128)；CUDA 用 `tol<=0 → is_coarsest?1e-3:1e-2`
-    （`lattice_clover_multigrid.h:4618-4629`）。两者形式同为
-    `target = tol * ||rhs||`，但**未设时的缺省值不同**。
+  - 容差缺省：**已对齐**。KUPL 原在 argv[3..6] 未设时用 dtype 缺省
+    1e-5/1e-11，现改为 CUDA 的 `is_coarsest ? 1e-3 : 1e-2`
+    （`lattice_clover_multigrid.h:4618-4629`）；形式同为
+    `target = tol * ||rhs||`。驱动总是写 argv[3..6]，不受影响
+    （L8 冒烟 0.747 s / 3.05e-07 PASS）。
   - 迭代上限缺省：KUPL 与 CUDA 相同——均为 50（KUPL
     `lattice_clover_multigrid.cpp:381`；CUDA
     `lattice_clover_multigrid.h:3641` `if(levels[i].max_iter<=0)

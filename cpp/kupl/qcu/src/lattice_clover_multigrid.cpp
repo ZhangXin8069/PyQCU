@@ -391,10 +391,14 @@ public:
             std::to_string(static_cast<int>(kArgvSize)) + ")");
       }
       const double level_tolerance = set_.real_parameter(arg_index);
+      // CUDA's unset-tolerance default (lattice_clover_multigrid.h:4618-4619):
+      // 1e-3 at the coarsest level, 1e-2 at intermediate coarse levels.  The
+      // drivers always write argv[3..6], so this only affects raw-ABI callers
+      // that leave the level tolerances at zero.
+      const double unset_tolerance =
+          level == num_levels_ - 1 ? 1.0e-3 : 1.0e-2;
       levels_[level].tolerance = static_cast<Real>(
-          level_tolerance > 0
-              ? level_tolerance
-              : (sizeof(Real) == sizeof(float) ? 1e-5 : 1e-11));
+          level_tolerance > 0 ? level_tolerance : unset_tolerance);
       levels_[level - 1].null_vectors =
           reinterpret_cast<const Complex<Real> *>(set_ptrs_[slot + 0]);
       levels_[level].hop_nn =
