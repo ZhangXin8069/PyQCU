@@ -1,0 +1,106 @@
+# 任务书 v20261214 — KUPL-QCU 与 CUDA-QCU 的完整同步
+
+> 本文件取代 `logs/v20261213.txt` 成为当前唯一任务书；旧任务书的
+> 全部结论、证据链与未闭合项仍然有效（见其 §0.0.4 与 §任务 3）。
+> 执行纪律沿用根 `AGENTS.md`。
+
+## 0. 任务主体（2026-12-14 用户指定）
+
+**kupl-qcu 完整完美同步 cuda-qcu。** 性能差距不应大于等同配置下
+AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
+**等价性能不应比 cuda-qcu 差**。
+
+拆解为三条：
+
+1. **功能/算法同步**：同一 gauge/源/格点/dtype/atol/求解器配置下，
+   KUPL 与 CUDA 的**迭代数、独立真残差、解向量**一致（跨后端
+   compare 门）；cache 格式、参数协议（params/argv/set_ptrs）、
+   MRHS/two-stage、边界相位、持久 V-cycle ABI 语义一致。
+2. **性能同步（新判据）**：定义硬件算力比
+   `R_hw = (AC9R DCU 的可达算力或带宽) / (AC9R CPU 全线程的可达算力
+   或带宽)`，用**同一微基准**（dslash/粗层 matvec 的 FLOP/s 与
+   GB/s，dcu 1 卡 vs CPU 全核）实测，不用理论峰值。
+   判据：**`kupl_wall ≤ cuda_wall × R_hw`**（同 rank 数、同线程
+   预算内），等价地 KUPL 达到的硬件算力比例不低于 CUDA。
+   CPU 与 FGPA/DCU 不合并成单一加速比；每条行必须记录硬件身份
+   （CPU 型号/核数/线程、DCU 型号/显存、库 SHA256、dtol）。
+3. **工程同步**：ABI 门（`pyqcu/test/kupl_qcu.py`）、cache identity、
+   发布链（sdist/文档/技能）与 CUDA 端同批次维护。
+
+## 1. 当前基线（2026-12-14，来自 v20261213 与 0.1.33 发布）
+
+- **已发布**：0.1.33 / stab72（CUDA tagged setup 三相位优化：
+  subtract 3.27→1.47 s、inverse 2.73→1.33 s、contract 2.32→2.13 s，
+  L32 levels=2 stencil 15.1→6.6 s；kTile predicate 修复）。
+- **CUDA 端数字**（AC9R Z100SM×4，4 rank，供对照口径）：
+  - L32 levels=2 in-run stencil 6.6 s / stencil_total 10.9 s；
+    levels=3：L2 现场构建 42 s + solve 107 it / 5.41e-10 / 15.02 s。
+  - L24 生产形状链：build 30 s、levels=3 90 it / 5.39e-10 / 4.63 s。
+- **KUPL 端数字**：L24 4-rank shared-halo 0.154883 s（c64、单节点
+  32 rank 的早期最优）；MG cache 构建 L24 约 493 s（串行 builder）；
+  4x4 y-split 4-rank 5.439 s（不同配置，需按当前口径重测）。
+- **KUPL 未闭合缺陷**（`skills/pyqcu-kupl/SKILL.md` §4-rank mg2）：
+  4 rank + mg2 `--mixed-coarse` Galerkin ≈ 4.9e-2；粗 halo 交换
+  （32 方向含对角）与 pack↔read 已逐位验证正确，残余在
+  coarse dslash 算术/verify R/P。下一入口 = **最小独立 C++ harness**
+  （直接链接 libqcu.so、自带 MPI 初始化，1 vs 4 rank 同输入对比）。
+- **运行器限制**：`test_multigrid.py --stage coarse` 的 CTest 入口在
+  AC9R 上 MPIEXEC 参数不兼容；venv/裸 python 均段错误——不要再重试
+  这两条路，写 C++ harness 或修复 CMake 的 `MPIEXEC_NUMPROC_FLAG`。
+
+## 2. 工作项（按序）
+
+1. **H0 判据工具**：写 `R_hw` 微基准（同一 kernel：fine Wilson dslash
+   与 coarse 33-tensor apply；CUDA 端 1 DCU，KUPL 端全核），落
+   `pyqcu/testing/kupl/`，记录 FLOP/s 与 GB/s；定义每条性能行的
+   `R_hw` 与判定脚本。
+2. **H1 缺陷收尾**：最小 C++ harness 复现并定位 4-rank mg2 的
+   Galerkin 4.9e-2（coarse dslash 算术/verify R/P），修复后 1/2/4 rank
+   与 mg2/mg4 全组合回归。
+3. **H2 求解器相位对齐**：对 fine dslash、Schur、clover onsite、
+   coarse dslash、halo、归约逐相位 A/B（KUPL vs CUDA 同配置），
+   按 `R_hw` 判定；差距超限的相位逐个优化（已关闭的负结果不再重试：
+   face SIMD、5→4 Allreduce、零拷贝等见旧任务书）。
+4. **H3 setup 同步**：KUPL ranked cache 构建（现为串行/分布式
+   builder）对照 CUDA tagged 方案（L32 6.6 s 量级），给出 KUPL 的
+   setup 目标与实现路径（分域并行/tagged 探针）。
+5. **H4 语义与门**：MRHS/two-stage、边界相位四方向、持久 V-cycle、
+   cache identity、ABI 门在 KUPL 侧逐项复核；新增跨后端用例走
+   `python -m pyqcu.test`（不得在 `pyqcu/testing` 新增正式用例）。
+6. **H5 发布**：每批按 tag 技能提交/打标/双远端/发布；文档与技能
+   （`pyqcu-kupl`、`pyqcu-multigrid`、本任务书）同步。
+
+## 3. 纪律（硬性，摘自根 AGENTS.md）
+
+- **资源**：同时作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
+  `--time ≤2h`（L48 例外已记录）；提交前 `squeue -u $USER`，结束
+  `scancel` 残留并确认队列空；报告机时须给作业数/核数/Elapsed。
+  登录节点只做限线程短命令与 `-j16` 以内的编译。
+- **环境前置**：涉及原生后端/DCU/QUPI 的结论必须先读
+  `skills/pyqcu-env-ac9r/SKILL.md` 并用其实测基线；登录节点无
+  `/dev/kfd` 不等于设备不可用。
+- **跨后端对照**默认走 `python -m pyqcu.test`（`policy.py` 的
+  `CRITERIA`）；手工脚本须写明为何不适用。
+- **监视器**：用户设置的 60 s 注入监视器只有用户能停；到期立即续期。
+- **测试源**：性能测试统一点源（`pyqcu.lattice.point_source`）；
+  正确性测试用小格点「点源+随机源」双源。
+- **Git**：按逻辑分组提交，禁止 `git add -A`/force push；标签
+  `stab<N>`/`dev<N>` follow 链；发布按 `pyqcu-pypi-release`（sdist、
+  release_check、PyPI、双远端、RTD）。
+
+## 4. 验收判据
+
+| 维度 | 判据 |
+|---|---|
+| 算法一致性 | 同配置迭代数一致或差异有据、独立真残差 ≤ atol、解向量相对差 ≤1e-8（按 dtype） |
+| 性能同步 | `kupl_wall ≤ cuda_wall × R_hw`（每配置一行，含 R_hw 实测与硬件身份） |
+| 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
+| 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
+
+## 5. 当前状态与续接
+
+- HEAD `330f7ad5`（0.1.33 / stab72）；工作树干净；队列空。
+- 立即入口：H0 微基准 + H1 C++ harness（两者都是新代码，先提交
+  脚本与文档再跑作业）。
+- 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
+  三段是 KUPL 缺陷的完整证据链。
