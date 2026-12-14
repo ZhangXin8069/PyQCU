@@ -2212,8 +2212,11 @@ void LatticeSet<Real>::compute_dslash_site(
       source_at_delta(local_source, x, y, z, t2, 3, -1, target),
       backward_gauge(x, y, z, t2, 3, target), result);
   }
-  if (std::getenv("KUPL_DSLASH_DEBUG_SITE") != nullptr &&
-      x == 0 && y == 0 && z == 0 && t2 == 7) {
+  // The debug switch is constant for the process; resolving it once avoids a
+  // getenv() environment scan on every site of the stencil/builder loops.
+  static const bool debug_site =
+      std::getenv("KUPL_DSLASH_DEBUG_SITE") != nullptr;
+  if (debug_site && x == 0 && y == 0 && z == 0 && t2 == 7) {
     const VectorView<Real> f0 =
         source_at_delta(local_source, x, y, z, t2, 3, 1, target);
     const VectorView<Real> b0 =

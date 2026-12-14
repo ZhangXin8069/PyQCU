@@ -67,3 +67,23 @@ c128、mass -0.277、dof 12 12、mg 2 2 2 2、nv3）——
 与 KUPL 无关。**L8 实时对照继续使用 CUDA solve 案例（§1）**；
 若需要 setup 的 CUDA 对照，应改用 CUDA 官方配置（如 mg-grid 4 或
 其 native 行），列后续。
+
+## 5. 每站点 getenv 外提（安全优化，L8 实测）
+
+`compute_dslash_site` 原在每个站点调用
+`std::getenv("KUPL_DSLASH_DEBUG_SITE")`（stencil/builder 热路径上
+数十亿次环境扫描）。改为函数内 `static const bool` 缓存一次，
+行为与数值不变。
+
+L8 实测（同配置、4 rank×4 线程，作业 75778245 vs 75779257）：
+
+| 指标 | 外提前 | 外提后 | 变化 |
+|---|---:|---:|---:|
+| 分层缓存 setup | 5.368 s | **4.718 s** | **−12.1%** |
+| 求解墙钟 | 52.04 ms | **48.24 ms** | **−7.3%** |
+| 求解真残差 | 1.2711e-7 | 1.2711e-7 | fp 级一致 |
+| Galerkin | PASS | PASS | — |
+
+结论：该热路径开销真实存在且可观；L8 迭代床可继续用同类
+「每站点重复解析/环境查询」审计（下一步检查
+`compute_dslash_site` 内其他每站点分支）。
