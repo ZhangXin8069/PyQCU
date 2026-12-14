@@ -50,8 +50,9 @@ absolute numbers use the same formulas as the QUDA-style dslash count):
   c64. The gauge working set is shared by neighbours, so this is a logical
   intensity, not a DRAM counter.
 
-The coarse 33-tensor apply named in the task book is a second kernel; it needs
-a coarse operator and lands with the H1 harness (``logs/v20261214.txt`` §2).
+``--kernel coarse-wide`` measures the 33-tensor coarse operator named in the
+task book. It consumes MG tensors instead of a gauge field, so it uses its own
+raw contract (``params[_MG_LEVEL1_*]``; see ``_measure_coarse_wide``).
 """
 
 from __future__ import annotations
@@ -67,16 +68,19 @@ import sys
 import time
 from pathlib import Path
 
-#: one entry point per kernel; all three take (out, src, gauge).
+#: one entry point per kernel. The first three take (out, src, gauge).
 #: ``schur`` is ``applyWilsonBistabCgDslashQcu`` (plan 1, same-parity in/out);
 #: the known-good contract is ``cpp/kupl/qcu/tests/test_dslash_block_mpi.py``
 #: plus ``test_new_abi.params_for(target_parity=1)``. It aborts when the set is
 #: initialized as a plan-0 Wilson set, so ``measure`` picks plan 1 and target
 #: parity 1 for it (see ``logs/v2026121404.txt`` §5).
+#: ``coarse-wide`` is ``applyMultigridCoarseDslashWideQcu`` and has its own
+#: MG params/tensor contract, so ``_measure_coarse_wide`` drives it directly.
 KERNEL_ENTRY = {
     "wilson": "applyWilsonDslashQcu",
     "clover": "applyCloverDslashQcu",
     "schur": "applyWilsonBistabCgDslashQcu",
+    "coarse-wide": "applyMultigridCoarseDslashWideQcu",
 }
 #: flops per target site. Wilson = bare hopping (8 hops * 4 spin * 9 complex
 #: MAC * 8 flops). Clover adds one 12x12 complex matvec (144 * 8 = 1152) for
@@ -222,6 +226,9 @@ def measure(args: argparse.Namespace) -> int:
     os.environ["KUPL_OMP_THREADS"] = str(args.threads)
     os.environ["OMP_NUM_THREADS"] = str(args.threads)
     os.environ["OMP_DYNAMIC"] = "FALSE"
+
+    if args.kernel == "coarse-wide":
+        return _measure_coarse_wide(args)
 
     import pyqcu.cann as _torch
     from pyqcu import lattice, tools
@@ -412,6 +419,186 @@ def measure(args: argparse.Namespace) -> int:
     return 0
 
 
+def _measure_coarse_wide(args: argparse.Namespace) -> int:
+    """Time the 33-tensor coarse operator on both backends.
+
+    The wide coarse operator consumes MG tensors instead of a gauge field, so
+    it bypasses QcuRuntime and follows the raw contract of
+    ``cpp/kupl/qcu/tests/test_multigrid.py::run_coarse_dslash_test``: one
+    ``applyInitQcu`` with the coarse geometry in ``params[_MG_LEVEL1_*]``,
+    then ``applyMultigridCoarseDslashWideQcu(out, src, sitting, hop_nn,
+    hop_diag, set_ptrs, params)``. Tensors are random with the production
+    shapes (E coarse DOFs per site); this row measures the apply cost only.
+    """
+    import pyqcu.cann as _torch
+    from pyqcu.cuda import define
+    from mpi4py import MPI
+
+    torch = _torch.torch
+    comm = MPI.COMM_WORLD
+    rank, size = comm.Get_rank(), comm.Get_size()
+    grid = tuple(int(value) for value in args.grid)
+    if len(grid) != 4 or any(value <= 0 for value in grid):
+        raise SystemExit("--grid must contain four positive integers")
+    if int(torch.tensor(grid).prod()) != size:
+        raise SystemExit(f"--grid {grid} implies "
+                         f"{int(torch.tensor(grid).prod())} ranks but MPI "
+                         f"size is {size}")
+    coarse = tuple(int(value) for value in args.coarse_lattice)
+    if len(coarse) != 4 or any(value <= 0 for value in coarse):
+        raise SystemExit("--coarse-lattice must contain four positive "
+                         "integers")
+    local = tuple(value // grid[axis] for axis, value in enumerate(coarse))
+    if any(value <= 0 for value in local):
+        raise SystemExit(f"grid {grid} does not split {coarse}")
+    if int(args.coarse_e) <= 0:
+        raise SystemExit("--coarse-e must be positive")
+
+    dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
+    data_type = int(define.epytd(dtype).item())
+    element_bytes = 8 if args.dtype == "c64" else 16
+    device = torch.device("cpu")
+    if args.backend == "dcu":
+        index = args.device
+        if index == "auto":
+            index = int(os.environ.get("PYQCU_MPI_DEVICE_ID")
+                        or os.environ.get("OMPI_COMM_WORLD_LOCAL_RANK")
+                        or os.environ.get("SLURM_LOCALID") or 0)
+        device = torch.device(f"cuda:{index}")
+    qcu = _load_backend(args.backend)
+    E = int(args.coarse_e)
+
+    params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
+    params[define._LAT_X_] = local[0]
+    params[define._LAT_Y_] = local[1]
+    params[define._LAT_Z_] = local[2]
+    params[define._LAT_T_] = local[3]
+    params[define._LAT_XYZT_] = int(torch.tensor(local).prod())
+    params[define._GRID_X_] = grid[0]
+    params[define._GRID_Y_] = grid[1]
+    params[define._GRID_Z_] = grid[2]
+    params[define._GRID_T_] = grid[3]
+    params[define._NODE_RANK_] = int(rank)
+    params[define._NODE_SIZE_] = int(size)
+    params[define._MAX_ITER_] = 200
+    params[define._DATA_TYPE_] = data_type
+    params[define._SET_PLAN_] = define._SET_PLAN0_
+    params[define._MG_LEVEL1_E_] = E
+    params[define._MG_LEVEL1_X_] = local[0]
+    params[define._MG_LEVEL1_Y_] = local[1]
+    params[define._MG_LEVEL1_Z_] = local[2]
+    params[define._MG_LEVEL1_T_] = local[3]
+    params = params.contiguous()
+    argv = define.make_argv(float(args.mass), atol=1.0e-6,
+                            sigma=float(args.sigma), csw=0.0,
+                            data_type=data_type).contiguous()
+    set_ptrs = torch.zeros(define._SET_PTRS_SIZE_,
+                           dtype=torch.int64).contiguous()
+
+    started = time.perf_counter()
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(int(args.seed))
+        source = torch.randn((E, *local), dtype=dtype, device=device)
+        sitting = torch.randn((E, E, *local), dtype=dtype, device=device)
+        hop_nn = torch.randn((2, 4, E, E, *local), dtype=dtype,
+                             device=device)
+        hop_diag = torch.randn((2, 2, 6, E, E, *local), dtype=dtype,
+                               device=device)
+    output = torch.empty((E, *local), dtype=dtype, device=device)
+    build_seconds = time.perf_counter() - started
+
+    if device.type == "cuda":
+        torch.cuda.set_device(device)
+        torch.cuda.synchronize(device)
+    qcu.applyInitQcu(set_ptrs, params, argv)
+    try:
+        def one_call() -> float:
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            begin = time.perf_counter()
+            qcu.applyMultigridCoarseDslashWideQcu(
+                output, source, sitting, hop_nn, hop_diag, set_ptrs, params)
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            return time.perf_counter() - begin
+
+        for _ in range(int(args.warmup)):
+            one_call()
+        samples = [one_call() for _ in range(int(args.calls))]
+    finally:
+        qcu.applyEndQcu(set_ptrs, params)
+
+    local_median = float(statistics.median(samples))
+    local_min = float(min(samples))
+    global_median, global_min = comm.allreduce(local_median, op=MPI.MAX), \
+        comm.allreduce(local_min, op=MPI.MAX)
+    per_rank = comm.allgather({
+        "rank": int(rank),
+        "device_index": str(device),
+        "median_seconds": local_median,
+        "min_seconds": local_min,
+    })
+    sites_per_call = int(torch.tensor(coarse).prod())
+    flops_per_site = 33 * E * E * 8
+    complex_per_site = 33 * E * E + 2 * E
+    flops_per_call = flops_per_site * sites_per_call
+    bytes_per_call = complex_per_site * element_bytes * sites_per_call
+    record = {
+        "kind": "hw_ratio_measure",
+        "status": "PASS",
+        "backend": args.backend,
+        "kernel": args.kernel,
+        "entry": KERNEL_ENTRY[args.kernel],
+        "protocol": "raw applyInitQcu/applyEndQcu; MG coarse-wide params "
+                    "(_MG_LEVEL1_E_/XYZ T, _SET_PLAN0_)",
+        "lattice": list(coarse),
+        "local_lattice": list(local),
+        "grid": list(grid),
+        "mpi_size": size,
+        "dtype": args.dtype,
+        "threads": int(args.threads),
+        "calls": int(args.calls),
+        "warmup": int(args.warmup),
+        "seed": int(args.seed),
+        "mass": float(args.mass),
+        "gauge_sigma": float(args.sigma),
+        "coarse_e": E,
+        "source": {"kind": "random-normal", "generator": "torch.randn"},
+        "sites_per_call_total": sites_per_call,
+        "flops_per_site": flops_per_site,
+        "complex_per_site": complex_per_site,
+        "wall_seconds": {
+            "median_rank0": local_median,
+            "min_rank0": local_min,
+            "global_median": float(global_median),
+            "global_min": float(global_min),
+            "samples_rank0": samples,
+        },
+        "per_rank": per_rank,
+        "flops_per_second": flops_per_call / float(global_median),
+        "logical_bytes_per_second": bytes_per_call / float(global_median),
+        "build_seconds": build_seconds,
+        "hardware": _cpu_identity(),
+        "device_index": str(device),
+        "device": _device_identity(torch) if args.backend == "dcu" else {},
+        "library": _resolve_library(args.backend),
+        "env": {name: os.environ.get(name) for name in
+                ("OMP_NUM_THREADS", "KUPL_OMP_THREADS", "OMP_DYNAMIC",
+                 "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_CPUS_PER_TASK")},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    payload = json.dumps(record, indent=2, sort_keys=True)
+    if args.output and rank == 0:
+        path = Path(args.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(payload + "\n", encoding="utf-8")
+        temporary.replace(path)
+    if rank == 0:
+        print(payload)
+    return 0
+
+
 def judge(args: argparse.Namespace) -> int:
     cpu = json.loads(Path(args.cpu).read_text(encoding="utf-8"))
     dcu = json.loads(Path(args.dcu).read_text(encoding="utf-8"))
@@ -431,7 +618,7 @@ def judge(args: argparse.Namespace) -> int:
                 record.get("status") != "PASS":
             raise SystemExit(f"{name} record is not a completed measurement")
     for field in ("kernel", "dtype", "lattice", "flops_per_site",
-                  "complex_per_site"):
+                  "complex_per_site", "coarse_e"):
         if cpu.get(field) != dcu.get(field):
             raise SystemExit(
                 f"records differ in {field}: cpu={cpu.get(field)!r} "
@@ -520,7 +707,16 @@ def build_parser() -> argparse.ArgumentParser:
     measure_parser.add_argument(
         "--kernel", choices=tuple(KERNEL_ENTRY), default="wilson",
         help="wilson: bare parity dslash; clover: A^-1 D_W; "
-             "schur: BiStabCG Schur entry (two hopping sums)")
+             "schur: BiStabCG Schur entry (two hopping sums); "
+             "coarse-wide: 33-tensor coarse operator (own MG contract)")
+    measure_parser.add_argument(
+        "--coarse-lattice", nargs=4, type=int, default=(8, 8, 8, 16),
+        help="global coarse lattice for --kernel coarse-wide "
+             "(default 8 8 8 16)")
+    measure_parser.add_argument(
+        "--coarse-e", type=int, default=48,
+        help="coarse DOF per site for --kernel coarse-wide "
+             "(default 48 = 12 x 4 null vectors)")
     measure_parser.add_argument("--calls", type=int, default=20)
     measure_parser.add_argument("--warmup", type=int, default=3)
     measure_parser.add_argument("--mass", type=float, default=0.05)
