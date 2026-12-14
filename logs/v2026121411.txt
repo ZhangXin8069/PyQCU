@@ -151,3 +151,25 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
   L32 近生产测量的配置；与生产配方（nv3/1e-2）的迭代数差异需在
   L32 收口时对照记录。
 - 注意：PASS 打印后仍有已知 teardown SIGSEGV（不影响结果）。
+
+## 8. L32（32³×64）近生产实测（快速配方）
+
+生产 gauge（`data/l32-prod/gauge_L32x64_stout1_rho0.125_c128.h5`）、
+8 rank、c64、dof 12 20、mg 4×4×4×4、`--nv-iters 2 --nv-tol 0.05`、
+`KUPL_MG_NV_MAX_ITER=500`、`--atol 1e-6 --max-iter 100 --restart 5`
+（作业 75761121，1:0x，τ≈48 min）：
+
+- **分层缓存 PASS**：`setup_seconds=2657.19 s`（44.3 min），
+  ranked cache `.d/` 2.3 GB；`dof=[12,20]`、`mg_grid=[4,4,4,4]`、
+  `nv_iters=2`、`lattice=[32,32,32,64]`。
+- 分阶段：null（40 条 NV_COLUMN 记录、每列 2 趟、第二趟
+  61–128 次）≈15 min；stencil+Galerkin+export ≈29 min（现为绝对
+  主成本）。
+- **求解 PASS**：`converged=true`、独立真残差 **7.394e-7 ≤ atol
+  1e-6**、墙钟 168.1 s（`applyCloverMultigridQcu`，8 rank）。
+- 与 CUDA 同格点对照：CUDA L32 c128 E20 mg4 为 137.5 s、c64 E20
+  mg2 为 507.8 s（`data/l32-prod/*.json`）。KUPL 快速配方 c64 mg4
+  2657 s，与 c64 的 507.8 s 相差 5.2×（mg-grid 不同：2 vs 4），
+  与 c128 137.5 s 相差 19.3×。**stencil 是下一优化目标**。
+- 与 L24 标度：L24 fast 959.5 s → L32 fast 2657 s = 2.77×，
+  接近体积比 2.37×（略超线性）。

@@ -946,6 +946,12 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   stencil+Galerkin+export 现为最大阶段（~10.5 min）。**质量门已
   PASS**：复用快速缓存的完整求解收敛到独立真残差 7.61e-7（atol
   1e-6，55.2 s）。
+- **L32 近生产（2026-12-14）**：32³×64、c64、dof 12 20、
+  mg 4×4×4×4、nv2/5e-2 → 缓存 PASS、setup **2657.2 s**（44.3 min，
+  `.d/` 2.3 GB）；求解 PASS、真残差 7.394e-7、168.1 s。null ≈15 min、
+  stencil+Galerkin+export ≈29 min（主成本）。L24→L32 标度 2.77×
+  （体积比 2.37×）。CUDA 对照：L32 c64 mg2 507.8 s（5.2×）、
+  c128 mg4 137.5 s（19.3×）。
 - **AC9R NUMA 口径**（同日志）：节点 32 核 = 4 NUMA×8，调度器
   4-CPU cpuset 天然 NUMA 对齐；最优绑定
   `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`
