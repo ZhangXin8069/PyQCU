@@ -64,6 +64,35 @@ toolkit 的节点不得使用默认 `cuda` 后端，也不应把 `PYQCU_SKIP_NAT
 `-DKUPL_ENABLE_NATIVE=OFF`；目标节点性能构建可显式启用
 `-DKUPL_ENABLE_NATIVE=ON -DKUPL_ENABLE_LTO=ON`。
 
+### MPI 运行时必须与 mpi4py 的 MPI 一致（HPC-X 前缀污染）
+
+**症状**：多节点 `MPI_Allreduce` 返回 `MPI_ERR_OTHER`（rc=16），单节点
+正常；KUPL 求解器会把失败的归约读成 0，表现为跨节点 `iterations=0`、
+残差等于初始值（2 节点 L8 solve 实测 `iterations=0`、`4.94e-1`）。
+
+**根因**：DTK 模块导出 `OPAL_PREFIX`/`OMPI_HOME`/`MPI_HOME`/
+`OMPI_MCA_pml`/`OMPI_MCA_btl` 指向 HPC-X Open MPI 4.1，而进程内实际
+加载的是 conda-forge Open MPI 5.0.11（同一 `libmpi.so.40` soname；
+mpi4py 与 CUDA/KUPL `libqcu.so` 都链接它）。4.1 的 install prefix 与
+pml 选择会让 5.0 的跨节点集合通信失败。
+
+**规则**：`source ./env.sh` 在检测到 `$CONDA_PREFIX/lib/libmpi.so` 且
+`OPAL_PREFIX != CONDA_PREFIX` 时 unset 上述变量；作业脚本在 source
+`~/env.sh` 与仓库 `env.sh` 之后应确认 `OPAL_PREFIX` 为空。重建 native
+库也要在干净的 MPI 环境配置，否则 CMake 会锁定 HPC-X 4.1 的编译器与
+头文件：
+
+```bash
+cd cpp/kupl/qcu && rm -rf build
+env -u OPAL_PREFIX -u OMPI_HOME -u MPI_HOME -u OMPI_MCA_pml \
+    PYQCU_BUILD_JOBS=16 bash make.sh
+```
+
+**验收**：`ldd build/libqcu.so | grep mpi` 指向 `$CONDA_PREFIX/lib`；
+2 节点作业中设置 `KUPL_DEBUG_SOLVE=1` 后 `COMM_DEBUG` 首行为
+`probe_rc=0`。集合通信失败本身也不再静默：`global_norm2` 会打印
+`PYQCU::KUPL::MPI_ERROR`。
+
 ## QUDA/PyQUDA 运行时
 
 The simple PyQUDA examples preload the repository-local
