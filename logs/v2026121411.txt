@@ -197,3 +197,22 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
   跟踪有效窗口）；(2) step1 的 inverse 应用按列批处理/向量化；
   (3) 结构性 tagged/增量探针以减少相邻块窗口重叠的重复计算。
 - 该项是 L32（stencil ≈29 min）的最大优化空间来源。
+
+## 10. 收窄窗口清零的尝试：Galerkin 门否决并回退（负结果）
+
+依据 §9 的 section 3（`even_window_clear` 10.7%），尝试把每块清零从
+`3*block+3` 整窗改为只清 `dslash_targets`（块 + 一跳邻居），
+声称「第二趟 dslash 只读该集合」。
+
+- 合成正确性门（作业 75766072）：`test_multigrid --stage coarse|null`
+  与 `test_legacy_mg` 1/2/4 rank 全 PASS——**未覆盖该路径**。
+- **真实 gauge 的 L24 构建 Galerkin 自检失败**（作业 75767602）：
+  `KUPL C++ stencil Galerkin error 1.364e+00 worst=(3,2,3,3)`。
+  原因：`dslash_targets` 的邻居构造（`(b±1) % fine`，含
+  parity-compressed 时间）并未完整覆盖第二趟 dslash 的实际读取集；
+  原整窗清零是**超集**，因而一直正确。
+- 处置：`git revert 5d2973ef` → commit `ec17045a`，恢复整窗清零；
+  重建库（16 线程）并复验。
+- 教训：**合成 coarse/null 门不能验证真实 gauge 的 stencil 装配**，
+  必须用带 Galerkin 自检的 L24 构建作回归门；窗口类改动一律先在此
+  门内验证。

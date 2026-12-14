@@ -200,10 +200,13 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   相差 5.2×（mg-grid 不同）、c128 mg4 137.5 s 相差 19.3×。
   **stencil 分节剖析已完成**（`logs/v2026121411.txt` §9）：step1
   dslash+inverse ~57%、step2 dslash ~32%、`even_window_clear`
-  ~10.7%（纯清零浪费）。**窗口清零已收窄**（只清
-  `dslash_targets`，写量降到 1/20；1/2/4 rank 合成门全 PASS；
-  计时复测因导出波动超时，待干净窗口确认，见 §10）。优化顺序：
-  inverse 应用向量化/列批处理 → tagged/增量探针。随后 H4 分布式
-  stencil 修复与 CUDA Wilson `last_iterations`。
+  ~10.7%（纯清零浪费）。**收窄清零的尝试已被 Galerkin 门否决并
+  回退**（commit `ec17045a`）：只清 `dslash_targets` 会遗漏第二趟
+  dslash 实际读取的少数站点（parity/时间编码邻居映射），L24 构建
+  Galerkin 误差 1.364；原整窗清零是超集，必须保留。教训：合成
+  `--stage coarse` 门不覆盖该路径，只有真实 gauge 的 Galerkin
+  自检能捕获。优化转向 inverse 应用向量化/列批处理与 tagged/
+  增量探针（需先证明目标集完整）。随后 H4 分布式 stencil 修复与
+  CUDA Wilson `last_iterations`。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
