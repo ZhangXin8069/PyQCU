@@ -205,6 +205,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
   （`iterations`/`iterations_per_solve`）、独立真残差、setup 与端到端。
 - **输入准备与运行**：`run_kunshan_sources_stout_l24_l32.sh`（wall、
   stout LIME、laplace-eigen 源）与 `run_kunshan_matrix.sh l24|l32`。
+  矩阵用 `--no-solution-output`（worker 端 `--skip-solution-output`）跳过
+  `solution.h5` 写出，独立真残差仍在（`solution_np` 保留在内存），避免
+  L32/L48 大量 run 写满 50 GB 配额。
 
 ## 5. 执行记录
 
