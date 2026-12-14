@@ -14,7 +14,11 @@ from mpi4py import MPI
 
 PARAMS_SIZE = 58
 ARGV_SIZE = 8
-SET_PTRS_SIZE = 100
+# The shared set_ptrs table is int64[101]: slot 100 carries the four-direction
+# boundary-phase mask (kSetPtrsBoundaryPhase). A 100-element array reads past
+# the end of it in make_geometry and aborts multi-rank runs with "bits outside
+# the four directions" (job 75749892).
+SET_PTRS_SIZE = 101
 
 
 def gamma_matrix(direction: int) -> np.ndarray:
