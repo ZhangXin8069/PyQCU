@@ -83,6 +83,27 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   的 207 个 core（97 GB）曾占满 499 GB 配额；已清理并把
   `ulimit -c 0` 加入全部作业脚本（新脚本必须包含）。
 
+## 2.5 MG 加速目标（2026-12-14 用户新增）
+
+- **目标**：令 KUPL-QCU-MG 具有**显著**的加速效果——在目标生产工况
+  （L24 24³×64、c64、mass −0.277 近临界、生产 gauge）上，Legacy-MG
+  相对同配置 plain Clover BiCGStab 必须取得显著墙钟加速。
+- **量化判据（本任务书采用）**：同 gauge、同源、同 atol 的严格 A/B 下
+  - `MG solve wall ≤ 0.5 × BiCGStab solve wall`（显著加速的底线；
+    迭代数须同时下降 ≥4×），
+  - 独立真残差 ≤ atol 且 PASS；
+  - setup 单独计量（构建秒数、缓存 identity、可复用性），不得混入
+    solve 墙钟；摊销场景需给出 break-even 次数。
+- **当前差距（2026-12-14 实测）**：L24 上 MG 55.2 s vs BiCGStab
+  64.3 s ≈ **0.86×**（迭代 50–60 vs 526，降 ~9–10×，但 V-cycle
+  单步成本高），未达 0.5×；L8 良态床 MG 反而 +11%（BiCGStab 7 次即
+  收敛）。严格同源 A/B 还缺“多 rank 允许 `--source <file>`”的驱动
+  能力。
+- **工作方向（按序）**：① 降低 V-cycle 单步成本（step2 dslash、
+  粗层求解、投影）；② 消除 stencil 构建回退（本批已定位投影改动
+  +48% 并回退）；③ 同源 A/B 驱动能力；④ 在 L24/L32 生产口径上
+  复验 0.5× 判据。
+
 ## 3. 工作项与状态
 
 1. **H0 判据工具（完成）**：`bench_hw_ratio.py` 支持
@@ -193,6 +214,7 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 | 性能同步 | `kupl_wall ≤ cuda_wall × R_hw`（每配置一行，含 R_hw 实测与硬件身份） |
 | 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
 | 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
+| MG 加速 | L24 生产同源 A/B：`MG solve wall ≤ 0.5 × BiCGStab`、迭代降 ≥4×、真残差 ≤ atol；setup 单列并给 break-even |
 | setup | L24 build 进入 CUDA 同量级（86.6–269 s）；L32 收口（参照 137.5 s c128 / 507.8 s c64 mg2） |
 
 ## 6. 当前状态与续接
