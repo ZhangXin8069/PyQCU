@@ -2066,4 +2066,3 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 完成 L24/L32/L48 最佳配置与 MG/ABBA/2-rank 对照、stout×3 源矩阵；修 in-run MG 几何、LIME gather、Clover/OOM/stream-sync/batch-size 缺陷；结果入任务书与 skill
 - 验证: path, size, required sections, conflict markers
 - 批次状态: complete
-
