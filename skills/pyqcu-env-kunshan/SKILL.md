@@ -263,6 +263,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | QUDA benchmark 的 `--stout-steps` 在本机失败（KUPL lib 缺失） | QUDA benchmark 的 stout 走 `pyqcu.kupl.qcu.stout_smear`，昆山未建 KUPL 库 | 用 `refer/huzc/prestout_lime.py` 预先 smearing 写 LIME（`stout 1×0.125 dir_ignore=4 quda`），两侧读同一文件；QUDA `--stout-steps 1 ... --stout-already-applied`，PyQCU `--stout-nstep 1 ... --stout-already-applied` |
 | 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry 只走 `run_bicgstab_l`，不读该环境变量（no-op）；② 即使 standalone entry，`_mixed_should_run` 也只接受 `world_size==1` | 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 单 rank 跑（`run_kunshan_bench.sh mixed_bicg` 或 `run_qcu_bistabcg_mixed.sh`）；4-rank 混合用 two-stage + `PYQCU_MG_COARSE_C64=1`（in-run） |
 | `srun: error: Unable to confirm allocation for job ...: Socket timed out on send/recv operation` | Slurm 控制器/steps 瞬时超时，worker 未启动（不是求解失败） | 重跑该臂；不要把该 FAIL 当数值结果 |
+| bash 脚本报 `stout_flag[@]: unbound variable` / `args[@]: unbound variable`（计算节点 bash 4.2 + `set -u`） | bash 4.2 把空数组 `"${arr[@]}"` 当未绑定变量 | 用 `${arr[@]+"${arr[@]}"}`，或只在非空时展开 |
 | 4-rank PyQCU 慢到 ~10 s，报告 `affinity_cpus` 全是 `[0]` | batch 脚本内 `mpirun` 继承了 batch step 的单 CPU cpuset | 用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；全 `[0]` 的 4-rank 结果作废 |
 | 登录节点 `rocm-smi` 无设备 | 登录节点无 DCU | 提交 `kshdnormal`，不要据此判定设备故障 |
 | `get hyhal driver version error!` | 登录节点无 DCU，libhyhal 探测失败 | 正常噪声 |
@@ -427,9 +428,16 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、
     Ritz 8.45e-4）；10 步 stout 的 `U†U−I` ~5e-10，单位性阈值用 1e-7；
     L48 point 源 h5 sha `f0aebb59…`、npy sha `8ef6efd3…`。
-  - 1-DCU tune/迭代/stout 冒烟 `131323324`（PD）；6 格矩阵脚本
-    `run_kunshan_matrix.sh l24|l32` 已就绪（每格 `--no-solution-output`
-    避免每 run 写 solution.h5）。
+  - 1-DCU tune/迭代/stout 冒烟 `131323324` COMPLETED（8³×16 子体积）：
+    c64 tune 选 `bicgstab`（0.0187 s，14 it/解，真残差 2.376e-7）；
+    c128 + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` +
+    `--stout-already-applied` 选 `fgmres-mu24`（0.1196 s，8 it/解，
+    真残差 5.458e-11）；报告含 11 个 tune 候选与 `iterations_per_solve`；
+    affinity `[8,9,10,11]`（wrapper 传 `--cpus-per-task=$SLURM_CPUS_PER_TASK`
+    后 4 核/任务）。6 格矩阵 `run_kunshan_matrix.sh l24|l32` 用
+    `--no-solution-output` 避免每 run 写 solution.h5；`131323559`
+    因 bash 4.2 空数组 `"${arr[@]}"` + `set -u` 失败，已修并重提
+    `131324513`（PD）。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档。
 

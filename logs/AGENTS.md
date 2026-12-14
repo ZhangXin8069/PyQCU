@@ -2050,3 +2050,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 最佳 MG 层级更正与 pyqcu.tools.tune 接入、每解迭代字段、stout-already-applied、wall/laplace-eigen/stout 输入与 L48 源准备、作业队列状态
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 01:59:42 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（满血 QUDA 构建经验入 skill、冒烟、矩阵修复）
+- 日志文件: logs/v20261215015942.txt
+- 文件大小: 5345 bytes
+- 触发原因: 一般记录
+- 关键内容: 满血 QUDA/DCU 构建树记录入 references/quda-dcu-full-build.md（DTK 25.04.4、gfx906、precision 14、MG nvec 6/24/32、3 补丁、double-MG 边界）；tune/迭代/stout 冒烟 PASS；矩阵 bash 4.2 空数组修复并重提
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

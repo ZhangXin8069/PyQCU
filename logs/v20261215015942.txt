@@ -1,0 +1,30 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-15 01:59:42 +0800
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（满血 QUDA 构建经验入 skill、冒烟、矩阵修复）
+触发原因: 一般记录
+摘要: 满血 QUDA/DCU 构建树记录入 references/quda-dcu-full-build.md（DTK 25.04.4、gfx906、precision 14、MG nvec 6/24/32、3 补丁、double-MG 边界）；tune/迭代/stout 冒烟 PASS；矩阵 bash 4.2 空数组修复并重提
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+
+### 2026-12-15 01:45-02:00 — 满血 QUDA（DCU）构建经验入 skill、冒烟通过、矩阵修复
+
+- **满血 QUDA/DCU 构建树**（只读检查 `/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac`）：
+  - 源码 `quda/`：remote `https://github.com/lattice/quda.git`，HEAD `c8e10c3cb`（describe `devel-pre-merge-1-25-22-4551-gc8e10c3cb-dirty`），版本串 `1.1.0-d615172-dirty-gfx906`；3 个未提交修改：
+    `cmake/find_target_cuda_dependencies.cmake` 删 `enable_language(CUDA)`、
+    `cmake/find_target_hip_dependencies.cmake` 删 `enable_language(HIP)`、
+    `lib/targets/hip/quda_api.cpp` 的 `qudaLaunchKernel` 先查 `hipFuncAttributes`，`tp.block` 线程数 > `maxThreadsPerBlock` 时返回 `hipErrorLaunchFailure` 再 `hipLaunchKernel`。
+  - 脚本：`build.sh`（`SHARED_LIBS=ON, GPU_ARCH=gfx906, OFFLINE=1, JOBS=32, BUILD_PYQUDA=2`；`BUILD_PYQUDA` 块启 `QUDA_CLOVER_WILSON/STAGGERED/MULTIGRID=ON`、`QUDA_CLOVER_DYNAMIC=OFF`、`BUILD_QUDA_MPI=2`）；`build_common.sh` 的 `build_quda` 统一 `-DQUDA_DIRAC_DEFAULT_OFF=ON`、`-DQUDA_GPU_ARCH=${GPU_ARCH}`、`-DQUDA_CLOVER_DYNAMIC/RECONSTRUCT`、`-DQUDA_MULTIGRID`；`quda-mpi-gfx906` 额外 `-DQUDA_TARGET_TYPE=HIP -DQUDA_MAX_KERNEL_ARG_SIZE=0 -DQUDA_MPI=ON`；离线 CPM `CPM_0.40.2.cmake`（sha `c8cdc32c…`）与 Eigen 包 `e67c494c…tar.bz2`（sha `98d24493…`）按 sha256 预放；`sub.sh` 原模板 1 节点/4 tasks/7 CPU/4 DCU/100G。
+  - 生效配置：`QUDA_PRECISION=14`（`HALF;SINGLE;DOUBLE`）、`QUDA_MULTIGRID=ON`、`QUDA_MULTIGRID_NVEC_LIST=6,24,32`、`QUDA_MULTIGRID_MRHS_LIST=16`、`QUDA_MAX_MULTI_RHS=16`、`QUDA_MAX_MULTI_BLAS_N=4`、`QUDA_DIRAC_WILSON/CLOVER/STAGGERED/LAPLACE/COVDEV=ON`、`DOMAIN_WALL/TWISTED_*=OFF`、`QUDA_CLOVER_DYNAMIC/RECONSTRUCT=OFF`、`QUDA_RECONSTRUCT=7`、`QUDA_MPI=ON`、`QUDA_QMP/QIO=OFF`、`QUDA_INTERFACE_MILC/QDP=ON`、`QUDA_BUILD_NATIVE_FFT/LAPACK=ON`、`QUDA_CLOVER_CHOLESKY_PROMOTE=ON`、`QUDA_BLAS_PREFETCH_TYPE=THREAD`。
+  - 已安装库：`install/quda-mpi-gfx906/lib/libquda.so` 354,781,096 B sha `904e2acb…`；`build.log` 与 `readelf -d` 显示 DTK **25.04.4** `dcc`（Clang 17.0.0）+ hpcx 2.11.0/gcc-7.3.1 + devtoolset-7，GPU 架构 gfx906；RUNPATH 指 dtk-25.04.4。**陷阱**：当前 `build/quda-mpi-gfx906/CMakeCache.txt`（Jul 29 重配）显示 DTK 26.04 与 `gfx906;gfx926;gfx928;gfx936;gfx938`，不是已安装库；重配需加载 DTK 25.04.4 并显式 `-DQUDA_GPU_ARCH=gfx906`。
+  - double MG 边界：`quda/include/multigrid.h` 的 `//#define GPU_MULTIGRID_DOUBLE` 在 `#ifdef HOST_DEBUG` 内；共享 lib `strings` 含 `Double precision multigrid has not been enabled` 与 `Multigrid not supported in double precision`，c128 MG 只能走混合精度（double 外层 + single MG）。要真正 double MG：把 `#define GPU_MULTIGRID_DOUBLE` 移出 HOST_DEBUG，并关闭 `QUDA_DIRAC_STAGGERED`/`QUDA_DIRAC_DOMAIN_WALL`（历史日志 v202612072035/作业 75226102：staggered coarse-op 模板编译失败），重建后用 `strings` 验证；共享树只读，复制到 `data/**` 重建。
+  - 写入：`skills/pyqcu-env-kunshan/references/quda-dcu-full-build.md`（完整脚本/选项/补丁/重建步骤/陷阱）；`SKILL.md` 硬约束 5 + 新「满血 QUDA（DCU）配置经验」节 + 读取分支；`AGENTS.md` 读取分支；任务书 §2 QUDA 行加链接。提交 `dfefd22d`。
+- **1-DCU 冒烟 `131323324`（8³×16 子体积，1 rank）COMPLETED（00:03:03）**：
+  - c64 tune PASS：选 `bicgstab`（0.0187 s，14 it，1 it/解，真残差 2.376e-7，stout nstep 0，already_applied false）；
+  - c128 + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` + `--stout-already-applied` PASS：选 `fgmres-mu24`（0.1196 s，8 it，1 it/解，真残差 5.458e-11，`stout={nstep:1,rho:0.125,dir_ignore:4,already_applied:true}`，affinity `[8,9,10,11]`，OMP 1）；报告含 11 个 tune 候选的 `tuning` 与 `iterations_per_solve`；验证了 `--tune-solver`、每解迭代字段、in-run、`--stout-already-applied` 与 4 核绑定（wrapper `--cpus-per-task=$SLURM_CPUS_PER_TASK`）。
+  - 冒烟脚本在提交后修正了 `--tune-cache` 与 `--report` 同路径问题（已运行作业用旧路径但报告/tuning 有效）。
+- **L24 六格矩阵 `131323559` FAILED（00:00:02）**：bash 4.2 + `set -u` 下空数组 `"${stout_flag[@]}"` 报 unbound variable；已改为 `local -a extra=()` + `${extra[@]+"${extra[@]}"}`（并同样修 `srun_mpi_wrapper.sh` 的 `args` 展开），重提 `131324513`（PD）。
+- `131314379` L24 best-MG 已取消，其 raw_point best-MG tune 合并进矩阵 raw_point 格（同一输入），避免重复排队。
+- 当前队列：`131324513` PD (Priority)。共享集群 load 高；等待通知继续 L32/L48、QUDA MG 对照与矩阵剩余格。
