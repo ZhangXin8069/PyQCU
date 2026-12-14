@@ -43,7 +43,13 @@ inline bool use_block_dslash(int64_t half_sites) {
   static const int64_t minimum_half_sites = [] {
     const char *text = std::getenv("KUPL_BLOCK_DSLASH_MIN_HALF_SITES");
     if (text == nullptr || *text == '\0') {
-      return int64_t{65536};
+      // 32768: the L24 production 8-rank 2x2x2x1 local slab is
+      // 12x12x12x64 / 2 = 55296 half-sites.  With the old 65536 floor it
+      // fell into the scalar per-site path; the block/lane kernel measured
+      // 29.89 -> 26.08 s MG solve wall (-12.8%, 49 cycles, residual
+      // 3.969e-10 PASS) on the same fixed inputs.  32-rank t-only volumes
+      // (half-sites 13824) stay on the scalar path.
+      return int64_t{32768};
     }
     char *end = nullptr;
     const long long value = std::strtoll(text, &end, 10);

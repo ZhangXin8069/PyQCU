@@ -172,27 +172,38 @@ void mg_dot_many(const std::vector<std::vector<Complex<Real>>> &lefts,
   const int64_t count = static_cast<int64_t>(right.size());
   const int64_t chunk = omp_chunk<Real>(count);
   std::vector<Real> local(static_cast<std::size_t>(2 * n), Real(0));
-  for (int slot = 0; slot < n; ++slot) {
-    const std::vector<Complex<Real>> &other =
-        lefts[static_cast<std::size_t>(slot)];
-    Real real_part = 0;
-    Real imag_part = 0;
-    // out[slot] = lefts[slot]^H right, the same convention as mg_dot (which
-    // conjugates its LEFT argument).  Arnoldi needs h_ij = <v_i, w> = v_i^H w, so
-    // the basis goes on the left; passing the image on the left instead yields
-    // conj(h_ij), and a conjugated Hessenberg makes the least-squares update
-    // wrong while still producing plausible-looking numbers - which is exactly
-    // how the first FGMRES run failed to converge.
-#pragma omp parallel for schedule(static, chunk) reduction(+ : real_part, imag_part)
+  // Single pass over right and all n left vectors: the old slot-by-slot loop
+  // re-read the 10 MB right vector n times and forked/exited an OpenMP team
+  // for every slot.  Per-element arithmetic per slot is unchanged (each
+  // partial accumulates in ascending index order before the final merge).
+  const int threads = std::max(1, omp_get_max_threads());
+  std::vector<std::vector<Real>> partial(
+      static_cast<std::size_t>(threads),
+      std::vector<Real>(static_cast<std::size_t>(2 * n), Real(0)));
+#pragma omp parallel num_threads(threads)
+  {
+    const int tid = omp_get_thread_num();
+    std::vector<Real> &mine = partial[static_cast<std::size_t>(tid)];
+#pragma omp for schedule(static, chunk)
     for (int64_t index = 0; index < count; ++index) {
-      const Complex<Real> product =
-          std::conj(other[static_cast<std::size_t>(index)]) *
-          right[static_cast<std::size_t>(index)];
-      real_part += product.real();
-      imag_part += product.imag();
+      const auto k = static_cast<std::size_t>(index);
+      const Complex<Real> b = right[k];
+      for (int slot = 0; slot < n; ++slot) {
+        const Complex<Real> &a =
+            lefts[static_cast<std::size_t>(slot)][k];
+        mine[static_cast<std::size_t>(2 * slot)] +=
+            a.real() * b.real() + a.imag() * b.imag();
+        mine[static_cast<std::size_t>(2 * slot + 1)] +=
+            a.real() * b.imag() - a.imag() * b.real();
+      }
     }
-    local[static_cast<std::size_t>(2 * slot)] = real_part;
-    local[static_cast<std::size_t>(2 * slot + 1)] = imag_part;
+  }
+  for (int tid = 0; tid < threads; ++tid) {
+    const std::vector<Real> &part = partial[static_cast<std::size_t>(tid)];
+    for (int slot = 0; slot < 2 * n; ++slot) {
+      local[static_cast<std::size_t>(slot)] +=
+          part[static_cast<std::size_t>(slot)];
+    }
   }
   if (distributed) {
     std::vector<Real> global(static_cast<std::size_t>(2 * n), Real(0));
@@ -530,9 +541,31 @@ public:
     require_correction_ = mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION");
     level_iterations_.assign(static_cast<std::size_t>(num_levels_), 0);
     if constexpr (std::is_same<Real, double>::value) {
+      const bool profile_setup =
+          profile_ && params_[kNodeRank] == 0;
+      const auto setup_clock = [] { return std::chrono::steady_clock::now(); };
       if (compact_fine_ && num_levels_ > 1 &&
           mg_env_enabled("PYQCU_MG_FINE64")) {
+        const auto start = setup_clock();
         setup_fine64_dispatch(std::true_type{});
+        if (profile_setup) {
+          const double elapsed =
+              std::chrono::duration<double>(setup_clock() - start).count();
+          std::fprintf(stderr,
+                       "PYQCU::KUPL::MG_SETUP_PROFILE:\n fine64_setup=%.6f\n",
+                       elapsed);
+        }
+      }
+      if (mixed_coarse_ && num_levels_ > 1) {
+        const auto start = setup_clock();
+        setup_mixed_null64_dispatch(std::true_type{});
+        if (profile_setup) {
+          const double elapsed =
+              std::chrono::duration<double>(setup_clock() - start).count();
+          std::fprintf(stderr,
+                       "PYQCU::KUPL::MG_SETUP_PROFILE:\n mixed_null64=%.6f\n",
+                       elapsed);
+        }
       }
     }
   }
@@ -957,6 +990,12 @@ private:
                 const std::vector<Complex<Real>> &fine) {
     MgProfileTimer timer(profile_, prof_restrict_seconds_);
     ++prof_restrict_calls_;
+    if constexpr (std::is_same<Real, double>::value) {
+      if (mixed_coarse_ && parent == 0) {
+        mixed_restrict64(fine, coarse);
+        return;
+      }
+    }
     LegacyMgLevel<Real> &p = levels_[parent];
     LegacyMgLevel<Real> &c = levels_[parent + 1];
     set_.multigrid_restrict(
@@ -969,6 +1008,12 @@ private:
                const std::vector<Complex<Real>> &coarse) {
     MgProfileTimer timer(profile_, prof_prolong_seconds_);
     ++prof_prolong_calls_;
+    if constexpr (std::is_same<Real, double>::value) {
+      if (mixed_coarse_ && parent == 0) {
+        mixed_prolong64(coarse, fine);
+        return;
+      }
+    }
     LegacyMgLevel<Real> &p = levels_[parent];
     LegacyMgLevel<Real> &c = levels_[parent + 1];
     set_.multigrid_prolong(
@@ -1007,6 +1052,188 @@ private:
   // BiCGStab residual in place, with analytic optimal damping - which is why no
   // measurement could attribute a difference to the hardware.  That path is gone.
   // ---------------------------------------------------------------------
+
+  // Mixed hierarchy (c128 fine + c64 coarse): CUDA stores the null vectors in
+  // the child/coarse precision and its mixed_restrict_typed<float,double> /
+  // mixed_prolong_typed<double,float> cast to/from c64.  Keep a c64 copy of
+  // the child-precision basis here (halves the 212 MB/rank transfer stream and
+  // matches CUDA's coarse restrict rounding: parent fine cast to c64, float
+  // multiply/accumulate, output exact c64).  Prolongation casts the c64 basis
+  // and c64 coarse vector back to double and accumulates in double, matching
+  // CUDA's Out=double path.
+  void setup_mixed_null64_dispatch(std::true_type) {
+    const int64_t fine_volume =
+        static_cast<int64_t>(levels_[0].dims[0]) * levels_[0].dims[1] *
+        levels_[0].dims[2] * levels_[0].dims[3];
+    const int64_t count = static_cast<int64_t>(levels_[1].E) *
+                          static_cast<int64_t>(levels_[0].E) * fine_volume;
+    mixed_null64_.resize(static_cast<std::size_t>(count));
+    const Complex<Real> *source = levels_[0].null_vectors;
+    for (int64_t i = 0; i < count; ++i) {
+      mixed_null64_[static_cast<std::size_t>(i)] = Complex<float>(
+          static_cast<float>(source[i].real()),
+          static_cast<float>(source[i].imag()));
+    }
+  }
+  void setup_mixed_null64_dispatch(std::false_type) {}
+
+  void mixed_restrict64(const std::vector<Complex<Real>> &fine,
+                        std::vector<Complex<Real>> &coarse) {
+    using C = Complex<Real>;
+    using F = Complex<float>;
+    LegacyMgLevel<Real> &p = levels_[0];
+    LegacyMgLevel<Real> &c = levels_[1];
+    const int E = c.E;
+    const int e = p.E;
+    const int Xf = p.dims[0];
+    const int Yf = p.dims[1];
+    const int Zf = p.dims[2];
+    const int Tf = p.dims[3];
+    const int Xc = c.dims[0];
+    const int Yc = c.dims[1];
+    const int Zc = c.dims[2];
+    const int Tc = c.dims[3];
+    const int bx = Xf / Xc;
+    const int by = Yf / Yc;
+    const int bz = Zf / Zc;
+    const int bt = Tf / Tc;
+    const int64_t fine_volume =
+        static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+    const int64_t coarse_volume =
+        static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+    coarse.assign(static_cast<std::size_t>(E) * coarse_volume, C(0));
+    const F *null_data = mixed_null64_.data();
+#pragma omp parallel for schedule(static)
+    for (int E_idx = 0; E_idx < E; ++E_idx) {
+      std::vector<F> sum(static_cast<std::size_t>(coarse_volume), F(0));
+      for (int e_idx = 0; e_idx < e; ++e_idx) {
+        const F *null_slice =
+            null_data +
+            (static_cast<int64_t>(E_idx) * e + e_idx) * fine_volume;
+        const C *fine_slice =
+            fine.data() + static_cast<int64_t>(e_idx) * fine_volume;
+        int64_t cursor = 0;
+        for (int xc = 0; xc < Xc; ++xc) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int x = xc * bx + dx;
+            for (int yc = 0; yc < Yc; ++yc) {
+              for (int dy = 0; dy < by; ++dy) {
+                const int y = yc * by + dy;
+                for (int zc = 0; zc < Zc; ++zc) {
+                  for (int dz = 0; dz < bz; ++dz) {
+                    const int z = zc * bz + dz;
+                    for (int tc = 0; tc < Tc; ++tc) {
+                      for (int dt = 0; dt < bt; ++dt) {
+                        const int t = tc * bt + dt;
+                        const int64_t fine_site =
+                            ((static_cast<int64_t>(x) * Yf + y) * Zf + z) *
+                                Tf +
+                            t;
+                        const int64_t coarse_site =
+                            ((static_cast<int64_t>(xc) * Yc + yc) * Zc +
+                             zc) *
+                                Tc +
+                            tc;
+                        const F &projector = null_slice[cursor++];
+                        const C &vin = fine_slice[fine_site];
+                        const F v(static_cast<float>(vin.real()),
+                                  static_cast<float>(vin.imag()));
+                        sum[static_cast<std::size_t>(coarse_site)] += F(
+                            projector.real() * v.real() +
+                                projector.imag() * v.imag(),
+                            projector.real() * v.imag() -
+                                projector.imag() * v.real());
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      C *out_E = coarse.data() + static_cast<int64_t>(E_idx) * coarse_volume;
+      for (int64_t site = 0; site < coarse_volume; ++site) {
+        const F &value = sum[static_cast<std::size_t>(site)];
+        out_E[site] = C(static_cast<Real>(value.real()),
+                        static_cast<Real>(value.imag()));
+      }
+    }
+  }
+
+  void mixed_prolong64(const std::vector<Complex<Real>> &coarse,
+                       std::vector<Complex<Real>> &fine) {
+    using C = Complex<Real>;
+    using F = Complex<float>;
+    LegacyMgLevel<Real> &p = levels_[0];
+    LegacyMgLevel<Real> &c = levels_[1];
+    const int E = c.E;
+    const int e = p.E;
+    const int Xf = p.dims[0];
+    const int Yf = p.dims[1];
+    const int Zf = p.dims[2];
+    const int Tf = p.dims[3];
+    const int Xc = c.dims[0];
+    const int Yc = c.dims[1];
+    const int Zc = c.dims[2];
+    const int Tc = c.dims[3];
+    const int bx = Xf / Xc;
+    const int by = Yf / Yc;
+    const int bz = Zf / Zc;
+    const int bt = Tf / Tc;
+    const int64_t fine_volume =
+        static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+    const int64_t coarse_volume =
+        static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+    fine.assign(static_cast<std::size_t>(e) * fine_volume, C(0));
+    const F *null_data = mixed_null64_.data();
+#pragma omp parallel for schedule(static)
+    for (int e_idx = 0; e_idx < e; ++e_idx) {
+      C *out_col = fine.data() + static_cast<int64_t>(e_idx) * fine_volume;
+      for (int E_idx = 0; E_idx < E; ++E_idx) {
+        const F *null_slice =
+            null_data +
+            (static_cast<int64_t>(E_idx) * e + e_idx) * fine_volume;
+        const C *coarse_slice =
+            coarse.data() + static_cast<int64_t>(E_idx) * coarse_volume;
+        int64_t cursor = 0;
+        for (int xc = 0; xc < Xc; ++xc) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int x = xc * bx + dx;
+            for (int yc = 0; yc < Yc; ++yc) {
+              for (int dy = 0; dy < by; ++dy) {
+                const int y = yc * by + dy;
+                for (int zc = 0; zc < Zc; ++zc) {
+                  for (int dz = 0; dz < bz; ++dz) {
+                    const int z = zc * bz + dz;
+                    for (int tc = 0; tc < Tc; ++tc) {
+                      for (int dt = 0; dt < bt; ++dt) {
+                        const int t = tc * bt + dt;
+                        const int64_t fine_site =
+                            ((static_cast<int64_t>(x) * Yf + y) * Zf + z) *
+                                Tf +
+                            t;
+                        const int64_t coarse_site =
+                            ((static_cast<int64_t>(xc) * Yc + yc) * Zc +
+                             zc) *
+                                Tc +
+                            tc;
+                        const F &value = null_slice[cursor++];
+                        const C projector(static_cast<Real>(value.real()),
+                                          static_cast<Real>(value.imag()));
+                        out_col[fine_site] += multiply_complex(
+                            projector, coarse_slice[coarse_site]);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 
   // nu_pre steps, same parameter and same default as CUDA
   // (_MG_MU_PRE_, default 4 at lattice_clover_multigrid.h:5293).
@@ -1154,8 +1381,12 @@ private:
   template <typename OtherReal>
   static void cast_field(const std::vector<Complex<Real>> &source,
                          std::vector<Complex<OtherReal>> &target) {
+    const int64_t count = static_cast<int64_t>(source.size());
     target.resize(source.size());
-    for (std::size_t i = 0; i < source.size(); ++i) {
+    const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t index = 0; index < count; ++index) {
+      const auto i = static_cast<std::size_t>(index);
       target[i] = Complex<OtherReal>(
           static_cast<OtherReal>(source[i].real()),
           static_cast<OtherReal>(source[i].imag()));
@@ -1165,8 +1396,12 @@ private:
   template <typename OtherReal>
   static void cast_field(const std::vector<Complex<OtherReal>> &source,
                          std::vector<Complex<Real>> &target) {
+    const int64_t count = static_cast<int64_t>(source.size());
     target.resize(source.size());
-    for (std::size_t i = 0; i < source.size(); ++i) {
+    const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t index = 0; index < count; ++index) {
+      const auto i = static_cast<std::size_t>(index);
       target[i] = Complex<Real>(
           static_cast<Real>(source[i].real()),
           static_cast<Real>(source[i].imag()));
@@ -1175,6 +1410,8 @@ private:
 
   void fine64_dslash(std::vector<Complex<float>> &out,
                      const std::vector<Complex<float>> &in) {
+    MgProfileTimer timer(profile_, prof_fine64_dslash_seconds_);
+    ++prof_fine64_dslash_calls_;
     fine64_set_->clover_bistabcg_dslash(
         out.data(), in.data(), fine64_gauge_.data(), fine64_even_.data(),
         fine64_odd_.data(), fine64_even_inv_.data(), fine64_odd_inv_.data());
@@ -1238,23 +1475,58 @@ private:
         new LatticeSet<float>(params64.data(), argv64.data(), set_ptrs_));
     const auto *gauge_in = static_cast<const Complex<Real> *>(gauge_);
     fine64_gauge_.resize(static_cast<std::size_t>(gauge_count));
+#pragma omp parallel for schedule(static)
     for (int64_t i = 0; i < gauge_count; ++i) {
       fine64_gauge_[static_cast<std::size_t>(i)] = Complex<float>(
           static_cast<float>(gauge_in[i].real()),
           static_cast<float>(gauge_in[i].imag()));
     }
-    fine64_even_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
-    fine64_even_inv_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
-    fine64_odd_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
-    fine64_odd_inv_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
-    params64[kParity] = 0;
-    fine64_set_->update_params(params64.data());
-    fine64_set_->clovers(fine64_even_.data(), fine64_even_inv_.data(),
-                         fine64_gauge_.data());
-    params64[kParity] = 1;
-    fine64_set_->update_params(params64.data());
-    fine64_set_->clovers(fine64_odd_.data(), fine64_odd_inv_.data(),
-                         fine64_gauge_.data());
+    // CUDA's setup_fine64 (lattice_clover_multigrid.h:1409-1420) builds only
+    // the parity the odd-Schur preconditioner reads: the target-parity Clover
+    // term and the other-parity inverse.  Calling clovers() for both parities
+    // computed the target-parity inverse too (unused) and cost ~0.6 s at L24;
+    // keep the same production arrays and skip that inversion.
+    const int target = params_[kParity] & 1;
+    const int other = 1 - target;
+    auto &term_target = target == 0 ? fine64_even_ : fine64_odd_;
+    auto &term_other = other == 0 ? fine64_even_ : fine64_odd_;
+    auto &inv_other = other == 0 ? fine64_even_inv_ : fine64_odd_inv_;
+    auto &inv_target = target == 0 ? fine64_even_inv_ : fine64_odd_inv_;
+    term_target.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    inv_other.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    term_other.clear();
+    inv_target.clear();
+    // The caller already built the c128 Clover terms for both parities.  The
+    // mirror only reads clover[target] and inverse[other]; casting those two
+    // arrays to c64 is ~0.5 s cheaper at L24 than recomputing Clover + inverse
+    // in float, and differs from the float recomputation only by c64 rounding
+    // of the preconditioner.  Fall back to the float recomputation if the
+    // caller left either pointer null.
+    const auto *term_source = static_cast<const Complex<Real> *>(
+        target == 0 ? clover_even_ : clover_odd_);
+    const auto *inv_source = static_cast<const Complex<Real> *>(
+        other == 0 ? clover_even_inv_ : clover_odd_inv_);
+    if (term_source != nullptr && inv_source != nullptr) {
+#pragma omp parallel for schedule(static)
+      for (int64_t i = 0; i < clover_count; ++i) {
+        const auto index = static_cast<std::size_t>(i);
+        term_target[index] = Complex<float>(
+            static_cast<float>(term_source[i].real()),
+            static_cast<float>(term_source[i].imag()));
+        inv_other[index] = Complex<float>(
+            static_cast<float>(inv_source[i].real()),
+            static_cast<float>(inv_source[i].imag()));
+      }
+    } else {
+      term_other.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+      params64[kParity] = other;
+      fine64_set_->update_params(params64.data());
+      fine64_set_->clovers(term_other.data(), inv_other.data(),
+                           fine64_gauge_.data());
+      params64[kParity] = target;
+      fine64_set_->update_params(params64.data());
+      fine64_set_->clover(term_target.data(), fine64_gauge_.data());
+    }
     params64[kParity] = params_[kParity];
     fine64_set_->update_params(params64.data());
     fine64_x_.assign(static_cast<std::size_t>(vector_count), Complex<float>(0));
@@ -1307,16 +1579,21 @@ private:
         // as cast(in) - S64 x in c64 and cast both back to T.  With mu_pre=0
         // this still rounds the residual through c64, exactly like CUDA's
         // fine64_pre_smooth + fine64_residual pair.
-        cast_field(in, fine64_rhs_);
-        fine64_r_ = fine64_rhs_;
         std::fill(fine64_x_.begin(), fine64_x_.end(), Complex<float>(0));
-        mr_smooth_fine64(mu_pre_steps());
-        fine64_dslash(fine64_v_, fine64_x_);
-        for (std::size_t i = 0; i < fine64_r_.size(); ++i) {
-          fine64_r_[i] = fine64_rhs_[i] - fine64_v_[i];
+        const int pre_steps = mu_pre_steps();
+        if (pre_steps > 0) {
+          cast_field(in, fine64_rhs_);
+          fine64_r_ = fine64_rhs_;
+          mr_smooth_fine64(pre_steps);
+          fine64_dslash(fine64_v_, fine64_x_);
+          for (std::size_t i = 0; i < fine64_r_.size(); ++i) {
+            fine64_r_[i] = fine64_rhs_[i] - fine64_v_[i];
+          }
+          cast_field(fine64_x_, fine.x);
+          cast_field(fine64_r_, fine.r);
         }
-        cast_field(fine64_x_, fine.x);
-        cast_field(fine64_r_, fine.r);
+        // With zero pre-smoothing fine.x/fine.r are already zero/in and
+        // S*0 == 0, so no fine64 dslash or cast round trip is needed.
       } else {
         fine_pre_smooth();
       }
@@ -1342,6 +1619,8 @@ private:
       if (coarse_projection) {
         coarse_correction = child.rhs;
       } else {
+        MgProfileTimer cycle_timer(profile_, prof_coarse_solve_seconds_);
+        ++prof_coarse_solve_calls_;
         cycle(1, child.rhs, coarse_correction, cycle_kind_);
       }
       prolong(0, fine.correction, coarse_correction);
@@ -1438,15 +1717,19 @@ private:
           // T, then mu_post MR steps in c64 (fine64_post_smooth).
           cast_field(fine.x, fine64_x_);
           fine64_dslash(fine64_v_, fine64_x_);
-          cast_field(fine64_v_, fine.v);
           const int64_t count = static_cast<int64_t>(fine.x.size());
           const int64_t chunk = omp_chunk<Real>(count);
 #pragma omp parallel for schedule(static, chunk)
           for (int64_t index = 0; index < count; ++index) {
             const auto i = static_cast<std::size_t>(index);
-            fine.r[i] = in[i] - fine.v[i];
+            const Complex<float> &v = fine64_v_[i];
+            const Complex<Real> residual = in[i] - Complex<Real>(
+                                                       static_cast<Real>(v.real()),
+                                                       static_cast<Real>(v.imag()));
+            fine64_r_[i] = Complex<float>(
+                static_cast<float>(residual.real()),
+                static_cast<float>(residual.imag()));
           }
-          cast_field(fine.r, fine64_r_);
           mr_smooth_fine64(mu_post);
           cast_field(fine64_x_, fine.x);
         } else {
@@ -1822,13 +2105,21 @@ private:
         std::vector<C> projections;
         mg_dot_many(V, image, j + 1, distributed_, projections);
         for (int i = 0; i <= j; ++i) {
-          const C h = projections[static_cast<std::size_t>(i)];
-          hessenberg[hindex(i, j)] = h;
+          hessenberg[hindex(i, j)] = projections[static_cast<std::size_t>(i)];
+        }
+        // Fuse the j+1 modified-Gram-Schmidt updates into one image pass.
+        // Subtracting V[0..j] in ascending order per element is identical to
+        // the per-basis loops, while avoiding j+1 read/write sweeps of the
+        // 10 MB image vector.
 #pragma omp parallel for schedule(static, chunk)
-          for (int64_t index = 0; index < count; ++index) {
-            const auto k = static_cast<std::size_t>(index);
-            image[k] -= h * V[static_cast<std::size_t>(i)][k];
+        for (int64_t index = 0; index < count; ++index) {
+          const auto k = static_cast<std::size_t>(index);
+          C value = image[k];
+          for (int i = 0; i <= j; ++i) {
+            value -= projections[static_cast<std::size_t>(i)] *
+                     V[static_cast<std::size_t>(i)][k];
           }
+          image[k] = value;
         }
         const Real next = std::sqrt(mg_norm2(image, distributed_));
         hessenberg[hindex(j + 1, j)] = C(next, 0);
@@ -2894,6 +3185,7 @@ private:
       std::vector<Complex<Real>> correction;
       const bool coarse_ok = bicgstab_coarse64(rhs, correction,
                                                state.tolerance);
+      prof_coarse64_iterations_ += last_coarse64_iterations_;
       out = std::move(correction);
       if (params_[kVerbose] != 0) {
         std::fprintf(
@@ -3262,6 +3554,26 @@ private:
         static_cast<long long>(prof_coarse_correction_calls_),
         prof_prepare_seconds_, prof_store_seconds_,
         prof_full_residual_seconds_);
+    std::fprintf(
+        stderr,
+        "PYQCU::KUPL::MG_PROFILE_FINE64:\n fine64_dslash=%.6f "
+        "fine64_calls=%lld coarse_solve=%.6f coarse_solve_calls=%lld\n",
+        prof_fine64_dslash_seconds_,
+        static_cast<long long>(prof_fine64_dslash_calls_),
+        prof_coarse_solve_seconds_,
+        static_cast<long long>(prof_coarse_solve_calls_));
+    if (fine64_enabled_ && fine64_set_ != nullptr) {
+      const auto counters = fine64_set_->dslash_profile_counters();
+      std::fprintf(
+          stderr,
+          "PYQCU::KUPL::MG_PROFILE_FINE64_DSLASH:\n halo=%.6f interior=%.6f "
+          "wait=%.6f boundary=%.6f calls=%lld opt_dslash=%.6f/%lld "
+          "opt_clover=%.6f/%lld coarse64_iters=%lld\n",
+          counters.halo, counters.interior, counters.wait, counters.boundary,
+          counters.calls, counters.opt_dslash, counters.opt_dslash_calls,
+          counters.opt_clover, counters.opt_clover_calls,
+          static_cast<long long>(prof_coarse64_iterations_));
+    }
   }
 
   LatticeSetBase &set_;
@@ -3285,6 +3597,7 @@ private:
   std::vector<Complex<float>> fine64_x_;
   std::vector<Complex<float>> fine64_r_;
   std::vector<Complex<float>> fine64_v_;
+  std::vector<Complex<float>> mixed_null64_;
   long long coarse64_set_ptrs_addr_ = 0;
   long long coarse64_params_addr_ = 0;
   int last_coarse64_iterations_ = 0;
@@ -3333,6 +3646,11 @@ private:
   double prof_prepare_seconds_ = 0;
   double prof_store_seconds_ = 0;
   double prof_full_residual_seconds_ = 0;
+  double prof_fine64_dslash_seconds_ = 0;
+  double prof_coarse_solve_seconds_ = 0;
+  long long prof_coarse64_iterations_ = 0;
+  int64_t prof_fine64_dslash_calls_ = 0;
+  int64_t prof_coarse_solve_calls_ = 0;
   int64_t prof_fine_apply_calls_ = 0;
   int64_t prof_coarse_apply_calls_ = 0;
   int64_t prof_restrict_calls_ = 0;
@@ -3409,9 +3727,19 @@ void clover_multigrid_solve(
                         clover_odd, clover_even_inv, clover_odd_inv);
     return;
   }
+  const auto construct_start = std::chrono::steady_clock::now();
   LegacyCloverMultigrid<Real> solver(
       set, gauge, clover_even, clover_odd, clover_even_inv, clover_odd_inv,
       fermion_in, set_ptrs, params);
+  if (std::getenv("PYQCU_KUPL_MG_PROFILE") != nullptr &&
+      params[kNodeRank] == 0) {
+    const double construct_seconds =
+        std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - construct_start).count();
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::MG_SETUP_PROFILE:\n construct=%.6f\n",
+                 construct_seconds);
+  }
   solver.solve(fermion_out, params[kUseInitialGuess] != 0);
 }
 

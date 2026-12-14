@@ -193,6 +193,30 @@ public:
     return static_cast<double>(parameters_.reals[index]);
   }
   int iterations() const override { return last_iterations_; }
+  struct DslashProfileCounters {
+    double halo = 0;
+    double interior = 0;
+    double wait = 0;
+    double boundary = 0;
+    double opt_dslash = 0;
+    double opt_clover = 0;
+    long long calls = 0;
+    long long opt_dslash_calls = 0;
+    long long opt_clover_calls = 0;
+  };
+  DslashProfileCounters dslash_profile_counters() const {
+    DslashProfileCounters out;
+    out.halo = prof_dslash_halo_seconds_;
+    out.interior = prof_dslash_interior_seconds_;
+    out.wait = prof_dslash_wait_seconds_;
+    out.boundary = prof_dslash_boundary_seconds_;
+    out.opt_dslash = prof_opt_dslash_seconds_;
+    out.opt_clover = prof_opt_clover_seconds_;
+    out.calls = prof_dslash_calls_;
+    out.opt_dslash_calls = prof_opt_dslash_calls_;
+    out.opt_clover_calls = prof_opt_clover_calls_;
+    return out;
+  }
 
 private:
   LatticeGeometry geometry_;

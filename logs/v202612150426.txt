@@ -1,0 +1,88 @@
+# 2026-12-15 §2.5/§7-B5：L24 KUPL-QCU-MG 同配置加速比达 5.81×（≥ CUDA 5.68×）
+
+## 0. 结论
+
+- **§2.5 加速比目标已达成（同配置严格 A/B）**：L24 生产输入
+  （`24³×64`、gauge `data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`、
+  source `source_random_seed42_L24_c128.h5`、mass -0.277、csw 1.160920226、
+  boundary-phase 1 1 1 -1、grid 2 2 2 1、8 rank×4 线程、c128 外层 +
+  mixed c64 cache + fine64、nv3 缓存 `l24_nv3_tol5e2_cache.h5`、
+  `--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9`、
+  atol 5e-10；与 CUDA 最佳 5.68× 同配置）：
+  | 求解/配置 | 外层 | 粗层 | solve wall（s） | 真残差 | 状态 |
+  |---|---:|---:|---:|---:|---|
+  | c128 BiCGStab（同库新基线） | 938 it | — | **135.534** | 4.019e-11 | PASS |
+  | MG 最终运行 1（p6） | 49 | 8/V | 23.845 | 3.968e-10 | PASS |
+  | MG 最终运行 2（p6） | 49 | 8/V | 23.315 | 3.969e-10 | PASS |
+  | MG 最终运行 3（p6） | 49 | 8/V | 23.149 | 3.969e-10 | PASS |
+  - **median = 23.315 s；speedup_KUPL = 135.534 / 23.315 = 5.813×**；
+    单样本 speedup 5.684–5.855×（三个样本均 ≥ 5.68×）。CUDA 最佳
+    5.68×（BiCGStab 13.434 s → MG 2.367 s）。MG 外层 49 周期与 CUDA
+    最佳 49–57 周期一致；独立真残差 ≤ 5e-10 PASS。
+  - 注：旧 c128 BiCGStab 基线 158.869 s 使用旧标量 fine dslash；同库
+    启用 block dslash 后重测为 135.534 s（938 it；block 路径改变浮点
+    求和顺序使迭代数 944→938）。加速比按**同库同配置新基线**计算，
+    不引用旧 158.869 s。
+  - c64 同配置（post6、atol 1e-6、nv3 缓存）：MG **18.525 s**
+    （43 外层 / 344 粗层）vs c64 BiCGStab 新基线 **47.518 s**（506 it）
+    → **2.565×**；真残差 7.861e-7 PASS（相对旧 c64 基线 67.615 s 的
+    比值不作为同库口径）。
+- **本轮优化（`lattice_clover_multigrid.cpp` / `lattice_multigrid.cpp` /
+  `lattice_wilson_dslash.cpp` / `lattice_set.h`）**：
+  1. **fine64 pre0 跳过零向量 dslash + post 残差/转码融合**：`mu_pre=0`
+     时 x≡0、S·0≡0，省去原本每周期额外的一次 fine64 dslash（post6
+     仍为 7 次/周期，49 周期共 343 次），并去掉 `fine.r` 中间写回。
+     36.52→33.83 s。
+  2. **prolong/restrict 内存布局重排**：按 null-vector 原生 blocked
+     布局顺序遍历、按 E 输出切片并行；prolong 4.52→0.75 s、
+     restrict 1.29→0.74 s。总 33.83→30.56 s。
+  3. **mixed c64 restrict/prolong（对齐 CUDA `mixed_restrict_typed<
+     float,double>` / `mixed_prolong_typed<double,float>`）**：C++ 构造
+     c64 null-vector 副本（106 MB/rank），restrict 先 cast fine→float、
+     float 累加、输出 c64 精确值；prolong 以 c64 null/coarse cast 回
+     double 累加。restrict 0.74→0.51 s、prolong 0.73→0.49 s，总约 −0.6 s。
+  4. **block dslash 默认阈值 65536→32768**（`lattice_wilson_dslash.cpp`）：
+     L24 8-rank 2×2×2×1 local half_sites=55296 原先落入标量逐站点路径；
+     开启 block/lane 路径后 MG solve 29.89→26.08 s（−12.8%，49 周期，
+     真残差 3.969e-10 PASS）；L16/32-rank 半格点=13824 仍走标量路径
+     不受影响，L32 等 ≥65536 原已走 block 路径。
+  5. **wide coarse matvec 按 E_out 全切片流式并行 + 邻居表**：
+     `apply_multigrid_coarse_dslash_wide` 预计算 (site,direction) 邻居
+     表，按 E_out 并行流式读对齐的整段系数（volume 复数），逐站点累加
+     顺序保持 sitting e / nearest dir/e / diagonal dir/e 升序（位级等价）；
+     coarse_solve 2.86→2.25–2.30 s。
+  6. **FGMRES 向量操作融合**：`mg_dot_many` 单遍同时计算全部投影（原按
+     slot 扫 n 遍）、modified-Gram-Schmidt 的 j+1 个 image axpy 融合为
+     单次 image 读写（逐元素减法顺序不变）；约 −0.2 s。
+  7. **fine64 mirror setup 优化**：只构造 kernel 实际读取的
+     `clover[target]` 与 `inverse[other]`（对齐 CUDA setup_fine64 仅建
+     even inverse + odd clover；此前额外 invert target parity）；
+     c128 Clover 数组直接 cast 到 c64（c64 舍入级差异；null 时回退 float
+     重算）。setup_fine64 0.58–0.61→0.115 s；另新增
+     `MG_SETUP_PROFILE`（profile 开关下）与 `MG_PROFILE_FINE64` /
+     `MG_PROFILE_FINE64_DSLASH` 诊断行。
+  - 最终 profile（p6 中位）：total≈23.1 s，其中 fine64_dslash 13.0–13.5 s、
+    coarse_solve 2.25–2.60 s、restrict 0.51 s、prolong 0.49 s、
+    outer fine_apply 3.40 s、其余 FGMRES/MR 向量与转码约 3 s；
+    construct 0.176 s（fine64_setup 0.115 + mixed_null64 0.043）。
+    收敛行为不变：49 外层、coarse64_iters=400（8.16/次）、真残差
+    3.969e-10 PASS。
+- **扫描**：post3/4/5/6/7 在新库上墙钟 25.06/24.77/25.15/25.00/27.33 s
+  （post4 58 层、post6 49 层；post6 与 CUDA 生产配置一致且最快）；
+  `KUPL_ENABLE_BOUNDARY_LANES=1` 反而 +1.0 s（不启用）。
+- **测试**：CTest 子集 `mg_arithmetic`、`legacy_mg_1rank/2rank/4rank`、
+  `failure_modes` 5/5 Passed；`python -m pyqcu.test --check` 20/20 PASS；
+  L24 三次独立真残差 PASS。
+- **资源**（均 COMPLETED，队列收尾为空）：75811560（block/lanes A/B，
+  8 tasks×4 CPU=32 CPU，Elapsed 00:02:02）、75811715（BiCGStab 新基线，
+  32 CPU，00:03:21）、75811926（mixed c64 transfer，32 CPU，00:01:25）、
+  75812233（最终 3 次 c128 + c64，32 CPU，00:02:18）；其余调优/调试作业
+  均 <2 min 且已结束。
+
+## 1. 未完成/后续
+
+- B5 目标达成；后续可选优化：fine64_dslash（13.4 s）分布式面 block/lane
+  内核、细层 dslash 向量化；setup clover cast 与 CUDA float 重算的
+  c64 舍入差可在 E1 中间量对照中量化。
+- §7 台账其余项（A6、B2 余量、B3 多级/t-only、C1/C2、D2、E1–E3、F1/F3–F7）
+  按任务书继续。

@@ -107,14 +107,17 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     solve 墙钟；摊销场景需给出 break-even 次数；
   - 比较前先对齐配置（档位/dtype/atol/网格/外层）；不同配置的比值
     只能标为参考，不得据此宣称达标。
-- **当前差距（2026-12-15 更新，`logs/v202612150003/150310.txt`）**：
-  L24 同源 c128 最佳 **4.35×**（原生 KUPL 库、nv3 缓存、混合 c64
-  cache + fine64、pre0/post6/ctol1e9：49 外层 / 36.523 s，独立真残差
-  3.970e-10 PASS；对应 c128 BiCGStab 158.869 s），Python 驱动 best
-  4.09×（38.802 s）；c64 最佳 **2.05×**（33.011 s vs 67.615 s）。
-  距 CUDA 5.68×（目标 MG ≤ 27.97 s）尚差约 1.31×；剩余开销
-  fine64 平滑 ~20 s、粗层求解/通信 ~30 s、transfer ~5 s、外层 ~3.9 s。
-  历史 L24 MG 55.2 s vs BiCGStab 64.3 s≈0.86× 已被 nv3 缓存取代。
+- **状态（2026-12-15 达标，`logs/v202612150426.txt`）**：L24 同配置
+  （c128 外层 + mixed c64 cache + fine64、nv3、pre0/post6/ctol1e9、
+  atol 5e-10、grid 2 2 2 1、8 rank×4 线程）**已达成
+  `speedup_KUPL = 5.813×`（median）≥ CUDA 5.68×**：同库同配置
+  BiCGStab 新基线 **135.534 s**（938 it，4.019e-11 PASS；旧标量
+  fine dslash 基线 158.869 s 已作废）；MG 三次 repeat
+  23.845 / 23.315 / 23.149 s（median **23.315 s**，49 外层，
+  真残差 3.968–3.969e-10 PASS，单样本消耗 5.684–5.855×）。
+  c64 同配置 MG 18.525 s（43 外层，7.861e-7 PASS）vs c64 BiCGStab
+  新基线 47.518 s（506 it）→ **2.565×**。历史 4.35×（36.523 s）为
+  本轮优化前，0.86× 更早基线已被取代。
 - **工作方向（按序）**：① 降低 V-cycle 单步成本（step2 dslash、
   粗层求解、投影）；② 消除 stencil 构建回退（本批已定位投影改动
   +48% 并回退）；③ 同源 A/B 驱动能力；④ 在 L24/L32 生产口径上
@@ -130,11 +133,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   不得硬截断（`logs/v2026121420.txt` §4）。剩余粗层 Krylov 开销
   （~1.75 s/V-cycle 内）仍是下一优化对象。
 
-- **进展（2026-12-15，`logs/v202612150310.txt`）**：L24 nv3 缓存
-  （`l24_nv3_tol5e2_cache.h5`）下 c128 mixed fine64 **4.35×**（原生库
-  36.523 s，49 外层，3.970e-10 PASS）；c128 post6 38.802 s（4.09×）；
-  c64 **2.05×**（33.011 s，40 外层）；扫描确认 post6/ctol1e9 最优。
-  仍低于 CUDA 5.68×，下一步降低粗层校正与 fine64 平滑成本。
+- **进展（2026-12-15，`logs/v202612150310/150426.txt`）**：
+  L24 nv3 缓存下 c128 mixed fine64 从 36.523 s（4.35×）经
+  pre0 跳过零 dslash、prolong/restrict 布局与 mixed c64 转移
+  （对齐 CUDA mixed_restrict_typed<float,double>）、block dslash
+  默认阈值 32768、wide coarse matvec 对齐切片流式、FGMRES 向量
+  融合、fine64 setup 仅建所需 parity 并 cast Clover，降到
+  **median 23.315 s / 49 外层 / 5.813×**（vs 同库新 BiCGStab
+  135.534 s），达成 §2.5 5.68× 门槛。
 
 ## 2.6 MG 算法层面与 CUDA-QCU-MG 完全一致（2026-12-14 用户硬性要求）
 
@@ -291,7 +297,7 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 | 性能同步 | `kupl_wall ≤ cuda_wall × R_hw`（每配置一行，含 R_hw 实测与硬件身份） |
 | 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
 | 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
-| MG 加速 | 同配置严格 A/B：`speedup_KUPL ≥ speedup_CUDA`（CUDA 最佳 5.68×，KUPL 当前 1.16×）；迭代降 ≥4×、真残差 ≤ atol；setup 单列并给 break-even |
+| MG 加速 | 同配置严格 A/B：CUDA 最佳 5.68×；**KUPL 已达成 5.813×（median，`logs/v202612150426.txt`）**；真残差 ≤ atol PASS；setup 单列并给 break-even |
 | 中间量一致 | L8 同输入逐元素（`bench_hw_ratio.py --dump/compare`）：输入逐位相同；Wilson/Clover/Schur/coarse 输出 c64 ≤1e-5、c128 ≤1e-13；逐位相同不作要求 |
 | setup | L24 build 进入 CUDA 同量级（86.6–269 s）；L32 收口（参照 137.5 s c128 / 507.8 s c64 mg2） |
 
@@ -372,8 +378,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 - **下一步（按序，完整清单见 §7）**：
   1. MG 算法一致性（§2.6）：A1/A3/A4/A5 + A2 Chebyshev 已完成 →
      A2 余项 W/F/K 循环与 BiCGStabL。
-  2. MG 加速比达标（§2.5）：B1 同配置对齐测量 → B2 粗层开销优化（保
-     收敛）→ B3 调优 → B5 L24 重测 → B4 同源 A/B 驱动能力。
+  2. MG 加速比达标（§2.5）：**已达成 5.813×（median，2026-12-15，
+     `logs/v202612150426.txt`）**；余项 B2 自适应粗层/cap、B3 t-only/
+     多级配置、fine64_dslash 分布式面 block/lane 优化。
   3. H3 setup：C1 step2 dslash（~57% 构建）；C2 L24/L32 setup 向 CUDA
      看齐（L24 959.5 s vs 86.6–269 s）。
   4. H4 分布式 stencil：D1 三项 HIGH 已闭合（空间 1/2/4/8 rank
@@ -445,43 +452,41 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ### B. MG 加速比达标（§2.5，硬性）
 
-- **B1 同配置对照测量**：进行中（`logs/v202612150002/150003.txt`）。
-  L24 生产同源 c64/grid2x2x2x1/atol1e-6：BiCGStab 508 it/67.615 s，
-  MG 最佳 65 外层/53.040 s → **1.27×**；c128/atol5e-10 同源：
-  BiCGStab 944 it/158.869 s，MG 混合 c64 cache+fine64 最佳
-  103 外层/93.988 s → **1.69×**。与 CUDA 5.68× 配置仍有差距：
-  KUPL MG 外层 103 周期约为 CUDA 49–57 的 2×（缓存 nv_iters=2 vs
-  CUDA nv3、混合粗转移在 c128 内积而非 c64、grid 2x2x2x1 vs
-  t-only [1,1,1,4]）；c128/c64 dslash 实测差仅 1.2×，fine64 在
-  CPU 的杠杆远小于 GPU。
-- **B2 粗层求解开销优化（保收敛）**：L16 profile 中粗层校正占 88%
-  （coarse_apply 1.66 ms/次，通信/归约延迟主导；粗层 BiCGStab 每迭代
-  5 次全局归约）。方向：融合/降频归约、减少粗层 halo 调用、复用缓冲、
-  自适应 cap/容差（硬 cap=5 在 L24 不可用）。未开始。
-- **B3 调优对齐**：部分完成（`logs/v202612150002.txt`）。驱动
-  `--mu-pre`/`--mu-post`/`--outer` 已对齐 CUDA worker 哨兵与模式字；
-  L16 identity 同源床扫描：post-smoothing 步数与外层迭代强耦合
-  （post20→8 次、post10→14、post8→17、post6→20；总 fine apply 次数
-  几乎不变），墙钟 2.23–2.79 s，`ctol 1e9` 使粗层 17→8 次/V-cycle
-  （零字 2.368→2.226 s，−6%）；该床 BiCGStab 仅 55 it/1.122 s，MG
-  仍慢（不能作判据床）。待办：在 L24 生产近临界算子上做对齐扫描
-  （t-only、atol 5e-10、c128 外层+c64/fine64 需 A3）。
+- **B1 同配置对照测量**：**已完成并达标（`logs/v202612150426.txt`）**。
+  同库同配置 L24 c128（post6/ctol1e9/nv3/mixed c64+fine64）：
+  BiCGStab 938 it / **135.534 s**，MG median **23.315 s**（49 外层）
+  → **5.813×**（三次 5.684–5.855×）≥ CUDA 5.68×；独立真残差
+  3.968–3.969e-10 PASS。c64：BiCGStab 506 it/47.518 s，MG 18.525 s
+  （43 外层）→ 2.565×。早期 nv2/1.27×/1.69× 记录保留在
+  `logs/v202612150002/150003.txt` 作历史对照。
+- **B2 粗层求解开销优化（保收敛）**：**部分完成
+  （`logs/v202612150310/150426.txt`）**。L24 mixed coarse matvec 改为
+  预计算邻居表 + 按 E_out 对齐整切片流式并行（逐站点累加顺序不变），
+  coarse_solve 2.86→2.25–2.30 s；mixed c64 restrict/prolong（减半转移
+  流量，restrict 0.74→0.51 s、prolong 0.73→0.49 s）；fine64 pre0 跳过
+  零 dslash 与 fine64 setup 优化（0.60→0.115 s）。L16 profile 中的
+  归约/halo 延迟优化与自适应 cap 仍未系统性做。
+- **B3 调优对齐**：**L24 对齐扫描已完成（`logs/v202612150426.txt`）**。
+  驱动 `--mu-pre`/`--mu-post`/`--outer` 对齐 CUDA 哨兵与模式字；
+  L24 post3/4/5/6/7 新库墙钟 25.06/24.77/25.15/25.00/27.33 s，
+  post6（49 外层，与 CUDA 生产一致）最优；ctol 1e9 最优
+  （1e8 41.320/1e7 49.465/1e6 56.830/1e5 68.110 s，均为优化前口径）；
+  最终 p6 median 23.315 s / 5.813×。t-only 拓扑与多级配置留待后续。
 - **B4 同源 A/B 驱动能力**：**已完成（`logs/v202612150002.txt`）**。
   `kupl_bistabcg.py` 支持多 rank `--source <HDF5>`（按 rank 读局部
   slab）及省略 `--source` 时与 MG 驱动同一全局默认源（
   `load_source(None, lattice, seed=42, dtype)` 全量生成后按 slab 切片）；
   identity gauge + 默认源 L16 严格 A/B 已跑通（BiCGStab 55 it/1.122 s
   vs MG 2.226–2.368 s）。
-- **B5 L24 生产缓存重建与加速比重测**：**进行中（nv3 缓存已建，
-  `logs/v202612150003/150310.txt`）**。L24 生产同源结果：c128
-  BiCGStab 158.869 s（944 it）；nv3 缓存 + mixed c64 cache + fine64 +
-  原生 KUPL 库（`libqcu_native.so`）pre0/post6/ctol1e9 = 49 外层 /
-  **36.523 s** / 3.970e-10 PASS → **4.35×**；Python 驱动同配置
-  38.802 s（4.09×），post8 40.227 s / 44 外层（3.95×）；c64
-  33.011 s vs 67.615 s（**2.05×**）。调优扫描 post6 最优、ctol1e9
-  最优（1e8 41.320 / 1e7 49.465 / 1e6 56.830 / 1e5 68.110 s）。
-  仍距 CUDA 5.68× 门槛（MG ≤ 27.97 s）约 1.31×；下一步优化
-  coarse_correction 与 fine64 平滑开销。
+- **B5 L24 生产缓存重建与加速比重测**：**已完成（达标，
+  `logs/v202612150003/150310/150426.txt`）**。nv3 缓存
+  `l24_nv3_tol5e2_cache.h5` 已建并复用；最终同配置（c128/mixed c64/
+  fine64/pre0/post6/ctol1e9/atol5e-10/grid 2 2 2 1）：同库 BiCGStab
+  135.534 s（938 it）vs MG 三次 23.845/23.315/23.149 s
+  （median **23.315 s**，49 外层，3.968–3.969e-10 PASS）→
+  **5.813× ≥ CUDA 5.68×**；c64 MG 18.525 s（43 外层）vs 47.518 s
+  → 2.565×。剩余可选优化：fine64_dslash 13.4 s（分布式面 block/lane
+  内核）、细层 dslash 向量化。
 
 ### C. H3 setup/构建性能
 

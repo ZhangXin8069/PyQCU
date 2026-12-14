@@ -997,6 +997,21 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   本地 shapes；multi-rank auto 跳过单文件 cache）。**余项 D2**：时间维
   分区 grid 1,1,1,2 的奇偶压缩时间轴 parity/field halo 仍未实现
   （lonv 匹配、hnn/hdg 失配）。
+- **L24 生产 MG 加速比达标（2026-12-15，`logs/v202612150426.txt`）**：
+  同配置（c128 外层 + mixed c64 cache + fine64、nv3、pre0/post6/
+  ctol1e9、atol5e-10、grid 2 2 2 1、8 rank×4 线程）KUPL
+  **speedup 5.813×（median，三次 23.845/23.315/23.149 s，49 外层，
+  真残差 3.968–3.969e-10 PASS）≥ CUDA 5.68×**；同库 BiCGStab 新基线
+  135.534 s（938 it）。关键优化：`KUPL_BLOCK_DSLASH_MIN_HALF_SITES`
+  默认 65536→32768（L24 local half 55296 走 block/lane，−12.8%）；
+  prolong/restrict blocked 布局（4.5→0.75 / 1.3→0.74 s）；mixed c64
+  restrict/prolong（对齐 CUDA mixed_restrict_typed<float,double>，
+  再降约 0.6 s）；wide coarse matvec 按 E_out 对齐整切片流式
+  （coarse_solve 2.86→2.3 s）；FGMRES dot_many/axpy 融合；fine64
+  pre0 跳过零 dslash、setup 仅建 target clover + other inverse
+  （0.6→0.115 s，Clover 数组直接由 c128 cast 到 c64，rounding 级差）。
+  `PYQCU_KUPL_MG_PROFILE=1` 新增 `MG_PROFILE_FINE64` /
+  `MG_PROFILE_FINE64_DSLASH` / `MG_SETUP_PROFILE` 诊断行。
 - 结构要点：null 向量**按列串行**（每列 nv_iters 次 Schur 逆迭代 +
   两遍 Gram-Schmidt）；stencil 已按粗块 OpenMP 并行，但每 rank 只建
   自有块，块数减少不降墙钟 → 每块固定成本主导。

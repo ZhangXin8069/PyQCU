@@ -176,9 +176,7 @@ void LatticeSet<Real>::pack_coarse_direction(
   const int64_t volume = coarse_volume(dims);
   auto &buffer = coarse_halo_send_[direction];
   const int offset = coarse_halo_offsets_[direction];
-  const int64_t chunk = omp_chunk<Real>(face_sites);
-#pragma omp parallel for schedule(static, chunk)
-  for (int64_t face = 0; face < face_sites; ++face) {
+  auto pack_face = [&](int64_t face) {
     std::array<int, kDim> coordinate{};
     decode_coarse_face(direction, face, dims, coordinate);
     const int64_t site = coarse_site_index(
@@ -207,6 +205,21 @@ void LatticeSet<Real>::pack_coarse_direction(
                    static_cast<double>(buffer[static_cast<std::size_t>(
                                            offset + face * E)].imag()));
     }
+  };
+  // The coarse faces of production two-level hierarchies are tiny (L24
+  // local coarse 3x3x3x8: 24-72 sites per face).  Forking an OpenMP team
+  // for each of the ~30 face directions dominated the BiCGStab coarse
+  // matvec; keep the parallel path only for genuinely large faces.
+  if (face_sites >= 4096) {
+    const int64_t chunk = omp_chunk<Real>(face_sites);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t face = 0; face < face_sites; ++face) {
+      pack_face(face);
+    }
+  } else {
+    for (int64_t face = 0; face < face_sites; ++face) {
+      pack_face(face);
+    }
   }
 }
 
@@ -228,8 +241,8 @@ template <typename Real>
 void LatticeSet<Real>::exchange_coarse_halo(
     const Complex<Real> *input, int E, const std::array<int, kDim> &dims) {
   ensure_coarse_halo(E, dims);
-  std::vector<MPI_Request> requests;
-  requests.reserve(2 * kCoarseDirections);
+  std::array<MPI_Request, 2 * kCoarseDirections> requests{};
+  int request_count = 0;
   for (int direction = 0; direction < kCoarseDirections; ++direction) {
     if (!coarse_direction_distributed(direction)) {
       continue;
@@ -245,7 +258,7 @@ void LatticeSet<Real>::exchange_coarse_halo(
               static_cast<int>(receive.size() * sizeof(Complex<Real>)),
               MPI_BYTE, peer, 7100 + (direction ^ 1), geometry_.comm,
               &request);
-    requests.push_back(request);
+    requests[static_cast<std::size_t>(request_count++)] = request;
   }
   for (int direction = 0; direction < kCoarseDirections; ++direction) {
     if (!coarse_direction_distributed(direction)) {
@@ -261,11 +274,10 @@ void LatticeSet<Real>::exchange_coarse_halo(
     MPI_Isend(send.data(),
               static_cast<int>(send.size() * sizeof(Complex<Real>)),
               MPI_BYTE, peer, 7100 + direction, geometry_.comm, &request);
-    requests.push_back(request);
+    requests[static_cast<std::size_t>(request_count++)] = request;
   }
-  if (!requests.empty()) {
-    MPI_Waitall(static_cast<int>(requests.size()), requests.data(),
-                MPI_STATUSES_IGNORE);
+  if (request_count > 0) {
+    MPI_Waitall(request_count, requests.data(), MPI_STATUSES_IGNORE);
   }
   // Coarse-halo face dump (2026-12-14): the 4-rank mg2 Galerkin residual
   // survives every window fix and is independent of the rank split, so the
@@ -413,47 +425,58 @@ void LatticeSet<Real>::apply_multigrid_restrict(
       static_cast<int64_t>(Xf) * Yf * Zf * Tf;
   const int64_t coarse_volume =
       static_cast<int64_t>(Xc) * Yc * Zc * Tc;
-  const int64_t output_count = static_cast<int64_t>(E) * coarse_volume;
-  const int64_t chunk = omp_chunk<Real>(output_count);
-#pragma omp parallel for schedule(static, chunk)
-  for (int64_t output = 0; output < output_count; ++output) {
-    const int E_idx = static_cast<int>(output / coarse_volume);
-    const int64_t coarse_site = output % coarse_volume;
-    int xc = 0;
-    int yc = 0;
-    int zc = 0;
-    int tc = 0;
-    decode_coarse_site(coarse_site, {Xc, Yc, Zc, Tc}, xc, yc, zc, tc);
-    Complex<Real> sum(0);
-    for (int dx = 0; dx < bx; ++dx) {
-      for (int dy = 0; dy < by; ++dy) {
-        for (int dz = 0; dz < bz; ++dz) {
-          for (int dt = 0; dt < bt; ++dt) {
-            const int x = xc * bx + dx;
-            const int y = yc * by + dy;
-            const int z = zc * bz + dz;
-            const int t = tc * bt + dt;
-            const int64_t fine_site =
-                ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * Tf + t;
-            for (int e_idx = 0; e_idx < e; ++e_idx) {
-              const int64_t fine_index =
-                  static_cast<int64_t>(e_idx) * fine_volume + fine_site;
-              const std::size_t null_index = multigrid_null_index(
-                  E_idx, e_idx, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc,
-                  Tc);
-              const Complex<Real> &projector = null_vectors[null_index];
-              const Complex<Real> &vector = fine_in[fine_index];
-              sum += Complex<Real>(
-                  projector.real() * vector.real() +
-                      projector.imag() * vector.imag(),
-                  projector.real() * vector.imag() -
-                      projector.imag() * vector.real());
+  // Parallelise over the E coarse outputs and walk each (E, e) null slice in
+  // its native blocked layout (see prolong): sequential null reads, while the
+  // per-e fine slice is small enough to stay in the shared cache while all
+  // threads stream it.  Previously the inner e loop jumped fine_volume apart
+  // in the null array per fine site and was latency bound (~1.3 s at L24).
+#pragma omp parallel for schedule(static)
+  for (int E_idx = 0; E_idx < E; ++E_idx) {
+    Complex<Real> *out_E =
+        coarse_out + static_cast<int64_t>(E_idx) * coarse_volume;
+    std::fill(out_E, out_E + coarse_volume, Complex<Real>(0));
+    for (int e_idx = 0; e_idx < e; ++e_idx) {
+      const Complex<Real> *null_slice =
+          null_vectors + static_cast<int64_t>(E_idx) * e * fine_volume +
+          static_cast<int64_t>(e_idx) * fine_volume;
+      const Complex<Real> *fine_slice =
+          fine_in + static_cast<int64_t>(e_idx) * fine_volume;
+      int64_t cursor = 0;
+      for (int xc = 0; xc < Xc; ++xc) {
+        for (int dx = 0; dx < bx; ++dx) {
+          const int x = xc * bx + dx;
+          for (int yc = 0; yc < Yc; ++yc) {
+            for (int dy = 0; dy < by; ++dy) {
+              const int y = yc * by + dy;
+              for (int zc = 0; zc < Zc; ++zc) {
+                for (int dz = 0; dz < bz; ++dz) {
+                  const int z = zc * bz + dz;
+                  for (int tc = 0; tc < Tc; ++tc) {
+                    for (int dt = 0; dt < bt; ++dt) {
+                      const int t = tc * bt + dt;
+                      const int64_t fine_site =
+                          ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * Tf +
+                          t;
+                      const int64_t coarse_site =
+                          ((static_cast<int64_t>(xc) * Yc + yc) * Zc + zc) *
+                              Tc +
+                          tc;
+                      const Complex<Real> &projector = null_slice[cursor++];
+                      const Complex<Real> &vector = fine_slice[fine_site];
+                      out_E[coarse_site] += Complex<Real>(
+                          projector.real() * vector.real() +
+                              projector.imag() * vector.imag(),
+                          projector.real() * vector.imag() -
+                              projector.imag() * vector.real());
+                    }
+                  }
+                }
+              }
             }
           }
         }
       }
     }
-    coarse_out[output] = sum;
   }
 }
 
@@ -473,38 +496,59 @@ void LatticeSet<Real>::apply_multigrid_prolong(
   const int bt = Tf / Tc;
   const int64_t fine_volume =
       static_cast<int64_t>(Xf) * Yf * Zf * Tf;
-  const int64_t null_count = static_cast<int64_t>(E) * e * fine_volume;
   const int64_t coarse_volume =
       static_cast<int64_t>(Xc) * Yc * Zc * Tc;
   const int64_t output_count = static_cast<int64_t>(e) * fine_volume;
-  const int64_t chunk = omp_chunk<Real>(output_count);
-#pragma omp parallel for schedule(static, chunk)
-  for (int64_t output = 0; output < output_count; ++output) {
-    const int e_idx = static_cast<int>(output / fine_volume);
-    const int64_t fine_site = output % fine_volume;
-    int x = 0;
-    int y = 0;
-    int z = 0;
-    int t = 0;
-    decode_coarse_site(fine_site, {Xf, Yf, Zf, Tf}, x, y, z, t);
-    const int xc = x / bx;
-    const int yc = y / by;
-    const int zc = z / bz;
-    const int tc = t / bt;
-    const int64_t coarse_site =
-        ((static_cast<int64_t>(xc) * Yc + yc) * Zc + zc) * Tc + tc;
-    Complex<Real> sum(0);
+  // Null vectors are laid out (E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt), while
+  // the fine field is (e, Xf, Yf, Zf, Tf).  The naive per-fine-site E loop
+  // strided across the full E*e*fine_volume array once per E (10+ MB jumps)
+  // and was memory-latency bound (~4.5 s at L24).  Walk each (E, e) null
+  // slice in its native blocked order instead: the slice is read sequentially
+  // while the per-e output slab (fine_volume complexes) stays cache-hot.
+  // The E accumulation order is still ascending, so the arithmetic is
+  // bit-identical to the previous implementation.
+  std::fill(fine_out, fine_out + output_count, Complex<Real>(0));
+#pragma omp parallel for schedule(static)
+  for (int e_idx = 0; e_idx < e; ++e_idx) {
+    Complex<Real> *out_col =
+        fine_out + static_cast<int64_t>(e_idx) * fine_volume;
     for (int E_idx = 0; E_idx < E; ++E_idx) {
-      const std::size_t null_index = multigrid_null_index(
-          E_idx, e_idx, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
-      if (null_index >= static_cast<std::size_t>(null_count)) {
-        throw std::runtime_error("multigrid prolong null-vector index overflow");
+      const Complex<Real> *null_slice =
+          null_vectors + static_cast<int64_t>(E_idx) * e * fine_volume +
+          static_cast<int64_t>(e_idx) * fine_volume;
+      const Complex<Real> *coarse_slice =
+          coarse_in + static_cast<int64_t>(E_idx) * coarse_volume;
+      int64_t cursor = 0;
+      for (int xc = 0; xc < Xc; ++xc) {
+        for (int dx = 0; dx < bx; ++dx) {
+          const int x = xc * bx + dx;
+          for (int yc = 0; yc < Yc; ++yc) {
+            for (int dy = 0; dy < by; ++dy) {
+              const int y = yc * by + dy;
+              for (int zc = 0; zc < Zc; ++zc) {
+                for (int dz = 0; dz < bz; ++dz) {
+                  const int z = zc * bz + dz;
+                  for (int tc = 0; tc < Tc; ++tc) {
+                    for (int dt = 0; dt < bt; ++dt) {
+                      const int t = tc * bt + dt;
+                      const int64_t fine_site =
+                          ((static_cast<int64_t>(x) * Yf + y) * Zf + z) * Tf +
+                          t;
+                      const int64_t coarse_site =
+                          ((static_cast<int64_t>(xc) * Yc + yc) * Zc + zc) *
+                              Tc +
+                          tc;
+                      out_col[fine_site] += multiply_complex(
+                          null_slice[cursor++], coarse_slice[coarse_site]);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
-      sum += multiply_complex(
-          null_vectors[null_index],
-          coarse_in[static_cast<int64_t>(E_idx) * coarse_volume + coarse_site]);
     }
-    fine_out[output] = sum;
   }
 }
 
@@ -581,25 +625,6 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
   const std::array<int, kDim> dims = {X, Y, Z, T};
   exchange_coarse_halo(in, E, dims);
   const int64_t volume = coarse_volume(dims);
-  // Process a tile of consecutive sites at a time.  The coefficient arrays
-  // are site-major within every stencil stream, so streaming a whole tile
-  // through each stream keeps the coefficient pages hot instead of walking
-  // 4608 widely separated streams once per site.  That address pattern was
-  // limited by TLB/page misses and dominated legacy-MG coarse applications.
-  // The tile must not starve the thread pool: legacy-MG coarse levels are
-  // often only a few thousand sites per rank, and a fixed 512-site tile
-  // leaves 1024 sites / 512 = 2 blocks for 4 threads.  Give every thread at
-  // least one block, bounded by the cache-friendly 512-site tile.
-  constexpr int kCoarseTile = 512;
-  int64_t tile = kCoarseTile;
-  const int64_t thread_count = std::max(1, omp_get_max_threads());
-  const int64_t minimum_blocks = thread_count;
-  if (volume < tile * minimum_blocks) {
-    tile = std::max<int64_t>(
-        32, (volume + minimum_blocks - 1) / minimum_blocks);
-    tile = std::min<int64_t>(tile, kCoarseTile);
-  }
-
   struct NeighborView {
     const Complex<Real> *data = nullptr;
     int64_t base = 0;
@@ -714,89 +739,84 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
     }
   }
 
+  // Resolve every (site, direction) neighbour once into a compact table, then
+  // parallelise over E_out so each thread streams whole aligned coefficient
+  // slices (volume complexes) instead of 432-byte misaligned tile segments.
+  // Per-site accumulation order is unchanged (sitting e, nearest dir/e,
+  // diagonal dir/e all ascending), so the result is bit-identical.
+  const int64_t table_size = volume * 32;
+  std::vector<const Complex<Real> *> neighbor_table(
+      static_cast<std::size_t>(table_size), nullptr);
+  std::vector<int64_t> neighbor_steps(static_cast<std::size_t>(table_size), 1);
 #pragma omp parallel for schedule(static)
-  for (int64_t block = 0; block < volume; block += tile) {
-    const int count =
-        static_cast<int>(std::min<int64_t>(tile, volume - block));
-    const Complex<Real> *neighbor_data[32][kCoarseTile];
-    int64_t neighbor_step[32][kCoarseTile];
+  for (int64_t site = 0; site < volume; ++site) {
     std::array<int, kDim> coordinate{};
-    decode_coarse_site(block, dims, coordinate[0], coordinate[1],
+    decode_coarse_site(site, dims, coordinate[0], coordinate[1],
                        coordinate[2], coordinate[3]);
-    for (int site = 0; site < count; ++site) {
-      for (int direction = 0; direction < 8; ++direction) {
-        const NeighborView view =
-            neighbor_view(coordinate, nearest_shift[direction].data());
-        neighbor_data[direction][site] = view.data + view.base;
-        neighbor_step[direction][site] = view.stride;
+    const int64_t base = site * 32;
+    for (int direction = 0; direction < 8; ++direction) {
+      const NeighborView view =
+          neighbor_view(coordinate, nearest_shift[direction].data());
+      neighbor_table[static_cast<std::size_t>(base + direction)] =
+          view.data + view.base;
+      neighbor_steps[static_cast<std::size_t>(base + direction)] = view.stride;
+    }
+    for (int direction = 0; direction < 24; ++direction) {
+      const NeighborView view =
+          neighbor_view(coordinate, diagonal_shift[direction].data());
+      neighbor_table[static_cast<std::size_t>(base + 8 + direction)] =
+          view.data + view.base;
+      neighbor_steps[static_cast<std::size_t>(base + 8 + direction)] =
+          view.stride;
+    }
+  }
+#pragma omp parallel for schedule(static)
+  for (int E_out = 0; E_out < E; ++E_out) {
+    std::vector<Complex<Real>> sum(static_cast<std::size_t>(volume),
+                                   Complex<Real>(0));
+    for (int e = 0; e < E; ++e) {
+      const Complex<Real> *coeff =
+          sitting + (static_cast<int64_t>(E_out) * E + e) * volume;
+      const Complex<Real> *value = in + static_cast<int64_t>(e) * volume;
+      for (int64_t site = 0; site < volume; ++site) {
+        sum[static_cast<std::size_t>(site)] +=
+            multiply_complex(coeff[site], value[site]);
       }
-      for (int direction = 0; direction < 24; ++direction) {
-        const NeighborView view =
-            neighbor_view(coordinate, diagonal_shift[direction].data());
-        neighbor_data[8 + direction][site] = view.data + view.base;
-        neighbor_step[8 + direction][site] = view.stride;
-      }
-      if (++coordinate[3] == dims[3]) {
-        coordinate[3] = 0;
-        if (++coordinate[2] == dims[2]) {
-          coordinate[2] = 0;
-          if (++coordinate[1] == dims[1]) {
-            coordinate[1] = 0;
-            ++coordinate[0];
-          }
+    }
+    for (int direction = 0; direction < 8; ++direction) {
+      for (int e = 0; e < E; ++e) {
+        const Complex<Real> *coeff =
+            hop_nn + (static_cast<int64_t>(direction) * E * E +
+                      static_cast<int64_t>(E_out) * E + e) *
+                         volume;
+        for (int64_t site = 0; site < volume; ++site) {
+          const std::size_t table =
+              static_cast<std::size_t>(site * 32 + direction);
+          sum[static_cast<std::size_t>(site)] += multiply_complex(
+              coeff[site],
+              neighbor_table[table][e * neighbor_steps[table]]);
         }
       }
     }
-
-    for (int E_out = 0; E_out < E; ++E_out) {
-      Complex<Real> sum[kCoarseTile];
-      for (int site = 0; site < count; ++site) {
-        sum[site] = Complex<Real>(0);
-      }
+    for (int direction = 0; direction < 24; ++direction) {
       for (int e = 0; e < E; ++e) {
         const Complex<Real> *coeff =
-            sitting + (static_cast<int64_t>(E_out) * E + e) * volume + block;
-        const Complex<Real> *value = in + static_cast<int64_t>(e) * volume +
-                                     block;
-        for (int site = 0; site < count; ++site) {
-          sum[site] += multiply_complex(coeff[site], value[site]);
-        }
-      }
-      for (int direction = 0; direction < 8; ++direction) {
-        for (int e = 0; e < E; ++e) {
-          const Complex<Real> *coeff =
-              hop_nn + (static_cast<int64_t>(direction) * E * E +
+            hop_diag + (static_cast<int64_t>(direction) * E * E +
                         static_cast<int64_t>(E_out) * E + e) *
-                           volume +
-              block;
-          for (int site = 0; site < count; ++site) {
-            sum[site] += multiply_complex(
-                coeff[site],
-                neighbor_data[direction][site]
-                              [e * neighbor_step[direction][site]]);
-          }
+                           volume;
+        for (int64_t site = 0; site < volume; ++site) {
+          const std::size_t table =
+              static_cast<std::size_t>(site * 32 + 8 + direction);
+          sum[static_cast<std::size_t>(site)] += multiply_complex(
+              coeff[site],
+              neighbor_table[table][e * neighbor_steps[table]]);
         }
       }
-      for (int direction = 0; direction < 24; ++direction) {
-        for (int e = 0; e < E; ++e) {
-          const Complex<Real> *coeff =
-              hop_diag + (static_cast<int64_t>(direction) * E * E +
-                          static_cast<int64_t>(E_out) * E + e) *
-                             volume +
-              block;
-          for (int site = 0; site < count; ++site) {
-            sum[site] += multiply_complex(
-                coeff[site],
-                neighbor_data[8 + direction][site]
-                              [e * neighbor_step[8 + direction][site]]);
-          }
-        }
-      }
-      Complex<Real> *destination =
-          out + static_cast<int64_t>(E_out) * volume + block;
-      for (int site = 0; site < count; ++site) {
-        destination[site] = sum[site];
-      }
+    }
+    Complex<Real> *destination =
+        out + static_cast<int64_t>(E_out) * volume;
+    for (int64_t site = 0; site < volume; ++site) {
+      destination[site] = sum[static_cast<std::size_t>(site)];
     }
   }
 }
