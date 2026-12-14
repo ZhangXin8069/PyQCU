@@ -1,0 +1,28 @@
+# 2026-12-15 §7-E3：L8 解向量相对差门（KUPL-QCU vs CUDA-QCU）
+
+## 0. 结论
+
+- 同一 L8 8³×16、同一 c64 gauge/source（`canon_gauge_8x8x8x16_c64.h5` /
+  `canon_source_point_8x8x8x16_c64.h5`）、mass 0.05、csw 1.160920226、
+  atol 1e-6、seed 42、1 rank（KUPL 1 rank×4 线程；CUDA 1 DCU）：
+  - KUPL `solve_case.py --backend kupl`：**7 it**，独立真残差 3.85e-7，
+    solution norm² 等；wall 0.060 s，PASS；
+  - CUDA `solve_case.py --backend cuda --device cuda:0`（DTK venv）：
+    **8 it**，报告 true_residual 5.47e-6（QCU native 接口不暴露独立重算），
+    wall 0.019 s，PASS；
+  - 解向量逐元素比较（`4,3,8,8,8,16` HDF5）：**相对 L2 差
+    `||x_KUPL - x_CUDA|| / ||x_CUDA|| = 5.2698e-06`**；`||x_KUPL||/||x_CUDA|| =
+    0.9999999385`（绝对差 2.25e-5）。
+- **登记的解差门（E3）**：匹配配置下（同一 gauge/source/格点/mass/csw/
+  atol/单 rank），两端独立残差均满足各自 atol 门，且
+  `||x_left - x_right||_2 / max(||x_right||_2, 1e-30) <= 1e-4`（L8 良态
+  mass 0.05 配置；实测 5.27e-6，约 19× 余量）。迭代数允许因停机/实现
+  不同而异（本行 7 vs 8）；不得用迭代数相等当解一致判据，也不得在残差
+  不达标时只看解差。
+- 复现命令（作业 75812692，1 task×4 CPU / dcu:1，4 CPU，Elapsed
+  00:00:23，COMPLETED，队列收尾为空）：
+  `solve_case.py --backend {kupl|cuda} --gauge canon_gauge --source canon_source
+  --lat 8 8 8 16 --mass 0.05 --csw 1.160920226 --atol 1e-6 --seed 42 --out-dir ...`
+  （CUDA 用 `$HOME/quda-build/venv-torch/bin/python` + `--device cuda:0`）；
+  解文件 `solution_8x8x8x16_{kupl,cuda}_c64.h5` 的 `data` dataset 用 numpy
+  计算相对 L2 差。产物在 `$CLAUDE_JOB_DIR/tmp/e3_*`。
