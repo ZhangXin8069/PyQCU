@@ -61,9 +61,38 @@ MG 多出的构建是一次性成本（可缓存），但在该床上即使摊�
   比 BiCGStab 慢约 5%、L2 慢 43–48%（`logs/v20261209052237.txt`），
   即 MG 只在难算子上才可能赢。
 
-## 4. 资源
+## 4. L24 生产口径：plain Clover BiCGStab 基线（作业 75795220）
+
+- 配置：同生产 gauge（`data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`，
+  sha256 `bcfd2c30…`）、`--mass -0.277 --csw 1.160920226
+  --boundary-phase 1 1 1 -1`、c64、atol 1e-6、max-iter 2000、
+  8 rank、grid 2 2 2 1、native 库；源为 `--source-random 42`
+  （该驱动多 rank 只接受 eig/random 源）。
+- 结果：**526 iterations、64.31 s、0.1223 s/iter、独立真残差
+  1.11e-06（dtype 地板内）、converged=true、PASS**。
+
+与 MG 缓存复用求解（`logs/v2026121411.txt` §7）对照：
+
+| 求解 | 外层迭代 | wall | 真残差 |
+|---|---:|---:|---:|
+| plain Clover BiCGStab | 526 | 64.31 s | 1.11e-06 |
+| Legacy-MG（缓存复用） | 50–60 | 55.2 s | 7.61e-07 |
+
+- **迭代数降约 9–10×，但墙钟只改善约 14%**（55.2/64.3=0.86）——
+  MG 每次外层迭代包含 V-cycle，单步成本高。
+- **口径警告**：两侧源不同（MG 驱动默认源 vs `--source-random 42`）。
+  按仓库规则，点源与随机源的迭代数不可直接比较；本表只能作为
+  “同一 gauge/算符/质量点上的量级证据”，不是严格 A/B。严格同源对照
+  需要给驱动加“多 rank 允许 `--source <file>`”的能力（后续任务）。
+- 另：MG 还需一次性 setup（快速配方 959.5 s，通用构建；native 重测
+  进行中但已超历史时长，另行排查），缓存可复用。
+
+## 5. 资源
 
 - 本节 L8 A/B 在登录节点完成（OMP=4、单 rank、单次，合计 <1 s
   求解 + 0.4 s 构建）；
 - 75789520：1 节点 / 8 task / 4 CPU / dcu:4，L24 native setup；
-- 75789731：同配置，afterok 75789520，L24 plain BiCGStab 基线。
+- 75795220：L24 plain Clover BiCGStab 基线（8 task × 4 CPU，Elapsed
+  1:17，含 gauge 读取与 Clover 构建）。
+- 75789520：L24 native setup，运行至 40 分钟限时仍未完成（历史同配方
+  16:27），超时原因待查（native/投影改动或节点负载）。
