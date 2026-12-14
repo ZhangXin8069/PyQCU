@@ -246,7 +246,10 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131337356` | L48 `ONLY_PYCU_MG=1` 重跑（null buffer release 修复后） | FAILED：`_build_cuda_null_vectors` 的 `make_clover_all` HSA `Illegal_instruction`（gauge H2D 未同步；已修） |
 | `131339617` | L48 `ONLY_PYCU_MG=1` 重跑（H2D sync 修复后） | FAILED：进入 null LOOP 后 `multigrid.cu:3398` OOM（`--build-batch-size 32` 致 `src_batch/schur_batch` ~21 GiB；已改 4） |
 | `131340371` | L48 `ONLY_PYCU_MG=1` 重跑（batch 4 + RLIMIT_CORE=0） | COMPLETED（00:09:06）：`best_mg_c64` **PASS 0.7019 s / 20 it / 1.883e-7**；`best_mg_c128` OOM（batch 4 余量不足，已改 batch 2） |
-| `131341528` | L48 `SKIP_MG_C64=1 ONLY_PYCU_MG=1`（仅 c128，batch 2） | 已提交（PD，2 节点/8 DCU） |
+| `131341528` | L48 `SKIP_MG_C64=1 ONLY_PYCU_MG=1`（仅 c128，batch 2） | FAILED：setup 成功、solve/tune 阶段 `lattice_clover_multigrid.h:7137` OOM（fine64 mirror + FGMRES 22 向量 ~16.5GB）；改 `USE_FINE64=0` 重提 `131342259` |
+| `131342259` | L48 仅 c128 MG（`SKIP_MG_C64=1 ONLY_PYCU_MG=1 USE_FINE64=0`，batch 2） | 运行中（2 节点/8 DCU） |
+| `131336077` | L32 矩阵 resume（raw_laplace + stout 三格） | **COMPLETED**：L32 6 格矩阵全部完成（§6.6） |
+| `131342714` | L32 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba32_both`，qcu bicg_c64/c128 vs quda bicg_c64/bicg_c128_mixed） | 已提交（PD） |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -289,7 +292,10 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:03 | FAILED（gauge H2D 竞态 Illegal_instruction；已修） |
 | `131339617` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:05 | FAILED（batch 32 OOM；已改 batch 4） |
 | `131340371` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:09:06 | COMPLETED（c64 MG PASS；c128 OOM batch4） |
-| `131341528` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 c128 MG batch2） |
+| `131341528` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:05:00 | FAILED（fine64 + FGMRES solve OOM） |
+| `131342259` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 运行中 | L48 c128 MG（无 fine64） |
+| `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 约 01:08 | COMPLETED（L32 矩阵 6 格完成） |
+| `131342714` | 4 DCU / 4 task × 4 CPU（16 核） | 待运行 | PD（L32 ABBA） |
 
 ## 6. 实测结果
 
@@ -935,6 +941,14 @@ FAILED 00:13:10）：**
   在 `multigrid.cu:3398` 再 OOM：worker 持有 c128 gauge/source 张量比 c64
   多 ~0.47 GiB，batch 4 余量不足；已改 c128 用 `--build-batch-size 2`
   （省 1.32 GiB）并重提 `131341528`（`SKIP_MG_C64=1 ONLY_PYCU_MG=1`）。
+  但 `131341528` 在 solve/tune 阶段 `lattice_clover_multigrid.h:7137`
+  （FGMRES `m=10` 分配 V[11]+Z[10]+w = 22×c128 细层向量 ≈2.8 GB）OOM：
+  `PYQCU_MG_FINE64=1` 的 c64 fine mirror 再占 ~2 GB（gauge64 0.19 GB +
+  两个 c64 Clover 1.53 GB + 5 向量 0.32 GB），总需求 ~16.5 GB；tune
+  第一个候选 `fgmres-mu20` 就触发 OOM。已加 `USE_FINE64` 开关并以
+  `USE_FINE64=0`（仅 `PYQCU_MG_COARSE_C64=1`）重提 `131342259`
+  （c64 fine 镜像在 L48 16GB DCU 上与 FGMRES tune 不能共存；结果按
+  “L48 c128 无 fine64”口径记录，注明与 L24/L32 配置差异）。
 - L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
   vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
@@ -987,6 +1001,25 @@ qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles�
   最快（比 QUDA 混合 BiCG 5.8055 s 快 1.32×、比 PyQCU MG 6.9073 s 快
   1.57×、比 PyQCU BiCG 13.20 s 快 3.01×）。L32 仅剩
   `stout_laplace` 格（`131336077` 运行中）。
+
+**L32 stout×laplace 格（作业 `131336077`，COMPLETED；L32 矩阵最后一格）：**
+
+| side | config | dtype | 迭代 | 真残差 | setup（total） | solve median | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 3.025e-05 | — | 22.08 s | 148.96 s | report PASS，**严格门 FAIL** |
+| qcu | `mg_best_c64` | c64 | 42 | 2.450e-06 | 128.14 s | 2.4908 s | 247.76 s | report PASS，**严格门 FAIL** |
+| quda | `bicg_c64` | c64 | **2000（max-iter）** | 1.335e-06 | 2.72 s | 15.66 s | 92.92 s | FAIL（严格门 FAIL） |
+| quda | `mg_n6_post8_c64` | c64 | 76 | 1.305e-06 | 9.91 s | 5.6798 s | 65.32 s | FAIL（严格门 FAIL） |
+| qcu | `bicg_c128` | c128 | 1109 | 9.656e-09 | — | 16.32 s | 106.54 s | PASS |
+| qcu | `mg_best_c128` | c128 | 58 | 1.242e-08 | 128.80 s | 8.7449 s | 460.43 s | FAIL（严格门 FAIL） |
+| quda | `bicg_c128_mixed` | c128 | 1045 | 9.907e-09 | 1.61 s | 7.3289 s | 62.59 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 60 | 9.347e-09 | 10.12 s | **5.0025 s** | 64.91 s | PASS |
+
+- L32 stout×laplace：c64 两侧**无严格门通过档**（BiCG 2000 迭代；
+  MG 真残差 PyQCU 2.450e-6 / QUDA 1.305e-6）；c128 通过者：QUDA MG
+  **5.0025 s**（最快）、QUDA 混合 BiCG 7.3289 s、PyQCU 均匀 BiCG 16.32 s；
+  PyQCU MG 8.7449 s 真残差 1.242e-8，严格门 FAIL（>1.05e-8）。
+  L32 6 格矩阵（raw/stout × point/wall/laplace）全部完成。
 
 **ABBA 交替对照（L24 raw LIME + point 源，作业 `131336625`，4-rank，warmup 1 / repeat 3）：**
 
