@@ -166,7 +166,8 @@ def main() -> int:
     if not out_npy.exists():
         np.save(out_npy, source)
     report = {
-        "status": "PASS",
+        "status": ("PASS" if bool(info.get("converged", False))
+                   else "PARTIAL"),
         "source": {
             "h5": str(out_h5), "h5_bytes": int(out_h5.stat().st_size),
             "h5_sha256": _sha256(out_h5),
