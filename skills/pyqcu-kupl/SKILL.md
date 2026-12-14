@@ -806,3 +806,25 @@ verify 自身的 R/P 路径。注意源码里有**两套 combination 编号**（
 `KUPL_DSLASH_DEBUG_SITE=1`。注意 dump 的串行/分布式两侧读值在早前会话
 出现过自相矛盾（14:5x 记录），据此下结论前必须带阶段标记（build=1/0）
 重新建立基线。
+
+## R_hw 判据工具（2026-12-14，H0）
+
+`pyqcu/testing/kupl/bench_hw_ratio.py`：DCU/CPU 两端跑**同一 ABI**
+（`applyWilsonDslashQcu`，单宇称目标、原点 spin/color 全填点源、
+parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
+`judge` 计算 `R_hw=(DCU FLOP/s)/(CPU 全核 FLOP/s)` 并按
+`kupl_wall ≤ cuda_wall × R_hw` 判定 wall 行（`--ratio bytes` 可换带宽）。
+
+- L32（16³×32）c64 实测：1 DCU 551.44 GF/s（0.274 ms/call）vs
+  8 rank×4 线程 CPU 23.45 GF/s（6.44 ms/call）→ **R_hw=23.52**；
+  4 DCU 237.34 GF/s → **R_hw=10.12**。**wall 行必须取同 rank 数的
+  比值**：4 rank 的 local 面小，0.56 ms/call 是 halo 往返，不是
+  kernel 退化。
+- 运行模板：CPU 侧 8 task×4 CPU（32 核）；DCU 侧 `--gres=dcu:4`、
+  8 task×4 CPU（xahdtest 按 8 核/卡切片）、`srun --mpi=pmix -n N`、
+  DCU 端必须 `~/quda-build/venv-torch/bin/python`（base PyPI CUDA
+  torch 会在 `cudaGetDeviceCount` 段错误）；conda `mpirun` 在 batch
+  内报 `prterun-exec-failed`。完整记录 `logs/v2026121402.txt`。
+- 判据 JSON 的 `per_rank` 给出逐 rank 设备号与中位时间；引用前核对
+  `device_index=cuda:0..3` 与 rank 散布，否则会把绑核/halo 误读成
+  硬件比。

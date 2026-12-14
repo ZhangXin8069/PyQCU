@@ -32,6 +32,12 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 - **已发布**：0.1.33 / stab72（CUDA tagged setup 三相位优化：
   subtract 3.27→1.47 s、inverse 2.73→1.33 s、contract 2.32→2.13 s，
   L32 levels=2 stencil 15.1→6.6 s；kTile predicate 修复）。
+- **R_hw 实测（H0，`logs/v2026121402.txt`）**：L32（16³×32）c64，同一
+  `applyWilsonDslashQcu` ABI、原点全填点源：1 DCU 551.44 GF/s vs
+  32 线程 CPU 23.45 GF/s → **`R_hw=23.52`**；4 DCU 237.34 GF/s →
+  **`R_hw=10.12`**。判据行按同 rank 数取比值；4 卡比值低是 L32 小面
+  halo 往返（≈0.56 ms/call）而非 kernel 退化。c128 同法：**15.48**
+  （1 卡）/ **7.85**（4 卡）。
 - **CUDA 端数字**（AC9R Z100SM×4，4 rank，供对照口径）：
   - L32 levels=2 in-run stencil 6.6 s / stencil_total 10.9 s；
     levels=3：L2 现场构建 42 s + solve 107 it / 5.41e-10 / 15.02 s。
@@ -53,7 +59,8 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 1. **H0 判据工具**：写 `R_hw` 微基准（同一 kernel：fine Wilson dslash
    与 coarse 33-tensor apply；CUDA 端 1 DCU，KUPL 端全核），落
    `pyqcu/testing/kupl/`，记录 FLOP/s 与 GB/s；定义每条性能行的
-   `R_hw` 与判定脚本。
+   `R_hw` 与判定脚本。**fine dslash 已完成**（`bench_hw_ratio.py`，
+   `logs/v2026121402.txt`）；coarse 模式待 H1 的 coarse 算子。
 2. **H1 缺陷收尾**：最小 C++ harness 复现并定位 4-rank mg2 的
    Galerkin 4.9e-2（coarse dslash 算术/verify R/P），修复后 1/2/4 rank
    与 mg2/mg4 全组合回归。
@@ -99,8 +106,11 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 
 ## 5. 当前状态与续接
 
-- HEAD `330f7ad5`（0.1.33 / stab72）；工作树干净；队列空。
-- 立即入口：H0 微基准 + H1 C++ harness（两者都是新代码，先提交
-  脚本与文档再跑作业）。
+- HEAD `564b01ee`（H0 微基准）；工作树干净；队列空。0.1.33 / stab72
+  的发布提交为 `330f7ad5`。
+- H0 fine-dslash 判据已交付：脚本、记录、两个 32 核/4 卡作业（75746358
+  9 s、75746359 26 s）与 `R_hw`=23.52（1 卡）/10.12（4 卡）见
+  `logs/v2026121402.txt`。H0 余项：coarse 33-tensor 模式、c128 记录。
+- 立即入口：H1 最小 C++ harness（复现 4-rank mg2 的 Galerkin 4.9e-2）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

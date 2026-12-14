@@ -1,0 +1,74 @@
+# 2026-12-14 H0：R_hw 硬件算力比微基准（任务书 logs/v20261214.txt §2-H0）
+
+## 0. 结论
+
+- 新工具 `pyqcu/testing/kupl/bench_hw_ratio.py`（commit `564b01ee`）：
+  `measure` 在 DCU/CPU 上跑**同一个 ABI kernel**（`applyWilsonDslashQcu`，
+  单宇称目标、原点 spin/color 全填点源、parity-compact gauge），记录
+  硬件/库 SHA256/逐 rank 样本；`judge` 用实测 FLOP/s（或逻辑字节/s）之比
+  计算 `R_hw`，并按 `kupl_wall ≤ cuda_wall × R_hw` 判定任意 wall 行。
+- **L32（16³×32）c64 实测 R_hw**：
+  | 配置 | DCU 吞吐 | CPU 吞吐（32 线程） | `R_hw` |
+  |---|---|---|---:|
+  | 1 DCU / 全核 | 551.44 GF/s、114.9 GB/s（0.274 ms/call） | 23.45 GF/s、4.89 GB/s（6.44 ms/call） | **23.52** |
+  | 4 DCU / 全核 | 237.34 GF/s、49.4 GB/s（0.636 ms/call） | 同上 | **10.12** |
+  两个比值都用于判定，但**行必须用与它同 rank 数的比值**：4-rank 行的
+  10.12、1-rank 行的 23.52。
+- **c128 实测**：1 DCU 349.1 GF/s（0.432 ms）vs CPU 22.55 GF/s
+  （6.695 ms）→ **R_hw=15.48**；4 DCU 177.0 GF/s（0.853 ms）→
+  **R_hw=7.85**（作业 75746684 13 s、75746685 33 s；c128 的 DCU
+  相对收益低于 c64，CPU 两种精度几乎同速）。
+- 4 卡比值低于 1 卡不是 kernel 退化：4 rank 的 local 体积各 8×8×16×32，
+  kernel 理想时间 0.274/4≈0.069 ms，实测 0.618–0.636 ms/rank，差值
+  ≈0.56 ms 是 MPI halo 往返延迟；这是该拓扑在 L32 小面上的真实行为，
+  生产对照必须按同 rank 数取比值。逐 rank：CPU 6.328–6.440 ms（1.8%
+  散布），4 卡 0.618/0.636/0.629/0.627 ms，设备号 cuda:0–3 正确分布。
+
+## 1. 作业与资源
+
+| 作业 | 配置 | Elapsed | 结果 |
+|---|---|---:|---|
+| 75746358 `hwratio-cpu` | 1 节点 8 task ×4 CPU（32 核，gres 4 卡仅占位） | 9 s | COMPLETED，`data/logs/hw_ratio_20261214/hw_cpu_L32_c64_8x4.json` |
+| 75746359 `hwratio-dcu` | 1 节点 8 task ×4 CPU、`--gres=dcu:4`，两步 srun 1/4 rank | 26 s | COMPLETED，`data/logs/hw_ratio_20261214/hw_dcu_L32_c64_{1x1,2x2x1x1}.json` |
+
+判据文件：`data/logs/hw_ratio_20261214/hw_judge_L32_c64_{1dcu,4dcu}.json`。失败的启动探测（均已
+结束、队列已清空）：75745197（5 s，srun gres 不匹配）、75745766/75745767
+（各 3 s，conda `mpirun` 报 `prterun-exec-failed`）、75745941（启动器
+探测，`srun --mpi=pmix` 双 rank PASS）、75745995（15 s）/75745996（40 s，
+base torch 在 `cudaGetDeviceCount` 段错误）。
+
+## 2. 本次确证的环境事实
+
+1. **batch 内不要用 conda `mpirun`（OpenMPI 5.0.11）**：`mpirun -np N`
+   稳定报 `prterun-exec-failed`（连 `--version` 也触发）；工作命令是
+   `srun --mpi=pmix -n N`（探测作业 75745941 实测双 rank 均看到 size=2）。
+2. **CUDA/DCU 后端必须用 DTK torch venv** `~/quda-build/venv-torch/bin/python`；
+   base 的 PyPI CUDA torch 在计算节点 `cudaGetDeviceCount` 触发
+   `libcudart.so.12` + DTK `libcuda.so.1` 段错误（75745996 栈）。
+3. **xahdtest 的 CPU:DCU 切片为 8 核/卡**：4 卡作业需 ≥32 CPU，即
+   8 task ×4 CPU（`--cpus-per-task=4` 上限内）；`--gres=dcu:4` 但只给
+   16 CPU 时实际只分配 2 卡，作业内 srun 建步失败（75745197）。
+   纯 CPU 作业也须 `--gres=dcu:1`（QOS 下限），本次用 dcu:4 只为拿满 32 核。
+4. 跨 rank 的 `PYQCU_MPI_DEVICE_ID` 不能由 batch shell 统一 export（会
+   全落到 0 号卡）；工具按 `PYQCU_MPI_DEVICE_ID → OMPI_LOCAL_RANK →
+   SLURM_LOCALID` 逐个进程解析，srun 下 SLURM_LOCALID 即设备号。
+
+## 3. 口径与公式
+
+- 每次调用作用于 `prod(local)/2` 个目标点；`flops_per_site = 8 hop ×
+  4 spin × 9 complex MAC × 8 flop = 2304`（γ 投影只含加减，两侧相同，
+  不计入）；逻辑字节 = 源 12 + 输出 12 + gauge 36 complex/site（c64
+  480 B、c128 960 B）。常数在比值中抵消。
+- 源：`pyqcu.lattice.point_source` 原点、spin/color 全填（性能口径）；
+  gauge：`generate_gauge_field(sigma=0.12, seed=42)` 后
+  `tools.oooxyzt2poooxyzt`。
+- 计时：`QcuRuntime.session()` 单次 `applyInitQcu/applyEndQcu`，逐调用
+  同步计时，warmup 3、正文 20 样本取 median；全局 wall 取最慢 rank 的
+  median（MPI 内核同步结束）。
+
+## 4. 后续
+
+- H0 剩余：coarse 33-tensor apply 模式（需 H1 harness 建出 coarse 算子
+  后加同一工具）；c128 记录（同作业参数 `--dtype c128` 即可）。
+- H1：最小 C++ harness 复现 4-rank mg2 `--mixed-coarse` Galerkin 4.9e-2，
+  入口见 `skills/pyqcu-kupl/SKILL.md` §4。

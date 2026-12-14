@@ -2158,3 +2158,21 @@ git diff --check
 - **gres 语义**：本集群 `sbatch --gres=dcu:N` 是**每作业总数**，
   不是每节点；N 个 task 需要 N 张卡（sacct 的 `gres/dcu` 字段核对）。
   多节点作业按总数申请（如 16 tasks/4 节点用 `--gres=dcu:16`）。
+
+## 2026-12-14 batch 启动器与 CPU:DCU 切片（实测）
+
+- `mpirun -np N`（conda OpenMPI 5.0.11）在 batch 内报
+  `prterun-exec-failed`（连 `--version` 也触发）；用
+  `srun --mpi=pmix -n N`，并确保本技能「段错误的真正根因」一节的
+  `OMPI_MCA_mca_base_component_path` 生效（`~/env.sh` 已包含）；
+  srun --mpi=pmix 的两步作业（75746359）里 python/mpi4py 正常。
+- xahdtest 的 CPU:DCU 切片是 **8 核/卡**：4 卡作业需 32 CPU
+  （8 task×4 CPU，仍在 `--cpus-per-task≤4` 内）；`--gres=dcu:4`
+  但只给 16 CPU 时实际只分 2 卡，作业内 srun 建步失败（75745197）。
+  纯 CPU 作业也须 `--gres=dcu:1`（QOS 下限）。
+- base 的 PyPI CUDA torch 在计算节点 `cudaGetDeviceCount` 段错误
+  （`libcudart.so.12` 经 DTK libcuda shim，作业 75745996 栈）；
+  DCU 后端一律用 `~/quda-build/venv-torch/bin/python`；CPU-only
+  代码不要探测 `torch.cuda.*`（作业 75745995 即因此崩溃）。
+- 证据：75745941（启动器探测）、75746358（CPU）、75746359（DCU），
+  记录 `logs/v2026121402.txt`。
