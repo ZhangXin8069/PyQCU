@@ -111,6 +111,11 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 - H0 fine-dslash 判据已交付：脚本、记录、两个 32 核/4 卡作业（75746358
   9 s、75746359 26 s）与 `R_hw`=23.52（1 卡）/10.12（4 卡）见
   `logs/v2026121402.txt`。H0 余项：coarse 33-tensor 模式、c128 记录。
-- 立即入口：H1 最小 C++ harness（复现 4-rank mg2 的 Galerkin 4.9e-2）。
+- H1 首步（`logs/v2026121403.txt`）：旧 A/B 套件在 `srun --mpi=pmix`
+  下跑通；`--stage coarse`/`--stage null` 1/2/4 rank 全 PASS
+  （coarse_wide≤1.79e-07、null_galerkin=0）。剩余缺陷收窄到真实 MG
+  构建的 `--mixed-coarse` 路径（stencil 装配或 verify R/P）。
+- 立即入口：原始 ABI 复现真实 MG 构建的 mixed-coarse 路径
+  （4 rank vs 1 rank，逐项对比 verify R/P 与 stencil 张量）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

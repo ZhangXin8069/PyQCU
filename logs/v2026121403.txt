@@ -1,0 +1,54 @@
+# 2026-12-14 H1：4-rank mg2 缺陷——现成 A/B 套件首次跑通（收窄）
+
+## 0. 结论
+
+- 早前「裸 python 段错误、CTest 不可用」的判断**已过时**：在
+  `srun --mpi=pmix` + `env.sh`（`OMPI_MCA_mca_base_component_path`）
+  下，`cpp/kupl/qcu/tests/test_multigrid.py --stage coarse|null`
+  在 1/2/4 rank **全部 PASS**（作业 75746926/75746972）。
+- 由此**排除**：coarse 窄/宽 dslash 的合成算术与 rank 分解无关、
+  局部 stencil 构建的 Galerkin 恒等、null-vector Gram/确定性——这些
+  在 4 rank 下都精确（`coarse=0.000e+00`、`coarse_wide≤1.79e-07`、
+  `null_galerkin=0.000e+00`、`null_gram=5.96e-07`）。
+- 剩余的 4.9e-2 只可能落在**真实 MG 构建的 `--mixed-coarse` 路径**
+  （stencil/Galerkin 装配与 verify R/P），不在上述合成原语里。下一步
+  是用原始 ABI 复现真实 MG 构建（4 rank、mg2 mixed-coarse）并把
+  verify 的 R/P 与 stencil 张量逐项对比。
+
+## 1. 作业与资源
+
+| 作业 | 命令 | 配置 | Elapsed | 结果 |
+|---|---|---|---:|---|
+| 75746891 | `--stage coarse`，1 rank | 1 节点 4 task×2 CPU，gres dcu:1 | 约 10 s | 1 rank PASS 后 teardown 段错误（见 §2） |
+| 75746926 | `--stage coarse`，1/2/4 rank | 同上 | 30 s | 三档 PASS：`coarse=0`，`coarse_wide` 1.721/1.792/1.707e-07 |
+| 75746972 | `--stage null`，1/2/4 rank | 同上 | 30 s | 三档 PASS：`null_galerkin=0`，`null_gram=5.96e-07` |
+
+`--stage null` 的 `short_time_stencil`：1 rank = **9.271e+01**，2/4 rank
+= 0.000e+00。该项未参与 PASS 判据，含义待查（可能只是单 rank 路径的
+诊断量），记录在此不作结论。
+
+## 2. 现象：PASS 打印后的 teardown 段错误
+
+三档均在打印 `status=PASS ...` **之后**、解释器/MPI 退出阶段
+`SIGSEGV`（exit 139），栈顶在 MPI finalize 附近；不影响已打印结果。
+作业里用 `|| echo "rank=$n exit=$?"` 继续后续档位。这与旧记录里
+「打印前段错误」不是同一问题：旧问题是 conda `mpirun` + HPC-X MCA
+组件混用（见 `skills/pyqcu-env-ac9r` 的「段错误真正根因」一节），
+本次用 `srun --mpi=pmix` 已绕过。
+
+## 3. 复现命令
+
+```bash
+# 作业内（已 source ~/env.sh 与仓库 env.sh，unset LD_LIBRARY_PATH）
+srun --mpi=pmix -n N python cpp/kupl/qcu/tests/test_multigrid.py \
+  --library cpp/kupl/qcu/libqcu.so --stage coarse   # 或 --stage null
+```
+
+## 4. 下一步
+
+- 真实 MG 构建的最小复现：原始 ABI（`applyMultigridBuildStencilLocalQcu`
+  + `applyMultigridCoarseDslashWideQcu` + verify）在 4 rank、mg2
+  `--mixed-coarse` 下逐项对比 1 rank；优先检查 verify 的 R/P 与
+  stencil 张量装配。
+- 旧证据链（halo 交换逐位为 0、pack↔read 一致）见
+  `skills/pyqcu-kupl/SKILL.md` §4 与 `logs/v20261213.txt` §任务 3。

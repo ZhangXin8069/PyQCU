@@ -783,22 +783,29 @@ Galerkin ≈ **4.9e-2**（solve 本身收敛、真残差 8.6e-13）；1 rank 与
   `neighbor_view` 的 HALO_READ 打印值逐项吻合（(1,0) 是两 rank 在 t=0
   角点的同一输入值，非错位）。
 
-**剩余候选**：`apply_multigrid_coarse_dslash_wide` 的算术/方向配对，或
-verify 自身的 R/P 路径。注意源码里有**两套 combination 编号**（各自自洽）：
-交换方向用 `coarse_shift_component`/`halo_direction` 的
-0=(+,+) 1=(-,-) 2=(+,-) 3=(-,+)；张量系数用 `diagonal_shift` 的
-0=(+,+) 1=(+,-) 2=(-,+) 3=(-,-)（与 CUDA demux 的 tensor combination
-一致）。改动任何一侧前先确认它属于哪套。
+**剩余候选（2026-12-14 晚更新）**：现成合成 A/B 已在 4 rank 跑通
+（`logs/v2026121403.txt`，作业 75746926/75746972）：
+`--stage coarse` 三档 `coarse=0`、`coarse_wide≤1.79e-07`；
+`--stage null` 三档 `null_galerkin=0`、`null_gram=5.96e-07`。
+即 **coarse 窄/宽算术、局部 stencil 的 Galerkin 恒等、null Gram/确定性
+在 4 rank 下都精确**，剩余 4.9e-2 只可能落在真实 MG 构建的
+`--mixed-coarse` 路径（stencil/Galerkin 装配或 verify R/P）。
+注意源码里有**两套 combination 编号**（各自自洽）：交换方向用
+`coarse_shift_component`/`halo_direction` 的 0=(+,+) 1=(-,-)
+2=(+,-) 3=(-,+)；张量系数用 `diagonal_shift` 的 0=(+,+) 1=(+,-)
+2=(-,+) 3=(-,-)（与 CUDA demux 一致）。改动任何一侧前先确认属于哪套。
 
-**运行器限制**：`cpp/kupl/qcu/tests/test_multigrid.py --stage coarse`
-是现成的窄/宽 coarse dslash 算术 A/B（合成输入、无 gauge 依赖），但：
-1. 走 CTest（`kupl_qcu_python_multigrid_{1,2}rank`）才用构建时的 CMake
-   Python；AC9R 上 CMake 的 `MPIEXEC_EXECUTABLE` 对 `-n` 与 `-np` 都报
-   unknown option（重配 `-DMPIEXEC_NUMPROC_FLAG=-np` 无效）；
-2. 用 pyquda venv 或 miniforge python 经项目 shim 裸跑，三个 np 均在
-   打印前 Segmentation fault（本机 mpi4py/库绑定环境问题）。
-**下一入口：写最小独立 C++ harness**（直接链接 libqcu.so、自带 MPI
-初始化、1 vs 4 ranks 同输入对比），不要再在 venv 里裸跑该脚本。
+**运行器（已解决，勿再写 C++ harness 复刻原语）**：
+`cpp/kupl/qcu/tests/test_multigrid.py --stage coarse|null` 在
+`srun --mpi=pmix -n N` + `env.sh`（`OMPI_MCA_mca_base_component_path`）
+下 1/2/4 rank 全部 PASS；旧「裸 python 打印前段错误」是 conda
+`mpirun` + HPC-X MCA 组件混用，不是脚本问题。PASS 打印后进程在 MPI
+finalize/解释器退出阶段仍会 SIGSEGV（exit 139，三档均如此），作业里
+加 `|| echo "rank=$n exit=$?"` 继续；结果在打印前已算完。
+`--stage null` 的 `short_time_stencil` 在 1 rank 报 9.27e+01、2/4 rank
+报 0，未参与判据，含义待查。
+**下一入口**：原始 ABI 复现真实 MG 构建的 `--mixed-coarse` 路径
+（4 rank vs 1 rank，逐项对比 verify R/P 与 stencil 张量装配）。
 
 **诊断开关**（均为 env，默认关闭，用于上一轮定位）：
 `KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1`（1 rank 走分布式）、
