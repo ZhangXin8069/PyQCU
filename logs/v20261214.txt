@@ -135,19 +135,31 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 **已核对的差异清单（逐项消除）**：
 
-1. **fine64 平滑路径**：CUDA 有 `PYQCU_MG_FINE64=1`（fine 层 c64
+1. **fine64 平滑路径缺失**：CUDA 有 `PYQCU_MG_FINE64=1`（fine 层 c64
    mirror，`lattice_clover_multigrid.h:892`），CUDA 最佳 5.68× set
    使用它；KUPL 无对应实现 → 需实现并验证等价。
-2. **默认参数**：CUDA C++ 零字默认 `FGMRES|MR|post20`（mu_post=20）；
-   KUPL 驱动默认 `mu_post=0`、`coarse_max_iter=200`、
-   `coarse_tol_factor=1e4`、`restart=5` → 对齐默认值并同步测试。
-3. **粗层求解器语义**：两端数学同为粗层 BiCGStab；KUPL `bicgstab_chunk`
+2. **零字默认与默认参数不同**：CUDA `parse_params()` 在
+   `_MG_USE_OUTER_MODE_ == 0` 时写回
+   `FGMRES|MR|(20+1)<<16`（mu_post=20）并把 `_MG_MU_PRE_==0` 置 -1
+   （默认 pre=4）；KUPL `solver_mode_ = params_[kMgUseOuterMode]` 对
+   0 不做此回填（驱动默认 mu_post=0），且 KUPL 默认
+   `coarse_max_iter=200`、`coarse_tol_factor=1e4`、`restart=5`
+   → 需在 KUPL 的 parse 中实现同一零字默认并同步驱动/测试。
+3. **平滑器/外层菜单不一致**：CUDA 支持 Chebyshev 平滑器、W/F/K
+   循环与 BiCGStabL（CG 已 fail-closed）；KUPL 的
+   `mg_kupl_rejected_mode_bits` 显式拒绝 Chebyshev、W/F/K、
+   BiCGStabL、CG，只接受 FGMRES(10) 与 CA-GCR + MR 平滑 →
+   「完全一致」需 CUDA 菜单中生产可用的项在 KUPL 也实现（至少
+   Chebyshev 与 W-cycle，或由用户裁定等价子集）。
+4. **粗层求解器语义**：两端数学同为粗层 BiCGStab；KUPL `bicgstab_chunk`
    每迭代 5 次全局归约、截断语义（`cap=5` 保留部分修正）需与 CUDA
-   粗层逐项对齐（迭代上限、容差、保留/丢弃规则）。
-4. **门控与停止**：KUPL 已核到 CUDA 的 FGMRES-GATE 六步窗口门控对应
+   粗层逐项对齐（迭代上限、容差、保留/丢弃规则）；实测 cap=5 在
+   L24 生产 fail-closed，说明两端对「粗层未收敛」的处理必须一致且
+   可收敛。
+5. **门控与停止**：KUPL 已核到 CUDA 的 FGMRES-GATE 六步窗口门控对应
    实现（`lattice_clover_multigrid.cpp:1197`），需数值 A/B 验证等价；
    外层相对真残差判据与周期刷新需对齐。
-5. **其他**：`deflate`/`restart`、MR 平滑定义、CA-GCR 块维度、
+6. **其他**：`deflate`/`restart`、MR 平滑定义、CA-GCR 块维度、
    null-vector CGS2/`nv_iters` 语义逐项对照。
 
 **验收**：同配置（同 gauge/source/dtype/atol/外层/网格）下迭代数、
