@@ -1,0 +1,84 @@
+# 2026-12-15 §7-B5 L24 同源 A/B、A3 fine64、mixed c64 缓存与 A2 Chebyshev
+
+## 0. 结论
+
+- **B5（L24 生产同源 A/B）**：复用已校验的 L24 KUPL c64 缓存
+  （`data/logs/hw_ratio_20261214/kupl_L24_mg2_native_cache.h5`，
+  rank0 校验通过；8 rank ranked cache，identity nv_builder
+  inverse-iteration/2，gauge file `bcfd2c30…`）。同 gauge
+  （`data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`）、同源
+  （`source_random_seed42_L24_c128.h5`）、c64、atol 1e-6、grid 2 2 2 1：
+
+  | 求解/配置 | 外层 | 粗层 | solve wall | 真残差 | 状态 |
+  |---|---:|---:|---:|---:|---|
+  | plain BiCGStab | 508 it | — | **67.615 s** | 1.036e-06 | PASS |
+  | MG 零字（pre0 post20 ctol1e4） | 33 | 48/V | 62.727 s | 7.460e-07 | PASS |
+  | MG 零字（pre0 post20 ctol1e9） | 39 | 8/V | 60.308 s | 7.542e-07 | PASS |
+  | MG pre0 post8 ctol1e9 | 65 | 8/V | **53.040 s** | 7.692e-07 | PASS |
+  | MG pre4 post6 ctol1e9 | 59 | 8/V | 55.115 s | 7.265e-07 | PASS |
+
+  最佳 `speedup_KUPL = 67.615 / 53.040 = 1.27×`（iterations 508→65 =
+  7.8×），仍远低于 CUDA 5.68× 门。PROFILE（pre0 post8 ctol1e9）：
+  fine_apply 37.61 s / 659、coarse_apply 4.72 s / 1040、restrict+prolong
+  6.11 s、总 53.03 s——fine dslash 总量仍是主项（65 周期 ×(1 残差+8 post)
+  ≈ 低平滑步数换来更多周期，细步总量几乎守恒）。
+- **L24 c128 BiCGStab 基线（atol 5e-10，同源/gauge/grid）**：
+  **944 it / 158.869 s / 3.708e-11 PASS**（`logs/v202612150002.txt` 的
+  c64 基线为 508 it / 67.615 s；c128 墙钟 2.35×）。
+- **A3 fine64 已实现并验证**：KUPL C++ 构造内部 c64 fine Schur 镜像
+  （`LatticeSet<float>` + 由 c128 gauge 铸造的 c64 gauge 及 c64 Clover
+  项/逆），`PYQCU_MG_FINE64=1` 时 fine pre/post MR 平滑与残差在 c64
+  执行，外层 Krylov/真残差保持调用方精度（与 CUDA G9 同语义）。
+  - L8 单 rank c128：fine64=0 0.114 s/5.31e-10 PASS；fine64=1
+    0.157 s/1.23e-7 PASS；L8 c64 回归 0.101 s/2.70e-7 PASS。
+  - L8 c128 + `--mixed-coarse` + c64 cache + fine64：verify 0、
+    0.199 s/1.23e-7 PASS。
+  - **L24 c128 + mixed c64 cache + fine64**（atol 5e-10，8 rank，
+    作业 75806766）：
+    - pre0 post8 ctol1e9 fine64=1：**103 外层 / 93.988 s /
+      3.570e-10 PASS**（verify 0）；
+    - 同配置 fine64=0：103 / 100.967 s / 3.570e-10 PASS（fine64
+      仅 −7%，因 KUPL 的 c128 vs c64 Schur dslash 实测约 69 vs 57 ms
+      每步，仅 1.2×；CUDA GPU 上 fine64 的收益来自 fp32/fp64 算力差）；
+    - 零字默认（pre0 post20 ctol1e4）fine64=1：60 外层 / 112.247 s /
+      3.120e-10 PASS（post20 周期少但 fine64 步数多）。
+    - 相对 c128 BiCGStab 基线：158.869/93.988 = **1.69×**；距 5.68×
+      仍差 3.4×。当前 KUPL 混合路径的 103 周期约为 CUDA 同配置
+      49–57 周期的 2×（缓存 nv_iters=2 vs CUDA nv3、粗转移在 c128
+      内积而不是 c64 等），是下一阶段主攻点。
+- **驱动支持 c64 缓存驱动 c128 mixed**：`--mixed-coarse` 且 cache
+  manifest dtype=c64 时按 c64 加载/校验（用与 dtype 无关的
+  gauge_file_sha256，避免 c64/c128 canonical 哈希不同），c128 层次
+  向量用 c64 精确上转值，c64 coarse 算子由共享基铸造；**多 rank
+  8 rank 路径已跑通（verify 0）**。
+- **A2 首项 Chebyshev 平滑器已实现**：`--smoother chebyshev` 写
+  `_MG_MODE_CHEBYSHEV_`(4)，fine pre-smoothing 与内层粗层 pre/post
+  smoother 用 CUDA 同一多项式递推（`mg_cheb_update_p_x/r` 语义，
+  `mg_chebyshev_bounds` 区间同 CUDA），fine post 仍 MR（CUDA 一致）；
+  MR|Chebyshev 互斥；L8 冒烟（pre2 post4）3 外层/24 粗层、0.115 s、
+  6.90e-7 PASS。`test_mg_arithmetic` 全 PASS（含 bounds/互斥断言）。
+- **资源**：作业 75806233（l24-b5，1 节点/8 task/4 CPU，Elapsed
+  00:06:18）、75806523（L24 c128 BiCGStab 基线，同配置，Elapsed
+  00:03:11；其中 L8 2-rank fine64 步骤因多 rank 无 cache 被驱动拒绝，
+  改用单 rank L8 与 L24 mixed 作业验证）、75806766（L24 mixed fine64，
+  同配置，Elapsed 00:06:00）。队列收尾为空。
+
+## 1. 改动
+
+- `cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`：
+  - G9 fine64 镜像（gauge/clover c64 构建、c64 MR、残差/后平滑路径）；
+  - verify 容差按子层精度（c64: 2e-3/5e-2；c128: 1e-8/1e-6）对齐 CUDA；
+  - Chebyshev 平滑器与 `mg_kupl_rejected_mode_bits` 接受位。
+- `cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp`：接受 Chebyshev 位、
+  拒绝 MR|Chebyshev、新增 `mg_chebyshev_bounds`。
+- `cpp/kupl/qcu/tests/test_mg_arithmetic.cpp`：模式位/Chebyshev 区间断言。
+- `pyqcu/testing/simple/kupl_multigrid.py`：`--smoother`，
+  `--mixed-coarse` 支持 c64 缓存（c128 细层），help 更新。
+- `pyqcu/kupl/define.py` / `pyqcu/kupl/multigrid/legacy_multigrid.py` /
+  `pyqcu/testing/simple/COMMAND_REFERENCE.md`：模式位与文档同步。
+
+## 2. 待办
+
+- A2 余项：W/F/K 循环、BiCGStabL。
+- B2/B3：L24 外层周期数（当前 103 vs CUDA 49–57）、粗层/转移开销
+  （restrict+prolong 11 s）、强缓存（nv3）与 t-only 拓扑。

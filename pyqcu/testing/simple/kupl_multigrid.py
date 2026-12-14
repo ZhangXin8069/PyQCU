@@ -99,6 +99,7 @@ MG_USE_OUTER_MODE = 54
 MG_USE_INIT_GUESS = 57
 MG_MODE_FGMRES = 1
 MG_MODE_MR_SMOOTHER = 2
+MG_MODE_CHEBYSHEV = 4
 MG_MODE_CA_GCR = 8
 # Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
 # cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp.  The report names the arm it ran.
@@ -1706,7 +1707,8 @@ def build_mixed_coarse_set(qcu, gauge_full, local_lattice, mass, kappa, csw,
         # c64 precision.  This is the QUDA "sloppy" composition (same basis,
         # lower precision) and needs no full-gauge replica on each rank.  The
         # c64 set is registered per rank; the C++ coarse halo keys on the
-        # process grid.  Not yet exercised on >1 rank (marked unverified).
+        # process grid.  Exercised on 4 ranks (2026-12-13 boundary-phase fix;
+        # 12-14 HEAD verify 0 / 8.58e-13) and on the 8-rank production bed.
         if (coarse_stencils is None or len(coarse_stencils) < 4
                 or not coarse_stencils[1]):
             raise ValueError(
@@ -1873,18 +1875,19 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
         help="outer-solver mode word written to params[54].\n"
-             "  fgmres  (1):     right-preconditioned FGMRES(10) + MR smoothing\n"
-             "                   (DEFAULT since 2026-12-07: 2 iterations /\n"
-             "                   0.20 s on L24x64, 1.29x faster than QUDA MG)\n"
-             "  default (0):     the same solver, historical spelling\n"
+             "  default (0):     zero word -> C++ fills FGMRES(10)|MR|post20 (CUDA default)\n"
+             "  fgmres  (1):     right-preconditioned FGMRES(10) (MR named by --smoother)\n"
              "  ca-gcr  (8):     **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。\n"
-             "                   Communication-avoiding block GCR, CUDA's\n"
-             "                   _MG_MODE_CA_GCR_ arm (ca_gcr_solve)\n"
-             "Both FGMRES spellings run one code path; the two names exist so a\n"
-             "cross-backend ablation can issue the same CUDA arm here. There is\n"
-             "no BiCGStab outer option: the in-loop BiCGStab corrector was\n"
-             "deleted on 2026-11-25. Chebyshev, W/F/K cycles, BiCGStabL and\n"
-             "CUDA's CG bit are still refused by the C++ gate.")
+             "                   Communication-avoiding block GCR (ca_gcr_solve)\n"
+             "There is no BiCGStab outer option: the in-loop BiCGStab corrector\n"
+             "was deleted on 2026-11-25. W/F/K cycles, BiCGStabL and CUDA's CG\n"
+             "bit are still refused by the C++ gate.")
+    parser.add_argument(
+        "--smoother", choices=("mr", "chebyshev"), default="mr",
+        help="smoother named in the outer-mode word (default mr, matching "
+             "CUDA's worker).  chebyshev writes _MG_MODE_CHEBYSHEV_(4) and "
+             "replaces the fine pre-smoother and the inner-level pre/post "
+             "smoothers; the fine post-smoother stays MR (CUDA parity).")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--verbose-build", action="store_true")
     parser.add_argument("--local-stencil", action="store_true")
@@ -1901,9 +1904,11 @@ def main(argv=None) -> int:
     parser.add_argument("--source", default=None)
     parser.add_argument(
         "--mixed-coarse", action="store_true",
-        help=("G10: build a c128-fine/c64-coarse Legacy hierarchy in this "
-              "process.  Single-rank only for now; requires --levels 2 and "
-              "a file-backed gauge (no slab-dir input)."))
+        help=("G10: c128-fine/c64-coarse Legacy hierarchy.  Requires --levels 2.  "
+              "With a file-backed gauge the c64 coarse set/stencils are built in this "
+              "process; with a c64 ranked --coarse-cache the shared c64 basis is "
+              "upcast for the c128 hierarchy vectors and cast back for the c64 "
+              "coarse operator (multi-rank verified)."))
     parser.add_argument(
         "--num-src", type=int, default=1,
         help=("number of right-hand sides solved on one hierarchy/setup.  "
@@ -2174,22 +2179,25 @@ def main(argv=None) -> int:
         # CUDA worker semantics: 0 (or negative) disables pre-smoothing and
         # is stored as -1 because 0 means "unset" in the native backend.
         params[56] = int(args.mu_pre) if int(args.mu_pre) > 0 else -1
-    params[MG_USE_OUTER_MODE] = {
+    smoother_bit = (MG_MODE_MR_SMOOTHER if args.smoother == "mr"
+                    else MG_MODE_CHEBYSHEV)
+    outer_bits = {
         "default": 0,
-        # KUPL's smoother is MR, so name it explicitly (CUDA's worker also
-        # defaults --smoother mr); a bare FGMRES bit on CUDA would select the
-        # CG smoother instead.
-        "fgmres": MG_MODE_FGMRES | MG_MODE_MR_SMOOTHER,
-        "ca-gcr": MG_MODE_CA_GCR | MG_MODE_MR_SMOOTHER,
+        "fgmres": MG_MODE_FGMRES,
+        "ca-gcr": MG_MODE_CA_GCR,
     }[args.outer]
+    # The untouched zero word is left as 0 so the C++ applies CUDA's implied
+    # FGMRES(10)|MR|post20 with zero pre-smoothing.  Any explicit choice that
+    # makes the word nonzero must name the implied outer/smoother bits.
+    if (args.outer != "default" or args.mu_post is not None or
+            args.smoother != "mr"):
+        if outer_bits == 0:
+            outer_bits = MG_MODE_FGMRES
+        outer_bits |= smoother_bit
+    params[MG_USE_OUTER_MODE] = outer_bits
     if args.mu_post is not None:
         if int(args.mu_post) < 0 or int(args.mu_post) > 254:
             parser.error("--mu-post must be in 0..254")
-        if args.outer == "default":
-            # The zero word implies FGMRES | MR; once the packed post-smoothing
-            # count makes the word nonzero the implied bits must be explicit.
-            params[MG_USE_OUTER_MODE] = (MG_MODE_FGMRES |
-                                         MG_MODE_MR_SMOOTHER)
         params[MG_USE_OUTER_MODE] |= ((int(args.mu_post) + 1) << 16)
     if args.verbose:
         params[51] = 1
@@ -2298,18 +2306,50 @@ def main(argv=None) -> int:
             if not cache_path.is_file():
                 raise FileNotFoundError(cache_path)
             ranked_cache = is_legacy_mg_ranked_cache(cache_path)
+            # Shared-basis mixed path (c128 fine + c64 coarse, CUDA's
+            # PYQCU_MG_COARSE_C64 composition): a c64 cache may drive a c128
+            # solve when --mixed-coarse is selected.  Validate the manifest
+            # against its own dtype, load c64, and upcast the transfer/stencil
+            # arrays to c128 for the fine-side hierarchy (c64 values are
+            # exactly representable in c128); build_mixed_coarse_set casts the
+            # coarse stencils back to c64 for the coarse64 operator.
+            cache_dtype = dtype
+            if (getattr(args, "mixed_coarse", False) and
+                    dtype == np.dtype(np.complex128)):
+                _peek_dtype = None
+                try:
+                    _sidecar = cache_path.with_suffix(".json")
+                    if _sidecar.is_file():
+                        _peek_dtype = json.loads(
+                            _sidecar.read_text(encoding="utf-8")).get(
+                                "identity", {}).get("dtype")
+                except Exception:
+                    _peek_dtype = None
+                if (_peek_dtype is not None and
+                        np.dtype(_peek_dtype) == np.dtype(np.complex64)):
+                    cache_dtype = np.dtype(np.complex64)
+            validation_identity = cache_identity
+            if cache_dtype != dtype:
+                validation_identity = dict(cache_identity)
+                validation_identity["dtype"] = "complex64"
+                # The c64 builder hashes the c64-cast gauge as its canonical
+                # digest while the c128 run hashes the c128 gauge; both are
+                # the same field.  Fall back to the file digest, which is
+                # dtype-independent, when the gauge is file-backed.
+                if validation_identity.get("gauge_file_sha256") is not None:
+                    validation_identity.pop("gauge_canonical_sha256", None)
             validation_error = None
             if ranked_cache:
                 # Every rank proves its own hyperslab first; rank zero then
                 # re-checks the manifest tiling of the whole cache.
                 try:
                     validate_legacy_mg_cache(
-                        cache_path, cache_identity,
+                        cache_path, validation_identity,
                         verify_file_sha256=True,
                         verify_dataset_sha256=True, ranks=(rank,))
                     if rank == 0:
                         validate_legacy_mg_cache(
-                            cache_path, cache_identity,
+                            cache_path, validation_identity,
                             verify_file_sha256=True,
                             verify_dataset_sha256=False, ranks=())
                 except (OSError, TypeError, ValueError) as exc:
@@ -2322,7 +2362,7 @@ def main(argv=None) -> int:
                 if rank == 0:
                     try:
                         validate_legacy_mg_cache(
-                            cache_path, cache_identity,
+                            cache_path, validation_identity,
                             verify_file_sha256=True,
                             verify_dataset_sha256=True)
                     except (OSError, TypeError, ValueError) as exc:
@@ -2337,9 +2377,22 @@ def main(argv=None) -> int:
                 cache_path, lattice, list(args.mg_grid), list(grid),
                 local_starts, args.legacy_layout)
             null_vectors, hop_nn, hop_diag, sitting = load_coarse_assets(
-                cache_path, dtype,
+                cache_path, cache_dtype,
                 starts=coarse_starts if size > 1 else None,
                 local_shape=coarse_local if size > 1 else None)
+            if cache_dtype != dtype:
+                null_vectors = [
+                    np.ascontiguousarray(value, dtype=dtype)
+                    for value in null_vectors]
+                hop_nn = [
+                    np.ascontiguousarray(value, dtype=dtype)
+                    for value in hop_nn]
+                hop_diag = [
+                    np.ascontiguousarray(value, dtype=dtype)
+                    for value in hop_diag]
+                sitting = [
+                    np.ascontiguousarray(value, dtype=dtype)
+                    for value in sitting]
             coarse_source = str(cache_path)
         elif size > 1:
             cache_output = resolve_path(

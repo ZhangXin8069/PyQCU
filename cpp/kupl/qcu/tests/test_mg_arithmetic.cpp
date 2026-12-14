@@ -20,6 +20,7 @@ using kupl::qcu::kMgGatePerStepThreshold;
 using kupl::qcu::kMgGateThreshold;
 using kupl::qcu::kMgGateWindow;
 using kupl::qcu::mg_contraction_mean;
+using kupl::qcu::mg_chebyshev_bounds;
 using kupl::qcu::mg_givens_rotation;
 using kupl::qcu::mg_guarded_divide;
 using kupl::qcu::mg_kupl_rejected_mode_bits;
@@ -138,6 +139,31 @@ void run(const char *name) {
   check(mg_mu_pre_steps(9) == 9, "mu_pre 9 is used as written");
   check(mg_mu_pre_steps(100) == 100, "mu_pre 100 is used as written");
 
+  // Chebyshev bounds (CUDA chebyshev_bounds): max = clamp(8*ratio, 1, 1e6),
+  // min = 0.05*max, and a non-finite/non-positive ratio is treated as 1.
+  {
+    double lambda_min = 0, lambda_max = 0;
+    mg_chebyshev_bounds<double>(1.0, lambda_min, lambda_max);
+    check(lambda_max == 8.0 && lambda_min == 0.4,
+          "chebyshev bounds ratio 1 -> [0.4, 8]");
+    mg_chebyshev_bounds<double>(0.0, lambda_min, lambda_max);
+    check(lambda_max == 8.0 && lambda_min == 0.4,
+          "chebyshev bounds ratio 0 -> treated as 1");
+    mg_chebyshev_bounds<double>(-2.0, lambda_min, lambda_max);
+    check(lambda_max == 8.0 && lambda_min == 0.4,
+          "chebyshev bounds negative ratio -> treated as 1");
+    mg_chebyshev_bounds<double>(1.0e-4, lambda_min, lambda_max);
+    check(lambda_max == 1.0 && std::abs(lambda_min - 0.05) < 1e-15,
+          "chebyshev bounds small ratio -> max clamped to 1");
+    mg_chebyshev_bounds<double>(1.0e9, lambda_min, lambda_max);
+    check(lambda_max == 1.0e6 && std::abs(lambda_min - 5.0e4) < 1e-6,
+          "chebyshev bounds huge ratio -> max clamped to 1e6");
+    mg_chebyshev_bounds<double>(std::numeric_limits<double>::quiet_NaN(),
+                                lambda_min, lambda_max);
+    check(lambda_max == 8.0 && lambda_min == 0.4,
+          "chebyshev bounds NaN ratio -> treated as 1");
+  }
+
   // The guarded divide must turn a numerical zero into a zero correction rather
   // than an infinity; 1e-40 is below the 1e-30 floor.
   {
@@ -170,8 +196,14 @@ void check_mode_bits() {
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
                                    kupl::qcu::kMgModeMrSmoother) == 0,
         "mode 3 (FGMRES + MR) is accepted");
-  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeChebyshev) != 0,
-        "mode 4 (Chebyshev) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeChebyshev) == 0,
+        "mode 4 (Chebyshev) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeMrSmoother |
+                                   kupl::qcu::kMgModeChebyshev) != 0,
+        "MR | Chebyshev must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
+                                   kupl::qcu::kMgModeChebyshev) == 0,
+        "FGMRES | Chebyshev is accepted");
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr) == 0,
         "mode 8 (CA-GCR) is accepted");
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr |

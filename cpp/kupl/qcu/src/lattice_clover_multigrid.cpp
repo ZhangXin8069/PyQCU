@@ -15,8 +15,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace kupl::qcu {
@@ -334,10 +336,11 @@ public:
           "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
           std::to_string(solver_mode_) +
           ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
-          "smoothing (kMgModeMrSmoother=2) and the post-smoothing count in "
-          "bits 16..23 (value+1) are accepted; no other bit is "
-          "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
-          "and CA-GCR are mutually exclusive");
+          "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
+          "(kMgModeChebyshev=4) and the post-smoothing count in bits "
+          "16..23 (value+1) are accepted; no other bit is (W/F/K cycles, "
+          "BiCGStabL and CG are rejected); FGMRES and CA-GCR are mutually "
+          "exclusive, as are MR and Chebyshev");
     }
     deflate_ = params_[kMgUseDeflate] != 0;
     compact_fine_ =
@@ -510,6 +513,12 @@ public:
     // Saying so here is better than a knob that silently does nothing.
     require_correction_ = mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION");
     level_iterations_.assign(static_cast<std::size_t>(num_levels_), 0);
+    if constexpr (std::is_same<Real, double>::value) {
+      if (compact_fine_ && num_levels_ > 1 &&
+          mg_env_enabled("PYQCU_MG_FINE64")) {
+        setup_fine64_dispatch(std::true_type{});
+      }
+    }
   }
 
   void solve(void *fermion_out, bool keep_initial) {
@@ -645,11 +654,18 @@ public:
   }
 
   bool verify() {
-    const Real tolerance =
-        sizeof(Real) == sizeof(float) ? Real(2e-3) : Real(1e-8);
+    // CUDA's verify_tolerance / verify_galerkin_tolerance
+    // (lattice_clover_multigrid.h:3761-3769): a c64 child level uses 2e-3
+    // for the transfer pair and 5e-2 for the assembled Galerkin stencil; a
+    // c128 child uses 1e-8 and 1e-6.  KUPL's mixed hierarchy stores its
+    // coarse level in c64, so it takes the c64 thresholds.
     for (int parent = 0; parent + 1 < num_levels_; ++parent) {
       LegacyMgLevel<Real> &fine = levels_[parent];
       LegacyMgLevel<Real> &coarse = levels_[parent + 1];
+      const bool child_c64 =
+          sizeof(Real) == sizeof(float) || mixed_coarse_;
+      const Real tolerance = child_c64 ? Real(2e-3) : Real(1e-8);
+      const Real galerkin_tolerance = child_c64 ? Real(5e-2) : Real(1e-6);
       // The dof-level mapping audit used to be reached only from the corrector's
       // diagnostic.  It is a gate on the transfer pair, not part of any solver, so
       // it runs here instead - once per level, guarded inside.
@@ -719,7 +735,8 @@ public:
       const Real galerkin_error =
           std::sqrt(mg_norm2(difference, distributed_)) /
           std::max(std::sqrt(mg_norm2(coarse_direct, distributed_)), Real(1));
-      if (projection_error > tolerance || galerkin_error > tolerance) {
+      if (projection_error > tolerance ||
+          galerkin_error > galerkin_tolerance) {
         const auto nonzero_count = [](const auto &field) {
           std::size_t count = 0;
           for (const auto &value : field) {
@@ -733,11 +750,13 @@ public:
             stderr,
             "PYQCU::KUPL::CLOVER_MULTIGRID_VERIFY:\n "
             "transition=%d projection=%g galerkin=%g tolerance=%g "
-            "fine_nonzero=%zu coarse_back_nonzero=%zu\n",
+            "galerkin_tolerance=%g fine_nonzero=%zu "
+            "coarse_back_nonzero=%zu\n",
             parent, static_cast<double>(projection_error),
             static_cast<double>(galerkin_error),
-            static_cast<double>(tolerance), nonzero_count(fine_image),
-            nonzero_count(coarse_back));
+            static_cast<double>(tolerance),
+            static_cast<double>(galerkin_tolerance),
+            nonzero_count(fine_image), nonzero_count(coarse_back));
         return false;
       }
     }
@@ -1046,6 +1065,191 @@ private:
     }
   }
 
+  // Chebyshev polynomial smoother on level's (x, r, p), ported from CUDA's
+  // chebyshev_smooth_fine/coarse (lattice_clover_multigrid.h:2597-2750):
+  // one sample matvec fixes (lambda_min, lambda_max); each step is
+  //   p_n = alpha*r + beta*p_prev; x += p_n; r -= A p_n
+  // with the CUDA recurrence beta=(delta*alpha/2)^2, alpha=1/(theta-beta).
+  void chebyshev_smooth(int level, int n_iter) {
+    if (n_iter <= 0) {
+      return;
+    }
+    LegacyMgLevel<Real> &state = levels_[level];
+    using C = Complex<Real>;
+    const int64_t count = static_cast<int64_t>(state.x.size());
+    const int64_t chunk = omp_chunk<Real>(count);
+    apply_level(level, state.v, state.r);
+    const Real rr2 = mg_norm2(state.r, distributed_);
+    const Real ar2 = mg_norm2(state.v, distributed_);
+    const Real ratio =
+        (rr2 > Real(0) && ar2 >= Real(0)) ? std::sqrt(ar2 / rr2) : Real(1);
+    Real lambda_min = Real(0);
+    Real lambda_max = Real(0);
+    mg_chebyshev_bounds<Real>(ratio, lambda_min, lambda_max);
+    const Real theta = (lambda_max + lambda_min) * Real(0.5);
+    const Real delta = (lambda_max - lambda_min) * Real(0.5);
+    Real alpha = (theta > Real(0)) ? Real(1) / theta : Real(0);
+    Real beta = Real(0);
+    if (!std::isfinite(static_cast<double>(alpha)) || alpha <= Real(0)) {
+      alpha = Real(1) / lambda_max;
+      beta = Real(0);
+    }
+    std::fill(state.p.begin(), state.p.end(), C(0));
+    for (int k = 0; k < n_iter; ++k) {
+      // CUDA mg_cheb_update_p_x: pn = r*alpha + p*beta; x += pn.
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        const C pn = state.r[i] * alpha + state.p[i] * beta;
+        state.p[i] = pn;
+        state.x[i] += pn;
+      }
+      apply_level(level, state.v, state.p);
+      // CUDA mg_cheb_update_r: r -= A p.
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        state.r[i] -= state.v[i];
+      }
+      const Real next_beta =
+          (delta * alpha * Real(0.5)) * (delta * alpha * Real(0.5));
+      const Real denom = theta - next_beta;
+      if (!std::isfinite(static_cast<double>(next_beta)) ||
+          !std::isfinite(static_cast<double>(denom)) || denom <= Real(0)) {
+        beta = Real(0);
+        alpha = Real(0.8) / lambda_max;
+      } else {
+        beta = next_beta;
+        alpha = Real(1) / denom;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // CUDA's G9 fine64 mirror: a c64 copy of the fine Schur operator used only
+  // inside the preconditioner (pre/post MR smoothing and the residual that the
+  // coarse restriction sees).  The outer Krylov space, the coarse levels and
+  // the true residuals stay in the caller's precision.  Built only for
+  // T = double and the compact odd-Schur layout; the tag-dispatched overload
+  // keeps the float instantiation free of double->float casts.
+  // ---------------------------------------------------------------------
+  template <typename OtherReal>
+  static void cast_field(const std::vector<Complex<Real>> &source,
+                         std::vector<Complex<OtherReal>> &target) {
+    target.resize(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i) {
+      target[i] = Complex<OtherReal>(
+          static_cast<OtherReal>(source[i].real()),
+          static_cast<OtherReal>(source[i].imag()));
+    }
+  }
+
+  template <typename OtherReal>
+  static void cast_field(const std::vector<Complex<OtherReal>> &source,
+                         std::vector<Complex<Real>> &target) {
+    target.resize(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i) {
+      target[i] = Complex<Real>(
+          static_cast<Real>(source[i].real()),
+          static_cast<Real>(source[i].imag()));
+    }
+  }
+
+  void fine64_dslash(std::vector<Complex<float>> &out,
+                     const std::vector<Complex<float>> &in) {
+    fine64_set_->clover_bistabcg_dslash(
+        out.data(), in.data(), fine64_gauge_.data(), fine64_even_.data(),
+        fine64_odd_.data(), fine64_even_inv_.data(), fine64_odd_inv_.data());
+  }
+
+  // MR steps in c64 on (fine64_x_, fine64_r_), the float counterpart of
+  // mr_smooth(): same alpha guard as CUDA's mg_mr_give_alpha<float>.
+  void mr_smooth_fine64(int steps) {
+    using F = Complex<float>;
+    const int64_t count = static_cast<int64_t>(fine64_x_.size());
+    const int64_t chunk = omp_chunk<float>(count);
+    for (int step = 0; step < steps; ++step) {
+      fine64_dslash(fine64_v_, fine64_r_);
+      const auto pair = mg_dot_pair(fine64_v_, fine64_r_, distributed_);
+      const float denominator = pair[0].real();
+      const bool bad =
+          !std::isfinite(static_cast<double>(pair[0].real())) ||
+          !std::isfinite(static_cast<double>(pair[0].imag())) ||
+          !std::isfinite(static_cast<double>(pair[1].real())) ||
+          !std::isfinite(static_cast<double>(pair[1].imag())) ||
+          denominator <= 1e-30f;
+      F alpha(0);
+      if (!bad) {
+        alpha = pair[1] / F(denominator, 0);
+        if (!std::isfinite(static_cast<double>(alpha.real())) ||
+            !std::isfinite(static_cast<double>(alpha.imag()))) {
+          alpha = F(0);
+        }
+      }
+#pragma omp parallel for schedule(static, chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        fine64_x_[i] += alpha * fine64_r_[i];
+        fine64_r_[i] -= alpha * fine64_v_[i];
+      }
+    }
+  }
+
+  void setup_fine64() {
+    setup_fine64_dispatch(std::is_same<Real, double>{});
+  }
+  void setup_fine64_dispatch(std::false_type) {}
+  void setup_fine64_dispatch(std::true_type) {
+    const int64_t half_sites =
+        static_cast<int64_t>(params_[kLatX]) * params_[kLatY] *
+        params_[kLatZ] * (params_[kLatT] / 2);
+    const int64_t gauge_count = 72 * half_sites;   // 2 parities * 3*3*4
+    const int64_t clover_count = 144 * half_sites; // 4*3*4*3 per parity
+    const int64_t vector_count = static_cast<int64_t>(levels_[0].x.size());
+    std::array<int32_t, kParamsSize> params64;
+    for (int i = 0; i < kParamsSize; ++i) {
+      params64[i] = params_[i];
+    }
+    params64[kDataType] = kLatC64;
+    params64[kSetPlan] = kSetPlanSolver;
+    std::array<float, kArgvSize> argv64;
+    for (int i = 0; i < kArgvSize; ++i) {
+      argv64[i] = static_cast<float>(set_.real_parameter(i));
+    }
+    fine64_set_.reset(
+        new LatticeSet<float>(params64.data(), argv64.data(), set_ptrs_));
+    const auto *gauge_in = static_cast<const Complex<Real> *>(gauge_);
+    fine64_gauge_.resize(static_cast<std::size_t>(gauge_count));
+    for (int64_t i = 0; i < gauge_count; ++i) {
+      fine64_gauge_[static_cast<std::size_t>(i)] = Complex<float>(
+          static_cast<float>(gauge_in[i].real()),
+          static_cast<float>(gauge_in[i].imag()));
+    }
+    fine64_even_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    fine64_even_inv_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    fine64_odd_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    fine64_odd_inv_.assign(static_cast<std::size_t>(clover_count), Complex<float>(0));
+    params64[kParity] = 0;
+    fine64_set_->update_params(params64.data());
+    fine64_set_->clovers(fine64_even_.data(), fine64_even_inv_.data(),
+                         fine64_gauge_.data());
+    params64[kParity] = 1;
+    fine64_set_->update_params(params64.data());
+    fine64_set_->clovers(fine64_odd_.data(), fine64_odd_inv_.data(),
+                         fine64_gauge_.data());
+    params64[kParity] = params_[kParity];
+    fine64_set_->update_params(params64.data());
+    fine64_x_.assign(static_cast<std::size_t>(vector_count), Complex<float>(0));
+    fine64_r_.assign(static_cast<std::size_t>(vector_count), Complex<float>(0));
+    fine64_v_.assign(static_cast<std::size_t>(vector_count), Complex<float>(0));
+    fine64_enabled_ = true;
+    if (params_[kVerbose] != 0 && params_[kNodeRank] == 0) {
+      std::fprintf(stdout,
+                   "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                   "MG_FINE64: c64 fine smoother enabled\n");
+    }
+  }
+
   // M^-1 v: exactly CUDA's apply_mg_prec.  Zero, nu_pre MR steps on the incoming
   // vector, one coarse cycle on the residual that remains, then prolong and add
   // with weight 1 (CUDA takes t=1; the analytic damping belongs to the corrector
@@ -1068,7 +1272,39 @@ private:
     const std::vector<C> saved_solution = fine.x;
     std::fill(fine.x.begin(), fine.x.end(), C(0));
     fine.r = in;
-    mr_smooth(0, mu_pre_steps());
+    const bool use_chebyshev = (solver_mode_ & kMgModeChebyshev) != 0;
+    auto fine_pre_smooth = [&]() {
+      if (use_chebyshev) {
+        // CUDA apply_mg_prec: Chebyshev replaces the MR pre-smoother (the
+        // fine64 mirror is MR-only and is not used on this branch).
+        chebyshev_smooth(0, mu_pre_steps());
+      } else {
+        mr_smooth(0, mu_pre_steps());
+      }
+    };
+    if constexpr (std::is_same<Real, double>::value) {
+      if (fine64_enabled_ && !use_chebyshev) {
+        // CUDA apply_mg_prec with G9: precast the input once, run mu_pre MR
+        // steps in c64 (x starts at zero), then form the restricted residual
+        // as cast(in) - S64 x in c64 and cast both back to T.  With mu_pre=0
+        // this still rounds the residual through c64, exactly like CUDA's
+        // fine64_pre_smooth + fine64_residual pair.
+        cast_field(in, fine64_rhs_);
+        fine64_r_ = fine64_rhs_;
+        std::fill(fine64_x_.begin(), fine64_x_.end(), Complex<float>(0));
+        mr_smooth_fine64(mu_pre_steps());
+        fine64_dslash(fine64_v_, fine64_x_);
+        for (std::size_t i = 0; i < fine64_r_.size(); ++i) {
+          fine64_r_[i] = fine64_rhs_[i] - fine64_v_[i];
+        }
+        cast_field(fine64_x_, fine.x);
+        cast_field(fine64_r_, fine.r);
+      } else {
+        fine_pre_smooth();
+      }
+    } else {
+      fine_pre_smooth();
+    }
     if (num_levels_ > 1) {
       LegacyMgLevel<Real> &child = levels_[1];
       restrict(0, child.rhs, fine.r);
@@ -1178,15 +1414,45 @@ private:
     if (mu_post > 0) {
       // CUDA's post-smoothing (lattice_clover_multigrid.h:5997-6019):
       // r = in - A x after the coarse correction, then mu_post MR steps.
-      apply_level(0, fine.v, fine.x);
-      const int64_t count = static_cast<int64_t>(fine.x.size());
-      const int64_t chunk = omp_chunk<Real>(count);
+      if constexpr (std::is_same<Real, double>::value) {
+        if (fine64_enabled_) {
+          // CUDA apply_mg_prec: S*out through the c64 mirror, r = in - S x in
+          // T, then mu_post MR steps in c64 (fine64_post_smooth).
+          cast_field(fine.x, fine64_x_);
+          fine64_dslash(fine64_v_, fine64_x_);
+          cast_field(fine64_v_, fine.v);
+          const int64_t count = static_cast<int64_t>(fine.x.size());
+          const int64_t chunk = omp_chunk<Real>(count);
 #pragma omp parallel for schedule(static, chunk)
-      for (int64_t index = 0; index < count; ++index) {
-        const auto i = static_cast<std::size_t>(index);
-        fine.r[i] = in[i] - fine.v[i];
+          for (int64_t index = 0; index < count; ++index) {
+            const auto i = static_cast<std::size_t>(index);
+            fine.r[i] = in[i] - fine.v[i];
+          }
+          cast_field(fine.r, fine64_r_);
+          mr_smooth_fine64(mu_post);
+          cast_field(fine64_x_, fine.x);
+        } else {
+          apply_level(0, fine.v, fine.x);
+          const int64_t count = static_cast<int64_t>(fine.x.size());
+          const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+          for (int64_t index = 0; index < count; ++index) {
+            const auto i = static_cast<std::size_t>(index);
+            fine.r[i] = in[i] - fine.v[i];
+          }
+          mr_smooth(0, mu_post);
+        }
+      } else {
+        apply_level(0, fine.v, fine.x);
+        const int64_t count = static_cast<int64_t>(fine.x.size());
+        const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t index = 0; index < count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          fine.r[i] = in[i] - fine.v[i];
+        }
+        mr_smooth(0, mu_post);
       }
-      mr_smooth(0, mu_post);
     }
     out = fine.x;
     fine.x = saved_solution;
@@ -2303,13 +2569,20 @@ private:
       // divergence).
       const int smooth_steps = mu_pre_steps();
       const bool use_mr = (solver_mode_ & kMgModeMrSmoother) != 0;
-      if (smooth_steps > 0) {
-        if (use_mr) {
-          mr_smooth(level, smooth_steps);
-        } else {
-          bicgstab_chunk(level, smooth_steps, false, false, false);
+      const bool use_cheb = (solver_mode_ & kMgModeChebyshev) != 0;
+      auto inner_smooth = [&](int steps) {
+        if (steps <= 0) {
+          return;
         }
-      }
+        if (use_cheb) {
+          chebyshev_smooth(level, steps);
+        } else if (use_mr) {
+          mr_smooth(level, steps);
+        } else {
+          bicgstab_chunk(level, steps, false, false, false);
+        }
+      };
+      inner_smooth(smooth_steps);
       state.r = state.rhs;
       apply_level(level, state.v, state.x);
       for (std::size_t i = 0; i < state.r.size(); ++i) {
@@ -2327,13 +2600,7 @@ private:
       for (std::size_t i = 0; i < state.r.size(); ++i) {
         state.r[i] = state.rhs[i] - state.v[i];
       }
-      if (smooth_steps > 0) {
-        if (use_mr) {
-          mr_smooth(level, smooth_steps);
-        } else {
-          bicgstab_chunk(level, smooth_steps, false, false, false);
-        }
-      }
+      inner_smooth(smooth_steps);
     }
     out = state.x;
   }
@@ -2589,6 +2856,19 @@ private:
   // converted back to the fine precision.
   bool mixed_coarse_ = false;
   LatticeSet<float> *coarse64_set_ = nullptr;
+  // G9 fine64 mirror (PYQCU_MG_FINE64=1, Real=double only): c64 fine Schur
+  // operator used for fine pre/post smoothing inside the preconditioner.
+  bool fine64_enabled_ = false;
+  std::unique_ptr<LatticeSet<float>> fine64_set_;
+  std::vector<Complex<float>> fine64_gauge_;
+  std::vector<Complex<float>> fine64_even_;
+  std::vector<Complex<float>> fine64_odd_;
+  std::vector<Complex<float>> fine64_even_inv_;
+  std::vector<Complex<float>> fine64_odd_inv_;
+  std::vector<Complex<float>> fine64_rhs_;
+  std::vector<Complex<float>> fine64_x_;
+  std::vector<Complex<float>> fine64_r_;
+  std::vector<Complex<float>> fine64_v_;
   long long coarse64_set_ptrs_addr_ = 0;
   long long coarse64_params_addr_ = 0;
   int last_coarse64_iterations_ = 0;
@@ -2673,10 +2953,11 @@ void clover_multigrid_solve(
         "KUPL legacy MG rejects _MG_USE_OUTER_MODE_ mode bits=" +
         std::to_string(params[kMgUseOuterMode]) +
         ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
-        "smoothing (kMgModeMrSmoother=2) and the post-smoothing count in "
-        "bits 16..23 (value+1) are accepted; no other bit is "
-        "(Chebyshev, W/F/K cycles, BiCGStabL and CG are rejected); FGMRES "
-        "and CA-GCR are mutually exclusive");
+        "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
+        "(kMgModeChebyshev=4) and the post-smoothing count in bits "
+        "16..23 (value+1) are accepted; no other bit is (W/F/K cycles, "
+        "BiCGStabL and CG are rejected); FGMRES and CA-GCR are mutually "
+        "exclusive, as are MR and Chebyshev");
   }
   if (mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION") &&
       (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0)) {

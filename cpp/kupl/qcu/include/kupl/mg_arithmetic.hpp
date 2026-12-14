@@ -46,20 +46,22 @@ namespace kupl::qcu {
 //   _MG_USE_GCR_ == 0                 historical default: FGMRES + MR
 //   kMgModeFgmres        (1)             CUDA's `run_fgmres()`: FGMRES(10) outer
 //   kMgModeMrSmoother (2)             CUDA's QUDA-style MR coarse smoother
+//   kMgModeChebyshev  (4)             CUDA's Chebyshev polynomial smoother
 //   kMgModeCaGcr      (8)             CUDA's `run_ca_gcr()`: block GCR outer
-//   1 | 2, 2 | 8 ...                  the above, with MR smoothing named too
+//   1 | 2, 1 | 4, 2 | 8 ...           the above, with the smoother named too
 //
 // FGMRES and CA-GCR are mutually exclusive, as on CUDA: a word carrying both is
-// refused rather than silently preferring one. The remaining bits name
-// algorithms that are not ported - Chebyshev (4), W/F/K cycles (16/32/64),
-// BiCGStabL (128) - and CUDA's CG bit (256) is deliberately absent from this
-// header because CG cannot solve the Clover Schur complement (S is only
-// gamma5-Hermitian and gamma5 S is indefinite, eig in -1.244..+1.244). Accepting
-// such a bit and silently running something else would make a CUDA-vs-KUPL
-// comparison measure the same arm twice - the exact defect that removed the old
-// in-loop corrector - so they are rejected and the refusal names the bits.
+// refused rather than silently preferring one. MR and Chebyshev smoothing are
+// mutually exclusive as on CUDA parse_params(). The remaining bits name
+// algorithms that are not ported - W/F/K cycles (16/32/64), BiCGStabL (128) -
+// and CUDA's CG bit (256) is deliberately absent from this header because CG
+// cannot solve the Clover Schur complement (S is only gamma5-Hermitian and
+// gamma5 S is indefinite, eig in -1.244..+1.244). Accepting such a bit and
+// silently running something else would make a CUDA-vs-KUPL comparison measure
+// the same arm twice - the exact defect that removed the old in-loop corrector
+// - so they are rejected and the refusal names the bits.
 inline constexpr int kMgKuplAcceptedModeBits =
-    kMgModeFgmres | kMgModeMrSmoother | kMgModeCaGcr |
+    kMgModeFgmres | kMgModeMrSmoother | kMgModeChebyshev | kMgModeCaGcr |
     (kMgModeMuPostMask << kMgModeMuPostShift);
 
 // Block size of the CA-GCR outer solver. CUDA hard-codes 4 in run_ca_gcr()
@@ -81,7 +83,37 @@ inline int mg_kupl_rejected_mode_bits(const int mode) {
     // mutually exclusive". Report the two bits as the conflict they are.
     rejected |= kMgModeFgmres | kMgModeCaGcr;
   }
+  if ((mode & kMgModeMrSmoother) != 0 && (mode & kMgModeChebyshev) != 0) {
+    // CUDA parse_params(): "MR and Chebyshev smoothers are mutually
+    // exclusive".
+    rejected |= kMgModeMrSmoother | kMgModeChebyshev;
+  }
   return rejected;
+}
+
+// Chebyshev spectrum bounds for the polynomial smoother, ported from CUDA's
+// chebyshev_bounds() (lattice_clover_multigrid.h:2583-2595).  One sample
+// matvec supplies ratio = sqrt(||A r||^2 / ||r||^2); the bounds are
+// lambda_max = 8*ratio (clamped to [1, 1e6]) and lambda_min = 0.05*lambda_max.
+template <typename Real>
+void mg_chebyshev_bounds(Real ratio, Real &lambda_min, Real &lambda_max) {
+  if (!std::isfinite(static_cast<double>(ratio)) || ratio <= Real(0)) {
+    ratio = Real(1);
+  }
+  lambda_max = Real(8) * ratio;
+  if (!std::isfinite(static_cast<double>(lambda_max)) ||
+      lambda_max < Real(1)) {
+    lambda_max = Real(1);
+  }
+  if (lambda_max > Real(1e6)) {
+    lambda_max = Real(1e6);
+  }
+  lambda_min = Real(0.05) * lambda_max;
+  const Real theta = (lambda_max + lambda_min) * Real(0.5);
+  if (!std::isfinite(static_cast<double>(theta)) || theta <= Real(0)) {
+    lambda_min = Real(0.05);
+    lambda_max = Real(1);
+  }
 }
 
 // Solve one small dense complex system by Gauss elimination with partial
