@@ -899,20 +899,31 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
 
 ## setup / cache 构建（H3，2026-12-14）
 
-- 8³×16、c128 物理参数（mass=-0.277、csw=1.160920226、dof 12 12、
-  4 threads/rank）的 builder 墙钟：1/2/4 rank = 6.19/5.93/5.85 s，
-  **几乎不随 rank 扩展**；4 rank 时 stencil 阶段 5.28 s（~90%），
-  null 向量 0.35 s。数据 `data/mgsetup-test/h1m_mg2mixed_r*_build.json`。
-- L32（16³×32）在 4 rank 下不可构建：
-  - `--max-iter 20/5` → null 向量逆迭代自检失败（"non-finite or
-    out-of-tolerance true residual"）。根因：内层
-    `solve_compact_bistabcg` 的迭代上限取 **params[13]**
-    （`--max-iter`），构建探针没有独立预算。
-  - `--max-iter 2000` → 构建 >8.5 min 未完成（4 rank）。CUDA tagged
-    L32 参考 6.6 s stencil / 10.9 s 总，差距 ≥8×。
+**格点命名**（全任务书统一）：L8=8³×16、L16=16³×32（R_hw/H2 用）、
+**L24=24³×64（生产迭代床）**、**L32=32³×64（近生产收口）**。
+开发顺序（用户 2026-12-14）：先在 L24 快速迭代，再用 L32 收口。
+
+- 生产配置：`data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`
+  （或 `data/l32-prod/` 同名 L32），mass -0.277、csw 1.160920226、
+  t-boundary -1、levels 2、mg-grid 4×4×4×4、nv-iters 3、
+  c128 dof `[12,20]`（L24 亦用 E24 变体）。
+- **CUDA 生产 setup 实测**（既有资产，作 H3 目标）：
+  L24（dof 12 20）86.6/121.1/175.4 s（`data/mgsetup24/cache_*.json`），
+  L24 E24 **269.0 s**（`data/l24-prod/..._E24...json`）；
+  **L32 137.5 s**（c128 E20 mg4，分布式）、L32 c64 E20 mg2 507.8 s。
+  KUPL 历史 L24 build **493.6 s**（143 MB cache）——差距约 1.8–5.7×。
+- L8 微基线：builder 6.19/5.93/5.85 s（1/2/4 rank），stencil 占
+  ~90%，几乎不随 rank 扩展；null 向量按列串行。数据
+  `data/mgsetup-test/h1m_mg2mixed_r*_build.json`。
+- **builder 预算解耦（2026-12-14 已实现）**：内层
+  `solve_compact_bistabcg` 的迭代上限原取 `params[13]`
+  （`--max-iter`），小上限会让 L16/L24 的 null 向量逆迭代自检失败
+  （"non-finite or out-of-tolerance true residual"）。新增
+  **`KUPL_MG_NV_MAX_ITER`** 环境变量与 `solve_compact_bistabcg`
+  的 `max_iter_override` 参数；未设置时行为与原来逐位一致。
 - 结构要点：null 向量**按列串行**（每列 nv_iters 次 Schur 逆迭代 +
   两遍 Gram-Schmidt）；stencil 已按粗块 OpenMP 并行，但每 rank 只建
-  自有块，块数减少不降墙钟 → 每块固定成本（halo/归约/缓冲）主导。
+  自有块，块数减少不降墙钟 → 每块固定成本主导。
 - 优化路径：null 向量列批处理（对齐 CUDA `give_null_vecs_mt`）、
-  tagged/增量 stencil、builder 独立迭代/容差。L32 验收：
-  4 rank build ≤ ~10 s 且 H1 mixed/plain 回归保持 PASS。
+  tagged/增量 stencil。验收：L24 build 进入 CUDA 同量级
+  （86.6–269 s），L32 收口（对照 137.5 s c128）。

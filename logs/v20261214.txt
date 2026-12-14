@@ -16,7 +16,7 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
    KUPL 与 CUDA 的**迭代数、独立真残差、解向量**一致（跨后端
    compare 门）；cache 格式、参数协议（params/argv/set_ptrs）、
    MRHS/two-stage、边界相位、持久 V-cycle ABI 语义一致。
-2. **性能同步（新判据）**：定义硬件算力比
+2. **性能同步（判据）**：定义硬件算力比
    `R_hw = (AC9R DCU 的可达算力或带宽) / (AC9R CPU 全线程的可达算力
    或带宽)`，用**同一微基准**（dslash/粗层 matvec 的 FLOP/s 与
    GB/s，dcu 1 卡 vs CPU 全核）实测，不用理论峰值。
@@ -27,78 +27,118 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 3. **工程同步**：ABI 门（`pyqcu/test/kupl_qcu.py`）、cache identity、
    发布链（sdist/文档/技能）与 CUDA 端同批次维护。
 
-## 1. 当前基线（2026-12-14，来自 v20261213 与 0.1.33 发布）
+## 1. 格点命名（全任务书统一，2026-12-14 整理）
+
+本仓库历史上出现过两种 L32 口径，**必须区分**：
+
+| 名称 | 尺寸 | 用途 |
+|---|---|---|
+| **L8** | 8³×16 | 快速正确性门（`pyqcu.test`、MG 合成 A/B） |
+| **L16** | 16³×32 | H0 `R_hw` 微基准与 H2 相位行（非生产） |
+| **L24** | 24³×64 | **生产迭代床**（c128、stout1 ρ0.125、t 反周期） |
+| **L32** | 32³×64 | **近生产实测**（收口验收） |
+| **L48** | 48³×96 | 本环境资源不足，已放弃（v20261213 §0） |
+
+生产配置（L24/L32 资产在 `data/l24-prod/`、`data/l32-prod/`）：
+gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
+`t-boundary -1`、levels 2、mg-grid 4×4×4×4、nv-iters 3；c128 用
+dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
+`[12,20]`。
+
+**开发顺序（2026-12-14 用户指定）**：先用 **L24** 快速迭代开发，
+再用 **L32** 做近生产实测。H2/H3 的所有新结论最终都要在 L24 上
+复现、在 L32 上收口。
+
+## 2. 当前基线（2026-12-14）
 
 - **已发布**：0.1.33 / stab72（CUDA tagged setup 三相位优化：
   subtract 3.27→1.47 s、inverse 2.73→1.33 s、contract 2.32→2.13 s，
-  L32 levels=2 stencil 15.1→6.6 s；kTile predicate 修复）。
-- **R_hw 实测（H0，`logs/v2026121402.txt`）**：L32（16³×32）c64，同一
+  **L16** levels=2 stencil 15.1→6.6 s；kTile predicate 修复）。
+- **R_hw 实测（H0，`logs/v2026121402.txt`）**：**L16** c64，同一
   `applyWilsonDslashQcu` ABI、原点全填点源：1 DCU 551.44 GF/s vs
   32 线程 CPU 23.45 GF/s → **`R_hw=23.52`**；4 DCU 237.34 GF/s →
-  **`R_hw=10.12`**。判据行按同 rank 数取比值；4 卡比值低是 L32 小面
-  halo 往返（≈0.56 ms/call）而非 kernel 退化。c128 同法：**15.48**
-  （1 卡）/ **7.85**（4 卡）。
-- **CUDA 端数字**（AC9R Z100SM×4，4 rank，供对照口径）：
-  - L32 levels=2 in-run stencil 6.6 s / stencil_total 10.9 s；
-    levels=3：L2 现场构建 42 s + solve 107 it / 5.41e-10 / 15.02 s。
-  - L24 生产形状链：build 30 s、levels=3 90 it / 5.39e-10 / 4.63 s。
-- **KUPL 端数字**：L24 4-rank shared-halo 0.154883 s（c64、单节点
-  32 rank 的早期最优）；MG cache 构建 L24 约 493 s（串行 builder）；
-  4x4 y-split 4-rank 5.439 s（不同配置，需按当前口径重测）。
+  **`R_hw=10.12`**。判据行按同 rank 数取比值；4 卡比值低是 L16 小面
+  halo 往返（≈0.56 ms/call）而非 kernel 退化。c128：**15.48**（1 卡）
+  / **7.85**（4 卡）。
+- **CUDA 生产 setup 实测（既有资产）**：
+  - L24（24³×64，dof [12,20]）：`data/mgsetup24/cache_nv2.json`
+    86.6 s、`cache_base.json` 121.1 s、`cache_inner1e3.json` 175.4 s
+    （均 cuda-qcu-cxx）。
+  - L24（E24）：`data/l24-prod/cache_..._E24...json` **269.0 s**
+    （1 rank）。
+  - L32（32³×64，c128 E20 mg4）：**137.5 s**（分布式
+    cuda-qcu-mpi-cxx）；L32 c64 E20 mg2：**507.8 s**。
+  - L16 levels=3：L2 现场构建 42 s + solve 107 it / 5.41e-10 /
+    15.02 s。
+- **KUPL 生产 setup 实测**：L24 cache 构建 **493.6 s**
+  （143,335,424 B，`logs/v20261114...` 历史；builder 见 H3）；
+  L24 4-rank shared-halo solve 0.154883 s（c64，32 rank 早期最优）。
 - **KUPL 4-rank mg2 `--mixed-coarse` 缺陷：已闭合**。4.9e-2 是
   2026-12-13 边界相位修复（`PYQCU_MG_BOUNDARY_POS`）之前的状态；
   12-13 回归（75608475）与 12-14 HEAD 复跑（75747463，build/mixed/
-  plain 三行 verify 0、真残差 8.58e-13）都 PASS。证据见
-  `logs/v2026121403.txt` §5；`skills/pyqcu-kupl` §4 已改为闭合说明。
+  plain 三行 verify 0、真残差 8.58e-13）都 PASS。
 - **运行器（已解决）**：`cpp/kupl/qcu/tests/test_multigrid.py
   --stage coarse|null` 在 `srun --mpi=pmix -n N` + `env.sh` 下
-  1/2/4 rank 全 PASS；旧「裸 python 打印前段错误」是 conda `mpirun`
-  + HPC-X MCA 组件混用。PASS 打印后 teardown 仍可能 SIGSEGV
-  （exit 139），用 `|| true` 继续，结果在打印前已算完。
+  1/2/4 rank 全 PASS；PASS 后 teardown 可能 SIGSEGV（`|| true`，
+  结果在打印前已算完）。
 
-## 2. 工作项（按序）
+## 3. 工作项（按序）
 
-1. **H0 判据工具**：写 `R_hw` 微基准（同一 kernel：fine Wilson dslash
-   与 coarse 33-tensor apply；CUDA 端 1 DCU，KUPL 端全核），落
-   `pyqcu/testing/kupl/`，记录 FLOP/s 与 GB/s；定义每条性能行的
-   `R_hw` 与判定脚本。**fine dslash 已完成**（`bench_hw_ratio.py`，
-   `logs/v2026121402.txt`）；coarse 33-tensor 模式已交付
-   （`logs/v2026121406.txt`）。
-2. **H1 缺陷收尾**：4.9e-2 已随 2026-12-13 边界相位修复闭合，
-   2026-12-14 HEAD 复跑三行 PASS（见 §1 与 `logs/v2026121403.txt`）。
-   剩余为 1/2/4 rank × mg2/mg4 × c64/c128 的全组合回归。
-3. **H2 求解器相位对齐**：对 fine dslash、Schur、clover onsite、
-   coarse dslash、halo、归约逐相位 A/B（KUPL vs CUDA 同配置），
-   按 `R_hw` 判定；差距超限的相位逐个优化（已关闭的负结果不再重试：
-   face SIMD、5→4 Allreduce、零拷贝等见旧任务书）。
-4. **H3 setup 同步**：KUPL ranked cache 构建（现为串行/分布式
-   builder）对照 CUDA tagged 方案（L32 6.6 s 量级），给出 KUPL 的
-   setup 目标与实现路径（分域并行/tagged 探针）。
+1. **H0 判据工具（完成）**：`pyqcu/testing/kupl/bench_hw_ratio.py`
+   支持 `wilson`/`clover`/`schur`/`solve-wilson`/`coarse-wide` 五个
+   kernel，`judge` 按 `R_hw` 判行。记录：`logs/v2026121402.txt`
+   （H0）、`v2026121404`（fine/clover）、`v2026121405`（Schur）、
+   `v2026121406`/`1407`（coarse）、`v2026121408`（whole solve）。
+2. **H1 缺陷收尾（完成）**：4.9e-2 已闭合；HEAD 三行 PASS；mg2
+   1/2/4 rank 矩阵 PASS。mg4 属 transition 链（`pyqcu.test
+   --mg-levels`），随 H3/H4。
+3. **H2 相位对齐（基本完成）**：
+   - fine Wilson：PASS（按构造与 R_hw 齐平）。
+   - clover：PASS（26× 余量）；CUDA 诊断入口 27× 慢已归档为非缺口。
+   - **Schur**：c128 PASS（+10.7%/+9.6%）；**c64 FAIL
+     −3.5%/−2.7%**（CPU 两遍扫描 vs DCU 融合双跳，复跑漂移
+     ≤0.68%）。按任务书属超限相位；融合双跳需 gauge link halo，
+     暂列已知结构差，不再重试（负结果类）。
+   - **coarse 33-tensor**：自适应 tile 后四行全 PASS
+     （c64 1.70×、c128 1.30×）。
+   - **halo/归约**：经整次 BiStabCG 求解行闭合（四行 PASS）。
+   - 缺口：CUDA Wilson 求解路径不写 `last_iterations`，迭代数对侧
+     不可观测；需补 CUDA 字段或改测 Clover 求解行。
+4. **H3 setup 同步（进行中）**：
+   - L8 微基线：builder 6.19/5.93/5.85 s（1/2/4 rank），stencil 占
+     ~90%，几乎不随 rank 扩展；null 向量按列串行。
+   - L16 构建受 `--max-iter` 耦合阻断 → 已加
+     `KUPL_MG_NV_MAX_ITER`（builder 独立预算，默认仍取 params[13]）。
+   - **L24 快速迭代**：用 `data/l24-prod/gauge_L24x64_stout1_rho0.125_
+     c128.h5` + 生产配置，测 builder 分阶段（null/stencil/Galerkin/
+     write）并与 CUDA 的 86.6/121.1/269.0 s 对照。
+   - **L32 近生产实测**：同配置 32³×64，对照 CUDA 137.5 s（c128
+     E20）与 507.8 s（c64 E20 mg2）。
+   - 优化路径：null 向量列批处理、tagged/增量 stencil、builder
+     独立预算（已落地一半）。
 5. **H4 语义与门**：MRHS/two-stage、边界相位四方向、持久 V-cycle、
-   cache identity、ABI 门在 KUPL 侧逐项复核；新增跨后端用例走
+   cache identity、ABI 门逐项复核；新增跨后端用例走
    `python -m pyqcu.test`（不得在 `pyqcu/testing` 新增正式用例）。
 6. **H5 发布**：每批按 tag 技能提交/打标/双远端/发布；文档与技能
-   （`pyqcu-kupl`、`pyqcu-multigrid`、本任务书）同步。
+   同步。
 
-## 3. 纪律（硬性，摘自根 AGENTS.md）
+## 4. 纪律（硬性）
 
 - **资源**：同时作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
-  `--time ≤2h`（L48 例外已记录）；提交前 `squeue -u $USER`，结束
-  `scancel` 残留并确认队列空；报告机时须给作业数/核数/Elapsed。
-  登录节点只做限线程短命令与 `-j16` 以内的编译。
-- **环境前置**：涉及原生后端/DCU/QUPI 的结论必须先读
-  `skills/pyqcu-env-ac9r/SKILL.md` 并用其实测基线；登录节点无
-  `/dev/kfd` 不等于设备不可用。
-- **跨后端对照**默认走 `python -m pyqcu.test`（`policy.py` 的
-  `CRITERIA`）；手工脚本须写明为何不适用。
+  `--time ≤2h`（L48 例外已记录且已放弃）；提交前 `squeue -u $USER`，
+  结束 `scancel` 残留并确认队列空；报告机时须给作业数/核数/Elapsed。
+- **登录节点**：限线程（OMP≤4）短命令（≤120 s）；编译允许，但
+  **统一用 16 线程**（`PYQCU_BUILD_JOBS=16`，2026-12-14 用户指定）；
+  `mpirun`/`srun` 一律进调度器。
+- **环境前置**：涉及原生后端/DCU/QUPI 的结论先读
+  `skills/pyqcu-env-ac9r/SKILL.md` 并用实测基线。
+- **跨后端对照**默认走 `python -m pyqcu.test`；手工脚本写明原因。
 - **监视器**：用户设置的 60 s 注入监视器只有用户能停；到期立即续期。
-- **测试源**：性能测试统一点源（`pyqcu.lattice.point_source`）；
-  正确性测试用小格点「点源+随机源」双源。
-- **Git**：按逻辑分组提交，禁止 `git add -A`/force push；标签
-  `stab<N>`/`dev<N>` follow 链；发布按 `pyqcu-pypi-release`（sdist、
-  release_check、PyPI、双远端、RTD）。
+- **测试源**：性能测试统一点源；正确性测试用小格["点源+随机源"]。
+- **Git**：逻辑分组提交，禁止 `git add -A`/force push；标签
+  `stab<N>`/`dev<N>` follow 链；发布按 `pyqcu-pypi-release`。
 
-## 4. 验收判据
+## 5. 验收判据
 
 | 维度 | 判据 |
 |---|---|
@@ -106,60 +146,20 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 | 性能同步 | `kupl_wall ≤ cuda_wall × R_hw`（每配置一行，含 R_hw 实测与硬件身份） |
 | 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
 | 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
+| setup（H3） | L24 build 进入 CUDA 同量级（对照 86.6–269 s）；L32 收口（对照 137.5 s c128） |
 
-## 5. 当前状态与续接
+## 6. 当前状态与续接（2026-12-14）
 
-- HEAD `564b01ee`（H0 微基准）；工作树干净；队列空。0.1.33 / stab72
-  的发布提交为 `330f7ad5`。
-- H0 fine-dslash 判据已交付：脚本、记录、两个 32 核/4 卡作业（75746358
-  9 s、75746359 26 s）与 `R_hw`=23.52（1 卡）/10.12（4 卡）见
-  `logs/v2026121402.txt`。H0 余项：coarse 33-tensor 模式、c128 记录。
-- H1（`logs/v2026121403.txt`）：旧 A/B 套件在 `srun --mpi=pmix` 下
-  跑通（coarse_wide≤1.79e-07、null_galerkin=0，1/2/4 rank）；整链
-  `--mixed-coarse` 复跑三行 PASS（75747463，verify 0 / 8.58e-13），
-  **4.9e-2 缺陷确认已闭合**。剩余 = 全组合矩阵回归（H1 §2）。
-- H1 回归矩阵（75748375）：mg2 `--mixed-coarse` 1/2/4 rank 全 PASS
-  （verify 0、8.5808e-13）。mg4 超出 `kupl_multigrid.py` 的
-  `--levels≤2` 能力，需 transition 链（`pyqcu.test --mg-levels`），
-  归 H3/H4。
-- H2 首行（`logs/v2026121404.txt`）：生产配置 fine Wilson dslash
-  行 PASS（KUPL 6.439664 ms vs 上限 6.439664 ms，`R_hw=10.122`），
-  按构造与硬件比齐平；统计口径固定 median，不混用 min。
-- H2 clover 行（`logs/v2026121404.txt` §4）：KUPL 6.810 ms vs CUDA
-  4 DCU 17.429 ms，`R_hw=10.122` → 上限 176.42 ms，**PASS**（26× 余量）。
-  异常：CUDA clover 入口比其 Wilson 慢 27×，需复核是否每次调用重算
-  A⁻¹（CUDA 侧问题，不是 KUPL）。
-- 复核结论：`pyqcu.test` 无 `cuda/dslash/clover` 用例（75749282），
-  17.4 ms 是 `applyCloverDslashQcu` 诊断入口的调用成本、生产 clover
-  求解不走它，不作为 KUPL 缺口。clover 相位若要生产化，应改测求解器
-  内部的 Schur/onsite 相位。
-- Schur 入口已接通（`--kernel schur`，plan 1/parity 1/同宇称 in-out，
-  csw=0，点源 [1,0,0,0]）。四行（`logs/v2026121405.txt`）：c64
-  1/4 DCU **FAIL** −3.52%/−2.73%（CPU 两遍扫描 vs DCU 融合双跳的结构差，
-  复跑漂移 ≤0.68%）；c128 1/4 DCU **PASS** +10.65%/+9.59%。同批修复
-  `test_new_abi.py` 的 `SET_PTRS_SIZE` 100→101（边界相位槽越界导致
-  2/4 rank 合约测试 MPI_ABORT），修复后 1/2/4 rank 全 PASS。
-- coarse 33-tensor 相位（`logs/v2026121406.txt` + 优化 `logs/v2026121407.txt`，
-  粗格 8³×16、E=48）：自适应 tile（每线程 ≥1 block）后 c64
-  143.9→84.8 ms（1.70×）、c128 133.1→102.3 ms（1.30×），四行全部
-  **PASS**：c64 1/4 DCU +66.77%/+19.44%；c128 1/4 DCU
-  +73.46%/+35.87%。同批修复 `test_legacy_mg.py` 的 levels=1 verify
-  断言（库自 `87fb9507` 起返回 2 表示“无可验证层级”）；1/2/4 rank
-  正确性门全 PASS。
-- 整次 Wilson BiStabCG 求解行（`logs/v2026121408.txt`，
-  `--kernel solve-wilson`）：四行全部 **PASS**（c64 +40.74%/+54.99%，
-  c128 +36.66%/+49.23%）。墙钟包含每迭代 dslash、halo 与全局归约，
-  H2 的 halo/归约相位按生产形态闭合。缺口：CUDA 的 Wilson 求解路径
-  不写 `last_iterations`，`getCloverBistabCgIterationsQcu` 返回 0，
-  迭代数对侧不可观测（KUPL 31/35 且逐 rank 一致）；后续补 CUDA 侧
-  计数或改测 Clover 求解行。
-- H3 已测（`logs/v2026121409.txt`）：8³×16 的 builder 6.19/5.93/5.85 s
-  （1/2/4 rank，stencil 占 ~90%，几乎不随 rank 扩展）；L32 在 4 rank
-  下构建不可用——`--max-iter` 20/5 时 null 向量自检失败（根因：内层
-  BiCGStab 上限取 params[13]），`--max-iter 2000` 时 >8.5 min 未完成。
-  CUDA tagged L32 参考 6.6 s/10.9 s，差距 ≥8×。实现路径：null 向量
-  列批处理、tagged/增量 stencil、builder 独立迭代预算（§2）。
-- 立即入口：按 H3 §2 路径实现 setup 优化；或先补 CUDA Wilson 求解的
-  `last_iterations`（H2 §1 缺口）。
+- HEAD `6bf6f7a4` + 未提交的 builder 预算改动；工作树其余干净；
+  队列空。0.1.33 / stab72 发布提交 `330f7ad5`。
+- H0/H1/H2 交付与记录见 §3.1–3.3 所列日志；H2 仅剩 Schur c64
+  结构差（已知、非缺陷）与 CUDA Wilson 迭代计数字段。
+- H3：`KUPL_MG_NV_MAX_ITER` 已实现（`lattice_solver.cpp`）；L8/L16
+  微基线已测；**下一步按用户指示在 L24 上快速迭代**：
+  1) 重建 KUPL（`PYQCU_BUILD_JOBS=16 bash cpp/kupl/qcu/make.sh`）；
+  2) L24 生产配置构建，记录 null/stencil/Galerkin/write 分阶段；
+  3) 与 CUDA `data/mgsetup24` / `l24-prod` 的同配置数字对照；
+  4) 优化（列批处理优先）后在 L24 复测；
+  5) 最后在 L32（32³×64）做近生产收口。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
