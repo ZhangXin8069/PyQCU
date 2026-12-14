@@ -872,9 +872,19 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   `_SET_PLAN0_`，张量形状 sitting[E,E,...]、hop_nn[2,4,E,E,...]、
   hop_diag[2,2,6,E,E,...]（`--coarse-lattice 8 8 8 16 --coarse-e 48`
   对应 L32/2× 粗化、12×4 null vectors）。L32 粗层四行
-  （`logs/v2026121406.txt`）：c64 1/4 DCU PASS +43.6% / FAIL −36.7%，
-  c128 1/4 DCU PASS +65.5% / +16.6%。c64-4dcu 的 FAIL 是**参考伪影**：
-  同 kernel 相对速度 13.33×/13.84×（1/4 卡），判定差全来自 halo 主导的
-  4 卡 Wilson 比值。KUPL 每核 ~1.08 GF/s（约核峰值 3%），wide 内核
-  site 循环因 `neighbor_step` 间接寻址未向量化，是后续优化目标
-  （字母判据下 c64-4dcu 需 ≥1.37×）。
+  （`logs/v2026121406.txt`）：自适应 tile 优化前 c64 1/4 DCU PASS
+  +43.6% / FAIL −36.7%，c128 PASS +65.5% / +16.6%；c64-4dcu 的 FAIL
+  是**参考伪影**（同 kernel 相对速度 13.33×/13.84×，判定差全来自
+  halo 主导的 4 卡 Wilson 比值）。优化后（`logs/v2026121407.txt`）：
+  c64 143.9→84.8 ms（1.70×）、c128 133.1→102.3 ms（1.30×），四行
+  全部 PASS（+66.8%/+19.4%/+73.5%/+35.9%）。
+- wide 内核的 tile 不是常量：`apply_multigrid_coarse_dslash_wide` 取
+  `tile=min(512, ceil(volume/threads))`（每线程至少 1 block）。固定
+  512 在小粗层（volume/rank=1024）只给 4 线程 2 个 block，实测 c64
+  慢 1.70×、c128 慢 1.30×；每线程 2 块的中间档还会让 c128 回退 16%。
+- `test_legacy_mg.py` 的 verify 断言语义：库端
+  `clover_multigrid_verify` 对 `kMgNumLevel<2` 返回 2（“nothing to
+  verify ... not a pass”，自 `87fb9507`）；测试必须用
+  `expected_verify = 2 if levels < 2 else 0`，不能一律要求 0。4 rank
+  运行需 `KUPL_LEGACY_TEST_GRID="2 1 1 2"`（默认 `(size,1,1,1)` 的
+  x 分域无法整除 coarse_dims x=2，是既有测试配置缺陷）。

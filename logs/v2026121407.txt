@@ -1,0 +1,73 @@
+# 2026-12-14 H2：coarse-wide 相位优化（自适应 tile）与四行转 PASS
+
+## 0. 结论
+
+`apply_multigrid_coarse_dslash_wide` 的固定 512-site tile 在小粗层
+（本轮 volume/rank = 1024）只产生 2 个 block，4 线程有一半空闲。改为
+「每线程至少一个 block」的自适应 tile（本配置 tile=256）后：
+
+| dtype | 优化前 | 优化后 | 加速 |
+|---|---:|---:|---:|
+| c64 | 143.888 ms | 84.793 ms | **1.697×** |
+| c128 | 133.104 ms | 102.325 ms | **1.301×** |
+
+重新判定（`R_hw` 不变，Wilson 参考）四行全部 **PASS**：
+
+| 行 | kupl_wall | 上限 `cuda×R_hw` | 判定 |
+|---|---:|---:|---|
+| coarse-c64-1dcu | 84.793 ms | 255.150 ms | PASS（+66.77%） |
+| coarse-c64-4dcu | 84.793 ms | 105.256 ms | PASS（+19.44%） |
+| coarse-c128-1dcu | 102.325 ms | 385.599 ms | PASS（+73.46%） |
+| coarse-c128-4dcu | 102.325 ms | 159.571 ms | PASS（+35.87%） |
+
+优化前为 c64-4dcu FAIL −36.70%、其余三行 +16.59%…+65.48%
+（`logs/v2026121406.txt`）。判定记录：
+`data/logs/hw_ratio_20261214/hw_judge_H2_coarse_*_optimized.json`。
+
+## 1. 改动
+
+`cpp/kupl/qcu/src/lattice_multigrid.cpp` 的
+`apply_multigrid_coarse_dslash_wide`：
+
+- `tile = min(512, max(32, ceil(volume / omp_get_max_threads())))`，
+  即每线程至少一个 block，上限仍为 cache 友好的 512；
+- 只改 site 分块，每 site 的累加顺序不变 → 结果逐位不变。
+
+中间试验（每线程 2 块，tile=128）：c64 100.886 ms，但 c128 退到
+154.882 ms（比基线慢 16%）；每线程 1 块时 c64 84.793、c128 102.325，
+两档同时最好。三档记录分别保存为 `hw_cpu_*_coarse_*_pre_tile.json`
+（tile512）、`_tile128.json`、无后缀（tile256）。
+
+## 2. 正确性门（作业 75751647，Elapsed 55 s）
+
+- `kupl_qcu_mg_arithmetic`（native）：float / double / modes / CA-GCR
+  全 PASS。
+- `test_multigrid.py --stage coarse|null` 1/2/4 rank 全 PASS；
+  `coarse_wide` ≤ 1.792e-07（历史门限 1.79e-07 同量级）。
+- `test_legacy_mg.py` 1/2/4 rank 全 PASS：levels=1 行 `verify=2`
+  （库端“无可验证层级”合约）、levels=2 行 `verify=0`；误差 ≤1.87e-07
+  （c64）/1.6e-16（c128）。
+- srun 步骤在 PASS 打印后仍会 teardown SIGSEGV（本作业 30 次），
+  结果在打印前已算完，与既有记录一致。
+- 4 rank legacy 用 `KUPL_LEGACY_TEST_GRID="2 1 1 2"`：测试默认
+  `grid=(size,1,1,1)` 在 4 rank 下 x=4 无法整除 `coarse_dims` 的 x=2，
+  是既有测试配置缺陷，与本改动无关。
+
+## 3. 同批修复的测试缺陷
+
+`pyqcu/testing/kupl/test_legacy_mg.py` 的断言要求 `verify==0`，但库端
+`clover_multigrid_verify` 自 `87fb9507` 起对 `kMgNumLevel<2` 明确返回 2
+（"nothing to verify ... this is not a pass"）。levels=1 用例因此必然
+失败（测试 `ec8db2dc` 早于该库改动）。断言改为
+`expected_verify = 2 if num_levels < 2 else 0`，与库合约对齐；
+Error 判据不变（<2e-4）。
+
+## 4. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75750828 门 v1（旧断言） | 1 节点，4 task×4 CPU，gres 4 | ~12 min（scancel） |
+| 75751647 门 v2 | 1 节点，4 task×4 CPU，gres 4 | 55 s |
+| 75751648 CPU 基准 | 1 节点，8 task×4 CPU，gres 4（占卡不用） | 36 s |
+
+全部作业已结束，`squeue -u $USER` 为空。
