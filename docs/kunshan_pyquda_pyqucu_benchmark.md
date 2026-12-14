@@ -231,8 +231,10 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131314131` | L24 best-MG（手选 mu 扫，无 tune） | CANCELLED（用户指出 PyQCU 自带 tune；排队中取消，换 `131314379`） |
 | `131314379` | L24 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver`） | CANCELLED（与矩阵 raw_point 格重复；合并进 `131323559`，避免重复排队） |
 | `131323559` | L24 4-rank `[stout]×[point,wall,laplace]` 6 格矩阵 + best-MG tune | **FAILED（00:00:02）**：bash 4.2 下 `set -u` + 空数组 `"${stout_flag[@]}"` 报 unbound variable（首个 raw_point 格即退出）；已改用 `${arr[@]+"${arr[@]}"}` 修复并重提 `131324513` |
-| `131324513` | L24 4-rank 6 格矩阵（修复后） | 已提交（PD）；每格 8 候选，`--no-solution-output` |
-| `131325785` | L32 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver` + fine64） | 已提交（PD）；`--skip-solution-output`，结果见 §6.6 |
+| `131324513` | L24 4-rank 6 格矩阵（修复后） | RUNNING（18:22 UTC 起，1 节点 4 DCU/16 核）：`raw×point` 格已完成 rc=0（8 档全 PASS，§6.6）；`raw×wall` 等其余 5 格运行中；每格 8 候选，`--no-solution-output` |
+| `131325785` | L32 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver` + fine64） | **COMPLETED（00:04:44，1 节点 4 DCU/16 核）**：c64 **0.2458 s / 20 it / 2.410e-7**（tune `bicgstab`）；c128 **0.8131 s / 24 fine it / 2.720e-9**（tune `bicgstab`；`in_run_setup` 43.11 s）；见 §6.6 |
+| `131329790` | L32 4-rank 矩阵 raw 3 格（`CELLS=raw:point raw:wall raw:laplace`） | RUNNING（1 节点 4 DCU/16 核）；L32 6 格拆两作业（raw/stout）避免超 2 h 限制；stout 3 格待 raw 完成后提交 |
+| `131330190` | L48 4-rank×2 节点 最佳配置对比（`run_kunshan_best_mg_l48.sh`：PyQCU BiCG+best MG，QUDA BiCG+MG+mixed BiCG） | 已提交（PD，2 节点/8 task/8 DCU/32 核）；等待运行 |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -260,7 +262,10 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131321131` | 1 DCU / 1 task × 4 CPU（4 核） | 00:06:22 | COMPLETED（L24/L32 laplace-eigen 源） |
 | `131323324` | 1 DCU / 1 task × 4 CPU（4 核） | 00:03:03 | COMPLETED（tune/迭代/stout 冒烟 PASS） |
 | `131323559` | 4 DCU / 4 task × 4 CPU（16 核） | 00:00:02 | FAILED（bash 4.2 空数组） |
-| `131324513` | 4 DCU / 4 task × 4 CPU（16 核） | 待 `sacct` 补记 | 已提交（L24 矩阵） |
+| `131324513` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中（18:45 UTC 时 00:12:14） | RUNNING（L24 矩阵；raw×point 已 rc=0） |
+| `131325785` | 4 DCU / 4 task × 4 CPU（16 核） | 00:04:44 | COMPLETED（L32 最佳 MG） |
+| `131329790` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | RUNNING（L32 矩阵 raw 3 格） |
+| `131330190` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 最佳配置对比；L48 例外 ≤16 task/4 节点，本作业 8 task/2 节点） |
 
 ## 6. 实测结果
 
@@ -530,9 +535,18 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
 > `nv-iters 3`、in-run、c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`），
 > 并用 PyQCU 自带 `pyqcu.tools.tune`（worker `--tune-solver`）选
 > outer/mu_pre/mu_post。L24 的 best-MG tune 已合并进 6 格矩阵的
-> raw_point 格（作业 `131323559`，PD；原 `131314379` 已取消避免重复
-> 排队）；L32/L48 与 L32 矩阵待提交。结果待记录（每个 PASS 档记录每解
-> 迭代数、独立真残差、setup 与端到端）。
+> raw_point 格（作业 `131324513`，已完成 rc=0）；L32 最佳 MG 作业
+> `131325785` 已完成（00:04:44）；L32 6 格矩阵拆成 raw/stout 两个 3 格
+> 作业（`131329790` raw 待运行，stout 待提交）；L48 待提交。
+> **解析器缺口（已修复）**：c128 混合外层 BiCGStab 的原生日志是
+> `Mixed-precision BiCGStab: N fine iterations, final residual: ...`
+> （`lattice_clover_multigrid.h:5730`），旧 `_outer_iters` 只认
+> `Total FGMRES iters` / `Total iterations`，所以 L32 c128 报告的
+> `iterations` 为 None；已在 `pyqcu/testing/simple/mpi/worker.py` 与
+> `refer/huzc/bench_pyqcu_pyquda.py` 的 stdout 兜底补上该正则
+> （L32 c128 每解 24 fine it 由原生日志 4 次出现一致确认；L24 矩阵
+> `[007]` 的 tune 胜者是 `fgmres-mu6`，走 `Total FGMRES iters` 分支，旧
+> 解析器已记录 10 it/解；修复后的混合 BiCGStab 分支待后续格/作业验证）。
 
 **输入组（已完成）：**
 
@@ -550,6 +564,59 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   backend cuda，complex128），源仅 spin0/t0 非零；L24/L32 的 10 步 stout
   单位性分别为 5.99e-10 / 4.61e-10（1 步 stout LIME 是 ~5e-13，故生成脚本
   阈值从 1e-10 放宽到 1e-7 后重跑作业 `131321131`）。
+
+**L32 最佳 MG（作业 `131325785`，4-rank，raw LIME、point 源、t=−1；COMPLETED 00:04:44）：**
+
+| dtype | 配置 | solve median | 迭代 | 独立真残差 | in_run_setup | tune 胜者 | 状态 |
+|---|---|---:|---:|---:|---:|---|---|
+| c64 | E20/grid4/nv3 in-run + `--tune-solver` | **0.2458 s**（[0.2456, 0.2460]，warmup 0.2446） | 20 / 解（[20,20,20]） | 2.410e-07 | 47.03 s（null 15.2、stencil 11.5、lonv 3.08、gauge patch 8.51、clover patch 3.95） | **`bicgstab`**（0.2468 s；`fgmres-mu6-pre4` 0.3583、`mu8-pre4` 0.3891、`mu8` 0.4599、`mu6` 0.4735、`mu10` 0.5047、`mu0` 0.6964、`mu16` 0.7369、`mu20` 0.9017、`mu24` 0.9488、`mu35` 1.2398） | PASS |
+| c128 | E20/grid4/nv3 in-run + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` + `--tune-solver` | 0.8131 s（[0.8176, 0.8085]，warmup 0.8223） | **24 fine it / 解**（原生日志 `Mixed-precision BiCGStab: 24 fine iterations` × 4；报告 `iterations=None` 是旧解析器缺口，见上） | 2.720e-09 | 43.11 s（null 11.62、lonv 3.06、gauge patch 8.48、clover patch 3.82） | **`bicgstab`**（0.8164 s；`fgmres-mu8-pre4` 0.9213、`mu10` 0.9532、`mu6-pre4` 0.9647、`mu8` 0.9738、`mu6` 0.9809、`mu16` 1.0180、`mu0` 1.3505、`mu20` 1.3941、`mu24` 1.5189、`mu35` 1.8997） | PASS |
+
+- **L32 c64 MG 对照更正**：PyQCU 最佳 MG **0.2458 s** vs QUDA c64 MG n6 post8
+  **0.2946 s** → **PyQCU 快 1.20×**（旧 grid2/E12 MG 1.0384 s 慢 3.52×，
+  已作废为非最佳）；旧 PyQCU c64 BiCGStab 0.2249 s 仍是整体最快 c64 档。
+  tune 的 11 候选全部记录在 `report["tuning"]`（c64 候选在 L32 上
+  `bicgstab` 明显优于 FGMRES 各 mu）。
+- **L32 c128 最佳 MG 0.8131 s**（混合：double 外层 + single MG 粗/细层，
+  真残差 2.720e-9 PASS）**慢于 PyQCU 均匀 c128 BiCG 0.4512 s（1.80×）**，
+  也慢于 QUDA c128 混合 MG 0.3413 s（2.38×）；QUDA c128 混合 BiCG
+  （`--sloppy-precision single`）L32 值待 `131329790` 记录。注意 c128 MG
+  的 tune 胜者是外层 `bicgstab`（24 fine it），FGMRES 各 mu 均 ≥0.92 s；
+  c128 `in_run_setup` 43.11 s 中 null 11.62 s、gauge patch 8.48 s。
+
+**L24 raw × point 矩阵格（作业 `131324513` 首格 rc=0，4-rank，raw LIME、point 源、t=−1）：**
+
+| side | config | dtype | tol | 迭代 | 独立真残差 | setup | solve median | solve [min,max] | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---|---:|---|
+| qcu | `bicg_c64` | c64 | 1e-6 | 20 | 2.098e-07 | — | **0.1150 s** | 0.1148–0.1151 | 119.99 s | PASS |
+| qcu | `mg_best_c64`（E20/grid4/nv3 + tune） | c64 | 1e-6 | 20（tune `bicgstab`） | 2.022e-07 | 4.4368 s | 0.1340 s | 0.1338–0.1369 | 84.61 s | PASS |
+| quda | `bicg_c64` | c64 | 1e-6 | 17 | 5.569e-07 | 3.0331 s | **0.0727 s** | 0.0725–0.0805 | 49.00 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 1e-6 | 4 | 1.432e-07 | 3.8283 s | 0.1470 s | 0.1469–0.1666 | 38.89 s | PASS |
+| qcu | `bicg_c128` | c128 | 1e-8 | 25 | 3.272e-09 | — | 0.2083 s | 0.2070–0.2083 | 102.64 s | PASS |
+| qcu | `mg_best_c128`（E20/grid4/nv3 + coarse/fine64 + tune） | c128 | 1e-8 | 10（[9,10,9,10]，tune `fgmres-mu6`） | 7.643e-10 | 4.3503 s | 0.8522 s | 0.8020–0.8524 | 70.85 s | PASS |
+| quda | `bicg_c128_mixed`（`--sloppy-precision single`） | c128 | 1e-8 | 23 | 7.969e-09 | 1.5308 s | **0.1100 s** | 0.1065–0.1499 | 38.46 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 1e-8 | 5 | 3.227e-09 | 3.3374 s | 0.1794 s | 0.1792–0.2097 | 37.50 s | PASS |
+
+- **L24 最佳对最佳（raw point）**：c64 QUDA `bicg_c64` **0.0727 s** vs PyQCU
+  `bicg_c64` **0.1150 s** → **QUDA 1.58×**。c128 QUDA `bicg_c128_mixed`
+  **0.1100 s** vs PyQCU 均匀 `bicg_c128` **0.2083 s** → **QUDA 1.89×**；
+  这是 QUDA 新的 c128 最优档（比其混合 MG 0.1794 s 快 1.63×、比其均匀
+  double BiCG 0.3134 s 快 2.85×）。公平性注记：QUDA 该档是 double 外层
+  + single sloppy Krylov、独立真残差 7.969e-9 仍 <1e-8；PyQCU 4-rank 的
+  G40 混合只在单 rank standalone 入口可用（§6.5），4-rank 只能跑均匀
+  double；若按两侧都均匀 double，则 L24 是 PyQCU 0.2083 s vs QUDA
+  0.3134 s（PyQCU 快 1.50×）或 MG 成对对比 0.8522 s vs 0.1794 s。
+- **MG 成对对比（raw point）**：c64 PyQCU `mg_best` **0.1340 s** 略快于
+  QUDA MG **0.1470 s**（1.10×），但仍慢于 PyQCU 均匀 BiCGStab 0.1150 s；
+  c128 PyQCU MG 0.8522 s 慢于 QUDA MG 0.1794 s（4.75×）。
+  tune 候选（c64）：`bicgstab` 0.1345、`fgmres-mu6-pre4` 0.1920、
+  `mu8-pre4` 0.2061、`mu8` 0.2446、`mu6` 0.2533、`mu10` 0.2659、
+  `mu16` 0.3765、`mu0` 0.3894、`mu20` 0.4460、`mu24` 0.4757、`mu35` 0.6132；
+  （c128）：`fgmres-mu6` 0.7608、`mu10` 0.8020、`mu8` 0.8489、`bicgstab`
+  0.8843、`mu6-pre4` 0.9457、`mu8-pre4` 0.9452、`mu16` 0.9865、
+  `mu0` 1.3619、`mu20` 1.3950、`mu24` 1.5155、`mu35` 2.2135。注意 c128
+  tune 单样本胜者 `fgmres-mu6` 0.7608 s 与最终 timed median 0.8522 s
+  （2 样本）有 12% 波动，文档记录两者。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 

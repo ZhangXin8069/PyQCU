@@ -138,5 +138,7 @@ run quda_mg_c128 quda_run quda_mg_c128 \
     --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8
 run quda_bicg_c128 quda_run quda_bicg_c128 \
     --dtype c128 --tol 1e-8 --solver bicgstab
+run quda_bicg_c128_mixed quda_run quda_bicg_c128_mixed \
+    --dtype c128 --tol 1e-8 --solver bicgstab --sloppy-precision single
 
 echo "=== L48 best MG finished ==="

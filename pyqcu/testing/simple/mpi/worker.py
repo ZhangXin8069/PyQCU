@@ -1173,6 +1173,12 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         if not values:
             values = [int(value) for value in _re.findall(
                 r"Total iterations:\s*(\d+)", text)]
+        if not values:
+            # Mixed-precision outer BiCGStab logs
+            # "Mixed-precision BiCGStab: N fine iterations, final residual: ..."
+            values = [int(value) for value in _re.findall(
+                r"Mixed-precision BiCGStab:\s*(\d+)\s+fine iterations",
+                text)]
         return values
 
     _primary_fgmres_iters = _fgmres_iters(_native_delta)

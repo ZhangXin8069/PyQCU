@@ -827,6 +827,10 @@ def _stdout_iterations(path: Any) -> list[int]:
     if not values:
         values = [int(value) for value in re.findall(
             r"Total iterations:\s*(\d+)", text)]
+    if not values:
+        values = [int(value) for value in re.findall(
+            r"Mixed-precision BiCGStab:\s*(\d+)\s+fine iterations",
+            text)]
     return values
 
 

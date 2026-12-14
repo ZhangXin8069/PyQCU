@@ -12,6 +12,7 @@
 # fastest PASS per dtype/side (iterations and true residuals are recorded).
 #
 # Usage: sbatch run_kunshan_matrix.sh l24|l32
+#        CELLS="raw:point raw:wall raw:laplace" sbatch ... # subset (e.g. L32 split)
 #
 #SBATCH --job-name=kunshan-matrix
 #SBATCH --partition=kshdnormal
@@ -110,10 +111,18 @@ run_cell() {
     echo "=== cell $gauge x $source rc=$? ==="
 }
 
-for gauge in raw stout; do
-    for source in point wall laplace; do
-        run_cell "$gauge" "$source"
+if [ -n "${CELLS:-}" ]; then
+    # Optional subset: CELLS="raw:point raw:wall" (space-separated gauge:source)
+    # lets L32 run the 6 cells as two <=2h Slurm jobs (raw / stout).
+    for item in $CELLS; do
+        run_cell "${item%%:*}" "${item##*:}"
     done
-done
+else
+    for gauge in raw stout; do
+        for source in point wall laplace; do
+            run_cell "$gauge" "$source"
+        done
+    done
+fi
 
 echo "=== matrix $PHASE finished ==="
