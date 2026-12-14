@@ -243,14 +243,19 @@ Real mg_contraction_mean(const Real estimate, const Real anchor, const int windo
 }
 
 // Number of MR smoothing steps one preconditioner application performs.
-// Zero means "unset" and takes CUDA's default of four; the MR smoother is only
-// defined for a small number of steps, so anything above eight is clamped rather
-// than silently costing more than the envelope allows.
+// CUDA's slot semantics (apply_mg_prec / v_cycle, lattice_clover_multigrid.h):
+// a negative slot is an explicit zero pre-smoothing (parse_params() writes -1
+// for the zero-word default), 0 is "unset" and takes the default of four, and
+// a positive value is used as written.  There is no upper clamp on CUDA, so
+// there is none here either.
 inline int mg_mu_pre_steps(const int configured) {
-  if (configured <= 0) {
+  if (configured < 0) {
+    return 0;
+  }
+  if (configured == 0) {
     return 4;
   }
-  return std::min(configured, 8);
+  return configured;
 }
 
 // Safe pivot division for the coarse solve: a diagonal smaller than 1e-30 in

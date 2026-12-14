@@ -1,0 +1,90 @@
+# 2026-12-15 §7-A4/A5：KUPL Legacy-MG 粗层/门控语义与 CUDA 逐项对齐
+
+## 0. 结论
+
+- 对照 `cpp/cuda/qcu/include/lattice_clover_multigrid.h` 的
+  `v_cycle()` / `mixed_solve_typed()` / `parse_params()` / `run_fgmres()`
+  逐项核对后，KUPL `lattice_clover_multigrid.cpp` 补齐了 §7-A4/A5
+  剩余的语义差异；CUDA 侧代码未改（对照基线）。
+- L16 8-rank（16³×32、c64、dof 12 20、mg 4×4×4×4、缓存复用、
+  generic 规范库）验证（作业 75805224，1 节点 / 8 task / 4 CPU）：
+
+  | 配置 | solve wall | 外层迭代 | 粗层迭代 | 真残差 | 状态 |
+  |---|---:|---:|---:|---:|---|
+  | `--outer default`（零字） | 2.474 s | 8 | 136 (17/V) | 5.198e-07 | PASS |
+  | `--outer fgmres`（显式） | 3.690 s | 28 | 472 (16.9/V) | 7.535e-07 | PASS |
+  | `default --coarse-max-iter 5` | 2.117 s | 8 | 40 (5/V) | 5.674e-07 | PASS |
+  | `default --coarse-max-iter 10` | 2.361 s | 8 | 78 (9.8/V) | 5.354e-07 | PASS |
+
+  与对齐前（`logs/v2026121421.txt`）比较：零字默认 2.457→2.474 s
+  （+0.7%，外层迭代与残差不变）；显式 fgmres 3.505→3.690 s
+  （+5.3%）：差异来自粗层改为 CUDA 的 8 步分段检查语义后，平均粗
+  层迭代从 14.3 增为 17/V-cycle（分段边界才允许停机）。
+- 回归：`kupl_qcu_mg_arithmetic` PASS（已按新 `mu_pre` 语义更新断言）；
+  `kupl_qcu_python_legacy_mg_{1,2,4}rank` 与 `legacy_mg_t_only_2rank`
+  全 PASS；`kupl_qcu_python_failure_modes` 仍为 F2 既有失败
+  （CA-GCR bit 8 已接受，旧断言未更新，非本次引入）。
+
+## 1. A4 粗层求解语义对齐（代码）
+
+- **`r0 < 1e-4` 跳过**（CUDA `v_cycle` :4586-4604）：`cycle()` 在
+  均相路径对 `||rhs|| < 1e-4` 直接返回零修正（NaN 比较为假、落入求解，
+  与 CUDA `if (r0 < 1e-4)` 一致）；混合路径不加此闸（CUDA
+  `mixed_v_cycle` 也没有）。
+- **爆炸丢弃守卫**（CUDA :4683-4703）：粗层 BiCGStab 每 8 步
+  （或预算不足时在末步）检查 `||r||`；非有限或大于上次检查的 1e4 倍
+  即清零 `x` 并标记 `last_chunk_discarded_`，`cycle()` 的告警改报
+  `using a zero correction`；有限未达标的偏解照旧保留（与 CUDA 一致）。
+- **8 步分段检查**（CUDA `GRAPH_SEG=8` 回放 + 宿主检查）：最粗层不再
+  每步做残差/中间 `s` 范数检查与提前停机，改为仅在 8 步边界或预算末
+  检查收敛与爆炸——每粗迭代集体归约从 5 次降为 3 次，同时停机时序
+  与 CUDA 图段语义一致。L8 冒烟即体现为 `level1=8`（首个段边界）。
+- **内层粗平滑**（CUDA `v_cycle` :4710-4744）：由硬编码
+  `2+2` BiCGStab 改为 CUDA 的 `mu_pre` 合同——MR 位存在时
+  `mr_smooth(level, mu_pre)` 前/后各一次，否则固定步 BiCGStab；
+  零字默认解码为 0 步（纯粗网格校正）。最粗层两项路径一并改为
+  `bicgstab_chunk(..., check_target=false, explosion_guard=true)`。
+- **`mu_pre` 解码**（CUDA `apply_mg_prec`/`v_cycle`）：负值 → 0 步
+  （零字默认在 CUDA `parse_params` 写 -1）、0 → 4（显式模式）、正值
+  按原值（去掉 KUPL 原有的 8 步上限截断）；`mg_mu_pre_steps` 单测已
+  更新。
+- **MR alpha 守卫**（CUDA `mg_mr_give_alpha` :255-271）：非有限或
+  `Re<Ar,Ar> <= 1e-30` 时 alpha 置 0 但仍执行该步并继续剩余步数
+  （KUPL 原先直接 return）。
+- **混合精度粗层**（CUDA `mixed_solve_typed` :2157-2274）：
+  `bicgstab_coarse64` 改为强制最少 `min(max_iter, 8)` 步后才认容差、
+  `|rho| <= 1e-13·max(||rhs||²,1)`/`omega` 守卫触发时从当前残差干净
+  重启、`x += alpha·p` 先于收敛判断、`p` 更新按 CUDA 累加顺序；保留
+  KUPL 原有的“非有限修正清零”安全守卫（CUDA 混合路径未清零，外层
+  真残差门仍为最终判据）。
+- **已一致项**：最粗层迭代上限缺省 50；容差缺省
+  （coarsest 1e-3 / intermediate 1e-2，`cfa3e166`）；驱动容差公式
+  `atol·coarse_tol_factor·3^(level-1)` 与默认因子 1e4；目标同一为
+  `tol·||rhs||`（CUDA 的 `r0_ref` 在每次预条件应用前被清零，默认冷
+  启动等价）；默认冷启动（CUDA `PYQCU_MG_WARM_COARSE` 为显式消融、
+  默认关）。
+
+## 2. A5 FGMRES 门控与停机对齐（代码）
+
+- **窗口采样与下限**（CUDA `run_fgmres` :7285-7301）：每 Arnoldi 步
+  无条件采样 `max(estimate, 1e-30)`（不再仅在 `precondition &&
+  estimate>0` 时采样）；6 样本窗口统计量与 CUDA 同一
+  `exp((ln r6 - ln r1)/6)`；窗口状态跨 restart 延续。
+- **开关**：KUPL 支持 CUDA 的 `PYQCU_MG_GATE=0`（同时保留旧
+  `PYQCU_MG_GATE_OFF` 消融名）；门控关闭时按 CUDA 行为每个窗口把
+  `gate_failures` 归零、不锁存；锁存后不再重复打印。
+- 删除已无用的 `previous_estimate` / `gate_log_sum`（原实现遗留）。
+- **外层停机**：与 CUDA `run_fgmres` 相同，每 `m=10` restart 边界用
+  真残差判据 `||b-Ax|| <= atol·||b||`；KUPL 在 Givens 估计提前达标时
+  仍会做一次重启真残差复核（更严格，不改变迭代轨迹），并以真残差
+  超限 fail-closed 为库契约，CUDA 由上层验收；这一差异保留并记录。
+- 门控触发的数值 A/B：现有 L8/L16 算子收缩率约 0.4，远低于门控
+  阈值 0.8812/步，两端均不触发；公式由 `test_mg_arithmetic.cpp`
+  固定。构造弱预条件触发床的跨后端 A/B 未做（记录在 §7-A5 备注）。
+
+## 3. 资源
+
+- 作业 75805224：1 节点 / 8 task / 4 CPU / dcu:4（4 个 CPU 求解配置
+  复用 L16 缓存），Elapsed ~1 min；队列收尾为空。
+- 登录节点：`make.sh` 16 线程重建 + L8 冒烟（OMP=4，~2 s）+
+  CTest 子集（~24 s）。

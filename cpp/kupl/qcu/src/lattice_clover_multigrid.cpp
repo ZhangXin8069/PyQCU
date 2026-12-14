@@ -974,21 +974,14 @@ private:
   // nu_pre steps, same parameter and same default as CUDA
   // (_MG_MU_PRE_, default 4 at lattice_clover_multigrid.h:5293).
   int mu_pre_steps() const {
-    // CUDA's parameter semantics: _MG_MU_PRE_ > 0 is the step count and 0 means
-    // the default 4.  A zero-step (coarse-only) preconditioner was tried behind an
-    // environment override and REMOVED: three compute-node jobs died with SIGTERM
-    // ("force to exit immediately") inside that arm while the same batch without
-    // the override completed, so the path is unstable.  A parameter that can kill
-    // a job must not ship.
-    // Three meanings share this one int, and only 1..8 mean themselves:
-    //   0            -> 4 (CUDA's "unset" sentinel; indistinguishable from a
-    //                   caller that never wrote the slot)
-    //   1..8         -> that many steps
-    //   >= 9         -> 8, silently.  The cap is deliberate (steps cost one fine
-    //                   apply each) but the truncation is not advertised by any
-    //                   CLI, so it is stated here.
-    // The CLI refuses 0 as well (pyqcu/test/__main__.py's _int_flag has a floor of
-    // 1), so a user can only reach 0 through the library API.
+    // CUDA's parameter semantics (apply_mg_prec / v_cycle): a negative slot is
+    // an explicit zero pre-smoothing (parse_params() writes -1 for the
+    // zero-word default), 0 is "unset" and takes the default of four, and a
+    // positive value is the step count as written (no upper clamp on CUDA).
+    // A zero-step (coarse-only) preconditioner was once tried behind an
+    // environment override and removed because three compute-node jobs died
+    // with SIGTERM inside that arm; the zero-word default reaches zero steps
+    // through the ordinary parameter decode and has run stably at L8 and L16.
     if (zero_word_default_ && params_[kMgMuPre] == 0) {
       // CUDA's zero-word default stores _MG_MU_PRE_ = -1, which decodes to
       // 0 pre-smoothing steps (unlike an explicit 0, which defaults to 4).
@@ -1026,14 +1019,24 @@ private:
       apply_level(level, state.v, state.r);
       const auto pair = mg_dot_pair(state.v, state.r, distributed_);
       const Real denominator = pair[0].real();
-      if (!std::isfinite(static_cast<double>(denominator)) ||
-          denominator <= Real(0)) {
-        // A vanishing image means this direction is exhausted; leaving the
-        // smoother early is what CUDA's "zero or invalid denominator is a no-op"
-        // does (:206-210).
-        return;
+      const bool bad =
+          !std::isfinite(static_cast<double>(pair[0].real())) ||
+          !std::isfinite(static_cast<double>(pair[0].imag())) ||
+          !std::isfinite(static_cast<double>(pair[1].real())) ||
+          !std::isfinite(static_cast<double>(pair[1].imag())) ||
+          denominator <= Real(1e-30);
+      // CUDA's mg_mr_give_alpha (lattice_clover_multigrid.h:255-271) clamps a
+      // zero/invalid alpha to 0 and STILL performs the step (a no-op); it does
+      // not abort the remaining steps.  Matching that keeps the smoother's
+      // step count identical when a direction is exhausted.
+      C alpha(0);
+      if (!bad) {
+        alpha = pair[1] / C(denominator, 0);
+        if (!std::isfinite(static_cast<double>(alpha.real())) ||
+            !std::isfinite(static_cast<double>(alpha.imag()))) {
+          alpha = C(0);
+        }
       }
-      const C alpha = pair[1] / pair[0];
 #pragma omp parallel for schedule(static, chunk)
       for (int64_t index = 0; index < count; ++index) {
         const auto i = static_cast<std::size_t>(index);
@@ -1232,10 +1235,22 @@ private:
     const Real gate_threshold = Real(kMgGateThreshold);
     int gate_count = 0;
     int gate_failures = 0;
-    Real gate_log_sum = Real(0);
     Real gate_anchor_log = Real(0);
     bool precondition = num_levels_ > 1;
-    Real previous_estimate = 0;
+    // CUDA's switch is PYQCU_MG_GATE=0 (lattice_clover_multigrid.h:7169-7175).
+    // KUPL's older spelling PYQCU_MG_GATE_OFF=1 is still honoured so existing
+    // ablation scripts keep working; both disable the latch identically.
+    static const bool gate_enabled = []() {
+      const char *value = std::getenv("PYQCU_MG_GATE");
+      if (value != nullptr && std::atoi(value) == 0) {
+        return false;
+      }
+      const char *off = std::getenv("PYQCU_MG_GATE_OFF");
+      if (off != nullptr && std::atoi(off) != 0) {
+        return false;
+      }
+      return true;
+    }();
 
     total_iterations = 0;
     applications = 0;
@@ -1260,7 +1275,6 @@ private:
       std::fill(hessenberg.begin(), hessenberg.end(), C(0));
       std::fill(givens.begin(), givens.end(), C(0));
       givens[0] = C(beta, 0);
-      previous_estimate = beta;
       int used = 0;
       for (int j = 0; j < m; ++j) {
         if (precondition) {
@@ -1370,47 +1384,45 @@ private:
             cosine[static_cast<std::size_t>(j)] * g1;
         ++total_iterations;
         const Real estimate = std::abs(givens[static_cast<std::size_t>(j + 1)]);
-        if (precondition && estimate > Real(0)) {
+        {
+          // CUDA's gate (:7285-7301): every Arnoldi step samples the floored
+          // residual estimate max(estimate, 1e-30); six samples form a window
+          // whose statistic is (r_6/r_1)^(1/6).  The window is evaluated even
+          // after the latch fired and even when PYQCU_MG_GATE=0 (CUDA keeps
+          // counting there and resets g_fail on every window).
+          const Real residual_floor =
+              estimate > Real(1e-30) ? estimate : Real(1e-30);
+          const Real log_estimate = std::log(residual_floor);
           if (gate_count == 0) {
             // first sample of a window: it is the anchor, not a ratio
-            gate_anchor_log = std::log(estimate);
-          } else if (previous_estimate > Real(0)) {
-            gate_log_sum += std::log(estimate / previous_estimate);
-          }
-          ++gate_count;
-          if (gate_count >= gate_window) {
-            // (r_6/r_1)^(1/6): five ratios, divided by the window length, exactly
-            // as CUDA's gfac at lattice_clover_multigrid.h:5886.  The formula is in
-            // kupl/mg_arithmetic.hpp because the gate is inert on every operator
-            // measured so far, so no solve can pin it.
-            const Real mean = mg_contraction_mean(
-                estimate, std::exp(gate_anchor_log), gate_window);
-            gate_log_sum = Real(0);
-            gate_count = 0;
-            static const bool gate_off = []() {
-              const char *value = std::getenv("PYQCU_MG_GATE_OFF");
-              return value != nullptr && std::atoi(value) != 0;
-            }();
-            if (mean >= gate_threshold) {
-              ++gate_failures;
-              if (gate_failures >= 2) {
-                if (!gate_off) {
+            gate_anchor_log = log_estimate;
+            gate_count = 1;
+          } else {
+            ++gate_count;
+            if (gate_count >= gate_window) {
+              // (r_6/r_1)^(1/6): five ratios, divided by the window length,
+              // exactly as CUDA's gfac at lattice_clover_multigrid.h:5886.
+              const Real mean = mg_contraction_mean(
+                  residual_floor, std::exp(gate_anchor_log), gate_window);
+              gate_count = 0;
+              if (gate_enabled && mean >= gate_threshold) {
+                ++gate_failures;
+                if (gate_failures >= 2 && precondition) {
                   precondition = false;
+                  if (params_[kVerbose] != 0) {
+                    std::fprintf(stdout,
+                                 "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                                 "FGMRES-GATE: preconditioner disabled at "
+                                 "iteration %d (window mean %g)\n",
+                                 total_iterations, static_cast<double>(mean));
+                  }
                 }
-                if (params_[kVerbose] != 0) {
-                  std::fprintf(stdout,
-                               "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
-                               "MG preconditioner disabled by the contraction "
-                               "gate at iteration %d (window mean %g)\n",
-                               total_iterations, static_cast<double>(mean));
-                }
+              } else {
+                gate_failures = 0;
               }
-            } else {
-              gate_failures = 0;
             }
           }
         }
-        previous_estimate = estimate;
         if (estimate <= target) {
           break;
         }
@@ -1839,11 +1851,14 @@ private:
     }
   }
 
-  bool bicgstab_chunk(int level, int iterations, bool force_convergence) {
+  bool bicgstab_chunk(int level, int iterations, bool force_convergence,
+                      bool check_target = true,
+                      bool explosion_guard = false) {
     using C = Complex<Real>;
     LegacyMgLevel<Real> &state = levels_[level];
     last_chunk_iterations_ = 0;
     last_chunk_converged_ = false;
+    last_chunk_discarded_ = false;
     struct IterationRecorder {
       std::vector<long long> &counts;
       int level;
@@ -1860,6 +1875,17 @@ private:
     const Real target = state.target;
     const int restart = state.restart;
     int performed = 0;
+    // CUDA's coarsest-level guard (v_cycle, lattice_clover_multigrid.h:4683-
+    // 4703): the residual norm is checked only after each 8-iteration graph
+    // segment (and at the end of a shorter budget), not every iteration.  A
+    // non-finite norm or one more than 1e4x the previous check discards the
+    // coarse unknown instead of letting the explosion poison the fine solve.
+    // The same boundary checks also carry the convergence test for this path,
+    // which is CUDA's segment replay semantics.
+    Real guard_reference = Real(0);
+    if (explosion_guard) {
+      guard_reference = std::sqrt(mg_norm2(state.r, distributed_));
+    }
     while (performed < iterations) {
       // Length of this Krylov segment: to the chunk end, or to the next restart
       // boundary, whichever comes first.  `state.since_restart` is carried
@@ -1884,7 +1910,8 @@ private:
       C alpha(1);
       C omega(1);
       for (int iteration = 0; iteration < segment; ++iteration) {
-        if (std::sqrt(mg_norm2(state.r, distributed_)) <= target) {
+        if (check_target &&
+            std::sqrt(mg_norm2(state.r, distributed_)) <= target) {
           last_chunk_iterations_ = performed + iteration;
           last_chunk_converged_ = true;
           return true;
@@ -1936,7 +1963,8 @@ private:
               multiply_complex(
                   alpha, state.v[static_cast<std::size_t>(i)]);
         }
-        if (std::sqrt(mg_norm2(state.s, distributed_)) <= target) {
+        if (check_target &&
+            std::sqrt(mg_norm2(state.s, distributed_)) <= target) {
 #pragma omp parallel for schedule(static, chunk)
           for (int64_t i = 0; i < count; ++i) {
             state.x[static_cast<std::size_t>(i)] +=
@@ -1992,6 +2020,24 @@ private:
                                state.v[static_cast<std::size_t>(i)]);
         }
         rho_old = rho;
+        const int done = performed + iteration + 1;
+        if (explosion_guard && (done % 8 == 0 || done == iterations)) {
+          const Real r_norm = std::sqrt(mg_norm2(state.r, distributed_));
+          if (!std::isfinite(static_cast<double>(r_norm)) ||
+              r_norm > Real(1e4) * guard_reference) {
+            std::fill(state.x.begin(), state.x.end(), zero);
+            last_chunk_discarded_ = true;
+            last_chunk_converged_ = false;
+            last_chunk_iterations_ = done;
+            return false;
+          }
+          guard_reference = r_norm;
+          if (r_norm <= target) {
+            last_chunk_iterations_ = done;
+            last_chunk_converged_ = true;
+            return true;
+          }
+        }
       }
       performed += segment;
       if (restart > 0) {
@@ -2021,10 +2067,14 @@ private:
         levels_[1].dims[2], levels_[1].dims[3]);
   }
 
-  // Float coarse BiCGStab for the mixed hierarchy.  Deliberately simple: the
-  // coarse solve is a preconditioner ingredient, the outer c128 FGMRES and the
-  // caller's independent true residual stay authoritative, and a non-finite
-  // iterate is replaced by a zero correction instead of aborting the process.
+  // Float coarse BiCGStab for the mixed hierarchy, ported from CUDA's
+  // mixed_solve_typed() (lattice_clover_multigrid.h:2157-2274): continuous
+  // BiCGStab that always runs min(max_iter, 8) iterations before honouring the
+  // tolerance, restarts cleanly from the current residual on a breakdown, and
+  // guards rho against the rhs scale (|rho| <= 1e-13 * max(||rhs||^2, 1)).
+  // The outer FGMRES and the caller's independent true residual stay
+  // authoritative; a non-finite iterate is replaced by a zero correction
+  // instead of aborting the process (KUPL safety guard).
   bool bicgstab_coarse64(const std::vector<Complex<Real>> &rhs,
                          std::vector<Complex<Real>> &out, Real tolerance) {
     using F = Complex<float>;
@@ -2050,30 +2100,62 @@ private:
     std::fill(s64_.begin(), s64_.end(), F(0));
     std::fill(t64_.begin(), t64_.end(), F(0));
     const float b_norm = std::sqrt(mg_norm2(r64_, distributed_));
+    if (!std::isfinite(b_norm) || b_norm <= 1e-30f) {
+      last_coarse64_iterations_ = 0;
+      out.assign(static_cast<std::size_t>(count), Complex<Real>(0));
+      return true;
+    }
     const float target = static_cast<float>(tolerance) * b_norm;
     float r_norm = b_norm;
     F rho_prev(1, 0);
     F alpha(1, 0);
     F omega(1, 0);
-    bool converged = r_norm <= target;
+    const float scale =
+        b_norm * b_norm > 1.0f ? b_norm * b_norm : 1.0f;
     const int limit = std::max(1, levels_[1].max_iter);
+    // CUDA always executes at least one 8-step segment before the tolerance is
+    // honoured: with a loose coarse_tol_factor the target can exceed the
+    // initial residual and a zero-iteration "solution" would make the mixed
+    // preconditioner return zero.
+    const int min_iters = limit < 8 ? limit : 8;
     const int64_t chunk = omp_chunk<float>(count);
     int performed = 0;
-    for (int iteration = 0; iteration < limit && !converged; ++iteration) {
-      ++performed;
-      const F rho = mg_dot_pair(rhat64_, r64_, distributed_)[1];
-      if (std::abs(rho) < 1e-30f) {
-        break;
+    bool converged = r_norm <= target;
+    for (int iteration = 0;
+         iteration < limit && (iteration < min_iters || r_norm > target);
+         ++iteration) {
+      performed = iteration + 1;
+      F rho = mg_dot_pair(rhat64_, r64_, distributed_)[1];
+      if (!std::isfinite(rho.real()) || !std::isfinite(rho.imag()) ||
+          std::abs(rho) <= 1e-13f * scale ||
+          std::abs(rho_prev) <= 1e-13f * scale ||
+          std::abs(omega) <= 1e-30f) {
+        // Clean restart from the current residual (CUDA mixed_solve_typed).
+        rhat64_ = r64_;
+        rho_prev = F(1, 0);
+        alpha = F(1, 0);
+        omega = F(1, 0);
+        std::fill(p64_.begin(), p64_.end(), F(0));
+        std::fill(v64_.begin(), v64_.end(), F(0));
+        rho = mg_dot_pair(rhat64_, r64_, distributed_)[1];
+        if (std::abs(rho) <= 1e-30f) {
+          break;
+        }
       }
       const F beta = (rho / rho_prev) * (alpha / omega);
+      // p = r + beta*p - (beta*omega)*v, same accumulation order as CUDA.
 #pragma omp parallel for schedule(static, chunk)
       for (int64_t index = 0; index < count; ++index) {
         const auto i = static_cast<std::size_t>(index);
-        p64_[i] = r64_[i] + beta * (p64_[i] - omega * v64_[i]);
+        t64_[i] = p64_[i];
+        p64_[i] = r64_[i] + beta * t64_[i];
+        p64_[i] -= (beta * omega) * v64_[i];
       }
       apply_coarse64(v64_, p64_);
       const F denominator = mg_dot_pair(rhat64_, v64_, distributed_)[1];
-      if (std::abs(denominator) < 1e-30f) {
+      if (std::abs(denominator) <= 1e-30f ||
+          !std::isfinite(denominator.real()) ||
+          !std::isfinite(denominator.imag())) {
         break;
       }
       alpha = rho / denominator;
@@ -2082,29 +2164,34 @@ private:
         const auto i = static_cast<std::size_t>(index);
         s64_[i] = r64_[i] - alpha * v64_[i];
       }
-      r_norm = std::sqrt(mg_norm2(s64_, distributed_));
-      if (!std::isfinite(r_norm)) {
-        break;
-      }
-      if (r_norm <= target) {
+      const float s_norm = std::sqrt(mg_norm2(s64_, distributed_));
+      // CUDA adds alpha*p to x before the convergence test so the accepted
+      // half-step iterate is always part of x.
 #pragma omp parallel for schedule(static, chunk)
-        for (int64_t index = 0; index < count; ++index) {
-          const auto i = static_cast<std::size_t>(index);
-          x64_[i] += alpha * p64_[i];
-        }
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        x64_[i] += alpha * p64_[i];
+      }
+      if (iteration + 1 >= min_iters && s_norm <= target) {
+        r64_ = s64_;
+        r_norm = s_norm;
         converged = true;
         break;
       }
       apply_coarse64(t64_, s64_);
       const auto tt_ts = mg_dot_pair(t64_, s64_, distributed_);
-      if (std::abs(tt_ts[0]) < 1e-30f) {
+      if (std::abs(tt_ts[0]) <= 1e-30f ||
+          !std::isfinite(tt_ts[0].real()) ||
+          !std::isfinite(tt_ts[0].imag()) ||
+          !std::isfinite(tt_ts[1].real()) ||
+          !std::isfinite(tt_ts[1].imag())) {
         break;
       }
       omega = tt_ts[1] / tt_ts[0];
 #pragma omp parallel for schedule(static, chunk)
       for (int64_t index = 0; index < count; ++index) {
         const auto i = static_cast<std::size_t>(index);
-        x64_[i] += alpha * p64_[i] + omega * s64_[i];
+        x64_[i] += omega * s64_[i];
         r64_[i] = s64_[i] - omega * t64_[i];
       }
       r_norm = std::sqrt(mg_norm2(r64_, distributed_));
@@ -2136,8 +2223,8 @@ private:
     std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
     state.rhs = rhs;
     state.r = rhs;
-    state.target = state.tolerance *
-        std::sqrt(mg_norm2(state.rhs, distributed_));
+    const Real rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
+    state.target = state.tolerance * rhs_norm;
     if (level == num_levels_ - 1 && mixed_coarse_) {
       std::vector<Complex<Real>> correction;
       const bool coarse_ok = bicgstab_coarse64(rhs, correction,
@@ -2152,8 +2239,23 @@ private:
       }
       return;
     }
+    // CUDA v_cycle() skips a coarse solve whose right-hand side norm is below
+    // 1e-4 and returns a zero correction (lattice_clover_multigrid.h:4586-
+    // 4604): in fp32/under the target the coarse BiCGStab would run against a
+    // bar below the achievable precision and can produce NaN.  Written as
+    // `rhs_norm < 1e-4` so a non-finite norm falls through into the solve,
+    // exactly like CUDA's `r0 < 1e-4`.
+    if (rhs_norm < Real(1e-4)) {
+      out.assign(rhs.size(), Complex<Real>(0));
+      return;
+    }
     if (level == num_levels_ - 1) {
-      const bool converged = bicgstab_chunk(level, state.max_iter, true);
+      // Coarsest solve: CUDA's fixed-segment guarded BiCGStab semantics --
+      // convergence and explosion are checked only after each 8-iteration
+      // segment (or at the end of a shorter budget), not every iteration, so
+      // the per-iteration collectives shrink from five to three.
+      const bool converged =
+          bicgstab_chunk(level, state.max_iter, true, false, true);
       // The reduction is computed unconditionally: a collective behind a flag
       // that a caller could set per rank is the deadlock shape this file already
       // records twice.
@@ -2169,17 +2271,14 @@ private:
             static_cast<double>(state.target));
       }
       if (!converged) {
-        const Real rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
         const Real residual_norm = std::sqrt(mg_norm2(state.r, distributed_));
         // A coarsest failure must not abort the whole solve: the coarse
         // correction is a preconditioner ingredient, and the outer FGMRES
         // plus the caller's independent true-residual gate decide the
-        // outcome.  Measured 2026-12-08 (6^3x12, dof 12/8): the coarse
-        // BiCGStab intermittently produced NaN and the old throw reached
-        // guarded() -> MPI_Abort, killing a run whose outer solve could
-        // still converge.  A non-finite state is discarded (zero
-        // correction); a finite but under-target state is kept, because the
-        // gate disables a preconditioner that does not help.
+        // outcome.  CUDA keeps a finite under-target correction; a non-finite
+        // state or one that exploded past 1e4x the previous check is discarded
+        // (zero correction) -- the explosion case is zeroed inside
+        // bicgstab_chunk and flagged in last_chunk_discarded_.
         const bool finite = std::isfinite(static_cast<double>(rhs_norm)) &&
                             std::isfinite(static_cast<double>(residual_norm));
         if (!finite) {
@@ -2191,11 +2290,26 @@ private:
             "coarsest BiCGStab did not converge (rhs=%g residual=%g); %s\n",
             static_cast<double>(rhs_norm),
             static_cast<double>(residual_norm),
-            finite ? "keeping the partial correction"
-                   : "using a zero correction");
+            (last_chunk_discarded_ || !finite)
+                ? "using a zero correction"
+                : "keeping the partial correction");
       }
     } else {
-      bicgstab_chunk(level, 2, false);
+      // CUDA's inner-level smoother (v_cycle, lattice_clover_multigrid.h:4710-
+      // 4744): mu_pre steps before and after the coarse correction.  With the
+      // MR bit the smoother is MR, otherwise fixed-step BiCGStab; the zero-word
+      // default decodes to mu_pre = 0, making the inner level a pure coarse
+      // grid correction (the old hardcoded 2+2 BiCGStab chunk was a KUPL-only
+      // divergence).
+      const int smooth_steps = mu_pre_steps();
+      const bool use_mr = (solver_mode_ & kMgModeMrSmoother) != 0;
+      if (smooth_steps > 0) {
+        if (use_mr) {
+          mr_smooth(level, smooth_steps);
+        } else {
+          bicgstab_chunk(level, smooth_steps, false, false, false);
+        }
+      }
       state.r = state.rhs;
       apply_level(level, state.v, state.x);
       for (std::size_t i = 0; i < state.r.size(); ++i) {
@@ -2213,7 +2327,13 @@ private:
       for (std::size_t i = 0; i < state.r.size(); ++i) {
         state.r[i] = state.rhs[i] - state.v[i];
       }
-      bicgstab_chunk(level, 2, false);
+      if (smooth_steps > 0) {
+        if (use_mr) {
+          mr_smooth(level, smooth_steps);
+        } else {
+          bicgstab_chunk(level, smooth_steps, false, false, false);
+        }
+      }
     }
     out = state.x;
   }
@@ -2484,6 +2604,7 @@ private:
   std::vector<Complex<float>> t64_;
   int last_chunk_iterations_ = 0;
   bool last_chunk_converged_ = false;
+  bool last_chunk_discarded_ = false;
   std::vector<long long> level_iterations_;
   long long last_total_iterations_ = 0;
   int last_accepted_corrections_ = 0;

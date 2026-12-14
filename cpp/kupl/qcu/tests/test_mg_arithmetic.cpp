@@ -126,14 +126,17 @@ void run(const char *name) {
   check(mg_contraction_mean(Real(0), Real(1), 6) == Real(1), "zero estimate is neutral");
   check(mg_contraction_mean(Real(1), Real(0), 6) == Real(1), "zero anchor is neutral");
 
-  // mu_pre mapping: 0 is "unset" and takes CUDA's default of four.
+  // mu_pre mapping (CUDA apply_mg_prec / v_cycle): negative is explicit zero
+  // pre-smoothing (the zero-word default stores -1), 0 is "unset" -> 4, and a
+  // positive value is used as written with no upper clamp.
   check(mg_mu_pre_steps(0) == 4, "mu_pre 0 -> 4");
-  check(mg_mu_pre_steps(-3) == 4, "mu_pre negative -> 4");
+  check(mg_mu_pre_steps(-1) == 0, "mu_pre -1 -> 0");
+  check(mg_mu_pre_steps(-3) == 0, "mu_pre negative -> 0");
   for (int steps = 1; steps <= 8; ++steps) {
     check(mg_mu_pre_steps(steps) == steps, "mu_pre 1..8 is the value itself");
   }
-  check(mg_mu_pre_steps(9) == 8, "mu_pre 9 is clamped to 8");
-  check(mg_mu_pre_steps(100) == 8, "mu_pre 100 is clamped to 8");
+  check(mg_mu_pre_steps(9) == 9, "mu_pre 9 is used as written");
+  check(mg_mu_pre_steps(100) == 100, "mu_pre 100 is used as written");
 
   // The guarded divide must turn a numerical zero into a zero correction rather
   // than an infinity; 1e-40 is below the 1e-30 floor.
