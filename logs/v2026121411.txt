@@ -133,3 +133,21 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
 | 75758191 三档隔离（随机 gauge，失败） | 8 task×4 CPU，gres 4 | ~4 min |
 | 75758243 L24 生产 gauge 迭代探针 | 8 task×4 CPU，gres 4 | 15:27（TIMEOUT） |
 | 75759459 L24 快速配方 | 8 task×4 CPU，gres 4 | 16:27 |
+
+## 7. 快速配方的粗空间质量门（PASS）
+
+复用 §5 的 L24 快速缓存（`--coarse-cache .../kupl_L24_mg2_fast2_cache.h5`，
+`--nv-iters 2 --nv-tol 0.05` 与缓存 identity 一致），生产 gauge、
+8 rank、c64、dof 12 20、mg 4×4×4×4、`--atol 1e-6 --max-iter 100
+--restart 5`（作业 75760861，1:41）：
+
+- `status=PASS`、`converged=true`、**独立真残差 7.61e-7 ≤ atol 1e-6**，
+  求解墙钟 55.2 s（`applyCloverMultigridQcu`）。
+- FGMRES 残差轨迹 3717.5 → 29.64 → 4.58 → …（每迭代 ~0.65×），
+  约 50–60 迭代收敛；报告与解文件：
+  `data/logs/hw_ratio_20261214/kupl_L24_fast2_solve.{json,h5}`。
+- 结论：`nv-iters 2 / nv-tol 5e-2` 的快速配方在 L24 生产 gauge 上
+  **构建 16 分钟、求解收敛到 7.6e-7**，可作为 L24 快速迭代与
+  L32 近生产测量的配置；与生产配方（nv3/1e-2）的迭代数差异需在
+  L32 收口时对照记录。
+- 注意：PASS 打印后仍有已知 teardown SIGSEGV（不影响结果）。

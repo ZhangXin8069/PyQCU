@@ -190,8 +190,9 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   cache；null 阶段 ~5.5 min（20 列、每列 2 趟、median 32 次内层
   迭代，约 5× 加速）。stencil+Galerkin+export 现为最大阶段
   （~10.5 min）。建后 `--max-iter 10` 的求解未达真残差门（驱动
-  MPI_ABORT，非构建失败）。**下一步**：(a) 用完整求解（max-iter 100、
-  atol 1e-6）验证快速配方的粗空间质量；(b) stencil 的 tagged/增量
-  优化；(c) 同配方上 L32 收口。
+  MPI_ABORT，非构建失败）。**质量门已 PASS**：复用快速缓存的完整
+  求解收敛到独立真残差 7.61e-7（≤ atol 1e-6，55.2 s，作业 75760861）。
+  **下一步**：(a) stencil（~10.5 min）的 tagged/增量优化；
+  (b) 同配方上 L32 收口并对照生产配方迭代数。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

@@ -943,8 +943,9 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   **快速配方 `--nv-iters 2 --nv-tol 0.05` 已跑通**：null ~5.5 min
   （每列 2 趟、median 32 次，约 5× 加速），完整分层缓存 PASS、
   `setup_seconds=959.55 s`（16.0 min，985 MB ranked cache）；
-  stencil+Galerkin+export 现为最大阶段（~10.5 min）。质量门（完整
-  求解迭代数/真残差 vs 生产基）仍待验证。
+  stencil+Galerkin+export 现为最大阶段（~10.5 min）。**质量门已
+  PASS**：复用快速缓存的完整求解收敛到独立真残差 7.61e-7（atol
+  1e-6，55.2 s）。
 - **AC9R NUMA 口径**（同日志）：节点 32 核 = 4 NUMA×8，调度器
   4-CPU cpuset 天然 NUMA 对齐；最优绑定
   `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`
