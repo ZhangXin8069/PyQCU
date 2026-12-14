@@ -560,6 +560,8 @@ def _qcu_command(
         "--report", str(report),
         *([] if getattr(args, "no_solution_output", False)
           else ["--output", str(output)]),
+        *(["--skip-solution-output"]
+          if getattr(args, "no_solution_output", False) else []),
         *extra,
     ]
     metadata = {

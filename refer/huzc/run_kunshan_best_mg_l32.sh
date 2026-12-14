@@ -53,6 +53,7 @@ BASE=(
     --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5
     --warmup 1 --repeat 2 --omp-threads 4
     --bind-to none --map-by slot --libqcu default --build-device cuda
+    --skip-solution-output
     --tune-solver --tune-cache "$OUT/tune.json" --tune-budget 600
     --tune-repeat 1 --tune-force
     --mpirun "$WRAP"

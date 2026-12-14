@@ -1011,6 +1011,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         values.extend(["--coarse-cache-level", str(level_cache)])
     if args.skip_independent_residual:
         values.append("--skip-independent-residual")
+    if getattr(args, "skip_solution_output", False):
+        values.append("--skip-solution-output")
     if getattr(args, "verify", False):
         values.append("--verify")
     if getattr(args, "acceptance_atol", None) is not None:
@@ -1313,6 +1315,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--coarse-cache-level", action="append", default=[])
     parser.add_argument("--rebuild-coarse-cache", action="store_true")
     parser.add_argument("--skip-independent-residual", action="store_true")
+    parser.add_argument(
+        "--skip-solution-output", action="store_true",
+        help="worker does not publish solution.h5; skips the "
+             "solution I/O and host copy (report solution_io=[])")
     parser.add_argument(
         "--acceptance-atol", type=float, default=None,
         help="independent true-residual acceptance threshold; defaults to "

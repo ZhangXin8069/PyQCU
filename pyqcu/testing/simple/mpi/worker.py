@@ -1190,18 +1190,22 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     _mrhs_log_pos = _native_log_size()
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
+    kappa = 1.0 / (2.0 * args.mass + 8.0)
+    # solution_np is also the independent-residual input; always materialize
+    # it.  --skip-solution-output skips only the HDF5 publish.
     solution_np = solution.detach().cpu().numpy().reshape(
         2, 12, *parity_shape)
-    kappa = 1.0 / (2.0 * args.mass + 8.0)
-
-    # Publish the solution before the independent residual: the residual
-    # materializes one Clover parity on the host and can exhaust a tight
-    # per-node memory cap (L48 8-rank), and losing an already converged
-    # solution to that bookkeeping would be the worst failure mode.
-    solution_io_record = _native_publish_solution(
-        args, rank, local_lattice, starts=starts, coordinate=coordinate,
-        comm=comm, solution_np=solution_np, mpi_size=size,
-        backend="cuda", solver="applyCloverMultigridQcu", kappa=kappa)
+    if bool(getattr(args, "skip_solution_output", False)):
+        solution_io_record = None
+    else:
+        # Publish the solution before the independent residual: the residual
+        # materializes one Clover parity on the host and can exhaust a tight
+        # per-node memory cap (L48 8-rank), and losing an already converged
+        # solution to that bookkeeping would be the worst failure mode.
+        solution_io_record = _native_publish_solution(
+            args, rank, local_lattice, starts=starts, coordinate=coordinate,
+            comm=comm, solution_np=solution_np, mpi_size=size,
+            backend="cuda", solver="applyCloverMultigridQcu", kappa=kappa)
     # Keep the report schema identical to the Torch/KUPL paths: a list of
     # per-source I/O records (CUDA currently publishes one source).
     solution_io = [solution_io_record] if solution_io_record else []
@@ -2411,6 +2415,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--coarse-cache", default=None)
     parser.add_argument("--coarse-cache-level", action="append", default=[])
     parser.add_argument("--skip-independent-residual", action="store_true")
+    parser.add_argument(
+        "--skip-solution-output", action="store_true",
+        help="do not publish solution.h5 (the solve and independent "
+             "residual still run; report solution_io=[])")
     parser.add_argument(
         "--gauge-sha256", default=None,
         help="expected whole-file SHA256 of the LIME gauge.  When given, the "

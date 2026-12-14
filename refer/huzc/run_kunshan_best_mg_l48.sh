@@ -80,6 +80,7 @@ COMMON=(
     --mass -0.277 --csw 1.160920225783 --t-boundary -1
     --warmup 1 --repeat 1 --omp-threads 4
     --bind-to none --map-by slot --libqcu default --build-device cuda
+    --skip-solution-output
     --mpirun "$WRAP"
 )
 
