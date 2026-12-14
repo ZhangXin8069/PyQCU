@@ -240,7 +240,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131333742` | L32 矩阵 resume（同 `131333166`，已修 QUDA resume 身份字段） | **CANCELLED（18:50）**：raw_laplace `[005]` 在 `build_coarse_assets` 调 `applyMultigridLocalOrthogonalizeQcu` 报 status 1 后挂起（stderr 诊断已加；`[002]` QUDA 因 job 启动早于身份补丁重跑）；重提 `131336077` |
 | `131336077` | L32 矩阵 resume（重提，`CELLS="raw:laplace stout:point stout:wall stout:laplace"`） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
 | `131333169` | L48 grid [2,1,1,4] 首轮（`run_kunshan_best_mg_l48_grid214.sh`） | **CANCELLED**（10:54，cwd core 清理后人工取消）：`bicg_c64` 0.4050 s / 20 it PASS、`bicg_c128` 0.8394 s / 26 it PASS；`best_mg_c64` 因 LIME gauge `comm.gather` 超过 2^31 B 报 `MPI_ERR_ARG` 并挂起（已修 `_lime_gauge_patch`） |
-| `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | RUNNING（2 节点/8 task/8 DCU）：PyQCU BiCG c64 0.4147 s / c128 0.8720 s PASS；`best_mg_c64/c128` Clover 重复分配 OOM（已修 clover 复用+释放，待重跑）；QUDA `bicg_c64` 0.3601 s、`mg_n6_post8_c64` 0.6485 s、`mg_n6_post8_c128` 0.8190 s PASS；剩余 QUDA 档运行中 |
+| `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | **COMPLETED**：PyQCU BiCG c64 0.4147 s、c128 0.8720 s PASS；`best_mg_c64/c128` Clover 重复分配 OOM（已修）；QUDA 5 档全 PASS（bicg c64 0.3601、mg c64 0.6485、mg c128 0.8190、bicg c128 2.1424、mixed c128 0.5969 s） |
+| `131336625` | L24 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba24_both`） | 已提交（PD） |
+| `131336732` | L48 `ONLY_PYCU_MG=1`（PyQCU best_mg_c64/c128，clover 复用修复后） | 已提交（PD，2 节点/8 DCU） |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -277,7 +279,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131333742` | 4 DCU / 4 task × 4 CPU（16 核） | 00:18:50 | CANCELLED（raw_laplace [005] orthogonalize status 1 挂起） |
 | `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
 | `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:10:54 | CANCELLED（LIME gauge gather MPI_ERR_ARG 挂起；已修） |
-| `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 运行中 | L48 grid [2,1,1,4] 重跑（QUDA bicg_c64 PASS；MG OOM 修复后待重跑） |
+| `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:19:xx | COMPLETED（L48 grid214；QUDA 5 档 PASS；PyQCU MG OOM） |
+| `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 待运行 | PD（L24 ABBA 最佳对） |
+| `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 PyQCU MG-only 重跑） |
 
 ## 6. 实测结果
 
@@ -859,22 +863,37 @@ FAILED 00:13:10）：**
 | quda | `bicg_c64` | c64 | 17 | 8.609e-07 | 8.14 s | **0.3601 s** | PASS（PyQCU 1.15×） |
 | quda | `mg_n6_post8_c64` | c64 | 4 | 1.479e-07 | 12.01 s | 0.6485 s | PASS（慢于其 BiCG） |
 | quda | `mg_n6_post8_c128` | c128 | 5 | 3.399e-09 | 10.95 s | 0.8190 s | PASS |
-| quda | `bicg_c128` | c128 | 运行中 | — | — | — | — |
-| quda | `bicg_c128_mixed` | c128 | 待跑 | — | — | — | — |
+| quda | `bicg_c128` | c128 | 26 | 2.583e-09 | 3.72 s | 2.1424 s | PASS |
+| quda | `bicg_c128_mixed` | c128 | 26 | 2.582e-09 | 5.27 s | **0.5969 s** | PASS |
 
+- **L48 grid214 各档结论**：c64 最快 QUDA `bicg_c64` **0.3601 s** vs
+  PyQCU `bicg_c64` **0.4147 s**（QUDA 1.15×；L24/L32 是 1.55–1.61×，
+  多节点上差距收窄）；c128 最快 QUDA `bicg_c128_mixed` **0.5969 s**
+  vs PyQCU 均匀 `bicg_c128` **0.8720 s**（QUDA 1.46×）；QUDA 均匀
+  double c128 2.1424 s（PyQCU 均匀快 2.46×）；QUDA MG c64 0.6485 s、
+  c128 0.8190 s（setup 12.0/10.9 s）。PyQCU grid214 BiCG 较 grid
+  [1,1,1,8] 快 ~2–4%（0.4147 vs 0.4050/0.4812；0.8720 vs 0.8394/1.0128；
+  两轮样本差 ~2–4%）。PyQCU MG（clover 修复后）由作业 `131336732`
+  （`ONLY_PYCU_MG=1`）重跑。
 - **L48 MG 内存修正**：`kupl_multigrid.build_coarse_assets` 原先无论是否
   传入 `clover_assets` 都分配 4 个 `onsite_shape` 的 Clover 张量再拷贝，
   L48 grid [2,1,1,4] 的 patch extent=(40,48,48,40)，fine_odd 1.84M 格点，
   单个 Clover 2.12 GB → 4 新 + 2 supplied = 12.7 GB，再加 3.3 GiB
   null-vector copy 必 OOM。已改为直接复用兼容的 supplied CUDA 张量、
   拷贝前 `torch.cuda.empty_cache()`，并在 stencil 建完后释放 patch
-  Clover（作业 `131334604` 的 `best_mg_c64/c128` 失败证据已记录）。
-- **QUDA 在 grid [2,1,1,4] 正常**：`bicg_c64`、`mg_n6_post8_c64/c128`
-  均 PASS；grid [1,1,1,8] 首轮 5 档 QUDA exit 1 的具体原因仍未直接
-  取证（首轮 stdout 丢失），但 grid214 日志已完整。
+  Clover（作业 `131334604` 的 `best_mg_c64/c128` 失败证据已复制到
+  `L48/r8_grid214/run131334604/`）。
+- **QUDA 在 grid [2,1,1,4] 正常**：5 档全部 PASS；grid [1,1,1,8] 首轮
+  5 档 QUDA exit 1 的具体原因仍未直接取证（首轮 stdout 丢失）。
 - L32 `raw×laplace` `[005]` PyQCU `mg_best_c64` 在重提作业
-  `131336077` 中 **PASS 0.2838 s / 真残差 7.765e-07**（`[001]`–`[004]`
-  resumed 复用）；`[006]`–`[008]` 与 stout 3 格运行中。
+  `131336077` 中 **PASS 0.2838 s / 真残差 7.765e-07**；`[006]` QUDA
+  `mg_n6_post8_c64` 0.3210 s / 2.843e-7 PASS；`[007]`–`[008]` 与
+  stout 3 格运行中。
+
+**附加作业**：`131336625` = L24 ABBA 最佳对（issued `abba24_both`：
+qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles，
+1 节点 4 DCU/16 核，PD）；`131336732` = L48 `ONLY_PYCU_MG=1`（PyQCU
+`best_mg_c64`/`best_mg_c128`，2 节点/8 DCU，PD）。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 

@@ -92,6 +92,7 @@ COMMON=(
     --mpirun "$WRAP"
 )
 
+if [ "${ONLY_PYCU_MG:-0}" != "1" ]; then
 run bicg_c64 "$PY" "${COMMON[@]}" \
     --dtype c64 --atol 1e-6 --acceptance-atol 1e-6 \
     --levels 1 --outer bicgstab \
@@ -101,6 +102,7 @@ run bicg_c128 "$PY" "${COMMON[@]}" \
     --dtype c128 --atol 1e-8 --acceptance-atol 1e-8 \
     --levels 1 --outer bicgstab \
     --report "$OUT/bicg_c128.json"
+fi
 
 MG_COMMON=(
     --levels 2 --outer fgmres --smoother mr --mu-pre 0 --mu-post 20
@@ -136,6 +138,7 @@ quda_run() {
         "$PYQUDA_PY" "${QUDA_COMMON[@]}" --report "$OUT/${name}.json" "$@"
 }
 
+if [ "${ONLY_PYCU_MG:-0}" != "1" ]; then
 run quda_bicg_c64 quda_run quda_bicg_c64 \
     --dtype c64 --tol 1e-6 --solver bicgstab
 run quda_mg_c64 quda_run quda_mg_c64 \
@@ -148,5 +151,6 @@ run quda_bicg_c128 quda_run quda_bicg_c128 \
     --dtype c128 --tol 1e-8 --solver bicgstab
 run quda_bicg_c128_mixed quda_run quda_bicg_c128_mixed \
     --dtype c128 --tol 1e-8 --solver bicgstab --sloppy-precision single
+fi
 
 echo "=== L48 grid [2,1,1,4] best MG finished ==="
