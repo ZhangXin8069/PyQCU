@@ -144,6 +144,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      证据 `logs/v2026121414.txt` §5/§6。
    - 环境前置检查追加一条：作业脚本 source `~/env.sh` 与仓库
      `env.sh` 之后，`OPAL_PREFIX` 不得仍指向 HPC-X（否则同上）。
+   - **多节点实时 CUDA 对照（`logs/v2026121414.txt` §9）**：L8 c64
+     fine Wilson（同 ABI、2 节点 × 2 rank）KUPL CPU 0.8516 ms vs
+     DCU 0.5498 ms（比值 1.55；以 L16 c64 R_hw=23.52 为参照上界，
+     判据满足）；DCU 步骤必须 `srun --gres=dcu:1`（`--gres=none`
+     会隔离设备，省略则暴露双卡）。CUDA solve runner 在 size=2 按
+     契约 SKIP，多节点 CUDA 对照只用分布式 dslash/native 行。
    - L24/L32 的多节点生产行留待生产实测阶段。
 7. **L8 快速迭代工作流（用户指定，已定稿，`logs/v2026121413.txt`）**：
    KUPL L8 生产配置构建 **PASS 5.37 s** + 求解 **1.27e-7**；

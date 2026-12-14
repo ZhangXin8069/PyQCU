@@ -139,3 +139,28 @@
    `OPAL_PREFIX` 不再指向 HPC-X）。
 3. 继续 H3 的 step1 函数级计时/stencil 优化与 H4 三项分布式
    stencil 修复。
+
+## 9. 多节点实时 CUDA 对照（2026-12-14 晚，追加）
+
+| 作业 | 内容 | 结果 |
+|---|---|---|
+| 75785573 | KUPL solve 2 节点 × 1 rank（grid 2 1 1 1） | PASS 36 it / 2.14e-07 |
+| 75786033 | 同上复跑（CUDA 步改用 `--gres=dcu:1`） | PASS 36 it / 2.24e-07 |
+| 75786060 | fine Wilson 同 ABI A/B，L8 c64，2 节点 × 2 rank | 两端 PASS |
+
+- fine Wilson（`applyWilsonDslashQcu`，点源 parity-compact gauge，
+  grid 2 1 1 1，4 线程/rank，20/10 call，warmup 3/2）：
+  - KUPL CPU：median **0.8516 ms**（记录 `hw_cpu_L8_c64_wilson_2node_2x4.json`）
+  - DCU：median **0.5498 ms**（`hw_dcu_L8_c64_wilson_2node_2x4.json`）
+  - 比值 1.55；以 L16 c64 1-DCU 实测 R_hw=23.52 作参照上界，
+    `kupl ≤ cuda × R_hw` 明显满足（L8 未单独标定 R_hw，注明口径）。
+- **CUDA/DCU 步骤的设备绑定（实测）**：`srun --gres=none` 的步内
+  设备 cgroup 被隔离，`torch.cuda.is_available()=False`（即使显式
+  `CUDA_VISIBLE_DEVICES=0`）；`srun --gres=dcu:1` 给每 task 恰好
+  1 张（CVD=0）；省略 `--gres` 会把作业的 2 张都暴露给每个 task
+  （CVD=0,1，破坏一进程一设备）。**DCU 步骤一律 `--gres=dcu:1`**。
+- CUDA solve runner 在 MPI size=2 时按契约 `SKIP(mpi_single_rank)`；
+  多节点 CUDA 对照只能用支持分布式的 dslash/native 行。
+- 资源：6 个作业（75785573/75785652/75785832/75786013/75786033/
+  75786060），每作业 8 CPU × 2 节点，Elapsed 合计 149 s；
+  队列收尾为空。
