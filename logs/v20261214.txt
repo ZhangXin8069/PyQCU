@@ -373,7 +373,19 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   对照残差/迭代/解。未开始。
 - **A4 粗层求解语义**：统一迭代上限、容差、未收敛处理（保留部分修正
   vs 丢弃 vs fail-closed）；cap=5 在 L24 生产 fail-closed
-  （`logs/v2026121420.txt` §4）暴露两端行为差异。未开始。
+  （`logs/v2026121420.txt` §4）暴露两端行为差异。**已核对出的具体
+  差异（待改）**：
+  - 容差缺省：KUPL 在 argv[3..6] 未设时用 dtype 缺省 1e-5(c64)/
+    1e-11(c128)；CUDA 用 `tol<=0 → is_coarsest?1e-3:1e-2`
+    （`lattice_clover_multigrid.h:4618-4629`）。两者形式同为
+    `target = tol * ||rhs||`，但**未设时的缺省值不同**。
+  - 迭代上限缺省：KUPL `params[base+5] > 0 ? ... : 50`
+    （`lattice_clover_multigrid.cpp:381`）；CUDA 对应缺省未核对。
+  - 未收敛处理：KUPL 保留有限的部分修正并只在最终真残差超限时
+    fail-closed（`cycle()` 的 coarsest 分支）；CUDA 的 FGMRES-GATE
+    与粗层失败处理需逐项对齐并在 L16/L24 做数值 A/B。
+  - 结论：不能只改 KUPL 一处；需与驱动参数（coarse_tol_factor）一并
+    对齐后做同配置残差/迭代对照。
 - **A5 门控/停止等价性**：FGMRES-GATE 六步窗口门控已在 KUPL 有对应
   实现（`lattice_clover_multigrid.cpp:1197`），需同输入数值 A/B；
   外层相对真残差判据与周期刷新对齐。未开始。
