@@ -121,7 +121,10 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   （verify 0、8.5808e-13）。mg4 超出 `kupl_multigrid.py` 的
   `--levels≤2` 能力，需 transition 链（`pyqcu.test --mg-levels`），
   归 H3/H4。
-- 立即入口：H2 相位对齐（fine dslash、Schur、clover onsite、coarse
-  dslash、halo、归约逐相位 A/B，按 `R_hw` 判定）。
+- H2 首行（`logs/v2026121404.txt`）：生产配置 fine Wilson dslash
+  行 PASS（KUPL 6.439664 ms vs 上限 6.439664 ms，`R_hw=10.122`），
+  按构造与硬件比齐平；统计口径固定 median，不混用 min。
+- 立即入口：给 `bench_hw_ratio.py` 加 clover/Schur kernel，补齐
+  clover dslash、Schur、coarse 33-tensor、halo/归约的逐相位 A/B。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

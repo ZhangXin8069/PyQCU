@@ -1,0 +1,54 @@
+# 2026-12-14 H2：逐相位 A/B 启动——fine Wilson dslash 行
+
+## 0. 结论
+
+- 生产配置行（KUPL 8 rank×4 线程 / 32 核 vs CUDA 4 rank / 4 DCU，
+  L32 16³×32 c64，同一 `applyWilsonDslashQcu` ABI）：
+
+  | 行 | cuda_wall | kupl_wall | 上限 `cuda×R_hw` | 判定 |
+  |---|---:|---:|---:|---|
+  | fine-wilson-prod | 0.636200 ms | 6.439664 ms | 6.439664 ms | **PASS**（margin +9e-19 s） |
+
+  `R_hw=10.122`（本次 4 DCU vs 32 线程实测）。该行**按构造恰在
+  硬件比上**：R_hw 与两边 wall 来自同一 kernel 的同一组记录，
+  比值 × R_hw ≡ 1（差 1 ulp）。因此 fine dslash 相位本身已无
+  可优化空间，它的作用是从此把 `R_hw` 锚定下来，供其余相位使用。
+- 统计口径提醒：用 median 判定 PASS；若改用 `global_min`，DCU 侧
+  per-call 抖动（min 0.588 ms vs median 0.636 ms）会把行判成
+  FAIL 7.8%。H2 后续行统一用 **median + 多次重复**，不混用 min。
+- 硬件身份：CPU Hygon C86 7285 32-core（8 rank×4 线程，affinity
+  4/rank）；DCU Z100SM×4（17.2 GB/卡）；库
+  KUPL `6d942b03…`、CUDA `9fdec71e…`（SHA256 前缀，完整值在
+  记录 JSON 内）。
+
+## 1. 证据文件
+
+- 记录：`data/logs/hw_ratio_20261214/hw_{cpu_L32_c64_8x4,
+  dcu_L32_c64_2x2x1x1}.json`（H0 作业 75746358/75746359）。
+- 判定：`data/logs/hw_ratio_20261214/hw_judge_H2_fine_wilson.json`。
+- 复现命令：
+
+  ```bash
+  python pyqcu/testing/kupl/bench_hw_ratio.py judge \
+    --cpu data/logs/hw_ratio_20261214/hw_cpu_L32_c64_8x4.json \
+    --dcu data/logs/hw_ratio_20261214/hw_dcu_L32_c64_2x2x1x1.json \
+    --row fine-wilson-prod:<cuda_global_median>:<kupl_global_median>
+  ```
+
+  注意行值必须用记录里的全精度 `wall_seconds.global_median`；用
+  6 位小数会把 0.04% 的舍入误差带进判定（首次即因此误判 FAIL）。
+
+## 2. H2 后续相位
+
+| 相位 | 现状 | 下一步 |
+|---|---|---|
+| fine Wilson dslash | 本行 PASS（按构造） | 无 |
+| clover dslash | 无同 ABI 记录 | 给 `bench_hw_ratio.py` 加 `--kernel clover`（plan 2 + `make_clover`） |
+| Schur（BiStabCG dslash） | 无记录 | 加 `--kernel schur`（`applyWilsonBistabCgDslashQcu`） |
+| coarse 33-tensor apply | 无记录 | 需 coarse 算子；随 H1 的 c64 粗集接线，或在 MG 运行里用相位计时 |
+| halo / 归约 | 只有整次 solve 的 wall | 用 `PYQCU_MG_STENCIL_PROF` 类分相计时，对照 CUDA 的 `stencil_prof` |
+
+## 3. 资源
+
+本日志未新增作业；引用 H0 作业 75746358（1 节点 8 task×4 CPU，
+Elapsed 9 s）与 75746359（1 节点 8 task×4 CPU、gres 4，Elapsed 26 s）。
