@@ -2042,3 +2042,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: L24/L32 4-rank 主表、1-rank/4-rank 混合精度 G40/QUDA sloppy、two-stage in-run、standalone c64 严格门 FAIL；CPU 0 绑定与入口更正
 - 验证: path, size, required sections, conflict markers
 - 批次状态: complete
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 01:46:26 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（补全最佳 MG、迭代数、tune、stout/source 矩阵）
+- 日志文件: logs/v20261215014627.txt
+- 文件大小: 4444 bytes
+- 触发原因: 一般记录
+- 关键内容: 最佳 MG 层级更正与 pyqcu.tools.tune 接入、每解迭代字段、stout-already-applied、wall/laplace-eigen/stout 输入与 L48 源准备、作业队列状态
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

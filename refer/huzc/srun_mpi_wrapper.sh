@@ -39,4 +39,4 @@ while [ $# -gt 0 ]; do
     esac
 done
 cpus="${SLURM_CPUS_PER_TASK:-1}"
-exec srun --mpi=pmix --ntasks="$n" --cpus-per-task="$cpus" --cpu-bind=cores "${args[@]}"
+exec srun --mpi=pmix --ntasks="$n" --cpus-per-task="$cpus" --cpu-bind=cores ${args[@]+"${args[@]}"}

@@ -43,7 +43,7 @@
 | 登录节点 | `login10`；无 `/dev/kfd`，`rocm-smi` 无设备（正常） |
 | 环境入口 | `~/env.sh -> ~/configure/lib/kunshan-v20261214/env.sh` |
 | 模块 | git 2.30.2、cmake 3.25.0、devtoolset 7.3.1、hpcx 2.11.0/gcc-7.3.1、gcc 13.3.0、DTK 25.04.4 |
-| QUDA | `/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac/install/quda-mpi-gfx906`，`libquda.so` 354,781,096 B，sha256 `904e2acb6310c4c68a37c8af8f266a3ebfd8411fd9ba36ca0ad886c1bca3b78e`，版本 `1.1.0-d615172-dirty-gfx906` |
+| QUDA | `/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac/install/quda-mpi-gfx906`，`libquda.so` 354,781,096 B，sha256 `904e2acb6310c4c68a37c8af8f266a3ebfd8411fd9ba36ca0ad886c1bca3b78e`，版本 `1.1.0-d615172-dirty-gfx906`；满血配置/脚本/补丁/double-MG 边界见 `skills/pyqcu-env-kunshan/references/quda-dcu-full-build.md`（已安装库为 DTK 25.04.4 + gfx906；共享库无 double MG/QIO，c128 MG 走混合精度） |
 | PyQUDA | `/public/home/huzhch_p/.39Pyquda/bin/python`（3.9.18），PyQUDA 0.10.51、pyquda_utils 0.10.51.post26、cupy 12.3.0、mpi4py 4.1.1；**无 torch、无 h5py** |
 | PyQCU | `/public/home/jiangxy_1/.venv/bin/python`（3.8.13），DTK torch 2.1.0a0（HIP 5.4.23453）、numpy 1.24.4、h5py 3.11.0、Cython 3.2.9 |
 | MPI | hpcx OpenMPI 4.1（`mpirun` 实测可用）；Git 用户 `sunpeng_1`，账户 `ybyang` |
@@ -225,10 +225,13 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131309435` | L24 1-rank standalone `applyCloverBistabCgQcu` | COMPLETED：PyQCU full 0.8854 s / 34 it / 1.847e-9；**G40 混合 0.3867 s / 32 c64 it + 0 polish / 5 updates / 5.359e-9 PASS**（2.29×） |
 | `131309968` | L24 4-rank extra + L32 c128 重跑 | COMPLETED：standalone c64 0.1202 s 但严格门 FAIL（6.575e-5）；standalone c128 0.2302 s PASS；two-stage in-run 0.2636 s + stage 0.4425 s PASS；c128 MG 0.8554 s PASS；L32 c128 PyQCU 0.4512 s / QUDA 0.7357 s |
 | `131314131` | L24 best-MG（手选 mu 扫，无 tune） | CANCELLED（用户指出 PyQCU 自带 tune；排队中取消，换 `131314379`） |
-| `131314379` | L24 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver`） | 已提交（PD）；结果见 §6.6 |
+| `131314379` | L24 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver`） | CANCELLED（与矩阵 raw_point 格重复；合并进 `131323559`，避免重复排队） |
+| `131323559` | L24 4-rank `[stout]×[point,wall,laplace]` 6 格矩阵 + best-MG tune | **FAILED（00:00:02）**：bash 4.2 下 `set -u` + 空数组 `"${stout_flag[@]}"` 报 unbound variable（首个 raw_point 格即退出）；已改用 `${arr[@]+"${arr[@]}"}` 修复并重提 `131324513` |
+| `131324513` | L24 4-rank 6 格矩阵（修复后） | 已提交（PD）；每格 8 候选，`--no-solution-output` |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
+| `131323324` | 1-DCU tune/迭代/stout-already-applied 冒烟（8³×16 子体积） | COMPLETED（00:03:03，4 CPU）：**tune/迭代/stout 路径全部 PASS**；c64 tune 选 `bicgstab`（0.0187 s，14 it，1 it/解，真残差 2.376e-7，stout nstep 0）；c128 + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` + `--stout-already-applied` 选 `fgmres-mu24`（0.1196 s，8 it，真残差 5.458e-11，stout nstep=1 already_applied=true，affinity [8,9,10,11]）；报告含 `tuning` 11 候选与 `iterations_per_solve` |
 
 **资源记录（`sacct`，2026-12-14）：**
 
@@ -250,6 +253,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131314731` | 1 DCU / 1 task × 4 CPU（4 核） | 00:00:25 | COMPLETED（L48 point source） |
 | `131316072` | 1 DCU / 1 task × 4 CPU（4 核） | 00:10:00 | FAILED（wall/stout 成功；eigen 被单位性阈值拒绝） |
 | `131321131` | 1 DCU / 1 task × 4 CPU（4 核） | 00:06:22 | COMPLETED（L24/L32 laplace-eigen 源） |
+| `131323324` | 1 DCU / 1 task × 4 CPU（4 核） | 00:03:03 | COMPLETED（tune/迭代/stout 冒烟 PASS） |
+| `131323559` | 4 DCU / 4 task × 4 CPU（16 核） | 00:00:02 | FAILED（bash 4.2 空数组） |
+| `131324513` | 4 DCU / 4 task × 4 CPU（16 核） | 待 `sacct` 补记 | 已提交（L24 矩阵） |
 
 ## 6. 实测结果
 
@@ -263,8 +269,8 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 
 | 配置 | solve | 迭代 | 独立真残差 | 状态 |
 |---|---:|---:|---:|---|
-| c64 BiCGStab（lv1） | 0.346947 s | —（原生 BiCGStab；`fgmres_iterations_total=0`） | 2.0456e-07 | PASS |
-| c64 fine-only FGMRES + MR post20 | 0.442652 s | 2 次 FGMRES | 3.92297e-07 | PASS |
+| c64 BiCGStab（lv1） | 0.346947 s | 20（原生 BiCGStab，每解） | 2.0456e-07 | PASS |
+| c64 fine-only FGMRES + MR post20 | 0.442652 s | 2（FGMRES，每解） | 3.92297e-07 | PASS |
 
 - 同一步的 `residual_seconds`（独立 NumPy 分布式重构）约 8.1 s，
   不计入 solve；`solution_io`（gather 写 84,941,152 B）约 0.27 s。
@@ -367,6 +373,11 @@ affinity `[[0],[8],[16],[24]]`、GPU `[0,1,2,3]`。
 | c64 | QUDA | `bicg_c64` | **0.0749 s** | **1.69×（QUDA 快）** |
 | c128 | PyQCU | `bicg_c128` | **0.2204 s** | 1.00× |
 | c128 | QUDA | `mg_n6_post8_c128` | **0.1886 s** | **1.17×（QUDA 快）** |
+
+> 此表是**旧候选集**（PyQCU grid2/E12/mu20 MG，非最佳）的最佳；PyQCU
+> 最佳 MG（E20、grid4、nv3、fine64、`--tune-solver`）与 QUDA 补充候选
+> （c128 mixed BiCGStab、MG post4/12/pre1/levels3）的补测见 §6.6，
+> **最终最佳配置以 §6.6 为准**。
 
 - 与 AC9R 的 PyQCU 4-rank ~0.3 s 一致；**不是**旧表的 9.8-19.5 s。
 - 表中 PyQCU `bicg_c64`/`bicg_c128` 是 `solve_case.py --levels 1
@@ -513,9 +524,10 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
 > `skills/pyqcu-multigrid/SKILL.md` 的文档最佳层级（E20、`mg-grid 4 4 4 4`、
 > `nv-iters 3`、in-run、c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`），
 > 并用 PyQCU 自带 `pyqcu.tools.tune`（worker `--tune-solver`）选
-> outer/mu_pre/mu_post，作业 `131314379`（L24，PD）、L32/L48 作业与
-> [stout]×[source] 矩阵待提交。结果待记录（每个 PASS 档记录每解迭代数、
-> 独立真残差、setup 与端到端）。
+> outer/mu_pre/mu_post。L24 的 best-MG tune 已合并进 6 格矩阵的
+> raw_point 格（作业 `131323559`，PD；原 `131314379` 已取消避免重复
+> 排队）；L32/L48 与 L32 矩阵待提交。结果待记录（每个 PASS 档记录每解
+> 迭代数、独立真残差、setup 与端到端）。
 
 **输入组（已完成）：**
 
@@ -642,6 +654,13 @@ BENCH_RANKS=4 PHASE=l32_c128 sbatch --gres=dcu:4 --ntasks=4 \
 | `refer/huzc/run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 full vs G40 mixed（`PYQCU_CLOVER_BISTABCG_MIXED=1`） |
 | `refer/huzc/run_kunshan_l24_extra.sh` | L24 4-rank standalone c64/c128、two-stage in-run、c128 MG（omp1）、L32 c128 重跑 |
 | `refer/huzc/probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针 |
+| `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测 |
+| `refer/huzc/run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照 |
+| `refer/huzc/make_point_source.py` / `make_laplace_eigen_source.py` | point/wall 源与 refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12、t0、spin0、ncv 300） |
+| `refer/huzc/run_kunshan_sources_stout_l24_l32.sh` / `run_kunshan_eigen_l24_l32.sh` | wall、stout 1×0.125 LIME、laplace-eigen 输入准备 |
+| `refer/huzc/run_kunshan_matrix.sh` | `[stout]×[point,wall,laplace-eigen]` 6 格实测矩阵（L24/L32） |
+| `refer/huzc/smoke_tune_matrix.sh` | 1-DCU tune/迭代/stout-already-applied 代码路径冒烟 |
+| `pyqcu/testing/simple/mpi/{solve_case,worker}.py` | `--tune-solver` 转发与候选/层级 key 扩展；每解迭代字段；`--stout-already-applied` |
 | `refer/huzc/prestout_lime.py` | 可选预 smearing 写回 LIME |
 | `refer/huzc/reparse_summary.py` | 报告重解析与 summary 重写 |
 | `refer/huzc/run_kunshan_bench.sh` | Slurm 提交入口 |

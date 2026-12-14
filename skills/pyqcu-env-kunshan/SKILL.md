@@ -57,6 +57,13 @@ metadata:
    版本串 `1.1.0-d615172-dirty-gfx906`。其 RUNPATH 钉住 DTK 25.04.4 的
    HIP/BLAS 与 HPC-X 的 MPI，因此运行期不能随便换 DTK。
    PyQUDA venv 是 huzhch_p 的只读环境，**不要在里面 pip install**。
+   **满血配置、build.sh/build_common.sh/sub.sh、CMake 选项、3 个源码
+   补丁、double-MG 边界与重建步骤见
+   `references/quda-dcu-full-build.md`**。注意：当前
+   `build/quda-mpi-gfx906/CMakeCache.txt`（Jul 29 重配）写的是 DTK 26.04
+   与多 arch，但已安装的 `libquda.so`（Apr 2，`build.log`）是 DTK
+   25.04.4 + 单 gfx906 构建；以 `build.log`/RUNPATH 为准，重配时别误用
+   当前 cache。
 
 6. **PyQCU 的官方 `install.sh dcu` 在本机会在 `setup.py` 的
    `pyproject.toml` license 校验处失败**（`project.license` 二义性），
@@ -263,8 +270,51 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | zsh `parse error near '|'` | `/etc/profile.d/rocm-gcc-mpi-default.sh` 的 bash 语法 | 与功能无关；不要改系统文件 |
 | `mpirun` 报 `prterun-exec-failed` | 这是 AC9R 的历史现象 | 昆山 `mpirun` 实测可用 |
 
+## 满血 QUDA（DCU）配置经验（`scidac` 共享构建树）
+
+详见 `references/quda-dcu-full-build.md`；要点：
+
+- 树：`/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac`（`build.sh` +
+  `build_common.sh` + `sub.sh`；`quda/` 源码；`build/quda-mpi-gfx906`；
+  `install/quda-mpi-gfx906`；`build.log`）。
+- 脚本：`build.sh` 设 `SHARED_LIBS=ON, GPU_ARCH=gfx906, OFFLINE=1,
+  JOBS=32, BUILD_PYQUDA=2`；`BUILD_PYQUDA` 块打开
+  `QUDA_CLOVER_WILSON/STAGGERED/MULTIGRID=ON`、`QUDA_CLOVER_DYNAMIC=OFF`，
+  `BUILD_QUDA_MPI=2`；`build_quda` 统一带 `-DQUDA_DIRAC_DEFAULT_OFF=ON`
+  和 `-DQUDA_CLOVER_DYNAMIC/RECONSTRUCT`；`quda-mpi-gfx906` 额外传
+  `-DQUDA_TARGET_TYPE=HIP -DQUDA_MAX_KERNEL_ARG_SIZE=0 -DQUDA_MPI=ON`。
+- 生效配置：`QUDA_PRECISION=14`（`HALF;SINGLE;DOUBLE`）、
+  `QUDA_MULTIGRID=ON`、`QUDA_MULTIGRID_NVEC_LIST=6,24,32`、
+  `QUDA_MULTIGRID_MRHS_LIST=16`、`QUDA_MAX_MULTI_RHS=16`、
+  `QUDA_MAX_MULTI_BLAS_N=4`、`QUDA_DIRAC_WILSON/CLOVER/STAGGERED/LAPLACE/COVDEV=ON`、
+  `DOMAIN_WALL/TWISTED_*=OFF`、`QUDA_CLOVER_DYNAMIC/RECONSTRUCT=OFF`、
+  `QUDA_RECONSTRUCT=7`、`QUDA_MPI=ON`、`QUDA_QMP/QIO=OFF`、
+  `QUDA_INTERFACE_MILC/QDP=ON`、`QUDA_BUILD_NATIVE_FFT/LAPACK=ON`、
+  `QUDA_CLOVER_CHOLESKY_PROMOTE=ON`、`QUDA_BLAS_PREFETCH_TYPE=THREAD`；
+  离线 `CPM_0.40.2.cmake`（sha `c8cdc32c…`）与 Eigen 3.4.0 包
+  （`e67c494c…tar.bz2`，sha `98d24493…`）按 sha256 预放。
+- 已安装库：DTK **25.04.4** `dcc`（Clang 17.0.0）+ hpcx 2.11.0/gcc-7.3.1
+  + devtoolset-7；`readelf -d` RUNPATH 指向 dtk-25.04.4；`build.log`
+  的 `-- Building for GPU Architectures: gfx906`。当前 CMakeCache
+  的 DTK 26.04/多 arch 是后来的重配，不是已安装库（见硬约束 5）。
+- 源码补丁（3 个文件，完整 diff 见 reference）：
+  1. `cmake/find_target_cuda_dependencies.cmake` 删 `enable_language(CUDA)`；
+  2. `cmake/find_target_hip_dependencies.cmake` 删 `enable_language(HIP)`；
+  3. `lib/targets/hip/quda_api.cpp` 的 `qudaLaunchKernel` 先用
+     `hipFuncAttributes` 检查 `tp.block` 线程数 > `maxThreadsPerBlock`
+     则返回 `hipErrorLaunchFailure`，否则 `hipLaunchKernel`。
+- **double MG 边界**：`include/multigrid.h` 的
+  `//#define GPU_MULTIGRID_DOUBLE` 在 `#ifdef HOST_DEBUG` 内，未启用；
+  共享 lib 含 `Double precision multigrid has not been enabled`，c128 MG
+  只能走混合精度（double 外层 + single MG）。要真正 double MG：把
+  `#define GPU_MULTIGRID_DOUBLE` 移到 HOST_DEBUG 外，并关闭
+  `QUDA_DIRAC_STAGGERED`/`QUDA_DIRAC_DOMAIN_WALL`（否则 staggered
+  coarse-op 模板编译失败；历史作业 75226102 / `logs/v202612072035.txt`）；
+  重建后用 `strings` 验证；共享树只读，复制到 `data/**` 重建。
+
 ## 读取分支
 
+- 满血 QUDA/DCU 配置与源码补丁：`references/quda-dcu-full-build.md`
 - 环境原始配置与完整经验：`/public/home/sunpeng_1/configure/lib/kunshan-v20261214/{env.sh,setup.md,AGENTS.md}`
 - 本机 PyQUDA / QUDA 版本、tuning：`env.sh` 的 `QUDA_RESOURCE_PATH`、`QUDA_ENABLE_TUNING`
 - PyQCU 构建与运行：本页「构建 PyQCU DCU 后端」
@@ -364,6 +414,22 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     多 RHS 共享 stage 才摊薄；
   - 均匀 c128 2-level MG **0.8554 s / 8 it/解**（累计 32）、1.724e-9、
     `in_run_setup` 38.61 s。
+- **2026-12-15 补全输入与最佳 MG（作业状态）**：
+  - 文档最佳 Legacy-MG 层级（E20、mg-grid 4 4 4 4、nv3、in-run；c128
+    `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）+ `--tune-solver`：
+    L24 作业 `131314379`（PD），L32/L48 脚本待提交；旧 `grid2/E12/mu20`
+    MG 不是最佳，不能作为“PyQCU 最佳 MG”结论。
+  - 输入已生成（`data/tmp/kunshan-bench/`）：wall 源 L24/L32；
+    stout 1×0.125 LIME L24 sha `c8fea067…`、L32 sha `dbf005f3…`；
+    refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12，
+    dir_ignore=4，quda；t=0 3D 协变色 Laplacian 最低 Ritz，ncv=300，
+    spin0/t0）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32
+    λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、
+    Ritz 8.45e-4）；10 步 stout 的 `U†U−I` ~5e-10，单位性阈值用 1e-7；
+    L48 point 源 h5 sha `f0aebb59…`、npy sha `8ef6efd3…`。
+  - 1-DCU tune/迭代/stout 冒烟 `131323324`（PD）；6 格矩阵脚本
+    `run_kunshan_matrix.sh l24|l32` 已就绪（每格 `--no-solution-output`
+    避免每 run 写 solution.h5）。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档。
 

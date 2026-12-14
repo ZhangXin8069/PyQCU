@@ -77,12 +77,13 @@ done
 
 run_cell() {
     local gauge=$1 source=$2
-    local lime src_h5 src_npy out stout_flag=()
+    local lime src_h5 src_npy out
+    local -a extra=()
     if [ "$gauge" = "raw" ]; then
         lime="$RAW_LIME"
     else
         lime="$STOUT_LIME"
-        stout_flag=(--stout-applied)
+        extra+=(--stout-applied)
     fi
     case "$source" in
         point) src_h5="$SRC_POINT_H5"; src_npy="$SRC_POINT_NPY" ;;
@@ -104,7 +105,7 @@ run_cell() {
         --no-solution-output \
         --warmup 1 --repeat "$REPEAT" \
         --notes "matrix $gauge x $source, raw/stout1 presmeared, t=-1" \
-        "${stout_flag[@]}" \
+        ${extra[@]+"${extra[@]}"} \
         --out-dir "$out"
     echo "=== cell $gauge x $source rc=$? ==="
 }

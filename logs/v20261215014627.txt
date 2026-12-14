@@ -1,0 +1,29 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-15 01:46:26 +0800
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（补全最佳 MG、迭代数、tune、stout/source 矩阵）
+触发原因: 一般记录
+摘要: 最佳 MG 层级更正与 pyqcu.tools.tune 接入、每解迭代字段、stout-already-applied、wall/laplace-eigen/stout 输入与 L48 源准备、作业队列状态
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+
+### 2026-12-15 00:00-01:45 — 按用户指正补齐最佳 MG、迭代数、tune、in-run、矩阵输入
+
+- 用户指正（2026-12-15）：旧数据不完整、PyQCU 未用最佳 MG 配置、求解器迭代次数未记录、PyQCU 自带 tune 功能未使用、QCU-MG 支持 in-run、需补 `[是否 stout]×[点源/面源/laplace-eigen 源]` 实测组。
+- **最佳 MG 层级更正**：`docs/mg_legacy_tune_20261212.md` / `skills/pyqcu-multigrid/SKILL.md` 的文档最佳为 E20（`--dof 12 20`）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、`--coarse-max-iter 8`、`--coarse-tol-factor 1e9`、`--restart 5`、in-run、c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；旧 `mg_l2_post20_c64/c128`（grid2/E12/mu20）标为非最佳。
+- **使用 PyQCU 自带 tune**：`solve_case.py` 接入并转发 `--tune-solver/--tune-cache/--tune-budget/--tune-repeat/--tune-force`；worker 候选扩展为 `fgmres-mu20`（生产默认）起、`mu35/24/16/10/8/6/0`、`mu6-pre4`、`mu8-pre4`、`bicgstab`，候选可带 `mu_pre`；tune key 补全层级身份（dof/mg_grid/nv_iters/coarse_c64/fine64）；报告写 `tuning` 并把 outer/mu_pre/mu_post 改为胜者。
+- **每解迭代次数**：worker 从 native 日志解析 `Total FGMRES iters: N` 与 `Total iterations: N`，写入 `iterations`（timed 中位）、`iterations_per_solve`（warmup+repeat）、`iterations_total`；编排器 `_parse_qcu` 兼容旧报告（从 stdout 回退）；旧表把累计和 28/21 误当每解一次，实际每解 7，已更正；L24/L32 c64 BiCG 20、c128 BiCG 25/26，QUDA 为每 rank 每解（17/23/4/5 等）。
+- **G40 混合精度入口**：`PYQCU_CLOVER_BISTABCG_MIXED` 只在 standalone `applyCloverBistabCgQcu` 生效（L24 1-rank full 0.8854 s/34 it vs 混合 0.3867 s/32 c64 it+0 polish/5 updates，真残差 5.359e-9；QUDA 混合 0.2821 s）；`solve_case` MG entry 不读该变量（no-op 0.7155 s）。
+- **in-run MG**：`solve_case` 在无 `--coarse-cache` 时 in-run 构建；two-stage 需 `PYQCU_MG_COARSE_C64=1`（L24 4-rank：polish 0.2636 s/2 it 每解，stage 0.4425 s，真残差 1.599e-9；setup 32.43 s）。
+- **stout-already-applied**：PyQCU worker/`solve_case` 新增该开关（只记录 provenance 不重复 smearing）；QUDA benchmark 已有；stout 1×0.125 由 `prestout_lime.py` 生成同一 LIME。
+- **输入产物**（`data/tmp/kunshan-bench/`）：
+  - wall 源 L24/L32（t=0，全 spin/color/space；h5 sha `8af93f1f…`/`9f83782a…`）；
+  - stout 1×0.125 LIME L24 sha `c8fea067…`（509,609,448 B，unitarity 5.18e-13）、L32 sha `dbf005f3…`（1,207,961,064 B，6.45e-13）；
+  - refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12，dir_ignore=4，quda；t=0 空间 3D 协变色 Laplacian 最低 Ritz，ncv=300，tol/atol 1e-6，仅 spin0/t0 非零）：L24 λ=0.07657117、Ritz 9.96e-7、converged、317 matvec、h5 sha `7028a93a…`；L32 λ=0.07155152、Ritz 1.61e-4、partial、402 matvec（参考 λ=0.071553985、Ritz 8.45e-4）、h5 sha `d33978aa…`；
+  - L48 point 源 h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…`；
+  - 10 步 stout 单位性 ~5e-10（1 步 ~5e-13），`make_laplace_eigen_source.py` 阈值由 1e-10 改为 1e-7 后重跑作业 `131321131` 成功。
+- **作业**：`131314731` L48 source COMPLETED 00:00:25；`131316072` sources FAILED 00:10:00（wall/stout 成功，eigen 被单位性阈值拒绝）；`131321131` eigen COMPLETED 00:06:22；`131314379` L24 best-MG tune 仍 PD (Priority)；`131323324` 1-DCU tune/迭代/stout 冒烟 PD。当前共享集群 3600+ pending / 3500+ running，仅 6 idle 节点；作业等队列。
+- **提交**：`70e1cf1d` bench: use pyqcu.tools.tune, record per-solve iterations, add stout/source matrix。
+- 下一步：等 `131323324` 冒烟与 `131314379` L24 best-MG；随后按序提交 L32/L48 best-MG、QUDA MG/mixed 对照、L24/L32 6 格矩阵、ABBA；更新 §6.6 与最终日志。

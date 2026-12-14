@@ -18,6 +18,7 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_l24_extra.sh` | L24 4-rank：standalone c64/c128 BiCGStab、two-stage in-run、c128 MG（omp1）与 L32 c128 重跑。 |
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照。 |
+| `smoke_tune_matrix.sh` | 1-DCU 代码路径冒烟：`--tune-solver`、每解迭代字段、in-run MG、`--stout-already-applied`。 |
 | `make_point_source.py` | 生成 point / wall `[4,3,x,y,z,t]` 源（HDF5 + npy）。 |
 | `make_laplace_eigen_source.py` | refer/sush 式 Laplace-eigen 源：本征 gauge stout 10×0.12、t0 空间 3D 协变 Laplacian 最低 Ritz（ncv 300）、仅 spin0/t0 非零。 |
 | `run_kunshan_sources_stout_l24_l32.sh` | 准备 L24/L32 的 wall 源、stout 1×0.125 LIME、laplace-eigen 源。 |
