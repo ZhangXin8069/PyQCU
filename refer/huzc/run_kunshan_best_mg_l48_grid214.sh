@@ -108,6 +108,7 @@ MG_COMMON=(
     --levels 2 --outer fgmres --smoother mr --mu-pre 0 --mu-post 20
     --dof 12 20 --mg-grid 4 4 4 4 --nv-iters 3
     --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5
+    --build-batch-size "${BUILD_BATCH_SIZE:-4}"
     --tune-solver --tune-cache "$OUT/tune.json" --tune-budget 900
     --tune-repeat 1 --tune-force
 )
