@@ -231,10 +231,15 @@ def run_case(library: ctypes.CDLL, dtype: np.dtype,
             strict.pointer(set_ptrs), strict.pointer(params))
     error = max(strict.relative(multigrid, reference),
                 strict.relative(warm, reference))
-    if comm.rank == 0 and (verify != 0 or error >= 2.0e-4):
+    # A one-level "hierarchy" has no transition to verify; since commit
+    # 87fb9507 the library refuses to call that a pass and returns 2 with an
+    # explicit message.  Two-level hierarchies must verify cleanly.
+    expected_verify = 2 if num_levels < 2 else 0
+    if comm.rank == 0 and (verify != expected_verify or error >= 2.0e-4):
         raise AssertionError(
             f"legacy MG mismatch levels={num_levels} dtype={dtype} "
-            f"verify={verify} error={error:.3e}")
+            f"verify={verify} (expected {expected_verify}) "
+            f"error={error:.3e}")
     return error, verify, baseline_iterations, multigrid_iterations, warm_iterations
 
 
