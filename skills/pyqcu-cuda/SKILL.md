@@ -142,6 +142,13 @@ from pyqcu.cuda import QcuRuntime  # lifecycle-safe flat-ABI calls
 
 All functions take raw pointers cast to `long long` from `tensor.contiguous().data_ptr()`.
 
+`getCloverBistabCgIterationsQcu` reads `LatticeSet::last_iterations` and
+reports the completed Krylov count for **every** whole-solve entry:
+Clover BiStabCG always did; since 2026-12-14 the Wilson BiStabCG and CG
+`_run()` loops also store `loop + 1` at the stopping break and reset the
+field at entry (`logs/v2026121416.txt`). Before that fix the bench
+`solve-wilson` rows recorded `iterations=0` on the CUDA/DCU side.
+
 ## Parameter Protocol
 
 Three flat tensors bridge Python ↔ C++:
