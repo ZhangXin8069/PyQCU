@@ -1,0 +1,15 @@
+# PyQCU 0.1.33 发布（2026-12-14）
+
+- 主任务：tagged setup 相位优化批次（subtract/inverse/contract）收尾并发布。
+- 版本：0.1.32 → 0.1.33（pyproject.toml、pyqcu/__init__.py、docs/en|zh/conf.py）。
+- 本批内容（详见 logs/v20261213.txt 与 docs/mg_transition_builder_20261213.md §7）：
+  1. subtract 3.27 → 1.47 s（连续站点 tile shared staging + Clover 6×6 门控）；
+  2. inverse 2.73 → 1.33 s（6×6 门控，dense 自动回退）；
+  3. contract 2.32 → 2.13 s（run 分块）；L32 levels=2 stencil 15.1 → 6.6 s（2.3×）；
+  4. 修复 kTile predicate（`sizeof(T)<=8` 对 double 也真，c128 的 4-site 分支从未生效）；
+  5. KUPL 粗 halo 面级诊断（`KUPL_COARSE_HALO_DUMP` + compare_coarse_halo.py），
+     4-rank mg2 交换逐位正确、残余定位到消费侧/算术（未闭合，任务书 §任务 3）。
+- 验证：L32 五版库 127–130 it / 5.76–6.28e-10；L24 链 90 it / 5.39e-10；
+  L32 levels=3 107 it / 5.41e-10 / 15.02 s；快速门 30/30、transition 单测 5/5。
+- 发布门：release_check --offline、sdist sha256、PyPI JSON 与 RTD 站点核验。
+- 资源：全部作业 ≤4 task/16 CPU/4 DCU，队列已清空；编译在登录节点 16 线程。
