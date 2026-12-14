@@ -172,5 +172,17 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   allreduce，统一报错，2-rank 探针 75756829 验证无挂起）与
   ERANGE/INT_MAX 校验。分布式 stencil 三项 HIGH 既有缺陷列入 H4 优先
   项（回归门 `pyqcu.test` native 多 rank 构建）。
+- **L24 生产床构建尝试（`logs/v2026121411.txt`）**：8 rank×4 线程
+  （32 CPU、最优 NUMA 绑定）跑 27 分钟未落盘（75756091，scancel）。
+  历史 32-rank L24 build 493.6 s；builder 按 rank-local 体积缩放
+  （8 rank 每 rank 体积为 32 rank 的 8×）→ 预期 ≈65 min。**当前
+  builder 不满足「L24 快速迭代」前提，下一步必须先做 null 向量列
+  批处理**（E 列 × nv3 次 Schur 逆迭代目前全串行；stencil 已块并行）。
+- **NUMA/节点利用（`logs/v2026121411.txt`）**：节点 32 核=4 NUMA×8；
+  已验证最优绑定 `srun --distribution=block:block --cpu-bind=cores
+  --mem-bind=local`（每 rank 4 核在单一 NUMA、membind 本地；
+  2×2×2 网格的 z 邻居同 node）。并发 srun step 共享 CPU；并发时
+  禁用 `OMP_PROC_BIND` 并加 `KUPL_ALLOW_OVERSUBSCRIBE=1`。默认排布：
+  同一作业先跑 CUDA-QCU（4 DCU，~1–2 min）再跑 KUPL（全 32 CPU）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

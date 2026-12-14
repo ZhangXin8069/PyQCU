@@ -1,0 +1,68 @@
+# 2026-12-14 H3：L24 生产床构建、NUMA 最优绑定与 CUDA 同节点并发
+
+## 0. 结论
+
+- **NUMA 拓扑与最优绑定（实测）**：节点 c10r3n02 为 Hygon C86 7285，
+  1 socket、32 核、**4 个 NUMA node × 8 核**（0-7/8-15/16-23/24-31，
+  本地距离 10、跨节点 16）；调度器给的 4-CPU cpuset 天然 NUMA 对齐
+  （探针任务实测 16-19 全在 node2）。最优绑定经探针验证：
+  `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`
+  下每个 rank 的 4 核落在单一 NUMA node，`numactl` 的 membind 同步
+  本地；8 rank 映射为 0/1→node0、2/3→node1、4/5→node2、6/7→node3
+  （2×2×2 网格的 z 邻居同 node）。`KUPL_NUMA_BIND` 未设置（符合
+  cpp/kupl/AGENTS：调度器已提供 NUMA-local cpuset 时库内绑定关闭）。
+- **L24 生产床构建在当前 ≤8 task 限制下不可行**：8 rank×4 线程
+  （32 CPU，最优绑定）跑 **27 分钟未完成**（作业 75756091，已
+  scancel）。历史 32-rank L24 构建 493.6 s；builder 成本主要按
+  rank-local 体积缩放（8 rank 每 rank 体积是 32 rank 的 8×）→ 预期
+  ≈65 min，与观察一致。**瓶颈是 null 向量按列串行**，不是 NUMA 或
+  线程占用。
+- **CUDA-QCU 同节点并发可行**（按用户指示不让 DCU 空闲）：
+  - 并发 srun step 会**共享同一批 CPU**（探针 75755387：两个 step 的
+    rank0 都是 0-3），不会分区；`OMP_PROC_BIND=close` 会把主线程钉到
+    单核，触发 KUPL 的
+    "KUPL_OMP_THREADS exceeds the process affinity CPU set" 中止
+    （作业 75755335 的 KUPL 步骤）。修法：并发时不用 OMP 绑定，并加
+    `KUPL_ALLOW_OVERSUBSCRIBE=1`（作业 75755413 验证可共存）。
+  - CUDA 侧在 4 DCU 上完整跑通：solve-wilson 128.7/137.1 ms
+    （两轮），wilson 0.662/0.692 ms/call；并发与顺序（75756091）
+    两种排布都产出了记录。
+  - 顺序排布（先 CUDA ~1 min，再 KUPL 8 rank 全节点）避免了 CPU
+    共享，是当前推荐的节点利用方式。
+
+## 1. 证据文件
+
+- CUDA 并发/顺序记录：
+  `data/logs/hw_ratio_20261214/hw_dcu_L16_c64_{solve,wilson}_corun_r{1..5}.json`
+  与 `..._seq_r{1,2}.json`。
+- NUMA/绑定探针：作业 75754164（拓扑+cpuset）、75755387（并发步骤
+  亲和）、75754536（绑定选项验证）。
+- L24 构建尝试：作业 75756091（CUDA 阶段完成、KUPL 阶段 27 min
+  未落盘，scancel）。
+
+## 2. 判定与下一步
+
+- 按用户指示「L24 快速迭代」，当前 builder 不满足该前提：必须先降低
+  rank-local 成本。**首要优化轴：null 向量列批处理**——E 列
+  （生产 dof [12,20]，即 20 列）× nv-iters 3 次 Schur 逆迭代目前完全
+  串行；应把列作为批量维度跨线程/跨 rank 分摊（对齐 CUDA
+  `give_null_vecs_mt`）。stencil 阶段已按粗块 OpenMP 并行，不是主因。
+- 验收目标：L24 8 rank build 进入 CUDA 同量级（86.6–269 s）；
+  L32 收口（c128 E20 对照 137.5 s）。
+- 节点利用默认排布：同一作业内先跑 CUDA-QCU（DCU，~1–2 min），
+  再跑 KUPL（全 32 CPU）；并发排布仅在不用 OMP 绑定且加
+  `KUPL_ALLOW_OVERSUBSCRIBE=1` 时可用。
+
+## 3. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75754164 NUMA 探针 | 1 task×4 CPU，gres 1 | ~10 s |
+| 75755387 并发亲和探针 | 8 task×4 CPU，gres 4 | ~20 s |
+| 75755335 并发 v1 | 1 节点 8 task×4 CPU，gres 4 | 1:49 |
+| 75755413 并发 v2 | 1 节点 8 task×4 CPU，gres 4 | ~15 min（scancel） |
+| 75756091 顺序（CUDA→KUPL） | 1 节点 8 task×4 CPU，gres 4 | ~28 min（scancel） |
+| 75754536 绑定选项探针 | 8 task×4 CPU，gres 4 | ~20 s |
+| 75756829 环境变量校验 | 2 task×4 CPU，gres 1 | ~1 min |
+
+全部作业已结束，`squeue -u $USER` 为空。
