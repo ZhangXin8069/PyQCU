@@ -110,9 +110,14 @@ def _exchange_planes(array: np.ndarray, axis: int,
     minus = _neighbor(coordinate, grid, axis, -1)
     # Our first plane belongs to the - neighbour; receive the + neighbour's
     # first plane.  Then our last plane belongs to the + neighbour; receive the
-    # - neighbour's last plane.
-    halo_plus = comm.sendrecv(first, dest=minus, source=plus)
-    halo_minus = comm.sendrecv(last, dest=plus, source=minus)
+    # - neighbour's last plane.  When a process-grid axis has size 2 the + and
+    # - neighbours are the same rank, so the two exchanges must carry distinct
+    # tags or the second pickled plane can match the first receive and fail to
+    # unpickle ("invalid load key").
+    halo_plus = comm.sendrecv(first, dest=minus, sendtag=7000 + 2 * axis,
+                              source=plus, recvtag=7000 + 2 * axis)
+    halo_minus = comm.sendrecv(last, dest=plus, sendtag=7001 + 2 * axis,
+                               source=minus, recvtag=7001 + 2 * axis)
     return np.ascontiguousarray(halo_plus), np.ascontiguousarray(halo_minus)
 
 

@@ -829,7 +829,7 @@ namespace {
 // ---------------------------------------------------------------------------
 constexpr int kStencilNullGhost = 2;
 constexpr int kStencilGaugeGhost = 3;
-constexpr int kStencilCloverGhost = 1;
+constexpr int kStencilCloverGhost = 2;
 constexpr int kStencilPushGhost = 1;
 
 int stencil_mod(int value, int extent) {
@@ -1058,15 +1058,22 @@ void stencil_exchange_halo(const StencilFrame &frame,
         task.send_lower[dim] = 0;
         task.receive_lower[dim] = 0;
       } else if (ghost_to_ghost) {
+        // Ghost-to-ghost (coarse coefficient push): a peer at +offset sends
+        // its low ghost into our high ghost; a peer at -offset sends its high
+        // ghost into our low ghost.  Evaluated in each task's own frame, the
+        // send and receive windows are both [local, local+ghost) for +offset
+        // and [-ghost, 0) for -offset.
         task.send_lower[dim] =
             offset[dim] > 0 ? frame.local[dim] : -frame.ghost[dim];
         task.receive_lower[dim] =
-            offset[dim] > 0 ? -frame.ghost[dim] : frame.local[dim];
+            offset[dim] > 0 ? frame.local[dim] : -frame.ghost[dim];
       } else if (offset[dim] < 0) {
-        task.send_lower[dim] = frame.local[dim] - frame.ghost[dim];
+        // Fine-field halo: a peer at -offset sends its high boundary into our
+        // low ghost; we send our low boundary into its high ghost.
+        task.send_lower[dim] = 0;
         task.receive_lower[dim] = -frame.ghost[dim];
       } else {
-        task.send_lower[dim] = 0;
+        task.send_lower[dim] = frame.local[dim] - frame.ghost[dim];
         task.receive_lower[dim] = frame.local[dim];
       }
     }
@@ -2428,6 +2435,18 @@ void LatticeSet<Real>::build_local_stencil_distributed(
     expanded[dim] = std::min(fine[dim], 3 * block[dim] + 3);
     expanded_volume *= expanded[dim];
   }
+  // Maximum per-centre window volume: a distributed axis uses
+  // block + 2*null_ghost, which can exceed the periodic expanded extent when
+  // the local fine axis is short (e.g. fine 4, mg 2 -> window 6 vs expanded
+  // 4).  Buffers shared across centres must be sized by this maximum.
+  std::array<int, kDim> window_max{};
+  int64_t window_max_volume = 1;
+  for (int dim = 0; dim < kDim; ++dim) {
+    window_max[dim] = null_ghost[dim] > 0
+                          ? block[dim] + 2 * null_ghost[dim]
+                          : expanded[dim];
+    window_max_volume *= window_max[dim];
+  }
   std::vector<std::vector<C>> even_buffers(
       static_cast<std::size_t>(stencil_threads));
   std::vector<std::vector<C>> schur_buffers(
@@ -2483,15 +2502,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
   }
   for (int thread = 0; thread < stencil_threads; ++thread) {
     even_buffers[static_cast<std::size_t>(thread)].resize(
-        static_cast<std::size_t>(expanded_volume) * e);
+        static_cast<std::size_t>(window_max_volume) * e);
     schur_buffers[static_cast<std::size_t>(thread)].resize(
         static_cast<std::size_t>(block_volume) * e);
     coefficient_buffers[static_cast<std::size_t>(thread)].resize(
         static_cast<std::size_t>(E));
     probe_forward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
-        static_cast<std::size_t>(expanded_volume));
+        static_cast<std::size_t>(window_max_volume));
     probe_backward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
-        static_cast<std::size_t>(expanded_volume));
+        static_cast<std::size_t>(window_max_volume));
     parity_forward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
         static_cast<std::size_t>(parity_box_volume));
     parity_backward_gauge_buffers[static_cast<std::size_t>(thread)].resize(
@@ -2548,19 +2567,15 @@ void LatticeSet<Real>::build_local_stencil_distributed(
       int start = base[dim] - block[dim] - low_padding;
       int extent = expanded[dim];
       if (null_ghost[dim] > 0) {
-        // Distributed axis: the window must stay inside the ghost layers,
-        // otherwise the frame index runs off the buffer.  The trimmed
-        // sites are outside the probe block's one-hop support, so their
-        // even is zero anyway.
-        const int low = base[dim] - null_ghost[dim];
-        const int high = base[dim] + block[dim] + null_ghost[dim];
-        if (start < low) {
-          extent -= low - start;
-          start = low;
-        }
-        if (start + extent > high) {
-          extent = high - start;
-        }
+        // Distributed axis: the probe block plus its one-hop support needs
+        // the null ghost layers on both sides.  The periodic formula shifts
+        // the window by block+low_padding and caps its length at fine[dim],
+        // which misses the probe block or collapses to zero when fine[dim]
+        // is small.  [base - ghost, base + block + ghost) always lies inside
+        // the frame's raw range [-ghost, fine + ghost) and covers the probe
+        // block plus the ghost depth on both sides.
+        start = base[dim] - null_ghost[dim];
+        extent = block[dim] + 2 * null_ghost[dim];
       }
       window_start[dim] = start;
       window_extent[dim] = extent;
@@ -2666,17 +2681,18 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         probe_forward_gauge_buffers[static_cast<std::size_t>(thread)].data();
     GaugeViews *probe_backward_gauge =
         probe_backward_gauge_buffers[static_cast<std::size_t>(thread)].data();
-    for (int a = 0; a < expanded[0] && !gauge_cache_off; ++a) {
-      for (int b = 0; b < expanded[1]; ++b) {
-        for (int c = 0; c < expanded[2]; ++c) {
-          for (int d = 0; d < expanded[3]; ++d) {
+    for (int a = 0; a < window_extent[0] && !gauge_cache_off; ++a) {
+      for (int b = 0; b < window_extent[1]; ++b) {
+        for (int c = 0; c < window_extent[2]; ++c) {
+          for (int d = 0; d < window_extent[3]; ++d) {
             std::array<int, kDim> point = {
                 window_start[0] + a, window_start[1] + b,
                 window_start[2] + c, window_start[3] + d};
             const int64_t box =
-                ((static_cast<int64_t>(a) * expanded[1] + b) * expanded[2] +
+                ((static_cast<int64_t>(a) * window_extent[1] + b) *
+                     window_extent[2] +
                  c) *
-                    expanded[3] +
+                    window_extent[3] +
                 d;
             GaugeViews &forward = probe_forward_gauge[box];
             GaugeViews &backward = probe_backward_gauge[box];
@@ -3129,13 +3145,35 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                         row] = spec.scale * coefficient[out];
           }
         } else {
+          // Mailbox coordinate: the consumer looks up the remote entry at its
+          // column coordinate rc + spec.  On an axis where the row point is
+          // local to this producer rank (including every periodic axis), the
+          // push frame index is copied unchanged on that axis, and the column
+          // coordinate the consumer wants is this rank's centre mc (modulo the
+          // coarse extent on periodic axes).  On a crossing distributed axis,
+          // keep the producer's row point ghost: the ghost-to-ghost exchange
+          // maps it to the consumer's opposite (column) ghost slot.
+          std::array<int, kDim> push_point = point;
+          for (int dim = 0; dim < kDim; ++dim) {
+            if (null_ghost[dim] == 0 ||
+                (point[dim] >= 0 && point[dim] < coarse[dim])) {
+              push_point[dim] = mc[dim];
+            }
+          }
           const int64_t block_index =
-              push_frame.index(point[0], point[1], point[2], point[3]);
+              push_frame.index(push_point[0], push_point[1], push_point[2],
+                               push_point[3]);
+          // Push slots are a combined namespace: nearest (0..7) then diagonal
+          // (8..31), matching the 33-slot push_payload.  reverse_slot alone
+          // overlaps for diagonal pairs because both use 0-based pair slots.
+          const int64_t push_index =
+              (spec.kind == 2 ? 8 : 0) + spec.reverse_slot;
           C *destination = push.data() + block_index * push_payload +
-                           spec.reverse_slot * push_slot;
+                           push_index * push_slot;
           for (int out = 0; out < E; ++out) {
             destination[out * E + probe] = spec.scale * coefficient[out];
           }
+
         }
         if (spec.kind == 1 && stencil_dump_path != nullptr &&
             *stencil_dump_path != '\0' &&
@@ -3269,11 +3307,13 @@ void LatticeSet<Real>::build_local_stencil_distributed(
         const int64_t block_index =
             push_frame.index(point[0], point[1], point[2], point[3]);
         // The producing centre stored the coefficient under its own
-        // reverse_slot (the displacement from the point back to the row);
-        // the row's displacement to the point is the reverse of that, so the
-        // consumer must read reverse_slot here as well.
+        // reverse_slot (the displacement from the point back to the row).
+        // This consumer row's column points in the opposite direction, and
+        // slot(-s) is exactly the producer's reverse_slot(s), so the consumer
+        // reads spec.slot here (diagonal slots offset past nearest).
+        const int64_t push_index = (spec.kind == 2 ? 8 : 0) + spec.slot;
         const C *source = push.data() + block_index * push_payload +
-                          spec.reverse_slot * push_slot;
+                          push_index * push_slot;
         C *destination = spec.kind == 1 ? hnn : hdg;
         for (int out = 0; out < E; ++out) {
           for (int in = 0; in < E; ++in) {
@@ -3281,6 +3321,7 @@ void LatticeSet<Real>::build_local_stencil_distributed(
                         row] = source[out * E + in];
           }
         }
+
       }
     }
   }

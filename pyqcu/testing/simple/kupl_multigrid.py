@@ -946,7 +946,10 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         boundary_phase: int | Sequence[int] | None = None,
                         boundary_positions: Sequence[int] | None = None,
                         solve_atol: float | None = None,
-                        nv_tol: float | None = None):
+                        nv_tol: float | None = None,
+                        grid: Sequence[int] | None = None,
+                        rank: int = 0,
+                        size: int = 1):
     """Build the two-level coarse assets.
 
     ``solve_atol`` separates the inner Krylov tolerance used for each S^-1
@@ -1370,8 +1373,8 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         params = np.zeros(58, dtype=np.int32)
         params[0:4] = lattice
         params[4] = int(np.prod(lattice))
-        params[5:9] = 1
-        params[10], params[11] = 0, 1
+        params[5:9] = 1 if grid is None else tuple(int(v) for v in grid)
+        params[10], params[11] = int(rank), int(size)
         params[13] = 1000
         params[DATA_TYPE] = define.LAT_C64 if dtype == np.dtype(np.complex64) else \
             define.LAT_C128

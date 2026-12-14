@@ -1,0 +1,87 @@
+# 2026-12-15 §7-D1：分布式 stencil HIGH 缺陷收口 + native 多 rank 回归与 Galerkin 门；B5/L24 nv3 进展
+
+## 0. 结论
+
+- **D1 三项 HIGH 缺陷已修并验证**（`cpp/kupl/qcu/src/lattice_multigrid.cpp`）：
+  - 细场 halo send/receive 区间错位：`stencil_exchange_halo` 非 ghost-to-ghost
+    路径改为 `offset<0` 发低边界(0)、收低 ghost(-ghost)；`offset>0` 发高边界
+    (`local-ghost`)、收高 ghost(`local`)。
+  - 分布式 even-window 塌缩：分布式轴窗口改为
+    `[base-null_ghost, base+block+null_ghost)`（extent `block+2*null_ghost`），
+    新增 `window_max` 统一缓冲大小；gauge 预计算循环与 box stride 改用
+    `window_extent`；`kStencilCloverGhost` 1→2。
+  - push 槽位与坐标：push 统一 33 槽命名空间，对角槽偏移 +8（原先 nearest
+    0..7 与 diagonal reverse_slot 0..23 重叠，导致 nearest x 被对角项覆盖、
+    hdg 对角项丢失）；consumer 读取 `spec.slot`（producer 写
+    `spec.reverse_slot`）；分布式轴上 row point 跨越 rank 边界时保留 producer
+    ghost 坐标，否则（同 rank/周期轴）写入 `mc`（列坐标）——修复双轴分布式下
+    “一轴跨界、一轴同 rank”的 mailbox 错配。
+- **1-rank 资产参考对照**（8³×16、c64、mg-grid 2 2 2 2、dof 12 2、nv_iters=1）：
+  `lonv/hnn/hdg/sit` 在 6 种空间 process grid 上全部落在 c64 舍入误差内：
+  | grid | ranks | lonv | hnn | hdg | sit |
+  |---|---|---|---|---|---|
+  | 1,2,1,1 | 2 | 2.42e-7 | 4.86e-7 | 4.24e-7 | 5.94e-7 |
+  | 2,2,1,1 | 4 | 3.25e-7 | 4.35e-7 | 4.78e-7 | 4.75e-7 |
+  | 1,2,4,1 | 8 | 2.31e-7 | 4.98e-7 | 4.89e-7 | 4.75e-7 |
+  | 2,1,1,1 | 2 | 2.31e-7 | 4.43e-7 | 3.84e-7 | 4.75e-7 |
+  | 2,2,2,1 | 8 | 3.25e-7 | 5.12e-7 | 4.82e-7 | 4.16e-7 |
+  | 4,1,2,1 | 8 | 2.18e-7 | 5.46e-7 | 4.75e-7 | 4.75e-7 |
+  （表中为 worst relative error；`validate_galerkin=False` 快速构建）
+- **`build_coarse_assets(validate_galerkin=True)` 多 rank Galerkin 门**：
+  grid 1,2,1,1 / 2,2,1,1 / 1,2,4,1 全部 rc=0（Galerkin 自检通过）。
+- **`pyqcu.test` native Legacy-MG 多 rank 回归（`--native mg --backend kupl`）**：
+  `pyqcu/test/native.py` 去掉多 rank serial-builder guard；transition 1 多 rank
+  使用本地 coarse shapes（`legacy_mg_local_shapes`），multi-rank auto 缓存层跳过
+  （单文件缓存仅单 rank 可用；require 仍报错）；`_configure_legacy_mg` 始终传
+  `_mg_local_chain`。结果（8³×16 c64 `--mg-grid 2 2 2 2 --mg-levels 2 --mg-dof
+  12 2`，gauge/source 同 canon 文件）：
+  | grid | ranks | 结果 | 独立真残差 | asset_source |
+  |---|---|---|---|---|
+  | 1,1,1,1 | 1 | PASS | 2.76e-7 | native |
+  | 1,2,1,1 | 2 | PASS | 2.85e-7 | native |
+  | 2,2,1,1 | 4 | PASS | 2.49e-7 | native |
+  | 1,2,4,1 | 8 | PASS | 2.72e-7 | native |
+  注：AC9R 节点上 `KUPL_NUMA_BIND=1` + grid 2x2x1x1 会在 rank2 触发
+  `KUPL_NUMA_BIND failed to set CPU affinity: Invalid argument` 从而 MPI_ABORT；
+  本回归用 `PYQCU_ALLOW_UNBOUND_KUPL=1`（未绑定控制）完成正确性门，记录为环境
+  观察，不影响 D1 结论。
+- **已知边界（新增未闭合项 D2）**：时间维分区 grid 1,1,1,2 下 `lonv` 仍匹配
+  ref（2.71e-7），但 `hnn/hdg` 相对误差 0.73–0.91、`sit` 5.4e-4；奇偶压缩时间
+  轴跨 rank halo 的 parity/field 坐标映射未处理。D1 验收范围（空间 1/2/4/8
+  rank）已通过，t-grid 记入任务书 §7-D2。
+- **B5/A5/A4 近期实测（同源 L24 生产口径）**：
+  - nv3 缓存（`l24_nv3_tol5e2_cache.h5`，`--nv-iters 3 --nv-tol 0.05`）：
+    c128 混合 c64 cache + fine64，`--outer default --mu-pre 0 --mu-post 8
+    --coarse-tol-factor 1e9`：44 外层 / 40.227 s / 真残差 3.417e-10 PASS
+    （相对 c128 BiCGStab 158.869 s → **3.95×**）；c64 同参数 40 外层 /
+    33.011 s / 6.744e-7 PASS（相对 c64 BiCGStab 67.615 s → **2.05×**）。
+  - 扫描：post6 best 38.802 s / 49 外层 / 3.970e-10（**4.09×**）；post4
+    39.337 s、pre4+post6 42.013 s、pre4+post4 40.321 s、post10 42.722 s；
+    ctol 1e8 41.320 s / 1e7 49.465 / 1e6 56.830 / 1e5 68.110 s，1e9 最优。
+  - 原生 KUPL 库（`libqcu_native.so`）：L16 gate 2.332 s / 5.184e-7 PASS；
+    L24 c128 mixed fine64 pre0 post6 ctol1e9：49 外层 / **36.523 s** /
+    3.970e-10 PASS（相对 c128 BiCGStab → **4.35×**）。距 CUDA 最佳 5.68×
+    （对应 MG ≤ 27.97 s）尚差约 1.31×，剩余开销为 fine64 平滑 ~20 s、
+    coarse_correction ~30 s 内粗层求解与通信、transfer ~5 s、外层 ~3.9 s。
+- **测试/门禁**：
+  - `python -m pyqcu.test --check`：20/20 PASS。
+  - CTest 子集：`kupl_qcu_mg_arithmetic`、`legacy_mg_1rank/2rank/4rank`、
+    `failure_modes` Passed；`abi_surface` Failed 为预存在 F2 项。
+  - 资源（主要验证作业，均 COMPLETED，队列已空）：
+    75810367（D1 资产对照，8 tasks×2 CPU=16 CPU，Elapsed 00:00:27）；
+    75810489（cube/narrow/tgrid 压力构建，16 CPU，21 s）；
+    75810797（native 多 rank 回归，16 CPU，33 s）；
+    75810824（多 rank Galerkin，16 CPU，22 s）。另有若干 <1 min 调试作业均已结束。
+
+## 1. 代码变更（未提交→随本 log 提交）
+
+- `cpp/kupl/qcu/src/lattice_multigrid.cpp`：D1 全部修复（halo、window、
+  push 槽位/坐标、clover ghost 2）。
+- `pyqcu/testing/simple/kupl_multigrid.py`：`build_coarse_assets` 支持
+  `grid/rank/size` 传给 C++（多 rank 资产构建入口）。
+- `pyqcu/testing/simple/kupl_residual.py`：`_exchange_planes` sendrecv 使用
+  per-axis tag（避免 2 轴 grid 默认 tag=0 的 unpickle 错配）。
+- `pyqcu/test/native.py`：native MG 多 rank 解锁、本地 shapes、multi-rank
+  auto cache 跳过、local chain 校验。
+- 预计提交范围仅上述 4 个源文件 + 本 log + 任务书更新；提交前跑 form audit
+  /large-file gate。

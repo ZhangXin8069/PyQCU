@@ -985,12 +985,18 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   实现先本地解析、再 MIN/MAX allreduce，非法或取值不一致时所有 rank
   统一抛错；同时校验 ERANGE/`INT_MAX`，不做 `static_cast<int>` 截断。
   2-rank 探针（作业 75756829）验证不一致值会双端报错且不挂起。
-- **多 rank 分布式 stencil 构建仍有三项 HIGH 既有缺陷**
-  （`logs/v2026121410.txt` §3）：`stencil_exchange_halo` 发送/接收
-  区间错位、push 消费按 `reverse_slot` 读（应为 `slot`）、
-  even-window clamp 在分布式轴可塌缩。生产驱动的 1-rank patch 导出
-  不受影响；`pyqcu.test` native 多 rank 资产构建是暴露路径，修复时
-  以它作回归门。
+- **多 rank 分布式 stencil 构建（2026-12-15 D1 已闭合，
+  `logs/v202612150310.txt`）**：修复 `stencil_exchange_halo` 发送/接收
+  区间、even-window 分布式塌缩（ghost 2 / `window_max` 缓冲）、push
+  消费 `spec.slot` 读取与 33 槽对角 +8 命名空间、双轴分布式
+  “一轴跨界一轴同 rank” mailbox 坐标（跨界保留 producer ghost，否则
+  写 `mc`）。1-rank 参考对照覆盖 grid 1,2,1,1/2,2,1,1/1,2,4,1/
+  2,1,1,1/2,2,2,1/4,1,2,1（四类资产 worst rel ≤5.94e-7），多 rank
+  Galerkin r2/r4/r8 rc=0；`pyqcu.test --native mg` 多 rank 1/2/4/8 rank
+  全 PASS（真残差 2.49–2.85e-7，`pyqcu/test/native.py` 已解锁多 rank
+  本地 shapes；multi-rank auto 跳过单文件 cache）。**余项 D2**：时间维
+  分区 grid 1,1,1,2 的奇偶压缩时间轴 parity/field halo 仍未实现
+  （lonv 匹配、hnn/hdg 失配）。
 - 结构要点：null 向量**按列串行**（每列 nv_iters 次 Schur 逆迭代 +
   两遍 Gram-Schmidt）；stencil 已按粗块 OpenMP 并行，但每 rank 只建
   自有块，块数减少不降墙钟 → 每块固定成本主导。

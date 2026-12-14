@@ -3423,17 +3423,6 @@ def _run_native(option: NativeCase) -> dict[str, Any]:
             size=size,
             reason="the native dslash comparison needs the whole lattice for "
                    "its full-lattice reference")
-    elif option.kind == "mg":
-        # A ranked cache (the production 16-rank/two-node format) supplies each
-        # rank's coarse slab, so multi-rank MG is valid there.  Without one,
-        # the serial local 33-stencil builder cannot represent coarse
-        # couplings across a rank boundary; keep the old fail-closed guard.
-        if _ranked_mg_cache_path(option) is None:
-            _require_single_rank(
-                size=size,
-                reason="the Legacy-MG coarse assets are built per rank by the "
-                       "serial local 33-stencil builder, which cannot represent "
-                       "coarse couplings across a rank boundary")
     # Decide the shared halo before any import so an unusable request is a SKIP
     # and not a half-initialised backend.
     resolve_shm(option.shm, size=size, backend=declared)
@@ -4424,16 +4413,39 @@ def _resolve_mg_transition(option: NativeCase, controls: _Controls, gauge: Any,
             option, controls, torch, grid, ranked, lattice=lattice, dof=dof,
             transition=transition)
     shapes = cache_module.asset_shapes(identity)
+    if int(controls.probe.size) > 1 and transition == 1:
+        # The native builder is distributed: each rank allocates and fills its
+        # own local coarse slab (the coarse extents of the global shapes cut
+        # down by the live process grid).
+        from pyqcu.tools._legacy_mg_cache import (
+            legacy_mg_geometry, legacy_mg_local_shapes)
+        _, coarse = legacy_mg_geometry(option.lattice, option.mg_grid)
+        live_grid = tuple(int(value) for value in grid)
+        if any(int(coarse[axis]) % live_grid[axis] for axis in range(4)):
+            raise ValueError(
+                f"coarse geometry {tuple(coarse)} is not divisible by live "
+                f"grid {live_grid}")
+        local_coarse = tuple(
+            int(coarse[axis]) // live_grid[axis] for axis in range(4))
+        shapes = legacy_mg_local_shapes(shapes, local_coarse)
     notes: list[str] = []
     path = (source if source is not None
             else cache_module.cache_path(identity, option.cache_directory))
-    if option.cache_policy != "off":
-        if int(controls.probe.size) > 1:
+    cache_enabled = option.cache_policy != "off"
+    if cache_enabled and int(controls.probe.size) > 1:
+        if option.cache_policy == "require":
             raise ValueError(
                 "a single-file Legacy-MG cache stores one rank's coarse slab; "
                 "run one rank or set cache_policy='off' for a multi-rank MG "
                 f"case (mpi_size={controls.probe.size}, transition "
                 f"{transition}, {path})")
+        # ``auto`` on a multi-rank native build: there is no single-file
+        # artifact to reuse or publish, so skip only the cache layer.
+        cache_enabled = False
+        notes.append(
+            f"multi-rank native Legacy-MG build (mpi_size="
+            f"{controls.probe.size}): single-file cache skipped")
+    if cache_enabled:
         try:
             entry = cache_module.validate_cache(path, identity=identity)
         except cache_module.CacheMiss:
@@ -4476,7 +4488,7 @@ def _resolve_mg_transition(option: NativeCase, controls: _Controls, gauge: Any,
     assets = _build_mg_assets(option, controls, gauge, terms, inverses, shapes)
     build_seconds = time.perf_counter() - build_started
     entry = None
-    if option.cache_policy != "off" and int(controls.probe.size) == 1:
+    if cache_enabled and int(controls.probe.size) == 1:
         entry = cache_module.create_cache(
             path, assets, identity=identity,
             setup_method="cxx-null-vector+local-33-stencil",
@@ -4663,8 +4675,8 @@ def _mg_case(option: NativeCase, probe: BackendProbe, grid: Sequence[int],
             option, controls, gauge, terms, inverses, torch, grid, chain=chain)
     sources = list(cache_info.get("mg_transition_sources") or [])
     mg_parameters = _configure_legacy_mg(
-        option, controls, assets, None if chain is None or len(chain) < 3
-        else _mg_local_chain(chain, grid))
+        option, controls, assets,
+        None if chain is None else _mg_local_chain(chain, grid))
     solution = controls.tensor(option.fermion_shape)
     global_before = _global_abi_snapshot()
     gauge_before = gauge["compact"].clone()

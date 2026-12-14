@@ -107,11 +107,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     solve 墙钟；摊销场景需给出 break-even 次数；
   - 比较前先对齐配置（档位/dtype/atol/网格/外层）；不同配置的比值
     只能标为参考，不得据此宣称达标。
-- **当前差距（2026-12-14 实测）**：L24 上 MG 55.2 s vs BiCGStab
-  64.3 s ≈ **0.86×**（迭代 50–60 vs 526，降 ~9–10×，但 V-cycle
-  单步成本高），未达 0.5×；L8 良态床 MG 反而 +11%（BiCGStab 7 次即
-  收敛）。严格同源 A/B 还缺“多 rank 允许 `--source <file>`”的驱动
-  能力。
+- **当前差距（2026-12-15 更新，`logs/v202612150003/150310.txt`）**：
+  L24 同源 c128 最佳 **4.35×**（原生 KUPL 库、nv3 缓存、混合 c64
+  cache + fine64、pre0/post6/ctol1e9：49 外层 / 36.523 s，独立真残差
+  3.970e-10 PASS；对应 c128 BiCGStab 158.869 s），Python 驱动 best
+  4.09×（38.802 s）；c64 最佳 **2.05×**（33.011 s vs 67.615 s）。
+  距 CUDA 5.68×（目标 MG ≤ 27.97 s）尚差约 1.31×；剩余开销
+  fine64 平滑 ~20 s、粗层求解/通信 ~30 s、transfer ~5 s、外层 ~3.9 s。
+  历史 L24 MG 55.2 s vs BiCGStab 64.3 s≈0.86× 已被 nv3 缓存取代。
 - **工作方向（按序）**：① 降低 V-cycle 单步成本（step2 dslash、
   粗层求解、投影）；② 消除 stencil 构建回退（本批已定位投影改动
   +48% 并回退）；③ 同源 A/B 驱动能力；④ 在 L24/L32 生产口径上
@@ -126,6 +129,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   写出），cap=5 仅适用于 L16 合成床；L24 粗层优化必须按残差自适应，
   不得硬截断（`logs/v2026121420.txt` §4）。剩余粗层 Krylov 开销
   （~1.75 s/V-cycle 内）仍是下一优化对象。
+
+- **进展（2026-12-15，`logs/v202612150310.txt`）**：L24 nv3 缓存
+  （`l24_nv3_tol5e2_cache.h5`）下 c128 mixed fine64 **4.35×**（原生库
+  36.523 s，49 外层，3.970e-10 PASS）；c128 post6 38.802 s（4.09×）；
+  c64 **2.05×**（33.011 s，40 外层）；扫描确认 post6/ctol1e9 最优。
+  仍低于 CUDA 5.68×，下一步降低粗层校正与 fine64 平滑成本。
 
 ## 2.6 MG 算法层面与 CUDA-QCU-MG 完全一致（2026-12-14 用户硬性要求）
 
@@ -367,8 +376,10 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      收敛）→ B3 调优 → B5 L24 重测 → B4 同源 A/B 驱动能力。
   3. H3 setup：C1 step2 dslash（~57% 构建）；C2 L24/L32 setup 向 CUDA
      看齐（L24 959.5 s vs 86.6–269 s）。
-  4. H4 分布式 stencil 三项 HIGH（D1，先建 `pyqcu.test` native 多 rank
-     回归）。
+  4. H4 分布式 stencil：D1 三项 HIGH 已闭合（空间 1/2/4/8 rank
+     资产对照 + `pyqcu.test` native 多 rank 回归 + Galerkin 门，
+     `logs/v202612150310.txt`）；新增 D2 时间分区 parity-compressed
+     halo。
   5. 工程项 F1–F5（NVIDIA 侧迭代数字段未重建、CTest/文档审计既有
      失败、CUDA builder L8 Galerkin、多节点生产行）。
   6. H5 发布：须用户显式确认。
@@ -461,13 +472,16 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   `load_source(None, lattice, seed=42, dtype)` 全量生成后按 slab 切片）；
   identity gauge + 默认源 L16 严格 A/B 已跑通（BiCGStab 55 it/1.122 s
   vs MG 2.226–2.368 s）。
-- **B5 L24 生产缓存重建与加速比重测**：**已完成首次同源测量
-  （`logs/v202612150003.txt`）**。复用已校验的 KUPL L24 c64 ranked
-  cache（`kupl_L24_mg2_native_cache.h5`，rank0 校验通过，identity
-  inverse-iteration/2、nv_iters=2，8 rank）与同 gauge/同源文件，测出
-  c64 1.27×（53.040 vs 67.615 s）与 c128+fine64 1.69×（93.988 vs
-  158.869 s）；L24 缓存未重建（现有缓存有效）。下一步：强缓存
-  （nv3）/粗转移 c64/grid t-only 以逼近 5.68×。
+- **B5 L24 生产缓存重建与加速比重测**：**进行中（nv3 缓存已建，
+  `logs/v202612150003/150310.txt`）**。L24 生产同源结果：c128
+  BiCGStab 158.869 s（944 it）；nv3 缓存 + mixed c64 cache + fine64 +
+  原生 KUPL 库（`libqcu_native.so`）pre0/post6/ctol1e9 = 49 外层 /
+  **36.523 s** / 3.970e-10 PASS → **4.35×**；Python 驱动同配置
+  38.802 s（4.09×），post8 40.227 s / 44 外层（3.95×）；c64
+  33.011 s vs 67.615 s（**2.05×**）。调优扫描 post6 最优、ctol1e9
+  最优（1e8 41.320 / 1e7 49.465 / 1e6 56.830 / 1e5 68.110 s）。
+  仍距 CUDA 5.68× 门槛（MG ≤ 27.97 s）约 1.31×；下一步优化
+  coarse_correction 与 fine64 平滑开销。
 
 ### C. H3 setup/构建性能
 
@@ -480,11 +494,18 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ### D. H4 正确性
 
-- **D1 分布式 stencil 三项 HIGH 缺陷**：halo send/receive 区间错位、
-  push 消费槽位反向、even-window clamp 分布式塌缩；回归门为
-  `pyqcu.test` native Legacy-MG 多 rank 资产构建（1/2/4 rank，
-  1,2,4,1 与 2,2,1,1 网格）对比 1-rank 参考 + Galerkin 门；三项必须
-  一起修。未开始。
+- **D1 分布式 stencil 三项 HIGH 缺陷**：**已完成（`logs/v202612150310.txt`）**。
+  已修 halo send/receive 区间、even-window 分布式塌缩（含 ghost 2 /
+  window_max 缓冲）、push 槽位反向与对角/nearest 33 槽重叠、双轴分布式
+  “一轴跨界一轴同 rank” mailbox 坐标；1-rank 参考对照覆盖 grid
+  1,2,1,1 / 2,2,1,1 / 1,2,4,1 / 2,1,1,1 / 2,2,2,1 / 4,1,2,1，四类资产
+  worst rel ≤5.94e-7（c64 舍入）；多 rank Galerkin 门 r2/r4/r8 rc=0；
+  `pyqcu.test` native Legacy-MG 多 rank 1/2/4/8 rank 全 PASS（真残差
+  2.49–2.85e-7；`pyqcu/test/native.py` 解锁多 rank 本地 shapes 与
+  multi-rank cache 跳过）。
+- **D2 时间维分区分布式 stencil**：grid 1,1,1,2 下 `lonv` 匹配 ref
+  （2.71e-7）但 `hnn/hdg` 失配 0.73–0.91、`sit` 5.4e-4；奇偶压缩时间轴
+  跨 rank halo 的 parity/field 坐标映射未实现。空间 D1 验收不受影响。
 
 ### E. 中间量一致性的后续
 
