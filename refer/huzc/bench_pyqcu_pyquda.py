@@ -1050,7 +1050,12 @@ def _write_markdown(summary: Mapping[str, Any], path: Path) -> None:
             if samples else "—")
         setup = parsed.get("setup_median_seconds")
         if setup is None and isinstance(parsed.get("setup"), Mapping):
-            setup = parsed["setup"].get("seconds")
+            # PyQCU in-run setup dict: 'seconds' is a single sub-phase
+            # (coarse construction); 'total_seconds' is the whole hierarchy
+            # setup (null vectors + stencil + patches), matching the
+            # documented in_run_setup total.
+            setup = parsed["setup"].get(
+                "total_seconds", parsed["setup"].get("seconds"))
         lines.append(
             f"| {run['ranks']} | {run['side']} | `{run['config']}` | "
             f"`{run['dtype']}` | {run['tol']:.0e} | "

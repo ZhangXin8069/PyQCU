@@ -579,8 +579,9 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   `bicgstab` 明显优于 FGMRES 各 mu）。
 - **L32 c128 最佳 MG 0.8131 s**（混合：double 外层 + single MG 粗/细层，
   真残差 2.720e-9 PASS）**慢于 PyQCU 均匀 c128 BiCG 0.4512 s（1.80×）**，
-  也慢于 QUDA c128 混合 MG 0.3413 s（2.38×）；QUDA c128 混合 BiCG
-  （`--sloppy-precision single`）L32 值待 `131329790` 记录。注意 c128 MG
+  QUDA c128 混合 MG 0.3365–0.3413 s 亦快于它（2.4×）；QUDA c128 混合
+  BiCG（`--sloppy-precision single`）在矩阵 `raw×point` 格实测 **0.2046 s /
+  22 it / 8.267e-9**（见下表），是 L32 c128 两侧最快档。注意 c128 MG
   的 tune 胜者是外层 `bicgstab`（24 fine it），FGMRES 各 mu 均 ≥0.92 s；
   c128 `in_run_setup` 43.11 s 中 null 11.62 s、gauge patch 8.48 s。
 
@@ -617,6 +618,62 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   `mu0` 1.3619、`mu20` 1.3950、`mu24` 1.5155、`mu35` 2.2135。注意 c128
   tune 单样本胜者 `fgmres-mu6` 0.7608 s 与最终 timed median 0.8522 s
   （2 样本）有 12% 波动，文档记录两者。
+
+**L24 其余 raw 格（`raw×wall`、`raw×laplace`，作业 `131324513`，4-rank）：**
+
+| 格 | side | config | dtype | 迭代 | 真残差 | setup | solve median | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| raw×wall | qcu | `bicg_c64` | c64 | 20 | 2.740e-07 | — | 0.1151 s | 48.56 s | PASS |
+| raw×wall | qcu | `mg_best_c64` | c64 | 20（`bicgstab`） | 2.477e-07 | 4.38 s | 0.1295 s | 58.44 s | PASS |
+| raw×wall | quda | `bicg_c64` | c64 | 18 | 4.724e-07 | 1.73 s | 0.0746 s | 31.37 s | PASS |
+| raw×wall | quda | `mg_n6_post8_c64` | c64 | 4 | 1.551e-07 | 2.46 s | 0.1466 s | 22.07 s | PASS |
+| raw×wall | qcu | `bicg_c128` | c128 | 25 | 5.310e-09 | — | 0.2086 s | 42.82 s | PASS |
+| raw×wall | qcu | `mg_best_c128` | c128 | 23（`bicgstab`） | 7.524e-09 | 4.34 s | 0.4063 s | 68.35 s | PASS |
+| raw×wall | quda | `bicg_c128_mixed` | c128 | 23 | 6.166e-09 | 1.29 s | 0.1073 s | 25.21 s | PASS |
+| raw×wall | quda | `mg_n6_post8_c128` | c128 | 5 | 3.442e-09 | 2.76 s | 0.2162 s | 25.81 s | PASS |
+| raw×laplace | qcu | `bicg_c64` | c64 | 21 | 9.577e-07 | — | 0.1188 s | 44.27 s | PASS |
+| raw×laplace | qcu | `mg_best_c64` | c64 | 21（`bicgstab`） | 9.577e-07 | 4.40 s | 0.1379 s | 51.92 s | PASS |
+| raw×laplace | quda | `bicg_c64` | c64 | 19 | 7.378e-07 | 1.41 s | 0.0813 s | 22.87 s | PASS |
+| raw×laplace | quda | `mg_n6_post8_c64` | c64 | 4 | 9.645e-07 | 2.37 s | 0.1424 s | 20.28 s | PASS |
+| raw×laplace | qcu | `bicg_c128` | c128 | 28 | 2.701e-09 | — | 0.2279 s | 42.64 s | PASS |
+| raw×laplace | qcu | `mg_best_c128` | c128 | 26（`bicgstab`） | 7.895e-09 | 4.38 s | 0.4471 s | 61.66 s | PASS |
+| raw×laplace | quda | `bicg_c128_mixed` | c128 | 25 | 5.273e-09 | 1.26 s | 0.1190 s | 19.71 s | PASS |
+| raw×laplace | quda | `mg_n6_post8_c128` | c128 | 6 | 6.242e-10 | 2.53 s | 0.2105 s | 24.71 s | PASS |
+
+- raw×laplace 的 c64 MG 与 QUDA c64 MG 真残差 9.58e-7/9.65e-7 接近 1e-6
+  容差（严格门 `≤1.05×tol` 通过）；该源激发强近零模，收敛更慢且对残差敏感。
+- c64 MG 三格均为 PyQCU `mg_best` 略快于 QUDA MG（1.10–1.13×）；
+  c128 MG 三格均为 QUDA 混合 MG 显著快（L24 4.75×、L32 2.51×）。
+- 任一格整体最快：c64 均 QUDA `bicg_c64`（0.0727–0.0813 s，比 PyQCU
+  1.46–1.58×）；c128 均 QUDA `bicg_c128_mixed`（0.1073–0.1190 s，比
+  PyQCU 1.89–1.94×）。
+
+**L32 raw × point 矩阵格（作业 `131329790` 首格，4-rank，raw LIME、point 源、t=−1，warmup 1 / repeat 2）：**
+
+| side | config | dtype | 迭代 | 真残差 | setup | solve median | solve [min,max] | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---|---:|---|
+| qcu | `bicg_c64` | c64 | 20 | 2.702e-07 | — | **0.2132 s** | 0.2122–0.2142 | 92.59 s | PASS |
+| quda | `bicg_c64` | c64 | 17 | 6.826e-07 | 2.12 s | **0.1375 s** | 0.1368–0.1382 | 50.20 s | PASS |
+| qcu | `bicg_c128` | c128 | 26 | 2.591e-09 | — | **0.4457 s** | 0.4419–0.4495 | 55.30 s | PASS |
+| quda | `bicg_c128_mixed` | c128 | 22 | 8.267e-09 | 1.64 s | **0.2046 s** | 0.2012–0.2081 | 40.95 s | PASS |
+| qcu | `mg_best_c64` | c64 | 20（`bicgstab`） | 2.410e-07 | 44.37 s（total；12.96 s 为子阶段） | 0.2468 s | 0.2465–0.2472 | 100.15 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 4 | 1.566e-07 | 4.01 s | 0.2640 s | 0.2629–0.2650 | 41.27 s | PASS |
+| qcu | `mg_best_c128` | c128 | 24（`bicgstab`） | 2.720e-09 | 42.98 s（total；12.75 s 为子阶段） | 0.8435 s | 0.8431–0.8439 | 108.48 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 5 | 3.850e-09 | 4.24 s | 0.3365 s | 0.3320–0.3410 | 45.91 s | PASS |
+
+- 该格 c64 最佳 QUDA `bicg_c64` **0.1375 s** vs PyQCU `bicg_c64`
+  **0.2132 s** → **QUDA 1.55×**；c128 最佳 QUDA `bicg_c128_mixed`
+  **0.2046 s** vs PyQCU `bicg_c128` **0.4457 s** → **QUDA 2.18×**。
+  QUDA 混合 BiCG 是其 c128 新最优（比其混合 MG 0.3365 s 快 1.64×，
+  比其均匀 double BiCG 0.73–0.67 s 快 3.3–3.6×）。
+- MG 成对：c64 PyQCU `mg_best` 0.2468 s 略快于 QUDA 0.2640 s（1.07×），
+  但慢于 PyQCU 均匀 BiCG 0.2132 s；c128 PyQCU MG 0.8435 s 慢于 QUDA
+  0.3365 s（2.51×）。
+- 矩阵 summary 的 qcu in-run `setup` 列此前取 `in_run_setup.seconds`
+  （仅粗层构建子阶段，12.96/12.75 s），完整 setup 应取 `total_seconds`
+  （44.37/42.98 s）；已修 `bench_pyqcu_pyquda.py` 未来运行改用
+  `total_seconds`，本文表格按 total 记录。QUDA 列为 `gauge_load_setup`
+  median。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 
