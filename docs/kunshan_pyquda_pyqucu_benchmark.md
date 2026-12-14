@@ -243,7 +243,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | **COMPLETED**：PyQCU BiCG c64 0.4147 s、c128 0.8720 s PASS；`best_mg_c64/c128` Clover 重复分配 OOM（已修）；QUDA 5 档全 PASS（bicg c64 0.3601、mg c64 0.6485、mg c128 0.8190、bicg c128 2.1424、mixed c128 0.5969 s） |
 | `131336625` | L24 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba24_both`） | **COMPLETED**（约 9 min）：c64 ABBA qcu 0.1153–0.1156 s、quda 0.0726–0.0728 s（1.59×）；c128 qcu 0.2086–0.2097 s、quda mixed 0.1084–0.1086 s（首个 0.1366 离群，中位 1.92×） |
 | `131336732` | L48 `ONLY_PYCU_MG=1`（PyQCU best_mg_c64/c128，clover 复用修复后） | FAILED（step 0 ~2:35）：进展到粗 stencil 构建后 `multigrid.cu:3398` OOM（旧 null buffer 未释放）；已修并重提 `131337356` |
-| `131337356` | L48 `ONLY_PYCU_MG=1` 重跑（null buffer release 修复后） | 已提交（PD，2 节点/8 DCU） |
+| `131337356` | L48 `ONLY_PYCU_MG=1` 重跑（null buffer release 修复后） | FAILED：`_build_cuda_null_vectors` 的 `make_clover_all` HSA `Illegal_instruction`（gauge H2D 未同步；已修） |
+| `131339617` | L48 `ONLY_PYCU_MG=1` 重跑（H2D sync 修复后） | FAILED：进入 null LOOP 后 `multigrid.cu:3398` OOM（`--build-batch-size 32` 致 `src_batch/schur_batch` ~21 GiB；已改 4） |
+| `131340371` | L48 `ONLY_PYCU_MG=1` 重跑（batch 4 + RLIMIT_CORE=0） | 已提交（PD，2 节点/8 DCU） |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -283,7 +285,9 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:19:xx | COMPLETED（L48 grid214；QUDA 5 档 PASS；PyQCU MG OOM） |
 | `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 约 00:09 | COMPLETED（L24 ABBA） |
 | `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:55 | FAILED（L48 MG-only；multigrid.cu:3398 OOM，旧 null buffer 未释放） |
-| `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 PyQCU MG-only 重跑） |
+| `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:03 | FAILED（gauge H2D 竞态 Illegal_instruction；已修） |
+| `131339617` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:05 | FAILED（batch 32 OOM；已改 batch 4） |
+| `131340371` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 MG-only 重跑） |
 
 ## 6. 实测结果
 
@@ -896,7 +900,24 @@ FAILED 00:13:10）：**
   `multigrid.cu:3398` 处 `CUDA error 0002 "out of memory"`：正交化后
   旧 3.3 GiB null-vector 张量仍留在 PyTorch 缓存，与 blocked 副本
   同时占用。已改为 `flat_null=None; torch.cuda.empty_cache()` 释放到
-  HIP 分配器后再建 stencil，重提作业 `131337356`（PD）。
+  HIP 分配器后再建 stencil（作业 `131337356`）。
+- **L48 MG 第三次崩溃（gauge H2D 竞态，已修）**：作业 `131337356`
+  在 `_build_cuda_null_vectors` 的 `applyCloversQcu`（`make_clover_all`）
+  处 HSA `Illegal_instruction`（PID 8897）；与 `_build_patch_clovers`
+  已有修复同因：~382 MB gauge H2D 拷贝在 torch 默认流、Clover 内核在
+  QCU 非阻塞流，缺少流同步。已在 `_build_cuda_null_vectors` 加
+  `torch.cuda.synchronize(device)`；作业 `131339617` 已越过该处进入
+  null-vector LOOP，但在 `multigrid.cu:3398` 再次 OOM：根因是
+  `src_batch`/`schur_batch` 各按 `run_group * field` 分配，默认
+  `--build-batch-size 32` 在 L48 patch（fine_odd 1.84M 格点，
+  field=337.5 MiB）需要 2×32×337.5 MiB ≈ 21 GiB。脚本已改
+  `--build-batch-size 4`（2.64 GiB），重提作业 `131340371`（PD）。
+- **core dump 防护**：Slurm 的 task 启动会重置 rlimit，wrapper 的
+  `ulimit -c 0` 不足；作业 `131337356`/`131339617` 又留下
+  `core.8897`（5.4 GB）与 `core.13990`（5.6 GB），已删除（`/public`
+  恢复到 34G/50G）。已在 `worker.py`、`solve_case.py`、
+  `benchmark_quda_lime_mpi.py` 的 `main()` 入口设置
+  `resource.setrlimit(resource.RLIMIT_CORE,(0,0))`。
 - L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
   vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
@@ -910,22 +931,26 @@ qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles�
 `best_mg_c64`/`best_mg_c128`，2 节点/8 DCU，PD）。
 
 
-**L32 stout×point 格（作业 `131336077`，进行中；`[001]`–`[004]`）：**
+**L32 stout×point 格（作业 `131336077`，COMPLETED）：**
 
-| side | config | dtype | 迭代 | 真残差 | setup | solve median | 端到端 | 状态 |
+| side | config | dtype | 迭代 | 真残差 | setup（total） | solve median | 端到端 | 状态 |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| qcu | `bicg_c64` | c64 | 待 JSON | 1.489e-06 | — | 22.71 s | 147.45 s | report PASS，**严格门 FAIL** |
-| quda | `bicg_c64` | c64 | 待 JSON | 9.855e-07 | — | 4.5907 s | 57.19 s | PASS |
-| qcu | `bicg_c128` | c128 | 待 JSON | 5.384e-09 | — | 13.87 s | 99.42 s | PASS |
-| quda | `bicg_c128_mixed` | c128 | 待 JSON | 9.709e-09 | — | 6.5059 s | 64.67 s | PASS |
-| qcu | `mg_best_c64` | c64 | 运行中 `131336077` | — | — | — | — | — |
-| quda | `mg_n6_post8_c64` | c64 | 待跑 | — | — | — | — | — |
-| qcu | `mg_best_c128` | c128 | 待跑 | — | — | — | — | — |
-| quda | `mg_n6_post8_c128` | c128 | 待跑 | — | — | — | — | — |
+| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 1.489e-06 | — | 22.71 s | 147.45 s | report PASS，**严格门 FAIL** |
+| qcu | `mg_best_c64`（tune `fgmres-mu6`） | c64 | 38 | 5.773e-07 | 128.07 s | **2.3289 s** | 237.83 s | PASS |
+| quda | `bicg_c64` | c64 | 664 | 9.855e-07 | 3.99 s | 4.5907 s | 57.19 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 36 | 7.741e-07 | 13.55 s | 3.1138 s | 65.32 s | PASS |
+| qcu | `bicg_c128` | c128 | 954 | 5.384e-09 | — | 13.87 s | 99.42 s | PASS |
+| qcu | `mg_best_c128`（tune `fgmres-mu8`） | c128 | 47 | 5.061e-09 | 128.21 s | 7.1786 s | 432.01 s | PASS |
+| quda | `bicg_c128_mixed` | c128 | 913 | 9.709e-09 | 2.36 s | 6.5059 s | 64.67 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 52 | 9.050e-09 | 11.71 s | **4.4670 s** | 71.08 s | PASS |
 
-- L32 stout×point 条件数同样差：c64 均匀 BiCG 22.71 s（PyQCU，严格门
-  FAIL）vs 4.5907 s（QUDA）；c128 13.87 s vs 6.5059 s。MG 与其余 stout
-  格运行中。
+- L32 stout×point 条件数同样差：c64 均匀 BiCG PyQCU 2000 迭代未收敛
+  （严格门 FAIL），QUDA 664 it / 4.5907 s；PyQCU MG **2.3289 s** 是该格
+  最快（比 QUDA MG 3.1138 s 快 1.34×、比 QUDA BiCG 快 1.97×）；c128
+  最快是 QUDA MG **4.4670 s**（比 PyQCU MG 7.1786 s 快 1.61×、比 QUDA
+  混合 BiCG 6.5059 s 快 1.46×）。PyQCU MG setup 128 s（近奇异 null-vector
+  构建），QUDA setup 11.7-13.6 s。L32 剩 `stout_wall`（已完成 001-006）
+  与 `stout_laplace`。
 
 **ABBA 交替对照（L24 raw LIME + point 源，作业 `131336625`，4-rank，warmup 1 / repeat 3）：**
 
