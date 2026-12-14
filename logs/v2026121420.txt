@@ -1,0 +1,53 @@
+# 2026-12-14 MG 加速目标：L16 V-cycle 成本分解与粗层迭代上限
+
+## 0. 结论（L16 8-rank，c64，dof 12 20，生产配置形状）
+
+- `PYQCU_KUPL_MG_PROFILE=1`（作业 75801685，缓存写+求解）：
+  - `total=3.456 s`、solve wall 3.457 s、独立真残差 7.60e-07 PASS；
+  - `fine_apply=1.342 s`（145 次）、`coarse_apply=1.337 s`（803 次）、
+    `restrict=0.240`（28）、`prolong=0.162`（28）、
+    `coarse_correction=3.051 s`（28 次 V-cycle）——粗层校正（含粗层
+    Krylov）占主导；
+  - 28 个 V-cycle 共 803 次 coarse dslash ≈ 28.7 次/V-cycle
+    （BiCGStab 每迭代 2 次应用 → ~14 粗迭代/V-cycle）。
+- **粗层迭代上限 `--coarse-max-iter 5`**（复用同一缓存，作业 75802099）：
+
+  | coarse-max-iter | solve 总时间 | coarse_apply (calls) | 真残差 | 状态 |
+  |---|---:|---:|---:|---|
+  | 200（默认） | 3.553 s | 1.329 s (803) | 7.60e-07 | PASS |
+  | 10 | 3.047 s | 0.927 s (560) | 7.69e-07 | PASS |
+  | **5** | **2.633 s（−25.9%）** | **0.466 s (280)** | 7.67e-07 | PASS |
+
+  cap 10/5 日志中出现的 `coarsest BiCGStab did not converge ... keeping
+  the partial correction` 是预期警告（粗层预算被截断），外层仍收敛到
+  同一真残差带并通过门禁。
+- 与 CUDA 侧历史一致（`logs/v20261206211322.txt`：cap5 使 L24 CUDA
+  MG 墙钟 −60%、残差不变）。**KUPL 的默认 coarse-max-iter=200 对生产
+  口径过大，cap=5 是首个无需改代码的 MG 加速项。**
+
+## 1. 分项判读
+
+- cap=5 时 `fine_apply=1.302 s`、`coarse_apply=0.466 s`、
+  `restrict=0.252 s`、`prolong=0.311 s`、`coarse_correction=2.218 s`、
+  `total=2.632 s`；coarse_correction 包含 coarse_apply，剩余约 1.75 s
+  是粗层 Krylov 的归约/向量更新/调度开销——下一步优化的主对象是
+  **粗层求解器开销**（fused reductions、减少每迭代同步与分配），
+  其次是 restrict/prolong 与 fine_apply。
+- 28 个 V-cycle、145 次 fine dslash 在外层保持不变（cap 不改变外层
+  迭代路径），差异仅在粗层校正质量与成本。
+
+## 2. 对「MG 显著加速」目标的意义
+
+- 目标（任务书 §2.5）：L24 生产同源 A/B `MG solve ≤ 0.5×BiCGStab`。
+  当前 L24 基线：MG 55.2 s vs BiCGStab 64.3 s ≈ 0.86×（源不同的量级
+  证据）。若 cap=5 在 L24 上同样 −25.9%：MG ≈ 40.9 s → ≈ **0.64×**，
+  仍高于 0.5×，但方向正确。
+- L24 生产口径的 cap=5 实测已提交（作业 75802460：generic 规范库、
+  真 gauge、写缓存、`--max-iter 1000` 保证写出缓存、开 profile），
+  结果见后续追加。
+
+## 3. 资源
+
+- 75801685：1 节点 / 8 task / 4 CPU / dcu:4，构建+profile 求解；
+- 75802099：同配置，3 档 cap 复用缓存求解；
+- 75802460：同配置，L24 构建+cap5 求解（限时 40 min）。

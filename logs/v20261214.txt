@@ -103,6 +103,13 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   粗层求解、投影）；② 消除 stencil 构建回退（本批已定位投影改动
   +48% 并回退）；③ 同源 A/B 驱动能力；④ 在 L24/L32 生产口径上
   复验 0.5× 判据。
+- **进展（`logs/v2026121420.txt`）**：L16 8-rank `PYQCU_KUPL_MG_PROFILE`
+  显示粗层校正占主导（coarse_correction 3.05 s / total 3.46 s，
+  coarse_apply 803 次）；`--coarse-max-iter 5` 使 solve
+  3.553→2.633 s（**−25.9%**）、残差 7.67e-7 不变、PASS（默认 200
+  过大，与 CUDA 侧 cap5 结论一致）。L24 生产口径 cap5 实测已提交
+  （75802460）；剩余粗层 Krylov 开销（~1.75 s/V-cycle 内）是下一
+  优化对象。
 
 ## 3. 工作项与状态
 
