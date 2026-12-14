@@ -17,6 +17,7 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 全精度 vs G40 混合精度（`PYQCU_CLOVER_BISTABCG_MIXED=1`）。 |
 | `run_kunshan_l24_extra.sh` | L24 4-rank：standalone c64/c128 BiCGStab、two-stage in-run、c128 MG（omp1）与 L32 c128 重跑。 |
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
+| `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照。 |
 | `smoke_tune_matrix.sh` | 1-DCU 代码路径冒烟：`--tune-solver`、每解迭代字段、in-run MG、`--stout-already-applied`。 |
 | `make_point_source.py` | 生成 point / wall `[4,3,x,y,z,t]` 源（HDF5 + npy）。 |

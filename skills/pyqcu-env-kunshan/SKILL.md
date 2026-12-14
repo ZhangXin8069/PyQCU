@@ -520,13 +520,26 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     QUDA mixed 6.5059 s/913 it vs PyQCU MG 7.1786 s/47 it vs PyQCU BiCG
     13.87 s/954 it；PyQCU MG setup 128 s。L32 `stout_wall`/`stout_laplace`
     运行中。
+  - L32 `stout×wall`/`stout×laplace`：wall PyQCU MG c64 2.0737 s
+    （严格门最快）vs QUDA MG 2.8135/QUDA BiCG 4.2123；c128 QUDA MG
+    4.3866 s 最快 vs QUDA mixed 5.8055 vs PyQCU MG 6.9073 vs PyQCU BiCG
+    13.20；laplace c64 两侧无严格门通过档（BiCG 2000 it；MG 真残差
+    PyQCU 2.450e-6/QUDA 1.305e-6），c128 仅 QUDA MG 5.0025 s、
+    QUDA mixed 7.3289 s、PyQCU BiCG 16.32 s PASS（PyQCU MG 8.7449 s
+    真残差 1.242e-8 FAIL）。L32 6 格矩阵完成。
   - L48 grid [2,1,1,4]（`131334604`）：PyQCU BiCG c64 0.4147 s/20 it /
     c128 0.8720 s/26 it；QUDA BiCG c64 **0.3601 s/17 it/8.609e-7**、
     mixed c128 **0.5969 s/26 it/2.582e-9**、uniform c128 2.1424 s/26 it、
     MG c64 0.6485 s/4 it、MG c128 0.8190 s/5 it；grid1118 首轮 PyQCU
-    BiCG 为 0.4812/1.0128 s。PyQCU in-run MG 在 grid214 修复
-    （LIME 直接 patch、clover 复用、旧 null buffer 释放、H2D sync、
-    batch4）后由 `131340371` 重跑（PD）。
+    BiCG 为 0.4812/1.0128 s。PyQCU in-run MG（E20/grid4/nv3/tune）：
+    c64 **0.7019 s/20 it/1.883e-7**（batch4，setup 152.8 s，`bicgstab`）；
+    c128 **1.2977 s/24 it/4.421e-9**（batch2，**无 PYQCU_MG_FINE64=1**，
+    setup 160.1 s，`bicgstab` 1.314）。带 fine64 时 stencil 可过但
+    FGMRES tune 在 `lattice_clover_multigrid.h:7137` OOM（22 个 c128
+    向量 2.8 GB + fine64 mirror 2 GB）。
+  - L24/L32 ABBA：L24 c64 qcu 0.1153–0.1156 vs quda 0.0726–0.0728
+    （1.586×）；c128 qcu 0.2086–0.2097 vs quda mixed 0.1084–0.1086
+    （首个 0.1366 离群，中位 1.92×）；L32 ABBA 作业 `131342714` 运行中。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档。
 
