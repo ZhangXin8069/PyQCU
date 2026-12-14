@@ -225,7 +225,10 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      L32 拉向 137.5–507.8 s。
   2. H4 分布式 stencil 三项 HIGH 修复（先建 `pyqcu.test` native
      多 rank 回归，再一起修）。
-  3. CUDA Wilson `last_iterations`（补字段或改测 Clover 求解行）。
+  3. ~~CUDA Wilson `last_iterations`~~ **已完成**（`logs/v2026121416.txt`）：
+     Wilson BiStabCG/CG 在停机处写 `last_iterations`、入口清零；
+     DCU solve 行由 iterations=0 变为 37（KUPL 同配置 27，算法差异），
+     CUDA tier-0 两例 PASS。NVIDIA 侧未重建/未测。
   4. 多节点：修复后环境已可用（`logs/v2026121414.txt`）；补 L8/L16
      的多 rank 多节点行，L24/L32 随生产实测补。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾

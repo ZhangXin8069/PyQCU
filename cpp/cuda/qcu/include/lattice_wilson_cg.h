@@ -246,6 +246,7 @@ template <typename T> struct LatticeWilsonCg {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    set_ptr->last_iterations = 0;
     {
       // rho = <r, r>;
       _dot(r, r, _rho_, _a_);
@@ -313,6 +314,9 @@ template <typename T> struct LatticeWilsonCg {
       }
       if ((host_vals[_rho_]._data.x < set_ptr->atol2() ||
            loop == set_ptr->max_iter() - 1)) {
+        // Same ABI contract as the BiStabCG path: expose the completed Krylov
+        // count through getCloverBistabCgIterationsQcu.
+        set_ptr->last_iterations = loop + 1;
         std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
                   << "##LOOP:" << loop
                   << "##Residual(norm2):" << host_vals[_rho_] << std::endl;

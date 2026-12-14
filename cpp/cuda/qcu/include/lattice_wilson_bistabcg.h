@@ -230,6 +230,9 @@ template <typename T> struct LatticeWilsonBistabCg {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    // Reset before the loop so a failed/empty solve cannot report a stale
+    // count through getCloverBistabCgIterationsQcu.
+    set_ptr->last_iterations = 0;
     for (int loop = 0; loop < set_ptr->max_iter(); loop++) {
       _dot(r_tilde, r, _rho_, _a_);
       checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
@@ -307,6 +310,10 @@ template <typename T> struct LatticeWilsonBistabCg {
 #endif
         if ((host_vals[_norm2_tmp_]._data.x < set_ptr->atol2() ||
              loop == set_ptr->max_iter() - 1)) {
+          // Expose the completed Krylov count to
+          // getCloverBistabCgIterationsQcu, exactly like the Clover solver
+          // does.  Without it the ABI reports 0 for every Wilson solve.
+          set_ptr->last_iterations = loop + 1;
           std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
                     << "##LOOP:" << loop
                     << "##Residual(norm2):" << host_vals[_norm2_tmp_]

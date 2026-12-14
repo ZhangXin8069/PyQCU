@@ -1,0 +1,74 @@
+# 2026-12-14 CUDA Wilson 求解补齐 `last_iterations`（DCU solve 行不再报 0）
+
+## 0. 结论
+
+- `getCloverBistabCgIterationsQcu` 读取 `LatticeSet::last_iterations`；
+  Clover 求解器会写该字段，**Wilson BiStabCG / CG 的 `_run()` 不写**，
+  因此 bench 的 `solve-wilson` 行在 DCU 侧长期记录 `iterations=0`
+  （例如 `hw_dcu_L16_c64_solve_corun_*`），迭代一致性证据缺失。
+- 修复：两个 Wilson 求解器在停机 `break` 前写
+  `set_ptr->last_iterations = loop + 1`，并在 `_run()` 入口清零（与
+  Clover 求解器一致，防 `max_iter=0` 读到旧值）。
+- 复验（重建 DCU 库 sha256 `fffdd0c9…`）：
+  - DCU `solve-wilson` 行（L8 8³×16、c64、mass 0.05、atol 1e-6）：
+    **iterations=37**（此前 0）、`iterations_all_ranks=[37]`、PASS、
+    median 0.0240 s；
+  - 同配置 KUPL 行：**27 it**、PASS、median 0.1752 s（算法差异：
+    KUPL 用周期真残差可靠更新停机，CUDA 用递推残差，迭代数不同属
+    已知口径，不是缺陷）；
+  - CUDA tier-0 回归：`cuda/dslash/wilson` 3.33e-07 PASS、
+    `cuda/solve/bistabcg` it=32 / 2.02e-05 PASS。
+
+## 1. 改动
+
+`cpp/cuda/qcu/include/lattice_wilson_bistabcg.h`：
+
+```cpp
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    set_ptr->last_iterations = 0;              // NEW：入口清零
+    for (int loop = 0; loop < set_ptr->max_iter(); loop++) {
+      ...
+      if ((host_vals[_norm2_tmp_]._data.x < set_ptr->atol2() ||
+           loop == set_ptr->max_iter() - 1)) {
+        set_ptr->last_iterations = loop + 1;   // NEW：完成迭代数
+        ...
+        break;
+      }
+    }
+```
+
+`cpp/cuda/qcu/include/lattice_wilson_cg.h`：同样两处（CG 的停机判据用
+`_rho_`）。ABI 无变化；getter 语义变为“所有 Wilson/Clover 整次求解都
+返回完成的迭代数”。
+
+## 2. 构建
+
+- `bash ./build-dcu.sh`（登录节点、`PYQCU_BUILD_JOBS=16`）→
+  `data/build/cuda-qcu-dcu/libqcu.so`；
+- 头文件编辑发生在首轮构建期间，随后 `cmake --build … --parallel 16`
+  增量重建（rc=0，重新链接 100%），最终库 sha256 `fffdd0c9…`。
+- 不涉及 CUDA NVIDIA 库；`build-nv.sh` 的 NVIDIA 产物未重建（同一头
+  文件改动对 NVIDIA 构建生效，但本轮无 NVIDIA 设备可测，未验证——
+  不得据此声称 NVIDIA 侧已回归）。
+
+## 3. 实测（作业 75787732 / 75787875）
+
+| 行 | 配置 | iterations | median | 残差/判据 | 状态 |
+|---|---|---:|---:|---|---|
+| DCU solve-wilson | L8 c64 m0.05 atol1e-6 grid 1×1×1×1 | **37** | 0.0240 s | 门禁 PASS | PASS |
+| KUPL solve-wilson | 同上（1 rank，4 线程） | 27 | 0.1752 s | 门禁 PASS | PASS |
+| cuda/dslash/wilson | tier-0 8³×16 c64 | — | 0.009 s core | 3.33e-07 | PASS |
+| cuda/solve/bistabcg | tier-0 8³×16 c64 | 32 | 0.018 s core | 2.02e-05 | PASS |
+
+- 记录：`data/logs/hw_ratio_20261214/hw_dcu_L8_c64_solve_iterfix.json`、
+  `..._hw_cpu_L8_c64_solve_iterfix.json`（工作区证据，未跟踪）。
+- 37 vs 27 的迭代差必须与停机判据一起读：两端解的是同一
+  Wilson 方程、同一 gauge/source、同一 atol，差异来自递推 vs 真残差
+  可靠更新，不是收敛质量差异（两端真残差均由各自门禁独立核验）。
+
+## 4. 资源
+
+- 75787732：1 节点 / 1 task / 4 CPU / dcu:1，Elapsed 38 s；
+- 75787875：同配置，Elapsed 17 s；
+- DCU 库重建在登录节点完成（16 线程，两轮：全量 + 增量）；
+- 队列收尾为空。
