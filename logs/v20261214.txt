@@ -119,6 +119,12 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
 5. **H4 语义与门**：MRHS/two-stage、边界相位四方向、持久 V-cycle、
    cache identity、ABI 门逐项复核；新增跨后端用例走
    `python -m pyqcu.test`（不得在 `pyqcu/testing` 新增正式用例）。
+   **优先修复分布式 stencil 三个 HIGH 缺陷**（`logs/v2026121410.txt`
+   §3，均为既有缺陷、与 1-rank patch 路径无关）：halo 发送/接收区间
+   错位、push 消费槽位反向、even-window clamp 分布式塌缩。回归门：
+   `pyqcu.test` native Legacy-MG 多 rank 资产构建（1/2/4 rank，
+   1,2,4,1 与 2,2,1,1 网格）对比 1-rank 参考 + Galerkin 门；三项
+   必须一起修。
 6. **H5 发布**：每批按 tag 技能提交/打标/双远端/发布；文档与技能
    同步。
 
@@ -161,5 +167,10 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   3) 与 CUDA `data/mgsetup24` / `l24-prod` 的同配置数字对照；
   4) 优化（列批处理优先）后在 L24 复测；
   5) 最后在 L32（32³×64）做近生产收口。
+- 代码复检（`logs/v2026121410.txt`）：自适应 tile 与 override 默认
+  路径无缺陷；`KUPL_MG_NV_MAX_ITER` 已补 rank 一致性（MIN/MAX
+  allreduce，统一报错，2-rank 探针 75756829 验证无挂起）与
+  ERANGE/INT_MAX 校验。分布式 stencil 三项 HIGH 既有缺陷列入 H4 优先
+  项（回归门 `pyqcu.test` native 多 rank 构建）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

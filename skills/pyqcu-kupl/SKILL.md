@@ -921,6 +921,16 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   （"non-finite or out-of-tolerance true residual"）。新增
   **`KUPL_MG_NV_MAX_ITER`** 环境变量与 `solve_compact_bistabcg`
   的 `max_iter_override` 参数；未设置时行为与原来逐位一致。
+  **该变量必须各 rank 一致**（它改变内层求解的 MPI 归约次数）：
+  实现先本地解析、再 MIN/MAX allreduce，非法或取值不一致时所有 rank
+  统一抛错；同时校验 ERANGE/`INT_MAX`，不做 `static_cast<int>` 截断。
+  2-rank 探针（作业 75756829）验证不一致值会双端报错且不挂起。
+- **多 rank 分布式 stencil 构建仍有三项 HIGH 既有缺陷**
+  （`logs/v2026121410.txt` §3）：`stencil_exchange_halo` 发送/接收
+  区间错位、push 消费按 `reverse_slot` 读（应为 `slot`）、
+  even-window clamp 在分布式轴可塌缩。生产驱动的 1-rank patch 导出
+  不受影响；`pyqcu.test` native 多 rank 资产构建是暴露路径，修复时
+  以它作回归门。
 - 结构要点：null 向量**按列串行**（每列 nv_iters 次 Schur 逆迭代 +
   两遍 Gram-Schmidt）；stencil 已按粗块 OpenMP 并行，但每 rank 只建
   自有块，块数减少不降墙钟 → 每块固定成本主导。

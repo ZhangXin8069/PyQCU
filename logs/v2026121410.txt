@@ -1,0 +1,103 @@
+# 2026-12-14 kupl-qcu 代码逻辑复检（只读审查 + 当日修复）
+
+## 0. 方法
+
+独立只读子代理审查 + 本会话人工核验。范围：`lattice_multigrid.cpp`
+（窄/宽粗算子、33-stencil 构建）、`lattice_solver.cpp`（null 向量逆迭代、
+compact BiCGStab）、`lattice_geometry.cpp`（几何/边界相位）、
+`pyqcu/kupl/qcu.py`（ctypes ABI）、`pyqcu/testing/simple/kupl_multigrid.py`
+（驱动）。子代理用 2-rank 一维模型复算了 push/ghost 的索引代数，并
+交叉核对 `logs/v20261206213231.txt` §S4 的既有审计。未改文件、未跑
+MPI/构建/作业（除本会话另行提交的验证作业）。
+
+## 1. 当日两个改动的结论
+
+- **自适应 tile（`apply_multigrid_coarse_dslash_wide`）**：无正确性缺陷。
+  `tile` 为 int64、界在 32..512，`count ≤ 512` 与栈数组
+  `neighbor_data[32][512]`/`sum[512]` 一致；`validate_coarse_operator`
+  保证 volume ≥ 1；逐站累加顺序不变 → 逐位不变。仅 perf 注记：
+  `max(32, ...)` 的下限使 `volume < 32*threads` 时仍可能少于线程数的
+  block（极小粗层）。
+- **`solve_compact_bistabcg` 的 `max_iter_override`**：环境未设置时
+  行为逐位不变（-1 → `parameters_.get(kMaxIter)`），两个 builder 分支
+  都拿到 override，其余调用点不受影响。**发现的环境处理缺陷已在当日
+  修复**（§2）。
+
+## 2. 当日已修（本批）
+
+- **`KUPL_MG_NV_MAX_ITER` 的 rank 一致性（MEDIUM）**：该值改变内层
+  求解的迭代数，从而改变 `MPI_Allreduce` 次数；各 rank 取值不同会死锁
+  或产出不一致基。修复：先本地解析（不抛），再对 value/valid 做
+  MIN/MAX allreduce；任一 rank 非法或取值不一致 → **所有 rank 统一
+  抛错**，不在 builder 的第一次归约后分叉。验证（作业 75756829）：
+  2 rank 故意 500 vs 300，两 rank 均打印
+  `KUPL_MG_NV_MAX_ITER must agree across ranks` 并退出，无挂起。
+- **解析范围/ERANGE（MEDIUM/LOW）**：`strtol` 结果增加 `errno==ERANGE`
+  与 `> INT_MAX` 检查，非法值不再被 `static_cast<int>` 截断（如
+  `4294967297` 不再变成 1，`2147483648` 不再静默回退到 params[13]）。
+- 记录：上述修复后 `kupl_qcu_mg_arithmetic` 全 PASS；库用 16 线程
+  重建（用户指示）。
+
+## 3. HIGH：分布式 stencil builder 的既有缺陷（未修，已列入 H4）
+
+这三项均为**既有缺陷**（`logs/v20261206213231.txt` §S4 已把其中两项
+记为未修高危），只影响**多 rank 分布式 stencil 构建**路径
+（`applyMultigridBuildStencilLocalQcu` / `pyqcu.test` native 多 rank
+资产构建），不影响生产驱动使用的 1-rank patch 导出
+（`kupl_multigrid.py` 多 rank 显式禁用分布式导出）。
+
+1. **`stencil_exchange_halo` 的发送/接收区间错位**
+   （`lattice_multigrid.cpp:1053-1064`，调用点 2217/2247/2291/3197）。
+   `ghost_to_ghost=false`（fine gauge/Clover/null ghost）时，offset=+1
+   的任务发送**低端** slab（应为高端），-1 发送高端（应为低端）；
+   `ghost_to_ghost=true`（粗系数 push）时发送区正确、接收区反向。
+   后果：多 rank 分布式构建的 ghost 层取自错误一侧，Galerkin 门失败。
+2. **push 消费读到错误槽位**（`lattice_multigrid.cpp:3233-3239`）。
+   生产者按 `reverse_slot` 存，消费者也按 `reverse_slot` 读；2-rank
+   模型显示消费者应按 `spec.slot` 读（`b0f3e9c6` 把 `slot` 改成了
+   `reverse_slot` 方向相反）。与 finding 1 一起才会让跨 rank 项既缺失
+   又错值。
+3. **even-window clamp 在分布式轴可塌缩或覆盖不足**
+   （`lattice_multigrid.cpp:2504-2524`）。低端裁剪只移 start 不移高端：
+   `8³×16` 网格 `1,4,1,1`、mg 2 于 y 时 extent 变 0；local y=8、block 4
+   时缺中心块上半。仅分布式轴（`null_ghost > 0`）触发；1-rank/wrap
+   分支不受影响，故既有 1-rank 强制分布式检查通过。
+
+**修复门槛**（下一批 H4）：以 `pyqcu.test` native Legacy-MG 多 rank
+资产构建为回归（1/2/4 rank × 1,2,4,1 与 2,2,1,1 网格），对比 1-rank
+参考的 `sit/hnn/hdg` 逐项相对差与 Galerkin 门；三项需一起修，单独修
+一项仍不正确。
+
+## 4. 其余记录项（未修，低优先）
+
+- `PYQCU_MG_BOUNDARY_POS` 解析失败静默回退（`lattice_geometry.cpp:109-121`），
+  可能导致 4.9e-2 Galerkin 错误复发；应 fail-closed。
+- 分布式 builder 的边界相位仍按几何边缘判定，忽略
+  `hop_position_active`（`lattice_multigrid.cpp:2168-2199`）。
+- `lattice_geometry.h:246-261` 的相位槽契约仍写 slots 81..84，实际
+  读 slot 100（`kSetPtrsBoundaryPhaseBase` 未使用）。
+- 驱动 `build_coarse_assets` 的 `finally` 只清 `PYQCU_MG_BOUNDARY_POS`，
+  不清 `KUPL_BOUNDARY_PHASE`（`kupl_multigrid.py:1387-1391/1515-1517`）。
+- `stencil_exchange_halo` 的 MPI 字节数用 `int` 无溢出检查
+  （`lattice_multigrid.cpp:1091-1098`，大 E/大粗面）。
+- `nv_iters=0` 注入路径经 C ABI 不可用（`apply_multigrid.cpp:249-282`
+  新建零缓冲 → 注入分支必然报零列）。
+
+## 5. 复核为干净的区域
+
+- 自适应 tile 边界/整数运算；compact BiCGStab 默认路径与所有调用点。
+- 粗层 halo 交换 `exchange_coarse_halo`/`pack_coarse_direction`/
+  `coarse_peer` 的方向配对、face 编解码与 max_face 缓冲。
+- 33-tensor 布局写入/读取一致性（sitting/hop_nn/hop_diag，两套
+  combination 编号各自自洽）。
+- 几何构造、coarse_site 索引、相位字解码与优先级。
+- ctypes ABI 的参数顺序/数量（null/stencil/coarse-wide 入口）。
+
+## 6. 资源
+
+| 作业 | 用途 | Elapsed |
+|---|---|---:|
+| 75756829 | rank 一致性/解析验证（2 task×4 CPU，gres 1） | ~1 min |
+| 75756795 | 首轮验证（同配置） | ~1 min |
+
+队列状态见文末提交记录；验证作业已结束。
