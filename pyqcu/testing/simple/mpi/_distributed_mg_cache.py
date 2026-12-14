@@ -930,6 +930,21 @@ def build_in_run_mg_assets(
         patch_centers[axis] // _asset_coarse_step(mg_grid, axis)
         for axis in range(4))
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % mg_grid[axis] for axis in range(4)):
+        # The native null-vector builder lays out blocks with
+        # bt = fine_odd[t] / mg_grid[t] from the t/2 checkerboard extent; a
+        # non-divisible fine_odd (e.g. L48 48^3x96 with grid [1,1,1,8]:
+        # local_t=12 -> fine_odd_t=6, 6 % 4 != 0) floors to the wrong block
+        # extent and the orthogonalization kernel writes out of bounds
+        # (KERNEL VMFault on DCU).  Fail closed with the geometry instead.
+        raise ValueError(
+            "in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid}); choose a grid "
+            "where local_t/2 is a multiple of mg_grid[3] (e.g. L48 8 ranks "
+            "grid [2,1,1,4] gives fine_odd [24,48,48,12], coarse "
+            "[6,12,12,3])")
     local_coarse = tuple(
         fine_odd[axis] // mg_grid[axis] for axis in range(4))
     lonv_patch_starts = tuple(
@@ -1274,6 +1289,12 @@ def _build_cuda_null_vectors(
         torch.complex64 if dtype == np.dtype(np.complex64)
         else torch.complex128)
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % args.mg_grid[axis] for axis in range(4)):
+        raise ValueError(
+            "CUDA in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {args.mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid})")
     coarse = tuple(fine_odd[axis] // args.mg_grid[axis]
                    for axis in range(4))
     block = tuple(args.mg_grid)
@@ -1364,6 +1385,12 @@ def _build_kupl_null_vectors(
     from pyqcu.kupl import define, qcu
 
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % args.mg_grid[axis] for axis in range(4)):
+        raise ValueError(
+            "KUPL in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {args.mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid})")
     coarse = tuple(fine_odd[axis] // args.mg_grid[axis]
                    for axis in range(4))
     block = tuple(args.mg_grid)

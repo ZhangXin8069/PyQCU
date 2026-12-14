@@ -1,4 +1,5 @@
 #!/bin/bash
+ulimit -c 0 2>/dev/null || true
 # Translate the OpenMPI-style command built by solve_case.py into a Slurm
 # srun step, so every rank gets its own cpuset.
 #

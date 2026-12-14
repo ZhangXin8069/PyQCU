@@ -103,7 +103,7 @@ run_cell() {
         --qcu-configs bicg_c64,bicg_c128,mg_best_c64,mg_best_c128 \
         --quda-configs bicg_c64,bicg_c128_mixed,mg_n6_post8_c64,mg_n6_post8_c128 \
         --qcu-gauge-direct --qcu-source-direct \
-        --no-solution-output \
+        --no-solution-output --resume \
         --warmup 1 --repeat "$REPEAT" \
         --notes "matrix $gauge x $source, raw/stout1 presmeared, t=-1" \
         ${extra[@]+"${extra[@]}"} \

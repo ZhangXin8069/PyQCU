@@ -1264,6 +1264,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="per-run wall limit in seconds")
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="reuse a run dir whose report.json already parses as PASS "
+             "(keeps the same cell/out-dir; only missing or failed runs execute)")
     parser.add_argument("--notes", default="",
                         help="free-form provenance, e.g. raw or stout-smeared")
     args = parser.parse_args(argv)
@@ -1359,6 +1363,48 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "dry_run": True,
                 })
                 continue
+            if args.resume:
+                cached_report = _read_json(run_dir / "report.json")
+                if cached_report is not None:
+                    cached_process = {
+                        "returncode": 0,
+                        "timed_out": False,
+                        "end_to_end_seconds": None,
+                        "resumed": True,
+                        "command": command,
+                        "stdout": str(run_dir / "stdout.txt"),
+                        "stderr": str(run_dir / "stderr.txt"),
+                    }
+                    identity_ok = (
+                        cached_report.get("dtype") == metadata["dtype"]
+                        and cached_report.get("mpi_size") == int(ranks)
+                        and cached_report.get("grid") == list(grid))
+                    if side == "qcu":
+                        cached_parsed = _parse_qcu(
+                            cached_report, cached_process, metadata)
+                    else:
+                        cached_parsed = _parse_quda(
+                            cached_report, cached_process, metadata)
+                    if identity_ok and cached_parsed.get("pass"):
+                        record = {
+                            "index": run_index,
+                            "ranks": int(ranks),
+                            "side": side,
+                            "config": config_name,
+                            "dtype": metadata["dtype"],
+                            "tol": metadata["tol"],
+                            "grid": list(grid),
+                            "command": command,
+                            "process": cached_process,
+                            "parsed": cached_parsed,
+                        }
+                        summary["runs"].append(record)
+                        print(
+                            f"    -> {cached_parsed.get('status')} (resumed) "
+                            f"solve={_format_seconds(cached_parsed.get('solve_median_seconds'))} "
+                            f"true_res={_format_residual(cached_parsed.get('true_residual'))} "
+                            f"end_to_end=—", flush=True)
+                        continue
             run_dir.mkdir(parents=True, exist_ok=True)
             process = _run_process(command, env, run_dir, args.timeout)
             report = _read_json(Path(metadata["report"]))
