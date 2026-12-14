@@ -1158,6 +1158,16 @@ def build_in_run_mg_assets(
         setup_stats=stats, supplied_null_vectors=lonv_patch,
         clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled())
     stats["stencil_total_seconds"] = time.perf_counter() - stage
+    # The coarse stencil has copied everything it needs; drop the patch
+    # Clover tensors and their cached GPU blocks before the fine solve.
+    clover_assets = None
+    threaded.pop("clover_assets", None)
+    threaded.clear()
+    try:
+        import torch as _torch
+        _torch.cuda.empty_cache()
+    except Exception:
+        pass
     del lonv_patch, gauge_patch
 
     local_assets = tuple(
