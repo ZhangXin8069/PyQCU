@@ -51,3 +51,16 @@
 - 75801685：1 节点 / 8 task / 4 CPU / dcu:4，构建+profile 求解；
 - 75802099：同配置，3 档 cap 复用缓存求解；
 - 75802460：同配置，L24 构建+cap5 求解（限时 40 min）。
+
+## 4. L24 生产口径 cap-5：负结果（作业 75802460）
+
+- 真 gauge、8 rank、c64、mass −0.277、dof 12 20、mg 4×4×4×4、
+  `--max-iter 1000 --coarse-max-iter 5`：构建完成（~16 min），随后
+  求解以 `legacy Clover-MG full true residual exceeds tolerance`
+  fail-closed 中止（rc=2），缓存未写出（29 KB 空壳已删）。
+- 日志显示粗层 `coarsest BiCGStab did not converge ... keeping the
+  partial correction` 大量出现、粗层残差停在 ~0.06（rhs 0.30）。
+- 结论：**cap=5 只在 L16 合成床（mass 0.05）成立，不能用于 L24
+  近临界生产算子**；L24 生产的最佳有效 MG 结果仍是默认 cap=200 的
+  55.2 s（`logs/v2026121411.txt` §7）。后续粗层优化必须**保收敛
+  （按残差自适应 cap/容差）**，不能硬性截断。

@@ -121,8 +121,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   coarse_apply 803 次）；`--coarse-max-iter 5` 使 solve
   3.553→2.633 s（**−25.9%**）、残差 7.67e-7 不变、PASS（默认 200
   过大，与 CUDA 侧 cap5 结论一致）。L24 生产口径 cap5 实测已提交
-  （75802460）；剩余粗层 Krylov 开销（~1.75 s/V-cycle 内）是下一
-  优化对象。
+  （75802460）。**L24 结果：负结果**——cap=5 在 L24 近临界生产
+  算子上 fail-closed（full true residual exceeds tolerance，缓存未
+  写出），cap=5 仅适用于 L16 合成床；L24 粗层优化必须按残差自适应，
+  不得硬截断（`logs/v2026121420.txt` §4）。剩余粗层 Krylov 开销
+  （~1.75 s/V-cycle 内）仍是下一优化对象。
 
 ## 2.6 MG 算法层面与 CUDA-QCU-MG 完全一致（2026-12-14 用户硬性要求）
 
