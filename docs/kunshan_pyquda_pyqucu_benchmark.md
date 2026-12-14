@@ -761,16 +761,20 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   子阶段 12.72/12.86 s；完整 total 以报告 JSON 的 `total_seconds` 为准，
   与 L32 raw×point 的 44.37/42.98 s 同量级。
 
-**L32 raw×laplace 格（作业 `131329790` 中断前完成 `[001]`–`[003]`；
-`[004]`–`[008]` 由 `131333742` resume）：**
+**L32 raw×laplace 格（作业 `131329790` 完成 `[001]`–`[003]`；
+`131333742` 重跑 `[002]`/`[004]`–`[008]`，`131336077` 补完 `[005]`–`[008]`；
+COMPLETED）：**
 
 | side | config | dtype | 迭代 | 真残差 | setup | solve median | 端到端 | 状态 |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| qcu | `bicg_c64` | c64 | 24 | 7.765e-07 | — | 0.2478 s | 77.18 s | PASS |
-| quda | `bicg_c64` | c64 | 19 | 8.429e-07 | 2.35 s | 0.1511 s | 31.34 s | PASS |
-| qcu | `bicg_c128` | c128 | 30 | 6.748e-10 | — | 0.5068 s | 58.86 s | PASS |
-| quda | `bicg_c128_mixed` | c128 | 22 | 8.130e-09 | 1.64 s（setup） | 0.2256 s | 26.56 s | PASS |
-| qcu | `mg_best_c64` | c64 | 待 summary/JSON | 7.765e-07 | — | 0.2838 s | 157.57 s | PASS |
+| qcu | `bicg_c64` | c64 | 24 | 7.765e-07 | — | 0.2478 s | 77.18 s（resumed） | PASS |
+| quda | `bicg_c64` | c64 | 19 | 8.429e-07 | 3.13 s | 0.1675 s（首轮 0.1511） | 56.45 s | PASS |
+| qcu | `bicg_c128` | c128 | 30 | 6.748e-10 | — | 0.5068 s | 58.86 s（resumed） | PASS |
+| quda | `bicg_c128_mixed` | c128 | 26 | 8.130e-09 | 0.70 s | 0.2256 s | 26.56 s | PASS |
+| qcu | `mg_best_c64`（tune `bicgstab`） | c64 | 24 | 7.765e-07 | 36.25 s | **0.2838 s** | 157.57 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 5 | 2.843e-07 | 6.53 s | 0.3210 s | 45.27 s | PASS |
+| qcu | `mg_best_c128`（tune `fgmres-mu8-pre4`） | c128 | 6（[6,7,6]） | 7.790e-09 | 34.09 s | 1.4427 s | 132.95 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 6 | 6.738e-10 | 7.63 s | 0.3891 s | 53.06 s | PASS |
 
 **L48×96 首轮（作业 `131330190`，2 节点 / 8 task / 8 DCU，grid [1,1,1,8]；
 FAILED 00:13:10）：**
@@ -885,10 +889,12 @@ FAILED 00:13:10）：**
   `L48/r8_grid214/run131334604/`）。
 - **QUDA 在 grid [2,1,1,4] 正常**：5 档全部 PASS；grid [1,1,1,8] 首轮
   5 档 QUDA exit 1 的具体原因仍未直接取证（首轮 stdout 丢失）。
-- L32 `raw×laplace` `[005]` PyQCU `mg_best_c64` 在重提作业
-  `131336077` 中 **PASS 0.2838 s / 真残差 7.765e-07**；`[006]` QUDA
-  `mg_n6_post8_c64` 0.3210 s / 2.843e-7 PASS；`[007]`–`[008]` 与
-  stout 3 格运行中。
+- L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
+  vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
+  PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
+  0.3210（PyQCU 1.13×），c128 PyQCU 1.4427 vs QUDA 0.3891（QUDA 3.71×）。
+  PyQCU MG c128 tune 胜者 `fgmres-mu8-pre4`（1.3785 s）仅 6 外层迭代；
+  L32 剩 3 个 stout 格在 `131336077` 中运行。
 
 **附加作业**：`131336625` = L24 ABBA 最佳对（issued `abba24_both`：
 qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles，
