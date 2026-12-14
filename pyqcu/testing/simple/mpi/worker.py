@@ -357,7 +357,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # L48 it is ~0.8 GB per rank and the per-task cgroup is 13.5 GB.
     del gauge_np
     _setup_mark("gauge-to-device")
-    if int(getattr(args, "stout_nstep", 0)) > 0:
+    _stout_already = bool(getattr(args, "stout_already_applied", False))
+    if int(getattr(args, "stout_nstep", 0)) > 0 and not _stout_already:
         # The worker gauge is KUPL parity-compressed [2,3,3,4,x,y,z,t/2];
         # stout_smear() works on the full [3,3,4,x,y,z,t] layout, so expand,
         # smear with MPI halo support, and compress back.  Smearing runs BEFORE
@@ -429,14 +430,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             np.dtype(np.complex64)
             if os.environ.get("PYQCU_MG_COARSE_C64") == "1" else numpy_dtype)
         _in_run_gauge = gauge_local
-        if int(getattr(args, "stout_nstep", 0)) > 0:
+        if (int(getattr(args, "stout_nstep", 0)) > 0
+                and not _stout_already):
             # The hierarchy must be built from the same smeared gauge the
             # solve uses; gauge_local is the unsmeared input in that case.
             from pyqcu.testing.simple._layouts import kupl_gauge_to_qcu
             _in_run_gauge = kupl_gauge_to_qcu(
                 gauge.detach().cpu().numpy())
         _gauge_patch_path = None
-        if (int(getattr(args, "stout_nstep", 0)) == 0
+        if ((int(getattr(args, "stout_nstep", 0)) == 0 or _stout_already)
                 and gauge_path.suffix.lower() in (".h5", ".hdf5")):
             _gauge_patch_path = gauge_path
         in_run_assets, in_run_stats = build_in_run_mg_assets(
@@ -994,24 +996,54 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             dtype=str(args.dtype),
             device=torch.cuda.get_device_name(device_index),
             aux=("mass=%.10g;csw=%.10g;stout=%d,%.10g,%d;phase=%s;"
-                 "levels=%d;two_stage=%d") % (
+                 "levels=%d;two_stage=%d;dof=%s;mg_grid=%s;nv_iters=%d;"
+                 "coarse_c64=%d;fine64=%d") % (
                      args.mass, args.csw, int(args.stout_nstep),
                      float(args.stout_rho), int(args.stout_dir_ignore),
                      "".join(str(int(v)) for v in boundary_phase),
-                     int(args.levels), int(bool(args.two_stage))),
+                     int(args.levels), int(bool(args.two_stage)),
+                     ",".join(str(int(v)) for v in args.dof),
+                     "x".join(str(int(v)) for v in args.mg_grid),
+                     int(args.nv_iters),
+                     int(os.environ.get("PYQCU_MG_COARSE_C64") == "1"),
+                     int(os.environ.get("PYQCU_MG_FINE64") == "1")),
         )
+        # First candidate is the production default (ties keep the earlier
+        # candidate); then the historical mu_post scale and the documented
+        # best set candidates (mu_pre 4/mu_post 6, mu6/mu8/mu10).
         tune_candidates = [
-            ("fgmres-mu35", {"outer": "fgmres", "mu_post": 35}),
-            ("fgmres-mu24", {"outer": "fgmres", "mu_post": 24}),
-            ("fgmres-mu16", {"outer": "fgmres", "mu_post": 16}),
-            ("fgmres-mu8", {"outer": "fgmres", "mu_post": 8}),
-            ("fgmres-mu0", {"outer": "fgmres", "mu_post": 0}),
-            ("bicgstab", {"outer": "bicgstab", "mu_post": 0}),
+            ("fgmres-mu20", {"outer": "fgmres", "mu_post": 20,
+                             "mu_pre": 0}),
+            ("fgmres-mu35", {"outer": "fgmres", "mu_post": 35,
+                             "mu_pre": 0}),
+            ("fgmres-mu24", {"outer": "fgmres", "mu_post": 24,
+                             "mu_pre": 0}),
+            ("fgmres-mu16", {"outer": "fgmres", "mu_post": 16,
+                             "mu_pre": 0}),
+            ("fgmres-mu10", {"outer": "fgmres", "mu_post": 10,
+                             "mu_pre": 0}),
+            ("fgmres-mu8", {"outer": "fgmres", "mu_post": 8,
+                            "mu_pre": 0}),
+            ("fgmres-mu6", {"outer": "fgmres", "mu_post": 6,
+                            "mu_pre": 0}),
+            ("fgmres-mu6-pre4", {"outer": "fgmres", "mu_post": 6,
+                                 "mu_pre": 4}),
+            ("fgmres-mu8-pre4", {"outer": "fgmres", "mu_post": 8,
+                                 "mu_pre": 4}),
+            ("fgmres-mu0", {"outer": "fgmres", "mu_post": 0,
+                            "mu_pre": 0}),
+            ("bicgstab", {"outer": "bicgstab", "mu_post": 0,
+                          "mu_pre": 0}),
         ]
+
+        def _mu_pre_word(value: int) -> int:
+            return int(value) if int(value) > 0 else -1
 
         def _apply_candidate(config):
             runtime.params[define._MG_USE_OUTER_MODE_] = _mode_word(
                 str(config["outer"]), int(config["mu_post"]))
+            runtime.params[define._MG_MU_PRE_] = _mu_pre_word(
+                int(config.get("mu_pre", args.mu_pre or 0)))
 
         def _measure_candidate(config):
             _apply_candidate(config)
@@ -1034,6 +1066,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         args.outer = str(tune_result.best_config.get("outer", args.outer))
         args.mu_post = int(tune_result.best_config.get("mu_post",
                                                        args.mu_post or 0))
+        args.mu_pre = int(tune_result.best_config.get("mu_pre",
+                                                      args.mu_pre or 0))
         if rank == 0:
             print("PYQCU::TUNE::SOLVER::\n best="
                   f"{tune_result.best_label} "
@@ -1127,7 +1161,32 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         return int(sum(int(value) for value in _re.findall(
             r"Total FGMRES iters:\s*(\d+)", text)))
 
+    def _outer_iters(text: str) -> list[int]:
+        """Per-solve outer iteration counts from the native log.
+
+        FGMRES prints 'Total FGMRES iters: N'; the BiCGStab MG outer prints
+        'Total iterations: N'.  One line is emitted per solve (warmup and
+        steady samples included), so the list length is warmup + repeat.
+        """
+        values = [int(value) for value in _re.findall(
+            r"Total FGMRES iters:\s*(\d+)", text)]
+        if not values:
+            values = [int(value) for value in _re.findall(
+                r"Total iterations:\s*(\d+)", text)]
+        return values
+
     _primary_fgmres_iters = _fgmres_iters(_native_delta)
+    _primary_outer_iters = _outer_iters(_native_delta)
+    _primary_timed_iters = (
+        _primary_outer_iters[-int(args.repeat):]
+        if _primary_outer_iters and int(args.repeat) > 0
+        else _primary_outer_iters)
+    _primary_iterations = (
+        int(median(_primary_timed_iters)) if _primary_timed_iters else None)
+    if _primary_iterations is None and _primary_fgmres_iters > 0:
+        _num_solves = max(1, int(args.warmup) + int(args.repeat))
+        _primary_iterations = int(round(
+            _primary_fgmres_iters / _num_solves))
     _mrhs_log_pos = _native_log_size()
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
@@ -1313,6 +1372,9 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             "nstep": int(args.stout_nstep),
             "rho": float(args.stout_rho),
             "dir_ignore": int(args.stout_dir_ignore),
+            "staple_convention": "quda",
+            "already_applied": bool(getattr(
+                args, "stout_already_applied", False)),
         },
         "coarse_pair": coarse_pair if use_coarse else None,
         "mu_pre": args.mu_pre,
@@ -1330,6 +1392,17 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             _primary_fgmres_iters
             + sum((row.get("fgmres_iterations") or 0)
                   for row in mrhs_rows if row.get("index") != 0)),
+        # Per-solve outer iteration count (median of the timed samples) and
+        # the full warmup+repeat list.  Covers both FGMRES ('Total FGMRES
+        # iters') and the BiCGStab MG outer ('Total iterations'); the old
+        # fgmres_iterations_total is the sum over all solves and is kept for
+        # backward compatibility.
+        "iterations": _primary_iterations,
+        "iterations_per_solve": _primary_outer_iters,
+        "iterations_total": (
+            sum(_primary_outer_iters) if _primary_outer_iters else None),
+        "iterations_source": (
+            "native log: Total FGMRES iters / Total iterations per solve"),
         "block_solver": bool(precomputed_solutions is not None),
         "block_reliable_update": (
             int(getattr(args, "block_reliable_update", 20))
@@ -2294,6 +2367,11 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "the cache identity records the stout parameters)")
     parser.add_argument("--stout-rho", type=float, default=0.125)
     parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument(
+        "--stout-already-applied", action="store_true",
+        help="the input gauge is already stout-smeared: record the provenance "
+             "(--stout-nstep/rho/dir-ignore, staple_convention=quda) but do "
+             "not re-smear")
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--dof", nargs="+", type=int, required=True)

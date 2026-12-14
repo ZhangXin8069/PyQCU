@@ -16,6 +16,14 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `probe_mixed_precision.sh` | L24 4-rank 混合精度补测：two-stage c128（`PYQCU_MG_COARSE_C64=1` + in-run c64 粗层，无需 cache）→ 纯 c128 2-level MG。 |
 | `run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 全精度 vs G40 混合精度（`PYQCU_CLOVER_BISTABCG_MIXED=1`）。 |
 | `run_kunshan_l24_extra.sh` | L24 4-rank：standalone c64/c128 BiCGStab、two-stage in-run、c128 MG（omp1）与 L32 c128 重跑。 |
+| `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
+| `run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照。 |
+| `make_point_source.py` | 生成 point / wall `[4,3,x,y,z,t]` 源（HDF5 + npy）。 |
+| `make_laplace_eigen_source.py` | refer/sush 式 Laplace-eigen 源：本征 gauge stout 10×0.12、t0 空间 3D 协变 Laplacian 最低 Ritz（ncv 300）、仅 spin0/t0 非零。 |
+| `run_kunshan_sources_stout_l24_l32.sh` | 准备 L24/L32 的 wall 源、stout 1×0.125 LIME、laplace-eigen 源。 |
+| `run_kunshan_eigen_l24_l32.sh` | 仅重跑 L24/L32 laplace-eigen 源（10 步 stout 单位性阈值 1e-7）。 |
+| `run_kunshan_matrix.sh` | `[stout]×[point,wall,laplace-eigen]` 6 格实测矩阵（L24/L32）。 |
+| `run_make_l48_source.sh` | L48 point source 准备（HDF5 + npy）。 |
 | `probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针。 |
 | `reparse_summary.py` | 用最终解析器重读已有 `report.json` 并重写 `summary.json`/`summary.md`。 |
 | `smoke_kunshan.sh` / `smoke_quda.sh` | 1 卡冒烟（PyQCU / QUDA-only）。 |

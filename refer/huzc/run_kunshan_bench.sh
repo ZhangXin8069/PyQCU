@@ -163,6 +163,29 @@ case "$PHASE" in
             --warmup "$WARMUP" --repeat "${REPEAT32:-2}" \
             --notes "raw LIME, point source [0,0,0,0], t=-1, ABBA best pair"
         ;;
+    abba32_both)
+        # L32 c64 and c128 final best pairs, two ABBA blocks in one allocation.
+        bench "$OUT_ROOT/L32/r${BENCH_RANKS}/abba_c64" \
+            --lime "$LIME_L32" --lat 32 32 32 64 --source "$SRC_L32" \
+            --quda-source "$SRC_L32_NPY" \
+            --mass -0.277 --csw 1.160920226 --t-boundary -1 \
+            --ranks "$BENCH_RANKS" --grid-mode t --mode abba --cycles 2 \
+            --qcu-configs "${QCU_BEST_C64:-mg_best_c64}" \
+            --quda-configs "${QUDA_BEST_C64:-bicg_c64}" \
+            --qcu-gauge-direct --qcu-source-direct \
+            --warmup "$WARMUP" --repeat "${REPEAT32:-2}" \
+            --notes "raw LIME, point source [0,0,0,0], t=-1, ABBA c64 best pair"
+        bench "$OUT_ROOT/L32/r${BENCH_RANKS}/abba_c128" \
+            --lime "$LIME_L32" --lat 32 32 32 64 --source "$SRC_L32" \
+            --quda-source "$SRC_L32_NPY" \
+            --mass -0.277 --csw 1.160920226 --t-boundary -1 \
+            --ranks "$BENCH_RANKS" --grid-mode t --mode abba --cycles 2 \
+            --qcu-configs "${QCU_BEST_C128:-mg_best_c128}" \
+            --quda-configs "${QUDA_BEST_C128:-mg_n6_post8_c128}" \
+            --qcu-gauge-direct --qcu-source-direct \
+            --warmup "$WARMUP" --repeat "${REPEAT32:-2}" \
+            --notes "raw LIME, point source [0,0,0,0], t=-1, ABBA c128 best pair"
+        ;;
     l32_c128)
         # The 4-rank sweep's [007] c128 BiCGStab child died in `srun` with
         # "Socket timed out on send/recv operation" before the worker started;

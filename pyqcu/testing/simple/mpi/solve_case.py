@@ -967,6 +967,8 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--stout-nstep", str(args.stout_nstep),
         "--stout-rho", str(args.stout_rho),
         "--stout-dir-ignore", str(args.stout_dir_ignore),
+        *(["--stout-already-applied"]
+          if getattr(args, "stout_already_applied", False) else []),
         "--levels", str(args.levels),
         "--min-size", str(args.min_size),
         "--dof", *(str(value) for value in args.dof[:args.levels]),
@@ -990,6 +992,12 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--block-reliable-update",
         str(getattr(args, "block_reliable_update", 20)),
         *(["--mrhs-warm"] if getattr(args, "mrhs_warm", False) else []),
+        *(["--tune-solver"] if getattr(args, "tune_solver", False) else []),
+        *(["--tune-cache", str(args.tune_cache)]
+          if getattr(args, "tune_cache", None) else []),
+        "--tune-budget", str(getattr(args, "tune_budget", 600.0)),
+        "--tune-repeat", str(getattr(args, "tune_repeat", 1)),
+        *(["--tune-force"] if getattr(args, "tune_force", False) else []),
         "--num-src", str(getattr(args, "num_src", 1)),
         "--seed", str(args.seed),
         "--warmup", str(args.warmup),
@@ -1175,6 +1183,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "term (forwarded to the native worker)")
     parser.add_argument("--stout-rho", type=float, default=0.125)
     parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument(
+        "--stout-already-applied", action="store_true",
+        help="the input gauge is already stout-smeared: record provenance "
+             "but do not re-smear (worker --stout-already-applied)")
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
@@ -1236,6 +1248,18 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--mrhs-warm", action="store_true",
         help="P5 experiment: solve each extra --num-src source with the "
              "previous source's solution as the initial guess")
+    parser.add_argument(
+        "--tune-solver", action="store_true",
+        help="use pyqcu.tools.tune to select the outer solver and mu_pre/"
+             "mu_post on this operator with real solves, then run the "
+             "reported solves with the winner (worker --tune-solver)")
+    parser.add_argument("--tune-cache", default=None,
+                        help="pyqcu.tune.v1 JSON table path")
+    parser.add_argument("--tune-budget", type=float, default=600.0,
+                        help="wall-clock budget for one tuning search, s")
+    parser.add_argument("--tune-repeat", type=int, default=1)
+    parser.add_argument("--tune-force", action="store_true",
+                        help="ignore a cached tune row and search again")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=1)

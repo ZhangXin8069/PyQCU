@@ -143,6 +143,43 @@ QCU_CONFIGS: dict[str, dict[str, Any]] = {
             "--coarse-max-iter", "5",
         ],
     },
+    # Documented production best Legacy-MG set (docs/mg_legacy_tune_20261212.md,
+    # skills/pyqcu-multigrid): E20, mg-grid 4x4x4x4, nv3, MR/FGMRES, cmi8,
+    # ctol 1e9, restart 5, in-run hierarchy; the outer/mu_pre/mu_post winner
+    # is selected on this exact operator by pyqcu.tools.tune (worker
+    # --tune-solver).  c128 uses the c64 coarse + fine64 mixed path.
+    "mg_best_c64": {
+        "dtype": "c64",
+        "tol": 1.0e-6,
+        "omp_threads": 4,
+        "extra": [
+            "--levels", "2", "--outer", "fgmres", "--smoother", "mr",
+            "--mu-pre", "0", "--mu-post", "20",
+            "--dof", "12", "20", "--mg-grid", "4", "4", "4", "4",
+            "--nv-iters", "3",
+            "--coarse-max-iter", "8", "--coarse-tol-factor", "1e9",
+            "--restart", "5",
+            "--tune-solver", "--tune-budget", "600", "--tune-repeat", "1",
+        ],
+    },
+    "mg_best_c128": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "omp_threads": 4,
+        "env": {
+            "PYQCU_MG_COARSE_C64": "1",
+            "PYQCU_MG_FINE64": "1",
+        },
+        "extra": [
+            "--levels", "2", "--outer", "fgmres", "--smoother", "mr",
+            "--mu-pre", "0", "--mu-post", "20",
+            "--dof", "12", "20", "--mg-grid", "4", "4", "4", "4",
+            "--nv-iters", "3",
+            "--coarse-max-iter", "8", "--coarse-tol-factor", "1e9",
+            "--restart", "5",
+            "--tune-solver", "--tune-budget", "600", "--tune-repeat", "1",
+        ],
+    },
     # Two-stage c128: the c64 MG stage + c128 polish.  PYQCU_MG_COARSE_C64=1
     # makes the worker's in-run hierarchy (no --coarse-cache) complex64 and
     # sets the stage runtime's _MG_NUM_LEVEL_; without it the stage stays at
@@ -227,6 +264,79 @@ QUDA_CONFIGS: dict[str, dict[str, Any]] = {
         "tol": 1.0e-8,
         "extra": [
             "--solver", "mg", "--levels", "2", "--nvec", "24",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "8",
+        ],
+    },
+    # Additional QUDA MG candidates for the both-sides best-config search.
+    "mg_n6_post4_c64": {
+        "dtype": "c64",
+        "tol": 1.0e-6,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "4",
+        ],
+    },
+    "mg_n6_post12_c64": {
+        "dtype": "c64",
+        "tol": 1.0e-6,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "12",
+        ],
+    },
+    "mg_n6_pre1_post8_c64": {
+        "dtype": "c64",
+        "tol": 1.0e-6,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "1", "--nu-post", "8",
+        ],
+    },
+    "mg_l3_n6_post8_c64": {
+        "dtype": "c64",
+        "tol": 1.0e-6,
+        "extra": [
+            "--solver", "mg", "--levels", "3", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "8",
+        ],
+    },
+    "mg_n6_post4_c128": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "4",
+        ],
+    },
+    "mg_n6_post12_c128": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "0", "--nu-post", "12",
+        ],
+    },
+    "mg_n6_pre1_post8_c128": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "extra": [
+            "--solver", "mg", "--levels", "2", "--nvec", "6",
+            "--mg-block", "2", "2", "2", "2",
+            "--nu-pre", "1", "--nu-post", "8",
+        ],
+    },
+    "mg_l3_n6_post8_c128": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "extra": [
+            "--solver", "mg", "--levels", "3", "--nvec", "6",
             "--mg-block", "2", "2", "2", "2",
             "--nu-pre", "0", "--nu-post", "8",
         ],
@@ -386,6 +496,10 @@ def _qcu_command(
             "--repeats", str(args.repeat),
             "--source", str(args.source),
             "--report", str(report),
+            *(["--stout-nstep", "1", "--stout-rho", "0.125",
+               "--stout-dir-ignore", "4", "--stout-staple-convention", "quda",
+               "--stout-already-applied"]
+              if getattr(args, "stout_applied", False) else []),
             *[str(item) for item in config.get("extra", [])],
         ]
         metadata = {
@@ -399,6 +513,7 @@ def _qcu_command(
             "grid": list(grid),
             "report": report,
             "output": None,
+            "stout_applied": bool(getattr(args, "stout_applied", False)),
         }
         return command, metadata
     direct_flags: list[str] = []
@@ -407,6 +522,16 @@ def _qcu_command(
             "--gauge-direct", "--gauge-sha256", str(args.lime_sha256)])
     if args.qcu_source_direct:
         direct_flags.append("--source-direct")
+    extra = [str(item) for item in config["extra"]]
+    if (getattr(args, "stout_applied", False)):
+        extra.extend(["--stout-nstep", "1", "--stout-rho", "0.125",
+                      "--stout-dir-ignore", "4", "--stout-already-applied"])
+    if "--tune-solver" in extra and "--tune-cache" not in extra:
+        # One tune table per run_dir: the tune key has no source identity and
+        # no gauge sha, so a shared table could reuse a winner measured on a
+        # different source/gauge.  The tuner measures on the exact operator
+        # of this run (the hierarchy is already built).
+        extra.extend(["--tune-cache", str(run_dir / "tune.json")])
     command = [
         str(args.pyqcu_python), "-B",
         str(REPO / "pyqcu/testing/simple/mpi/solve_case.py"),
@@ -426,15 +551,16 @@ def _qcu_command(
         "--max-iter", str(args.max_iter),
         "--warmup", str(args.warmup),
         "--repeat", str(args.repeat),
-        "--omp-threads", "1",
+        "--omp-threads", str(config.get("omp_threads", 1)),
         "--bind-to", "none",
         "--map-by", "slot",
         "--libqcu", "default",
         "--build-device", "cuda",
         "--mpirun", str(args.mpirun),
         "--report", str(report),
-        "--output", str(output),
-        *[str(item) for item in config["extra"]],
+        *([] if getattr(args, "no_solution_output", False)
+          else ["--output", str(output)]),
+        *extra,
     ]
     metadata = {
         "side": "qcu",
@@ -447,7 +573,10 @@ def _qcu_command(
         "ranks": ranks,
         "grid": list(grid),
         "report": report,
-        "output": output,
+        "output": (None if getattr(args, "no_solution_output", False)
+                   else output),
+        "stout_applied": bool(getattr(args, "stout_applied", False)),
+        "omp_threads": int(config.get("omp_threads", 1)),
     }
     return command, metadata
 
@@ -479,6 +608,9 @@ def _quda_command(
         "--warmups", str(args.warmup),
         "--repeats", str(args.repeat),
         "--report", str(report),
+        *(["--stout-steps", "1", "--stout-rho", "0.125",
+           "--stout-dir-ignore", "4", "--stout-already-applied"]
+          if getattr(args, "stout_applied", False) else []),
         *[str(item) for item in config["extra"]],
     ]
     metadata = {
@@ -490,6 +622,7 @@ def _quda_command(
         "ranks": ranks,
         "grid": list(grid),
         "report": report,
+        "stout_applied": bool(getattr(args, "stout_applied", False)),
     }
     return command, metadata
 
@@ -635,6 +768,13 @@ def _parse_qcu_standalone(
     )
     strong = report.get("strong_scaling") or {}
     solve = _number(strong.get("solver_steady_operation_seconds_max_rank"))
+    native_iters: list[int] = []
+    if ranks and isinstance(ranks[0], Mapping):
+        native = ranks[0].get("solver_native") or {}
+        raw_iters = native.get("iterations")
+        if isinstance(raw_iters, list):
+            native_iters = [int(item) for item in raw_iters
+                            if isinstance(item, (int, float))]
     samples: list[float] = []
     if rank_samples:
         length = min(len(values) for values in rank_samples)
@@ -647,6 +787,9 @@ def _parse_qcu_standalone(
         "true_residual": true_residual,
         "tol": tolerance,
         "iterations": strong.get("solver_iterations_median"),
+        "iterations_per_solve": native_iters,
+        "iterations_total": (sum(native_iters) if native_iters else None),
+        "iterations_source": "standalone report solver_native.iterations",
         "outer": "standalone-bicgstab",
         "levels": 1,
         "dtype": metadata.get("dtype"),
@@ -667,6 +810,22 @@ def _parse_qcu_standalone(
         "stderr_tail": _tail(Path(process["stderr"])),
         "stdout_tail": _tail(Path(process.get("stdout", "/dev/null"))),
     }
+
+
+def _stdout_iterations(path: Any) -> list[int]:
+    """Extract per-solve outer iteration counts from a captured stdout."""
+    if not path:
+        return []
+    try:
+        text = Path(str(path)).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    values = [int(value) for value in re.findall(
+        r"Total FGMRES iters:\s*(\d+)", text)]
+    if not values:
+        values = [int(value) for value in re.findall(
+            r"Total iterations:\s*(\d+)", text)]
+    return values
 
 
 def _parse_qcu(report: Mapping[str, Any], process: Mapping[str, Any],
@@ -691,6 +850,25 @@ def _parse_qcu(report: Mapping[str, Any], process: Mapping[str, Any],
         status == "PASS" and converged and true_residual is not None
         and tolerance is not None and true_residual <= tolerance * 1.05
     )
+    iterations = _number(report.get("iterations"))
+    iterations_per_solve = report.get("iterations_per_solve")
+    if not isinstance(iterations_per_solve, list):
+        iterations_per_solve = _stdout_iterations(process.get("stdout"))
+    iterations_per_solve = [int(value) for value in iterations_per_solve]
+    if iterations is None and iterations_per_solve:
+        iterations = iterations_per_solve[-1]
+    if iterations is None and _number(report.get("fgmres_iterations_total")):
+        solves = int(report.get("warmup_runs") or 0) + int(
+            report.get("timed_samples") or 0)
+        if solves > 0:
+            iterations = int(round(
+                float(report["fgmres_iterations_total"]) / solves))
+    iterations_total = _number(report.get("iterations_total"))
+    if iterations_total is None and iterations_per_solve:
+        iterations_total = sum(iterations_per_solve)
+    iterations_source = report.get("iterations_source")
+    if iterations_source is None and iterations_per_solve:
+        iterations_source = "captured stdout: per-solve iteration lines"
     return {
         "status": status,
         "pass": bool(passes),
@@ -698,14 +876,19 @@ def _parse_qcu(report: Mapping[str, Any], process: Mapping[str, Any],
         "true_residual": true_residual,
         "tol": tolerance,
         "acceptance": acceptance,
-        # ``fgmres_iterations_total`` is 0 for the native BiCGStab path (it
-        # only counts "Total FGMRES iters" lines); report it as unavailable
-        # rather than a misleading zero.
-        "iterations": (None
-                       if (report.get("fgmres_iterations_total") == 0
-                           and str(report.get("outer")) == "bicgstab")
-                       else report.get("fgmres_iterations_total")),
+        # Per-solve outer iteration count (median of timed samples) plus the
+        # full per-solve list (warmup included).  Covers FGMRES and the
+        # BiCGStab MG outer; the old fgmres_iterations_total summed over
+        # samples and is no longer used as the per-solve value.
+        "iterations": int(iterations) if iterations is not None else None,
+        "iterations_per_solve": iterations_per_solve,
+        "iterations_total": (
+            int(iterations_total) if iterations_total is not None else None),
+        "iterations_source": iterations_source,
         "outer": report.get("outer"),
+        "mu_pre": report.get("mu_pre"),
+        "mu_post": report.get("mu_post"),
+        "tuning": report.get("tuning"),
         "levels": report.get("levels"),
         "dtype": report.get("dtype"),
         "solve_median_seconds": _number(report.get("wall_seconds")),
@@ -762,6 +945,12 @@ def _parse_quda(report: Mapping[str, Any], process: Mapping[str, Any],
         iteration_value = max(int(item) for item in iterations)
     else:
         iteration_value = None
+    iteration_samples = []
+    for sample in samples_raw:
+        if isinstance(sample, Mapping):
+            values = sample.get("iterations_by_rank")
+            if isinstance(values, list) and values:
+                iteration_samples.append(max(int(item) for item in values))
     setup = (report.get("gauge_load_setup")
              or phases.get("gauge_load_setup") or {})
     # Current reports put the per-rank precision contract under
@@ -780,6 +969,8 @@ def _parse_quda(report: Mapping[str, Any], process: Mapping[str, Any],
         "tol": tolerance,
         "iterations": iteration_value,
         "iterations_by_rank": iterations,
+        "iterations_per_solve": iteration_samples,
+        "iterations_source": "QUDA steady.samples[].iterations_by_rank (max rank)",
         "dtype": metadata.get("dtype"),
         "solve_median_seconds": _number(distributed.get("median_seconds")),
         "solve_mad_seconds": _number(distributed.get("mad_seconds")),
@@ -1034,6 +1225,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--qcu-source-direct", action="store_true",
                         help="PyQCU reads the source HDF5 in place instead of "
                              "copying it into the work directory")
+    parser.add_argument(
+        "--stout-applied", action="store_true",
+        help="the --lime file is already stout-smeared (stout 1 x 0.125, "
+             "dir_ignore=4, staple_convention=quda): record the provenance "
+             "on both sides without re-smearing")
+    parser.add_argument(
+        "--no-solution-output", action="store_true",
+        help="omit --output for PyQCU runs (uses the shared case work-dir "
+             "solution instead of writing one solution per matrix cell)")
     parser.add_argument("--mode", choices=("sweep", "abba"), default="sweep")
     parser.add_argument("--cycles", type=int, default=2,
                         help="ABBA cycles when --mode abba")
