@@ -502,13 +502,15 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 - **F1 NVIDIA 侧未重建/未测**：`last_iterations` 头文件改动只重建并
   验证了 DCU 库；NVIDIA 库未重建、无设备验证。
-- **F2 CTest 既有失败**：`kupl_qcu_abi_surface`（CUDA-only 符号
-  allow-list 与测试契约不一致）、`kupl_qcu_python_failure_modes`
-  （Clover-MG unsupported mode 断言），两者在 base 库上同样失败；
-  `shm_abi` 需 `KUPL_ALLOW_OVERSUBSCRIBE=1`（配额亲和）。未修。
+- **F2 CTest 既有失败**：`kupl_qcu_python_failure_modes` 已修
+  （`logs/v202612150006.txt`：陈旧 CA-GCR 断言改为 CG bit 256，
+  ctest Passed）；`kupl_qcu_abi_surface`（CUDA-only 符号 allow-list
+  与测试契约不一致）未修；`shm_abi` 需 `KUPL_ALLOW_OVERSUBSCRIBE=1`
+  （配额亲和）。
 - **F3 文档/技能审计既有失败**：`audit-docs-skills.py` rc=1——8 个
   SKILL.md 超 500 行（含 pyqcu-kupl、pyqcu-env-ac9r 等）与
-  `pyqcu-env-nsls` 指针声明；需拆分/补声明。未修。
+  `pyqcu-env-nsls` 指针声明；需拆分/补声明。未修。（2026-12-15 已同步
+  pyqcu-kupl 能力描述，见 `logs/v202612150006.txt`。）
 - **F4 CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败**
   （4.504），未定位。未开始。
 - **F5 多节点生产行**：L8/L16 多节点行已有（2 节点 solve 矩阵 +

@@ -196,12 +196,17 @@ identity 不一致时才重建。
   迭代数口径不可直接比较。
 - Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
   2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
-- **`_MG_USE_OUTER_MODE_`(54) 接受 `_MG_MODE_FGMRES_`(1)、`_MG_MODE_CA_GCR_`(8)
-  与 `_MG_MODE_MR_SMOOTHER_`(2)，以及 CUDA 的 mu_post 打包位（16..23，
-  value+1；G15 已实现）**；FGMRES 与 CA-GCR 互斥，其余位仍显式拒绝：
-  见 [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
-  Python `LegacyMultigrid` 构造时预校验 mode 字并抛 `ValueError`，避免进入
-  会 `MPI_Abort` 的 C++ 路径。
+- **`_MG_USE_OUTER_MODE_`(54) 接受** `_MG_MODE_FGMRES_`(1)、
+  `_MG_MODE_MR_SMOOTHER_`(2)、`_MG_MODE_CHEBYSHEV_`(4)、
+  `_MG_MODE_CA_GCR_`(8)、互斥 W/F/K 循环位（16/32/64）、
+  `_MG_MODE_BICGSTABL_`(128，BiCGStab(2)) 以及 CUDA 的 mu_post 打包位
+  （16..23，value+1）；零字按 CUDA `parse_params()` 回填
+  `FGMRES|MR|post20`、`_MG_MU_PRE_=0`→0 步 pre。冲突：FGMRES/CA-GCR/
+  BiCGStabL 互斥、MR/Chebyshev 互斥、W/F/K 互斥；CG(256) 仍拒绝。
+  Python `LegacyMultigrid` 构造时预校验 mode 字并抛 `ValueError`，避免
+  进入会 `MPI_Abort` 的 C++ 路径。细节见 `logs/v2026121421.txt`、
+  `logs/v202612150001..150005.txt` 与
+  [`references/kupl-vs-cuda-algorithms.md`](references/kupl-vs-cuda-algorithms.md) §2.1。
 - 2026-12-07：KUPL Legacy/Strict 包装层的失败清理只释放**本次 setup 创建**的
   槽位（共享 `set_ptrs` 的第二个会话失败不会删掉第一个的 LatticeSet/hierarchy）；
   构造时校验 `params[_DATA_TYPE_]` 与 gauge dtype 一致。
@@ -471,12 +476,14 @@ MPI 使用 `--map-by ppr:P:numa` 与 `--bind-to none`；`dsub` 资源参数写�
 
 已实现 Wilson/Clover dslash、Wilson BiStabCG/CG、Clover 构造/逆、
 supplied Clover dslash、Clover Schur prepare/reconstruct、Clover BiStabCG、
-3D Laplacian、Gaussian gauge、legacy 递归 Clover-MG/verify（2026-11-25 起外层为
-右预条件 FGMRES(m=10)）、strict coarse/MATPC/R-P、持久 V-cycle 与右预条件 FGMRES。
-当前限制为同精度 c64/c128；CUDA 专用 mixed-precision 与 Chebyshev/W-F-K/
-BiCGStabL/CG 模式必须显式拒绝，不得静默降级（`_MG_MODE_FGMRES_` 与
-`_MG_MODE_MR_SMOOTHER_` 是例外：它们描述的就是现有 FGMRES+MR，见上文）。
-LIME/HDF5 I/O 与 GPU 执行仍不属于 KUPL。
+3D Laplacian、Gaussian gauge、legacy 递归 Clover-MG/verify（外层
+FGMRES(10)、CA-GCR、BiCGStab(2)；MR/Chebyshev 平滑；V/W/F/K 循环；
+cuache 语义、门控与粗层语义按 CUDA 对齐，见 logs/v202612150001..150005.txt）、
+strict coarse/MATPC/R-P、持久 V-cycle 与右预条件 FGMRES。
+Legacy MG 支持 c128-fine/c64-coarse `--mixed-coarse`（可用 c64 ranked
+cache 驱动，多 rank verify0）与 c128 outer 的 `PYQCU_MG_FINE64=1`
+c64 fine 平滑镜像；同精度 c64/c128 仍为默认。
+CG 模式仍显式拒绝；LIME/HDF5 I/O 与 GPU 执行不属于 KUPL。
 
 `levels=1`（无粗空间）走全格点 parity-Schur BiCGStab，不调用 coarse hierarchy；
 c128 全格点 `24^3x64` 的 `10.282 s / 21 it` 就是该路径，不能写成 c128 coarse 性能。
@@ -763,8 +770,9 @@ mixed 9.15e-11，各 60 迭代）；KUPL 2 rank 解与 1 rank 解逐位一致（
 - **levels≥2 的 dtype 校验缺陷（已修）**：`kupl_bistabcg.NumpyTensor`
   原先没有 `dtype` 属性，`applyMultigridBuildNullVectorsQcu` 的
   “blocked null vectors must be complex64 ... got None” 即由此产生；
-  已补 `dtype` property。KUPL 的 Legacy MG **仍拒绝逐层混合精度**
-  （"KUPL legacy MG mixed precision is not supported"），混合精度请用两段式。
+  已补 `dtype` property。KUPL 的 Legacy MG 现支持两层级 c128/c64
+  `--mixed-coarse`（含 c64 cache 共享基路径，多 rank verify0）与
+  `PYQCU_MG_FINE64=1` 的 c64 fine 平滑镜像；更深混合层次仍拒绝。
 
 ## 4-rank mg2 `--mixed-coarse` Galerkin 缺陷（2026-12-13 修复，12-14 HEAD 复跑确认闭合）
 

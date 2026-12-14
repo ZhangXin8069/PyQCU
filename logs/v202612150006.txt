@@ -1,0 +1,15 @@
+# 2026-12-15 §7-F2 局部：failure_modes 陈旧断言修复与技能同步
+
+## 0. 结论
+
+- `cpp/kupl/qcu/tests/test_failure_modes.py` 的 unsupported-mode 断言仍
+  假定 CA-GCR(8) 被拒绝；A2 之后 CA-GCR/FGMRES/MR/Chebyshev/W-F-K/
+  BiCGStabL 均已接受，仅 CUDA 的 CG 位(256) 仍拒绝。测试改为 `params[54]
+  = 256` 并期望 stderr 含 `_MG_USE_OUTER_MODE_ mode bits=256`。
+- 重跑 `ctest -R failure_modes`（KUPL_ALLOW_OVERSUBSCRIBE=1）：
+  **Passed 21.36 s**（此前 F2 预存在失败项之一已关闭）。
+- `skills/pyqcu-kupl/SKILL.md` 同步 2026-12-15 能力：模式字接受集合
+  （含 Chebyshev/W-F/K/BiCGStabL 与互斥规则、零字默认）、Legacy MG
+  能力清单（CA-GCR/BiCGStabL/V-W-F-K/`--mixed-coarse` c64 cache/
+  `PYQCU_MG_FINE64`），移除“仍拒绝混合精度/Chebyshev 等”陈旧表述。
+- 资源：登录节点 ctest 21 s；无新作业。
