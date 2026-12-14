@@ -124,6 +124,33 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   （75802460）；剩余粗层 Krylov 开销（~1.75 s/V-cycle 内）是下一
   优化对象。
 
+## 2.6 MG 算法层面与 CUDA-QCU-MG 完全一致（2026-12-14 用户硬性要求）
+
+**要求**：KUPL-QCU-MG 必须与 CUDA-QCU-MG 在**算法层面完全一致**——同一
+层次结构、同一粗算子构造、同一外层/平滑/粗层求解语义与默认配置、同一
+特性矩阵；任何差异都要列出并消除或证明等价。
+
+**已核对的差异清单（逐项消除）**：
+
+1. **fine64 平滑路径**：CUDA 有 `PYQCU_MG_FINE64=1`（fine 层 c64
+   mirror，`lattice_clover_multigrid.h:892`），CUDA 最佳 5.68× set
+   使用它；KUPL 无对应实现 → 需实现并验证等价。
+2. **默认参数**：CUDA C++ 零字默认 `FGMRES|MR|post20`（mu_post=20）；
+   KUPL 驱动默认 `mu_post=0`、`coarse_max_iter=200`、
+   `coarse_tol_factor=1e4`、`restart=5` → 对齐默认值并同步测试。
+3. **粗层求解器语义**：两端数学同为粗层 BiCGStab；KUPL `bicgstab_chunk`
+   每迭代 5 次全局归约、截断语义（`cap=5` 保留部分修正）需与 CUDA
+   粗层逐项对齐（迭代上限、容差、保留/丢弃规则）。
+4. **门控与停止**：KUPL 已核到 CUDA 的 FGMRES-GATE 六步窗口门控对应
+   实现（`lattice_clover_multigrid.cpp:1197`），需数值 A/B 验证等价；
+   外层相对真残差判据与周期刷新需对齐。
+5. **其他**：`deflate`/`restart`、MR 平滑定义、CA-GCR 块维度、
+   null-vector CGS2/`nv_iters` 语义逐项对照。
+
+**验收**：同配置（同 gauge/source/dtype/atol/外层/网格）下迭代数、
+真残差、解向量与 CUDA 对应量在 dtype 机器误差/容差内一致；且
+`speedup_KUPL ≥ speedup_CUDA`。
+
 ## 3. 工作项与状态
 
 1. **H0 判据工具（完成）**：`bench_hw_ratio.py` 支持
