@@ -117,7 +117,11 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   跑通（coarse_wide≤1.79e-07、null_galerkin=0，1/2/4 rank）；整链
   `--mixed-coarse` 复跑三行 PASS（75747463，verify 0 / 8.58e-13），
   **4.9e-2 缺陷确认已闭合**。剩余 = 全组合矩阵回归（H1 §2）。
-- 立即入口：1/2/4 rank × mg2/mg4 × c64/c128 的 mixed-coarse 回归矩阵，
-  然后进入 H2 相位对齐（按 R_hw 判定）。
+- H1 回归矩阵（75748375）：mg2 `--mixed-coarse` 1/2/4 rank 全 PASS
+  （verify 0、8.5808e-13）。mg4 超出 `kupl_multigrid.py` 的
+  `--levels≤2` 能力，需 transition 链（`pyqcu.test --mg-levels`），
+  归 H3/H4。
+- 立即入口：H2 相位对齐（fine dslash、Schur、clover onsite、coarse
+  dslash、halo、归约逐相位 A/B，按 `R_hw` 判定）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

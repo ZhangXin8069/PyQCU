@@ -774,7 +774,12 @@ verify 0 / 8.580793e-13）已通过，2026-12-14 在 HEAD `b5813625` 上原样
 复跑 `task3-kupl-mixed.sbatch` 的 build/mixed/plain 三行也全部 PASS
 （verify_status 0、真残差 8.58e-13，作业 75747463，
 `logs/v2026121403.txt` §5）。下面的失败证据链保留为历史，不要当成
-未闭合项引用。
+未闭合项引用。回归矩阵（作业 75748375）：mg2 `--mixed-coarse` 在
+1/2/4 rank 全 PASS（verify 0、真残差 8.5808e-13、wall
+0.234/0.113/0.065 s）；`kupl_multigrid.py --levels` 上限 2，mg4 需走
+`python -m pyqcu.test --mg-levels N --cache-dir ... --coarse-cache-level ...`
+的 transition 链（`mg_transition` 探测父级 33-张量 stencil），归
+H3/H4 层级链回归。
 
 **现象（修复前）**：8³×16 c128、`--mixed-coarse`、4 rank、`--mg-grid 2` 的 verify 报
 Galerkin ≈ **4.9e-2**（solve 本身收敛、真残差 8.6e-13）；1 rank 与 mg4

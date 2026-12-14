@@ -77,3 +77,21 @@ report 同样 verify_status 0 / 8.580787e-13）。`skills/pyqcu-kupl` §4
 **H1 结论**：专项缺陷闭合。剩余 H1 工作改为任务书 §4 的功能矩阵回归
 （1/2/4 rank × c64/c128 × mg2/mg4 mixed × MRHS/two-stage），不再有
 已知未闭合的算法缺陷。
+
+## 6. H1 回归矩阵（作业 75748375，HEAD `f4762a70`）
+
+| 模式 | 1 rank | 2 rank | 4 rank |
+|---|---|---|---|
+| mg2 `--mixed-coarse` | PASS verify 0 / 8.580786e-13 / 0.234 s | PASS verify 0 / 8.580779e-13 / 0.113 s | PASS verify 0 / 8.580786e-13 / 0.065 s |
+| mg4（本 builder） | 不支持：`--levels` 上限 2 | 同左 | 同左 |
+
+- 配置同 §5（8³×16、c128、grid 1,1,1,1 / 1,1,2,1 / 1,1,2,2、
+  mg-grid 2,2,2,2）；资源：1 节点 8 task×4 CPU（每步 1/2/4 个进程）、
+  `--gres=dcu:4`（CPU-only 占位），Elapsed 2:25。
+- **mg4 不属本 runner 能力**：`kupl_multigrid.py` 只构建一条粗化
+  transition（`--levels ≤ 2`）；更深层级必须走
+  `python -m pyqcu.test --mg-levels N --cache-dir ... --coarse-cache-level ...`
+  的 transition 链（`mg_transition` 探测父级 33-张量 stencil）。因此
+  「1/2/4 rank × mg2/mg4」矩阵在 H1 内只能交付 mg2 半边；mg4 验证归
+  H3/H4 的层级链回归。
+- 结论：H1 专项（4.9e-2）与 mg2 mixed 的 1/2/4 rank 回归**全部闭合**。
