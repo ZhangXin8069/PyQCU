@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Measure the hardware ratio ``R_hw`` of the QCU Wilson-dslash ABI.
+
+The v20261214 task book compares KUPL (CPU) and CUDA (DCU) wall times through
+a *measured* hardware ratio instead of theoretical peaks::
+
+    R_hw = (AC9R DCU achievable throughput) / (AC9R CPU all-thread throughput)
+    pass  <=>  kupl_wall <= cuda_wall * R_hw
+
+Both sides run the **same kernel through the same ABI entry point**
+(``applyWilsonDslashQcu`` on one parity block, spin/color-full point source at
+the origin, parity-compact gauge). The only differences are the backend
+module and the device, so the ratio is a property of the hardware, not of a
+hand-written benchmark loop on either side.
+
+The script has two subcommands and writes JSON records with hardware identity,
+library SHA256, dtype and lattice so every later performance row can cite them.
+
+``measure``
+    Run the kernel locally (one process per MPI rank) and write one record::
+
+        srun ... python pyqcu/testing/kupl/bench_hw_ratio.py measure \
+            --backend cpu --grid 2 2 2 1 --threads 4 --calls 20 \
+            --output logs/hw_cpu.json
+
+    On the CPU side use ``--grid`` ranks x ``--threads`` OpenMP threads equal
+    to the node's core budget (the cluster rule caps ``--cpus-per-task`` at 4,
+    so a full 32-core node is 8 ranks x 4 threads). On the DCU side one rank
+    owns one DCU; ``--grid`` must match the MPI size exactly.
+
+``judge``
+    Combine a CPU record and a DCU record, print ``R_hw`` (FLOP/s and logical
+    bytes/s variants) and judge wall-time rows::
+
+        python ... bench_hw_ratio.py judge --cpu logs/hw_cpu.json \
+            --dcu logs/hw_dcu.json --row "L32-stencil:6.6:0.155"
+
+    ``--row name:cuda_wall:kupl_wall`` is repeatable; the exit status is 1 if
+    any row violates ``kupl_wall <= cuda_wall * R_hw``.
+
+Throughput conventions (identical on both sides, so they cancel in ``R_hw``;
+absolute numbers use the same formulas as the QUDA-style dslash count):
+
+* one call applies the bare hopping sum to ``prod(local)/2`` target sites;
+* ``flops_per_site = 8 hops * 4 spin * 9 complex MAC * 8 flops = 2304``
+  (the gamma projection is add-only, identical on both sides and excluded);
+* ``logical_bytes_per_site`` = read source (12 complex) + write output
+  (12 complex) + gauge links (4 dirs * 9 complex): 960 B at c128, 480 B at
+  c64. The gauge working set is shared by neighbours, so this is a logical
+  intensity, not a DRAM counter.
+
+The coarse 33-tensor apply named in the task book is a second kernel; it needs
+a coarse operator and lands with the H1 harness (``logs/v20261214.txt`` §2).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import socket
+import statistics
+import sys
+import time
+from pathlib import Path
+
+#: flops per target site for the bare hopping sum (see module docstring).
+FLOPS_PER_SITE = 8 * 4 * 9 * 8
+#: complex numbers touched per target site: source 12 + output 12 + gauge 36.
+COMPLEX_PER_SITE = 12 + 12 + 4 * 9
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _resolve_library(backend: str) -> dict[str, object]:
+    """Record the native library actually loaded by the backend module."""
+    candidates = []
+    if backend == "cpu":
+        value = os.environ.get("PYQCU_KUPL_LIB")
+        if value:
+            candidates.append(Path(value))
+        candidates.append(Path(__file__).resolve().parents[3]
+                          / "cpp/kupl/qcu/libqcu.so")
+    else:
+        for name in ("PYQCU_DCU_LIB", "PYQCU_CUDA_LIB"):
+            value = os.environ.get(name)
+            if value:
+                candidates.append(Path(value))
+        candidates.append(Path(__file__).resolve().parents[3]
+                          / "pyqcu/cuda/libqcu.so")
+    for candidate in candidates:
+        if candidate.exists():
+            return {
+                "path": str(candidate.resolve()),
+                "sha256": _sha256(candidate),
+                "bytes": candidate.stat().st_size,
+            }
+    return {"path": None, "sha256": None, "bytes": None,
+            "candidates": [str(item) for item in candidates]}
+
+
+def _cpu_identity() -> dict[str, object]:
+    model = None
+    try:
+        for line in Path("/proc/cpuinfo").read_text(
+                encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                model = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    affinity = None
+    try:
+        affinity = len(os.sched_getaffinity(0))
+    except AttributeError:
+        pass
+    return {
+        "host": socket.gethostname(),
+        "platform": platform.platform(),
+        "cpu_model": model,
+        "cpu_count": os.cpu_count(),
+        "affinity_count": affinity,
+        "mpi_local_size": os.environ.get("SLURM_NTASKS_PER_NODE")
+        or os.environ.get("SLURM_STEP_NUM_TASKS"),
+    }
+
+
+def _device_identity(torch: object) -> dict[str, object]:
+    info: dict[str, object] = {"device_name": None, "device_count": None,
+                               "memory_bytes": None, "capability": None}
+    try:
+        if torch.cuda.is_available():  # type: ignore[attr-defined]
+            properties = torch.cuda.get_device_properties(0)  # type: ignore[attr-defined]
+            info.update(
+                device_name=torch.cuda.get_device_name(0),  # type: ignore[attr-defined]
+                device_count=torch.cuda.device_count(),  # type: ignore[attr-defined]
+                memory_bytes=int(properties.total_memory),
+                capability=f"{properties.major}.{properties.minor}",
+            )
+    except BaseException as error:  # noqa: BLE001 - identity only
+        info["error"] = f"{type(error).__name__}: {error}"
+    return info
+
+
+def _rank_origin(grid: tuple[int, ...], local: tuple[int, ...],
+                 rank: int) -> tuple[int, int, int, int]:
+    """This rank's origin in the global lattice (native rank order).
+
+    ``lattice_geometry.cpp`` maps ``rank = ((x*Gy + y)*Gz + z)*Gt + t`` with
+    ``t`` fastest, the same order ``pyqcu.tools.give_grid_index`` produces.
+    """
+    coordinate = [0, 0, 0, 0]
+    remainder = int(rank)
+    for axis in range(3, -1, -1):
+        coordinate[axis] = remainder % grid[axis]
+        remainder //= grid[axis]
+    return tuple(index * extent for index, extent
+                 in zip(coordinate, local))  # type: ignore[return-value]
+
+
+def _localize(field: object, origin: tuple[int, ...],
+              local: tuple[int, ...], *, compact_time: bool) -> object:
+    """Cut a global field down to this rank's slab.
+
+    The last four axes are ``x, y, z, t``; a parity-compact field carries
+    ``t/2`` there, so its time origin and length are halved as well.
+    """
+    cuts = [slice(None)] * (field.dim() - 4)  # type: ignore[attr-defined]
+    for axis in range(4):
+        start = origin[axis] // 2 if axis == 3 and compact_time \
+            else origin[axis]
+        length = local[axis] // 2 if axis == 3 and compact_time \
+            else local[axis]
+        cuts.append(slice(start, start + length))
+    return field[tuple(cuts)].contiguous()  # type: ignore[attr-defined]
+
+
+def _load_backend(backend: str) -> object:
+    if backend == "cpu":
+        from pyqcu.kupl import qcu
+        return qcu
+    from pyqcu.cuda import qcu
+    return qcu
+
+
+def measure(args: argparse.Namespace) -> int:
+    # OpenMP controls must exist before the KUPL library initializes.
+    os.environ["KUPL_OMP_THREADS"] = str(args.threads)
+    os.environ["OMP_NUM_THREADS"] = str(args.threads)
+    os.environ["OMP_DYNAMIC"] = "FALSE"
+
+    import pyqcu.cann as _torch
+    from pyqcu import lattice, tools
+    from pyqcu.cuda import QcuRuntime, define
+
+    torch = _torch.torch
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    rank, size = comm.Get_rank(), comm.Get_size()
+    grid = tuple(int(value) for value in args.grid)
+    if len(grid) != 4 or any(value <= 0 for value in grid):
+        raise SystemExit("--grid must contain four positive integers")
+    if int(torch.tensor(grid).prod()) != size:
+        raise SystemExit(f"--grid {grid} implies {int(torch.tensor(grid).prod())} "
+                         f"ranks but MPI size is {size}")
+    lattice_size = tuple(int(value) for value in args.lattice)
+    if len(lattice_size) != 4 or any(
+            value <= 0 or value % 2 for value in lattice_size):
+        raise SystemExit("--lattice must contain four positive even extents")
+    local = tuple(value // grid[axis]
+                  for axis, value in enumerate(lattice_size))
+    if any(value <= 0 or value % 2 for value in local):
+        raise SystemExit(f"grid {grid} does not split {lattice_size} into "
+                         "positive even local extents")
+
+    dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
+    device = torch.device("cpu")
+    if args.backend == "dcu":
+        index = args.device
+        if index == "auto":
+            # One process per DCU: take the launcher's local-rank variable,
+            # preferring the explicit QCU override. OMPI comes before
+            # SLURM_LOCALID because a batch shell exports SLURM_LOCALID=0 into
+            # every mpirun child, which would put all ranks on device 0.
+            index = int(os.environ.get("PYQCU_MPI_DEVICE_ID")
+                        or os.environ.get("OMPI_COMM_WORLD_LOCAL_RANK")
+                        or os.environ.get("SLURM_LOCALID") or 0)
+        device = torch.device(f"cuda:{index}")
+    element_bytes = 8 if args.dtype == "c64" else 16
+
+    # -- inputs: one global field per rank, then the local slab ------------
+    started = time.perf_counter()
+    full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(int(args.seed))
+        lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
+                                     seed=int(args.seed), verbose=False)
+    gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
+    # Spin/color-full point source at the origin, compact layout [2,4,3,...].
+    source_global = torch.zeros(
+        (2, 4, 3, *lattice_size[:3], lattice_size[3] // 2), dtype=dtype)
+    source_global[0, :, :, 0, 0, 0, 0] = 1.0 + 0.0j
+    origin = _rank_origin(grid, local, rank)
+    gauge = _localize(gauge_global, origin, local, compact_time=True).to(device)
+    source = _localize(source_global, origin, local,
+                       compact_time=True).to(device)
+    build_seconds = time.perf_counter() - started
+
+    runtime = QcuRuntime.from_lattice(
+        local, mass=float(args.mass), csw=1.0, atol=1.0e-6,
+        sigma=float(args.sigma), dtype=dtype, device=device, plan=0,
+        parity=0, seed=int(args.seed), verbose=0, grid=grid,
+        qcu_module=_load_backend(args.backend))
+    # Target parity 0 is fed by the odd-parity source block.
+    hop_source = source[1].contiguous()
+    output = torch.empty_like(hop_source)
+
+    def one_call(session: object) -> float:
+        if args.backend == "dcu":
+            torch.cuda.synchronize(device)
+        begin = time.perf_counter()
+        session("applyWilsonDslashQcu", output, hop_source, gauge)
+        if args.backend == "dcu":
+            torch.cuda.synchronize(device)
+        return time.perf_counter() - begin
+
+    with runtime.session(synchronize=True) as session:
+        for _ in range(int(args.warmup)):
+            one_call(session)
+        samples = [one_call(session) for _ in range(int(args.calls))]
+
+    # Global wall is the slowest rank's median: MPI kernels finish together.
+    local_median = float(statistics.median(samples))
+    local_min = float(min(samples))
+    global_median, global_min = comm.allreduce(local_median, op=MPI.MAX), \
+        comm.allreduce(local_min, op=MPI.MAX)
+    per_rank = comm.allgather({
+        "rank": int(rank),
+        "device_index": str(device),
+        "median_seconds": local_median,
+        "min_seconds": local_min,
+    })
+    sites_per_call = int(torch.tensor(local).prod()) // 2
+    total_sites = sites_per_call * size
+    flops_per_call = FLOPS_PER_SITE * total_sites
+    bytes_per_call = COMPLEX_PER_SITE * element_bytes * total_sites
+    record = {
+        "kind": "hw_ratio_measure",
+        "status": "PASS",
+        "backend": args.backend,
+        "entry": "applyWilsonDslashQcu",
+        "protocol": "QcuRuntime.session (one applyInit/applyEnd, sync per call)",
+        "lattice": list(lattice_size),
+        "local_lattice": list(local),
+        "grid": list(grid),
+        "mpi_size": size,
+        "dtype": args.dtype,
+        "threads": int(args.threads),
+        "calls": int(args.calls),
+        "warmup": int(args.warmup),
+        "seed": int(args.seed),
+        "mass": float(args.mass),
+        "kappa": runtime.kappa,
+        "gauge_sigma": float(args.sigma),
+        "source": {"kind": "point-full", "site": [0, 0, 0, 0],
+                   "parity": 0, "fed_by": 1},
+        "sites_per_call_total": total_sites,
+        "flops_per_site": FLOPS_PER_SITE,
+        "complex_per_site": COMPLEX_PER_SITE,
+        "wall_seconds": {
+            "median_rank0": local_median,
+            "min_rank0": local_min,
+            "global_median": float(global_median),
+            "global_min": float(global_min),
+            "samples_rank0": samples,
+        },
+        "per_rank": per_rank,
+        "flops_per_second": flops_per_call / float(global_median),
+        "logical_bytes_per_second": bytes_per_call / float(global_median),
+        "build_seconds": build_seconds,
+        "hardware": _cpu_identity(),
+        "device_index": str(device),
+        # Never probe torch.cuda on the CPU backend: the base PyPI torch in the
+        # compute-node environment calls cudaGetDeviceCount() through the DTK
+        # libcuda shim and segfaults (jobs 75745995/75745996).
+        "device": _device_identity(torch) if args.backend == "dcu" else {},
+        "library": _resolve_library(args.backend),
+        "env": {name: os.environ.get(name) for name in
+                ("OMP_NUM_THREADS", "KUPL_OMP_THREADS", "OMP_DYNAMIC",
+                 "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_CPUS_PER_TASK")},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    payload = json.dumps(record, indent=2, sort_keys=True)
+    if args.output and rank == 0:
+        path = Path(args.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(payload + "\n", encoding="utf-8")
+        temporary.replace(path)
+    if rank == 0:
+        print(payload)
+    return 0
+
+
+def judge(args: argparse.Namespace) -> int:
+    cpu = json.loads(Path(args.cpu).read_text(encoding="utf-8"))
+    dcu = json.loads(Path(args.dcu).read_text(encoding="utf-8"))
+    for name, record in (("cpu", cpu), ("dcu", dcu)):
+        if record.get("kind") != "hw_ratio_measure" or \
+                record.get("status") != "PASS":
+            raise SystemExit(f"{name} record is not a completed measurement")
+    for field in ("dtype", "lattice", "flops_per_site",
+                  "complex_per_site"):
+        if cpu.get(field) != dcu.get(field):
+            raise SystemExit(
+                f"records differ in {field}: cpu={cpu.get(field)!r} "
+                f"dcu={dcu.get(field)!r}; R_hw needs one configuration")
+    ratio_flops = float(dcu["flops_per_second"]) / float(
+        cpu["flops_per_second"])
+    ratio_bytes = float(dcu["logical_bytes_per_second"]) / float(
+        cpu["logical_bytes_per_second"])
+    ratio = ratio_bytes if args.ratio == "bytes" else ratio_flops
+    summary = {
+        "kind": "hw_ratio_judge",
+        "cpu": {"backend": cpu["backend"], "lattice": cpu["lattice"],
+                "grid": cpu["grid"], "threads": cpu["threads"],
+                "mpi_size": cpu["mpi_size"],
+                "flops_per_second": cpu["flops_per_second"],
+                "logical_bytes_per_second":
+                    cpu["logical_bytes_per_second"],
+                "wall_seconds_global": cpu["wall_seconds"]["global_median"],
+                "hardware": cpu["hardware"], "library": cpu["library"]},
+        "dcu": {"backend": dcu["backend"], "lattice": dcu["lattice"],
+                "grid": dcu["grid"], "threads": dcu["threads"],
+                "mpi_size": dcu["mpi_size"],
+                "flops_per_second": dcu["flops_per_second"],
+                "logical_bytes_per_second":
+                    dcu["logical_bytes_per_second"],
+                "wall_seconds_global": dcu["wall_seconds"]["global_median"],
+                "device": dcu["device"], "library": dcu["library"]},
+        "r_hw_flops": ratio_flops,
+        "r_hw_logical_bytes": ratio_bytes,
+        "r_hw_used": ratio,
+        "ratio_basis": args.ratio,
+        "rows": [],
+    }
+    failed = False
+    for row in args.row or ():
+        try:
+            name, cuda_wall, kupl_wall = row.split(":", 2)
+            cuda_value, kupl_value = float(cuda_wall), float(kupl_wall)
+        except ValueError:
+            raise SystemExit(
+                f"--row {row!r} must be NAME:CUDA_WALL:KUPL_WALL") from None
+        limit = cuda_value * ratio
+        passed = kupl_value <= limit
+        failed = failed or not passed
+        summary["rows"].append({
+            "name": name, "cuda_wall": cuda_value, "kupl_wall": kupl_value,
+            "limit": limit, "margin": limit - kupl_value,
+            "verdict": "PASS" if passed else "FAIL",
+        })
+    payload = json.dumps(summary, indent=2, sort_keys=True)
+    if args.output:
+        path = Path(args.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(payload + "\n", encoding="utf-8")
+        temporary.replace(path)
+    print(payload)
+    return 1 if failed else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    measure_parser = subparsers.add_parser(
+        "measure", help="run the dslash microbenchmark on this rank set")
+    measure_parser.add_argument("--backend", choices=("cpu", "dcu"),
+                                required=True)
+    measure_parser.add_argument("--lattice", nargs=4, type=int,
+                                default=(16, 16, 16, 32),
+                                help="global lattice (default 16 16 16 32)")
+    measure_parser.add_argument("--grid", nargs=4, type=int,
+                                default=(1, 1, 1, 1),
+                                help="MPI process grid; product must equal "
+                                     "the MPI size")
+    measure_parser.add_argument("--threads", type=int, default=4,
+                                help="OpenMP threads per rank (<=4 per the "
+                                     "cluster rule)")
+    measure_parser.add_argument("--dtype", choices=("c64", "c128"),
+                                default="c64")
+    measure_parser.add_argument("--calls", type=int, default=20)
+    measure_parser.add_argument("--warmup", type=int, default=3)
+    measure_parser.add_argument("--mass", type=float, default=0.05)
+    measure_parser.add_argument("--sigma", type=float, default=0.12)
+    measure_parser.add_argument("--seed", type=int, default=42)
+    measure_parser.add_argument("--device", default="auto",
+                                help="DCU device for --backend dcu; auto uses "
+                                     "PYQCU_MPI_DEVICE_ID or SLURM_LOCALID")
+    measure_parser.add_argument("--output", type=Path)
+    measure_parser.set_defaults(function=measure)
+
+    judge_parser = subparsers.add_parser(
+        "judge", help="combine records and judge kupl_wall <= cuda_wall*R_hw")
+    judge_parser.add_argument("--cpu", type=Path, required=True)
+    judge_parser.add_argument("--dcu", type=Path, required=True)
+    judge_parser.add_argument("--ratio", choices=("flops", "bytes"),
+                              default="flops")
+    judge_parser.add_argument("--row", action="append", default=[],
+                              metavar="NAME:CUDA_WALL:KUPL_WALL")
+    judge_parser.add_argument("--output", type=Path)
+    judge_parser.set_defaults(function=judge)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "measure":
+        if args.calls <= 0:
+            raise SystemExit("--calls must be positive")
+        if args.warmup < 0:
+            raise SystemExit("--warmup must be nonnegative")
+        if args.threads <= 0:
+            raise SystemExit("--threads must be positive")
+    return int(args.function(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
