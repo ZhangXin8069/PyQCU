@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cerrno>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -1381,16 +1382,47 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
   // Setup probes size their inner solves independently of the outer solve's
   // --max-iter: a production coarse level needs more iterations than a small
   // benchmark, and a stray small cap used to abort the L32 build (H3).
+  //
+  // The value changes the inner solve's iteration count and therefore its
+  // number of MPI reductions, so every rank must agree.  Parse locally, then
+  // reduce before any builder collective: a malformed value on one rank must
+  // fail on all of them instead of hanging the others in global_norm2.
   int nv_max_iter = -1;
+  int nv_max_iter_valid = 1;
   if (const char *text = std::getenv("KUPL_MG_NV_MAX_ITER");
       text != nullptr && *text != '\0') {
     char *end = nullptr;
+    errno = 0;
     const long requested = std::strtol(text, &end, 10);
-    if (end == text || *end != '\0' || requested < 1) {
-      throw std::invalid_argument(
-          "KUPL_MG_NV_MAX_ITER must be a positive integer");
+    if (end == text || *end != '\0' || requested < 1 ||
+        errno == ERANGE ||
+        requested > static_cast<long>(std::numeric_limits<int>::max())) {
+      nv_max_iter_valid = 0;
+    } else {
+      nv_max_iter = static_cast<int>(requested);
     }
-    nv_max_iter = static_cast<int>(requested);
+  }
+  if (geometry_.size > 1) {
+    int value_min = 0;
+    int value_max = 0;
+    int valid_min = 0;
+    MPI_Allreduce(&nv_max_iter, &value_min, 1, MPI_INT, MPI_MIN,
+                  geometry_.comm);
+    MPI_Allreduce(&nv_max_iter, &value_max, 1, MPI_INT, MPI_MAX,
+                  geometry_.comm);
+    MPI_Allreduce(&nv_max_iter_valid, &valid_min, 1, MPI_INT, MPI_MIN,
+                  geometry_.comm);
+    if (valid_min == 0) {
+      throw std::invalid_argument(
+          "KUPL_MG_NV_MAX_ITER must be a positive integer on every rank");
+    }
+    if (value_min != value_max) {
+      throw std::invalid_argument(
+          "KUPL_MG_NV_MAX_ITER must agree across ranks");
+    }
+  } else if (nv_max_iter_valid == 0) {
+    throw std::invalid_argument(
+        "KUPL_MG_NV_MAX_ITER must be a positive integer");
   }
   if (geometry_.rank == 0 && env_enabled("KUPL_MG_DEBUG")) {
     const char *raw = std::getenv(kNvBuilderEnv);
