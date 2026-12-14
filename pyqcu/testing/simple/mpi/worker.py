@@ -439,7 +439,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 gauge.detach().cpu().numpy())
         _gauge_patch_path = None
         if ((int(getattr(args, "stout_nstep", 0)) == 0 or _stout_already)
-                and gauge_path.suffix.lower() in (".h5", ".hdf5")):
+                and gauge_path.suffix.lower() in (".h5", ".hdf5", ".lime")):
+            # LIME patches are read directly from the file by
+            # _lime_gauge_patch; the old MPI gather path overflows the 2^31
+            # byte pickled-gather limit at L48 (~3 GB gauge) with MPI_ERR_ARG.
             _gauge_patch_path = gauge_path
         in_run_assets, in_run_stats = build_in_run_mg_assets(
             _in_run_gauge, args.lat, args.grid, local_lattice, coordinate,
