@@ -119,11 +119,19 @@ run best_mg_c64 "$PY" "${COMMON[@]}" \
     --report "$OUT/best_mg_c64.json"
 fi
 
+if [ "${USE_FINE64:-1}" = "1" ]; then
 PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1 \
     run best_mg_c128 "$PY" "${COMMON[@]}" \
     --dtype c128 --atol 1e-8 --acceptance-atol 1e-8 \
     "${MG_COMMON[@]}" --build-batch-size "${BUILD_BATCH_SIZE_C128:-2}" \
     --report "$OUT/best_mg_c128.json"
+else
+PYQCU_MG_COARSE_C64=1 \
+    run best_mg_c128 "$PY" "${COMMON[@]}" \
+    --dtype c128 --atol 1e-8 --acceptance-atol 1e-8 \
+    "${MG_COMMON[@]}" --build-batch-size "${BUILD_BATCH_SIZE_C128:-2}" \
+    --report "$OUT/best_mg_c128.json"
+fi
 
 QUDA_COMMON=(
     -B "$REPO/pyqcu/testing/quda/benchmark_quda_lime_mpi.py"
