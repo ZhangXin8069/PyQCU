@@ -56,3 +56,14 @@
 | 75778667 L8 solve A/B | 1 task×4 CPU，gres 1 | ~2 min |
 
 全部作业已结束，`squeue -u $USER` 为空。
+
+## 4. CUDA 侧 L8 构建尝试（失败，CUDA builder 自身）
+
+作业 75779006：`kupl_multigrid.py --build-device cuda`（1 rank/1 DCU，
+c128、mass -0.277、dof 12 12、mg 2 2 2 2、nv3）——
+`RuntimeError: CUDA C++ stencil Galerkin error 4.504e+00`。
+该路径是 CUDA 自带的 builder（`cxx-null-vector+periodic-overlap-patch`），
+其 Galerkin 门在此 L8 配置下不通过；属 CUDA builder 的配置/路径问题，
+与 KUPL 无关。**L8 实时对照继续使用 CUDA solve 案例（§1）**；
+若需要 setup 的 CUDA 对照，应改用 CUDA 官方配置（如 mg-grid 4 或
+其 native 行），列后续。
