@@ -8,6 +8,8 @@
 because a default ``torch.Tensor([...])`` is float32 and rounds the coefficient
 by about ``2**-27``.
 """
+from __future__ import annotations
+
 import torch
 import numpy as np
 import math

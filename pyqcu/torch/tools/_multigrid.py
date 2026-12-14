@@ -5,6 +5,8 @@ BiCGStab used by the legacy hierarchy.  The functions assume the parity or
 full-field layouts documented in :mod:`pyqcu.torch.dslash`; they do not own a
 hierarchy lifecycle (that is :class:`pyqcu.torch.solver.LegacyMultigrid`).
 """
+from __future__ import annotations
+
 import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union

@@ -1,0 +1,92 @@
+# refer/huzc — PyQCU vs PyQUDA 生产性能对照
+
+本目录原先只保存外部提供的两张 PyQUDA 参考脚本（`main_pion_C2.py`、
+`quda_mg.py`，来源与依赖保持原样，未修改）。本任务在此新增**昆山超算
+DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚本。
+
+## 文件
+
+| 文件 | 作用 |
+|---|---|
+| `main_pion_C2.py` / `quda_mg.py` | 外部参考：PyQUDA multigrid → pion 两点关联函数。保留来源名称，不作为本库构建或测试入口。 |
+| `bench_pyqcu_pyquda.py` | **编排器**：同一条 LIME、同一个源，分别调用两侧官方生产入口，解析报告、计时、做 PASS/FAIL 门与 ABBA 复测。 |
+| `prestout_lime.py` | 可选的预 smearing：用 PyQCU 的 QUDA 对齐 stout 核把 LIME 规范场 smearing 一次并写回 LIME，供两侧读取同一份 smearing 场。 |
+| `run_kunshan_bench.sh` | Slurm 提交入口（`sweep24`/`abba24`/`abba24_both`/`sweep32`/`abba32`/`l32_c128`/`mixed_bicg`/`l48`）。 |
+| `srun_mpi_wrapper.sh` | **批量作业内多 rank 必需**：把 OpenMPI 风格调用翻译成 `srun --mpi=pmix --ntasks=N --cpu-bind=cores`，避免 batch step 单 CPU cpuset 把所有 rank 绑到 CPU 0。 |
+| `probe_mixed_precision.sh` | L24 4-rank 混合精度补测：two-stage c128（`PYQCU_MG_COARSE_C64=1` + in-run c64 粗层，无需 cache）→ 纯 c128 2-level MG。 |
+| `run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 全精度 vs G40 混合精度（`PYQCU_CLOVER_BISTABCG_MIXED=1`）。 |
+| `run_kunshan_l24_extra.sh` | L24 4-rank：standalone c64/c128 BiCGStab、two-stage in-run、c128 MG（omp1）与 L32 c128 重跑。 |
+| `probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针。 |
+| `reparse_summary.py` | 用最终解析器重读已有 `report.json` 并重写 `summary.json`/`summary.md`。 |
+| `smoke_kunshan.sh` / `smoke_quda.sh` | 1 卡冒烟（PyQCU / QUDA-only）。 |
+
+两侧调用的官方入口（不复制物理实现）：
+
+- PyQCU：`pyqcu/testing/simple/mpi/solve_case.py`（`--backend cuda`，
+  python3.8 + DTK torch）。
+- PyQUDA：`pyqcu/testing/quda/benchmark_quda_lime_mpi.py`
+  （python3.9 + cupy + PyQUDA 0.10.51）。
+
+## 最短用法
+
+```bash
+# 登录节点：准备规范点源（本任务已生成 L24/L32 两份）
+python3 - <<'PY'
+import h5py, numpy as np
+lat=(24,24,24,64)
+src=np.zeros((4,3,*lat),dtype=np.complex128)
+src[:,:,0,0,0,0]=1.0
+with h5py.File("data/tmp/kunshan-bench/source_point_24x24x24x64_c128.h5","w") as h:
+    h.create_dataset("data",data=src)
+PY
+
+# 1 卡冒烟
+sbatch refer/huzc/smoke_kunshan.sh
+
+# 4 卡全候选 sweep（L24x64）
+BENCH_RANKS=4 PHASE=sweep24 sbatch --gres=dcu:4 --ntasks=4 \
+    --cpus-per-task=4 refer/huzc/run_kunshan_bench.sh
+
+# 单 rank c128 BiCGStab：均匀 double vs PyQCU/QUDA 混合精度
+BENCH_RANKS=1 PHASE=mixed_bicg sbatch --gres=dcu:1 --ntasks=1 \
+    --cpus-per-task=4 refer/huzc/run_kunshan_bench.sh
+
+# 混合精度补测（c64 cache + two-stage + 纯 c128 MG）
+sbatch refer/huzc/probe_mixed_precision.sh
+
+# 最佳配置 ABBA 复测
+BENCH_RANKS=4 PHASE=abba24 QCU_BEST=fgmres_l1_post20_c64 \
+    QUDA_BEST=mg_n6_post8_c64 \
+    sbatch --gres=dcu:4 --ntasks=4 --cpus-per-task=4 \
+    refer/huzc/run_kunshan_bench.sh
+```
+
+产物在 `data/tmp/kunshan-bench/<lattice>/r<ranks>/<phase>/`：
+`summary.json`、`summary.md`、每次运行的 `report.json`、`stdout.txt`、
+`stderr.txt`，以及 PyQCU 的 `solution.h5`。
+
+## 判据
+
+- 两侧读**同一条 LIME**（summary 记录 sha256）和**同一个源 HDF5**；当前主表是
+  **raw LIME、无 stout smearing**（报告 `stout.nstep=0`），t 方向反周期
+  （`--t-boundary -1`，报告 `boundary_phase=[1,1,1,-1]`）。
+- 同质量、同 csw、同精度/容差（c64 1e-6，c128 1e-8）。
+- 精度口径：QUDA c128 MG 默认混合（double 外层 + single MG），
+  `bicg_c128_mixed` 用 `--sloppy-precision single`；PyQCU c128 BiCG
+  默认均匀 double，`bicg_c128_mixed` 用 `PYQCU_CLOVER_BISTABCG_MIXED=1`
+  （**仅 standalone `applyCloverBistabCgQcu` 入口、仅单 rank**，多 rank
+  自动回退 full c128；`solve_case` MG entry 不读该变量）；4-rank 混合用
+  `two_stage_c128` + `PYQCU_MG_COARSE_C64=1`（in-run c64 粗层，无需 cache）。
+- standalone QCU benchmark 对 c64 的独立残差放宽到 2.44140625e-4；本任务
+  仍按严格门 `≤1.05×tol` 判定（其 c64 真残差 6.575e-5 记 FAIL）。
+- 每侧报告自己的真残差；`true_residual <= 1.05 × tol` 才是 PASS。
+- Solve median 是每个 steady 样本的 max-rank 墙钟再取中位数，**不含**
+  gauge/Clover/MG setup；end-to-end 是子进程墙钟，含启动、读场、setup。
+- c64 与 c128 的行不能当作“精度等价”的加速比。
+
+## 环境
+
+见 `skills/pyqcu-env-kunshan/SKILL.md`。要点：PyQUDA 用
+`$PYQUDA_VENV/bin/python`（无 torch），PyQCU 用
+`/public/home/jiangxy_1/.venv/bin/python`（有 DTK torch）；登录节点无 DCU，
+设备运算必须 `sbatch kshdnormal`。

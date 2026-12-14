@@ -5,6 +5,8 @@ The kernel projects the weighted staple sum onto SU(3) and updates the links;
 As with stout, the parallel halo is handled by the public wrapper, not by the
 kernel.
 """
+from __future__ import annotations
+
 import numpy as np
 import torch
 import mpi4py.MPI as MPI

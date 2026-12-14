@@ -5,6 +5,7 @@ form is ``[E=12, x, y, z, t]`` with spin-major index ``spin * 3 + color``.
 The legacy parity helpers group sites with ``(x + y + z) % 2 == 0/1`` and
 compact the time axis, so an eo/oe/ee/oo block is ``[E, x, y, z, t // 2]``.
 """
+from __future__ import annotations
 
 import torch
 import numpy as np
