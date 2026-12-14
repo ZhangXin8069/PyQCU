@@ -181,7 +181,7 @@ case "$PHASE" in
             --mass -0.277 --csw 1.160920226 --t-boundary -1 \
             --ranks "$BENCH_RANKS" --grid-mode t --mode abba --cycles 2 \
             --qcu-configs "${QCU_BEST_C128:-bicg_c128}" \
-            --quda-configs "${QUDA_BEST_C128:-mg_n6_post8_c128}" \
+            --quda-configs "${QUDA_BEST_C128:-bicg_c128_mixed}" \
             --qcu-gauge-direct --qcu-source-direct \
             --warmup "$WARMUP" --repeat "${REPEAT32:-2}" \
             --notes "raw LIME, point source [0,0,0,0], t=-1, ABBA c128 best pair"
