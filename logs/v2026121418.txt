@@ -87,6 +87,27 @@ MG 多出的构建是一次性成本（可缓存），但在该床上即使摊�
 - 另：MG 还需一次性 setup（快速配方 959.5 s，通用构建；native 重测
   进行中但已超历史时长，另行排查），缓存可复用。
 
+## 4.1 L24 native setup 复测：stencil 慢约 3×（待二分定位）
+
+- 作业 75789520（1 节点 / 8 task / 4 CPU，native 规范库，快速配方）：
+  null 阶段 ~6 min 正常；**stencil 阶段约 31 min**（历史同配方
+  10.5 min），随后 `--max-iter 10` 的求解按 fail-closed 契约中止
+  （`legacy Clover-MG did not reach the full true residual`，
+  MPI_ABORT errorcode 2），缓存未写出（文件仅 29 KB vs 历史 985 MB）。
+- 结论：**L24 native+投影组合的 stencil 比历史通用构建慢约 3×**。
+  这是真实回退信号（进程 4 线程满载、I/O=0，排除 I/O 等待）。
+- 待定位：L16 8-rank、dof 12 20 的三库二分（作业 75795748）：
+  - `libqcu_proj_base.so`：投影改动前、通用构建；
+  - `libqcu_native_off.so`：投影改动后、通用构建；
+  - `libqcu_native_on.so`：投影改动后、native 构建；
+  三者同配置各跑一次并开 `KUPL_MG_STENCIL_PROFILE`，比较
+  builder/stencil 秒数与分段占比，确定是投影改动还是 native 构建
+  在 L24 规模上引入回退。bisect 结果出来前，**不改默认构建、
+  不重跑 L24**。
+- 注意：投影改动在 L8 单 rank（E=20）与 2 节点 2 rank（E=20）上都
+  是正向或中性；L24 的 null vector 步长/粗层规模不同，可能触发
+  新循环的跨步访存劣势。
+
 ## 5. 资源
 
 - 本节 L8 A/B 在登录节点完成（OMP=4、单 rank、单次，合计 <1 s
