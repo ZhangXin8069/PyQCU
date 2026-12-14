@@ -956,6 +956,18 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   dslash ~32%、`even_window_clear` ~10.7%（纯清零，可直接消除）、
   project/write 合计 <1%。优化顺序：窗口清零 → inverse 应用
   向量化/列批处理 → tagged/增量探针。
+- **L8 快速迭代床（用户 2026-12-14 指定）**：L24 构建压力过大，
+  快速迭代统一用 L8（8³×16），每次同作业跑 CUDA-QCU 实时对照；
+  L24/L32 只作生产实测。L8 生产配置：构建 4.72 s、求解 1.27e-7；
+  对照用良态质量 0.05 的 solve A/B（KUPL 36 it/0.296 s vs CUDA
+  48 it/0.022 s，13.5× < R_hw 23.52）。mass -0.277 的 plain
+  BiStabCG 在 CUDA 侧近临界停滞，不作对照点。见
+  `logs/v2026121413.txt`。
+- **热路径 getenv 审计**：`compute_dslash_site` 与 wide 粗算子的
+  `neighbor_view`/pack 曾在每站点调用 `std::getenv`；改为函数内
+  `static const bool` 后 L8 构建 −12.1%、求解 −7.3%，coarse c64
+  −2.7%、c128 −8.7%，数值不变。新代码的热路径禁止每站点
+  `getenv`/重复解析。
 - **AC9R NUMA 口径**（同日志）：节点 32 核 = 4 NUMA×8，调度器
   4-CPU cpuset 天然 NUMA 对齐；最优绑定
   `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`
