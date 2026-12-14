@@ -1234,6 +1234,16 @@ sbatch refer/huzc/probe_mixed_precision.sh
 # L32 c128 BiCGStab 单臂重跑
 BENCH_RANKS=4 PHASE=l32_c128 sbatch --gres=dcu:4 --ntasks=4 \
     --cpus-per-task=4 refer/huzc/run_kunshan_bench.sh
+# L24/L32 6 格矩阵（L32 可拆 CELLS="raw:point raw:wall raw:laplace"）
+sbatch refer/huzc/run_kunshan_matrix.sh l24
+CELLS="raw:point raw:wall raw:laplace" sbatch refer/huzc/run_kunshan_matrix.sh l32
+# ABBA 最佳对（L24/L32）
+BENCH_RANKS=4 PHASE=abba24_both sbatch --gres=dcu:4 --ntasks=4 --cpus-per-task=4 refer/huzc/run_kunshan_bench.sh
+BENCH_RANKS=4 PHASE=abba32_both sbatch --gres=dcu:4 --ntasks=4 --cpus-per-task=4 refer/huzc/run_kunshan_bench.sh
+# L48 grid [2,1,1,4]：仅 PyQCU c128 MG（无 fine64）
+SKIP_MG_C64=1 ONLY_PYCU_MG=1 USE_FINE64=0 sbatch refer/huzc/run_kunshan_best_mg_l48_grid214.sh
+# 1/2/4-rank 的 2-rank 档
+sbatch refer/huzc/run_kunshan_2rank.sh
 ```
 
 产物：`data/tmp/kunshan-bench/<lattice>/r<ranks>/<phase>/summary.json`、
@@ -1249,7 +1259,8 @@ BENCH_RANKS=4 PHASE=l32_c128 sbatch --gres=dcu:4 --ntasks=4 \
 | `refer/huzc/run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 full vs G40 mixed（`PYQCU_CLOVER_BISTABCG_MIXED=1`） |
 | `refer/huzc/run_kunshan_l24_extra.sh` | L24 4-rank standalone c64/c128、two-stage in-run、c128 MG（omp1）、L32 c128 重跑 |
 | `refer/huzc/probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针 |
-| `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测 |
+| `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` / `run_kunshan_best_mg_l48_grid214.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测；L48 grid214 脚本含 `ONLY_PYCU_MG`/`SKIP_MG_C64`/`USE_FINE64`/`BUILD_BATCH_SIZE*` 开关 |
+| `refer/huzc/run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（1/2/4-rank 覆盖） |
 | `refer/huzc/run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照 |
 | `refer/huzc/make_point_source.py` / `make_laplace_eigen_source.py` | point/wall 源与 refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12、t0、spin0、ncv 300） |
 | `refer/huzc/run_kunshan_sources_stout_l24_l32.sh` / `run_kunshan_eigen_l24_l32.sh` | wall、stout 1×0.125 LIME、laplace-eigen 输入准备 |
