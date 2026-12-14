@@ -184,5 +184,14 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   2×2×2 网格的 z 邻居同 node）。并发 srun step 共享 CPU；并发时
   禁用 `OMP_PROC_BIND` 并加 `KUPL_ALLOW_OVERSUBSCRIBE=1`。默认排布：
   同一作业先跑 CUDA-QCU（4 DCU，~1–2 min）再跑 KUPL（全 32 CPU）。
+- **L24 快速配方已跑通（`logs/v2026121411.txt` §5）**：生产 gauge、
+  8 rank、c64、dof 12 20、mg 4×4×4×4，`--nv-iters 2 --nv-tol 0.05`
+  → 分层缓存 **PASS、setup 959.55 s（16.0 min）**，985 MB ranked
+  cache；null 阶段 ~5.5 min（20 列、每列 2 趟、median 32 次内层
+  迭代，约 5× 加速）。stencil+Galerkin+export 现为最大阶段
+  （~10.5 min）。建后 `--max-iter 10` 的求解未达真残差门（驱动
+  MPI_ABORT，非构建失败）。**下一步**：(a) 用完整求解（max-iter 100、
+  atol 1e-6）验证快速配方的粗空间质量；(b) stencil 的 tagged/增量
+  优化；(c) 同配方上 L32 收口。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

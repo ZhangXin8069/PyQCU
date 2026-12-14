@@ -937,10 +937,14 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
 - 优化路径：null 向量列批处理（对齐 CUDA `give_null_vecs_mt`）、
   tagged/增量 stencil。验收：L24 build 进入 CUDA 同量级
   （86.6–269 s），L32 收口（对照 137.5 s c128）。
-- **L24 实测（2026-12-14）**：8 rank×4 线程（32 CPU、最优 NUMA
-  绑定）构建 27 min 未完成（`logs/v2026121411.txt`）；历史
-  32-rank 493.6 s，builder 按 rank-local 体积缩放（8 rank 每 rank
-  体积 8×）→ 预期 ≈65 min。**L24 快速迭代前必须先做列批处理**。
+- **L24 实测（2026-12-14）**：生产配方（nv3/1e-2）8 rank×4 线程
+  构建 27 min 未完成；`KUPL_MG_DEBUG=1` 显示每列 3 趟 ~520 次内层
+  BiCGStab 迭代（median 205），如 `logs/v2026121411.txt` 所示。
+  **快速配方 `--nv-iters 2 --nv-tol 0.05` 已跑通**：null ~5.5 min
+  （每列 2 趟、median 32 次，约 5× 加速），完整分层缓存 PASS、
+  `setup_seconds=959.55 s`（16.0 min，985 MB ranked cache）；
+  stencil+Galerkin+export 现为最大阶段（~10.5 min）。质量门（完整
+  求解迭代数/真残差 vs 生产基）仍待验证。
 - **AC9R NUMA 口径**（同日志）：节点 32 核 = 4 NUMA×8，调度器
   4-CPU cpuset 天然 NUMA 对齐；最优绑定
   `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`
