@@ -216,7 +216,9 @@ mpirun [OpenMPI options] -np <ranks> \
 | `--write-coarse-cache` | 无 | 单 rank 导出缓存 |
 | `--build-device` | `cpu` | `cpu/cuda` |
 | `--no-deflate` | 关闭 | 禁用初始 coarse correction |
-| `--outer` | `fgmres` | 外层模式字：`fgmres` 写 `_MG_MODE_FGMRES_`(1)（右预条件 FGMRES(10)+MR，**2026-12-07 起默认**：L24x64 2 rank 2 次迭代 / 0.20 s，比 QUDA MG 0.257 s 快 1.29×），`default` 是同一求解器的历史拼写（`params[54]=0`），`ca-gcr` 写 `_MG_MODE_CA_GCR_`(8)（块 GCR，`ca_gcr_solve()`，每外层迭代 4 个方向 + 4×4 Gram 解；同问题 12 方向 / 1.40 s）。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。Chebyshev/W-F-K/BiCGStabL/CG 由 C++ 门拒绝 |
+| `--outer` | `default` | 外层模式字（与 CUDA worker 对齐）：`default` 写 0（零字 → C++ 回填 FGMRES(10)\|MR\|post20，pre=0）；`fgmres` 写 `FGMRES\|MR`（3）；`ca-gcr` 写 `CA_GCR\|MR`（10，块 GCR，每外层迭代 4 方向 + 4×4 Gram 解）。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。Chebyshev/W-F-K/BiCGStabL/CG 由 C++ 门拒绝 |
+| `--mu-pre` | 省略 | MR pre 步数（params[56]，CUDA `_MG_MU_PRE_`）：省略写 0（显式模式为 4，零字为 0）；0 写 -1（关闭 pre，CUDA worker 哨兵）；正值按原值 |
+| `--mu-post` | 省略 | MR post 步数（outer-mode bits 16..23，N+1 编码）：省略不写（零字→20，显式→0）；给定 0..254 显式编码，`--outer default` 时同时写出隐含的 FGMRES\|MR 位 |
 | `--verbose` | 关闭 | 运行时 verbose |
 | `--verbose-build` | 关闭 | 粗算子构建 verbose |
 | `--local-stencil` | 关闭 | local stencil builder |

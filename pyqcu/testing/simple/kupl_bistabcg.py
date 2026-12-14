@@ -319,7 +319,12 @@ def main(argv=None) -> int:
     parser.add_argument("--gauge-h5", default=None,
                         help="pre-smeared HDF5 gauge [3,3,4,x,y,z,t]; each "
                              "rank reads only its own spatial slab")
-    parser.add_argument("--source", default=None)
+    parser.add_argument("--source", default=None,
+                        help="source field; an HDF5 [4,3,x,y,z,t] file is "
+                             "read per rank slab for multi-rank runs "
+                             "(same field as kupl_multigrid.py --source); "
+                             "omitted on multi-rank = the same global "
+                             "load_source(None, seed) default as MG")
     parser.add_argument("--source-eig", default=None,
                         help="Laplacian eigenvector .npy [3,Lx,Ly,Lz]; inject "
                              "it spin-diagonally at --source-t into the "
@@ -441,8 +446,43 @@ def main(argv=None) -> int:
         source_local = (
             rng.standard_normal((4, 3, *local_lattice))
             + 1j * rng.standard_normal((4, 3, *local_lattice))).astype(dtype)
+    elif args.source is not None:
+        # B4: multi-rank --source HDF5 reads only this rank's slab, the same
+        # convention as kupl_multigrid.py::_read_local_slab (last four axes
+        # are the lattice).  Single-rank non-HDF5 inputs keep the old path.
+        source_path = resolve_path(
+            args.source, resolve_path(None, args.source))
+        if source_path.suffix.lower() in (".h5", ".hdf5"):
+            import h5py
+            spatial = tuple(
+                slice(int(local_starts[axis]),
+                      int(local_starts[axis] + local_lattice[axis]))
+                for axis in range(4))
+            with h5py.File(source_path, "r") as handle:
+                dataset = handle["data"]
+                expected = (4, 3, *lattice)
+                if tuple(dataset.shape) != expected:
+                    raise ValueError(
+                        f"--source expects {expected}, got {tuple(dataset.shape)}")
+                source_local = np.ascontiguousarray(
+                    dataset[(slice(None), slice(None), *spatial)],
+                    dtype=dtype)
+        elif size > 1:
+            parser.error("multi-rank --source must be an HDF5 file")
+        else:
+            source_local = load_source(args.source, lattice, args.seed, dtype)
     elif size > 1:
-        parser.error("multi-rank runs require --source-eig or --source-random")
+        # Same global default source as kupl_multigrid.py (the full field
+        # from load_source(None, lattice, seed, dtype) sliced to this rank's
+        # slab), so a multi-rank BiCGStab vs MG comparison is same-source
+        # without an extra file.
+        source_full = load_source(None, lattice, args.seed, dtype)
+        slices = (slice(None), slice(None)) + tuple(
+            slice(int(local_starts[axis]),
+                  int(local_starts[axis] + local_lattice[axis]))
+            for axis in range(4))
+        source_local = np.ascontiguousarray(source_full[slices])
+        del source_full
     else:
         source_local = load_source(args.source, lattice, args.seed, dtype)
     source = qcu_fermion_to_kupl(source_local)

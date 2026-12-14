@@ -1,0 +1,69 @@
+# 2026-12-15 §7-B4 同源 A/B 驱动与 §7-B3 L16 参数对齐扫描
+
+## 0. 结论
+
+- **B4 完成**：`kupl_bistabcg.py` 现支持多 rank `--source <HDF5>`（按 rank
+  读局部 slab，与 `kupl_multigrid.py::_read_local_slab` 同一约定：最后四轴
+  为格点），也支持多 rank 省略 `--source` 时生成与 MG 驱动**同一全局默认
+  源**（`load_source(None, lattice, seed=42, dtype)` 全量生成后按本 rank
+  slab 切片）。配合两端默认同一 identity gauge，BiCGStab 与 MG 可做严格
+  同 gauge/同源/同 dtype/同 atol 的 A/B。
+- **驱动 CLI 与 CUDA worker 对齐**（`kupl_multigrid.py`）：`--mu-pre` /
+  `--mu-post` 改为 `None` 哨兵语义（省略不写；`--mu-pre 0` 写 -1 表示零步
+  pre；`--mu-post N` 写 N+1，且 `--outer default` 时同时写出零字隐含的
+  `FGMRES|MR` 位）；`--outer fgmres` 写 `FGMRES|MR`(3)、`ca-gcr` 写
+  `CA_GCR|MR`(10)，不再写缺 MR 位的裸位（CUDA 下裸 FGMRES 位是 CG 平滑器）。
+- **L16 8-rank 同源 A/B（identity gauge、c64、mass 0.05、csw 1.160920226、
+  atol 1e-6、默认 seed-42 全局随机源、grid 2 2 2 1、缓存复用）**：
+
+  | 求解/配置 | 外层 | 粗层 | solve wall | 真残差 | 状态 |
+  |---|---:|---:|---:|---:|---|
+  | plain BiCGStab | 55 it | — | **1.122 s** | 7.803e-07 | PASS |
+  | MG 零字（pre0 post20）ctol 1e4 | 8 | 136 (17/V) | 2.368 s | 5.199e-07 | PASS |
+  | MG 零字（pre0 post20）ctol 1e9 | 8 | 64 (8/V) | **2.226 s** | 5.331e-07 | PASS |
+  | MG pre0 post10 ctol 1e9 | 14 | 112 (8/V) | 2.522 s | 5.272e-07 | PASS |
+  | MG pre0 post8 ctol 1e9 | 17 | 136 (8/V) | 2.499 s | 3.992e-07 | PASS |
+  | MG pre0 post6 ctol 1e9 | 20 | 160 (8/V) | 2.787 s | 4.628e-07 | PASS |
+  | MG pre0 post8 ctol 1e4 | 16 | 312 (19.5/V) | 3.111 s | 7.563e-07 | PASS |
+  | MG pre0 post0 ctol 1e9 | 274 | 96 (12 apps) | 3.620 s | 7.816e-07 | PASS |
+  | MG `--outer fgmres`（pre4 post0） | 28 | 472 (16.9/V) | 3.671 s | 7.534e-07 | PASS |
+
+  判读：
+  - `ctol 1e9` 使粗层目标放宽到 `0.5·||rhs||` 量级，粗层在首段 8 步后即
+    达标（17→8 次/V-cycle），零字配置 2.368→2.226 s（−6%），残差同带 PASS。
+  - **post-smoothing 步数与外层迭代数强耦合**：post20 需 8 次外层、post10
+    需 14 次、post8 需 17 次、post6 需 20 次；总 fine apply 次数几乎不变
+    （179/172/174/164），所以 L16 identity 良态算子上 mu_post 扫描的墙钟
+    几乎持平（2.23–2.79 s）。**该床上的瓶颈是 fine dslash 总量
+    （~9.2–9.6 ms/次），不是粗层 Krylov**；L16 该床 BiCGStab 仅 55 it，
+    MG 仍慢于 BiCGStab（0.47–0.50×），**不能作为加速比判据床**——需 L24
+    近临界生产算子（B5）。
+  - **门控真实触发验证（A5 附带证据）**：`pre0 post0 ctol1e9`（预条件器
+    只剩纯粗修正，变弱）在 12 次应用后门控锁存（2 个 6 步窗口），随后
+    FGMRES 以无预条件继续到 274 it 收敛（`level1=96` = 12×8 次粗迭代，
+    `accepted_corrections=12`），与 CUDA 的窗口/阈值语义一致；其余配置
+    未触发。
+- **资源**：作业 75805869（L16 B3/B4，1 节点/8 task/4 CPU，Elapsed
+  00:01:28）、75805992（L16 mu 扫描，同配置，Elapsed 00:01:20）；队列收尾为空。
+  登录节点清理了 25 GB `core.*`（此前登录 python teardown SIGSEGV 遗留），
+  之后所有登录 python 命令均加 `ulimit -c 0`。
+
+## 1. 改动
+
+- `pyqcu/testing/simple/kupl_bistabcg.py`：多 rank `--source` HDF5 slab
+  读、多 rank 默认全局源与 MG 驱动统一（B4）。
+- `pyqcu/testing/simple/kupl_multigrid.py`：`--mu-pre`/`--mu-post` CUDA
+  worker 哨兵语义；`--outer` 模式字写出 MR 位；`--outer default` +
+  `--mu-post` 写隐含 FGMRES|MR 位；报告 `mu_post` 接受 None。
+- `pyqcu/kupl/multigrid/legacy_multigrid.py`：类与 `set_nu_pre` docstring、
+  mode 校验注释同步（mu_post 打包位已实现、CA-GCR 已接受、零字默认）。
+- `pyqcu/testing/simple/COMMAND_REFERENCE.md`：`--outer` 行更新并补
+  `--mu-pre`/`--mu-post` 行。
+
+## 2. 后续
+
+- B5：用当前 generic 库重建 L24 生产缓存（或复用 c128/c64 caches 如
+  可用），在 L24 生产算子上测同源 MG/BiCGStab 与 `ctol 1e9` 等参数。
+- B2：L24 profile 后针对实际瓶颈优化；L16 显示 fine dslash 总量是主项，
+  A3 fine64 与更少外的层迭代（K/W-cycle 或更强粗空间）是关键。
+- A2/A3 仍待实现。

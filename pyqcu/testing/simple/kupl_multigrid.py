@@ -98,6 +98,7 @@ MG_USE_OUTER_MODE = 54
 # semantics as the CUDA worker's --init-guess / _MG_USE_INIT_GUESS_)
 MG_USE_INIT_GUESS = 57
 MG_MODE_FGMRES = 1
+MG_MODE_MR_SMOOTHER = 2
 MG_MODE_CA_GCR = 8
 # Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
 # cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp.  The report names the arm it ran.
@@ -1855,15 +1856,19 @@ def main(argv=None) -> int:
              "iteration (1-rank local path only). The coarse space then "
              "contains the source direction, single-rank experiment arm.")
     parser.add_argument(
-        "--mu-pre", type=int, default=0, metavar="N",
+        "--mu-pre", type=int, default=None, metavar="N",
         help="MR pre-smoothing steps per preconditioner application "
-             "(params[56], CUDA's _MG_MU_PRE_); 0 leaves the slot unset so "
-             "the backend default (4) applies. Range 1..8.")
+             "(params[56], CUDA's _MG_MU_PRE_).  Omitted leaves the slot at "
+             "0 (backend default: 4 for an explicit mode word, 0 for the "
+             "zero-word default); 0 disables pre-smoothing (stored as -1, "
+             "CUDA's worker sentinel); a positive value is used as written.")
     parser.add_argument(
-        "--mu-post", type=int, default=0, metavar="N",
+        "--mu-post", type=int, default=None, metavar="N",
         help="MR post-smoothing steps, encoded in outer-mode bits 16..23 as "
-             "N+1 (CUDA's packing); 0 leaves the slot unset (default). "
-             "Range 1..254.")
+             "N+1 (CUDA's packing).  Omitted leaves the field unset (zero "
+             "word -> 20, explicit mode -> 0); N in 0..254 is encoded "
+             "explicitly and, with --outer default, also writes the implied "
+             "FGMRES|MR bits so the word matches CUDA's worker.")
     parser.add_argument("--no-deflate", action="store_true")
     parser.add_argument(
         "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
@@ -2165,16 +2170,26 @@ def main(argv=None) -> int:
         grid=grid, rank=rank, size=size)
     params[MG_NUM_LEVEL] = args.levels
     params[MG_USE_INIT_GUESS] = 1 if args.init_guess is not None else 0
-    if getattr(args, "mu_pre", 0) and int(args.mu_pre) > 0:
-        params[56] = int(args.mu_pre)  # _MG_MU_PRE_
+    if args.mu_pre is not None:
+        # CUDA worker semantics: 0 (or negative) disables pre-smoothing and
+        # is stored as -1 because 0 means "unset" in the native backend.
+        params[56] = int(args.mu_pre) if int(args.mu_pre) > 0 else -1
     params[MG_USE_OUTER_MODE] = {
         "default": 0,
-        "fgmres": MG_MODE_FGMRES,
-        "ca-gcr": MG_MODE_CA_GCR,
+        # KUPL's smoother is MR, so name it explicitly (CUDA's worker also
+        # defaults --smoother mr); a bare FGMRES bit on CUDA would select the
+        # CG smoother instead.
+        "fgmres": MG_MODE_FGMRES | MG_MODE_MR_SMOOTHER,
+        "ca-gcr": MG_MODE_CA_GCR | MG_MODE_MR_SMOOTHER,
     }[args.outer]
-    if int(args.mu_post) < 0 or int(args.mu_post) > 254:
-        parser.error("--mu-post must be in 1..254 (0 = unset)")
-    if int(args.mu_post) > 0:
+    if args.mu_post is not None:
+        if int(args.mu_post) < 0 or int(args.mu_post) > 254:
+            parser.error("--mu-post must be in 0..254")
+        if args.outer == "default":
+            # The zero word implies FGMRES | MR; once the packed post-smoothing
+            # count makes the word nonzero the implied bits must be explicit.
+            params[MG_USE_OUTER_MODE] = (MG_MODE_FGMRES |
+                                         MG_MODE_MR_SMOOTHER)
         params[MG_USE_OUTER_MODE] |= ((int(args.mu_post) + 1) << 16)
     if args.verbose:
         params[51] = 1
@@ -2647,7 +2662,7 @@ def main(argv=None) -> int:
         # own header comment warns about.
         "outer": args.outer,
         "outer_solver_mode": int(params[MG_USE_OUTER_MODE]),
-        "mu_post": int(args.mu_post),
+        "mu_post": 0 if args.mu_post is None else int(args.mu_post),
         "outer_solver": ("ca-gcr-block%d" % MG_CA_GCR_BLOCK_DIM
                          if args.outer == "ca-gcr"
                          else "fgmres10+mr"),

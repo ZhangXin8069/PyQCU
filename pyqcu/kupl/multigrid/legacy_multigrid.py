@@ -20,18 +20,21 @@ _LEGACY_LAYOUTS = {
 class LegacyMultigrid:
     """Thin CPU lifecycle wrapper around the KUPL legacy Clover-MG ABI.
 
-    The backend runs one outer solver, right-preconditioned FGMRES(m=10) with a
-    hierarchy application as ``M^-1`` (see :meth:`set_nu_pre`).  ``params`` owns
-    every knob: ``_MG_USE_DEFLATE_ == 0`` or one level means there is no coarse
-    space at all and the call is forwarded to the parity-Schur BiCGStab, and
+    The backend runs right-preconditioned FGMRES(m=10) (or CA-GCR) with a
+    hierarchy application as ``M^-1`` (see :meth:`set_nu_pre`): MR pre-smoothing
+    (``_MG_MU_PRE_``), one coarse cycle, prolongation, and MR post-smoothing
+    (bits 16..23 of ``_MG_USE_OUTER_MODE_``).  ``params`` owns every knob:
+    ``_MG_USE_DEFLATE_ == 0`` or one level means there is no coarse space at
+    all and the call is forwarded to the parity-Schur BiCGStab, and
     ``_MG_LEVEL1_NUM_RESTART_ == 0`` disables the hierarchy the same way.
 
-    ``_MG_USE_OUTER_MODE_`` (slot 54) is accepted as CUDA's ``_MG_MODE_FGMRES_`` (1) /
-    ``_MG_MODE_MR_SMOOTHER_`` (2) because those name this exact solver; any
-    other bit (CA-GCR, Chebyshev, W/F/K cycle, BiCGStabL, CG) raises instead of
-    silently running FGMRES under another algorithm's name.  That is what makes
-    a CUDA-vs-KUPL outer-solver comparison expressible through the shared
-    params protocol.
+    ``_MG_USE_OUTER_MODE_`` (slot 54) is accepted as CUDA's
+    ``_MG_MODE_FGMRES_`` (1), ``_MG_MODE_MR_SMOOTHER_`` (2),
+    ``_MG_MODE_CA_GCR_`` (8) and the packed post-smoothing count in bits
+    16..23 (value+1); a zero word follows CUDA's parse_params() default
+    ``FGMRES(10)|MR|post20`` with zero pre-smoothing.  Any other bit
+    (Chebyshev, W/F/K cycle, BiCGStabL, CG) raises instead of silently running
+    FGMRES under another algorithm's name.
 
     Coarse stencils are expected to be present in ``set_ptrs`` according to
     the canonical ``params/argv/set_ptrs`` protocol.  This class standardizes
@@ -42,21 +45,21 @@ class LegacyMultigrid:
     backend = "kupl"
 
     def set_nu_pre(self, steps: int) -> "LegacyMultigrid":
-        """Set ``nu_pre``: the MR smoothing steps inside ``M^-1``.
+        """Set ``nu_pre``: the MR pre-smoothing steps inside ``M^-1``.
 
-        The KUPL Legacy-MG has ONE outer solver, right-preconditioned
-        FGMRES(m=10) with ``M^-1 v`` = ``nu_pre`` steps of MR smoothing on ``v``,
-        then one coarse cycle on the residual that remains, then the
-        prolongation of that correction added with weight 1 (no post-smoothing).
-        ``nu_pre`` is ``params[_MG_MU_PRE_]`` (=56), the same slot and the same
-        default as CUDA: the backend uses 4 when the slot is 0 and clamps the
-        value to 8.
+        ``nu_pre`` is ``params[_MG_MU_PRE_]`` (=56), the same slot as CUDA.
+        The slot decode matches CUDA (``apply_mg_prec`` / ``v_cycle``): a
+        negative raw slot means zero steps (CUDA stores -1 for the zero-word
+        default), 0 means "unset" and takes 4 except under the zero-word outer
+        mode where CUDA's parse_params() writes -1 and the effective count is
+        0, and a positive value is used as written (no upper clamp).  This
+        setter rejects negative values; use the params table directly for
+        CUDA's -1 sentinel.
 
-        Zero therefore means "use the backend default (4)", not "no smoothing",
-        and not - as the previous docstring of this method claimed - "the number
-        of fine iterations before the first coarse correction".  That in-loop
-        corrector was deleted with every knob that fed it, so no solve has a
-        correction interval any more.
+        The old in-loop BiCGStab corrector and its correction interval are
+        gone: the preconditioner is pre-smoothing, one coarse cycle on the
+        residual that remains, prolongation with weight 1, then
+        ``mg_mu_post()`` post-smoothing steps.
         """
         value = int(steps)
         if value < 0:
@@ -111,10 +114,9 @@ class LegacyMultigrid:
         self.output = output
         # The C++ validates the outer-mode word and a rejection aborts the
         # process (guarded() -> MPI_Abort), so refuse unsupported words here
-        # with a Python error instead.  In particular CUDA packs the
-        # post-smoothing count into bits 16..23, which KUPL does not implement;
-        # reusing a CUDA-defaulted params table must fail loudly, not silently
-        # change the smoothing.
+        # with a Python error instead.  Accepted: FGMRES (1), MR (2), CA-GCR
+        # (8) and the packed post-smoothing count in bits 16..23 (value+1, the
+        # same packing as CUDA).
         mode = int(self.params[define._MG_USE_OUTER_MODE_])
         rejected = mode & ~define._MG_KUPL_ACCEPTED_MODE_BITS_
         if (mode < 0 or rejected or
@@ -123,8 +125,7 @@ class LegacyMultigrid:
             raise ValueError(
                 f"KUPL LegacyMultigrid rejects outer-mode word 0x{mode:x} "
                 f"(accepted bits 0x{define._MG_KUPL_ACCEPTED_MODE_BITS_:x}, "
-                "FGMRES and CA-GCR are mutually exclusive; CUDA's mu_post "
-                "packing bits 16..23 are not implemented on KUPL)")
+                "FGMRES and CA-GCR are mutually exclusive)")
         # Caller contract, measured on Kunpeng (jobs 2236451 vs 2236485): the
         # fine operator streams the gauge slab plus four Clover terms, so the
         # same L48 c64 16-rank solve took 196.00 s unbound and 2.06 s with

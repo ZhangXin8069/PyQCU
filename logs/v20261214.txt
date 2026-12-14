@@ -298,6 +298,13 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 - **两项构建改动已回退（同日）**：投影 E 折叠在 L16 8-rank
   +49%（`df3ff023` 回退）；native 在回退后代码上 +38%（规范构建已
   恢复 generic）。L8 单 rank 不作为此类改动的判据床。
+- **§7-B4 完成 + B3 L16 扫描（`logs/v202612150002.txt`）**：
+  `kupl_bistabcg.py` 多 rank `--source <HDF5>` 与统一默认源；L16
+  identity 同源床：BiCGStab 55 it/1.122 s，MG 零字 2.368 s、ctol1e9
+  2.226 s（粗层 17→8 次/V-cycle）；post20/10/8/6 外层 8/14/17/20 次，
+  fine apply 总量近乎不变（L16 良态床不能作加速比判据）；pre0 post0
+  配置真实触发 FGMRES 门控（12 次应用后锁存）。驱动 `--mu-pre/--mu-post`
+  与 `--outer` 模式字对齐 CUDA worker。
 - **§7-A4/A5 已完成（`logs/v202612150001.txt`）**：KUPL 粗层求解与
   FGMRES 门控/停机逐项对齐 CUDA：coarsest `||rhs||<1e-4` 跳过、8 步
   分段检查与 1e4 爆炸丢弃、内层 `mu_pre` 合同（MR/固定步；零字 0 步）、
@@ -415,12 +422,20 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   （coarse_apply 1.66 ms/次，通信/归约延迟主导；粗层 BiCGStab 每迭代
   5 次全局归约）。方向：融合/降频归约、减少粗层 halo 调用、复用缓冲、
   自适应 cap/容差（硬 cap=5 在 L24 不可用）。未开始。
-- **B3 调优对齐**：`mu_post`/`coarse_tol_factor`/`restart`/网格
-  （t-only）按 CUDA best set 对齐后重新扫参。未开始。
-- **B4 同源 A/B 驱动能力**：`kupl_bistabcg.py` 多 rank 只接受
-  `--source-eig`/`--source-random`，无法与 MG 驱动共用同一源文件；
-  需支持多 rank `--source <file>` 或统一源生成器（L24 1.16× 是源不同
-  的量级证据，严格 A/B 缺此能力）。未开始。
+- **B3 调优对齐**：部分完成（`logs/v202612150002.txt`）。驱动
+  `--mu-pre`/`--mu-post`/`--outer` 已对齐 CUDA worker 哨兵与模式字；
+  L16 identity 同源床扫描：post-smoothing 步数与外层迭代强耦合
+  （post20→8 次、post10→14、post8→17、post6→20；总 fine apply 次数
+  几乎不变），墙钟 2.23–2.79 s，`ctol 1e9` 使粗层 17→8 次/V-cycle
+  （零字 2.368→2.226 s，−6%）；该床 BiCGStab 仅 55 it/1.122 s，MG
+  仍慢（不能作判据床）。待办：在 L24 生产近临界算子上做对齐扫描
+  （t-only、atol 5e-10、c128 外层+c64/fine64 需 A3）。
+- **B4 同源 A/B 驱动能力**：**已完成（`logs/v202612150002.txt`）**。
+  `kupl_bistabcg.py` 支持多 rank `--source <HDF5>`（按 rank 读局部
+  slab）及省略 `--source` 时与 MG 驱动同一全局默认源（
+  `load_source(None, lattice, seed=42, dtype)` 全量生成后按 slab 切片）；
+  identity gauge + 默认源 L16 严格 A/B 已跑通（BiCGStab 55 it/1.122 s
+  vs MG 2.226–2.368 s）。
 - **B5 L24 生产缓存重建与加速比重测**：cap-5 失败后无新缓存；需用
   当前 HEAD 的 generic 库重建 L24 缓存（~16 min）并测 MG/plain
   BiCGStab 同源加速比。未开始。
