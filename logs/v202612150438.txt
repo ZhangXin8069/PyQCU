@@ -1,0 +1,42 @@
+# 2026-12-15 §7-E1：L8 多 rank（2/4 rank）KUPL vs CUDA 中间量逐元素对照
+
+## 0. 结论
+
+- `pyqcu/testing/kupl/bench_hw_ratio.py` 扩展多 rank 对照能力：
+  - `measure --gauge-input <path>` 支持 `{rank}` 占位符，按 MPI rank
+    读取对应 `<prefix>_rankR.npz` 的本地 compact gauge；
+  - `compare --ranks N` 对比 `<left>_rank0..N-1.npz` 与
+    `<right>_rank0..N-1.npz`，汇总各 rank 最坏字段误差（保留旧单文件
+    用法），输入字段要求 `max_abs=0`，输出按 c64 1e-5 / c128 1e-13。
+- **E1 验收结果（L8 8³×16、同一 gauge/源、2/4 rank 分域）**：
+  `g2 = grid 2 1 1 1 (2 rank)`、`g4 = grid 2 2 1 1 (4 rank)`，
+  KUPL 与 CUDA 各 rank 输入 `gauge`/`source` 逐位相同（`max_abs=0`），
+  输出逐元素最大相对差：
+
+  | 网格 | kernel | dtype | 输出最坏差值（max\|Δ\|/scale） |
+  |---|---|---|---:|
+  | g2 | Wilson | c64 | 2.936e-07 |
+  | g2 | Wilson | c128 | 4e-16 |
+  | g2 | Clover term / inverse / A⁻¹D_W | c64 | 1.127e-07 / 3.351e-07 / 3.937e-07 |
+  | g2 | Clover term / inverse / A⁻¹D_W | c128 | 2e-16 / 4e-16 / 6e-16 |
+  | g2 | Schur | c64 | 2.881e-07 |
+  | g2 | Schur | c128 | 1e-16 |
+  | g4 | Wilson | c64 | 3.055e-07 |
+  | g4 | Wilson | c128 | 4e-16 |
+  | g4 | Clover term / inverse / A⁻¹D_W | c64 | 1.130e-07 / 3.364e-07 / 4.175e-07 |
+  | g4 | Clover term / inverse / A⁻¹D_W | c128 | 2e-16 / 4e-16 / 6e-16 |
+  | g4 | Schur | c64 | 2.881e-07 |
+  | g4 | Schur | c128 | 6e-16 |
+
+  全部 12 行 `compare` **PASS**；c64 ≈2.5–4× eps32，c128 ≈2–3× eps64，
+  与单 rank 结论一致，即**多 rank 分域下中间量同样在机器误差内完全一致**。
+- 复现：作业 75812398（1 节点 / 4 task × 4 CPU / dcu:4，16 CPU，
+  Elapsed 00:04:55，COMPLETED，队列收尾为空）；每个 dtype/kernel 先在
+  CPU 生成并 dump 本地 gauge，CUDA 侧以
+  `--gauge-input "$B/e1_<tag>_cpu_rank{rank}.npz"` 加载同一字节，再
+  `compare --ranks N`。产物在 `$CLAUDE_JOB_DIR/tmp/e1_*`。
+
+## 1. 边界
+
+- 多 rank 中间量覆盖 Wilson/Clover/Schur（2/4 rank）；coarse-wide 的
+  DCU 固定输入复跑仍为 §7-E2 未闭合项；解向量级门为 E3。

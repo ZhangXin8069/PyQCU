@@ -514,9 +514,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ### E. 中间量一致性的后续
 
-- **E1 多 rank 中间量对照**：现有 L8 对照是单 rank；需把 dump 机制
-  按 rank 扩展到 2/4 rank 分区（每 rank 文件），对照同 rank 输入与
-  输出。未开始。
+- **E1 多 rank 中间量对照**：**已完成（`logs/v202612150438.txt`）**。
+  `bench_hw_ratio.py --gauge-input` 支持 `{rank}`、`compare --ranks N`
+  汇总各 rank；L8 2 rank（grid 2,1,1,1）与 4 rank（grid 2,2,1,1）上
+  Wilson/Clover/Schur 的 c64/c128 共 12 行全部 PASS，输入
+  gauge/source 逐位相同；输出最坏相对差 c64 2.88e-7–4.17e-7、
+  c128 1e-16–6e-16（机器误差内一致）。
 - **E2 coarse-wide 固定输入 DCU 复跑**：首轮 coarse-wide（CPU 生成
   资产）已 PASS（1.74e-06）；固定输入作业的 DCU coarse 步骤在
   “lattice set” 后停滞并被取消（75800312），需重跑确认。未开始。

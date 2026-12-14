@@ -277,7 +277,8 @@ def measure(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     if args.gauge_input:
         import numpy as _np
-        with _np.load(args.gauge_input) as _packed:
+        gauge_path = str(args.gauge_input).format(rank=int(rank))
+        with _np.load(gauge_path) as _packed:
             gauge = torch.from_numpy(_packed["gauge"]).to(device)
     else:
         full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
@@ -488,7 +489,8 @@ def _measure_solve_wilson(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     if args.gauge_input:
         import numpy as _np
-        with _np.load(args.gauge_input) as _packed:
+        gauge_path = str(args.gauge_input).format(rank=int(rank))
+        with _np.load(gauge_path) as _packed:
             gauge = torch.from_numpy(_packed["gauge"]).to(device)
     else:
         full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
@@ -908,45 +910,87 @@ def compare_fields(args: argparse.Namespace) -> int:
     """
     import numpy as np
 
-    left = np.load(args.left)
-    right = np.load(args.right)
     rel_tol = float(args.rel_tol) if args.rel_tol is not None else (
         1.0e-13 if args.dtype == "c128" else 1.0e-5)
+    ranks = int(args.ranks) if getattr(args, "ranks", None) else None
+    if ranks is None:
+        pair_paths = [(str(args.left), str(args.right))]
+    else:
+        pair_paths = [
+            (f"{args.left}_rank{r}.npz", f"{args.right}_rank{r}.npz")
+            for r in range(ranks)
+        ]
     input_keys = ("source", "gauge", "sitting", "hop_nn", "hop_diag")
     output_keys = ("output", "term", "inverse", "solution")
     fields: dict[str, Any] = {}
     ok = True
-    for key in input_keys + output_keys:
-        if key not in left or key not in right:
-            continue
-        a = np.asarray(left[key]).astype(
-            np.complex128 if np.iscomplexobj(left[key]) else np.float64)
-        b = np.asarray(right[key]).astype(a.dtype)
-        if a.shape != b.shape:
-            fields[key] = {"status": "FAIL",
-                           "reason": f"shape {a.shape} != {b.shape}"}
-            ok = False
-            continue
-        diff = np.abs(a - b)
-        max_abs = float(diff.max()) if diff.size else 0.0
-        scale = max(float(np.abs(a).max()) if a.size else 0.0,
-                    float(np.abs(b).max()) if b.size else 0.0, 1.0e-30)
-        max_rel = max_abs / scale
-        if key in input_keys:
-            field_ok = max_abs == 0.0
-            tolerance = 0.0
-        else:
-            field_ok = max_rel <= rel_tol
-            tolerance = rel_tol
-        fields[key] = {
-            "status": "PASS" if field_ok else "FAIL",
-            "max_abs": max_abs,
-            "max_abs_rel": max_rel,
-            "scale": scale,
-            "tolerance": tolerance,
-            "shape": list(a.shape),
-        }
-        ok = ok and field_ok
+    rank_reports: list[dict[str, Any]] = []
+    for left_path, right_path in pair_paths:
+        left = np.load(left_path)
+        right = np.load(right_path)
+        rank_ok = True
+        rank_fields: dict[str, Any] = {}
+        for key in input_keys + output_keys:
+            if key not in left or key not in right:
+                continue
+            a = np.asarray(left[key]).astype(
+                np.complex128 if np.iscomplexobj(left[key]) else np.float64)
+            b = np.asarray(right[key]).astype(a.dtype)
+            if a.shape != b.shape:
+                rank_fields[key] = {"status": "FAIL",
+                                    "reason": f"shape {a.shape} != {b.shape}"}
+                rank_ok = False
+                continue
+            diff = np.abs(a - b)
+            max_abs = float(diff.max()) if diff.size else 0.0
+            scale = max(float(np.abs(a).max()) if a.size else 0.0,
+                        float(np.abs(b).max()) if b.size else 0.0, 1.0e-30)
+            max_rel = max_abs / scale
+            if key in input_keys:
+                field_ok = max_abs == 0.0
+                tolerance = 0.0
+            else:
+                field_ok = max_rel <= rel_tol
+                tolerance = rel_tol
+            rank_fields[key] = {
+                "status": "PASS" if field_ok else "FAIL",
+                "max_abs": max_abs,
+                "max_abs_rel": max_rel,
+                "scale": scale,
+                "tolerance": tolerance,
+                "shape": list(a.shape),
+            }
+            rank_ok = rank_ok and field_ok
+        rank_reports.append({
+            "left": left_path,
+            "right": right_path,
+            "status": "PASS" if rank_ok else "FAIL",
+            "fields": rank_fields,
+        })
+        ok = ok and rank_ok
+        rank_index = len(rank_reports) - 1
+        for key, value in rank_fields.items():
+            previous = fields.get(key)
+            if previous is None:
+                fields[key] = dict(value, worst_rank=rank_index)
+                continue
+            if previous.get("status") == "FAIL" or \
+                    value.get("status") == "FAIL":
+                if value.get("status") == "FAIL":
+                    fields[key] = dict(value, worst_rank=rank_index)
+                continue
+            if key in input_keys:
+                worst_abs = max(previous["max_abs"], value["max_abs"])
+                merged = dict(previous)
+                merged["max_abs"] = worst_abs
+                merged["max_abs_rel"] = worst_abs / min(previous["scale"],
+                                                         value["scale"])
+                merged["status"] = "PASS" if worst_abs == 0.0 else "FAIL"
+                if worst_abs > previous["max_abs"]:
+                    merged["worst_rank"] = rank_index
+                fields[key] = merged
+            elif value["max_abs_rel"] > previous["max_abs_rel"]:
+                fields[key] = dict(value, worst_rank=rank_index)
     report = {
         "kind": "hw_ratio_compare",
         "status": "PASS" if ok else "FAIL",
@@ -954,8 +998,11 @@ def compare_fields(args: argparse.Namespace) -> int:
         "right": str(args.right),
         "dtype": args.dtype,
         "rel_tolerance": rel_tol,
+        "ranks": ranks,
         "fields": fields,
     }
+    if ranks is not None:
+        report["rank_reports"] = rank_reports
     payload = json.dumps(report, indent=2, sort_keys=True)
     if args.output:
         path = Path(args.output)
@@ -1021,7 +1068,8 @@ def build_parser() -> argparse.ArgumentParser:
     measure_parser.add_argument(
         "--gauge-input", type=str, default=None,
         help="load the local compact gauge from an earlier --dump npz "
-             "instead of generating it (single-rank cross-backend identity)")
+             "instead of generating it; a {rank} placeholder selects "
+             "<prefix>_rankR.npz per MPI rank for multi-rank identity")
     measure_parser.add_argument(
         "--dump", type=str, default=None,
         help="write the final fields to <dump>_rank<N>.npz for the "
@@ -1051,6 +1099,10 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--right", type=Path, required=True)
     compare_parser.add_argument("--dtype", choices=("c64", "c128"),
                                 default="c64")
+    compare_parser.add_argument(
+        "--ranks", type=int, default=None,
+        help="compare per-rank dump pairs <left>_rank0..N-1.npz vs "
+             "<right>_rank0..N-1.npz and report the worst field across ranks")
     compare_parser.add_argument("--rel-tol", type=float, default=None,
                                 help="override the dtype default "
                                      "(c64 1e-5, c128 1e-13)")
