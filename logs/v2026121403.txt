@@ -52,3 +52,28 @@ srun --mpi=pmix -n N python cpp/kupl/qcu/tests/test_multigrid.py \
   stencil 张量装配。
 - 旧证据链（halo 交换逐位为 0、pack↔read 一致）见
   `skills/pyqcu-kupl/SKILL.md` §4 与 `logs/v20261213.txt` §任务 3。
+
+## 5. 缺陷闭合（2026-12-14 复跑，作业 75747463）
+
+**4.9e-2 已在 2026-12-13 的边界相位修复中闭合**（`PYQCU_MG_BOUNDARY_POS`
+位置判定，见 `logs/v20261213.txt`「根因与修复」；回归作业 75608475 的
+mixed_reg 行 verify 0 / 8.580793e-13，halodump 作业 75705970 的 build
+report 同样 verify_status 0 / 8.580787e-13）。`skills/pyqcu-kupl` §4
+原先标注「2026-12-14 未闭合」是**把修复前的证据链当成了现状**；本次
+在 HEAD（`b5813625`）上原样复跑 `task3-kupl-mixed.sbatch` 的三行
+（仅换用 `srun --mpi=pmix` 与报告文件名）：
+
+| 行 | status | verify_status | final_true_residual |
+|---|---|---:|---:|
+| build（`--write-coarse-cache`） | PASS | 0 | 8.580795e-13 |
+| mixed（`--coarse-cache ... --mixed-coarse`） | PASS | 0 | 8.580786e-13 |
+| plain（`--coarse-cache ...`） | PASS | 0 | 8.580789e-13 |
+
+配置：8³×16、c128、mass −0.277、csw 1.160920226、4 rank、grid
+1,1,2,2、mg-grid 2,2,2,2、dof 12/12、restart 5、atol 5e-10。
+资源：1 节点 8 task×4 CPU（4 个进程）、`--gres=dcu:4`（CPU-only，
+仅占位），Elapsed 1:13（build 子步 50 s、mixed/plain 各 10 s）。
+
+**H1 结论**：专项缺陷闭合。剩余 H1 工作改为任务书 §4 的功能矩阵回归
+（1/2/4 rank × c64/c128 × mg2/mg4 mixed × MRHS/two-stage），不再有
+已知未闭合的算法缺陷。

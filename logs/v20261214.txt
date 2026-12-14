@@ -45,14 +45,16 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 - **KUPL 端数字**：L24 4-rank shared-halo 0.154883 s（c64、单节点
   32 rank 的早期最优）；MG cache 构建 L24 约 493 s（串行 builder）；
   4x4 y-split 4-rank 5.439 s（不同配置，需按当前口径重测）。
-- **KUPL 未闭合缺陷**（`skills/pyqcu-kupl/SKILL.md` §4-rank mg2）：
-  4 rank + mg2 `--mixed-coarse` Galerkin ≈ 4.9e-2；粗 halo 交换
-  （32 方向含对角）与 pack↔read 已逐位验证正确，残余在
-  coarse dslash 算术/verify R/P。下一入口 = **最小独立 C++ harness**
-  （直接链接 libqcu.so、自带 MPI 初始化，1 vs 4 rank 同输入对比）。
-- **运行器限制**：`test_multigrid.py --stage coarse` 的 CTest 入口在
-  AC9R 上 MPIEXEC 参数不兼容；venv/裸 python 均段错误——不要再重试
-  这两条路，写 C++ harness 或修复 CMake 的 `MPIEXEC_NUMPROC_FLAG`。
+- **KUPL 4-rank mg2 `--mixed-coarse` 缺陷：已闭合**。4.9e-2 是
+  2026-12-13 边界相位修复（`PYQCU_MG_BOUNDARY_POS`）之前的状态；
+  12-13 回归（75608475）与 12-14 HEAD 复跑（75747463，build/mixed/
+  plain 三行 verify 0、真残差 8.58e-13）都 PASS。证据见
+  `logs/v2026121403.txt` §5；`skills/pyqcu-kupl` §4 已改为闭合说明。
+- **运行器（已解决）**：`cpp/kupl/qcu/tests/test_multigrid.py
+  --stage coarse|null` 在 `srun --mpi=pmix -n N` + `env.sh` 下
+  1/2/4 rank 全 PASS；旧「裸 python 打印前段错误」是 conda `mpirun`
+  + HPC-X MCA 组件混用。PASS 打印后 teardown 仍可能 SIGSEGV
+  （exit 139），用 `|| true` 继续，结果在打印前已算完。
 
 ## 2. 工作项（按序）
 
@@ -61,9 +63,9 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
    `pyqcu/testing/kupl/`，记录 FLOP/s 与 GB/s；定义每条性能行的
    `R_hw` 与判定脚本。**fine dslash 已完成**（`bench_hw_ratio.py`，
    `logs/v2026121402.txt`）；coarse 模式待 H1 的 coarse 算子。
-2. **H1 缺陷收尾**：最小 C++ harness 复现并定位 4-rank mg2 的
-   Galerkin 4.9e-2（coarse dslash 算术/verify R/P），修复后 1/2/4 rank
-   与 mg2/mg4 全组合回归。
+2. **H1 缺陷收尾**：4.9e-2 已随 2026-12-13 边界相位修复闭合，
+   2026-12-14 HEAD 复跑三行 PASS（见 §1 与 `logs/v2026121403.txt`）。
+   剩余为 1/2/4 rank × mg2/mg4 × c64/c128 的全组合回归。
 3. **H2 求解器相位对齐**：对 fine dslash、Schur、clover onsite、
    coarse dslash、halo、归约逐相位 A/B（KUPL vs CUDA 同配置），
    按 `R_hw` 判定；差距超限的相位逐个优化（已关闭的负结果不再重试：
@@ -111,11 +113,11 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 - H0 fine-dslash 判据已交付：脚本、记录、两个 32 核/4 卡作业（75746358
   9 s、75746359 26 s）与 `R_hw`=23.52（1 卡）/10.12（4 卡）见
   `logs/v2026121402.txt`。H0 余项：coarse 33-tensor 模式、c128 记录。
-- H1 首步（`logs/v2026121403.txt`）：旧 A/B 套件在 `srun --mpi=pmix`
-  下跑通；`--stage coarse`/`--stage null` 1/2/4 rank 全 PASS
-  （coarse_wide≤1.79e-07、null_galerkin=0）。剩余缺陷收窄到真实 MG
-  构建的 `--mixed-coarse` 路径（stencil 装配或 verify R/P）。
-- 立即入口：原始 ABI 复现真实 MG 构建的 mixed-coarse 路径
-  （4 rank vs 1 rank，逐项对比 verify R/P 与 stencil 张量）。
+- H1（`logs/v2026121403.txt`）：旧 A/B 套件在 `srun --mpi=pmix` 下
+  跑通（coarse_wide≤1.79e-07、null_galerkin=0，1/2/4 rank）；整链
+  `--mixed-coarse` 复跑三行 PASS（75747463，verify 0 / 8.58e-13），
+  **4.9e-2 缺陷确认已闭合**。剩余 = 全组合矩阵回归（H1 §2）。
+- 立即入口：1/2/4 rank × mg2/mg4 × c64/c128 的 mixed-coarse 回归矩阵，
+  然后进入 H2 相位对齐（按 R_hw 判定）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

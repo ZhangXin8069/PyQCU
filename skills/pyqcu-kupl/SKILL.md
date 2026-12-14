@@ -766,9 +766,17 @@ mixed 9.15e-11，各 60 迭代）；KUPL 2 rank 解与 1 rank 解逐位一致（
   已补 `dtype` property。KUPL 的 Legacy MG **仍拒绝逐层混合精度**
   （"KUPL legacy MG mixed precision is not supported"），混合精度请用两段式。
 
-## 4-rank mg2 `--mixed-coarse` Galerkin 缺陷（2026-12-14，未闭合）
+## 4-rank mg2 `--mixed-coarse` Galerkin 缺陷（2026-12-13 修复，12-14 HEAD 复跑确认闭合）
 
-**现象**：8³×16 c128、`--mixed-coarse`、4 rank、`--mg-grid 2` 的 verify 报
+**状态：已闭合**。4.9e-2 是边界相位修复（`PYQCU_MG_BOUNDARY_POS`
+位置判定）**之前**的状态；2026-12-13 的回归（75608475 mixed_reg 行
+verify 0 / 8.580793e-13）已通过，2026-12-14 在 HEAD `b5813625` 上原样
+复跑 `task3-kupl-mixed.sbatch` 的 build/mixed/plain 三行也全部 PASS
+（verify_status 0、真残差 8.58e-13，作业 75747463，
+`logs/v2026121403.txt` §5）。下面的失败证据链保留为历史，不要当成
+未闭合项引用。
+
+**现象（修复前）**：8³×16 c128、`--mixed-coarse`、4 rank、`--mg-grid 2` 的 verify 报
 Galerkin ≈ **4.9e-2**（solve 本身收敛、真残差 8.6e-13）；1 rank 与 mg4
 （生产配置）均 PASS。缺陷与分维无关（z+t `1,1,2,2` 与 t-only `1,1,1,4`
 相同），且对窗口回绕/ghost 收紧/push 槽位三项修复**逐位不变**。
@@ -788,8 +796,9 @@ Galerkin ≈ **4.9e-2**（solve 本身收敛、真残差 8.6e-13）；1 rank 与
 `--stage coarse` 三档 `coarse=0`、`coarse_wide≤1.79e-07`；
 `--stage null` 三档 `null_galerkin=0`、`null_gram=5.96e-07`。
 即 **coarse 窄/宽算术、局部 stencil 的 Galerkin 恒等、null Gram/确定性
-在 4 rank 下都精确**，剩余 4.9e-2 只可能落在真实 MG 构建的
-`--mixed-coarse` 路径（stencil/Galerkin 装配或 verify R/P）。
+在 4 rank 下都精确**。随后的整链复跑（本节开头，75747463）确认真实
+MG 的 `--mixed-coarse` 路径同样 PASS——4.9e-2 是修复前历史，本节
+不再有未闭合候选。
 注意源码里有**两套 combination 编号**（各自自洽）：交换方向用
 `coarse_shift_component`/`halo_direction` 的 0=(+,+) 1=(-,-)
 2=(+,-) 3=(-,+)；张量系数用 `diagonal_shift` 的 0=(+,+) 1=(+,-)
