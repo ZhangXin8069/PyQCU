@@ -197,3 +197,20 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
   跟踪有效窗口）；(2) step1 的 inverse 应用按列批处理/向量化；
   (3) 结构性 tagged/增量探针以减少相邻块窗口重叠的重复计算。
 - 该项是 L32（stencil ≈29 min）的最大优化空间来源。
+
+## 10. 窗口清零收窄改动（提交，计时待复测）
+
+依据 §9 的 section 3（`even_window_clear`，10.7%），把每块的清零从
+`3*block+3` 整块窗口（L24 每块 ~25,920 格点 × 12 分量）改为只清
+`dslash_targets`（块 + 一跳邻居，~1,296 格点），后者正是第二趟
+dslash 读取的全部站点；数值结果逐位不变。
+
+- 合成正确性门（作业 75766072）：`test_multigrid --stage coarse|null`
+  与 `test_legacy_mg` 在 1/2/4 rank 全 PASS（coarse_wide ≤1.792e-07，
+  legacy verify 0、误差 ≤8.0e-08/2.0e-16）。
+- **计时验证未完成**：L24 快速配方复测（作业 75766121，25 分钟限）
+  在导出阶段超时（`.d/` 仅 811 MB；参考 fast2 为 985 MB/16:27），
+  属磁盘/导出波动，不能判定加速幅度。按逻辑，清零写量降到 1/20，
+  预期 section 3 从 ~283 s CPU 降到 ~15 s（stencil 约 −10%）。
+- 下一步：在无磁盘竞争的窗口重跑 L24 profile（`KUPL_MG_STENCIL_PROFILE=1`）
+  对照 section 3 与 stencil 总时，确认后保留，否则回退。
