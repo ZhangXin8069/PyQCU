@@ -260,6 +260,10 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | PyQCU `--two-stage --levels 2` 报 `Clover Multigrid: _MG_NUM_LEVEL_=0 is outside [1,5]` | 未设 `PYQCU_MG_COARSE_C64=1`：in-run 粗层按 c128 构建，stage runtime 的层数未设置（不是缺 cache） | 设 `PYQCU_MG_COARSE_C64=1` + in-run（不传 `--coarse-cache`）即可；不必建 cache |
 | PyQCU 冷 `build_full_mg_cache.py --levels 2` 在 4-rank L24 报 `CUDA error 0002 "out of memory"` / VMFault | 冷 cache builder 在 16 GiB 上内存不足；in-run 不需要它 | 用 in-run setup（`solve_case.py` 不传 `--coarse-cache`）；in-run L24 4-rank 实测 32.6 s（c64）/41.5 s（c128） |
 | PyQCU MG 用了 `grid2/E12/mu20` 却当成“最佳 MG” | 文档最佳 Legacy-MG 是 `E20`（`--dof 12 20`）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run、c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；outer/mu 用 `solve_case.py --tune-solver`（`pyqcu.tools.tune`）选 | 用 `bench_pyqcu_pyquda.py` 的 `mg_best_c64`/`mg_best_c128`；逐解迭代数看报告 `iterations`/`iterations_per_solve` |
+| L48 in-run MG 报 `KERNEL VMFault`（`multigrid_local_orthogonalize_cgs2`）或 `CUDA distributed null-vector setup failed` | Legacy in-run MG 的 null vector 在 t/2 checkerboard 布局上，`fine_odd=(lx,ly,lz,local_t/2)` 必须能被 `mg_grid` 整除；L48 grid [1,1,1,8] 给 local_t=12 → fine_odd_t=6，`6 % 4 ≠ 0`，原先静默 floor 成 `coarse_t=1` 导致 blocked 布局越界 | 已加 fail-closed 校验（`_distributed_mg_cache.py`）；L48 8 rank 用 grid `[2,1,1,4]`（fine_odd [24,48,48,12] → coarse [6,12,12,3]）。4 rank 1 节点 grid `[1,1,1,4]` 也给 fine_odd_t=12，但 16 GB DCU 可能放不下 null/Lonv 缓冲 |
+| `/public` 50 GB 配额写满，正在运行的作业写 report 时 ENOSPC 失败 | DCU HSA 崩溃在 cwd 生成 `core.<pid>`（每个 ~2.5–3 GB，一次 8 rank VMFault 即 ~21.7 GB） | `srun_mpi_wrapper.sh` 与批处理脚本加 `ulimit -c 0`；发现 core 后清理并检查 `df -h`；矩阵作业可用 `bench_pyqcu_pyquda.py --resume` 复用已 PASS 的 `report.json` 续跑 |
+| 矩阵/stout 作业重跑已完成格 | 旧 orchestrator 会重跑全部 run | `run_kunshan_matrix.sh` 已传 `--resume`（`report.json` 能解析为 PASS 才跳过；严格门 FAIL 的 run 仍重跑）；L32 6 格可拆 `CELLS="raw:point ..."` |
+| stout 1×0.125 规范场在 mass=−0.277 下 BiCGStab 迭代暴涨到 474–698 / 甚至 max-iter | stout smearing 改变规范场临界质量，该质量下算符近奇异（两侧迭代一致：c64 482/474、c128 698/661；MG 26/39） | 这是物理条件数不是 bug；stout×wall PyQCU c64 均匀 BiCGStab 2000 迭代未到 1e-6（真残差 2.06e-6，严格门 FAIL），需 MG（23 it/0.9022 s）；MG tune 胜者从 raw 的 `bicgstab` 变为 `fgmres-mu8`/`mu6-pre4` |
 | QUDA benchmark 的 `--stout-steps` 在本机失败（KUPL lib 缺失） | QUDA benchmark 的 stout 走 `pyqcu.kupl.qcu.stout_smear`，昆山未建 KUPL 库 | 用 `refer/huzc/prestout_lime.py` 预先 smearing 写 LIME（`stout 1×0.125 dir_ignore=4 quda`），两侧读同一文件；QUDA `--stout-steps 1 ... --stout-already-applied`，PyQCU `--stout-nstep 1 ... --stout-already-applied` |
 | 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry 只走 `run_bicgstab_l`，不读该环境变量（no-op）；② 即使 standalone entry，`_mixed_should_run` 也只接受 `world_size==1` | 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 单 rank 跑（`run_kunshan_bench.sh mixed_bicg` 或 `run_qcu_bistabcg_mixed.sh`）；4-rank 混合用 two-stage + `PYQCU_MG_COARSE_C64=1`（in-run） |
 | `srun: error: Unable to confirm allocation for job ...: Socket timed out on send/recv operation` | Slurm 控制器/steps 瞬时超时，worker 未启动（不是求解失败） | 重跑该臂；不要把该 FAIL 当数值结果 |
@@ -465,6 +469,30 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     `131324513`（L24，运行中）；L32 矩阵拆 `131329790`（raw 3 格，
     RUNNING）与待提的 stout 3 格；L48 最佳配置对比 `131330190`（2 节点/
     8 task/8 DCU，PD）。
+- **2026-12-15 03:xx 补测（stout/L32 wall/L48）**：
+  - L24 `stout×point`：PyQCU/QUDA c64 BiCG 1.9944/1.6882 s（482/474 it，
+    真残差 9.494e-7/9.334e-7）；c128 均匀 4.6695 s（698 it，5.332e-9）
+    vs QUDA mixed 2.3672 s（661 it，9.536e-9）；MG 成对 PyQCU
+    `mg_best_c64` **0.8979 s / 26 it**（5.846e-7，tune `fgmres-mu8`，
+    setup total 53.63 s）vs QUDA 1.1262 s / 26 it；c128 PyQCU 1.6386 s
+    / 39 it vs QUDA 1.8137 s / 39 it。
+  - L24 `stout×wall`（前 6 档）：PyQCU c64 BiCG 2000 it 未收敛
+    （真残差 2.061e-6，严格门 FAIL）；PyQCU MG c64 **0.9022 s / 23 it**
+    （7.920e-7）vs QUDA MG 1.2037 s / 27 it、QUDA BiCG 1.8228 s / 498 it；
+    c128 PyQCU 4.6389 s / 693 it vs QUDA mixed 2.4248 s / 671 it；
+    `[007]`–`[008]` 由 resume `131333164` 续跑。
+  - L32 `raw×wall`：PyQCU/QUDA c64 0.2144/0.1380 s（20/17 it）；
+    c128 0.4367/0.2174 s（25/24 it）；MG c64 PyQCU 0.2482 vs QUDA
+    0.2643 s；c128 PyQCU 0.8865 vs QUDA 0.3729 s。L32 `raw×laplace`
+    前 3 档：PyQCU c64 0.2478 s / 24 it / 7.765e-7；QUDA c64 0.1511 s
+    / 19 it；PyQCU c128 0.5068 s / 30 it / 6.748e-10；其余由
+    `131333742` resume。
+  - L48 grid [1,1,1,8] 首轮 `131330190`：PyQCU `bicg_c64` **0.4812 s /
+    20 it / 1.849e-7**、`bicg_c128` **1.0128 s / 26 it / 1.168e-9**；
+    MG 因 `fine_odd_t=6` 不被 mg_grid_t=4 整除而 VMFault（详见失败表
+    与几何校验）；QUDA 5 档 exit 1 原因待 grid [2,1,1,4] 作业
+    `131333169` 的每档日志确认。grid214 `bicg_c64` 已 PASS（grid
+    [2,1,1,4] 同 LIME/源）。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档。
 

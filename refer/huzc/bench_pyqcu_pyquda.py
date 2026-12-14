@@ -1375,10 +1375,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                         "stdout": str(run_dir / "stdout.txt"),
                         "stderr": str(run_dir / "stderr.txt"),
                     }
+                    if side == "quda":
+                        quda_config = cached_report.get("config") or {}
+                        quda_mpi = cached_report.get("mpi") or {}
+                        cached_dtype = quda_config.get("dtype")
+                        cached_mpi_size = (quda_config.get("mpi_rank_count")
+                                           or quda_mpi.get("rank_count"))
+                        cached_grid = (quda_config.get("process_grid_xyzt")
+                                       or quda_mpi.get("process_grid_xyzt"))
+                    else:
+                        cached_dtype = cached_report.get("dtype")
+                        cached_mpi_size = cached_report.get("mpi_size")
+                        cached_grid = cached_report.get("grid")
                     identity_ok = (
-                        cached_report.get("dtype") == metadata["dtype"]
-                        and cached_report.get("mpi_size") == int(ranks)
-                        and cached_report.get("grid") == list(grid))
+                        cached_dtype == metadata["dtype"]
+                        and cached_mpi_size == int(ranks)
+                        and list(cached_grid or []) == list(grid))
                     if side == "qcu":
                         cached_parsed = _parse_qcu(
                             cached_report, cached_process, metadata)
