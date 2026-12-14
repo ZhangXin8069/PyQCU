@@ -335,17 +335,109 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   L24/L32 实测与质量门、代码复检的 env 校验修复、NUMA/DCU 并发
   方案、磁盘事故清理。证据链：
   `logs/v2026121402/1403/1404/1405/1406/1407/1408/1409/1410/1411`。
-- **下一步（按序）**：
-  1. step1 函数级计时 → inverse/dslash 热点优化（窗口类改动过
-     Galerkin 门）；目标把 L24 build 拉向 CUDA 的 86.6–269 s、
-     L32 拉向 137.5–507.8 s。
-  2. H4 分布式 stencil 三项 HIGH 修复（先建 `pyqcu.test` native
-     多 rank 回归，再一起修）。
-  3. ~~CUDA Wilson `last_iterations`~~ **已完成**（`logs/v2026121416.txt`）：
-     Wilson BiStabCG/CG 在停机处写 `last_iterations`、入口清零；
-     DCU solve 行由 iterations=0 变为 37（KUPL 同配置 27，算法差异），
-     CUDA tier-0 两例 PASS。NVIDIA 侧未重建/未测。
-  4. 多节点：修复后环境已可用（`logs/v2026121414.txt`）；补 L8/L16
-     的多 rank 多节点行，L24/L32 随生产实测补。
+- **下一步（按序，完整清单见 §7）**：
+  1. MG 算法一致性（§2.6）：A1 零字默认与 `mu_pre=0` 路径恢复/验证 →
+     A4 粗层语义对齐 → A5 门控/停止数值 A/B → A2 菜单补齐 → A3 fine64。
+  2. MG 加速比达标（§2.5）：B1 同配置对齐测量 → B2 粗层开销优化（保
+     收敛）→ B3 调优 → B5 L24 重测 → B4 同源 A/B 驱动能力。
+  3. H3 setup：C1 step2 dslash（~57% 构建）；C2 L24/L32 setup 向 CUDA
+     看齐（L24 959.5 s vs 86.6–269 s）。
+  4. H4 分布式 stencil 三项 HIGH（D1，先建 `pyqcu.test` native 多 rank
+     回归）。
+  5. 工程项 F1–F5（NVIDIA 侧迭代数字段未重建、CTest/文档审计既有
+     失败、CUDA builder L8 Galerkin、多节点生产行）。
+  6. H5 发布：须用户显式确认。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
+
+## 7. 未完成项清单（2026-12-14 晚整理，单一权威台账）
+
+### A. MG 算法层面与 CUDA 完全一致（§2.6，硬性）
+
+- **A1 零字默认与 `mu_pre=0` 路径**：KUPL parse 补 CUDA 的零字回填
+  （`FGMRES|MR|post20`）；同时必须恢复并验证 `_MG_MU_PRE_=-1 → 0 步
+  pre 平滑`（KUPL 历史上因计算节点 SIGTERM 移除该路径，`mg_mu_pre_steps`
+  目前 `<=0→4`）。未开始。
+- **A2 外层/平滑器菜单**：CUDA 生产可用而 KUPL `fail-closed` 拒绝的
+  Chebyshev 平滑、W/F/K 循环、BiCGStabL（CG 已两端弃用）。需实现，
+  或取得用户对等价子集的明确裁定。未开始。
+- **A3 fine64 平滑路径**：CUDA `PYQCU_MG_FINE64=1`（fine 层 c64
+  mirror）在 KUPL 缺失；CUDA 5.68× 最佳 set 使用。需实现并同配置
+  对照残差/迭代/解。未开始。
+- **A4 粗层求解语义**：统一迭代上限、容差、未收敛处理（保留部分修正
+  vs 丢弃 vs fail-closed）；cap=5 在 L24 生产 fail-closed
+  （`logs/v2026121420.txt` §4）暴露两端行为差异。未开始。
+- **A5 门控/停止等价性**：FGMRES-GATE 六步窗口门控已在 KUPL 有对应
+  实现（`lattice_clover_multigrid.cpp:1197`），需同输入数值 A/B；
+  外层相对真残差判据与周期刷新对齐。未开始。
+- **A6 其余语义对照**：`deflate`/`restart`、MR 平滑定义、CA-GCR 块维
+  （KUPL 已与 CUDA 同为 4，需 A/B 确认）、null-vector CGS2/`nv_iters`
+  语义。未开始。
+
+### B. MG 加速比达标（§2.5，硬性）
+
+- **B1 同配置对照测量**：CUDA 5.68× 是 c128 外层 + c64 cache/fine64
+  + 4 DCU + t-only + atol 5e-10；KUPL 当前 1.16× 是 c64 + 8 rank +
+  atol 1e-6。先对齐配置再比加速比。未开始。
+- **B2 粗层求解开销优化（保收敛）**：L16 profile 中粗层校正占 88%
+  （coarse_apply 1.66 ms/次，通信/归约延迟主导；粗层 BiCGStab 每迭代
+  5 次全局归约）。方向：融合/降频归约、减少粗层 halo 调用、复用缓冲、
+  自适应 cap/容差（硬 cap=5 在 L24 不可用）。未开始。
+- **B3 调优对齐**：`mu_post`/`coarse_tol_factor`/`restart`/网格
+  （t-only）按 CUDA best set 对齐后重新扫参。未开始。
+- **B4 同源 A/B 驱动能力**：`kupl_bistabcg.py` 多 rank 只接受
+  `--source-eig`/`--source-random`，无法与 MG 驱动共用同一源文件；
+  需支持多 rank `--source <file>` 或统一源生成器（L24 1.16× 是源不同
+  的量级证据，严格 A/B 缺此能力）。未开始。
+- **B5 L24 生产缓存重建与加速比重测**：cap-5 失败后无新缓存；需用
+  当前 HEAD 的 generic 库重建 L24 缓存（~16 min）并测 MG/plain
+  BiCGStab 同源加速比。未开始。
+
+### C. H3 setup/构建性能
+
+- **C1 step2 dslash 批量化/热点优化**：L24 stencil 中占比最大
+  （~57%）；本批投影 E 折叠与 native 构建均在 L16 8-rank 回退并已
+  回退（`df3ff023`）；后续优化须以 **L16 8-rank** 为判据床。未开始。
+- **C2 L24/L32 setup 向 CUDA 看齐**：L24 快速配方 959.5 s vs CUDA
+  86.6–269 s；L32 2657.2 s vs 137.5–507.8 s；null 阶段与 stencil 阶段
+  均需优化。未开始（L32 未重测）。
+
+### D. H4 正确性
+
+- **D1 分布式 stencil 三项 HIGH 缺陷**：halo send/receive 区间错位、
+  push 消费槽位反向、even-window clamp 分布式塌缩；回归门为
+  `pyqcu.test` native Legacy-MG 多 rank 资产构建（1/2/4 rank，
+  1,2,4,1 与 2,2,1,1 网格）对比 1-rank 参考 + Galerkin 门；三项必须
+  一起修。未开始。
+
+### E. 中间量一致性的后续
+
+- **E1 多 rank 中间量对照**：现有 L8 对照是单 rank；需把 dump 机制
+  按 rank 扩展到 2/4 rank 分区（每 rank 文件），对照同 rank 输入与
+  输出。未开始。
+- **E2 coarse-wide 固定输入 DCU 复跑**：首轮 coarse-wide（CPU 生成
+  资产）已 PASS（1.74e-06）；固定输入作业的 DCU coarse 步骤在
+  “lattice set” 后停滞并被取消（75800312），需重跑确认。未开始。
+- **E3 解向量级对照门**：求解迭代数两端不同（L8 bench 27 vs 37），
+  解向量只能按残差 + 解差门比较；需在匹配配置下建立解相对差阈值
+  并登记。未开始。
+
+### F. 工程 / 环境 / 测试遗留
+
+- **F1 NVIDIA 侧未重建/未测**：`last_iterations` 头文件改动只重建并
+  验证了 DCU 库；NVIDIA 库未重建、无设备验证。
+- **F2 CTest 既有失败**：`kupl_qcu_abi_surface`（CUDA-only 符号
+  allow-list 与测试契约不一致）、`kupl_qcu_python_failure_modes`
+  （Clover-MG unsupported mode 断言），两者在 base 库上同样失败；
+  `shm_abi` 需 `KUPL_ALLOW_OVERSUBSCRIBE=1`（配额亲和）。未修。
+- **F3 文档/技能审计既有失败**：`audit-docs-skills.py` rc=1——8 个
+  SKILL.md 超 500 行（含 pyqcu-kupl、pyqcu-env-ac9r 等）与
+  `pyqcu-env-nsls` 指针声明；需拆分/补声明。未修。
+- **F4 CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败**
+  （4.504），未定位。未开始。
+- **F5 多节点生产行**：L8/L16 多节点行已有（2 节点 solve 矩阵 +
+  L16 8-rank A/B）；L24/L32 多节点生产行未做。
+- **F6 H5 发布**：按 tag 技能提交/打标/双远端/发布，须用户显式确认。
+- **F7 环境归一化后其余作业脚本**：`env.sh` 已归一化 MPI 变量；
+  既有 `.sbatch` 模板未逐个复查是否显式依赖 HPC-X 变量。低风险，
+  未逐项核对。
