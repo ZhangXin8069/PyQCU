@@ -379,8 +379,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     1e-11(c128)；CUDA 用 `tol<=0 → is_coarsest?1e-3:1e-2`
     （`lattice_clover_multigrid.h:4618-4629`）。两者形式同为
     `target = tol * ||rhs||`，但**未设时的缺省值不同**。
-  - 迭代上限缺省：KUPL `params[base+5] > 0 ? ... : 50`
-    （`lattice_clover_multigrid.cpp:381`）；CUDA 对应缺省未核对。
+  - 迭代上限缺省：KUPL 与 CUDA 相同——均为 50（KUPL
+    `lattice_clover_multigrid.cpp:381`；CUDA
+    `lattice_clover_multigrid.h:3641` `if(levels[i].max_iter<=0)
+    levels[i].max_iter=50`）。已一致。
+  - 驱动层容差：两端驱动都用同一公式 `atol * coarse_tol_factor *
+    3^(level-1)`（KUPL `kupl_multigrid.py:247`；CUDA
+    `legacy_vs_strict.py:907`），所以容差缺省差异只影响**直接写零
+    argv 的 ABI 调用者**；驱动路径下一致。
   - 未收敛处理：KUPL 保留有限的部分修正并只在最终真残差超限时
     fail-closed（`cycle()` 的 coarsest 分支）；CUDA 的 FGMRES-GATE
     与粗层失败处理需逐项对齐并在 L16/L24 做数值 A/B。
