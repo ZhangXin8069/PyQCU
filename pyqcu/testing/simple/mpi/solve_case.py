@@ -1453,6 +1453,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Slurm task launch on Kunshan resets RLIMIT_CORE across srun, so the
+    # wrapper's `ulimit -c 0` is not enough: a DCU HSA abort writes a ~3-6 GB
+    # core.<pid> in the repo root and can fill the 50 GB /public quota.
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except Exception:
+        pass
     args = _parse_args(argv)
     dtype = np.dtype(np.complex64 if args.dtype == "c64" else np.complex128)
 
