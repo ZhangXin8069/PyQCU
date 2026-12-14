@@ -765,3 +765,44 @@ mixed 9.15e-11，各 60 迭代）；KUPL 2 rank 解与 1 rank 解逐位一致（
   “blocked null vectors must be complex64 ... got None” 即由此产生；
   已补 `dtype` property。KUPL 的 Legacy MG **仍拒绝逐层混合精度**
   （"KUPL legacy MG mixed precision is not supported"），混合精度请用两段式。
+
+## 4-rank mg2 `--mixed-coarse` Galerkin 缺陷（2026-12-14，未闭合）
+
+**现象**：8³×16 c128、`--mixed-coarse`、4 rank、`--mg-grid 2` 的 verify 报
+Galerkin ≈ **4.9e-2**（solve 本身收敛、真残差 8.6e-13）；1 rank 与 mg4
+（生产配置）均 PASS。缺陷与分维无关（z+t `1,1,2,2` 与 t-only `1,1,1,4`
+相同），且对窗口回绕/ghost 收紧/push 槽位三项修复**逐位不变**。
+
+**已排除（2026-12-14 实测）**：
+- **粗 halo 交换**：`KUPL_COARSE_HALO_DUMP=<path>`（`exchange_coarse_halo`
+  Waitall 后、每进程首调一次）导出全部 **32 个分布式方向（含 24 对角）**
+  的 send/recv 面；`pyqcu/testing/kupl/compare_coarse_halo.py` 做全 rank 对
+  的 send(d)↔recv(d^1) 比较——**所有方向 maxabs=0.000e+00**，对端映射
+  （r0↔r2 z、r0↔r1 t、r0↔r3 z+t）与 grid 完全一致。
+- **pack↔read 消费**：`pack_coarse_direction` 的 HALO_PACK 打印与
+  `neighbor_view` 的 HALO_READ 打印值逐项吻合（(1,0) 是两 rank 在 t=0
+  角点的同一输入值，非错位）。
+
+**剩余候选**：`apply_multigrid_coarse_dslash_wide` 的算术/方向配对，或
+verify 自身的 R/P 路径。注意源码里有**两套 combination 编号**（各自自洽）：
+交换方向用 `coarse_shift_component`/`halo_direction` 的
+0=(+,+) 1=(-,-) 2=(+,-) 3=(-,+)；张量系数用 `diagonal_shift` 的
+0=(+,+) 1=(+,-) 2=(-,+) 3=(-,-)（与 CUDA demux 的 tensor combination
+一致）。改动任何一侧前先确认它属于哪套。
+
+**运行器限制**：`cpp/kupl/qcu/tests/test_multigrid.py --stage coarse`
+是现成的窄/宽 coarse dslash 算术 A/B（合成输入、无 gauge 依赖），但：
+1. 走 CTest（`kupl_qcu_python_multigrid_{1,2}rank`）才用构建时的 CMake
+   Python；AC9R 上 CMake 的 `MPIEXEC_EXECUTABLE` 对 `-n` 与 `-np` 都报
+   unknown option（重配 `-DMPIEXEC_NUMPROC_FLAG=-np` 无效）；
+2. 用 pyquda venv 或 miniforge python 经项目 shim 裸跑，三个 np 均在
+   打印前 Segmentation fault（本机 mpi4py/库绑定环境问题）。
+**下一入口：写最小独立 C++ harness**（直接链接 libqcu.so、自带 MPI
+初始化、1 vs 4 ranks 同输入对比），不要再在 venv 里裸跑该脚本。
+
+**诊断开关**（均为 env，默认关闭，用于上一轮定位）：
+`KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1`（1 rank 走分布式）、
+`KUPL_MG_SKIP_GALERKIN=1`、`KUPL_MG_STENCIL_DUMP[_CENTER|_HOP]`、
+`KUPL_DSLASH_DEBUG_SITE=1`。注意 dump 的串行/分布式两侧读值在早前会话
+出现过自相矛盾（14:5x 记录），据此下结论前必须带阶段标记（build=1/0）
+重新建立基线。

@@ -86,7 +86,9 @@ restrict 内核时 18 it 变成 50 it）。改这里一定五个一起改。
 （同一 C++ builder）；更高 transition 走父层 33-tensor stencil 的宽模板内核，
 相位在其张量里隐式携带，但没有专门的探针回归，**不要宣称 deep 层级已验证**。
 
-KUPL 端：单 rank 的 `compute_dslash_site` → `source_at_delta` →
+KUPL 端（4-rank mg2 `--mixed-coarse` 的 Galerkin 4.9e-2 缺陷与粗
+halo 面级诊断见 `pyqcu-kupl` 技能 §“4-rank mg2 `--mixed-coarse`
+Galerkin 缺陷”）：单 rank 的 `compute_dslash_site` → `source_at_delta` →
 `boundary_hop_sign` 已经携带 `phase_sign`，`VectorView::sign` 在累加时取负，
 所以串行 builder 天然支持相位。多 rank 的 `build_local_stencil_distributed`
 自己从扩展 gauge 帧算 hop、不经过 `source_at_delta`，因此新增了一步：

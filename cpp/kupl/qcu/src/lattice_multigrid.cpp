@@ -187,6 +187,9 @@ void LatticeSet<Real>::pack_coarse_direction(
       buffer[static_cast<std::size_t>(offset + face * E + e)] =
           input[static_cast<int64_t>(e) * volume + site];
     }
+    // Sender-side probe of the same face dump (2026-12-14): the pack
+    // value of a face must equal what the peer's neighbor_view reads from
+    // its recv face.  Same env gate as KUPL_COARSE_HALO_DUMP.
     if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
         (direction == 6 || direction == 7 || direction == 16)) {
       std::fprintf(stderr,
