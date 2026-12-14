@@ -233,10 +233,11 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131323559` | L24 4-rank `[stout]×[point,wall,laplace]` 6 格矩阵 + best-MG tune | **FAILED（00:00:02）**：bash 4.2 下 `set -u` + 空数组 `"${stout_flag[@]}"` 报 unbound variable（首个 raw_point 格即退出）；已改用 `${arr[@]+"${arr[@]}"}` 修复并重提 `131324513` |
 | `131324513` | L24 4-rank 6 格矩阵（修复后） | **FAILED（00:35:14）**：完成 `raw_point`/`raw_wall`/`raw_laplace`/`stout_point` 四格全 32 档（全 PASS，§6.6）与 `stout_wall` 前 6 档；随后 `/public` 50 GB 配额被 L48 core dump 写满（ENOSPC）中断；剩余 `stout_wall[007-008]` 与 `stout_laplace` 由 `131333164` resume |
 | `131325785` | L32 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver` + fine64） | **COMPLETED（00:04:44，1 节点 4 DCU/16 核）**：c64 **0.2458 s / 20 it / 2.410e-7**（tune `bicgstab`）；c128 **0.8131 s / 24 fine it / 2.720e-9**（tune `bicgstab`；`in_run_setup` 43.11 s）；见 §6.6 |
-| `131329790` | L32 4-rank 矩阵 raw 3 格（`CELLS=raw:point raw:wall raw:laplace`） | **FAILED（00:20:10）**：完成 `raw_point`/`raw_wall` 两格全 16 档（§6.6）与 `raw_laplace` 的 `[001]`–`[003]`；同样因 ENOSPC 中断；`raw_laplace[004-008]` 与 3 个 stout 格由 `131333166` resume |
+| `131329790` | L32 4-rank 矩阵 raw 3 格（`CELLS=raw:point raw:wall raw:laplace`） | **FAILED（00:20:10）**：完成 `raw_point`/`raw_wall` 两格全 16 档（§6.6）与 `raw_laplace` 的 `[001]`–`[003]`；同样因 ENOSPC 中断；`raw_laplace[004-008]` 与 3 个 stout 格由 `131333742` resume |
 | `131330190` | L48 2 节点/8 task 最佳配置（`run_kunshan_best_mg_l48.sh`，grid [1,1,1,8]） | **FAILED（00:13:10）**：PyQCU `bicg_c64` 0.4812 s / 20 it / 1.849e-7 PASS、`bicg_c128` 1.0128 s / 26 it / 1.168e-9 PASS；`best_mg_c64` 因 in-run MG `fine_odd_t=6 % mg_grid_t=4` 越界 `KERNEL VMFault`（产生 8×~2.7 GB core），`best_mg_c128` 同因 exit 1；5 档 QUDA 均 exit 1（stdout 未落盘，原因待查）；见 §6.6 |
 | `131333164` | L24 矩阵 resume（`CELLS="stout:wall stout:laplace"`，`--resume`） | 已提交（`--resume` 复用已 PASS 的 `report.json`）；`stout_wall[001]` 因严格门 FAIL 会重跑 |
-| `131333166` | L32 矩阵 resume（`CELLS="raw:laplace stout:point stout:wall stout:laplace"`，`--resume`） | 已提交（PD 排队） |
+| `131333166` | L32 矩阵 resume（`CELLS="raw:laplace stout:point stout:wall stout:laplace"`，`--resume`） | FAILED（00:00:02，ExitCode 0:53，无输出文件，未启动即失败；原因未验证，重提为 `131333742`） |
+| `131333742` | L32 矩阵 resume（同 `131333166`，已修 QUDA resume 身份字段） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
 | `131333169` | L48 2 节点/8 task 最佳配置 rerun（`run_kunshan_best_mg_l48_grid214.sh`，grid [2,1,1,4]，每档独立日志） | 已提交（RUNNING）；验证 in-run MG 几何修正与 QUDA 失败原因 |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
@@ -270,7 +271,8 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131329790` | 4 DCU / 4 task × 4 CPU（16 核） | 00:20:10 | FAILED（L32 矩阵；2 格完成 + raw_laplace 3 档；ENOSPC） |
 | `131330190` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:13:10 | FAILED（L48 grid [1,1,1,8]；BiCG c64/c128 PASS；MG VMFault；QUDA 5 档 exit 1） |
 | `131333164` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L24 矩阵 resume（stout_wall/stout_laplace） |
-| `131333166` | 4 DCU / 4 task × 4 CPU（16 核） | 待运行 | PD（L32 矩阵 resume） |
+| `131333166` | 4 DCU / 4 task × 4 CPU（16 核） | 00:00:02 | FAILED（ExitCode 0:53，未启动；重提 `131333742`） |
+| `131333742` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
 | `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 运行中 | L48 grid [2,1,1,4] rerun |
 
 ## 6. 实测结果
@@ -748,14 +750,14 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   与 L32 raw×point 的 44.37/42.98 s 同量级。
 
 **L32 raw×laplace 格（作业 `131329790` 中断前完成 `[001]`–`[003]`；
-`[004]`–`[008]` 由 `131333166` resume）：**
+`[004]`–`[008]` 由 `131333742` resume）：**
 
 | side | config | dtype | 迭代 | 真残差 | setup | solve median | 端到端 | 状态 |
 |---|---|---|---:|---:|---:|---:|---:|---|
 | qcu | `bicg_c64` | c64 | 24 | 7.765e-07 | — | 0.2478 s | 77.18 s | PASS |
 | quda | `bicg_c64` | c64 | 19 | 8.429e-07 | 2.35 s | 0.1511 s | 31.34 s | PASS |
 | qcu | `bicg_c128` | c128 | 30 | 6.748e-10 | — | 0.5068 s | 58.86 s | PASS |
-| quda | `bicg_c128_mixed` | c128 | 待 `131333166` | — | — | — | — | — |
+| quda | `bicg_c128_mixed` | c128 | 待 `131333742` | — | — | — | — | — |
 
 **L48×96 首轮（作业 `131330190`，2 节点 / 8 task / 8 DCU，grid [1,1,1,8]；
 FAILED 00:13:10）：**
@@ -792,7 +794,7 @@ FAILED 00:13:10）：**
   `core.<pid>` 崩溃转储（非用户数据，均为本任务进程 core；删除后配额
   33G/50G），给 orchestrator 加 `--resume`（复用已 PASS 的 `report.json`）
   续跑 `131333164`（L24 `stout:wall stout:laplace`）与 `131333166`
-  （L32 `raw:laplace stout:point stout:wall stout:laplace`）。
+  （L32 `raw:laplace stout:point stout:wall stout:laplace`；首个 resume 作业 `131333166` 未启动即失败，重提 `131333742`）。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 

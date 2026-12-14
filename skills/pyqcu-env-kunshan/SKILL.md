@@ -486,7 +486,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
     0.2643 s；c128 PyQCU 0.8865 vs QUDA 0.3729 s。L32 `raw×laplace`
     前 3 档：PyQCU c64 0.2478 s / 24 it / 7.765e-7；QUDA c64 0.1511 s
     / 19 it；PyQCU c128 0.5068 s / 30 it / 6.748e-10；其余由
-    `131333742` resume。
+    `131333742` resume（首个 resume 作业 `131333166` 未启动即失败）。
   - L48 grid [1,1,1,8] 首轮 `131330190`：PyQCU `bicg_c64` **0.4812 s /
     20 it / 1.849e-7**、`bicg_c128` **1.0128 s / 26 it / 1.168e-9**；
     MG 因 `fine_odd_t=6` 不被 mg_grid_t=4 整除而 VMFault（详见失败表
