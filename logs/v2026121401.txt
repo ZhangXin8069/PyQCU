@@ -13,3 +13,17 @@
   L32 levels=3 107 it / 5.41e-10 / 15.02 s；快速门 30/30、transition 单测 5/5。
 - 发布门：release_check --offline、sdist sha256、PyPI JSON 与 RTD 站点核验。
 - 资源：全部作业 ≤4 task/16 CPU/4 DCU，队列已清空；编译在登录节点 16 线程。
+
+## 发布结果（2026-12-14）
+
+- sdist：`dist/pyqcu-0.1.33.tar.gz`（1,383,375 B，
+  sha256 `b99702a618d0a9b7…`），`twine check` PASSED。
+- 发布门：计算节点（作业 75742323，1 task/4 CPU/1 DCU，Elapsed 2:39）
+  `release_check --offline` **16/16 PASS**（docs examples ok=12/skip=6/fail=0）；
+  登录节点 `--online` **22/23**（PyPI latest 0.1.33、simple 200、RTD en/zh
+  均含版本；仅 docs examples 为登录节点环境项）。
+- PyPI：`https://pypi.org/project/pyqcu/0.1.33/`，JSON `urls[0].sha256`
+  前缀 `b99702a6` 与本地 sdist 一致。
+- 标签：`stab72`（follow stab71），标签消息覆盖本批 5 项内容。
+- 推送：GitLab `main` d613ead1..**7d578d8d** + stab72；Gitee 同 hash；
+  GitHub 镜像已同步 7d578d8d（Gitee 自动镜像，未手工推送）。
