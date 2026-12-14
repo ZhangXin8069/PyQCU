@@ -85,15 +85,28 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ## 2.5 MG 加速目标（2026-12-14 用户新增）
 
-- **目标**：令 KUPL-QCU-MG 具有**显著**的加速效果——在目标生产工况
-  （L24 24³×64、c64、mass −0.277 近临界、生产 gauge）上，Legacy-MG
-  相对同配置 plain Clover BiCGStab 必须取得显著墙钟加速。
-- **量化判据（本任务书采用）**：同 gauge、同源、同 atol 的严格 A/B 下
-  - `MG solve wall ≤ 0.5 × BiCGStab solve wall`（显著加速的底线；
-    迭代数须同时下降 ≥4×），
+- **目标（2026-12-14 用户强化）**：令 KUPL-QCU-MG 具有**显著**加速，
+  且 **KUPL-QCU-MG 的最终加速效果不应比 CUDA-QCU-MG 差**——这是 MG
+  算法本身就应该具有的效果。加速效果以**同配置下 MG 相对本端 plain
+  BiCGStab 的加速比**度量（不跨硬件比绝对墙钟）：
+  `speedup_KUPL = BiCGStab_KUPL / MG_KUPL ≥ speedup_CUDA =
+  BiCGStab_CUDA / MG_CUDA`。
+- **对照基线**：CUDA-QCU-MG 当前最佳 **5.68×**（L24 `24³×64`、c128
+  外层 + c64 cache/fine64、4 DCU、t-only `[1,1,1,4]`、`atol=5e-10`：
+  BiCGStab 13.434 s → MG 2.367 s，独立真残差 4.98e-10 PASS；
+  `docs/mg_legacy_tune_20261212.md` §5）。KUPL 当前最佳 **1.16×**
+  （L24 生产 gauge、c64、8 rank、`atol=1e-6`：64.3 s → 55.2 s，
+  源不同的量级证据），**差距约 4.9×，未达成**。
+- **量化判据（本任务书采用）**：
+  - 同 gauge、同源、同 dtype、同 atol、同外层算法的严格 A/B 下
+    `speedup_KUPL ≥ speedup_CUDA`（当前门槛 ≥ 5.68×，即
+    `MG solve wall ≤ BiCGStab wall / 5.68 ≈ 0.176×`）；迭代数须同时
+    下降 ≥4×；
   - 独立真残差 ≤ atol 且 PASS；
   - setup 单独计量（构建秒数、缓存 identity、可复用性），不得混入
-    solve 墙钟；摊销场景需给出 break-even 次数。
+    solve 墙钟；摊销场景需给出 break-even 次数；
+  - 比较前先对齐配置（档位/dtype/atol/网格/外层）；不同配置的比值
+    只能标为参考，不得据此宣称达标。
 - **当前差距（2026-12-14 实测）**：L24 上 MG 55.2 s vs BiCGStab
   64.3 s ≈ **0.86×**（迭代 50–60 vs 526，降 ~9–10×，但 V-cycle
   单步成本高），未达 0.5×；L8 良态床 MG 反而 +11%（BiCGStab 7 次即
@@ -221,7 +234,7 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 | 性能同步 | `kupl_wall ≤ cuda_wall × R_hw`（每配置一行，含 R_hw 实测与硬件身份） |
 | 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
 | 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
-| MG 加速 | L24 生产同源 A/B：`MG solve wall ≤ 0.5 × BiCGStab`、迭代降 ≥4×、真残差 ≤ atol；setup 单列并给 break-even |
+| MG 加速 | 同配置严格 A/B：`speedup_KUPL ≥ speedup_CUDA`（CUDA 最佳 5.68×，KUPL 当前 1.16×）；迭代降 ≥4×、真残差 ≤ atol；setup 单列并给 break-even |
 | 中间量一致 | L8 同输入逐元素（`bench_hw_ratio.py --dump/compare`）：输入逐位相同；Wilson/Clover/Schur/coarse 输出 c64 ≤1e-5、c128 ≤1e-13；逐位相同不作要求 |
 | setup | L24 build 进入 CUDA 同量级（86.6–269 s）；L32 收口（参照 137.5 s c128 / 507.8 s c64 mg2） |
 
