@@ -888,3 +888,11 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   `expected_verify = 2 if levels < 2 else 0`，不能一律要求 0。4 rank
   运行需 `KUPL_LEGACY_TEST_GRID="2 1 1 2"`（默认 `(size,1,1,1)` 的
   x 分域无法整除 coarse_dims x=2，是既有测试配置缺陷）。
+- `--kernel solve-wilson`（`applyWilsonBistabCgQcu`，plan 1、冷启动、
+  `params[57]=0`）：一次完整 BiStabCG 求解的墙钟包含每迭代 dslash、
+  halo 与全局归约，用作 halo/归约相位的生产形态行。L32 四行全 PASS
+  （`logs/v2026121408.txt`：c64 +40.7%/+55.0%，c128 +36.7%/+49.2%）。
+  **注意**：CUDA 的 Wilson 求解路径不更新 `last_iterations`，
+  `getCloverBistabCgIterationsQcu` 在 DCU 侧返回 0；KUPL 返回真实
+  迭代数（c64 31、c128 35，逐 rank 一致）。迭代数一致性在 CUDA 补
+  该字段前不可观测。

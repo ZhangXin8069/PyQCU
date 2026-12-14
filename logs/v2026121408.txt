@@ -1,0 +1,55 @@
+# 2026-12-14 H2：整次 Wilson BiStabCG 求解行（halo/归约的生产形态）
+
+## 0. 结论
+
+`--kernel solve-wilson` 计时**一次完整** Wilson BiStabCG 冷启动求解
+（`applyWilsonBistabCgQcu`，plan 1，`params[57]=0`，atol=1e-6，
+mass=0.05）。每次样本是一次全求解，墙钟天然包含每迭代的 parity dslash、
+halo 交换与全局归约，因此该行同时闭合 H2 的 halo/归约相位。
+
+L32、c64/c128 × 1/4 DCU 四行全部 **PASS**：
+
+| 行 | cuda_wall | kupl_wall | 上限 `cuda×R_hw` | 判定 |
+|---|---:|---:|---:|---|
+| solve-c64-1dcu | 71.122 ms | 752.931 ms | 1672.650 ms | PASS（+54.99%） |
+| solve-c64-4dcu | 125.527 ms | 752.931 ms | 1270.588 ms | PASS（+40.74%） |
+| solve-c128-1dcu | 114.330 ms | 898.552 ms | 1769.905 ms | PASS（+49.23%） |
+| solve-c128-4dcu | 180.732 ms | 898.552 ms | 1418.542 ms | PASS（+36.66%） |
+
+`R_hw` 取同 rank 数的 Wilson 参考（c64 23.518/10.1221；c128
+15.4807/7.8489）。判定记录：
+`data/logs/hw_ratio_20261214/hw_judge_H2_solve_*.json`。
+
+## 1. 迭代数与一个后端语义缺口
+
+- KUPL：31 iterations（c64）/ 35（c128），1/2/4 rank 全部一致
+  （`iterations_consistent=true`）。
+- CUDA：`getCloverBistabCgIterationsQcu` 返回 **0**。源码核对：
+  `last_iterations` 只在 `lattice_clover_bistabcg.h` 里写入，Wilson
+  BiStabCG 路径（`apply_wilson_bistabcg.cu` / 其头）不更新该字段。
+  这是 CUDA 后端的**语义缺口**，不是 KUPL 问题：
+  任务书要求「同配置迭代数一致」，当前 CUDA 侧不可观测。
+- 两后端用同一 atol=1e-6 的停止判据；KUPL 侧迭代数一致且 CUDA 墙钟
+  随 iter 数线性可比，但没有显式计数就只能记为「迭代数未知」。后续
+  二选一：(a) 在 CUDA Wilson 求解路径补写 `last_iterations`（改 C++
+  并重建 DCU 库）；(b) 改测 Clover 求解行（CUDA 在该路径记录迭代数）。
+- 风险提示：若两后端迭代数实际不同，墙钟行会被算法差污染；本行
+  PASS 余量 ≥36%，即使 CUDA 少迭代 10 次也不改变判定，但仍应补齐
+  计数后才作为「算法一致」的正式证据。
+
+## 2. 方法
+
+- 每次调用都是一次冷启动全求解（无热启动），CPU 侧 1 warmup + 3 采样，
+  DCU 侧 2 warmup + 5 采样，per-rank median 再取 MPI MAX。
+- 源：原点 spin/color 全填点源（双宇称 compact 场）；gauge 同 H0 生成，
+  seed 42。
+- 计时含 `session.read` 之外的纯求解调用；读迭代数不计时。
+
+## 3. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75752055 CPU 行 | 1 节点，8 task×4 CPU，gres dcu:4（占卡不用） | 56 s |
+| 75752056 DCU 行 | 1 节点，8 task×4 CPU，gres dcu:4 | 1 min 8 s |
+
+全部作业已结束，`squeue -u $USER` 为空。

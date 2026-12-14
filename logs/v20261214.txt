@@ -146,7 +146,14 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   +73.46%/+35.87%。同批修复 `test_legacy_mg.py` 的 levels=1 verify
   断言（库自 `87fb9507` 起返回 2 表示“无可验证层级”）；1/2/4 rank
   正确性门全 PASS。
-- 立即入口：halo/归约相位（无现成分相计时，需要时先搭最小探针）；
-  或进入 H3 setup 同步（CUDA tagged 6.6 s 量级 vs KUPL 串行 builder）。
+- 整次 Wilson BiStabCG 求解行（`logs/v2026121408.txt`，
+  `--kernel solve-wilson`）：四行全部 **PASS**（c64 +40.74%/+54.99%，
+  c128 +36.66%/+49.23%）。墙钟包含每迭代 dslash、halo 与全局归约，
+  H2 的 halo/归约相位按生产形态闭合。缺口：CUDA 的 Wilson 求解路径
+  不写 `last_iterations`，`getCloverBistabCgIterationsQcu` 返回 0，
+  迭代数对侧不可观测（KUPL 31/35 且逐 rank 一致）；后续补 CUDA 侧
+  计数或改测 Clover 求解行。
+- 立即入口：H3 setup 同步（CUDA tagged 6.6 s 量级 vs KUPL 串行
+  builder；先测 KUPL ranked cache 构建并定目标）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
