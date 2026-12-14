@@ -386,7 +386,7 @@ template <typename Operator>
 void LatticeSet<Real>::solve_compact_bistabcg(
     Complex<Real> *solution, const Complex<Real> *rhs, int64_t count,
     Operator &&apply_operator, const char *label,
-    Real relative_tolerance) {
+    Real relative_tolerance, int max_iter_override) {
   using C = Complex<Real>;
   ensure_solver_scratch();
   const int64_t chunk = omp_chunk<Real>(count);
@@ -407,7 +407,13 @@ void LatticeSet<Real>::solve_compact_bistabcg(
     last_iterations_ = 0;
     return;
   }
-  if (solve_tolerance <= Real(0) || parameters_.get(kMaxIter) <= 0) {
+  // An explicit override lets setup-time probes (null-vector inverse
+  // iteration) carry their own iteration budget instead of inheriting the
+  // outer solve's --max-iter (H3: L32 probes starved at 20).
+  const int max_iterations =
+      max_iter_override > 0 ? max_iter_override
+                            : parameters_.get(kMaxIter);
+  if (solve_tolerance <= Real(0) || max_iterations <= 0) {
     throw std::runtime_error(std::string(label) +
                              ": invalid atol/max_iter configuration");
   }
@@ -427,7 +433,6 @@ void LatticeSet<Real>::solve_compact_bistabcg(
   C alpha(1);
   C omega(1);
   last_iterations_ = 0;
-  const int max_iterations = parameters_.get(kMaxIter);
   for (int iteration = 0; iteration < max_iterations; ++iteration) {
     Real residual_norm2 = 0;
     C rho;
@@ -1373,6 +1378,20 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
   // ranks disagree, so a half-set environment cannot mix two bases into one
   // artifact.  Only the print below is rank-gated.
   const bool legacy_builder = nv_builder_legacy(geometry_.size);
+  // Setup probes size their inner solves independently of the outer solve's
+  // --max-iter: a production coarse level needs more iterations than a small
+  // benchmark, and a stray small cap used to abort the L32 build (H3).
+  int nv_max_iter = -1;
+  if (const char *text = std::getenv("KUPL_MG_NV_MAX_ITER");
+      text != nullptr && *text != '\0') {
+    char *end = nullptr;
+    const long requested = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0' || requested < 1) {
+      throw std::invalid_argument(
+          "KUPL_MG_NV_MAX_ITER must be a positive integer");
+    }
+    nv_max_iter = static_cast<int>(requested);
+  }
   if (geometry_.rank == 0 && env_enabled("KUPL_MG_DEBUG")) {
     const char *raw = std::getenv(kNvBuilderEnv);
     std::fprintf(
@@ -1728,7 +1747,8 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
             std::fill(correction.begin(), correction.end(), C(0));
             solve_compact_bistabcg(
                 correction.data(), rhs.data(), count, application,
-                "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol));
+                "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol),
+                nv_max_iter);
 #pragma omp parallel for schedule(static)
             for (int64_t index = 0; index < count; ++index) {
               vector[static_cast<std::size_t>(index)] -=
@@ -1751,7 +1771,8 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
           std::fill(correction.begin(), correction.end(), C(0));
           solve_compact_bistabcg(
               correction.data(), rhs.data(), count, application,
-              "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol));
+              "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol),
+              nv_max_iter);
 #pragma omp parallel for schedule(static)
           for (int64_t index = 0; index < count; ++index) {
             vector[static_cast<std::size_t>(index)] =

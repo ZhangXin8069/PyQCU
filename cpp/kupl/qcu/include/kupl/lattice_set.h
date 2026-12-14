@@ -537,7 +537,8 @@ private:
   void solve_compact_bistabcg(Complex<Real> *solution,
                               const Complex<Real> *rhs, int64_t count,
                               Operator &&apply_operator, const char *label,
-                              Real relative_tolerance = Real(-1));
+                              Real relative_tolerance = Real(-1),
+                              int max_iter_override = -1);
   template <typename Operator>
   void solve_compact_cg(Complex<Real> *solution, const Complex<Real> *rhs,
                         int64_t count, Operator &&apply_operator,
