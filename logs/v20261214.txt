@@ -199,7 +199,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   求和顺序不变）；L8 生产 dof（12/20）builder 中位 9.842→9.319 s
   （**−5.31%**，5+5 样本区间不重叠），solve/真残差不变；CTest 40/43
   （shm_abi 用 `KUPL_ALLOW_OVERSUBSCRIBE=1` 通过；其余 2 项在 base
-  库上同样失败，属预存在）。下一热点是 step2 dslash（约占构建 57%）。
+  库上同样失败，属预存在）。2 节点 × 2 rank、L8 dof20 的 MG 构建+
+  求解 PASS（builder 9.757 s、独立分布式真残差 4.311e-07、
+  verify=0，作业 75786555）。下一热点是 step2 dslash（约占构建 57%）。
 - **多节点 KUPL solve 零迭代已闭环（`logs/v2026121414.txt`）**：
   根因是 HPC-X MPI 4.1 环境变量污染 conda Open MPI 5.0.11；
   `env.sh` 归一化 + conda MPI 重建 + Allreduce 返回码检查。

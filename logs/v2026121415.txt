@@ -103,3 +103,19 @@ for (out) coefficient[pi][out*E+probe] = sums[out];
 
 - CPU 机时合计约 3892 CPU-s（64.9 CPU-min）；队列收尾为空。
 - 构建库 2 份（每份约 2.4 MB，作业临时目录，清理后不保留）。
+
+## 6. 多节点多 rank 质量门（作业 75786555）
+
+- 2 节点 × 2 rank（grid 2 1 1 1，local `[4,8,8,16]`）、L8 8³×16、c64、
+  `--levels 2 --mg-grid 2 2 2 2 --dof 12 20`、`--write-coarse-cache`
+  全局路径：
+  - `status=PASS`、`verify_status=0`；
+  - builder **9.757 s**（null 3.077 + stencil 5.842 + 导出/写 0.17）；
+  - solve 2.870 s，独立真残差 **4.311e-07**，来源
+    `independent distributed NumPy full Wilson-Clover reconstruction
+    with MPI halo exchange`（2 rank 分布式重算）。
+- 该行同时验证：修复后的跨节点 MPI 集合通信（null/正交化/缓存发布）、
+  投影 E 折叠改动在多 rank 分布式 builder 下的数值与 Galerkin 自检；
+  多 rank 必须显式 `--coarse-cache`/`--write-coarse-cache`（首次运行
+  报 “multi-rank coarse-correction mode requires a global
+  --coarse-cache or --write-coarse-cache”，属契约）。
