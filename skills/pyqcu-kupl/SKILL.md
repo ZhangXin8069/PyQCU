@@ -952,6 +952,10 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   stencil+Galerkin+export ≈29 min（主成本）。L24→L32 标度 2.77×
   （体积比 2.37×）。CUDA 对照：L32 c64 mg2 507.8 s（5.2×）、
   c128 mg4 137.5 s（19.3×）。
+- **stencil 分节（L24 剖析）**：step1 dslash+inverse ~57%、step2
+  dslash ~32%、`even_window_clear` ~10.7%（纯清零，可直接消除）、
+  project/write 合计 <1%。优化顺序：窗口清零 → inverse 应用
+  向量化/列批处理 → tagged/增量探针。
 - **AC9R NUMA 口径**（同日志）：节点 32 核 = 4 NUMA×8，调度器
   4-CPU cpuset 天然 NUMA 对齐；最优绑定
   `srun --distribution=block:block --cpu-bind=cores --mem-bind=local`

@@ -198,8 +198,10 @@ dof `[12,20]`（L24 生产 cache 也用 E24 变体），c64 cache 常用
   168.1 s；null ≈15 min、stencil+Galerkin+export ≈29 min（主成本）。
   L24→L32 标度 2.77×（体积比 2.37×）。与 CUDA L32 c64 mg2 507.8 s
   相差 5.2×（mg-grid 不同）、c128 mg4 137.5 s 相差 19.3×。
-  **下一步**：stencil 的 tagged/增量优化（L32 上 ~29 min 是最大
-  优化空间）；随后 H4 分布式 stencil 修复与 CUDA Wilson
-  `last_iterations`。
+  **stencil 分节剖析已完成**（`logs/v2026121411.txt` §9）：step1
+  dslash+inverse ~57%、step2 dslash ~32%、`even_window_clear`
+  ~10.7%（纯清零浪费）。优化顺序：消除窗口整块清零 → inverse
+  应用向量化/列批处理 → tagged/增量探针。随后 H4 分布式 stencil
+  修复与 CUDA Wilson `last_iterations`。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

@@ -173,3 +173,27 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
   与 c128 137.5 s 相差 19.3×。**stencil 是下一优化目标**。
 - 与 L24 标度：L24 fast 959.5 s → L32 fast 2657 s = 2.77×，
   接近体积比 2.37×（略超线性）。
+
+## 9. stencil 分节剖析（L24，`KUPL_MG_STENCIL_PROFILE=1`）
+
+作业 75764908：L24 快速配方 + 分节剖析。每 rank 的线程累计 CPU 时间
+（4 线程；rank 间一致），`limit=1728` 块：
+
+| section | 时间（s/rank） | 占比 |
+|---|---:|---:|
+| 4 step1_dslash+inverse | 1506–1528 | ~57% |
+| 5 step2_dslash | 842–947 | ~32% |
+| 3 even_window_clear | 249–283 | ~10.7% |
+| 6 project_coefficient | 16.8–16.9 | 0.6% |
+| 1 dslash_targets / 2 source_write / 7 写入 | <3 | <0.2% |
+
+- 合计 ≈2640 s CPU / 4 线程 ≈ 660 s 墙钟，与 L24 stencil ~10.5 min
+  一致。
+- **结论**：stencil 成本集中在两点——(a) 每块对 E 列做 12×12
+  onsite 逆矩阵应用的 step1（57%）；(b) 每块窗口的整块清零
+  （`even_window_clear`，10.7%），后者是纯内存写、无计算，属于
+  可直接消除的浪费。
+- 优化顺序：(1) 消除/缩小 `even_window_clear`（只清写区或按块
+  跟踪有效窗口）；(2) step1 的 inverse 应用按列批处理/向量化；
+  (3) 结构性 tagged/增量探针以减少相邻块窗口重叠的重复计算。
+- 该项是 L32（stencil ≈29 min）的最大优化空间来源。
