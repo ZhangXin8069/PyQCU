@@ -105,9 +105,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      （builder 独立预算）已实现并做 rank 一致性与范围校验。
    - 与 CUDA 差距：L24 959.5–1588 s vs 86.6–269 s（约 3.6–18×）；
      L32 2657.2 s vs 137.5 s（c128）/507.8 s（c64 mg2）。
-   - **剩余优化（热点已重定位）**：step2 块站点 dslash（~57%）与
-     系数投影（~32%）是主成本；先做局部化/批处理设计，再实现。
-     任何窗口类改动必须过真实 gauge 的 Galerkin 门。
+   - **剩余优化（热点已重定位，`logs/v2026121411.txt` §13/§14）**：
+     step2 内部 dslash 调用 936 s（61.5%）+ onsite/写入 568 s
+     （37.4%）；投影 853 s。优化入口：块站点 dslash 的连续化/批量
+     内联、投影的分块向量化。任何窗口类改动必须过真实 gauge 的
+     Galerkin 门。
 5. **H4 语义与门**：MRHS/two-stage、边界相位四方向、持久 V-cycle、
    cache identity、ABI 门逐项复核；新增跨后端用例走
    `python -m pyqcu.test`。**优先修复分布式 stencil 三项 HIGH**

@@ -1310,7 +1310,7 @@ void LatticeSet<Real>::build_local_stencil_serial(
       text != nullptr && *text != '\0') {
     stencil_limit = std::min<int64_t>(coarse_count, std::atoll(text));
   }
-  std::vector<std::array<double, 11>> section_seconds(
+  std::vector<std::array<double, 13>> section_seconds(
       static_cast<std::size_t>(stencil_threads));
 
   #pragma omp parallel for schedule(dynamic, 1) num_threads(stencil_threads)
@@ -1512,8 +1512,14 @@ void LatticeSet<Real>::build_local_stencil_serial(
                 const int z = point[2] * block[2] + dz;
                 const int t = point[3] * block[3] + dt;
                 const int64_t site = site_linear(x, y, z, t);
+                const auto ds_start = section != nullptr
+                                          ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{};
                 compute_dslash_site(even.data(), schur.data(), x, y, z, t,
                                     parity);
+                const auto ds_mid = section != nullptr
+                                        ? std::chrono::steady_clock::now()
+                                        : std::chrono::steady_clock::time_point{};
                 C onsite[kVector];
                 apply_onsite_vector_site(source.data(), odd_term, site,
                                          onsite);
@@ -1525,6 +1531,13 @@ void LatticeSet<Real>::build_local_stencil_serial(
                       kappa2 *
                           schur[static_cast<int64_t>(component) * half_sites +
                                 site];
+                }
+                if (section != nullptr) {
+                  const auto ds_end = std::chrono::steady_clock::now();
+                  section[11] +=
+                      std::chrono::duration<double>(ds_mid - ds_start).count();
+                  section[12] +=
+                      std::chrono::duration<double>(ds_end - ds_mid).count();
                 }
               }
             }
@@ -1960,21 +1973,22 @@ void LatticeSet<Real>::build_local_stencil_serial(
     // closes the per-probe source write, tick(3) the clear + one-hop probe
     // loop, tick(4) the block-site step2 dslash, tick(5) the coefficient
     // projection, tick(6) the hnn/hdg assembly and tick(7) the source clear.
-    static const char *labels[11] = {
+    static const char *labels[13] = {
         "0 points+coefficient", "1 dslash_targets", "2 source_write",
         "3 clear+step1_probe", "4 step2_dslash", "5 coefficient_projection",
         "6 hnn_hdg_assembly", "7 source_clear", "8 unused",
-        "9 step1_dslash_call", "10 step1_onsite_call"};
-    std::array<double, 11> total{};
+        "9 step1_dslash_call", "10 step1_onsite_call",
+        "11 step2_dslash_call", "12 step2_onsite_write"};
+    std::array<double, 13> total{};
     for (const auto &entry : section_seconds) {
-      for (int slot = 0; slot < 11; ++slot) {
+      for (int slot = 0; slot < 13; ++slot) {
         total[static_cast<std::size_t>(slot)] +=
             entry[static_cast<std::size_t>(slot)];
       }
     }
     std::fprintf(stderr, "PYQCU::KUPL::MG_STENCIL_PROFILE limit=%lld\n",
                  static_cast<long long>(stencil_limit));
-    for (int slot = 0; slot < 11; ++slot) {
+    for (int slot = 0; slot < 13; ++slot) {
       std::fprintf(stderr, "PYQCU::KUPL::MG_STENCIL_PROFILE %s = %.3f s\n",
                    labels[slot], total[static_cast<std::size_t>(slot)]);
     }

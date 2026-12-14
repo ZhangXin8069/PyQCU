@@ -271,3 +271,21 @@ cache 导出阶段（HDF5 逐 rank 文件写），非 stencil 计算；导出时
   33 个 point × 256 站点 × E=20 探针的重复 dslash；投影每 point ×
   块站点 × E² 的系数累加。两者都需要先做局部化/批处理设计，并以
   真实 gauge Galerkin 门与 L24 build 为回归。
+
+## 14. step2 内部拆分（槽 11/12）
+
+作业 75774763（prof4）：step2 总计槽 4 = 1521.2 s CPU，其中
+- **槽 11 `compute_dslash_site` 调用 = 936.3 s（61.5%）**
+- 槽 12 onsite + schur 写入 = 568.4 s（37.4%）
+- 循环开销 ≈17 s（1%）
+
+即 step2 的成本一半以上在块站点 dslash 本身，剩下三分之一在
+onsite 乘与 schur 写回。结合 §13，L24 stencil 的 CPU 时间排序为：
+step2 dslash（936）> 投影（853）> step2 onsite/write（568）>
+clear+step1（350，含清零与 step1 调用）> 装配（17）。
+
+**优化入口**：
+- step2 dslash：对块站点列表做连续化/批量内联（当前每站点一次
+  函数调用与坐标解码；可先按站点列表预取 gauge/source 邻域再算）。
+- 投影：E² 系数累加按块站点分块、复数实虚分开向量化。
+- 两者都必须过真实 gauge Galerkin 门与 L24 build 回归。
