@@ -241,7 +241,7 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131336077` | L32 矩阵 resume（重提，`CELLS="raw:laplace stout:point stout:wall stout:laplace"`） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
 | `131333169` | L48 grid [2,1,1,4] 首轮（`run_kunshan_best_mg_l48_grid214.sh`） | **CANCELLED**（10:54，cwd core 清理后人工取消）：`bicg_c64` 0.4050 s / 20 it PASS、`bicg_c128` 0.8394 s / 26 it PASS；`best_mg_c64` 因 LIME gauge `comm.gather` 超过 2^31 B 报 `MPI_ERR_ARG` 并挂起（已修 `_lime_gauge_patch`） |
 | `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | **COMPLETED**：PyQCU BiCG c64 0.4147 s、c128 0.8720 s PASS；`best_mg_c64/c128` Clover 重复分配 OOM（已修）；QUDA 5 档全 PASS（bicg c64 0.3601、mg c64 0.6485、mg c128 0.8190、bicg c128 2.1424、mixed c128 0.5969 s） |
-| `131336625` | L24 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba24_both`） | 已提交（PD） |
+| `131336625` | L24 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba24_both`） | **COMPLETED**（约 9 min）：c64 ABBA qcu 0.1153–0.1156 s、quda 0.0726–0.0728 s（1.59×）；c128 qcu 0.2086–0.2097 s、quda mixed 0.1084–0.1086 s（首个 0.1366 离群，中位 1.92×） |
 | `131336732` | L48 `ONLY_PYCU_MG=1`（PyQCU best_mg_c64/c128，clover 复用修复后） | FAILED（step 0 ~2:35）：进展到粗 stencil 构建后 `multigrid.cu:3398` OOM（旧 null buffer 未释放）；已修并重提 `131337356` |
 | `131337356` | L48 `ONLY_PYCU_MG=1` 重跑（null buffer release 修复后） | 已提交（PD，2 节点/8 DCU） |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
@@ -281,7 +281,7 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
 | `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:10:54 | CANCELLED（LIME gauge gather MPI_ERR_ARG 挂起；已修） |
 | `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:19:xx | COMPLETED（L48 grid214；QUDA 5 档 PASS；PyQCU MG OOM） |
-| `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 待运行 | PD（L24 ABBA 最佳对） |
+| `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 约 00:09 | COMPLETED（L24 ABBA） |
 | `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:55 | FAILED（L48 MG-only；multigrid.cu:3398 OOM，旧 null buffer 未释放） |
 | `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 PyQCU MG-only 重跑） |
 
@@ -910,19 +910,39 @@ qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles�
 `best_mg_c64`/`best_mg_c128`，2 节点/8 DCU，PD）。
 
 
+**L32 stout×point 格（作业 `131336077`，进行中；`[001]`–`[004]`）：**
+
+| side | config | dtype | 迭代 | 真残差 | setup | solve median | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| qcu | `bicg_c64` | c64 | 待 JSON | 1.489e-06 | — | 22.71 s | 147.45 s | report PASS，**严格门 FAIL** |
+| quda | `bicg_c64` | c64 | 待 JSON | 9.855e-07 | — | 4.5907 s | 57.19 s | PASS |
+| qcu | `bicg_c128` | c128 | 待 JSON | 5.384e-09 | — | 13.87 s | 99.42 s | PASS |
+| quda | `bicg_c128_mixed` | c128 | 待 JSON | 9.709e-09 | — | 6.5059 s | 64.67 s | PASS |
+| qcu | `mg_best_c64` | c64 | 运行中 `131336077` | — | — | — | — | — |
+| quda | `mg_n6_post8_c64` | c64 | 待跑 | — | — | — | — | — |
+| qcu | `mg_best_c128` | c128 | 待跑 | — | — | — | — | — |
+| quda | `mg_n6_post8_c128` | c128 | 待跑 | — | — | — | — | — |
+
+- L32 stout×point 条件数同样差：c64 均匀 BiCG 22.71 s（PyQCU，严格门
+  FAIL）vs 4.5907 s（QUDA）；c128 13.87 s vs 6.5059 s。MG 与其余 stout
+  格运行中。
+
 **ABBA 交替对照（L24 raw LIME + point 源，作业 `131336625`，4-rank，warmup 1 / repeat 3）：**
 
 | dtype | arm | 4 次 solve median 样本 | 中位 | 真残差 | 状态 |
 |---|---|---|---:|---:|---|
 | c64 | qcu `bicg_c64` | 0.1156, 0.1154, 0.1153, 0.1156 s | 0.11545 s | 2.098e-07 | PASS |
 | c64 | quda `bicg_c64` | 0.0728, 0.0726, 0.0728, 0.0728 s | 0.0728 s | 5.569e-07 | PASS |
-| c128 | qcu `bicg_c128` | 0.2086 s（首批）…运行中 | — | 3.272e-09 | PASS |
-| c128 | quda `bicg_c128_mixed` | 0.1366, 0.1084 s（运行中） | — | 7.969e-09 | PASS |
+| c128 | qcu `bicg_c128` | 0.2086, 0.2097, 0.2087, 0.2088 s | 0.20875 s | 3.272e-09 | PASS |
+| c128 | quda `bicg_c128_mixed` | 0.1366, 0.1084, 0.1086, 0.1085 s | 0.10845 s | 7.969e-09 | PASS |
 
 - L24 ABBA c64 块（2 cycles × qcu/quda/quda/qcu）极稳定：QUDA/PyQCU =
   0.0728/0.11545 = **1.586×**（与单次 sweep 的 1.58× 一致）。
-- c128 块在跑：QUDA 混合 BiCG 两次 0.1366/0.1084 s（~10-25% 波动），
-  PyQCU 均匀 `bicg_c128` 首样本 0.2086 s；完整 4+4 样本待补。
+- c128 块：PyQCU 均匀 c128 4 次 0.2086–0.2097 s（极稳），QUDA 混合
+  0.1084–0.1086 s（首个 0.1366 s 为开局异常/离群；样本 min/max 0.1066–
+  0.1401）；中位比值 **1.92×**（所有 4 次均值 0.1155 → 1.81×）。
+  ABBA 作业 `131336625` 完成（约 9 分钟）；结论与 sweep 一致，排除顺序/
+  冷热偏差。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 
