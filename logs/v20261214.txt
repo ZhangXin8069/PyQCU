@@ -117,7 +117,22 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
    槽位反向、even-window clamp 分布式塌缩）。回归门：`pyqcu.test`
    native Legacy-MG 多 rank 资产构建（1/2/4 rank，1,2,4,1 与
    2,2,1,1 网格）对比 1-rank 参考 + Galerkin 门；三项必须一起修。
-6. **H5 发布**：按 tag 技能提交/打标/双远端/发布；文档与技能同步
+6. **多节点实测（2026-12-14 用户新增要求，已启动）**：证据
+   `logs/v2026121412.txt`。
+   - **启动方式（实测）**：步骤必须 `srun --gres=none --mpi=pmix
+     -n 8`；在 step 上写 `--gres=dcu:4` 或省略都会报
+     `Invalid generic resource (gres) specification`。作业分配
+     `--nodes=2 --ntasks=8 --cpus-per-task=4 --gres=dcu:4`
+     （AllocTRES gres/dcu=4 为整作业）。rank 0-3/4-7 分居两节点；
+     跨节点 allreduce 136.9 µs。
+   - **首个 A/B（L16，8 rank，grid 2 2 2 1）**：fine dslash
+     6.8288 ms vs 单节点 6.4397 ms（+6.0%，可信）；整次求解异常
+     （iterations=0、28–39 ms vs 单节点 31 it/752.9 ms），
+     疑为跨节点求解的初始残差/通信器提前收敛，待诊断。
+   - 待办：诊断 solve 异常（求解器 verbose、`pyqcu.test` kupl
+     2 节点独立真残差门、单节点同 rank allreduce 对照）；随后
+     补 L24 快速配方构建的多节点行，并记录节点/互联身份。
+7. **H5 发布**：按 tag 技能提交/打标/双远端/发布；文档与技能同步
    （发布须用户显式确认）。
 
 ## 4. 纪律（硬性）

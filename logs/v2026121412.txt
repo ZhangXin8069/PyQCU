@@ -1,0 +1,54 @@
+# 2026-12-14 多节点实测：启动方式、分布与首个 A/B
+
+## 0. 启动与分配（探针 75776622/75776668/75776697）
+
+- 作业：`--nodes=2 --ntasks=8 --cpus-per-task=4 --gres=dcu:4`；
+  `AllocTRES` = cpu32 / node2 / **gres/dcu=4（整作业）**。
+- **步骤必须用 `srun --gres=none --mpi=pmix -n 8`**：
+  在 srun 上再写 `--gres=dcu:4`（或省略）都会报
+  `Invalid generic resource (gres) specification`；`--gres=none`
+  继承作业分配并成功创建步骤。
+- 分布实测（两种分布选项一致）：rank 0-3 → c10r3n10，
+  rank 4-7 → c10r3n11（4 rank/节点）。
+- **跨节点 allreduce（int，8 rank）136.86 µs/次**（2000 次平均）；
+  单节点同 rank 数的延迟未测，作为下一步对照。
+
+## 1. 首个多节点 A/B（作业 75776753，L16 16³×32，8 rank，grid 2 2 2 1）
+
+| 行 | 单节点 8×4 | 2 节点 8×4 | 变化 |
+|---|---:|---:|---:|
+| fine Wilson dslash（median） | 6.4397 ms | **6.8288 ms** | **+6.0%** |
+| 整次 BiStabCG 求解（median） | 752.93 ms（31 it） | **38.61 ms（iterations=0）** | 异常，见 §2 |
+
+- dslash 行可信：跨节点 halo 的代价约 6%，与跨节点 allreduce 量级一致。
+- 记录：`data/logs/hw_ratio_20261214/hw_cpu_L16_c64_wilson_2node_8x4.json`、
+  `..._solve_2node_8x4.json`。
+
+## 2. solve 行异常（待诊断）
+
+- 多节点记录：所有 rank `iterations=0`，墙钟 27.8–38.6 ms；
+  单节点同配置为 31 迭代 / 752.93 ms。
+- `iterations=0` 且墙钟很短，指向**求解器在初始残差判据处即退出**
+  （等价于 rhs 全域为零）。但同一次作业的 dslash 行使用同一 gauge/
+  点源且结果正常，说明源与几何本身无误；差异只在求解器路径。
+- 候选根因（待验证）：
+  1. 求解器的全局范数/点积在跨节点 `geometry_.comm` 上返回 0
+     （通信器或 allreduce 语义问题）；
+  2. 多节点下 `solve_wilson_bistabcg` 的初始残差检查提前收敛
+     （条件数/缩放问题）；
+  3. getter 读到的 `last_iterations_` 与实际迭代不一致（但墙钟
+     28–39 ms 也支持「确实几乎没迭代」）。
+- 诊断计划：多节点 + `KUPL_VERBOSE`/求解器日志复跑；用
+  `python -m pyqcu.test --backend kupl --only kupl/solve/bistabcg`
+  在 2 节点做独立真残差门；对比单节点 2 rank 的 allreduce 延迟。
+
+## 3. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75776622 探针 v1 | 2 节点 × 4 task×4 CPU，gres 4 | 4 s |
+| 75776668 变体探针 | 同上 | ~10 s |
+| 75776697 细化探针 | 同上 | ~15 s |
+| 75776753 首个 A/B | 同上 | 46 s |
+
+全部作业已结束，`squeue -u $USER` 为空（另有 hoist 复验作业单独记录）。
