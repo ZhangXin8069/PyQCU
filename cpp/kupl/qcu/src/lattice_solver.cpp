@@ -1758,6 +1758,16 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
           column, E, static_cast<long long>(count));
       continue;
     }
+    const auto log_column_iterations = [&](int attempt_index, int pass) {
+      if (geometry_.rank == 0 &&
+          std::getenv("KUPL_MG_DEBUG") != nullptr) {
+        std::fprintf(stdout,
+                     "PYQCU::KUPL::NV_COLUMN:\n column=%d attempt=%d "
+                     "pass=%d inner_iters=%d\n",
+                     column, attempt_index, pass, last_iterations_);
+        std::fflush(stdout);
+      }
+    };
     for (int attempt = 0; attempt < 5 && !accepted; ++attempt) {
       const uint64_t attempt_seed =
           mix64(seed ^ (static_cast<uint64_t>(column) << 32) ^
@@ -1781,6 +1791,7 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
                 correction.data(), rhs.data(), count, application,
                 "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol),
                 nv_max_iter);
+            log_column_iterations(attempt, iteration);
 #pragma omp parallel for schedule(static)
             for (int64_t index = 0; index < count; ++index) {
               vector[static_cast<std::size_t>(index)] -=
@@ -1805,6 +1816,7 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
               correction.data(), rhs.data(), count, application,
               "NULL_VECTOR_INVERSE_ITERATION", static_cast<Real>(nv_tol),
               nv_max_iter);
+          log_column_iterations(attempt, iteration);
 #pragma omp parallel for schedule(static)
           for (int64_t index = 0; index < count; ++index) {
             vector[static_cast<std::size_t>(index)] =
