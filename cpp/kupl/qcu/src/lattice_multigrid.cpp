@@ -1602,28 +1602,38 @@ void LatticeSet<Real>::build_local_stencil_serial(
             }
           }
         }
-        for (int out = 0; out < E; ++out) {
-          C sum(0);
-          const C *null_out = lonv + static_cast<std::size_t>(out) *
-                                         null_out_stride;
-          for (int64_t slot = 0; slot < projection_block_volume; ++slot) {
-            const int64_t site =
-                projection_site_index[static_cast<std::size_t>(slot)];
-            const std::size_t base =
-                projection_site_base[static_cast<std::size_t>(slot)];
-            for (int component = 0; component < e; ++component) {
-              const C projector =
-                  null_out[base + static_cast<std::size_t>(component) *
-                                      null_component_stride];
-              const C value =
-                  schur[static_cast<int64_t>(component) * half_sites + site];
-              sum += C(projector.real() * value.real() +
-                           projector.imag() * value.imag(),
-                       projector.real() * value.imag() -
-                           projector.imag() * value.real());
+        // One sweep over the block accumulates every coarse component at
+        // once.  The old shape looped ``out`` outermost, so the shared
+        // ``schur`` value was reloaded E times for every (site, component)
+        // pair -- the dominant memory cost of the projection section.  The
+        // per-out summation order (slot ascending, then component ascending)
+        // is unchanged, so the coefficients stay bit-identical.
+        std::vector<C> sums(static_cast<std::size_t>(E), C(0));
+        for (int64_t slot = 0; slot < projection_block_volume; ++slot) {
+          const int64_t site =
+              projection_site_index[static_cast<std::size_t>(slot)];
+          const std::size_t base =
+              projection_site_base[static_cast<std::size_t>(slot)];
+          for (int component = 0; component < e; ++component) {
+            const C value =
+                schur[static_cast<int64_t>(component) * half_sites + site];
+            const C *projector =
+                lonv + base + static_cast<std::size_t>(component) *
+                                  null_component_stride;
+            C *accumulator = sums.data();
+#pragma omp simd
+            for (int out = 0; out < E; ++out) {
+              const C p =
+                  projector[static_cast<std::size_t>(out) * null_out_stride];
+              accumulator[out] = accumulator[out] +
+                  C(p.real() * value.real() + p.imag() * value.imag(),
+                    p.real() * value.imag() - p.imag() * value.real());
             }
           }
-          coefficient[pi][static_cast<std::size_t>(out) * E + probe] = sum;
+        }
+        for (int out = 0; out < E; ++out) {
+          coefficient[pi][static_cast<std::size_t>(out) * E + probe] =
+              sums[static_cast<std::size_t>(out)];
         }
         if (stencil_dump_path != nullptr && *stencil_dump_path != '\0' &&
             c_linear == stencil_dump_center && probe == 0 &&

@@ -1,0 +1,105 @@
+# 2026-12-14 H3：粗层 stencil 系数投影按 E 折叠（L8 生产 dof builder −5.31%）
+
+## 0. 结论
+
+- `apply_multigrid_build_stencil_local` 的 coefficient projection（L24
+  stencil profile 中约 32%）原来以 `out`（粗层 dof E）为最外层，**同一个
+  `schur` 分量值被按 E 重复加载**。改为一次扫描 `(slot, component)`、
+  内层对 E 个 out 独立累加后，每 out 的求和顺序（slot 升序、component
+  升序）**逐项不变**，系数逐位一致。
+- A/B（L8、`--levels 2 --mg-grid 2 2 2 2 --dof 12 20`，同作业交替，
+  1 node × 1 task × 4 CPU）：builder 中位 **9.842 → 9.319 s
+  （−5.31%）**，两组样本区间不重叠（opt max 9.584 < base min
+  9.656）；solve 5.202 → 5.189 s（不变，投影只影响构建）；真残差均
+  ~4.3e-07、PASS。
+- L8 默认 dof（E=2）床的登录节点 7+7 A/B 为噪声级（−0.8%…−3.2%，
+  区间重叠）——E 折叠收益随生产 dof 才显现，故以 `--dof 12 20` 为
+  该优化的判据床。
+
+## 1. 代码改动（`cpp/kupl/qcu/src/lattice_multigrid.cpp`）
+
+原结构：
+
+```cpp
+for (out : E) { sum=0; for (slot) { site,base; for (component) {
+    projector = out 基址 + component*component_stride;
+    value     = schur[component*half_sites + site];   // 每个 out 重读
+    sum += p*v;
+}} coefficient[pi][out*E+probe]=sum; }
+```
+
+新结构：
+
+```cpp
+sums[E]=0;
+for (slot) { site,base; for (component) {
+    value = schur[...];                                // 每 (slot,component) 只读一次
+    projector = lonv + base + component*component_stride;
+    #pragma omp simd
+    for (out : E) sums[out] += projector[out*out_stride] * value;
+}}
+for (out) coefficient[pi][out*E+probe] = sums[out];
+```
+
+- 对固定 out，累加序列仍是 `slot0:(comp0..e-1), slot1:(comp0..e-1)…`，
+  与旧实现完全一致；`omp simd` 只在 out 维并行，各 out 有独立累加器。
+- 收益来源：`schur` 分量值加载次数从 `E·e·slots` 降为 `e·slots`
+  （E=20 时该点积路径约省 50% 加载，projector 加载量不变）。
+
+## 2. A/B 方法
+
+- 两个库副本（同一 checkout、同一 conda MPI 5.0.11 构建环境）：
+  - base `libqcu_proj_base.so` sha256 `e2ff830a…`（HEAD 版本）；
+  - opt `libqcu_proj_opt.so` sha256 `5a4c2a11…`（本改动）。
+- 作业 75784503：1 node × 1 task × 4 CPU，`PYQCU_KUPL_LIB` 指向对应
+  副本，序列 `base opt opt base base opt opt base base opt`（5+5），
+  `OMP_NUM_THREADS=4`，每次完整 build+solve。
+- 登录节点默认 dof 的 7+7 先导 A/B：base 中位 0.9423 s、opt 0.9121 s
+  （样本重叠，判为噪声；E=2 收益上限小）。
+
+## 3. 数值与质量
+
+| case | builder s（5 样本） | 中位 | solve 中位 | 真残差 | status |
+|---|---|---:|---:|---:|---|
+| base | 9.656 9.837 9.842 9.846 9.891 | 9.842 | 5.202 | 4.32–4.38e-07 | PASS |
+| opt | 9.007 9.237 9.319 9.508 9.584 | 9.319 | 5.189 | 4.33–4.37e-07 | PASS |
+
+- 每侧 5 样本 `verify_status=0`；残差在同一带宽内（求解路径自身的
+  多线程归约次序带 4.32–4.38e-07 抖动），投影系数按上述顺序论证逐位
+  一致。
+- L8 默认 dof 门（`kupl_multigrid.py --lat 8 8 8 16 --levels 2`）在
+  新库上 PASS（残差 7.08e-07、verify=0），与改动前一致。
+
+## 4. 回归
+
+- CTest（作业 75785160，1 node × 4 task × 4 CPU、`gres=dcu:2`，
+  串行 43 项）：**40/43 PASS**，总耗时 163.62 s。
+  - `kupl_qcu_python_shm_abi`：进程亲和集 < `KUPL_OMP_THREADS`
+    的 INIT 守卫（作业配额），用文档化 `KUPL_ALLOW_OVERSUBSCRIBE=1`
+    单测复跑 **PASS**（作业 75785215，2.42 s）。
+  - `kupl_qcu_abi_surface`：`kupl_only=[] cuda_only=[8 个 CUDA-only
+    入口]` —— 用 **base 库副本**复跑同样报错（rc=1），属本 checkout
+    预存在的 allow-list/测试契约差异，与本改动无关。
+  - `kupl_qcu_python_failure_modes`：`Clover-MG unsupported mode did
+    not fail explicitly: returncode=2` —— base 库副本同样复现，
+    预存在；数值流程已 fail-closed（CLOVER_BISTABCG_SCHUR 非有限
+    残差 → MPI_ABORT）。
+- 首次 CTest（75784719，1 task）中 2/4 rank 用例全部
+  “not enough slots available”；用 4 task 配额后消除，属启动方式。
+- 多节点：本改动只影响 stencil 构建的投影，不触碰 MPI 集合通信；
+  跨节点 solve 矩阵已在 `logs/v2026121414.txt` 闭环。
+- 附带观测：登录节点默认 profile 也带 HPC-X MPI 变量，未 source
+  `env.sh` 的裸 MPI 命令会 `MPI_ERR_OTHER`；先 source 两个 env.sh
+  即恢复正常（同一根因，见 `logs/v2026121414.txt`）。
+
+## 5. 资源
+
+| 作业 | 配置 | Elapsed | 用途 |
+|---|---|---:|---|
+| 75784503 | 1 节点 / 1 task / 4 CPU / dcu:1 | 4m20s | 10 次 BASE/OPT 交替 A/B |
+| 75784719 | 1 节点 / 1 task / 4 CPU / dcu:1 | 0m29s | CTest 首跑（1 slot，2/4 rank 无槽） |
+| 75785160 | 1 节点 / 4 task / 4 CPU / dcu:2 | 2m48s | CTest 40/43 |
+| 75785215 | 1 节点 / 4 task / 4 CPU / dcu:2 | 0m03s | shm_abi 单测（oversubscribe） |
+
+- CPU 机时合计约 3892 CPU-s（64.9 CPU-min）；队列收尾为空。
+- 构建库 2 份（每份约 2.4 MB，作业临时目录，清理后不保留）。

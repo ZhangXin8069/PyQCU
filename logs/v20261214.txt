@@ -188,6 +188,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 - HEAD `80feff05`（本批提交前）；队列空；磁盘约 91 GB 可用。
   0.1.33 / stab72 发布提交 `330f7ad5`。
+- **H3 首项优化（`logs/v2026121415.txt`）**：stencil coefficient
+  projection 改为 `(slot, component)` 外扫、E 个 out 独立累加（每 out
+  求和顺序不变）；L8 生产 dof（12/20）builder 中位 9.842→9.319 s
+  （**−5.31%**，5+5 样本区间不重叠），solve/真残差不变；CTest 40/43
+  （shm_abi 用 `KUPL_ALLOW_OVERSUBSCRIBE=1` 通过；其余 2 项在 base
+  库上同样失败，属预存在）。下一热点是 step2 dslash（约占构建 57%）。
 - **多节点 KUPL solve 零迭代已闭环（`logs/v2026121414.txt`）**：
   根因是 HPC-X MPI 4.1 环境变量污染 conda Open MPI 5.0.11；
   `env.sh` 归一化 + conda MPI 重建 + Allreduce 返回码检查。
