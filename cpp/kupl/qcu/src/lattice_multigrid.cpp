@@ -1502,6 +1502,10 @@ void LatticeSet<Real>::build_local_stencil_serial(
         }
       }
       tick(3);
+      // kappa is mass-derived and constant for the whole build; hoist the
+      // square out of the per-site loop (it used to be recomputed billions
+      // of times because the member read could alias the schur writes).
+      const Real kappa2 = kappa() * kappa();
       for (const auto &point : points) {
         for (int dx = 0; dx < block[0]; ++dx) {
           for (int dy = 0; dy < block[1]; ++dy) {
@@ -1523,7 +1527,6 @@ void LatticeSet<Real>::build_local_stencil_serial(
                 C onsite[kVector];
                 apply_onsite_vector_site(source.data(), odd_term, site,
                                          onsite);
-                const Real kappa2 = kappa() * kappa();
 #pragma omp simd
                 for (int component = 0; component < kVector; ++component) {
                   schur[static_cast<int64_t>(component) * half_sites + site] =
