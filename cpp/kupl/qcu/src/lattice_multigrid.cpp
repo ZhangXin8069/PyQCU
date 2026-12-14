@@ -1367,6 +1367,24 @@ void LatticeSet<Real>::build_local_stencil_serial(
         points.size(), std::vector<C>(static_cast<std::size_t>(E) * E));
     tick(0);
 
+    std::array<int, kDim> expanded_start{};
+    std::array<int, kDim> expanded_extent{};
+    for (int dim = 0; dim < kDim; ++dim) {
+      // Match the CUDA local-stencil window: spatial dimensions are padded
+      // by two sites on the low side, while parity-compressed time is padded
+      // by one.  The extra high-side site matters once the fine dimension is
+      // larger than the minimum 3*block+2 window.
+      const int low_padding = dim == 3 ? 1 : 2;
+      expanded_start[dim] =
+          (center[dim] * block[dim] - block[dim] - low_padding + fine[dim]) %
+          fine[dim];
+      // The second dslash only reads the 3*block+3 neighbourhood of the
+      // center block, including the parity-compressed time axis.  Using the
+      // full fine time extent here made every probe scan the whole time layer
+      // (L24 1-rank: 9*9*9*32 instead of 9*9*9*6, ~5.3x redundant work).
+      expanded_extent[dim] = std::min(fine[dim], 3 * block[dim] + 3);
+    }
+
     // D(source) is non-zero only on the coarse block and its one-hop
     // neighbours, because the probe source is a delta on that block.  Build
     // that small target set once per center instead of dslash-ing the whole
@@ -1440,18 +1458,25 @@ void LatticeSet<Real>::build_local_stencil_serial(
         }
       }
 
-      // Clear `even` so stale values from the previous probe/center are not
-      // read by the second dslash.  The second dslash only reads the +/-1 hop
-      // neighbours of the block points, which is exactly `dslash_targets`
-      // (the block plus its one-hop shell); clearing the whole expanded
-      // window (3*block+3 per axis) wrote ~20x more sites than are ever read
-      // and dominated a tenth of the stencil profile.
+      // Clear the expanded window of `even` so stale values from the previous
+      // probe/center are not read by the second dslash; only the delta-block
+      // neighbourhood is written below.
       tick(2);
-      for (const auto &target : dslash_targets) {
-        const int64_t site =
-            site_linear(target[0], target[1], target[2], target[3]);
-        for (int component = 0; component < kVector; ++component) {
-          even[static_cast<int64_t>(component) * half_sites + site] = C(0);
+      for (int ox = 0; ox < expanded_extent[0]; ++ox) {
+        for (int oy = 0; oy < expanded_extent[1]; ++oy) {
+          for (int oz = 0; oz < expanded_extent[2]; ++oz) {
+            for (int ot = 0; ot < expanded_extent[3]; ++ot) {
+              const int x = (expanded_start[0] + ox) % Xf;
+              const int y = (expanded_start[1] + oy) % Yf;
+              const int z = (expanded_start[2] + oz) % Zf;
+              const int t = (expanded_start[3] + ot) % Tf;
+              const int64_t site = site_linear(x, y, z, t);
+              for (int component = 0; component < kVector; ++component) {
+                even[static_cast<int64_t>(component) * half_sites + site] =
+                    C(0);
+              }
+            }
+          }
         }
       }
       for (const auto &target : dslash_targets) {
