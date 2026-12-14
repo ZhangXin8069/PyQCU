@@ -99,4 +99,37 @@
   + `--nv-tol 5e-2`（放宽内层停判）；必须用 Galerkin 自检与求解
   真残差验证粗空间质量后再定是否接受。对照探针见 §5。
 
-## 5. 快速配方对照（待填）
+
+## 5. 快速配方对照（实测完成）
+
+L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
+`--nv-iters 2 --nv-tol 0.05`、`KUPL_MG_NV_MAX_ITER=500`
+（作业 75759459，16:27，MPI_ABORT 于建后求解的 max-iter 10 残差门）：
+
+- **null 阶段**：20 列全部完成，每列 2 趟；40 条记录
+  min 6 / median 32 / max 92 次内层迭代（生产配置为 median 205、
+  每列 3 趟 ~520 次）→ null 阶段 ~5.5 分钟，**约 5× 加速**。
+- **完整构建**：缓存 `data/logs/hw_ratio_20261214/
+  kupl_L24_mg2_fast2_cache.{h5,json}` + `.d/`（985 MB），
+  `status=PASS`、`setup_seconds=959.55 s`（16.0 min）、
+  `setup_method=cxx-null-vector+periodic-overlap-patch-serial-stencil`、
+  `setup_backend=kupl-qcu-cxx-mpi`、`nv_iters=2`。
+- 分阶段：null ~5.5 min；stencil+Galerkin+export ~10.5 min
+  （stencil 现为最大阶段）。
+- 建后求解用 `--max-iter 10` 未达真残差门 → MPI_ABORT
+  （驱动行为，非构建失败）；粗空间质量需用完整求解（如
+  max-iter 100、atol 1e-6）与生产基对照迭代数/真残差后再定。
+
+对比：CUDA 生产 setup L24 86.6–269 s；KUPL 快速配方 959.5 s
+（约 3.6–11×），生产配方 null 阶段 >27 min 未完成。下一步：
+(a) 快速配方的粗空间质量门；(b) stencil（~10 min）的 tagged/
+增量优化；(c) 同配方上 L32 收口。
+
+## 6. 资源（追加）
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75758092 L16 调试（随机 gauge，失败） | 8 task×4 CPU，gres 4 | 1:18 |
+| 75758191 三档隔离（随机 gauge，失败） | 8 task×4 CPU，gres 4 | ~4 min |
+| 75758243 L24 生产 gauge 迭代探针 | 8 task×4 CPU，gres 4 | 15:27（TIMEOUT） |
+| 75759459 L24 快速配方 | 8 task×4 CPU，gres 4 | 16:27 |
