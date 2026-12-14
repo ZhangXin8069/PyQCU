@@ -387,14 +387,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   `fgmres` 改为 `default`（与 CUDA Python 入口
   `legacy_multigrid.py:65` 的零字默认一致），L8 冒烟 PASS。L24 生产
   口径复验待 B5 缓存重建。
-- **A2 外层/平滑器菜单**：**部分完成（Chebyshev，`logs/v202612150003.txt`）**。
-  Chebyshev 平滑器已实现：模式位 bit 4 接受（MR|Chebyshev 互斥），
-  fine pre-smoothing 与内层粗层 pre/post 使用 CUDA 同一多项式递推
-  （`mg_cheb_update_p_x/r` 语义、`mg_chebyshev_bounds` 区间），fine
-  post 仍 MR（CUDA 一致）；驱动新增 `--smoother {mr,chebyshev}`
-  （默认 mr）。L8 `chebyshev`（pre2 post4）3 外层/24 粗层、0.115 s、
-  6.90e-7 PASS；`test_mg_arithmetic` PASS。**剩余 W/F/K 循环与
-  BiCGStabL**（CG 已两端弃用）。
+- **A2 外层/平滑器菜单**：**大部分完成（Chebyshev + W/F/K，
+  `logs/v202612150003/150004.txt`）**。Chebyshev 平滑器已实现
+  （`--smoother chebyshev`、fine pre 与内层 pre/post、CUDA 递推/区间、
+  MR 互斥；L8 PASS）。W/F/K 循环位已接受（互斥，16/32/64），按 CUDA
+  `v_cycle`/`coarse_correction`/`k_cycle_correction` 移植（W 两次、
+  F 一次 F+一次 V、K=FGMRES(2)+递归 K-cycle），驱动 `--cycle
+  {v,w,f,k}`；L8 2 层 V/W/F/K 全 PASS，`test_mg_arithmetic` PASS。
+  **剩余 BiCGStabL 外层**（CG 已两端弃用）与多级（>2）W/F/K 数值 A/B。
 - **A3 fine64 平滑路径**：**已完成（`logs/v202612150003.txt`）**。
   KUPL C++ 内部构造 c64 fine Schur 镜像（c64 gauge + c64 Clover
   项/逆 + `LatticeSet<float>`），`PYQCU_MG_FINE64=1` 时 fine pre/post

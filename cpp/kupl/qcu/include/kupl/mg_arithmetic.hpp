@@ -52,17 +52,21 @@ namespace kupl::qcu {
 //
 // FGMRES and CA-GCR are mutually exclusive, as on CUDA: a word carrying both is
 // refused rather than silently preferring one. MR and Chebyshev smoothing are
-// mutually exclusive as on CUDA parse_params(). The remaining bits name
-// algorithms that are not ported - W/F/K cycles (16/32/64), BiCGStabL (128) -
-// and CUDA's CG bit (256) is deliberately absent from this header because CG
-// cannot solve the Clover Schur complement (S is only gamma5-Hermitian and
-// gamma5 S is indefinite, eig in -1.244..+1.244). Accepting such a bit and
-// silently running something else would make a CUDA-vs-KUPL comparison measure
-// the same arm twice - the exact defect that removed the old in-loop corrector
-// - so they are rejected and the refusal names the bits.
+// mutually exclusive as on CUDA parse_params(), and the W/F/K cycle bits in
+// 16/32/64 are mutually exclusive as on CUDA. BiCGStabL (128) is not ported
+// and is rejected; CUDA's CG bit (256) is deliberately absent from this
+// header because CG cannot solve the Clover Schur complement (S is only
+// gamma5-Hermitian and gamma5 S is indefinite, eig in -1.244..+1.244).
+// Accepting such a bit and silently running something else would make a
+// CUDA-vs-KUPL comparison measure the same arm twice - the exact defect that
+// removed the old in-loop corrector - so they are rejected and the refusal
+// names the bits.
 inline constexpr int kMgKuplAcceptedModeBits =
     kMgModeFgmres | kMgModeMrSmoother | kMgModeChebyshev | kMgModeCaGcr |
+    kMgModeWCycle | kMgModeFCycle | kMgModeKCycle |
     (kMgModeMuPostMask << kMgModeMuPostShift);
+
+enum class MgCycleKind { V = 0, W = 1, F = 2, K = 3 };
 
 // Block size of the CA-GCR outer solver. CUDA hard-codes 4 in run_ca_gcr()
 // (lattice_clover_multigrid.h:5891); keeping the same value is what lets the two
@@ -87,6 +91,11 @@ inline int mg_kupl_rejected_mode_bits(const int mode) {
     // CUDA parse_params(): "MR and Chebyshev smoothers are mutually
     // exclusive".
     rejected |= kMgModeMrSmoother | kMgModeChebyshev;
+  }
+  const int cycle_bits = mode & (kMgModeWCycle | kMgModeFCycle | kMgModeKCycle);
+  if (cycle_bits != 0 && (cycle_bits & (cycle_bits - 1)) != 0) {
+    // CUDA parse_params(): "W/F/K cycle bits are mutually exclusive".
+    rejected |= cycle_bits;
   }
   return rejected;
 }

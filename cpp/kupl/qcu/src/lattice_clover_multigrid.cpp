@@ -337,10 +337,21 @@ public:
           std::to_string(solver_mode_) +
           ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
           "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
-          "(kMgModeChebyshev=4) and the post-smoothing count in bits "
-          "16..23 (value+1) are accepted; no other bit is (W/F/K cycles, "
-          "BiCGStabL and CG are rejected); FGMRES and CA-GCR are mutually "
-          "exclusive, as are MR and Chebyshev");
+          "(kMgModeChebyshev=4), W/F/K cycles (16/32/64) and the "
+          "post-smoothing count in bits 16..23 (value+1) are accepted; no "
+          "other bit is (BiCGStabL and CG are rejected); FGMRES and CA-GCR "
+          "are mutually exclusive, as are MR and Chebyshev");
+    }
+    const int cycle_bits =
+        solver_mode_ & (kMgModeWCycle | kMgModeFCycle | kMgModeKCycle);
+    if (cycle_bits == kMgModeWCycle) {
+      cycle_kind_ = MgCycleKind::W;
+    } else if (cycle_bits == kMgModeFCycle) {
+      cycle_kind_ = MgCycleKind::F;
+    } else if (cycle_bits == kMgModeKCycle) {
+      cycle_kind_ = MgCycleKind::K;
+    } else {
+      cycle_kind_ = MgCycleKind::V;
     }
     deflate_ = params_[kMgUseDeflate] != 0;
     compact_fine_ =
@@ -1324,7 +1335,7 @@ private:
       if (coarse_projection) {
         coarse_correction = child.rhs;
       } else {
-        cycle(1, child.rhs, coarse_correction);
+        cycle(1, child.rhs, coarse_correction, cycle_kind_);
       }
       prolong(0, fine.correction, coarse_correction);
       const int64_t count = static_cast<int64_t>(fine.x.size());
@@ -2483,8 +2494,139 @@ private:
     return converged;
   }
 
+  // CUDA k_cycle_correction() (lattice_clover_multigrid.h:4254-4378): solve
+  // the child equation with a right-preconditioned FGMRES(m=2) whose
+  // preconditioner is one recursive K-cycle.  The parent is updated and its
+  // residual recomputed exactly as in coarse_correction().
+  void k_cycle_correction(int level) {
+    using C = Complex<Real>;
+    LegacyMgLevel<Real> &parent = levels_[level];
+    LegacyMgLevel<Real> &child = levels_[level + 1];
+    const int m = 2;
+    const std::size_t n = child.x.size();
+    std::vector<std::vector<C>> V(static_cast<std::size_t>(m + 1),
+                                  std::vector<C>(n, C(0)));
+    std::vector<std::vector<C>> Z(static_cast<std::size_t>(m),
+                                  std::vector<C>(n, C(0)));
+    std::vector<C> W(n, C(0));
+    const std::vector<C> rhs_saved = child.rhs;
+    std::fill(child.x.begin(), child.x.end(), C(0));
+    const Real beta = std::sqrt(mg_norm2(child.rhs, distributed_));
+    if (!std::isfinite(static_cast<double>(beta)) || beta <= Real(1e-30)) {
+      std::fill(child.x.begin(), child.x.end(), C(0));
+      child.rhs = rhs_saved;
+      return;
+    }
+    const Real inverse_beta = Real(1) / beta;
+    for (std::size_t i = 0; i < n; ++i) {
+      V[0][i] = child.rhs[i] * inverse_beta;
+    }
+    std::vector<C> H(static_cast<std::size_t>((m + 1) * m), C(0));
+    std::vector<C> cs(static_cast<std::size_t>(m), C(0));
+    std::vector<C> sn(static_cast<std::size_t>(m), C(0));
+    std::vector<C> g(static_cast<std::size_t>(m + 1), C(0));
+    std::vector<C> y(static_cast<std::size_t>(m), C(0));
+    const auto hindex = [m](int row, int column) {
+      return static_cast<std::size_t>(row * m + column);
+    };
+    g[0] = C(beta, 0);
+    int inner = 0;
+    bool breakdown = false;
+    for (int j = 0; j < m; ++j) {
+      child.rhs = V[static_cast<std::size_t>(j)];
+      std::fill(child.x.begin(), child.x.end(), C(0));
+      cycle(level + 1, child.rhs, Z[static_cast<std::size_t>(j)],
+            MgCycleKind::K);
+      apply_level(level + 1, W, Z[static_cast<std::size_t>(j)]);
+      for (int i = 0; i <= j; ++i) {
+        const C h = mg_dot(V[static_cast<std::size_t>(i)], W, distributed_);
+        H[hindex(i, j)] = h;
+        const C negated(-h.real(), -h.imag());
+        for (std::size_t idx = 0; idx < n; ++idx) {
+          W[idx] += negated * V[static_cast<std::size_t>(i)][idx];
+        }
+      }
+      const Real wnorm = std::sqrt(mg_norm2(W, distributed_));
+      H[hindex(j + 1, j)] = C(wnorm, 0);
+      inner = j + 1;
+      if (!std::isfinite(static_cast<double>(wnorm)) ||
+          wnorm <= Real(1e-30)) {
+        breakdown = true;
+        break;
+      }
+      for (std::size_t idx = 0; idx < n; ++idx) {
+        V[static_cast<std::size_t>(j + 1)][idx] = W[idx] / wnorm;
+      }
+      for (int i = 0; i < j; ++i) {
+        const C a = H[hindex(i, j)];
+        const C b = H[hindex(i + 1, j)];
+        H[hindex(i, j)] = cs[static_cast<std::size_t>(i)] * a +
+                          sn[static_cast<std::size_t>(i)] * b;
+        H[hindex(i + 1, j)] =
+            -std::conj(sn[static_cast<std::size_t>(i)]) * a +
+            cs[static_cast<std::size_t>(i)] * b;
+      }
+      const C a = H[hindex(j, j)];
+      const C b = H[hindex(j + 1, j)];
+      const Real radius = std::sqrt(std::norm(a) + std::norm(b));
+      if (!std::isfinite(static_cast<double>(radius)) ||
+          radius <= Real(1e-30)) {
+        breakdown = true;
+        break;
+      }
+      MgGivensRotation<Real> rotation;
+      mg_givens_rotation(a, b, rotation);
+      cs[static_cast<std::size_t>(j)] = C(rotation.cosine, 0);
+      sn[static_cast<std::size_t>(j)] = rotation.sine;
+      H[hindex(j, j)] = rotation.diagonal;
+      H[hindex(j + 1, j)] = C(0, 0);
+      const C gj = g[static_cast<std::size_t>(j)];
+      g[static_cast<std::size_t>(j)] =
+          cs[static_cast<std::size_t>(j)] * gj +
+          sn[static_cast<std::size_t>(j)] * g[static_cast<std::size_t>(j + 1)];
+      g[static_cast<std::size_t>(j + 1)] =
+          -std::conj(sn[static_cast<std::size_t>(j)]) * gj +
+          cs[static_cast<std::size_t>(j)] * g[static_cast<std::size_t>(j + 1)];
+    }
+    if (!breakdown && inner > 0) {
+      std::vector<C> upper(static_cast<std::size_t>(inner * inner), C(0));
+      std::vector<C> rhs_vec(static_cast<std::size_t>(inner), C(0));
+      for (int i = 0; i < inner; ++i) {
+        rhs_vec[static_cast<std::size_t>(i)] = g[static_cast<std::size_t>(i)];
+        for (int jj = 0; jj < inner; ++jj) {
+          upper[static_cast<std::size_t>(i * inner + jj)] =
+              H[hindex(i, jj)];
+        }
+      }
+      if (!mg_solve_small_system<Real>(upper, rhs_vec, inner, y)) {
+        breakdown = true;
+      }
+    }
+    if (!breakdown) {
+      std::fill(child.x.begin(), child.x.end(), C(0));
+      for (int i = 0; i < inner; ++i) {
+        const C coefficient = y[static_cast<std::size_t>(i)];
+        for (std::size_t idx = 0; idx < n; ++idx) {
+          child.x[idx] += coefficient * Z[static_cast<std::size_t>(i)][idx];
+        }
+      }
+    } else {
+      std::fill(child.x.begin(), child.x.end(), C(0));
+    }
+    child.rhs = rhs_saved;
+    prolong(level, parent.correction, child.x);
+    for (std::size_t i = 0; i < parent.x.size(); ++i) {
+      parent.x[i] += parent.correction[i];
+    }
+    apply_level(level, parent.v, parent.x);
+    for (std::size_t i = 0; i < parent.r.size(); ++i) {
+      parent.r[i] = parent.rhs[i] - parent.v[i];
+    }
+  }
+
   void cycle(int level, const std::vector<Complex<Real>> &rhs,
-             std::vector<Complex<Real>> &out) {
+             std::vector<Complex<Real>> &out,
+             MgCycleKind requested_kind = MgCycleKind::V) {
     LegacyMgLevel<Real> &state = levels_[level];
     std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
     state.rhs = rhs;
@@ -2589,16 +2731,33 @@ private:
         state.r[i] = state.rhs[i] - state.v[i];
       }
       LegacyMgLevel<Real> &child = levels_[level + 1];
-      restrict(level, child.rhs, state.r);
-      std::vector<Complex<Real>> coarse_correction(child.x.size());
-      cycle(level + 1, child.rhs, coarse_correction);
-      prolong(level, state.correction, coarse_correction);
-      for (std::size_t i = 0; i < state.x.size(); ++i) {
-        state.x[i] += state.correction[i];
-      }
-      apply_level(level, state.v, state.x);
-      for (std::size_t i = 0; i < state.r.size(); ++i) {
-        state.r[i] = state.rhs[i] - state.v[i];
+      // CUDA coarse_correction(lev, child_kind) (lattice_clover_multigrid.h:
+      // 4246-4279): restrict the current residual, run one child cycle of
+      // child_kind cold, prolong and add, then recompute the parent residual.
+      // The parent residual must be fresh before a second W/F correction.
+      auto apply_coarse_correction = [&](MgCycleKind child_kind) {
+        restrict(level, child.rhs, state.r);
+        std::vector<Complex<Real>> correction_vec(child.x.size(), Complex<Real>(0));
+        cycle(level + 1, child.rhs, correction_vec, child_kind);
+        prolong(level, state.correction, correction_vec);
+        for (std::size_t i = 0; i < state.x.size(); ++i) {
+          state.x[i] += state.correction[i];
+        }
+        apply_level(level, state.v, state.x);
+        for (std::size_t i = 0; i < state.r.size(); ++i) {
+          state.r[i] = state.rhs[i] - state.v[i];
+        }
+      };
+      if (requested_kind == MgCycleKind::K) {
+        k_cycle_correction(level);
+      } else if (requested_kind == MgCycleKind::W) {
+        apply_coarse_correction(MgCycleKind::W);
+        apply_coarse_correction(MgCycleKind::W);
+      } else if (requested_kind == MgCycleKind::F) {
+        apply_coarse_correction(MgCycleKind::F);
+        apply_coarse_correction(MgCycleKind::V);
+      } else {
+        apply_coarse_correction(MgCycleKind::V);
       }
       inner_smooth(smooth_steps);
     }
@@ -2907,6 +3066,7 @@ private:
   // asked for, and so a future outer solver has one place to read it from.
   int solver_mode_ = 0;
   bool zero_word_default_ = false;
+  MgCycleKind cycle_kind_ = MgCycleKind::V;
   double prof_fine_apply_seconds_ = 0;
   double prof_coarse_apply_seconds_ = 0;
   double prof_restrict_seconds_ = 0;
@@ -2954,10 +3114,10 @@ void clover_multigrid_solve(
         std::to_string(params[kMgUseOuterMode]) +
         ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
         "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
-        "(kMgModeChebyshev=4) and the post-smoothing count in bits "
-        "16..23 (value+1) are accepted; no other bit is (W/F/K cycles, "
-        "BiCGStabL and CG are rejected); FGMRES and CA-GCR are mutually "
-        "exclusive, as are MR and Chebyshev");
+        "(kMgModeChebyshev=4), W/F/K cycles (16/32/64) and the "
+        "post-smoothing count in bits 16..23 (value+1) are accepted; no "
+        "other bit is (BiCGStabL and CG are rejected); FGMRES and CA-GCR "
+        "are mutually exclusive, as are MR and Chebyshev");
   }
   if (mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION") &&
       (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0)) {

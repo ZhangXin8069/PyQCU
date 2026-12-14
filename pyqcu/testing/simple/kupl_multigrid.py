@@ -1888,6 +1888,9 @@ def main(argv=None) -> int:
              "CUDA's worker).  chebyshev writes _MG_MODE_CHEBYSHEV_(4) and "
              "replaces the fine pre-smoother and the inner-level pre/post "
              "smoothers; the fine post-smoother stays MR (CUDA parity).")
+    parser.add_argument("--cycle", choices=("v", "w", "f", "k"), default="v",
+        help="coarse cycle kind written into the outer-mode word (W=16, "
+             "F=32, K=64; mutually exclusive).  Default v writes no bit.")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--verbose-build", action="store_true")
     parser.add_argument("--local-stencil", action="store_true")
@@ -2181,6 +2184,7 @@ def main(argv=None) -> int:
         params[56] = int(args.mu_pre) if int(args.mu_pre) > 0 else -1
     smoother_bit = (MG_MODE_MR_SMOOTHER if args.smoother == "mr"
                     else MG_MODE_CHEBYSHEV)
+    cycle_bit = {"v": 0, "w": 16, "f": 32, "k": 64}[args.cycle]
     outer_bits = {
         "default": 0,
         "fgmres": MG_MODE_FGMRES,
@@ -2190,10 +2194,10 @@ def main(argv=None) -> int:
     # FGMRES(10)|MR|post20 with zero pre-smoothing.  Any explicit choice that
     # makes the word nonzero must name the implied outer/smoother bits.
     if (args.outer != "default" or args.mu_post is not None or
-            args.smoother != "mr"):
+            args.smoother != "mr" or cycle_bit != 0):
         if outer_bits == 0:
             outer_bits = MG_MODE_FGMRES
-        outer_bits |= smoother_bit
+        outer_bits |= smoother_bit | cycle_bit
     params[MG_USE_OUTER_MODE] = outer_bits
     if args.mu_post is not None:
         if int(args.mu_post) < 0 or int(args.mu_post) > 254:

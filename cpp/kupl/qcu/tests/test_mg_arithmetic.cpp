@@ -224,12 +224,18 @@ void check_mode_bits() {
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
                                    kupl::qcu::kMgModeCaGcr) != 0,
         "mode 9 (FGMRES | CA-GCR) must be refused");
-  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle) != 0,
-        "mode 16 (W-cycle) must be refused");
-  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFCycle) != 0,
-        "mode 32 (F-cycle) must be refused");
-  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeKCycle) != 0,
-        "mode 64 (K-cycle) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle) == 0,
+        "mode 16 (W-cycle) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFCycle) == 0,
+        "mode 32 (F-cycle) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeKCycle) == 0,
+        "mode 64 (K-cycle) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle |
+                                   kupl::qcu::kMgModeFCycle) != 0,
+        "W | F cycles must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle |
+                                   kupl::qcu::kMgModeKCycle) != 0,
+        "W | K cycles must be refused");
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeBicgstabL) != 0,
         "mode 128 (BiCGStabL) must be refused");
   // CUDA's CG bit (256) has no constant in kupl/define.h on purpose: it must not

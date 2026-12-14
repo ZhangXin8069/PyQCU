@@ -1,0 +1,28 @@
+# 2026-12-15 §7-A2：W/F/K 循环（W/F/K cycle menu parity）
+
+## 0. 结论
+
+- KUPL 模式字现接受互斥的 W/F/K 循环位（16/32/64，CUDA
+  `parse_params()` 语义）；多循环位组合拒绝；`test_mg_arithmetic` 断言
+  已更新。
+- 递归语义按 CUDA `v_cycle()`/`coarse_correction()`/`k_cycle_correction()`
+  移植：
+  - W：内层做两次 `coarse_correction(lev, W)`；
+  - F：`coarse_correction(lev, F)` 后 `coarse_correction(lev, V)`；
+  - K：内层以 `k_cycle_correction(lev)` 解子层方程（右预条件
+    FGMRES(m=2)，预条件器为一次递归 K-cycle；Givens/上三角求解与
+    CUDA 同一构造），父层延拓、累加并重算真残差；
+  - 每次粗修正后重算父残差（W/F 第二次修正看到新鲜残差）；
+  - 最粗层仍按无 kind 的 BiCGStab 段语义（CUDA 最粗层忽略 kind）。
+- 驱动新增 `--cycle {v,w,f,k}`（写 16/32/64 位；非 v 时自动补零字
+  隐含的 FGMRES|MR 位）。
+- 验证：L8 单 rank 2 层（8³×16、levels 2、mg-grid 2 2 2 2）
+  `--outer default --cycle {v,w,f,k}` 全部 PASS：
+  mode 0/19/35/67、wall 0.103/0.098/0.108/0.129 s、残差
+  2.70e-7/1.34e-7/1.34e-7/1.34e-7（W/F/K 因非零模式字未带打包
+  mu_post 位，等价 post0，仍收敛）。`kupl_qcu_mg_arithmetic` PASS。
+  3 层以上递归路径无现成多级缓存床（驱动仅支持 levels 1/2），由
+  CUDA 逐行对照实现、待 L32/多级缓存后专项 A/B。
+- 资源：登录节点编译（16 线程）+ L8 冒烟（OMP=4，<1 s）；无新作业。
+- 剩余 A2 项：BiCGStabL 外层（CUDA `run_bicgstab_l()`），以及多级
+  递归 W/F/K 的数值 A/B。
