@@ -71,3 +71,18 @@
 - 复现命令已固定（上述 runner 行）；下一步用 C++ 单元/`ctest`
   在 2 节点上检查 solver 的 `global_norm2` 与 halo 交换，
   定位是通信器划分还是 halo 数据问题。
+
+## 5. 隔离：SHM halo 不是根因
+
+作业 75780861：2 节点 × 1 rank、`KUPL_SHM_HALO=0`（显式禁用共享
+内存 halo）下 `kupl/solve/bistabcg` 仍 **FAIL、iterations=0、
+残差 4.938e-01**（与未禁用时完全相同）。
+
+- 排除共享内存 halo/通信器作为根因（`ensure_shm_halo` 本就有
+  `shared_size != size` 的保护）。
+- 剩余候选：求解器自身的初始残差/收敛判据或整次求解路径在跨节点
+  通信下提前返回；dmp 路径正常（bench 的 wilson 行 +6% 合理）。
+- 下一步：给 KUPL solver 打开 verbose（params[51]/日志）在 2 节点
+  复跑，打印初始残差与首次停机判据；或用 C++ 2-rank 复现器直接
+  检查 `solve_wilson_bistabcg` 的 initial-norm 与停机条件。
+- 多节点求解在修复前**不可用**（单节点正常）。

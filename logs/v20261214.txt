@@ -135,8 +135,10 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      （grid 2 1 1 1）KUPL solve **FAIL、iterations=0、残差 0.49**；
      1 节点 × 2 rank 同配置 **PASS、36 it、2.18e-7**。求解器在
      跨节点 rank 对上提前退出，指向共享内存 halo/通信器假设。
-     复现命令与候选根因见 `logs/v2026121412.txt` §4；下一步用
-     C++ 调试 2 节点 solver 的 `global_norm2` 与 halo 交换。
+     复现命令与候选根因见 `logs/v2026121412.txt` §4；**SHM halo
+     已排除**（`KUPL_SHM_HALO=0` 同样失败，§5）。下一步开 verbose
+     打印初始残差与停机判据，或用 C++ 2-rank 复现器检查
+     `solve_wilson_bistabcg`。
    - 随后补 L8/L16 的多节点行并记录节点/互联身份（L24/L32 留待
      生产实测阶段）。
 7. **L8 快速迭代工作流（用户指定，已定稿，`logs/v2026121413.txt`）**：
