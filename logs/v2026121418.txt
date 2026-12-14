@@ -1,0 +1,69 @@
+# 2026-12-14 KUPL-QCU-MG 是否具有加速效果：判据、实测与待补基线
+
+## 0. 结论（时点）
+
+- **良态小格点（L8 8³×16、c64、Clover、mass 0.05、csw 1.1609、
+  同一 gauge 文件、单 rank、native 库）**：plain BiCGStab 只需 **7 次
+  迭代、0.1034 s**；Legacy-MG（默认 dof 12,2）solve **0.1149 s
+  （+11%）**，另加一次性构建 0.400 s。**该床上 MG 没有加速**。
+- **L24 生产算子（24³×64、c64、mass −0.277 近临界、dof 12 20、
+  mg 4×4×4×4）**：缓存复用的 MG 求解 **50–60 次外层 FGMRES、
+  55.2 s、独立真残差 7.61e-7**（`logs/v2026121411.txt` §7）；同配置
+  KUPL CPU plain BiCGStab 基线此前未测（跨后端 CUDA 914 it、
+  QUDA 818 it/20.3 s 说明该算符需要 O(800–900) 次 Krylov 迭代，
+  **MG 迭代降幅约 15–18×**）。基线作业 75789731 已排队（依赖
+  L24 native setup 作业 75789520），**墙钟加速比待其结果**。
+
+## 1. L8 同输入 A/B（本次实测）
+
+环境：`source ~/env.sh + PyQCU/env.sh`（MPI 已归一化），
+native 规范库（`KUPL_ENABLE_NATIVE=ON`，AVX2/FMA），登录节点，
+`OMP_NUM_THREADS=4`，单 rank。
+
+命令：
+
+```bash
+python pyqcu/testing/simple/kupl_bistabcg.py --lat 8 8 8 16 \
+  --gauge data/mgsetup-test/gauge_8x8x8x16_c128.h5 \
+  --mass 0.05 --csw 1.160920226 --atol 1.0e-6 --max-iter 1000
+python pyqcu/testing/simple/kupl_multigrid.py --lat 8 8 8 16 \
+  --levels 2 --mg-grid 2 2 2 2 \
+  --gauge data/mgsetup-test/gauge_8x8x8x16_c128.h5 \
+  --mass 0.05 --csw 1.160920226 --atol 1.0e-6
+```
+
+| 求解 | 迭代 | builder | solve 墙钟 | 真残差 | 状态 |
+|---|---:|---:|---:|---:|---|
+| Clover BiCGStab | 7 | — | 0.1034 s | 2.94e-07 | PASS |
+| Legacy-MG（dof 12,2） | — | 0.4001 s | 0.1149 s | 1.30e-07 | PASS |
+
+判读：BiCGStab 7 次迭代已收敛，MG 的 V-cycle 成本无法摊回；
+MG 多出的构建是一次性成本（可缓存），但在该床上即使摊销也不划算。
+
+## 2. 为什么与「L8 快 6 倍」的旧印象不同
+
+- 旧记录的 `0.296 s` 是 **Wilson 求解**（`pyqcu.test kupl/solve/bistabcg`，
+  csw=0 的 Wilson 算子、36 次迭代），不是本次的 Clover BiCGStab
+  （7 次迭代）。**算子与迭代数都不同，不能相除**。
+- 判据必须同算子、同 gauge、同 source、同 atol；本节的 A/B 满足该口径。
+
+## 3. L24 生产口径的已知与未知
+
+- 已知：MG outer iterations 50–60（FGMRES）、真残差 7.61e-7、
+  solve 55.2 s；构建 959.5 s（快速配方，通用构建）——native setup
+  正在重测（作业 75789520）。
+- 未知：同配置 KUPL CPU plain BiCGStab 的迭代数与墙钟。跨后端
+  818–914 次的迭代规模意味着 plain BiCGStab 在 CPU 上可能远慢于
+  MG 的 55 s，但**必须用实测而不是外推**。基线作业参数：同 gauge、
+  `--mass -0.277 --csw 1.160920226 --boundary-phase 1 1 1 -1`、
+  c64、atol 1e-6、max-iter 2000、8 rank、grid 2 2 2 1。
+- 历史参照（不同质量点，仅定性）：L24 c64 m=0.05 上 KUPL MG-L1
+  比 BiCGStab 慢约 5%、L2 慢 43–48%（`logs/v20261209052237.txt`），
+  即 MG 只在难算子上才可能赢。
+
+## 4. 资源
+
+- 本节 L8 A/B 在登录节点完成（OMP=4、单 rank、单次，合计 <1 s
+  求解 + 0.4 s 构建）；
+- 75789520：1 节点 / 8 task / 4 CPU / dcu:4，L24 native setup；
+- 75789731：同配置，afterok 75789520，L24 plain BiCGStab 基线。
