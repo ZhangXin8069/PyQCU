@@ -1,9 +1,14 @@
 # PyQCU 与 PyQUDA/QUDA 在昆山超算的真实生产性能对照
 
-> 任务书 + 实测报告。状态：**L24/L32 主表与混合精度补测已闭环**
-> （环境、构建、冒烟、L24/L32 sweep、L24 1-rank/4-rank 混合与
-> standalone 已完成；ABBA/L48 未执行）。
+> 任务书 + 实测报告。状态：**2026-12-15 04:xx 更新——L24/L32 6 格
+> `[stout]×[point,wall,laplace]` 矩阵、L24/L32 ABBA（L32 ABBA 运行中）、
+> 最佳 MG（含 L48 grid [2,1,1,4]）与混合精度补测已闭环**；
+> L48 只测了 raw×point 且 c128 MG 因 16 GB 显存不含 `PYQCU_MG_FINE64=1`。
 > 所有数字均来自本机命令或 Slurm 作业日志，未实测的条目明确标注「未验证」。
+> 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
+> `core.<pid>`（每个 2.4–5.6 GB）写满 `/public` 50 GB 配额，已删除这些
+> 崩溃转储（非用户数据）恢复空间，并在进程内设置 `RLIMIT_CORE=0`；
+> 此项删除按事故处置记录，不属于常规文件清理。
 
 ## 1. 任务定义
 
@@ -870,14 +875,14 @@ FAILED 00:13:10）：**
   含回绕窗口对 `read_lime_gauge_slab` 做逐元素单测 PASS），worker 将
   LIME 路径传入 `gauge_patch_path`。
 
-**L48 grid [2,1,1,4] 第二轮（作业 `131334604`，2 节点 / 8 task / 8 DCU，RUNNING）：**
+**L48 grid [2,1,1,4] 第二轮（作业 `131334604` + `131340371` + `131342259`，2 节点 / 8 task / 8 DCU，COMPLETED）：**
 
 | side | config | dtype | 迭代 | 真残差 | setup | solve median | 状态 |
 |---|---|---|---:|---:|---:|---:|---|
 | qcu | `bicg_c64` | c64 | 20 | 1.858e-07 | — | 0.4147 s（首轮 0.4050） | PASS |
 | qcu | `bicg_c128` | c128 | 26 | 1.168e-09 | — | 0.8720 s（首轮 0.8394） | PASS |
-| qcu | `best_mg_c64` | c64 | — | — | — | — | **OOM**（`torch.cuda.OutOfMemoryError`：patch Clover 4×2.12 GB + supplied 2×2.12 GB + 3.3 GiB null copy 超过 16 GB；已修 Clover 原地复用并释放） |
-| qcu | `best_mg_c128` | c128 | — | — | — | — | 同上 OOM（已修，待重跑） |
+| qcu | `best_mg_c64` | c64 | 20（`bicgstab`） | 1.883e-07 | 152.81 s | 0.7019 s | PASS（作业 `131340371`；batch 4，tune `bicgstab` 0.7013 s；详见下） |
+| qcu | `best_mg_c128` | c128 | 24（`bicgstab`） | 4.421e-09 | 160.05 s | 1.2977 s | PASS（作业 `131342259`；batch 2，**无 fine64**；tune `bicgstab` 1.314 s；详见下） |
 | quda | `bicg_c64` | c64 | 17 | 8.609e-07 | 8.14 s | **0.3601 s** | PASS（PyQCU 1.15×） |
 | quda | `mg_n6_post8_c64` | c64 | 4 | 1.479e-07 | 12.01 s | 0.6485 s | PASS（慢于其 BiCG） |
 | quda | `mg_n6_post8_c128` | c128 | 5 | 3.399e-09 | 10.95 s | 0.8190 s | PASS |
@@ -937,18 +942,30 @@ FAILED 00:13:10）：**
   `fgmres-mu24` 2.165、`fgmres-mu35` 2.655（均含 1 次 timed solve）。
   L48 c64 对比：QUDA `bicg_c64` **0.3601 s** 最快；PyQCU `bicg_c64`
   0.4147 s；QUDA MG 0.6485 s；PyQCU `best_mg_c64` 0.7019 s（比 QUDA MG
-  慢 1.08×，比 PyQCU BiCG 慢 1.69×）。`best_mg_c128`（同作业 step 1）
-  在 `multigrid.cu:3398` 再 OOM：worker 持有 c128 gauge/source 张量比 c64
-  多 ~0.47 GiB，batch 4 余量不足；已改 c128 用 `--build-batch-size 2`
-  （省 1.32 GiB）并重提 `131341528`（`SKIP_MG_C64=1 ONLY_PYCU_MG=1`）。
-  但 `131341528` 在 solve/tune 阶段 `lattice_clover_multigrid.h:7137`
-  （FGMRES `m=10` 分配 V[11]+Z[10]+w = 22×c128 细层向量 ≈2.8 GB）OOM：
-  `PYQCU_MG_FINE64=1` 的 c64 fine mirror 再占 ~2 GB（gauge64 0.19 GB +
-  两个 c64 Clover 1.53 GB + 5 向量 0.32 GB），总需求 ~16.5 GB；tune
-  第一个候选 `fgmres-mu20` 就触发 OOM。已加 `USE_FINE64` 开关并以
-  `USE_FINE64=0`（仅 `PYQCU_MG_COARSE_C64=1`）重提 `131342259`
-  （c64 fine 镜像在 L48 16GB DCU 上与 FGMRES tune 不能共存；结果按
-  “L48 c128 无 fine64”口径记录，注明与 L24/L32 配置差异）。
+  慢 1.08×，比 PyQCU BiCG 慢 1.69×）。
+- **L48 PyQCU `best_mg_c128` 最终成功（作业 `131342259`，grid [2,1,1,4]，
+  `PYQCU_MG_COARSE_C64=1`、**不含 `PYQCU_MG_FINE64=1`**、batch 2）**：
+  **PASS，solve 1.2977 s（warmup 1.2850 s）/ 24 it（`bicgstab` tune 胜者
+  1.3140 s）/ 独立真残差 4.421e-09**；in_run_setup 160.05 s（null 37.91、
+  stencil 59.18（stencil_seconds 44.43）、gauge_patch 91.22、clover_patch
+  9.59、lonv_exchange 13.31）。tune 候选：`bicgstab` 1.314、`fgmres-mu8-pre4`
+  1.589、`fgmres-mu6-pre4` 1.700、`fgmres-mu8` 1.759、`fgmres-mu6` 1.964、
+  `fgmres-mu10` 2.195、`fgmres-mu0` 2.565、`fgmres-mu16` 2.853、
+  `fgmres-mu20` 3.318、`fgmres-mu24` 3.681、`fgmres-mu35` 4.861。
+  **配置差异**：`PYQCU_MG_FINE64=1`（c64 fine mirror ~2 GB）在 L48 16 GB
+  DCU 上与 FGMRES tune（22 个 c128 向量 ~2.8 GB）不共存——作业
+  `131341528` 在 `lattice_clover_multigrid.h:7137` OOM（batch 2 时）。
+  因此 L48 c128 的 PyQCU MG 是“coarse_c64 only、无 fine64”口径。
+  L48 c128 对比：QUDA 混合 BiCG **0.5969 s** 最快；QUDA MG n6 post8
+  0.8190 s；PyQCU 均匀 BiCG 0.8720 s；PyQCU `best_mg_c128` 1.2977 s
+  （比 QUDA 混合 BiCG 慢 2.17×、比 PyQCU 均匀 BiCG 慢 1.49×、比 QUDA MG
+  慢 1.58×）；QUDA 均匀 double BiCG 2.1424 s。
+- **L48 c128 batch 4 OOM 轨迹**：`131340371` c64 PASS 后 step 1 c128
+  在 stencil 构建 OOM（c128 worker 持有 c128 gauge/source 多 ~0.47 GiB，
+  batch4 余量不足）→ `131341528` batch2 通过 stencil 但在 FGMRES solve
+  OOM（fine64 mirror）→ `131342259`（`USE_FINE64=0`）PASS。日志保留：
+  `L48/r8_grid214/logs/run131340371_best_mg_c128_batch4_OOM.log`、
+  `run131341528_best_mg_c128_fine64_fgmres_OOM.log`。
 - L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
   vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
@@ -956,10 +973,9 @@ FAILED 00:13:10）：**
   PyQCU MG c128 tune 胜者 `fgmres-mu8-pre4`（1.3785 s）仅 6 外层迭代；
   L32 剩 3 个 stout 格在 `131336077` 中运行。
 
-**附加作业**：`131336625` = L24 ABBA 最佳对（issued `abba24_both`：
-qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles，
-1 节点 4 DCU/16 核，PD）；`131336732` = L48 `ONLY_PYCU_MG=1`（PyQCU
-`best_mg_c64`/`best_mg_c128`，2 节点/8 DCU，PD）。
+**附加作业**：`131336625` = L24 ABBA 最佳对（COMPLETED，见下）；
+`131342714` = L32 ABBA 最佳对（qcu `bicg_c64`/`bicg_c128` vs quda
+`bicg_c64`/`bicg_c128_mixed`，2 cycles，1 节点 4 DCU/16 核，排队/运行中）。
 
 
 **L32 stout×point 格（作业 `131336077`，COMPLETED）：**
@@ -1038,75 +1054,136 @@ qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles�
   ABBA 作业 `131336625` 完成（约 9 分钟）；结论与 sweep 一致，排除顺序/
   冷热偏差。
 
-## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
+## 7. 结论与限制（2026-12-15 更新）
 
-1. **1 rank**：PyQCU c64 BiCGStab **0.346947 s**，QUDA c64 BiCGStab
-   **0.184175 s**（QUDA 1.88×）；PyQCU fine-only FGMRES **0.442652 s**，
-   QUDA c64 MG n6 **0.359178 s**。c128 1-rank（4 CPU，作业
-   `131309435`/`131307986`）：PyQCU standalone 均匀 **0.8854 s / 34 it**
-   vs QUDA 均匀 **1.1131 s / 23 it**（PyQCU 1.26× 快）；**G40 混合
-   0.3867 s**（32 c64 it + 0 polish，5 updates）vs QUDA 混合 **0.2821 s**
-   → 混合对混合 **QUDA 1.37×**；两侧混合各自比 full 快 2.29×/3.95×。
-   `solve_case` MG-entry 的 c128 BiCG 1-rank 是 0.7155 s / 25 it。
-2. **4 rank（生产拓扑，修正绑定后）**：L24（作业 `131304480`）PyQCU c64
-   BiCGStab **0.1266 s**、fine FGMRES **0.3262 s**、2-level MG
-   **0.4907 s**；QUDA c64 BiCGStab **0.0749 s**、c64 MG n6 **0.1501 s**、
-   c128 BiCGStab **0.3134 s**、c128 混合 MG n6 **0.1886 s**；PyQCU c128
-   BiCGStab **0.2204 s**。c64 最佳对最佳 **1.69×（QUDA 快）**；
-   c128 最佳对最佳 **1.17×（QUDA 快）**。L32（作业 `131305986`）比例
-   稳定：PyQCU c64 BiCGStab **0.2249 s** vs QUDA **0.1398 s**
-   （**1.61×**）；PyQCU 2-level MG **1.0384 s** vs QUDA c64 MG
-   **0.2946 s**（**3.52×**）；QUDA c128 混合 MG **0.3413 s** vs PyQCU
-   均匀 c128 BiCG **0.4512 s**（**1.32×**，QUDA 快；均匀 double 对均匀
-   double 则是 PyQCU 0.4512 s 对 QUDA 0.6663/0.7357 s，PyQCU 快
-   1.48-1.63×）。4-rank 补测（作业 `131309968`）：standalone c128
-   0.2302 s（33×4，1.610e-9，慢于 solve_case 0.2204 s）；standalone
-   c64 0.1202 s 但严格门 FAIL（6.575e-5）；two-stage in-run polish
-   0.2636 s / 8 FGMRES + 一次性 stage 0.4425 s（真残差 1.599e-9）；
-   均匀 c128 MG 0.8554 s / 32 FGMRES（1.724e-9）。
-3. **数值质量**：按本任务严格门（`≤1.05×tol`）通过的所有档独立真残差
-   都在容差内（c64 <1e-6，c128 <1e-8）；差异是通信/后端，不是求解器
-   正确性。例外：standalone `applyCloverBistabCgQcu` c64 只按递推残差
-   停机，真残差 6.575e-5，按严格门 FAIL（benchmark 自报 PASS 用的是
-   c64 放宽门 2.441e-4）。
-4. **机制与绑定（关键更正）**：旧的 131298006 让四个 rank 全在
-   CPU 0（`affinity_cpus=[[0],[0],[0],[0]]`），产生 9.8-19.5 s 的
-   假数字；旧结论“PyQCU 4-rank 慢 28×/127×”**作废**。探针 131303448
-   与修正 sweep 131304480 用 `srun --ntasks=4 --cpu-bind=cores`，
-   affinity `[[0],[8],[16],[24]]`，PyQCU 4-rank c64 0.1266 s，甚至
-   **快于其 1-rank 0.347 s**，与 AC9R 的 ~0.3 s 一致。每迭代约
-   0.7-7 ms（c64 BiCGStab 0.1266/20≈6.3 ms）与 QUDA 0.0749/17≈4.4 ms
-   同量级；c64 差距 1.69× 是后端差异，不是绑定伪影。
-5. **最佳配置**（按 solve median）：PyQCU c64 `bicg_c64`（0.1266 s）、
-   c128 `bicg_c128`（0.2204 s）；QUDA c64 `bicg_c64`（0.0749 s）、
-   c128 `mg_n6_post8_c128`（0.1886 s）。PyQCU 的 2-level MG
-   （0.4907 s）在 L24 点源上比 BiCGStab 慢 4×；QUDA 的 c64 MG 三档
-   （0.1501-0.2862 s）都慢于 BiCGStab。PyQCU two-stage 在未设
-   `PYQCU_MG_COARSE_C64=1` 时因 `_MG_NUM_LEVEL_=0` 失败；设该变量后
-   in-run c64 粗层即可驱动 stage（无需 cache），结果见 §6.5。
-   QUDA c128 n24 混合 MG（0.3837 s）慢于 n6。
-   **混合精度**：QUDA c128 MG 是混合精度；PyQCU c128 BiCGStab 的显式
-   混合路径 `PYQCU_CLOVER_BISTABCG_MIXED=1`（G40，c64 递推 + c128
-   真残差，**仅 standalone `applyCloverBistabCgQcu` 入口、仅单 rank**）
-   在 L24 1-rank 实测有效（0.3867 s vs full 0.8854 s），混合对混合
-   QUDA 0.2821 s 快 1.37×；4-rank 自动回退 full c128，4-rank 混合用
-   two-stage（in-run c64 粗层）但单次冷求解 0.706 s 慢于纯 c128
-   0.2204 s。`solve_case.py --levels 1 --outer bicgstab` 是 MG entry
-   的 `run_bicgstab_l`，不读 G40 环境变量（no-op）。
-6. **端到端**：PyQCU 82-96 s（含 LIME→HDF5 staging、独立残差、
-   solution I/O 与 4 次 solve），QUDA 28-47 s（含 LIME 读、setup 与
-   warmup）。PyQCU 的 staging 可用 `--gauge-direct` 降低（L32 已启用）；
-   solve-only 是最干净的口径。
-7. **限制**：`mass=-0.277` 近奇异，不能逐点比较解向量；主表用
-   **raw LIME、无 stout smearing**（报告 `stout.nstep=0`）、点源
-   `[0,0,0,0]`、`--t-boundary -1`（反周期 t）；stout 变体只做过独立
-   写回校验，未进入主表；QUDA tuning 关闭以受控；PyQCU 1-rank
-   c128（full）在 2 CPU/7.1 GB 下 OOM，1-rank 混合对照改用 4 CPU；
-   PyQCU G40 混合仅单 rank，4-rank 自动回退；L32 只测了均匀 c128
-   BiCG 重跑，L32 混合/standalone 未测；冷 `build_full_mg_cache.py`
-   在 16 GiB OOM（in-run 不需要）；L48 与 ABBA 未执行，明确标
-   “未验证”。**任何 4-rank 数字必须附 `affinity_cpus`；全 `[0]` 的
-   结果无效。**
+**核心最佳配置对照（raw LIME、point 源、t=−1、严格门 `≤1.05×tol`；solve median 秒）：**
+
+| 格点 | dtype | PyQCU 最佳 | QUDA 最佳 | QUDA / PyQCU |
+|---|---|---|---|---:|
+| L24×64 4-rank | c64 | `bicg_c64` **0.1150 s**（ABBA 0.11545） | `bicg_c64` **0.0727 s**（ABBA 0.0728） | **1.58×**（ABBA 1.59×） |
+| L24×64 4-rank | c128 | `bicg_c128` **0.2083 s**（ABBA 0.20875，均匀 double） | `bicg_c128_mixed` **0.1100 s**（ABBA 0.1084，`--sloppy-precision single`） | **1.89×**（ABBA 中位 1.92×） |
+| L32×64 4-rank | c64 | `bicg_c64` **0.2132 s** | `bicg_c64` **0.1375 s** | **1.55×** |
+| L32×64 4-rank | c128 | `bicg_c128` **0.4457 s**（均匀 double） | `bicg_c128_mixed` **0.2046 s** | **2.18×** |
+| L48×96 8-rank grid [2,1,1,4] | c64 | `bicg_c64` **0.4147 s** | `bicg_c64` **0.3601 s** | **1.15×** |
+| L48×96 8-rank grid [2,1,1,4] | c128 | `bicg_c128` **0.8720 s**（均匀 double） | `bicg_c128_mixed` **0.5969 s** | **1.46×** |
+
+1. **总体**：在全部 raw point 生产格点上，双方各自最佳配置都是
+   **BiCGStab（c128 时 QUDA 用 mixed 路径：double 外层/真残差 + single
+   递推）**；QUDA 快 1.15–2.18×（c64 1.15–1.58×，c128 1.46–2.18×）。
+   纯均匀 double 对均匀 double 时 L32/L48 反而是 PyQCU 快
+   （L32 0.4512 vs QUDA 0.6663/0.7357 → 1.48–1.63×；L48 0.8720 vs
+   QUDA 2.1424 → 2.46×），所以 c128 的“QUDA 领先”依赖 QUDA 的
+   mixed BiCGStab 档（`--sloppy-precision single`，独立真残差仍
+   <1e-8，属合法加速路径）；PyQCU 4-rank 的 G40 混合路径不可用
+   （`PYQCU_CLOVER_BISTABCG_MIXED=1` 仅 standalone、单 rank 生效；
+   1-rank 实测 PyQCU 混合 0.3867 s vs 均匀 0.8854 s，QUDA 混合
+   0.2821 s，混合对混合 QUDA 1.37×；4-rank 的 two-stage in-run 单次冷
+   求解 0.706 s 慢于均匀 c128 0.2204 s）。
+2. **最佳 Legacy-MG**（E20/grid 4×4×4×4/nv3/in-run + `pyqcu.tools.tune`；
+   c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，L48 c128 除外）：
+   - L24 raw point：PyQCU `mg_best_c64` **0.1340 s**（20 it，`bicgstab`）
+     vs QUDA MG n6 post8 **0.1470 s**（4 it）→ PyQCU 1.10×；c128 PyQCU
+     **0.8522 s**（10 it，`fgmres-mu6`）vs QUDA **0.1794 s**（5 it）→
+     QUDA 4.75×。
+   - L32 raw point：PyQCU c64 **0.2468 s**（20 it，`bicgstab`）vs QUDA
+     **0.2640 s**（4 it）→ PyQCU 1.07×（独立最佳 MG 作业 `131325785`
+     为 0.2458 s）；c128 PyQCU **0.8435 s**（24 it，`bicgstab`）vs QUDA
+     **0.3365 s**（5 it）→ QUDA 2.51×。
+   - L48 raw point（grid [2,1,1,4]，patch extent (40,48,48,40)）：
+     PyQCU c64 **0.7019 s**（20 it，`bicgstab`，setup 152.8 s）vs QUDA
+     MG **0.6485 s**（4 it，setup 12.0 s）→ QUDA 1.08×；c128 PyQCU
+     **1.2977 s**（24 it，`bicgstab`，**无 fine64**，setup 160.1 s）vs
+     QUDA MG **0.8190 s**（5 it，setup 10.9 s）→ QUDA 1.58×。
+   - 结论：MG 在 raw 点源上**从未超过同侧均匀 BiCGStab**（c64/c128 都是
+     BiCGStab 更快；L24/L32 PyQCU MG 比其 BiCG 慢 1.1–1.9×），但
+     PyQCU MG 在 c64 上可与 QUDA MG 互有胜负（1.07–1.10×），c128 上
+     QUDA MG 明显更快（1.58–4.75×）。L48 c128 的
+     `PYQCU_MG_FINE64=1` c64 fine mirror（~2 GB）与 FGMRES tune（22 个
+     c128 向量 ~2.8 GB）在 16 GB DCU 上不能共存；开启 fine64 时 solve
+     阶段 OOM，关掉后 `bicgstab` tune 胜出。
+3. **stout × 源矩阵（L24/L32，6 格 × 8 档全测；L48 未测 stout）**：
+   - **条件数变化是主导因素**：raw 点源 c64 BiCGStab ~20 it、c128
+     ~25–30 it；stout 1×0.125 规范场在 mass=−0.277 下接近奇异，c64
+     迭代升到 474–2000 it、c128 升到 661–1109 it（两侧迭代数一致，
+     确认是物理条件数非实现缺陷）。PyQCU c64 均匀 BiCGStab 在
+     stout×wall、stout×laplace（L24/L32）达到 max-it 2000，真残差
+     1.49e-6–3.03e-5，严格门 FAIL；QUDA c64 BiCGStab 在 stout×laplace
+     也达 2000 it / 1.3–1.5e-6 FAIL。
+   - **stout c64 上 MG 是唯一稳定加速器**：L24 point/wall PyQCU MG
+     0.8979/0.9022 s（26/23 it，真残差 5.85e-7/7.92e-7）均快于 QUDA MG
+     1.1262/1.1741 s（1.25×/1.30×）；L32 point/wall PyQCU MG
+     2.3289/2.0737 s（38/30 it）快于 QUDA MG 3.1138/2.8135 s
+     （1.34×/1.36×）。stout×laplace 上 c64 两侧 MG 真残差也略高于
+     1e-6（L24 PyQCU 2.739e-6/QUDA 1.439e-6；L32 PyQCU 2.450e-6/QUDA
+     1.305e-6），**没有 c64 严格门通过档**。
+   - **stout c128**：QUDA 混合 BiCG 在 L24 point/wall 2.3672/2.3736 s、
+     L32 point/wall 6.5059/5.8055 s 均通过；QUDA MG n6 post8 更强
+     （L24 point/wall/laplace 1.8137/1.8147/2.2473 s，L32
+     4.4670/4.3866/5.0025 s，全部 PASS），是 stout 格最快档；PyQCU MG
+     c128 在 L24 point/wall 1.6386/1.6193 s 略快于 QUDA MG
+     （1.11×/1.12×），在 L24 laplace 3.9963 s 真残差 1.166e-8 FAIL、
+     L32 三个 stout 格 7.18–8.74 s 均慢于 QUDA MG（1.6–1.8×）。
+   - 源类型效应：point 与 wall 接近；laplace-eigen 条件数最差（c64
+     BiCG 迭代最多、L24/L32 c128 中 QUDA MG 仍最快）。所有 PASS 档
+     独立真残差 < tol；严格门 `≤1.05×tol` 下，自报 PASS 但真残差超门
+     的档（如 L24 stout_wall PyQCU c64 2.061e-6、L32 stout_point PyQCU
+     c64 1.489e-6）在表中一律标注 FAIL，不计入最佳。
+4. **PyQCU tune 行为**：11 候选（FGMRES mu20/35/24/16/10/8/6/6-pre4/
+   8-pre4/mu0 + bicgstab）在每次运行实测并写回 report[`tuning`]；
+   raw 上 `bicgstab` 胜出（L24/L32 c64、L32 raw c128 的
+   `fgmres-mu8-pre4` 例外）；stout 上 `fgmres-mu8`/`mu6`/`mu6-pre4`
+   常胜出（近奇异需要更强预条件恢复）。每解迭代数从原生日志解析
+   （FGMRES `Total FGMRES iters`、均匀 BiCGStab `Total iterations`、
+   混合外层 BiCGStab `Mixed-precision BiCGStab: N fine iterations`），
+   报告含 `iterations`/`iterations_per_solve`/`iterations_total`。
+5. **ABBA 顺序验证**：L24（`131336625`）c64 4×qcu 0.1153–0.1156 s、
+   4×quda 0.0726–0.0728 s → **1.586×**，极稳定；c128 4×qcu
+   0.2086–0.2097 s、4×quda mixed 0.1084–0.1086 s（首个 0.1366 s 离群）
+   → 中位 **1.92×**；与 sweep 结论一致，排除顺序/冷热偏差。L32 ABBA
+   （`131342714`，qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/
+   `bicg_c128_mixed`）运行中/待记录（结果以作业日志为准）。
+6. **数值质量与口径**：严格门 `≤1.05×tol` 通过档独立真残差均达标
+   （c64 <1e-6、c128 <1e-8）；例外是 standalone `applyCloverBistabCgQcu`
+   c64 按递推残差停机（真残差 6.575e-5，严格门 FAIL）。c64 worker 的
+   内部 acceptance 有 2.441e-4 放宽，但本报告表/最佳选择一律用严格门。
+   solve median 排除 gauge/Clover/MG setup；端到端含 I/O 与 startup，
+   PyQCU 端到端通常 25–470 s（stout 近奇异和 L48 MG setup 更大），
+   QUDA 13–93 s；跨端比较看 solve median，端到端只作参考。
+7. **工程缺陷与修正（本次实测发现，已提交）**：
+   - L48 in-run MG `fine_odd=(lx,ly,lz,local_t/2)` 必须被 `mg_grid`
+     整除；grid [1,1,1,8] 的 6%4≠0 导致 `multigrid_local_orthogonalize_cgs2`
+     越界 VMFault/写核心转储；已 fail-closed 校验，L48 采用
+     grid [2,1,1,4]（fine_odd [24,48,48,12] → coarse [6,12,12,3]）。
+   - LIME 路径原用 `comm.gather(local_gauge)`，L48 ~3 GB 全局规范场超过
+     pickled gather 2^31 字节上限报 `MPI_ERR_ARG`；新增 `_lime_gauge_patch`
+     直接按周期窗口读 LIME（含回绕窗口单测）。
+   - `build_coarse_assets` 重复分配 Clover 张量、正交化后旧 null 向量缓存、
+     `_build_cuda_null_vectors` gauge H2D 与 QCU 流竞态、tagged stencil
+     `build-batch-size 32` 在 L48 patch 需 ~21 GiB：均已修复/按尺寸设置
+     参数（L48 batch 4/2）。
+   - Slurm task 重置 rlimit 使 wrapper `ulimit -c 0` 无效；进程入口设
+     `RLIMIT_CORE=0`，删除事故 core 转储恢复配额；orchestrator 增加
+     `--resume`，矩阵脚本支持 `CELLS` 子集。
+   - L48 grid [1,1,1,8] 首轮 QUDA 5 档 exit 1 的具体原因未直接取证
+     （首轮 stdout 丢失）；grid [2,1,1,4] 下 QUDA 5 档全部正常 PASS。
+8. **限制**：
+   - L48 只执行 raw×point（8 分格、2 节点/8 task/8 DCU），未测 L48
+     stout、wall、laplace-eigen 与 L48 ABBA；L48 c128 PyQCU MG 不含
+     `PYQCU_MG_FINE64=1`（配置差异已注明）。
+   - L24/L32 6 格矩阵的 raw×point/raw×wall 等早期档部分 `end_to_end`
+     为 resume 复用 `—`；resume 重跑的 QUDA 档数值有 ~2–10% 样本波动
+     （表中保留最新值与首轮对照）。
+   - L24 1-rank c128 均匀/混合结果来自较早作业；4-rank G40 混合与
+     L48 4-rank PyQCU standalone c128 未测；PyQCU two-stage 只测 L24
+     单解冷启动（0.706 s，慢于纯 c128）。
+   - `mass=-0.277` 对 `u_0`/stout 极敏感，stout 输入近奇异；raw 与
+     stout、point 与 wall/laplace 不可混比；不同位点源迭代数不同。
+   - 冷 `build_full_mg_cache.py` 在 L24 16 GiB OOM（in-run 不需要）；
+     QUDA tuning 关闭（`QUDA_ENABLE_TUNING=0`）；L48 CUDA 使用 grid
+     [2,1,1,4] 与首轮 grid [1,1,1,8] 部分数据不可直接混比（同一 LIME
+     与源，分解不同）。
+   - **所有 4/8-rank 数字均依赖 `srun_mpi_wrapper.sh` 的逐 task 绑定**；
+     affinity 全 `[0]` 的旧结果（如 `131298006`）作废。
 
 ## 8. 复现
 
