@@ -153,7 +153,13 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   不写 `last_iterations`，`getCloverBistabCgIterationsQcu` 返回 0，
   迭代数对侧不可观测（KUPL 31/35 且逐 rank 一致）；后续补 CUDA 侧
   计数或改测 Clover 求解行。
-- 立即入口：H3 setup 同步（CUDA tagged 6.6 s 量级 vs KUPL 串行
-  builder；先测 KUPL ranked cache 构建并定目标）。
+- H3 已测（`logs/v2026121409.txt`）：8³×16 的 builder 6.19/5.93/5.85 s
+  （1/2/4 rank，stencil 占 ~90%，几乎不随 rank 扩展）；L32 在 4 rank
+  下构建不可用——`--max-iter` 20/5 时 null 向量自检失败（根因：内层
+  BiCGStab 上限取 params[13]），`--max-iter 2000` 时 >8.5 min 未完成。
+  CUDA tagged L32 参考 6.6 s/10.9 s，差距 ≥8×。实现路径：null 向量
+  列批处理、tagged/增量 stencil、builder 独立迭代预算（§2）。
+- 立即入口：按 H3 §2 路径实现 setup 优化；或先补 CUDA Wilson 求解的
+  `last_iterations`（H2 §1 缺口）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

@@ -896,3 +896,23 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   `getCloverBistabCgIterationsQcu` 在 DCU 侧返回 0；KUPL 返回真实
   迭代数（c64 31、c128 35，逐 rank 一致）。迭代数一致性在 CUDA 补
   该字段前不可观测。
+
+## setup / cache 构建（H3，2026-12-14）
+
+- 8³×16、c128 物理参数（mass=-0.277、csw=1.160920226、dof 12 12、
+  4 threads/rank）的 builder 墙钟：1/2/4 rank = 6.19/5.93/5.85 s，
+  **几乎不随 rank 扩展**；4 rank 时 stencil 阶段 5.28 s（~90%），
+  null 向量 0.35 s。数据 `data/mgsetup-test/h1m_mg2mixed_r*_build.json`。
+- L32（16³×32）在 4 rank 下不可构建：
+  - `--max-iter 20/5` → null 向量逆迭代自检失败（"non-finite or
+    out-of-tolerance true residual"）。根因：内层
+    `solve_compact_bistabcg` 的迭代上限取 **params[13]**
+    （`--max-iter`），构建探针没有独立预算。
+  - `--max-iter 2000` → 构建 >8.5 min 未完成（4 rank）。CUDA tagged
+    L32 参考 6.6 s stencil / 10.9 s 总，差距 ≥8×。
+- 结构要点：null 向量**按列串行**（每列 nv_iters 次 Schur 逆迭代 +
+  两遍 Gram-Schmidt）；stencil 已按粗块 OpenMP 并行，但每 rank 只建
+  自有块，块数减少不降墙钟 → 每块固定成本（halo/归约/缓冲）主导。
+- 优化路径：null 向量列批处理（对齐 CUDA `give_null_vecs_mt`）、
+  tagged/增量 stencil、builder 独立迭代/容差。L32 验收：
+  4 rank build ≤ ~10 s 且 H1 mixed/plain 回归保持 PASS。

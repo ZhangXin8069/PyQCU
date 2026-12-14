@@ -1,0 +1,66 @@
+# 2026-12-14 H3：KUPL ranked cache 构建对照 CUDA tagged setup
+
+## 0. 结论与数据
+
+**可用基线**（H1 报告，8³×16、c128、物理参数 mass=-0.277、
+csw=1.160920226、dof 12 12、4 threads/rank；数据
+`data/mgsetup-test/h1m_mg2mixed_r{1,2,4}_build.json`）：
+
+| ranks | builder 总 | stencil | null 向量 |
+|---:|---:|---:|---:|
+| 1 | 6.19 s | 单 rank 不走 export | — |
+| 2 | 5.93 s | 4.67 s | 0.68 s |
+| 4 | 5.85 s | 5.28 s | 0.35 s |
+
+- **builder 几乎不随 rank 数扩展**：1→4 rank 只快 5%；4 rank 时
+  stencil 阶段占 90%。
+- **L32（16³×32）构建在当前 4 rank 配置下不可用**：
+  - 默认参数、`--max-iter` 20/5：null-vector 逆迭代自检失败
+    （"non-finite or out-of-tolerance true residual"，5 次确定性重试）。
+    根因已定位：内层 `solve_compact_bistabcg` 的迭代上限取
+    `params[13]`（即 `--max-iter`），20 次不够 L32 的内层求解。
+  - 物理参数 + `--max-iter 2000`：运行 >8.5 min 仍未完成构建、无
+    cache 落盘，已 scancel（非失败，但远超目标）。
+- **CUDA tagged 参考**（任务书 §1）：L32 levels=2 stencil 6.6 s /
+  stencil_total 10.9 s。
+- 目标差：8³×16 已需 5.9 s 且无 rank 扩展，按体积线性外推 L32
+  ≈85–95 s，与 CUDA 的 ~11 s 相差 **≥8×**。
+
+## 1. 结构分析
+
+- **null 向量**：`multigrid_build_null_vectors` 按列串行——每列
+  `nv_iters` 次 Schur 逆迭代（每次一次 `solve_compact_bistabcg`，
+  内部 OpenMP dslash）+ 两遍 Gram-Schmidt（每遍每前列一次全局点积）。
+  CUDA 侧对应的是批量多列 kernel（`give_null_vecs_mt`，batch 6）。
+- **stencil**：`apply_multigrid_build_stencil_local` 已按粗块 OpenMP
+  并行（默认 `stencil_threads=omp_get_max_threads()`），但每 rank 只
+  建自己拥有的块；rank 数增加时每 rank 块数减少，墙钟却基本不变
+  （4.67→5.28 s，2→4 rank 反而略慢），说明瓶颈在每块 probe 的固定
+  成本（halo/归约/中间缓冲），不在块数。
+- **预算耦合**：构建探针借用外层求解的 `params[13]` 作为迭代上限，
+  没有 setup 自己的预算语义，导致同一配置换个外层上限就构建失败。
+
+## 2. 实现路径（下一批，按优先级）
+
+1. **null 向量列批处理**：把 E 列作为一个 batch，一次 kernel 完成
+   多列 Schur 应用与 Gram-Schmidt（CUDA `give_null_vecs_mt` 的等价
+   物）；E=12 列串行改并行后预期近 10×。
+2. **stencil 增量/tagged 探针**：按系数平移等价性只探 tagged 站点集
+   并复用，或把每 rank 的块队列改共享工作队列以摊薄每块固定成本。
+3. **独立构建预算**：builder 读自己的 max-iter/tolerance（env 或
+   argv 槽），不与 `--max-iter` 耦合。
+4. **L32 验收门**：4 rank、c64/c128 下 build ≤ ~10 s，且 H1 的
+   `--mixed-coarse` build/mixed/plain 三行保持 PASS。
+
+## 3. 资源
+
+| 作业 | 说明 | Elapsed |
+|---|---|---:|
+| 75752264 | 缺 `--write-coarse-cache`，参数错误 | 52 s |
+| 75752309 | L32 E=48，max-iter 20 → null 自检失败 | 23 s |
+| 75752341 | L32 E=2 默认，max-iter 20 → null 自检失败 | 19 s |
+| 75752377 | L32 物理参数，max-iter 2000 | ~2.5 min（scancel，误判早停） |
+| 75752516 | L32 物理参数，max-iter 5 → null 自检失败 | 21 s |
+| 75752550 | L32 物理参数，max-iter 2000，构建 >8.5 min 未完成 | ~8.5 min（scancel） |
+
+全部作业已结束，`squeue -u $USER` 为空。
