@@ -216,7 +216,7 @@ mpirun [OpenMPI options] -np <ranks> \
 | `--write-coarse-cache` | 无 | 单 rank 导出缓存 |
 | `--build-device` | `cpu` | `cpu/cuda` |
 | `--no-deflate` | 关闭 | 禁用初始 coarse correction |
-| `--outer` | `default` | 外层模式字（与 CUDA worker 对齐）：`default` 写 0（零字 → C++ 回填 FGMRES(10)\|MR\|post20，pre=0）；`fgmres` 写 `FGMRES`（1）；`ca-gcr` 写 `CA_GCR`（8，块 GCR，每外层迭代 4 方向 + 4×4 Gram 解）；非零字与 `--smoother`/`--cycle` 位组合。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。BiCGStabL/CG 由 C++ 门拒绝 |
+| `--outer` | `default` | 外层模式字（与 CUDA worker 对齐）：`default` 写 0（零字 → C++ 回填 FGMRES(10)\|MR\|post20，pre=0）；`fgmres` 写 `FGMRES`（1）；`ca-gcr` 写 `CA_GCR`（8，块 GCR）；`bicgstab-l` 写 `BICGSTABL`（128，BiCGStab(2)）；非零字与 `--smoother`/`--cycle` 位组合。报告记录 `outer`/`outer_solver_mode`/`outer_solver`。CG 由 C++ 门拒绝；FGMRES/CA-GCR/BiCGStabL 互斥 |
 | `--smoother` | `mr` | 模式字中的平滑器：`mr` 写 `_MG_MODE_MR_SMOOTHER_`(2)；`chebyshev` 写 `_MG_MODE_CHEBYSHEV_`(4)（替换 fine pre-smoothing 与内层 pre/post smoother，fine post 仍为 MR，与 CUDA 一致）；二者互斥 |
 | `--cycle` | `v` | 粗循环类型写入模式字：`w`=16、`f`=32、`k`=64（互斥；`v` 不写位）。W/F 递归两次粗修正，K 用 FGMRES(2)+递归 K-cycle |
 | `--mu-pre` | 省略 | MR pre 步数（params[56]，CUDA `_MG_MU_PRE_`）：省略写 0（显式模式为 4，零字为 0）；0 写 -1（关闭 pre，CUDA worker 哨兵）；正值按原值 |

@@ -236,8 +236,14 @@ void check_mode_bits() {
   check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeWCycle |
                                    kupl::qcu::kMgModeKCycle) != 0,
         "W | K cycles must be refused");
-  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeBicgstabL) != 0,
-        "mode 128 (BiCGStabL) must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeBicgstabL) == 0,
+        "mode 128 (BiCGStabL) is accepted");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeFgmres |
+                                   kupl::qcu::kMgModeBicgstabL) != 0,
+        "FGMRES | BiCGStabL must be refused");
+  check(mg_kupl_rejected_mode_bits(kupl::qcu::kMgModeCaGcr |
+                                   kupl::qcu::kMgModeBicgstabL) != 0,
+        "CA-GCR | BiCGStabL must be refused");
   // CUDA's CG bit (256) has no constant in kupl/define.h on purpose: it must not
   // be representable as "supported". The raw value still has to be refused.
   check(mg_kupl_rejected_mode_bits(256) != 0,

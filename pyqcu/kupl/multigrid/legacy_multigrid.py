@@ -31,11 +31,11 @@ class LegacyMultigrid:
     ``_MG_USE_OUTER_MODE_`` (slot 54) is accepted as CUDA's
     ``_MG_MODE_FGMRES_`` (1), ``_MG_MODE_MR_SMOOTHER_`` (2),
     ``_MG_MODE_CHEBYSHEV_`` (4), ``_MG_MODE_CA_GCR_`` (8), the mutually
-    exclusive W/F/K cycle bits (16/32/64) and the packed post-smoothing count
-    in bits 16..23 (value+1); a zero word follows CUDA's parse_params()
-    default ``FGMRES(10)|MR|post20`` with zero pre-smoothing.  Any other bit
-    (BiCGStabL, CG) raises instead of silently running FGMRES under another
-    algorithm's name.
+    exclusive W/F/K cycle bits (16/32/64), ``_MG_MODE_BICGSTABL_`` (128) and
+    the packed post-smoothing count in bits 16..23 (value+1); a zero word
+    follows CUDA's parse_params() default ``FGMRES(10)|MR|post20`` with zero
+    pre-smoothing.  Any other bit (CG) raises instead of silently running
+    FGMRES under another algorithm's name.
 
     Coarse stencils are expected to be present in ``set_ptrs`` according to
     the canonical ``params/argv/set_ptrs`` protocol.  This class standardizes
@@ -126,12 +126,15 @@ class LegacyMultigrid:
                  mode & define._MG_MODE_CA_GCR_) or
                 (mode & define._MG_MODE_MR_SMOOTHER_ and
                  mode & define._MG_MODE_CHEBYSHEV_) or
-                (cycle_bits and cycle_bits & (cycle_bits - 1))):
+                (cycle_bits and cycle_bits & (cycle_bits - 1)) or
+                (mode & define._MG_MODE_BICGSTABL_ and
+                 (mode & define._MG_MODE_FGMRES_ or
+                  mode & define._MG_MODE_CA_GCR_))):
             raise ValueError(
                 f"KUPL LegacyMultigrid rejects outer-mode word 0x{mode:x} "
                 f"(accepted bits 0x{define._MG_KUPL_ACCEPTED_MODE_BITS_:x}, "
                 "FGMRES and CA-GCR are mutually exclusive, as are MR and "
-                "Chebyshev, and the W/F/K cycle bits)")
+                "Chebyshev, and BiCGStabL with FGMRES/CA-GCR)")
         # Caller contract, measured on Kunpeng (jobs 2236451 vs 2236485): the
         # fine operator streams the gauge slab plus four Clover terms, so the
         # same L48 c64 16-rank solve took 196.00 s unbound and 2.06 s with

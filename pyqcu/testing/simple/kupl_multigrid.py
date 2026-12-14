@@ -101,6 +101,7 @@ MG_MODE_FGMRES = 1
 MG_MODE_MR_SMOOTHER = 2
 MG_MODE_CHEBYSHEV = 4
 MG_MODE_CA_GCR = 8
+MG_MODE_BICGSTABL = 128
 # Block size of the CA-GCR outer solver; kMgCaGcrBlockDim in
 # cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp.  The report names the arm it ran.
 MG_CA_GCR_BLOCK_DIM = 4
@@ -1873,15 +1874,16 @@ def main(argv=None) -> int:
              "FGMRES|MR bits so the word matches CUDA's worker.")
     parser.add_argument("--no-deflate", action="store_true")
     parser.add_argument(
-        "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
+        "--outer", choices=("default", "fgmres", "ca-gcr", "bicgstab-l"), default="default",
         help="outer-solver mode word written to params[54].\n"
              "  default (0):     zero word -> C++ fills FGMRES(10)|MR|post20 (CUDA default)\n"
              "  fgmres  (1):     right-preconditioned FGMRES(10) (MR named by --smoother)\n"
              "  ca-gcr  (8):     **事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。\n"
              "                   Communication-avoiding block GCR (ca_gcr_solve)\n"
-             "There is no BiCGStab outer option: the in-loop BiCGStab corrector\n"
-             "was deleted on 2026-11-25. W/F/K cycles, BiCGStabL and CUDA's CG\n"
-             "bit are still refused by the C++ gate.")
+             "  bicgstab-l (128): BiCGStab(2) outer (CUDA run_bicgstab_l, mutually exclusive with fgmres/ca-gcr)\n"
+             "There is no plain BiCGStab outer option: the in-loop BiCGStab\n"
+             "corrector was deleted on 2026-11-25. CUDA's CG bit is still refused\n"
+             "by the C++ gate.")
     parser.add_argument(
         "--smoother", choices=("mr", "chebyshev"), default="mr",
         help="smoother named in the outer-mode word (default mr, matching "
@@ -2189,6 +2191,7 @@ def main(argv=None) -> int:
         "default": 0,
         "fgmres": MG_MODE_FGMRES,
         "ca-gcr": MG_MODE_CA_GCR,
+        "bicgstab-l": MG_MODE_BICGSTABL,
     }[args.outer]
     # The untouched zero word is left as 0 so the C++ applies CUDA's implied
     # FGMRES(10)|MR|post20 with zero pre-smoothing.  Any explicit choice that

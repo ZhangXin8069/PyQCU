@@ -1,0 +1,23 @@
+# 2026-12-15 §7-A2 收尾：BiCGStabL(2) 外层求解器
+
+## 0. 结论
+
+- KUPL 接受 `_MG_MODE_BICGSTABL_`(128)，与 FGMRES/CA-GCR 互斥（与 CUDA
+  `parse_params()` 同规则）；驱动 `--outer bicgstab-l`。
+- `bicgstab_l_solve()` 按 CUDA `run_bicgstab_l()` 逐行移植：L=2 块
+  BiCGStab 递推（`u_i <- r_i - beta u_i`、`x += alpha u_0`、`r_i -= alpha
+  u_{i+1}`、shadow 残差固定、MR(2) Gram 投影 `gamma` 与
+  `x += gamma_i r_i` / `r_0 -= gamma_i r_{i+1}` / `u_0 -= gamma_i u_{i+1}`）、
+  每 8 循环可靠真残差重启、最多 4 次 breakdown 重启（之后回退 FGMRES，
+  CUDA 回退其 BiCGStab）、每 `num_restart` 步（`params[26]`，缺省 3）
+  做一次粗修正（restrict → cycle(1, cycle_kind) → prolong → 重算真残差）。
+- 验证：
+  - `kupl_qcu_mg_arithmetic` PASS（mode 128 接受、与 FGMRES/CA-GCR 互斥）。
+  - L8 8³×16 c64（levels 2、mg-grid 2 2 2 2、--restart 默认 5）：
+    `--outer bicgstab-l` 6 外层、0.080 s、5.91e-7 PASS（收敛早于首个粗
+    修正周期）。
+  - L8 c128、atol 1e-9、`--restart 2`：13 外层、2 次粗修正（level1=32）、
+    0.243 s、2.30e-11 PASS（粗修正路径激活并正确重置基）。
+- 资源：登录节点编译（16 线程）+ 两次 L8 冒烟（OMP=4，<1 s）；无新作业。
+- 多 rank / L24 的 BiCGStabL A/B 与 CUDA 菜单对应的 BiCGStabL 数值对照
+  作为后续（当前 CUDA 生产最佳为 FGMRES）。

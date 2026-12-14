@@ -63,7 +63,7 @@ namespace kupl::qcu {
 // names the bits.
 inline constexpr int kMgKuplAcceptedModeBits =
     kMgModeFgmres | kMgModeMrSmoother | kMgModeChebyshev | kMgModeCaGcr |
-    kMgModeWCycle | kMgModeFCycle | kMgModeKCycle |
+    kMgModeWCycle | kMgModeFCycle | kMgModeKCycle | kMgModeBicgstabL |
     (kMgModeMuPostMask << kMgModeMuPostShift);
 
 enum class MgCycleKind { V = 0, W = 1, F = 2, K = 3 };
@@ -96,6 +96,12 @@ inline int mg_kupl_rejected_mode_bits(const int mode) {
   if (cycle_bits != 0 && (cycle_bits & (cycle_bits - 1)) != 0) {
     // CUDA parse_params(): "W/F/K cycle bits are mutually exclusive".
     rejected |= cycle_bits;
+  }
+  if ((mode & kMgModeBicgstabL) != 0 &&
+      ((mode & kMgModeFgmres) != 0 || (mode & kMgModeCaGcr) != 0)) {
+    // CUDA parse_params(): "BiCGStabL and FGMRES/CA-GCR outer solvers are
+    // mutually exclusive".
+    rejected |= kMgModeBicgstabL | (mode & (kMgModeFgmres | kMgModeCaGcr));
   }
   return rejected;
 }

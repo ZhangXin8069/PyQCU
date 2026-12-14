@@ -337,10 +337,11 @@ public:
           std::to_string(solver_mode_) +
           ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
           "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
-          "(kMgModeChebyshev=4), W/F/K cycles (16/32/64) and the "
-          "post-smoothing count in bits 16..23 (value+1) are accepted; no "
-          "other bit is (BiCGStabL and CG are rejected); FGMRES and CA-GCR "
-          "are mutually exclusive, as are MR and Chebyshev");
+          "(kMgModeChebyshev=4), W/F/K cycles (16/32/64), BiCGStabL (128) "
+          "and the post-smoothing count in bits 16..23 (value+1) are "
+          "accepted; no other bit is (CG is rejected); FGMRES and CA-GCR "
+          "are mutually exclusive, as are MR and Chebyshev, and BiCGStabL "
+          "with FGMRES/CA-GCR");
     }
     const int cycle_bits =
         solver_mode_ & (kMgModeWCycle | kMgModeFCycle | kMgModeKCycle);
@@ -354,6 +355,10 @@ public:
       cycle_kind_ = MgCycleKind::V;
     }
     deflate_ = params_[kMgUseDeflate] != 0;
+    num_restart_ = params_[kMgLevel1NumRestart];
+    if (num_restart_ <= 0) {
+      num_restart_ = 3;
+    }
     compact_fine_ =
         set_ptrs_[kSetPtrsLegacyLayout] == kLegacyLayoutOddSchur;
     levels_[0].E = kVector;
@@ -607,7 +612,9 @@ public:
     // in the Krylov space they build around it. `kMgModeFgmres` (FGMRES) and
     // `kMgModeCaGcr` (block GCR) are mutually exclusive and already validated by
     // mg_kupl_rejected_mode_bits() in the constructor.
-    if ((solver_mode_ & kMgModeCaGcr) != 0) {
+    if ((solver_mode_ & kMgModeBicgstabL) != 0) {
+      bicgstab_l_solve(total_iterations, accepted_corrections, residual, target);
+    } else if ((solver_mode_ & kMgModeCaGcr) != 0) {
       ca_gcr_solve(total_iterations, accepted_corrections, residual, target);
     } else {
       fgmres_solve(total_iterations, accepted_corrections, residual, target);
@@ -1467,6 +1474,256 @@ private:
     }
     out = fine.x;
     fine.x = saved_solution;
+  }
+
+  // BiCGStab(2) ported from CUDA run_bicgstab_l()
+  // (lattice_clover_multigrid.h:5236-5608): L=2 block recurrence with the
+  // MR(2) polynomial, periodic true-residual reliable updates (every 8
+  // cycles), breakdown restarts (up to 4, then fallback to FGMRES on the same
+  // hierarchy; CUDA falls back to its plain BiCGStab arm), and a coarse
+  // correction every num_restart_ iterations when a hierarchy is present.
+  void bicgstab_l_solve(int &total_iterations, int &applications,
+                        Real &residual, Real target) {
+    using C = Complex<Real>;
+    LegacyMgLevel<Real> &fine = levels_[0];
+    const int64_t count = static_cast<int64_t>(fine.x.size());
+    const int64_t chunk = omp_chunk<Real>(count);
+    const int L = 2;
+    const int max_iter = levels_[0].max_iter;
+    std::vector<std::vector<C>> r(static_cast<std::size_t>(L + 1),
+                                  std::vector<C>(count, C(0)));
+    std::vector<std::vector<C>> u(static_cast<std::size_t>(L + 1),
+                                  std::vector<C>(count, C(0)));
+    r[0] = fine.r;
+    std::vector<C> shadow = r[0];
+    const Real bnorm = std::sqrt(mg_norm2(fine.rhs, distributed_));
+    Real dot_scale = bnorm * bnorm;
+    if (!std::isfinite(static_cast<double>(dot_scale)) ||
+        dot_scale <= std::numeric_limits<Real>::min()) {
+      dot_scale = Real(1);
+    }
+    auto near_zero = [&](const C &z) {
+      const Real scale = dot_scale > std::numeric_limits<Real>::min()
+                             ? dot_scale
+                             : std::numeric_limits<Real>::min();
+      return std::abs(z) <= Real(1e-13) * scale;
+    };
+    auto finite_complex = [](const C &z) {
+      return std::isfinite(static_cast<double>(z.real())) &&
+             std::isfinite(static_cast<double>(z.imag()));
+    };
+    Real rn = residual;
+    total_iterations = 0;
+    applications = 0;
+    if (!(rn > target)) {
+      return;
+    }
+    auto reset_basis_from_true_residual = [&]() {
+      apply_level(0, fine.v, fine.x);
+      for (int64_t i = 0; i < count; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        fine.r[k] = fine.rhs[k] - fine.v[k];
+        r[0][k] = fine.r[k];
+        shadow[k] = fine.r[k];
+      }
+      for (int i = 1; i <= L; ++i) {
+        std::fill(r[static_cast<std::size_t>(i)].begin(),
+                  r[static_cast<std::size_t>(i)].end(), C(0));
+      }
+      for (int i = 0; i <= L; ++i) {
+        std::fill(u[static_cast<std::size_t>(i)].begin(),
+                  u[static_cast<std::size_t>(i)].end(), C(0));
+      }
+      rn = std::sqrt(mg_norm2(r[0], distributed_));
+    };
+    C rho0(1, 0), alpha(1, 0), omega(1, 0);
+    int total = 0;
+    int since_correction = 0;
+    bool breakdown = false;
+    int consecutive_breakdowns = 0;
+    const int max_breakdown_restarts = 4;
+    int cycle_index = 0;
+    while (total < max_iter && rn > target) {
+      rho0 *= -omega;
+      bool cycle_bad = !finite_complex(rho0);
+      int cycle_steps = 0;
+      const int block_L = std::min(L, max_iter - total);
+      for (int j = 0; j < block_L && !cycle_bad; ++j) {
+        cycle_steps = j + 1;
+        const C rho1 =
+            mg_dot(shadow, r[static_cast<std::size_t>(j)], distributed_);
+        if (!finite_complex(rho1) || near_zero(rho1) || near_zero(rho0)) {
+          cycle_bad = true;
+          break;
+        }
+        const C beta = alpha * rho1 / rho0;
+        if (!finite_complex(beta)) {
+          cycle_bad = true;
+          break;
+        }
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t i = 0; i < count; ++i) {
+          const auto k = static_cast<std::size_t>(i);
+          for (int ii = 0; ii <= j; ++ii) {
+            u[static_cast<std::size_t>(ii)][k] =
+                r[static_cast<std::size_t>(ii)][k] -
+                beta * u[static_cast<std::size_t>(ii)][k];
+          }
+        }
+        apply_level(0, u[static_cast<std::size_t>(j + 1)],
+                    u[static_cast<std::size_t>(j)]);
+        const C denom =
+            mg_dot(shadow, u[static_cast<std::size_t>(j + 1)], distributed_);
+        if (!finite_complex(denom) || near_zero(denom)) {
+          cycle_bad = true;
+          break;
+        }
+        alpha = rho1 / denom;
+        if (!finite_complex(alpha)) {
+          cycle_bad = true;
+          break;
+        }
+#pragma omp parallel for schedule(static, chunk)
+        for (int64_t i = 0; i < count; ++i) {
+          const auto k = static_cast<std::size_t>(i);
+          fine.x[k] += alpha * u[0][k];
+          for (int ii = 0; ii <= j; ++ii) {
+            r[static_cast<std::size_t>(ii)][k] -=
+                alpha * u[static_cast<std::size_t>(ii + 1)][k];
+          }
+        }
+        apply_level(0, r[static_cast<std::size_t>(j + 1)],
+                    r[static_cast<std::size_t>(j)]);
+        rho0 = rho1;
+      }
+      if (!cycle_bad) {
+        std::vector<C> gram(static_cast<std::size_t>(block_L * block_L),
+                            C(0));
+        std::vector<C> rhs_mr(static_cast<std::size_t>(block_L), C(0));
+        for (int i = 0; i < block_L; ++i) {
+          rhs_mr[static_cast<std::size_t>(i)] =
+              mg_dot(r[static_cast<std::size_t>(i + 1)], r[0], distributed_);
+          for (int j = 0; j < block_L; ++j) {
+            gram[static_cast<std::size_t>(i * block_L + j)] =
+                mg_dot(r[static_cast<std::size_t>(i + 1)],
+                       r[static_cast<std::size_t>(j + 1)], distributed_);
+          }
+        }
+        std::vector<C> gamma;
+        if (!mg_solve_small_system<Real>(gram, rhs_mr, block_L, gamma)) {
+          cycle_bad = true;
+        } else if (static_cast<int>(gamma.size()) != block_L ||
+                   !finite_complex(gamma[static_cast<std::size_t>(block_L - 1)])) {
+          cycle_bad = true;
+        } else {
+          omega = gamma[static_cast<std::size_t>(block_L - 1)];
+          for (int i = 0; i < block_L; ++i) {
+            const C gi = gamma[static_cast<std::size_t>(i)];
+            const C minus_gi(-gi.real(), -gi.imag());
+#pragma omp parallel for schedule(static, chunk)
+            for (int64_t kk = 0; kk < count; ++kk) {
+              const auto k = static_cast<std::size_t>(kk);
+              fine.x[k] += gi * r[static_cast<std::size_t>(i)][k];
+              r[0][k] += minus_gi * r[static_cast<std::size_t>(i + 1)][k];
+              u[0][k] += minus_gi * u[static_cast<std::size_t>(i + 1)][k];
+            }
+          }
+          fine.r = r[0];
+          rn = std::sqrt(mg_norm2(r[0], distributed_));
+          total += block_L;
+          since_correction += block_L;
+          if (!std::isfinite(static_cast<double>(rn))) {
+            cycle_bad = true;
+          }
+        }
+      }
+      if (cycle_bad) {
+        ++consecutive_breakdowns;
+        const int consumed = cycle_steps > 0 ? cycle_steps : 1;
+        total += consumed;
+        reset_basis_from_true_residual();
+        if (!std::isfinite(static_cast<double>(rn))) {
+          breakdown = true;
+          break;
+        }
+        if (rn <= target) {
+          break;
+        }
+        if (consecutive_breakdowns >= max_breakdown_restarts) {
+          breakdown = true;
+          break;
+        }
+        ++cycle_index;
+        continue;
+      }
+      consecutive_breakdowns = 0;
+      if (num_levels_ > 1 && num_restart_ > 0 &&
+          since_correction >= num_restart_ && rn > target) {
+        LegacyMgLevel<Real> &child = levels_[1];
+        restrict(0, child.rhs, fine.r);
+        std::vector<C> correction_vec(child.x.size(), C(0));
+        cycle(1, child.rhs, correction_vec, cycle_kind_);
+        prolong(0, fine.correction, correction_vec);
+        for (int64_t i = 0; i < count; ++i) {
+          fine.x[static_cast<std::size_t>(i)] +=
+              fine.correction[static_cast<std::size_t>(i)];
+        }
+        apply_level(0, fine.v, fine.x);
+        for (int64_t i = 0; i < count; ++i) {
+          const auto k = static_cast<std::size_t>(i);
+          fine.r[k] = fine.rhs[k] - fine.v[k];
+          r[0][k] = fine.r[k];
+          shadow[k] = fine.r[k];
+        }
+        for (int i = 1; i <= L; ++i) {
+          std::fill(r[static_cast<std::size_t>(i)].begin(),
+                    r[static_cast<std::size_t>(i)].end(), C(0));
+        }
+        for (int i = 0; i <= L; ++i) {
+          std::fill(u[static_cast<std::size_t>(i)].begin(),
+                    u[static_cast<std::size_t>(i)].end(), C(0));
+        }
+        rn = std::sqrt(mg_norm2(r[0], distributed_));
+        ++applications;
+        since_correction = 0;
+        rho0 = C(1, 0);
+        alpha = C(1, 0);
+        omega = C(1, 0);
+      }
+      if ((cycle_index + 1) % 8 == 0 && total < max_iter && rn > target) {
+        reset_basis_from_true_residual();
+        rho0 = C(1, 0);
+        alpha = C(1, 0);
+        omega = C(1, 0);
+      }
+      ++cycle_index;
+    }
+    fine.r = r[0];
+    level_iterations_[0] += static_cast<long long>(total);
+    if (breakdown) {
+      if (params_[kVerbose] != 0) {
+        std::fprintf(stdout,
+                     "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                     "BiCGStabL(2) breakdown; falling back to FGMRES\n");
+      }
+      int fgmres_iterations = 0;
+      Real fgmres_residual = rn;
+      // The true residual at the current x was just refreshed by
+      // reset_basis_from_true_residual() before the breakdown test.
+      fgmres_solve(fgmres_iterations, applications, fgmres_residual, target);
+      total_iterations = total + fgmres_iterations;
+      residual = fgmres_residual;
+      return;
+    }
+    total_iterations = total;
+    residual = rn;
+    if (params_[kVerbose] != 0) {
+      std::fprintf(stdout,
+                   "PYQCU::KUPL::CLOVER_MULTIGRID_DEBUG:\n "
+                   "BiCGStabL(2) iterations=%d residual=%g target=%g\n",
+                   total, static_cast<double>(residual),
+                   static_cast<double>(target));
+    }
   }
 
   // Right-preconditioned FGMRES(m), structured after
@@ -3067,6 +3324,7 @@ private:
   int solver_mode_ = 0;
   bool zero_word_default_ = false;
   MgCycleKind cycle_kind_ = MgCycleKind::V;
+  int num_restart_ = 3;
   double prof_fine_apply_seconds_ = 0;
   double prof_coarse_apply_seconds_ = 0;
   double prof_restrict_seconds_ = 0;
@@ -3114,10 +3372,11 @@ void clover_multigrid_solve(
         std::to_string(params[kMgUseOuterMode]) +
         ": FGMRES(10) (kMgModeFgmres=1), CA-GCR (kMgModeCaGcr=8), MR "
         "smoothing (kMgModeMrSmoother=2), Chebyshev smoothing "
-        "(kMgModeChebyshev=4), W/F/K cycles (16/32/64) and the "
-        "post-smoothing count in bits 16..23 (value+1) are accepted; no "
-        "other bit is (BiCGStabL and CG are rejected); FGMRES and CA-GCR "
-        "are mutually exclusive, as are MR and Chebyshev");
+        "(kMgModeChebyshev=4), W/F/K cycles (16/32/64), BiCGStabL (128) "
+        "and the post-smoothing count in bits 16..23 (value+1) are "
+        "accepted; no other bit is (CG is rejected); FGMRES and CA-GCR "
+        "are mutually exclusive, as are MR and Chebyshev, and BiCGStabL "
+        "with FGMRES/CA-GCR");
   }
   if (mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION") &&
       (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0)) {
