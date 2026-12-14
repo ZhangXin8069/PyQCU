@@ -859,6 +859,18 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
   返回码，失败打印 `PYQCU::KUPL::MPI_ERROR`（rank/rc/错误串/
   local/comm）。任何新 collective 也应按此 fail-closed。
 
+### 构建杠杆：`KUPL_ENABLE_NATIVE=ON`（2026-12-14，`logs/v2026121417.txt`）
+
+- AC9R 计算节点 CPU 同型号（Hygon C86 7285，avx2+fma），生产构建应
+  `KUPL_ENABLE_NATIVE=ON`（CMake 加 `-march=native`）；跨型号/未知
+  节点仍用 OFF（根 AGENTS 约定）。构建示例：
+  `KUPL_ENABLE_NATIVE=ON PYQCU_BUILD_JOBS=16 bash make.sh`。
+- L8 生产 dof A/B（OFF/ON 交替 5+5，区间不重叠）：builder
+  **9.470→8.718 s（−7.94%）**、solve **5.146→3.880 s（−24.6%）**；
+  迭代数与残差不变（36 it、~2.2e-07），纯指令集加速。
+- 报告规范：AC9R 的 KUPL 数字必须注明构建是否 native，并与库
+  SHA256、CPU 型号一起引用；不得把 native 收益外推到通用构建。
+
 ### stencil coefficient projection 的 E 折叠（2026-12-14，`720e6734`）
 
 - `apply_multigrid_build_stencil_local` 的投影原以 `out`（粗层 dof E）

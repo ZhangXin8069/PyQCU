@@ -56,6 +56,14 @@ sbatch -p xahdtest --gres=dcu:1 -c 8 --mem=32G …  # 超 DefMemPerCPU
 sbatch --test-only --chdir="$HOME" -p xahdtest --gres=dcu:1 -c 8 -t 00:15:00 script.sh
 ```
 
+### 2.0 KUPL 生产构建启用 native（2026-12-14 实测）
+
+AC9R 计算节点同型号（Hygon C86 7285，avx2+fma），生产构建用
+`KUPL_ENABLE_NATIVE=ON`（`-march=native`）；L8 生产 dof A/B：builder
+−7.94%、solve −24.6%，迭代/残差不变（`logs/v2026121417.txt`）。
+跨型号节点必须回 `KUPL_ENABLE_NATIVE=OFF`；报告须注明构建类型与库
+SHA256。
+
 ### 2.1 步骤级 gres 与设备可见性（2026-12-14 实测）
 
 - **CPU 步骤**：`srun --gres=none --mpi=pmix -n N`。8-task 步骤上再写

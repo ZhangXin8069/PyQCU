@@ -1,0 +1,65 @@
+# 2026-12-14 H3 构建杠杆：`KUPL_ENABLE_NATIVE=ON`（AVX2/FMA）A/B
+
+## 0. 结论
+
+- KUPL 的 CMake 选项 `KUPL_ENABLE_NATIVE` 默认 **ON**（`-march=native`），
+  但本仓库的既定约定是跨型号部署用 `KUPL_ENABLE_NATIVE=OFF`，因此此前
+  所有 AC9R 测量库都是**通用指令集**构建。AC9R 计算节点 CPU 为
+  Hygon C86 7285（`avx2 fma`，无 avx512），同型号集群内用 native
+  构建是安全的性能构建。
+- L8 生产 dof 判据床（`--levels 2 --mg-grid 2 2 2 2 --dof 12 20`，
+  1 node × 4 CPU，OFF/ON 交替 5+5）：
+
+  | 指标 | generic (OFF) | native (ON) | 变化 |
+  |---|---:|---:|---:|
+  | builder 中位 | **9.470 s** | **8.718 s** | **−7.94%** |
+  | solve 中位 | **5.146 s** | **3.880 s** | **−24.6%** |
+  | 真残差 | 4.32–4.38e-07 | 4.30–4.41e-07 | 同带 |
+  | status | PASS ×5 | PASS ×5 | — |
+
+  两组样本区间不重叠（builder：on max 8.904 < off min 9.158；
+  solve：on max 3.913 < off min 5.087）。
+- 决策：**AC9R 规范构建切换为 `KUPL_ENABLE_NATIVE=ON`**（同型号节点，
+  `-march=native` 在登录节点编译、计算节点运行实测通过）；源码默认与
+  跨型号部署文档保持 OFF，不改变可移植性约定。
+
+## 1. A/B 方法
+
+- 两个库副本（同一 checkout、同一 conda MPI 5.0.11 构建环境）：
+  - generic：`build/libqcu.so`（默认 OFF），sha256 `5a4c2a11…`；
+  - native：`build-native/libqcu.so`（`KUPL_ENABLE_NATIVE=ON`），
+    sha256 `0440d0bb…`。
+- 作业 75788556：1 node × 1 task × 4 CPU，`PYQCU_KUPL_LIB` 指向副本，
+  序列 `off on on off off on on off off on`，每次完整 build+solve。
+- 构建：`env -u OPAL_PREFIX … KUPL_ENABLE_NATIVE=ON
+  PYQCU_KUPL_BUILD_DIR=build-native bash make.sh`（16 线程，登录节点）。
+
+## 2. 机制与边界
+
+- `-march=native` 让 dslash/onsite/projection 的复数乘加使用 AVX2/FMA，
+  solve（fine dslash + BiCGStab 主循环）受益最明显（−24.6%）；builder
+  以内存/索引为主，收益 −7.94%。
+- **可移植性**：native 二进制绑定构建机指令集；只在同型号节点部署。
+  跨型号或未知节点必须 `KUPL_ENABLE_NATIVE=OFF`（根 AGENTS 约定）。
+- 该 A/B 的残差在同带内波动（求解多线程归约次序），不是精度变化；
+  两侧 `verify_status=0`、PASS。
+
+## 3. 采用后的规范构建
+
+- `cpp/kupl/qcu/build` 以 `KUPL_ENABLE_NATIVE=ON` 重配重建，
+  `libqcu.so` 软链保持指向 `build/libqcu.so`。
+- 后续 AC9R 的性能/正确性数字必须注明“native 构建”，并与本条 A/B
+  一起引用；跨机器比较仍需硬件身份（型号/核数/NUMA）与库 SHA256。
+- 回归：L8 默认门 PASS；2 节点 × 2 rank solve 复验 PASS（见 §4）。
+
+## 4. 复验（native 规范库）
+
+- 登录节点 L8 门：`kupl_multigrid.py --lat 8 8 8 16 --levels 2`
+  PASS（builder 0.766 s、solve 0.611 s、残差 7.071e-07）。
+- 2 节点 × 2/4 rank 与 1 节点 × 2/4 rank（作业 75789066）全部
+  **PASS、36 it、2.08–2.25e-07**；core 时间对通用构建的改善：
+  2 节点×2rank 0.150→0.106 s、2 节点×4rank 0.068→0.058 s、
+  1 节点×2rank 0.137→0.112 s、1 节点×4rank 0.126→0.105 s
+  （迭代数与残差不变，说明是纯指令集加速，不是收敛路径变化）。
+- 资源：native A/B 作业 75788556（1 节点 / 4 CPU）；复验作业
+  75789066（2 节点 / 4 task / 4 CPU）；重配重建在登录节点（16 线程）。

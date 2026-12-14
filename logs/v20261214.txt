@@ -199,6 +199,13 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 - HEAD `80feff05`（本批提交前）；队列空；磁盘约 91 GB 可用。
   0.1.33 / stab72 发布提交 `330f7ad5`。
+- **H3 构建杠杆（`logs/v2026121417.txt`）**：AC9R 规范构建切换
+  `KUPL_ENABLE_NATIVE=ON`（AVX2/FMA）。L8 生产 dof A/B（5+5、
+  区间不重叠）：builder 9.470→8.718 s（−7.94%）、solve
+  5.146→3.880 s（−24.6%），残差同带 PASS；2 节点 × 2/4 rank 与
+  1 节点 × 2/4 rank 复验全 PASS（36 it、2.08–2.25e-07，core 同步
+  下降）。跨型号部署仍用 `KUPL_ENABLE_NATIVE=OFF`，不改变可移植性
+  约定；后续 AC9R 数字须注明“native 构建”。
 - **本批提交（2026-12-14 晚）**：`c52ca1e6` 多节点 MPI 环境修复、
   `720e6734` stencil 投影 E 折叠、`dc0f52fe` 多节点 CUDA 对照与
   gres 规则、`7b5efd4e` 2 节点 2-rank MG 门、`620446d8` 安装文档
