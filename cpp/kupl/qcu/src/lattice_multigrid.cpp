@@ -582,7 +582,19 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
   // through each stream keeps the coefficient pages hot instead of walking
   // 4608 widely separated streams once per site.  That address pattern was
   // limited by TLB/page misses and dominated legacy-MG coarse applications.
+  // The tile must not starve the thread pool: legacy-MG coarse levels are
+  // often only a few thousand sites per rank, and a fixed 512-site tile
+  // leaves 1024 sites / 512 = 2 blocks for 4 threads.  Give every thread at
+  // least one block, bounded by the cache-friendly 512-site tile.
   constexpr int kCoarseTile = 512;
+  int64_t tile = kCoarseTile;
+  const int64_t thread_count = std::max(1, omp_get_max_threads());
+  const int64_t minimum_blocks = thread_count;
+  if (volume < tile * minimum_blocks) {
+    tile = std::max<int64_t>(
+        32, (volume + minimum_blocks - 1) / minimum_blocks);
+    tile = std::min<int64_t>(tile, kCoarseTile);
+  }
 
   struct NeighborView {
     const Complex<Real> *data = nullptr;
@@ -696,9 +708,9 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
   }
 
 #pragma omp parallel for schedule(static)
-  for (int64_t block = 0; block < volume; block += kCoarseTile) {
+  for (int64_t block = 0; block < volume; block += tile) {
     const int count =
-        static_cast<int>(std::min<int64_t>(kCoarseTile, volume - block));
+        static_cast<int>(std::min<int64_t>(tile, volume - block));
     const Complex<Real> *neighbor_data[32][kCoarseTile];
     int64_t neighbor_step[32][kCoarseTile];
     std::array<int, kDim> coordinate{};
