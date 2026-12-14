@@ -1,0 +1,58 @@
+# 2026-12-14 L8 快速迭代床 + CUDA-QCU 实时对照
+
+> 用户 2026-12-14 指示：L24 在当前环境对 kupl-qcu 计算压力过大，
+> **快速迭代改用 L8（8³×16）**；每次迭代必须带 **CUDA-QCU 的实时
+> 计算结果对照**；真实 L24/L32 留给后期生产实测。
+
+## 0. L8 生产配置构建 + 求解（KUPL，作业 75778245）
+
+- 配置：`data/mgsetup-test/gauge_8x8x8x16_c128.h5`、c128、
+  mass -0.277、csw 1.160920226、t-boundary -1、dof 12 12、
+  mg 2 2 2 2、nv3、4 rank × 4 线程。
+- 结果：分层缓存 **PASS**、`setup_seconds=5.368 s`；
+  求解 **PASS**、独立真残差 **1.271e-7**、墙钟 52.0 ms；
+  **无 Galerkin 错误**（同时验证了 step2 `kappa2` 外提）。
+- 同作业的 CUDA 对照（`cuda/solve/bistabcg`，同 gauge/质量/
+  csw，默认预算）：**FAIL**——1000 迭代后相对残差停滞在 1.70，
+  与该质量点近临界（kappa=0.1343）的历史停滞一致。结论：
+  **mass -0.277 不适合用 plain BiStabCG 做 L8 实时对照**，
+  KUPL 侧因走 FGMRES+MG 外层才收敛。
+
+## 1. 良态质量的 L8 双后端实时对照（作业 75778667）
+
+同 gauge/源、`--mass 0.05 --atol 1e-6 --max-iter 500`、c64、
+单 rank（CUDA 侧 1 DCU）：
+
+| 后端 | 状态 | 核心墙钟 | 迭代 | 相对误差 |
+|---|---|---:|---:|---:|
+| KUPL | PASS | 0.296 s | 36 | 2.11e-7 |
+| CUDA | PASS | 0.022 s | 48 | 2.08e-5 |
+
+- **墙钟比 13.5× < R_hw(1 DCU)=23.52** → 该 L8 求解行按硬件比
+  判据 PASS（KUPL 的相对算力效率不差于 CUDA）。
+- 迭代数 36 vs 48：两后端停止判据不同（KUPL 真残差 2.1e-7、
+  CUDA 侧接受 2.1e-5，gate 2e-4），不是迭代轨迹等价；按任务书
+  需记录并解释。
+- 总墙钟 7.17 s（KUPL）/ 7.82 s（CUDA）由初始化与 prep 主导
+  （CUDA prep 2.80 s），不代表求解核心成本。
+
+## 2. 快速迭代工作流（定稿）
+
+1. KUPL 侧：`kupl_multigrid.py` L8 生产配置构建+求解
+   （`--write-coarse-cache`），检查 cache PASS 与求解真残差；
+2. CUDA 侧（同作业）：`python -m pyqcu.test --backend cuda
+   --only cuda/solve/bistabcg` 用良态质量（0.05）做实时 A/B，
+   记录迭代/残差/核心墙钟；
+3. 任何内核改动先过：native 门、1/2/4 rank 合成门、L8 真实
+   gauge Galerkin 门；
+4. L24/L32 只在生产实测阶段运行。
+
+## 3. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75778245 L8 co-run | 1 节点 8 task×4 CPU，gres 4 | 1:34 |
+| 75778608 CUDA 诊断 | 1 task×4 CPU，gres 1 | ~1 min |
+| 75778667 L8 solve A/B | 1 task×4 CPU，gres 1 | ~2 min |
+
+全部作业已结束，`squeue -u $USER` 为空。
