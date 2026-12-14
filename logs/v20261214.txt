@@ -128,8 +128,11 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   4 DCU 17.429 ms，`R_hw=10.122` → 上限 176.42 ms，**PASS**（26× 余量）。
   异常：CUDA clover 入口比其 Wilson 慢 27×，需复核是否每次调用重算
   A⁻¹（CUDA 侧问题，不是 KUPL）。
-- 立即入口：复核 CUDA clover 入口耗时（`pyqcu.test --only
-  cuda/dslash/clover`）；Schur 入口需 plan/clover 合约后再接；继续
-  coarse 33-tensor、halo/归约相位。
+- 复核结论：`pyqcu.test` 无 `cuda/dslash/clover` 用例（75749282），
+  17.4 ms 是 `applyCloverDslashQcu` 诊断入口的调用成本、生产 clover
+  求解不走它，不作为 KUPL 缺口。clover 相位若要生产化，应改测求解器
+  内部的 Schur/onsite 相位。
+- 立即入口：Schur 入口需 plan/clover 合约后再接；继续 coarse
+  33-tensor、halo/归约相位。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

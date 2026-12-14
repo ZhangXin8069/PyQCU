@@ -80,3 +80,14 @@ KUPL 远优于 CUDA；但需核对 `applyCloverDslashQcu` 是否在每次调用�
 
 资源：75749142（1 节点 8 task×4 CPU，Elapsed 12 s）、75749143
 （1 节点 8 task×4 CPU、gres 4，Elapsed 30 s）。
+
+**异常复核（作业 75749229/75749282）**：`python -m pyqcu.test` **没有**
+`cuda/dslash/clover` 用例（`--only` 报 matched no case；现有只有
+`torch/dslash/clover`、`kupl/dslash/clover`、`cuda/dslash/wilson`），
+因此无法用正式 runner 交叉复核该入口。`cuda/dslash/wilson` 的正式
+计时为 11.89 ms/样本（每样本含两次宇称 + 每事务 init/end），与
+微基准的会话内 0.636 ms/call 不同口径。结论修正为：17.4 ms 是
+`applyCloverDslashQcu` **该 ABI 入口**在 CUDA 侧的调用成本，生产
+clover 求解并不走它；不应把这一行当作 KUPL 的性能缺口，也不应据此
+优化 KUPL。若要让 clover 相位有生产意义，应改测生产求解器内部的
+clover 相位（Schur/onsite）而不是这个诊断入口。
