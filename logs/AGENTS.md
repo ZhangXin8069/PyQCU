@@ -2058,3 +2058,12 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 满血 QUDA/DCU 构建树记录入 references/quda-dcu-full-build.md（DTK 25.04.4、gfx906、precision 14、MG nvec 6/24/32、3 补丁、double-MG 边界）；tune/迭代/stout 冒烟 PASS；矩阵 bash 4.2 空数组修复并重提
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-15 05:09:15 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对比（最佳配置、6 格 stout×源矩阵、ABBA、1/2/4-rank、L48 grid214、混合精度与 MG tune）
+- 日志文件: logs/v2026121505.txt
+- 文件大小: 12662 bytes
+- 触发原因: 任务完成
+- 关键内容: 完成 L24/L32/L48 最佳配置与 MG/ABBA/2-rank 对照、stout×3 源矩阵；修 in-run MG 几何、LIME gather、Clover/OOM/stream-sync/batch-size 缺陷；结果入任务书与 skill
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
