@@ -56,13 +56,13 @@ sbatch -p xahdtest --gres=dcu:1 -c 8 --mem=32G …  # 超 DefMemPerCPU
 sbatch --test-only --chdir="$HOME" -p xahdtest --gres=dcu:1 -c 8 -t 00:15:00 script.sh
 ```
 
-### 2.0 KUPL 生产构建启用 native（2026-12-14 实测）
+### 2.0 KUPL 构建：native 已测并回退（2026-12-14）
 
-AC9R 计算节点同型号（Hygon C86 7285，avx2+fma），生产构建用
-`KUPL_ENABLE_NATIVE=ON`（`-march=native`）；L8 生产 dof A/B：builder
-−7.94%、solve −24.6%，迭代/残差不变（`logs/v2026121417.txt`）。
-跨型号节点必须回 `KUPL_ENABLE_NATIVE=OFF`；报告须注明构建类型与库
-SHA256。
+L8 单 rank 上 `KUPL_ENABLE_NATIVE=ON` 有收益（builder −7.94%、solve
+−24.6%），但 L16 8-rank 分布式构建 **+38%**（builder 204.8→282.1 s，
+作业 75798566）。AC9R 生产构建保持 `KUPL_ENABLE_NATIVE=OFF`；native
+只作已测候选，重新引入必须以 L16/L24 8-rank 为门。报告须注明构建
+类型与库 SHA256。
 
 ### 2.1 步骤级 gres 与设备可见性（2026-12-14 实测）
 

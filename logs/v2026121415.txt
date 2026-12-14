@@ -119,3 +119,13 @@ for (out) coefficient[pi][out*E+probe] = sums[out];
   多 rank 必须显式 `--coarse-cache`/`--write-coarse-cache`（首次运行
   报 “multi-rank coarse-correction mode requires a global
   --coarse-cache or --write-coarse-cache”，属契约）。
+
+## 7. 更正（2026-12-14 晚）：本优化已回退
+
+- L8 单 rank 的 −5.31% 不具代表性。L16 8-rank、dof 12 20、同配置三库
+  二分（作业 75796087/75796743）：投影前通用 **211.3 s builder /
+  183.7 s stencil**；投影后通用 **315.4 s / 271.9 s（+49%）**；
+  投影后 native **374.1 s / 322.1 s（+77%）**。
+- 结论：新内层对 `out` 的跨步访问在分布式大粗层上损失远大于节省的
+  `schur` 重载。代码已回退（提交 `df3ff023`），并要求此类改动以
+  **L16 8-rank** 取代 L8 单 rank 作为判据床。

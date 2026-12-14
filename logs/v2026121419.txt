@@ -1,0 +1,80 @@
+# 2026-12-14 L8 中间量逐元素对照：KUPL-QCU vs CUDA-QCU（机器误差验证）
+
+## 0. 结论
+
+- 在 **L8 8³×16、同一 gauge 文件（逐位相同）、同一点源（逐位相同）**、
+  同一 ABI 入口、单 rank 下，KUPL-QCU 与 CUDA-QCU 的中间量逐元素
+  相对差为：
+
+  | 内核（ABI） | c64 最大相对差 | c128 最大相对差 |
+  |---|---:|---:|
+  | Wilson dslash (`applyWilsonDslashQcu`) | **2.94e-07** | **4.12e-16** |
+  | Clover term (`applyCloversQcu`) | **1.12e-07** | **2.09e-16** |
+  | Clover inverse（同上） | **3.35e-07** | **4.15e-16** |
+  | Clover dslash `A^{-1}D_W` (`applyCloverDslashQcu`) | **3.94e-07** | **5.92e-16** |
+  | Schur (`applyWilsonBistabCgDslashQcu`) | **3.18e-08** | **5.62e-17** |
+  | 33-tensor coarse-wide (`applyMultigridCoarseDslashWideQcu`) | **1.74e-06** | — |
+
+- c64 的差 ≈ 2.5×float32 机器 epsilon，c128 ≈ 2×float64 机器
+  epsilon：**在机器误差（round-off）意义内完全一致**。两端浮点累加
+  顺序不同，**逐位相同在数学上不可能、也不是判据**；本验证的判据是
+  `max|Δ| / max(|a|,|b|) ≤ 1e-5 (c64) / 1e-13 (c128)`，并额外要求
+  输入（gauge/source/coarse 资产）逐位相同（`max|Δ|=0`）。
+- **输入身份**：source 与 coarse 资产逐位相同；gauge 在固定输入文件
+  下逐位相同。若两端各自用 `generate_gauge_field` 生成，gauge 本身
+  会有跨 torch 版本（conda 2.6 vs venv 2.1）的舍入差
+  （c64 1.7e-05 / c128 6.7e-16），这不是算符差异——因此对照必须用
+  `--gauge-input` 固定同一份 gauge 字节。
+
+## 1. 工具与方法
+
+- 扩展 `pyqcu/testing/kupl/bench_hw_ratio.py`（既有 H0/H2 工具）：
+  - `measure --dump <prefix>`：把末态字段写到
+    `<prefix>_rank<N>.npz`（output/gauge/source；clover 另存
+    term/inverse；coarse 另存 sitting/hop_nn/hop_diag）；
+  - `measure --gauge-input <npz>`：从既有 dump 读取本地 compact
+    gauge，两端加载同一份字节（单 rank 对照用）；
+  - `compare --left/--right --dtype`：逐字段计算 `max|Δ|` 与
+    `max|Δ|/scale`，输入字段要求 `max|Δ|=0`，输出字段按 dtype 阈值
+    （c64 1e-5、c128 1e-13）判定，结果写 JSON，FAIL 退出 1；
+  - coarse 资产改为 **CPU 生成后 `.to(device)`**：原来在设备上
+    `torch.randn`，CPU/DCU 的 RNG 序列不同，无法逐元素对照。
+- 端到端命令（作业 75799910 / 75800312）：
+  - KUPL：`python bench_hw_ratio.py measure --backend cpu --grid 1 1 1 1
+    --threads 4 --lattice 8 8 8 16 --dtype {c64,c128} --kernel <k>
+    --gauge-input <gauge.npz> --dump cmp_<k>_cpu`；
+  - DCU：`srun --gres=dcu:1 --mpi=pmix -n 1
+    $HOME/quda-build/venv-torch/bin/python ... --backend dcu ...`；
+  - `compare` 用同一份 npz 对。
+
+## 2. 结果与判读
+
+- 全部固定输入行 `overall=PASS`；输入字段（source/gauge/coarse 资产）
+  `max_abs=0`。
+- 未固定 gauge 的先行实验（作业 75799910 的首轮）输出也都在阈值内
+  （c64 4.8e-07…5.2e-06、c128 4.1e-17…5.9e-16），但整体被判 FAIL，
+  原因仅是 gauge 输入不逐位相同；这正说明“输入身份”检查是必要的。
+- coarse-wide 首轮（CPU 生成资产）`overall=PASS`、
+  `output_rel=1.74e-06`（c64），输入逐位相同。固定输入作业的 coarse
+  DCU 步骤在 “lattice set” 后停滞（>5 min），已取消（75800312）；
+  该行由首轮结果覆盖，判据相同。
+
+## 3. 结论与边界
+
+- 用户要求「中间量与 CUDA-QCU 在机器误差内完全一致」：**在 L8 的
+  Wilson/Clover/Schur/coarse 四类中间量上成立**（c64 ~3e-7、
+  c128 ~4e-16）。
+- 边界：① 这是单 rank、点源、单股 gauge 的对照；多 rank 分域下的
+  中间量尚未做（可用同一 dump 机制逐 rank 扩展）；② solve 的输出
+  （解向量）不属于逐位可对照量——两端停机判据不同、迭代数不同
+  （例如树内 L8 bench solve 行 KUPL 27 vs DCU 37），只能按残差与
+  解差门判定；③ 逐位相同不成立也不应作为要求。
+- 工程改动与证据：本日志提交包含 `bench_hw_ratio.py` 的 dump/
+  gauge-input/compare 与 coarse CPU 生成修正；任务书新增
+  「中间量一致」验收行。
+
+## 4. 资源
+
+- 75799910：1 节点 / 1 task / 4 CPU / dcu:1，Elapsed 9:53；
+- 75800312：同配置，coarse DCU 停滞取消，Elapsed 约 9 min；
+- 队列收尾为空。

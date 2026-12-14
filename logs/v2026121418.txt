@@ -117,3 +117,11 @@ MG 多出的构建是一次性成本（可缓存），但在该床上即使摊�
   1:17，含 gauge 读取与 Clover 构建）。
 - 75789520：L24 native setup，运行至 40 分钟限时仍未完成（历史同配方
   16:27），超时原因待查（native/投影改动或节点负载）。
+
+## 6. 回退后 A/B 终值（作业 75798566）
+
+- 回退投影后、L16 8-rank、dof 12 20：
+  - generic：builder 204.8 s、stencil 183.8 s、PASS；
+  - native：builder 282.1 s、stencil 213.4 s、PASS。
+- 即 native 在真实规模上 **+38%**，已回退；投影回退后 generic 与历史
+  base（211.3 s/183.7 s）一致。

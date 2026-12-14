@@ -215,13 +215,22 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 | 功能矩阵 | KUPL 1/2/4 rank × c64/c128 × mg2/mg4 × MRHS/two-stage 全 PASS |
 | 工程 | ABI 门、cache identity、快速门（30/30）、发布链全绿 |
 | MG 加速 | L24 生产同源 A/B：`MG solve wall ≤ 0.5 × BiCGStab`、迭代降 ≥4×、真残差 ≤ atol；setup 单列并给 break-even |
+| 中间量一致 | L8 同输入逐元素（`bench_hw_ratio.py --dump/compare`）：输入逐位相同；Wilson/Clover/Schur/coarse 输出 c64 ≤1e-5、c128 ≤1e-13；逐位相同不作要求 |
 | setup | L24 build 进入 CUDA 同量级（86.6–269 s）；L32 收口（参照 137.5 s c128 / 507.8 s c64 mg2） |
 
 ## 6. 当前状态与续接
 
 - HEAD `80feff05`（本批提交前）；队列空；磁盘约 91 GB 可用。
   0.1.33 / stab72 发布提交 `330f7ad5`。
-- **H3 构建杠杆（`logs/v2026121417.txt`）**：AC9R 规范构建切换
+- **中间量逐元素对照（`logs/v2026121419.txt`）**：L8 同 gauge/源、
+  同一 ABI，KUPL vs CUDA：Wilson 2.94e-07(c64)/4.12e-16(c128)、
+  Clover A⁻¹D_W 3.94e-07/5.92e-16、Schur 3.18e-08/5.62e-17、
+  coarse-wide 1.74e-06(c64)；输入逐位相同，全部 PASS（机器误差内）。
+  工具扩展 `bench_hw_ratio.py --dump/--gauge-input/compare`。
+- **两项构建改动已回退（同日）**：投影 E 折叠在 L16 8-rank
+  +49%（`df3ff023` 回退）；native 在回退后代码上 +38%（规范构建已
+  恢复 generic）。L8 单 rank 不作为此类改动的判据床。
+- **H3 构建杠杆（`logs/v2026121417.txt`，已回退，见上）**：AC9R 规范构建切换
   `KUPL_ENABLE_NATIVE=ON`（AVX2/FMA）。L8 生产 dof A/B（5+5、
   区间不重叠）：builder 9.470→8.718 s（−7.94%）、solve
   5.146→3.880 s（−24.6%），残差同带 PASS；2 节点 × 2/4 rank 与

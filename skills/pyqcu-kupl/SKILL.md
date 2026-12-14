@@ -859,29 +859,27 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
   返回码，失败打印 `PYQCU::KUPL::MPI_ERROR`（rank/rc/错误串/
   local/comm）。任何新 collective 也应按此 fail-closed。
 
-### 构建杠杆：`KUPL_ENABLE_NATIVE=ON`（2026-12-14，`logs/v2026121417.txt`）
+### 构建杠杆：`KUPL_ENABLE_NATIVE=ON`（已测，已回退）
 
-- AC9R 计算节点 CPU 同型号（Hygon C86 7285，avx2+fma），生产构建应
-  `KUPL_ENABLE_NATIVE=ON`（CMake 加 `-march=native`）；跨型号/未知
-  节点仍用 OFF（根 AGENTS 约定）。构建示例：
-  `KUPL_ENABLE_NATIVE=ON PYQCU_BUILD_JOBS=16 bash make.sh`。
-- L8 生产 dof A/B（OFF/ON 交替 5+5，区间不重叠）：builder
-  **9.470→8.718 s（−7.94%）**、solve **5.146→3.880 s（−24.6%）**；
-  迭代数与残差不变（36 it、~2.2e-07），纯指令集加速。
+- **结论：不要在生产构建默认开启。** L8 单 rank 的收益
+  （builder −7.94%、solve −24.6%，`logs/v2026121417.txt`）不泛化到
+  分布式大格：回退投影后 L16 8-rank A/B（作业 75798566）为
+  builder 204.8→282.1 s、stencil 183.8→213.4 s（**+38%**）。
+- AC9R 规范构建恢复 `KUPL_ENABLE_NATIVE=OFF`（通用指令集）。native
+  仅保留为已测候选；若再引入，必须以 **L16/L24 8-rank** 为门，并
+  注明构建类型与库 SHA256。
 - 报告规范：AC9R 的 KUPL 数字必须注明构建是否 native，并与库
   SHA256、CPU 型号一起引用；不得把 native 收益外推到通用构建。
 
-### stencil coefficient projection 的 E 折叠（2026-12-14，`720e6734`）
+### stencil coefficient projection 的 E 折叠（已回退，负结果）
 
-- `apply_multigrid_build_stencil_local` 的投影原以 `out`（粗层 dof E）
-  为最外层，同一 `schur` 值按 E 重复加载；改为一次 `(slot, component)`
-  扫描、内层对 E 个 out 独立累加。**每 out 的求和顺序（slot 升序、
-  component 升序）不变，系数逐位一致**；`omp simd` 只在 out 维并行。
-- L8 生产 dof（`--dof 12 20`）builder 中位 **9.842 → 9.319 s
-  （−5.31%）**，5+5 交替样本区间不重叠；solve/真残差不变
-  （`logs/v2026121415.txt`）。2 节点 × 2 rank 的 dof20 构建+求解
-  PASS（独立分布式真残差 4.311e-07、verify=0）。
-- 默认 L8 床（E=2）收益在噪声内——该优化的判据床必须用生产 dof。
+- 曾把投影改成 `(slot, component)` 外扫、E 个 out 内层独立累加
+  （`720e6734`），L8 单 rank 显示 −5.31%；但 **L16 8-rank、dof 12 20
+  三库二分显示 +49%**（builder 211.3→315.4 s，stencil
+  183.7→271.9 s），投影+native 更差（374.1 s）。新内层对 `out` 的
+  跨步 projector 访问在分布式大粗层上损失大于节省的 `schur` 重载。
+- 已回退（`df3ff023`）。**教训：此类投影/内层重排的判据床必须是
+  L16 8-rank（或更大）分布式构建，L8 单 rank 会给出反号结论。**
 
 ## R_hw 判据工具（2026-12-14，H0）
 

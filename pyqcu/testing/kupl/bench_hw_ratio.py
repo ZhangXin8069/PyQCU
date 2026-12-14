@@ -275,12 +275,17 @@ def measure(args: argparse.Namespace) -> int:
 
     # -- inputs: one global field per rank, then the local slab ------------
     started = time.perf_counter()
-    full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(int(args.seed))
-        lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
-                                     seed=int(args.seed), verbose=False)
-    gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
+    if args.gauge_input:
+        import numpy as _np
+        with _np.load(args.gauge_input) as _packed:
+            gauge = torch.from_numpy(_packed["gauge"]).to(device)
+    else:
+        full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(int(args.seed))
+            lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
+                                         seed=int(args.seed), verbose=False)
+        gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
     # Target parity of the kernel: the parity dslash applies D_W to parity 0
     # (fed by the odd block), while the Schur entry stays on one parity block
     # and its known-good contract uses parity 1.
@@ -295,7 +300,9 @@ def measure(args: argparse.Namespace) -> int:
     source_global[(source_parity, slice(None), slice(None), *point_site)] = \
         1.0 + 0.0j
     origin = _rank_origin(grid, local, rank)
-    gauge = _localize(gauge_global, origin, local, compact_time=True).to(device)
+    if not args.gauge_input:
+        gauge = _localize(gauge_global, origin, local,
+                          compact_time=True).to(device)
     source = _localize(source_global, origin, local,
                        compact_time=True).to(device)
     build_seconds = time.perf_counter() - started
@@ -345,6 +352,18 @@ def measure(args: argparse.Namespace) -> int:
         for _ in range(int(args.warmup)):
             one_call(session)
         samples = [one_call(session) for _ in range(int(args.calls))]
+
+    if args.dump:
+        import numpy as _np
+        payload = {
+            "output": output.detach().to("cpu").numpy(),
+            "source": kernel_source.detach().to("cpu").numpy(),
+            "gauge": gauge.detach().to("cpu").numpy(),
+        }
+        if term is not None:
+            payload["term"] = term.detach().to("cpu").numpy()
+            payload["inverse"] = inverse.detach().to("cpu").numpy()
+        _np.savez(f"{args.dump}_rank{rank}.npz", **payload)
 
     # Global wall is the slowest rank's median: MPI kernels finish together.
     local_median = float(statistics.median(samples))
@@ -467,19 +486,26 @@ def _measure_solve_wilson(args: argparse.Namespace) -> int:
     element_bytes = 8 if args.dtype == "c64" else 16
 
     started = time.perf_counter()
-    full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(int(args.seed))
-        lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
-                                     seed=int(args.seed), verbose=False)
-    gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
+    if args.gauge_input:
+        import numpy as _np
+        with _np.load(args.gauge_input) as _packed:
+            gauge = torch.from_numpy(_packed["gauge"]).to(device)
+    else:
+        full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(int(args.seed))
+            lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
+                                         seed=int(args.seed), verbose=False)
+        gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
     # Spin/color-full point source at the origin; the solver works on both
     # parity blocks of the compact field.
     source_global = torch.zeros(
         (2, 4, 3, *lattice_size[:3], lattice_size[3] // 2), dtype=dtype)
     source_global[0, :, :, 0, 0, 0, 0] = 1.0 + 0.0j
     origin = _rank_origin(grid, local, rank)
-    gauge = _localize(gauge_global, origin, local, compact_time=True).to(device)
+    if not args.gauge_input:
+        gauge = _localize(gauge_global, origin, local,
+                          compact_time=True).to(device)
     source = _localize(source_global, origin, local,
                        compact_time=True).to(device)
     build_seconds = time.perf_counter() - started
@@ -506,6 +532,12 @@ def _measure_solve_wilson(args: argparse.Namespace) -> int:
         for _ in range(int(args.warmup)):
             one_call()
         samples = [one_call() for _ in range(int(args.calls))]
+
+    if args.dump:
+        import numpy as _np
+        _np.savez(f"{args.dump}_rank{rank}.npz",
+                  output=output.detach().to("cpu").numpy(),
+                  source=source.detach().to("cpu").numpy())
 
     walls = [wall for wall, _ in samples]
     iterations_per_call = [count for _, count in samples]
@@ -668,12 +700,15 @@ def _measure_coarse_wide(args: argparse.Namespace) -> int:
     started = time.perf_counter()
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(int(args.seed))
-        source = torch.randn((E, *local), dtype=dtype, device=device)
-        sitting = torch.randn((E, E, *local), dtype=dtype, device=device)
-        hop_nn = torch.randn((2, 4, E, E, *local), dtype=dtype,
-                             device=device)
-        hop_diag = torch.randn((2, 2, 6, E, E, *local), dtype=dtype,
-                               device=device)
+        # Generate on the host and move afterwards: torch.randn on a CUDA
+        # device draws from the device RNG, so CPU and DCU ranks would not
+        # see the same coarse operator and an element-wise comparison would
+        # be meaningless.
+        source = torch.randn((E, *local), dtype=dtype).to(device)
+        sitting = torch.randn((E, E, *local), dtype=dtype).to(device)
+        hop_nn = torch.randn((2, 4, E, E, *local), dtype=dtype).to(device)
+        hop_diag = torch.randn((2, 2, 6, E, E, *local), dtype=dtype).to(
+            device)
     output = torch.empty((E, *local), dtype=dtype, device=device)
     build_seconds = time.perf_counter() - started
 
@@ -697,6 +732,16 @@ def _measure_coarse_wide(args: argparse.Namespace) -> int:
         samples = [one_call() for _ in range(int(args.calls))]
     finally:
         qcu.applyEndQcu(set_ptrs, params)
+
+    if args.dump:
+        import numpy as _np
+        _np.savez(
+            f"{args.dump}_rank{rank}.npz",
+            output=output.detach().to("cpu").numpy(),
+            source=source.detach().to("cpu").numpy(),
+            sitting=sitting.detach().to("cpu").numpy(),
+            hop_nn=hop_nn.detach().to("cpu").numpy(),
+            hop_diag=hop_diag.detach().to("cpu").numpy())
 
     local_median = float(statistics.median(samples))
     local_min = float(min(samples))
@@ -852,6 +897,76 @@ def judge(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def compare_fields(args: argparse.Namespace) -> int:
+    """Element-wise cross-backend comparison of ``--dump`` files.
+
+    Inputs are generated on the host by ``measure`` and must be bitwise
+    identical across backends (max_abs == 0); operator outputs are compared
+    against a dtype-specific relative tolerance derived from floating-point
+    round-off (c64 1e-5, c128 1e-13).  Bitwise identity is not expected for
+    the outputs because KUPL and CUDA accumulate in different orders.
+    """
+    import numpy as np
+
+    left = np.load(args.left)
+    right = np.load(args.right)
+    rel_tol = float(args.rel_tol) if args.rel_tol is not None else (
+        1.0e-13 if args.dtype == "c128" else 1.0e-5)
+    input_keys = ("source", "gauge", "sitting", "hop_nn", "hop_diag")
+    output_keys = ("output", "term", "inverse", "solution")
+    fields: dict[str, Any] = {}
+    ok = True
+    for key in input_keys + output_keys:
+        if key not in left or key not in right:
+            continue
+        a = np.asarray(left[key]).astype(
+            np.complex128 if np.iscomplexobj(left[key]) else np.float64)
+        b = np.asarray(right[key]).astype(a.dtype)
+        if a.shape != b.shape:
+            fields[key] = {"status": "FAIL",
+                           "reason": f"shape {a.shape} != {b.shape}"}
+            ok = False
+            continue
+        diff = np.abs(a - b)
+        max_abs = float(diff.max()) if diff.size else 0.0
+        scale = max(float(np.abs(a).max()) if a.size else 0.0,
+                    float(np.abs(b).max()) if b.size else 0.0, 1.0e-30)
+        max_rel = max_abs / scale
+        if key in input_keys:
+            field_ok = max_abs == 0.0
+            tolerance = 0.0
+        else:
+            field_ok = max_rel <= rel_tol
+            tolerance = rel_tol
+        fields[key] = {
+            "status": "PASS" if field_ok else "FAIL",
+            "max_abs": max_abs,
+            "max_abs_rel": max_rel,
+            "scale": scale,
+            "tolerance": tolerance,
+            "shape": list(a.shape),
+        }
+        ok = ok and field_ok
+    report = {
+        "kind": "hw_ratio_compare",
+        "status": "PASS" if ok else "FAIL",
+        "left": str(args.left),
+        "right": str(args.right),
+        "dtype": args.dtype,
+        "rel_tolerance": rel_tol,
+        "fields": fields,
+    }
+    payload = json.dumps(report, indent=2, sort_keys=True)
+    if args.output:
+        path = Path(args.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(payload + "\n", encoding="utf-8")
+        temporary.replace(path)
+    print(payload)
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -903,6 +1018,14 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="DCU device for --backend dcu; auto uses "
                                      "PYQCU_MPI_DEVICE_ID or SLURM_LOCALID")
     measure_parser.add_argument("--output", type=Path)
+    measure_parser.add_argument(
+        "--gauge-input", type=str, default=None,
+        help="load the local compact gauge from an earlier --dump npz "
+             "instead of generating it (single-rank cross-backend identity)")
+    measure_parser.add_argument(
+        "--dump", type=str, default=None,
+        help="write the final fields to <dump>_rank<N>.npz for the "
+             "cross-backend element-wise compare subcommand")
     measure_parser.set_defaults(function=measure)
 
     judge_parser = subparsers.add_parser(
@@ -921,6 +1044,18 @@ def build_parser() -> argparse.ArgumentParser:
                               metavar="NAME:CUDA_WALL:KUPL_WALL")
     judge_parser.add_argument("--output", type=Path)
     judge_parser.set_defaults(function=judge)
+
+    compare_parser = subparsers.add_parser(
+        "compare", help="element-wise compare of two --dump files")
+    compare_parser.add_argument("--left", type=Path, required=True)
+    compare_parser.add_argument("--right", type=Path, required=True)
+    compare_parser.add_argument("--dtype", choices=("c64", "c128"),
+                                default="c64")
+    compare_parser.add_argument("--rel-tol", type=float, default=None,
+                                help="override the dtype default "
+                                     "(c64 1e-5, c128 1e-13)")
+    compare_parser.add_argument("--output", type=Path)
+    compare_parser.set_defaults(function=compare_fields)
     return parser
 
 
