@@ -918,6 +918,18 @@ FAILED 00:13:10）：**
   恢复到 34G/50G）。已在 `worker.py`、`solve_case.py`、
   `benchmark_quda_lime_mpi.py` 的 `main()` 入口设置
   `resource.setrlimit(resource.RLIMIT_CORE,(0,0))`。
+- **L48 PyQCU `best_mg_c64` 最终成功（作业 `131340371`，grid [2,1,1,4]，
+  `--build-batch-size 4`）**：**PASS，solve 0.7019 s（warmup 0.8980 s）/
+  20 it（`bicgstab` tune 胜者 0.7013 s）/ 独立真残差 1.883e-07**；
+  in_run_setup 152.81 s（null 38.38、stencil 50.03（其中 stencil_seconds
+  35.96）、gauge_patch 93.04、clover_patch 9.71、lonv_exchange 15.10）。
+  tune 候选：`bicgstab` 0.701、`fgmres-mu6-pre4` 0.795、`fgmres-mu8-pre4`
+  1.058、`fgmres-mu6` 1.079、`fgmres-mu10` 1.125、`fgmres-mu8` 1.435、
+  `fgmres-mu0` 1.667、`fgmres-mu16` 1.947、`fgmres-mu20` 2.105、
+  `fgmres-mu24` 2.165、`fgmres-mu35` 2.655（均含 1 次 timed solve）。
+  L48 c64 对比：QUDA `bicg_c64` **0.3601 s** 最快；PyQCU `bicg_c64`
+  0.4147 s；QUDA MG 0.6485 s；PyQCU `best_mg_c64` 0.7019 s（比 QUDA MG
+  慢 1.08×，比 PyQCU BiCG 慢 1.69×）。`best_mg_c128` 同作业运行中。
 - L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
   vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
@@ -951,6 +963,25 @@ qcu `bicg_c64`/`bicg_c128` vs quda `bicg_c64`/`bicg_c128_mixed`，各 2 cycles�
   混合 BiCG 6.5059 s 快 1.46×）。PyQCU MG setup 128 s（近奇异 null-vector
   构建），QUDA setup 11.7-13.6 s。L32 剩 `stout_wall`（已完成 001-006）
   与 `stout_laplace`。
+
+**L32 stout×wall 格（作业 `131336077`，COMPLETED）：**
+
+| side | config | dtype | 迭代 | 真残差 | setup（total） | solve median | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 1.510e-06 | — | 23.23 s | 134.56 s | report PASS，**严格门 FAIL** |
+| qcu | `mg_best_c64` | c64 | 30 | 8.254e-07 | 128.43 s | **2.0737 s** | 262.73 s | PASS |
+| quda | `bicg_c64` | c64 | 608 | 9.899e-07 | 2.71 s | 4.2123 s | 58.01 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 34 | 9.602e-07 | 9.88 s | 2.8135 s | 57.64 s | PASS |
+| qcu | `bicg_c128` | c128 | 908 | 5.349e-09 | — | 13.20 s | 113.19 s | PASS |
+| qcu | `mg_best_c128` | c128 | 45 | 5.701e-09 | 128.10 s | 6.9073 s | 469.81 s | PASS |
+| quda | `bicg_c128_mixed` | c128 | 837 | 9.630e-09 | 2.00 s | 5.8055 s | 60.80 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 51 | 8.541e-09 | 10.37 s | **4.3866 s** | 65.49 s | PASS |
+
+- L32 stout×wall：c64 PyQCU MG **2.0737 s** 最快（比 QUDA MG 2.8135 s
+  快 1.36×，比 QUDA BiCG 4.2123 s 快 2.03×）；c128 QUDA MG **4.3866 s**
+  最快（比 QUDA 混合 BiCG 5.8055 s 快 1.32×、比 PyQCU MG 6.9073 s 快
+  1.57×、比 PyQCU BiCG 13.20 s 快 3.01×）。L32 仅剩
+  `stout_laplace` 格（`131336077` 运行中）。
 
 **ABBA 交替对照（L24 raw LIME + point 源，作业 `131336625`，4-rank，warmup 1 / repeat 3）：**
 
