@@ -132,7 +132,10 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   17.4 ms 是 `applyCloverDslashQcu` 诊断入口的调用成本、生产 clover
   求解不走它，不作为 KUPL 缺口。clover 相位若要生产化，应改测求解器
   内部的 Schur/onsite 相位。
-- 立即入口：Schur 入口需 plan/clover 合约后再接；继续 coarse
+- Schur 入口仍未接：QcuRuntime/plan0/parity0 会 MPI_ABORT；正确合约
+  见 `test_dslash_block_mpi.py`（params[9]=target parity、[16]=plan、
+  csw=0、输入输出同宇称）。`logs/v2026121404.txt` §5。
+- 立即入口：按该原始 ctypes 合约实现 Schur 模式；继续 coarse
   33-tensor、halo/归约相位。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

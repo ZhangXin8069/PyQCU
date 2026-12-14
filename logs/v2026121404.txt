@@ -91,3 +91,20 @@ KUPL 远优于 CUDA；但需核对 `applyCloverDslashQcu` 是否在每次调用�
 clover 求解并不走它；不应把这一行当作 KUPL 的性能缺口，也不应据此
 优化 KUPL。若要让 clover 相位有生产意义，应改测生产求解器内部的
 clover 相位（Schur/onsite）而不是这个诊断入口。
+
+## 5. Schur 相位（未接，记录失败与正确合约）
+
+两次尝试（CPU 冒烟，`--kernel schur`）均在调用
+`applyWilsonBistabCgDslashQcu` 时 MPI_ABORT（errorcode 1938887538），
+分别用 csw=1.0 与 csw=0.0、plan 0、target parity 0。已知可工作的
+合约来自 `cpp/kupl/qcu/tests/test_dslash_block_mpi.py`：
+
+- 原始 `params_for(grid, dtype, mass=0.1, csw=0.0, plan=0,
+  target_parity=1)`：`params[9]=target_parity`、`params[16]=plan`；
+- 输入与输出都是 **target parity 自己的块**（Schur 前后同宇称），
+  调用 `applyWilsonBistabCgDslashQcu(out, src, gauge, set_ptrs, params)`。
+
+差别在 parity=1 与 mass=0.1，以及该测试用裸 numpy 数组而非
+QcuRuntime 会话。下一入口：按该测试的原始 ctypes 合约实现 Schur
+模式（或逐项对齐 QcuRuntime 的 params），不要再在 plan0/parity0 上
+试错。
