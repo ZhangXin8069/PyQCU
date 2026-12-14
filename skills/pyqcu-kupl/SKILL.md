@@ -818,8 +818,9 @@ finalize/解释器退出阶段仍会 SIGSEGV（exit 139，三档均如此），�
 加 `|| echo "rank=$n exit=$?"` 继续；结果在打印前已算完。
 `--stage null` 的 `short_time_stencil` 在 1 rank 报 9.27e+01、2/4 rank
 报 0，未参与判据，含义待查。
-**下一入口**：原始 ABI 复现真实 MG 构建的 `--mixed-coarse` 路径
-（4 rank vs 1 rank，逐项对比 verify R/P 与 stencil 张量装配）。
+**已闭合（2026-12-14 晚）**：真实 MG 的 `--mixed-coarse` 路径已随
+整链复跑确认 PASS（`logs/v2026121403.txt` §5/§6，mg2 1/2/4 rank 全
+PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
 
 **诊断开关**（均为 env，默认关闭，用于上一轮定位）：
 `KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1`（1 rank 走分布式）、
@@ -849,3 +850,20 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
 - 判据 JSON 的 `per_rank` 给出逐 rank 设备号与中位时间；引用前核对
   `device_index=cuda:0..3` 与 rank 散布，否则会把绑核/halo 误读成
   硬件比。
+
+### 相位行（2026-12-14，H2）
+
+- `--kernel schur`（`applyWilsonBistabCgDslashQcu`）：plan 1、target
+  parity 1、同宇称 in/out、`csw=0`、点源 `[1,0,0,0]`；plan 0 下会
+  MPI_ABORT（`logs/v2026121404.txt` §5）。L32 c64 1/4 DCU **FAIL**
+  −3.52%/−2.73%，c128 1/4 DCU **PASS** +10.65%/+9.59%（R_hw 用
+  Wilson 参考；`logs/v2026121405.txt`）。差额来源：KUPL Schur 是两次
+  `bare_dslash` 扫描，DCU 融合入口在 c64 相对更省、c128 相对更贵。
+  复跑漂移 ≤1.25%，两端判定都不是噪声。
+- `--kernel clover` 行同样必须用 `--hw-cpu/--hw-dcu` 指定 Wilson 参考；
+  `--cpu/--dcu` 只是被测相位，拿相位记录自己给自己算 R_hw 会得到
+  错误比值（clover 曾得 0.39）。
+- 合约测试 `test_dslash_block_mpi.py` 依赖 `test_new_abi.params_for` 的
+  101 槽 `set_ptrs`（槽 100 = 边界相位掩码）；100 槽数组会让
+  `make_geometry` 越界读并在 2/4 rank MPI_ABORT（"bits outside the
+  four directions"），1 rank 可能碰巧通过。该尺寸已修为 101。

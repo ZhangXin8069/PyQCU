@@ -1,0 +1,106 @@
+# 2026-12-14 H2：Schur（BiStabCG dslash）相位行与合约修复
+
+## 0. 结论
+
+`--kernel schur`（`applyWilsonBistabCgDslashQcu`）按 `logs/v2026121404.txt`
+§5 记录的原始 ctypes 合约首次接通：plan 1、target parity 1、输入输出同
+宇称块、`csw=0`、`mass=0.1`、点源在 `[1,0,0,0]`（奇宇称）。L32
+（16³×32）c64/c128 × 1/4 DCU 四行：
+
+| 行 | cuda_wall | kupl_wall | 上限 `cuda×R_hw` | 判定 |
+|---|---:|---:|---:|---|
+| schur-c64-1dcu | 0.472922 ms | 11.514028 ms | 11.122212 ms | **FAIL**（−3.52%） |
+| schur-c64-4dcu | 1.107303 ms | 11.514028 ms | 11.208195 ms | **FAIL**（−2.73%） |
+| schur-c128-1dcu | 0.830425 ms | 11.486592 ms | 12.855555 ms | PASS（+10.65%） |
+| schur-c128-4dcu | 1.618697 ms | 11.486592 ms | 12.704969 ms | PASS（+9.59%） |
+
+`R_hw` 取 Wilson 参考记录（同 rank 数）：c64 1 卡 23.518、4 卡 10.1221；
+c128 1 卡 15.4807、4 卡 7.8489。行值全部用记录中的全精度
+`wall_seconds.global_median`。
+
+复跑稳定性（DCU 第二轮同一脚本，作业 75749816）漂移：c64 1 卡 −0.68%、
+4 卡 +0.03%；c128 1 卡 −0.19%、4 卡 +1.25%。c64 的 2.7–3.5% 超出不是
+噪声；c128 的 9.6–10.7% 余量也不是噪声（最坏漂移 1.25%）。
+
+## 1. 方法与判定
+
+- 计时：会话内一次 `applyInitQcu`/`applyEndQcu`，3 次 warmup、20 次采样；
+  per-rank 取 median，再取 MPI MAX 为 global median；每次调用前后同步设备。
+- flop/字节口径：4608 flop/site（两次 hopping）、96 complex/site
+  （source 12 + output 12 + 2×gauge 36）；κ² 缩放与减法不计，与 dslash 行
+  排除 gamma 投影一致。比值判定与口径无关（两侧同口径）。
+- 判定（每配置一条；`--cpu/--dcu` 是被测相位，`--hw-cpu/--hw-dcu` 是
+  Wilson 参考）：
+
+  ```bash
+  python pyqcu/testing/kupl/bench_hw_ratio.py judge \
+    --cpu data/logs/hw_ratio_20261214/hw_cpu_L32_c64_schur_8x4.json \
+    --dcu data/logs/hw_ratio_20261214/hw_dcu_L32_c64_schur_2x2x1x1.json \
+    --hw-cpu data/logs/hw_ratio_20261214/hw_cpu_L32_c64_8x4.json \
+    --hw-dcu data/logs/hw_ratio_20261214/hw_dcu_L32_c64_2x2x1x1.json \
+    --row "schur-c64-4dcu:<dcu global_median>:<cpu global_median>" \
+    --output data/logs/hw_ratio_20261214/hw_judge_H2_schur_c64_4dcu.json
+  ```
+
+  记录：`data/logs/hw_ratio_20261214/hw_{cpu,dcu}_L32_{c64,c128}_schur_*`
+  与 `hw_judge_H2_schur_{c64,c128}_{1dcu,4dcu}.json`；DCU 首轮记录另存
+  `*_run1.json` 供漂移比较。
+- 首轮 judge 曾把 Wilson 参考墙钟误填进行值（输出 `cuda=0.636200 ms` 的
+  FAIL 假象）；用 Schur DCU 记录重判后得到 §0 表。工具本身无问题，是命令
+  行组装错误。
+
+## 2. 差额来源
+
+- KUPL 的 Schur 是两次独立 `bare_dslash` 扫描 + 向量更新
+  （`cpp/kupl/qcu/src/lattice_wilson_dslash.cpp:2688`），2× 内存/规范场流量。
+- 相对成本 Schur/Wilson（同侧同 rank）：
+
+  | | c64 | c128 |
+  |---|---:|---:|
+  | KUPL 8r×4t | 1.788 | 1.716 |
+  | DCU 1 卡 | 1.727 | 1.920 |
+  | DCU 4 卡 | 1.740 | 1.898 |
+
+- c64 上 DCU 的融合 Schur 入口相对更省（1.73× Wilson），KUPL 1.79× →
+  2.7–3.5% 超出；c128 上双跳融合在 DCU 更贵（1.90×），KUPL 1.72× →
+  领先约 10%。
+- 该差额是「CPU 两遍扫描 vs DCU 融合双跳」的结构差。现有 fermion-face
+  halo 方案下，KUPL 融合双跳需要 gauge link halo（第二跳读邻居内点
+  link），代价大于收益；与已关负结果（face SIMD、5→4 Allreduce、
+  零拷贝）同类，不再重试。c64 行按任务书记为超限项并附解释；c128 行
+  无需动作。
+
+## 3. 正确性见证与合约测试修复
+
+- 合约测试 `pyqcu/testing/kupl/test_dslash_block_mpi.py`（L4×4×8×8，
+  c64，4 线程）在 HEAD 按 1/2/4 rank 复跑（作业 75749892/75750158）：
+
+  | ranks | dslash | schur | normal | 判定 |
+  |---:|---:|---:|---:|---|
+  | 1 | 7.975e-08 | 8.602e-08 | 1.140e-07 | PASS |
+  | 2 | 8.115e-08 | 8.831e-08 | 1.180e-07 | PASS |
+  | 4 | 8.201e-08 | 8.574e-08 | 1.160e-07 | PASS |
+
+  1 rank 打印 PASS 后仍有已知的 teardown SIGSEGV（exit 139），结果在打印
+  前已算完。
+- **发现并修复测试资产缺陷**：`cpp/kupl/qcu/tests/test_new_abi.py` 的
+  `SET_PTRS_SIZE` 仍是 100，而 `set_ptrs` 现为 int64[101]（槽 100 =
+  `kSetPtrsBoundaryPhase`）。`make_geometry` 越界读到相邻内存的垃圾值，
+  2/4 rank 首次运行全部 `MPI_ABORT`（"boundary phase word ... has bits
+  outside the four directions"），1 rank 靠内存内容碰巧为 0 通过。改为
+  101 后 1/2/4 rank 全 PASS（上表第二行起的作业 75750158，Elapsed 16 s）。
+- 数值对照按纪律应走 `python -m pyqcu.test`；本相位是性能行，跨后端
+  数值一致性由现有 tier-0 求解用例与上述 KUPL 合约测试承担，未新增手工
+  跨后端数值判据。
+
+## 4. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75749668 CPU 相位 | 1 节点，8 task×4 CPU，gres dcu:4（占卡不用） | 17 s |
+| 75749670 DCU 相位 | 1 节点，8 task×4 CPU，gres dcu:4 | 61 s |
+| 75749816 DCU 复跑 | 1 节点，8 task×4 CPU，gres dcu:4 | 62 s |
+| 75749892 合约首跑 | 1 节点，4 task×4 CPU，gres dcu:4 | 9 s |
+| 75750158 合约复跑 | 1 节点，4 task×4 CPU，gres dcu:4 | 16 s |
+
+全部作业已结束，`squeue -u $USER` 为空。

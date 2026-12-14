@@ -132,10 +132,14 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   17.4 ms 是 `applyCloverDslashQcu` 诊断入口的调用成本、生产 clover
   求解不走它，不作为 KUPL 缺口。clover 相位若要生产化，应改测求解器
   内部的 Schur/onsite 相位。
-- Schur 入口仍未接：QcuRuntime/plan0/parity0 会 MPI_ABORT；正确合约
-  见 `test_dslash_block_mpi.py`（params[9]=target parity、[16]=plan、
-  csw=0、输入输出同宇称）。`logs/v2026121404.txt` §5。
-- 立即入口：按该原始 ctypes 合约实现 Schur 模式；继续 coarse
-  33-tensor、halo/归约相位。
+- Schur 入口已接通（`--kernel schur`，plan 1/parity 1/同宇称 in-out，
+  csw=0，点源 [1,0,0,0]）。四行（`logs/v2026121405.txt`）：c64
+  1/4 DCU **FAIL** −3.52%/−2.73%（CPU 两遍扫描 vs DCU 融合双跳的结构差，
+  复跑漂移 ≤0.68%）；c128 1/4 DCU **PASS** +10.65%/+9.59%。同批修复
+  `test_new_abi.py` 的 `SET_PTRS_SIZE` 100→101（边界相位槽越界导致
+  2/4 rank 合约测试 MPI_ABORT），修复后 1/2/4 rank 全 PASS。
+- 立即入口：coarse 33-tensor apply 相位（`applyMultigridCoarseDslashWideQcu`，
+  合约见 `cpp/kupl/qcu/tests/test_multigrid.py::run_coarse_dslash_test`，
+  params[19]=E、params[20:24]=coarse local dims）；其后 halo/归约相位。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
