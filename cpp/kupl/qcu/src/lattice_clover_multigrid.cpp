@@ -319,6 +319,15 @@ public:
     // through the shared protocol. Every other bit names a different algorithm
     // (see kMgKuplAcceptedModeBits) and still fails closed.
     solver_mode_ = params_[kMgUseOuterMode];
+    if (solver_mode_ == 0) {
+      // CUDA parse_params(): an untouched zero word means right-preconditioned
+      // FGMRES(10) with MR and 20 post-smoothing steps, and _MG_MU_PRE_ = -1
+      // (zero pre-smoothing unless explicitly set).  Mirror both so the same
+      // zero-word params select the same algorithm on either backend.
+      zero_word_default_ = true;
+      solver_mode_ = kMgModeFgmres | kMgModeMrSmoother |
+                     ((20 + 1) << kMgModeMuPostShift);
+    }
     const int rejected_mode_bits = mg_kupl_rejected_mode_bits(solver_mode_);
     if (rejected_mode_bits != 0) {
       throw std::runtime_error(
@@ -976,6 +985,11 @@ private:
     //                   CLI, so it is stated here.
     // The CLI refuses 0 as well (pyqcu/test/__main__.py's _int_flag has a floor of
     // 1), so a user can only reach 0 through the library API.
+    if (zero_word_default_ && params_[kMgMuPre] == 0) {
+      // CUDA's zero-word default stores _MG_MU_PRE_ = -1, which decodes to
+      // 0 pre-smoothing steps (unlike an explicit 0, which defaults to 4).
+      return 0;
+    }
     return mg_mu_pre_steps(params_[kMgMuPre]);
   }
 
@@ -2487,6 +2501,7 @@ private:
   // always FGMRES(10) + MR - but it is kept so diagnostics report what the caller
   // asked for, and so a future outer solver has one place to read it from.
   int solver_mode_ = 0;
+  bool zero_word_default_ = false;
   double prof_fine_apply_seconds_ = 0;
   double prof_coarse_apply_seconds_ = 0;
   double prof_restrict_seconds_ = 0;

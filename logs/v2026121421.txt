@@ -1,0 +1,40 @@
+# 2026-12-14 §7-A1：KUPL 实现 CUDA 零字默认（FGMRES|MR|post20, mu_pre=0）
+
+## 0. 结论
+
+- KUPL `LatticeCloverMultigrid` 的 parse 现与 CUDA `parse_params()`
+  对齐：`_MG_USE_OUTER_MODE_ == 0` 时等价于
+  `FGMRES(10)|MR|(20+1)<<16`（mu_post=20），且 `_MG_MU_PRE_ == 0`
+  解码为 **0 步 pre 平滑**（CUDA 写回 -1 后 `<0→0` 的语义），不再落入
+  KUPL 原有 `0→4` 的映射。
+- 验证（当前 generic 规范库，源码改动 `lattice_clover_multigrid.cpp`）：
+  - L8 8³×16 登录节点：`--outer default`（零字）solve 0.749 s、
+    残差 3.06e-07 PASS；`--outer fgmres`（显式，mu_pre=4、post=0）
+    0.695 s、7.06e-07 PASS（原行为不变）。
+  - L16 8-rank（缓存复用，作业 75803903）：
+    - `--outer default`：solve **2.457 s**、残差 5.18e-07、PASS；
+      MG_PROFILE：8 V-cycles、fine_apply 1.627 s/179、coarse_apply
+      0.382 s/229、coarse_correction 2.310 s、restrict/prolong 0.07 s；
+    - `--outer fgmres`：solve 3.505 s、残差 7.60e-07、PASS；
+      28 V-cycles、coarse_apply 1.327 s/803。
+  - 即在同一 L16 配置上，CUDA 的零字默认（pre0+post20）比显式 fgmres
+    路径快 **30%**（2.457 vs 3.505 s）且残差更低——此默认一度被 KUPL
+    注释标为「历史移除路径」，实测稳定（L8/L16 均 PASS）。
+- 说明：`mu_pre=0` 路径在 KUPL 中只是 `mr_smooth(0, 0)`（空循环），
+  没有删除任何必需步骤；历史 SIGTERM 注释针对的是旧的环境覆盖实验，
+  与当前实现不同。
+
+## 1. 改动（`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`）
+
+- 新增成员 `bool zero_word_default_`。
+- parse：`solver_mode_ == 0` 时回填
+  `kMgModeFgmres | kMgModeMrSmoother | ((20+1) << kMgModeMuPostShift)`
+  （通过 `mg_kupl_rejected_mode_bits` 校验）。
+- `mu_pre_steps()`：`zero_word_default_ && params_[kMgMuPre] == 0`
+  时返回 0，否则走 `mg_mu_pre_steps`。
+
+## 2. 后续（§7）
+
+- A4 粗层求解语义（cap/容差/未收敛处理）；A5 门控数值 A/B；
+  A2 菜单（Chebyshev/W-F-K/BiCGStabL）；A3 fine64。
+- 复验 L24 生产口径零字默认（需重建缓存，§7-B5）。

@@ -298,6 +298,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 - **两项构建改动已回退（同日）**：投影 E 折叠在 L16 8-rank
   +49%（`df3ff023` 回退）；native 在回退后代码上 +38%（规范构建已
   恢复 generic）。L8 单 rank 不作为此类改动的判据床。
+- **§7-A1 零字默认已实现（`logs/v2026121421.txt`）**：KUPL parse 对齐
+  CUDA 零字默认（FGMRES|MR|post20、mu_pre=0）；L8 PASS、L16 8-rank
+  `--outer default` 2.457 s/5.18e-07 vs 显式 fgmres 3.505 s/7.60e-07。
 - **H3 构建杠杆（`logs/v2026121417.txt`，已回退，见上）**：AC9R 规范构建切换
   `KUPL_ENABLE_NATIVE=ON`（AVX2/FMA）。L8 生产 dof A/B（5+5、
   区间不重叠）：builder 9.470→8.718 s（−7.94%）、solve
@@ -354,10 +357,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ### A. MG 算法层面与 CUDA 完全一致（§2.6，硬性）
 
-- **A1 零字默认与 `mu_pre=0` 路径**：KUPL parse 补 CUDA 的零字回填
-  （`FGMRES|MR|post20`）；同时必须恢复并验证 `_MG_MU_PRE_=-1 → 0 步
-  pre 平滑`（KUPL 历史上因计算节点 SIGTERM 移除该路径，`mg_mu_pre_steps`
-  目前 `<=0→4`）。未开始。
+- **A1 零字默认与 `mu_pre=0` 路径**：**已完成（L8/L16 验证，
+  `logs/v2026121421.txt`）**。KUPL parse 补齐 CUDA 零字回填
+  （`FGMRES|MR|post20`）与 `mu_pre=0`；L16 8-rank 上 `--outer default`
+  2.457 s / 5.18e-07 PASS，显式 fgmres 3.505 s / 7.60e-07 PASS
+  （零字默认快 30%）。L24 生产口径复验待 B5 缓存重建。
 - **A2 外层/平滑器菜单**：CUDA 生产可用而 KUPL `fail-closed` 拒绝的
   Chebyshev 平滑、W/F/K 循环、BiCGStabL（CG 已两端弃用）。需实现，
   或取得用户对等价子集的明确裁定。未开始。
