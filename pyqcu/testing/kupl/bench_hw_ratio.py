@@ -737,13 +737,15 @@ def _measure_coarse_wide(args: argparse.Namespace) -> int:
 
     if args.dump:
         import numpy as _np
-        _np.savez(
-            f"{args.dump}_rank{rank}.npz",
-            output=output.detach().to("cpu").numpy(),
-            source=source.detach().to("cpu").numpy(),
-            sitting=sitting.detach().to("cpu").numpy(),
-            hop_nn=hop_nn.detach().to("cpu").numpy(),
-            hop_diag=hop_diag.detach().to("cpu").numpy())
+        payload = {
+            "output": output.detach().to("cpu").numpy(),
+            "source": source.detach().to("cpu").numpy(),
+        }
+        if not getattr(args, "dump_minimal", False):
+            payload["sitting"] = sitting.detach().to("cpu").numpy()
+            payload["hop_nn"] = hop_nn.detach().to("cpu").numpy()
+            payload["hop_diag"] = hop_diag.detach().to("cpu").numpy()
+        _np.savez(f"{args.dump}_rank{rank}.npz", **payload)
 
     local_median = float(statistics.median(samples))
     local_min = float(min(samples))
@@ -1074,6 +1076,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--dump", type=str, default=None,
         help="write the final fields to <dump>_rank<N>.npz for the "
              "cross-backend element-wise compare subcommand")
+    measure_parser.add_argument(
+        "--dump-minimal", action="store_true",
+        help="coarse-wide only: dump output and source instead of the huge "
+             "coarse stencil tensors (fixed-input parity check)")
     measure_parser.set_defaults(function=measure)
 
     judge_parser = subparsers.add_parser(

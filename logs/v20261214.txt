@@ -520,9 +520,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   Wilson/Clover/Schur 的 c64/c128 共 12 行全部 PASS，输入
   gauge/source 逐位相同；输出最坏相对差 c64 2.88e-7–4.17e-7、
   c128 1e-16–6e-16（机器误差内一致）。
-- **E2 coarse-wide 固定输入 DCU 复跑**：首轮 coarse-wide（CPU 生成
-  资产）已 PASS（1.74e-06）；固定输入作业的 DCU coarse 步骤在
-  “lattice set” 后停滞并被取消（75800312），需重跑确认。未开始。
+- **E2 coarse-wide 固定输入 DCU 复跑**：**已完成（`logs/v202612150447.txt`）**。
+  此前 75800312 在 “lattice set” 后停滞不再复现；L8 1 rank
+  `coarse-wide` c64（coarse 8³×16、E48）固定输入 DCU 复跑 PASS，
+  source 逐位相同，输出相对差 1.740245e-06（与 2026-12-14 首轮一致）；
+  DCU median 0.010865 s。新增 `--dump-minimal` 避免 4.7 GB 级 dump。
+  c128 coarse-wide 因 7.2 GB 张量未重跑（非首轮判据）。
 - **E3 解向量级对照门**：求解迭代数两端不同（L8 bench 27 vs 37），
   解向量只能按残差 + 解差门比较；需在匹配配置下建立解相对差阈值
   并登记。未开始。

@@ -1,0 +1,25 @@
+# 2026-12-15 §7-E2：coarse-wide 固定输入 DCU 复跑（c64 PASS）
+
+## 0. 结论
+
+- E2 固定输入 coarse-wide DCU 步骤已确认可完成并 PASS（此前 75800312
+  在 "lattice set" 后停滞的历史失败不再复现）。配置：
+  `--kernel coarse-wide --coarse-lattice 8 8 8 16 --coarse-e 48 --dtype c64`、
+  1 rank、CPU 4 线程 vs DCU 1 卡；两端输入由 CPU 同 seed 生成（source 逐位
+  相同 `max_abs=0`），输出逐元素相对差 **1.740244969e-06**（与首轮
+  `logs/v2026121419.txt` 的 1.74e-06 一致），`compare --ranks 1` **PASS**。
+- DCU 粗 dslash median 0.010865 s（CPU 端 1.383553 s，仅作记录，不作加速
+  比结论）。
+- 工程改动：`bench_hw_ratio.py measure --dump-minimal` 供 coarse-wide
+  仅落盘 `output`/`source`（避免 4.7 GB stencil dump 与磁盘/时间浪费）；
+  compare 跳过未落盘输入字段时仅按已落盘字段判定（本次 source/输出均核）。
+- 资源：作业 75812554（1 节点 / 1 task×4 CPU / dcu:1，4 CPU，
+  Elapsed 00:03:06，c64 行 PASS；c128 coarse-wide 因 host 端
+  hop_diag 张量约 7 GB（生成/内存代价过大，非任务书首轮口径）在
+  c64 结果落盘后取消；队列收尾为空）。最小化 dump 在
+  `$CLAUDE_JOB_DIR/tmp/e2m_*`。
+
+## 1. 边界
+
+- 首轮与本次规格均为 c64；c128 coarse-wide 未在 1-rank 8³×16 E48 下
+  重跑（7.2 GB host/设备张量，非 §7-E2 首轮判据）。

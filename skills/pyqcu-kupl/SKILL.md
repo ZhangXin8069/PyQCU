@@ -894,7 +894,9 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
 `pyqcu/testing/kupl/bench_hw_ratio.py`：DCU/CPU 两端跑**同一 ABI**
 （多 rank 中间量对照：`--gauge-input <prefix>_rank{rank}.npz` +
 `compare --ranks N`；L8 2/4 rank Wilson/Clover/Schur 全 PASS，
-c64 2.9e-7–4.2e-7、c128 1e-16–6e-16，`logs/v202612150438.txt`）
+c64 2.9e-7–4.2e-7、c128 1e-16–6e-16，`logs/v202612150438.txt`；
+coarse-wide 固定输入 DCU 复跑 c64 PASS/1.74e-6，用 `--dump-minimal`
+避免 4.7 GB dump，`logs/v202612150447.txt`）
 （`applyWilsonDslashQcu`，单宇称目标、原点 spin/color 全填点源、
 parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
 `judge` 计算 `R_hw=(DCU FLOP/s)/(CPU 全核 FLOP/s)` 并按
