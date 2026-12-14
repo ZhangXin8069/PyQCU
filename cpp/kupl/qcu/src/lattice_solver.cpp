@@ -309,7 +309,23 @@ Real LatticeSet<Real>::global_norm2(const Complex<Real> *field,
   Real global = 0;
   const MPI_Datatype type =
       sizeof(Real) == sizeof(float) ? MPI_FLOAT : MPI_DOUBLE;
-  MPI_Allreduce(&local, &global, 1, type, MPI_SUM, geometry_.comm);
+  const int mpi_rc =
+      MPI_Allreduce(&local, &global, 1, type, MPI_SUM, geometry_.comm);
+  if (mpi_rc != MPI_SUCCESS) {
+    // A failed global reduction must never read as a converged solve; report
+    // it with the rank and the library error string instead of silently
+    // returning the zero-initialised output buffer.
+    char message[MPI_MAX_ERROR_STRING] = {0};
+    int length = 0;
+    MPI_Error_string(mpi_rc, message, &length);
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::MPI_ERROR:\n rank=%d call=Allreduce rc=%d "
+                 "%.*s local=%.9g comm=%p\n",
+                 geometry_.rank, mpi_rc, length, message,
+                 static_cast<double>(local),
+                 static_cast<const void *>(geometry_.comm));
+    std::fflush(stderr);
+  }
   return profile_finish(global);
 }
 
@@ -400,6 +416,18 @@ void LatticeSet<Real>::solve_compact_bistabcg(
       rhs_norm;
   const Real acceptance_tolerance =
       std::max(solve_tolerance, residual_floor()) * rhs_norm;
+  static const bool solve_debug =
+      std::getenv("KUPL_DEBUG_SOLVE") != nullptr;
+  if (solve_debug) {
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::SOLVE_DEBUG:\n label=%s count=%lld "
+                 "rhs_norm=%.9g tol=%.9g rec=%.9g acc=%.9g\n",
+                 label, static_cast<long long>(count),
+                 static_cast<double>(rhs_norm), static_cast<double>(solve_tolerance),
+                 static_cast<double>(recurrence_tolerance),
+                 static_cast<double>(acceptance_tolerance));
+    std::fflush(stderr);
+  }
   if (rhs_norm == Real(0)) {
 #pragma omp parallel for schedule(static, chunk)
     for (int64_t index = 0; index < count; ++index) {
@@ -439,6 +467,14 @@ void LatticeSet<Real>::solve_compact_bistabcg(
     C rho;
     global_norm_and_dot(rhat_.data(), r_.data(), count, &residual_norm2, &rho);
     const Real residual = std::sqrt(residual_norm2);
+    if (solve_debug && iteration == 0) {
+      std::fprintf(stderr,
+                   "PYQCU::KUPL::SOLVE_DEBUG:\n label=%s iter=0 residual=%.9g "
+                   "rec_tol=%.9g\n",
+                   label, static_cast<double>(residual),
+                   static_cast<double>(recurrence_tolerance));
+      std::fflush(stderr);
+    }
     if (residual <= recurrence_tolerance) {
       last_iterations_ = iteration;
       break;
@@ -755,6 +791,23 @@ void LatticeSet<Real>::solve_wilson_bistabcg(
       full_input + static_cast<std::size_t>(other) * vectors;
   Complex<Real> *target =
       full_output + static_cast<std::size_t>(parity) * vectors;
+  const bool solve_debug = std::getenv("KUPL_DEBUG_SOLVE") != nullptr;
+  auto serial_norm2 = [](const Complex<Real> *field, int64_t count) {
+    Real sum = 0;
+    for (int64_t index = 0; index < count; ++index) {
+      sum += std::norm(field[index]);
+    }
+    return sum;
+  };
+  if (solve_debug) {
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::STAGE_DEBUG:\n rank=%d stage=pre-fill "
+                 "rhs_other=%.9g work_a=%.9g\n",
+                 geometry_.rank,
+                 static_cast<double>(serial_norm2(rhs_other, vectors)),
+                 static_cast<double>(serial_norm2(work_a_.data(), vectors)));
+    std::fflush(stderr);
+  }
   if (parameters_.get(kUseInitialGuess) == 0) {
 #pragma omp parallel for schedule(static, chunk)
     for (int64_t index = 0; index < vectors; ++index) {
@@ -766,7 +819,37 @@ void LatticeSet<Real>::solve_wilson_bistabcg(
   for (int64_t index = 0; index < vectors; ++index) {
     work_a_[static_cast<std::size_t>(index)] = rhs_other[index];
   }
+  if (solve_debug) {
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::STAGE_DEBUG:\n rank=%d stage=post-fill "
+                 "work_a=%.9g\n",
+                 geometry_.rank,
+                 static_cast<double>(serial_norm2(work_a_.data(), vectors)));
+    std::fflush(stderr);
+  }
   bare_dslash(work_b_.data(), work_a_.data(), parity);
+  if (solve_debug) {
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::STAGE_DEBUG:\n rank=%d stage=post-dslash "
+                 "work_a=%.9g work_b=%.9g global_src=%.9g\n",
+                 geometry_.rank,
+                 static_cast<double>(serial_norm2(work_a_.data(), vectors)),
+                 static_cast<double>(serial_norm2(work_b_.data(), vectors)),
+                 static_cast<double>(global_norm2(work_a_.data(), vectors)));
+    std::fflush(stderr);
+  }
+  if (std::getenv("KUPL_DEBUG_SOLVE") != nullptr) {
+    const Real source_norm = std::sqrt(global_norm2(work_a_.data(), vectors));
+    const Real target_norm = std::sqrt(global_norm2(rhs_target, vectors));
+    const Real dslash_norm = std::sqrt(global_norm2(work_b_.data(), vectors));
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::SOLVE_DEBUG:\n source_norm=%.9g "
+                 "rhs_target_norm=%.9g dslash_norm=%.9g\n",
+                 static_cast<double>(source_norm),
+                 static_cast<double>(target_norm),
+                 static_cast<double>(dslash_norm));
+    std::fflush(stderr);
+  }
 #pragma omp parallel for schedule(static, chunk)
   for (int64_t index = 0; index < vectors; ++index) {
     bp_[static_cast<std::size_t>(index)] =

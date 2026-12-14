@@ -829,6 +829,32 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
 出现过自相矛盾（14:5x 记录），据此下结论前必须带阶段标记（build=1/0）
 重新建立基线。
 
+### 多节点（2026-12-14，已闭环）
+
+- **跨节点 solve 曾 iterations=0（残差 4.94e-1）**：根因是环境里
+  HPC-X Open MPI 4.1 的 `OPAL_PREFIX`/`OMPI_MCA_pml` 污染 conda
+  Open MPI 5.0.11，使 `MPI_Allreduce` 返回 `MPI_ERR_OTHER`；不是
+  solver/halo/SHM（`KUPL_SHM_HALO=0` 同样失败）。修复与完整二分见
+  `logs/v2026121414.txt` 与 `pyqcu-env-ac9r` 硬约束 10。
+- **复验矩阵（正式 runner，L8 8³×16 点源）**：2 节点 × 2 rank
+  （grid 2 1 1 1）、2 节点 × 4 rank（2 2 1 1）、1 节点 × 2/4 rank
+  全 **PASS、36 it、2.15–2.24e-07**；L16 8 rank（2 2 2 1）2 节点
+  **31 it / 0.629 s**、`iterations_all_ranks` 全 31；fine Wilson
+  5.947 ms（单节点历史 6.4397 ms）。
+- **启动方式**：作业 `--nodes=2 --ntasks=N --cpus-per-task=4
+  --gres=dcu:1`；步骤 `srun --gres=none --mpi=pmix -n N`（步骤上
+  再写 gres 会被拒）。1 节点步骤要单独 `--cpus-per-task`，否则
+  4×4 CPU 会超出单节点 8 CPU 配额（`More processors requested
+  than permitted`）。
+- **调试打印（全部 env 门控）**：`KUPL_DEBUG_SOLVE=1` 打开
+  `COMM_DEBUG`（建几何时的探针 Allreduce + MPI 版本）、
+  `INPUT_DEBUG`（ABI 入口指针/奇偶本地范数）、`STAGE_DEBUG`
+  （bistabcg 填充前后/裸 dslash）、`SOLVE_DEBUG`（初残差/停机）；
+  Python 侧同时打印 `PYQCU::KUPL::PY_INPUT_DEBUG`。
+- **集合通信失败不再静默**：`global_norm2` 检查 `MPI_Allreduce`
+  返回码，失败打印 `PYQCU::KUPL::MPI_ERROR`（rank/rc/错误串/
+  local/comm）。任何新 collective 也应按此 fail-closed。
+
 ## R_hw 判据工具（2026-12-14，H0）
 
 `pyqcu/testing/kupl/bench_hw_ratio.py`：DCU/CPU 两端跑**同一 ABI**

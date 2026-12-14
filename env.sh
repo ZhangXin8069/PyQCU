@@ -78,6 +78,22 @@ if [ "${KUPL_NUMA_BIND}" = "1" ]; then
     unset OMP_PROC_BIND OMP_PLACES GOMP_CPU_AFFINITY KMP_AFFINITY
 fi
 
+# MPI runtime normalization: the DTK module exports OPAL_PREFIX/OMPI_HOME/
+# MPI_HOME/OMPI_MCA_pml/OMPI_MCA_btl pointing at the system HPC-X Open MPI 4.1.
+# PyQCU's native libraries (CUDA and KUPL libqcu.so) and mpi4py all link the
+# conda Open MPI 5.x, which shares the libmpi.so.40 soname: the 4.1 install
+# prefix and pml selection then poison 5.x's collective selection, and every
+# cross-node MPI_Allreduce fails with MPI_ERR_OTHER while same-node ranks keep
+# working (observed 2026-12-14: KUPL solve returned iterations=0 off-node).
+# When a conda MPI is present, drop the HPC-X pointers so the runtime falls
+# back to its compiled-in defaults; HPC-X-only sites (no conda libmpi) keep
+# their environment untouched.
+if [ -n "${CONDA_PREFIX:-}" ] && [ -e "${CONDA_PREFIX}/lib/libmpi.so" ]; then
+    if [ -n "${OPAL_PREFIX:-}" ] && [ "${OPAL_PREFIX}" != "${CONDA_PREFIX}" ]; then
+        unset OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl
+    fi
+fi
+
 export MPI_ALLOW_RUN_AS_ROOT=1
 export OMPI_ALLOW_RUN_AS_ROOT=1
 export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1

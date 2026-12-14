@@ -127,20 +127,24 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      `--nodes=2 --ntasks=8 --cpus-per-task=4 --gres=dcu:4`
      （AllocTRES gres/dcu=4 为整作业）。rank 0-3/4-7 分居两节点；
      跨节点 allreduce 136.9 µs。
-   - **首个 A/B（L16，8 rank，grid 2 2 2 1）**：fine dslash
-     6.8288 ms vs 单节点 6.4397 ms（+6.0%，可信）；整次求解异常
-     （iterations=0、28–39 ms vs 单节点 31 it/752.9 ms），
-     疑为跨节点求解的初始残差/通信器提前收敛，待诊断。
-   - **solve 跨节点异常已复现（正式 runner）**：2 节点 × 1 rank
-     （grid 2 1 1 1）KUPL solve **FAIL、iterations=0、残差 0.49**；
-     1 节点 × 2 rank 同配置 **PASS、36 it、2.18e-7**。求解器在
-     跨节点 rank 对上提前退出，指向共享内存 halo/通信器假设。
-     复现命令与候选根因见 `logs/v2026121412.txt` §4；**SHM halo
-     已排除**（`KUPL_SHM_HALO=0` 同样失败，§5）。下一步开 verbose
-     打印初始残差与停机判据，或用 C++ 2-rank 复现器检查
-     `solve_wilson_bistabcg`。
-   - 随后补 L8/L16 的多节点行并记录节点/互联身份（L24/L32 留待
-     生产实测阶段）。
+   - **solve 跨节点异常：已定位并修复（`logs/v2026121414.txt`）**。
+     根因不是求解器/halo/SHM：DTK 模块导出的 HPC-X Open MPI 4.1
+     变量（`OPAL_PREFIX`/`OMPI_HOME`/`MPI_HOME`/`OMPI_MCA_pml`/
+     `OMPI_MCA_btl`）污染了进程内实际加载的 conda Open MPI 5.0.11
+     （同 `libmpi.so.40` soname），使跨节点 `MPI_Allreduce` 返回
+     `MPI_ERR_OTHER`；KUPL 旧代码不检查返回值，`rhs_norm` 读成 0
+     后按已收敛退出。修复：`env.sh` 在 conda MPI 存在时归一化
+     MPI 环境；库用 conda `mpicxx`（5.0.11 头/rpath）重建；
+     `global_norm2` 增加 Allreduce 返回码检查（失败打印
+     `PYQCU::KUPL::MPI_ERROR`，不再静默）。
+   - **复验矩阵**：2 节点 × 2/4 rank 与 1 节点 × 2/4 rank 全
+     PASS、36 it、残差 2.15–2.24e-07；L16 8-rank（grid 2 2 2 1）
+     2 节点整次求解 **31 it / 629.07 ms**（`iterations_all_ranks`
+     全 31）、fine Wilson 5.9473 ms（单节点历史 6.4397 ms），
+     证据 `logs/v2026121414.txt` §5/§6。
+   - 环境前置检查追加一条：作业脚本 source `~/env.sh` 与仓库
+     `env.sh` 之后，`OPAL_PREFIX` 不得仍指向 HPC-X（否则同上）。
+   - L24/L32 的多节点生产行留待生产实测阶段。
 7. **L8 快速迭代工作流（用户指定，已定稿，`logs/v2026121413.txt`）**：
    KUPL L8 生产配置构建 **PASS 5.37 s** + 求解 **1.27e-7**；
    CUDA 实时对照用良态质量 0.05 的 solve A/B（KUPL 36 it /
@@ -182,8 +186,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 ## 6. 当前状态与续接
 
-- HEAD `9e3d126d`；工作树干净；队列空；磁盘约 91 GB 可用。
+- HEAD `80feff05`（本批提交前）；队列空；磁盘约 91 GB 可用。
   0.1.33 / stab72 发布提交 `330f7ad5`。
+- **多节点 KUPL solve 零迭代已闭环（`logs/v2026121414.txt`）**：
+  根因是 HPC-X MPI 4.1 环境变量污染 conda Open MPI 5.0.11；
+  `env.sh` 归一化 + conda MPI 重建 + Allreduce 返回码检查。
+  2 节点 × 2/4 rank、1 节点 × 2/4 rank 全 PASS（36 it、
+  ~2.2e-07）；L16 8-rank 2 节点 31 it / 0.629 s、fine dslash
+  5.947 ms。多节点从此可用于 H2/H3 对照。
 - **L8 快速迭代床首轮优化（`logs/v2026121413.txt` §5/§6）**：
   `compute_dslash_site` 与 wide 粗算子的每站点 `getenv` 静态化——
   L8 构建 5.368→4.718 s（−12.1%）、求解 52.0→48.2 ms（−7.3%）；
@@ -202,5 +212,7 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   2. H4 分布式 stencil 三项 HIGH 修复（先建 `pyqcu.test` native
      多 rank 回归，再一起修）。
   3. CUDA Wilson `last_iterations`（补字段或改测 Clover 求解行）。
+  4. 多节点：修复后环境已可用（`logs/v2026121414.txt`）；补 L8/L16
+     的多 rank 多节点行，L24/L32 随生产实测补。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

@@ -142,6 +142,39 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
 9. **sbatch 不读 `.bashrc`**。作业脚本必须自己
    `. $HOME/miniforge3/etc/profile.d/conda.sh && conda activate base`，
    并 `source ~/env.sh`；否则 `python`/`pip`/`cmake` 都不是 miniforge 的那套。
+10. **跨节点 MPI 前必须归一化 HPC-X MPI 变量（2026-12-14 实测，KUPL
+    solve 跨节点 iterations=0 的根因）**。`~/env.sh` 的 DTK 模块导出
+    `OPAL_PREFIX`/`OMPI_HOME`/`MPI_HOME`（HPC-X Open MPI 4.1）和
+    `OMPI_MCA_pml=ucx`/`OMPI_MCA_btl=^uct`；进程内实际加载的是
+    conda-forge **Open MPI 5.0.11**（同 `libmpi.so.40` soname，
+    mpi4py 与 CUDA/KUPL libqcu 都链它）。4.1 的 prefix/pml 会让 5.0
+    的跨节点 `MPI_Allreduce` 返回 `MPI_ERR_OTHER`（rc=16），单节点
+    仍正常；KUPL 旧代码不检查返回值，把 `rhs_norm` 读成 0 后按已
+    收敛退出（2 节点 solve iterations=0、残差 4.94e-1）。
+
+    仓库 `env.sh` 已加守卫：当 `$CONDA_PREFIX/lib/libmpi.so` 存在且
+    `OPAL_PREFIX != CONDA_PREFIX` 时 unset
+    `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`。
+    **作业模板仍要在两个 env.sh 之后自检一次**：
+
+    ```bash
+    source ~/env.sh; source /work/home/ac9rhm6bgh/PyQCU/env.sh
+    [ -z "${OPAL_PREFIX:-}" ] || { echo "MPI env not normalized"; exit 2; }
+    ```
+
+    重构 KUPL 库时也要在干净 MPI 环境配置（否则 CMake 缓存
+    `MPI_CXX_COMPILER` 指向 `/opt/hpc/.../hpcx/.../mpicxx`，头文件
+    4.1、运行期 5.0 混用）：
+
+    ```bash
+    cd cpp/kupl/qcu && rm -rf build
+    env -u OPAL_PREFIX -u OMPI_HOME -u MPI_HOME -u OMPI_MCA_pml \
+        PYQCU_BUILD_JOBS=16 bash make.sh    # 见到 include 来自 $CONDA_PREFIX
+    ```
+
+    验收：`readelf -d build/libqcu.so | grep RPATH` 只含
+    `$CONDA_PREFIX/lib`；2 节点作业里 `KUPL_DEBUG_SOLVE=1` 的
+    `COMM_DEBUG` 首行 `probe_rc=0`。证据 `logs/v2026121414.txt`。
 
 ## 快速套用（已配置好的机器）
 

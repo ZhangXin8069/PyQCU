@@ -186,6 +186,21 @@ LatticeGeometry make_geometry(const int32_t *params,
   }
   MPI_Comm_size(geometry.comm, &geometry.size);
   MPI_Comm_rank(geometry.comm, &geometry.rank);
+  if (std::getenv("KUPL_DEBUG_SOLVE") != nullptr) {
+    char version[MPI_MAX_LIBRARY_VERSION_STRING] = {0};
+    int version_length = 0;
+    MPI_Get_library_version(version, &version_length);
+    int value = geometry.rank + 1;
+    int total = -1;
+    const int probe_rc =
+        MPI_Allreduce(&value, &total, 1, MPI_INT, MPI_SUM, geometry.comm);
+    std::fprintf(stderr,
+                 "PYQCU::KUPL::COMM_DEBUG:\n rank=%d size=%d probe_rc=%d "
+                 "probe_total=%d version=%.*s\n",
+                 geometry.rank, geometry.size, probe_rc, total, version_length,
+                 version);
+    std::fflush(stderr);
+  }
   mark("comm-duplicate");
 
   int64_t stride = 1;

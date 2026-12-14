@@ -93,6 +93,31 @@ void LatticeSet<Real>::wilson_bistabcg(void *out, const void *in,
   require_solver_mode();
   ensure_solver_scratch();
   ensure_gauge_halo(static_cast<const Complex<Real> *>(gauge));
+  if (std::getenv("KUPL_DEBUG_SOLVE") != nullptr) {
+    // Local (non-MPI) probe of the caller's buffers, so a cross-rank zero can
+    // be separated from a wrong pointer or a broken collective.
+    const auto *raw = static_cast<const Complex<Real> *>(in);
+    const int64_t vectors = geometry_.parity_vectors;
+    double even_norm = 0.0;
+    double odd_norm = 0.0;
+    for (int64_t index = 0; index < vectors; ++index) {
+      even_norm += std::norm(raw[index]);
+      odd_norm += std::norm(raw[vectors + index]);
+    }
+    std::fprintf(
+        stderr,
+        "PYQCU::KUPL::INPUT_DEBUG:\n rank=%d size=%d coord=%d,%d,%d,%d "
+        "local=%d,%d,%d,%d parity=%d vectors=%lld in=%lld out=%lld "
+        "even_norm2=%.9g odd_norm2=%.9g\n",
+        geometry_.rank, geometry_.size, geometry_.coord[0], geometry_.coord[1],
+        geometry_.coord[2], geometry_.coord[3], geometry_.local[0],
+        geometry_.local[1], geometry_.local[2], geometry_.local[3],
+        target_parity(), static_cast<long long>(vectors),
+        static_cast<long long>(reinterpret_cast<std::intptr_t>(in)),
+        static_cast<long long>(reinterpret_cast<std::intptr_t>(out)),
+        even_norm, odd_norm);
+    std::fflush(stderr);
+  }
   solve_wilson_bistabcg(static_cast<Complex<Real> *>(out),
                         static_cast<const Complex<Real> *>(in));
 }

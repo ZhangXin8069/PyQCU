@@ -1,0 +1,141 @@
+# 2026-12-14 多节点 KUPL solve 零迭代：HPC-X MPI 环境变量污染根因与修复
+
+## 0. 结论（先给结果）
+
+- 跨节点 `kupl/solve/bistabcg` **iterations=0 / 残差 4.938e-01** 的根因
+  不是 KUPL 求解器、不是 halo、也不是 SHM：**作业环境里 DTK 模块导出的
+  HPC-X Open MPI 4.1 变量（`OPAL_PREFIX`、`OPAL_PREFIX` 对应的
+  `OMPI_MCA_pml=ucx`、`OMPI_MCA_btl`）污染了实际加载的 conda Open MPI
+  5.0.11**。两者同 `libmpi.so.40` soname，进程里只有 conda 5.0.11
+  一份库，但 4.1 的 install prefix/pml 选择让 5.0 的跨节点
+  `MPI_Allreduce` 返回 `MPI_ERR_OTHER`（rc=16）。库把 collective
+  返回值静默当成 0，初残差恰为 0，求解器按"已收敛"提前返回。
+- 修复：`env.sh` 在检测到 conda MPI 时归一化 MPI 环境（unset
+  `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`）；
+  KUPL 库同时用 conda `mpicxx`（5.0.11 头文件/rpath）重新配置构建。
+- 复验：2 节点 × 2/4 rank 与 1 节点 × 2/4 rank 四种配置全 **PASS、
+  36 it、残差 2.15–2.24e-07**；L16 8-rank 2 节点整次求解回到
+  **31 it / 0.629 s**（原为 iterations=0 / 38 ms），8 rank 迭代
+  逐 rank 一致。
+
+## 1. 现象与复现
+
+- 正式 runner（`--backend kupl --only kupl/solve/bistabcg`，L8
+  8³×16、点源、mass 0.05、atol 1e-6、grid 2 1 1 1）：
+  - 2 节点 × 1 rank/节点：**FAIL iterations=0，相对残差 4.938e-01**；
+  - 1 节点 × 2 rank：PASS 36 it / 2.18e-07（同配置）。
+- 同作业内 2 节点 fine Wilson dslash 计时正常（+6% halo 代价），
+  说明几何与点对点通信可用。
+
+## 2. 诊断链（每步都有实测打印）
+
+1. **Python 源本地化无误**（`probe_localize.py`，2 节点与 1 节点
+   逐项相同）：rank0 `local_norm2=1`、rank1 `0`，`origin` 与
+   `local` 正确 → 源张量本身正常。
+2. **ABI 指针与几何无误**：`LatticeSet::wilson_bistabcg` 入口
+   `INPUT_DEBUG` 显示 rank0 `in=<source.data_ptr()> even_norm2=1`，
+   `rank/size/coord/local/parity/vectors` 全部正确；rank0 dslash
+   输出 `work_b=14.0000019` 与 1 节点一致。
+3. **本地归约正常、全局归约失败**：`STAGE_DEBUG` 显示 rank0
+   `pre-fill rhs_other=1 → post-fill work_a=1 → post-dslash
+   work_a=1 work_b=14`，但 `global_norm2` 的 Allreduce 结果
+   `global_src=0`；`SOLVE_DEBUG` 的 `rhs_norm` 随之 0。
+4. **Allreduce 返回错误码**：在 `global_norm2` 检查 `MPI_Allreduce`
+   返回值，2 节点每 rank 均 `rc=16 MPI_ERR_OTHER`，1 节点 rc=0。
+5. **纯 C++ 探针复现**（同 conda MPI，`mpi_probe.cpp`，2 节点）：
+   `MPI_Allreduce(MPI_COMM_WORLD)` 首调即 `MPI_ERR_OTHER`；1 节点
+   world/dup 全 rc=0。mpi4py 在同一作业、同一进程内
+   `allreduce=3`、`Dup().allreduce=3` 正常 → 不是 dup、不是 mpi4py。
+6. **环境二分**（同一 C++ 探针，2 节点）：
+   | 变体 | 环境 | 结果 |
+   |---|---|---|
+   | A | 完整作业环境 | rc=16 |
+   | B | 去 `OPAL_PREFIX/OMPI_HOME/MPI_HOME` | 退出 1（`pml=ucx` 找不到） |
+   | C | 再去 `OMPI_MCA_pml/OMPI_MCA_btl` | **world/dup 全 rc=0** |
+   | D | 强制 `pml=ob1,btl=self,tcp`（保留 `OPAL_PREFIX`） | rc=16 |
+7. **库版本与加载路径**：`/proc/self/maps` 只有 conda
+   `libmpi.so.40.40.8`（Open MPI 5.0.11），库内
+   `MPI_Get_library_version()` 也是 5.0.11；但构建缓存
+   `CMakeCache.txt` 记录 `MPI_CXX_COMPILER=/opt/hpc/.../hpcx/v2.11.0/
+   bin/mpicxx`（4.1 头文件 + 4.1 rpath），因为 `~/env.sh` 的 DTK
+   模块把 `OPAL_PREFIX/OMPI_HOME/MPI_HOME` 指到 HPC-X。
+
+## 3. 根因
+
+- 进程内实际 MPI：conda-forge Open MPI 5.0.11（mpi4py、CUDA/KUPL
+  libqcu 都链到它）。
+- 作业环境：`OPAL_PREFIX=/opt/hpc/.../hpcx/v2.11.0/gcc-7.3.1`、
+  `OMPI_MCA_pml=ucx`、`OMPI_MCA_btl=^uct`（HPC-X 4.1 的配置）。
+- Open MPI 5 运行期读取该 prefix 下的 MCA 配置/组件信息，与 5.0
+  自身组件不一致；单节点走共享内存 collective 尚可，跨节点
+  collective 直接 `MPI_ERR_OTHER`。
+- KUPL `global_norm2`/`dot` 此前不检查 `MPI_Allreduce` 返回值，
+  `global` 保持初值 0 → `rhs_norm=0` → 求解器认为已收敛
+  （iterations=0）。**这是错误被静默的第二个缺陷，已一并修**。
+
+## 4. 修复
+
+1. `env.sh`：当 `CONDA_PREFIX/lib/libmpi.so` 存在且
+   `OPAL_PREFIX != CONDA_PREFIX` 时，unset
+   `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`
+   （附注释与 2026-12-14 观测）。HPC-X-only 站点没有 conda
+   libmpi，不受影响。
+2. KUPL 构建：清空 `cpp/kupl/qcu/build`，在干净 MPI 环境下重新
+   configure（`MPI_CXX_HEADER_DIR=$CONDA_PREFIX/include`，
+   rpath 仅 `$CONDA_PREFIX/lib`，`Found MPI_CXX .../libmpi.so`）。
+   同版本 5.0.11 头文件 + 库，消除 4.1/5.0 头文件与运行期混用。
+3. `global_norm2` 增加 `MPI_Allreduce` 返回值检查，失败时打印
+   `PYQCU::KUPL::MPI_ERROR`（rank、rc、错误串、local、comm）。
+   集合通信失败不再可能读成"已收敛"。
+4. 保留环境门控诊断（`KUPL_DEBUG_SOLVE=1` 时）：
+   `COMM_DEBUG`（geometry 建立时的 probe Allreduce 与 MPI 版本）、
+   `INPUT_DEBUG`（ABI 入口指针与分奇偶本地范数）、
+   `STAGE_DEBUG`（bistabcg 填充/裸 dslash 前后）、
+   `SOLVE_DEBUG`（初残差与停机参数），Python 侧
+   `PYQCU::KUPL::PY_INPUT_DEBUG`（data_ptr 与本地范数）。
+
+## 5. 验证矩阵（正式 runner，jobs 75782670/75782718/75782871）
+
+| 配置 | grid | 结果 | 迭代 | 相对残差 | core s |
+|---|---|---|---:|---:|---:|
+| 2 节点 × 2 rank | 2 1 1 1 | PASS | 36 | 2.18e-07 | 0.150 |
+| 2 节点 × 4 rank | 2 2 1 1 | PASS | 36 | 2.17e-07 | 0.068 |
+| 1 节点 × 2 rank | 2 1 1 1 | PASS | 36 | 2.17e-07 | 0.137 |
+| 1 节点 × 4 rank（2 cpu/task） | 2 2 1 1 | PASS | 36 | 2.15e-07 | 0.126 |
+
+- 1 节点 × 4 rank 用 `--cpus-per-task=2` 是因为 2 节点作业的单节点
+  CPU 配额为 8；4×4 CPU 的 1 节点步骤被调度器拒绝
+  （`More processors requested than permitted`）。
+
+## 6. 多节点 A/B 重测（作业 75782911，L16 16³×32，8 rank，grid 2 2 2 1）
+
+| 行 | 单节点 8×4（历史） | 2 节点 8×4（修复后） |
+|---|---:|---:|
+| fine Wilson dslash（median） | 6.4397 ms | **5.9473 ms**（−7.6%） |
+| 整次 Wilson BiStabCG（median） | 752.93 ms / 31 it | **629.07 ms / 31 it** |
+
+- 2 节点 solve 的 `iterations_all_ranks=[31×8]`，
+  `iterations_consistent=true`，status=PASS。
+- 记录（工作区证据，未跟踪）：`data/logs/hw_ratio_20261214/
+  hw_cpu_L16_c64_solve_2node_8x4.json`、
+  `..._wilson_2node_8x4.json`；此前的异常版本已被覆盖。
+- 跨节点 allreduce 实测 136.86 µs/次（`logs/v2026121412.txt` §0），
+  31 次迭代的通信量级与 0.63 s 墙钟相容。
+
+## 7. 资源
+
+- 17 个作业（75781164…75782911），全部 2 节点，`--ntasks 2–4`、
+  `--cpus-per-task 1–4`、`--gres=dcu:1`，Elapsed 合计 **360 s
+  （6m00s）**，CPU 机时合计约 **3160 CPU-s（52.7 CPU-min）**；
+  队列已清空。
+- 调试作业全部 `ulimit -c 0`，无 core 产生。
+
+## 8. 下一步
+
+1. 用修复后的环境复跑 H2/H3 的多节点行（L24/L32 生产口径的多节点
+   测量仍待补；L8/L16 已回到可对照状态）。
+2. 把 `env.sh` MPI 归一化写进 `skills/pyqcu-env-ac9r`（环境前置
+   检查第 0 条：作业脚本 source 两个 env.sh 后确认
+   `OPAL_PREFIX` 不再指向 HPC-X）。
+3. 继续 H3 的 step1 函数级计时/stencil 优化与 H4 三项分布式
+   stencil 修复。

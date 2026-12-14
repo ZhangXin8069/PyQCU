@@ -2705,6 +2705,16 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
     gauge = gauge_data["compact"]
     source = source_data["compact"]
     solution = torch.zeros_like(source)
+    if __import__("os").environ.get("KUPL_DEBUG_SOLVE"):
+        import sys as _sys
+
+        print(
+            f"PYQCU::KUPL::PY_INPUT_DEBUG:\n rank={mpi_rank()} "
+            f"src={source.data_ptr()} out={solution.data_ptr()} "
+            f"shape={tuple(source.shape)} "
+            f"src_norm2={float(source.abs().pow(2).sum()):.9g} "
+            f"grid={tuple(option.lattice_grid)} local={tuple(option.local)}",
+            file=_sys.stderr, flush=True)
     global_before = _global_abi_snapshot()
     gauge_before = gauge.clone()
     source_before = source.clone()
