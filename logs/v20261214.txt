@@ -124,7 +124,12 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
 - H2 首行（`logs/v2026121404.txt`）：生产配置 fine Wilson dslash
   行 PASS（KUPL 6.439664 ms vs 上限 6.439664 ms，`R_hw=10.122`），
   按构造与硬件比齐平；统计口径固定 median，不混用 min。
-- 立即入口：给 `bench_hw_ratio.py` 加 clover/Schur kernel，补齐
-  clover dslash、Schur、coarse 33-tensor、halo/归约的逐相位 A/B。
+- H2 clover 行（`logs/v2026121404.txt` §4）：KUPL 6.810 ms vs CUDA
+  4 DCU 17.429 ms，`R_hw=10.122` → 上限 176.42 ms，**PASS**（26× 余量）。
+  异常：CUDA clover 入口比其 Wilson 慢 27×，需复核是否每次调用重算
+  A⁻¹（CUDA 侧问题，不是 KUPL）。
+- 立即入口：复核 CUDA clover 入口耗时（`pyqcu.test --only
+  cuda/dslash/clover`）；Schur 入口需 plan/clover 合约后再接；继续
+  coarse 33-tensor、halo/归约相位。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。

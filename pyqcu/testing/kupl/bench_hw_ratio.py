@@ -271,9 +271,13 @@ def measure(args: argparse.Namespace) -> int:
                        compact_time=True).to(device)
     build_seconds = time.perf_counter() - started
 
+    # A clover session must be initialized with plan 2: applyCloversQcu builds
+    # the term/inverse inside the set, and the CUDA backend aborts if the set
+    # was initialized as a plain Wilson set (DCU job 75749097, HSA abort).
+    plan = define._SET_PLAN2_ if args.kernel == "clover" else 0
     runtime = QcuRuntime.from_lattice(
         local, mass=float(args.mass), csw=1.0, atol=1.0e-6,
-        sigma=float(args.sigma), dtype=dtype, device=device, plan=0,
+        sigma=float(args.sigma), dtype=dtype, device=device, plan=plan,
         parity=0, seed=int(args.seed), verbose=0, grid=grid,
         qcu_module=_load_backend(args.backend))
     entry = KERNEL_ENTRY[args.kernel]
@@ -386,16 +390,27 @@ def judge(args: argparse.Namespace) -> int:
         if record.get("kind") != "hw_ratio_measure" or \
                 record.get("status") != "PASS":
             raise SystemExit(f"{name} record is not a completed measurement")
+    # R_hw must come from the reference (same-kernel) hardware records, while
+    # the --cpu/--dcu records identify the phase under test. Without the
+    # override both roles are the same records.
+    ratio_cpu = cpu if args.hw_cpu is None else json.loads(
+        Path(args.hw_cpu).read_text(encoding="utf-8"))
+    ratio_dcu = dcu if args.hw_dcu is None else json.loads(
+        Path(args.hw_dcu).read_text(encoding="utf-8"))
+    for name, record in (("hw_cpu", ratio_cpu), ("hw_dcu", ratio_dcu)):
+        if record.get("kind") != "hw_ratio_measure" or \
+                record.get("status") != "PASS":
+            raise SystemExit(f"{name} record is not a completed measurement")
     for field in ("kernel", "dtype", "lattice", "flops_per_site",
                   "complex_per_site"):
         if cpu.get(field) != dcu.get(field):
             raise SystemExit(
                 f"records differ in {field}: cpu={cpu.get(field)!r} "
                 f"dcu={dcu.get(field)!r}; R_hw needs one configuration")
-    ratio_flops = float(dcu["flops_per_second"]) / float(
-        cpu["flops_per_second"])
-    ratio_bytes = float(dcu["logical_bytes_per_second"]) / float(
-        cpu["logical_bytes_per_second"])
+    ratio_flops = float(ratio_dcu["flops_per_second"]) / float(
+        ratio_cpu["flops_per_second"])
+    ratio_bytes = float(ratio_dcu["logical_bytes_per_second"]) / float(
+        ratio_cpu["logical_bytes_per_second"])
     ratio = ratio_bytes if args.ratio == "bytes" else ratio_flops
     summary = {
         "kind": "hw_ratio_judge",
@@ -419,6 +434,9 @@ def judge(args: argparse.Namespace) -> int:
         "r_hw_logical_bytes": ratio_bytes,
         "r_hw_used": ratio,
         "ratio_basis": args.ratio,
+        "r_hw_kernel": ratio_dcu.get("kernel"),
+        "r_hw_records": {"cpu": ratio_cpu.get("library"),
+                         "dcu": ratio_dcu.get("library")},
         "rows": [],
     }
     failed = False
@@ -488,6 +506,12 @@ def build_parser() -> argparse.ArgumentParser:
         "judge", help="combine records and judge kupl_wall <= cuda_wall*R_hw")
     judge_parser.add_argument("--cpu", type=Path, required=True)
     judge_parser.add_argument("--dcu", type=Path, required=True)
+    judge_parser.add_argument(
+        "--hw-cpu", type=Path, default=None,
+        help="reference CPU record that defines R_hw (default: --cpu)")
+    judge_parser.add_argument(
+        "--hw-dcu", type=Path, default=None,
+        help="reference DCU record that defines R_hw (default: --dcu)")
     judge_parser.add_argument("--ratio", choices=("flops", "bytes"),
                               default="flops")
     judge_parser.add_argument("--row", action="append", default=[],

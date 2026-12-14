@@ -43,7 +43,7 @@
 | 相位 | 现状 | 下一步 |
 |---|---|---|
 | fine Wilson dslash | 本行 PASS（按构造） | 无 |
-| clover dslash | 无同 ABI 记录 | 给 `bench_hw_ratio.py` 加 `--kernel clover`（plan 2 + `make_clover`） |
+| clover dslash | §4 已测：KUPL 6.81 ms vs CUDA 17.43 ms → PASS（上限 176 ms） | 复核 CUDA 入口 27× 异常 |
 | Schur（BiStabCG dslash） | 无记录 | 加 `--kernel schur`（`applyWilsonBistabCgDslashQcu`） |
 | coarse 33-tensor apply | 无记录 | 需 coarse 算子；随 H1 的 c64 粗集接线，或在 MG 运行里用相位计时 |
 | halo / 归约 | 只有整次 solve 的 wall | 用 `PYQCU_MG_STENCIL_PROF` 类分相计时，对照 CUDA 的 `stencil_prof` |
@@ -52,3 +52,31 @@
 
 本日志未新增作业；引用 H0 作业 75746358（1 节点 8 task×4 CPU，
 Elapsed 9 s）与 75746359（1 节点 8 task×4 CPU、gres 4，Elapsed 26 s）。
+
+## 4. clover dslash 行（2026-12-14 10:0x，作业 75749142/75749143）
+
+`--kernel clover`（`applyCloverDslashQcu` = A⁻¹D_W；会话内一次
+`applyCloversQcu` 建 term/inverse，逐调用只计时 dslash）：
+
+| 后端/配置 | wall/call | 记录 GF/s |
+|---|---:|---:|
+| KUPL 8 rank×4 线程 | 6.810 ms | 33.26 |
+| CUDA 1 DCU | 33.158 ms | 6.83 |
+| CUDA 4 DCU | 17.429 ms | 12.99 |
+
+判定（`R_hw` 用 Wilson 基准记录 10.122，**不是** clover 自身的记录）：
+`kupl 6.810 ms ≤ cuda 17.429 × 10.122 = 176.42 ms` → **PASS**（余量
+26×）。`judge` 为此新增 `--hw-cpu/--hw-dcu`：R_hw 必须来自参考
+kernel 的记录，`--cpu/--dcu` 只标识被测相位（否则 clover 与自身相除
+会得到 0.39 的错误比值）。
+
+**异常（CUDA 侧，需跟进）**：DCU 的 clover 调用（17.4 ms / 4 卡
+= 每 rank 17.4 ms）比同后端 Wilson（0.636 ms）慢 27×，而 KUPL 的
+clover 只比 Wilson 慢 6%（6.81 vs 6.44 ms）。这不是 KUPL 问题——按判据
+KUPL 远优于 CUDA；但需核对 `applyCloverDslashQcu` 是否在每次调用内
+重算 A⁻¹（或不是生产 clover 求解使用的入口）。下一步：用
+`python -m pyqcu.test --only cuda/dslash/clover --repeat N` 复核该入口
+的实际耗时，并确认生产 clover solve 的 clover 相位计时口径。
+
+资源：75749142（1 节点 8 task×4 CPU，Elapsed 12 s）、75749143
+（1 节点 8 task×4 CPU、gres 4，Elapsed 30 s）。
