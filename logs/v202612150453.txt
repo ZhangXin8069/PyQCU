@@ -1,0 +1,20 @@
+# 2026-12-15 §7-F3：docs/skills 审计失败清零（8 个超长 SKILL 拆分 + NSLS pointer）
+
+## 0. 结论
+
+- `python -B skills/pyqcu-docs/scripts/audit-docs-skills.py` 现为
+  **PASS docs=75 skills=45**（此前 FAIL errors=9：8 个 SKILL.md ≥500 行
+  与 1 个未声明脚本 pointer）。
+- 处理：
+  - 8 个超长技能（pyqcu-cuda 827、pyqcu-env-ac9r 2211、pyqcu-kupl 1064、
+    pyqcu-multigrid 579、pyqcu-pypi-release 617、pyqcu-solver 1168、
+    pyqcu-testing 808、pyqcu-testing-pyquda 2153 行）将各文件
+    `## ` 章节尾部历史/细节整体拆入
+    `references/history-sections-2026.md`（保留相同标题与内容），
+    SKILL.md 保留前部概览（现均 <500 行，356–479 行），末尾新增
+    「详细历史记录（拆分）」链接指向该 references 文件；拆分时把
+    跨目录相对 Markdown 链接重写到新路径，并修正 2 个指向已移动章节
+    的跨技能锚点链接（pyqcu-cuda→pyqcu-env-ac9r、pyqcu-solver→pyqcu-kupl）。
+  - `skills/pyqcu-env-nsls/SKILL.md` 补声明
+    `scripts/check-nsls-spelling.sh`。
+- 回归：docs/skills 审计 rc=0；form 审计与 large-file gate 通过。

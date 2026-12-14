@@ -111,7 +111,7 @@ EOS
 ## 作业模板
 
 见 [`references/scheduler.md`](references/scheduler.md) §6，或直接用
-[`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)：改 `-J` 名称与
+[`scripts/nsls_job_template.sh`](scripts/nsls_job_template.sh)：改 `-J` 名称与；拼写检查：`scripts/check-nsls-spelling.sh`
 `run_payload()` 即可。
 
 ```bash

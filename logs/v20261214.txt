@@ -542,10 +542,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   ctest Passed）；`kupl_qcu_abi_surface`（CUDA-only 符号 allow-list
   与测试契约不一致）未修；`shm_abi` 需 `KUPL_ALLOW_OVERSUBSCRIBE=1`
   （配额亲和）。
-- **F3 文档/技能审计既有失败**：`audit-docs-skills.py` rc=1——8 个
-  SKILL.md 超 500 行（含 pyqcu-kupl、pyqcu-env-ac9r 等）与
-  `pyqcu-env-nsls` 指针声明；需拆分/补声明。未修。（2026-12-15 已同步
-  pyqcu-kupl 能力描述，见 `logs/v202612150006.txt`。）
+- **F3 文档/技能审计既有失败**：**已完成（`logs/v202612150453.txt`）**。
+  8 个超长 SKILL.md 尾部历史章节拆入
+  `references/history-sections-2026.md`（SKILL.md 均 <500 行并链接），
+  重写跨目录 Markdown 相对链接、修正 2 个跨技能锚点，补
+  `pyqcu-env-nsls` 的 `scripts/check-nsls-spelling.sh` 声明；
+  `audit-docs-skills.py` 输出 **PASS docs=75 skills=45**（rc=0）。
 - **F4 CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败**
   （4.504），未定位。未开始。
 - **F5 多节点生产行**：L8/L16 多节点行已有（2 节点 solve 矩阵 +
