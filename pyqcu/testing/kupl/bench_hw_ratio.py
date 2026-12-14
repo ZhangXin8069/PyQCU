@@ -81,6 +81,7 @@ KERNEL_ENTRY = {
     "clover": "applyCloverDslashQcu",
     "schur": "applyWilsonBistabCgDslashQcu",
     "coarse-wide": "applyMultigridCoarseDslashWideQcu",
+    "solve-wilson": "applyWilsonBistabCgQcu",
 }
 #: flops per target site. Wilson = bare hopping (8 hops * 4 spin * 9 complex
 #: MAC * 8 flops). Clover adds one 12x12 complex matvec (144 * 8 = 1152) for
@@ -229,6 +230,8 @@ def measure(args: argparse.Namespace) -> int:
 
     if args.kernel == "coarse-wide":
         return _measure_coarse_wide(args)
+    if args.kernel == "solve-wilson":
+        return _measure_solve_wilson(args)
 
     import pyqcu.cann as _torch
     from pyqcu import lattice, tools
@@ -400,6 +403,173 @@ def measure(args: argparse.Namespace) -> int:
         # Never probe torch.cuda on the CPU backend: the base PyPI torch in the
         # compute-node environment calls cudaGetDeviceCount() through the DTK
         # libcuda shim and segfaults (jobs 75745995/75745996).
+        "device": _device_identity(torch) if args.backend == "dcu" else {},
+        "library": _resolve_library(args.backend),
+        "env": {name: os.environ.get(name) for name in
+                ("OMP_NUM_THREADS", "KUPL_OMP_THREADS", "OMP_DYNAMIC",
+                 "SLURM_JOB_ID", "SLURM_NTASKS", "SLURM_CPUS_PER_TASK")},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    payload = json.dumps(record, indent=2, sort_keys=True)
+    if args.output and rank == 0:
+        path = Path(args.output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(payload + "\n", encoding="utf-8")
+        temporary.replace(path)
+    if rank == 0:
+        print(payload)
+    return 0
+
+
+def _measure_solve_wilson(args: argparse.Namespace) -> int:
+    """Time one complete Wilson BiStabCG solve.
+
+    The wall covers every iteration's parity dslash, the halo exchange and the
+    global reductions, so this production-shaped row closes the H2
+    halo/reduction phases without a separate probe. Iteration counts are read
+    back with ``getCloverBistabCgIterationsQcu``; both backends must agree on
+    them for the wall comparison to be meaningful.
+    """
+    import pyqcu.cann as _torch
+    from pyqcu import lattice, tools
+    from pyqcu.cuda import QcuRuntime, define
+    from mpi4py import MPI
+
+    torch = _torch.torch
+    comm = MPI.COMM_WORLD
+    rank, size = comm.Get_rank(), comm.Get_size()
+    grid = tuple(int(value) for value in args.grid)
+    if len(grid) != 4 or any(value <= 0 for value in grid):
+        raise SystemExit("--grid must contain four positive integers")
+    if int(torch.tensor(grid).prod()) != size:
+        raise SystemExit(f"--grid {grid} implies "
+                         f"{int(torch.tensor(grid).prod())} ranks but MPI "
+                         f"size is {size}")
+    lattice_size = tuple(int(value) for value in args.lattice)
+    if len(lattice_size) != 4 or any(
+            value <= 0 or value % 2 for value in lattice_size):
+        raise SystemExit("--lattice must contain four positive even extents")
+    local = tuple(value // grid[axis]
+                  for axis, value in enumerate(lattice_size))
+    if any(value <= 0 or value % 2 for value in local):
+        raise SystemExit(f"grid {grid} does not split {lattice_size} into "
+                         "positive even local extents")
+    dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
+    device = torch.device("cpu")
+    if args.backend == "dcu":
+        index = args.device
+        if index == "auto":
+            index = int(os.environ.get("PYQCU_MPI_DEVICE_ID")
+                        or os.environ.get("OMPI_COMM_WORLD_LOCAL_RANK")
+                        or os.environ.get("SLURM_LOCALID") or 0)
+        device = torch.device(f"cuda:{index}")
+    element_bytes = 8 if args.dtype == "c64" else 16
+
+    started = time.perf_counter()
+    full_gauge = torch.empty((3, 3, 4, *lattice_size), dtype=dtype)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(int(args.seed))
+        lattice.generate_gauge_field(full_gauge, sigma=float(args.sigma),
+                                     seed=int(args.seed), verbose=False)
+    gauge_global = tools.oooxyzt2poooxyzt(full_gauge).contiguous()
+    # Spin/color-full point source at the origin; the solver works on both
+    # parity blocks of the compact field.
+    source_global = torch.zeros(
+        (2, 4, 3, *lattice_size[:3], lattice_size[3] // 2), dtype=dtype)
+    source_global[0, :, :, 0, 0, 0, 0] = 1.0 + 0.0j
+    origin = _rank_origin(grid, local, rank)
+    gauge = _localize(gauge_global, origin, local, compact_time=True).to(device)
+    source = _localize(source_global, origin, local,
+                       compact_time=True).to(device)
+    build_seconds = time.perf_counter() - started
+
+    runtime = QcuRuntime.from_lattice(
+        local, mass=float(args.mass), csw=0.0, atol=float(args.atol),
+        sigma=float(args.sigma), dtype=dtype, device=device,
+        plan=define._SET_PLAN1_, parity=0, max_iter=int(args.max_iter),
+        seed=int(args.seed), verbose=0, grid=grid,
+        qcu_module=_load_backend(args.backend))
+    output = torch.empty_like(source)
+
+    with runtime.session(synchronize=True) as session:
+        def one_call() -> tuple[float, int]:
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            begin = time.perf_counter()
+            session("applyWilsonBistabCgQcu", output, source, gauge)
+            iterations = int(session.read("getCloverBistabCgIterationsQcu"))
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            return time.perf_counter() - begin, iterations
+
+        for _ in range(int(args.warmup)):
+            one_call()
+        samples = [one_call() for _ in range(int(args.calls))]
+
+    walls = [wall for wall, _ in samples]
+    iterations_per_call = [count for _, count in samples]
+    iteration_counts = comm.allgather(int(iterations_per_call[-1]))
+    local_median = float(statistics.median(walls))
+    local_min = float(min(walls))
+    global_median, global_min = comm.allreduce(local_median, op=MPI.MAX), \
+        comm.allreduce(local_min, op=MPI.MAX)
+    per_rank = comm.allgather({
+        "rank": int(rank),
+        "device_index": str(device),
+        "median_seconds": local_median,
+        "min_seconds": local_min,
+        "iterations": int(iterations_per_call[-1]),
+    })
+    total_sites = int(torch.tensor(local).prod()) // 2 * size
+    flops_per_call = KERNEL_FLOPS["wilson"] * total_sites
+    bytes_per_call = KERNEL_COMPLEX["wilson"] * element_bytes * total_sites
+    iterations = int(iterations_per_call[-1])
+    record = {
+        "kind": "hw_ratio_measure",
+        "status": "PASS",
+        "backend": args.backend,
+        "kernel": args.kernel,
+        "entry": KERNEL_ENTRY[args.kernel],
+        "protocol": "QcuRuntime.session; full Wilson BiStabCG solve "
+                    "(plan 1, cold start, params[57]=0)",
+        "lattice": list(lattice_size),
+        "local_lattice": list(local),
+        "grid": list(grid),
+        "mpi_size": size,
+        "dtype": args.dtype,
+        "threads": int(args.threads),
+        "calls": int(args.calls),
+        "warmup": int(args.warmup),
+        "seed": int(args.seed),
+        "mass": float(args.mass),
+        "kappa": runtime.kappa,
+        "atol": float(args.atol),
+        "max_iter": int(args.max_iter),
+        "iterations": iterations,
+        "iterations_per_call": iterations_per_call,
+        "iterations_all_ranks": iteration_counts,
+        "iterations_consistent": len(set(iteration_counts)) == 1,
+        "gauge_sigma": float(args.sigma),
+        "source": {"kind": "point-full", "site": [0, 0, 0, 0],
+                   "parity": 0},
+        "sites_per_call_total": total_sites,
+        "flops_per_site": KERNEL_FLOPS["wilson"],
+        "complex_per_site": KERNEL_COMPLEX["wilson"],
+        "flops_per_second": flops_per_call * iterations / float(global_median),
+        "logical_bytes_per_second":
+            bytes_per_call * iterations / float(global_median),
+        "wall_seconds": {
+            "median_rank0": local_median,
+            "min_rank0": local_min,
+            "global_median": float(global_median),
+            "global_min": float(global_min),
+            "samples_rank0": walls,
+        },
+        "per_rank": per_rank,
+        "build_seconds": build_seconds,
+        "hardware": _cpu_identity(),
+        "device_index": str(device),
         "device": _device_identity(torch) if args.backend == "dcu" else {},
         "library": _resolve_library(args.backend),
         "env": {name: os.environ.get(name) for name in
@@ -708,7 +878,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--kernel", choices=tuple(KERNEL_ENTRY), default="wilson",
         help="wilson: bare parity dslash; clover: A^-1 D_W; "
              "schur: BiStabCG Schur entry (two hopping sums); "
-             "coarse-wide: 33-tensor coarse operator (own MG contract)")
+             "coarse-wide: 33-tensor coarse operator (own MG contract); "
+             "solve-wilson: one complete Wilson BiStabCG solve")
+    measure_parser.add_argument(
+        "--atol", type=float, default=1.0e-6,
+        help="solver tolerance for --kernel solve-wilson")
+    measure_parser.add_argument(
+        "--max-iter", type=int, default=1000,
+        help="iteration cap for --kernel solve-wilson")
     measure_parser.add_argument(
         "--coarse-lattice", nargs=4, type=int, default=(8, 8, 8, 16),
         help="global coarse lattice for --kernel coarse-wide "
