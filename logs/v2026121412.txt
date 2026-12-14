@@ -52,3 +52,22 @@
 | 75776753 首个 A/B | 同上 | 46 s |
 
 全部作业已结束，`squeue -u $USER` 为空（另有 hoist 复验作业单独记录）。
+
+## 4. solve 跨节点异常：正式 runner 复现（作业 75780690）
+
+用 `python -m pyqcu.test --backend kupl --only kupl/solve/bistabcg`
+（L8、gauge 文件、点源、mass 0.05、atol 1e-6、`--lattice-grid 2 1 1 1`）：
+
+| 配置 | 结果 | 迭代 | 独立相对残差 |
+|---|---|---:|---:|
+| 2 节点 × 1 rank（跨节点 rank 对） | **FAIL** | **0** | 4.938e-1 |
+| 1 节点 × 2 rank（同节点参照） | PASS | 36 | 2.18e-7 |
+
+- 求解器在跨节点 rank 对上**零迭代**即返回（`last_iterations_=0`），
+  同节点同一配置正常收敛；bench 记录中的 `iterations=0` 由此复现。
+- 根因候选（待 C++ 调试）：KUPL 的共享内存 halo/通信器假设
+  （`MPI_COMM_TYPE_SHARED` 域）在跨节点时行为不同；或求解器的
+  初始残差/归约路径在跨节点通信器上返回错误值。
+- 复现命令已固定（上述 runner 行）；下一步用 C++ 单元/`ctest`
+  在 2 节点上检查 solver 的 `global_norm2` 与 halo 交换，
+  定位是通信器划分还是 halo 数据问题。

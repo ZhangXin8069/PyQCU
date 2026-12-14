@@ -131,10 +131,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      6.8288 ms vs 单节点 6.4397 ms（+6.0%，可信）；整次求解异常
      （iterations=0、28–39 ms vs 单节点 31 it/752.9 ms），
      疑为跨节点求解的初始残差/通信器提前收敛，待诊断。
-   - 待办：诊断 solve 异常（求解器 verbose、`pyqcu.test` kupl
-     2 节点独立真残差门、单节点同 rank allreduce 对照）；随后
-     补 L8/L16 的多节点行并记录节点/互联身份（L24/L32 留待生产
-     实测阶段）。
+   - **solve 跨节点异常已复现（正式 runner）**：2 节点 × 1 rank
+     （grid 2 1 1 1）KUPL solve **FAIL、iterations=0、残差 0.49**；
+     1 节点 × 2 rank 同配置 **PASS、36 it、2.18e-7**。求解器在
+     跨节点 rank 对上提前退出，指向共享内存 halo/通信器假设。
+     复现命令与候选根因见 `logs/v2026121412.txt` §4；下一步用
+     C++ 调试 2 节点 solver 的 `global_norm2` 与 halo 交换。
+   - 随后补 L8/L16 的多节点行并记录节点/互联身份（L24/L32 留待
+     生产实测阶段）。
 7. **L8 快速迭代工作流（用户指定，已定稿，`logs/v2026121413.txt`）**：
    KUPL L8 生产配置构建 **PASS 5.37 s** + 求解 **1.27e-7**；
    CUDA 实时对照用良态质量 0.05 的 solve A/B（KUPL 36 it /
