@@ -145,6 +145,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
    0 不做此回填（驱动默认 mu_post=0），且 KUPL 默认
    `coarse_max_iter=200`、`coarse_tol_factor=1e4`、`restart=5`
    → 需在 KUPL 的 parse 中实现同一零字默认并同步驱动/测试。
+   **注意**：CUDA 把零字下的 `_MG_MU_PRE_` 置 -1，解码为 **0 步 pre
+   平滑**（`lattice_clover_multigrid.h:2339-2341`：`<0 → 0, ==0 → 4`）；
+   而 KUPL 的 `mg_mu_pre_steps` 把 `<=0` 一律映射为 4，且 KUPL 注释
+   记录零步 pre 路径曾因计算节点 SIGTERM 被移除。实现零字默认时必须
+   一并恢复并重新验证零步路径（或先取得用户对等价子集的裁定），不能
+   只改零字回填而保留 `0→4` 的映射。
 3. **平滑器/外层菜单不一致**：CUDA 支持 Chebyshev 平滑器、W/F/K
    循环与 BiCGStabL（CG 已 fail-closed）；KUPL 的
    `mg_kupl_rejected_mode_bits` 显式拒绝 Chebyshev、W/F/K、
