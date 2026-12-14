@@ -121,6 +121,7 @@ PyQCU 侧由 `solve_case.py` 自己创建 `mpirun`；PyQUDA 侧由编排器
 | QUDA | `mg_n6_post16_c64` | 同上，nu_post 16 |
 | QUDA | `mg_n6_post8_c128` | 混合精度 MG（double 外层 + single MG），tol 1e-8 |
 | QUDA | `mg_n24_post8_c128` | 同上，nvec 24 |
+| QUDA | `mg_n6_post4/post12_{c64,c128}`、`mg_n6_pre1_post8_{c64,c128}`、`mg_l3_n6_post8_{c64,c128}` | 2026-12-15 补测的 MG 候选（`run_kunshan_quda_mg_l24.sh`） |
 
 **精度口径（2026-12-14 更正）：**
 

@@ -63,6 +63,17 @@ BENCH_RANKS=1 PHASE=mixed_bicg sbatch --gres=dcu:1 --ntasks=1 \
 # 混合精度补测（c64 cache + two-stage + 纯 c128 MG）
 sbatch refer/huzc/probe_mixed_precision.sh
 
+# 文档最佳 MG 层级 + pyqcu.tools.tune（L24/L32/L48）
+sbatch refer/huzc/run_kunshan_best_mg_l24.sh   # 已合并进 6 格矩阵 raw_point
+sbatch refer/huzc/run_kunshan_best_mg_l32.sh
+sbatch refer/huzc/run_kunshan_best_mg_l48.sh
+
+# 输入（wall/stout/laplace-eigen/L48 源）与 6 格矩阵
+sbatch refer/huzc/run_kunshan_sources_stout_l24_l32.sh
+sbatch refer/huzc/run_kunshan_eigen_l24_l32.sh
+sbatch refer/huzc/run_kunshan_matrix.sh l24
+sbatch refer/huzc/run_kunshan_matrix.sh l32
+
 # 最佳配置 ABBA 复测
 BENCH_RANKS=4 PHASE=abba24 QCU_BEST=fgmres_l1_post20_c64 \
     QUDA_BEST=mg_n6_post8_c64 \
