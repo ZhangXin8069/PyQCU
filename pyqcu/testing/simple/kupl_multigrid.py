@@ -1204,6 +1204,15 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     raise RuntimeError(
                         f"block orthogonalisation failed: {status}")
                 null_vectors = blocked_ortho
+                # Drop the flat input view and return the original null-vector
+                # allocation to the HIP allocator before the coarse stencil
+                # build allocates its 4 field buffers + 33*E*E*q_dev tensors.
+                # At L48 keeping both 3.3 GiB null buffers cached pushed the
+                # 16 GB DCU over the limit (multigrid.cu:3398 OOM, job
+                # 131336732).
+                flat_null = None
+                if torch is not None:
+                    torch.cuda.empty_cache()
                 # CUDA path: blocked_ortho is a device tensor and the bridge
                 # consumes it directly; wrapping it in NumpyTensor would call
                 # Tensor.__array__ (job 75414050).
