@@ -108,20 +108,21 @@ MG_COMMON=(
     --levels 2 --outer fgmres --smoother mr --mu-pre 0 --mu-post 20
     --dof 12 20 --mg-grid 4 4 4 4 --nv-iters 3
     --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5
-    --build-batch-size "${BUILD_BATCH_SIZE:-4}"
     --tune-solver --tune-cache "$OUT/tune.json" --tune-budget 900
     --tune-repeat 1 --tune-force
 )
 
+if [ "${SKIP_MG_C64:-0}" != "1" ]; then
 run best_mg_c64 "$PY" "${COMMON[@]}" \
     --dtype c64 --atol 1e-6 --acceptance-atol 1e-6 \
-    "${MG_COMMON[@]}" \
+    "${MG_COMMON[@]}" --build-batch-size "${BUILD_BATCH_SIZE:-4}" \
     --report "$OUT/best_mg_c64.json"
+fi
 
 PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1 \
     run best_mg_c128 "$PY" "${COMMON[@]}" \
     --dtype c128 --atol 1e-8 --acceptance-atol 1e-8 \
-    "${MG_COMMON[@]}" \
+    "${MG_COMMON[@]}" --build-batch-size "${BUILD_BATCH_SIZE_C128:-2}" \
     --report "$OUT/best_mg_c128.json"
 
 QUDA_COMMON=(
