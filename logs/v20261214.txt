@@ -361,7 +361,10 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   `logs/v2026121421.txt`）**。KUPL parse 补齐 CUDA 零字回填
   （`FGMRES|MR|post20`）与 `mu_pre=0`；L16 8-rank 上 `--outer default`
   2.457 s / 5.18e-07 PASS，显式 fgmres 3.505 s / 7.60e-07 PASS
-  （零字默认快 30%）。L24 生产口径复验待 B5 缓存重建。
+  （零字默认快 30%）。驱动 `kupl_multigrid.py --outer` 默认值同步从
+  `fgmres` 改为 `default`（与 CUDA Python 入口
+  `legacy_multigrid.py:65` 的零字默认一致），L8 冒烟 PASS。L24 生产
+  口径复验待 B5 缓存重建。
 - **A2 外层/平滑器菜单**：CUDA 生产可用而 KUPL `fail-closed` 拒绝的
   Chebyshev 平滑、W/F/K 循环、BiCGStabL（CG 已两端弃用）。需实现，
   或取得用户对等价子集的明确裁定。未开始。

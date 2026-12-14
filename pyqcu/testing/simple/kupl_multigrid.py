@@ -1866,7 +1866,7 @@ def main(argv=None) -> int:
              "Range 1..254.")
     parser.add_argument("--no-deflate", action="store_true")
     parser.add_argument(
-        "--outer", choices=("default", "fgmres", "ca-gcr"), default="fgmres",
+        "--outer", choices=("default", "fgmres", "ca-gcr"), default="default",
         help="outer-solver mode word written to params[54].\n"
              "  fgmres  (1):     right-preconditioned FGMRES(10) + MR smoothing\n"
              "                   (DEFAULT since 2026-12-07: 2 iterations /\n"
