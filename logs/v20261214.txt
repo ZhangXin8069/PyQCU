@@ -121,12 +121,17 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
    2,2,1,1 网格）对比 1-rank 参考 + Galerkin 门；三项必须一起修。
 6. **多节点实测（2026-12-14 用户新增要求，已启动）**：证据
    `logs/v2026121412.txt`。
-   - **启动方式（实测）**：步骤必须 `srun --gres=none --mpi=pmix
-     -n 8`；在 step 上写 `--gres=dcu:4` 或省略都会报
-     `Invalid generic resource (gres) specification`。作业分配
-     `--nodes=2 --ntasks=8 --cpus-per-task=4 --gres=dcu:4`
-     （AllocTRES gres/dcu=4 为整作业）。rank 0-3/4-7 分居两节点；
-     跨节点 allreduce 136.9 µs。
+   - **启动方式（实测，2026-12-14 晚细化）**：作业分配
+     `--nodes=2 --ntasks=N --cpus-per-task=4 --gres=dcu:N`。
+     - CPU 步骤：`srun --gres=none --mpi=pmix -n N`；8-task 步骤上
+       再写 `--gres=dcu:4` 会报 `Invalid generic resource (gres)`。
+     - **CUDA/DCU 步骤：`srun --gres=dcu:1`**（每 task 一张）。
+       `--gres=none` 会隔离设备 cgroup（`torch.cuda.is_available()`
+       为 False，即使显式 CVD）；省略 gres 会把作业全部设备暴露给
+       每个 task（CVD=0,1，破坏一进程一设备）。
+     - 1 节点 4-rank 步骤需 `--cpus-per-task=2`（4×4 超出单节点
+       8 CPU 配额）。
+     - rank 0-3/4-7 分居两节点；跨节点 allreduce 136.9 µs。
    - **solve 跨节点异常：已定位并修复（`logs/v2026121414.txt`）**。
      根因不是求解器/halo/SHM：DTK 模块导出的 HPC-X Open MPI 4.1
      变量（`OPAL_PREFIX`/`OMPI_HOME`/`MPI_HOME`/`OMPI_MCA_pml`/
@@ -194,6 +199,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 - HEAD `80feff05`（本批提交前）；队列空；磁盘约 91 GB 可用。
   0.1.33 / stab72 发布提交 `330f7ad5`。
+- **本批提交（2026-12-14 晚）**：`c52ca1e6` 多节点 MPI 环境修复、
+  `720e6734` stencil 投影 E 折叠、`dc0f52fe` 多节点 CUDA 对照与
+  gres 规则、`7b5efd4e` 2 节点 2-rank MG 门、`620446d8` 安装文档
+  MPI 规则、`d38e2d11` CUDA Wilson 迭代数、`12b2f1c8` 技能 getter
+  语义、本清理批次（代码注释/技能/任务书同步，即包含本行的提交）。
 - **H3 首项优化（`logs/v2026121415.txt`）**：stencil coefficient
   projection 改为 `(slot, component)` 外扫、E 个 out 独立累加（每 out
   求和顺序不变）；L8 生产 dof（12/20）builder 中位 9.842→9.319 s

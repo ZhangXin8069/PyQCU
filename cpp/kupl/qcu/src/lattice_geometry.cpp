@@ -187,6 +187,11 @@ LatticeGeometry make_geometry(const int32_t *params,
   MPI_Comm_size(geometry.comm, &geometry.size);
   MPI_Comm_rank(geometry.comm, &geometry.rank);
   if (std::getenv("KUPL_DEBUG_SOLVE") != nullptr) {
+    // First collective on the duplicated communicator: a mismatched MPI
+    // runtime (e.g. an HPC-X 4.1 prefix feeding conda Open MPI 5.x) fails
+    // here with MPI_ERR_OTHER before any solver runs.  Print the probe
+    // result and the loaded library version so a cross-node failure is
+    // distinguishable from a solver defect.
     char version[MPI_MAX_LIBRARY_VERSION_STRING] = {0};
     int version_length = 0;
     MPI_Get_library_version(version, &version_length);

@@ -791,6 +791,10 @@ void LatticeSet<Real>::solve_wilson_bistabcg(
       full_input + static_cast<std::size_t>(other) * vectors;
   Complex<Real> *target =
       full_output + static_cast<std::size_t>(parity) * vectors;
+  // KUPL_DEBUG_SOLVE stage probes (local, serial norms, no collectives):
+  // they separate a wrong source pointer / empty slab from a failed global
+  // reduction.  Used to root-cause the 2-node iterations=0 failure; inert
+  // in production because the env flag defaults off.
   const bool solve_debug = std::getenv("KUPL_DEBUG_SOLVE") != nullptr;
   auto serial_norm2 = [](const Complex<Real> *field, int64_t count) {
     Real sum = 0;

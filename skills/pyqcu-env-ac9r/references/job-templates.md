@@ -35,7 +35,7 @@ scancel <JOBID>
 
 | 约束 | 报错原文 | 正确写法 |
 |---|---|---|
-| 每作业最多 1 块 DCU | `min tres(gres/dcu) request 0 exceeds per-job max tres limit 1 for qos partition_xahdtest` | 必须 `--gres=dcu:1` |
+| 每作业 DCU 数（2026-12-07 起 ≤4；早期为 1） | 早期 1 块时的报错：`min tres(gres/dcu) request 0 exceeds per-job max tres limit 1 for qos partition_xahdtest` | `--gres=dcu:1..4`（L48 生产 MG 例外见根 AGENTS） |
 | `--cpus-per-task` ≤ 8 | `Requested node configuration is not available` | `-c 4` 或 `-c 8` |
 | `--mem` ≤ `3500 × 核数` | `too much memory was requested relative to the number of CPUs requested` | 不写 `--mem`（自动按 3500 MB/核） |
 
@@ -55,6 +55,17 @@ sbatch -p xahdtest --gres=dcu:1 -c 8 --mem=32G …  # 超 DefMemPerCPU
 ```bash
 sbatch --test-only --chdir="$HOME" -p xahdtest --gres=dcu:1 -c 8 -t 00:15:00 script.sh
 ```
+
+### 2.1 步骤级 gres 与设备可见性（2026-12-14 实测）
+
+- **CPU 步骤**：`srun --gres=none --mpi=pmix -n N`。8-task 步骤上再写
+  `--gres=dcu:4` 会报 `Invalid generic resource (gres) specification`。
+- **DCU 步骤必须 `srun --gres=dcu:1`**：每 task 恰好一张（`CVD=0`）。
+  `--gres=none` 的步内设备 cgroup 被隔离，`torch.cuda.is_available()`
+  为 False（显式 `CUDA_VISIBLE_DEVICES=0` 也不行）；省略 gres 会把作业
+  全部设备暴露给每个 task（`CVD=0,1`，破坏“一进程一设备”）。
+- **单节点 4-rank 步骤**需 `--cpus-per-task=2`；4×4 CPU 超出单节点
+  8 CPU 配额（`More processors requested than permitted`）。
 
 ## 3. 作业脚本必须自己准备环境
 

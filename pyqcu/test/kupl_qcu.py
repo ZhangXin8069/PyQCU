@@ -2708,6 +2708,10 @@ def run_solve_bistabcg(case: Any = None, *, lattice: Any = None,
     if __import__("os").environ.get("KUPL_DEBUG_SOLVE"):
         import sys as _sys
 
+        # Mirrors the native INPUT_DEBUG probe: pointer identity plus the
+        # rank-local source norm, so a cross-node zero can be attributed to
+        # the Python slab, the ABI pointer, or the native solver instead of
+        # guessing.  Gated by KUPL_DEBUG_SOLVE; writes stderr only.
         print(
             f"PYQCU::KUPL::PY_INPUT_DEBUG:\n rank={mpi_rank()} "
             f"src={source.data_ptr()} out={solution.data_ptr()} "

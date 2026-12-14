@@ -842,10 +842,14 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
   **31 it / 0.629 s**、`iterations_all_ranks` 全 31；fine Wilson
   5.947 ms（单节点历史 6.4397 ms）。
 - **启动方式**：作业 `--nodes=2 --ntasks=N --cpus-per-task=4
-  --gres=dcu:1`；步骤 `srun --gres=none --mpi=pmix -n N`（步骤上
-  再写 gres 会被拒）。1 节点步骤要单独 `--cpus-per-task`，否则
-  4×4 CPU 会超出单节点 8 CPU 配额（`More processors requested
-  than permitted`）。
+  --gres=dcu:1`。**CPU 步骤** `srun --gres=none --mpi=pmix -n N`；
+  **DCU/DCU 对照步骤必须 `srun --gres=dcu:1`**（每 task 恰好一张
+  设备）：`--gres=none` 会隔离步内设备 cgroup，`torch.cuda.is_available()`
+  为 False；省略 gres 则把作业全部设备暴露给每个 task（CVD=0,1，
+  破坏一进程一设备）。步骤 `--gres=dcu:4` 在 8-task 步骤上会被拒
+  （超出单节点配额），`dcu:1` 在 2-task 步骤实测可用。1 节点步骤要
+  单独 `--cpus-per-task`，否则 4×4 CPU 会超出单节点 8 CPU 配额
+  （`More processors requested than permitted`）。
 - **调试打印（全部 env 门控）**：`KUPL_DEBUG_SOLVE=1` 打开
   `COMM_DEBUG`（建几何时的探针 Allreduce + MPI 版本）、
   `INPUT_DEBUG`（ABI 入口指针/奇偶本地范数）、`STAGE_DEBUG`
@@ -854,6 +858,18 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
 - **集合通信失败不再静默**：`global_norm2` 检查 `MPI_Allreduce`
   返回码，失败打印 `PYQCU::KUPL::MPI_ERROR`（rank/rc/错误串/
   local/comm）。任何新 collective 也应按此 fail-closed。
+
+### stencil coefficient projection 的 E 折叠（2026-12-14，`720e6734`）
+
+- `apply_multigrid_build_stencil_local` 的投影原以 `out`（粗层 dof E）
+  为最外层，同一 `schur` 值按 E 重复加载；改为一次 `(slot, component)`
+  扫描、内层对 E 个 out 独立累加。**每 out 的求和顺序（slot 升序、
+  component 升序）不变，系数逐位一致**；`omp simd` 只在 out 维并行。
+- L8 生产 dof（`--dof 12 20`）builder 中位 **9.842 → 9.319 s
+  （−5.31%）**，5+5 交替样本区间不重叠；solve/真残差不变
+  （`logs/v2026121415.txt`）。2 节点 × 2 rank 的 dof20 构建+求解
+  PASS（独立分布式真残差 4.311e-07、verify=0）。
+- 默认 L8 床（E=2）收益在噪声内——该优化的判据床必须用生产 dof。
 
 ## R_hw 判据工具（2026-12-14，H0）
 
