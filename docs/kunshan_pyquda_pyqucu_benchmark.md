@@ -235,10 +235,12 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131325785` | L32 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver` + fine64） | **COMPLETED（00:04:44，1 节点 4 DCU/16 核）**：c64 **0.2458 s / 20 it / 2.410e-7**（tune `bicgstab`）；c128 **0.8131 s / 24 fine it / 2.720e-9**（tune `bicgstab`；`in_run_setup` 43.11 s）；见 §6.6 |
 | `131329790` | L32 4-rank 矩阵 raw 3 格（`CELLS=raw:point raw:wall raw:laplace`） | **FAILED（00:20:10）**：完成 `raw_point`/`raw_wall` 两格全 16 档（§6.6）与 `raw_laplace` 的 `[001]`–`[003]`；同样因 ENOSPC 中断；`raw_laplace[004-008]` 与 3 个 stout 格由 `131333742` resume |
 | `131330190` | L48 2 节点/8 task 最佳配置（`run_kunshan_best_mg_l48.sh`，grid [1,1,1,8]） | **FAILED（00:13:10）**：PyQCU `bicg_c64` 0.4812 s / 20 it / 1.849e-7 PASS、`bicg_c128` 1.0128 s / 26 it / 1.168e-9 PASS；`best_mg_c64` 因 in-run MG `fine_odd_t=6 % mg_grid_t=4` 越界 `KERNEL VMFault`（产生 8×~2.7 GB core），`best_mg_c128` 同因 exit 1；5 档 QUDA 均 exit 1（stdout 未落盘，原因待查）；见 §6.6 |
-| `131333164` | L24 矩阵 resume（`CELLS="stout:wall stout:laplace"`，`--resume`） | 已提交（`--resume` 复用已 PASS 的 `report.json`）；`stout_wall[001]` 因严格门 FAIL 会重跑 |
+| `131333164` | L24 矩阵 resume（`CELLS="stout:wall stout:laplace"`，`--resume`） | **COMPLETED（00:18:16）**：`stout_wall` 补完 007/008（008 QUDA MG 因旧 QUDA 身份字段重跑），`stout_laplace` 全 8 档完成；L24 6 格矩阵全部完成（§6.6） |
 | `131333166` | L32 矩阵 resume（`CELLS="raw:laplace stout:point stout:wall stout:laplace"`，`--resume`） | FAILED（00:00:02，ExitCode 0:53，无输出文件，未启动即失败；原因未验证，重提为 `131333742`） |
-| `131333742` | L32 矩阵 resume（同 `131333166`，已修 QUDA resume 身份字段） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
-| `131333169` | L48 2 节点/8 task 最佳配置 rerun（`run_kunshan_best_mg_l48_grid214.sh`，grid [2,1,1,4]，每档独立日志） | 已提交（RUNNING）；验证 in-run MG 几何修正与 QUDA 失败原因 |
+| `131333742` | L32 矩阵 resume（同 `131333166`，已修 QUDA resume 身份字段） | **CANCELLED（18:50）**：raw_laplace `[005]` 在 `build_coarse_assets` 调 `applyMultigridLocalOrthogonalizeQcu` 报 status 1 后挂起（stderr 诊断已加；`[002]` QUDA 因 job 启动早于身份补丁重跑）；重提 `131336077` |
+| `131336077` | L32 矩阵 resume（重提，`CELLS="raw:laplace stout:point stout:wall stout:laplace"`） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
+| `131333169` | L48 grid [2,1,1,4] 首轮（`run_kunshan_best_mg_l48_grid214.sh`） | **CANCELLED**（10:54，cwd core 清理后人工取消）：`bicg_c64` 0.4050 s / 20 it PASS、`bicg_c128` 0.8394 s / 26 it PASS；`best_mg_c64` 因 LIME gauge `comm.gather` 超过 2^31 B 报 `MPI_ERR_ARG` 并挂起（已修 `_lime_gauge_patch`） |
+| `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | RUNNING（2 节点/8 task/8 DCU）：PyQCU `bicg_c64` 0.4147 s / 20 it / 1.858e-7 PASS、`bicg_c128` 0.8720 s / 26 it / 1.168e-9 PASS；`best_mg_c64`/`best_mg_c128` 因 patch Clover 重复分配（4×2.12 GB + supplied 2×2.12 GB）OOM（已修 clover 复用/释放）；**QUDA `bicg_c64` PASS 0.3601 s / 17 it / 8.609e-7（setup 8.14 s）**；其余 QUDA 档运行中，每档日志 `L48/r8_grid214/logs/` |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -270,10 +272,12 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131325785` | 4 DCU / 4 task × 4 CPU（16 核） | 00:04:44 | COMPLETED（L32 最佳 MG） |
 | `131329790` | 4 DCU / 4 task × 4 CPU（16 核） | 00:20:10 | FAILED（L32 矩阵；2 格完成 + raw_laplace 3 档；ENOSPC） |
 | `131330190` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:13:10 | FAILED（L48 grid [1,1,1,8]；BiCG c64/c128 PASS；MG VMFault；QUDA 5 档 exit 1） |
-| `131333164` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L24 矩阵 resume（stout_wall/stout_laplace） |
+| `131333164` | 4 DCU / 4 task × 4 CPU（16 核） | 00:18:16 | COMPLETED（L24 矩阵 resume；6 格完成） |
 | `131333166` | 4 DCU / 4 task × 4 CPU（16 核） | 00:00:02 | FAILED（ExitCode 0:53，未启动；重提 `131333742`） |
-| `131333742` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
-| `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 运行中 | L48 grid [2,1,1,4] rerun |
+| `131333742` | 4 DCU / 4 task × 4 CPU（16 核） | 00:18:50 | CANCELLED（raw_laplace [005] orthogonalize status 1 挂起） |
+| `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
+| `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:10:54 | CANCELLED（LIME gauge gather MPI_ERR_ARG 挂起；已修） |
+| `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 运行中 | L48 grid [2,1,1,4] 重跑（QUDA bicg_c64 PASS；MG OOM 修复后待重跑） |
 
 ## 6. 实测结果
 
@@ -713,20 +717,24 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
 
 | side | config | dtype | 迭代 | 真残差 | setup（total） | solve median | 端到端 | 状态 |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 2.061e-06 | — | 11.6793 s | 98.96 s | report PASS，**严格门 FAIL**（2.061e-6 > 1.05e-6；c64 acceptance 放宽到 2.441e-4，矩阵按严格门不计入最佳） |
-| qcu | `mg_best_c64`（tune `fgmres-mu6-pre4`） | c64 | 23 | 7.920e-07 | 53.65 s | **0.9022 s** | 116.67 s | PASS |
-| quda | `bicg_c64` | c64 | 498 | 9.951e-07 | 0.81 s | 1.8228 s | 24.92 s | PASS |
-| quda | `mg_n6_post8_c64` | c64 | 27 | 8.757e-07 | 4.98 s | 1.2037 s | 25.52 s | PASS |
-| qcu | `bicg_c128` | c128 | 693 | 7.107e-09 | — | 4.6389 s | 53.12 s | PASS |
-| quda | `bicg_c128_mixed` | c128 | 671 | 9.870e-09 | 0.66 s | 2.4248 s | 30.52 s | PASS |
-| qcu | `mg_best_c128` | c128 | 待续跑 `131333164` | — | — | — | — | — |
-| quda | `mg_n6_post8_c128` | c128 | 待续跑 `131333164` | — | — | — | — | — |
+| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 2.061e-06 | — | 11.84 s | 134.71 s（resume 重跑；首轮 11.6793 s/98.96 s） | report PASS，**严格门 FAIL**（2.061e-6 > 1.05e-6；c64 acceptance 放宽到 2.441e-4，矩阵按严格门不计入最佳） |
+| qcu | `mg_best_c64`（tune `fgmres-mu6-pre4`） | c64 | 23 | 7.920e-07 | 53.65 s | **0.9022 s** | —（resumed；首轮 116.67 s） | PASS |
+| quda | `bicg_c64` | c64 | 498 | 9.951e-07 | 1.96 s | 1.7731 s | 46.70 s | PASS |
+| quda | `mg_n6_post8_c64` | c64 | 27 | 8.757e-07 | 4.84 s | 1.1741 s | 21.79 s | PASS |
+| qcu | `bicg_c128` | c128 | 693 | 7.107e-09 | — | 4.6389 s | —（resumed；首轮 53.12 s） | PASS |
+| quda | `bicg_c128_mixed` | c128 | 671 | 9.870e-09 | 1.32 s | 2.3736 s | 25.88 s | PASS |
+| qcu | `mg_best_c128` | c128 | 38 | 6.673e-09 | 53.70 s | **1.6193 s** | 121.73 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 39 | 9.028e-09 | 6.10 s | 1.8147 s | 32.37 s | PASS |
 
 - stout×wall 上 PyQCU c64 均匀 BiCGStab 未收敛（2000 迭代，独立真残差
   2.061e-6），MG 23 迭代收敛（7.920e-7）且 0.9022 s 快于 QUDA MG
-  1.2037 s（1.33×）与 QUDA BiCG 1.8228 s（2.02×）；说明该 stout 规范场
-  上 MG 是 PyQCU 的必要加速器。c128 最快仍是 QUDA 混合 BiCG 2.4248 s
-  vs PyQCU 均匀 4.6389 s（1.91×）。
+  1.1741 s（1.30×）与 QUDA BiCG 1.7731 s（1.97×）；c128 PyQCU MG
+  1.6193 s / 38 it 也快于 QUDA MG 1.8147 s / 39 it（1.12×）；c128 整体
+  最快是 QUDA 混合 BiCG 2.3736 s vs PyQCU 均匀 4.6389 s（1.95×）。
+  说明该 stout 规范场上 MG 是 PyQCU 的必要加速器。注意 summary 因
+  `[001]` 严格门 FAIL 返回 rc=1（`PASS (gate FAIL)` 行不计入最佳）。
+  resume 时 QUDA 档因旧身份校验缺失重跑，002/004/006 数值较首轮略变
+  （1.7731/2.3736/1.1741 vs 首轮 1.8228/2.4248/1.2037），属样本波动。
 
 **L32 raw×wall 格（作业 `131329790`，4-rank，raw LIME wall 源、t=−1，warmup 1/repeat 2）：**
 
@@ -795,6 +803,49 @@ FAILED 00:13:10）：**
   33G/50G），给 orchestrator 加 `--resume`（复用已 PASS 的 `report.json`）
   续跑 `131333164`（L24 `stout:wall stout:laplace`）与 `131333166`
   （L32 `raw:laplace stout:point stout:wall stout:laplace`；首个 resume 作业 `131333166` 未启动即失败，重提 `131333742`）。
+
+
+**L24 stout×laplace 格（作业 `131333164`，COMPLETED 00:18:16；6 格矩阵最后一格）：**
+
+| side | config | dtype | 迭代 | 真残差 | setup（total） | solve median | 端到端 | 状态 |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| qcu | `bicg_c64` | c64 | **2000（max-iter）** | 2.374e-05 | — | 11.44 s | 88.88 s | report PASS，**严格门 FAIL** |
+| qcu | `mg_best_c64`（tune `fgmres-mu8`） | c64 | 33 | 2.739e-06 | 49.33 s | 1.1589 s | 117.92 s | report PASS，**严格门 FAIL**（2.739e-6 > 1.05e-6） |
+| quda | `bicg_c64` | c64 | **2000（max-iter）** | 1.482e-06 | 1.22 s | 8.4602 s | 55.57 s | FAIL（求解器自身未收敛） |
+| quda | `mg_n6_post8_c64` | c64 | 51 | 1.439e-06 | 5.86 s | 2.1982 s | 33.52 s | FAIL（真残差超门） |
+| qcu | `bicg_c128` | c128 | 833 | 9.780e-09 | — | 5.5829 s | 62.07 s | PASS |
+| qcu | `mg_best_c128` | c128 | 45 | 1.166e-08 | 49.38 s | 3.9963 s | 272.79 s | FAIL（严格门 `≤1.05e-8`；差 11%） |
+| quda | `bicg_c128_mixed` | c128 | 776 | 9.347e-09 | 1.07 s | 2.7827 s | 30.97 s | PASS |
+| quda | `mg_n6_post8_c128` | c128 | 47 | 7.300e-09 | 5.67 s | **2.2473 s** | 31.88 s | PASS |
+
+- stout×laplace 条件数最差：c64 两侧**都没有严格门通过档**（均匀 BiCG
+  两侧 2000 迭代上限；MG 真残差 PyQCU 2.739e-6 / QUDA 1.439e-6，仍
+  >1e-6）；c128 仅 PyQCU 均匀 BiCGStab（9.780e-9，5.5829 s）、QUDA
+  混合 BiCG（9.347e-9，2.7827 s）和 QUDA MG（7.300e-9，2.2473 s）通过
+  严格门；PyQCU MG 1.166e-8 差 11% 未过门。该结果说明“stout×近奇异
+  源”下必须把真残差作为门槛，不能只看自报 PASS。L24 6 格矩阵至此
+  全部完成。
+
+**L48 grid [2,1,1,4] 首轮（作业 `131333169`，2 节点 / 8 task / 8 DCU；已取消，
+重提 `131334604`）：**
+
+| side | config | dtype | 迭代 | 真残差 | solve median | 状态 |
+|---|---|---|---:|---:|---:|---|
+| qcu | `bicg_c64` | c64 | 20 | 1.858e-07 | **0.4050 s** | PASS（grid [1,1,1,8] 为 0.4812 s，2D grid 快 1.19×） |
+| qcu | `bicg_c128` | c128 | 26 | 1.168e-09 | **0.8394 s** | PASS（grid [1,1,1,8] 为 1.0128 s，快 1.21×） |
+| qcu | `best_mg_c64` | c64 | — | — | — | **MPI_ERR_ARG in `comm.gather(local_gauge)`**（见下） |
+| qcu | `best_mg_c128` | c128 | — | — | — | 未执行（step 卡在上一个失败后取消） |
+
+- **L48 gauge gather 长度上限缺陷（已修）**：LIME 输入时 `build_in_run_mg_assets`
+  走 `_global_gauge` 的 `comm.gather(local_gauge)`；L48 全局 LIME gauge
+  ~3 GB（每 rank ~382 MB）超过 mpi4py pickle gather 的 2^31 字节上限，
+  报 `MPI_ERR_ARG`（日志保留为
+  `data/tmp/kunshan-bench/L48/r8_grid214/logs/run131333169_best_mg_c64_MPI_ERR_ARG.log`），
+  且部分 rank 留在 gather 导致 step 挂起（已 `scancel 131333169`）。
+  已新增 `_lime_gauge_patch`（按 `_hdf5_gauge_patch` 的连续 run 方式
+  直接从 LIME 文件读本 rank 周期 patch，无 MPI gather；用 L24 LIME
+  含回绕窗口对 `read_lime_gauge_slab` 做逐元素单测 PASS），worker 将
+  LIME 路径传入 `gauge_patch_path`。重提作业 `131334604` 将验证。
 
 ## 7. 结论与限制（L24/L32 主表已闭环；最佳 MG/矩阵/ABBA/L48 补测中）
 
