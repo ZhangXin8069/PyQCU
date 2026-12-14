@@ -245,7 +245,8 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131336732` | L48 `ONLY_PYCU_MG=1`（PyQCU best_mg_c64/c128，clover 复用修复后） | FAILED（step 0 ~2:35）：进展到粗 stencil 构建后 `multigrid.cu:3398` OOM（旧 null buffer 未释放）；已修并重提 `131337356` |
 | `131337356` | L48 `ONLY_PYCU_MG=1` 重跑（null buffer release 修复后） | FAILED：`_build_cuda_null_vectors` 的 `make_clover_all` HSA `Illegal_instruction`（gauge H2D 未同步；已修） |
 | `131339617` | L48 `ONLY_PYCU_MG=1` 重跑（H2D sync 修复后） | FAILED：进入 null LOOP 后 `multigrid.cu:3398` OOM（`--build-batch-size 32` 致 `src_batch/schur_batch` ~21 GiB；已改 4） |
-| `131340371` | L48 `ONLY_PYCU_MG=1` 重跑（batch 4 + RLIMIT_CORE=0） | 已提交（PD，2 节点/8 DCU） |
+| `131340371` | L48 `ONLY_PYCU_MG=1` 重跑（batch 4 + RLIMIT_CORE=0） | COMPLETED（00:09:06）：`best_mg_c64` **PASS 0.7019 s / 20 it / 1.883e-7**；`best_mg_c128` OOM（batch 4 余量不足，已改 batch 2） |
+| `131341528` | L48 `SKIP_MG_C64=1 ONLY_PYCU_MG=1`（仅 c128，batch 2） | 已提交（PD，2 节点/8 DCU） |
 | `131314731` | L48 point source（HDF5 + npy） | COMPLETED（00:00:25，4 CPU）：h5 2,038,433,792 B sha `f0aebb59…`、npy 2,038,431,872 B sha `8ef6efd3…` |
 | `131316072` | L24/L32 wall、stout 1×0.125 LIME、laplace-eigen 源 | FAILED（00:10:00，4 CPU）：wall 与 stout 1×0.125 成功；eigen 因 10 步 stout 单位性 5.99e-10/4.61e-10 超过脚本 1e-10 阈值被拒 |
 | `131321131` | L24/L32 laplace-eigen 源（阈值改 1e-7） | COMPLETED（00:06:22，4 CPU）：L24 λ=0.07657117 / Ritz 9.96e-7 / converged；L32 λ=0.07155152 / Ritz 1.61e-4 / partial（参考 λ=0.071553985、Ritz 8.45e-4） |
@@ -287,7 +288,8 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:55 | FAILED（L48 MG-only；multigrid.cu:3398 OOM，旧 null buffer 未释放） |
 | `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:03 | FAILED（gauge H2D 竞态 Illegal_instruction；已修） |
 | `131339617` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:05 | FAILED（batch 32 OOM；已改 batch 4） |
-| `131340371` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 MG-only 重跑） |
+| `131340371` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:09:06 | COMPLETED（c64 MG PASS；c128 OOM batch4） |
+| `131341528` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 待运行 | PD（L48 c128 MG batch2） |
 
 ## 6. 实测结果
 
@@ -929,7 +931,10 @@ FAILED 00:13:10）：**
   `fgmres-mu24` 2.165、`fgmres-mu35` 2.655（均含 1 次 timed solve）。
   L48 c64 对比：QUDA `bicg_c64` **0.3601 s** 最快；PyQCU `bicg_c64`
   0.4147 s；QUDA MG 0.6485 s；PyQCU `best_mg_c64` 0.7019 s（比 QUDA MG
-  慢 1.08×，比 PyQCU BiCG 慢 1.69×）。`best_mg_c128` 同作业运行中。
+  慢 1.08×，比 PyQCU BiCG 慢 1.69×）。`best_mg_c128`（同作业 step 1）
+  在 `multigrid.cu:3398` 再 OOM：worker 持有 c128 gauge/source 张量比 c64
+  多 ~0.47 GiB，batch 4 余量不足；已改 c128 用 `--build-batch-size 2`
+  （省 1.32 GiB）并重提 `131341528`（`SKIP_MG_C64=1 ONLY_PYCU_MG=1`）。
 - L32 `raw×laplace` 格 COMPLETED：c64 最快 QUDA `bicg_c64` 0.1675 s
   vs PyQCU 0.2478 s（1.48×）；c128 最快 QUDA 混合 BiCG 0.2256 s vs
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
