@@ -1,0 +1,73 @@
+# 2026-12-14 H2：coarse 33-tensor apply 相位行
+
+## 0. 结论
+
+`--kernel coarse-wide`（`applyMultigridCoarseDslashWideQcu`）按
+`cpp/kupl/qcu/tests/test_multigrid.py::run_coarse_dslash_test` 的原始 MG
+合约接通：`params[_MG_LEVEL1_E_]=E`、`params[20:24]`=coarse local、
+`_SET_PLAN0_`、随机张量（生产形状）。粗格 8³×16（L32 的 2× 粗化）、
+E=48（12×4 null vectors）。四行（`R_hw` 仍取同 rank 数的 Wilson 参考）：
+
+| 行 | cuda_wall | kupl_wall | 上限 `cuda×R_hw` | 判定 |
+|---|---:|---:|---:|---|
+| coarse-c64-1dcu | 10.849127 ms | 143.888409 ms | 255.150263 ms | PASS（+43.61%） |
+| coarse-c64-4dcu | 10.398685 ms | 143.888409 ms | 105.256189 ms | **FAIL**（−36.70%） |
+| coarse-c128-1dcu | 24.908364 ms | 133.103524 ms | 385.598970 ms | PASS（+65.48%） |
+| coarse-c128-4dcu | 20.330337 ms | 133.103524 ms | 159.570507 ms | PASS（+16.59%） |
+
+- `R_hw`：c64 1 卡 23.518、4 卡 10.1221；c128 1 卡 15.4807、4 卡 7.8489。
+- 稳定度：CPU 8 rank 的 per-rank median 离散 ≤0.6%（c64 143.6–143.9 ms）；
+  DCU `min/median` 差 ≤2.4%。−36.7% 不是噪声。
+
+## 1. c64-4dcu 的 FAIL 是参考比值伪影，不是 kernel 缺口
+
+- 同一 kernel 的**相对速度**几乎不随 rank 数变化：
+  `kupl_wall/cuda_wall` = 143.888/10.849 = **13.33×**（1 卡）vs
+  143.888/10.399 = **13.84×**（4 卡）。
+- 判定差别的全部来源是 Wilson 参考比值本身：1 卡 23.518，4 卡 10.1221。
+  H0 已记录 4 卡 Wilson 比值低是 L32 小面 halo 往返（`logs/v2026121402.txt`），
+  与 coarse 算子无关。
+- 即：coarse 相位在两档配置下都相对 DCU 处于同一水平（~13.3–13.8×），
+  1 卡行 PASS +43.6%，4 卡行 FAIL 只因分母换成 halo 主导的 10.12。
+- 严格按任务书「同 rank 数取 Wilson 比值」的字母判据，c64-4dcu 仍记
+  **FAIL**；但该行不是「KUPL 比 CUDA 差」的证据，而是判据在
+  halo 主导配置下的已知偏置（与 H0 的 4 卡比值注释一致）。
+
+## 2. 两侧绝对效率（优化余量参考）
+
+- 每 call 工作量：33 个 E×E 复矩阵-向量乘/粗格点
+  （onsite 1 + nn 8 + diag 24）→ 608,256 flop/site × 8192 site =
+  4.98 GFLOP/call。
+- KUPL 8r×4t：34.6 GF/s（c64）/ 37.4 GF/s（c128）→ 每核约 1.08 GF/s，
+  约为核峰值（AVX/FMA 量级）的 3%，内层 site 循环还有向量化空间。
+- DCU：459 GF/s（1 卡）/ 479 GF/s（4 卡）c64；c128 减半（200/245 GF/s，
+  带宽/寄存器压力）。4 卡墙钟与 1 卡几乎相同 → kernel 在 DCU 上不是
+  吞吐受限，而是每卡并行/延迟受限。
+- 若坚持字母判据，c64-4dcu 要 PASS 需要 KUPL 提速 ≥1.37×；优化目标是
+  `lattice_multigrid.cpp` 的 wide 内核 site 循环（现有 512-site tile
+  已做了系数流式与 TLB 优化，剩余空间在 `neighbor_step` 间接寻址阻断了
+  向量化）。本批次先记录基线，未改内核。
+
+## 3. 判定命令与文件
+
+```bash
+python pyqcu/testing/kupl/bench_hw_ratio.py judge \
+  --cpu data/logs/hw_ratio_20261214/hw_cpu_C8x8x8x16_c64_coarse_8x4.json \
+  --dcu data/logs/hw_ratio_20261214/hw_dcu_C8x8x8x16_c64_coarse_2x2x1x1.json \
+  --hw-cpu data/logs/hw_ratio_20261214/hw_cpu_L32_c64_8x4.json \
+  --hw-dcu data/logs/hw_ratio_20261214/hw_dcu_L32_c64_2x2x1x1.json \
+  --row "coarse-c64-4dcu:<dcu global_median>:<cpu global_median>"
+```
+
+记录：`data/logs/hw_ratio_20261214/hw_{cpu,dcu}_C8x8x8x16_{c64,c128}_coarse_*`
+与 `hw_judge_H2_coarse_{c64,c128}_{1dcu,4dcu}.json`。`judge` 新增
+`coarse_e` 相等性检查，防止 E 不同的记录互比。
+
+## 4. 资源
+
+| 作业 | 配置 | Elapsed |
+|---|---|---:|
+| 75750379 CPU 相位 | 1 节点，8 task×4 CPU，gres dcu:4（占卡不用） | 36 s |
+| 75750380 DCU 相位 | 1 节点，8 task×4 CPU，gres dcu:4 | 2 min 0 s |
+
+全部作业已结束，`squeue -u $USER` 为空。

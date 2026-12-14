@@ -867,3 +867,14 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   101 槽 `set_ptrs`（槽 100 = 边界相位掩码）；100 槽数组会让
   `make_geometry` 越界读并在 2/4 rank MPI_ABORT（"bits outside the
   four directions"），1 rank 可能碰巧通过。该尺寸已修为 101。
+- `--kernel coarse-wide`（`applyMultigridCoarseDslashWideQcu`）：原始 MG
+  合约 `params[_MG_LEVEL1_E_]=E`、`params[20:24]`=coarse local、
+  `_SET_PLAN0_`，张量形状 sitting[E,E,...]、hop_nn[2,4,E,E,...]、
+  hop_diag[2,2,6,E,E,...]（`--coarse-lattice 8 8 8 16 --coarse-e 48`
+  对应 L32/2× 粗化、12×4 null vectors）。L32 粗层四行
+  （`logs/v2026121406.txt`）：c64 1/4 DCU PASS +43.6% / FAIL −36.7%，
+  c128 1/4 DCU PASS +65.5% / +16.6%。c64-4dcu 的 FAIL 是**参考伪影**：
+  同 kernel 相对速度 13.33×/13.84×（1/4 卡），判定差全来自 halo 主导的
+  4 卡 Wilson 比值。KUPL 每核 ~1.08 GF/s（约核峰值 3%），wide 内核
+  site 循环因 `neighbor_step` 间接寻址未向量化，是后续优化目标
+  （字母判据下 c64-4dcu 需 ≥1.37×）。

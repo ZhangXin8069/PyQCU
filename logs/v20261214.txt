@@ -62,7 +62,8 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
    与 coarse 33-tensor apply；CUDA 端 1 DCU，KUPL 端全核），落
    `pyqcu/testing/kupl/`，记录 FLOP/s 与 GB/s；定义每条性能行的
    `R_hw` 与判定脚本。**fine dslash 已完成**（`bench_hw_ratio.py`，
-   `logs/v2026121402.txt`）；coarse 模式待 H1 的 coarse 算子。
+   `logs/v2026121402.txt`）；coarse 33-tensor 模式已交付
+   （`logs/v2026121406.txt`）。
 2. **H1 缺陷收尾**：4.9e-2 已随 2026-12-13 边界相位修复闭合，
    2026-12-14 HEAD 复跑三行 PASS（见 §1 与 `logs/v2026121403.txt`）。
    剩余为 1/2/4 rank × mg2/mg4 × c64/c128 的全组合回归。
@@ -138,8 +139,14 @@ AC9R 计算环境的 **CPU 与 GPU 的算力差距**——即 kupl-qcu 实现的
   复跑漂移 ≤0.68%）；c128 1/4 DCU **PASS** +10.65%/+9.59%。同批修复
   `test_new_abi.py` 的 `SET_PTRS_SIZE` 100→101（边界相位槽越界导致
   2/4 rank 合约测试 MPI_ABORT），修复后 1/2/4 rank 全 PASS。
-- 立即入口：coarse 33-tensor apply 相位（`applyMultigridCoarseDslashWideQcu`，
-  合约见 `cpp/kupl/qcu/tests/test_multigrid.py::run_coarse_dslash_test`，
-  params[19]=E、params[20:24]=coarse local dims）；其后 halo/归约相位。
+- coarse 33-tensor 相位已测（`logs/v2026121406.txt`，粗格 8³×16、E=48）：
+  c64 1/4 DCU PASS +43.61% / **FAIL** −36.70%；c128 1/4 DCU PASS
+  +16.59% / +65.48%。c64-4dcu 的 FAIL 是 Wilson 参考比值伪影：同 kernel
+  相对速度 13.33×（1 卡）与 13.84×（4 卡）几乎相同，判定差别全部来自
+  halo 主导的 4 卡 Wilson 比值（10.12 vs 1 卡 23.52）。KUPL 每核约
+  1.08 GF/s（核峰值 ~3%），wide 内核 site 循环有向量化空间；若保留字母
+  判据，c64-4dcu 需 ≥1.37× 提速。
+- 立即入口：halo/归约相位；或按任务书「差距超限的相位逐个优化」评估
+  wide 内核 site 循环向量化（先做 1 rank 热点基线再改）。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
