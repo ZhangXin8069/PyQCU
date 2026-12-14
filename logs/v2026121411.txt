@@ -216,3 +216,21 @@ L24 生产 gauge、8 rank、c64、dof 12 20、mg 4×4×4×4，
 - 教训：**合成 coarse/null 门不能验证真实 gauge 的 stencil 装配**，
   必须用带 Galerkin 自检的 L24 构建作回归门；窗口类改动一律先在此
   门内验证。
+
+## 11. 磁盘事故与清理（2026-12-14）
+
+- 现象：`~` 所在 499 GB 配额 100% 满（仅剩 176 MB），作业无法继续
+  写缓存。
+- 根因：**207 个 teardown SIGSEGV core dump，共 97 GB**，全部位于
+  仓库根目录（`core.<pid>`）。本套件每个 MPI 作业在 PASS/报错后
+  退出阶段都会 SIGSEGV，`ulimit -c` 默认非零 → 每次作业留下
+  数百 MB 到数 GB 的 core。
+- 清理：删除全部 `core.*`（97 GB）与本次生成的
+  `data/logs/hw_ratio_20261214/*cache.d|*cache.h5` 及解文件
+  （7.1 GB → 316 KB，仅保留 79 个小 JSON 证据）；配额回到 80%
+  （105 GB 可用）。生产资产 `data/l24-prod`、`data/l32-prod`
+  gauge/cache 未动。
+- 防护：所有作业脚本（24 个）已加 `ulimit -c 0`；后续新脚本必须
+  包含该行。
+- 注：回退后的库与产生 L24 fast2 PASS（959.5 s、求解 7.61e-7）的
+  库逐字节等价；清理前的中止复验在 stencil 阶段无 Galerkin 错误。
