@@ -1395,6 +1395,12 @@ def _build_cuda_null_vectors(
 
     gauge_device = torch.from_numpy(
         canonical_gauge(gauge)).to(device=device, dtype=torch_dtype).contiguous()
+    # The QCU Clover kernels run on the set's non-blocking stream while the
+    # gauge H2D copy is on torch's default stream.  Order them explicitly:
+    # at L48 the local gauge copy is ~382 MB and an unsynchronized launch
+    # raced the transfer (make_clover_all HSA illegal-instruction fault,
+    # job 131337356).  Same fix already exists in _build_patch_clovers.
+    torch.cuda.synchronize(device)
     clover_even = torch.empty(
         onsite_shape, device=device, dtype=torch_dtype)
     clover_odd = torch.empty_like(clover_even)
