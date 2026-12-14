@@ -87,3 +87,17 @@ L8 实测（同配置、4 rank×4 线程，作业 75778245 vs 75779257）：
 结论：该热路径开销真实存在且可观；L8 迭代床可继续用同类
 「每站点重复解析/环境查询」审计（下一步检查
 `compute_dslash_site` 内其他每站点分支）。
+
+## 6. coarse-wide 内核的同类 getenv 外提（L16，E=48）
+
+`apply_multigrid_coarse_dslash_wide` 的 `neighbor_view`/halo pack 路径
+同样在每个站点×方向调用 `std::getenv("KUPL_COARSE_HALO_DUMP")`；
+两处改为函数内静态缓存。同配置 CPU 基准（8³×16 粗格、E=48、
+8 rank×4 线程，作业 75779463）对照：
+
+| dtype | 外提前 | 外提后 | 变化 |
+|---|---:|---:|---:|
+| c64 | 84.793 ms | **82.511 ms** | **−2.7%** |
+| c128 | 102.325 ms | **93.444 ms** | **−8.7%** |
+
+H2 coarse 相位行原本已 PASS，本轮只会增大余量；判定记录不重算。

@@ -190,7 +190,11 @@ void LatticeSet<Real>::pack_coarse_direction(
     // Sender-side probe of the same face dump (2026-12-14): the pack
     // value of a face must equal what the peer's neighbor_view reads from
     // its recv face.  Same env gate as KUPL_COARSE_HALO_DUMP.
-    if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
+    // The dump switch is constant for the process; resolve it once instead
+    // of scanning the environment per packed face.
+    static const bool halo_dump =
+        std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr;
+    if (halo_dump && face < 2 &&
         (direction == 6 || direction == 7 || direction == 16)) {
       std::fprintf(stderr,
                    "HALO_PACK rank=%d dir=%d face=%lld site=(%d,%d,%d,%d) "
@@ -656,7 +660,10 @@ void LatticeSet<Real>::apply_multigrid_coarse_dslash_wide(
     const int direction = halo_direction(crossing);
     if (direction >= 0) {
       const int64_t face = coarse_face_index(direction, target, dims);
-      if (std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr && face < 2 &&
+      // Per-site neighbour resolution: cache the dump switch.
+      static const bool halo_dump =
+          std::getenv("KUPL_COARSE_HALO_DUMP") != nullptr;
+      if (halo_dump && face < 2 &&
           (direction == 6 || direction == 7 || direction == 16)) {
         const auto &halo = coarse_halo_recv_[direction];
         const std::size_t index =
