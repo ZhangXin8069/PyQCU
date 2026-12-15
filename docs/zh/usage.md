@@ -49,7 +49,7 @@ from pyqcu.solver import Krylov
 
 lat = (4, 4, 4, 8)
 mass, csw, phase = 0.1, 1.160920226, (1, 1, 1, -1)
-device = torch.device("cpu")                    # CUDA/DCU 用 "cuda:0"
+device = torch.device("cpu")                    # "cuda:0" for CUDA/DCU
 U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128, device=device)
 lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
 b = torch.randn((4, 3, *lat), dtype=torch.complex128, device=device)
