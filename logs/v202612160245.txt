@@ -1,0 +1,193 @@
+# 2026-12-16 02:45 A6b 闭合：KUPL null-vector builder 默认对齐 CUDA block-subspace
+# （block-subspace/1；RNG 对齐中性回退；L24/L32 cache + 生产行 PASS）
+
+## 0. 结论
+
+1. **A6b 已闭合（未完成项 3 → 2：F1、F6）**：KUPL C++ null-vector builder
+   默认从逐列 inverse iteration 改为 **CUDA `launch_multigrid_build_null_vectors`
+   语义的 block-subspace 轮数**：
+   - 随机 E 列；每轮逐列解 `S x = v`（`solve_compact_bistabcg`，同 `nv_tol` /
+     `KUPL_MG_NV_MAX_ITER`）；每轮结束后全部 E 列按 coarse block 做两遍 MGS
+     CGS2（in-place flat 布局），共 `nv_iters` 轮；最后一轮由 wrapper 的
+     `local_orthogonalize_cgs2_impl` 做 flat→blocked，与旧 pipeline 的
+     `lonv` 输出布局一致。`nv_iters == 0` 产生随机列并由 wrapper CGS2。
+   - `KUPL_NV_BUILDER` 取值：未设/空/`block` → `block-subspace/1`（默认）；
+     `inverse` → 旧逐列 inverse iteration `inverse-iteration/2`；
+     `legacy` → 历史 `v -= S^-1(S v)` 循环 `legacy-residual/1`；非法值报错。
+     每 rank 环境必须一致（`nv_builder_code_global()` 归约，分歧拒绝构建）。
+   - Python/cache identity：`NULL_VECTOR_BUILDER` 改为 `block-subspace/1`；
+     `INVERSE_NULL_VECTOR_BUILDER = inverse-iteration/2` 保留；
+     `TRANSITION_NULL_VECTOR_BUILDER = inverse-iteration/2` 供 transition-2+
+     Python Galerkin probe 显式声明（它仍是每向量一次 inverse iteration）；
+     `pyqcu/test/cache.py`、`pyqcu/tools/_legacy_mg_cache.py` 与 C++ 解析集合
+     同步为 `{"", "block", "inverse", "legacy"}`。
+2. **L24/L32 生产 cache 按新 revision 重建并验证 PASS**（最终库
+   `c8a76ba2…`，1 节点 8 task×4 CPU，t-boundary −1、c64、dof 12 20、mg4、
+   nv3/tol0.05、grid 2 2 2 1；复用 C2 halo1 裁剪）：
+   | 格点 | cache | status | manifest setup_seconds | null (s) | stencil (s) | timings 合计 (s) | Galerkin |
+   |---|---|---:|---:|---:|---:|---:|---:|
+   | L24 | `l24_block_nv3_cache.h5` | PASS | **485.921** | 377.527 | 102.817 | 483.677 | 1.333871e-6 |
+   | L32 | `l32_block_nv3_cache.h5` | PASS | **2177.036** | 1760.779 | 184.244 | 1953.160 | 1.330864e-6 |
+   - 其他分项（lonv_publish/lonv_patch/gauge_patch/asset_write/manifest）：
+     L24 0.329+1.071+1.591+0.318+0.024；L32 0.759+2.468+4.145+0.733+0.032。
+     L32 manifest 与 timings 差 223.876 s 为慢 rank barrier 等待（同 C2 记录
+     的口径）；L24 差 2.244 s。两 cache 均 `status=PASS`，Galerkin 通过。
+     （作业 75871627：L24 01:06:33–01:15:14、L32 01:15:14–01:52:06，
+     Elapsed 00:45:35，AllocCPUS 32。）
+3. **生产行验证 PASS**（2 节点 / 8 task×4 CPU，grid 2 2 2 1、c128 外层 +
+   mixed c64 + fine64、atol 5e-10、pre0/post6/ctol1e9、随机源 seed42、
+   `verify_status=0`）：
+   | 行 | cache / builder | 外层 it | wall (s) | 真残差 | 作业 / Elapsed |
+   |---|---|---:|---:|---:|---|
+   | L24 | block `l24_block_nv3_cache` | 54 | 27.605 | 3.820107e-10 | 75873212 / 00:05:08 |
+   | L24 | block（复跑） | 54 | 27.363 | 3.820130e-10 | 75873379 / 00:01:21 |
+   | L24 | inverse 旧 cache（`l24_nv3_tol5e2`） | 49 | 24.937 | 3.969596e-10 | 75873379 / 00:01:21 |
+   | L32 | block s1 | 61 | 104.005 | 3.858873e-10 | 75873212 / 00:05:08 |
+   | L32 | block s2 | 61 | 101.883 | 3.858367e-10 | 75873212 / 00:05:08 |
+   - L32 旧 inverse 生产参考（F5，`logs/v202612152156.txt`）：58 it、
+     105.900/103.085 s、3.132959/3.133020e-10；block 外层 +3 it 但 wall
+     104.005/101.883 s 与之相当（略快/噪声内）。
+   - L24 block 外层较旧 inverse cache 行 +5 it（+10.2%）、wall +2.4–2.7 s
+     （+9.7–10.7%）；这是对齐 CUDA block-subspace 语义后的已知性能代价，
+     未改变默认 (见 §0.4)。
+4. **当前库同 vintage 的 setup A/B（L24，修正旧对比口径）**：旧 inverse
+   缓存（`l24_nv3_tol5e2`，Dec 15 旧库/旧 halo2）的 setup 1585.947 s
+   （null 731.673 + stencil 848.192）与新 block 缓存不是同一 vintage，
+   不能直接相减。本批用最终库 `c8a76ba2…` + halo1 重新构建 L24
+   `KUPL_NV_BUILDER=inverse` nv3 cache（作业 75874251，Elapsed 00:10:19）：
+   - inverse：manifest setup_seconds **579.463 s**（timings 575.534 s =
+     null **471.032** + stencil 101.030 + 其他 3.472；
+     Galerkin 1.338239e-6，`inverse-iteration/2`，PASS）；
+   - block：manifest setup_seconds **485.921 s**（null 377.527 +
+     stencil 102.817 + 其他 3.333；Galerkin 1.333871e-6）。
+   - 同库对比：block setup **快 93.54 s（1.19×）**，其中 null-build
+     快 93.50 s（1.25×）；stencil 102.817 vs 101.030（+1.79 s，噪声级）。
+     因此保留 block 默认：既完成 A6b 语义对齐，也在单次端到端
+     （setup+solve：block 约 512 s vs inverse 约 604 s）上更快；
+     旧 inverse 缓存行仅作为 solve 侧历史对照保留。
+5. **用户选择的 RNG 对齐实验（block 初始列改 CUDA 风格 uniform）为中性/
+   未恢复，已回退**：
+   - 将 block builder 初始列改为 `(0,1)` uniform real/imag、每列
+     `seed + 10007*column`（CUDA `curand` 分布/种子公式意图），native 库
+     `a93a2019…`；重建 L24 block-uniform cache（作业 75873775，
+     Elapsed 00:08:23）：manifest setup_seconds **488.662 s**
+     （null 380.476 + stencil 101.872 + 其他 3.185，
+     Galerkin 1.338005e-6，PASS）。
+   - 同配置生产求解（作业 75873964，Elapsed 00:00:40）：**53 it /
+     26.846 s**、真残差 2.823076e-10、verify 0 PASS；相对 block-normal
+     （54 it / 27.363–27.605 s）仅 −1 it / −0.5–0.8 s，**未恢复到**
+     inverse 的 49 it / 24.937 s。
+   - 决定：**回退 uniform RNG**，恢复确定性 normal RNG（备份 native 库
+     `c8a76ba2…`，恢复后源码保留相同 normal RNG 路径），使已有
+     `block-subspace/1` L24/L32
+     缓存继续与最终源码匹配；**取消了排队中的 L32 uniform 重建作业
+     75874045**（1:41 时 CANCELLED+，未发布 cache，节约 1 节点×8 task×
+     4 CPU 约 36 分钟预算），并删除 uniform `.d` 与生产解 `.h5` 释放
+     约 1.15 GB。保留小体积日志/JSON 记录本负结果。
+   - 结论：A6b 结构语义（block rounds + 局部 CGS2）已与 CUDA 一致；
+     RNG 序列/分布仍为 KUPL 确定性 normal（非 CUDA curand 序列），
+     本实验证明强行改 uniform 不改善生产迭代；cache revision 仍为
+     `block-subspace/1`，不引入未验证的额外 revision。
+
+## 1. 改动清单与复现
+
+- C++：
+  - `cpp/kupl/qcu/src/lattice_solver.cpp`：新增 `kNvBuilderBlock` /
+    `kNvBuilderRevisionBlock` / `kNvBuilderBlockCode=2`；
+    `nv_builder_code_global()` 归约并返回 code；`nv_builder_spelling()` /
+    `nv_builder_revision()`；block 分支（随机列、rounds、每列
+    `solve_compact_bistabcg`、轮间 `local_orthogonalize_cgs2_in_place`）；
+    `multigrid_build_null_vectors` 签名增加 coarse dims
+    `Xc,Yc,Zc,Tc` 并校验 `Xf%Xc` 等；删除不用的
+    `nv_builder_legacy` 包装（编译无 unused warning）。
+  - `cpp/kupl/qcu/include/kupl/lattice_set.h` 与
+    `cpp/kupl/qcu/src/apply_multigrid.cpp`：同步虚函数/override 签名与
+    两处 c64/c128 调用，传入 `Xc,Yc,Zc,Tc`。
+- Python：
+  - `pyqcu/tools/_legacy_mg_cache.py`、`pyqcu/test/cache.py`：
+    `BLOCK_NULL_VECTOR_BUILDER="block-subspace/1"`、
+    `INVERSE_NULL_VECTOR_BUILDER="inverse-iteration/2"`、
+    `NULL_VECTOR_BUILDER` 默认 block、
+    `TRANSITION_NULL_VECTOR_BUILDER=inverse-iteration/2`；
+    `null_vector_builder()` 解析 `{"", "block", "inverse", "legacy"}`。
+  - `pyqcu/testing/simple/mg_transition.py`、
+    `pyqcu/testing/simple/mpi/solve_case.py`：transition-2+ 显式使用
+    `TRANSITION_NULL_VECTOR_BUILDER`（transition-1 仍不声明 builder，
+    由 C++ 开关/缓存 manifest 规则处理）。
+  - `pyqcu/test/native.py`：`_load_ranked_mg_assets` 对 transition>1
+    期望 `TRANSITION_NULL_VECTOR_BUILDER`；transition1 走
+    `_expected_nv_builder()`。
+  - `pyqcu/testing/python/test_pyqcu_test_mg_guards.py`：默认/显式
+    block/inverse/legacy 解析与 identity hash 守卫更新（新增
+    `test_the_builder_switch_defaults_to_block_subspace`，
+    accept 集合扩展）。
+- 复现：
+  ```bash
+  # 最终库（native 生产测量用 c8a76ba2…；generic CTest 库 8b070ce7…）
+  # L24/L32 block cache（作业脚本 $B/a6b_prod_cache_build.sbatch）：
+  #   --lat 24/32 ... --nv-iters 3 --nv-tol 0.05 --dtype c64 --max-iter 1 \
+  #   --write-coarse-cache $A/{l24,l32}_block_nv3_cache.h5
+  # L24 当前库 inverse 对照（$B/a6b_l24_inverse_current.sbatch）：
+  #   KUPL_NV_BUILDER=inverse ... --write-coarse-cache \
+  #   $A/l24_inverse_nv3_current_cache.h5
+  # 生产行（$B/a6b_prod_validate.sbatch、$B/a6b_l24_ab.sbatch）：
+  #   2 节点 8 task×4 CPU、grid 2 2 2 1、c128 + mixed c64 + fine64、nv3、
+  #   pre0/post6/ctol1e9、atol5e-10、随机源 seed42、--coarse-cache ...
+  # 快速门（$B/a6b_quick_gate.sbatch）：
+  #   python -m pyqcu.test --quick --json $B/a6b_quick_gate.json
+  ```
+- 资源（本 A6b 批，作业数 ≤2 并发；全部脚本 `ulimit -c 0`；无残留）：
+  | 作业 | 名称 | Elapsed | AllocCPUS | State |
+  |---|---|---:|---:|---|
+  | 75871429 | a6b-l8-test | 00:00:25 | 32 | COMPLETED |
+  | 75871627 | a6b-prod-cache | 00:45:35 | 32 | COMPLETED |
+  | 75873193 | a6b-prod-valid（参数错误重投） | 00:00:36 | 32 | COMPLETED |
+  | 75873212 | a6b-prod-valid | 00:05:08 | 32 | COMPLETED |
+  | 75873379 | a6b-l24-ab | 00:01:21 | 32 | COMPLETED |
+  | 75873554 | a6b-l24-tune | 00:03:12 | 32 | COMPLETED |
+  | 75873775 | a6b-l24-unif | 00:08:23 | 32 | COMPLETED |
+  | 75873964 | a6b-l24-uprod | 00:00:40 | 32 | COMPLETED |
+  | 75874045 | a6b-l32-unif | 00:01:41 | 32 | CANCELLED+（主动取消） |
+  | 75874251 | a6b-l24-inv-cur | 00:10:19 | 32 | COMPLETED |
+  | 75874615 | a6b-quick-gate | 00:03:08 | 4 | COMPLETED |
+  - 本批调度作业总计（含取消）约 80 分钟机时墙钟，全部在单节点 CPU
+    32 核配额内（quick gate 4 核 3:08）；登录节点另有全量 QUDA 构建
+    （`QUDA_BUILD_JOBS=2`，受个人 cgroup 2 CPU / 4 GB 限制，见单独
+    日志），未在登录节点并行跑重负载测试；额外修复：取消 L32 uniform
+    重建、删除 1.17 GB 临时数据（uniform 缓存 + inverse 对照缓存）。
+- 正确性门：
+  - CTest 针对通用库 `8b070ce7…`：`mg_arithmetic` 0.03 s、
+    `pure_kupl_contract` 27.91 s、`abi_surface` 0.36 s、
+    `python_failure_modes` 24.89 s → 4/4 PASS（53.26 s）；
+    `python_legacy_mg_1rank` 7.06 s、`python_legacy_mg_2rank` 4.49 s、
+    `python_legacy_mg_t_only_2rank` 7.08 s PASS；
+    `python_legacy_mg_4rank` 在登录节点因 OpenMPI/PRRTE 可用 slot=2
+    无法启动 4 rank（环境限制，非代码失败，未提交额外作业）。
+  - `pytest -q pyqcu/testing/python/test_pyqcu_test_mg_guards.py
+    pyqcu/testing/python/test_mg_cache_reuse.py -k 'not negative_nu_pre'`：
+    **49 passed, 2 skipped, 1 deselected**（2.88 s；deselected 为既有
+    A5b `-1` 哨兵相关已知测试，与 A6b 无关）。
+  - 正式快速门 `python -m pyqcu.test --quick`（作业 75874615，
+    Elapsed 00:03:08，AllocCPUS 4）：**30 cases, 30 pass, 0 skip,
+    0 fail, 0 error, 0 timeout, 182.45 s (c64, 8x8x8x16),
+    overall PASS**；JSON `$B/a6b_quick_gate.json`。
+
+## 2. 任务书/文档/skills 同步
+
+- `logs/v20261215.txt`：§7.0 移除 A6b（3 → 2：F1、F6）；§5/§7.1 A 段
+  记录 block builder 默认、RNG 负结果与 L24/L32 验证；日志索引追加本文件。
+- `docs/kupl_vs_cuda_algorithms_20261114.md`：§null vector 对比行改为
+  A6b 默认 block-subspace + inverse/legacy 选项；A6 对照段记录 A6b 闭合。
+- `skills/pyqcu-kupl/SKILL.md`：A6 语义段更新为 A6b 闭合/默认
+  `block-subspace/1`/inverse 可回退/生产 cache 重建；历史细节追加到
+  `skills/pyqcu-kupl/references/history-sections-2026.md`。
+- 代码注释：`pyqcu/tools/_legacy_mg_cache.py`、`pyqcu/test/cache.py`、
+  `mg_transition.py`、`pyqcu/test/native.py` 中 builder revision 语义与
+  transition-2+ 显式 inverse 说明同步。
+- 监控器：cron `e5f0ac25` 保持运行（任务书仍为 `logs/v20261215.txt`），
+  未停止/未改期。
+
+## 3. 新增日志（本文件）
+
+- 本日志记录 A6b 闭合、RNG 对齐负结果、当前库 inverse 对照口径修正、
+  L24/L32 生产行与测试门；QUDA 满血构建在登录节点后台进行（单独记录）。

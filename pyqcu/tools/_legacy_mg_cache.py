@@ -45,11 +45,17 @@ LEGACY_MG_ASSET_COARSE_AXES = {
 }
 #: Revision of the null-vector builder that produced an artifact.  It is part of
 #: the identity because the algorithm, not its inputs, decides what the coarse
-#: basis contains.  Only the backends that HAVE been changed may claim it:
-#: KUPL's builder has been a real inverse iteration since 0c4b62a6 (97508c6a
-#: only added the per-pass renormalisation), while CUDA's is still
-#: `v -= S^-1(S v)`, so a CUDA artifact must keep the sentinel.
-NULL_VECTOR_BUILDER = "inverse-iteration/2"
+#: basis contains.  KUPL defaults to CUDA-aligned block-subspace rounds
+#: (``block-subspace/1``, A6b); ``inverse-iteration/2`` (real per-pass inverse
+#: iteration, selectable with ``KUPL_NV_BUILDER=inverse``) and
+#: ``legacy-residual/1`` (the historical ``v -= S^-1(S v)`` loop) remain
+#: first-class measurable revisions.  Only a builder that actually ran may claim
+#: the revision, so artifacts from another loop never satisfy the identity.
+BLOCK_NULL_VECTOR_BUILDER = "block-subspace/1"
+INVERSE_NULL_VECTOR_BUILDER = "inverse-iteration/2"
+NULL_VECTOR_BUILDER = BLOCK_NULL_VECTOR_BUILDER
+#: Transition-2+ Python inverse-iteration/Galerkin probe builder revision.
+TRANSITION_NULL_VECTOR_BUILDER = INVERSE_NULL_VECTOR_BUILDER
 #: Revision of the historical ``v -= S^-1(S v)`` loop, which stores the inner
 #: solver's residual instead of a near-null vector.  Selected with
 #: ``KUPL_NV_BUILDER=legacy``; see :func:`null_vector_builder`.
@@ -421,9 +427,10 @@ def null_vector_builder(environ: Mapping[str, str] | None = None) -> str:
     """Return the revision the C++ null-vector builder records right now.
 
     ``KUPL_NV_BUILDER=legacy`` selects the historical ``v -= S^-1(S v)`` loop,
-    anything else (unset, empty, ``inverse``) selects the current inverse
-    iteration, and an unrecognised value raises instead of falling back: a typo
-    that silently picked one of the two would make an old-basis and a new-basis
+    ``inverse`` selects the old per-pass inverse iteration, and unset/empty
+    (or ``block``) selects the CUDA-aligned block-subspace rounds; an
+    unrecognised value raises instead of falling back: a typo
+    that silently picked one of the choices would make an old-basis and a new-basis
     arm identical without any visible error.  ``pyqcu.test.cache`` carries the
     same three constants and the same rule; a guard test asserts they agree.
     """
@@ -432,13 +439,15 @@ def null_vector_builder(environ: Mapping[str, str] | None = None) -> str:
     # Exact spellings only: the C++ parser (lattice_solver.cpp
     # nv_builder_code) is exact, so anything more permissive here could make
     # the manifest claim a builder the library then refuses to run.
-    if raw == "" or raw == "inverse":
+    if raw == "" or raw == "block":
         return NULL_VECTOR_BUILDER
+    if raw == "inverse":
+        return INVERSE_NULL_VECTOR_BUILDER
     if raw == "legacy":
         return LEGACY_NULL_VECTOR_BUILDER
     raise ValueError(
-        f"{NULL_VECTOR_BUILDER_ENVIRONMENT} must be 'legacy' or 'inverse' "
-        f"(unset means 'inverse'), got {raw!r}")
+        f"{NULL_VECTOR_BUILDER_ENVIRONMENT} must be 'block', 'inverse' or 'legacy' "
+        f"(unset means 'block'), got {raw!r}")
 
 
 def legacy_mg_cache_identity(**values: Any) -> dict[str, Any]:

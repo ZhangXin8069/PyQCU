@@ -70,7 +70,8 @@ public:
       void *flat_out, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
       const void *clover_odd_inv, int E, int e, int Xf, int Yf, int Zf,
-      int Tf, int nv_iters, uint64_t seed, double nv_tol) = 0;
+      int Tf, int Xc, int Yc, int Zc, int Tc, int nv_iters, uint64_t seed,
+      double nv_tol) = 0;
   virtual void multigrid_build_stencil_local(
       void *sitting, void *hop_nn, void *hop_diag, const void *null_vectors,
       const void *gauge, const void *clover_even, const void *clover_odd,
@@ -161,7 +162,8 @@ public:
       void *flat_out, const void *gauge, const void *clover_even,
       const void *clover_odd, const void *clover_even_inv,
       const void *clover_odd_inv, int E, int e, int Xf, int Yf, int Zf,
-      int Tf, int nv_iters, uint64_t seed, double nv_tol) override;
+      int Tf, int Xc, int Yc, int Zc, int Tc, int nv_iters, uint64_t seed,
+      double nv_tol) override;
   void multigrid_build_stencil_local(
       void *sitting, void *hop_nn, void *hop_diag, const void *null_vectors,
       const void *gauge, const void *clover_even, const void *clover_odd,

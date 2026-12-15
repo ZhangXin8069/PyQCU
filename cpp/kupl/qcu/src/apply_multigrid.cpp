@@ -254,7 +254,7 @@ int applyMultigridBuildNullVectorsQcu(
               kupl::qcu::api::pointer(_clover_odd),
               kupl::qcu::api::pointer(_clover_even_inv),
               kupl::qcu::api::pointer(_clover_odd_inv), E, e, Xf, Yf, Zf, Tf,
-              nv_iters, seed, nv_tol);
+              Xc, Yc, Zc, Tc, nv_iters, seed, nv_tol);
           status = local_orthogonalize_cgs2_impl<float>(
               flat.data(), kupl::qcu::api::mutable_pointer(_blocked_out), E, e,
               Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
@@ -267,7 +267,7 @@ int applyMultigridBuildNullVectorsQcu(
               kupl::qcu::api::pointer(_clover_odd),
               kupl::qcu::api::pointer(_clover_even_inv),
               kupl::qcu::api::pointer(_clover_odd_inv), E, e, Xf, Yf, Zf, Tf,
-              nv_iters, seed, nv_tol);
+              Xc, Yc, Zc, Tc, nv_iters, seed, nv_tol);
           status = local_orthogonalize_cgs2_impl<double>(
               flat.data(), kupl::qcu::api::mutable_pointer(_blocked_out), E, e,
               Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);

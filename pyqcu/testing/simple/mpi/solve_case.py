@@ -32,6 +32,7 @@ from pyqcu.tools._legacy_mg_cache import (
     legacy_mg_cache_shapes,
     legacy_mg_geometry,
     logical_array_sha256,
+    TRANSITION_NULL_VECTOR_BUILDER,
     null_vector_builder,
     read_legacy_mg_ranked_manifest,
     validate_legacy_mg_cache,
@@ -633,7 +634,7 @@ def _transition_identity(args, case: dict[str, Any],
         args, case, lattice=entry["root_lattice"],
         dof=[entry["parent_e"], entry["child_e"]],
         nv_iters=int(getattr(args, "transition_nv_rounds", 1)),
-        nv_builder=null_vector_builder())
+        nv_builder=TRANSITION_NULL_VECTOR_BUILDER)
 
 
 def _finest_cache_path(args, case: dict[str, Any]) -> Path:

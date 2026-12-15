@@ -66,7 +66,7 @@ import numpy as np
 
 from pyqcu.tools._legacy_mg_cache import (
     LEGACY_MG_ASSET_NAMES,
-    NULL_VECTOR_BUILDER,
+    TRANSITION_NULL_VECTOR_BUILDER,
     build_legacy_mg_ranked_cache_manifest,
     cache_manifest_path,
     canonical_dtype,
@@ -618,9 +618,11 @@ def transition_identity(
         "mg_grid": [int(value) for value in geometry["block"]],
         "nv_iters": int(nv_iters),
         "seed": int(seed),
-        # A python inverse iteration is a real inverse iteration; it is the
-        # same revision the KUPL C++ builder declares.
-        "nv_builder": NULL_VECTOR_BUILDER,
+        # The Python transition-2+ Galerkin probe still runs one Python inverse
+        # iteration per vector, so it claims inverse-iteration/2 explicitly; the
+        # KUPL C++ default builder is block-subspace/1 (A6b), so this identity
+        # must not inherit the default constant.
+        "nv_builder": TRANSITION_NULL_VECTOR_BUILDER,
         # The transition operator lives in the parent's gauge and boundary
         # conditions, so the root must claim the parent's phase; defaulting to
         # the periodic word made a t-antiperiodic chain rebuild forever

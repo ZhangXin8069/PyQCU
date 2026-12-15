@@ -220,7 +220,7 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 | 粗算子 | 33 点 stencil（sitting + 8 近邻 + 24 对角）；宽版按 512-site tile 预解码 32 邻居（`src/lattice_multigrid.cpp:508-708`） | 同样 33 点；setup 用 batched local stencil（逐 coarse 中心、逐 probe 调完整 Wilson 核，`src/multigrid.cu:2576-2818`） |
 | 混合精度 | 支持 two-level c128/c64 `--mixed-coarse`（CUDA `PYQCU_MG_COARSE_C64` 对应）+ `PYQCU_MG_FINE64=1` c64 fine mirror（含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退）；限制同 CUDA | legacy 支持 float↔double restrict/prolong（`src/multigrid.cu:2107-2130`） |
 | 其它模式 | 接受 FGMRES/Chebyshev/CA-GCR/W-F-K/BiCGStabL/mu_post；仅拒绝 CG(256)，互斥规则同 CUDA（`mg_kupl_rejected_mode_bits()`） | 全部保留（CG 两端弃用） |
-| null vector | 逐列 inverse iteration（每列独立、每 pass 归一化、5 次确定性重试）+ 块 CGS2（`src/lattice_solver.cpp:1413-1965`、`src/apply_multigrid.cpp:14-132`）；`nv_iters` = 每列 passes，`nv_iters=0` 为预填列 injection；cache revision `inverse-iteration/2` | 随机 E 列 → block subspace iteration：每轮每列解一次 `S x = v`（`nv_tol`），然后全部 E 列做块 CGS2/extract，共 `nv_iters` 轮；`nv_iters=0` 随机列直接 CGS2（`src/multigrid.cu:2984-3240`、`src/multigrid.cu:104-240`）；CGS2 两遍 MGS/阈值与 KUPL 相同，但 `nv_iters` 轮语义不同（见 `logs/v202612151836.txt` §1.4） |
+| null vector | **2026-12-16 A6b 起默认 CUDA 对齐 block-subspace**：随机 E 列 → 每轮逐列解 `S x = v`（`nv_tol`）→ 全部 E 列按 coarse block 局部 CGS2（两遍 MGS），共 `nv_iters` 轮；最后一轮由 wrapper CGS2 转 blocked（`src/lattice_solver.cpp:1730-1805`）；`nv_iters=0` 随机列直接 CGS2；cache revision `block-subspace/1`。旧逐列 inverse iteration（每 pass 归一化、5 次确定性重试）保留为 `KUPL_NV_BUILDER=inverse`（`inverse-iteration/2`），历史 `legacy-residual/1` 保留 | 随机 E 列 → block subspace iteration：每轮每列解一次 `S x = v`（`nv_tol`），然后全部 E 列做块 CGS2/extract，共 `nv_iters` 轮；`nv_iters=0` 随机列直接 CGS2（`src/multigrid.cu:2984-3240`、`src/multigrid.cu:104-240`）；CGS2 两遍 MGS/阈值与 KUPL 相同（`logs/v202612151836.txt` §1.4；A6b 实现/验证见 `logs/v202612160245.txt`） |
 
 **2026-12-15 A6 逐项语义对照（`logs/v202612151836.txt`）**：
 MR 平滑定义/alpha 守卫/mu_pre/post 解码、块 CGS2 两遍 MGS 与阈值、
@@ -229,9 +229,11 @@ CA-GCR 块维（两端均为 4，`lattice_clover_multigrid.h:6832` vs
 `restart>0`。已对齐：**A6a 已于 2026-12-15 18:48 对齐闭合**（`logs/v202612151848.txt`）：
 KUPL hierarchy 仅由 `levels>1` 决定，`restart<=0` 默认 3，忽略
 `_MG_USE_DEFLATE_`（与 CUDA FGMRES/CA-GCR/BiCGStabL 相同），驱动在
-restart=0 时仍下发 levels=1 保留 BiCGStab 路线；仅剩 ② null-vector 的
-`nv_iters` 语义：CUDA 为 block-subspace 轮数、KUPL 为逐列 inverse-iteration
-passes（A6b，对齐需 bump builder revision 并重建生产 cache）。
+restart=0 时仍下发 levels=1 保留 BiCGStab 路线。**A6b 已于 2026-12-16
+对齐闭合**：KUPL null-vector builder 默认改为 block-subspace 轮数语义
+（`block-subspace/1`），旧逐列 inverse iteration 保留为
+`KUPL_NV_BUILDER=inverse`（`inverse-iteration/2`）；L24/L32 生产
+cache 已按新 revision 重建并验证（`logs/v202612160245.txt`）。
 
 **为什么 KUPL 砍掉一半菜单**：CPU 每次迭代的固定开销（归约、线程唤醒）高，
 W/F/K、GCR、CA-GCR 的额外 dslash 调用在低算力平台上通常不划算；KUPL 的选择是
@@ -345,6 +347,26 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   L32 882.204 ≤1079.375 s（c128 4-DCU）且 ≤5138.94 s（c64 mg2）；
   **C2 已按 R_hw 口径闭合**（未完成项 4→3）；绝对墙钟相对 CUDA setup
   仍为 2.87–0.92× / 6.42–1.74×，L32 null 616.943 s（70%）仍占主。
+- **A6b 闭合：KUPL null-vector builder 默认对齐 CUDA block-subspace
+  （2026-12-16，`logs/v202612160245.txt`）**：默认 `block-subspace/1`
+  （随机 E 列 → 每轮逐列解 `S x = v`（nv_tol）→ 每 coarse block 两遍
+  MGS CGS2，共 `nv_iters` 轮；最终 wrapper CGS2 转 blocked）；
+  `KUPL_NV_BUILDER=inverse` 保留旧逐列 inverse iteration
+  `inverse-iteration/2`，`legacy` 保留 `legacy-residual/1`；
+  transition-2+ Python probe 显式记录 `inverse-iteration/2`。最终库
+  `c8a76ba2…` 重建 L24/L32 block nv3 生产 cache PASS：
+  manifest `setup_seconds` **485.921 / 2177.036 s**
+  （null 377.527 / 1760.779 + stencil 102.817 / 184.244；Galerkin
+  1.3339e-6 / 1.3309e-6）；生产行 PASS：L24 54 it /
+  27.605、27.363 s（真残差 3.8201e-10）、L32 61 it / 104.005、
+  101.883 s（3.8589e-10 / 3.8584e-10），verify 0。同库 L24 inverse
+  对照 setup **579.463 s**（null 471.032 + stencil 101.030），block
+  setup 快 93.54 s（1.19×）；solve 侧 L24 block 比旧 inverse cache 行
+  49 it/24.937 s 多 5 it/+2.4–2.7 s，L32 与 F5 inverse 行 wall 相当。
+  CUDA-style uniform 初始列 RNG 对齐实验仅 53 it/26.846 s（−1 it），
+  未恢复 inverse，已回退并取消 L32 uniform 重建；CTest 4/4 + legacy
+  MG 1/2rank/t_only PASS、pytest 49 passed、`pyqcu.test --quick`
+  30/30 PASS（182.45 s）。未完成项 3→2（F1、F6）。
 - KUPL L32 多节点生产行（F5，`logs/v202612152156.txt`）：自建 L32
   c64 nv3 KUPL cache（setup 4100.896 s，null 2373.125 s + stencil
   1698.842 s，Galerkin 1.3309e-6），2 节点 / 8 task × 4 CPU、grid

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cerrno>
 #include <cstdint>
+#include <atomic>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -85,40 +86,59 @@ bool env_enabled(const char *name) {
 // 51..57 are kVerbose/kSeed/_TEST_IN_CPU_/kMgUseOuterMode/kMgUseDeflate/kMgMuPre/
 // kUseInitialGuess, and backend.cpp:36,69 copy exactly 58 entries.
 //
-//   KUPL_NV_BUILDER   unset/empty -> "inverse" (HEAD behaviour, bit-identical)
-//                     "inverse"   -> v <- S^-1 v, renormalised per pass
-//                     "legacy"    -> v -= S^-1(S v), no renormalisation
+//   KUPL_NV_BUILDER   unset/empty -> "block" (CUDA-aligned block-subspace rounds)
+//                     "block"     -> E columns random, each round solve S x=v for
+//                                    all columns then local block CGS2, nv_iters
+//                                    rounds (CUDA launch_multigrid_build_null_vectors)
+//                     "inverse"   -> v <- S^-1 v, renormalised per pass (old KUPL)
+//                     "legacy"    -> v -= S^-1(S v), no renormalisation (historical)
 //                     anything else -> error, never a silent fallback
 //
 // The revision string is what the cache identity records, from the SAME
 // environment variable on the Python side (pyqcu/test/cache.py
 // null_vector_builder(), pyqcu/tools/_legacy_mg_cache.py), so an artifact built
 // by one loop cannot satisfy a case that asks for the other.  The value must be
-// identical on every rank: nv_builder_legacy() reduces it over MPI_COMM_WORLD
-// and refuses to build rather than normalise two different bases into one
-// artifact.  Under KUPL_MG_DEBUG=1 rank 0 prints the effective choice and its
-// revision, so a run proves which loop produced the basis it used instead of
-// trusting the flag.
+// identical on every rank: nv_builder_code_global() reduces it over
+// MPI_COMM_WORLD and refuses to build rather than normalise two different bases
+// into one artifact.  Under KUPL_MG_DEBUG=1 rank 0 prints the effective choice
+// and its revision, so a run proves which loop produced the basis it used
+// instead of trusting the flag.
 constexpr const char *kNvBuilderEnv = "KUPL_NV_BUILDER";
+constexpr const char *kNvBuilderBlock = "block";
 constexpr const char *kNvBuilderInverse = "inverse";
 constexpr const char *kNvBuilderLegacy = "legacy";
+constexpr const char *kNvBuilderRevisionBlock = "block-subspace/1";
 constexpr const char *kNvBuilderRevisionInverse = "inverse-iteration/2";
 constexpr const char *kNvBuilderRevisionLegacy = "legacy-residual/1";
 
-// The switch as this rank read it, with no MPI: 0 is the inverse iteration
-// (unset/empty or "inverse", the HEAD behaviour), 1 is "legacy".  The parse is
-// separated from the reduction below so the collectives stay in one place.
+// The switch as this rank read it, with no MPI: 0 inverse, 1 legacy,
+// 2 block-subspace (default; CUDA-aligned nv_iters rounds).
 constexpr int kNvBuilderInverseCode = 0;
 constexpr int kNvBuilderLegacyCode = 1;
+constexpr int kNvBuilderBlockCode = 2;
 
 const char *nv_builder_spelling(int code) {
+  if (code == kNvBuilderBlockCode) {
+    return kNvBuilderBlock;
+  }
   return code == kNvBuilderLegacyCode ? kNvBuilderLegacy : kNvBuilderInverse;
+}
+
+const char *nv_builder_revision(int code) {
+  if (code == kNvBuilderBlockCode) {
+    return kNvBuilderRevisionBlock;
+  }
+  return code == kNvBuilderLegacyCode ? kNvBuilderRevisionLegacy
+                                      : kNvBuilderRevisionInverse;
 }
 
 int nv_builder_code() {
   const char *value = std::getenv(kNvBuilderEnv);
   if (value == nullptr || *value == '\0') {
-    return kNvBuilderInverseCode;
+    return kNvBuilderBlockCode;
+  }
+  if (std::strcmp(value, kNvBuilderBlock) == 0) {
+    return kNvBuilderBlockCode;
   }
   if (std::strcmp(value, kNvBuilderLegacy) == 0) {
     return kNvBuilderLegacyCode;
@@ -127,8 +147,8 @@ int nv_builder_code() {
     return kNvBuilderInverseCode;
   }
   throw std::runtime_error(
-      "KUPL_NV_BUILDER must be \"legacy\" or \"inverse\" (unset means "
-      "\"inverse\"); refusing to guess which basis to build");
+      "KUPL_NV_BUILDER must be \"block\", \"inverse\" or \"legacy\" "
+      "(unset means \"block\"); refusing to guess which basis to build");
 }
 
 // A rank that reads a different switch than its peers builds a different basis,
@@ -139,7 +159,7 @@ int nv_builder_code() {
 // private one-rank communicator (an overlap patch built as a serial LatticeSet
 // while MPI_COMM_WORLD is bigger), where entering MPI_COMM_WORLD would be a
 // collective no other rank joins.
-bool nv_builder_legacy(int lattice_size) {
+int nv_builder_code_global(int lattice_size) {
   const int local = nv_builder_code();
   int world_size = 1;
   MPI_Comm_size(MPI_COMM_WORLD, &world_size);
@@ -149,7 +169,7 @@ bool nv_builder_legacy(int lattice_size) {
     MPI_Allreduce(&mine, &seen, 1, MPI_INT, MPI_BOR, MPI_COMM_WORLD);
     if (seen != mine) {
       std::string witnessed;
-      for (int code = kNvBuilderInverseCode; code <= kNvBuilderLegacyCode;
+      for (int code = kNvBuilderInverseCode; code <= kNvBuilderBlockCode;
            ++code) {
         if ((seen & (1 << code)) == 0) {
           continue;
@@ -166,7 +186,128 @@ bool nv_builder_legacy(int lattice_size) {
           "artifact");
     }
   }
-  return local == kNvBuilderLegacyCode;
+  return local;
+}
+
+// In-place per-coarse-block two-pass MGS used by the block-subspace null-vector
+// rounds.  Identical arithmetic and index order to
+// local_orthogonalize_cgs2_impl() in apply_multigrid.cpp, which is still the
+// final flat->blocked conversion after the last round; intermediate rounds need
+// the orthonormal columns back in the flat [column][e][x][y][z][t] layout.
+template <typename Real>
+void local_orthogonalize_cgs2_in_place(
+    Complex<Real> *flat, int E, int e, int Xf, int Yf, int Zf, int Tf,
+    int Xc, int Yc, int Zc, int Tc) {
+  if (flat == nullptr || E <= 0 || e <= 0 || Xf <= 0 || Yf <= 0 || Zf <= 0 ||
+      Tf <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 || Xf % Xc ||
+      Yf % Yc || Zf % Zc || Tf % Tc) {
+    throw std::invalid_argument("invalid block-subspace CGS2 geometry");
+  }
+  const int bx = Xf / Xc;
+  const int by = Yf / Yc;
+  const int bz = Zf / Zc;
+  const int bt = Tf / Tc;
+  const int local_dim = e * bx * by * bz * bt;
+  if (E > local_dim) {
+    throw std::runtime_error(
+        "block-subspace null-vector E exceeds local coarse block dimension");
+  }
+  const int n_blocks = Xc * Yc * Zc * Tc;
+  auto block_coord = [&](int block) {
+    std::array<int, 4> coordinate{};
+    coordinate[3] = block % Tc;
+    block /= Tc;
+    coordinate[2] = block % Zc;
+    block /= Zc;
+    coordinate[1] = block % Yc;
+    coordinate[0] = block / Yc;
+    return coordinate;
+  };
+  auto local_coord = [&](int local) {
+    std::array<int, 5> coordinate{};
+    coordinate[4] = local % bt;
+    local /= bt;
+    coordinate[3] = local % bz;
+    local /= bz;
+    coordinate[2] = local % by;
+    local /= by;
+    coordinate[1] = local % bx;
+    coordinate[0] = local / bx;
+    return coordinate;
+  };
+  auto flat_index = [&](int vector, int block, int local) {
+    const auto block_xyz = block_coord(block);
+    const auto local_exyzt = local_coord(local);
+    std::size_t index = static_cast<std::size_t>(vector);
+    index = index * e + local_exyzt[0];
+    index = index * Xf + (block_xyz[0] * bx + local_exyzt[1]);
+    index = index * Yf + (block_xyz[1] * by + local_exyzt[2]);
+    index = index * Zf + (block_xyz[2] * bz + local_exyzt[3]);
+    return index * Tf + (block_xyz[3] * bt + local_exyzt[4]);
+  };
+  std::atomic<int> failed{0};
+  const Real threshold =
+      std::numeric_limits<Real>::epsilon() *
+      static_cast<Real>(local_dim > E ? local_dim : E);
+#pragma omp parallel
+  {
+    std::vector<Complex<Real>> work(static_cast<std::size_t>(local_dim));
+    std::vector<Complex<Real>> orthonormal(
+        static_cast<std::size_t>(E) * local_dim);
+#pragma omp for schedule(static)
+    for (int block = 0; block < n_blocks; ++block) {
+      for (int column = 0; column < E; ++column) {
+        for (int local = 0; local < local_dim; ++local) {
+          work[static_cast<std::size_t>(local)] =
+              flat[flat_index(column, block, local)];
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+          for (int previous = 0; previous < column; ++previous) {
+            Complex<Real> coefficient(0, 0);
+            for (int local = 0; local < local_dim; ++local) {
+              coefficient += std::conj(
+                  orthonormal[static_cast<std::size_t>(previous) * local_dim +
+                              local]) *
+                  work[static_cast<std::size_t>(local)];
+            }
+            for (int local = 0; local < local_dim; ++local) {
+              work[static_cast<std::size_t>(local)] -=
+                  coefficient *
+                  orthonormal[static_cast<std::size_t>(previous) * local_dim +
+                              local];
+            }
+          }
+        }
+        Real norm2 = 0;
+        for (const auto &value : work) {
+          norm2 += std::norm(value);
+        }
+        if (!std::isfinite(norm2) || norm2 <= threshold * threshold) {
+          failed.store(1);
+          for (int local = 0; local < local_dim; ++local) {
+            orthonormal[static_cast<std::size_t>(column) * local_dim + local] =
+                Complex<Real>(0, 0);
+          }
+          continue;
+        }
+        const Real norm = std::sqrt(norm2);
+        for (int local = 0; local < local_dim; ++local) {
+          orthonormal[static_cast<std::size_t>(column) * local_dim + local] =
+              work[static_cast<std::size_t>(local)] / norm;
+        }
+      }
+      for (int column = 0; column < E; ++column) {
+        for (int local = 0; local < local_dim; ++local) {
+          flat[flat_index(column, block, local)] =
+              orthonormal[static_cast<std::size_t>(column) * local_dim + local];
+        }
+      }
+    }
+  }
+  if (failed.load() != 0) {
+    throw std::runtime_error(
+        "block-subspace local orthogonalization lost a column norm");
+  }
 }
 
 template <typename Real>
@@ -1414,7 +1555,8 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     void *flat_out, const void *gauge, const void *clover_even,
     const void *clover_odd, const void *clover_even_inv,
     const void *clover_odd_inv, int E, int e, int Xf, int Yf, int Zf, int Tf,
-    int nv_iters, uint64_t seed, double nv_tol) {
+    int Xc, int Yc, int Zc, int Tc, int nv_iters, uint64_t seed,
+    double nv_tol) {
   using C = Complex<Real>;
   if (flat_out == nullptr || gauge == nullptr || clover_even == nullptr ||
       clover_odd == nullptr || clover_even_inv == nullptr ||
@@ -1422,7 +1564,9 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     throw std::runtime_error("null-vector setup received a null pointer");
   }
   if (E <= 0 || e != kVectorSize || Xf <= 0 || Yf <= 0 || Zf <= 0 ||
-      Tf <= 0 || Xf != geometry_.local[0] || Yf != geometry_.local[1] ||
+      Tf <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 ||
+      Xf % Xc || Yf % Yc || Zf % Zc || Tf % Tc ||
+      Xf != geometry_.local[0] || Yf != geometry_.local[1] ||
       Zf != geometry_.local[2] || Tf != geometry_.local[3] / 2 ||
       nv_iters < 0 || !(nv_tol > 0.0) || !std::isfinite(nv_tol)) {
     throw std::invalid_argument(
@@ -1462,10 +1606,12 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
       std::getenv("PYQCU_MG_BUILD_PROGRESS") != nullptr;
   const auto progress_start = std::chrono::steady_clock::now();
   // Decided once, before the first column, and agreed across the ranks that
-  // build this basis: nv_builder_legacy() reduces the switch and throws when the
-  // ranks disagree, so a half-set environment cannot mix two bases into one
-  // artifact.  Only the print below is rank-gated.
-  const bool legacy_builder = nv_builder_legacy(geometry_.size);
+  // build this basis: nv_builder_code_global() reduces the switch and throws
+  // when the ranks disagree, so a half-set environment cannot mix two bases
+  // into one artifact.  Only the print below is rank-gated.
+  const int builder_code = nv_builder_code_global(geometry_.size);
+  const bool legacy_builder = builder_code == kNvBuilderLegacyCode;
+  const bool block_builder = builder_code == kNvBuilderBlockCode;
   // Setup probes size their inner solves independently of the outer solve's
   // --max-iter: a production coarse level needs more iterations than a small
   // benchmark, and a stray small cap used to abort the L32 build (H3).
@@ -1518,12 +1664,12 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
         "PYQCU::KUPL::NULL_VECTOR_BUILDER_DEBUG:\n"
         " builder=%s revision=%s source=%s env=%s nv_iters=%d E=%d "
         "renormalise_per_pass=%d rhs=%s\n",
-        legacy_builder ? "legacy" : "inverse",
-        legacy_builder ? kNvBuilderRevisionLegacy : kNvBuilderRevisionInverse,
+        nv_builder_spelling(builder_code),
+        nv_builder_revision(builder_code),
         (raw == nullptr || *raw == '\0') ? "default" : "env",
         raw == nullptr ? "(unset)" : raw, nv_iters, E,
-        legacy_builder ? 0 : 1,
-        legacy_builder ? "S*v" : "v");
+        block_builder ? 0 : (legacy_builder ? 0 : 1),
+        block_builder ? "round-v" : (legacy_builder ? "S*v" : "v"));
     std::fflush(stdout);
   }
 
@@ -1588,6 +1734,63 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     }
   };
 
+  // ---- Block-subspace iteration (CUDA launch_multigrid_build_null_vectors) ----
+  // nv_iters is the number of block subspace rounds: E random columns are
+  // solved column-by-column with S x = v (same inner BiCGStab tolerance), then
+  // all E columns are orthonormalized per coarse block (CGS2), and the next
+  // round starts from those orthonormal columns.  The final round's CGS2 is the
+  // wrapper's local_orthogonalize_cgs2_impl (flat -> blocked layout), exactly
+  // as in the existing builder pipeline; intermediate rounds use the in-place
+  // flat-layout helper so the next solve sees flat columns.  nv_iters == 0
+  // produces random columns and lets the wrapper CGS2 orthonormalize them.
+  if (block_builder) {
+    auto fill_column = [&](int column) {
+      const uint64_t column_seed = mix64(
+          seed ^ (static_cast<uint64_t>(column) << 32) ^
+          static_cast<uint64_t>(0xB10C5EEDULL));
+      fill_random(vector, column_seed);
+      std::copy(vector.begin(), vector.end(),
+                output + static_cast<int64_t>(column) * count);
+    };
+    for (int column = 0; column < E; ++column) {
+      fill_column(column);
+    }
+    for (int round = 0; round < nv_iters; ++round) {
+      if (progress) {
+        const double elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - progress_start).count();
+        std::fprintf(
+            stderr,
+            "PYQCU::KUPL::NULL_VECTOR:\n round=%d/%d elapsed=%.3fs\n",
+            round + 1, nv_iters, elapsed);
+        std::fflush(stderr);
+      }
+      for (int column = 0; column < E; ++column) {
+        C *column_ptr = output + static_cast<int64_t>(column) * count;
+        std::copy(column_ptr, column_ptr + count, rhs.begin());
+        std::fill(correction.begin(), correction.end(), C(0));
+        solve_compact_bistabcg(
+            correction.data(), rhs.data(), count, application,
+            "NULL_VECTOR_BLOCK_SUBSPACE", static_cast<Real>(nv_tol),
+            nv_max_iter);
+        std::copy(correction.begin(), correction.end(), column_ptr);
+      }
+      if (round + 1 < nv_iters) {
+        local_orthogonalize_cgs2_in_place<Real>(
+            output, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+      }
+    }
+    if (geometry_.rank == 0) {
+      std::fprintf(
+          stdout,
+          "PYQCU::KUPL::NULL_VECTOR:\n block_subspace nv_iters=%d E=%d "
+          "local_vectors=%lld\n",
+          nv_iters, E, static_cast<long long>(count));
+      std::fflush(stdout);
+    }
+    return;
+  }
+
   // ---- Lanczos setup on the gamma5-Hermitian operator (route 1) ----------
   // H = gamma5 * S is Hermitian because the Wilson-Clover Schur operator
   // satisfies S^dag = gamma5 S gamma5.  We run m Lanczos steps with full
@@ -1600,7 +1803,7 @@ void LatticeSet<Real>::multigrid_build_null_vectors(
     const char *value = std::getenv("PYQCU_MG_EIG_SETUP");
     return value != nullptr && std::atoi(value) != 0;
   }();
-  if (eig_setup && nv_iters > 0 && !legacy_builder && E > 0) {
+  if (eig_setup && nv_iters > 0 && !legacy_builder && !block_builder && E > 0) {
     int m = 32;
     if (const char *mv = std::getenv("PYQCU_MG_EIG_M")) {
       m = std::atoi(mv);

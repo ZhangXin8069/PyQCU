@@ -670,3 +670,37 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   ≤1079.375 s（c128 4-DCU）/≤5138.94 s（c64 mg2），均通过；
   **C2 已闭合**（未完成项 4→3：A6b、F1、F6）；L32 null 616.943 s（70%）
   仍占主，绝对墙钟仍为 CUDA setup 的 2.87–0.92× / 6.42–1.74×。
+
+- **A6b 闭合（2026-12-16 02:45，`logs/v202612160245.txt`）**：KUPL C++
+  null-vector builder 默认改为 CUDA 对齐 block-subspace rounds
+  （`block-subspace/1`：随机 E 列 → 每轮逐列 `solve_compact_bistabcg`
+  解 `S x=v` → 每 coarse block 两遍 MGS CGS2，共 `nv_iters` 轮；最终
+  wrapper CGS2 flat→blocked；`nv_iters=0` 随机列直接 CGS2）；
+  `KUPL_NV_BUILDER=block`（未设默认）/`inverse`（旧逐列 inverse
+  iteration，`inverse-iteration/2`）/`legacy`（`legacy-residual/1`）；
+  C++ `nv_builder_code_global()` 要求各 rank 一致，Python
+  `cache.py`/`_legacy_mg_cache.py` 同步三 revision 与解析集合；
+  transition-2+ Python probe 显式 `TRANSITION_NULL_VECTOR_BUILDER=
+  inverse-iteration/2`。最终库 `c8a76ba2…`（native），halo1 裁剪下
+  L24/L32 block nv3 生产 cache PASS：manifest `setup_seconds`
+  **485.921 / 2177.036 s**（timings 合计 483.677 / 1953.160，
+  L32 差 223.876 s 为慢 rank barrier；null 377.527 / 1760.779 +
+  stencil 102.817 / 184.244；Galerkin 1.3339e-6 / 1.3309e-6）。
+  生产行（2 节点/8 task×4 CPU，c128+mixed c64+fine64，pre0/post6/
+  ctol1e9，atol5e-10，随机源 seed42）PASS：L24 54 it/27.605、27.363 s
+  （3.8201e-10/3.8201e-10），L32 61 it/104.005、101.883 s
+  （3.8589e-10/3.8584e-10），verify 0；旧 inverse cache L24 行
+  49 it/24.937 s、F5 L32 inverse 58 it/105.900、103.085 s。同最终库
+  L24 inverse nv3 重建（作业 75874251，Elapsed 00:10:19）：setup
+  **579.463 s**（null 471.032 + stencil 101.030 + 其他 3.472，
+  Galerkin 1.3382e-6），block setup 快 93.54 s（1.19×）/null 1.25×。
+  RNG 对齐实验：初始列改 CUDA 风格 uniform 后 L24 cache setup
+  488.662 s、生产 53 it/26.846 s（PASS），仅 −1 it/未恢复 inverse，
+  已回退 normal RNG（native 库恢复 c8a76ba2…），取消 L32 uniform
+  重建作业 75874045 并删除 1.17 GB 临时数据。测试：CTest
+  mg_arithmetic/pure_kupl_contract/abi_surface/python_failure_modes
+  4/4 + legacy_mg_1rank/2rank/t_only PASS（4rank 因登录节点 PRRTE
+  slot=2 环境限制未跑）；pytest guards/cache_reuse 49 passed,
+  2 skipped, 1 deselected；`pyqcu.test --quick` 30/30 PASS 182.45 s
+  （作业 75874615，Elapsed 00:03:08）；A6b 闭合，未完成项 3→2
+  （F1、F6）。

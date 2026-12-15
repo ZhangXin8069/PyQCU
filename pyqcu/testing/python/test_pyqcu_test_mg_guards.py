@@ -243,23 +243,27 @@ def test_both_cache_implementations_agree_on_the_builder_revision():
             == _legacy_mg_cache.NULL_VECTOR_BUILDER_ENVIRONMENT)
 
 
-def test_the_builder_switch_defaults_to_the_inverse_iteration(monkeypatch):
-    """Unset must be HEAD: same revision, same identity hash, no rebuild needed.
+def test_the_builder_switch_defaults_to_block_subspace(monkeypatch):
+    """Unset is the CUDA-aligned block-subspace builder (A6b revision bump).
 
-    This is the default-safety proof for ``KUPL_NV_BUILDER``.  The identity is
-    compared by HASH, because that is what the cache actually compares and a
-    mapping comparison would pass even if normalisation substituted a value.
+    ``inverse-iteration/2`` remains selectable with ``KUPL_NV_BUILDER=inverse``
+    so old caches stay measurable; the unset default and explicit ``block``
+    must hash to the same identity and name the block-subspace revision.
     """
     from pyqcu.tools import _legacy_mg_cache
 
     monkeypatch.delenv(cache.NULL_VECTOR_BUILDER_ENVIRONMENT, raising=False)
+    assert cache.NULL_VECTOR_BUILDER == cache.BLOCK_NULL_VECTOR_BUILDER
+    assert cache.NULL_VECTOR_BUILDER == "block-subspace/1"
+    assert _legacy_mg_cache.NULL_VECTOR_BUILDER == cache.NULL_VECTOR_BUILDER
     assert cache.null_vector_builder() == cache.NULL_VECTOR_BUILDER
     assert _legacy_mg_cache.null_vector_builder() == cache.NULL_VECTOR_BUILDER
     default = _identity()
     assert default["nv_builder"] == cache.NULL_VECTOR_BUILDER
-    # The constant the switch folds to is the literal HEAD shipped.
-    explicit = dict(default, nv_builder="inverse-iteration/2")
+    explicit = dict(default, nv_builder="block-subspace/1")
     assert cache.identity_sha256(explicit) == cache.identity_sha256(default)
+    old = dict(default, nv_builder="inverse-iteration/2")
+    assert cache.identity_sha256(old) != cache.identity_sha256(default)
 
 
 def test_the_builder_switch_selects_the_legacy_revision(monkeypatch):
@@ -347,7 +351,7 @@ def _python_accepted_builder_spellings() -> set[str]:
     return accepted
 
 
-@pytest.mark.parametrize("value", ("legacy", "inverse", ""))
+@pytest.mark.parametrize("value", ("legacy", "inverse", "block", ""))
 def test_the_builder_switch_accepts_exactly_the_cpp_spellings(monkeypatch, value):
     """Python and C++ must accept the same set, or manifest and run disagree.
 
@@ -361,6 +365,7 @@ def test_the_builder_switch_accepts_exactly_the_cpp_spellings(monkeypatch, value
     assert value in _cpp_accepted_builder_spellings()
     monkeypatch.setenv(cache.NULL_VECTOR_BUILDER_ENVIRONMENT, value)
     expected = (cache.LEGACY_NULL_VECTOR_BUILDER if value == "legacy"
+                else cache.INVERSE_NULL_VECTOR_BUILDER if value == "inverse"
                 else cache.NULL_VECTOR_BUILDER)
     assert cache.null_vector_builder() == expected
     assert _legacy_mg_cache.null_vector_builder() == expected
@@ -378,14 +383,15 @@ def test_the_cpp_and_python_parsers_accept_the_same_builder_spellings():
     """
     from pyqcu.tools import _legacy_mg_cache
 
-    accepted = {"", "inverse", "legacy"}
+    accepted = {"", "block", "inverse", "legacy"}
     assert (_cpp_accepted_builder_spellings()
             == _python_accepted_builder_spellings()
             == accepted)
     for spelling in sorted(accepted):
         environ = {cache.NULL_VECTOR_BUILDER_ENVIRONMENT: spelling}
         assert cache.null_vector_builder(environ) in (
-            cache.NULL_VECTOR_BUILDER, cache.LEGACY_NULL_VECTOR_BUILDER)
+            cache.NULL_VECTOR_BUILDER, cache.INVERSE_NULL_VECTOR_BUILDER,
+            cache.LEGACY_NULL_VECTOR_BUILDER)
         assert (cache.null_vector_builder(environ)
                 == _legacy_mg_cache.null_vector_builder(environ))
 
@@ -535,7 +541,10 @@ def test_the_loader_expects_the_builder_the_switch_selects(monkeypatch):
     assert native._expected_nv_builder() == cache.LEGACY_NULL_VECTOR_BUILDER
 
     monkeypatch.setenv(cache.NULL_VECTOR_BUILDER_ENVIRONMENT, "inverse")
-    assert native._expected_nv_builder() == cache.NULL_VECTOR_BUILDER
+    assert native._expected_nv_builder() == cache.INVERSE_NULL_VECTOR_BUILDER
+
+    monkeypatch.setenv(cache.NULL_VECTOR_BUILDER_ENVIRONMENT, "block")
+    assert native._expected_nv_builder() == cache.BLOCK_NULL_VECTOR_BUILDER
 
     # A typo must raise rather than silently pick one arm (the C++ parser is exact
     # too, so accepting a spelling it rejects would let the manifest and the run

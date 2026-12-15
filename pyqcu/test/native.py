@@ -4122,6 +4122,12 @@ def _load_ranked_mg_assets(
         "nv_iters": int(option.nv_iters),
         "nv_builder": _expected_nv_builder(),
     }
+    if int(transition) > 1:
+        # Transition 2+ is built by the Python Galerkin probe, which still claims
+        # inverse-iteration/2; transition 1 is the C++ builder and follows the
+        # KUPL_NV_BUILDER switch through _expected_nv_builder().
+        expected["nv_builder"] = str(
+            cache_module.TRANSITION_NULL_VECTOR_BUILDER)
     actual = {
         "lattice": list(identity.get("lattice", [])),
         "dtype": str(canonical_dtype(identity.get("dtype"))),

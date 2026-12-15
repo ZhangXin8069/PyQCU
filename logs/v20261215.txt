@@ -3,8 +3,8 @@
 > 本文件接替 `logs/v20261214.txt` 成为当前唯一任务书；旧任务书及
 > `logs/v202612150001..151416.txt` 为已完成项的历史证据链。执行纪律沿用根
 > `AGENTS.md`。本次整理已合并 D1/D2/A4b/A5b/B5/E1/E2/E3/F3/F4/F2b/F8/F9/A3b/E3b 等
-> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，初版 11 项现余 3 项：
-> A6b、F1、F6）。
+> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，初版 11 项现余 2 项：
+> F1、F6）。
 
 ## 0. 任务主体与当前结论
 
@@ -165,16 +165,17 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
   `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b、`266a9121` F4 runner。
-- 未完成项总数 **3**（唯一索引见 §7.0）：A6（仅余 A6b）、F1、F6
-  （**C2 已于 00:45 按 R_hw 口径闭合**：L24/L32 halo1 全量 setup
-  `setup_seconds` 248.051/882.204 s，3.87×/3.01×，
-  `logs/v202612160045.txt`；**A2b/B3b 已于 23:26 闭合**：L24 levels=3
-  8-rank V/W/F/K/BiCGStabL A/B 与多级配置扫描完成，
+- 未完成项总数 **2**（唯一索引见 §7.0）：F1、F6
+  （**A6b 已于 2026-12-16 02:45 闭合**：默认 `block-subspace/1`
+  null-vector builder，L24/L32 cache 与生产行 PASS，
+  `logs/v202612160245.txt`；**C2 已于 00:45 按 R_hw 口径闭合**：
+  L24/L32 halo1 全量 setup `setup_seconds` 248.051/882.204 s，
+  3.87×/3.01×，`logs/v202612160045.txt`；**A2b/B3b 已于 23:26 闭合**：
+  L24 levels=3 8-rank V/W/F/K/BiCGStabL A/B 与多级配置扫描完成，
   `logs/v202612152326.txt`；**F5 已于 21:56 闭合**：L32 多节点生产行
   PASS，`logs/v202612152156.txt`）。
 - 下一步顺序：
-  1. 算法/正确性余项：A6（仅余 A6b null-vector block-subspace 对齐/
-     缓存重建；A6a 已于 18:48 闭合）。
+  1. 算法/正确性：A 项已于 A6b 闭合后无剩余子项。
   2. 工程/发布：F1（NVIDIA 重建/设备验证，本环境受限于无 NVIDIA 设备）、
      F6（H5 发布须用户显式确认）。
      （C1 于 20:26 闭合：serial stencil builder step2 跳过非中心块零
@@ -205,18 +206,26 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（3 项汇总）
+### 7.0 当前全部未完成项（2 项汇总）
 
-1. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维、null-vector
-   CGS2/`nv_iters` 语义逐项对照：**对照已完成（`logs/v202612151836.txt`）**；
-   MR/CGS2/CA-GCR 块维(4) 一致；**A6a 已于 2026-12-15 18:48 闭合**
-   （`logs/v202612151848.txt`：hierarchy 仅由 `levels>1` 决定，restart<=0
-   默认 3，deflate 位忽略；KUPL CTest 6/6 PASS）。残余仅 **A6b**：
-   null-vector `nv_iters` 语义差异（CUDA block-subspace rounds vs KUPL
-   逐列 inverse iteration passes；对齐需 bump builder revision 并重建
-   L24/L32 KUPL cache）。
-2. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-3. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+1. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+2. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+
+> **2026-12-16 02:45 更新**：**A6b 已闭合**（`logs/v202612160245.txt`）：
+> A6 逐项对照的残余 null-vector `nv_iters` 语义已对齐 CUDA
+> block-subspace rounds（默认 `KUPL_NV_BUILDER=block`、
+> revision `block-subspace/1`；每轮 E 列解 `S x=v` + 每 coarse block
+> 局部 CGS2，共 nv_iters 轮；旧 `inverse`=`inverse-iteration/2`、
+> `legacy`=`legacy-residual/1` 保留）。L24/L32 block nv3 生产 cache
+> PASS（manifest setup_seconds **485.921 / 2177.036 s**；null
+> 377.527 / 1760.779 + stencil 102.817 / 184.244），生产行 PASS
+> （L24 54 it/27.605、27.363 s；L32 61 it/104.005、101.883 s；真残差
+> 3.82e-10 / 3.86e-10、verify 0）。同最终库 L24 inverse 对照 setup
+> 579.463 s（null 471.032），block 快 93.54 s（1.19×）；solve 侧
+> L24 比旧 inverse cache 行 +5 it/+2.4–2.7 s，L32 与 F5 inverse 行
+> wall 相当。RNG uniform 对齐实验 53 it/26.846 s 未恢复 inverse 49 it，
+> 已回退（取消 L32 uniform 重建作业节约资源）。未完成项 **3 → 2**
+> （F1、F6）。
 
 > **2026-12-15 19:28 更新**：**B2b 已按评估关闭**：L16 当前 zero-word
 > total 2.392 s 中 coarse_apply 仅 0.103 s（fine_apply 1.737 s 主导）；
@@ -333,10 +342,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   （`logs/v202612151836.txt`）：MR/CGS2/CA-GCR 块维(4) 一致；A6a
   direct-ABI deflate/restart 语义已对齐（`logs/v202612151848.txt`：
   KUPL hierarchy = `levels>1`、`restart<=0` 默认 3、忽略 deflate 位；
-  CTest 6/6 PASS）；残余仅 A6b null-vector `nv_iters` block-subspace
-  语义差异（对齐需重建 cache）。**A2b 已于 23:26 闭合**：L24 levels=3
-  8-rank W/F/K 与 BiCGStabL A/B 完成（V/W/F PASS；K/BiCGStabL 负结果，
-  `logs/v202612152326.txt`）；未闭合子项仅 A6b。
+  CTest 6/6 PASS）；**A6b 已于 2026-12-16 02:45 闭合**
+  （`logs/v202612160245.txt`：默认 block-subspace/1、局部 CGS2 rounds，
+  L24/L32 cache 与生产行 PASS，inverse/legacy 显式可选）。
+  **A2b 已于 23:26 闭合**：L24 levels=3 8-rank W/F/K 与 BiCGStabL A/B
+  完成（V/W/F PASS；K/BiCGStabL 负结果，`logs/v202612152326.txt`）；
+  A 项无未闭合子项。
 - **B**：B1/B4/B5 已达标（5.813×）；**B3b 已于 23:26 闭合**（多级
   levels=3 配置扫描：post6/ctol1e9 下 V/W/F/K/BiCGStabL、K ctol1e4
   扫描；W/F 与 V 等价收益负、K/BiCGStabL 负，`logs/v202612152326.txt`；
@@ -423,4 +434,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   L24 E16 mg2 setup 576.74 s）、`160003.txt`（C2：最终库 L24/L32 fast2
   全量 setup；00:33 订正 manifest setup_seconds 558.670/1259.350 s，
   1.72×/2.11×）、`160045.txt`（C2 闭合：patch halo1 验证逐位 +
-  L24/L32 全量 setup 248.051/882.204 s，3.87×/3.01×，R_hw 通过）。
+  L24/L32 全量 setup 248.051/882.204 s，3.87×/3.01×，R_hw 通过）、
+  `160245.txt`（A6b 闭合：block-subspace/1 默认、inverse/legacy 可选、
+  L24/L32 cache setup 485.921/2177.036 s 与生产行 PASS、同库 inverse
+  setup 对照 579.463 s、RNG uniform 中性回退与 L32 uniform 取消）。
