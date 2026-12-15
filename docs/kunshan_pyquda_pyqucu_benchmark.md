@@ -1289,6 +1289,36 @@ FAILED 00:13:10）：**
   上表/工作簿 `26_SolutionComparison`。
 
 
+### 6.8 AC9R 满血 QUDA 对照（2026-12-16）
+
+按本表 Kunshan 满血配置（§2）在 AC9R（DTK 25.04.2、Z100SM/gfx906）单独构建并
+安装满血 QUDA 库（源码 `af7e15080` + 3 个 Kunshan HIP 补丁；`libquda.so`
+sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）
+与链接该库的 PyQUDA 0.10.54 扩展后，用同一 L24×64 raw LIME、point 源、
+t=−1 输入复测（作业 75878201 1-rank / 75878245 4-rank；`QUDA_ENABLE_TUNING=0`；
+warmup 1 / repeat 2）。结果全部 PASS：
+
+| rank | 配置 | AC9R solve median | AC9R 迭代 / 真残差 | Kunshan stab75 参考（median / it / 真残差） |
+|---:|---|---:|---|---|
+| 1 | c64 BiCGStab | 0.178038 s | 18 / 6.291e-07 | 0.184175 s / 17 / 8.206e-07 |
+| 1 | c128 BiCGStab | 0.624315 s | 22 / 9.880e-09 | 1.113742 s / 23 / 7.970e-09 |
+| 1 | c64 MG n6 post8 | 0.338749 s | 4 / 3.991e-07 | 0.359178 s / 4 / 1.391e-07 |
+| 1 | c128 MG n6 post8 | 0.552502 s | 6 / 6.295e-10 | 0.460601 s / 5 / 3.227e-09（混合精度口径） |
+| 4 | c64 BiCGStab | 0.066855 s | 17 / 9.083e-07 | 0.0727 s / 17 / 5.569e-07 |
+| 4 | c128 mixed BiCGStab（`--sloppy-precision single`） | 0.093492 s | 22 / 9.882e-09 | 0.1100 s / 23 / 7.969e-09 |
+| 4 | c64 MG n6 post8 | 0.132218 s | 4 / 3.972e-07 | 0.1470 s / 4 / 1.432e-07 |
+| 4 | c128 MG n6 post8 | 0.206646 s | 6 / 6.295e-10 | 0.1794 s / 5 / 3.227e-09 |
+
+- 口径：AC9R 与 Kunshan 为独立构建/运行环境（DTK 25.04.2 vs 25.04.4），
+  迭代数/残差/墙钟只作同配置复现对照，不作逐位一致或跨机加速结论；
+  残差均在各自容差内（c64 1e-6、c128 1e-8）。AC9R c128 MG 行为均匀 c128
+  配置，Kunshan 1-rank 参考行是混合精度口径，行含义差异已标注。
+- AC9R 侧 `c128_bicg_mixed` 是 QUDA standalone BiCGStab 混合精度
+  （`--sloppy-precision single`），与 Legacy-MG `run_mixed()` 不同类；
+  I31 更正后的口径同样适用。
+- 完整构建与复现命令见 `logs/v202612160545.txt` 与
+  `skills/pyqcu-env-ac9r/references/quda-build.md` §13。
+
 ## 7. 结论与限制（2026-12-15 更新）
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见

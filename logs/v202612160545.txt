@@ -1,0 +1,140 @@
+# 2026-12-16 05:45 满血 QUDA（AC9R）构建/安装/PyQUDA 扩展 + 1/4-rank L24 实测
+
+## 0. 结论
+
+1. **满血 QUDA 已构建并安装到独立前缀**（不动原先 `~/quda-build/quda-install`）：
+   - 源码 `~/quda-build/quda-src-full`（QUDA `af7e15080` + 3 个 Kunshan HIP
+     补丁），构建脚本 `~/quda-build/build-quda-full.sh`；配置对齐
+     `skills/pyqcu-env-kunshan` 满血版本：HIP `gfx906`、DTK 25.04.2、
+     `QUDA_MAX_KERNEL_ARG_SIZE=0`、`QUDA_PRECISION=14`、
+     `QUDA_RECONSTRUCT=7`、Wilson/Clover/Staggered/Laplace/Covdev ON、
+     DomainWall/Twisted(Clover/Mass/NDeg) OFF、
+     `QUDA_MULTIGRID_NVEC_LIST=6,24,32`、`QUDA_MULTIGRID_MRHS_LIST=16`、
+     `QUDA_MAX_MULTI_RHS=16`、`QUDA_MAX_MULTI_BLAS_N=4`、
+     `QUDA_INTERFACE_MILC=ON` / `QUDA_INTERFACE_QDP=ON`、
+     QIO/QMP/QDPJIT OFF、`QUDA_USE_EIGEN=ON`（3.4.0）、native FFT/LAPACK
+     ON、`QUDA_BUILD_ALL_TESTS=ON`、未开 `GPU_MULTIGRID_DOUBLE`。
+   - 04:18:09 重启续编（登录节点 `-j2`，个人 cgroup 2 CPU / 4 GB；此前 `-j8`
+     因 4 GB 内存被 OOM kill）。全部 **344 个 `.cu.o`** 编译完成，05:31 链接
+     出 `~/quda-build/quda-install-full/lib/libquda.so`：
+     346,376,000 B（331 MiB），sha256
+     `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`。
+   - `quda` 目标（82%）完成后测试可执行目标编译在 83% 被手动停止以释放
+     登录节点 CPU/内存：**测试二进制未链接/未安装**；随后仅执行
+     `cmake -P ~/quda-build/quda-build-full/lib/cmake_install.cmake` 安装
+     `lib/libquda.so`、133 个头文件与 `lib/cmake/QUDA` 配置（336 MB）。
+   - 指纹校验（`$CLAUDE_JOB_DIR/tmp/quda-full/verify.log`）：
+     `ldd` 无 `not found`，链接 DTK 25.04.2 `libhipblas.so.2` /
+     `librocblas.so.4` 与 conda `libmpi.so.40`；`strings` 含
+     `1.1.0--gfx906`、`1.1.0`；CMakeCache 核对上述关键选项，
+     `QUDA_DIRAC_WILSON/CLOVER/STAGGERED/LAPLACE/COVDEV=ON`、
+     `QUDA_MULTIGRID=ON`、`QUDA_GPU_ARCH=gfx906`。更细的特性字符串 grep
+     未能全部命中（大库 strings 检索不完整），因此**只声明已核对项与实测
+     覆盖的 Wilson/Clover BiCGStab + MG**，不把配置项等同于全特性运行验证。
+2. **PyQUDA 扩展已针对满血库重建到独立 site-packages**
+   （`~/quda-build/pyquda-full-site`，2.4 MB）：
+   - 05:33–05:35 `~/quda-build/build-pyquda-ext-full.sh` 完成
+     （`pyquda-build-full-20261216-053319.log`）：`pyquda/quda.cpython-310-
+     x86_64-linux-gnu.so` 720,224 B，`ldd` 显示
+     `libquda.so => ~/quda-build/quda-install-full/lib/libquda.so`。
+   - 使用时通过 `PYTHONPATH="$HOME/quda-build/pyquda-full-site:..."`、
+     `QUDA_PATH="$HOME/quda-build/quda-install-full"`、
+     `LD_LIBRARY_PATH="$QUDA_PATH/lib:..."` 显式切换；默认 `env.sh` /
+     `~/quda-build/quda-install` 旧安装保持不变。
+3. **1-rank DCU 冒烟（作业 75878201，1 node / 1 task×4 CPU / 1 DCU，Elapsed
+   00:01:24）全部 PASS**（L24×64 raw LIME
+   `beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`，point source，
+   mass −0.277、csw 1.160920226、t-boundary −1，warmup 1 / repeat 2，
+   `QUDA_ENABLE_TUNING=0`，torch-HIP 数组后端，满血库）：
+
+   | 配置 | solve median | 迭代 | 独立真残差 | setup (loadGauge) | 状态 |
+   |---|---:|---:|---:|---:|---|
+   | c64 BiCGStab | 0.178038 s | 18 | 6.290545411e-07 | 0.163 s | PASS |
+   | c128 BiCGStab | 0.624315 s | 22 | 9.880468852e-09 | 0.150 s | PASS |
+   | c64 MG n6 post8 | 0.338749 s | 4 | 3.991231882e-07 | 2.748 s | PASS |
+   | c128 MG n6 post8 | 0.552502 s | 6 | 6.294666089e-10 | 2.752 s | PASS |
+
+   与 stab75 Kunshan 1-rank 参考（§6.1，`131298248`）对照：
+   c64 BiCG 0.184175 s / 17 it / 8.206e-07；c128 BiCG 1.113742 s / 23 it /
+   7.970e-09；c64 MG 0.359178 s / 4 it / 1.391e-07；c128 MG（混合精度）
+   0.460601 s / 5 it / 3.227e-09。迭代数 18 vs 17、22 vs 23、4 vs 4、6 vs 5，
+   均在同量级且全部收敛到各自容差以下（c64 1e-6、c128 1e-8）。
+   AC9R 与 Kunshan 为独立构建（DTK 25.04.2 vs 25.04.4、不同构建/运行
+   环境），残差末位与墙钟**不作逐位等价或跨机加速结论**。
+4. **4-rank DCU 实测（作业 75878245，1 node / 4 task×4 CPU / 4 DCU，
+   `--grid 1 1 1 4`，Elapsed 00:01:10）全部 PASS**（同输入、warmup 1 /
+   repeat 2，满血库）：
+
+   | 配置 | solve median | 迭代 | 独立真残差 | 状态 |
+   |---|---:|---:|---:|---|
+   | `c64_bicg`（c64 BiCGStab） | 0.066855 s | 17 | 9.083005596e-07 | PASS |
+   | `c128_bicg_mixed`（`--sloppy-precision single`） | 0.093492 s | 22 | 9.882064535e-09 | PASS |
+   | `c64_mg_n6_post8` | 0.132218 s | 4 | 3.971978239e-07 | PASS |
+   | `c128_mg_n6_post8` | 0.206646 s | 6 | 6.294734387e-10 | PASS |
+
+   - `c128_bicg_mixed` 是 QUDA **standalone BiCGStab 混合精度**
+     （double 外层 + single sloppy Krylov，`--sloppy-precision single`），
+     不是 MG；与 PyQCU I31 隔离要求一致，行名沿用 Kunshan benchmark 驱动。
+   - 与 stab75 Kunshan 4-rank raw point 参考（§6.6，`131324513`）对照：
+     c64 BiCGStab 0.0727 s / 17 it / 5.569e-07；c128 mixed BiCGStab
+     0.1100 s / 23 it / 7.969e-09；c64 MG n6 post8 0.1470 s / 4 it /
+     1.432e-07；c128 MG n6 post8 0.1794 s / 5 it / 3.227e-09。AC9R 4-rank
+     迭代 17/22/4/6（Kunshan 17/23/4/5），残差全部低于容差且 PASS。
+   - 1-rank/4-rank 原始报告与日志在
+     `$CLAUDE_JOB_DIR/tmp/quda-full/runs/` 与 `runs4/`（每个 JSON 的
+     `phases.steady.samples[0].iterations_by_rank` /
+     `true_res_by_rank`、`phases.steady.distributed_wall.median_seconds`）。
+5. **资源记录**：本批 2 个调度作业，均 1 节点：
+   - 75878201 `quda-full-smoke`：1 task×4 CPU / 1 DCU，Elapsed 00:01:24；
+   - 75878245 `quda-full-bench4`：4 task×4 CPU / 4 DCU（AllocCPUS 16），
+     Elapsed 00:01:10。
+   - 作业脚本均 `ulimit -c 0`；结束时 `squeue -u $USER` 为空，无残留作业。
+     满血 QUDA 编译与 PyQUDA 扩展构建在登录节点完成（个人 cgroup 2 CPU /
+     4 GB，`-j2`；未并行铺开重负载）。此前首轮 `-j8` OOM kill 与测试目标
+     手动停止均为节约资源，未在调度器上跑编译。
+6. **同步记录**：本日志同时更新任务书 `logs/v20261216.txt` §0.2/§2、
+   `skills/pyqcu-env-ac9r/references/quda-build.md` §13、
+   `skills/pyqcu-env-ac9r/SKILL.md` 快速套用/满血说明、
+   `docs/kunshan_pyquda_pyqucu_benchmark.md` AC9R 满血对照注记。
+   版本 0.1.34 的发布记录见单独发布日志与
+   `skills/pyqcu-pypi-release/SKILL.md` 台账。
+
+## 1. 复现
+
+- 构建/安装（登录节点）：
+
+  ```bash
+  cd /work/home/ac9rhm6bgh/PyQCU
+  source ./env.sh
+  # ~/quda-build/build-quda-full.sh 已配置为 QUDA_BUILD_JOBS=2（或 QUDA_BUILD_JOBS=2 显式传入）
+  # 续编/构建库目标；libquda.so 链接后如无测试需求可停在上层目标，仅安装库与头：
+  cmake -P ~/quda-build/quda-build-full/lib/cmake_install.cmake
+  bash ~/quda-build/build-pyquda-ext-full.sh
+  ```
+
+- 1-rank / 4-rank DCU 验证：
+
+  ```bash
+  sbatch "$CLAUDE_JOB_DIR/tmp/quda-full/smoke_full_quda.sbatch"     # 75878201
+  sbatch "$CLAUDE_JOB_DIR/tmp/quda-full/bench4_full_quda.sbatch"    # 75878245
+  ```
+
+  两个脚本都在作业内设置
+  `QUDA_PATH=$HOME/quda-build/quda-install-full`、
+  `LD_LIBRARY_PATH=$QUDA_PATH/lib:...`、
+  `PYTHONPATH=$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:...`、
+  `PYQCU_QUDA_ARRAY_BACKEND=torch`、`UCX_MODULES=-cuda`、
+  `OMP_NUM_THREADS=1`、`QUDA_ENABLE_TUNING=0`、`ulimit -c 0`。
+
+## 2. 边界与注意事项
+
+- 满血前缀与旧前缀并存：`~/quda-build/quda-install` 未被覆盖，旧
+  `~/quda-build/venv-torch` 中已装 PyQUDA 扩展未改；需要满血库时显式设置
+  上述 `QUDA_PATH` / `PYTHONPATH`。不要把满血 `pyquda` 与旧 `libquda.so`
+  混用（扩展 `ldd` 已指向 `quda-install-full/lib/libquda.so`）。
+- QUDA 测试程序未构建安装；本次 DCU 验证覆盖 Wilson/Clover 预条件
+  BiCGStab（c64/c128 及 single sloppy 混合）与两级 nvec6 MG（c64/c128），
+  未运行 QUDA 自带测试套件，也未覆盖 Staggered/Covdev 等其它 Dirac。
+- 4-rank 与 1-rank 的 c128 MG 行是均匀 c128 配置；Kunshan 参考表 c128 MG
+  标为混合精度行，比较时保留该口径差异，不将行名当作与 PyQCU Legacy-MG
+  `run_mixed()` 的同类实现。

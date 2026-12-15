@@ -61,23 +61,46 @@
 
 ### 0.2 满血 QUDA（AC9R，参考 `skills/pyqcu-env-kunshan`，对比 stab75）
 
-- 源码 `~/quda-build/quda-src-full`（af7e15080 + 3 Kunshan 补丁），构建脚本
-  `~/quda-build/build-quda-full.sh`，配置对齐 Kunshan 满血（HIP gfx906/DTK
-  25.04.2、`QUDA_MAX_KERNEL_ARG_SIZE=0`、precision14、Wilson/Clover/
-  Staggered/Laplace/Covdev ON、DomainWall/Twisted OFF、nvec `6,24,32`、
-  MRHS16/MAX_MULTI_RHS16/MAX_MULTI_BLAS_N4、MILC/QDP ON、Eigen3.4.0、
-  native FFT/LAPACK、tests ON、无 `GPU_MULTIGRID_DOUBLE`）。
-- 2026-12-16 02:26 起登录节点 `-j2` 构建（首轮 `-j8` 因个人 cgroup 4GB OOM
-  kill）；03:46 到 63%（约 220/344 `.cu.o`）时**为释放资源给 CUDA 真混合
-  BiCGStab 重建而暂停**（kill 了构建进程；已完成的 `.o` 保留）。
-- **待完成**：CUDA 重建/验证完成后重启 `~/quda-build/build-quda-full.sh`
-  （从现有 build 目录续编）→ install；校验 `libquda.so` 指纹/字符串/配置；
-  运行 `~/quda-build/build-pyquda-ext-full.sh` 重建 PyQUDA 扩展至独立
-  `~/quda-build/pyquda-full-site`；用 `$CLAUDE_JOB_DIR/tmp/quda-full/smoke_full_quda.sbatch`
-  / `bench4_full_quda.sbatch`（L24 raw LIME point 源输入已生成）在 DCU 上做
-  1/4-rank 冒烟并与 stab75 Kunshan 实测值对照；记录日志/文档/skills。
-  （旧 QUDA 测试数据失真，不得作参考；`~/data` LIME sha `a49773fa…` 与
-  Kunshan 输入一致。）
+**状态：已完成（2026-12-16 05:45；证据 `logs/v202612160545.txt`）**
+
+- 源码 `~/quda-build/quda-src-full`（QUDA `af7e15080` + 3 个 Kunshan HIP
+  补丁），构建脚本 `~/quda-build/build-quda-full.sh`，配置对齐 Kunshan
+  满血：HIP gfx906/DTK 25.04.2、`QUDA_MAX_KERNEL_ARG_SIZE=0`、
+  `QUDA_PRECISION=14`、`QUDA_RECONSTRUCT=7`、Wilson/Clover/Staggered/
+  Laplace/Covdev ON、DomainWall/Twisted OFF、nvec `6,24,32`、
+  MRHS16/MAX_MULTI_RHS16/MAX_MULTI_BLAS_N4、MILC/QDP ON、Eigen 3.4.0、
+  native FFT/LAPACK ON、`QUDA_BUILD_ALL_TESTS=ON`、无
+  `GPU_MULTIGRID_DOUBLE`。
+- 构建/安装：04:18:09 从续编继续（登录节点 `-j2`；个人 cgroup 2 CPU /
+  4 GB，首轮 `-j8` 曾 OOM kill），344/344 `.cu.o` 编译完成，05:31 链接
+  `~/quda-build/quda-install-full/lib/libquda.so`（346,376,000 B，sha256
+  `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）；
+  测试可执行目标在库目标完成后手动停止（未构建/安装测试二进制）；
+  `cmake -P ~/quda-build/quda-build-full/lib/cmake_install.cmake` 安装
+  库、133 头与 `lib/cmake/QUDA` 配置。指纹：`ldd` 无缺失（DTK
+  hipblas/rocblas + conda MPI），`strings` 含 `1.1.0--gfx906`/`1.1.0`，
+  CMakeCache 核对关键选项。旧 `~/quda-build/quda-install` 保留未覆盖。
+- PyQUDA 扩展：05:33–05:35 `~/quda-build/build-pyquda-ext-full.sh` 完成，
+  `~/quda-build/pyquda-full-site/pyquda/quda.cpython-310-x86_64-linux-gnu.so`
+  （720,224 B），`ldd` 指向满血 `quda-install-full/lib/libquda.so`；
+  使用满血库需显式设置 `QUDA_PATH`/`LD_LIBRARY_PATH`/`PYTHONPATH`。
+- DCU 验证（同一 L24×64 raw LIME point 源，t=−1，warmup1/repeat2，
+  `QUDA_ENABLE_TUNING=0`，全部 PASS）：
+  - 1-rank（作业 75878201，1 task×4 CPU/1 DCU，Elapsed 00:01:24）：
+    c64 BiCG 18 it / 0.178038 s / 6.291e-07；c128 BiCG 22 it /
+    0.624315 s / 9.880e-09；c64 MG n6 post8 4 it / 0.338749 s /
+    3.991e-07；c128 MG n6 post8 6 it / 0.552502 s / 6.295e-10。
+  - 4-rank（作业 75878245，grid `[1,1,1,4]`，4 task×4 CPU/4 DCU，
+    Elapsed 00:01:10）：c64 BiCG 17 it / 0.066855 s / 9.083e-07；
+    c128 mixed BiCG（`--sloppy-precision single`）22 it / 0.093492 s /
+    9.882e-09；c64 MG 4 it / 0.132218 s / 3.972e-07；c128 MG 6 it /
+    0.206646 s / 6.295e-10。
+  - 与 stab75 Kunshan 参考同量级、全部收敛到容差内（迭代差异 1 rank
+    18/22/4/6 vs 17/23/4/5；4 rank 17/22/4/6 vs 17/23/4/5）；独立构建/
+    环境（DTK 25.04.2 vs 25.04.4）不作逐位或跨机加速结论。
+- 已同步：`skills/pyqcu-env-ac9r/references/quda-build.md` §13、
+  `skills/pyqcu-env-ac9r/SKILL.md`（满血说明 + cgroup `-j2` 坑）、
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.8、`logs/v202612160545.txt`。
 
 ### 0.3 ReadTheDocs 示例代码整改（开发者 2026-12-16 指示）
 
@@ -106,12 +129,30 @@
 
 ### 0.4 发布新版 PyQCU（所有任务完成后）
 
+**状态：进行中（0.1.34 发布准备已完成，待最终 commit/push/tag/PyPI/RTD）**
+
 - 开发者明确要求：所有任务完成后，更新所有相关文档/日志/skills/代码注释，
   再 **push～tag 并发布新版 PyQCU**（原 F6“H5 发布须用户显式确认”已由本次
   指示解除；按 tag/PyPI 技能执行：版本号、setup/pyproject、README、sdist/
   wheel、twine、双远端/Gitee 镜像、PyPI token 仅从
   `PYPI_ZHANGXIN8069_API_KEY` 读取，不提交密钥；tag 独立编号+子版本规则）。
-- RTD 文档需随 release 更新（en/zh 构建检查）。
+- 已完成（提交 `79a79e48` 等）：
+  - 版本号 `0.1.34` 同步四处（`pyproject.toml`、`pyqcu/__init__.py`、
+    `docs/en|zh/conf.py`）+ 两语 `install.md` 断言 + 两语 `overview.md`
+    散文；grep 旧版本仅合法 soname 残留。
+  - `dist/pyqcu-0.1.34.tar.gz` 1,412,153 B，sha256
+    `de235a3e30bfccd6e2bf272c6a4b9b8a273b1a538e4ea954c8463af8b264fa0f`；
+    `twine check` PASSED；`release_check --offline` 16/16 PASS（作业
+    75877463）；docs_examples 22 ok/10 skipped/0 failed；quick gate 30/30
+    PASS 113.09 s（作业 75877262）；Sphinx en/zh `-W` build succeeded。
+  - 版本占用检查 `release_check --check-version-free`：
+    `pyqcu 0.1.34 is free on PyPI`（2026-12-16 重新确认）。
+- **待完成**：提交最终 QUDA 日志/任务书/skills/docs 更新 → 推送 GitLab +
+  Gitee → 创建/推送注释 tag（follow 最新 `bug48`，预计 `stab76`）→
+  `twine upload` 仅上传 `dist/pyqcu-0.1.34.tar.gz`（token 只取自环境变量
+  `PYPI_ZHANGXIN8069_API_KEY`）→ `release_check --online`、PyPI/RTD 核验 →
+  发布台账写入 `skills/pyqcu-pypi-release/SKILL.md` 与发布日志。
+- RTD 文档需随 release 更新（en/zh 构建检查已通过）。
 
 ### 0.5 既有未完成项（延续）
 
@@ -149,16 +190,28 @@
     `mpi/qcu_bistabcg.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`、
     `pyqcu/testing/simple/mixed_cross_check.py`；并行会话另有文件改动，绝不
      stage/revert 未提交的并行文件。
-- 正在运行/暂停的后台任务：
-  - CUDA/DCU 库重编（`make-dcu.sh build`，`PYQCU_BUILD_JOBS=2`，日志
-    `$CLAUDE_JOB_DIR/tmp/cuda_mixed_build.log`）——等待完成后测试；
-  - 满血 QUDA 构建已暂停在 63%，待 CUDA 重建后重启。
-- 最近验证：Torch/KUPL 真混合 BiCGStab cross-check PASS（4³×8×c128，见 §0.1）；
-  A6b 测试与 full quick gate见 `logs/v202612160245.txt`。
-- 下一步顺序：完成 CUDA 多 rank G40 编译/DCU 验证 → 重启并完成满血 QUDA
-  校验/对照 → 三端文档/技能/注释/skills 同步 → RTD en/zh 示例整改与构建/
-  审计 → 全量测试/quick gate → 更新任务书/日志 → push～tag + 发布新版 PyQCU
-  → 更新监控器任务书（logs/v20261216.txt）。
+- 正在运行/暂停的后台任务：无（CUDA 库重建、满血 QUDA 构建/安装、
+  PyQUDA 扩展重建均已完成；调度队列为空；登录节点无后台编译进程）。
+- 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
+  CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
+  A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
+- 下一步顺序：提交 QUDA 最终文档/日志/skills 更新 → 双远端 push → 创建并
+  推送 tag → PyPI 上传 0.1.34 + `release_check --online` / RTD 核验 →
+  发布台账（skills + 日志）→ 更新任务书。监控器保持 `logs/v20261216.txt`
+  （cron `a73febfe`）。
+- **2026-12-16 05:45 更新（证据 `logs/v202612160545.txt`）**：
+  - §0.2 **满血 QUDA 已完成**：344/344 `.cu.o` 编译、`libquda.so`
+    346,376,000 B（sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）
+    安装到 `~/quda-build/quda-install-full`；PyQUDA 扩展重建到
+    `~/quda-build/pyquda-full-site`；1-rank（作业 75878201，Elapsed
+    00:01:24）与 4-rank（作业 75878245，Elapsed 00:01:10）L24×64 raw
+    LIME point 源全部 PASS，1/4-rank 迭代与残差与 stab75 Kunshan 参考
+    同量级（详见 §0.2 与日志）。skills/docs/taskbook 已同步。
+  - §0.4 发布准备：版本 0.1.34 已同步，sdist `dist/pyqcu-0.1.34.tar.gz`
+    sha256 `de235a3e…4fa0f`，offline gate 16/16、docs_examples 22 ok、
+    quick gate 30/30 PASS；待最终提交/双远端 push/tag/PyPI/RTD 在线核验。
+  - 监控器保持 `logs/v20261216.txt`（cron `a73febfe`）。
+
 - **2026-12-16 04:20 更新（证据 `logs/v202612160420.txt`）**：
   - §0.1 **CUDA G40 多 rank 完成并验证**：库重编成功（`f7a757ca…`），
     4-rank L8×16 c128 作业 75876799 full 25 it/1.9787e-9 vs mixed 32 c64 it/

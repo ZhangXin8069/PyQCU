@@ -328,3 +328,53 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
 ```
 
 期望指纹见 `environment-facts.md` §5.1。
+
+## 13. 满血 QUDA 独立构建（2026-12-16，AC9R）
+
+对齐 `pyqcu-env-kunshan` 的满血配置，单独建源码/构建/安装前缀，**不覆盖**
+原有 `~/quda-build/quda-install`（默认 `env.sh` 仍指向旧前缀）：
+
+| 路径 | 用途 |
+|---|---|
+| `~/quda-build/quda-src-full` | QUDA `af7e15080` + 3 个 Kunshan HIP 补丁 |
+| `~/quda-build/build-quda-full.sh` | 配置+构建+安装脚本（`QUDA_BUILD_JOBS` 默认 2） |
+| `~/quda-build/quda-build-full` | 构建目录（344 个 `.cu.o`，约 780 MB） |
+| `~/quda-build/quda-install-full` | 安装前缀（`lib/libquda.so` + 133 头 + cmake 配置） |
+| `~/quda-build/pyquda-full-site` | 链接满血库重建的 PyQUDA 扩展（0.10.54） |
+| `~/quda-build/build-pyquda-ext-full.sh` | 扩展构建脚本 |
+
+- 关键配置：HIP `gfx906`、DTK 25.04.2、`QUDA_MAX_KERNEL_ARG_SIZE=0`、
+  `QUDA_PRECISION=14`、`QUDA_RECONSTRUCT=7`、Wilson/Clover/Staggered/
+  Laplace/Covdev ON、DomainWall/Twisted* OFF、
+  `QUDA_MULTIGRID_NVEC_LIST=6,24,32`、`QUDA_MULTIGRID_MRHS_LIST=16`、
+  `QUDA_MAX_MULTI_RHS=16`、`QUDA_MAX_MULTI_BLAS_N=4`、MILC+QDP ON、
+  QIO/QMP/QDPJIT OFF、Eigen 3.4.0、native FFT/LAPACK ON、
+  `QUDA_BUILD_ALL_TESTS=ON`、未开 `GPU_MULTIGRID_DOUBLE`。
+- 2026-12-16 实测：库目标链接完成于 05:31，`libquda.so` 346,376,000 B，
+  sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`；
+  `strings` 含 `1.1.0--gfx906`；`ldd` 无缺失。测试可执行目标未构建
+  （`quda` 目标完成后手动停止上层编译以节约登录节点资源）；仅用
+  `cmake -P ~/quda-build/quda-build-full/lib/cmake_install.cmake` 安装
+  库/头/cmake 配置。复现与完整结果见 `logs/v202612160545.txt`。
+- **登录节点配额坑（2026-12-16 实测）**：个人 cgroup 为 2 CPU / 4 GB
+  （`cpu.cfs_quota_us=200000`、`memory.limit_in_bytes=4294967296`）；
+  QUDA `-j8` 会被 OOM kill，`-j16` 更不可行。用 `-j2`（`QUDA_BUILD_JOBS=2`），
+  CUDA/DCU 库重建同样 `PYQCU_BUILD_JOBS=2`；需更高并行度须先放开配额。
+- 使用满血库（显式覆盖，勿与旧前缀混用）：
+
+  ```bash
+  export QUDA_PATH="$HOME/quda-build/quda-install-full"
+  export LD_LIBRARY_PATH="$QUDA_PATH/lib:${LD_LIBRARY_PATH:-}"
+  export PYTHONPATH="$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:${PYTHONPATH:-}"
+  export QUDA_ENABLE_TUNING=0
+  export PYQCU_QUDA_ARRAY_BACKEND=torch
+  export UCX_MODULES=-cuda
+  ```
+
+- DCU 冒烟/4-rank 验证（2026-12-16 作业 75878201 / 75878245，L24×64 raw
+  LIME + point 源，全部 PASS）：1-rank c64 BiCG 18 it / 0.1780 s /
+  6.29e-07，c128 BiCG 22 it / 0.6243 s / 9.88e-09，c64 MG 4 it / 0.3387 s /
+  3.99e-07，c128 MG 6 it / 0.5525 s / 6.29e-10；4-rank c64 BiCG 17 it /
+  0.0669 s，c128 mixed BiCG（`--sloppy-precision single`）22 it / 0.0935 s，
+  c64 MG 4 it / 0.1322 s，c128 MG 6 it / 0.2066 s。Kunshan stab75 参考对照
+  与口径差异见 `logs/v202612160545.txt` §0。

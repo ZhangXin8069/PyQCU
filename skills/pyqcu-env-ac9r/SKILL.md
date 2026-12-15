@@ -53,12 +53,16 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
    编译、`pip download`、建 venv、元数据查询**都在登录节点做**；只有真正需要 DCU 的
    `pyquda.init()` / 设备内存运算才 `sbatch`。判据与违规实例见
    [`references/job-templates.md`](references/job-templates.md) §1。
-    **CUDA/DCU 后端的编译也在登录节点做，用 `-j8`**（2026-12-05 实测）：
+    **CUDA/DCU 后端的编译也在登录节点做**（2026-12-05 实测用 `-j8`；
+    **2026-12-16 补注**：个人 cgroup 配额为 2 CPU / 4 GB 时 `-j8` 会 OOM，
+    QUDA `-j8` 已被 OOM kill，`-j16` 更不可行；该配额下用 `-j2` /
+    `PYQCU_BUILD_JOBS=2`、`QUDA_BUILD_JOBS=2`，需更高并行度先放开配额）：
 
     ```bash
     cd /work/home/ac9rhm6bgh/PyQCU
     source ./env.sh
     PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 全量 34 个 .cu，约 12-17 min
+    # cgroup 2 CPU/4 GB 时改为: PYQCU_BUILD_JOBS=2 bash ./build-nv.sh
     ```
 
     登录节点有 64 核和 DTK 自带的 nvcc
@@ -222,6 +226,12 @@ sbatch ~/quda-build/verify-env-final.sh
 # （2026-12-09 实测作业 75351613）；补激活后同一库 31/31 PASS
 # （作业 75352063，279.75 s）。CUDA-only 作业不需要这一步。
 
+# 满血 QUDA（2026-12-16 构建，独立前缀；默认 env.sh 仍用 ~/quda-build/quda-install）：
+#   QUDA_PATH=$HOME/quda-build/quda-install-full
+#   LD_LIBRARY_PATH=$QUDA_PATH/lib:$LD_LIBRARY_PATH
+#   PYTHONPATH=$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:$PYTHONPATH
+# 详见 references/quda-build.md §13 与 logs/v202612160545.txt。
+
 # 发布 venv（data/tmp/venv-release，mpi4py 链接 OpenMPI 4.1.6）与 conda
 # OpenMPI 5 的 MCA 组件路径不兼容：若继承
 # OMPI_MCA_mca_base_component_path=$HOME/miniforge3/lib/openmpi，
@@ -336,7 +346,7 @@ rc=0
   + [`references/mpi-environment-swap.md`](references/mpi-environment-swap.md)（完整规格与建法）。
   **答案是不能**，别重复这条路。
 - 硬件/模块/分区/QOS/路径/版本/指纹 → [`references/environment-facts.md`](references/environment-facts.md)
-- QUDA 从源码构建（CPM、amd_comgr、clang、C++20 头、链接器） → [`references/quda-build.md`](references/quda-build.md)
+- QUDA 从源码构建（CPM、amd_comgr、clang、C++20 头、链接器；含 2026-12-16 满血独立前缀配置与实测） → [`references/quda-build.md`](references/quda-build.md)（§13 满血构建）
 - PyQUDA 扩展构建、pycparser 包装器、torch-HIP 绑定 → [`references/pyquda-install.md`](references/pyquda-install.md)
 - 登录节点纪律、sbatch 模板、5/10 分钟看门狗、阈值表 → [`references/job-templates.md`](references/job-templates.md)
 - 可直接执行的作业骨架 → [`scripts/ac9r_job_template.sh`](scripts/ac9r_job_template.sh)
