@@ -133,6 +133,10 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
   只把它记录进 `rows`/`options`。不要把 `--threads` 写成 KUPL/OpenMP 的已转发参数；
   `native.py` 的 `apply_environment` 由 `--native` 行经 `driver.run_row` 接线（设置
   `OMP_NUM_THREADS`/`KUPL_OMP_THREADS`，行里给 `threads_requested`/`threads_applied`）。
+- native MG 平滑参数：`mg_nu_pre`/`mg_nu_post` 的 `-1` 哨兵表示显式
+  零 pre/post（0 为后端默认，post 默认 20）；`_configure_legacy_mg` 向
+  KUPL/CUDA 写同一 outer-mode 字（含 mu_post 位）；`PYQCU_NATIVE_MG_VERBOSE=1`
+  打开 `params[_VERBOSE_]=1` 输出 `FGMRES-GATE`/`MG_LEVEL_ITERS` 诊断。
 - `--native` CUDA backend：`native.py` 的 `_build_gauge`/`_build_source` 接受
   `device` 并把张量放到 `controls.runtime.device`（CPU 路径不变）；Legacy-MG
   cache 写入 `cache._as_array` 先 `detach().cpu()` 再 `.numpy()`；CUDA

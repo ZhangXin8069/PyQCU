@@ -2795,12 +2795,14 @@ class NativeCase:
     restart: int = 5
     coarse_max_iter: int = 200
     #: ``nu_pre``: MR smoothing steps inside the Legacy-MG's ``M^-1``
-    #: (``params[_MG_MU_PRE_]``); 0 keeps the backend default of 4, and the
-    #: backend clamps the value to 8.  This is not a correction interval.
+    #: (``params[_MG_MU_PRE_]``); 0 keeps the backend default of 4, -1 asks
+    #: for explicit zero pre-smoothing (the CUDA/KUPL sentinel), >0 that many
+    #: steps.  This is not a correction interval.
     mg_nu_pre: int = 0
     #: ``nu_post``: MR post-smoothing steps packed into the outer-mode word.
-    #: 0 keeps the backend default (which is 0 = no post-smoothing for the
-    #: native Legacy-MG path); the CUDA backend implements it, KUPL rejects it.
+    #: 0 keeps the backend default of 20; -1 asks for explicit zero
+    #: post-smoothing; >0 that many steps.  Both backends receive the same
+    #: encoded mode word.
     mg_nu_post: int = 0
     coarse_tol_factor: float = 1.0e4
     deflate: bool = True
@@ -3171,9 +3173,9 @@ def _options(case: Any = None, *, kind: str = "solve", **explicit: Any
     restart = _resolve_int(_get("restart", 5), "restart")
     coarse_max_iter = _resolve_int(_get("coarse_max_iter", 200),
                                     "coarse_max_iter", minimum=1)
-    mg_nu_pre = _resolve_int(_get("mg_nu_pre", 0), "mg_nu_pre", minimum=0)
+    mg_nu_pre = _resolve_int(_get("mg_nu_pre", 0), "mg_nu_pre", minimum=-1)
     mg_nu_post = _resolve_int(
-        _get("mg_nu_post", 0), "mg_nu_post", minimum=0)
+        _get("mg_nu_post", 0), "mg_nu_post", minimum=-1)
     coarse_tol_factor = float(_get("coarse_tol_factor", 1.0e4))
     if not math.isfinite(coarse_tol_factor) or coarse_tol_factor <= 0.0:
         raise ValueError(
@@ -4586,30 +4588,24 @@ def _configure_legacy_mg(option: NativeCase, controls: _Controls,
     params[define._MG_NUM_LEVEL_] = depth
     params[define._MG_USE_DEFLATE_] = 1 if option.deflate else 0
     # ``nu_pre``: the MR smoothing steps inside M^-1 of the Legacy-MG's
-    # right-preconditioned FGMRES(m=10), read from params[kMgMuPre] (=56).  0
-    # keeps the backend default (4, the CUDA default too); the backend clamps
-    # the value to 8.  The in-loop corrector that slot's name once referred to
-    # was deleted, so nothing reads a correction interval any more.
-    params[define._MG_MU_PRE_] = int(getattr(option, "mg_nu_pre", 0) or 0)
-    mg_nu_post = int(getattr(option, "mg_nu_post", 0) or 0)
-    backend_name = str(option.backend)
-    # Production default outer (2026-12-07, all qcu-mg ports): right-
-    # preconditioned FGMRES(10).  A zero mode word would select the deprecated
-    # plain-BiCGStab outer arm on CUDA, so write the FGMRES bit explicitly.
-    if backend_name == "cuda":
-        post = mg_nu_post if mg_nu_post > 0 else 20
-        params[define._MG_USE_OUTER_MODE_] = (
-            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_
-            | int(define.encode_mu_post(post)))
-    else:
-        # KUPL's only outer solver is FGMRES; keep CUDA's mu_post packing
-        # bits out of its word (its wrapper rejects them).
-        params[define._MG_USE_OUTER_MODE_] = (
-            define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_)
-    if mg_nu_post > 0 and backend_name != "cuda":
-        raise ValueError(
-            "mg_nu_post is only implemented by the CUDA native MG; "
-            f"backend {option.backend!r} cannot honor it")
+    # right-preconditioned FGMRES(m=10), read from params[kMgMuPre] (=56).
+    # 0 keeps the backend default (4), -1 is the explicit zero-pre sentinel
+    # (CUDA parse_params writes -1 for the zero word; KUPL decodes it the
+    # same way), >0 the step count.  Both backends receive this value.
+    params[define._MG_MU_PRE_] = int(getattr(option, "mg_nu_pre", 0))
+    mg_nu_post = int(getattr(option, "mg_nu_post", 0))
+    # Production default outer: right-preconditioned FGMRES(10) | MR |
+    # post20, written identically for every backend (KUPL accepts the
+    # mu_post packing bits since the 2026-12-15 menu sync).  -1 in the
+    # option requests explicit zero post-smoothing (encode 0); 0 keeps the
+    # production default 20; >0 selects that many post steps.
+    post = 0 if mg_nu_post < 0 else (mg_nu_post if mg_nu_post > 0 else 20)
+    params[define._MG_USE_OUTER_MODE_] = (
+        define._MG_MODE_FGMRES_ | define._MG_MODE_MR_SMOOTHER_
+        | int(define.encode_mu_post(post)))
+    if os.environ.get("PYQCU_NATIVE_MG_VERBOSE", "").strip().lower() not in (
+            "", "0", "false", "no", "off"):
+        params[define._VERBOSE_] = 1
     if len(assets) < depth - 1:
         raise ValueError(
             f"mg_levels={depth} needs {depth - 1} coarse transitions, got "

@@ -1653,8 +1653,10 @@ def _normalize_run_fields(instance: Any) -> None:
                        policy.validate_dslash(instance.dslash))
     for name in ("max_iter", "restart", "mg_levels", "mg_nu_pre",
                  "mg_nu_post", "threads"):
-        object.__setattr__(instance, name,
-                           _optional_int(name, getattr(instance, name)))
+        minimum = -1 if name in ("mg_nu_pre", "mg_nu_post") else 1
+        object.__setattr__(
+            instance, name,
+            _optional_int(name, getattr(instance, name), minimum=minimum))
     object.__setattr__(instance, "device_id",
                        _optional_int("device_id", instance.device_id,
                                      minimum=0))

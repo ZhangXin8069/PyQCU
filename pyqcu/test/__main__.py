@@ -1077,8 +1077,10 @@ def _resolve_config(args: argparse.Namespace) -> _Config:
             shm=args.shm,
             gauge_file=args.gauge_file,
             source_file=args.source_file,
-            mg_nu_pre=_int_flag(args.mg_nu_pre, "--mg-nu-pre"),
-            mg_nu_post=_int_flag(args.mg_nu_post, "--mg-nu-post"),
+            mg_nu_pre=_int_flag(args.mg_nu_pre, "--mg-nu-pre",
+                                minimum=-1),
+            mg_nu_post=_int_flag(args.mg_nu_post, "--mg-nu-post",
+                                 minimum=-1),
             validate=bool(args.validate),
             lattice_preset=preset,
             # Only an *explicit* ``--lattice-grid`` (or one a profile sets) is
@@ -1160,8 +1162,8 @@ def _resolve_config(args: argparse.Namespace) -> _Config:
         reference_budget=reference_budget,
         # Also hand it to the Test so Options carries it into the runner;
         # _native_mg_overrides alone only reached the Case and was dropped.
-        mg_nu_pre=_int_flag(args.mg_nu_pre, "--mg-nu-pre"),
-        mg_nu_post=_int_flag(args.mg_nu_post, "--mg-nu-post"),
+        mg_nu_pre=_int_flag(args.mg_nu_pre, "--mg-nu-pre", minimum=-1),
+        mg_nu_post=_int_flag(args.mg_nu_post, "--mg-nu-post", minimum=-1),
         threads=threads,
         device_id=_int_flag(args.device_id, "--device-id", minimum=0),
         profiles=profile_names,

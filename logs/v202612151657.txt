@@ -1,0 +1,65 @@
+# 2026-12-15 §7-A5b：弱预条件触发床与 FGMRES 六样本门控跨后端触发 A/B
+
+## 0. 结论
+
+- **A5b 已闭合**：构造了跨后端一致的弱预条件触发床并完成 KUPL/CUDA A/B。
+  - 触发床：L8 `8³×16`、c64、canonical gauge/point source、mass 0.17、
+    csw 1.0、dof `12 2`、mg-grid `2 2 2 2`、levels 2；通过
+    `--mg-nu-pre -1 --mg-nu-post -1` 显式关闭 pre/post MR 平滑
+    （`params[56]=-1`，outer-mode bits 16..23 编码 post=0），使
+    `M^-1` 只剩粗空间校正，成为弱预条件子；两次 6 样本窗口均超过门限，
+    FGMRES 门控在 iteration 12 永久停用预条件子，转为无预条件 FGMRES。
+  - 跨后端结果（两配置，ctol 1e4 与 1e9 均复现同一行为）：
+
+    | backend | 配置 | 结果 | 独立真残差 | 迭代/门控 |
+    |---|---|---|---:|---|
+    | KUPL | gate on | PASS | 2.2373e-7（ctol1e4）/ 2.0689e-7（ctol1e9） | level0=31–33 / gate disabled at iter 12（window mean 0.996394 / 1.0031） |
+    | CUDA | gate on | PASS | 4.8661e-7 | Total FGMRES iters=30 / gate disabled（window factor 1.001443 >= 0.9） |
+    | KUPL | `PYQCU_MG_GATE=0` | FAIL（fail-closed MPI_ABORT） | 未达 target（100 iter，preconditioner=1 全程） | 弱预条件不停用 → 停滞 |
+    | CUDA | `PYQCU_MG_GATE=0` | FAIL | 5.5389e-1 | 100 iters，不收敛 |
+
+    两端 gate-on 均 PASS、verify_status=0；gate-off 均因弱预条件未被停用而
+    失败，直接证明门控在两端实际触发并改变求解轨迹。gate-on 迭代数差异
+    （KUPL 32 vs CUDA 30）属两端 c64 舍入/归约顺序的算法等价误差，二者
+    均以独立真残差门关闭。
+- **native runner 平滑/模式字跨后端对齐（配套修复）**：
+  - `pyqcu/test/native.py` `_configure_legacy_mg()` 现在对两个 backend
+    写同一 `_MG_USE_OUTER_MODE_` 字（`FGMRES|MR|encode_mu_post(post)`），
+    不再把 `mu_post` 位从 KUPL 分支剔除；默认 post=20，`mg_nu_post=-1`
+    表示显式 post=0，`mg_nu_pre=-1` 直写 C++ 零 pre 哨兵；
+    `PYQCU_NATIVE_MG_VERBOSE=1` 可打开 `params[_VERBOSE_]=1`（输出
+    `FGMRES-GATE` / `MG_LEVEL_ITERS` 诊断）。
+  - `pyqcu/test/native.py`、`pyqcu/test/__main__.py`、`pyqcu/test/common.py`
+    允许 `-1` 哨兵通过这些选项的校验（其余值仍要求 >= 0/1）。
+- **对照证据日志**：`logs/v202612151640.txt`（F4/CUDA builtin 修正后
+  native MG 与 `kupl_multigrid.py` 行为）。
+
+## 1. 代码变更
+
+- `pyqcu/test/native.py`：
+  - `NativeCase.mg_nu_pre`/`mg_nu_post` 文档与校验允许 `-1` 哨兵。
+  - `_configure_legacy_mg()` 统一两后端 outer-mode 字（含 mu_post 位），
+    支持 `PYQCU_NATIVE_MG_VERBOSE=1`。
+  - `_options()` 中 `mg_nu_pre`/`mg_nu_post` 最小值为 -1。
+- `pyqcu/test/__main__.py`：`_int_flag` 对 `--mg-nu-pre`/`--mg-nu-post`
+  使用 `minimum=-1`。
+- `pyqcu/test/common.py`：配置校验对这两个字段使用 `minimum=-1`。
+- 任务书本项闭合；不改变生产求解路径（native test runner 默认 mode word
+  在 KUPL 端从“无 post 位”修正为与 CUDA 相同的 post20，生产 KUPL 驱动
+  仍按自身参数协议显式设置）。
+
+## 2. 资源与作业记录（队列已空）
+
+| 作业 | 说明 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---:|---:|
+| 75853454 | 首轮 A5b 测试（CLI 旧 `minimum=1` 校验拒绝 -1，快速退出） | 1×4 | 4 | 00:00:37 |
+| 75853534 | A5b 四臂（KUPL/CUDA gate on/off，ctol1e4） | 1×4 | 4 | 00:01:56 |
+| 75853744 | A5b verbose 四臂（ctol1e9，输出 FGMRES-GATE） | 1×4 | 4 | 00:00:53 |
+
+登录节点短命令：`pyqcu.test --native mg --backend kupl` 1-rank 弱床复核
+（OMP=2，58.3 s，PASS）。作业结束 `squeue -u $USER` 为空。
+
+## 3. 门禁
+
+- `python -m py_compile`、docs/skills 审计、form 审计、large-file gate、
+  `git diff --check` 在提交前执行。

@@ -274,6 +274,7 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
 
 - Clover even/odd 项跨后端误差约 `4.9e-8`（`skills/pyqcu-cuda/SKILL.md:411-422`）。
 - Legacy `hnn/hdg/sit` 跨后端误差低于 `3e-7`（同上）。
+- FGMRES 六样本门控 A5b：弱预条件床（零 pre/post MR，`--mg-nu-pre -1 --mg-nu-post -1`）下 KUPL/CUDA 均在 iter 12 停用预条件后 PASS，`PYQCU_MG_GATE=0` 两端失败（`logs/v202612151657.txt`）。
 - KUPL 多 rank 分布式 stencil：D1 空间 6 种 grid 与 D2 时间/混合 grid
   （1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 / 1,1,1,4）对 1-rank 参考
   worst rel ≤5.60e-7，native MG t-grid 真残差 2.49–2.84e-7 PASS
