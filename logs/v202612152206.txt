@@ -843,3 +843,21 @@
 - 门：`test_mg_transition.py` 5 passed；`python -m pyqcu.test --quick`
   30/30 PASS、0 skip/fail/error、111.21 s（75879259，1×4 CPU/1 DCU，
   Elapsed 00:02:12）。
+
+## 45. 边际/回退：null builder 缓存 S*x0（2026-12-16 08:4x）
+
+- 候选：`!a_basis` 下用同一 Schur `dslash` 预计算一次 `S*x0`（库
+  `6e5e6c0a…`，经 `LatticeSet::mg_cached_sx0` 通知 `_run_init` 直接
+  D2D 拷贝到 `r`，跳过每次内层求解的初始化 dslash）。
+- 正确性：L8 c128 cache 与当前基线逐位一致（lonv 逐位、hnn/hdg/sit
+  maxabs 6.47e-12 / 9.37e-12 / 2.22e-12）；transition 5/5、快速门
+  30/30 PASS（75879500，1×4 CPU/1 DCU，Elapsed 00:02:11）。
+- L32（75879435，4×4 CPU/4 DCU，Elapsed 00:01:59）：PASS 127/128 it /
+  5.830e-10 / 5.466e-10 / solve 8.941/8.975 s，null **13.449/13.428 s**
+  vs cached-x0 基线 13.450/13.485 s（仅约 0.01–0.06 s，噪声边缘），
+  total 18.751/18.728 s vs 18.825/18.871 s。
+- **回退原因**：收益仅 ~0.05 s 且需在 `LatticeSet`/solver 头加字段；
+  测试期间发现并发会话正在同一批头文件（`lattice_clover_bistabcg.h`/
+  `lattice_clover_dslash.h`/`lattice_wilson_dslash.h`）做未提交改动
+  （`skip_stream_sync_`），为不与并行工作交叉，撤销本候选全部源码
+  hunk（保留并发改动不动），库恢复 `ab2c7c2a…`。
