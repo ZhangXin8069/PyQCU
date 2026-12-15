@@ -426,8 +426,8 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
    A/B 确认）、null-vector CGS2/`nv_iters` 语义逐项对照。
 6. **B2b** L16 profile 的粗层归约/halo 延迟优化、自适应 cap（硬 cap=5
    在 L24 fail-closed，不可用）与更细的粗层开销优化。
-7. **B3b** t-only 拓扑扫描与多级（>2）配置扫描（L24 已完成 post6/
-   ctol1e9 L24 对齐扫描）。
+7. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only 1,1,1,8
+   已完成；t-only 为负结果 29.66 s vs 23.32 s）。
 8. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍
    标量路径）block/lane 内核与细层 dslash 向量化；可选继续拉大加速比
    余量（当前 5.813×）。
@@ -531,8 +531,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   L24 post3/4/5/6/7 新库墙钟 25.06/24.77/25.15/25.00/27.33 s，
   post6（49 外层，与 CUDA 生产一致）最优；ctol 1e9 最优
   （1e8 41.320/1e7 49.465/1e6 56.830/1e5 68.110 s，均为优化前口径）；
-  最终 p6 median 23.315 s / 5.813×。**B3b（未完成）**：t-only 拓扑与
-  多级配置留待后续。
+  最终 p6 median 23.315 s / 5.813×。**B3b（部分完成，
+  `logs/v202612151411.txt`）**：L24 t-only `--grid 1 1 1 8`（8 rank×4
+  线程，同配置）PASS 但 wall 29.659 s（49 外层，fine64_dslash
+  17.38 s），比 2×2×2×1 的 23.315 s 慢 27.2%，故 KUPL CPU 保留
+  2×2×2×1；多级（levels>2）配置扫描仍未做。
 - **B4 同源 A/B 驱动能力**：**已完成（`logs/v202612150002.txt`）**。
   `kupl_bistabcg.py` 支持多 rank `--source <HDF5>`（按 rank 读局部
   slab）及省略 `--source` 时与 MG 驱动同一全局默认源（

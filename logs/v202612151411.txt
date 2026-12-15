@@ -1,0 +1,18 @@
+# 2026-12-15 §7-B3b：L24 t-only 拓扑（grid 1 1 1 8）扫描负结果
+
+## 0. 结论
+
+- 复用 L24 nv3 ranked cache（`l24_nv3_tol5e2_cache.h5`），同一生产
+  gauge/source、c128/mixed c64/fine64、pre0/post6/ctol1e9、atol5e-10、
+  8 rank×4 线程、`--grid 1 1 1 8`（t-only）：
+  - 求解 **PASS**：49 外层 / coarse64_iters=400 / 真残差 3.9694e-10；
+    wall **29.659 s**（profile total 29.471 s，fine64_dslash 17.383 s，
+    restrict 0.620 s，prolong 0.605 s，coarse_solve 2.997 s）。
+  - 对比 2×2×2×1 生产网格（同配置 median 23.315 s）：t-only 慢
+    **27.2%**（fine64_dslash 13.2–13.5 →17.4 s，因时间分片 local t=8
+    的奇偶压缩时间路径比空间分片慢）；迭代数相同（49），残差同带
+    PASS。**结论：KUPL CPU 上保留 2×2×2×1 拓扑，不采用 t-only 作为
+    生产默认**（与 CUDA 4-DCU 的 t-only 偏好不同，属硬件/内存布局差）。
+- 资源：作业 75837933（1 节点 / 8 task×4 CPU / dcu:4，32 CPU，
+  Elapsed 00:00:45，COMPLETED，队列收尾为空）。
+- B3b 仍余：多级（levels>2）配置扫描；t-only 单点扫描已记录为负结果。
