@@ -3547,6 +3547,8 @@ int launch_multigrid_quda_setup(
     const int threads = 256;
     const int fill_blocks =
         static_cast<int>((sites * e + threads - 1) / threads);
+    const int fill_blocks_sites =
+        static_cast<int>((sites + threads - 1) / threads);
     const int dslash_blocks =
         static_cast<int>((sites + threads - 1) / threads);
     const int onsite_values = static_cast<int>(sites) * 12;
@@ -3721,7 +3723,7 @@ int launch_multigrid_quda_setup(
                             static_cast<int64_t>(group_index) * field;
             auto prof_t0 = prof_now();
             multigrid_quda_tagged_fill<T>
-                <<<fill_blocks, threads, 0, set->stream>>>(
+                <<<fill_blocks_sites, threads, 0, set->stream>>>(
                     src_run, reinterpret_cast<void *>(null_vectors_ptr),
                     static_cast<LatticeComplex<T> *>(tags_dev) +
                         static_cast<int64_t>(run) * coarse_volume,

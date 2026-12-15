@@ -81,11 +81,9 @@ __global__ void multigrid_quda_tagged_fill(
     int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc,
     int Tc, int parity, int probe) {
   const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
-  const int64_t index = static_cast<int64_t>(blockIdx.x) * blockDim.x +
-                        threadIdx.x;
-  if (index >= sites * e) return;
-  const int component = static_cast<int>(index % e);
-  const int64_t local_site = index / e;
+  const int64_t local_site = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                             threadIdx.x;
+  if (local_site >= sites) return;
   int64_t rest = local_site;
   const int t = static_cast<int>(rest % Tf);
   rest /= Tf;
@@ -100,13 +98,23 @@ __global__ void multigrid_quda_tagged_fill(
   const int64_t coarse_site =
       ((static_cast<int64_t>(x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
       t / bt;
-  const std::size_t null_index = quda_setup_null_index(
-      probe, component, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
-  const int64_t destination =
-      (static_cast<int64_t>(parity) * e + component) * sites + local_site;
-  static_cast<LatticeComplex<T> *>(patch_source)[destination] =
-      static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] *
+  const LatticeComplex<T> tag =
       static_cast<const LatticeComplex<T> *>(tags)[coarse_site];
+  // One thread per site decodes the geometry once and loops over the e
+  // components.  quda_setup_null_index places component c at offset
+  // c * sites from component 0, so compute the base once.  Consecutive
+  // threads then write consecutive sites of each (parity, component) plane
+  // (coalesced) instead of striding by `sites` across components.
+  const std::size_t base_index = quda_setup_null_index(
+      probe, 0, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+  for (int component = 0; component < e; ++component) {
+    const std::size_t null_index =
+        base_index + static_cast<std::size_t>(component) * sites;
+    const int64_t destination =
+        (static_cast<int64_t>(parity) * e + component) * sites + local_site;
+    static_cast<LatticeComplex<T> *>(patch_source)[destination] =
+        static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] * tag;
+  }
 }
 
 // ---------------------------------------------------------------------------
