@@ -1,0 +1,39 @@
+# 2026-12-15 §7-F9 正式快速门全量复跑 + F8 NUMA affinity 修复
+
+## 0. 结论
+
+- **F9 正式快速门（30 项）全量复跑 PASS**：作业 75837217（1 节点 /
+  1 task×4 CPU / dcu:1，4 CPU，Elapsed 00:03:10，COMPLETED，
+  DTK venv python，`--quick --json`）：
+  **30 cases, 30 pass, 0 skip, 0 fail, 0 error, 0 timeout, 177.96 s
+  (c64, 8x8x8x16), overall PASS, quick_rc=0**。本轮目标在近期
+  block-dslash 默认阈值、mixed c64 transfer、coarse matvec、FGMRES
+  向量融合与 fine64 setup 改动后复验全部 tier-0 门。
+  注：脚本中 `sha256sum pyqcu/cuda/libqcu.so` 因源码树无该 in-place
+  文件而只影响日志打印；PYQCU_CUDA_LIB 由 `env.sh` 正常供电，cuda/quda
+  行全部 PASS。
+- **F8 AC9R KUPL_NUMA_BIND grid 2x2 affinity 失败已修**：
+  根因是 `lattice_cpu.cpp` 的 `bind_logical_numa()` 假设进程初始
+  affinity 覆盖整个 NUMA 节点，再按 local rank 二次切分；在 srun
+  `--cpus-per-task=2 --cpu-bind=cores`（4 ranks 单节点）下每个进程
+  affinity 已被启动器限制为 2 CPU（小于 local_size=4），整数切分给
+  rank2/3 产生空 cpu_set_t，`sched_setaffinity` 返回 EINVAL → MPI_ABORT。
+  修复：
+  - 若 `selected->cpus.size() < ranks_on_node`，保留整个已受限 cpuset，
+    不再按 rank 切分；
+  - fallback 路径同样在 `affinity.size() < local_size` 时保留整集；
+    （`profile_mark("affinity-whole-set")` 便于 topology 报告）。
+  验证：作业 75837416（1 节点 / 4 task×2 CPU / dcu:4，8 CPU，Elapsed
+  00:00:47，COMPLETED）在 grid `2 2 1 1`、`KUPL_NUMA_BIND=1
+  KUPL_MEMORY_NODE=local KUPL_HUGEPAGE=1`（不使用 ALLOW_UNBOUND）
+  下 native Legacy-MG 4-rank **PASS**（kupl/native/mg 0.036 s，
+  summary 1 pass / 0 fail，level0=3 level1=24），不再出现 rank2
+  affinity EINVAL；整改后 CTest `legacy_mg_1rank` 亦 Passed。
+- 资源：两个作业均 COMPLETED，队列收尾为空。
+
+## 1. 改动
+
+- `cpp/kupl/qcu/src/lattice_cpu.cpp`：NUMA 绑定的 per-task cpuset 保护
+  （F8）；重建 `build` 与 `build-native` 库。
+- `skills/pyqcu-kupl/SKILL.md`：同步 block-dslash 阈值 32768 与 F8
+  affinity 行为；任务书 §7.0 汇总移除已完成 F8/F9 并保留分项归档。

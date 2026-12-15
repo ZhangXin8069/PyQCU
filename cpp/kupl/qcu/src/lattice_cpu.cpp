@@ -611,15 +611,27 @@ void bind_logical_numa() {
       selected = &local_nodes[static_cast<std::size_t>(node_slot)];
     }
     if (selected != nullptr && !selected->cpus.empty()) {
-      const std::size_t begin = selected->cpus.size() *
-                                static_cast<std::size_t>(rank_on_node) /
-                                static_cast<std::size_t>(ranks_on_node);
-      const std::size_t end = selected->cpus.size() *
-                              static_cast<std::size_t>(rank_on_node + 1) /
-                              static_cast<std::size_t>(ranks_on_node);
       state.cpu_node = selected->id;
-      state.cpus.assign(selected->cpus.begin() + static_cast<std::ptrdiff_t>(begin),
-                        selected->cpus.begin() + static_cast<std::ptrdiff_t>(end));
+      if (selected->cpus.size() <
+          static_cast<std::size_t>(ranks_on_node)) {
+        // The launcher already restricted this process to a per-task CPU
+        // subset smaller than the number of local ranks (e.g. srun
+        // --cpus-per-task=2 --cpu-bind=cores with 4 ranks on one node).
+        // Slicing that subset by rank yields an empty cpu_set_t for some
+        // ranks (sched_setaffinity EINVAL on rank2/3).  Keep the whole
+        // already-restricted affinity set instead.
+        state.cpus = selected->cpus;
+      } else {
+        const std::size_t begin = selected->cpus.size() *
+                                  static_cast<std::size_t>(rank_on_node) /
+                                  static_cast<std::size_t>(ranks_on_node);
+        const std::size_t end = selected->cpus.size() *
+                                static_cast<std::size_t>(rank_on_node + 1) /
+                                static_cast<std::size_t>(ranks_on_node);
+        state.cpus.assign(
+            selected->cpus.begin() + static_cast<std::ptrdiff_t>(begin),
+            selected->cpus.begin() + static_cast<std::ptrdiff_t>(end));
+      }
     }
   }
 
@@ -656,15 +668,25 @@ void bind_logical_numa() {
       if (state.cpus.empty()) {
         return;
       }
-      const int per_rank = std::max(
-          1, static_cast<int>(state.cpus.size()) /
-                 std::max(1, state.local_size == -1 ? 1 : state.local_size));
-      const int begin = std::min(
-          static_cast<int>(state.cpus.size()),
-          std::max(0, state.local_rank == -1 ? 0 : state.local_rank) * per_rank);
-      const int end = std::min(static_cast<int>(state.cpus.size()), begin + per_rank);
-      state.cpus = std::vector<int>(
-          state.cpus.begin() + begin, state.cpus.begin() + end);
+      const int local_ranks =
+          std::max(1, state.local_size == -1 ? 1 : state.local_size);
+      if (static_cast<int>(state.cpus.size()) < local_ranks) {
+        // Already a per-task affinity set (smaller than the local rank
+        // count); splitting further would leave some ranks with an empty
+        // cpu_set_t and sched_setaffinity EINVAL.  Keep it as-is.
+        profile_mark("affinity-whole-set");
+      } else {
+        const int per_rank =
+            std::max(1, static_cast<int>(state.cpus.size()) / local_ranks);
+        const int begin = std::min(
+            static_cast<int>(state.cpus.size()),
+            std::max(0, state.local_rank == -1 ? 0 : state.local_rank) *
+                per_rank);
+        const int end =
+            std::min(static_cast<int>(state.cpus.size()), begin + per_rank);
+        state.cpus = std::vector<int>(
+            state.cpus.begin() + begin, state.cpus.begin() + end);
+      }
     }
     if (state.threads > static_cast<int>(state.cpus.size()) &&
         !allow_oversubscribe) {

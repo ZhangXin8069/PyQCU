@@ -387,17 +387,18 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     `logs/v202612150438.txt`）；
   - E2 coarse-wide 固定输入 DCU 复跑 c64 PASS（`logs/v202612150447.txt`）；
   - E3 解向量相对差门（5.27e-6，阈值 1e-4，`logs/v202612150450.txt`）；
-  - F3 docs/skills 审计 PASS docs=75 skills=45（`logs/v202612150453.txt`）。
+  - F3 docs/skills 审计 PASS docs=75 skills=45（`logs/v202612150453.txt`）；
+  - F8 NUMA affinity per-task cpuset 修复（`logs/v202612151403.txt`）；
+  - F9 正式快速门 `--quick` **30/30 PASS**（177.96 s，
+    `logs/v202612151403.txt`）。
 - **下一步（按序，完整未完成项汇总见 §7.0）**：
-  1. 立即验证门：F9 全量 `python -m pyqcu.test --quick` 复跑；F8
-     `KUPL_NUMA_BIND=1` grid 2x2 affinity 失败定位/文档化。
-  2. MG 算法/正确性余项：A2b 多级 W/F/K/BiCGStabL A/B、A6 语义对照、
+  1. MG 算法/正确性余项：A2b 多级 W/F/K/BiCGStabL A/B、A6 语义对照、
      A5b 弱预条件门控 A/B、A3b fine64 Clover cast 舍入差、A4b 实验
      开关与多 rank 周期真残差刷新、D2 时间分区 stencil。
-  3. 性能余项：B2b L16 归约/halo 延迟与自适应 cap、B3b t-only/多级
+  2. 性能余项：B2b L16 归约/halo 延迟与自适应 cap、B3b t-only/多级
      扫描、B6 fine64_dslash 分布式面向量化、C1 step2 dslash、C2
      L24/L32 setup 向 CUDA 看齐。
-  4. 工程/发布余项：E2b coarse-wide c128、E3b 随机源解向量门、F1
+  3. 工程/发布余项：E2b coarse-wide c128、E3b 随机源解向量门、F1
      NVIDIA、F2b abi_surface/shm_abi、F4 CUDA builder L8 Galerkin、
      F5 多节点生产行、F7 sbatch 模板核对；F6 H5 发布须用户显式确认。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
@@ -446,13 +447,6 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 18. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 19. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
     依赖 HPC-X 变量（低风险）。
-20. **F8** AC9R 上 `KUPL_NUMA_BIND=1` + grid 2x2x1x1 时 rank2 报
-    `KUPL_NUMA_BIND failed to set CPU affinity: Invalid argument` →
-    MPI_ABORT；当前 native 多 rank 正确性门用
-    `PYQCU_ALLOW_UNBOUND_KUPL=1` 绕过，需修复或明确工具边界文档。
-21. **F9** 近期 KUPL/MG/dslash 改动后，全量正式快速门
-    `python -m pyqcu.test --quick`（30 项）尚未重跑（本轮只跑 CTest
-    子集与 `--check` 20/20）。
 
 ### 7.1 分项台账（含已完成归档）
 
@@ -625,14 +619,13 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 - **F7 环境归一化后其余作业脚本**：`env.sh` 已归一化 MPI 变量；
   既有 `.sbatch` 模板未逐个复查是否显式依赖 HPC-X 变量。低风险，
   未逐项核对。
-- **F8 AC9R KUPL_NUMA_BIND grid 2x2 affinity 失败**：2026-12-15 native
-  多 rank 回归发现 `KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16
-  KUPL_HUGEPAGE=1` + grid `2 2 1 1` 时 rank2 报
-  `KUPL_NUMA_BIND failed to set CPU affinity: Invalid argument` 并
-  MPI_ABORT；当前正确性门用 `PYQCU_ALLOW_UNBOUND_KUPL=1` 完成
-  （`logs/v202612150310.txt`）。需定位 CPU 列表/亲和映射并修复，或在
-  文档中明确该绑定开关仅适用于 Kunpeng NUMA 拓扑；未完成。
-- **F9 近期改动后正式快速门全量复跑**：本轮（2026-12-15）修改了
-  block-dslash 默认阈值、mixed c64 transfer、coarse matvec、FGMRES
-  向量操作与 fine64 setup；已验证 CTest 5/5 与 `pyqcu.test --check`
-  20/20，但 `python -m pyqcu.test --quick` 30 项全量尚未复跑。未完成。
+- **F8 AC9R KUPL_NUMA_BIND grid 2x2 affinity 失败**：**已完成
+  （`logs/v202612151403.txt`）**。根因：启动器已按 task 限制 per-task
+  cpuset（2 CPU < local_size 4），`bind_logical_numa()` 二次按 rank 切分
+  得到空 cpu_set_t → rank2/3 `sched_setaffinity` EINVAL。修复后
+  `KUPL_NUMA_BIND=1` grid 2 2 1 1 native 4-rank PASS
+  （作业 75837416，0.036 s）；不再依赖 ALLOW_UNBOUND 绕过。
+- **F9 近期改动后正式快速门全量复跑**：**已完成
+  （`logs/v202612151403.txt`）**。作业 75837217 `python -m pyqcu.test
+  --quick`：**30/30 PASS，0 SKIP/FAIL/ERROR/TIMEOUT，177.96 s，
+  overall PASS**（c64 8x8x8x16，DTK venv）。

@@ -137,11 +137,17 @@ identity 不一致时才重建。
 - 调度器已给 NUMA-local cpuset 时保持 `KUPL_NUMA_BIND=0`，只设线程数；多 rank 绑定须
   在 Python/NumPy 分配前完成：库内绑定在 `applyInitQcu`，不能迁移已前触页（LIME
   benchmark/MG driver 内含私有 prebind lifecycle，自定义调用方须自行保证顺序）。
-  OpenMPI 可用 `--bind-to numa --map-by ppr:1:numa`。
+  OpenMPI 可用 `--bind-to numa --map-by ppr:1:numa`。启动器已把每进程
+  affinity 限制为小于 local rank 数的 per-task cpuset 时（如
+  `srun --cpus-per-task=2 --cpu-bind=cores` 单节点 4 rank），
+  `KUPL_NUMA_BIND=1` 保留整集、不再二次切分（修复 rank2/3
+  `sched_setaffinity` EINVAL；`logs/v202612151403.txt`）。
 - 全局点积/范数使用 `MPI_Allreduce`，所有 rank 必须走对称集合操作。
 - 大 local-volume dslash 默认启用跨 site SIMD 内点/周期面内核；local
-  `half_sites < 65536` 自动回退 scalar。`KUPL_DISABLE_BLOCK_DSLASH=1`
-  可做 A/B，`KUPL_BLOCK_DSLASH_MIN_HALF_SITES` 仅用于矩形/阈值回归。
+  `half_sites < 32768` 自动回退 scalar（2026-12-15 由 65536 下调；
+  L24 8-rank half=55296 因而走 block/lane，MG solve 29.89→26.08 s）。
+  `KUPL_DISABLE_BLOCK_DSLASH=1` 可做 A/B，
+  `KUPL_BLOCK_DSLASH_MIN_HALF_SITES` 仅用于矩形/阈值回归。
 - Wilson 求解使用 `S_W=I-kappa^2 D_pq D_qp`；BiStabCG 解 `S_W`，
   CG 解 `S_W^dagger S_W`，二者迭代轨迹不同。
 - 3D Laplacian 使用独立 `gauge[3,3,3,X,Y,Z]`/`field[3,X,Y,Z]` 布局与
