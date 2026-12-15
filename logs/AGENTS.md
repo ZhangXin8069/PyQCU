@@ -2066,3 +2066,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 完成 L24/L32/L48 最佳配置与 MG/ABBA/2-rank 对照、stout×3 源矩阵；修 in-run MG 几何、LIME gather、Clover/OOM/stream-sync/batch-size 缺陷；结果入任务书与 skill
 - 验证: path, size, required sections, conflict markers
 - 批次状态: complete
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 14:34:58 +0800
+- 主任务: 汇总全部昆山实测数据为 docs/*-xlsx.md 并同步任务书/文档/代码注释/skills/日志
+- 日志文件: logs/v20261215143458.txt
+- 文件大小: 4997 bytes
+- 触发原因: 一般记录
+- 关键内容: 生成 26 工作表实测数据工作簿（203 run 行、330 tune 候选、35 setup 分项、50 sacct 台账），同步任务书/文档索引/技能与代码注释
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress

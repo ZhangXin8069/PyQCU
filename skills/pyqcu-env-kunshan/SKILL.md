@@ -330,6 +330,9 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 - PyQCU 构建与运行：本页「构建 PyQCU DCU 后端」
 - 跨后端性能对照：`refer/huzc/bench_pyqcu_pyquda.py` 与
   `docs/kunshan_pyquda_pyqucu_benchmark.md`
+- 全量实测数据工作簿（26 sheets，JSON 自动生成）：
+  `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
+  （生成脚本 `refer/huzc/make_measurements_workbook.py`）
 
 ## 实测基线（本任务实测，持续更新）
 

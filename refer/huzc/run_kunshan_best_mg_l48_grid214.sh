@@ -13,6 +13,11 @@
 # QUDA: BiCGStab c64/c128 + MG n6 post8 c64/c128 + c128 mixed BiCGStab.
 # Per-config logs go to $OUT/logs/<name>.log; ulimit -c 0 avoids multi-GB DCU
 # crash core dumps filling the 50 GB /public quota.
+# Final successful runs: c64 with --build-batch-size 4 (job 131340371);
+# c128 with USE_FINE64=0 (PYQCU_MG_COARSE_C64=1 only, PYQCU_MG_FINE64 unset),
+# --build-batch-size 2 (job 131342259) because the c64 fine mirror (~2 GB) plus
+# FGMRES tune vectors (~2.8 GB) exceeds the 16 GB DCU (job 131341528 OOM).
+# All rows are aggregated in docs/kunshan_pyquda_pyqucu_measurements-xlsx.md.
 #
 #SBATCH --job-name=kunshan-l48-g214
 #SBATCH --partition=kshdnormal

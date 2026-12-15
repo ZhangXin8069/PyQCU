@@ -31,6 +31,14 @@ end-to-end process wall time (startup + gauge read + Clover/MG setup + solve).
 Setup is measured separately on both sides; it is never folded into the solve
 median.  ``--mode abba`` runs a single pair in qcu/quda/quda/qcu order to
 cancel node drift.
+
+Strict gate semantics: PASS requires report ``status == PASS``, ``converged``
+and independent ``true_residual <= 1.05 * tol``.  The QCU report's
+``residual_acceptance`` is an internal dtype-floor value (e.g. c64
+2.44140625e-4) recorded for inspection only; it never relaxes this gate.
+All measured JSON artifacts are aggregated (without hand-typed values) by
+``refer/huzc/make_measurements_workbook.py`` into
+``docs/kunshan_pyquda_pyqucu_measurements-xlsx.md``.
 """
 
 from __future__ import annotations

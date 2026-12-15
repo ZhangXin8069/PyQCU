@@ -5,6 +5,11 @@
 > 最佳 MG（含 L48 grid [2,1,1,4]）与混合精度补测全部闭环**；
 > L48 只测了 raw×point 且 c128 MG 因 16 GB 显存不含 `PYQCU_MG_FINE64=1`。
 > 所有数字均来自本机命令或 Slurm 作业日志，未实测的条目明确标注「未验证」。
+> 全部逐档实测数据已汇总为工作簿
+> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（26 个工作表，覆盖
+> 最佳对照、输入身份、配置定义、6 格矩阵、ABBA、2-rank、L48、330 条 tune
+> 候选、in-run setup 分项、冒烟/验证、50 行 sacct 台账、事故修复与源文件索引；
+> 由 `refer/huzc/make_measurements_workbook.py` 从 JSON 实测产物自动生成）。
 > 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
 > `core.<pid>`（每个 2.4–5.6 GB）写满 `/public` 50 GB 配额，已删除这些
 > 崩溃转储（非用户数据）恢复空间，并在进程内设置 `RLIMIT_CORE=0`；
@@ -243,7 +248,7 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131333164` | L24 矩阵 resume（`CELLS="stout:wall stout:laplace"`，`--resume`） | **COMPLETED（00:18:16）**：`stout_wall` 补完 007/008（008 QUDA MG 因旧 QUDA 身份字段重跑），`stout_laplace` 全 8 档完成；L24 6 格矩阵全部完成（§6.6） |
 | `131333166` | L32 矩阵 resume（`CELLS="raw:laplace stout:point stout:wall stout:laplace"`，`--resume`） | FAILED（00:00:02，ExitCode 0:53，无输出文件，未启动即失败；原因未验证，重提为 `131333742`） |
 | `131333742` | L32 矩阵 resume（同 `131333166`，已修 QUDA resume 身份字段） | **CANCELLED（18:50）**：raw_laplace `[005]` 在 `build_coarse_assets` 调 `applyMultigridLocalOrthogonalizeQcu` 报 status 1 后挂起（stderr 诊断已加；`[002]` QUDA 因 job 启动早于身份补丁重跑）；重提 `131336077` |
-| `131336077` | L32 矩阵 resume（重提，`CELLS="raw:laplace stout:point stout:wall stout:laplace"`） | 已提交（RUNNING，1 节点 4 DCU/16 核） |
+| `131336077` | L32 矩阵 resume（重提，`CELLS="raw:laplace stout:point stout:wall stout:laplace"`） | **COMPLETED（01:08:07，1 节点 4 DCU/16 核）**：raw_laplace 与 3 个 stout 格全部完成（§6.6） |
 | `131333169` | L48 grid [2,1,1,4] 首轮（`run_kunshan_best_mg_l48_grid214.sh`） | **CANCELLED**（10:54，cwd core 清理后人工取消）：`bicg_c64` 0.4050 s / 20 it PASS、`bicg_c128` 0.8394 s / 26 it PASS；`best_mg_c64` 因 LIME gauge `comm.gather` 超过 2^31 B 报 `MPI_ERR_ARG` 并挂起（已修 `_lime_gauge_patch`） |
 | `131334604` | L48 grid [2,1,1,4] 重跑（同脚本，LIME 直接 patch 修复后） | **COMPLETED**：PyQCU BiCG c64 0.4147 s、c128 0.8720 s PASS；`best_mg_c64/c128` Clover 重复分配 OOM（已修）；QUDA 5 档全 PASS（bicg c64 0.3601、mg c64 0.6485、mg c128 0.8190、bicg c128 2.1424、mixed c128 0.5969 s） |
 | `131336625` | L24 ABBA 最佳对（`BENCH_RANKS=4 PHASE=abba24_both`） | **COMPLETED**（约 9 min）：c64 ABBA qcu 0.1153–0.1156 s、quda 0.0726–0.0728 s（1.59×）；c128 qcu 0.2086–0.2097 s、quda mixed 0.1084–0.1086 s（首个 0.1366 离群，中位 1.92×） |
@@ -290,19 +295,23 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131333164` | 4 DCU / 4 task × 4 CPU（16 核） | 00:18:16 | COMPLETED（L24 矩阵 resume；6 格完成） |
 | `131333166` | 4 DCU / 4 task × 4 CPU（16 核） | 00:00:02 | FAILED（ExitCode 0:53，未启动；重提 `131333742`） |
 | `131333742` | 4 DCU / 4 task × 4 CPU（16 核） | 00:18:50 | CANCELLED（raw_laplace [005] orthogonalize status 1 挂起） |
-| `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 运行中 | L32 矩阵 resume |
+| `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 01:08:07 | COMPLETED（L32 矩阵 6 格完成；工作簿 `23_JobLedger`） |
 | `131333169` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:10:54 | CANCELLED（LIME gauge gather MPI_ERR_ARG 挂起；已修） |
-| `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:19:xx | COMPLETED（L48 grid214；QUDA 5 档 PASS；PyQCU MG OOM） |
-| `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 约 00:09 | COMPLETED（L24 ABBA） |
-| `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:55 | FAILED（L48 MG-only；multigrid.cu:3398 OOM，旧 null buffer 未释放） |
-| `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:03 | FAILED（gauge H2D 竞态 Illegal_instruction；已修） |
-| `131339617` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 约 00:05 | FAILED（batch 32 OOM；已改 batch 4） |
+| `131334604` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:18:23 | COMPLETED（L48 grid214；QUDA 5 档 PASS；PyQCU MG Clover OOM） |
+| `131336625` | 4 DCU / 4 task × 4 CPU（16 核） | 00:08:59 | COMPLETED（L24 ABBA） |
+| `131336732` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:55 | CANCELLED（sacct；阶段 FAILED：multigrid.cu:3398 OOM，旧 null buffer 未释放） |
+| `131337356` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:04:45 | COMPLETED（sacct；阶段 FAILED：gauge H2D 竞态 Illegal_instruction；已修） |
+| `131339617` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:06:27 | CANCELLED（sacct；阶段 FAILED：batch 32 OOM；已改 batch 4） |
 | `131340371` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:09:06 | COMPLETED（c64 MG PASS；c128 OOM batch4） |
-| `131341528` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:05:00 | FAILED（fine64 + FGMRES solve OOM） |
+| `131341528` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:05:00 | COMPLETED（sacct；阶段 FAILED：fine64 + FGMRES solve OOM） |
 | `131342259` | 8 DCU / 8 task × 4 CPU（32 核）/ 2 节点 | 00:06:02 | COMPLETED（L48 c128 MG 无 fine64 PASS） |
-| `131336077` | 4 DCU / 4 task × 4 CPU（16 核） | 约 01:08 | COMPLETED（L32 矩阵 6 格完成） |
 | `131342714` | 4 DCU / 4 task × 4 CPU（16 核） | 00:11:54 | COMPLETED（L32 ABBA） |
 | `131343043` | 2 DCU / 2 task × 4 CPU（8 核） | 00:06:44 | COMPLETED（L24/L32 2-rank） |
+
+> 完整 50 行 `sacct` 实测台账（含早期 PyQUDA 预研作业 `131284860`–`131288067`、
+> 取消/失败/OOM 重试与逐作业目的）见工作簿 `23_JobLedger`；`sacct_state`
+> 与阶段结果可能不同（脚本捕获失败后以 0 退出时显示 COMPLETED），
+> 以 `outcome`、报告与上表阶段结果为准。
 
 ## 6. 实测结果
 
@@ -896,10 +905,11 @@ FAILED 00:13:10）：**
   多节点上差距收窄）；c128 最快 QUDA `bicg_c128_mixed` **0.5969 s**
   vs PyQCU 均匀 `bicg_c128` **0.8720 s**（QUDA 1.46×）；QUDA 均匀
   double c128 2.1424 s（PyQCU 均匀快 2.46×）；QUDA MG c64 0.6485 s、
-  c128 0.8190 s（setup 12.0/10.9 s）。PyQCU grid214 BiCG 较 grid
-  [1,1,1,8] 快 ~2–4%（0.4147 vs 0.4050/0.4812；0.8720 vs 0.8394/1.0128；
-  两轮样本差 ~2–4%）。PyQCU MG（clover 修复后）由作业 `131336732`
-  （`ONLY_PYCU_MG=1`）重跑。
+  c128 0.8190 s（setup 12.0/10.9 s）。PyQCU grid214 第二轮 BiCG 与
+  grid [1,1,1,8] 首轮相比：c64 0.4147 vs 0.4812 s（快 13.8%）、
+  c128 0.8720 vs 1.0128 s（快 13.9%）；与取消前 grid214 首轮同配置
+  （0.4050/0.8394 s）相差 +2.4%/+3.9%（样本波动，非 grid 退化）。
+  PyQCU MG（clover 修复后）由作业 `131336732`（`ONLY_PYCU_MG=1`）重跑。
 - **L48 MG 内存修正**：`kupl_multigrid.build_coarse_assets` 原先无论是否
   传入 `clover_assets` 都分配 4 个 `onsite_shape` 的 Clover 张量再拷贝，
   L48 grid [2,1,1,4] 的 patch extent=(40,48,48,40)，fine_odd 1.84M 格点，
@@ -973,11 +983,11 @@ FAILED 00:13:10）：**
   PyQCU 均匀 0.5068 s（2.25×）；MG 成对 c64 PyQCU 0.2838 vs QUDA
   0.3210（PyQCU 1.13×），c128 PyQCU 1.4427 vs QUDA 0.3891（QUDA 3.71×）。
   PyQCU MG c128 tune 胜者 `fgmres-mu8-pre4`（1.3785 s）仅 6 外层迭代；
-  L32 剩 3 个 stout 格在 `131336077` 中运行。
+  L32 剩 3 个 stout 格由 `131336077` 完成（见下）。
 
-**附加作业**：`131336625` = L24 ABBA 最佳对（COMPLETED，见下）；
+**附加作业**：`131336625` = L24 ABBA 最佳对（COMPLETED 00:08:59，见下）；
 `131342714` = L32 ABBA 最佳对（qcu `bicg_c64`/`bicg_c128` vs quda
-`bicg_c64`/`bicg_c128_mixed`，2 cycles，1 节点 4 DCU/16 核，排队/运行中）。
+`bicg_c64`/`bicg_c128_mixed`，2 cycles，1 节点 4 DCU/16 核，COMPLETED 00:11:54，见下）。
 
 
 **L32 stout×point 格（作业 `131336077`，COMPLETED）：**
@@ -1079,6 +1089,9 @@ FAILED 00:13:10）：**
   c128 1.71–1.94×），无绑定异常（2-rank affinity 由 srun 逐 task 绑定）。
 
 ## 7. 结论与限制（2026-12-15 更新）
+
+完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
+`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`。
 
 **核心最佳配置对照（raw LIME、point 源、t=−1、严格门 `≤1.05×tol`；solve median 秒）：**
 
@@ -1244,6 +1257,8 @@ BENCH_RANKS=4 PHASE=abba32_both sbatch --gres=dcu:4 --ntasks=4 --cpus-per-task=4
 SKIP_MG_C64=1 ONLY_PYCU_MG=1 USE_FINE64=0 sbatch refer/huzc/run_kunshan_best_mg_l48_grid214.sh
 # 1/2/4-rank 的 2-rank 档
 sbatch refer/huzc/run_kunshan_2rank.sh
+# 由 JSON 实测产物重新生成全部数据工作簿
+python3 -B refer/huzc/make_measurements_workbook.py
 ```
 
 产物：`data/tmp/kunshan-bench/<lattice>/r<ranks>/<phase>/summary.json`、
@@ -1261,6 +1276,7 @@ sbatch refer/huzc/run_kunshan_2rank.sh
 | `refer/huzc/probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针 |
 | `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` / `run_kunshan_best_mg_l48_grid214.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测；L48 grid214 脚本含 `ONLY_PYCU_MG`/`SKIP_MG_C64`/`USE_FINE64`/`BUILD_BATCH_SIZE*` 开关 |
 | `refer/huzc/run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（1/2/4-rank 覆盖） |
+| `refer/huzc/make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` JSON/TSV 自动生成 26 工作表实测数据工作簿（无手填耗时/残差） |
 | `refer/huzc/run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照 |
 | `refer/huzc/make_point_source.py` / `make_laplace_eigen_source.py` | point/wall 源与 refer/sush 式 laplace-eigen 源（eigen gauge stout 10×0.12、t0、spin0、ncv 300） |
 | `refer/huzc/run_kunshan_sources_stout_l24_l32.sh` / `run_kunshan_eigen_l24_l32.sh` | wall、stout 1×0.125 LIME、laplace-eigen 输入准备 |
@@ -1275,6 +1291,7 @@ sbatch refer/huzc/run_kunshan_2rank.sh
 | `skills/pyqcu-env-kunshan/` | 昆山环境技能（含构建/陷阱/基线） |
 | `skills/pyqcu-env-kunshan/references/quda-dcu-full-build.md` | 满血 QUDA/DCU 构建树记录：`scidac` 的 `build.sh`/`build_common.sh`/`sub.sh`、CMake 选项（precision 14、MG nvec 6/24/32、Staggered/MILC/QDP、`QUDA_MAX_KERNEL_ARG_SIZE=0`）、3 个 HIP 源码补丁、已安装库指纹/RUNPATH（DTK 25.04.4）与 CMakeCache 26.04 陷阱、double-MG 边界与重建步骤 |
 | `docs/kunshan_pyquda_pyqucu_benchmark.md` | 本任务书/报告 |
+| `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` | 全量实测数据工作簿（26 sheets：最佳对照、环境/输入/配置、矩阵、ABBA、2-rank、L48、330 tune 候选、setup 分项、冒烟/验证、sacct 台账、事故与源文件索引） |
 | `pyqcu/testing/quda/benchmark_quda_lime_mpi.py` | h5py 惰性导入修复（`.npy` 源可用）；`--sloppy-precision single` 显式混合精度 c128 BiCGStab；`sample_contract` 只对 c128 MG 强制混合路径 |
 | PyQCU `PYQCU_CLOVER_BISTABCG_MIXED` | 既有 c128 BiCGStab 混合精度开关（未改源码），在编排器中由 `bicg_c128_mixed` 显式启用 |
 | `pyqcu/torch/{dslash,smear,tools}` 六个模块 | Python 3.8 postponed annotations 兼容修复 |

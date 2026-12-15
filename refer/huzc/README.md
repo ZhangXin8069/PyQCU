@@ -18,6 +18,8 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_l24_extra.sh` | L24 4-rank：standalone c64/c128 BiCGStab、two-stage in-run、c128 MG（omp1）与 L32 c128 重跑。 |
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
+| `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
+| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（26 工作表，无手填耗时/残差）。 |
 | `run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照。 |
 | `smoke_tune_matrix.sh` | 1-DCU 代码路径冒烟：`--tune-solver`、每解迭代字段、in-run MG、`--stout-already-applied`。 |
 | `make_point_source.py` | 生成 point / wall `[4,3,x,y,z,t]` 源（HDF5 + npy）。 |
@@ -89,7 +91,26 @@ BENCH_RANKS=4 PHASE=abba24 QCU_BEST=fgmres_l1_post20_c64 \
 
 产物在 `data/tmp/kunshan-bench/<lattice>/r<ranks>/<phase>/`：
 `summary.json`、`summary.md`、每次运行的 `report.json`、`stdout.txt`、
-`stderr.txt`，以及 PyQCU 的 `solution.h5`。
+`stderr.txt`，以及 PyQCU 的 `solution.h5`；L48 每档日志在
+`data/tmp/kunshan-bench/L48/r8_grid214/logs/`。
+
+## 全量数据工作簿
+
+全部实测 JSON 汇总为 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
+（26 个 xlsx 风格工作表：最佳对照、环境/输入/配置、矩阵汇总、ABBA、2-rank、
+L48、330 条 tune 候选、setup 分项、冒烟/验证、50 行 sacct 台账、事故修复与
+源文件索引），随时可由脚本重建：
+
+```bash
+python3 -B refer/huzc/make_measurements_workbook.py
+```
+
+注意：工作簿 setup 表中的 `fine_odd_reported`/`coarse_reported` 是
+`build_coarse_assets(gauge_patch, patch_extent, ...)` 的重叠 patch 几何
+（L48 grid214 patch extent (40,48,48,40) → fine_odd [40,48,48,20]），
+同时给出 `rank0_local_lattice` 与 `rank0_local_fine_odd` 供核对；严格门以
+独立真残差 `<=1.05*tol` 为准（报告 `residual_acceptance` 的 dtype-floor
+放宽值不是 benchmark 门槛）。
 
 ## 判据
 

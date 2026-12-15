@@ -8,5 +8,5 @@
 - **硬边界 5**：batch 内多 rank 必须用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；直接 `mpirun` 会继承单 CPU cpuset（`affinity_cpus` 全 `[0]`，PyQCU 假慢 10–100×）。全 `[0]` 的结果作废。
 - **硬边界 6**：PyQCU `c128 BiCGStab` 混合精度是 `PYQCU_CLOVER_BISTABCG_MIXED=1`（c64 递推 + c128 真残差，**仅 standalone `applyCloverBistabCgQcu` 入口、仅单 rank**；`solve_case` MG entry 不读该变量）；4-rank 自动回退 full c128，混合用 two-stage + `PYQCU_MG_COARSE_C64=1`（in-run c64 粗层，无需 cache）。QUDA 对应开关是 `--sloppy-precision single`。
 - **资源纪律**：同时作业 ≤4、单作业 ≤8 tasks/≤4 cpus/≤2h（L48 生产例外 ≤16 tasks/≤4 节点）；结束 `scancel` 并核 `squeue`。
-- 实测基线、作业模板、已知陷阱见 `SKILL.md`；详细历史/最新实测数字与故障记录见 `references/kunshan-benchmark-baseline.md`；环境原始配置在 `/public/home/sunpeng_1/configure/lib/kunshan-v20261214/`。
+- 实测基线、作业模板、已知陷阱见 `SKILL.md`；详细历史/最新实测数字与故障记录见 `references/kunshan-benchmark-baseline.md`；全量逐档数据工作簿见 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（`refer/huzc/make_measurements_workbook.py` 从 JSON 生成）；环境原始配置在 `/public/home/sunpeng_1/configure/lib/kunshan-v20261214/`。
 - 满血 QUDA（DCU）构建树/脚本/CMake 选项/3 个源码补丁/double-MG 边界与重建步骤：`references/quda-dcu-full-build.md`（`scidac` 只读共享树；已安装库为 DTK 25.04.4 + gfx906，当前 CMakeCache 的 DTK 26.04 是重配，勿误用）。

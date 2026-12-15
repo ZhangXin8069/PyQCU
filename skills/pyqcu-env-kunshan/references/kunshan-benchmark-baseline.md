@@ -2,8 +2,10 @@
 
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见
-> `docs/kunshan_pyquda_pyqucu_benchmark.md`。
-> 最近更新：2026-12-15（L24/L32 6 格矩阵、ABBA、2-rank、L48 grid214）。
+> `docs/kunshan_pyquda_pyqucu_benchmark.md`；全部逐档 JSON 数据汇总为
+> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（26 sheets，脚本
+> `refer/huzc/make_measurements_workbook.py`）。
+> 最近更新：2026-12-15（L24/L32 6 格矩阵、ABBA、2-rank、L48 grid214、全量工作簿）。
 
 
 > 本节只写本次会话实际跑出的作业号、命令与数字；未跑通的条目标
@@ -192,7 +194,7 @@
     vs QUDA MG 3.1138 s/36 it；c128 QUDA MG 4.4670 s/52 it（最快）vs
     QUDA mixed 6.5059 s/913 it vs PyQCU MG 7.1786 s/47 it vs PyQCU BiCG
     13.87 s/954 it；PyQCU MG setup 128 s。L32 `stout_wall`/`stout_laplace`
-    运行中。
+    随后完成（见下）。
   - L32 `stout×wall`/`stout×laplace`：wall PyQCU MG c64 2.0737 s
     （严格门最快）vs QUDA MG 2.8135/QUDA BiCG 4.2123；c128 QUDA MG
     4.3866 s 最快 vs QUDA mixed 5.8055 vs PyQCU MG 6.9073 vs PyQCU BiCG
@@ -219,4 +221,12 @@
     （1.34×）、c128 0.3108 vs 0.1820（1.71×）；L32 c64 0.3134 vs
     0.2551（1.23×）、c128 0.7166 vs 0.3691（1.94×）。1/2/4-rank 全覆盖。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
-  「实测结果」与 `logs/` 归档。
+  「实测结果」与 `logs/` 归档；逐档原始值（含 FAIL、330 条 tune 候选、
+  35 行 setup 分项、50 行 sacct 台账）见
+  `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`。
+- 读数口径注意：工作簿 setup 表的 `fine_odd`/`coarse` 是
+  `build_coarse_assets(gauge_patch, patch_extent, ...)` 重叠 patch 几何，
+  不是 rank 本地格点（L48 grid214 patch extent (40,48,48,40) → 报告
+  `fine_odd=[40,48,48,20]`，rank local odd 为 `[24,48,48,12]`）；严格门
+  只看独立真残差 `<=1.05*tol`，报告 `residual_acceptance` 的
+  dtype-floor 放宽值（c64 `2.44140625e-4`）不是 benchmark 门槛。

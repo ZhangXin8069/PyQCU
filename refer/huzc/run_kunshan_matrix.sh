@@ -10,6 +10,10 @@
 #          covariant color Laplacian lowest Ritz ncv=300, t0, spin0).
 # Both sides run the candidate best configs; the orchestrator selects the
 # fastest PASS per dtype/side (iterations and true residuals are recorded).
+# --resume reuses PASS report.json files; an interrupted L24/L32 matrix can be
+# resumed with a CELLS subset.  QCU runs use --no-solution-output to avoid
+# multi-hundred-MB solution files (independent residual still runs).
+# Aggregated results: docs/kunshan_pyquda_pyqucu_measurements-xlsx.md.
 #
 # Usage: sbatch run_kunshan_matrix.sh l24|l32
 #        CELLS="raw:point raw:wall raw:laplace" sbatch ... # subset (e.g. L32 split)
