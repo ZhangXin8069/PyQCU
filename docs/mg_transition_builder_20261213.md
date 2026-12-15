@@ -170,8 +170,13 @@ L32 in-run batch32 的 contract 反而 **2.397–2.404 s（+13% vs 2.12 s）**�
 在同一脚本下同样失败），**不是** c128 shared 43,008 B 的 DTK 上限问题
 （原归因见 `logs/v202612151718.txt` 已订正）。源码已回退；tile-2 候选
 另行实测为中性（L8 逐位相同、L32 PASS 127 it / 6.131e-10 / contract
-2.124–2.127 s，作业 75857816），同样回退。contract 保持当前 run-chunk
-实现与 ~2.1 s 基线；环境修复与完整证据见 `logs/v202612151817.txt`。
+2.124–2.127 s，作业 75857816），同样回退。**warp 级 comp 归约候选**
+（每 run 一 warp、lane 并行分量 + shuffle 树归约，库 `e52a41f6…`）
+亦为中性：L8 `lonv` 逐位相同、`hnn/hdg/sit` 末位差 ≤1.0e-11，
+transition 5/5 PASS；L32 PASS 127 it / 5.852e-10 / solve 8.859 s、
+contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回退
+（`logs/v202612151854.txt`）。contract 保持当前 run-chunk 实现与
+~2.1 s 基线；环境修复与完整证据见 `logs/v202612151817.txt`。
 
 - **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
   run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问

@@ -1,0 +1,56 @@
+# 2026-12-15 contract reduction 重写（warp 级 comp 归约）中性结果，已回退
+
+## 0. 结论
+
+按 `logs/v20261213.txt` §0.0.4 的下一批候选，将
+`multigrid_quda_center_contract_runs` 的 out-component 归约从
+「每 run 一线程串行累加 `e` 个分量」改为「每 run 一个 warp、lane 并行
+分量 + `__shfl_down_sync` 树归约」（跨 warp 轮转；blockDim=256、
+`chunk<=16`）。结果 **中性、无收益**，且分量求和顺序变为树形
+（最后位变化），因此按任务书判据回退：
+
+- 正确性：
+  - L8 c128 tagged cache 重建（作业 75858816，1×4 CPU/1 DCU，
+    Elapsed 00:00:21）：`lonv` 逐位相同（maxabs 0.0）；
+    `hnn` 6.978e-12 / `hdg` 1.010e-11 / `sit` 2.398e-12（末位级）；
+    独立求解 PASS、`verify_status=0`、真残差 9.5253944e-9、
+    builder 3.841 s。
+  - `pyqcu/testing/simple/test_mg_transition.py` **5/5 PASS**
+    （作业 75858829，1×4 CPU/1 DCU，Elapsed 00:00:23，11.00 s）。
+- L32 in-run 性能（作业 75858860，1 节点 / 4 task × 4 CPU / 4 DCU，
+  c10r3n10，Elapsed 00:02:08；修复后 env.sh，baseline 库副本
+  `fffdd0c9…` 与 warp 库 `e52a41f6…` 分目录对比）：
+  - warp 库：**PASS 127 it / 5.8519e-10 / solve 8.859 s / stencil
+    6.691 s**；contract 相位 2.116 / 2.127 / 2.119 / 2.123 s
+    （2.116–2.127 s）。
+  - 基线（同 env.sh，`logs/v202612151842.txt` 75858059 / 旧环境
+    75857816）：contract 2.119–2.127 / 2.124–2.127 s；solve 8.93–10.38 s
+    （同 env 8.93 s）。
+  - contract 差异 ≤0.3%（run-to-run 噪声）；solve/迭代/真残差一致。
+    结论：该相位仍是 staging 数据流带宽受限（~62 GB/s），warp 归约
+    只改最后的小段归约，不减少全局 staging 流量。
+- 处理：源码 `multigrid_quda_setup.h` 已 `git checkout --` 回退；
+  `cpp/cuda/qcu/libqcu.so` 与 `data/build/cuda-qcu-dcu/libqcu.so`
+  已恢复基线 `fffdd0c9…`。任务书仍闭环、无待办项。
+
+## 1. 代码变更（已回退）
+
+- `cpp/cuda/qcu/include/multigrid_quda_setup.h`：
+  `multigrid_quda_center_contract_runs` 的 per-out 归约从
+  `threadIdx.x < chunk` 串行 `for comp` 改为按 warp 分配 run、
+  lane 并行分量并 shuffle 树归约；shared 布局与 launcher 不变。
+- 构建：`make-dcu.sh`（登录节点，`PYQCU_BUILD_JOBS=8`）→ warp 库
+  sha256 `e52a41f6…`；回退后二进制恢复 `fffdd0c9…`（未重编）。
+
+## 2. 作业与资源记录（队列已空）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75858816 | L8 c128 cache 重建 + 对比 + solve | 末位差 ≤1.0e-11；PASS 9.5254e-9 | 1×4 | 4 | 00:00:21 |
+| 75858829 | test_mg_transition.py | 5 passed（11.00 s） | 1×4 | 4 | 00:00:23 |
+| 75858860 | L32 warp contract 基准（1 节点） | PASS 127 it / 5.852e-10 / solve 8.859 s；contract 2.116–2.127 s | 4×4 | 16 | 00:02:08 |
+
+## 3. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
+  提交前执行。
