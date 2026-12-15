@@ -189,6 +189,15 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 负结果（null 内层零初值，已回退）**：
+  `launch_multigrid_build_null_vectors` 的内层 Schur 求解由随机 x0 改为
+  零初值后，L32 `--nv-solve-atol 2e-1` 使 null 14.027→6.984 s、total
+  19.808→12.760 s，但外层 2000 it / 8.563e-8 FAIL；容差收紧扫描
+  （1e-1/5e-2/2e-2/1e-2）质量恢复至**优于**随机基线（外层 91/85/82/80 it
+  vs 129 it）但 null 26.3/43.1/65.4/85.0 s、total 32.0–90.8 s。近临界
+  Schur 低模放大残差误差，零初值在松容差停止过早导致基质量崩溃；收紧
+  容差成本高于随机初值。L8 两模式均 PASS（9.5276e-9 / 9.5254e-9，基
+  旋转 lonv maxabs 2.688e-3）。细节见 `logs/v202612152206.txt` §36。
 - **6×6 门控**：`clover_schur_matrices_block_diagonal(clover_ee_inv,
   clover_oo, set)` 与求解器同一判定；跳过的块元素严格为零，跳过
   不改变结果。dense/外部 Clover 自动回退 12×12。
