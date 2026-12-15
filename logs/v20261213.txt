@@ -229,6 +229,8 @@
 > （75871298/75871299/75871300）：MPI 单测与 L8 逐位相同，L32 PASS
 > 127 it / 6.153e-10 / 8.905 s，**lonv_exchange 1.605→1.188 s**
 > （对最初 −45%），**total_seconds 21.122 s（累计 −30.7%）**（§21）。
+> 未采用：mpi4py Alltoallw 派生 datatype 直传候选因 Open MPI 5
+> `MPI_ERR_TYPE/MPI_ERR_BUFFER` 不可用，保持整层 buffer 路径（§22）。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

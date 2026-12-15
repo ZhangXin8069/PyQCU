@@ -396,3 +396,14 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75871340，1×4 CPU/1 DCU，
   Elapsed 00:00:17，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、178.82 s（75871338，1×4 CPU/1 DCU，Elapsed 00:03:04）。
+
+## 22. 未采用：mpi4py Alltoallw 派生 datatype 直传候选（2026-12-16 02:0x）
+
+- 设想：blocked layer slice 等价于 1D 向量 datatype（blocklength=bt，
+  stride=Tc*bt / et*bt），用 `comm.Alltoallw` 直接在 `local_lonv`/`patch`
+  之间传输，省去 sendbuf/recvbuf 及 pack/unpack 拷贝。
+- 实测（最小 4-rank 调试作业 75871682/75871713/75871772）：mpi4py 3.1
+  调用普通缓冲 + 派生 datatype 报 `MPI_ERR_TYPE`，`MPI.BOTTOM` + 绝对地址
+  报 `MPI_ERR_BUFFER`；几种 BufSpecW 形式（tuple/list、int/type handle）
+  均失败。未修改已提交的整层 buffer 交换路径（`c628a96a`），保持
+  lonv_exchange 1.188 s / total 21.122 s 基线。
