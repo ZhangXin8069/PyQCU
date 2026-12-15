@@ -3922,6 +3922,13 @@ def _build_mg_assets(option: NativeCase, controls: _Controls, gauge: Any,
     coarse_vectors, fine_components = int(option.dof[1]), 12
     assets = {name: controls.empty(shapes[name]) for name in cache_module.ASSET_NAMES}
     previous_plan = int(controls.params[define._SET_PLAN_])
+    # Default the CUDA builder to the tagged assembly: the legacy patch-wide
+    # probe stencil cannot represent block-local null vectors and fails the
+    # Galerkin gate on L8 (F4, logs/v202612151613.txt / 1640.txt).
+    cuda_tagged_setup = controls.probe.backend == "cuda"
+    previous_setup_env = os.environ.get("PYQCU_MG_QUDA_SETUP")
+    if cuda_tagged_setup:
+        os.environ["PYQCU_MG_QUDA_SETUP"] = "1"
     controls.configure(plan=define._SET_PLAN1_)
     controls.params[define._PARITY_] = 1
     controls.params[define._MG_NUM_LEVEL_] = int(option.mg_levels)
@@ -3956,6 +3963,11 @@ def _build_mg_assets(option: NativeCase, controls: _Controls, gauge: Any,
                 f"the native stencil build failed with status {status}")
     finally:
         controls.configure(plan=previous_plan)
+        if cuda_tagged_setup:
+            if previous_setup_env is None:
+                os.environ.pop("PYQCU_MG_QUDA_SETUP", None)
+            else:
+                os.environ["PYQCU_MG_QUDA_SETUP"] = previous_setup_env
     return assets
 
 

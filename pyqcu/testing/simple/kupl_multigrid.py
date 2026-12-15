@@ -1282,6 +1282,13 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 # copies) nondeterministically published an all-zero rank-0
                 # stencil slab (job 75629281 cache vs the 75637412 rebuild).
                 torch.cuda.synchronize(device)
+                previous_setup_env = os.environ.get("PYQCU_MG_QUDA_SETUP")
+                if previous_setup_env is None:
+                    # The legacy patch-wide probe path returns garbage for the
+                    # block-local null vectors (L8 Galerkin 1.0369, F4); default
+                    # CUDA builds to the tagged assembly unless the caller
+                    # explicitly provided the switch.
+                    os.environ["PYQCU_MG_QUDA_SETUP"] = "1"
                 try:
                     qcu.applyMultigridBuildStencilLocalQcu(
                         sitting, hop_nn, hop_diag, null_vectors, gauge_device,
@@ -1291,6 +1298,10 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         null_vectors_left)
                 finally:
                     os.environ.pop("PYQCU_MG_BOUNDARY_POS", None)
+                    if previous_setup_env is None:
+                        os.environ.pop("PYQCU_MG_QUDA_SETUP", None)
+                    else:
+                        os.environ["PYQCU_MG_QUDA_SETUP"] = previous_setup_env
                 timings["stencil_seconds"] = time.perf_counter() - stage
                 if validate_galerkin and not a_basis:
                     stage = time.perf_counter()
@@ -2522,6 +2533,7 @@ def main(argv=None) -> int:
                 # builds can be diffed tensor by tensor.
                 validate_galerkin=(
                     os.environ.get("KUPL_MG_SKIP_GALERKIN") is None),
+                boundary_phase=args.boundary_phase,
                 clover_assets=(
                     clover_assets if args.build_device == "cpu" else None))
         if int(null_vectors[0].shape[0]) != int(args.dof[1]):

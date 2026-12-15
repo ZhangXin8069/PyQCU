@@ -135,9 +135,12 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
   `OMP_NUM_THREADS`/`KUPL_OMP_THREADS`，行里给 `threads_requested`/`threads_applied`）。
 - `--native` CUDA backend：`native.py` 的 `_build_gauge`/`_build_source` 接受
   `device` 并把张量放到 `controls.runtime.device`（CPU 路径不变）；Legacy-MG
-  cache 写入 `cache._as_array` 先 `detach().cpu()` 再 `.numpy()`。修复后
-  CUDA native MG L8 可跑通（独立残差 1.744e-7 PASS），但 CUDA verifier
-  `galerkin[0->1]=1.036917` FAIL（F4 未闭合，`logs/v202612151613.txt`）。
+  cache 写入 `cache._as_array` 先 `detach().cpu()` 再 `.numpy()`；CUDA
+  `_build_mg_assets()` 默认在 stencil 调用期间设 `PYQCU_MG_QUDA_SETUP=1`
+  （legacy patch-wide 探针不能表示 block-local null vectors）。F4 已闭合：
+  CUDA native MG L8 四臂（default/warm/jacobi/both）PASS、verify0、
+  galerkin 1.07e-6，原始 `kupl_multigrid.py --build-device cuda` c128
+  t-boundary -1 PASS、真残差 9.53e-9（`logs/v202612151640.txt`）。
 - full mode（`--mode`）是编排层，不是第二套 runner：row 仍走同一 `Test.run`/`Case.expect`。
   `rows/<run_id>.json` 是事实源，`reports/rows.csv`/`merged.json` 是派生视图；
   `run_id` 摘要自 2026-12-07 起覆盖 atol/max_iter/device_id/restart/

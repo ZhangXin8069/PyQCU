@@ -10,13 +10,13 @@ parent root's stencil instead of the gauge: a level-N hierarchy is
 transition consumes the root published by the transition before it.  One cache
 root per transition, in order.
 
-CUDA builds on production-size lattices must also export
-``PYQCU_MG_QUDA_SETUP=1``: without it the stencil falls back to the legacy
-33-tensor probe, whose gathered local patch cannot represent the L24 c128
-t=-1 operator (Galerkin self-check 3-5e0, jobs 75479054/75479498).  The
-tagged path is what produced the production E16 caches (galerkin 1.7e-6 at
-c64 precision).  Reusing an existing cache only needs the file, not the
-switch.
+CUDA builds use the tagged assembly by default inside
+:func:`pyqcu.testing.simple.kupl_multigrid.build_coarse_assets` (it sets
+``PYQCU_MG_QUDA_SETUP=1`` around the stencil call when unset); the legacy
+patch-wide 33-tensor probe cannot represent block-local null vectors and
+fails the Galerkin self-check on L8/L24 (F4, `logs/v202612151640.txt`).
+Exporting ``PYQCU_MG_QUDA_SETUP=1`` remains safe and is required for
+explicit A-basis paths.  Reusing an existing cache only needs the file.
 """
 
 from __future__ import annotations

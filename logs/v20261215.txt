@@ -2,8 +2,8 @@
 
 > 本文件接替 `logs/v20261214.txt` 成为当前唯一任务书；旧任务书及
 > `logs/v202612150001..151416.txt` 为已完成项的历史证据链。执行纪律沿用根
-> `AGENTS.md`。本次整理已合并 D1/D2/A4b/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
-> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 13 项）。
+> `AGENTS.md`。本次整理已合并 D1/D2/A4b/B5/E1/E2/E3/F3/F4/F2b/F8/F9/A3b/E3b 等
+> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 12 项）。
 
 ## 0. 任务主体与当前结论
 
@@ -34,7 +34,9 @@ atol/求解器配置下，KUPL 与 CUDA 的迭代数、独立真残差、解向�
   E1 多 rank 中间量 2/4 rank 12 行 PASS；E2 coarse-wide 固定输入 DCU c64
   PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 / 7.39e-7（门 1e-4）。
 - **工程门**：`python -m pyqcu.test --quick` **30/30 PASS**（F9 177.96 s；
-  A4b 后复跑 **214.39 s**，作业 75847665）；
+  A4b 后复跑 **214.39 s**，作业 75847665）；F4 CUDA builder L8 Galerkin
+  已闭合（原始 c128/t-boundary -1 命令 PASS、verify_status=0、真残差
+  9.525e-9；`logs/v202612151640.txt`）；
   CTest `mg_arithmetic`/`legacy_mg 1/2/4rank`/`failure_modes`/
   `abi_surface`/`shm_abi` 全 Passed；docs/skills 审计
   **PASS docs=75 skills=45**；form 审计与 large-file gate 通过。
@@ -109,6 +111,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **F2/F2b/F3/F8/F9** CTest 既有失败清零（failure_modes/abi_surface/shm_abi）、
   docs/skills 审计 PASS、NUMA per-task cpuset 修复、快速门 30/30：
   `logs/v202612150006/150453/151403/151407.txt`。
+- **F4** CUDA native MG runner 设备/cache 修复 + CUDA builder 默认 tagged
+  组装/边界相位传递修复（原始 L8 c128 antiperiodic 命令 PASS，
+  `logs/v202612151613/151640.txt`）。
 
 ## 4. 验收判据（硬性）
 
@@ -126,13 +131,13 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 5. 当前状态与续接
 
-- HEAD `8a0a4375`（A4b 提交；F4 runner 修复提交后更新）；队列空；最近提交：
+- HEAD `266a9121`（F4 runner 修复提交；F4 闭合提交后更新）；队列空；最近提交：
   `3b4a14e7` D1、`9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
-  `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b。
-- 未完成项总数 **13**（唯一索引见 §7.0）：A2b、A5b、A6、B2b、B3b、
-  B6、C1、C2、E2b、F1、F4、F5、F6。
+  `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b、`266a9121` F4 runner。
+- 未完成项总数 **12**（唯一索引见 §7.0）：A2b、A5b、A6、B2b、B3b、
+  B6、C1、C2、E2b、F1、F5、F6。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（deflate/
      restart/MR/CA-GCR/CGS2/nv_iters 对照）、A5b（弱预条件门控 A/B）。
@@ -161,7 +166,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（13 项汇总）
+### 7.0 当前全部未完成项（12 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
 2. **A5b** 构造弱预条件触发床，做 FGMRES 六样本门控跨后端触发 A/B
@@ -181,14 +186,8 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 9. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
    首轮与本次只覆盖 c64）。
 10. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-11. **F4** CUDA builder L8 Galerkin 失败：`kupl_multigrid.py --build-device
-    cuda`（c128 dof 12 12）报 4.504；native MG runner 设备放置/cache 写入
-    问题已修（`logs/v202612151613.txt`），现复现为 solver 独立残差
-    1.744e-7 PASS、solver full relative 9.03e-8，但 CUDA verifier
-    `galerkin[0->1]=1.03691708` FAIL（threshold 5e-2，c64 dof 12 2），
-    CUDA builder 的 Galerkin 缺陷未定位。
-12. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-13. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+11. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+12. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
 ### 7.1 分项细节
 
@@ -210,9 +209,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **F**：F2/F2b/F3/F7/F8/F9 已完成（F7：tracked 模板均 source env.sh，
   `git ls-files '*.sbatch'` 为空；历史 ignored `.sbatch` 仅为 local 产物，
   见 `skills/pyqcu-env-ac9r/references/job-templates.md` §3.1 与
-  `logs/v202612151512.txt`）；F4 的 native runner 设备/缓存问题已修并精确
-  复现出 CUDA builder `galerkin[0->1]=1.0369` FAIL（`logs/v202612151613.txt`），
-  F1/F4/F5/F6 见 §7.0。F2 关闭记录：
+  `logs/v202612151512.txt`）；F4 已闭合（native runner 设备/缓存修复 +
+  CUDA builder 默认 tagged 组装 + `boundary_phase` 传递；原始 L8 c128
+  antiperiodic 命令 PASS、verify_status=0、真残差 9.525e-9，
+  `logs/v202612151613/1640.txt`）；F1/F5/F6 见 §7.0。F2 关闭记录：
   `failure_modes`（`logs/v202612150006.txt`）、`abi_surface` 与 `shm_abi`
   （`logs/v202612151407.txt`）；F3 审计 `logs/v202612150453.txt`；F8
   NUMA per-task cpuset `logs/v202612151403.txt`；F9 快速门 30/30。
@@ -224,4 +224,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）、
   `151532.txt`（D2 时间维分区修复与多 rank t-grid 验证）、
   `151557.txt`（A4b 实验粗层开关移植与 quick 门）、
-  `151613.txt`（native runner CUDA 设备/cache 修复与 F4 精确复现）。
+  `151613.txt`（native runner CUDA 设备/cache 修复与 F4 精确复现）、
+  `151640.txt`（F4：CUDA builder tagged 默认 + boundary_phase 传递与闭合）。

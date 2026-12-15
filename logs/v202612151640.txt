@@ -1,0 +1,70 @@
+# 2026-12-15 §7-F4：CUDA builder L8 Galerkin 失败定位与闭合（tagged 默认 + 边界相位传递）
+
+## 0. 结论
+
+- **F4 已闭合**：`kupl_multigrid.py --build-device cuda` 在 L8（c128、dof 12 12、
+  mg-grid 2 2 2 2、nv3、t-boundary -1）上的 Galerkin 失败由两处叠加根因修复：
+  1. **边界相位未传入 CUDA builder**：`pyqcu/testing/simple/kupl_multigrid.py`
+     调用 `build_coarse_assets()` 时漏传 `boundary_phase=args.boundary_phase`，
+     导致 CUDA 侧 `set_ptrs[100]` 为 0（periodic），而 KUPL solve / 独立残差
+     使用 t-boundary -1。修正后 tagged builder 对 antiperiodic 与 periodic
+     均通过验证。
+  2. **CUDA builder 默认走已知坏的 legacy patch-wide 探针**：未设置
+     `PYQCU_MG_QUDA_SETUP` 时，`applyMultigridBuildStencilLocalQcu` 走
+     `launch_multigrid_build_stencil_local` 的 patch-wide 路径。该路径的
+     `multigrid_patch_fill_source` 把每个 coarse block 的局部 null vector
+     同时填入整格 `source`（block-local 基被求和），导致投影系数退化为
+     `sit` 量级（实测 `hnn/hdg/sit` 三张量最大值均 0.8864，`hnn` 与 `sit00`
+     相关 0.999，全面失配 1.0369），无法通过 Galerkin 门。现在
+     `build_coarse_assets()` 的 CUDA 分支与 `pyqcu/test/native.py` 的 CUDA
+     `_build_mg_assets()` 在调用 stencil 时默认设置
+     `PYQCU_MG_QUDA_SETUP=1`（调用后恢复原环境），走 tagged 组装路径。
+- **验证结果**：
+  - 原始 F4 命令（c128、dof 12 12、`--build-device cuda`、`--t-boundary -1`、
+    L8）修复后：`status=PASS`、`verify_status=0`、独立真残差
+    **9.525394e-9**（atol 1e-6）、`builder_seconds=3.70 s`。
+  - 同配置 `--t-boundary 1`（periodic）对照：`PASS`、`verify_status=0`、
+    真残差 9.439239e-9、builder 3.12 s。
+  - CUDA native MG L8（8³×16、c64、dof 12 2、mg-grid 2 2 2 2、grid 1 1 1 1，
+    canonical gauge/point source）四臂在无外部 `PYQCU_MG_QUDA_SETUP` 下：
+    default / `PYQCU_MG_WARM_COARSE=1` / `PYQCU_MG_COARSE_JACOBI=1` / 两者
+    同时均 `PASS`、`verify_status=0`，CUDA verifier
+    `galerkin[0->1]=1.07433775e-6`（threshold 5e-2 PASS），独立真残差
+    均为 **1.750301e-7**；对照 KUPL 同配置 1-rank 为 PASS、真残差
+    2.759898e-7。
+  - 资产诊断（`PYQCU_NATIVE_MG_ASSET_DUMP` 临时打印已回退）：legacy 路径
+    内存中 `hnn/hdg/sit` max 均 0.8864；改用 tagged 后 verifier 通过。
+  - 说明：`PYQCU_MG_QUDA_SETUP=1` 的 tagged 组装与 `build_full_mg_cache.py`
+    既有生产路径一致；`PYQCU_MG_NULL_A=1` 显式 A-basis 路径仍按既有文档
+    要求外部开关。
+
+## 1. 代码变更
+
+- `pyqcu/testing/simple/kupl_multigrid.py`：
+  - `build_coarse_assets()` CUDA stencil 调用在环境未设置
+    `PYQCU_MG_QUDA_SETUP` 时临时设为 `"1"`，调用结束恢复（含
+    `PYQCU_MG_BOUNDARY_POS` 恢复）。
+  - CLI 调用 `build_coarse_assets()` 补传 `boundary_phase=args.boundary_phase`。
+- `pyqcu/test/native.py`：CUDA `_build_mg_assets()` 同上默认 tagged 组装，
+  `finally` 恢复 `PYQCU_MG_QUDA_SETUP` 原值。
+- `pyqcu/testing/simple/build_full_mg_cache.py`：docstring 更新为 CUDA
+  默认 tagged 组装（legacy 路径不可用）。
+- 任务书 `logs/v202612151613.txt` 阶段记录保留；本 log 记录最终闭合。
+
+## 2. 资源与作业记录（队列已空）
+
+| 作业 | 说明 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---:|---:|
+| 75850795 | CUDA legacy 资产 dump 定位（ASSET_DUMP 临时探针） | 1×4 | 4 | 00:01:10 |
+| 75851351 | 手动 `PYQCU_MG_QUDA_SETUP=1` 验证 CUDA native MG PASS | 1×4 | 4 | 00:00:30 |
+| 75851744 | CUDA native MG 四臂 PASS + 原始 F4 命令（修复前 FAIL） | 1×4 | 4 | 00:01:08 |
+| 75852101 | 原始 F4 配置 `--t-boundary 1` tagged 对照 PASS | 1×4 | 4 | 00:00:16 |
+| 75852332 | 修复后原始 F4 命令（`--t-boundary -1`）PASS | 1×4 | 4 | 00:00:20 |
+
+登录节点短命令：资产对比/重建（OMP=2，<60 s）；无后台常驻。队列结束后
+`squeue -u $USER` 为空。
+
+## 3. 门禁
+
+- `python -m py_compile`、docs/skills 审计、form 审计、large-file gate 与
+  `git diff --check` 在提交前执行。
