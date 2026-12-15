@@ -779,6 +779,45 @@ template <typename T> struct LatticeCloverBistabCg {
             const int stream_index) {
     _dot_mpi(vec0, vec1, vals_index, stream_index);
   }
+  // Two local dots (left0^H right0 and left1^H right1) followed by one host
+  // round trip and one merged MPI_Allreduce of both complex scalars.  The
+  // local dots use the same cuBLAS calls as _dot_mpi (same operands and
+  // summation order), so the merged reduction preserves the single-dot
+  // numerical results while halving the synchronisation/allreduce round trips.
+  void _dot_pair_mpi(const void *left0, const void *right0,
+                     const int vals_index0, const void *left1,
+                     const void *right1, const int vals_index1,
+                     const int stream_index) {
+    cudaStream_t stream = set_ptr->streams[stream_index];
+    LatticeComplex<T> *vals =
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
+    CUBLAS_CHECK(_cublasDot<T>(
+        set_ptr->cublasHs[stream_index], set_ptr->lat_4dim_SC, left0, 1,
+        right0, 1, vals + vals_index0));
+    CUBLAS_CHECK(_cublasDot<T>(
+        set_ptr->cublasHs[stream_index], set_ptr->lat_4dim_SC, left1, 1,
+        right1, 1, vals + vals_index1));
+    LatticeComplex<T> reduce_send[2];
+    LatticeComplex<T> reduce_recv[2];
+    checkCudaErrors(cudaMemcpyAsync(
+        &reduce_send[0], vals + vals_index0, sizeof(LatticeComplex<T>),
+        cudaMemcpyDeviceToHost, stream));
+    checkCudaErrors(cudaMemcpyAsync(
+        &reduce_send[1], vals + vals_index1, sizeof(LatticeComplex<T>),
+        cudaMemcpyDeviceToHost, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    _MPI_Allreduce<T>(reduce_send, reduce_recv, 4, MPI_SUM, MPI_COMM_WORLD);
+    LatticeComplex<T> *host =
+        static_cast<LatticeComplex<T> *>(host_vals);
+    host[vals_index0] = reduce_recv[0];
+    host[vals_index1] = reduce_recv[1];
+    checkCudaErrors(cudaMemcpyAsync(
+        vals + vals_index0, host + vals_index0, sizeof(LatticeComplex<T>),
+        cudaMemcpyHostToDevice, stream));
+    checkCudaErrors(cudaMemcpyAsync(
+        vals + vals_index1, host + vals_index1, sizeof(LatticeComplex<T>),
+        cudaMemcpyHostToDevice, stream));
+  }
   void _diff2(void *x, void *ans) { // there is a bug
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
@@ -1115,7 +1154,9 @@ template <typename T> struct LatticeCloverBistabCg {
         fflush(stdout);
       }
       completed_iterations = loop + 1;
-      _dot(r_tilde, r, _rho_, _a_);
+      // One paired reduction yields rho = r_tilde^H r and norm2 = r^H r
+      // instead of two serialised host/MPI round trips.
+      _dot_pair_mpi(r_tilde, r, _rho_, r, r, _norm2_tmp_, _a_);
       {
         // beta = (rho / rho_prev) * (alpha / omega);
         bistabcg_give_1beta_rp<T>
@@ -1128,7 +1169,6 @@ template <typename T> struct LatticeCloverBistabCg {
                 p, r, v, set_ptr->device_vals);
       }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
-      _dot(r, r, _norm2_tmp_, _c_);
       {
         // v = A * p;
         dslash(v, p);
@@ -1153,9 +1193,9 @@ template <typename T> struct LatticeCloverBistabCg {
         dslash(t, s);
       }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-      _dot(t, s, _tmp0_, _c_);
-      _dot(t, t, _tmp1_, _d_);
-      checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
+      // Paired local dot: <t,s> and <t,t> in one merged allreduce; the H2D
+      // copies are queued on stream d before give_1omega (stream ordered).
+      _dot_pair_mpi(t, s, _tmp0_, t, t, _tmp1_, _d_);
       {
         // omega = tmp0 / tmp1;
         bistabcg_give_1omega<T>
