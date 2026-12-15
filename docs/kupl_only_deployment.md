@@ -493,7 +493,10 @@ dtype、dof、mg-grid、nv-iters 和 seed 时应复用同一身份匹配的 cach
 MG 不等于“必然更快”。必须与同 gauge/RHS、dtype、atol、ranks/grid/threads 的
 BiStabCG 基线比较；若 MG 预条件增加墙钟或未减少有效迭代，应保留 BiStabCG
 生产路线并在报告中记录 MG 负收益，而不是修改残差或把没有粗空间的
-`levels=1`/`restart=0` 改写成 MG。
+`levels=1` 改写成 MG（2026-12-15 A6a 对齐后：hierarchy 仅由
+`_MG_NUM_LEVEL_>1` 决定，`restart<=0` 默认 3，`_MG_USE_DEFLATE_` 不再
+关闭 hierarchy；驱动在 `--restart 0` 时仍下发 levels=1 保留 BiCGStab
+路线，见 `logs/v202612151848.txt`）。
 
 #### 7.5.4 运行高效多 rank BiStabCG
 
@@ -529,10 +532,11 @@ python -B pyqcu/testing/simple/mpi/solve_case.py \
   prepare、BiStabCG、解重构和 full-operator residual 验收。
 - `applyCloverBistabCgQcu` 直接调用 `LatticeSet::clover_bistabcg()`，并可通过
   `kupl_bistabcg.py`、`KuplLinearOperator` 或统一 `Krylov` facade 使用。
-- `applyCloverMultigridQcu` 是共享入口；没有粗空间时（`_MG_USE_DEFLATE_==0`，本
-  launcher 由 `levels<=1` 或 `restart=0` 置 0）`clover_multigrid_solve()` 明确转发
-  到同一个 `set.clover_bistabcg()`。因此 `solver=applyCloverMultigridQcu` 记录的是
-  入口 ABI，不代表实际进了粗层预条件。
+- `applyCloverMultigridQcu` 是共享入口；没有粗空间时（`_MG_NUM_LEVEL_<=1`，
+  驱动在 `levels<=1` 或 `restart=0` 时下发 levels=1；`restart<=0` 默认 3，
+  `_MG_USE_DEFLATE_` 不再作为 hierarchy 开关）`clover_multigrid_solve()` 明确
+  转发到同一个 `set.clover_bistabcg()`。因此 `solver=applyCloverMultigridQcu`
+  记录的是入口 ABI，不代表实际进了粗层预条件。
 - 当前没有名为 `kupl_bistabcg_mpi.py` 的独立多 rank CLI；多 rank 生产复用
   `kupl_multigrid.py` 或 `simple/mpi/solve_case.py` 的 `levels=1,restart=0`。
 

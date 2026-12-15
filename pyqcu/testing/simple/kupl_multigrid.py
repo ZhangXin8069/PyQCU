@@ -2197,7 +2197,8 @@ def main(argv=None) -> int:
     params, argv, set_ptrs = make_params(
         local_lattice, mass, args.atol, csw, dtype, args.max_iter,
         grid=grid, rank=rank, size=size)
-    params[MG_NUM_LEVEL] = args.levels
+    params[MG_NUM_LEVEL] = (
+        args.levels if (args.levels > 1 and args.restart != 0) else 1)
     params[MG_USE_INIT_GUESS] = 1 if args.init_guess is not None else 0
     if args.mu_pre is not None:
         # CUDA worker semantics: 0 (or negative) disables pre-smoothing and

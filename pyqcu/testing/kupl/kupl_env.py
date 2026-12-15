@@ -985,7 +985,7 @@ def render_report(snapshot: dict[str, object]) -> str:
         "      该生产入口与 CUDA Legacy-MG 同构：右预条件 FGMRES(m=10)，",
         "      M^-1 = nu_pre 步 MR 平滑 + 一次粗循环 + 权重 1 的延拓（无后平滑）；",
         "      不是 additive correction，也不同于 Strict-MG 的递归 V-cycle。",
-        "      BiStabCG 核心由 applyCloverBistabCgQcu 直接调用；restart=0 的 MG 入口仅转发。",
+        "      BiStabCG 核心由 applyCloverBistabCgQcu 直接调用；levels=1（或 restart=0 且 levels=1）的 MG 入口仅转发。",
         "      正式正确性验收不要传 --skip-independent-residual。",
         "      MG 报告必须出现 levels=2、restart!=0、coarse_source!=unused、",
         "      verify_status=0，并且 independent true residual < atol。",

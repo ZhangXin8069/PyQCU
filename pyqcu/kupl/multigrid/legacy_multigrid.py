@@ -24,9 +24,12 @@ class LegacyMultigrid:
     hierarchy application as ``M^-1`` (see :meth:`set_nu_pre`): MR pre-smoothing
     (``_MG_MU_PRE_``), one coarse cycle, prolongation, and MR post-smoothing
     (bits 16..23 of ``_MG_USE_OUTER_MODE_``).  ``params`` owns every knob:
-    ``_MG_USE_DEFLATE_ == 0`` or one level means there is no coarse space at
-    all and the call is forwarded to the parity-Schur BiCGStab, and
-    ``_MG_LEVEL1_NUM_RESTART_ == 0`` disables the hierarchy the same way.
+    ``_MG_NUM_LEVEL_ <= 1`` means there is no coarse space at all and the call is
+    forwarded to the parity-Schur BiCGStab; ``_MG_LEVEL1_NUM_RESTART_ <= 0``
+    defaults the BiCGStab correction cadence to 3 on both this backend and CUDA
+    (it is not a hierarchy off-switch).  ``_MG_USE_DEFLATE_`` is CUDA's optional
+    one-time deflated start in the legacy BiCGStab/mixed paths and is ignored by
+    the FGMRES/CA-GCR/BiCGStabL outers on CUDA, so parity ignores it here too.
 
     ``_MG_USE_OUTER_MODE_`` (slot 54) is accepted as CUDA's
     ``_MG_MODE_FGMRES_`` (1), ``_MG_MODE_MR_SMOOTHER_`` (2),

@@ -166,9 +166,8 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - 未完成项总数 **10**（唯一索引见 §7.0）：A2b、A6、B2b、B3b、B6、C1、
   C2、F1、F5、F6。
 - 下一步顺序：
-  1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（已产出
-     逐项对照，残 direct-ABI deflate/restart 与 null-vector block-subspace
-     对齐/缓存重建）。
+  1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（仅余 A6b
+     null-vector block-subspace 对齐/缓存重建；A6a 已于 18:48 闭合）。
   2. 性能余项：B2b（L16 归约/halo/自适应 cap）、B3b（多级配置）、
      B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
      C2（L24/L32 setup 向 CUDA 看齐）。
@@ -200,12 +199,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
 2. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维、null-vector
    CGS2/`nv_iters` 语义逐项对照：**对照已完成（`logs/v202612151836.txt`）**；
-   MR/CGS2/CA-GCR 块维(4) 一致；生产路径一致；残余两子项：
-   A6a direct-ABI `_MG_USE_DEFLATE_=0` / `levels>1,restart=0` 行为差异
-   （CUDA 仍走 MG/默认 5；KUPL 回退 plain BiCGStab/fail-closed）；
-   A6b null-vector `nv_iters` 语义差异（CUDA block-subspace rounds vs
-   KUPL 逐列 inverse iteration passes；对齐需 bump builder revision 并
-   重建 L24/L32 KUPL cache）。
+   MR/CGS2/CA-GCR 块维(4) 一致；**A6a 已于 2026-12-15 18:48 闭合**
+   （`logs/v202612151848.txt`：hierarchy 仅由 `levels>1` 决定，restart<=0
+   默认 3，deflate 位忽略；KUPL CTest 6/6 PASS）。残余仅 **A6b**：
+   null-vector `nv_iters` 语义差异（CUDA block-subspace rounds vs KUPL
+   逐列 inverse iteration passes；对齐需 bump builder revision 并重建
+   L24/L32 KUPL cache）。
 3. **B2b** L16 profile 粗层归约/halo 延迟优化、自适应 cap（硬 cap=5 在
    L24 fail-closed，不可用）与更细的粗层开销优化。
 4. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
@@ -241,9 +240,11 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   （`logs/v202612151557.txt`）；A3b 已量化并保留
   `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退；A5b 门控触发床与跨后端
   A/B 已闭合（`logs/v202612151657.txt`）。A6 逐项对照已交付
-  （`logs/v202612151836.txt`）：MR/CGS2/CA-GCR 块维(4) 一致；残余
-  A6a direct-ABI deflate/restart 契约差异与 A6b null-vector `nv_iters`
-  block-subspace 语义差异（对齐需重建 cache）。未闭合子项仅 A2b/A6。
+  （`logs/v202612151836.txt`）：MR/CGS2/CA-GCR 块维(4) 一致；A6a
+  direct-ABI deflate/restart 语义已对齐（`logs/v202612151848.txt`：
+  KUPL hierarchy = `levels>1`、`restart<=0` 默认 3、忽略 deflate 位；
+  CTest 6/6 PASS）；残余仅 A6b null-vector `nv_iters` block-subspace
+  语义差异（对齐需重建 cache）。未闭合子项仅 A2b/A6。
 - **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b/B6 见 §7.0；其余优化受限于
   fine64_dslash 内存带宽与 coarse matvec 22.8 MB/rank 的 stencil 流。
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
@@ -283,4 +284,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151710.txt`（F5：L24 多节点生产行 PASS；L32 被 cache identity 阻塞）、
   `151817.txt`（F7b env.sh MPI 归一化回归修复与 tile-2/单 pass 订正）、
   `151718.txt`（all-runs single-pass 性能负结果与订正）、
-  `151836.txt`（E2b coarse-wide c128 DCU 复跑闭合 + A6 语义逐项对照）。
+  `151836.txt`（E2b coarse-wide c128 DCU 复跑闭合 + A6 语义逐项对照）、
+  `151848.txt`（A6a：KUPL direct-ABI deflate/restart 对齐 + CTest 6/6）。

@@ -226,12 +226,12 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 MR 平滑定义/alpha 守卫/mu_pre/post 解码、块 CGS2 两遍 MGS 与阈值、
 CA-GCR 块维（两端均为 4，`lattice_clover_multigrid.h:6832` vs
 `mg_arithmetic.hpp:75`）一致；生产驱动均写 `_MG_USE_DEFLATE_=1` 且
-`restart>0`。保留的差异：① direct ABI 下 `_MG_USE_DEFLATE_=0`（levels>1）
-CUDA FGMRES/CA-GCR/BiCGStabL 仍走 MG，KUPL 回退 plain BiCGStab；且
-`levels>1,restart=0` CUDA 用默认 5 继续、KUPL fail-closed（A6a，契约保留）；
-② null-vector 的 `nv_iters` 语义：CUDA 为 block-subspace 轮数、KUPL 为
-逐列 inverse-iteration passes（A6b，对齐需 bump builder revision 并重建
-生产 cache）。
+`restart>0`。已对齐：**A6a 已于 2026-12-15 18:48 对齐闭合**（`logs/v202612151848.txt`）：
+KUPL hierarchy 仅由 `levels>1` 决定，`restart<=0` 默认 3，忽略
+`_MG_USE_DEFLATE_`（与 CUDA FGMRES/CA-GCR/BiCGStabL 相同），驱动在
+restart=0 时仍下发 levels=1 保留 BiCGStab 路线；仅剩 ② null-vector 的
+`nv_iters` 语义：CUDA 为 block-subspace 轮数、KUPL 为逐列 inverse-iteration
+passes（A6b，对齐需 bump builder revision 并重建生产 cache）。
 
 **为什么 KUPL 砍掉一半菜单**：CPU 每次迭代的固定开销（归约、线程唤醒）高，
 W/F/K、GCR、CA-GCR 的额外 dslash 调用在低算力平台上通常不划算；KUPL 的选择是

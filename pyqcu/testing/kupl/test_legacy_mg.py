@@ -85,7 +85,9 @@ def make_identity_state(
         params[20:24] = coarse_dims
         params[24] = 100
         params[25] = params[14]
-        params[26] = 3
+        # A6a parity (2026-12-15): keep params[26] = restart as passed.  A zero
+        # restart no longer disables the hierarchy (CUDA semantics: restart<=0
+        # defaults to 3) and _MG_USE_DEFLATE_=0 no longer gates it either.
         block = tuple(dims[i] // coarse_dims[i] for i in range(4))
         null = np.zeros(
             coarse_E * 12 * int(np.prod(dims)), dtype=dtype)

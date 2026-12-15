@@ -235,7 +235,7 @@ def main() -> int:
             f"stderr={mode_mg.stderr[-2000:]}")
     correction_mg = run_child(args.library, "multigrid-require-correction")
     if (correction_mg.returncode == 0 or
-            "requires levels>1 and restart>0" not in correction_mg.stderr):
+            "requires levels>1" not in correction_mg.stderr):
         raise AssertionError(
             "Clover-MG correction requirement did not fail explicitly: "
             f"returncode={correction_mg.returncode} "

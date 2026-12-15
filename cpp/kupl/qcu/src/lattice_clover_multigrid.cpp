@@ -69,9 +69,13 @@ bool mg_env_atoi_enabled(const char *name) {
 // two solvers selected by an environment variable is exactly how an A/B ends up
 // measuring the same arm twice.
 //
-// `num_levels_ == 1` or _MG_USE_DEFLATE_ == 0 has no coarse space at all and runs
+// `num_levels_ == 1` has no coarse space at all and runs
 // set_.clover_bistabcg directly - that is the underlying solver, not a second
-// multigrid.
+// multigrid.  `restart <= 0` defaults to 3 (CUDA parse_params defaults 3/5 when
+// the slot is unset; it is not a hierarchy off-switch).  `_MG_USE_DEFLATE_` is
+// CUDA's optional one-time deflated start in the legacy BiCGStab/mixed paths;
+// the FGMRES/CA-GCR/BiCGStabL outers supported here do not read it on CUDA, so
+// parity requires ignoring it here too (A6a, 2026-12-15).
 //
 // _MG_USE_OUTER_MODE_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
 // CA-GCR, BiCGStabL and CG outer solvers. Here there is only the FGMRES arm, so
@@ -383,7 +387,6 @@ public:
     } else {
       cycle_kind_ = MgCycleKind::V;
     }
-    deflate_ = params_[kMgUseDeflate] != 0;
     num_restart_ = params_[kMgLevel1NumRestart];
     if (num_restart_ <= 0) {
       num_restart_ = 3;
@@ -639,7 +642,7 @@ public:
     levels_[0].target = target;
     int total_iterations = 0;
     int accepted_corrections = 0;
-    if (num_levels_ <= 1 || !deflate_) {
+    if (num_levels_ <= 1) {
       // No coarse space.  This is the underlying parity-Schur BiCGStab, not a
       // second multigrid, and it writes the solution itself, so it returns here.
       set_.clover_bistabcg(
@@ -651,8 +654,7 @@ public:
       if (require_correction_) {
         throw std::runtime_error(
             "KUPL_REQUIRE_MG_CORRECTION=1 needs a coarse space, but levels=" +
-            std::to_string(num_levels_) +
-            " and _MG_USE_DEFLATE_=" + std::to_string(deflate_ ? 1 : 0));
+            std::to_string(num_levels_));
       }
       if (params_[kVerbose] != 0) {
         std::fprintf(stdout,
@@ -3892,7 +3894,6 @@ private:
   const int32_t *params_ = nullptr;
   int num_levels_ = 1;
   bool distributed_ = false;
-  bool deflate_ = false;
   bool warm_coarse_ = false;
   bool coarse_jacobi_ = false;
   bool mixed_warm_ = false;
@@ -3965,27 +3966,18 @@ void clover_multigrid_solve(
         "with FGMRES/CA-GCR");
   }
   if (mg_env_enabled("KUPL_REQUIRE_MG_CORRECTION") &&
-      (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0)) {
+      params[kMgNumLevel] <= 1) {
     throw std::runtime_error(
-        "KUPL_REQUIRE_MG_CORRECTION=1 requires levels>1 and restart>0");
+        "KUPL_REQUIRE_MG_CORRECTION=1 requires levels>1 (restart<=0 defaults "
+        "to 3 like CUDA)");
   }
-  // restart == 0 with more than one level is a contradiction: the FGMRES outer
-  // solver needs no restart length, but this slot is the only "hierarchy on/off"
-  // bit the entry point has, so leaving it 0 would silently turn a requested
-  // hierarchy into a plain parity-Schur solve with no diagnostics at all.  Refuse
-  // and name the flag; "I want no hierarchy" is expressed by levels = 1.
-  if (params[kMgNumLevel] > 1 && params[kMgLevel1NumRestart] == 0 &&
-      !mg_env_enabled("KUPL_ALLOW_SILENT_MG_DISABLE")) {
-    throw std::runtime_error(
-        "legacy Clover-MG: levels=" + std::to_string(params[kMgNumLevel]) +
-        " with restart=0 would silently disable the coarse space "
-        "(slot 26 is the hierarchy on/off bit).  Pass restart > 0, or levels=1 "
-        "if a plain parity-Schur solve is what you want, or set "
-        "KUPL_ALLOW_SILENT_MG_DISABLE=1 to keep the old silent behaviour.");
-  }
+  // Hierarchy enablement is levels>1, matching CUDA: `restart <= 0` defaults
+  // the BiCGStab correction cadence to 3 (CUDA parse_params defaults 3/5), and
+  // `_MG_USE_DEFLATE_` is only CUDA's optional one-time deflated start in the
+  // legacy BiCGStab/mixed paths (not read by FGMRES/CA-GCR/BiCGStabL).
   // A disabled hierarchy must use the optimized parity-Schur solver rather
   // than the much slower unpreconditioned full-site Krylov loop.
-  if (params[kMgNumLevel] <= 1 || params[kMgLevel1NumRestart] == 0) {
+  if (params[kMgNumLevel] <= 1) {
     if (params[kVerbose] != 0) {
       std::fprintf(stdout,
                    "PYQCU::KUPL::CLOVER_MULTIGRID:\n "

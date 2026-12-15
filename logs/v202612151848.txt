@@ -1,0 +1,72 @@
+# 2026-12-15 A6a 闭合：KUPL direct-ABI deflate/restart 与 CUDA 语义对齐
+
+## 0. 结论
+
+- 按 `logs/v202612151836.txt` §1.3 的 A6a 残余项，将 KUPL Legacy-MG 的
+  **hierarchy 开关语义与 CUDA 对齐**（CUDA 侧不改）：
+  - hierarchy 只由 `_MG_NUM_LEVEL_ > 1` 决定；`_MG_LEVEL1_NUM_RESTART_ <= 0`
+    默认 3（与 CUDA `parse_params()` 的 3/5 默认同类），不再作为 hierarchy
+    关闭位，也不再 fail-closed 抛错；
+  - `_MG_USE_DEFLATE_` 不再决定 KUPL 是否回退 plain BiCGStab：CUDA 只在
+    legacy BiCGStab/mixed 外层用该位做一次性 deflated start，FGMRES/CA-GCR/
+    BiCGStabL 均不读该位；KUPL 支持的三种外层与之对齐（忽略该位）。
+- 驱动路径保持生产一致：`kupl_multigrid.py` 仅在 `levels>1 && restart!=0`
+  时把 `_MG_NUM_LEVEL_` 写为 `args.levels`，否则写 1（与 CUDA worker 在
+  `restart=0` 时只下发 levels=1 的映射一致；`--restart 0` 仍走 parity-Schur
+  BiCGStab，不误入无 coarse assets 的 MG）。
+- **回归验证（作业 75858754 / 75858766，1 节点 4 task×1 CPU/dcu:1，
+  Elapsed 00:00:18 / 00:00:13）**：`kupl_qcu_mg_arithmetic` + `failure_modes` +
+  `legacy_mg_{1,2,4}rank` + `legacy_mg_t_only_2rank` **6/6 PASS，100%**。
+  `test_legacy_mg.py` 移除 `params[26]=3` 覆写，使 levels=2 / restart=0 /
+  deflate=0 的现有两行真实覆盖新语义（MG 运行并 verify 0、误差门通过）。
+- A6 残余仅剩 **A6b**（null-vector `nv_iters` block-subspace vs 逐列 inverse
+  iteration 语义；对齐需 bump builder revision 并重建 cache）。§7.0 未完成项
+  仍 10 项，其中 A6 记为仅余 A6b。
+
+## 1. 代码改动
+
+- `cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`：
+  - 删除 `LegacyCloverMultigrid::deflate_` 成员及其赋值；
+  - `run()` 的 fallback 从 `num_levels_ <= 1 || !deflate_` 改为
+    `num_levels_ <= 1`（fallback 告警只列 levels）；
+  - `clover_multigrid_solve()`：移除 `levels>1 && restart==0` 的
+    `KUPL_ALLOW_SILENT_MG_DISABLE` fail-closed 分支；fallback 改为
+    `params[kMgNumLevel] <= 1`；`KUPL_REQUIRE_MG_CORRECTION` 检查改为
+    `levels<=1`（报错文案更新为 `requires levels>1 (restart<=0 defaults to
+    3 like CUDA)`）；
+  - 头注释说明 CUDA 对齐语义（hierarchy = levels>1；deflate 位在 CUDA
+    FGMRES/CA-GCR/BiCGStabL 不读）。
+- `pyqcu/testing/simple/kupl_multigrid.py`：`params[MG_NUM_LEVEL] =
+  args.levels if (args.levels > 1 and args.restart != 0) else 1`。
+- `pyqcu/kupl/multigrid/legacy_multigrid.py`：docstring 更新
+  `_MG_USE_DEFLATE_`/`restart<=0` 语义（旧“deflate=0 或 restart=0 无粗空间”
+  描述删除）。
+- `pyqcu/testing/kupl/test_legacy_mg.py`：去掉 levels>1 时把 `params[26]`
+  强制覆写为 3 的旧行，保留调用方 restart 参数。
+- `cpp/kupl/qcu/tests/test_failure_modes.py`：更新
+  `KUPL_REQUIRE_MG_CORRECTION` 预期报错子串为 `requires levels>1`。
+- `pyqcu/testing/kupl/kupl_env.py`：文案改为 `levels=1`（或 `levels=1` 且
+  `restart=0`）的 MG 入口仅转发。
+
+## 2. 构建与验证
+
+- 登录节点增量编译（`cmake --build -j4`）：`cpp/kupl/qcu/build` 与
+  `cpp/kupl/qcu/build-native` 的 `kupl_qcu` 重编成功（仅
+  `lattice_clover_multigrid.cpp` + link）。
+- 作业 75858754（修改 CTest 覆写前）：上述 6/6 CTest PASS（Elapsed 18 s，
+  AllocCPUS 4）。
+- 作业 75858766（`test_legacy_mg.py` 去掉 restart 覆写后）：**6/6 PASS**
+  （100%，Total 12.27 s，Elapsed 13 s，AllocCPUS 4），覆盖
+  `deflate=0, restart=0, levels=2` 的新语义。
+- 队列 `squeue -u $USER` 收尾为空。
+
+## 3. 文档/任务书同步
+
+- `logs/v20261215.txt`：§7.0 A6 更新为仅余 A6b；§7.1 A；§5 续接；证据索引
+  加本日志。
+- `docs/kupl_vs_cuda_algorithms_20261114.md` §6 A6 note：A6a 标为已对齐，
+  仅保留 A6b 差异。
+- `docs/kupl_only_deployment.md` §7.5.4/7.5.5 当前指南同步 restart/deflate
+  语义（`levels=1` 才是无粗空间；`restart<=0` 默认 3；驱动在 restart=0 时
+  下发 levels=1 以保留 BiCGStab 路线）。
+- `skills/pyqcu-kupl/SKILL.md` 的 A6 行同步（A6a 已对齐，A6b 残留）。
