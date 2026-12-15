@@ -1508,8 +1508,40 @@ def _build_cuda_null_vectors(
         coarse[2], block[2], coarse[3], block[3])
     onsite_shape = (4, 3, 4, 3, *fine_odd)
 
-    gauge_device = torch.from_numpy(
-        canonical_gauge(gauge)).to(device=device, dtype=torch_dtype).contiguous()
+    if (gauge.ndim == 7
+            and tuple(gauge.shape[:3]) == (3, 3, 4)
+            and gauge.shape[-1] % 2 == 0
+            and gauge.flags.c_contiguous):
+        # Upload the full local gauge once and build the parity-compressed
+        # tensor on the device; this removes the CPU parity conversion from
+        # the null-setup critical path (values identical to qcu_gauge_to_kupl).
+        full_gauge = torch.from_numpy(gauge).to(
+            device=device, dtype=torch_dtype, non_blocking=False)
+        gx, gy, gz, gt = gauge.shape[-4:]
+        gt2 = gt // 2
+        paired = full_gauge.reshape(3, 3, 4, gx, gy, gz, gt2, 2)
+        gauge_device = torch.empty(
+            (2, 3, 3, 4, gx, gy, gz, gt2), device=device,
+            dtype=torch_dtype)
+        for xp in (0, 1):
+            for yp in (0, 1):
+                for zp in (0, 1):
+                    parity = (xp + yp + zp) & 1
+                    spatial = (
+                        slice(None), slice(None), slice(None),
+                        slice(xp, None, 2), slice(yp, None, 2),
+                        slice(zp, None, 2), slice(None))
+                    if parity == 0:
+                        gauge_device[0][spatial].copy_(paired[spatial + (0,)])
+                        gauge_device[1][spatial].copy_(paired[spatial + (1,)])
+                    else:
+                        gauge_device[0][spatial].copy_(paired[spatial + (1,)])
+                        gauge_device[1][spatial].copy_(paired[spatial + (0,)])
+        del full_gauge, paired
+    else:
+        gauge_device = torch.from_numpy(
+            canonical_gauge(gauge)).to(
+                device=device, dtype=torch_dtype).contiguous()
     # The QCU Clover kernels run on the set's non-blocking stream while the
     # gauge H2D copy is on torch's default stream.  Order them explicitly:
     # at L48 the local gauge copy is ~382 MB and an unsynchronized launch
