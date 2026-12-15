@@ -603,3 +603,14 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   （每 rank 4 核单 NUMA、membind 本地；2×2×2 网格 z 邻居同 node）。
   并发 srun step 共享 CPU；并发时不要设 `OMP_PROC_BIND`（会触发
   KUPL 的亲和检查），并加 `KUPL_ALLOW_OVERSUBSCRIBE=1`。
+
+- **C1 serial stencil builder step2 优化（2026-12-15，`logs/v202612152026.txt`）**：
+  rank 本地 patch 导出路径（`build_local_stencil_serial`）的 step2 中
+  非中心粗邻居块 probe source 恒零，跳过其 12×12 Clover onsite 乘，
+  仅保留 `-kappa^2 D(even)`。L16 8-rank real gauge（c64/dof 12 20/
+  mg4/grid 2 2 2 1）stencil **212.958 → 112.431 s（−47.2%）**、builder
+  236.894 → 178.370 s；`--reuse-lonv` 固定 basis 后 8 rank 资产逐位
+  相同（maxabs 0.0）、Galerkin 1.364975e-6、solve PASS 且层级迭代
+  4/56 不变。L8 8-rank stencil 5.612 → 2.823 s；L8 单 rank
+  2.443 → 1.496 s。固件库 `cpp/kupl/qcu/build-native/libqcu.so`
+  sha256 `049f8a7b…`。

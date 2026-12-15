@@ -290,6 +290,12 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   （1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 / 1,1,1,4）对 1-rank 参考
   worst rel ≤5.60e-7，native MG t-grid 真残差 2.49–2.84e-7 PASS
   （`logs/v202612150310.txt`、`logs/v202612151532.txt`）。
+- KUPL serial stencil builder step2 优化（C1，`logs/v202612152026.txt`）：
+  非中心 coarse 邻居块的 probe source 恒零，跳过其 12×12 Clover onsite
+  乘。L16 8-rank real gauge（c64/dof 12 20/mg4/grid 2 2 2 1）stencil
+  212.958 → 112.431 s（−47.2%）、builder 236.894 → 178.370 s；
+  `--reuse-lonv` 固定 basis 后 8 rank 资产逐位相同、Galerkin
+  1.364975e-6、solve 层级迭代 4/56 不变。
 - Strict public wrapper 与 raw ctypes ABI 同输入 L32 解相对差约 `8.3e-8`
   （`skills/pyqcu-kupl/SKILL.md:79-80`）。
 - 这些是**数值等价性**证据，不是性能等价性证据；两者的迭代数口径不同（§5.2），

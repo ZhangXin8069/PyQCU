@@ -1540,7 +1540,13 @@ void LatticeSet<Real>::build_local_stencil_serial(
       // square out of the per-site loop (it used to be recomputed billions
       // of times because the member read could alias the schur writes).
       const Real kappa2 = kappa() * kappa();
-      for (const auto &point : points) {
+      // The probe source is supported on the centre block only (points[0]);
+      // the remaining neighbour blocks have source == 0, so their on-site
+      // Clover term is exactly zero.  Skip the 12x12 multiply there (keep the
+      // same dslash result and accumulation order).
+      for (std::size_t pi = 0; pi < points.size(); ++pi) {
+        const auto &point = points[pi];
+        const bool has_source = (pi == 0);
         for (int dx = 0; dx < block[0]; ++dx) {
           for (int dy = 0; dy < block[1]; ++dy) {
             for (int dz = 0; dz < block[2]; ++dz) {
@@ -1558,16 +1564,26 @@ void LatticeSet<Real>::build_local_stencil_serial(
                 const auto ds_mid = section != nullptr
                                         ? std::chrono::steady_clock::now()
                                         : std::chrono::steady_clock::time_point{};
-                C onsite[kVector];
-                apply_onsite_vector_site(source.data(), odd_term, site,
-                                         onsite);
+                if (has_source) {
+                  C onsite[kVector];
+                  apply_onsite_vector_site(source.data(), odd_term, site,
+                                           onsite);
 #pragma omp simd
-                for (int component = 0; component < kVector; ++component) {
-                  schur[static_cast<int64_t>(component) * half_sites + site] =
-                      onsite[component] -
-                      kappa2 *
-                          schur[static_cast<int64_t>(component) * half_sites +
-                                site];
+                  for (int component = 0; component < kVector; ++component) {
+                    schur[static_cast<int64_t>(component) * half_sites + site] =
+                        onsite[component] -
+                        kappa2 *
+                            schur[static_cast<int64_t>(component) * half_sites +
+                                  site];
+                  }
+                } else {
+#pragma omp simd
+                  for (int component = 0; component < kVector; ++component) {
+                    schur[static_cast<int64_t>(component) * half_sites + site] =
+                        -kappa2 *
+                        schur[static_cast<int64_t>(component) * half_sites +
+                              site];
+                  }
                 }
                 if (section != nullptr) {
                   const auto ds_end = std::chrono::steady_clock::now();

@@ -1,0 +1,83 @@
+# 2026-12-15 §7-C1：KUPL serial stencil builder 跳过非中心块零 onsite（stencil −47%）
+
+## 0. 结论
+
+- **优化**：`cpp/kupl/qcu/src/lattice_multigrid.cpp` 的
+  `build_local_stencil_serial` 第二步（step2 dslash）中，probe source
+  只支撑在中心 block (`points[0]`)；其余邻居 coarse point blocks 的
+  source 恒为零，原代码仍对每个 site 做 `12x12` Clover onsite 矩阵乘。
+  现仅 `pi == 0` 计算 onsite 项，其余点直接写 `-kappa^2 * D(even)`
+  （不改变 dslash 计算、site 顺序与累加顺序）。
+- **正确性（关键）**：
+  - L16 8-rank real gauge（`pyqcu_gauge_L16x16x16x32_seed20261202_s0.1_c64.h5`，
+    grid `2 2 2 1`、c64、mass 0.05、csw 1.160920226、dof 12 20、
+    mg-grid 4 4 4 4，`--write-coarse-cache`；作业 75861508 base /
+    75861744 reuse）用 `--reuse-lonv` 固定同一套 null vectors 后，
+    8 个 rank 的 `lonv/hnn/hdg/sit` 全部 **逐位相同（maxabs 0.0）**；
+    `patch_galerkin_error` 两者完全一致 **1.364975219075859e-6**；
+    求解均 `PASS`、同一 `level0=4 / level1=56`、真残差
+    3.211268e-7 vs 3.211683e-7、verify_status=0。
+  - L8 单 rank c128（`data/mgsetup-test/gauge_8x8x8x16_c128.h5`，
+    `build_full_mg_cache --build-device cpu`）：base vs opt
+    gram 2.442e-15 / 2.442e-15，galerkin 1.069e-15 / 1.073e-15，
+    PASS；四数据集 maxabs ≤8.9e-16（null 向量 run-to-run 末位噪声）。
+  - L8 8-rank real gauge：base/opt 均 PASS，真残差 9.7481693006e-9 /
+    9.7481693002e-9；四数据集 maxabs ≤6.7e-16。
+  - 正常两次独立构建的 L16 asset 差（sit 7.5e-4 / lonv 5.0e-4）来自
+    null-vector builder 的并行 run-to-run 非确定性（同一基线库重复构建
+    即会出现）；用 `--reuse-lonv` 固定 basis 后 stencil 完全逐位一致。
+- **性能（L16 8-rank real gauge，同一配置，单节点 8 task × 4 CPU）**：
+  - 基线库 `44f5445a…`（75861508）：`stencil_seconds=212.958 s`、
+    `builder_seconds=236.894 s`（null 17.155 s）。
+  - 优化库（serial-only `049f8a7b…`）：
+    - 75861744（reuse-lonv）：`stencil_seconds=113.911 s`；
+    - 75861384（normal，优化初版 `8d2ff331…`，serial 路径相同）：
+      `stencil_seconds=112.431 s`、`builder_seconds=178.370 s`
+      （null 17.162 s）。
+  - **stencil −47.2%（212.96 → 112.43 s）**，builder −24.7%；
+    L8 8-rank real gauge：stencil 5.612 → 2.823 s（−49.7%），
+    builder 6.880 → 3.286 s；L8 单 rank c128：stencil
+    2.443 → 1.496 s（−38.8%），setup 4.094 → 2.826 s（−31.0%）。
+  - 该路径正是 `kupl_multigrid.py --write-coarse-cache` 的生产
+    ranked-cache 导出路径（每 rank 对 local patch 调用 serial-local
+    `1x1x1x1` builder）；因此 L24/L32 setup 的 step2 热点同步受益。
+- **处理**：保留 serial-only 优化（`cpp/kupl/qcu/src/lattice_multigrid.cpp`）；
+  曾试验的 distributed builder active-set 改动未进入生产导出路径，
+  已全部回退（distributed direct builder 保持原样，原代码已有
+  `inside_probe_block` 保护与分布轴 low/high trim）。最终 native 库
+  `cpp/kupl/qcu/build-native/libqcu.so` sha256
+  `049f8a7b76179c5fb7b94b1a35a94e28cae52ecfa9083215be56f48b1a8cadbe`，
+  符号链接 `cpp/kupl/qcu/libqcu.so` 已 `git checkout --` 恢复为
+  `build/libqcu.so`。源码尚未 commit 前队列：75861764（并发会话的
+  clip 验证）、75861169（并发会话 F5 L32 构建）在跑；本批作业已结束。
+
+## 1. 代码改动
+
+`cpp/kupl/qcu/src/lattice_multigrid.cpp` `build_local_stencil_serial`
+step2 循环：以 `pi == 0` 判断中心块；非中心块不再调用
+`apply_onsite_vector_site`，直接写 `-kappa2 * dslash`。其余路径与
+shared/dslash 结果不变。
+
+## 2. 作业与资源记录
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75861102 | L8 8-rank real gauge base cache | stencil 5.612 s，PASS | 8×4 | 32 | 00:00:13 |
+| 75861172 | L8 8-rank real gauge opt cache | stencil 2.823 s，PASS | 8×4 | 32 | 00:00:11 |
+| 75861218 | L16 8-rank 首试（配置失败） | null inverse max-iter 失败 | 8×4 | 32 | 00:00:33 |
+| 75861296 | L16 8-rank 重试（同） | 配置/容差问题，未取结果 | 8×4 | 32 | 00:02:19 |
+| 75861384 | L16 8-rank real gauge opt cache | stencil 112.431 s / builder 178.370 s，PASS | 8×4 | 32 | 00:03:06 |
+| 75861508 | L16 8-rank real gauge base cache | stencil 212.958 s / builder 236.894 s，PASS | 8×4 | 32 | 00:04:06 |
+| 75861677 | L16 reuse-lonv 首试 | 报告路径覆盖 cache sidecar，配置失败 | 8×4 | 32 | 00:00:06 |
+| 75861744 | L16 reuse-lonv opt（最终库） | 逐位相同、Galerkin 1.364975e-6、stencil 113.911 s，PASS | 8×4 | 32 | 00:02:50 |
+
+- 登录节点：L8 单 rank c128 `build_full_mg_cache --build-device cpu`
+  base/opt 各一次（OMP=4，数秒）；native KUPL 增量构建（`make.sh`，
+  `PYQCU_BUILD_JOBS=8`，登录节点）。
+- 期间并发会话占用 75861169 / 75861764；本批未与其并发铺开同类多节点
+  测量，队列中只剩并发会话作业。
+
+## 3. 门禁
+
+- 提交前执行 `git diff --check`、docs/skills 审计、form 审计、large-file
+  gate。
