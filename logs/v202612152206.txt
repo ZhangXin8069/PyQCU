@@ -612,3 +612,41 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75875795，1×4 CPU/1 DCU，
   Elapsed 00:00:26，17.68 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、113.84 s（75875794，1×4 CPU/1 DCU，Elapsed 00:02:00）。
+
+## 36. 负结果：null builder 内层零初值（已回退，2026-12-16 05:1x）
+
+- 思路：null 内层 Schur 求解原先对每列使用 curand 均匀随机 x0（(0,1]，
+  norm O(sqrt(N))）；round 2–3 的正交化列 ||b|| 远小于随机残差，迫使
+  BiCGStab 做长尾（内层迭代画像 25–190 次）。候选在
+  `launch_multigrid_build_null_vectors` 以 `_MG_USE_INIT_GUESS_=1` +
+  每列求解前 `cudaMemsetAsync(full_solution)` 零初值（临时环境开关
+  `PYQCU_MG_NV_RANDOM_GUESS=1` 回退旧随机起算），其余求解代码不变。
+- 构建：库候选 `2e232d01…`（仅 `multigrid.cu` 增量编译；基线库
+  `f7a757ca…` 已备份并恢复；测试时通过替换 `pyqcu/cuda/libqcu.so`
+  + trap 恢复，L32/L8 均确认加载候选库）。
+- **L8 c128 正确性（75877432，1×4 CPU/1 DCU，Elapsed 00:00:57）**：
+  zero PASS / verify 0 / 残差 9.5276e-9 / builder 3.818 s；random PASS /
+  9.5254e-9 / builder 3.781 s；四数据集不同（lonv maxabs 2.688e-3、
+  hnn 3.251e-4、hdg 8.944e-5、sit 7.998e-4；范数相同 55.4256），属
+  基旋转而非缺陷。
+- **L32 in-run（4 task×4 CPU/4 DCU，同生产配置）**：
+  - 零初值 + `--nv-solve-atol 2e-1`（75877445，Elapsed 00:02:08）：
+    null **14.027→6.984 s**、total 19.808→12.760 s，但外层 **2000 it /
+    8.563e-8 FAIL** —— 质量崩溃。
+  - 收紧内层容差扫描（75877504，Elapsed 00:06:21）：
+
+    | inner | null (s) | total proc (s) | outer it | 真残差 | 状态 |
+    |---:|---:|---:|---:|---:|---|
+    | 2e-1 | 6.984 | 12.760 | 2000 | 8.563e-8 | FAIL |
+    | 1e-1 | 26.251 | 32.032 | 91 | 6.280e-10 | PASS |
+    | 5e-2 | 43.129 | 48.902 | 85 | 5.819e-10 | PASS |
+    | 2e-2 | 65.389 | 71.158 | 82 | 6.219e-10 | PASS |
+    | 1e-2 | 84.994 | 90.769 | 80 | 5.811e-10 | PASS |
+
+    同作业随机初值基线（75877445 random，候选库+env 回退）PASS 129 it /
+    5.605e-10 / solve 9.016 s / null 14.027 s / total 19.808 s。
+  - 结论：零初值虽在松容差快 2×，但残差受近临界 S 低模放大导致基质量
+    崩溃；收紧容差可恢复/优于质量（outer 80–91 it）但 null 26–85 s 远慢
+    于随机初值基线。**零初值路线关闭**，源码 `multigrid.cu` 已回退、
+    库恢复基线 `f7a757ca…`（`data/build` 与 `cpp/cuda/qcu` 同为该哈希）、
+    队列空。

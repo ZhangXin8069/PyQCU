@@ -274,6 +274,13 @@
 > **2026-12-16 07:1x**：Clover in-place/make-only 模式（75875703/75875705）
 > L8 逐位相同；L32 PASS 127 it / 5.591e-10 / 8.881 s，clover_seconds
 > 0.235 s、clover_patch 0.631 s、stencil_total 4.997 s（§35）。
+> **2026-12-16 05:1x 负结果：null 内层零初值（`logs/v202612152206.txt`
+> §36，代码已回退）**：零初值使 L32 null 14.027→6.984 s 但外层
+> 2000 it / 8.563e-8 FAIL；收紧 `--nv-solve-atol` 后质量恢复
+> （1e-1 91 it / 6.28e-10、1e-2 80 it / 5.81e-10）但 null 26.3/85.0 s，
+> 远慢于随机初值基线（14.0 s / 129 it / 5.605e-10）。L8 两模式均 PASS
+> （9.5276e-9 / 9.5254e-9，基旋转 maxabs lonv 2.688e-3）。路线关闭，
+> 库恢复 `f7a757ca…`。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
