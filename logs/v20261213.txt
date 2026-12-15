@@ -87,6 +87,20 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-15 17:1x 负结果（contract all-runs single-pass 内核，已回退，
+> 证据 `logs/v202612151718.txt`）**：按本节的下一批候选实现了
+> `multigrid_quda_center_contract_runs` 全 runs 单 pass + 两组线程
+> （shared `kTile*runs*e + kTile*E*e + e*runs`，block `E*e*2`）。
+> 正确性：`test_mg_transition.py` 5/5 PASS（作业 75855093），L8 c128
+> tagged setup 重建 lonv/hnn/hdg/sit **逐位相同**、独立残差
+> 9.525394e-9 PASS（75855201）。**L32 in-run batch32 实测负结果
+> （75855319）**：contract **2.397–2.404 s vs 历史基线 2.125–2.126 s
+> （+13%）**；且 c128 E16 `group_runs=32` 新 shared 请求 43,008 B 超出
+> DTK 可可靠服务的动态 shared 上限（旧 chunk16 为 27,648 B），求解侧
+> 1 iter / full relative inf，cache 未发布。结论：DTK 大 shared 静默
+> 失效使该方向不可行；源码已 `git checkout --` 回退并重建基线库。
+> **任务书其余条目保持全闭环、无待办项**；L24/L32 三条生产行不变。
+>
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
 > （连续站点 tile shared staging + 6×6 门控）、inverse 2.73 →

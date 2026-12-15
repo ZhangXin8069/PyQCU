@@ -162,6 +162,14 @@ contract 后续两次尝试（写回并行化、null staging 的整数除法消�
 （c128 shared 27.6 KB → 2 block/SM），进一步降本需重写 reduction，
 留作下一批。
 
+**2026-12-15 负结果（all-runs single-pass，已回退）**：把 runs 按两组线程
+一次性 stage 全部 runs + null vectors 后，L8 正确性/逐位一致性全过，但
+L32 in-run batch32 的 contract 反而 **2.397–2.404 s（+13% vs 2.12 s）**；
+c128 E16 的 shared 请求增至 43,008 B（旧 chunk16 为 27,648 B），超过 DTK
+可可靠服务的动态 shared 上限，求解侧 1 iter / full relative inf。源码已
+回退，详见 `logs/v202612151718.txt`。该方向在 DTK 上判定不可行，contract
+保持当前 run-chunk 实现与 ~2.1 s 基线。
+
 - **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
   run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问
   反而 8.15 s）。正解是按连续站点 tile 的块 staging，tile 由
