@@ -714,7 +714,8 @@ def _build_patch_clovers(
         mass: float,
         csw: float,
         dtype: np.dtype,
-        device_name: str) -> tuple[Any, ...]:
+        device_name: str,
+        gauge_parity: np.ndarray | None = None) -> tuple[Any, ...]:
     """Build the patch Clover term and inverse from the periodic gauge.
 
     The boundary phase is a hopping twist, not a change of the Clover field:
@@ -730,7 +731,14 @@ def _build_patch_clovers(
     # applyCloversQcu consumes the parity-compressed KUPL layout, exactly like
     # the builder's gauge_to_parity() conversion (the C++ clover entry reads
     # [2,3,3,4,x,y,z,t/2], not the full [3,3,4,...] field).
-    gauge_parity = canonical_gauge(gauge_patch)
+    if gauge_parity is None:
+        gauge_parity = canonical_gauge(gauge_patch)
+    else:
+        gauge_parity = np.ascontiguousarray(gauge_parity)
+    if gauge_parity.shape != (2, 3, 3, 4, *fine_odd):
+        raise ValueError(
+            f"patch gauge parity shape {gauge_parity.shape} does not match "
+            f"{(2, 3, 3, 4, *fine_odd)}")
     if device_name.startswith("cuda"):
         import torch
         from pyqcu.cuda import define, qcu
@@ -959,12 +967,18 @@ def build_in_run_mg_assets(
                 patch = _hdf5_gauge_patch(
                     Path(gauge_patch_path), patch_starts, patch_extent, dtype)
                 threaded["gauge_patch"] = patch
+                # One parity conversion serves both the patch Clover build and
+                # the stencil builder.  Converting twice used to add a second
+                # full-patch gather to the setup critical path; doing it here
+                # also overlaps it with the null-vector build.
+                threaded["gauge_parity"] = canonical_gauge(patch)
                 threaded["gauge_seconds"] = time.perf_counter() - read_stage
                 # Never touch the device while the null builder owns it.
                 null_done.wait()
                 clover_stage = time.perf_counter()
                 threaded["clover_assets"] = _build_patch_clovers(
-                    patch, patch_extent, mass, csw, dtype, device_name)
+                    patch, patch_extent, mass, csw, dtype, device_name,
+                    gauge_parity=threaded["gauge_parity"])
                 threaded["clover_seconds"] = time.perf_counter() - clover_stage
             except BaseException as exc:  # noqa: BLE001
                 threaded["error"] = exc
@@ -1016,6 +1030,7 @@ def build_in_run_mg_assets(
         if "error" in threaded:
             raise threaded["error"]
         gauge_patch = threaded["gauge_patch"]
+        gauge_parity = threaded["gauge_parity"]
         clover_assets = threaded["clover_assets"]
         stats["gauge_patch_seconds"] = threaded["gauge_seconds"]
         stats["clover_patch_seconds"] = threaded["clover_seconds"]
@@ -1043,8 +1058,10 @@ def build_in_run_mg_assets(
         gauge_patch = np.ascontiguousarray(gauge_patch, dtype=dtype)
         stats["gauge_patch_seconds"] = time.perf_counter() - stage
         stage = time.perf_counter()
+        gauge_parity = canonical_gauge(gauge_patch)
         clover_assets = _build_patch_clovers(
-            gauge_patch, patch_extent, mass, csw, dtype, device_name)
+            gauge_patch, patch_extent, mass, csw, dtype, device_name,
+            gauge_parity=gauge_parity)
         stats["clover_patch_seconds"] = time.perf_counter() - stage
 
     stage = time.perf_counter()
@@ -1059,7 +1076,7 @@ def build_in_run_mg_assets(
         boundary_phase=phase,
         boundary_positions=_boundary_sign_positions(
             patch_starts, patch_extent, lattice, phase),
-        device_name=device_name,
+        device_name=device_name, gauge_parity=gauge_parity,
         setup_stats=stats, supplied_null_vectors=lonv_patch,
         clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled())
     stats["stencil_total_seconds"] = time.perf_counter() - stage
@@ -1793,9 +1810,10 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             stencil_device = f"cuda:{cuda_local_rank}"
         else:
             stencil_device = "cpu"
+        gauge_parity = canonical_gauge(gauge_patch)
         patch_clovers = _build_patch_clovers(
             gauge_patch, patch_lattice, args.mass, args.csw, dtype,
-            stencil_device)
+            stencil_device, gauge_parity=gauge_parity)
         stencil_stats: dict[str, Any] = {}
         stage = time.perf_counter()
         # The overlap patch is an independent serial geometry: grid=1x1x1x1
@@ -1821,7 +1839,7 @@ def _main_native(argv: Sequence[str] | None = None) -> int:
             boundary_phase=phase,
             boundary_positions=_boundary_sign_positions(
                 patch_starts, patch_extent, lattice, phase),
-            device_name=stencil_device,
+            device_name=stencil_device, gauge_parity=gauge_parity,
             setup_stats=stencil_stats, supplied_null_vectors=lonv_patch,
             clover_assets=patch_clovers,
             build_left=bool(args.petrov), return_left=bool(args.petrov),

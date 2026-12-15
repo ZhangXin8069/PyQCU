@@ -163,6 +163,22 @@
 > subtract 相位不变。库与 `data/build/cuda-qcu-dcu/libqcu.so` 已更新为
 > `45158f1f…`（旧基线 fffdd0c9 备份保留）。
 >
+> **2026-12-15 22:0x tagged setup Python 路径优化（证据
+> `logs/v202612152206.txt`）**：三项纯 Python 改动（库仍
+> `45158f1f…`）：`qcu_gauge_to_kupl` 改为时间对视图+棋盘掩码
+> `np.copyto`（逐位相同，数倍加速）；in-run/cache-builder patch
+> gauge parity 只转换一次并同时传给 patch Clover 与
+> `build_coarse_assets`（原 stencil 前重复整 patch 转换 ~3.3 s）；
+> supplied Clover device 张量匹配时直接绑定，不再分配/复制
+> 4×1.2 GB。L8 四数据集逐位相同、transition 5/5、快速门 30/30 PASS
+> （75864905，197.32 s）；L32 in-run（75864805/75865013）PASS
+> 127 it / 5.765e-10 / 5.700e-10，solve 8.882/8.887 s，
+> **total_seconds 30.491 → 22.932/22.833 s（−24.8%/−25.1%）**：
+> null 16.603→14.335/14.204、clover_patch 3.983→0.475/0.476、
+> stencil_total 9.886→6.525/6.548（stencil_seconds 5.993→
+> 5.986/5.997 不变）、lonv_exchange 2.150→2.066/2.078（成为
+> 重叠区关键路径）。任务书保持全闭环。
+>
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
 > （连续站点 tile shared staging + 6×6 门控）、inverse 2.73 →

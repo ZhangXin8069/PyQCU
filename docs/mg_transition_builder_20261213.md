@@ -197,6 +197,17 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   使 12 行跨 matrix plane 访问），L32 inverse 1.270–1.395 → 0.566–0.568 s
   （−55%）、stencil_total 6.70 → 5.993 s（−10.5%）；L8 资产逐位相同、
   transition 5/5 PASS。
+- **Python setup 路径优化（2026-12-15，`logs/v202612152206.txt`）**：
+  `qcu_gauge_to_kupl` 改为时间对视图 + 棋盘掩码 `np.copyto`（逐位相同，
+  约数倍加速）；in-run/cache-builder 只在 HDF5 读取线程转换一次 patch
+  gauge parity 并同时传给 patch Clover 与 `build_coarse_assets`；
+  supplied Clover device 张量匹配时直接绑定不再分配/复制 4×1.2 GB。
+  L32 in-run `total_seconds` **30.491 → 22.932 / 22.833 s（−24.8% /
+  −25.1%）**（null 16.603 → 14.335/14.204，clover_patch 3.983 →
+  0.475/0.476，stencil_total 9.886 → 6.525/6.548；stencil_seconds
+  5.993 → 5.986/5.997 不变）；L8 四数据集逐位相同、transition 5/5、
+  快速门 30/30 PASS；L32 PASS 127 it / 5.70–5.77e-10 / 8.88–8.89 s
+  （基线 128 it / 5.59e-10 / 8.994 s）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。

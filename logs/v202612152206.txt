@@ -1,0 +1,97 @@
+# 2026-12-15 CUDA tagged setup Python 路径优化（L32 setup 30.49→22.83–22.93 s）
+
+## 0. 结论
+
+三项纯 Python 改动降低 CUDA in-run MG setup 的非 GPU 关键路径（库不变，
+仍为 `45158f1f…`）：
+
+1. **`qcu_gauge_to_kupl` 向量化**：原实现用 `np.indices` 建四张全尺寸
+   索引数组再对最后四轴 fancy indexing；改为把时间拆成相邻对
+   `t = 2*t2 + r`，用空间棋盘掩码把 `r=0/1` 直接 `np.copyto` 到两个
+   parity 半场。输出逐位相同，L32 302 MB 局部规范场转换在登录节点实测
+   `0.193 → 0.019 s`（75 MB）/ `0.189 s`（302 MB；原实现 75 MB 已
+   0.193 s，按体积换算 ~0.8 s）。
+2. **patch gauge parity 只转换一次**：`build_in_run_mg_assets` 的 HDF5
+   gauge patch 线程在 null-vector 构建期间完成 `canonical_gauge(patch)`，
+   同时供 `_build_patch_clovers` 和 `build_coarse_assets` 使用
+   （`build_coarse_assets` 原本在 `stage_started` 之前再次整 patch 转换，
+   约 3.3 s 暴露在关键路径；`_build_patch_clovers` 内也重复一次）。
+   cache builder `_main_native` 同样只转换一次并传给两处。
+3. **supplied Clover device tensor 直接复用**：`build_coarse_assets` 的
+   CUDA 分支原本即使收到同设备/同形状/同 dtype/连续布局的
+   `clover_assets`（`_build_patch_clovers` 已构建好的两个唯一张量并
+   alias 成四元组）也会分配四个 1.2 GB 目标张量并逐张 `copy_`。现在
+   匹配时直接绑定（只读使用），否则保留原字段复制路径；消除 L32 patch
+   Clover 的 4×1.2 GB 设备占用与拷贝。
+
+## 1. 正确性与性能证据
+
+- **L8 c128 tagged cache 重建（作业 75864752，1 task/4 CPU/1 DCU，
+  Elapsed 00:00:36）**：`lonv/hnn/hdg/sit` 与基线
+  `f4_final_cache.h5` **逐位相同**（maxabs 0.0）；独立求解 PASS /
+  verify 0 / 真残差 9.5253944e-9 / builder 3.789 s；
+  `test_mg_transition.py` **5 passed**（10.62 s）。
+- **正式快速门（作业 75864905，1×4 CPU/1 DCU，Elapsed 00:03:27）**：
+  `python -m pyqcu.test --quick` **30/30 PASS**，0 skip/0 fail/0
+  error，197.32 s。
+- **L32 in-run（4 task×4 CPU/4 DCU，同配置、同库 `45158f1f…`）**：
+  基线 `75862737` vs 新 `75864805` / `75865013`：
+
+| 阶段 / 指标 | 基线 75862737 | 新 75864805 | 新 75865013 |
+|---|---:|---:|---:|
+| `total_seconds` | 30.491 | **22.932** | **22.833** |
+| `null_vector_total_seconds` | 16.603 | 14.335 | 14.204 |
+| `gauge_patch_seconds`（含 parity 转换） | 1.028 | 2.482 | 2.363 |
+| `clover_patch_seconds` | 3.983 | **0.475** | **0.476** |
+| `lonv_exchange_seconds` | 2.150 | 2.066 | 2.078 |
+| `stencil_total_seconds` | 9.886 | **6.525** | **6.548** |
+| `stencil_seconds` | 5.993 | 5.986 | 5.997 |
+| `block_ortho_seconds` | 0.204 | 0.197 | 0.196 |
+| `host_transfer_seconds` | 0.217 | 0.207 | 0.220 |
+| solve 状态 / 外层迭代 | PASS / 128 | PASS / 127 | PASS / 127 |
+| 独立真残差 | 5.587e-10 | 5.765e-10 | 5.700e-10 |
+| solve wall | 8.994 s | 8.882 s | 8.887 s |
+
+- 迭代数 127 vs 基线 128、残差 5.70–5.77e-10 落在同配置重复分布
+  （前批已记录 ±1–2 it 抖动）；stencil 分相不变（L32 新运行：
+  fill 0.252 / dslash1 0.725 / inverse 0.566 / dslash2 0.724 /
+  subtract 1.461 / contract 2.122–2.128 s）。
+- 墙钟拆解：setup 下降 **7.56 / 7.66 s（−24.8% / −25.1%）** =
+  null 阶段 −2.27 s（向量化转换）+ stencil_total −3.36 s（去重复
+  整 patch 转换与 Clover 复制/分配）+ 重叠区 max(clover, lonv_exchange)
+  由 3.98 s 降到 **lonv_exchange 2.07 s**（clover build 仅 0.475 s，
+  完全被 lonv 交换覆盖）。
+- `gauge_patch_seconds` 增长是统计口径变化：parity 转换从原先的
+  clover/stencil 阶段移入 HDF5 读取线程，发生在 `null_done` 之前，
+  完全被 14.2–14.3 s null build 覆盖，不进入总墙钟关键路径。
+
+## 2. 代码改动（纯 Python，无 C++/库变更）
+
+- `pyqcu/testing/simple/_layouts.py`：`qcu_gauge_to_kupl` 向量化实现
+  （随机形状 c64/c128 + 非连续输入与旧实现逐位一致自测通过）。
+- `pyqcu/testing/simple/mpi/_distributed_mg_cache.py`：
+  `_build_patch_clovers` 新增可选 `gauge_parity`（形状校验）；
+  `build_in_run_mg_assets` HDF5 线程一次转换并传给 clover 与
+  `build_coarse_assets`；非 HDF5 gather 路径同样一次转换；
+  `_main_native` cache builder 一次转换传入两处。
+- `pyqcu/testing/simple/kupl_multigrid.py`：`build_coarse_assets` CUDA
+  分支对匹配设备/dtype/shape/连续性的 supplied Clover 张量直接复用，
+  其余情况保持原复制逻辑。
+
+## 3. 作业与资源记录（本批作业均已完成；队列另有并发会话 c1-clip-l32）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75864752 | L8 c128 cache 重建逐位对比 + solve + transition 单测 | 逐位相同；PASS 9.5254e-9；5 passed | 1×4 | 4 | 00:00:36 |
+| 75864805 | L32 in-run 基准 #1（新 Python，库 45158f1f） | total 22.932 s；PASS 127 it / 5.765e-10 / 8.882 s | 4×4 | 16 | 00:01:06 |
+| 75864905 | 正式快速门 `pyqcu.test --quick` | 30/30 PASS（197.32 s） | 1×4 | 4 | 00:03:27 |
+| 75865013 | L32 in-run 基准 #2 | total 22.833 s；PASS 127 it / 5.700e-10 / 8.887 s | 4×4 | 16 | 00:01:02 |
+
+资源汇总：本批 4 个作业（未并行铺开多个基准；队列同时存在的作业总数
+始终 ≤4，含并发会话任务），单作业均满足 ≤8 task / ≤4 cpu / ≤2 h；
+合计批次作业墙钟 371 s。
+
+## 4. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
+  提交前执行。

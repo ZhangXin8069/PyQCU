@@ -66,12 +66,25 @@ def qcu_gauge_to_kupl(gauge: np.ndarray) -> np.ndarray:
     x, y, z, t = array.shape[-4:]
     if t % 2:
         raise ValueError("KUPL gauge requires an even time extent")
-    xs, ys, zs, t2s = np.indices((x, y, z, t // 2))
-    output = np.empty((2, 3, 3, 4, x, y, z, t // 2), dtype=array.dtype)
-    for parity in range(2):
-        times = 2 * t2s + (((xs + ys + zs) & 1) ^ parity)
-        output[parity] = array[..., xs, ys, zs, times]
-    return np.ascontiguousarray(output)
+    t2 = t // 2
+    # Split time into consecutive pairs t = 2*t2 + r.  Parity p picks the
+    # r = ((x+y+z)&1) ^ p member of each pair; copying the two half-time
+    # views with a broadcast spatial checkerboard mask is several times
+    # faster than building four full np.indices gather arrays and fancy
+    # indexing the last four axes (bitwise identical).
+    paired = array.reshape(3, 3, 4, x, y, z, t2, 2)
+    even = paired[..., 0]
+    odd = paired[..., 1]
+    xs = np.arange(x, dtype=np.int64)[:, None, None]
+    ys = np.arange(y, dtype=np.int64)[None, :, None]
+    zs = np.arange(z, dtype=np.int64)[None, None, :]
+    board = (((xs + ys + zs) & 1) != 0).reshape(1, 1, 1, x, y, z, 1)
+    output = np.empty((2, 3, 3, 4, x, y, z, t2), dtype=array.dtype)
+    np.copyto(output[0], even)
+    np.copyto(output[0], odd, where=board)
+    np.copyto(output[1], odd)
+    np.copyto(output[1], even, where=board)
+    return output
 
 
 def kupl_gauge_to_qcu(gauge: np.ndarray) -> np.ndarray:

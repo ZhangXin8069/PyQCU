@@ -1057,10 +1057,6 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             torch.complex128
         gauge_device = torch.from_numpy(gauge_parity).to(
             device=device, dtype=torch_dtype, non_blocking=False).contiguous()
-        clover_even = torch.empty(onsite_shape, dtype=torch_dtype, device=device)
-        clover_odd = torch.empty_like(clover_even)
-        clover_even_inv = torch.empty_like(clover_even)
-        clover_odd_inv = torch.empty_like(clover_even)
         if supplied_null_vectors is None:
             null_vectors = torch.empty(
                 null_shape, dtype=torch_dtype, device=device)
@@ -1108,6 +1104,11 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         qcu.applyInitQcu(set_ptrs, params, argv)
         try:
             if clover_assets is None:
+                clover_even = torch.empty(
+                    onsite_shape, dtype=torch_dtype, device=device)
+                clover_odd = torch.empty_like(clover_even)
+                clover_even_inv = torch.empty_like(clover_even)
+                clover_odd_inv = torch.empty_like(clover_even)
                 params[define._PARITY_] = 0
                 qcu.applyCloversQcu(
                     clover_even, clover_even_inv, gauge_device, set_ptrs,
@@ -1126,20 +1127,48 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 if len(supplied) != 4:
                     raise ValueError(
                         "clover_assets must hold (even, odd, even_inv, odd_inv)")
-                for target, array in zip(
-                        (clover_even, clover_odd, clover_even_inv,
-                         clover_odd_inv), supplied):
-                    if isinstance(array, torch.Tensor):
-                        value = array.to(device=device, dtype=torch_dtype)
-                    else:
-                        value = torch.from_numpy(np.ascontiguousarray(
-                            array, dtype=dtype)).to(
-                                device=device, dtype=torch_dtype)
-                    if tuple(value.shape) != tuple(target.shape):
-                        raise ValueError(
-                            f"supplied Clover asset {tuple(value.shape)} does "
-                            f"not match {tuple(target.shape)}")
-                    target.copy_(value)
+
+                def _reusable_clover(array: Any) -> bool:
+                    if not isinstance(array, torch.Tensor):
+                        return False
+                    if array.device.type != device.type:
+                        return False
+                    if (device.index is not None
+                            and array.device.index != device.index):
+                        return False
+                    return (array.is_contiguous()
+                            and array.dtype == torch_dtype
+                            and tuple(array.shape) == tuple(onsite_shape))
+
+                if all(_reusable_clover(array) for array in supplied):
+                    # The tagged setup caller already built device tensors of
+                    # exactly this shape/dtype/layout (and aliases the two
+                    # unused slots).  Copying all four into fresh 1.2 GB
+                    # targets at L32 doubled the Clover device footprint and
+                    # bandwidth for no benefit; the setup only reads them.
+                    (clover_even, clover_odd, clover_even_inv,
+                     clover_odd_inv) = supplied
+                else:
+                    clover_even = torch.empty(
+                        onsite_shape, dtype=torch_dtype, device=device)
+                    clover_odd = torch.empty_like(clover_even)
+                    clover_even_inv = torch.empty_like(clover_even)
+                    clover_odd_inv = torch.empty_like(clover_even)
+                    for target, array in zip(
+                            (clover_even, clover_odd, clover_even_inv,
+                             clover_odd_inv), supplied):
+                        if isinstance(array, torch.Tensor):
+                            value = array.to(device=device, dtype=torch_dtype)
+                        else:
+                            value = torch.from_numpy(np.ascontiguousarray(
+                                array, dtype=dtype)).to(
+                                    device=device, dtype=torch_dtype)
+                        if tuple(value.shape) != tuple(target.shape):
+                            raise ValueError(
+                                f"supplied Clover asset "
+                                f"{tuple(value.shape)} does not match "
+                                f"{tuple(target.shape)}")
+                        target.copy_(value)
             params[define._SET_PLAN_] = define._SET_PLAN1_
             if verbose and supplied_null_vectors is None:
                 print(
