@@ -321,6 +321,13 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   K-cycle 在 iter18 被门控停用（window mean 0.93697），BiCGStabL(2)
   120 it residual 183.344 vs target 3.7175e-3、max500 仍未达，
   均为负结果。
+- KUPL L24/L32 fast2 全量 setup 最终库实测（C2，`logs/v202612160003.txt`）：
+  clean native `84647ef8…`、nv2/tol0.05、c64、dof12 20、mg4、
+  8 rank×4 线程下，L24 setup **458.573 s**（null 137.221 + stencil
+  315.541，历史 959.5 s → 2.09×，Galerkin 1.3223e-6）、L32 setup
+  **1253.481 s**（null 610.554 + stencil 618.353，历史 2657.2 s →
+  2.12×，Galerkin 1.3248e-6），两 cache PASS；L32 仍超 c128 4-DCU
+  严格 R_hw 界 1079 s 约 1.16×，C2 保持开放。
 - KUPL L32 多节点生产行（F5，`logs/v202612152156.txt`）：自建 L32
   c64 nv3 KUPL cache（setup 4100.896 s，null 2373.125 s + stencil
   1698.842 s，Galerkin 1.3309e-6），2 节点 / 8 task × 4 CPU、grid

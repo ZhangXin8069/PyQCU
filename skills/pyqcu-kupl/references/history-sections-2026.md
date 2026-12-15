@@ -652,3 +652,10 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   residual 183.344/target 3.7175e-3；max500 未达）均为负结果。
   native runner 非周期边界参考/transition2 identity/dir layout 的夹具
   边界已在日志 §1 记录。
+- **C2 最终库 L24/L32 fast2 全量 setup（2026-12-16 00:03，
+  `logs/v202612160003.txt`）**：clean native `84647ef8…`、nv2/tol0.05、
+  c64/dof12 20/mg4、8 rank×4 下，L24 setup **458.573 s**（null 137.221+
+  stencil 315.541，2.09× vs 959.5，Galerkin 1.3223e-6）、L32 setup
+  **1253.481 s**（null 610.554+stencil 618.353，2.12× vs 2657.2，
+  Galerkin 1.3248e-6），两 cache PASS；L32 仍超 c128 4-DCU 严格 R_hw
+  界 1079 s 约 1.16×，C2 保持开放。

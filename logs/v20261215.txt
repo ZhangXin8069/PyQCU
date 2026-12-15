@@ -217,8 +217,11 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    848.192→285.601 s（2.97×，`logs/v202612152057.txt`），L32 reuse-lonv
    stencil 1698.842→542.154 s（3.13×，8 rank 资产逐位相同，
    `logs/v202612152233.txt`）；L24 新 E16 mg2 三级链缓存 setup 577 s
-   （null 373.961+stencil 199.400，`logs/v202612152326.txt`）；
-   L24/L32 完整 setup/null 复测待最终库重测，null 仍占 L32 setup 约 81%）。
+   （null 373.961+stencil 199.400，`logs/v202612152326.txt`）；最终库
+   L24/L32 fast2 完整 setup 实测 **458.573 s / 1253.481 s**
+   （2.09×/2.12×；L32 null 610.554 + stencil 618.353 s，
+   `logs/v202612160003.txt`）；仍余 null/stencil 与 CUDA 的 2.5–9×
+   差距（L32 超 c128 4-DCU 严格 R_hw 界约 1.16×），C2 保持开放）。
 3. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
 4. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
@@ -289,6 +292,17 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 > target 3.7175e-3；max500 仍未达）均为负结果（75866729/75866912/
 > 75867262）。未完成项 **6 → 4**（A6b、C2、F1、F6）。
 
+> **2026-12-16 00:03 更新**：**C2 最终库全量 setup 实测**
+> （`logs/v202612160003.txt`，作业 75867364，1 节点 8×4 CPU，
+> AllocCPUS32，Elapsed 00:31:40）：clean native 库 `84647ef8…` 上
+> L24 fast2 setup **458.573 s**（null 137.221 + stencil 315.541 +
+> 其他 5.812；历史 959.5 s → **2.09×**，Galerkin 1.3223e-6）、
+> L32 fast2 setup **1253.481 s**（null 610.554 + stencil 618.353 +
+> 其他 24.575；历史 2657.2 s → **2.12×**，Galerkin 1.3248e-6），
+> 两 cache PASS。相对 CUDA setup 仍有 1.70–5.29× / 2.47–9.12×；
+> L32 超过 c128 4-DCU 严格 R_hw 界 1079 s 约 1.16×（c64 mg2 界
+> 5139 s 内），**C2 保持开放**；未完成项仍 **4**。
+
 ### 7.1 分项细节
 
 - **A**：A1/A2(Chebyshev/W/F/K/BiCGStabL)/A3/A4/A5 主线已完成（见 §3）；
@@ -327,8 +341,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   L24 reuse-lonv（`logs/v202612152057.txt`）stencil 848.192→285.601 s
   （2.97×）、solve PASS。L32 reuse-lonv（`logs/v202612152233.txt`）
   stencil 1698.842→542.154 s（3.13×），8 rank 资产逐位相同；
-  **C2 仍未闭合**（L24/L32 完整 setup/null 待最终库重测，null 仍占
-  L32 setup ~81%）。stencil builder 投影
+  最终库 fast2 完整 setup（`logs/v202612160003.txt`）：L24 458.573 s
+  （2.09×）、L32 1253.481 s（2.12×，null/stencil ≈610/618 s）；
+  **C2 仍未闭合**（L32 仍超 c128 4-DCU 严格 R_hw 界约 1.16×，
+  null/stencil 各半）。stencil builder 投影
   E 折叠之前已在 L16 8-rank 回退（`df3ff023`），任何新改动须以 L16
   8-rank 与真实 gauge Galerkin 门为判据。build 缓存/尺寸见
   `docs/kupl_kunpeng_guide.md`。
@@ -382,4 +398,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `152156.txt`（F5 闭合：L32 KUPL cache + 两节点生产行 random seed42 PASS）、
   `152233.txt`（C1 续作 L32 reuse-lonv：stencil 1698.842→542.154 s）、
   `152326.txt`（A2b/B3b 闭合：L24 levels=3 V/W/F/K/BiCGStabL A/B +
-  L24 E16 mg2 setup 576.74 s）。
+  L24 E16 mg2 setup 576.74 s）、`160003.txt`（C2：最终库 L24/L32 fast2
+  全量 setup 458.573/1253.481 s，2.09×/2.12×）。
