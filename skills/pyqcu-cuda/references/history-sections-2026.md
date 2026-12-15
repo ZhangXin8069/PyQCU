@@ -474,3 +474,26 @@ kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
    native 与 ghost-patch 逐位 0.0（c64；xy/yt 另测 c128 nstep=2，
    vs torch 2.4e-16）。最终库 sha256 `5dca3727…`，tier-0 4.19e-07、
    tier-1 9.23e-08。
+
+## CUDA tagged in-run MG setup 优化（2026-12-15/16）
+
+生产 L32 c128 tagged in-run setup（4 rank grid 1,1,1,4，`PYQCU_MG_QUDA_SETUP=1`，
+dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持数值/逐位
+门与快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 20.417 s（−33%）**：
+
+| 优化 | 提交 | 效果 |
+|---|---|---|
+| gauge parity 转换棋盘切片 + torch strided copy | `40f7d88e`, `6d400033` | 302 MB 转换 0.235→0.094 s；L32 null 16.6→14.1 s |
+| patch parity 一次转换 + Clover device 复用 + lonv 去双拷贝 | `e3bcc21a`, `40d05c9e` | clover_patch 3.98→0.48 s、stencil_total 9.89→6.52 s、lonv 2.15→1.70 s |
+| lonv 整层拷贝/远端整层 Alltoallv + torch copy_ | `d9310052`, `c628a96a`, `dc48ad83` | lonv_exchange 1.70→0.64 s（相对最初 −70%） |
+| subtract source 分块 staging（`kExampleChunk=4`） | `75a5e870` | subtract 1.46→0.945–0.959 s；shared 33.8→12.3 KB |
+| contract 累加器编译期展开（chunk16/chunk1） | `6230ff85` | contract 2.12→1.400 s |
+| in-run 只 D2H 本 rank 局部粗片 | `4371e44b` | host_transfer 0.207→0.104 s |
+
+关键陷阱/负结果（已回退，勿重复）：contract all-runs single pass（+13%）、
+tile-2/8 中性、c128 tile4→2 中性、contract 归约双缓冲（+0.03 s 但 L24 E20
+shared 或降占用）、contract full-tile 再展开（+69%）、subtract no-shared /
+寄存器源 / 固定 tile、null 内层 c64（14.96 vs 14.2 s）、lonv chunk 16→128、
+跳过二次 block ortho（资产差 ~1e-12，非逐位）、mpi4py Alltoallw
+派生 datatype（Open MPI 5 `MPI_ERR_TYPE/MPI_ERR_BUFFER`）。完整证据与分相
+时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
