@@ -490,6 +490,7 @@ dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持逐位
 | contract 累加器编译期展开 | `6230ff85` | contract 2.12→1.40 s |
 | 局部粗片 D2H / device 资产直返 / gauge_device 复用 | `4371e44b`, `fbf5cbea`, `d8aabdda` | host_transfer 0.207→0.0065 s |
 | block ortho 仿射索引 + Clover scratch 复用 | `572d5ef7`, `cccbaf56` | block_ortho 0.197→0.136 s |
+| Clover in-place/make-only + null alias | `7c8865eb` | clover_seconds 0.28→0.235 s、clover_patch 0.708→0.631 s；少 3.6 GB |
 
 负/中性结果（已回退，勿重复）：contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
 subtract no-shared/寄存器源/固定 tile/staging 解码缓存、null 内层 c64、lonv chunk 16→128、
