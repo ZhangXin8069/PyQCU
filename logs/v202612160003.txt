@@ -1,6 +1,16 @@
 # 2026-12-16 00:03 C2：最终库 L24/L32 fast2 全量 setup 实测（2.09×/2.12×，
 # null+stencil 已对半）
 
+> **2026-12-16 00:33 订正**：本日志 §0 表中的“setup 合计”是分项 timings
+> 之和，**不是 manifest `setup_seconds`**。manifest 的 `setup_seconds`
+> 包含 rank 0 等待慢 rank barrier/gather 的时间：
+> L24 fast2 = **558.670 s**（timings 合计 458.573 s，差 100.097 s；
+> 慢 rank stencil 等待），L32 fast2 = **1259.350 s**（timings 合计
+> 1253.481 s，差 5.869 s）。按与历史 959.5/2657.2 s 同口径的
+> `setup_seconds`，旧 halo2 的加速为 **1.72× / 2.11×**（原 2.09×/2.12×
+> 系误用 timings 之和）。后续 C2 数字统一以 manifest `setup_seconds` 为准；
+> halo1 优化与 C2 闭合见 `logs/v202612160045.txt`。
+
 ## 0. 结论
 
 - 在最终 clean-MPI native 库 `84647ef8…`（C1+支撑窗口裁剪 stencil，

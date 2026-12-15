@@ -653,9 +653,20 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   native runner 非周期边界参考/transition2 identity/dir layout 的夹具
   边界已在日志 §1 记录。
 - **C2 最终库 L24/L32 fast2 全量 setup（2026-12-16 00:03，
-  `logs/v202612160003.txt`）**：clean native `84647ef8…`、nv2/tol0.05、
-  c64/dof12 20/mg4、8 rank×4 下，L24 setup **458.573 s**（null 137.221+
-  stencil 315.541，2.09× vs 959.5，Galerkin 1.3223e-6）、L32 setup
-  **1253.481 s**（null 610.554+stencil 618.353，2.12× vs 2657.2，
-  Galerkin 1.3248e-6），两 cache PASS；L32 仍超 c128 4-DCU 严格 R_hw
-  界 1079 s 约 1.16×，C2 保持开放。
+  `logs/v202612160003.txt`，00:33 订正）**：clean native `84647ef8…`、
+  nv2/tol0.05、c64/dof12 20/mg4、8 rank×4 下，旧 halo2 的 manifest
+  `setup_seconds`：L24 **558.670 s**（timings 458.573 s，差 100.097 s
+  慢 rank barrier；1.72× vs 959.5，Galerkin 1.3223e-6）、L32
+  **1259.350 s**（timings 1253.481 s，差 5.869 s；2.11× vs 2657.2，
+  Galerkin 1.3248e-6），两 cache PASS。**halo1 裁剪优化**
+  （`_patch_axis` 空间 halo 2→1 block；`logs/v202612160045.txt`）：
+  L24 stencil 285.601→105.833 s（2.70×，patch24³→20³）、L32
+  618.353→300.664 s（2.06×，patch32³→24³），同库同 lonv 8 rank 资产
+  逐位相同；halo1 全量 setup manifest `setup_seconds`：L24 **248.051 s**
+  （null 141.140+stencil 102.818+其他3.166；3.87× vs 959.5，
+  Galerkin 1.340e-6）、L32 **882.204 s**（null 616.943+stencil 255.766+
+  其他9.345；3.01× vs 2657.2，Galerkin 1.328e-6），两 cache PASS。
+  R_hw 界：L24 ≤679.81 s（c128 4-DCU）/≤2722.28 s（c64），L32
+  ≤1079.375 s（c128 4-DCU）/≤5138.94 s（c64 mg2），均通过；
+  **C2 已闭合**（未完成项 4→3：A6b、F1、F6）；L32 null 616.943 s（70%）
+  仍占主，绝对墙钟仍为 CUDA setup 的 2.87–0.92× / 6.42–1.74×。

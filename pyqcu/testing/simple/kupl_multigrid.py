@@ -283,15 +283,23 @@ def _coarse_step(mg_grid, axis: int) -> int:
 
 
 def _patch_axis(global_extent: int, local_extent: int, coordinate: int,
-                block: int) -> tuple[int, int, int]:
+                block: int, axis: int = 0) -> tuple[int, int, int]:
     """Return ``(start, extent, center)`` of a rank-local overlap patch.
 
-    The halo is two coarse blocks per side, which is the minimum window the
-    local 33-stencil build needs to reproduce the global operator at every
-    interior coarse center.  When the halo does not fit, the patch falls back
-    to the whole global axis (only possible when the block grid divides it).
+    The clipped serial stencil evaluates the second dslash only on the
+    center-block support window ``[center-2, center+block+2)``; the second
+    dslash itself reads one more fine site, so one coarse block of halo
+    per side is sufficient for block >= 2 on spatial axes.  The parity-
+    compressed time axis keeps the historical two-block halo (one full-time
+    coarse step 2*block), and block < 2 keeps two blocks because the support
+    radius is two fine sites.  When the halo does not fit, the patch falls
+    back to the whole global axis (only possible when the block grid divides
+    it).
     """
-    halo = 2 * int(block)
+    if int(block) >= 2 and int(axis) != 3:
+        halo = int(block)
+    else:
+        halo = 2 * int(block)
     desired = int(local_extent) + 2 * halo
     if desired <= int(global_extent):
         start = (int(coordinate) * int(local_extent) - halo) % int(global_extent)
@@ -392,7 +400,7 @@ def ranked_coarse_geometry(
         int(coordinate[axis]) * local_coarse[axis] for axis in range(4))
     spec = [
         _patch_axis(int(lattice[axis]), int(local_lattice[axis]),
-                    int(coordinate[axis]), mg[axis])
+                    int(coordinate[axis]), mg[axis], axis=axis)
         for axis in range(4)
     ]
     patch_starts = tuple(item[0] for item in spec)
@@ -645,8 +653,9 @@ def export_ranked_coarse_cache(
 
     This is the CUDA-QCU ``_distributed_mg_cache`` algorithm on the KUPL
     backend.  Every rank cuts a **periodic overlap patch** -- its own fine
-    extent plus a ``2 * mg_grid`` halo per axis, degenerating to the whole
-    global axis when the halo does not fit -- runs the verified *single-rank*
+    extent plus one coarse-block halo per spatial axis when the clipped
+    serial stencil support allows it (block factor >= 2; two blocks otherwise
+    and on the parity-compressed time axis) -- runs the verified *single-rank*
     C++ 33-stencil builder on that patch through a serial-local ``1x1x1x1``
     LatticeSet (grid ``1,1,1,1``, node rank 0, node size 1), keeps only the
     **center** coarse block of the patch result, and publishes its own

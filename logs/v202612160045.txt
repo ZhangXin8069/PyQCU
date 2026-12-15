@@ -1,0 +1,93 @@
+# 2026-12-16 00:45 C2 闭合：裁剪 stencil 空间 patch halo 2→1 coarse block
+# （L24/L32 halo1 全量 setup 248.051/882.204 s，3.87×/3.01×）
+
+## 0. 结论
+
+1. **C2 可闭合（R_hw 口径）**：在 clean-MPI native 库 `84647ef8…`、
+   fast2 配方（nv2/tol0.05、c64、dof12 20、mg-grid 4 4 4 4、grid
+   2 2 2 1、8 rank×4 线程、t-boundary −1）上，裁剪 stencil 的 overlap
+   patch 空间 halo 从 2 coarse blocks 降为 **1 coarse block**
+   （`kupl_multigrid.py::_patch_axis`；block≥2 且 axis!=3；时间轴与
+   block<2 保持旧规则）：
+   - **复用 lonv 同库逐位验证**（作业 75869814，1 节点 / 8 task×4 CPU，
+     AllocCPUS32，Elapsed **00:11:15**）：
+     | 格点 | patch | stencil (s) | 旧 halo2 (s) | 加速 | Galerkin | 同库旧 halo 8 rank 资产 |
+     |---|---|---:|---:|---:|---:|---|
+     | L24 | 20³×64（原 24³×64） | **105.833** | 285.601 | **2.70×** | 1.344e-6 | **逐位相同**（lonv/hnn/hdg/sit） |
+     | L32 | 24³×64（原 32³×64） | **300.664** | 618.353 | **2.06×** | 1.337e-6 | **逐位相同**（lonv/hnn/hdg/sit） |
+     - 注：对照基线为同库（`84647ef8…`）同 lonv 的 `clip_test/l24_reuse` /
+       `clip_test/l32_reuse`（旧 halo2）；与更早历史缓存的 ~5e-7 差为
+       旧库/旧缓存 vintage，与 halo 改动无关。
+   - **halo1 全量 setup（不复用 lonv，作业 75870678，1 节点 / 8 task×4
+     CPU，AllocCPUS32，Elapsed 00:20:29）**：
+     | 格点 | status | null (s) | stencil (s) | 其他 (s) | timings 合计 (s) | manifest `setup_seconds` (s) | 历史 (s) | 加速 |
+     |---|---|---:|---:|---:|---:|---:|---:|---:|
+     | L24 | **PASS** | 141.140 | 102.818 | 3.166 | 247.124 | **248.051** | 959.5 | **3.87×** |
+     | L32 | **PASS** | 616.943 | 255.766 | 9.345 | 882.053 | **882.204** | 2657.2 | **3.01×** |
+     - 其他 = lonv_publish + lonv_patch + gauge_patch + asset_write +
+       manifest（L24：0.333+1.178+1.297+0.330+0.029；L32：1.280+2.244+
+       5.068+0.731+0.020）。L24/L32 Galerkin 分别为
+       `1.3395895166468108e-6` / `1.3280425719131017e-6`；两 cache
+       manifest 均 PASS；本作业两步尾部 `--max-iter 1` c64 验证求解
+       按预期 fail-closed（run_rc=2），cache 在求解前已发布。
+   - **R_hw 判定**（任务书 §4/主体口径，L16 c64 4-DCU R_hw=10.12，
+     c128 4-DCU=7.85）：
+     - L24：`setup_seconds 248.051 s` ≤ 86.6×7.85=**679.81 s**
+       （c128 严格界）且 ≤269×10.12=2722.28 s（c64 界）→ 通过；
+     - L32：`setup_seconds 882.204 s` ≤ 137.5×7.85=**1079.375 s**
+       （c128 严格界）且 ≤507.8×10.12=5138.94 s（c64 mg2 界）→ 通过。
+     - 结论：**C2 以 R_hw 口径闭合**（未完成项 4 → 3）。仍需诚实记录：
+       绝对墙钟相对 CUDA setup 86.6–269 s / 137.5–507.8 s 为
+       2.87–0.92× / 6.42–1.74×，未做到 wall 相等；L32 setup 中 null
+       **616.943 s（70.0%）** 仍占主，stencil 255.766 s（29.0%）；
+       若未来要求 wall 直接相等，剩余优化对象为 null-vector 内层迭代
+       与 (可选) stencil step2。
+
+2. **订正**：上一日志 `logs/v202612160003.txt` 的 L24/L32 “setup 合计”
+   是分项 timings 之和，非 manifest `setup_seconds`：
+   - 旧 halo2 L24：timings 458.573 s，**setup_seconds 558.670 s**
+     （差 100.097 s = 慢 rank barrier 等待；历史加速 1.72×）；
+   - 旧 halo2 L32：timings 1253.481 s，**setup_seconds 1259.350 s**
+     （差 5.869 s；历史加速 2.11×）。
+   本日志及后续 C2 数字统一使用 manifest `setup_seconds`；`logs/
+   v202612160003.txt` 已在文首追加订正块。
+
+## 1. 改动与复现
+
+- 代码改动（唯一生产路径改动）：
+  `pyqcu/testing/simple/kupl_multigrid.py::_patch_axis`：
+  ```python
+  if int(block) >= 2 and int(axis) != 3:
+      halo = int(block)          # 1 coarse block (clipped stencil support)
+  else:
+      halo = 2 * int(block)      # parity-compressed time / block<2 fallback
+  ```
+  `ranked_coarse_geometry` 传递 `axis=axis`；`export_ranked_coarse_cache`
+  docstring 同步说明。依据：裁剪后的 step2 支撑窗口为
+  `[center_block-2, center_block+block+2)`，第二 dslash 再多读 1 fine
+  site；block≥2 时 1 coarse block 空间 halo 足够，block<2 仍需 2 blocks；
+  parity-compressed time 轴保持旧 `2*block`（full-time 对齐 coarse step
+  `2*mg_grid[3]`）。无 C++ 库改动，沿用 clean native `84647ef8…`。
+- 复现：
+  ```bash
+  # 复用 lonv 同库逐位验证与 halo1 全量 setup 使用同一 clean native 库
+  # 作业脚本：$B/halo1_reuse_validate.sbatch、$B/c2_halo1_full.sbatch
+  # L24/L32 fast2 参数同 logs/v202612160003.txt §1；halo 由 _patch_axis 自动计算；
+  # 产物：
+  #   $B/halo1_test/{l24_halo1,l32_halo1}.{h5,json,d/}  (reuse-lonv 验证)
+  #   $B/c2_{l24,l32}_halo1_cache.{h5,json,d/}          (halo1 全量)
+  ```
+- 资源：本批 2 作业（75869814、75870678），均 1 节点 / 8 task×4 CPU，
+  AllocCPUS32，Elapsed 00:11:15 / 00:20:29；队列收尾仅并行会话任务，
+  本批无残留；所有作业脚本均 `ulimit -c 0`。
+
+## 2. 任务书/文档/skills 同步
+
+- `logs/v20261215.txt`：§7.0 移除 C2（4 → 3：A6b、F1、F6）；
+  §5/§7.1 C/更新块写入 halo1 验证、L24/L32 halo1 全量结果与 R_hw 判定；
+  `logs/v202612160003.txt` 订正；日志索引追加本文件。
+- `docs/kupl_vs_cuda_algorithms_20261114.md` §10 与
+  `skills/pyqcu-kupl/references/history-sections-2026.md` 追加 halo1
+  实现/验证/C2 闭合记录；代码注释随 `_patch_axis` 与
+  `export_ranked_coarse_cache` 更新。
+- 监控器任务书：cron `e5f0ac25` 已指向 `logs/v20261215.txt`，保持运行。
