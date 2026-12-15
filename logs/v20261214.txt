@@ -390,7 +390,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   - F3 docs/skills 审计 PASS docs=75 skills=45（`logs/v202612150453.txt`）；
   - F8 NUMA affinity per-task cpuset 修复（`logs/v202612151403.txt`）；
   - F9 正式快速门 `--quick` **30/30 PASS**（177.96 s，
-    `logs/v202612151403.txt`）。
+    `logs/v202612151403.txt`）；
+  - F2b `abi_surface` allow-list 与 `shm_abi` CTest 环境修复，三项
+    CTest 既有失败全部关闭（`logs/v202612150006/151407.txt`）。
 - **下一步（按序，完整未完成项汇总见 §7.0）**：
   1. MG 算法/正确性余项：A2b 多级 W/F/K/BiCGStabL A/B、A6 语义对照、
      A5b 弱预条件门控 A/B、A3b fine64 Clover cast 舍入差、A4b 实验
@@ -399,8 +401,8 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
      扫描、B6 fine64_dslash 分布式面向量化、C1 step2 dslash、C2
      L24/L32 setup 向 CUDA 看齐。
   3. 工程/发布余项：E2b coarse-wide c128、E3b 随机源解向量门、F1
-     NVIDIA、F2b abi_surface/shm_abi、F4 CUDA builder L8 Galerkin、
-     F5 多节点生产行、F7 sbatch 模板核对；F6 H5 发布须用户显式确认。
+     NVIDIA、F4 CUDA builder L8 Galerkin、F5 多节点生产行、F7 sbatch
+     模板核对；F6 H5 发布须用户显式确认。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
 
@@ -438,14 +440,11 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     7.2 GB，首轮与本次只覆盖 c64）。
 13. **E3b** 随机源（与点源双源）解向量相对差门复测。
 14. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-15. **F2b** `kupl_qcu_abi_surface` 的 CUDA-only 符号 allow-list 与
-    测试契约不一致未修；`kupl_qcu_python_shm_abi` 需
-    `KUPL_ALLOW_OVERSUBSCRIBE=1`（环境/配额亲和）。
-16. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
+15. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
     （4.504），未定位。
-17. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-18. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
-19. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
+16. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+17. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+18. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
     依赖 HPC-X 变量（低风险）。
 
 ### 7.1 分项台账（含已完成归档）
@@ -600,11 +599,13 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 
 - **F1 NVIDIA 侧未重建/未测**：`last_iterations` 头文件改动只重建并
   验证了 DCU 库；NVIDIA 库未重建、无设备验证。
-- **F2 CTest 既有失败**：`kupl_qcu_python_failure_modes` 已修
-  （`logs/v202612150006.txt`：陈旧 CA-GCR 断言改为 CG bit 256，
-  ctest Passed）；`kupl_qcu_abi_surface`（CUDA-only 符号 allow-list
-  与测试契约不一致）未修；`shm_abi` 需 `KUPL_ALLOW_OVERSUBSCRIBE=1`
-  （配额亲和）——即 **F2b（未完成）**。
+- **F2 CTest 既有失败**：**全部已修（`logs/v202612150006/151407.txt`）**。
+  `kupl_qcu_python_failure_modes`（陈旧 CA-GCR 断言改 CG bit 256，
+  Passed）；`kupl_qcu_abi_surface`（`check_abi.py` 增补与
+  `pyqcu.test.kupl_qcu.cuda_only_names` 一致的 8 个 `KNOWN_CUDA_ONLY`
+  allow-list，未知 CUDA-only 仍失败，Passed 0.12 s）；`shm_abi`
+  （CMakeLists 为该测试补全公共环境 + `KUPL_SHM_HALO=1`，Passed
+  2.65 s）。
 - **F3 文档/技能审计既有失败**：**已完成（`logs/v202612150453.txt`）**。
   8 个超长 SKILL.md 尾部历史章节拆入
   `references/history-sections-2026.md`（SKILL.md 均 <500 行并链接），

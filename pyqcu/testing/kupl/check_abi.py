@@ -21,6 +21,21 @@ _EXPORTED_SYMBOL = re.compile(
 #: Floor, not equality: the gate catches a lost entry point.  Stout smearing
 #: took the surface from 40 to 41 symbols.
 EXPECTED_ABI_SYMBOLS = 40
+#: CUDA-only entry points documented by pyqcu.test.kupl_qcu.cuda_only_names.
+#: KUPL does not implement these (CUDA block-Krylov persistent preconditioner,
+#: physical A-version prolong/restrict/coarse solve, Clover-Dirac direct
+#: kernel, and the tagged level>=2 transition stencil builder); the gate is
+#: "KUPL contains the CUDA surface minus this allow-list", not exact equality.
+KNOWN_CUDA_ONLY = {
+    "applyCloverDiracQcu",
+    "applyMultigridPhysicalProlongQcu",
+    "applyMultigridPhysicalRestrictQcu",
+    "applyMultigridACoarseSolveQcu",
+    "applyCloverMultigridPreconditionerInitQcu",
+    "applyCloverMultigridPreconditionerQcu",
+    "applyCloverMultigridPreconditionerEndQcu",
+    "applyMultigridBuildTransitionStencilQcu",
+}
 
 
 def _declarations(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
@@ -87,6 +102,7 @@ def main() -> int:
         set(signature_differences) - set(allowed_signature_extensions))
     kupl_only = sorted(expected - set(cuda_declared))
     cuda_only = sorted(set(cuda_declared) - expected)
+    unknown_cuda_only = sorted(set(cuda_only) - KNOWN_CUDA_ONLY)
     missing = sorted(expected - exported)
     unexpected = sorted(exported - expected)
     if len(expected) < EXPECTED_ABI_SYMBOLS:
@@ -96,21 +112,23 @@ def main() -> int:
         print("missing exports:", ", ".join(missing))
     if unexpected:
         print("unexpected exports:", ", ".join(unexpected))
-    if cuda_only or set(kupl_only) - {"applyStoutSmearQcu"}:
+    if unknown_cuda_only or set(kupl_only) - {"applyStoutSmearQcu"}:
         print(
             "declaration set mismatch:",
             f"kupl_only={kupl_only}",
-            f"cuda_only={cuda_only}",
+            f"unknown_cuda_only={unknown_cuda_only}",
+            f"known_cuda_only={sorted(set(cuda_only) & KNOWN_CUDA_ONLY)}",
         )
     for name in signature_mismatches:
         print(f"signature mismatch {name}: kupl={declared[name]} cuda={cuda_declared[name]}")
-    if (len(expected) < EXPECTED_ABI_SYMBOLS or cuda_only or
+    if (len(expected) < EXPECTED_ABI_SYMBOLS or unknown_cuda_only or
             set(kupl_only) - {"applyStoutSmearQcu"} or
             signature_mismatches or missing or unexpected):
         return 1
     print(
         f"PASS: {len(expected)} CUDA-compatible declarations exported"
-        f" (allowed signature extensions: {allowed_signature_extensions})")
+        f" (allowed signature extensions: {allowed_signature_extensions}; "
+        f"known CUDA-only: {len(set(cuda_only) & KNOWN_CUDA_ONLY)})")
     return 0
 
 

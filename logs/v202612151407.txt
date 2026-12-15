@@ -1,0 +1,33 @@
+# 2026-12-15 §7-F2b：ABI 门 allow-list 与 shm_abi CTest 环境修复
+
+## 0. 结论
+
+- `kupl_qcu_abi_surface` 失败根因：`pyqcu/testing/kupl/check_abi.py`
+  对 CUDA 头文件多出的 8 个 CUDA-only 入口未使用已知 allow-list，
+  报 `declaration set mismatch: cuda_only=[applyCloverDiracQcu,
+  applyMultigridPhysicalProlongQcu, applyMultigridPhysicalRestrictQcu,
+  applyMultigridACoarseSolveQcu, applyCloverMultigridPreconditioner{Init,,End}Qcu,
+  applyMultigridBuildTransitionStencilQcu]`。这 8 个名称与
+  `pyqcu/test/kupl_qcu.py` 的 `cuda_only_names` 完全一致（AGENTS.md
+  已登记）。在 `check_abi.py` 增加同一 `KNOWN_CUDA_ONLY` allow-list：
+  KUPL 声明集合只需覆盖“CUDA 声明集合 − 已知 CUDA-only”，未知
+  CUDA-only 仍失败；保留 40 符号下界与牌位扩展检查。
+  - 验证：`ctest -R abi_surface` **Passed 0.12 s**。
+- `kupl_qcu_python_shm_abi` 失败根因：该测试的 CTest `ENVIRONMENT`
+  只设置 `KUPL_SHM_HALO=1`，未继承公共测试环境
+  （`KUPL_ALLOW_OVERSUBSCRIBE=1;KUPL_OMP_THREADS=2;OMP_NUM_THREADS=2`），
+  且它未被加入 `KUPL_CTEST_NAMES` 集合属性，因此在受限 cpuset 上
+  `KUPL_OMP_THREADS exceeds process affinity CPU set`。修复
+  `cpp/kupl/qcu/CMakeLists.txt`：为 `shm_abi` 显式设置完整公共环境 +
+  `KUPL_SHM_HALO=1`。
+  - 验证：`ctest -R shm_abi` **Passed 2.65 s**（2 rank，KUPL_SHM_HALO=1）。
+- 两测试合计 `ctest -R "abi_surface|shm_abi"` **2/2 Passed (2.83 s)**；
+  此前 F2 记录的三个预存在失败（failure_modes / abi_surface / shm_abi）
+  现全部关闭。队列未新增作业（登录节点短命令）。
+
+## 1. 改动
+
+- `pyqcu/testing/kupl/check_abi.py`：`KNOWN_CUDA_ONLY` allow-list 与
+  报错/通过信息更新。
+- `cpp/kupl/qcu/CMakeLists.txt`：`kupl_qcu_python_shm_abi` 测试环境补全
+  （重建 `build`，CTestTestfile 更新）。
