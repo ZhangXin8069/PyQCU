@@ -30,12 +30,11 @@
    - 驱动：`pyqcu/testing/simple/qcu_bistabcg.py`、`mpi/qcu_bistabcg.py`、
      `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 增加 `--mixed-precision`
      标志（`simple/qcu_bistabcg.py` 报告记录 mixed_precision）。
-   - **待完成**：CUDA/DCU 库重编（当前登录节点 `PYQCU_BUILD_JOBS=2`，
-     `make-dcu.sh build` 进行中，约73%；日志
-     `$CLAUDE_JOB_DIR/tmp/cuda_mixed_build.log`）；编译成功后把库 stage 到
-     `pyqcu/cuda/libqcu.so`（bridge RPATH `$ORIGIN`），在 DCU 上做 2/4-rank
-     多 rank 真混合 G40 正确性/残差验证（小格点 L8 或 L24，作业模板遵守资源
-     上限），与 full c128 比对迭代/真残差/解；必要时修 MPI 路径竞态/同步。
+   - **已完成（2026-12-16 04:20；证据 `logs/v202612160420.txt`）**：DCU 库
+     重建成功（sha256 `f7a757ca…`）；4-rank L8×16 c128 作业 75876799
+     full 25 it/1.9787e-9 vs mixed 32 c64 it/1.5883e-9、解相对差
+     6.795e-9 PASS；1-rank 作业 75876988 与 2026-12-09 基线逐位一致 PASS；
+     三端驱动 `--mixed-precision` 与注释/技能已同步。
 2. **Torch（`pyqcu/torch/solver/_mixed_bistabcg.py::mixed_bistabcg`）**
    - 本来就是独立 Clover BiCGStab 真混合实现：c64 sloppy 递推 + c128 解/真残差
      reliable update/restart，chunk 默认 70；tests
@@ -55,9 +54,10 @@
      `kupl_two_stage.py`；已加 `--kupl-solver {auto,reliable,two-stage}`、
      `--kupl-threads`。4³×8×c128 冒烟 PASS（Torch 60 it / KUPL 33 it，解相对差
      5.545e-6，独立残差 8.395e-7 / 2.220e-8，判定 PASS；2026-12-16 登录节点）。
-   - 还需：核对 CUDA/Torch/KUPL 三端文档、技能、注释、驱动命名与示例全部
-     明确区分 standalone mixed BiCGStab vs Legacy-MG mixed hierarchy；三端
-     各自构建/测试记录写入日志/skills。
+   - **已完成**：CUDA/Torch/KUPL 三端文档、技能、注释、驱动命名与示例
+     均已核对并区分 standalone mixed BiCGStab 与 Legacy-MG mixed hierarchy
+     （I31 隔离）；三端构建/测试记录写入 `logs/v202612160420.txt` 与
+     `logs/v2026121602.txt`。
 
 ### 0.2 满血 QUDA（AC9R，参考 `skills/pyqcu-env-kunshan`，对比 stab75）
 
@@ -175,8 +175,9 @@
 ### 0.5 既有未完成项（延续）
 
 - **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证（本环境无
-  NVIDIA；只能记录/保留，不伪造设备结果）。
-- **F6** 已由 0.4 的发布指示激活为当前发布任务，不再等待确认。
+  NVIDIA；只能记录/保留，不伪造设备结果）——当前唯一遗留边界。
+- **F6** 已由 0.4 完成（PyQCU 0.1.34 已上传 PyPI、tag `stab76` 已推双远端并在
+  GitHub 镜像；证据 `logs/v2026121606.txt`）。
 
 ## 1. 执行纪律（硬性，摘自 AGENTS.md）
 
