@@ -638,3 +638,17 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   （3.13×）**、Galerkin 1.330929e-6 一致，8 rank `lonv/hnn/hdg/sit`
   与基线缓存**逐位相同**（作业 75865397，1 节点/8×4，Elapsed 12:09）；
   沿用同 null 的 L32 nv3 setup 估算 2935.4 s（null 占 ~81%），C2 仍开放。
+- **A2b/B3b L24 多级 A/B 闭合（2026-12-15 23:26，`logs/v202612152326.txt`）**：
+  新建 L24 c64 E16 mg2 KUPL L1 cache（setup **576.74 s** = null 373.961 +
+  stencil 199.400，Galerkin 6.536e-7；作业 75865959，Elapsed 10:43）。
+  从新 L1 重建 transition-2（Galerkin 1.147e-5、Gram 1.550e-6、33
+  offsets；历史 L24L2 canonical `3966…` 与新 L1 `b6f13…` 错配会
+  verify galerkin 0.118 并触发 FGMRES 门控，必须重建）。8 rank×4 线程、
+  levels=3/dof12 16 8/mg-grid2/pre0/post6/ctol1e9、t-boundary −1 折叠
+  gauge 下：V(atol1e-6) PASS 75 it/7.689e-7/39.07 s；atol5e-7 下
+  V 81 it/42.07 s、W 74 it/44.23 s、F 74 it/43.56 s（W/F 三级等价，
+  外层 −8.6% 但粗层工作 1184 vs 648、wall +3.5–5.1%，保留 V）；
+  K-cycle iter18 门控停用（mean 0.93697）与 BiCGStabL(2)（120 it
+  residual 183.344/target 3.7175e-3；max500 未达）均为负结果。
+  native runner 非周期边界参考/transition2 identity/dir layout 的夹具
+  边界已在日志 §1 记录。

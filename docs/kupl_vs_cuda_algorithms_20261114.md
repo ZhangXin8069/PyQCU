@@ -310,6 +310,17 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   （`logs/v202612152233.txt`）stencil 1698.842 → 542.154 s（3.13×），
   8 rank 资产与基线缓存逐位相同，Galerkin 1.330929e-6 一致；null
   阶段仍占 L32 setup 约 81%。
+- KUPL L24 多级（levels=3）A/B 与缓存链（A2b/B3b，`logs/v202612152326.txt`）：
+  新建 L24 c64 E16 mg2 KUPL L1（setup 576.74 s = null 373.961 + stencil
+  199.400；Galerkin 6.536e-7）并从它重建一致 transition-2（Galerkin
+  1.147e-5、Gram 1.550e-6、33 offsets）。在 8 rank×4 线程、dof12 16 8、
+  mg-grid2、pre0/post6/ctol1e9、t-boundary −1（folded gauge 等价周期
+  算符）上：V PASS 75 it / 7.689e-7 / 39.07 s（atol1e-6）；atol5e-7
+  下 V 81 it/42.07 s、W 74 it/44.23 s、F 74 it/43.56 s（三级 W/F
+  等价，外层 −8.6% 但粗层工作 1184 vs 648、wall +3.5–5.1%，保留 V）；
+  K-cycle 在 iter18 被门控停用（window mean 0.93697），BiCGStabL(2)
+  120 it residual 183.344 vs target 3.7175e-3、max500 仍未达，
+  均为负结果。
 - KUPL L32 多节点生产行（F5，`logs/v202612152156.txt`）：自建 L32
   c64 nv3 KUPL cache（setup 4100.896 s，null 2373.125 s + stencil
   1698.842 s，Galerkin 1.3309e-6），2 节点 / 8 task × 4 CPU、grid

@@ -1,0 +1,163 @@
+# 2026-12-15 §7-A2b/B3b+C2：L24 多级（levels=3）W/F/K 与 BiCGStabL A/B 闭合，
+# C2 L24 E16 mg2 缓存 setup 577 s 证据
+
+## 0. 结论
+
+1. **A2b 多级（levels>2）A/B 已取得完整正/负结论，A2b/B3b 可闭合**：
+   在 8 rank×4 线程、L24 `24³×64`、c64、gauge `data/l24-prod/
+   gauge_L24x64_stout1_rho0.125_c128.h5`（t-boundary −1）、source
+   `source_random_seed42_L24_c128.h5`（c64 native 视图）、mass −0.277、
+   csw 1.160920226、mg-grid `2 2 2 2`、dof `12 16 8`、E16→E8、
+   levels=3、pre0/post6/restart5/coarse-max-iter8/ctol1e9、
+   `PYQCU_MG_GATE` 默认启用、grid `2 2 2 1` 上：
+   - **V-cycle（atol 1e-6）**：PASS，**75 外层 / level2=600**，
+     独立真残差 **7.689289e-7**（≤atol）、`verify_status=0`、
+     solve 中位 **39.07 s**（warmup+measure case 98.01 s；作业 75866701，
+     Elapsed 00:01:40）。
+   - **atol=5e-7 统一对比（作业 75866912）**：
+     | 模式 | 外层 | level2 | solve wall (s) | 独立真残差 | verify | 结果 |
+     |---|---:|---:|---:|---:|---:|---|
+     | V | 81 | 648 | **42.07** | 3.827e-7 | 0 | PASS |
+     | W | 74 | 1184 | 44.23 | 3.958e-7 | 0 | PASS |
+     | F | 74 | 1184 | 43.56 | 3.958e-7 | 0 | PASS |
+     | BiCGStabL(2) | — | — | — | — | — | **FAIL**（max-iter 500 未达） |
+     | K-cycle | — | — | — | — | — | **FAIL**（预条件被门控停用） |
+     - **W 与 F 在三级链上完全等价**（trace、迭代数 74、level2=1184、
+       残差 3.958e-7、wall 43.56–44.23 s 一致）：`cycle(level=1)` 的
+       W 做两次 `W` 子修正、F 做 `F+V` 子修正，而 level2 已是 coarsest，
+       `cycle` 对 coarsest 忽略 child_kind，两次都落到同一粗层解，
+       因此 W/F 行为相同；相对 V，外层 −8.6%，但 level2 粗层工作
+       (1184 vs 648) 约 1.83×，**wall 反而 +3.5–5.1%**；
+       结论：KUPL 三级 L24 保留 V-cycle 默认。
+   - **atol=1e-6 的 W/F**（作业 75866729）：W/F 均在 **68 外层** 收敛
+     （V 为 75），但 solver 在估计残差 0.0036108 < 目标 0.0037175 时停机，
+     C++ fail-closed 全真残差检查略超目标（约 1.04×估计），
+     `full true residual exceeds tolerance` MPI_ABORT，无 report；
+     收紧 atol=5e-7 后 W/F 稳定 PASS（见上表）。这是 F5 已记录的
+     停机目标/真残差偏差边界，不是算子错误。
+   - **K-cycle 负结果**：atol1e-6/ctol1e9 下 restart0
+     3717.5→30.99，restart1 只降到 15.99（V 同位置 4.53），
+     FGMRES 门控在 **iteration 18（window mean 0.93697）** 停用预条件，
+     之后 120 迭代停滞（5.74，未达目标）；换
+     `ctol=1e4 + coarse-max-iter=200` 后仍同样在 restart1 被门控停用
+     （trace 701→...，max-iter150 未达）。证据：`diag_K.log`、
+     `K_ctol1e4.log`、`K.log`。**结论：三级 E16/E8 链上 K-cycle
+     预条件不合格，不启用。**
+   - **BiCGStabL(2) 负结果**：atol1e-6、max-iter120 verbose
+     `BiCGStabL(2) iterations=120 residual=183.344 target=0.00371752`
+     （初残差 3717.52，120 迭代仅降 ~20×，远低于门）；atol5e-7 放宽
+     max-iter500 仍未达目标（作业 75866912 行 4，Elapsed 1:23 rc2）。
+     证据：`diag_BiCG.log`、`BiCGStabL.log`、`BiCG_5e7.log`。
+     **结论：三级 E16/E8 链上 BiCGStabL(2) 不收敛，保留 V/FGMRES。**
+   - **B3b 多级配置扫描**（同批完成）：post6/ctol1e9 下
+     V/W/F/BiCGStabL/K 全部行见上；另测 V ctol1e4（旧 L2 错配诊断用）
+     不改变结论；t-only `1,1,1,8` 负结果沿用 `logs/v202612151411.txt`
+     （29.659 s vs 23.315 s）。多级（>2）配置扫描完成。
+
+2. **建立了一致的三级缓存链并记录 C2 L24 新证据**：
+   - 用最终 clean-MPI native 库 `84647ef8…` 新建 L24 c64 **E16 mg2**
+     KUPL L1 ranked cache（作业 75865959，8×4 CPU，Elapsed 00:10:43）：
+     **cache PASS**，setup 部分总计 **576.74 s** =
+     `null_vector_seconds 373.961 s + stencil_seconds 199.400 s
+     + lonv_publish 0.290 + lonv_patch 0.910 + gauge_patch 1.293
+     + asset_write 0.853 + manifest 0.034 s`；
+     Galerkin `6.536071e-7`；identity dof `[12,16]`、mg_grid `2 2 2 2`、
+     nv_iters3、gauge canonical `b6f13a98…` / file `bcfd2c30…`。
+     step 因尾部 `--max-iter 1` c64 验证求解的预期真残差退出 FAILED，但
+     cache manifest 在求解前已 PASS 发布。
+   - 从该 L1 重建 **transition-2** `L24L2_kupl.h5`（作业 75866540，
+     `mg_transition` CUDA 设备构建，1 任务×4 CPU/AllocCPUS16，
+     Elapsed 00:00:21，build_wall 20 s）：`galerkin=1.147e-5`
+     （tol 2e-5）、`lonv Gram=1.550e-6`（tol 1e-4）、33 offsets、
+     inner BiCGStab 4.663e-5；identity `L12³×32`、dof `[16,8]`、
+     gauge hashes 继承 `b6f13a98…/bcfd2c30…`，与 L1 一致。
+   - **历史 L24L2 不可与新建 KUPL L1 混用**：历史 `L24L2.h5` 的
+     canonical 为 `3966a57f…`（旧 gauge 快照），与新建 L1 `b6f13a98…`
+     不一致；首次三级 V 求解 C++ `verify` 报
+     `transition=0 galerkin=0.118209 > 0.002`、FGMRES 门控在 iter18
+     停用（873 it 失败）。重建一致 L2 后 `verify_status=0`，证明必须
+     从当前 L1 重建 transition-2（identity/gauge 必须同源）。
+   - C2 本身仍开放：L32 null 阶段 2373 s 无优化；L24 完整最终库
+     setup/null 尚未重测（本次 L24 E16 mg2 setup 577 s 为多级链输入，
+     与历史 E20 mg4 fast2 959.5 s 不同配置不可直接换算）。
+
+## 1. 复现命令与临时测试夹具
+
+- 三级链构建：
+  ```bash
+  # L1 (8 task×4 CPU / 1 node, final native lib 84647ef8…)
+  srun ... -n 8 env PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/build-native/libqcu.so \
+    python pyqcu/testing/simple/kupl_multigrid.py \
+    --lat 24 24 24 64 --mass -0.277 --csw 1.160920226 --seed 42 \
+    --boundary-phase 1 1 1 -1 --grid 2 2 2 1 --levels 2 \
+    --mg-grid 2 2 2 2 --dof 12 16 --nv-iters 3 --nv-tol 0.05 \
+    --dtype c64 --atol 1.0e-6 --max-iter 1 --outer default \
+    --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 \
+    --gauge data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5 \
+    --source data/l24-prod/source_random_seed42_L24_c128.h5 \
+    --write-coarse-cache $B/l24_e16_mg2_kupl_cache.h5
+  # transition-2 (CUDA device build, histlib)
+  python -m pyqcu.testing.simple.build_full_mg_cache \
+    --parent-cache $B/l24_e16_mg2_kupl_cache.h5 --level 2 \
+    --lat 24 24 24 64 --mass -0.277 --csw 1.160920226 --dtype c64 \
+    --dof 16 8 --mg-grid 2 2 2 2 --seed 42 --build-device cuda \
+    --output $B/L24L2_kupl.h5
+  ```
+- 求解使用 `$CLAUDE_JOB_DIR/tmp/run_native_mg_custom.py`（开发夹具，
+  非仓库正式入口）：调用 `pyqcu.test.native.run_mg` 的 MPI/cache/独立残差
+  路径，仅打补丁：
+  1. 允许 simple-v1 gauge root layout `[color,color,dir,...]` 别名；
+  2. transition-2 identity (`dof[0]=16`) 绕过 `pyqcu.test.cache.mg_identity`
+     的 `dof[0]==12` 硬编码（ranked loader 自己按 manifest 子集校验）；
+  3. ranked transition 加载跳过 gauge_file hash 对比（缓存来自原 gauge，
+     求解使用下面等价的 folded gauge 文件）；
+  4. `_configure_legacy_mg` 后覆盖 `params[54]` 为指定 outer mode 字
+     （V=458755、W=458771、F=458787、K=458819、BiCGStabL=458882，
+     均含 MR bit 与 post6 编码 `7<<16`）。
+  5. **t-boundary −1 折叠 gauge**：native runner 的独立残差只实现周期
+     算符；将 `gauge[...,dir=t,x,y,z,t=T-1] *= -1` 写入
+     `$B/gauge_l24_c64_anti_folded.h5`（c64 native layout），周期算符
+     与原 gauge 的反周期算符严格等价；`pt 1 1 1 -1` 的 L1 缓存 basis
+     与该算符匹配，验证 `verify_status=0` 且独立周期残差 PASS。
+- 正式 `pyqcu.test` native runner 当前不支持非周期边界参考，且
+  transition-2 identity / `dir` layout 别名存在上述边界；本次用夹具完成
+  证据并在日志中记录，后续如需把多级 A/B 纳入正式端口应补齐这三点。
+
+## 2. 作业与资源记录（队列已空；仅并行会话 quick-gate 在运行，非本批）
+
+### 2.1 主证据作业
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75865959 | L24 c64 E16 mg2 KUPL L1 缓存构建 | cache PASS；setup 576.74 s（null 373.961+stencil 199.400）；尾部 c64 max-iter1 预期 FAILED | 8×4 | 32 | 00:10:43 |
+| 75866540 | 从新 L1 构建 L24 transition-2（CUDA 设备） | PASS；galerkin 1.147e-5；gram 1.550e-6；offsets 33；build 20 s | 1×4 | 16 | 00:00:21 |
+| 75866701 | L24 levels3 V（folded gauge，atol1e-6） | PASS 75 it / 7.689e-7 / verify0 / 39.07 s | 8×4 | 32 | 00:01:40 |
+| 75866729 | L24 levels3 首轮矩阵（atol1e-6，V/W/F/K/BiCGStabL） | V PASS 39.50 s/75 it；W/F 68 it fail-closed；K/BiCG FAIL | 8×4 | 32 | 00:05:04 |
+| 75866912 | 第二轮矩阵（V/W/F atol5e-7；BiCG max500；K ctol1e4） | V PASS 42.07 s/81 it；W PASS 44.23 s/74 it；F PASS 43.56 s/74 it；BiCG/K FAIL | 8×4 | 32 | 00:07:17 |
+| 75867262 | BiCG/K verbose 诊断 | BiCG 120 it residual 183.344/target 3.7175e-3；K gate disabled iter18 mean 0.93697 | 8×4 | 32 | 00:01:13 |
+
+### 2.2 调试/失败尝试（均结束，合计计入本批 12 作业）
+
+| 作业 | 说明 | Elapsed | AllocCPUS |
+|---|---|---:|---:|
+| 75866188 | 首次 native smoke（c128 gauge 对 c64 case 被 IO 拒绝） | 00:00:08 | 32 |
+| 75866233 | c64 native 视图 smoke（tran-2 identity dof[0] 报错） | 00:00:17 | 32 |
+| 75866292 | identity 补丁后首跑（历史 L24L2 错配，gate 停用 873 it 失败） | 00:01:55 | 32 |
+| 75866411 | 历史 L2 + ctol1e4（同一错配） | 00:01:08 | 32 |
+| 75866493 | CPU 版 transition-2 构建（过慢，scancel） | 00:01:30 | 4 |
+| 75866616 | 历史 L2 + 一致诊断 + gate0 V 验证（93 it 但 verify1） | 00:01:55 | 32 |
+
+- 登录节点仅短命令（限线程≤4），无重负载编译；队列收尾确认本批作业均结束。
+- 产物：`$CLAUDE_JOB_DIR/tmp/l24_e16_mg2_kupl_cache.{h5,json,d/}`、
+  `$B/L24L2_kupl.{h5,json,d/}`、`$B/a2b_l24_l3_*.{json,log}`、
+  `$B/run_native_mg_custom.py`、`$B/gauge_l24_c64_anti_folded.h5`。
+
+## 3. 门禁与后续任务书
+
+- 任务书 `logs/v20261215.txt` §7.0 未完成项 **6 → 4**：移除 A2b、B3b；
+  剩余 **A6b（null-vector block-subspace 对齐+缓存重建）、C2（L32/L24
+  setup/null）、F1（NVIDIA 重建/设备）、F6（H5 发布需用户显式确认）**。
+- 文档/skills 同步：`docs/kupl_vs_cuda_algorithms_20261114.md`、
+  `skills/pyqcu-kupl/references/history-sections-2026.md`。
+- 本次证据文件：本日志、任务书更新；不修改生产 C++/驱动；临时夹具在
+  `$CLAUDE_JOB_DIR/tmp`，正式端口补齐边界留给后续批次（已在 §1 记录）。
