@@ -490,3 +490,15 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75873593，1×4 CPU/1 DCU，
   Elapsed 00:00:24，13.55 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、236.02 s（75873592，1×4 CPU/1 DCU，Elapsed 00:04:02）。
+
+## 28. 中性：contract staging 每线程 site 解码缓存（已回退，2026-12-16 04:0x）
+
+- 利用 blockDim(256) % tile(4/8)=0 使每线程 `tt=threadIdx.x%tile` 在
+  staging 循环中固定，预解码一次 local_site 供 schur/null 两个 staging
+  循环复用（其余 tile 回退逐元素 decode）。
+- L8 c128 cache 四数据集**逐位相同**、求解 PASS（75873798，1×4 CPU，
+  Elapsed 00:00:16）；L32（75873799，4×4 CPU/4 DCU，Elapsed 00:01:23，
+  库 `0d72bd21…`）PASS 128 it / 5.924e-10 / 8.921 s；
+  contract 1.408–1.410 s（基线 1.394–1.400 s，噪声/略差）、
+  stencil_seconds 4.768 s，无收益。源码与库已回退至 `572d5ef7`
+  基线（`35ad31b5…`）。
