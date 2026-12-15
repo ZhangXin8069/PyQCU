@@ -332,3 +332,13 @@
   subtract 0.953–0.964 s（基线 chunk4 0.945–0.959 s，噪声内）、
   contract 1.400–1.403 s。编译器已对常量 tile 做等价优化，无收益；
   源码与库已回退至 contract-unroll/chunk4 基线 `59ea4e8c…`。
+
+## 18. 负结果：contract full-tile/chunk16 分支特化（已回退，2026-12-16 01:0x）
+
+- 在 §15 展开基础上进一步为 `tile==kTile && chunk==kRunChunk` 增加
+  编译期特化分支（固定 tile 4/c16 staging 与 tt 展开）。L8 cache 四数据集
+  仍**逐位相同**、求解 PASS（75870747，1×4 CPU，Elapsed 00:00:25）；
+  L32（75870748，4×4 CPU/4 DCU，Elapsed 00:01:16，库 `ab01f33d…`）
+  PASS 128 it / 6.158e-10 / 8.935 s，但 **contract 1.400 → 2.367 s
+  （+69%）**，stencil_seconds 4.756 → 5.729 s。展开后寄存器/代码体积
+  压力导致显著回退，源码与库已回退至 `59ea4e8c…`。
