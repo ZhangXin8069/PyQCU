@@ -211,3 +211,31 @@
   1×4 CPU/1 DCU；均 COMPLETED（队列另有并发会话 a2b 作业，总数 ≤4）。
   - 正式快速门 `python -m pyqcu.test --quick`：**30/30 PASS**、0 skip/
     fail/error、207.96 s（作业 75866733，1×4 CPU/1 DCU，Elapsed 00:03:37）。
+
+## 11. chunk 细扫：chunk16 → 8 → 4（chunk4 最优，2026-12-15 23:3x）
+
+基于 §10 的 source 分块 staging，继续扫描 `kExampleChunk`：
+
+| chunk | shared (c128 tile4) | L32 subtract 相位 | stencil_seconds | L32 solve |
+|---:|---:|---:|---:|---|
+| 32（原） | 33.8 KB | 1.461–1.471 s | 5.986 s | 127–128 it |
+| 16（§10） | 21.5 KB | 1.143–1.153 s | 5.673 s | 127 it / 5.906e-10 |
+| 8 | 15.4 KB | 1.066–1.077 s | 5.609 s | 129 it / 5.671e-10 |
+| **4** | **12.3 KB** | **0.941–0.957 s** | **5.479 s** | 128 it / 5.603e-10 |
+
+- 正确性（chunk8/4 均）：L8 c128 cache 四数据集 `lonv/hnn/hdg/sit`
+  **逐位相同**（maxabs 0.0）；独立求解 PASS / verify 0 / 真残差
+  9.5253944e-9。chunk4 的 `test_mg_transition.py` **5 passed**
+  （75867270，Elapsed 00:00:18，10.40 s）；正式快速门
+  `python -m pyqcu.test --quick` **30/30 PASS**、0 skip/fail/error、184.64 s
+  （75867269，1×4 CPU/1 DCU，Elapsed 00:03:10）。
+- 性能：chunk8（库 `40d08f0f…`，75866935/75866936）subtract 1.066–1.077 s、
+  total 21.973 s；chunk4（库 `4581e706…`，75867238/75867239）
+  subtract **0.941–0.957 s（对原 1.46–1.47 s −35%）**、
+  stencil_seconds **5.479 s**、total 22.265 s（单次 total 受 null 波动
+  ±0.3 s 影响，以相位为准）。chunk2 不再提高占用（shared 10.8 KB 与
+  12.3 KB 同为 5 blocks/SM 上限附近），故取 chunk4 为当前最优并作为默认。
+- 资源：75866935 1×4 CPU Elapsed 00:00:32；75866936 4×4 CPU Elapsed
+  00:01:05；75867238 1×4 CPU Elapsed 00:00:16；75867239 4×4 CPU Elapsed
+  00:01:00；75867269 1×4 CPU/1 DCU；75867270 1×4 CPU/1 DCU；
+  均 COMPLETED（队列另有并发会话 a2b 作业，总数 ≤4）。

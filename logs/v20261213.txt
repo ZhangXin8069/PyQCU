@@ -191,11 +191,13 @@
 > 16→128 1.748 s vs 1.697 s 亦负（§7）。负结果：subtract 块对角寄存器源
 > 候选（库 `eab8ce9c…`，75866534/75866535）L8 hnn/hdg/sit 差 ~1e-12（非逐位）、
 > L32 subtract 1.461→1.593–1.601 s（+9%）、total 22.538 s，已回退（§9）。
-> **正结果**：subtract source 分块 staging（chunk16，shared 33.8→21.5 KB，
-> 2 blocks/SM，`docs`/`logs/v202612152206.txt` §10）：L8 四数据集逐位相同、
-> transition 5/5；L32（75866704，库 `464d597d…`）PASS 127 it / 5.906e-10 /
-> 8.882 s，**subtract 1.461–1.471→1.143–1.153 s（−21%）**、
-> stencil_seconds 5.986→5.673 s、total_seconds **22.036 s（累计 −27.7%）**。
+> **正结果**：subtract source 分块 staging（`logs/v202612152206.txt` §10/§11，
+> shared 33.8 KB→chunk16 21.5→chunk8 15.4→**chunk4 12.3 KB**，~5 blocks/SM）：
+> L8 四数据集逐位相同、transition 5/5；L32 chunk16（库 `464d597d…`）PASS
+> 127 it / 5.906e-10 / 8.882 s、subtract 1.143–1.153 s、total 22.036 s；
+> chunk4（库 `4581e706…`）subtract **0.941–0.957 s（−35%）**、
+> stencil_seconds **5.479 s**、L32 PASS 128 it / 5.603e-10 / 8.908 s、
+> total 22.265 s；32+ 更慢、chunk2 无额外占用收益，取 chunk4 为当前默认。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

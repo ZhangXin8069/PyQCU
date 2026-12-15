@@ -547,12 +547,12 @@ __global__ void multigrid_local_onsite_subtract_batched(
     if (BlockDiagonal && (rc / 12) / 6 != (rc % 12) / 6) continue;
     clover[rc * tile + b] = odd[static_cast<int64_t>(rc) * sites + site0 + b];
   }
-  // Stage the 32-run source in chunks of 16 examples.  The old kernel kept all
+  // Stage the source in chunks of 4 examples.  The old kernel kept all
   // examples in src_s (c128 tile4: 33.8 KB shared, one block/SM); chunking
-  // halves it to 21.5 KB (two blocks/SM) and keeps the per-example arithmetic
+  // cuts it to 12.3 KB (higher occupancy) and keeps the per-example arithmetic
   // order unchanged (bitwise-identical results).  Keep kExampleChunk in sync
   // with subtract_examples in launch_multigrid_quda_setup.
-  constexpr int kExampleChunk = 16;
+  constexpr int kExampleChunk = 4;
   auto *output = static_cast<LatticeComplex<T> *>(schur);
   for (int example0 = 0; example0 < examples; example0 += kExampleChunk) {
     const int chunk = (examples - example0 < kExampleChunk)
@@ -3759,7 +3759,7 @@ int launch_multigrid_quda_setup(
           // limit (c128 + 32 runs needs tile 4).
           auto prof_sub_start = prof_now();
           int subtract_tile = 4;
-          const int subtract_examples = (group_runs < 16) ? group_runs : 16;
+          const int subtract_examples = (group_runs < 4) ? group_runs : 4;
           while (subtract_tile > 1 &&
                  (144 + subtract_examples * 12) * subtract_tile *
                          sizeof(LatticeComplex<T>) >
