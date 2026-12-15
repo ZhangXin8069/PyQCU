@@ -1,0 +1,51 @@
+# 2026-12-15 C1 续作：L32 reuse-lonv 裁剪验证（stencil 542.2 s，资产逐位相同）
+
+## 0. 结论
+
+- 在 clean-MPI native 库 `cpp/kupl/qcu/build-native/libqcu.so`
+  （sha256 `84647ef8…`）上，用 `--reuse-lonv` 固定
+  `$CLAUDE_JOB_DIR/tmp/l32_nv3_tol5e2_cache.h5` 的 nv3 null vectors，
+  对 L32 生产形状（32³×64、c64、dof 12 20、mg-grid 4 4 4 4、
+  grid 2 2 2 1、mass −0.277、csw 1.160920226、boundary-phase 1 1 1 −1）
+  重跑 ranked-cache 导出：
+  - **cache PASS**，`setup_method=cxx-null-vector+periodic-overlap-patch-serial-stencil`，
+    `patch_galerkin_error=1.3309286259755027e-06`（与基线完全一致）；
+  - `null_vector_seconds=0`（复用），**`stencil_seconds=542.154 s`**
+    （vs 基线作业 75861169 `1698.842 s`，**3.134×，−68.1%**），
+    `gauge_patch 13.132 s`、`lonv_patch 3.725 s`、`lonv_publish 0.711 s`、
+    `asset_write 2.489 s`、`manifest 0.047 s`；
+  - **8 个 rank 的 `lonv/hnn/hdg/sit` 与基线缓存逐位相同**
+    （脚本对全部 rank 检查，仅打印 rank0，均 `bitwise=True`、max_abs 0.0，
+    无其余 rank DIFF）；证明 C1 + 支撑窗口裁剪在 L32 生产规模上保持
+    逐位算术一致。
+- 若沿用同一 null 阶段（基线 2373.125 s），L32 nv3 完整 setup 估算为
+  **2935.4 s**（vs 基线 4100.896 s，1.40×；null 仍是主要成本）。
+  **C2 仍保持未完成**：L24/L32 完整 setup/null 尚未在最终库重跑，
+  null-vector 阶段占 L32 setup 的约 81%（2373/2935），仍是向 CUDA
+  setup 差距的主要来源。
+- 作业 75865397（1 节点 / 8 task × 4 CPU = 32 CPU，Elapsed
+  **00:12:09**，COMPLETED；step 因 `--max-iter 1` 的预期 c64 真残差退出
+  被标记 FAILED，但 cache manifest 已在求解前 PASS 发布）：本验证只测
+  cache 导出与资产，不把 c64 验证求解作为结果。
+
+## 2. 备注：首次尝试超时
+
+- 首次提交 75864957 使用内层 `timeout 1000` 与 20 min 时限；慢秩在
+  stencil 阶段耗时超出 1000 s（rank 0–5 在 12.2–15.1 min 完成写盘，
+  rank 6/7 未在截断前完成），srun 于 22:18:48 被 timeout 终止；
+  manifest 仍为 BUILDING，无完整计时。已提交 75865397（`timeout 2400`、
+  `-t 00:45:00`、`--max-iter 1`）并完整取得上述 PASS 证据；75864957
+  Elapsed 00:17:10（step CANCELLED），其已完成 rank 的 rank0 资产对照
+  同样逐位相同。
+
+## 1. 资源
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75864957 | L32 reuse-lonv 裁剪（限时 1000 s） | timeout；cache BUILDING；仅部分 rank 写盘 | 8×4 | 32 | 00:17:10 |
+| 75865397 | L32 reuse-lonv 裁剪（45 min 窗口） | cache PASS；stencil 542.154 s；8 rank 逐位相同 | 8×4 | 32 | 00:12:09 |
+
+- 产物：`$CLAUDE_JOB_DIR/tmp/clip_test/l32_reuse.{h5,json,d/}`；
+  manifest 已 PASS，可继续作为后续 C2 验证输入（不替代 75861169 基线）。
+- 队列收尾：本批两作业均结束；并行会话的 `l32-nullc64-bench` 仍在运行，
+  非本批提交。

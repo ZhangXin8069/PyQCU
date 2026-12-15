@@ -306,7 +306,10 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   `84647ef8…` 上 CTest 子集 7/7 PASS。L24 reuse-lonv 验证
   （`logs/v202612152057.txt`）stencil 848.192 → 285.601 s（2.97×）、
   solve 24.879 s / 真残差 7.002e-7 PASS；相对旧库历史缓存资产 max_rel
-  ≤5.3e-7（c64 舍入级，未宣称逐位）。
+  ≤5.3e-7（c64 舍入级，未宣称逐位）。L32 reuse-lonv
+  （`logs/v202612152233.txt`）stencil 1698.842 → 542.154 s（3.13×），
+  8 rank 资产与基线缓存逐位相同，Galerkin 1.330929e-6 一致；null
+  阶段仍占 L32 setup 约 81%。
 - KUPL L32 多节点生产行（F5，`logs/v202612152156.txt`）：自建 L32
   c64 nv3 KUPL cache（setup 4100.896 s，null 2373.125 s + stencil
   1698.842 s，Galerkin 1.3309e-6），2 节点 / 8 task × 4 CPU、grid

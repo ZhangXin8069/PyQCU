@@ -633,3 +633,8 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   105.900/103.085 s、verify_status=0（作业 75864661）。source_eig 因
   奇数 RHS 范数/全源范数=1.266 使停机目标偏松，残留 5.68–6.25e-10
   FAIL；随机源 ratio=0.807 稳定通过。
+- **C1 续作 L32 验证（2026-12-15 22:33，`logs/v202612152233.txt`）**：
+  L32 reuse-lonv 裁剪导出 cache PASS，stencil **1698.842→542.154 s
+  （3.13×）**、Galerkin 1.330929e-6 一致，8 rank `lonv/hnn/hdg/sit`
+  与基线缓存**逐位相同**（作业 75865397，1 节点/8×4，Elapsed 12:09）；
+  沿用同 null 的 L32 nv3 setup 估算 2935.4 s（null 占 ~81%），C2 仍开放。

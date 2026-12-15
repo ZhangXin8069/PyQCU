@@ -213,8 +213,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 4. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测；C1 续作裁剪后 L16 stencil
    4.43×（`logs/v202612152044.txt`），L24 reuse-lonv stencil
-   848.192→285.601 s（2.97×，`logs/v202612152057.txt`），L24/L32 完整
-   setup/null 复测待最终库重测）。
+   848.192→285.601 s（2.97×，`logs/v202612152057.txt`），L32 reuse-lonv
+   stencil 1698.842→542.154 s（3.13×，8 rank 资产逐位相同，
+   `logs/v202612152233.txt`）；L24/L32 完整 setup/null 复测待最终库重测，
+   null 仍占 L32 setup 约 81%）。
 5. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
 6. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
@@ -264,6 +266,14 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 > ratio=0.807 稳定 3.13e-10；细节与全部扫描见日志。未完成项
 > **7 → 6**（A2b、A6、B3b、C2、F1、F6）。
 
+> **2026-12-15 22:33 更新**：**C1 续作 L32 验证**（`logs/v202612152233.txt`）：
+> L32 reuse-lonv 裁剪导出 cache PASS，**stencil 1698.842 → 542.154 s
+> （3.13×，−68.1%）**、Galerkin 1.330929e-6 一致，8 rank
+> `lonv/hnn/hdg/sit` 与基线缓存**逐位相同**（作业 75865397，1 节点 /
+> 8 task×4 CPU，Elapsed 00:12:09；首次 75864957 因 1000 s 内层限时被截断，
+> 已重跑）。沿用同 null（2373.125 s）L32 nv3 完整 setup 估算 2935.4 s
+> （vs 4100.896 s）；null 仍占约 81%，**C2 仍未闭合**。未完成项仍 **6**。
+
 ### 7.1 分项细节
 
 - **A**：A1/A2(Chebyshev/W/F/K/BiCGStabL)/A3/A4/A5 主线已完成（见 §3）；
@@ -295,8 +305,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   （−56.2%）、builder 141.200 → 64.191 s，8 rank 资产逐位相同；相对
   原始 HEAD 总 **4.43×**，clean conda-MPI 库 `84647ef8…` CTest 7/7。
   L24 reuse-lonv（`logs/v202612152057.txt`）stencil 848.192→285.601 s
-  （2.97×）、solve PASS。**C2 仍未闭合**（L24/L32 完整 setup/null 待
-  最终库重测）。stencil builder 投影
+  （2.97×）、solve PASS。L32 reuse-lonv（`logs/v202612152233.txt`）
+  stencil 1698.842→542.154 s（3.13×），8 rank 资产逐位相同；
+  **C2 仍未闭合**（L24/L32 完整 setup/null 待最终库重测，null 仍占
+  L32 setup ~81%）。stencil builder 投影
   E 折叠之前已在 L16 8-rank 回退（`df3ff023`），任何新改动须以 L16
   8-rank 与真实 gauge Galerkin 门为判据。build 缓存/尺寸见
   `docs/kupl_kunpeng_guide.md`。
@@ -347,4 +359,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `152026.txt`（C1：serial stencil step2 跳过非中心块零 onsite）、
   `152044.txt`（C1 续作：支撑窗口裁剪 + even 壳层清零，4.43×）、
   `152057.txt`（L24 reuse-lonv 裁剪：stencil 848.192→285.601 s）、
-  `152156.txt`（F5 闭合：L32 KUPL cache + 两节点生产行 random seed42 PASS）。
+  `152156.txt`（F5 闭合：L32 KUPL cache + 两节点生产行 random seed42 PASS）、
+  `152233.txt`（C1 续作 L32 reuse-lonv：stencil 1698.842→542.154 s）。
