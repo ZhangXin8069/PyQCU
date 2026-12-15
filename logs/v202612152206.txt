@@ -712,3 +712,32 @@
   - 对比融合基线（75878059）：null 14.190/14.034 s、total
     19.760/19.871 s；本批 total 19.43–19.49 s（相对 30.491 s 基线
     累计 **−36.1%～−36.3%**），stencil 保持 4.49–4.51 s。
+
+## 39. 正结果：tagged stencil 源填充改为一站点一线程循环分量（2026-12-16 06:1x）
+
+- 改动：`multigrid_quda_tagged_fill` 原启动 `sites*e` 个线程、component
+  最快（`index % e`），每个分量线程重复做坐标/粗块/空向量索引整数除法，
+  且相邻线程读写跨 `sites` 步长完全非合并；现每个线程处理一个站点，
+  几何/粗块/tag 只算一次，循环 e=12 个分量（`quda_setup_null_index`
+  的分量步长严格为 `sites`），每个分量写入平面内相邻线程连续合并。
+  调用处改用 `fill_blocks_sites = ceil(sites/threads)`；输出逐元素仍是
+  `null_vector * tag`，数值差异仅来自编译器 FMA 收缩的末位（见下）。
+- 构建：库 `4f553da2…`（仅 multigrid.cu + apply_multigrid_a.cu 增编；
+  已 stage 到 data/build/cuda-qcu-dcu、cpp/cuda/qcu、pyqcu/cuda）。
+- 正确性：
+  - L8 c128 tagged cache 重建（75878424，1×4 CPU/1 DCU，Elapsed
+    00:00:18）：PASS / verify 0 / 残差 9.5253944e-9；builder
+    3.759→3.738 s；`lonv` **逐位相同**，`hnn/hdg/sit` maxabs
+    6.47e-12 / 9.37e-12 / 2.22e-12（末位舍入级，非置换）。
+  - `test_mg_transition.py` 5 passed；`python -m pyqcu.test --quick`
+    30/30 PASS、0 skip/fail/error、114.22 s（75878443，1×4 CPU/1 DCU，
+    Elapsed 00:02:15）。
+- L32 in-run（75878432，4 task×4 CPU/4 DCU，Elapsed 00:02:02）两样本：
+  - a：PASS 127 it / 6.104e-10 / solve 8.957 s，fill **0.123 s**、
+    stencil **4.376 s**、stencil_total 4.625 s、null 13.897 s、
+    proc total **19.366 s**。
+  - b：PASS 128 it / 5.599e-10 / solve 9.030 s，fill **0.123 s**、
+    stencil **4.359 s**、stencil_total 4.607 s、null 13.792 s、
+    proc total **19.256 s**。
+  - fill 0.252–0.256 → **0.123 s（−51%，−0.13 s）**，stencil 同幅
+    −0.13 s；相对 30.491 s 基线累计 **−36.5%～−36.8%**。

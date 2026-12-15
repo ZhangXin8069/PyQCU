@@ -189,6 +189,13 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（tagged stencil 源填充合并，`logs/v202612152206.txt` §39）**：
+  `multigrid_quda_tagged_fill` 改为一站点一线程、循环 e=12 个分量（几何/
+  tag 只解码一次，分量平面内连续合并写入），fill **0.256→0.123 s（−51%）**、
+  stencil 4.49→4.36–4.38 s、total **19.26–19.37 s（累计 −36.5%～−36.8%）**；
+  L8 `lonv` 逐位相同，`hnn/hdg/sit` maxabs ≤9.4e-12（末位舍入），
+  transition 5/5、快速门 30/30 PASS，L32 PASS 127–128 it / 5.60–6.10e-10；
+  库 `4f553da2…`。
 - **2026-12-16 正结果（null 内层奇数 RHS 跳过 even-half 工作，`logs/v202612152206.txt` §38）**：
   `launch_multigrid_build_null_vectors` 的 `!a_basis` 内层求解通过
   `PYQCU_BISTABCG_ODD_ONLY` 通知 `LatticeCloverBistabCg`：`b_e==0` 时
