@@ -491,22 +491,31 @@ template <typename T> struct LatticeCloverBistabCg {
     }
     { // give b__o, x_o, rr
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-      clover_dslash_ee_inv.give(b_e, set_ptr->device_vec2);
-      if (debug) {
-        printf("QCU_BISTABCG rank=%d stage=prepare_oe_start\n",
-               set_ptr->host_params[_NODE_RANK_]);
-        fflush(stdout);
+      if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) {
+        // Null-builder inner solves supply an odd-only RHS (b_e == 0), so
+        // b__o = b_o - kappa D_oe A_ee^{-1} b_e = b_o.  Skip the zero
+        // even-half Clover/Gauge passes and copy b_o directly.
+        checkCudaErrors(cudaMemcpyAsync(
+            b__o, b_o, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
+            cudaMemcpyDeviceToDevice, set_ptr->stream));
+      } else {
+        clover_dslash_ee_inv.give(b_e, set_ptr->device_vec2);
+        if (debug) {
+          printf("QCU_BISTABCG rank=%d stage=prepare_oe_start\n",
+                 set_ptr->host_params[_NODE_RANK_]);
+          fflush(stdout);
+        }
+        wilson_dslash.run_oe(set_ptr->device_vec0, set_ptr->device_vec2, gauge);
+        if (debug) {
+          printf("QCU_BISTABCG rank=%d stage=prepare_oe_end\n",
+                 set_ptr->host_params[_NODE_RANK_]);
+          fflush(stdout);
+        }
+        bistabcg_give_b__o<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                b__o, b_o, set_ptr->device_vec0, set_ptr->kappa(),
+                set_ptr->device_vals);
       }
-      wilson_dslash.run_oe(set_ptr->device_vec0, set_ptr->device_vec2, gauge);
-      if (debug) {
-        printf("QCU_BISTABCG rank=%d stage=prepare_oe_end\n",
-               set_ptr->host_params[_NODE_RANK_]);
-        fflush(stdout);
-      }
-      bistabcg_give_b__o<T>
-          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
-              b__o, b_o, set_ptr->device_vec0, set_ptr->kappa(),
-              set_ptr->device_vals);
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     }
     if (if_input == 0) {
@@ -1303,21 +1312,24 @@ template <typename T> struct LatticeCloverBistabCg {
   void run() {
     _run();
     if (if_input) {
-      // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$
-      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,
-                                  set_ptr->lat_4dim_SC * _REAL_IMAG_, (T *)b_e,
-                                  1, (T *)set_ptr->device_vec0, 1));
-      wilson_dslash.run_eo(set_ptr->device_vec1, x_o, gauge);
-      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-      LatticeComplex<T> _(set_ptr->kappa(), 0.0);
-      // dest(B) = B + alpha*A
-      CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &_,
-                                  set_ptr->device_vec1, 1, set_ptr->device_vec0,
-                                  1));
-      clover_dslash_ee_inv.give(set_ptr->device_vec0);
-      CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,
-                                  set_ptr->lat_4dim_SC * _REAL_IMAG_,
-                                  (T *)set_ptr->device_vec0, 1, (T *)x_e, 1));
+      if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") == nullptr) {
+        // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$
+        CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,
+                                    set_ptr->lat_4dim_SC * _REAL_IMAG_,
+                                    (T *)b_e, 1, (T *)set_ptr->device_vec0,
+                                    1));
+        wilson_dslash.run_eo(set_ptr->device_vec1, x_o, gauge);
+        checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+        LatticeComplex<T> _(set_ptr->kappa(), 0.0);
+        // dest(B) = B + alpha*A
+        CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &_,
+                                    set_ptr->device_vec1, 1,
+                                    set_ptr->device_vec0, 1));
+        clover_dslash_ee_inv.give(set_ptr->device_vec0);
+        CUBLAS_CHECK(_cublasCopy<T>(
+            set_ptr->cublasH, set_ptr->lat_4dim_SC * _REAL_IMAG_,
+            (T *)set_ptr->device_vec0, 1, (T *)x_e, 1));
+      }
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
       checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
       checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <thread>
 #include <vector>
 #pragma optimize(5)
@@ -3062,9 +3063,21 @@ int launch_multigrid_build_null_vectors(
   if (a_basis && singular_basis) return 1;
   const T saved_atol = set->host_argv[_ATOL_];
   const int saved_guess = set->host_params[_MG_USE_INIT_GUESS_];
+  const char *saved_odd_only = std::getenv("PYQCU_BISTABCG_ODD_ONLY");
+  const std::string saved_odd_only_value =
+      saved_odd_only != nullptr ? saved_odd_only : "";
+  // The non-A null-vector inner solves pass an odd-only RHS (even half zero):
+  // let the solver skip the unused even-half setup and reconstruction passes.
+  if (!a_basis) setenv("PYQCU_BISTABCG_ODD_ONLY", "1", 1);
   const auto restore_solver_controls = [&]() {
     set->host_argv[_ATOL_] = saved_atol;
     set->host_params[_MG_USE_INIT_GUESS_] = saved_guess;
+    if (!a_basis) {
+      if (saved_odd_only != nullptr)
+        setenv("PYQCU_BISTABCG_ODD_ONLY", saved_odd_only_value.c_str(), 1);
+      else
+        unsetenv("PYQCU_BISTABCG_ODD_ONLY");
+    }
   };
   const auto release_buffers = [&]() noexcept {
     if (full_solution != nullptr) cudaFreeAsync(full_solution, set->stream);
