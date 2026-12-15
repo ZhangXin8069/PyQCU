@@ -132,6 +132,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   2.124–2.127 s）与 all-runs single-pass 性能负结果（contract +13%）
   均回退，见 `logs/v202612151718.txt`/`151817.txt`。完整日志/文档/skills
   已同步。
+- **E2b（2026-12-15 18:36 闭合）** coarse-wide c128 固定输入 DCU 复跑
+  PASS（作业 75858429，1 task×4 CPU / dcu:1，Elapsed 00:04:13）：
+  `output max_abs=4.84004e-13 / max_abs_rel=3.59961e-15`（门限
+  1e-13），source 逐位相同（0.0）；CPU build 102.740 s / call median
+  1.70045 s；DCU build 105.141 s / call median 0.0249408 s。证据
+  `logs/v202612151836.txt`。**§7.0 未完成项 11 → 10**。
 
 ## 4. 验收判据（硬性）
 
@@ -157,17 +163,18 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
   `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b、`266a9121` F4 runner。
-- 未完成项总数 **11**（唯一索引见 §7.0）：A2b、A6、B2b、B3b、B6、C1、
-  C2、E2b、F1、F5、F6。
+- 未完成项总数 **10**（唯一索引见 §7.0）：A2b、A6、B2b、B3b、B6、C1、
+  C2、F1、F5、F6。
 - 下一步顺序：
-  1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（deflate/
-     restart/MR/CA-GCR/CGS2/nv_iters 对照）。
+  1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（已产出
+     逐项对照，残 direct-ABI deflate/restart 与 null-vector block-subspace
+     对齐/缓存重建）。
   2. 性能余项：B2b（L16 归约/halo/自适应 cap）、B3b（多级配置）、
      B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
      C2（L24/L32 setup 向 CUDA 看齐）。
-  3. 工程/发布：E2b（coarse-wide c128）、F1（NVIDIA）、F5（L32 多节点
-     生产行，L24 已 PASS）；F6 H5 发布须用户显式确认。（F4 已闭合；
-     F7b 环境 MPI 归一化修复已于 2026-12-15 18:17 闭合。）
+  3. 工程/发布：F1（NVIDIA）、F5（L32 多节点生产行，L24 已 PASS）；
+     F6 H5 发布须用户显式确认。（E2b 于 2026-12-15 18:36 闭合；
+     F4/F7b 已闭合。）
 
 ## 6. 执行纪律（硬性，摘自 AGENTS.md）
 
@@ -188,11 +195,17 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（11 项汇总）
+### 7.0 当前全部未完成项（10 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
-2. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维（同为 4，需
-   A/B 确认）、null-vector CGS2/`nv_iters` 语义逐项对照。
+2. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维、null-vector
+   CGS2/`nv_iters` 语义逐项对照：**对照已完成（`logs/v202612151836.txt`）**；
+   MR/CGS2/CA-GCR 块维(4) 一致；生产路径一致；残余两子项：
+   A6a direct-ABI `_MG_USE_DEFLATE_=0` / `levels>1,restart=0` 行为差异
+   （CUDA 仍走 MG/默认 5；KUPL 回退 plain BiCGStab/fail-closed）；
+   A6b null-vector `nv_iters` 语义差异（CUDA block-subspace rounds vs
+   KUPL 逐列 inverse iteration passes；对齐需 bump builder revision 并
+   重建 L24/L32 KUPL cache）。
 3. **B2b** L16 profile 粗层归约/halo 延迟优化、自适应 cap（硬 cap=5 在
    L24 fail-closed，不可用）与更细的粗层开销优化。
 4. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
@@ -203,23 +216,22 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    为判据床）。
 7. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测）。
-8. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
-   首轮与本次只覆盖 c64）。
-9. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-10. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
-    已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
-    作业 75854689，`logs/v202612151710.txt`。L32 多节点因
-    `data/l32-prod` CUDA 生产 cache manifest `nv_builder=unspecified` 被
-    KUPL 严格 identity 守卫拒绝（期望 `inverse-iteration/2`），需先构建
-    KUPL 自身/声明正确 builder 的 L32 cache，归 C2 一并推进）。
-    （2026-12-15 18:17 env 修复后已完成单节点 L32 CUDA MG PASS 与
-    2 节点 Allreduce 探针；L32 完整生产多节点行仍未做。）
-11. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+8. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+9. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
+   已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
+   作业 75854689，`logs/v202612151710.txt`。L32 多节点因
+   `data/l32-prod` CUDA 生产 cache manifest `nv_builder=unspecified` 被
+   KUPL 严格 identity 守卫拒绝（期望 `inverse-iteration/2`），需先构建
+   KUPL 自身/声明正确 builder 的 L32 cache，归 C2 一并推进。
+   2026-12-15 18:17 env 修复后已完成单节点 L32 CUDA MG PASS 与
+   2 节点 Allreduce 探针；L32 完整生产多节点行仍未做）。
+10. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
-> **2026-12-15 18:17 更新**：新增 **F7b**（env.sh MPI 归一化回归）已闭合，
-> 不计入上述 11 项未完成；同时修正 §5 中 F4 重复列为未完成的陈旧条目。
-> 详见 §3 F7b、§7.1 F 与 `logs/v202612151817.txt`。§7.0 未完成项仍为
-> **11 项**。
+> **2026-12-15 18:36 更新**：**E2b 已闭合**（coarse-wide c128 固定输入
+> DCU 复跑 PASS，75858429，`logs/v202612151836.txt`），未完成项
+> **11 → 10**；**F7b**（env.sh MPI 归一化回归）已于 18:17 闭合。
+> A6 已交付逐项对照（`logs/v202612151836.txt`），残余 A6a/A6b 仍计入
+> A6 未完成。§7.0 未完成项为 **10 项**。
 
 ### 7.1 分项细节
 
@@ -228,7 +240,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   CUDA 多 rank reliable-update 边界与 fail-closed 契约已记录
   （`logs/v202612151557.txt`）；A3b 已量化并保留
   `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退；A5b 门控触发床与跨后端
-  A/B 已闭合（`logs/v202612151657.txt`）。未闭合子项仅 A2b/A6。
+  A/B 已闭合（`logs/v202612151657.txt`）。A6 逐项对照已交付
+  （`logs/v202612151836.txt`）：MR/CGS2/CA-GCR 块维(4) 一致；残余
+  A6a direct-ABI deflate/restart 契约差异与 A6b null-vector `nv_iters`
+  block-subspace 语义差异（对齐需重建 cache）。未闭合子项仅 A2b/A6。
 - **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b/B6 见 §7.0；其余优化受限于
   fine64_dslash 内存带宽与 coarse matvec 22.8 MB/rank 的 stencil 流。
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
@@ -238,7 +253,8 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   （`logs/v202612150310/151532.txt`：5 种含 `grid_t>1` 空间/时间/混合
   grid 资产对照 ≤5.60e-7，Galerkin r2/r4 rc=0，native MG t-grid 三行
   真残差 2.49–2.84e-7 PASS，CTest t_only_2rank 等 9/9 PASS）。
-- **E**：E1/E2/E3/E3b 已完成；E2b 未做。
+- **E**：E1/E2/E3/E3b/E2b 已完成（E2b：coarse-wide c128 固定输入 DCU
+  复跑 PASS，output rel 3.5996e-15，作业 75858429，`logs/v202612151836.txt`）。
 - **F**：F2/F2b/F3/F7/F8/F9 已完成（F7：tracked 模板均 source env.sh，
   `git ls-files '*.sbatch'` 为空；历史 ignored `.sbatch` 仅为 local 产物，
   见 `skills/pyqcu-env-ac9r/references/job-templates.md` §3.1 与
@@ -266,4 +282,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151657.txt`（A5b 弱预条件触发床与 gate 跨后端 A/B）、
   `151710.txt`（F5：L24 多节点生产行 PASS；L32 被 cache identity 阻塞）、
   `151817.txt`（F7b env.sh MPI 归一化回归修复与 tile-2/单 pass 订正）、
-  `151718.txt`（all-runs single-pass 性能负结果与订正）。
+  `151718.txt`（all-runs single-pass 性能负结果与订正）、
+  `151836.txt`（E2b coarse-wide c128 DCU 复跑闭合 + A6 语义逐项对照）。

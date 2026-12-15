@@ -1,0 +1,148 @@
+# 2026-12-15 §7-E2b coarse-wide c128 固定输入 DCU 复跑（PASS）+ §7-A6 语义逐项对照
+
+## 0. E2b 结论（已闭合）
+
+- **coarse-wide c128 固定输入 DCU 复跑 PASS**（作业 75858429，1 节点 /
+  1 task × 4 CPU / dcu:1，c10r3n02，Elapsed **00:04:13**，COMPLETED）：
+  - 规格：`--kernel coarse-wide --coarse-lattice 8 8 8 16 --coarse-e 48
+    --dtype c128 --grid 1 1 1 1 --calls 2 --warmup 1 --dump-minimal`，
+    CPU/DCU 两端输入由同一 seed（42）的 torch.randn 生成；源逐位相同
+    （`max_abs=0.0`，`max_abs_rel=0.0`）。
+  - **比较结果：PASS**，输出 `output` `max_abs=4.84004e-13`、
+    `max_abs_rel=3.59961e-15`（门限 c128 `1e-13`），source 0.0。
+  - 耗时：CPU 端 build 102.740 s（生成 33-tensor/随机源），调用
+    median **1.70045 s**、min 1.59018 s（3.19e9 flop/s，5.87 GB/s）；
+    DCU 端 build 105.141 s（含 host→device），调用 median
+    **0.0249408 s**、min 0.0248941 s（0.1998 Tflop/s，400 GB/s）。
+    仅作记录，不作加速比结论（c128 coarse-wide 内存/主机生成主导）。
+  - 库 SHA256：CPU `cpp/kupl/qcu/build/libqcu.so.0.1.0`
+    `9b636ab97f32b008…`（2,508,400 B）；DCU
+    `data/build/cuda-qcu-dcu/libqcu.so`
+    `fffdd0c9715db302…`（19,588,776 B，HEAD 基线）。
+  - 产物：`$CLAUDE_JOB_DIR/tmp/e2b_coarse_c128_cpu.json` /
+    `e2b_coarse_c128_dcu.json` / `e2b_coarse_c128_compare.json`
+    （`dump-minimal` 仅落盘 output/source npz）。
+- 历史 75812554 在 c64 落盘后因 c128 host 生成约 7 GB 张量主动取消；
+  本次 15 分钟作业窗口下 CPU/DCU 两段均正常完成，无 OOM。
+- **E2b 闭合，§7.0 未完成项 11 → 10。**
+
+## 1. A6 逐项语义对照（delivered；剩余差异如下）
+
+对照对象（HEAD `d0673f39`，C++ CUDA 最后改动 `d38e2d11`）：
+`cpp/cuda/qcu/include/lattice_clover_multigrid.h`、
+`cpp/cuda/qcu/src/multigrid.cu`、`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`、
+`cpp/kupl/qcu/src/lattice_solver.cpp`、`cpp/kupl/qcu/src/apply_multigrid.cpp`、
+`cpp/kupl/qcu/include/kupl/mg_arithmetic.hpp`。
+
+### 1.1 MR 平滑定义 —— 逐项一致
+
+- CUDA `mg_mr_give_alpha`/`mg_mr_update_xr`（`lattice_clover_multigrid.h:255-287`）
+  与 KUPL `mr_smooth`（`lattice_clover_multigrid.cpp:1301-1340`）、
+  `mr_smooth_fine64`（`:1446-1474`）：
+  - `Ar = A r`；`alpha = <Ar,r>/<Ar,Ar>`（KUPL `mg_dot_pair` 一次 collective
+    返回 `{<Ar,Ar>,<Ar,r>}`）；
+  - 非有限或 `Re<Ar,Ar> <= 1e-30` 时 `alpha=0` 且仍执行该步/继续剩余步数；
+  - `x += alpha r`，`r -= alpha Ar`（同顺序）；
+  - fine64 镜像为 c64(float) 同式，MR-only。
+- `mu_pre` 解码一致：`<0 -> 0`、`0 -> 4`、`>0` 原值（KUPL 去除旧 8 步截断；
+  `lattice_clover_multigrid.cpp:1264-1280` vs CUDA `:6440-6442,6657-6659`；
+  零字默认 CUDA `parse_params` 写 `_MG_MU_PRE_=-1`，KUPL 用
+  `zero_word_default_` 等价返回 0 步，`logs/v202612150001.txt` §1 已记录）。
+- `mu_post` 解码一致：outer-mode 位 16..23 存 `value+1`，`PYQCU_MG_MU_POST`
+  环境回退；`mg_mu_post()` 两端相同（CUDA `:6381-6390`，KUPL `:1284-1295`）。
+- 现有 L8/L16 门（A4/A5 证据链 `logs/v202612150001.txt`、`151657.txt`）覆盖
+  fine/coarse MR 与弱预条件触发床；无新增差异。
+
+### 1.2 CA-GCR 块维 —— 同为 4（A/B 代码锚点确认）
+
+- CUDA `run_ca_gcr()`：`const int block_dim = 4;`
+  （`lattice_clover_multigrid.h:6832`；power basis 4、image/correction 4、
+  Gram q×q 与 4 向块更新）。
+- KUPL `kMgCaGcrBlockDim = 4`（`include/kupl/mg_arithmetic.hpp:75`），
+  `ca_gcr_solve()` 使用 `const int block_dim = kMgCaGcrBlockDim`
+  （`lattice_clover_multigrid.cpp:2385`）。
+- 递推结构一致：power basis → 两遍 MGS（raw 空间）→ `z_j=M^-1 raw_j`,
+  `image_j=A z_j` → 第二遍 MGS 对 image 及相同系数作用于 correction →
+  Gram solve → `x += sum alpha_j z_j` → 每块重算真残差；breakdown 回退
+  FGMRES（CUDA `:6985-7008`，KUPL `:2670` 同 hierarchy；KUPL 从当前 x 继续，
+  CUDA 从清零 x 重入，已注释）。
+- 实现差异（平台原因，已记录于源注释）：KUPL 用 `mg_dot_many` 一次 collective
+  替换 CUDA 逐系数阻塞归约；KUPL 无 mixed-precision GCR 分支；KUPL breakdown
+  统计实际 `solve_k` 步而 CUDA 记 `m` 倍数。块维参数两者均为 4，A/B 计数口径
+  需按外层步数换算（KUPL `total_iterations += solve_k`）。
+
+### 1.3 `deflate` / `restart` —— 生产路径一致，direct-ABI 有已记录差异
+
+- **CUDA**：`_MG_USE_DEFLATE_` 只用于 `run_mixed()`（`:5664`）与 legacy
+  `run_bicgstab()`（`:5856`）的一次性 deflated start（先做一次 V-cycle 作
+  初值，若真残差未降则回滚）；FGMRES/CA-GCR/BiCGStabL 不读取该位。
+  `_MG_LEVEL1_NUM_RESTART_<=0` 在 `parse_params()` 被钳为 5（`:3530-3533`），
+  在 CUDA 中不构成“禁用 hierarchy”。FGMRES 外层自身 m=10 restart；
+  `num_restart` 只作 BiCGStab/mixed 的粗修正节拍（`:5522-5523`）。
+- **KUPL**：`deflate_ = params_[55] != 0` 作为 coarse-space 总闸：
+  `num_levels_ <= 1 || !deflate_` 时直接回退 parity-Schur BiCGStab
+  （`lattice_clover_multigrid.cpp:642-655`）；`levels>1 && restart==0`
+  默认抛异常（fail-closed，`:3972-3985`，`KUPL_ALLOW_SILENT_MG_DISABLE=1`
+  才放行）。`num_restart_` 只在 BiCGStabL 外层作粗修正节拍（`:1980-1981`）；
+  FGMRES/CA-GCR 由每步 preconditioner 内含粗层，外层固定 FGMRES(m=10)。
+- **生产驱动**：CUDA worker 与 `kupl_multigrid.py` 都在 `levels>1 &&
+  restart!=0` 时写 `_MG_USE_DEFLATE_=1` 并传 `restart`（默认 5），因此两条
+  生产路径一致（已由 L24/L32 与 A4/A5 门验证）。
+- **直接 ABI 差异（保留，不静默改契约）**：
+  1. 显式 `_MG_USE_DEFLATE_=0` 且 `levels>1`、outer=FGMRES/CA-GCR/BiCGStabL：
+     CUDA 仍走 MG 预条件；KUPL 回退 plain BiCGStab（`legacy_multigrid.py`
+     文档与 `test_legacy_mg.py` 有显式契约）。
+  2. 显式 `levels>1, restart=0`：CUDA 用默认 restart=5 继续；KUPL
+     fail-closed 抛错，仅 `KUPL_ALLOW_SILENT_MG_DISABLE=1` 回退。
+  结论：生产路径完全对齐；direct-ABI 差异需用户决定是否改契约（避免
+  破坏已发布的行为与测试），本批保持现状并登记在证据/文档。
+
+### 1.4 null-vector CGS2 / `nv_iters` —— CGS2 一致，`nv_iters` 实现语义不同
+
+- **CGS2 逐项一致**：CUDA kernel
+  `multigrid_local_orthogonalize_cgs2`（`multigrid.cu:104-240`）与 KUPL
+  `local_orthogonalize_cgs2_impl`（`apply_multigrid.cpp:14-132`）：
+  - 按 coarse block 独立块内两遍 modified Gram-Schmidt；
+  - 范数阈值同一 `eps * max(local_dim, E)`，失败 fail-closed（CUDA status 1 /
+    KUPL status 3；调用方按非零错误处理；KUPL 失败列置零）；
+  - 输出同一 blocked 布局；wrapper `applyMultigridBuildNullVectorsQcu`
+    在 builder 后调用 CGS2（`apply_multigrid.cpp:237-278`）。
+- **`nv_iters` 语义不同（真实差异，需登记）**：
+  - CUDA `launch_multigrid_build_null_vectors`（`multigrid.cu:2984-3240`）：
+    `nv_iters` 为 **block subspace iteration 轮数**：初始化 E 列随机向量；
+    每轮对每列解一次 `S x = v`（`applyCloverBistabCgQcu`，内部 atol =
+    `nv_tol` 或 `PYQCU_MG_NV_INNER_ATOL`），然后全部 E 列做一次 block
+    CGS2 得 `blocked_tmp/blocked_out`；若还有下一轮则 extract 回 flat 列
+    继续；`nv_iters=0` 为随机列直接 CGS2。无重试循环，错误直接返回。
+  - KUPL `multigrid_build_null_vectors`（`lattice_solver.cpp:1413-1965`）：
+    `nv_iters` 为 **逐列 inverse iteration 次数**：对每列（独立）做
+      `nv_iters` 次 `v <- S^{-1}v`（compact BiCGStab，tol=`nv_tol`，
+    `KUPL_MG_NV_MAX_ITER` 上限），每 pass 归一化，随后与已接受列做两遍
+    global CGS（`orthonormalise_column`）；每列最多 5 次确定性重试；
+    `nv_iters=0` 使用调用方预填列 injection；另有 `KUPL_NV_BUILDER=legacy`
+    复现旧 residual/1 builder。wrapper 末尾再按 coarse block 做一遍 CGS2。
+  - 影响：两者都是逆迭代+块 CGS2，但子空间迭代的“轮内所有列联合正交化
+    再反迭代” vs “逐列反迭代+顺序正交”不同；`nv_iters` 数值语义不能
+    一一对应（CUDA 轮数 vs KUPL 每列 passes）。现有默认 2/3 与缓存修订
+    `inverse-iteration/2` 不变；**若要对齐为 CUDA block-subspace 语义，
+    必须同时 bump null-vector builder revision 并重建生产 L24/L32 KUPL
+    cache（44 min 级）**，本批不擅自改变缓存身份。
+- 另：KUPL 还保留 `PYQCU_MG_EIG_SETUP=1` Lanczos 路线（默认关），不在
+  CUDA builder 的 `nv_iters` 语义内。
+
+## 2. 结论与任务书影响
+
+- **E2b 闭合**（§7.0 11→10）。
+- **A6**：MR、CA-GCR 块维、CGS2 三项确认一致；deflate/restart 生产路径
+  一致但 direct-ABI 两处有意差异；null-vector `nv_iters` 语义存在真实
+  实现差异（未对齐，保留现有 cache revision）。A6 在任务书中保留为
+  未闭合，附本对照结果与需用户决策/改 cache 的两个残余子项（A6a
+  direct-ABI deflate/restart 契约、A6b block-subspace null builder +
+  cache 重建）。
+
+## 3. 资源
+
+- 作业 75858429：1 节点 / 1 task × 4 CPU / dcu:1，Elapsed 00:04:13，
+  COMPLETED；队列 `squeue -u $USER` 收尾为空（期间观测到同账号另一作业
+  75858502 l24-kupl-btl-u，2 节点，非本批提交）。
+- 登录节点：仅短命令查源码/JSON，无重负载。

@@ -225,7 +225,7 @@ identity 不一致时才重建。
   格点增加 rank 会让 `half_sites` 跌破门限。调参必须同时记录
   `half_sites`/`grid`/`local[3]`/命中内核。
 - Gauss gauge：KUPL 用确定性正态，CUDA 用 curand 均匀；同 seed 不同场。
-- **粗层实验开关（默认全关，2026-12-15 与 CUDA 对齐）**：`PYQCU_MG_WARM_COARSE=1`（two-level 非 mixed V-cycle 保持 `x/has_solution/r0_ref`，`r=rhs-Ax`）、`PYQCU_MG_COARSE_JACOBI=1`（sit E×E 块 Gauss-Jordan 求逆/奇异回退单位阵，左预条件粗 BiCGStab rho/p）、`PYQCU_MG_COARSE_WARM=1`（mixed c64 粗解热启动，`r=rhs-A_c x`）；默认冷启动不变，证据 `logs/v202612151557.txt`。
+- **粗层实验开关（默认全关，2026-12-15 与 CUDA 对齐）**：`PYQCU_MG_WARM_COARSE=1`（two-level 非 mixed V-cycle 保持 `x/has_solution/r0_ref`，`r=rhs-Ax`）、`PYQCU_MG_COARSE_JACOBI=1`（sit E×E 块 Gauss-Jordan 求逆/奇异回退单位阵，左预条件粗 BiCGStab rho/p）、`PYQCU_MG_COARSE_WARM=1`（mixed c64 粗解热启动，`r=rhs-A_c x`）；默认冷启动不变，证据 `logs/v202612151557.txt`。**A6 语义对照（2026-12-15，`logs/v202612151836.txt`）**：MR 平滑/alpha 守卫/mu_pre-post 解码、CA-GCR 块维（两端 4）、块 CGS2（两遍 MGS + `eps*max(local_dim,E)` 阈值）一致；生产驱动 `deflate=1, restart>0` 对齐。已知差异：direct-ABI `_MG_USE_DEFLATE_=0`/`levels>1,restart=0` KUPL 回退 plain BiCGStab/fail-closed，而 CUDA FGMRES/CA-GCR/BiCGStabL 仍走 MG/默认 restart=5；null-vector `nv_iters` CUDA 是 block-subspace 轮数、KUPL 是逐列 inverse-iteration passes（cache revision `inverse-iteration/2`；对齐需重建 cache）。
 
 ## 构建与验证
 

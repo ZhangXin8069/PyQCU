@@ -220,7 +220,18 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 | 粗算子 | 33 点 stencil（sitting + 8 近邻 + 24 对角）；宽版按 512-site tile 预解码 32 邻居（`src/lattice_multigrid.cpp:508-708`） | 同样 33 点；setup 用 batched local stencil（逐 coarse 中心、逐 probe 调完整 Wilson 核，`src/multigrid.cu:2576-2818`） |
 | 混合精度 | 支持 two-level c128/c64 `--mixed-coarse`（CUDA `PYQCU_MG_COARSE_C64` 对应）+ `PYQCU_MG_FINE64=1` c64 fine mirror（含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退）；限制同 CUDA | legacy 支持 float↔double restrict/prolong（`src/multigrid.cu:2107-2130`） |
 | 其它模式 | 接受 FGMRES/Chebyshev/CA-GCR/W-F-K/BiCGStabL/mu_post；仅拒绝 CG(256)，互斥规则同 CUDA（`mg_kupl_rejected_mode_bits()`） | 全部保留（CG 两端弃用） |
-| null vector | 逆迭代 + 5 次确定性重试 + CGS2（`src/lattice_solver.cpp:822-956`、`src/apply_multigrid.cpp:24-140`） | 随机 → `M M†` 平滑 → 归一化 → CGS2（`src/multigrid.cu:2447-2573`） |
+| null vector | 逐列 inverse iteration（每列独立、每 pass 归一化、5 次确定性重试）+ 块 CGS2（`src/lattice_solver.cpp:1413-1965`、`src/apply_multigrid.cpp:14-132`）；`nv_iters` = 每列 passes，`nv_iters=0` 为预填列 injection；cache revision `inverse-iteration/2` | 随机 E 列 → block subspace iteration：每轮每列解一次 `S x = v`（`nv_tol`），然后全部 E 列做块 CGS2/extract，共 `nv_iters` 轮；`nv_iters=0` 随机列直接 CGS2（`src/multigrid.cu:2984-3240`、`src/multigrid.cu:104-240`）；CGS2 两遍 MGS/阈值与 KUPL 相同，但 `nv_iters` 轮语义不同（见 `logs/v202612151836.txt` §1.4） |
+
+**2026-12-15 A6 逐项语义对照（`logs/v202612151836.txt`）**：
+MR 平滑定义/alpha 守卫/mu_pre/post 解码、块 CGS2 两遍 MGS 与阈值、
+CA-GCR 块维（两端均为 4，`lattice_clover_multigrid.h:6832` vs
+`mg_arithmetic.hpp:75`）一致；生产驱动均写 `_MG_USE_DEFLATE_=1` 且
+`restart>0`。保留的差异：① direct ABI 下 `_MG_USE_DEFLATE_=0`（levels>1）
+CUDA FGMRES/CA-GCR/BiCGStabL 仍走 MG，KUPL 回退 plain BiCGStab；且
+`levels>1,restart=0` CUDA 用默认 5 继续、KUPL fail-closed（A6a，契约保留）；
+② null-vector 的 `nv_iters` 语义：CUDA 为 block-subspace 轮数、KUPL 为
+逐列 inverse-iteration passes（A6b，对齐需 bump builder revision 并重建
+生产 cache）。
 
 **为什么 KUPL 砍掉一半菜单**：CPU 每次迭代的固定开销（归约、线程唤醒）高，
 W/F/K、GCR、CA-GCR 的额外 dslash 调用在低算力平台上通常不划算；KUPL 的选择是
