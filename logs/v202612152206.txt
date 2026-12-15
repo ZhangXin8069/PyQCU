@@ -741,3 +741,16 @@
     proc total **19.256 s**。
   - fill 0.252–0.256 → **0.123 s（−51%，−0.13 s）**，stencil 同幅
     −0.13 s；相对 30.491 s 基线累计 **−36.5%～−36.8%**。
+
+## 40. 中性：contract 分块站点坐标表缓存（已回退，2026-12-16 06:3x）
+
+- 候选：`multigrid_quda_center_contract_runs` 每个 tile 由前 `tile` 个线程
+  解码 `local_site` 写入 `__shared__ tile_site_table[8]`，两条 staging 循环
+  改为查表，去掉每元素重复的 `decode_site` 整数除法（L8 结果与填充优化
+  基线一致：maxabs 6.47e-12 / 9.37e-12 / 2.22e-12，PASS）。
+- L32（75878524，4 task×4 CPU/4 DCU，Elapsed 00:02:16，库 `214ffafb…`）：
+  PASS 127/128 it / 5.880e-10 / 5.825e-10 / solve 8.959/9.010 s，
+  contract **1.405 / 1.402 s** vs 填充基线 1.399/1.401 s（中性/略慢），
+  stencil 4.369/4.362 s、stencil_total 4.615/4.612 s。
+- 结论：contract 瓶颈不在整数解码（编译器已部分外提或受 barrier/带宽限制），
+  源码已回退至 `41466b6a`（库恢复 `4f553da2…`）。
