@@ -770,3 +770,19 @@
   4.374/4.362 s、stencil_total 4.623/4.610 s。
 - 结论：subtract 瓶颈不在动态除模或列循环控制（已是共享内存/算力受限），
   源码回退至 `41466b6a`（库恢复 `4f553da2…`）。
+
+## 42. 中性：tagged stencil dslash/fill 线程块大小扫描（已回退，2026-12-16 07:2x）
+
+- 候选：`launch_multigrid_quda_setup` 增加 `PYQCU_MG_STENCIL_THREADS`
+  （仅改 tagged fill / dslash1 / dslash2 线程数，contract 固定 256），
+  扫描 128 / 256 / 512。
+- L32（75878661，4 task×4 CPU/4 DCU，Elapsed 00:02:58，库 `c3171bab…`）：
+  | threads | fill | dslash1 | dslash2 | subtract | contract | stencil | total |
+  |---:|---:|---:|---:|---:|---:|---:|---:|
+  | 128 | 0.107 | 1.055 | 0.745 | 0.957 | 1.400 | 4.391 | 19.399 |
+  | 256 | 0.119 | 1.027 | 0.725 | 0.959 | 1.400 | 4.361 | 19.367 |
+  | 512 | 0.121 | 1.120 | 0.905 | 0.946 | 1.399 | 4.622 | 19.573 |
+  三者均 PASS 127–128 it / 5.60–6.10e-10 / solve 8.97–9.03 s。256 为最优
+  （128 仅 fill 略快 0.012 s 但 dslash 变慢，512 显著回退）。
+- 结论：256 线程已是 dslash/fill 最优块大小；源码回退至 `41466b6a`
+  （库恢复 `4f553da2…`）。
