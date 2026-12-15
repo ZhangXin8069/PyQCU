@@ -350,6 +350,13 @@ ABI 与 A 版参考源）：**30 PASS / 0 FAIL / 0 SKIP，rc=0**（3:29）。
 
 ## 9. KUPL-QCU 同步规格（铺垫，不在本阶段实现）
 
+> **2026-12-15 状态**：KUPL Legacy-MG 已完成本规格同步：菜单
+> （FGMRES/CA-GCR/Chebyshev/W-F-K/BiCGStabL、零字默认、mu_pre/mu_post）、
+> mixed c64 coarse + fine64 mirror（`PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
+> 回退 float 重算）、粗层语义/门控对齐；L24 同配置达成 **5.813×**
+> （median 23.315 s vs 同库 BiCGStab 135.534 s）≥ CUDA 5.68×；
+> 证据与当前未完成项见 `logs/v20261215.txt`、`logs/v202612150426.txt`。
+
 下一阶段把 S 版 Legacy-MG 生产路径同步到 KUPL 时，CUDA 侧需要被镜像的
 语义（本阶段已定稿）：
 

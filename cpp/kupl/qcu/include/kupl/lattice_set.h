@@ -193,6 +193,9 @@ public:
     return static_cast<double>(parameters_.reals[index]);
   }
   int iterations() const override { return last_iterations_; }
+  // Snapshot of the optional KUPL_PROFILE_DSLASH/KUPL_PROFILE_OPT counters
+  // used by the Legacy-MG PYQCU_KUPL_MG_PROFILE diagnostics and E1 parity
+  // checks.
   struct DslashProfileCounters {
     double halo = 0;
     double interior = 0;

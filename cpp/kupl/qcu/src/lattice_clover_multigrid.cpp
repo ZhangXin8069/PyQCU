@@ -1506,6 +1506,11 @@ private:
         target == 0 ? clover_even_ : clover_odd_);
     const auto *inv_source = static_cast<const Complex<Real> *>(
         other == 0 ? clover_even_inv_ : clover_odd_inv_);
+    // Default path casts the caller's c128 Clover term/inverse to c64
+    // (setup 0.60 -> 0.115 s at L24).  Set PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1
+    // to rebuild them in float from the c64 gauge (CUDA G9 original path;
+    // L8 cast-vs-recompute solution relative difference 9.3e-8,
+    // logs/v202612151416.txt).
     static const bool force_float_recompute = [] {
       const char *value = std::getenv("PYQCU_MG_FINE64_RECOMPUTE_CLOVER");
       return value != nullptr && std::atoi(value) != 0;

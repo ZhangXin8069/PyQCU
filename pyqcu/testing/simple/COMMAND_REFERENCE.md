@@ -424,6 +424,15 @@ python pyqcu/testing/simple/compare_three_way.py [options]
 
 ## 8. KUPL benchmark 与缓存
 
+### `bench_hw_ratio.py`
+
+CPU/DCU 同 ABI 微基准、硬件比 `R_hw` 判定、以及跨后端中间量逐元素对照：
+`measure --backend cpu|dcu --kernel wilson|clover|schur|coarse-wide --dump <prefix>`
+（每 rank 写 `<prefix>_rankN.npz`；`--gauge-input <prefix>_rank{rank}.npz`
+固定同字节 gauge；coarse-wide 可加 `--dump-minimal` 只写 output/source），
+`compare --left <prefix> --right <prefix> --dtype c64|c128 [--ranks N]`；
+E1/E2 结果见 `logs/v202612150438.txt`、`logs/v202612150447.txt`。
+
 ### `benchmark_kupl.py`
 
 用途：重复运行 C++ operator benchmark。

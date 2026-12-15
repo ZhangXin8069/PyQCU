@@ -959,6 +959,11 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
     whenever ``solve_atol`` is not None.  ``None`` (default) keeps the
     historical coupling bit for bit.  The MG-setup optimization task sweeps
     both because the inner solve dominates the setup wall time.
+
+    ``grid``/``rank``/``size`` describe the live MPI process grid (default
+    single-rank); on a multi-rank grid each rank builds its local coarse slab
+    and the C++ distributed 33-stencil builder exchanges ghost layers and
+    pushes cross-rank couplings (``logs/v202612150310.txt``).
     """
     if solve_atol is not None:
         os.environ["PYQCU_MG_NV_INNER_ATOL"] = repr(float(solve_atol))

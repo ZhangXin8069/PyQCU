@@ -351,6 +351,10 @@ if(KUPL_BUILD_TESTS)
         --grid 2 1 1 1
         --threads ${KUPL_TEST_OMP_THREADS}
       )
+      # This test is intentionally not in KUPL_CTEST_NAMES' shared
+      # ENVIRONMENT loop; set the full test environment explicitly so
+      # KUPL_SHM_HALO=1 is kept and restricted login/compute cpusets do not
+      # abort on KUPL_OMP_THREADS (F2b, logs/v202612151407.txt).
       set_tests_properties(kupl_qcu_python_shm_abi PROPERTIES
         ENVIRONMENT
           "PYTHONPATH=${KUPL_REPO_ROOT};OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1;KUPL_ALLOW_OVERSUBSCRIBE=1;KUPL_OMP_THREADS=${KUPL_TEST_OMP_THREADS};OMP_NUM_THREADS=${KUPL_TEST_OMP_THREADS};KUPL_SHM_HALO=1")

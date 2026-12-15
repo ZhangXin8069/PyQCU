@@ -29,6 +29,19 @@ library SHA256, dtype and lattice so every later performance row can cite them.
     so a full 32-core node is 8 ranks x 4 threads). On the DCU side one rank
     owns one DCU; ``--grid`` must match the MPI size exactly.
 
+    Multi-rank cross-backend identity: ``--gauge-input`` accepts a ``{rank}``
+    placeholder (e.g. ``cpu_rank{rank}.npz``) so each rank loads the same
+    local compact gauge as the other backend; ``--dump`` writes one
+    ``<prefix>_rank<N>.npz`` per rank. For ``--kernel coarse-wide`` the
+    optional ``--dump-minimal`` stores only ``output`` and ``source`` instead
+    of multi-GB stencil tensors (E1/E2 evidence in ``logs/v202612150438.txt``
+    and ``logs/v202612150447.txt``).
+
+``compare``
+    Element-wise compare two ``--dump`` files (or per-rank pairs with
+    ``--ranks N``): input fields must be bitwise identical and operator
+    outputs are checked against c64 1e-5 / c128 1e-13.
+
 ``judge``
     Combine a CPU record and a DCU record, print ``R_hw`` (FLOP/s and logical
     bytes/s variants) and judge wall-time rows::

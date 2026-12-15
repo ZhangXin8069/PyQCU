@@ -24,11 +24,11 @@
 | 停机 | 双容差 + 循环后**强制真残差** | 递推残差；每 2 迭代检查；真残差由外层 | 在 CPU 上照搬会放宽精度；在 GPU 上照搬会多一次全算 |
 | 初值 | 冷启动置零 | 冷启动随机（seed 23333） | 跨后端比较迭代数时口径不一致 |
 | CG | 正规方程 `A A†`，相对 `0.01*atol` | 直接 Schur CG，绝对 `atol²` | 迭代数不可直接比较 |
-| Legacy MG 菜单 | 外层与 CUDA 同构：右预条件 FGMRES(m=10)，V-cycle 只做预条件（平滑 = 整 2 次 BiCGStab，仅两级以上运行）；阻尼搜索与周期粗修正已于 2026-11-25 删除。`_MG_USE_OUTER_MODE_` **接受** `_MG_MODE_FGMRES_`(1)、`_MG_MODE_MR_SMOOTHER_`(2) 与 `_MG_MODE_CA_GCR_`(8)（前两位描述的就是这条路径；第 8 位走块 GCR `ca_gcr_solve()`，与 FGMRES 互斥）；仍拒绝 Chebyshev/W-F-K/BiCGStabL/CG/mixed | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、deflate） | 在 CPU 上开额外 Krylov 通常是净负收益；但**同算法**的 CUDA 位必须能透传，否则跨后端消融无法表达 |
+| Legacy MG 菜单 | 2026-12-15 已与 CUDA 完整对齐：零字默认 FGMRES(10)\|MR\|post20、`mu_pre=0`；接受 FGMRES(1)/MR(2)/Chebyshev(4)/CA-GCR(8)/互斥 W-F-K(16/32/64)/BiCGStabL(128) 与 mu_post 位(16..23)，仅 CG(256) 拒绝；支持 mixed c64 coarse + `PYQCU_MG_FINE64=1`（c64 fine mirror，含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退） | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、fine64、deflate） | 需按 CUDA 模式字透传；KUPL 同配置 L24 已达成 5.813× ≥ CUDA 5.68×（`logs/v202612150426.txt`） |
 | Strict halo | 阻塞 `MPI_Sendrecv` | 非阻塞 + event 解耦 | 在 CPU 上用 event 模型没有对应物；在 GPU 上改阻塞会丢重叠 |
 | Gauss gauge | 确定性**正态**（mix64+Box-Muller） | `curand_uniform` **均匀** | 同 seed 不同场；跨后端先统一生成方式 |
 
-### 2.1 为什么外层 Krylov 的模式位必须能透传（2026-12-06）
+### 2.1 为什么外层 Krylov 的模式位必须能透传（2026-12-06；2026-12-15 菜单补齐）
 
 CUDA 侧 2×3 消融（`8³×16`、c128、stout、t 反周期、`atol=1e-9`，作业 74933732）
 确立的结论是：**MG 能否降低外层迭代数取决于外层是不是长递推 Krylov**——
@@ -53,18 +53,20 @@ BiCGStab 107→83（1.29×），FGMRES 326→36（9.06×），CA-GCR 82→19（4
    通信规避能力。**引用时必须连带 block_dim 一起写。**
 3. 四条臂 `verify_status=0`（C++ `verifyCloverMultigridQcu` 通过）、
    `MG_MAP_AUDIT mismatches=0`。验收脚本经 ctypes 驱动 libqcu.so，计算全在 C++
-   内核内；不支持的位（实测 `_MG_MODE_CHEBYSHEV_`=4）仍以 `mode bits=4`
-   终止调用，FGMRES|CA-GCR 也被拒绝。
+   内核内。2026-12-15 起 Chebyshev(4)/W/F/K(16/32/64)/BiCGStabL(128) 均已
+   实现并接受（`logs/v202612150003/150004/150005.txt`）；仍拒绝 CG(256)，
+   FGMRES/CA-GCR/BiCGStabL 互斥、MR/Chebyshev 互斥、W/F/K 互斥。
 
 每条块残差（`--outer ca-gcr --verbose`）确定为单调下降：
 `350.71 → 2.11 → 1.36e-2 → 8.81e-5 → 5.64e-7 → 3.67e-9`，5 块后达到目标。
 
 ## 3. 内核路径门限（调参前先查）
 
-- `use_block_dslash`：`half_sites >= KUPL_BLOCK_DSLASH_MIN_HALF_SITES`（默认 65536），
-  且未设 `KUPL_DISABLE_BLOCK_DSLASH`。**固定全局格点时，rank 数增加会让
-  `half_sites` 跌破门限，block SIMD 自动关闭**——这是“多 rank 性能断崖”的
-  候选机制之一。
+- `use_block_dslash`：`half_sites >= KUPL_BLOCK_DSLASH_MIN_HALF_SITES`（默认
+  **32768**，2026-12-15 由 65536 下调；L24 8-rank half=55296 走 block/lane，
+  MG solve 29.89→26.08 s），且未设 `KUPL_DISABLE_BLOCK_DSLASH`。固定全局格点
+  时，rank 数增加会让 `half_sites` 跌破门限，block SIMD 自动关闭——这是“多 rank
+  性能断崖”的候选机制之一。
 - t2 lane：`grid=(1,1,1,N)`、`local[3]==2`、`KUPL_ENABLE_T2_LANES`、
   `KUPL_T_LOCAL_IN_PART1`。
 - split-boundary：`grid[0..2]==1`、`!block_dslash`、`local[3]==2`
@@ -220,3 +222,24 @@ dtype、rank/grid/thread、`half_sites`、`levels/restart`、是否 warm start�
   plus 的那一次 memcpy；预期收益约为完整零拷贝的一半，且不新增暴露打包。
 - 决策规则：若完整零拷贝的 3 样本中位稳定领先 ≥3%，优先启用完整零拷贝；
   若只在部分几何领先或波动大，再退回“仅 plus 槽”变体。
+
+
+## 6. 2026-12-15 同步状态补记
+
+- **MG 算法菜单已补齐**（A1/A2/A3/A4/A5）：Chebyshev、W/F/K、BiCGStabL(2)、
+  CA-GCR、mixed c64 coarse + c64 fine64 mirror（`PYQCU_MG_FINE64=1`，默认
+  cast Clover；`PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退 float 重算）、
+  CUDA 零字默认与 mu_pre 解码、粗层 solver 分段/爆炸守卫、FGMRES 六样本门控。
+- **性能**：L24 c128 同配置 MG median **23.315 s / 5.813×** ≥ CUDA 5.68×
+  （同库 BiCGStab 135.534 s；三次 23.845/23.315/23.149 s，49 外层，真残差
+  3.969e-10 PASS）；c64 MG 18.525 s vs BiCGStab 47.518 s = 2.565×。
+  关键路径：block-dslash 阈值 32768、mixed c64 transfer、coarse matvec 对齐
+  切片、FGMRES 向量融合、fine64 setup 优化。
+- **正确性与门**：D1 空间分布式 stencil 三项 HIGH 已修（6 种 grid 对照
+  ≤5.94e-7，`pyqcu.test` native 多 rank 1/2/4/8 rank + Galerkin PASS）；
+  E1 多 rank 中间量 12 行 PASS（c64 2.9e-7–4.2e-7，c128 1e-16–6e-16）；
+  E2 coarse-wide c64 DCU PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 /
+  7.39e-7（门 1e-4）；F8 NUMA per-task cpuset 修复；F9 `--quick` 30/30 PASS；
+  F2b CTest `abi_surface`/`shm_abi` 全 PASS；F3 docs/skills 审计 PASS。
+- 详细证据与当前未完成项（16 项，A2b/A4b/A5b/A6/B2b/B3b/B6/C1/C2/D2/E2b/
+  F1/F4/F5/F6/F7）见 `logs/v20261215.txt`。

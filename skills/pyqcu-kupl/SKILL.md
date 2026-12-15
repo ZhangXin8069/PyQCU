@@ -47,7 +47,7 @@ metadata:
 | `pyqcu/testing/kupl/submit_kunpeng_all.sh` | 按节点分组的 `#DSUB` 提交器：单任务独占整节点、`--shard-index/count`、`--dry-run` |
 | `cpp/kupl/qcu/tests/test_failure_modes.py` | 非收敛与 fail-closed 入口的显式失败门 |
 | `cpp/kupl/qcu/tests/benchmark_kupl.cpp` | Wilson/Clover Dslash 吞吐与 rank affinity 证据 |
-| `pyqcu/testing/kupl/check_abi.py` | KUPL/CUDA C 声明与动态库 40 项导出符号一致性门 |
+| `pyqcu/testing/kupl/check_abi.py` | KUPL/CUDA C 声明与动态库 40 项下界一致性门（允许 8 个已知 CUDA-only 入口，未知 CUDA-only 仍失败；与 `pyqcu.test.kupl_qcu.cuda_only_names` 同步） |
 | `pyqcu/kupl/qcu.py` | `ctypes.CDLL(..., RTLD_LOCAL)` Python 绑定；41 个 ABI 名称均有 Python 包装 |
 | `pyqcu/kupl/linear_operator.py` | `KuplLinearOperator` — compact Wilson/Clover Schur apply 与 native whole-solve adapter |
 | `pyqcu/kupl/krylov.py` | `KuplBiCGStabDriver` / `KuplCGDriver` — 每次请求只调用一次 C++ solve |
@@ -216,8 +216,9 @@ identity 不一致时才重建。
 - 2026-12-07：KUPL Legacy/Strict 包装层的失败清理只释放**本次 setup 创建**的
   槽位（共享 `set_ptrs` 的第二个会话失败不会删掉第一个的 LatticeSet/hierarchy）；
   构造时校验 `params[_DATA_TYPE_]` 与 gauge dtype 一致。
-- `half_sites` 跌破 65536 时 block SIMD 自动关闭；固定全局格点增加 rank 会触发，
-  是多 rank 性能断崖的候选机制之一。调参必须同时记录
+- `half_sites` 跌破 32768 时 block SIMD 自动关闭（2026-12-15 由 65536 下调；
+  L24 8-rank half=55296 走 block/lane 后 MG solve 29.89→26.08 s）；固定全局
+  格点增加 rank 会让 `half_sites` 跌破门限。调参必须同时记录
   `half_sites`/`grid`/`local[3]`/命中内核。
 - Gauss gauge：KUPL 用确定性正态，CUDA 用 curand 均匀；同 seed 不同场。
 

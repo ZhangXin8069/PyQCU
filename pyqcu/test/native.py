@@ -3895,6 +3895,9 @@ def _build_mg_assets(option: NativeCase, controls: _Controls, gauge: Any,
     (``applyMultigridBuildNullVectorsQcu``/``applyMultigridBuildStencilLocalQcu``).
     Both live in one ordinary transaction each, which is what the wrappers
     expect; the parity is fixed at 1 (the odd-Schur fine field) before them.
+    On a multi-rank grid the caller passes rank-local ``shapes`` and the C++
+    distributed stencil builder owns per-rank slabs and cross-rank ghost
+    couplings (see ``logs/v202612150310.txt``).
     """
     define = controls.define
     fine_odd = _compact_shape(option.operand_lattice)
@@ -4386,8 +4389,9 @@ def _resolve_mg_transition(option: NativeCase, controls: _Controls, gauge: Any,
     ``cache_policy`` selects the behaviour of transition 1: ``auto`` reuses a
     valid cache and otherwise builds (publishing the result), ``off`` always
     builds, and ``require`` refuses to build.  A single-file cache describes one
-    rank's coarse slab, so a multi-rank request is a usage error instead of a
-    silent cross-identity hit.
+    rank's coarse slab; for a multi-rank native build (local per-rank coarse
+    slabs) ``auto`` skips only the single-file cache layer, while ``require``
+    refuses instead of silently reading a wrong-rank slab.
 
     A transition above 1 is resolved from ``root`` and never built: this port
     has no coarse-to-coarser builder, and the root was already checked to exist

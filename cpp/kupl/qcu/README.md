@@ -295,9 +295,11 @@ one-parity Wilson hopping, `1728` for Clover dslash, and `3456` for the Schur
 operator. These are documented models, not hardware counters.
 
 Large local volumes use a cross-site SIMD kernel for the periodic interior and
-spatial faces; local `half_sites < 65536` automatically retain the scalar site
-kernel. For A/B diagnostics, set `KUPL_DISABLE_BLOCK_DSLASH=1`; rectangular
-threshold regression can override `KUPL_BLOCK_DSLASH_MIN_HALF_SITES`.
+spatial faces; local `half_sites < 32768` automatically retain the scalar site
+kernel (default lowered from 65536 on 2026-12-15 so the L24 8-rank 2x2x2x1
+local slab, 55296 half-sites, uses the lane kernel: MG solve 29.89 -> 26.08 s).
+For A/B diagnostics, set `KUPL_DISABLE_BLOCK_DSLASH=1`; rectangular threshold
+regression can override `KUPL_BLOCK_DSLASH_MIN_HALF_SITES`.
 
 For repeatable median/MAD evidence and the same operator suite:
 
