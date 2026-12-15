@@ -1446,6 +1446,290 @@ VectorView<Real> LatticeSet<Real>::source_at_delta(
   return view;
 }
 
+// Distributed face-interior sites: exactly one spatial coordinate lies on a
+// rank face whose process-grid extent is > 1, the other two spatial
+// coordinates and the compact time coordinate are interior.  This is the set
+// accelerated by compute_distributed_face_blocks; edges/corners/t faces stay
+// on the generic boundary kernel.
+inline bool is_distributed_face_interior(const std::array<int, kDim> &local,
+                                         const std::array<int, kDim> &grid,
+                                         int x, int y, int z, int t2) {
+  const int ht = local[3] / 2;
+  if (t2 <= 0 || t2 >= ht - 1) {
+    return false;
+  }
+  const int coord[3] = {x, y, z};
+  int boundary_dim = -1;
+  int boundary_count = 0;
+  for (int d = 0; d < 3; ++d) {
+    if (coord[d] == 0 || coord[d] == local[d] - 1) {
+      ++boundary_count;
+      boundary_dim = d;
+    }
+  }
+  return boundary_count == 1 && grid[boundary_dim] > 1;
+}
+
+// Block/lane kernel for the distributed spatial faces (grid[face] > 1).
+// Every site in the face interior has seven local hops (the three tangential
+// spatial directions including t, plus the inward face hop) evaluated with
+// direct contiguous-t2 lane pointers exactly like compute_periodic_face_blocks;
+// only the single outward face hop stages source/gauge through the lane
+// accessors (halo view / accessor semantics identical to the scalar boundary
+// kernel).  Requires spatial_phase_trivial and !hop_position_active; callers
+// guard those conditions and keep edges/corners/t faces on the scalar path.
+template <typename Real>
+template <bool Adjoint>
+void LatticeSet<Real>::compute_distributed_face_blocks(
+    const Complex<Real> *local_source, Complex<Real> *output, int target) {
+  using C = Complex<Real>;
+  constexpr int kSiteLanes = 64 / sizeof(Real);
+  const int x_dim = geometry_.local[0];
+  const int y_dim = geometry_.local[1];
+  const int z_dim = geometry_.local[2];
+  const int ht = geometry_.local[3] / 2;
+  if (x_dim < 3 || y_dim < 3 || z_dim < 3 || ht < 3) {
+    return;
+  }
+  const int64_t half_sites = geometry_.half_sites;
+  const int source_parity = 1 - target;
+  const C *gauge = gauge_halo_.source;
+  const int64_t gauge_stride = static_cast<int64_t>(kDim) * half_sites;
+  const int64_t x_stride = static_cast<int64_t>(y_dim) * z_dim * ht;
+  const int64_t y_stride = static_cast<int64_t>(z_dim) * ht;
+  const int64_t z_stride = ht;
+
+  for (int face = 0; face < 3; ++face) {
+    if (geometry_.grid[face] <= 1) {
+      continue;
+    }
+    const int n1 = (face == 0) ? (y_dim - 2)
+                               : (face == 1 ? (x_dim - 2) : (x_dim - 2));
+    const int n2 = (face == 0) ? (z_dim - 2)
+                               : (face == 1 ? (z_dim - 2) : (y_dim - 2));
+    if (n1 <= 0 || n2 <= 0) {
+      continue;
+    }
+    const int64_t per_side = static_cast<int64_t>(n1) * n2;
+    const int64_t tasks = 2 * per_side;
+#pragma omp parallel for schedule(static)
+    for (int64_t task = 0; task < tasks; ++task) {
+      const int side = static_cast<int>(task >= per_side ? 1 : 0);
+      const int64_t rem0 = task - (side ? per_side : 0);
+      const int u = static_cast<int>(rem0 / n2);
+      const int v = static_cast<int>(rem0 % n2);
+      int x = 0;
+      int y = 0;
+      int z = 0;
+      if (face == 0) {
+        x = side ? x_dim - 1 : 0;
+        y = 1 + u;
+        z = 1 + v;
+      } else if (face == 1) {
+        x = 1 + u;
+        y = side ? y_dim - 1 : 0;
+        z = 1 + v;
+      } else {
+        x = 1 + u;
+        y = 1 + v;
+        z = side ? z_dim - 1 : 0;
+      }
+      const int64_t spatial = (static_cast<int64_t>(x) * y_dim + y) * z_dim + z;
+
+      for (int t2 = 1; t2 < ht - 1; t2 += kSiteLanes) {
+        const int lanes = std::min(kSiteLanes, ht - 1 - t2);
+        const int64_t site = spatial * ht + t2;
+        C result[kVector][kSiteLanes];
+        for (int component = 0; component < kVector; ++component) {
+#pragma omp simd
+          for (int lane = 0; lane < kSiteLanes; ++lane) {
+            result[component][lane] = C(0);
+          }
+        }
+        auto add_local_pair = [&](auto direction_constant, int64_t forward_offset,
+                                  int64_t backward_offset) {
+          constexpr int Direction = decltype(direction_constant)::value;
+          accumulate_site_block_direction<Real, Direction, Adjoint>(
+              local_source, gauge, site, forward_offset, backward_offset,
+              target, source_parity, half_sites, lanes, result);
+        };
+        auto add_local_forward = [&](auto direction_constant,
+                                     int64_t forward_offset) {
+          constexpr int Direction = decltype(direction_constant)::value;
+          const C *src = local_source + site + forward_offset;
+          const C *g = gauge +
+              (static_cast<int64_t>(target) * kColor * kColor * kDim +
+               Direction) * half_sites + site;
+          if constexpr (Adjoint) {
+            accumulate_hopping_block<Real, Direction, false, -1>(
+                src, g, half_sites, gauge_stride, lanes, result);
+          } else {
+            accumulate_hopping_block<Real, Direction, false, 1>(
+                src, g, half_sites, gauge_stride, lanes, result);
+          }
+        };
+        auto add_local_backward = [&](auto direction_constant,
+                                      int64_t backward_offset) {
+          constexpr int Direction = decltype(direction_constant)::value;
+          const C *src = local_source + site - backward_offset;
+          const C *g = gauge +
+              (static_cast<int64_t>(source_parity) * kColor * kColor * kDim +
+               Direction) * half_sites + site - backward_offset;
+          if constexpr (Adjoint) {
+            accumulate_hopping_block<Real, Direction, true, 1>(
+                src, g, half_sites, gauge_stride, lanes, result);
+          } else {
+            accumulate_hopping_block<Real, Direction, true, -1>(
+                src, g, half_sites, gauge_stride, lanes, result);
+          }
+        };
+        auto add_remote_forward = [&](auto direction_constant) {
+          constexpr int Direction = decltype(direction_constant)::value;
+          C src_lanes[kVector][kSiteLanes];
+          C gauge_lanes[kGauge][kSiteLanes];
+          for (int component = 0; component < kVector; ++component) {
+#pragma omp simd
+            for (int lane = 0; lane < kSiteLanes; ++lane) {
+              src_lanes[component][lane] = C(0);
+            }
+          }
+          for (int entry = 0; entry < kGauge; ++entry) {
+#pragma omp simd
+            for (int lane = 0; lane < kSiteLanes; ++lane) {
+              gauge_lanes[entry][lane] = C(0);
+            }
+          }
+          for (int lane = 0; lane < lanes; ++lane) {
+            const int lt2 = t2 + lane;
+            const VectorView<Real> view =
+                source_at_delta(local_source, x, y, z, lt2, face, 1, target);
+            const GaugeView<Real> gv =
+                local_gauge(target, face, x, y, z, lt2);
+            for (int component = 0; component < kVector; ++component) {
+              src_lanes[component][lane] = view[component];
+            }
+            for (int entry = 0; entry < kGauge; ++entry) {
+              gauge_lanes[entry][lane] =
+                  gv.data[static_cast<int64_t>(entry) * gv.matrix_stride];
+            }
+          }
+          if constexpr (Adjoint) {
+            accumulate_hop_lanes<Real, Direction, false, -1>(
+                src_lanes, gauge_lanes, result);
+          } else {
+            accumulate_hop_lanes<Real, Direction, false, 1>(
+                src_lanes, gauge_lanes, result);
+          }
+        };
+        auto add_remote_backward = [&](auto direction_constant) {
+          constexpr int Direction = decltype(direction_constant)::value;
+          C src_lanes[kVector][kSiteLanes];
+          C gauge_lanes[kGauge][kSiteLanes];
+          for (int component = 0; component < kVector; ++component) {
+#pragma omp simd
+            for (int lane = 0; lane < kSiteLanes; ++lane) {
+              src_lanes[component][lane] = C(0);
+            }
+          }
+          for (int entry = 0; entry < kGauge; ++entry) {
+#pragma omp simd
+            for (int lane = 0; lane < kSiteLanes; ++lane) {
+              gauge_lanes[entry][lane] = C(0);
+            }
+          }
+          for (int lane = 0; lane < lanes; ++lane) {
+            const int lt2 = t2 + lane;
+            const VectorView<Real> view =
+                source_at_delta(local_source, x, y, z, lt2, face, -1, target);
+            const GaugeView<Real> gv =
+                backward_gauge(x, y, z, lt2, face, target);
+            for (int component = 0; component < kVector; ++component) {
+              src_lanes[component][lane] = view[component];
+            }
+            for (int entry = 0; entry < kGauge; ++entry) {
+              gauge_lanes[entry][lane] =
+                  gv.data[static_cast<int64_t>(entry) * gv.matrix_stride];
+            }
+          }
+          if constexpr (Adjoint) {
+            accumulate_hop_lanes<Real, Direction, true, 1>(
+                src_lanes, gauge_lanes, result);
+          } else {
+            accumulate_hop_lanes<Real, Direction, true, -1>(
+                src_lanes, gauge_lanes, result);
+          }
+        };
+
+        const int64_t forward_time = ((x + y + z) & 1) ^ target;
+        const int64_t backward_time = 1 - forward_time;
+        auto add_spatial_and_tangent = [&](int skip_face) {
+          const auto add_other_spatial = [&](auto dir0, auto dir1,
+                                             int64_t off0, int64_t off1) {
+            constexpr int D0 = decltype(dir0)::value;
+            constexpr int D1 = decltype(dir1)::value;
+            if (D0 != skip_face) {
+              add_local_pair(dir0, off0, off0);
+            }
+            if (D1 != skip_face) {
+              add_local_pair(dir1, off1, off1);
+            }
+          };
+          if (skip_face == 0) {
+            add_other_spatial(std::integral_constant<int, 1>{},
+                              std::integral_constant<int, 2>{}, y_stride,
+                              z_stride);
+          } else if (skip_face == 1) {
+            add_other_spatial(std::integral_constant<int, 0>{},
+                              std::integral_constant<int, 2>{}, x_stride,
+                              z_stride);
+          } else {
+            add_other_spatial(std::integral_constant<int, 0>{},
+                              std::integral_constant<int, 1>{}, x_stride,
+                              y_stride);
+          }
+          add_local_pair(std::integral_constant<int, 3>{}, forward_time,
+                         backward_time);
+        };
+
+        if (face == 0) {
+          if (side == 0) {
+            add_local_forward(std::integral_constant<int, 0>{}, x_stride);
+            add_remote_backward(std::integral_constant<int, 0>{});
+          } else {
+            add_local_backward(std::integral_constant<int, 0>{}, x_stride);
+            add_remote_forward(std::integral_constant<int, 0>{});
+          }
+        } else if (face == 1) {
+          if (side == 0) {
+            add_local_forward(std::integral_constant<int, 1>{}, y_stride);
+            add_remote_backward(std::integral_constant<int, 1>{});
+          } else {
+            add_local_backward(std::integral_constant<int, 1>{}, y_stride);
+            add_remote_forward(std::integral_constant<int, 1>{});
+          }
+        } else {
+          if (side == 0) {
+            add_local_forward(std::integral_constant<int, 2>{}, z_stride);
+            add_remote_backward(std::integral_constant<int, 2>{});
+          } else {
+            add_local_backward(std::integral_constant<int, 2>{}, z_stride);
+            add_remote_forward(std::integral_constant<int, 2>{});
+          }
+        }
+        add_spatial_and_tangent(face);
+        for (int component = 0; component < kVector; ++component) {
+          C *destination =
+              output + static_cast<int64_t>(component) * half_sites + site;
+#pragma omp simd
+          for (int lane = 0; lane < lanes; ++lane) {
+            destination[lane] = result[component][lane];
+          }
+        }
+      }
+    }
+  }
+}
+
 template <typename Real>
 void LatticeSet<Real>::compute_dslash_interior(const Complex<Real> *source,
                                                Complex<Real> *output,
@@ -1488,6 +1772,12 @@ void LatticeSet<Real>::compute_dslash_boundary(
   const bool block_dslash =
       use_block_dslash(geometry_.half_sites) &&
       geometry_.spatial_phase_trivial();
+  const bool distributed_face_blocks =
+      block_dslash && !geometry_.hop_position_active &&
+      !use_boundary_lanes();
+  if (distributed_face_blocks) {
+    compute_distributed_face_blocks<false>(local_source, output, target);
+  }
   if (use_boundary_lanes()) {
     auto source_fn = [&](int direction, int x, int y, int z, int t2,
                          int sign) {
@@ -1517,6 +1807,11 @@ void LatticeSet<Real>::compute_dslash_boundary(
     if (block_dslash &&
         is_periodic_face_site(geometry_.local, geometry_.grid, x, y, z,
                               t2)) {
+      continue;
+    }
+    if (distributed_face_blocks &&
+        is_distributed_face_interior(geometry_.local, geometry_.grid, x, y, z,
+                                     t2)) {
       continue;
     }
     compute_dslash_site(local_source, output, x, y, z, t2, target);
@@ -2291,6 +2586,12 @@ void LatticeSet<Real>::compute_dslash_dagger_boundary(
   const bool block_dslash =
       use_block_dslash(geometry_.half_sites) &&
       geometry_.spatial_phase_trivial();
+  const bool distributed_face_blocks =
+      block_dslash && !geometry_.hop_position_active &&
+      !use_boundary_lanes();
+  if (distributed_face_blocks) {
+    compute_distributed_face_blocks<true>(local_source, output, target);
+  }
   if (use_boundary_lanes()) {
     auto source_fn = [&](int direction, int x, int y, int z, int t2,
                          int sign) {
@@ -2320,6 +2621,11 @@ void LatticeSet<Real>::compute_dslash_dagger_boundary(
     if (block_dslash &&
         is_periodic_face_site(geometry_.local, geometry_.grid, x, y, z,
                               t2)) {
+      continue;
+    }
+    if (distributed_face_blocks &&
+        is_distributed_face_interior(geometry_.local, geometry_.grid, x, y, z,
+                                     t2)) {
       continue;
     }
     compute_dslash_dagger_site(local_source, output, x, y, z, t2, target);

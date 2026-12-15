@@ -1,0 +1,59 @@
+# 2026-12-15 B6 闭合：KUPL 分布式面 face-block dslash 内核
+
+## 0. 结论
+
+- 在 `lattice_wilson_dslash.cpp` 新增
+  `LatticeSet<Real>::compute_distributed_face_blocks<Adjoint>`：
+  - 针对 X/Y/Z 方向 **分布式面**（`grid[face] > 1`）上面内点
+    （另两空间坐标与压缩时间 t2 均内点）实现 block/lane 内核：
+    7/8 跳（面内切向 x/y/z、时间 t、向内面跳）使用连续 t2 lane 的
+    `accumulate_site_block_direction`/`accumulate_hopping_block` 直接指针；
+    仅向外远端面跳按 lane 通过 `source_at_delta`/`backward_gauge`/
+    `local_gauge` staging 后走 `accumulate_hop_lanes`；
+  - 触发守卫：`block_dslash && !hop_position_active && !use_boundary_lanes()`
+    （空间相位平凡、block 阈值满足）；边界/角点/t 面仍走既有 scalar/lane
+    路径，`is_distributed_face_interior()` 精确跳过已处理集合避免双计；
+  - dagger 路径（`compute_dslash_dagger_boundary`）同样接入。
+- **L24 生产配置效果（8 rank×4 线程，c128 + mixed c64 + fine64、post6、
+  49 外层；独立真残差门通过、verify_status=0）**：
+  - 分项 profile（作业 75859495 vs 基线 75858926）：
+    **boundary 6.566 → 4.764 s（−27.4%，−1.80 s）**；
+    fine64_dslash **13.770 → 12.099 s（−12.1%，−1.67 s）**；
+    opt_dslash 10.666 → 9.123 s；interior 3.275 → 3.460（波动）；
+    opt_clover 3.067 → 2.938 s；wall **23.056 → 22.159 s（−3.9%）**；
+    外层迭代 49=49，真残差 3.96952e-10 vs 3.96864e-10，均 PASS；
+  - 无 profile 双样本（作业 75859639）：wall **21.663 / 22.521 s**
+    （median 22.092 s），真残差 3.96885e-10 / 3.96869e-10 PASS、
+    verify 0；对照 B5 历史同配置 median 23.315 s（3 样本）为
+    **−5.25%**；按同库 BiCGStab 135.534 s 计 MG 加速比约 **6.13×**
+    （单批双样本，正式对比口径仍以 B5 median 为准）。
+- 回归：作业 75859761（1 节点 / 4 task×1 CPU/dcu:1，Elapsed 00:00:15）
+  `kupl_qcu_mg_arithmetic` + legacy_mg 1/2/4rank + t_only_2rank +
+  failure_modes **6/6 PASS**；L24 独立分布式 NumPy 真残差门两批均 PASS。
+- **B6 闭合**（未完成项 10 → 9）；剩余可选优化：t 周期面/边角仍走
+  scalar（约占 boundary 剩余 1.9 s），后续可继续做专用 face/t-face 内核。
+
+## 1. 改动文件
+
+- `cpp/kupl/qcu/include/kupl/lattice_set.h`：声明
+  `template <bool Adjoint> void compute_distributed_face_blocks(...)`。
+- `cpp/kupl/qcu/src/lattice_wilson_dslash.cpp`：实现
+  `compute_distributed_face_blocks`、`is_distributed_face_interior`；
+  在 `compute_dslash_boundary` 与 `compute_dslash_dagger_boundary` 中调用并
+  在 scalar 边界循环跳过已处理面内点；守卫保留 `use_boundary_lanes()` 分支
+  行为不变。
+
+## 2. 作业与资源
+
+| 作业 | 说明 | 结果 | Elapsed | AllocCPUS |
+|---|---|---|---:|---:|
+| 75859495 | L24 profile + 新 face-block 内核 | PASS 3.96864e-10；boundary 4.764 s；wall 22.159 s | 00:00:36 | 32 |
+| 75859639 | L24 unprofiled 双样本 | PASS；wall 21.663 / 22.521 s | 00:01:06 | 32 |
+| 75859761 | CTest 6/6 回归 | 6/6 PASS | 00:00:15 | 4 |
+
+- 75859495 的 batch ExitCode=1 来自脚本末尾内联 JSON 解析（日志前缀），
+  step COMPLETED 且报告 PASS；其余 jobs COMPLETED。本批提交后队列为空。
+
+## 3. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在提交前执行。

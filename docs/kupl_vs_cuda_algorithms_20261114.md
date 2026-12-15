@@ -105,7 +105,7 @@ GPU 的算术吞吐高，多做的乘法与寄存器压力相比可忽略，反�
 |---|---|---|
 | 单 rank | 标量 site 核（`src/lattice_wilson_dslash.cpp:2068-2110`） | **融合全量核** `wilson_dslash<T,ApplyClover>`（`src/wilson_dslash.cu:9-302`），1 次 launch |
 | 内点 | `compute_interior_blocks`：`omp parallel for collapse(3)` + t2 方向 8/16-lane（`:492-552`） | `wilson_dslash_inside`：线程级 site 循环，跨边界 hop 用上界门控跳过（`src/wilson_dslash.cu:303-576`） |
-| 边界 | 标量/`boundary_lanes` 两套（`:840-965`、`:1367-1531`） | 8 个方向 send/recv 核（`src/wilson_dslash.cu:577-1383`） |
+| 边界 | 标量/`boundary_lanes` 两套（`:840-965`、`:1367-1531`）；2026-12-15 B6 起 X/Y/Z `grid>1` 分布式面内点走 `compute_distributed_face_blocks`（7/8 跳 block 指针 + 仅远端面跳 lane staging），边角/t 面仍标量/lane | 8 个方向 send/recv 核（`src/wilson_dslash.cu:577-1383`） |
 | 周期面 | 仅 `grid[d]==1` 的维走 block 周期面（`:554-702`） | 由 `move_backward/forward` 的模回绕直接处理，无单独核 |
 | 特化 | t2 lane（`:1532-1810`）、t2 z-block（`:1824-2066`）、split-boundary（`:2397-2423`） | 无；单 rank 融合核 + 多 rank 分段核 |
 | 启动门限 | `half_sites >= KUPL_BLOCK_DSLASH_MIN_HALF_SITES`（默认 **32768**，2026-12-15 由 65536 下调；L24 8-rank 55296 走 block/lane，MG solve 29.89→26.08 s） | 无（线程数随格点自动变化） |

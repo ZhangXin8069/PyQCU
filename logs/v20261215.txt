@@ -163,14 +163,15 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
   `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b、`266a9121` F4 runner。
-- 未完成项总数 **10**（唯一索引见 §7.0）：A2b、A6、B2b、B3b、B6、C1、
+- 未完成项总数 **9**（唯一索引见 §7.0）：A2b、A6、B2b、B3b、C1、
   C2、F1、F5、F6。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（仅余 A6b
      null-vector block-subspace 对齐/缓存重建；A6a 已于 18:48 闭合）。
   2. 性能余项：B2b（L16 归约/halo/自适应 cap）、B3b（多级配置）、
-     B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
-     C2（L24/L32 setup 向 CUDA 看齐）。
+     C1（step2 dslash）、C2（L24/L32 setup 向 CUDA 看齐）。（B6 已于
+     19:16 闭合：分布式面 face-block 内核，fine64_dslash −12.1%、
+     L24 unprofiled wall −5.25%。）
   3. 工程/发布：F1（NVIDIA）、F5（L32 多节点生产行，L24 已 PASS）；
      F6 H5 发布须用户显式确认。（E2b 于 2026-12-15 18:36 闭合；
      F4/F7b 已闭合。）
@@ -194,7 +195,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（10 项汇总）
+### 7.0 当前全部未完成项（9 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
 2. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维、null-vector
@@ -209,21 +210,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    L24 fail-closed，不可用）与更细的粗层开销优化。
 4. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
    已完成；t-only 负结果 29.659 s vs 23.315 s）。
-5. **B6** 后续性能优化：fine64_dslash（L24 基线 **13.770 s/343 次**；
-   bare_dslash 686 次分解 halo 0.540 / interior 3.275 / wait 0.284 /
-   **boundary 6.566 s（61.6%）** + clover 3.067 s，作业 75858926，
-   `logs/v202612151902.txt`）。候选 A/B：`KUPL_ENABLE_BOUNDARY_LANES=1`
-   boundary 6.182 s 但 wall 24.28 s（负/中性）；`KUPL_HALO_PACK6=1`
-   fine64_dslash 12.866 s / wall 22.242 s（−3.5% 单样本，默认未改）；
-   两者同开 23.00 s 无收益。下一步实现分布式面 face-block kernel
-   （x/y/z grid>1 + t 周期面，直接连续 t2 lane 指针 + 仅 remote 走 halo），
-   目标 boundary ~2–3 s；可选继续拉大加速比余量。
-6. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
+5. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
    为判据床）。
-7. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
+6. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测）。
-8. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-9. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
+7. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+8. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
    已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
    作业 75854689，`logs/v202612151710.txt`。L32 多节点因
    `data/l32-prod` CUDA 生产 cache manifest `nv_builder=unspecified` 被
@@ -231,13 +223,14 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    KUPL 自身/声明正确 builder 的 L32 cache，归 C2 一并推进。
    2026-12-15 18:17 env 修复后已完成单节点 L32 CUDA MG PASS 与
    2 节点 Allreduce 探针；L32 完整生产多节点行仍未做）。
-10. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+9. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
-> **2026-12-15 18:36 更新**：**E2b 已闭合**（coarse-wide c128 固定输入
-> DCU 复跑 PASS，75858429，`logs/v202612151836.txt`），未完成项
-> **11 → 10**；**F7b**（env.sh MPI 归一化回归）已于 18:17 闭合。
-> A6 已交付逐项对照（`logs/v202612151836.txt`），残余 A6a/A6b 仍计入
-> A6 未完成。§7.0 未完成项为 **10 项**。
+> **2026-12-15 19:16 更新**：**B6 已闭合**（分布式面 face-block dslash
+> 内核：fine64_dslash 13.770→12.099 s（−12.1%）、L24 unprofiled wall
+> 21.663/22.521 s（median 22.092，较 B5 median 23.315 −5.25%），L24
+> 真残差 PASS、CTest 6/6 PASS，`logs/v202612151916.txt`），未完成项
+> **10 → 9**。此前 **E2b**（18:36）、**F7b**（18:17）、**A6a**（18:48）
+> 均已闭合；A6 残余仅 A6b。§7.0 未完成项为 **9 项**。
 
 ### 7.1 分项细节
 
@@ -252,11 +245,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   KUPL hierarchy = `levels>1`、`restart<=0` 默认 3、忽略 deflate 位；
   CTest 6/6 PASS）；残余仅 A6b null-vector `nv_iters` block-subspace
   语义差异（对齐需重建 cache）。未闭合子项仅 A2b/A6。
-- **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b/B6 见 §7.0；其余优化受限于
-  fine64_dslash 内存带宽与 coarse matvec 22.8 MB/rank 的 stencil 流。
-  B6 剖析（`logs/v202612151902.txt`）：fine64_dslash 13.77 s 中 boundary
-  6.57 s 为最大项；boundary-lanes / pack6 候选已测（后者单样本 −3.5%
-  但默认未改），下一步 face-block kernel。
+- **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b 见 §7.0；B6 已闭合：
+  分布式面 face-block 内核（`logs/v202612151916.txt`）使 boundary
+  6.566→4.764 s、fine64_dslash 13.770→12.099 s，L24 unprofiled median
+  22.092 s（−5.25% vs B5 median），真残差 PASS、CTest 6/6。剖析与候选
+  A/B 见 `logs/v202612151902.txt`（boundary-lanes 负，pack6 单样本 −3.5%
+  默认未改）；剩余可选优化为 t 周期面/边角 scalar（约 1.9 s）。
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
   回退（`df3ff023`），任何新改动须以 L16 8-rank 与真实 gauge Galerkin
   门为判据。build 缓存/尺寸见 `docs/kupl_kunpeng_guide.md`。
@@ -296,4 +290,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151718.txt`（all-runs single-pass 性能负结果与订正）、
   `151836.txt`（E2b coarse-wide c128 DCU 复跑闭合 + A6 语义逐项对照）、
   `151848.txt`（A6a：KUPL direct-ABI deflate/restart 对齐 + CTest 6/6）、
-  `151902.txt`（B6 fine64_dslash 分项剖析与 boundary-lanes/pack6 A/B）。
+  `151902.txt`（B6 fine64_dslash 分项剖析与 boundary-lanes/pack6 A/B）、
+  `151916.txt`（B6 闭合：分布式面 face-block dslash 内核 + L24 A/B + CTest）。

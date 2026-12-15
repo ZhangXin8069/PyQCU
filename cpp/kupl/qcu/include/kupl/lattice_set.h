@@ -400,6 +400,9 @@ private:
                                Complex<Real> *output, int target);
   void compute_dslash_boundary(const Complex<Real> *local_source,
                                Complex<Real> *output, int target);
+  template <bool Adjoint>
+  void compute_distributed_face_blocks(const Complex<Real> *local_source,
+                                       Complex<Real> *output, int target);
   void compute_dslash_boundary_part(const Complex<Real> *local_source,
                                     Complex<Real> *output, int target,
                                     int part);
