@@ -536,3 +536,21 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75874309，1×4 CPU/1 DCU，
   Elapsed 00:00:18，10.88 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、203.58 s（75874308，1×4 CPU/1 DCU，Elapsed 00:03:31）。
+
+## 31. 正结果：复用 Clover 线程的 gauge device 张量（2026-12-16 05:3x）
+
+- **改动**：`_build_patch_clovers` 可选 `device_output` 暴露已 H2D 的
+  `gauge_device`；`build_in_run_mg_assets` 取出并传给
+  `build_coarse_assets(gauge_device_in=...)`（校验 device/dtype/shape/
+  contiguous，不匹配则回退原 H2D）；避免 stencil 阶段再次分配并上传
+  604 MB gauge parity 张量。
+- **正确性**：L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解
+  PASS/verify 0/残差 9.5254e-9（75874508，1×4 CPU/1 DCU，Elapsed 00:00:22）。
+- **L32 in-run（75874509，4×4 CPU/4 DCU，Elapsed 00:01:10，库
+  `35ad31b5…`）**：PASS 127 it / 5.875e-10 / 8.903 s；
+  `total_seconds=19.889 s`（当前最佳，累计 −34.8%）；
+  clover_patch 0.635 s、lonv_exchange 0.742 s、stencil_total 5.055 s、
+  host_transfer 0.0065 s（均受同节点负载 ±0.07 s 波动）。
+- 正式门：`test_mg_transition.py` **5 passed**（75874536，1×4 CPU/1 DCU，
+  Elapsed 00:00:17，10.86 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、214.82 s（75874535，1×4 CPU/1 DCU，Elapsed 00:03:42）。

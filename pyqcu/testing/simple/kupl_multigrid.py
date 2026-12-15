@@ -961,7 +961,8 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         size: int = 1,
                         host_starts: Sequence[int] | None = None,
                         host_shape: Sequence[int] | None = None,
-                        device_assets: bool = False):
+                        device_assets: bool = False,
+                        gauge_device_in: Any | None = None):
     """Build the two-level coarse assets.
 
     ``solve_atol`` separates the inner Krylov tolerance used for each S^-1
@@ -1067,8 +1068,21 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         device = torch.device(device_name)
         torch_dtype = torch.complex64 if dtype == np.dtype(np.complex64) else \
             torch.complex128
-        gauge_device = torch.from_numpy(gauge_parity).to(
-            device=device, dtype=torch_dtype, non_blocking=False).contiguous()
+        expected_gauge_shape = (2, 3, 3, 4, *fine_odd)
+        reuse_gauge = (
+            isinstance(gauge_device_in, torch.Tensor)
+            and gauge_device_in.device.type == device.type
+            and (device.index is None
+                 or gauge_device_in.device.index == device.index)
+            and gauge_device_in.dtype == torch_dtype
+            and gauge_device_in.is_contiguous()
+            and tuple(gauge_device_in.shape) == expected_gauge_shape)
+        if reuse_gauge:
+            gauge_device = gauge_device_in
+        else:
+            gauge_device = torch.from_numpy(gauge_parity).to(
+                device=device, dtype=torch_dtype,
+                non_blocking=False).contiguous()
         if supplied_null_vectors is None:
             null_vectors = torch.empty(
                 null_shape, dtype=torch_dtype, device=device)

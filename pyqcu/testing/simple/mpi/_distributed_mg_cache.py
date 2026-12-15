@@ -802,7 +802,8 @@ def _build_patch_clovers(
         csw: float,
         dtype: np.dtype,
         device_name: str,
-        gauge_parity: np.ndarray | None = None) -> tuple[Any, ...]:
+        gauge_parity: np.ndarray | None = None,
+        device_output: dict[str, Any] | None = None) -> tuple[Any, ...]:
     """Build the patch Clover term and inverse from the periodic gauge.
 
     The boundary phase is a hopping twist, not a change of the Clover field:
@@ -852,6 +853,8 @@ def _build_patch_clovers(
                 for _ in range(2)]
         gauge_device = torch.from_numpy(
             gauge_parity).to(device=device, dtype=torch_dtype).contiguous()
+        if device_output is not None:
+            device_output["gauge_device"] = gauge_device
         # The Clover kernels run on the QCU set's non-blocking stream; the
         # gauge H2D copy above is on torch's default stream.  Order them, or
         # a large patch can build Clovers from a partially copied gauge.
@@ -1063,7 +1066,8 @@ def build_in_run_mg_assets(
                 clover_stage = time.perf_counter()
                 threaded["clover_assets"] = _build_patch_clovers(
                     patch, patch_extent, mass, csw, dtype, device_name,
-                    gauge_parity=threaded["gauge_parity"])
+                    gauge_parity=threaded["gauge_parity"],
+                    device_output=threaded)
                 threaded["clover_seconds"] = time.perf_counter() - clover_stage
             except BaseException as exc:  # noqa: BLE001
                 threaded["error"] = exc
@@ -1116,6 +1120,7 @@ def build_in_run_mg_assets(
             raise threaded["error"]
         gauge_patch = threaded["gauge_patch"]
         gauge_parity = threaded["gauge_parity"]
+        gauge_device_in = threaded.pop("gauge_device", None)
         clover_assets = threaded["clover_assets"]
         stats["gauge_patch_seconds"] = threaded["gauge_seconds"]
         stats["clover_patch_seconds"] = threaded["clover_seconds"]
@@ -1144,9 +1149,11 @@ def build_in_run_mg_assets(
         stats["gauge_patch_seconds"] = time.perf_counter() - stage
         stage = time.perf_counter()
         gauge_parity = canonical_gauge(gauge_patch)
+        device_holder: dict[str, Any] = {}
         clover_assets = _build_patch_clovers(
             gauge_patch, patch_extent, mass, csw, dtype, device_name,
-            gauge_parity=gauge_parity)
+            gauge_parity=gauge_parity, device_output=device_holder)
+        gauge_device_in = device_holder.get("gauge_device")
         stats["clover_patch_seconds"] = time.perf_counter() - stage
 
     stage = time.perf_counter()
@@ -1162,6 +1169,7 @@ def build_in_run_mg_assets(
         boundary_positions=_boundary_sign_positions(
             patch_starts, patch_extent, lattice, phase),
         device_name=device_name, gauge_parity=gauge_parity,
+        gauge_device_in=gauge_device_in,
         setup_stats=stats, supplied_null_vectors=lonv_patch,
         clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled(),
         host_starts=coarse_centers, host_shape=local_coarse,
