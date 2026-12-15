@@ -519,3 +519,20 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75874016，1×4 CPU/1 DCU，
   Elapsed 00:00:17，10.59 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、186.68 s（75874015，1×4 CPU/1 DCU，Elapsed 00:03:13）。
+
+## 30. Clover patch scratch 复用（2026-12-16 05:0x）
+
+- `_build_patch_clovers` 的 S-basis 两 parity 构建原各自分配/释放 1.2 GB
+  scratch 并调用两次 `torch.cuda.empty_cache()`；改为一个 scratch 同时承担
+  even 未用 Clover 输出与 odd 未用 inverse 输出，去掉中间 empty_cache 与
+  一次大分配/释放（数值逐位不变）。
+- L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解 PASS/verify 0/
+  残差 9.5254e-9（75874233，1×4 CPU/1 DCU，Elapsed 00:00:18）；
+  L32 in-run（75874234，4×4 CPU/4 DCU，Elapsed 00:01:00，库
+  `35ad31b5…`）PASS 128 it / 5.973e-10 / 8.978 s，`total_seconds=19.960 s`
+  （当前最佳；相对最初 30.491 s 累计 −34.5%）；clover_patch 0.708 s
+  与同节点负载相关（此前样本 0.48–0.72 s 区间），lonv_exchange 0.672 s、
+  null 14.150 s、stencil_total 5.035 s。
+- 正式门：`test_mg_transition.py` **5 passed**（75874309，1×4 CPU/1 DCU，
+  Elapsed 00:00:18，10.88 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、203.58 s（75874308，1×4 CPU/1 DCU，Elapsed 00:03:31）。

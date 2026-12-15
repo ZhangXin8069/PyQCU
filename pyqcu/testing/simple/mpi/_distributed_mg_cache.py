@@ -881,23 +881,20 @@ def _build_patch_clovers(
                 qcu.applyCloversQcu(
                     tensors[1], tensors[3], gauge_device, set_ptrs, params)
             else:
-                # even_inv = tensors[0], odd = tensors[1]; the Clover and the
-                # unused inverse are built into a scratch tensor that is
-                # released before the next parity.
+                # even_inv = tensors[0], odd = tensors[1].  One scratch tensor
+                # serves as the unused Clover output (even) and the unused
+                # inverse output (odd); reusing it avoids freeing/reallocating
+                # a 1.2 GB tensor plus empty_cache between the two parity
+                # launches.
                 scratch = torch.empty(
                     onsite_shape, dtype=torch_dtype, device=device)
                 params[define._PARITY_] = 0
                 qcu.applyCloversQcu(
                     scratch, tensors[0], gauge_device, set_ptrs, params)
-                del scratch
-                torch.cuda.empty_cache()
-                scratch = torch.empty(
-                    onsite_shape, dtype=torch_dtype, device=device)
                 params[define._PARITY_] = 1
                 qcu.applyCloversQcu(
                     tensors[1], scratch, gauge_device, set_ptrs, params)
                 del scratch
-                torch.cuda.empty_cache()
             torch.cuda.synchronize(device)
         finally:
             qcu.applyEndQcu(set_ptrs, params)

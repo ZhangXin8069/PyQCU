@@ -244,7 +244,9 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   8.896 s。再追加：in-run worker 直接绑定 setup 返回的 device 局部资产
   （`logs/v202612152206.txt` §29），host_transfer 0.104→0.009 s、
   stencil_total 5.047 s、total_seconds **20.100 s（累计 −34.1%）**，
-  PASS 126 it / 6.320e-10 / 8.854 s。
+  PASS 126 it / 6.320e-10 / 8.854 s。追加 Clover patch scratch 复用
+  （`logs/v202612152206.txt` §30；L8 逐位相同，L32 PASS 128 it /
+  5.973e-10 / 8.978 s，total_seconds 19.960 s，累计 −34.5%）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径
