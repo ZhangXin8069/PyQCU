@@ -479,11 +479,11 @@ kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
 
 生产 L32 c128 tagged in-run setup（4 rank grid 1,1,1,4，`PYQCU_MG_QUDA_SETUP=1`，
 dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持逐位门与
-快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 19.889 s（−34.8%）**：
+快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 19.770 s（−35.2%）**：
 
 | 优化 | 提交 | 效果 |
 |---|---|---|
-| gauge parity 棋盘切片 + torch strided copy | `40f7d88e`, `6d400033` | 302 MB 0.235→0.094 s；null 16.6→14.1 s |
+| gauge parity 棋盘切片/torch/device 构造 | `40f7d88e`, `6d400033`, `15c9619b` | 302 MB 0.235→0.094 s；null 16.6→13.94 s |
 | patch parity 一次转换 + Clover device 复用 + lonv 去双拷贝 | `e3bcc21a`, `40d05c9e` | clover_patch 3.98→0.48 s、stencil_total 9.89→6.52 s |
 | lonv 本地层/远端整层交换 + torch copy_ | `d9310052`, `c628a96a`, `dc48ad83` | lonv_exchange 2.15→0.64 s（−70%） |
 | subtract source chunk4 | `75a5e870` | subtract 1.46→0.95 s；shared 33.8→12.3 KB |
