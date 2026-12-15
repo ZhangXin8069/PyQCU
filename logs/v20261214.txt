@@ -393,11 +393,14 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     `logs/v202612151403.txt`）；
   - F2b `abi_surface` allow-list 与 `shm_abi` CTest 环境修复，三项
     CTest 既有失败全部关闭（`logs/v202612150006/151407.txt`）；
-  - E3b 随机源解向量门复测 PASS（7.391e-7，`logs/v202612151409.txt`）。
+  - E3b 随机源解向量门复测 PASS（7.391e-7，`logs/v202612151409.txt`）；
+  - A3b fine64 Clover cast vs float 重算量化（9.323e-8，
+    `logs/v202612151416.txt`）与 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
+    回退开关。
 - **下一步（按序，完整未完成项汇总见 §7.0）**：
   1. MG 算法/正确性余项：A2b 多级 W/F/K/BiCGStabL A/B、A6 语义对照、
-     A5b 弱预条件门控 A/B、A3b fine64 Clover cast 舍入差、A4b 实验
-     开关与多 rank 周期真残差刷新、D2 时间分区 stencil。
+     A5b 弱预条件门控 A/B、A4b 实验开关与多 rank 周期真残差刷新、
+     D2 时间分区 stencil。
   2. 性能余项：B2b L16 归约/halo 延迟与自适应 cap、B3b t-only/多级
      扫描、B6 fine64_dslash 分布式面向量化、C1 step2 dslash、C2
      L24/L32 setup 向 CUDA 看齐。
@@ -414,37 +417,34 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
 > 本表是当前唯一未完成项索引；详细证据与历史记录见下面 A–F 分节。
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
-2. **A3b** fine64 mirror 的 Clover 项直接由 c128 Clover cast 到 c64
-   （`logs/v202612150426.txt` 起，setup 0.60→0.115 s）与 CUDA float
-   重算之间的 c64 舍入差量化；如需严格对齐可回退为 c64 重算。
-3. **A4b** CUDA 实验开关 `PYQCU_MG_WARM_COARSE`、`PYQCU_MG_COARSE_JACOBI`
+2. **A4b** CUDA 实验开关 `PYQCU_MG_WARM_COARSE`、`PYQCU_MG_COARSE_JACOBI`
    未移植；外层真残差超限时 KUPL 库级 fail-closed vs CUDA 上层验收；
    多 rank 周期真残差刷新（reliable-update）未启用。
-4. **A5b** 构造弱预条件触发床，做 FGMRES 六样本门控跨后端触发 A/B
+3. **A5b** 构造弱预条件触发床，做 FGMRES 六样本门控跨后端触发 A/B
    （当前 L8/L16 算子收缩率 ~0.4 不触发）。
-5. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维（同为 4，需
+4. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维（同为 4，需
    A/B 确认）、null-vector CGS2/`nv_iters` 语义逐项对照。
-6. **B2b** L16 profile 的粗层归约/halo 延迟优化、自适应 cap（硬 cap=5
+5. **B2b** L16 profile 的粗层归约/halo 延迟优化、自适应 cap（硬 cap=5
    在 L24 fail-closed，不可用）与更细的粗层开销优化。
-7. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only 1,1,1,8
+6. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only 1,1,1,8
    已完成；t-only 为负结果 29.66 s vs 23.32 s）。
-8. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍
+7. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍
    标量路径）block/lane 内核与细层 dslash 向量化；可选继续拉大加速比
    余量（当前 5.813×）。
-9. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
+8. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
    为判据床）。
-10. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；
-    L32 2657.2 s vs 137.5–507.8 s；L32 未重测）。
-11. **D2** 时间维分区 grid `1,1,1,2` 的奇偶压缩时间轴跨 rank halo
+9. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；
+   L32 2657.2 s vs 137.5–507.8 s；L32 未重测）。
+10. **D2** 时间维分区 grid `1,1,1,2` 的奇偶压缩时间轴跨 rank halo
     parity/field 坐标映射（lonv 已匹配，hnn/hdg 0.73–0.91、sit 5.4e-4）。
-12. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约
+11. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约
     7.2 GB，首轮与本次只覆盖 c64）。
-13. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-14. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
+12. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+13. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
     （4.504），未定位。
-15. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-16. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
-17. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
+14. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+15. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+16. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
     依赖 HPC-X 变量（低风险）。
 
 ### 7.1 分项台账（含已完成归档）
@@ -478,11 +478,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   （pre0 post8 ctol1e9，atol5e-10）103 外层/93.988 s/3.570e-10 PASS
   （同配置 fine64=0 为 100.967 s，−7%；KUPL c128/c64 dslash 实测
   仅 1.2× 差，故 CPU 上 fine64 收益小于 GPU）；另支持 `--mixed-coarse`
-  用 c64 缓存驱动 c128 fine（多 rank verify0）。**A3b（未完成）**：
-  2026-12-15 优化将 c128 Clover 数组直接 cast 到 c64 供 mirror 使用
-  （`logs/v202612150426.txt`，setup 0.60→0.115 s），与 CUDA float 重算
-  存在 c64 舍入级差异，尚未做逐元素量化；需要严格对齐时可恢复 c64
-  重算（wall 约 +0.4 s）。
+  用 c64 缓存驱动 c128 fine（多 rank verify0）。**A3b 已完成
+  （`logs/v202612151416.txt`）**：c128 Clover 数组直接 cast 到 c64
+  （setup 0.60→0.115 s）与回退 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
+  float 重算的 L8 解相对 L2 差 **9.323e-08**（残差 1.15e-7/1.20e-7
+  同带 PASS；L8 setup 0.0035 vs 0.0488 s）；需要严格 CUDA float 重算
+  可用该环境开关恢复。
 - **A4 粗层求解语义**：**已完成（`logs/v202612150001.txt`）**。逐项
   对齐 CUDA `v_cycle`/`mixed_solve_typed`：容差缺省（`cfa3e166`）、
   迭代上限缺省 50、驱动容差公式与因子 1e4 两端一致；本批补齐

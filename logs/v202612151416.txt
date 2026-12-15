@@ -1,0 +1,21 @@
+# 2026-12-15 §7-A3b：fine64 mirror Clover cast vs float 重算量化（已闭合）
+
+## 0. 结论
+
+- 在 C++ 增加 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 强制 fine64 mirror
+  从 c64 gauge 重新做 float Clover/inverse（CUDA G9 原路径）；默认仍
+  cast 调用方的 c128 Clover 数组到 c64（L24 setup 0.58→0.115 s 的
+  优化路径）。
+- 同配置 L8 c128 + `PYQCU_MG_FINE64=1`（`data/mgsetup-test/
+  gauge_8x8x8x16_c128.h5`、mass 0.05、csw 1.160920226、atol 1e-6、
+  seed 42、默认零字 FGMRES|MR|post20，OMP 2 线程）：
+  | 方式 | wall | 真残差 | status | fine64_setup |
+  |---|---:|---:|---|---:|
+  | 默认 cast c128→c64 Clover | 0.1934 s | 1.151e-07 | PASS | 0.0035 s |
+  | `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`（float 重算） | 0.2195 s | 1.196e-07 | PASS | 0.0488 s |
+  - 解向量相对 L2 差：**9.323e-08**（绝对差 4.965e-05），在 c64 机器
+    舍入量级且远低于 E3 登记门 1e-4；两端迭代行为/残差同带 PASS。
+  - L8 setup 差 0.045 s（L24 上已测 0.50→0.115 s，约 0.4 s/次）；
+    默认 cast 路径的 c64 舍入偏差仅 9e-8 级，如需严格 CUDA float 重算
+    可设该环境开关（性能代价约 0.4 s/次）。
+- 资源：登录节点限线程短运行（OMP=2，单次 <0.3 s），无新作业。

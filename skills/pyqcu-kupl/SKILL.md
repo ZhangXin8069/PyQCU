@@ -238,6 +238,11 @@ python -m pytest -q pyqcu/testing/kupl/test_kupl_python.py
 `KUPL_ENABLE_NATIVE=OFF`。完整鲲鹏 HMPI、NUMA、大页、测试和证据模板见
 [`docs/kupl_kunpeng_guide.md`](../../docs/kupl_kunpeng_guide.md)。
 
+Legacy-MG fine64 mirror（`PYQCU_MG_FINE64=1`）默认将调用方 c128 Clover
+项/逆 cast 到 c64（L24 setup 0.60→0.115 s）；`PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
+可回退为从 c64 gauge 的 float 重算（CUDA G9 原路径，L8 解相对差
+9.3e-8，`logs/v202612151416.txt`）。
+
 纯 KUPL 无 CUDA 模式必须使用 `bash install.sh kupl` 或
 `PYQCU_BUILD_BACKEND=kupl`。该模式不调用 `build-nv.sh`、不要求 `nvcc`，也不创建
 `pyqcu.cuda.qcu` Cython 扩展。旧版 PyTorch 的复数/实数 dtype 转换统一使用

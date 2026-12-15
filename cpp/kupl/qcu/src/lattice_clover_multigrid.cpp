@@ -1506,7 +1506,12 @@ private:
         target == 0 ? clover_even_ : clover_odd_);
     const auto *inv_source = static_cast<const Complex<Real> *>(
         other == 0 ? clover_even_inv_ : clover_odd_inv_);
-    if (term_source != nullptr && inv_source != nullptr) {
+    static const bool force_float_recompute = [] {
+      const char *value = std::getenv("PYQCU_MG_FINE64_RECOMPUTE_CLOVER");
+      return value != nullptr && std::atoi(value) != 0;
+    }();
+    if (!force_float_recompute && term_source != nullptr &&
+        inv_source != nullptr) {
 #pragma omp parallel for schedule(static)
       for (int64_t i = 0; i < clover_count; ++i) {
         const auto index = static_cast<std::size_t>(i);
