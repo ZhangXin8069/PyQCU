@@ -189,6 +189,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（null 内层奇数 RHS 跳过 even-half 工作，`logs/v202612152206.txt` §38）**：
+  `launch_multigrid_build_null_vectors` 的 `!a_basis` 内层求解通过
+  `PYQCU_BISTABCG_ODD_ONLY` 通知 `LatticeCloverBistabCg`：`b_e==0` 时
+  `__init__` 直接把 `b_o` 拷入 `b__o`（跳过 `A_ee^{-1} b_e` 与 D_oe 两趟），
+  `run()` 跳过未用的 `x_e` 重建（L8 四数据集与基线逐位相同，transition
+  5/5、快速门 30/30）；L32 in-run null 14.19/14.03 → **13.91/13.84 s**、
+  total **19.43–19.49 s**（累计 −36.1%～−36.3%），PASS 128 it /
+  6.05–6.12e-10 / solve 9.01–9.03 s；库 `904e3fa1…`。
 - **2026-12-16 正结果（tagged stencil dslash1+inverse 融合，`logs/v202612152206.txt` §37）**：
   `launch_multigrid_build_stencil_local` 的 dslash1 改用已有融合模板
   `wilson_dslash<T,true,phase>`（`ApplyClover` + `block_diagonal=clover6`）

@@ -288,6 +288,13 @@
 > **4.769→4.497 s（−5.7%）**、stencil_total 5.020→4.745 s，
 > PASS 127 it / 6.207e-10 / solve 8.961 s；`PYQCU_MG_STENCIL_NO_FUSE_INVERSE=1`
 > 保留回退。
+> **2026-12-16 05:5x 正结果：null 内层奇数 RHS 跳过 even-half 工作**
+> （提交 `489f6d42`，库 `904e3fa1…`，§38）：`PYQCU_BISTABCG_ODD_ONLY`
+> 下 `b__o=b_o` 直接拷贝、跳过 `x_e` 重建（仅 null builder `!a_basis`
+> 启用）；L8 四数据集逐位相同、transition 5/5、快速门 30/30 PASS；
+> L32 null **14.19/14.03→13.91/13.84 s**、total **19.43–19.49 s**
+> （累计 −36.1%～−36.3%），PASS 128 it / 6.05–6.12e-10 / solve
+> 9.01–9.03 s。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

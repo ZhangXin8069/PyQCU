@@ -683,3 +683,32 @@
   - 融合使 stencil 相位 −0.272 s（−5.7%；dslash1+inverse 1.292→1.029 s），
     stencil_total −0.275 s；总墙钟受 null 样本波动（14.19 vs 14.03）影响
     为 19.760 vs 19.871 s。
+
+## 38. 正结果：null 内层奇数 RHS 跳过 even-half 初始化/重建（2026-12-16 05:5x）
+
+- 改动：null builder（非 A-basis）传给 `applyCloverBistabCgQcu` 的 RHS
+  只有奇数半（`full_rhs` 偶数半清零），原求解器仍在 `__init__` 中做
+  `clover_ee_inv.give(b_e)` + `wilson_dslash.run_oe` 求 `b__o`（b_e=0
+  时纯浪费）并在 `run()` 末尾重建未使用的 `x_e`（`run_eo` + clover
+  inverse + axpy + copy）。新增环境变量 `PYQCU_BISTABCG_ODD_ONLY`
+  （仅由 `launch_multigrid_build_null_vectors` 在 `!a_basis` 时设置并在
+  退出时恢复）：`__init__` 直接把 `b_o` 拷贝到 `b__o`（b_e=0 时逐位
+  等价），`run()` 跳过 `x_e` 重建（null builder 只取回奇数半）。
+- 构建：候选库 `904e3fa1…`（头文件改动触发全量 34 .cu 重编约 8 min；
+  库已 stage 到 data/build/cuda-qcu-dcu、cpp/cuda/qcu、pyqcu/cuda）。
+- 正确性：
+  - L8 c128 tagged cache 重建四数据集与基线 `f4_final_cache.h5`
+    **逐位相同**（maxabs 0.0），求解 PASS / verify 0 / 残差
+    9.5253944e-9；builder 3.794→3.759 s（75878297，1×4 CPU/1 DCU，
+    Elapsed 00:00:18）。
+  - `test_mg_transition.py` 5 passed；`python -m pyqcu.test --quick`
+    30/30 PASS、0 skip/fail/error、114.16 s（75878322，1×4 CPU/1 DCU，
+    Elapsed 00:02:14）。
+- L32 in-run（75878302，4 task×4 CPU/4 DCU，Elapsed 00:01:59）两样本：
+  - a：PASS 128 it / 6.120e-10 / solve 9.012 s，null **13.907 s**、
+    stencil 4.494 s、stencil_total 4.742 s、proc total **19.492 s**。
+  - b：PASS 128 it / 6.050e-10 / solve 9.026 s，null **13.843 s**、
+    stencil 4.506 s、stencil_total 4.755 s、proc total **19.429 s**。
+  - 对比融合基线（75878059）：null 14.190/14.034 s、total
+    19.760/19.871 s；本批 total 19.43–19.49 s（相对 30.491 s 基线
+    累计 **−36.1%～−36.3%**），stencil 保持 4.49–4.51 s。
