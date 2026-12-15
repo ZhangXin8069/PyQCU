@@ -3568,6 +3568,14 @@ int launch_multigrid_quda_setup(
     // breakdown is indicative, not the production wall.
     const bool stencil_prof =
         std::getenv("PYQCU_MG_STENCIL_PROF") != nullptr;
+    // Fuse the patch dslash1 with the even-site Clover inverse using the
+    // existing ApplyClover wilson_dslash specialization.  The fused kernel
+    // writes even_inverse directly, removing one field roundtrip and kernel
+    // launch per (probe, run) while keeping the per-row arithmetic order
+    // identical to multigrid_local_onsite_inverse.  Disable for A/B with
+    // PYQCU_MG_STENCIL_NO_FUSE_INVERSE=1.
+    const bool fuse_inverse =
+        std::getenv("PYQCU_MG_STENCIL_NO_FUSE_INVERSE") == nullptr;
     double prof_phases[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     auto prof_now = []() { return std::chrono::steady_clock::now(); };
     auto prof_acc = [&](int slot,
@@ -3707,37 +3715,77 @@ int launch_multigrid_quda_setup(
                     E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity, probe);
             if (stencil_prof) prof_acc(0, prof_t0);
             prof_t0 = prof_now();
-            if (build_phase) {
-              wilson_dslash<T, false, true>
-                  <<<dslash_blocks, threads, 0, set->stream>>>(
-                      reinterpret_cast<void *>(gauge_ptr),
-                      src_run + source_parity * parity_field,
-                      even_dslash_slot, device_params_other, nullptr, false);
+            if (fuse_inverse) {
+              auto *even_inverse_slot =
+                  static_cast<LatticeComplex<T> *>(even_inverse) +
+                  source_parity * parity_field;
+              if (build_phase) {
+                if (clover6) {
+                  wilson_dslash<T, true, true>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr),
+                          src_run + source_parity * parity_field,
+                          even_inverse_slot, device_params_other,
+                          reinterpret_cast<void *>(clover_even_inv_ptr), true);
+                } else {
+                  wilson_dslash<T, true, true>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr),
+                          src_run + source_parity * parity_field,
+                          even_inverse_slot, device_params_other,
+                          reinterpret_cast<void *>(clover_even_inv_ptr), false);
+                }
+              } else {
+                if (clover6) {
+                  wilson_dslash<T, true, false>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr),
+                          src_run + source_parity * parity_field,
+                          even_inverse_slot, device_params_other,
+                          reinterpret_cast<void *>(clover_even_inv_ptr), true);
+                } else {
+                  wilson_dslash<T, true, false>
+                      <<<dslash_blocks, threads, 0, set->stream>>>(
+                          reinterpret_cast<void *>(gauge_ptr),
+                          src_run + source_parity * parity_field,
+                          even_inverse_slot, device_params_other,
+                          reinterpret_cast<void *>(clover_even_inv_ptr), false);
+                }
+              }
+              if (stencil_prof) prof_acc(1, prof_t0);
             } else {
-              wilson_dslash<T, false, false>
-                  <<<dslash_blocks, threads, 0, set->stream>>>(
-                      reinterpret_cast<void *>(gauge_ptr),
-                      src_run + source_parity * parity_field,
-                      even_dslash_slot, device_params_other, nullptr, false);
+              if (build_phase) {
+                wilson_dslash<T, false, true>
+                    <<<dslash_blocks, threads, 0, set->stream>>>(
+                        reinterpret_cast<void *>(gauge_ptr),
+                        src_run + source_parity * parity_field,
+                        even_dslash_slot, device_params_other, nullptr, false);
+              } else {
+                wilson_dslash<T, false, false>
+                    <<<dslash_blocks, threads, 0, set->stream>>>(
+                        reinterpret_cast<void *>(gauge_ptr),
+                        src_run + source_parity * parity_field,
+                        even_dslash_slot, device_params_other, nullptr, false);
+              }
+              if (stencil_prof) prof_acc(1, prof_t0);
+              prof_t0 = prof_now();
+              if (clover6) {
+                multigrid_local_onsite_inverse<T, true>
+                    <<<onsite_blocks, threads, 0, set->stream>>>(
+                        even_dslash, even_inverse,
+                        reinterpret_cast<void *>(clover_even_inv_ptr),
+                        device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
+                        Zf, Tf, bx, by, bz, bt, 1);
+              } else {
+                multigrid_local_onsite_inverse<T, false>
+                    <<<onsite_blocks, threads, 0, set->stream>>>(
+                        even_dslash, even_inverse,
+                        reinterpret_cast<void *>(clover_even_inv_ptr),
+                        device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
+                        Zf, Tf, bx, by, bz, bt, 1);
+              }
+              if (stencil_prof) prof_acc(2, prof_t0);
             }
-            if (stencil_prof) prof_acc(1, prof_t0);
-            prof_t0 = prof_now();
-            if (clover6) {
-              multigrid_local_onsite_inverse<T, true>
-                  <<<onsite_blocks, threads, 0, set->stream>>>(
-                      even_dslash, even_inverse,
-                      reinterpret_cast<void *>(clover_even_inv_ptr),
-                      device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
-                      Zf, Tf, bx, by, bz, bt, 1);
-            } else {
-              multigrid_local_onsite_inverse<T, false>
-                  <<<onsite_blocks, threads, 0, set->stream>>>(
-                      even_dslash, even_inverse,
-                      reinterpret_cast<void *>(clover_even_inv_ptr),
-                      device_centers, source_parity, Xf, Yf, Zf, Tf, Xf, Yf,
-                      Zf, Tf, bx, by, bz, bt, 1);
-            }
-            if (stencil_prof) prof_acc(2, prof_t0);
             prof_t0 = prof_now();
             if (build_phase) {
               wilson_dslash<T, false, true>
