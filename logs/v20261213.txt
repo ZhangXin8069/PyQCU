@@ -301,6 +301,12 @@
 > （累计 −36.5%～−36.8%），L32 PASS 127–128 it / 5.60–6.10e-10；
 > L8 lonv 逐位相同、hnn/hdg/sit maxabs ≤9.4e-12；transition 5/5、
 > 快速门 30/30 PASS。
+> **2026-12-16 07:3x 正结果：多 rank BiCGStab 点积成对归约**
+> （提交 `9b8e4695`，库 `98ba342c…`，§43）：rho+norm2、ts+tt 各合并一次
+> host 往返 + Allreduce；cuBLAS 本地点积保持顺序；L32 PASS 128/127 it /
+> 5.57–5.87e-10 / solve 8.94–8.86 s、null **13.66–13.67 s**、total
+> **19.03–19.06 s**（累计 −37.5%～−37.6%）；transition 5/5、快速门
+> 30/30 PASS。自定义 pair 核版 null 13.04–13.06 s 但外层 132 it，未采用。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
