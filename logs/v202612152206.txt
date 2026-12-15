@@ -120,3 +120,21 @@
 - **作业资源**（均已完成；队列另有并发会话 c1-clip-l32）：
   75865211 4×4 CPU Elapsed 1:17；75865236 4×1 CPU Elapsed 0:23；
   75865263 1×4 CPU Elapsed 0:23。合计墙钟 123 s，单作业符合上限。
+
+## 6. 负结果：null-vector 内层 c64 构建（实验，已回退，2026-12-15 22:3x）
+
+- 试验：在 `_build_cuda_null_vectors` 加临时环境开关（未提交）把 c128 的
+  gauge/clover/null-vector 构建降为 c64（`applyCloversQcu` 与
+  `applyMultigridBuildNullVectorsQcu` 的 c64 分派），输出回转 c128 供
+  stencil/lonv 使用。任务书 v20261213 优化项 6 预期内层 ~2× 加速。
+- L32 in-run（作业 75865791，4 task×4 CPU/4 DCU，Elapsed 00:02:22，
+  同一 `45158f1f` 库与 env）：
+  - PASS 128 it / 真残差 5.681e-10 / solve 8.937 s（基线 127–128 it /
+    5.70–5.77e-10 / 8.88–8.89 s；质量无退化）。
+  - **`null_vector_total_seconds=14.961 s`**（c128 基线 14.198–14.335 s，
+    +0.6–0.8 s）、clover_seconds 0.286 s 持平、total_seconds **23.187 s**
+    （基线 22.425 s）。
+  - 结论：该路径 c64 没有带来预期加速（float kernel/转换开销抵消），
+    属负结果；临时开关与改动已全部回退，工作树恢复 `40d05c9e` 基线。
+  - 资源：本作业 4×4 CPU、Elapsed 2:22；已 COMPLETED，队列仅剩并发会话
+    c1-clip-l32。
