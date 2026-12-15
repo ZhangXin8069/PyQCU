@@ -185,7 +185,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
 - **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
   run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问
   反而 8.15 s）。正解是按连续站点 tile 的块 staging，tile 由
-  shared 上限自适应（c128/32 runs → 4）。
+  shared 上限自适应（c128/32 runs → 4）。2026-12-15 tile 5（42.2 KB）
+  1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
+  1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
+  （`logs/v202612151932.txt`）；tile 4 为当前最优。
 - **6×6 门控**：`clover_schur_matrices_block_diagonal(clover_ee_inv,
   clover_oo, set)` 与求解器同一判定；跳过的块元素严格为零，跳过
   不改变结果。dense/外部 Clover 自动回退 12×12。

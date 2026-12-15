@@ -1,0 +1,37 @@
+# 2026-12-15 subtract tile 5 / tile 2 扫描（均负，tile 4 保持）
+
+## 0. 结论
+
+对 tagged setup 的 batched subtract（`multigrid_local_onsite_subtract_batched`）
+tile 参数做两端扫描：tile 5（c128 group32 shared 42,240 B，低于 48 KB）
+与 tile 2（16,896 B）均 **逐位正确但比基线 tile 4（33,792 B）慢**，
+确认 tile 4 是当前实现的最优点，源码已回退、库恢复基线 `fffdd0c9…`：
+
+| tile | L32 subtract 相位（4 rank） | L32 solve / 状态 | 结论 |
+|---:|---|---|---|
+| 5 | **1.782 s**（基线 1.461–1.470，+22%） | 127 it / 6.047e-10 / 8.833 s PASS | 负：大 shared 降低占用 |
+| 4（基线） | **1.461–1.470 s** | 127–128 it / 5.435–6.28e-10 PASS | 保留 |
+| 2 | **1.665–1.700 s**（+15%） | 128 it / 6.046e-10 / 8.882 s PASS | 负：块数/同步开销增加 |
+
+- 正确性（两候选均同）：L8 c128 tagged cache 重建四数据集**逐位相同**
+  （maxabs 0.0），独立求解 PASS、真残差 9.5254e-9；transition 单测
+  **5/5 PASS**（75860066/75860083 与 75860302/75860359）。
+- 结论：subtract 与 contract 一样由 shared-staged 数据流带宽/占用折中
+  限制；tile 4 在 shared 上限（33.8 KB）与 block 数之间已最优，不再调整。
+  证据文件同时记录本轮 tile 5/tile 2 作业与资源。
+
+## 1. 作业与资源记录（队列已空）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75860066 | tile5 L8 cache 对比 + solve | 逐位相同；PASS 9.5254e-9 | 1×4 | 4 | 00:00:23 |
+| 75860083 | tile5 transition 单测 | 5 passed | 1×4 | 4 | 00:00:18 |
+| 75860118 | tile5 L32 subtract 基准 | subtract 1.782 s；PASS 127 it / 8.833 s | 4×4 | 16 | 00:01:22 |
+| 75860302 | tile2 L8 cache 对比 + solve | 逐位相同；PASS 9.5254e-9 | 1×4 | 4 | 00:00:40 |
+| 75860359 | tile2 transition 单测 | 5 passed | 1×4 | 4 | 00:00:22 |
+| 75860378 | tile2 L32 subtract 基准 | subtract 1.665–1.700 s；PASS 128 it / 8.882 s | 4×4 | 16 | 00:01:14 |
+
+## 2. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
+  提交前执行。
