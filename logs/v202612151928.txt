@@ -1,0 +1,50 @@
+# 2026-12-15 B2b 评估：L16 粗层归约/halo、自适应 cap 与更细粗层开销
+
+## 0. 结论
+
+- 按当前 native KUPL 库复核 L16（8³×16 等价生产形状 16³×32，8 rank×4 线程，
+  c64、dof 12 20、mg4×4×4×4、缓存 `l16_prof_cache.h5`）：
+  - 零字默认（post20）**total=2.392 s**：fine_apply=1.737 s（179 次）、
+    coarse_apply=0.103 s（272 次）、coarse_correction=2.235 s/8 V-cycle、
+    外层 8 it、coarse level 136 it（17/V-cycle）、真残差 5.30e-7 PASS
+    （作业 75859959，Elapsed 00:00:14）。
+  - 当前 L16 的粗层 apply 仅占 ~4%；粗层求解/归约远小于 fine smoothing，
+    原 B2b 关注的“粗层归约/halo 延迟”已不是主瓶颈（A4/A5 分段语义与
+    zero-word/post 路径对齐后口径也发生变化）。
+- **自适应 cap 评估（作业 75860224，Elapsed 00:00:44）**：
+  - 零字默认：level1=136；cap5 外层仍 8 it、level1=40、
+    wall 2.252→2.098 s（−6.8%）；cap10 level1=78、wall 2.230 s；
+  - 生产形状（`--mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9`）：
+    **baseline wall 1.880 s（20 外层 / level1=160）**；cap5 wall
+    **1.959 s（更慢 +4.2%）**；
+  - L24 硬 cap5 已知 fail-closed（`logs/v2026121420.txt`），且 L24
+    production ctol1e9 已约 8 it/cycle（400/49）不再受 cap 限制。
+  结论：硬 cap/自适应 cap 在生产配置无安全正收益，不采用。
+- **归约融合候选（L24 mixed c64 coarse BiCGStab，作业 75860129，
+  Elapsed 00:00:44）**：把每迭代的 `mg_dot_pair(r,rhat)` 同时给出
+  `r_norm`（fuse 原 `mg_norm2(r)`）并用 `mg_dot` 替换 denominator pair；
+  coarse_solve 2.349→2.322 s（−0.027 s，噪声内），wall 22.159→22.149 s
+  （无收益），已回退（`git checkout -- lattice_clover_multigrid.cpp`）。
+- **更细粗层开销候选（L16 dev bed）**：`KUPL_BLOCK_DSLASH_MIN_HALF_SITES=8192`
+  让 L16 local half=8192 走 block/lane：prod_p6 wall 1.880→**1.647 s
+  （−12.4%）**、fine_apply 1.381→1.289 s（作业 75860281，Elapsed 00:00:45）；
+  但该门限同时改变 L16/32-rank t-only（half=13824）等非生产床的命中内核，
+  且生产 L24/L32 已在门限之上；按既定“全局默认 32768、小床参数需显式
+  记录”的规则不改默认，仅记录为 L16 可选环境开关。
+- **B2b 关闭**（按评估证据：当前 L16 粗层开销非瓶颈；自适应 cap 无生产
+  正收益且 L24 不可用；reduce fusion 中性已回退；更细粗层无安全默认改动）。
+  未完成项 9 → 8。
+
+## 1. 数据明细
+
+| 作业 | 配置 | 结果 | Elapsed |
+|---|---|---|---:|
+| 75859959 | L16 零字默认 profile | wall 2.393 s；fine_apply 1.737 / coarse_apply 0.103 / coarse_corr 2.235；res 5.30e-7 PASS | 00:00:14 |
+| 75860224 | L16 zw/cap5/cap10/prod_p6/prod_p6_cap5 | zw 2.252 / 2.098 / 2.230；prod_p6 1.880 / cap5 1.959；全 PASS | 00:00:44 |
+| 75860281 | L16 prod_p6 + block 阈值 8192 | wall 1.647 s；fine 1.289；res 4.62e-7 PASS | 00:00:45 |
+| 75860129 | L24 归约融合候选 | coarse_solve 2.322 vs 2.349；wall 22.149 vs 22.159；PASS | 00:00:44 |
+
+- 均为 1 节点 / 8 task×4 CPU / dcu:4（32 CPU）；step 全部 COMPLETED；
+  75860129/75860224/75860281 batch ExitCode=1 来自脚本内联 JSON 打印异常，
+  不影响求解/报告。
+- 队列无本批残留。
