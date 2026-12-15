@@ -235,11 +235,12 @@ dtype、rank/grid/thread、`half_sites`、`levels/restart`、是否 warm start�
   3.969e-10 PASS）；c64 MG 18.525 s vs BiCGStab 47.518 s = 2.565×。
   关键路径：block-dslash 阈值 32768、mixed c64 transfer、coarse matvec 对齐
   切片、FGMRES 向量融合、fine64 setup 优化。
-- **正确性与门**：D1 空间分布式 stencil 三项 HIGH 已修（6 种 grid 对照
-  ≤5.94e-7，`pyqcu.test` native 多 rank 1/2/4/8 rank + Galerkin PASS）；
+- **正确性与门**：D1 空间分布式 stencil 三项 HIGH 与 D2 时间维分区压缩
+  hop 已修（含 `grid_t>1` 的 5 种 grid 对照 ≤5.60e-7，native 多 rank
+  t-grid 真残差 2.49–2.84e-7 PASS，Galerkin r2/r4 rc=0）；
   E1 多 rank 中间量 12 行 PASS（c64 2.9e-7–4.2e-7，c128 1e-16–6e-16）；
   E2 coarse-wide c64 DCU PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 /
   7.39e-7（门 1e-4）；F8 NUMA per-task cpuset 修复；F9 `--quick` 30/30 PASS；
   F2b CTest `abi_surface`/`shm_abi` 全 PASS；F3 docs/skills 审计 PASS。
-- 详细证据与当前未完成项（16 项，A2b/A4b/A5b/A6/B2b/B3b/B6/C1/C2/D2/E2b/
-  F1/F4/F5/F6/F7）见 `logs/v20261215.txt`。
+- 详细证据与当前未完成项（14 项，A2b/A4b/A5b/A6/B2b/B3b/B6/C1/C2/E2b/
+  F1/F4/F5/F6）见 `logs/v20261215.txt`。

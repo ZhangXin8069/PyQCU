@@ -92,6 +92,11 @@ identity 不一致时才重建。
 ## 并行与绑定
 
 - MPI 负责四维 rank 分解与 face/corner halo；rank 内只使用 OpenMP。
+  含 `grid_t>1` 的四维分解（时间维分区）：Legacy-MG 分布式 stencil 对
+  奇偶压缩时间 hop 保留原始压缩坐标 `floor_half(full_t±1)`，越界 `-1`/`Tf`
+  访问时间 ghost 槽（`grid_t==1` 时按 `Tf` 回卷，结果不变）；已用
+  1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 / 1,1,1,4 资产与 native MG
+  求解验证（`logs/v202612151532.txt`）。
 - `KUPL_OMP_THREADS` 显式指定正数时精确采用，不再向 2 的幂取整；未指定时
   将 OpenMP 最大值裁剪到进程初始 CPU affinity 大小。
 - `KUPL_NUMA_BIND=1` 按 sysfs cpulist 分配完整 NUMA-local CPU 子集，并尝试
@@ -460,9 +465,13 @@ MG `0.0379 s`（MG 慢 20%，非 2.93×）；32-rank 1e-6 回读 L24 `0.519831 s
 L32 `1.175139 s`（`2×2×2×4`）、`32³×12` `0.266999 s`（`4×2×2×2`），均
 `verify_status=0`、真残差约 `4.5e-07`。
 
-**旧分布式路径**：`StencilFrame` 的 push/pull slot 混叠、pull cell 索引、
-压缩时间 hop `±1`、3 维 corner 缺失均未修；生产禁用
-`KUPL_MG_STENCIL_FORCE_DISTRIBUTED=1`。
+**旧分布式路径（历史记录，已被 2026-12-15 D1/D2 修复取代）**：早期
+`StencilFrame` 的 push/pull slot 混叠、pull cell 索引、压缩时间 hop `±1`、
+3 维 corner 缺失问题已分别由 D1/D2 修复（`logs/v202612150310.txt`、
+`logs/v202612151532.txt`）。当前含 `grid_t>1` 的 1,1,1,2 / 2,1,1,2 /
+1,2,2,2 / 2,2,1,2 / 1,1,1,4 资产对照 1-rank 参考 worst rel ≤5.60e-7，
+native MG t-grid 真残差 2.49–2.84e-7 PASS，Galerkin r2/r4 rc=0，CTest
+`kupl_qcu_python_legacy_mg_t_only_2rank` 等 9/9 PASS。
 
 ## 鲲鹏 HBM 高性能配置（2026-11-12）
 

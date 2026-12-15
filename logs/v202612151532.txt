@@ -1,0 +1,75 @@
+# 2026-12-15 §7-D2：时间维分区奇偶压缩时间轴 stencil 修复与闭合
+
+## 0. 结论
+
+- **D2 已修复并验证**（`cpp/kupl/qcu/src/lattice_multigrid.cpp`）：
+  `build_local_stencil_distributed` 中 `dslash_at` / `dslash_core` 的时间维
+  压缩坐标 hop 原先把 `full_t ± 1` 按 `local_t = 2*Tf` 本地取模回卷，在
+  `grid_t > 1` 时跨 rank 时间边界错误地读回本 rank 的另一端时间片，而没有
+  落到时间 ghost 槽。现改为保留原始压缩坐标
+  `stencil_floor_half(full_t ± 1)`（越界值为 `-1` / `Tf`）：
+  - `grid_t > 1` 时 `StencilFrame::index` 将其映射到远端 halo 填充的
+    `t2=-1`/`Tf` ghost 槽；本地时间长度为偶数（`2*Tf`），ghost 交换按同一
+    field 槽复制，物理 parity 与全局时间偏移一致。
+  - `grid_t == 1` 时 `ghost[3]==0`，`StencilFrame::index` 对 `-1`/`Tf`
+    按 `Tf` 取模，与此前本地回卷逐位等价，不影响任何既有单时间分区结果。
+- **1-rank 参考资产对照全部闭合**（8³×16、c64、mg-grid 2 2 2 2、dof 12 2、
+  nv_iters=1、canon gauge；把分布式 rank slab 按 coordinate 拼回全局后与
+  1-rank 参考比较，worst relative error）：
+
+  | grid | ranks | lonv | hnn | hdg | sit |
+  |---|---|---:|---:|---:|---:|
+  | 1,1,1,2（修复前） | 2 | 2.706e-7 | 9.057e-1 | 8.889e-1 | 5.401e-4 |
+  | 1,1,1,2 | 2 | 2.706e-7 | 4.453e-7 | 3.809e-7 | 4.159e-7 |
+  | 2,1,1,2 | 4 | 2.706e-7 | 4.506e-7 | 3.796e-7 | 5.346e-7 |
+  | 1,2,2,2 | 8 | 2.181e-7 | 4.516e-7 | 3.707e-7 | 4.752e-7 |
+  | 2,2,1,2 | 8 | 2.177e-7 | 4.613e-7 | 3.209e-7 | 4.752e-7 |
+  | 1,1,1,4 | 4 | 2.709e-7 | 4.867e-7 | 5.602e-7 | 4.752e-7 |
+
+  最差项 5.602e-7，处于 c64 舍入/归约顺序误差量级。
+- **多 rank Galerkin 门**：`build_coarse_assets(validate_galerkin=True)` 在
+  grid 1,1,1,2（2 rank）与 2,1,1,2（4 rank）均 rc=0（内置 `< 2e-5` 门通过）。
+- **native Legacy-MG 解与独立真残差**（`python -m pyqcu.test --mode run
+  --native mg --backend kupl`，8³×16 c64 点源、mg-grid 2 2 2 2、dof 12 2，
+  每行 `--repeat 1 --warmup 1`）：
+
+  | grid | ranks | 结果 | 独立真残差 |
+  |---|---|---|---:|
+  | 1,1,1,2 | 2 | PASS | 2.842e-7 |
+  | 2,1,1,2 | 4 | PASS | 2.493e-7 |
+  | 2,2,1,2 | 8 | PASS | 2.517e-7 |
+
+  （报告中的 `rank_gather_reason=mpi4py unavailable` 仅表示不收集其它 rank 的
+  verdict 副本；独立真残差由分布式全 Wilson-Clover 重建+allreduce 算出，
+  `rank_outcomes` rank0 `converged=True`、`relative_residual` 同上。）
+- **CTest 相关子集 9/9 PASS**（21.18 s）：`kupl_qcu_mg_arithmetic`、
+  `kupl_qcu_abi_surface`、`kupl_qcu_python_shm_abi`、
+  `kupl_qcu_python_multigrid_1rank/2rank`、
+  `kupl_qcu_python_legacy_mg_1rank/2rank/4rank`、
+  `kupl_qcu_python_legacy_mg_t_only_2rank`。
+- 两个构建树均已重编译：`cpp/kupl/qcu/build`（默认 stable symlink 目标）与
+  `cpp/kupl/qcu/build-native`（`KUPL_ENABLE_NATIVE=ON`）均成功链接。
+
+## 1. 代码变更
+
+- `cpp/kupl/qcu/src/lattice_multigrid.cpp`：
+  - `dslash_at` 与 `dslash_core` 的时间维 `plus/minus` 由本地取模回卷改为
+    `stencil_floor_half(full_t ± 1)`；两处注释说明负坐标/越界坐标映射到
+    ghost 槽与 `grid_t==1` 的等价取模行为。
+- 本 log、任务书 `logs/v20261215.txt` 及文档/skills 同步状态。
+
+## 2. 资源与作业记录（队列已空）
+
+| 作业 | 用途 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---:|---:|
+| 75844931 | 修复前 t-grid 对照基准构建 | 2×2 | 4 | 00:00:52 |
+| 75845325 | 修复后 1,1,1,2 复测 | 2×2 | 4 | 00:00:08 |
+| 75845439 | 2,1,1,2 / 1,2,2,2 / 2,2,1,2 资产 | 4×2, 8×2 | 16 | 00:00:21 |
+| 75845948 | 1,1,1,4 资产 | 4×2 | 8 | 00:00:14 |
+| 75845556 | native MG t-grid 三行 | 2/4/8×2 | 16 | 00:01:08 |
+| 75845807 | t-grid Galerkin + CTest 9 项 | 2/4×2 | 8 | 00:00:37 |
+
+## 3. 门禁
+
+- `git diff --check`、`bash -n`（无脚本改动）、form 审计与 large-file gate
+  随提交前执行；docs/skills 审计随文档同步执行。

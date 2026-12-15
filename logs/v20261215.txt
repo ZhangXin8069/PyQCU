@@ -2,8 +2,8 @@
 
 > 本文件接替 `logs/v20261214.txt` 成为当前唯一任务书；旧任务书及
 > `logs/v202612150001..151416.txt` 为已完成项的历史证据链。执行纪律沿用根
-> `AGENTS.md`。本次整理已合并 D1/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
-> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 15 项）。
+> `AGENTS.md`。本次整理已合并 D1/D2/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
+> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 14 项）。
 
 ## 0. 任务主体与当前结论
 
@@ -26,7 +26,9 @@ atol/求解器配置下，KUPL 与 CUDA 的迭代数、独立真残差、解向�
   + `PYQCU_MG_FINE64=1` c64 fine mirror（含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
   回退 float 重算）。仍余 A2b/A4b/A5b/A6 细节（§7.0）。
 - **正确性/门禁**：D1 空间分布式 stencil 三项 HIGH 已闭合（6 种空间 grid
-  对照 ≤5.94e-7；native 多 rank 1/2/4/8 rank + Galerkin PASS）；
+  对照 ≤5.94e-7；native 多 rank 1/2/4/8 rank + Galerkin PASS）；D2 时间维分区
+  压缩时间 hop 已修复（5 种含 `grid_t>1` 网格对照 ≤5.60e-7；t-grid native MG
+  三行真残差 2.49–2.84e-7 PASS；Galerkin r2/r4 rc=0）；
   E1 多 rank 中间量 2/4 rank 12 行 PASS；E2 coarse-wide 固定输入 DCU c64
   PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 / 7.39e-7（门 1e-4）。
 - **工程门**：`python -m pyqcu.test --quick` **30/30 PASS**（177.96 s）；
@@ -92,8 +94,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   mu_pre 解码、MR alpha 守卫）与 FGMRES 门控/停机：`logs/v202612150001.txt`。
 - **B1/B4/B5** 同源 A/B 驱动、L24 同源测量与 **5.813×** 达标：
   `logs/v202612150002/150003/150310/150426.txt`。
-- **D1** 分布式 stencil 三项 HIGH：`logs/v202612150310.txt`；native 多 rank
-  1/2/4/8 rank + Galerkin 回归已解锁；D2 时间分区仍在 §7.0。
+- **D1/D2** 分布式 stencil 三项 HIGH 与时间维分区压缩 hop：
+  `logs/v202612150310.txt`、`logs/v202612151532.txt`；native 多 rank
+  1/2/4/8 rank + Galerkin 回归已解锁（含 t-grid）。
 - **E1/E2/E3/E3b** 多 rank 中间量、coarse-wide DCU 复跑、点源/随机源解向量门：
   `logs/v202612150438/150447/150450/151409.txt`。
 - **F2/F2b/F3/F8/F9** CTest 既有失败清零（failure_modes/abi_surface/shm_abi）、
@@ -120,12 +123,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、`1a80c7a9` E3、
   `5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、`75528120` F2b、
   `d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b。
-- 未完成项总数 **15**（唯一索引见 §7.0）：A2b、A4b、A5b、A6、B2b、B3b、
-  B6、C1、C2、D2、E2b、F1、F4、F5、F6。
+- 未完成项总数 **14**（唯一索引见 §7.0）：A2b、A4b、A5b、A6、B2b、B3b、
+  B6、C1、C2、E2b、F1、F4、F5、F6。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（deflate/
      restart/MR/CA-GCR/CGS2/nv_iters 对照）、A5b（弱预条件门控 A/B）、
-     A4b（实验开关/多 rank 刷新）、D2（时间分区 stencil）。
+     A4b（实验开关/多 rank 刷新）。
   2. 性能余项：B2b（L16 归约/halo/自适应 cap）、B3b（多级配置）、
      B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
      C2（L24/L32 setup 向 CUDA 看齐）。
@@ -151,7 +154,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（16 项汇总）
+### 7.0 当前全部未完成项（14 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
 2. **A4b** CUDA 实验开关 `PYQCU_MG_WARM_COARSE`、`PYQCU_MG_COARSE_JACOBI`
@@ -171,15 +174,13 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    为判据床）。
 9. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测）。
-10. **D2** 时间维分区 grid `1,1,1,2` 的奇偶压缩时间轴跨 rank halo
-    parity/field 坐标映射（lonv 已匹配，hnn/hdg 0.73–0.91、sit 5.4e-4）。
-11. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
+10. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
     首轮与本次只覆盖 c64）。
-12. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-13. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
+11. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+12. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
     （4.504），未定位。
-14. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-15. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+13. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+14. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
 ### 7.1 分项细节
 
@@ -191,8 +192,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
   回退（`df3ff023`），任何新改动须以 L16 8-rank 与真实 gauge Galerkin
   门为判据。build 缓存/尺寸见 `docs/kupl_kunpeng_guide.md`。
-- **D**：D1 空间缺陷已完成；D2 时间分区未完成（静态空间 grid 1/2/4/8 rank
-  回归与 Galerkin 已验证）。
+- **D**：D1 空间缺陷与 D2 时间维分区压缩 hop 均已完成
+  （`logs/v202612150310/151532.txt`：5 种含 `grid_t>1` 空间/时间/混合
+  grid 资产对照 ≤5.60e-7，Galerkin r2/r4 rc=0，native MG t-grid 三行
+  真残差 2.49–2.84e-7 PASS，CTest t_only_2rank 等 9/9 PASS）。
 - **E**：E1/E2/E3/E3b 已完成；E2b 未做。
 - **F**：F2/F2b/F3/F7/F8/F9 已完成（F7：tracked 模板均 source env.sh，
   `git ls-files '*.sbatch'` 为空；历史 ignored `.sbatch` 仅为 local 产物，
@@ -206,4 +209,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `150426.txt`（B5 5.813×）、`150438.txt`（E1）、`150447.txt`（E2）、
   `150450.txt`（E3 点源）、`150453.txt`（F3）、`151403.txt`（F8/F9）、
   `151407.txt`（F2b）、`151409.txt`（E3b 随机源）、`151411.txt`（t-only
-  负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）。
+  负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）、
+  `151532.txt`（D2 时间维分区修复与多 rank t-grid 验证）。

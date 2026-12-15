@@ -527,9 +527,13 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   2,1,1,1/2,2,2,1/4,1,2,1（四类资产 worst rel ≤5.94e-7），多 rank
   Galerkin r2/r4/r8 rc=0；`pyqcu.test --native mg` 多 rank 1/2/4/8 rank
   全 PASS（真残差 2.49–2.85e-7，`pyqcu/test/native.py` 已解锁多 rank
-  本地 shapes；multi-rank auto 跳过单文件 cache）。**余项 D2**：时间维
-  分区 grid 1,1,1,2 的奇偶压缩时间轴 parity/field halo 仍未实现
-  （lonv 匹配、hnn/hdg 失配）。
+  本地 shapes；multi-rank auto 跳过单文件 cache）。**D2 时间维分区已闭合
+  （2026-12-15，`logs/v202612151532.txt`）**：`dslash_at`/`dslash_core` 的
+  压缩时间 hop 改为保留原始坐标 `stencil_floor_half(full_t ± 1)`，越界
+  `-1`/`Tf` 落到时间 ghost 槽（`grid_t==1` 仍按 `Tf` 回卷等价）；5 种含
+  `grid_t>1` grid 资产对照 worst rel ≤5.60e-7，Galerkin r2/r4 rc=0，
+  native MG t-grid 三行真残差 2.49–2.84e-7 PASS，CTest t_only_2rank 等
+  9/9 PASS。
 - **L24 生产 MG 加速比达标（2026-12-15，`logs/v202612150426.txt`）**：
   同配置（c128 外层 + mixed c64 cache + fine64、nv3、pre0/post6/
   ctol1e9、atol5e-10、grid 2 2 2 1、8 rank×4 线程）KUPL

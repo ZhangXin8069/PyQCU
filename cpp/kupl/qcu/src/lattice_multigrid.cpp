@@ -2649,16 +2649,18 @@ void LatticeSet<Real>::build_local_stencil_distributed(
               // this site's full-time parity.  A naive +-1 on t2 is a
               // two-step hop for half of the sites (measured: the 62%
               // even-field difference against the serial builder).
+              // Keep the raw compressed coordinate: on a time-distributed
+              // grid full_t +- 1 outside [0, 2*Tf) lands on -1 or Tf, which
+              // the frame maps to the time ghost layer (exchanged from the
+              // neighbouring rank).  Wrapping locally here silently read the
+              // wrong time slice on grid_t > 1 (D2: hnn/hdg 0.73-0.91 off).
+              // On grid_t == 1 StencilFrame::index wraps -1/Tf modulo Tf, so
+              // the non-distributed result is unchanged.
               const int full_t =
                   2 * point[3] +
                   (((point[0] + point[1] + point[2]) & 1) ^ field);
-              const int local_t = 2 * Tf;
-              int moved = full_t + 1;
-              if (moved >= local_t) moved -= local_t;
-              plus[3] = moved / 2;
-              moved = full_t - 1;
-              if (moved < 0) moved += local_t;
-              minus[3] = moved / 2;
+              plus[3] = stencil_floor_half(full_t + 1);
+              minus[3] = stencil_floor_half(full_t - 1);
             } else {
               plus[dim] += 1;
               minus[dim] -= 1;
@@ -2738,17 +2740,14 @@ void LatticeSet<Real>::build_local_stencil_distributed(
             std::array<int, kDim> plus = point;
             std::array<int, kDim> minus = point;
             if (dim == 3) {
-              // Same full-time hop as dslash_at (parity-compressed time).
+              // Same full-time hop as dslash_at (parity-compressed time):
+              // raw compressed coordinate, -1/Tf address the time ghost
+              // layer on a time-distributed grid, modulo wrap on grid_t==1.
               const int full_t =
                   2 * point[3] +
                   (((point[0] + point[1] + point[2]) & 1) ^ field);
-              const int local_t = 2 * Tf;
-              int moved = full_t + 1;
-              if (moved >= local_t) moved -= local_t;
-              plus[3] = moved / 2;
-              moved = full_t - 1;
-              if (moved < 0) moved += local_t;
-              minus[3] = moved / 2;
+              plus[3] = stencil_floor_half(full_t + 1);
+              minus[3] = stencil_floor_half(full_t - 1);
             } else {
               plus[dim] += 1;
               minus[dim] -= 1;

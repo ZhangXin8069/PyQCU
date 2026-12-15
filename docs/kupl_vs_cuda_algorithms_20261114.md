@@ -1,6 +1,6 @@
 # KUPL-QCU 与 CUDA-QCU 算法差异（2026-11-14）
 
-> **2026-12-15 同步更新**：KUPL Legacy-MG 菜单/混合精度/fine64/block 阈值/性能与正确性门均已同步当前实现；当前执行任务书见 `logs/v20261215.txt`，证据见 `logs/v202612150001..1416.txt`。文中 2026-11-14 的旧菜单/阈值描述以本补注与第 6/9 节更新为准。
+> **2026-12-15 同步更新**：KUPL Legacy-MG 菜单/混合精度/fine64/block 阈值/性能与正确性门均已同步当前实现；当前执行任务书见 `logs/v20261215.txt`，证据见 `logs/v202612150001..1532.txt`。文中 2026-11-14 的旧菜单/阈值描述以本补注与第 6/9 节更新为准。D2 时间维分区压缩时间 hop 已修复，`grid_t>1` 的资产/求解/Galerkin 证据见 `logs/v202612151532.txt`。
 
 
 > 证据等级：B 级（源码逐行核对 + 既有跨后端数值门），未新增远端数值实验。
@@ -273,6 +273,10 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
 
 - Clover even/odd 项跨后端误差约 `4.9e-8`（`skills/pyqcu-cuda/SKILL.md:411-422`）。
 - Legacy `hnn/hdg/sit` 跨后端误差低于 `3e-7`（同上）。
+- KUPL 多 rank 分布式 stencil：D1 空间 6 种 grid 与 D2 时间/混合 grid
+  （1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 / 1,1,1,4）对 1-rank 参考
+  worst rel ≤5.60e-7，native MG t-grid 真残差 2.49–2.84e-7 PASS
+  （`logs/v202612150310.txt`、`logs/v202612151532.txt`）。
 - Strict public wrapper 与 raw ctypes ABI 同输入 L32 解相对差约 `8.3e-8`
   （`skills/pyqcu-kupl/SKILL.md:79-80`）。
 - 这些是**数值等价性**证据，不是性能等价性证据；两者的迭代数口径不同（§5.2），
