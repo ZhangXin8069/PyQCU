@@ -207,7 +207,9 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   0.475/0.476，stencil_total 9.886 → 6.525/6.548；stencil_seconds
   5.993 → 5.986/5.997 不变）；L8 四数据集逐位相同、transition 5/5、
   快速门 30/30 PASS；L32 PASS 127 it / 5.70–5.77e-10 / 8.88–8.89 s
-  （基线 128 it / 5.59e-10 / 8.994 s）。追加：`_lonv_block_view` 改返回
+  （基线 128 it / 5.59e-10 / 8.994 s）。追加：`qcu_gauge_to_kupl` 再改为
+  8 组空间棋盘切片直拷（逐位一致；L32 null 14.06 s、total 21.80 s，L8
+  四数据集逐位相同，`logs/v202612152206.txt` §13）。追加：`_lonv_block_view` 改返回
   strided view，消除 patch 写入/sendbuf 打包的双重块拷贝（L16 4-rank
   MPI 逐位单测与 L8 四数据集逐位相同），L32 lonv_exchange 2.07 →
   1.70 s、total_seconds **22.425 s（累计 −26.5%）**，L32 PASS

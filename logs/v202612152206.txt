@@ -252,3 +252,21 @@
 - 结论：节省仅 ~0.2 s（<1%）且破坏既有逐位资产基线；保持默认
   `PYQCU_MG_BLOCK_ORTHO=1`，不修改源码（仅记录为诊断开关）。
   资源：两作业均 COMPLETED；本批无代码/库变更（库仍 `4581e706…`）。
+
+## 13. `qcu_gauge_to_kupl` 棋盘切片实现细化（2026-12-16 00:0x）
+
+- 将 §1 的广播掩码 `np.copyto` 实现改为 8 组空间棋盘切片直拷（不构造
+  全尺寸掩码/全输出扫描），随机形状 c64/c128 与旧 `np.indices` 实现
+  **逐位一致**自测通过。
+- L8 c128 cache（作业 75867659，1×4 CPU/1 DCU，Elapsed 00:00:16）：
+  四数据集 `lonv/hnn/hdg/sit` **逐位相同**（maxabs 0.0）、独立求解
+  PASS / verify 0 / 真残差 9.5253944e-9。
+- L32 in-run（作业 75867661，4×4 CPU/4 DCU，Elapsed 00:01:01）：
+  PASS 127 it / 真残差 6.006e-10 / solve 8.826 s；
+  `null_vector_total_seconds=14.064 s`（§1/§10 基线 14.198–14.335 s），
+  `total_seconds=21.801 s`（当前最佳）；`stencil_seconds=5.483 s`、
+  `lonv_exchange_seconds=1.715 s`、`stencil_total_seconds=6.019 s`。
+- 资源：两作业均 COMPLETED；队列另有并发会话 c2-fast-cache。
+- 正式门：`test_mg_transition.py` **5 passed**（75867772，1×4 CPU/1 DCU，
+  Elapsed 00:00:49，37.36 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、197.93 s（75867767，1×4 CPU/1 DCU，Elapsed 00:03:24）。

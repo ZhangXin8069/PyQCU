@@ -68,22 +68,25 @@ def qcu_gauge_to_kupl(gauge: np.ndarray) -> np.ndarray:
         raise ValueError("KUPL gauge requires an even time extent")
     t2 = t // 2
     # Split time into consecutive pairs t = 2*t2 + r.  Parity p picks the
-    # r = ((x+y+z)&1) ^ p member of each pair; copying the two half-time
-    # views with a broadcast spatial checkerboard mask is several times
-    # faster than building four full np.indices gather arrays and fancy
-    # indexing the last four axes (bitwise identical).
+    # r = ((x+y+z)&1) ^ p member of each pair; copying the 8 spatial
+    # checkerboard slices of the two half-time views is bitwise identical to
+    # the np.indices gather and avoids full-output mask scans.
     paired = array.reshape(3, 3, 4, x, y, z, t2, 2)
-    even = paired[..., 0]
-    odd = paired[..., 1]
-    xs = np.arange(x, dtype=np.int64)[:, None, None]
-    ys = np.arange(y, dtype=np.int64)[None, :, None]
-    zs = np.arange(z, dtype=np.int64)[None, None, :]
-    board = (((xs + ys + zs) & 1) != 0).reshape(1, 1, 1, x, y, z, 1)
     output = np.empty((2, 3, 3, 4, x, y, z, t2), dtype=array.dtype)
-    np.copyto(output[0], even)
-    np.copyto(output[0], odd, where=board)
-    np.copyto(output[1], odd)
-    np.copyto(output[1], even, where=board)
+    for xp in (0, 1):
+        for yp in (0, 1):
+            for zp in (0, 1):
+                parity = (xp + yp + zp) & 1
+                spatial = (
+                    slice(None), slice(None), slice(None),
+                    slice(xp, None, 2), slice(yp, None, 2),
+                    slice(zp, None, 2), slice(None))
+                if parity == 0:
+                    output[0][spatial] = paired[spatial + (0,)]
+                    output[1][spatial] = paired[spatial + (1,)]
+                else:
+                    output[0][spatial] = paired[spatial + (1,)]
+                    output[1][spatial] = paired[spatial + (0,)]
     return output
 
 
