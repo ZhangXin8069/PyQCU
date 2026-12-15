@@ -650,3 +650,36 @@
     于随机初值基线。**零初值路线关闭**，源码 `multigrid.cu` 已回退、
     库恢复基线 `f7a757ca…`（`data/build` 与 `cpp/cuda/qcu` 同为该哈希）、
     队列空。
+
+## 37. 正结果：tagged stencil dslash1 与 even-site Clover inverse 融合（2026-12-16 05:3x）
+
+- 改动：`launch_multigrid_build_stencil_local` 的 tagged 循环中，原先每个
+  (probe, run) 先 `wilson_dslash<T,false,phase>` 写 `even_dslash`，再
+  `multigrid_local_onsite_inverse<T,clover6>` 乘 `clover_even_inv` 写
+  `even_inverse`；现改用已有的融合模板
+  `wilson_dslash<T,true,phase>`（`ApplyClover` + `block_diagonal=clover6`）
+  直接写 `even_inverse`，删掉独立的 inverse 相位与一次字段写回/读入
+  （每次调用约 84 MB 流量 × 528 = 44 GB）。clover 矩阵索引
+  `(row*12+col)*sites+site` 与行列求和顺序和 inverse 核一致；为 A/B
+  保留 `PYQCU_MG_STENCIL_NO_FUSE_INVERSE=1` 回退（未设置时默认融合）。
+- 构建：候选库 `922d18ee…`（仅 multigrid.cu 增量编译；库已 stage 到
+  data/build/cuda-qcu-dcu、cpp/cuda/qcu、pyqcu/cuda 三处）。
+- 正确性：
+  - L8 c128 tagged cache 重建，融合与显式回退两条路径的 lonv/hnn/hdg/sit
+    与基线 `f4_final_cache.h5` **全部逐位相同**（maxabs 0.0）；独立求解
+    融合 PASS / verify 0 / 残差 9.5253944e-9（75878031，1×4 CPU/1 DCU，
+    Elapsed 00:00:33）。
+  - `test_mg_transition.py` 5 passed；`python -m pyqcu.test --quick`
+    30/30 PASS、0 skip/fail/error、110.78 s（75878117，1×4 CPU/1 DCU，
+    Elapsed 00:02:13）。
+- L32 in-run（75878059，4 task×4 CPU/4 DCU，Elapsed 00:02:50）：
+  - fuse：PASS 127 it / 6.207e-10 / solve 8.961 s，null 14.190 s，
+    stencil **4.497 s**（fill 0.252 / dslash1 1.029（含 inverse）/
+    inverse 0 / dslash2 0.727 / subtract 0.958 / contract 1.401），
+    stencil_total 4.745 s，proc total 19.760 s。
+  - nofuse（env 回退）：PASS 128 it / 5.476e-10 / solve 9.043 s，
+    null 14.034 s，stencil 4.769 s（dslash1 0.726 + inverse 0.566），
+    stencil_total 5.020 s，proc total 19.871 s。
+  - 融合使 stencil 相位 −0.272 s（−5.7%；dslash1+inverse 1.292→1.029 s），
+    stencil_total −0.275 s；总墙钟受 null 样本波动（14.19 vs 14.03）影响
+    为 19.760 vs 19.871 s。

@@ -281,6 +281,13 @@
 > 远慢于随机初值基线（14.0 s / 129 it / 5.605e-10）。L8 两模式均 PASS
 > （9.5276e-9 / 9.5254e-9，基旋转 maxabs lonv 2.688e-3）。路线关闭，
 > 库恢复 `f7a757ca…`。
+> **2026-12-16 05:3x 正结果：tagged stencil dslash1+inverse 融合**
+> （提交 `7386aed9`，库 `922d18ee…`，§37）：改用
+> `wilson_dslash<T,true,phase>` 直接写 `even_inverse`；L8 四数据集与
+> 基线逐位相同、transition 5/5、快速门 30/30 PASS；L32 stencil
+> **4.769→4.497 s（−5.7%）**、stencil_total 5.020→4.745 s，
+> PASS 127 it / 6.207e-10 / solve 8.961 s；`PYQCU_MG_STENCIL_NO_FUSE_INVERSE=1`
+> 保留回退。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

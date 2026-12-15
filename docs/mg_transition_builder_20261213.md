@@ -189,6 +189,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（tagged stencil dslash1+inverse 融合，`logs/v202612152206.txt` §37）**：
+  `launch_multigrid_build_stencil_local` 的 dslash1 改用已有融合模板
+  `wilson_dslash<T,true,phase>`（`ApplyClover` + `block_diagonal=clover6`）
+  直接写 `even_inverse`，删除独立 inverse 相位与字段往返；L8 四数据集与
+  基线**逐位相同**，transition 5/5、快速门 30/30 PASS。L32 in-run
+  stencil **4.769→4.497 s（−5.7%；dslash1+inverse 1.292→1.029 s）**、
+  stencil_total 5.020→4.745 s，PASS 127 it / 6.207e-10 / solve 8.961 s；
+  `PYQCU_MG_STENCIL_NO_FUSE_INVERSE=1` 保留回退（库 `922d18ee…`）。
 - **2026-12-16 负结果（null 内层零初值，已回退）**：
   `launch_multigrid_build_null_vectors` 的内层 Schur 求解由随机 x0 改为
   零初值后，L32 `--nv-solve-atol 2e-1` 使 null 14.027→6.984 s、total
