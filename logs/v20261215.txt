@@ -226,6 +226,26 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 > wall 相当。RNG uniform 对齐实验 53 it/26.846 s 未恢复 inverse 49 it，
 > 已回退（取消 L32 uniform 重建作业节约资源）。未完成项 **3 → 2**
 > （F1、F6）。
+>
+> **2026-12-16 03:30 等待间隙进行中：AC9R 满血 QUDA（参考昆山技能）**：
+> 参考 `skills/pyqcu-env-kunshan/{SKILL.md,references/quda-dcu-full-build.md}`，
+> 按 Kunshan 满血共享库配置重建 AC9R QUDA：源码 `~/quda-build/quda-src-full`
+> （af7e15080 + 3 个 Kunshan 补丁），配置 gfx906/HIP/DTK 25.04.2、
+> `QUDA_MAX_KERNEL_ARG_SIZE=0`、`QUDA_PRECISION=14`、
+> Wilson/Clover/Staggered/Laplace/Covdev ON、DomainWall/Twisted OFF、
+> MG nvec `6,24,32`、MRHS16/MAX_MULTI_RHS16/MAX_MULTI_BLAS_N4、
+> MILC/QDP ON、Eigen 3.4.0、native FFT/LAPACK、tests ON、无
+> `GPU_MULTIGRID_DOUBLE`。登录节点后台构建
+> `~/quda-build/build-quda-full.sh`（`QUDA_BUILD_JOBS=2`；首轮 `-j8`
+> 因个人 cgroup 4 GB OOM kill，改 `-j2`），build/install
+> `~/quda-build/quda-build-full` / `quda-install-full`；03:30 约
+> 53%（180/344 `.cu.o`）。完成后：校验 `libquda.so` 指纹/字符串；
+> 用 `~/quda-build/build-pyquda-ext-full.sh` 重建 PyQUDA 扩展到独立
+> `~/quda-build/pyquda-full-site`（不覆盖旧环境）；以 stab75 Kunshan
+> 实测为参考做 DCU 冒烟/对照。另：`origin/main` 已合并
+> `4bb28277`（合并 `86e1b304`，I31 更正：CUDA standalone G40 Clover
+> BiCGStab 混合精度仅单 rank，`run_mixed()` 是 Legacy-MG 混合层级，
+> 非 Clover BiCGStab）；早先 `92d5f54a` 已合并。
 
 > **2026-12-15 19:28 更新**：**B2b 已按评估关闭**：L16 当前 zero-word
 > total 2.392 s 中 coarse_apply 仅 0.103 s（fine_apply 1.737 s 主导）；
