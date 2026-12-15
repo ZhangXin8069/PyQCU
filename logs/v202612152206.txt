@@ -320,3 +320,15 @@
   33,792 B，2 blocks/SM = 67.6 KB 超过 64 KB 可能降为 1 block/SM，
   存在 L24 回退风险；收益仅 0.03 s，不值得复杂性/风险。源码与库已回退
   至 contract-unroll 基线 `59ea4e8c…`。
+
+## 17. 中性：subtract tile 编译期常量（已回退，2026-12-16 00:4x）
+
+- 将 subtract batched kernel 的 `tile` 固定为编译期 4（launcher 的
+  subtract_examples ≤16 使 shared ≤21.5 KB，tile 永不收缩），期望消除
+  staging/compute 循环的 runtime 除法与取模。
+- L8 cache 四数据集**逐位相同**、求解 PASS（75870360，1×4 CPU，
+  Elapsed 00:00:37）；L32（75870362，4×4 CPU/4 DCU，Elapsed 00:02:16，
+  库 `57277369…`）PASS 127 it / 5.631e-10 / 8.913 s；
+  subtract 0.953–0.964 s（基线 chunk4 0.945–0.959 s，噪声内）、
+  contract 1.400–1.403 s。编译器已对常量 tile 做等价优化，无收益；
+  源码与库已回退至 contract-unroll/chunk4 基线 `59ea4e8c…`。
