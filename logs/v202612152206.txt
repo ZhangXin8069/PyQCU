@@ -818,3 +818,28 @@
 - 附：本批前段临时目录累积到 99 G 导致两个作业写输入时 ENOSPC
   （75878842/75878866，未改动求解结果）；已删除我们旧 L32 测试的
   `work/` 拷贝（99→39 G）并重跑，日志/报告保留。
+
+## 44. 正结果：null builder 跨内层求解缓存随机初值（2026-12-16 08:0x）
+
+- 改动：48 次内层 `applyCloverBistabCgQcu` 每次都以固定 `give_random_vals`
+  （seed 23333，同一 `set->gridDim/blockDim`）生成同一个随机 `x_o`。现
+  `launch_multigrid_build_null_vectors` 在 `!a_basis` 时只生成/保存一次
+  `cached_x0`（按 `gridDim*blockDim*12` 复元素分配），设置
+  `_MG_USE_INIT_GUESS_=1`，并在每次 `applyCloverBistabCgQcu` 前把
+  `cached_x0` D2D 拷入 `full_solution` 奇半；退出时释放并恢复控制。
+  A-basis 路径保持原逻辑。x0 数值与旧路径逐位一致。
+- 正确性：L8 c128 cache 重建（75879167，1×4 CPU/1 DCU，Elapsed 00:00:18）
+  PASS / verify 0 / 残差 9.5253944e-9；`lonv` 逐位相同，`hnn/hdg/sit`
+  maxabs 6.47e-12 / 9.37e-12 / 2.22e-12（与 pair3 基线相同，即与当前基线
+  逐位一致）。
+- L32 in-run（75879184，4 task×4 CPU/4 DCU，Elapsed 00:01:57，库
+  `ab2c7c2a…`）两样本：
+  - a：PASS 128 it / 5.479e-10 / solve 8.945 s、null **13.450 s**、
+    stencil 4.354 s、stencil_total 4.620 s、total **18.825 s**。
+  - b：PASS 127 it / 6.325e-10 / solve 8.897 s、null **13.485 s**、
+    stencil 4.348 s、stencil_total 4.640 s、total **18.871 s**。
+  - 对比 pair3 基线 null 13.657/13.669 s、total 19.034/19.056 s，
+    null 降约 0.2 s；相对 30.491 s 基线累计 **−38.3%～−38.1%**。
+- 门：`test_mg_transition.py` 5 passed；`python -m pyqcu.test --quick`
+  30/30 PASS、0 skip/fail/error、111.21 s（75879259，1×4 CPU/1 DCU，
+  Elapsed 00:02:12）。

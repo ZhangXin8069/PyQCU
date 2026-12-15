@@ -189,6 +189,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（null builder 缓存随机初值，`logs/v202612152206.txt` §44）**：
+  48 次内层求解原本各自以固定 seed 23333 重生成同一个随机 `x_o`；现
+  `!a_basis` 只生成一次 `cached_x0`，设 `_MG_USE_INIT_GUESS_=1` 并在每次
+  求解前 D2D 拷入 `full_solution` 奇半（数值逐位相同，A-basis 不变）。
+  L8 四数据集与 pair3 基线逐位一致；L32 PASS 128/127 it / 5.48–6.32e-10 /
+  solve 8.95–8.90 s、null 13.66 → **13.45–13.49 s**、total
+  **18.83–18.87 s（累计 −38.3%～−38.1%）**；transition 5/5、快速门
+  30/30 PASS；库 `ab2c7c2a…`。
 - **2026-12-16 正结果（多 rank BiCGStab 点积成对归约，`logs/v202612152206.txt` §43）**：
   `_run_distributed_c128` 将 rho+norm2 与 ts+tt 各合并为一次 host 往返 +
   count=4 Allreduce（5→3 次）；采用 cuBLAS 本地点积保持操作数/顺序，
