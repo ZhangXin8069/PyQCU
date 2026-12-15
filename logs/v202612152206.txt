@@ -754,3 +754,19 @@
   stencil 4.369/4.362 s、stencil_total 4.615/4.612 s。
 - 结论：contract 瓶颈不在整数解码（编译器已部分外提或受 barrier/带宽限制），
   源码已回退至 `41466b6a`（库恢复 `4f553da2…`）。
+
+## 41. 中性：subtract batched 的 tile4 位运算与 6/12 列展开（已回退，2026-12-16 06:5x）
+
+- 候选：`multigrid_local_onsite_subtract_batched` 增加 `Tile4` 模板
+  参数（`subtract_tile==4` 时用 `idx&3`/`idx>>2` 替代动态除模），并把
+  BlockDiagonal 的 6 列 / 通用 12 列累加循环 `#pragma unroll`（算术
+  顺序不变）。
+- L8：PASS / verify 0 / 残差 9.5253944e-9，四数据集与填充优化基线一致
+  （maxabs 6.47e-12 / 9.37e-12 / 2.22e-12；75878576，1×4 CPU/1 DCU，
+  Elapsed 00:00:41）。
+- L32（75878590，4 task×4 CPU/4 DCU，Elapsed 00:02:05，库 `28bd605d…`）：
+  PASS 129/128 it / 5.727e-10 / 5.717e-10 / solve 9.093/9.024 s，
+  subtract **0.952 / 0.963 s** vs 基线 0.959/0.946 s（中性），stencil
+  4.374/4.362 s、stencil_total 4.623/4.610 s。
+- 结论：subtract 瓶颈不在动态除模或列循环控制（已是共享内存/算力受限），
+  源码回退至 `41466b6a`（库恢复 `4f553da2…`）。
