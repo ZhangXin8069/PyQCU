@@ -1,0 +1,60 @@
+# 2026-12-15 C1 续作：L24 reuse-lonv 裁剪验证（stencil 285.6 s）
+
+## 0. 结论
+
+- 在 clean-MPI native 库 `cpp/kupl/qcu/build-native/libqcu.so`
+  （sha256 `84647ef8…`）上，用 `--reuse-lonv` 固定
+  `$CLAUDE_JOB_DIR/tmp/l24_nv3_tol5e2_cache.h5` 的 nv3 null vectors，
+  对 L24 生产形状（24³×64、c64、dof 12 20、mg-grid 4 4 4 4、
+  grid 2 2 2 1、mass −0.277、csw 1.160920226、boundary-phase 1 1 1 −1）
+  重跑 ranked-cache 导出与求解：
+  - **PASS**，`verify_status=0`，独立真残差 **7.002285e-07**（atol 1e-6），
+    solve wall **24.879 s**，`patch_galerkin_error=1.333746e-06`；
+  - `builder_seconds=321.575 s`，其中 null=0（复用），
+    **stencil_seconds=285.601 s**（gauge_patch 4.179 s /
+    lonv_patch 0.995 s / lonv_publish 0.292 s / write 0.317 s）；
+  - 历史基线 L24 nv3 cache（`l24_nv3_tol5e2_cache.json`，旧库、
+    独立 lonv）`null=731.673 s / stencil=848.192 s / setup=1585.95 s`；
+    裁剪后 stencil **848.192 → 285.601 s（2.97×，−66.3%）**；
+    若 null 不变，完整 setup 估算约 1017 s（vs 1586 s，1.56×）；
+    **null 阶段尚未在最终库重跑，C2 仍保持未完成**。
+- **与历史缓存的资产对照**（同一份复用的 lonv，与旧库 01:39 生成的
+  `l24_nv3_tol5e2_cache.d/rank_*.h5` 比较）：8 个 rank 的
+  `lonv` 逐位相同；`hnn/hdg/sit` 存在 c64 舍入级差异：
+  `max_rel(hnn) ≤ 3.31e-7`、`max_rel(hdg) ≤ 2.99e-7`、
+  `max_rel(sit) ≤ 5.30e-7`（max_abs hnn ≤3.0e-8、sit ≤3.0e-7），
+  与旧缓存由更早库版本（早于 C1/后续修复）生成一致；L16 同源码
+  同 lonv 的 base vs 裁剪候选已证明 8 rank 全部资产逐位相同
+  （`logs/v202612152044.txt`），本 L24 点不宣称逐位。
+- 资源：作业 75863218，1 节点 / 8 task × 4 CPU = 32 CPU，Elapsed
+  **00:06:02**，COMPLETED；登录节点无重负载；队列无本批残留。
+
+## 1. 命令
+
+```bash
+srun --gres=none --mpi=pmix --distribution=block:block \
+  --cpu-bind=cores --mem-bind=local -n 8 \
+  env OMP_NUM_THREADS=4 KUPL_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
+      PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/build-native/libqcu.so \
+      KUPL_MG_NV_MAX_ITER=500 \
+  python pyqcu/testing/simple/kupl_multigrid.py \
+    --lat 24 24 24 64 --mass -0.277 --csw 1.160920226 --seed 42 \
+    --boundary-phase 1 1 1 -1 --grid 2 2 2 1 --levels 2 \
+    --mg-grid 4 4 4 4 --dof 12 20 --nv-iters 3 --nv-tol 0.05 \
+    --dtype c64 --atol 1.0e-6 --max-iter 1000 --outer default \
+    --gauge data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5 \
+    --source data/l24-prod/source_random_seed42_L24_c128.h5 \
+    --reuse-lonv $CLAUDE_JOB_DIR/tmp/l24_nv3_tol5e2_cache.h5 \
+    --write-coarse-cache $CLAUDE_JOB_DIR/tmp/clip_test/l24_reuse.h5 \
+    --report $CLAUDE_JOB_DIR/tmp/clip_test/l24_reuse_report.json \
+    --output $CLAUDE_JOB_DIR/tmp/clip_test/l24_reuse_sol.h5
+```
+
+## 2. 作业与资源
+
+| 作业 | 任务 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75863218 | L24 reuse-lonv 裁剪验证 | stencil 285.601s；res 7.002e-7；PASS | 8×4 | 32 | 00:06:02 |
+
+产物：`$CLAUDE_JOB_DIR/tmp/clip_test/l24_reuse.{h5,json,log,d/,_report.json,_sol.h5}`；
+脚本 `$CLAUDE_JOB_DIR/tmp/c1_clip_l24_validate.sbatch`。

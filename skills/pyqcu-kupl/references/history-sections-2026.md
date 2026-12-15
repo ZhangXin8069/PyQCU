@@ -621,4 +621,7 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   （−56.2%）、builder 141.200→64.191 s，`--reuse-lonv` 固定 basis 后
   8 rank `lonv/hnn/hdg/sit` 逐位相同；相对原始 HEAD 212.958 s
   **4.43×**。clean MPI conda 重编库 sha256 `84647ef8…`，CTest 子集
-  7/7 PASS；L24/L32 setup 复测仍归 C2 未闭合。
+  7/7 PASS；L24 reuse-lonv 验证（`logs/v202612152057.txt`）stencil
+  848.192→285.601 s（2.97×）、solve PASS、真残差 7.002e-7，资产对
+  旧库缓存 max_rel ≤5.3e-7（c64 舍入级）；L24/L32 完整 setup 复测
+  仍归 C2 未闭合。

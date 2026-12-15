@@ -303,7 +303,10 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   L16 8-rank real gauge stencil **109.711 → 48.090 s（−56.2%）**、builder
   141.200 → 64.191 s，8 个 rank 的 `lonv/hnn/hdg/sit` 逐位相同；
   原始 HEAD 212.958 s → 48.090 s（**4.43×**）。clean MPI conda 库
-  `84647ef8…` 上 CTest 子集 7/7 PASS。
+  `84647ef8…` 上 CTest 子集 7/7 PASS。L24 reuse-lonv 验证
+  （`logs/v202612152057.txt`）stencil 848.192 → 285.601 s（2.97×）、
+  solve 24.879 s / 真残差 7.002e-7 PASS；相对旧库历史缓存资产 max_rel
+  ≤5.3e-7（c64 舍入级，未宣称逐位）。
 - Strict public wrapper 与 raw ctypes ABI 同输入 L32 解相对差约 `8.3e-8`
   （`skills/pyqcu-kupl/SKILL.md:79-80`）。
 - 这些是**数值等价性**证据，不是性能等价性证据；两者的迭代数口径不同（§5.2），

@@ -212,7 +212,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    已完成；t-only 负结果 29.659 s vs 23.315 s）。
 4. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测；C1 续作裁剪后 L16 stencil
-   4.44×（`logs/v202612152044.txt`），L24/L32 setup 待最终库重测）。
+   4.43×（`logs/v202612152044.txt`），L24 reuse-lonv stencil
+   848.192→285.601 s（2.97×，`logs/v202612152057.txt`），L24/L32 完整
+   setup/null 复测待最终库重测）。
 5. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
 6. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
    已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
@@ -248,9 +250,13 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 > `stencil=48.090 s`（−56.2%）、builder `64.191 s`（初版仓内库 47.979 s），
 > `--reuse-lonv` 固定 basis 后 8 rank 资产逐位相同，Galerkin
 > `1.364975e-6`、solve PASS；相对原始 HEAD `212.958 s` **4.43×**。
-> clean MPI conda 重编库 `84647ef8…`，CTest 子集 7/7 PASS。C2 仍开放
-> （L24/L32 setup 待重测）；F5 L32 c64 nv3 缓存构建作业 75861169
-> 运行中（lonv 已发布，stencil 阶段）。未完成项仍 **7**。
+> clean MPI conda 重编库 `84647ef8…`，CTest 子集 7/7 PASS。
+> 随后 L24 reuse-lonv 验证（75863218，`logs/v202612152057.txt`）：
+> stencil **848.192 → 285.601 s（2.97×）**、solve 24.879 s /
+> 真残差 7.002e-7 / Galerkin 1.334e-6 PASS；对旧库缓存资产 max_rel
+> ≤5.3e-7（c64 舍入级，非同库逐位；L16 同库已证逐位）。C2 仍开放
+> （L24/L32 完整 setup/null 待重测）；F5 L32 c64 nv3 缓存构建作业
+> 75861169 运行中（lonv 已发布，stencil 阶段）。未完成项仍 **7**。
 
 ### 7.1 分项细节
 
@@ -282,7 +288,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   投影复用窗口、even 清零缩到壳层，L16 同库 stencil 109.711 → 48.090 s
   （−56.2%）、builder 141.200 → 64.191 s，8 rank 资产逐位相同；相对
   原始 HEAD 总 **4.43×**，clean conda-MPI 库 `84647ef8…` CTest 7/7。
-  **C2 仍未闭合**（L24/L32 setup 待最终库重测）。stencil builder 投影
+  L24 reuse-lonv（`logs/v202612152057.txt`）stencil 848.192→285.601 s
+  （2.97×）、solve PASS。**C2 仍未闭合**（L24/L32 完整 setup/null 待
+  最终库重测）。stencil builder 投影
   E 折叠之前已在 L16 8-rank 回退（`df3ff023`），任何新改动须以 L16
   8-rank 与真实 gauge Galerkin 门为判据。build 缓存/尺寸见
   `docs/kupl_kunpeng_guide.md`。
@@ -326,4 +334,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151916.txt`（B6 闭合：分布式面 face-block dslash 内核 + L24 A/B + CTest）、
   `151928.txt`（B2b 评估：L16 profile/自适应 cap/归约融合/block 阈值候选）、
   `152026.txt`（C1：serial stencil step2 跳过非中心块零 onsite）、
-  `152044.txt`（C1 续作：支撑窗口裁剪 + even 壳层清零，4.44×）。
+  `152044.txt`（C1 续作：支撑窗口裁剪 + even 壳层清零，4.43×）、
+  `152057.txt`（L24 reuse-lonv 裁剪：stencil 848.192→285.601 s）。
