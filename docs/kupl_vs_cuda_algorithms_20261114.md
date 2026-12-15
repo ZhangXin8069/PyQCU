@@ -307,6 +307,14 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   （`logs/v202612152057.txt`）stencil 848.192 → 285.601 s（2.97×）、
   solve 24.879 s / 真残差 7.002e-7 PASS；相对旧库历史缓存资产 max_rel
   ≤5.3e-7（c64 舍入级，未宣称逐位）。
+- KUPL L32 多节点生产行（F5，`logs/v202612152156.txt`）：自建 L32
+  c64 nv3 KUPL cache（setup 4100.896 s，null 2373.125 s + stencil
+  1698.842 s，Galerkin 1.3309e-6），2 节点 / 8 task × 4 CPU、grid
+  2 2 2 1、c128 + mixed c64 + fine64、atol 5e-10、pre0/post6/ctol1e9、
+  随机源 seed42：两样本 3.132959/3.133020e-10、58 外层、
+  105.900/103.085 s、verify_status=0 PASS。source_eig 在同配置因
+  停机目标（奇数 RHS 范数/全源范数=1.266）残留 5.68–6.25e-10 FAIL；
+  随机源 ratio=0.807 使目标更紧并稳定通过。
 - Strict public wrapper 与 raw ctypes ABI 同输入 L32 解相对差约 `8.3e-8`
   （`skills/pyqcu-kupl/SKILL.md:79-80`）。
 - 这些是**数值等价性**证据，不是性能等价性证据；两者的迭代数口径不同（§5.2），

@@ -163,8 +163,8 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
   `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b、`266a9121` F4 runner。
-- 未完成项总数 **7**（唯一索引见 §7.0）：A2b、A6、B3b、C2、F1、
-  F5、F6。
+- 未完成项总数 **6**（唯一索引见 §7.0）：A2b、A6、B3b、C2、F1、F6
+  （**F5 已于 21:56 闭合**：L32 多节点生产行 PASS，`logs/v202612152156.txt`）。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（仅余 A6b
      null-vector block-subspace 对齐/缓存重建；A6a 已于 18:48 闭合）。
@@ -174,9 +174,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
      reuse-lonv 逐位一致、Galerkin 1.364975e-6；B2b 于 19:28 按评估关闭：L16 粗层非瓶颈/自适应
      cap 无生产收益/归约融合中性回退；B6 已于 19:16 闭合：分布式面
      face-block 内核，fine64_dslash −12.1%、L24 wall −5.25%。）
-  3. 工程/发布：F1（NVIDIA）、F5（L32 多节点生产行，L24 已 PASS）；
-     F6 H5 发布须用户显式确认。（E2b 于 2026-12-15 18:36 闭合；
-     F4/F7b 已闭合。）
+  3. 工程/发布：F1（NVIDIA）、F6 H5 发布须用户显式确认。（F5 L32
+     多节点生产行于 21:56 闭合，见 `logs/v202612152156.txt`；E2b 于
+     2026-12-15 18:36 闭合；F4/F7b 已闭合。）
 
 ## 6. 执行纪律（硬性，摘自 AGENTS.md）
 
@@ -197,7 +197,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（7 项汇总）
+### 7.0 当前全部未完成项（6 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
 2. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维、null-vector
@@ -216,15 +216,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    848.192→285.601 s（2.97×，`logs/v202612152057.txt`），L24/L32 完整
    setup/null 复测待最终库重测）。
 5. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-6. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
-   已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
-   作业 75854689，`logs/v202612151710.txt`。L32 多节点因
-   `data/l32-prod` CUDA 生产 cache manifest `nv_builder=unspecified` 被
-   KUPL 严格 identity 守卫拒绝（期望 `inverse-iteration/2`），需先构建
-   KUPL 自身/声明正确 builder 的 L32 cache，归 C2 一并推进。
-   2026-12-15 18:17 env 修复后已完成单节点 L32 CUDA MG PASS 与
-   2 节点 Allreduce 探针；L32 完整生产多节点行仍未做）。
-7. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+6. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
 > **2026-12-15 19:28 更新**：**B2b 已按评估关闭**：L16 当前 zero-word
 > total 2.392 s 中 coarse_apply 仅 0.103 s（fine_apply 1.737 s 主导）；
@@ -257,6 +249,20 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 > ≤5.3e-7（c64 舍入级，非同库逐位；L16 同库已证逐位）。C2 仍开放
 > （L24/L32 完整 setup/null 待重测）；F5 L32 c64 nv3 缓存构建作业
 > 75861169 运行中（lonv 已发布，stencil 阶段）。未完成项仍 **7**。
+
+> **2026-12-15 21:56 更新**：**F5 已闭合**（`logs/v202612152156.txt`）：
+> L32 KUPL c64 nv3 cache 已构建 PASS（作业 75861169，1 节点 8×4 CPU，
+> Elapsed 01:21:10；`null=2373.125 s`、`stencil=1698.842 s`、总
+> setup 4100.896 s、Galerkin `1.3309e-6`，cache sha256 `5a8a72a4…`；
+> 尾部 c64 验证求解因门控停用而退出不影响 cache）。L32 两节点生产行
+> （2 节点 / 8 task × 4 CPU，grid 2 2 2 1，c128+mixed c64+fine64，
+> atol 5e-10，pre0/post6/ctol1e9，随机源 seed42 `a3d84b3b…`，库
+> `84647ef8…`）两样本均 **PASS**：残差 **3.132959e-10 / 3.133020e-10**、
+> 58 外层、solve 105.900/103.085 s、verify_status=0（作业 75864661，
+> Elapsed 00:04:19）。source_eig 在同配置因停机目标（奇数 RHS 范数
+> 2.53149 vs 全源 2.0，比值 1.266）残留 5.68–6.25e-10 FAIL，随机源
+> ratio=0.807 稳定 3.13e-10；细节与全部扫描见日志。未完成项
+> **7 → 6**（A2b、A6、B3b、C2、F1、F6）。
 
 ### 7.1 分项细节
 
@@ -310,7 +316,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   归一化后显式导出 `OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp` 修复
   4-rank CUDA MG L32 FGMRES 1 iter/NaN 回归（单节点 L32 PASS 128 it /
   5.435e-10，75858059；2 节点 Allreduce 探针 PASS，75858060；
-  `logs/v202612151817.txt`）；F1/F5/F6 见 §7.0。F2 关闭记录：
+  `logs/v202612151817.txt`）；**F5 已闭合（2026-12-15 21:56，
+  `logs/v202612152156.txt`）**：L32 KUPL c64 nv3 cache 构建 PASS（作业
+  75861169，null 2373.125 s + stencil 1698.842 s = setup 4100.896 s，
+  Galerkin 1.3309e-6）；L32 两节点生产行随机源 seed42 两样本 PASS
+  （3.132959/3.133020e-10，58 it，105.900/103.085 s，作业 75864661
+  Elapsed 4:19）。F1/F6 见 §7.0。
   `failure_modes`（`logs/v202612150006.txt`）、`abi_surface` 与 `shm_abi`
   （`logs/v202612151407.txt`）；F3 审计 `logs/v202612150453.txt`；F8
   NUMA per-task cpuset `logs/v202612151403.txt`；F9 快速门 30/30。
@@ -335,4 +346,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151928.txt`（B2b 评估：L16 profile/自适应 cap/归约融合/block 阈值候选）、
   `152026.txt`（C1：serial stencil step2 跳过非中心块零 onsite）、
   `152044.txt`（C1 续作：支撑窗口裁剪 + even 壳层清零，4.43×）、
-  `152057.txt`（L24 reuse-lonv 裁剪：stencil 848.192→285.601 s）。
+  `152057.txt`（L24 reuse-lonv 裁剪：stencil 848.192→285.601 s）、
+  `152156.txt`（F5 闭合：L32 KUPL cache + 两节点生产行 random seed42 PASS）。

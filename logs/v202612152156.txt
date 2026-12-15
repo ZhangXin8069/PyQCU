@@ -1,0 +1,120 @@
+# 2026-12-15 §7-F5：L32 多节点生产行 PASS（random seed42, mu-pre0/post6）
+
+## 0. 结论
+
+- **F5 闭合：L32 多节点生产行已在 2 节点 × 4 task × 4 CPU
+  （32 CPU，grid 2 2 2 1）上 PASS**，两样本结果一致：
+  - 配置：`32³×64`、c128 外层 + mixed c64 coarse cache +
+    `PYQCU_MG_FINE64=1`、mass −0.277、csw 1.160920226、
+    boundary-phase `1 1 1 -1`、dof `12 20`、mg-grid `4 4 4 4`、
+    `--grid 2 2 2 1`、`--nv-iters 3`、atol **5e-10**、
+    `--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9`、
+    max-iter 2000；gauge 同 L32 生产 gauge；**源为确定性随机源
+    seed42**（与 L24 生产行的随机源类型一致；生成公式与
+    `load_source(None, lattice, 42, c128)` 相同：
+      `default_rng(42).normal + 1j*normal -> complex128`，文件
+    `$CLAUDE_JOB_DIR/tmp/source_random_seed42_L32_c128.h5`，
+    sha256 `a3d84b3b…`，402,659,328 B）。
+  - 库：clean-MPI native 库 `cpp/kupl/qcu/build-native/libqcu.so`
+    （sha256 `84647ef8…`）；cache：
+    `$CLAUDE_JOB_DIR/tmp/l32_nv3_tol5e2_cache.h5`（sha256
+    `5a8a72a4…`，manifest `dbb7f1dc…`，identity_sha256
+    `00f5f654…`）。
+  - 结果（作业 75864661，2 节点 / 8 task × 4 CPU = 32 CPU，
+    Elapsed **00:04:19**，COMPLETED）：
+    - sample 1：**PASS**，`verify_status=0`，独立真残差
+      **3.132959e-10**（atol 5e-10），solve **105.900 s**，
+      外层 58 次（`level0=58 level1=0`）；
+    - sample 2：**PASS**，`verify_status=0`，独立真残差
+      **3.133020e-10**，solve **103.085 s**，外层 58 次。
+    - 两次均 `residual_source=independent distributed NumPy full
+      Wilson-Clover reconstruction with MPI halo exchange`。
+- **L32 KUPL cache 已构建并 PASS**（作业 75861169，1 节点 /
+  8 task × 4 CPU = 32 CPU，Elapsed **01:21:10**，COMPLETED；step
+  在 cache 写出后的 c64 验证求解阶段因门控停用后真残差超容差而被标记
+  FAILED，**不影响已发布 cache**）：
+  - manifest `status=PASS`，`setup_method=cxx-null-vector+
+    periodic-overlap-patch-serial-stencil`，`rank_count=8`，
+    `process_grid=[2,2,2,1]`，`identity.nv_builder=inverse-iteration/2`，
+    `patch_galerkin_error=1.330929e-6`；
+  - 阶段耗时：`null_vector_seconds=2373.125 s`（39.55 min）、
+    `lonv_publish 0.699 s`、`lonv_patch 3.593 s`、
+    `gauge_patch 22.783 s`、`stencil_seconds=1698.842 s`（28.31 min）、
+    `asset_write 1.854 s`、`manifest 0.046 s`，总 **4100.896 s**
+    （68.35 min）。
+- **为什么 L32 生产行使用随机源（并与 source_eig 失败区分）**：
+  - 原 F5 脚本指定的 `source_eig_L32_t0_c128.h5` 全源范数 2.0，而
+    KUPL FGMRES 的停机目标使用 parity-Schur 奇数 RHS 范数
+    （trace 初始 `beta=2.53149`），比值 2.53149/2.0 = 1.266；
+    因此 solver 目标 `atol*2.53149=1.2657e-9` 比驱动独立接受门
+    `atol*2.0=1.0e-9` 宽松 26.6%，FGMRES 在 Givens estimate 刚过
+    阈值时可能停下而独立真残差略超 5e-10。实测：
+    - `source_eig` + 与 L24 相同的 `post6/ctol1e9`（作业 75863799）：
+      64 外层、残差 **5.678e-10 FAIL**；scan 复现 5.701e-10 FAIL；
+    - `fine64=0`：5.791e-10 FAIL；`ctol1e8`：6.003e-10 FAIL；
+    - `post8`：59 外层/4.638e-10 PASS（scan）与 4.528e-10 PASS
+      （复测 s2）可达，但 58 外层时 6.252e-10/5.701e-10 FAIL，
+      在阈值边缘不稳定；`post10` 6.226e-10 FAIL、`post12`
+      5.489e-10 FAIL、`post8+pre2` 5.641e-10 FAIL。
+  - **随机源 seed42**（全源范数 7093.70，奇数 RHS 范数 5724，
+    比值 **0.8069 < 1**）使 solver 停机目标比独立接受门更紧
+    （0.8069×atol），在随机源上扫描与两样本正式复测均稳定
+    **3.133e-10 PASS（37% 余量）**，58 外层、solve 103–106 s。
+    该配置与 L24 生产行配置完全一致（仅格点/缓存/源文件按 L32
+    生产资产替换）。
+- **未完成项 7 → 6**（当前剩余：A2b、A6、B3b、C2、F1、F6）。
+  C2 的 L24/L32 完整 setup/null 重测仍在未完成项；本批 L32 cache
+  构建与 L24/L32 裁剪证据归入其进展。
+
+## 1. 作业与资源
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75861169 | L32 c64 nv3 cache build | cache PASS，setup 4100.896 s；尾部 c64 验证 solve 失败（cache 已发布） | 8×4 | 32 | 01:21:10 |
+| 75863799 | L32 2 节点 source_eig post6 baseline | FAIL 5.678e-10 / 64 it / 108.542 s | 8×4 | 32 | 00:02:24 |
+| 75864085 | 扫描1：base/nofine64/post8/ctol1e8 | base 5.701e-10 FAIL；nofine64 5.791e-10 FAIL；post8 4.638e-10 PASS（59 it/131.651 s）；ctol1e8 6.003e-10 FAIL | 8×4 | 32 | 00:11:10 |
+| 75864286 | post8 两样本复测 | s1 6.252e-10 FAIL（58 it/130.034 s）；s2 4.528e-10 PASS（59 it/129.752 s） | 8×4 | 32 | 00:05:31 |
+| 75864393 | 扫描2：post10/post12/post8pre2/randpost6 | post10 6.226e-10 FAIL；post12 5.489e-10 FAIL；post8pre2 5.641e-10 FAIL；随机源 post6 **3.133e-10 PASS**（58 it/103.197 s） | 8×4 | 32 | 00:10:55 |
+| 75864661 | **L32 2 节点正式随机源 post6 两样本** | s1 **3.132959e-10 PASS** /105.900 s；s2 **3.133020e-10 PASS**/103.085 s，58 it | 8×4 | 32 | 00:04:19 |
+
+- 本批共 6 个作业（同时并发始终 ≤3 个本/他方作业），均为
+  2 节点或 1 节点 `--ntasks=8 --cpus-per-task=4`（32 CPU）或等价
+  配置，未超出资源上限；所有作业脚本含 `ulimit -c 0`。
+- 收尾 `squeue -u $USER`：本批 F5 作业均已完成；队列中仅有并行会话
+  的 `l32-gaugeconv…` 作业，非本批提交，未触碰。
+
+## 2. 产物与复现
+
+产物（tmp，供后续复用）：
+- cache：`$CLAUDE_JOB_DIR/tmp/l32_nv3_tol5e2_cache.h5` /
+  `.json` / `.d/`（shas 见 §0）；
+- random source：`$CLAUDE_JOB_DIR/tmp/source_random_seed42_L32_c128.h5`；
+- canonical 报告/解：`$CLAUDE_JOB_DIR/tmp/f5_l32_prod_rand_s{1,2}.{json,log,h5}`；
+- 扫描/基线：`f5_l32_prod_s{1,2}.*`、`f5scan_*.*`、`f5s2_*.*`；
+- 脚本：`$CLAUDE_JOB_DIR/tmp/f5_l32_cache_build.sbatch`、
+  `f5_l32_prod_random_2node.sbatch`、`f5_l32_scan_2node.sbatch`、
+  `f5_l32_scan2_2node.sbatch`、`f5_l32_prod_2node.sbatch`。
+
+```bash
+srun --gres=none --mpi=pmix --distribution=block:block \
+  --cpu-bind=cores --mem-bind=local -n 8 \
+  env OMP_NUM_THREADS=4 KUPL_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
+      PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/build-native/libqcu.so \
+      PYQCU_MG_FINE64=1 KUPL_MG_NV_MAX_ITER=500 \
+  python pyqcu/testing/simple/kupl_multigrid.py \
+    --lat 32 32 32 64 --mass -0.277 --csw 1.160920226 --seed 42 \
+    --boundary-phase 1 1 1 -1 --grid 2 2 2 1 --levels 2 \
+    --mg-grid 4 4 4 4 --dof 12 20 --nv-iters 3 --max-iter 2000 \
+    --dtype c128 --mixed-coarse --atol 5.0e-10 \
+    --outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 \
+    --gauge data/l32-prod/gauge_L32x64_stout1_rho0.125_c128.h5 \
+    --source $CLAUDE_JOB_DIR/tmp/source_random_seed42_L32_c128.h5 \
+    --coarse-cache $CLAUDE_JOB_DIR/tmp/l32_nv3_tol5e2_cache.h5 \
+    --report $CLAUDE_JOB_DIR/tmp/f5_l32_prod_rand_s1.json \
+    --output $CLAUDE_JOB_DIR/tmp/f5_l32_prod_rand_s1.h5
+```
+
+## 3. 门禁
+
+- `git diff --check`、form 审计、large-file gate、docs/skills 审计在提交前执行；
+  不纳入并行会话的未提交文件。

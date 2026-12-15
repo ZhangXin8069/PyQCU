@@ -625,3 +625,11 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   848.192→285.601 s（2.97×）、solve PASS、真残差 7.002e-7，资产对
   旧库缓存 max_rel ≤5.3e-7（c64 舍入级）；L24/L32 完整 setup 复测
   仍归 C2 未闭合。
+- **F5 L32 多节点生产行（2026-12-15 21:56，`logs/v202612152156.txt`）**：
+  自建 L32 c64 nv3 KUPL cache（setup 4100.896 s = null 2373.125 +
+  stencil 1698.842，Galerkin 1.3309e-6），2 节点/8 task×4 CPU、
+  grid 2 2 2 1、c128+mixed c64+fine64、atol 5e-10、pre0/post6/ctol1e9、
+  随机源 seed42 两样本 **PASS** 3.132959/3.133020e-10、58 it、
+  105.900/103.085 s、verify_status=0（作业 75864661）。source_eig 因
+  奇数 RHS 范数/全源范数=1.266 使停机目标偏松，残留 5.68–6.25e-10
+  FAIL；随机源 ratio=0.807 稳定通过。
