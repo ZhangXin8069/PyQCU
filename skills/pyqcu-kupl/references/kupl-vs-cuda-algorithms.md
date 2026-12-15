@@ -24,7 +24,7 @@
 | 停机 | 双容差 + 循环后**强制真残差** | 递推残差；每 2 迭代检查；真残差由外层 | 在 CPU 上照搬会放宽精度；在 GPU 上照搬会多一次全算 |
 | 初值 | 冷启动置零 | 冷启动随机（seed 23333） | 跨后端比较迭代数时口径不一致 |
 | CG | 正规方程 `A A†`，相对 `0.01*atol` | 直接 Schur CG，绝对 `atol²` | 迭代数不可直接比较 |
-| Legacy MG 菜单 | 2026-12-15 已与 CUDA 完整对齐：零字默认 FGMRES(10)\|MR\|post20、`mu_pre=0`；接受 FGMRES(1)/MR(2)/Chebyshev(4)/CA-GCR(8)/互斥 W-F-K(16/32/64)/BiCGStabL(128) 与 mu_post 位(16..23)，仅 CG(256) 拒绝；支持 mixed c64 coarse + `PYQCU_MG_FINE64=1`（c64 fine mirror，含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退） | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、fine64、deflate） | 需按 CUDA 模式字透传；KUPL 同配置 L24 已达成 5.813× ≥ CUDA 5.68×（`logs/v202612150426.txt`） |
+| Legacy MG 菜单 | 2026-12-15 已与 CUDA 完整对齐：零字默认 FGMRES(10)\|MR\|post20、`mu_pre=0`；接受 FGMRES(1)/MR(2)/Chebyshev(4)/CA-GCR(8)/互斥 W-F-K(16/32/64)/BiCGStabL(128) 与 mu_post 位(16..23)，仅 CG(256) 拒绝；支持 mixed c64 coarse + `PYQCU_MG_FINE64=1`（c64 fine mirror，含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退）；实验粗层开关 `PYQCU_MG_WARM_COARSE`/`PYQCU_MG_COARSE_JACOBI`/`PYQCU_MG_COARSE_WARM` 已按 CUDA 语义移植、默认全关 | 全套（GCR、CA-GCR、BiCGStabL、W/F/K、mixed、fine64、deflate、同名实验开关） | 需按 CUDA 模式字透传；KUPL 同配置 L24 已达成 5.813× ≥ CUDA 5.68×（`logs/v202612150426.txt`）；A4b 证据 `logs/v202612151557.txt` |
 | Strict halo | 阻塞 `MPI_Sendrecv` | 非阻塞 + event 解耦 | 在 CPU 上用 event 模型没有对应物；在 GPU 上改阻塞会丢重叠 |
 | Gauss gauge | 确定性**正态**（mix64+Box-Muller） | `curand_uniform` **均匀** | 同 seed 不同场；跨后端先统一生成方式 |
 
@@ -230,6 +230,14 @@ dtype、rank/grid/thread、`half_sites`、`levels/restart`、是否 warm start�
   CA-GCR、mixed c64 coarse + c64 fine64 mirror（`PYQCU_MG_FINE64=1`，默认
   cast Clover；`PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退 float 重算）、
   CUDA 零字默认与 mu_pre 解码、粗层 solver 分段/爆炸守卫、FGMRES 六样本门控。
+- **A4b 实验粗层开关已移植**（`logs/v202612151557.txt`）：
+  `PYQCU_MG_WARM_COARSE`（two-level 非 mixed V-cycle 保持 `x/has_solution/
+  r0_ref`，`r=rhs-Ax` 复算）、`PYQCU_MG_COARSE_JACOBI`（coarse sitting E×E
+  块 Gauss-Jordan 部分主元求逆/奇异单位阵回退，左预条件粗 BiCGStab 的
+  rho/p）、`PYQCU_MG_COARSE_WARM`（mixed c64 粗解热启动）；默认全关，
+  L8 4 rank 四臂与 mixed 单 rank 两周期均 PASS。CUDA 侧 reliable-update
+  仅单 rank（`grid all 1`）每 48 迭代，多 rank 禁用；KUPL 外层真残差
+  超限 fail-closed 为既定库契约差异（保留记录）。
 - **性能**：L24 c128 同配置 MG median **23.315 s / 5.813×** ≥ CUDA 5.68×
   （同库 BiCGStab 135.534 s；三次 23.845/23.315/23.149 s，49 外层，真残差
   3.969e-10 PASS）；c64 MG 18.525 s vs BiCGStab 47.518 s = 2.565×。
@@ -242,5 +250,5 @@ dtype、rank/grid/thread、`half_sites`、`levels/restart`、是否 warm start�
   E2 coarse-wide c64 DCU PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 /
   7.39e-7（门 1e-4）；F8 NUMA per-task cpuset 修复；F9 `--quick` 30/30 PASS；
   F2b CTest `abi_surface`/`shm_abi` 全 PASS；F3 docs/skills 审计 PASS。
-- 详细证据与当前未完成项（14 项，A2b/A4b/A5b/A6/B2b/B3b/B6/C1/C2/E2b/
+- 详细证据与当前未完成项（13 项，A2b/A5b/A6/B2b/B3b/B6/C1/C2/E2b/
   F1/F4/F5/F6）见 `logs/v20261215.txt`。

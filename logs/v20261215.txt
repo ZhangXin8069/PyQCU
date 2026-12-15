@@ -2,8 +2,8 @@
 
 > 本文件接替 `logs/v20261214.txt` 成为当前唯一任务书；旧任务书及
 > `logs/v202612150001..151416.txt` 为已完成项的历史证据链。执行纪律沿用根
-> `AGENTS.md`。本次整理已合并 D1/D2/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
-> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 14 项）。
+> `AGENTS.md`。本次整理已合并 D1/D2/A4b/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
+> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 13 项）。
 
 ## 0. 任务主体与当前结论
 
@@ -24,14 +24,17 @@ atol/求解器配置下，KUPL 与 CUDA 的迭代数、独立真残差、解向�
 - **算法菜单与混合路径已与 CUDA 对齐**：零字默认、MR/Chebyshev、
   W/F/K、CA-GCR、BiCGStabL(2)、粗层语义/门控；two-level mixed c64 coarse
   + `PYQCU_MG_FINE64=1` c64 fine mirror（含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1`
-  回退 float 重算）。仍余 A2b/A4b/A5b/A6 细节（§7.0）。
+  回退 float 重算）；实验粗层开关 `PYQCU_MG_WARM_COARSE` /
+  `PYQCU_MG_COARSE_JACOBI` / `PYQCU_MG_COARSE_WARM` 已移植并默认关
+  （`logs/v202612151557.txt`）。仍余 A2b/A5b/A6 细节（§7.0）。
 - **正确性/门禁**：D1 空间分布式 stencil 三项 HIGH 已闭合（6 种空间 grid
   对照 ≤5.94e-7；native 多 rank 1/2/4/8 rank + Galerkin PASS）；D2 时间维分区
   压缩时间 hop 已修复（5 种含 `grid_t>1` 网格对照 ≤5.60e-7；t-grid native MG
   三行真残差 2.49–2.84e-7 PASS；Galerkin r2/r4 rc=0）；
   E1 多 rank 中间量 2/4 rank 12 行 PASS；E2 coarse-wide 固定输入 DCU c64
   PASS 1.74e-6；E3/E3b 解向量相对差 5.27e-6 / 7.39e-7（门 1e-4）。
-- **工程门**：`python -m pyqcu.test --quick` **30/30 PASS**（177.96 s）；
+- **工程门**：`python -m pyqcu.test --quick` **30/30 PASS**（F9 177.96 s；
+  A4b 后复跑 **214.39 s**，作业 75847665）；
   CTest `mg_arithmetic`/`legacy_mg 1/2/4rank`/`failure_modes`/
   `abi_surface`/`shm_abi` 全 Passed；docs/skills 审计
   **PASS docs=75 skills=45**；form 审计与 large-file gate 通过。
@@ -91,7 +94,11 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **A3** fine64 平滑路径 + mixed c64 cache 驱动 c128：`logs/v202612150003.txt`；
   A3b Clover cast 量化/回退开关：`logs/v202612151416.txt`。
 - **A4/A5** 粗层 solver 语义（cfa3e166、8 步分段/1e4 爆炸、min_iters=8、
-  mu_pre 解码、MR alpha 守卫）与 FGMRES 门控/停机：`logs/v202612150001.txt`。
+  mu_pre 解码、MR alpha 守卫）与 FGMRES 门控/停机：`logs/v202612150001.txt`；
+  **A4b** CUDA 实验粗层开关移植（`PYQCU_MG_WARM_COARSE`、
+  `PYQCU_MG_COARSE_JACOBI`、`PYQCU_MG_COARSE_WARM`，默认全关）、
+  多 rank reliable-update 源码边界确认与 fail-closed 契约记录：
+  `logs/v202612151557.txt`。
 - **B1/B4/B5** 同源 A/B 驱动、L24 同源测量与 **5.813×** 达标：
   `logs/v202612150002/150003/150310/150426.txt`。
 - **D1/D2** 分布式 stencil 三项 HIGH 与时间维分区压缩 hop：
@@ -119,16 +126,16 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 5. 当前状态与续接
 
-- HEAD `8aa826fd`（本批更新前）；队列空；最近提交：`3b4a14e7` D1、
-  `9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、`1a80c7a9` E3、
-  `5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、`75528120` F2b、
-  `d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b。
-- 未完成项总数 **14**（唯一索引见 §7.0）：A2b、A4b、A5b、A6、B2b、B3b、
+- HEAD `c067fb64`（D2 提交，A4b 提交后更新）；队列空；最近提交：
+  `3b4a14e7` D1、`9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、
+  `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
+  `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
+  `b79a6541` F7、`c067fb64` D2。
+- 未完成项总数 **13**（唯一索引见 §7.0）：A2b、A5b、A6、B2b、B3b、
   B6、C1、C2、E2b、F1、F4、F5、F6。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（deflate/
-     restart/MR/CA-GCR/CGS2/nv_iters 对照）、A5b（弱预条件门控 A/B）、
-     A4b（实验开关/多 rank 刷新）。
+     restart/MR/CA-GCR/CGS2/nv_iters 对照）、A5b（弱预条件门控 A/B）。
   2. 性能余项：B2b（L16 归约/halo/自适应 cap）、B3b（多级配置）、
      B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
      C2（L24/L32 setup 向 CUDA 看齐）。
@@ -154,39 +161,40 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 7. 未完成项台账（单一权威，2026-12-15 整理）
 
-### 7.0 当前全部未完成项（14 项汇总）
+### 7.0 当前全部未完成项（13 项汇总）
 
 1. **A2b** 多级（`levels>2`）W/F/K 循环与 BiCGStabL 的多 rank/L24 A/B。
-2. **A4b** CUDA 实验开关 `PYQCU_MG_WARM_COARSE`、`PYQCU_MG_COARSE_JACOBI`
-   未移植；外层真残差超限时 KUPL 库级 fail-closed vs CUDA 上层验收；
-   多 rank 周期真残差刷新（reliable-update）未启用。
-3. **A5b** 构造弱预条件触发床，做 FGMRES 六样本门控跨后端触发 A/B
+2. **A5b** 构造弱预条件触发床，做 FGMRES 六样本门控跨后端触发 A/B
    （当前 L8/L16 算子收缩率 ~0.4 不触发）。
-4. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维（同为 4，需
+3. **A6** `deflate`/`restart`、MR 平滑定义、CA-GCR 块维（同为 4，需
    A/B 确认）、null-vector CGS2/`nv_iters` 语义逐项对照。
-5. **B2b** L16 profile 粗层归约/halo 延迟优化、自适应 cap（硬 cap=5 在
+4. **B2b** L16 profile 粗层归约/halo 延迟优化、自适应 cap（硬 cap=5 在
    L24 fail-closed，不可用）与更细的粗层开销优化。
-6. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
+5. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
    已完成；t-only 负结果 29.659 s vs 23.315 s）。
-7. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍标量
+6. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍标量
    路径）block/lane 内核与细层 dslash 向量化；可选继续拉大加速比余量。
-8. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
+7. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
    为判据床）。
-9. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
+8. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
    2657.2 s vs 137.5–507.8 s；L32 未重测）。
-10. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
-    首轮与本次只覆盖 c64）。
-11. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-12. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
-    （4.504），未定位。
-13. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-14. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+9. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
+   首轮与本次只覆盖 c64）。
+10. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+11. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败（4.504），
+    以及 `pyqcu.test --native mg --backend cuda` L8 在求解前报
+    `native operand 2 must live on cuda:0, got cpu`（gauge/source CPU 未搬设备），
+    两者均未定位。
+12. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+13. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
 ### 7.1 分项细节
 
-- **A**：A1/A2(Chebyshev/W/F/K/BiCGStabL)/A3/A4/A5 主线已完成（见 §3），
-  未闭合子项仅 A2b/A4b/A5b/A6；A3b 已量化并保留
-  `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退。
+- **A**：A1/A2(Chebyshev/W/F/K/BiCGStabL)/A3/A4/A5 主线已完成（见 §3）；
+  A4b 实验粗层开关（WARM_COARSE/COARSE_JACOBI/COARSE_WARM）已移植并默认关，
+  CUDA 多 rank reliable-update 边界与 fail-closed 契约已记录
+  （`logs/v202612151557.txt`）；A3b 已量化并保留
+  `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退。未闭合子项仅 A2b/A5b/A6。
 - **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b/B6 见 §7.0；其余优化受限于
   fine64_dslash 内存带宽与 coarse matvec 22.8 MB/rank 的 stencil 流。
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
@@ -210,4 +218,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `150450.txt`（E3 点源）、`150453.txt`（F3）、`151403.txt`（F8/F9）、
   `151407.txt`（F2b）、`151409.txt`（E3b 随机源）、`151411.txt`（t-only
   负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）、
-  `151532.txt`（D2 时间维分区修复与多 rank t-grid 验证）。
+  `151532.txt`（D2 时间维分区修复与多 rank t-grid 验证）、
+  `151557.txt`（A4b 实验粗层开关移植与 quick 门）。

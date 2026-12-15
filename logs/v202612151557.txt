@@ -1,0 +1,87 @@
+# 2026-12-15 §7-A4b：CUDA 粗层实验开关移植（WARM_COARSE / COARSE_JACOBI / COARSE_WARM）
+
+## 0. 结论
+
+- **A4b 实验开关已按 CUDA 语义移植到 KUPL**（`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`），
+  全部**默认关闭**，默认冷启动/无逆构建与既有行为逐位不变：
+  1. `PYQCU_MG_WARM_COARSE=1`：two-level 非 mixed V-cycle 热启动——保持
+     `levels[1].x`、`has_solution` 与锚定 `r0_ref`，以 `r=rhs-A x` 为初值；
+     `apply_mg_preconditioner` 是唯一允许热启动的入口，递归 cycle、
+     BiCGStabL 周期粗修正等调用点保持冷启动（对应 CUDA
+     `lattice_clover_multigrid.h:6505-6531` 对 `levels[1]` 的复位与
+     `v_cycle` coarsest 热启动路径）。
+  2. `PYQCU_MG_COARSE_JACOBI=1`：粗层每个 coarse site 求 sitting `E×E`
+     块的逆（Gauss-Jordan 部分主元，L1 主元度量，`<1e-13` 奇异回退单位
+     行），左预条件粗层 BiCGStab：`rho=<rhat,z>`、`p=z+beta*(p-omega*v)`，
+     residual/s/x 仍不预条件（对应 CUDA `mg_coarse_sit_inverse`
+     `:563-631`、`ensure_coarse_jacobi` `:913-943`、`bistabcg_iter_coarse`
+     `:2891`）。
+  3. `PYQCU_MG_COARSE_WARM=1`：mixed c64 coarse 热启动，保存 `x64_` 与
+     `has_solution`，以 `r=rhs-A_c x` 为初值，`target=tol*||rhs||`
+     （对应 CUDA `mixed_solve_typed` `:2164-2167`）。
+- **环境变量解析与 CUDA 完全一致**：前两项用 `atoi(value) != 0` 判定
+  （`lattice_clover_multigrid.h:917-921,6514-6519`），mixed warm 用
+  `value != nullptr && strcmp(value, "0") != 0` 判定。
+- **CUDA 多 rank reliable-update 边界确认**：CUDA 侧周期真残差刷新只在
+  `grid == 1×1×1×1` 单 rank 且每 48 迭代执行一次
+  （`lattice_clover_multigrid.h:6009-6033`），多 rank 明确不启用；KUPL
+  FGMRES 外层在每次 `m=10` restart 边界重算真残差用于判停，BiCGStabL 每
+  8 cycle 可靠重启并最终强制真残差。按“KUPL 与 CUDA 算法一致”的口径
+  该子项没有待移植的 CUDA 多 rank 刷新；保留为源码对照结论。
+- **外层真残差超限 fail-closed**：KUPL 库级在最终真残差未达 `atol` 时抛错，
+  CUDA 返回上层验收；这是自 `logs/v202612150001.txt` 记录的既定库契约
+  差异，保留并同步文档，不作为未完成实现项。
+- **验证结果**（KUPL CPU，L8 8³×16 c64 点源、canonical gauge、mg-grid
+  2 2 2 2、dof 12 2）：
+  - `pyqcu.test --mode run --native mg --backend kupl`，grid `2 2 1 1`
+    （4 rank × 2 线程）：
+
+    | env 组合 | 结果 | 独立真残差 | level0/level1 |
+    |---|---|---:|---|
+    | default | PASS | 2.477724e-7 | 3 / 24 |
+    | `WARM_COARSE=1` | PASS | 2.477940e-7 | 3 / 24 |
+    | `COARSE_JACOBI=1` | PASS | 2.478890e-7 | 3 / 24 |
+    | 两者同时 | PASS | 2.478862e-7 | 3 / 24 |
+
+    四臂残差相对差约 1e-11（非零，证明热启动/Jacobi 路径实际生效），
+    且全部通过独立真残差门。
+  - mixed c64 coarse（`data/mgsetup-test/gauge_8x8x8x16_c128.h5` +
+    `h1m_mg2mixed_r1_cache.h5`，`--dtype c128 --levels 2 --mixed-coarse`）：
+    - 默认 `--coarse-max-iter 200 --atol 1e-6`：cold PASS
+      9.748169e-9（1 外层）；`PYQCU_MG_COARSE_WARM=1` PASS
+      9.748169e-9（1 外层，仅一次 coarse 调用，用于确认无回归）。
+    - `--coarse-max-iter 1 --atol 1e-12`（强制两次外层预条件应用）：
+      cold PASS 2.9319007e-15（2 外层），warm PASS 2.9317724e-15
+      （2 外层）；两者差异证明热启动跨应用生效且保持收敛。
+  - CTest 相关子集 7/7 PASS（`kupl_qcu_mg_arithmetic`、
+    `kupl_qcu_python_legacy_mg_{1,2,4}rank`、
+    `kupl_qcu_python_legacy_mg_t_only_2rank`、
+    `kupl_qcu_python_multigrid_{1,2}rank`）。
+  - 正式快速端口 `python -m pyqcu.test --quick`：**30/30 PASS，
+    214.39 s**（c64 8³×16，作业 75847665，1 task × 4 CPU，Elapsed
+    00:03:41）；默认构建无回归。
+  - **CUDA 侧运行时 A/B 不可用（既有 runner 缺陷，非本次改动）**：
+    `pyqcu.test --mode run --native mg --backend cuda` 在 L8 上于求解前
+    即报 `ValueError: native operand 2 must live on cuda:0, got cpu`
+    （`pyqcu/test/native.py` 的 CUDA native MG 路径把 gauge/source 构造
+    在 CPU 上，未搬到设备）；该观测并入任务书 F4 未完成项，A4b 的语义
+    一致性由逐项源码对照与上述 CPU 四臂/mixed 验证给出。
+  - 重建：`cpp/kupl/qcu/build` 与 `build-native` 均成功；默认（env 全关）
+    直接走原冷启动路径，后续需 `--quick` 全量门确认默认无回归。
+
+## 1. 资源与作业记录（队列已空）
+
+| 作业 | 说明 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---:|---:|
+| 75847084 | A4b 四臂（default/warm/jacobi/both）+ CTest 7 项 | 4×2 | 8 | 00:00:48 |
+| 75847203 | KUPL/CUDA L8 native MG A/B（CUDA 侧 runner device 报错后取消） | 1×4 | 4 | 00:00:43 |
+| 75847479 | 旧构建 quick gate（因 mixed early-return 小修取消） | 1×4 | 4 | 00:01:35 |
+| 75847665 | 最终构建 `--quick` 门（30/30 PASS，214.39 s） | 1×4 | 4 | 00:03:41 |
+
+登录节点短命令（OMP=2，≤90 s/次）：mixed cold/warm smoke 与
+`--coarse-max-iter 1 --atol 1e-12` 两周期对照；无后台常驻。
+
+## 2. 门禁
+
+- `git diff --check`、form 审计、large-file gate 与 docs/skills 审计在提交前
+  执行；`python -m pyqcu.test --quick` 结果见上表补记。

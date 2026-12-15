@@ -92,11 +92,10 @@ identity 不一致时才重建。
 ## 并行与绑定
 
 - MPI 负责四维 rank 分解与 face/corner halo；rank 内只使用 OpenMP。
-  含 `grid_t>1` 的四维分解（时间维分区）：Legacy-MG 分布式 stencil 对
-  奇偶压缩时间 hop 保留原始压缩坐标 `floor_half(full_t±1)`，越界 `-1`/`Tf`
-  访问时间 ghost 槽（`grid_t==1` 时按 `Tf` 回卷，结果不变）；已用
-  1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 / 1,1,1,4 资产与 native MG
-  求解验证（`logs/v202612151532.txt`）。
+  含 `grid_t>1` 的时间维分区：Legacy-MG stencil 时间 hop 用原始压缩坐标
+  `floor_half(full_t±1)`（越界 `-1`/`Tf` 落时间 ghost，`grid_t==1` 模 `Tf`
+  等价）；资产/native MG 已对 1,1,1,2 / 2,1,1,2 / 1,2,2,2 / 2,2,1,2 /
+  1,1,1,4 验证（`logs/v202612151532.txt`）。
 - `KUPL_OMP_THREADS` 显式指定正数时精确采用，不再向 2 的幂取整；未指定时
   将 OpenMP 最大值裁剪到进程初始 CPU affinity 大小。
 - `KUPL_NUMA_BIND=1` 按 sysfs cpulist 分配完整 NUMA-local CPU 子集，并尝试
@@ -226,6 +225,7 @@ identity 不一致时才重建。
   格点增加 rank 会让 `half_sites` 跌破门限。调参必须同时记录
   `half_sites`/`grid`/`local[3]`/命中内核。
 - Gauss gauge：KUPL 用确定性正态，CUDA 用 curand 均匀；同 seed 不同场。
+- **粗层实验开关（默认全关，2026-12-15 与 CUDA 对齐）**：`PYQCU_MG_WARM_COARSE=1`（two-level 非 mixed V-cycle 保持 `x/has_solution/r0_ref`，`r=rhs-Ax`）、`PYQCU_MG_COARSE_JACOBI=1`（sit E×E 块 Gauss-Jordan 求逆/奇异回退单位阵，左预条件粗 BiCGStab rho/p）、`PYQCU_MG_COARSE_WARM=1`（mixed c64 粗解热启动，`r=rhs-A_c x`）；默认冷启动不变，证据 `logs/v202612151557.txt`。
 
 ## 构建与验证
 

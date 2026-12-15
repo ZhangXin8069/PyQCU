@@ -534,6 +534,13 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   `grid_t>1` grid 资产对照 worst rel ≤5.60e-7，Galerkin r2/r4 rc=0，
   native MG t-grid 三行真残差 2.49–2.84e-7 PASS，CTest t_only_2rank 等
   9/9 PASS。
+- **A4b 粗层实验开关移植（2026-12-15，`logs/v202612151557.txt`）**：
+  `PYQCU_MG_WARM_COARSE`（two-level 非 mixed V-cycle 热启动）、
+  `PYQCU_MG_COARSE_JACOBI`（粗 sit E×E 块求逆 + 左预条件粗 BiCGStab）、
+  `PYQCU_MG_COARSE_WARM`（mixed c64 粗解热启动）逐项对齐 CUDA，默认全关；
+  L8 4 rank default/warm/jacobi/both 四臂 PASS（真残差 2.478e-7 量级），
+  mixed 单 rank `--coarse-max-iter 1`、atol 1e-12 两外层 warm 2.93177e-15
+  vs cold 2.93190e-15 PASS；默认冷启动不变；CTest 7/7、docs/skills 同步。
 - **L24 生产 MG 加速比达标（2026-12-15，`logs/v202612150426.txt`）**：
   同配置（c128 外层 + mixed c64 cache + fine64、nv3、pre0/post6/
   ctol1e9、atol5e-10、grid 2 2 2 1、8 rank×4 线程）KUPL

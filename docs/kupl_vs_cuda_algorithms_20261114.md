@@ -216,6 +216,7 @@ GPU 侧保留直接 Schur CG 以维持与 QUDA 的迭代口径一致。
 | 平滑器 | MR（含 post-smoothing）/Chebyshev，定义与 CUDA 一致（`mr_smooth`、`mg_chebyshev_bounds`） | MR/Chebyshev 可选，默认 BiCGStab 系 |
 | 最粗层 | BiCGStab 到收敛，不收敛 throw（`:911-931`） | 单核融合 BiCGStab（cooperative `grid.sync()`），体积阈值 262144 且多 rank 禁用（`include/lattice_clover_multigrid.h:3838-3847`） |
 | 粗层角色 | V/W/F/K 预条件子：`M⁻¹` = pre 步平滑 → restrict → coarse cycle → prolong → post 步 MR；CUDA 同语义（post6 生产配置，49 外层）；`deflate` 默认开（`num_levels<=1` 回退 plain BiCGStab） | V-cycle 预条件子 + deflate 一次性初值（`:4795-4844`） |
+| 粗层实验开关 | 2026-12-15 已移植并默认关：`PYQCU_MG_WARM_COARSE`（two-level 非 mixed V-cycle 热启动：保持 `x`/`has_solution`/锚定 `r0_ref`，`r=rhs-Ax` 初值，其他调用点冷启动）、`PYQCU_MG_COARSE_JACOBI`（粗层每站点 sit E×E 块 Gauss-Jordan 部分主元求逆/奇异回退单位阵，左预条件粗 BiCGStab 的 rho 与 p）、`PYQCU_MG_COARSE_WARM`（mixed c64 粗解热启动，`r=rhs-A_c x`）；默认冷启动/无逆构建逐位不变（`logs/v202612151557.txt`） | 同名环境开关见 `lattice_clover_multigrid.h:563-631,913-943,2164-2167,6515-6531` | 零字默认与生产配置不使用实验开关 |
 | 粗算子 | 33 点 stencil（sitting + 8 近邻 + 24 对角）；宽版按 512-site tile 预解码 32 邻居（`src/lattice_multigrid.cpp:508-708`） | 同样 33 点；setup 用 batched local stencil（逐 coarse 中心、逐 probe 调完整 Wilson 核，`src/multigrid.cu:2576-2818`） |
 | 混合精度 | 支持 two-level c128/c64 `--mixed-coarse`（CUDA `PYQCU_MG_COARSE_C64` 对应）+ `PYQCU_MG_FINE64=1` c64 fine mirror（含 `PYQCU_MG_FINE64_RECOMPUTE_CLOVER=1` 回退）；限制同 CUDA | legacy 支持 float↔double restrict/prolong（`src/multigrid.cu:2107-2130`） |
 | 其它模式 | 接受 FGMRES/Chebyshev/CA-GCR/W-F-K/BiCGStabL/mu_post；仅拒绝 CG(256)，互斥规则同 CUDA（`mg_kupl_rejected_mode_bits()`） | 全部保留（CG 两端弃用） |

@@ -33,6 +33,15 @@ bool mg_env_enabled(const char *name) {
          std::strcmp(value, "no") != 0 && std::strcmp(value, "off") != 0;
 }
 
+// CUDA's experimental coarse switches all parse with atoi(value) != 0
+// (lattice_clover_multigrid.h coarse_jacobi_enabled / warm_coarse); mirror
+// that exact predicate so "0" disables and any other non-empty integer value
+// keeps the same meaning on both backends.
+bool mg_env_atoi_enabled(const char *name) {
+  const char *value = std::getenv(name);
+  return value != nullptr && std::atoi(value) != 0;
+}
+
 // The Legacy-MG solves with the SAME structure as CUDA, so the two backends can
 // be compared: a right-preconditioned FGMRES(m) whose preconditioner is one
 // application of the hierarchy.
@@ -288,6 +297,15 @@ template <typename Real> struct LegacyMgLevel {
   std::vector<Complex<Real>> v;
   std::vector<Complex<Real>> s;
   std::vector<Complex<Real>> t;
+  // CUDA's warm-coarse experiment (PYQCU_MG_WARM_COARSE=1): the coarsest
+  // unknown and its anchored ||r0|| survive across V-cycle applications.
+  // The default (cold) path resets both every application.
+  bool has_solution = false;
+  Real r0_ref = Real(0);
+  // Block-Jacobi coarse preconditioner (PYQCU_MG_COARSE_JACOBI=1): inverse of
+  // the sitting E x E block per coarse site and the z = M^-1 r workspace.
+  std::vector<Complex<Real>> sit_inv;
+  std::vector<Complex<Real>> jacobi_z;
 };
 
 template <typename Real> class LegacyCloverMultigrid {
@@ -370,6 +388,12 @@ public:
     if (num_restart_ <= 0) {
       num_restart_ = 3;
     }
+    warm_coarse_ = mg_env_atoi_enabled("PYQCU_MG_WARM_COARSE");
+    coarse_jacobi_ = mg_env_atoi_enabled("PYQCU_MG_COARSE_JACOBI");
+    mixed_warm_ = [] {
+      const char *value = std::getenv("PYQCU_MG_COARSE_WARM");
+      return value != nullptr && std::strcmp(value, "0") != 0;
+    }();
     compact_fine_ =
         set_ptrs_[kSetPtrsLegacyLayout] == kLegacyLayoutOddSchur;
     levels_[0].E = kVector;
@@ -1631,7 +1655,10 @@ private:
       } else {
         MgProfileTimer cycle_timer(profile_, prof_coarse_solve_seconds_);
         ++prof_coarse_solve_calls_;
-        cycle(1, child.rhs, coarse_correction, cycle_kind_);
+        // The preconditioner entry is the only place CUDA's warm-coarse
+        // experiment preserves level 1 across calls; recursive and BiCGStabL
+        // coarse corrections stay cold (coarse_correction resets the child).
+        cycle(1, child.rhs, coarse_correction, cycle_kind_, true);
       }
       prolong(0, fine.correction, coarse_correction);
       const int64_t count = static_cast<int64_t>(fine.x.size());
@@ -2686,9 +2713,142 @@ private:
     }
   }
 
+  // Build the block-Jacobi inverse M^-1 of the coarse sitting block when
+  // PYQCU_MG_COARSE_JACOBI=1 (CUDA ensure_coarse_jacobi, lattice_clover_
+  // multigrid.h:913-943).  The inverse is built once per level and kept for
+  // the lifetime of the solver; the default (env unset/0) does no work and
+  // keeps the unpreconditioned coarse BiCGStab.  Each site's E x E block is
+  // inverted by Gauss-Jordan with partial pivoting exactly like CUDA's
+  // mg_coarse_sit_inverse kernel (same L1 pivot metric, same 1e-13 singular
+  // fallback to the identity row).
+  void ensure_coarse_jacobi(int level) {
+    if (!coarse_jacobi_ || level <= 0 || level >= num_levels_) {
+      return;
+    }
+    LegacyMgLevel<Real> &state = levels_[level];
+    if (!state.sit_inv.empty() || state.sitting == nullptr) {
+      return;
+    }
+    const int E = state.E;
+    const int64_t volume = mg_volume(state.dims);
+    const int64_t elements = static_cast<int64_t>(E) * E * volume;
+    state.sit_inv.assign(static_cast<std::size_t>(elements), Complex<Real>(0));
+    state.jacobi_z.assign(static_cast<std::size_t>(E) * volume,
+                          Complex<Real>(0));
+    const int width = 2 * E;
+    std::vector<std::vector<Complex<Real>>> workspace(
+        static_cast<std::size_t>(std::max(1, omp_get_max_threads())));
+    for (auto &buffer : workspace) {
+      buffer.resize(static_cast<std::size_t>(E) * width);
+    }
+    const int64_t chunk = omp_chunk<Real>(volume);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t site = 0; site < volume; ++site) {
+      std::vector<Complex<Real>> &a =
+          workspace[static_cast<std::size_t>(omp_get_thread_num())];
+      for (int row = 0; row < E; ++row) {
+        for (int column = 0; column < width; ++column) {
+          a[static_cast<std::size_t>(row * width + column)] =
+              column < E
+                  ? state.sitting[(static_cast<int64_t>(row) * E + column) *
+                                      volume +
+                                  site]
+                  : Complex<Real>(column - E == row ? Real(1) : Real(0),
+                                  Real(0));
+        }
+      }
+      for (int column = 0; column < E; ++column) {
+        int pivot_row = column;
+        Real pivot_value = Real(-1);
+        for (int row = column; row < E; ++row) {
+          const Complex<Real> &entry =
+              a[static_cast<std::size_t>(row * width + column)];
+          const Real magnitude =
+              std::fabs(static_cast<double>(entry.real())) +
+              std::fabs(static_cast<double>(entry.imag()));
+          if (magnitude > pivot_value) {
+            pivot_value = magnitude;
+            pivot_row = row;
+          }
+        }
+        if (pivot_row != column) {
+          for (int j = 0; j < width; ++j) {
+            std::swap(a[static_cast<std::size_t>(column * width + j)],
+                      a[static_cast<std::size_t>(pivot_row * width + j)]);
+          }
+        }
+        Complex<Real> pivot =
+            a[static_cast<std::size_t>(column * width + column)];
+        const Real pivot_mag =
+            std::fabs(static_cast<double>(pivot.real())) +
+            std::fabs(static_cast<double>(pivot.imag()));
+        if (!std::isfinite(static_cast<double>(pivot_mag)) ||
+            pivot_mag < Real(1e-13)) {
+          // Singular block: identity fallback, matching CUDA's kernel.
+          for (int j = 0; j < width; ++j) {
+            a[static_cast<std::size_t>(column * width + j)] =
+                Complex<Real>(0);
+          }
+          a[static_cast<std::size_t>(column * width + column)] =
+              Complex<Real>(1, 0);
+          pivot = Complex<Real>(1, 0);
+        }
+        const Complex<Real> inverse_pivot =
+            Complex<Real>(1, 0) / pivot;
+        for (int j = 0; j < width; ++j) {
+          a[static_cast<std::size_t>(column * width + j)] *= inverse_pivot;
+        }
+        for (int row = 0; row < E; ++row) {
+          if (row == column) {
+            continue;
+          }
+          const Complex<Real> factor =
+              a[static_cast<std::size_t>(row * width + column)];
+          if (factor.real() == Real(0) && factor.imag() == Real(0)) {
+            continue;
+          }
+          for (int j = 0; j < width; ++j) {
+            a[static_cast<std::size_t>(row * width + j)] -=
+                factor * a[static_cast<std::size_t>(column * width + j)];
+          }
+        }
+      }
+      for (int row = 0; row < E; ++row) {
+        for (int column = 0; column < E; ++column) {
+          state.sit_inv[(static_cast<int64_t>(row) * E + column) * volume +
+                        site] =
+              a[static_cast<std::size_t>(row * width + E + column)];
+        }
+      }
+    }
+  }
+
+  void apply_coarse_jacobi(LegacyMgLevel<Real> &state,
+                           std::vector<Complex<Real>> &z,
+                           const std::vector<Complex<Real>> &r) {
+    const int E = state.E;
+    const int64_t volume = mg_volume(state.dims);
+    const int64_t count = static_cast<int64_t>(E) * volume;
+    const int64_t chunk = omp_chunk<Real>(count);
+#pragma omp parallel for schedule(static, chunk)
+    for (int64_t index = 0; index < count; ++index) {
+      const int out = static_cast<int>(index / volume);
+      const int64_t site = index % volume;
+      Complex<Real> sum(0);
+      for (int in = 0; in < E; ++in) {
+        sum += state.sit_inv[(static_cast<int64_t>(out) * E + in) * volume +
+                             site] *
+               r[static_cast<std::size_t>(static_cast<int64_t>(in) * volume +
+                                          site)];
+      }
+      z[static_cast<std::size_t>(index)] = sum;
+    }
+  }
+
   bool bicgstab_chunk(int level, int iterations, bool force_convergence,
                       bool check_target = true,
-                      bool explosion_guard = false) {
+                      bool explosion_guard = false,
+                      Real guard_reference_override = Real(0)) {
     using C = Complex<Real>;
     LegacyMgLevel<Real> &state = levels_[level];
     last_chunk_iterations_ = 0;
@@ -2719,8 +2879,17 @@ private:
     // which is CUDA's segment replay semantics.
     Real guard_reference = Real(0);
     if (explosion_guard) {
-      guard_reference = std::sqrt(mg_norm2(state.r, distributed_));
+      guard_reference = guard_reference_override > Real(0)
+                            ? guard_reference_override
+                            : std::sqrt(mg_norm2(state.r, distributed_));
     }
+    // CUDA's coarse BiCGStab left-preconditioner: with PYQCU_MG_COARSE_JACOBI=1
+    // the sitting block inverse replaces r in rho and in the p recurrence
+    // (mg_coarse_block_solve in bistabcg_iter_coarse), while residual/s/x
+    // updates stay unpreconditioned.
+    ensure_coarse_jacobi(level);
+    const bool jacobi = coarse_jacobi_ && level > 0 && !state.sit_inv.empty() &&
+                        static_cast<int64_t>(state.jacobi_z.size()) == count;
     while (performed < iterations) {
       // Length of this Krylov segment: to the chunk end, or to the next restart
       // boundary, whichever comes first.  `state.since_restart` is carried
@@ -2751,7 +2920,12 @@ private:
           last_chunk_converged_ = true;
           return true;
         }
-        const C rho = mg_dot(state.rhat, state.r, distributed_);
+        if (jacobi) {
+          apply_coarse_jacobi(state, state.jacobi_z, state.r);
+        }
+        const C rho =
+            jacobi ? mg_dot(state.rhat, state.jacobi_z, distributed_)
+                   : mg_dot(state.rhat, state.r, distributed_);
         if (std::abs(rho) <= std::numeric_limits<Real>::min() ||
             std::abs(omega) <= std::numeric_limits<Real>::min()) {
           if (params_[kVerbose] != 0) {
@@ -2769,10 +2943,11 @@ private:
           return false;
         }
         const C beta = (rho / rho_old) * (alpha / omega);
+        const C *p_source = jacobi ? state.jacobi_z.data() : state.r.data();
 #pragma omp parallel for schedule(static, chunk)
         for (int64_t i = 0; i < count; ++i) {
           state.p[static_cast<std::size_t>(i)] =
-              state.r[static_cast<std::size_t>(i)] +
+              p_source[i] +
               multiply_complex(
                   beta, state.p[static_cast<std::size_t>(i)] -
                             multiply_complex(
@@ -2923,25 +3098,52 @@ private:
       s64_.assign(static_cast<std::size_t>(count), F(0));
       t64_.assign(static_cast<std::size_t>(count), F(0));
     }
-    std::fill(x64_.begin(), x64_.end(), F(0));
     for (int64_t index = 0; index < count; ++index) {
       r64_[static_cast<std::size_t>(index)] =
           F(static_cast<float>(rhs[static_cast<std::size_t>(index)].real()),
             static_cast<float>(rhs[static_cast<std::size_t>(index)].imag()));
+    }
+    const float b_norm = std::sqrt(mg_norm2(r64_, distributed_));
+    // CUDA's mixed_solve_typed warm start (PYQCU_MG_COARSE_WARM=1): reuse
+    // the previous V-cycle's coarse solution with r = rhs - A_c x; the cold
+    // default resets x to zero every call.
+    const bool warm = mixed_warm_ && levels_[1].has_solution;
+    if (!std::isfinite(b_norm) || b_norm <= 1e-30f) {
+      last_coarse64_iterations_ = 0;
+      // CUDA's mixed_solve_typed returns before touching st.x here; return
+      // the existing coarse unknown on a warm call, while the cold path
+      // keeps the historical zero correction.
+      if (!warm) {
+        std::fill(x64_.begin(), x64_.end(), F(0));
+      }
+      out.resize(static_cast<std::size_t>(count));
+      for (int64_t index = 0; index < count; ++index) {
+        const F &value = x64_[static_cast<std::size_t>(index)];
+        out[static_cast<std::size_t>(index)] =
+            Complex<Real>(static_cast<Real>(value.real()),
+                          static_cast<Real>(value.imag()));
+      }
+      return true;
+    }
+    if (warm) {
+      apply_coarse64(t64_, x64_);
+      const int64_t warm_chunk = omp_chunk<float>(count);
+#pragma omp parallel for schedule(static, warm_chunk)
+      for (int64_t index = 0; index < count; ++index) {
+        const auto i = static_cast<std::size_t>(index);
+        r64_[i] = r64_[i] - t64_[i];
+      }
+    } else {
+      std::fill(x64_.begin(), x64_.end(), F(0));
     }
     rhat64_ = r64_;
     std::fill(p64_.begin(), p64_.end(), F(0));
     std::fill(v64_.begin(), v64_.end(), F(0));
     std::fill(s64_.begin(), s64_.end(), F(0));
     std::fill(t64_.begin(), t64_.end(), F(0));
-    const float b_norm = std::sqrt(mg_norm2(r64_, distributed_));
-    if (!std::isfinite(b_norm) || b_norm <= 1e-30f) {
-      last_coarse64_iterations_ = 0;
-      out.assign(static_cast<std::size_t>(count), Complex<Real>(0));
-      return true;
-    }
     const float target = static_cast<float>(tolerance) * b_norm;
-    float r_norm = b_norm;
+    float r_norm =
+        warm ? std::sqrt(mg_norm2(r64_, distributed_)) : b_norm;
     F rho_prev(1, 0);
     F alpha(1, 0);
     F omega(1, 0);
@@ -3040,6 +3242,7 @@ private:
       std::fill(x64_.begin(), x64_.end(), F(0));
       converged = false;
     }
+    levels_[1].has_solution = true;
     last_coarse64_iterations_ = performed;
     out.resize(static_cast<std::size_t>(count));
     for (int64_t index = 0; index < count; ++index) {
@@ -3184,13 +3387,62 @@ private:
 
   void cycle(int level, const std::vector<Complex<Real>> &rhs,
              std::vector<Complex<Real>> &out,
-             MgCycleKind requested_kind = MgCycleKind::V) {
+             MgCycleKind requested_kind = MgCycleKind::V,
+             bool warm_entry = false) {
     LegacyMgLevel<Real> &state = levels_[level];
-    std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
-    state.rhs = rhs;
-    state.r = rhs;
-    const Real rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
-    state.target = state.tolerance * rhs_norm;
+    // CUDA's PYQCU_MG_WARM_COARSE=1 experiment (lattice_clover_multigrid.h:
+    // 6500-6545): apply_mg_prec keeps levels[1].x, has_solution and r0_ref
+    // across V-cycle applications for a two-level non-mixed V cycle, while
+    // every other caller (recursive cycle, coarse corrections, W/F/K, mixed)
+    // stays cold.  The default remains cold, byte-for-byte unchanged.
+    const bool warm = warm_entry && warm_coarse_ &&
+                      requested_kind == MgCycleKind::V && level == 1 &&
+                      level == num_levels_ - 1 && !mixed_coarse_;
+    Real rhs_norm = Real(0);
+    Real guard_reference_override = Real(0);
+    if (warm) {
+      state.rhs = rhs;
+      rhs_norm = std::sqrt(mg_norm2(rhs, distributed_));
+      const bool first_solve = !(state.r0_ref > Real(0));
+      const Real r0 =
+          (first_solve || !state.has_solution) ? rhs_norm : state.r0_ref;
+      if (!(state.r0_ref > Real(0))) {
+        state.r0_ref = r0;
+      }
+      state.target = state.tolerance * state.r0_ref;
+      guard_reference_override = r0;
+      if (r0 < Real(1e-4)) {
+        // CUDA clears the unknown when the anchored coarse residual is below
+        // the skip floor instead of prolonging a stale correction.
+        std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
+        state.has_solution = true;
+        out.assign(rhs.size(), Complex<Real>(0));
+        return;
+      }
+      if (!state.has_solution) {
+        std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
+        state.r = rhs;
+      } else {
+        apply_level(level, state.v, state.x);
+        const int64_t reset_count = static_cast<int64_t>(state.r.size());
+        const int64_t reset_chunk = omp_chunk<Real>(reset_count);
+#pragma omp parallel for schedule(static, reset_chunk)
+        for (int64_t index = 0; index < reset_count; ++index) {
+          const auto i = static_cast<std::size_t>(index);
+          state.r[i] = rhs[i] - state.v[i];
+        }
+      }
+    } else {
+      std::fill(state.x.begin(), state.x.end(), Complex<Real>(0));
+      if (!(level == num_levels_ - 1 && mixed_coarse_)) {
+        state.has_solution = false;
+        state.r0_ref = Real(0);
+      }
+      state.rhs = rhs;
+      state.r = rhs;
+      rhs_norm = std::sqrt(mg_norm2(state.rhs, distributed_));
+      state.target = state.tolerance * rhs_norm;
+    }
     if (level == num_levels_ - 1 && mixed_coarse_) {
       std::vector<Complex<Real>> correction;
       const bool coarse_ok = bicgstab_coarse64(rhs, correction,
@@ -3211,8 +3463,9 @@ private:
     // 4604): in fp32/under the target the coarse BiCGStab would run against a
     // bar below the achievable precision and can produce NaN.  Written as
     // `rhs_norm < 1e-4` so a non-finite norm falls through into the solve,
-    // exactly like CUDA's `r0 < 1e-4`.
-    if (rhs_norm < Real(1e-4)) {
+    // exactly like CUDA's `r0 < 1e-4`.  In the warm path the skip floor was
+    // applied above to CUDA's r0 (anchored r0_ref after the first solve).
+    if (!warm && rhs_norm < Real(1e-4)) {
       out.assign(rhs.size(), Complex<Real>(0));
       return;
     }
@@ -3222,7 +3475,9 @@ private:
       // segment (or at the end of a shorter budget), not every iteration, so
       // the per-iteration collectives shrink from five to three.
       const bool converged =
-          bicgstab_chunk(level, state.max_iter, true, false, true);
+          bicgstab_chunk(level, state.max_iter, true, false, true,
+                         guard_reference_override);
+      state.has_solution = true;
       // The reduction is computed unconditionally: a collective behind a flag
       // that a caller could set per rank is the deadlock shape this file already
       // records twice.
@@ -3638,6 +3893,9 @@ private:
   int num_levels_ = 1;
   bool distributed_ = false;
   bool deflate_ = false;
+  bool warm_coarse_ = false;
+  bool coarse_jacobi_ = false;
+  bool mixed_warm_ = false;
   bool compact_fine_ = false;
   bool profile_ = false;
   bool require_correction_ = false;
