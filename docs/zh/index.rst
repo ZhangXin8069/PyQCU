@@ -6,25 +6,31 @@ PyQCU
 .. code-block:: bash
 
    pip install pyqcu
-   pyqcu --selftest
 
-一个最小的 Clover 求解（完整程序见 :doc:`quickstart`）：
+Torch Clover BiCGStab 直接调用（原生 KUPL/CUDA、混合精度与 multigrid 直接
+调用见 :doc:`quickstart` 与 :doc:`usage`）：
 
 .. code-block:: python
 
-   import torch
-   from pyqcu import lattice
+   import pyqcu.cann as torch
+   from pyqcu import lattice, tools
    from pyqcu.torch import dslash, solver
 
    lat = (8, 8, 8, 16)
-   U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64)
+   device = torch.device("cpu")
+   U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64, device=device)
    lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-   kappa = torch.tensor([0.125])
-   clover = dslash.make_clover(U=U, kappa=kappa)
-   op = dslash.operator(U=U, clover_term=clover, kappa=kappa, verbose=False)
-   b = torch.randn((4, 3, *lat), dtype=torch.complex64)
-   x = solver.bistabcg(b=b, matvec=op.matvec, tol=1e-5, max_iter=500,
-                       x0=torch.zeros_like(b), if_rtol=True, verbose=False)
+   kappa = 1.0 / (2.0 * 0.05 + 8.0)
+   clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
+   op = dslash.operator(
+       U=U, clover_term=clover, kappa=float(kappa),
+       boundary_phase=(1, 1, 1, -1), verbose=False)
+   b = torch.randn((4, 3, *lat), dtype=torch.complex64, device=device)
+   x = solver.bistabcg(
+       b=b, matvec=op.matvec, tol=1e-5, max_iter=2000,
+       x0=torch.zeros_like(b), if_rtol=True, verbose=False)
+   residual = float(tools.norm(op.matvec(x) - b) / tools.norm(b))
+   assert residual < 1e-4, residual
 
 .. toctree::
    :maxdepth: 2

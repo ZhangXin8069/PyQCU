@@ -155,6 +155,13 @@ mixed 9.15e-11，各 60 迭代）；KUPL 2 rank 解与 1 rank 解逐位一致（
 后的全局场在 2 rank 时 rank 0 会跳过反周期符号（独立残差假 FAIL 0.2286）；
 驱动现在先把符号乘到 gauge 副本再以平凡相位调用。**未做**：4 rank、多 rank
 性能、L32/L48。默认关闭，因此生产 c128 行为不受影响。
+**2026-12-16 补充**：`mixed_cross_check.py` 已改为在 Torch reliable 模式下
+对照 KUPL 真混合 BiCGStab（`KUPL_CLOVER_MIXED=1` 子进程），不再误用
+`kupl_two_stage`；4³×8 c128 冒烟 PASS（Torch 60 it / KUPL 33 it，解相对差
+5.545e-6）。CUDA 的 G40 独立 Clover BiCGStab 同日也已实现多 rank 并在 AC9R
+4-rank L8 验证 PASS（full 25 it/1.979e-9 vs mixed 32 c64 it/1.588e-9，解差
+6.795e-9，作业 75876799，`logs/v202612160420.txt`）；与 KUPL 一样属于
+standalone Clover BiCGStab，绝不是 Legacy-MG `run_mixed()`。
 
 ## 反模式
 

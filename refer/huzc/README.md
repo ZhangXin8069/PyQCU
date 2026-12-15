@@ -186,7 +186,8 @@ mpirun -np 4 /public/home/jiangxy_1/.venv/bin/python refer/huzc/qcu_mg.py \
   默认均匀 double。**严重测试bug I31 更正**：PyQCU CUDA 真正的混合精度
   Clover BiCGStab 只有 standalone `applyCloverBistabCgQcu` 的 G40
   `PYQCU_CLOVER_BISTABCG_MIXED=1`（c64 Krylov + c128 reliable updates；
-  **当前仅单 rank**，多 rank 回退 full c128）；`applyCloverMultigridQcu`
+  Kunshan 实测时仅单 rank；2026-12-16 AC9R 已实现多 rank 并通过 4-rank L8
+  验证，见 `logs/v202612160420.txt`）；`applyCloverMultigridQcu`
   的 `run_mixed()`（Legacy-MG 混合层级：2 层 c128 fine + c64 coarse/fine64，
   BiCGStab 外层；历史误名配置 `bicg_c128_mixed_mg`，现名
   `mg_mixed_hierarchy`）/`mg_best_c128` **不是 Clover BiCGStab 求解器**，
@@ -194,9 +195,10 @@ mpirun -np 4 /public/home/jiangxy_1/.venv/bin/python refer/huzc/qcu_mg.py \
   补测与其行均按 Legacy-MG 保留并标注。Kunshan 真正 G40 仅 L24 r1 一档，
   其余格点/多 rank 统一标记 **实测缺口,待补齐**（不重测、不编造）；工作簿
   28 表仅保留真正 G40 同实例对照（full/mixed vs QUDA full/mixed）与 5 行
-  缺格状态。AC9R 上多 rank G40 实测为 KUPL 端 2-rank smoke（作业 75320465，
+  缺格状态。AC9R 上早期多 rank G40 实测为 KUPL 端 2-rank smoke（作业 75320465，
   8³×16，full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；
-  `logs/v202612090617.txt`），非 CUDA 且不属 Kunshan 工作簿。
+  `logs/v202612090617.txt`）；2026-12-16 CUDA 端也已完成 4-rank L8 验证
+  （作业 75876799，`logs/v202612160420.txt`）；Kunshan 多 rank 仍属实测缺口。
   `two_stage_c128` 是另一条 c64 阶段 + c128 抛光路线。
 - standalone QCU benchmark 对 c64 的独立残差放宽到 2.44140625e-4；本任务
   仍按严格门 `≤1.05×tol` 判定（其 c64 真残差 6.575e-5 记 FAIL）。

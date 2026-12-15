@@ -32,7 +32,32 @@ hierarchy (QUDA's `cuda_prec` / `sloppy` composition): the outer operator and
 every residual stay in c128; pre-smoothing, restriction, the coarse solve and
 prolongation run in c64.
 
-Implementations:
+Genuine single-solve mixed-precision **Clover BiCGStab** (standalone solver,
+independent of multigrid) exists on all three backends:
+
+- **Torch**: `pyqcu.solver.mixed_bistabcg(b, build_operator, chunk=70)`
+  (c64 sloppy BiCGStab recurrence + c128 reliable update/polish); direct call:
+  ```python
+  from pyqcu.solver import mixed_bistabcg
+  x, report = mixed_bistabcg(
+      b, lambda dtype: build_operator(dtype),
+      tol=1e-8, max_iter=2000, chunk=70)
+  assert report["converged"]
+  ```
+- **KUPL**: standalone `applyCloverBistabCgQcu` with `KUPL_CLOVER_MIXED=1`
+  (c64 Krylov mirror `LatticeSet<float>` + c128 solution/reliable residual;
+  multi-rank MPI supported; benchmark driver `benchmark_kupl_lime_mpi.py
+  --mixed-precision`); L24 31.795 s vs 42.080 s (1.32×), 2-rank smoke PASS.
+- **CUDA/DCU**: standalone `applyCloverBistabCgQcu` with
+  `PYQCU_CLOVER_BISTABCG_MIXED=1` (c64 Krylov mirror + c128 solution/reliable
+  residual; multi-rank MPI supported since 2026-12-16;
+  `benchmark_qcu_lime_mpi.py --mixed-precision`); L24 1.34×, AC9R 4-rank L8
+  full 25 it/1.979e-9 vs mixed 32 c64 it/1.588e-9, solution diff 6.795e-9 PASS.
+- **Not to be confused (I31)**: `LatticeCloverMultigrid::run_mixed()` /
+  Legacy-MG mixed hierarchy is a multigrid solver with BiCGStab outer, not
+  Clover BiCGStab; never label its numbers as mixed-precision BiCGStab.
+
+Implementations (MG mixed hierarchy, separate from the BiCGStab rows above):
 
 - **Torch**: `pyqcu.torch.solver` exports both
   `MixedPrecisionVCycle` (fixed MR V-cycle) and
@@ -41,9 +66,15 @@ Implementations:
   `pyqcu/testing/simple/torch_mixed_vcycle.py` (`--precond vcycle|cycle`).
   The cycle preconditioner mutates the hierarchy and is not reentrant; use one
   instance per concurrent solve.
-- **CUDA/DCU**: not implemented yet — the fine-level MR smoother is fixed at
-  the outer precision (`apply_mg_prec`); only the coarse levels can be c64.
-  This is gap G9 in `logs/v20261208.txt` and the highest-value kernel work.
+- **CUDA/DCU**: two distinct paths: (a) standalone Clover BiCGStab G40
+  (`applyCloverBistabCgQcu`, `PYQCU_CLOVER_BISTABCG_MIXED=1`) implements true
+  mixed precision with a c64 `LatticeSet<float>` mirror and c128 true residual/
+  reliable updates; it is independent of Legacy-MG and supports multiple MPI
+  ranks since 2026-12-16 (AC9R 4-rank L8 full 25 it/1.979e-9 vs mixed 32 c64 it/
+  1.588e-9, solution diff 6.795e-9, job 75876799); (b) Legacy-MG mixed hierarchy
+  `run_mixed()` is a separate MG solver, not Clover BiCGStab (I31 correction).
+  The fine-level MR smoother in the MG hierarchy is still fixed at outer
+  precision (gap G9).
 - **KUPL**: the native Legacy-MG accepts one mixed shape: a two-level
   hierarchy with a c128 fine level and a c64 coarse level.  The c64 coarse
   hierarchy is built independently

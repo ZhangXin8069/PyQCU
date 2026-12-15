@@ -1,0 +1,116 @@
+# 2026-12-16 04:20 三端真混合精度 BiCGStab 整改 + CUDA G40 多 rank + RTD 直接调用示例
+
+## 0. 结论
+
+1. **CUDA standalone G40 真混合精度 Clover BiCGStab 已支持多 rank 并验证 PASS**
+   （`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`）：
+   - 去掉 `_mixed_should_run()` 的单 rank 门控；`_mixed_dot64` / `_mixed_dot128`
+     增加跨 rank `MPI_Allreduce`（complex scalar count=2）；`_mixed_setup` 的
+     显存/分配门改为全 rank `MPI_ALLREDUCE(MPI_LAND)` 共识；抽出
+     `_run_distributed_c128()` 供默认多 rank 路径与混合未收敛时的 c128 收尾共用；
+     `_run()` 从未收敛的混合状态继续 c128（单 rank `_fast_loop`、多 rank
+     `_run_distributed_c128`）；混合 verbose 仅 rank 0 打印。默认（env 未设）
+     路径保持原 c128 行为。
+   - 库重编（登录节点 `PYQCU_BUILD_JOBS=2`，
+     `bash cpp/cuda/qcu/make-dcu.sh build`）成功，产物
+     `cpp/cuda/qcu/libqcu.so` sha256
+     `f7a757ca81485abc7446c6c6a8604a68d7a5ffe858900573d44df78bfa5a316e`
+     （04:17），已 stage 到 `pyqcu/cuda/libqcu.so`（同 hash；gitignored）。
+   - **4-rank L8×16 c128 验证（作业 75876799，1 node / 4 task×4 CPU / 4 DCU，
+     grid `[1,1,1,4]`，Elapsed 00:00:34）**：full 25 it / 独立真残差
+     `1.9786830715e-9`；mixed 32 c64 it + 0 polish / 5 次 reliable update /
+     独立真残差 `1.5883313037e-9`；两者解相对差 `6.7947815477e-9`；均 PASS。
+   - **1-rank 回归（作业 75876988，1 node / 1 task×4 CPU / 1 DCU，Elapsed
+     00:00:32）**：full 24 it / `2.7429126722e-9`；mixed 24 it /
+     `1.2489660759e-9`；解相对差 `6.1243120000e-9`；与 2026-12-09 G40
+     基线逐位一致（G41 日志 2.7429126725e-9 / 6.124312e-9）。PASS。
+   - 说明：此前 75876979 是单 rank 脚本 `-np` 未改的无效重投（Elapsed
+     00:00:09），已取消并改正为 75876988；不计入有效结果。
+   - `applyCloverMultigridQcu::run_mixed()` 仍为 **Legacy-MG 混合层级**，
+     不是 Clover BiCGStab；本次未改 MG 路径，I31 隔离保持。
+2. **Torch / KUPL 真混合精度 BiCGStab 核对与更正**：
+   - Torch `pyqcu.solver.mixed_bistabcg` 本来就是独立 Clover BiCGStab 真混合
+     （c64 sloppy 递推 + c128 解/真残差 reliable update，chunk 70）；
+     `pyqcu/testing/simple/torch_mixed_bistabcg.py` 为其生产 benchmark 驱动。
+   - KUPL `applyCloverBistabCgQcu` + `KUPL_CLOVER_MIXED=1` 为独立真混合
+     Clover BiCGStab（c64 Krylov 镜像 + c128 解/可靠残差，多 rank MPI）；
+     `benchmark_kupl_lime_mpi.py --mixed-precision` 为驱动。
+   - **修复 `pyqcu/testing/simple/mixed_cross_check.py`**：Torch
+     `--torch-solver reliable` 时不再把 KUPL 侧指向 `kupl_two_stage.py`，
+     改为直接运行 KUPL 真混合 `benchmark_kupl_lime_mpi.py --mixed-precision`
+     （`KUPL_CLOVER_MIXED=1`）；新增 `--kupl-solver {auto,reliable,two-stage}`
+     与 `--kupl-threads`；报告记录 `kupl_solver` 与两侧独立真残差。
+     **4³×8 c128 冒烟（登录节点 CPU，2026-12-16）PASS**：Torch 60 it /
+     7 refreshes / 相对残差 8.395e-7；KUPL mixed G40 33 it / 独立残差
+     2.220e-8；解相对差 5.546e-6；status PASS。
+   - **CUDA 驱动补 `--mixed-precision`**：
+     `pyqcu/testing/simple/qcu_bistabcg.py`（环境变量 + 报告字段）、
+     `pyqcu/testing/simple/mpi/qcu_bistabcg.py`（转发
+     `PYQCU_CLOVER_BISTABCG_MIXED=1`）、
+     `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`（flag + execution 字段）。
+     三端驱动语义统一：`--mixed-precision` 只启用 standalone Clover BiCGStab
+     G40，与 Legacy-MG 无关。
+3. **ReadTheDocs 示例整改（开发者要求：直接调用实例，非 CLI 参数测试模式）**：
+   - 重写 `docs/{en,zh}/{quickstart,usage,solvers,mixed_precision,true_mg,performance}.md`
+     与 `docs/{en,zh}/index.rst`：所有示例改为直接 Python API 调用（Torch
+     `operator`/`bistabcg`/`mixed_bistabcg`/`Multigrid`；
+     `QcuRuntime`+`KuplLinearOperator`/`CudaLinearOperator`+`Krylov`；
+     `QcuRuntime` 直接构造、独立残差重算）；删除 `production.py --kernel`
+     的 CLI 测试式主路径。
+   - 重写 `docs/{en,zh}/guide/production.py`（826→~120 行）为
+     `solve_torch` / `solve_native` / `prepare_native_fields` 直接调用模块
+     （无 argparse；Torch 示例运行 PASS：4³×8 residual=9.029e-6；KUPL
+     `solve_native` full/mixed 4³×8 实测 41 it / 6.76e-10 / 7.05e-10 PASS）。
+     `docs/{en,zh}/guide/mrhs.py` 重写为 `solve_mrhs_shared` 直接调用示例
+     （443→~70 行；4³×8 CPU 运行 converged=True）。
+   - `docs/mixed_precision.md`、`docs/en|zh/mixed_precision.md` 增补三端真正
+     独立 mixed Clover BiCGStab 与 I31 隔离说明；`skills/pyqcu-cuda/SKILL.md`、
+     `skills/pyqcu-solver/SKILL.md`、`skills/pyqcu-kupl/references/
+     history-sections-2026.md`、`docs/kunshan_pyquda_pyqucu_benchmark.md`、
+     `refer/huzc/README.md`、`refer/huzc/bench_pyqcu_pyquda.py` 注释同步
+     多 rank G40 与 I31 更正。
+   - **验证（作业 75877262，1 node / 1 task×4 CPU / 1 DCU，Elapsed 00:02:26）**：
+     - `python -m pyqcu.testing.docs_examples --keep-going`：**total ok=22
+       skipped=10 failed=0**（en+zh，含所有已改代码块；原 30/8 中的冗余
+       CLI/示例块随页面重写减少）。
+     - `python -m pyqcu.test --quick`：**30 cases, 30 pass, 0 skip, 0 fail,
+       0 error, 0 timeout, 113.09 s (c64, 8×8×8×16), overall PASS**（使用新
+       库 `f7a757ca…`）。
+     - Sphinx `sphinx-build -W -b html docs/en` 与 `docs/zh` 均 build succeeded
+       （登录节点，exit 0，无 warning）。
+4. **满血 QUDA（AC9R）状态**：为 CUDA 库重建在 04:11 前暂停在约63%（已完成的
+   `.o` 保留），CUDA 库完成后已于 04:19 重启
+   `PYQCU_BUILD_JOBS=2 bash ~/quda-build/build-quda-full.sh`；04:45 约
+   282/344 `.cu.o`（日志持续更新）。尚未 install/校验/DCU 对照，后续继续。
+5. **资源**：本批调度作业 4 个（含 1 个无效重投）：
+   75876799（16 CPU / 4 DCU / 00:00:34）、75876979（4 CPU / 1 DCU /
+   00:00:09 无效，单 rank `-np 4` 脚本错误，随后取消）、75876988
+   （4 CPU / 1 DCU / 00:00:32）、75877262（4 CPU / 1 DCU / 00:02:26）；
+   队列结束为空。CUDA 库构建在登录节点完成（cgroup 2 CPU/4 GB，`-j2`；
+   开发者要求的 `-j16` 在此配额下会 OOM/被限流，实测 QUDA `-j8` 已因
+   cgroup OOM kill；需先放开该用户 cgroup 配额才可用更高并行度）。
+   所有作业脚本均 `ulimit -c 0`。
+6. **任务书/监控器**：新任务书 `logs/v20261216.txt`（commit `cebc88fa`）；
+   旧监控 cron `e5f0ac25`（v20261215）已删除，新 cron `a73febfe` 每分钟
+   提示 `继续推进，任务书为【logs/v20261216.txt】`。
+
+## 1. 复现
+
+- CUDA 库：`cd /work/home/ac9rhm6bgh/PyQCU && source ./env.sh &&
+  PYQCU_BUILD_JOBS=2 bash cpp/cuda/qcu/make-dcu.sh build`
+  （`data/build/cuda-qcu-dcu/libqcu.so`，copy 到
+  `pyqcu/cuda/libqcu.so`；sha256 `f7a757ca…`）。
+- 多 rank CUDA G40：`$B/cuda-mixed/test_multi_rank_mixed.sbatch`
+  （作业 75876799；`--grid 1 1 1 4 --mixed-precision`，L8×16 c128，
+  `data/g40_mixed/gauge_8x8x8x16_c64.h5` / source）。
+- 单 rank 回归：`$B/cuda-mixed/test_single_rank_mixed.sbatch`（作业 75876988）。
+- RTD/docs 门：`$B/a6b_docs_quick.sbatch`（作业 75877262）运行
+  `pyqcu.testing.docs_examples --keep-going` 与 `pyqcu.test --quick`；
+  Sphinx 登录节点命令
+  `sphinx-build -W -b html docs/en <out>` / `docs/zh <out>`。
+- Torch/KUPL 真混合 cross-check（CPU）：
+  `python pyqcu/testing/simple/mixed_cross_check.py --lat 4 4 4 8 --mass 0.1
+  --torch-solver reliable --atol 1e-6 --solution-rtol 1e-3 --chunk 10`。
+- 待完成（后续批次）：满血 QUDA install/指纹/PyQUDA 扩展/DCU 对照；
+  `release_check --offline`、版本号同步、tag、push～tag、PyPI 发布、RTD
+  在线构建核验（开发者 0.4 指示）。

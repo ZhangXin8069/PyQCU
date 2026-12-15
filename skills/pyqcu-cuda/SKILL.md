@@ -191,12 +191,12 @@ Index constants in `define.py` MUST stay in sync with `cpp/cuda/qcu/include/defi
 
 | 变量 | 默认 | 含义 |
 |---|---|---|
-| `PYQCU_CLOVER_BISTABCG_MIXED` | unset | `1` 启用；仅 c128 + 单 rank |
+| `PYQCU_CLOVER_BISTABCG_MIXED` | unset | `1` 启用；仅 c128；支持多 rank MPI |
 | `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL` | 48 | 两次 reliable update 之间最多 c64 迭代 |
 | `PYQCU_CLOVER_BISTABCG_MIXED_DELTA` | 1e-5 | reliable_delta 残差下降阈值 |
 | `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE` | unset | 打印 `mixed c64_iters=... c128_polish=... reliable_updates=...` |
 
-c64 求解、`if_input==0` 自检路径与多 rank 一律走原 c128 路径。
+c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持：`_mixed_dot64`/`_mixed_dot128` 做 MPI_Allreduce（complex scalar count=2），`_mixed_setup` 的显存/分配门做全 rank 共识，未收敛的多 rank 混合自动以 `_run_distributed_c128` 继续 c128 收尾（单 rank 仍 `_fast_loop`）。
 
 **实测（2026-12-09，Z100SM，1 rank，`libqcu.so` sha256 `0507b1fe…`）**：
 
@@ -209,17 +209,20 @@ c64 求解、`if_input==0` 自检路径与多 rank 一律走原 c128 路径。
 - 8³×16 c128（点源、atol 1e-8）：mixed 与 full 解相对差 6.12e-9、独立真残差
   1.25e-9、迭代数 24=24；但混合墙钟 16.5 ms vs full 8.5 ms（镜像建立无法在
   8.5 ms 求解中摊销），**8³ 只能作正确性门，不能宣称加速**。
-- 上述 **standalone G40 Clover BiCGStab** 路径的多 rank 混合未实现（自动
-  回退 full c128，不静默降精度），属于 **实测缺口,待补齐**（不重测、不编造）。
+- **多 rank G40（2026-12-16 实现并实测）**：`applyCloverBistabCgQcu` 的
+  standalone G40 混合路径现在支持多 rank（MPI 归约/setup 共识/分布式 c128
+  收尾，见 `logs/v202612160420.txt`）；驱动
+  `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py --mixed-precision`（或
+  `simple/qcu_bistabcg.py --mixed-precision` / `mpi/qcu_bistabcg.py`）显式开启。
+  AC9R 4-rank L8×16 c128 验证（作业 75876799，4 DCU，网格 `1 1 1 4`）：
+  full 25 it / 独立真残差 1.9787e-9；mixed 32 c64 it + 0 polish / 5 次
+  reliable update / 独立真残差 1.5883e-9；两解相对差 6.795e-9，均 PASS。
   **严重测试bug I31 更正**：`lattice_clover_multigrid.h::run_mixed()`（2 层
   Legacy-MG 混合层级：c128 fine + c64 coarse/fine64，BiCGStab 外层；日志
   `Mixed-precision BiCGStab: N fine iterations`；历史误名配置
   `bicg_c128_mixed_mg`，现名 `mg_mixed_hierarchy`）是 MG 求解器，**不是**
-  Clover BiCGStab 求解器，不能当作多 rank 混合精度 BiCGStab 数据，也不能
-  与 `bicg_c128` 比较。AC9R 多 rank G40 混合 BiCGStab 实测为 KUPL 端
-  2-rank smoke（job 75320465，8³×16，full 0.514 s/60 it/9.788e-11 vs
-  mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt），CUDA 端 AC9R
-  日志仅 1 rank（logs/v20261209060418.txt）。
+  Clover BiCGStab 求解器，不能当作混合精度 BiCGStab 数据，也不能与
+  `bicg_c128` 比较；它和 G40 standalone Clover BiCGStab 完全独立。
 
 ## Strict MultiGrid Boundary and Lifetime
 

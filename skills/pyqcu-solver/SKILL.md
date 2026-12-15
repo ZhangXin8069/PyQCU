@@ -108,21 +108,25 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
   alpha/omega 有限性检查），不再抛 RuntimeError。
 - 原生 Clover BiCGStab 的真混合精度（c64 Krylov + c128 解/真残差、reliable
   update/restart）是环境变量 opt-in：`PYQCU_CLOVER_BISTABCG_MIXED=1`（仅 c128 +
-  standalone G40 路径、仅单 rank；多 rank 自动回退 full c128，属
-  **实测缺口,待补齐**）。**严重测试bug I31 更正**：`applyCloverMultigridQcu`
+  standalone G40 路径）；2026-12-16 起 **支持多 rank**（MPI allreduce / setup
+  共识 / 分布式 c128 收尾；AC9R 4-rank L8×16 c128 full 25 it/1.979e-9 vs mixed
+  32 c64 it/1.588e-9，解相对差 6.795e-9 PASS，作业 75876799，日志
+  `logs/v202612160420.txt`）。**严重测试bug I31 更正**：`applyCloverMultigridQcu`
   混合层级 `run_mixed()`（2 层 c128 fine + c64 coarse/fine64，固定
   `--outer bicgstab`，日志 `Mixed-precision BiCGStab`；历史误名
   `bicg_c128_mixed_mg`，现名 `mg_mixed_hierarchy`）是 Legacy-MG 求解器，
-  **不是 Clover BiCGStab 求解器**，不得当作多 rank 混合精度 BiCGStab 数据
-  或与 `bicg_c128` 比较。AC9R 多 rank G40 实测为 KUPL 端 2-rank smoke
-  （job 75320465，logs/v202612090617.txt）。设计、阈值与
-  2026-12-09 实测（L24 median 0.746×，但原生迭代数 +19.7%）见
+  **不是 Clover BiCGStab 求解器**，不得当作混合精度 BiCGStab 数据或与
+  `bicg_c128` 比较。设计、阈值与 2026-12-09 实测（L24 median 0.746×，但原生
+  迭代数 +19.7%）见
   [`pyqcu-cuda/SKILL.md`](../pyqcu-cuda/SKILL.md#clover-bicgstab-真混合精度g402026-12-09)。
 - KUPL 原生 Clover BiCGStab 的真混合精度也是环境变量 opt-in：
   `KUPL_CLOVER_MIXED=1`（c64 Krylov + c128 解/可靠残差；c128 集内惰性构建 c64
   镜像算子）。默认关闭，`KUPL_CLOVER_MIXED_DELTA` 默认 0.1。2026-12-09 L24
   实测：31 迭代不变、独立真残差 4.10e-11、median 0.756× 全 c128（同作业相邻
-  两档）；1 rank 与 2 rank 冒烟均已实测（2 rank 8³×16 反周期 PASS），4 rank 未测。设计与数据见
+  两档）；1 rank 与 2 rank 冒烟均已实测（2 rank 8³×16 反周期 PASS）；2026-12-16
+  修复 `mixed_cross_check.py` 以 Torch `mixed_bistabcg` 对 KUPL
+  `KUPL_CLOVER_MIXED=1`（不再对 `kupl_two_stage`），4³×8 c128 PASS（Torch
+  60 it / KUPL 33 it，解相对差 5.545e-6）。设计与数据见
   [`pyqcu-kupl/SKILL.md`](../pyqcu-kupl/references/history-sections-2026.md#真混合精度-clover-bicgstabg402026-12-09)。
 
 ## Files

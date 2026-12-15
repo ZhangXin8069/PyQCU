@@ -159,6 +159,24 @@
   校验/对照 → 三端文档/技能/注释/skills 同步 → RTD en/zh 示例整改与构建/
   审计 → 全量测试/quick gate → 更新任务书/日志 → push～tag + 发布新版 PyQCU
   → 更新监控器任务书（logs/v20261216.txt）。
+- **2026-12-16 04:20 更新（证据 `logs/v202612160420.txt`）**：
+  - §0.1 **CUDA G40 多 rank 完成并验证**：库重编成功（`f7a757ca…`），
+    4-rank L8×16 c128 作业 75876799 full 25 it/1.9787e-9 vs mixed 32 c64 it/
+    1.5883e-9，解相对差 6.795e-9 PASS；1-rank 作业 75876988 与 2026-12-09
+    基线逐位一致。Torch/KUPL 真混合跨端 `mixed_cross_check.py` 4³×8 c128
+    PASS（Torch 60 it/8.395e-7 vs KUPL 33 it/2.220e-8，解差 5.546e-6）；
+    三端驱动 `--mixed-precision` 与注释/技能已同步。
+  - §0.3 **RTD 示例整改完成并验证**：en/zh quickstart/usage/solvers/
+    mixed_precision/true_mg/index/performance 全部改为直接 API 调用；
+    `guide/production.py` 826→~120 行、`guide/mrhs.py` 443→~70 行，无
+    argparse；docs_examples 22 ok/10 skipped/0 failed；quick gate 30/30 PASS
+    113.09 s（作业 75877262，Elapsed 00:02:26，4 CPU/1 DCU）；Sphinx en/zh
+    `-W` 两站 build succeeded。
+  - §0.2 满血 QUDA 已重启（04:45 约 282/344 `.cu.o`），待完成 install/
+    指纹/PyQUDA 扩展/DCU 对照。
+  - §0.4 待完成：`release_check --offline`、版本号同步、tag、push～tag、
+    PyPI 发布、RTD 在线核验。监控器已切至 `logs/v20261216.txt`（cron
+    `a73febfe`）。
 - 关键日志（历史）：`logs/v20261215.txt`、`logs/v202612160245.txt`、
   `logs/v202612160045.txt`、`logs/v202612160003.txt`、`logs/v20261209060418.txt`
   （CUDA G40）、`logs/v202612090617.txt`（KUPL G40 + 2-rank）、

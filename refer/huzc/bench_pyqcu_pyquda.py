@@ -137,8 +137,9 @@ QCU_CONFIGS: dict[str, dict[str, Any]] = {
         "extra": [],
     },
     # PyQCU's opt-in G40 mixed-precision c128 BiCGStab: c64 Krylov recursion
-    # + c128 reliable truth-residual updates / polish.  Single-rank only in
-    # the current native implementation (multi-rank falls back to full c128).
+    # + c128 reliable truth-residual updates / polish (standalone solver,
+    # independent of Legacy-MG).  Multi-rank is supported since 2026-12-16
+    # (AC9R 4-rank L8 validation, logs/v202612160420.txt).
     "bicg_c128_mixed": {
         "dtype": "c128",
         "tol": 1.0e-8,
