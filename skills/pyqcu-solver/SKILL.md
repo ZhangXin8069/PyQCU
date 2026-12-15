@@ -243,6 +243,9 @@ BiCGStab 107 → 83（1.29×）、FGMRES 326 → 36（9.06×）、CA-GCR 82 → 
 > 2026-12-06 另一次尝试在登录节点复现时被 MPI 挡住：`LegacyMultigrid` 一构造就
 > `MPI_ERR_OTHER`，hpcx-clean 环境（`OPAL_PREFIX` + `pml=ob1` +
 > `btl=self,vader,tcp` + `UCX_MODULES=-cuda`）也没解决。
+> 2026-12-15 补充：这是当时的环境问题；仓库 `env.sh` 现在归一化 HPC-X
+> 变量后显式导出 `OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp`，
+> 4-rank CUDA MG L32 已验证 PASS（128 it / 5.435e-10，`logs/v202612151817.txt`）。
 >
 > 读代码的判断与之相左：`sitting.M` 的构建里每个 ward 贡献的是**该方向的同子格
 > 输出**，四方向各贡献一项、最后再加一次 `fine_sitting`——这正是

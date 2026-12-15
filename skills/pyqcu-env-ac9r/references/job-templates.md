@@ -95,14 +95,18 @@ export LD_LIBRARY_PATH="$HOME/quda-build/openssl11/lib:$DTKROOT/lib:$DTKROOT/lib
 
 - 仓库跟踪的作业模板/文档（`skills/**`）一律经 `source "$HOME/env.sh"`
   归一化 MPI 环境：`env.sh` 在 `OPAL_PREFIX != CONDA_PREFIX` 时 unset
-  `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`，因此新模板
-  不得再显式设置 HPC-X 变量。
+  `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`，并显式导出
+  `OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp`（2026-12-15 补；仅
+  unset 的裸 conda 默认会让 4-rank CUDA MG L32 FGMRES 1 iter/NaN，
+  见 `logs/v202612151817.txt`：单节点 L32 128 it / 5.435e-10、2 节点
+  Allreduce 探针均 PASS）。因此新模板不得再显式设置 HPC-X 变量，也不要
+  覆盖这两个归一化值。
 - `git ls-files '*.sbatch'` 为空；历史 `.sbatch` 均为 ignored 的
   `data/tmp/**`、`logs/**` 运行产物（盘点 895 个，其中一批显式
   `grep -v hpcx` / `export OPAL_PREFIX=$HOME/miniforge3` /
   `OMPI_MCA_pml=ob1` 是归一化前的 local workaround）。这些脚本仅作历史
   证据，不得复制为新模板；当前 AC9R 作业（含本轮 F8/F9 与 L24 测量）
-  均只需 `source "$HOME/env.sh"` 后直接 `srun`/`python`。
+  均只需 `source "$HOME/env.sh"` + 仓库 `env.sh` 后直接 `srun`/`python`。
 
 **注意**：`sbatch` 会把提交者 shell 的环境变量带进作业。如果当前 shell 里残留了别的
 DTK 版本路径，作业里会混版本。`env.sh` 的 `quda_use_dtk` 会重建 `LD_LIBRARY_PATH`，

@@ -154,12 +154,20 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
 
     仓库 `env.sh` 已加守卫：当 `$CONDA_PREFIX/lib/libmpi.so` 存在且
     `OPAL_PREFIX != CONDA_PREFIX` 时 unset
-    `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`。
-    **作业模板仍要在两个 env.sh 之后自检一次**：
+    `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`，**并显式
+    导出 `OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp`**（2026-12-15
+    新增；证据 `logs/v202612151817.txt`）。**不得退回仅 unset 的裸默认**：
+    裸默认 PML/BTL 下 4-rank CUDA MG L32 在 FGMRES 第 1 步即停转
+    （1 iter / final res 0 / full relative inf / |Dx-b|=-nan），同一基线库
+    在旧 HPC-X 环境或 unset 后显式 `pml=ob1 + btl=self,sm,tcp` 下 PASS
+    （127–129 it、真残差 5.4–6.1e-10；单节点 L32 作业 75858059，
+    2 节点 Allreduce 探针 75858060）。**作业模板仍要在两个 env.sh 之后
+    自检一次**：
 
     ```bash
     source ~/env.sh; source /work/home/ac9rhm6bgh/PyQCU/env.sh
     [ -z "${OPAL_PREFIX:-}" ] || { echo "MPI env not normalized"; exit 2; }
+    [ "${OMPI_MCA_pml:-}" = ob1 ] || { echo "PML not normalized"; exit 2; }
     ```
 
     重构 KUPL 库时也要在干净 MPI 环境配置（否则 CMake 缓存

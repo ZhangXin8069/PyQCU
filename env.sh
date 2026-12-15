@@ -85,12 +85,17 @@ fi
 # prefix and pml selection then poison 5.x's collective selection, and every
 # cross-node MPI_Allreduce fails with MPI_ERR_OTHER while same-node ranks keep
 # working (observed 2026-12-14: KUPL solve returned iterations=0 off-node).
-# When a conda MPI is present, drop the HPC-X pointers so the runtime falls
-# back to its compiled-in defaults; HPC-X-only sites (no conda libmpi) keep
-# their environment untouched.
+# When a conda MPI is present, drop the HPC-X pointers and select an explicit
+# PML/BTL pair; HPC-X-only sites (no conda libmpi) keep their environment
+# untouched.  2026-12-15: the bare conda defaults (PML/BTL auto) make the
+# distributed CUDA-MG FGMRES stop after 1 iteration with NaN at L32 (4 DCU);
+# pml=ob1 + btl=self,sm,tcp passes (127 it, 6.28e-10, solve 8.86 s) and keeps
+# the same-node vader/sm and cross-node tcp paths available.
 if [ -n "${CONDA_PREFIX:-}" ] && [ -e "${CONDA_PREFIX}/lib/libmpi.so" ]; then
     if [ -n "${OPAL_PREFIX:-}" ] && [ "${OPAL_PREFIX}" != "${CONDA_PREFIX}" ]; then
         unset OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl
+        export OMPI_MCA_pml=ob1
+        export OMPI_MCA_btl=self,sm,tcp
     fi
 fi
 

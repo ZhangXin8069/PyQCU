@@ -77,10 +77,13 @@ mpi4py 与 CUDA/KUPL `libqcu.so` 都链接它）。4.1 的 install prefix 与
 pml 选择会让 5.0 的跨节点集合通信失败。
 
 **规则**：`source ./env.sh` 在检测到 `$CONDA_PREFIX/lib/libmpi.so` 且
-`OPAL_PREFIX != CONDA_PREFIX` 时 unset 上述变量；作业脚本在 source
-`~/env.sh` 与仓库 `env.sh` 之后应确认 `OPAL_PREFIX` 为空。重建 native
-库也要在干净的 MPI 环境配置，否则 CMake 会锁定 HPC-X 4.1 的编译器与
-头文件：
+`OPAL_PREFIX != CONDA_PREFIX` 时 unset 上述变量，并显式导出
+`OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp`（仅 unset 的裸 conda 默认
+会让 4-rank CUDA MG L32 FGMRES 1 iter/NaN；2026-12-15 修复与单节点 L32
+PASS、2 节点 Allreduce 探针见 `logs/v202612151817.txt`）。作业脚本在
+source `~/env.sh` 与仓库 `env.sh` 之后应确认 `OPAL_PREFIX` 为空且
+`OMPI_MCA_pml=ob1`。重建 native 库也要在干净的 MPI 环境配置，否则 CMake
+会锁定 HPC-X 4.1 的编译器与头文件：
 
 ```bash
 cd cpp/kupl/qcu && rm -rf build

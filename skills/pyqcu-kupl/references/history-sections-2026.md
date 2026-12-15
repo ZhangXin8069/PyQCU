@@ -369,7 +369,11 @@ PASS；mg4 超出 `kupl_multigrid.py --levels≤2`，归 transition 链）。
   HPC-X Open MPI 4.1 的 `OPAL_PREFIX`/`OMPI_MCA_pml` 污染 conda
   Open MPI 5.0.11，使 `MPI_Allreduce` 返回 `MPI_ERR_OTHER`；不是
   solver/halo/SHM（`KUPL_SHM_HALO=0` 同样失败）。修复与完整二分见
-  `logs/v2026121414.txt` 与 `pyqcu-env-ac9r` 硬约束 10。
+  `logs/v2026121414.txt` 与 `pyqcu-env-ac9r` 硬约束 10。**2026-12-15
+  补**：归一化 unset 后必须显式导出 `OMPI_MCA_pml=ob1`、
+  `OMPI_MCA_btl=self,sm,tcp`（仅 unset 的裸默认会让 4-rank CUDA MG
+  L32 FGMRES 1 iter/NaN）；2 节点 Allreduce/Dup 探针与单节点 CUDA MG
+  L32 已 PASS（`logs/v202612151817.txt`）。
 - **复验矩阵（正式 runner，L8 8³×16 点源）**：2 节点 × 2 rank
   （grid 2 1 1 1）、2 节点 × 4 rank（2 2 1 1）、1 节点 × 2/4 rank
   全 **PASS、36 it、2.15–2.24e-07**；L16 8 rank（2 2 2 1）2 节点

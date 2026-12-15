@@ -21,18 +21,24 @@
     subtract 1.462 / contract 2.397–2.404 s`；同历史基线 `prof16i`
     contract **2.125–2.126 s**（更早 `prof16g` 2.106–2.108 s）→
     **contract +13%（2.40 vs 2.12 s）**；stencil_total 10.84 s vs
-    10.60 s，in-run 总 setup 35.36 s vs 33.34 s，
-    且求解侧因 c128 E16 `group_runs=32` 的新 shared 请求 **43,008 B**
-    超过 DTK 实际可可靠服务的动态 shared 上限（历史 chunk16 仅请求
-    27,648 B，任务书 §1.6 已记录 DTK 大 shared 静默失效缺陷）而失败
-    （solver 1 iter / full relative inf，cache 未发布）。
-  - L8 正确性门未覆盖 L32 大 shared 场景，说明仍必须以 L32 真实构建 +
-    条件门/Galerkin/solve 为最终判据。
+    10.60 s，in-run 总 setup 35.36 s vs 33.34 s。
+    **订正（2026-12-15 18:17，见 `logs/v202612151817.txt`）**：该作业
+    求解侧 1 iter / full relative inf 的失败根因不是 c128 E16 shared
+    43,008 B 超过 DTK 上限；同一时期未改 C++ 的基线库在相同
+    `source env.sh` 归一化环境下也 1 iter/NaN（75856912/75857012），
+    而旧 MPI 环境同一基线库 PASS（75857284）。真正根因是 `env.sh`
+    归一化 unset 五个 HPC-X 变量后默认 PML/BTL 使 CUDA MG FGMRES
+    退化；修复见 `env.sh`（pml=ob1 + btl=self,sm,tcp）与
+    `logs/v202612151817.txt`。原“DTK 大 shared 静默失效”归因撤回；
+    本候选仍因 contract +13% 性能负结果回退。
+  - L8 正确性门未覆盖 L32；且本次 L32 求解结果受 env 回归污染，
+    因而单 pass 在 L32 的正确性未单独复验（性能负结果已足够回退）。
 - **处理**：代码已 `git checkout --` 回退（仅 `cpp/cuda/qcu/include/
   multigrid_quda_setup.h`、`cpp/cuda/qcu/src/multigrid.cu` 两文件），并
-  重建 DCU `libqcu.so` 恢复基线；任务书 `logs/v20261213.txt` 记录本负结果，
-  原任务书仍无待办项（该候选被证明不可行：降占用/大 shared 的权衡在
-  DTK 上不可行，contract 的 ~2.1 s 基线保留）。
+  重建 DCU `libqcu.so` 恢复基线；tile-2 候选另行实测为中性（L8 逐位
+  相同、L32 PASS 127 it / 6.131e-10 / contract 2.124–2.127 s，作业
+  75857816），同样已回退；任务书 `logs/v20261213.txt` 记录本负/中性结果，
+  原任务书仍无待办项（contract ~2.1 s 基线保留）。
 
 ## 1. 代码变更（已回退）
 

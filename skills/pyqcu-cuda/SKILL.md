@@ -97,6 +97,12 @@ Three runtime traps that look like build failures but are not — MPI ABI split
 `libcuda.so.1` ROCm shim, and conda OpenMPI loading hpcx's 4.1 mca plugins — plus
 the exact fixes and the required `PYTHONPATH`, are documented in
 [`pyqcu-env-ac9r/SKILL.md`](../pyqcu-env-ac9r/references/history-sections-2026.md#直接-nvcc-构建-dcu-后端绕过-cmake2026-12-03-实测全绿).
+2026-12-15: repository `env.sh` now exports `OMPI_MCA_pml=ob1` and
+`OMPI_MCA_btl=self,sm,tcp` after stripping HPC-X vars; without that pair the
+bare conda default makes 4-rank CUDA MG L32 FGMRES stop at 1 iteration with NaN
+(`logs/v202612151817.txt`; fixed single-node L32 PASS 128 it / 5.435e-10, and
+2-node Allreduce probe PASS). Keep those exports when editing job templates or
+`env.sh`.
 
 ## Public API
 

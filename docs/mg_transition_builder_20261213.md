@@ -165,10 +165,13 @@ contract 后续两次尝试（写回并行化、null staging 的整数除法消�
 **2026-12-15 负结果（all-runs single-pass，已回退）**：把 runs 按两组线程
 一次性 stage 全部 runs + null vectors 后，L8 正确性/逐位一致性全过，但
 L32 in-run batch32 的 contract 反而 **2.397–2.404 s（+13% vs 2.12 s）**；
-c128 E16 的 shared 请求增至 43,008 B（旧 chunk16 为 27,648 B），超过 DTK
-可可靠服务的动态 shared 上限，求解侧 1 iter / full relative inf。源码已
-回退，详见 `logs/v202612151718.txt`。该方向在 DTK 上判定不可行，contract
-保持当前 run-chunk 实现与 ~2.1 s 基线。
+该作业的求解失败（1 iter / full relative inf）事后定位为 `env.sh` MPI
+归一化回归（默认 PML/BTL 使 CUDA MG L32 FGMRES 退化，未改 C++ 的基线库
+在同一脚本下同样失败），**不是** c128 shared 43,008 B 的 DTK 上限问题
+（原归因见 `logs/v202612151718.txt` 已订正）。源码已回退；tile-2 候选
+另行实测为中性（L8 逐位相同、L32 PASS 127 it / 6.131e-10 / contract
+2.124–2.127 s，作业 75857816），同样回退。contract 保持当前 run-chunk
+实现与 ~2.1 s 基线；环境修复与完整证据见 `logs/v202612151817.txt`。
 
 - **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
   run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问

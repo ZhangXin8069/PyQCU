@@ -1,0 +1,114 @@
+# 2026-12-15 env.sh MPI 归一化回归（CUDA MG L32 1 it/NaN）根因与修复 + tile2 中性 + 单 pass 负结果订正
+
+## 0. 结论
+
+1. **env.sh MPI 归一化回归（新发现，已修复）**：`env.sh` 的归一化块
+   unset `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`
+   后，conda Open MPI 5.0.11 的默认 PML/BTL 选择会让 4-rank CUDA-MG
+   L32 求解在 FGMRES 第 1 步立即停转（`Total FGMRES iters: 1`、
+   `Final res: 0`、`full relative: inf`、`VERIFY |Dx-b|=-nan`），
+   setup 阶段与 stencil 相位正常。相同二进制、相同输入在保留 HPC-X
+   环境（`OPAL_PREFIX` + `pml=ucx` + `btl=^uct`）下 129 it /
+   5.78e-10 PASS（作业 75857284）。本次在 `env.sh` 归一化块中补充
+   `export OMPI_MCA_pml=ob1`、`export OMPI_MCA_btl=self,sm,tcp`：
+   - 单节点 L32 CUDA MG（更新后的 env.sh，作业 75858059）：
+     **PASS 128 it / 真残差 5.4353e-10 / solve 8.931 s /
+     stencil 6.703 s / contract 2.124–2.126 s**；
+   - 2 节点 4 rank 复形/双精度/`Dup()` Allreduce（作业 75858060，
+     `OPAL=unset PML=ob1 BTL=self,sm,tcp`）：全部正确
+     （complex `10+20j`、double `10`、dup `10+20j`，rc=0）。
+2. **tile-2 contract 候选（`kTile` c128 4→2，已回退）**：与基线相比
+   性能**中性**、正确性通过：
+   - 库 `cd337c15…` vs 基线 `fffdd0c9…`；
+   - L8 c128 tagged cache 四数据集与基线**逐位相同**（maxabs 0.0），
+     求解 PASS residual 9.525394e-9（作业 75856863）；
+   - L32 in-run（工作环境，作业 75857816）：**PASS 127 it /
+     6.1313e-10 / solve 10.381 s / stencil 6.698 s / contract
+     2.124–2.127 s**，与基线（127–129 it / 5.78–6.08e-10 / contract
+     2.123–2.128 s）一致；此前 tile-2 3 次 L32 失败（75856494 /
+     75856721 / 75856774）均可由上述 env.sh 归一化回归解释，不是
+     tile-2 数值问题。结论：tile 不是 contract 限制因素，源码与库
+     已恢复基线（HEAD/C++ 库 `fffdd0c9…`）。
+3. **订正 `logs/v202612151718.txt` 的单-pass 归因**：单 pass
+   all-runs contraction 的 L32 作业 75855319 的 solve FAIL 同样是
+   上述 env.sh 回归所致（同时期未改 C++ 基线库在同一脚本下也
+   1 it/NaN，见 75856912/75857012）。当时把 FAIL 归因于 c128
+   E16 43,008 B shared 超过 DTK 上限的说法**撤回**；但该候选的
+   **性能负结果仍成立**：contract 2.397–2.404 s vs 基线
+   2.123–2.128 s（+13%），据此已回退、不再重试。
+4. **环境根因二分**（全部基于基线库 `fffdd0c9…`，L32 in-run，
+   4 task/16 CPU/4 DCU，数据/命令同 `data/mginrun32/solve_final_prof16i`）：
+   - 旧环境（`source $HOME/env.sh` + `quda_activate_pyquda`，**不** source
+     仓库 env.sh）：**PASS 129 it / 5.7798e-10 / solve 10.562 s**
+     （75857284）；tile-2 同环境 PASS 127 it / 6.1313e-10（75857816）；
+   - source 仓库 env.sh（归一化）：**FAIL 1 it / NaN**（75857383）；
+   - 只 unset `OMPI_MCA_pml`：PASS 127 it / 6.080e-10（75857520 pml）；
+   - 只 unset `OMPI_MCA_btl`：PASS 127 it / 5.960e-10（75857520 btl）；
+   - 只 unset `OPAL_PREFIX`（或连同 `OMPI_HOME/MPI_HOME`，保留 pml/btl）：
+     worker 启动即 `No components were able to be opened in the pml
+     framework`（75857520 prefix/opal；`pml=ucx` 组件未加载）；
+   - unset 全部五个（归一化）：FAIL 1 it / NaN（75857421、75857383）；
+     加 `PYQCU_MPI_DEVICE_AWARE=0` 仍 FAIL（75857707），排除设备感知路径；
+   - unset 全部 + `OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,vader`：
+     PASS 128 it / 6.239e-10 / solve 8.931 s（75857885 pml_ob1）；
+   - unset 全部 + `PYQCU_MPI_OVERLAP=0`：FAIL（75857885 ov0）；
+     unset 全部 + `OMPI_MCA_btl=self,vader`（不改 pml）：FAIL
+     （75857885 btl_v），说明关键在显式 `pml=ob1`；
+   - unset 全部 + `OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp`：
+     PASS 127 it / 6.282e-10 / solve 8.858 s（75858023）。
+   附带发现：8 线程探针 75857790 在 `mpi4py` 下两种环境的 Allreduce
+   数值都正确（复形/double/大向量），`allunset` 退出阶段出现已知
+   teardown SIGSEGV（核心 'teardown core dump 防护'，ulimit -c 0 已设）；
+   2 节点归一化环境 Allreduce 探针 75858060 PASS。
+
+## 1. 修改
+
+- `env.sh`：归一化块在 unset 后补
+  `export OMPI_MCA_pml=ob1`、`export OMPI_MCA_btl=self,sm,tcp`，并补
+  2026-12-15 注释（默认 PML/BTL 使 CUDA MG L32 FGMRES 1 iter NaN；
+  ob1 + self,sm,tcp 兼容单节点与跨节点）。
+- 候选代码：tile-2 修改已 `git checkout --` 回退；HEAD C++ 与库恢复
+  `fffdd0c9…` 基线。
+- 文档/skills：`docs/mg_transition_builder_20261213.md` §7、
+  `logs/v202612151718.txt`、`logs/v20261213.txt` §0.0.4、
+  `docs/kupl_vs_cuda_algorithms_20261114.md`、
+  `skills/pyqcu-env-ac9r/SKILL.md` 硬约束 10/job-templates §3.1、
+  `skills/pyqcu-solver/SKILL.md`、`skills/pyqcu-kupl` 历史注记、
+  `logs/v20261215.txt` 同步。
+
+## 2. 作业与资源记录（全部 COMPLETED；队列最终为空）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75855093 | test_mg_transition.py（单 pass） | 5 passed | 1×4 | 4 | 00:00:42 |
+| 75855201 | L8 c128 cache 逐位 + solve | PASS 9.525e-9 | 1×4 | 4 | 00:00:19 |
+| 75855319 | L32 单 pass（归一化 env 污染） | contract 2.397–2.404 s；solve FAIL | 4×4 | 16 | 00:02:15 |
+| 75856494 | L32 tile-2（归一化 env 污染） | solve FAIL | 4×4 | 16 | 00:01:12 |
+| 75856721 | L32 tile-2 r2（归一化 env 污染） | solve FAIL | 4×4 | 16 | 00:01:31 |
+| 75856863 | L8 c128 tile-2 逐位 + solve | 逐位相同；PASS 9.525e-9 | 1×4 | 4 | 00:00:22 |
+| 75856912 | L32 基线库（归一化 env） | FAIL 1 it NaN | 4×4 | 16 | 00:01:13 |
+| 75857012 | L32 基线库无 GPU demux（归一化 env） | FAIL 1 it NaN | 4×4 | 16 | 00:01:14 |
+| 75857217 | L32 pure c128（归一化 env） | FAIL OOM（预期） | 4×4 | 16 | 00:01:14 |
+| 75857284 | L32 基线库旧环境 | PASS 129 it / 5.780e-10 / 10.56 s | 4×4 | 16 | 00:01:39 |
+| 75857383 | L32 source 仓库 env.sh | FAIL 1 it NaN | 4×4 | 16 | 00:01:24 |
+| 75857421 | L32 旧环境 + unset 五变量 | FAIL 1 it NaN | 4×4 | 16 | 00:01:08 |
+| 75857477 | mpi4py 探针（脚本属性误用） | FAIL（脚本错误，未用结果） | 1×4 | 4 | 00:00:36 |
+| 75857520 | env 变量逐项二分（4 例顺序） | pml/btl PASS；prefix/opal PML abort | 4×4 | 16 | 00:02:40 |
+| 75857707 | unset 五变量 + DEVICE_AWARE=0 | FAIL 1 it NaN | 4×4 | 16 | 00:01:22 |
+| 75857790 | mpi4py Allreduce 探针（两环境） | 数值均正确；allunset teardown SIGSEGV | 1×4 | 4 | 00:00:12 |
+| 75857816 | L32 tile-2 旧环境 | **PASS 127 it / 6.131e-10 / 10.38 s** | 4×4 | 16 | 00:01:25 |
+| 75857885 | unset 五变量：ov0 / btl_v / pml=ob1 | FAIL / FAIL / **PASS** 128 it 6.239e-10 | 4×4 | 16 | 00:04:02 |
+| 75858023 | unset 五变量 + pml=ob1 + btl=self,sm,tcp | **PASS 127 it / 6.282e-10 / 8.858 s** | 4×4 | 16 | 00:01:15 |
+| 75858059 | 更新后 env.sh，L32 基线库 | **PASS 128 it / 5.435e-10 / 8.931 s** | 4×4 | 16 | 00:01:12 |
+| 75858060 | 2 节点 4 rank Allreduce/Dup 探针 | PASS rc=0，两节点 c10r3n17/18 | 2×2 | 4 | 00:00:13 |
+
+- 期间观测到同账号另一并发会话提交的作业 75857223（l32-baseline-h）、
+  75857342（l32-tile2-hist）等（非本批提交）；本批未与其并行铺开同类
+  节点测量，队列最终为空。
+- 登录节点：无全量测试；编译使用 `-j8` 有节制增量构建（tile-2 构建
+  17:27:53 完成，回退基线库由并发会话 18:08 重建 `fffdd0c9…`）。
+
+## 3. 门禁
+
+- `git diff --check`、`python -B skills/pyqcu-docs/scripts/audit-docs-skills.py`、
+  `bash skills/pyqcu-form/form-audit.sh`、large-file gate 在提交前执行。
