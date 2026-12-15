@@ -95,3 +95,28 @@
 
 - `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
   提交前执行。
+
+## 5. 追加：lonv 交换块视图去双拷贝（2026-12-15 22:1x）
+
+- **改动**：`_lonv_block_view` 原返回 `np.ascontiguousarray(block_slice)`，
+  随后调用处（本地 patch 写入、sendbuf 打包）再赋值到目标，每个块复制
+  两次（L32 每块 786 KB × 2048 块）；改为返回 blocked 布局的 strided
+  view，由目标赋值一次性完成复制。数值/内存布局逐位不变。
+- **正确性**：
+  - 新增 4-rank MPI 逐位单测（lattice 16×16×16×16，grid 1,1,1,4，
+    mg-grid 2×2×2×2，作业 75865236，4 task×1 CPU/1 DCU，Elapsed
+    00:00:23）：各 rank 的 `_exchange_lonv_patch` 输出与从 allgather
+    构造的全局 blocked 场按周期窗口提取的参考 **逐位相同**，全部 rank
+    PASS（`LONV_EXCHANGE_BITWISE_PASS`）。
+  - L8 c128 cache 重建（作业 75865263，1×4 CPU/1 DCU，Elapsed
+    00:00:23）：`lonv/hnn/hdg/sit` **逐位相同**（maxabs 0.0）、
+    独立求解 PASS/verify 0/真残差 9.5254e-9。
+  - L32 in-run（作业 75865211，4×4 CPU/4 DCU，Elapsed 00:01:17）：
+    PASS 127 it / 6.112e-10 / solve 8.902 s；lonv_exchange
+    **2.066–2.078 → 1.697 s（−0.37–0.38 s，约 −18%）**，
+    stencil_total 6.525（不变）、clover_patch 0.487、null 14.198，
+    total_seconds **22.425 s**（较首批优化 22.83–22.93 再降 0.4 s，
+    较最初基线 30.491 累计 **−26.5%**）。
+- **作业资源**（均已完成；队列另有并发会话 c1-clip-l32）：
+  75865211 4×4 CPU Elapsed 1:17；75865236 4×1 CPU Elapsed 0:23；
+  75865263 1×4 CPU Elapsed 0:23。合计墙钟 123 s，单作业符合上限。

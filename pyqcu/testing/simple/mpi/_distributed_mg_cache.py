@@ -517,9 +517,14 @@ def _existing_asset_slab_matches(
 
 
 def _lonv_block_view(lonv: np.ndarray, coord: Sequence[int]) -> np.ndarray:
-    """Contiguous view of one blocked coarse block ``[E, 12, bx, by, bz, bt]``."""
-    return np.ascontiguousarray(
-        lonv[:, :, coord[0], :, coord[1], :, coord[2], :, coord[3], :])
+    """Strided view of one blocked coarse block ``[E, 12, bx, by, bz, bt]``.
+
+    The blocked layout makes a block a strided slice.  Returning the view
+    (instead of an ``ascontiguousarray`` copy) lets the pack and patch writes
+    copy straight into their destinations; the old helper copied each block
+    twice (once to make it contiguous, once into patch/sendbuf).
+    """
+    return lonv[:, :, coord[0], :, coord[1], :, coord[2], :, coord[3], :]
 
 
 def _exchange_lonv_patch(
@@ -654,9 +659,7 @@ def _exchange_lonv_patch(
         local_coord = tuple(
             global_coord[axis] - my_starts[axis] for axis in range(4))
         patch[:, :, patch_coord[0], :, patch_coord[1], :, patch_coord[2], :,
-              patch_coord[3], :] = _lonv_block_view(
-                  local_lonv, local_coord).reshape(
-                      E, sc, block[0], block[1], block[2], block[3])
+              patch_coord[3], :] = _lonv_block_view(local_lonv, local_coord)
     chunk_blocks = 16
     longest = max(
         [len(values) for values in send_blocks]
@@ -687,8 +690,9 @@ def _exchange_lonv_patch(
             for global_coord in send_blocks[target][start:start + chunk_blocks]:
                 local_coord = tuple(
                     global_coord[axis] - my_starts[axis] for axis in range(4))
-                sendbuf[offset:offset + block_elems] = _lonv_block_view(
-                    local_lonv, local_coord).reshape(-1)
+                send_view = sendbuf[offset:offset + block_elems].reshape(
+                    E, sc, block[0], block[1], block[2], block[3])
+                send_view[...] = _lonv_block_view(local_lonv, local_coord)
                 offset += block_elems
         recvbuf = np.empty(sum(recv_counts), dtype=dtype)
         comm.Alltoallv(

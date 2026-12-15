@@ -177,7 +177,11 @@
 > null 16.603→14.335/14.204、clover_patch 3.983→0.475/0.476、
 > stencil_total 9.886→6.525/6.548（stencil_seconds 5.993→
 > 5.986/5.997 不变）、lonv_exchange 2.150→2.066/2.078（成为
-> 重叠区关键路径）。任务书保持全闭环。
+> 重叠区关键路径）。追加 `_lonv_block_view` 去双拷贝（strided view
+> 直写 patch/sendbuf）：L16 4-rank MPI 逐位单测（75865236）与 L8
+> 四数据集逐位相同（75865263），L32（75865211）PASS 127 it /
+> 6.112e-10 / 8.902 s，lonv_exchange **2.066→1.697 s**、
+> total_seconds **22.425 s**（累计 −26.5%）。任务书保持全闭环。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
