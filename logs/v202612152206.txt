@@ -595,3 +595,20 @@
   库 `6cf41ea9…`）PASS 128 it / 5.672e-10 / 8.966 s，
   null 14.306 s（基线 13.943 s；无收益）、total 20.094 s；分配开销不是
   null 瓶颈。源码与库已回退至 `15c9619b` 基线（`35ad31b5…`）。
+
+## 35. Clover 构建 in-place / make-only 模式（2026-12-16 07:1x）
+
+- **改动**：`applyCloversQcu`（C++）在 `clover == clover_inv` 时跳过
+  cublasCopy 直接在原缓冲求逆；环境变量 `PYQCU_CLOVER_MAKE_ONLY` 时只构建
+  Clover 矩阵、跳过未用的拷贝/求逆（Python 调用处 try/finally 恢复）。
+  于是 S-basis patch Clover 改为两个张量（even_inv 原地求逆 + odd make-only），
+  null builder 只分配 even_inv/odd 两个张量并 alias 另两个指针（solver 只读
+  ee_inv/oo），省掉 patch 1.2 GB scratch 与 null 2×604 MB 未用张量。
+- **正确性**：L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解
+  PASS/verify 0/残差 9.5254e-9；L32（75875705，4×4 CPU/4 DCU，Elapsed
+  00:01:12，库 `9059b4ba…`）PASS 127 it / 5.591e-10 / 8.881 s；
+  clover_seconds 0.28→0.235 s、clover_patch 0.708→0.631 s、
+  stencil_total 5.071→4.997 s、total 19.804 s（与 19.770 s 基线在波动内）。
+- 正式门：`test_mg_transition.py` **5 passed**（75875795，1×4 CPU/1 DCU，
+  Elapsed 00:00:26，17.68 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、113.84 s（75875794，1×4 CPU/1 DCU，Elapsed 00:02:00）。

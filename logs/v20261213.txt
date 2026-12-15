@@ -271,6 +271,9 @@
 > 中性：null builder 复用 BiCGStab 求解器缓冲（75875467/75875468）L8
 > 逐位相同、L32 PASS 128 it / 5.672e-10 / 8.966 s，null 14.306 s 无收益，
 > 已回退（§34）。
+> **2026-12-16 07:1x**：Clover in-place/make-only 模式（75875703/75875705）
+> L8 逐位相同；L32 PASS 127 it / 5.591e-10 / 8.881 s，clover_seconds
+> 0.235 s、clover_patch 0.631 s、stencil_total 4.997 s（§35）。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

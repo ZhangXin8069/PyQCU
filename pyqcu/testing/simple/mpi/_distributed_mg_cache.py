@@ -959,20 +959,27 @@ def _build_patch_clovers(
                 qcu.applyCloversQcu(
                     tensors[1], tensors[3], gauge_device, set_ptrs, params)
             else:
-                # even_inv = tensors[0], odd = tensors[1].  One scratch tensor
-                # serves as the unused Clover output (even) and the unused
-                # inverse output (odd); reusing it avoids freeing/reallocating
-                # a 1.2 GB tensor plus empty_cache between the two parity
-                # launches.
-                scratch = torch.empty(
-                    onsite_shape, dtype=torch_dtype, device=device)
+                # even_inv = tensors[0], odd = tensors[1].  The Clover kernel
+                # supports in-place inverse (clover == clover_inv skips the
+                # copy) and make-only mode (skips the unused odd inverse), so
+                # no scratch tensor or unused inverse work is needed.
                 params[define._PARITY_] = 0
                 qcu.applyCloversQcu(
-                    scratch, tensors[0], gauge_device, set_ptrs, params)
+                    tensors[0], tensors[0], gauge_device, set_ptrs, params)
                 params[define._PARITY_] = 1
-                qcu.applyCloversQcu(
-                    tensors[1], scratch, gauge_device, set_ptrs, params)
-                del scratch
+                previous_make_only = os.environ.get(
+                    "PYQCU_CLOVER_MAKE_ONLY")
+                os.environ["PYQCU_CLOVER_MAKE_ONLY"] = "1"
+                try:
+                    qcu.applyCloversQcu(
+                        tensors[1], tensors[1], gauge_device, set_ptrs,
+                        params)
+                finally:
+                    if previous_make_only is None:
+                        os.environ.pop("PYQCU_CLOVER_MAKE_ONLY", None)
+                    else:
+                        os.environ["PYQCU_CLOVER_MAKE_ONLY"] = (
+                            previous_make_only)
             torch.cuda.synchronize(device)
         finally:
             qcu.applyEndQcu(set_ptrs, params)
@@ -1548,11 +1555,14 @@ def _build_cuda_null_vectors(
     # raced the transfer (make_clover_all HSA illegal-instruction fault,
     # job 131337356).  Same fix already exists in _build_patch_clovers.
     torch.cuda.synchronize(device)
-    clover_even = torch.empty(
+    clover_even_inv = torch.empty(
         onsite_shape, device=device, dtype=torch_dtype)
-    clover_odd = torch.empty_like(clover_even)
-    clover_even_inv = torch.empty_like(clover_even)
-    clover_odd_inv = torch.empty_like(clover_even)
+    clover_odd = torch.empty_like(clover_even_inv)
+    # The null-vector solver reads only clover_even_inv and clover_odd; alias
+    # the unused matrix / odd-inverse slots instead of allocating two extra
+    # full-size tensors.
+    clover_even = clover_odd
+    clover_odd_inv = clover_even_inv
     null_vectors = torch.empty(
         null_shape, device=device, dtype=torch_dtype)
     params = torch.zeros(define._PARAMS_SIZE_, dtype=torch.int32)
@@ -1588,10 +1598,18 @@ def _build_cuda_null_vectors(
         stage = time.perf_counter()
         params[define._PARITY_] = 0
         qcu.applyCloversQcu(
-            clover_even, clover_even_inv, gauge_device, set_ptrs, params)
+            clover_even_inv, clover_even_inv, gauge_device, set_ptrs, params)
         params[define._PARITY_] = 1
-        qcu.applyCloversQcu(
-            clover_odd, clover_odd_inv, gauge_device, set_ptrs, params)
+        previous_make_only = os.environ.get("PYQCU_CLOVER_MAKE_ONLY")
+        os.environ["PYQCU_CLOVER_MAKE_ONLY"] = "1"
+        try:
+            qcu.applyCloversQcu(
+                clover_odd, clover_odd, gauge_device, set_ptrs, params)
+        finally:
+            if previous_make_only is None:
+                os.environ.pop("PYQCU_CLOVER_MAKE_ONLY", None)
+            else:
+                os.environ["PYQCU_CLOVER_MAKE_ONLY"] = previous_make_only
         timings["clover_seconds"] = time.perf_counter() - stage
         params[define._SET_PLAN_] = define._SET_PLAN1_
         stage = time.perf_counter()

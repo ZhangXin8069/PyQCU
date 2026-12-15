@@ -252,7 +252,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   （累计 −34.8%）**。再追加 `_build_cuda_null_vectors` 在 GPU 上构造
   parity gauge（`logs/v202612152206.txt` §33；L8 逐位相同），null 14.150→
   13.943 s、total_seconds **19.770 s（累计 −35.2%）**，PASS 128 it /
-  5.883e-10 / 8.971 s。
+  5.883e-10 / 8.971 s。追加 Clover in-place/make-only 模式
+  （`logs/v202612152206.txt` §35；L8 逐位相同，省 scratch/未用张量约3.6 GB，
+  L32 PASS 127 it / 5.591e-10 / 8.881 s，clover_seconds 0.235 s、
+  clover_patch 0.631 s）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径

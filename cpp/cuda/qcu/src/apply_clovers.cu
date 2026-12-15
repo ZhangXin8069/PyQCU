@@ -12,6 +12,7 @@ void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge,
   void *params = (void *)_params;
   int set_index = static_cast<int *>(params)[_SET_INDEX_];
   int data_type = static_cast<int *>(params)[_DATA_TYPE_];
+  const bool make_only = std::getenv("PYQCU_CLOVER_MAKE_ONLY") != nullptr;
   if (data_type == _LAT_C64_) {
     LatticeSet<float> *set_ptr =
         static_cast<LatticeSet<float> *>((void *)(static_cast<long long *>(
@@ -50,21 +51,19 @@ void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge,
         // make clover
         _clover_dslash.make(gauge);
       }
-      {
-        // make clover
-        // _clover_dslash_inv.make(gauge);
-        checkCudaErrors(
-            cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
-        CUBLAS_CHECK(_cublasCopy<float>(
-            _clover_dslash_inv.set_ptr->cublasH,
-            _clover_dslash_inv.set_ptr->lat_4dim_SCSC * _REAL_IMAG_,
-            (float *)_clover_dslash.clover, 1,
-            (float *)_clover_dslash_inv.clover, 1));
-        checkCudaErrors(
-            cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
-      }
-      {
-        // inverse clover
+      if (!make_only) {
+        if (clover != clover_inv) {
+          checkCudaErrors(
+              cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
+          CUBLAS_CHECK(_cublasCopy<float>(
+              _clover_dslash_inv.set_ptr->cublasH,
+              _clover_dslash_inv.set_ptr->lat_4dim_SCSC * _REAL_IMAG_,
+              (float *)_clover_dslash.clover, 1,
+              (float *)_clover_dslash_inv.clover, 1));
+          checkCudaErrors(
+              cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
+        }
+        // inverse clover (in place when clover == clover_inv)
         _clover_dslash_inv.inverse();
       }
     }
@@ -108,21 +107,19 @@ void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge,
         // make clover
         _clover_dslash.make(gauge);
       }
-      {
-        // make clover
-        // _clover_dslash_inv.make(gauge);
-        checkCudaErrors(
-            cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
-        CUBLAS_CHECK(_cublasCopy<double>(
-            _clover_dslash_inv.set_ptr->cublasH,
-            _clover_dslash_inv.set_ptr->lat_4dim_SCSC * _REAL_IMAG_,
-            (double *)_clover_dslash.clover, 1,
-            (double *)_clover_dslash_inv.clover, 1));
-        checkCudaErrors(
-            cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
-      }
-      {
-        // inverse clover
+      if (!make_only) {
+        if (clover != clover_inv) {
+          checkCudaErrors(
+              cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
+          CUBLAS_CHECK(_cublasCopy<double>(
+              _clover_dslash_inv.set_ptr->cublasH,
+              _clover_dslash_inv.set_ptr->lat_4dim_SCSC * _REAL_IMAG_,
+              (double *)_clover_dslash.clover, 1,
+              (double *)_clover_dslash_inv.clover, 1));
+          checkCudaErrors(
+              cudaStreamSynchronize(_clover_dslash_inv.set_ptr->stream));
+        }
+        // inverse clover (in place when clover == clover_inv)
         _clover_dslash_inv.inverse();
       }
     }
