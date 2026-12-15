@@ -471,3 +471,22 @@
   lonv_exchange 0.657 s（基线 0.642–0.668 s 噪声内）、total 20.354 s
   （20.42–20.74 s 分布内）；无实质收益且增加代码复杂度，已回退到
   `4371e44b` 的 Alltoallv 整层路径。
+
+## 27. 正结果：block ortho kernel 索引线性化（block_ortho 0.197→0.136 s，2026-12-16 03:3x）
+
+- **改动**：`multigrid_local_orthogonalize_cgs2` 原先对每个元素在
+  input load、dot/axpy、最终写回里重复调用 `multigrid_null_index`（多次
+  整数除法）；利用 blocked 布局 flatten 等价物理 `[Xf][Yf][Zf][Tf]` 序，
+  `out_idx = row*(e*sites) + e_idx*sites + block_base + dx*sx + dy*sy +
+  dz*sz + dt` 为仿射偏移，预计算 strides 后在四处循环直接使用，去掉所有
+  per-element division。运算顺序/归约树不变，结果逐位相同。
+- **正确性**：L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解
+  PASS/verify 0/残差 9.5254e-9（75873548，1×4 CPU/1 DCU，Elapsed 00:00:18）。
+- **L32 in-run（75873549，4×4 CPU/4 DCU，Elapsed 00:01:02，库
+  `35ad31b5…`）**：PASS 127 it / 真残差 5.894e-10 / 8.896 s；
+  **`block_ortho_seconds` 0.197 → 0.136 s（−31%）**；
+  `stencil_total` 5.196 → **5.135 s**；**`total_seconds=20.209 s`**
+  （当前最佳；相对最初 30.491 s 累计 **−33.7%**）。
+- 正式门：`test_mg_transition.py` **5 passed**（75873593，1×4 CPU/1 DCU，
+  Elapsed 00:00:24，13.55 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、236.02 s（75873592，1×4 CPU/1 DCU，Elapsed 00:04:02）。

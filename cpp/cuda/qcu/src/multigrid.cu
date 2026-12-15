@@ -130,6 +130,21 @@ __global__ void multigrid_local_orthogonalize_cgs2(
   const int bz = Zf / Zc;
   const int bt = Tf / Tc;
   const int local_dim = e * bx * by * bz * bt;
+  // The blocked [Xc][bx][Yc][by][Zc][bz][Tc][bt] flatten equals the plain
+  // physical [Xf][Yf][Zf][Tf] order, so every element's array offset is
+  // row * (e * sites) + out_base(local) with affine strides.  Precomputing
+  // these strides removes the per-element multigrid_null_index divisions
+  // from all dot/axpy/write loops (bitwise identical).
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t col_stride = static_cast<int64_t>(e) * sites;
+  const int64_t sx = static_cast<int64_t>(Yf) * Zf * Tf;
+  const int64_t sy = static_cast<int64_t>(Zf) * Tf;
+  const int64_t sz = Tf;
+  const int64_t block_base =
+      static_cast<int64_t>(ix_c) * bx * sx +
+      static_cast<int64_t>(iy_c) * by * sy +
+      static_cast<int64_t>(iz_c) * bz * sz +
+      static_cast<int64_t>(it_c) * bt;
   if (tid == 0) block_failure = 0;
   __syncthreads();
 
@@ -144,17 +159,12 @@ __global__ void multigrid_local_orthogonalize_cgs2(
       rem /= by;
       const int dx = rem % bx;
       const int e_idx = rem / bx;
-      const int ix_f = ix_c * bx + dx;
-      const int iy_f = iy_c * by + dy;
-      const int iz_f = iz_c * bz + dz;
-      const int it_f = it_c * bt + dt;
-      size_t in_idx = static_cast<size_t>(column);
-      in_idx = in_idx * e + e_idx;
-      in_idx = in_idx * Xf + ix_f;
-      in_idx = in_idx * Yf + iy_f;
-      in_idx = in_idx * Zf + iz_f;
-      in_idx = in_idx * Tf + it_f;
-      work[local] = input[in_idx];
+      const int64_t out_base =
+          static_cast<int64_t>(e_idx) * sites + block_base +
+          static_cast<int64_t>(dx) * sx + static_cast<int64_t>(dy) * sy +
+          static_cast<int64_t>(dz) * sz + dt;
+      work[local] =
+          input[static_cast<int64_t>(column) * col_stride + out_base];
     }
     __syncthreads();
 
@@ -172,13 +182,13 @@ __global__ void multigrid_local_orthogonalize_cgs2(
           rem /= by;
           const int dx = rem % bx;
           const int e_idx = rem / bx;
-          const int ix_f = ix_c * bx + dx;
-          const int iy_f = iy_c * by + dy;
-          const int iz_f = iz_c * bz + dz;
-          const int it_f = it_c * bt + dt;
-          const size_t out_idx = multigrid_null_index(
-              previous_index, e_idx, ix_f, iy_f, iz_f, it_f, e,
-              Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+          const int64_t out_base =
+              static_cast<int64_t>(e_idx) * sites + block_base +
+              static_cast<int64_t>(dx) * sx +
+              static_cast<int64_t>(dy) * sy +
+              static_cast<int64_t>(dz) * sz + dt;
+          const int64_t out_idx =
+              static_cast<int64_t>(previous_index) * col_stride + out_base;
           dot += output[out_idx].conj() * work[local];
         }
         dot = multigrid_block_reduce_sum_complex(
@@ -194,13 +204,13 @@ __global__ void multigrid_local_orthogonalize_cgs2(
           rem /= by;
           const int dx = rem % bx;
           const int e_idx = rem / bx;
-          const int ix_f = ix_c * bx + dx;
-          const int iy_f = iy_c * by + dy;
-          const int iz_f = iz_c * bz + dz;
-          const int it_f = it_c * bt + dt;
-          const size_t out_idx = multigrid_null_index(
-              previous_index, e_idx, ix_f, iy_f, iz_f, it_f, e,
-              Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+          const int64_t out_base =
+              static_cast<int64_t>(e_idx) * sites + block_base +
+              static_cast<int64_t>(dx) * sx +
+              static_cast<int64_t>(dy) * sy +
+              static_cast<int64_t>(dz) * sz + dt;
+          const int64_t out_idx =
+              static_cast<int64_t>(previous_index) * col_stride + out_base;
           work[local] -= coefficient * output[out_idx];
         }
         __syncthreads();
@@ -237,16 +247,13 @@ __global__ void multigrid_local_orthogonalize_cgs2(
       rem /= by;
       const int dx = rem % bx;
       const int e_idx = rem / bx;
-      const int ix_f = ix_c * bx + dx;
-      const int iy_f = iy_c * by + dy;
-      const int iz_f = iz_c * bz + dz;
-      const int it_f = it_c * bt + dt;
-      const size_t out_idx = multigrid_null_index(
-          column, e_idx, ix_f, iy_f, iz_f, it_f, e,
-          Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
-      output[out_idx] = block_failure
-                            ? LatticeComplex<T>(0, 0)
-                            : work[local] / column_norm;
+      const int64_t out_base =
+          static_cast<int64_t>(e_idx) * sites + block_base +
+          static_cast<int64_t>(dx) * sx + static_cast<int64_t>(dy) * sy +
+          static_cast<int64_t>(dz) * sz + dt;
+      output[static_cast<int64_t>(column) * col_stride + out_base] =
+          block_failure ? LatticeComplex<T>(0, 0)
+                        : work[local] / column_norm;
     }
     __syncthreads();
   }

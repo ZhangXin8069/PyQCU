@@ -237,7 +237,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   setup 在 D2H 前只取本 rank 局部粗片（`logs/v202612152206.txt` §25；L8
   逐位相同），host_transfer 0.207→0.104 s、stencil_total 5.196 s、
   total_seconds **20.417 s（累计 −33.0%）**，PASS 127 it / 5.652e-10 /
-  8.948 s。
+  8.948 s。再追加：`multigrid_local_orthogonalize_cgs2` 预计算仿射索引
+  strides 去除 per-element 除法（`logs/v202612152206.txt` §27；L8 四数据集
+  逐位相同），block_ortho 0.197→0.136 s、stencil_total 5.135 s、
+  total_seconds **20.209 s（累计 −33.7%）**，PASS 127 it / 5.894e-10 /
+  8.896 s。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径
