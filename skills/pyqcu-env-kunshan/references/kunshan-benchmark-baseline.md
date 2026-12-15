@@ -84,8 +84,23 @@
   （5.359e-9，PASS）→ **2.29×**；QUDA 均匀 double 1.1131 s / 23 it
   （7.970e-9），QUDA `--sloppy-precision single` 混合 **0.2821 s / 23 it**
   （7.970e-9）→ 3.95×。混合对混合 QUDA 快 **1.37×**。
-  注意 `solve_case.py` 的 MG entry 不实现 G40（作业 `131307986` 中
-  `bicg_c128_mixed` 与 full 同为 0.7155 s，是 no-op）。
+  注意 `solve_case.py` 的 MG entry（levels=1）不实现 G40（作业 `131307986`
+  中 `bicg_c128_mixed` 与 full 同为 0.7155 s，是 no-op）。
+  **多 rank 混合精度 BiCGStab**（CUDA QCU）：`applyCloverMultigridQcu`
+  混合层级 `run_mixed()`（c128 fine + c64 coarse/fine64，固定
+  `--outer bicgstab`）支持 MPI 多 rank；L24 r2、L32 r2 补测完成，L24 r4
+  作业 131442936/131452765 排队取消标记暂时放弃；既有 L32 r4/L48 r8
+  `mg_best_c128`（tune=bicgstab）复用，详见任务书 §6.5。
+  - 补测数据（作业 `131442938`）：L24 r2 **0.6948 s / 26 fine it /
+    3.801e-9 / setup 22.54 s**；L32 r2 **1.3594 s / 24 fine it /
+    4.055e-9 / setup 50.43 s**；均 PASS。L24 r4 暂时放弃（排队取消）。
+  - 复用既有：L32 r4 `mg_best_c128` tune=bicgstab 0.8435 s / 24 fine it /
+    2.720e-9；L48 r8 1.2977 s / 24 fine it / 4.421e-9；L24 r1 standalone
+    G40 0.3867 s / 32 c64 it。
+  - 统一 I/O 独立驱动脚本：`refer/huzc/{quda_bicg,qcu_bicg,qcu_mg}.py`
+    + `unified_solver_common.py`（LIME/数组 gauge、QUDA/PyQUDA 布局源场、
+    统一 `solution` + `pyqcu.unified_solver.v1` report；QCU 侧显式
+    `quda_gauge_to_pyqcu`/`quda_fermion_to_pyqcu`/`pyqcu_fermion_to_quda`）。
 - **L24 4-rank standalone/two-stage/c128 MG（作业 `131309968`，`--omp-threads 1`）**：
   - standalone `applyCloverBistabCgQcu` c128 **0.2302 s / 33 it/rank**、
     真残差 1.610e-9 PASS（略慢于 solve_case `bicg_c128` 0.2204 s）；
@@ -121,8 +136,9 @@
     0.1794 s / 5 it 快 1.63×）；PyQCU `mg_best_c128` 0.8522 s / 10 it
     （tune `fgmres-mu6`，7.643e-10）慢于 QUDA 混合 MG 0.1794 s。
     公平性：QUDA 该档是 double 外层 + single sloppy Krylov；PyQCU
-    4-rank 无 G40 混合，按均匀 double 对比是 PyQCU 0.2083 s vs QUDA
-    0.3134 s。
+    4-rank standalone G40 混合不可用（仅单 rank），多 rank 混合精度
+    BiCGStab 走 `run_mixed()` 混合层级补测（任务书 §6.5）；按两侧都
+    均匀 double 对比是 PyQCU 0.2083 s vs QUDA 0.3134 s。
   - **解析器缺口（已修）**：混合外层 BiCGStab 日志是
     `Mixed-precision BiCGStab: N fine iterations, final residual: ...`
     （`lattice_clover_multigrid.h:5730`），`_outer_iters` 原先只认
@@ -222,7 +238,7 @@
     0.2551（1.23×）、c128 0.7166 vs 0.3691（1.94×）。1/2/4-rank 全覆盖。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档；逐档原始值（含 FAIL、330 条 tune 候选、
-  35 行 setup 分项、68 行 sacct 台账）见
+  37 行 setup 分项、71 行 sacct 台账）见
   `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，含批注；Markdown 镜像 `-xlsx.md`）。
 - **解向量直接比对（2026-12-15 验收补验）**：`refer/huzc/compare_solutions.py`
   逐点比较 PyQCU `.h5` 与 QUDA `.npy`（PyQUDA venv 无 h5py，所以 benchmark

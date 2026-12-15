@@ -103,17 +103,23 @@ metadata:
    - QUDA c128 BiCGStab 默认均匀 double；**显式混合**用
      `benchmark_quda_lime_mpi.py --sloppy-precision single`（double 外层/真残差
      + single sloppy Krylov）。
-   - **PyQCU c128 BiCGStab 支持显式混合精度**：
+   - **PyQCU CUDA c128 BiCGStab 混合精度有两条路径**：
+     ① **standalone G40**：`applyCloverBistabCgQcu` 的
      `PYQCU_CLOVER_BISTABCG_MIXED=1`（c64 Krylov 递推 + c128 reliable
      true-residual 刷新/收尾；`lattice_clover_bistabcg.h` G40 段）。
-     **只有 standalone `applyCloverBistabCgQcu`
-     （`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`）实现该开关**；
      `solve_case.py --levels 1 --outer bicgstab` 走
-     `applyCloverMultigridQcu` 的 `run_bicgstab_l`，设了环境变量也是
-     no-op。**当前原生门槛仅单 rank**（`_mixed_should_run` 要求
-     `world_size==1`），4-rank 会自动回退 full c128；
-     `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE=1` 在 stdout 打印
+     `applyCloverMultigridQcu` 的 `run_bicgstab_l`，设 G40 环境变量也是
+     no-op。**G40 当前原生门槛仅单 rank**（`_mixed_should_run` 要求
+     `world_size==1`），多 rank 自动回退 full c128；
+     `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE=1` 打印
      `mixed c64_iters=... c128_polish=... reliable_updates=...`。
+     ② **多 rank 混合精度 BiCGStab**：`applyCloverMultigridQcu` 混合层级
+     `lattice_clover_multigrid.h::run_mixed()`（c128 fine + c64
+     coarse/fine64，`PYQCU_MG_COARSE_C64=1` + `PYQCU_MG_FINE64=1`
+     （L48 除外），固定 `--outer bicgstab`）；MPI 分布式归约/halo，日志
+     `Mixed-precision BiCGStab: N fine iterations`；配置名
+     `bicg_c128_mixed_mg`，已补测 L24 r2、L32 r2（L24 r4 作业排队取消，
+     暂时放弃；既有 L32 r4/L48 r8 `mg_best_c128` tune=bicgstab 同路径复用）。
    - PyQCU two-stage（c64 MG 阶段 + c128 抛光）是另一条混合路线：
      设 `PYQCU_MG_COARSE_C64=1` 即可，**不需要 coarse cache**——
      `solve_case.py` 在 `--levels 2` 且不传 `--coarse-cache` 时走
@@ -270,7 +276,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | 矩阵/stout 作业重跑已完成格 | 旧 orchestrator 会重跑全部 run | `run_kunshan_matrix.sh` 已传 `--resume`（`report.json` 能解析为 PASS 才跳过；严格门 FAIL 的 run 仍重跑）；L32 6 格可拆 `CELLS="raw:point ..."` |
 | stout 1×0.125 规范场在 mass=−0.277 下 BiCGStab 迭代暴涨到 474–698 / 甚至 max-iter | stout smearing 改变规范场临界质量，该质量下算符近奇异（两侧迭代一致：c64 482/474、c128 698/661；MG 26/39） | 这是物理条件数不是 bug；stout×wall PyQCU c64 均匀 BiCGStab 2000 迭代未到 1e-6（真残差 2.06e-6，严格门 FAIL），需 MG（23 it/0.9022 s）；MG tune 胜者从 raw 的 `bicgstab` 变为 `fgmres-mu8`/`mu6-pre4` |
 | QUDA benchmark 的 `--stout-steps` 在本机失败（KUPL lib 缺失） | QUDA benchmark 的 stout 走 `pyqcu.kupl.qcu.stout_smear`，昆山未建 KUPL 库 | 用 `refer/huzc/prestout_lime.py` 预先 smearing 写 LIME（`stout 1×0.125 dir_ignore=4 quda`），两侧读同一文件；QUDA `--stout-steps 1 ... --stout-already-applied`，PyQCU `--stout-nstep 1 ... --stout-already-applied` |
-| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry 只走 `run_bicgstab_l`，不读该环境变量（no-op）；② 即使 standalone entry，`_mixed_should_run` 也只接受 `world_size==1` | 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 单 rank 跑（`run_kunshan_bench.sh mixed_bicg` 或 `run_qcu_bistabcg_mixed.sh`）；4-rank 混合用 two-stage + `PYQCU_MG_COARSE_C64=1`（in-run） |
+| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry（levels=1）走 `run_bicgstab_l`，不读该 G40 环境变量（no-op）；② 即使 standalone entry，`_mixed_should_run` 也只接受 `world_size==1` | G40 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 单 rank 跑（`run_qcu_bistabcg_mixed.sh`）；**多 rank 混合精度 BiCGStab 用 `bicg_c128_mixed_mg`（levels=2 + `PYQCU_MG_COARSE_C64=1` + 固定 `--outer bicgstab`，`run_mixed()`，日志 `Mixed-precision BiCGStab`）或 `mg_best_c128`**；two-stage 是另一条路线 |
 | `srun: error: Unable to confirm allocation for job ...: Socket timed out on send/recv operation` | Slurm 控制器/steps 瞬时超时，worker 未启动（不是求解失败） | 重跑该臂；不要把该 FAIL 当数值结果 |
 | bash 脚本报 `stout_flag[@]: unbound variable` / `args[@]: unbound variable`（计算节点 bash 4.2 + `set -u`） | bash 4.2 把空数组 `"${arr[@]}"` 当未绑定变量 | 用 `${arr[@]+"${arr[@]}"}`，或只在非空时展开 |
 | 4-rank PyQCU 慢到 ~10 s，报告 `affinity_cpus` 全是 `[0]` | batch 脚本内 `mpirun` 继承了 batch step 的单 CPU cpuset | 用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；全 `[0]` 的 4-rank 结果作废 |
@@ -335,6 +341,10 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
   说明/注释行、冻结/筛选/状态着色）与同源 Markdown 镜像
   `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
   （生成脚本 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py`）
+- 统一输入/输出契约的独立求解脚本：`refer/huzc/{quda_bicg,qcu_bicg,qcu_mg}.py`
+  （共享 `unified_solver_common.py`；LIME/数组 gauge + QUDA/PyQUDA 布局源场 +
+  统一 `solution.npy/.h5` 与 `pyqcu.unified_solver.v1` JSON report；QCU 侧
+  `quda_gauge_to_pyqcu`/`quda_fermion_to_pyqcu`/`pyqcu_fermion_to_quda` 维度转换）
 - 解向量级验收与 spin 基事实：`refer/huzc/compare_solutions.py`、
   `run_kunshan_solution_verify.sh` / `_l48.sh`；当前 `solve_case.py` 与
   `benchmark_quda_lime_mpi.py`（PyQUDA 0.10.51/pyquda_utils）默认输出同基

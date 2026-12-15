@@ -2084,10 +2084,19 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 批次状态: complete
 
 ## kunshan-pyquda-pyqcu-benchmark - taskbook - 2026-12-15 20:15:16 +0800
-- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 当日任务书与监控器任务书快照（含解向量验收、自旋基、MG 结论、磁盘迁移、作业资源）
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 当日任务书与监控器任务书快照（含解向量验收、自旋基、MG 结论、磁盘迁移、作业资源、混合精度补测与统一脚本收尾）
 - 日志文件: logs/kunshan-v20261215.txt
-- 文件大小: 16646 bytes
+- 文件大小: 20283 bytes
 - 触发原因: 任务书与监控器任务书更新
-- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 完成；17.4 GB 迁移 ~/tmp（保留 MANIFEST）；监控器已关闭，重新布防用更新任务书
+- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 完成；17.4 GB 迁移 ~/tmp（保留 MANIFEST）；L24/L32 r2 混合精度补测 PASS、L24 r4 暂时放弃；统一 I/O 求解脚本；监控器已关闭，重新布防用更新任务书
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-16 00:42:39 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 收尾：多 rank 混合精度 BiCGStab 补测（L24/L32 r2、L24 r4 暂时放弃）、统一 I/O 求解脚本、真实 xlsx 工作簿与全部文档/日志/技能同步
+- 日志文件: logs/v2026121600.txt
+- 文件大小: 10857 bytes
+- 触发原因: 任务完成
+- 关键内容: L24/L32 r2 混合精度补测 PASS（0.6948 s/26 it、1.3594 s/24 it）；L24 r4 排队取消标记暂时放弃；新增 quda_bicg/qcu_bicg/qcu_mg+unified_solver_common；xlsx 28 表（205 run/71 台账/648 表头批注/820 总批注）与任务书/技能同步；form PASS、docs 仅 9 项既有 finding；队列为空
 - 验证: path, size, required sections, conflict markers
 - 批次状态: complete

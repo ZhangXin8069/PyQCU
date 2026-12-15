@@ -1,4 +1,4 @@
-# 昆山超算 PyQCU vs PyQUDA/QUDA 任务书（2026-12-15 快照）
+# 昆山超算 PyQCU vs PyQUDA/QUDA 任务书（2026-12-15，2026-12-16 收尾更新）
 
 > 本文件同时作为 2026-12-15 当日任务书与监控器任务书快照。
 > 完整任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
@@ -36,8 +36,45 @@
 - 混合精度口径：QUDA 最佳 c128 档 `bicg_c128_mixed` 为
   `--sloppy-precision single`（double 外层/真残差 + single 递推，真残差仍
   <1e-8）；PyQCU 4-rank `bicg_c128` 为均匀 double（`PYQCU_CLOVER_BISTABCG_MIXED=1`
-  仅 standalone 单 rank 生效）。均匀 double 对均匀 double 时 PyQCU 在
+  仅 standalone 单 rank 生效；多 rank 混合精度 BiCGStab 走 `run_mixed()` 混合层级，
+  补测见 §2.1）。均匀 double 对均匀 double 时 PyQCU 在
   L32/L48 快 1.5–2.5×（见任务书）。
+
+## 2.1 混合精度 CUDA QCU BiCGStab 补测（2026-12-16 收尾，仅补缺失点）
+
+- 路径区分：standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仅单 rank；
+  **多 rank CUDA QCU 混合精度 BiCGStab** 走 `applyCloverMultigridQcu` 的
+  `run_mixed()`（c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1
+  PYQCU_MG_FINE64=1`，固定 `--outer bicgstab`，无 tune），配置
+  `bicg_c128_mixed_mg`，日志 `Mixed-precision BiCGStab: N fine iterations`。
+- 已完成（作业 `131442938`，2 DCU，grid `[1,1,1,2]`）：L24 r2 solve median
+  **0.6948 s**（min 0.6945 / max 0.7106），**26 fine it**，独立真残差
+  **3.801e-9**，setup **22.54 s**，PASS；L32 r2 **1.3594 s**（min 1.3538 /
+  max 1.3650），**24 fine it**，**4.055e-9**，setup **50.43 s**，PASS。
+- **暂时放弃（未执行，不编造）**：L24 r4 补测作业 `131442936`（单节点 4 DCU）
+  与 `131452765`（2 节点 × 2 DCU）均在 DCU 队列 PENDING 超过 2 h，已取消
+  并标记为**暂时放弃**（sacct 均 `CANCELLED by 31874`，Elapsed `00:00:00`）。
+- 复用既有数据（不重复写入）：L32 r4 `mg_best_c128` tune=bicgstab
+  0.8435 s / 24 fine it / 2.720e-9 / setup 42.98 s（job 131329790）；
+  L48 r8 `mg_best_c128` 1.2977 s / 24 fine it / 4.421e-9 / setup 160.05 s
+  （job 131342259，coarse-c64 only）；L24 r1 standalone G40 0.3867 s /
+  32 c64 it / 5.359e-9（job 131309435）。新增两行写入
+  `11_Extras_NonSummary` / `20_SetupBreakdown`，详细表见任务书 §6.5。
+
+## 2.2 统一 I/O 独立求解脚本（等待间隙完成）
+
+- 新增 `refer/huzc/quda_bicg.py`、`qcu_bicg.py`、`qcu_mg.py` 和共享
+  `unified_solver_common.py`；三者统一 CLI/输入输出：
+  - 输入 gauge：LIME/QIO，或 `.npy/.h5` gauge 数组（自动识别 PyQUDA/QUDA
+    `[dir,parity,t,z,y,x/2,c,c]` 与 PyQCU canonical `[c,c,dir,x,y,z,t]`）；
+  - 输入 source：`.npy/.h5`，QUDA/PyQUDA `[parity,t,z,y,x/2,s,c]` 优先，
+    canonical 自动识别；省略时生成 point/wall/random；
+  - QCU 脚本显式使用 `quda_gauge_to_pyqcu` / `quda_fermion_to_pyqcu` 与
+    `pyqcu_fermion_to_quda` 做维度转换，兼容 `quda_mg.py`/PyQUDA 布局；
+  - 输出统一 solution（默认 `--output-layout quda`，可 `canonical`）与
+    `pyqcu.unified_solver.v1` JSON report。
+- 已通过 dry-run、gauge/source 往返转换测试、QUDA benchmark parser 与
+  PyQCU worker parser 的 argv 校验；详见 `refer/huzc/README.md`。
 
 ## 2. 最佳 Legacy-MG 与 MG 加速结论
 
@@ -144,8 +181,8 @@
   仅迁移。重提 L48 作业 `131420859`（bicg 组 3/3 PASS 后因 mg 组 tune save
   并发 race 取消，改以 `L48_GROUPS=mg` 重提 `131429478`，mg 组 2/2 PASS），
   并补跑 L24 stout_laplace 缺失的 QUDA MG c128 臂 `131421643`（2/2 PASS）。
-- sacct 台账（2026-12-14..15，TSV `data/tmp/kunshan-bench/sacct_20261214_20261215.tsv`）：
-  共 68 行，总 CPU·h 约 215.5（含预研/取消/失败/重试，不等同
+- sacct 台账（2026-12-14..16，TSV `data/tmp/kunshan-bench/sacct_20261214_20261215.tsv`）：
+  共 71 行，总 CPU·h 约 216.1（含预研/取消/失败/重试，不等同
   有效测量成本）；最长单作业 Elapsed=01:08:07；同队列最大并发作业数 ≤4
   （实际 ≤3），均满足单作业 ≤8 tasks/≤4 cpus/≤2h（L48 例外 ≤16 tasks/≤4 nodes）。
 - 解向量验证作业清单：
@@ -165,6 +202,10 @@
   - `131420859` kunshan-sol-verify-l48 CANCELLED by 31874 elapsed=00:36:39 cpus=32 nodes=2
   - `131421643` kunshan-sol-verify COMPLETED elapsed=00:03:31 cpus=16 nodes=1
   - `131429478` kunshan-sol-verify-l48 COMPLETED elapsed=00:19:34 cpus=32 nodes=2
+- 混合精度补测作业（2026-12-15/16）：
+  - `131442936` kunshan-mixed-bicg CANCELLED by 31874 elapsed=00:00:00 cpus=16 nodes=1（L24 r4 暂时放弃）
+  - `131442938` kunshan-mixed-bicg COMPLETED elapsed=00:04:38 cpus=8 nodes=1（L24 r2/L32 r2 PASS）
+  - `131452765` kunshan-mixed-bicg CANCELLED by 31874 elapsed=00:00:00 cpus=16 nodes=2（L24 r4 重提，暂时放弃）
 
 ## 5. 交付物与同步
 
@@ -172,7 +213,7 @@
   工作簿：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets = 00_README + 27 数据表，648 列表头批注/说明注释行/冻结筛选着色；Markdown 镜像 `-xlsx.md`，含
   `26_SolutionComparison`、`27_SpinBasisDiagnostic`、`23_JobLedger`）；
   本文件：`logs/kunshan-v20261215.txt`。
-- 脚本/代码：`refer/huzc/{bench_pyqcu_pyquda.py,compare_solutions.py,make_measurements_workbook.py,run_kunshan_solution_verify.sh,run_kunshan_solution_verify_l48.sh,run_kunshan_solution_check.sh}`；
+- 脚本/代码：`refer/huzc/{bench_pyqcu_pyquda.py,compare_solutions.py,make_measurements_workbook.py,run_kunshan_solution_verify.sh,run_kunshan_solution_verify_l48.sh,run_kunshan_solution_check.sh,run_kunshan_mixed_bicg.sh,quda_bicg.py,qcu_bicg.py,qcu_mg.py,unified_solver_common.py}`；
   `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`（`.npy` 解输出）；
   `pyqcu/tools/tune.py` + `pyqcu/testing/simple/mpi/worker.py`（唯一临时文件 +
   rank0-only save + retry fallback）；`run_kunshan_solution_verify.sh`
@@ -193,6 +234,7 @@
   严格门失败、QUDA MG c128 因 srun allocation socket timeout 缺报，已用
   `131421643` 定向补跑 c128 臂；原 summary 归档
   `summary_131406137_original.json`。
+- L24 r4 多 rank 混合精度 CUDA QCU BiCGStab 补测（作业 `131442936`/`131452765`）因 DCU 队列排队超时取消，**暂时放弃**，未产生数据；已完成的 L24/L32 r2 与复用的 L32 r4/L48 r8 数据见 §2.1，不以估计值替代。
 - L32 stout_point/wall 存在 4 个非 best 诊断对 relative_l2 略超阈值
   （1.015e-6–1.628e-4，stout 近奇异）；所有 best 对通过。
 - L24/L32 早期 raw 格部分 `end_to_end` 为 resume 复用 `—`；resume 重跑样本
@@ -214,7 +256,10 @@
      （真实 Excel，28 sheets，含批注；Markdown 镜像 `-xlsx.md`）及
      `logs/kunshan-v20261215.txt` 保持同步；
   4. 新作业/新报告是否已写入 `refer/huzc/`、`skills/pyqcu-env-kunshan/`、
-     `skills/pyqcu-testing-pyquda/`、`refer/huzc/README.md` 并完成验证。
+     `skills/pyqcu-testing-pyquda/`、`refer/huzc/README.md` 并完成验证；
+  5. 混合精度补测状态：L24/L32 r2 已完成，L24 r4 已标记为**暂时放弃**
+     （作业 131442936/131452765 均已取消，不得编造数据）；统一 I/O 脚本
+     `refer/huzc/{quda_bicg,qcu_bicg,qcu_mg}.py` 保持可 dry-run/可校验。
 - 任务文本：继续推进，同时整理并完善并更新任务书（`logs/kunshan-v20261215.txt`
   与 `docs/kunshan_pyquda_pyqucu_benchmark.md`）以及所有此次相关的文档与日志与
-  代码注释与 skills。
+  代码注释与 skills；暂时放弃项在任务书/工作簿/日志中保持明确标注。

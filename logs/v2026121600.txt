@@ -1,0 +1,85 @@
+[日志元数据]
+日志类型: final
+生成时间: 2026-12-16 00:42:39 +0800
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 收尾：多 rank 混合精度 BiCGStab 补测（L24/L32 r2、L24 r4 暂时放弃）、统一 I/O 求解脚本、真实 xlsx 工作簿与全部文档/日志/技能同步
+触发原因: 任务完成
+摘要: L24/L32 r2 混合精度补测 PASS（0.6948 s/26 it、1.3594 s/24 it）；L24 r4 排队取消标记暂时放弃；新增 quda_bicg/qcu_bicg/qcu_mg+unified_solver_common；xlsx 28 表（205 run/71 台账/648 表头批注/820 总批注）与任务书/技能同步；form PASS、docs 仅 9 项既有 finding；队列为空
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+
+- 时间: 2026-12-16（Asia/Shanghai）收尾阶段。
+- 多 rank CUDA QCU 混合精度 BiCGStab 补测（仅补缺失点，不重复既有数据）：
+  - 代码路径明确区分：standalone G40 `applyCloverBistabCgQcu` 的 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仍仅单 rank；**多 rank 混合精度 BiCGStab** 走 `applyCloverMultigridQcu` 的 `lattice_clover_multigrid.h::run_mixed()`（c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1` + `PYQCU_MG_FINE64=1`，固定 `--outer bicgstab`，日志 `Mixed-precision BiCGStab: N fine iterations`）。
+  - 新增补测配置 `bicg_c128_mixed_mg`（`refer/huzc/bench_pyqcu_pyquda.py`）与作业脚本 `refer/huzc/run_kunshan_mixed_bicg.sh`；作业 `131442938`（2 DCU，grid `[1,1,1,2]`，COMPLETED 00:04:38，cpus=8）完成：
+    - L24 r2：solve median **0.6948 s**（min 0.6945 / max 0.7106），**26 fine it**，独立真残差 **3.801e-9**，setup **22.54 s**，PASS。
+    - L32 r2：solve median **1.3594 s**（min 1.3538 / max 1.3650），**24 fine it**，独立真残差 **4.055e-9**，setup **50.43 s**，PASS。
+  - 复用既有数据、不重复写入：L32 r4 `mg_best_c128` tune=bicgstab 0.8435 s / 24 fine it / 2.720e-9 / setup 42.98 s（job 131329790）；L48 r8 `mg_best_c128` 1.2977 s / 24 fine it / 4.421e-9 / setup 160.05 s（job 131342259，coarse-c64 only）；L24 r1 standalone G40 0.3867 s / 32 c64 it / 5.359e-9（job 131309435）。
+  - **L24 r4 暂时放弃**：作业 `131442936`（单节点 4 DCU）与 `131452765`（2 节点 × 2 DCU）在 DCU 队列 PENDING 超过 2 h，经用户指示取消（sacct 均 `CANCELLED by 31874`，Elapsed `00:00:00`），标记为**暂时放弃**，未产生数据、不以估计值替代。
+- 真实 Excel 工作簿（用户要求 docs 中真正 xlsx 且含必要注释）：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 sheets = 00_README + 27 数据表），`workbook_xlsx.py` 用 openpyxl 写出标题/说明/注释行、648 个表头批注（总批注 820）、冻结窗格、筛选与状态着色；同步更新 `make_measurements_workbook.py` 与 `-xlsx.md` 镜像：测量 run 205 行、解向量比对 103 行（PASS 99/FAIL 4）、tune 330、setup 37、sacct 台账 71 行（总 CPU·h 约 216.1）；`11_Extras_NonSummary` 新增 L24/L32 r2 补测行，`24_IncidentsAndFixes` 新增 I30（暂时放弃），`03_SolverConfigs` 新增 `bicg_c128_mixed_mg`。
+- 统一 I/O 独立求解脚本（等待间隙完成，位于 `refer/huzc/`）：
+  - 新增 `quda_bicg.py`、`qcu_bicg.py`、`qcu_mg.py` 及共享 `unified_solver_common.py`，统一 CLI/输入/输出：gauge 支持 LIME 或 `.npy/.h5`（自动识别 PyQUDA/QUDA 与 PyQCU canonical 布局），source 支持 `.npy/.h5`（QUDA 布局优先，canonical 自动识别；省略时生成 point/wall/random）；输出统一 solution（默认 QUDA `[parity,t,z,y,x/2,spin,color]`，`--output-layout canonical` 可选）与 `pyqcu.unified_solver.v1` JSON report。
+  - QCU 脚本显式通过 `quda_gauge_to_pyqcu` / `quda_fermion_to_pyqcu` / `pyqcu_fermion_to_quda` 做维度转换，兼容 `quda_mg.py`/PyQUDA 布局。
+  - 验证：三脚本 `--help`、QUDA-layout 与 canonical 输入的 `--dry-run`、gauge/source 往返转换（maxdiff 0）、输出转换往返（max 0）、QUDA benchmark parser 与 PyQCU worker parser 的 argv 解析均通过；实际 GPU 端到端运行尚未执行（脚本与 dry-run 已验证，不冒充已测）。
+- 文档/日志/技能/代码注释同步：
+  - 任务书 `logs/kunshan-v20261215.txt`（§2.1 补测、§2.2 统一脚本、§4 作业台账、§6 遗留限制、§7 监控器任务书）。
+  - `docs/kunshan_pyquda_pyqucu_benchmark.md`（§4.2 配置、§6.5 多 rank 混合精度补测表、§7 公平性与限制、§9 交付物）；`docs/AGENTS.md`。
+  - `skills/pyqcu-env-kunshan/{AGENTS.md,SKILL.md,references/kunshan-benchmark-baseline.md}`、`skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-solver/SKILL.md`、`refer/huzc/README.md`。
+  - C++ 注释：`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`、`lattice_clover_multigrid.h` 明确 G40 单 rank 保护与 `run_mixed()` 多 rank 路径。
+- 资源与队列：本阶段新提交作业 3 个：`131442938` COMPLETED 8 CPU 1 DCU 00:04:38；`131442936` CANCELLED 16 CPU 1 node 00:00:00；`131452765` CANCELLED 16 CPU 2 nodes 00:00:00。sacct 台账累计 71 行、总 CPU·h 约 216.1（含预研/取消/作废/OOM 重试）；`squeue -u $USER` 为空，本阶段并发作业数 ≤1（≤4 上限）。
+- 最终校验：`git diff --check` 通过；`py_compile`（新增/修改 Python）与 `bash -n`（新作业脚本）通过；xlsx zip 完整性（testzip=None）、openpyxl 重载 28 sheets/820 批注/关键行存在；`bash skills/pyqcu-form/form-audit.sh` PASS（24 个既有资产豁免）；`python3 -B skills/pyqcu-docs/scripts/audit-docs-skills.py` 仅 9 项既有 finding（非本次引入）；`logs/kunshan-v20261215.txt` 最终字节数 20283。
+
+## Agent 全文报告
+
+已完成本轮收尾同步：
+1. **混合精度补测**：确认 CUDA QCU 多 rank 混合精度 BiCGStab 由 `applyCloverMultigridQcu` 的 `run_mixed()` 提供（非 standalone G40 路径）；补测 L24 r2 与 L32 r2 均 PASS（0.6948 s / 26 fine it / 3.801e-9 / setup 22.54 s；1.3594 s / 24 fine it / 4.055e-9 / setup 50.43 s），复用既有 L32 r4/L48 r8/L24 r1 数据不重复；L24 r4 因 DCU 排队超时按用户指示取消并标记为**暂时放弃**，未编造数据。
+2. **统一求解脚本**：新增 `quda_bicg.py`、`qcu_bicg.py`、`qcu_mg.py` 与 `unified_solver_common.py`，统一输入格式（LIME 或数组 gauge/source，自动布局识别与转换）和输出格式（统一 solution + `pyqcu.unified_solver.v1` report）；dry-run、布局转换往返、两侧 parser 校验全部通过，GPU 端到端尚未实跑。
+3. **数据/文档/技能同步**：重生成真实带批注 xlsx 工作簿（28 表、205 run 行、71 行 sacct 台账、648 表头批注/820 总批注）与 Markdown 镜像，更新任务书、报告、README、昆山/ CUDA/ solver 技能与 C++ 路径注释；`logs/AGENTS.md` 索引更新；历史数据（此前已提交 `cfd2888c`，tag `stab74`）未改写。
+4. **资源与验证**：新作业 3 个，其中完成 1 个（131442938，8 CPU，00:04:38），取消 2 个（均 00:00:00）；总台账 71 行约 216.1 CPU·h；`squeue -u $USER` 为空；form audit PASS、docs audit 仅既有 9 项、diff/py_compile/bash -n/xlsx 校验通过。当前工作区改动尚未提交（用户本轮未指示 push/tag）。
+
+## 用户输入指令
+
+1. 依据"refer/huzc"中的实例,以及"~/data/*.lime"中的真实数据,参考"configure/lib/kunshan-v20261214"中的环境配置,做pyquda和pyqcu的真实生产下的性能对比[选取双方各自的最佳配置,结果要求真实可靠],实测python代码与提交脚本存放在"refer/huzc"
+2. 本环境不是ac9r,是kunshan,更新本库专用环境skill:skills/pyqcu-env-kunshan
+3. 整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills
+4. 不对,之前的pyqcu实测性能[ac9r]上没有这么慢!
+5. 求解时的输入源是什么?
+6. 我明确说了,使用最佳性能配置,你他妈的耳朵聋了?!
+7. mg的对比结果如何?
+8. 是否开启了双方的混合精度?
+9. 不对,qcu的c128-bistabcg支持混合精度!
+10. 当前实测的gauge是否经过stout-smear?是否有t方向边界反周期条件?
+11. qcu-mg明明可以in-run状况setup!!!
+12. 上述数据显然不完整,补全缺失项,且此次测试中pyqcu没有选用最佳的mg配置!数据严重失真
+13. 求解器的迭代次数也要记录
+14. pyqcu本身就具有tune功能
+15. 添加[是否stout-smear]*[点源,面源,laplace-eigen源(参考refer/sush中的实例)]实测组
+16. 继续,并派发60s轮询的针对本agent的永久监控器:"继续推进,同时整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills"
+17. 等待过程中将"/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac"中配置dcu下满血quda的经验包括相关配置代码写入"skills/pyqcu-env-kunshan"
+18. 汇报进度
+19. 将所有实测数据汇总为docs/*-xlsx.md,并同时整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills
+20. 关闭监控器
+21. 此次实测的pyqcu的求解结果是否与quda进行了比对?比对结果如何?
+22. 结果必须比对成功才能通过验收
+23. 继续
+24. 解释为什么qcu和quda的物理自旋基不一致?
+25. 当前正确性结果如何?
+26. 当前测得的qcu-mg是否有加速效果[ac9r上五倍多的加速效果]
+27. 更新"skills/pyqcu-testing-pyquda"中的过时表述
+28. 继续
+29. 同时整理并完善并更新任务书[logs/kunshan-v20261215.txt]以及所有此次相关的文档与日志与代码注释与skills,并更新监控器的任务书
+30. 注意:磁盘将满,部分数据可以迁移到{~/tmp}以释放用户空间
+31. 我在docs中需要真正的所有实测数据的xlsx表格[需要包含各种必要的注释]
+32. push~tag
+33. 提问:数据中的qcu-c128-bistabcg是否都使用了混合精度
+34. 不对,qcu-bistabcg是支持多rank混合精度bistabcg的!
+35. 不对,cuda-qcu-bistabcg是支持多rank混合精度bistabcg的!
+36. 回答:cuda-qcu-bistabcg是否支持多rank混合精度bistabcg
+37. 补测混合精度cuda-qcu-bistabcg数据,增添这些数据到docs和logs和skills,不要重复
+38. 汇报进度
+39. 继续
+40. 同时在等待间隙仿照{refer/huzc/quda_mg.py}编写[{refer/huzc/quda_bicg.py},{refer/huzc/qcu_bicg.py},{refer/huzc/qcu_mg.py}],要求输入格式统一,输出格式也统一,其中qcu需要有数据维度转换部分来实现兼容quda_mg.py
+41. 同时整理并完善并更新任务书[logs/kunshan-v20261215.txt]以及所有此次相关的文档与日志与代码注释与skills,并更新监控器的任务书
+42. 放弃正在排队的任务,并标记为'暂时放弃',开始收尾工作
+43. 同时整理并完善并更新任务书[logs/kunshan-v20261215.txt]以及所有此次相关的文档与日志与代码注释与skills
