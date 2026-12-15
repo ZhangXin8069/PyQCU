@@ -2,7 +2,7 @@
 
 > 本文件同时作为 2026-12-15 当日任务书与监控器任务书快照。
 > 完整任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
-> 全量逐档工作簿（28 sheets）：`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`；
+> 全量逐档工作簿（28 sheets，真实 Excel 含批注）：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `-xlsx.md`）；
 > 实测脚本：`refer/huzc/`；环境技能：`skills/pyqcu-env-kunshan/`。
 
 ## 0. 当前状态
@@ -169,7 +169,7 @@
 ## 5. 交付物与同步
 
 - 任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
-  工作簿：`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 sheets，含
+  工作簿：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets = 00_README + 27 数据表，648 列表头批注/说明注释行/冻结筛选着色；Markdown 镜像 `-xlsx.md`，含
   `26_SolutionComparison`、`27_SpinBasisDiagnostic`、`23_JobLedger`）；
   本文件：`logs/kunshan-v20261215.txt`。
 - 脚本/代码：`refer/huzc/{bench_pyqcu_pyquda.py,compare_solutions.py,make_measurements_workbook.py,run_kunshan_solution_verify.sh,run_kunshan_solution_verify_l48.sh,run_kunshan_solution_check.sh}`；
@@ -210,8 +210,9 @@
   2. `/public` 配额/`du -sh data/tmp/kunshan-bench` 余量，必要迁移旧解文件到
      `~/tmp/kunshan-migrated-20261215/`（仅迁移、保留 MANIFEST，不删除）；
   3. 任务书 `docs/kunshan_pyquda_pyqucu_benchmark.md`（§6.7 解向量表、
-     §7 结论）与工作簿 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
-     （28 sheets）及 `logs/kunshan-v20261215.txt` 保持同步；
+     §7 结论）与工作簿 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`
+     （真实 Excel，28 sheets，含批注；Markdown 镜像 `-xlsx.md`）及
+     `logs/kunshan-v20261215.txt` 保持同步；
   4. 新作业/新报告是否已写入 `refer/huzc/`、`skills/pyqcu-env-kunshan/`、
      `skills/pyqcu-testing-pyquda/`、`refer/huzc/README.md` 并完成验证。
 - 任务文本：继续推进，同时整理并完善并更新任务书（`logs/kunshan-v20261215.txt`

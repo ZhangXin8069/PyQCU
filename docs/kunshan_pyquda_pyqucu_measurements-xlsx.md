@@ -1,12 +1,15 @@
-# 昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（xlsx 风格 Markdown）
+# 昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（Markdown 镜像）
 
-> 由 `refer/huzc/make_measurements_workbook.py` 从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成；每个 `## Sheet ...` 对应一个工作表（Markdown 表格，可转 xlsx/CSV）。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；仅比值列保留 3 位小数。
+> **真实 Excel 工作簿**：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 个工作表：00_README + 27 数据表；含标题/说明/注释行、逐列表头批注、冻结窗格、自动筛选、状态着色与单元格注释）。
+>
+> 本文件是同一数据的 Markdown 镜像，供文本检索与版本 diff；两者由 `refer/huzc/make_measurements_workbook.py`（+ `workbook_xlsx.py`）从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；仅比值列保留 3 位小数。
 >
 > 任务书与结论：`docs/kunshan_pyquda_pyqucu_benchmark.md`。数据源与复跑脚本：`refer/huzc/`。
 
 ## 00_README / 读数口径（必须与任务书 §4 一起读）
 
 - **行数**：测量 run 表合计 203 行；解向量直接比对 103 行（PASS 99 / FAIL 4）；tune 候选 330 行；setup 分项 35 行；作业台账 68 行（sacct 快照总 CPU·h 约 215.5，包含预研/取消/作废/OOM 重试，不等于有效测量成本）。
+- **数值精度**：原始 JSON 浮点以 Excel double 数值写入（未人工四舍五入）；openpyxl 序列化约 16 位有效数字（1 ULP 级），完整 17 位 repr 见本 Markdown 镜像或源 JSON；Excel 显示宽度可能截断，可查看编辑栏或增大列宽。
 - **验收口径（解向量级）**：两侧严格真残差门通过后，对同 (ranks,dtype) 通过配置对逐点比较 canonical 解；`gate_pass = PASS` 条件为 `relative_l2 <= 1e-4`（c64）或 `<= 1e-6`（c128）。`is_best_pair=True` 标记该验证批 summary 中各侧最快严格门通过配置对（验收主口径；按该验证批通过配置计算，若某臂因验证期重试/超时缺失，见该行 note 与对应 `solution_verify/summary.json`）；其余为同组全候选对比诊断。L24 r1 实测：c64 `2.601e-6`，c128 `2.688e-8`；历史 `--spin-transform V` 路径反而为 `0.712`（见 `27_SpinBasisDiagnostic`），当前生产入口不加该变换。
 - **验证作业说明**：`run_kunshan_solution_verify*.sh` 重新运行各配置（`warmup 1 / repeat 1`），因此 `mg_best_*` 的 tune 胜者可能因节点噪声与原始性能作业不同；若某验证臂严格门未过则不会进入 `26_SolutionComparison`（其 `runs`/日志保留在对应 `solution_verify/summary.json`）。L48 验证使用独立 `bicg`/`mg` 分组以限制解文件峰值。
 - **硬门（gate_pass）**：`report status == PASS AND converged AND independent true_residual <= 1.05 * tol`。c64 tol=1e-6，c128 tol=1e-8。QCU 报告中的 `acceptance`/`residual_acceptance` 是内部 dtype-floor 值（如 c64 `0.000244140625`），**不是**本工作簿的严格门；本工作簿 `acceptance` 列保留报告原值仅供核对，`gate_pass` 才是严格判定。
@@ -832,7 +835,7 @@
 | quda-smoke r1 | raw_point | raw | point | 24 24 24 64 | 1 | 1 1 1 1 | quda | mg_n24_post8_c128 | c128 | 1e-08 | FAIL | False | FAIL |  |  |  |  |  |  |  |  |  |  |  | 25.673158 |  |  | 131298248 | False | data/tmp/kunshan-bench/quda-smoke/007-r1-quda-mg_n24_post8_c128/report.json | failed smoke (-------------------------------------------------------------------------- MPI_ABORT was invoked on rank 0 in communicat); status=FAIL |
 | binding-probe r4 (srun wrapper) | raw_point | raw | point | 24 24 24 64 | 4 | 1 1 1 4 | qcu | bicg_c64 | c64 | 1e-06 | PASS | True | NOT_APPLICABLE |  |  |  |  |  |  | 0.2915557180531323 | 0.2915557180531323 | 0.2915557180531323 | 0.2915557180531323 |  |  |  |  | 131303448 | False | data/tmp/kunshan-bench/binding-probe/probe_report.json | binding validation only; residual_source=native solve only; independent check skipped; affinity=[[0], [8], [16], [24]]; GPU [0,1,2,3] |
 
-## Sheet 22_Prestout_and_SourceValidation
+## Sheet 22_Prestout_SourceValidation
 > stout 预 smearing 与 laplace-eigen 源验证记录
 
 | artifact | status | input_lime | input_sha256 | output_lime | output_sha256 | output_bytes | lattice | forward | check_metric | check_value | extra | job_id | source_file | note |

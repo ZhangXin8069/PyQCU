@@ -6,12 +6,12 @@
 > 直接比对验收（§6.7，canonical 解逐点比较，工作簿 28 表）**；
 > L48 只测了 raw×point 且 c128 MG 因 16 GB 显存不含 `PYQCU_MG_FINE64=1`。
 > 所有数字均来自本机命令或 Slurm 作业日志，未实测的条目明确标注「未验证」。
-> 全部逐档实测数据已汇总为工作簿
-> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 个工作表，覆盖
+> 全部逐档实测数据已汇总为真实 Excel 工作簿
+> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 个工作表，含逐列表头批注、说明/注释行、冻结窗格、筛选与状态着色；Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`，覆盖
 > 最佳对照、输入身份、配置定义、6 格矩阵、ABBA、2-rank、L48、330 条 tune
 > 候选、in-run setup 分项、冒烟/验证、全量 sacct 台账、事故修复与源文件索引、
 > 解向量直接比对与自旋基诊断；
-> 由 `refer/huzc/make_measurements_workbook.py` 从 JSON 实测产物自动生成）。
+> 由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON 实测产物自动生成；真实 `.xlsx` 含 00_README、每表 title/desc/note 行、逐列表头批注与 FAIL/best 单元格注释）。
 > 当日任务书/验收快照另见 `logs/kunshan-v20261215.txt`（含监控器任务书更新）。
 > 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
 > `core.<pid>`（每个 2.4–5.6 GB）写满 `/public` 50 GB 配额，已删除这些
@@ -1204,7 +1204,7 @@ FAILED 00:13:10）：**
 ## 7. 结论与限制（2026-12-15 更新）
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
-`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`。
+`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
 
 **核心最佳配置对照（raw LIME、point 源、t=−1、严格门 `≤1.05×tol`；solve median 秒）：**
 
@@ -1406,7 +1406,8 @@ BENCH_RANKS=4 PHASE=abba32_both sbatch --gres=dcu:4 --ntasks=4 --cpus-per-task=4
 SKIP_MG_C64=1 ONLY_PYCU_MG=1 USE_FINE64=0 sbatch refer/huzc/run_kunshan_best_mg_l48_grid214.sh
 # 1/2/4-rank 的 2-rank 档
 sbatch refer/huzc/run_kunshan_2rank.sh
-# 由 JSON 实测产物重新生成全部数据工作簿
+# 由 JSON 实测产物重新生成 Markdown 镜像 + 真实 Excel 工作簿（xlsx 需 openpyxl）
+python3 -m pip install --target data/tmp/kunshan-bench/pydeps openpyxl
 python3 -B refer/huzc/make_measurements_workbook.py
 # 解向量级验收（canonical .h5/.npy 直接比对，结果写入 solution_compare/）
 sbatch --time=00:40:00 refer/huzc/run_kunshan_solution_verify.sh core24
@@ -1441,7 +1442,7 @@ sbatch refer/huzc/run_kunshan_solution_check.sh
 | `refer/huzc/probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针 |
 | `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` / `run_kunshan_best_mg_l48_grid214.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测；L48 grid214 脚本含 `ONLY_PYCU_MG`/`SKIP_MG_C64`/`USE_FINE64`/`BUILD_BATCH_SIZE*` 开关 |
 | `refer/huzc/run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（1/2/4-rank 覆盖） |
-| `refer/huzc/make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` JSON/TSV 自动生成 28 工作表实测数据工作簿（无手填耗时/残差；含解向量比对与自旋基诊断） |
+| `refer/huzc/make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` JSON/TSV 自动生成 28 工作表实测数据工作簿（真实 `.xlsx` + Markdown 镜像；无手填耗时/残差；含解向量比对与自旋基诊断） |
 | `refer/huzc/compare_solutions.py` | PyQCU `.h5` 与 QUDA `.npy`/HDF5 canonical 解逐点比较（relative_l2/max/norm/cosine；默认同基无 spin transform） |
 | `refer/huzc/run_kunshan_solution_check.sh` | L24 1-rank raw vs 历史 `--spin-transform V` 诊断（证明当前路径 raw 同基、V 反而失配） |
 | `refer/huzc/run_kunshan_solution_verify.sh` / `_l48.sh` | 解向量级验收作业（core24/core32/r2/matrix raw/stout + L48；启用 `--solution-compare --delete-solutions`；`CELLS`/`QCONFIG`/`DCONFIG` 可定向补跑；L48 需保持 `data/tmp` ≥20 GB 可用） |
@@ -1461,7 +1462,9 @@ sbatch refer/huzc/run_kunshan_solution_check.sh
 | `skills/pyqcu-env-kunshan/` | 昆山环境技能（含构建/陷阱/基线） |
 | `skills/pyqcu-env-kunshan/references/quda-dcu-full-build.md` | 满血 QUDA/DCU 构建树记录：`scidac` 的 `build.sh`/`build_common.sh`/`sub.sh`、CMake 选项（precision 14、MG nvec 6/24/32、Staggered/MILC/QDP、`QUDA_MAX_KERNEL_ARG_SIZE=0`）、3 个 HIP 源码补丁、已安装库指纹/RUNPATH（DTK 25.04.4）与 CMakeCache 26.04 陷阱、double-MG 边界与重建步骤 |
 | `docs/kunshan_pyquda_pyqucu_benchmark.md` | 本任务书/报告 |
-| `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` | 全量实测数据工作簿（28 sheets：最佳对照、环境/输入/配置、矩阵、ABBA、2-rank、L48、330 tune 候选、setup 分项、冒烟/验证、sacct 台账、事故与源文件索引、解向量直接比对与自旋基诊断） |
+| `docs/kunshan_pyquda_pyqucu_measurements.xlsx` | 真实 Excel 全量实测数据工作簿（28 sheets = 00_README + 27 数据表；逐列表头批注 648 个、说明/注释行、冻结窗格、自动筛选、状态着色、FAIL/best 单元格注释，无手填耗时/残差） |
+| `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` | 同源 Markdown 镜像工作簿（28 sheets：最佳对照、环境/输入/配置、矩阵、ABBA、2-rank、L48、330 tune 候选、setup 分项、冒烟/验证、sacct 台账、事故与源文件索引、解向量直接比对与自旋基诊断） |
+| `refer/huzc/workbook_xlsx.py` | 真实 `.xlsx` 写出模块：title/desc/note 行、648 列表头 Comment、00_README 读数口径/图例/目录、FREEZE/筛选/状态着色；依赖 openpyxl（`pip install --target data/tmp/kunshan-bench/pydeps openpyxl`） |
 | `pyqcu/testing/quda/benchmark_quda_lime_mpi.py` | h5py 惰性导入修复（`.npy` 源可用）；`--solution-output` 增加 `.npy` canonical 解输出（PyQUDA venv 无 h5py）；`--sloppy-precision single` 显式混合精度 c128 BiCGStab；`sample_contract` 只对 c128 MG 强制混合路径 |
 | PyQCU `PYQCU_CLOVER_BISTABCG_MIXED` | 既有 c128 BiCGStab 混合精度开关（未改源码），在编排器中由 `bicg_c128_mixed` 显式启用 |
 | `pyqcu/torch/{dslash,smear,tools}` 六个模块 | Python 3.8 postponed annotations 兼容修复 |

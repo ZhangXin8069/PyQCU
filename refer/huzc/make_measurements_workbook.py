@@ -1,20 +1,32 @@
 #!/usr/bin/env python3
-"""Build docs/kunshan_pyquda_pyqucu_measurements-xlsx.md from measured JSON.
+"""Build the measured-data workbook in Markdown and real Excel .xlsx forms.
 
 Measurement values are read from JSON artifacts under data/tmp/kunshan-bench
 (orchestrator summaries, standalone/extra reports and raw L48 report.json
 files). No timing or residual value is typed by hand. The manually maintained
 parts are configuration descriptions, sacct job purposes (state and elapsed
-come from the saved sacct TSV) and the engineering incident ledger. The output
-is a Markdown "xlsx-style" workbook: one ``## Sheet NNAA...`` section per
-worksheet, each a Markdown table.
+come from the saved sacct TSV) and the engineering incident ledger.
+
+Outputs:
+* ``docs/kunshan_pyquda_pyqucu_measurements-xlsx.md``: Markdown mirror, one
+  ``## Sheet NNAA...`` section per worksheet.
+* ``docs/kunshan_pyquda_pyqucu_measurements.xlsx``: real Excel workbook with
+  the same 28 sheets (``00_README`` + 27 data tables), header cell comments for
+  every column, title/description/annotation rows, freeze panes, auto-filters,
+  status colouring and a full reading-notes sheet. The .xlsx writer requires
+  ``openpyxl`` (installed locally under data/tmp/kunshan-bench/pydeps here:
+  ``python3 -m pip install --target data/tmp/kunshan-bench/pydeps openpyxl``).
 """
 from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import statistics
 import sys
+import tempfile
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -22,8 +34,28 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 BENCH = ROOT / "data/tmp/kunshan-bench"
 OUT = ROOT / "docs/kunshan_pyquda_pyqucu_measurements-xlsx.md"
+XLSX_OUT = ROOT / "docs/kunshan_pyquda_pyqucu_measurements.xlsx"
+# Local optional dependency target used on Kunshan; harmless elsewhere.
+_LOCAL_DEPS = BENCH / "pydeps"
+if _LOCAL_DEPS.is_dir() and str(_LOCAL_DEPS) not in sys.path:
+    sys.path.insert(0, str(_LOCAL_DEPS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_pyqcu_pyquda as bench  # noqa: E402
+
+try:  # openpyxl is optional for the Markdown mirror; required for the .xlsx
+    from openpyxl import Workbook
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+    _HAS_OPENPYXL = True
+except ImportError:  # pragma: no cover - exercised only without openpyxl
+    Workbook = None  # type: ignore[assignment]
+    ILLEGAL_CHARACTERS_RE = None  # type: ignore[assignment]
+    Comment = None  # type: ignore[assignment]
+    Alignment = Border = Font = PatternFill = Side = None  # type: ignore[assignment]
+    get_column_letter = None  # type: ignore[assignment]
+    _HAS_OPENPYXL = False
 
 PROC = {"returncode": 0, "timed_out": False,
         "stdout": "/dev/null", "stderr": "/dev/null"}
@@ -1653,7 +1685,7 @@ SHEET_ORDER = [
     ("19_TuneCandidates", "pyqcu.tools.tune 全部候选样本（11 候选 × 30 报告 = 330 rows；每候选 1 次 timed solve）", TUNE_COLS, TUNE_ROWS),
     ("20_SetupBreakdown", "PyQCU in-run MG setup 分项（所有含 in_run_setup 的实测档）", SETUP_COLS, SETUP_ROWS),
     ("21_Smoke_QUDA_Binding", "冒烟、tune 冒烟、QUDA 冒烟与 srun 绑定探针", RUN_COLS, SHEETS["20_Smoke_QUDA_Binding"]),
-    ("22_Prestout_and_SourceValidation", "stout 预 smearing 与 laplace-eigen 源验证记录", VALIDATION_COLS, VALIDATION_ROWS),
+    ("22_Prestout_SourceValidation", "stout 预 smearing 与 laplace-eigen 源验证记录", VALIDATION_COLS, VALIDATION_ROWS),
     ("23_JobLedger", f"全部 sacct 作业台账（2026-12-14..15，{len(LEDGER_ROWS)} 行）+ 人工目的/结果说明", LEDGER_COLS, LEDGER_ROWS),
     ("24_IncidentsAndFixes", "工程缺陷、失败证据与修复记录", INCIDENT_COLS, INCIDENT_ROWS),
     ("25_SourceFiles", "数据源文件索引（JSON/TSV/输入身份；不含 dryrun 与重复副本）", SOURCE_COLS, SOURCE_ROWS),
@@ -1671,15 +1703,18 @@ def build_readme() -> str:
                       "20_Smoke_QUDA_Binding"]
     run_rows = sum(len(SHEETS[k]) for k in run_sheet_keys)
     lines = [
-        "# 昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（xlsx 风格 Markdown）",
+        "# 昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（Markdown 镜像）",
         "",
-        "> 由 `refer/huzc/make_measurements_workbook.py` 从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成；每个 `## Sheet ...` 对应一个工作表（Markdown 表格，可转 xlsx/CSV）。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；仅比值列保留 3 位小数。",
+        "> **真实 Excel 工作簿**：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 个工作表：00_README + 27 数据表；含标题/说明/注释行、逐列表头批注、冻结窗格、自动筛选、状态着色与单元格注释）。",
+        ">",
+        "> 本文件是同一数据的 Markdown 镜像，供文本检索与版本 diff；两者由 `refer/huzc/make_measurements_workbook.py`（+ `workbook_xlsx.py`）从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；仅比值列保留 3 位小数。",
         ">",
         "> 任务书与结论：`docs/kunshan_pyquda_pyqucu_benchmark.md`。数据源与复跑脚本：`refer/huzc/`。",
         "",
         "## 00_README / 读数口径（必须与任务书 §4 一起读）",
         "",
         f"- **行数**：测量 run 表合计 {run_rows} 行；解向量直接比对 {len(SOLUTION_ROWS)} 行（PASS {sum(1 for r in SOLUTION_ROWS if r.get('gate_pass') == 'PASS')} / FAIL {sum(1 for r in SOLUTION_ROWS if r.get('gate_pass') != 'PASS')}）；tune 候选 {len(TUNE_ROWS)} 行；setup 分项 {len(SETUP_ROWS)} 行；作业台账 {len(LEDGER_ROWS)} 行（sacct 快照总 CPU·h 约 {TOTAL_CPU_H:.1f}，包含预研/取消/作废/OOM 重试，不等于有效测量成本）。",
+        f"- **数值精度**：原始 JSON 浮点以 Excel double 数值写入（未人工四舍五入）；openpyxl 序列化约 16 位有效数字（1 ULP 级），完整 17 位 repr 见本 Markdown 镜像或源 JSON；Excel 显示宽度可能截断，可查看编辑栏或增大列宽。",
         "- **验收口径（解向量级）**：两侧严格真残差门通过后，对同 (ranks,dtype) 通过配置对逐点比较 canonical 解；`gate_pass = PASS` 条件为 `relative_l2 <= 1e-4`（c64）或 `<= 1e-6`（c128）。`is_best_pair=True` 标记该验证批 summary 中各侧最快严格门通过配置对（验收主口径；按该验证批通过配置计算，若某臂因验证期重试/超时缺失，见该行 note 与对应 `solution_verify/summary.json`）；其余为同组全候选对比诊断。L24 r1 实测：c64 `2.601e-6`，c128 `2.688e-8`；历史 `--spin-transform V` 路径反而为 `0.712`（见 `27_SpinBasisDiagnostic`），当前生产入口不加该变换。",
         "- **验证作业说明**：`run_kunshan_solution_verify*.sh` 重新运行各配置（`warmup 1 / repeat 1`），因此 `mg_best_*` 的 tune 胜者可能因节点噪声与原始性能作业不同；若某验证臂严格门未过则不会进入 `26_SolutionComparison`（其 `runs`/日志保留在对应 `solution_verify/summary.json`）。L48 验证使用独立 `bicg`/`mg` 分组以限制解文件峰值。",
         "- **硬门（gate_pass）**：`report status == PASS AND converged AND independent true_residual <= 1.05 * tol`。c64 tol=1e-6，c128 tol=1e-8。QCU 报告中的 `acceptance`/`residual_acceptance` 是内部 dtype-floor 值（如 c64 `0.000244140625`），**不是**本工作簿的严格门；本工作簿 `acceptance` 列保留报告原值仅供核对，`gate_pass` 才是严格判定。",
@@ -1709,6 +1744,14 @@ def main() -> None:
     OUT.write_text("\n".join(parts).rstrip("\n") + "\n", encoding="utf-8")
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes, {len(SHEET_ORDER) + 1} sheets)")
     print(f"tune={len(TUNE_ROWS)} setup={len(SETUP_ROWS)} ledger={len(LEDGER_ROWS)}")
+    try:
+        from workbook_xlsx import write_xlsx
+    except ImportError as exc:
+        print(f"warning: cannot import workbook_xlsx: {exc}", file=sys.stderr)
+    else:
+        stats = write_xlsx(XLSX_OUT, SHEET_ORDER, build_readme())
+        print(f"wrote {XLSX_OUT} ({XLSX_OUT.stat().st_size} bytes, {stats['sheets']} sheets, "
+              f"header_comments={stats['header_comments']}, all_comments={stats['all_comments']})")
 
 
 if __name__ == "__main__":

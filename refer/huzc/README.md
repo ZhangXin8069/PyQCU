@@ -19,7 +19,8 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
-| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（工作簿，无手填耗时/残差；含直接解向量比对表与自旋基诊断表）。 |
+| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets，含逐列批注/说明/注释/筛选/冻结/着色）与同源 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` Markdown 镜像（无手填耗时/残差；含解向量比对与自旋基诊断）。 |
+| `workbook_xlsx.py` | 真实 `.xlsx` 写出模块（openpyxl）：00_README 读数口径/图例/目录、每表 title/desc/note 行、648 列表头 Comment、648 个数据表头批注、FAIL/best 单元格注释、冻结窗格、自动筛选与状态着色。 |
 | `compare_solutions.py` | 逐点比较 PyQCU HDF5 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解：relative_l2 / relative_max_abs / norm ratio / cosine；默认不加 spin transform（当前生产入口两侧同基），`--transform-quda` 仅历史诊断。 |
 | `run_kunshan_solution_check.sh` | L24 1-rank 解向量与 spin 基诊断（PyQCU vs QUDA raw / `--spin-transform V`），结果在 `data/tmp/kunshan-bench/solution-compare/L24_r1/`。 |
 | `run_kunshan_solution_verify.sh` | 4-rank/2-rank L24/L32 解向量验收：core24/core32/r2/matrix{24,32}_{raw,stout}，启用 orchestrator `--solution-compare --delete-solutions`。 |
@@ -104,12 +105,16 @@ L48 c128 解约 2 GB/份：运行解向量验证前保持 `data/tmp` ≥20 GB �
 
 ## 全量数据工作簿
 
-全部实测 JSON 汇总为 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
-（xlsx 风格工作表：最佳对照、环境/输入/配置、矩阵汇总、ABBA、2-rank、
-L48、330 条 tune 候选、setup 分项、冒烟/验证、68 行 sacct 台账、事故修复与
-源文件索引），随时可由脚本重建：
+全部实测 JSON 汇总为真实 Excel 工作簿
+`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 sheets = 00_README + 27
+数据表；每列 header 批注、每表说明/注释行、冻结窗格、自动筛选、状态着色、
+FAIL/best 单元格注释）以及同源 Markdown 镜像
+`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（最佳对照、环境/输入/配置、
+矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、setup 分项、冒烟/验证、68 行
+sacct 台账、事故修复与源文件索引；真实 xlsx 需 `openpyxl`），随时可由脚本重建：
 
 ```bash
+python3 -m pip install --target data/tmp/kunshan-bench/pydeps openpyxl
 python3 -B refer/huzc/make_measurements_workbook.py
 ```
 

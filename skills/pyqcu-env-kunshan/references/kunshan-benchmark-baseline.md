@@ -3,7 +3,7 @@
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见
 > `docs/kunshan_pyquda_pyqucu_benchmark.md`；全部逐档 JSON 数据汇总为
-> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 sheets，含解向量比对表；脚本
+> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets，含逐列表头批注/说明/注释/筛选；同源 Markdown `-xlsx.md`；脚本
 > `refer/huzc/make_measurements_workbook.py`）。
 > 最近更新：2026-12-15（L24/L32 6 格矩阵、ABBA、2-rank、L48 grid214、全量工作簿）。
 
@@ -223,7 +223,7 @@
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档；逐档原始值（含 FAIL、330 条 tune 候选、
   35 行 setup 分项、68 行 sacct 台账）见
-  `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`。
+  `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，含批注；Markdown 镜像 `-xlsx.md`）。
 - **解向量直接比对（2026-12-15 验收补验）**：`refer/huzc/compare_solutions.py`
   逐点比较 PyQCU `.h5` 与 QUDA `.npy`（PyQUDA venv 无 h5py，所以 benchmark
   解输出用 `.npy`）canonical `[spin,color,x,y,z,t]` 解；当前生产入口两侧同基，
