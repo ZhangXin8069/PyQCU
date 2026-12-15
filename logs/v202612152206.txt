@@ -239,3 +239,16 @@
   00:01:05；75867238 1×4 CPU Elapsed 00:00:16；75867239 4×4 CPU Elapsed
   00:01:00；75867269 1×4 CPU/1 DCU；75867270 1×4 CPU/1 DCU；
   均 COMPLETED（队列另有并发会话 a2b 作业，总数 ≤4）。
+
+## 12. 评估：跳过二次 block ortho（仅环境诊断，默认保持，2026-12-15 23:5x）
+
+- 在 in-run L32/L8 测试 `PYQCU_MG_BLOCK_ORTHO=0`（builder 已执行
+  per-block CGS2，`build_coarse_assets` 再执行一次 block ortho 约 0.197 s）。
+- 结果：L32（作业 75867414，4×4 CPU/4 DCU，Elapsed 00:01:03）PASS
+  128 it / 6.233e-10 / 8.926 s，`stencil_total_seconds` 5.826 s、
+  `total_seconds` 21.525 s（vs 默认为 ~22.0–22.3 s）；但 L8 cache
+  （75867413，1×4 CPU/1 DCU，Elapsed 00:00:20）四数据集中 `lonv` 差
+  5.7e-17、`hnn/hdg/sit` 差 2.5–8.4e-12（非逐位，来自二次 CGS2 末位）。
+- 结论：节省仅 ~0.2 s（<1%）且破坏既有逐位资产基线；保持默认
+  `PYQCU_MG_BLOCK_ORTHO=1`，不修改源码（仅记录为诊断开关）。
+  资源：两作业均 COMPLETED；本批无代码/库变更（库仍 `4581e706…`）。
