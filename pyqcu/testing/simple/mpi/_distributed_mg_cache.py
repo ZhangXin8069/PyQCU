@@ -656,9 +656,12 @@ def _exchange_lonv_patch(
         for axis in range(3))
     if spatial_direct:
         # When the patch carries the full spatial coarse extent at the rank's
-        # origin (t-only decomposition), every spatial block is aligned.  Copy
-        # one whole local t layer per assignment instead of looping over every
-        # coarse block (bitwise identical).
+        # origin (t-only decomposition), every spatial block is aligned.
+        # Exchange whole local t layers instead of per-block chunks: each
+        # layer is one contiguous payload and one strided assignment at both
+        # ends (bitwise identical).
+        layer_elems = int(patch.size // int(patch_extent[3]))
+        layer_shape = patch_shape[:8] + (patch_shape[9],)
         for layer in range(local_coarse[3]):
             patch_t = (my_starts[3] + layer
                        - int(patch_starts[3])) % coarse_global[3]
@@ -666,6 +669,64 @@ def _exchange_lonv_patch(
                 continue
             patch[:, :, :, :, :, :, :, :, patch_t, :] = local_lonv[
                 :, :, :, :, :, :, :, :, layer, :]
+        my_global_layers = [
+            (int(my_starts[3]) + layer) % coarse_global[3]
+            for layer in range(local_coarse[3])]
+        send_layers: list[list[int]] = [[] for _ in range(size)]
+        recv_layers: list[list[tuple[int, int]]] = [[] for _ in range(size)]
+        for target in range(size):
+            if target == rank:
+                continue
+            tstarts, textent = patch_spec(target)
+            tbase = int(tstarts[3]) % coarse_global[3]
+            wanted = {
+                (tbase + index) % coarse_global[3]
+                for index in range(int(textent[3]))}
+            pairs = sorted(
+                (global_t, layer)
+                for layer, global_t in enumerate(my_global_layers)
+                if global_t in wanted
+                and owner_of((0, 0, 0, global_t)) == rank)
+            send_layers[target] = [layer for _, layer in pairs]
+        for index in range(int(patch_extent[3])):
+            global_t = (int(patch_starts[3]) + index) % coarse_global[3]
+            owner = owner_of((0, 0, 0, global_t))
+            if owner != rank:
+                patch_t = (global_t - int(patch_starts[3])) % coarse_global[3]
+                recv_layers[owner].append((global_t, patch_t))
+        for owner in range(size):
+            recv_layers[owner].sort(key=lambda item: item[0])
+        send_counts = [
+            len(layers) * layer_elems for layers in send_layers]
+        recv_counts = [
+            len(layers) * layer_elems for layers in recv_layers]
+        send_displs = [0] * size
+        recv_displs = [0] * size
+        for index in range(1, size):
+            send_displs[index] = (
+                send_displs[index - 1] + send_counts[index - 1])
+            recv_displs[index] = (
+                recv_displs[index - 1] + recv_counts[index - 1])
+        sendbuf = np.empty(sum(send_counts), dtype=dtype)
+        for target in range(size):
+            offset = send_displs[target]
+            for layer in send_layers[target]:
+                view = sendbuf[offset:offset + layer_elems].reshape(
+                    layer_shape)
+                view[...] = local_lonv[
+                    :, :, :, :, :, :, :, :, layer, :]
+                offset += layer_elems
+        recvbuf = np.empty(sum(recv_counts), dtype=dtype)
+        comm.Alltoallv(
+            [sendbuf, (send_counts, send_displs)],
+            [recvbuf, (recv_counts, recv_displs)])
+        for owner in range(size):
+            offset = recv_displs[owner]
+            for _global_t, patch_t in recv_layers[owner]:
+                patch[:, :, :, :, :, :, :, :, patch_t, :] = recvbuf[
+                    offset:offset + layer_elems].reshape(layer_shape)
+                offset += layer_elems
+        return patch
     else:
         for global_coord in patches[rank]:
             if owner_of(global_coord) != rank:

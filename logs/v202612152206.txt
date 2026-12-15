@@ -374,3 +374,25 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75871097，1×4 CPU/1 DCU，
   Elapsed 00:00:19，13.13 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、183.11 s（75871096，1×4 CPU/1 DCU，Elapsed 00:03:08）。
+
+## 21. 正结果：lonv 交换远端整层 Alltoallv 快路径（lonv 1.605→1.188 s，2026-12-16 01:4x）
+
+- **改动**：在 §20 的 t-only 整层几何快路径中，远端数据也按**整个粗 t 层
+  的连续 payload** 通过一次 Alltoallv 交换（代替逐 16-block 的 chunked
+  block 打包/解包）；发送按目标所需层、接收按 owner/global_t 排序匹配，
+  本地与远端层均一次 strided 赋值，通用 block 路径保留。
+- **正确性**：
+  - 4-rank MPI 逐位单测（lattice 16³×16 grid t-only，75871298，4×1 CPU/
+    1 DCU，Elapsed 00:00:18）：全部 rank patch 与参考**逐位相同**；
+  - L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解 PASS/verify 0/
+    残差 9.5254e-9（75871299，1×4 CPU/1 DCU，Elapsed 00:00:23）。
+- **L32 in-run（75871300，4×4 CPU/4 DCU，Elapsed 00:01:13，库
+  `59ea4e8c…`）**：PASS 127 it / 真残差 6.153e-10 / solve 8.905 s；
+  **`lonv_exchange_seconds` 1.605 → 1.188 s（再 −26%，相对最初 2.150 s
+  −45%）**；`stencil_seconds` 4.762 s、`stencil_total` 5.441 s；
+  **`total_seconds=21.122 s`**（当前最佳；相对最初 30.491 s 累计 −30.7%）。
+  stencil 分相 unchanged：fill 0.253 / dslash1 0.727 / inverse 0.568 /
+  dslash2 0.726 / subtract 0.958 / contract 1.394–1.398 s。
+- 正式门：`test_mg_transition.py` **5 passed**（75871340，1×4 CPU/1 DCU，
+  Elapsed 00:00:17，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、178.82 s（75871338，1×4 CPU/1 DCU，Elapsed 00:03:04）。
