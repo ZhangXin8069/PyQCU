@@ -3,7 +3,7 @@
 > 本文件接替 `logs/v20261214.txt` 成为当前唯一任务书；旧任务书及
 > `logs/v202612150001..151416.txt` 为已完成项的历史证据链。执行纪律沿用根
 > `AGENTS.md`。本次整理已合并 D1/B5/E1/E2/E3/F3/F2b/F8/F9/A3b/E3b 等
-> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 16 项）。
+> 2026-12-15 闭合项，并给出当前全部未完成项（§7.0，共 15 项）。
 
 ## 0. 任务主体与当前结论
 
@@ -120,8 +120,8 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、`1a80c7a9` E3、
   `5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、`75528120` F2b、
   `d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b。
-- 未完成项总数 **16**（唯一索引见 §7.0）：A2b、A4b、A5b、A6、B2b、B3b、
-  B6、C1、C2、D2、E2b、F1、F4、F5、F6、F7。
+- 未完成项总数 **15**（唯一索引见 §7.0）：A2b、A4b、A5b、A6、B2b、B3b、
+  B6、C1、C2、D2、E2b、F1、F4、F5、F6。
 - 下一步顺序：
   1. 算法/正确性余项：A2b（多级 W/F/K/BiCGStabL A/B）、A6（deflate/
      restart/MR/CA-GCR/CGS2/nv_iters 对照）、A5b（弱预条件门控 A/B）、
@@ -130,8 +130,7 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
      B6（fine64_dslash 分布式面向量化）、C1（step2 dslash）、
      C2（L24/L32 setup 向 CUDA 看齐）。
   3. 工程/发布：E2b（coarse-wide c128）、F1（NVIDIA）、F4（CUDA builder
-     L8 Galerkin）、F5（L24/L32 多节点生产行）、F7（sbatch MPI env 模板）；
-     F6 H5 发布须用户显式确认。
+     L8 Galerkin）、F5（L24/L32 多节点生产行）；F6 H5 发布须用户显式确认。
 
 ## 6. 执行纪律（硬性，摘自 AGENTS.md）
 
@@ -181,8 +180,6 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
     （4.504），未定位。
 14. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
 15. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
-16. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式依赖
-    HPC-X 变量（低风险）。
 
 ### 7.1 分项细节
 
@@ -197,7 +194,10 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **D**：D1 空间缺陷已完成；D2 时间分区未完成（静态空间 grid 1/2/4/8 rank
   回归与 Galerkin 已验证）。
 - **E**：E1/E2/E3/E3b 已完成；E2b 未做。
-- **F**：F2/F2b/F3/F8/F9 已完成；F1/F4/F5/F6/F7 见 §7.0。F2 关闭记录：
+- **F**：F2/F2b/F3/F7/F8/F9 已完成（F7：tracked 模板均 source env.sh，
+  `git ls-files '*.sbatch'` 为空；历史 ignored `.sbatch` 仅为 local 产物，
+  见 `skills/pyqcu-env-ac9r/references/job-templates.md` §3.1 与
+  `logs/v202612151512.txt`）；F1/F4/F5/F6 见 §7.0。F2 关闭记录：
   `failure_modes`（`logs/v202612150006.txt`）、`abi_surface` 与 `shm_abi`
   （`logs/v202612151407.txt`）；F3 审计 `logs/v202612150453.txt`；F8
   NUMA per-task cpuset `logs/v202612151403.txt`；F9 快速门 30/30。
@@ -206,4 +206,4 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `150426.txt`（B5 5.813×）、`150438.txt`（E1）、`150447.txt`（E2）、
   `150450.txt`（E3 点源）、`150453.txt`（F3）、`151403.txt`（F8/F9）、
   `151407.txt`（F2b）、`151409.txt`（E3b 随机源）、`151411.txt`（t-only
-  负结果）、`151416.txt`（A3b Clover cast 量化）。
+  负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）。

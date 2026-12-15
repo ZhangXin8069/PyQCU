@@ -91,6 +91,19 @@ export LD_LIBRARY_PATH="$HOME/quda-build/openssl11/lib:$DTKROOT/lib:$DTKROOT/lib
 
 或者更省事：`source "$HOME/env.sh"`（它已包含上述全部逻辑与 `OPENSSL11_PREFIX`）。
 
+### 3.1 模板 MPI 环境审计（F7，2026-12-15）
+
+- 仓库跟踪的作业模板/文档（`skills/**`）一律经 `source "$HOME/env.sh"`
+  归一化 MPI 环境：`env.sh` 在 `OPAL_PREFIX != CONDA_PREFIX` 时 unset
+  `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`，因此新模板
+  不得再显式设置 HPC-X 变量。
+- `git ls-files '*.sbatch'` 为空；历史 `.sbatch` 均为 ignored 的
+  `data/tmp/**`、`logs/**` 运行产物（盘点 895 个，其中一批显式
+  `grep -v hpcx` / `export OPAL_PREFIX=$HOME/miniforge3` /
+  `OMPI_MCA_pml=ob1` 是归一化前的 local workaround）。这些脚本仅作历史
+  证据，不得复制为新模板；当前 AC9R 作业（含本轮 F8/F9 与 L24 测量）
+  均只需 `source "$HOME/env.sh"` 后直接 `srun`/`python`。
+
 **注意**：`sbatch` 会把提交者 shell 的环境变量带进作业。如果当前 shell 里残留了别的
 DTK 版本路径，作业里会混版本。`env.sh` 的 `quda_use_dtk` 会重建 `LD_LIBRARY_PATH`，
 但 `PATH` 里残留的旧 DTK 路径仍可能干扰——必要时在作业里显式剔除：

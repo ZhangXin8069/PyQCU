@@ -1,0 +1,15 @@
+# 2026-12-15 §7-F7：作业模板 MPI 环境审计（已闭合）
+
+## 0. 结论
+
+- 仓库跟踪文件 `git ls-files '*.sbatch'` = **0**；所有 `.sbatch` 均为
+  ignored 的 `data/tmp/**`、`logs/**` 本地运行产物（盘点 895 个）。
+- 当前正式作业模板文档 `skills/pyqcu-env-ac9r/references/job-templates.md`
+  已统一 `source "$HOME/env.sh"`；`env.sh` 在 `OPAL_PREFIX != CONDA_PREFIX`
+  时 unset `OPAL_PREFIX OMPI_HOME MPI_HOME OMPI_MCA_pml OMPI_MCA_btl`，
+  本轮 F8/F9/E1/E2/E3/A3b/L24 作业均仅 source env.sh 后直接 `srun`/python。
+- 历史 ignored `.sbatch` 中显式 `grep -v hpcx`/`export OPAL_PREFIX=
+  $HOME/miniforge3`/`OMPI_MCA_pml=ob1` 为归一化前 local workaround，仅
+  作历史证据，不得复制为新模板。
+- 已在 `job-templates.md` 增加 §3.1 审计记录；任务书 v20261215 未完成项
+  16→**15**（移出 F7）。无新作业。
