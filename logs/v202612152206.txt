@@ -148,3 +148,17 @@
   2.066→1.697 的去双拷贝优化保持）+0.05 s，无收益；
   `total_seconds=22.311 s`（噪声范围内）。已回退 chunk=16。
   资源：本作业 4 副本 16 CPU、Elapsed 1:03，已 COMPLETED。
+
+## 8. 负结果：subtract no-shared 直读全局候选（已回退，2026-12-15 22:5x）
+
+- 思路：`multigrid_local_onsite_subtract_batched` 改为不 staging
+  Clover/src 到 shared，直接读全局数组以提高占用率（launch shared=0）。
+- 正确性：L8 c128 cache 重建四数据集**逐位相同**（maxabs 0.0）、独立
+  求解 PASS 9.525394e-9 / verify 0（作业 75866238）。
+- L32 in-run（作业 75866239，4×4 CPU/4 DCU，库 `62527bd3…`）：
+  PASS 127 it / 6.289e-10 / 8.873 s，但 **subtract 相位
+  1.461–1.471 → 1.921–1.927 s（+31%）**、stencil_seconds 5.986 →
+  6.451 s、total_seconds 22.425 → 23.771 s；直读全局的 L1/全局重复
+  流量抵消高占用收益。源码与库已回退（恢复 `45158f1f…`）。
+- 资源：75866238 1×4 CPU Elapsed 00:00:20；75866239 4×4 CPU
+  Elapsed 00:02:07；二者均 COMPLETED。
