@@ -230,7 +230,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   21.122 s，PASS 127 it / 6.153e-10 / 8.905 s。再追加整层拷贝改用 torch CPU
   strided copy（`logs/v202612152206.txt` §23）：MPI 单测与 L8 逐位相同，
   L32 lonv_exchange 1.188→0.642 s（相对最初 2.150 −70%）、total_seconds
-  **20.583 s（累计 −32.5%）**，PASS 129 it / 5.586e-10 / 9.054 s。
+  **20.583 s（累计 −32.5%）**，PASS 129 it / 5.586e-10 / 9.054 s。再追加：
+  `qcu_gauge_to_kupl` 棋盘切片改用 torch CPU strided copy（`logs/v202612152206.txt`
+  §24；302 MB 0.235→0.094 s，L8 四数据集逐位相同，L32 PASS 128 it /
+  5.738e-10 / 8.914 s，total 20.741 s 属 null 波动内）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径

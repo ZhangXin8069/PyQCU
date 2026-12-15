@@ -73,6 +73,34 @@ def qcu_gauge_to_kupl(gauge: np.ndarray) -> np.ndarray:
     # the np.indices gather and avoids full-output mask scans.
     paired = array.reshape(3, 3, 4, x, y, z, t2, 2)
     output = np.empty((2, 3, 3, 4, x, y, z, t2), dtype=array.dtype)
+    # torch's CPU strided copy is ~2-3x faster than numpy's strided
+    # assignment for these views; fall back to numpy when torch is missing
+    # or the input is not C-contiguous.
+    torch = None
+    if array.flags.c_contiguous:
+        try:
+            import torch as torch_module
+            torch = torch_module
+        except Exception:  # pragma: no cover - torch is a PyQCU dependency
+            torch = None
+    if torch is not None:
+        paired_t = torch.from_numpy(paired)
+        output_t = torch.from_numpy(output)
+        for xp in (0, 1):
+            for yp in (0, 1):
+                for zp in (0, 1):
+                    parity = (xp + yp + zp) & 1
+                    spatial = (
+                        slice(None), slice(None), slice(None),
+                        slice(xp, None, 2), slice(yp, None, 2),
+                        slice(zp, None, 2), slice(None))
+                    if parity == 0:
+                        output_t[0][spatial].copy_(paired_t[spatial + (0,)])
+                        output_t[1][spatial].copy_(paired_t[spatial + (1,)])
+                    else:
+                        output_t[0][spatial].copy_(paired_t[spatial + (1,)])
+                        output_t[1][spatial].copy_(paired_t[spatial + (0,)])
+        return output
     for xp in (0, 1):
         for yp in (0, 1):
             for zp in (0, 1):

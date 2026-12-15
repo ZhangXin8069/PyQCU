@@ -427,3 +427,20 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75871949，1×4 CPU/1 DCU，
   Elapsed 00:00:15，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、201.74 s（75871948，1×4 CPU/1 DCU，Elapsed 00:03:29）。
+
+## 24. `qcu_gauge_to_kupl` 改用 torch CPU strided copy（2026-12-16 02:4x）
+
+- 在棋盘切片转换中，C-contiguous 输入优先用 `torch.from_numpy` + 切片
+  `copy_`（缺失 torch 或非连续输入回退 numpy）。微基准 302 MB：numpy 切片
+  0.235 s → torch 0.094 s（约 2.5×），随机形状 c64/c128 与 `np.indices`
+  参考逐位一致自测通过。
+- L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解 PASS/verify 0/
+  残差 9.5254e-9（75872174，1×4 CPU/1 DCU，Elapsed 00:00:24）。
+- L32 in-run（75872175，4×4 CPU/4 DCU，Elapsed 00:02:00，库
+  `59ea4e8c…`）：PASS 128 it / 5.738e-10 / 8.914 s；
+  `total_seconds=20.741 s`（对照 §23 20.583 s，单次 null 波动 ±0.5 s 内），
+  `null_vector_total=14.668 s`（关键路径上的本地 gauge 转换省约 0.14 s，
+  但本轮 null 样本偏高）、lonv_exchange 0.668 s、stencil_seconds 4.757 s。
+- 正式门：`test_mg_transition.py` **5 passed**（75872363，1×4 CPU/1 DCU，
+  Elapsed 00:00:16，10.57 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、191.94 s（75872362，1×4 CPU/1 DCU，Elapsed 00:03:17）。
