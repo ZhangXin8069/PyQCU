@@ -129,30 +129,44 @@
 
 ### 0.4 发布新版 PyQCU（所有任务完成后）
 
-**状态：进行中（0.1.34 发布准备已完成，待最终 commit/push/tag/PyPI/RTD）**
+**状态：已完成（2026-12-16 06:00；证据 `logs/v2026121606.txt`）**
 
 - 开发者明确要求：所有任务完成后，更新所有相关文档/日志/skills/代码注释，
-  再 **push～tag 并发布新版 PyQCU**（原 F6“H5 发布须用户显式确认”已由本次
-  指示解除；按 tag/PyPI 技能执行：版本号、setup/pyproject、README、sdist/
-  wheel、twine、双远端/Gitee 镜像、PyPI token 仅从
-  `PYPI_ZHANGXIN8069_API_KEY` 读取，不提交密钥；tag 独立编号+子版本规则）。
-- 已完成（提交 `79a79e48` 等）：
+  再 **push～tag 并发布新版 PyQCU**；已按 tag/PyPI 技能完成。
+- 版本与产物：
   - 版本号 `0.1.34` 同步四处（`pyproject.toml`、`pyqcu/__init__.py`、
     `docs/en|zh/conf.py`）+ 两语 `install.md` 断言 + 两语 `overview.md`
-    散文；grep 旧版本仅合法 soname 残留。
-  - `dist/pyqcu-0.1.34.tar.gz` 1,412,153 B，sha256
+    散文（提交 `79a79e48`）；`--check-version-free` 确认 free。
+  - `dist/pyqcu-0.1.34.tar.gz` **1,412,153 B**，sha256
     `de235a3e30bfccd6e2bf272c6a4b9b8a273b1a538e4ea954c8463af8b264fa0f`；
-    `twine check` PASSED；`release_check --offline` 16/16 PASS（作业
-    75877463）；docs_examples 22 ok/10 skipped/0 failed；quick gate 30/30
-    PASS 113.09 s（作业 75877262）；Sphinx en/zh `-W` build succeeded。
-  - 版本占用检查 `release_check --check-version-free`：
-    `pyqcu 0.1.34 is free on PyPI`（2026-12-16 重新确认）。
-- **待完成**：提交最终 QUDA 日志/任务书/skills/docs 更新 → 推送 GitLab +
-  Gitee → 创建/推送注释 tag（follow 最新 `bug48`，预计 `stab76`）→
-  `twine upload` 仅上传 `dist/pyqcu-0.1.34.tar.gz`（token 只取自环境变量
-  `PYPI_ZHANGXIN8069_API_KEY`）→ `release_check --online`、PyPI/RTD 核验 →
-  发布台账写入 `skills/pyqcu-pypi-release/SKILL.md` 与发布日志。
-- RTD 文档需随 release 更新（en/zh 构建检查已通过）。
+    `twine check` PASSED。
+  - **已上传 PyPI**：`2026-12-15T21:54:43Z`（05:54:43 +0800），
+    `https://pypi.org/project/pyqcu/0.1.34/`；PyPI JSON/simple 与本地
+    sdist 大小/sha256 一致；只上传 sdist，token 仅取自
+    `PYPI_ZHANGXIN8069_API_KEY`。
+- 验证门：
+  - `release_check --offline` 16/16 PASS（作业 75877463，Elapsed 00:00:54，
+    1 task×4 CPU/1 DCU）；docs_examples 22 ok/10 skipped/0 failed；
+    quick gate 30/30 PASS 113.09 s（作业 75877262，Elapsed 00:02:26）；
+    Sphinx en/zh `-W` build succeeded。
+  - 在线探针 7/7 PASS（登录节点直接调用 `release_check.check_pypi` /
+    `check_rtd`）；合并离线门为 23/23。完整 `--online` 作业 75878344 在
+    计算节点联网重试阶段无输出，已取消（Elapsed 00:03:11，CANCELLED），
+    改由登录节点探针取证据。
+- Git/RTD：
+  - 发布内容 HEAD `24641035cbb68b504b17710024e78a4bd18ead0d`；GitLab、
+    Gitee `refs/heads/main` 与 GitHub API `commits/main` 均为同一 hash。
+  - 注释 tag `stab76`（follow `bug48`，tag 对象
+    `ab4e8167082c8164ec06d6bedb3cd5d4c4855f4c`，peeled `24641035…`）已推
+    GitLab + Gitee，GitHub `git/ref/tags/stab76` 为同一对象；tag-chain 保持
+    已知历史基线（11 问题、0 安全候选，未改写已推送标签）。
+  - RTD en/latest 与 zh-cn/latest 均 HTTP 200，标题为 `0.1.34`。
+- 台账：`skills/pyqcu-pypi-release/SKILL.md` 版本台账追加 0.1.34 行；
+  完整发布记录 `logs/v2026121606.txt`。
+- 未验证/边界：**F1** NVIDIA `last_iterations` 头文件改动仍未重建/无法在
+  本环境验证（无 NVIDIA 设备，仅记录）；满血 QUDA 测试二进制未构建；
+  `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` 与
+  `cpp/cuda/qcu/src/multigrid.cu` 的并行会话未提交改动未纳入 tag。
 
 ### 0.5 既有未完成项（延续）
 
@@ -195,10 +209,10 @@
 - 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
   CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
   A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
-- 下一步顺序：提交 QUDA 最终文档/日志/skills 更新 → 双远端 push → 创建并
-  推送 tag → PyPI 上传 0.1.34 + `release_check --online` / RTD 核验 →
-  发布台账（skills + 日志）→ 更新任务书。监控器保持 `logs/v20261216.txt`
-  （cron `a73febfe`）。
+- 任务状态：§0.1/§0.2/§0.3/§0.4 均已完成；仅 F1（NVIDIA 侧无设备验证）
+  作为环境边界保留。tag `stab76` 与 PyPI 0.1.34 已发布；发布台账见
+  `logs/v2026121606.txt`。监控器保持 `logs/v20261216.txt`（cron
+  `a73febfe`），不得自行停止。
 - **2026-12-16 05:45 更新（证据 `logs/v202612160545.txt`）**：
   - §0.2 **满血 QUDA 已完成**：344/344 `.cu.o` 编译、`libquda.so`
     346,376,000 B（sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）

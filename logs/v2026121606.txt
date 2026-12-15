@@ -1,0 +1,115 @@
+# 2026-12-16 06:00 PyQCU 0.1.34 发布台账（PyPI + tag stab76 + 双远端/RTD）
+
+## 0. 结论
+
+1. **PyQCU 0.1.34 已发布到 PyPI**（仅 sdist）：
+   - 产物：`dist/pyqcu-0.1.34.tar.gz`，大小 **1,412,153 B**，sha256
+     `de235a3e30bfccd6e2bf272c6a4b9b8a273b1a538e4ea954c8463af8b264fa0f`。
+   - 上传时间（PyPI JSON `upload_time_iso_8601`）：
+     **2026-12-15T21:54:43Z**（2026-12-16 05:54:43 +0800）；
+     项目页 `https://pypi.org/project/pyqcu/0.1.34/`。
+   - PyPI JSON 核对：版本 `0.1.34`、单文件 `pyqcu-0.1.34.tar.gz`、大小
+     1412153 B、sha256 与本地 `dist/` 完全一致；`pypi.org/simple/pyqcu/`
+     已列出该文件。
+   - 上传命令仅上传该 tar.gz，token 只从环境变量
+     `PYPI_ZHANGXIN8069_API_KEY` 读取，未打印/未写入仓库。
+   - 首次因 Claude Code auto mode classifier 瞬时误拦截（Stage 2 error）；
+     原样重试一次成功（rc=0），无绕过。
+2. **版本同步与发布门**：
+   - 四处权威版本号 `0.1.34`：`pyproject.toml`、`pyqcu/__init__.py`、
+     `docs/en/conf.py`、`docs/zh/conf.py`；两语 `install.md` 断言与两语
+     `overview.md` 散文同步（提交 `79a79e48`）。`--check-version-free`
+     在构建前返回 `OK: pyqcu 0.1.34 is free on PyPI`。
+   - `twine check dist/pyqcu-0.1.34.tar.gz`：**PASSED**。
+   - `release_check --offline`（作业 75877463，1 task×4 CPU/1 DCU，Elapsed
+     00:00:54）：**16/16 PASS**（version、sdist 11 项、twine、双语代码块、
+     docs examples 22 ok/10 skipped/0 failed、Sphinx en/zh exit=0）。
+   - `release_check --online` 的离线部分同上述 16/16；在线探针在登录节点
+     单独运行 `release_check.check_pypi` / `check_rtd`：**7/7 PASS**
+     （PyPI JSON HTTP 200、project links、repositories section、latest
+     metadata version=0.1.34 attempt=1、simple index HTTP 200、RTD en/latest
+     HTTP 200 version_present=True、RTD zh-cn/latest HTTP 200
+     version_present=True）。合并口径为 **23/23 项通过**。
+   - 说明：一次在计算节点提交完整 `release_check --online`（作业
+     75878344，1 task×4 CPU/1 DCU，Elapsed 00:03:11，CANCELLED）在联网
+     PyPI/RTD 探针重试阶段无输出、未完成，已取消以节约资源；改由登录节点
+     直接执行同一组 `check_pypi`/`check_rtd` 探针取得上述 7/7 证据
+     （日志 `$CLAUDE_JOB_DIR/tmp/a6b_release_check_online_probes.log`）。
+     登录节点直接运行完整 `release_check` 会在 docs_examples MPI 单例阶段
+     超时（既有环境限制），因此离线门保留计算节点作业证据 16/16。
+   - docs_examples 与快速门（作业 75877262，1 task×4 CPU/1 DCU，Elapsed
+     00:02:26）：`docs_examples --keep-going` 22 ok / 10 skipped / 0 failed；
+     `python -m pyqcu.test --quick` **30 cases, 30 pass, 0 skip, 0 fail,
+     0 error, 0 timeout, 113.09 s**, overall PASS。Sphinx en/zh `-W` 均
+     build succeeded。
+3. **Git 交付与 tag**：
+   - 发布内容 HEAD：`24641035cbb68b504b17710024e78a4bd18ead0d`
+     （`docs(quda): record full-feature QUDA build and AC9R 1/4-rank validation`，
+     父提交包含 `ffa74b8f` CUDA G40 多 rank、`97f9c119` RTD 直接调用示例、
+     `79a79e48` 版本 0.1.34、`1358b767` 三端混合精度驱动/文档、以及并行
+     会话的 MG 优化/负结果文档提交 `80bcd491`/`8aeeb20f`/`7386aed9`/
+     `951e4051` 等）。
+   - 双远端分支推送：GitLab `origin` main `1358b767..24641035`；
+     Gitee main `1358b767..24641035`。
+   - 回读核验：
+     - GitLab `refs/heads/main` = `24641035cbb68b504b17710024e78a4bd18ead0d`；
+     - Gitee `refs/heads/main` = `24641035cbb68b504b17710024e78a4bd18ead0d`；
+     - GitHub API `commits/main` = `24641035cbb68b504b17710024e78a4bd18ead0d`
+       （Gitee 自动镜像，未手工推 GitHub）。
+   - 注释 tag **`stab76`**（follow `bug48`，消息格式按 pyqcu-tag）：
+     tag 对象 `ab4e8167082c8164ec06d6bedb3cd5d4c4855f4c`，peeled commit
+     `24641035cbb68b504b17710024e78a4bd18ead0d`；已推 GitLab 与 Gitee，两端
+     `refs/tags/stab76` 与 `^{}` 回读一致；GitHub API `git/ref/tags/stab76`
+     为同一 tag 对象 `ab4e8167…`。
+   - 打 tag 前 `tag-chain.sh --check` 仍为已知既有基线 11 个问题（`bug45`
+     等历史 `[BLOCK]`），0 个可安全修正候选；未改写/删除任何已推送标签。
+4. **tag 消息摘要**（follow bug48：KUPL/CUDA 同步与 MG 优化；CUDA standalone
+   G40 多 rank 真混合 Clover BiCGStab + Torch/KUPL 跨端核对与 `--mixed-precision`
+   统一；RTD en/zh 直接生产 API 实例重写与 I31 隔离；AC9R 满血 QUDA 构建/
+   PyQUDA 扩展 + L24 1/4-rank PASS；0.1.34 版本同步/sdist/离线发布门 16/16）。
+5. **RTD 在线核验**：`https://pyqcu.readthedocs.io/en/latest/` 与
+   `https://pyqcu.readthedocs.io/zh-cn/latest/` 均 HTTP 200，页面标题分别
+   包含 `PyQCU 0.1.34 documentation` / `PyQCU（中文文档）0.1.34 文档`；
+   GitHub main 已为 `24641035`。
+6. **资源记录（本批调度作业）**：全部脚本均 `ulimit -c 0`；提交前查队列；
+   | 作业 | 名称 | 资源 | Elapsed | 结果 |
+   |---|---|---|---:|---|
+   | 75877262 | docs-examples-quick | 1 task×4 CPU / 1 DCU | 00:02:26 | COMPLETED，docs 22/10/0 + quick 30/30 |
+   | 75877463 | release-check | 1 task×4 CPU / 1 DCU | 00:00:54 | COMPLETED，offline 16/16 |
+   | 75878201 | quda-full-smoke | 1 task×4 CPU / 1 DCU | 00:01:24 | COMPLETED，满血 QUDA 1-rank PASS |
+   | 75878245 | quda-full-bench4 | 4 task×4 CPU / 4 DCU | 00:01:10 | COMPLETED，满血 QUDA 4-rank PASS |
+   | 75878344 | release-check-online | 1 task×4 CPU / 1 DCU | 00:03:11 | CANCELLED（计算节点联网探针重试无输出，改登录节点探针） |
+
+   当前 `squeue -u $USER` 为空，无残留作业。满血 QUDA/PyQUDA 扩展与 CUDA 库
+   编译均在登录节点完成（个人 cgroup 2 CPU / 4 GB，`-j2`；未在调度器编译，
+   未并行铺开重负载）。
+7. **已知边界/未验证项**：
+   - **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无 NVIDIA 设备验证
+     （本环境只有 DCU；仅记录，不伪造设备结果）。
+   - 满血 QUDA 测试可执行目标未构建/未安装；DCU 验证覆盖 Wilson/Clover
+     预条件 BiCGStab（c64/c128/mixed）与两级 nvec6 MG（c64/c128），未覆盖
+     Staggered/Covdev 或 QUDA 自带测试套件。
+   - 满血 QUDA 安装在独立前缀 `~/quda-build/quda-install-full` +
+     `~/quda-build/pyquda-full-site`，默认 `env.sh`/旧前缀保持不变；跨机
+     Kunshan 对账只作同配置复现对照，不作逐位或跨机加速结论。
+   - `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` 与
+     `cpp/cuda/qcu/src/multigrid.cu` 的工作区并行会话未提交改动未暂存、
+     未包含在本发布 tag；等待其自行提交。
+
+## 1. 复现/证据
+
+- 构建：`rm -rf dist && python -m build --sdist`；
+  `python -m twine check dist/pyqcu-0.1.34.tar.gz`。
+- 离线门（计算节点）：作业脚本
+  `$CLAUDE_JOB_DIR/tmp/a6b_release_check.sbatch`，输出
+  `a6b_release_check.75877463.out`（16/16 PASS）。
+- docs/quick 门（计算节点）：`$CLAUDE_JOB_DIR/tmp/a6b_docs_quick.sbatch`，
+  输出 `a6b_docs_quick.75877262.out`。
+- 在线探针（登录节点）：
+  `python -c 'from pyqcu.testing import release_check as rc; rc.check_pypi(rc.version()); rc.check_rtd(rc.version()); ...'`
+  输出 `$CLAUDE_JOB_DIR/tmp/a6b_release_check_online_probes.log`（7/7）。
+- PyPI JSON：
+  `https://pypi.org/pypi/pyqcu/0.1.34/json`（upload_time
+  `2026-12-15T21:54:43.719685Z`、sha256 `de235a3e…4fa0f`）。
+- 台账同步：`skills/pyqcu-pypi-release/SKILL.md` 版本台账追加 0.1.34 行；
+  任务书 `logs/v20261216.txt` §0.4/§2 更新为本发布结果。
