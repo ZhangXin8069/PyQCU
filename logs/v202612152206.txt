@@ -270,3 +270,15 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75867772，1×4 CPU/1 DCU，
   Elapsed 00:00:49，37.36 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、197.93 s（75867767，1×4 CPU/1 DCU，Elapsed 00:03:24）。
+
+## 14. 中性：inverse/subtract 块对角循环显式展开（已回退，2026-12-16 00:1x）
+
+- 将 `multigrid_local_onsite_inverse` 与 subtract batched 的 6/12 列循环按
+  BlockDiagonal 分支写为固定边界 `#pragma unroll` 循环，期望减少循环/依赖
+  开销。
+- L8 cache 四数据集**逐位相同**、独立求解 PASS（75868293，1×4 CPU，
+  Elapsed 00:00:34）；L32（75868294，4×4 CPU/4 DCU，Elapsed 00:01:03，
+  库 `c77f4e30…`）PASS 128 it / 5.510e-10 / 8.911 s；
+  inverse 0.567→0.564 s、subtract 0.941–0.957 s（无变化）、
+  stencil 5.465 vs 5.479 s（噪声内）。无收益，源码与库已回退至 chunk4
+  基线 `4581e706…`。
