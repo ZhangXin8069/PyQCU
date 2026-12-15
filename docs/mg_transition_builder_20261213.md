@@ -224,7 +224,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   （库 `4581e706…`；chunk16 `464d597d…` 为中间点）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
-  一致。
+  一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径
+  `chunk==kRunChunk`（16）固定边界展开、`chunk==1` 特化，消除动态
+  下标/溢出；L8 四数据集逐位相同，L32 contract **2.12→1.400 s
+  （−34%）**、stencil_seconds 5.48→4.76 s、total_seconds **21.151 s
+  （累计 −30.6%）**，PASS 126 it / 6.143e-10 / 8.793 s（库 `59ea4e8c…`）。
 - **验收**：L32 levels=2 四版对照 127–129 it、真残差 5.8–6.3e-10
   （同库重复本身即有 ±2 it / ±3% 残差的分布，见任务书）；
   `PYQCU_MG_STENCIL_PROF=1` 打印 `clover6=0/1`。

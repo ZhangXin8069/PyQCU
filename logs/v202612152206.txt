@@ -282,3 +282,29 @@
   inverse 0.567→0.564 s、subtract 0.941–0.957 s（无变化）、
   stencil 5.465 vs 5.479 s（噪声内）。无收益，源码与库已回退至 chunk4
   基线 `4581e706…`。
+
+## 15. 正结果：contract 累加器编译期展开（contract 2.12→1.40 s，2026-12-16 00:2x）
+
+- **改动**：`multigrid_quda_center_contract_runs` 的 run 内层累加按
+  `chunk` 运行期长度导致 `sums[16]` 动态下标；对主路径
+  `chunk == kRunChunk`（16）用固定边界 `#pragma unroll` 展开，对
+  `chunk == 1` 特化 `sums[0]`，其余保持通用回退。每个 run 的
+  site 求和顺序不变，L8 资产逐位一致。
+- **正确性**：L8 c128 cache 四数据集 `lonv/hnn/hdg/sit` **逐位相同**
+  （maxabs 0.0）、独立求解 PASS / verify 0 / 真残差 9.5253944e-9
+  （作业 75868691，1×4 CPU/1 DCU，Elapsed 00:00:16）。
+- **L32 in-run（作业 75868694，4×4 CPU/4 DCU，Elapsed 00:01:04，库
+  `59ea4e8c…`）**：
+  - PASS 126 it / 真残差 6.143e-10 / solve 8.793 s；
+  - **contract 相位 2.122–2.128 → 1.400 s（−34%）**；
+  - `stencil_seconds` 5.483 → **4.756 s（−13%）**；
+  - `stencil_total_seconds` 6.019 → **5.291 s**；
+  - `total_seconds` **21.151 s**（最初基线 30.491 s，累计 **−30.6%**）。
+  - 其余相位不变：fill 0.252 / dslash1 0.725 / inverse 0.567 /
+    dslash2 0.724–0.736 / subtract 0.945–0.959 s。
+- 库：`cpp/cuda/qcu/libqcu.so` 与 `data/build/cuda-qcu-dcu/libqcu.so`
+  = `59ea4e8cd1c8cd2ad948f5558d8d2cfa0b46b61177ce40f31a1ab08a35fdb1d2`。
+- 资源：75868691 1×4 CPU/1 DCU；75868694 4×4 CPU/4 DCU；均 COMPLETED。
+- 正式门：`test_mg_transition.py` **5 passed**（75868874，1×4 CPU/1 DCU，
+  Elapsed 00:00:18，10.54 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、192.85 s（75868869，1×4 CPU/1 DCU，Elapsed 00:03:18）。

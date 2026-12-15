@@ -355,13 +355,32 @@ __global__ void multigrid_quda_center_contract_runs(
       }
       __syncthreads();
       if (active) {
-        for (int tt = 0; tt < tile; ++tt) {
-          const LatticeComplex<T> v =
-              v_shared[(tt * E + out) * e + component].conj();
-          const LatticeComplex<T> *s_tile =
-              s_shared + tt * chunk * e + component;
-          for (int r = 0; r < chunk; ++r) {
-            sums[r] += v * s_tile[r * e];
+        if (chunk == kRunChunk) {
+          for (int tt = 0; tt < tile; ++tt) {
+            const LatticeComplex<T> v =
+                v_shared[(tt * E + out) * e + component].conj();
+            const LatticeComplex<T> *s_tile =
+                s_shared + tt * chunk * e + component;
+#pragma unroll
+            for (int r = 0; r < kRunChunk; ++r) {
+              sums[r] += v * s_tile[r * e];
+            }
+          }
+        } else if (chunk == 1) {
+          for (int tt = 0; tt < tile; ++tt) {
+            const LatticeComplex<T> v =
+                v_shared[(tt * E + out) * e + component].conj();
+            sums[0] += v * s_shared[tt * chunk * e + component];
+          }
+        } else {
+          for (int tt = 0; tt < tile; ++tt) {
+            const LatticeComplex<T> v =
+                v_shared[(tt * E + out) * e + component].conj();
+            const LatticeComplex<T> *s_tile =
+                s_shared + tt * chunk * e + component;
+            for (int r = 0; r < chunk; ++r) {
+              sums[r] += v * s_tile[r * e];
+            }
           }
         }
       }
