@@ -1,0 +1,76 @@
+# 2026-12-15 最终库 L24 生产形状链复核 + env.sh 归一化后跨节点 KUPL 性能复核
+
+## 0. 结论
+
+1. **L24 生产形状链在最终库上的复核（修复后 env.sh，基线库 `fffdd0c9…`）**：
+   作业 75858121（1 节点 / 4 task × 4 CPU / 4 DCU，c10r3n11，Elapsed
+   00:01:05）：从 c64 E16 block-2 L1 现场重建 L2：
+   - `build_rc=0`，`build_wall=32 s`；
+   - `galerkin=1.352e-05 (tol 2.0e-05)`、`gram=1.550e-06 (tol 1.0e-04)`、
+     `offsets=33`（与 2026-12-14 的 `4cea8c11…` 复核一致）；
+   - levels=3 `PASS`，**88 it / 真残差 6.0246e-10 / solve 3.945 s**
+     （历史 90 it / 5.3929e-10 / 4.630 s，均在该链 run-to-run 范围）。
+2. **env.sh 归一化修复后跨节点 KUPL L24 生产行仍正确，但默认 `pml=ob1`
+   使 solve 比历史口径慢 ~8%**：
+   - 作业 75858187（2 节点 / 8 task × 4 CPU，c10r3n17/18，Elapsed 00:01:15，
+     KUPL native 库 `1d20dfac…`，旧命令同 `logs/v202612151710.txt`）：
+     **PASS / verify_status=0 / 独立分布式真残差 3.970e-10 / 49 外层 /
+     solve 25.206 s**（历史 23.306 s，+8.1%）。
+   - 同作业 75858296/75858384 在 `pml=ob1` 下测 BTL：默认 25.471 s、
+     `self,sm,vader,tcp` 25.402 s；同节点、同库把 `pml/btl` 退回旧归一化
+     默认（`pml=cm` 自动选中）为 **23.095 s**（PASS）。作业 75858502
+     `btl=self,sm,uct,tcp` 仍 25.291 s。说明慢因来自 PML 选择而非 TCP BTL。
+   - 显式 `OMPI_MCA_pml=cm` + 修复后 `btl=self,sm,tcp`（作业 75858599）：
+     **PASS，solve 23.106 s，真残差 3.969e-10**；`btl=^uct` 亦 23.239 s
+     PASS。故 KUPL 跨节点若需恢复原性能，可在 source `env.sh` 后覆盖
+     `OMPI_MCA_pml=cm`；CUDA MG **不可**用 cm（见下）。
+3. **L32 CUDA MG 的 `pml=ob1` 必要条件与 BTL 无关（基线库 `fffdd0c9…`）**：
+   作业 75858254：`pml=ob1` + BTL 默认（unset）PASS 127 it / 6.179e-10 /
+   solve 8.881 s；`pml=ob1` + `btl=self,sm,vader,tcp` PASS 128 it /
+   6.274e-10 / 8.929 s。即修复 CUDA MG 1-it/NaN 的关键是显式
+   `OMPI_MCA_pml=ob1`，BTL 可保持共享内存/TCP 组合。
+4. **PML 选择探针**（作业 75858592/75858635）：归一化默认环境实际选中
+   `pml cm`（`cm` 优先级 25；`ucx` 初始化失败；`ob1` 未选中）；
+   `MPI_IN_PLACE` 的 `MPI_Allreduce` 在 cm/ob1 下数值均正确（10/100、
+   4995000），因此 CUDA MG 的 1-it/NaN 不是 cm 的普通 Allreduce 故障；
+   显式 `pml=ucx` 在 `OPAL_PREFIX` 未设时启动即报 PML 无组件（探针
+   75858573 预期失败）。**现状：CUDA MG 需 `pml=ob1`；跨节点 KUPL 默认
+   性能口径需记住 `pml=ob1` 的 ~8% 代价，必要时覆盖 `pml=cm`。**
+
+## 1. 命令要点
+
+- L24 形状链：`build_full_mg_cache.py --parent-cache
+  data/l24-prod/cache_c64_lv2_E16_mg2x2x2x2_tm1_nv3.h5 --level 2
+  --lat 24 24 24 64 --dtype c64 --dof 16 8 --mg-grid 2 2 2 2 --seed 42
+  --build-device cuda`，随后 `solve_case.py --backend cuda --levels 3
+  --dof 12 16 8 --coarse-cache <L1> --coarse-cache-level <L24L2.h5>`，
+  `source ~/env.sh; source $REPO/env.sh`，基线库副本置于
+  `LD_LIBRARY_PATH` 首位。
+- 跨节点 KUPL：`kupl_multigrid.py` 命令同 `logs/v202612151710.txt`；
+  `OMPI_MCA_pml` 覆盖仅作为上述 A/B 行，默认 env.sh 未改动。
+
+## 2. 作业与资源记录（队列已空）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75858121 | L24 生产形状链最终库复核（1 节点） | PASS 88 it / 6.025e-10 / 3.945 s；build 32 s | 4×4 | 16 | 00:01:05 |
+| 75858187 | L24 跨节点 KUPL（修复后 env.sh） | PASS 49 it / 3.970e-10 / 25.206 s | 8×4 | 32 | 00:01:15 |
+| 75858254 | L32 CUDA MG BTL 二分（pml=ob1） | 默认 127 it 8.881 s / vader 128 it 8.929 s | 4×4 | 16 | 00:02:25 |
+| 75858296 | L24 KUPL BTL 二分（pml=ob1） | 默认 25.471 s / vader 25.402 s PASS | 8×4 | 32 | 00:01:26 |
+| 75858384 | L24 KUPL 旧归一化 PML/BTL | PASS 23.095 s | 8×4 | 32 | 00:01:54 |
+| 75858502 | L24 KUPL pml=ob1 btl=uct,tcp | PASS 25.291 s | 8×4 | 32 | 00:00:41 |
+| 75858529 | PML 选择探针（grep 截断 rc 非零） | 输出已用于选择路径 | 4×1 | 4 | 00:00:06 |
+| 75858573 | 显式 pml=ucx 探针 | 预期启动失败（无 PML 组件） | 4×1 | 4 | 00:00:04 |
+| 75858592 | PML 选择 verbose 探针 | 选中 `cm`（priority 25） | 2×1 | 2 | 00:00:03 |
+| 75858599 | L24 KUPL pml=cm + 修复 BTL | PASS 23.106 s（btl^uct 23.239 s） | 8×4 | 32 | 00:01:13 |
+| 75858635 | cm/ob1 `MPI_IN_PLACE` Allreduce 探针 | 两环境数值正确 | 4×1 | 4 | 00:00:09 |
+
+- 登录节点仅做限线程短命令；无编译；作业前检查 `squeue -u $USER`，
+  结束后队列为空。
+- 期间同账号另有并发会话作业（`e2b-coarse-c12` 75858429 等），本批
+  2 节点作业均为顺序单作业，未并行铺开多个节点做同类测量。
+
+## 3. 门禁
+
+- 提交前执行 `git diff --check`、docs/skills 审计、form 审计与
+  large-file gate。

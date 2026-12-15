@@ -170,6 +170,16 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
     [ "${OMPI_MCA_pml:-}" = ob1 ] || { echo "PML not normalized"; exit 2; }
     ```
 
+    **跨节点 KUPL 性能口径（2026-12-15 复核，证据
+    `logs/v202612151842.txt`）**：默认 `pml=ob1` 下 L24 2 节点 KUPL
+    生产行仍 PASS（真残差 3.970e-10、49 it）但 solve 25.206 s，比旧
+    归一化默认（自动选中 `pml=cm`，23.095 s）慢 ~8–9%；在 `source
+    env.sh` 后按作业覆盖 `OMPI_MCA_pml=cm` 可恢复 23.106 s PASS
+    （同节点 `btl=self,sm,tcp`；`btl=^uct` 23.239 s 亦 PASS）。**CUDA
+    MG 不可用 cm**：其 4-rank L32 FGMRES 需 `pml=ob1`（默认/vader BTL
+    均 PASS 127–128 it、8.88–8.93 s）。因此：CUDA 作业保持默认 ob1；
+    追求跨节点 KUPL 原性能的作业在 source 后显式覆盖 `pml=cm`。
+
     重构 KUPL 库时也要在干净 MPI 环境配置（否则 CMake 缓存
     `MPI_CXX_COMPILER` 指向 `/opt/hpc/.../hpcx/.../mpicxx`，头文件
     4.1、运行期 5.0 混用）：
