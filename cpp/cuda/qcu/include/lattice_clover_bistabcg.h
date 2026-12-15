@@ -109,15 +109,12 @@ template <typename T> struct LatticeCloverBistabCg {
     // The production entry solves the odd Schur system with an input RHS.
     // The random-RHS self test (if_input == 0) keeps the reference path.
     if (if_input != 1) return false;
-    // The c64 mirror builds a second LatticeSet and relies on the single-rank
-    // main-stream ordering; multi-rank calls fall back to the full c128 path.
-    // (CUDA multi-rank G40 Clover BiCGStab mixed is an unimplemented gap /
-    // 实测缺口,待补齐; KUPL G40 has a separate 2-rank smoke on AC9R.
-    // lattice_clover_multigrid.h::run_mixed() is Legacy-MG, not this solver.)
-    if (!wilson_dslash.single_rank()) return false;
-    int world_size = 1;
-    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
-    return world_size == 1;
+    // Multi-rank is supported: the c64 mirror LatticeSet inherits the same
+    // process grid / set_ptrs, dslash halos go through LatticeWilsonDslash's
+    // MPI path, and the dot kernels are allreduced across ranks below.
+    // This is standalone Clover BiCGStab (G40), independent of Legacy-MG
+    // (lattice_clover_multigrid.h::run_mixed() is a different MG solver).
+    return true;
   }
 
   void _mixed_cast_to_64(void *dst, const void *src, size_t n) {
@@ -166,8 +163,17 @@ template <typename T> struct LatticeCloverBistabCg {
         7 * vec_n * sizeof(LatticeComplex<float>) + (size_t)768 * 1024 * 1024;
     size_t free_bytes = 0, total_bytes = 0;
     checkCudaErrors(cudaMemGetInfo(&free_bytes, &total_bytes));
-    if (free_bytes < need_bytes) {
-      if (_mixed_verbose()) {
+    int local_mem_ok = free_bytes >= need_bytes ? 1 : 0;
+    int world_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+    if (world_size > 1) {
+      int global_mem_ok = 0;
+      checkMpiErrors(MPI_Allreduce(&local_mem_ok, &global_mem_ok, 1, MPI_INT,
+                                   MPI_LAND, MPI_COMM_WORLD));
+      local_mem_ok = global_mem_ok;
+    }
+    if (!local_mem_ok) {
+      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
         printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
                "free=%zu MiB need=%zu MiB\\n",
                free_bytes >> 20, need_bytes >> 20);
@@ -216,9 +222,16 @@ template <typename T> struct LatticeCloverBistabCg {
     alloc(&m64_x, vec_n * sizeof(LatticeComplex<float>));
     alloc(&m64_dot_partials, 2 * 1024 * sizeof(LatticeComplex<float>));
     alloc(reinterpret_cast<void **>(&m64_dot_counter), sizeof(unsigned int));
+    if (world_size > 1) {
+      int local_ok = ok ? 1 : 0;
+      int global_ok = 0;
+      checkMpiErrors(MPI_Allreduce(&local_ok, &global_ok, 1, MPI_INT,
+                                   MPI_LAND, MPI_COMM_WORLD));
+      if (!global_ok) ok = false;
+    }
     if (!ok) {
       _mixed_teardown();
-      if (_mixed_verbose()) {
+      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
         printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
                "cudaMallocAsync failed\\n");
         fflush(stdout);
@@ -326,6 +339,21 @@ template <typename T> struct LatticeCloverBistabCg {
             static_cast<LatticeComplex<float> *>(m64_dot_partials),
             static_cast<LatticeComplex<float> *>(result), m64_dot_counter);
     checkCudaErrors(cudaGetLastError());
+    int comm_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
+    if (comm_size == 1) return;
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    LatticeComplex<float> local(0.0f, 0.0f), global(0.0f, 0.0f);
+    checkCudaErrors(cudaMemcpyAsync(
+        &local, result, sizeof(LatticeComplex<float>), cudaMemcpyDeviceToHost,
+        set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    checkMpiErrors(_MPI_Allreduce<float>(&local, &global, 2, MPI_SUM,
+                                         MPI_COMM_WORLD));
+    checkCudaErrors(cudaMemcpyAsync(
+        result, &global, sizeof(LatticeComplex<float>), cudaMemcpyHostToDevice,
+        set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
 
   void _mixed_dot128(const void *left, const void *right,
@@ -351,6 +379,21 @@ template <typename T> struct LatticeCloverBistabCg {
         static_cast<LatticeComplex<T> *>(dot_pair_partials), result,
         dot_pair_counter);
     checkCudaErrors(cudaGetLastError());
+    int comm_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
+    if (comm_size == 1) return;
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    LatticeComplex<T> local((T)0, (T)0), global((T)0, (T)0);
+    checkCudaErrors(cudaMemcpyAsync(
+        &local, result, sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost,
+        set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    checkMpiErrors(_MPI_Allreduce<T>(&local, &global, 2, MPI_SUM,
+                                     MPI_COMM_WORLD));
+    checkCudaErrors(cudaMemcpyAsync(
+        result, &global, sizeof(LatticeComplex<T>), cudaMemcpyHostToDevice,
+        set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
 
   void give(LatticeSet<T> *_set_ptr) {
@@ -1049,99 +1092,14 @@ template <typename T> struct LatticeCloverBistabCg {
     return total;
   }
 
-  void _run() {
+  // Distributed c128 default BiCGStab loop and mixed-path fallback.  Starts
+  // from the current consistent (x_o, r, r_tilde) state; after _run_mixed()
+  // the T p/v/scalars are still in their post-_run_init restart state.
+  int _run_distributed_c128(int iteration_budget, T rhs_norm2,
+                            T stop_tolerance2) {
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
-    if (debug) {
-      printf("QCU_BISTABCG rank=%d stage=run_start\n",
-             set_ptr->host_params[_NODE_RANK_]);
-      fflush(stdout);
-    }
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
-
-    // argv[_ATOL_] is a relative tolerance for the Schur-system solve, matching
-    // QUDA and the KUPL backend.  Convert the source norm once per solve.
-    _dot(b__o, b__o, _tmp1_, _d_);
-    checkCudaErrors(cudaMemcpyAsync(
-        host_vals + _tmp1_,
-        static_cast<LatticeComplex<T> *>(set_ptr->device_vals) + _tmp1_,
-        sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost,
-        set_ptr->streams[_d_]));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
-    const T rhs_norm2 = host_vals[_tmp1_]._data.x;
-    const T roundoff_floor = std::numeric_limits<T>::epsilon() * (T)4;
-    const T tolerance = set_ptr->atol() > roundoff_floor
-                            ? set_ptr->atol()
-                            : roundoff_floor;
-    const T stop_tolerance2 = tolerance * tolerance * rhs_norm2;
-    if (!std::isfinite(rhs_norm2) || rhs_norm2 < (T)0 ||
-        !std::isfinite(stop_tolerance2)) {
-      throw std::runtime_error(
-          "Clover BiStabCG: invalid relative-tolerance source norm");
-    }
-    if (rhs_norm2 == (T)0) {
-      checkCudaErrors(cudaMemsetAsync(
-          x_o, 0, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
-          set_ptr->stream));
-      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-      set_ptr->last_iterations = 0;
-      return;
-    }
-
-    int comm_size = 1;
-    MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
-    if (comm_size == 1) {
-      if (_mixed_should_run() && _mixed_setup()) {
-        mixed_converged = false;
-        mixed_broken = false;
-        mixed_c64_iterations = 0;
-        mixed_reliable_updates = 0;
-        mixed_c64_iterations = _run_mixed(
-            set_ptr->max_iter(), static_cast<double>(stop_tolerance2),
-            static_cast<double>(rhs_norm2));
-        int completed = mixed_c64_iterations;
-        if (!mixed_converged) {
-          // The c64 recursion stagnated or broke down before the c128 target:
-          // finish from the last reliable-update state (x_o, r = b - A x_o).
-          const int remaining = set_ptr->max_iter() - mixed_c64_iterations;
-          if (remaining > 0)
-            completed += _fast_loop(remaining, rhs_norm2, stop_tolerance2);
-        }
-        set_ptr->last_iterations = completed;
-        checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-        if (_mixed_verbose()) {
-          printf("PYQCU::QCU::BISTABCG:\n mixed c64_iters=%d c128_polish=%d "
-                 "reliable_updates=%d converged=%d broken=%d\n",
-                 mixed_c64_iterations, completed - mixed_c64_iterations,
-                 mixed_reliable_updates, mixed_converged ? 1 : 0,
-                 mixed_broken ? 1 : 0);
-          fflush(stdout);
-        }
-        _mixed_teardown();
-        if (debug) {
-          printf("QCU_BISTABCG rank=%d stage=run_end_fast\n",
-                 set_ptr->host_params[_NODE_RANK_]);
-          fflush(stdout);
-        }
-        return;
-      }
-      int completed =
-          _fast_loop(set_ptr->max_iter(), rhs_norm2, stop_tolerance2);
-      set_ptr->last_iterations = completed;
-      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-      if (debug) {
-        printf("QCU_BISTABCG rank=%d stage=run_end_fast\n",
-               set_ptr->host_params[_NODE_RANK_]);
-        fflush(stdout);
-      }
-      return;
-    }
-
     int completed_iterations = 0;
-    for (int loop = 0; loop < set_ptr->max_iter(); loop++) {
+    for (int loop = 0; loop < iteration_budget; ++loop) {
       if (debug && loop < 2) {
         printf("QCU_BISTABCG rank=%d stage=loop_start loop=%d\n",
                set_ptr->host_params[_NODE_RANK_], loop);
@@ -1214,7 +1172,7 @@ template <typename T> struct LatticeCloverBistabCg {
                   << std::endl;
 #endif
         if ((host_vals[_norm2_tmp_]._data.x < stop_tolerance2 ||
-             loop == set_ptr->max_iter() - 1)) {
+             loop == iteration_budget - 1)) {
           std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
                     << "##LOOP:" << loop
                     << "##Residual(norm2):" << host_vals[_norm2_tmp_]
@@ -1225,6 +1183,111 @@ template <typename T> struct LatticeCloverBistabCg {
         }
       }
     }
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    return completed_iterations;
+  }
+
+  void _run() {
+    const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
+    if (debug) {
+      printf("QCU_BISTABCG rank=%d stage=run_start\n",
+             set_ptr->host_params[_NODE_RANK_]);
+      fflush(stdout);
+    }
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+
+    // argv[_ATOL_] is a relative tolerance for the Schur-system solve, matching
+    // QUDA and the KUPL backend.  Convert the source norm once per solve.
+    _dot(b__o, b__o, _tmp1_, _d_);
+    checkCudaErrors(cudaMemcpyAsync(
+        host_vals + _tmp1_,
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals) + _tmp1_,
+        sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost,
+        set_ptr->streams[_d_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    const T rhs_norm2 = host_vals[_tmp1_]._data.x;
+    const T roundoff_floor = std::numeric_limits<T>::epsilon() * (T)4;
+    const T tolerance = set_ptr->atol() > roundoff_floor
+                            ? set_ptr->atol()
+                            : roundoff_floor;
+    const T stop_tolerance2 = tolerance * tolerance * rhs_norm2;
+    if (!std::isfinite(rhs_norm2) || rhs_norm2 < (T)0 ||
+        !std::isfinite(stop_tolerance2)) {
+      throw std::runtime_error(
+          "Clover BiStabCG: invalid relative-tolerance source norm");
+    }
+    if (rhs_norm2 == (T)0) {
+      checkCudaErrors(cudaMemsetAsync(
+          x_o, 0, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
+          set_ptr->stream));
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+      set_ptr->last_iterations = 0;
+      return;
+    }
+
+    int comm_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
+    if (_mixed_should_run() && _mixed_setup()) {
+      mixed_converged = false;
+      mixed_broken = false;
+      mixed_c64_iterations = 0;
+      mixed_reliable_updates = 0;
+      mixed_c64_iterations = _run_mixed(
+          set_ptr->max_iter(), static_cast<double>(stop_tolerance2),
+          static_cast<double>(rhs_norm2));
+      int completed = mixed_c64_iterations;
+      if (!mixed_converged) {
+        // The c64 recursion stagnated or broke down before the c128 target:
+        // finish from the last reliable-update state (x_o, r = b - A x_o).
+        const int remaining = set_ptr->max_iter() - mixed_c64_iterations;
+        if (remaining > 0) {
+          if (comm_size == 1)
+            completed += _fast_loop(remaining, rhs_norm2, stop_tolerance2);
+          else
+            completed += _run_distributed_c128(remaining, rhs_norm2,
+                                               stop_tolerance2);
+        }
+      }
+      set_ptr->last_iterations = completed;
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
+        printf("PYQCU::QCU::BISTABCG:\n mixed c64_iters=%d c128_polish=%d "
+               "reliable_updates=%d converged=%d broken=%d\n",
+               mixed_c64_iterations, completed - mixed_c64_iterations,
+               mixed_reliable_updates, mixed_converged ? 1 : 0,
+               mixed_broken ? 1 : 0);
+        fflush(stdout);
+      }
+      _mixed_teardown();
+      if (debug) {
+        printf("QCU_BISTABCG rank=%d stage=run_end_mixed\n",
+               set_ptr->host_params[_NODE_RANK_]);
+        fflush(stdout);
+      }
+      return;
+    }
+    if (comm_size == 1) {
+      int completed =
+          _fast_loop(set_ptr->max_iter(), rhs_norm2, stop_tolerance2);
+      set_ptr->last_iterations = completed;
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+      if (debug) {
+        printf("QCU_BISTABCG rank=%d stage=run_end_fast\n",
+               set_ptr->host_params[_NODE_RANK_]);
+        fflush(stdout);
+      }
+      return;
+    }
+    int completed_iterations =
+        _run_distributed_c128(set_ptr->max_iter(), rhs_norm2, stop_tolerance2);
     set_ptr->last_iterations = completed_iterations;
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));

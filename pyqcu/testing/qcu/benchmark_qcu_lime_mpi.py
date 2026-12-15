@@ -1240,11 +1240,18 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--trace-residual", action="store_true",
         help="record every solver iteration's ||r||/||b|| (parsed from the "
              "native ##LOOP/##Relative printout) into the JSON report")
+    parser.add_argument(
+        "--mixed-precision", action="store_true",
+        help="enable G40 true mixed-precision Clover BiCGStab "
+             "(PYQCU_CLOVER_BISTABCG_MIXED=1; c64 Krylov + c128 true residual)")
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.mixed_precision:
+        os.environ["PYQCU_CLOVER_BISTABCG_MIXED"] = "1"
+        os.environ.setdefault("PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE", "1")
     from pyqcu import tools as _phase_tools
     args.boundary_phase = _phase_tools.normalize_boundary_phase(
         args.boundary_phase if args.boundary_phase is not None
@@ -1687,6 +1694,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "execution": {
                 "mpi_size": size,
                 "grid": list(grid),
+                "mixed_precision": os.environ.get(
+                    "PYQCU_CLOVER_BISTABCG_MIXED", "0") not in ("", "0"),
                 "warmups": int(args.warmups),
                 "repeats": int(args.repeats),
                 "initial_guess": {

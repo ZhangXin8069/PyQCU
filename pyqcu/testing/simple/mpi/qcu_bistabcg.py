@@ -33,6 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--mixed-precision", action="store_true",
+        help="enable G40 true mixed-precision Clover BiCGStab "
+             "(PYQCU_CLOVER_BISTABCG_MIXED=1)")
     parser.add_argument("--device-aware", action=argparse.BooleanOptionalAction,
                         default=None)
     add_mpi_job_options(
@@ -72,6 +76,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.device_aware is not None
             else os.environ.get("PYQCU_MPI_DEVICE_AWARE", "0")),
     }
+    if args.mixed_precision:
+        updates["PYQCU_CLOVER_BISTABCG_MIXED"] = "1"
     return run_delegated_mpi(
         "pyqcu.testing.qcu.benchmark_qcu_lime_mpi", args, forwarded,
         environment_updates=updates)

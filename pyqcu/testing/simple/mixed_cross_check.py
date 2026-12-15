@@ -27,7 +27,10 @@ import argparse
 import json
 import math
 import os
+import subprocess
+import sys
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -63,6 +66,15 @@ def main(argv=None):
         "--chunk", type=int, default=50,
         help="sloppy iterations between c128 true-residual refreshes "
              "(reliable solver only)")
+    parser.add_argument(
+        "--kupl-solver", choices=("auto", "reliable", "two-stage"),
+        default="auto",
+        help="KUPL mixed solver: auto follows --torch-solver; reliable runs "
+             "the genuine standalone KUPL G40 mixed Clover BiCGStab "
+             "(KUPL_CLOVER_MIXED=1), two-stage runs kupl_two_stage.py")
+    parser.add_argument(
+        "--kupl-threads", type=int, default=min(4, os.cpu_count() or 1),
+        help="KUPL threads for the reliable mixed benchmark subprocess")
     args = parser.parse_args(argv)
     torch.set_num_threads(min(4, torch.get_num_threads()))
     os.environ["KUPL_BOUNDARY_PHASE"] = "1,1,1,-1"
@@ -118,7 +130,10 @@ def main(argv=None):
         }
     torch_residual = _relative_residual(operator128, x_torch, b)
 
-    # ---- KUPL two-stage (same gauge/source through HDF5) ----------------
+    # ---- KUPL: true mixed BiCGStab or two-stage (same gauge/source) -----
+    kupl_solver = (args.kupl_solver if args.kupl_solver != "auto"
+                   else ("reliable" if args.torch_solver == "reliable"
+                         else "two-stage"))
     workdir = tempfile.mkdtemp(prefix="pyqcu-mixed-cross-")
     gauge_path = os.path.join(workdir, "gauge.h5")
     source_path = os.path.join(workdir, "source.h5")
@@ -127,20 +142,58 @@ def main(argv=None):
     write_h5(gauge_path, U.numpy())
     write_h5(source_path, b.numpy())
 
-    from pyqcu.testing.simple import kupl_two_stage
-    rc = kupl_two_stage.main([
-        "--gauge", gauge_path, "--source", source_path,
-        "--lat", *(str(value) for value in lat),
-        "--mass", str(args.mass), "--csw", str(args.csw),
-        "--t-boundary", "-1", "--levels", "1", "--atol", str(args.atol),
-        "--stage-atol", str(args.stage_atol), "--max-iter", "4000",
-        "--output", kupl_out, "--report", kupl_report,
-    ])
-    if rc:
-        raise SystemExit(f"KUPL two-stage failed with rc={rc}")
+    if kupl_solver == "reliable":
+        repo_root = str(Path(__file__).resolve().parents[3])
+        env = dict(os.environ)
+        env["KUPL_CLOVER_MIXED"] = "1"
+        env.setdefault("KUPL_CLOVER_MIXED_DELTA", "0.1")
+        env["PYTHONPATH"] = repo_root + (
+            ":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        command = [
+            sys.executable, "-B",
+            str(Path(__file__).with_name("benchmark_kupl_lime_mpi.py")),
+            "--gauge", gauge_path, "--source", source_path,
+            "--lat", *(str(value) for value in lat), "--grid", "1", "1", "1", "1",
+            "--mass", str(args.mass), "--csw", str(args.csw),
+            "--t-boundary", "-1", "--dtype", "c128", "--atol", str(args.atol),
+            "--max-iter", "4000", "--threads", str(max(1, int(args.kupl_threads))),
+            "--warmups", "0", "--repeats", "1", "--mixed-precision",
+            "--export-solution", kupl_out, "--report", kupl_report,
+        ]
+        completed = subprocess.run(command, cwd=repo_root, env=env)
+        if completed.returncode:
+            raise SystemExit(f"KUPL mixed BiCGStab failed with rc={completed.returncode}")
+        kupl_meta = json.load(open(kupl_report))
+        tolerance = kupl_meta.get("acceptance", {})
+        kupl_residual = float(tolerance.get(
+            "independent_true_residual",
+            kupl_meta.get("independent_true_residual",
+                          kupl_meta.get("final_true_residual"))))
+        kupl_detail = {
+            "solver": "mixed_bistabcg_g40",
+            "mixed_precision": bool(kupl_meta.get("parameters", {}).get(
+                "mixed_precision", False)),
+            "iterations": (kupl_meta.get("timing", {})
+                           .get("clover_bistabcg", {})
+                           .get("aggregate", {}).get("steady", {})
+                           .get("iterations")),
+        }
+    else:
+        from pyqcu.testing.simple import kupl_two_stage
+        rc = kupl_two_stage.main([
+            "--gauge", gauge_path, "--source", source_path,
+            "--lat", *(str(value) for value in lat),
+            "--mass", str(args.mass), "--csw", str(args.csw),
+            "--t-boundary", "-1", "--levels", "1", "--atol", str(args.atol),
+            "--stage-atol", str(args.stage_atol), "--max-iter", "4000",
+            "--output", kupl_out, "--report", kupl_report,
+        ])
+        if rc:
+            raise SystemExit(f"KUPL two-stage failed with rc={rc}")
+        kupl_meta = json.load(open(kupl_report))
+        kupl_residual = float(kupl_meta.get("final_true_residual"))
+        kupl_detail = {"solver": "two-stage"}
     x_kupl = torch.from_numpy(np.asarray(read_h5(kupl_out))).to(dtype128)
-    kupl_meta = json.load(open(kupl_report))
-    kupl_residual = float(kupl_meta.get("final_true_residual"))
 
     difference = x_torch - x_kupl
     relative = math.sqrt(float((difference.real ** 2
@@ -153,7 +206,9 @@ def main(argv=None):
         "torch": dict(torch_detail,
                       iterations=torch_iterations,
                       relative_residual=torch_residual),
+        "kupl_solver": kupl_solver,
         "kupl": {
+            **kupl_detail,
             "final_true_residual": kupl_residual,
             "status": kupl_meta.get("status"),
         },

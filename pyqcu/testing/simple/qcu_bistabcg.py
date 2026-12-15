@@ -208,6 +208,10 @@ def main(argv=None) -> int:
     parser.add_argument("--gauge", default=None, help="QCU HDF5 or QUDA .lime")
     parser.add_argument("--source", default=None, help="QCU full fermion HDF5")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--mixed-precision", action="store_true",
+        help="enable G40 true mixed-precision Clover BiCGStab "
+             "(PYQCU_CLOVER_BISTABCG_MIXED=1; c64 Krylov + c128 true residual)")
     parser.add_argument("--warmup", type=int, default=1,
                         help="untimed solve repetitions before sampling")
     parser.add_argument("--repeats", type=int, default=3,
@@ -273,6 +277,8 @@ def main(argv=None) -> int:
         stout_dir_ignore=args.stout_dir_ignore, boundary_phase=_phase)
     import torch
     from pyqcu.cuda import define
+    if args.mixed_precision:
+        os.environ["PYQCU_CLOVER_BISTABCG_MIXED"] = "1"
     g, src, out, ce, co, cei, coi = fields
     runtime.configure(plan=define._SET_PLAN1_)
     memory = None
@@ -306,6 +312,8 @@ def main(argv=None) -> int:
         })
     report = {
         "backend": "qcu", "solver": "applyCloverBistabCgQcu",
+        "mixed_precision": os.environ.get(
+            "PYQCU_CLOVER_BISTABCG_MIXED", "0") not in ("", "0"),
         "lattice": list(args.lat), "mass": mass, "mass_source": mass_source,
         "kappa": kappa_value, "mass_normalization": "kappa",
         "csw": csw, "gauge_csw": gauge_csw,
