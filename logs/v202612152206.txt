@@ -462,3 +462,12 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75872873，1×4 CPU/1 DCU，
   Elapsed 00:00:15，10.42 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、185.44 s（75872870，1×4 CPU/1 DCU，Elapsed 00:03:12）。
+
+## 26. 中性：lonv 整层交换改非阻塞 Isend/Irecv（已回退，2026-12-16 03:1x）
+
+- 将整层快路径的 Alltoallv 改为先 post Irecv、再逐 peer 打包 Isend、Waitall；
+  L8/MPI 逐位单测通过（75873173/75873174），L32（75873175，库
+  `59ea4e8c…`）PASS 127 it / 6.237e-10 / 8.914 s，
+  lonv_exchange 0.657 s（基线 0.642–0.668 s 噪声内）、total 20.354 s
+  （20.42–20.74 s 分布内）；无实质收益且增加代码复杂度，已回退到
+  `4371e44b` 的 Alltoallv 整层路径。
