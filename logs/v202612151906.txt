@@ -1,0 +1,58 @@
+# 2026-12-15 contract c128 run-chunk 32 候选（中性，已回退）
+
+## 0. 结论
+
+按 `logs/v20261213.txt` §0.0.4 contract staging 数据流候选，尝试把 c128 的
+`kRunChunk` / `kContractRunChunk` 从 16 提到 32（c64 保持 16），使
+`batch_size=32` 时 runs 一次 chunk 完成、null-vector staging 从每 probe
+两遍降为一遍（shared 请求 c128 E16/e12 = 43,008 B，低于 launcher 既有的
+43,968 B attribute 容量）。实测 **逐位正确但性能中性**，且 L8 builder
+墙钟反而较慢，按无收益回退：
+
+- 正确性（基线库对照）：
+  - L8 c128 tagged cache 重建（作业 75859138，1×4 CPU/1 DCU，Elapsed
+    00:00:58）：`lonv/hnn/hdg/sit` 四数据集 **逐位相同**（maxabs 0.0）；
+    独立求解 PASS、`verify_status=0`、真残差 9.5253944e-9；
+    builder 8.533 s（基线同脚本约 3.84 s，节点/文件系统波动待查，
+    不影响逐位正确性结论）。
+  - `test_mg_transition.py` **5/5 PASS**（作业 75859166，1×4 CPU/1 DCU，
+    Elapsed 00:00:23，11.89 s）。
+- L32 in-run 性能（作业 75859190，1 节点 / 4 task × 4 CPU / 4 DCU，
+  c10r3n10，Elapsed 00:01:13；修复后 env.sh，chunk32 库 `dfc75769…`）：
+  - **PASS 130 it / 6.21895e-10 / solve 9.034 s / stencil 6.698 s**；
+  - contract 相位 **2.125 / 2.128 / 2.124 / 2.128 s**（2.124–2.128 s），
+    与基线 fixed-env 2.124–2.126 s（75858059）及旧环境 2.119–2.127 s
+    一致，无收益（32 个复数累加器带来的寄存器压力抵消了 null staging
+    减半）。contract 仍维持 chunk=16 / ~2.12 s 基线。
+- 处理：源码 `multigrid_quda_setup.h`、`multigrid.cu` 已 `git checkout --`
+  回退；`cpp/cuda/qcu/libqcu.so` 与 `data/build/cuda-qcu-dcu/libqcu.so`
+  恢复基线 `fffdd0c9…`。任务书仍闭环、无待办项。
+
+## 1. 代码变更（已回退）
+
+- `multigrid_quda_setup.h`：`kRunChunk` 改为按 `sizeof(LatticeComplex<T>)`
+  分支（c64 16 / c128 32）。
+- `multigrid.cu`：两个 launcher 的 `kContractRunChunk` 同步同一分支。
+- 构建：`make-dcu.sh`（登录节点，`PYQCU_BUILD_JOBS=8`）→ chunk32 库
+  `dfc75769…`；回退后恢复 `fffdd0c9…`。
+
+## 2. 作业与资源记录（队列已空）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75859138 | L8 c128 cache 重建 + 对比 + solve | 四数据集逐位相同；PASS 9.5254e-9 | 1×4 | 4 | 00:00:58 |
+| 75859166 | test_mg_transition.py | 5 passed（11.89 s） | 1×4 | 4 | 00:00:23 |
+| 75859190 | L32 chunk32 contract 基准（1 节点） | PASS 130 it / 6.219e-10 / solve 9.034 s；contract 2.124–2.128 s | 4×4 | 16 | 00:01:13 |
+
+## 3. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
+  提交前执行。
+
+## 4. 正式快速门复核（env.sh 修复后工作区）
+
+作业 75859304（1 task / 4 CPU / 1 DCU，c10r3n14，Elapsed 00:03:08）：
+`python -m pyqcu.test --quick`，库 `fffdd0c9…`，结果 **30 cases / 30
+pass / 0 skip / 0 fail / 0 error / 0 timeout，182.14 s，overall PASS**。
+证明 `env.sh` 的 `pml=ob1` + `btl=self,sm,tcp` 归一化与当前基线库在
+正式快速门无回归（证据 `logs/v202612151817.txt` 与本节）。

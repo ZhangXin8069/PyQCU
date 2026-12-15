@@ -175,8 +175,12 @@ L32 in-run batch32 的 contract 反而 **2.397–2.404 s（+13% vs 2.12 s）**�
 亦为中性：L8 `lonv` 逐位相同、`hnn/hdg/sit` 末位差 ≤1.0e-11，
 transition 5/5 PASS；L32 PASS 127 it / 5.852e-10 / solve 8.859 s、
 contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回退
-（`logs/v202612151854.txt`）。contract 保持当前 run-chunk 实现与
-~2.1 s 基线；环境修复与完整证据见 `logs/v202612151817.txt`。
+（`logs/v202612151854.txt`）。**c128 run-chunk 16→32 候选**（库
+`dfc75769…`）同样逐位正确但中性：L8 四数据集逐位相同、transition
+5/5 PASS；L32 PASS 130 it / 6.219e-10 / solve 9.034 s、contract
+2.124–2.128 s vs 基线 2.124–2.126 s，寄存器压力抵消 null staging
+减半，已回退（`logs/v202612151906.txt`）。contract 保持当前 run-chunk
+实现与 ~2.1 s 基线；环境修复与完整证据见 `logs/v202612151817.txt`。
 
 - **subtract**：两次错误路线已记录（调用重排无效——`source` 是当前
   run 的已填充奇数场；一站点一 block 的 staging 因跨站点步长访问

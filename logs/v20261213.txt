@@ -134,6 +134,18 @@
 > 已回退源码并恢复基线库 `fffdd0c9…`。contract 的 ~2.1 s 基线保持
 > （staging 数据流带宽受限；本候选与 tile-2、单 pass 均已实测关闭）。
 >
+> **2026-12-15 19:0x contract c128 run-chunk 32 候选（中性，已回退，
+> 证据 `logs/v202612151906.txt`）**：c128 `kRunChunk` 16→32（c64 保持
+> 16）以把 batch32 的 null staging 从两遍降为一遍。L8 四数据集逐位
+> 相同、独立求解 PASS 9.5254e-9、transition 5/5 PASS（75859138/
+> 75859166）；L32（fixed env，库 `dfc75769…`）PASS 130 it /
+> 6.219e-10 / solve 9.034 s，contract **2.124–2.128 s** vs 基线
+> 2.124–2.126 s，无收益（寄存器压力抵消流量减半），已回退源码并
+> 恢复基线库 `fffdd0c9…`。contract 四个候选（单 pass / tile-2 / warp /
+> chunk32）均实测关闭，~2.1 s 基线保持。**修复后 env.sh 正式快速门
+> 复核（75859304，1×4 CPU/1 DCU，Elapsed 3:08）：30/30 PASS、
+> 182.14 s、0 FAIL/SKIP/ERROR**（已写入同一证据文件 §4）。
+>
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
 > （连续站点 tile shared staging + 6×6 门控）、inverse 2.73 →
