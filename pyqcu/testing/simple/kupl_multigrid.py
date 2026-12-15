@@ -960,7 +960,8 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         rank: int = 0,
                         size: int = 1,
                         host_starts: Sequence[int] | None = None,
-                        host_shape: Sequence[int] | None = None):
+                        host_shape: Sequence[int] | None = None,
+                        device_assets: bool = False):
     """Build the two-level coarse assets.
 
     ``solve_atol`` separates the inner Krylov tolerance used for each S^-1
@@ -1386,8 +1387,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             qcu.applyEndQcu(set_ptrs, params)
         stage = time.perf_counter()
         if host_starts is not None and host_shape is not None:
-            # Transfer only the rank-local coarse slab of the patch assets
-            # (the caller would otherwise slice these away on the host).
+            # Keep only the rank-local coarse slab of the patch assets.
             asset_axes = {
                 "lonv": (2, 4, 6, 8),
                 "hnn": (4, 5, 6, 7),
@@ -1395,7 +1395,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 "sit": (2, 3, 4, 5),
             }
 
-            def _host_slice(tensor: Any, name: str) -> np.ndarray:
+            def _asset_slice(tensor: Any, name: str) -> Any:
                 selection = [slice(None)] * tensor.ndim
                 for axis, storage_axis in enumerate(asset_axes[name]):
                     start = int(host_starts[axis])
@@ -1404,16 +1404,18 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                 sliced = tensor[tuple(selection)]
                 if not sliced.is_contiguous():
                     sliced = sliced.contiguous()
+                if device_assets:
+                    return sliced.detach()
                 return sliced.detach().cpu().numpy()
 
             values = tuple(
-                _host_slice(tensor, name)
+                _asset_slice(tensor, name)
                 for tensor, name in zip(
                     (null_vectors, hop_nn, hop_diag, sitting),
                     ("lonv", "hnn", "hdg", "sit")))
             left_value = None
             if null_vectors_left is not None:
-                left_value = _host_slice(null_vectors_left, "lonv")
+                left_value = _asset_slice(null_vectors_left, "lonv")
         else:
             values = tuple(
                 tensor.detach().cpu().contiguous().numpy()

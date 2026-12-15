@@ -502,3 +502,20 @@
   contract 1.408–1.410 s（基线 1.394–1.400 s，噪声/略差）、
   stencil_seconds 4.768 s，无收益。源码与库已回退至 `572d5ef7`
   基线（`35ad31b5…`）。
+
+## 29. 正结果：in-run CUDA setup 直接返回 device 局部资产（host_transfer 0.104→0.009 s，2026-12-16 04:3x）
+
+- **改动**：`build_coarse_assets(..., device_assets=True)` 在 DG 前只做本 rank
+  局部粗片 GPU 切片（不 D2H）；`build_in_run_mg_assets(..., return_device=True)`
+  透传；worker in-run 路径传 `return_device=True` 并直接绑定 device 张量
+  （`SITE_MAJOR` 转置与 `PYQCU_MG_DUMP_ASSETS`  dump 均支持 tensor 分支；
+  普通/缓存 builder 仍返回 numpy）。
+- **正确性**：L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解 PASS/
+  verify 0/残差 9.5254e-9（75873865，1×4 CPU/1 DCU，Elapsed 00:00:19）。
+- **L32 in-run（75873870，4×4 CPU/4 DCU，Elapsed 00:00:58，库
+  `35ad31b5…`）**：PASS 126 it / 真残差 6.320e-10 / 8.854 s；
+  **`host_transfer_seconds` 0.104 → 0.0086 s**；`stencil_total` **5.047 s**；
+  **`total_seconds=20.100 s`**（当前最佳；相对最初 30.491 s 累计 −34.1%）。
+- 正式门：`test_mg_transition.py` **5 passed**（75874016，1×4 CPU/1 DCU，
+  Elapsed 00:00:17，10.59 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、186.68 s（75874015，1×4 CPU/1 DCU，Elapsed 00:03:13）。

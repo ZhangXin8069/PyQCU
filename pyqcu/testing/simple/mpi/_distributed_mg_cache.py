@@ -971,6 +971,7 @@ def build_in_run_mg_assets(
         gauge_patch_path: Path | None,
         device_name: str,
         verbose: bool = False,
+        return_device: bool = False,
 ) -> tuple[tuple[tuple[np.ndarray], ...], dict[str, float]]:
     """Build the level-1 Legacy-MG hierarchy in-run on every MPI rank.
 
@@ -1166,7 +1167,8 @@ def build_in_run_mg_assets(
         device_name=device_name, gauge_parity=gauge_parity,
         setup_stats=stats, supplied_null_vectors=lonv_patch,
         clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled(),
-        host_starts=coarse_centers, host_shape=local_coarse)
+        host_starts=coarse_centers, host_shape=local_coarse,
+        device_assets=bool(return_device and device_name.startswith("cuda")))
     stats["stencil_total_seconds"] = time.perf_counter() - stage
     del lonv_patch, gauge_patch
 

@@ -448,7 +448,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             seed=args.seed, batch_size=args.build_batch_size,
             boundary_phase=boundary_phase, dtype=_in_run_dtype,
             gauge_patch_path=_gauge_patch_path,
-            device_name=str(device), verbose=bool(args.verbose))
+            device_name=str(device), verbose=bool(args.verbose),
+            return_device=True)
         del _in_run_gauge
         # The full host gauge is not needed after the hierarchy build (the
         # solve runs from the device tensor); release it for the L48 budget.
@@ -466,6 +467,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             with h5py.File(_dump_path, "w") as _handle:
                 for _name, _value in zip(
                         ("lonv", "hnn", "hdg", "sit"), in_run_assets[:4]):
+                    if isinstance(_value, torch.Tensor):
+                        _value = _value.detach().cpu().numpy()
                     _handle.create_dataset(_name, data=_value)
         _setup_mark("in-run-mg-setup")
 
@@ -700,15 +703,22 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             # the on-disk cache format unchanged; the C++ side switches its
             # index arithmetic on the same env flag.
             if os.environ.get("PYQCU_MG_SITE_MAJOR") == "1":
-                hnn = np.ascontiguousarray(
-                    np.transpose(hnn, (0, 1, 4, 5, 6, 7, 2, 3)))
-                hdg = np.ascontiguousarray(
-                    np.transpose(hdg, (0, 1, 2, 5, 6, 7, 8, 3, 4)))
-                sit = np.ascontiguousarray(
-                    np.transpose(sit, (2, 3, 4, 5, 0, 1)))
+                if isinstance(hnn, torch.Tensor):
+                    hnn = hnn.permute(0, 1, 4, 5, 6, 7, 2, 3).contiguous()
+                    hdg = hdg.permute(0, 1, 2, 5, 6, 7, 8, 3, 4).contiguous()
+                    sit = sit.permute(2, 3, 4, 5, 0, 1).contiguous()
+                else:
+                    hnn = np.ascontiguousarray(
+                        np.transpose(hnn, (0, 1, 4, 5, 6, 7, 2, 3)))
+                    hdg = np.ascontiguousarray(
+                        np.transpose(hdg, (0, 1, 2, 5, 6, 7, 8, 3, 4)))
+                    sit = np.ascontiguousarray(
+                        np.transpose(sit, (2, 3, 4, 5, 0, 1)))
             lonv, hnn, hdg, sit = [
-                torch.from_numpy(value).to(
-                    device=device, dtype=_asset_torch_dtype).contiguous()
+                (value.to(device=device, dtype=_asset_torch_dtype).contiguous()
+                 if isinstance(value, torch.Tensor) else
+                 torch.from_numpy(value).to(
+                     device=device, dtype=_asset_torch_dtype).contiguous())
                 for value in (lonv, hnn, hdg, sit)
             ]
             # Experimental preconditioner knob: dropping the 24 two-axis
@@ -721,8 +731,12 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
                 hdg = torch.zeros_like(hdg)
             left_tensor = None
             if lonv_left is not None:
-                left_tensor = torch.from_numpy(lonv_left).to(
-                    device=device, dtype=_asset_torch_dtype).contiguous()
+                left_tensor = (
+                    lonv_left.to(device=device, dtype=_asset_torch_dtype)
+                    .contiguous()
+                    if isinstance(lonv_left, torch.Tensor) else
+                    torch.from_numpy(lonv_left).to(
+                        device=device, dtype=_asset_torch_dtype).contiguous())
             coarse_refs.extend((lonv, hnn, hdg, sit))
             if left_tensor is not None:
                 coarse_refs.append(left_tensor)
