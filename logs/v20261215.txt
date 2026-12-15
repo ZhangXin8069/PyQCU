@@ -209,8 +209,15 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
    L24 fail-closed，不可用）与更细的粗层开销优化。
 4. **B3b** 多级（>2）配置扫描（L24 post6/ctol1e9 与 t-only `1,1,1,8`
    已完成；t-only 负结果 29.659 s vs 23.315 s）。
-5. **B6** 后续性能优化：fine64_dslash（约 13.4 s/49 周期，分布式面仍标量
-   路径）block/lane 内核与细层 dslash 向量化；可选继续拉大加速比余量。
+5. **B6** 后续性能优化：fine64_dslash（L24 基线 **13.770 s/343 次**；
+   bare_dslash 686 次分解 halo 0.540 / interior 3.275 / wait 0.284 /
+   **boundary 6.566 s（61.6%）** + clover 3.067 s，作业 75858926，
+   `logs/v202612151902.txt`）。候选 A/B：`KUPL_ENABLE_BOUNDARY_LANES=1`
+   boundary 6.182 s 但 wall 24.28 s（负/中性）；`KUPL_HALO_PACK6=1`
+   fine64_dslash 12.866 s / wall 22.242 s（−3.5% 单样本，默认未改）；
+   两者同开 23.00 s 无收益。下一步实现分布式面 face-block kernel
+   （x/y/z grid>1 + t 周期面，直接连续 t2 lane 指针 + 仅 remote 走 halo），
+   目标 boundary ~2–3 s；可选继续拉大加速比余量。
 6. **C1** step2 dslash 批量化/热点优化（L24 stencil ~57%，L16 8-rank
    为判据床）。
 7. **C2** L24/L32 setup 向 CUDA 看齐（L24 959.5 s vs 86.6–269 s；L32
@@ -247,6 +254,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   语义差异（对齐需重建 cache）。未闭合子项仅 A2b/A6。
 - **B**：B1/B4/B5 已达标（5.813×）；B2b/B3b/B6 见 §7.0；其余优化受限于
   fine64_dslash 内存带宽与 coarse matvec 22.8 MB/rank 的 stencil 流。
+  B6 剖析（`logs/v202612151902.txt`）：fine64_dslash 13.77 s 中 boundary
+  6.57 s 为最大项；boundary-lanes / pack6 候选已测（后者单样本 −3.5%
+  但默认未改），下一步 face-block kernel。
 - **C**：C1/C2 未开始；stencil builder 投影 E 折叠之前已在 L16 8-rank
   回退（`df3ff023`），任何新改动须以 L16 8-rank 与真实 gauge Galerkin
   门为判据。build 缓存/尺寸见 `docs/kupl_kunpeng_guide.md`。
@@ -285,4 +295,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151817.txt`（F7b env.sh MPI 归一化回归修复与 tile-2/单 pass 订正）、
   `151718.txt`（all-runs single-pass 性能负结果与订正）、
   `151836.txt`（E2b coarse-wide c128 DCU 复跑闭合 + A6 语义逐项对照）、
-  `151848.txt`（A6a：KUPL direct-ABI deflate/restart 对齐 + CTest 6/6）。
+  `151848.txt`（A6a：KUPL direct-ABI deflate/restart 对齐 + CTest 6/6）、
+  `151902.txt`（B6 fine64_dslash 分项剖析与 boundary-lanes/pack6 A/B）。

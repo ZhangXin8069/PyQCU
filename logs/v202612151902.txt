@@ -1,0 +1,59 @@
+# 2026-12-15 B6 profile：L24 fine64_dslash 分解与边界路径候选 A/B
+
+## 0. 结论
+
+- **L24 生产配置（c128 + mixed c64 + fine64、post6、49 外层，8 rank×4 线程）
+  的 fine64_dslash 成本分解（基线，作业 75858926，1 节点 / 8 task×4 CPU /
+  dcu:4，Elapsed 00:00:46，step PASS，真残差 3.96952e-10）**：
+  - `fine64_dslash=13.769660 s / 343 calls`；其中 `opt_dslash=10.665772 s`
+    + `opt_clover=3.066880 s`（每次 schur 调用的 2 次 bare_dslash + 2 次
+    clover onsite）；
+  - bare_dslash 内部分解（686 次）：**halo=0.539983 / interior=3.274650 /
+    wait=0.283651 / boundary=6.566183 s**；**boundary 占 bare_dslash
+    61.6%、占 fine64_dslash 47.7%**，interior 仅 30.7%；
+  - `total=22.872 s`，wall=23.056 s，coarse_correction=18.205 s，
+    fine_apply=3.367 s，restrict=0.525 s，prolong=0.483 s。
+- **候选 1：`KUPL_ENABLE_BOUNDARY_LANES=1`（作业 75858986，Elapsed 00:00:36，
+  PASS 3.97068e-10）**：boundary 6.566→6.182 s（−0.384 s）、fine64_dslash
+  13.770→13.422 s，但 coarse_correction 18.2→19.3 s、wall 23.056→24.284 s
+  （+1.23 s，含运行波动；整体负/中性）。该 lane 路径默认关闭，原因是每 lane
+  通过 `source_at_delta`/`local_gauge`/`backward_gauge` 标量 gather 再 staging，
+  收益不足以抵消开销。
+- **候选 2：`KUPL_HALO_PACK6=1`（作业 75859057，Elapsed 00:00:36，PASS
+  3.97078e-10）**：fine64_dslash **13.770→12.866 s（−0.904 s，−6.6%）**，
+  halo 0.540→0.407 s、wait 0.284→0.154 s、boundary 6.566→5.765 s；
+  wall **23.056→22.242 s（−0.814 s，−3.5%，单样本）**，coarse_correction
+  18.2→17.4 s（运行波动在 1 s 量级，需多次 A/B 才能单独归因）。`KUPL_HALO_PACK6`
+  默认仍关闭；若要作为 B6 正式优化需多重复 A/B 并确认对 c128/c64 其它路径的
+  舍入/缓存身份影响。本批不改默认。
+- **候选 3：两者同时开（作业 75859108，Elapsed 00:00:35，PASS
+  3.96980e-10）**：boundary 6.656 s、fine64_dslash 13.514 s、wall 23.000 s
+  ——相对基线无收益（lane gather 与 pack6 布局交互更慢）。
+- **B6 下一步（未关闭）**：针对 6.57 s 的分布式面 scalar 路径实现真正的
+  **face-block kernel**（类似 `compute_periodic_face_blocks`，对 x/y/z
+  grid>1 与周期性 t 面按连续 t2 lane 直接指针累加，仅 remote 方向走 halo
+  视图），目标把 boundary 从 ~6.5 s 降到与 interior 同量级（~2–3 s）；
+  需保持 L24/L8 独立真残差与逐元素中间量门。
+
+## 1. 作业与资源
+
+| 作业 | 配置 | 结果 | Elapsed | AllocCPUS |
+|---|---|---|---:|---:|
+| 75858926 | 基线 + `KUPL_PROFILE_OPT/DSLASH` | PASS 3.9695e-10；wall 23.056 s；boundary 6.566 s | 00:00:46 | 32 |
+| 75858986 | + `KUPL_ENABLE_BOUNDARY_LANES=1` | PASS 3.9707e-10；wall 24.284 s；boundary 6.182 s | 00:00:36 | 32 |
+| 75859057 | + `KUPL_HALO_PACK6=1` | PASS 3.9708e-10；wall 22.242 s；boundary 5.765 s | 00:00:36 | 32 |
+| 75859108 | + 两者同时 | PASS 3.9698e-10；wall 23.000 s；boundary 6.656 s | 00:00:35 | 32 |
+
+- 均 1 节点 / 8 task×4 CPU / dcu:4，step COMPLETED（脚本末尾内联 JSON
+  解析因日志前缀导致 batch ExitCode=1，不影响求解/报告；报告状态均 PASS）。
+- 队列中另有并发会话作业；本批 4 个作业结束后无本批残留。
+
+## 2. 代码锚点
+
+- `compute_dslash_interior` 的 block/lane 路径：`compute_interior_blocks` +
+  `compute_periodic_face_blocks`（`cpp/kupl/qcu/src/lattice_wilson_dslash.cpp:516-730`）；
+- 分布式面/边界 scalar 路径：`compute_dslash_boundary`
+  （`:1484-1524`）与 `compute_dslash_boundary_lanes`（`:865-983`，默认
+  `use_boundary_lanes()` 关闭，`:87-93`）；
+- `apply_schur` 两次 `bare_dslash` + 两次 `apply_clover_onsite`
+  （`cpp/kupl/qcu/src/lattice_wilson_dslash.cpp:2628-2694`）。
