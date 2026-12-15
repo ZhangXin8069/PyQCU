@@ -12,6 +12,42 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
 双进程隔离（dev87 F2：libqcu.so 与 libquda.so 同进程加载会 cudart 上下文冲突），
 经 h5 交换数据（数据优先 `pyqcu/testing/data/pyquda_cmp/<lat>/`，h5py 读写）。
 
+## ⚠️ 2026-12-15 更正：现行昆山生产入口解向量同基，可直接逐点比对
+
+针对 `pyqcu/testing/simple/mpi/solve_case.py`（PyQCU 原生 DCU）与
+`pyqcu/testing/quda/benchmark_quda_lime_mpi.py`（PyQUDA 0.10.51 /
+pyquda_utils 0.10.51.post26 + QUDA 1.1.0，Kunshan，`QUDA_KAPPA_NORMALIZATION`）
+的真实 L24x64 LIME、raw point `[0,0,0,0]`、mass=-0.277、csw=1.160920226、
+t=-1 实测，**默认（不加 `--spin-transform`）两侧 canonical
+`[spin,color,x,y,z,t]` 解直接逐点一致**：
+
+| dtype | rel L2 | rel max-abs | norm ratio (PyQCU/QUDA) | 两侧真残差 |
+|---|---:|---:|---:|---|
+| c64 | `2.6011805e-6` | `1.5028657e-7` | `0.9999999711` | `2.046e-7` / `8.206e-7` |
+| c128 | `2.6883304e-8` | `5.2644594e-10` | `1.00000000005` | `3.272e-9` / `7.970e-9` |
+
+证据：`data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c64_raw.json`、
+`compare_c128_raw.json`（脚本 `refer/huzc/compare_solutions.py`；QUDA 解由
+`benchmark_quda_lime_mpi.py --solution-output <path>.npy` 写出，因 PyQUDA venv
+无 h5py；该 `.npy` 分支为 2026-12-15 新增）。**不要**对该入口加 `--spin-transform V`：实测会把解旋转成
+`rel_l2=0.7118`（`V`）或 `1.4142`（离线对 QUDA 解应用旧 `S`），因为它已经同基。
+
+因此，本页以下历史章节中的「必须用 V 同时变换源」「mass=-0.277 不能用于解向量
+对照」「不要逐点比解向量 / 任何线性换基压不到 1e-6」「0.7316 差异是自旋基差异」
+等结论**只适用于当时的历史套件/接口，已被当前路径的直接测量推翻**；下文保留
+作为历史记录与反例，不得直接当作现行规则。当前验收口径：
+`refer/huzc/bench_pyqcu_pyquda.py --solution-compare` +
+`refer/huzc/compare_solutions.py`（默认阈值 c64 `relative_l2 <= 1e-4`、
+c128 `<= 1e-6`，同时要求两侧严格真残差门通过）。旧
+`pyqcu/test/quda_qcu.py::_SPIN_BASIS` 只属于旧/另一条 PyQUDA 接口路径，
+不要套到 `benchmark_quda_lime_mpi.py` 输出上。
+本轮验收（2026-12-15）验证作业脚本：`refer/huzc/run_kunshan_solution_verify.sh`
+（core24/core32/r2/matrix24_{raw,stout}/matrix32_{raw,stout}，支持 `CELLS`/`QCONFIG`/
+`DCONFIG` 定向补跑）与 `_l48.sh`（L48 8-rank grid [2,1,1,4]，bicg/mg 分组）；逐组
+结果、严格门失败/缺失臂与磁盘迁移见 `docs/kunshan_pyquda_pyqucu_benchmark.md`
+§6.7 和 `logs/kunshan-v20261215.txt`。
+最终验收汇总（2026-12-15）：累计 103 对逐点达标 99/103，主验收 best 对 **36/36 PASS**；4 个 stout 非 best 诊断对超阈，严格门未通过/缺失臂见任务书 §6.7。
+
 ## 数据维度排布（转换代码仍在现行套件中；PyQUDA 升级后需复验）
 
 | 量 | PyQCU Torch | PyQUDA/QUDA |
@@ -124,9 +160,13 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
   （4 rank vs 1 rank 差 3.9e-3）。perambulator 驱动已改为 C order 并对
   `pyquda.getGridCoord()` / `give_grid_index()` 加断言。注意 C++ `LatticeSet`
   内部仍是 x-fastest，那是另一条代码路径。
-- **Wilson 自旋基 S 必须作用在源上**（`S e_j`），解再乘 `S^T` 回 PyQCU 基。
+- **（历史套件/旧 PyQUDA 接口）Wilson 自旋基 S 必须作用在源上**（`S e_j`），解再乘 `S^T` 回 PyQCU 基。
   代数上 "解四个 q 基单位源再 `Σ_m S[m,j]` 组合" 等价，实测在 clover 算符上
   差 2.5e-1；直接旋转源的路径与 torch 解吻合 1.3e-10。
+  **2026-12-15 更正**：当前 `benchmark_quda_lime_mpi.py`（pyquda_utils +
+  QUDA 1.1.0）默认 canonical 输出已与 PyQCU 同基（L24 raw point c64/c128
+  rel L2 = 2.60e-6 / 2.69e-8）；不要给它加 `--spin-transform`（实测 rel L2
+  0.712，变差）。
 
 ## 已知局限
 
@@ -235,7 +275,7 @@ srun --mpi=pmix --ntasks=N \
 所以"不同 rank 数导致解不同"是伪问题；sha256 不同只反映浮点累加顺序。
 4 rank 峰值设备内存 940.5 MiB。
 
-### ⚠️ 陷阱：`mass=-0.277` 让算符近奇异，不能用来判"实现是否一致"
+### ⚠️ 历史陷阱（已被 2026-12-15 实测限定）：`mass=-0.277` 近奇异与旧 0.7316 解差
 
 与 `skills/pyqcu-solver/SKILL.md` 的 §176 是同一问题，在跨实现对照里
 **表现为"看起来像实现不一致"**：
@@ -259,10 +299,12 @@ cos p_x = 1/(2*kappa) - 3 = 0.723000  ->  |cos p_x| <= 1
 两侧都"收敛"、范数与时空剖面吻合（t/x 剖面差 <0.3%），但逐点解差 73%。
 这是**奇异算符上解不唯一**的签名，**不是实现缺陷**。
 
-**判据**：跨实现做**正确性**对照时 `mass` 必须落在 `κ < κ_c`，
-例如 `mass=+0.1` → `κ = 0.121951 < 0.125`（非奇异）。
-`mass=-0.277`/`mass=-0.2770` 只适合**性能**对照（迭代数与墙钟），
-不能用于**解向量**对照。
+**判据（仅历史套件）**：旧 `pyqcu/testing/pyquda` 路径做正确性对照时建议
+`mass` 落在 `κ < κ_c`（例如 `mass=+0.1` → `κ=0.121951 < 0.125`）。
+**2026-12-15 更正**：在当前 `solve_case.py` vs `benchmark_quda_lime_mpi.py`
+生产入口，L24/L32 raw point、`mass=-0.277` 下 c64/c128 直接解差分别为
+`2.60e-6`/`2.69e-8`，可用于解向量验收；下表 0.7316 不是当前路径的结论，
+不得外推为「mass=-0.277 不能比解向量」。
 
 补充：`pyquda_solution_postscale = 2*kappa` 只在报告里记录、代码未应用；
 解向量差异不是它造成的（范数比值 1.000028 已排除归一化）。
@@ -823,7 +865,7 @@ inferred from iterations < max_iter`），QUDA 侧是 `compute_true_res=1` 实�
    （`hop_signs_trivial` → `<T,false,false>`）与改动前逐位相同，排除新引入的问题。
 
 
-## ✅ 最终根因（2026-12-03 收官）：**是**自旋基差异，`S = V ≠ I`，已定量闭环
+## 🕰️ 历史结论（2026-12-03，旧对比路径）：`S = V ≠ I`；**已被 2026-12-15 当前生产入口直接测量推翻，见本页顶部更正**
 
 <details open><summary>本节是 0.7316 的最终结论，<b>取代</b>下面「不是自旋基差异」那一节</summary>
 
@@ -946,15 +988,17 @@ V⁻¹ x_q = A_p⁻¹ (V⁻¹ b)   ≠   A_p⁻¹ b
 **源也被换了基，所以任何只作用在解上的映射都不可能奏效**——下界 0.6758 完全正确，
 只是它回答的不是「算符是否等价」。要判算符等价必须**同时变换源**，即上表的残差判据。
 
-### 结论与行动
+### 结论与行动（历史套件结论；2026-12-15 已被当前生产入口直接测量推翻）
 
-* **0.7316 是 (a)：真实的、精确的约定差异**，不是近简并解选取 (b)，也不是探针缺陷 (c)之一。
+* **（历史）0.7316 被当时判断为 (a) 约定差异**，不是近简并解选取 (b)，也不是探针缺陷 (c)之一。
   但它**不是 QUDA 算错、PyQCU 算错**：`{A_μ}` 是合法 Clifford 集，两个算符**谱完全相同**，
   物理等价。差异只在于「哪个 γ 配哪个方向」。
 * **不要修 PyQCU**。PyQCU 与 textbook Wilson 逐位一致，也与 QUDA *声明*的 DR 基一致。
   不一致的是 QUDA **dslash 内核**用的手写投影表。
-* 跨实现比解向量时必须用 `V` **并同时变换源**：`A_q(V x_p) vs V b`。
-  `V` 见 `data/tmp/quda-pyqcu/t_dir_V_correct.json`（`V`、`A_mu`、`cond=1`、`residual`）。
+* **（历史，勿直接套用于当前入口）** 当时结论要求跨实现比解向量时用 `V`
+  **并同时变换源**；`V` 见 `data/tmp/quda-pyqcu/t_dir_V_correct.json`。
+  2026-12-15 当前 `benchmark_quda_lime_mpi.py` 路径已在 L24 raw point 上直接
+  比对通过（c64 rel L2 2.60e-6、c128 2.69e-8，无需 V；加 V 反变 0.712）。
 
 ### 复现（全部已实跑）
 
@@ -987,7 +1031,7 @@ A1：`nonzero count = [2]`，全部 4 方向 × 4 自旋 × 2 符号）。`(1−
 
 </details>
 
-## 🎯 0.73 差异的根因：**不是**自旋基差异（2026-12-03 显式构造 S，已闭环）
+## 🕰️ 历史记录（2026-12-03）：0.73 差异的旧诊断；当前入口见本页顶部更正
 
 > ⚠️ **本节结论已被上面的「✅ 最终根因」一节推翻。** 保留作反例。
 > 本节的错误：用 `pyquda.gamma.DeGrandRossiMatrix` **常量表**当参考，得出 `S = I`。
@@ -1179,11 +1223,13 @@ OMP_NUM_THREADS=1 python data/tmp/quda-pyqcu/FINAL_gamma_basis.py
 | `automorphism_enum.py` | 384 自同构枚举的详细输出 |
 | `gamma_basis_and_S.py` | 两个参考类的 S 与残差对照（DR vs DP） |
 
-### 替代判据（仍然有效）
+### 替代判据（历史路径；当前路径已可直接比解向量）
 
-跨实现做**正确性**对照时只应使用基无关的量（本征值谱、`Tr(A^n)` 型不变量、
-收敛性与迭代数、真残差）。**不要**逐点比解向量或 γ 矩阵元素——上表已证明
-任何逐点线性映射都无法把差异压到 1e-6 以下。
+旧套件曾建议跨实现正确性只比基无关量（本征值谱、`Tr(A^n)`、迭代数、真残差），
+并称任何逐点线性映射无法压到 `1e-6` 以下。**2026-12-15 更正**：现行
+`benchmark_quda_lime_mpi.py`（pyquda_utils/QUDA 1.1.0）与 PyQCU 原生 DCU
+入口直接输出同基 canonical 解，实测 c64 rel L2 `2.60e-6`、c128 `2.69e-8`，
+可直接逐点比较；旧「不要逐点比解向量」只保留为历史路径限制。
 
 ### 旧结论（保留作反例）
 
@@ -1593,7 +1639,7 @@ rhs[spin, spin, :, :, :, :, local_t] = full_dev[eigen, local_t].permute(3, 0, 1,
 
 ### 3. ⚠️ 跨后端 perambulator 的判据：不是 O(1)，但也**不是**机器精度
 
-任务书预期"自旋基差异会直接体现，出现 O(1) 差异归因到同一根因"。**实测不成立**，
+任务书预期"自旋基差异会直接体现，出现 O(1) 差异归因到同一根因"。**旧套件历史实测不成立**（当前 `solve_case.py` vs `benchmark_quda_lime_mpi.py` 直接解差 c64 `2.60e-6`/c128 `2.69e-8`，见本页顶部 2026-12-15 更正）；
 而且这个结论很重要，不要照抄预期：
 
 | 量 | 8³×16（ne=4，c128） | 16³×32（ne=1，c128） |
@@ -1648,12 +1694,12 @@ rhs[spin, spin, :, :, :, :, local_t] = full_dev[eigen, local_t].permute(3, 0, 1,
 - ✅ **残差列是各自算符、各自求解器的真残差**，可以并排看（9.8e-09 vs 6.6e-09，
   同量级、都在各自 tol=1e-8 之上一点点）。
 
-**为什么两侧 perambulator 仍差 1e-2 而不是 1e-15**：与解向量 0.7316 同源 -
-两侧 Wilson 项的 γ 约定/hopping 结构不同（见本页
-「🔍 解向量 rel_diff=0.73 的根因」与「🎯 0.73 差异的根因」两节）。
-perambulator 只把它从 O(1) 压到 1e-2，**没有消除**。
-**这不是新 bug，是同一根因的弱化表现。** 在根因修好之前，
-perambulator 的逐点/谱对照都不应期待 <1e-6。
+**为什么两侧 perambulator 仍差 1e-2 而不是 1e-15（历史解释，已被当前路径推翻）**：
+旧记录把差异归因于两侧 Wilson γ 约定/hopping 结构（见下文「0.73」历史节）。
+**2026-12-15 更正**：当前 `solve_case.py` vs `benchmark_quda_lime_mpi.py`
+在 L24 raw point 的直接解向量比对只有 `2.60e-6`（c64）/`2.69e-8`（c128），
+说明该路径两侧算符同基；perambulator 历史 1e-2 差异属于旧套件/驱动，
+不能再作为当前实现或当前对照协议的根因结论。
 
 ### 4. `--compare-*` 的用法（rank 感知）
 
@@ -1852,9 +1898,11 @@ t 方向 hop 只有 1 个非零分量（`−2κ, 0, 0, 0`），而 textbook / Py
 的通道，所以它对自旋结构差异最敏感；对角块由 clover 主导（clover 在
 `γ→iγ` 与 hop 重排下都更稳），因此只差 1e-3。
 
-**判据（不要重复踩）**：
-1. **不要**逐点比解向量或 perambulator 的非对角块 —— 与前面「替代判据」一节同一
-   理由：任何线性换基都压不到 1e-6 以下。
+**判据（历史；当前生产对照请直接用 `compare_solutions.py`）**：
+1. 旧套件建议不逐点比解向量或 perambulator 非对角块；当前
+   `benchmark_quda_lime_mpi.py` 输出与 PyQCU 同基，L24 raw point 已直接
+   比对到 `2.60e-6`（c64）/`2.69e-8`（c128），应以现行
+   `refer/huzc/compare_solutions.py` 与 `--solution-compare` 验收为准。
 2. 跨实现做 perambulator **正确性**门时，用**范数比**（实测 1.0013–1.0020）、
    **对角块 rel_diff**（1e-3 量级）、**迭代数与真残差**、以及**每侧的
    MPI rank 不变性**（1e-15）。这些都与自旋基/算符写法无关或弱相关。

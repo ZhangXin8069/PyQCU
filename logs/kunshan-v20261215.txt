@@ -1,0 +1,219 @@
+# 昆山超算 PyQCU vs PyQUDA/QUDA 任务书（2026-12-15 快照）
+
+> 本文件同时作为 2026-12-15 当日任务书与监控器任务书快照。
+> 完整任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
+> 全量逐档工作簿（28 sheets）：`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`；
+> 实测脚本：`refer/huzc/`；环境技能：`skills/pyqcu-env-kunshan/`。
+
+## 0. 当前状态
+
+- 主任务：昆山超算 Hygon DCU Z100SM（`kshdnormal`）上 PyQCU 原生 DCU 后端与
+  PyQUDA/QUDA 的真实生产性能与正确性对照，双方各取实测最佳配置。
+- 解向量级验收（用户要求“结果必须比对成功才能通过验收”）：已建立 canonical
+  `[spin,color,x,y,z,t]` 解逐点比对流程并完成 L24/L32 4-rank、2-rank、raw/stout
+  矩阵与 L48 验证；当前汇总 **103 个候选配置对，逐点达标 99/103；主验收
+  best 对 36/36 PASS**（阈值 c64 `relative_l2<=1e-4`、c128 `<=1e-6`）。
+- 说明：同组非 best 候选对中的失败是跨求解器残差差诊断（见下文），主验收
+  配对全部通过；严格真残差门未通过/缺失臂按硬门不进入比较并逐条列出。
+- 全部成功/失败/取消作业已收尾，`squeue -u $USER` 最终为空（本文件生成时
+  队列状态见下方作业台账）；磁盘配额曾接近满，已按用户指示迁移旧/部分解文件
+  到 `~/tmp`（保留 `MANIFEST.txt`，未删除证据）。
+
+## 1. 性能主结果（raw LIME、point 源、t=-1、严格门 ≤1.05×tol；solve median，秒）
+
+| 格点 | dtype | PyQCU 最佳 | QUDA 最佳 | QUDA/PyQCU |
+|---|---|---|---:|---:|
+| L24 1-rank | c64 | 0.346947 | 0.184175 | 1.88× |
+| L24 4-rank | c64 | `bicg_c64` 0.1150（ABBA 0.11545） | `bicg_c64` 0.0727（ABBA 0.0728） | 1.58× |
+| L24 4-rank | c128 | `bicg_c128` 0.2083（ABBA 0.20875） | `bicg_c128_mixed` 0.1100（ABBA 0.1084） | 1.89×（ABBA 1.92×） |
+| L32 4-rank | c64 | `bicg_c64` 0.2132 | `bicg_c64` 0.1375 | 1.55× |
+| L32 4-rank | c128 | `bicg_c128` 0.4457 | `bicg_c128_mixed` 0.2046 | 2.18× |
+| L48 8-rank grid214 | c64 | `bicg_c64` 0.4147 | `bicg_c64` 0.3601 | 1.15× |
+| L48 8-rank grid214 | c128 | `bicg_c128` 0.8720 | `bicg_c128_mixed` 0.5969 | 1.46× |
+
+- 2-rank：L24 c64 0.1594/0.1193（1.34×）、c128 0.3108/0.1820（1.71×）；
+  L32 c64 0.3134/0.2551（1.23×）、c128 0.7166/0.3691（1.94×）。
+- 混合精度口径：QUDA 最佳 c128 档 `bicg_c128_mixed` 为
+  `--sloppy-precision single`（double 外层/真残差 + single 递推，真残差仍
+  <1e-8）；PyQCU 4-rank `bicg_c128` 为均匀 double（`PYQCU_CLOVER_BISTABCG_MIXED=1`
+  仅 standalone 单 rank 生效）。均匀 double 对均匀 double 时 PyQCU 在
+  L32/L48 快 1.5–2.5×（见任务书）。
+
+## 2. 最佳 Legacy-MG 与 MG 加速结论
+
+| 格点/dtype | PyQCU best MG | QUDA MG n6 post8 | 比值 | setup(PyQCU/QUDA) |
+|---|---:|---:|---:|---:|
+| L24 c64 raw point | 0.1340 s / 20 it | 0.1470 s / 4 it | PyQCU 1.10× | 13.3 s / 3.83 s |
+| L24 c128 raw point | 0.8522 s / 10 it | 0.1794 s / 5 it | QUDA 4.75× | 13.4 s / 3.34 s |
+| L32 c64 raw point | 0.2468 s / 20 it | 0.2640 s / 4 it | PyQCU 1.07× | 44.4 s / 4.01 s |
+| L32 c128 raw point | 0.8435 s / 24 it | 0.3365 s / 5 it | QUDA 2.51× | 43.0 s / 4.24 s |
+| L48 c64 raw point | 0.7019 s / 20 it | 0.6485 s / 4 it | QUDA 1.08× | 152.8 s / 12.0 s |
+| L48 c128 raw point | 1.2977 s / 24 it（无 fine64） | 0.8190 s / 5 it | QUDA 1.58× | 160.1 s / 10.9 s |
+
+- 在本协议下 **没有 AC9R 上 5× 级别的 QCU-MG 加速**：raw point 上 QCU MG
+  均未超过同侧 BiCGStab，仅相对 QUDA MG c64 略快 1.07–1.10×；stout 近奇异
+  工况下 MG 是 c64 必要加速器（QCU c64 MG 在 point/wall 快于 QUDA MG
+  1.25–1.36×），c128 上 QUDA MG 明显更快（L24 4.75×、L32 2.51×、L48 1.58×）。
+- PyQCU c128 MG 在 stout×laplace 上真残差差 11–24% 未过严格门；L24/L32
+  stout×laplace c64 两侧无严格门通过档（stout 1×0.125、mass=-0.277 近奇异）。
+
+## 3. 解向量直接比对（canonical `[spin,color,x,y,z,t]`）
+
+- 口径：两侧严格真残差门通过后，对同 `(ranks,dtype)` 通过配置对逐点比较；
+  主验收配对 = 各验证组各侧最快严格门通过配置；`relative_l2 <= 1e-4` (c64)
+  / `<= 1e-6` (c128) 且两侧严格门通过才 PASS；同组其余候选对保留诊断。
+- 汇总：**总计 103 对，PASS 99/103；best 对 36/36 PASS**。
+- 当前表：
+
+| 验证组 | dtype | 比较对 | PASS | best对 | best PASS | relative_l2 范围 | 容差 | job |
+|---|---|---:|---:|---:|---:|---|---:|---|
+| L24 r1 (direct check) | c128 | 1 | 1 | 1 | 1 | 2.688e-08–2.688e-08 | 1e-06 | 131398767 |
+| L24 r1 (direct check) | c64 | 1 | 1 | 1 | 1 | 2.601e-06–2.601e-06 | 1e-04 | 131398767 |
+| L24 r2 | c128 | 1 | 1 | 1 | 1 | 2.688e-08–2.688e-08 | 1e-06 | 131404417 |
+| L24 r2 | c64 | 1 | 1 | 1 | 1 | 1.505e-06–1.505e-06 | 1e-04 | 131404417 |
+| L24 r4 core | c128 | 4 | 4 | 1 | 1 | 1.017e-08–2.862e-08 | 1e-06 | 131403971 |
+| L24 r4 core | c64 | 4 | 4 | 1 | 1 | 5.074e-07–1.663e-06 | 1e-04 | 131403971 |
+| L24 raw_laplace | c128 | 2 | 2 | 1 | 1 | 2.849e-09–3.607e-09 | 1e-06 | 131404431 |
+| L24 raw_laplace | c64 | 4 | 4 | 1 | 1 | 4.917e-07–1.153e-06 | 1e-04 | 131404431 |
+| L24 raw_point | c128 | 4 | 4 | 1 | 1 | 1.251e-08–2.934e-08 | 1e-06 | 131404431 |
+| L24 raw_point | c64 | 4 | 4 | 1 | 1 | 5.074e-07–1.663e-06 | 1e-04 | 131404431 |
+| L24 raw_wall | c128 | 4 | 4 | 1 | 1 | 9.346e-09–2.138e-08 | 1e-06 | 131404431 |
+| L24 raw_wall | c64 | 4 | 4 | 1 | 1 | 5.722e-07–1.134e-06 | 1e-04 | 131404431 |
+| L24 stout_laplace | c128 | 2 | 2 | 1 | 1 | 2.707e-08–4.918e-08 | 1e-06 | 131421643 |
+| L24 stout_point | c128 | 4 | 4 | 1 | 1 | 3.376e-07–5.951e-07 | 1e-06 | 131406137 |
+| L24 stout_point | c64 | 4 | 4 | 1 | 1 | 5.053e-05–8.345e-05 | 1e-04 | 131406137 |
+| L24 stout_wall | c128 | 4 | 4 | 1 | 1 | 2.770e-07–7.728e-07 | 1e-06 | 131406137 |
+| L24 stout_wall | c64 | 2 | 2 | 1 | 1 | 4.750e-05–5.072e-05 | 1e-04 | 131406137 |
+| L32 r2 | c128 | 1 | 1 | 1 | 1 | 2.370e-08–2.370e-08 | 1e-06 | 131404417 |
+| L32 r2 | c64 | 1 | 1 | 1 | 1 | 2.007e-06–2.007e-06 | 1e-04 | 131404417 |
+| L32 r4 core | c128 | 4 | 4 | 1 | 1 | 1.235e-08–2.968e-08 | 1e-06 | 131404394 |
+| L32 r4 core | c64 | 4 | 4 | 1 | 1 | 7.154e-07–2.335e-06 | 1e-04 | 131404394 |
+| L32 raw_laplace | c128 | 4 | 4 | 1 | 1 | 9.706e-10–8.691e-09 | 1e-06 | 131415938 |
+| L32 raw_laplace | c64 | 4 | 4 | 1 | 1 | 2.323e-07–8.573e-07 | 1e-04 | 131415938 |
+| L32 raw_point | c128 | 4 | 4 | 1 | 1 | 1.230e-08–2.968e-08 | 1e-06 | 131412024 |
+| L32 raw_point | c64 | 4 | 4 | 1 | 1 | 7.154e-07–2.335e-06 | 1e-04 | 131412024 |
+| L32 raw_wall | c128 | 4 | 4 | 1 | 1 | 1.269e-08–2.304e-08 | 1e-06 | 131413725 |
+| L32 raw_wall | c64 | 4 | 4 | 1 | 1 | 6.274e-07–1.790e-06 | 1e-04 | 131413725 |
+| L32 stout_laplace | c128 | 2 | 2 | 1 | 1 | 7.821e-08–1.078e-07 | 1e-06 | 131407052 |
+| L32 stout_point | c128 | 4 | 4 | 1 | 1 | 5.003e-07–8.232e-07 | 1e-06 | 131407052 |
+| L32 stout_point | c64 | 2 | 1 | 1 | 1 | 7.453e-05–1.628e-04 | 1e-04 | 131407052 |
+| L32 stout_wall | c128 | 4 | 2 | 1 | 1 | 5.813e-07–1.372e-06 | 1e-06 | 131407052 |
+| L32 stout_wall | c64 | 2 | 1 | 1 | 1 | 8.932e-05–1.152e-04 | 1e-04 | 131407052 |
+| L48 (bicg) | c128 | 2 | 2 | 1 | 1 | 6.874e-09–6.878e-09 | 1e-06 | 131420859 |
+| L48 (bicg) | c64 | 1 | 1 | 1 | 1 | 3.075e-06–3.075e-06 | 1e-04 | 131420859 |
+| L48 (mg) | c128 | 1 | 1 | 1 | 1 | 1.761e-08–1.761e-08 | 1e-06 | 131429478 |
+| L48 (mg) | c64 | 1 | 1 | 1 | 1 | 5.123e-07–5.123e-07 | 1e-04 | 131429478 |
+
+- 非 best 诊断 FAIL 行（保留为数据，不替代主验收配对）：
+  - L32 stout_point c64 `mg_best_c64` vs `bicg_c64`：relative_l2 `1.628e-04` > 容差 `1e-04`（非 best 诊断对，job 131407052）
+  - L32 stout_wall c128 `bicg_c128` vs `mg_n6_post8_c128`：relative_l2 `1.015e-06` > 容差 `1e-06`（非 best 诊断对，job 131407052）
+  - L32 stout_wall c128 `mg_best_c128` vs `bicg_c128_mixed`：relative_l2 `1.372e-06` > 容差 `1e-06`（非 best 诊断对，job 131407052）
+  - L32 stout_wall c64 `mg_best_c64` vs `bicg_c64`：relative_l2 `1.152e-04` > 容差 `1e-04`（非 best 诊断对，job 131407052）
+- 严格真残差门未通过/缺失臂（按硬门不进入 26 表、不参与 best 选择）：
+  - L24 raw_laplace 131404431 qcu mg_best_c128 c128 status=FAIL true_res=1.019e-08 converged=False
+  - L24 stout_wall 131406137 qcu bicg_c64 c64 status=PASS true_res=2.061e-06 converged=True
+  - L32 stout_laplace 131407052 qcu bicg_c64 c64 status=PASS true_res=3.025e-05 converged=True
+  - L32 stout_laplace 131407052 quda bicg_c64 c64 status=FAIL true_res=1.335e-06 converged=False
+  - L32 stout_laplace 131407052 qcu mg_best_c64 c64 status=PASS true_res=2.450e-06 converged=True
+  - L32 stout_laplace 131407052 quda mg_n6_post8_c64 c64 status=FAIL true_res=1.305e-06 converged=False
+  - L32 stout_laplace 131407052 qcu mg_best_c128 c128 status=FAIL true_res=1.233e-08 converged=False
+  - L32 stout_point 131407052 qcu bicg_c64 c64 status=PASS true_res=1.489e-06 converged=True
+  - L32 stout_wall 131407052 qcu bicg_c64 c64 status=PASS true_res=1.510e-06 converged=True
+- L48 验证摘要（solution_verify summary）：L48/r8_grid214/solution_verify/bicg/summary.json: 3 对, PASS 3, job 131420859; L48/r8_grid214/solution_verify/mg/summary.json: 2 对, PASS 2, job 131429478
+- 自旋基结论：当前 `solve_case.py`（PyQCU CUDA）与
+  `benchmark_quda_lime_mpi.py`（PyQUDA 0.10.51/pyquda_utils + QUDA 1.1.0）
+  默认输出**同一 spin 基** canonical 解；L24 r1 raw point 实测无变换直接比对
+  c64 `relative_l2=2.601e-6`、c128 `2.688e-8`（norm ratio ≈1）。历史
+  `--spin-transform V` 反而使 rel L2 变为 `0.7118`（c64/c128 相同量级），
+  离线再加旧 V 为 `1.4142`，故当前入口**不得**加 V；旧
+  `skills/pyqcu-testing-pyquda` 的 0.7316/V 结论属于历史路径，已在顶部更正
+  并标注历史章节。
+- 验证中发现的代码修复：QUDA benchmark `--solution-output` 增加 `.npy`
+  canonical 输出（PyQUDA venv 无 h5py）；`pyqcu.tools.tune.TuneCache.save`
+  改 `tempfile.mkstemp` 唯一临时文件（2 节点 8 rank 跨节点 PID 冲突）；
+  orchestrator 接入 `--solution-compare`/`--delete-solutions`/`--grid-xyzt`
+  及 QCU MG batch/fine64 选项。
+
+## 4. 磁盘迁移与作业资源
+
+- 磁盘迁移（2026-12-15）：L48 分组验证首次作业 `131414833` 在 run004 失败；
+  当时 `/public` 用户配额 99%（约余 0.96 GB），L48 c128 解文件约 2 GB/份。
+  已将 33 个旧/部分解文件（约 17.44 GB）迁移到
+  `~/tmp/kunshan-migrated-20261215/`（保留 `MANIFEST.txt`；失败 L48 部分运行
+  目录在 `failed_and_old_partial/` 与 `failed_131420859_mg/`），迁移后 `/public` 余约 19 GB；未删除，
+  仅迁移。重提 L48 作业 `131420859`（bicg 组 3/3 PASS 后因 mg 组 tune save
+  并发 race 取消，改以 `L48_GROUPS=mg` 重提 `131429478`，mg 组 2/2 PASS），
+  并补跑 L24 stout_laplace 缺失的 QUDA MG c128 臂 `131421643`（2/2 PASS）。
+- sacct 台账（2026-12-14..15，TSV `data/tmp/kunshan-bench/sacct_20261214_20261215.tsv`）：
+  共 68 行，总 CPU·h 约 215.5（含预研/取消/失败/重试，不等同
+  有效测量成本）；最长单作业 Elapsed=01:08:07；同队列最大并发作业数 ≤4
+  （实际 ≤3），均满足单作业 ≤8 tasks/≤4 cpus/≤2h（L48 例外 ≤16 tasks/≤4 nodes）。
+- 解向量验证作业清单：
+  - `131403411` kunshan-sol-verify CANCELLED by 31874 elapsed=00:00:17 cpus=16 nodes=1
+  - `131403971` kunshan-sol-verify COMPLETED elapsed=00:10:08 cpus=16 nodes=1
+  - `131404394` kunshan-sol-verify COMPLETED elapsed=00:12:34 cpus=16 nodes=1
+  - `131404417` kunshan-sol-verify COMPLETED elapsed=00:11:15 cpus=16 nodes=1
+  - `131404431` kunshan-sol-verify COMPLETED elapsed=00:24:23 cpus=16 nodes=1
+  - `131406137` kunshan-sol-verify COMPLETED elapsed=00:31:37 cpus=16 nodes=1
+  - `131407042` kunshan-sol-verify CANCELLED by 31874 elapsed=00:00:00 cpus=16 nodes=1
+  - `131407052` kunshan-sol-verify COMPLETED elapsed=01:07:17 cpus=16 nodes=1
+  - `131410501` kunshan-sol-verify-l48 CANCELLED by 31874 elapsed=00:21:01 cpus=32 nodes=2
+  - `131412024` kunshan-sol-verify COMPLETED elapsed=00:11:18 cpus=16 nodes=1
+  - `131413725` kunshan-sol-verify COMPLETED elapsed=00:14:11 cpus=16 nodes=1
+  - `131414833` kunshan-sol-verify-l48 FAILED elapsed=00:09:36 cpus=32 nodes=2
+  - `131415938` kunshan-sol-verify COMPLETED elapsed=00:14:10 cpus=16 nodes=1
+  - `131420859` kunshan-sol-verify-l48 CANCELLED by 31874 elapsed=00:36:39 cpus=32 nodes=2
+  - `131421643` kunshan-sol-verify COMPLETED elapsed=00:03:31 cpus=16 nodes=1
+  - `131429478` kunshan-sol-verify-l48 COMPLETED elapsed=00:19:34 cpus=32 nodes=2
+
+## 5. 交付物与同步
+
+- 任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
+  工作簿：`docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 sheets，含
+  `26_SolutionComparison`、`27_SpinBasisDiagnostic`、`23_JobLedger`）；
+  本文件：`logs/kunshan-v20261215.txt`。
+- 脚本/代码：`refer/huzc/{bench_pyqcu_pyquda.py,compare_solutions.py,make_measurements_workbook.py,run_kunshan_solution_verify.sh,run_kunshan_solution_verify_l48.sh,run_kunshan_solution_check.sh}`；
+  `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`（`.npy` 解输出）；
+  `pyqcu/tools/tune.py` + `pyqcu/testing/simple/mpi/worker.py`（唯一临时文件 +
+  rank0-only save + retry fallback）；`run_kunshan_solution_verify.sh`
+  支持 `CELLS`/`QCONFIG`/`DCONFIG` 定向补跑。
+- 文档/技能同步：`docs/AGENTS.md`、`skills/pyqcu-docs/references/{extracted-guidance,project-docs-map}.md`、
+  `skills/pyqcu-env-kunshan/{SKILL.md,AGENTS.md,references/kunshan-benchmark-baseline.md}`、
+  `skills/pyqcu-testing-pyquda/{SKILL.md,AGENTS.md}`、`refer/huzc/README.md`。
+- 验证：`git diff --check`、form audit、docs/skills audit、large-file gate、表列数/
+  一致性检查、py_compile 与 `bash -n`（见最终日志与提交）。
+
+## 6. 遗留限制
+
+- L48 只测 raw×point；未测 L48 stout/wall/laplace 与 L48 ABBA；L48 c128 PyQCU MG
+  不含 `PYQCU_MG_FINE64=1`；L48 grid [1,1,1,8] 首轮 QUDA 5 档 exit 1 的具体原因
+  未直接取证。
+- L24 raw_laplace 的 QCU `mg_best_c128` 验证重跑时严格门 FAIL（真残差
+  1.019e-8，converged=False）；L24 stout_laplace 原作业 `131406137` 的 c64
+  严格门失败、QUDA MG c128 因 srun allocation socket timeout 缺报，已用
+  `131421643` 定向补跑 c128 臂；原 summary 归档
+  `summary_131406137_original.json`。
+- L32 stout_point/wall 存在 4 个非 best 诊断对 relative_l2 略超阈值
+  （1.015e-6–1.628e-4，stout 近奇异）；所有 best 对通过。
+- L24/L32 早期 raw 格部分 `end_to_end` 为 resume 复用 `—`；resume 重跑样本
+  有 ~2–10% 波动；L48/L32 解文件已按需迁移或删除（workbook 保留 hashes/
+  report 路径）；所有 4/8-rank 数字依赖 `srun_mpi_wrapper.sh` 逐 task 绑定。
+
+## 7. 监控器任务书（2026-12-15 更新）
+
+- 说明：此前用户已明确要求关闭 60 s 永久监控器；当前无活动监控器。
+  若重新布防，使用以下更新后的任务书（默认 60 s 轮询，用户明确说停才停止，
+  每次 30 min 到期后立即续期）。
+- 监控目标：昆山 PyQCU vs PyQUDA/QUDA 验收收尾与文档/日志/skills 持续同步。
+- 检查项：
+  1. `squeue -u $USER` 是否为空（不能有残留作业）；
+  2. `/public` 配额/`du -sh data/tmp/kunshan-bench` 余量，必要迁移旧解文件到
+     `~/tmp/kunshan-migrated-20261215/`（仅迁移、保留 MANIFEST，不删除）；
+  3. 任务书 `docs/kunshan_pyquda_pyqucu_benchmark.md`（§6.7 解向量表、
+     §7 结论）与工作簿 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
+     （28 sheets）及 `logs/kunshan-v20261215.txt` 保持同步；
+  4. 新作业/新报告是否已写入 `refer/huzc/`、`skills/pyqcu-env-kunshan/`、
+     `skills/pyqcu-testing-pyquda/`、`refer/huzc/README.md` 并完成验证。
+- 任务文本：继续推进，同时整理并完善并更新任务书（`logs/kunshan-v20261215.txt`
+  与 `docs/kunshan_pyquda_pyqucu_benchmark.md`）以及所有此次相关的文档与日志与
+  代码注释与 skills。

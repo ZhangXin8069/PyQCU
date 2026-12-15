@@ -2074,3 +2074,20 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 生成 26 工作表实测数据工作簿（203 run 行、330 tune 候选、35 setup 分项、50 sacct 台账），同步任务书/文档索引/技能与代码注释
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-15 20:15:16 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能与解向量级验收（canonical 解逐点比对、自旋基更正、磁盘迁移、文档/技能/日志同步）
+- 日志文件: logs/v2026121520.txt
+- 文件大小: 11287 bytes
+- 触发原因: 任务完成
+- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 分组完成；磁盘迁移 17.4 GB 至 ~/tmp；任务书/工作簿 28 表/skills/日志同步
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## kunshan-pyquda-pyqcu-benchmark - taskbook - 2026-12-15 20:15:16 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 当日任务书与监控器任务书快照（含解向量验收、自旋基、MG 结论、磁盘迁移、作业资源）
+- 日志文件: logs/kunshan-v20261215.txt
+- 文件大小: 16409 bytes
+- 触发原因: 任务书与监控器任务书更新
+- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 完成；17.4 GB 迁移 ~/tmp（保留 MANIFEST）；监控器已关闭，重新布防用更新任务书
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete

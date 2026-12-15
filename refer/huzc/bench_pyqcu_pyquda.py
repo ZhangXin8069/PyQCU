@@ -39,6 +39,15 @@ and independent ``true_residual <= 1.05 * tol``.  The QCU report's
 All measured JSON artifacts are aggregated (without hand-typed values) by
 ``refer/huzc/make_measurements_workbook.py`` into
 ``docs/kunshan_pyquda_pyqucu_measurements-xlsx.md``.
+
+Solution-level acceptance: pass ``--solution-compare`` to save canonical
+solutions on both sides (QUDA writes .npy because the PyQUDA venv has no h5py)
+and run ``refer/huzc/compare_solutions.py`` on every passing qcu/quda pair in
+the same (ranks,dtype) group.  The default relative-L2 solution thresholds are
+1e-4 (c64) and 1e-6 (c128).  The current PyQUDA/QUDA entrypoint writes the
+canonical solution in the same spin basis as PyQCU; do NOT add the historical
+--spin-transform V to benchmark_quda_lime_mpi.py on this path (tested L24 raw
+point: no transform c64 2.60e-6 / c128 2.69e-8; with V 0.712).
 """
 
 from __future__ import annotations
@@ -531,6 +540,12 @@ def _qcu_command(
     if args.qcu_source_direct:
         direct_flags.append("--source-direct")
     extra = [str(item) for item in config["extra"]]
+    if config_name.startswith("mg_"):
+        batch = (getattr(args, "qcu_mg_build_batch_size_c64", None)
+                 if config["dtype"] == "c64"
+                 else getattr(args, "qcu_mg_build_batch_size_c128", None))
+        if batch is not None:
+            extra.extend(["--build-batch-size", str(int(batch))])
     if (getattr(args, "stout_applied", False)):
         extra.extend(["--stout-nstep", "1", "--stout-rho", "0.125",
                       "--stout-dir-ignore", "4", "--stout-already-applied"])
@@ -600,6 +615,11 @@ def _quda_command(
 ) -> tuple[list[str], dict[str, Any]]:
     config = QUDA_CONFIGS[config_name]
     report = run_dir / "report.json"
+    # The Kunshan PyQUDA venv has no h5py, so QUDA writes canonical .npy
+    # solutions; compare_solutions.py reads both .npy and PyQCU HDF5.
+    solution_output = (
+        None if getattr(args, "no_solution_output", False)
+        else run_dir / "solution.npy")
     command = [
         str(args.mpirun), "-np", str(ranks), "--oversubscribe",
         "--bind-to", "none",
@@ -618,6 +638,8 @@ def _quda_command(
         "--warmups", str(args.warmup),
         "--repeats", str(args.repeat),
         "--report", str(report),
+        *(["--solution-output", str(solution_output)]
+          if solution_output is not None else []),
         *(["--stout-steps", "1", "--stout-rho", "0.125",
            "--stout-dir-ignore", "4", "--stout-already-applied"]
           if getattr(args, "stout_applied", False) else []),
@@ -632,6 +654,8 @@ def _quda_command(
         "ranks": ranks,
         "grid": list(grid),
         "report": report,
+        "solution_output": (str(solution_output)
+                            if solution_output is not None else None),
         "stout_applied": bool(getattr(args, "stout_applied", False)),
     }
     return command, metadata
@@ -1075,6 +1099,26 @@ def _write_markdown(summary: Mapping[str, Any], path: Path) -> None:
             f"{_format_seconds(run.get('process', {}).get('end_to_end_seconds'))} | "
             f"{parsed.get('status', 'MISSING')}"
             f"{'' if parsed.get('pass') else ' (gate FAIL)'} |")
+    solution_cmp = summary.get("solution_compare")
+    if solution_cmp:
+        lines += ["", "## Solution vector comparison", "",
+                  f"- pair mode: `{solution_cmp.get('pair_mode')}`; "
+                  f"gate pass: `{solution_cmp.get('pass')}`; "
+                  f"tolerance: `{solution_cmp.get('tolerance_by_dtype')}`", "",
+                  "| ranks | dtype | qcu config | quda config | rel L2 | rel max | "
+                  "norm ratio | tol | pass | note |",
+                  "|---:|---|---|---|---:|---:|---:|---:|---|---|"]
+        for item in solution_cmp.get("comparisons", []):
+            metrics = item.get("metrics") or {}
+            lines.append(
+                f"| {item.get('ranks')} | {item.get('dtype')} | "
+                f"`{item.get('qcu_config')}` | `{item.get('quda_config')}` | "
+                f"{metrics.get('relative_l2', '—')} | "
+                f"{metrics.get('relative_max_abs', '—')} | "
+                f"{metrics.get('norm_ratio_qcu_over_quda', '—')} | "
+                f"{item.get('solution_tolerance')} | {item.get('pass')} | "
+                f"{item.get('error', '') or ''} |")
+        lines.append("")
     lines += ["", "## Best passing configuration per side", ""]
     for group in ("c64", "c128"):
         lines.append(f"### {group}")
@@ -1117,6 +1161,131 @@ def _write_markdown(summary: Mapping[str, Any], path: Path) -> None:
         "",
     ]
     path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _compare_solutions(args: argparse.Namespace,
+                       runs: Sequence[Mapping[str, Any]],
+                       out_dir: Path) -> dict[str, Any]:
+    """Compare passing PyQCU/QUDA solution fields pairwise (same ranks/dtype)."""
+    cmp_dir = out_dir / "solution_compare"
+    cmp_dir.mkdir(parents=True, exist_ok=True)
+    groups: dict[tuple[int, str, float], list[Mapping[str, Any]]] = {}
+    for run in runs:
+        parsed = run.get("parsed") or {}
+        if not parsed.get("pass"):
+            continue
+        key = (int(run["ranks"]), str(run["dtype"]), float(run["tol"]))
+        groups.setdefault(key, []).append(run)
+    comparisons: list[dict[str, Any]] = []
+    unpaired: list[dict[str, Any]] = []
+    for (ranks, dtype, tol), members in sorted(groups.items()):
+        buckets: dict[str, dict[str, Mapping[str, Any]]] = {"qcu": {}, "quda": {}}
+        for run in members:
+            side = str(run["side"])
+            if side not in buckets:
+                continue
+            cfg = str(run["config"])
+            bucket = buckets[side]
+            current = bucket.get(cfg)
+            if current is None:
+                bucket[cfg] = run
+                continue
+            med_new = _number((run.get("parsed") or {}).get("solve_median_seconds"))
+            med_old = _number((current.get("parsed") or {}).get("solve_median_seconds"))
+            if med_new is not None and (med_old is None or med_new < med_old):
+                bucket[cfg] = run
+        if not buckets["qcu"] or not buckets["quda"]:
+            unpaired.append({"ranks": ranks, "dtype": dtype, "tol": tol,
+                             "qcu_configs": sorted(buckets["qcu"]),
+                             "quda_configs": sorted(buckets["quda"]),
+                             "note": "only one side has a passing strict-gate run"})
+            continue
+
+        def select(bucket: dict[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+            if args.solution_pair_mode == "all":
+                return bucket
+            def rank_key(item: tuple[str, Mapping[str, Any]]) -> tuple[float, str]:
+                med = _number((item[1].get("parsed") or {}).get("solve_median_seconds"))
+                return (med if med is not None else float("inf"), item[0])
+            best_cfg, best_run = min(bucket.items(), key=rank_key)
+            return {best_cfg: best_run}
+
+        qcu_selected = select(buckets["qcu"])
+        quda_selected = select(buckets["quda"])
+        for qcfg, qrun in sorted(qcu_selected.items()):
+            for dcfg, drun in sorted(quda_selected.items()):
+                qpath = qrun.get("solution_file")
+                dpath = drun.get("solution_file")
+                sol_tol = float(args.solution_tol_c64 if dtype == "c64"
+                                else args.solution_tol_c128)
+                report = cmp_dir / f"r{ranks}_{dtype}_{qcfg}_vs_{dcfg}.json"
+                item: dict[str, Any] = {
+                    "ranks": ranks, "dtype": dtype, "tol": tol,
+                    "solution_tolerance": sol_tol,
+                    "qcu_config": qcfg, "quda_config": dcfg,
+                    "qcu_run_index": qrun.get("index"),
+                    "quda_run_index": drun.get("index"),
+                    "qcu_solution": qpath, "quda_solution": dpath,
+                    "report": str(report),
+                    "metrics": None, "pass": False,
+                }
+                if not qpath or not Path(str(qpath)).is_file() or \
+                        not dpath or not Path(str(dpath)).is_file():
+                    item["error"] = "missing solution file for one side"
+                    comparisons.append(item)
+                    continue
+                command = [
+                    str(args.pyqcu_python), "-B",
+                    str(REPO / "refer/huzc/compare_solutions.py"),
+                    "--qcu", str(qpath), "--quda", str(dpath),
+                    "--out", str(report),
+                    "--label", f"r{ranks} {dtype} {qcfg} vs {dcfg}",
+                ]
+                try:
+                    completed = subprocess.run(
+                        command, capture_output=True, text=True,
+                        timeout=args.timeout, check=False)
+                    if completed.returncode != 0:
+                        raise RuntimeError(
+                            (completed.stderr or completed.stdout)[-500:])
+                    payload = json.loads(report.read_text(encoding="utf-8"))
+                    metrics = payload.get("metrics") or {}
+                    rel_l2 = _number(metrics.get("relative_l2"))
+                    item["metrics"] = metrics
+                    item["qcu_solution_sha256"] = (payload.get("qcu") or {}).get("sha256")
+                    item["quda_solution_sha256"] = (payload.get("quda") or {}).get("sha256")
+                    item["pass"] = bool(rel_l2 is not None and rel_l2 <= sol_tol)
+                    if not item["pass"]:
+                        item["error"] = (
+                            f"relative_l2={rel_l2} exceeds {sol_tol}")
+                except Exception as exc:  # noqa: BLE001
+                    item["error"] = f"{type(exc).__name__}: {exc}"
+                comparisons.append(item)
+    deleted: list[str] = []
+    if args.delete_solutions:
+        paths = {str(run.get("solution_file")) for run in runs
+                 if run.get("solution_file")}
+        for path in sorted(paths):
+            p = Path(path)
+            if p.is_file():
+                try:
+                    p.unlink()
+                    deleted.append(path)
+                except OSError:
+                    pass
+    passed = bool(comparisons) and all(item["pass"] for item in comparisons)
+    return {
+        "enabled": True,
+        "pass": passed,
+        "pair_mode": args.solution_pair_mode,
+        "tolerance_by_dtype": {
+            "c64": float(args.solution_tol_c64),
+            "c128": float(args.solution_tol_c128),
+        },
+        "comparisons": comparisons,
+        "unpaired_groups": unpaired,
+        "deleted_solutions": deleted,
+    }
 
 
 def _select_best(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -1238,6 +1407,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--grid-mode", choices=("t", "x"), default="t",
                         help="process-grid orientation; t-only is the measured "
                              "fastest PyQCU split on L24x64")
+    parser.add_argument("--grid-xyzt", nargs=4, type=int, default=None,
+                        help="explicit process grid [x,y,z,t] (e.g. 2 1 1 4 for "
+                             "L48 best-MG verification); overrides --grid-mode")
+    parser.add_argument("--qcu-mg-build-batch-size-c64", type=int, default=None,
+                        help="pass --build-batch-size for PyQCU c64 MG configs")
+    parser.add_argument("--qcu-mg-build-batch-size-c128", type=int, default=None,
+                        help="pass --build-batch-size for PyQCU c128 MG configs")
+    parser.add_argument("--qcu-mg-fine64", choices=("default", "on", "off"),
+                        default="default",
+                        help="override PYQCU_MG_FINE64 for PyQCU MG configs")
     parser.add_argument("--qcu-gauge-direct", action="store_true",
                         help="PyQCU reads rank-local LIME slabs (required for "
                              "L48: a full read per rank is 5.7 GB)")
@@ -1251,8 +1430,28 @@ def main(argv: Sequence[str] | None = None) -> int:
              "on both sides without re-smearing")
     parser.add_argument(
         "--no-solution-output", action="store_true",
-        help="omit --output for PyQCU runs (uses the shared case work-dir "
-             "solution instead of writing one solution per matrix cell)")
+        help="omit --output for PyQCU runs and --solution-output for QUDA "
+             "(uses the shared case work-dir solution instead of writing one "
+             "solution per matrix cell)")
+    parser.add_argument(
+        "--solution-compare", action="store_true",
+        help="after the runs, compare each passing PyQCU/QUDA solution pair "
+             "element by element (refer/huzc/compare_solutions.py) and make "
+             "the summary fail if any pair misses the solution tolerance")
+    parser.add_argument(
+        "--solution-tol-c64", type=float, default=1.0e-4,
+        help="relative L2 solution-difference threshold for c64 (default 1e-4)")
+    parser.add_argument(
+        "--solution-tol-c128", type=float, default=1.0e-6,
+        help="relative L2 solution-difference threshold for c128 (default 1e-6)")
+    parser.add_argument(
+        "--solution-pair-mode", choices=("all", "best"), default="all",
+        help="compare all passing qcu/quda config combinations or only the "
+             "fastest passing pair per dtype/rank group")
+    parser.add_argument(
+        "--delete-solutions", action="store_true",
+        help="delete per-run solution files after solution comparison "
+             "(comparison JSON remains under <out-dir>/solution_compare/)")
     parser.add_argument("--mode", choices=("sweep", "abba"), default="sweep")
     parser.add_argument("--cycles", type=int, default=2,
                         help="ABBA cycles when --mode abba")
@@ -1293,6 +1492,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"{label} not found: {path}")
     if args.repeat < 1 or args.warmup < 0:
         parser.error("--repeat must be positive and --warmup nonnegative")
+    if args.solution_compare and args.no_solution_output:
+        parser.error("--solution-compare requires solution output; do not pass "
+                     "--no-solution-output")
     if args.t_boundary not in (1, -1):
         parser.error("--t-boundary must be +1 or -1")
     out_dir = Path(args.out_dir).expanduser().resolve()
@@ -1331,9 +1533,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "runs": [],
     }
 
+    if args.grid_xyzt is not None and math.prod(args.grid_xyzt) not in args.ranks:
+        parser.error(f"--grid-xyzt {args.grid_xyzt} does not match --ranks {args.ranks}")
     run_index = 0
     for ranks in args.ranks:
-        grid = _grid_for(int(ranks), args.lat, args.grid_mode)
+        grid = (list(args.grid_xyzt) if args.grid_xyzt is not None
+                else _grid_for(int(ranks), args.lat, args.grid_mode))
         for side, config_name in plan:
             run_index += 1
             run_dir = out_dir / f"{run_index:03d}-r{ranks}-{side}-{config_name}"
@@ -1351,6 +1556,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             # PYQCU_CLOVER_BISTABCG_MIXED=1) are applied only to this child.
             env.update({str(key): str(value)
                         for key, value in config_env.items()})
+            if (side == "qcu" and config_name.startswith("mg_")
+                    and getattr(args, "qcu_mg_fine64", "default") != "default"):
+                if args.qcu_mg_fine64 == "off":
+                    env.pop("PYQCU_MG_FINE64", None)
+                else:
+                    env["PYQCU_MG_FINE64"] = "1"
             metadata["env"] = dict(config_env)
             print(
                 f"[{run_index:03d}] r{ranks} {side} {config_name} "
@@ -1418,6 +1629,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                             "process": cached_process,
                             "parsed": cached_parsed,
                         }
+                        cached_solution = (metadata.get("output")
+                                           or metadata.get("solution_output"))
+                        if cached_solution and Path(str(cached_solution)).is_file():
+                            record["solution_file"] = str(cached_solution)
                         summary["runs"].append(record)
                         print(
                             f"    -> {cached_parsed.get('status')} (resumed) "
@@ -1454,6 +1669,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "process": process,
                 "parsed": parsed,
             }
+            solution_file = (metadata.get("output")
+                             or metadata.get("solution_output"))
+            if solution_file and Path(str(solution_file)).is_file():
+                record["solution_file"] = str(solution_file)
             summary["runs"].append(record)
             print(
                 f"    -> {parsed.get('status')} "
@@ -1462,6 +1681,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"end_to_end={_format_seconds(process['end_to_end_seconds'])}",
                 flush=True)
 
+    if args.solution_compare:
+        summary["solution_compare"] = _compare_solutions(
+            args, summary["runs"], out_dir)
     summary["best"] = _select_best(summary["runs"])
     summary_path = out_dir / "summary.json"
     markdown_path = out_dir / "summary.md"
@@ -1477,6 +1699,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if failed:
         print(f"{len(failed)}/{len(summary['runs'])} run(s) did not pass the "
               "gate; see summary.json", file=sys.stderr)
+        return 1
+    if args.solution_compare and not summary.get("solution_compare", {}).get("pass"):
+        print("solution comparison failed or produced no pairs; see "
+              "summary.json solution_compare", file=sys.stderr)
         return 1
     return 0
 

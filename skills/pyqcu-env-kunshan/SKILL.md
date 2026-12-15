@@ -330,9 +330,17 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 - PyQCU 构建与运行：本页「构建 PyQCU DCU 后端」
 - 跨后端性能对照：`refer/huzc/bench_pyqcu_pyquda.py` 与
   `docs/kunshan_pyquda_pyqucu_benchmark.md`
-- 全量实测数据工作簿（26 sheets，JSON 自动生成）：
+- 全量实测数据工作簿（28 sheets，含解向量比对表；JSON 自动生成）：
   `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
   （生成脚本 `refer/huzc/make_measurements_workbook.py`）
+- 解向量级验收与 spin 基事实：`refer/huzc/compare_solutions.py`、
+  `run_kunshan_solution_verify.sh` / `_l48.sh`；当前 `solve_case.py` 与
+  `benchmark_quda_lime_mpi.py`（PyQUDA 0.10.51/pyquda_utils）默认输出同基
+  canonical `[spin,color,x,y,z,t]` 解，**不要**加历史 `--spin-transform V`
+  （L24 r1 raw point 实测直接解差 c64 `2.60e-6`、c128 `2.69e-8`；加 V 反变
+  `0.712`）；工作簿 `26_SolutionComparison` 记录全部验证对。
+- 2026-12-15 当日任务书与监控器任务书快照：`logs/kunshan-v20261215.txt`
+  （含解向量验收汇总、磁盘迁移与最终资源台账）。
 
 ## 实测基线（本任务实测，持续更新）
 

@@ -1053,8 +1053,13 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
             seconds, _ = solve_once()
             return {"solve_seconds": seconds}
 
+        # Every MPI rank runs the same collective tuning search, but only
+        # rank 0 writes the shared cache: concurrent os.replace onto
+        # tune.json from 8 ranks/2 nodes on ParaStor raised
+        # FileExistsError/FileNotFoundError (L48 job 131420859, 2026-12-15).
         tune_cache = _tune.TuneCache(
-            getattr(args, "tune_cache", None) or _tune.default_cache_path())
+            getattr(args, "tune_cache", None) or _tune.default_cache_path(),
+            save_enabled=(rank == 0))
         tune_result = _tune.search(
             tune_key, tune_candidates, _measure_candidate,
             repeat=int(getattr(args, "tune_repeat", 1)),

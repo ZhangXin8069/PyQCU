@@ -1290,11 +1290,34 @@ INCIDENT_ROWS = [
     dict(id="I22", area="L32 matrix resume", symptom="raw_laplace [005] orthogonalize status 1 and hang; earlier resume job exited in 2 s", evidence="jobs 131333166, 131333742, 131336077", root_cause="131333166 exited before starting (ExitCode 0:53 output timing, cause not verified); 131333742 status 1 in build_coarse_assets orthogonalize likely related to batch/Clover/LIME memory fixes; diagnostic stderr added", fix="QUDA resume identity fields fixed; batch/Clover/LIME fixes; resubmitted 131336077 which completed all 6 L32 matrix cells", status="resolved"),
     dict(id="I23", area="L48 first-round QUDA", symptom="all 5 QUDA arms exited 1 in grid [1,1,1,8] first round", evidence="job 131330190; task book §6.6", root_cause="stdout was not saved; direct cause unverified in first round", fix="grid [2,1,1,4] rerun 131334604 with per-config logs in L48/r8_grid214/logs/; all 5 QUDA arms PASS", status="workaround"),
     dict(id="I24", area="stout matrix", symptom="stout c64 BiCGStab slow/max-iter and strict gate failures; PyQCU c128 MG fails gate on stout_laplace", evidence="L24/L32 stout matrix summaries; jobs 131324513, 131333164, 131329790, 131336077", root_cause="physical near-singularity of stout 1x0.125 at mass=-0.277 (both sides similar iteration growth); strict residual gate exposes unconverged/max-iter cases", fix="kept all rows with gate_pass=FAIL; no silent pass; reported best strict-pass arm per cell; no protocol change", status="documented"),
+    dict(id="I25", area="solution output", symptom="QUDA solution comparison test failed at solution write: ModuleNotFoundError h5py", evidence="jobs 131397323 / 131398767; PyQUDA venv no h5py", root_cause="benchmark_quda_lime_mpi.py --solution-output always imported h5py; PyQUDA read-only venv lacks h5py", fix="added .npy canonical solution-output branch (same [spin,color,x,y,z,t] layout); compare_solutions.py reads .npy and HDF5; PyQCU venv has h5py", status="resolved"),
+    dict(id="I26", area="tune cache", symptom="L48 8-rank solution verification job 131410501 hung at run 005 qcu mg_best_c64 with FileNotFoundError tune.json.tmp.<pid>", evidence="job 131410501; L48/r8_grid214/solution_verify/005-r8-qcu-mg_best_c64/stderr.txt", root_cause="TuneCache.save used temp file name ...tmp.<pid>; across 2 nodes ranks can share PID and collide on os.replace; old job partial data remains under solution_verify/ root", fix="use tempfile.mkstemp unique temp file in TuneCache.save; resubmitted split L48 verification job 131414833 (bicg/mg groups)", status="resolved"),
+    dict(id="I27", area="solution basis", symptom="historical pyqcu-testing-pyquda notes claimed QUDA/PyQCU spin basis differ and require V", evidence="2026-12-15 L24 r1 direct comparison compare_c64_raw.json / compare_c128_raw.json; compare_c64_V.json", root_cause="old notes came from a historical PyQUDA/PyQCU comparison path/version; current benchmark_quda_lime_mpi.py (PyQUDA 0.10.51/pyquda_utils + QUDA 1.1.0) canonical output matches PyQCU basis", fix="do not pass --spin-transform V on current path; compare_solutions.py direct compare; skill pyqcu-testing-pyquda updated with 2026-12-15 correction; V diagnostic only", status="resolved"),
+    dict(id="I28", area="disk quota", symptom="L48 r8 solution verification job 131414833 FAILED at run004; /public user quota reached 99% (~0.96 GB free)", evidence="jobs 131414833 / 131420859; data/tmp/kunshan-bench/L48/r8_grid214/solution_verify", root_cause="L48 canonical solution is ~1-2 GB per arm; old performance solution.h5 files and partial L48 solution files filled the 50 GB user quota; run004 could not write its 2 GB solution.npy", fix="migrated 17.4 GB old/partial solution files to ~/tmp/kunshan-migrated-20261215 (MANIFEST.txt; moved not deleted); moved failed partial L48 outputs out of active dir; resubmitted split L48 job 131420859 with >=19 GB free", status="resolved"),
+    dict(id="I29", area="tune cache concurrent rename", symptom="L48 split verification job 131420859: bicg group completed 3/3 PASS, but mg run001 qcu mg_best_c64 crashed at TuneCache.save with FileExistsError/FileNotFoundError on os.replace(tune.json.tmp.*, tune.json); job hung until cancelled", evidence="job 131420859; L48/r8_grid214/solution_verify/mg/001-r8-qcu-mg_best_c64/stderr.txt (3 rank tracebacks); migrated to ~/tmp/kunshan-migrated-20261215/L48/r8_grid214/failed_131420859_mg/", root_cause="all 8 MPI ranks call TuneCache.save concurrently onto the same shared tune.json on ParaStor; unique mkstemp temp names alone do not prevent concurrent os.replace races on that filesystem", fix="worker creates TuneCache(save_enabled=(rank==0)); TuneCache.save gates non-writers and retries os.replace with direct-write fallback; cancelled hung job, archived failed mg dir, resubmitted L48_GROUPS=mg job 131429478 (bicg summary kept)", status="resolved")
 ]
 
 
 # --- Job ledger (sacct saved TSV + task-book purpose mapping) -------------
 JOB_PURPOSE = {
+    "131397323": ("L24 1-rank 解向量/自旋基诊断首轮（QUDA venv 无 h5py，HDF5 解输出失败）", "失败（修复 .npy 输出后重提 131398767）"),
+    "131398767": ("L24 1-rank 解向量与自旋基诊断（PyQCU vs QUDA raw / --spin-transform V）", "完成；raw c64 2.601e-6 / c128 2.688e-8；V 0.712/1.414 失配"),
+    "131403411": ("L24 r4 core 解向量验收（首次提交）", "CANCELLED；缩短时限重提 131403971"),
+    "131403971": ("L24 r4 core 解向量验收", "完成；8/8 comparisons PASS（c64 5.07e-7–1.66e-6，c128 1.02e-8–2.86e-8）"),
+    "131404394": ("L32 r4 core 解向量验收", "完成；8/8 comparisons PASS（c64 7.15e-7–2.33e-6，c128 1.23e-8–2.97e-8）"),
+    "131404417": ("L24/L32 r2 解向量验收", "完成；4/4 comparisons PASS"),
+    "131404431": ("L24 r4 raw 矩阵（3 格）解向量验收", "完成；22 对比 PASS（raw_laplace qcu mg c128 re-tune strict gate FAIL）"),
+    "131406137": ("L24 r4 stout 矩阵（3 格）解向量验收", "完成；stout_point 8/8、wall 6/6、laplace 1/1 对比 PASS；run8 srun allocation socket timeout 致 quda mg c128 缺报"),
+    "131407042": ("L32 r4 raw 矩阵（3 格）解向量验收（首次）", "CANCELLED；改为单格重提 131412024"),
+    "131407052": ("L32 r4 stout 矩阵（3 格）解向量验收", "完成；3 格共 14 个候选对比（10 PASS），全部 best 对 PASS；4 个非 best 诊断对超阈（stout 近奇异 c64/c128）"),
+    "131410501": ("L48 r8 grid214 解向量验收（旧脚本单调用全部 9 档）", "取消（tune cache PID race 修复后重提 131414833）"),
+    "131412024": ("L32 r4 raw_point 单格解向量验收", "完成；8/8 comparisons PASS"),
+    "131413725": ("L32 r4 raw_wall 单格解向量验收", "完成；8/8 对比 PASS（c64 6.27e-7–1.79e-6，c128 1.27e-8–2.30e-8）"),
+    "131414833": ("L48 r8 grid214 解向量验收（bicg/mg 分组，首次）", "FAILED（run004 exit 1；当时 /public 仅剩约 1 GB，解文件 2 GB 写出受限；旧/部分解已迁移 ~/tmp，重提 131420859）"),
+    "131420859": ("L48 r8 grid214 解向量验收（bicg/mg 分组，重提）", "CANCELLED；bicg 组 3/3 PASS 完成，mg run001 触发 tune save 并发 race；修复后以 131429478 只重提 mg 组"),
+    "131421643": ("L24 stout_laplace c128 定向补跑（补齐 QUDA MG c128 臂）", "完成；2/2 对比 PASS（2.707e-8–4.918e-8，best 对 qcu bicg_c128 vs quda mg_n6_post8_c128 PASS）"),
+    "131429478": ("L48 r8 grid214 解向量验收（仅 mg 组，重提）", "完成；mg 组 2/2 对比 PASS（c64 5.123e-7，c128 1.761e-8；best 对 PASS）"),
+    "131415938": ("L32 r4 raw_laplace 单格解向量验收", "完成；8/8 对比 PASS（c64 2.32e-7–8.57e-7，c128 9.71e-10–8.69e-9）"),
     "131284860": ("早期 PyQUDA 环境冒烟（job_name=pyquda_smoke；不在本次对照表）", "预研"),
     "131285572": ("早期 PyQUDA tune（job_name=pyquda_tune；不在本次对照表）", "预研"),
     "131286055": ("早期 PyQUDA tune kernel（job_name=pyquda_tune_kernel）", "预研"),
@@ -1423,6 +1446,167 @@ SOURCE_ROWS.append(dict(
 SOURCE_COLS = ["path", "category", "sheet", "rows", "note"]
 
 
+SOLUTION_COLS = [
+    "case", "lattice", "ranks", "dtype", "tol", "qcu_config", "quda_config",
+    "qcu_iterations", "qcu_true_residual", "quda_iterations",
+    "quda_true_residual", "relative_l2", "relative_max_abs",
+    "norm_ratio_qcu_over_quda", "cosine", "solution_tolerance", "gate_pass",
+    "is_best_pair", "qcu_solution_sha256", "quda_solution_sha256", "job_id",
+    "report_file", "note",
+]
+SOLUTION_ROWS: list[dict[str, Any]] = []
+DIAG_COLS = [
+    "case", "dtype", "variant", "relative_l2", "relative_max_abs",
+    "norm_ratio_qcu_over_quda", "cosine", "transform_applied", "note",
+    "report_file",
+]
+DIAG_ROWS: list[dict[str, Any]] = []
+
+
+def _report_iters_res(report_path: str) -> tuple[Any, Any]:
+    try:
+        r = load_rel(report_path)
+    except Exception:
+        return None, None
+    if r.get("schema_version") == "pyqcu.quda-lime-mpi.v1":
+        samples = (((r.get("phases") or {}).get("steady") or {})
+                   .get("samples") or [])
+        last = samples[-1] if samples else {}
+        values = last.get("iterations_by_rank") or []
+        iterations = max(int(v) for v in values) if values else None
+        return iterations, last.get("true_res_max")
+    return r.get("iterations"), r.get("final_true_residual")
+
+
+def _solution_case_label(path_rel: str) -> str:
+    parts = Path(path_rel).parts
+    lat = next((x for x in ("L24", "L32", "L48") if x in parts), "")
+    if "matrix" in parts:
+        idx = parts.index("matrix")
+        cell = parts[idx + 1] if idx + 1 < len(parts) else "matrix"
+        return f"{lat} r4 matrix {cell}"
+    if "r2" in parts:
+        return f"{lat} r2"
+    if lat == "L48":
+        if "solution_verify" in parts:
+            idx = parts.index("solution_verify")
+            if idx + 1 < len(parts) and parts[idx + 1] in ("bicg", "mg"):
+                return f"L48 r8 grid214 {parts[idx + 1]}"
+        return "L48 r8 grid214"
+    return f"{lat} r4 core"
+
+
+for summary_path in sorted(BENCH.glob("**/solution_verify/**/summary.json")):
+    summary_rel = rel_path(summary_path)
+    if "/dry" in summary_rel:
+        continue
+    summary = load_rel(summary_rel)
+    sc = summary.get("solution_compare") or {}
+    if not sc.get("enabled"):
+        continue
+    job_id = str((summary.get("job") or {}).get("slurm_job_id") or "")
+    lattice = seq((summary.get("inputs") or {}).get("lattice"))
+    runs_by_index = {r.get("index"): r for r in summary.get("runs", [])}
+    deleted = bool(sc.get("deleted_solutions"))
+    for cmp_item in sc.get("comparisons", []):
+        qrun = runs_by_index.get(cmp_item.get("qcu_run_index")) or {}
+        drun = runs_by_index.get(cmp_item.get("quda_run_index")) or {}
+        qp = qrun.get("parsed") or {}
+        dp = drun.get("parsed") or {}
+        metrics = cmp_item.get("metrics") or {}
+        best_entry = (summary.get("best") or {}).get(cmp_item.get("dtype")) or {}
+        qbest_cfg = (best_entry.get("qcu") or {}).get("config")
+        dbest_cfg = (best_entry.get("quda") or {}).get("config")
+        is_best_pair = bool(
+            qbest_cfg == cmp_item.get("qcu_config")
+            and dbest_cfg == cmp_item.get("quda_config"))
+        note = cmp_item.get("error") or ""
+        if deleted:
+            note = (note + "; " if note else "") + "solution files deleted after compare"
+        SOLUTION_ROWS.append(dict(
+            case=_solution_case_label(summary_rel), lattice=lattice,
+            ranks=cmp_item.get("ranks"), dtype=cmp_item.get("dtype"),
+            tol=cmp_item.get("tol"),
+            qcu_config=cmp_item.get("qcu_config"),
+            quda_config=cmp_item.get("quda_config"),
+            qcu_iterations=qp.get("iterations"),
+            qcu_true_residual=qp.get("true_residual"),
+            quda_iterations=dp.get("iterations"),
+            quda_true_residual=dp.get("true_residual"),
+            relative_l2=metrics.get("relative_l2"),
+            relative_max_abs=metrics.get("relative_max_abs"),
+            norm_ratio_qcu_over_quda=metrics.get("norm_ratio_qcu_over_quda"),
+            cosine=metrics.get("cosine"),
+            solution_tolerance=cmp_item.get("solution_tolerance"),
+            gate_pass="PASS" if cmp_item.get("pass") else "FAIL",
+            is_best_pair=is_best_pair,
+            qcu_solution_sha256=cmp_item.get("qcu_solution_sha256"),
+            quda_solution_sha256=cmp_item.get("quda_solution_sha256"),
+            job_id=job_id,
+            report_file=rel_path(cmp_item.get("report")),
+            note=note))
+
+# Manual L24 1-rank solution check (job 131398767; QUDA .npy + PyQCU .h5)
+for rel_file, dtype, qcfg, dcfg in [
+        ("data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c64_raw.json",
+         "c64", "bicg_c64", "bicg_c64"),
+        ("data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c128_raw.json",
+         "c128", "bicg_c128", "bicg_c128")]:
+    try:
+        data = load_rel(rel_file)
+    except Exception:
+        continue
+    metrics = data.get("metrics") or {}
+    qpath = (data.get("qcu") or {}).get("path")
+    dpath = (data.get("quda") or {}).get("path")
+    qit, qres = _report_iters_res(str(Path(qpath).parent / "report.json")) if qpath else (None, None)
+    dit, dres = _report_iters_res(str(Path(dpath).parent / "report.json")) if dpath else (None, None)
+    sol_tol = 1e-4 if dtype == "c64" else 1e-6
+    rel_l2 = metrics.get("relative_l2")
+    SOLUTION_ROWS.append(dict(
+        case="L24 r1 solution check", lattice="24 24 24 64", ranks=1,
+        dtype=dtype, tol=1e-6 if dtype == "c64" else 1e-8,
+        qcu_config=qcfg, quda_config=dcfg, qcu_iterations=qit,
+        qcu_true_residual=qres, quda_iterations=dit, quda_true_residual=dres,
+        relative_l2=rel_l2, relative_max_abs=metrics.get("relative_max_abs"),
+        norm_ratio_qcu_over_quda=metrics.get("norm_ratio_qcu_over_quda"),
+        cosine=metrics.get("cosine"), solution_tolerance=sol_tol,
+        gate_pass="PASS" if rel_l2 is not None and rel_l2 <= sol_tol else "FAIL",
+        is_best_pair=True,
+        qcu_solution_sha256=(data.get("qcu") or {}).get("sha256"),
+        quda_solution_sha256=(data.get("quda") or {}).get("sha256"),
+        job_id="131398767", report_file=rel_file,
+        note="PyQCU solve_case vs QUDA benchmark without spin transform; direct canonical [spin,color,x,y,z,t] comparison"))
+
+for case, dtype, variant, rel_file in [
+        ("L24 r1 c64", "c64", "raw (no spin transform)",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c64_raw.json"),
+        ("L24 r1 c64", "c64", "raw + historical V applied offline",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c64_raw_withV.json"),
+        ("L24 r1 c64", "c64", "V via --spin-transform",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c64_V.json"),
+        ("L24 r1 c128", "c128", "raw (no spin transform)",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c128_raw.json"),
+        ("L24 r1 c128", "c128", "raw + historical V applied offline",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c128_raw_withV.json"),
+        ("L24 r1 c128", "c128", "V via --spin-transform",
+         "data/tmp/kunshan-bench/solution-compare/L24_r1/compare_c128_V.json")]:
+    try:
+        data = load_rel(rel_file)
+    except Exception:
+        continue
+    metrics = data.get("metrics") or {}
+    DIAG_ROWS.append(dict(
+        case=case, dtype=dtype, variant=variant,
+        relative_l2=metrics.get("relative_l2"),
+        relative_max_abs=metrics.get("relative_max_abs"),
+        norm_ratio_qcu_over_quda=metrics.get("norm_ratio_qcu_over_quda"),
+        cosine=metrics.get("cosine"),
+        transform_applied=metrics.get("transform_applied"),
+        note=("baseline accepted path" if variant.startswith("raw (")
+              else "diagnostic only; do NOT apply historical V on current path"),
+        report_file=rel_file))
+
 ABBA_COLS = [
     "dataset", "dtype", "qcu_config", "qcu_run_median_med_s", "qcu_run_min_s",
     "qcu_run_max_s", "qcu_pooled_median_s", "qcu_pooled_min_s",
@@ -1470,9 +1654,11 @@ SHEET_ORDER = [
     ("20_SetupBreakdown", "PyQCU in-run MG setup 分项（所有含 in_run_setup 的实测档）", SETUP_COLS, SETUP_ROWS),
     ("21_Smoke_QUDA_Binding", "冒烟、tune 冒烟、QUDA 冒烟与 srun 绑定探针", RUN_COLS, SHEETS["20_Smoke_QUDA_Binding"]),
     ("22_Prestout_and_SourceValidation", "stout 预 smearing 与 laplace-eigen 源验证记录", VALIDATION_COLS, VALIDATION_ROWS),
-    ("23_JobLedger", "全部 sacct 作业台账（2026-12-14..15，50 行）+ 人工目的/结果说明", LEDGER_COLS, LEDGER_ROWS),
+    ("23_JobLedger", f"全部 sacct 作业台账（2026-12-14..15，{len(LEDGER_ROWS)} 行）+ 人工目的/结果说明", LEDGER_COLS, LEDGER_ROWS),
     ("24_IncidentsAndFixes", "工程缺陷、失败证据与修复记录", INCIDENT_COLS, INCIDENT_ROWS),
     ("25_SourceFiles", "数据源文件索引（JSON/TSV/输入身份；不含 dryrun 与重复副本）", SOURCE_COLS, SOURCE_ROWS),
+    ("26_SolutionComparison", "PyQCU vs QUDA 直接解向量比对（canonical [spin,color,x,y,z,t]；严格门相对 L2 阈值 c64≤1e-4、c128≤1e-6；含各验证 job 的每个通过配置对）", SOLUTION_COLS, SOLUTION_ROWS),
+    ("27_SpinBasisDiagnostic", "自旋基诊断（L24 r1）：默认 raw 直接比对通过；历史 V 变换反而失配，仅诊断记录", DIAG_COLS, DIAG_ROWS),
 ]
 
 
@@ -1493,7 +1679,9 @@ def build_readme() -> str:
         "",
         "## 00_README / 读数口径（必须与任务书 §4 一起读）",
         "",
-        f"- **行数**：测量 run 表合计 {run_rows} 行；tune 候选 {len(TUNE_ROWS)} 行；setup 分项 {len(SETUP_ROWS)} 行；作业台账 {len(LEDGER_ROWS)} 行（sacct 快照总 CPU·h 约 {TOTAL_CPU_H:.1f}，包含预研/取消/作废/OOM 重试，不等于有效测量成本）。",
+        f"- **行数**：测量 run 表合计 {run_rows} 行；解向量直接比对 {len(SOLUTION_ROWS)} 行（PASS {sum(1 for r in SOLUTION_ROWS if r.get('gate_pass') == 'PASS')} / FAIL {sum(1 for r in SOLUTION_ROWS if r.get('gate_pass') != 'PASS')}）；tune 候选 {len(TUNE_ROWS)} 行；setup 分项 {len(SETUP_ROWS)} 行；作业台账 {len(LEDGER_ROWS)} 行（sacct 快照总 CPU·h 约 {TOTAL_CPU_H:.1f}，包含预研/取消/作废/OOM 重试，不等于有效测量成本）。",
+        "- **验收口径（解向量级）**：两侧严格真残差门通过后，对同 (ranks,dtype) 通过配置对逐点比较 canonical 解；`gate_pass = PASS` 条件为 `relative_l2 <= 1e-4`（c64）或 `<= 1e-6`（c128）。`is_best_pair=True` 标记该验证批 summary 中各侧最快严格门通过配置对（验收主口径；按该验证批通过配置计算，若某臂因验证期重试/超时缺失，见该行 note 与对应 `solution_verify/summary.json`）；其余为同组全候选对比诊断。L24 r1 实测：c64 `2.601e-6`，c128 `2.688e-8`；历史 `--spin-transform V` 路径反而为 `0.712`（见 `27_SpinBasisDiagnostic`），当前生产入口不加该变换。",
+        "- **验证作业说明**：`run_kunshan_solution_verify*.sh` 重新运行各配置（`warmup 1 / repeat 1`），因此 `mg_best_*` 的 tune 胜者可能因节点噪声与原始性能作业不同；若某验证臂严格门未过则不会进入 `26_SolutionComparison`（其 `runs`/日志保留在对应 `solution_verify/summary.json`）。L48 验证使用独立 `bicg`/`mg` 分组以限制解文件峰值。",
         "- **硬门（gate_pass）**：`report status == PASS AND converged AND independent true_residual <= 1.05 * tol`。c64 tol=1e-6，c128 tol=1e-8。QCU 报告中的 `acceptance`/`residual_acceptance` 是内部 dtype-floor 值（如 c64 `0.000244140625`），**不是**本工作簿的严格门；本工作簿 `acceptance` 列保留报告原值仅供核对，`gate_pass` 才是严格判定。",
         "- **iterations**：PyQCU 来自原生日志/报告 `iterations_per_solve` 或 `fgmres_iterations_total` 推导（`iterations_source` 列注明）；QUDA 为 `steady.samples[].iterations_by_rank` 的 rank 最大值；c128 QUDA MG 为混合精度（double 外层 + single MG kernels）；QCU c128 MG（L24/L32）为 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` 混合，L48 c128 MG 为 coarse-c64 only（无 fine64）。",
         "- **计时**：`solve_median_s` 为 steady solve 中位墙钟（QUDA 每样本取 rank 最大 wall，再取 median；QCU 为编排器采集的 solve 样本中位）。`setup_s` 对 PyQCU MG 取 `in_run_setup.total_seconds`（权威 wall，子阶段 gauge/clover 与 null/lonv 有重叠；缺省回退 `seconds`），对 QUDA 取 `gauge_load_setup.median_seconds`；BiCG 档通常为空。`end_to_end_s` 为编排器子进程端到端墙钟（含 setup，`--resume` 复用的行可能为空）。`two_stage_s` 仅在 two-stage 档存在。`warmup_s` 是 warmup 记录，不进入 solve median。",

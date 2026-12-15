@@ -89,8 +89,8 @@ PyQCU 参考文档。
 | 文件 | 内容 |
 |---|---|
 | `three_way_benchmark_20261022.md` | CUDA QCU / KUPL QCU / QUDA 三方性能测评与并行扩展报告（2026-10-22） |
-| `kunshan_pyquda_pyqucu_benchmark.md` | 昆山超算 PyQCU 与 PyQUDA/QUDA 真实生产性能对照（2026-12-14）：任务书、环境指纹、同输入协议、c64/c128 候选、作业记录与实测结果 |
-| `kunshan_pyquda_pyqucu_measurements-xlsx.md` | 昆山对照全量实测数据工作簿（2026-12-15，26 个工作表）：最佳配置对照、环境/输入身份/配置定义、6 格矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、in-run setup 分项、冒烟/验证、50 行 sacct 台账、事故修复与源文件索引；由 `refer/huzc/make_measurements_workbook.py` 从 JSON/TSV 生成（xlsx 风格 Markdown） |
+| `kunshan_pyquda_pyqucu_benchmark.md` | 昆山超算 PyQCU 与 PyQUDA/QUDA 真实生产性能与解向量级对照（2026-12-15 更新）：任务书、环境指纹、同输入协议、c64/c128 候选、stout×源矩阵、ABBA/2-rank/L48、解向量直接比对与作业记录 |
+| `kunshan_pyquda_pyqucu_measurements-xlsx.md` | 昆山对照全量实测数据工作簿（2026-12-15，28 个工作表）：最佳配置对照、环境/输入身份/配置定义、6 格矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、in-run setup 分项、冒烟/验证、68 行 sacct 台账、事故修复与源文件索引、解向量直接比对表与自旋基诊断；由 `refer/huzc/make_measurements_workbook.py` 从 JSON/TSV 生成（xlsx 风格 Markdown） |
 | `qcu_six_way_benchmark_20261023.md` | Torch/CUDA/KUPL 六版本、QUDA 对照、真实 LIME 前缀、coarse 执行证据与同窗口性能结果（2026-10-23） |
 | `qcu_mg_benchmark_decisions_20261023.md` | 大格 Strict 初始化的 benchmark SKIP 决策、适用范围与证据边界（2026-10-23） |
 | `qcu_mg_refactor_validation_20261023.md` | 历史 16⁴ 六项矩阵及 L24 深度回归；该格点已被当前 `8x8x8x16` 正确性门替代，仅保留时点证据（2026-10-23） |

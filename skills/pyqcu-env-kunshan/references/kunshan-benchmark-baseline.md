@@ -3,7 +3,7 @@
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见
 > `docs/kunshan_pyquda_pyqucu_benchmark.md`；全部逐档 JSON 数据汇总为
-> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（26 sheets，脚本
+> `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 sheets，含解向量比对表；脚本
 > `refer/huzc/make_measurements_workbook.py`）。
 > 最近更新：2026-12-15（L24/L32 6 格矩阵、ABBA、2-rank、L48 grid214、全量工作簿）。
 
@@ -222,11 +222,35 @@
     0.2551（1.23×）、c128 0.7166 vs 0.3691（1.94×）。1/2/4-rank 全覆盖。
 - 基准与完整结果：见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 的
   「实测结果」与 `logs/` 归档；逐档原始值（含 FAIL、330 条 tune 候选、
-  35 行 setup 分项、50 行 sacct 台账）见
+  35 行 setup 分项、68 行 sacct 台账）见
   `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`。
+- **解向量直接比对（2026-12-15 验收补验）**：`refer/huzc/compare_solutions.py`
+  逐点比较 PyQCU `.h5` 与 QUDA `.npy`（PyQUDA venv 无 h5py，所以 benchmark
+  解输出用 `.npy`）canonical `[spin,color,x,y,z,t]` 解；当前生产入口两侧同基，
+  **不要**加历史 `--spin-transform V`。L24 r1 raw point：c64 rel L2 `2.601e-6`、
+  c128 `2.688e-8`（加 V 为 `0.712`/`1.414` 诊断失败）。主验收配对（各验证组
+  各侧最快严格门通过配置）阈值 c64 `1e-4`、c128 `1e-6`，结果见工作簿
+  `26_SolutionComparison`（`is_best_pair` 列；同组其余候选对保留为诊断）。
+  最终验收汇总（2026-12-15）：累计 103 对逐点达标 99/103，主验收 best 对 **36/36 PASS**；4 个 stout 非 best 诊断对超阈，严格门未通过/缺失臂见任务书 §6.7（表 `26_SolutionComparison`）。
 - 读数口径注意：工作簿 setup 表的 `fine_odd`/`coarse` 是
   `build_coarse_assets(gauge_patch, patch_extent, ...)` 重叠 patch 几何，
   不是 rank 本地格点（L48 grid214 patch extent (40,48,48,40) → 报告
   `fine_odd=[40,48,48,20]`，rank local odd 为 `[24,48,48,12]`）；严格门
   只看独立真残差 `<=1.05*tol`，报告 `residual_acceptance` 的
   dtype-floor 放宽值（c64 `2.44140625e-4`）不是 benchmark 门槛。
+
+- **多节点 tune cache 修复（2026-12-15）**：`pyqcu/tools/tune.py` 的
+  `TuneCache.save` 原临时文件名仅含 PID，L48 2 节点/8 rank 上跨节点 PID
+  冲突导致 `FileNotFoundError`（验证作业 131410501）；已改为
+  `tempfile.mkstemp` 唯一临时文件。L48 解向量验证改用 bicg/mg 分组重提。
+  后续 `131420859` mg 组仍出现 8 rank 并发 `os.replace(tune.json)` 在 ParaStor
+  上报 `FileExistsError`/`FileNotFoundError`；已改为 worker 仅 rank 0 保存
+  （`TuneCache(save_enabled=(rank==0))`）+ `save` 重试/直接写回退，重提
+  `L48_GROUPS=mg` 作业 `131429478`（bicg 组 3/3 PASS 已保留）。
+- **磁盘配额与解文件迁移（2026-12-15）**：L48 canonical 解 c64 约 1 GB、
+  c128 约 2 GB/份；L48 分组验证首次 `131414833` 因 `/public` 用户配额 99%
+  （约余 0.96 GB）在 run004 失败。将 33 个旧/部分解文件（约 17.4 GB）迁移到
+  `~/tmp/kunshan-migrated-20261215/`（`MANIFEST.txt` 记录，仅迁移不删除；
+  失败目录在 `L48/r8_grid214/failed_and_old_partial/`），释放后约余 19 GB，
+  重提 `131420859`（后因 mg 组 tune save 并发 race 取消，改以 `L48_GROUPS=mg`
+  重提 `131429478`）；运行 L48 解向量验证前应保持 `data/tmp` ≥20 GB 可用。

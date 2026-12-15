@@ -34,10 +34,10 @@ Semantics
     A JSON table keyed by ``TuneKey.as_dict()`` with one row per identity.
     Rows store the winner *and every measured sample* so a tuning decision
     can be audited later without rerunning it.  Writes are atomic
-    (tmp file + ``os.replace``) and merge with the on-disk table so two
-    sequential tuning jobs do not drop each other's rows — the repository
+    (unique temp file + ``os.replace``) and merge with the on-disk table so
+    two sequential tuning jobs do not drop each other's rows — the repository
     runs one tuning job at a time; concurrent writers are last-write-wins on
-    the whole file and are not supported.
+    the whole file (unique temp paths prevent multi-node rank collisions).
 Environment
 -----------
 ``PYQCU_TUNE``
@@ -55,6 +55,7 @@ from __future__ import annotations
 import json
 import os
 import statistics
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -235,8 +236,10 @@ def _json_safe(value: Any) -> Any:
 class TuneCache:
     """JSON-backed tuning table with atomic, merge-on-write persistence."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(self, path: str | Path | None = None, *,
+                 save_enabled: bool = True) -> None:
         self.path = Path(path).expanduser() if path is not None else None
+        self.save_enabled = bool(save_enabled)
         self.rows: dict[str, dict[str, Any]] = {}
         self.load_error: str | None = None
         # Rows changed in this process; save() merges the current file and
@@ -286,7 +289,7 @@ class TuneCache:
             self._dirty.add(key.row_id())
 
     def save(self) -> None:
-        if self.path is None:
+        if self.path is None or not self.save_enabled:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Merge with the current file first: a sequential tuning job in
@@ -314,10 +317,45 @@ class TuneCache:
             "rows": self.rows,
             "written_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
-        pending = self.path.with_name(self.path.name + f".tmp.{os.getpid()}")
-        pending.write_text(json.dumps(payload, indent=1, sort_keys=True),
-                           encoding="utf-8")
-        os.replace(pending, self.path)
+        # Use a unique temp file per writer (host/process/thread): the MPI
+        # solver calls TuneCache.save from every rank and multi-node ranks can
+        # share a PID.  The old name was only ``...tmp.<pid>``; with 8 ranks
+        # on 2 nodes two ranks collided on the same temp path and the second
+        # os.replace raised FileNotFoundError (L48 solution verification job
+        # 131410501, 2026-12-15).
+        payload_text = json.dumps(payload, indent=1, sort_keys=True)
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=self.path.name + ".tmp.", dir=str(self.path.parent))
+        replaced = False
+        last_error: OSError | None = None
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(payload_text)
+            # ParaStor on Kunshan can return transient EEXIST/ENOENT when
+            # multiple MPI ranks rename onto the same cache path at once
+            # (L48 job 131420859, 2026-12-15).  The MPI worker now enables
+            # save() on rank 0 only, but retry briefly and fall back to a
+            # direct write for other shared-filesystem callers.
+            for attempt in range(20):
+                try:
+                    os.replace(temp_name, self.path)
+                    replaced = True
+                    break
+                except OSError as exc:
+                    last_error = exc
+                    time.sleep(0.02 * (attempt + 1))
+            if not replaced:
+                try:
+                    with self.path.open("w", encoding="utf-8") as handle:
+                        handle.write(payload_text)
+                except OSError:
+                    raise last_error
+        finally:
+            if not replaced and os.path.exists(temp_name):
+                try:
+                    os.unlink(temp_name)
+                except OSError:
+                    pass
 
 
 def _measure(

@@ -205,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--solution-output", default=None,
-        help="optional canonical HDF5 solution output gathered by rank 0",
+        help="optional canonical solution output gathered by rank 0 (.h5 or .npy; PyQUDA venv has no h5py so use .npy)",
     )
     parser.add_argument(
         "--matvec-input", default=None,
@@ -734,6 +734,21 @@ def _write_canonical_solution(
                 f"match assembled slice {full[slices].shape}")
         full[slices] = local_solution
     temporary = path.with_name(f".{path.name}.{os.getpid()}.partial")
+    if path.suffix.lower() == ".npy":
+        # The read-only PyQUDA venv on Kunshan has no h5py.  Canonical .npy
+        # output keeps solution comparison available without touching that
+        # environment; compare_solutions.py reads .npy and HDF5 alike.
+        with temporary.open("wb") as handle:
+            np.save(handle, full, allow_pickle=False)
+        os.replace(temporary, path)
+        return {
+            "path": str(path),
+            "shape": list(full.shape),
+            "dtype": str(full.dtype),
+            "sha256": _sha256_file(path),
+            "size_bytes": path.stat().st_size,
+            "format": "npy",
+        }
     # h5py is optional: a read-only PyQUDA venv may not ship it, and the
     # benchmark itself only needs it for HDF5 source/solution files.  NumPy
     # .npy/.npz sources avoid the dependency entirely.

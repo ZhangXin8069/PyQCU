@@ -19,7 +19,11 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
-| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（26 工作表，无手填耗时/残差）。 |
+| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（工作簿，无手填耗时/残差；含直接解向量比对表与自旋基诊断表）。 |
+| `compare_solutions.py` | 逐点比较 PyQCU HDF5 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解：relative_l2 / relative_max_abs / norm ratio / cosine；默认不加 spin transform（当前生产入口两侧同基），`--transform-quda` 仅历史诊断。 |
+| `run_kunshan_solution_check.sh` | L24 1-rank 解向量与 spin 基诊断（PyQCU vs QUDA raw / `--spin-transform V`），结果在 `data/tmp/kunshan-bench/solution-compare/L24_r1/`。 |
+| `run_kunshan_solution_verify.sh` | 4-rank/2-rank L24/L32 解向量验收：core24/core32/r2/matrix{24,32}_{raw,stout}，启用 orchestrator `--solution-compare --delete-solutions`。 |
+| `run_kunshan_solution_verify_l48.sh` | L48 8-rank 2 节点 grid [2,1,1,4] 解向量验收（QCU MG batch 4/2、c128 无 fine64，符合 131342259 口径）。 |
 | `run_kunshan_quda_mg_l24.sh` | QUDA 4-rank MG 参数（post4/8/12/16、pre1、levels3）与 c128 mixed BiCGStab 对照。 |
 | `smoke_tune_matrix.sh` | 1-DCU 代码路径冒烟：`--tune-solver`、每解迭代字段、in-run MG、`--stout-already-applied`。 |
 | `make_point_source.py` | 生成 point / wall `[4,3,x,y,z,t]` 源（HDF5 + npy）。 |
@@ -91,19 +95,32 @@ BENCH_RANKS=4 PHASE=abba24 QCU_BEST=fgmres_l1_post20_c64 \
 
 产物在 `data/tmp/kunshan-bench/<lattice>/r<ranks>/<phase>/`：
 `summary.json`、`summary.md`、每次运行的 `report.json`、`stdout.txt`、
-`stderr.txt`，以及 PyQCU 的 `solution.h5`；L48 每档日志在
-`data/tmp/kunshan-bench/L48/r8_grid214/logs/`。
+`stderr.txt`，以及 PyQCU 的 `solution.h5`（解向量验证时 QUDA 输出
+`solution.npy`，因 PyQUDA venv 无 h5py；`--solution-compare` 比较后删除大解
+文件）；L48 每档日志在 `data/tmp/kunshan-bench/L48/r8_grid214/logs/`。
+L48 c128 解约 2 GB/份：运行解向量验证前保持 `data/tmp` ≥20 GB 余量；磁盘紧张
+时把旧/部分解文件迁移到 `~/tmp/kunshan-migrated-20261215/` 并保留
+`MANIFEST.txt`（仅迁移，不删除证据）。
 
 ## 全量数据工作簿
 
 全部实测 JSON 汇总为 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`
-（26 个 xlsx 风格工作表：最佳对照、环境/输入/配置、矩阵汇总、ABBA、2-rank、
-L48、330 条 tune 候选、setup 分项、冒烟/验证、50 行 sacct 台账、事故修复与
+（xlsx 风格工作表：最佳对照、环境/输入/配置、矩阵汇总、ABBA、2-rank、
+L48、330 条 tune 候选、setup 分项、冒烟/验证、68 行 sacct 台账、事故修复与
 源文件索引），随时可由脚本重建：
 
 ```bash
 python3 -B refer/huzc/make_measurements_workbook.py
 ```
+
+验收补充：PyQCU 与 QUDA 的 canonical 解向量已在 `run_kunshan_solution_verify*.sh`
+中逐点比对（`compare_solutions.py`，主验收配对为各组各侧最快通过配置，阈值
+c64 `relative_l2 <= 1e-4`、c128 `<= 1e-6`；同组其余候选对作为诊断保留）；
+当前 `solve_case.py` + `benchmark_quda_lime_mpi.py` 路径默认输出同一 spin 基，
+**不要**加历史 `--spin-transform V`（L24 r1 实测 raw c64 2.60e-6 / c128 2.69e-8，
+加 V 变 0.71）。
+
+最终验收（2026-12-15）：累计 103 对 `relative_l2` 达标 99/103，主验收 best 对 **36/36 PASS**；非 best 诊断失败 4 对为 stout 近奇异工况（见工作簿 26 表与任务书 §6.7）。
 
 注意：工作簿 setup 表中的 `fine_odd_reported`/`coarse_reported` 是
 `build_coarse_assets(gauge_patch, patch_extent, ...)` 的重叠 patch 几何
