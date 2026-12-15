@@ -268,6 +268,9 @@
 > **2026-12-16 06:0x**：null builder 在 GPU 上构造 parity gauge
 > （75875089/75875128）：L8 逐位相同、L32 PASS 128 it / 5.883e-10 / 8.971 s，
 > null 13.943 s、total **19.770 s（累计 −35.2%）**（§33）。
+> 中性：null builder 复用 BiCGStab 求解器缓冲（75875467/75875468）L8
+> 逐位相同、L32 PASS 128 it / 5.672e-10 / 8.966 s，null 14.306 s 无收益，
+> 已回退（§34）。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
