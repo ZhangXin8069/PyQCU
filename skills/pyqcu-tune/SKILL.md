@@ -56,14 +56,23 @@ python -m pyqcu.testing.simple.mpi.worker ... --tune-solver \
     [--tune-cache PATH] [--tune-budget 600] [--tune-repeat 1] [--tune-force]
 ```
 
-候选：`fgmres-mu35/24/16/8/0` 与 `bicgstab`（levels=1 下 BiCGStab 忽略
-mu）。每个候选在**同一 runtime** 上用真实求解计时；胜者写表并用于随后的
-正式计时解，报告的 `outer`/`mu_post` 字段改成胜者值，完整搜索结果在
-`report["tuning"]`。键含 lattice/grid/dtype/device 名与算符身份
-（mass/csw/stout/相位/levels/two_stage），换格点或换卡不会误命中。
+候选：生产默认 `fgmres-mu20` 起，`fgmres-mu35/24/16/10/8/6/0`、
+`fgmres-mu6-pre4`、`fgmres-mu8-pre4` 与 `bicgstab`（levels=1 下 BiCGStab
+忽略 mu）；每个候选可带 `mu_pre`，`_apply_candidate` 同时设置
+`_MG_USE_OUTER_MODE_` 与 `_MG_MU_PRE_`。每个候选在**同一 runtime** 上用
+真实求解计时；胜者写表并用于随后的正式计时解，报告的
+`outer`/`mu_pre`/`mu_post` 字段改成胜者值，完整搜索结果在
+`report["tuning"]`。键含 lattice/grid/dtype/device 名与算符/层级身份
+（mass/csw/stout/相位/levels/two_stage/dof/mg_grid/nv_iters/
+`PYQCU_MG_COARSE_C64`/`PYQCU_MG_FINE64`），换格点或换卡不会误命中。
+worker 报告同时给出每解外层迭代数 `iterations`、
+`iterations_per_solve`、`iterations_total`（FGMRES 与 BiCGStab outer
+都从 native 日志解析）。
 
-注意：worker 的 `--tune-solver` 只调“c128 外层 + mu_post”。两段式
-（c64 预解）是结构性分支，不在候选内；需要比较它时用两个作业。
+注意：worker 的 `--tune-solver` 只调外层（FGMRES/BiCGStab）和
+`mu_pre`/`mu_post`（c64/c128 均可）；层级（mg-grid/dof/nv-iters/
+coarse-c64/fine64）不在候选内，属于构建期选择。两段式（c64 预解）是
+结构性分支，不在候选内；需要比较它时用两个作业。
 FGMRES-GATE（历史名 GCR-GATE）会在弱 V-cycle 上触发退化，tuner 测到的就是真实生产行为，
 不要为了“用上 V-cycle”而关闭门控（`PYQCU_MG_GATE=0` 仅作消融，
 L32 实测 mu4 全程预条件 90 s，比退化后的 50 s 更差）。

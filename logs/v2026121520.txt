@@ -1,0 +1,72 @@
+[日志元数据]
+日志类型: final
+生成时间: 2026-12-15 20:15:16 +0800
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能与解向量级验收（canonical 解逐点比对、自旋基更正、磁盘迁移、文档/技能/日志同步）
+触发原因: 任务完成
+摘要: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 分组完成；磁盘迁移 17.4 GB 至 ~/tmp；任务书/工作簿 28 表/skills/日志同步
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+
+- 时间: 2026-12-15（Asia/Shanghai）
+- 任务: 用户要求“结果必须比对成功才能通过验收”，并解释/更正 spin 基表述、更新 `skills/pyqcu-testing-pyquda` 过时内容、更新任务书 `logs/kunshan-v20261215.txt` 及监控器任务书；执行 PyQCU vs QUDA canonical 解向量直接比对验收。
+- 代码修复/新增:
+  - `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`: `--solution-output` 支持 `.npy` canonical 解输出（PyQUDA venv 无 h5py；HDF5 写失败）。
+  - `pyqcu/tools/tune.py` + `pyqcu/testing/simple/mpi/worker.py`: `TuneCache.save` 改 `tempfile.mkstemp` 唯一临时文件并加 retry/直接写回退；MPI worker 仅 rank 0 保存（`save_enabled=(rank==0)`），修复 2 节点 8 rank 跨节点 PID 冲突（131410501）与 ParaStor 并发 `os.replace` race（131420859，重提 131429478）。
+  - `refer/huzc/compare_solutions.py`: 逐点比较 PyQCU `.h5` 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解（relative_l2/max/norm/cosine）。
+  - `refer/huzc/bench_pyqcu_pyquda.py`: `--solution-compare`（all/best 配对）、`--delete-solutions`、QUDA `.npy` 解输出、`--grid-xyzt`、QCU MG batch/fine64 开关；摘要写 solution_compare。
+  - 新增 `run_kunshan_solution_check.sh`（L24 1-rank raw/V 诊断）、`run_kunshan_solution_verify.sh`（core/r2/matrix；支持 `CELLS`/`QCONFIG`/`DCONFIG` 定向补跑）、`run_kunshan_solution_verify_l48.sh`（L48 2-node 8-rank 分 bicg/mg 组）。
+- 关键正确性结果:
+  - 解向量级直接比对（canonical 解逐点）：累计 103 个候选配置对，逐点达标 99/103；主验收 best 对 36/36 PASS（c64 relative_l2<=1e-4、c128<=1e-6，同时两侧严格真残差门通过）。
+  - 严格真残差门未通过/缺失臂（按硬门不进入比较）: L24 raw_laplace 131404431 qcu mg_best_c128 c128 status=FAIL true_res=1.019e-08 converged=False；L24 stout_wall 131406137 qcu bicg_c64 c64 status=PASS true_res=2.061e-06 converged=True；L32 stout_laplace 131407052 qcu bicg_c64 c64 status=PASS true_res=3.025e-05 converged=True；L32 stout_laplace 131407052 quda bicg_c64 c64 status=FAIL true_res=1.335e-06 converged=False；L32 stout_laplace 131407052 qcu mg_best_c64 c64 status=PASS true_res=2.450e-06 converged=True；L32 stout_laplace 131407052 quda mg_n6_post8_c64 c64 status=FAIL true_res=1.305e-06 converged=False；L32 stout_laplace 131407052 qcu mg_best_c128 c128 status=FAIL true_res=1.233e-08 converged=False；L32 stout_point 131407052 qcu bicg_c64 c64 status=PASS true_res=1.489e-06 converged=True；L32 stout_wall 131407052 qcu bicg_c64 c64 status=PASS true_res=1.510e-06 converged=True
+  - 同组非 best 诊断失败对（stout 近奇异）: L32 stout_point c64 mg_best_c64 vs bicg_c64 relative_l2=1.628e-04 tol=1e-04；L32 stout_wall c128 bicg_c128 vs mg_n6_post8_c128 relative_l2=1.015e-06 tol=1e-06；L32 stout_wall c128 mg_best_c128 vs bicg_c128_mixed relative_l2=1.372e-06 tol=1e-06；L32 stout_wall c64 mg_best_c64 vs bicg_c64 relative_l2=1.152e-04 tol=1e-04
+  - 自旋基解释：当前 `solve_case.py` vs `benchmark_quda_lime_mpi.py`（PyQUDA 0.10.51/pyquda_utils + QUDA 1.1.0）canonical 输出同基；L24 r1 raw point 无变换直接比对 c64 rel L2 2.601e-6 / c128 2.688e-8；历史 `--spin-transform V` 反为 0.7118（离线再加旧 V 1.4142）。旧 skill `pyqcu-testing-pyquda` 的 0.7316/V 结论属历史路径，已顶部更正与章节标注，当前生产入口不要加 `--spin-transform V`。
+- MG 加速问题（回应 AC9R 5× 对照）：当前固定协议下未复现 5× QCU-MG 加速；raw point 上 QCU MG 未超过同侧 BiCGStab，仅相对 QUDA MG c64 略快 1.07–1.10×；stout 近奇异工况 MG 是 c64 必要加速器（QCU c64 MG 对 QUDA MG 快 1.25–1.36×）；c128 raw point 上 QUDA MG 更快（L24 4.75×、L32 2.51×、L48 1.58×）。
+- 磁盘迁移（2026-12-15）：L48 分组解向量验证首次作业 131414833 在 run004 失败（当时 `/public` 仅余约 0.96 GB，L48 c128 解约 2 GB/份）；将 17.4 GB 旧/部分解文件迁移到 `~/tmp/kunshan-migrated-20261215/`（保留 `MANIFEST.txt`，仅迁移未删除；失败目录在 `failed_and_old_partial/` 及 `failed_131420859_mg/`），释放后约余 19 GB；重提 `131420859`（bicg 3/3 PASS 后因 mg tune save 并发 race 取消，改 `L48_GROUPS=mg` 重提 `131429478`，mg 2/2 PASS），并补跑 L24 stout_laplace 的 QUDA MG c128 臂 `131421643`（2/2 PASS）。
+- 文档同步: 工作簿 28 sheets（新增 26/27）；任务书 §1.2/§1.3/§4.4/§6.7/§7/§8/§9；`logs/kunshan-v20261215.txt`（任务书+监控器任务书）；`docs/AGENTS.md`、`skills/pyqcu-docs/references/{extracted-guidance,project-docs-map}.md`；`refer/huzc/README.md` + Python/bash 注释；`skills/pyqcu-env-kunshan/{SKILL.md,AGENTS.md,references/kunshan-benchmark-baseline.md}`；`skills/pyqcu-testing-pyquda/{SKILL.md,AGENTS.md}`。
+- 资源: sacct 台账 68 行、总 CPU·h 约 215.5（含预研/取消/失败/重试）；解向量验证作业 `16` 个：`131403411`(kunshan-sol-verify,CANCELLED by 31874,00:00:17), `131403971`(kunshan-sol-verify,COMPLETED,00:10:08), `131404394`(kunshan-sol-verify,COMPLETED,00:12:34), `131404417`(kunshan-sol-verify,COMPLETED,00:11:15), `131404431`(kunshan-sol-verify,COMPLETED,00:24:23), `131406137`(kunshan-sol-verify,COMPLETED,00:31:37), `131407042`(kunshan-sol-verify,CANCELLED by 31874,00:00:00), `131407052`(kunshan-sol-verify,COMPLETED,01:07:17), `131410501`(kunshan-sol-verify-l48,CANCELLED by 31874,00:21:01), `131412024`(kunshan-sol-verify,COMPLETED,00:11:18), `131413725`(kunshan-sol-verify,COMPLETED,00:14:11), `131414833`(kunshan-sol-verify-l48,FAILED,00:09:36), `131415938`(kunshan-sol-verify,COMPLETED,00:14:10), `131420859`(kunshan-sol-verify-l48,CANCELLED by 31874,00:36:39), `131421643`(kunshan-sol-verify,COMPLETED,00:03:31), `131429478`(kunshan-sol-verify-l48,COMPLETED,00:19:34)；队列最终为空；同队列并发 ≤3（≤4 上限）。
+
+## Agent 全文报告
+
+已完成昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能与解向量级正确性验收：
+- 性能最佳配置、MG/ABBA/2-rank/L48 与 stout×source 矩阵结果见 `docs/kunshan_pyquda_pyqucu_benchmark.md` 与工作簿 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（28 sheets）。
+- 解向量级验收（本次新增硬门）：每个验证组同 `(ranks,dtype)` 的通过配置对用 `compare_solutions.py` 逐点比较 canonical 解；主验收 best 对（各侧最快严格门通过配置）阈值 c64 1e-4 / c128 1e-6，当前 **36/36 PASS**；累计 103 对中 99 对达标，4 个非 best stout 诊断对略超阈（见下方/工作簿 `26_SolutionComparison`），严格门未通过与缺失臂列明如下。
+- 严格门未通过/缺失臂：L24 raw_laplace 131404431 qcu mg_best_c128 c128 status=FAIL true_res=1.019e-08 converged=False；L24 stout_wall 131406137 qcu bicg_c64 c64 status=PASS true_res=2.061e-06 converged=True；L32 stout_laplace 131407052 qcu bicg_c64 c64 status=PASS true_res=3.025e-05 converged=True；L32 stout_laplace 131407052 quda bicg_c64 c64 status=FAIL true_res=1.335e-06 converged=False；L32 stout_laplace 131407052 qcu mg_best_c64 c64 status=PASS true_res=2.450e-06 converged=True；L32 stout_laplace 131407052 quda mg_n6_post8_c64 c64 status=FAIL true_res=1.305e-06 converged=False；L32 stout_laplace 131407052 qcu mg_best_c128 c128 status=FAIL true_res=1.233e-08 converged=False；L32 stout_point 131407052 qcu bicg_c64 c64 status=PASS true_res=1.489e-06 converged=True；L32 stout_wall 131407052 qcu bicg_c64 c64 status=PASS true_res=1.510e-06 converged=True
+- 自旋基：当前生产入口两侧同基，raw 直接比对 c64 2.60e-6 / c128 2.69e-8；V 诊断 0.7118/1.4142 失配；不要使用 `--spin-transform V`。
+- MG 加速：本协议下无 AC9R 5× 级加速，raw point QCU MG 仅对 QUDA MG c64 1.07–1.10×，stout 下 MG 是 c64 必需，c128 下 QUDA MG 更快。
+- 资源与磁盘：解向量作业与 sacct 台账见 `logs/kunshan-v20261215.txt` 与工作簿 `23_JobLedger`；迁移清单 `~/tmp/kunshan-migrated-20261215/MANIFEST.txt`；`squeue -u $USER` 为空。
+- 交付/校验：form audit PASS（既有例外）、docs audit 仅既有 9 项 finding、`git diff --check`、py_compile、`bash -n`、大文件闸门与表一致性检查通过。
+
+## 用户输入指令
+
+1. 依据"refer/huzc"中的实例,以及"~/data/*.lime"中的真实数据,参考"configure/lib/kunshan-v20261214"中的环境配置,做pyquda和pyqcu的真实生产下的性能对比[选取双方各自的最佳配置,结果要求真实可靠],实测python代码与提交脚本存放在"refer/huzc"
+2. 本环境不是ac9r,是kunshan,更新本库专用环境skill:skills/pyqcu-env-kunshan
+3. 整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills
+4. 不对,之前的pyqcu实测性能[ac9r]上没有这么慢!
+5. 求解时的输入源是什么?
+6. 我明确说了,使用最佳性能配置,你他妈的耳朵聋了?!
+7. mg的对比结果如何?
+8. 是否开启了双方的混合精度?
+9. 不对,qcu的c128-bistabcg支持混合精度!
+10. 当前实测的gauge是否经过stout-smear?是否有t方向边界反周期条件?
+11. qcu-mg明明可以in-run状况setup!!!
+12. 上述数据显然不完整,补全缺失项,且此次测试中pyqcu没有选用最佳的mg配置!数据严重失真
+13. 求解器的迭代次数也要记录
+14. pyqcu本身就具有tune功能
+15. 添加[是否stout-smear]*[点源,面源,laplace-eigen源(参考refer/sush中的实例)]实测组
+16. 继续,并派发60s轮询的针对本agent的永久监控器:"继续推进,同时整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills"
+17. 等待过程中将"/public/home/jiangxy_1/Build-USQCD-SciDAC/scidac"中配置dcu下满血quda的经验包括相关配置代码写入"skills/pyqcu-env-kunshan"
+18. 汇报进度
+19. 将所有实测数据汇总为docs/*-xlsx.md,并同时整理并完善并更新任务书以及所有此次相关的文档与日志与代码注释与skills
+20. 关闭监控器
+21. 此次实测的pyqcu的求解结果是否与quda进行了比对?比对结果如何?
+22. 结果必须比对成功才能通过验收
+23. 继续
+24. 解释为什么qcu和quda的物理自旋基不一致?
+25. 当前正确性结果如何?
+26. 当前测得的qcu-mg是否有加速效果[ac9r上五倍多的加速效果]
+27. 更新"skills/pyqcu-testing-pyquda"中的过时表述
+28. 继续
+29. 同时整理并完善并更新任务书[logs/kunshan-v20261215.txt]以及所有此次相关的文档与日志与代码注释与skills,并更新监控器的任务书
+30. 注意:磁盘将满,部分数据可以迁移到{~/tmp}以释放用户空间

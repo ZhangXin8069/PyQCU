@@ -5611,14 +5611,13 @@ template <typename T> struct LatticeCloverMultigrid {
   }
 
   // ==================================================================
-  // Mixed-precision outer solve.
-  //
-  // Level 0 remains the physical T-typed Schur solve.  Coarse vectors and
-  // operators are dispatched by level_data_type[], while the two transfer
-  // kernels perform the explicit casts at each boundary.  A coarse
-  // correction changes the fine residual, so the fine BiCGStab state is
-  // restarted after every correction (the same invariant as the homogeneous
-  // path).
+  // Mixed-precision outer solve (multi-rank capable: distributed
+  // bistabcg_iter / MPI reductions and halos; only the fast fine iteration
+  // is single-rank).  Level 0 remains the physical T-typed Schur solve;
+  // coarse vectors/operators are dispatched by level_data_type[] (c64 coarse
+  // for PYQCU_MG_COARSE_C64=1), transfers cast explicitly, and a coarse
+  // correction restarts the fine BiCGStab state (same invariant as the
+  // homogeneous path).  Log: "Mixed-precision BiCGStab: N fine iterations".
   // ==================================================================
   void run_mixed() {
     auto t0 = std::chrono::high_resolution_clock::now();

@@ -1,0 +1,34 @@
+[日志元数据]
+日志类型: general
+生成时间: 2026-12-15 14:34:58 +0800
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 汇总全部昆山实测数据为 docs/*-xlsx.md 并同步任务书/文档/代码注释/skills/日志
+触发原因: 一般记录
+摘要: 生成 26 工作表实测数据工作簿（203 run 行、330 tune 候选、35 setup 分项、50 sacct 台账），同步任务书/文档索引/技能与代码注释
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+- 时间: 2026-12-15（本地 Asia/Shanghai）
+- 任务: 将全部昆山 PyQCU vs PyQUDA/QUDA 实测数据汇总为 `docs/*-xlsx.md`，并同时整理完善任务书、相关文档、日志、代码注释与 skills。
+- 产出工作簿: `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（384,169 B，26 个 xlsx 风格工作表，Markdown 表格；25 个表全部列数一致性检查 0 errors）：
+  - 203 行测量 run（sweep、矩阵 12 格 × 48 档/2 格点、ABBA、2-rank、L48 grid1118/grid214、standalone/extra、冒烟/QUDA 冒烟）
+  - 330 行 `pyqcu.tools.tune` 候选（11 候选 × 30 报告；仅 JSON 原始值，无手填耗时/残差）
+  - 35 行 in-run MG setup 分项（含 L48 patch/local 几何双列与说明）
+  - 50 行 sacct 台账（`data/tmp/kunshan-bench/sacct_20261214_20261215.tsv`，含早期 PyQUDA 预研与取消/OOM 重试；快照总 CPU·h ≈114.7，含无效/取消成本）
+  - 24 条事故/修复、20 条输入身份、30 条配置定义、57 条源文件索引，以及 04 矩阵汇总、06 ABBA 汇总、22 stout/eigen 验证。
+- 生成器: 新增 `refer/huzc/make_measurements_workbook.py`（只读 JSON/TSV；排除 dryrun/dry_matrix* 与 `L48/r8_grid214/run131334604/` 重复副本；严格门 `status==PASS && converged && independent_true_residual <= 1.05*tol`；QCU 报告 `residual_acceptance` 的 dtype-floor 值不当门槛）。
+- 数据口径要点: setup 表 `fine_odd`/`fine_full`/`coarse` 是 `build_coarse_assets` 的重叠 patch 几何（L48 grid214 patch extent (40,48,48,40) → reported fine_odd [40,48,48,20]），不是 rank local；表内给出 rank0 local lattice/odd extent。L48 c128 MG 为 coarse-c64 only（无 fine64）；QUDA c128 MG 为混合精度；ABBA 比值按 run-median 中位数，与任务书 §7 一致。
+- 任务书更新: `docs/kunshan_pyquda_pyqucu_benchmark.md` 加入工作簿入口；修正资源台账未决/约数项为 sacct 精确值（131336077 01:08:07、131334604 00:18:23、131336625 00:08:59、131337356 00:04:45、131339617 00:06:27 等）、删除重复行并说明 sacct COMPLETED/CANCELLED 与阶段失败差异；更正 L48 grid214 与 grid1118 对比措辞（第二轮 0.4147 vs 首轮 0.4812 快 13.8%，vs 取消前 0.4050 慢 2.4%；c128 0.8720 vs 1.0128/0.8394）；§6.6 剩余/运行中状态与附加作业更新为 COMPLETED；§8 加 workbook 重建命令；§9 加脚本与工作簿交付物。
+- 文档与技能同步:
+  - `docs/AGENTS.md` 顶层计数 76→77 并新增工作簿行；`skills/pyqcu-docs/references/project-docs-map.md` 77 份并登记；`skills/pyqcu-docs/SKILL.md` 计数同步 77；`skills/pyqcu-docs/references/extracted-guidance.md` 登记工作簿口径；`skills/pyqcu-docs/scripts/audit-docs-skills.py` 命名规则扩展允许 `-xlsx.md`（与既有 `-csv.md` 同类机器可读文档，保留注释与错误信息，未禁用任何历史检查）。
+  - `refer/huzc/README.md` 增加 `run_kunshan_2rank.sh`、`make_measurements_workbook.py` 与工作簿口径说明；`refer/huzc/bench_pyqcu_pyquda.py` 文档字符串补充严格门与工作簿指针；`run_kunshan_matrix.sh`、`run_kunshan_best_mg_l48_grid214.sh` 头注释补充 resume/no-solution-output 与 L48 batch/fine64 OOM 结论。
+  - `skills/pyqcu-env-kunshan/{SKILL.md,AGENTS.md,references/kunshan-benchmark-baseline.md}` 增加工作簿链接、setup patch 几何与严格门口径注意，清理 baseline 中“运行中”旧表述。
+- 验证:
+  - 工作簿 25 个 Markdown 表列数一致性检查: 0 errors；
+  - `python3 -m py_compile refer/huzc/bench_pyqcu_pyquda.py refer/huzc/make_measurements_workbook.py` 通过；
+  - `bash -n` 对 matrix / L48 grid214 / 2rank 脚本通过；
+  - `bash skills/pyqcu-form/form-audit.sh`: PASS（46 技能一致，豁免 23 既有 finding）；
+  - `python3 -B skills/pyqcu-docs/scripts/audit-docs-skills.py`: docs=77 skills=46 errors=9（均为改动前已有的 8 条 SKILL-SIZE 与 1 条 nsls POINTER；本任务新增 finding 清零）。
+  - `git diff --check`: 通过（提交前最终复查）。
+- 资源: 本回合未提交任何新 Slurm 作业、未运行 MPI/设备作业；`squeue -u $USER` 仅表头（队列为空，0 jobs，0 核）。历史作业资源见工作簿 23_JobLedger；最长 Elapsed 01:08:07（131336077，16 核）。
+- 下一步: 按显式文件提交本次工作簿/生成器/文档/技能/日志改动（不使用 git add -A）；永久 60s monitor 继续保持/到期续期，等待用户进一步指令。

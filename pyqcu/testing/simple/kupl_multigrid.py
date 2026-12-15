@@ -1083,10 +1083,49 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             gauge_device = torch.from_numpy(gauge_parity).to(
                 device=device, dtype=torch_dtype,
                 non_blocking=False).contiguous()
+        # Reuse already-resident CUDA Clover tensors supplied by the caller
+        # (e.g. the in-run MG patch builder) instead of allocating four empty
+        # tensors and copying into them.  At L48 grid [2,1,1,4] the patch
+        # Clover is ~2.1 GB per tensor: allocating another four while the
+        # supplied two are alive pushed the 16 GB DCU over the limit
+        # (torch.cuda.OutOfMemoryError during the 3.3 GiB null-vector copy).
+        supplied_clovers = None
+        if clover_assets is not None:
+            supplied = tuple(clover_assets)
+            if len(supplied) != 4:
+                raise ValueError(
+                    "clover_assets must hold (even, odd, even_inv, odd_inv)")
+            supplied_clovers = []
+            for array in supplied:
+                if (isinstance(array, torch.Tensor)
+                        and array.device == device
+                        and array.dtype == torch_dtype
+                        and tuple(array.shape) == tuple(onsite_shape)
+                        and array.is_contiguous()):
+                    supplied_clovers.append(array)
+                    continue
+                if isinstance(array, torch.Tensor):
+                    value = array.to(device=device, dtype=torch_dtype)
+                else:
+                    value = torch.from_numpy(np.ascontiguousarray(
+                        array, dtype=dtype)).to(
+                            device=device, dtype=torch_dtype)
+                if tuple(value.shape) != tuple(onsite_shape):
+                    raise ValueError(
+                        f"supplied Clover asset {tuple(value.shape)} does "
+                        f"not match {tuple(onsite_shape)}")
+                supplied_clovers.append(value.contiguous())
+        if supplied_clovers is not None:
+            (clover_even, clover_odd, clover_even_inv,
+             clover_odd_inv) = supplied_clovers
         if supplied_null_vectors is None:
             null_vectors = torch.empty(
                 null_shape, dtype=torch_dtype, device=device)
         else:
+            if supplied_clovers is not None:
+                # Release cached scratch/gauge blocks from the caller's Clover
+                # build before the large null-vector copies.
+                torch.cuda.empty_cache()
             null_vectors = torch.from_numpy(supplied_null_vectors).to(
                 device=device, dtype=torch_dtype, non_blocking=False
             ).contiguous()
@@ -1144,57 +1183,14 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     clover_odd, clover_odd_inv, gauge_device, set_ptrs,
                     params)
             else:
-                # Supplied Clover terms: the caller built them from the
-                # *unflipped* periodic gauge (the boundary phase is a hopping
-                # twist, not a change of the Clover field; QUDA's
-                # loadCloverQuda likewise forces a periodic T).  The gauge
-                # passed here may carry a folded boundary link for the dslash.
-                supplied = tuple(clover_assets)
-                if len(supplied) != 4:
-                    raise ValueError(
-                        "clover_assets must hold (even, odd, even_inv, odd_inv)")
-
-                def _reusable_clover(array: Any) -> bool:
-                    if not isinstance(array, torch.Tensor):
-                        return False
-                    if array.device.type != device.type:
-                        return False
-                    if (device.index is not None
-                            and array.device.index != device.index):
-                        return False
-                    return (array.is_contiguous()
-                            and array.dtype == torch_dtype
-                            and tuple(array.shape) == tuple(onsite_shape))
-
-                if all(_reusable_clover(array) for array in supplied):
-                    # The tagged setup caller already built device tensors of
-                    # exactly this shape/dtype/layout (and aliases the two
-                    # unused slots).  Copying all four into fresh 1.2 GB
-                    # targets at L32 doubled the Clover device footprint and
-                    # bandwidth for no benefit; the setup only reads them.
-                    (clover_even, clover_odd, clover_even_inv,
-                     clover_odd_inv) = supplied
-                else:
-                    clover_even = torch.empty(
-                        onsite_shape, dtype=torch_dtype, device=device)
-                    clover_odd = torch.empty_like(clover_even)
-                    clover_even_inv = torch.empty_like(clover_even)
-                    clover_odd_inv = torch.empty_like(clover_even)
-                    for target, array in zip(
-                            (clover_even, clover_odd, clover_even_inv,
-                             clover_odd_inv), supplied):
-                        if isinstance(array, torch.Tensor):
-                            value = array.to(device=device, dtype=torch_dtype)
-                        else:
-                            value = torch.from_numpy(np.ascontiguousarray(
-                                array, dtype=dtype)).to(
-                                    device=device, dtype=torch_dtype)
-                        if tuple(value.shape) != tuple(target.shape):
-                            raise ValueError(
-                                f"supplied Clover asset "
-                                f"{tuple(value.shape)} does not match "
-                                f"{tuple(target.shape)}")
-                        target.copy_(value)
+                # Supplied Clover terms (already validated/converted above):
+                # the caller built them from the *unflipped* periodic gauge
+                # (the boundary phase is a hopping twist, not a change of the
+                # Clover field; QUDA's loadCloverQuda likewise forces a
+                # periodic T).  The gauge passed here may carry a folded
+                # boundary link for the dslash.  Reused in place; no copy/
+                # extra allocation.
+                pass
             params[define._SET_PLAN_] = define._SET_PLAN1_
             if verbose and supplied_null_vectors is None:
                 print(
@@ -1229,7 +1225,12 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     if status not in (None, 0):
                         raise RuntimeError(
                             "CUDA block orthogonalisation failed: "
-                            f"{status}")
+                            f"status={status} E={E} e={e} "
+                            f"fine_ortho={fine_ortho} coarse_nv={coarse_nv} "
+                            f"lattice={lattice} shape={tuple(flat_null.shape)} "
+                            f"dtype={flat_null.dtype} "
+                            f"ptr={flat_null.data_ptr()}//"
+                            f"{blocked_ortho.data_ptr()}")
                 else:
                     blocked_ortho = np.empty_like(null_vectors)
                     status = qcu.applyMultigridLocalOrthogonalizeQcu(
@@ -1242,6 +1243,15 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                     raise RuntimeError(
                         f"block orthogonalisation failed: {status}")
                 null_vectors = blocked_ortho
+                # Drop the flat input view and return the original null-vector
+                # allocation to the HIP allocator before the coarse stencil
+                # build allocates its 4 field buffers + 33*E*E*q_dev tensors.
+                # At L48 keeping both 3.3 GiB null buffers cached pushed the
+                # 16 GB DCU over the limit (multigrid.cu:3398 OOM, job
+                # 131336732).
+                flat_null = None
+                if torch is not None:
+                    torch.cuda.empty_cache()
                 # CUDA path: blocked_ortho is a device tensor and the bridge
                 # consumes it directly; wrapping it in NumpyTensor would call
                 # Tensor.__array__ (job 75414050).

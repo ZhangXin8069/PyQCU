@@ -7,6 +7,8 @@ return the hopping contribution only, and the caller adds the on-site term
 back.  The four-direction boundary phase is applied through the same
 ``boundary_phase`` argument as the native backends.
 """
+from __future__ import annotations
+
 import torch
 from pyqcu import lattice, tools
 import pyqcu.cann as _torch

@@ -261,6 +261,81 @@ def _hdf5_gauge_patch(
     return np.ascontiguousarray(value, dtype=dtype)
 
 
+def _lime_gauge_patch(
+    path: Path,
+    starts: tuple[int, int, int, int],
+    extent: tuple[int, int, int, int],
+    dtype: np.dtype,
+) -> np.ndarray:
+    """Read one periodic QCU gauge patch directly from a LIME file.
+
+    Mirrors ``_hdf5_gauge_patch``: each rank reads only its own periodic
+    window (each axis splits into at most two consecutive runs) without
+    gathering the global LIME gauge through MPI.  At L48 the global gauge is
+    ~3 GB; the old ``comm.gather``/``comm.scatter`` path failed with
+    ``MPI_ERR_ARG`` on the >2^31-byte pickled gather, and the HDF5 path avoids
+    it only for HDF5 inputs.  The returned layout is canonical QCU
+    ``[color, color, dir, x, y, z, t]`` in ``dtype``.
+    """
+    from pyqcu.testing.simple import _lime as _lime_mod
+    from pyqcu.testing.simple._layouts import qdp_gauge_to_qcu
+
+    path = Path(path).expanduser()
+    records = _lime_mod._lime_records(path)
+    file_name = _lime_mod._lime_record_name(
+        records, "scidac-private-file-xml", "scidac-file-xml")
+    record_name = _lime_mod._lime_record_name(
+        records, "scidac-private-record-xml", "scidac-record-xml")
+    file_xml = _lime_mod._lime_xml(path, records, file_name)
+    record_xml = _lime_mod._lime_xml(path, records, record_name)
+    dims = tuple(int(value) for value in file_xml.findtext("dims", "").split())
+    if len(dims) != 4:
+        raise ValueError(f"invalid LIME lattice dimensions: {dims}")
+    if int(record_xml.findtext("datacount", "0")) != 4:
+        raise ValueError("only four-link gauge fields are supported")
+    if int(record_xml.findtext("colors", "0")) != 3:
+        raise ValueError("only Nc=3 gauge fields are supported")
+    precision = record_xml.findtext("precision", "D")
+    raw_dtype = np.dtype(">c16" if precision == "D" else ">c8")
+    offset, length = records["ildg-binary-data"]
+    lx, ly, lz, lt = dims
+    expected = lx * ly * lz * lt * 4 * 3 * 3 * raw_dtype.itemsize
+    if length != expected:
+        raise ValueError(f"LIME payload size mismatch: {length} != {expected}")
+    raw = np.memmap(path, dtype=raw_dtype, mode="r", offset=offset,
+                    shape=(lt, lz, ly, lx, 4, 3, 3))
+    global_shape = (lx, ly, lz, lt)
+    # Axis order in the QDP memmap is (t, z, y, x); build runs per QCU axis.
+    indices_axis = [
+        (int(starts[axis]) + np.arange(int(extent[axis]))) % global_shape[axis]
+        for axis in range(4)
+    ]
+
+    def runs(values: np.ndarray) -> list[tuple[slice, slice]]:
+        out: list[tuple[slice, slice]] = []
+        begin = 0
+        for position in range(1, len(values) + 1):
+            if (position == len(values)
+                    or values[position] != values[position - 1] + 1):
+                out.append((slice(begin, position),
+                            slice(int(values[begin]),
+                                  int(values[position - 1]) + 1)))
+                begin = position
+        return out
+
+    qdp = np.empty(
+        (4, int(extent[3]), int(extent[2]), int(extent[1]), int(extent[0]),
+         3, 3),
+        dtype=np.complex64 if precision == "F" else np.complex128)
+    for x_out, x_file in runs(indices_axis[0]):
+        for y_out, y_file in runs(indices_axis[1]):
+            for z_out, z_file in runs(indices_axis[2]):
+                for t_out, t_file in runs(indices_axis[3]):
+                    block = raw[t_file, z_file, y_file, x_file]
+                    qdp[0:4, t_out, z_out, y_out, x_out, :, :] =                         block.transpose(4, 0, 1, 2, 3, 5, 6)
+    return np.ascontiguousarray(qdp_gauge_to_qcu(qdp), dtype=dtype)
+
+
 def _hdf5_gauge_canonical_sha256(path: Path) -> str:
     """Stream the canonical QCU HDF5 gauge digest on rank zero."""
     import h5py
@@ -1026,6 +1101,21 @@ def build_in_run_mg_assets(
         patch_centers[axis] // _asset_coarse_step(mg_grid, axis)
         for axis in range(4))
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % mg_grid[axis] for axis in range(4)):
+        # The native null-vector builder lays out blocks with
+        # bt = fine_odd[t] / mg_grid[t] from the t/2 checkerboard extent; a
+        # non-divisible fine_odd (e.g. L48 48^3x96 with grid [1,1,1,8]:
+        # local_t=12 -> fine_odd_t=6, 6 % 4 != 0) floors to the wrong block
+        # extent and the orthogonalization kernel writes out of bounds
+        # (KERNEL VMFault on DCU).  Fail closed with the geometry instead.
+        raise ValueError(
+            "in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid}); choose a grid "
+            "where local_t/2 is a multiple of mg_grid[3] (e.g. L48 8 ranks "
+            "grid [2,1,1,4] gives fine_odd [24,48,48,12], coarse "
+            "[6,12,12,3])")
     local_coarse = tuple(
         fine_odd[axis] // mg_grid[axis] for axis in range(4))
     lonv_patch_starts = tuple(
@@ -1052,8 +1142,13 @@ def build_in_run_mg_assets(
         def _gauge_and_clovers() -> None:
             try:
                 read_stage = time.perf_counter()
-                patch = _hdf5_gauge_patch(
-                    Path(gauge_patch_path), patch_starts, patch_extent, dtype)
+                _patch_path = Path(gauge_patch_path)
+                if _patch_path.suffix.lower() == ".lime":
+                    patch = _lime_gauge_patch(
+                        _patch_path, patch_starts, patch_extent, dtype)
+                else:
+                    patch = _hdf5_gauge_patch(
+                        _patch_path, patch_starts, patch_extent, dtype)
                 threaded["gauge_patch"] = patch
                 # One parity conversion serves both the patch Clover build and
                 # the stencil builder.  Converting twice used to add a second
@@ -1175,6 +1270,16 @@ def build_in_run_mg_assets(
         host_starts=coarse_centers, host_shape=local_coarse,
         device_assets=bool(return_device and device_name.startswith("cuda")))
     stats["stencil_total_seconds"] = time.perf_counter() - stage
+    # The coarse stencil has copied everything it needs; drop the patch
+    # Clover tensors and their cached GPU blocks before the fine solve.
+    clover_assets = None
+    threaded.pop("clover_assets", None)
+    threaded.clear()
+    try:
+        import torch as _torch
+        _torch.cuda.empty_cache()
+    except Exception:
+        pass
     del lonv_patch, gauge_patch
 
     if device_name.startswith("cuda"):
@@ -1389,6 +1494,12 @@ def _build_cuda_null_vectors(
         torch.complex64 if dtype == np.dtype(np.complex64)
         else torch.complex128)
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % args.mg_grid[axis] for axis in range(4)):
+        raise ValueError(
+            "CUDA in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {args.mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid})")
     coarse = tuple(fine_odd[axis] // args.mg_grid[axis]
                    for axis in range(4))
     block = tuple(args.mg_grid)
@@ -1399,6 +1510,12 @@ def _build_cuda_null_vectors(
 
     gauge_device = torch.from_numpy(
         canonical_gauge(gauge)).to(device=device, dtype=torch_dtype).contiguous()
+    # The QCU Clover kernels run on the set's non-blocking stream while the
+    # gauge H2D copy is on torch's default stream.  Order them explicitly:
+    # at L48 the local gauge copy is ~382 MB and an unsynchronized launch
+    # raced the transfer (make_clover_all HSA illegal-instruction fault,
+    # job 131337356).  Same fix already exists in _build_patch_clovers.
+    torch.cuda.synchronize(device)
     clover_even = torch.empty(
         onsite_shape, device=device, dtype=torch_dtype)
     clover_odd = torch.empty_like(clover_even)
@@ -1479,6 +1596,12 @@ def _build_kupl_null_vectors(
     from pyqcu.kupl import define, qcu
 
     fine_odd = (*local_lattice[:3], local_lattice[3] // 2)
+    if local_lattice[3] % 2 or any(
+            fine_odd[axis] % args.mg_grid[axis] for axis in range(4)):
+        raise ValueError(
+            "KUPL in-run MG requires fine_odd lattice "
+            f"{fine_odd} divisible by mg-grid {args.mg_grid} "
+            f"(local lattice {local_lattice}, grid {grid})")
     coarse = tuple(fine_odd[axis] // args.mg_grid[axis]
                    for axis in range(4))
     block = tuple(args.mg_grid)

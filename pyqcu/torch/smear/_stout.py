@@ -7,6 +7,8 @@ Parallel halo exchange is the caller's responsibility
 (``pyqcu.torch.smear.stout_smear``) so the kernel stays a pure tensor
 operation.
 """
+from __future__ import annotations
+
 import torch
 import numpy as np
 from pyqcu import tools

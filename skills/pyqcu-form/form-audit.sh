@@ -65,6 +65,11 @@ while IFS=$'\t' read -r severity rule path message; do
         WARNING:DOC_EXTENSION:docs/.gitignore)
             allowed=$((allowed + 1))
             ;;
+        WARNING:DOC_EXTENSION:docs/kunshan_pyquda_pyqucu_measurements.xlsx)
+            # 2026-12-15 user-requested real Excel deliverable in docs beside
+            # its Markdown mirror; precise single-file exception only.
+            allowed=$((allowed + 1))
+            ;;
         WARNING:DOC_EXTENSION:docs/张鑫*)
             allowed=$((allowed + 1))
             ;;

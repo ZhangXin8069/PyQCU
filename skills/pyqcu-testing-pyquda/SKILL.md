@@ -12,6 +12,11 @@ PyQCU Torch 后端与 PyQUDA/QUDA 的结果和性能对比套件。
 双进程隔离（dev87 F2：libqcu.so 与 libquda.so 同进程加载会 cudart 上下文冲突），
 经 h5 交换数据（数据优先 `pyqcu/testing/data/pyquda_cmp/<lat>/`，h5py 读写）。
 
+> **2026-12-15 更正（现行昆山生产入口解向量同基）**：原文已移入
+> [`references/history-sections-2026.md`](references/history-sections-2026.md)
+> 顶部；现行入口默认（不加 `--spin-transform`）可直接逐点比对
+> （L24 raw point：c64 rel L2 2.60e-6、c128 2.69e-8）。本页历史章节只作历史记录。
+
 ## 数据维度排布（转换代码仍在现行套件中；PyQUDA 升级后需复验）
 
 | 量 | PyQCU Torch | PyQUDA/QUDA |

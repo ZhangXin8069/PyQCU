@@ -39,6 +39,9 @@
 !*.tex
 !*.txt
 
+# Explicit user-requested real Excel workbook in docs (2026-12-15)
+!docs/kunshan_pyquda_pyqucu_measurements.xlsx
+
 # ==================================================
 # 4. Ignore hidden files and directories
 # ==================================================

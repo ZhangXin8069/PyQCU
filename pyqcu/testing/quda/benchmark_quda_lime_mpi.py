@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-import h5py
 import numpy as np
 
 
@@ -143,6 +142,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="plain BiCGStab reference or recursive multigrid",
     )
     parser.add_argument(
+        "--sloppy-precision", choices=("auto", "single", "double"),
+        default="auto",
+        help=(
+            "sloppy/precondition solver precision.  'auto' keeps the legacy "
+            "behaviour (c128 MG uses SINGLE, everything else uses the device "
+            "precision); 'single' enables QUDA's mixed-precision path for a "
+            "c128 solve (double outer/true residual, single sloppy Krylov); "
+            "'double' forces a homogeneous double c128 solve."),
+    )
+    parser.add_argument(
         "--levels", type=_positive_int, default=2,
         help="MG levels including the fine level",
     )
@@ -196,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--solution-output", default=None,
-        help="optional canonical HDF5 solution output gathered by rank 0",
+        help="optional canonical solution output gathered by rank 0 (.h5 or .npy; PyQUDA venv has no h5py so use .npy)",
     )
     parser.add_argument(
         "--matvec-input", default=None,
@@ -725,6 +734,25 @@ def _write_canonical_solution(
                 f"match assembled slice {full[slices].shape}")
         full[slices] = local_solution
     temporary = path.with_name(f".{path.name}.{os.getpid()}.partial")
+    if path.suffix.lower() == ".npy":
+        # The read-only PyQUDA venv on Kunshan has no h5py.  Canonical .npy
+        # output keeps solution comparison available without touching that
+        # environment; compare_solutions.py reads .npy and HDF5 alike.
+        with temporary.open("wb") as handle:
+            np.save(handle, full, allow_pickle=False)
+        os.replace(temporary, path)
+        return {
+            "path": str(path),
+            "shape": list(full.shape),
+            "dtype": str(full.dtype),
+            "sha256": _sha256_file(path),
+            "size_bytes": path.stat().st_size,
+            "format": "npy",
+        }
+    # h5py is optional: a read-only PyQUDA venv may not ship it, and the
+    # benchmark itself only needs it for HDF5 source/solution files.  NumPy
+    # .npy/.npz sources avoid the dependency entirely.
+    import h5py
     with h5py.File(temporary, "w") as handle:
         handle.create_dataset("data", data=full)
         handle.attrs["format"] = "pyqcu.simple.v1"
@@ -1553,6 +1581,7 @@ def _build_dirac(
     smoother: str | None = None,
     coarse_solver_maxiter: int | None = None,
     disable_mma: bool = False,
+    sloppy_mode: str = "auto",
 ) -> tuple[Any, dict[str, Any]]:
     if not hasattr(core, "getDslash"):
         raise BenchmarkFailure("PyQuda API mismatch: pyquda.core.getDslash is unavailable")
@@ -1599,9 +1628,27 @@ def _build_dirac(
     # fails in coarse_op_* on this HIP stack), so a c128 MG run must use this
     # standard mixed-precision configuration.
     sloppy_precision = device_precision
-    if (multigrid is not None
+    if sloppy_mode == "single":
+        # Explicit mixed precision: the outer solve and the final true
+        # residual stay at the device precision (c128), while the sloppy
+        # Krylov vectors and preconditioner use single.  QUDA's reliable
+        # update promotes/refreshes against the double operator, so this is
+        # the same c64-recurrence + c128-true-residual composition that
+        # PyQCU's PYQCU_CLOVER_BISTABCG_MIXED path implements.
+        if int(device_precision) != int(QudaPrecision.QUDA_DOUBLE_PRECISION):
+            raise BenchmarkFailure(
+                "--sloppy-precision single requires --dtype c128")
+        sloppy_precision = QudaPrecision.QUDA_SINGLE_PRECISION
+    elif sloppy_mode == "double":
+        if int(device_precision) != int(QudaPrecision.QUDA_DOUBLE_PRECISION):
+            raise BenchmarkFailure(
+                "--sloppy-precision double requires --dtype c128")
+        sloppy_precision = QudaPrecision.QUDA_DOUBLE_PRECISION
+    elif (multigrid is not None
             and int(device_precision)
             == int(QudaPrecision.QUDA_DOUBLE_PRECISION)):
+        # Legacy auto behaviour: a c128 MG arm must use QUDA's mixed path
+        # because double coarse MG is not instantiated in this build.
         sloppy_precision = QudaPrecision.QUDA_SINGLE_PRECISION
     if modern_api:
         dirac.setPrecision(
@@ -1808,8 +1855,22 @@ def _build_dirac(
     else:
         checks["multigrid_attached"] = mg_param is not None
         checks["nvec_applied"] = nvec_applied
-    if not all(checks.values()):
-        raise BenchmarkFailure(f"PyQuda/QUDA parameter contract failed: {checks}")
+    # ``mixed_precision_mg`` is a descriptive state, not a hard requirement:
+    # a c64 run (BiCGStab or MG) is legitimately homogeneous, while a c128 MG
+    # run must use QUDA's mixed-precision path (double outer, single MG).
+    if (solver == "mg" and dtype == "c128"
+            and not checks["mixed_precision_mg"]):
+        raise BenchmarkFailure(
+            "c128 multigrid must use QUDA's mixed-precision path "
+            "(double outer solver + single MG kernels); got a homogeneous "
+            f"precision contract: {checks}")
+    hard_checks = {
+        name: value for name, value in checks.items()
+        if name != "mixed_precision_mg"
+    }
+    if not all(hard_checks.values()):
+        raise BenchmarkFailure(
+            f"PyQuda/QUDA parameter contract failed: {checks}")
     config = {
         **checks,
         "dslash_type": _enum_name(
@@ -2328,6 +2389,7 @@ def _run_benchmark(
             int(args.boundary_phase[3]),
             args.nu_pre, args.nu_post, args.smoother,
             args.coarse_solver_maxiter, args.no_mma,
+            args.sloppy_precision,
         ),
     )
     if bool(getattr(args, "trace_residual", False)):
@@ -2724,13 +2786,41 @@ def _failure_report(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Slurm task launch on Kunshan resets RLIMIT_CORE across srun, so the
+    # wrapper's `ulimit -c 0` is not enough: a DCU HSA abort writes a ~3-6 GB
+    # core.<pid> in the repo root and can fill the 50 GB /public quota.
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except Exception:
+        pass
     parser = build_parser()
     args = parser.parse_args(argv)
-    from pyqcu import tools as _phase_tools
-    args.boundary_phase = _phase_tools.normalize_boundary_phase(
-        args.boundary_phase if args.boundary_phase is not None
-        else (None if args.t_boundary is None
-              else (1, 1, 1, int(args.t_boundary))))
+    # Keep this entry point free of the PyQCU package: the read-only PyQUDA
+    # venv on some clusters has neither h5py nor the optional pyqcu.tools
+    # dependencies.  The phase validator below is the same 4-component
+    # normalization used by pyqcu.tools (0 -> +1, only +/-1 otherwise).
+    phase = (args.boundary_phase if args.boundary_phase is not None
+             else (None if args.t_boundary is None
+                   else (1, 1, 1, int(args.t_boundary))))
+    if phase is None:
+        args.boundary_phase = (1, 1, 1, 1)
+    else:
+        values = [float(value) for value in phase]
+        if len(values) != 4:
+            parser.error(
+                "boundary phase must have four components (x, y, z, t), "
+                f"got {len(values)}")
+        normalized: list[int] = []
+        for value in values:
+            if value == 0.0:
+                normalized.append(1)
+            elif value in (1.0, -1.0):
+                normalized.append(int(value))
+            else:
+                parser.error(
+                    f"boundary phase entries must be 0, +1 or -1; got {value}")
+        args.boundary_phase = tuple(normalized)
     try:
         from mpi4py import MPI
     except ImportError as exc:

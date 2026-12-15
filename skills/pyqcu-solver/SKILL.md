@@ -108,8 +108,11 @@ cache 命中必须先通过 manifest、gauge/physical identity、shape/dtype 和
   alpha/omega 有限性检查），不再抛 RuntimeError。
 - 原生 Clover BiCGStab 的真混合精度（c64 Krylov + c128 解/真残差、reliable
   update/restart）是环境变量 opt-in：`PYQCU_CLOVER_BISTABCG_MIXED=1`（仅 c128 +
-  单 rank；多 rank 自动回退 full c128）。设计、阈值与 2026-12-09 实测（L24
-  median 0.746×，但原生迭代数 +19.7%）见
+  standalone G40 路径、仅单 rank；多 rank 自动回退 full c128）。另有
+  `applyCloverMultigridQcu` 混合层级 `run_mixed()` 支持多 rank 混合精度
+  BiCGStab（c128 fine + c64 coarse，固定 `--outer bicgstab`，日志
+  `Mixed-precision BiCGStab`；补测 `bicg_c128_mixed_mg`）。设计、阈值与
+  2026-12-09 实测（L24 median 0.746×，但原生迭代数 +19.7%）见
   [`pyqcu-cuda/SKILL.md`](../pyqcu-cuda/SKILL.md#clover-bicgstab-真混合精度g402026-12-09)。
 - KUPL 原生 Clover BiCGStab 的真混合精度也是环境变量 opt-in：
   `KUPL_CLOVER_MIXED=1`（c64 Krylov + c128 解/可靠残差；c128 集内惰性构建 c64

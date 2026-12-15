@@ -2034,3 +2034,69 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 三项主线任务（按序）：1) 与 QUDA 的生产 L24 逐配置正确性比对；2) L32/L48 生产性能与最佳配置规律、levels=3+ 增益；3) KUPL 同步（AC9R CPU 弱，生产 L24 用小非物理格子做算法验证）
 - 验证: path, size, required sections, conflict markers
 - 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-14 23:55:41 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（最佳配置、混合精度、MG/in-run）
+- 日志文件: logs/v2026121423.txt
+- 文件大小: 15227 bytes
+- 触发原因: 任务完成
+- 关键内容: L24/L32 4-rank 主表、1-rank/4-rank 混合精度 G40/QUDA sloppy、two-stage in-run、standalone c64 严格门 FAIL；CPU 0 绑定与入口更正
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 01:46:26 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（补全最佳 MG、迭代数、tune、stout/source 矩阵）
+- 日志文件: logs/v20261215014627.txt
+- 文件大小: 4444 bytes
+- 触发原因: 一般记录
+- 关键内容: 最佳 MG 层级更正与 pyqcu.tools.tune 接入、每解迭代字段、stout-already-applied、wall/laplace-eigen/stout 输入与 L48 源准备、作业队列状态
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 01:59:42 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对照（满血 QUDA 构建经验入 skill、冒烟、矩阵修复）
+- 日志文件: logs/v20261215015942.txt
+- 文件大小: 5345 bytes
+- 触发原因: 一般记录
+- 关键内容: 满血 QUDA/DCU 构建树记录入 references/quda-dcu-full-build.md（DTK 25.04.4、gfx906、precision 14、MG nvec 6/24/32、3 补丁、double-MG 边界）；tune/迭代/stout 冒烟 PASS；矩阵 bash 4.2 空数组修复并重提
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-15 05:09:15 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能对比（最佳配置、6 格 stout×源矩阵、ABBA、1/2/4-rank、L48 grid214、混合精度与 MG tune）
+- 日志文件: logs/v2026121505.txt
+- 文件大小: 12662 bytes
+- 触发原因: 任务完成
+- 关键内容: 完成 L24/L32/L48 最佳配置与 MG/ABBA/2-rank 对照、stout×3 源矩阵；修 in-run MG 几何、LIME gather、Clover/OOM/stream-sync/batch-size 缺陷；结果入任务书与 skill
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+## kunshan-pyquda-pyqcu-benchmark - general - 2026-12-15 14:34:58 +0800
+- 主任务: 汇总全部昆山实测数据为 docs/*-xlsx.md 并同步任务书/文档/代码注释/skills/日志
+- 日志文件: logs/v20261215143458.txt
+- 文件大小: 4997 bytes
+- 触发原因: 一般记录
+- 关键内容: 生成 26 工作表实测数据工作簿（203 run 行、330 tune 候选、35 setup 分项、50 sacct 台账），同步任务书/文档索引/技能与代码注释
+- 验证: path, size, required sections, conflict markers
+- 批次状态: in-progress
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-15 20:15:16 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 真实生产性能与解向量级验收（canonical 解逐点比对、自旋基更正、磁盘迁移、文档/技能/日志同步）
+- 日志文件: logs/v2026121520.txt
+- 文件大小: 11287 bytes
+- 触发原因: 任务完成
+- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 分组完成；磁盘迁移 17.4 GB 至 ~/tmp；任务书/工作簿 28 表/skills/日志同步
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## kunshan-pyquda-pyqcu-benchmark - taskbook - 2026-12-15 20:15:16 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 当日任务书与监控器任务书快照（含解向量验收、自旋基、MG 结论、磁盘迁移、作业资源、混合精度补测与统一脚本收尾）
+- 日志文件: logs/kunshan-v20261215.txt
+- 文件大小: 20283 bytes
+- 触发原因: 任务书与监控器任务书更新
+- 关键内容: 解向量验收 99/103 候选对达标、best 对 36/36 PASS；L48 bicg/mg 完成；17.4 GB 迁移 ~/tmp（保留 MANIFEST）；L24/L32 r2 混合精度补测 PASS、L24 r4 暂时放弃；统一 I/O 求解脚本；监控器已关闭，重新布防用更新任务书
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
+
+## kunshan-pyquda-pyqcu-benchmark - final - 2026-12-16 00:42:39 +0800
+- 主任务: 昆山超算 PyQCU vs PyQUDA/QUDA 收尾：多 rank 混合精度 BiCGStab 补测（L24/L32 r2、L24 r4 暂时放弃）、统一 I/O 求解脚本、真实 xlsx 工作簿与全部文档/日志/技能同步
+- 日志文件: logs/v2026121600.txt
+- 文件大小: 10857 bytes
+- 触发原因: 任务完成
+- 关键内容: L24/L32 r2 混合精度补测 PASS（0.6948 s/26 it、1.3594 s/24 it）；L24 r4 排队取消标记暂时放弃；新增 quda_bicg/qcu_bicg/qcu_mg+unified_solver_common；xlsx 28 表（205 run/71 台账/648 表头批注/820 总批注）与任务书/技能同步；form PASS、docs 仅 9 项既有 finding；队列为空
+- 验证: path, size, required sections, conflict markers
+- 批次状态: complete
