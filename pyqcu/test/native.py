@@ -1497,7 +1497,8 @@ def _read_block(path: Path, *, geometry: LocalGeometry, rank: int,
 
 
 def _build_gauge(case: "NativeCase", torch: Any, dtype: Any,
-                 geometry: LocalGeometry, rank: int = 0) -> dict[str, Any]:
+                 geometry: LocalGeometry, rank: int = 0,
+                 device: Any = None) -> dict[str, Any]:
     """Build the parity-compact gauge field **this rank owns**.
 
     The ABI operand is the rank-local slab ``[2, 3, 3, 4, X, Y, Z, T/2]`` of
@@ -1551,11 +1552,15 @@ def _build_gauge(case: "NativeCase", torch: Any, dtype: Any,
             raise RuntimeError(
                 f"gauge file {path} compacts to {tuple(compact_gauge.shape)}, "
                 f"the ABI needs {expected}")
+        su3 = _su3_flag(full)
+        if device is not None:
+            full = full.to(device)
+            compact_gauge = compact_gauge.to(device)
         return {
             "full": full,
             "compact": compact_gauge,
             "compact_shape": tuple(compact),
-            "su3": _su3_flag(full),
+            "su3": su3,
             "sigma": None,
             "seed": None,
             "read_mode": read_mode,
@@ -1587,6 +1592,11 @@ def _build_gauge(case: "NativeCase", torch: Any, dtype: Any,
     if tuple(compact_gauge.shape) != expected:
         raise RuntimeError(
             f"compact gauge shape {tuple(compact_gauge.shape)} != {expected}")
+    su3 = _su3_flag(full)
+    bytes_total = int(full.numel() * full.element_size())
+    if device is not None:
+        full = full.to(device)
+        compact_gauge = compact_gauge.to(device)
     return {
         "full": full,
         "compact": compact_gauge,
@@ -1595,19 +1605,20 @@ def _build_gauge(case: "NativeCase", torch: Any, dtype: Any,
         "path": None,
         "layout": None,
         "dtype": str(dtype).replace("torch.", ""),
-        "bytes": int(full.numel() * full.element_size()),
+        "bytes": bytes_total,
         "sha256": None,
         "sigma": (float(case.gauge_sigma) if case.gauge_kind == "random"
                   else None),
         "seed": seed,
-        "su3": _su3_flag(full),
+        "su3": su3,
         "compact_shape": tuple(compact),
         **cut,
     }
 
 
 def _build_source(case: "NativeCase", torch: Any, dtype: Any,
-                  geometry: LocalGeometry, rank: int = 0) -> dict[str, Any]:
+                  geometry: LocalGeometry, rank: int = 0,
+                  device: Any = None) -> dict[str, Any]:
     """Build the two-parity compact source ``[2, 4, 3, X, Y, Z, T/2]``.
 
     The extents are the rank-local ones (see :func:`_build_gauge`), so the
@@ -1657,6 +1668,8 @@ def _build_source(case: "NativeCase", torch: Any, dtype: Any,
             raise RuntimeError(
                 f"source file {path} compacts to {tuple(source.shape)}, the ABI "
                 f"needs {shape}")
+        if device is not None:
+            source = source.to(device)
         return {
             "compact": source,
             "kind": "file",
@@ -1695,6 +1708,9 @@ def _build_source(case: "NativeCase", torch: Any, dtype: Any,
     source = source.contiguous()
     if tuple(source.shape) != shape:
         raise RuntimeError(f"source shape {tuple(source.shape)} != {shape}")
+    bytes_total = int(source.numel() * source.element_size())
+    if device is not None:
+        source = source.to(device)
     return {
         "compact": source,
         "kind": case.source_kind,
@@ -1702,7 +1718,7 @@ def _build_source(case: "NativeCase", torch: Any, dtype: Any,
         "path": None,
         "layout": None,
         "dtype": str(dtype).replace("torch.", ""),
-        "bytes": int(source.numel() * source.element_size()),
+        "bytes": bytes_total,
         "sha256": None,
         "site": site,
         "parity": int(parity),
@@ -3461,9 +3477,9 @@ def _dslash_case(option: NativeCase, probe: BackendProbe,
         max_iter=option.max_iter, plan=controls_plan(probe, "dslash"),
         parity=0, seed=option.seed, global_lattice=geometry.lattice)
     gauge = _build_gauge(option, torch, controls.torch_dtype, geometry,
-                         probe.rank)
+                         probe.rank, device=controls.runtime.device)
     source = _build_source(option, torch, controls.torch_dtype, geometry,
-                           probe.rank)
+                           probe.rank, device=controls.runtime.device)
     parity_shape = (4, 3, *option.compact)
     # The ABI operand is one parity block: the even target is fed by the odd
     # source and the odd target by the even source.
@@ -3575,9 +3591,9 @@ def _solve_case(option: NativeCase, probe: BackendProbe,
         max_iter=option.max_iter, plan=controls_plan(probe, "solve"),
         parity=1, seed=option.seed, global_lattice=geometry.lattice)
     gauge = _build_gauge(option, torch, controls.torch_dtype, geometry,
-                         probe.rank)
+                         probe.rank, device=controls.runtime.device)
     source = _build_source(option, torch, controls.torch_dtype, geometry,
-                           probe.rank)
+                           probe.rank, device=controls.runtime.device)
     solution = controls.tensor(option.fermion_shape)
     # The CUDA ABI has no iteration getter on the Wilson solver, so a zero
     # Clover term is used there: with csw = 0 the Clover solver *is* the Wilson
@@ -4661,9 +4677,9 @@ def _mg_case(option: NativeCase, probe: BackendProbe, grid: Sequence[int],
         max_iter=option.max_iter, plan=controls_plan(probe, "mg"),
         parity=1, seed=option.seed, global_lattice=geometry.lattice)
     gauge = _build_gauge(option, torch, controls.torch_dtype, geometry,
-                         probe.rank)
+                         probe.rank, device=controls.runtime.device)
     source = _build_source(option, torch, controls.torch_dtype, geometry,
-                           probe.rank)
+                           probe.rank, device=controls.runtime.device)
     terms, inverses = _native_clover_terms(controls, gauge["compact"], torch)
     assets: list[dict[str, Any]] = []
     chain: tuple[dict[str, Any], ...] | None = None

@@ -133,6 +133,11 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
   只把它记录进 `rows`/`options`。不要把 `--threads` 写成 KUPL/OpenMP 的已转发参数；
   `native.py` 的 `apply_environment` 由 `--native` 行经 `driver.run_row` 接线（设置
   `OMP_NUM_THREADS`/`KUPL_OMP_THREADS`，行里给 `threads_requested`/`threads_applied`）。
+- `--native` CUDA backend：`native.py` 的 `_build_gauge`/`_build_source` 接受
+  `device` 并把张量放到 `controls.runtime.device`（CPU 路径不变）；Legacy-MG
+  cache 写入 `cache._as_array` 先 `detach().cpu()` 再 `.numpy()`。修复后
+  CUDA native MG L8 可跑通（独立残差 1.744e-7 PASS），但 CUDA verifier
+  `galerkin[0->1]=1.036917` FAIL（F4 未闭合，`logs/v202612151613.txt`）。
 - full mode（`--mode`）是编排层，不是第二套 runner：row 仍走同一 `Test.run`/`Case.expect`。
   `rows/<run_id>.json` 是事实源，`reports/rows.csv`/`merged.json` 是派生视图；
   `run_id` 摘要自 2026-12-07 起覆盖 atol/max_iter/device_id/restart/

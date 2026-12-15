@@ -836,7 +836,15 @@ def _as_array(value: Any) -> Any:
 
     numpy_value = getattr(value, "numpy", None)
     if callable(numpy_value):
-        value = numpy_value()
+        detach = getattr(value, "detach", None)
+        if callable(detach):
+            value = detach()
+        cpu = getattr(value, "cpu", None)
+        if callable(cpu):
+            value = cpu()
+        numpy_method = getattr(value, "numpy", None)
+        if callable(numpy_method):
+            value = numpy_method()
     return np.ascontiguousarray(value)
 
 

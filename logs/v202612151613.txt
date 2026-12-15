@@ -1,0 +1,57 @@
+# 2026-12-15 F4 复现设备修复：native runner CUDA 张量放置 + cache 序列化（CUDA builder Galerkin 仍 FAIL）
+
+## 0. 结论
+
+- 为执行 A4b 的 CUDA 侧运行时 A/B，修复了 `pyqcu.test` native runner 两个
+  既有设备问题（均为测试基础设施缺陷，不涉及求解器算法）：
+  1. `pyqcu/test/native.py` `_build_gauge` / `_build_source` 现在接受可选
+     `device` 参数，在 `controls.runtime.device` 上返回 `full`/`compact`
+     张量；CPU 路径 device=cpu 行为不变。此前 CUDA backend 在
+     `controls.check_operands` 首步即报
+     `native operand 2 must live on cuda:0, got cpu`。
+  2. `pyqcu/test/cache.py::_as_array` 在 `.numpy()` 前执行
+     `detach().cpu()`，使 CUDA tensor 资产可以写入 Legacy-MG cache；此前
+     CUDA native MG solver 已成功返回后，在
+     `cache.create_cache` 报 `TypeError: can't convert cuda:0 device type
+     tensor to numpy`。
+- **修复后 CUDA native MG L8 到达 solver 与 verifier**（8³×16、c64、
+  dof 12 2、mg-grid 2 2 2 2、grid 1 1 1 1、DCU 1 卡、canonical gauge/point
+  source）：
+  - solver：FGMRES 1 it、final Schur residual 2.164341e-7、full relative
+    9.032620e-8；独立 NumPy/torch 真残差 **1.744153e-7 PASS**（atol 1e-6）。
+  - verifier（CUDA `verifyCloverMultigridQcu`）：
+    `projection[0->1]=2.07985041e-7 PASS`、
+    `restriction_prolongation=PASS`、`preconditioned_operator=PASS`、
+    `normal_operator=PASS`，但
+    **`galerkin[0->1]=1.03691708e+00 FAIL`**（threshold 5e-2），
+    故 `verify_status=1`、row FAIL（policy `converged=False == True`）。
+    这是 F4 的 CUDA builder Galerkin 缺陷的精确复现（此前 `kupl_multigrid.py
+    --build-device cuda` c128 dof12 12 报 4.504e+00；本次 c64 dof12 2 报
+    1.036917），与 KUPL 无关；F4 继续未闭合。
+- **CPU 回归**：`pyqcu.test --mode run --native mg --backend kupl`
+  grid 1,2,1,1、2 rank×2 线程，PASS，独立真残差 2.844912e-7；
+  说明设备参数与 cache CPU 转换未影响 KUPL 路径。
+- 临时 traceback 调试改动（`pyqcu/test/driver.py`）已回退，未进入本次改动。
+
+## 1. 代码变更
+
+- `pyqcu/test/native.py`：`_build_gauge`/`_build_source` 增加
+  `device: Any = None`，返回前将 `full`/`compact` 搬到 `device`；
+  `_dslash_case`/`_solve_case`/`_mg_case` 传 `controls.runtime.device`；
+  `bytes`/`su3` 仍在 CPU 侧计算后记录。
+- `pyqcu/test/cache.py`：`_as_array` 兼容 torch tensor：`detach()` →
+  `cpu()` → `numpy()`。
+- 任务书 `logs/v20261215.txt` F4 条目补记本次精确复现；本 log 记录证据。
+
+## 2. 资源与作业记录（队列已空）
+
+| 作业 | 说明 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---:|---:|
+| 75848292 | 设备放置修复后 CUDA native MG（cache 写入前 TypeError） | 1×4 | 4 | 00:00:14 |
+| 75848733 | 临时 traceback 定位（driver 回退） | 1×4 | 4 | 00:00:42 |
+| 75848839 | cache CPU 转换修复后 CUDA native MG（solver/residual 过，galerkin FAIL） | 1×4 | 4 | 00:00:32 |
+| 75849156 | CPU native MG 2-rank 回归 PASS | 2×2 | 4 | 00:00:20 |
+
+## 3. 门禁
+
+- `py_compile` 通过；form 审计、large-file gate 与 docs/skills 审计在提交前执行。

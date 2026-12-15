@@ -126,11 +126,11 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 
 ## 5. 当前状态与续接
 
-- HEAD `c067fb64`（D2 提交，A4b 提交后更新）；队列空；最近提交：
+- HEAD `8a0a4375`（A4b 提交；F4 runner 修复提交后更新）；队列空；最近提交：
   `3b4a14e7` D1、`9b674a38` B5 5.813×、`171df30d` E1、`9eb882bd` E2、
   `1a80c7a9` E3、`5b914fde` F3、`ae663b98` 任务书 7.0、`44932237` F8/F9、
   `75528120` F2b、`d58740d8` E3b、`36584c88` B3b t-only、`8aa826fd` A3b、
-  `b79a6541` F7、`c067fb64` D2。
+  `b79a6541` F7、`c067fb64` D2、`8a0a4375` A4b。
 - 未完成项总数 **13**（唯一索引见 §7.0）：A2b、A5b、A6、B2b、B3b、
   B6、C1、C2、E2b、F1、F4、F5、F6。
 - 下一步顺序：
@@ -181,10 +181,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 9. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
    首轮与本次只覆盖 c64）。
 10. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-11. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败（4.504），
-    以及 `pyqcu.test --native mg --backend cuda` L8 在求解前报
-    `native operand 2 must live on cuda:0, got cpu`（gauge/source CPU 未搬设备），
-    两者均未定位。
+11. **F4** CUDA builder L8 Galerkin 失败：`kupl_multigrid.py --build-device
+    cuda`（c128 dof 12 12）报 4.504；native MG runner 设备放置/cache 写入
+    问题已修（`logs/v202612151613.txt`），现复现为 solver 独立残差
+    1.744e-7 PASS、solver full relative 9.03e-8，但 CUDA verifier
+    `galerkin[0->1]=1.03691708` FAIL（threshold 5e-2，c64 dof 12 2），
+    CUDA builder 的 Galerkin 缺陷未定位。
 12. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
 13. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
@@ -208,7 +210,9 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 - **F**：F2/F2b/F3/F7/F8/F9 已完成（F7：tracked 模板均 source env.sh，
   `git ls-files '*.sbatch'` 为空；历史 ignored `.sbatch` 仅为 local 产物，
   见 `skills/pyqcu-env-ac9r/references/job-templates.md` §3.1 与
-  `logs/v202612151512.txt`）；F1/F4/F5/F6 见 §7.0。F2 关闭记录：
+  `logs/v202612151512.txt`）；F4 的 native runner 设备/缓存问题已修并精确
+  复现出 CUDA builder `galerkin[0->1]=1.0369` FAIL（`logs/v202612151613.txt`），
+  F1/F4/F5/F6 见 §7.0。F2 关闭记录：
   `failure_modes`（`logs/v202612150006.txt`）、`abi_surface` 与 `shm_abi`
   （`logs/v202612151407.txt`）；F3 审计 `logs/v202612150453.txt`；F8
   NUMA per-task cpuset `logs/v202612151403.txt`；F9 快速门 30/30。
@@ -219,4 +223,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151407.txt`（F2b）、`151409.txt`（E3b 随机源）、`151411.txt`（t-only
   负结果）、`151416.txt`（A3b Clover cast 量化）、`151512.txt`（F7 模板审计）、
   `151532.txt`（D2 时间维分区修复与多 rank t-grid 验证）、
-  `151557.txt`（A4b 实验粗层开关移植与 quick 门）。
+  `151557.txt`（A4b 实验粗层开关移植与 quick 门）、
+  `151613.txt`（native runner CUDA 设备/cache 修复与 F4 精确复现）。
