@@ -227,7 +227,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   6.060e-10 / 8.863 s。再追加远端整层 Alltoallv 快路径
   （`logs/v202612152206.txt` §21）：MPI 单测与 L8 逐位相同，L32
   lonv_exchange 1.605→1.188 s（相对最初 2.150 −45%），total_seconds
-  21.122 s，PASS 127 it / 6.153e-10 / 8.905 s。
+  21.122 s，PASS 127 it / 6.153e-10 / 8.905 s。再追加整层拷贝改用 torch CPU
+  strided copy（`logs/v202612152206.txt` §23）：MPI 单测与 L8 逐位相同，
+  L32 lonv_exchange 1.188→0.642 s（相对最初 2.150 −70%）、total_seconds
+  **20.583 s（累计 −32.5%）**，PASS 129 it / 5.586e-10 / 9.054 s。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径

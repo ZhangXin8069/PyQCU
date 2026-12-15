@@ -662,13 +662,16 @@ def _exchange_lonv_patch(
         # ends (bitwise identical).
         layer_elems = int(patch.size // int(patch_extent[3]))
         layer_shape = patch_shape[:8] + (patch_shape[9],)
+        import torch as _torch
+        torch_local = _torch.from_numpy(local_lonv)
+        torch_patch = _torch.from_numpy(patch)
         for layer in range(local_coarse[3]):
             patch_t = (my_starts[3] + layer
                        - int(patch_starts[3])) % coarse_global[3]
             if patch_t >= int(patch_extent[3]):
                 continue
-            patch[:, :, :, :, :, :, :, :, patch_t, :] = local_lonv[
-                :, :, :, :, :, :, :, :, layer, :]
+            torch_patch.select(8, patch_t).copy_(
+                torch_local.select(8, layer))
         my_global_layers = [
             (int(my_starts[3]) + layer) % coarse_global[3]
             for layer in range(local_coarse[3])]
@@ -708,23 +711,24 @@ def _exchange_lonv_patch(
             recv_displs[index] = (
                 recv_displs[index - 1] + recv_counts[index - 1])
         sendbuf = np.empty(sum(send_counts), dtype=dtype)
+        torch_send = _torch.from_numpy(sendbuf)
         for target in range(size):
             offset = send_displs[target]
             for layer in send_layers[target]:
-                view = sendbuf[offset:offset + layer_elems].reshape(
-                    layer_shape)
-                view[...] = local_lonv[
-                    :, :, :, :, :, :, :, :, layer, :]
+                torch_send.narrow(0, offset, layer_elems).view(
+                    layer_shape).copy_(torch_local.select(8, layer))
                 offset += layer_elems
         recvbuf = np.empty(sum(recv_counts), dtype=dtype)
         comm.Alltoallv(
             [sendbuf, (send_counts, send_displs)],
             [recvbuf, (recv_counts, recv_displs)])
+        torch_recv = _torch.from_numpy(recvbuf)
         for owner in range(size):
             offset = recv_displs[owner]
             for _global_t, patch_t in recv_layers[owner]:
-                patch[:, :, :, :, :, :, :, :, patch_t, :] = recvbuf[
-                    offset:offset + layer_elems].reshape(layer_shape)
+                torch_patch.select(8, patch_t).copy_(
+                    torch_recv.narrow(0, offset, layer_elems).view(
+                        layer_shape))
                 offset += layer_elems
         return patch
     else:

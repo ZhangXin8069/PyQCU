@@ -394,7 +394,7 @@
   stencil 分相 unchanged：fill 0.253 / dslash1 0.727 / inverse 0.568 /
   dslash2 0.726 / subtract 0.958 / contract 1.394–1.398 s。
 - 正式门：`test_mg_transition.py` **5 passed**（75871340，1×4 CPU/1 DCU，
-  Elapsed 00:00:17，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  Elapsed 00:00:15，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、178.82 s（75871338，1×4 CPU/1 DCU，Elapsed 00:03:04）。
 
 ## 22. 未采用：mpi4py Alltoallw 派生 datatype 直传候选（2026-12-16 02:0x）
@@ -407,3 +407,23 @@
   报 `MPI_ERR_BUFFER`；几种 BufSpecW 形式（tuple/list、int/type handle）
   均失败。未修改已提交的整层 buffer 交换路径（`c628a96a`），保持
   lonv_exchange 1.188 s / total 21.122 s 基线。
+
+## 23. 正结果：lonv 整层拷贝改用 torch CPU strided copy（lonv 1.188→0.642 s，2026-12-16 02:2x）
+
+- **改动**：整层快路径中的本地层复制、sendbuf pack、recvbuf unpack 由 numpy
+  赋值改为 `torch.from_numpy(...).select/copy_`（CPU strided copy）；微基准
+  201 MB 层 `numpy` 0.051 s vs `torch.copy_` 0.0147 s（约 3.5×）。
+  数据逐位不变。
+- **正确性**：
+  - 4-rank MPI 逐位单测（75871880，4×1 CPU/1 DCU，Elapsed 00:00:11）：全部
+    rank patch 与参考**逐位相同**；
+  - L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解 PASS/verify 0/
+    残差 9.5254e-9（75871881，Elapsed 00:00:18）。
+- **L32 in-run（75871882，4×4 CPU/4 DCU，Elapsed 00:01:12，库
+  `59ea4e8c…`）**：PASS 129 it / 真残差 5.586e-10 / solve 9.054 s；
+  **`lonv_exchange_seconds` 1.188 → 0.642 s（再 −46%，相对最初 2.150 s
+  −70%）**；`stencil_seconds` 4.762 s、`stencil_total` 5.307 s；
+  **`total_seconds=20.583 s`**（当前最佳；相对最初 30.491 s 累计 −32.5%）。
+- 正式门：`test_mg_transition.py` **5 passed**（75871949，1×4 CPU/1 DCU，
+  Elapsed 00:00:15，10.48 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、201.74 s（75871948，1×4 CPU/1 DCU，Elapsed 00:03:29）。
