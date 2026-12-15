@@ -614,3 +614,11 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   4/56 不变。L8 8-rank stencil 5.612 → 2.823 s；L8 单 rank
   2.443 → 1.496 s。固件库 `cpp/kupl/qcu/build-native/libqcu.so`
   sha256 `049f8a7b…`。
+- **C1 续作：支撑窗口裁剪 + even 壳层清零（2026-12-15，`logs/v202612152044.txt`）**：
+  step2 裁剪到中心块 ±2 细站点 `[base-2, base+block+2)`、投影复用同一
+  窗口、even 清零缩到 `[base-3, base+block+3)`（`coarse<3`/奇数 fine
+  回退完整块）。L16 8-rank real gauge 同库 base 109.711→48.090 s
+  （−56.2%）、builder 141.200→64.191 s，`--reuse-lonv` 固定 basis 后
+  8 rank `lonv/hnn/hdg/sit` 逐位相同；相对原始 HEAD 212.958 s
+  **4.43×**。clean MPI conda 重编库 sha256 `84647ef8…`，CTest 子集
+  7/7 PASS；L24/L32 setup 复测仍归 C2 未闭合。

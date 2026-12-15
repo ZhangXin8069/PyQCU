@@ -1467,6 +1467,66 @@ void LatticeSet<Real>::build_local_stencil_serial(
     }
     tick(1);
 
+    // The second dslash only needs sites within two fine sites of the center
+    // block; every other site of a neighbor block has an exact zero schur
+    // value because the probe source (and hence even) is supported on the
+    // center block and its one-hop shell.  Clipping the point windows avoids
+    // evaluating and projecting those zero sites (about 4.7x fewer sites for
+    // a 4^4 block).  Require coarse >= 3 and even fine extents so the
+    // unwrapped clipped window wraps bijectively onto the periodic fine axis
+    // and keeps the parity-compressed coordinate parity intact.
+    bool support_clip = true;
+    for (int dim = 0; dim < kDim; ++dim) {
+      if (coarse[dim] < 3 || (fine[dim] & 1) != 0) {
+        support_clip = false;
+      }
+    }
+    const auto clipped_bounds =
+        [&](const std::array<int, kDim> &point,
+            std::array<int, kDim> &low,
+            std::array<int, kDim> &high) {
+          for (int dim = 0; dim < kDim; ++dim) {
+            if (!support_clip) {
+              low[dim] = point[dim] * block[dim];
+              high[dim] = low[dim] + block[dim];
+              continue;
+            }
+            int delta = point[dim] - center[dim];
+            if (delta > coarse[dim] / 2) {
+              delta -= coarse[dim];
+            }
+            if (delta < -coarse[dim] / 2) {
+              delta += coarse[dim];
+            }
+            const int center_base = center[dim] * block[dim];
+            const int point_base = (center[dim] + delta) * block[dim];
+            low[dim] = std::max(point_base, center_base - 2);
+            high[dim] = std::min(point_base + block[dim],
+                                 center_base + block[dim] + 2);
+            if (low[dim] >= high[dim]) {
+              low[dim] = point[dim] * block[dim];
+              high[dim] = low[dim] + block[dim];
+            }
+          }
+        };
+    // Clearing only the read/written shell of `even` is enough once the
+    // second dslash is clipped: its sites lie in [base-2, base+block+2), so
+    // their dslash neighbors (and the dslash_targets writes) lie in
+    // [base-3, base+block+3).  Clamp to one full periodic period when the
+    // box is larger than the fine axis (small block extents).
+    std::array<int, kDim> clear_start{};
+    std::array<int, kDim> clear_extent{};
+    for (int dim = 0; dim < kDim; ++dim) {
+      if (support_clip) {
+        clear_start[dim] =
+            stencil_mod(center[dim] * block[dim] - 3, fine[dim]);
+        clear_extent[dim] = std::min(fine[dim], block[dim] + 6);
+      } else {
+        clear_start[dim] = expanded_start[dim];
+        clear_extent[dim] = expanded_extent[dim];
+      }
+    }
+
     for (int probe = 0; probe < E; ++probe) {
       // The previous probe (or the previous center) already cleared its block
       // at the end of its own iteration, so the buffer is zero outside the
@@ -1492,18 +1552,18 @@ void LatticeSet<Real>::build_local_stencil_serial(
         }
       }
 
-      // Clear the expanded window of `even` so stale values from the previous
-      // probe/center are not read by the second dslash; only the delta-block
-      // neighbourhood is written below.
+      // Clear the `even` shell so stale values from the previous probe/center
+      // are not read by the second dslash; only the delta-block neighbourhood
+      // is written below.
       tick(2);
-      for (int ox = 0; ox < expanded_extent[0]; ++ox) {
-        for (int oy = 0; oy < expanded_extent[1]; ++oy) {
-          for (int oz = 0; oz < expanded_extent[2]; ++oz) {
-            for (int ot = 0; ot < expanded_extent[3]; ++ot) {
-              const int x = (expanded_start[0] + ox) % Xf;
-              const int y = (expanded_start[1] + oy) % Yf;
-              const int z = (expanded_start[2] + oz) % Zf;
-              const int t = (expanded_start[3] + ot) % Tf;
+      for (int ox = 0; ox < clear_extent[0]; ++ox) {
+        for (int oy = 0; oy < clear_extent[1]; ++oy) {
+          for (int oz = 0; oz < clear_extent[2]; ++oz) {
+            for (int ot = 0; ot < clear_extent[3]; ++ot) {
+              const int x = (clear_start[0] + ox) % Xf;
+              const int y = (clear_start[1] + oy) % Yf;
+              const int z = (clear_start[2] + oz) % Zf;
+              const int t = (clear_start[3] + ot) % Tf;
               const int64_t site = site_linear(x, y, z, t);
               for (int component = 0; component < kVector; ++component) {
                 even[static_cast<int64_t>(component) * half_sites + site] =
@@ -1547,19 +1607,22 @@ void LatticeSet<Real>::build_local_stencil_serial(
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const auto &point = points[pi];
         const bool has_source = (pi == 0);
-        for (int dx = 0; dx < block[0]; ++dx) {
-          for (int dy = 0; dy < block[1]; ++dy) {
-            for (int dz = 0; dz < block[2]; ++dz) {
-              for (int dt = 0; dt < block[3]; ++dt) {
-                const int x = point[0] * block[0] + dx;
-                const int y = point[1] * block[1] + dy;
-                const int z = point[2] * block[2] + dz;
-                const int t = point[3] * block[3] + dt;
-                const int64_t site = site_linear(x, y, z, t);
+        std::array<int, kDim> low{};
+        std::array<int, kDim> high{};
+        clipped_bounds(point, low, high);
+        for (int x = low[0]; x < high[0]; ++x) {
+          const int wx = stencil_mod(x, Xf);
+          for (int y = low[1]; y < high[1]; ++y) {
+            const int wy = stencil_mod(y, Yf);
+            for (int z = low[2]; z < high[2]; ++z) {
+              const int wz = stencil_mod(z, Zf);
+              for (int t = low[3]; t < high[3]; ++t) {
+                const int wt = stencil_mod(t, Tf);
+                const int64_t site = site_linear(wx, wy, wz, wt);
                 const auto ds_start = section != nullptr
                                           ? std::chrono::steady_clock::now()
                                           : std::chrono::steady_clock::time_point{};
-                compute_dslash_site(even.data(), schur.data(), x, y, z, t,
+                compute_dslash_site(even.data(), schur.data(), wx, wy, wz, wt,
                                     parity);
                 const auto ds_mid = section != nullptr
                                         ? std::chrono::steady_clock::now()
@@ -1620,36 +1683,48 @@ void LatticeSet<Real>::build_local_stencil_serial(
           static_cast<std::size_t>(projection_block_volume));
       for (std::size_t pi = 0; pi < points.size(); ++pi) {
         const auto &point = points[pi];
+        std::array<int, kDim> low{};
+        std::array<int, kDim> high{};
+        clipped_bounds(point, low, high);
         int64_t cursor = 0;
-        for (int dx = 0; dx < block[0]; ++dx) {
-          for (int dy = 0; dy < block[1]; ++dy) {
-            for (int dz = 0; dz < block[2]; ++dz) {
-              for (int dt = 0; dt < block[3]; ++dt) {
-                const int x = point[0] * block[0] + dx;
-                const int y = point[1] * block[1] + dy;
-                const int z = point[2] * block[2] + dz;
-                const int t = point[3] * block[3] + dt;
-                std::size_t base = static_cast<std::size_t>(point[0]);
-                base = base * null_bx + dx;
-                base = base * Yc + point[1];
-                base = base * null_by + dy;
-                base = base * Zc + point[2];
-                base = base * null_bz + dz;
-                base = base * Tc + point[3];
-                base = base * null_bt + dt;
+        for (int x = low[0]; x < high[0]; ++x) {
+          const int wx = stencil_mod(x, Xf);
+          const int px = wx / block[0];
+          const int lx = wx % block[0];
+          for (int y = low[1]; y < high[1]; ++y) {
+            const int wy = stencil_mod(y, Yf);
+            const int py = wy / block[1];
+            const int ly = wy % block[1];
+            for (int z = low[2]; z < high[2]; ++z) {
+              const int wz = stencil_mod(z, Zf);
+              const int pz = wz / block[2];
+              const int lz = wz % block[2];
+              for (int t = low[3]; t < high[3]; ++t) {
+                const int wt = stencil_mod(t, Tf);
+                const int pt = wt / block[3];
+                const int lt = wt % block[3];
+                std::size_t base = static_cast<std::size_t>(px);
+                base = base * null_bx + lx;
+                base = base * Yc + py;
+                base = base * null_by + ly;
+                base = base * Zc + pz;
+                base = base * null_bz + lz;
+                base = base * Tc + pt;
+                base = base * null_bt + lt;
                 projection_site_base[static_cast<std::size_t>(cursor)] = base;
                 projection_site_index[static_cast<std::size_t>(cursor)] =
-                    site_linear(x, y, z, t);
+                    site_linear(wx, wy, wz, wt);
                 ++cursor;
               }
             }
           }
         }
+        const int64_t projection_sites = cursor;
         for (int out = 0; out < E; ++out) {
           C sum(0);
           const C *null_out = lonv + static_cast<std::size_t>(out) *
                                          null_out_stride;
-          for (int64_t slot = 0; slot < projection_block_volume; ++slot) {
+          for (int64_t slot = 0; slot < projection_sites; ++slot) {
             const int64_t site =
                 projection_site_index[static_cast<std::size_t>(slot)];
             const std::size_t base =

@@ -1,0 +1,94 @@
+# 2026-12-15 C1 续作：serial stencil builder 支撑窗口裁剪 + even 壳层清零
+
+## 0. 结论
+
+- 在 C1（`67401651`，非中心块跳过 12×12 Clover onsite 乘）之上，
+  `build_local_stencil_serial` 的第二个 dslash 只需中心块 ±2 细站点范围：
+  probe source（及 even）只支撑在中心块及其一跳壳层，邻居 coarse point
+  块的其余站点 schur 恒为零。将每个 point 的 step2 评估窗口裁剪到
+  `[base-2, base+block+2)`（四维，周期坐标展开后取模），投影循环复用同一
+  裁剪窗口，并把 `even` 清零从展开窗口缩到读写壳层
+  `[base-3, base+block+3)`（长度 `min(fine, block+6)`）。保留原
+  `coarse<3` 或奇数 fine 轴的完整块回退路径，裁剪与非零项累加顺序不变。
+- **正确性（L16 8-rank real gauge，c64/dof 12 20/mg-grid 4 4 4 4/grid
+  2 2 2 1，mass 0.05，csw 1.160920226，t-boundary +1）**：
+  - 同一源码快照基线（`8d2ff331…`，含 C1）与裁剪候选（`5d7ac59e…`）
+    独立构建：base `stencil_seconds=109.711 s` / `builder=141.200 s` /
+    `res=3.180e-07` PASS；候选 `stencil=48.498 s` / `builder=75.519 s` /
+    `res=3.212e-07` PASS（作业 75861764，Elapsed 00:04:02，32 CPU）。
+  - **同一套 null vectors（`--reuse-lonv clip_test/base.h5`）**：
+    base `stencil=109.711 s`；候选 `stencil=49.774 s`（−54.6%），
+    `builder=52.825 s`（null=0），`res=3.181e-07` PASS；8 个 rank 的
+    `lonv/hnn/hdg/sit` **逐位相同**（`all_assets_bitwise_identical=True`，
+    max_abs 0.0；作业 75862019，Elapsed 00:01:08，32 CPU）。
+  - 仓库构建 native 库初版（build-native CMake 缓存仍指向 HPC-X 4.1，
+    sha256 `388096eb…`）：同一 reuse-lonv 检查 `stencil=47.979 s`、
+    `builder=49.963 s`、`res=3.178e-07` PASS，8 rank 资产逐位相同
+    （作业 75862510，Elapsed 00:01:07，32 CPU）；`patch_galerkin_error`
+    1.364975e-6 一致。
+  - 按 `pyqcu-env-ac9r` 在 clean MPI 环境（conda Open MPI 5.0.11，
+    `MPI_CXX_COMPILER=miniforge3/bin/mpicxx`）删除 `build-native` 全量重编，
+    得到最终库 sha256 `84647ef8…`；同一 reuse-lonv 检查
+    `stencil=48.090 s`、`builder=64.191 s`、`res=3.890e-07` PASS，
+    8 rank 资产仍逐位相同（作业 75863061，Elapsed 00:01:17，32 CPU）。
+- **性能汇总（L16 8-rank real gauge stencil）**：
+  原始 HEAD 212.958 s → C1 112.431 s（−47.2%）→ C1+裁剪
+  **47.98–48.09 s**（相对原始 **4.43–4.44×**；相对 C1 再 −57.2–57.3%；
+  相对同库 base line `109.711→48.090 s` −56.2%）。该路径为
+  `kupl_multigrid.py --write-coarse-cache` 的 ranked-cache 导出路径
+  （每 rank local patch 调用 serial-local `1x1x1x1` builder），L24/L32
+  setup 的 step2 同步受益；L24/L32 的 setup 复测归 C2，尚未在本批重跑。
+- **门禁**：clean MPI 环境重编 + CTest 子集 **7/7 PASS**
+  （`kupl_qcu_mg_arithmetic`、`kupl_qcu_abi_surface`、
+  `kupl_qcu_python_legacy_mg_{1,2,4}rank`、`legacy_mg_t_only_2rank`、
+  `failure_modes`；作业 75862913，4 CPU，Elapsed 00:00:15）。
+  `stencil_seconds` 与资产逐位门均通过。**C2 仍保持未完成**
+  （L24/L32 setup 需在最终库上重测并继续向 CUDA 看齐；F5 的 L32 缓存
+  构建作业 75861169 正在运行，使用本批之前的基线库，不影响缓存 identity）。
+
+## 1. 改动
+
+`cpp/kupl/qcu/src/lattice_multigrid.cpp::build_local_stencil_serial`：
+
+- 新增 `support_clip`：四维均满足 `coarse[dim] >= 3` 且 `fine[dim]` 为偶数
+  时启用；否则回退原完整块循环与展开窗口清零。
+- 新增 `clipped_bounds(point, low, high)`：由 `point - center` 取模得到
+  `delta ∈ {-1,0,1}`，unwrapped `point_base=(center+delta)*block`，
+  裁剪到 `[center_base-2, center_base+block+2)`；裁剪坐标经
+  `stencil_mod(..., fine)` 后传给 `compute_dslash_site` /
+  `site_linear` / `apply_onsite_vector_site`。
+- `even` 清零窗口改用 `clear_start = mod(center_base-3, fine)`、
+  `clear_extent = min(fine, block+6)`；覆盖 dslash_targets 写入和裁剪后
+  step2 的全部 dslash 邻域读取。
+- 投影循环对每个 point 使用同一裁剪窗口，按 wrapped 坐标恢复
+  `point`/块内坐标索引 `projection_site_base`，只累加 `projection_sites =
+  cursor` 个站点；非零项顺序与原完整块求和一致。
+- 与 C1 的 `has_source=(pi==0)` 配合：中心块仍做 12×12 onsite，其余裁剪
+  站点保持 `-kappa^2 D(even)`。
+
+## 2. 作业与资源
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75861764 | L16 8-rank base(109.711s) vs cand(48.498s) 独立构建 | 均 PASS；stencil −55.8% | 8×4 | 32 | 00:04:02 |
+| 75862019 | L16 8-rank reuse-lonv cand | stencil 49.774s；8 rank 逐位相同；PASS | 8×4 | 32 | 00:01:08 |
+| 75862510 | 仓库初版 build-native（388096eb）reuse-lonv | stencil 47.979s；8 rank 逐位相同；PASS；CTest 子集 3 passed / 4 failed（仅 CMake 缓存 HPC-X mpiexec `-n` 选项不兼容） | 8×4 | 32 | 00:01:07 |
+| 75862913 | clean-MPI 重编后 CTest 子集（4 task） | 7/7 PASS | 4×1 | 4 | 00:00:15 |
+| 75863061 | clean-MPI 最终库（84647ef8）reuse-lonv | stencil 48.090s；8 rank 逐位相同；PASS | 8×4 | 32 | 00:01:17 |
+
+- 登录节点：clean MPI 环境重编 `cpp/kupl/qcu/build-native`
+  （`rm -rf build-native`，`env -u OPAL_PREFIX -u OMPI_HOME -u MPI_HOME
+  -u OMPI_MCA_pml -u OMPI_MCA_btl PATH=miniforge3/bin:$PATH
+  PYQCU_BUILD_JOBS=8 KUPL_ENABLE_NATIVE=ON KUPL_BUILD_TESTS=ON bash make.sh`），
+  只做编译，不占计算节点；`libqcu.so` 软链接已恢复为 tracked
+  `build/libqcu.so`。
+- 作业 75861169（F5 L32 c64 nv3 缓存构建）同批继续运行；本表不重复
+  未完成作业；队列无其他本批残留。
+- 产物：`$CLAUDE_JOB_DIR/tmp/clip_test/{base,cand,cand_reuse,repo_reuse}.h5|.d|_report.json`；
+  脚本 `$CLAUDE_JOB_DIR/tmp/c1_clip_{validate,reuse_validate,repo_validate}.sbatch`、
+  `c1_clip_ctest.sbatch`。
+
+## 3. 门禁
+
+- `git diff --check`、form 审计、large-file gate、docs/skills 审计在提交前执行；
+  不纳入并行会话的 `cpp/cuda/qcu/src/multigrid.cu` 未提交改动。

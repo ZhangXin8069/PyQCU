@@ -296,6 +296,14 @@ CUDA 用**均匀**分布。两者生成的规范场分布不同；跨后端比�
   212.958 → 112.431 s（−47.2%）、builder 236.894 → 178.370 s；
   `--reuse-lonv` 固定 basis 后 8 rank 资产逐位相同、Galerkin
   1.364975e-6、solve 层级迭代 4/56 不变。
+- KUPL serial stencil builder 支撑窗口裁剪（C1 续作，`logs/v202612152044.txt`）：
+  step2 只评估中心块 ±2 细站点窗口（`[base-2, base+block+2)`），投影复用
+  同一窗口，`even` 清零缩到读写壳层（`[base-3, base+block+3)`）；保留
+  `coarse<3`/奇数 fine 回退。同一源码基线与同 lonv（`--reuse-lonv`）下
+  L16 8-rank real gauge stencil **109.711 → 48.090 s（−56.2%）**、builder
+  141.200 → 64.191 s，8 个 rank 的 `lonv/hnn/hdg/sit` 逐位相同；
+  原始 HEAD 212.958 s → 48.090 s（**4.43×**）。clean MPI conda 库
+  `84647ef8…` 上 CTest 子集 7/7 PASS。
 - Strict public wrapper 与 raw ctypes ABI 同输入 L32 解相对差约 `8.3e-8`
   （`skills/pyqcu-kupl/SKILL.md:79-80`）。
 - 这些是**数值等价性**证据，不是性能等价性证据；两者的迭代数口径不同（§5.2），
