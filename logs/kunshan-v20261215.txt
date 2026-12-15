@@ -2,21 +2,21 @@
 
 > 本文件同时作为 2026-12-15 当日任务书与监控器任务书快照。
 > 完整任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
-> 全量逐档工作簿（28 sheets，真实 Excel 含批注）：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `-xlsx.md`）；
+> 全量逐档工作簿（29 sheets，真实 Excel 含批注；28 表仅真正 G40 Clover BiCGStab 同实例对照 + 5 行 实测缺口,待补齐；严重测试bug I31 更正）：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `-xlsx.md`）；
 > 实测脚本：`refer/huzc/`；环境技能：`skills/pyqcu-env-kunshan/`。
 
 ## 0. 当前状态
 
 - 主任务：昆山超算 Hygon DCU Z100SM（`kshdnormal`）上 PyQCU 原生 DCU 后端与
   PyQUDA/QUDA 的真实生产性能与正确性对照，双方各取实测最佳配置。
-- 解向量级验收（用户要求“结果必须比对成功才能通过验收”）：已建立 canonical
+- 解向量级验收（开发者要求“结果必须比对成功才能通过验收”）：已建立 canonical
   `[spin,color,x,y,z,t]` 解逐点比对流程并完成 L24/L32 4-rank、2-rank、raw/stout
   矩阵与 L48 验证；当前汇总 **103 个候选配置对，逐点达标 99/103；主验收
   best 对 36/36 PASS**（阈值 c64 `relative_l2<=1e-4`、c128 `<=1e-6`）。
 - 说明：同组非 best 候选对中的失败是跨求解器残差差诊断（见下文），主验收
   配对全部通过；严格真残差门未通过/缺失臂按硬门不进入比较并逐条列出。
 - 全部成功/失败/取消作业已收尾，`squeue -u $USER` 最终为空（本文件生成时
-  队列状态见下方作业台账）；磁盘配额曾接近满，已按用户指示迁移旧/部分解文件
+  队列状态见下方作业台账）；磁盘配额曾接近满，已按开发者指示迁移旧/部分解文件
   到 `~/tmp`（保留 `MANIFEST.txt`，未删除证据）。
 
 ## 1. 性能主结果（raw LIME、point 源、t=-1、严格门 ≤1.05×tol；solve median，秒）
@@ -35,31 +35,49 @@
   L32 c64 0.3134/0.2551（1.23×）、c128 0.7166/0.3691（1.94×）。
 - 混合精度口径：QUDA 最佳 c128 档 `bicg_c128_mixed` 为
   `--sloppy-precision single`（double 外层/真残差 + single 递推，真残差仍
-  <1e-8）；PyQCU 4-rank `bicg_c128` 为均匀 double（`PYQCU_CLOVER_BISTABCG_MIXED=1`
-  仅 standalone 单 rank 生效；多 rank 混合精度 BiCGStab 走 `run_mixed()` 混合层级，
-  补测见 §2.1）。均匀 double 对均匀 double 时 PyQCU 在
-  L32/L48 快 1.5–2.5×（见任务书）。
+  <1e-8）；PyQCU 4-rank `bicg_c128` 为均匀 double；真正的 PyQCU CUDA
+  混合精度 Clover BiCGStab 只有 standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1`
+  （当前仅单 rank，多 rank 回退 full c128）；Kunshan 仅 L24 r1 实测，
+  其余格点/多 rank 统一标记 **实测缺口,待补齐**。Legacy-MG `run_mixed()`
+  是 MG 求解器（BiCGStab 外层），不是 Clover BiCGStab（严重测试bug I31）。
+  均匀 double 对均匀 double 时 PyQCU 在 L32/L48 快 1.5–2.5×（见任务书）。
 
-## 2.1 混合精度 CUDA QCU BiCGStab 补测（2026-12-16 收尾，仅补缺失点）
+## 2.1 真正 QCU 混合精度 Clover BiCGStab 与 Legacy-MG 混合层级补充记录（严重测试bug I31 更正）
 
-- 路径区分：standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仅单 rank；
-  **多 rank CUDA QCU 混合精度 BiCGStab** 走 `applyCloverMultigridQcu` 的
-  `run_mixed()`（c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1
-  PYQCU_MG_FINE64=1`，固定 `--outer bicgstab`，无 tune），配置
-  `bicg_c128_mixed_mg`，日志 `Mixed-precision BiCGStab: N fine iterations`。
-- 已完成（作业 `131442938`，2 DCU，grid `[1,1,1,2]`）：L24 r2 solve median
-  **0.6948 s**（min 0.6945 / max 0.7106），**26 fine it**，独立真残差
-  **3.801e-9**，setup **22.54 s**，PASS；L32 r2 **1.3594 s**（min 1.3538 /
-  max 1.3650），**24 fine it**，**4.055e-9**，setup **50.43 s**，PASS。
-- **暂时放弃（未执行，不编造）**：L24 r4 补测作业 `131442936`（单节点 4 DCU）
-  与 `131452765`（2 节点 × 2 DCU）均在 DCU 队列 PENDING 超过 2 h，已取消
-  并标记为**暂时放弃**（sacct 均 `CANCELLED by 31874`，Elapsed `00:00:00`）。
-- 复用既有数据（不重复写入）：L32 r4 `mg_best_c128` tune=bicgstab
-  0.8435 s / 24 fine it / 2.720e-9 / setup 42.98 s（job 131329790）；
-  L48 r8 `mg_best_c128` 1.2977 s / 24 fine it / 4.421e-9 / setup 160.05 s
-  （job 131342259，coarse-c64 only）；L24 r1 standalone G40 0.3867 s /
-  32 c64 it / 5.359e-9（job 131309435）。新增两行写入
-  `11_Extras_NonSummary` / `20_SetupBreakdown`，详细表见任务书 §6.5。
+- **严重测试bug（I31）**：此前把 `applyCloverMultigridQcu` 的 Legacy-MG
+  混合层级 `run_mixed()`（2 层 c128 fine + c64 coarse/fine64，BiCGStab 外层；
+  历史误名配置 `bicg_c128_mixed_mg`，现改名 `mg_mixed_hierarchy`）误标为
+  “多 rank CUDA QCU 混合精度 BiCGStab”，并写进工作簿 28 表与 `bicg_c128`
+  做混合精度对照。**MG 与 Clover BiCGStab 不是同一求解器**；这些数据不是
+  混合精度 BiCGStab，错误已改正（不重测）。
+- **真正的 QCU 混合精度 Clover BiCGStab**：仅 standalone
+  `applyCloverBistabCgQcu` G40 `PYQCU_CLOVER_BISTABCG_MIXED=1`（c64 Krylov
+  递推 + c128 reliable updates/polish；当前 CUDA `_mixed_should_run()` 要求
+  `world_size==1`，多 rank 回退 full c128）。Kunshan 实测仅 L24 r1
+  raw_point 一档：full 0.8854 s/34 it/1.847e-9 vs mixed 0.3867 s/32 c64 it
+  +0 polish/5.359e-9（0.437×，混合快 2.29×）；同实例 QUDA full 1.1131 s/
+  23 it vs QUDA mixed 0.2821 s/23 it（QCU mixed/QUDA mixed 1.371×）。
+  CUDA 多 rank G40 与 L24 r2/r4、L32 r2/r4、L48 r8 等缺失实测统一标记
+  **实测缺口,待补齐**（不重测、不编造；工作簿 28 表现含 L24 r1 一行实测
+  + 5 行缺口状态）。
+- **AC9R 多 rank G40 实测来源**：是 **KUPL** 端 2-rank smoke（作业
+  `75320465`，8³×16 c128，grid [1,1,1,2]，反周期：full 0.514 s/60 it/
+  9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；2 rank 与 1 rank 解逐位一致
+  ≤2.6e-16；`logs/v202612090617.txt`），仅正确性冒烟；CUDA 端 AC9R G40
+  日志（`logs/v20261209060418.txt`）明确仅 1 rank，4 rank/生产未测。
+  不属 Kunshan 工作簿。
+- **Legacy-MG run_mixed 补充实测（MG 数据，非 BiCGStab）**：作业
+  `131442938` 完成 L24 r2 0.6948 s/26 fine it/3.801e-9/setup 22.54 s 与
+  L32 r2 1.3594 s/24 fine it/4.055e-9/setup 50.43 s（均 MG PASS）；L24 r4
+  作业 `131442936`/`131452765` 排队超时取消，标记 **实测缺口,待补齐**
+  （原暂时放弃）。既有 L32 r4 `mg_best_c128` tune=bicgstab 0.8435 s、
+  L48 r8 1.2977 s、L24 r4 raw_wall/raw_laplace 等均为 Legacy-MG 数据，
+  保留在 11/15/16/18 表并标注 MG，不进 28 表 BiCGStab 对照。
+- 修复的测试代码/脚本：`bench_pyqcu_pyquda.py` 配置改名
+  `mg_mixed_hierarchy`; `run_kunshan_mixed_bicg.sh` 注释/配置/echo 更正；
+  `make_measurements_workbook.py`/`workbook_xlsx.py` 28 表只保留真正 G40
+  并添加缺口行、I31 事故、移除 MG 行；C++ 注释明确 MG≠BiCGStab；文档/skills
+  同步更正。工作簿 29 sheets（691 表头批注/864 总批注）。
 
 ## 2.2 统一 I/O 独立求解脚本（等待间隙完成）
 
@@ -210,8 +228,8 @@
 ## 5. 交付物与同步
 
 - 任务书/报告：`docs/kunshan_pyquda_pyqucu_benchmark.md`；
-  工作簿：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets = 00_README + 27 数据表，648 列表头批注/说明注释行/冻结筛选着色；Markdown 镜像 `-xlsx.md`，含
-  `26_SolutionComparison`、`27_SpinBasisDiagnostic`、`23_JobLedger`）；
+  工作簿：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets = 00_README + 28 数据表，691 个表头批注/864 个总批注/说明注释行/冻结筛选着色；Markdown 镜像 `-xlsx.md`，含
+  `26_SolutionComparison`、`27_SpinBasisDiagnostic`、`28_QCU_MixedPrecision_BiCGStab`、`23_JobLedger`）；
   本文件：`logs/kunshan-v20261215.txt`。
 - 脚本/代码：`refer/huzc/{bench_pyqcu_pyquda.py,compare_solutions.py,make_measurements_workbook.py,run_kunshan_solution_verify.sh,run_kunshan_solution_verify_l48.sh,run_kunshan_solution_check.sh,run_kunshan_mixed_bicg.sh,quda_bicg.py,qcu_bicg.py,qcu_mg.py,unified_solver_common.py}`；
   `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`（`.npy` 解输出）；
@@ -234,7 +252,7 @@
   严格门失败、QUDA MG c128 因 srun allocation socket timeout 缺报，已用
   `131421643` 定向补跑 c128 臂；原 summary 归档
   `summary_131406137_original.json`。
-- L24 r4 多 rank 混合精度 CUDA QCU BiCGStab 补测（作业 `131442936`/`131452765`）因 DCU 队列排队超时取消，**暂时放弃**，未产生数据；已完成的 L24/L32 r2 与复用的 L32 r4/L48 r8 数据见 §2.1，不以估计值替代。
+- 真正 QCU 混合精度 Clover BiCGStab（G40）在 Kunshan 仅 L24 r1 raw_point 实测；CUDA 多 rank G40 及 L24 r2/r4、L32 r2/r4、L48 r8 等缺失实测统一标记 **实测缺口,待补齐**（不重测、不编造）。Legacy-MG run_mixed L24 r4 补测（作业 `131442936`/`131452765`）排队取消，同样标记实测缺口,待补齐（原暂时放弃）；已完成 L24/L32 r2 为 MG 数据（非 BiCGStab），见 §2.1。
 - L32 stout_point/wall 存在 4 个非 best 诊断对 relative_l2 略超阈值
   （1.015e-6–1.628e-4，stout 近奇异）；所有 best 对通过。
 - L24/L32 早期 raw 格部分 `end_to_end` 为 resume 复用 `—`；resume 重跑样本
@@ -243,8 +261,8 @@
 
 ## 7. 监控器任务书（2026-12-15 更新）
 
-- 说明：此前用户已明确要求关闭 60 s 永久监控器；当前无活动监控器。
-  若重新布防，使用以下更新后的任务书（默认 60 s 轮询，用户明确说停才停止，
+- 说明：此前开发者已明确要求关闭 60 s 永久监控器；当前无活动监控器。
+  若重新布防，使用以下更新后的任务书（默认 60 s 轮询，开发者明确说停才停止，
   每次 30 min 到期后立即续期）。
 - 监控目标：昆山 PyQCU vs PyQUDA/QUDA 验收收尾与文档/日志/skills 持续同步。
 - 检查项：
@@ -253,12 +271,14 @@
      `~/tmp/kunshan-migrated-20261215/`（仅迁移、保留 MANIFEST，不删除）；
   3. 任务书 `docs/kunshan_pyquda_pyqucu_benchmark.md`（§6.7 解向量表、
      §7 结论）与工作簿 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`
-     （真实 Excel，28 sheets，含批注；Markdown 镜像 `-xlsx.md`）及
+     （真实 Excel，29 sheets，含批注；`28_QCU_MixedPrecision_BiCGStab` 仅真正 G40
+     Clover BiCGStab 同实例对照 + 实测缺口,待补齐；严重测试bug I31；Markdown 镜像 `-xlsx.md`）及
      `logs/kunshan-v20261215.txt` 保持同步；
   4. 新作业/新报告是否已写入 `refer/huzc/`、`skills/pyqcu-env-kunshan/`、
      `skills/pyqcu-testing-pyquda/`、`refer/huzc/README.md` 并完成验证；
-  5. 混合精度补测状态：L24/L32 r2 已完成，L24 r4 已标记为**暂时放弃**
-     （作业 131442936/131452765 均已取消，不得编造数据）；统一 I/O 脚本
+  5. 严重测试bug I31 更正状态：28 表仅真正 G40 Clover BiCGStab（Kunshan L24 r1）；
+     Legacy-MG `run_mixed()`/`mg_best_c128` 不得当作混合精度 BiCGStab；缺失实测统一
+     标记 **实测缺口,待补齐**（不重测不编造）；统一 I/O 脚本
      `refer/huzc/{quda_bicg,qcu_bicg,qcu_mg}.py` 保持可 dry-run/可校验。
 - 任务文本：继续推进，同时整理并完善并更新任务书（`logs/kunshan-v20261215.txt`
   与 `docs/kunshan_pyquda_pyqucu_benchmark.md`）以及所有此次相关的文档与日志与

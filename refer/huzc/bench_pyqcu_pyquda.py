@@ -197,16 +197,15 @@ QCU_CONFIGS: dict[str, dict[str, Any]] = {
             "--tune-solver", "--tune-budget", "600", "--tune-repeat", "1",
         ],
     },
-    # Multi-rank CUDA QCU mixed-precision BiCGStab (applyCloverMultigridQcu
-    # mixed hierarchy path: c128 fine + c64 coarse/fine64, outer bicgstab).
-    # Unlike the standalone G40 applyCloverBistabCgQcu mixed path (guarded to
-    # one rank), lattice_clover_multigrid.h::run_mixed() runs distributed
-    # BiCGStab with MPI reductions/halos; measured with fixed outer=bicgstab
-    # (no tuning) targeted at L24 r4/r2 and L32 r2; L24 r2/L32 r2 completed,
-    # L24 r4 abandoned after DCU queue timeout.  Existing L32 r4 / L48 r8
-    # mixed-BiCGStab rows (mg_best_c128 with tune winner bicgstab) are reused
-    # rather than duplicated.
-    "bicg_c128_mixed_mg": {
+    # Legacy-MG mixed hierarchy (applyCloverMultigridQcu run_mixed():
+    # c128 fine + c64 coarse/fine64, fixed outer=bicgstab, no tuning).
+    # SEVERE TEST BUG CORRECTION (I31): this is a Legacy-MG solver, NOT the
+    # standalone Clover BiCGStab solver (applyCloverBistabCgQcu G40).  The
+    # historical config key "bicg_c128_mixed_mg" was a misnomer; renamed to
+    # mg_mixed_hierarchy here.  Never compare these MG rows as QCU
+    # mixed-precision BiCGStab data against bicg_c128.  Historical raw reports
+    # still carry the old key string; no re-measurement was performed.
+    "mg_mixed_hierarchy": {
         "dtype": "c128",
         "tol": 1.0e-8,
         "omp_threads": 4,

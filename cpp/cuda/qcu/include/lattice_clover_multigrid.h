@@ -5613,7 +5613,10 @@ template <typename T> struct LatticeCloverMultigrid {
   // ==================================================================
   // Mixed-precision outer solve (multi-rank capable: distributed
   // bistabcg_iter / MPI reductions and halos; only the fast fine iteration
-  // is single-rank).  Level 0 remains the physical T-typed Schur solve;
+  // is single-rank).  This is a Legacy-MG mixed-hierarchy solver (BiCGStab
+  // outer), NOT the standalone Clover BiCGStab solver applyCloverBistabCgQcu
+  // (SEVERE TEST BUG correction I31: never label these results as QCU
+  // mixed-precision BiCGStab).  Level 0 remains the physical T-typed Schur solve;
   // coarse vectors/operators are dispatched by level_data_type[] (c64 coarse
   // for PYQCU_MG_COARSE_C64=1), transfers cast explicitly, and a coarse
   // correction restarts the fine BiCGStab state (same invariant as the

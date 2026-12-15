@@ -11,7 +11,7 @@ Outputs:
 * ``docs/kunshan_pyquda_pyqucu_measurements-xlsx.md``: Markdown mirror, one
   ``## Sheet NNAA...`` section per worksheet.
 * ``docs/kunshan_pyquda_pyqucu_measurements.xlsx``: real Excel workbook with
-  the same 28 sheets (``00_README`` + 27 data tables), header cell comments for
+  the same 29 sheets (``00_README`` + 28 data tables), header cell comments for
   every column, title/description/annotation rows, freeze panes, auto-filters,
   status colouring and a full reading-notes sheet. The .xlsx writer requires
   ``openpyxl`` (installed locally under data/tmp/kunshan-bench/pydeps here:
@@ -349,9 +349,9 @@ SUMMARY_SPECS = [
          experiment="L32 r4 c128 rerun", smearing="raw",
          source_kind="point", note=""),
     dict(sheet="10_L24_r1_mixed_bicg", path="L24/r1/mixed-bicg/summary.json",
-         experiment="L24 r1 mixed BiCGStab (MG entry)", smearing="raw",
+         experiment="L24 r1 MG-entry full vs mixed env (applyCloverMultigridQcu; no-op, NOT standalone BiCGStab)", smearing="raw",
          source_kind="point",
-         note="solve_case --levels 1 --outer bicgstab (applyCloverMultigridQcu run_bicgstab_l); PYQCU_CLOVER_BISTABCG_MIXED is a no-op here"),
+         note="solve_case --levels 1 --outer bicgstab (applyCloverMultigridQcu run_bicgstab_l); PYQCU_CLOVER_BISTABCG_MIXED is a no-op here; MG entry is not the standalone Clover BiCGStab solver"),
     dict(sheet="12_ABBA_L24_r4", path="L24/r4/abba_c64/summary.json",
          experiment="L24 r4 ABBA c64", smearing="raw",
          source_kind="point", note="ABBA cycles=2"),
@@ -379,23 +379,23 @@ for lat in ("L24", "L32"):
             experiment=f"{lat} r4 matrix {cell}",
             cell=cell, smearing=smearing, source_kind=source_kind, note=""))
 
-# Supplement (2026-12-15): multi-rank CUDA QCU mixed-precision BiCGStab
-# measurements added only for missing points (L24 r4 raw point, L24/L32 r2
-# raw point).  Existing L32 r4 and L48 r8 mixed-BiCGStab rows are already in
-# 11_Extras_NonSummary / 16_Matrix_L32_r4 / 18_L48_grid214 and are not repeated.
+# Supplement (2026-12-15): multi-rank Legacy-MG mixed hierarchy run_mixed()
+# measurements (NOT standalone Clover BiCGStab; historical reports used the
+# misleading config label bicg_c128_mixed_mg).  Raw rows kept under corrected
+# MG naming and never placed in the BiCGStab comparison sheet 28.
 for _spec in [
     dict(sheet="11_Extras_NonSummary", path="L24/r4/mixed_bicg_cuda/summary.json",
-         experiment="L24 r4 mixed precision CUDA QCU BiCGStab",
+         experiment="L24 r4 MG run_mixed mixed hierarchy (NOT Clover BiCGStab; supplement, not executed)",
          smearing="raw", source_kind="point",
-         note="supplement: multi-rank CUDA QCU mixed precision BiCGStab (c128 fine + c64 coarse/fine64, fixed outer=bicgstab; applyCloverMultigridQcu run_mixed)"),
+         note="supplement: Legacy-MG mixed hierarchy applyCloverMultigridQcu run_mixed() (c128 fine + c64 coarse/fine64, fixed outer=bicgstab); NOT standalone BiCGStab; jobs cancelled -> 暂时放弃/实测缺口,待补齐"),
     dict(sheet="11_Extras_NonSummary", path="L24/r2/mixed_bicg_cuda/summary.json",
-         experiment="L24 r2 mixed precision CUDA QCU BiCGStab",
+         experiment="L24 r2 MG run_mixed mixed hierarchy (NOT Clover BiCGStab; supplement)",
          smearing="raw", source_kind="point",
-         note="supplement: 2-rank grid [1,1,1,2] multi-rank CUDA QCU mixed precision BiCGStab (fixed outer=bicgstab)"),
+         note="supplement: 2-rank grid [1,1,1,2] Legacy-MG run_mixed() mixed hierarchy (fixed outer=bicgstab); NOT standalone Clover BiCGStab; do not compare as mixed-precision BiCGStab"),
     dict(sheet="11_Extras_NonSummary", path="L32/r2/mixed_bicg_cuda/summary.json",
-         experiment="L32 r2 mixed precision CUDA QCU BiCGStab",
+         experiment="L32 r2 MG run_mixed mixed hierarchy (NOT Clover BiCGStab; supplement)",
          smearing="raw", source_kind="point",
-         note="supplement: 2-rank grid [1,1,1,2] multi-rank CUDA QCU mixed precision BiCGStab (fixed outer=bicgstab)"),
+         note="supplement: 2-rank grid [1,1,1,2] Legacy-MG run_mixed() mixed hierarchy (fixed outer=bicgstab); NOT standalone Clover BiCGStab; do not compare as mixed-precision BiCGStab"),
 ]:
     if (BENCH / _spec["path"]).is_file():
         SUMMARY_SPECS.append(_spec)
@@ -684,8 +684,11 @@ parse_qcu_worker(
     sheet="11_Extras_NonSummary",
     experiment="L32 r4 best MG job (tune) c128",
     config="mg_best_c128", job_id="131325785",
-    note="independent L32 best-MG job; PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1; --tune-solver winner bicgstab (0.8164 s); report iterations field is None (old parser gap); task book records 24 fine iterations per solve from native log",
-    overrides={})
+    note="independent L32 best-MG job; PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1; --tune-solver winner bicgstab (0.8164 s); 24 fine iterations per solve from native log x4 (report iterations field None, old parser gap)",
+    overrides={
+        "iterations": 24,
+        "iterations_source": "native log: Mixed-precision BiCGStab: 24 fine iterations x4 (job 131325785 stdout); report field None (old parser gap)",
+    })
 
 
 # --- Smoke, tune smoke, QUDA smoke and binding probe ----------------------
@@ -748,7 +751,7 @@ for run in quda_smoke.get("runs", []):
     meta = dict(experiment="quda-smoke r1", cell="raw_point", smearing="raw",
                 source_kind="point", lattice=seq((quda_smoke.get("inputs") or {}).get("lattice")),
                 ranks=run.get("ranks"), grid=seq(run.get("grid")),
-                side=side, config=run.get("config"), dtype=run.get("dtype"),
+                side=side, config=("mg_mixed_hierarchy (历史报告标签 bicg_c128_mixed_mg)" if run.get("config") == "bicg_c128_mixed_mg" else run.get("config")), dtype=run.get("dtype"),
                 tol=run.get("tol"), job_id=str((quda_smoke.get("job") or {}).get("slurm_job_id") or ""),
                 source_file=source_file, note=note,
                 end_to_end_s=proc.get("end_to_end_seconds"), resumed=False,
@@ -1262,7 +1265,8 @@ QCU_DESC = {
     "standalone_bicg_c64": "standalone applyCloverBistabCgQcu entry (benchmark_qcu_lime_mpi.py); no MG; 4-rank c64 strict gate FAIL (6.575e-5)",
     "standalone_bicg_c128": "standalone applyCloverBistabCgQcu uniform c128 entry",
     "bicg_c128_mixed": "G40 mixed precision c128 BiCGStab via standalone entry only: c64 Krylov + c128 reliable truth-residual updates/polish; single rank only",
-    "bicg_c128_mixed_mg": "multi-rank CUDA QCU mixed precision BiCGStab via applyCloverMultigridQcu run_mixed(): c128 fine + c64 coarse/fine64 mixed hierarchy, fixed outer=bicgstab (supplement; c64 coarse path supports MPI multi-rank)",
+    "bicg_c128_mixed_mg": "历史误名（现名 mg_mixed_hierarchy）：Legacy-MG 混合层级 applyCloverMultigridQcu run_mixed()（c128 fine + c64 coarse/fine64，outer=bicgstab）；不是 Clover BiCGStab 求解器（严重测试bug，见 I31）",
+    "mg_mixed_hierarchy": "Legacy-MG 混合层级 applyCloverMultigridQcu run_mixed()（c128 fine + c64 coarse/fine64，fixed outer=bicgstab）；NOT Clover BiCGStab solver; historical report label bicg_c128_mixed_mg",
     "mg_best_c64": "production best Legacy-MG E20/grid4/nv3/in-run + pyqcu.tools.tune (11 candidates); OMP=4; L48 used --build-batch-size 4",
     "mg_best_c128": "production best Legacy-MG c128: c64 coarse + fine64 mixed (PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1) + tune; L48 grid214 ran coarse-c64 only (no PYQCU_MG_FINE64) with --build-batch-size 2",
 }
@@ -1330,7 +1334,7 @@ INCIDENT_ROWS = [
     dict(id="I08", area="bash", symptom="run_kunshan_matrix.sh exited in 2 s with unbound variable", evidence="job 131323559", root_cause="bash 4.2 set -u + empty array expansion \"${stout_flag[@]}\"", fix="use ${arr[@]+\"${arr[@]}\"} / local -a extra=() guards", status="resolved"),
     dict(id="I09", area="two-stage", symptom="solve_case --two-stage rejected with _MG_NUM_LEVEL_=0", evidence="job 131306996", root_cause="in-run two-stage requires PYQCU_MG_COARSE_C64=1 to build c64 hierarchy and set stage _MG_NUM_LEVEL_; this is not a missing cache", fix="export PYQCU_MG_COARSE_C64=1 in two_stage_c128 config; in-run path works (job 131309968)", status="resolved"),
     dict(id="I10", area="cold cache", symptom="cold build_full_mg_cache.py OOMed at 16 GiB L24 4-rank", evidence="job 131306996", root_cause="cold cache builder memory footprint exceeds 16 GiB node/DCU allocation", fix="use in-run MG setup path; cold cache not required for production comparison", status="mitigated"),
-    dict(id="I11", area="mixed precision", symptom="QCU bicg_c128_mixed 0.7155 s equal to full via solve_case", evidence="job 131307986; L24/r1/mixed-bicg/summary.json", root_cause="PYQCU_CLOVER_BISTABCG_MIXED is read only by standalone applyCloverBistabCgQcu, not by applyCloverMultigridQcu run_bicgstab_l (levels=1 solve_case entry); env is a no-op there", fix="added standalone entry benchmark_qcu_lime_mpi.py and standalone_bicg_c128_mixed arm; job 131309435 measured G40 mixed 0.3867 s (32 c64 it + 0 polish, 5 updates, 5.359e-9). G40 standalone remains single-rank only; separately, CUDA QCU multi-rank mixed precision BiCGStab uses applyCloverMultigridQcu run_mixed() (c128 fine + c64 coarse, fixed outer bicgstab), supplemented as bicg_c128_mixed_mg for missing L24 r2 and L32 r2 points (L24 r4 cancelled/pending timeout and marked 暂时放弃; L32 r4/L48 r8 reuse mg_best_c128 tune=bicgstab; no duplicates)", status="resolved"),
+    dict(id="I11", area="mixed precision", symptom="QCU bicg_c128_mixed 0.7155 s equal to full via solve_case", evidence="job 131307986; L24/r1/mixed-bicg/summary.json", root_cause="PYQCU_CLOVER_BISTABCG_MIXED is read only by standalone applyCloverBistabCgQcu, not by applyCloverMultigridQcu run_bicgstab_l (levels=1 solve_case entry); env is a no-op there", fix="added standalone entry benchmark_qcu_lime_mpi.py and standalone_bicg_c128_mixed arm; job 131309435 measured G40 mixed 0.3867 s (32 c64 it + 0 polish, 5 updates, 5.359e-9). G40 standalone true Clover BiCGStab mixed precision remains single-rank in the current CUDA code (_mixed_should_run() requires world_size==1); multi-rank CUDA G40 mixed BiCGStab is an 实测缺口,待补齐 (not measured; no re-measure per instruction). Earlier text claiming applyCloverMultigridQcu run_mixed()/bicg_c128_mixed_mg was multi-rank mixed-precision BiCGStab was a severe test bug — see I31; MG mixed-hierarchy rows are Legacy-MG, not Clover BiCGStab.", status="resolved"),
     dict(id="I12", area="strict gate", symptom="standalone c64 report status PASS but independent residual 6.575e-5", evidence="job 131309968; L24/r4/extra/standalone_c64.json", root_cause="report residual_acceptance was relaxed to 0.000244140625 (dtype floor) while task strict gate is <=1.05*1e-6", fix="orchestrator gate requires independent true_residual <= 1.05*tol; row is marked gate_pass=FAIL and excluded from passing benchmark arms", status="documented"),
     dict(id="I13", area="source generation", symptom="L24/L32 laplace-eigen source generation rejected by unitarity threshold", evidence="job 131316072", root_cause="10-step stout unitarity 5.99e-10 / 4.61e-10 exceeded script's 1e-10 threshold (1-step stout ~5e-13)", fix="relaxed threshold to 1e-7 and reran job 131321131; L24 converged (lambda 0.07657117, Ritz 9.96e-7); L32 partial converged=false (lambda 0.07155152, Ritz 1.61e-4 vs reference 0.071553985/8.45e-4)", status="mitigated"),
     dict(id="I14", area="MG geometry", symptom="L48 grid [1,1,1,8] in-run MG crashed with KERNEL VMFault in multigrid_local_orthogonalize_cgs2", evidence="job 131330190; task book §6.6", root_cause="local_t=12 -> fine_odd_t=6 is not divisible by mg_grid_t=4; floor coarse_t=1 and out-of-bounds kernel writes; produced 8 cores ~21.7 GB", fix="added fail-closed geometry guards in build_in_run_mg_assets / _build_cuda_null_vectors / _build_kupl_null_vectors; use grid [2,1,1,4] giving rank local [24,48,48,24], local odd [24,48,48,12], coarse [6,12,12,3]", status="resolved"),
@@ -1349,7 +1353,8 @@ INCIDENT_ROWS = [
     dict(id="I27", area="solution basis", symptom="historical pyqcu-testing-pyquda notes claimed QUDA/PyQCU spin basis differ and require V", evidence="2026-12-15 L24 r1 direct comparison compare_c64_raw.json / compare_c128_raw.json; compare_c64_V.json", root_cause="old notes came from a historical PyQUDA/PyQCU comparison path/version; current benchmark_quda_lime_mpi.py (PyQUDA 0.10.51/pyquda_utils + QUDA 1.1.0) canonical output matches PyQCU basis", fix="do not pass --spin-transform V on current path; compare_solutions.py direct compare; skill pyqcu-testing-pyquda updated with 2026-12-15 correction; V diagnostic only", status="resolved"),
     dict(id="I28", area="disk quota", symptom="L48 r8 solution verification job 131414833 FAILED at run004; /public user quota reached 99% (~0.96 GB free)", evidence="jobs 131414833 / 131420859; data/tmp/kunshan-bench/L48/r8_grid214/solution_verify", root_cause="L48 canonical solution is ~1-2 GB per arm; old performance solution.h5 files and partial L48 solution files filled the 50 GB user quota; run004 could not write its 2 GB solution.npy", fix="migrated 17.4 GB old/partial solution files to ~/tmp/kunshan-migrated-20261215 (MANIFEST.txt; moved not deleted); moved failed partial L48 outputs out of active dir; resubmitted split L48 job 131420859 with >=19 GB free", status="resolved"),
     dict(id="I29", area="tune cache concurrent rename", symptom="L48 split verification job 131420859: bicg group completed 3/3 PASS, but mg run001 qcu mg_best_c64 crashed at TuneCache.save with FileExistsError/FileNotFoundError on os.replace(tune.json.tmp.*, tune.json); job hung until cancelled", evidence="job 131420859; L48/r8_grid214/solution_verify/mg/001-r8-qcu-mg_best_c64/stderr.txt (3 rank tracebacks); migrated to ~/tmp/kunshan-migrated-20261215/L48/r8_grid214/failed_131420859_mg/", root_cause="all 8 MPI ranks call TuneCache.save concurrently onto the same shared tune.json on ParaStor; unique mkstemp temp names alone do not prevent concurrent os.replace races on that filesystem", fix="worker creates TuneCache(save_enabled=(rank==0)); TuneCache.save gates non-writers and retries os.replace with direct-write fallback; cancelled hung job, archived failed mg dir, resubmitted L48_GROUPS=mg job 131429478 (bicg summary kept)", status="resolved"),
-    dict(id="I30", area="supplement measurement", symptom="L24 r4 mixed-precision CUDA QCU BiCGStab supplement jobs 131442936 and 131452765 stayed PENDING in the DCU queue >2 h and were cancelled", evidence="sacct 131442936 (1 node/4 DCU/30m, CANCELLED 00:00:00); 131452765 (2 nodes x 2 DCU/30m, CANCELLED 00:00:00); L24/r2 and L32/r2 summaries completed in job 131442938", root_cause="cluster kshdnormal DCU queue scheduling delay (no 4-DCU single-node / 2-node slot allocated in the wrap-up window); measurement not executed rather than solver failure", fix="cancelled queued jobs and marked L24 r4 supplement as 暂时放弃; retained completed L24 r2/L32 r2 supplement and reused existing L32 r4/L48 r8 mixed-BiCGStab rows without duplication; future rerun can use run_kunshan_mixed_bicg.sh l24_r4", status="暂时放弃")
+    dict(id="I30", area="supplement measurement", symptom="L24 r4 Legacy-MG run_mixed mixed-hierarchy supplement jobs 131442936 and 131452765 stayed PENDING in the DCU queue >2 h and were cancelled (historical mislabel: mixed-precision BiCGStab)", evidence="sacct 131442936 (1 node/4 DCU/30m, CANCELLED 00:00:00); 131452765 (2 nodes x 2 DCU/30m, CANCELLED 00:00:00); L24/r2 and L32/r2 summaries completed in job 131442938", root_cause="cluster kshdnormal DCU queue scheduling delay (no 4-DCU single-node / 2-node slot allocated in the wrap-up window); measurement not executed rather than solver failure", fix="cancelled queued jobs; reclassified completed L24/L32 r2 rows as Legacy-MG run_mixed mixed hierarchy (NOT Clover BiCGStab, see I31); L24 r4 missing data marked 实测缺口,待补齐 (原暂时放弃) without re-measure; no longer counted as mixed-precision BiCGStab data", status="实测缺口,待补齐"),
+    dict(id="I31", area="严重测试bug", symptom="把 Legacy-MG 混合层级（applyCloverMultigridQcu run_mixed()/mg_best_c128/bicg_c128_mixed_mg）当成 QCU 混合精度 Clover BiCGStab 实测数据，写进 28 表并做成与 bicg_c128 的混合精度对照", evidence="工作簿旧 28_QCU_MixedPrecision_BiCGStab 11 行混入 MG 行；refer/huzc/bench_pyqcu_pyquda.py、run_kunshan_mixed_bicg.sh、docs/kunshan_pyquda_pyqucu_benchmark.md §6.5、skills/pyqcu-env-kunshan 等旧表述；logs/v202612090617.txt KUPL G40 2-rank smoke job 75320465 与 logs/v20261209060418.txt CUDA G40 仅 1 rank；生成器/报告数据", root_cause="混淆不同求解器：standalone Clover BiCGStab applyCloverBistabCgQcu G40（c64 Krylov + c128 reliable updates；CUDA 当前 _mixed_should_run 要求 world_size==1）与 applyCloverMultigridQcu 2-level Legacy-MG 混合层级 run_mixed()（BiCGStab 外层）不是同一求解器；测试/统计脚本及文档未按 solver 身份隔离，错误地把 MG 混合层级结果当作 QCU 混合精度 BiCGStab 并与 bicg_c128 比较", fix="将 28 表改为仅真正 G40 Clover BiCGStab 实测（Kunshan 仅 L24 r1 standalone full/mixed 同实例对照）；MG 行保留原表并明确标注为 Legacy-MG 混合层级（非 BiCGStab），不进入 BiCGStab 对照；缺的真正 G40 多 rank CUDA/其他格点实测统一标记 实测缺口,待补齐，不重测不编造；AC9R 多 rank G40 实测为 KUPL 2-rank smoke job 75320465（KUPL_CLOVER_MIXED，8³×16，full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt），非 CUDA 数据亦不属 Kunshan 工作簿；修正 bench 配置名 mg_mixed_hierarchy、脚本/生成器/文档/skills 表述，历史报告标签 bicg_c128_mixed_mg 标注为误名", status="严重测试bug"),
 ]
 
 
@@ -1689,6 +1694,184 @@ VALIDATION_COLS = [
 INCIDENT_COLS = ["id", "area", "symptom", "evidence", "root_cause",
                  "fix", "status"]
 
+# --- True QCU mixed-precision Clover BiCGStab (G40) comparison view ------
+# Only the standalone Clover BiCGStab solver applyCloverBistabCgQcu with
+# PYQCU_CLOVER_BISTABCG_MIXED=1 is QCU mixed-precision BiCGStab.  Legacy-MG
+# mixed hierarchy rows (applyCloverMultigridQcu run_mixed()/mg_best_c128/
+# bicg_c128_mixed_mg) are a different solver (MG) and are intentionally NOT
+# included in this table.  Raw MG rows remain in sheets 11/15/16/18.
+MIXED_BICG_COLS = [
+    "instance", "cell", "smearing", "source_kind", "lattice", "ranks", "grid",
+    "dtype", "tol",
+    "qcu_mixed_kind", "qcu_mixed_config", "qcu_mixed_median_s",
+    "qcu_mixed_iterations", "qcu_mixed_iterations_source",
+    "qcu_mixed_true_residual", "qcu_mixed_setup_s", "qcu_mixed_status",
+    "qcu_mixed_gate_pass", "qcu_mixed_job_id", "qcu_mixed_source_sheet",
+    "same_instance_baseline_source",
+    "qcu_full_config", "qcu_full_median_s", "qcu_full_iterations",
+    "qcu_full_true_residual", "qcu_full_status", "qcu_full_job_id",
+    "quda_mixed_config", "quda_mixed_median_s", "quda_mixed_iterations",
+    "quda_mixed_true_residual", "quda_mixed_status", "quda_mixed_job_id",
+    "quda_full_config", "quda_full_median_s", "quda_full_iterations",
+    "quda_full_true_residual", "quda_full_status", "quda_full_job_id",
+    "qcu_mixed_over_qcu_full", "qcu_mixed_over_quda_mixed",
+    "qcu_mixed_over_quda_full", "comparison_note",
+]
+
+
+def mixed_find_row(sheet: str, experiment: str, side: str, config: str,
+                   dtype: str = "c128") -> dict[str, Any] | None:
+    for row in SHEETS[sheet]:
+        if (row.get("experiment") == experiment and row.get("side") == side
+                and row.get("config") == config
+                and row.get("dtype") == dtype):
+            return row
+    return None
+
+
+def mixed_must_row(sheet: str, experiment: str, side: str, config: str,
+                   dtype: str = "c128") -> dict[str, Any]:
+    row = mixed_find_row(sheet, experiment, side, config, dtype)
+    if row is None:
+        raise RuntimeError(f"missing mixed-precision source row: {sheet} / "
+                           f"{experiment} / {side} / {config} / {dtype}")
+    return row
+
+
+def mixed_ratio(num: Any, den: Any) -> float | None:
+    if (isinstance(num, (int, float)) and not isinstance(num, bool)
+            and isinstance(den, (int, float)) and not isinstance(den, bool)
+            and den):
+        return float(num) / float(den)
+    return None
+
+
+def mixed_build_row(*, instance: str, cell: str, smearing: str,
+                    source_kind: str, lattice: str, ranks: int, grid: str,
+                    kind: str, mixed_row: dict[str, Any],
+                    source_sheet: str, baseline_source: str,
+                    qcu_full_row: dict[str, Any],
+                    quda_mixed_row: dict[str, Any],
+                    quda_full_row: dict[str, Any],
+                    note: str) -> dict[str, Any]:
+    def val(row: dict[str, Any] | None, key: str) -> Any:
+        return row.get(key) if row is not None else None
+
+    def baseline(prefix: str, row: dict[str, Any] | None) -> dict[str, Any]:
+        return {
+            f"{prefix}_config": val(row, "config"),
+            f"{prefix}_median_s": val(row, "solve_median_s"),
+            f"{prefix}_iterations": val(row, "iterations"),
+            f"{prefix}_true_residual": val(row, "true_residual"),
+            f"{prefix}_status": val(row, "status"),
+            f"{prefix}_job_id": val(row, "job_id"),
+        }
+
+    out: dict[str, Any] = {
+        "instance": instance, "cell": cell, "smearing": smearing,
+        "source_kind": source_kind, "lattice": lattice, "ranks": ranks,
+        "grid": grid, "dtype": "c128", "tol": 1e-8,
+        "qcu_mixed_kind": kind,
+        "qcu_mixed_config": mixed_row["config"],
+        "qcu_mixed_median_s": mixed_row.get("solve_median_s"),
+        "qcu_mixed_iterations": mixed_row.get("iterations"),
+        "qcu_mixed_iterations_source": mixed_row.get("iterations_source"),
+        "qcu_mixed_true_residual": mixed_row.get("true_residual"),
+        "qcu_mixed_setup_s": mixed_row.get("setup_s"),
+        "qcu_mixed_status": mixed_row.get("status"),
+        "qcu_mixed_gate_pass": mixed_row.get("gate_pass"),
+        "qcu_mixed_job_id": mixed_row.get("job_id"),
+        "qcu_mixed_source_sheet": source_sheet,
+        "same_instance_baseline_source": baseline_source,
+        "comparison_note": note,
+    }
+    out.update(baseline("qcu_full", qcu_full_row))
+    out.update(baseline("quda_mixed", quda_mixed_row))
+    out.update(baseline("quda_full", quda_full_row))
+    out["qcu_mixed_over_qcu_full"] = mixed_ratio(
+        out.get("qcu_mixed_median_s"), out.get("qcu_full_median_s"))
+    out["qcu_mixed_over_quda_mixed"] = mixed_ratio(
+        out.get("qcu_mixed_median_s"), out.get("quda_mixed_median_s"))
+    out["qcu_mixed_over_quda_full"] = mixed_ratio(
+        out.get("qcu_mixed_median_s"), out.get("quda_full_median_s"))
+    return out
+
+
+MIXED_BICG_ROWS: list[dict[str, Any]] = []
+_m_mixed = mixed_must_row("11_Extras_NonSummary",
+                          "L24 r1 standalone applyCloverBistabCgQcu G40 mixed",
+                          "qcu", "standalone_bicg_c128_mixed")
+_m_full = mixed_must_row("11_Extras_NonSummary",
+                         "L24 r1 standalone applyCloverBistabCgQcu full",
+                         "qcu", "standalone_bicg_c128")
+_m_qd = mixed_must_row("10_L24_r1_mixed_bicg",
+                       "L24 r1 MG-entry full vs mixed env (applyCloverMultigridQcu; no-op, NOT standalone BiCGStab)",
+                       "quda", "bicg_c128_mixed")
+_m_qdf = mixed_must_row("10_L24_r1_mixed_bicg",
+                        "L24 r1 MG-entry full vs mixed env (applyCloverMultigridQcu; no-op, NOT standalone BiCGStab)",
+                        "quda", "bicg_c128")
+MIXED_BICG_ROWS.append(mixed_build_row(
+    instance="L24 r1 raw_point standalone G40", cell="raw_point",
+    smearing="raw", source_kind="point", lattice="24 24 24 64",
+    ranks=1, grid="1 1 1 1",
+    kind="G40 true mixed precision Clover BiCGStab (applyCloverBistabCgQcu, c64 Krylov + c128 reliable updates; single rank only)",
+    mixed_row=_m_mixed, source_sheet="11_Extras_NonSummary",
+    baseline_source="11_Extras_NonSummary (same-entry standalone full c128, job 131309435) + 10_L24_r1_mixed_bicg (QUDA full/mixed refs, job 131307986)",
+    qcu_full_row=_m_full, quda_mixed_row=_m_qd, quda_full_row=_m_qdf,
+    note="Only true QCU mixed-precision Clover BiCGStab measurements in the Kunshan dataset: standalone applyCloverBistabCgQcu G40 (PYQCU_CLOVER_BISTABCG_MIXED=1, c64 Krylov recursion + c128 reliable updates/polish). CUDA _mixed_should_run() currently requires world_size==1; multi-rank CUDA calls fall back to full c128, so there is no multi-rank CUDA G40 mixed measurement here. AC9R multi-rank G40 mixed BiCGStab data exist on the KUPL backend (2-rank smoke job 75320465, 8x8x8x16: full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11; logs/v202612090617.txt) and are not part of this Kunshan workbook. MG mixed-hierarchy rows (applyCloverMultigridQcu run_mixed()/mg_best_c128/bicg_c128_mixed_mg) are a Legacy-MG solver, NOT Clover BiCGStab, and are intentionally excluded from this sheet (raw rows remain in 11/15/16/18). Same-instance full=standalone_bicg_c128 (job 131309435); QUDA mixed/uniform references are from the same L24 r1 raw-point input summary (job 131307986)."))
+
+def _mixed_gap_row(instance: str, cell: str, smearing: str, lattice: str,
+                   ranks: int, grid: str, qcu_full_row, quda_mixed_row,
+                   quda_full_row, note: str) -> dict[str, Any]:
+    return mixed_build_row(
+        instance=instance, cell=cell, smearing=smearing, source_kind="point",
+        lattice=lattice, ranks=ranks, grid=grid,
+        kind="G40 true mixed precision Clover BiCGStab (applyCloverBistabCgQcu; missing measurement)",
+        mixed_row={"config": "standalone_bicg_c128_mixed",
+                   "status": "实测缺口,待补齐", "job_id": "—",
+                   "solve_median_s": None, "iterations": None,
+                   "true_residual": None, "iterations_source": None,
+                   "gate_pass": None, "setup_s": None},
+        source_sheet="— (no measurement; not re-run per developer instruction)",
+        baseline_source="same-instance available references only",
+        qcu_full_row=qcu_full_row, quda_mixed_row=quda_mixed_row,
+        quda_full_row=quda_full_row, note=note)
+
+
+_m_l24r2_qd = mixed_find_row("14_2rank_Best", "L24 r2 best (raw point)",
+                             "quda", "bicg_c128_mixed")
+MIXED_BICG_ROWS.append(_mixed_gap_row(
+    "L24 r2 raw_point standalone G40 (multi-rank)", "raw_point", "raw",
+    "24 24 24 64", 2, "1 1 1 2", None, _m_l24r2_qd, None,
+    "实测缺口,待补齐：Kunshan 无 CUDA standalone G40 mixed 多 rank 实测（CUDA _mixed_should_run() 当前要求 world_size==1，多 rank 回退 full c128）；按开发者指示不重测。仅列同实例现有 QUDA mixed 参考。"))
+_m_l24r4_full = mixed_must_row("11_Extras_NonSummary",
+                               "L24 r4 standalone applyCloverBistabCgQcu c128",
+                               "qcu", "standalone_bicg_c128")
+_m_l24r4_qd = mixed_must_row("15_Matrix_L24_r4", "L24 r4 matrix raw_point",
+                             "quda", "bicg_c128_mixed")
+MIXED_BICG_ROWS.append(_mixed_gap_row(
+    "L24 r4 raw_point standalone G40 (multi-rank)", "raw_point", "raw",
+    "24 24 24 64", 4, "1 1 1 4", _m_l24r4_full, _m_l24r4_qd, None,
+    "实测缺口,待补齐：L24 r4 standalone uniform c128 已测 0.2302 s/33 it，但 G40 mixed 多 rank 未测（_mixed_should_run() 要求 world_size==1）；按开发者指示不重测。"))
+_m_l32r2_qd = mixed_find_row("14_2rank_Best", "L32 r2 best (raw point)",
+                             "quda", "bicg_c128_mixed")
+MIXED_BICG_ROWS.append(_mixed_gap_row(
+    "L32 r2 raw_point standalone G40 (multi-rank)", "raw_point", "raw",
+    "32 32 32 64", 2, "1 1 1 2", None, _m_l32r2_qd, None,
+    "实测缺口,待补齐：Kunshan 无 CUDA standalone G40 mixed 多 rank 实测（CUDA _mixed_should_run() 当前要求 world_size==1，多 rank 回退 full c128）；按开发者指示不重测。"))
+_m_l32r4_qd = mixed_must_row("16_Matrix_L32_r4", "L32 r4 matrix raw_point",
+                             "quda", "bicg_c128_mixed")
+MIXED_BICG_ROWS.append(_mixed_gap_row(
+    "L32 r4 raw_point standalone G40 (multi-rank)", "raw_point", "raw",
+    "32 32 32 64", 4, "1 1 1 4", None, _m_l32r4_qd, None,
+    "实测缺口,待补齐：Kunshan 无 CUDA standalone G40 mixed 多 rank 实测（CUDA _mixed_should_run() 当前要求 world_size==1；L32 standalone 入口也未实测）；按开发者指示不重测。"))
+_m_l48_qd = mixed_must_row("18_L48_grid214", "L48 r8 grid214", "quda", "bicg_c128_mixed")
+_m_l48_qdf = mixed_must_row("18_L48_grid214", "L48 r8 grid214", "quda", "bicg_c128")
+MIXED_BICG_ROWS.append(_mixed_gap_row(
+    "L48 r8 raw_point standalone G40 (multi-rank)", "raw_point", "raw",
+    "48 48 48 96", 8, "2 1 1 4", None, _m_l48_qd, _m_l48_qdf,
+    "实测缺口,待补齐：Kunshan 无 CUDA standalone G40 mixed 多 rank 实测（CUDA _mixed_should_run() 当前要求 world_size==1；L48 standalone 入口也未实测）；按开发者指示不重测。"))
+
 SHEET_ORDER = [
     ("01_BestSummary", "最佳配置对照总表（raw point 各格点/rank/precision 双方最佳；ABBA 为 8 次 run-median 的中位数）", BEST_HEADERS, BEST_ROWS),
     ("02_Environment", "环境与协议指纹", ENV_COLS, ENV_ROWS),
@@ -1712,11 +1895,12 @@ SHEET_ORDER = [
     ("20_SetupBreakdown", "PyQCU in-run MG setup 分项（所有含 in_run_setup 的实测档）", SETUP_COLS, SETUP_ROWS),
     ("21_Smoke_QUDA_Binding", "冒烟、tune 冒烟、QUDA 冒烟与 srun 绑定探针", RUN_COLS, SHEETS["20_Smoke_QUDA_Binding"]),
     ("22_Prestout_SourceValidation", "stout 预 smearing 与 laplace-eigen 源验证记录", VALIDATION_COLS, VALIDATION_ROWS),
-    ("23_JobLedger", f"全部 sacct 作业台账（2026-12-14..15，{len(LEDGER_ROWS)} 行）+ 人工目的/结果说明", LEDGER_COLS, LEDGER_ROWS),
+    ("23_JobLedger", f"全部 sacct 作业台账（2026-12-14..16，{len(LEDGER_ROWS)} 行）+ 人工目的/结果说明", LEDGER_COLS, LEDGER_ROWS),
     ("24_IncidentsAndFixes", "工程缺陷、失败证据与修复记录", INCIDENT_COLS, INCIDENT_ROWS),
     ("25_SourceFiles", "数据源文件索引（JSON/TSV/输入身份；不含 dryrun 与重复副本）", SOURCE_COLS, SOURCE_ROWS),
     ("26_SolutionComparison", "PyQCU vs QUDA 直接解向量比对（canonical [spin,color,x,y,z,t]；严格门相对 L2 阈值 c64≤1e-4、c128≤1e-6；含各验证 job 的每个通过配置对）", SOLUTION_COLS, SOLUTION_ROWS),
     ("27_SpinBasisDiagnostic", "自旋基诊断（L24 r1）：默认 raw 直接比对通过；历史 V 变换反而失配，仅诊断记录", DIAG_COLS, DIAG_ROWS),
+    ("28_QCU_MixedPrecision_BiCGStab", "真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish，单 rank 门控）同实例对照：Kunshan 实测仅 L24 r1；其余格点/多 rank 统一标注 实测缺口,待补齐（不重测）；不含 Legacy-MG 混合层级 run_mixed/mg_best_c128（严重测试bug I31 更正，MG ≠ BiCGStab）", MIXED_BICG_COLS, MIXED_BICG_ROWS),
 ]
 
 
@@ -1731,9 +1915,9 @@ def build_readme() -> str:
     lines = [
         "# 昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（Markdown 镜像）",
         "",
-        "> **真实 Excel 工作簿**：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 个工作表：00_README + 27 数据表；含标题/说明/注释行、逐列表头批注、冻结窗格、自动筛选、状态着色与单元格注释）。",
+        "> **真实 Excel 工作簿**：`docs/kunshan_pyquda_pyqucu_measurements.xlsx`（29 个工作表：00_README + 28 数据表；含标题/说明/注释行、逐列表头批注、冻结窗格、自动筛选、状态着色与单元格注释）。",
         ">",
-        "> 本文件是同一数据的 Markdown 镜像，供文本检索与版本 diff；两者由 `refer/huzc/make_measurements_workbook.py`（+ `workbook_xlsx.py`）从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；仅比值列保留 3 位小数。",
+        "> 本文件是同一数据的 Markdown 镜像，供文本检索与版本 diff；两者由 `refer/huzc/make_measurements_workbook.py`（+ `workbook_xlsx.py`）从 `data/tmp/kunshan-bench` 的 JSON 实测产物生成。所有耗时/残差/迭代保留 JSON 原始精度（未四舍五入）；既有比值列保留 3 位小数，`28_QCU_MixedPrecision_BiCGStab` 的比值为原始浮点比值（=分子/分母，可自行四舍五入）。",
         ">",
         "> 任务书与结论：`docs/kunshan_pyquda_pyqucu_benchmark.md`。数据源与复跑脚本：`refer/huzc/`。",
         "",
@@ -1751,8 +1935,8 @@ def build_readme() -> str:
         "- **矩阵**：`15/16_Matrix_*` 是全部 48 行/格点（含 FAIL、max-iter=2000、严格门未过）；`05_MatrixSummary` 按 cell×dtype 汇总四档（qcu BiCG、quda BiCG、qcu best MG、quda MG）的 PASS/FAIL、最快严格门通过档与 qcu/quda 最佳比。stout 1×0.125 规范场在 mass=-0.277 下近奇异，c64 与部分 c128 档出现 max-iter/严格门失败，均原样保留，不当作 PASS。",
         "- **缺失/失败记录**：`status=FAIL` 或 stub 报告（如 c128/MG 冒烟 137、two_stage 初次 _MG_NUM_LEVEL_=0、L32 sweep [007] srun 超时、L48 grid1118 MG VMFault 与 QUDA 5 档 exit 1）作为测量证据保留；无报告的手工行在 note 写明证据日志。",
         "- **覆盖范围**：L24/L32 6 格 stout×source 矩阵（raw/stout × point/wall/laplace-eigen）全 48 档各自完成；ABBA L24/L32；1/2/4-rank 覆盖；L48 grid [2,1,1,4] 8-rank 2 节点全档；L48 仅 raw point，stout/laplace 未测；L48 c128 MG 无 fine64。",
-        "- **排序/比较**：raw point 最佳对比中 QUDA c128 使用 `bicg_c128_mixed`（`--sloppy-precision single`，double 外层/真残差 + single 递推，独立真残差仍 <1e-8），PyQCU 4-rank 的 `bicg_c128` 为均匀 double（standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仅单 rank；**multi-rank CUDA QCU 混合精度 BiCGStab** 走 `applyCloverMultigridQcu` 混合层级 `run_mixed()`（c128 fine + c64 coarse/fine64，固定 `--outer bicgstab`），补测配置 `bicg_c128_mixed_mg` 见 `11_Extras_NonSummary` 与任务书 §6.5；L32 r4/L48 r8 既有 `mg_best_c128` tune=bicgstab 同路径不重复）；`qcu_over_quda > 1` 表示 PyQCU 慢于 QUDA。",
-        "- **混合精度 CUDA QCU BiCGStab 补测**：`11_Extras_NonSummary` 新增 L24 r2（0.6948 s/26 fine it）与 L32 r2（1.3594 s/24 fine it）两个多点混合精度 BiCGStab 实测；既有 L32 r4/L48 r8 `mg_best_c128`（tune=bicgstab）与 L24 r1 standalone G40 复用不重复。L24 r4 补测因 DCU 排队超时未执行，作业 131442936/131452765 取消并标记为**暂时放弃**（见 24_IncidentsAndFixes I30）。",
+        "- **排序/比较**：raw point 最佳对比中 QUDA c128 使用 `bicg_c128_mixed`（`--sloppy-precision single`，double 外层/真残差 + single 递推，独立真残差仍 <1e-8），PyQCU 4-rank 的 `bicg_c128` 为均匀 double；standalone `applyCloverBistabCgQcu` 的 G40 混合精度（`PYQCU_CLOVER_BISTABCG_MIXED=1`，c64 Krylov + c128 reliable updates）当前仅单 rank 生效，多 rank 回退 full c128。**注意**：`applyCloverMultigridQcu` 的 `run_mixed()` / `mg_best_c128` / `bicg_c128_mixed_mg` 是 Legacy-MG 混合层级求解器（BiCGStab 外层），**不是 Clover BiCGStab 求解器**，不能当作 QCU 混合精度 BiCGStab 数据与 `bicg_c128` 比较；其原始行保留在 `11_Extras_NonSummary`、`15/16_Matrix_*`、`18_L48_grid214` 与 `20_SetupBreakdown`（任务书 §6.5 仅作 MG 混合层级记录）。`qcu_over_quda > 1` 表示 PyQCU 慢于 QUDA。",
+        "- **混合精度 Clover BiCGStab（仅真正 BiCGStab 求解器）**：`28_QCU_MixedPrecision_BiCGStab` 是派生同实例对照表（不新增实测），**只**汇总 standalone `applyCloverBistabCgQcu` 的 G40 混合精度（`PYQCU_CLOVER_BISTABCG_MIXED=1`，c64 Krylov 递推 + c128 reliable update/polish，单 rank 门控）；Kunshan 实测仅有 L24 r1 raw_point 一档（QCU full 0.8854 s/34 it/1.847e-9 vs mixed 0.3867 s/32 c64 it+0 polish/5.359e-9，0.437×；同实例 QUDA full 1.1131 s/23 it vs QUDA mixed 0.2821 s/23 it，QCU mixed/QUDA mixed=1.371×）。**严重测试bug 更正（见 24_IncidentsAndFixes I31）**：此前把 Legacy-MG 混合层级 `applyCloverMultigridQcu run_mixed()/mg_best_c128/bicg_c128_mixed_mg` 误标为多 rank 混合精度 BiCGStab 并做成与 `bicg_c128` 的混合精度对照，这是错误的——MG 不是 Clover BiCGStab 求解器；相关行已全部移出 28 表并保留在 11/15/16/18 表并标注为 Legacy-MG（非 BiCGStab）。真正 G40 BiCGStab 多 rank CUDA 及其余格点缺失实测统一标注 **实测缺口,待补齐**（不重测、不编造）：CUDA `_mixed_should_run()` 当前要求 world_size==1，多 rank 回退 full c128；AC9R 上 KUPL G40 多 rank 2-rank 冒烟（作业 75320465，8³×16，full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt）为 KUPL 端数据，非 CUDA 且不属 Kunshan 工作簿。`10_L24_r1_mixed_bicg` 是 solve_case MG-entry 的 no-op 原始 run（非 standalone BiCGStab），也不属于真正的 Clover BiCGStab 混合精度数据。"
         "- **排除项**：`dryrun/`、`dry_matrix*` 干跑 summary 与 `L48/r8_grid214/run131334604/` 重复副本不计入行；旧 `mpirun` 绑定作废结果（jobs 131298006 / 131301173，CPU affinity 全 [0]）不在测量表，仅记录在台账/事故表。",
         "- **sacct 状态语义**：`23_JobLedger` 的 `sacct_state` 是调度器状态；部分作业脚本捕获阶段失败后以 0 退出（例如 131337356/131341528 的 sacct COMPLETED 但阶段实际 OOM/崩溃），或失败后被取消（131336732/131339617 为 CANCELLED），具体结果以 `outcome` 与报告为准。",
         "",

@@ -2,8 +2,8 @@
 """Write the real Excel .xlsx workbook with annotation comments.
 
 Called from :mod:`make_measurements_workbook`.  The same ``SHEET_ORDER`` rows
-that feed the Markdown mirror are written to ``docs/...xlsx`` as 28 Excel
-worksheets (``00_README`` + 27 data tables).  Every data sheet has a title row,
+that feed the Markdown mirror are written to ``docs/...xlsx`` as 29 Excel
+worksheets (``00_README`` + 28 data tables).  Every data sheet has a title row,
 a description row, an annotation row, header cell comments for every column,
 freeze panes under the header, an auto-filter, status colouring, and targeted
 comments on FAIL / best-pair cells.  Requires ``openpyxl``; on Kunshan it is
@@ -226,6 +226,41 @@ COLUMN_NOTES: dict[str, str] = {
     "value": "指纹值",
     "variant": "诊断变体（raw / raw+V / V 等）",
     "warmup_s": "warmup solve 墙钟（秒；不计入 median）",
+    "instance": "混合精度 BiCGStab 实测实例标签（格点/rank/入口/源类型；28 表为派生对照视图，不新增实测）",
+    "qcu_mixed_kind": "真正的 QCU 混合精度 Clover BiCGStab 路径类型（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates；单 rank）",
+    "qcu_mixed_config": "QCU 混合精度 BiCGStab 配置名",
+    "qcu_mixed_median_s": "QCU 混合精度档 solve median（秒）",
+    "qcu_mixed_iterations": "QCU 混合精度档每解迭代数（fine it 或报告迭代数）",
+    "qcu_mixed_iterations_source": "QCU 混合精度档迭代数来源（原生日志/报告字段）",
+    "qcu_mixed_true_residual": "QCU 混合精度档独立真残差",
+    "qcu_mixed_setup_s": "QCU 混合精度档 in-run setup 总耗时（秒；无则空）",
+    "qcu_mixed_status": "真正 QCU 混合精度 Clover BiCGStab 状态；PASS 或 实测缺口,待补齐（未测/不重测，不填估计值）",
+    "qcu_mixed_gate_pass": "QCU 混合精度档严格门判定（PASS/FAIL）",
+    "qcu_mixed_job_id": "QCU 混合精度档测试/补测 Slurm 作业号",
+    "qcu_mixed_source_sheet": "该 QCU 混合精度原始行所在工作表（派生视图值来源）",
+    "same_instance_baseline_source": "同实例对照基线的来源工作表/作业",
+    "qcu_full_config": "同实例 QCU 均匀 full c128 BiCGStab 配置名",
+    "qcu_full_median_s": "同实例 QCU full c128 solve median（秒）",
+    "qcu_full_iterations": "同实例 QCU full c128 每解迭代数",
+    "qcu_full_true_residual": "同实例 QCU full c128 独立真残差",
+    "qcu_full_status": "同实例 QCU full c128 报告状态",
+    "qcu_full_job_id": "同实例 QCU full c128 作业号",
+    "quda_mixed_config": "同实例 QUDA 混合精度 c128 BiCGStab 配置名",
+    "quda_mixed_median_s": "同实例 QUDA mixed c128 solve median（秒）",
+    "quda_mixed_iterations": "同实例 QUDA mixed c128 每解迭代数（rank 最大值）",
+    "quda_mixed_true_residual": "同实例 QUDA mixed c128 独立真残差",
+    "quda_mixed_status": "同实例 QUDA mixed c128 报告状态",
+    "quda_mixed_job_id": "同实例 QUDA mixed c128 作业号",
+    "quda_full_config": "同实例 QUDA 均匀 full c128 BiCGStab 配置名（未测为空）",
+    "quda_full_median_s": "同实例 QUDA full c128 solve median（秒；未测为空）",
+    "quda_full_iterations": "同实例 QUDA full c128 每解迭代数（rank 最大值；未测为空）",
+    "quda_full_true_residual": "同实例 QUDA full c128 独立真残差（未测为空）",
+    "quda_full_status": "同实例 QUDA full c128 报告状态（未测为空）",
+    "quda_full_job_id": "同实例 QUDA full c128 作业号（未测为空）",
+    "qcu_mixed_over_qcu_full": "比值 = QCU mixed median / QCU full median；<1 表示混合更快，>1 更慢",
+    "qcu_mixed_over_quda_mixed": "比值 = QCU mixed median / QUDA mixed median；>1 表示 QCU 慢于 QUDA",
+    "qcu_mixed_over_quda_full": "比值 = QCU mixed median / QUDA uniform full median（无对照则为空）",
+    "comparison_note": "同实例对照口径、缺失项与注意事项；无实测值不填估计值",
 }
 
 SHEET_EXTRA_NOTES: dict[str, str] = {
@@ -238,8 +273,8 @@ SHEET_EXTRA_NOTES: dict[str, str] = {
     "07_L24_Sweep_r4": "每行一个实测 run；计时/残差/迭代来自 report.json；空值=原始报告未提供（不是 0）；FAIL/stub 保留。",
     "08_L32_Sweep_r4": "每行一个实测 run；[007] srun timeout stub 标为 FAIL，保留作为证据。",
     "09_L32_c128_rerun": "L32 r4 c128 BiCGStab 重跑；每行一个实测 run。",
-    "10_L24_r1_mixed_bicg": "L24 r1 solve_case MG 入口 full/mixed 对照；QCU mixed env no-op 已记录。",
-    "11_Extras_NonSummary": "不在原始 summary 中的实测报告（standalone、two-stage、同质 c128 MG、L32 独立 best-MG tune），以及补测的 multi-rank CUDA QCU mixed precision BiCGStab（L24 r2、L32 r2；c128 fine + c64 coarse/fine64，固定 outer=bicgstab；L24 r4 补测暂时放弃未执行）。",
+    "10_L24_r1_mixed_bicg": "L24 r1 solve_case MG 入口 full/mixed 4 行原始 run（applyCloverMultigridQcu，非 standalone Clover BiCGStab；QCU mixed env no-op 已记录）。真正 G40 Clover BiCGStab 混合精度同实例对照见 28_QCU_MixedPrecision_BiCGStab。",
+    "11_Extras_NonSummary": "不在原始 summary 中的实测报告（standalone G40 full/mixed、two-stage、同质 c128 MG、L32 独立 best-MG tune c128），以及 MG 混合层级 run_mixed() 补测原始行（L24 r2、L32 r2；c128 fine + c64 coarse/fine64，固定 outer=bicgstab；L24 r4 补测暂时放弃未执行）。注意 run_mixed()/mg_best 是 Legacy-MG 求解器，不是 Clover BiCGStab；真正 G40 BiCGStab 对照见 28_QCU_MixedPrecision_BiCGStab。",
     "12_ABBA_L24_r4": "L24 4-rank ABBA 8 run × 2 precision；每行一个 run。",
     "13_ABBA_L32_r4": "L32 4-rank ABBA 8 run × 2 precision；每行一个 run。",
     "14_2rank_Best": "2-rank 最佳配置 L24/L32；每行一个 run；srun 逐 task 绑定。",
@@ -251,11 +286,12 @@ SHEET_EXTRA_NOTES: dict[str, str] = {
     "20_SetupBreakdown": "PyQCU in-run MG setup 分项；fine_odd_reported/fine_full_reported/coarse_reported 是 build_coarse_assets 重叠 patch 几何，不是 rank 本地格点；rank0_local_lattice/rank0_local_fine_odd 为实际本地几何；总耗时看 total_seconds。",
     "21_Smoke_QUDA_Binding": "冒烟、tune 冒烟、QUDA 冒烟与 srun 绑定探针；每行一个实测 run。",
     "22_Prestout_SourceValidation": "stout 预 smearing 与 laplace-eigen 源验证记录（非性能测量行）；含输入/输出 SHA256 与检查指标。",
-    "23_JobLedger": "全部 sacct 作业台账（68 行）+ 人工目的/结果说明；sacct_state 是调度器状态，实际结果以 outcome 为准。",
-    "24_IncidentsAndFixes": "工程缺陷、失败证据与修复记录（29 项）；详细历史见任务书与工作簿 23/25 表。",
-    "25_SourceFiles": "数据源文件索引（57 项，排除 dryrun 与 L48 重复副本）；部分大解文件已迁移至 ~/tmp 或比较后删除，哈希/JSON 路径保留。",
+    "23_JobLedger": "全部 sacct 作业台账 + 人工目的/结果说明；sacct_state 是调度器状态，实际结果以 outcome 为准。",
+    "24_IncidentsAndFixes": "工程缺陷、失败证据与修复记录；详细历史见任务书与工作簿 23/25 表。",
+    "25_SourceFiles": "数据源文件索引（排除 dryrun 与 L48 重复副本）；部分大解文件已迁移至 ~/tmp 或比较后删除，哈希/JSON 路径保留。",
     "26_SolutionComparison": "PyQCU vs QUDA canonical [spin,color,x,y,z,t] 直接解向量比对（103 个候选对）；主验收 best 对=各验证组各侧最快严格门通过配置（36/36 PASS）；4 个非 best 诊断 FAIL 保留；容差 c64 1e-4、c128 1e-6。",
     "27_SpinBasisDiagnostic": "L24 r1 自旋基诊断：当前入口 raw 直接比对通过；历史 V 变换反而失配（仅诊断，不可用于生产）。",
+    "28_QCU_MixedPrecision_BiCGStab": "仅真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish，单 rank 门控）同实例对照：Kunshan 实测仅 L24 r1 raw_point 一档；其余 L24 r2/r4、L32 r2/r4、L48 r8 等缺失实测统一标注 **实测缺口,待补齐**（不重测、不编造）。**严重测试bug I31**：旧版误把 Legacy-MG 混合层级 run_mixed()/mg_best_c128/bicg_c128_mixed_mg 当作 QCU 混合精度 BiCGStab 并做成与 bicg_c128 的对照；MG 与 Clover BiCGStab 不是同一求解器，相关行已移出本表并保留在 11/15/16/18 表并标注 Legacy-MG（非 BiCGStab）。AC9R 多 rank G40 实测为 KUPL 2-rank smoke（logs/v202612090617.txt，非 CUDA、不属 Kunshan 工作簿）。",
 }
 
 
@@ -303,7 +339,7 @@ def _readme_rows(sheet_order: Sequence[tuple[str, str, Sequence[str], Sequence[d
         ("生成时间", time.strftime("%Y-%m-%d %H:%M:%S %Z")),
         ("数据源", "data/tmp/kunshan-bench/**/*.json 与 data/tmp/kunshan-bench/sacct_20261214_20261215.tsv"),
         ("任务书/结论", "docs/kunshan_pyquda_pyqucu_benchmark.md（完整任务书、结论、限制与复现）"),
-        ("Markdown 镜像", "docs/kunshan_pyquda_pyqucu_measurements-xlsx.md（同一份 28 表 Markdown 版本）"),
+        ("Markdown 镜像", "docs/kunshan_pyquda_pyqucu_measurements-xlsx.md（同一份 29 表 Markdown 版本）"),
         ("生成依赖", "openpyxl（本机安装在 data/tmp/kunshan-bench/pydeps；复现命令：python3 -m pip install --target data/tmp/kunshan-bench/pydeps openpyxl）"),
         ("工作表数量", f"{len(sheet_order) + 1} 个工作表：00_README + {len(sheet_order)} 个数据表"),
     ]
@@ -333,7 +369,9 @@ def _readme_rows(sheet_order: Sequence[tuple[str, str, Sequence[str], Sequence[d
 
 
 def _apply_status_style(cell, header: str, value: Any, styles: dict[str, Any]) -> None:
-    if header in ("gate_pass", "status", "sacct_state") and isinstance(value, str):
+    if header in ("gate_pass", "status", "sacct_state", "qcu_mixed_status",
+                  "qcu_mixed_gate_pass", "qcu_full_status",
+                  "quda_mixed_status", "quda_full_status") and isinstance(value, str):
         upper = value.upper()
         if upper in ("PASS", "TRUE", "COMPLETED"):
             cell.fill = styles["pass_fill"]
@@ -354,6 +392,8 @@ def _cell_comment(header: str, title: str, value: Any) -> Comment | None:
         return Comment("严格门 FAIL：保留原始记录，不进入最佳/主验收（原因见 note、对应 summary.json 与任务书 §4.4/§6.7）。", COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
     if header == "status" and isinstance(value, str) and value.upper() == "FAIL":
         return Comment("报告状态 FAIL（或 stub/timeout）；原始记录保留，不当作 PASS。", COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
+    if header == "qcu_mixed_status" and value == "暂时放弃":
+        return Comment("补测作业排队超时取消，未执行；不得当作测量值或以估计值替代，同实例对照仅供后续补测参考。", COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
     if header == "sacct_state" and isinstance(value, str) and any(k in value.upper() for k in ("FAIL", "CANCEL")):
         return Comment("作业未正常完成；具体阶段结果看 outcome 与对应日志/报告。", COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
     if header == "is_best_pair" and value is True:
@@ -524,7 +564,7 @@ def write_xlsx(
                 width = max(width, 38)
             ws.column_dimensions[get_column_letter(ci)].width = width
         # tab colours by category
-        if title.startswith(("26_", "27_")):
+        if title.startswith(("26_", "27_", "28_")):
             ws.sheet_properties.tabColor = "5B9BD5"
         elif title in ("15_Matrix_L24_r4", "16_Matrix_L32_r4", "05_MatrixSummary"):
             ws.sheet_properties.tabColor = "ED7D31"

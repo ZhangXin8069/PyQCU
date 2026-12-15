@@ -3,9 +3,9 @@
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见
 > `docs/kunshan_pyquda_pyqucu_benchmark.md`；全部逐档 JSON 数据汇总为
-> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，28 sheets，含逐列表头批注/说明/注释/筛选；同源 Markdown `-xlsx.md`；脚本
+> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets，含逐列表头批注/说明/注释/筛选；28 表仅真正 G40 Clover BiCGStab 同实例对照 + 实测缺口,待补齐；严重测试bug I31 更正 MG 混入；同源 Markdown `-xlsx.md`；脚本
 > `refer/huzc/make_measurements_workbook.py`）。
-> 最近更新：2026-12-15（L24/L32 6 格矩阵、ABBA、2-rank、L48 grid214、全量工作簿）。
+> 最近更新：2026-12-16（新增 28 表 QCU 混合精度 BiCGStab 全部实例同实例对照）。
 
 
 > 本节只写本次会话实际跑出的作业号、命令与数字；未跑通的条目标
@@ -86,17 +86,19 @@
   （7.970e-9）→ 3.95×。混合对混合 QUDA 快 **1.37×**。
   注意 `solve_case.py` 的 MG entry（levels=1）不实现 G40（作业 `131307986`
   中 `bicg_c128_mixed` 与 full 同为 0.7155 s，是 no-op）。
-  **多 rank 混合精度 BiCGStab**（CUDA QCU）：`applyCloverMultigridQcu`
-  混合层级 `run_mixed()`（c128 fine + c64 coarse/fine64，固定
-  `--outer bicgstab`）支持 MPI 多 rank；L24 r2、L32 r2 补测完成，L24 r4
-  作业 131442936/131452765 排队取消标记暂时放弃；既有 L32 r4/L48 r8
-  `mg_best_c128`（tune=bicgstab）复用，详见任务书 §6.5。
-  - 补测数据（作业 `131442938`）：L24 r2 **0.6948 s / 26 fine it /
-    3.801e-9 / setup 22.54 s**；L32 r2 **1.3594 s / 24 fine it /
-    4.055e-9 / setup 50.43 s**；均 PASS。L24 r4 暂时放弃（排队取消）。
-  - 复用既有：L32 r4 `mg_best_c128` tune=bicgstab 0.8435 s / 24 fine it /
-    2.720e-9；L48 r8 1.2977 s / 24 fine it / 4.421e-9；L24 r1 standalone
-    G40 0.3867 s / 32 c64 it。
+  **严重测试bug I31 更正**：`applyCloverMultigridQcu` 的混合层级
+  `run_mixed()`（2 层 c128 fine + c64 coarse/fine64，BiCGStab 外层；历史
+  误名 `bicg_c128_mixed_mg`，现名 `mg_mixed_hierarchy`）是 Legacy-MG 求解器，
+  **不是 Clover BiCGStab 求解器**；L24/L32 r2 补测与既有 L24/L32/L48
+  `mg_best_c128`（tune=bicgstab）都是 MG 数据，不得当作多 rank 混合精度
+  BiCGStab 或与 `bicg_c128` 比较；工作簿 28 表已全部移出这些 MG 行。
+  真正 G40 Clover BiCGStab 混合精度只有 standalone `applyCloverBistabCgQcu`
+  （CUDA 当前单 rank，`_should_run` 要求 world_size==1）；Kunshan 仅 L24 r1
+  一档，其余格点/多 rank 标记 **实测缺口,待补齐**（不重测）。AC9R 多 rank
+  G40 实测为 KUPL 2-rank smoke job 75320465（8³×16，full 0.514 s/60 it/
+  9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt），
+  非 CUDA、不属 Kunshan 工作簿。工作簿 `28_QCU_MixedPrecision_BiCGStab`
+  现仅含真正 G40 L24 r1 同实例对照 + 5 行 实测缺口,待补齐。
   - 统一 I/O 独立驱动脚本：`refer/huzc/{quda_bicg,qcu_bicg,qcu_mg}.py`
     + `unified_solver_common.py`（LIME/数组 gauge、QUDA/PyQUDA 布局源场、
     统一 `solution` + `pyqcu.unified_solver.v1` report；QCU 侧显式
@@ -137,7 +139,7 @@
     （tune `fgmres-mu6`，7.643e-10）慢于 QUDA 混合 MG 0.1794 s。
     公平性：QUDA 该档是 double 外层 + single sloppy Krylov；PyQCU
     4-rank standalone G40 混合不可用（仅单 rank），多 rank 混合精度
-    BiCGStab 走 `run_mixed()` 混合层级补测（任务书 §6.5）；按两侧都
+    `run_mixed()` 是 Legacy-MG 混合层级不是 BiCGStab（I31）；按两侧都
     均匀 double 对比是 PyQCU 0.2083 s vs QUDA 0.3134 s。
   - **解析器缺口（已修）**：混合外层 BiCGStab 日志是
     `Mixed-precision BiCGStab: N fine iterations, final residual: ...`

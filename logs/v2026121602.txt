@@ -1,0 +1,53 @@
+[日志元数据]
+日志类型: final
+生成时间: 2026-12-16（更正版；覆盖此前草稿）
+批次: kunshan-pyquda-pyqcu-benchmark
+主任务: 严重测试bug I31 更正：区分 Legacy-MG 混合层级与真正的 QCU 混合精度 Clover BiCGStab，改正 xlsx/docs/skills/测试代码并标记实测缺口,待补齐（不重测）
+触发原因: 任务完成
+摘要: 严重测试bug I31：旧 28 表把 Legacy-MG run_mixed()/mg_best_c128/bicg_c128_mixed_mg 误当 QCU 混合精度 BiCGStab；已改正为仅 standalone G40 Clover BiCGStab 同实例对照（Kunshan 仅 L24 r1），缺失格点/多 rank 标记“实测缺口,待补齐”；测试代码配置改名 mg_mixed_hierarchy、脚本/生成器/文档/skills/C++ 注释同步；工作簿 29 表/691 表头批注/864 总批注；不重测；queue 空
+Git 根目录: /public/home/sunpeng_1/PyQCU
+
+## 关键日志
+
+- 时间: 2026-12-16（Asia/Shanghai）针对严重测试bug 的更正与收尾。
+- **严重测试bug I31**：把 `applyCloverMultigridQcu` 的 Legacy-MG 混合层级 `run_mixed()`（2 层 c128 fine + c64 coarse/fine64，BiCGStab 外层；历史误名配置 `bicg_c128_mixed_mg`）当作“多 rank CUDA QCU 混合精度 BiCGStab 实测数据”，写进工作簿 28 表并做成与 `bicg_c128` 的混合精度性能对照。MG 与 Clover BiCGStab 不是同一个求解器，这是极端口径错误；已标记为 **严重测试bug**（工作簿 `24_IncidentsAndFixes` I31；I11/I30 同步更正）。
+- **正确口径**：
+  1. 真正的 QCU 混合精度 Clover BiCGStab 只有 standalone `applyCloverBistabCgQcu` G40（`PYQCU_CLOVER_BISTABCG_MIXED=1`，c64 Krylov 递推 + c128 reliable updates/polish）；当前 CUDA `_mixed_should_run()` 要求 `single_rank()` 且 `world_size==1`，多 rank 回退 full c128。Kunshan 实测仅 L24 r1 raw_point 一档：full 0.8854 s/34 it/1.847e-9 vs mixed 0.3867 s/32 c64 it+0 polish/5.359e-9（0.437×，混合快 2.29×）；同实例 QUDA full 1.1131 s/23 it vs QUDA mixed 0.2821 s/23 it（QCU mixed/QUDA mixed=1.371×）。
+  2. 缺失的真正 G40 实测（CUDA 多 rank 及 L24 r2/r4、L32 r2/r4、L48 r8 等）统一标记 **实测缺口,待补齐**；按开发者指示 **不重测、不编造**；工作簿 28 表新增 5 行缺口状态（L24 r2/r4、L32 r2/r4、L48 r8，空值不填估计）。
+  3. AC9R 上多 rank G40 混合 BiCGStab 实测来源为 **KUPL** 端 2-rank smoke：`logs/v202612090617.txt` 作业 `75320465`，8³×16 c128、grid [1,1,1,2]、反周期，full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；2 rank 与 1 rank 解逐位一致 ≤2.6e-16；仅正确性冒烟。CUDA 端 AC9R 日志 `logs/v20261209060418.txt` 明确仅 1 rank；此数据非 CUDA 且不属 Kunshan 工作簿。
+  4. Legacy-MG run_mixed 补测数据（L24/L32 r2 job 131442938 等）不是 Clover BiCGStab 结果，保留在 11/15/16/18/20 表并标注 Legacy-MG（非 BiCGStab）；L24 r4 补测（作业 131442936/131452765 排队取消）标记 **实测缺口,待补齐**（原暂时放弃）。
+- **测试代码与数据改动**：
+  - `refer/huzc/make_measurements_workbook.py`：28 表重写为仅真正 G40 Clover BiCGStab（Kunshan L24 r1 实测行 + 5 行 实测缺口,待补齐）；移除所有 MG 行；MG 原始行保留原表并更正 experiment/note/description；`bicg_c128_mixed_mg` 显示为历史误名 `mg_mixed_hierarchy`；I11/I30 更正并新增 I31（area/status=严重测试bug）；README 更正含 severe bug/gap/AC9R 说明；JOB_PURPOSE 同步更正。
+  - `refer/huzc/workbook_xlsx.py`：28 表批注/说明更正；`qcu_mixed_status` 说明支持 实测缺口,待补齐；H column qcu_mixed_kind 更正；14/15/16/18 表说明保留 MG 标注。
+  - `refer/huzc/bench_pyqcu_pyquda.py`：配置 `bicg_c128_mixed_mg` 更名为 `mg_mixed_hierarchy`，注释明确 Legacy-MG 混合层级非 Clover BiCGStab（I31）。
+  - `refer/huzc/run_kunshan_mixed_bicg.sh`：配置改用 `mg_mixed_hierarchy`，注释/echo/notes 明确“MG run_mixed mixed hierarchy, NOT Clover BiCGStab”。
+  - `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` 与 `lattice_clover_multigrid.h`：更正注释，明确 G40 单 rank 门控与 run_mixed 为 Legacy-MG，不是 Clover BiCGStab。
+  - 重生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（293,310 B，29 sheets = 00_README + 28 数据表；691 表头批注/864 总批注）与 `-xlsx.md`（472,585 B，29 sheets）。
+- **文档/日志/技能同步**：
+  - `docs/kunshan_pyquda_pyqucu_benchmark.md`（§4.2/§6.5/§7/§9 全面更正轻 MG 误称，标记严重测试bug I31 与实测缺口,待补齐；AC9R KUPL 数据来源；29 表/691/864）；
+  - `docs/AGENTS.md`、`refer/huzc/README.md`、`skills/pyqcu-env-kunshan/{AGENTS.md,SKILL.md,references/kunshan-benchmark-baseline.md}`、`skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-solver/SKILL.md`；
+  - 任务书 `logs/kunshan-v20261215.txt` §2.1 重写、§1/§5/§6/§7 更正与 developer 称谓；`logs/AGENTS.md` 索引更新。
+- **验证**：
+  - xlsx `testzip=None`；openpyxl 重载 29 sheets；sheet 28 为 6 行（1 实测 + 5 实测缺口,待补齐）× 43 列；I31 存在；L32 tune 行 iterations=24；Markdown 43 列一致。
+  - `py_compile`（生成器/writer/bench/unified 三脚本）、`bash -n run_kunshan_mixed_bicg.sh`、`git diff --check` 通过；form audit PASS（24 既有豁免）；docs audit 仅既有 9 项 finding；大文件闸门通过。
+- **资源**：本阶段未提交新作业；`squeue -u $USER` 为空。不改写已推送历史标签；不重测。
+
+## Agent 全文报告
+
+- 承认并更正严重测试bug I31：此前把 Legacy-MG `applyCloverMultigridQcu run_mixed()`/`mg_best_c128`/`bicg_c128_mixed_mg` 误标为 QCU 混合精度 Clover BiCGStab 并生成错误同实例对照（还误说“G40 multi-rank 未实现”却忽略 AC9R KUPL 2-rank smoke）。现已全部改正：
+  - 真正 QCU 混合精度 Clover BiCGStab = standalone `applyCloverBistabCgQcu` G40（CUDA 当前单 rank 门控，多 rank 回退 full c128）；Kunshan 实测仅 L24 r1 full/mixed（0.8854 vs 0.3867 s；QUDA full 1.1131 vs mixed 0.2821 s）。
+  - MG 行从 28 表移除并保留在原表标注 Legacy-MG（非 BiCGStab）；缺失 G40 实测全部标记 **实测缺口,待补齐**，不重测、不编造。
+  - AC9R 多 rank G40 实测来自 KUPL 端 2-rank smoke（job 75320465，8³×16，full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt），非 CUDA 数据、不属 Kunshan 工作簿；CUDA AC9R 日志仅 1 rank。
+  - 测试代码、脚本、生成器、C++ 注释、文档、skills、任务书已整改；工作簿 29 表/691 表头批注/864 总批注；所有验证通过。
+  - 按开发者要求完成更正后 push~tag。
+
+## 开发者输入指令
+
+1. 为什么最终的xlsx表格中没有完整展示qcu混合精度的bistabcg的实测数据?
+2. 为什么最终的xlsx表格中没有完整展示qcu混合精度的bistabcg的实测数据?至少要有与同等实例下的数据对照吧?否则我如何对比性能?
+3. 你是说qcu的混合精度下反而耗时更长?
+4. 你他妈的是在瞎扯!我说的qcu混合精度bistabcg那肯定是真正的bistabcg求解器呀!mg和bistabcg是他妈的同一个求解器嘛?!
+5. "真正的 G40 multi-rank 混合精度目前未实现",你他妈的放屁!那我ac9r上的多rank实测数据是哪来的????
+6. 将此极端错误标记为"严重测试bug",修复相关的测试代码,并将错误数据改正,不要重测,将缺失的实测数据标记为"实测缺口,待补齐",你他妈的怎么能这么蠢呢?
+7. 补救措施完成后,push~tag,注意!在相关部分强调这次的严重错误,彻底杜绝再犯!!!!
+8. 我是开发者!不要把我标记为'用户'!
