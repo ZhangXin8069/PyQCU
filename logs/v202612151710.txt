@@ -1,0 +1,58 @@
+# 2026-12-15 §7-F5：L24 多节点生产行 PASS；L32 多节点被 cache builder identity fail-closed 阻塞
+
+## 0. 结论
+
+- **L24 多节点生产行已完成**（2 节点、8 rank × 4 线程，grid `2 2 2 1`，
+  节点 `c10r3n11`/`c10r3n12`）：
+  - 命令/配置：`kupl_multigrid.py`，L24 `24³×64`、c128 外层 + mixed c64
+    coarse + `PYQCU_MG_FINE64=1`、mass -0.277、csw 1.160920226、
+    t-boundary -1、dof `12 20`、mg-grid `4 4 4 4`、nv-iters 3、
+    `--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9`、
+    atol 5e-10、max-iter 2000；cache
+    `$CLAUDE_JOB_DIR/tmp/l24_nv3_tol5e2_cache.h5`；native 库
+    `cpp/kupl/qcu/build-native/libqcu.so` sha256
+    `1d20dfacf53497da87f4132b69f33da80544d24b698fe741b64769b84897aaa4`。
+  - 结果：**PASS**，`verify_status=0`，独立分布式真残差 **3.968941e-10**
+    （atol 5e-10 PASS，49 外层、level1=0），`wall_seconds=23.306 s`
+    （单节点同配置 median 23.315 s，见 `logs/v202612150426.txt`），
+    `MG_PROFILE`：fine_apply 3.577 s、coarse_correction 18.206 s、
+    restrict 0.508 s、prolong 0.478 s；fine64_dslash 13.376 s /
+    coarse_solve 2.093 s。跨节点 halo 未带来可测墙钟回退。
+  - 资源：作业 75854689，2 节点 / 8 task × 4 CPU = 32 CPU，Elapsed
+    00:01:20（COMPLETED）。
+- **L32 多节点生产行暂被 cache identity 门阻塞**（作业 75854750，2 节点 /
+  8 task × 4 CPU = 32 CPU，Elapsed 00:00:36，失败结束）：
+  `data/l32-prod/cache_c128_lv2_E20_mg4x4x4x4_tm1_nv3.h5` 的 manifest
+  `nv_builder='unspecified'`（旧 CUDA loop 构建），KUPL 严格 loader 期望
+  `inverse-iteration/2`，在加载前即 fail-closed 拒绝：
+  `Legacy MG cache nv_builder 'unspecified' != expected 'inverse-iteration/2'`
+  （这是 `de74687b`/`6bae8bf6` 刻意保留的防混用守卫，不绕过）。因此
+  L32 生产行需要先构建 KUPL 自身（或声明正确 nv_builder）的 L32 cache
+  （历史 L32 KUPL setup 约 2657 s，见 `logs/v2026121411.txt` /
+  `docs/mg_legacy_tune_20261212.md`），该工作同时归入任务书 C2（L32
+  setup 向 CUDA 看齐）；F5 保持未闭合并缩小为仅 L32 多节点行。
+- 队列收尾 `squeue -u $USER` 为空。
+
+## 1. 命令（L24 多节点）
+
+```bash
+# 2 nodes / 8 tasks (4 per node) x 4 CPU, Slurm gres dcu:2
+srun --gres=none --mpi=pmix --distribution=block:block \
+  --cpu-bind=cores --mem-bind=local -n 8 \
+  env OMP_NUM_THREADS=4 KUPL_OMP_THREADS=4 OMP_DYNAMIC=FALSE \
+      PYQCU_KUPL_LIB=$PWD/cpp/kupl/qcu/build-native/libqcu.so \
+      PYQCU_MG_FINE64=1 KUPL_MG_NV_MAX_ITER=500 PYQCU_KUPL_MG_PROFILE=1 \
+  python pyqcu/testing/simple/kupl_multigrid.py \
+    --lat 24 24 24 64 --mass -0.277 --csw 1.160920226 --seed 42 \
+    --boundary-phase 1 1 1 -1 --grid 2 2 2 1 --levels 2 \
+    --mg-grid 4 4 4 4 --dof 12 20 --nv-iters 3 --max-iter 2000 \
+    --dtype c128 --mixed-coarse --atol 5.0e-10 \
+    --outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 \
+    --gauge data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5 \
+    --source data/l24-prod/source_random_seed42_L24_c128.h5 \
+    --coarse-cache $CLAUDE_JOB_DIR/tmp/l24_nv3_tol5e2_cache.h5
+```
+
+## 2. 门禁
+
+- `git diff --check`、form 审计、large-file gate、docs/skills 审计在提交前执行。

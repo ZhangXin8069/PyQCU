@@ -189,7 +189,12 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
 8. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约 7.2 GB，
    首轮与本次只覆盖 c64）。
 9. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-10. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+10. **F5** L32 多节点生产行未做（L8/L16 多节点行已有；**L24 多节点生产行
+    已 PASS**，2 节点 8 rank grid 2 2 2 1、真残差 3.9689e-10、23.306 s，
+    作业 75854689，`logs/v202612151710.txt`。L32 多节点因
+    `data/l32-prod` CUDA 生产 cache manifest `nv_builder=unspecified` 被
+    KUPL 严格 identity 守卫拒绝（期望 `inverse-iteration/2`），需先构建
+    KUPL 自身/声明正确 builder 的 L32 cache，归 C2 一并推进）。
 11. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
 
 ### 7.1 分项细节
@@ -230,4 +235,5 @@ mg-grid 4×4×4×4、dof `[12,20]`；L24 nv3 缓存
   `151557.txt`（A4b 实验粗层开关移植与 quick 门）、
   `151613.txt`（native runner CUDA 设备/cache 修复与 F4 精确复现）、
   `151640.txt`（F4：CUDA builder tagged 默认 + boundary_phase 传递与闭合）、
-  `151657.txt`（A5b 弱预条件触发床与 gate 跨后端 A/B）。
+  `151657.txt`（A5b 弱预条件触发床与 gate 跨后端 A/B）、
+  `151710.txt`（F5：L24 多节点生产行 PASS；L32 被 cache identity 阻塞）。
