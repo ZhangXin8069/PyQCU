@@ -17,7 +17,7 @@
 | 多 RHS（共享一次 setup） | `torch_mrhs.py`（真实 Dirac，Torch）、`kupl_mrhs.py`（原生 KUPL）；`mrhs_cross_check.py` 同 gauge/源交叉验证 |
 | 单次求解真混合精度 | `torch_mixed_vcycle.py`（c128 外层 + c64 MG 预条件；`--precond cycle` 是实测加速配置）、`kupl_mixed_mg.py`（KUPL 原生 c128 细 + c64 粗两层，独立真残差与槽位结构证据） |
 | Torch parity 多层 MG | `torch_parity_mg.py`（Schur 紧凑层级 vs full-field；两层/三层对照） |
-| 跨端混合精度 | `mixed_cross_check.py`（同一 gauge/源：Torch vs KUPL 两段式） |
+| 跨端混合精度 | `mixed_cross_check.py`（同一 gauge/源：Torch `mixed_bistabcg` vs KUPL `KUPL_CLOVER_MIXED=1` 真混合；或两段式） |
 | KUPL autotune | `kupl_tune.py`（同一层级扫 `mu_post`，`pyqcu.tools.tune` 缓存复跑命中） |
 | Torch autotune | `torch_tune.py`（同一 c64 层级扫 `(inner_tol, inner_iter)`，缓存复跑命中） |
 

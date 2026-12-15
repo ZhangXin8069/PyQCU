@@ -120,7 +120,11 @@ is the production target.
 ## Cross-end check (Torch vs KUPL, same input)
 
 `pyqcu/testing/simple/mixed_cross_check.py` gives both backends the same
-stout-smeared gauge and source and runs the two-stage recipe on each.  At
+stout-smeared gauge and source and runs the two-stage recipe on each.  With
+`--torch-solver reliable` it compares the genuine standalone mixed
+Clover BiCGStab on both sides (Torch `mixed_bistabcg` vs KUPL
+`KUPL_CLOVER_MIXED=1`, 2026-12-16 4³×8 c128 smoke PASS: Torch 60 it /
+KUPL 33 it, solution difference 5.545e-6).  At
 6³×12, mass 0.05, stage_atol 1e-5, atol 1e-8:
 
 - Torch: stage 63 iterations, correction 38, relative residual 8.42e-9;

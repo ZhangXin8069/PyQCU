@@ -250,8 +250,8 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `prepare_case.py` | LIME/HDF5 输入准备、子体积切片、共享 source、manifest |
 | `prepare_mpi_slab.py` | 固定 lattice/grid 的连续 rank-local gauge/source slab 缓存 |
 | `solve_case.py` | 生产单次冷求解入口 |
-| `qcu_bistabcg.py` / `qcu_multigrid.py` | CUDA QCU 直接示例 |
-| `kupl_bistabcg.py` / `kupl_multigrid.py` | KUPL CPU 直接示例 |
+| `qcu_bistabcg.py` / `qcu_multigrid.py` | CUDA QCU 直接示例（BiCGStab standalone G40 支持 `--mixed-precision`） |
+| `kupl_bistabcg.py` / `kupl_multigrid.py` | KUPL CPU 直接示例（BiCGStab standalone G40 支持 `--mixed-precision`） |
 | `kupl_two_stage.py` | KUPL 单命令两段式（c64 预解 + c128 热启动；支持 `--stage-atol`，粗空间参数只作用于 stage1） |
 | `torch_two_stage.py` | Torch 两段式验证/驱动（`solve_two_stage`；`--stage-mg` 用 LegacyMultigrid 作 c64 stage，须显式 `init()` 且注意 CPU setup 成本） |
 | `torch_mixed_bistabcg.py` | Torch reliable-update 真混合精度（`mixed_bistabcg`：c64 sloppy 递推 + c128 真残差刷新/收尾；全 c128 基线、独立残差、median/min/max、gauge SHA256、JSON） |
@@ -261,7 +261,7 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `torch_mixed_vcycle.py` | Torch 真混合精度（c128 外层 FGMRES + c64 MG 预条件；固定 V-cycle 与自适应 cycle 两模式） |
 | `kupl_mixed_mg.py` | KUPL 原生逐层混合（c128 细 + c64 粗两层；c64 层级独立构建并经注册表槽 48/49 引用；同构基线、独立真残差、解差、槽位结构证据） |
 | `torch_parity_mg.py` | Torch parity（Schur）多层 Legacy MG vs full-field：同源真残差/解差/墙钟 |
-| `mixed_cross_check.py` | 同一 gauge/源的 Torch vs KUPL 混合精度对照（残差/解差）；`--torch-solver reliable` 切到 `mixed_bistabcg` |
+| `mixed_cross_check.py` | 同一 gauge/源的 Torch vs KUPL 混合精度对照（残差/解差）；`--torch-solver reliable` 用 Torch `mixed_bistabcg` 与 KUPL 真混合 BiCGStab `KUPL_CLOVER_MIXED=1`（`--kupl-solver` 可选 reliable/two-stage） |
 | `kupl_tune.py` | KUPL Legacy-MG autotune：同层级扫 `mu_post`，JSON 缓存复跑命中 |
 | `torch_tune.py` | Torch 真混合 autotune：同层级扫 `(inner_tol, inner_iter)`，缓存复跑命中 |
 | `quda_bistabcg.py` / `quda_multigrid.py` | QUDA/PyQUDA 直接示例 |
