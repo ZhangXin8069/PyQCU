@@ -197,7 +197,7 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   使 12 行跨 matrix plane 访问），L32 inverse 1.270–1.395 → 0.566–0.568 s
   （−55%）、stencil_total 6.70 → 5.993 s（−10.5%）；L8 资产逐位相同、
   transition 5/5 PASS。
-- **Python setup 路径优化（2026-12-15，`logs/v202612152206.txt`）**：
+- **Python setup 路径优化（2026-12-15/16，`logs/v202612152206.txt`）**：
   `qcu_gauge_to_kupl` 改为时间对视图 + 棋盘掩码 `np.copyto`（逐位相同，
   约数倍加速）；in-run/cache-builder 只在 HDF5 读取线程转换一次 patch
   gauge parity 并同时传给 patch Clover 与 `build_coarse_assets`；
@@ -221,7 +221,10 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   L32 subtract **1.461–1.471 → 0.941–0.957 s（−35%）**、
   stencil_seconds 5.986→5.479 s、total_seconds **22.0 s 级（累计约
   −27%）**，PASS 127–128 it / 5.6–5.9e-10 / 8.88–8.94 s
-  （库 `4581e706…`；chunk16 `464d597d…` 为中间点）。
+  （库 `4581e706…`；chunk16 `464d597d…` 为中间点）。追加：t-only 几何
+  lonv 本地层整层拷贝 (`logs/v202612152206.txt` §20)，MPI 逐位单测与 L8
+  逐位相同，L32 lonv_exchange 1.70→1.605 s（约 −6%），PASS 126 it /
+  6.060e-10 / 8.863 s。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径

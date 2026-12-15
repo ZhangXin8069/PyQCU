@@ -353,3 +353,24 @@
   contract 1.397–1.399 s（基线 1.400 s）、stencil_seconds 4.747 vs
   4.756 s，实质中性（tile 数增加抵消占用收益）。源码与库已回退至
   `59ea4e8c…`。
+
+## 20. 正结果：lonv 交换本地层整层拷贝快路径（2026-12-16 01:2x）
+
+- **改动**：`_exchange_lonv_patch` 在空间维 `patch_extent == local_coarse`
+  且起点一致的 t-only 几何下，按本地粗 t 层整层赋值（每层一次 numpy
+  拷贝），替代逐粗块循环拷贝；非该几何保持原逐块路径。逐位不变。
+- **正确性**：
+  - 4-rank MPI 逐位单测（`lonv_exchange_test.py`，lattice 16^3×16，
+    grid 1,1,1,4，mg2）：所有 rank patch 与全局参考**逐位相同**
+    （75871003，4×1 CPU/1 DCU，Elapsed 00:00:12）；
+  - L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、独立求解 PASS /
+    verify 0 / 残差 9.5254e-9（75871004，1×4 CPU/1 DCU，Elapsed 00:00:19）。
+- **L32 in-run（75871005，4×4 CPU/4 DCU，Elapsed 00:01:46，库
+  `59ea4e8c…`）**：PASS 126 it / 真残差 6.060e-10 / solve 8.863 s；
+  **`lonv_exchange_seconds` 1.697–1.705 → 1.605 s（约 −6%）**；
+  stencil_seconds 4.750 s、stencil_total 5.471 s；`total_seconds`
+  22.185 s（null 该次样本 15.06 s 属约 ±0.8 s 波动）。与最近正优化
+  叠加后 setup 相位总和约 21.0 s 级。
+- 正式门：`test_mg_transition.py` **5 passed**（75871097，1×4 CPU/1 DCU，
+  Elapsed 00:00:19，13.13 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、183.11 s（75871096，1×4 CPU/1 DCU，Elapsed 00:03:08）。

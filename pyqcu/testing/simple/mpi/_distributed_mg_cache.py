@@ -650,16 +650,34 @@ def _exchange_lonv_patch(
         E, sc, int(patch_extent[0]), block[0], int(patch_extent[1]), block[1],
         int(patch_extent[2]), block[2], int(patch_extent[3]), block[3])
     patch = np.empty(patch_shape, dtype=dtype)
-    for global_coord in patches[rank]:
-        if owner_of(global_coord) != rank:
-            continue
-        patch_coord = tuple(
-            (global_coord[axis] - int(patch_starts[axis])) % coarse_global[axis]
-            for axis in range(4))
-        local_coord = tuple(
-            global_coord[axis] - my_starts[axis] for axis in range(4))
-        patch[:, :, patch_coord[0], :, patch_coord[1], :, patch_coord[2], :,
-              patch_coord[3], :] = _lonv_block_view(local_lonv, local_coord)
+    spatial_direct = all(
+        int(patch_extent[axis]) == local_coarse[axis]
+        and int(my_starts[axis]) == int(patch_starts[axis])
+        for axis in range(3))
+    if spatial_direct:
+        # When the patch carries the full spatial coarse extent at the rank's
+        # origin (t-only decomposition), every spatial block is aligned.  Copy
+        # one whole local t layer per assignment instead of looping over every
+        # coarse block (bitwise identical).
+        for layer in range(local_coarse[3]):
+            patch_t = (my_starts[3] + layer
+                       - int(patch_starts[3])) % coarse_global[3]
+            if patch_t >= int(patch_extent[3]):
+                continue
+            patch[:, :, :, :, :, :, :, :, patch_t, :] = local_lonv[
+                :, :, :, :, :, :, :, :, layer, :]
+    else:
+        for global_coord in patches[rank]:
+            if owner_of(global_coord) != rank:
+                continue
+            patch_coord = tuple(
+                (global_coord[axis] - int(patch_starts[axis]))
+                % coarse_global[axis] for axis in range(4))
+            local_coord = tuple(
+                global_coord[axis] - my_starts[axis] for axis in range(4))
+            patch[:, :, patch_coord[0], :, patch_coord[1], :,
+                  patch_coord[2], :, patch_coord[3], :] = (
+                      _lonv_block_view(local_lonv, local_coord))
     chunk_blocks = 16
     longest = max(
         [len(values) for values in send_blocks]
