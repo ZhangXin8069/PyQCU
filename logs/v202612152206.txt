@@ -554,3 +554,13 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75874536，1×4 CPU/1 DCU，
   Elapsed 00:00:17，10.86 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、214.82 s（75874535，1×4 CPU/1 DCU，Elapsed 00:03:42）。
+
+## 32. 评估：null 内层容差 2e-1→2.5e-1（setup 降但外层迭代 +12%，不采用）
+
+- L32 in-run 同一基线库/配置，仅改 `--nv-solve-atol 2e-1 → 2.5e-1`
+  （75874929，4×4 CPU/4 DCU）：`total_seconds` **19.889 → 17.548 s**、
+  `null_vector_total` 14.150 → 11.723 s（−2.43 s）、stencil_total 4.990 s；
+  PASS 但外层 FGMRES 迭代 **127 → 142（+15，+11.8%）**、真残差 6.194e-10、
+  solve 8.903 → 9.902 s（+1.0 s）。setup+solve 净省约 1.34 s，但 MG 质量
+  退化、违反生产配置“外层迭代一致或更优”的口径，且任务书 v20261213
+  frontier 已确认 `E16/2e-1` 为生产前沿；**保持默认 2e-1 不变**。
