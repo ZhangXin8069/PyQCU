@@ -162,3 +162,20 @@
   流量抵消高占用收益。源码与库已回退（恢复 `45158f1f…`）。
 - 资源：75866238 1×4 CPU Elapsed 00:00:20；75866239 4×4 CPU
   Elapsed 00:02:07；二者均 COMPLETED。
+
+## 9. 负结果：subtract 块对角寄存器源候选（已回退，2026-12-15 23:0x）
+
+- 思路：为 production 6×6 block-diagonal Clover 新增
+  `multigrid_local_onsite_subtract_batched_bd<T>`：每任务一个
+  (example, half, site)，6 个 source 分量留寄存器、共享内存只放两个
+  6×6 Clover 块（72*tile 复元素，c128 tile4 = 4.6 KB vs 旧 33.8 KB），
+  期望提高占用率并去掉 src_s staging。
+- 正确性：L8 c128 cache 重建 `lonv` 逐位相同，但 `hnn/hdg/sit` 出现
+  ~1.1–4.2e-12（c128 舍入级，非逐位）；独立求解 PASS / verify 0 /
+  真残差 9.5253944e-9（作业 75866534，Elapsed 00:00:19）。
+- L32 in-run（作业 75866535，4×4 CPU/4 DCU，Elapsed 00:01:04，库
+  `eab8ce9c…`）：PASS 128 it / 5.464e-10 / 8.945 s，但 **subtract 相位
+  1.461–1.471 → 1.593–1.601 s（+9%）**、stencil_seconds 5.986 →
+  6.129 s、total_seconds 22.538 s（基线 22.425 s）；寄存器压力/合并
+  变化抵消 shared 缩减收益。源码与库已回退（恢复 `45158f1f…`）。
+- 资源：75866534 1×4 CPU；75866535 4×4 CPU/4 DCU；均 COMPLETED。
