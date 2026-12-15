@@ -1165,13 +1165,17 @@ def build_in_run_mg_assets(
             patch_starts, patch_extent, lattice, phase),
         device_name=device_name, gauge_parity=gauge_parity,
         setup_stats=stats, supplied_null_vectors=lonv_patch,
-        clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled())
+        clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled(),
+        host_starts=coarse_centers, host_shape=local_coarse)
     stats["stencil_total_seconds"] = time.perf_counter() - stage
     del lonv_patch, gauge_patch
 
-    local_assets = tuple(
-        _asset_patch_view(value[0], name, coarse_centers, local_coarse)
-        for name, value in zip(LEGACY_MG_ASSET_NAMES, patch_assets))
+    if device_name.startswith("cuda"):
+        local_assets = tuple(value[0] for value in patch_assets)
+    else:
+        local_assets = tuple(
+            _asset_patch_view(value[0], name, coarse_centers, local_coarse)
+            for name, value in zip(LEGACY_MG_ASSET_NAMES, patch_assets))
     # Authoritative wall: the phase seconds overlap (gauge read under the
     # null build, Clover build under the lonv exchange), so their sum
     # overstates the cost.

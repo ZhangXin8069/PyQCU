@@ -958,7 +958,9 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
                         nv_tol: float | None = None,
                         grid: Sequence[int] | None = None,
                         rank: int = 0,
-                        size: int = 1):
+                        size: int = 1,
+                        host_starts: Sequence[int] | None = None,
+                        host_shape: Sequence[int] | None = None):
     """Build the two-level coarse assets.
 
     ``solve_atol`` separates the inner Krylov tolerance used for each S^-1
@@ -1383,13 +1385,43 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
         finally:
             qcu.applyEndQcu(set_ptrs, params)
         stage = time.perf_counter()
-        values = tuple(
-            tensor.detach().cpu().contiguous().numpy()
-            for tensor in (null_vectors, hop_nn, hop_diag, sitting))
-        left_value = None
-        if null_vectors_left is not None:
-            left_value = (
-                null_vectors_left.detach().cpu().contiguous().numpy())
+        if host_starts is not None and host_shape is not None:
+            # Transfer only the rank-local coarse slab of the patch assets
+            # (the caller would otherwise slice these away on the host).
+            asset_axes = {
+                "lonv": (2, 4, 6, 8),
+                "hnn": (4, 5, 6, 7),
+                "hdg": (5, 6, 7, 8),
+                "sit": (2, 3, 4, 5),
+            }
+
+            def _host_slice(tensor: Any, name: str) -> np.ndarray:
+                selection = [slice(None)] * tensor.ndim
+                for axis, storage_axis in enumerate(asset_axes[name]):
+                    start = int(host_starts[axis])
+                    selection[storage_axis] = slice(
+                        start, start + int(host_shape[axis]))
+                sliced = tensor[tuple(selection)]
+                if not sliced.is_contiguous():
+                    sliced = sliced.contiguous()
+                return sliced.detach().cpu().numpy()
+
+            values = tuple(
+                _host_slice(tensor, name)
+                for tensor, name in zip(
+                    (null_vectors, hop_nn, hop_diag, sitting),
+                    ("lonv", "hnn", "hdg", "sit")))
+            left_value = None
+            if null_vectors_left is not None:
+                left_value = _host_slice(null_vectors_left, "lonv")
+        else:
+            values = tuple(
+                tensor.detach().cpu().contiguous().numpy()
+                for tensor in (null_vectors, hop_nn, hop_diag, sitting))
+            left_value = None
+            if null_vectors_left is not None:
+                left_value = (
+                    null_vectors_left.detach().cpu().contiguous().numpy())
         timings["host_transfer_seconds"] = time.perf_counter() - stage
     elif device_name == "cpu":
         if supplied_null_vectors_left is not None:

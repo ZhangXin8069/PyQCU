@@ -233,7 +233,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **20.583 s（累计 −32.5%）**，PASS 129 it / 5.586e-10 / 9.054 s。再追加：
   `qcu_gauge_to_kupl` 棋盘切片改用 torch CPU strided copy（`logs/v202612152206.txt`
   §24；302 MB 0.235→0.094 s，L8 四数据集逐位相同，L32 PASS 128 it /
-  5.738e-10 / 8.914 s，total 20.741 s 属 null 波动内）。
+  5.738e-10 / 8.914 s，total 20.741 s 属 null 波动内）。再追加：in-run CUDA
+  setup 在 D2H 前只取本 rank 局部粗片（`logs/v202612152206.txt` §25；L8
+  逐位相同），host_transfer 0.207→0.104 s、stencil_total 5.196 s、
+  total_seconds **20.417 s（累计 −33.0%）**，PASS 127 it / 5.652e-10 /
+  8.948 s。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。**2026-12-16 00:2x（`logs/v202612152206.txt` §15）**：主路径

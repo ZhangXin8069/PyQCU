@@ -444,3 +444,21 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75872363，1×4 CPU/1 DCU，
   Elapsed 00:00:16，10.57 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、191.94 s（75872362，1×4 CPU/1 DCU，Elapsed 00:03:17）。
+
+## 25. 正结果：in-run CUDA setup 只 D2H 本 rank 局部粗片（host_transfer 0.207→0.104 s，2026-12-16 03:0x）
+
+- **改动**：`build_coarse_assets` 新增可选 `host_starts`/`host_shape`，CUDA
+  分支在 D2H 前对四个 patch 资产（lonv/hnn/hdg/sit）按 blocked 布局取本 rank
+  局部粗片并 contiguous 后拷贝到 host；`build_in_run_mg_assets` 传入
+  `coarse_centers/local_coarse` 并直接返回局部数组（CPU/cache builder 路径
+  保持原行为）；逐位不变。
+- **正确性**：L8 c128 cache 四数据集**逐位相同**（maxabs 0.0）、求解
+  PASS/verify 0/残差 9.5254e-9（75872763，1×4 CPU/1 DCU，Elapsed 00:00:20）。
+- **L32 in-run（75872764，4×4 CPU/4 DCU，Elapsed 00:01:08，库
+  `59ea4e8c…`）**：PASS 127 it / 真残差 5.652e-10 / 8.948 s；
+  **`host_transfer_seconds` 0.205–0.208 → 0.104 s（约 −50%）**；
+  `seconds` 5.196 s、`stencil_total` 5.196 s、lonv_exchange 0.659 s；
+  **`total_seconds=20.417 s`**（当前最佳；相对最初 30.491 s 累计 −33.0%）。
+- 正式门：`test_mg_transition.py` **5 passed**（75872873，1×4 CPU/1 DCU，
+  Elapsed 00:00:15，10.42 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
+  0 skip/fail/error、185.44 s（75872870，1×4 CPU/1 DCU，Elapsed 00:03:12）。

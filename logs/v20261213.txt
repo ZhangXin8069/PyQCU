@@ -238,6 +238,10 @@
 > **2026-12-16 02:4x**：`qcu_gauge_to_kupl` 棋盘切片改 torch CPU strided
 > copy（75872174/75872175）：L8 四数据集逐位相同，L32 PASS 128 it /
 > 5.738e-10 / 8.914 s，本地 gauge 转换 302MB 0.235→0.094 s（§24）。
+> **正结果**：in-run CUDA setup 只 D2H 局部粗片（75872763/75872764，
+> `logs/v202612152206.txt` §25）：L8 四数据集逐位相同；L32 PASS 127 it /
+> 5.652e-10 / 8.948 s，**host_transfer 0.207→0.104 s**、
+> **total_seconds 20.417 s（累计 −33.0%）**。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
