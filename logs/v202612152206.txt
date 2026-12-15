@@ -138,3 +138,13 @@
     属负结果；临时开关与改动已全部回退，工作树恢复 `40d05c9e` 基线。
   - 资源：本作业 4×4 CPU、Elapsed 2:22；已 COMPLETED，队列仅剩并发会话
     c1-clip-l32。
+
+## 7. 负结果：lonv 交换 chunk_blocks 16→128（实验，已回退，2026-12-15 22:4x）
+
+- 将 `_exchange_lonv_patch` 的流式 Alltoallv `chunk_blocks` 由 16 提到
+  128（send/recv 缓冲增加 ~8×），L32 in-run（作业 75865974，4×4 CPU/4 DCU，
+  Elapsed 00:01:03）：PASS 128 it / 5.548e-10 / 8.914 s，
+  `lonv_exchange_seconds=1.748 s`（chunk16 基线 1.697 s，
+  2.066→1.697 的去双拷贝优化保持）+0.05 s，无收益；
+  `total_seconds=22.311 s`（噪声范围内）。已回退 chunk=16。
+  资源：本作业 4 副本 16 CPU、Elapsed 1:03，已 COMPLETED。
