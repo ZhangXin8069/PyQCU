@@ -34,10 +34,11 @@ template <typename T> struct LatticeCloverBistabCg {
   int if_input, if_test;
 
   // -------------------------------------------------------------------------
-  // G40 true mixed precision (opt-in, c128 solves only, single-rank standalone
-  // path).  Multi-rank CUDA QCU mixed-precision BiCGStab uses the mixed
-  // hierarchy path in lattice_clover_multigrid.h::run_mixed() (c128 fine +
-  // c64 coarse, fixed outer bicgstab; log "Mixed-precision BiCGStab").
+  // G40 true mixed precision Clover BiCGStab (opt-in, c128 solves only,
+  // single-rank standalone CUDA path).  SEVERE TEST BUG CORRECTION (I31):
+  // lattice_clover_multigrid.h::run_mixed() is a Legacy-MG mixed-hierarchy
+  // solver (BiCGStab outer), NOT this Clover BiCGStab solver; do not label
+  // MG results as QCU mixed-precision BiCGStab.
   //
   // The Krylov recursion (r/p/v/s/t and their scalars) runs in c64 on a
   // dedicated LatticeSet<float> mirror of the gauge/Clover operator, while the
@@ -110,8 +111,9 @@ template <typename T> struct LatticeCloverBistabCg {
     if (if_input != 1) return false;
     // The c64 mirror builds a second LatticeSet and relies on the single-rank
     // main-stream ordering; multi-rank calls fall back to the full c128 path.
-    // (Multi-rank mixed CUDA QCU BiCGStab is implemented separately in
-    // lattice_clover_multigrid.h::run_mixed() via the c64 coarse hierarchy.)
+    // (CUDA multi-rank G40 Clover BiCGStab mixed is an unimplemented gap /
+    // 实测缺口,待补齐; KUPL G40 has a separate 2-rank smoke on AC9R.
+    // lattice_clover_multigrid.h::run_mixed() is Legacy-MG, not this solver.)
     if (!wilson_dslash.single_rank()) return false;
     int world_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &world_size);

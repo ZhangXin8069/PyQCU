@@ -3,14 +3,14 @@
 > 任务书 + 实测报告。状态：**2026-12-15 更新——L24/L32 6 格
 > `[stout]×[point,wall,laplace]` 矩阵、L24/L32 ABBA、1/2/4-rank 覆盖、
 > 最佳 MG（含 L48 grid [2,1,1,4]）与混合精度补测全部闭环；并追加解向量级
-> 直接比对验收（§6.7，canonical 解逐点比较，工作簿 28 表）**；
+> 直接比对验收（§6.7，canonical 解逐点比较，工作簿 29 表）**；
 > L48 只测了 raw×point 且 c128 MG 因 16 GB 显存不含 `PYQCU_MG_FINE64=1`。
 > 所有数字均来自本机命令或 Slurm 作业日志，未实测的条目明确标注「未验证」。
 > 全部逐档实测数据已汇总为真实 Excel 工作簿
-> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（28 个工作表，含逐列表头批注、说明/注释行、冻结窗格、筛选与状态着色；Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`，覆盖
+> `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（29 个工作表，含逐列表头批注、说明/注释行、冻结窗格、筛选与状态着色；Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`，覆盖
 > 最佳对照、输入身份、配置定义、6 格矩阵、ABBA、2-rank、L48、330 条 tune
 > 候选、in-run setup 分项、冒烟/验证、全量 sacct 台账、事故修复与源文件索引、
-> 解向量直接比对与自旋基诊断；
+> 解向量直接比对、自旋基诊断与 QCU 混合精度 BiCGStab 全部实例对照；
 > 由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON 实测产物自动生成；真实 `.xlsx` 含 00_README、每表 title/desc/note 行、逐列表头批注与 FAIL/best 单元格注释）。
 > 当日任务书/验收快照另见 `logs/kunshan-v20261215.txt`（含监控器任务书更新）。
 > 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
@@ -134,7 +134,7 @@ PyQCU 侧由 `solve_case.py` 自己创建 `mpirun`；PyQUDA 侧由编排器
 | PyQCU | `mg_best_c128` | 同上 + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（c64 粗层 + c64 fine 平滑 + c128 外层；in-run），OMP 4 |
 | PyQCU | `bicg_c128` | lv1 + BiCGStab，c128，atol 1e-8（默认：均匀 c128） |
 | PyQCU | `bicg_c128_mixed` | standalone `applyCloverBistabCgQcu`，c128 + `PYQCU_CLOVER_BISTABCG_MIXED=1`：c64 Krylov 递推 + c128 可靠真残差刷新/收尾；**该 G40 门槛仅单 rank**（多 rank 自动回退全 c128） |
-| PyQCU | `bicg_c128_mixed_mg` | 多 rank 混合精度 BiCGStab：`applyCloverMultigridQcu` 的 `run_mixed()`（c128 fine + c64 coarse/fine64 混合层级，`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，固定 `--outer bicgstab`，无 tune），MPI 分布式；日志 `Mixed-precision BiCGStab: N fine iterations` |
+| PyQCU | `mg_mixed_hierarchy`（历史误名 `bicg_c128_mixed_mg`） | **Legacy-MG 混合层级（不是 Clover BiCGStab 求解器；严重测试bug I31）**：`applyCloverMultigridQcu` 的 `run_mixed()`（2 层，c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，固定 `--outer bicgstab`，无 tune）；日志 `Mixed-precision BiCGStab: N fine iterations` 只是 MG 内层日志，不得当作混合精度 BiCGStab 数据 |
 | PyQCU | `two_stage_c128` | c64 MG 阶段 + c128 抛光（`--two-stage` + `PYQCU_MG_COARSE_C64=1`，in-run 构建 c64 粗层，无需 cache），atol 1e-8 |
 | QUDA | `bicg_c64` | BiCGStab，c64，tol 1e-6 |
 | QUDA | `bicg_c128` | BiCGStab，c128，tol 1e-8（默认：均匀 double） |
@@ -153,21 +153,25 @@ PyQCU 侧由 `solve_case.py` 自己创建 `mpirun`；PyQUDA 侧由编排器
   `parameter_contract.mixed_precision_mg=true`）；`bicg_c128_mixed`
   是显式混合精度 BiCGStab（`--sloppy-precision single`）。
 - **PyQCU**：c64 全部均匀单精度；c128 BiCG 默认均匀双精度。
-  **c128 BiCGStab 混合精度有两条不同路径（2026-12-15 区分）**：
-  1. standalone `applyCloverBistabCgQcu` 的 G40 路径
-     （`PYQCU_CLOVER_BISTABCG_MIXED=1`，c64 Krylov + c128 reliable
-     update，见 `lattice_clover_bistabcg.h` 与 `skills/pyqcu-cuda/SKILL.md`），
-     当前原生门槛是**单 rank**（`_mixed_should_run` 要求
-     `single_rank()` 且 `world_size==1`），多 rank 自动回退全 c128；
-     本任务只在 L24 1-rank standalone 档实测。
-  2. **多 rank 混合精度 BiCGStab**：`applyCloverMultigridQcu` 的混合层级
-     路径（`lattice_clover_multigrid.h::run_mixed()`；c128 fine + c64
-     coarse/fine64，`PYQCU_MG_COARSE_C64=1`、`PYQCU_MG_FINE64=1`（L48
-     除外），固定 `--outer bicgstab`），MPI 多 rank 分布式归约/halo 正常；
-     日志 `Mixed-precision BiCGStab: N fine iterations`。`mg_best_c128`
-     在 tune 选中 `bicgstab` 时即走此路径（已用于既有 L32 4-rank、
-     L48 8-rank 数据）；补测配置 `bicg_c128_mixed_mg` 补齐 L24 r2、L32 r2
-     缺失点（§6.5）；L24 r4 作业排队超时取消并标记为暂时放弃。
+  **真正 c128 Clover BiCGStab 混合精度只有 standalone `applyCloverBistabCgQcu` G40 一条路径**
+  （`PYQCU_CLOVER_BISTABCG_MIXED=1`，c64 Krylov + c128 reliable update，
+  见 `lattice_clover_bistabcg.h` 与 `skills/pyqcu-cuda/SKILL.md`）；
+  当前 CUDA 原生门槛是**单 rank**（`_mixed_should_run` 要求
+  `single_rank()` 且 `world_size==1`），多 rank 自动回退 full c128；
+  Kunshan 仅在 L24 1-rank standalone 档实测，其余格点/多 rank 统一标记
+  **实测缺口,待补齐**（不重测、不编造）。
+  **严重测试bug 更正（I31）**：`applyCloverMultigridQcu` 的
+  `run_mixed()`（2 层 Legacy-MG 混合层级，c128 fine + c64 coarse/fine64，
+  BiCGStab 外层；历史误名配置 `bicg_c128_mixed_mg`，现名
+  `mg_mixed_hierarchy`）**不是** Clover BiCGStab 求解器；此前把它当成
+  “多 rank 混合精度 BiCGStab”并写进 28 表与 `bicg_c128` 比较是极端错误。
+  MG 的 `Mixed-precision BiCGStab` 日志只表示 MG 外层使用 BiCGStab，不能
+  作为混合精度 BiCGStab 数据。AC9R 上已实测的多 rank G40 混合 BiCGStab
+  是 **KUPL** 端（`logs/v202612090617.txt` 作业 `75320465`，8³×16 c128、
+  grid [1,1,1,2]、反周期：full 0.514 s/60 it/9.788e-11 vs mixed
+  0.405 s/60 it/9.151e-11；2 rank 与 1 rank 解逐位一致 ≤2.6e-16；仅正确性
+  冒烟）；CUDA 端 AC9R G40 日志（`logs/v20261209060418.txt`）明确只有
+  1 rank，CUDA 多 rank G40 为 **实测缺口,待补齐**。
   `two_stage_c128` 是 c64 阶段 + c128 抛光的另一条混合路线
   （`PYQCU_MG_COARSE_C64=1` 让 in-run 层级按 c64 构建并设置 stage
   层数；不需要 coarse cache）。**`mg_best_c128` 是 PyQCU 的单次求解
@@ -270,7 +274,7 @@ iters` 与 BiCGStab outer 的 `Total iterations` 都解析）。
 | `131307986` | L24 1-rank `mixed_bicg`（solve_case 入口） | COMPLETED：QCU full 0.7155 s；QCU `bicg_c128_mixed`（MG entry）0.7155 s = no-op；QUDA full 1.1131 s；QUDA 混合 0.2821 s |
 | `131309435` | L24 1-rank standalone `applyCloverBistabCgQcu` | COMPLETED：PyQCU full 0.8854 s / 34 it / 1.847e-9；**G40 混合 0.3867 s / 32 c64 it + 0 polish / 5 updates / 5.359e-9 PASS**（2.29×） |
 | `131309968` | L24 4-rank extra + L32 c128 重跑 | COMPLETED：standalone c64 0.1202 s 但严格门 FAIL（6.575e-5）；standalone c128 0.2302 s PASS；two-stage in-run 0.2636 s + stage 0.4425 s PASS；c128 MG 0.8554 s PASS；L32 c128 PyQCU 0.4512 s / QUDA 0.7357 s |
-| `131314131` | L24 best-MG（手选 mu 扫，无 tune） | CANCELLED（用户指出 PyQCU 自带 tune；排队中取消，换 `131314379`） |
+| `131314131` | L24 best-MG（手选 mu 扫，无 tune） | CANCELLED（开发者指出 PyQCU 自带 tune；排队中取消，换 `131314379`） |
 | `131314379` | L24 4-rank 最佳 MG（E20/grid4/nv3 + `--tune-solver`） | CANCELLED（与矩阵 raw_point 格重复；合并进 `131323559`，避免重复排队） |
 | `131323559` | L24 4-rank `[stout]×[point,wall,laplace]` 6 格矩阵 + best-MG tune | **FAILED（00:00:02）**：bash 4.2 下 `set -u` + 空数组 `"${stout_flag[@]}"` 报 unbound variable（首个 raw_point 格即退出）；已改用 `${arr[@]+"${arr[@]}"}` 修复并重提 `131324513` |
 | `131324513` | L24 4-rank 6 格矩阵（修复后） | **FAILED（00:35:14）**：完成 `raw_point`/`raw_wall`/`raw_laplace`/`stout_point` 四格全 32 档（全 PASS，§6.6）与 `stout_wall` 前 6 档；随后 `/public` 50 GB 配额被 L48 core dump 写满（ENOSPC）中断；剩余 `stout_wall[007-008]` 与 `stout_laplace` 由 `131333164` resume |
@@ -572,9 +576,10 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   c128 是 0.7155 s / 25 次（与 standalone 的 34 次是不同外层实现），
   所以“PyQCU 最佳 1-rank c128”仍是 standalone 混合的 0.3867 s。
 - **4-rank**：standalone G40 混合路径仅单 rank（`_mixed_should_run` 要求
-  `world_size==1`），4-rank 自动回退 full c128；但 **CUDA QCU 多 rank
-  混合精度 BiCGStab 走的是 `applyCloverMultigridQcu` 的混合层级
-  `run_mixed()` 路径**（见上、§6.5 补测），并非 G40 standalone。
+  `world_size==1`），4-rank 自动回退 full c128；CUDA 多 rank G40 Clover
+  BiCGStab 混合实测为 **实测缺口,待补齐**。`applyCloverMultigridQcu` 的
+  `run_mixed()`（Legacy-MG 混合层级）不是 Clover BiCGStab 求解器，不能
+  作为多 rank 混合精度 BiCGStab 数据（严重测试bug I31 更正）。
 
 **4-rank 混合/standalone 补测（作业 `131309968`，L24，4 DCU，`--omp-threads 1`，affinity `[[0],[8],[16],[24]]`）：**
 
@@ -598,8 +603,9 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   PASS。按本任务严格门，c64 最佳仍是 `solve_case` 的 `bicg_c64`
   （0.1266 s，2.098e-7）。**不得引用 standalone c64 的 0.1202 s 为
   “更快的最佳配置”**。
-- **4-rank 混合**：PyQCU G40 standalone 混合仅单 rank；多 rank 混合精度
-  BiCGStab 用 `run_mixed()` 混合层级路径（补测见 §6.5）。two-stage
+- **4-rank 混合**：PyQCU CUDA G40 standalone 混合仅单 rank；多 rank CUDA
+  G40 Clover BiCGStab 混合为实测缺口,待补齐；Legacy-MG `run_mixed()` 是
+  不同求解器，不能当作混合精度 BiCGStab 数据（严重测试bug I31）。two-stage
   是另一条 c64 阶段 + c128 抛光路线（冷求解 0.706 s 或摊销后
   0.2636 s）；QUDA 4-rank 最佳是混合 MG 0.1886 s（L24，§6.2.1）。
   单次冷求解口径下 QUDA 仍快；多 RHS 摊销不是本次数据能证明的结论。
@@ -608,16 +614,31 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
   这条负结果只说明该可选冷 cache 路径在 16 GiB 上不可用。
 
 
-**多 rank 混合精度 CUDA QCU BiCGStab 补测（2026-12-15 晚，仅补缺失点，不重复）**
+**Legacy-MG 混合层级 `run_mixed()` 补测（2026-12-15 晚；严重测试bug I31 更正：不是 Clover BiCGStab 求解器）**
 
-补测路径为 `applyCloverMultigridQcu` 的混合层级 BiCGStab（`run_mixed()`：
-c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，
-固定 `--outer bicgstab`，无 tune），配置名 `bicg_c128_mixed_mg`，脚本
-`refer/huzc/run_kunshan_mixed_bicg.sh`；原生日志确认
-`Mixed-precision BiCGStab: N fine iterations`。只实测此前没有多 rank
-混合 BiCGStab 行的 L24 r2 / L32 r2；L24 r4 作业排队超时，取消并标记为
-**暂时放弃**；既有 L32 r4 / L48 r8 `mg_best_c128`（tune 选中 `bicgstab`）
-和 L24 r1 standalone G40 行直接复用，不再重复写入。
+> **严重测试bug 更正（I31）**：本节历史标题曾写“多 rank 混合精度 CUDA QCU
+> BiCGStab 补测”并把 `applyCloverMultigridQcu run_mixed()`（Legacy-MG 混合
+> 层级，c128 fine + c64 coarse/fine64，BiCGStab 外层）当成 QCU 混合精度
+> BiCGStab 数据；这是极端错误。MG 与 Clover BiCGStab 不是同一求解器，
+> 这些数据**不是**混合精度 BiCGStab 结果，不得与 `bicg_c128` 比较，也不得
+> 进入工作簿 28 表。以下仅作为 **Legacy-MG 混合层级** 实测记录保留；原配置
+> 名 `bicg_c128_mixed_mg` 为历史误名，测试代码已改名 `mg_mixed_hierarchy`；
+> 原始报告/目录保留标签用于溯源，不再重测。真正 QCU 混合精度 Clover
+> BiCGStab 只有 standalone G40（CUDA 当前仅单 rank；Kunshan 仅 L24 r1 一档），
+> 其余格点/多 rank 统一标记 **实测缺口,待补齐**。
+
+补测路径为 `applyCloverMultigridQcu` 的 Legacy-MG 混合层级 `run_mixed()`
+（第 2 层 c64 粗/fine64，固定 `--outer bicgstab`，无 tune），历史脚本
+`refer/huzc/run_kunshan_mixed_bicg.sh`（现配置名 `mg_mixed_hierarchy`）；
+原生日志 `Mixed-precision BiCGStab: N fine iterations` 仅指 MG 外层；只实测
+L24 r2 / L32 r2；L24 r4 作业排队超时取消，标记为 **实测缺口,待补齐**
+（原暂时放弃）；既有 L24 r4 raw_wall/raw_laplace、L32 r4 raw_point/raw_wall
+（含独立 best-MG tune 作业 `131325785`）、L48 r8 raw_point 的
+`mg_best_c128`（tune 选中 `bicgstab`，混合层级）是 MG 数据，不与上述行
+重复。工作簿 `28_QCU_MixedPrecision_BiCGStab` **仅保留真正 G40 Clover
+BiCGStab**（Kunshan L24 r1 full/mixed 同实例对照）并列出 5 个 **实测缺口,待补齐**
+（L24 r2/r4、L32 r2/r4、L48 r8）；上述 MG 原始行仍在 10/11/14/15/16/18 表
+并标注为 Legacy-MG（非 BiCGStab）。
 
 | 格点/rank | 作业 | 配置/入口 | solve median (s) | 迭代 | 独立真残差 | setup (s) | 状态 |
 |---|---|---|---:|---:|---:|---:|---|
@@ -628,19 +649,26 @@ c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，
 | L48 r8 grid [2,1,1,4] | 131342259（复用） | `mg_best_c128`，tune=`bicgstab`（coarse-c64 only，无 fine64） | 1.2977 | 24 fine it | 4.421e-09 | 160.05 | PASS（既有） |
 | L24 r1 | 131309435（复用） | standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` | 0.3867 | 32 c64 it + 0 polish | 5.359e-09 | 10.41（镜像 setup） | PASS（既有） |
 
-- 多 rank 混合精度 BiCGStab 的 L24 r2/L32 r2 结果均 PASS，日志每次 timed
-  solve 均出现 `Mixed-precision BiCGStab`；L24 r2 与 L32 r2 的 setup 为 in-run
-  混合层级构建（22.54 s / 50.43 s），solve median 不含 setup。
-- **暂时放弃（不是失败）**：L24 r4 补测先后以单节点 4 DCU（`131442936`）与
-  2 节点 × 2 DCU（`131452765`）提交，均在 DCU 队列 PENDING 超过 2 h 未获调度，
-  收尾时取消并标记为**暂时放弃**（`sacct` 均 `CANCELLED by 31874`，Elapsed
-  `00:00:00`）；未产生数据，不以估计值/旧值冒充。后续可用
+- Legacy-MG 混合层级 `run_mixed()` 的 L24 r2/L32 r2 结果均 PASS（MG 数据，
+  不是 Clover BiCGStab 结果）；L24 r2 与 L32 r2 的 setup 为 in-run MG 构建
+  （22.54 s / 50.43 s），solve median 不含 setup。
+- **实测缺口,待补齐（不重测）**：L24 r4 Legacy-MG 补测先后以单节点 4 DCU
+  （`131442936`）与 2 节点 × 2 DCU（`131452765`）提交，均在 DCU 队列 PENDING
+  超过 2 h 未获调度，收尾时取消并标记为**实测缺口,待补齐**（原暂时放弃；
+  `sacct` 均 `CANCELLED by 31874`，Elapsed `00:00:00`）；未产生数据，不以
+  估计值/旧值冒充；按开发者指示不再重测。后续如恢复补测可用
   `sbatch --nodes=2 --ntasks=4 --ntasks-per-node=2 --gres=dcu:2 --mem=16G
   refer/huzc/run_kunshan_mixed_bicg.sh l24_r4` 重提。
-- 既有行来源：`16_Matrix_L32_r4`（L32 r4 raw_point `mg_best_c128`）、
-  `18_L48_grid214`（L48 `mg_best_c128`）、`11_Extras_NonSummary`
-  （L24 r1 standalone G40）。补测两行写入 `11_Extras_NonSummary` 与
-  `20_SetupBreakdown`；工作簿不复制 L32 r4/L48 r8/L24 r1 的既有行。
+- 既有 MG 行来源：`10_L24_r1_mixed_bicg`（L24 r1 solve_case MG-entry
+  full/mixed no-op，非 standalone BiCGStab）、`11_Extras_NonSummary`（L24 r1
+  standalone G40 full/mixed、L24/L32 r2 MG run_mixed 补测、L32 独立 best-MG
+  tune job c128）、`15_Matrix_L24_r4`（L24 r4 raw_wall/raw_laplace
+  `mg_best_c128` tune=bicgstab）、`16_Matrix_L32_r4`（L32 r4
+  raw_point/raw_wall `mg_best_c128` tune=bicgstab）、`18_L48_grid214`（L48 r8
+  `mg_best_c128` tune=bicgstab）。以上除 L24 r1 standalone G40 外均为
+  Legacy-MG（非 Clover BiCGStab）。工作簿 28 表只展示真正 G40 Clover
+  BiCGStab（Kunshan L24 r1 + 5 个 实测缺口,待补齐 行）；MG 原始行在原表
+  保留并标注 Legacy-MG。
 
 ### 6.6 最佳 MG 配置与 [stout]×[source] 矩阵（2026-12-15 补测）
 
@@ -720,8 +748,9 @@ c128 fine + c64 coarse/fine64，`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，
   double BiCG 0.3134 s 快 2.85×）。公平性注记：QUDA 该档是 double 外层
   + single sloppy Krylov、独立真残差 7.969e-9 仍 <1e-8；PyQCU 4-rank 的
   standalone G40 混合只在单 rank 可用（§6.5）；4-rank 的 CUDA QCU
-  多 rank 混合精度 BiCGStab 走 `run_mixed()` 混合层级路径（补测
-  `bicg_c128_mixed_mg` 见 §6.5），与 QUDA mixed BiCGStab 是不同混合
+  CUDA G40 Clover BiCGStab 混合仅单 rank，多 rank 为实测缺口,待补齐；
+  Legacy-MG `run_mixed()`/`mg_best_c128` 是 MG 求解器（非 BiCGStab，
+  严重测试bug I31 更正），与 QUDA mixed BiCGStab 不是同类
   实现口径；若按两侧都均匀 double，则 L24 是 PyQCU 0.2083 s vs QUDA
   0.3134 s（PyQCU 快 1.50×）或 MG 成对对比 0.8522 s vs 0.1794 s。
 - **MG 成对对比（raw point）**：c64 PyQCU `mg_best` **0.1340 s** 略快于
@@ -1280,8 +1309,9 @@ FAILED 00:13:10）：**
    <1e-8，属合法加速路径）；PyQCU 4-rank 的 standalone G40 混合路径
    不可用（`PYQCU_CLOVER_BISTABCG_MIXED=1` 仅单 rank 生效；1-rank
    实测 PyQCU G40 混合 0.3867 s vs 均匀 0.8854 s，QUDA 混合 0.2821 s，
-   混合对混合 QUDA 1.37×）；**多 rank CUDA QCU 混合精度 BiCGStab**
-   走 `applyCloverMultigridQcu` 混合层级 `run_mixed()`，补测见 §6.5；
+   混合对混合 QUDA 1.37×）；**CUDA 多 rank G40 Clover BiCGStab 混合为
+   实测缺口,待补齐**；Legacy-MG `run_mixed()` 是 MG 求解器（非 BiCGStab，
+   严重测试bug I31），不能当作混合精度 BiCGStab 数据；
    4-rank two-stage in-run 单次冷求解 0.706 s 慢于均匀 c128 0.2204 s。
 2. **最佳 Legacy-MG**（E20/grid 4×4×4×4/nv3/in-run + `pyqcu.tools.tune`；
    c128 用 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，L48 c128 除外）：
@@ -1415,10 +1445,11 @@ FAILED 00:13:10）：**
      为 resume 复用 `—`；resume 重跑的 QUDA 档数值有 ~2–10% 样本波动
      （表中保留最新值与首轮对照）。
    - L24 1-rank c128 均匀/混合结果来自较早作业；4-rank standalone G40
-     混合仅单 rank 不可用，多 rank 混合精度 BiCGStab 走 `run_mixed()`
-     混合层级（补测 L24 r2、L32 r2 已完成；L24 r4 作业 131442936/131452765
-     排队取消，**暂时放弃**；L32 r4/L48 r8 复用既有 `mg_best_c128` 行；
-     见 §6.5）；L48 4-rank PyQCU standalone c128 未测；PyQCU two-stage
+     混合仅单 rank 可用，多 rank CUDA G40 Clover BiCGStab 混合为
+     **实测缺口,待补齐**（不重测、不编造）；L24/L32 r2 等 `run_mixed()` 行
+     是 Legacy-MG 混合层级（非 BiCGStab；严重测试bug I31），已从 28 表移出；
+     AC9R 上多 rank G40 实测为 KUPL 2-rank smoke（job 75320465，非 CUDA）；
+     L48 4-rank PyQCU standalone c128 未测；PyQCU two-stage
      只测 L24 单解冷启动（0.706 s，慢于纯 c128）。
    - `mass=-0.277` 对 `u_0`/stout 极敏感，stout 输入近奇异；raw 与
      stout、point 与 wall/laplace 不可混比；不同位点源迭代数不同。
@@ -1494,14 +1525,14 @@ sbatch refer/huzc/run_kunshan_solution_check.sh
 | `refer/huzc/srun_mpi_wrapper.sh` | batch 内多 rank 的 `srun --mpi=pmix --cpu-bind=cores` 绑定包装器 |
 | `refer/huzc/probe_mixed_precision.sh` | L24 4-rank 混合精度补测（two-stage in-run c64 粗层 + 纯 c128 MG） |
 | `refer/huzc/run_qcu_bistabcg_mixed.sh` | L24 1-rank standalone `applyCloverBistabCgQcu` c128 full vs G40 mixed（`PYQCU_CLOVER_BISTABCG_MIXED=1`） |
-| `refer/huzc/run_kunshan_mixed_bicg.sh` | 补测 multi-rank CUDA QCU 混合精度 BiCGStab（`bicg_c128_mixed_mg`；L24/L32 r2 完成；L24 r4 排队取消标记暂时放弃；不重复既有 L32 r4/L48 r8） |
+| `refer/huzc/run_kunshan_mixed_bicg.sh` | Legacy-MG `run_mixed()` 混合层级补测（历史误名脚本；配置现名 `mg_mixed_hierarchy`，非 Clover BiCGStab；L24/L32 r2 为 MG 数据；L24 r4 实测缺口,待补齐；不进 28 表 BiCGStab 对照） |
 | `refer/huzc/quda_bicg.py` / `qcu_bicg.py` / `qcu_mg.py` | 统一输入/输出契约的独立 MPI 求解脚本（QUDA BiCGStab、PyQCU BiCGStab、PyQCU Legacy-MG）；统一 LIME/数组 gauge + QUDA 布局源场 + 统一 `solution`/`pyqcu.unified_solver.v1` JSON report；QCU 侧含 `quda_gauge_to_pyqcu`/`quda_fermion_to_pyqcu`/`pyqcu_fermion_to_quda` 维度转换 |
 | `refer/huzc/unified_solver_common.py` | 上述三脚本共享的统一 CLI/输入解析、PyQCU↔PyQUDA 维度转换、解/报告原子写出 |
 | `refer/huzc/run_kunshan_l24_extra.sh` | L24 4-rank standalone c64/c128、two-stage in-run、c128 MG（omp1）、L32 c128 重跑 |
 | `refer/huzc/probe_mpi_binding.sh` | 4-rank 绑定/affinity 探针 |
 | `refer/huzc/run_kunshan_best_mg_{l24,l32,l48}.sh` / `run_kunshan_best_mg_l48_grid214.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测；L48 grid214 脚本含 `ONLY_PYCU_MG`/`SKIP_MG_C64`/`USE_FINE64`/`BUILD_BATCH_SIZE*` 开关 |
 | `refer/huzc/run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（1/2/4-rank 覆盖） |
-| `refer/huzc/make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` JSON/TSV 自动生成 28 工作表实测数据工作簿（真实 `.xlsx` + Markdown 镜像；无手填耗时/残差；含解向量比对与自旋基诊断） |
+| `refer/huzc/make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` JSON/TSV 自动生成 29 工作表实测数据工作簿（真实 `.xlsx` + Markdown 镜像；无手填耗时/残差；含解向量比对、自旋基诊断与 QCU 混合精度 BiCGStab 同实例对照派生表） |
 | `refer/huzc/compare_solutions.py` | PyQCU `.h5` 与 QUDA `.npy`/HDF5 canonical 解逐点比较（relative_l2/max/norm/cosine；默认同基无 spin transform） |
 | `refer/huzc/run_kunshan_solution_check.sh` | L24 1-rank raw vs 历史 `--spin-transform V` 诊断（证明当前路径 raw 同基、V 反而失配） |
 | `refer/huzc/run_kunshan_solution_verify.sh` / `_l48.sh` | 解向量级验收作业（core24/core32/r2/matrix raw/stout + L48；启用 `--solution-compare --delete-solutions`；`CELLS`/`QCONFIG`/`DCONFIG` 可定向补跑；L48 需保持 `data/tmp` ≥20 GB 可用） |
@@ -1521,9 +1552,9 @@ sbatch refer/huzc/run_kunshan_solution_check.sh
 | `skills/pyqcu-env-kunshan/` | 昆山环境技能（含构建/陷阱/基线） |
 | `skills/pyqcu-env-kunshan/references/quda-dcu-full-build.md` | 满血 QUDA/DCU 构建树记录：`scidac` 的 `build.sh`/`build_common.sh`/`sub.sh`、CMake 选项（precision 14、MG nvec 6/24/32、Staggered/MILC/QDP、`QUDA_MAX_KERNEL_ARG_SIZE=0`）、3 个 HIP 源码补丁、已安装库指纹/RUNPATH（DTK 25.04.4）与 CMakeCache 26.04 陷阱、double-MG 边界与重建步骤 |
 | `docs/kunshan_pyquda_pyqucu_benchmark.md` | 本任务书/报告 |
-| `docs/kunshan_pyquda_pyqucu_measurements.xlsx` | 真实 Excel 全量实测数据工作簿（28 sheets = 00_README + 27 数据表；逐列表头批注 648 个、说明/注释行、冻结窗格、自动筛选、状态着色、FAIL/best 单元格注释，无手填耗时/残差） |
-| `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` | 同源 Markdown 镜像工作簿（28 sheets：最佳对照、环境/输入/配置、矩阵、ABBA、2-rank、L48、330 tune 候选、setup 分项、冒烟/验证、sacct 台账、事故与源文件索引、解向量直接比对与自旋基诊断） |
-| `refer/huzc/workbook_xlsx.py` | 真实 `.xlsx` 写出模块：title/desc/note 行、648 列表头 Comment、00_README 读数口径/图例/目录、FREEZE/筛选/状态着色；依赖 openpyxl（`pip install --target data/tmp/kunshan-bench/pydeps openpyxl`） |
+| `docs/kunshan_pyquda_pyqucu_measurements.xlsx` | 真实 Excel 全量实测数据工作簿（29 sheets = 00_README + 28 数据表；逐列表头批注 691 个、总批注 864 个、说明/注释行、冻结窗格、自动筛选、状态着色、FAIL/best 单元格注释，无手填耗时/残差；28 表仅真正 G40 Clover BiCGStab 同实例对照 + 5 行 实测缺口,待补齐；严重测试bug I31 更正 MG 混入） |
+| `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md` | 同源 Markdown 镜像工作簿（29 sheets：最佳对照、环境/输入/配置、矩阵、ABBA、2-rank、L48、330 tune 候选、setup 分项、冒烟/验证、sacct 台账、事故与源文件索引、解向量直接比对、自旋基诊断与 QCU 混合精度 BiCGStab 全部实例对照） |
+| `refer/huzc/workbook_xlsx.py` | 真实 `.xlsx` 写出模块：title/desc/note 行、691 列表头 Comment、总批注 864 个、00_README 读数口径/图例/目录、FREEZE/筛选/状态着色；依赖 openpyxl（`pip install --target data/tmp/kunshan-bench/pydeps openpyxl`） |
 | `pyqcu/testing/quda/benchmark_quda_lime_mpi.py` | h5py 惰性导入修复（`.npy` 源可用）；`--solution-output` 增加 `.npy` canonical 解输出（PyQUDA venv 无 h5py）；`--sloppy-precision single` 显式混合精度 c128 BiCGStab；`sample_contract` 只对 c128 MG 强制混合路径 |
 | PyQCU `PYQCU_CLOVER_BISTABCG_MIXED` | 既有 c128 BiCGStab 混合精度开关（未改源码），在编排器中由 `bicg_c128_mixed` 显式启用 |
 | `pyqcu/torch/{dslash,smear,tools}` 六个模块 | Python 3.8 postponed annotations 兼容修复 |

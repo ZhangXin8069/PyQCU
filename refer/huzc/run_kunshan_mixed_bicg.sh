@@ -1,13 +1,12 @@
 #!/bin/bash
-# Supplement: multi-rank CUDA QCU mixed-precision BiCGStab measurements.
-#
-# Uses the supported CUDA QCU mixed-hierarchy BiCGStab path
-# (applyCloverMultigridQcu: c128 fine + c64 coarse/fine64, fixed
-# --outer bicgstab, no tuning; lattice_clover_multigrid.h::run_mixed(),
-# log line "Mixed-precision BiCGStab: N fine iterations").
-# Only missing multi-rank points are measured here; existing L32 r4 and L48
-# r8 mixed-BiCGStab measurements (mg_best_c128, tune winner bicgstab) are
-# reused in the docs/workbook and are NOT rerun.
+# Supplement: multi-rank Legacy-MG mixed-hierarchy measurements
+# (applyCloverMultigridQcu run_mixed(): c128 fine + c64 coarse/fine64, fixed
+# --outer bicgstab, no tuning; log "Mixed-precision BiCGStab: N fine iterations").
+# SEVERE TEST BUG CORRECTION (I31): this is a Legacy-MG solver, NOT the
+# standalone Clover BiCGStab solver (applyCloverBistabCgQcu G40).  The old
+# config name bicg_c128_mixed_mg was a misnomer; use mg_mixed_hierarchy.
+# Historical filename and report directory (mixed_bicg_cuda) are retained for
+# evidence; do not label these results as QCU mixed-precision BiCGStab.
 #
 # PHASE: l24_r4 | r2  (l24_r4 = L24 4-rank raw point; r2 = L24 and L32
 # 2-rank raw point on grid [1,1,1,2])
@@ -49,20 +48,20 @@ run_mixed() {
     local out="$OUT_ROOT/${lat_name}/r${ranks}/mixed_bicg_cuda"
     local src_h5="$OUT_ROOT/source_point_${lat_a// /x}_c128.h5"
     local src_npy="$OUT_ROOT/source_point_${lat_a// /x}_c128.npy"
-    echo "=== mixed CUDA QCU BiCGStab $tag r$ranks -> $out ==="
+    echo "=== MG run_mixed mixed hierarchy (NOT Clover BiCGStab) $tag r$ranks -> $out ==="
     python3 -B "$REPO/refer/huzc/bench_pyqcu_pyquda.py" \
         --pyqcu-python "$PYQCU_PY" --pyquda-python "$PYQUDA_PY" \
         --mpirun "$WRAP" \
         --lime "$lime" --source "$src_h5" --quda-source "$src_npy" \
         --lat $lat_a --mass -0.277 --csw 1.160920226 --t-boundary -1 \
         --ranks "$ranks" --grid-mode t --mode sweep \
-        --qcu-configs bicg_c128_mixed_mg --quda-configs none \
+        --qcu-configs mg_mixed_hierarchy --quda-configs none \
         --qcu-gauge-direct --qcu-source-direct \
         --no-solution-output \
         --warmup 1 --repeat "$repeat" \
-        --notes "supplement: multi-rank CUDA QCU mixed precision BiCGStab (c128 fine + c64 coarse/fine64, fixed outer=bicgstab; no tuning)" \
+        --notes "supplement: multi-rank Legacy-MG run_mixed mixed hierarchy (NOT Clover BiCGStab; c128 fine + c64 coarse/fine64, fixed outer=bicgstab; no tuning)" \
         --out-dir "$out"
-    echo "=== mixed CUDA QCU BiCGStab $tag r$ranks rc=$? ==="
+    echo "=== MG run_mixed mixed hierarchy (NOT Clover BiCGStab) $tag r$ranks rc=$? ==="
 }
 
 if [ "$PHASE" = "l24_r4" ]; then
@@ -74,4 +73,4 @@ else
     echo "unknown phase $PHASE (l24_r4|r2)" >&2
     exit 2
 fi
-echo "=== mixed BiCGStab supplement finished ==="
+echo "=== MG run_mixed mixed-hierarchy supplement finished (NOT Clover BiCGStab) ==="
