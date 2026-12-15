@@ -167,6 +167,10 @@
   本环境验证（无 NVIDIA 设备，仅记录）；满血 QUDA 测试二进制未构建；
   `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` 与
   `cpp/cuda/qcu/src/multigrid.cu` 的并行会话未提交改动未纳入 tag。
+  另：0.1.34 sdist 构建于 05:00，随后并行会话提交的 `7386aed9`
+  （`cpp/cuda/qcu/src/multigrid.cu` dslash1+inverse 融合）进入 tag
+  `stab76`（24641035）但不在已上传 sdist 中；Python 包成员一致，PyPI
+  版本不可覆盖，下一版本发布时对齐；详见 `logs/v2026121606.txt`。
 
 ### 0.5 既有未完成项（延续）
 

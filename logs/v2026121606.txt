@@ -95,6 +95,16 @@
    - `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` 与
      `cpp/cuda/qcu/src/multigrid.cu` 的工作区并行会话未提交改动未暂存、
      未包含在本发布 tag；等待其自行提交。
+   - **sdist 与 tag 的已核对差异（诚实记录）**：`dist/pyqcu-0.1.34.tar.gz`
+     构建于 05:00（`79a79e48` 之后）；其后并行会话在 05:33 提交
+     `7386aed9`（修改 `cpp/cuda/qcu/src/multigrid.cu`，tagged stencil
+     dslash1+Clover inverse 融合）已包含在 tag `stab76` 的 peeled commit
+     `24641035` 中，但**不在已上传的 0.1.34 sdist 中**；sdist 全部
+     `pyqcu/**/*.py` 成员与当前 checkout 一致（`release_check` 0 stale），
+     仅该 C++ 源文件在 sdist 中为 05:00 前版本（`pyqcu/cuda/qcu.pyi`
+     在 git 中是符号链接、sdist 中为解引用内容，不是差异）。PyPI 版本不可
+     覆盖；如需把后续并行性能提交纳入发行包，应在下一版本发布时包含
+     （并在构建前确认工作树无并行会话未提交改动）。
 
 ## 1. 复现/证据
 
