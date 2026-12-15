@@ -3057,6 +3057,7 @@ int launch_multigrid_build_null_vectors(
   void *work = nullptr;
   void *full_rhs = nullptr;
   void *full_solution = nullptr;
+  void *cached_x0 = nullptr;
   const bool singular_basis =
       std::getenv("PYQCU_MG_NV_SINGULAR") != nullptr &&
       std::atoi(std::getenv("PYQCU_MG_NV_SINGULAR")) != 0;
@@ -3080,6 +3081,7 @@ int launch_multigrid_build_null_vectors(
     }
   };
   const auto release_buffers = [&]() noexcept {
+    if (cached_x0 != nullptr) cudaFreeAsync(cached_x0, set->stream);
     if (full_solution != nullptr) cudaFreeAsync(full_solution, set->stream);
     if (full_rhs != nullptr) cudaFreeAsync(full_rhs, set->stream);
     if (blocked_tmp != nullptr) cudaFreeAsync(blocked_tmp, set->stream);
@@ -3102,6 +3104,21 @@ int launch_multigrid_build_null_vectors(
     }
     checkCudaErrors(cudaMallocAsync(&full_rhs, full_bytes, set->stream));
     checkCudaErrors(cudaMallocAsync(&full_solution, full_bytes, set->stream));
+    const bool use_cached_x0 = !a_basis;
+    if (use_cached_x0) {
+      // The inner BiCGStab solver initialises x_o with give_random_vals(seed
+      // 23333) on every solve; the values are identical across all solves of
+      // this builder.  Generate the field once and reuse it through the
+      // solver's init-guess path (bitwise identical x0, no repeated curand).
+      const size_t x0_elems = static_cast<size_t>(set->gridDim.x) *
+                              set->blockDim.x * _LAT_SC_;
+      checkCudaErrors(cudaMallocAsync(
+          &cached_x0, x0_elems * sizeof(LatticeComplex<T>), set->stream));
+      give_random_vals<T><<<set->gridDim, set->blockDim, 0, set->stream>>>(
+          cached_x0, 23333);
+      checkCudaErrors(cudaGetLastError());
+      checkCudaErrors(cudaStreamSynchronize(set->stream));
+    }
     // MG-setup optimization (2026-12-12): the inner S^-1 solves historically
     // shared the outer null-vector gate tolerance.  PYQCU_MG_NV_INNER_ATOL
     // separates them so the coarse space can be built with cheaper inner
@@ -3113,7 +3130,7 @@ int launch_multigrid_build_null_vectors(
           inner_atol_env != nullptr ? std::atof(inner_atol_env)
                                     : static_cast<double>(nv_tol));
     }
-    set->host_params[_MG_USE_INIT_GUESS_] = 0;
+    set->host_params[_MG_USE_INIT_GUESS_] = use_cached_x0 ? 1 : 0;
     status = 0;
     // ---- Block subspace iteration on the odd Schur complement ----
     // Each round solves S x_i = v_i for all E columns and then re-orthonormal-
@@ -3198,6 +3215,9 @@ int launch_multigrid_build_null_vectors(
             checkCudaErrors(cudaMemcpyAsync(
                 static_cast<unsigned char *>(full_rhs) + bytes,
                 column_ptr, bytes, cudaMemcpyDeviceToDevice, set->stream));
+            checkCudaErrors(cudaMemcpyAsync(
+                static_cast<unsigned char *>(full_solution) + bytes,
+                cached_x0, bytes, cudaMemcpyDeviceToDevice, set->stream));
           }
           applyCloverBistabCgQcu(
               reinterpret_cast<long long>(full_solution),
