@@ -1,0 +1,165 @@
+# 任务书 v20261216 — 真正的混合精度 BiCGStab（三端独立求解器）+ RTD 生产实例 + 发布
+
+> 本文件接替 `logs/v20261215.txt` 成为当前唯一任务书；v20261215 及更早日志保留为
+> 历史证据链。执行纪律沿用根 `AGENTS.md`。
+> 来源：开发者 2026-12-16 指示（I31 严重测试 bug 后的整改、RTD 示例整改、发布新版）。
+
+## 0. 当前硬性任务（按优先级）
+
+### 0.1 真正的混合精度 BiCGStab：三端独立于 Multigrid（最高优先级）
+
+**原则（不可再犯）**：`qcu-bistabcg` 与 `qcu-multigrid` 是两个相互独立的求解器。
+混合精度 BiCGStab 必须指 **standalone Clover BiCGStab**（G40 路径），绝不指向
+`LatticeCloverMultigrid::run_mixed()` / Legacy-MG 混合层级。I31 严重测试 bug 的
+纠正记录见 `logs/v2026121602.txt`、提交 `4bb28277`；任何数据/注释/配置/脚本中
+不得再把 MG 混合层级叫作混合精度 BiCGStab。
+
+三端当前实现与本次整改状态：
+
+1. **CUDA（`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`，standalone
+   `applyCloverBistabCgQcu` G40）**
+   - 已有：c128 解/真残差 + c64 Krylov 递推 + reliable update/restart，
+     环境变量 `PYQCU_CLOVER_BISTABCG_MIXED=1`、`..._INTERVAL`、`..._DELTA`、
+     `..._VERBOSE`；此前仅单 rank（`_mixed_should_run()` 拒绝多 rank）。
+   - 本批已实现多 rank：去掉单 rank 门控；`_mixed_dot64` / `_mixed_dot128` 增加
+     `MPI_Allreduce`（complex scalar count=2）；`_mixed_setup` 内存/分配门在
+     多 rank 上做 `MPI_ALLREDUCE(MPI_LAND)` 协商；抽出
+     `_run_distributed_c128()`；`_run()` 对任意 `comm_size` 进入 G40 混合，
+     未收敛时单 rank 走 `_fast_loop`、多 rank 走 `_run_distributed_c128` c128
+     收尾；混合 verbose 仅 rank 0 打印。默认路径（env 未设）行为不变。
+   - 驱动：`pyqcu/testing/simple/qcu_bistabcg.py`、`mpi/qcu_bistabcg.py`、
+     `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 增加 `--mixed-precision`
+     标志（`simple/qcu_bistabcg.py` 报告记录 mixed_precision）。
+   - **待完成**：CUDA/DCU 库重编（当前登录节点 `PYQCU_BUILD_JOBS=2`，
+     `make-dcu.sh build` 进行中，约73%；日志
+     `$CLAUDE_JOB_DIR/tmp/cuda_mixed_build.log`）；编译成功后把库 stage 到
+     `pyqcu/cuda/libqcu.so`（bridge RPATH `$ORIGIN`），在 DCU 上做 2/4-rank
+     多 rank 真混合 G40 正确性/残差验证（小格点 L8 或 L24，作业模板遵守资源
+     上限），与 full c128 比对迭代/真残差/解；必要时修 MPI 路径竞态/同步。
+2. **Torch（`pyqcu/torch/solver/_mixed_bistabcg.py::mixed_bistabcg`）**
+   - 本来就是独立 Clover BiCGStab 真混合实现：c64 sloppy 递推 + c128 解/真残差
+     reliable update/restart，chunk 默认 70；tests
+     `pyqcu/testing/python/test_mixed_bistabcg.py`；已通过 8³×16/16³×32 加速
+     与解/残差验证。本次需核对/更正文档、驱动、API 注释，确保不把 MG 混合层级
+     当成它；`torch_mixed_bistabcg.py` 为该独立求解器的生产 benchmark 驱动。
+3. **KUPL（`cpp/kupl/qcu/src/lattice_solver.cpp::solve_clover_mixed`，standalone
+   `applyCloverBistabCgQcu`）**
+   - 独立真混合 Clover BiCGStab：`KUPL_CLOVER_MIXED=1`（c64 Krylov +
+     c128 解/可靠残差；`KUPL_CLOVER_MIXED_DELTA` 默认 0.1），c64 镜像
+     `LatticeSet<float>` 复用 MPI halo/归约；2-rank 冒烟（作业 75320465）
+     PASS；L24 单 rank 31.795 s vs 42.080 s（1.32×）。驱动
+     `pyqcu/testing/simple/benchmark_kupl_lime_mpi.py --mixed-precision` /
+     `mpi/kupl_bistabcg.py --mixed-precision`。
+   - 本次核对/更正：确保 `mixed_cross_check.py` 在 Torch `reliable` 模式下
+     对照的是 KUPL 真混合 BiCGStab（`KUPL_CLOVER_MIXED=1` subprocess）而不是
+     `kupl_two_stage.py`；已加 `--kupl-solver {auto,reliable,two-stage}`、
+     `--kupl-threads`。4³×8×c128 冒烟 PASS（Torch 60 it / KUPL 33 it，解相对差
+     5.545e-6，独立残差 8.395e-7 / 2.220e-8，判定 PASS；2026-12-16 登录节点）。
+   - 还需：核对 CUDA/Torch/KUPL 三端文档、技能、注释、驱动命名与示例全部
+     明确区分 standalone mixed BiCGStab vs Legacy-MG mixed hierarchy；三端
+     各自构建/测试记录写入日志/skills。
+
+### 0.2 满血 QUDA（AC9R，参考 `skills/pyqcu-env-kunshan`，对比 stab75）
+
+- 源码 `~/quda-build/quda-src-full`（af7e15080 + 3 Kunshan 补丁），构建脚本
+  `~/quda-build/build-quda-full.sh`，配置对齐 Kunshan 满血（HIP gfx906/DTK
+  25.04.2、`QUDA_MAX_KERNEL_ARG_SIZE=0`、precision14、Wilson/Clover/
+  Staggered/Laplace/Covdev ON、DomainWall/Twisted OFF、nvec `6,24,32`、
+  MRHS16/MAX_MULTI_RHS16/MAX_MULTI_BLAS_N4、MILC/QDP ON、Eigen3.4.0、
+  native FFT/LAPACK、tests ON、无 `GPU_MULTIGRID_DOUBLE`）。
+- 2026-12-16 02:26 起登录节点 `-j2` 构建（首轮 `-j8` 因个人 cgroup 4GB OOM
+  kill）；03:46 到 63%（约 220/344 `.cu.o`）时**为释放资源给 CUDA 真混合
+  BiCGStab 重建而暂停**（kill 了构建进程；已完成的 `.o` 保留）。
+- **待完成**：CUDA 重建/验证完成后重启 `~/quda-build/build-quda-full.sh`
+  （从现有 build 目录续编）→ install；校验 `libquda.so` 指纹/字符串/配置；
+  运行 `~/quda-build/build-pyquda-ext-full.sh` 重建 PyQUDA 扩展至独立
+  `~/quda-build/pyquda-full-site`；用 `$CLAUDE_JOB_DIR/tmp/quda-full/smoke_full_quda.sbatch`
+  / `bench4_full_quda.sbatch`（L24 raw LIME point 源输入已生成）在 DCU 上做
+  1/4-rank 冒烟并与 stab75 Kunshan 实测值对照；记录日志/文档/skills。
+  （旧 QUDA 测试数据失真，不得作参考；`~/data` LIME sha `a49773fa…` 与
+  Kunshan 输入一致。）
+
+### 0.3 ReadTheDocs 示例代码整改（开发者 2026-12-16 指示）
+
+**用户明确批评**：RTD 文档中的实例代码与要求完全相违——要的是**成熟生产脚本中的
+直接调用实例**，不是 **CLI 输入参数的测试模式**；实例代码必须直观且高效，不要
+弯弯绕绕。
+
+- 当前问题：`docs/en/{quickstart,usage,solvers,mixed_precision,true_mg}.md` 与
+  `docs/zh/...` 大量以 `python production.py --kernel ... --lat ... --tol ...`
+  的 CLI/argparse 测试式流程为主，且 `guide/production.py` 是自写长脚本（含
+  `argparse`、自建 `_auto_grid` 等），不是对成熟生产脚本的直接调用；部分
+  Python 示例含未定义占位符（如 `local_lattice`、`full_gauge`）。
+- **要求**：
+  1. RTD 的 Python 示例以**直接调用 PyQCU 成熟生产 API/脚本**为主，简洁、
+     自包含、高效；展示直接 import 调用（如 `pyqcu.solver.Krylov` /
+     `Multigrid` / `pyqcu.torch.solver.mixed_bistabcg` / native
+     `CudaLinearOperator` / `KuplLinearOperator` / 生产 solve 接口），不靠大段
+     CLI 参数解析和 `--flag` 测试模式撑示例；如保留 CLI 作为补充，不得作为
+     唯一/主路径。
+  2. 覆盖 en 与 zh 两套 RTD 页面及 `docs/en/guide/*.py`、`docs/zh/guide/*.py`
+     示例文件、README/docs 相关引用；保证 Sphinx 文档构建、docs 示例测试与
+     `skills/pyqcu-docs/scripts/audit-docs-skills.py` 通过。
+  3. 同步补充真混合精度 BiCGStab（三端独立求解器）与 MG 混合层级区别的
+     RTD 文档，避免再次混淆（I31）。
+  4. 检查并更新所有相关文档/日志/代码注释/skills。
+
+### 0.4 发布新版 PyQCU（所有任务完成后）
+
+- 开发者明确要求：所有任务完成后，更新所有相关文档/日志/skills/代码注释，
+  再 **push～tag 并发布新版 PyQCU**（原 F6“H5 发布须用户显式确认”已由本次
+  指示解除；按 tag/PyPI 技能执行：版本号、setup/pyproject、README、sdist/
+  wheel、twine、双远端/Gitee 镜像、PyPI token 仅从
+  `PYPI_ZHANGXIN8069_API_KEY` 读取，不提交密钥；tag 独立编号+子版本规则）。
+- RTD 文档需随 release 更新（en/zh 构建检查）。
+
+### 0.5 既有未完成项（延续）
+
+- **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证（本环境无
+  NVIDIA；只能记录/保留，不伪造设备结果）。
+- **F6** 已由 0.4 的发布指示激活为当前发布任务，不再等待确认。
+
+## 1. 执行纪律（硬性，摘自 AGENTS.md）
+
+- 调度资源：同时存在作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
+  `--time ≤02:00:00`；提交前 `squeue -u $USER`，结束 `scancel` 残留并确认空；
+  所有作业脚本 `ulimit -c 0`；登录节点只做限线程短命令/有节制编译（当前个人
+  cgroup 2 CPU/4 GB；编译用 `-j2` 并注意内存）；报告作业数/核数/Elapsed。
+- 环境前置：涉及 DCU/QUDA/MPI 先读对应 `skills/pyqcu-env-*`（AC9R 用
+  `pyqcu-env-ac9r`，Kunshan 参考 `pyqcu-env-kunshan`）；编译/建 venv 在登录
+  节点，设备计算才提交作业；DCU 一卡一 rank；batch 多 rank 用
+  `refer/huzc/srun_mpi_wrapper.sh`。
+- 测试/对照：跨后端正确性优先 `python -m pyqcu.test`；禁止在
+  `pyqcu/testing` 新增正式用例；性能/源/gauge 身份记录完整；消息提交前
+  form audit+large-file 闸门+docs audit；不 `git add -A/.`；不 force push；
+  commit 末尾 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
+- 监视器硬性：不得自行停止；到期立即续期；本次按开发者指示把监控器任务书
+  更新为 `logs/v20261216.txt`。
+- 磁盘：`/work` 配额 499G（之前清理过期 l32 基准后余约53G；继续注意清理
+  过期临时文件；不要删并行会话/未提交数据）。
+
+## 2. 当前状态/续接入口
+
+- HEAD：以 `git log -1` 为准；最近本会话相关：
+  - `ddcfe77a` A6b 闭合（block-subspace/1 默认，L24/L32 cache/生产行 PASS）；
+  - `86e1b304` 合并 origin/main `4bb28277`（I31 严重测试 bug 纠正）；
+  - `4edaeca3` 任务书记录满血 QUDA 状态；
+  - 工作区（本次 0.1 修改）：`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`
+    （CUDA G40 多 rank）、`pyqcu/testing/simple/qcu_bistabcg.py`、
+    `mpi/qcu_bistabcg.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`、
+    `pyqcu/testing/simple/mixed_cross_check.py`；并行会话另有文件改动，绝不
+     stage/revert 未提交的并行文件。
+- 正在运行/暂停的后台任务：
+  - CUDA/DCU 库重编（`make-dcu.sh build`，`PYQCU_BUILD_JOBS=2`，日志
+    `$CLAUDE_JOB_DIR/tmp/cuda_mixed_build.log`）——等待完成后测试；
+  - 满血 QUDA 构建已暂停在 63%，待 CUDA 重建后重启。
+- 最近验证：Torch/KUPL 真混合 BiCGStab cross-check PASS（4³×8×c128，见 §0.1）；
+  A6b 测试与 full quick gate见 `logs/v202612160245.txt`。
+- 下一步顺序：完成 CUDA 多 rank G40 编译/DCU 验证 → 重启并完成满血 QUDA
+  校验/对照 → 三端文档/技能/注释/skills 同步 → RTD en/zh 示例整改与构建/
+  审计 → 全量测试/quick gate → 更新任务书/日志 → push～tag + 发布新版 PyQCU
+  → 更新监控器任务书（logs/v20261216.txt）。
+- 关键日志（历史）：`logs/v20261215.txt`、`logs/v202612160245.txt`、
+  `logs/v202612160045.txt`、`logs/v202612160003.txt`、`logs/v20261209060418.txt`
+  （CUDA G40）、`logs/v202612090617.txt`（KUPL G40 + 2-rank）、
+  `logs/v2026121602.txt`（I31 更正）。
