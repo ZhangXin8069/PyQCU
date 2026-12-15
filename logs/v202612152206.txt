@@ -308,3 +308,15 @@
 - 正式门：`test_mg_transition.py` **5 passed**（75868874，1×4 CPU/1 DCU，
   Elapsed 00:00:18，10.54 s）；`python -m pyqcu.test --quick` **30/30 PASS**、
   0 skip/fail/error、192.85 s（75868869，1×4 CPU/1 DCU，Elapsed 00:03:18）。
+
+## 16. 未采用：contract 归约共享内存双缓冲（2026-12-16 00:3x）
+
+- 将 contract 的 per-out 归约 scratch 双缓冲，省去每 out 一次
+  `__syncthreads`（shared +e*kRunChunk）。L8 四数据集逐位相同
+  （75869576，1×4 CPU，Elapsed 00:00:17）；L32（75869577，4×4 CPU/4 DCU，
+  Elapsed 00:02:17，库 `f26ad3ce…`）PASS 128 it / 6.148e-10 / 8.957 s，
+  contract 1.400→1.370–1.373 s（仅 −2%），stencil_seconds 4.756→4.731 s。
+- **未采用原因**：c128 E20（L24 生产配置）下 shared 从 30,720 B 增至
+  33,792 B，2 blocks/SM = 67.6 KB 超过 64 KB 可能降为 1 block/SM，
+  存在 L24 回退风险；收益仅 0.03 s，不值得复杂性/风险。源码与库已回退
+  至 contract-unroll 基线 `59ea4e8c…`。

@@ -212,6 +212,8 @@
 > （75868694，库 `59ea4e8c…`）PASS 126 it / 6.143e-10 / 8.793 s，
 > **contract 2.122–2.128→1.400 s（−34%）**、stencil_seconds 5.483→
 > 4.756 s、total_seconds **21.151 s（累计 −30.6%）**。
+> 未采用：contract 归约双缓冲（75869576/75869577）contract 1.400→1.37 s
+> 但 L24 E20 shared 或降占用，收益仅 0.03 s，已回退（§16）。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
