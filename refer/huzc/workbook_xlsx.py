@@ -239,7 +239,7 @@ SHEET_EXTRA_NOTES: dict[str, str] = {
     "08_L32_Sweep_r4": "每行一个实测 run；[007] srun timeout stub 标为 FAIL，保留作为证据。",
     "09_L32_c128_rerun": "L32 r4 c128 BiCGStab 重跑；每行一个实测 run。",
     "10_L24_r1_mixed_bicg": "L24 r1 solve_case MG 入口 full/mixed 对照；QCU mixed env no-op 已记录。",
-    "11_Extras_NonSummary": "不在 summary 中的实测报告（standalone、two-stage、同质 c128 MG、L32 独立 best-MG tune）。",
+    "11_Extras_NonSummary": "不在原始 summary 中的实测报告（standalone、two-stage、同质 c128 MG、L32 独立 best-MG tune），以及补测的 multi-rank CUDA QCU mixed precision BiCGStab（L24 r2、L32 r2；c128 fine + c64 coarse/fine64，固定 outer=bicgstab；L24 r4 补测暂时放弃未执行）。",
     "12_ABBA_L24_r4": "L24 4-rank ABBA 8 run × 2 precision；每行一个 run。",
     "13_ABBA_L32_r4": "L32 4-rank ABBA 8 run × 2 precision；每行一个 run。",
     "14_2rank_Best": "2-rank 最佳配置 L24/L32；每行一个 run；srun 逐 task 绑定。",

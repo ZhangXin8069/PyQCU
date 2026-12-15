@@ -34,7 +34,10 @@ template <typename T> struct LatticeCloverBistabCg {
   int if_input, if_test;
 
   // -------------------------------------------------------------------------
-  // G40 true mixed precision (opt-in, c128 solves only, single rank).
+  // G40 true mixed precision (opt-in, c128 solves only, single-rank standalone
+  // path).  Multi-rank CUDA QCU mixed-precision BiCGStab uses the mixed
+  // hierarchy path in lattice_clover_multigrid.h::run_mixed() (c128 fine +
+  // c64 coarse, fixed outer bicgstab; log "Mixed-precision BiCGStab").
   //
   // The Krylov recursion (r/p/v/s/t and their scalars) runs in c64 on a
   // dedicated LatticeSet<float> mirror of the gauge/Clover operator, while the
@@ -106,7 +109,9 @@ template <typename T> struct LatticeCloverBistabCg {
     // The random-RHS self test (if_input == 0) keeps the reference path.
     if (if_input != 1) return false;
     // The c64 mirror builds a second LatticeSet and relies on the single-rank
-    // main-stream ordering; multi-rank mixed is left to the full c128 path.
+    // main-stream ordering; multi-rank calls fall back to the full c128 path.
+    // (Multi-rank mixed CUDA QCU BiCGStab is implemented separately in
+    // lattice_clover_multigrid.h::run_mixed() via the c64 coarse hierarchy.)
     if (!wilson_dslash.single_rank()) return false;
     int world_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &world_size);

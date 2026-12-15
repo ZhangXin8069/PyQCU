@@ -197,6 +197,32 @@ QCU_CONFIGS: dict[str, dict[str, Any]] = {
             "--tune-solver", "--tune-budget", "600", "--tune-repeat", "1",
         ],
     },
+    # Multi-rank CUDA QCU mixed-precision BiCGStab (applyCloverMultigridQcu
+    # mixed hierarchy path: c128 fine + c64 coarse/fine64, outer bicgstab).
+    # Unlike the standalone G40 applyCloverBistabCgQcu mixed path (guarded to
+    # one rank), lattice_clover_multigrid.h::run_mixed() runs distributed
+    # BiCGStab with MPI reductions/halos; measured with fixed outer=bicgstab
+    # (no tuning) targeted at L24 r4/r2 and L32 r2; L24 r2/L32 r2 completed,
+    # L24 r4 abandoned after DCU queue timeout.  Existing L32 r4 / L48 r8
+    # mixed-BiCGStab rows (mg_best_c128 with tune winner bicgstab) are reused
+    # rather than duplicated.
+    "bicg_c128_mixed_mg": {
+        "dtype": "c128",
+        "tol": 1.0e-8,
+        "omp_threads": 4,
+        "env": {
+            "PYQCU_MG_COARSE_C64": "1",
+            "PYQCU_MG_FINE64": "1",
+        },
+        "extra": [
+            "--levels", "2", "--outer", "bicgstab", "--smoother", "mr",
+            "--mu-pre", "0", "--mu-post", "20",
+            "--dof", "12", "20", "--mg-grid", "4", "4", "4", "4",
+            "--nv-iters", "3",
+            "--coarse-max-iter", "8", "--coarse-tol-factor", "1e9",
+            "--restart", "5",
+        ],
+    },
     # Two-stage c128: the c64 MG stage + c128 polish.  PYQCU_MG_COARSE_C64=1
     # makes the worker's in-run hierarchy (no --coarse-cache) complex64 and
     # sets the stage runtime's _MG_NUM_LEVEL_; without it the stage stays at

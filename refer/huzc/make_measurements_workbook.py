@@ -379,6 +379,27 @@ for lat in ("L24", "L32"):
             experiment=f"{lat} r4 matrix {cell}",
             cell=cell, smearing=smearing, source_kind=source_kind, note=""))
 
+# Supplement (2026-12-15): multi-rank CUDA QCU mixed-precision BiCGStab
+# measurements added only for missing points (L24 r4 raw point, L24/L32 r2
+# raw point).  Existing L32 r4 and L48 r8 mixed-BiCGStab rows are already in
+# 11_Extras_NonSummary / 16_Matrix_L32_r4 / 18_L48_grid214 and are not repeated.
+for _spec in [
+    dict(sheet="11_Extras_NonSummary", path="L24/r4/mixed_bicg_cuda/summary.json",
+         experiment="L24 r4 mixed precision CUDA QCU BiCGStab",
+         smearing="raw", source_kind="point",
+         note="supplement: multi-rank CUDA QCU mixed precision BiCGStab (c128 fine + c64 coarse/fine64, fixed outer=bicgstab; applyCloverMultigridQcu run_mixed)"),
+    dict(sheet="11_Extras_NonSummary", path="L24/r2/mixed_bicg_cuda/summary.json",
+         experiment="L24 r2 mixed precision CUDA QCU BiCGStab",
+         smearing="raw", source_kind="point",
+         note="supplement: 2-rank grid [1,1,1,2] multi-rank CUDA QCU mixed precision BiCGStab (fixed outer=bicgstab)"),
+    dict(sheet="11_Extras_NonSummary", path="L32/r2/mixed_bicg_cuda/summary.json",
+         experiment="L32 r2 mixed precision CUDA QCU BiCGStab",
+         smearing="raw", source_kind="point",
+         note="supplement: 2-rank grid [1,1,1,2] multi-rank CUDA QCU mixed precision BiCGStab (fixed outer=bicgstab)"),
+]:
+    if (BENCH / _spec["path"]).is_file():
+        SUMMARY_SPECS.append(_spec)
+
 
 def get_summary(path_rel: str) -> Any:
     if path_rel not in SUMMARY_CACHE:
@@ -1241,6 +1262,7 @@ QCU_DESC = {
     "standalone_bicg_c64": "standalone applyCloverBistabCgQcu entry (benchmark_qcu_lime_mpi.py); no MG; 4-rank c64 strict gate FAIL (6.575e-5)",
     "standalone_bicg_c128": "standalone applyCloverBistabCgQcu uniform c128 entry",
     "bicg_c128_mixed": "G40 mixed precision c128 BiCGStab via standalone entry only: c64 Krylov + c128 reliable truth-residual updates/polish; single rank only",
+    "bicg_c128_mixed_mg": "multi-rank CUDA QCU mixed precision BiCGStab via applyCloverMultigridQcu run_mixed(): c128 fine + c64 coarse/fine64 mixed hierarchy, fixed outer=bicgstab (supplement; c64 coarse path supports MPI multi-rank)",
     "mg_best_c64": "production best Legacy-MG E20/grid4/nv3/in-run + pyqcu.tools.tune (11 candidates); OMP=4; L48 used --build-batch-size 4",
     "mg_best_c128": "production best Legacy-MG c128: c64 coarse + fine64 mixed (PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1) + tune; L48 grid214 ran coarse-c64 only (no PYQCU_MG_FINE64) with --build-batch-size 2",
 }
@@ -1308,7 +1330,7 @@ INCIDENT_ROWS = [
     dict(id="I08", area="bash", symptom="run_kunshan_matrix.sh exited in 2 s with unbound variable", evidence="job 131323559", root_cause="bash 4.2 set -u + empty array expansion \"${stout_flag[@]}\"", fix="use ${arr[@]+\"${arr[@]}\"} / local -a extra=() guards", status="resolved"),
     dict(id="I09", area="two-stage", symptom="solve_case --two-stage rejected with _MG_NUM_LEVEL_=0", evidence="job 131306996", root_cause="in-run two-stage requires PYQCU_MG_COARSE_C64=1 to build c64 hierarchy and set stage _MG_NUM_LEVEL_; this is not a missing cache", fix="export PYQCU_MG_COARSE_C64=1 in two_stage_c128 config; in-run path works (job 131309968)", status="resolved"),
     dict(id="I10", area="cold cache", symptom="cold build_full_mg_cache.py OOMed at 16 GiB L24 4-rank", evidence="job 131306996", root_cause="cold cache builder memory footprint exceeds 16 GiB node/DCU allocation", fix="use in-run MG setup path; cold cache not required for production comparison", status="mitigated"),
-    dict(id="I11", area="mixed precision", symptom="QCU bicg_c128_mixed 0.7155 s equal to full via solve_case", evidence="job 131307986; L24/r1/mixed-bicg/summary.json", root_cause="PYQCU_CLOVER_BISTABCG_MIXED is read only by standalone applyCloverBistabCgQcu, not by applyCloverMultigridQcu run_bicgstab_l (solve_case MG entry); env is a no-op there", fix="added standalone entry benchmark_qcu_lime_mpi.py and standalone_bicg_c128_mixed arm; job 131309435 measured G40 mixed 0.3867 s (32 c64 it + 0 polish, 5 updates, 5.359e-9); G40 still single-rank only", status="resolved"),
+    dict(id="I11", area="mixed precision", symptom="QCU bicg_c128_mixed 0.7155 s equal to full via solve_case", evidence="job 131307986; L24/r1/mixed-bicg/summary.json", root_cause="PYQCU_CLOVER_BISTABCG_MIXED is read only by standalone applyCloverBistabCgQcu, not by applyCloverMultigridQcu run_bicgstab_l (levels=1 solve_case entry); env is a no-op there", fix="added standalone entry benchmark_qcu_lime_mpi.py and standalone_bicg_c128_mixed arm; job 131309435 measured G40 mixed 0.3867 s (32 c64 it + 0 polish, 5 updates, 5.359e-9). G40 standalone remains single-rank only; separately, CUDA QCU multi-rank mixed precision BiCGStab uses applyCloverMultigridQcu run_mixed() (c128 fine + c64 coarse, fixed outer bicgstab), supplemented as bicg_c128_mixed_mg for missing L24 r2 and L32 r2 points (L24 r4 cancelled/pending timeout and marked 暂时放弃; L32 r4/L48 r8 reuse mg_best_c128 tune=bicgstab; no duplicates)", status="resolved"),
     dict(id="I12", area="strict gate", symptom="standalone c64 report status PASS but independent residual 6.575e-5", evidence="job 131309968; L24/r4/extra/standalone_c64.json", root_cause="report residual_acceptance was relaxed to 0.000244140625 (dtype floor) while task strict gate is <=1.05*1e-6", fix="orchestrator gate requires independent true_residual <= 1.05*tol; row is marked gate_pass=FAIL and excluded from passing benchmark arms", status="documented"),
     dict(id="I13", area="source generation", symptom="L24/L32 laplace-eigen source generation rejected by unitarity threshold", evidence="job 131316072", root_cause="10-step stout unitarity 5.99e-10 / 4.61e-10 exceeded script's 1e-10 threshold (1-step stout ~5e-13)", fix="relaxed threshold to 1e-7 and reran job 131321131; L24 converged (lambda 0.07657117, Ritz 9.96e-7); L32 partial converged=false (lambda 0.07155152, Ritz 1.61e-4 vs reference 0.071553985/8.45e-4)", status="mitigated"),
     dict(id="I14", area="MG geometry", symptom="L48 grid [1,1,1,8] in-run MG crashed with KERNEL VMFault in multigrid_local_orthogonalize_cgs2", evidence="job 131330190; task book §6.6", root_cause="local_t=12 -> fine_odd_t=6 is not divisible by mg_grid_t=4; floor coarse_t=1 and out-of-bounds kernel writes; produced 8 cores ~21.7 GB", fix="added fail-closed geometry guards in build_in_run_mg_assets / _build_cuda_null_vectors / _build_kupl_null_vectors; use grid [2,1,1,4] giving rank local [24,48,48,24], local odd [24,48,48,12], coarse [6,12,12,3]", status="resolved"),
@@ -1326,7 +1348,8 @@ INCIDENT_ROWS = [
     dict(id="I26", area="tune cache", symptom="L48 8-rank solution verification job 131410501 hung at run 005 qcu mg_best_c64 with FileNotFoundError tune.json.tmp.<pid>", evidence="job 131410501; L48/r8_grid214/solution_verify/005-r8-qcu-mg_best_c64/stderr.txt", root_cause="TuneCache.save used temp file name ...tmp.<pid>; across 2 nodes ranks can share PID and collide on os.replace; old job partial data remains under solution_verify/ root", fix="use tempfile.mkstemp unique temp file in TuneCache.save; resubmitted split L48 verification job 131414833 (bicg/mg groups)", status="resolved"),
     dict(id="I27", area="solution basis", symptom="historical pyqcu-testing-pyquda notes claimed QUDA/PyQCU spin basis differ and require V", evidence="2026-12-15 L24 r1 direct comparison compare_c64_raw.json / compare_c128_raw.json; compare_c64_V.json", root_cause="old notes came from a historical PyQUDA/PyQCU comparison path/version; current benchmark_quda_lime_mpi.py (PyQUDA 0.10.51/pyquda_utils + QUDA 1.1.0) canonical output matches PyQCU basis", fix="do not pass --spin-transform V on current path; compare_solutions.py direct compare; skill pyqcu-testing-pyquda updated with 2026-12-15 correction; V diagnostic only", status="resolved"),
     dict(id="I28", area="disk quota", symptom="L48 r8 solution verification job 131414833 FAILED at run004; /public user quota reached 99% (~0.96 GB free)", evidence="jobs 131414833 / 131420859; data/tmp/kunshan-bench/L48/r8_grid214/solution_verify", root_cause="L48 canonical solution is ~1-2 GB per arm; old performance solution.h5 files and partial L48 solution files filled the 50 GB user quota; run004 could not write its 2 GB solution.npy", fix="migrated 17.4 GB old/partial solution files to ~/tmp/kunshan-migrated-20261215 (MANIFEST.txt; moved not deleted); moved failed partial L48 outputs out of active dir; resubmitted split L48 job 131420859 with >=19 GB free", status="resolved"),
-    dict(id="I29", area="tune cache concurrent rename", symptom="L48 split verification job 131420859: bicg group completed 3/3 PASS, but mg run001 qcu mg_best_c64 crashed at TuneCache.save with FileExistsError/FileNotFoundError on os.replace(tune.json.tmp.*, tune.json); job hung until cancelled", evidence="job 131420859; L48/r8_grid214/solution_verify/mg/001-r8-qcu-mg_best_c64/stderr.txt (3 rank tracebacks); migrated to ~/tmp/kunshan-migrated-20261215/L48/r8_grid214/failed_131420859_mg/", root_cause="all 8 MPI ranks call TuneCache.save concurrently onto the same shared tune.json on ParaStor; unique mkstemp temp names alone do not prevent concurrent os.replace races on that filesystem", fix="worker creates TuneCache(save_enabled=(rank==0)); TuneCache.save gates non-writers and retries os.replace with direct-write fallback; cancelled hung job, archived failed mg dir, resubmitted L48_GROUPS=mg job 131429478 (bicg summary kept)", status="resolved")
+    dict(id="I29", area="tune cache concurrent rename", symptom="L48 split verification job 131420859: bicg group completed 3/3 PASS, but mg run001 qcu mg_best_c64 crashed at TuneCache.save with FileExistsError/FileNotFoundError on os.replace(tune.json.tmp.*, tune.json); job hung until cancelled", evidence="job 131420859; L48/r8_grid214/solution_verify/mg/001-r8-qcu-mg_best_c64/stderr.txt (3 rank tracebacks); migrated to ~/tmp/kunshan-migrated-20261215/L48/r8_grid214/failed_131420859_mg/", root_cause="all 8 MPI ranks call TuneCache.save concurrently onto the same shared tune.json on ParaStor; unique mkstemp temp names alone do not prevent concurrent os.replace races on that filesystem", fix="worker creates TuneCache(save_enabled=(rank==0)); TuneCache.save gates non-writers and retries os.replace with direct-write fallback; cancelled hung job, archived failed mg dir, resubmitted L48_GROUPS=mg job 131429478 (bicg summary kept)", status="resolved"),
+    dict(id="I30", area="supplement measurement", symptom="L24 r4 mixed-precision CUDA QCU BiCGStab supplement jobs 131442936 and 131452765 stayed PENDING in the DCU queue >2 h and were cancelled", evidence="sacct 131442936 (1 node/4 DCU/30m, CANCELLED 00:00:00); 131452765 (2 nodes x 2 DCU/30m, CANCELLED 00:00:00); L24/r2 and L32/r2 summaries completed in job 131442938", root_cause="cluster kshdnormal DCU queue scheduling delay (no 4-DCU single-node / 2-node slot allocated in the wrap-up window); measurement not executed rather than solver failure", fix="cancelled queued jobs and marked L24 r4 supplement as 暂时放弃; retained completed L24 r2/L32 r2 supplement and reused existing L32 r4/L48 r8 mixed-BiCGStab rows without duplication; future rerun can use run_kunshan_mixed_bicg.sh l24_r4", status="暂时放弃")
 ]
 
 
@@ -1349,6 +1372,9 @@ JOB_PURPOSE = {
     "131420859": ("L48 r8 grid214 解向量验收（bicg/mg 分组，重提）", "CANCELLED；bicg 组 3/3 PASS 完成，mg run001 触发 tune save 并发 race；修复后以 131429478 只重提 mg 组"),
     "131421643": ("L24 stout_laplace c128 定向补跑（补齐 QUDA MG c128 臂）", "完成；2/2 对比 PASS（2.707e-8–4.918e-8，best 对 qcu bicg_c128 vs quda mg_n6_post8_c128 PASS）"),
     "131429478": ("L48 r8 grid214 解向量验收（仅 mg 组，重提）", "完成；mg 组 2/2 对比 PASS（c64 5.123e-7，c128 1.761e-8；best 对 PASS）"),
+    "131442936": ("L24 r4 混合精度 CUDA QCU BiCGStab 补测（单节点 4 DCU）", "CANCELLED（排队取消，标记为暂时放弃）"),
+    "131442938": ("L24/L32 r2 混合精度 CUDA QCU BiCGStab 补测（2 DCU）", "完成；L24 r2 0.6948 s/26 fine it/3.801e-9、L32 r2 1.3594 s/24 fine it/4.055e-9，均 PASS"),
+    "131452765": ("L24 r4 混合精度 CUDA QCU BiCGStab 补测（2 节点 × 2 DCU 重提）", "CANCELLED（排队取消，标记为暂时放弃）"),
     "131415938": ("L32 r4 raw_laplace 单格解向量验收", "完成；8/8 对比 PASS（c64 2.32e-7–8.57e-7，c128 9.71e-10–8.69e-9）"),
     "131284860": ("早期 PyQUDA 环境冒烟（job_name=pyquda_smoke；不在本次对照表）", "预研"),
     "131285572": ("早期 PyQUDA tune（job_name=pyquda_tune；不在本次对照表）", "预研"),
@@ -1674,7 +1700,7 @@ SHEET_ORDER = [
     ("08_L32_Sweep_r4", "L32 r4 sweep 全部 8 档（job 131305986；[007] srun timeout stub FAIL）", RUN_COLS, SHEETS["08_L32_Sweep_r4"]),
     ("09_L32_c128_rerun", "L32 r4 c128 BiCGStab 重跑（job 131309968）", RUN_COLS, SHEETS["09_L32_c128_rerun"]),
     ("10_L24_r1_mixed_bicg", "L24 r1 solve_case MG 入口 full/mixed 4 档（job 131307986；QCU mixed env no-op）", RUN_COLS, SHEETS["10_L24_r1_mixed_bicg"]),
-    ("11_Extras_NonSummary", "不在 summary 中的实测报告：standalone、two-stage、同质 c128 MG、L32 独立 best-MG tune 作业", RUN_COLS, SHEETS["11_Extras_NonSummary"]),
+    ("11_Extras_NonSummary", "不在原始 summary 中的实测报告：standalone、two-stage、同质 c128 MG、L32 独立 best-MG tune 作业，以及补测的 multi-rank CUDA QCU mixed precision BiCGStab（L24 r2、L32 r2；L24 r4 补测暂时放弃未执行）", RUN_COLS, SHEETS["11_Extras_NonSummary"]),
     ("12_ABBA_L24_r4", "L24 r4 ABBA 8 run × 2 precision（job 131336625）", RUN_COLS, SHEETS["12_ABBA_L24_r4"]),
     ("13_ABBA_L32_r4", "L32 r4 ABBA 8 run × 2 precision（job 131342714）", RUN_COLS, SHEETS["13_ABBA_L32_r4"]),
     ("14_2rank_Best", "2-rank 最佳配置 L24/L32（job 131343043）", RUN_COLS, SHEETS["14_2rank_Best"]),
@@ -1725,7 +1751,8 @@ def build_readme() -> str:
         "- **矩阵**：`15/16_Matrix_*` 是全部 48 行/格点（含 FAIL、max-iter=2000、严格门未过）；`05_MatrixSummary` 按 cell×dtype 汇总四档（qcu BiCG、quda BiCG、qcu best MG、quda MG）的 PASS/FAIL、最快严格门通过档与 qcu/quda 最佳比。stout 1×0.125 规范场在 mass=-0.277 下近奇异，c64 与部分 c128 档出现 max-iter/严格门失败，均原样保留，不当作 PASS。",
         "- **缺失/失败记录**：`status=FAIL` 或 stub 报告（如 c128/MG 冒烟 137、two_stage 初次 _MG_NUM_LEVEL_=0、L32 sweep [007] srun 超时、L48 grid1118 MG VMFault 与 QUDA 5 档 exit 1）作为测量证据保留；无报告的手工行在 note 写明证据日志。",
         "- **覆盖范围**：L24/L32 6 格 stout×source 矩阵（raw/stout × point/wall/laplace-eigen）全 48 档各自完成；ABBA L24/L32；1/2/4-rank 覆盖；L48 grid [2,1,1,4] 8-rank 2 节点全档；L48 仅 raw point，stout/laplace 未测；L48 c128 MG 无 fine64。",
-        "- **排序/比较**：raw point 最佳对比中 QUDA c128 使用 `bicg_c128_mixed`（`--sloppy-precision single`，double 外层/真残差 + single 递推，独立真残差仍 <1e-8），PyQCU 4-rank 的 `bicg_c128` 为均匀 double（G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仅 standalone 单 rank 生效）；`qcu_over_quda > 1` 表示 PyQCU 慢于 QUDA。",
+        "- **排序/比较**：raw point 最佳对比中 QUDA c128 使用 `bicg_c128_mixed`（`--sloppy-precision single`，double 外层/真残差 + single 递推，独立真残差仍 <1e-8），PyQCU 4-rank 的 `bicg_c128` 为均匀 double（standalone G40 `PYQCU_CLOVER_BISTABCG_MIXED=1` 仅单 rank；**multi-rank CUDA QCU 混合精度 BiCGStab** 走 `applyCloverMultigridQcu` 混合层级 `run_mixed()`（c128 fine + c64 coarse/fine64，固定 `--outer bicgstab`），补测配置 `bicg_c128_mixed_mg` 见 `11_Extras_NonSummary` 与任务书 §6.5；L32 r4/L48 r8 既有 `mg_best_c128` tune=bicgstab 同路径不重复）；`qcu_over_quda > 1` 表示 PyQCU 慢于 QUDA。",
+        "- **混合精度 CUDA QCU BiCGStab 补测**：`11_Extras_NonSummary` 新增 L24 r2（0.6948 s/26 fine it）与 L32 r2（1.3594 s/24 fine it）两个多点混合精度 BiCGStab 实测；既有 L32 r4/L48 r8 `mg_best_c128`（tune=bicgstab）与 L24 r1 standalone G40 复用不重复。L24 r4 补测因 DCU 排队超时未执行，作业 131442936/131452765 取消并标记为**暂时放弃**（见 24_IncidentsAndFixes I30）。",
         "- **排除项**：`dryrun/`、`dry_matrix*` 干跑 summary 与 `L48/r8_grid214/run131334604/` 重复副本不计入行；旧 `mpirun` 绑定作废结果（jobs 131298006 / 131301173，CPU affinity 全 [0]）不在测量表，仅记录在台账/事故表。",
         "- **sacct 状态语义**：`23_JobLedger` 的 `sacct_state` 是调度器状态；部分作业脚本捕获阶段失败后以 0 退出（例如 131337356/131341528 的 sacct COMPLETED 但阶段实际 OOM/崩溃），或失败后被取消（131336732/131339617 为 CANCELLED），具体结果以 `outcome` 与报告为准。",
         "",
