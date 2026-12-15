@@ -391,11 +391,16 @@ __global__ void multigrid_local_onsite_inverse(
   const int64_t index =
       static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (index >= static_cast<int64_t>(batch) * local_sites * 12) return;
+  // Site-fastest mapping: consecutive threads own consecutive sites of the
+  // same row/example, so the Clover-inverse slab, input field and output
+  // writes are all coalesced.  (The historical row-fastest mapping made the
+  // 12 rows of one site stride across 12 separate matrix planes.)  Each
+  // element's arithmetic is unchanged, hence bit-identical.
   int64_t value = index;
-  const int row = value % 12;
-  value /= 12;
   const int local_site = value % local_sites;
-  const int example = value / local_sites;
+  value /= local_sites;
+  const int row = value % 12;
+  const int example = value / 12;
   int rest = local_site;
   const int lt = rest % W3;
   rest /= W3;

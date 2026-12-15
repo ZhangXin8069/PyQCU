@@ -1,0 +1,46 @@
+# 2026-12-15 tagged setup inverse 相位合并访存（L32 inverse 1.27→0.57 s）
+
+## 0. 结论
+
+- **优化**：`cpp/cuda/qcu/src/multigrid.cu` 的
+  `multigrid_local_onsite_inverse` 原线程映射按「row 最快」解码
+  （`index = example * 12 * local_sites + local_site * 12 + row`），
+  相邻 12 个线程处理同一站点的 12 行，Clover inverse 矩阵访问在
+  `row` 维跳跃 12 个 matrix plane，input/output 也跨行不连续。改为
+  **站点最快**（`local_site = index % local_sites`，再取 `row`/`example`）
+  后，连续线程处理同一行相邻站点，`inverse[row*12+column][site]`、
+  `input[column][site]`、`output[row][site]` 全部合并访存；每个元素
+  的乘加顺序与数值完全不变。
+- **正确性**：
+  - L8 c128 tagged cache 重建四数据集与基线**逐位相同**（maxabs 0.0）；
+    独立求解 PASS、`verify_status=0`、真残差 9.5253944e-9（重建
+    builder 3.786 s）；`test_mg_transition.py` **5/5 PASS**。
+  - L32 in-run（fixed env.sh，4 rank）PASS 128 it / 5.5871e-10 /
+    solve 8.994 s / `verify_status` 未开；stencil 相位：
+    fill 0.252 / dslash1 0.724 / **inverse 0.566–0.568** /
+    dslash2 0.724 / subtract 1.461–1.470 / contract 2.124–2.129
+    （基线 inverse 1.270–1.395、stencil_total ~6.70 s → 本批
+    **stencil_total 5.993 s**，−10.5%）。
+- **库**：`cpp/cuda/qcu/libqcu.so` 与 `data/build/cuda-qcu-dcu/libqcu.so`
+  sha256 `45158f1f415c330fed03424eafb7e7dd39a01fa3d7b9087065484ae256676c8f`；
+  旧基线备份仍在
+  `$CLAUDE_JOB_DIR/tmp/histlib/libqcu.so`（`fffdd0c9…`）。
+
+## 1. 代码改动
+
+`multigrid_local_onsite_inverse` 索引解码由 row-fastest 改为
+site-fastest（8 行改动，含注释）；核的其余逻辑、数组布局、launch
+grid 均不变。
+
+## 2. 作业与资源记录（本批作业已结束；队列另有并发会话 f5-l32-cache）
+
+| 作业 | 说明 | 结果 | tasks×cpus | AllocCPUS | Elapsed |
+|---|---|---|---|---:|---:|
+| 75862545 | L8 cache 重建 + 对比 + solve | 逐位相同；PASS 9.5254e-9 | 1×4 | 4 | 00:00:24 |
+| 75862590 | test_mg_transition.py | 5 passed | 1×4 | 4 | 00:00:57 |
+| 75862737 | L32 tagged setup inverse 基准 | inverse 0.566–0.568 s；stencil_total 5.993 s；PASS 128 it / 5.587e-10 / solve 8.994 s | 4×4 | 16 | 00:01:27 |
+
+## 3. 门禁
+
+- `git diff --check`、docs/skills 审计、form 审计、large-file gate 在
+  提交前执行。

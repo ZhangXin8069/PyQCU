@@ -192,6 +192,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
 - **6×6 门控**：`clover_schur_matrices_block_diagonal(clover_ee_inv,
   clover_oo, set)` 与求解器同一判定；跳过的块元素严格为零，跳过
   不改变结果。dense/外部 Clover 自动回退 12×12。
+- **inverse 访存合并（2026-12-15，`logs/v202612152042.txt`）**：
+  `multigrid_local_onsite_inverse` 线程解码改 site-fastest（原 row-fastest
+  使 12 行跨 matrix plane 访问），L32 inverse 1.270–1.395 → 0.566–0.568 s
+  （−55%）、stencil_total 6.70 → 5.993 s（−10.5%）；L8 资产逐位相同、
+  transition 5/5 PASS。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。

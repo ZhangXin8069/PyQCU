@@ -153,6 +153,16 @@
 > L32 PASS（127–128 it / 6.05e-10 / 8.83–8.88 s）。已回退，tile4 为
 > subtract 最优参数，subtract/contract 相位优化均收敛。
 >
+> **2026-12-15 20:4x tagged setup inverse 访存合并（证据
+> `logs/v202612152042.txt`）**：`multigrid_local_onsite_inverse` 的
+> 线程解码由 row-fastest 改为 site-fastest，合并 Clover inverse 矩阵/
+> input/output 访存（数值顺序不变）。L8 四数据集逐位相同、transition
+> 5/5 PASS；L32 in-run（fixed env，库 `45158f1f…`）PASS 128 it /
+> 5.587e-10 / solve 8.994 s，inverse 相位 **1.270–1.395 → 0.566–0.568 s**
+> （−55%），stencil_total **6.70 → 5.993 s（−10.5%）**；contract/
+> subtract 相位不变。库与 `data/build/cuda-qcu-dcu/libqcu.so` 已更新为
+> `45158f1f…`（旧基线 fffdd0c9 备份保留）。
+>
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
 > （连续站点 tile shared staging + 6×6 门控）、inverse 2.73 →
