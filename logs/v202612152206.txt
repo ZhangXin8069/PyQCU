@@ -179,3 +179,35 @@
   6.129 s、total_seconds 22.538 s（基线 22.425 s）；寄存器压力/合并
   变化抵消 shared 缩减收益。源码与库已回退（恢复 `45158f1f…`）。
 - 资源：75866534 1×4 CPU；75866535 4×4 CPU/4 DCU；均 COMPLETED。
+
+## 10. 正结果：subtract source 分块 staging（chunk16，2026-12-15 23:1x）
+
+- **改动**：`multigrid_local_onsite_subtract_batched` 的 `src_s` 幻灯片由
+  全部 examples（batch32）改为每块 16 examples（`kExampleChunk=16`）的
+  两阶段 staging；Clover 144*tile 仍只 stage 一次，共享内存从
+  `(144 + 32*12)*4*16 = 33,792 B` 降到
+  `(144 + 16*12)*4*16 = 21,504 B`（c128 tile4），占用率从 1 block/SM
+  提高到 2 blocks/SM；每个输出行的列累加顺序不变。
+  启动器 `subtract_examples = min(group_runs, 16)` 同步共享内存尺寸；
+  dense/BlockDiagonal=false 路径同样支持分块。
+- **正确性**：
+  - L8 c128 cache 重建四数据集 `lonv/hnn/hdg/sit` **逐位相同**
+    （maxabs 0.0）；独立求解 PASS / verify 0 / 真残差 9.5253944e-9
+    （作业 75866703，Elapsed 00:00:18）。
+  - `test_mg_transition.py` **5 passed**（作业 75866735，10.69 s）。
+- **L32 in-run（作业 75866704，4×4 CPU/4 DCU，Elapsed 00:01:03，库
+  `464d597d…`）**：
+  - PASS 127 it / 真残差 5.9059e-10 / solve 8.882 s；
+  - **subtract 相位 1.461–1.471 → 1.143–1.153 s（−0.31 s，约 −21%）**；
+  - `stencil_seconds` 5.986 → **5.673 s（−5.2%）**；
+  - `stencil_total_seconds` 6.525 → **6.208 s**；
+  - `total_seconds` 22.425 → **22.036 s**（对最初基线 30.491 s 累计
+    **−27.7%**）。
+  - 其余相位不变：fill 0.253 / dslash1 0.727 / inverse 0.567 /
+    dslash2 0.726 / contract 2.128 s。
+- 库：`cpp/cuda/qcu/libqcu.so` 与 `data/build/cuda-qcu-dcu/libqcu.so`
+  = `464d597ddc9beb0cdf8ec02978ca96b5ef1c640f5b943af66fe4f237b75eafd7`。
+- 资源：75866703 1×4 CPU/1 DCU；75866704 4×4 CPU/4 DCU；75866735
+  1×4 CPU/1 DCU；均 COMPLETED（队列另有并发会话 a2b 作业，总数 ≤4）。
+  - 正式快速门 `python -m pyqcu.test --quick`：**30/30 PASS**、0 skip/
+    fail/error、207.96 s（作业 75866733，1×4 CPU/1 DCU，Elapsed 00:03:37）。

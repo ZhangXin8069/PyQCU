@@ -212,6 +212,12 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   MPI 逐位单测与 L8 四数据集逐位相同），L32 lonv_exchange 2.07 →
   1.70 s、total_seconds **22.425 s（累计 −26.5%）**，L32 PASS
   127 it / 6.112e-10 / 8.902 s。
+- **subtract source 分块 staging（2026-12-15，`logs/v202612152206.txt` §10）**：
+  `multigrid_local_onsite_subtract_batched` 按 `kExampleChunk=16` 分块
+  staging source（shared 33.8→21.5 KB，2 blocks/SM），L8 四数据集逐位相同、
+  transition 5/5；L32 subtract **1.461–1.471 → 1.143–1.153 s（−21%）**、
+  stencil_seconds 5.986→5.673 s、total_seconds **22.036 s（累计 −27.7%）**，
+  PASS 127 it / 5.906e-10 / 8.882 s（库 `464d597d…`）。
 - **contract**：每线程 33 个复数累加器（c128 = 66 double）溢出
   local memory；run 分块后逐 run 的 site 求和顺序不变，结果逐位
   一致。

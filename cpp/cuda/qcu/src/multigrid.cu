@@ -547,35 +547,49 @@ __global__ void multigrid_local_onsite_subtract_batched(
     if (BlockDiagonal && (rc / 12) / 6 != (rc % 12) / 6) continue;
     clover[rc * tile + b] = odd[static_cast<int64_t>(rc) * sites + site0 + b];
   }
-  for (int idx = tid; idx < examples * 12 * tile; idx += blockDim.x) {
-    const int b = idx % tile;
-    const int v = idx / tile;
-    if (b >= width) continue;
-    const int column = v % 12;
-    const int example = v / 12;
-    src_s[(example * 12 + column) * tile + b] =
-        src[(static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
-            static_cast<int64_t>(column) * sites + site0 + b];
-  }
-  __syncthreads();
+  // Stage the 32-run source in chunks of 16 examples.  The old kernel kept all
+  // examples in src_s (c128 tile4: 33.8 KB shared, one block/SM); chunking
+  // halves it to 21.5 KB (two blocks/SM) and keeps the per-example arithmetic
+  // order unchanged (bitwise-identical results).  Keep kExampleChunk in sync
+  // with subtract_examples in launch_multigrid_quda_setup.
+  constexpr int kExampleChunk = 16;
   auto *output = static_cast<LatticeComplex<T> *>(schur);
-  for (int idx = tid; idx < examples * 12 * tile; idx += blockDim.x) {
-    const int b = idx % tile;
-    const int v = idx / tile;
-    if (b >= width) continue;
-    const int row = v % 12;
-    const int example = v / 12;
-    LatticeComplex<T> onsite(0, 0);
-    const int block_begin = (BlockDiagonal && row >= 6) ? 6 : 0;
-    const int block_end = BlockDiagonal ? block_begin + 6 : 12;
-    for (int column = block_begin; column < block_end; ++column) {
-      onsite += clover[(row * 12 + column) * tile + b] *
-                src_s[(example * 12 + column) * tile + b];
+  for (int example0 = 0; example0 < examples; example0 += kExampleChunk) {
+    const int chunk = (examples - example0 < kExampleChunk)
+                          ? (examples - example0)
+                          : kExampleChunk;
+    __syncthreads();
+    for (int idx = tid; idx < chunk * 12 * tile; idx += blockDim.x) {
+      const int b = idx % tile;
+      const int v = idx / tile;
+      if (b >= width) continue;
+      const int column = v % 12;
+      const int local_example = v / 12;
+      const int example = example0 + local_example;
+      src_s[(local_example * 12 + column) * tile + b] =
+          src[(static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
+              static_cast<int64_t>(column) * sites + site0 + b];
     }
-    const int64_t offset =
-        (static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
-        static_cast<int64_t>(row) * sites + site0 + b;
-    output[offset] = onsite - LatticeComplex<T>(kappa2, 0) * output[offset];
+    __syncthreads();
+    for (int idx = tid; idx < chunk * 12 * tile; idx += blockDim.x) {
+      const int b = idx % tile;
+      const int v = idx / tile;
+      if (b >= width) continue;
+      const int row = v % 12;
+      const int local_example = v / 12;
+      const int example = example0 + local_example;
+      LatticeComplex<T> onsite(0, 0);
+      const int block_begin = (BlockDiagonal && row >= 6) ? 6 : 0;
+      const int block_end = BlockDiagonal ? block_begin + 6 : 12;
+      for (int column = block_begin; column < block_end; ++column) {
+        onsite += clover[(row * 12 + column) * tile + b] *
+                  src_s[(local_example * 12 + column) * tile + b];
+      }
+      const int64_t offset =
+          (static_cast<int64_t>(example) * 2 + parity) * 12 * sites +
+          static_cast<int64_t>(row) * sites + site0 + b;
+      output[offset] = onsite - LatticeComplex<T>(kappa2, 0) * output[offset];
+    }
   }
 }
 
@@ -3745,14 +3759,15 @@ int launch_multigrid_quda_setup(
           // limit (c128 + 32 runs needs tile 4).
           auto prof_sub_start = prof_now();
           int subtract_tile = 4;
+          const int subtract_examples = (group_runs < 16) ? group_runs : 16;
           while (subtract_tile > 1 &&
-                 (144 + group_runs * 12) * subtract_tile *
+                 (144 + subtract_examples * 12) * subtract_tile *
                          sizeof(LatticeComplex<T>) >
                      40 * 1024) {
             subtract_tile /= 2;
           }
           const int subtract_shared = static_cast<int>(
-              (144 + group_runs * 12) * subtract_tile *
+              (144 + subtract_examples * 12) * subtract_tile *
               sizeof(LatticeComplex<T>));
           if (clover6) {
             multigrid_local_onsite_subtract_batched<T, true>
