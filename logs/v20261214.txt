@@ -392,7 +392,8 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   - F9 正式快速门 `--quick` **30/30 PASS**（177.96 s，
     `logs/v202612151403.txt`）；
   - F2b `abi_surface` allow-list 与 `shm_abi` CTest 环境修复，三项
-    CTest 既有失败全部关闭（`logs/v202612150006/151407.txt`）。
+    CTest 既有失败全部关闭（`logs/v202612150006/151407.txt`）；
+  - E3b 随机源解向量门复测 PASS（7.391e-7，`logs/v202612151409.txt`）。
 - **下一步（按序，完整未完成项汇总见 §7.0）**：
   1. MG 算法/正确性余项：A2b 多级 W/F/K/BiCGStabL A/B、A6 语义对照、
      A5b 弱预条件门控 A/B、A3b fine64 Clover cast 舍入差、A4b 实验
@@ -400,9 +401,9 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   2. 性能余项：B2b L16 归约/halo 延迟与自适应 cap、B3b t-only/多级
      扫描、B6 fine64_dslash 分布式面向量化、C1 step2 dslash、C2
      L24/L32 setup 向 CUDA 看齐。
-  3. 工程/发布余项：E2b coarse-wide c128、E3b 随机源解向量门、F1
-     NVIDIA、F4 CUDA builder L8 Galerkin、F5 多节点生产行、F7 sbatch
-     模板核对；F6 H5 发布须用户显式确认。
+  3. 工程/发布余项：E2b coarse-wide c128、F1 NVIDIA、F4 CUDA builder
+     L8 Galerkin、F5 多节点生产行、F7 sbatch 模板核对；F6 H5 发布须
+     用户显式确认。
 - 旧任务书 `logs/v20261213.txt` 作为历史证据保留；其 §任务 3 末尾
   三段是 KUPL 缺陷的完整证据链。
 
@@ -438,13 +439,12 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
     parity/field 坐标映射（lonv 已匹配，hnn/hdg 0.73–0.91、sit 5.4e-4）。
 12. **E2b** coarse-wide c128 固定输入 DCU 复跑（host/设备张量约
     7.2 GB，首轮与本次只覆盖 c64）。
-13. **E3b** 随机源（与点源双源）解向量相对差门复测。
-14. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
-15. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
+13. **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无设备验证。
+14. **F4** CUDA builder `--build-device cuda` 在 L8 上 Galerkin 失败
     （4.504），未定位。
-16. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
-17. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
-18. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
+15. **F5** L24/L32 多节点生产行未做（L8/L16 多节点行已有）。
+16. **F6** H5 发布（按 tag 技能提交/打标/双远端/发布）须用户显式确认。
+17. **F7** `env.sh` 归一化后既有 `.sbatch` 模板未逐个复查是否显式
     依赖 HPC-X 变量（低风险）。
 
 ### 7.1 分项台账（含已完成归档）
@@ -592,8 +592,10 @@ gauge `stout1 ρ0.125`、mass **-0.277**、csw **1.160920226**、
   seed42、1 rank）下 KUPL 7 it/残差3.85e-7 vs CUDA 8 it/报告残差
   5.47e-6（两端均 PASS）；解向量相对 L2 差 **5.2698e-06**。登记门：
   两端残差均过门且 `||x_L-x_R||/max(||x_R||,1e-30) <= 1e-4`（L8 良态
-  实测 5.27e-6，约 19× 余量）；迭代数不等不作判据。**E3b（未完成）**：
-  随机源（与点源双源）复测待补。
+  实测 5.27e-6，约 19× 余量）；迭代数不等不作判据。**E3b 已完成
+  （`logs/v202612151409.txt`）**：随机源（Generator(123) 复高斯）
+  KUPL 7 it/2.4899e-7 vs CUDA 6 it/7.7344e-7，解相对 L2 差
+  7.3910e-07（<1e-4 门，约 135× 余量）。
 
 ### F. 工程 / 环境 / 测试遗留
 
