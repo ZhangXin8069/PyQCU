@@ -932,3 +932,18 @@
   5.647e-10 / solve 9.055 s，lonv_ex **0.5425 s（−0.126 s，−19%）**、
   total 18.814 s（外层 +2 属同库 126–130 分布内，真残差 PASS）。
 - 交付：Python 提交 `7792e616`（默认开启）。
+
+## 50. 评估：empty_cache 成本与 L24 batch33（2026-12-16 10:3x）
+
+- `empty_cache` 计时（`PYQCU_MG_PROFILE_EMPTY_CACHE` 临时插桩，已回退）：
+  L32 四个调用（null 后、H2D 前、block_ortho 后、stencil 后）每 rank
+  均 **0.0000–0.0002 s**，确认不构成关键路径；stencil_total 与分相
+  0.1125 s 缺口是 lonv_patch H2D（1.6 GB，约 14.5 GB/s，已接近 PCIe
+  带宽上限）。插桩已撤销，库仍 `ab2c7c2a…`。
+- L24 生产行 `--build-batch-size 33`（75880491，4 task×4 CPU/4 DCU，
+  Elapsed 00:00:37）：PASS 104 it / 6.089e-10 / solve 3.364 s；
+  stencil **1.516 s**（subtract 0.272 vs batch32 0.287、contract 0.430）、
+  stencil_total 1.654 s、lonv_exchange 0.253 s（合并本地层拷贝生效）、
+  total **8.975 s**（batch32 8.998 s，差异在噪声内）。
+- 结论：L24/L32 均可安全使用 batch33（省 ~0.05 s）；默认保持 32 以留
+  大 patch 显存余量，不修改默认配置。
