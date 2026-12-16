@@ -375,6 +375,10 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     后 0.058 ms/cycle（仅省 0.32 ms = L24 c64 MG solve 88 ms 的 0.36%；
     50 MiB×7 同量级 0.395→0.059 ms）。MG init/end 3.6 ms 其余主要是 5 流同步/
     memset/coarse_exchange，显存池直接收益 <0.5%。
+  - 00:01 预条件变体诊断（作业 75940735，`PYQCU_CLOVER_BISTABCG_EVEN=0`）：
+    L24 r4 c128 23 it / c64 17 it 与 even-even 相同（0.11404 / 0.05486 s，
+    真残差 3.24e-9 / 4.40e-7），L48 26 vs QUDA 22 it 非预条件互换所致；保持
+    默认（`logs/v202612162330.txt` §5）。
   - 建议：优先做 MG 持久 workspace 复用（顺带降低 L48 c128 内存碎片/OOM
     风险）；显式 `cudaMemPool` 高水位配置仅作可选；不期待其带来“显著超越”
     级差收益。PyTorch caching allocator 在计时外，对 steady ≈0。
