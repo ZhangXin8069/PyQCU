@@ -1361,15 +1361,41 @@ sha256 `02312277d04f…`，quick gate 30/30 PASS。完整记录见
   与配对 dot、混合路径 c128 逐迭代解累加（`bistabcg_give_r_x_mixed`）、
   融合 Wilson-Clover 内核、cublas bypass（`QcuBypassCublasHandle`，
   默认开启，`PYQCU_NATIVE_CUBLAS` 回退）、`_BLOCK_SIZE_ 256`。
-- **MG 对照（AC9R L24 r4 raw point，E20/mg-grid 4444/nv3，solve_case）**：
-  Legacy-MG c64 `bicgstab` 0.10366 s / 20 it / 真残差 2.156e-7 / setup
-  5.068 s vs 满血 QUDA MG n6 post8 0.13222 s / 4 it / 3.972e-7 → PyQCU
-  快 1.28×；c128 均匀 `fgmres-mu6` 0.42385 s / 9 it / 3.817e-9 / setup
-  11.342 s（混合层级 0.44020 s / 10 it）vs QUDA MG c128 0.20665 s / 6 it
-  / 6.295e-10 → **QUDA 快 2.05×，MG c128 记为后续优化项**。raw point 上
-  双方各自最佳求解器均为 standalone 混合 BiCGStab（0.0877 vs 0.0927），
-  MG 不是该场景最佳；stout 近奇异矩阵仍为 Kunshan 数据（c64 MG PyQCU
-  领先 1.25–1.36×，c128 互有胜负）。
+- **MG 对照（AC9R raw point，solve median；满血 QUDA MG n6 post8 vs
+  cuda-qcu Legacy-MG，`solve_case.py`）**：
+  - 满血 QUDA MG 三档已补齐（同 raw LIME/point 源，warmup 1/repeat 2）：
+    L24 r4 c64 0.13222 s (4 it) / c128 0.20665 s (6 it)；L32 r4 0.25550 s
+    (4 it) / 0.40577 s (6 it)；L48 r8（grid [2,1,1,4]）0.87348 s (4 it) /
+    1.51990 s (6 it)；全部 PASS（c64 真残差 <1e-6、c128 <1e-8）。
+  - L24 r4 cuda-qcu Legacy-MG 参数扫描（E20 mg-grid 4444 nv3）：
+    默认 FGMRES `mu_pre=0/mu_post=6` 0.42575 s / 9 it；最优
+    **`mu_pre=2/mu_post=12` + E16（`--dof 12 16`）→ c128 4 it /
+    0.27374 s / 真残差 2.954e-9 / setup 8.233 s**（QUDA 仍快 1.32×）、
+    **c64 3 it / 0.13839 s**（QUDA 快 1.05×，基本持平）；E24、FINE64、
+    混合层级、restart、chebyshev、nv4 均无增益。历史弃用 `outer bicgstab`
+    （deflate 起点 1 V-cycle + fine-only BiCGStab(2)，仅消融；与 Kunshan
+    工作簿 tune 候选 `bicgstab` 同口径）：c64 0.10304 s（E16，20 it）/
+    c128 0.19130 s（25 it）→ 比 QUDA c64/c128 MG 快 1.28×/1.08×。
+  - L32 r4：c128 FGMRES 最优 `mu_pre=2/mu_post=12` E20 → 4 it / 0.60517 s /
+    2.741e-9 / setup 39.385 s（p1m10 5 it/0.65721 s；mu6 9 it/0.87938 s；
+    混合层级 p1m10 6 it/0.74718 s），QUDA 0.40577 s → QUDA 快 1.49×；
+    c64 FGMRES p2m12 E20 3 it/0.28032 s（QUDA 快 1.10×）；`outer bicgstab`
+    消融 c64 0.20184 s/20 it（PyQCU 快 1.27×）、c128 0.42018 s/26 it
+    （QUDA 快 1.03×）。工程边界：L32 r4 上 `--dof 12 16`（E16）均匀
+    FGMRES 在 AC9R 对 c64/c128 均 VMFault（rc=134，
+    `PYQCU_MG_SETUP_SYNC_ALLOC=1` 无效），E20 正常；c128 默认 batch 33
+    在 tagged stencil setup CUDA OOM（`--build-batch-size 4` 解决）。
+  - L48 r8：默认（非直读输入、batch 4/2）在 16 GB DCU in-run setup OOM
+    （c64 batch 4 HSA 资源耗尽；c128 null-vector 转换需 5.27 GiB 时仅余
+    3.34 GiB）；改用 `--gauge-direct --gauge-sha256 … --source-direct`
+    + 最小 batch（c64 2、c128 1）+ E16 后 PASS（作业 75922031）：
+    c64 `bicgstab` 20 it / **0.72835 s** / setup 48.02 s（比 QUDA c64
+    0.87348 s 快 1.20×）；c128 `fgmres p1m10`（`PYQCU_MG_COARSE_C64=1`）
+    5 it / **2.24729 s** / setup 57.08 s（QUDA 1.51990 s 快 1.48×）；
+    c128 `bicgstab` 26 it / 2.38609 s（QUDA 快 1.57×）。
+  - raw point 上双方各自最佳求解器均为 standalone 混合 BiCGStab
+    （0.0877 vs 0.0927）；stout 近奇异矩阵仍为 Kunshan 数据（c64 MG
+    PyQCU 领先 1.25–1.36×，c128 互有胜负）。
 - 口径与限制：AC9R（DTK 25.04.2、Z100SM/gfx906）与 Kunshan（DTK 25.04.4）
   为独立环境，墙钟不逐位可比；双方同实例同输入、同容差（c128 1e-8、
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
@@ -1381,8 +1407,16 @@ sha256 `02312277d04f…`，quick gate 30/30 PASS。完整记录见
 > 数值为优化前旧库（e.g. L24 r4 c128 0.2083 s、mixed 未测）。AC9R 优化后
 > cuda-qcu（库 `02312277…`）在 5 个 raw point 缺口场景的 c64 / c128 full /
 > G40 mixed 15 项同口径对照全部快于满血 QUDA（full 1.04–1.61×、mixed
-> 1.04–1.09×、c64 1.09–1.16×）；MG c64 领先 1.28×、MG c128 仍落后 2.05×
-> （记为后续优化项）。以下 §7 表为 Kunshan stab75 历史口径，保留原值。
+> 1.04–1.09×、c64 1.09–1.16×）。MG 补测（满血 QUDA MG n6 post8 L24/L32/L48
+> 三档；cuda-qcu Legacy-MG FGMRES 最优参数 `mu_pre=2/mu_post=12`+E16）：
+> L24 r4 c64 0.13839 s vs QUDA 0.13222 s（QUDA 1.05×）、c128 0.27374 s vs
+> 0.20665 s（QUDA 1.32×，较默认 mu6 的 2.05× 差距收窄）；L32 r4 c128
+> 0.60517 s vs 0.40577 s（QUDA 1.49×）；L48 r8 c128 2.24729 s vs 1.51990 s
+> （QUDA 1.48×）。历史弃用 `outer bicgstab` 消融在 L24 r4 c64/c128 为
+> 0.10304/0.19130 s（比 QUDA 快 1.28×/1.08×），c64 三档 1.20–1.28× 快于
+> QUDA。MG c128（FGMRES 生产 outer）仍落后 QUDA 1.32–1.49×，未达"显著
+> 超越"；详见 `logs/v202612162056.txt`。以下 §7 表为 Kunshan stab75 历史口径。
+> 保留原值。
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。

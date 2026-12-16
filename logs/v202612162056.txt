@@ -1,0 +1,184 @@
+# 2026-12-16 20:56 §0.6 后续：AC9R raw point Legacy-MG 对照与 c128 MG 参数扫描
+
+## 0. 结论
+
+1. **满血 QUDA MG n6 post8 已在 AC9R 补齐 L24/L32/L48 raw point 三档**（同一
+   raw LIME、point 源，grid 1 1 1 4 / 1 1 1 4 / 2 1 1 4，warmup 1 / repeat 2，
+   库 sha 0ef07a60…）：L24 r4 c64 0.13222 s（4 it）/ c128 0.20665 s（6 it）；
+   L32 r4 c64 0.25550 s（4 it）/ c128 0.40577 s（6 it）；L48 r8 c64
+   0.87348 s（4 it）/ c128 1.51990 s（6 it），全部 PASS（真残差 c64 < 1e-6、
+   c128 < 1e-8）。
+2. **cuda-qcu Legacy-MG c128 参数扫描（L24 r4 raw point，FGMRES 生产 outer）**：
+   默认 `mu_pre=0/mu_post=6` E20 9 it / 0.4257 s；逐项筛选后 **最优
+   `mu_pre=2/mu_post=12` + E16（`--dof 12 16`）→ 4 it / 0.27374 s / 真残差
+   2.954e-9 / in-run setup 8.233 s**。对比满血 QUDA c128 MG 0.20665 s →
+   QUDA 仍快 1.32×（差距从 2.05× 缩到 1.32×）。c64 同类扫描最优
+   `mu_pre=2/mu_post=12` E16 → 3 it / 0.13839 s（vs QUDA c64 MG 0.13222 s，
+   QUDA 快 1.05×，基本持平）。所有配置独立真残差 PASS。
+3. **历史/消融配置 `outer bicgstab`（事实弃用）**：L24 r4 c64 0.10304 s /
+   c128 0.19130 s；L32 r4 c128 0.41930 s（26 it）——实现为 deflate 起点
+   1 次 V-cycle + fine-only BiCGStab(2)，非 MG 预条件 FGMRES，仅作对照
+   （与 Kunshan 文档中 tune 候选 `bicgstab` 同口径）：L24 r4 比 QUDA
+   c128 MG 快 1.08×，L32 r4 慢 1.03×（0.419 vs 0.406 s）。
+4. **L32 r4 raw point Legacy-MG 实测**：c64 `bicgstab`（E20）20 it /
+   0.20184 s / 真残差 3.018e-7 / setup 12.797 s（QUDA c64 0.25550 s →
+   PyQCU 1.27×）；c128 均匀 E20 `fgmres mu_pre=1/mu_post=10` 5 it /
+   0.65721 s / 3.056e-9 / setup 39.417 s（QUDA 0.40577 s → QUDA 1.62×）。
+   工程边界：L32 r4 均匀 c128 的 E16 in-run setup 在 AC9R 触发 VMFault
+   （`--dof 12 16`，c64/FGMRES 均失败，E20 正常；`PYQCU_MG_SETUP_SYNC_ALLOC=1`
+   无效）；batch 默认 33 在该格点 c128 会 GPU OOM（`--build-batch-size 4`
+   后可用）。详见 §3。
+5. **L48 r8 qcu Legacy-MG 已测到可用配置**：默认（非直读输入、batch 4/2）
+   在 16 GB DCU 上 in-run setup OOM（c64 `bicgstab` batch 4 null-vector
+   阶段 HSA 资源耗尽；c128 `fgmres p1m10 E16` 在 `build_coarse_assets`
+   `supplied_null_vectors` 转换处申请 5.27 GiB 时仅余 3.34 GiB 失败）。
+   改用 `--gauge-direct --gauge-sha256 … --source-direct` + 最小 batch
+   （c64 batch 2、c128 batch 1）+ E16 后全部 PASS（作业 75922031，
+   Elapsed 00:05:12）：c64 `bicgstab` 20 it / **0.72835 s** / 1.834e-7 /
+   setup 48.02 s → 比满血 QUDA MG c64 0.87348 s **快 1.20×**；
+   c128 `fgmres p1m10`（`PYQCU_MG_COARSE_C64=1`）5 it / **2.24729 s** /
+   3.955e-9 / setup 57.08 s → QUDA 1.51990 s 快 **1.48×**；c128
+   `bicgstab` 26 it / 2.38609 s / 4.514e-9 → QUDA 快 1.57×。
+6. **总表（AC9R raw point，solve median，秒；QUDA 满血 MG n6 post8）**：
+
+| 场景 | QUDA MG c64 | qcu MG c64（FGMRES 最优） | qcu MG c64（bicgstab 消融） | QUDA MG c128 | qcu MG c128（FGMRES 最优） | qcu MG c128（bicgstab 消融） |
+|---|---:|---:|---:|---:|---:|---:|
+| L24 r4 | 0.13222 (4 it) | 0.13839 (3 it, p2m12 E16) | 0.10304 (20 it, E16) | 0.20665 (6 it) | 0.27374 (4 it, p2m12 E16) | 0.19130 (25 it, E20) |
+| L32 r4 | 0.25550 (4 it) | 0.28032 (3 it, p2m12 E20) | 0.20184 (20 it, E20) | 0.40577 (6 it) | 0.60517 (4 it, p2m12 E20) | 0.42018 (26 it, E20) |
+| L48 r8 | 0.87348 (4 it) | 未测（L48 fgmres c64） | 0.72835 (20 it, E16, batch2) | 1.51990 (6 it) | 2.24729 (5 it, p1m10 E16, COARSE_C64) | 2.38609 (26 it, E16, COARSE_C64) |
+
+## 1. 口径
+
+- 满血 QUDA：`~/quda-build/quda-install-full/lib/libquda.so` sha256
+  `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`；
+  `benchmark_quda_lime_mpi.py --dtype c64|c128 --solver mg --levels 2 --nvec 6
+  --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8 --tol 1e-6|1e-8 --warmups 1
+  --repeats 2`（`PYQCU_QUDA_ARRAY_BACKEND=torch`，`QUDA_ENABLE_TUNING=0`）。
+- cuda-qcu：`solve_case.py --backend cuda`，lib sha256
+  `02312277d04f…`；`--levels 2 --smoother mr --dof 12 20|16 --mg-grid 4 4 4 4
+  --nv-iters 3 --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5
+  --warmup 1 --repeat 3`，atol/acceptance-atol c64 1e-6 / c128 1e-8；
+  in-run setup（无 coarse cache）。输入同 §0.6（L24/L32/L48 raw LIME + point
+  源，mass −0.277、csw 1.160920226、t-boundary −1）。
+- QUDA 数字来自 `$CLAUDE_JOB_DIR/tmp/ac9r-compare/{L32_r4,L48_r8}/quda_mg_*`
+  （作业 75919464 = L32，75919528 = L48；L24 见 `quda-full/runs4/` 作业 75878245）；
+  qcu 数字来自 `L24_r4_mg/`、`L24_r4_mg_sweep*/`、`L32_r4_mg/`、`L48_r8_mg/`。
+
+## 2. L24 r4 raw point c128 FGMRES 扫描（全部 PASS；E20 除注明）
+
+| 配置（mu_pre/mu_post, dof, 其他） | 迭代 | solve s | 真残差 |
+|---|---:|---:|---:|
+| 0/4 E20 | 13 | 0.53584 | 2.205e-9 |
+| 0/6 E20（基线） | 9 | 0.42575 | 3.817e-9 |
+| 0/6 E20 nv4 | 9 | 0.42413 | 2.396e-9 |
+| 0/6 E20 restart10 | 9 | 0.42532 | 3.817e-9 |
+| 0/6 E20 chebyshev | 9 | 0.42483 | 3.817e-9 |
+| 0/6 E16 | 9 | 0.39669 | 4.364e-9 |
+| 0/6 E24 | 69 | 0.85696 | 4.558e-9 |
+| 0/8 E20 | 8 | 0.42295 | 6.018e-10 |
+| 0/10 E20 | 7 | 0.40819 | 2.504e-9 |
+| 0/12 E20 | 8 | 0.50473 | 1.432e-9 |
+| 0/14 E20 | 8 | 0.54642 | 4.872e-9 |
+| 0/16 E20 | 9 | 0.66271 | 2.763e-10 |
+| 1/6 E20 | 8 | 0.40038 | 1.267e-9 |
+| 1/8 E20 | 6 | 0.33714 | 3.091e-9 |
+| 1/10 E20 | 5 | 0.31197 | 2.921e-9 |
+| 1/10 E16 | 5 | 0.29645 | 3.181e-9 |
+| 1/12 E20 | 5 | 0.33822 | 5.181e-10 |
+| 1/12 E16 | 5 | 0.32250 | 6.225e-10 |
+| 1/14 E20 | 6 | 0.43301 | 1.125e-10 |
+| 2/8 E20 | 6 | 0.35428 | 4.728e-10 |
+| 2/10 E20 | 5 | 0.32571 | 5.592e-10 |
+| 2/10 E16 | 5 | 0.30860 | 6.134e-10 |
+| 2/12 E20 | 4 | 0.28648 | 2.750e-9 |
+| **2/12 E16（最优 FGMRES）** | **4** | **0.27374** | **2.954e-9** |
+| 2/12 E20 cmi16 | 4 | 0.28638 | 2.750e-9 |
+| 2/14 E20 | 4 | 0.30651 | 4.640e-10 |
+| 3/10 E20 | 5 | 0.33825 | 1.155e-10 |
+| 3/12 E20 | 4 | 0.29610 | 7.299e-10 |
+| 3/12 E16 | 4 | 0.28468 | 7.867e-10 |
+| 4/12 E20 | 4 | 0.30661 | 2.095e-10 |
+| FINE64 mu6 E20（均匀 coarse） | 10 | 0.53690 | 4.105e-9 |
+| FINE64 mu8 E20 | 9 | 0.52378 | 4.201e-10 |
+| FINE64 mu10 E20 | 8 | 0.51019 | 4.544e-9 |
+| FINE64 mu14 E20 | 8 | 0.56363 | 4.919e-9 |
+| 混合层级（COARSE_C64+FINE64）mu6 | 10 | 0.43963 | 1.141e-9 |
+| 混合层级 mu10 | 10 | 0.52541 | 4.396e-9 |
+| 混合层级 p1m10 | 7 | 0.41106 | 7.501e-10 |
+| COARSE_C64（仅 coarse c64）mu10 | 7 | 0.35261 | 2.504e-9 |
+| outer bicgstab mu6（弃用消融） | 25 | 0.19130 | 3.671e-9 |
+
+c64 同步扫描（all PASS）：bicgstab E16 20 it 0.10304；bicgstab E20 20 it
+0.10400；fgmres mu6 E20 7 it 0.22062；fgmres mu10 E16 6 it 0.21655；fgmres
+p1m10 E20 4 it 0.16261；p1m10 E16 4 it 0.15893；p2m12 E20 3 it 0.14082；
+**p2m12 E16 3 it 0.13839（最优 FGMRES c64）**。
+
+## 3. L32 r4 工程边界与结果
+
+- 均匀 c128 E16（`--dof 12 16 --mu-pre 1 --mu-post 10`，batch 4 或 1）在
+  in-run 完成后 solver 起步阶段 VMFault（DTK HSA KERNEL VMFault，exit 134）；
+  `PYQCU_MG_SETUP_SYNC_ALLOC=1` 仍复现（排除 async alloc 竞态）。
+- 同格点 E20（`--dof 12 20`）正常：c128 mu6 9 it / 0.87938 s；p1m10 5 it /
+  0.65721 s；p2m12 4 it / 0.60517 s（best）；bicgstab 26 it / 0.42018 s；
+  c128 混合层级（COARSE_C64+FINE64）p1m10 6 it / 0.74718 s / setup 20.23 s。
+- c64 E20（L32）：bicgstab 20 it / 0.20184 s / setup 12.80 s；fgmres p2m12
+  3 it / 0.28032 s / setup 12.81 s。**c64 E16 fgmres p2m12 同样 VMFault
+  （rc=134）**——E16 在 L32 FGMRES 上对 c64/c128 都不稳定，E20 正常。
+- batch 33 的 c128 L32 在 tagged stencil setup 触发 CUDA OOM
+  （multigrid.cu:3515；注释记 33-run c128 L32 patch ≈20 GB > 16 GB DCU）；
+  `--build-batch-size 4` 可用（stencil 31.6 s + null 6.5 s）。
+- L32 c64：bicgstab E20 20 it / 0.20184 s / setup 12.80 s。
+
+## 4. L48 r8 Legacy-MG 尝试与结果
+
+- 第一次尝试（非直读输入，--build-batch-size 4/2，E20/E16，作业 75920001）：
+  c64 `bicgstab` batch 4 在 null-vector 阶段失败（HSA_STATUS_ERROR_OUT_OF_RESOURCES
+  / KERNEL VMFault）；c128 `fgmres p1m10 E16`（PYQCU_MG_COARSE_C64=1）
+  在 `build_coarse_assets` 的 `torch.from_numpy(supplied_null_vectors).to(device)`
+  处 OOM（申请 5.27 GiB，已分配 10.84 GiB，仅余 3.34 GiB）。
+- 重试（作业 75922031，`--gauge-direct --gauge-sha256
+  e3b27a2ee9ee3b78b6512549ca84340f8f65c60122d84356ce5693a0324b6acb
+  --source-direct --skip-solution-output`，dof 12 16，c64 batch 2 /
+  c128 batch 1 + PYQCU_MG_COARSE_C64=1；grid [2,1,1,4]，4 节点 8 rank）：
+  - `c64_bicgstab_e16`: PASS 20 it / 0.728354 s / 1.834e-7 / setup 48.019 s
+  - `c128_fgmres_e16_p1m10`: PASS 5 it / 2.247288 s / 3.955e-9 / setup 57.076 s
+  - `c128_bicgstab_e16`: PASS 26 it / 2.386094 s / 4.514e-9 / setup 57.401 s
+  - 对比 QUDA 满血 MG n6 post8（L48 r8，作业 75919528）：c64 0.873482 s（4 it）
+    / c128 1.519897 s（6 it）→ qcu c64（bicgstab）快 1.20×，c128 FGMRES 慢
+    1.48×，c128 bicgstab 慢 1.57×。
+- L32 r4 重试/隔离汇总（作业 75921002/75921799/75922301）：
+  c128 E20 fgmres mu6 9 it/0.87938 s；p1m10 5 it/0.65721 s；p2m12 4 it/
+  0.60517 s（best）；mixed p1m10 6 it/0.74718 s；bicgstab 26 it/0.42018 s；
+  c64 fgmres p2m12 E20 3 it/0.28032 s；c64 bicgstab 20 it/0.20184 s；E16 在
+  L32 FGMRES 上 c64/c128 均 rc=134 VMFault FAIL（E20 正常）。
+- QUDA MG 补测（作业 75919464/75919528，`quda_mg_{c64,c128}_n6_post8`
+  写入 L32_r4/ L48_r8/）：L32 r4 c64 0.255500 s（4 it）/ c128 0.405766 s
+  （6 it）；L48 r8 c64 0.873482 s（4 it）/ c128 1.519897 s（6 it），全部 PASS。
+
+## 5. 资源记录（本轮新增作业；全部 `ulimit -c 0`，结束队列为空）
+
+| 作业 | 名称 | 节点 | 任务×CPU | DCU | Elapsed | 结果 |
+|---|---|---:|---:|---:|---|---|
+| 75918305 | ac9r-mg-sweep | 1 | 4×4 | 4 | 00:07:53 | L24 c128 13 配置 PASS |
+| 75918676 | ac9r-mg-sweep2 | 1 | 4×4 | 4 | 00:09:58 | L24 c128 FINE64/混合 16 配置 PASS |
+| 75919350 | ac9r-mg-sweep3 | 1 | 4×4 | 4 | 00:04:42 | L24 c128 pre/post 8 配置 PASS |
+| 75919994 | ac9r-mg-sweep4 | 1 | 4×4 | 4 | 00:04:36 | L24 c128 8 配置 PASS |
+| 75921216 | ac9r-mg-sweep-c64 | 1 | 4×4 | 4 | 00:03:38 | L24 c64 8 配置 PASS |
+| 75919464 | quda-mg-l32 | 1 | 4×4 | 4 | 00:00:52 | QUDA MG L32 c64/c128 PASS |
+| 75919528 | quda-mg-l48 | 4 | 8×4 | 8 | 00:01:31 | QUDA MG L48 c64/c128 PASS |
+| 75919997 | qcu-mg-l32（首提） | 1 | 4×4 | 4 | 00:02:38 | CANCELLED；E16 VMFault、batch 33 OOM |
+| 75920352 | qcu-mg-l32（二提） | 1 | 4×4 | 4 | 00:04:38 | CANCELLED；E16 VMFault；E20 已完成 PASS |
+| 75921002 | qcu-mg-l32b | 1 | 4×4 | 4 | 00:03:51 | E16 VMFault；E20 p1m10 + bicgstab PASS |
+| 75921799 | qcu-mg-l32c | 1 | 4×4 | 4 | 00:04:38 | mu6、混合 p1m10、bicgstab PASS |
+| 75922301 | qcu-mg-l32s | 1 | 4×4 | 4 | 00:03:05 | c128 p2m12 E20、c64 fgmres PASS；c64 E16 FAIL |
+| 75920001 | qcu-mg-l48（首提） | 4 | 8×4 | 8 | 00:06:20 | CANCELLED；batch 4/2 OOM |
+| 75922031 | qcu-mg-l48r | 4 | 8×4 | 8 | 00:05:12 | 直读输入+batch2/1 三配置 PASS |
+
+- 登录节点无编译/重负载；`pip`/脚本编辑均为短命令。清理过期
+  解/暂存 HDF5 235 个（约 90 GB，配额 90%→72%）。
+
+## 6. 同步
+
+- `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9 MG 段与 §7 注记；
+  `skills/pyqcu-multigrid/SKILL.md`（AC9R raw point MG 对照与参数扫描节）；
+  `logs/v20261216.txt` §0.6 后续状态；本日志。

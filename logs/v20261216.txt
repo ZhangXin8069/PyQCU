@@ -262,7 +262,8 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
      PyQCU 快 1.28×）；c128 均匀 `fgmres-mu6` 0.42385 s / 9 it（QUDA
      0.20665 s / 6 it → QUDA 快 2.05×，混合层级 0.44020 s）。raw point
      场景双方最佳均为混合 BiCGStab（PyQCU 0.0877 < QUDA 0.0927）；
-     **MG c128 差距记为后续优化项**。
+     初测 **MG c128 差距记为后续优化项**（后续结果见下方 20:56 更新与
+     `logs/v202612162056.txt`）。
 2. **交付**：证据日志 `logs/v202612161952.txt`；
    `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§7；
    `docs/kunshan_pyquda_pyqucu_measurements.xlsx` / `-xlsx.md` sheet 28
@@ -314,10 +315,26 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   已同步）；F1 NVIDIA 无设备边界保留。**§0.6 已完成（2026-12-16 19:52，
   证据 `logs/v202612161952.txt`）**：5 个缺口场景 AC9R cuda-qcu vs 满血
   QUDA 对照补齐，cuda-qcu 优化后 15 项同口径对照全胜（full 1.04–1.61×、
-  mixed 1.04–1.09×、c64 1.09–1.16×）；MG c64 领先 1.28×、MG c128 仍
-  落后 2.05×（记为后续优化项）。监控器保持 `logs/v20261216.txt`
-  （cron `a73febfe`；本会话续接 cron `7198aed1` + 磁盘配额 Monitor），
-  不得自行停止。
+  mixed 1.04–1.09×、c64 1.09–1.16×）。MG 后续（2026-12-16 20:56，证据
+  `logs/v202612162056.txt`）已完成：满血 QUDA MG n6 post8 补测 L24/L32/L48
+  三档；cuda-qcu Legacy-MG FGMRES 最优参数 `mu_pre=2/mu_post=12`+E16：
+  L24 r4 c64 0.13839 s vs QUDA 0.13222 s（QUDA 1.05×）、c128 0.27374 s vs
+  0.20665 s（QUDA 1.32×，默认 mu6 2.05× 差距收窄）；L32 r4 c128 0.60517 vs
+  0.40577（1.49×）；L48 r8 c128 2.24729 vs 1.51990（1.48×）。弃用
+  `outer bicgstab` 消融：L24 c64/c128 0.10304/0.19130（比 QUDA 快 1.28×/
+  1.08×）、L32 c64 0.20184（1.27×）、L48 c64 0.72835（1.20×）；MG c128
+  生产 outer 仍落后 1.32–1.49×（未达"显著超越"，保留为后续项；L32 E16
+  FGMRES VMFault、batch 33 c128 OOM 已记录）。监控器保持
+  `logs/v20261216.txt`（cron `a73febfe`；本会话续接 cron `7198aed1` +
+  磁盘配额 Monitor），不得自行停止。
+- **2026-12-16 20:56 更新（证据 `logs/v202612162056.txt`）**：
+  - §0.6 MG 后续：QUDA 满血 MG n6 post8 三档（L24/L32/L48 raw point）已测；
+    cuda-qcu Legacy-MG FGMRES 参数扫描（L24 r4：默认 mu6 2.05× 差距 →
+    `mu_pre=2/mu_post=12`+E16 c128 4it/0.27374 s / c64 3it/0.13839 s）；
+    L32/L48 c128 FGMRES best 0.60517 s / 2.24729 s（QUDA 快 1.49×/1.48×）；
+    c64 Legacy-MG（bicgstab）三档均快于 QUDA c64 MG（1.28×/1.27×/1.20×）；
+    弃用 outer bicgstab 消融数据同日志；L32 E16 FGMRES VMFault 与 L48 内存
+    边界记录在案。作业 14 个（含 3 个 CANCELLED），Elapsed ≤9:58，队列为空。
 - **2026-12-16 19:52 更新（证据 `logs/v202612161952.txt`）**：
   - §0.6 完成：见 §0.6 完成状态与证据日志；AC9R 作业 6 个（+1 失败重提），
     Elapsed ≤4:53，队列为空；工作区代码改动（14 个 C++ 文件）验证后提交。

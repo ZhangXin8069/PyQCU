@@ -114,3 +114,41 @@
 - **粗层 t 维**：L2 的全局 t 必须 ≥ rank 数（t 分割），否则
   `local coarse extents must be positive` 报 0；block-4 的 2³×2 只能
   ≤2 rank。
+
+### AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16）
+
+- **满血 QUDA MG n6 post8（AC9R，raw LIME point 源，solve median）**：
+  L24 r4 c64 0.13222 s / c128 0.20665 s；L32 r4 c64 0.25550 s / c128
+  0.40577 s；L48 r8（grid [2,1,1,4]）c64 0.87348 s / c128 1.51990 s
+  （均 4 it c64 / 6 it c128，PASS；QUDA_GCR_INVERTER + MG）。
+- **Legacy-MG FGMRES 生产 outer 最优扫描（L24 r4 raw point，E20/mg-grid
+  4444/nv3，`solve_case.py`）**：默认 mu_pre 0/mu_post 6 为 9 it / 0.4257 s；
+  提高 post 或加入 pre 平滑显著减迭代：mu_pre 1/mu_post 10 → 5 it /
+  0.312 s；**mu_pre 2/mu_post 12 + E16（`--dof 12 16`）→ 4 it /
+  0.27374 s / 真残差 2.95e-9 / setup 8.23 s**（最优 FGMRES 生产配置）；
+  mu_pre 3/mu_post 12 E16 0.2847 s；mu_pre 0/mu_post ≥12 变慢；E24 崩坏
+  (69 it)；FINE64/COARSE_C64 混合层级 0.41–0.44 s 慢于均匀；restart 5→10、
+  nv-iters 3→4、chebyshev 无增益。c64 同步最优：mu_pre 1/mu_post 10 E16
+  0.1589 s，**mu_pre 2/mu_post 12 E16 → 3 it / 0.13839 s**（仍略慢于
+  QUDA c64 MG 0.13222 s 1.05×）。
+- **L32 r4 raw point**：c128 均匀 E20 mu_pre 1/mu_post 10 → 5 it /
+  0.65721 s（setup 39.4 s，`PYQCU_MG_SETUP_SYNC_ALLOC=1` 同值）；mu_pre 0/
+  mu_post 6 → 9 it / 0.8794 s；**注意：L32 r4 上 E16（`--dof 12 16`）均匀
+  c128 in-run setup 在 AC9R 触发 VMFault（c64/FGMRES 失败；E20 正常），
+  且 batch 33 会 OOM（c128 33-run batch 超过 16 GB，需 `--build-batch-size 4`）。
+  c64 Legacy-MG：`bicgstab` outer 20 it / 0.20184 s（QUDA 0.25550 的 0.79×）。
+- **`outer bicgstab`（事实弃用，仅消融）**：L24 r4 c64 0.10304 s（E16，20 it）、
+  c128 0.19130 s（25 it）——实现上是 deflate 起点一次 V-cycle + fine-only
+  BiCGStab(2)，不应当作 MG 生产配置宣称；L32 r4 c128 0.41930 s（26 it）。
+- **L48 r8 raw point（AC9R 16 GB DCU）**：默认（非直读输入、batch 4/2）
+  in-run setup OOM；用 `--gauge-direct --gauge-sha256 … --source-direct`
+  + 最小 batch（c64 2 / c128 1）+ E16 后 PASS：c64 `bicgstab` 20 it /
+  0.72835 s / setup 48.02 s（QUDA c64 MG 0.87348 s → PyQCU 快 1.20×）；
+  c128 `fgmres p1m10`（`PYQCU_MG_COARSE_C64=1`）5 it / 2.24729 s /
+  setup 57.08 s（QUDA 1.51990 s → QUDA 快 1.48×）；c128 `bicgstab`
+  26 it / 2.38609 s。QUDA 满血 MG 三档：L24 r4 c64 0.13222 / c128
+  0.20665；L32 r4 0.25550 / 0.40577；L48 r8 0.87348 / 1.51990 s。
+- L24/L32/L48 raw point 上双方最佳求解器仍是 standalone 混合 BiCGStab；
+  Legacy-MG FGMRES 生产最优参数 `mu_pre=2/mu_post=12` + E16 在 L24 r4
+  把 c128 差距从 2.05×（默认 mu6）缩到 1.32×、c64 1.05×；证据
+  `logs/v202612162056.txt` 与 `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
