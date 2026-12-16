@@ -189,6 +189,12 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（lonv 远端层单次 permuted 拷贝，`logs/v202612152206.txt` §53）**：
+  `_exchange_lonv_patch` 对 t-only 几何按 patch_t 重排 `recv_displs`（非单调，
+  OpenMPI 实测可用），用一次 `torch_patch[..., first:stop:step, :].copy_`
+  写回两个远端层；4-rank 逐位单测通过，L32 A/B lonv_exchange
+  **0.641→0.566 s（−12%）**、total 18.675→18.594 s，PASS 126 it /
+  5.95e-10；`PYQCU_LONV_PERMUTE_UNPACK=0` 回退；提交 `3ddd4b16`。
 - **2026-12-16 小正结果（默认 in-run batch 32→33，`logs/v202612152206.txt` §47/§52）**：
   `solve_case.py`/`worker.py` 的 `--build-batch-size` 默认改为 33，使 33 个
   tagged run 单组完成（L32 subtract 0.905 s vs 0.945–0.959、stencil_total

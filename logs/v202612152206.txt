@@ -971,3 +971,23 @@
   builder `_distributed_mg_cache.py --batch-size` 仍保持 32（大窗口场景
   显存余量）。无环境开关，显式 `--build-batch-size 32` 可回退。
 - 仓库 Python 提交 `07f2309c`。
+
+## 53. 正结果：lonv 远端层单次 permuted 拷贝（2026-12-16 11:4x）
+
+- 改动：`_exchange_lonv_patch` fast path 在 spatial_direct t-only 几何下，
+  当每个远端 owner 至多贡献 1 层且其在 patch 的 t 位置为等差序列时，
+  把 `recv_displs` 按 patch_t 升序排布（允许非单调位移；OpenMPI 实测
+  接受），`Alltoallv` 后用一次
+  `torch_patch[..., first:stop:step, :].copy_(torch_recv.view(...).permute(...))`
+  将 2 个远端层（L32 位置 0 与 3，step=3）一次写完，替代两次逐层
+  strided 拷贝；其它几何回退旧逐层路径。`PYQCU_LONV_PERMUTE_UNPACK=0`
+  可关闭，默认开启。
+- 逐位单测（75881132，4 task×1 CPU/1 DCU，Elapsed 00:00:17，L32 几何）：
+  MERGE=1+PERMUTE_UNPACK=1 四 rank patch 与全局参考逐位 True，
+  `LONV_MERGE_BITWISE_PASS`。
+- L32 in-run A/B（75881137，4 task×4 CPU/4 DCU，Elapsed 00:01:53；
+  当时共享库为并发会话重建的 `d5042bd7…`，本次仅 Python 路径变化）：
+  base PASS 126 it / 5.897e-10 / solve 8.835 s，lonv_ex **0.6409 s**、
+  total 18.675 s；perm PASS 126 it / 5.952e-10 / solve 8.847 s，
+  lonv_ex **0.5665 s（−0.0745 s，−12%）**、total **18.594 s（−0.081 s）**。
+- 交付：Python 提交 `3ddd4b16`（默认开启）。

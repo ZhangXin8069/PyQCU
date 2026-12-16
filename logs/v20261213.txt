@@ -322,6 +322,10 @@
 > `solve_case.py`/`worker.py` 默认单组 33 run；L32 subtract 0.905 s、
 > stencil_total 4.564 s；L24 subtract 0.272 s、stencil_total 1.654 s；
 > cache builder 默认仍 32。
+> **2026-12-16 11:4x 正结果：lonv 远端层单次 permuted 拷贝**（提交
+> `3ddd4b16`，§53）：4-rank 逐位单测通过；L32 lonv_exchange
+> **0.641→0.566 s（−12%）**、total 18.675→18.594 s，PASS 126 it /
+> 5.952e-10；`PYQCU_LONV_PERMUTE_UNPACK=0` 回退。
 > **2026-12-16 10:0x 正结果：lonv 本地层连续 run 合并拷贝**
 > （提交 `7792e616`，§49）：4-rank 逐位单测通过，L32 lonv_exchange
 > **0.6685→0.5425 s（−19%）**、PASS 129 it / 5.647e-10 / total
