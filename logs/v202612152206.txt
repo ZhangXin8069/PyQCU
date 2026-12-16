@@ -1038,3 +1038,15 @@
   ——**基线库 `c091532a…` 本身就 FAIL**（并发会话正在改动的未提交头文件
   引入，与 walker 无关）；因此本批未覆盖/未 stage 共享库（保留并发会话
   当前构建），仅提交源码 `65b57d0a`，待并发会话修复/提交后自然并入重编。
+
+## 57. 验证：block ortho walker 非线性分支逐位单测（2026-12-16 13:2x）
+
+- 对 mg-grid 非 2 幂几何（`Xf=3,Yf=3,Zf=1,Tf=1, Xc=Yc=Zc=Tc=1`，
+  `m=bx*by*bz*bt=9` 不整除 `blockDim=128`，走 walker 进位分支）直接调用
+  `applyMultigridLocalOrthogonalizeQcu`（E=4,e=12,c128 随机输入）：
+  - baseline 库 `c091532a…`：输出 sha256 `0023170c…`、gram_err
+    6.661e-16；
+  - walker 候选 `79611096…`：输出 sha256 相同、gram_err 相同。
+- 结论：linear 与 carry 两条 walker 路径均与旧 kernel **逐位一致**，
+  `65b57d0a` 可安全并入后续主库重编（75883183，1 task×2 CPU/1 DCU，
+  Elapsed 00:00:21）。
