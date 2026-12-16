@@ -259,6 +259,14 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   同为 26 it）。证据 `logs/v202612162210.txt`、`logs/v202612161952.txt`、
   任务书 §0.6、`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
 
+- **AC9R Legacy-MG 小 E 优化（2026-12-17，仅配置 `--dof 12 E`，库仍 `5e13ac8e…`）**：
+  公共参数 p2m12+cmi1+fgmres/MR/grid4444/nv3/restart5。L24 c64 E2 3 it/0.09769 s
+  （QUDA 0.13222，1.35×）、c128 E1 4 it/0.18589 s（QUDA 0.20665，1.11×）；
+  L32 c64 E1 3 it/0.17880 s（QUDA 0.25550，1.43×）、c128 E1 4 it/0.40491 s
+  （与 QUDA 0.40577 持平，误差内）；setup 降 55–90%。L48 需 E12（E≤10 迭代翻倍）：
+  c128 1.79144 s（QUDA 快 1.18×）、c64 E12 0.78127 s（1.12×）/bicgstab cmi1
+  0.67580 s（1.29×）。L32 c64 E4 rc=134 FAIL。详见 `logs/v202612170057.txt`。
+
 ## Strict MultiGrid Boundary and Lifetime
 
 - `hierarchy_mode="strict"`（或 `StrictMultigrid`）才选择 Strict full-coarse 语义；`setup_operator="schur"` 是 legacy compact odd-Schur/setup-vector 入口，不能当作 Strict 的别名。Strict 下即使传入该值，也不得因此把 coarse 几何或资产改成 compact。

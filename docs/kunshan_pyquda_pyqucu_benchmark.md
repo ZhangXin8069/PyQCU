@@ -1375,10 +1375,10 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
     L24 r4 c64 0.13222 s (4 it) / c128 0.20665 s (6 it)；L32 r4 0.25550 s
     (4 it) / 0.40577 s (6 it)；L48 r8（grid [2,1,1,4]）0.87348 s (4 it) /
     1.51990 s (6 it)；全部 PASS（c64 真残差 <1e-6、c128 <1e-8）。
-  - **Legacy-MG FGMRES 生产 outer 参数精调（AC9R，全部 PASS；最终最优共同
-    参数 `--outer fgmres --smoother mr --mu-pre 2 --mu-post 12
+  - **Legacy-MG FGMRES 生产 outer 参数精调（2026-12-16 E12/E8 阶段，全部
+    PASS；共同参数 `--outer fgmres --smoother mr --mu-pre 2 --mu-post 12
     --mg-grid 4 4 4 4 --nv-iters 3 --coarse-max-iter 1 --coarse-tol-factor
-    1e9 --restart 5` + E12（`--dof 12 12`；L24 c128 用 E8））**：
+    1e9 --restart 5`，以下为小 E 优化前记录）**：
     - L24 r4：默认 mu6 0.42575 s/9 it；`mu_pre=2/mu_post=12`+E16 cmi8
       0.27374 s/4 it；最终（含 halo 重叠，库 5e13ac8e）**c128 E8 4 it /
       0.19996 s / 3.465e-9 / setup 4.009 s**（E12 等 E8 前 0.22929 s）→
@@ -1421,6 +1421,24 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
   0.6–4%；探针实测 `cudaMemPool` ReleaseThreshold=8 GiB 仅把 7×21 MiB
   alloc/free 从 0.382 降到 0.058 ms/cycle，省 0.32 ms <0.5%；建议优先持久化
   MG workspace）。均未改变上述 AC9R 对照数字。
+- **2026-12-17 小 E 优化（最终 MG 最佳；库仍 `5e13ac8e…`，无代码改动，
+  仅 `--dof 12 E` 配置；证据 `logs/v202612170057.txt`）**：
+  共同参数同 `p2m12 + coarse-max-iter 1 + cmi1 + fgmres/MR/grid 4444/nv3/
+  restart 5`，对 L24/L32 扫描 E 发现更小 E 迭代数不变而 setup/周期大幅下降：
+  - L24 r4 c64 **E2** 3 it / **0.09769 s**（复测 0.09867 s）/ setup 0.878 s，
+    真残差 4.20e-7 → 比 QUDA 0.13222 s 快 **1.35×**（复测 1.34×）；
+    c128 **E1** 4 it / **0.18589 s**（复测 0.18798 s）/ setup 1.271 s，
+    真残差 4.23e-9 → 比 QUDA 0.20665 s 快 **1.11×**（复测 1.10×）。
+  - L32 r4 c64 **E1** 3 it / **0.17880 s**（复测 0.17673 s）/ setup 1.518 s，
+    真残差 3.27e-7 → 比 QUDA 0.25550 s 快 **1.43×**（复测 1.45×）；
+    c128 **E1** 4 it / **0.40491 s**（复测 0.40635 s）/ setup 2.787 s，
+    真残差 4.35e-9 → 与 QUDA 0.40577 s **持平（1.00×，样本误差内，不宣称超越）**。
+  - L48 r8：小 E 粗空间不足（c128 E1–E10 均 8 it / 4.49–4.79 s；c64 E1/E2
+    7 it / 2.35–2.40 s），维持 c128 **E12 4 it / 1.79144 s**（QUDA 1.51990 s
+    快 1.18×）、c64 **E12 0.78127 s（1.12×）/ bicgstab cmi1 0.67580 s（1.29×）**。
+  - 边界：L32 c64 E4 触发 DTK VMFault（rc=134），生产用 E1；L24 c64 E4 正常。
+    相对旧 E12/E8：L24/L32 c128 −7.0%/−11.8%，L24/L32 c64 −5.5%/−14.0%，
+    setup 降 55–90%（如 L32 c128 16.54→2.79 s、L24 c128 4.01→1.27 s）。
 - 口径与限制：AC9R（DTK 25.04.2、Z100SM/gfx906）与 Kunshan（DTK 25.04.4）
   为独立环境，墙钟不逐位可比；双方同实例同输入、同容差（c128 1e-8、
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
@@ -1433,14 +1451,15 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
 > cuda-qcu（最终库 `5e13ac8e…`，含 halo staging copy-stream 重叠）在 5 个
 > raw point 缺口场景的 c64 / c128 full / G40 mixed 15 项同口径对照全部快于
 > 满血 QUDA：full 1.03–1.78×、mixed 1.09–1.24×、c64 1.16–1.27×。MG 补测
-> （满血 QUDA MG n6 post8 L24/L32/L48 三档；cuda-qcu Legacy-MG FGMRES 最优
-> `mu_pre=2/mu_post=12`+cmi1+E12（L24 c128 E8））：L24 r4 c64 0.10341 s vs
-> QUDA 0.13222 s（PyQCU 1.28×）、c128 0.19996 s vs 0.20665 s（PyQCU 1.03×）；
-> L32 r4 c64 0.20793 s vs 0.25550 s（PyQCU 1.23×）、c128 0.45894 s vs
-> 0.40577 s（QUDA 1.13×）；L48 r8 c64 0.78127 s vs 0.87348 s（PyQCU 1.12×）、
-> c128 1.79144 s vs 1.51990 s（QUDA 1.18×）。MG c64 三档全面领先 1.12–1.28×，
-> MG c128 L24 已反超 1.03×，L32/L48 仍落后 1.13–1.18×（剩余差距在跨节点
-> 通信/每 cycle 成本）。详见 `logs/v202612162210.txt`。以下 §7 表为 Kunshan
+> （满血 QUDA MG n6 post8 L24/L32/L48 三档；cuda-qcu Legacy-MG FGMRES
+> `mu_pre=2/mu_post=12`+cmi1 + **2026-12-17 小 E**：L24 c64 E2 0.09769 s
+> vs QUDA 0.13222 s（PyQCU 1.35×）、c128 E1 0.18589 s vs 0.20665 s（PyQCU
+> 1.11×）；L32 c64 E1 0.17880 s vs 0.25550 s（PyQCU 1.43×）、c128 E1
+> 0.40491 s vs 0.40577 s（持平 1.00×，误差内）；L48 r8 维持 E12：c64
+> 0.78127 s vs 0.87348 s（PyQCU 1.12×；bicgstab cmi1 0.67580 s → 1.29×）、
+> c128 1.79144 s vs 1.51990 s（QUDA 1.18×）。MG c64 三档领先 1.12–1.43×，
+> MG c128 L24 领先 1.11×、L32 持平、L48 仍落后 1.18×。详见
+> `logs/v202612162210.txt`、`logs/v202612170057.txt`。以下 §7 表为 Kunshan
 > stab75 历史口径，保留原值。
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见

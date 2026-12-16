@@ -218,6 +218,13 @@ mpirun -np 4 /public/home/jiangxy_1/.venv/bin/python refer/huzc/qcu_mg.py \
   gauge/Clover/MG setup；end-to-end 是子进程墙钟，含启动、读场、setup。
 - c64 与 c128 的行不能当作“精度等价”的加速比。
 
+## AC9R 2026-12-17 Legacy-MG 小 E 优化（配置更新，库不变）
+
+在 `logs/v20261216.txt` §0.6 后续中扫描 `--dof 12 E`：L24/L32 小 E 迭代数不变、
+setup 降 55–90%，c64 达 QUDA MG 的 1.35–1.45×、c128 L24 1.11×、L32 持平
+（1.00×，误差内）；L48 需 E12，c128 仍落后 1.18×、c64 1.12–1.29×。
+详见 `logs/v202612170057.txt`、`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
+
 ## AC9R 2026-12-16 后续优化负结果（数字不变）
 
 AC9R 5 个缺口行对照与工作簿 sheet 28 静态块保持终版库 `5e13ac8e…` 不变；晚间
