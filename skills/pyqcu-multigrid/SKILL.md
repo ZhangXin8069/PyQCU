@@ -473,7 +473,8 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   不变），只增开销。
 - Legacy-MG 每次 `applyCloverMultigridQcu` 的 init/end 实测 1.5–4.1 ms
   （solve 88–664 ms 的 0.6–4.1%）；持久 MG workspace/显存池上限约 4%，优先
-  对象/缓冲复用并改善 L48 c128 内存稳定；详见 `logs/v202612162330.txt`。
+  对象/缓冲复用并改善 L48 c128 内存稳定；显存池探针实测 ReleaseThreshold=8GiB
+  仅省 0.32 ms/cycle（<0.5%）；详见 `logs/v202612162330.txt`。
 
 ## 详细历史记录（拆分）
 

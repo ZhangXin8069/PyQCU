@@ -370,6 +370,11 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     Legacy-MG 每次 `applyCloverMultigridQcu` 在计时区内 init/end 分配释放，
     但实测 `MG init/end` 仅 1.5–2.0 ms（L24 c64 3.6 ms / solve 88.2 ms ≈4.1%；
     L32 3.5/195 ≈1.8%；L48 4.1/664 ≈0.6%），池化/持久化最多回收 0.6–4%。
+  - 探针实测（作业 75940287，1 DCU，Elapsed <10 s）：7×21 MiB 循环
+    `cudaMallocAsync/FreeAsync` 默认池 0.382 ms/cycle，ReleaseThreshold=8 GiB
+    后 0.058 ms/cycle（仅省 0.32 ms = L24 c64 MG solve 88 ms 的 0.36%；
+    50 MiB×7 同量级 0.395→0.059 ms）。MG init/end 3.6 ms 其余主要是 5 流同步/
+    memset/coarse_exchange，显存池直接收益 <0.5%。
   - 建议：优先做 MG 持久 workspace 复用（顺带降低 L48 c128 内存碎片/OOM
     风险）；显式 `cudaMemPool` 高水位配置仅作可选；不期待其带来“显著超越”
     级差收益。PyTorch caching allocator 在计时外，对 steady ≈0。

@@ -1418,7 +1418,9 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
   噪声级，c64 真残差漂移 13%，L48 +764 MB）；(3) BiCGStab 真残差核验及
   预触发因子 4/16/64（迭代数不变，仅增 0.2–4.8% 开销）；(4) 显存池评估
   （standalone steady 无分配 ≈0；MG init/end 1.5–4.1 ms，池化/持久化上限
-  0.6–4%，建议优先持久化 MG workspace）。均未改变上述 AC9R 对照数字。
+  0.6–4%；探针实测 `cudaMemPool` ReleaseThreshold=8 GiB 仅把 7×21 MiB
+  alloc/free 从 0.382 降到 0.058 ms/cycle，省 0.32 ms <0.5%；建议优先持久化
+  MG workspace）。均未改变上述 AC9R 对照数字。
 - 口径与限制：AC9R（DTK 25.04.2、Z100SM/gfx906）与 Kunshan（DTK 25.04.4）
   为独立环境，墙钟不逐位可比；双方同实例同输入、同容差（c128 1e-8、
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为

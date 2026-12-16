@@ -430,7 +430,8 @@ rc=0
 
 - 未启用显式 `cudaMemPool`：standalone workspace 缓存使 steady 无分配（≈0）；
   Legacy-MG 每 solve init/end 约 1.5–4.1 ms（solve 的 0.6–4.1%），池化收益
-  上限 ~4%。
+  上限 ~4%；探针（作业 75940287）实测默认池 7×21 MiB alloc/free 0.382 ms，
+  ReleaseThreshold=8 GiB 后 0.058 ms/cycle，仅省 0.32 ms（<0.5%）。
 - gfx906 多 rank dslash 内核已约 159 VGPR；融合 Clover epilogue 会让 12 分量
   局部旋量数组溢出到 208 B private stack 并慢 45–94%，不要在该路径内联 Clover。
   详见 `logs/v202612162330.txt`。

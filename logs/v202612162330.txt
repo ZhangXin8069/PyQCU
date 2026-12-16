@@ -112,6 +112,14 @@ QUDA 22 it，怀疑递归残差滞后导致多迭代。实现：`_run_distribute
   `mg_release_scratch` 同步后 `cudaFree`，不能消除该同步。更高性价比是
   MG 持久 workspace/对象复用（类似 `SolverWorkspace`），并可降低 L48 c128
   内存碎片/OOM 风险，需后续单独实现验证。
+- 探针实测（作业 75940287，1 task×2 CPU/1 DCU，Elapsed <10 s）：7×21 MiB 缓冲
+  循环 `cudaMallocAsync`/`cudaFreeAsync`（warmup 3+20 次）：默认池
+  alloc 0.245 ms + free 0.138 ms = **0.382 ms/cycle**；设置
+  `cudaMemPoolAttrReleaseThreshold=8 GiB` 后 alloc 0.007 ms + free 0.051 ms =
+  **0.058 ms/cycle**，每 cycle 仅省 0.32 ms（L24 c64 MG solve 88 ms 的 0.36%）。
+  50 MiB×7 同量级（0.395→0.059 ms/cycle）。因此 `cudaMemPool` 高水位不能解释
+  或消除 MG init/end 的 3.6 ms（其余为 5 流同步/memset/coarse_exchange 等），
+  实测直接收益 <0.5%；standalone steady 无分配仍 ≈0。
 - 结论：显存池不改变 standalone steady 数字（≈0），MG 收益 ≤0.6–4%，不构成
   “显著超越 QUDA”的主要手段；下一步优先级为 MG 持久 workspace 复用/内存
   稳定性、coarse/V-cycle/fine dslash 内核、L48 c128 迭代数差距。
