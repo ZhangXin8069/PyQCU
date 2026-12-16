@@ -499,11 +499,15 @@ dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持质量
 | 多 rank BiCGStab 点积成对归约（cuBLAS 本地和，5→3 次往返） | `9b8e4695` | null 13.79–13.91→13.66–13.67 s；外层迭代保持 127–128 |
 | null builder 缓存随机 x0（跨 48 次内层求解） | `f0171a8a` | null 13.66→13.45–13.49 s；total 18.83–18.87 s |
 | lonv 本地连续层合并 narrow 拷贝 | `7792e616` | lonv_exchange 0.669→0.543 s（−19%）；4-rank 逐位单测通过 |
+| lonv 远端层单次 permuted unpack（非单调 recv_displs） | `3ddd4b16` | lonv_exchange 0.641→0.566 s（−12%）；4-rank 逐位单测通过 |
+| spatial_direct lonv 跳过无用块元数据 | `49a709e9` | lonv_exchange 0.572→0.537 s（−6%） |
+| in-run 默认 batch 32→33 | `07f2309c` | L32/L24 subtract 各 −0.05/0.015 s，单组 33 run |
 
 负/中性结果（已回退，勿重复）：contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
 subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列展开、contract 站点
 解码表、stencil block-size 128/512、null 内层 c64、null 零初值（质量崩溃）、null
 内层 S*x0 缓存（仅 ~0.05 s 且与并发改动交叉）、自定义 pair 核点积（内层迭代
 1107 vs 1158 但外层 132 it）、lonv chunk 16→128、lonv async Ialltoallv / pinned
-缓冲、跳过二次 block ortho（资产差 ~1e-12）、mpi4py Alltoallw datatype（Open MPI 5
-拒绝）、lonv 非阻塞 Isend/Irecv。完整证据与分相时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
+缓冲、lonv permuted send-pack、跳过二次 block ortho（资产差 ~1e-12）、mpi4py
+Alltoallw datatype（Open MPI 5 拒绝）、lonv 非阻塞 Isend/Irecv。完整证据与分相
+时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
