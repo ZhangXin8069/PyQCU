@@ -1,0 +1,103 @@
+# 2026-12-16 23:30 — AC9R cuda-qcu 超越 QUDA 后续三次优化尝试（均未保留，基线库 5e13ac8e 不变）
+
+任务书：`logs/v20261216.txt` §0.6 后续（用户要求 cuda-qcu 显著且稳定超越满血 QUDA）。
+基线：已提交的 halo copy-stream 重叠库 `5e13ac8e…`（`logs/v202612162210.txt`）。
+本轮在基线之上依次尝试 3 个方向，均在 DCU 上实测后判定无收益/回退，未留下代码改动：
+
+## 1. 多 rank Wilson dslash + Clover epilogue 融合（已完整回退）
+
+设计：把 `give()/give_with_subtract()/give_inv_subtract()` 的 Clover 乘加并入
+`wilson_dslash_inside` 与 `wilson_dslash_{x,y,z,t}_recv` 的 epilogue，按通信维
+优先级 X<Y<Z<T 决定 finalize 站点；支持 compact(36 complex) / block-diagonal
+布局与 MUL / INV_SUB / WITH_SUB 三种模式，覆盖 standalone even-PC 主循环
+（T 与 mixed m64 镜像）与 MG `fine_dslash_op`（T 与 fine64）。回退条件：单 rank、
+out==in、dense 12x12 布局、强制 MPI 测试模式。
+
+实测（库 sha256 `18156712756c87479350dbb5eae5cde5646dd2686ce18aaf75b185d8963c2f9d`，
+作业 75932572，L24 r4 grid 1,1,1,4，20–40 s/项，已取消）：
+- 迭代/真残差：c128 full 23 it / 8.039e-9，mixed 24 it / 3.002e-9，c64 17 it /
+  6.394e-7（状态 PASS，迭代数与基线一致；残差与基线相对差 ~1e-12）。
+- 墙钟退化：L24 r4 full 0.11467→0.22221 s（+94%），mixed 0.08086→0.11744 s
+  （+45%），c64 0.05511→0.08400 s（+52%）。
+
+根因（`dccobjdump` 解出 gfx906 设备 ELF + `llvm-readelf -n` 元数据对比）：
+- 基线 `wilson_dslash_inside<double>` 159 VGPR / private 0 B；融合后
+  127 VGPR + **208 B private stack**；4 个 recv kernel 由 83 VGPR/0 B 变为
+  122–253 VGPR + 64–208 B stack（double/float 差值 96 B = 12 个复数元素，
+  即 12 分量局部旋量数组被溢出到 local memory）。
+- 原因：原有 hop 循环与 epilogue 叠加后寄存器压力超限，编译器把局部数组放栈；
+  hop 累加与 Clover 乘加都反复读写栈槽，主导变慢。已验证的三种修正均未能消栈：
+  (a) 去掉 dense 分支、全部固定边界循环 `#pragma unroll`（inside 函数 18→47 KB，
+  t_recv 4→41 KB，仍 176–208 B stack）；(b) epilogue 改宏、取消局部数组指针
+  传递（仍 176 B stack）；(c) 覆写 `get_src/give_dest/add_dest/get_u/...` 宏为
+  `_Pragma("unroll")` 版本（代码体积与 VREG 不变，仍 208 B stack）。全展开进一步把
+  recv VGPR 推到 221–253、指令体积 ~40–70 KB，I-cache/occupancy 风险更大。
+- 结论：gfx906 256 VGPR 上限下，dslash 内核已有 ~159 VGPR，融合 Clover 乘加需要
+  约 +60–80 VGPR，编译器以局部数组栈溢出换取寄存器，带宽收益被栈流量抵消；
+  已整体 `git checkout` 回退并删除新头文件。
+
+附：x/y 分域迭代数诊断（作业 75933431，55 s，4 task×4 CPU/1 节点，该作业运行时
+`pyqcu/cuda/libqcu.so` 仍为融合库，但只比较迭代数）：
+L24 r4 grid `1 1 1 4` / `2 1 1 2` / `1 2 1 2` 均为 23 it、PASS、残差一致
+（8.0392981987e-9）。说明 x/y 分域本身不改变迭代数，L48 r8（grid 2x1x1x4）
+26 it vs QUDA 22 it 不是分域维度导致的。
+
+## 2. MG fine Clover compact 布局绑定（已回退）
+
+实现：`LatticeCloverMultigrid::init` 后对 `clover_dslash_ee_inv` 与
+`clover_dslash_oo` 分配并 `pack_clover_compact<T,T>` 生成 36 complex/site 紧凑
+缓冲并 `bind_compact`（环境变量 `PYQCU_MG_COMPACT_CLOVER=0` 可关；分配失败自动
+回退 block-diagonal 布局）。库 sha256 `e321f472fbee24e400d8534cacf3f86818922e3c3df7bfe73697e5aa4a64598f`。
+
+实测（quick gate 30/30 PASS，作业 75935720，3:24，4 CPU/1 DCU；MG 作业 75935721
+2:46，4 task×4 CPU/1 节点；L48 作业 75935723 运行 2:18 后取消）：
+- L24 r4 c128 E8：4 it，0.199957→0.197615 s（−1.2%），真残差 3.46463e-9→
+  3.46463e-9（末位差异）；L24 c64 E12：3 it，0.103411→0.103189 s（−0.2%），
+  真残差 3.0169e-7→3.4254e-7（仍 PASS）。
+- L32 r4 c128 E12：4 it，0.458943→0.460491 s（+0.3%）；L32 c64 E12：3 it，
+  0.207929→0.203793 s（−2.0%），残差 2.8353e-7→2.8184e-7。
+- L48 r8 c64 bicgstab cmi1 E16：20 it，0.675803→0.663858 s（−1.8%），
+  真残差 1.929e-7→1.993e-7；c128 两配置未跑完即取消（L48 每字段 compact
+  增加 ~382 MB、两块共 ~764 MB，L48 c128 内存已处边界）。
+- 判定：收益 0–2%，在噪声量级且非单调；c64 真残差漂移 13%（compact 仅保留
+  上三角共轭重建，块 Hermitian 数值误差可见）；L48 c128 有 OOM 风险。已回退，
+  不保留。
+
+## 3. 多 rank BiCGStab 停止前真残差核验（已回退）
+
+动机：基线 L48 r8 c128 full 26 it（最终独立真残差 2.43e-9，远低于 1e-8）而
+QUDA 22 it，怀疑递归残差滞后导致多迭代。实现：`_run_distributed_c128()` 中
+递归残差 `< stop_tolerance2` 时，用 t/s 空闲 scratch 做一次
+`dslash(t, x_o); bistabcg_give_rr(t, b__o, s); _dot(t,t)` 核验真残差，只有真残差
+也达标才停；不达标继续原递归（r/r_tilde/p/v 未扰动）。库 sha256
+`99dd67b1a11bd1e0c27198ce3278ebcc2c53f8a06fcf8d2e58bc827c323032d3`。
+
+实测（作业 75937040，L24/L32 r4，2:18 后取消；75937047 quick gate 2:17 取消；
+75937046 L48 未启动取消）：
+- L24 r4：full 23 it 0.114673→0.115808 s（+1.0%，残差逐位同 8.0392981984e-9）；
+  mixed 24 it 0.080857→0.080988 s（+0.2%）；c64 17 it 0.055107→0.057101 s
+  （+3.6%，残差逐位同 6.3079981e-7）。
+- L32 r4：full 22 it 0.249441→0.261543 s（+4.8%）；mixed 22 it
+  0.146444→0.147570 s（+0.8%）；c64 未跑完取消。
+- 判定：递归残差触发点与真残差达标点无提前量，迭代数完全不降，只增加一次
+  dslash+dot 开销（c64 最高 +3.6%）。QUDA 的迭代数优势并非来自停止判据，已回退。
+
+## 资源与状态
+
+- 作业（全部结束/取消；`scancel` 后 `squeue -u $USER` 为空）：
+  75932571 gate 1:55 cancelled（4 CPU/1 DCU）、75932572 r4 1:55 cancelled
+  （16 CPU/4 task/4 DCU）、75933431 diag 0:55 completed（8 CPU/4 task/4 DCU）、
+  75935720 gate 3:24 completed（4 CPU/1 DCU）、75935721 MG L24/L32 2:46 completed
+  （16 CPU/4 task/4 DCU）、75935723 L48 MG 2:18 cancelled（32 CPU/8 task/4 节点）、
+  75937040 r4 2:18 cancelled（16 CPU/4 task/4 DCU）、75937047 gate 2:17 cancelled
+  （4 CPU/1 DCU）、75937046 L48 0:00 cancelled（未分配资源）。
+- 登录节点编译：3 次全量 DCU 重建（fusion / MG compact / truestop，均
+  `PYQCU_BUILD_JOBS=2`，约 8–9 min/次）与若干 `wilson_dslash.cu` 单文件编译。
+- 当前工作区：干净（`git status` 空）；`cpp/cuda/qcu/libqcu.so` 与
+  `pyqcu/cuda/libqcu.so` 已恢复为基线 `5e13ac8e…`；未改变已提交的 AC9R
+  standalone/MG 数字与工作簿。
+- 结论：cuda-qcu 当前最强版本仍为 `5e13ac8e…`（standalone 15/15 快于满血 QUDA，
+  full 1.03–1.78×、mixed 1.09–1.24×、c64 1.16–1.27×；MG c64 1.12–1.28×、
+  MG c128 L24 1.03×、L32/L48 落后 1.13×/1.18×）。上述 3 个方向记录为负结果，
+  不再重复；若要继续提升，需要避开 dslash 内核寄存器压力（如专用低寄存器
+  Clover 融合内核/双缓冲）或改动求解器/粗层算法，而不是简单 epilogue 内联。

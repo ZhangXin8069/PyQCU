@@ -343,6 +343,19 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
 0.45894 s（QUDA 1.13×）/ L48 1.79144 s（QUDA 1.18×）仍落后；L48 重叠 ≈0
 （跨节点网络主导）。工作簿 sheet 28 的 AC9R 行已同步为 `5e13ac8e…` 终版实测；
 混合参数扫描（TRIGGER/INTERVAL/DELTA 9 配置）无迭代变化，保持默认。
+- **2026-12-16 23:30 更新（证据 `logs/v202612162330.txt`）**：
+  - 继续按"显著超越 QUDA"要求尝试 3 个优化方向，实测后全部回退，基线库
+    `5e13ac8e…` 不变：(1) 多 rank dslash + Clover epilogue 融合（compact/
+    block、MUL/INV_SUB/WITH_SUB，覆盖 standalone even-PC 与 MG fine）：迭代
+    不变但 L24 r4 full/mixed/c64 墙钟 +94%/+45%/+52%；`llvm-readelf -n` 元数据
+    显示 12 分量局部旋量数组溢出到 208 B private stack（recv VGPR 83→122–253），
+    全展开/宏化/放宏 pragma 均未消栈；(2) MG fine Clover compact 布局绑定：
+    quick gate 30/30 PASS，L24 c128 −1.2%/c64 −0.2%、L32 c128 +0.3%/c64 −2.0%、
+    L48 c64 −1.8%，收益噪声级且 c64 残差漂移 13%、L48 +764 MB 风险，回退；
+    (3) 多 rank BiCGStab 停止前真残差核验：迭代完全不变，L24/L32 墙钟
+    +0.2~+4.8%（c64 +3.6%），回退。另 x/y 分域诊断 L24 三网格均 23 it 一致。
+    作业 9 个（2 completed/1 diag/6 cancelled），最长 3:24，队列为空；工作区
+    干净、库恢复 `5e13ac8e…`。负结果已归档，避免重复尝试。
 - **2026-12-16 22:10 更新（证据 `logs/v202612162210.txt`）**：
   - 多 rank halo staging 与计算重叠（copy stream + 事件，`lattice_wilson_dslash.h`，
     库 `5e13ac8e…`）：standalone L24/L32 r4 full −14%、mixed −8~−15%、
