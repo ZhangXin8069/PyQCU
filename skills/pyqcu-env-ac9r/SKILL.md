@@ -426,6 +426,15 @@ rc=0
    （给 QCU DCU 后端找 `nvcc`），运行期走 HIP 不需要。
 
 
+## 2026-12-16 显存池/负结果（AC9R）
+
+- 未启用显式 `cudaMemPool`：standalone workspace 缓存使 steady 无分配（≈0）；
+  Legacy-MG 每 solve init/end 约 1.5–4.1 ms（solve 的 0.6–4.1%），池化收益
+  上限 ~4%。
+- gfx906 多 rank dslash 内核已约 159 VGPR；融合 Clover epilogue 会让 12 分量
+  局部旋量数组溢出到 208 B private stack 并慢 45–94%，不要在该路径内联 Clover。
+  详见 `logs/v202612162330.txt`。
+
 ## 详细历史记录（拆分）
 
 长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

@@ -231,6 +231,19 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   监控器任务书（当前 cron `a73febfe` 已指向 `logs/v20261216.txt`，内容
   随本文件更新；如路径变化同步更换）。
 
+**最终状态（2026-12-16 23:55；证据 `logs/v202612162210.txt`、`logs/v202612162330.txt`）**：
+- 数据补齐与对照交付全部完成并提交：5 个缺口行 AC9R 实测、满血 QUDA 核对、
+  standalone 15/15 同口径快于 QUDA（full 1.03–1.78×、mixed 1.09–1.24×、
+  c64 1.16–1.27×）、MG c64 1.12–1.28×、MG c128 L24 1.03× 反超而 L32/L48
+  仍落后 1.13×/1.18×；工作簿 sheet 28、报告 §6.9/§7、生成器、README、
+  skills 与日志已同步。
+- “显著超越满血 QUDA”目标仍有弱项（L48 full 1.03×、MG c128 L32/L48）；
+  2026-12-16 晚 4 个后续优化方向（Clover epilogue 融合、MG compact、真残差
+  核验、预触发因子）实测后全部回退，负结果归档于 `logs/v202612162330.txt`；
+  显存池/内存池评估见 §2 23:55，建议下一步优先持久化 MG workspace（≤4%）
+  与 coarse/V-cycle/fine dslash 内核，不再重复已归档负方向。
+- 当前最强库 `5e13ac8e…`；工作区干净、队列为空、监控器保持运行。
+
 **完成状态（2026-12-16 19:52，证据 `logs/v202612161952.txt`）**：§0.6 已完成。
 
 1. **5 个缺口场景已补齐 AC9R cuda-qcu vs 满血 QUDA 同实例对照**（raw
@@ -290,24 +303,27 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   `pyqcu/testing` 新增正式用例；性能/源/gauge 身份记录完整；消息提交前
   form audit+large-file 闸门+docs audit；不 `git add -A/.`；不 force push；
   commit 末尾 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
-- 监视器硬性：不得自行停止；到期立即续期；本次按开发者指示把监控器任务书
-  更新为 `logs/v20261216.txt`。
+- 监视器硬性：不得自行停止；到期立即续期；监控器任务书为
+  `logs/v20261216.txt`（会话 cron `7198aed1` 已指向本文件；磁盘配额 Monitor
+  由 `beffeee9/tmp/disk_quota_monitor.py` 驱动，无独立任务书路径），本文件
+  每次更新即为监控器任务书更新。
 - 磁盘：`/work` 配额 499G（之前清理过期 l32 基准后余约53G；继续注意清理
   过期临时文件；不要删并行会话/未提交数据）。
 
 ## 2. 当前状态/续接入口
 
-- HEAD：以 `git log -1` 为准；最近本会话相关：
-  - `ddcfe77a` A6b 闭合（block-subspace/1 默认，L24/L32 cache/生产行 PASS）；
-  - `86e1b304` 合并 origin/main `4bb28277`（I31 严重测试 bug 纠正）；
-  - `4edaeca3` 任务书记录满血 QUDA 状态；
-  - 工作区（本次 0.1 修改）：`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`
-    （CUDA G40 多 rank）、`pyqcu/testing/simple/qcu_bistabcg.py`、
-    `mpi/qcu_bistabcg.py`、`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`、
-    `pyqcu/testing/simple/mixed_cross_check.py`；并行会话另有文件改动，绝不
-     stage/revert 未提交的并行文件。
-- 正在运行/暂停的后台任务：无（CUDA 库重建、满血 QUDA 构建/安装、
-  PyQUDA 扩展重建均已完成；调度队列为空；登录节点无后台编译进程）。
+- HEAD：以 `git log -1` 为准；本会话相关提交链：
+  `92b889cb`（14 个 C++ 文件优化）→ `92824330`→`a33b1119`→`c2604b09`
+  （§0.6 数据/工作簿/MG）→ `54c4dd2f`（halo staging 重叠）→ `dfd477df`
+  （halo 终版数据/工作簿/skills）→ `d13f5aaa`（负结果归档）→ 本次
+  “文档/注释/内存池评估同步”提交。
+- 工作区：干净（`git status` 空）；基线库 `5e13ac8e…` 在
+  `cpp/cuda/qcu/libqcu.so`、`pyqcu/cuda/libqcu.so`、
+  `data/build/cuda-qcu-dcu/libqcu.so` 三处一致。并行会话若有未提交改动，
+  绝不 stage/revert。
+- 正在运行/暂停的后台任务：无调度作业、无登录节点后台编译（调度队列为空，
+  quick gate 等已完成）；会话 cron `7198aed1` 每分钟指向本任务书，磁盘配额
+  Monitor 活跃（30 min 到期立即续期）；**均不得自行停止**。
 - 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
   CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
   A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
@@ -343,6 +359,20 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
 0.45894 s（QUDA 1.13×）/ L48 1.79144 s（QUDA 1.18×）仍落后；L48 重叠 ≈0
 （跨节点网络主导）。工作簿 sheet 28 的 AC9R 行已同步为 `5e13ac8e…` 终版实测；
 混合参数扫描（TRIGGER/INTERVAL/DELTA 9 配置）无迭代变化，保持默认。
+- **2026-12-16 23:55 更新（内存池/显存池评估；证据 `logs/v202612162330.txt` §4）**：
+  - 未尝试显式驱动显存池 API（全仓无 `cudaMemPool*/hipMemPool*` 调用；
+    QUDA 基准反而 `enable_device_memory_pool=False` 属 QUDA 侧）。已有应用层
+    缓冲复用：standalone `SolverWorkspace` / `MixedMirrorWorkspace`（thread_local
+    按 device/lattice 缓存，steady 操作内无 `cudaMalloc*/cudaFree*`），MG
+    coarse 资产在计时外缓存。
+  - 收益上限：standalone steady ≈0（`steady_operation_seconds` 只测 solve 本体，
+    applyInit/End 在计时外；`cudaMallocAsync` 已是运行时 stream-ordered 池）；
+    Legacy-MG 每次 `applyCloverMultigridQcu` 在计时区内 init/end 分配释放，
+    但实测 `MG init/end` 仅 1.5–2.0 ms（L24 c64 3.6 ms / solve 88.2 ms ≈4.1%；
+    L32 3.5/195 ≈1.8%；L48 4.1/664 ≈0.6%），池化/持久化最多回收 0.6–4%。
+  - 建议：优先做 MG 持久 workspace 复用（顺带降低 L48 c128 内存碎片/OOM
+    风险）；显式 `cudaMemPool` 高水位配置仅作可选；不期待其带来“显著超越”
+    级差收益。PyTorch caching allocator 在计时外，对 steady ≈0。
 - **2026-12-16 23:30 更新（证据 `logs/v202612162330.txt`）**：
   - 继续按"显著超越 QUDA"要求尝试 3 个优化方向，实测后全部回退，基线库
     `5e13ac8e…` 不变：(1) 多 rank dslash + Clover epilogue 融合（compact/
@@ -356,6 +386,9 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     +0.2~+4.8%（c64 +3.6%），回退。另 x/y 分域诊断 L24 三网格均 23 it 一致。
     作业 9 个（2 completed/1 diag/6 cancelled），最长 3:24，队列为空；工作区
     干净、库恢复 `5e13ac8e…`。负结果已归档，避免重复尝试。
+  - 23:50 追加：`PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 预触发因子 4/16/64 同样无
+    迭代下降（L24 23 it、L32 22 it 不变，墙钟 0.116/0.119/0.122 s 与
+    0.253/0.259/0.260 s 均慢于基线），L48 未跑即取消；回退并恢复 `5e13ac8e…`。
 - **2026-12-16 22:10 更新（证据 `logs/v202612162210.txt`）**：
   - 多 rank halo staging 与计算重叠（copy stream + 事件，`lattice_wilson_dslash.h`，
     库 `5e13ac8e…`）：standalone L24/L32 r4 full −14%、mixed −8~−15%、

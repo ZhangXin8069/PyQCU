@@ -108,6 +108,10 @@ template <typename T> struct LatticeWilsonDslash {
     const bool phase = !qcu::hop_signs_trivial(set_ptr->host_params);
 
     // ====================================================================
+    // NOTE (2026-12-16): fusing the Clover epilogue into the inside/recv
+    // kernels was measured and rejected: on gfx906 the 12-component local
+    // spinor arrays spill to a 208 B private stack and L24 r4 full/mixed/c64
+    // regress 45-94%.  Keep the split Clover kernels (logs/v202612162330.txt).
     // Multi-rank single-stream fast path (2026-12-16).
     // --------------------------------------------------------------------
     // The legacy multi-rank path spreads the four halo send kernels over

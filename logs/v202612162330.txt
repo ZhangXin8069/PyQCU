@@ -1,4 +1,4 @@
-# 2026-12-16 23:30 — AC9R cuda-qcu 超越 QUDA 后续三次优化尝试（均未保留，基线库 5e13ac8e 不变）
+# 2026-12-16 23:30 — AC9R cuda-qcu 超越 QUDA 后续优化尝试与内存池评估（均未保留，基线库 5e13ac8e 不变）
 
 任务书：`logs/v20261216.txt` §0.6 后续（用户要求 cuda-qcu 显著且稳定超越满血 QUDA）。
 基线：已提交的 halo copy-stream 重叠库 `5e13ac8e…`（`logs/v202612162210.txt`）。
@@ -81,6 +81,40 @@ QUDA 22 it，怀疑递归残差滞后导致多迭代。实现：`_run_distribute
   0.146444→0.147570 s（+0.8%）；c64 未跑完取消。
 - 判定：递归残差触发点与真残差达标点无提前量，迭代数完全不降，只增加一次
   dslash+dot 开销（c64 最高 +3.6%）。QUDA 的迭代数优势并非来自停止判据，已回退。
+- 追加（2026-12-16 23:50）：为排除“真残差核验触发太晚”，再加入
+  `PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 预触发因子（递归残差 < 因子×容差² 即做
+  真残差核验；库 `7f05d4d0…`，作业 75939071/75939073），扫描因子 4/16/64：
+  L24 r4 full c128 均 23 it，steady 0.11604/0.11914/0.12189 s（基线 0.11467 s，
+  残差逐位同 8.0392981984e-9）；L32 r4 full c128 均 22 it，steady
+  0.25275/0.25941/0.25978 s（基线 0.24944 s，残差逐位同 7.8298063038e-9）；
+  L48 作业 75939073 未运行即取消。因子越大核验次数越多、只增开销，迭代数不变；
+  再次确认递归/真残差漂移不是 L48 26 vs QUDA 22 it 的可利用原因。已回退，库恢复
+  `5e13ac8e…`。
+
+## 4. 内存池/显存池评估（2026-12-16 23:55，未实施代码改动）
+
+- 显式驱动内存池：全仓无 `cudaMemPool*`/`hipMemPool*` 调用，未尝试；
+  QUDA 基准 `enable_device_memory_pool=False` 是 QUDA 侧配置。
+- 已有应用层复用：standalone `SolverWorkspace`（7 向量 + compact Clover，
+  thread_local 按 device/lattice 缓存，`applyCloverBistabCgQcu` 稳态调用复用）、
+  `MixedMirrorWorkspace`（c64 镜像缓存，此前实测省 ~25 ms/次多 rank 重建）；
+  `steady_operation_seconds` 只计 solve 调用本体（applyInit/End 在计时外），
+  steady 热路径无 `cudaMalloc*`/`cudaFree*`；`cudaMallocAsync` 本身已走运行时
+  stream-ordered 内存池。PyTorch caching allocator 只在计时外加载张量。
+- Legacy-MG：`applyCloverMultigridQcu` 每次调用在栈上构造
+  `LatticeCloverMultigrid` 并执行 `init()`/`end()`，在计时区内做大量
+  `cudaMallocAsync`/`cudaFreeAsync`；实测日志 `MG init/end`：
+  L24 r4 c64 `1.6+2.0=3.6 ms` / solve `88.2 ms`（4.1%）、L32 r4 c64
+  `1.5+2.0≈3.5 ms` / `195 ms`（1.8%）、L48 r8 c64 `3.3+0.8=4.1 ms` /
+  `664 ms`（0.6%）。因此池化/持久化对 MG 的直接收益上限约 0.6–4%；
+  显式 `cudaMemPool` 高水位/不 trim 可把 alloc/free 变成池内 O(1)，但
+  `cudaMallocAsync/FreeAsync` 已是池接口，且 DTK 上 `cudaFreeAsync` 仍需
+  `mg_release_scratch` 同步后 `cudaFree`，不能消除该同步。更高性价比是
+  MG 持久 workspace/对象复用（类似 `SolverWorkspace`），并可降低 L48 c128
+  内存碎片/OOM 风险，需后续单独实现验证。
+- 结论：显存池不改变 standalone steady 数字（≈0），MG 收益 ≤0.6–4%，不构成
+  “显著超越 QUDA”的主要手段；下一步优先级为 MG 持久 workspace 复用/内存
+  稳定性、coarse/V-cycle/fine dslash 内核、L48 c128 迭代数差距。
 
 ## 资源与状态
 
@@ -101,3 +135,13 @@ QUDA 22 it，怀疑递归残差滞后导致多迭代。实现：`_run_distribute
   MG c128 L24 1.03×、L32/L48 落后 1.13×/1.18×）。上述 3 个方向记录为负结果，
   不再重复；若要继续提升，需要避开 dslash 内核寄存器压力（如专用低寄存器
   Clover 融合内核/双缓冲）或改动求解器/粗层算法，而不是简单 epilogue 内联。
+
+## 5. 最终状态（2026-12-16 23:55）
+
+- 当前库 `5e13ac8e…` 在 `cpp/cuda/qcu/libqcu.so`、`pyqcu/cuda/libqcu.so`、
+  `data/build/cuda-qcu-dcu/libqcu.so` 三处一致；工作区干净，调度队列为空。
+- 本轮共 4 个负结果方向（Clover epilogue 融合、MG compact、真残差核验、
+  预触发因子）+ 显存池评估，均未保留；后续不要重复。
+- 后续优先方向：MG 持久 workspace/对象复用（上限 ~4% 并改善 L48 内存稳定）、
+  coarse/V-cycle/fine dslash 内核优化、L48 full c128 迭代数（26 vs QUDA 22）
+  的算法/预条件差异；不得用非满血 QUDA 对比。

@@ -4866,6 +4866,10 @@ template <typename T> struct LatticeCloverMultigrid {
     // but callers may also supply arbitrary 12x12 matrices.  Probe the two
     // matrices used by the fine Schur dslash once per solve and only select
     // the six-by-six kernels after every off-block entry has been proven zero.
+    // NOTE (2026-12-16): binding compact 36-complex fine Clover copies here
+    // gave only -2%..+0.3% (noise) with c64 residual drift and +764 MB at L48;
+    // kept the full block-diagonal buffers.  Persistent MG workspace reuse is
+    // the recommended memory-pool follow-up (logs/v202612162330.txt).
     fine_clover_block_diagonal_ = clover_schur_matrices_block_diagonal(
         clover_ee_inv, clover_oo, set_ptr);
     clover_dslash_ee_inv.block_diagonal_ = fine_clover_block_diagonal_;

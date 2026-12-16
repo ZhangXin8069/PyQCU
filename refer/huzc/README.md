@@ -218,6 +218,14 @@ mpirun -np 4 /public/home/jiangxy_1/.venv/bin/python refer/huzc/qcu_mg.py \
   gauge/Clover/MG setup；end-to-end 是子进程墙钟，含启动、读场、setup。
 - c64 与 c128 的行不能当作“精度等价”的加速比。
 
+## AC9R 2026-12-16 后续优化负结果（数字不变）
+
+AC9R 5 个缺口行对照与工作簿 sheet 28 静态块保持终版库 `5e13ac8e…` 不变；晚间
+在基线之上尝试的 Clover epilogue 融合、MG compact 绑定、多 rank BiCGStab 真
+残差核验/预触发因子均实测后退回（quick gate 30/30 仅证明构建可用）；显存池
+评估结论为 standalone steady ≈0、Legacy-MG ≤0.6–4%，详见
+`logs/v202612162330.txt`。不要重复这些方向或用非满血 QUDA 对比。
+
 ## 环境
 
 见 `skills/pyqcu-env-kunshan/SKILL.md`。要点：PyQUDA 用

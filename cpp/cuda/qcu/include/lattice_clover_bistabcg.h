@@ -1700,6 +1700,10 @@ template <typename T> struct LatticeCloverBistabCg {
     return total;
   }
 
+  // NOTE (2026-12-16): verifying/refreshing the true residual before accepting
+  // convergence (including precheck factors 4/16/64) does not reduce iterations
+  // on L24/L32/L48 and only adds one dslash+dot; recursive-residual stopping is
+  // retained (logs/v202612162330.txt).
   // Distributed c128 default BiCGStab loop and mixed-path fallback.  Starts
   // from the current consistent (x_o, r, r_tilde) state; after _run_mixed()
   // the T p/v/scalars are still in their post-_run_init restart state.

@@ -464,6 +464,17 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   收敛（49 轮/34.2 s），但每轮 2 matvec+2 V-cycle，远慢于 FGMRES。
 
 
+## 2026-12-16 后续负结果与内存池（AC9R）
+
+- 在 `LatticeCloverMultigrid::init` 绑定 36-complex compact Clover 实测仅
+  −2%~+0.3%（L24/L32/L48 c64/c128，噪声级），c64 真残差漂移 13%、L48
+  +764 MB，已回退，不要重复。
+- 真残差提前核验（含预触发因子 4/16/64）不降 BiCGStab 迭代（L24 23 / L32 22
+  不变），只增开销。
+- Legacy-MG 每次 `applyCloverMultigridQcu` 的 init/end 实测 1.5–4.1 ms
+  （solve 88–664 ms 的 0.6–4.1%）；持久 MG workspace/显存池上限约 4%，优先
+  对象/缓冲复用并改善 L48 c128 内存稳定；详见 `logs/v202612162330.txt`。
+
 ## 详细历史记录（拆分）
 
 长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

@@ -1411,6 +1411,14 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
   - raw point 上双方各自最佳求解器均为 standalone 混合 BiCGStab
     （0.08085 vs 0.09267）；stout 近奇异矩阵仍为 Kunshan 数据（c64 MG
     PyQCU 领先 1.25–1.36×，c128 互有胜负）。
+- **后续优化尝试（2026-12-16 晚，全部回退；详见 `logs/v202612162330.txt`）**：
+  在最终库 `5e13ac8e…` 之上继续尝试 (1) 多 rank dslash + Clover epilogue
+  融合（L24 r4 full/mixed/c64 墙钟 +94%/+45%/+52%，gfx906 局部旋量数组溢出
+  208 B private stack）；(2) MG fine Clover compact 绑定（收益 −2%~+0.3%
+  噪声级，c64 真残差漂移 13%，L48 +764 MB）；(3) BiCGStab 真残差核验及
+  预触发因子 4/16/64（迭代数不变，仅增 0.2–4.8% 开销）；(4) 显存池评估
+  （standalone steady 无分配 ≈0；MG init/end 1.5–4.1 ms，池化/持久化上限
+  0.6–4%，建议优先持久化 MG workspace）。均未改变上述 AC9R 对照数字。
 - 口径与限制：AC9R（DTK 25.04.2、Z100SM/gfx906）与 Kunshan（DTK 25.04.4）
   为独立环境，墙钟不逐位可比；双方同实例同输入、同容差（c128 1e-8、
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
