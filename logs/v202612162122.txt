@@ -1,0 +1,80 @@
+# 2026-12-16 21:22 §0.6 后续追加：Legacy-MG 参数精调（sweep5–7 + 验证）与三档最优配置
+
+## 0. 结论
+
+在 20:56 扫描（默认 mu6 c128 2.05× 差距 → `mu_pre=2/mu_post=12`+E16 0.27374 s）
+基础上继续细调 coarse 参数与 E，得到新的最优 FGMRES 生产配置（共同点：
+`--outer fgmres --smoother mr --mu-pre 2 --mu-post 12 --mg-grid 4 4 4 4
+--nv-iters 3 --coarse-tol-factor 1e9 --restart 5`，`--coarse-max-iter 1`，
+E=`--dof 12 12`（L24 c128 用 E8 更优））：
+
+| 场景 | 配置 | 迭代 | solve s | 真残差 | setup s | 对比满血 QUDA MG |
+|---|---|---:|---:|---:|---:|---|
+| L24 r4 c64 | E12 p2m12 cmi1 | 3 | **0.11462** | 3.017e-7 | 2.752 | QUDA 0.13222（4 it）→ **PyQCU 快 1.15×** |
+| L24 r4 c128 | E8 p2m12 cmi1 | 4 | **0.22929** | 3.465e-9 | 4.062 | QUDA 0.20665（6 it）→ QUDA 快 1.11× |
+| L32 r4 c64 | E12 p2m12 cmi1 | 3 | **0.23422** | 2.835e-7 | 6.616 | QUDA 0.25550（4 it）→ **PyQCU 快 1.09×** |
+| L32 r4 c128 | E12 p2m12 cmi1 | 4 | **0.51909** | 3.302e-9 | 16.846 | QUDA 0.40577（6 it）→ QUDA 快 1.28× |
+| L48 r8 c64 | E12 p2m12 cmi1 | 3 | **0.77743** | 2.807e-7 | 33.203 | QUDA 0.87348（4 it）→ **PyQCU 快 1.12×**（bicgstab cmi1 0.67144 s → 1.30×） |
+| L48 r8 c128 | E12 p2m12 cmi1（COARSE_C64=1, batch1） | 4 | **1.78931** | 3.132e-9 | 38.295 | QUDA 1.51990（6 it）→ QUDA 快 1.18× |
+
+- 相比 20:56 最优（L24 c128 p2m12 E16 cmi8 0.27374 s；L32 c128 p2m12 E20 cmi1
+  之前 0.60517 s；L24/L32 c64 p2m12 E16 0.13839/0.28032 s），c128 快 16%（L24）
+  与 14%（L32），c64 快 17%（L24）与 16%（L32），且 **c64 MG 在生产 FGMRES
+  outer 下也超过 QUDA**（1.15×/1.09×；此前只有弃用 `outer bicgstab` 更快）。
+  相对 20:56 初测（默认 mu6 c128 0.42575 s / 1.28? 2.05× 差距），L24 c128 累计
+  0.42575→0.22929 s（1.86× 提速）。
+
+## 1. 扫描明细（L24 r4 raw point，全部 PASS）
+
+sweep5/6/7（E16/E20 默认 p2m12，除注明）：
+- nv-tol 1e-3：4 it 0.27453；nv-iters 5：4 it 0.27486；nv5+1e-3：4 it 0.27457；
+  nv-solve-atol 0.1/0.05：4 it 0.27507/0.27440 → 收紧 null 空间无收益。
+- p3m14 0.30593；p2m16 0.31662；p4m12 0.29494；p2m11 5 it 0.32320；p3m11 4 it
+  0.27316；p2m13 4 it 0.28427；p3m12 E16 0.28468；p2m12 cmi16 0.28638；
+  chebyshev/restart10/nv4 无增益；grid4442 0.27748；grid2222 0.51088（差）。
+- **coarse-max-iter**（E16 cmi8 0.27374）：cmi6 0.26315 → cmi4 0.25228 →
+  cmi2 0.24265 → **cmi1 0.23822**（均 4 it；coarse_solve 从 42.5 ms 降到 ~5 ms）。
+- **E 扫描**（p2m12 cmi8）：E24 0.85696（69 it，崩）；E20 0.28648；E18 0.27963；
+  E16 0.27374；E14 0.26844；E12 0.26277（setup 6.0 s）；E8 0.24068（cmi4）。
+- 组合最优（p2m12 cmi1）：E16 0.23822；E12 0.23309（setup 6.01）；E8 0.22929
+  （setup 4.06）；L24 c64：E12 0.11462（3 it，setup 2.75）、E8 rc=134 VMFault
+  （c64 E8 不可用）；c128 E12 0.23274。
+- L32 r4（E16 在 L32 FGMRES 上 c64/c128 均 VMFault 未用）：c128 E12 p2m12 cmi1
+  4 it 0.51909（setup 16.85 s）；E20 cmi1 4 it 0.55135（setup 39.41 s）；c64
+  E12 3 it 0.23422（setup 6.62 s）；c64 E20 3 it 0.24998。
+- 口径：solve_case in-run setup（无 cache）；warmup 1 / repeat 3；atol 与
+  acceptance-atol c64 1e-6 / c128 1e-8；lib 02312277d04f…；QUDA 满血
+  0ef07a60…（n6 post8，§20:56 日志）。
+
+## 2. L48 r8 优化配置结果（作业 75924672，直读输入+skip-solution-output）
+
+- c64 `bicgstab` E16 cmi1（batch 2）：PASS 20 it / **0.67144 s** / 1.929e-7 /
+  setup 48.397 s（QUDA 0.87348 → PyQCU 快 1.30×；cmi8 时为 0.72835 s）。
+- c64 `fgmres` p2m12 E12 cmi1（batch 2）：PASS 3 it / **0.77743 s** /
+  2.807e-7 / setup 33.203 s（QUDA 快 1.12×）。
+- c128 `fgmres` p1m10 E16 cmi1（`PYQCU_MG_COARSE_C64=1`, batch 1）：PASS
+  5 it / 1.90207 s / 4.097e-9 / setup 56.780 s（cmi8 时 2.24729 s）。
+- c128 `fgmres` p2m12 E12 cmi1（COARSE_C64=1, batch 1）：PASS 4 it /
+  **1.78931 s** / 3.132e-9 / setup 38.295 s → QUDA 1.51990 s 快 1.18×。
+- 口径同 §1；L48 需 `--gauge-direct --gauge-sha256 … --source-direct
+  --skip-solution-output` + 最小 batch（c64 2 / c128 1）。
+
+## 3. 资源记录
+
+| 作业 | 名称 | 节点 | 任务×CPU | DCU | Elapsed | 结果 |
+|---|---|---:|---:|---:|---|---|
+| 75923218 | ac9r-mg-sweep5 | 1 | 4×4 | 4 | 00:05:38 | L24 10 配置（grid2222 慢） |
+| 75923220 | ac9r-mg-sweep6 | 1 | 4×4 | 4 | 00:05:40 | L24 8 配置 PASS |
+| 75923588 | ac9r-mg-sweep7 | 1 | 4×4 | 4 | 00:04:00 | L24 8 配置 PASS（E8 c64 FAIL rc=134） |
+| 75924123 | mg-opt-l24 | 1 | 4×4 | 4 | 00:01:51 | L24 4 配置（c64 E8 rc=134 FAIL） |
+| 75924124 | mg-opt-l32（首提） | 1 | 4×4 | 4 | 00:01:45 | CANCELLED；SRC 路径 sed 错误，无有效结果 |
+| 75924234 | mg-opt-l32 | 1 | 4×4 | 4 | 00:04:24 | L32 4 配置 PASS |
+| 75924325 | qcu-mg-l48opt（首提） | 4 | 8×4 | 8 | 00:00:36 | 失败（SRC 指向空目录，无有效结果） |
+| 75924672 | qcu-mg-l48opt | 4 | 8×4 | 8 | 00:06:30 | L48 4 配置 PASS |
+
+## 4. 同步
+
+- `logs/v202612162056.txt`（a33b1119）记录 20:56 扫描与三档对照；本追加日志
+  记录 sweep5–7 与最优配置验证；`docs/kunshan_pyquda_pyqucu_benchmark.md`
+  §6.9/§7、`skills/pyqcu-multigrid/SKILL.md` 与
+  `references/history-sections-2026.md`、任务书 `logs/v20261216.txt` 已同步。

@@ -121,34 +121,32 @@
   L24 r4 c64 0.13222 s / c128 0.20665 s；L32 r4 c64 0.25550 s / c128
   0.40577 s；L48 r8（grid [2,1,1,4]）c64 0.87348 s / c128 1.51990 s
   （均 4 it c64 / 6 it c128，PASS；QUDA_GCR_INVERTER + MG）。
-- **Legacy-MG FGMRES 生产 outer 最优扫描（L24 r4 raw point，E20/mg-grid
-  4444/nv3，`solve_case.py`）**：默认 mu_pre 0/mu_post 6 为 9 it / 0.4257 s；
-  提高 post 或加入 pre 平滑显著减迭代：mu_pre 1/mu_post 10 → 5 it /
-  0.312 s；**mu_pre 2/mu_post 12 + E16（`--dof 12 16`）→ 4 it /
-  0.27374 s / 真残差 2.95e-9 / setup 8.23 s**（最优 FGMRES 生产配置）；
-  mu_pre 3/mu_post 12 E16 0.2847 s；mu_pre 0/mu_post ≥12 变慢；E24 崩坏
-  (69 it)；FINE64/COARSE_C64 混合层级 0.41–0.44 s 慢于均匀；restart 5→10、
-  nv-iters 3→4、chebyshev 无增益。c64 同步最优：mu_pre 1/mu_post 10 E16
-  0.1589 s，**mu_pre 2/mu_post 12 E16 → 3 it / 0.13839 s**（仍略慢于
-  QUDA c64 MG 0.13222 s 1.05×）。
-- **L32 r4 raw point**：c128 均匀 E20 mu_pre 1/mu_post 10 → 5 it /
-  0.65721 s（setup 39.4 s，`PYQCU_MG_SETUP_SYNC_ALLOC=1` 同值）；mu_pre 0/
-  mu_post 6 → 9 it / 0.8794 s；**注意：L32 r4 上 E16（`--dof 12 16`）均匀
-  c128 in-run setup 在 AC9R 触发 VMFault（c64/FGMRES 失败；E20 正常），
-  且 batch 33 会 OOM（c128 33-run batch 超过 16 GB，需 `--build-batch-size 4`）。
-  c64 Legacy-MG：`bicgstab` outer 20 it / 0.20184 s（QUDA 0.25550 的 0.79×）。
+- **Legacy-MG FGMRES 生产 outer 最优参数**（`solve_case.py`，in-run setup）：
+  `--outer fgmres --smoother mr --mu-pre 2 --mu-post 12 --mg-grid 4 4 4 4
+  --nv-iters 3 --coarse-max-iter 1 --coarse-tol-factor 1e9 --restart 5`，
+  E12（`--dof 12 12`；L24 c128 用 E8 `--dof 12 8`）：
+  - L24 r4：c64 3 it / **0.11462 s** / setup 2.75 s（比 QUDA c64 快 1.15×）；
+    c128 4 it / **0.22929 s** / setup 4.06 s（E12 0.23274；QUDA c128 快
+    1.11×）。默认 mu6 为 0.42575 s/9 it；中间最优 p2m12 E16 cmi8 0.27374 s。
+  - L32 r4：c64 3 it / 0.23422 s / setup 6.62 s（PyQCU 快 1.09×）；
+    c128 4 it / 0.51909 s / setup 16.85 s（QUDA 快 1.28×；E20 cmi1 0.55135 s）。
+  - L48 r8（直读输入 + 最小 batch，c128 `PYQCU_MG_COARSE_C64=1`）：
+    c64 3 it / 0.77743 s（快 1.12×）；c128 4 it / 1.78931 s / setup 38.30 s
+    （QUDA 快 1.18×）。
+- **扫描要点**：coarse-max-iter 8→1 显著省 coarse_solve（E16: 0.274→0.238 s，
+  均 4 it）；E24 崩坏 69 it；E16 在 L32 FGMRES c64/c128 均 VMFault（rc=134，
+  `PYQCU_MG_SETUP_SYNC_ALLOC=1` 无效）；E8 c64 FAIL（c128 E8 可用）；E12
+  在 L24/L32/L48 均稳定。FINE64/混合层级、restart、chebyshev、nv4/nv5/
+  nv-tol/nv-solve-atol 收紧、grid 4442/2222 均无增益；p2m12 是 4 it 的最小
+  平滑组合（p2m11 退化为 5 it）。
 - **`outer bicgstab`（事实弃用，仅消融）**：L24 r4 c64 0.10304 s（E16，20 it）、
-  c128 0.19130 s（25 it）——实现上是 deflate 起点一次 V-cycle + fine-only
-  BiCGStab(2)，不应当作 MG 生产配置宣称；L32 r4 c128 0.41930 s（26 it）。
-- **L48 r8 raw point（AC9R 16 GB DCU）**：默认（非直读输入、batch 4/2）
-  in-run setup OOM；用 `--gauge-direct --gauge-sha256 … --source-direct`
-  + 最小 batch（c64 2 / c128 1）+ E16 后 PASS：c64 `bicgstab` 20 it /
-  0.72835 s / setup 48.02 s（QUDA c64 MG 0.87348 s → PyQCU 快 1.20×）；
-  c128 `fgmres p1m10`（`PYQCU_MG_COARSE_C64=1`）5 it / 2.24729 s /
-  setup 57.08 s（QUDA 1.51990 s → QUDA 快 1.48×）；c128 `bicgstab`
-  26 it / 2.38609 s。QUDA 满血 MG 三档：L24 r4 c64 0.13222 / c128
-  0.20665；L32 r4 0.25550 / 0.40577；L48 r8 0.87348 / 1.51990 s。
-- L24/L32/L48 raw point 上双方最佳求解器仍是 standalone 混合 BiCGStab；
-  Legacy-MG FGMRES 生产最优参数 `mu_pre=2/mu_post=12` + E16 在 L24 r4
-  把 c128 差距从 2.05×（默认 mu6）缩到 1.32×、c64 1.05×；证据
-  `logs/v202612162056.txt` 与 `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
+  c128 0.19130 s（25 it）；L32 r4 c64 0.20184 s、c128 0.42018 s（26 it）；
+  L48 r8 c64 cmi1 0.67144 s、c128 2.38609 s（26 it）。实现是 deflate 起点
+  1 次 V-cycle + fine-only BiCGStab(2)，不应当作生产 MG 配置宣称。
+- **工程边界**：c128 默认 batch 33 在 L32 tagged stencil setup CUDA OOM
+  （`--build-batch-size 4`）；L48 默认输入/较大 batch 在 16 GB DCU in-run
+  setup OOM（c64 batch 4 HSA 资源耗尽；c128 null-vector 转换需 5.27 GiB
+  时仅余 3.34 GiB），直读输入 + batch 2/1 后通过。
+- raw point 上双方最佳求解器仍是 standalone 混合 BiCGStab；证据
+  `logs/v202612162056.txt`、`logs/v202612162122.txt` 与
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。

@@ -1367,32 +1367,36 @@ sha256 `02312277d04f…`，quick gate 30/30 PASS。完整记录见
     L24 r4 c64 0.13222 s (4 it) / c128 0.20665 s (6 it)；L32 r4 0.25550 s
     (4 it) / 0.40577 s (6 it)；L48 r8（grid [2,1,1,4]）0.87348 s (4 it) /
     1.51990 s (6 it)；全部 PASS（c64 真残差 <1e-6、c128 <1e-8）。
-  - L24 r4 cuda-qcu Legacy-MG 参数扫描（E20 mg-grid 4444 nv3）：
-    默认 FGMRES `mu_pre=0/mu_post=6` 0.42575 s / 9 it；最优
-    **`mu_pre=2/mu_post=12` + E16（`--dof 12 16`）→ c128 4 it /
-    0.27374 s / 真残差 2.954e-9 / setup 8.233 s**（QUDA 仍快 1.32×）、
-    **c64 3 it / 0.13839 s**（QUDA 快 1.05×，基本持平）；E24、FINE64、
-    混合层级、restart、chebyshev、nv4 均无增益。历史弃用 `outer bicgstab`
-    （deflate 起点 1 V-cycle + fine-only BiCGStab(2)，仅消融；与 Kunshan
-    工作簿 tune 候选 `bicgstab` 同口径）：c64 0.10304 s（E16，20 it）/
-    c128 0.19130 s（25 it）→ 比 QUDA c64/c128 MG 快 1.28×/1.08×。
-  - L32 r4：c128 FGMRES 最优 `mu_pre=2/mu_post=12` E20 → 4 it / 0.60517 s /
-    2.741e-9 / setup 39.385 s（p1m10 5 it/0.65721 s；mu6 9 it/0.87938 s；
-    混合层级 p1m10 6 it/0.74718 s），QUDA 0.40577 s → QUDA 快 1.49×；
-    c64 FGMRES p2m12 E20 3 it/0.28032 s（QUDA 快 1.10×）；`outer bicgstab`
-    消融 c64 0.20184 s/20 it（PyQCU 快 1.27×）、c128 0.42018 s/26 it
-    （QUDA 快 1.03×）。工程边界：L32 r4 上 `--dof 12 16`（E16）均匀
-    FGMRES 在 AC9R 对 c64/c128 均 VMFault（rc=134，
-    `PYQCU_MG_SETUP_SYNC_ALLOC=1` 无效），E20 正常；c128 默认 batch 33
-    在 tagged stencil setup CUDA OOM（`--build-batch-size 4` 解决）。
-  - L48 r8：默认（非直读输入、batch 4/2）在 16 GB DCU in-run setup OOM
-    （c64 batch 4 HSA 资源耗尽；c128 null-vector 转换需 5.27 GiB 时仅余
-    3.34 GiB）；改用 `--gauge-direct --gauge-sha256 … --source-direct`
-    + 最小 batch（c64 2、c128 1）+ E16 后 PASS（作业 75922031）：
-    c64 `bicgstab` 20 it / **0.72835 s** / setup 48.02 s（比 QUDA c64
-    0.87348 s 快 1.20×）；c128 `fgmres p1m10`（`PYQCU_MG_COARSE_C64=1`）
-    5 it / **2.24729 s** / setup 57.08 s（QUDA 1.51990 s 快 1.48×）；
-    c128 `bicgstab` 26 it / 2.38609 s（QUDA 快 1.57×）。
+  - **Legacy-MG FGMRES 生产 outer 参数精调（AC9R，全部 PASS；最终最优共同
+    参数 `--outer fgmres --smoother mr --mu-pre 2 --mu-post 12
+    --mg-grid 4 4 4 4 --nv-iters 3 --coarse-max-iter 1 --coarse-tol-factor
+    1e9 --restart 5` + E12（`--dof 12 12`；L24 c128 用 E8））**：
+    - L24 r4：默认 mu6 0.42575 s/9 it；`mu_pre=2/mu_post=12`+E16 cmi8
+      0.27374 s/4 it；最终 **c128 E8 4 it / 0.22929 s / 3.465e-9 / setup
+      4.062 s**（E12 0.23274 s）→ QUDA 0.20665 s 快 1.11×；**c64 E12 3 it /
+      0.11462 s / setup 2.752 s** → 比 QUDA 0.13222 s 快 1.15×。
+    - L32 r4：c128 **E12 4 it / 0.51909 s / 3.302e-9 / setup 16.846 s**
+      （E20 cmi1 0.55135 s）→ QUDA 0.40577 s 快 1.28×；c64 **E12 3 it /
+      0.23422 s / setup 6.616 s** → 比 QUDA 0.25550 s 快 1.09×。
+    - L48 r8（直读输入 + 最小 batch；c128 `PYQCU_MG_COARSE_C64=1`）：
+      c128 **E12 4 it / 1.78931 s / setup 38.295 s** → QUDA 1.51990 s
+      快 1.18×；c64 **E12 3 it / 0.77743 s**（快 1.12×）。
+    - 扫描要点：coarse-max-iter 8→1 省 coarse_solve（0.274→0.238 s，E16）；
+      E24 崩坏 69 it；E16 在 L32 FGMRES 上 c64/c128 均 VMFault（rc=134，
+      `PYQCU_MG_SETUP_SYNC_ALLOC=1` 无效），E8 c64 FAIL（c128 E8 可用）、
+      E12 在 L24/L32/L48 均稳定；FINE64/混合层级、restart、chebyshev、
+      nv4/nv5/nv-tol/nv-solve-atol 收紧、grid 4442/2222 均无增益。
+    - 历史弃用 `outer bicgstab`（deflate 起点 1 V-cycle + fine-only
+      BiCGStab(2)，仅消融；与 Kunshan 工作簿 tune 候选 `bicgstab` 同口径）：
+      L24 r4 c64 0.10304 s（20 it）/ c128 0.19130 s（25 it）→ 比 QUDA 快
+      1.28×/1.08×；L32 r4 c64 0.20184 s（1.27×）、c128 0.42018 s（QUDA
+      快 1.03×）；L48 r8 c64 cmi1 0.67144 s（1.30×）、c128 2.38609 s
+      （QUDA 快 1.57×）。
+    - 工程边界：c128 默认 batch 33 在 L32 tagged stencil setup CUDA OOM
+      （`--build-batch-size 4`）；L48 默认输入/较大 batch 在 16 GB DCU
+      in-run setup OOM（c64 batch 4 HSA 资源耗尽；c128 null-vector 转换需
+      5.27 GiB 时仅余 3.34 GiB），直读输入（`--gauge-direct --gauge-sha256
+      … --source-direct`）+ batch 2/1 后通过。
   - raw point 上双方各自最佳求解器均为 standalone 混合 BiCGStab
     （0.0877 vs 0.0927）；stout 近奇异矩阵仍为 Kunshan 数据（c64 MG
     PyQCU 领先 1.25–1.36×，c128 互有胜负）。
@@ -1408,15 +1412,17 @@ sha256 `02312277d04f…`，quick gate 30/30 PASS。完整记录见
 > cuda-qcu（库 `02312277…`）在 5 个 raw point 缺口场景的 c64 / c128 full /
 > G40 mixed 15 项同口径对照全部快于满血 QUDA（full 1.04–1.61×、mixed
 > 1.04–1.09×、c64 1.09–1.16×）。MG 补测（满血 QUDA MG n6 post8 L24/L32/L48
-> 三档；cuda-qcu Legacy-MG FGMRES 最优参数 `mu_pre=2/mu_post=12`+E16）：
-> L24 r4 c64 0.13839 s vs QUDA 0.13222 s（QUDA 1.05×）、c128 0.27374 s vs
-> 0.20665 s（QUDA 1.32×，较默认 mu6 的 2.05× 差距收窄）；L32 r4 c128
-> 0.60517 s vs 0.40577 s（QUDA 1.49×）；L48 r8 c128 2.24729 s vs 1.51990 s
-> （QUDA 1.48×）。历史弃用 `outer bicgstab` 消融在 L24 r4 c64/c128 为
-> 0.10304/0.19130 s（比 QUDA 快 1.28×/1.08×），c64 三档 1.20–1.28× 快于
-> QUDA。MG c128（FGMRES 生产 outer）仍落后 QUDA 1.32–1.49×，未达"显著
-> 超越"；详见 `logs/v202612162056.txt`。以下 §7 表为 Kunshan stab75 历史口径。
-> 保留原值。
+> 三档；cuda-qcu Legacy-MG FGMRES 最优 `mu_pre=2/mu_post=12`+cmi1+E12
+> （L24 c128 E8））：L24 r4 c64 0.11462 s vs QUDA 0.13222 s（PyQCU 1.15×）、
+> c128 0.22929 s vs 0.20665 s（QUDA 1.11×）；L32 r4 c64 0.23422 s vs
+> 0.25550 s（PyQCU 1.09×）、c128 0.51909 s vs 0.40577 s（QUDA 1.28×）；
+> L48 r8 c64 0.77743 s vs 0.87348 s（PyQCU 1.12×）、c128 1.78931 s vs
+> 1.51990 s（QUDA 1.18×）。历史弃用 `outer bicgstab` 消融在 L24 r4 c64/c128
+> 为 0.10304/0.19130 s（比 QUDA 快 1.28×/1.08×），c64 三档 1.20–1.30× 快于
+> QUDA。MG c64 生产 FGMRES 已全面快于 QUDA（1.09–1.15×）；MG c128
+> （FGMRES 生产 outer）仍落后 QUDA 1.11–1.28×，未达"显著超越"；详见
+> `logs/v202612162056.txt` 与 `logs/v202612162122.txt`。以下 §7 表为
+> Kunshan stab75 历史口径，保留原值。
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。

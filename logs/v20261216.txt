@@ -323,10 +323,23 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   0.40577（1.49×）；L48 r8 c128 2.24729 vs 1.51990（1.48×）。弃用
   `outer bicgstab` 消融：L24 c64/c128 0.10304/0.19130（比 QUDA 快 1.28×/
   1.08×）、L32 c64 0.20184（1.27×）、L48 c64 0.72835（1.20×）；MG c128
-  生产 outer 仍落后 1.32–1.49×（未达"显著超越"，保留为后续项；L32 E16
-  FGMRES VMFault、batch 33 c128 OOM 已记录）。监控器保持
-  `logs/v20261216.txt`（cron `a73febfe`；本会话续接 cron `7198aed1` +
-  磁盘配额 Monitor），不得自行停止。
+  生产 outer 仍落后 1.32–1.49×。**21:22 追加精调**（`logs/v202612162122.txt`）：
+  `coarse-max-iter 1` + E12（L24 c128 E8）→ L24 r4 c64 3it/0.11462 s（比
+  QUDA 快 1.15×）、c128 4it/0.22929 s（QUDA 快 1.11×）；L32 r4 c64
+  0.23422 s（快 1.09×）、c128 0.51909 s（QUDA 快 1.28×）；L48 r8 c64
+  0.77743 s（快 1.12×；bicgstab cmi1 0.67144 → 1.30×）、c128 1.78931 s
+  （QUDA 快 1.18×）。MG c64 生产 FGMRES 已全面快于 QUDA；MG c128 仍落后
+  1.11–1.28×（未达"显著超越"，保留为后续项；L32 E16 FGMRES VMFault、
+  E8 c64 FAIL、batch 33 c128 OOM、L48 直读+最小 batch 边界已记录）。
+  监控器保持 `logs/v20261216.txt`（cron `a73febfe`；本会话续接 cron
+  `7198aed1` + 磁盘配额 Monitor），不得自行停止。
+- **2026-12-16 21:22 更新（证据 `logs/v202612162122.txt`）**：
+  - MG 参数精调（sweep5–7 + 验证）：`coarse-max-iter 1` + E12（L24 c128 E8）
+    p2m12 → L24 c64 0.11462 s / c128 0.22929 s；L32 c64 0.23422 s / c128
+    0.51909 s；L48 c64 0.77743 s（bicgstab cmi1 0.67144）/ c128 1.78931 s；
+    MG c64 生产 FGMRES 三档均快于 QUDA（1.09–1.15×），MG c128 仍落后
+    1.11–1.28×。作业 8 个（2 个失败/取消无有效结果），Elapsed ≤6:30，
+    队列为空。
 - **2026-12-16 20:56 更新（证据 `logs/v202612162056.txt`）**：
   - §0.6 MG 后续：QUDA 满血 MG n6 post8 三档（L24/L32/L48 raw point）已测；
     cuda-qcu Legacy-MG FGMRES 参数扫描（L24 r4：默认 mu6 2.05× 差距 →
