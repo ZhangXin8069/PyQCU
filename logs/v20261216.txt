@@ -335,8 +335,8 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   `data/build/cuda-qcu-dcu/libqcu.so` 三处一致。并行会话若有未提交改动，
   绝不 stage/revert。
 - 正在运行/暂停的后台任务：无调度作业、无登录节点后台编译（调度队列为空，
-  quick gate 等已完成）；会话 cron `7198aed1` 每分钟指向本任务书，磁盘配额
-  Monitor 活跃（30 min 到期立即续期）；**均不得自行停止**。
+  quick gate 等已完成）；会话 cron `7198aed1` 与磁盘配额 Monitor 已按用户
+  2026-12-17 明确指示停止（不再续期），其余监控器不得自行停止。
 - 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
   CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
   A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
