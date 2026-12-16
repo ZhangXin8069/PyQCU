@@ -740,13 +740,43 @@ def _exchange_lonv_patch(
         import torch as _torch
         torch_local = _torch.from_numpy(local_lonv)
         torch_patch = _torch.from_numpy(patch)
-        for layer in range(local_coarse[3]):
-            patch_t = (my_starts[3] + layer
-                       - int(patch_starts[3])) % coarse_global[3]
-            if patch_t >= int(patch_extent[3]):
-                continue
-            torch_patch.select(8, patch_t).copy_(
-                torch_local.select(8, layer))
+        if os.environ.get("PYQCU_LONV_MERGE_LOCAL", "1") not in ("0", ""):
+            # Copy consecutive local t layers as one strided run: the local
+            # layout has Tc adjacent to bt, so a run of k layers is one
+            # contiguous k*bt block per coarse site instead of k separate
+            # 1*bt transfers (bitwise identical).
+            runs: list[tuple[int, int, int]] = []
+            run_layer = -1
+            run_patch = -1
+            run_count = 0
+            for layer in range(local_coarse[3]):
+                patch_t = (my_starts[3] + layer
+                           - int(patch_starts[3])) % coarse_global[3]
+                if patch_t >= int(patch_extent[3]):
+                    if run_count:
+                        runs.append((run_layer, run_patch, run_count))
+                        run_count = 0
+                    continue
+                if (run_count and layer == run_layer + run_count
+                        and patch_t == run_patch + run_count):
+                    run_count += 1
+                else:
+                    if run_count:
+                        runs.append((run_layer, run_patch, run_count))
+                    run_layer, run_patch, run_count = layer, patch_t, 1
+            if run_count:
+                runs.append((run_layer, run_patch, run_count))
+            for layer_start, patch_start, count in runs:
+                torch_patch.narrow(8, patch_start, count).copy_(
+                    torch_local.narrow(8, layer_start, count))
+        else:
+            for layer in range(local_coarse[3]):
+                patch_t = (my_starts[3] + layer
+                           - int(patch_starts[3])) % coarse_global[3]
+                if patch_t >= int(patch_extent[3]):
+                    continue
+                torch_patch.select(8, patch_t).copy_(
+                    torch_local.select(8, layer))
         my_global_layers = [
             (int(my_starts[3]) + layer) % coarse_global[3]
             for layer in range(local_coarse[3])]
