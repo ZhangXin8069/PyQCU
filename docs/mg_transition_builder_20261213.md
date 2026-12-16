@@ -189,6 +189,13 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
+  `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
+  初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两
+  路径，映射顺序不变）；L8 四数据集与当前基线库逐位相同；L32
+  block_ortho **0.1367→0.0895/0.0917 s（−33%）**；提交 `65b57d0a`。
+  注：测量时并发会话未提交头文件构建的基线库 `c091532a…` 自身 L32
+  质量 FAIL（2000 it / 9.6e-8），与本改动无关；本批未覆盖共享库。
 - **2026-12-16 正结果（spatial_direct lonv 跳过无用块元数据，`logs/v202612152206.txt` §55）**：
   `_exchange_lonv_patch` 将 `spatial_direct` 判定提前，仅在 fallback 路径
   构造 `patch_blocks`/`send_blocks`/`recv_blocks`（原 fast path 浪费

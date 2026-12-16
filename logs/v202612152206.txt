@@ -1017,3 +1017,24 @@
   PASS 126 it / 5.967e-10 / solve 8.840 s，lonv_ex **0.5370 s**
   （前一 base 0.5720 s，**−0.035 s，−6%**），total 18.558 s。
 - 提交：Python `49a709e9`。
+
+## 56. 正结果：block orthonormalization 索引增量 walker（2026-12-16 12:5x）
+
+- 改动：`multigrid_local_orthogonalize_cgs2` 在 staging/dot/axpy/final-write
+  四个循环内原对每个元素重复 4 次整数除/模解码 `out_base`；新增
+  `MultigridOrthoWalker`，每线程初始化一次混合基数 digits，循环中按固定
+  `blockDim` 增量推进 out_base（`blockDim % (bx*by*bz*bt)==0` 时退化为
+  线性加 `sites` 步长，否则用进位 walker），线程元素映射/累加顺序不变，
+  数值逐位一致。
+- 正确性：L8 c128 cache 重建（75882721，库候选 `79611096…`）四数据集
+  与当前基线库 `c091532a…` 重建结果（75882796）**逐位相同**
+  （lonv/hnn/hdg/sit maxabs 0.0；两者各自与旧 f4 有 0.0059 差异是
+  并发会话未提交头文件改动所致，与 walker 无关）。
+- L32（75882832 候选 vs 75882899 基线，4×4 CPU/4 DCU）：
+  block_ortho **0.1367 s → 0.0895/0.0917 s（−33%）**；stencil 相位
+  其余不变（fill0.121/dslash1 1.029/dslash2 0.727/subtract 0.959/
+  contract1.400）。
+- 重要：两次 L32 运行外层均 2000 it / ~9.6e-8 FAIL、null ~6.72–6.78 s
+  ——**基线库 `c091532a…` 本身就 FAIL**（并发会话正在改动的未提交头文件
+  引入，与 walker 无关）；因此本批未覆盖/未 stage 共享库（保留并发会话
+  当前构建），仅提交源码 `65b57d0a`，待并发会话修复/提交后自然并入重编。
