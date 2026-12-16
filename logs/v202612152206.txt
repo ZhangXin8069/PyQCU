@@ -861,3 +861,21 @@
   `lattice_clover_dslash.h`/`lattice_wilson_dslash.h`）做未提交改动
   （`skip_stream_sync_`），为不与并行工作交叉，撤销本候选全部源码
   hunk（保留并发改动不动），库恢复 `ab2c7c2a…`。
+
+## 46. 中性/负结果：lonv 交换异步与 pinned 缓冲开关（已回退，2026-12-16 09:0x）
+
+- 纯 Python 候选（`_exchange_lonv_patch` fast path，环境开关，无库改动）：
+  `PYQCU_LONV_ASYNC_EXCHANGE=1` 先打包 sendbuf 并发起 `Ialltoallv`
+  （本地层拷贝期间 `req.Test()` 轮询进度）再 `Wait()`；
+  `PYQCU_LONV_PINNED=1` 用 `torch.empty(..., pin_memory=True)` 分配
+  sendbuf/recvbuf。
+- L32（75879556，4 task×4 CPU/4 DCU，Elapsed 00:03:49；库 `ab2c7c2a…`）：
+  | case | lonv_exchange (s) | null (s) | total (s) | 状态 |
+  |---|---:|---:|---:|---|
+  | base | 0.6377 | 13.563 | 18.852 | PASS 127 it |
+  | async | 0.6336 | 13.523 | 18.799 | PASS 128 it |
+  | pinned | 0.8050 | 13.645 | 19.127 | PASS 127 it |
+  | both | 0.8136 | 13.573 | 19.072 | PASS 127 it |
+- 结论：async 无收益（OpenMPI 单线程进度未与本地拷贝重叠，0.638→0.634 s）；
+  pinned 反而 +0.17 s（HIP 下 pinned 分配/拷贝路径更慢）。源码回退至
+  `3ece2576`（库仍 `ab2c7c2a…`）。
