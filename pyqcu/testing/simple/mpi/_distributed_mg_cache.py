@@ -696,39 +696,46 @@ def _exchange_lonv_patch(
                                         blocks.append((gx, gy, gz, gt))
         return blocks
 
-    patches = [patch_blocks(target) for target in range(size)]
-    send_blocks: list[list[tuple[int, ...]]] = [[] for _ in range(size)]
-    recv_blocks: list[list[tuple[int, ...]]] = [[] for _ in range(size)]
-    for target in range(size):
-        if target == rank:
-            continue
-        for global_coord in patches[target]:
-            if owner_of(global_coord) == rank:
-                send_blocks[target].append(global_coord)
-    for global_coord in patches[rank]:
-        owner = owner_of(global_coord)
-        if owner != rank:
-            recv_blocks[owner].append(global_coord)
-
-    # Stream the exchange in bounded chunks.  A single Alltoallv with every
-    # send and receive block resident needs ~2 GB at L48 (patch 2 GB + send
-    # ~0.5 GB + recv ~1.5 GB), which pushed the 13.5 GB per-task cgroup over
-    # the limit and OOM-killed the 8-rank L48 sample.  Both sides sort the
-    # intersection by global block coordinate so chunk k carries the same
-    # blocks on both ends (the send and receive lists are the same set, but
-    # they are enumerated in different patch orders).
-    for values in send_blocks:
-        values.sort()
-    for values in recv_blocks:
-        values.sort()
     patch_shape = (
         E, sc, int(patch_extent[0]), block[0], int(patch_extent[1]), block[1],
         int(patch_extent[2]), block[2], int(patch_extent[3]), block[3])
-    patch = np.empty(patch_shape, dtype=dtype)
     spatial_direct = all(
         int(patch_extent[axis]) == local_coarse[axis]
         and int(my_starts[axis]) == int(patch_starts[axis])
         for axis in range(3))
+    # The whole-layer spatial_direct path below computes its own layer
+    # metadata; skip the per-block enumeration/sort on that path (the block
+    # lists are only consumed by the fallback exchange).
+    patches = None
+    send_blocks = None
+    recv_blocks = None
+    if not spatial_direct:
+        patches = [patch_blocks(target) for target in range(size)]
+        send_blocks = [[] for _ in range(size)]
+        recv_blocks = [[] for _ in range(size)]
+        for target in range(size):
+            if target == rank:
+                continue
+            for global_coord in patches[target]:
+                if owner_of(global_coord) == rank:
+                    send_blocks[target].append(global_coord)
+        for global_coord in patches[rank]:
+            owner = owner_of(global_coord)
+            if owner != rank:
+                recv_blocks[owner].append(global_coord)
+
+        # Stream the exchange in bounded chunks.  A single Alltoallv with
+        # every send and receive block resident needs ~2 GB at L48 (patch 2 GB
+        # + send ~0.5 GB + recv ~1.5 GB), which pushed the 13.5 GB per-task
+        # cgroup over the limit and OOM-killed the 8-rank L48 sample.  Both
+        # sides sort the intersection by global block coordinate so chunk k
+        # carries the same blocks on both ends (the send and receive lists are
+        # the same set, but they are enumerated in different patch orders).
+        for values in send_blocks:
+            values.sort()
+        for values in recv_blocks:
+            values.sort()
+    patch = np.empty(patch_shape, dtype=dtype)
     if spatial_direct:
         # When the patch carries the full spatial coarse extent at the rank's
         # origin (t-only decomposition), every spatial block is aligned.
