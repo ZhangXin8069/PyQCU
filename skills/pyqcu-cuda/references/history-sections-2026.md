@@ -502,6 +502,7 @@ dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持质量
 | lonv 远端层单次 permuted unpack（非单调 recv_displs） | `3ddd4b16` | lonv_exchange 0.641→0.566 s（−12%）；4-rank 逐位单测通过 |
 | spatial_direct lonv 跳过无用块元数据 | `49a709e9` | lonv_exchange 0.572→0.537 s（−6%） |
 | in-run 默认 batch 32→33 | `07f2309c` | L32/L24 subtract 各 −0.05/0.015 s，单组 33 run |
+| block ortho 索引增量 walker | `65b57d0a` | block_ortho 0.137→0.090 s（−33%）；L8 与基线库逐位相同 |
 
 负/中性结果（已回退，勿重复）：contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
 subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列展开、contract 站点
