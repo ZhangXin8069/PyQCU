@@ -358,6 +358,15 @@
 > **0.6685→0.5425 s（−19%）**、PASS 129 it / 5.647e-10 / total
 > 18.814 s；`PYQCU_LONV_MERGE_LOCAL=0` 回退。
 >
+> **2026-12-16 16:1x 后续筛选（§63–§66，均不采用/未提交）**：
+> contract chunk11 + Clover/null shared 复用（21,504 B，VGPR75，3 blocks/SM）
+> L32 contract 1.806 s vs padded chunk17 1.769–1.774 s（回退）；L24 内层容差
+> 0.25 setup 8.84→8.05 s 但外层 107–110→133 it、solve +0.7 s，0.22 中性；
+> stencil dslash 双流（75890129）stencil 3.724→3.839 s（+3%）回退。
+> 分段打点确认 null 中 **3.14 s 为每进程首次 cublasCreate**（rocBLAS 初始化，
+> 后续 init 2 ms），其余 init 分段 ≤0.04 s；worker I/O <0.5 s；不采用预暖
+> 移出 setup 计时的口径。当前生产最优仍为 `de58eb43`：L32 batch33
+> total 18.253–18.499 s、L24 8.840 s、快速门 30/30 PASS。
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s
 > （连续站点 tile shared staging + 6×6 门控）、inverse 2.73 →

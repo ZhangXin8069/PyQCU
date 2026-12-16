@@ -214,6 +214,17 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   32 B 连续段访存恶化；decode hoist 首版（compile-time tile/kE，VGPR125）
   contract **3.258–3.356 s**，`#pragma unroll 1` 次版 VGPR111 仍 **1.820 s**
   慢于 padded chunk17 的 1.769 s；均放弃。
+- **2026-12-16 后续筛选（负/中性，`logs/v202612152206.txt` §63–§66）**：
+  contract chunk11 + Clover/null shared 复用（21,504 B，VGPR75，理论 3 blocks/SM）
+  的 L32 contract 1.806 s（比 padded chunk17 1.769–1.774 s 回退，PASS 130 it /
+  5.775e-10）；L24 内层容差 0.25 使 setup 8.84→8.05 s 但外层 107–110→133 it /
+  solve +0.7 s，容差 0.22 无收益；tagged stencil 双流 dslash（75890129）stencil
+  3.724→3.839 s（+3%）回退；均不采用。分段打点定位到 in-run setup 中的
+  **3.14 s 固定开销** 为进程内首次 `cublasCreate`（rocBLAS 首次初始化；同一
+  进程后续 init 仅 2 ms），其余 `LatticeSet::init` 分段均 ≤0.04 s；worker
+  读 gauge/source HDF5 共 <0.5 s，无可隐藏空间。不采用预暖移出 setup 计时的
+  口径；除非后续用自研 dot/copy/axpy 替换 cuBLAS（会改变 Krylov 归约末位，
+  需全量回归）否则该成本保持。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

@@ -1180,3 +1180,62 @@
   `python -m pyqcu.test --quick` **30/30 PASS、0 SKIP/FAIL/ERROR/TIMEOUT**，
   117.78 s（c64 8×8×8×16），quick_rc=0。
 - 资源账（本批）：全部任务结束后 `squeue -u $USER` 为空；无残留作业。
+
+## 63. 负结果：contract chunk11 + Clover/null shared 复用（3 blocks/SM 尝试，已放弃，2026-12-16 15:3x）
+
+- 思路：contract 的 Clover staging（仅 transform 用）与 null-vector staging
+  （仅 contraction 用）生命周期不重叠，可复用同一 shared 区；c64 改
+  kRunChunk=11（33=11×11×11）后 shared 只需 21,504 B，chunk11 sums 也减少
+  VGPR（实测 75 vs chunk17 的 84），理论上可容纳 3 blocks/SM。
+- 实现：`c_shared = v_shared`，v staging 移到 transform 之后；L32 单样本
+  （75888051，4 DCU/16 CPU，库 `8ed1d567…`，batch33）：contract **1.806 s**
+  （chunk17 padded 1.769–1.774 s，+2%），stencil_seconds 3.820 vs 3.775，
+  stencil_total 4.054 vs 3.982–3.984；null 13.386 偏低使 proc_seconds
+  18.112，但固定 setup 相位回退。PASS 130 it / 5.775e-10 / solve 9.057 s。
+  额外 chunk 使 null/Clover staging 流量 +20%，抵消（若达到）占用率收益；
+  已放弃，源码未提交。
+
+## 64. 中性/负结果：L24 null 内层容差扫描 0.25 / 0.22（未采用，2026-12-16 15:5x）
+
+- 库 `3dcbfbd9…`，L24 生产 batch33（75889682）：
+  - `--nv-solve-atol 0.25`：PASS 133 it / 5.733e-10 / solve 4.213 s；
+    null **6.229 s**（基线 ~7.03）、total_seconds **8.051 s**（基线 8.840）
+    —— setup 省 ~0.8 s，但外层迭代 107–110→133（+23%）、solve +0.7 s；
+  - `--nv-solve-atol 0.22`：PASS 111 it / 6.192e-10 / solve 3.626 s；
+    null 7.018 s、total 8.830 s —— setup 收益在噪声内，solve +0.1 s。
+- 结论：0.25 以质量/求解迭代换 setup，0.22 无收益；与任务书“容差不是
+  可调项”（2e-1 生产、3e-1 质量崩溃）一致，不采用，不改默认。
+
+## 65. 定位：in-run setup 中 3.1 s 为进程内首次 cublasCreate（fixed startup）
+
+- 背景：L24 null 7.0 s 与 C++ 内部各轮总耗时 ~3.8 s 相差 ~3 s，临时
+  Python/`LatticeSet::init` 分段打点（已恢复源码）：
+  - worker 读 gauge HDF5 0.23–0.28 s、source 0.30–0.35 s（总 <0.5 s）；
+  - `_build_cuda_null_vectors`：gauge_prep 0.03–0.06 s、clover_seconds
+    0.14–0.22 s、qcu_call（C++ null builder）3.83–3.92 s，但 applyInitQcu
+    **3.18–3.22 s**；
+  - `LatticeSet::init` 分段：`cublas_stream` 块（首个 cublasCreate）**3.14 s**，
+    events 0.0002 s、device_params 0.0015 s、plan0 0.0046 s、plan1 0.037 s、
+    plan2 0.0016 s、end_sync 0 s；同一进程后续 patch Clover 的 init
+    `cublas_stream` 仅 0.0022 s（574 µs→2 ms）。
+  - 独立微测（75889387，无 QCU）：`cublasCreate1=3.562 s`、
+    `cublasCreate2=0.00057 s`；stream 创建 ~0.09 ms。尝试
+    `ROCBLAS_TENSILE_LIBPATH` 指向本地 gfx906 拷贝 178 文件（复制 2.84 s）
+    仍段错误/不可行，已放弃。
+- 结论：这是每个 worker 进程首次加载/初始化 rocBLAS 的一次性成本，位于
+  setup 临界路径且不可在仓库代码内廉价消除；除非后续用自研 dot/copy/axpy
+  全替换 cuBLAS（会改变 Krylov 归约末位，需按任务书回归，暂不做）。
+  C++ null builder 本身 L24 ~3.8 s（round3 2.6 s）；worker I/O 无隐藏空间。
+
+## 66. 负结果：tagged stencil dslash 双流并发（已放弃，2026-12-16 16:1x）
+
+- 思路：每个 probe 的 33 个 run 的 fill→dslash1→dslash2 相互独立，只有
+  `even_inverse` 单缓冲串行化；候选用 main + alt 两条 CUDA stream 奇偶
+  group_index 分流，alt 用 `even_inverse` 第二个 parity 槽，event 保证
+  subtract/contract 前两流完成、下一 group alt 等 main contract 完成。
+  `PYQCU_MG_STENCIL_DSLASH_STREAMS=2` 开关，默认1。
+- L32 batch33（75890129，4 DCU/16 CPU，库 `f59b44bb…`，prog 关闭）：
+  s1（单流）PASS 127 it / 5.998e-10 / stencil 3.724 / stencil_total 3.946 /
+  total 18.140 s；s2（双流）PASS 127 it / 6.189e-10 / stencil **3.839**
+  （+3%）/ stencil_total **4.041** / total 18.272 s —— 并发调度/事件同步
+  反而变慢（dslash 内核已足够占满，双流争用资源）。已放弃，源码未提交。
