@@ -124,6 +124,17 @@ QUDA 22 it，怀疑递归残差滞后导致多迭代。实现：`_run_distribute
   “显著超越 QUDA”的主要手段；下一步优先级为 MG 持久 workspace 复用/内存
   稳定性、coarse/V-cycle/fine dslash 内核、L48 c128 迭代数差距。
 
+## 5. 预条件变体诊断（2026-12-17 00:01，无迭代收益）
+
+- 作业 75940735（4 task×4 CPU/1 节点，Elapsed 00:00:38，库 `5e13ac8e…`）：
+  L24 r4 grid 1,1,1,4 设置 `PYQCU_CLOVER_BISTABCG_EVEN=0`（对称 odd-Schur
+  预条件）对照 even-even 默认：
+  c128 full 23 it / 0.11404 s / 真残差 3.241e-9（默认 23 it / 0.11467 s /
+  8.039e-9）；c64 17 it / 0.05486 s / 真残差 4.398e-7（默认 17 it /
+  0.05511 s / 6.308e-7）。迭代数均无变化，墙钟/残差差异在噪声量级。
+- 结论：L48 r8 c128 full 26 it vs QUDA 22 it 并非 even-even 与对称 odd-Schur
+  预条件互换可解释；保持默认，不再重复此方向。
+
 ## 资源与状态
 
 - 作业（全部结束/取消；`scancel` 后 `squeue -u $USER` 为空）：
