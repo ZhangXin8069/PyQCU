@@ -1464,6 +1464,72 @@ sha256 `d48247b2…`（在 `5e13ac8e…` 的 halo staging copy-stream 重叠之�
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
   AC9R 实测（详见 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
 
+### 6.10 AC9R 6 格实测矩阵补充（2026-12-17，raw/stout × point/wall/laplace-eigen）
+
+为与 Kunshan 6 格矩阵对齐并补足"比 stab74 更完整"的 AC9R 实测，AC9R 上以
+raw/stout LIME 与 point/wall/laplace-eigen 源完成 L24/L32 的 5 个缺失 cell
+（raw_wall、raw_laplace、stout_point、stout_wall、stout_laplace；raw_point 仍
+见 §6.9 / 工作簿 sheet 28），每 cell 10 档：cuda-qcu 与满血 QUDA 的
+c64 / c128 full / c128 mixed standalone + 两边 level-2 Legacy MG c64/c128。
+4 个 MPI rank（grid `1 1 1 4`），mass -0.277、csw 1.160920226、t-boundary -1，
+cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
+（L24 c64 E2 / c128 E1，L32 c64/c128 E1），QUDA MG 用 nvec 6/post 8。
+完整 100 行表、逐 cell 比值、输入 sha256、严格门与资源台账见
+`logs/v202612170320.txt`（原始 JSON 在
+`~/.claude/jobs/beffeee9/tmp/ac9r-compare/ac9r-matrix-results/`）。
+
+**standalone 墙钟 qcu/quda（<1 表示 cuda-qcu 更快；括号为迭代数 qcu/QUDA）**：
+
+| lattice | cell | c64 | c128 full | c128 mixed |
+|---|---|---:|---:|---:|
+| L24 | raw_wall | 0.881 (17/16) | 0.583 (23/23) | 0.841 (24/23) |
+| L24 | raw_laplace | 0.849 (19/18) | 0.541 (25/27)† | 0.762 (26/27)† |
+| L24 | stout_point | 0.828 (425/460) | 0.642 (640/611) | 0.979 (652/612) |
+| L24 | stout_wall | 0.900 (489/488) | 0.579 (640/678) | 0.893 (666/688) |
+| L24 | stout_laplace | 0.486 (573/970)‡ | 0.593 (747/770)‡ | 0.899 (766/784)‡ |
+| L32 | raw_wall | 0.875 (18/17) | 0.656 (24/22) | 0.947 (26/22) |
+| L32 | raw_laplace | 0.857 (19/19) | 0.614 (25/26) | 0.817 (26/26) |
+| L32 | stout_point | 0.920 (605/645) | 0.719 (895/827) | 1.068 (916/838) |
+| L32 | stout_wall | 0.971 (602/605) | 0.672 (830/835) | 0.959 (838/857) |
+| L32 | stout_laplace | 0.735 (787/1000)‡ | 0.686 (1000/1000)‡ | 0.981 (1000/1000)‡ |
+
+- †：qcu c128 full/mixed 的原生求解收敛（`native_converged=true`），但独立真残差
+  1.039e-8 / 1.052e-8 略高于 1e-8 验收门，报告 status=FAIL；墙钟仅供观察。
+- ‡：stout 1×0.125 在 mass -0.277 下近奇异（与 Kunshan 工作簿同一结论）：
+  L24 stout_laplace qcu c128 full/mixed 残差 1.11e-8/1.077e-8 FAIL；L32
+  stout_laplace 双方 standalone c128 均 max-iter 1000 FAIL（qcu c64 报告 PASS
+  但残差 1.57e-5 未过严格门；QUDA c64 亦 max-iter FAIL）。
+- 除 L32 stout_point mixed（qcu 慢 6.8%）外，cuda-qcu standalone 在其余 29 项
+  配对墙钟均快于满血 QUDA；stout 近奇异 cell 上 c64 领先幅度最大，但部分 c64
+  残差落在 1.05e-6 严格门之外（runner 报告 PASS 用 dtype floor；严格门统计见
+  日志）。
+
+**MG（qcu/QUDA 时间比；qcu 状态/QUDA 状态）**：
+
+| lattice | cell | c64 ratio (status) | c128 ratio (status) |
+|---|---|---:|---:|
+| L24 | raw_wall | 0.752 PASS/PASS | 0.870 PASS/PASS |
+| L24 | raw_laplace | 0.755 PASS/PASS | 1.095 PASS/PASS |
+| L24 | stout_point | 0.645 PASS/PASS | 0.841 FAIL/PASS |
+| L24 | stout_wall | 0.564 PASS/PASS | 0.738 FAIL/PASS |
+| L24 | stout_laplace | 0.451 PASS/PASS | 0.627 FAIL/PASS |
+| L32 | raw_wall | 0.720 PASS/PASS | 1.304 PASS/PASS |
+| L32 | raw_laplace | 0.743 PASS/PASS | 1.252 PASS/PASS |
+| L32 | stout_point | 0.681 PASS/PASS | 0.675 FAIL/PASS |
+| L32 | stout_wall | 0.649 PASS/PASS | 0.645 FAIL/PASS |
+| L32 | stout_laplace | 0.317 PASS/FAIL | 0.512 FAIL/PASS |
+
+- raw wall/laplace 上 qcu MG c128 4–5 it PASS（L24 墙钟快于 QUDA，L32 慢
+  1.25–1.30×）；stout 近奇异 cell 上 qcu MG c128 全部 FAIL（1000 it；FGMRES
+  自适应门因预条件效果不足而禁用预条件），而 QUDA MG c128 全部 PASS；qcu MG
+  c64 全部 runner PASS 且在 stout 上墙钟更快，但多数跑到 ~600–1000 it，L32
+  stout_point/laplace 残差未过严格门（2.0e-6 / 1.86e-5）。这确认 MG c128 在
+  近奇异 stout 场景是 cuda-qcu 的剩余弱项，不作为 PASS 宣称。
+- 与 Kunshan 对照：6 格趋势一致（stout 高迭代/近奇异失败保留为 FAIL；raw
+  wall/laplace 正常收敛；qcu standalone 占优），AC9R 与 Kunshan 独立环境墙钟
+  不逐位可比，迭代数和真残差同量级；没有发现输入/转换不一致（stout LIME
+  由同一 HDF5 直接转换，双方读取同一文件并 `--stout-already-applied`）。
+
 ## 7. 结论与限制（2026-12-15 更新；AC9R 补充见 §6.9）
 
 > **AC9R 2026-12-16 补充（§6.9）**：Kunshan 表中 raw point 的 cuda-qcu
