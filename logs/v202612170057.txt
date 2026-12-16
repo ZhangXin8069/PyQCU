@@ -142,3 +142,14 @@ COARSE_C64/直读输入，p2m12 基线 4 it / 1.79144 s / setup 39.35 s）：
 - `--coarse-max-iter 4`：8 it / 4.86980 s / setup 38.55 / res 1.881e-9。
 三者均退化为 8 it 且慢于 MR/p2m12/cmi1 基线；L48 c128 确定维持
 `fgmres/MR/p2m12/E12/cmi1`（1.79144 s，QUDA 1.51990 s 快 1.18×）。
+
+## 8. L48 r8 c128 nv-iters / mg-grid 复查（2026-12-17 02:09，均为负结果）
+
+作业 75957596（8 task×4 CPU/4 节点，Elapsed 8:08，库 `d48247b2…`，E12/p2m12/
+cmi1 基线 4 it / 1.79144 s / setup 39.35 s）：
+- `--nv-iters 4`：8 it / 4.65348 s / setup 41.32 / res 1.701e-9；
+- `--nv-iters 5`：8 it / 4.63132 s / setup 43.89 / res 1.611e-9；
+- `--mg-grid 2 2 2 2`：8 it / 4.71602 s / setup 88.64 / res 2.832e-10；
+- `--mg-grid 4 4 4 2`：8 it / 4.57545 s / setup 47.37 / res 1.359e-9。
+全部退化为 8 it 且慢于基线；L48 r8 c128 维持 E12 p2m12 cmi1
+（1.79144 s，QUDA 1.51990 s 快 1.18×）。

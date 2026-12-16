@@ -412,6 +412,9 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
   - 01:23 补充：L48 r8 c128 chebyshev（4.634 s）/cmi2（4.705 s）/cmi4
     （4.870 s）均 8 it 且慢于 MR/p2m12/cmi1 基线（作业 75950652，Elapsed 5:06，
     `logs/v202612170057.txt` §7）。
+  - 02:09 补充：L48 r8 c128 nv-iters 4/5（4.653/4.631 s）、mg-grid 2222
+    （4.716 s）、mg-grid 4442（4.575 s）均 8 it 且更慢（作业 75957596，
+    Elapsed 8:08，`logs/v202612170057.txt` §8）。
 - **2026-12-16 23:55 更新（内存池/显存池评估；证据 `logs/v202612162330.txt` §4）**：
   - 未尝试显式驱动显存池 API（全仓无 `cudaMemPool*/hipMemPool*` 调用；
     QUDA 基准反而 `enable_device_memory_pool=False` 属 QUDA 侧）。已有应用层
