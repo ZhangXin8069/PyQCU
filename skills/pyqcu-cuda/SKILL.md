@@ -242,14 +242,22 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   `bistabcg_give_r_x_mixed<double,float>`，替代 float chunk 累加）；chunk
   快照存 c128 scratch 向量 `t`（不破坏 c128 polish 重启态），非有限回滚时
   恢复 x 并重算 r/r̃。
+- **多 rank halo staging 计算重叠（2026-12-16，`lattice_wilson_dslash.h`）**：
+  fast path 把 D2H/H2D staging 移到 copy stream（`stream_dims[0]` + 线程缓存
+  `cudaEventDisableTiming` 事件）：主 stream 顺序与算术不变，D2H 与 inside
+  kernel/MPI 重叠、H2D 与 inside 尾部重叠；迭代数与真残差逐位不变。
+  L24/L32 r4：standalone full −14%、mixed −8~−15%、c64 −7~−14%；MG c128
+  L24 −12.8%。L48（4 节点跨节点）网络主导，收益 ≈0。
 - **AC9R 5 场景实测（raw point，同 LIME/point 源，warmup 1/repeat 3，PASS）**：
-  优化后库 sha256 `02312277d04f…` 15 项同口径对照全部快于满血 QUDA
+  最终库 sha256 `5e13ac8e…`（含上述重叠）15 项同口径对照全部快于满血 QUDA
   （`0ef07a60…`）。按 L24 r2 / L24 r4 / L32 r2 / L32 r4 / L48 r8 顺序的
-  qcu/quda 比值：full c128 0.661 / 0.701 / 0.623 / 0.718 / 0.958；G40 mixed
-  0.916 / 0.946 / 0.936 / 0.961 / 0.933；c64 0.911 / 0.890 / 0.919 / 0.920 /
-  0.864。混合迭代 L32 24→22（与 QUDA 相同）、L48 44→24；优化前基线 mixed
-  比 QUDA 慢 1.62–2.36×。证据 `logs/v202612161952.txt`、任务书 §0.6、
-  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
+  qcu/quda 比值：full c128 0.594 / 0.603 / 0.562 / 0.615 / 0.972
+  （1.03–1.78×）；G40 mixed 0.805 / 0.872 / 0.837 / 0.818 / 0.920
+  （1.09–1.24×）；c64 0.838 / 0.827 / 0.801 / 0.790 / 0.862（1.16–1.27×）。
+  混合迭代 L32 24→22（与 QUDA 相同）、L48 44→24；优化前基线 mixed 比 QUDA
+  慢 1.62–2.36×。L48 full 1.03× 为弱项（ours 26 it vs QUDA 22 it，Kunshan
+  同为 26 it）。证据 `logs/v202612162210.txt`、`logs/v202612161952.txt`、
+  任务书 §0.6、`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
 
 ## Strict MultiGrid Boundary and Lifetime
 

@@ -1,0 +1,102 @@
+# 2026-12-16 22:10 §0.6 后续：多 rank halo 交换 staging 与计算重叠 + AC9R 对照终版数据
+
+## 0. 结论
+
+1. **新增优化（库 sha256 `5e13ac8e…`）**：`cpp/cuda/qcu/include/lattice_wilson_dslash.h`
+   多 rank single-stream fast path 中，把 halo 的 D2H/H2D staging 拷贝移到专用
+   copy stream（`set_ptr->stream_dims[0]`，事件同步）：
+   - 主 stream：send kernels → record ev_send → inside kernel → (等待 ev_h2d) →
+     recv kernels；
+   - copy stream：wait ev_send → D2H send staging → record ev_d2h（host 仅等
+     此事件后发 MPI）→ [host MPI exchange] → H2D recv staging → record ev_h2d。
+   - 于是 D2H 拷贝与 inside kernel / MPI 重叠，H2D 拷贝与 inside kernel 尾部
+     重叠；主 stream 的 kernel 顺序与全部算术不变，**所有迭代数与真残差与优化前
+     逐位一致**（全部 PASS）。`device_mpi` 路径保持原行为。事件为线程缓存的
+     `cudaEventDisableTiming` 事件。
+2. **收益（1 节点 L24/L32 场景 8–15%）**：
+   - L24 r4 standalone：full 0.13323→**0.11464 s**（−14.0%，QUDA full
+     0.19015 → **1.66×**）、mixed 0.08770→**0.08085 s**（−7.8%，QUDA mixed
+     0.09267 → **1.15×**）、c64 0.05925→**0.05509 s**（−7.0%，QUDA c64
+     0.06659 → **1.21×**）。
+   - L32 r4 standalone：full 0.29119→**0.24943 s**（−14.3%，QUDA 0.40583 →
+     **1.63×**）、mixed 0.17201→**0.14640 s**（−14.9%，QUDA 0.17895 →
+     **1.22×**）、c64 0.12402→**0.10643 s**（−14.2%，QUDA 0.13478 →
+     **1.27×**）。
+   - MG 最优配置（p2m12 cmi1 E12/E8）：L24 r4 c128 0.22929→**0.19996 s**
+     （−12.8%，**快于 QUDA MG c128 0.20665 s 1.03×**）、c64 0.11462→
+     **0.10341 s**（快于 QUDA 0.13222 1.28×）；L32 r4 c128 0.51909→
+     **0.45894 s**（−11.6%，仍慢于 QUDA 0.40577 1.13×）、c64 0.23422→
+     **0.20793 s**（快于 QUDA 0.25550 1.23×）。
+   - **L48 r8（跨 4 节点）无收益（网络/通信主导）**：full 1.38025 vs 1.36026
+     （+1.5%，迭代 26/残差逐位不变，属运行噪声）、mixed 0.74546→0.73537
+     （−1.4%）、c64 0.46028→0.45934（−0.2%）；MG L48 c128 1.79144 vs
+     1.78931（±0.1%）、c64 fgmres 0.78127 vs 0.77743。结论：重叠收益在
+     共享内存节点内明显，在 4 节点跨节点 MPI 主导的 L48 上被网络等待掩盖。
+3. **混合参数扫描（新库）无实质收益**：TRIGGER 0.5/2/4、INTERVAL 12/14、
+   DELTA 1e-4 及组合共 9 配置，迭代数均 24；median 0.07985–0.08113（base
+   0.08057；trig2 0.07985，−0.9% 噪声级）→ 保持默认参数。
+4. **quick gate 30/30 PASS**（作业 75926728，154.42 s，Elapsed 00:02:52；
+   同旧库 quick gate 的 CUDA 用例耗时亦因 dslash 加速而下降）。
+
+## 1. AC9R raw point standalone 终版对照（solve median s，qcu 库
+`5e13ac8e…`，QUDA 满血 `0ef07a60…` 不变；warmup 1/repeat 3 qcu，
+warmup 1/repeat 2 QUDA；全部 PASS，c128 真残差 <1e-8、c64 <1e-6）
+
+| 场景 | qcu full c128 | QUDA full | qcu/QUDA | qcu mixed | QUDA mixed | qcu/QUDA | qcu c64 | QUDA c64 | qcu/QUDA |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L24 r2 | 0.20326 (23it) | 0.34245 (22it) | 0.594 (1.69×) | 0.12091 (24it) | 0.15016 (22it) | 0.805 (1.24×) | 0.08895 (17it) | 0.10619 (17it) | 0.838 (1.19×) |
+| L24 r4 | 0.11464 (23it) | 0.19015 (22it) | 0.603 (1.66×) | 0.08085 (24it) | 0.09267 (22it) | 0.872 (1.15×) | 0.05509 (17it) | 0.06659 (17it) | 0.827 (1.21×) |
+| L32 r2 | 0.43103 (22it) | 0.76763 (22it) | 0.562 (1.78×) | 0.26531 (22it) | 0.31699 (22it) | 0.837 (1.20×) | 0.18899 (17it) | 0.23582 (18it) | 0.801 (1.25×) |
+| L32 r4 | 0.24943 (22it) | 0.40583 (22it) | 0.615 (1.63×) | 0.14640 (22it) | 0.17895 (22it) | 0.818 (1.22×) | 0.10643 (17it) | 0.13478 (18it) | 0.790 (1.27×) |
+| L48 r8 | 1.38025 (26it) | 1.42010 (22it) | 0.972 (1.03×) | 0.73537 (24it) | 0.79892 (22it) | 0.920 (1.09×) | 0.45934 (16it) | 0.53265 (17it) | 0.862 (1.16×) |
+
+- 真残差与迭代数同前（逐位一致）：qcu full 8.039e-9/8.039e-9/7.830e-9/
+  7.830e-9/2.431e-9；mixed 2.844e-9/2.526e-9/9.003e-9/8.187e-9/6.879e-9；
+  c64 6.444e-7/6.308e-7/5.161e-7/5.155e-7/8.772e-7。
+- 全部 15 项同口径对照 cuda-qcu 均快于满血 QUDA：full 1.03–1.78×、
+  mixed 1.09–1.24×、c64 1.16–1.27×（L48 full 1.03× 为唯一弱项，原因是
+  ours 26 it vs QUDA 22 it；L48 与 Kunshan 实测同为 26 it，非回归）。
+
+## 2. AC9R raw point Legacy-MG 终版对照（FGMRES 生产 outer，最优参数 p2m12
++ cmi1 + E12（L24 c128 E8）；solve median s，全部 PASS）
+
+| 场景 | qcu c64 | QUDA MG c64 | qcu/QUDA | qcu c128 | QUDA MG c128 | qcu/QUDA |
+|---|---:|---:|---:|---:|---:|---:|
+| L24 r4 | 0.10341 (3it, setup 2.69) | 0.13222 (4it) | 0.782 (1.28×) | 0.19996 (4it, setup 4.01) | 0.20665 (6it) | 0.968 (1.03×) |
+| L32 r4 | 0.20793 (3it, setup 6.39) | 0.25550 (4it) | 0.814 (1.23×) | 0.45894 (4it, setup 16.54) | 0.40577 (6it) | 1.131 (QUDA 1.13×) |
+| L48 r8 | 0.78127 (3it, setup 33.10) | 0.87348 (4it) | 0.894 (1.12×) | 1.79144 (4it, setup 39.34) | 1.51990 (6it) | 1.179 (QUDA 1.18×) |
+
+- L48 c64 `bicgstab` cmi1 消融 0.67580 s（1.29× 快于 QUDA c64）；L48 c128
+  `bicgstab` 消融 2.38609 s（旧库同口径，重叠对其无影响）；历史消融
+  `outer bicgstab`（弃用）L24 0.10304/0.19130（旧库数据，仍作参考）。
+- MG 剩余差距：c128 L32 慢 1.13×、L48 慢 1.18×；c128 L24 已反超 1.03×；
+  c64 三档 1.12–1.28× 领先。c128 L32/L48 的差距来自 QuDA 每迭代更轻
+  （MG c128 迭代 4 vs 6 已少于 QUDA，但跨节点/较大格点每 cycle 成本仍高）。
+
+## 3. 资源记录（本轮新增作业；全部 `ulimit -c 0`，结束队列为空）
+
+| 作业 | 名称 | 节点 | 任务×CPU | DCU | Elapsed | 结果 |
+|---|---|---:|---:|---:|---|---|
+| 75926728 | quick-gate-ovl | 1 | 1×4 | 1 | 00:02:52 | 30/30 PASS |
+| 75926729 | ac9r-ovl-r4 | 1 | 4×4 | 4 | 00:02:33 | L24/L32 r4 full/mixed/c64 PASS |
+| 75926730 | ac9r-ovl-mg | 1 | 4×4 | 4 | 00:03:05 | L24/L32 MG 4 配置 PASS |
+| 75927258 | ac9r-ovl-r2 | 1 | 2×2 | 2 | 00:03:25 | L24/L32 r2 full/mixed/c64 PASS |
+| 75927277 | ac9r-ovl-l48 | 4 | 8×4 | 8 | 00:04:25 | L48 r8 full/mixed/c64 PASS |
+| 75927281 | qcu-mg-l48o | 4 | 8×4 | 8 | 00:08:02 | L48 MG 4 配置 PASS |
+| 75927322 | ac9r-mixed-tune | 1 | 4×4 | 4 | 00:02:40 | 9 配置 PASS（无迭代变化） |
+
+- 构建在登录节点 `PYQCU_BUILD_JOBS=2` 完成（`build_overlap.log`，SUCCESS，
+  库 sha 5e13ac8e… 已 stage 到 `pyqcu/cuda/libqcu.so`）。
+- 磁盘：本轮无新增清理；配额 72%（此前清理后）。
+
+## 4. 同步
+
+- 代码：`cpp/cuda/qcu/include/lattice_wilson_dslash.h`（copy-stream 重叠）。
+- 数据：`$CLAUDE_JOB_DIR/tmp/ac9r-compare/L{24,32}_r{2,4}_ovl/`、
+  `L48_r8_ovl/`、`L{24,32}_r4_mg_ovl/`、`L48_r8_mg_ovl/`、
+  `L24_r4_mixed_tune/`。
+- 文档/工作簿/技能/任务书：`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§7、
+  `docs/kunshan_pyquda_pyqucu_measurements.xlsx` 与 `-xlsx.md` sheet 28 的
+  AC9R 行更新为 `5e13ac8e` 库实测（生成器 `AC9R_MIXED_FILL` 同步）、
+  `skills/pyqcu-cuda`、`skills/pyqcu-multigrid`（references）、
+  `logs/v20261216.txt`。

@@ -125,14 +125,17 @@
   `--outer fgmres --smoother mr --mu-pre 2 --mu-post 12 --mg-grid 4 4 4 4
   --nv-iters 3 --coarse-max-iter 1 --coarse-tol-factor 1e9 --restart 5`，
   E12（`--dof 12 12`；L24 c128 用 E8 `--dof 12 8`）：
-  - L24 r4：c64 3 it / **0.11462 s** / setup 2.75 s（比 QUDA c64 快 1.15×）；
-    c128 4 it / **0.22929 s** / setup 4.06 s（E12 0.23274；QUDA c128 快
-    1.11×）。默认 mu6 为 0.42575 s/9 it；中间最优 p2m12 E16 cmi8 0.27374 s。
-  - L32 r4：c64 3 it / 0.23422 s / setup 6.62 s（PyQCU 快 1.09×）；
-    c128 4 it / 0.51909 s / setup 16.85 s（QUDA 快 1.28×；E20 cmi1 0.55135 s）。
-  - L48 r8（直读输入 + 最小 batch，c128 `PYQCU_MG_COARSE_C64=1`）：
-    c64 3 it / 0.77743 s（快 1.12×）；c128 4 it / 1.78931 s / setup 38.30 s
-    （QUDA 快 1.18×）。
+  - L24 r4（含 2026-12-16 halo staging copy-stream 重叠，库 `5e13ac8e…`）：
+    c64 3 it / **0.10341 s** / setup 2.69 s（比 QUDA c64 0.13222 快 1.28×）；
+    c128 E8 4 it / **0.19996 s** / 3.465e-9 / setup 4.01 s（**快于 QUDA
+    c128 0.20665 1.03×**）。默认 mu6 0.42575 s/9 it；重叠前最优 0.22929 s。
+  - L32 r4：c64 3 it / 0.20793 s / setup 6.39 s（比 QUDA 0.25550 快 1.23×）；
+    c128 4 it / 0.45894 s / setup 16.54 s（QUDA 0.40577 快 1.13×；E20 cmi1
+    0.55135 s，重叠前 0.51909 s）。
+  - L48 r8（直读输入 + 最小 batch，c128 `PYQCU_MG_COARSE_C64=1`；重叠对
+    L48 无收益——跨节点网络主导）：c64 3 it / 0.78127 s（比 QUDA 0.87348
+    快 1.12×；bicgstab cmi1 0.67580 s → 1.29×）；c128 4 it / 1.79144 s /
+    setup 39.34 s（QUDA 1.51990 快 1.18×）。
 - **扫描要点**：coarse-max-iter 8→1 显著省 coarse_solve（E16: 0.274→0.238 s，
   均 4 it）；E24 崩坏 69 it；E16 在 L32 FGMRES c64/c128 均 VMFault（rc=134，
   `PYQCU_MG_SETUP_SYNC_ALLOC=1` 无效）；E8 c64 FAIL（c128 E8 可用）；E12

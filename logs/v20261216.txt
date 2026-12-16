@@ -333,6 +333,24 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   E8 c64 FAIL、batch 33 c128 OOM、L48 直读+最小 batch 边界已记录）。
   监控器保持 `logs/v20261216.txt`（cron `a73febfe`；本会话续接 cron
   `7198aed1` + 磁盘配额 Monitor），不得自行停止。
+
+**最终（2026-12-16 22:10，证据 `logs/v202612162210.txt`）**：新增多 rank halo
+staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`，
+迭代/真残差逐位不变，quick gate 30/30 PASS）：standalone 15/15 同口径全部快于
+满血 QUDA（full 1.03–1.78×、mixed 1.09–1.24×、c64 1.16–1.27×；L48 full
+1.03× 弱项：26 it vs QUDA 22 it，Kunshan 同为 26 it）；MG c64 三档
+1.12–1.28×；MG c128 L24 0.19996 s 反超 QUDA 0.20665 s（1.03×），L32
+0.45894 s（QUDA 1.13×）/ L48 1.79144 s（QUDA 1.18×）仍落后；L48 重叠 ≈0
+（跨节点网络主导）。工作簿 sheet 28 的 AC9R 行已同步为 `5e13ac8e…` 终版实测；
+混合参数扫描（TRIGGER/INTERVAL/DELTA 9 配置）无迭代变化，保持默认。
+- **2026-12-16 22:10 更新（证据 `logs/v202612162210.txt`）**：
+  - 多 rank halo staging 与计算重叠（copy stream + 事件，`lattice_wilson_dslash.h`，
+    库 `5e13ac8e…`）：standalone L24/L32 r4 full −14%、mixed −8~−15%、
+    c64 −7~−14%；MG c128 L24 0.22929→0.19996 s（反超 QUDA 1.03×）、
+    c64 0.11462→0.10341 s；L48 跨节点网络主导无收益（1.38 s 满格 26 it）。
+    standalone 15/15 快于满血 QUDA（full 1.03–1.78×、mixed 1.09–1.24×、
+    c64 1.16–1.27×）；工作簿 sheet 28 AC9R 行更新；混合参数扫描无变化。
+    作业 7 个（quick gate + 6 个验证/扫描），Elapsed ≤8:02，队列为空。
 - **2026-12-16 21:22 更新（证据 `logs/v202612162122.txt`）**：
   - MG 参数精调（sweep5–7 + 验证）：`coarse-max-iter 1` + E12（L24 c128 E8）
     p2m12 → L24 c64 0.11462 s / c128 0.22929 s；L32 c64 0.23422 s / c128

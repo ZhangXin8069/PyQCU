@@ -403,7 +403,7 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   各 rank 用 `read_lime_gauge_slab` 只读本地 QDP slab（已与 memmap
   逐位对照）。生产提交必须带该参数，否则 L48 setup 会超过 10 分钟。
 
-- AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16）：最优 `mu_pre=2/mu_post=12`+`coarse-max-iter 1`+E12（L24 c128 E8）→ L24 c128 4 it/0.22929 s、c64 3 it/0.11462 s；L32 c128 0.51909 s/c64 0.23422 s；L48 c128 1.78931 s/c64 0.77743 s；满血 QUDA MG 三档与扫描边界（L32 E16 VMFault、L48 直读+最小 batch）→ 见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+- AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16）：最优 `mu_pre=2/mu_post=12`+`coarse-max-iter 1`+E12（L24 c128 E8）与 halo staging copy-stream 重叠 → L24 c128 4 it/**0.19996 s**（快于 QUDA 0.20665 1.03×）、c64 3 it/**0.10341 s**（1.28×）；L32 c128 0.45894 s/c64 0.20793 s（c64 1.23×）；L48 c128 1.79144 s/c64 0.78127 s（1.12×）；满血 QUDA MG 三档与扫描边界 → 见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
 
 ### 批量生产：MRHS、c64 cache、持久 V-cycle（2026-12-12，L24 AC9R 实测）
 
