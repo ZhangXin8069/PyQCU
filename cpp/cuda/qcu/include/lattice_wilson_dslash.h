@@ -6,6 +6,30 @@
 #include "./lattice_set.h"
 #include "./wilson_dslash.h"
 namespace qcu {
+namespace dslash_detail {
+// Per-thread cached timing-free events used to overlap the multi-rank halo
+// staging copies with the interior dslash kernel (2026-12-16).  Events are
+// created lazily on the current device and reused across calls.
+inline cudaEvent_t dslash_event(int slot) {
+  struct Cache {
+    cudaEvent_t ev[3] = {nullptr, nullptr, nullptr};
+    int device = -1;
+  };
+  static thread_local Cache cache;
+  int dev = 0;
+  cudaGetDevice(&dev);
+  if (cache.device != dev) {
+    for (int i = 0; i < 3; ++i) {
+      if (cache.ev[i] != nullptr) cudaEventDestroy(cache.ev[i]);
+      cache.ev[i] = nullptr;
+    }
+    for (int i = 0; i < 3; ++i)
+      cudaEventCreateWithFlags(&cache.ev[i], cudaEventDisableTiming);
+    cache.device = dev;
+  }
+  return cache.ev[slot];
+}
+} // namespace dslash_detail
 template <typename T> struct LatticeWilsonDslash {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -132,21 +156,46 @@ template <typename T> struct LatticeWilsonDslash {
                                 0, s>>>(
           gauge, fermion_in, _device_params, set_ptr->device_send_vec[_B_T_],
           set_ptr->device_send_vec[_F_T_]);
+      // 2026-12-16 halo overlap: the host<->device staging copies run on a
+      // dedicated copy stream (stream_dims[0], otherwise unused by the fast
+      // path) so the D2H copies overlap the interior kernel and the H2D
+      // copies overlap the tail of the interior kernel / the MPI exchange.
+      // The main stream only synchronizes on the copy events; arithmetic and
+      // kernel order on the main stream are unchanged (bit-identical).
+      cudaStream_t copy_stream = set_ptr->stream_dims[0];
+      cudaEvent_t ev_send = nullptr, ev_d2h = nullptr, ev_h2d = nullptr;
       if (!device_mpi) {
+        ev_send = dslash_detail::dslash_event(0);
+        ev_d2h = dslash_detail::dslash_event(1);
+        ev_h2d = dslash_detail::dslash_event(2);
+        checkCudaErrors(cudaEventRecord(ev_send, s));
+        checkCudaErrors(cudaStreamWaitEvent(copy_stream, ev_send, 0));
         for (int d = 0; d < _DIM_; ++d) {
           if (set_ptr->host_params[grid_index[d]] == 1 && !force_mpi) continue;
           checkCudaErrors(cudaMemcpyAsync(
               set_ptr->host_send_vec[b_idx[d]],
               set_ptr->device_send_vec[b_idx[d]],
-              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, s));
+              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, copy_stream));
           checkCudaErrors(cudaMemcpyAsync(
               set_ptr->host_send_vec[f_idx[d]],
               set_ptr->device_send_vec[f_idx[d]],
-              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, s));
+              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, copy_stream));
         }
+        checkCudaErrors(cudaEventRecord(ev_d2h, copy_stream));
+      } else {
+        // Device-aware MPI reads the device send buffers directly; one sync
+        // is needed before posting the sends (legacy behaviour).
+        checkCudaErrors(cudaStreamSynchronize(s));
       }
-      // One sync makes send buffers visible to host MPI.
-      checkCudaErrors(cudaStreamSynchronize(s));
+      // Interior term on the main stream overlaps the D2H copies and the
+      // blocking MPI exchange.
+      wilson_dslash_inside<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, s>>>(
+              gauge, fermion_in, fermion_out, _device_params);
+      if (!device_mpi) {
+        // Only the D2H copies must complete before host MPI reads them.
+        checkCudaErrors(cudaEventSynchronize(ev_d2h));
+      }
 
       MPI_Request reqs[_DIM_ * 4];
       int nreq = 0;
@@ -173,10 +222,6 @@ template <typename T> struct LatticeWilsonDslash {
                                     set_ptr->move_wards[f_idx[d]], f_idx[d],
                                     MPI_COMM_WORLD, &reqs[nreq++]));
       }
-      // Interior term on the main stream overlaps the blocking MPI wait.
-      wilson_dslash_inside<T>
-          <<<set_ptr->gridDim, set_ptr->blockDim, 0, s>>>(
-              gauge, fermion_in, fermion_out, _device_params);
       if (nreq > 0)
         checkMpiErrors(MPI_Waitall(nreq, reqs, MPI_STATUSES_IGNORE));
 
@@ -186,14 +231,18 @@ template <typename T> struct LatticeWilsonDslash {
           checkCudaErrors(cudaMemcpyAsync(
               set_ptr->device_recv_vec[f_idx[d]],
               set_ptr->host_recv_vec[f_idx[d]],
-              sizeof(T) * counts[d], cudaMemcpyHostToDevice, s));
+              sizeof(T) * counts[d], cudaMemcpyHostToDevice, copy_stream));
           checkCudaErrors(cudaMemcpyAsync(
               set_ptr->device_recv_vec[b_idx[d]],
               set_ptr->host_recv_vec[b_idx[d]],
-              sizeof(T) * counts[d], cudaMemcpyHostToDevice, s));
+              sizeof(T) * counts[d], cudaMemcpyHostToDevice, copy_stream));
         }
+        checkCudaErrors(cudaEventRecord(ev_h2d, copy_stream));
+        // Receive kernels on the main stream wait for the H2D copies (and,
+        // by main-stream order, for the inside kernel).
+        checkCudaErrors(cudaStreamWaitEvent(s, ev_h2d, 0));
       }
-      // Receive kernels on the same stream (ordered after H2D and inside).
+      // Receive kernels on the main stream (ordered after H2D and inside).
       // x/y/z local wraps are already in the inside kernel; only t keeps the
       // split receive path (including the no-comm local t wrap when grid_t=1).
       for (int d = 0; d < _DIM_; ++d) {
