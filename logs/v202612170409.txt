@@ -1,0 +1,128 @@
+# 2026-12-17 04:09 PyQCU 0.1.35 发布台账（全库复检 + PyPI + tag stab77 + 双远端/RTD）
+
+## 0. 结论
+
+1. **PyQCU 0.1.35 已发布到 PyPI**（仅 sdist）：
+   - 产物：`dist/pyqcu-0.1.35.tar.gz`，大小 **1,430,953 B**，sha256
+     `e440f4919c06c2d289c291d60a4d7a5913c54d8ff91b0bbb1b12a442cd763cac`。
+   - 上传时间（PyPI JSON `upload_time_iso_8601`）：
+     **2026-12-16T20:04:49.820847Z**（2026-12-17 04:04:49 +0800）；
+     项目页 `https://pypi.org/project/pyqcu/0.1.35/`。
+   - PyPI JSON 核对：版本 `0.1.35`、单文件 `pyqcu-0.1.35.tar.gz`、大小
+     1430953 B、sha256 与本地 `dist/` 完全一致；`pypi.org/simple/pyqcu/`
+     已列出该文件；`https://pypi.org/pypi/pyqcu/json` 的 latest 版本已为
+     `0.1.35`。上传仅使用该 tar.gz，token 只从环境变量
+     `PYPI_ZHANGXIN8069_API_KEY` 读取，未打印/未写入仓库。
+2. **全面复检与版本同步**（发布内容提交 `d3d064ed`）：
+   - 版本 0.1.34 → 0.1.35 八处权威/文档落点全部同步：`pyproject.toml`、
+     `pyqcu/__init__.py`、`docs/{en,zh}/conf.py`、两语 `install.md` 的已执行
+     断言、两语 `overview.md`；`release_check --check-version-free` 在构建前
+     返回 `OK: pyqcu 0.1.35 is free on PyPI`；旧版本 grep 仅剩历史
+     `logs/` 与 KUPL soname `0.1.0` 合法残留。
+   - 全库文档/skills/代码注释复检并更新：
+     * 致谢页移除未使用依赖 `SciPy`（中英一致；`pyqcu/`、`pyproject.toml`、
+       `setup.py`、`README*`、`docs/{en,zh}` 均 0 命中）；
+     * `_BLOCK_SIZE_` 现状统一为当前默认 256（AMD DCU/ROCm 生产；NVIDIA 128
+       为注释候选；8/16 小格点测试），更新 `define.h` 注释、
+       `cpp/cuda/qcu/AGENTS.md`、`pyqcu/testing/qcu/AGENTS.md`、
+       `skills/pyqcu-cpp-containers|pyqcu-cpp-qcu|pyqcu-tune`；
+     * 大格点双精度 full 自动对称 odd-Schur 默认（`lat_4dim>=600000 && double
+       && !mixed && EVEN env unset`）的代码注释与 `skills/pyqcu-cuda` 同步；
+       `define.h`/`lattice_clover_bistabcg.h` 注释修正旧 1.224 s 写法；
+     * 最终库 `d48247b2…`、6 格矩阵与小 E MG 证据、三份对比工作簿引用同步到
+       `skills/pyqcu-env-ac9r|pyqcu-env-kunshan` 与 benchmark 文档；
+     * 发布技能与文档参考更新：离线发布门 16 项完整清单、`install.md` 仅有
+       一条已执行版本断言（`report["version"]`）、用户页 `pyqcu/testing`
+       边界与文档站点版本同步点；
+     * 任务书 `logs/v20261216.txt` 监控器状态改为已按用户 2026-12-17 指示
+       停止、不再续期，并澄清历史段“监控器保持”含义；
+     * docs 审计 `PASS docs=77 skills=46`，form 审计通过（豁免 29 个既有资产
+       finding），大文件闸门通过，`git diff --check` 通过，`pyqcu.test --check`
+       20/20 PASS。
+3. **发布门（Slurm 计算作业；脚本均 `ulimit -c 0`，提交前后队列为空）**：
+   - `release_check --offline`：作业 **75964866**，1 task×4 CPU / 1 DCU，
+     Elapsed **00:02:17**，**16/16 PASS**：version、sdist 11 项、twine check、
+     bilingual blocks、docs examples **46 ok / 8 skipped / 0 failed**、
+     Sphinx en/zh `-W` exit=0。
+   - `python -m pyqcu.test --quick`：作业 **75964867**，1 task×4 CPU / 1 DCU，
+     Elapsed **00:03:32**，**30/30 PASS**（0 skip/fail/error/timeout，
+     204.23 s，c64 8×8×8×16）。
+   - `twine check dist/pyqcu-0.1.35.tar.gz`：**PASSED**；sdist 310 成员，
+     0 `pyqcu/testing` 成员、0 `.so/.o/.dylib`、24 个 `pyqcu.test` 模块、
+     含 `README.zh-CN.md`、无 `/home/` 路径；`sdist matches checkout` 0
+     stale/missing。
+   - 在线探针（登录节点直接调用 `release_check.check_pypi` / `check_rtd`）：
+     **7/7 PASS**（PyPI JSON HTTP 200、project links、repositories section、
+     latest metadata version=0.1.35 attempt=1、simple index HTTP 200、
+     RTD en/latest 与 zh-cn/latest HTTP 200 version_present=True）；合并口径
+     为 **23/23 项通过**（日志 `r35_online_probes.log`）。
+4. **Git 交付与 tag**：
+   - 发布内容 HEAD：`d3d064ed4722ac69834b5c5814c863553ba3f072`
+     （`release: prepare PyQCU 0.1.35 with full repository review`，父提交
+     `55ce01e4` 三份对比工作簿）。
+   - 双远端分支推送：GitLab `origin` main 与 Gitee main 均
+     `dae73040..d3d064ed`；回读 `refs/heads/main` 两端均
+     `d3d064ed4722ac69834b5c5814c863553ba3f072`；GitHub API `commits/main`
+     同步为同一 hash（Gitee 自动镜像，未手工推 GitHub）。
+   - 注释 tag **`stab77`**（follow `stab76`，消息格式按 pyqcu-tag）：
+     tag 对象 `ba3ef5a83f57f085fbb9257fdcb5c5f13d96d17c`，peeled commit
+     `d3d064ed4722ac69834b5c5814c863553ba3f072`；已推 GitLab 与 Gitee，
+     两端 `refs/tags/stab77` 与 `^{}` 回读一致；GitHub API
+     `git/ref/tags/stab77` 为同一 tag 对象 `ba3ef5a8…`。
+   - 打 tag 前 `tag-chain.sh --check` 仍为已知既有基线 11 个问题（`bug45`
+     等历史 `[BLOCK]`），0 个可安全修正候选；未改写/删除任何已推送标签。
+   - tag 消息摘要（follow stab76）：AC9R cuda-qcu 优化 + 满血 QUDA 复测
+     15/15 更快；全库复检/RTD/skills/注释与 0.1.35 同步；三份对比 xlsx 交付；
+     sdist/release_check 16/16/quick gate 30/30。
+5. **RTD 在线核验**：`en/latest` 与 `zh-cn/latest` 根页及
+   `acknowledgements.html`、`production.html`、`quickstart.html` 标题均含
+   `0.1.35`（英文 `PyQCU 0.1.35 documentation`，中文
+   `PyQCU（中文文档）0.1.35 文档`）；在线探针 7/7 通过。
+6. **干净 venv 安装复验**：`data/pypi/venv-0135-clean`（`--system-site-packages`，
+   从 PyPI sdist 构建安装，`PYQCU_SKIP_NATIVE_BUILD=1` 跳过原生编译，
+   复用 conda 的 torch/numpy/h5py/mpi4py）：`pip check` →
+   `No broken requirements found.`；在 `/tmp` 清空 `PYTHONPATH` 后
+   `python -m pyqcu --json` 显示 version `0.1.35`、`package=pyqcu`、
+   `path=.../venv-0135-clean/lib/python3.10/site-packages/pyqcu/__init__.py`；
+   该干净 venv 无原生库（backends 报告 unavailable），原生库验证以仓库
+   最终库 `d48247b2…` 的 quick gate 为准。
+7. **资源记录（本批调度作业）**：
+   | 作业 | 名称 | 资源 | Elapsed | 结果 |
+   |---|---|---|---:|---|
+   | 75964866 | r35-release-check | 1 task×4 CPU / 1 DCU | 00:02:17 | COMPLETED，offline 16/16 |
+   | 75964867 | r35-quick-gate | 1 task×4 CPU / 1 DCU | 00:03:32 | COMPLETED，quick gate 30/30 PASS 204.23 s |
+   同时作业数 2（≤4），单作业 ntasks=1（≤8）、cpus/task=4（≤4）、time≤25 min
+   （≤2 h）；作业结束 `squeue -u $USER` 为空，无残留作业；登录节点只做短命令、
+   sdist 构建与干净 venv 安装，未在登录节点运行 `mpirun`/设备计算。
+8. **已知边界/未验证项**：
+   - **F1** NVIDIA 侧 `last_iterations` 头文件改动未重建、无 NVIDIA 设备
+     验证（本环境只有 DCU；仅记录，不伪造设备结果）。
+   - 满血 QUDA 测试可执行目标未构建/未安装；AC9R 6 格矩阵中 stout 近奇异
+     cell 的 FAIL 与 L32 raw_laplace c128 残差 1.04e-8 略超门已在
+     `logs/v202612170320.txt` 记录，不编造通过。
+   - sdist 与 tag 对齐：`dist/pyqcu-0.1.35.tar.gz` 在提交 `d3d064ed` 的干净
+     工作树构建，`release_check` 核对 0 stale/missing；打 tag 后新增的发布
+     台账/技能台账提交只改 `logs/` 与 `skills/`，不改 `pyqcu/**` 或原生源，
+     因此 tag `stab77` 与已发布 sdist 内容一致（将保留为后续发布核对事实）。
+
+## 1. 复现/证据
+
+- 构建：`rm -rf dist && cd <非仓库目录> && python3 -m build --sdist --outdir
+  /work/home/ac9rhm6bgh/PyQCU/dist /work/home/ac9rhm6bgh/PyQCU`；
+  `python3 -m twine check dist/pyqcu-0.1.35.tar.gz`。
+- 离线门（计算节点）：作业脚本
+  `$CLAUDE_JOB_DIR/tmp/r35_release_check.sbatch`，输出
+  `r35_release_check.75964866.out` / `r35_release_check.log`（16/16）。
+- quick gate（计算节点）：`r35_quick_gate.sbatch`，输出
+  `r35_quick_gate.75964867.out` / `r35_quick_gate.log` / `r35_quick_gate.json`
+  （30/30 PASS 204.23 s）。
+- 在线探针（登录节点）：
+  `python3 -B -c 'from pyqcu.testing import release_check as rc; ...'`，
+  输出 `$CLAUDE_JOB_DIR/tmp/r35_online_probes.log`（7/7）。
+- PyPI JSON：
+  `https://pypi.org/pypi/pyqcu/0.1.35/json`（upload_time
+  `2026-12-16T20:04:49.820847Z`、size 1430953、sha256 `e440f491…`）。
+- 干净 venv 日志：`$CLAUDE_JOB_DIR/tmp/r35_clean_install.log`、
+  `r35_clean_pyqcu.json`。
+- 台账同步：`skills/pyqcu-pypi-release/SKILL.md` 版本台账追加 0.1.35 行；
+  任务书 `logs/v20261216.txt` §2/末节追加本发布记录。

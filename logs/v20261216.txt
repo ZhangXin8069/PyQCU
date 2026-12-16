@@ -334,7 +334,8 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   （halo 终版数据/工作簿/skills）→ `d13f5aaa`（负结果归档）→
   `e019bc15`（RTD 文档完整实例/致谢/生产页）→ `009c5fd2`（AC9R sheet 28
   最终库 d48247b2 全 5 场景复测）→ `10ede310`（AC9R 6 格矩阵报告）→
-  `55ce01e4`（三份 AC9R/Kunshan 对比 xlsx 交付）。
+  `55ce01e4`（三份 AC9R/Kunshan 对比 xlsx 交付）→ `d3d064ed`（全面复检 +
+  0.1.35 发布前准备/发布内容提交）。
 - 工作区：干净（`git status` 空）；当前库 `d48247b2…`（`5e13ac8e…` + 大格点
   双精度 full 默认对称 odd-Schur）在 `cpp/cuda/qcu/libqcu.so`、
   `pyqcu/cuda/libqcu.so`、`data/build/cuda-qcu-dcu/libqcu.so` 三处一致。
@@ -345,6 +346,10 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
 - 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
   CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
   A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
+- 最新发布（2026-12-17）：**PyQCU 0.1.35 已发布**（PyPI sdist + tag
+  `stab77` + GitLab/Gitee/GitHub 同步 + RTD 0.1.35）；发布内容提交
+  `d3d064ed`；全库复检/文档/skills/代码注释同步、offline release_check 16/16、
+  quick gate 30/30 与在线探针 7/7 均通过，完整证据 `logs/v202612170409.txt`。
 - 任务状态：§0.1/§0.2/§0.3/§0.4 均已完成（0.1.34 已发布、tag `stab76`
   已同步）；F1 NVIDIA 无设备边界保留。**§0.6 已完成（2026-12-16 19:52，
   证据 `logs/v202612161952.txt`）**：5 个缺口场景 AC9R cuda-qcu vs 满血
@@ -574,3 +579,25 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
   `logs/v202612160045.txt`、`logs/v202612160003.txt`、`logs/v20261209060418.txt`
   （CUDA G40）、`logs/v202612090617.txt`（KUPL G40 + 2-rank）、
   `logs/v2026121602.txt`（I31 更正）。
+- **2026-12-17 04:09 更新（全面复检 + PyQCU 0.1.35 发布；证据 `logs/v202612170409.txt`）**：
+  按用户要求全面复检全库并同步所有文档、日志、skills 与代码注释后完成
+  0.1.35 发布：
+  - 版本 0.1.34→0.1.35 八处落点同步；`--check-version-free` 构建前确认 free；
+    发布内容提交 `d3d064ed`（含致谢页移除 SciPy、`_BLOCK_SIZE_` 统一当前
+    默认 256、大格点 odd-Schur 默认注释/技能同步、最终库与三份对比 xlsx
+    引用同步、发布门 16 项文档修订、任务书监控器停止状态）；docs 审计
+    `PASS docs=77 skills=46`、form 审计通过（29 豁免）、大文件闸门与
+    `git diff --check` 通过、`pyqcu.test --check` 20/20 PASS。
+  - 发布门（Slurm，各 1 task×4 CPU/1 DCU，`ulimit -c 0`，队列为空）：
+    作业 75964866 `release_check --offline` 16/16 PASS（Elapsed 00:02:17；
+    docs examples 46 ok/8 skipped/0 failed、Sphinx en/zh exit=0）；
+    作业 75964867 quick gate 30/30 PASS 204.23 s（Elapsed 00:03:32）；
+    `twine check` PASSED；发布产物 `dist/pyqcu-0.1.35.tar.gz` 1,430,953 B
+    sha256 `e440f491…`。
+  - PyPI 上传时间 `2026-12-16T20:04:49Z`；PyPI JSON/simple/latest 与本地
+    sdist 大小/sha256 一致；在线探针 7/7 PASS；RTD en/zh 根页及致谢/生产/
+    快速开始页标题均含 0.1.35；GitLab/Gitee/GitHub 的 main 均为 `d3d064ed`，
+    tag `stab77`（follow `stab76`，tag 对象 `ba3ef5a8…`，peeled
+    `d3d064ed…`）三端一致；tag-chain 为已知 11 问题/0 安全候选基线；
+    干净 venv `data/pypi/venv-0135-clean` 从 PyPI 安装 0.1.35，
+    `pip check` 干净，`/tmp` 下 `python -m pyqcu --json` 报 0.1.35。
