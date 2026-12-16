@@ -87,7 +87,18 @@ template <typename T> struct LatticeCloverBistabCg {
         set_ptr->host_params[_GRID_Y_] == 1 &&
         set_ptr->host_params[_GRID_Z_] == 1 &&
         set_ptr->host_params[_GRID_T_] == 1;
+    const char *even_env = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
     even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank;
+    // For very large rank-local parity volumes (>= 6e5 sites) the double-
+    // precision full solve converges in fewer iterations with the symmetric
+    // odd-Schur operator than with even-even (AC9R L48 r8 c128: 23 it /
+    // 1.224 s vs 26 it / 1.380 s; L32 r2 524288 sites still prefers even-even;
+    // mixed path and c64 keep even-even).  Explicit env values (1/0) override.
+    if (even_pc_ && even_env == nullptr && sizeof(T) == sizeof(double) &&
+        !_mixed_env_on() && set_ptr != nullptr &&
+        set_ptr->lat_4dim >= 600000) {
+      even_pc_ = false;
+    }
     if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) even_pc_ = false;
   }
   // Hermitian-compressed block-diagonal Clover copy (36 complex/site) used
