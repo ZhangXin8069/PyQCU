@@ -2436,7 +2436,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
               "a tolerance.  0 keeps the historical inverse iteration.  "
               "Ignored when --coarse-cache is given"))
     parser.add_argument(
-        "--build-batch-size", type=int, default=32,
+        "--build-batch-size", type=int, default=33,
         help=("coarse-stencil batch size of the in-run hierarchy build; "
               "ignored when --coarse-cache is given"))
     parser.add_argument("--seed", type=int, default=42)
