@@ -189,6 +189,31 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（tagged stencil subtract+contract 融合 + chunk17 + stride padding，`logs/v202612152206.txt` §59–§61）**：
+  `multigrid_quda_setup.h` 新增 `multigrid_quda_center_contract_runs_subtract<T,kTile,kRunChunk>`：
+  每 tile 将源场 stage 到 shared，用 block-diagonal 紧凑 Clover 就地算
+  `out = A_oo src - kappa2 d`（行列升序与 subtract 相同），随后同 kernel 内
+  按原 tile/chunk 顺序完成中心收缩，省去 subtract 的全局写回与 contract 再读；
+  dense/外部 Clover 自动回退旧两 kernel，`PYQCU_MG_STENCIL_NO_FUSE_SUBTRACT=1`
+  回退。c64 默认 tile8/chunk17（33 runs=17+16，null 向量与 Clover staging 由
+  3 遍降为 2 遍），shared stride pad 到 ≡8 (mod16) complex 且 chunk 归约复用
+  已死的 `s_shared`。最终库 `3dcbfbd9…`（干净 HEAD+本改动，DTK gfx906）验证：
+  L32 batch33（75887036，Elapsed 00:02:15）：contract **1.770–1.774 s**
+  （原 subtract+contract 2.342–2.359 s）、stencil_seconds **3.776–3.778 s**
+  （4.350）、stencil_total **3.982–3.984 s**（4.592）；PASS 127 it /
+  6.242e-10、5.709e-10 / solve 8.893、8.907 s / total **18.499 / 18.253 s**
+  （a 行 lonv_ex 0.831 偏高，b 行 0.665；b 行相对原始 30.491 s 累计 −40.1%）。
+  L24 生产（75887104，Elapsed 00:01:07）：PASS 107 it / 5.323e-10 /
+  solve 3.426 s，null 7.033 / lonv 0.281 / stencil 1.352 /
+  stencil_total 1.484 / contract 0.542 / **total 8.840 s**（历史 8.998 s）。
+  L8 c128 缓存重建（75887160）：PASS verify 0 / 9.5253943995e-09，lonv
+  逐位相同，hnn/hdg/sit 对 clean HEAD 基线 maxabs ≤9.7e-12。正式快速门
+  （75887170，Elapsed 00:02:08，库经 LD_PRELOAD）**30/30 PASS、0 SKIP/FAIL/ERROR/TIMEOUT**，
+  117.78 s。
+  负结果：c64 tile4/chunk16（4 blocks/SM）contract **3.058 s（+49%）**，
+  32 B 连续段访存恶化；decode hoist 首版（compile-time tile/kE，VGPR125）
+  contract **3.258–3.356 s**，`#pragma unroll 1` 次版 VGPR111 仍 **1.820 s**
+  慢于 padded chunk17 的 1.769 s；均放弃。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

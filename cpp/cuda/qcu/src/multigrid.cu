@@ -3394,6 +3394,28 @@ inline void quda_setup_cholesky_solve(const std::complex<double> *l, int n,
 
 } // namespace
 
+
+template <typename T, int Tile, int Chunk>
+static void launch_fused_contract_subtract(
+    void *q_out, const void *schur_batch, const void *src_batch,
+    const void *clover_odd, const void *null_vectors, T kappa2, int E, int e,
+    int runs, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
+    int parity, int probe, int shared_bytes, int64_t coarse_volume,
+    int threads, cudaStream_t stream) {
+  static int capacity = 0;
+  if (shared_bytes > capacity) {
+    checkCudaErrors(cudaFuncSetAttribute(
+        multigrid_quda_center_contract_runs_subtract<T, Tile, Chunk>,
+        cudaFuncAttributeMaxDynamicSharedMemorySize, shared_bytes));
+    capacity = shared_bytes;
+  }
+  multigrid_quda_center_contract_runs_subtract<T, Tile, Chunk>
+      <<<static_cast<unsigned int>(coarse_volume), threads, shared_bytes,
+         stream>>>(q_out, schur_batch, src_batch, clover_odd, null_vectors,
+                   kappa2, E, e, runs, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+                   parity, probe);
+}
+
 template <typename T>
 int launch_multigrid_quda_setup(
     void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
@@ -3760,6 +3782,23 @@ int launch_multigrid_quda_setup(
       const bool clover6 = clover_schur_matrices_block_diagonal<T>(
           reinterpret_cast<void *>(clover_even_inv_ptr),
           reinterpret_cast<void *>(clover_odd_ptr), set);
+      // Fused subtract+contract (block-diagonal Clover only): stage source in
+      // shared, compute the onsite subtract in place, then contract in the
+      // same kernel.  c64 uses tile 8 / chunk 17 (33 runs = 17+16, two null
+      // staging passes instead of three); c128 uses tile 4 / chunk 16.
+      // Falls back to the two-kernel path when the shared request exceeds
+      // the 48 KB launch budget or env opts out.
+      constexpr int fused_tile = (sizeof(LatticeComplex<T>) <= 8) ? 8 : 4;
+      constexpr int fused_chunk = (sizeof(LatticeComplex<T>) <= 8) ? 17 : 16;
+      const int fused_s_stride = qcu::mg_contract_pad8(fused_chunk * e);
+      const int fused_v_stride = qcu::mg_contract_pad8(E * e);
+      const int fused_subtract_shared = static_cast<int>(
+          (fused_tile * fused_s_stride + fused_tile * fused_v_stride +
+           72 * fused_tile) *
+          sizeof(LatticeComplex<T>));
+      const bool fuse_subtract =
+          clover6 && fused_subtract_shared <= 48 * 1024 &&
+          std::getenv("PYQCU_MG_STENCIL_NO_FUSE_SUBTRACT") == nullptr;
       if (stencil_prof) {
         std::fprintf(stderr, "PYQCU::CUDA::MG_SETUP: clover6=%d\n",
                      clover6 ? 1 : 0);
@@ -3884,43 +3923,56 @@ int launch_multigrid_quda_setup(
           // shrinks when the shared request would exceed the 48 KB launch
           // limit (c128 + 32 runs needs tile 4).
           auto prof_sub_start = prof_now();
-          int subtract_tile = 4;
-          const int subtract_examples = (group_runs < 4) ? group_runs : 4;
-          while (subtract_tile > 1 &&
-                 (144 + subtract_examples * 12) * subtract_tile *
-                         sizeof(LatticeComplex<T>) >
-                     40 * 1024) {
-            subtract_tile /= 2;
+          if (!fuse_subtract) {
+            int subtract_tile = 4;
+            const int subtract_examples = (group_runs < 4) ? group_runs : 4;
+            while (subtract_tile > 1 &&
+                   (144 + subtract_examples * 12) * subtract_tile *
+                           sizeof(LatticeComplex<T>) >
+                       40 * 1024) {
+              subtract_tile /= 2;
+            }
+            const int subtract_shared = static_cast<int>(
+                (144 + subtract_examples * 12) * subtract_tile *
+                sizeof(LatticeComplex<T>));
+            if (clover6) {
+              multigrid_local_onsite_subtract_batched<T, true>
+                  <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
+                                               subtract_tile),
+                     128, subtract_shared, set->stream>>>(
+                      src_batch, reinterpret_cast<void *>(clover_odd_ptr),
+                      schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
+                      source_parity, subtract_tile);
+            } else {
+              multigrid_local_onsite_subtract_batched<T, false>
+                  <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
+                                               subtract_tile),
+                     128, subtract_shared, set->stream>>>(
+                      src_batch, reinterpret_cast<void *>(clover_odd_ptr),
+                      schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
+                      source_parity, subtract_tile);
+            }
+            if (stencil_prof) prof_acc(4, prof_sub_start);
           }
-          const int subtract_shared = static_cast<int>(
-              (144 + subtract_examples * 12) * subtract_tile *
-              sizeof(LatticeComplex<T>));
-          if (clover6) {
-            multigrid_local_onsite_subtract_batched<T, true>
-                <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
-                                             subtract_tile),
-                   128, subtract_shared, set->stream>>>(
-                    src_batch, reinterpret_cast<void *>(clover_odd_ptr),
-                    schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
-                    source_parity, subtract_tile);
-          } else {
-            multigrid_local_onsite_subtract_batched<T, false>
-                <<<static_cast<unsigned int>((sites + subtract_tile - 1) /
-                                             subtract_tile),
-                   128, subtract_shared, set->stream>>>(
-                    src_batch, reinterpret_cast<void *>(clover_odd_ptr),
-                    schur_batch, kappa2, Xf, Yf, Zf, Tf, group_runs,
-                    source_parity, subtract_tile);
-          }
-          if (stencil_prof) prof_acc(4, prof_sub_start);
           auto prof_contract_start = prof_now();
-          multigrid_quda_center_contract_runs<T>
-              <<<static_cast<unsigned int>(coarse_volume), threads,
-                 contract_runs_shared, set->stream>>>(
-                  static_cast<LatticeComplex<T> *>(q_dev) +
-                      static_cast<int64_t>(run0) * E * E * coarse_volume,
-                  schur_batch, left, E, e, group_runs, Xf, Yf, Zf, Tf, Xc,
-                  Yc, Zc, Tc, source_parity, probe);
+          if (fuse_subtract) {
+            launch_fused_contract_subtract<T, fused_tile, fused_chunk>(
+                static_cast<LatticeComplex<T> *>(q_dev) +
+                    static_cast<int64_t>(run0) * E * E * coarse_volume,
+                schur_batch, src_batch,
+                reinterpret_cast<void *>(clover_odd_ptr), left, kappa2, E, e,
+                group_runs, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity,
+                probe, fused_subtract_shared, coarse_volume, threads,
+                set->stream);
+          } else {
+            multigrid_quda_center_contract_runs<T>
+                <<<static_cast<unsigned int>(coarse_volume), threads,
+                   contract_runs_shared, set->stream>>>(
+                    static_cast<LatticeComplex<T> *>(q_dev) +
+                        static_cast<int64_t>(run0) * E * E * coarse_volume,
+                    schur_batch, left, E, e, group_runs, Xf, Yf, Zf, Tf, Xc,
+                    Yc, Zc, Tc, source_parity, probe);
+          }
           if (stencil_prof) prof_acc(5, prof_contract_start);
         }
       }

@@ -479,8 +479,8 @@ kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
 
 生产 L32 c128 tagged in-run setup（4 rank grid 1,1,1,4，`PYQCU_MG_QUDA_SETUP=1`，
 dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持质量门与
-快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 18.80–18.87 s
-（−38.3%～−38.1%）**；L24 生产行 in-run `total_seconds` **8.998 s**
+快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 18.253–18.499 s（batch33，−40.1%～−39.3%）**；
+L24 生产行 in-run `total_seconds` **8.840 s**
 （null 6.998 / lonv 0.299 / stencil_total 1.674，QUDA 总量 0.28×）：
 
 | 优化 | 提交 | 效果 |
@@ -503,8 +503,13 @@ dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持质量
 | spatial_direct lonv 跳过无用块元数据 | `49a709e9` | lonv_exchange 0.572→0.537 s（−6%） |
 | in-run 默认 batch 32→33 | `07f2309c` | L32/L24 subtract 各 −0.05/0.015 s，单组 33 run |
 | block ortho 索引增量 walker | `65b57d0a` | block_ortho 0.137→0.090 s（−33%）；L8 与基线库逐位相同；干净 HEAD 库 L32 batch32 PASS 127 it / 6.16–6.27e-10 / total 18.590–18.604 s |
+| tagged stencil subtract+contract 融合（shared 就地 + block-diag 紧凑 Clover） | 本批（`multigrid_quda_setup.h`/`multigrid.cu`，§59） | contract 2.066 vs subtract+contract 2.342 s（−0.28 s）；stencil_total 4.592→4.284 s |
+| c64 tile8/chunk17 + shared stride pad8 + 归约复用 s_shared | 本批（`multigrid_quda_setup.h`/`multigrid.cu`，§60–61） | chunk17 contract 1.810→1.769 s（−2.3%）；L32 batch33 contract 1.770–1.774 / stencil_total 3.982–3.984 / total 18.253–18.499 s；L24 total 8.840 s |
 
-负/中性结果（已回退，勿重复）：contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
+负/中性结果（已回退，勿重复）：fused contract tile4/chunk16（4 blocks/SM 但 32 B
+连续段访存使 contract 3.058 s，+49%）、decode hoist（compile-time tile/kE 首版
+VGPR125 使 contract 3.258–3.356 s；`#pragma unroll 1` 次版 VGPR111 contract
+1.820 s 仍慢于 padded 1.769 s）、contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
 subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列展开、contract 站点
 解码表、stencil block-size 128/512、null 内层 c64、null 零初值（质量崩溃）、null
 内层 S*x0 缓存（仅 ~0.05 s 且与并发改动交叉）、自定义 pair 核点积（内层迭代

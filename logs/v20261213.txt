@@ -335,6 +335,24 @@
 > **0.1367→0.0895–0.0917 s（−33%）**。测量期间并发会话未提交头文件
 > 构建的基线库 `c091532a…` 自身 L32 FAIL（2000 it / 9.6e-8），与本
 > 改动无关；共享库未覆盖、保留并发会话构建。
+> **2026-12-16 14:0x–14:5x 正结果：tagged stencil subtract+contract 融合 +
+> chunk17 + stride padding**（§59–§61）：新 kernel
+> `multigrid_quda_center_contract_runs_subtract<T,kTile,kRunChunk>`
+> 将 block-diagonal subtract 就地留在 shared 并于同 kernel 完成中心收缩；
+> c64 tile8/chunk17（33 runs=17+16，null/Clover staging 3→2 遍）、shared
+> stride pad 到 8 (mod16) complex、归约复用 s_shared。最终库
+> `3dcbfbd9…`（干净 HEAD+本改动）：L32 batch33（75887036，Elapsed 00:02:15）
+> 两行 PASS 127 it / 6.242e-10、5.709e-10 / solve 8.893、8.907 s；
+> contract **2.049→1.770–1.774 s**、stencil **3.776–3.778 s**（原 4.350）、
+> stencil_total **3.982–3.984 s**（原 4.592）、total **18.499 / 18.253 s**；
+> L24 生产（75887104，Elapsed 00:01:07）PASS 107 it / 5.323e-10 /
+> solve 3.426 s，null 7.033 / lonv 0.281 / stencil 1.352 / stencil_total
+> 1.484 / contract 0.542 / **total 8.840 s**（历史 8.998 s）；L8 c128
+> （75887160）PASS verify 0 / 9.5253943995e-09，lonv 逐位同、hnn/hdg/sit
+> 对基线 maxabs ≤9.7e-12。正式快速门（75887170，Elapsed 00:02:08，库经 LD_PRELOAD）
+> **30/30 PASS、0 SKIP/FAIL/ERROR/TIMEOUT**、117.78 s。负结果：tile4/chunk16
+> contract 3.058 s（32 B coalescing 恶化）；decode hoist 首版 VGPR125
+> contract 3.258–3.356 s、pragma unroll 1 次版 1.820 s，均放弃。
 > **2026-12-16 10:0x 正结果：lonv 本地层连续 run 合并拷贝**
 > （提交 `7792e616`，§49）：4-rank 逐位单测通过，L32 lonv_exchange
 > **0.6685→0.5425 s（−19%）**、PASS 129 it / 5.647e-10 / total

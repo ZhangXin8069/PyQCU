@@ -1071,3 +1071,112 @@
   未提交 WIP 而非我们的提交。共享库已恢复为并发会话当前构建
   `ec02afed…`（来自 `cpp/cuda/qcu/libqcu.so`）；后续候选测试改用
   `LD_PRELOAD` 以免覆盖共享路径。
+
+## 59. 正结果：tagged stencil subtract+contract 融合（2026-12-16 14:0x）
+
+- 改动：`multigrid_quda_setup.h` 新增
+  `multigrid_quda_center_contract_runs_subtract<T,kTile,kRunChunk>`：每个 tile
+  先把源场 stage 进 `s_shared`，用 block-diagonal 紧凑 Clover（72 平面）就地
+  算 `out = A_oo src - kappa2 d`（行/列序与 subtract 相同），随后在同一 kernel
+  内按原 tile/chunk 顺序做中心收缩，不再把 subtract 结果写回全局再由 contract
+  读回。仅 `clover6` 真时启用（dense/外部 Clover 回退原 subtract+contract），
+  `PYQCU_MG_STENCIL_NO_FUSE_SUBTRACT=1` 回退。
+- 实现过程中发现的关键资源事实（`llvm-readelf -n` 解出 fatbin gfx906 metadata）：
+  - 原 contract c64：VGPR56、SGPR104（sgpr_spill 9）、private 144；
+  - fused tile8/chunk16 c64：VGPR61、SGPR104（spills23）、shared 30,720 B；
+  - fused tile4/chunk16 c64：VGPR54、shared 16,224 B（理论 4 blocks/SM）。
+- 正确性：L8 c128 缓存重建（75885908，4 CPU/1 DCU，Elapsed 00:00:27，
+  库 `2332e774…`）PASS / verify 0 / 残差 9.5253943995e-09；同干净 HEAD 基线库
+  `4dd790e4…` 重建（75886141，Elapsed 00:00:26）残差 9.5253943987e-09；
+  lonv 逐位相同，hnn/hdg/sit 对 fused-base maxabs
+  3.14e-12 / 3.06e-12 / 8.44e-13（同一编译器下融合表达式 FMA 末位差；
+  两库各自对旧 `f4_final_cache` 的差 ~1e-11 属 fill 优化）。
+- L32 生产 batch32（75885968，4 DCU/16 CPU，Elapsed 00:02:18）：
+  a `PASS` 127 it / 6.303e-10 / solve 8.866 s；b `PASS` 133 it /
+  5.810e-10 / solve 9.277 s；null 13.508/13.594 s；
+  **stencil 4.077/4.079 s vs 干净基线 4.350/4.344 s**，
+  **stencil_total 4.284/4.300 s vs 4.592/4.575 s**；
+  fused contract 2.066/2.065 s vs 原 subtract 0.944/0.959 + contract 1.398/1.400
+  =2.342/2.359 s（**−0.28 s，−12%**）；total_seconds 18.481/18.546 s
+  （null 13.51/13.59 vs 13.40/13.39 噪声内；stencil_total 省 0.29 s）。
+- batch33 配置扫描（75886337，4 DCU/16 CPU，Elapsed 00:04:02，取消剩余慢配置）：
+  - tile8/chunk16 base：contract 2.049 s、stencil 4.059 s、total 18.575 s，
+    PASS 129 it / 5.777e-10；
+  - **tile4/chunk16 负结果**：contract **3.058 s（+49%）**、stencil 5.068 s、
+    total 19.593 s（PASS 128 it / 5.773e-10）——4 blocks/SM 占空比收益被
+    32 B 连续段全局访存效率恶化压倒；tile4 淘汰。
+  - **tile8/chunk17 正结果**：33 run 变为 17+16 两 chunk（原 16+16+1 三
+    chunk，null 向量与 Clover stage 各少一遍：probe 内流量 −17%），
+    contract **1.810 s**（−0.239 s，−12%）、stencil 3.813 s、
+    **stencil_total 4.087 s**、total 18.429 s（null 13.722 偏高）；
+    PASS 127 it / 5.911e-10 / solve 8.891 s。VGPR76/2 blocks 不变。
+
+## 60. 小正结果：shared stride 填充 + 归约缓冲复用（2026-12-16 14:2x）
+
+- 改动：`s_shared`/`v_shared` 每 tt 行 stride 以 `mg_contract_pad8` 补到
+  ≡8 (mod 16) complex 元素（192→200、204→216），使 tt-fast staging 访问从
+  命中一半 bank 改为 16 个 complex64 bank 对均匀各 4 lane；chunk 归约复用
+  已死的 `s_shared`（去掉额外 `red_shared` 分配并加 chunk 末 `__syncthreads`）。
+- 结果（75886621，4 DCU/16 CPU，Elapsed 00:02:15，库 `c413ca78…`）：
+  - tile8/chunk16：contract **2.033 s** vs 2.049（−0.8%），stencil 4.042 s、
+    stencil_total 4.327 s、total 18.737 s（null 13.80 偏高），PASS 128 it /
+    5.768e-10；shared 30,208 B、VGPR81（2 blocks）。
+  - tile8/chunk17：contract **1.769 s** vs 1.810（−0.041 s，−2.3%），
+    stencil 3.775 s、**stencil_total 4.043 s**、total 18.255 s（null 13.587），
+    PASS 127 it / 6.049e-10 / solve 8.917 s；shared 31,232 B、VGPR84（2 blocks）。
+- 结论：padding 收益很小但稳定（chunk17 −2.3%），说明 contract 主要瓶颈
+  不是 shared bank conflict；下一批查剩余每元素 `decode_site` 的重复整数
+  除/模（见 §61）。
+
+## 61. 负结果：contract 每 tile 几何 decode 提升（hoist，已放弃，2026-12-16 14:4x）
+
+- 思路：staging/transform 原本每个元素都调用 `decode_site`（每 tile 每线程
+  ~15 次、每次 4 次整数除/模）；由于 blockDim=256 可被 kTile 整除，线程的
+  `tt = tid % kTile` 恒定，理论上每 tile 只需解码一次。将 kernel 改为
+  compile-time kTile/kE=12、tile 恒满、每线程每 tile 解码一次。
+- 首版（全 8 模板实例，库 `6ef19e53…`，L32 75886771，4 DCU/16 CPU，
+  Elapsed 00:02:20）：编译器把 tt/kE 循环大幅展开，chunk17 VGPR=125
+  （SGPR100 spill0，code 0x67cc vs 原 0x4514），**contract 反而 3.356
+  (chunk16) / 3.258 (chunk17) s**；stencil 5.367/5.265、total 19.870/19.909 s；
+  数值 PASS 127 it/6.099e-10、133 it/5.663e-10。看起来是 VGPR/占用率与
+  代码膨胀退化。
+- 次版（`#pragma unroll 1` 抑制 staging 和三处 tt 循环展开，单 combo 编译，
+  库 `78e560a6…`，75886899，Elapsed 00:01:11）：代码缩到 0x2d50、VGPR111、
+  SGPR101 spill0；L32 PASS 129 it / 5.559e-10 / solve 9.179 s，null 13.553 s、
+  contract **1.820 s**、stencil 3.829 s、stencil_total 4.047 s、total 18.351 s
+  —— 仍慢于 padded chunk17（1.769 s）。说明 64B 段 coalesced 全局访存/
+  延迟才是 contract 瓶颈，整数 decode 不是；hoist 放弃，采用 padded
+  tile8/chunk17。
+
+## 62. 验证：最终库（clean HEAD + fused subtract/contract + chunk17 + padding）（2026-12-16 15:0x）
+
+- 最终源码（本批 `multigrid_quda_setup.h`/`multigrid.cu`，干净 HEAD 重编，
+  不含并发会话未提交文件）库 `3dcbfbd9dc4b61b32a35b6b1b70542f8709a43b231f4a6dc099de26ba7772be7`：
+  c64 tile8/chunk17（float）VGPR84 / SGPR104(spills19) / shared 31,232 B
+  （2 blocks/SM）；c128 tile4/chunk16（double）VGPR93 / SGPR104(spills21) /
+  shared 27,136 B。均无 VGPR spill。
+- L32 生产 batch33（75887036，4 DCU/16 CPU，Elapsed 00:02:15）：
+  a `PASS` 127 it / 6.242e-10 / solve 8.893 s，null 13.624 / lonv 0.831 /
+  clover_patch 0.593 / stencil 3.776 / stencil_total 3.984 /
+  total_seconds **18.499 s**；contract 1.774 s、stencil phases
+  fill 0.121 / dslash1 1.029 / dslash2 0.728。
+  b `PASS` 127 it / 5.709e-10 / solve 8.907 s，null 13.524 / lonv 0.665 /
+  clover_patch 0.681 / stencil 3.778 / stencil_total 3.982 /
+  total_seconds **18.253 s**；contract 1.770 s、fill 0.121 /
+  dslash1 1.029 / dslash2 0.727。
+  （基线 clean HEAD 4dd790e4 同口径 batch32：stencil 4.35、stencil_total
+  4.59、total 18.59–18.60 s；最终 Δtotal b 行 −0.34 s，对原始 30.491 s
+  累计 −40.1%。）
+- L24 生产（75887104，4 DCU/16 CPU，Elapsed 00:01:07）：
+  `PASS` 107 it / 5.323e-10 / solve 3.426 s，null 7.033 / lonv 0.281 /
+  stencil 1.352 / stencil_total 1.484 / block_ortho 0.033 /
+  total_seconds **8.840 s**（contract 0.542、dslash1 0.425、dslash2 0.303、
+  fill 0.057；历史 8.998 s / 前批 8.975 s）。
+- L8 c128 缓存重建（75887160，4 CPU/1 DCU，Elapsed 00:00:29）：
+  `PASS` / verify 0 / true residual 9.5253943995e-09 / builder 3.727 s；
+  对 clean HEAD 基线 `base_l8_cache`：lonv 逐位相同，hnn/hdg/sit
+  maxabs ≤9.7e-12（c128 double 末位舍入差，非缺陷）。
+- 正式快速门（75887170，4 CPU/1 DCU，Elapsed 00:02:08，库 `3dcbfbd9…` 经 LD_PRELOAD）：
+  `python -m pyqcu.test --quick` **30/30 PASS、0 SKIP/FAIL/ERROR/TIMEOUT**，
+  117.78 s（c64 8×8×8×16），quick_rc=0。
+- 资源账（本批）：全部任务结束后 `squeue -u $USER` 为空；无残留作业。
