@@ -64,6 +64,9 @@
      `dae73040..d3d064ed`；回读 `refs/heads/main` 两端均
      `d3d064ed4722ac69834b5c5814c863553ba3f072`；GitHub API `commits/main`
      同步为同一 hash（Gitee 自动镜像，未手工推 GitHub）。
+   - 打 tag 后的发布台账/技能版本行提交 `da083f4e`（仅改 `logs/` 与
+     `skills/`）也已同步到 GitLab/Gitee/GitHub main；不改变 tag
+     `stab77` 指向的发布内容 `d3d064ed` 与已发布 sdist。
    - 注释 tag **`stab77`**（follow `stab76`，消息格式按 pyqcu-tag）：
      tag 对象 `ba3ef5a83f57f085fbb9257fdcb5c5f13d96d17c`，peeled commit
      `d3d064ed4722ac69834b5c5814c863553ba3f072`；已推 GitLab 与 Gitee，

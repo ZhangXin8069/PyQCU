@@ -596,8 +596,9 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     sha256 `e440f491…`。
   - PyPI 上传时间 `2026-12-16T20:04:49Z`；PyPI JSON/simple/latest 与本地
     sdist 大小/sha256 一致；在线探针 7/7 PASS；RTD en/zh 根页及致谢/生产/
-    快速开始页标题均含 0.1.35；GitLab/Gitee/GitHub 的 main 均为 `d3d064ed`，
-    tag `stab77`（follow `stab76`，tag 对象 `ba3ef5a8…`，peeled
+    快速开始页标题均含 0.1.35；发布内容 `d3d064ed` 与后续台账记录提交
+    `da083f4e` 均已同步至 GitLab/Gitee/GitHub main（当前 HEAD 以
+    `git log -1` 为准），tag `stab77`（follow `stab76`，tag 对象 `ba3ef5a8…`，peeled
     `d3d064ed…`）三端一致；tag-chain 为已知 11 问题/0 安全候选基线；
     干净 venv `data/pypi/venv-0135-clean` 从 PyPI 安装 0.1.35，
     `pip check` 干净，`/tmp` 下 `python -m pyqcu --json` 报 0.1.35。
