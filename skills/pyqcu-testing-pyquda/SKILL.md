@@ -406,11 +406,15 @@ c64 先炸的是 gauge，不是 fermion。
   显式切换，见 `skills/pyqcu-env-ac9r`）。`benchmark_quda_lime_mpi.py`
   用 `bicg_c64` / `bicg_c128` / `--sloppy-precision single`（c128 mixed）/
   `--solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8`
-  完成了 AC9R L24/L32/L48 raw point 5 个缺口场景的同实例对照（cuda-qcu
-  优化后库 c128 full、G40 mixed、c64 共 15 项全部快于满血 QUDA；MG c64
-  PyQCU 快 1.28×、MG c128 仍落后 2.05×）。数据与逐场景表见
-  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9、`logs/v202612161952.txt`；
-  工作簿 sheet 28 的 5 个多 rank 缺口行已用该批 AC9R 实测填充。
+  完成了 AC9R L24/L32/L48 raw point 5 个缺口场景的同实例对照（终版库
+  `5e13ac8e…`，含 halo staging 重叠：c128 full、G40 mixed、c64 共 15 项
+  全部快于满血 QUDA，full 1.03–1.78×、mixed 1.09–1.24×、c64 1.16–1.27×；
+  MG c64 PyQCU 快 1.12–1.28×、MG c128 L24 快 1.03×、L32/L48 仍落后
+  QUDA 1.13×/1.18×）。数据与逐场景表见
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9、`logs/v202612162210.txt`；
+  后续优化尝试（融合/compact/真残差/显存池评估，均回退）见
+  `logs/v202612162330.txt`；工作簿 sheet 28 的 5 个多 rank 缺口行已用
+  该批 AC9R 实测填充。
 
 ## 详细历史记录（拆分）
 
