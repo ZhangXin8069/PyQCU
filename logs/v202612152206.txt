@@ -913,3 +913,22 @@
   （0.47× QUDA 总量 32 s / 0.62× MG 本体 24 s）；本批 8.998 s 为
   **0.28× QUDA 总量 / 0.375× MG 本体**，相对 30.1 s 基线 **3.34×**，
   外层 103 it 与 frontier 102–103 一致、真残差 PASS。
+
+## 49. 正结果：lonv 本地层连续 run 合并拷贝（2026-12-16 10:0x）
+
+- 改动：`_exchange_lonv_patch` fast path 的本地层写入由逐层
+  `select(8,patch_t).copy_(select(8,layer))` 改为把 patch_t 中连续且
+  源 layer 连续的本地层合并为一次 `narrow(8, patch_start, count)` 拷贝
+  （L32 t-only 几何 local_coarse_t=2、patch_t 相邻位置 1,2，一次搬运
+  每粗站点 2×bt=8 个连续复元素而非两次 4 个）。数值逐位相同；
+  `PYQCU_LONV_MERGE_LOCAL=0` 可回退旧逐层路径，默认开启。
+- 逐位单测（75880250，4 task×1 CPU/1 DCU，Elapsed 00:00:15，L32 几何
+  lattice 32³×64/grid 1,1,1,4/mg4，local_coarse=(8,8,8,2)）：
+  4 rank `patch=(2,12,8,4,8,4,8,4,4,4)` 与全局参考 **全部逐位 True**，
+  `LONV_MERGE_BITWISE_PASS`。
+- L32 in-run A/B（75880058，4 task×4 CPU/4 DCU，Elapsed 00:01:57，
+  库 `ab2c7c2a…`）：base PASS 127 it / 6.275e-10 / solve 8.885 s，
+  lonv_ex **0.6685 s**、total 18.841 s；merged PASS 129 it /
+  5.647e-10 / solve 9.055 s，lonv_ex **0.5425 s（−0.126 s，−19%）**、
+  total 18.814 s（外层 +2 属同库 126–130 分布内，真残差 PASS）。
+- 交付：Python 提交 `7792e616`（默认开启）。

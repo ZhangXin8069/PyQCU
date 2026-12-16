@@ -318,6 +318,10 @@
 > **8.998 s**（null 6.998 / lonv 0.299 / stencil_total 1.674），
 > 为 QUDA 总量 32 s 的 **0.28×**、MG 本体 24 s 的 **0.375×**
 > （历史 30.1 s 基线 3.34×），外层 103 it 与 frontier 一致。
+> **2026-12-16 10:0x 正结果：lonv 本地层连续 run 合并拷贝**
+> （提交 `7792e616`，§49）：4-rank 逐位单测通过，L32 lonv_exchange
+> **0.6685→0.5425 s（−19%）**、PASS 129 it / 5.647e-10 / total
+> 18.814 s；`PYQCU_LONV_MERGE_LOCAL=0` 回退。
 >
 > **2026-12-14 00:0x–01:4x 批次（tagged setup 相位三优化，已提交
 > a0a19be8 / ff45081e / e2efc84d）**：subtract 3.27 → 1.47 s

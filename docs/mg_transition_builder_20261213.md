@@ -189,6 +189,13 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（lonv 本地层连续 run 合并拷贝，`logs/v202612152206.txt` §49）**：
+  `_exchange_lonv_patch` fast path 将 patch_t 连续的本地层合并为一次
+  `narrow(8, patch_start, count)` 拷贝（L32 为 2 层合并，每粗站点 8 个
+  连续复元素）；4-rank 逐位单测 `LONV_MERGE_BITWISE_PASS`，L32 A/B
+  lonv_exchange **0.6685→0.5425 s（−0.126 s，−19%）**，PASS 129 it /
+  5.647e-10 / total 18.814 s；`PYQCU_LONV_MERGE_LOCAL=0` 回退；提交
+  `7792e616`。
 - **2026-12-16 L24 生产行最新库复核（`logs/v202612152206.txt` §48）**：
   最新库 `ab2c7c2a…` 在 L24（24³×64、c128、4 rank t-only、dof 12 16、
   mg-grid 4×4×4×4、nv3/2e-1）**PASS 103 it / 6.032e-10 / solve 3.309 s**，
