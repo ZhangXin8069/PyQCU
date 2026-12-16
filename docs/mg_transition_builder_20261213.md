@@ -195,7 +195,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   路径，映射顺序不变）；L8 四数据集与当前基线库逐位相同；L32
   block_ortho **0.1367→0.0895/0.0917 s（−33%）**；提交 `65b57d0a`。
   注：测量时并发会话未提交头文件构建的基线库 `c091532a…` 自身 L32
-  质量 FAIL（2000 it / 9.6e-8），与本改动无关；本批未覆盖共享库。
+  质量 FAIL（2000 it / 9.6e-8），与本改动无关；干净 HEAD 全量重编库
+  `4dd790e4…`（含 walker）在 L32 batch32 上 **PASS 127 it /
+  6.16–6.27e-10 / solve 8.91–8.97 s、null 13.39–13.41 s、
+  stencil_total 4.58–4.59 s、total 18.590–18.604 s**（作业 75883751），
+  确认此前 FAIL 仅来自并发 WIP（`logs/v202612152206.txt` §56–§58）。
 - **2026-12-16 正结果（spatial_direct lonv 跳过无用块元数据，`logs/v202612152206.txt` §55）**：
   `_exchange_lonv_patch` 将 `spatial_direct` 判定提前，仅在 fallback 路径
   构造 `patch_blocks`/`send_blocks`/`recv_blocks`（原 fast path 浪费

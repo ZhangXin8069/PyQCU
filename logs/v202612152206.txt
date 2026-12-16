@@ -1050,3 +1050,24 @@
 - 结论：linear 与 carry 两条 walker 路径均与旧 kernel **逐位一致**，
   `65b57d0a` 可安全并入后续主库重编（75883183，1 task×2 CPU/1 DCU，
   Elapsed 00:00:21）。
+
+## 58. 复核：干净 HEAD 库（含 block ortho walker）L32 生产 PASS（2026-12-16 13:4x）
+
+- 因并发会话未提交头文件构建的共享库 `c091532a…`（及当时的
+  `ec02afed…` 来源为工作区 WIP 构建）L32 质量 FAIL，先从
+  `git archive HEAD cpp/cuda/qcu` 的干净源码完整重编 DTK Release 库
+  `4dd790e4edc923fb773d354d991970c6fb365bd74cc9f0414b4817d83b4b1439`
+  （19,596,912 B，包含全部已提交优化，含 `65b57d0a` walker 与
+  `9b8e4695`/`f0171a8a` 等，不含并发未提交改动）。
+- L32 生产行（75883751，1 节点 4 task×4 CPU/4 DCU，`--build-batch-size 32`）：
+  `PASS`，外层 127 it / 真残差 6.161e-10 / 6.271e-10 /
+  solve 8.973 / 8.913 s；in-run null **13.406 / 13.387 s**、
+  stencil **4.350 / 4.344 s**、stencil_total **4.592 / 4.575 s**、
+  total_seconds **18.604 / 18.590 s**；相位 fill 0.121 /
+  dslash1 1.029/1.028 / dslash2 0.727/0.726 / subtract 0.944/0.959 /
+  contract 1.398/1.400 s。
+- 结论：已提交 HEAD 源码（含 walker）在干净构建上 L32 数值与性能
+  均正常（相对初始 30.491 s 累计约 −39%），此前并发库 FAIL 确属其
+  未提交 WIP 而非我们的提交。共享库已恢复为并发会话当前构建
+  `ec02afed…`（来自 `cpp/cuda/qcu/libqcu.so`）；后续候选测试改用
+  `LD_PRELOAD` 以免覆盖共享路径。
