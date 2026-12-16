@@ -478,8 +478,10 @@ kernel 内部按 `[x][y][z][color]`（color 最快）解释连续内存。
 ## CUDA tagged in-run MG setup 优化（2026-12-15/16）
 
 生产 L32 c128 tagged in-run setup（4 rank grid 1,1,1,4，`PYQCU_MG_QUDA_SETUP=1`，
-dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持逐位门与
-快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 19.770 s（−35.2%）**：
+dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持质量门与
+快速门 30/30 的前提下，`total_seconds` 从 **30.491 s → 18.80–18.87 s
+（−38.3%～−38.1%）**；L24 生产行 in-run `total_seconds` **8.998 s**
+（null 6.998 / lonv 0.299 / stencil_total 1.674，QUDA 总量 0.28×）：
 
 | 优化 | 提交 | 效果 |
 |---|---|---|
@@ -491,8 +493,17 @@ dof 12 16、mg-grid 4×4×4×4、nv3/1e-2/2e-1、batch-size 32）在保持逐位
 | 局部粗片 D2H / device 资产直返 / gauge_device 复用 | `4371e44b`, `fbf5cbea`, `d8aabdda` | host_transfer 0.207→0.0065 s |
 | block ortho 仿射索引 + Clover scratch 复用 | `572d5ef7`, `cccbaf56` | block_ortho 0.197→0.136 s |
 | Clover in-place/make-only + null alias | `7c8865eb` | clover_seconds 0.28→0.235 s、clover_patch 0.708→0.631 s；少 3.6 GB |
+| stencil dslash1+even Clover inverse 融合 | `7386aed9` | stencil 4.77→4.50 s（dslash1+inverse 1.292→1.029 s） |
+| null 内层 odd-only（跳过 even 半初始化/重建） | `489f6d42` | null 14.03→13.84 s；L8 四数据集逐位一致 |
+| tagged fill 一站点一线程循环分量 | `41466b6a` | fill 0.256→0.123 s（−51%），stencil 再 −0.13 s |
+| 多 rank BiCGStab 点积成对归约（cuBLAS 本地和，5→3 次往返） | `9b8e4695` | null 13.79–13.91→13.66–13.67 s；外层迭代保持 127–128 |
+| null builder 缓存随机 x0（跨 48 次内层求解） | `f0171a8a` | null 13.66→13.45–13.49 s；total 18.83–18.87 s |
+| lonv 本地连续层合并 narrow 拷贝 | `7792e616` | lonv_exchange 0.669→0.543 s（−19%）；4-rank 逐位单测通过 |
 
 负/中性结果（已回退，勿重复）：contract all-runs/双缓冲/full-tile 重展开、c128 tile2、
-subtract no-shared/寄存器源/固定 tile/staging 解码缓存、null 内层 c64、lonv chunk 16→128、
-跳过二次 block ortho（资产差 ~1e-12）、mpi4py Alltoallw datatype（Open MPI 5 拒绝）、
-lonv 非阻塞 Isend/Irecv。完整证据与分相时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
+subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列展开、contract 站点
+解码表、stencil block-size 128/512、null 内层 c64、null 零初值（质量崩溃）、null
+内层 S*x0 缓存（仅 ~0.05 s 且与并发改动交叉）、自定义 pair 核点积（内层迭代
+1107 vs 1158 但外层 132 it）、lonv chunk 16→128、lonv async Ialltoallv / pinned
+缓冲、跳过二次 block ortho（资产差 ~1e-12）、mpi4py Alltoallw datatype（Open MPI 5
+拒绝）、lonv 非阻塞 Isend/Irecv。完整证据与分相时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。

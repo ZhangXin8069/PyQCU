@@ -203,6 +203,16 @@ c128 E16/g4/nv3，`logs/v202612152206.txt` §36，代码已回退）：将
 再用零初值替代随机 x0；也不要通过缩放随机初值去"折中"，除非重新做
 质量门实测。**
 
+**2026-12-16 setup 正结果链**（L32 c128 in-run，`logs/v202612152206.txt`
+§37–49，库 `ab2c7c2a…`）：保留随机 x0 但只生成一次并缓存
+（`cached_x0`，经 `_MG_USE_INIT_GUESS_=1` D2D 复用）、`!a_basis` 内层
+奇数 RHS 跳过 even 半初始化/重建（`PYQCU_BISTABCG_ODD_ONLY`）、多 rank
+BiCGStab 把 rho+norm2 与 ts+tt 合并为两次往返（cuBLAS 本地和保持顺序）、
+tagged stencil dslash1+even inverse 融合、fill 一站点一线程循环分量、
+lonv 本地连续层合并拷贝。L32 in-run `total_seconds` 30.491 → **18.80–18.87 s**
+（null 13.45–13.49 / lonv 0.54 / stencil_total 4.60–4.64），L24 生产行
+**8.998 s**（QUDA 总量 0.28×）。
+
 ## 缓存
 
 `build_schur_levels(use_cache=True)` 按 lattice/dof/nv_iters/nv_tol 缓存到
