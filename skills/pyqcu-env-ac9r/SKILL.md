@@ -198,6 +198,36 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
     `$CONDA_PREFIX/lib`；2 节点作业里 `KUPL_DEBUG_SOLVE=1` 的
     `COMM_DEBUG` 首行 `probe_rc=0`。证据 `logs/v2026121414.txt`。
 
+## ⚠ 2026-12-17 严重实测错误（必须读，勿再犯）
+
+AC9R 6 格矩阵（`logs/v202612170320.txt`，工作簿旧 MG/QUDA 行）曾把
+**small-E 固定 MG 配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当成
+MG 最佳配置用于 stout cell，并用 **`QUDA_ENABLE_TUNING=0`（tune-off）** 的
+QUDA 结果冒充“满血 QUDA”；结果在 stout 近奇异格上小 E MG 迭代到 600–1000
+并 FAIL，QUDA 也没做 tune，不能代表最佳配置。该批 MG/QUDA 行只保留为
+“其他配置（小 E 固定、QUDA tune-off）”，不得用于“最佳配置/满血 tuned QUDA”
+结论。
+
+**对齐 stab74-Kunshan 的强制协议**：
+1. `cuda-qcu` best MG 必须用 **`mg_best`**：`E20`（`--dof 12 20`）、
+   `--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、
+   `--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run，并开启
+   `--tune-solver --tune-budget 600 --tune-repeat 1` 逐格 tune（保留
+   `report["tuning"]["samples"]` 全部候选）；c128 另设
+   `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。small-E 只能作为“其他配置”
+   单独记录并明确标注，不得当作 best。
+2. **QUDA 必须满血 + 经 QUDA tune**：`QUDA_PATH=$HOME/quda-build/quda-install-full`，
+   `QUDA_ENABLE_TUNING=1`，benchmark 必须传 `--quda-tuning`（会设置
+   `pyquda.init(enable_tuning=True)` 并在首轮 warmup 完成/加载 QUDA autotune），
+   `--warmups >= 1`；steady 样本必须是 tune 后的；保留每次的 `tunecache.tsv`
+   与日志中的 `Cache file not found...Saving N sets` / `Loaded N sets of cached
+   parameters` 作为证据，报告必须有 `tuning.enabled=true`、
+   `parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`。
+   **不得**把 `QUDA_ENABLE_TUNING=0` 的旧数据写成“满血/tuned QUDA”。
+3. 其他配置（qcu c64 / c128 full / c128 mixed standalone、small-E、QUDA full c128、
+   QUDA tuned 五档）全部记录到同一 aligned 工作簿/日志，不得只报告最佳一条。
+   完整事件、协议、作业与数据见 `logs/v202612170615.txt`。
+
 ## 快速套用（已配置好的机器）
 
 ```bash
@@ -354,7 +384,7 @@ rc=0
   **答案是不能**，别重复这条路。
 - 硬件/模块/分区/QOS/路径/版本/指纹 → [`references/environment-facts.md`](references/environment-facts.md)
 - QUDA 从源码构建（CPM、amd_comgr、clang、C++20 头、链接器；含 2026-12-16 满血独立前缀配置与实测） → [`references/quda-build.md`](references/quda-build.md)（§13 满血构建）
-- 满血 QUDA 同实例对照实测（AC9R L24/L32/L48 raw point，cuda-qcu 最终库 `d48247b2…` vs QUDA `0ef07a60…`，c64/c128/G40 mixed + Legacy-MG 小 E + L48 full 默认 odd-Schur） → `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§6.10 + `logs/v202612170154.txt`；三份 xlsx 见 `docs/AGENTS.md`
+- 满血 QUDA tuned 同实例对照实测（AC9R aligned best 配置；`--quda-tuning`/`QUDA_ENABLE_TUNING=1`）：`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§6.10 + `logs/v202612170615.txt`（旧 `logs/v202612170154.txt`/`logs/v202612170320.txt` 的 MG/QUDA 行见上方严重错误警示）
 - PyQUDA 扩展构建、pycparser 包装器、torch-HIP 绑定 → [`references/pyquda-install.md`](references/pyquda-install.md)
 - 登录节点纪律、sbatch 模板、5/10 分钟看门狗、阈值表 → [`references/job-templates.md`](references/job-templates.md)
 - 可直接执行的作业骨架 → [`scripts/ac9r_job_template.sh`](scripts/ac9r_job_template.sh)

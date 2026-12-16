@@ -400,6 +400,21 @@ c64 先炸的是 gauge，不是 fermion。
 
 ### AC9R 满血 QUDA 同实例对照（2026-12-16）
 
+> **⚠ 2026-12-17 严重口径错误更正**：本节的 AC9R 5 场景/6 格矩阵旧 MG 行
+> 使用 **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}`，非 `mg_best` E20+
+> `--tune-solver`，且 stout 未逐格 tune），QUDA 侧全是 **tune-off**
+>（`QUDA_ENABLE_TUNING=0`、PyQUDA `enable_tuning=False`）；**不是满血 tuned
+> QUDA 对照**。旧数据只可作为“其他配置（小 E 固定、QUDA tune-off）”保留，
+> 不得用于最佳配置结论。对齐 stab74-Kunshan 的重测必须：qcu MG 用 `mg_best`
+> E20/grid4444/nv3 + `--tune-solver`（c128 `PYQCU_MG_COARSE_C64=1
+> PYQCU_MG_FINE64=1`），QUDA 用 `quda-install-full` + `--quda-tuning`
+>（`QUDA_ENABLE_TUNING=1`, warmups≥1, 保留 tunecache/日志），其他配置单独
+> 记录；证据见 `logs/v202612170615.txt` 与 aligned 工作簿 sheets。
+> 另同批修复 worker 的 iteration 解析缺陷（`--tune-solver` 下 outer=bicgstab
+> 误把 11 个 FGMRES tuning 候选行累加为 iterations，如 594/570 实际 24/21）；
+> 按实际 outer 选 `Total iterations`/`Mixed-precision BiCGStab` 并只取
+> warmup+repeat 主求解；aligned 工作簿保留 `iterations_reported` 与修正值。
+
 - 满血 QUDA 库 `~/quda-build/quda-install-full/lib/libquda.so`（sha256
   `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`，
   与 `~/quda-build/pyquda-full-site` 扩展配套，`QUDA_PATH`/`PYTHONPATH`

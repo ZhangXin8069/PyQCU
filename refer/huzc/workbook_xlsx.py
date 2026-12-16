@@ -407,15 +407,21 @@ def write_xlsx(
     path: Path,
     sheet_order: Sequence[tuple[str, str, Sequence[str], Sequence[dict[str, Any]]]],
     readme_text: str,
+    *,
+    title: str = "昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿",
+    subject: str = "Kunshan PyQCU vs PyQUDA/QUDA benchmark measurements and solution verification",
+    creator: str = "PyQCU refer/huzc/make_measurements_workbook.py",
+    description: str = "All measured runs, tuner candidates, setup breakdowns, job ledger, incidents, solution comparisons and spin-basis diagnostics with cell comments.",
+    keywords: str = "PyQCU;PyQUDA;QUDA;Kunshan;benchmark;solution verification",
 ) -> dict[str, int]:
     """Write the real .xlsx workbook and return sheet/comment/row counts."""
     wb = Workbook()
     wb.remove(wb.active)
-    wb.properties.title = "昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿"
-    wb.properties.subject = "Kunshan PyQCU vs PyQUDA/QUDA benchmark measurements and solution verification"
-    wb.properties.creator = "PyQCU refer/huzc/make_measurements_workbook.py"
-    wb.properties.description = "All measured runs, tuner candidates, setup breakdowns, job ledger, incidents, solution comparisons and spin-basis diagnostics with cell comments."
-    wb.properties.keywords = "PyQCU;PyQUDA;QUDA;Kunshan;benchmark;solution verification"
+    wb.properties.title = title
+    wb.properties.subject = subject
+    wb.properties.creator = creator
+    wb.properties.description = description
+    wb.properties.keywords = keywords
 
     thin = Side(style="thin", color="BFBFBF")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)

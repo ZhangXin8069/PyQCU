@@ -28,6 +28,14 @@ Typical usage inside a ``kshdnormal`` allocation::
 
 The report includes both solve-only medians (the production quantity) and the
 end-to-end process wall time (startup + gauge read + Clover/MG setup + solve).
+
+SEVERE MEASUREMENT ERROR CORRECTION (2026-12-17): historical AC9R 6-cell MG rows
+used the raw-point small-E fixed config (not `mg_best` E20/grid4444/nv3 +
+`--tune-solver`) and QUDA ran with `QUDA_ENABLE_TUNING=0` (tune-off).  Those rows
+are "other configs (small-E fixed, QUDA tune-off)" only, never "best config /
+full tuned QUDA".  For aligned measurements pass `--quda-tuning` with full
+QUDA (`QUDA_ENABLE_TUNING=1`, warmup >= 1, preserve tunecache/logs) and use
+`mg_best_c64`/`mg_best_c128` for cuda-qcu MG; see `logs/v202612170615.txt`.
 Setup is measured separately on both sides; it is never folded into the solve
 median.  ``--mode abba`` runs a single pair in qcu/quda/quda/qcu order to
 cancel node drift.
@@ -500,11 +508,12 @@ def _quda_env(args: argparse.Namespace) -> dict[str, str]:
     env.setdefault(
         "QUDA_RESOURCE_PATH",
         str(Path.home() / "quda-build/quda-resource/quda-mpi-gfx906"))
-    # The stock benchmark enforces a controlled clock: tuning must be off so
-    # the first sample does not absorb autotuning and the PyQCU side (which has
-    # no equivalent external kernel cache) is compared on equal terms.  The
-    # production env.sh defaults to 1; override it here.
-    env["QUDA_ENABLE_TUNING"] = "0"
+    # Historical default keeps QUDA_ENABLE_TUNING=0 so old tune-off
+    # comparisons remain reproducible.  Aligned "full QUDA + tuned" runs
+    # pass --quda-tuning: QUDA tunes kernels during warmup (warmups >= 1)
+    # and steady samples are post-tuning; record the env on both sides.
+    env["QUDA_ENABLE_TUNING"] = (
+        "1" if bool(getattr(args, "quda_tuning", False)) else "0")
     return env
 
 
@@ -663,6 +672,8 @@ def _quda_command(
         "--source", str(args.quda_source),
         "--warmups", str(args.warmup),
         "--repeats", str(args.repeat),
+        *(["--quda-tuning"]
+          if bool(getattr(args, "quda_tuning", False)) else []),
         "--report", str(report),
         *(["--solution-output", str(solution_output)]
           if solution_output is not None else []),
@@ -683,6 +694,7 @@ def _quda_command(
         "solution_output": (str(solution_output)
                             if solution_output is not None else None),
         "stout_applied": bool(getattr(args, "stout_applied", False)),
+        "quda_tuning": bool(getattr(args, "quda_tuning", False)),
     }
     return command, metadata
 
@@ -1443,6 +1455,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--qcu-mg-fine64", choices=("default", "on", "off"),
                         default="default",
                         help="override PYQCU_MG_FINE64 for PyQCU MG configs")
+    parser.add_argument(
+        "--quda-tuning", action="store_true",
+        help="enable QUDA kernel autotuning (QUDA_ENABLE_TUNING=1) and pass "
+             "--quda-tuning to the QUDA benchmark; --warmup must be >= 1 so "
+             "steady samples are post-tuning.  Default off preserves old "
+             "tune-off comparisons; aligned Kunshan measurements require it")
     parser.add_argument("--qcu-gauge-direct", action="store_true",
                         help="PyQCU reads rank-local LIME slabs (required for "
                              "L48: a full read per rank is 5.7 GB)")
@@ -1504,6 +1522,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--notes", default="",
                         help="free-form provenance, e.g. raw or stout-smeared")
     args = parser.parse_args(argv)
+    if bool(getattr(args, "quda_tuning", False)) and int(args.warmup) < 1:
+        parser.error("--quda-tuning requires --warmup >= 1 so steady samples "
+                     "are post-tuning")
 
     args.lime = Path(args.lime).expanduser().resolve()
     args.source = Path(args.source).expanduser().resolve()

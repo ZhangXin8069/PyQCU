@@ -22,6 +22,8 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
+| `run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh` | 对齐 stab74-Kunshan 的 AC9R 重测 runner（L24/L32 6-cell 与 L48 raw_point）：cuda-qcu `mg_best` E20/grid4444/nv3 + `--tune-solver`（11 候选）、其他配置全记录；full QUDA `QUDA_ENABLE_TUNING=1` + `--quda-tuning`（warmup≥1、保留 tunecache/日志）。证据 `logs/v202612170615.txt`。 |
+| `make_ac9r_aligned_workbook.py` | 生成 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（00_README + 7 数据表：配置定义、156 行 matrix rows、26 行 summary、286 行 mg_best tune 候选、65 行 QUDA tuning 证据、job ledger、更正/协议）。 |
 | `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets，含逐列批注/说明/注释/筛选/冻结/着色；28 表仅真正 G40 Clover BiCGStab 同实例对照；5 个多 rank 缺口行已用 2026-12-16 AC9R 满血 QUDA 同实例实测填充，静态数据块 `AC9R_MIXED_FILL`；严重测试bug I31 更正）与同源 Markdown 镜像（无手填耗时/残差；含解向量比对与自旋基诊断）。 |
 | `workbook_xlsx.py` | 真实 `.xlsx` 写出模块（openpyxl）：00_README 读数口径/图例/目录、每表 title/desc/note 行、691 个表头 Comment（合计 864 个批注，含说明/FAIL/best/缺口状态注释）、冻结窗格、自动筛选与状态着色。 |
 | `compare_solutions.py` | 逐点比较 PyQCU HDF5 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解：relative_l2 / relative_max_abs / norm ratio / cosine；默认不加 spin transform（当前生产入口两侧同基），`--transform-quda` 仅历史诊断。 |
@@ -106,7 +108,41 @@ L48 c128 解约 2 GB/份：运行解向量验证前保持 `data/tmp` ≥20 GB �
 时把旧/部分解文件迁移到 `~/tmp/kunshan-migrated-20261215/` 并保留
 `MANIFEST.txt`（仅迁移，不删除证据）。
 
+## ⚠ 2026-12-17 严重实测错误与对齐协议（必读）
+
+AC9R 6 格矩阵（`logs/v202612170320.txt`）的旧 MG 行使用 raw-point 小 E 固定
+配置 `mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`，**不是** stab74-Kunshan 对齐的
+`mg_best`（E20/`--dof 12 20`、`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、
+`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8 --coarse-tol-factor 1e9
+--restart 5`、in-run、`--tune-solver`；c128
+`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）；QUDA 侧全部
+`QUDA_ENABLE_TUNING=0` tune-off，**没有经过 QUDA tune**，不能称为“满血 tuned
+QUDA”。旧 MG/QUDA 行只能作为“其他配置（小 E 固定、QUDA tune-off）”保留，
+不得用来宣称最佳配置。
+
+对齐重测协议（`run_ac9r_aligned.sh`；结果 `logs/v202612170615.txt` 与 aligned
+工作簿 sheets）：
+- `cuda-qcu` 最佳 MG：`mg_best` + `--tune-solver`（逐格 tune，报告保留全部
+  11 候选 `report["tuning"]["samples"]`）；其他配置（standalone c64/c128
+  full/c128 mixed、小 E 固定 MG）同样记录并标注。
+- QUDA 满血 + tune：`QUDA_PATH=$HOME/quda-build/quda-install-full`、
+  `QUDA_ENABLE_TUNING=1`，benchmark 传 `--quda-tuning`（`
+  pyquda.init(enable_tuning=True)`），`--warmups >= 1`（首轮 warmup 完成/
+  加载 autotune，steady 为 post-tune）；每臂保留 `tunecache.tsv` 与日志
+  `Cache file not found...Saving N sets` / `Loaded N sets of cached parameters`，
+  报告 `tuning.enabled=true`、`parameter_contract.tuning_enabled=true`、
+  `environment_tuning_enabled=true`。
+- 禁止把 tune-off 的旧行写成“满血 tuned QUDA”；禁止用 small-E 固定配置冒充
+  `mg_best`；禁止跳过其他配置记录。
+
 ## 全量数据工作簿
+
+**2026-12-17 对齐最佳配置 + 满血 tuned QUDA 重测主数据**：
+`docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（由
+`make_ac9r_aligned_workbook.py` 生成，00_README + 7 数据表：aligned configs、
+156 行 matrix rows、26 行 summary、286 行 mg_best tune 候选、65 行 QUDA
+tuning 证据、job ledger、更正/协议）；旧 `ac9r_latest...` / 合并对比
+`ac9r_kunshan...` 的旧 AC9R small-E/tune-off 行已加警示，仅作历史/其他配置。
 
 全部实测 JSON 汇总为真实 Excel 工作簿
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（29 sheets = 00_README + 28

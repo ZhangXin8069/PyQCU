@@ -226,6 +226,16 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
 
 ### AC9R 优化与满血 QUDA 对照（2026-12-16）
 
+> **⚠ 2026-12-17 严重实测错误警示**：旧 AC9R 6 格矩阵把 **small-E 固定
+> MG 配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）用于全部 cell 并称
+> MG 结果，且 QUDA 用 `QUDA_ENABLE_TUNING=0` tune-off；这是错误的“最佳配置/
+> 满血 tuned QUDA”口径，已在 stout 上出现小 E 594–1000 it/FAIL。cuda-qcu
+> 最佳 MG 必须是 `mg_best`（E20/grid4444/nv3/FGMRES+MR/cmi8/restart5/in-run +
+> `--tune-solver`；c128 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）；QUDA 必须
+> 满血库 + `--quda-tuning`（`QUDA_ENABLE_TUNING=1`，warmup≥1，保留 tunecache
+> 与日志）。旧 MG/QUDA 行仅作其他配置/tune-off 历史，不再作为主结论；见
+> `logs/v202612170615.txt`。
+
 - **默认路径变化**：standalone Clover BiCGStab 在单 rank 对称求解下默认开启
   even-even 对称预处理（`PYQCU_CLOVER_BISTABCG_SYMMETRIC=1`/`EVEN=1`，对齐
   QUDA `QUDA_MATPC_EVEN_EVEN`）；大格点双精度 full（`lat_4dim>=600000`、非

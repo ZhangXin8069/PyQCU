@@ -192,6 +192,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--warmups", type=_nonnegative_int, default=DEFAULT_WARMUPS)
     parser.add_argument("--repeats", type=_positive_int, default=DEFAULT_REPEATS)
     parser.add_argument(
+        "--quda-tuning", action="store_true",
+        help=(
+            "enable QUDA kernel autotuning (QUDA_ENABLE_TUNING=1) before "
+            "PyQUDA initializes QUDA.  The first --warmups solve performs/"
+            "completes autotuning; all steady samples are post-tuning.  "
+            "Requires --warmups >= 1.  Default off preserves historical "
+            "tune-off reproducibility; aligned best-config comparisons must "
+            "pass --quda-tuning and keep the tunecache."
+        ),
+    )
+    parser.add_argument(
         "--source", default=None,
         help="optional global RHS (.npy/.npz/.h5) in [spin,color,x,y,z,t]",
     )
@@ -1106,6 +1117,7 @@ def _activate_pyquda(
         os.environ["LOCAL_RANK"] = str(int(expected_device))
         backend_target = _array_backend_target(pyquda)
         enable_p2p = _quda_enable_p2p()
+        tuning_enabled = os.environ.get("QUDA_ENABLE_TUNING") == "1"
         pyquda_mpi.init(
             grid_size=[int(item) for item in grid],
             latt_size=[int(item) for item in lattice],
@@ -1113,7 +1125,8 @@ def _activate_pyquda(
             backend_target=backend_target,
             enable_nvshmem=False,
             enable_p2p=enable_p2p,
-            enable_tuning=False,
+            enable_tuning=tuning_enabled,
+            enable_tuning_shared=tuning_enabled,
             enable_device_memory_pool=False,
             enable_pinned_memory_pool=False,
         )
@@ -1137,7 +1150,12 @@ def _activate_pyquda(
     if not hasattr(pyquda, "mpi") or not hasattr(pyquda.mpi, "init"):
         raise BenchmarkFailure("PyQuda API mismatch: pyquda.mpi.init is unavailable")
     # All LIME/local-gauge I/O in this script occurs after this call.
-    pyquda_mpi.init(list(int(item) for item in grid))
+    tuning_enabled = os.environ.get("QUDA_ENABLE_TUNING") == "1"
+    pyquda_mpi.init(
+        list(int(item) for item in grid),
+        enable_tuning=tuning_enabled,
+        enable_tuning_shared=tuning_enabled,
+    )
     if int(pyquda_mpi.gpuid) != int(expected_device):
         raise BenchmarkFailure(
             f"PyQuda selected device {pyquda_mpi.gpuid}, expected {expected_device}"
@@ -1694,19 +1712,38 @@ def _build_dirac(
     invert.compute_true_res = 1
     invert.tol = float(tol)
     invert.maxiter = int(max_iter)
+    tuning_enabled = os.environ.get("QUDA_ENABLE_TUNING") == "1"
     tune_enum = enum_quda.get("QudaTune")
     invert_tune_exposed = hasattr(invert, "tune")
+    invert_tune_value = None
     if invert_tune_exposed:
         if tune_enum is None:
             raise BenchmarkFailure(
                 "PyQuda exposes QudaInvertParam.tune without QudaTune")
-        invert.tune = tune_enum.QUDA_TUNE_NO
+        if tuning_enabled:
+            invert_tune_value = getattr(tune_enum, "QUDA_TUNE_YES", None)
+            if invert_tune_value is None:
+                raise BenchmarkFailure(
+                    "PyQuda exposes QudaInvertParam.tune and tuning was "
+                    "requested, but QudaTune has no QUDA_TUNE_YES")
+        else:
+            invert_tune_value = tune_enum.QUDA_TUNE_NO
+        invert.tune = invert_tune_value
     gauge_tune_exposed = hasattr(dirac.gauge_param, "tune")
+    gauge_tune_value = None
     if gauge_tune_exposed:
         if tune_enum is None:
             raise BenchmarkFailure(
                 "PyQuda exposes QudaGaugeParam.tune without QudaTune")
-        dirac.gauge_param.tune = tune_enum.QUDA_TUNE_NO
+        if tuning_enabled:
+            gauge_tune_value = getattr(tune_enum, "QUDA_TUNE_YES", None)
+            if gauge_tune_value is None:
+                raise BenchmarkFailure(
+                    "PyQuda exposes QudaGaugeParam.tune and tuning was "
+                    "requested, but QudaTune has no QUDA_TUNE_YES")
+        else:
+            gauge_tune_value = tune_enum.QUDA_TUNE_NO
+        dirac.gauge_param.tune = gauge_tune_value
 
     mg_param = getattr(dirac, "mg_param", None)
     if mg_param is None:
@@ -1839,15 +1876,25 @@ def _build_dirac(
             int(invert.cuda_prec_eigensolver) == int(sloppy_precision)),
         "mixed_precision_mg": (
             int(sloppy_precision) != int(device_precision)),
-        "environment_tuning_disabled": (
-            os.environ.get("QUDA_ENABLE_TUNING") == "0"),
     }
-    if invert_tune_exposed:
-        checks["invert_tuning_disabled"] = (
-            invert.tune == tune_enum.QUDA_TUNE_NO)
-    if gauge_tune_exposed:
-        checks["gauge_tuning_disabled"] = (
-            dirac.gauge_param.tune == tune_enum.QUDA_TUNE_NO)
+    if tuning_enabled:
+        checks["environment_tuning_enabled"] = (
+            os.environ.get("QUDA_ENABLE_TUNING") == "1")
+        if invert_tune_exposed:
+            checks["invert_tuning_enabled"] = (
+                invert.tune == tune_enum.QUDA_TUNE_YES)
+        if gauge_tune_exposed:
+            checks["gauge_tuning_enabled"] = (
+                dirac.gauge_param.tune == tune_enum.QUDA_TUNE_YES)
+    else:
+        checks["environment_tuning_disabled"] = (
+            os.environ.get("QUDA_ENABLE_TUNING") == "0")
+        if invert_tune_exposed:
+            checks["invert_tuning_disabled"] = (
+                invert.tune == tune_enum.QUDA_TUNE_NO)
+        if gauge_tune_exposed:
+            checks["gauge_tuning_disabled"] = (
+                dirac.gauge_param.tune == tune_enum.QUDA_TUNE_NO)
     if solver == "bicgstab":
         checks["inverter_is_bicgstab"] = (
             invert.inv_type ==
@@ -1885,7 +1932,7 @@ def _build_dirac(
         "residual_type": _enum_name(
             invert.residual_type, enum_quda["QudaResidualType"]),
         "compute_true_res": int(invert.compute_true_res),
-        "tuning_enabled": False,
+        "tuning_enabled": bool(tuning_enabled),
         "invert_tune": (
             _enum_name(invert.tune, tune_enum)
             if invert_tune_exposed else "not_exposed_by_pyquda"),
@@ -2079,6 +2126,7 @@ def _config_payload(
             "already_applied": bool(args.stout_already_applied),
         },
         "trace_residual": bool(getattr(args, "trace_residual", False)),
+        "quda_tuning": bool(getattr(args, "quda_tuning", False)),
     }
     # Only recorded when the opt-in switch is used, so the default (one device
     # per rank) config stays byte-identical to previous reports.
@@ -2210,8 +2258,12 @@ def _run_benchmark(
     comm: Any,
 ) -> tuple[int, dict[str, Any]]:
     # QUDA reads this process-global switch before its tuning singleton is
-    # initialized.  Set it before importing PyQuda on every rank.
-    os.environ["QUDA_ENABLE_TUNING"] = "0"
+    # initialized.  Set it before importing PyQuda on every rank.  Aligned
+    # "full QUDA + tuned" measurements pass --quda-tuning so QUDA tunes
+    # kernels during warmup and steady samples are post-tuning; the legacy
+    # default stays off for old tune-off comparisons.
+    os.environ["QUDA_ENABLE_TUNING"] = (
+        "1" if bool(getattr(args, "quda_tuning", False)) else "0")
     rank = int(comm.Get_rank())
     mpi_size = int(comm.Get_size())
     grid = tuple(int(item) for item in args.grid)
@@ -2674,11 +2726,26 @@ def _run_benchmark(
             raise BenchmarkFailure("rank parameter/layout contracts differ")
         phases, residual_errors = _summarize_phases(records, float(args.tol))
         status = "PASS" if not residual_errors else "FAIL"
+        tuning_report = {
+            "enabled": bool(getattr(args, "quda_tuning", False)),
+            "environment": os.environ.get("QUDA_ENABLE_TUNING"),
+            "resource_path": os.environ.get("QUDA_RESOURCE_PATH"),
+            "warmups": int(args.warmups),
+            "steady_after_tuning": bool(getattr(args, "quda_tuning", False)),
+            "note": (
+                "QUDA_ENABLE_TUNING=1: the first warmup performs/loads QUDA "
+                "kernel autotuning; all steady samples are post-tuning."
+                if bool(getattr(args, "quda_tuning", False)) else
+                "historical tune-off mode (QUDA_ENABLE_TUNING=0); steady "
+                "samples are not tuned"
+            ),
+        }
         report = {
             "schema_version": SCHEMA_VERSION,
             "status": status,
             "errors": residual_errors,
             "config": config,
+            "tuning": tuning_report,
             "input": {
                 "lime": _metadata_json(metadata),
                 "lime_sha256": gauge_sha256,
@@ -2796,6 +2863,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         pass
     parser = build_parser()
     args = parser.parse_args(argv)
+    if bool(getattr(args, "quda_tuning", False)) and int(args.warmups) < 1:
+        parser.error("--quda-tuning requires --warmups >= 1 so every steady "
+                     "sample is measured after QUDA autotuning")
     # Keep this entry point free of the PyQCU package: the read-only PyQUDA
     # venv on some clusters has neither h5py nor the optional pyqcu.tools
     # dependencies.  The phase validator below is the same 4-component

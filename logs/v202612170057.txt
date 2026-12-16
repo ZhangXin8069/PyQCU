@@ -153,3 +153,25 @@ cmi1 基线 4 it / 1.79144 s / setup 39.35 s）：
 - `--mg-grid 4 4 4 2`：8 it / 4.57545 s / setup 47.37 / res 1.359e-9。
 全部退化为 8 it 且慢于基线；L48 r8 c128 维持 E12 p2m12 cmi1
 （1.79144 s，QUDA 1.51990 s 快 1.18×）。
+
+## ⚠ 2026-12-17 严重实测错误更正（必读）
+
+本日志记录/引用的 AC9R 6 格矩阵与工作簿旧 MG/QUDA 行存在严重口径错误：
+
+1. **cuda-qcu MG 不是最佳配置**：旧矩阵使用 raw-point 小 E 固定配置
+   `mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`（`--mu-pre 2 --mu-post 12
+   --coarse-max-iter 1`），并非与 stab74-Kunshan 对齐的 **`mg_best`**
+   （E20 `--dof 12 20`、`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、
+   `--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8 --coarse-tol-factor 1e9
+   --restart 5`、in-run、逐格 `--tune-solver`；c128 加
+   `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）。小 E 在 stout 近奇异格
+   迭代 594–1000 且 c128 全部 FAIL，绝不能当作 best MG 结论。
+2. **QUDA 没有经 QUDA tune**：旧数据全部是 `QUDA_ENABLE_TUNING=0` /
+   PyQUDA `enable_tuning=False` 的 tune-off 运行，不是“满血 tuned QUDA”。
+3. 旧 MG/QUDA 行仅作为“其他配置（小 E 固定、QUDA tune-off）”保留；不得用于
+   “cuda-qcu 最佳配置 / 满血 tuned QUDA”对照或结论。对齐重测结果见
+   `logs/v202612170615.txt` 与 aligned 工作簿 sheets；驱动新增 `--quda-tuning`
+   （QUDA_ENABLE_TUNING=1、warmup≥1、保留 tunecache 与日志）；qcu MG 必须保留
+   `report["tuning"]["samples"]` 全部候选；QUDA 报告必须有
+   `tuning.enabled=true`、`parameter_contract.tuning_enabled=true`、
+   `environment_tuning_enabled=true`。

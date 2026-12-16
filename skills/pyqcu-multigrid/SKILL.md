@@ -6,6 +6,18 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 
+> **⚠ 2026-12-17 严重实测错误警示（MG 配置）**：不得把 raw-point 调的
+> **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当作
+> “最佳 Legacy-MG”；在 stout 近奇异格上它会恶化到 594–1000 it（c128 FAIL）。
+> 对齐 Kunshan stab74 的 best MG 是 **`mg_best`**：`--dof 12 20`（E20）、
+> `--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、
+> `--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run +
+> `--tune-solver`（逐格 tune，保留 11 候选）；c128 加
+> `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。其他配置必须记录并标注，
+> 不得冒充 best；证据 `logs/v202612170615.txt`。另：`--tune-solver` 日志含
+> tuning 候选迭代行，worker 自 2026-12-17 起按 winner outer 与最后
+> warmup+repeat 主求解解析 `iterations`（旧报告 594/570 等为误报）。
+
 ## 硬性要求 1：同端 solve 必须用同端 cache 生成器
 
 **这是原则问题，不是性能优化。** 任何后端的 MG solve 只能消费**该后端自己的**

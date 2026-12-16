@@ -252,6 +252,14 @@ fine-only 消融。结果与解释见
 合格批次还必须包含
 同输入的 QUDA aligned MG 以及 Torch/CUDA/KUPL/QUDA BiCGStab 边界对照。正式矩阵只用
 trace-off，并在进程启动前设置 `QUDA_ENABLE_TUNING=0`；trace-on 只能单独用于诊断。
+**但“满血 QUDA 经 QUDA tune”对照不得沿用 tune-off 协议**：必须
+`QUDA_PATH=quda-install-full`、`QUDA_ENABLE_TUNING=1`、benchmark 加
+`--quda-tuning`（`pyquda.init(enable_tuning=True)`，首轮 warmup 完成/加载
+QUDA autotune，warmup≥1，steady 为 post-tune），并保留 `tunecache.tsv` 与日志
+`Saving N sets`/`Loaded N sets of cached parameters`；`tuning.enabled=true`、
+`parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`。
+旧 `QUDA_ENABLE_TUNING=0` 行只能标为 tune-off 历史/其他配置，不得写入“满血
+tuned QUDA”结论（2026-12-17 严重实测错误警示；见 `logs/v202612170615.txt`）。
 详细执行与证据口径见
 [`references/qcu-multigrid-20261023.md`](references/qcu-multigrid-20261023.md)。
 

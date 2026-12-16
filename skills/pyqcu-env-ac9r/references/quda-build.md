@@ -366,9 +366,15 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
   export QUDA_PATH="$HOME/quda-build/quda-install-full"
   export LD_LIBRARY_PATH="$QUDA_PATH/lib:${LD_LIBRARY_PATH:-}"
   export PYTHONPATH="$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:${PYTHONPATH:-}"
-  export QUDA_ENABLE_TUNING=0
   export PYQCU_QUDA_ARRAY_BACKEND=torch
   export UCX_MODULES=-cuda
+  # 对齐 best-config / full tuned QUDA 对照（2026-12-17 起强制）：
+  export QUDA_ENABLE_TUNING=1
+  export QUDA_RESOURCE_PATH="$HOME/quda-build/quda-resource-full"
+  # benchmark_quda_lime_mpi.py 加 --quda-tuning --warmups 1（首轮 warmup 完成/加载
+  # QUDA autotune，steady 为 post-tune）；保留 tunecache.tsv 与 Logs 的
+  # "Saving N sets"/"Loaded N sets of cached parameters" 作为证据。
+  # 旧 QUDA_ENABLE_TUNING=0 只是历史 tune-off（禁止称“满血 tuned QUDA”）。
   ```
 
 - DCU 冒烟/4-rank 验证（2026-12-16 作业 75878201 / 75878245，L24×64 raw

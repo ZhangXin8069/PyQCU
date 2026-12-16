@@ -16,6 +16,14 @@ metadata:
 登录节点 `login01`–`login10`）环境。所有数字均来自本机命令或作业日志，
 不是推断。
 
+> **⚠ 2026-12-17 实测口径警示（Kunshan 历史基线）**：stab74-Kunshan 历史
+> 6 格矩阵的 QUDA 运行是 `QUDA_ENABLE_TUNING=0`（tune-off），其 cuda-qcu MG
+> 使用 `mg_best` E20/grid4444/nv3 + `--tune-solver`。历史 QUDA 行只能称为
+> tune-off 基线，绝不能写成“满血 tuned QUDA”；AC9R 2026-12-17 对齐重测已用
+> full QUDA + `--quda-tuning`（`QUDA_ENABLE_TUNING=1`、warmups≥1、保留
+> tunecache/日志），对比时须注明 QUDA tune 状态不同，跨环境墙钟只作诊断；
+> 详见 `logs/v202612170615.txt`、`skills/pyqcu-env-ac9r`。
+
 ## 先看这里：十条硬约束
 
 0. **两个解释器，绝不能混用（最高优先级）**。
