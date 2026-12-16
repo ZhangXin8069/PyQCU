@@ -48,11 +48,13 @@ metadata:
   两份配置在 RTD 网页按语言分别指定。
 - `docs/.gitignore` 必须用 `!en/`、`!en/**`、`!zh/`、`!zh/**` 保住源目录；用
   `**/` 把 en/zh 整个忽略，RTD 看到的就是一个没有文档的仓库。
-- 每侧 `index.rst` + 用户指南七页（`overview.md`/`quickstart.md`/`usage.md`/
+- 每侧 `index.rst` + 用户指南十一页（`acknowledgements.md`/`overview.md`/
+  `quickstart.md`/`production.md`/`usage.md`/`conversion.md`/`true_mg.md`/
   `solvers.md`/`mixed_precision.md`/`install.md`/`troubleshooting.md`）+
   开发者指南四页（`dev/index.md`/`dev/backends.md`/`dev/performance.md`/
-  `dev/testing.md`），正文是 MyST；`usage.md` 用 literalinclude 嵌入
-  `guide/production.py`；`conf.py` 不 import `pyqcu`；zh 侧
+  `dev/testing.md`），正文是 MyST；`production.md` 与 `true_mg.md` 用
+  literalinclude 嵌入 `guide/native_mg.py`，完整驱动为 `guide/production.py`
+  与 `guide/mrhs.py`；`conf.py` 不 import `pyqcu`；zh 侧
   `language = "zh_CN"`（Sphinx locale）与站点 URL 的 `zh-cn`（RTD 翻译 slug）
   是两个名字，不能互换。
 - 构建门（四条都要过）：
@@ -65,8 +67,8 @@ python -m pyqcu.testing.release_check --offline   # 已包含双站 -W
 ```
 
 - 中英围栏块逐字节一致（`python` 与 `bash` 都比）；每个 python 块要有 `assert` 或
-  `# docs-skip`/`# pseudo-code`；加入 `solvers.md` 与 `troubleshooting.md` 后
-  基线 30 ok / 8 skipped / 0 failed。
+  `# docs-skip`/`# pseudo-code`；当前中英合计基线 46 ok / 8 skipped / 0 failed
+  （每侧 23 ok / 4 skipped）。
 - 版本同步点：`docs/{en,zh}/conf.py` 的 `release`、`install.md` 的 `pyqcu==<ver>`
   和两处版本断言、`overview.md` 的版本号随发布版本一起改；漏改 `install.md` 会让
   `docs_examples` 直接失败，不是外观问题。

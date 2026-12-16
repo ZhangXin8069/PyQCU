@@ -13,11 +13,12 @@ PyQCU 参考文档。
 
 `docs/en/` 与 `docs/zh/` 是 PyQCU Read the Docs 双语站点的唯一源文，各含
 `.readthedocs.yaml`、`conf.py`、`index.rst`、`requirements.txt`。用户指南
-九页：`overview.md`、`quickstart.md`、`usage.md`、`conversion.md`、
-`true_mg.md`、`solvers.md`、`mixed_precision.md`、`install.md`、
-`troubleshooting.md`；用户指南主体
-`usage.md` 通过 MyST `literalinclude` 嵌入完整可运行程序
-`guide/production.py` 与多右端项程序 `guide/mrhs.py`。开发者指南四页：
+十一页：`acknowledgements.md`（首屏第一页）、`overview.md`、`quickstart.md`、
+`production.md`、`usage.md`、`conversion.md`、`true_mg.md`、`solvers.md`、
+`mixed_precision.md`、`install.md`、`troubleshooting.md`；用户指南主体包括
+完整可运行程序 `guide/production.py`、多右端项程序 `guide/mrhs.py` 与最小原生
+level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
+`true_mg.md` 通过 MyST `literalinclude` 嵌入）。开发者指南四页：
 `dev/index.md`、`dev/backends.md`、
 `dev/performance.md`、`dev/testing.md`（`performance.md` 已从用户区移入
 `dev/`）。沿用 PyQCD 的约定：站点根不设 `.readthedocs.yaml`，两份配置分别

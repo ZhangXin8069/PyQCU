@@ -12,6 +12,19 @@ three kernels:
 | `kupl-qcu` | CPU (x86_64 or aarch64) | independent C++17 MPI+OpenMP library |
 | `torch-qcu` | CPU, NVIDIA GPU, Ascend NPU | PyTorch/CANN |
 
+## Acknowledgements
+
+PyQCU re-implements lattice-QCD algorithms and workflows published by others
+and builds on open-source numerical, compiler and documentation software. The
+reference codes archived under `refer/` (`refer/huzc`, `refer/sush`,
+`refer/kunpeng`), the pinned Git repositories under `refer/git-rep/`
+(DDalphaAMG, DDalphaAMG-SM, PyQUDA, quda, kuqcd), and all open-source
+dependencies are acknowledged up front on the
+[Acknowledgements](docs/en/acknowledgements.md) page and in the Read the Docs
+site (English and Chinese). We thank the lattice-QCD groups and the authors and
+maintainers of QUDA, PyQUDA, DDalphaAMG, MPI, HIP/CUDA, PyTorch/CANN, NumPy,
+h5py, Cython, Sphinx and Read the Docs.
+
 ## Install
 
 ```bash
@@ -44,36 +57,49 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu                       # KUPL + CUDA/D
 
 ## Run a production solve
 
-The user guide is one complete, runnable program:
-[`docs/en/guide/production.py`](docs/en/guide/production.py). It reads an HDF5
-gauge configuration, stout-smears it, builds a Laplace-eigenvector source,
-solves with the selected kernel, recomputes the true residual independently,
-and writes HDF5 + a JSON timing report.
+The user guide is complete, runnable programs:
+[`docs/en/guide/production.py`](docs/en/guide/production.py) for one
+right-hand side and [`docs/en/guide/mrhs.py`](docs/en/guide/mrhs.py) for a
+batch, plus [`docs/en/guide/native_mg.py`](docs/en/guide/native_mg.py) for a
+minimal real native level-2 Legacy multigrid program.  `production.py` reads an
+HDF5/LIME/NPY gauge configuration (or generates one), optionally applies stout
+smearing, builds a point/wall/random source (or reads one), solves with the
+selected kernel and solver, recomputes the true residual independently, and
+writes HDF5 + a JSON timing report.
 
 ```bash
-# 4 MPI ranks, native CPU kernel
+# 4 MPI ranks, native CPU KUPL standalone Clover BiCGStab
 mpirun -np 4 python docs/en/guide/production.py \
-  --kernel kupl-qcu --dtype c64 --device cpu \
-  --gauge gauge_32x32x32x64_c64.h5 \
+  --kernel kupl-qcu --dtype c128 --device cpu \
+  --gauge gauge_32x32x32x64.h5 \
   --lat 32 32 32 64 --grid 2 2 1 1 \
-  --mass -0.277 --csw 1.160920226 --tol 1e-9 \
-  --solver mg --levels 1 \
-  --stout-nstep 1 --stout-rho 0.125 \
-  --source laplace-eigen \
+  --mass -0.277 --csw 1.160920226 --tol 1e-8 \
+  --source point \
   --output solution.h5 --report report.json
+
+# Real level-2 Legacy multigrid (one process per GPU/DCU)
+mpirun -np 4 python docs/en/guide/production.py \
+  --kernel cuda-qcu --device cuda:$SLURM_LOCALID --dtype c128 \
+  --gauge gauge_32x32x32x64.h5 --lat 32 32 32 64 --grid 1 1 1 4 \
+  --mass -0.277 --csw 1.160920226 --tol 1e-8 \
+  --solver mg --levels 2 --mg-grid 4 4 4 4 --dof 12 4 \
+  --source point --output solution.h5 --report report.json
 ```
 
 Switch the kernel with `--kernel cuda-qcu` (one process per GPU/DCU) or
 `--kernel torch-qcu` (CPU/GPU/NPU). Omit `--grid` to derive the rank grid from
 the MPI world size. `--dtype`, `--device`, `--tol`, `--mass`, `--csw`,
-`--lat`, `--solver`, and the MG parameters are ordinary user inputs; see
-`--help` and the guide page.
+`--lat`, `--solver`, `--stout-nstep`/`--stout-rho`, and the MG parameters are
+ordinary user inputs; see `--help` and the production guide page. A real
+multigrid solve requires `--levels >= 2` (`--levels 1` is fine-level Krylov
+only).
 
 For several right-hand sides on the same operator, use
-[`docs/en/guide/mrhs.py`](docs/en/guide/mrhs.py): one setup, `--batch B`
-solves with `pyqcu.solver.solve_mrhs_shared`, an independent true residual per
-source, and a shared-setup vs sequential wall-time comparison. The output is a
-batch HDF5 dataset `[batch, spin, color, X, Y, Z, T]`.
+[`docs/en/guide/mrhs.py`](docs/en/guide/mrhs.py) on `kupl-qcu`, `cuda-qcu` or
+`torch-qcu`: one shared setup, `--batch B` solves through
+`pyqcu.solver.solve_mrhs_shared`, an independent true residual per source, and
+optional `--compare-sequential` timing of fresh setups. The output is an
+atomic batch HDF5 dataset `[batch, spin, color, X, Y, Z, T]`.
 
 The production solver in the source checkout is
 `pyqcu/testing/simple/mpi/worker.py`; it adds LIME input, native multi-level
@@ -129,10 +155,10 @@ Common problems:
   `mpirun`) so the ranks see each other. The program refuses to run when it
   sees one MPI rank with a multi-task launcher, instead of silently writing
   the same output from every process.
-* **Cross-kernel comparisons** — pass the same HDF5 source to every run.
-  Generating `--source laplace-eigen` independently can select a different
-  vector in a degenerate subspace, so the solutions are not comparable even
-  though each residual is valid.
+* **Cross-kernel comparisons** — pass the same HDF5 source to every run
+  (`--source file --source-file source.h5`).  Generating a random source
+  independently on each run produces different right-hand sides, so solutions
+  are not comparable even though each residual is valid.
 
 ## Documentation
 

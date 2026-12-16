@@ -11,6 +11,17 @@ PyQCU 在 CPU 与 GPU/DCU 上求解格点 QCD Dirac 方程。一个 Python 进�
 | `kupl-qcu` | CPU（x86_64 或 aarch64） | 独立 C++17 MPI+OpenMP 库 |
 | `torch-qcu` | CPU、NVIDIA GPU、昇腾 NPU | PyTorch/CANN |
 
+## 致谢
+
+PyQCU 重新实现他人公开发表的格点 QCD 算法与工作流，并建立在开源数值、编译器
+与文档软件之上。`refer/` 下归档的参考代码（`refer/huzc`、`refer/sush`、
+`refer/kunpeng`）、`refer/git-rep/` 固定 commit 的 Git 仓库（DDalphaAMG、
+DDalphaAMG-SM、PyQUDA、quda、kuqcd）以及全部开源依赖均在文档首页
+[致谢](docs/zh/acknowledgements.md) 与 Read the Docs 中英文站点开头集中列出
+并致谢。感谢格点 QCD 各课题组，以及 QUDA、PyQUDA、DDalphaAMG、MPI、
+HIP/CUDA、PyTorch/CANN、NumPy、h5py、Cython、Sphinx 与 Read the Docs 的
+作者与维护者。
+
 ## 安装
 
 ```bash
@@ -41,33 +52,47 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu                        # KUPL + CUDA/
 
 ## 运行一次生产求解
 
-用户指南主体是一段完整、可直接运行的程序：
-[`docs/zh/guide/production.py`](docs/zh/guide/production.py)。它读取 HDF5
-规范场组态，做 stout 涂抹，构造 Laplace 本征矢源，用选定内核求解，独立重算
-真残差，并写出 HDF5 解与 JSON 计时报告。
+用户指南提供完整、可直接运行的程序：
+[`docs/zh/guide/production.py`](docs/zh/guide/production.py)（单右端项）、
+[`docs/zh/guide/mrhs.py`](docs/zh/guide/mrhs.py)（批量右端项）以及
+[`docs/zh/guide/native_mg.py`](docs/zh/guide/native_mg.py)（最小完整原生
+level-2 Legacy 多重网格）。`production.py` 读取 HDF5/LIME/NPY 规范场组态
+（或生成随机规范场），可选 stout 涂抹，构造 point/wall/random 源（或读取已有
+源），用选定内核与求解器求解，独立重算真残差，并写出 HDF5 解与 JSON 计时
+报告。
 
 ```bash
-# 4 个 MPI rank，原生 CPU 内核
+# 4 个 MPI rank，原生 CPU KUPL 独立 Clover BiCGStab
 mpirun -np 4 python docs/zh/guide/production.py \
-  --kernel kupl-qcu --dtype c64 --device cpu \
-  --gauge gauge_32x32x32x64_c64.h5 \
+  --kernel kupl-qcu --dtype c128 --device cpu \
+  --gauge gauge_32x32x32x64.h5 \
   --lat 32 32 32 64 --grid 2 2 1 1 \
-  --mass -0.277 --csw 1.160920226 --tol 1e-9 \
-  --solver mg --levels 1 \
-  --stout-nstep 1 --stout-rho 0.125 \
-  --source laplace-eigen \
+  --mass -0.277 --csw 1.160920226 --tol 1e-8 \
+  --source point \
   --output solution.h5 --report report.json
+
+# 真实 level-2 Legacy 多重网格（一个进程一张 GPU/DCU）
+mpirun -np 4 python docs/zh/guide/production.py \
+  --kernel cuda-qcu --device cuda:$SLURM_LOCALID --dtype c128 \
+  --gauge gauge_32x32x32x64.h5 --lat 32 32 32 64 --grid 1 1 1 4 \
+  --mass -0.277 --csw 1.160920226 --tol 1e-8 \
+  --solver mg --levels 2 --mg-grid 4 4 4 4 --dof 12 4 \
+  --source point --output solution.h5 --report report.json
 ```
 
 用 `--kernel cuda-qcu` 切到 CUDA/DCU（一个进程一张卡），或
 `--kernel torch-qcu` 切到 CPU/GPU/NPU。省略 `--grid` 时按 MPI rank 数自动
 分配网格。`--dtype`、`--device`、`--tol`、`--mass`、`--csw`、`--lat`、
-`--solver` 与多重网格参数都是普通用户输入；完整选项见 `--help` 与指南页。
+`--solver`、`--stout-nstep`/`--stout-rho` 与多重网格参数都是普通用户输入；
+完整选项见 `--help` 与生产指南页。真正的多重网格求解要求 `--levels >= 2`
+（`--levels 1` 只是细层 Krylov 求解）。
 
 同一算符要解多个右端项时，用
-[`docs/zh/guide/mrhs.py`](docs/zh/guide/mrhs.py)：一次 setup、`--batch B`
-个源、逐源独立真残差，并给出共享 setup 与顺序重建的墙钟对照。输出为批量
-HDF5 数据集 `[batch, spin, color, X, Y, Z, T]`。
+[`docs/zh/guide/mrhs.py`](docs/zh/guide/mrhs.py)（`kupl-qcu`/`cuda-qcu`/
+`torch-qcu`）：一次共享 setup、`--batch B` 个源经
+`pyqcu.solver.solve_mrhs_shared` 求解、逐源独立真残差，并可加
+`--compare-sequential` 对照独立 setup 的墙钟。输出为原子写入的批量 HDF5
+数据集 `[batch, spin, color, X, Y, Z, T]`。
 
 源码 checkout 中的生产驱动是 `pyqcu/testing/simple/mpi/worker.py`，它额外
 提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。
@@ -118,9 +143,9 @@ full 或 parity-compressed）与 PyQCU HDF5 布局之间的独立转换在
 * **`srun` 会启动互相独立的单例 MPI 进程** — 用 `srun --mpi=pmix`（或
   `mpirun`）让 rank 互相可见。程序检测到“启动器请求多个任务、MPI 却只有
   1 个 rank”时会直接报错，避免每个进程都写同一个输出文件。
-* **跨内核比较** — 给每次运行传同一个 HDF5 源。独立生成 `--source
-  laplace-eigen` 可能在简并子空间里选到不同向量，此时解不可比，尽管各自的
-  残差都有效。
+* **跨内核比较** — 给每次运行传同一个 HDF5 源（`--source file
+  --source-file source.h5`）。每次独立生成随机源会产生不同右端项，此时解
+  不可比，尽管各自的残差都有效。
 
 ## 文档
 

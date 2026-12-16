@@ -82,12 +82,14 @@ git check-ignore -v docs/en/conf.py docs/zh/conf.py   # 期望无输出（exit 1
 
 ## 3. 站点结构
 
-- 每侧一套独立的 Sphinx 源：`index.rst` + 用户指南七页（`overview.md`、
-  `quickstart.md`、`usage.md`、`solvers.md`、`mixed_precision.md`、
-  `install.md`、`troubleshooting.md`）+ 开发者指南四页（`dev/index.md`、
-  `dev/backends.md`、`dev/performance.md`、`dev/testing.md`）+ `conf.py` +
-  `requirements.txt`。`usage.md` 用 MyST literalinclude 嵌入完整程序
-  `guide/production.py`。
+- 每侧一套独立的 Sphinx 源：`index.rst` + 用户指南十一页
+  （`acknowledgements.md`、`overview.md`、`quickstart.md`、`production.md`、
+  `usage.md`、`conversion.md`、`true_mg.md`、`solvers.md`、
+  `mixed_precision.md`、`install.md`、`troubleshooting.md`）+ 开发者指南四页
+  （`dev/index.md`、`dev/backends.md`、`dev/performance.md`、`dev/testing.md`）+
+  `conf.py` + `requirements.txt`。`production.md` 与 `true_mg.md` 用 MyST
+  literalinclude 嵌入 `guide/native_mg.py`；完整驱动是 `guide/production.py`
+  与 `guide/mrhs.py`。
 - `index.rst` 只放站点标题、一句定位、`pip install pyqcu` 代码块和两个
   `toctree`（用户指南 + 开发者指南，中英顺序一致）。
 - 正文用 MyST Markdown；`conf.py` 用 `extensions = ["myst_parser"]`、

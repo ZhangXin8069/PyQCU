@@ -37,8 +37,10 @@ the native KUPL/CUDA, mixed-precision and multigrid calls):
    :maxdepth: 2
    :caption: User guide
 
+   acknowledgements
    overview
    quickstart
+   production
    usage
    conversion
    true_mg

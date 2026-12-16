@@ -36,8 +36,10 @@ Torch Clover BiCGStab 直接调用（原生 KUPL/CUDA、混合精度与 multigri
    :maxdepth: 2
    :caption: 用户指南
 
+   acknowledgements
    overview
    quickstart
+   production
    usage
    conversion
    true_mg

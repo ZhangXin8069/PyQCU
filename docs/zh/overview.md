@@ -45,8 +45,10 @@ python -m pyqcu --selftest
 
 ## 下一步
 
+* {doc}`acknowledgements` — 参考代码、归档工作流与开源软件。
 * {doc}`quickstart` — 安装、首次运行、预期输出。
-* {doc}`usage` — 完整生产程序与文件格式。
+* {doc}`production` — cuda-qcu / kupl-qcu、真实多重网格与 MRHS 完整程序。
+* {doc}`usage` — 统一求解器调用、文件读写与多 rank 执行。
 * {doc}`solvers` — 求解器选择与精确调用签名。
 * {doc}`install` — 原生构建与环境变量。
 * {doc}`troubleshooting` — 常见故障与修复。

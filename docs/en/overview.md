@@ -47,8 +47,10 @@ or CUDA library is reported as `SKIP`, not as a failure.
 
 ## Next
 
+* {doc}`acknowledgements` — reference codes, workflows and open-source software.
 * {doc}`quickstart` — install, first run, expected output.
-* {doc}`usage` — the complete production program and file formats.
+* {doc}`production` — complete cuda-qcu / kupl-qcu, real multigrid and MRHS programs.
+* {doc}`usage` — unified solver calls, file I/O and multi-rank execution.
 * {doc}`solvers` — solver selection and exact call signatures.
 * {doc}`install` — native builds and environment variables.
 * {doc}`troubleshooting` — common failures and fixes.
