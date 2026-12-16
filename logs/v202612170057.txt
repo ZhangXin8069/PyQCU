@@ -132,3 +132,13 @@ L48 r8 c64 0.87348 s/c128 1.51990 s。
 E11 p2m12 8 it / 4.63353 s / setup 34.80 / res 2.010e-9；E13 p2m12 8 it /
 4.68380 s / setup 42.98 / res 1.910e-9。与 E1–E10 相同均退化为 8 it；当前实测
 只有 E12 保持 4 it / 1.79144 s，L48 c128 确定维持 E12 p2m12 cmi1。
+
+## 7. L48 r8 c128 其它开关复查（2026-12-17 01:23，均为负结果）
+
+作业 75950652（8 task×4 CPU/4 节点，Elapsed 5:06，库 `5e13ac8e…`，E12/batch1/
+COARSE_C64/直读输入，p2m12 基线 4 it / 1.79144 s / setup 39.35 s）：
+- `--smoother chebyshev`：8 it / 4.63434 s / setup 38.60 / res 1.954e-9；
+- `--coarse-max-iter 2`：8 it / 4.70467 s / setup 38.41 / res 1.884e-9；
+- `--coarse-max-iter 4`：8 it / 4.86980 s / setup 38.55 / res 1.881e-9。
+三者均退化为 8 it 且慢于 MR/p2m12/cmi1 基线；L48 c128 确定维持
+`fgmres/MR/p2m12/E12/cmi1`（1.79144 s，QUDA 1.51990 s 快 1.18×）。
