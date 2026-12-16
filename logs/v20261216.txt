@@ -378,6 +378,9 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     生产用 E1；L24 c64 E4 正常。
   - 无代码改动，基线库 `5e13ac8e…` 与 standalone 结果不变；作业 10 个全部
     COMPLETED（≤8 task/≤4 节点，Elapsed ≤6:24），队列为空。
+  - 01:05 补充：L48 r8 c128 E12 下 p1m12/p3m12/p2m10/p2m14 扫描均慢于
+    p2m12（2.089/1.873/1.951/1.989 s vs 1.79144 s），保持 E12 p2m12 cmi1
+    （作业 75947235，Elapsed 6:19，`logs/v202612170057.txt` §5）。
 - **2026-12-16 23:55 更新（内存池/显存池评估；证据 `logs/v202612162330.txt` §4）**：
   - 未尝试显式驱动显存池 API（全仓无 `cudaMemPool*/hipMemPool*` 调用；
     QUDA 基准反而 `enable_device_memory_pool=False` 属 QUDA 侧）。已有应用层
