@@ -22,7 +22,7 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
-| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets，含逐列批注/说明/注释/筛选/冻结/着色；28 表仅真正 G40 Clover BiCGStab 同实例对照 + 5 行 实测缺口,待补齐；严重测试bug I31 更正）与同源 Markdown 镜像（无手填耗时/残差；含解向量比对与自旋基诊断）。 |
+| `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets，含逐列批注/说明/注释/筛选/冻结/着色；28 表仅真正 G40 Clover BiCGStab 同实例对照；5 个多 rank 缺口行已用 2026-12-16 AC9R 满血 QUDA 同实例实测填充，静态数据块 `AC9R_MIXED_FILL`；严重测试bug I31 更正）与同源 Markdown 镜像（无手填耗时/残差；含解向量比对与自旋基诊断）。 |
 | `workbook_xlsx.py` | 真实 `.xlsx` 写出模块（openpyxl）：00_README 读数口径/图例/目录、每表 title/desc/note 行、691 个表头 Comment（合计 864 个批注，含说明/FAIL/best/缺口状态注释）、冻结窗格、自动筛选与状态着色。 |
 | `compare_solutions.py` | 逐点比较 PyQCU HDF5 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解：relative_l2 / relative_max_abs / norm ratio / cosine；默认不加 spin transform（当前生产入口两侧同基），`--transform-quda` 仅历史诊断。 |
 | `run_kunshan_solution_check.sh` | L24 1-rank 解向量与 spin 基诊断（PyQCU vs QUDA raw / `--spin-transform V`），结果在 `data/tmp/kunshan-bench/solution-compare/L24_r1/`。 |
@@ -111,8 +111,9 @@ L48 c128 解约 2 GB/份：运行解向量验证前保持 `data/tmp` ≥20 GB �
 全部实测 JSON 汇总为真实 Excel 工作簿
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（29 sheets = 00_README + 28
 数据表；每列 header 批注、每表说明/注释行、冻结窗格、自动筛选、状态着色、
-FAIL/best 单元格注释；28 表仅真正 G40 Clover BiCGStab 同实例对照与
-5 行 实测缺口,待补齐；严重测试bug I31 更正 MG 混入）以及同源 Markdown 镜像
+FAIL/best 单元格注释；28 表仅真正 G40 Clover BiCGStab 同实例对照，
+5 个多 rank 缺口行已于 2026-12-16 用 AC9R 满血 QUDA 同实例实测填充；
+严重测试bug I31 更正 MG 混入）以及同源 Markdown 镜像
 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（最佳对照、环境/输入/配置、
 矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、setup 分项、冒烟/验证、71 行
 sacct 台账、事故修复与源文件索引、解向量比对、自旋基诊断与混合精度 BiCGStab
@@ -122,6 +123,16 @@ sacct 台账、事故修复与源文件索引、解向量比对、自旋基诊�
 python3 -m pip install --target data/tmp/kunshan-bench/pydeps openpyxl
 python3 -B refer/huzc/make_measurements_workbook.py
 ```
+
+注（AC9R 2026-12-16）：`data/tmp/kunshan-bench` 原始 JSON 树不在 AC9R 上，
+在 AC9R 不能整本重跑生成器。sheet 28 的 5 个多 rank 缺口行（cuda-qcu vs
+满血 QUDA，L24 r2/r4、L32 r2/r4、L48 r8 raw point）已按生成器里新增的
+静态数据块 `AC9R_MIXED_FILL`（与 `docs/...xlsx` / `-xlsx.md` 当前内容一致）
+用 openpyxl 就地填充；数据证据见 `logs/v202612161952.txt`、
+`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9，原始报告在
+`$CLAUDE_JOB_DIR/tmp/ac9r-compare/` 的 `L24_r2_final`、`L24_r4_final2`、
+`L32_r2_final`、`L32_r4_final2`、`L48_r8_opt`（汇总脚本
+`summarize_ac9r_final.py`）。
 
 验收补充：PyQCU 与 QUDA 的 canonical 解向量已在 `run_kunshan_solution_verify*.sh`
 中逐点比对（`compare_solutions.py`，主验收配对为各组各侧最快通过配置，阈值

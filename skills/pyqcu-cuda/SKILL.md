@@ -224,6 +224,33 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   Clover BiCGStab 求解器，不能当作混合精度 BiCGStab 数据，也不能与
   `bicg_c128` 比较；它和 G40 standalone Clover BiCGStab 完全独立。
 
+### AC9R 优化与满血 QUDA 对照（2026-12-16）
+
+- **默认路径变化**：standalone Clover BiCGStab 默认开启 even-even 对称预处理
+  （`PYQCU_CLOVER_BISTABCG_SYMMETRIC=1`/`PYQCU_CLOVER_BISTABCG_EVEN=1`，对齐
+  QUDA `QUDA_MATPC_EVEN_EVEN`，`0` 可回退旧奇偶算子）、Hermitian 压缩
+  block-diagonal Clover 存储（`_LAT_COMPACT_SCSC_ 36`，`PYQCU_CLOVER_COMPACT=0`
+  回退 144/72）、`_BLOCK_SIZE_ 256` 与 cublas bypass
+  （`QcuBypassCublasHandle`/`qcu_bypass_*` 自研 dot/copy/axpy/scal，默认开；
+  设 `PYQCU_NATIVE_CUBLAS` 回退 native cuBLAS/rocBLAS，避免每进程 ~3.1 s
+  首次 rocBLAS 初始化）。`PYQCU_CLOVER_BISTABCG_MIXED_TRIGGER` 可调 mixed
+  内层停机因子（默认 1.0）。
+- **mixed 路径**：镜像工作区缓存 `MixedMirrorWorkspace`（thread_local，按
+  config 复用 c64 `LatticeSet`/设备缓冲）；可靠更新**延续** BiCGStab 递推
+  （不重置 p/v/标量）；`_mixed_dot_pair64` 合并 `<t,s>`/`<t,t>` 为一次
+  MPI_Allreduce；解按 c128 逐迭代累加（kernel
+  `bistabcg_give_r_x_mixed<double,float>`，替代 float chunk 累加）；chunk
+  快照存 c128 scratch 向量 `t`（不破坏 c128 polish 重启态），非有限回滚时
+  恢复 x 并重算 r/r̃。
+- **AC9R 5 场景实测（raw point，同 LIME/point 源，warmup 1/repeat 3，PASS）**：
+  优化后库 sha256 `02312277d04f…` 15 项同口径对照全部快于满血 QUDA
+  （`0ef07a60…`）。按 L24 r2 / L24 r4 / L32 r2 / L32 r4 / L48 r8 顺序的
+  qcu/quda 比值：full c128 0.661 / 0.701 / 0.623 / 0.718 / 0.958；G40 mixed
+  0.916 / 0.946 / 0.936 / 0.961 / 0.933；c64 0.911 / 0.890 / 0.919 / 0.920 /
+  0.864。混合迭代 L32 24→22（与 QUDA 相同）、L48 44→24；优化前基线 mixed
+  比 QUDA 慢 1.62–2.36×。证据 `logs/v202612161952.txt`、任务书 §0.6、
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
+
 ## Strict MultiGrid Boundary and Lifetime
 
 - `hierarchy_mode="strict"`（或 `StrictMultigrid`）才选择 Strict full-coarse 语义；`setup_operator="schur"` 是 legacy compact odd-Schur/setup-vector 入口，不能当作 Strict 的别名。Strict 下即使传入该值，也不得因此把 coarse 几何或资产改成 compact。

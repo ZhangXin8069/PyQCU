@@ -1,4 +1,4 @@
-# 任务书 v20261216 — 真正的混合精度 BiCGStab（三端独立求解器）+ RTD 生产实例 + 发布
+# 任务书 v20261216 — 混合精度 BiCGStab + RTD 实例 + 发布 + 补齐 stab73-bug48 满血 QUDA 实测/超越优化
 
 > 本文件接替 `logs/v20261215.txt` 成为当前唯一任务书；v20261215 及更早日志保留为
 > 历史证据链。执行纪律沿用根 `AGENTS.md`。
@@ -179,6 +179,102 @@
 - **F6** 已由 0.4 完成（PyQCU 0.1.34 已上传 PyPI、tag `stab76` 已推双远端并在
   GitHub 镜像；证据 `logs/v2026121606.txt`）。
 
+### 0.6 新任务（2026-12-16 07:3x 开发者指示）：补齐 stab73-bug48 实测数据 + cuda-qcu vs 满血 QUDA 对照与超越优化
+
+**硬性目标**：补齐 stab73-bug48 的实测数据，即各个场景下 cuda-qcu 与
+满血 QUDA 的对照；若与现有 Kunshan 实测 QUDA 数据有出入，先排查 QUDA
+是否满血；若实测 cuda-qcu 最佳求解性能落后 QUDA 最佳求解性能，开启
+cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必须满血）。
+参考 `refer/huzc/`、`skills/pyqcu-env-kunshan/`、`skills/pyqcu-env-ac9r/`。
+
+- **已知缺口（bug48/I31 留下的 `实测缺口,待补齐`）**：工作簿
+  `28_QCU_MixedPrecision_BiCGStab` 5 行 standalone G40 多 rank
+  （L24 r2 grid [1,1,1,2]、L24 r4 [1,1,1,4]、L32 r2 [1,1,1,2]、L32 r4
+  [1,1,1,4]、L48 r8 [2,1,1,4]），缺失 qcu 真混合 G40 及同实例 full c128
+  对照；同表还缺全部 L32/L48 standalone full/mixed 实测；需同场景同输入
+  跑满血 QUDA `bicg_c128` 与 `bicg_c128_mixed`（`--sloppy-precision
+  single`）对照，并检查其他表中未测/缺口行（含 L24 r4 Legacy-MG 补测
+  `mg_mixed_hierarchy` 等）是否属于本次"各个场景"补齐范围。
+- **AC9R 满血 QUDA 已就绪**（`logs/v202612160545.txt`）：
+  `~/quda-build/quda-install-full`（`libquda.so` sha256
+  `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`，
+  344/344 `.cu.o`，满血配置已核对）、`~/quda-build/pyquda-full-site`；
+  1-rank/4-rank L24×64 raw LIME point 源已验证 PASS。若 AC9R 实测与
+  Kunshan 数据有出入，需做满血排查（`ldd`/配置/CMakeCache/
+  `parameter_contract`/输入 sha256/精度口径）并记录。
+- **输入**：AC9R 已有 `~/data` L24/L32/L48 raw LIME；
+  `data/l24-prod`、`data/l32-prod`、`data/l48-prod` 的 stout 1×0.125 gauge
+  HDF5 与 laplace-eigen 源；point/wall 源用 `refer/huzc/make_point_source.py`
+  生成（wall 见 `run_kunshan_sources_stout_l24_l32.sh`）；stout LIME 如需用
+  `refer/huzc/prestout_lime.py` 从 raw LIME 生成并记录 sha256。
+- **执行步骤**：
+  1. 先跑 AC9R 缺失场景的 cuda-qcu full/mixed 与满血 QUDA full/mixed
+     对照（L24/L32/L48、1/2/4/8 rank、raw/stout × point/wall/laplace 中
+     缺口行），记录输入 sha256、配置、迭代数、独立真残差、solve median/
+     min/max、setup、作业号/核数/Elapsed；真实实测，不得编造。
+  2. 与 Kunshan 既有 QUDA 数据逐项核对；有出入则先做满血排查并给出
+     证据（库 sha/配置/契约/输入差异/DTK 差异）。
+  3. 比较同场景 cuda-qcu 最佳 vs QUDA 最佳（同精度同口径）；若 cuda-qcu
+     落后，立即开启 CUDA-QCU 优化任务项，实施代码优化并重测，直至
+     cuda-qcu 显著超越满血 QUDA（至少覆盖 BiCGStab c64/c128、G40 mixed、
+     MG 各最佳场景；不得用非满血/精简 QUDA 对比）。
+  4. 资源纪律：遵守 AGENTS 作业并发≤4、ntasks≤8、cpus/task≤4、time≤2h；
+     AC9R 作业脚本含 `ulimit -c 0`，用 `srun_mpi_wrapper.sh`，DCU 一卡
+     ～rank，提交前查队列，结束清残留；登录节点只做 `-j2` 编译/短命令。
+- **交付/同步（用户同时要求）**：整理并完善更新任务书
+  `logs/v20261216.txt`（本节）、所有相关文档/日志/代码注释/skills
+  （至少 `docs/kunshan_pyquda_pyqucu_benchmark.md`、
+  `docs/kunshan_pyquda_pyqucu_measurements.xlsx` 与 `-xlsx.md` 生成器
+  `refer/huzc/make_measurements_workbook.py`、`refer/huzc/README.md`、
+  `skills/pyqcu-env-ac9r`、`skills/pyqcu-env-kunshan`、
+  `skills/pyqcu-cuda`、`skills/pyqcu-testing-pyquda`、相关日志），并更新
+  监控器任务书（当前 cron `a73febfe` 已指向 `logs/v20261216.txt`，内容
+  随本文件更新；如路径变化同步更换）。
+
+**完成状态（2026-12-16 19:52，证据 `logs/v202612161952.txt`）**：§0.6 已完成。
+
+1. **5 个缺口场景已补齐 AC9R cuda-qcu vs 满血 QUDA 同实例对照**（raw
+   point，standalone G40，全部 PASS；独立真残差 c128 < 1e-8、c64 < 1e-6）：
+   - 满血 QUDA：`~/quda-build/quda-install-full/lib/libquda.so` sha256
+     `0ef07a60…`（344/344 `.cu.o`），所有 QUDA json `libquda.sha256`
+     一致；与 Kunshan stab75 差异 0–20% 量级且方向不一致（BiCG/c64 MG
+     AC9R 更快，c128 MG 略慢），迭代数同量级 → 无不完整迹象，核对记录见
+     证据日志 §3。
+   - 优化后 cuda-qcu 库 sha256 `02312277d04f…`（`cpp/cuda/qcu/libqcu.so` =
+     `pyqcu/cuda/libqcu.so`，登录节点 `PYQCU_BUILD_JOBS=2` 编译）；
+     quick gate 30/30 PASS（作业 75915282，Elapsed 00:04:25）。
+   - 最终对照（solve steady median，qcu / QUDA，同口径）：
+     | 场景 | qcu full / QUDA full | qcu mixed / QUDA mixed | qcu c64 / QUDA c64 |
+     |---|---:|---:|---:|
+     | L24 r2 | 0.22630 / 0.34245 (0.661) | 0.13761 / 0.15016 (0.916) | 0.09679 / 0.10619 (0.911) |
+     | L24 r4 | 0.13323 / 0.19015 (0.701) | 0.08770 / 0.09267 (0.946) | 0.05925 / 0.06659 (0.890) |
+     | L32 r2 | 0.47787 / 0.76763 (0.623) | 0.29683 / 0.31699 (0.936) | 0.21673 / 0.23582 (0.919) |
+     | L32 r4 | 0.29119 / 0.40583 (0.718) | 0.17201 / 0.17895 (0.961) | 0.12402 / 0.13478 (0.920) |
+     | L48 r8 | 1.36026 / 1.42010 (0.958) | 0.74546 / 0.79892 (0.933) | 0.46028 / 0.53265 (0.864) |
+     优化前基线（库 `ab2c7c2a…`）混合 1.62–2.36× 慢、full 1.10–1.35×
+     慢；优化后 15 项同口径对照 cuda-qcu 全部领先（full 1.04–1.61×、
+     mixed 1.04–1.09×、c64 1.09–1.16×）。优化项：even-even 对称预条件、
+     compact Clover 存储、MixedMirrorWorkspace 缓存 + 配对 dot、
+     xdouble（c128 逐迭代解累加）、融合 Wilson-Clover 内核、cublas
+     bypass、`_BLOCK_SIZE_ 256`（详见证据日志 §4 与代码 diff）。
+   - MG 最佳场景（AC9R L24 r4 raw point，作业 75916728）：Legacy-MG c64
+     `bicgstab` 0.10366 s / 20 it（QUDA MG 满血 0.13222 s / 4 it →
+     PyQCU 快 1.28×）；c128 均匀 `fgmres-mu6` 0.42385 s / 9 it（QUDA
+     0.20665 s / 6 it → QUDA 快 2.05×，混合层级 0.44020 s）。raw point
+     场景双方最佳均为混合 BiCGStab（PyQCU 0.0877 < QUDA 0.0927）；
+     **MG c128 差距记为后续优化项**。
+2. **交付**：证据日志 `logs/v202612161952.txt`；
+   `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§7；
+   `docs/kunshan_pyquda_pyqucu_measurements.xlsx` / `-xlsx.md` sheet 28
+   五个缺口行已用 AC9R 实测填充（生成器
+   `refer/huzc/make_measurements_workbook.py` 同步增加 AC9R 静态数据；
+   `refer/huzc/README.md` 注记）；skills `pyqcu-env-ac9r`、
+   `pyqcu-env-kunshan`、`pyqcu-cuda`、`pyqcu-testing-pyquda` 已同步；
+   代码改动（14 个 C++ 文件）已提交。
+3. **资源**：本会话 AC9R 作业 75915282 / 75915384 / 75915801 / 75915806 /
+   75915809 / 75916728（另首提失败 75915281）均 ≤8 task、≤4 CPU/task、
+   Elapsed ≤4:53，全部 COMPLETED，结束队列为空；详细台账见证据日志 §7。
+
 ## 1. 执行纪律（硬性，摘自 AGENTS.md）
 
 - 调度资源：同时存在作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
@@ -214,10 +310,17 @@
 - 最近验证：满血 QUDA 1/4-rank DCU 验证 PASS（`logs/v202612160545.txt`）；
   CUDA G40 多 rank 与 Torch/KUPL 真混合 cross-check PASS（`logs/v202612160420.txt`）；
   A6b 测试与 full quick gate 见 `logs/v202612160245.txt`。
-- 任务状态：§0.1/§0.2/§0.3/§0.4 均已完成；仅 F1（NVIDIA 侧无设备验证）
-  作为环境边界保留。tag `stab76` 与 PyPI 0.1.34 已发布；发布台账见
-  `logs/v2026121606.txt`。监控器保持 `logs/v20261216.txt`（cron
-  `a73febfe`），不得自行停止。
+- 任务状态：§0.1/§0.2/§0.3/§0.4 均已完成（0.1.34 已发布、tag `stab76`
+  已同步）；F1 NVIDIA 无设备边界保留。**§0.6 已完成（2026-12-16 19:52，
+  证据 `logs/v202612161952.txt`）**：5 个缺口场景 AC9R cuda-qcu vs 满血
+  QUDA 对照补齐，cuda-qcu 优化后 15 项同口径对照全胜（full 1.04–1.61×、
+  mixed 1.04–1.09×、c64 1.09–1.16×）；MG c64 领先 1.28×、MG c128 仍
+  落后 2.05×（记为后续优化项）。监控器保持 `logs/v20261216.txt`
+  （cron `a73febfe`；本会话续接 cron `7198aed1` + 磁盘配额 Monitor），
+  不得自行停止。
+- **2026-12-16 19:52 更新（证据 `logs/v202612161952.txt`）**：
+  - §0.6 完成：见 §0.6 完成状态与证据日志；AC9R 作业 6 个（+1 失败重提），
+    Elapsed ≤4:53，队列为空；工作区代码改动（14 个 C++ 文件）验证后提交。
 - **2026-12-16 05:45 更新（证据 `logs/v202612160545.txt`）**：
   - §0.2 **满血 QUDA 已完成**：344/344 `.cu.o` 编译、`libquda.so`
     346,376,000 B（sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）

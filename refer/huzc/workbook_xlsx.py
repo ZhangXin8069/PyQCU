@@ -227,7 +227,7 @@ COLUMN_NOTES: dict[str, str] = {
     "variant": "诊断变体（raw / raw+V / V 等）",
     "warmup_s": "warmup solve 墙钟（秒；不计入 median）",
     "instance": "混合精度 BiCGStab 实测实例标签（格点/rank/入口/源类型；28 表为派生对照视图，不新增实测）",
-    "qcu_mixed_kind": "真正的 QCU 混合精度 Clover BiCGStab 路径类型（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates；单 rank）",
+    "qcu_mixed_kind": "真正的 QCU 混合精度 Clover BiCGStab 路径类型（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates；AC9R 2026-12-16 起多 rank G40 已实测并填充 28 表 5 个多 rank 行）",
     "qcu_mixed_config": "QCU 混合精度 BiCGStab 配置名",
     "qcu_mixed_median_s": "QCU 混合精度档 solve median（秒）",
     "qcu_mixed_iterations": "QCU 混合精度档每解迭代数（fine it 或报告迭代数）",
@@ -291,7 +291,7 @@ SHEET_EXTRA_NOTES: dict[str, str] = {
     "25_SourceFiles": "数据源文件索引（排除 dryrun 与 L48 重复副本）；部分大解文件已迁移至 ~/tmp 或比较后删除，哈希/JSON 路径保留。",
     "26_SolutionComparison": "PyQCU vs QUDA canonical [spin,color,x,y,z,t] 直接解向量比对（103 个候选对）；主验收 best 对=各验证组各侧最快严格门通过配置（36/36 PASS）；4 个非 best 诊断 FAIL 保留；容差 c64 1e-4、c128 1e-6。",
     "27_SpinBasisDiagnostic": "L24 r1 自旋基诊断：当前入口 raw 直接比对通过；历史 V 变换反而失配（仅诊断，不可用于生产）。",
-    "28_QCU_MixedPrecision_BiCGStab": "仅真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish，单 rank 门控）同实例对照：Kunshan 实测仅 L24 r1 raw_point 一档；其余 L24 r2/r4、L32 r2/r4、L48 r8 等缺失实测统一标注 **实测缺口,待补齐**（不重测、不编造）。**严重测试bug I31**：旧版误把 Legacy-MG 混合层级 run_mixed()/mg_best_c128/bicg_c128_mixed_mg 当作 QCU 混合精度 BiCGStab 并做成与 bicg_c128 的对照；MG 与 Clover BiCGStab 不是同一求解器，相关行已移出本表并保留在 11/15/16/18 表并标注 Legacy-MG（非 BiCGStab）。AC9R 多 rank G40 实测为 KUPL 2-rank smoke（logs/v202612090617.txt，非 CUDA、不属 Kunshan 工作簿）。",
+    "28_QCU_MixedPrecision_BiCGStab": "仅真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish）同实例对照：Kunshan 实测 L24 r1；多 rank 5 行（L24 r2/r4、L32 r2/r4、L48 r8 raw point）原为 **实测缺口,待补齐**，已于 2026-12-16 用 AC9R 满血 QUDA 同实例实测填充（cuda-qcu 优化后库 sha256 02312277…，full QUDA 库 sha256 0ef07a60…，同 raw LIME/point 源，warmup 1/repeat 3；cuda-qcu c128 full、G40 mixed、c64 全部快于满血 QUDA，比率见各行 comparison_note、任务书 §6.9 与 logs/v202612161952.txt）。**严重测试bug I31**：旧版误把 Legacy-MG 混合层级 run_mixed()/mg_best_c128/bicg_c128_mixed_mg 当作 QCU 混合精度 BiCGStab 并做成与 bicg_c128 的对照；MG 与 Clover BiCGStab 不是同一求解器，相关行已移出本表并保留在 11/15/16/18 表并标注 Legacy-MG（非 BiCGStab）。AC9R 上 cuda-qcu multi-rank G40 mixed 已补齐（库 02312277…）；早期 KUPL 2-rank smoke 见 logs/v202612090617.txt（非 CUDA 数据）。",
 }
 
 

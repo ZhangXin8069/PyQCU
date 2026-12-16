@@ -632,7 +632,9 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
 > 原始报告/目录保留标签用于溯源，不再重测。真正 QCU 混合精度 Clover
 > BiCGStab 只有 standalone G40（Kunshan 实测时 CUDA 仅单 rank；2026-12-16
 > AC9R 已实现并验证 CUDA 多 rank G40，`logs/v202612160420.txt`；Kunshan
-> 仅 L24 r1 一档），Kunshan 其余格点/多 rank 统一标记 **实测缺口,待补齐**。
+> 仅 L24 r1 一档），Kunshan 其余格点/多 rank 统一标记 **实测缺口,待补齐**
+（其中 5 个多 rank 缺口场景已由 2026-12-16 AC9R 满血 QUDA 同实例实测填充，
+见 §6.9）。
 
 补测路径为 `applyCloverMultigridQcu` 的 Legacy-MG 混合层级 `run_mixed()`
 （第 2 层 c64 粗/fine64，固定 `--outer bicgstab`，无 tune），历史脚本
@@ -643,9 +645,10 @@ L24 r2 / L32 r2；L24 r4 作业排队超时取消，标记为 **实测缺口,待
 （含独立 best-MG tune 作业 `131325785`）、L48 r8 raw_point 的
 `mg_best_c128`（tune 选中 `bicgstab`，混合层级）是 MG 数据，不与上述行
 重复。工作簿 `28_QCU_MixedPrecision_BiCGStab` **仅保留真正 G40 Clover
-BiCGStab**（Kunshan L24 r1 full/mixed 同实例对照）并列出 5 个 **实测缺口,待补齐**
-（L24 r2/r4、L32 r2/r4、L48 r8）；上述 MG 原始行仍在 10/11/14/15/16/18 表
-并标注为 Legacy-MG（非 BiCGStab）。
+BiCGStab**（Kunshan L24 r1 full/mixed 同实例对照）；原 5 个 **实测缺口,待补齐**
+行（L24 r2/r4、L32 r2/r4、L48 r8）已于 2026-12-16 用 AC9R 满血 QUDA 同实例
+实测填充（cuda-qcu 优化后全胜，见 §6.9 与 `logs/v202612161952.txt`）；
+上述 MG 原始行仍在 10/11/14/15/16/18 表并标注为 Legacy-MG（非 BiCGStab）。
 
 | 格点/rank | 作业 | 配置/入口 | solve median (s) | 迭代 | 独立真残差 | setup (s) | 状态 |
 |---|---|---|---:|---:|---:|---:|---|
@@ -674,8 +677,8 @@ BiCGStab**（Kunshan L24 r1 full/mixed 同实例对照）并列出 5 个 **实�
   raw_point/raw_wall `mg_best_c128` tune=bicgstab）、`18_L48_grid214`（L48 r8
   `mg_best_c128` tune=bicgstab）。以上除 L24 r1 standalone G40 外均为
   Legacy-MG（非 Clover BiCGStab）。工作簿 28 表只展示真正 G40 Clover
-  BiCGStab（Kunshan L24 r1 + 5 个 实测缺口,待补齐 行）；MG 原始行在原表
-  保留并标注 Legacy-MG。
+  BiCGStab（Kunshan L24 r1 + AC9R 2026-12-16 实测填充的 5 个多 rank 行，
+  见 §6.9）；MG 原始行在原表保留并标注 Legacy-MG。
 
 ### 6.6 最佳 MG 配置与 [stout]×[source] 矩阵（2026-12-15 补测）
 
@@ -1319,7 +1322,67 @@ warmup 1 / repeat 2）。结果全部 PASS：
 - 完整构建与复现命令见 `logs/v202612160545.txt` 与
   `skills/pyqcu-env-ac9r/references/quda-build.md` §13。
 
-## 7. 结论与限制（2026-12-15 更新）
+### 6.9 AC9R：5 缺口场景 cuda-qcu vs 满血 QUDA 与优化后对照（2026-12-16）
+
+`28_QCU_MixedPrecision_BiCGStab` 的 5 个多 rank standalone G40 缺口场景
+（raw point，L24 r2/r4、L32 r2/r4、L48 r8）在 AC9R 上以同一 raw LIME、
+同一 point 源（L48 源 sha 与 `03_Inputs` 一致）、mass −0.277、
+csw 1.160920226、t-boundary −1、warmup 1/repeat 3 实测 cuda-qcu 与满血
+QUDA（`~/quda-build/quda-install-full/lib/libquda.so` sha256
+`0ef07a60…`，全部 json `libquda.sha256` 一致；与 Kunshan stab75 差异
+0–20% 且方向不一致，迭代数同量级，无不完整迹象）。cuda-qcu 优化后库
+sha256 `02312277d04f…`，quick gate 30/30 PASS。完整记录见
+`logs/v202612161952.txt`。
+
+**最终实测（AC9R，solve steady median 秒；括号内 qcu/quda 比值）**：
+
+| 场景 | ranks | qcu full c128 | qcu mixed c128 | qcu c64 | QUDA full c128 | QUDA mixed c128 | QUDA c64 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| L24 r2 [1,1,1,2] | 2 | 0.22630 (0.661) | 0.13761 (0.916) | 0.09679 (0.911) | 0.34245 | 0.15016 | 0.10619 |
+| L24 r4 [1,1,1,4] | 4 | 0.13323 (0.701) | 0.08770 (0.946) | 0.05925 (0.890) | 0.19015 | 0.09267 | 0.06659 |
+| L32 r2 [1,1,1,2] | 2 | 0.47787 (0.623) | 0.29683 (0.936) | 0.21673 (0.919) | 0.76763 | 0.31699 | 0.23582 |
+| L32 r4 [1,1,1,4] | 4 | 0.29119 (0.718) | 0.17201 (0.961) | 0.12402 (0.920) | 0.40583 | 0.17895 | 0.13478 |
+| L48 r8 [2,1,1,4] | 8 | 1.36026 (0.958) | 0.74546 (0.933) | 0.46028 (0.864) | 1.42010 | 0.79892 | 0.53265 |
+
+- 全部 PASS，独立真残差：qcu c128 2.4–9.0e-9、c64 5.2–8.8e-7；QUDA
+  c128 9.0–9.6e-9、c64 7.5–9.1e-7。迭代数 qcu final full
+  23/23/22/22/26、mixed 24/24/22/22/24、c64 17/17/17/17/16；QUDA
+  22/22/22/22/22、22/22/22/22/22、17/17/18/18/17。
+- **优化前基线**（cuda-qcu 库 `ab2c7c2a…`）5 场景混合 BiCGStab 0.243 /
+  0.198 / 0.639 / 0.422 / 1.511 s，比 QUDA mixed 慢 1.62–2.36×；均匀
+  c128 比 QUDA 均匀慢 1.10–1.35×。**优化后** 15 项同口径对照 cuda-qcu
+  全部领先：full 1.04–1.61×、G40 mixed 1.04–1.09×、c64 1.09–1.16×；
+  qcu mixed 相对自身 full 快 1.52–1.82×（QUDA mixed 相对 full 快
+  1.78–2.28×）。
+- **CUDA-QCU 优化项**（工作区 14 个 C++ 文件，随本批提交）：even-even
+  对称预条件（QUDA `QUDA_MATPC_EVEN_EVEN` 对齐，`PYQCU_CLOVER_BISTABCG_SYMMETRIC`）、
+  Hermitian 压缩 block-diagonal Clover 存储（`_LAT_COMPACT_SCSC_ 36`，
+  `PYQCU_CLOVER_COMPACT`）、混合求解镜像工作区缓存 `MixedMirrorWorkspace`
+  与配对 dot、混合路径 c128 逐迭代解累加（`bistabcg_give_r_x_mixed`）、
+  融合 Wilson-Clover 内核、cublas bypass（`QcuBypassCublasHandle`，
+  默认开启，`PYQCU_NATIVE_CUBLAS` 回退）、`_BLOCK_SIZE_ 256`。
+- **MG 对照（AC9R L24 r4 raw point，E20/mg-grid 4444/nv3，solve_case）**：
+  Legacy-MG c64 `bicgstab` 0.10366 s / 20 it / 真残差 2.156e-7 / setup
+  5.068 s vs 满血 QUDA MG n6 post8 0.13222 s / 4 it / 3.972e-7 → PyQCU
+  快 1.28×；c128 均匀 `fgmres-mu6` 0.42385 s / 9 it / 3.817e-9 / setup
+  11.342 s（混合层级 0.44020 s / 10 it）vs QUDA MG c128 0.20665 s / 6 it
+  / 6.295e-10 → **QUDA 快 2.05×，MG c128 记为后续优化项**。raw point 上
+  双方各自最佳求解器均为 standalone 混合 BiCGStab（0.0877 vs 0.0927），
+  MG 不是该场景最佳；stout 近奇异矩阵仍为 Kunshan 数据（c64 MG PyQCU
+  领先 1.25–1.36×，c128 互有胜负）。
+- 口径与限制：AC9R（DTK 25.04.2、Z100SM/gfx906）与 Kunshan（DTK 25.04.4）
+  为独立环境，墙钟不逐位可比；双方同实例同输入、同容差（c128 1e-8、
+  c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
+  AC9R 实测（详见 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
+
+## 7. 结论与限制（2026-12-15 更新；AC9R 补充见 §6.9）
+
+> **AC9R 2026-12-16 补充（§6.9）**：Kunshan 表中 raw point 的 cuda-qcu
+> 数值为优化前旧库（e.g. L24 r4 c128 0.2083 s、mixed 未测）。AC9R 优化后
+> cuda-qcu（库 `02312277…`）在 5 个 raw point 缺口场景的 c64 / c128 full /
+> G40 mixed 15 项同口径对照全部快于满血 QUDA（full 1.04–1.61×、mixed
+> 1.04–1.09×、c64 1.09–1.16×）；MG c64 领先 1.28×、MG c128 仍落后 2.05×
+> （记为后续优化项）。以下 §7 表为 Kunshan stab75 历史口径，保留原值。
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
@@ -1347,7 +1410,7 @@ warmup 1 / repeat 2）。结果全部 PASS：
    不可用（`PYQCU_CLOVER_BISTABCG_MIXED=1` 当时仅单 rank 生效；2026-12-16
    AC9R 已实现并验证多 rank，见 `logs/v202612160420.txt`；1-rank
    实测 PyQCU G40 混合 0.3867 s vs 均匀 0.8854 s，QUDA 混合 0.2821 s，
-   混合对混合 QUDA 1.37×）；Kunshan 多 rank CUDA G40 仍为实测缺口（AC9R 已实现并验证，见
+   混合对混合 QUDA 1.37×）；AC9R 5 场景多 rank 对照已补齐（§6.9）；Kunshan 多 rank CUDA G40 仍为实测缺口（AC9R 已实现并验证，见
    `logs/v202612160420.txt`）；Legacy-MG `run_mixed()` 是 MG 求解器（非 BiCGStab，
    严重测试bug I31），不能当作混合精度 BiCGStab 数据；
    4-rank two-stage in-run 单次冷求解 0.706 s 慢于均匀 c128 0.2204 s。

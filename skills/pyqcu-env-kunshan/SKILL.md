@@ -109,8 +109,9 @@ metadata:
      true-residual 刷新/收尾；`lattice_clover_bistabcg.h` G40 段）。
      `solve_case.py --levels 1 --outer bicgstab` 走
      `applyCloverMultigridQcu` 的 `run_bicgstab_l`，设 G40 环境变量也是
-     no-op。**G40 当前原生门槛仅单 rank**（`_mixed_should_run` 要求
-     `world_size==1`），多 rank 自动回退 full c128；
+     no-op。**2026-12-16 起 CUDA 多 rank G40 已实现并实测**（见
+     `skills/pyqcu-cuda` 与 `logs/v202612161952.txt`；Kunshan stab75 实测时
+     仅单 rank，`_mixed_should_run` 当时要求 `world_size==1`）。
      `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE=1` 打印
      `mixed c64_iters=... c128_polish=... reliable_updates=...`。
      **严重测试bug I31 更正**：`applyCloverMultigridQcu` 的 `run_mixed()`
@@ -119,10 +120,13 @@ metadata:
      Clover BiCGStab 求解器**，不能作为多 rank 混合精度 BiCGStab 数据，也
      不能与 `bicg_c128` 比较；L24/L32 r2 补测与 `mg_best_c128` 行均为 MG 数据，
      保留在原表并标注 Legacy-MG。真正 G40 BiCGStab mixed 的 Kunshan 仅
-     L24 r1 一档，其余格点/多 rank 标记 **实测缺口,待补齐**（不重测）。
-     AC9R 多 rank G40 实测为 KUPL 2-rank smoke job 75320465（8³×16，
-     full 0.514 s/60 it/9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；
-     logs/v202612090617.txt），非 CUDA、不属 Kunshan。
+     L24 r1 一档；**工作簿 28 表 5 个多 rank 缺口行已用 2026-12-16 AC9R
+     满血 QUDA 同实例实测填充**（cuda-qcu 优化后库 `02312277…`，full QUDA
+     `0ef07a60…`，L24 r2/r4、L32 r2/r4、L48 r8 raw point；cuda-qcu full/
+     mixed/c64 全部快于满血 QUDA，见任务书 §6.9 与 `logs/v202612161952.txt`）。
+     AC9R 早先 KUPL 2-rank smoke job 75320465（8³×16，full 0.514 s/60 it/
+     9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt）
+     为 KUPL 端数据、不属 Kunshan。
    - PyQCU two-stage（c64 MG 阶段 + c128 抛光）是另一条混合路线：
      设 `PYQCU_MG_COARSE_C64=1` 即可，**不需要 coarse cache**——
      `solve_case.py` 在 `--levels 2` 且不传 `--coarse-cache` 时走
@@ -279,7 +283,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | 矩阵/stout 作业重跑已完成格 | 旧 orchestrator 会重跑全部 run | `run_kunshan_matrix.sh` 已传 `--resume`（`report.json` 能解析为 PASS 才跳过；严格门 FAIL 的 run 仍重跑）；L32 6 格可拆 `CELLS="raw:point ..."` |
 | stout 1×0.125 规范场在 mass=−0.277 下 BiCGStab 迭代暴涨到 474–698 / 甚至 max-iter | stout smearing 改变规范场临界质量，该质量下算符近奇异（两侧迭代一致：c64 482/474、c128 698/661；MG 26/39） | 这是物理条件数不是 bug；stout×wall PyQCU c64 均匀 BiCGStab 2000 迭代未到 1e-6（真残差 2.06e-6，严格门 FAIL），需 MG（23 it/0.9022 s）；MG tune 胜者从 raw 的 `bicgstab` 变为 `fgmres-mu8`/`mu6-pre4` |
 | QUDA benchmark 的 `--stout-steps` 在本机失败（KUPL lib 缺失） | QUDA benchmark 的 stout 走 `pyqcu.kupl.qcu.stout_smear`，昆山未建 KUPL 库 | 用 `refer/huzc/prestout_lime.py` 预先 smearing 写 LIME（`stout 1×0.125 dir_ignore=4 quda`），两侧读同一文件；QUDA `--stout-steps 1 ... --stout-already-applied`，PyQCU `--stout-nstep 1 ... --stout-already-applied` |
-| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry（levels=1）走 `run_bicgstab_l`，不读该 G40 环境变量（no-op）；② 即使 standalone entry，`_mixed_should_run` 也只接受 `world_size==1` | G40 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py` 单 rank 跑（`run_qcu_bistabcg_mixed.sh`）；**CUDA 多 rank G40 Clover BiCGStab 混合为实测缺口,待补齐（不重测）**；`run_mixed()`/`mg_best_c128` 是 Legacy-MG 混合层级（非 BiCGStab，严重测试bug I31），不得当作混合精度 BiCGStab；AC9R 多 rank G40 实测为 KUPL 2-rank smoke |
+| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry（levels=1）走 `run_bicgstab_l`，不读该 G40 环境变量（no-op）；② Kunshan stab75 时 standalone entry 的 `_mixed_should_run` 只接受 `world_size==1`（2026-12-16 起多 rank 已支持并实测） | G40 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`（多 rank 加 `--mixed-precision`；`run_qcu_bistabcg_mixed.sh` 为旧单 rank 脚本）；**AC9R 5 场景多 rank G40 与满血 QUDA 对照见 logs/v202612161952.txt / 任务书 §6.9，工作簿 28 表缺口行已填充**；`run_mixed()`/`mg_best_c128` 是 Legacy-MG 混合层级（非 BiCGStab，严重测试bug I31），不得当作混合精度 BiCGStab |
 | `srun: error: Unable to confirm allocation for job ...: Socket timed out on send/recv operation` | Slurm 控制器/steps 瞬时超时，worker 未启动（不是求解失败） | 重跑该臂；不要把该 FAIL 当数值结果 |
 | bash 脚本报 `stout_flag[@]: unbound variable` / `args[@]: unbound variable`（计算节点 bash 4.2 + `set -u`） | bash 4.2 把空数组 `"${arr[@]}"` 当未绑定变量 | 用 `${arr[@]+"${arr[@]}"}`，或只在非空时展开 |
 | 4-rank PyQCU 慢到 ~10 s，报告 `affinity_cpus` 全是 `[0]` | batch 脚本内 `mpirun` 继承了 batch step 的单 CPU cpuset | 用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；全 `[0]` 的 4-rank 结果作废 |
