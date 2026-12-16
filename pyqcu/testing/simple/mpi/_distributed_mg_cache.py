@@ -815,6 +815,26 @@ def _exchange_lonv_patch(
                 send_displs[index - 1] + send_counts[index - 1])
             recv_displs[index] = (
                 recv_displs[index - 1] + recv_counts[index - 1])
+        unpack_plan = None
+        if (os.environ.get("PYQCU_LONV_PERMUTE_UNPACK", "1")
+                not in ("0", "") and layer_elems > 0
+                and all(len(layers) <= 1 for layers in recv_layers)):
+            slots = []
+            for owner in range(size):
+                for _global_t, patch_t in recv_layers[owner]:
+                    slots.append((patch_t, owner))
+            if slots:
+                slots.sort()
+                positions = [patch_t for patch_t, _owner in slots]
+                step = positions[1] - positions[0] if len(positions) > 1 else 1
+                ok = step > 0 and positions[0] >= 0 and all(
+                    positions[index] == positions[0] + index * step
+                    for index in range(len(positions)))
+                if ok:
+                    recv_displs = [0] * size
+                    for slot_index, (_patch_t, owner) in enumerate(slots):
+                        recv_displs[owner] = slot_index * layer_elems
+                    unpack_plan = (positions[0], step, len(positions))
         sendbuf = np.empty(sum(send_counts), dtype=dtype)
         torch_send = _torch.from_numpy(sendbuf)
         for target in range(size):
@@ -828,13 +848,20 @@ def _exchange_lonv_patch(
             [sendbuf, (send_counts, send_displs)],
             [recvbuf, (recv_counts, recv_displs)])
         torch_recv = _torch.from_numpy(recvbuf)
-        for owner in range(size):
-            offset = recv_displs[owner]
-            for _global_t, patch_t in recv_layers[owner]:
-                torch_patch.select(8, patch_t).copy_(
-                    torch_recv.narrow(0, offset, layer_elems).view(
-                        layer_shape))
-                offset += layer_elems
+        if unpack_plan is not None:
+            first, step, count = unpack_plan
+            src = torch_recv.view(
+                (count,) + layer_shape).permute(1, 2, 3, 4, 5, 6, 7, 8, 0, 9)
+            stop = first + step * (count - 1) + 1
+            torch_patch[..., first:stop:step, :].copy_(src)
+        else:
+            for owner in range(size):
+                offset = recv_displs[owner]
+                for _global_t, patch_t in recv_layers[owner]:
+                    torch_patch.select(8, patch_t).copy_(
+                        torch_recv.narrow(0, offset, layer_elems).view(
+                            layer_shape))
+                    offset += layer_elems
         return patch
     else:
         for global_coord in patches[rank]:
