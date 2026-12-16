@@ -101,6 +101,85 @@ __device__ inline T multigrid_block_reduce_sum_real(T *scratch, T value) {
   return scratch[0];
 }
 
+struct MultigridOrthoWalker {
+  int64_t sites, sx, sy, sz, block_base;
+  int bx, by, bz, bt;
+  int tid, stride;
+  bool linear;
+  int64_t linear_start, linear_delta, linear_cur;
+  int s_dt, s_dz, s_dy, s_dx, s_e;
+  int i_e, i_dx, i_dy, i_dz, i_dt;
+  int e_idx, dx, dy, dz, dt;
+  __device__ void init(int tid_, int stride_, int bx_, int by_, int bz_,
+                       int bt_, int64_t sites_, int64_t sx_, int64_t sy_,
+                       int64_t sz_, int64_t block_base_) {
+    tid = tid_;
+    stride = stride_;
+    bx = bx_; by = by_; bz = bz_; bt = bt_;
+    sites = sites_; sx = sx_; sy = sy_; sz = sz_;
+    block_base = block_base_;
+    int rem = tid;
+    const int dt0 = rem % bt; rem /= bt;
+    const int dz0 = rem % bz; rem /= bz;
+    const int dy0 = rem % by; rem /= by;
+    const int dx0 = rem % bx;
+    const int e0 = rem / bx;
+    i_e = e0; i_dx = dx0; i_dy = dy0; i_dz = dz0; i_dt = dt0;
+    const int64_t m = static_cast<int64_t>(bx) * by * bz * bt;
+    linear = stride > 0 && m > 0 && (stride % m) == 0;
+    if (linear) {
+      linear_start = static_cast<int64_t>(e0) * sites + block_base +
+                     static_cast<int64_t>(dx0) * sx +
+                     static_cast<int64_t>(dy0) * sy +
+                     static_cast<int64_t>(dz0) * sz + dt0;
+      linear_delta = static_cast<int64_t>(stride / m) * sites;
+    } else {
+      linear_start = 0;
+      linear_delta = 0;
+    }
+    int sr = stride;
+    s_dt = sr % bt; sr /= bt;
+    s_dz = sr % bz; sr /= bz;
+    s_dy = sr % by; sr /= by;
+    s_dx = sr % bx; sr /= bx;
+    s_e = sr;
+    reset();
+  }
+  __device__ void reset() {
+    if (linear) {
+      linear_cur = linear_start;
+    } else {
+      e_idx = i_e; dx = i_dx; dy = i_dy; dz = i_dz; dt = i_dt;
+    }
+  }
+  __device__ int64_t base() const {
+    if (linear) return linear_cur;
+    return static_cast<int64_t>(e_idx) * sites + block_base +
+           static_cast<int64_t>(dx) * sx + static_cast<int64_t>(dy) * sy +
+           static_cast<int64_t>(dz) * sz + dt;
+  }
+  __device__ void advance() {
+    if (linear) {
+      linear_cur += linear_delta;
+      return;
+    }
+    int carry = 0;
+    int v = dt + s_dt;
+    if (v >= bt) { v -= bt; carry = 1; }
+    dt = v;
+    v = dz + s_dz + carry; carry = 0;
+    while (v >= bz) { v -= bz; ++carry; }
+    dz = v;
+    v = dy + s_dy + carry; carry = 0;
+    while (v >= by) { v -= by; ++carry; }
+    dy = v;
+    v = dx + s_dx + carry; carry = 0;
+    while (v >= bx) { v -= bx; ++carry; }
+    dx = v;
+    e_idx += s_e + carry;
+  }
+};
+
 template <typename T>
 __global__ void multigrid_local_orthogonalize_cgs2(
     const void *flat_in, void *blocked_out, int E, int e, int Xf, int Yf,
@@ -148,24 +227,16 @@ __global__ void multigrid_local_orthogonalize_cgs2(
       static_cast<int64_t>(it_c) * bt;
   if (tid == 0) block_failure = 0;
   __syncthreads();
+  MultigridOrthoWalker walker;
+  walker.init(tid, static_cast<int>(blockDim.x), bx, by, bz, bt, sites, sx,
+              sy, sz, block_base);
 
   for (int column = 0; column < E; ++column) {
+    walker.reset();
     for (int local = tid; local < local_dim; local += blockDim.x) {
-      int rem = local;
-      const int dt = rem % bt;
-      rem /= bt;
-      const int dz = rem % bz;
-      rem /= bz;
-      const int dy = rem % by;
-      rem /= by;
-      const int dx = rem % bx;
-      const int e_idx = rem / bx;
-      const int64_t out_base =
-          static_cast<int64_t>(e_idx) * sites + block_base +
-          static_cast<int64_t>(dx) * sx + static_cast<int64_t>(dy) * sy +
-          static_cast<int64_t>(dz) * sz + dt;
-      work[local] =
-          input[static_cast<int64_t>(column) * col_stride + out_base];
+      work[local] = input[
+          static_cast<int64_t>(column) * col_stride + walker.base()];
+      walker.advance();
     }
     __syncthreads();
 
@@ -173,46 +244,22 @@ __global__ void multigrid_local_orthogonalize_cgs2(
       for (int previous_index = 0; previous_index < column;
            ++previous_index) {
         LatticeComplex<T> dot(0, 0);
+        walker.reset();
         for (int local = tid; local < local_dim; local += blockDim.x) {
-          int rem = local;
-          const int dt = rem % bt;
-          rem /= bt;
-          const int dz = rem % bz;
-          rem /= bz;
-          const int dy = rem % by;
-          rem /= by;
-          const int dx = rem % bx;
-          const int e_idx = rem / bx;
-          const int64_t out_base =
-              static_cast<int64_t>(e_idx) * sites + block_base +
-              static_cast<int64_t>(dx) * sx +
-              static_cast<int64_t>(dy) * sy +
-              static_cast<int64_t>(dz) * sz + dt;
           const int64_t out_idx =
-              static_cast<int64_t>(previous_index) * col_stride + out_base;
+              static_cast<int64_t>(previous_index) * col_stride + walker.base();
           dot += output[out_idx].conj() * work[local];
+          walker.advance();
         }
         dot = multigrid_block_reduce_sum_complex(
             dot_real_scratch, dot_imag_scratch, dot);
         const LatticeComplex<T> coefficient = dot;
+        walker.reset();
         for (int local = tid; local < local_dim; local += blockDim.x) {
-          int rem = local;
-          const int dt = rem % bt;
-          rem /= bt;
-          const int dz = rem % bz;
-          rem /= bz;
-          const int dy = rem % by;
-          rem /= by;
-          const int dx = rem % bx;
-          const int e_idx = rem / bx;
-          const int64_t out_base =
-              static_cast<int64_t>(e_idx) * sites + block_base +
-              static_cast<int64_t>(dx) * sx +
-              static_cast<int64_t>(dy) * sy +
-              static_cast<int64_t>(dz) * sz + dt;
           const int64_t out_idx =
-              static_cast<int64_t>(previous_index) * col_stride + out_base;
+              static_cast<int64_t>(previous_index) * col_stride + walker.base();
           work[local] -= coefficient * output[out_idx];
+          walker.advance();
         }
         __syncthreads();
       }
@@ -238,23 +285,12 @@ __global__ void multigrid_local_orthogonalize_cgs2(
     }
     __syncthreads();
     const T column_norm = norm_scratch[0];
+    walker.reset();
     for (int local = tid; local < local_dim; local += blockDim.x) {
-      int rem = local;
-      const int dt = rem % bt;
-      rem /= bt;
-      const int dz = rem % bz;
-      rem /= bz;
-      const int dy = rem % by;
-      rem /= by;
-      const int dx = rem % bx;
-      const int e_idx = rem / bx;
-      const int64_t out_base =
-          static_cast<int64_t>(e_idx) * sites + block_base +
-          static_cast<int64_t>(dx) * sx + static_cast<int64_t>(dy) * sy +
-          static_cast<int64_t>(dz) * sz + dt;
-      output[static_cast<int64_t>(column) * col_stride + out_base] =
+      output[static_cast<int64_t>(column) * col_stride + walker.base()] =
           block_failure ? LatticeComplex<T>(0, 0)
                         : work[local] / column_norm;
+      walker.advance();
     }
     __syncthreads();
   }
