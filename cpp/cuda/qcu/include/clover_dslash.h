@@ -32,6 +32,39 @@ template <typename T>
 __global__ void give_clover_subtract_block(
     void *device_clover, const void *device_src, const void *device_subtract,
     void *device_dest, T scale, void *device_params);
+// Symmetric preconditioning form: dest = src - scale * (clover * subtract),
+// where clover is the inverse Clover block (A_oo^-1).  Fuses the inverse
+// matvec and the kappa^2 subtraction into one vector pass.
+template <typename T>
+__global__ void give_clover_inv_subtract(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params);
+template <typename T>
+__global__ void give_clover_inv_subtract_block(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params);
+// Hermitian-compressed block-diagonal Clover (6x6 blocks, 36 complex/site).
+template <typename DstT, typename SrcT>
+__global__ void pack_clover_compact(const void *device_src, void *device_dst,
+                                    void *device_params);
+template <typename T>
+__global__ void give_clover_compact_block(void *device_clover, void *device_dest,
+                                          void *device_params);
+template <typename T>
+__global__ void give_clover_to_compact_block(void *device_clover,
+                                             const void *device_src,
+                                             void *device_dest,
+                                             void *device_params);
+// dest = src - scale * (C * subtract)
+template <typename T>
+__global__ void give_clover_compact_subtract(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params);
+// dest = C * src - scale * subtract  (matches give_clover_subtract_block)
+template <typename T>
+__global__ void give_clover_with_subtract_compact(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params);
 template <typename T>
 __global__ void pick_up_u_x(void *device_U, void *device_params,
                             void *device_u_b_x_send_vec,

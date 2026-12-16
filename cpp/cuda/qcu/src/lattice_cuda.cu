@@ -57,55 +57,271 @@ void host_load(void *h_array, const int size, const std::string &filename) {
     std::cerr << "unable to load from " << filename << std::endl;
   }
 }
+template <typename T>
+__global__ void qcu_bypass_copy_kernel(T *y, const T *x, int n, int incx,
+                                       int incy) {
+  const int stride = static_cast<int>(gridDim.x * blockDim.x);
+  for (int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); i < n;
+       i += stride)
+    y[static_cast<std::size_t>(i) * incy] =
+        x[static_cast<std::size_t>(i) * incx];
+}
+template <typename T>
+__global__ void qcu_bypass_axpy_kernel(LatticeComplex<T> *y,
+                                       const LatticeComplex<T> *x, int n,
+                                       int incx, int incy,
+                                       LatticeComplex<T> alpha) {
+  const int stride = static_cast<int>(gridDim.x * blockDim.x);
+  for (int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); i < n;
+       i += stride) {
+    const std::size_t xi = static_cast<std::size_t>(i) * incx;
+    const std::size_t yi = static_cast<std::size_t>(i) * incy;
+    y[yi] = y[yi] + alpha * x[xi];
+  }
+}
+template <typename T>
+__global__ void qcu_bypass_scal_kernel(LatticeComplex<T> *x, int n, int incx,
+                                       LatticeComplex<T> alpha) {
+  const int stride = static_cast<int>(gridDim.x * blockDim.x);
+  for (int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); i < n;
+       i += stride) {
+    const std::size_t xi = static_cast<std::size_t>(i) * incx;
+    x[xi] = alpha * x[xi];
+  }
+}
+template <typename T, int block_size>
+__global__ void qcu_bypass_dot_kernel(const LatticeComplex<T> *left,
+                                      const LatticeComplex<T> *right, int n,
+                                      int block_count,
+                                      LatticeComplex<T> *partials,
+                                      LatticeComplex<T> *result,
+                                      unsigned int *completion_counter) {
+  using complex_data = typename LatticeComplex<T>::_data_type;
+  __shared__ complex_data shared[block_size];
+  __shared__ int is_last_block;
+  const int block = static_cast<int>(blockIdx.x);
+  const int thread = static_cast<int>(threadIdx.x);
+  const int stride = block_count * block_size;
+  LatticeComplex<T> sum((T)0, (T)0);
+  for (int i = block * block_size + thread; i < n; i += stride)
+    sum += left[i].conj() * right[i];
+  shared[thread].x = sum.real();
+  shared[thread].y = sum.imag();
+  __syncthreads();
+  for (int width = block_size / 2; width > 0; width >>= 1) {
+    if (thread < width) {
+      shared[thread].x += shared[thread + width].x;
+      shared[thread].y += shared[thread + width].y;
+    }
+    __syncthreads();
+  }
+  if (thread == 0) {
+    partials[block] = LatticeComplex<T>(shared[0].x, shared[0].y);
+    __threadfence();
+    const unsigned int ticket = atomicInc(
+        completion_counter, static_cast<unsigned int>(block_count - 1));
+    is_last_block = ticket == static_cast<unsigned int>(block_count - 1);
+  }
+  __syncthreads();
+  if (!is_last_block) return;
+  sum = LatticeComplex<T>((T)0, (T)0);
+  for (int i = thread; i < block_count; i += block_size) sum += partials[i];
+  shared[thread].x = sum.real();
+  shared[thread].y = sum.imag();
+  __syncthreads();
+  for (int width = block_size / 2; width > 0; width >>= 1) {
+    if (thread < width) {
+      shared[thread].x += shared[thread + width].x;
+      shared[thread].y += shared[thread + width].y;
+    }
+    __syncthreads();
+  }
+  if (thread == 0) *result = LatticeComplex<T>(shared[0].x, shared[0].y);
+}
+inline int qcu_bypass_blocks(int n) {
+  if (n <= 0) return 1;
+  int blocks = (n + 256 * 8 - 1) / (256 * 8);
+  if (blocks > 1024) blocks = 1024;
+  if (blocks < 1) blocks = 1;
+  return blocks;
+}
+inline void qcu_bypass_limits(int n, int &grid, int &block) {
+  block = 256;
+  long long need = (static_cast<long long>(n) + block - 1) / block;
+  if (need < 1) need = 1;
+  if (need > 65535) need = 65535;
+  grid = static_cast<int>(need);
+}
 template <>
 cublasStatus_t _cublasCopy<double>(cublasHandle_t handle, int n,
                                    const double *x, int incx, double *y,
                                    int incy) {
-  return cublasDcopy(handle, n, x, incx, y, incy);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasDcopy(handle, n, x, incx, y, incy);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  qcu_bypass_copy_kernel<double><<<grid, block, 0, h->stream>>>(y, x, n, incx,
+                                                                 incy);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <>
 cublasStatus_t _cublasCopy<float>(cublasHandle_t handle, int n, const float *x,
                                   int incx, float *y, int incy) {
-  return cublasScopy(handle, n, x, incx, y, incy);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasScopy(handle, n, x, incx, y, incy);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  qcu_bypass_copy_kernel<float><<<grid, block, 0, h->stream>>>(y, x, n, incx,
+                                                                incy);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <>
 cublasStatus_t _cublasAxpy<double>(cublasHandle_t handle, int n,
                                    const void *alpha, const void *x, int incx,
                                    void *y, int incy) {
-  return cublasAxpyEx(handle, n, alpha, CUDA_C_64F, x, CUDA_C_64F, incx, y,
-                      CUDA_C_64F, incy, CUDA_C_64F);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasAxpyEx(handle, n, alpha, CUDA_C_64F, x, CUDA_C_64F, incx, y,
+                        CUDA_C_64F, incy, CUDA_C_64F);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  const LatticeComplex<double> a =
+      *static_cast<const LatticeComplex<double> *>(alpha);
+  qcu_bypass_axpy_kernel<double><<<grid, block, 0, h->stream>>>(
+      static_cast<LatticeComplex<double> *>(y),
+      static_cast<const LatticeComplex<double> *>(x), n, incx, incy, a);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <>
 cublasStatus_t _cublasAxpy<float>(cublasHandle_t handle, int n,
                                   const void *alpha, const void *x, int incx,
                                   void *y, int incy) {
-  return cublasAxpyEx(handle, n, alpha, CUDA_C_32F, x, CUDA_C_32F, incx, y,
-                      CUDA_C_32F, incy, CUDA_C_32F);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasAxpyEx(handle, n, alpha, CUDA_C_32F, x, CUDA_C_32F, incx, y,
+                        CUDA_C_32F, incy, CUDA_C_32F);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  const LatticeComplex<float> a =
+      *static_cast<const LatticeComplex<float> *>(alpha);
+  qcu_bypass_axpy_kernel<float><<<grid, block, 0, h->stream>>>(
+      static_cast<LatticeComplex<float> *>(y),
+      static_cast<const LatticeComplex<float> *>(x), n, incx, incy, a);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <>
 cublasStatus_t _cublasDot<double>(cublasHandle_t handle, int n, const void *x,
                                   int incx, const void *y, int incy,
                                   void *result) {
-  return cublasDotcEx(handle, n, x, CUDA_C_64F, incx, y, CUDA_C_64F, incy,
-                      result, CUDA_C_64F, CUDA_C_64F);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasDotcEx(handle, n, x, CUDA_C_64F, incx, y, CUDA_C_64F, incy,
+                        result, CUDA_C_64F, CUDA_C_64F);
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  LatticeComplex<double> *dev_result =
+      static_cast<LatticeComplex<double> *>(result);
+  const bool host_result =
+      h->pointer_mode == static_cast<int>(CUBLAS_POINTER_MODE_HOST);
+  if (host_result) dev_result = static_cast<LatticeComplex<double> *>(h->scalar);
+  if (n <= 0) {
+    LatticeComplex<double> zero(0.0, 0.0);
+    if (host_result)
+      *static_cast<LatticeComplex<double> *>(result) = zero;
+    else
+      cudaMemsetAsync(result, 0, sizeof(zero), h->stream);
+    return CUBLAS_STATUS_SUCCESS;
+  }
+  const int blocks = qcu_bypass_blocks(n);
+  qcu_bypass_dot_kernel<double, 256><<<blocks, 256, 0, h->stream>>>(
+      static_cast<const LatticeComplex<double> *>(x),
+      static_cast<const LatticeComplex<double> *>(y), n, blocks,
+      static_cast<LatticeComplex<double> *>(h->partials), dev_result,
+      h->counter);
+  if (cudaGetLastError() != cudaSuccess) return CUBLAS_STATUS_EXECUTION_FAILED;
+  if (host_result) {
+    cudaMemcpyAsync(result, h->scalar, sizeof(LatticeComplex<double>),
+                    cudaMemcpyDeviceToHost, h->stream);
+    cudaStreamSynchronize(h->stream);
+  }
+  return CUBLAS_STATUS_SUCCESS;
 }
 template <>
 cublasStatus_t _cublasDot<float>(cublasHandle_t handle, int n, const void *x,
                                  int incx, const void *y, int incy,
                                  void *result) {
-  return cublasDotcEx(handle, n, x, CUDA_C_32F, incx, y, CUDA_C_32F, incy,
-                      result, CUDA_C_32F, CUDA_C_32F);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasDotcEx(handle, n, x, CUDA_C_32F, incx, y, CUDA_C_32F, incy,
+                        result, CUDA_C_32F, CUDA_C_32F);
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  LatticeComplex<float> *dev_result =
+      static_cast<LatticeComplex<float> *>(result);
+  const bool host_result =
+      h->pointer_mode == static_cast<int>(CUBLAS_POINTER_MODE_HOST);
+  if (host_result) dev_result = static_cast<LatticeComplex<float> *>(h->scalar);
+  if (n <= 0) {
+    LatticeComplex<float> zero(0.0f, 0.0f);
+    if (host_result)
+      *static_cast<LatticeComplex<float> *>(result) = zero;
+    else
+      cudaMemsetAsync(result, 0, sizeof(zero), h->stream);
+    return CUBLAS_STATUS_SUCCESS;
+  }
+  const int blocks = qcu_bypass_blocks(n);
+  qcu_bypass_dot_kernel<float, 256><<<blocks, 256, 0, h->stream>>>(
+      static_cast<const LatticeComplex<float> *>(x),
+      static_cast<const LatticeComplex<float> *>(y), n, blocks,
+      static_cast<LatticeComplex<float> *>(h->partials), dev_result,
+      h->counter);
+  if (cudaGetLastError() != cudaSuccess) return CUBLAS_STATUS_EXECUTION_FAILED;
+  if (host_result) {
+    cudaMemcpyAsync(result, h->scalar, sizeof(LatticeComplex<float>),
+                    cudaMemcpyDeviceToHost, h->stream);
+    cudaStreamSynchronize(h->stream);
+  }
+  return CUBLAS_STATUS_SUCCESS;
 }
 template <>
 cublasStatus_t _cublasScal<float>(cublasHandle_t handle, int n,
                                   const void *alpha, void *x, int incx) {
-  return cublasCscal(handle, n, (const cuComplex *)alpha, (cuComplex *)x, incx);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasCscal(handle, n, (const cuComplex *)alpha, (cuComplex *)x,
+                       incx);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  const LatticeComplex<float> a =
+      *static_cast<const LatticeComplex<float> *>(alpha);
+  qcu_bypass_scal_kernel<float><<<grid, block, 0, h->stream>>>(
+      static_cast<LatticeComplex<float> *>(x), n, incx, a);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <>
 cublasStatus_t _cublasScal<double>(cublasHandle_t handle, int n,
                                    const void *alpha, void *x, int incx) {
-  return cublasZscal(handle, n, (const cuDoubleComplex *)alpha,
-                     (cuDoubleComplex *)x, incx);
+  if (!qcu_cublas_bypass_enabled())
+    return cublasZscal(handle, n, (const cuDoubleComplex *)alpha,
+                       (cuDoubleComplex *)x, incx);
+  if (n <= 0) return CUBLAS_STATUS_SUCCESS;
+  auto *h = reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  int grid, block;
+  qcu_bypass_limits(n, grid, block);
+  const LatticeComplex<double> a =
+      *static_cast<const LatticeComplex<double> *>(alpha);
+  qcu_bypass_scal_kernel<double><<<grid, block, 0, h->stream>>>(
+      static_cast<LatticeComplex<double> *>(x), n, incx, a);
+  return cudaGetLastError() == cudaSuccess ? CUBLAS_STATUS_SUCCESS
+                                           : CUBLAS_STATUS_EXECUTION_FAILED;
 }
 template <typename T>
 __global__ void give_copy_vals(void *device_dest, void *device_src) {

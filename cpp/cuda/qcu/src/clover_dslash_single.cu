@@ -1075,6 +1075,238 @@ __global__ void give_clover_subtract_block(
     }
   }
 }
+template <typename T>
+__global__ void give_clover_inv_subtract(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params) {
+  LatticeComplex<T> *origin_clover;
+  const LatticeComplex<T> *origin_src;
+  const LatticeComplex<T> *origin_subtract;
+  LatticeComplex<T> *origin_dest;
+  int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
+    origin_src =
+        ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
+    origin_subtract =
+        ((static_cast<const LatticeComplex<T> *>(device_subtract)) + idx);
+    origin_dest = ((static_cast<LatticeComplex<T> *>(device_dest)) + idx);
+  }
+  {
+    LatticeComplex<T> subtract[_LAT_SC_];
+    get_src(subtract, origin_subtract, lat_xyzt);
+    for (int row = 0; row < _LAT_SC_; ++row) {
+      LatticeComplex<T> value(0.0, 0.0);
+      for (int column = 0; column < _LAT_SC_; ++column) {
+        value += origin_clover[(row * _LAT_SC_ + column) * lat_xyzt] *
+                 subtract[column];
+      }
+      origin_dest[row * lat_xyzt] =
+          origin_src[row * lat_xyzt] - value * scale;
+    }
+  }
+}
+template <typename T>
+__global__ void give_clover_inv_subtract_block(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params) {
+  LatticeComplex<T> *origin_clover;
+  const LatticeComplex<T> *origin_src;
+  const LatticeComplex<T> *origin_subtract;
+  LatticeComplex<T> *origin_dest;
+  int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
+    origin_src =
+        ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
+    origin_subtract =
+        ((static_cast<const LatticeComplex<T> *>(device_subtract)) + idx);
+    origin_dest = ((static_cast<LatticeComplex<T> *>(device_dest)) + idx);
+  }
+  {
+    LatticeComplex<T> subtract[_LAT_SC_];
+    get_src(subtract, origin_subtract, lat_xyzt);
+    for (int row = 0; row < _LAT_SC_; ++row) {
+      const int column_base = (row / 6) * 6;
+      LatticeComplex<T> value(0.0, 0.0);
+      for (int column = column_base; column < column_base + 6; ++column) {
+        value += origin_clover[(row * _LAT_SC_ + column) * lat_xyzt] *
+                 subtract[column];
+      }
+      origin_dest[row * lat_xyzt] =
+          origin_src[row * lat_xyzt] - value * scale;
+    }
+  }
+}
+// ---------------------------------------------------------------------------
+// Hermitian-compressed block-diagonal Clover support (2026-12-16).
+//
+// Each 6x6 chiral block is Hermitian for the standard Clover operator and its
+// inverse, so only 6 diagonal reals (packed as 3 complex) and the 15 complex
+// upper-triangle entries are stored: 18 complex per block, 36 per site.
+// Packing reads the caller's full 12x12 block-diagonal field once per solve.
+// ---------------------------------------------------------------------------
+template <typename T>
+__device__ __forceinline__ LatticeComplex<T> compact_clover_entry(
+    const LatticeComplex<T> *base, int lat_xyzt, int block, int r, int c) {
+  if (r == c) {
+    const LatticeComplex<T> packed = base[(block * 18 + (r >> 1)) * lat_xyzt];
+    return LatticeComplex<T>((r & 1) ? packed._data.y : packed._data.x, T(0));
+  }
+  if (r < c) {
+    const int off = 3 + r * 5 - (r * (r - 1)) / 2 + (c - r - 1);
+    return base[(block * 18 + off) * lat_xyzt];
+  }
+  const int off = 3 + c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
+  return base[(block * 18 + off) * lat_xyzt].conj();
+}
+template <typename DstT, typename SrcT>
+__global__ void pack_clover_compact(const void *device_src, void *device_dst,
+                                    void *device_params) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
+  const LatticeComplex<SrcT> *src =
+      static_cast<const LatticeComplex<SrcT> *>(device_src) + idx;
+  LatticeComplex<DstT> *dst =
+      static_cast<LatticeComplex<DstT> *>(device_dst) + idx;
+#pragma unroll
+  for (int block = 0; block < 2; ++block) {
+    const int row_base = block * 6;
+#pragma unroll
+    for (int r = 0; r < 6; r += 2) {
+      const SrcT d0 = src[((row_base + r) * _LAT_SC_ + row_base + r) * lat_xyzt]._data.x;
+      const SrcT d1 = src[((row_base + r + 1) * _LAT_SC_ + row_base + r + 1) * lat_xyzt]._data.x;
+      dst[(block * 18 + (r >> 1)) * lat_xyzt] =
+          LatticeComplex<DstT>(static_cast<DstT>(d0), static_cast<DstT>(d1));
+    }
+    int pos = 3;
+#pragma unroll
+    for (int r = 0; r < 6; ++r) {
+#pragma unroll
+      for (int c = r + 1; c < 6; ++c) {
+        const LatticeComplex<SrcT> v =
+            src[((row_base + r) * _LAT_SC_ + row_base + c) * lat_xyzt];
+        dst[(block * 18 + pos) * lat_xyzt] = LatticeComplex<DstT>(
+            static_cast<DstT>(v._data.x), static_cast<DstT>(v._data.y));
+        ++pos;
+      }
+    }
+  }
+}
+template <typename T>
+__global__ void give_clover_compact_block(void *device_clover,
+                                          void *device_dest,
+                                          void *device_params) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
+  const LatticeComplex<T> *clover =
+      static_cast<const LatticeComplex<T> *>(device_clover) + idx;
+  LatticeComplex<T> *dest = static_cast<LatticeComplex<T> *>(device_dest) + idx;
+  LatticeComplex<T> vec[_LAT_SC_];
+  get_src(vec, dest, lat_xyzt);
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += compact_clover_entry(clover, lat_xyzt, block, r, c) *
+               vec[block * 6 + c];
+    }
+    dest[row * lat_xyzt] = value;
+  }
+}
+template <typename T>
+__global__ void give_clover_to_compact_block(void *device_clover,
+                                            const void *device_src,
+                                            void *device_dest,
+                                            void *device_params) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
+  const LatticeComplex<T> *clover =
+      static_cast<const LatticeComplex<T> *>(device_clover) + idx;
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(device_src) + idx;
+  LatticeComplex<T> *dest = static_cast<LatticeComplex<T> *>(device_dest) + idx;
+  LatticeComplex<T> vec[_LAT_SC_];
+  get_src(vec, src, lat_xyzt);
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += compact_clover_entry(clover, lat_xyzt, block, r, c) *
+               vec[block * 6 + c];
+    }
+    dest[row * lat_xyzt] = value;
+  }
+}
+template <typename T>
+__global__ void give_clover_compact_subtract(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
+  const LatticeComplex<T> *clover =
+      static_cast<const LatticeComplex<T> *>(device_clover) + idx;
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(device_src) + idx;
+  const LatticeComplex<T> *subtract =
+      static_cast<const LatticeComplex<T> *>(device_subtract) + idx;
+  LatticeComplex<T> *dest = static_cast<LatticeComplex<T> *>(device_dest) + idx;
+  LatticeComplex<T> vec[_LAT_SC_];
+  get_src(vec, subtract, lat_xyzt);
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += compact_clover_entry(clover, lat_xyzt, block, r, c) *
+               vec[block * 6 + c];
+    }
+    dest[row * lat_xyzt] = src[row * lat_xyzt] - value * scale;
+  }
+}
+template <typename T>
+__global__ void give_clover_with_subtract_compact(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, T scale, void *device_params) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  const int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
+  const LatticeComplex<T> *clover =
+      static_cast<const LatticeComplex<T> *>(device_clover) + idx;
+  const LatticeComplex<T> *src =
+      static_cast<const LatticeComplex<T> *>(device_src) + idx;
+  const LatticeComplex<T> *subtract =
+      static_cast<const LatticeComplex<T> *>(device_subtract) + idx;
+  LatticeComplex<T> *dest = static_cast<LatticeComplex<T> *>(device_dest) + idx;
+  LatticeComplex<T> vec[_LAT_SC_];
+  get_src(vec, src, lat_xyzt);
+#pragma unroll
+  for (int row = 0; row < _LAT_SC_; ++row) {
+    const int block = row / 6;
+    const int r = row - block * 6;
+    LatticeComplex<T> value(0.0, 0.0);
+#pragma unroll
+    for (int c = 0; c < 6; ++c) {
+      value += compact_clover_entry(clover, lat_xyzt, block, r, c) *
+               vec[block * 6 + c];
+    }
+    dest[row * lat_xyzt] = value - subtract[row * lat_xyzt] * scale;
+  }
+}
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
 template __global__ void make_clover<double>(void *device_U,
                                              void *device_clover,
@@ -1101,6 +1333,12 @@ template __global__ void give_clover_subtract<double>(
 template __global__ void give_clover_subtract_block<double>(
     void *device_clover, const void *device_src, const void *device_subtract,
     void *device_dest, double scale, void *device_params);
+template __global__ void give_clover_inv_subtract<double>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, double scale, void *device_params);
+template __global__ void give_clover_inv_subtract_block<double>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, double scale, void *device_params);
 //@@@CUDA_TEMPLATE_FOR_DEVICE@@@
 template __global__ void make_clover<float>(void *device_U, void *device_clover,
                                             void *device_params, float T);
@@ -1123,6 +1361,40 @@ template __global__ void give_clover_subtract<float>(
     void *device_clover, const void *device_src, const void *device_subtract,
     void *device_dest, float scale, void *device_params);
 template __global__ void give_clover_subtract_block<float>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, float scale, void *device_params);
+template __global__ void give_clover_inv_subtract<float>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, float scale, void *device_params);
+template __global__ void give_clover_inv_subtract_block<float>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, float scale, void *device_params);
+template __global__ void pack_clover_compact<double, double>(
+    const void *device_src, void *device_dst, void *device_params);
+template __global__ void pack_clover_compact<float, double>(
+    const void *device_src, void *device_dst, void *device_params);
+template __global__ void pack_clover_compact<float, float>(
+    const void *device_src, void *device_dst, void *device_params);
+template __global__ void give_clover_compact_block<double>(
+    void *device_clover, void *device_dest, void *device_params);
+template __global__ void give_clover_compact_block<float>(
+    void *device_clover, void *device_dest, void *device_params);
+template __global__ void give_clover_to_compact_block<double>(
+    void *device_clover, const void *device_src, void *device_dest,
+    void *device_params);
+template __global__ void give_clover_to_compact_block<float>(
+    void *device_clover, const void *device_src, void *device_dest,
+    void *device_params);
+template __global__ void give_clover_compact_subtract<double>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, double scale, void *device_params);
+template __global__ void give_clover_compact_subtract<float>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, float scale, void *device_params);
+template __global__ void give_clover_with_subtract_compact<double>(
+    void *device_clover, const void *device_src, const void *device_subtract,
+    void *device_dest, double scale, void *device_params);
+template __global__ void give_clover_with_subtract_compact<float>(
     void *device_clover, const void *device_src, const void *device_subtract,
     void *device_dest, float scale, void *device_params);
 } // namespace qcu

@@ -1087,6 +1087,12 @@ template <typename T> struct LatticeCloverMultigrid {
     set_ptr=_s; wilson_dslash.give(_s);
     clover_dslash_ee.give(_s); clover_dslash_oo.give(_s);
     clover_dslash_ee_inv.give(_s); clover_dslash_oo_inv.give(_s);
+    // All MG fine/coarse dslash launches and their consumers are ordered on
+    // set_ptr->stream; skip the two multi-rank stream drains per Clover give.
+    clover_dslash_ee.skip_stream_sync_ = true;
+    clover_dslash_oo.skip_stream_sync_ = true;
+    clover_dslash_ee_inv.skip_stream_sync_ = true;
+    clover_dslash_oo_inv.skip_stream_sync_ = true;
     rank=set_ptr->host_params[_NODE_RANK_];
     verbose=(set_ptr->host_params[_VERBOSE_]!=0);
   }
@@ -1402,11 +1408,13 @@ template <typename T> struct LatticeCloverMultigrid {
       // The block pointers themselves are parity-specific afterwards.
       fine64_set->sync_parity(_EVEN_);
       fine64_ee_inv.give(fine64_set);
+      fine64_ee_inv.skip_stream_sync_ = true;
       fine64_ee_inv.init();
       fine64_ee_inv.make(fine64_gauge);
       fine64_ee_inv.inverse();
       fine64_set->sync_parity(_ODD_);
       fine64_oo.give(fine64_set);
+      fine64_oo.skip_stream_sync_ = true;
       fine64_oo.init();
       fine64_oo.make(fine64_gauge);
       fine64_set->sync_parity(set_ptr->host_params[_PARITY_]);
@@ -2982,18 +2990,107 @@ template <typename T> struct LatticeCloverMultigrid {
     }
   }
 
+  // Main-stream fine-level dot helpers for the multi-rank fast iteration.
+  // They reuse the single-rank reduction kernels (fine_dot_complete /
+  // fine_dot_pair_complete) and perform one global MPI_Allreduce per scalar
+  // or pair, with all launches ordered on set_ptr->stream.
+  void fine_dot_mpi_main(void *left, void *right, int vals_idx) {
+    LatticeComplex<T> *dv =
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
+    cudaStream_t S = set_ptr->stream;
+    fine_dot_complete(left, right, &dv[vals_idx]);
+    checkCudaErrors(cudaMemcpyAsync(
+        &host_vals[_send_tmp_], &dv[vals_idx],
+        sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, S));
+    checkCudaErrors(cudaStreamSynchronize(S));
+    checkMpiErrors(_MPI_Allreduce<T>(
+        &host_vals[_send_tmp_], &host_vals[vals_idx], _REAL_IMAG_, MPI_SUM,
+        MPI_COMM_WORLD));
+    checkCudaErrors(cudaMemcpyAsync(
+        &dv[vals_idx], &host_vals[vals_idx], sizeof(LatticeComplex<T>),
+        cudaMemcpyHostToDevice, S));
+  }
+
+  void fine_dot_pair_mpi_main(void *left, void *right0, void *right1,
+                              int vals_idx0, int vals_idx1) {
+    LatticeComplex<T> *dv =
+        static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
+    cudaStream_t S = set_ptr->stream;
+    fine_dot_pair_complete(left, right0, right1, vals_idx0, vals_idx1);
+    LatticeComplex<T> send[2], recv[2];
+    checkCudaErrors(cudaMemcpyAsync(
+        &send[0], &dv[vals_idx0], sizeof(LatticeComplex<T>),
+        cudaMemcpyDeviceToHost, S));
+    checkCudaErrors(cudaMemcpyAsync(
+        &send[1], &dv[vals_idx1], sizeof(LatticeComplex<T>),
+        cudaMemcpyDeviceToHost, S));
+    checkCudaErrors(cudaStreamSynchronize(S));
+    checkMpiErrors(_MPI_Allreduce<T>(send, recv, 4, MPI_SUM, MPI_COMM_WORLD));
+    host_vals[vals_idx0] = recv[0];
+    host_vals[vals_idx1] = recv[1];
+    checkCudaErrors(cudaMemcpyAsync(
+        &dv[vals_idx0], &host_vals[vals_idx0], sizeof(LatticeComplex<T>),
+        cudaMemcpyHostToDevice, S));
+    checkCudaErrors(cudaMemcpyAsync(
+        &dv[vals_idx1], &host_vals[vals_idx1], sizeof(LatticeComplex<T>),
+        cudaMemcpyHostToDevice, S));
+  }
+
+  // Multi-rank counterpart of bistabcg_iter_fine_fast: every kernel/dot is
+  // ordered on the main stream and each dot/scalar pair performs a single
+  // blocking host sync + MPI_Allreduce (instead of the legacy 5-stream loop
+  // with ~10 stream drains per iteration).  Stopping checks use the same
+  // host_vals[_norm2_tmp_] mirror and host_sync cadence as the reference loop.
+  void bistabcg_iter_fine_fast_mpi(bool host_sync=true) {
+    auto &st=levels[0]; cudaStream_t S=set_ptr->stream;
+    LatticeComplex<T>* dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
+    dim3 gv=set_ptr->gridDim, bv=set_ptr->blockDim;
+    const int n=(int)st.vec_sz;
+    wilson_dslash.skip_final_sync_ = true;
+    fine_dot_mpi_main(st.r_tilde, st.r, _rho_);
+    mg_fine_give_1beta_rp<T><<<1,1,0,S>>>(dv);
+    bistabcg_give_p<T><<<gv,bv,0,S>>>(st.p, st.r, st.v, dv);
+    if (host_sync) fine_dot_mpi_main(st.r, st.r, _norm2_tmp_);
+    fine_dslash_op(st.v, st.p);
+    fine_dot_mpi_main(st.r_tilde, st.v, _tmp0_);
+    mg_fine_give_1alpha<T><<<1,1,0,S>>>(dv);
+    bistabcg_give_s<T><<<gv,bv,0,S>>>(st.s, st.r, st.v, dv);
+    fine_dslash_op(st.t, st.s);
+    fine_dot_pair_mpi_main(st.t, st.s, st.t, _tmp0_, _tmp1_);
+    mg_fine_give_1omega<T><<<1,1,0,S>>>(dv);
+    {
+      int n4=(int)(n/_LAT_SC_);
+      const size_t update_count = static_cast<size_t>(n4) * _LAT_SC_;
+      const dim3 update_grid(
+          (update_count + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+      mg_give_rx<T><<<update_grid,bv,0,S>>>(
+          static_cast<LatticeComplex<T>*>(st.r),
+          static_cast<const LatticeComplex<T>*>(st.s),
+          static_cast<const LatticeComplex<T>*>(st.t),
+          static_cast<LatticeComplex<T>*>(st.x),
+          static_cast<const LatticeComplex<T>*>(st.p), dv, n4);
+    }
+    if(host_sync)
+      checkCudaErrors(cudaStreamSynchronize(S));
+  }
+
   void bistabcg_iter(int lev, bool host_sync=true) {
     // Coarse levels use the single-stream overhead-light path.
     if (lev >= 1) { bistabcg_iter_coarse(lev); return; }
     // Single-rank fine level: use the sync-light single-stream path
     // (cublasDot directly into device_vals on the main stream, ONE sync per
-    // iteration instead of ~20).  Multi-rank keeps the 5-stream MPI path.
+    // iteration instead of ~20).  Multi-rank fine levels use the matching
+    // main-stream fast iteration when not in full-site mode.
     if (set_ptr->host_params[_GRID_X_] == 1 &&
         set_ptr->host_params[_GRID_Y_] == 1 &&
         set_ptr->host_params[_GRID_Z_] == 1 &&
         set_ptr->host_params[_GRID_T_] == 1 &&
         !_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_) {
       bistabcg_iter_fine_fast(host_sync);
+      return;
+    }
+    if (mg_multi && lev == 0 && !levels[0].is_fullsite) {
+      bistabcg_iter_fine_fast_mpi(host_sync);
       return;
     }
     auto &st=levels[lev];

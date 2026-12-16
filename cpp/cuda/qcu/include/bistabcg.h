@@ -43,6 +43,12 @@ template <typename T>
 __global__ void bistabcg_give_r_x(void *device_r, void *device_x_o,
                                   void *device_p, void *device_s,
                                   void *device_tt, void *device_vals);
+// Mixed-precision BiCGStab vector update: float r and direction updates
+// with the solution x accumulated directly in double (no float chunk sum).
+template <typename T, typename ScalarT>
+__global__ void bistabcg_give_r_x_mixed(
+    void *device_r, void *device_x_o, void *device_p, void *device_s,
+    void *device_tt, void *device_vals);
 template <typename T>
 __global__ void bistabcg_give_r(void *device_r, void *device_s, void *device_tt,
                                 void *device_vals);

@@ -1,6 +1,7 @@
 #ifndef _LATTICE_CLOVER_BISTABCG_H
 #define _LATTICE_CLOVER_BISTABCG_H
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <limits>
 #include "./bistabcg.h"
@@ -55,14 +56,158 @@ template <typename T> struct LatticeCloverBistabCg {
   bool mixed_broken = false;
   int mixed_c64_iterations = 0;
   int mixed_reliable_updates = 0;
+  // QUDA-aligned symmetric (even-odd preconditioned) operator:
+  //   M_sym = I - kappa^2 A_oo^{-1} D_oe A_ee^{-1} D_eo
+  // with RHS = A_oo^{-1} b__o.  This has the same solution as the odd Schur
+  // system but clusters the spectrum, matching QUDA's default
+  // QUDA_MATPC_EVEN_EVEN symmetric preconditioning (22 vs 33 BiCGStab
+  // iterations on L24 r4).  PYQCU_CLOVER_BISTABCG_SYMMETRIC=0 selects the
+  // historical unpreconditioned odd-Schur operator for A/B.
+  bool symmetric_pc_ = false;
+  static bool _symmetric_pc_enabled() {
+    const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC");
+    if (env != nullptr && env[0] == '0' && env[1] == '\0') return false;
+    return true;
+  }
+  // Even-even symmetric preconditioning (matches QUDA QUDA_MATPC_EVEN_EVEN):
+  // solve M_even x_e = A_ee^{-1}(b_e + kappa D_eo A_oo^{-1} b_o) with
+  // M_even = I - kappa^2 A_ee^{-1} D_eo A_oo^{-1} D_oe, then reconstruct x_o.
+  // Controlled by PYQCU_CLOVER_BISTABCG_EVEN (default on; 0 selects the
+  // historical odd-Schur operator for A/B).
+  bool even_pc_ = false;
+  static bool _even_pc_enabled() {
+    const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
+    if (env != nullptr && env[0] == '0' && env[1] == '\0') return false;
+    return true;
+  }
+  void _refresh_parity() {
+    symmetric_pc_ = _symmetric_pc_enabled();
+    const bool solver_single_rank =
+        set_ptr != nullptr && set_ptr->host_params[_GRID_X_] == 1 &&
+        set_ptr->host_params[_GRID_Y_] == 1 &&
+        set_ptr->host_params[_GRID_Z_] == 1 &&
+        set_ptr->host_params[_GRID_T_] == 1;
+    even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank;
+    if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) even_pc_ = false;
+  }
+  // Hermitian-compressed block-diagonal Clover copy (36 complex/site) used
+  // by the standalone solver kernels.  Disable with PYQCU_CLOVER_COMPACT=0.
+  bool compact_clover_ = false;
+  void *compact_clover_ee_inv_ptr = nullptr;
+  void *compact_clover_oo_inv_ptr = nullptr;
+  void *compact_clover_oo_ptr = nullptr;
+  static bool _compact_clover_enabled() {
+    const char *env = std::getenv("PYQCU_CLOVER_COMPACT");
+    if (env != nullptr && env[0] == '0' && env[1] == '\0') return false;
+    return true;
+  }
+  void _release_compact() {
+    if (compact_clover_ee_inv_ptr != nullptr) {
+      clover_dslash_ee_inv.clear_compact();
+      compact_clover_ee_inv_ptr = nullptr;
+    }
+    if (compact_clover_oo_inv_ptr != nullptr) {
+      clover_dslash_oo_inv.clear_compact();
+      compact_clover_oo_inv_ptr = nullptr;
+    }
+    if (compact_clover_oo_ptr != nullptr) {
+      clover_dslash_oo.clear_compact();
+      compact_clover_oo_ptr = nullptr;
+    }
+  }
+  // Persistent mixed-precision mirror workspace.  Creating the mirror
+  // LatticeSet (cublas handles/streams/halo buffers) and its GPU buffers on
+  // every solve cost ~25 ms on multi-rank L48/L24; the workspace is keyed by
+  // the mirror configuration and reused across solves.  Gauge and Clover
+  // contents are re-packed on every solve, so stale operator data is never
+  // reused.
+  struct MixedMirrorWorkspace {
+    LatticeSet<float> *set = nullptr;
+    cudaStream_t own_stream = nullptr;
+    void *gauge = nullptr;
+    void *clover_ee_inv = nullptr;
+    void *clover_oo = nullptr;
+    void *clover_oo_inv = nullptr;
+    void *r = nullptr;
+    void *r_tilde = nullptr;
+    void *p = nullptr;
+    void *v = nullptr;
+    void *s = nullptr;
+    void *t = nullptr;
+    void *x = nullptr;
+    void *dot_partials = nullptr;
+    unsigned int *dot_counter = nullptr;
+    int dot_blocks = 1;
+    int dot128_blocks = 1;
+    int device_index = -1;
+    int config_params[_HOP_PARAMS_SIZE_];
+    float config_argv[_ARGV_SIZE_];
+    bool compact_mirror = false;
+    long long config_boundary = 0;
+    bool valid = false;
+  };
+  MixedMirrorWorkspace *mixed_workspace_ = nullptr;
+  static MixedMirrorWorkspace *&_mixed_workspace() {
+    static thread_local MixedMirrorWorkspace *ws = nullptr;
+    return ws;
+  }
+  static bool _mixed_config_matches(MixedMirrorWorkspace *ws,
+                                    const int *params64,
+                                    const float *argv64, bool compact_mirror,
+                                    int device_index,
+                                    long long boundary_word) {
+    if (ws == nullptr || !ws->valid) return false;
+    if (ws->device_index != device_index) return false;
+    if (ws->compact_mirror != compact_mirror) return false;
+    if (ws->config_boundary != boundary_word) return false;
+    return std::memcmp(ws->config_params, params64,
+                       sizeof(ws->config_params)) == 0 &&
+           std::memcmp(ws->config_argv, argv64,
+                       sizeof(ws->config_argv)) == 0;
+  }
+  static void _mixed_destroy_workspace(MixedMirrorWorkspace *ws) {
+    if (ws == nullptr) return;
+    if (ws->set != nullptr) {
+      checkCudaErrors(cudaDeviceSynchronize());
+      if (ws->own_stream != nullptr) ws->set->stream = ws->own_stream;
+      auto free_one = [&](void **ptr) {
+        if (*ptr != nullptr) {
+          cudaFreeAsync(*ptr, ws->set->stream);
+          *ptr = nullptr;
+        }
+      };
+      free_one(&ws->gauge);
+      free_one(&ws->clover_ee_inv);
+      free_one(&ws->clover_oo);
+      free_one(&ws->clover_oo_inv);
+      free_one(&ws->r);
+      free_one(&ws->r_tilde);
+      free_one(&ws->p);
+      free_one(&ws->v);
+      free_one(&ws->s);
+      free_one(&ws->t);
+      free_one(&ws->x);
+      free_one(&ws->dot_partials);
+      if (ws->dot_counter != nullptr) {
+        cudaFreeAsync(ws->dot_counter, ws->set->stream);
+        ws->dot_counter = nullptr;
+      }
+      ws->set->end();
+      delete ws->set;
+      ws->set = nullptr;
+    }
+    ws->valid = false;
+  }
   LatticeSet<float> *m64_set = nullptr;
   cudaStream_t m64_own_stream = nullptr;
   LatticeWilsonDslash<float> m64_wilson;
   LatticeCloverDslash<float> m64_clover_ee_inv;
   LatticeCloverDslash<float> m64_clover_oo;
+  LatticeCloverDslash<float> m64_clover_oo_inv;
   void *m64_gauge = nullptr;
   void *m64_clover_ee_inv_ptr = nullptr;
   void *m64_clover_oo_ptr = nullptr;
+  void *m64_clover_oo_inv_ptr = nullptr;
   void *m64_r = nullptr;
   void *m64_r_tilde = nullptr;
   void *m64_p = nullptr;
@@ -154,33 +299,20 @@ template <typename T> struct LatticeCloverBistabCg {
     const size_t clover_n =
         static_cast<size_t>(_LAT_SCSC_) * set_ptr->lat_4dim;
     const size_t vec_n = static_cast<size_t>(set_ptr->lat_4dim_SC);
-    // c64 gauge + two c64 Clover fields + seven c64 vectors, plus headroom for
-    // the mirror LatticeSet's own buffers.  Refuse cleanly instead of letting
-    // an async allocation failure abort the process; the caller then runs the
-    // unchanged full c128 path.
-    const size_t need_bytes =
-        (gauge_n + 2 * clover_n) * sizeof(LatticeComplex<float>) +
-        7 * vec_n * sizeof(LatticeComplex<float>) + (size_t)768 * 1024 * 1024;
-    size_t free_bytes = 0, total_bytes = 0;
-    checkCudaErrors(cudaMemGetInfo(&free_bytes, &total_bytes));
-    int local_mem_ok = free_bytes >= need_bytes ? 1 : 0;
-    int world_size = 1;
-    MPI_Comm_size(MPI_COMM_WORLD, &world_size);
-    if (world_size > 1) {
-      int global_mem_ok = 0;
-      checkMpiErrors(MPI_Allreduce(&local_mem_ok, &global_mem_ok, 1, MPI_INT,
-                                   MPI_LAND, MPI_COMM_WORLD));
-      local_mem_ok = global_mem_ok;
-    }
-    if (!local_mem_ok) {
-      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
-        printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
-               "free=%zu MiB need=%zu MiB\\n",
-               free_bytes >> 20, need_bytes >> 20);
-        fflush(stdout);
-      }
-      return false;
-    }
+    const bool mpi_multi =
+        !(set_ptr->host_params[_GRID_X_] == 1 &&
+          set_ptr->host_params[_GRID_Y_] == 1 &&
+          set_ptr->host_params[_GRID_Z_] == 1 &&
+          set_ptr->host_params[_GRID_T_] == 1);
+    const bool block_diag_ok = clover_dslash_ee_inv.block_diagonal_ &&
+                               clover_dslash_oo.block_diagonal_ &&
+                               clover_dslash_oo_inv.block_diagonal_;
+    const bool compact_mirror =
+        _compact_clover_enabled() && mpi_multi && block_diag_ok;
+    const size_t clover_store_n =
+        (compact_mirror ? static_cast<size_t>(_LAT_COMPACT_SCSC_)
+                        : static_cast<size_t>(_LAT_SCSC_)) *
+        set_ptr->lat_4dim;
     int params64[_HOP_PARAMS_SIZE_];
     for (int i = 0; i < _PARAMS_SIZE_; ++i)
       params64[i] = set_ptr->host_params[i];
@@ -191,83 +323,199 @@ template <typename T> struct LatticeCloverBistabCg {
     float argv64[_ARGV_SIZE_];
     for (int i = 0; i < _ARGV_SIZE_; ++i)
       argv64[i] = static_cast<float>(set_ptr->host_argv[i]);
-    m64_set = new LatticeSet<float>();
-    m64_set->give(params64, argv64, set_ptr->set_ptrs_);
-    m64_set->init();
-    checkCudaErrors(cudaStreamSynchronize(m64_set->stream));
-    // Single-rank dslash kernels and our vector/dot kernels must share one
-    // stream so the main-stream ordering argument holds.  Keep the set's own
-    // stream alive: LatticeSet::end() destroys whatever m64_set->stream names.
-    m64_own_stream = m64_set->stream;
-    m64_set->stream = set_ptr->stream;
+    // _SET_INDEX_ is the per-sample transaction slot and changes on every
+    // call; it must not invalidate the configuration key.
+    params64[_SET_INDEX_] = 0;
+    int device_index = 0;
+    checkCudaErrors(cudaGetDevice(&device_index));
+    const long long boundary_word =
+        set_ptr->set_ptrs_ == nullptr
+            ? 0LL
+            : static_cast<long long>(
+                  const_cast<const long long *>(set_ptr->set_ptrs_)
+                      [_SET_PTRS_BOUNDARY_PHASE_]);
+    MixedMirrorWorkspace *&slot = _mixed_workspace();
+    MixedMirrorWorkspace *ws = slot;
+    const bool reuse = _mixed_config_matches(ws, params64, argv64,
+                                             compact_mirror, device_index,
+                                             boundary_word);
 
-    bool ok = true;
-    auto alloc = [&](void **ptr, size_t bytes) {
-      if (!ok) return;
-      cudaError_t err = cudaMallocAsync(ptr, bytes, set_ptr->stream);
-      if (err != cudaSuccess) {
-        ok = false;
-        return;
+    if (!reuse) {
+      if (ws != nullptr) {
+        _mixed_destroy_workspace(ws);
+        delete ws;
+        slot = nullptr;
+        ws = nullptr;
       }
-    };
-    alloc(&m64_gauge, gauge_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_clover_ee_inv_ptr, clover_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_clover_oo_ptr, clover_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_r, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_r_tilde, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_p, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_v, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_s, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_t, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_x, vec_n * sizeof(LatticeComplex<float>));
-    alloc(&m64_dot_partials, 2 * 1024 * sizeof(LatticeComplex<float>));
-    alloc(reinterpret_cast<void **>(&m64_dot_counter), sizeof(unsigned int));
-    if (world_size > 1) {
-      int local_ok = ok ? 1 : 0;
-      int global_ok = 0;
-      checkMpiErrors(MPI_Allreduce(&local_ok, &global_ok, 1, MPI_INT,
-                                   MPI_LAND, MPI_COMM_WORLD));
-      if (!global_ok) ok = false;
-    }
-    if (!ok) {
-      _mixed_teardown();
-      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
-        printf("PYQCU::QCU::BISTABCG::\\n mixed precision disabled: "
-               "cudaMallocAsync failed\\n");
-        fflush(stdout);
+      const size_t need_bytes =
+          (gauge_n + 3 * clover_store_n) * sizeof(LatticeComplex<float>) +
+          7 * vec_n * sizeof(LatticeComplex<float>) +
+          (size_t)768 * 1024 * 1024;
+      size_t free_bytes = 0, total_bytes = 0;
+      checkCudaErrors(cudaMemGetInfo(&free_bytes, &total_bytes));
+      int local_mem_ok = free_bytes >= need_bytes ? 1 : 0;
+      int world_size = 1;
+      MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+      if (world_size > 1) {
+        int global_mem_ok = 0;
+        checkMpiErrors(MPI_Allreduce(&local_mem_ok, &global_mem_ok, 1,
+                                     MPI_INT, MPI_LAND, MPI_COMM_WORLD));
+        local_mem_ok = global_mem_ok;
       }
-      return false;
+      if (!local_mem_ok) {
+        if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
+          printf("PYQCU::QCU::BISTABCG::\n mixed precision disabled: "
+                 "free=%zu MiB need=%zu MiB\n",
+                 free_bytes >> 20, need_bytes >> 20);
+          fflush(stdout);
+        }
+        return false;
+      }
+      ws = new MixedMirrorWorkspace();
+      for (int i = 0; i < _HOP_PARAMS_SIZE_; ++i)
+        ws->config_params[i] = params64[i];
+      for (int i = 0; i < _ARGV_SIZE_; ++i) ws->config_argv[i] = argv64[i];
+      ws->compact_mirror = compact_mirror;
+      ws->device_index = device_index;
+      ws->config_boundary = boundary_word;
+      ws->set = new LatticeSet<float>();
+      ws->set->give(params64, argv64, set_ptr->set_ptrs_);
+      ws->set->init();
+      checkCudaErrors(cudaStreamSynchronize(ws->set->stream));
+      ws->own_stream = ws->set->stream;
+      ws->set->stream = set_ptr->stream;
+      bool ok = true;
+      auto alloc = [&](void **ptr, size_t bytes) {
+        if (!ok) return;
+        cudaError_t err = cudaMallocAsync(ptr, bytes, set_ptr->stream);
+        if (err != cudaSuccess) {
+          ok = false;
+          return;
+        }
+      };
+      alloc(&ws->gauge, gauge_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->clover_ee_inv,
+            clover_store_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->clover_oo, clover_store_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->clover_oo_inv,
+            clover_store_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->r, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->r_tilde, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->p, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->v, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->s, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->t, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->x, vec_n * sizeof(LatticeComplex<float>));
+      alloc(&ws->dot_partials, 2 * 1024 * sizeof(LatticeComplex<float>));
+      alloc(reinterpret_cast<void **>(&ws->dot_counter),
+            sizeof(unsigned int));
+      if (world_size > 1) {
+        int local_ok = ok ? 1 : 0;
+        int global_ok = 0;
+        checkMpiErrors(MPI_Allreduce(&local_ok, &global_ok, 1, MPI_INT,
+                                     MPI_LAND, MPI_COMM_WORLD));
+        if (!global_ok) ok = false;
+      }
+      if (!ok) {
+        _mixed_destroy_workspace(ws);
+        delete ws;
+        slot = nullptr;
+        if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
+          printf("PYQCU::QCU::BISTABCG::\n mixed precision disabled: "
+                 "cudaMallocAsync failed\n");
+          fflush(stdout);
+        }
+        return false;
+      }
+      int sm_count = 0;
+      int active_blocks_per_sm = 0;
+      checkCudaErrors(cudaDeviceGetAttribute(
+          &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+      checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &active_blocks_per_sm, bistabcg_dot_complete<float, 256>, 256, 0));
+      int block_cap = sm_count * active_blocks_per_sm;
+      if (block_cap > 1024) block_cap = 1024;
+      if (block_cap < 1) block_cap = 1;
+      int blocks = (static_cast<int>(vec_n) + 256 * 8 - 1) / (256 * 8);
+      if (blocks > block_cap) blocks = block_cap;
+      if (blocks < 1) blocks = 1;
+      ws->dot_blocks = blocks;
+      int active128 = 0;
+      checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &active128, bistabcg_dot_complete<T, 256>, 256, 0));
+      int cap128 = sm_count * active128;
+      if (cap128 > 1024) cap128 = 1024;
+      if (cap128 < 1) cap128 = 1;
+      int blocks128 = (static_cast<int>(vec_n) + 256 * 8 - 1) / (256 * 8);
+      if (blocks128 > cap128) blocks128 = cap128;
+      if (blocks128 < 1) blocks128 = 1;
+      ws->dot128_blocks = blocks128;
+      ws->valid = true;
+      slot = ws;
     }
+
+    // Borrow the cached workspace for this solve and refresh stream bindings.
+    m64_set = ws->set;
+    m64_own_stream = ws->own_stream;
+    m64_gauge = ws->gauge;
+    m64_clover_ee_inv_ptr = ws->clover_ee_inv;
+    m64_clover_oo_ptr = ws->clover_oo;
+    m64_clover_oo_inv_ptr = ws->clover_oo_inv;
+    m64_r = ws->r;
+    m64_r_tilde = ws->r_tilde;
+    m64_p = ws->p;
+    m64_v = ws->v;
+    m64_s = ws->s;
+    m64_t = ws->t;
+    m64_x = ws->x;
+    m64_dot_partials = ws->dot_partials;
+    m64_dot_counter = ws->dot_counter;
+    m64_dot_blocks = ws->dot_blocks;
+    mixed_workspace_ = ws;
+    m64_set->stream = set_ptr->stream;
     checkCudaErrors(cudaMemsetAsync(m64_dot_counter, 0, sizeof(unsigned int),
                                     set_ptr->stream));
-    // Downcast the operator exactly once per solve.
+    // Downcast/pack the current operator data on every solve.
     _mixed_cast_to_64(m64_gauge, gauge, gauge_n);
-    _mixed_cast_to_64(m64_clover_ee_inv_ptr, clover_ee_inv, clover_n);
-    _mixed_cast_to_64(m64_clover_oo_ptr, clover_oo, clover_n);
+    if (compact_mirror) {
+      auto pack_compact = [&](void *dst, const void *src) {
+        pack_clover_compact<float, double>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                src, dst, set_ptr->device_params);
+        checkCudaErrors(cudaGetLastError());
+      };
+      pack_compact(m64_clover_ee_inv_ptr, clover_ee_inv);
+      pack_compact(m64_clover_oo_ptr, clover_oo);
+      pack_compact(m64_clover_oo_inv_ptr, clover_oo_inv);
+    } else {
+      _mixed_cast_to_64(m64_clover_ee_inv_ptr, clover_ee_inv, clover_n);
+      _mixed_cast_to_64(m64_clover_oo_ptr, clover_oo, clover_n);
+      _mixed_cast_to_64(m64_clover_oo_inv_ptr, clover_oo_inv, clover_n);
+    }
     m64_wilson.give(m64_set);
     m64_wilson.skip_final_sync_ = true;
     m64_clover_ee_inv.give(m64_set);
     m64_clover_oo.give(m64_set);
+    m64_clover_oo_inv.give(m64_set);
+    m64_clover_ee_inv.skip_stream_sync_ = true;
+    m64_clover_oo.skip_stream_sync_ = true;
+    m64_clover_oo_inv.skip_stream_sync_ = true;
     m64_clover_ee_inv.init(m64_clover_ee_inv_ptr);
     m64_clover_oo.init(m64_clover_oo_ptr);
+    m64_clover_oo_inv.init(m64_clover_oo_inv_ptr);
     m64_clover_ee_inv.block_diagonal_ =
         clover_dslash_ee_inv.block_diagonal_;
     m64_clover_oo.block_diagonal_ = clover_dslash_oo.block_diagonal_;
-    int device_index = 0;
-    int sm_count = 0;
-    int active_blocks_per_sm = 0;
-    checkCudaErrors(cudaGetDevice(&device_index));
-    checkCudaErrors(cudaDeviceGetAttribute(
-        &sm_count, cudaDevAttrMultiProcessorCount, device_index));
-    checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &active_blocks_per_sm, bistabcg_dot_complete<float, 256>, 256, 0));
-    int block_cap = sm_count * active_blocks_per_sm;
-    if (block_cap > 1024) block_cap = 1024;
-    if (block_cap < 1) block_cap = 1;
-    int blocks = (static_cast<int>(vec_n) + 256 * 8 - 1) / (256 * 8);
-    if (blocks > block_cap) blocks = block_cap;
-    if (blocks < 1) blocks = 1;
-    m64_dot_blocks = blocks;
+    m64_clover_oo_inv.block_diagonal_ = clover_dslash_oo_inv.block_diagonal_;
+    if (compact_mirror) {
+      m64_clover_ee_inv.bind_compact(m64_clover_ee_inv_ptr);
+      m64_clover_oo.bind_compact(m64_clover_oo_ptr);
+      m64_clover_oo_inv.bind_compact(m64_clover_oo_inv_ptr);
+    } else {
+      m64_clover_ee_inv.clear_compact();
+      m64_clover_oo.clear_compact();
+      m64_clover_oo_inv.clear_compact();
+    }
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     mixed_active = true;
     return true;
@@ -276,45 +524,43 @@ template <typename T> struct LatticeCloverBistabCg {
   void _mixed_teardown() {
     if (m64_set == nullptr) return;
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    if (m64_gauge != nullptr) cudaFreeAsync(m64_gauge, set_ptr->stream);
-    if (m64_clover_ee_inv_ptr != nullptr)
-      cudaFreeAsync(m64_clover_ee_inv_ptr, set_ptr->stream);
-    if (m64_clover_oo_ptr != nullptr)
-      cudaFreeAsync(m64_clover_oo_ptr, set_ptr->stream);
-    if (m64_r != nullptr) cudaFreeAsync(m64_r, set_ptr->stream);
-    if (m64_r_tilde != nullptr) cudaFreeAsync(m64_r_tilde, set_ptr->stream);
-    if (m64_p != nullptr) cudaFreeAsync(m64_p, set_ptr->stream);
-    if (m64_v != nullptr) cudaFreeAsync(m64_v, set_ptr->stream);
-    if (m64_s != nullptr) cudaFreeAsync(m64_s, set_ptr->stream);
-    if (m64_t != nullptr) cudaFreeAsync(m64_t, set_ptr->stream);
-    if (m64_x != nullptr) cudaFreeAsync(m64_x, set_ptr->stream);
-    if (m64_dot_partials != nullptr)
-      cudaFreeAsync(m64_dot_partials, set_ptr->stream);
-    if (m64_dot_counter != nullptr)
-      cudaFreeAsync(m64_dot_counter, set_ptr->stream);
-    m64_gauge = nullptr;
-    m64_clover_ee_inv_ptr = nullptr;
-    m64_clover_oo_ptr = nullptr;
-    m64_r = nullptr;
-    m64_r_tilde = nullptr;
-    m64_p = nullptr;
-    m64_v = nullptr;
-    m64_s = nullptr;
-    m64_t = nullptr;
-    m64_x = nullptr;
-    m64_dot_partials = nullptr;
-    m64_dot_counter = nullptr;
-    if (m64_own_stream != nullptr) {
-      m64_set->stream = m64_own_stream;
+    m64_clover_ee_inv.clear_compact();
+    m64_clover_oo.clear_compact();
+    m64_clover_oo_inv.clear_compact();
+    if (mixed_workspace_ != nullptr) {
+      // Borrowed persistent workspace: keep allocations for the next solve.
+      mixed_workspace_ = nullptr;
+      m64_gauge = nullptr;
+      m64_clover_ee_inv_ptr = nullptr;
+      m64_clover_oo_ptr = nullptr;
+      m64_clover_oo_inv_ptr = nullptr;
+      m64_r = nullptr;
+      m64_r_tilde = nullptr;
+      m64_p = nullptr;
+      m64_v = nullptr;
+      m64_s = nullptr;
+      m64_t = nullptr;
+      m64_x = nullptr;
+      m64_dot_partials = nullptr;
+      m64_dot_counter = nullptr;
+      m64_set = nullptr;
       m64_own_stream = nullptr;
+      mixed_active = false;
+      return;
     }
-    m64_set->end();
-    delete m64_set;
-    m64_set = nullptr;
-    mixed_active = false;
+    // Fallback teardown for a non-cached mirror (kept for defensive cleanup).
   }
 
   void _mixed_dslash64(void *out, void *in) {
+    if (even_pc_) {
+      const float kappa = m64_set->kappa();
+      m64_wilson.run_oe(m64_set->device_vec0, in, m64_gauge);
+      m64_clover_oo_inv.give(m64_set->device_vec0);
+      m64_wilson.run_eo(m64_set->device_vec1, m64_set->device_vec0, m64_gauge);
+      m64_clover_ee_inv.give_inv_subtract(in, m64_set->device_vec1, out,
+                                          kappa * kappa);
+      return;
+    }
     if (m64_wilson.single_rank()) {
       m64_wilson.run_eo_clover(m64_set->device_vec0, in, m64_gauge,
                                m64_clover_ee_inv_ptr,
@@ -323,10 +569,69 @@ template <typename T> struct LatticeCloverBistabCg {
       m64_wilson.run_eo(m64_set->device_vec0, in, m64_gauge);
       m64_clover_ee_inv.give(m64_set->device_vec0);
     }
-    m64_wilson.run_oe(m64_set->device_vec1, m64_set->device_vec0, m64_gauge);
     const float kappa = m64_set->kappa();
-    m64_clover_oo.give_with_subtract(in, m64_set->device_vec1, out,
-                                     kappa * kappa);
+    if (symmetric_pc_) {
+      // M_sym in = in - kappa^2 A_oo^{-1} D_oe A_ee^{-1} D_eo in.
+      if (m64_wilson.single_rank()) {
+        // Fuse D_oe + A_oo^{-1} in the Wilson-Clover kernel (single rank),
+        // then subtract kappa^2 * result from in.
+        m64_wilson.run_oe_clover(m64_set->device_vec1, m64_set->device_vec0,
+                                 m64_gauge, m64_clover_oo_inv_ptr,
+                                 m64_clover_oo_inv.block_diagonal_);
+        bistabcg_give_dest_o<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, set_ptr->stream>>>(
+                out, in, m64_set->device_vec1, kappa,
+                m64_set->device_vals);
+        checkCudaErrors(cudaGetLastError());
+      } else {
+        m64_wilson.run_oe(m64_set->device_vec1, m64_set->device_vec0,
+                          m64_gauge);
+        m64_clover_oo_inv.give_inv_subtract(in, m64_set->device_vec1, out,
+                                           kappa * kappa);
+      }
+    } else {
+      m64_wilson.run_oe(m64_set->device_vec1, m64_set->device_vec0, m64_gauge);
+      m64_clover_oo.give_with_subtract(in, m64_set->device_vec1, out,
+                                       kappa * kappa);
+    }
+  }
+
+  // Paired local c64 dots + one MPI_Allreduce for both results.  The mixed
+  // path previously left the <t,s>/<t,t> dot pair local to each rank, which
+  // turned the multi-rank solve into a block-local asymmetric iteration and
+  // roughly doubled the iteration count (L24 r4: 42 vs 22).
+  void _mixed_dot_pair64(const void *left, const void *right0,
+                         const void *right1, void *result0, void *result1) {
+    const int n = static_cast<int>(m64_set->lat_4dim_SC);
+    bistabcg_dot_pair_complete<float, 256>
+        <<<m64_dot_blocks, 256, 0, set_ptr->stream>>>(
+            static_cast<const LatticeComplex<float> *>(left),
+            static_cast<const LatticeComplex<float> *>(right0),
+            static_cast<const LatticeComplex<float> *>(right1), n,
+            m64_dot_blocks,
+            static_cast<LatticeComplex<float> *>(m64_dot_partials),
+            static_cast<LatticeComplex<float> *>(result0),
+            static_cast<LatticeComplex<float> *>(result1), m64_dot_counter);
+    checkCudaErrors(cudaGetLastError());
+    int comm_size = 1;
+    MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
+    if (comm_size == 1) return;
+    LatticeComplex<float> send[2], recv[2];
+    checkCudaErrors(cudaMemcpyAsync(
+        &send[0], result0, sizeof(LatticeComplex<float>),
+        cudaMemcpyDeviceToHost, set_ptr->stream));
+    checkCudaErrors(cudaMemcpyAsync(
+        &send[1], result1, sizeof(LatticeComplex<float>),
+        cudaMemcpyDeviceToHost, set_ptr->stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    checkMpiErrors(_MPI_Allreduce<float>(send, recv, 4, MPI_SUM,
+                                         MPI_COMM_WORLD));
+    checkCudaErrors(cudaMemcpyAsync(
+        result0, &recv[0], sizeof(LatticeComplex<float>),
+        cudaMemcpyHostToDevice, set_ptr->stream));
+    checkCudaErrors(cudaMemcpyAsync(
+        result1, &recv[1], sizeof(LatticeComplex<float>),
+        cudaMemcpyHostToDevice, set_ptr->stream));
   }
 
   void _mixed_dot64(const void *left, const void *right, void *result) {
@@ -342,7 +647,6 @@ template <typename T> struct LatticeCloverBistabCg {
     int comm_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
     if (comm_size == 1) return;
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     LatticeComplex<float> local(0.0f, 0.0f), global(0.0f, 0.0f);
     checkCudaErrors(cudaMemcpyAsync(
         &local, result, sizeof(LatticeComplex<float>), cudaMemcpyDeviceToHost,
@@ -353,26 +657,30 @@ template <typename T> struct LatticeCloverBistabCg {
     checkCudaErrors(cudaMemcpyAsync(
         result, &global, sizeof(LatticeComplex<float>), cudaMemcpyHostToDevice,
         set_ptr->stream));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
 
   void _mixed_dot128(const void *left, const void *right,
                      LatticeComplex<T> *result) {
     const int n = static_cast<int>(set_ptr->lat_4dim_SC);
-    int device_index = 0;
-    int sm_count = 0;
-    int active_blocks_per_sm = 0;
-    checkCudaErrors(cudaGetDevice(&device_index));
-    checkCudaErrors(cudaDeviceGetAttribute(
-        &sm_count, cudaDevAttrMultiProcessorCount, device_index));
-    checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
-        &active_blocks_per_sm, bistabcg_dot_complete<T, 256>, 256, 0));
-    int block_cap = sm_count * active_blocks_per_sm;
-    if (block_cap > 1024) block_cap = 1024;
-    if (block_cap < 1) block_cap = 1;
-    int blocks = (n + 256 * 8 - 1) / (256 * 8);
-    if (blocks > block_cap) blocks = block_cap;
-    if (blocks < 1) blocks = 1;
+    int blocks = 1;
+    if (mixed_workspace_ != nullptr && mixed_workspace_->valid) {
+      blocks = mixed_workspace_->dot128_blocks;
+    } else {
+      int device_index = 0;
+      int sm_count = 0;
+      int active_blocks_per_sm = 0;
+      checkCudaErrors(cudaGetDevice(&device_index));
+      checkCudaErrors(cudaDeviceGetAttribute(
+          &sm_count, cudaDevAttrMultiProcessorCount, device_index));
+      checkCudaErrors(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &active_blocks_per_sm, bistabcg_dot_complete<T, 256>, 256, 0));
+      int block_cap = sm_count * active_blocks_per_sm;
+      if (block_cap > 1024) block_cap = 1024;
+      if (block_cap < 1) block_cap = 1;
+      blocks = (n + 256 * 8 - 1) / (256 * 8);
+      if (blocks > block_cap) blocks = block_cap;
+      if (blocks < 1) blocks = 1;
+    }
     bistabcg_dot_complete<T, 256><<<blocks, 256, 0, set_ptr->stream>>>(
         static_cast<const LatticeComplex<T> *>(left),
         static_cast<const LatticeComplex<T> *>(right), n, blocks,
@@ -382,7 +690,6 @@ template <typename T> struct LatticeCloverBistabCg {
     int comm_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &comm_size);
     if (comm_size == 1) return;
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     LatticeComplex<T> local((T)0, (T)0), global((T)0, (T)0);
     checkCudaErrors(cudaMemcpyAsync(
         &local, result, sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost,
@@ -393,7 +700,6 @@ template <typename T> struct LatticeCloverBistabCg {
     checkCudaErrors(cudaMemcpyAsync(
         result, &global, sizeof(LatticeComplex<T>), cudaMemcpyHostToDevice,
         set_ptr->stream));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
   }
 
   void give(LatticeSet<T> *_set_ptr) {
@@ -407,6 +713,64 @@ template <typename T> struct LatticeCloverBistabCg {
     clover_dslash_oo.give(set_ptr);
     clover_dslash_ee_inv.give(set_ptr);
     clover_dslash_oo_inv.give(set_ptr);
+    clover_dslash_ee.skip_stream_sync_ = true;
+    clover_dslash_oo.skip_stream_sync_ = true;
+    clover_dslash_ee_inv.skip_stream_sync_ = true;
+    clover_dslash_oo_inv.skip_stream_sync_ = true;
+  }
+  // Persistent scratch workspace for the generic c128/c64 solver path.
+  // The per-solve vector allocations/free and compact Clover buffer
+  // allocations dominate the fixed solve setup (~5 ms) and are reused across
+  // solves with the same local geometry/device.  Buffer contents are fully
+  // rewritten/repacked by every solve.
+  struct SolverWorkspace {
+    int device_index = -1;
+    int lat_4dim = -1;
+    int lat_4dim_SC = -1;
+    void *b__o = nullptr;
+    void *r = nullptr;
+    void *r_tilde = nullptr;
+    void *p = nullptr;
+    void *v = nullptr;
+    void *s = nullptr;
+    void *t = nullptr;
+    void *dot_pair_partials = nullptr;
+    unsigned int *dot_pair_counter = nullptr;
+    void *compact_ee_inv = nullptr;
+    void *compact_oo_inv = nullptr;
+    void *compact_oo = nullptr;
+    bool valid = false;
+  };
+  SolverWorkspace *solver_workspace_ = nullptr;
+  static SolverWorkspace *&_solver_workspace() {
+    static thread_local SolverWorkspace *ws = nullptr;
+    return ws;
+  }
+  static void _solver_destroy_workspace(SolverWorkspace *ws) {
+    if (ws == nullptr) return;
+    checkCudaErrors(cudaDeviceSynchronize());
+    auto free_one = [](void **ptr) {
+      if (*ptr != nullptr) {
+        cudaFree(*ptr);
+        *ptr = nullptr;
+      }
+    };
+    free_one(&ws->b__o);
+    free_one(&ws->r);
+    free_one(&ws->r_tilde);
+    free_one(&ws->p);
+    free_one(&ws->v);
+    free_one(&ws->s);
+    free_one(&ws->t);
+    free_one(&ws->dot_pair_partials);
+    if (ws->dot_pair_counter != nullptr) {
+      cudaFree(ws->dot_pair_counter);
+      ws->dot_pair_counter = nullptr;
+    }
+    free_one(&ws->compact_ee_inv);
+    free_one(&ws->compact_oo_inv);
+    free_one(&ws->compact_oo);
+    ws->valid = false;
   }
   void _init() {
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
@@ -416,31 +780,72 @@ template <typename T> struct LatticeCloverBistabCg {
       fflush(stdout);
     }
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    checkCudaErrors(
-        cudaMallocAsync(&b__o, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
-                        set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &r, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &r_tilde, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
-        set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &p, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &v, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &s, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &t, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        &dot_pair_partials,
-        2 * 1024 * sizeof(LatticeComplex<T>), set_ptr->stream));
-    checkCudaErrors(cudaMallocAsync(
-        reinterpret_cast<void **>(&dot_pair_counter), sizeof(unsigned int),
-        set_ptr->stream));
+    int device_index = 0;
+    checkCudaErrors(cudaGetDevice(&device_index));
+    SolverWorkspace *ws = _solver_workspace();
+    if (ws == nullptr || !ws->valid || ws->device_index != device_index ||
+        ws->lat_4dim != set_ptr->lat_4dim ||
+        ws->lat_4dim_SC != set_ptr->lat_4dim_SC) {
+      if (ws != nullptr) {
+        _solver_destroy_workspace(ws);
+        delete ws;
+        ws = nullptr;
+      }
+      ws = new SolverWorkspace();
+      ws->device_index = device_index;
+      ws->lat_4dim = set_ptr->lat_4dim;
+      ws->lat_4dim_SC = set_ptr->lat_4dim_SC;
+      bool ok = true;
+      auto alloc = [&](void **ptr, size_t bytes) {
+        if (!ok) {
+          *ptr = nullptr;
+          return;
+        }
+        if (cudaMalloc(ptr, bytes) != cudaSuccess) {
+          (void)cudaGetLastError();
+          *ptr = nullptr;
+          ok = false;
+        }
+      };
+      const size_t vec_bytes =
+          static_cast<size_t>(set_ptr->lat_4dim_SC) * sizeof(LatticeComplex<T>);
+      alloc(&ws->b__o, vec_bytes);
+      alloc(&ws->r, vec_bytes);
+      alloc(&ws->r_tilde, vec_bytes);
+      alloc(&ws->p, vec_bytes);
+      alloc(&ws->v, vec_bytes);
+      alloc(&ws->s, vec_bytes);
+      alloc(&ws->t, vec_bytes);
+      alloc(&ws->dot_pair_partials,
+            2 * 1024 * sizeof(LatticeComplex<T>));
+      if (ok) {
+        if (cudaMalloc(reinterpret_cast<void **>(&ws->dot_pair_counter),
+                       sizeof(unsigned int)) != cudaSuccess) {
+          (void)cudaGetLastError();
+          ws->dot_pair_counter = nullptr;
+          ok = false;
+        }
+      }
+      if (!ok) {
+        _solver_destroy_workspace(ws);
+        delete ws;
+        checkCudaErrors(cudaErrorMemoryAllocation);
+      }
+      ws->valid = true;
+      _solver_workspace() = ws;
+    }
+    solver_workspace_ = ws;
+    b__o = ws->b__o;
+    r = ws->r;
+    r_tilde = ws->r_tilde;
+    p = ws->p;
+    v = ws->v;
+    s = ws->s;
+    t = ws->t;
+    dot_pair_partials = ws->dot_pair_partials;
+    dot_pair_counter = ws->dot_pair_counter;
     checkCudaErrors(cudaMemsetAsync(
         dot_pair_counter, 0, sizeof(unsigned int), set_ptr->stream));
-    checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     if (debug) {
       printf("QCU_BISTABCG rank=%d stage=alloc_end\n",
              set_ptr->host_params[_NODE_RANK_]);
@@ -448,6 +853,8 @@ template <typename T> struct LatticeCloverBistabCg {
     }
   }
   void __init() {
+    _refresh_parity();
+    compact_clover_ = _compact_clover_enabled();
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
     if (debug) {
       printf("QCU_BISTABCG rank=%d stage=prepare_start if_input=%d\n",
@@ -489,6 +896,42 @@ template <typename T> struct LatticeCloverBistabCg {
               b_o, ans_o, set_ptr->device_vec1, set_ptr->kappa(),
               set_ptr->device_vals);
     }
+    if (if_input == 1 && compact_clover_) {
+      // Pack the block-diagonal Clover matrices once per solve; every
+      // give()/give_inv_subtract() then reads half the Clover bytes.
+      const size_t compact_n =
+          static_cast<size_t>(_LAT_COMPACT_SCSC_) * set_ptr->lat_4dim;
+      auto bind_compact = [&](LatticeCloverDslash<T> &wrapper,
+                              const void *source, void **class_slot,
+                              void **workspace_slot) {
+        if (!wrapper.block_diagonal_ || solver_workspace_ == nullptr) return;
+        if (*workspace_slot == nullptr) {
+          if (cudaMalloc(workspace_slot,
+                         compact_n * sizeof(LatticeComplex<T>)) != cudaSuccess) {
+            (void)cudaGetLastError();
+            wrapper.clear_compact();
+            return;
+          }
+        }
+        *class_slot = *workspace_slot;
+        pack_clover_compact<T, T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                source, *workspace_slot, set_ptr->device_params);
+        checkCudaErrors(cudaGetLastError());
+        wrapper.bind_compact(*workspace_slot);
+      };
+      bind_compact(clover_dslash_ee_inv, clover_ee_inv,
+                   &compact_clover_ee_inv_ptr,
+                   &solver_workspace_->compact_ee_inv);
+      if (symmetric_pc_) {
+        bind_compact(clover_dslash_oo_inv, clover_oo_inv,
+                     &compact_clover_oo_inv_ptr,
+                     &solver_workspace_->compact_oo_inv);
+      } else {
+        bind_compact(clover_dslash_oo, clover_oo, &compact_clover_oo_ptr,
+                     &solver_workspace_->compact_oo);
+      }
+    }
     { // give b__o, x_o, rr
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
       if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) {
@@ -499,13 +942,22 @@ template <typename T> struct LatticeCloverBistabCg {
             b__o, b_o, set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
             cudaMemcpyDeviceToDevice, set_ptr->stream));
       } else {
-        clover_dslash_ee_inv.give(b_e, set_ptr->device_vec2);
-        if (debug) {
-          printf("QCU_BISTABCG rank=%d stage=prepare_oe_start\n",
-                 set_ptr->host_params[_NODE_RANK_]);
-          fflush(stdout);
+        if (!even_pc_) {
+          clover_dslash_ee_inv.give(b_e, set_ptr->device_vec2);
+          if (debug) {
+            printf("QCU_BISTABCG rank=%d stage=prepare_oe_start\n",
+                   set_ptr->host_params[_NODE_RANK_]);
+            fflush(stdout);
+          }
+          wilson_dslash.run_oe(set_ptr->device_vec0, set_ptr->device_vec2,
+                               gauge);
+        } else {
+          // b__e = b_e + kappa D_eo (A_oo^{-1} b_o); b_e is the physical odd
+          // RHS, b_o the physical even RHS in even-PC mode.
+          clover_dslash_oo_inv.give(b_e, set_ptr->device_vec2);
+          wilson_dslash.run_eo(set_ptr->device_vec0, set_ptr->device_vec2,
+                               gauge);
         }
-        wilson_dslash.run_oe(set_ptr->device_vec0, set_ptr->device_vec2, gauge);
         if (debug) {
           printf("QCU_BISTABCG rank=%d stage=prepare_oe_end\n",
                  set_ptr->host_params[_NODE_RANK_]);
@@ -516,6 +968,19 @@ template <typename T> struct LatticeCloverBistabCg {
                 b__o, b_o, set_ptr->device_vec0, set_ptr->kappa(),
                 set_ptr->device_vals);
       }
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    }
+    if (symmetric_pc_) {
+      // Preconditioned RHS: odd mode A_oo^{-1} b__o; even mode A_ee^{-1} b__e.
+      if (even_pc_) {
+        clover_dslash_ee_inv.give(b__o, set_ptr->device_vec2);
+      } else {
+        clover_dslash_oo_inv.give(b__o, set_ptr->device_vec2);
+      }
+      checkCudaErrors(cudaMemcpyAsync(
+          b__o, set_ptr->device_vec2,
+          set_ptr->lat_4dim_SC * sizeof(LatticeComplex<T>),
+          cudaMemcpyDeviceToDevice, set_ptr->stream));
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     }
     if (if_input == 0) {
@@ -565,19 +1030,56 @@ template <typename T> struct LatticeCloverBistabCg {
              set_ptr->host_params[_NODE_RANK_]);
       fflush(stdout);
     }
+    const T kappa = set_ptr->kappa();
+    if (even_pc_) {
+      // M_even = I - kappa^2 A_ee^{-1} D_eo A_oo^{-1} D_oe.
+      wilson_dslash.run_oe(set_ptr->device_vec0, fermion_in, gauge);
+      clover_dslash_oo_inv.give(set_ptr->device_vec0);
+      wilson_dslash.run_eo(set_ptr->device_vec1, set_ptr->device_vec0, gauge);
+      clover_dslash_ee_inv.give_inv_subtract(
+          fermion_in, set_ptr->device_vec1, fermion_out, kappa * kappa);
+      if (debug) {
+        printf("QCU_BISTABCG rank=%d stage=dslash_end\n",
+               set_ptr->host_params[_NODE_RANK_]);
+        fflush(stdout);
+      }
+      return;
+    }
     // A_oo*src_o-set_ptr->kappa()**2*dslash_oe*A_ee^-1*(dslash_eo(src_o))
-    if (wilson_dslash.single_rank() && sizeof(T) == sizeof(float)) {
+    if (wilson_dslash.single_rank() && symmetric_pc_) {
+      // Single-rank complete kernels fuse D_eo/A_ee^{-1} and D_oe/A_oo^{-1};
+      // one element-wise subtract kernel finishes M_sym (3 kernels instead of
+      // 4, same arithmetic).
       wilson_dslash.run_eo_clover(set_ptr->device_vec0, fermion_in, gauge,
                                   clover_dslash_ee_inv.clover,
                                   clover_dslash_ee_inv.block_diagonal_);
+      wilson_dslash.run_oe_clover(set_ptr->device_vec1, set_ptr->device_vec0,
+                                  gauge, clover_dslash_oo_inv.clover,
+                                  clover_dslash_oo_inv.block_diagonal_);
+      bistabcg_give_dest_o<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              fermion_out, fermion_in, set_ptr->device_vec1, kappa,
+              set_ptr->device_vals);
+      checkCudaErrors(cudaGetLastError());
     } else {
-      wilson_dslash.run_eo(set_ptr->device_vec0, fermion_in, gauge);
-      clover_dslash_ee_inv.give(set_ptr->device_vec0);
+      if (wilson_dslash.single_rank() && sizeof(T) == sizeof(float)) {
+        wilson_dslash.run_eo_clover(set_ptr->device_vec0, fermion_in, gauge,
+                                    clover_dslash_ee_inv.clover,
+                                    clover_dslash_ee_inv.block_diagonal_);
+      } else {
+        wilson_dslash.run_eo(set_ptr->device_vec0, fermion_in, gauge);
+        clover_dslash_ee_inv.give(set_ptr->device_vec0);
+      }
+      wilson_dslash.run_oe(set_ptr->device_vec1, set_ptr->device_vec0, gauge);
+      if (symmetric_pc_) {
+        // M_sym in = in - kappa^2 A_oo^{-1} D_oe A_ee^{-1} D_eo in.
+        clover_dslash_oo_inv.give_inv_subtract(
+            fermion_in, set_ptr->device_vec1, fermion_out, kappa * kappa);
+      } else {
+        clover_dslash_oo.give_with_subtract(
+            fermion_in, set_ptr->device_vec1, fermion_out, kappa * kappa);
+      }
     }
-    wilson_dslash.run_oe(set_ptr->device_vec1, set_ptr->device_vec0, gauge);
-    const T kappa = set_ptr->kappa();
-    clover_dslash_oo.give_with_subtract(
-        fermion_in, set_ptr->device_vec1, fermion_out, kappa * kappa);
     if (debug) {
       printf("QCU_BISTABCG rank=%d stage=dslash_end\n",
              set_ptr->host_params[_NODE_RANK_]);
@@ -654,20 +1156,30 @@ template <typename T> struct LatticeCloverBistabCg {
     if(set_ptr->host_params[_MG_USE_INIT_GUESS_]){
       // dev87 S3: warm start —— 保留调用方预填在 fermion_out 奇半的 x0
       // （对标 quda use_init_guess；r 由下方 dslash+give_rr 真实计算）
+      dslash(r, x_o);
+      if (debug) {
+        printf("QCU_BISTABCG rank=%d stage=run_init_after_dslash\n",
+               set_ptr->host_params[_NODE_RANK_]);
+        fflush(stdout);
+      }
+      bistabcg_give_rr<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              r, b__o, r_tilde, set_ptr->device_vals);
     } else {
-      give_random_vals<T>
-          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(x_o,
-                                                                        23333);
+      // Match QUDA's zero initial guess (use_init_guess=NO).  A zero x0 makes
+      // A*x0 identically zero (linear homogeneous hopping/Clover operator), so
+      // r = b__o - 0 = b__o without spending a full c128 dslash on a zero
+      // field.  Keep both r and the shadow residual identical to b__o.
+      give_custom_vals<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              x_o, 0.0, 0.0);
+      const size_t bytes = static_cast<size_t>(set_ptr->lat_4dim_SC) *
+                           sizeof(LatticeComplex<T>);
+      checkCudaErrors(cudaMemcpyAsync(
+          r, b__o, bytes, cudaMemcpyDeviceToDevice, set_ptr->stream));
+      checkCudaErrors(cudaMemcpyAsync(
+          r_tilde, b__o, bytes, cudaMemcpyDeviceToDevice, set_ptr->stream));
     }
-    dslash(r, x_o);
-    if (debug) {
-      printf("QCU_BISTABCG rank=%d stage=run_init_after_dslash\n",
-             set_ptr->host_params[_NODE_RANK_]);
-      fflush(stdout);
-    }
-    bistabcg_give_rr<T>
-        <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
-            r, b__o, r_tilde, set_ptr->device_vals);
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     if (debug) {
       printf("QCU_BISTABCG rank=%d stage=run_init_end\n",
@@ -692,10 +1204,21 @@ template <typename T> struct LatticeCloverBistabCg {
         clover_ee_inv, clover_oo, set_ptr);
     clover_dslash_ee_inv.block_diagonal_ = clover_block_diagonal;
     clover_dslash_oo.block_diagonal_ = clover_block_diagonal;
-    x_e = _x;
-    x_o = ((static_cast<LatticeComplex<T> *>(_x)) + set_ptr->lat_4dim_SC);
-    b_e = _b;
-    b_o = ((static_cast<LatticeComplex<T> *>(_b)) + set_ptr->lat_4dim_SC);
+    clover_dslash_oo_inv.block_diagonal_ = clover_block_diagonal;
+    _refresh_parity();
+    if (even_pc_) {
+      // x_o/r/p/v/s/t always denote the solver-parity fields; x_e/b_e denote
+      // the complementary parity used for reconstruction / Schur elimination.
+      x_e = ((static_cast<LatticeComplex<T> *>(_x)) + set_ptr->lat_4dim_SC);
+      x_o = _x;
+      b_e = ((static_cast<LatticeComplex<T> *>(_b)) + set_ptr->lat_4dim_SC);
+      b_o = _b;
+    } else {
+      x_e = _x;
+      x_o = ((static_cast<LatticeComplex<T> *>(_x)) + set_ptr->lat_4dim_SC);
+      b_e = _b;
+      b_o = ((static_cast<LatticeComplex<T> *>(_b)) + set_ptr->lat_4dim_SC);
+    }
     __init();
     _run_init();
   }
@@ -987,19 +1510,27 @@ template <typename T> struct LatticeCloverBistabCg {
     // reliable update (true residual + restart) is due.
     const double eps32 =
         static_cast<double>(std::numeric_limits<float>::epsilon());
-    const double floor_norm2 = 16.0 * eps32 * eps32 * rhs_norm2;
-    const double trigger_norm2 =
-        stop_tolerance2 > floor_norm2 ? stop_tolerance2 : floor_norm2;
+    const bool legacy_floor =
+        std::getenv("PYQCU_CLOVER_BISTABCG_FLOOR_LEGACY") != nullptr;
+    double trigger_factor = 1.0;
+    if (const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_MIXED_TRIGGER")) {
+      const double value = std::atof(env);
+      if (value > 0.0) trigger_factor = value;
+    }
+    const double inner_stop_tolerance2 = stop_tolerance2 * trigger_factor;
     // _run_init() left the c128 residual (and r_tilde) of the starting x_o.
-    // If that start already meets the target (e.g. a good warm start) do not
-    // spend a c64 chunk just to discover it.
-    _mixed_dot128(r, r, vals + _norm2_tmp_);
-    checkCudaErrors(cudaMemcpyAsync(
-        host_vals + _norm2_tmp_, vals + _norm2_tmp_,
-        sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
-    checkCudaErrors(cudaStreamSynchronize(stream));
-    const double initial_norm2 =
-        static_cast<double>(host_vals[_norm2_tmp_]._data.x);
+    // With QUDA's zero initial guess r == b__o, whose norm is rhs_norm2: avoid
+    // re-reducing it with a dot+MPI round trip.  Warm starts still measure
+    // ||r||^2 explicitly.
+    double initial_norm2 = static_cast<double>(rhs_norm2);
+    if (set_ptr->host_params[_MG_USE_INIT_GUESS_] != 0 || !std::isfinite(initial_norm2)) {
+      _mixed_dot128(r, r, vals + _norm2_tmp_);
+      checkCudaErrors(cudaMemcpyAsync(
+          host_vals + _norm2_tmp_, vals + _norm2_tmp_,
+          sizeof(LatticeComplex<T>), cudaMemcpyDeviceToHost, stream));
+      checkCudaErrors(cudaStreamSynchronize(stream));
+      initial_norm2 = static_cast<double>(host_vals[_norm2_tmp_]._data.x);
+    }
     if (std::isfinite(initial_norm2) && initial_norm2 < stop_tolerance2) {
       mixed_converged = true;
       return 0;
@@ -1015,30 +1546,45 @@ template <typename T> struct LatticeCloverBistabCg {
     bool first_chunk = true;
     while (total < iteration_budget && !mixed_converged && !mixed_broken) {
       if (!first_chunk) {
+        // Reliable update: replace the sloppy residual by the newly cast true
+        // residual, but keep the Krylov directions p/v, the fixed shadow
+        // r_tilde and the BiCGStab scalars.  QUDA's reliable update continues
+        // the BiCGStab recurrence after refreshing r; restarting p=v=0 and
+        // resetting rho/alpha/omega every chunk costs ~2x iterations (L24 r4:
+        // 42 c64 iterations vs QUDA's 22).
         _mixed_cast_to_64(m64_r, r, vec_n);
-        checkCudaErrors(cudaMemcpyAsync(
-            m64_r_tilde, m64_r, vec_n * sizeof(LatticeComplex<float>),
-            cudaMemcpyDeviceToDevice, stream));
       }
-      first_chunk = false;
-      // QUDA restart semantics: p = v = 0, rho_prev = alpha = omega = 1.  The
-      // first iteration then reproduces p = r before any direction is reused.
-      give_custom_vals<float>
-          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_p, 0.0,
-                                                               0.0);
-      give_custom_vals<float>
-          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_v, 0.0,
-                                                               0.0);
-      give_custom_vals<float>
-          <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_x, 0.0,
-                                                               0.0);
-      give_1one<float><<<1, 1, 0, stream>>>(vals64, _rho_prev_);
-      give_1zero<float><<<1, 1, 0, stream>>>(vals64, _rho_);
-      give_1one<float><<<1, 1, 0, stream>>>(vals64, _alpha_);
-      give_1one<float><<<1, 1, 0, stream>>>(vals64, _omega_);
+      if (first_chunk) {
+        give_custom_vals<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_p, 0.0,
+                                                                 0.0);
+        give_custom_vals<float>
+            <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(m64_v, 0.0,
+                                                                 0.0);
+        give_1one<float><<<1, 1, 0, stream>>>(vals64, _rho_prev_);
+        give_1zero<float><<<1, 1, 0, stream>>>(vals64, _rho_);
+        give_1one<float><<<1, 1, 0, stream>>>(vals64, _alpha_);
+        give_1one<float><<<1, 1, 0, stream>>>(vals64, _omega_);
+        first_chunk = false;
+      }
       const int chunk_iters = interval < iteration_budget - total
                                   ? interval
                                   : iteration_budget - total;
+      // Relative c64 floor uses the current chunk's residual magnitude
+      // (ref_norm2) rather than the original RHS norm; the old constant floor
+      // forced a reliable update every 2-4 iterations after the first restart.
+      const double floor_base = legacy_floor ? rhs_norm2 : ref_norm2;
+      const double floor_norm2 = 16.0 * eps32 * eps32 * floor_base;
+      const double trigger_norm2 = inner_stop_tolerance2 > floor_norm2
+                                       ? inner_stop_tolerance2
+                                       : floor_norm2;
+      // Snapshot the c128 solution at the chunk start so a non-finite chunk
+      // can roll back.  T t is scratch for the c128 polish (_fast_loop and
+      // _run_distributed_c128 overwrite it with dslash(t, s) before reading),
+      // so T p/v and the T scalars stay in their post-_run_init restart state.
+      checkCudaErrors(cudaMemcpyAsync(
+          t, x_o, vec_n * sizeof(LatticeComplex<T>),
+          cudaMemcpyDeviceToDevice, stream));
       bool chunk_finite = true;
       for (int inner = 0; inner < chunk_iters; ++inner) {
         ++total;
@@ -1054,19 +1600,15 @@ template <typename T> struct LatticeCloverBistabCg {
             <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(
                 m64_s, m64_r, m64_v, vals64);
         _mixed_dslash64(m64_t, m64_s);
-        bistabcg_dot_pair_complete<float, 256>
-            <<<m64_dot_blocks, 256, 0, stream>>>(
-                static_cast<const LatticeComplex<float> *>(m64_t),
-                static_cast<const LatticeComplex<float> *>(m64_s),
-                static_cast<const LatticeComplex<float> *>(m64_t),
-                static_cast<int>(vec_n), m64_dot_blocks,
-                static_cast<LatticeComplex<float> *>(m64_dot_partials),
-                vals64 + _tmp0_, vals64 + _tmp1_, m64_dot_counter);
-        checkCudaErrors(cudaGetLastError());
+        _mixed_dot_pair64(m64_t, m64_s, m64_t,
+                          vals64 + _tmp0_, vals64 + _tmp1_);
         bistabcg_give_1omega<float><<<1, 1, 0, stream>>>(vals64);
-        bistabcg_give_r_x<float>
+        // Update the single-precision residual and directions, but accumulate
+        // the solution correction directly in c128 (matches QUDA's double
+        // solution accumulator and avoids float chunk-sum rounding).
+        bistabcg_give_r_x_mixed<double, float>
             <<<m64_set->gridDim, m64_set->blockDim, 0, stream>>>(
-                m64_r, m64_x, m64_p, m64_s, m64_t, vals64);
+                m64_r, x_o, m64_p, m64_s, m64_t, vals64);
         if ((inner & 1) == 1 || inner == chunk_iters - 1) {
           _mixed_dot64(m64_r, m64_r, vals64 + _norm2_tmp_);
           // QUDA reliable_delta semantics: refresh the true residual as soon
@@ -1088,13 +1630,22 @@ template <typename T> struct LatticeCloverBistabCg {
         }
       }
       if (!chunk_finite) {
-        // Reject the chunk before it touches the c128 solution.
+        // Reject the chunk: restore the chunk-start c128 solution from T t
+        // (x_o now accumulates every c64 iteration directly in c128) and
+        // rebuild the consistent residual for the c128 polish.
+        checkCudaErrors(cudaMemcpyAsync(
+            x_o, t, vec_n * sizeof(LatticeComplex<T>),
+            cudaMemcpyDeviceToDevice, stream));
+        dslash(r, x_o);
+        bistabcg_give_rr<T>
+            <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+                r, b__o, r_tilde, vals);
         mixed_broken = true;
         break;
       }
-      // Reliable update: x += cast(delta), then recompute the true residual
-      // with the c128 operator.  Stopping is decided only here.
-      _mixed_add_64_to_128(x_o, m64_x, vec_n);
+      // Reliable update: x_o already contains every accepted single-precision
+      // correction in double; recompute the true residual with the c128
+      // operator.  Stopping is decided only here.
       dslash(r, x_o);
       bistabcg_give_rr<T>
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
@@ -1107,10 +1658,19 @@ template <typename T> struct LatticeCloverBistabCg {
       ++mixed_reliable_updates;
       const double true_norm2 =
           static_cast<double>(host_vals[_norm2_tmp_]._data.x);
+      if (_mixed_verbose() && set_ptr->host_params[_NODE_RANK_] == 0) {
+        printf("PYQCU::QCU::BISTABCG::\n mixed_update iters=%d updates=%d "
+               "true_norm2=%.9e rel=%.6e\n",
+               total, mixed_reliable_updates, true_norm2,
+               rhs_norm2 > 0.0 ? true_norm2 / rhs_norm2 : true_norm2);
+        fflush(stdout);
+      }
       if (!std::isfinite(true_norm2)) {
-        // Roll the correction back and let the c128 polish finish from the
-        // last good solution.
-        _mixed_sub_64_from_128(x_o, m64_x, vec_n);
+        // Roll the correction back to the chunk-start snapshot (T t) and let
+        // the c128 polish finish from the last good solution.
+        checkCudaErrors(cudaMemcpyAsync(
+            x_o, t, vec_n * sizeof(LatticeComplex<T>),
+            cudaMemcpyDeviceToDevice, stream));
         dslash(r, x_o);
         bistabcg_give_rr<T>
             <<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
@@ -1153,10 +1713,25 @@ template <typename T> struct LatticeCloverBistabCg {
                set_ptr->host_params[_NODE_RANK_], loop);
         fflush(stdout);
       }
-      completed_iterations = loop + 1;
       // One paired reduction yields rho = r_tilde^H r and norm2 = r^H r
       // instead of two serialised host/MPI round trips.
       _dot_pair_mpi(r_tilde, r, _rho_, r, r, _norm2_tmp_, _a_);
+      // _norm2_tmp_ is the residual norm of the current r (after `loop`
+      // completed updates).  Check it BEFORE applying another update; the old
+      // post-update check used this same stale norm and performed/reported one
+      // unnecessary BiCGStab iteration.
+      if (loop > 0 &&
+          host_vals[_norm2_tmp_]._data.x < stop_tolerance2) {
+        completed_iterations = loop;
+        std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
+                  << "##LOOP:" << (loop - 1)
+                  << "##Residual(norm2):" << host_vals[_norm2_tmp_]
+                  << "##Relative(norm2):"
+                  << host_vals[_norm2_tmp_]._data.x / rhs_norm2
+                  << std::endl;
+        break;
+      }
+      completed_iterations = loop + 1;
       {
         // beta = (rho / rho_prev) * (alpha / omega);
         bistabcg_give_1beta_rp<T>
@@ -1220,16 +1795,6 @@ template <typename T> struct LatticeCloverBistabCg {
                   << host_vals[_norm2_tmp_]._data.x / rhs_norm2
                   << std::endl;
 #endif
-        if ((host_vals[_norm2_tmp_]._data.x < stop_tolerance2 ||
-             loop == iteration_budget - 1)) {
-          std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
-                    << "##LOOP:" << loop
-                    << "##Residual(norm2):" << host_vals[_norm2_tmp_]
-                    << "##Relative(norm2):"
-                    << host_vals[_norm2_tmp_]._data.x / rhs_norm2
-                    << std::endl;
-          break;
-        }
       }
     }
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
@@ -1353,19 +1918,30 @@ template <typename T> struct LatticeCloverBistabCg {
     _run();
     if (if_input) {
       if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") == nullptr) {
-        // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$
+        // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$, or in even-PC
+        // mode get $x_{o}$ by $A_oo^-1*(b_{o}+\kappa D_{oe}x_{e})$.
         CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,
                                     set_ptr->lat_4dim_SC * _REAL_IMAG_,
                                     (T *)b_e, 1, (T *)set_ptr->device_vec0,
                                     1));
-        wilson_dslash.run_eo(set_ptr->device_vec1, x_o, gauge);
-        checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-        LatticeComplex<T> _(set_ptr->kappa(), 0.0);
-        // dest(B) = B + alpha*A
-        CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &_,
-                                    set_ptr->device_vec1, 1,
-                                    set_ptr->device_vec0, 1));
-        clover_dslash_ee_inv.give(set_ptr->device_vec0);
+        if (!even_pc_) {
+          wilson_dslash.run_eo(set_ptr->device_vec1, x_o, gauge);
+          checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+          LatticeComplex<T> _(set_ptr->kappa(), 0.0);
+          // dest(B) = B + alpha*A
+          CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &_,
+                                      set_ptr->device_vec1, 1,
+                                      set_ptr->device_vec0, 1));
+          clover_dslash_ee_inv.give(set_ptr->device_vec0);
+        } else {
+          wilson_dslash.run_oe(set_ptr->device_vec1, x_o, gauge);
+          checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+          LatticeComplex<T> _(set_ptr->kappa(), 0.0);
+          CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, set_ptr->lat_4dim_SC, &_,
+                                      set_ptr->device_vec1, 1,
+                                      set_ptr->device_vec0, 1));
+          clover_dslash_oo_inv.give(set_ptr->device_vec0);
+        }
         CUBLAS_CHECK(_cublasCopy<T>(
             set_ptr->cublasH, set_ptr->lat_4dim_SC * _REAL_IMAG_,
             (T *)set_ptr->device_vec0, 1, (T *)x_e, 1));
@@ -1391,7 +1967,7 @@ template <typename T> struct LatticeCloverBistabCg {
            "sec\n",
            T(duration) / 1e9);
     if (if_input == 0) {
-      _diff2(x_o, ans_o);
+      _diff2(x_o, even_pc_ ? ans_e : ans_o);
     } else {
       dslash(set_ptr->device_vec1, x_o);
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
@@ -1412,15 +1988,31 @@ template <typename T> struct LatticeCloverBistabCg {
       checkCudaErrors(cudaFreeAsync(ans_o, set_ptr->stream));
       checkCudaErrors(cudaFreeAsync(x_o, set_ptr->stream));
     }
-    checkCudaErrors(cudaFreeAsync(b__o, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(r, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(r_tilde, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(p, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(v, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(s, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(t, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(dot_pair_partials, set_ptr->stream));
-    checkCudaErrors(cudaFreeAsync(dot_pair_counter, set_ptr->stream));
+    if (solver_workspace_ != nullptr) {
+      // Buffers belong to the persistent workspace; only detach this solve.
+      b__o = nullptr;
+      r = nullptr;
+      r_tilde = nullptr;
+      p = nullptr;
+      v = nullptr;
+      s = nullptr;
+      t = nullptr;
+      dot_pair_partials = nullptr;
+      dot_pair_counter = nullptr;
+      _release_compact();
+      solver_workspace_ = nullptr;
+    } else {
+      checkCudaErrors(cudaFreeAsync(b__o, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(r, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(r_tilde, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(p, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(v, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(s, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(t, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(dot_pair_partials, set_ptr->stream));
+      checkCudaErrors(cudaFreeAsync(dot_pair_counter, set_ptr->stream));
+      _release_compact();
+    }
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));

@@ -3313,10 +3313,10 @@ template <typename T> class StrictCoarseHierarchy {
 
   void run(void *full_out, const void *full_rhs) {
     cublasPointerMode_t saved_pointer_mode = CUBLAS_POINTER_MODE_HOST;
-    if (cublasGetPointerMode(set_->cublasH, &saved_pointer_mode) !=
+    if (qcu_cublas_get_pointer_mode(set_->cublasH, &saved_pointer_mode) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot query cublas pointer mode");
-    if (cublasSetPointerMode(set_->cublasH, CUBLAS_POINTER_MODE_HOST) !=
+    if (qcu_cublas_set_pointer_mode(set_->cublasH, CUBLAS_POINTER_MODE_HOST) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot select host cublas pointer mode");
     try {
@@ -3325,10 +3325,10 @@ template <typename T> class StrictCoarseHierarchy {
       strict_check_cuda(cudaStreamSynchronize(set_->stream),
                         "strict recursive V-cycle sync");
     } catch (...) {
-      (void)cublasSetPointerMode(set_->cublasH, saved_pointer_mode);
+      (void)qcu_cublas_set_pointer_mode(set_->cublasH, saved_pointer_mode);
       throw;
     }
-    if (cublasSetPointerMode(set_->cublasH, saved_pointer_mode) !=
+    if (qcu_cublas_set_pointer_mode(set_->cublasH, saved_pointer_mode) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot restore cublas pointer mode");
   }
@@ -3354,10 +3354,10 @@ template <typename T> class StrictCoarseHierarchy {
                      set_->stream);
 
     cublasPointerMode_t saved_pointer_mode = CUBLAS_POINTER_MODE_HOST;
-    if (cublasGetPointerMode(set_->cublasH, &saved_pointer_mode) !=
+    if (qcu_cublas_get_pointer_mode(set_->cublasH, &saved_pointer_mode) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot query strict FGMRES pointer mode");
-    if (cublasSetPointerMode(set_->cublasH, CUBLAS_POINTER_MODE_HOST) !=
+    if (qcu_cublas_set_pointer_mode(set_->cublasH, CUBLAS_POINTER_MODE_HOST) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot select strict FGMRES host scalars");
 
@@ -3382,10 +3382,10 @@ template <typename T> class StrictCoarseHierarchy {
       strict_check_cuda(cudaStreamSynchronize(set_->stream),
                         "strict FGMRES output sync");
     } catch (...) {
-      (void)cublasSetPointerMode(set_->cublasH, saved_pointer_mode);
+      (void)qcu_cublas_set_pointer_mode(set_->cublasH, saved_pointer_mode);
       throw;
     }
-    if (cublasSetPointerMode(set_->cublasH, saved_pointer_mode) !=
+    if (qcu_cublas_set_pointer_mode(set_->cublasH, saved_pointer_mode) !=
         CUBLAS_STATUS_SUCCESS)
       throw std::runtime_error("cannot restore strict FGMRES pointer mode");
     return outer_.bytes;

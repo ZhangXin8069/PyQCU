@@ -9,8 +9,25 @@ template <typename T> struct LatticeCloverDslash {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
   void *clover;
+  // Optional Hermitian-compressed block-diagonal copy of `clover` (36 complex
+  // per site, 6x6 blocks).  When set, the give()/give_with_subtract()/
+  // give_inv_subtract() kernels read this compact buffer instead of `clover`.
+  void *compact_clover = nullptr;
+  bool compact_active_ = false;
+  void bind_compact(void *packed) {
+    compact_clover = packed;
+    compact_active_ = packed != nullptr;
+  }
+  void clear_compact() {
+    compact_clover = nullptr;
+    compact_active_ = false;
+  }
   bool if_input;
   bool block_diagonal_ = false;
+  // Main-stream-only consumers (BiCGStab/MG loops) can skip the two
+  // m-rank stream drains in give()/give_with_subtract(): same-stream ordering
+  // guarantees visibility of the producer/consumer kernels.
+  bool skip_stream_sync_ = false;
   void give(LatticeSet<T> *_set_ptr) { set_ptr = _set_ptr; }
   void init() {
     if_input = false;
@@ -654,8 +671,13 @@ template <typename T> struct LatticeCloverDslash {
         set_ptr->host_params[_GRID_Y_] == 1 &&
         set_ptr->host_params[_GRID_Z_] == 1 &&
         set_ptr->host_params[_GRID_T_] == 1;
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    if (block_diagonal_) {
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (block_diagonal_ && compact_active_) {
+      give_clover_compact_block<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              compact_clover, fermion_out, set_ptr->device_params);
+    } else if (block_diagonal_) {
       give_clover_block<T>
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               clover, fermion_out, set_ptr->device_params);
@@ -664,7 +686,8 @@ template <typename T> struct LatticeCloverDslash {
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               clover, fermion_out, set_ptr->device_params);
     }
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     err = cudaGetLastError();
     checkCudaErrors(err);
   }
@@ -674,8 +697,13 @@ template <typename T> struct LatticeCloverDslash {
         set_ptr->host_params[_GRID_Y_] == 1 &&
         set_ptr->host_params[_GRID_Z_] == 1 &&
         set_ptr->host_params[_GRID_T_] == 1;
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    if (block_diagonal_) {
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (block_diagonal_ && compact_active_) {
+      give_clover_to_compact_block<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              compact_clover, fermion_in, fermion_out, set_ptr->device_params);
+    } else if (block_diagonal_) {
       give_clover_to_block<T>
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               clover, fermion_in, fermion_out, set_ptr->device_params);
@@ -684,7 +712,8 @@ template <typename T> struct LatticeCloverDslash {
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               clover, fermion_in, fermion_out, set_ptr->device_params);
     }
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     err = cudaGetLastError();
     checkCudaErrors(err);
   }
@@ -695,8 +724,14 @@ template <typename T> struct LatticeCloverDslash {
         set_ptr->host_params[_GRID_Y_] == 1 &&
         set_ptr->host_params[_GRID_Z_] == 1 &&
         set_ptr->host_params[_GRID_T_] == 1;
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
-    if (block_diagonal_) {
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (block_diagonal_ && compact_active_) {
+      give_clover_with_subtract_compact<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              compact_clover, fermion_in, subtract, fermion_out, subtract_scale,
+              set_ptr->device_params);
+    } else if (block_diagonal_) {
       give_clover_subtract_block<T>
           <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
               clover, fermion_in, subtract, fermion_out, subtract_scale,
@@ -707,7 +742,40 @@ template <typename T> struct LatticeCloverDslash {
               clover, fermion_in, subtract, fermion_out, subtract_scale,
               set_ptr->device_params);
     }
-    if (!single_rank) checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    err = cudaGetLastError();
+    checkCudaErrors(err);
+  }
+  // Symmetric preconditioning form: out = in - scale * (clover * subtract).
+  // (clover is A_oo^-1 when called on clover_dslash_oo_inv.)
+  void give_inv_subtract(const void *fermion_in, const void *subtract,
+                         void *fermion_out, T scale) {
+    const bool single_rank =
+        set_ptr->host_params[_GRID_X_] == 1 &&
+        set_ptr->host_params[_GRID_Y_] == 1 &&
+        set_ptr->host_params[_GRID_Z_] == 1 &&
+        set_ptr->host_params[_GRID_T_] == 1;
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
+    if (block_diagonal_ && compact_active_) {
+      give_clover_compact_subtract<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              compact_clover, fermion_in, subtract, fermion_out, scale,
+              set_ptr->device_params);
+    } else if (block_diagonal_) {
+      give_clover_inv_subtract_block<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              clover, fermion_in, subtract, fermion_out, scale,
+              set_ptr->device_params);
+    } else {
+      give_clover_inv_subtract<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+              clover, fermion_in, subtract, fermion_out, scale,
+              set_ptr->device_params);
+    }
+    if (!single_rank && !skip_stream_sync_)
+      checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     err = cudaGetLastError();
     checkCudaErrors(err);
   }

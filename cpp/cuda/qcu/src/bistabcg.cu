@@ -181,6 +181,39 @@ __global__ void bistabcg_give_r_x(void *device_r, void *device_x_o,
     x_o[i] = x_o[i] + p[i] * alpha + s[i] * omega;
   }
 }
+template <typename T, typename ScalarT>
+__global__ void bistabcg_give_r_x_mixed(
+    void *device_r, void *device_x_o, void *device_p, void *device_s,
+    void *device_tt, void *device_vals) {
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  LatticeComplex<ScalarT> *r =
+      static_cast<LatticeComplex<ScalarT> *>(device_r) + idx;
+  LatticeComplex<T> *x_o =
+      static_cast<LatticeComplex<T> *>(device_x_o) + idx;
+  LatticeComplex<ScalarT> *p =
+      static_cast<LatticeComplex<ScalarT> *>(device_p) + idx;
+  LatticeComplex<ScalarT> *s =
+      static_cast<LatticeComplex<ScalarT> *>(device_s) + idx;
+  LatticeComplex<ScalarT> *t =
+      static_cast<LatticeComplex<ScalarT> *>(device_tt) + idx;
+  LatticeComplex<ScalarT> *vals =
+      static_cast<LatticeComplex<ScalarT> *>(device_vals);
+  const LatticeComplex<ScalarT> alpha_s = vals[_alpha_];
+  const LatticeComplex<ScalarT> omega_s = vals[_omega_];
+  const LatticeComplex<T> alpha(static_cast<T>(alpha_s._data.x),
+                                static_cast<T>(alpha_s._data.y));
+  const LatticeComplex<T> omega(static_cast<T>(omega_s._data.x),
+                                static_cast<T>(omega_s._data.y));
+  int _ = int(vals[_lat_4dim_]._data.x);
+  for (int i = 0; i < _LAT_SC_ * _; i += _) {
+    r[i] = s[i] - t[i] * omega_s;
+    const LatticeComplex<T> p_t(static_cast<T>(p[i]._data.x),
+                                static_cast<T>(p[i]._data.y));
+    const LatticeComplex<T> s_t(static_cast<T>(s[i]._data.x),
+                                static_cast<T>(s[i]._data.y));
+    x_o[i] = x_o[i] + p_t * alpha + s_t * omega;
+  }
+}
 template <typename T>
 __global__ void bistabcg_give_r(void *device_r, void *device_s, void *device_tt,
                                 void *device_vals) {
@@ -410,6 +443,9 @@ template __global__ void bistabcg_give_x_o<double>(void *device_x_o,
                                                    void *device_s,
                                                    void *device_vals);
 template __global__ void bistabcg_give_r_x<double>(
+    void *device_r, void *device_x_o, void *device_p, void *device_s,
+    void *device_tt, void *device_vals);
+template __global__ void bistabcg_give_r_x_mixed<double, float>(
     void *device_r, void *device_x_o, void *device_p, void *device_s,
     void *device_tt, void *device_vals);
 template __global__ void bistabcg_give_r<double>(void *device_r, void *device_s,

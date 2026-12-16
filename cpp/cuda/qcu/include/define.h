@@ -9,8 +9,9 @@ namespace qcu {
 // TODO: make this configurable via CMake or runtime parameter
 // #define _BLOCK_SIZE_ 8 // for test small lattice
 // #define _BLOCK_SIZE_ 16 // for test small lattice
-#define _BLOCK_SIZE_ 128 // NVIDIA production default
-// #define _BLOCK_SIZE_ 256 // better for dcu
+// DCU/ROCm production build: 256 threads per block (see comment above).
+#define _BLOCK_SIZE_ 256
+// #define _BLOCK_SIZE_ 128 // NVIDIA production default
 #define _MAIN_RANK_ 0
 #define _a_ 0
 #define _b_ 1
@@ -310,6 +311,10 @@ namespace qcu {
 #define _LAT_HALF_SC_ 6
 #define _LAT_SC_ 12
 #define _LAT_SCSC_ 144
+// Hermitian-compressed block-diagonal Clover storage: two 6x6 blocks per
+// site, each packed as 3 complex diagonal pairs (6 reals) + 15 upper-triangle
+// complex entries = 18 complex; 36 complex per site (vs 144 full / 72 block).
+#define _LAT_COMPACT_SCSC_ 36
 #define _LAT_D_ 4
 #define _LAT_CD_ 12
 #define _LAT_CCD_ 36

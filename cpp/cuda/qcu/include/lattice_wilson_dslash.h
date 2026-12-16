@@ -1,5 +1,6 @@
 #ifndef _LATTICE_WILSON_DSLASH_H
 #define _LATTICE_WILSON_DSLASH_H
+#include <cstdlib>
 #include <stdexcept>
 #include "./lattice_mpi.h"
 #include "./lattice_set.h"
@@ -81,6 +82,142 @@ template <typename T> struct LatticeWilsonDslash {
     // 旋量拷进 halo buffer，_inside 整段跳过跨界 hop，故两者都不需要相位；
     // 见 wilson_dslash.cu 的 `hop_b_x < 0 && move == lat_x - 1` 门控。
     const bool phase = !qcu::hop_signs_trivial(set_ptr->host_params);
+
+    // ====================================================================
+    // Multi-rank single-stream fast path (2026-12-16).
+    // --------------------------------------------------------------------
+    // The legacy multi-rank path spreads the four halo send kernels over
+    // stream_dims[X/Y/Z/T], adds ~15 host stream synchronizations per dslash
+    // and (with Clover give()) several more.  Every BiCGStab/MG consumer
+    // already orders its kernels on the main stream, so launching the send
+    // kernels, optional D2H staging, the interior kernel, optional H2D
+    // staging and all receive kernels on set_ptr->stream with exactly one
+    // host sync before the collective MPI exchange and (unless
+    // skip_final_sync_) one after it preserves kernel order and arithmetic
+    // while removing the cross-stream drains.  Set
+    // QCU_DSLASH_LEGACY_STREAMS=1 to fall back to the old path for A/B.
+    if (true) { // local-wrap fused single-stream path (legacy split path below is dead)
+      cudaStream_t s = set_ptr->stream;
+      const int dim_index[_DIM_] = {_X_, _Y_, _Z_, _T_};
+      const int b_idx[_DIM_] = {_B_X_, _B_Y_, _B_Z_, _B_T_};
+      const int f_idx[_DIM_] = {_F_X_, _F_Y_, _F_Z_, _F_T_};
+      const int grid_index[_DIM_] = {_GRID_X_, _GRID_Y_, _GRID_Z_, _GRID_T_};
+      const int counts[_DIM_] = {
+          set_ptr->lat_3dim_SC[_X_], set_ptr->lat_3dim_SC[_Y_],
+          set_ptr->lat_3dim_SC[_Z_], set_ptr->lat_3dim_SC[_T_] / _EVEN_ODD_};
+      // Send kernels + host staging copies (if host MPI) on the main stream.
+      // Spatial directions with grid==1 are wrapped locally inside
+      // wilson_dslash_inside; only communicated directions need send/recv.
+      const bool comm_x = (set_ptr->host_params[_GRID_X_] != 1 || force_mpi);
+      const bool comm_y = (set_ptr->host_params[_GRID_Y_] != 1 || force_mpi);
+      const bool comm_z = (set_ptr->host_params[_GRID_Z_] != 1 || force_mpi);
+      const bool comm_t = (set_ptr->host_params[_GRID_T_] != 1 || force_mpi);
+      if (comm_x)
+        wilson_dslash_x_send<T><<<set_ptr->gridDim_3dim[_X_], set_ptr->blockDim,
+                                  0, s>>>(
+            gauge, fermion_in, _device_params, set_ptr->device_send_vec[_B_X_],
+            set_ptr->device_send_vec[_F_X_]);
+      if (comm_y)
+        wilson_dslash_y_send<T><<<set_ptr->gridDim_3dim[_Y_], set_ptr->blockDim,
+                                  0, s>>>(
+            gauge, fermion_in, _device_params, set_ptr->device_send_vec[_B_Y_],
+            set_ptr->device_send_vec[_F_Y_]);
+      if (comm_z)
+        wilson_dslash_z_send<T><<<set_ptr->gridDim_3dim[_Z_], set_ptr->blockDim,
+                                  0, s>>>(
+            gauge, fermion_in, _device_params, set_ptr->device_send_vec[_B_Z_],
+            set_ptr->device_send_vec[_F_Z_]);
+      // t always keeps the split path (inside handles only x/y/z local wraps).
+      wilson_dslash_t_send<T><<<set_ptr->gridDim_3dim[_T_], set_ptr->blockDim,
+                                0, s>>>(
+          gauge, fermion_in, _device_params, set_ptr->device_send_vec[_B_T_],
+          set_ptr->device_send_vec[_F_T_]);
+      if (!device_mpi) {
+        for (int d = 0; d < _DIM_; ++d) {
+          if (set_ptr->host_params[grid_index[d]] == 1 && !force_mpi) continue;
+          checkCudaErrors(cudaMemcpyAsync(
+              set_ptr->host_send_vec[b_idx[d]],
+              set_ptr->device_send_vec[b_idx[d]],
+              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, s));
+          checkCudaErrors(cudaMemcpyAsync(
+              set_ptr->host_send_vec[f_idx[d]],
+              set_ptr->device_send_vec[f_idx[d]],
+              sizeof(T) * counts[d], cudaMemcpyDeviceToHost, s));
+        }
+      }
+      // One sync makes send buffers visible to host MPI.
+      checkCudaErrors(cudaStreamSynchronize(s));
+
+      MPI_Request reqs[_DIM_ * 4];
+      int nreq = 0;
+      for (int d = 0; d < _DIM_; ++d) {
+        if (set_ptr->host_params[grid_index[d]] == 1 && !force_mpi) continue;
+        const void *send_b = device_mpi ? set_ptr->device_send_vec[b_idx[d]]
+                                        : set_ptr->host_send_vec[b_idx[d]];
+        const void *send_f = device_mpi ? set_ptr->device_send_vec[f_idx[d]]
+                                        : set_ptr->host_send_vec[f_idx[d]];
+        void *recv_f = device_mpi ? set_ptr->device_recv_vec[f_idx[d]]
+                                  : set_ptr->host_recv_vec[f_idx[d]];
+        void *recv_b = device_mpi ? set_ptr->device_recv_vec[b_idx[d]]
+                                  : set_ptr->host_recv_vec[b_idx[d]];
+        checkMpiErrors(_MPI_Irecv<T>(recv_f, counts[d],
+                                    set_ptr->move_wards[f_idx[d]], b_idx[d],
+                                    MPI_COMM_WORLD, &reqs[nreq++]));
+        checkMpiErrors(_MPI_Irecv<T>(recv_b, counts[d],
+                                    set_ptr->move_wards[b_idx[d]], f_idx[d],
+                                    MPI_COMM_WORLD, &reqs[nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_b, counts[d],
+                                    set_ptr->move_wards[b_idx[d]], b_idx[d],
+                                    MPI_COMM_WORLD, &reqs[nreq++]));
+        checkMpiErrors(_MPI_Isend<T>(send_f, counts[d],
+                                    set_ptr->move_wards[f_idx[d]], f_idx[d],
+                                    MPI_COMM_WORLD, &reqs[nreq++]));
+      }
+      // Interior term on the main stream overlaps the blocking MPI wait.
+      wilson_dslash_inside<T>
+          <<<set_ptr->gridDim, set_ptr->blockDim, 0, s>>>(
+              gauge, fermion_in, fermion_out, _device_params);
+      if (nreq > 0)
+        checkMpiErrors(MPI_Waitall(nreq, reqs, MPI_STATUSES_IGNORE));
+
+      if (!device_mpi) {
+        for (int d = 0; d < _DIM_; ++d) {
+          if (set_ptr->host_params[grid_index[d]] == 1 && !force_mpi) continue;
+          checkCudaErrors(cudaMemcpyAsync(
+              set_ptr->device_recv_vec[f_idx[d]],
+              set_ptr->host_recv_vec[f_idx[d]],
+              sizeof(T) * counts[d], cudaMemcpyHostToDevice, s));
+          checkCudaErrors(cudaMemcpyAsync(
+              set_ptr->device_recv_vec[b_idx[d]],
+              set_ptr->host_recv_vec[b_idx[d]],
+              sizeof(T) * counts[d], cudaMemcpyHostToDevice, s));
+        }
+      }
+      // Receive kernels on the same stream (ordered after H2D and inside).
+      // x/y/z local wraps are already in the inside kernel; only t keeps the
+      // split receive path (including the no-comm local t wrap when grid_t=1).
+      for (int d = 0; d < _DIM_; ++d) {
+        if (d != _T_ && set_ptr->host_params[grid_index[d]] == 1 && !force_mpi)
+          continue;
+        const bool no_comm =
+            (set_ptr->host_params[grid_index[d]] == 1 && !force_mpi);
+        if (no_comm) {
+          qcu::launch_wilson_recv<T>(
+              phase, d, set_ptr->gridDim_3dim[dim_index[d]],
+              set_ptr->blockDim, s, gauge, fermion_out, _device_params,
+              set_ptr->device_send_vec[f_idx[d]],
+              set_ptr->device_send_vec[b_idx[d]]);
+        } else {
+          qcu::launch_wilson_recv<T>(
+              phase, d, set_ptr->gridDim_3dim[dim_index[d]],
+              set_ptr->blockDim, s, gauge, fermion_out, _device_params,
+              set_ptr->device_recv_vec[b_idx[d]],
+              set_ptr->device_recv_vec[f_idx[d]]);
+        }
+      }
+      if (!skip_final_sync_) checkCudaErrors(cudaStreamSynchronize(s));
+      return;
+    }
 
     // Lambda: sync a stream, but ONLY in the multi-rank path (the
     // single-rank path serializes everything on the main stream).

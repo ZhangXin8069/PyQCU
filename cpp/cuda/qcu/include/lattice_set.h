@@ -381,10 +381,14 @@ template <typename T> struct LatticeSet {
           } // !!!!!!
         }
         { // give basic cuda setup
-          CUBLAS_CHECK(cublasCreate(&cublasH));
           checkCudaErrors(
               cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-          CUBLAS_CHECK(cublasSetStream(cublasH, stream));
+          if (qcu_cublas_bypass_enabled()) {
+            cublasH = qcu_cublas_create_bypass(stream);
+          } else {
+            CUBLAS_CHECK(cublasCreate(&cublasH));
+            CUBLAS_CHECK(cublasSetStream(cublasH, stream));
+          }
         }
         { // give device params
           checkCudaErrors(cudaMallocAsync(&device_params,
@@ -500,10 +504,14 @@ template <typename T> struct LatticeSet {
           _SET_PLAN1_) // just for bistabcg and cg and the whole dslash for them
       {
         for (int i = 0; i < _DIM_; i++) { // give cuda setup
-          CUBLAS_CHECK(cublasCreate(&cublasHs[i]));
           checkCudaErrors(
               cudaStreamCreateWithFlags(&streams[i], cudaStreamNonBlocking));
-          CUBLAS_CHECK(cublasSetStream(cublasHs[i], streams[i]));
+          if (qcu_cublas_bypass_enabled()) {
+            cublasHs[i] = qcu_cublas_create_bypass(streams[i]);
+          } else {
+            CUBLAS_CHECK(cublasCreate(&cublasHs[i]));
+            CUBLAS_CHECK(cublasSetStream(cublasHs[i], streams[i]));
+          }
         }
         {
           checkCudaErrors(cudaStreamSynchronize(stream));
@@ -665,7 +673,10 @@ template <typename T> struct LatticeSet {
       {
         for (int i = 0; i < _DIM_; i++) {
           checkCudaErrors(cudaStreamSynchronize(streams[i]));
-          CUBLAS_CHECK(cublasDestroy(cublasHs[i]));
+          if (qcu_cublas_bypass_enabled())
+            qcu_cublas_destroy_bypass(cublasHs[i]);
+          else
+            CUBLAS_CHECK(cublasDestroy(cublasHs[i]));
           checkCudaErrors(cudaStreamDestroy(streams[i]));
         }
         {
@@ -725,7 +736,10 @@ template <typename T> struct LatticeSet {
         }
       }
       // end end
-      CUBLAS_CHECK(cublasDestroy(cublasH));
+      if (qcu_cublas_bypass_enabled())
+        qcu_cublas_destroy_bypass(cublasH);
+      else
+        CUBLAS_CHECK(cublasDestroy(cublasH));
       checkCudaErrors(cudaStreamSynchronize(stream));
       checkCudaErrors(cudaStreamDestroy(stream));
       printf("lattice set whole time:%.9lf "

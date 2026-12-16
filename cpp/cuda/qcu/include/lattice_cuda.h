@@ -1,7 +1,61 @@
 #ifndef _LATTICE_CUDA_H
 #define _LATTICE_CUDA_H
 #include "./include.h"
+#include <cstddef>
+#include <cstdlib>
 namespace qcu {
+// Native bypass for rocBLAS/cuBLAS handles (default on; PYQCU_NATIVE_CUBLAS=1
+// opts back into cuBLAS).  The first cublasCreate in each worker costs ~3.1 s
+// on AC9R (rocBLAS init); these helpers replace the handle with a small
+// stream/scratch holder used by the native kernels in lattice_cuda.cu.
+struct QcuBypassCublasHandle {
+  cudaStream_t stream;
+  int pointer_mode;
+  void *partials;
+  void *scalar;
+  unsigned int *counter;
+};
+inline bool qcu_cublas_bypass_enabled() {
+  static const bool enabled = std::getenv("PYQCU_NATIVE_CUBLAS") == nullptr;
+  return enabled;
+}
+inline cublasHandle_t qcu_cublas_create_bypass(cudaStream_t stream) {
+  QcuBypassCublasHandle *h = new QcuBypassCublasHandle();
+  h->stream = stream;
+  h->pointer_mode = static_cast<int>(CUBLAS_POINTER_MODE_DEVICE);
+  const size_t partial_bytes = 1024 * sizeof(double) * 2;
+  const size_t total_bytes = partial_bytes + 32;
+  cudaMalloc(&h->partials, total_bytes);
+  h->scalar =
+      static_cast<unsigned char *>(h->partials) + partial_bytes;
+  h->counter = reinterpret_cast<unsigned int *>(
+      static_cast<unsigned char *>(h->partials) + partial_bytes + 16);
+  cudaMemset(h->counter, 0, sizeof(unsigned int));
+  return reinterpret_cast<cublasHandle_t>(h);
+}
+inline void qcu_cublas_destroy_bypass(cublasHandle_t handle) {
+  if (handle == nullptr) return;
+  QcuBypassCublasHandle *h =
+      reinterpret_cast<QcuBypassCublasHandle *>(handle);
+  if (h->partials != nullptr) cudaFree(h->partials);
+  delete h;
+}
+inline cublasStatus_t qcu_cublas_get_pointer_mode(
+    cublasHandle_t handle, cublasPointerMode_t *mode) {
+  if (!qcu_cublas_bypass_enabled())
+    return cublasGetPointerMode(handle, mode);
+  *mode = static_cast<cublasPointerMode_t>(
+      reinterpret_cast<QcuBypassCublasHandle *>(handle)->pointer_mode);
+  return CUBLAS_STATUS_SUCCESS;
+}
+inline cublasStatus_t qcu_cublas_set_pointer_mode(
+    cublasHandle_t handle, cublasPointerMode_t mode) {
+  if (!qcu_cublas_bypass_enabled())
+    return cublasSetPointerMode(handle, mode);
+  reinterpret_cast<QcuBypassCublasHandle *>(handle)->pointer_mode =
+      static_cast<int>(mode);
+  return CUBLAS_STATUS_SUCCESS;
+}
 template <typename T>
 void device_save(void *d_array, const int size, const std::string &filename);
 template <typename T>
