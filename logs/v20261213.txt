@@ -326,6 +326,10 @@
 > `3ddd4b16`，§53）：4-rank 逐位单测通过；L32 lonv_exchange
 > **0.641→0.566 s（−12%）**、total 18.675→18.594 s，PASS 126 it /
 > 5.952e-10；`PYQCU_LONV_PERMUTE_UNPACK=0` 回退。
+> **2026-12-16 12:3x 正结果：spatial_direct lonv 跳过无用块元数据**
+> （提交 `49a709e9`，§55）：4-rank 逐位单测通过；L32 lonv_exchange
+> **0.572→0.537 s（−6%）**、PASS 126 it / 5.967e-10 / solve 8.840 s /
+> total 18.558 s。
 > **2026-12-16 10:0x 正结果：lonv 本地层连续 run 合并拷贝**
 > （提交 `7792e616`，§49）：4-rank 逐位单测通过，L32 lonv_exchange
 > **0.6685→0.5425 s（−19%）**、PASS 129 it / 5.647e-10 / total

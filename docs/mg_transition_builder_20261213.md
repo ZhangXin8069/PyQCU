@@ -189,6 +189,12 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 正结果（spatial_direct lonv 跳过无用块元数据，`logs/v202612152206.txt` §55）**：
+  `_exchange_lonv_patch` 将 `spatial_direct` 判定提前，仅在 fallback 路径
+  构造 `patch_blocks`/`send_blocks`/`recv_blocks`（原 fast path 浪费
+  8192 元组及排序）；4-rank 逐位单测通过，L32 lonv_exchange
+  **0.572→0.537 s（−6%）**、PASS 126 it / 5.967e-10 / solve 8.840 s、
+  total 18.558 s；提交 `49a709e9`。
 - **2026-12-16 正结果（lonv 远端层单次 permuted 拷贝，`logs/v202612152206.txt` §53）**：
   `_exchange_lonv_patch` 对 t-only 几何按 patch_t 重排 `recv_displs`（非单调，
   OpenMPI 实测可用），用一次 `torch_patch[..., first:stop:step, :].copy_`

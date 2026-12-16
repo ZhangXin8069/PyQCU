@@ -1003,3 +1003,17 @@
   total 18.606 s；pack PASS 126 it / 5.907e-10 / solve 8.839 s，
   lonv_ex 0.5724 s、total 18.652 s —— **完全中性**（pack 拷贝被 MPI
   等待掩盖或 permute 拷贝不更快）。源码回退至 `3ddd4b16`。
+
+## 55. 正结果：spatial_direct lonv 路径跳过无用块元数据（2026-12-16 12:3x）
+
+- 改动：`_exchange_lonv_patch` 原在判定 `spatial_direct` 之前就构造全部
+  rank 的 `patch_blocks`（每 rank 2048 个粗块、共 8192 元组）并做
+  owner 判定与 send/recv 块排序；fast path 实际只用 t 层元数据，块列表
+  全部浪费。现将 `patch_shape`/`spatial_direct` 判定提前，仅在 fallback
+  路径构造 `patches/send_blocks/recv_blocks`（逐位不变，无开关）。
+- 正确性：4-rank L32 几何逐位单测（75881725，Elapsed 00:00:13）
+  四 rank bitwise True、`LONV_MERGE_BITWISE_PASS`。
+- L32（75881766，4×4 CPU/4 DCU，Elapsed 00:01:36，库 `d5042bd7…`）：
+  PASS 126 it / 5.967e-10 / solve 8.840 s，lonv_ex **0.5370 s**
+  （前一 base 0.5720 s，**−0.035 s，−6%**），total 18.558 s。
+- 提交：Python `49a709e9`。
