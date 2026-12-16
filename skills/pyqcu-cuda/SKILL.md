@@ -249,18 +249,20 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   L24/L32 r4：standalone full −14%、mixed −8~−15%、c64 −7~−14%；MG c128
   L24 −12.8%。L48（4 节点跨节点）网络主导，收益 ≈0。
 - **AC9R 5 场景实测（raw point，同 LIME/point 源，warmup 1/repeat 3，PASS）**：
-  最终库 sha256 `5e13ac8e…`（含上述重叠）+ 2026-12-17 默认 `d48247b2…`
-  （大格点双精度 full 默认对称 odd-Schur，`lat_4dim>=600000 && double &&
-  !mixed && EVEN env unset`；显式 `PYQCU_CLOVER_BISTABCG_EVEN=1/0` 覆盖），
-  15 项同口径对照全部快于满血 QUDA（`0ef07a60…`）。按 L24 r2 / L24 r4 /
-  L32 r2 / L32 r4 / L48 r8 顺序的 qcu/quda 比值：full c128 0.594 / 0.603 /
-  0.562 / 0.615 / **0.872**（1.15–1.78×）；G40 mixed 0.805 / 0.872 / 0.837 /
-  0.818 / 0.920（1.09–1.24×）；c64 0.838 / 0.827 / 0.801 / 0.790 / 0.862
-  （1.16–1.27×）。混合迭代 L32 24→22（与 QUDA 相同）、L48 44→24；L48 full
-  新默认 23 it / 1.23849 s（QUDA 1.42010 s，1.15×；原 even-even 26 it /
-  1.38025 s 1.03×）；L24/L32 与 L48 mixed/c64 保持 even-even，残差逐位不变；
-  quick gate 30/30 PASS。证据 `logs/v202612162210.txt`、
-  `logs/v202612161952.txt`、`logs/v202612170154.txt`、任务书 §0.6、
+  最终库 sha256 `d48247b2…`（`5e13ac8e…` 含上述重叠；在此基础上增加大格点
+  双精度 full 默认对称 odd-Schur，`lat_4dim>=600000 && double && !mixed &&
+  EVEN env unset`；显式 `PYQCU_CLOVER_BISTABCG_EVEN=1/0` 覆盖），
+  15 项同口径对照全部快于满血 QUDA（`0ef07a60…`）。2026-12-17 用最终库
+  `d48247b2…` 对全部 5 场景复测（作业 75961846 / 75954769 / 75954764）：
+  按 L24 r2 / L24 r4 / L32 r2 / L32 r4 / L48 r8 顺序的 qcu/quda 比值：
+  full c128 0.593 / 0.597 / 0.561 / 0.637 / **0.872**（1.15–1.78×）；
+  G40 mixed 0.805 / 0.862 / 0.838 / 0.821 / 0.920（1.09–1.24×）；
+  c64 0.808 / 0.847 / 0.801 / 0.790 / 0.867（1.15–1.27×）。混合迭代 L32
+  24→22（与 QUDA 相同）、L48 44→24；L48 full 新默认 23 it / 1.23849 s
+  （QUDA 1.42010 s，1.15×；原 even-even 26 it / 1.38025 s 1.03×）；
+  L24/L32 与 L48 mixed/c64 保持 even-even，残差逐位不变；quick gate 30/30
+  PASS。证据 `logs/v202612162210.txt`、`logs/v202612161952.txt`、
+  `logs/v202612170154.txt`、任务书 §0.6、
   `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
 
 - **AC9R Legacy-MG 小 E 优化（2026-12-17，仅配置 `--dof 12 E`，库仍 `5e13ac8e…`）**：

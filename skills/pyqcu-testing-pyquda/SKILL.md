@@ -407,10 +407,11 @@ c64 先炸的是 gauge，不是 fermion。
   用 `bicg_c64` / `bicg_c128` / `--sloppy-precision single`（c128 mixed）/
   `--solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8`
   完成了 AC9R L24/L32/L48 raw point 5 个缺口场景的同实例对照（终版库
-  `5e13ac8e…`（含 halo staging 重叠）+ 2026-12-17 默认 `d48247b2…`
+  最终库 `d48247b2…`（含 halo staging 重叠与大格点双精度 full 默认 odd-Schur）
   （L48 r8 c128 full 对称 odd-Schur 默认）：c128 full、G40 mixed、c64 共
   15 项全部快于满血 QUDA，full **1.15–1.78×**（L48 full 1.23849 s/23 it vs
-  QUDA 1.42010 s/22 it）、mixed 1.09–1.24×、c64 1.16–1.27×；
+  QUDA 1.42010 s/22 it）、mixed 1.09–1.24×、c64 1.15–1.27×；5 场景
+  qcu 时间已用最终库 `d48247b2…` 全批复测（作业 75961846/75954769/75954764）；
   MG 小 E 优化（2026-12-17，无代码改动）：MG c64 PyQCU 快 1.34–1.45×
   （L24/L32；L48 1.12–1.29×）、MG c128 L24 快 1.11×、L32 持平（1.00×，
   误差内）、L48 仍落后 QUDA 1.18×）。数据与逐场景表见
