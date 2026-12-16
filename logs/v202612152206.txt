@@ -879,3 +879,19 @@
 - 结论：async 无收益（OpenMPI 单线程进度未与本地拷贝重叠，0.638→0.634 s）；
   pinned 反而 +0.17 s（HIP 下 pinned 分配/拷贝路径更慢）。源码回退至
   `3ece2576`（库仍 `ab2c7c2a…`）。
+
+## 47. 小正结果：`--build-batch-size 33` 消除 L32 in-run 尾组（2026-12-16 09:2x）
+
+- 候选（纯 CLI，无源码改动）：S-basis tagged stencil 的 `run_group=32`
+  把 33 个 run 分成 32+1 两组，每组都重新 launch 一次 batched subtract
+  并重新 stage Clover；设 `--build-batch-size 33` 后单组完成。L32 c128
+  混合 in-run 显存可容纳（此前 19.9 GB 估算属纯 c128 cache/patch 大窗口
+  场景，不适用于本 4-rank mixed 路径）。
+- L32（75879601，4 task×4 CPU/4 DCU，Elapsed 00:01:02，库 `ab2c7c2a…`）：
+  PASS 127 it / 5.909e-10 / solve 8.928 s、null 13.615 s、stencil
+  **4.319 s**（fill 0.121 / dslash1 1.028 / dslash2 0.726 / subtract
+  **0.905** / contract 1.406）、stencil_total **4.564 s**、total
+  18.879 s（null 该样本偏高，相位对比更可靠：subtract 基线
+  0.945–0.959 → 0.905 s，−0.05 s；stencil_total 4.60–4.64 → 4.564 s）。
+- 结论：batch 33 可省 ~0.05 s，但默认保持 32（为更大 patch/其他配置
+  留显存余量）；L32 in-run 基准可在驱动里加 `--build-batch-size 33`。
