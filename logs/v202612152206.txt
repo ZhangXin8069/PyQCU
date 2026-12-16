@@ -960,3 +960,14 @@
 - 注：该剖析作业运行时并发会话已将共享库重建/更新为 `d5042bd7…`
   （含其未提交头文件改动）；本会话未改动该库，剖析后的工作树保持我们的
   提交 `20b20b17` 及并发会话未提交头文件/日志不动。
+
+## 52. 默认 `--build-batch-size` 32→33（2026-12-16 11:1x）
+
+- 依据 §47/§50：L32（75879601）与 L24（75880491）batch 33 均 PASS，
+  subtract 分别 0.905 s（vs 0.945–0.959）与 0.272 s（vs 0.287），
+  stencil_total 4.564 / 1.654 s，显存可容纳（4-rank mixed in-run）。
+- 改动：`pyqcu/testing/simple/mpi/solve_case.py`（CLI 默认与 worker 转发
+  默认）、`worker.py` 的 `--build-batch-size` 默认 32→33；独立 cache
+  builder `_distributed_mg_cache.py --batch-size` 仍保持 32（大窗口场景
+  显存余量）。无环境开关，显式 `--build-batch-size 32` 可回退。
+- 仓库 Python 提交 `07f2309c`。

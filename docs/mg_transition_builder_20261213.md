@@ -189,6 +189,11 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 小正结果（默认 in-run batch 32→33，`logs/v202612152206.txt` §47/§52）**：
+  `solve_case.py`/`worker.py` 的 `--build-batch-size` 默认改为 33，使 33 个
+  tagged run 单组完成（L32 subtract 0.905 s vs 0.945–0.959、stencil_total
+  4.564 s；L24 subtract 0.272 s、stencil_total 1.654 s）；独立 cache builder
+  的 `--batch-size` 仍为 32；提交 `07f2309c`。
 - **2026-12-16 正结果（lonv 本地层连续 run 合并拷贝，`logs/v202612152206.txt` §49）**：
   `_exchange_lonv_patch` fast path 将 patch_t 连续的本地层合并为一次
   `narrow(8, patch_start, count)` 拷贝（L32 为 2 层合并，每粗站点 8 个
