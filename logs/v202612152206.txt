@@ -991,3 +991,15 @@
   total 18.675 s；perm PASS 126 it / 5.952e-10 / solve 8.847 s，
   lonv_ex **0.5665 s（−0.0745 s，−12%）**、total **18.594 s（−0.081 s）**。
 - 交付：Python 提交 `3ddd4b16`（默认开启）。
+
+## 54. 中性：lonv 远端层 send-pack 单次 permuted 拷贝（已回退，2026-12-16 12:0x）
+
+- 候选：`PYQCU_LONV_PERMUTE_PACK=1` 时把两个本地发送层用一次
+  `permute + copy_` 预排成 layer-major sendbuf，并用非单调 `send_displs`
+  引用各层（4-rank 逐位单测通过：75881384，Elapsed 00:00:13，
+  `LONV_MERGE_BITWISE_PASS`）。
+- L32 A/B（75881432，4×4 CPU/4 DCU，Elapsed 00:01:54，库 `d5042bd7…`）：
+  base PASS 126 it / 5.915e-10 / solve 8.844 s，lonv_ex 0.5720 s、
+  total 18.606 s；pack PASS 126 it / 5.907e-10 / solve 8.839 s，
+  lonv_ex 0.5724 s、total 18.652 s —— **完全中性**（pack 拷贝被 MPI
+  等待掩盖或 permute 拷贝不更快）。源码回退至 `3ddd4b16`。
