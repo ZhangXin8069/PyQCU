@@ -56,8 +56,8 @@ PyQCU builds on the following open-source projects:
 - **Open MPI / HPC-X** and **MPI** implementations — distributed-memory
   execution and halo exchange.
 - **PyTorch** and **CANN** — Torch/CANN backend kernels and tensor runtime.
-- **NumPy**, **h5py**, **Cython**, **SciPy** and **OpenBLAS** — numerical and
-  I/O foundations.
+- **NumPy**, **h5py**, **Cython** and **OpenBLAS** — numerical and I/O
+  foundations.
 - **Sphinx**, **MyST-Parser** and **Read the Docs** — this documentation.
 
 ## With our thanks

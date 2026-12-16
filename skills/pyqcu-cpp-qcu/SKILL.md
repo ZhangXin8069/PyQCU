@@ -267,7 +267,7 @@ done; done
 
 ## Block Size
 
-`_BLOCK_SIZE_` in `define.h`: use 8/16 for testing small lattices, 128 for NVIDIA production, 256 for AMD DCU production.
+`_BLOCK_SIZE_` in `define.h`: current default 256 (AMD DCU/ROCm production); use 8/16 for testing small lattices; 128 is the NVIDIA production candidate kept commented out.
 
 ## Related skill documents
 

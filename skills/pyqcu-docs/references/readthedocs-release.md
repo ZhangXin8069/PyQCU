@@ -189,7 +189,7 @@ done
 | `pyproject.toml` / `pyqcu/__init__.py` | `0.1.1` | `release_check.check_version` 失败 |
 | `docs/{en,zh}/conf.py` | `version = "0.1"`、`release = "0.1.1"` | 站点页脚显示旧补丁号 |
 | `docs/{en,zh}/overview.md` | “This release is `0.1.1`” / “本版本为 `0.1.1`” | 概览与 PyPI 不一致 |
-| `docs/{en,zh}/install.md` | `assert report["version"] == "0.1.1"`、`assert pyqcu.__version__ == "0.1.1"` | **docs_examples 直接失败**，不是外观问题 |
+| `docs/{en,zh}/install.md` | `assert report["version"] == "0.1.1"` | **docs_examples 直接失败**，不是外观问题 |
 | `docs/{en,zh}/dev/performance.md` | 本机验证段的 `pyqcu==0.1.1` | 本机构建基线失真 |
 
 ```bash
@@ -203,10 +203,11 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
 
 - 站点视角是**已发布包**：用户能做的是 `pip install pyqcu`、`python -m pyqcu`、
   公共 API import。首页和安装页必须能只靠 PyPI 走通“安装 → 自检”。
-- **不把仓库内 `pyqcu/testing/**` 写成用户入口**；这些驱动不在 sdist 里。0.1.1 的
-  现状：用户页 `install.md` 仍有 3 行 `pyqcu/testing/...`（复现与正确性小节），
-  属于待清理项；`docs/{en,zh}/dev/performance.md` 是开发者页面，允许引用
-  源码 checkout 路径。新增用户内容一律用公共 API 或 `python -m` 入口。
+- **不把仓库内 `pyqcu/testing/**` 写成用户入口**；这些驱动不在 sdist 里。
+  0.1.35 现状：用户页仅在 `install.md` 的源码 checkout 段落用一句话说明
+  `pyqcu/testing/` 不随 wheel 发行，无用户入口引用；`docs/{en,zh}/dev/performance.md`
+  是开发者页面，允许引用源码 checkout 路径。新增用户内容一律用公共 API 或
+  `python -m` 入口。
 - 性能页每一行必须同时给出：平台（设备/CPU/GPU 型号与架构）、格点与精度、后端与
   求解器、线程/MPI 布局、结果（时间 + 迭代数 + 真残差）、比较值、来源文档与
   复现条件。缺任一项该行不能进表。

@@ -46,8 +46,7 @@ PyQCU 依赖并感谢以下开源项目：
 - **DTK / ROCm HIP** 与 **CUDA** — 海光 DCU 与 NVIDIA GPU 工具链。
 - **Open MPI / HPC-X** 及 **MPI** 实现 — 分布式内存执行与 halo 交换。
 - **PyTorch** 与 **CANN** — Torch/CANN 后端内核与张量运行时。
-- **NumPy**、**h5py**、**Cython**、**SciPy** 与 **OpenBLAS** — 数值与 I/O
-  基础设施。
+- **NumPy**、**h5py**、**Cython** 与 **OpenBLAS** — 数值与 I/O 基础设施。
 - **Sphinx**、**MyST-Parser** 与 **Read the Docs** — 本文档站点。
 
 ## 谨致谢意

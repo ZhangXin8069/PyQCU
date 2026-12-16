@@ -232,9 +232,12 @@ sbatch ~/quda-build/verify-env-final.sh
 #   PYTHONPATH=$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:$PYTHONPATH
 # 详见 references/quda-build.md §13 与 logs/v202612160545.txt。
 # 满血 QUDA 同实例对照（L24/L32/L48 raw point standalone Clover BiCGStab
-# c64/c128/G40 mixed + L24 Legacy-MG，cuda-qcu 优化后库 02312277… vs
-# QUDA 0ef07a60…）：docs/kunshan_pyquda_pyqucu_benchmark.md §6.9、
-# logs/v202612161952.txt。
+# c64/c128/G40 mixed + Legacy-MG 小 E + L48 full 默认 odd-Schur；cuda-qcu
+# 最终库 d48247b2… vs QUDA 0ef07a60…）：docs/kunshan_pyquda_pyqucu_benchmark.md
+# §6.9/§6.10、logs/v202612170154.txt；三份对比工作簿
+# docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx、
+# docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx、
+# docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx。
 
 # 发布 venv（data/tmp/venv-release，mpi4py 链接 OpenMPI 4.1.6）与 conda
 # OpenMPI 5 的 MCA 组件路径不兼容：若继承
@@ -351,7 +354,7 @@ rc=0
   **答案是不能**，别重复这条路。
 - 硬件/模块/分区/QOS/路径/版本/指纹 → [`references/environment-facts.md`](references/environment-facts.md)
 - QUDA 从源码构建（CPM、amd_comgr、clang、C++20 头、链接器；含 2026-12-16 满血独立前缀配置与实测） → [`references/quda-build.md`](references/quda-build.md)（§13 满血构建）
-- 满血 QUDA 同实例对照实测（AC9R L24/L32/L48 raw point，cuda-qcu vs QUDA c64/c128/G40 mixed + L24 Legacy-MG，5 缺口场景） → `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9 + `logs/v202612161952.txt`
+- 满血 QUDA 同实例对照实测（AC9R L24/L32/L48 raw point，cuda-qcu 最终库 `d48247b2…` vs QUDA `0ef07a60…`，c64/c128/G40 mixed + Legacy-MG 小 E + L48 full 默认 odd-Schur） → `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§6.10 + `logs/v202612170154.txt`；三份 xlsx 见 `docs/AGENTS.md`
 - PyQUDA 扩展构建、pycparser 包装器、torch-HIP 绑定 → [`references/pyquda-install.md`](references/pyquda-install.md)
 - 登录节点纪律、sbatch 模板、5/10 分钟看门狗、阈值表 → [`references/job-templates.md`](references/job-templates.md)
 - 可直接执行的作业骨架 → [`scripts/ac9r_job_template.sh`](scripts/ac9r_job_template.sh)

@@ -2,16 +2,15 @@
 #define _DEFINE_H
 #include "./lattice_complex.h"
 namespace qcu {
-// CUDA kernel block size.
-// 8/16  — for debugging and testing small lattices (development default)
-// 128  — recommended for NVIDIA GPU production builds
-// 256  — recommended for AMD DCU / ROCm production builds
+// CUDA kernel block size (compile-time constant).
+// 8/16  — debugging and small-lattice tests
+// 128   — candidate for NVIDIA GPU production builds (commented out)
+// 256   — current default for AMD DCU / ROCm production builds
 // TODO: make this configurable via CMake or runtime parameter
 // #define _BLOCK_SIZE_ 8 // for test small lattice
 // #define _BLOCK_SIZE_ 16 // for test small lattice
-// DCU/ROCm production build: 256 threads per block (see comment above).
 #define _BLOCK_SIZE_ 256
-// #define _BLOCK_SIZE_ 128 // NVIDIA production default
+// #define _BLOCK_SIZE_ 128 // NVIDIA production build candidate
 #define _MAIN_RANK_ 0
 #define _a_ 0
 #define _b_ 1

@@ -83,7 +83,7 @@ _d_:           dot(r_tilde,v) → give_1alpha → dot(t,t) → give_1omega
 
 ## Block Size
 
-`_BLOCK_SIZE_`（define.h）：小格点测试用 8/16，NVIDIA 生产 128，AMD DCU 生产 256。
+`_BLOCK_SIZE_`（define.h）：当前默认 256（AMD DCU/ROCm 生产）；小格点测试用 8/16，NVIDIA 生产候选 128（注释保留）。
 
 ## 2026-10-21 legacy Clover BiCGStab 成对归约
 

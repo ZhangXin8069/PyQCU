@@ -12,6 +12,12 @@
 > 候选、in-run setup 分项、冒烟/验证、全量 sacct 台账、事故修复与源文件索引、
 > 解向量直接比对、自旋基诊断与 QCU 混合精度 BiCGStab 全部实例对照；
 > 由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON 实测产物自动生成；真实 `.xlsx` 含 00_README、每表 title/desc/note 行、逐列表头批注与 FAIL/best 单元格注释）。
+> 2026-12-17 新增三份独立对比工作簿（配合 §6.10）：
+> `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`（12 表：AC9R 最终库
+> `d48247b2…` 全量实测）、`docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`
+> （29 表 = 00_README + stab74 27 数据表 + 28_AllRuns_Long 203 行长表）、
+> `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（8 表：跨环境
+> 合并汇总/差异/缺口清单，跨环境墙钟仅作参考）。
 > 当日任务书/验收快照另见 `logs/kunshan-v20261215.txt`（含监控器任务书更新）。
 > 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
 > `core.<pid>`（每个 2.4–5.6 GB）写满 `/public` 50 GB 配额，已删除这些
@@ -1530,7 +1536,7 @@ cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
   不逐位可比，迭代数和真残差同量级；没有发现输入/转换不一致（stout LIME
   由同一 HDF5 直接转换，双方读取同一文件并 `--stout-already-applied`）。
 
-## 7. 结论与限制（2026-12-15 更新；AC9R 补充见 §6.9）
+## 7. 结论与限制（2026-12-15 更新；AC9R 补充见 §6.9–§6.10）
 
 > **AC9R 2026-12-16 补充（§6.9）**：Kunshan 表中 raw point 的 cuda-qcu
 > 数值为优化前旧库（e.g. L24 r4 c128 0.2083 s、mixed 未测）。AC9R 优化后

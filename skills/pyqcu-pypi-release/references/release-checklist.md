@@ -6,7 +6,7 @@
 ## 1. 预发布清单
 
 - [ ] 4 个版本落点一致：`pyproject.toml`、`pyqcu/__init__.py`、`docs/en/conf.py`、`docs/zh/conf.py`
-- [ ] 两语 `docs/<lang>/install.md` 的两个版本断言改成新版本
+- [ ] 两语 `docs/<lang>/install.md` 的已执行版本断言（`assert report["version"] == "<ver>"`）改成新版本
 - [ ] 两语 `overview.md`（`This release is`/`本版本为`）与 `dev/performance.md`
       的版本引用同步（无自动检查，必须 grep）
 - [ ] 旧版本 grep 只剩 `cpp/kupl/qcu/CMakeLists.txt:98` 的 soname `VERSION 0.1.0`
@@ -18,7 +18,7 @@
       `bug45`/`dev106`，作为显式未决项交给发布负责人（见 `SKILL.md`
       「已知的 tag-chain 既有阻塞」），不得宣称 tag gate 全绿
 - [ ] `dist/` 已清空（旧版本产物会让 release_check 读到错文件）
-- [ ] 发布门 13/13、`twine check` PASSED
+- [ ] 发布门全部通过（当前 16/16；以实际输出为准）、`twine check` PASSED
 - [ ] 台账 `logs/v<YYYYMMDD>.txt` 已写（产物大小、sha256、门禁输出、数值、外部阻塞）
 
 ## 2. 版本同步核对
@@ -74,31 +74,37 @@ CUDA src 33、`README.zh-CN.md` 1、`SOURCES.txt` 无 `/home/`。0.1.0 成员 25
 ## 4. 发布门
 
 ```bash
-python -m pyqcu.testing.release_check --offline     # 要求 13/13
+python -m pyqcu.testing.release_check --offline     # 要求全部通过（当前 16/16）
 python -m pyqcu.test --check                        # 端口自检（含 package_inclusion/manifest）
 python -m pyqcu.testing.release_check --online      # 追加 PyPI/RTD 探针
 ```
 
-`--offline` 的 13 项（顺序即输出顺序；条目数随打包契约增长，以实际输出为准）：
+`--offline` 的 16 项（顺序即输出顺序；条目数随打包契约增长，以实际输出为准）：
 
-1. `version` — `pyproject` 与 `pyqcu.__version__` 一致
+1. `version` — `pyproject` / `pyqcu.__version__` 一致，`docs/{en,zh}/conf.py`
+   的 `release` 与 `overview.md`/`install.md` 含当前版本号
 2. `sdist exists`
-3. `sdist no testing` — `pyqcu/testing/**` 不进包
-4. `sdist ships pyqcu.test` — `pyqcu-<ver>/pyqcu/test/*.py` 与工作树同名文件一一对应
+3. `sdist version` — sdist 内 `__init__.py` 与 `PKG-INFO` 版本一致
+4. `sdist matches checkout` — sdist 内 `pyqcu/**/*.py` 与工作树逐字节一致
+5. `sdist SOURCES present` — `pyqcu.egg-info/SOURCES.txt` 存在
+6. `sdist no testing` — `pyqcu/testing/**` 不进包
+7. `sdist ships pyqcu.test` — `pyqcu-<ver>/pyqcu/test/*.py` 与工作树同名文件一一对应
    （含 `__init__.py`）；缺一个即 FAIL
-5. `sdist no binaries`
-6. `sdist native sources`（KUPL 与 CUDA 源同时存在）
-7. `sdist no home paths`
-8. `sdist Chinese README`
-9. `twine check`
-10. `bilingual blocks`（overview/usage/performance/install 的代码块 en==zh）
-11. `docs examples`（`pyqcu.testing.docs_examples --keep-going`）
-12. `sphinx en`
-13. `sphinx zh`
+8. `sdist no binaries`
+9. `sdist native sources`（KUPL 与 CUDA 源同时存在）
+10. `sdist no home paths`
+11. `sdist Chinese README`
+12. `twine check`
+13. `bilingual blocks`（`quickstart`/`production`/`overview`/`usage`/
+    `conversion`/`true_mg`/`solvers`/`performance`/`install`/`troubleshooting`
+    的围栏块 en==zh，fail 集合也包含首页缺块）
+14. `docs examples`（`pyqcu.testing.docs_examples --keep-going`）
+15. `sphinx en`
+16. `sphinx zh`
 
 `--online` 追加：`PyPI JSON`、`PyPI project links`（6 个键齐全）、
-`PyPI repositories section`（描述含 `## Repositories`）、`PyPI simple index`、
-`RTD en/latest`、`RTD zh-cn/latest`。
+`PyPI repositories section`（描述含 `## Repositories`）、`PyPI latest metadata`、
+`PyPI simple index`、`RTD en/latest`、`RTD zh-cn/latest`。
 
 `docs_examples` 的规则：每个 ```python 块必须包含 `assert `，否则要标
 `# docs-skip` 或 `# pseudo-code`；同页代码块共享命名空间、按页序执行。

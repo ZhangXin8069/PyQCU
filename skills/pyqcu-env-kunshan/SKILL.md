@@ -120,10 +120,11 @@ metadata:
      Clover BiCGStab 求解器**，不能作为多 rank 混合精度 BiCGStab 数据，也
      不能与 `bicg_c128` 比较；L24/L32 r2 补测与 `mg_best_c128` 行均为 MG 数据，
      保留在原表并标注 Legacy-MG。真正 G40 BiCGStab mixed 的 Kunshan 仅
-     L24 r1 一档；**工作簿 28 表 5 个多 rank 缺口行已用 2026-12-16 AC9R
-     满血 QUDA 同实例实测填充**（cuda-qcu 优化后库 `02312277…`，full QUDA
-     `0ef07a60…`，L24 r2/r4、L32 r2/r4、L48 r8 raw point；cuda-qcu full/
-     mixed/c64 全部快于满血 QUDA，见任务书 §6.9 与 `logs/v202612161952.txt`）。
+     L24 r1 一档；**工作簿 28 表 5 个多 rank 缺口行已用 AC9R 满血 QUDA 同实例
+     实测填充**（cuda-qcu 最终库 `d48247b2…`，full QUDA `0ef07a60…`，L24
+     r2/r4、L32 r2/r4、L48 r8 raw point；2026-12-17 全 5 场景以最终库复测，
+     cuda-qcu full/mixed/c64 15 项全部快于满血 QUDA，见 benchmark §6.9、
+     `logs/v202612170154.txt` 与 §6.10）。
      AC9R 早先 KUPL 2-rank smoke job 75320465（8³×16，full 0.514 s/60 it/
      9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt）
      为 KUPL 端数据、不属 Kunshan。

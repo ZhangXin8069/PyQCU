@@ -131,7 +131,7 @@ python pyqcu/testing/qcu/single_qcu_wilson_dslash.py --pure-only
   `single_function_common.qcu_clover_dslash_reference`，不能直接用 full-site Clover matvec 代替。
 - `applyLaplacianQcu` 是三维、内部 `T=1` 的颜色场入口，gauge 布局为
   `[colour_out, colour_in, direction, X, Y, Z]`；小体积时 kernel 必须保留
-  `idx < volume/face_volume` 边界守卫，避免 `_BLOCK_SIZE_=128` 的尾部线程越界。
+  `idx < volume/face_volume` 边界守卫，避免 `_BLOCK_SIZE_` 的尾部线程越界。
 
 ## MultiGrid 与 Strict 现役入口
 

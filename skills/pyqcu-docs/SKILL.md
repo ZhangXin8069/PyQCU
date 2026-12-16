@@ -69,9 +69,9 @@ python -m pyqcu.testing.release_check --offline   # 已包含双站 -W
 - 中英围栏块逐字节一致（`python` 与 `bash` 都比）；每个 python 块要有 `assert` 或
   `# docs-skip`/`# pseudo-code`；当前中英合计基线 46 ok / 8 skipped / 0 failed
   （每侧 23 ok / 4 skipped）。
-- 版本同步点：`docs/{en,zh}/conf.py` 的 `release`、`install.md` 的 `pyqcu==<ver>`
-  和两处版本断言、`overview.md` 的版本号随发布版本一起改；漏改 `install.md` 会让
-  `docs_examples` 直接失败，不是外观问题。
+- 版本同步点：`docs/{en,zh}/conf.py` 的 `release`、`install.md` 的已执行版本
+  断言（`assert report["version"] == "<ver>"`）、`overview.md` 的版本号随发布
+  版本一起改；漏改 `install.md` 会让 `docs_examples` 直接失败，不是外观问题。
 - RTD 现状：项目 `pyqcu` 已存在（name PyQCU，默认版本 latest），跟踪
   `https://github.com/ZhangXin8069/PyQCU.git`；GitHub 是 Gitee 的自动镜像，推 Gitee
   后 GitHub 自动更新并触发 RTD。成功构建 `duration` 约 35 s；`duration=0` 通常表示

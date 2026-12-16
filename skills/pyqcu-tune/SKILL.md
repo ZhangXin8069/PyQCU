@@ -105,8 +105,9 @@ PyQCU 的键比 QUDA 多 lattice/grid/dtype/device/lib 身份，避免换机器�
 
 ## 已知边界
 
-- 原生 CUDA kernel 的 `_BLOCK_SIZE_` 是**编译期常量**（define.h 128；
-  DCU 注释推荐 256）。运行时调 block size 需要扩 ABI 并让内核按运行时分派，
+- 原生 CUDA kernel 的 `_BLOCK_SIZE_` 是**编译期常量**（define.h 当前默认
+  256，面向 DCU/ROCm；128 为 NVIDIA 生产候选注释值，8/16 为小格点测试）。
+  运行时调 block size 需要扩 ABI 并让内核按运行时分派，
   属第三阶段，不要在调优层假设它可调。
 - Torch 后端的 einsum 路径/实现调优价值低于求解器调优（本切片张量小），
   列为第二优先。

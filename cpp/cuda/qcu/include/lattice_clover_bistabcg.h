@@ -72,8 +72,11 @@ template <typename T> struct LatticeCloverBistabCg {
   // Even-even symmetric preconditioning (matches QUDA QUDA_MATPC_EVEN_EVEN):
   // solve M_even x_e = A_ee^{-1}(b_e + kappa D_eo A_oo^{-1} b_o) with
   // M_even = I - kappa^2 A_ee^{-1} D_eo A_oo^{-1} D_oe, then reconstruct x_o.
-  // Controlled by PYQCU_CLOVER_BISTABCG_EVEN (default on; 0 selects the
-  // historical odd-Schur operator for A/B).
+  // Controlled by PYQCU_CLOVER_BISTABCG_EVEN: enabled by default on
+  // single-rank symmetric solves, except that large double-precision full
+  // solves (rank-local parity volume >= 600000, non-mixed) automatically use
+  // the symmetric odd-Schur operator; explicit 0/1 overrides the automatic
+  // choice (0 selects the historical odd-Schur operator for A/B).
   bool even_pc_ = false;
   static bool _even_pc_enabled() {
     const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
@@ -91,9 +94,9 @@ template <typename T> struct LatticeCloverBistabCg {
     even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank;
     // For very large rank-local parity volumes (>= 6e5 sites) the double-
     // precision full solve converges in fewer iterations with the symmetric
-    // odd-Schur operator than with even-even (AC9R L48 r8 c128: 23 it /
-    // 1.224 s vs 26 it / 1.380 s; L32 r2 524288 sites still prefers even-even;
-    // mixed path and c64 keep even-even).  Explicit env values (1/0) override.
+    // odd-Schur operator than with even-even (AC9R L48 r8 c128: 23 vs 26
+    // iterations; L32 r2 with 524288 sites still prefers even-even; mixed
+    // path and c64 keep even-even).  Explicit env values (1/0) override.
     if (even_pc_ && even_env == nullptr && sizeof(T) == sizeof(double) &&
         !_mixed_env_on() && set_ptr != nullptr &&
         set_ptr->lat_4dim >= 600000) {

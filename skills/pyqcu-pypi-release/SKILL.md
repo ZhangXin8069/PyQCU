@@ -79,14 +79,13 @@ metadata:
 | `docs/zh/conf.py` `release` | `"<ver>"` | 中文站版本 |
 
 - `conf.py` 里的 `version = "0.1"` 是主次版本，不跟补丁号，不要一起改。
-- `docs/en/install.md`、`docs/zh/install.md` 各有两个**会被执行**的字面断言
-  （`report["version"] == "<ver>"`、`pyqcu.__version__ == "<ver>"`）。
-  `docs_examples` 真跑这些代码块，漏改即 FAIL。
+- `docs/en/install.md`、`docs/zh/install.md` 各有一个**会被执行**的字面版本
+  断言（`assert report["version"] == "<ver>"`）。`docs_examples` 真跑这些
+  代码块，漏改即 FAIL。
 - README 不写死版本：`README.md` 与 `README.zh-CN.md` 全文没有 `0.1.x`
   字面量，只写 “source archive”。新增文案不要引入版本号，否则会多一个漏改点。
-- 两语 `overview.md`（英文 “This release is …” / 中文 “本版本为 …”）和
-  `dev/performance.md`（`pyqcu==<ver>` 与本地实测段落）还有散文版本引用，没有
-  自动检查兜底，只能靠下一条的 grep 找全。
+- 两语 `overview.md`（英文 “This release is …” / 中文 “本版本为 …”）
+  （如有）还有散文版本引用，没有自动检查兜底，只能靠下一条的 grep 找全。
 - 改完必须 grep 旧版本：
   `grep -rn "<oldver>" --include=*.py --include=*.toml --include=*.md --include=*.txt --include=*.in . | grep -v '^./logs/' | grep -v '^./data/' | grep -v '^./build/'`。
   当前唯一合法残留是 `cpp/kupl/qcu/CMakeLists.txt:98` 的 `VERSION 0.1.0`：
@@ -177,9 +176,9 @@ site-packages/pyqcu/cuda/qcu.cpython-312-x86_64-linux-gnu.so   # Cython 桥
    会让它退出 1（见「已知的 tag-chain 既有阻塞」），不得为变绿重写标签。
 3. 版本占用检查：`python -m pyqcu.testing.release_check --check-version-free`
    必须报 free；再 `rm -rf dist && python -m build --sdist`。
-4. 发布门：`python -m pyqcu.testing.release_check --offline`，要求 13/13，
-   且 **SKIP 默认致命**：twine/Sphinx 缺装即 gate FAIL（`--allow-skips`
-   只用于本地排查，不用于发布）。
+4. 发布门：`python -m pyqcu.testing.release_check --offline`，要求全部通过
+   （当前 16/16；以实际输出为准），且 **SKIP 默认致命**：twine/Sphinx 缺装即
+   gate FAIL（`--allow-skips` 只用于本地排查，不用于发布）。
 5. `python -m twine check dist/pyqcu-<ver>.tar.gz`，要求 `PASSED`。
 6. 只上传那一个文件（不要 `dist/*`，避免误带 wheel）：
    `TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY" python -m twine upload --non-interactive dist/pyqcu-<ver>.tar.gz`。
