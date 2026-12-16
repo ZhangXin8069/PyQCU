@@ -375,6 +375,10 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     后 0.058 ms/cycle（仅省 0.32 ms = L24 c64 MG solve 88 ms 的 0.36%；
     50 MiB×7 同量级 0.395→0.059 ms）。MG init/end 3.6 ms 其余主要是 5 流同步/
     memset/coarse_exchange，显存池直接收益 <0.5%。
+  - 00:16 L48 r8 c128 预触发因子验证（作业 75941992，库临时重建 `6445883a…`）：
+    factor 4/16 均仍 26 it，墙钟 1.4958/1.5682 s（基线 1.3820 s，核验开销），
+    真残差 2.4306e-9 不变；factor 64/256 未跑取消；确认 QUDA 22 it 不来自
+    停止判据，已撤销代码并恢复基线库 `5e13ac8e…`（`logs/v202612162330.txt` §6）。
   - 00:01 预条件变体诊断（作业 75940735，`PYQCU_CLOVER_BISTABCG_EVEN=0`）：
     L24 r4 c128 23 it / c64 17 it 与 even-even 相同（0.11404 / 0.05486 s，
     真残差 3.24e-9 / 4.40e-7），L48 26 vs QUDA 22 it 非预条件互换所致；保持
