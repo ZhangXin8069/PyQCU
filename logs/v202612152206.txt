@@ -895,3 +895,21 @@
   0.945–0.959 → 0.905 s，−0.05 s；stencil_total 4.60–4.64 → 4.564 s）。
 - 结论：batch 33 可省 ~0.05 s，但默认保持 32（为更大 patch/其他配置
   留显存余量）；L32 in-run 基准可在驱动里加 `--build-batch-size 33`。
+
+## 48. L24 生产行最新库复核（2026-12-16 09:4x）
+
+- 用最新验证库 `ab2c7c2a…`（fusion + odd-only + fill + pair-dot + cached-x0）
+  在 L24 生产输入上跑 4-rank in-run（`data/l24-prod/gauge_L24x64_stout1_rho0.125_c128.h5`、
+  `source_eig_L24_t0_c128.h5`、grid 1,1,1,4、dof 12 16、mg-grid 4 4 4 4、
+  nv3/nv-tol 1e-2/nv-solve-atol 2e-1、batch32、levels 2、fgmres/mr、
+  mu_pre 0 / mu_post 6、cmi 8 / ctol 1e9、atol 5e-10）。
+- 结果（75879775，4 task×4 CPU/4 DCU，Elapsed 00:00:35）：
+  **PASS 103 it / 真残差 6.032e-10 / solve 3.309 s**；in-run setup
+  **`total_seconds` 8.998 s**（null 6.998 / lonv_exchange 0.299 /
+  stencil_seconds 1.530 / stencil_total 1.674 / block_ortho 0.059），
+  stencil 相位 fill 0.058 / dslash1 0.425（含 inverse）/ dslash2 0.304 /
+  subtract 0.287 / contract 0.428 s。
+- 对比：任务书 v20261213 起始 L24 build 30.1 s、frontier 15.0 s
+  （0.47× QUDA 总量 32 s / 0.62× MG 本体 24 s）；本批 8.998 s 为
+  **0.28× QUDA 总量 / 0.375× MG 本体**，相对 30.1 s 基线 **3.34×**，
+  外层 103 it 与 frontier 102–103 一致、真残差 PASS。

@@ -189,6 +189,13 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   1.782 s、tile 2（16.9 KB）1.665–1.700 s 均慢于 tile 4 基线
   1.461–1.470 s（+22% / +15%），逐位正确、transition 5/5 PASS，已回退
   （`logs/v202612151932.txt`）；tile 4 为当前最优。
+- **2026-12-16 L24 生产行最新库复核（`logs/v202612152206.txt` §48）**：
+  最新库 `ab2c7c2a…` 在 L24（24³×64、c128、4 rank t-only、dof 12 16、
+  mg-grid 4×4×4×4、nv3/2e-1）**PASS 103 it / 6.032e-10 / solve 3.309 s**，
+  in-run setup **8.998 s**（null 6.998 / lonv 0.299 / stencil_total 1.674，
+  其中 contract 0.428、dslash1 0.425、dslash2 0.304、subtract 0.287），
+  为 QUDA 总量 32 s 的 **0.28×**、MG 本体 24 s 的 **0.375×**（历史 30.1 s
+  基线 3.34×），外层 103 it 与 frontier 一致。
 - **2026-12-16 正结果（null builder 缓存随机初值，`logs/v202612152206.txt` §44）**：
   48 次内层求解原本各自以固定 seed 23333 重生成同一个随机 `x_o`；现
   `!a_basis` 只生成一次 `cached_x0`，设 `_MG_USE_INIT_GUESS_=1` 并在每次
