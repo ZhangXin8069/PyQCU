@@ -947,3 +947,16 @@
   total **8.975 s**（batch32 8.998 s，差异在噪声内）。
 - 结论：L24/L32 均可安全使用 batch33（省 ~0.05 s）；默认保持 32 以留
   大 patch 显存余量，不修改默认配置。
+
+## 51. 剖析：lonv 交换分相（2026-12-16 10:5x）
+
+- 临时在 `_exchange_lonv_patch` fast path 采样（已回退）：L32 4 rank
+  各相位（rank0–3，去日志打印噪声前的区间）local 层拷贝 0.112–0.118 s、
+  pack+metadata 0.102–0.123 s、Alltoallv comm 0.126–0.221 s（跨 rank 等待
+  差异）、unpack 0.120–0.149 s；对应总 lonv_exchange 约 0.54–0.69 s。
+  本地层合并拷贝（§49）已将 local 拷贝从逐层降至 ~0.11 s；剩余为
+  MPI 传输 + 两个 strided 拷贝，进一步需 derived data type（此前 Alltoallw
+  在 Open MPI 5 实测失败，不重复）。
+- 注：该剖析作业运行时并发会话已将共享库重建/更新为 `d5042bd7…`
+  （含其未提交头文件改动）；本会话未改动该库，剖析后的工作树保持我们的
+  提交 `20b20b17` 及并发会话未提交头文件/日志不动。
