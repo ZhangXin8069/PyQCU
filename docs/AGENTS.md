@@ -91,6 +91,9 @@ level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
 |---|---|
 | `three_way_benchmark_20261022.md` | CUDA QCU / KUPL QCU / QUDA 三方性能测评与并行扩展报告（2026-10-22） |
 | `kunshan_pyquda_pyqucu_benchmark.md` | 昆山超算 PyQCU 与 PyQUDA/QUDA 真实生产性能与解向量级对照（2026-12-15 更新）：任务书、环境指纹、同输入协议、c64/c128 候选、stout×源矩阵、ABBA/2-rank/L48、解向量直接比对与作业记录 |
+| `ac9r_latest_cuda_qcu_full_quda_measurements.xlsx` | AC9R 最新版 cuda-qcu（lib sha `d48247b2…`）与满血 QUDA（lib sha `0ef07a60…`）实测数据工作簿（12 sheets）：README、环境/输入/配置、raw point standalone（含 L24 r1 历史旧库标注）、raw point Legacy-MG、MG sweep 候选（111 行）、standalone even/odd 诊断、L24/L32 6 格矩阵全部 10 档×120 行、Kunshan 兼容矩阵汇总（24 行）、作业台账、失败/负结果/口径说明；数值为实测 JSON/日志原始精度，strict gate 单列。 |
+| `kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx` | 昆山 stab74 cuda-qcu（lib sha `14c8d143…`）与满血 QUDA（lib sha `904e2acb…`）独立实测数据工作簿（29 sheets = 00_README + stab74 快照 27 数据表 + 28_AllRuns_Long 规范化合并长表）：完整保留 `git show stab74:docs/kunshan_pyquda_pyqucu_measurements.xlsx` 全部实测数据（无 AC9R 填充行），附来源 tag/库指纹/口径。 |
+| `ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx` | AC9R 最新版 vs 昆山 stab74 的合并对比汇总工作簿（8 sheets）：环境/库/输入对比、6 格矩阵 24 行双臂对照与加速比/优势变化、raw point standalone 各 arm 对照、raw point Legacy-MG 对照、分类统计、strict gate 覆盖、数据来源；明确标注跨环境墙钟不可直接比较、以迭代数/独立残差和单环境比值为主。 |
 | `kunshan_pyquda_pyqucu_measurements-xlsx.md` | 昆山对照全量实测数据工作簿（同目录真实 Excel：`kunshan_pyquda_pyqucu_measurements.xlsx`）（2026-12-16 更新，29 个工作表：00_README + 28 数据表）：最佳配置对照、环境/输入身份/配置定义、6 格矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、in-run setup 分项、冒烟/验证、71 行 sacct 台账、事故修复与源文件索引、解向量直接比对表、自旋基诊断与 28 表真正 G40 Clover BiCGStab 同实例对照（Kunshan 仅 L24 r1 + 5 行 实测缺口,待补齐；严重测试bug I31 更正 MG 混入）；真实 Excel `.xlsx` 含逐列表头批注(691 列/864 总批注)、标题/说明/注释行、冻结窗格、筛选与状态着色，`-xlsx.md` 为同源 Markdown 镜像；由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON/TSV 生成 |
 | `qcu_six_way_benchmark_20261023.md` | Torch/CUDA/KUPL 六版本、QUDA 对照、真实 LIME 前缀、coarse 执行证据与同窗口性能结果（2026-10-23） |
 | `qcu_mg_benchmark_decisions_20261023.md` | 大格 Strict 初始化的 benchmark SKIP 决策、适用范围与证据边界（2026-10-23） |
@@ -150,4 +153,8 @@ status/date/provenance 的跨项目报告与时点证据可以保留在 `docs/**
 - LaTeX 辅助文件、`.report-build-*`、逐页渲染图、agent/codex 会话和临时缓存
   均属于可再生产物，直接删除，不纳入归档。
 - Office 文件及非文档资源不在 `docs/` 顶层保存；现有 `.docx`/`.xlsx` 的实体
-  位于 `data/docs/`，调用方直接引用实体路径。
+  位于 `data/docs/`，调用方直接引用实体路径。单文件精确例外：用户明确要求的
+  实测数据工作簿 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`、
+  `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`、
+  `docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`、
+  `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx` 保留在 `docs/` 顶层。

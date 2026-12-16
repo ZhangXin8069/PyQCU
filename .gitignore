@@ -41,6 +41,9 @@
 
 # Explicit user-requested real Excel workbook in docs (2026-12-15)
 !docs/kunshan_pyquda_pyqucu_measurements.xlsx
+!docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx
+!docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx
+!docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx
 
 # ==================================================
 # 4. Ignore hidden files and directories

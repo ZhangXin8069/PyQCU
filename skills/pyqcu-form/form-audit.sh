@@ -70,6 +70,13 @@ while IFS=$'\t' read -r severity rule path message; do
             # its Markdown mirror; precise single-file exception only.
             allowed=$((allowed + 1))
             ;;
+        WARNING:DOC_EXTENSION:docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx|\
+        WARNING:DOC_EXTENSION:docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx|\
+        WARNING:DOC_EXTENSION:docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx)
+            # 2026-12-17 user-requested comparison workbooks in docs; precise
+            # single-file exceptions only.
+            allowed=$((allowed + 1))
+            ;;
         WARNING:DOC_EXTENSION:docs/张鑫*)
             allowed=$((allowed + 1))
             ;;

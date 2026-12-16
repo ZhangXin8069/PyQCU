@@ -1,0 +1,76 @@
+# 2026-12-17 03:43 — AC9R latest / Kunshan stab74 / merged comparison xlsx deliverables
+
+用户要求：
+1. 整理所有最新版 cuda-qcu 和满血 QUDA 在 AC9R 的实测数据，在 docs 输出为 xlsx；
+2. 整理 Kunshan stab74 cuda-qcu 和满血 QUDA 的所有实测数据，独立在 docs 输出为 xlsx；
+3. 生成两者合并的含对比汇总数据 xlsx。
+
+生成文件（均位于 docs/，用户明确要求的 Excel 交付物；.gitignore 与
+skills/pyqcu-form/form-audit.sh 已加单文件精确例外，docs/AGENTS.md 已登记）：
+- docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx（12 sheets）
+  * 00_README / 01_Environment_AC9R / 02_Inputs_AC9R / 03_ConfigDefinitions_AC9R
+  * 04_Standalone_RawPoint_AC9R：5 个 AC9R raw-point 场景（L24 r2/r4、L32 r2/r4、L48 r8）
+    × cuda-qcu standalone c64/c128 full/c128 mixed + QUDA c64/full/mixed = 30 行最新库
+    d48247b2 / 0ef07a60 数据；另含 L24 r1 AC9R 历史数据 5 行（明确标注 qcu 库 ab2c7c2a
+    非最新，仅完整性保留，不参与最新对比）。
+  * 05_MG_RawPoint_AC9R：L24/L32/L48 raw point c64/c128 cuda-qcu Legacy-MG 最佳小 E
+    (E2/E1/E1/E1/E12/E12; L48 c128 COARSE_C64) vs 满血 QUDA MG n6 post8 = 6 行配对 +
+    L48 c64 bicgstab cmi1 消融 1 行 + QUDA-only L24 r1 MG 2 行；小 E 行注明库 5e13ac8e
+    （MG 路径与 d48247b2 相同，后者仅 standalone _refresh_parity 默认变化）。
+  * 06_MG_Sweeps_AC9R：111 行 MG 扫描候选（2026-12-16 L24 c128 37 行 + c64 8 行 +
+    L32/L48 12 行；2026-12-17 L32/L24/L48 E/p/m/nv/grid/switch/verify 等；含
+    VMFault/FAIL 行；源 logs/v202612162056.txt、v202612170057.txt）。
+  * 07_Standalone_EvenOdd_AC9R：12 行 EVEN=0 诊断与 d48247b2 新默认验证
+    （logs/v202612170154.txt）。
+  * 08_Matrix_6cell_Rows_AC9R：L24/L32 r4 六格（raw_point/raw_wall/raw_laplace/
+    stout_point/stout_wall/stout_laplace）× 10 档（qcu c64/full/mixed、quda
+    c64/full/mixed、qcu MG c64/c128、quda MG c64/c128）= 120 行；raw_point 由最新
+    standalone 与 MG 小 E 同网格数据重建并注明；其余 5 格来自矩阵作业
+    75962289/75962335/75962336/75962337（库 d48247b2 / 0ef07a60）。
+  * 09_Matrix_Summary_AC9R：24 行 Kunshan 兼容 schema，含 qcu_bicg/quda_bicg/qcu_mg/
+    quda_mg，另附 AC9R 额外 c128 mixed / QUDA full 列。
+  * 10_JobLedger_AC9R：本工作簿涉及的 35 个 AC9R 作业（purpose/elapsed/outcome/source）。
+  * 11_Failures_Notes_AC9R：strict gate 口径、near-singular stout FAIL、qcu MG c128
+    gate disabled、负结果/旧库隔离/ raw_point 重建说明。
+  * strict_gate 独立列按 Kunshan 口径计算：report PASS and residual <= 1.05*tol
+    (c64 1e-6/c128 1e-8)；runner report status 的 c64 dtype floor 2.44140625e-4 不作为
+    strict gate。
+
+- docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx（29 sheets）
+  * 从 `git show stab74:docs/kunshan_pyquda_pyqucu_measurements.xlsx`（tag stab74，
+    commit cfd2888c，2026-12-15；28 sheets）提取，保留全部 27 个数据表原样
+    （01_BestSummary … 27_SpinBasisDiagnostic，含逐列表头批注/说明/冻结/筛选/着色），
+    不含任何 AC9R 填充行；替换为新的 00_README（记录 PyQCU lib sha 14c8d143…、
+    QUDA full lib sha 904e2acb…、口径/覆盖范围/数据来源）；
+    新增 28_AllRuns_Long：将 13 个 run 类工作表（07–18、21）合并为统一 32 列长表，
+    共 203 行（含 FAIL 行，source_sheet 标明来源）。
+
+- docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx（8 sheets）
+  * 00_README：口径/arm 定义/跨环境 caveat。
+  * 01_Environment_Comparison：AC9R（DTK 25.04.2、库 d48247b2/0ef07a60）vs Kunshan
+    stab74（DTK 25.04.4、库 14c8d143/904e2acb）环境/输入/协议并排。
+  * 02_Matrix_6cell_Comparison：24 行（L24/L32 × 6 cells × c64/c128）Kunshan 与 AC9R
+    标准臂并排 + qcu/quda speedup、跨环境 speedup、相对优势变化、AC9R 额外 c128 arms、
+    AC9R 所有 arm 最佳；FAIL 行保留。
+  * 03_RawPoint_Standalone_Compare：L24/L32 r2/r4 + L48 r8 的 c64 臂、c128 selected
+    臂（qcu full vs quda mixed）、c128 uniform full-vs-full 臂（Kunshan 有测的场景）、
+    AC9R mixed-vs-mixed 臂（Kunshan stab74 多 rank 未测，空白注明）。
+  * 04_MG_RawPoint_Comparison：L24 r4/L32 r4/L48 r8 c64/c128，Kunshan mg_best vs
+    AC9R small-E FGMRES 最佳，QUDA mg_n6_post8 两侧对照。
+  * 05_Summary_By_Category：9 类汇总（matched strict-pass rows、qcu 快于 quda 计数、
+    qcu/quda 中位比、跨环境 qcu/quda speedup 与相对优势变化）。
+  * 06_Gate_Coverage：24 行矩阵 strict gate 通过计数（Kunshan/AC9R × 4 arms）。
+  * 07_Data_Sources：所有来源文件/日志/作业/快照。
+
+验证：
+- 三个 xlsx 均通过 `unzip -t` 完整性检查，openpyxl 可读；所有 sheet 名 <=31 字符。
+- xlsx 关键值抽查：AC9R L24 r2 c128 full 0.203022/23 it、mixed 0.120867/24 it；
+  L48 full 1.238487/23 it；矩阵 L24 raw_wall qcu c64 0.055661/17 it vs QUDA
+  0.063162/16 it；merged summary matched strict-pass rows 与证据日志相符。
+- 已知统计口径：合并汇总的 matched_rows 只统计双方 strict gate 都 PASS 的配对行，
+  因此 near-singular stout 与 c64 严格门 FAIL 的 cell 不进入该类统计（明细表保留）；
+  跨环境墙钟不可直接比较，summary 强调迭代/真残差与单环境比值。
+- 本次仅生成数据文件（CPU 短命令），未提交 Slurm 作业、未占用 DCU；squeue 空。
+
+相关提交：本批次将在清理后提交（docs/AGENTS.md、.gitignore、
+skills/pyqcu-form/form-audit.sh、三个 xlsx、本日志、任务书更新）。

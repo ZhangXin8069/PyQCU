@@ -548,6 +548,24 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     c64 runner PASS 但近奇异高迭代/部分未过严格门；raw wall/laplace qcu MG
     c128 PASS（L24 更快、L32 慢 1.25–1.30×）。全部原始 JSON/逐 cell 比值/严格
     门/资源台账见 `logs/v202612170320.txt`。
+- **2026-12-17 03:43 更新（三个对比 xlsx 交付；证据 `logs/v202612170343.txt`）**：
+  按用户要求生成：
+  - `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`（12 sheets）：
+    AC9R 最新版 cuda-qcu（d48247b2…）与满血 QUDA（0ef07a60…）全量实测数据，
+    含 raw point standalone（30 行最新 + 5 行 L24 r1 历史旧库标注）、raw point
+    MG（小 E 配对 + L48 bicgstab 消融 + QUDA-only r1）、111 行 MG 扫描候选、
+    12 行 EVEN=0 诊断、120 行 6 格矩阵、24 行兼容矩阵汇总、35 行作业台账、
+    失败/负结果说明；
+  - `docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`（29 sheets）：
+    从 tag stab74 工作簿快照（commit cfd2888c，27 数据表）完整提取昆山
+    stab74 cuda-qcu（14c8d143…）vs 满血 QUDA（904e2acb…）全部实测数据，无
+    AC9R 填充行；新 README + `28_AllRuns_Long`（203 行统一长表）；
+  - `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（8 sheets）：
+    AC9R vs Kunshan stab74 合并对比汇总（环境/库/输入对比、24 行 6 格矩阵对比、
+    raw point standalone 各 arm 对比、MG 对比、分类统计、strict gate 覆盖、
+    数据来源），明确标注跨环境墙钟不可直接比较与 matched strict-pass 口径。
+  `.gitignore`、`skills/pyqcu-form/form-audit.sh`（三个单文件 DOC_EXTENSION
+  精确例外）、`docs/AGENTS.md` 已同步；xlsx 通过 unzip/openpyxl 校验。
 - 关键日志（历史）：`logs/v20261215.txt`、`logs/v202612160245.txt`、
   `logs/v202612160045.txt`、`logs/v202612160003.txt`、`logs/v20261209060418.txt`
   （CUDA G40）、`logs/v202612090617.txt`（KUPL G40 + 2-rank）、
