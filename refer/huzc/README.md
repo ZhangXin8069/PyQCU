@@ -227,11 +227,14 @@ setup 降 55–90%，c64 达 QUDA MG 的 1.35–1.45×、c128 L24 1.11×、L32 �
 
 ## AC9R 2026-12-16 后续优化负结果（数字不变）
 
-AC9R 5 个缺口行对照与工作簿 sheet 28 静态块保持终版库 `5e13ac8e…` 不变；晚间
-在基线之上尝试的 Clover epilogue 融合、MG compact 绑定、多 rank BiCGStab 真
-残差核验/预触发因子均实测后退回（quick gate 30/30 仅证明构建可用）；显存池
-评估结论为 standalone steady ≈0、Legacy-MG ≤0.6–4%，详见
-`logs/v202612162330.txt`。不要重复这些方向或用非满血 QUDA 对比。
+AC9R 5 个缺口行对照与工作簿 sheet 28 静态块以最终库 `d48247b2…`（`5e13ac8e…`
++ 大格点双精度 full 默认对称 odd-Schur，2026-12-17；L48 r8 c128 full 23 it /
+1.23849 s vs QUDA 1.42010 s = 1.15×，原 even-even 1.38025 s 1.03×）为准；
+工作簿 L48 行与生成器静态块 `AC9R_MIXED_FILL` 已同步。晚间在基线之上尝试的
+Clover epilogue 融合、MG compact 绑定、多 rank BiCGStab 真残差核验/预触发
+因子均实测后退回；显存池评估 standalone steady ≈0、Legacy-MG ≤0.6–4%；MG
+小 E 优化见 `logs/v202612170057.txt`，EVEN=0 默认优化见
+`logs/v202612170154.txt`。不要重复这些负方向或用非满血 QUDA 对比。
 
 ## 环境
 

@@ -1331,9 +1331,11 @@ csw 1.160920226、t-boundary −1、warmup 1/repeat 3 实测 cuda-qcu 与满血
 QUDA（`~/quda-build/quda-install-full/lib/libquda.so` sha256
 `0ef07a60…`，全部 json `libquda.sha256` 一致；与 Kunshan stab75 差异
 0–20% 且方向不一致，迭代数同量级，无不完整迹象）。cuda-qcu 最终库
-sha256 `5e13ac8e…`（含多 rank halo staging copy-stream 重叠，2026-12-16），
-quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
-与 `logs/v202612162210.txt`。
+sha256 `5e13ac8e…`（含多 rank halo staging copy-stream 重叠，2026-12-16）；
+2026-12-17 默认库 `d48247b2…` 增加大格点双精度 full 的对称 odd-Schur 默认
+（L48 r8 c128 full），quick gate 30/30 PASS。完整记录见
+`logs/v202612161952.txt`、`logs/v202612162210.txt` 与
+`logs/v202612170154.txt`。
 
 **最终实测（AC9R，solve steady median 秒；括号内 qcu/quda 比值）**：
 
@@ -1343,19 +1345,32 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
 | L24 r4 [1,1,1,4] | 4 | 0.11464 (0.603) | 0.08085 (0.872) | 0.05509 (0.827) | 0.19015 | 0.09267 | 0.06659 |
 | L32 r2 [1,1,1,2] | 2 | 0.43103 (0.562) | 0.26531 (0.837) | 0.18899 (0.801) | 0.76763 | 0.31699 | 0.23582 |
 | L32 r4 [1,1,1,4] | 4 | 0.24943 (0.615) | 0.14640 (0.818) | 0.10643 (0.790) | 0.40583 | 0.17895 | 0.13478 |
-| L48 r8 [2,1,1,4] | 8 | 1.38025 (0.972) | 0.73537 (0.920) | 0.45934 (0.862) | 1.42010 | 0.79892 | 0.53265 |
+| L48 r8 [2,1,1,4] | 8 | 1.23849 (0.872) | 0.73537 (0.920) | 0.45934 (0.862) | 1.42010 | 0.79892 | 0.53265 |
 
 - 全部 PASS，独立真残差：qcu c128 2.4–9.0e-9、c64 5.2–8.8e-7；QUDA
   c128 9.0–9.6e-9、c64 7.5–9.1e-7。迭代数 qcu final full
-  23/23/22/22/26、mixed 24/24/22/22/24、c64 17/17/17/17/16；QUDA
+  23/23/22/22/23、mixed 24/24/22/22/24、c64 17/17/17/17/16；QUDA
   22/22/22/22/22、22/22/22/22/22、17/17/18/18/17。
 - **优化前基线**（cuda-qcu 库 `ab2c7c2a…`）5 场景混合 BiCGStab 0.243 /
   0.198 / 0.639 / 0.422 / 1.511 s，比 QUDA mixed 慢 1.62–2.36×；均匀
-  c128 比 QUDA 均匀慢 1.10–1.35×。**优化后**（库 `5e13ac8e…`）15 项同口径
-  对照 cuda-qcu 全部领先：full **1.03–1.78×**、G40 mixed **1.09–1.24×**、
-  c64 **1.16–1.27×**；qcu mixed 相对自身 full 快 1.52–1.88×（QUDA mixed
-  相对 full 快 1.78–2.28×）。L48 full 1.03× 为唯一弱项（ours 26 it vs
-  QUDA 22 it；Kunshan 实测同为 26 it，非回归）。
+  c128 比 QUDA 均匀慢 1.10–1.35×。**优化后**（库 `5e13ac8e…` + 2026-12-17 默认
+  `d48247b2…`）15 项同口径对照 cuda-qcu 全部领先：full **1.15–1.78×**、
+  G40 mixed **1.09–1.24×**、c64 **1.16–1.27×**；qcu mixed 相对自身 full 快
+  1.52–1.88×（QUDA mixed 相对 full 快 1.78–2.28×）。L48 r8 c128 full 原
+  even-even 为 26 it / 1.38025 s（1.03× 弱项）；2026-12-17 在“本地奇偶体积
+  ≥600000、double、非 mixed”条件下默认切换对称 odd-Schur（原
+  `EVEN=0` 语义，显式 `PYQCU_CLOVER_BISTABCG_EVEN=1/0` 可覆盖）后为 23 it /
+  1.23849 s / 真残差 4.431e-9 → 相对 QUDA 1.42010 s **1.15×**；L24/L32 全
+  模式与 L48 mixed/c64 保持 even-even（残差逐位不变，L32 r2/r4 与 L48 mixed
+  实测 EVEN=0 更慢，阈值 524288<600000<=663552）。
+- **大格点双精度 full 的预条件默认（2026-12-17，`lattice_clover_bistabcg.h`）**：
+  EVEN=0 实测 L48 r8 c128 full 23 it / 1.22428 s（c64 17 it / 0.48851 s 更慢），
+  L24/L32（r2/r4）与 L48 mixed 均持平或更慢；故只在 `lat_4dim >= 600000`、
+  `T=double`、非 mixed 且 env 未显式设置时默认奇数对称预条件。新库
+  `d48247b2…` 默认路径验证：L48 full 23 it / 1.23849 s / 4.431e-9（QUDA
+  1.42010 s → 1.15×）；L48 mixed 24 it / 0.73474 s、c64 16 it / 0.46163 s
+  与旧一致；L24/L32 r4 三模式迭代与真残差逐位同旧；quick gate 30/30 PASS。
+  证据 `logs/v202612170154.txt`。
 - **halo staging 重叠（2026-12-16，`lattice_wilson_dslash.h`）**：多 rank
   fast path 把 D2H/H2D staging 移到 copy stream（`stream_dims[0]` + 线程
   缓存事件），与 inside kernel / MPI 重叠；主 stream 顺序与算术不变（迭代数
@@ -1448,9 +1463,11 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
 
 > **AC9R 2026-12-16 补充（§6.9）**：Kunshan 表中 raw point 的 cuda-qcu
 > 数值为优化前旧库（e.g. L24 r4 c128 0.2083 s、mixed 未测）。AC9R 优化后
-> cuda-qcu（最终库 `5e13ac8e…`，含 halo staging copy-stream 重叠）在 5 个
-> raw point 缺口场景的 c64 / c128 full / G40 mixed 15 项同口径对照全部快于
-> 满血 QUDA：full 1.03–1.78×、mixed 1.09–1.24×、c64 1.16–1.27×。MG 补测
+> cuda-qcu（库 `5e13ac8e…` 含 halo staging copy-stream 重叠；2026-12-17 默认
+> `d48247b2…` 在 L48 r8 c128 full 默认对称 odd-Schur：1.23849 s / 23 it vs
+> QUDA 1.42010 s / 22 it → **1.15×**，原 even-even 1.38025 s/26 it 为 1.03×）
+> 在 5 个 raw point 缺口场景的 c64 / c128 full / G40 mixed 15 项同口径对照
+> 全部快于满血 QUDA：full **1.15–1.78×**、mixed 1.09–1.24×、c64 1.16–1.27×。MG 补测
 > （满血 QUDA MG n6 post8 L24/L32/L48 三档；cuda-qcu Legacy-MG FGMRES
 > `mu_pre=2/mu_post=12`+cmi1 + **2026-12-17 小 E**：L24 c64 E2 0.09769 s
 > vs QUDA 0.13222 s（PyQCU 1.35×）、c128 E1 0.18589 s vs 0.20665 s（PyQCU
@@ -1459,7 +1476,7 @@ quick gate 30/30 PASS（154.42 s）。完整记录见 `logs/v202612161952.txt`
 > 0.78127 s vs 0.87348 s（PyQCU 1.12×；bicgstab cmi1 0.67580 s → 1.29×）、
 > c128 1.79144 s vs 1.51990 s（QUDA 1.18×）。MG c64 三档领先 1.12–1.43×，
 > MG c128 L24 领先 1.11×、L32 持平、L48 仍落后 1.18×。详见
-> `logs/v202612162210.txt`、`logs/v202612170057.txt`。以下 §7 表为 Kunshan
+> `logs/v202612162210.txt`、`logs/v202612170057.txt`、`logs/v202612170154.txt`。以下 §7 表为 Kunshan
 > stab75 历史口径，保留原值。
 
 完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见

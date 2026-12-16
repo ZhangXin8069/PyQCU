@@ -1876,7 +1876,7 @@ MIXED_BICG_ROWS.append(_mixed_gap_row(
 # AC9R full-QUDA fill (2026-12-16) for the five multi-rank raw-point gap rows
 # in 28_QCU_MixedPrecision_BiCGStab.  Measurements: AC9R (Hygon DCU Z100SM,
 # DTK 25.04.2); full QUDA lib sha256 0ef07a60... (344/344 .cu.o, same Kunshan
-# full configuration); final cuda-qcu lib sha256 5e13ac8e... (halo staging copy-stream overlap); identical
+# full configuration); cuda-qcu lib sha256 5e13ac8e... (halo staging copy-stream overlap; L48 r8 c128 full re-measured 2026-12-17 with lib d48247b2... large-double-full symmetric odd-Schur default); identical
 # raw LIME + point source inputs; --atol 1e-8 (c128) / 1e-6 (c64); warmup 1 /
 # repeat 3.  Evidence: logs/v202612161952.txt and
 # docs/kunshan_pyquda_pyqucu_benchmark.md 6.9.  Values are the measured JSON
@@ -1917,9 +1917,13 @@ AC9R_MIXED_FILL: list[dict[str, Any]] = [
          quda_full=dict(median=0.405826439964585, iters=22, res=9.027573996121672e-09),
          quda_c64=dict(median=0.13478000508621335, iters=18, res=7.559909885277813e-07)),
     dict(instance='L48 r8', lattice='48 48 48 96', ranks=8, grid='2 1 1 4',
-         qcu_job='75927277', quda_job='75879958',
+         qcu_job='75927277', qcu_full_job='75954764', quda_job='75879958',
          qcu_mixed=dict(median=0.7353705189889297, iters=24, res=6.87891404745601e-09),
-         qcu_full=dict(median=1.38025056803599, iters=26, res=2.430615438103898e-09),
+         qcu_full=dict(median=1.2384873710107058, iters=23, res=4.4305993454162214e-09),
+         note_extra=(' L48 r8 c128 full re-measured 2026-12-17 with default lib '
+                     'd48247b2... (large-double-full symmetric odd-Schur default): '
+                     '1.238487 s/23 it/4.431e-09 PASS vs QUDA 1.420098 s/22 it/'
+                     '9.584e-09 (full ratio 0.872);'),
          qcu_c64=dict(median=0.45933525601867586, iters=16, res=8.772260455745852e-07),
          quda_mixed=dict(median=0.7989224499324337, iters=22, res=9.585431104490541e-09),
          quda_full=dict(median=1.420097884023562, iters=22, res=9.584380100643754e-09),
@@ -1943,12 +1947,16 @@ def _ac9r_fill_rows() -> list[dict[str, Any]]:
         note = (
             f"AC9R 2026-12-16 fill (replaces 实测缺口): full QUDA lib sha256 "
             f"0ef07a60… (344/344 .cu.o, same Kunshan full configuration), "
-            f"cuda-qcu final lib sha256 5e13ac8e… (halo staging copy-stream overlap); identical raw LIME + point source; "
+            f"cuda-qcu final lib sha256 5e13ac8e… (halo staging copy-stream overlap; "
+            f"L48 r8 c128 full updated 2026-12-17 with default lib d48247b2…); "
+            f"identical raw LIME + point source; "
+            f"{entry.get('note_extra', '')}"
             f"qcu/QUDA ratios: mixed {qm['median']/dm['median']:.3f}, full "
             f"{qf['median']/df['median']:.3f}, c64 {q64['median']/d64['median']:.3f}; "
             f"c64 qcu {q64['median']:.6f} s/{q64['iters']} it/{q64['res']:.3e} PASS vs "
             f"QUDA {d64['median']:.6f} s/{d64['iters']} it/{d64['res']:.3e}. "
-            f"All PASS. Evidence logs/v202612161952.txt, logs/v202612162210.txt; "
+            f"All PASS. Evidence logs/v202612161952.txt, logs/v202612162210.txt, "
+            f"logs/v202612170154.txt; "
             f"docs/kunshan_pyquda_pyqucu_benchmark.md 6.9.")
         filled.append(mixed_build_row(
             instance=f"{entry['instance']} raw_point standalone G40 (AC9R fill 2026-12-16)",
@@ -1962,7 +1970,8 @@ def _ac9r_fill_rows() -> list[dict[str, Any]]:
                              "c128/c64 and full QUDA bicg_c128 / bicg_c128_mixed"
                              "(--sloppy-precision single) / c64 on the identical raw "
                              "LIME point-source input"),
-            qcu_full_row=row("standalone_bicg_c128", qf, entry["qcu_job"]),
+            qcu_full_row=row("standalone_bicg_c128", qf,
+                             entry.get("qcu_full_job", entry["qcu_job"])),
             quda_mixed_row=row("bicg_c128_mixed", dm, entry["quda_job"]),
             quda_full_row=row("bicg_c128", df, entry["quda_job"]),
             note=note))
@@ -2005,7 +2014,7 @@ SHEET_ORDER = [
     ("25_SourceFiles", "数据源文件索引（JSON/TSV/输入身份；不含 dryrun 与重复副本）", SOURCE_COLS, SOURCE_ROWS),
     ("26_SolutionComparison", "PyQCU vs QUDA 直接解向量比对（canonical [spin,color,x,y,z,t]；严格门相对 L2 阈值 c64≤1e-4、c128≤1e-6；含各验证 job 的每个通过配置对）", SOLUTION_COLS, SOLUTION_ROWS),
     ("27_SpinBasisDiagnostic", "自旋基诊断（L24 r1）：默认 raw 直接比对通过；历史 V 变换反而失配，仅诊断记录", DIAG_COLS, DIAG_ROWS),
-    ("28_QCU_MixedPrecision_BiCGStab", "真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish）同实例对照：Kunshan 实测 L24 r1；多 rank 5 行原为 实测缺口,待补齐，已于 2026-12-16 用 AC9R 满血 QUDA 同实例实测填充（cuda-qcu 最终库 5e13ac8e…（含 halo staging copy-stream 重叠）；QUDA 满血库 0ef07a60…；见 §6.9 / logs/v202612161952.txt）；不含 Legacy-MG 混合层级 run_mixed/mg_best_c128（严重测试bug I31 更正，MG ≠ BiCGStab）", MIXED_BICG_COLS, MIXED_BICG_ROWS),
+    ("28_QCU_MixedPrecision_BiCGStab", "真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish）同实例对照：Kunshan 实测 L24 r1；多 rank 5 行原为 实测缺口,待补齐，已于 2026-12-16 用 AC9R 满血 QUDA 同实例实测填充（cuda-qcu 最终库 5e13ac8e…（含 halo staging copy-stream 重叠；L48 r8 c128 full 于 2026-12-17 以默认库 d48247b2… 大格点双精度 full odd-Schur 默认重测）；QUDA 满血库 0ef07a60…；见 §6.9 / logs/v202612161952.txt）；不含 Legacy-MG 混合层级 run_mixed/mg_best_c128（严重测试bug I31 更正，MG ≠ BiCGStab）", MIXED_BICG_COLS, MIXED_BICG_ROWS),
 ]
 
 

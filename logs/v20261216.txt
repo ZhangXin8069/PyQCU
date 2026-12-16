@@ -231,10 +231,16 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   监控器任务书（当前 cron `a73febfe` 已指向 `logs/v20261216.txt`，内容
   随本文件更新；如路径变化同步更换）。
 
-**最终状态（2026-12-16 23:55；证据 `logs/v202612162210.txt`、`logs/v202612162330.txt`）**：
+**最终状态（2026-12-17 01:54；证据 `logs/v202612162210.txt`、`logs/v202612162330.txt`、
+`logs/v202612170057.txt`、`logs/v202612170154.txt`）**：
 - 数据补齐与对照交付全部完成并提交：5 个缺口行 AC9R 实测、满血 QUDA 核对、
-  standalone 15/15 同口径快于 QUDA（full 1.03–1.78×、mixed 1.09–1.24×、
-  c64 1.16–1.27×）。**2026-12-17 00:57 Legacy-MG 小 E 优化（仅配置
+  standalone 15/15 同口径快于 QUDA（full 1.15–1.78×、mixed 1.09–1.24×、
+  c64 1.16–1.27×）；**2026-12-17 01:54 大格点双精度 full 默认对称 odd-Schur**
+  （`lattice_clover_bistabcg.h` `_refresh_parity`：`lat_4dim>=600000`、double、
+  非 mixed 且 EVEN env 未设；新库 `d48247b2…`）：L48 r8 c128 full 26 it /
+  1.38025 s → **23 it / 1.23849 s / 真残差 4.431e-9**（QUDA 1.42010 s →
+  **1.15×**）；L24/L32 与 L48 mixed/c64 保持 even-even（残差逐位不变）；
+  quick gate 30/30 PASS。**2026-12-17 00:57 Legacy-MG 小 E 优化（仅配置
   `--dof 12 E`，无代码改动，库仍 `5e13ac8e…`；证据 `logs/v202612170057.txt`）**：
   L24 c64 E2 0.09769 s（QUDA 0.13222，1.35×）、c128 E1 0.18589 s（0.20665，
   1.11×）；L32 c64 E1 0.17880 s（0.25550，1.43×）、c128 E1 0.40491 s
@@ -242,12 +248,14 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   （1.12×；bicgstab cmi1 0.67580，1.29×）、c128 1.79144 s（QUDA 快 1.18×）。
   工作簿 sheet 28（仅 standalone）、报告 §6.9/§7、生成器、README、skills 与
   日志已同步。
-- “显著超越满血 QUDA”目标仍有两项弱项：L48 full c128 1.03×（26 vs 22 it）
-  与 MG c128 L48 落后 1.18×（L32 为持平、L24 领先 1.11×）；MG c64 与 MG c128
-  L24 已稳定领先。2026-12-16 晚 4 个后续方向（Clover epilogue 融合、MG compact、
-  真残差核验、预触发因子）实测后全部回退，负结果归档于
-  `logs/v202612162330.txt`；显存池评估同日志 §4（探针仅 0.32 ms/cycle，<0.5%）。
-- 当前最强库 `5e13ac8e…`；工作区干净、队列为空、监控器保持运行。
+- “显著超越满血 QUDA”目标剩余弱项：仅 MG c128 L48 落后 1.18×（L32 为持平
+  1.00×、L24 领先 1.11×）；MG c64 三档 1.12–1.43×、standalone 15/15 全部领先
+  （full 1.15–1.78×，L48 full 1.03× 已解决）。2026-12-16 晚 4 个后续方向
+  （Clover epilogue 融合、MG compact、真残差核验、预触发因子）实测后全部回退，
+  负结果归档于 `logs/v202612162330.txt`；显存池评估同日志 §4（探针仅
+  0.32 ms/cycle，<0.5%）。
+- 当前最强库 `d48247b2…`（含大格点双精度 full odd-Schur 默认；功能基线
+  `5e13ac8e…` + 1 行头文件选择）；工作区干净、队列为空、监控器保持运行。
 
 **完成状态（2026-12-16 19:52，证据 `logs/v202612161952.txt`）**：§0.6 已完成。
 
@@ -364,6 +372,24 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
 0.45894 s（QUDA 1.13×）/ L48 1.79144 s（QUDA 1.18×）仍落后；L48 重叠 ≈0
 （跨节点网络主导）。工作簿 sheet 28 的 AC9R 行已同步为 `5e13ac8e…` 终版实测；
 混合参数扫描（TRIGGER/INTERVAL/DELTA 9 配置）无迭代变化，保持默认。
+- **2026-12-17 01:54 更新（大格点双精度 full 默认 odd-Schur；证据 `logs/v202612170154.txt`）**：
+  - EVEN=0 诊断（基线库 `5e13ac8e`）：L48 r8 c128 full 23 it / 1.22428 s
+    （复测 1.22430 s）/ 真残差 4.4306e-9（旧默认 even-even 26 it / 1.38025 s；
+    QUDA 1.42010 s → 1.16×）；但 L48 c64 EVEN=0 17 it/0.48851 s 慢 6.4%、
+    L48 mixed 24 it/0.75186 s 慢 2%、L32 r4 c128 full 23 it/0.27201 s 慢 9%、
+    L32 r4 mixed 24 it/0.15790 s 慢 8%、L32 r2 c128 full 23 it/0.45064 s 慢 4.5%；
+    L24 三模式持平/噪声内。
+  - 代码改动 `cpp/cuda/qcu/include/lattice_clover_bistabcg.h` `_refresh_parity()`：
+    仅当 `lat_4dim>=600000`、`sizeof(T)==double`、非 mixed（MIXED env 未设）且
+    `PYQCU_CLOVER_BISTABCG_EVEN` 未显式设置时默认 `even_pc_=false`（对称
+    odd-Schur）；显式 EVEN=1/0 仍覆盖；提交 `f9d5d437`，库 `d48247b2…`。
+  - 新库默认验证：quick gate 30/30 PASS（作业 75954772，3:29）；L48 r8
+    默认（75954764，4:28）full 23 it/1.23849 s/4.4306e-9（QUDA 1.15×）、
+    mixed 24 it/0.73474 s、c64 16 it/0.46163 s（后两者与旧一致）；L24/L32 r4
+    默认（75954769，2:31）三模式迭代与真残差逐位同旧（full 23/22 it、
+    mixed 24/22 it、c64 17/17 it）。工作簿 sheet 28 L48 行、报告 §6.9/§7/
+    生成器/README/skills 已同步；作业 8 个全部 COMPLETED（≤8 task/≤4 节点），
+    队列为空。
 - **2026-12-17 00:57 更新（Legacy-MG 小 E 优化；证据 `logs/v202612170057.txt`）**：
   - 发现 L24/L32 MG 减小 coarse E（`--dof 12 E`）可保持迭代数并使 solve/setup
     大幅下降：L24 c64 E2 3 it/0.09769 s（复测 0.09867；QUDA 0.13222 → 1.35×）、
