@@ -1110,6 +1110,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         except OSError:
             return 0
 
+    # Each aligned runner arm must use its own QCU_LOG_DIR: sharing the
+    # default logs/clover_multigrid.log across concurrent jobs made the log
+    # delta (and therefore iterations_per_solve) contain foreign lines.
+    # Start after the tuning phase so only warmup+repeat primary solves count.
     _native_log_start = _native_log_size()
     warmup_seconds: list[float] = []
     warmup_local_seconds: list[float] = []
@@ -1456,6 +1460,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         # backward compatibility.
         "iterations": _primary_iterations,
         "iterations_per_solve": _primary_outer_iters,
+        "final_iterations": (
+            _primary_outer_iters[-1] if _primary_outer_iters else None),
         "iterations_total": (
             sum(_primary_outer_iters) if _primary_outer_iters else None),
         "iterations_source": (

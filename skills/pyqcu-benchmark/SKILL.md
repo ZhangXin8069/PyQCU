@@ -260,6 +260,12 @@ QUDA autotune，warmup≥1，steady 为 post-tune），并保留 `tunecache.tsv`
 `parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`。
 旧 `QUDA_ENABLE_TUNING=0` 行只能标为 tune-off 历史/其他配置，不得写入“满血
 tuned QUDA”结论（2026-12-17 严重实测错误警示；见 `logs/v202612170615.txt`）。
+**第二次纠正（2026-12-17 PM）**：对齐对照还必须 `--max-iter 5000`（1000 太低），
+solver target 5e-7/5e-9 与 gate 1e-6/1e-8 分离（QUDA `--solve-tol`/`--tol`；
+QCU `--atol`/`--acceptance-atol`），剔除 `qcu_mg_smallE_*` 假 MG，并在汇总逐项
+给出 qcu-mg 精确配置、独立 `true_final_residual` 与 `final_iterations`；不得只
+显示 `best` arm 名或省掉真残差/真迭代。详见 `logs/v202612170959.txt` 与 aligned
+工作簿 v2。
 详细执行与证据口径见
 [`references/qcu-multigrid-20261023.md`](references/qcu-multigrid-20261023.md)。
 

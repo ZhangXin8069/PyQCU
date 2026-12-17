@@ -37,8 +37,12 @@ See
   3/6/12 等 rank 数必须 fail-closed。
 - 六项正确性矩阵为 Torch/CUDA/KUPL × Legacy/Strict，统一只在 `8×8×8×16` 运行；
   同批要有
-  QUDA aligned MG 和 Torch/CUDA/KUPL/QUDA BiCGStab 对照。计时只用 trace-off，并设置
-  `QUDA_ENABLE_TUNING=0`。
+  QUDA aligned MG 和 Torch/CUDA/KUPL/QUDA BiCGStab 对照。历史基线计时只用 trace-off，并设置
+  `QUDA_ENABLE_TUNING=0`（tune-off 历史协议；2026-12-17 起对齐满血 tuned 对照须
+  `QUDA_ENABLE_TUNING=1` + `--quda-tuning` + `warmup>=1`，见 `logs/v202612170615.txt`）。
+  **2026-12-17 PM 第二次纠正**：还要 `--max-iter 5000`（旧 1000 太低）、solver
+  target 5e-7/5e-9 与 gate 1e-6/1e-8 分离、剔除 `qcu_mg_smallE_*` 假 MG、逐项
+  展开 qcu-mg 配置并导出独立 `true_final_residual`/`final_iterations`；见纠正日志。
 - 大格 `24×24×24×64` c64 Strict 两层初始化运行约 33m50s 仍未完成，项目已决定大格
   Strict benchmark 行 SKIP。该记录是未完成下界，不是数值失败或性能结果。
 - 长测试必须分阶段输出进度并设置阶段/总超时。GPU 100% util 但长时间无输出不能作为

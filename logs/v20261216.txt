@@ -659,3 +659,31 @@ tune-off，没有做 QUDA tune——这是严重实测错误，必须重测，�
     Elapsed 00:02:30，`ulimit -c 0`）**30/30 PASS**，队列为空。
   - 全部作业 `ulimit -c 0`，提交前队列空，同时 ≤4（账户 8 DCU 上限），
     结束后队列空；资源与 Elapsed 见 `logs/v202612170615.txt` §5–§6。
+
+- **2026-12-17 PM 第二次严重实测错误纠正 + 纠正后 aligned 重测（证据
+  `logs/v202612170959.txt`）**：
+  - 用户再次指出四项严重错误：`--max-iter 1000` 太小导致许多不收敛；qcu-mg
+    只展示 best 无具体配置；`qcu_mg_smallE_*` 是假 MG 无意义；汇总缺独立
+    true_final_residual / final_iterations。旧 aligned v1（commit `02f6a27b`，
+    156 行）已标记历史作废；全部错误已写入 docs/logs/skills/代码注释。
+  - 纠正协议：`--max-iter 5000`；solver target c64 5e-7/c128 5e-9，gate
+    1e-6/1e-8 分离（QUDA `--solve-tol`；QCU `--acceptance-atol`）；smallE
+    彻底剔除；每 arm 独立 QCU_LOG_DIR；qcu-mg 每 cell 展开具体配置；每行/汇总
+    含 true_final_residual 与 final_iterations；数据 13 cell ×10 arms=130 行，
+    summary 26、tune 286、QUDA tuning 65（65/65 tuning enabled）。
+  - 结果：c64 qcu mg_best strict PASS 11/13、QUDA tuned MG 12/13（matched 11，
+    mg_best 更快 2/11）；c128 qcu mg_best 13/13、QUDA tuned MG 13/13（matched 13，
+    mg_best 更快 4/13）；仅 8 行 c64 stout 近奇异非 strict PASS（如实保留）。
+    旧 L32 stout_laplace QUDA c64 BiCG max_iter=1000 FAIL -> 5000 it/9.055e-7 PASS；
+    L48 qcu mg c64 重试 PASS 20 it/1.873e-7（首次 job 75979702 早退 137，
+    retry 75981018 PASS）。
+  - 作业/资源：矩阵 8 个作业（75976899/75977062/75977120/75977776/75978253/
+    75979416/75979702/75981018）Elapsed 分别 00:05:12/00:31:50/00:20:34/
+    00:31:41/00:21:19/00:02:18/00:22:17/00:02:53；非 L48 作业 4 task×4 CPU/4 DCU
+    （16 CPU），L48 4 节点/8 task×4 CPU/8 DCU（32 CPU）；最大并发 2 个
+    4-DCU 作业=8 DCU；结束后队列空。改动后快速门 75981427（1 task×4 CPU/1 DCU，
+    Elapsed 00:03:38）**30/30 PASS**（207.10 s）。
+  - 交付：纠正后主工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+    重写（10 arm/130 行/26 summary/286 tune/65 QUDA tuning，含精确配置与真残差/
+    真迭代）；`ac9r_kunshan...xlsx` aligned sheets 08–10 同步刷新；docs/skills/
+    code comments 全部更新；旧 aligned v1 仅历史保留。

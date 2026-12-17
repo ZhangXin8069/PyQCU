@@ -1,5 +1,14 @@
 # 昆山 PyQCU vs PyQUDA/QUDA 实测基线（持续更新）
 
+> **⚠ 2026-12-17 口径警示（历史 Kunshan 基线）**：本文件 Kunshan stab74/75 的
+> QUDA 行均按 `QUDA_ENABLE_TUNING=0` tune-off 采集，不是满血 tuned QUDA；
+> AC9R 填充/旧 MG 行含 tune-off/small-E 口径问题。对齐最佳配置 + 满血 tuned
+> QUDA 主数据见 `logs/v202612170615.txt`、
+> `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`、
+> `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1。此外 2026-12-17 PM 第二次
+> 纠正记录：旧 aligned 的 max-iter 1000 过低、qcu_mg_smallE 是假 MG 已剔除、
+> qcu-mg 配置须逐 cell 展开、汇总须含 true_final_residual/final_iterations。
+
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见
 > `docs/kunshan_pyquda_pyqucu_benchmark.md`；全部逐档 JSON 数据汇总为

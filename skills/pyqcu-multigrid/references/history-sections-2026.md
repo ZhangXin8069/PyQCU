@@ -1,3 +1,8 @@
+> **⚠ 2026-12-17 口径警示**：本历史文件中的 AC9R/Kunshan QUDA 数值均为旧协议
+> `QUDA_ENABLE_TUNING=0` tune-off；小 E 是假 MG，已从新主数据剔除（不得再测/展示）；
+> 旧 Legacy-MG 条目为其他配置，非对齐 `mg_best`；对齐最佳配置 + 满血 tuned
+> QUDA 主数据见 `logs/v202612170959.txt`、aligned 工作簿 v2 与 benchmark §6.10.1。
+
 ## levels=3：何时有收益、代价与已知边界（2026-12-13 实测）
 
 **结论**：levels=3 的收益来自「每 V-cycle 的粗求解变便宜」，不是迭代数

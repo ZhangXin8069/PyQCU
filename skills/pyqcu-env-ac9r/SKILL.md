@@ -214,8 +214,9 @@ QUDA 结果冒充“满血 QUDA”；结果在 stout 近奇异格上小 E MG 迭
    `--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run，并开启
    `--tune-solver --tune-budget 600 --tune-repeat 1` 逐格 tune（保留
    `report["tuning"]["samples"]` 全部候选）；c128 另设
-   `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。small-E 只能作为“其他配置”
-   单独记录并明确标注，不得当作 best。
+   `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。**small-E 是假 MG，已从
+   runner/矩阵/汇总/工作簿/文档彻底剔除，不得再测量或展示（2026-12-17 PM
+   第二次严重错误纠正）**。
 2. **QUDA 必须满血 + 经 QUDA tune**：`QUDA_PATH=$HOME/quda-build/quda-install-full`，
    `QUDA_ENABLE_TUNING=1`，benchmark 必须传 `--quda-tuning`（会设置
    `pyquda.init(enable_tuning=True)` 并在首轮 warmup 完成/加载 QUDA autotune），
@@ -224,9 +225,32 @@ QUDA 结果冒充“满血 QUDA”；结果在 stout 近奇异格上小 E MG 迭
    parameters` 作为证据，报告必须有 `tuning.enabled=true`、
    `parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`。
    **不得**把 `QUDA_ENABLE_TUNING=0` 的旧数据写成“满血/tuned QUDA”。
-3. 其他配置（qcu c64 / c128 full / c128 mixed standalone、small-E、QUDA full c128、
+3. 其他配置（qcu c64 / c128 full / c128 mixed standalone、QUDA full c128、
    QUDA tuned 五档）全部记录到同一 aligned 工作簿/日志，不得只报告最佳一条。
    完整事件、协议、作业与数据见 `logs/v202612170615.txt`。
+
+## ⚠ 2026-12-17 PM 第二次严重实测错误（必须读，勿再犯）
+
+上一轮 aligned 数据另有四项严重错误：
+1. **`--max-iter 1000` 太低**，许多行在 1000 上限/边界未收敛；旧 c64/c128
+   还在 1e-6/1e-8 边界停止导致独立真残差略超门。纠正：`max_iter=5000`；
+   solver target c64 `5e-7`、c128 `5e-9`，严格 gate 保持 c64 `1e-6`、c128
+   `1e-8`（QCU `--atol` vs `--acceptance-atol`；QUDA `--solve-tol` vs `--tol`）。
+2. **qcu-mg 展示只给 `best` arm 名，未给具体配置**。纠正：每 cell/每行必须
+   展开 `outer/smoother/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/coarse_max_iter/
+   coarse_tol_factor/restart/build_batch_size/coarse_c64/fine64/tune winner/
+   tune candidates/config_description`，并写入 `02/03` 表和文档。
+3. **`qcu_mg_smallE_*` 是假 MG**，没有测量/展示意义；已从 runner、矩阵、汇总、
+   工作簿、文档中完全删除，不得再作为 MG 或其他配置出现。
+4. **汇总缺独立真最终残差与真最终迭代次数**，且共享 native log 造成迭代聚合
+   污染。纠正：每行/汇总导出 `true_final_residual`、`final_iterations`（并附
+   `iterations_median`/`iterations_per_solve`/`iterations_source`）；runner
+   为每个 arm 设置独立 `QCU_LOG_DIR`。
+新主数据为 13 cell ×10 arms=130 行（旧 156 行/含 smallE、1000-it 的
+`02f6a27b` 数据仅历史保留）；strict PASS：c64 qcu mg_best **11/13**、QUDA tuned
+MG **12/13**；c128 qcu mg_best **13/13**、QUDA tuned MG **13/13**；仅 8 行 c64
+stout 近奇异非 strict PASS（如实保留），65/65 QUDA 臂 tuning 证据保留；证据为
+`logs/v202612170959.txt` 与 aligned 工作簿 v2。
 
 ## 快速套用（已配置好的机器）
 
@@ -256,18 +280,17 @@ sbatch ~/quda-build/verify-env-final.sh
 # （2026-12-09 实测作业 75351613）；补激活后同一库 31/31 PASS
 # （作业 75352063，279.75 s）。CUDA-only 作业不需要这一步。
 
-# 满血 QUDA（2026-12-16 构建，独立前缀；默认 env.sh 仍用 ~/quda-build/quda-install）：
+# full-build QUDA（2026-12-16 构建，独立前缀；默认 env.sh 仍用 ~/quda-build/quda-install；
+# 历史对照为 QUDA_ENABLE_TUNING=0 tune-off，对齐 tuned 对照需 --quda-tuning/1）：
 #   QUDA_PATH=$HOME/quda-build/quda-install-full
 #   LD_LIBRARY_PATH=$QUDA_PATH/lib:$LD_LIBRARY_PATH
 #   PYTHONPATH=$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:$PYTHONPATH
 # 详见 references/quda-build.md §13 与 logs/v202612160545.txt。
-# 满血 QUDA 同实例对照（L24/L32/L48 raw point standalone Clover BiCGStab
-# c64/c128/G40 mixed + Legacy-MG 小 E + L48 full 默认 odd-Schur；cuda-qcu
-# 最终库 d48247b2… vs QUDA 0ef07a60…）：docs/kunshan_pyquda_pyqucu_benchmark.md
-# §6.9/§6.10、logs/v202612170154.txt；三份对比工作簿
-# docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx、
-# docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx、
-# docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx。
+# 历史 full-build/tune-off QUDA 同实例对照（旧 MG 小 E 是假 MG，已剔除；不是 aligned best）：
+# docs/kunshan_pyquda_pyqucu_benchmark.md §6.8–§6.10 旧表、logs/v202612170154.txt；
+# 对齐最佳配置 + 满血 tuned QUDA 主数据（2026-12-17 PM 纠正 v2）：
+# docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx 与纠正日志；
+# 旧 logs/v202612170615.txt 为 max-iter1000/smallE 历史数据，不再作主数据。
 
 # 发布 venv（data/tmp/venv-release，mpi4py 链接 OpenMPI 4.1.6）与 conda
 # OpenMPI 5 的 MCA 组件路径不兼容：若继承

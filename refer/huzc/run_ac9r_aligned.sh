@@ -1,10 +1,24 @@
 #!/bin/bash
-# AC9R aligned 6-cell matrix runner: matches stab74-Kunshan configuration protocol.
-# - cuda-qcu best MG: mg_best (E20 / grid 4 4 4 4 / nv-iters 3 / FGMRES+MR /
-#   coarse-max-iter 8 / coarse-tol-factor 1e9 / restart 5 / in-run hierarchy /
-#   --tune-solver) with c128 PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1.
-# - other configs also recorded: qcu c64/c128 full/c128 mixed BiCGStab and
-#   small-E fixed MG (old config); all 11 tuning candidates in report["tuning"].
+# AC9R aligned 6-cell matrix runner (corrected 2026-12-17 PM).
+# Severe errors fixed in this protocol (must stay in docs/logs/skills/comments):
+#   - old --max-iter 1000 was too low: many rows stopped at the cap;
+#     now --max-iter 5000 for every QCU and QUDA arm.
+#   - old summary hid concrete qcu-mg config behind "best" and omitted true
+#     final residual / final iteration; now concrete config args are recorded
+#     and reports are parsed for true final residual / final iterations.
+#   - old qcu_mg_smallE_* was a fake/meaningless MG configuration and is
+#     removed from this runner and all new data.
+# - cuda-qcu MG = mg_best (E20 --dof 12 20 / mg-grid 4 4 4 4 / nv-iters 3 /
+#   FGMRES+MR / mu-pre 0 mu-post 20 / coarse-max-iter 8 / coarse-tol-factor 1e9 /
+#   restart 5 / in-run hierarchy / --tune-solver, all 11 candidates recorded);
+#   c128 adds PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1.
+# - solver stopping target is 0.5x the acceptance gate so the independent true
+#   residual lands inside the strict gate: c64 atol 5e-7 vs gate 1e-6;
+#   c128 atol 5e-9 vs gate 1e-8 (QCU: --atol vs --acceptance-atol;
+#   QUDA: --solve-tol vs --tol).  Full config/true residual/final iterations
+#   are written to reports and the summary/workbook.
+# - other configs recorded: cuda-qcu standalone c64 / c128 full / c128 mixed;
+#   full QUDA tuned bicg c64 / c128 full / c128 mixed / MG c64 / MG c128.
 # - full QUDA (quda-install-full) with QUDA_ENABLE_TUNING=1 + --quda-tuning;
 #   first warmup completes/loads tuning, steady samples are post-tuning;
 #   tunecache.tsv kept and fingerprinted per job.
@@ -19,12 +33,13 @@ source /work/home/ac9rhm6bgh/PyQCU/env.sh >/dev/null 2>&1
 REPO=/work/home/ac9rhm6bgh/PyQCU
 PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
 WRAP="$REPO/refer/huzc/srun_mpi_wrapper.sh"
-BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results
+BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2
 IN=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-matrix/inputs
 TAG="${TAG:?TAG=L24|L32}"
 CELLS="${CELLS:?CELLS=...}"
 REPEAT="${REPEAT:-$([ "$TAG" = L24 ] && echo 3 || echo 2)}"
 JOBTAG="${JOBTAG:-${SLURM_JOB_ID:-manual}}"
+MAX_ITER="${MAX_ITER:-5000}"
 QRES="$BASE/quda-resource-${TAG}-${JOBTAG}"
 mkdir -p "$QRES"
 
@@ -43,7 +58,6 @@ if [ "$TAG" = L24 ]; then
   STOUT_SHA="bcabe5ef3e8809d9bfb1050a56a97012c007cdee86d30fc552212956a50cddba"
   POINT_NPY="/work/home/ac9rhm6bgh/.claude/jobs/beffeee9/tmp/quda-full/source_point_24x24x24x64_c128.npy"
   POINT_H5="/work/home/ac9rhm6bgh/.claude/jobs/beffeee9/tmp/ac9r-compare/L24_r4_mg/source_point_24x24x24x64_c128.h5"
-  DOF_SMALL_C64=2; DOF_SMALL_C128=1
 else
   LAT="32 32 32 64"; L=32
   RAW_LIME="/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime"
@@ -52,7 +66,6 @@ else
   STOUT_SHA="7a85eae16cde1e22ba54c97bbd77b91685655b8186e180b3d2a3528f2d372e7a"
   POINT_NPY="/work/home/ac9rhm6bgh/.claude/jobs/beffeee9/tmp/ac9r-compare/sources/source_point_32x32x32x64_c128.npy"
   POINT_H5="/work/home/ac9rhm6bgh/.claude/jobs/beffeee9/tmp/ac9r-compare/L32_r4_mg/source_point_32x32x32x64_c128.h5"
-  DOF_SMALL_C64=1; DOF_SMALL_C128=1
 fi
 WALL_NPY="$IN/source_wall_t0_${TAG}.npy"; WALL_H5="$IN/source_wall_t0_${TAG}.h5"
 EIG_NPY="$IN/source_eig_${TAG}_t0_c128.npy"
@@ -89,12 +102,13 @@ PY
 run_qcu_bicg() {
   local name="$1" gauge="$2" src="$3" sm="$4"; shift 4
   local out="$OUT/qcu_${name}.json" log="$OUT/qcu_${name}.log"; rm -f "$out"
+  local qlog="$OUT/qcu_log_${name}"; mkdir -p "$qlog"
   local stout_args=()
   if [ "$sm" = stout ]; then stout_args=(--stout-nstep 1 --stout-rho 0.125 --stout-dir-ignore 4 --stout-staple-convention quda --stout-already-applied); fi
-  timeout 1200 "$WRAP" -np 4 "$PY" -B pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py \
+  QCU_LOG_DIR="$qlog" timeout 1500 "$WRAP" -np 4 "$PY" -B pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py \
     --gauge "$gauge" --lat $LAT --grid 1 1 1 4 --source "$src" \
     --mass -0.277 --csw 1.160920226 --t-boundary -1 ${stout_args[@]+"${stout_args[@]}"} "$@" \
-    --max-iter 1000 --warmups 1 --repeats "$REPEAT" --report "$out" > "$log" 2>&1
+    --max-iter "$MAX_ITER" --warmups 1 --repeats "$REPEAT" --report "$out" > "$log" 2>&1
   local rc=$?
   echo "rc=$rc qcu_bicg $TAG $CELL $name $(latest_json_probe "$out" qcu_bicg)"
 }
@@ -102,12 +116,19 @@ run_qcu_bicg() {
 run_qcu_mg() {
   local name="$1" gauge="$2" gsha="$3" src="$4" sm="$5" dtype="$6" atol="$7"; shift 7
   local out="$OUT/qcu_mg_${name}.json" log="$OUT/qcu_mg_${name}.log"; rm -f "$out"
+  local qlog="$OUT/qcu_log_${name}"; mkdir -p "$qlog"
+  local solve_atol
+  case "$dtype" in
+    c64) solve_atol=5e-7;;
+    c128) solve_atol=5e-9;;
+    *) echo "bad dtype $dtype" >&2; return 1;;
+  esac
   local stout_args=()
   if [ "$sm" = stout ]; then stout_args=(--stout-nstep 1 --stout-rho 0.125 --stout-dir-ignore 4 --stout-already-applied); fi
-  timeout 1500 "$PY" -B pyqcu/testing/simple/mpi/solve_case.py --backend cuda \
+  QCU_LOG_DIR="$qlog" timeout 1800 "$PY" -B pyqcu/testing/simple/mpi/solve_case.py --backend cuda \
     --gauge "$gauge" --gauge-direct --gauge-sha256 "$gsha" --source "$src" --source-direct \
     --lat $LAT --grid 1 1 1 4 --ranks 4 --mass -0.277 --csw 1.160920226 --t-boundary -1 \
-    ${stout_args[@]+"${stout_args[@]}"} --dtype "$dtype" --atol "$atol" --acceptance-atol "$atol" --max-iter 1000 \
+    ${stout_args[@]+"${stout_args[@]}"} --dtype "$dtype" --atol "$solve_atol" --acceptance-atol "$atol" --max-iter "$MAX_ITER" \
     "$@" --warmup 1 --repeat "$REPEAT" --omp-threads 4 --bind-to none --map-by slot --libqcu default --build-device cuda \
     --skip-solution-output --mpirun "$WRAP" --work-dir "$OUT/work_${name}" \
     --output "$OUT/qcu_mg_${name}.sol.h5" --report "$out" > "$log" 2>&1
@@ -131,12 +152,18 @@ record_tunecache() {
 run_quda() {
   local name="$1" gauge="$2" src="$3" sm="$4" dtype="$5" tol="$6"; shift 6
   local out="$OUT/quda_${name}.json" log="$OUT/quda_${name}.log"; rm -f "$out"
+  local solve_tol
+  case "$dtype" in
+    c64) solve_tol=5e-7;;
+    c128) solve_tol=5e-9;;
+    *) echo "bad dtype $dtype" >&2; return 1;;
+  esac
   local stout_args=()
   if [ "$sm" = stout ]; then stout_args=(--stout-steps 1 --stout-rho 0.125 --stout-dir-ignore 4 --stout-already-applied); fi
-  "${quda_env[@]}" timeout 1500 "$WRAP" -np 4 "$PY" -B pyqcu/testing/quda/benchmark_quda_lime_mpi.py \
+  "${quda_env[@]}" timeout 1800 "$WRAP" -np 4 "$PY" -B pyqcu/testing/quda/benchmark_quda_lime_mpi.py \
     --gauge "$gauge" --lat $LAT --grid 1 1 1 4 --source "$src" \
     --mass -0.277 --csw 1.160920226 --t-boundary -1 ${stout_args[@]+"${stout_args[@]}"} \
-    --dtype "$dtype" --tol "$tol" --max-iter 1000 "$@" \
+    --dtype "$dtype" --tol "$tol" --solve-tol "$solve_tol" --max-iter "$MAX_ITER" "$@" \
     --warmups 1 --repeats "$REPEAT" --quda-tuning --report "$out" > "$log" 2>&1
   local rc=$?
   record_tunecache "$name"
@@ -157,9 +184,9 @@ for c in $CELLS; do
   echo "--- cell=$TAG $CELL start=$(date -Is) gauge_sha=$(sha256sum "$gauge" | cut -d' ' -f1) src_npy_sha=$(sha256sum "$srcnpy"|cut -d' ' -f1) src_h5_sha=$(sha256sum "$srch5"|cut -d' ' -f1)"
 
   # --- cuda-qcu standalone configs (best + other) ---
-  run_qcu_bicg c64 "$gauge" "$srcnpy" "$sm" --dtype c64 --atol 1e-6
-  run_qcu_bicg c128_full "$gauge" "$srcnpy" "$sm" --dtype c128 --atol 1e-8
-  run_qcu_bicg c128_mixed "$gauge" "$srcnpy" "$sm" --dtype c128 --atol 1e-8 --mixed-precision
+  run_qcu_bicg c64 "$gauge" "$srcnpy" "$sm" --dtype c64 --atol 5e-7 --acceptance-atol 1e-6
+  run_qcu_bicg c128_full "$gauge" "$srcnpy" "$sm" --dtype c128 --atol 5e-9 --acceptance-atol 1e-8
+  run_qcu_bicg c128_mixed "$gauge" "$srcnpy" "$sm" --dtype c128 --atol 5e-9 --acceptance-atol 1e-8 --mixed-precision
 
   # --- cuda-qcu Legacy-MG best (Kunshan aligned: E20/grid4444/nv3 + tune) ---
   run_qcu_mg best_c64 "$gauge" "$gsha" "$srch5" "$sm" c64 1e-6 \
@@ -174,14 +201,6 @@ for c in $CELLS; do
     --tune-solver --tune-cache "$OUT/tune_best_c128.json" --tune-budget 600 --tune-repeat 1 --tune-force \
     --build-batch-size 4
   unset PYQCU_MG_COARSE_C64 PYQCU_MG_FINE64
-
-  # --- cuda-qcu Legacy-MG small-E fixed config (other config, old non-best baseline) ---
-  run_qcu_mg smallE_c64 "$gauge" "$gsha" "$srch5" "$sm" c64 1e-6 \
-    --levels 2 --outer fgmres --smoother mr --mu-pre 2 --mu-post 12 --mg-grid 4 4 4 4 --nv-iters 3 \
-    --coarse-max-iter 1 --coarse-tol-factor 1e9 --restart 5 --dof 12 "$DOF_SMALL_C64" --build-batch-size 4
-  run_qcu_mg smallE_c128 "$gauge" "$gsha" "$srch5" "$sm" c128 1e-8 \
-    --levels 2 --outer fgmres --smoother mr --mu-pre 2 --mu-post 12 --mg-grid 4 4 4 4 --nv-iters 3 \
-    --coarse-max-iter 1 --coarse-tol-factor 1e9 --restart 5 --dof 12 "$DOF_SMALL_C128" --build-batch-size 4
 
   # --- full QUDA with tuning ON (all five standard/other arms) ---
   run_quda bicg_c64 "$gauge" "$srcnpy" "$sm" c64 1e-6 --solver bicgstab
@@ -199,6 +218,11 @@ base,tag,jobtag,qres,cells,repeat,stamp=sys.argv[1:]
 qt=pathlib.Path(qres)/'tunecache.tsv'
 out={'tag':tag,'jobtag':jobtag,'job_id':os.environ.get('SLURM_JOB_ID'),'host':os.uname().nodename,
      'cells':cells.split(),'repeat':int(repeat),'stamp':stamp,'quda_resource_path':qres,
+     'protocol': {'max_iter': int(os.environ.get('MAX_ITER', '5000')),
+                  'gate_tol': {'c64': 1e-6, 'c128': 1e-8},
+                  'solver_atol': {'c64': 5e-7, 'c128': 5e-9},
+                  'smallE_excluded': True,
+                  'aligned_revision': '2026-12-17-correction-2'},
      'quda_enable_tuning':'1','quda_tuning_flag':True,
      'quda_lib':{'path':str(pathlib.Path(os.environ.get('HOME',''))/'quda-build/quda-install-full/lib/libquda.so')},
      'tunecache':({'path':str(qt),'bytes':qt.stat().st_size,'sha256':hashlib.sha256(qt.read_bytes()).hexdigest(),

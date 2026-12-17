@@ -5,6 +5,26 @@ The same global gauge configuration and deterministic global right-hand side
 are read/split for 1, 2, or 4 MPI ranks.  During runs, ``pyquda.mpi.init`` is
 intentionally called before any local gauge slab is read.  This script does
 not create Slurm jobs and must only be launched on a CUDA compute node.
+
+SEVERE MEASUREMENT ERROR CORRECTION (2026-12-17): historical AC9R 6-cell MG
+rows used the raw-point small-E fixed config (not Kunshan-aligned ``mg_best``
+E20/grid4444/nv3 + ``--tune-solver``) and ran QUDA with ``QUDA_ENABLE_TUNING=0``
+(tune-off).  Those rows are "other config (small-E fixed, QUDA tune-off)" only
+and must never be reported as best-config / full tuned QUDA.  Aligned tuned
+comparisons must pass ``--quda-tuning`` with ``--warmups >= 1`` and full QUDA
+(``QUDA_ENABLE_TUNING=1``), preserving the tunecache and logs; the default
+remains tune-off only for historical reproducibility.  Evidence:
+``logs/v202612170615.txt`` and ``docs/kunshan_pyquda_pyqucu_benchmark.md``.
+
+SECOND MEASUREMENT CORRECTION (2026-12-17 PM): the aligned campaign used
+``--max-iter 1000`` (too low: many runs stopped at the cap), included the
+meaningless ``qcu_mg_smallE`` fake-MG arms, displayed MG only as "best" without
+its concrete configuration, and its summary omitted the independent true final
+residual and final iteration count.  Corrected protocol: ``--max-iter 5000``,
+optional tighter ``--solve-tol`` (5e-7 c64 / 5e-9 c128) while ``--tol`` remains
+the strict gate (1e-6 / 1e-8), small-E arms removed, and reports/summary expose
+the full config plus ``true_final_residual``/``final_iterations``.  See the
+2026-12-17 corrected aligned log/workbook.
 """
 
 from __future__ import annotations
@@ -188,6 +208,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("BX", "BY", "BZ", "BT"), help="MG block size",
     )
     parser.add_argument("--tol", type=_positive_float, default=DEFAULT_TOL)
+    parser.add_argument(
+        "--solve-tol", type=_positive_float, default=None,
+        help=(
+            "optional QUDA invert.tol solve target; --tol remains the "
+            "independent true-residual acceptance gate.  Unset uses --tol "
+            "for both.  Use e.g. --tol 1e-6 --solve-tol 5e-7 so the final "
+            "true residual lands inside the strict gate instead of stopping "
+            "at roughly 1.2-1.4x the gate (2026-12-17 correction after "
+            "max-iter=1000 / gate-boundary stops produced non-converged rows)."
+        ),
+    )
     parser.add_argument("--max-iter", type=_positive_int, default=DEFAULT_MAX_ITER)
     parser.add_argument("--warmups", type=_nonnegative_int, default=DEFAULT_WARMUPS)
     parser.add_argument("--repeats", type=_positive_int, default=DEFAULT_REPEATS)
@@ -1600,6 +1631,7 @@ def _build_dirac(
     coarse_solver_maxiter: int | None = None,
     disable_mma: bool = False,
     sloppy_mode: str = "auto",
+    solve_tol: float | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     if not hasattr(core, "getDslash"):
         raise BenchmarkFailure("PyQuda API mismatch: pyquda.core.getDslash is unavailable")
@@ -1710,7 +1742,9 @@ def _build_dirac(
     invert.solve_type = enum_quda["QudaSolveType"].QUDA_DIRECT_PC_SOLVE
     invert.use_init_guess = enum_quda["QudaUseInitGuess"].QUDA_USE_INIT_GUESS_NO
     invert.compute_true_res = 1
-    invert.tol = float(tol)
+    # ``tol`` is the acceptance gate used by _summarize_phases; the optional
+    # tighter solve_tol makes QUDA stop below the final true-residual gate.
+    invert.tol = float(solve_tol if solve_tol is not None else tol)
     invert.maxiter = int(max_iter)
     tuning_enabled = os.environ.get("QUDA_ENABLE_TUNING") == "1"
     tune_enum = enum_quda.get("QudaTune")
@@ -1949,7 +1983,9 @@ def _build_dirac(
         "nvec_resolved": nvec_resolved,
         "mg_block": [int(item) for item in mg_block],
         "mg_controls": mg_controls,
-        "tol": float(invert.tol),
+        "tol": float(tol),
+        "solver_tol": float(invert.tol),
+        "solve_tol": float(invert.tol),
         "maxiter": int(invert.maxiter),
         "requested_dtype": dtype,
         "qcu_mass": float(mass),
@@ -2111,6 +2147,8 @@ def _config_payload(
         "quda_clover_coeff_formula": "kappa * csw",
         "onsite_coefficient_formula": "-kappa * csw / 8",
         "tol": float(args.tol),
+        "solver_tol": float(args.solve_tol if args.solve_tol is not None else args.tol),
+        "solve_tol": float(args.solve_tol if args.solve_tol is not None else args.tol),
         "max_iter": int(args.max_iter),
         "warmups": int(args.warmups),
         "repeats": int(args.repeats),
@@ -2441,7 +2479,7 @@ def _run_benchmark(
             int(args.boundary_phase[3]),
             args.nu_pre, args.nu_post, args.smoother,
             args.coarse_solver_maxiter, args.no_mma,
-            args.sloppy_precision,
+            args.sloppy_precision, solve_tol=args.solve_tol,
         ),
     )
     if bool(getattr(args, "trace_residual", False)):
@@ -2845,6 +2883,7 @@ def _failure_report(
             "mass": args.mass,
             "csw": args.csw,
             "tol": args.tol,
+            "solve_tol": (args.solve_tol if args.solve_tol is not None else args.tol),
             "max_iter": args.max_iter,
             "warmups": args.warmups,
             "repeats": args.repeats,

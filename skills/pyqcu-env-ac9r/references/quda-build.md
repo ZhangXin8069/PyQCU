@@ -329,7 +329,7 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
 
 期望指纹见 `environment-facts.md` §5.1。
 
-## 13. 满血 QUDA 独立构建（2026-12-16，AC9R）
+## 13. 满血（full build）QUDA 独立构建（2026-12-16，AC9R；历史对照为 tune-off，tuned 需 --quda-tuning/QUDA_ENABLE_TUNING=1）
 
 对齐 `pyqcu-env-kunshan` 的满血配置，单独建源码/构建/安装前缀，**不覆盖**
 原有 `~/quda-build/quda-install`（默认 `env.sh` 仍指向旧前缀）：
@@ -374,6 +374,10 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
   # benchmark_quda_lime_mpi.py 加 --quda-tuning --warmups 1（首轮 warmup 完成/加载
   # QUDA autotune，steady 为 post-tune）；保留 tunecache.tsv 与 Logs 的
   # "Saving N sets"/"Loaded N sets of cached parameters" 作为证据。
+  # 2026-12-17 PM 第二次纠正：还必须 --max-iter 5000，且把 --solve-tol
+  # (5e-7 c64 / 5e-9 c128) 与严格验收 --tol (1e-6 / 1e-8) 分开；否则旧
+  # 1000-it 上限或 1e-6/1e-8 边界停止会让独立真残差超门。汇总必须记录
+  # true_final_residual / final_iterations；qcu_mg_smallE_* 是假 MG，已剔除。
   # 旧 QUDA_ENABLE_TUNING=0 只是历史 tune-off（禁止称“满血 tuned QUDA”）。
   ```
 

@@ -33,9 +33,14 @@ SEVERE MEASUREMENT ERROR CORRECTION (2026-12-17): historical AC9R 6-cell MG rows
 used the raw-point small-E fixed config (not `mg_best` E20/grid4444/nv3 +
 `--tune-solver`) and QUDA ran with `QUDA_ENABLE_TUNING=0` (tune-off).  Those rows
 are "other configs (small-E fixed, QUDA tune-off)" only, never "best config /
-full tuned QUDA".  For aligned measurements pass `--quda-tuning` with full
+full tuned QUDA".  SECOND CORRECTION (2026-12-17 PM): small-E is a fake MG and
+is removed entirely; aligned runs use --max-iter 5000 (old 1000 too low), solver
+target 0.5x the acceptance gate (c64 5e-7 / c128 5e-9 vs gate 1e-6 / 1e-8),
+explicit qcu-mg configuration, independent true_final_residual and
+final_iterations.  For aligned measurements pass `--quda-tuning` with full
 QUDA (`QUDA_ENABLE_TUNING=1`, warmup >= 1, preserve tunecache/logs) and use
-`mg_best_c64`/`mg_best_c128` for cuda-qcu MG; see `logs/v202612170615.txt`.
+`mg_best_c64`/`mg_best_c128` for cuda-qcu MG; see `logs/v202612170615.txt`
+and the 2026-12-17 PM correction log.
 Setup is measured separately on both sides; it is never folded into the solve
 median.  ``--mode abba`` runs a single pair in qcu/quda/quda/qcu order to
 cancel node drift.
@@ -517,6 +522,15 @@ def _quda_env(args: argparse.Namespace) -> dict[str, str]:
     return env
 
 
+def _solver_tol(gate_tol: float) -> float:
+    """Tighten the solver target to 0.5x the strict acceptance gate.
+
+    2026-12-17 PM correction: stopping at 1e-6/1e-8 left independent true
+    residuals at roughly 1.0-1.4x the gate; no solver may hide behind that.
+    """
+    return float(gate_tol) * 0.5
+
+
 def _qcu_command(
     args: argparse.Namespace,
     config_name: str,
@@ -527,6 +541,8 @@ def _qcu_command(
     config = QCU_CONFIGS[config_name]
     report = run_dir / "report.json"
     output = run_dir / "solution.h5"
+    gate_tol = float(config["tol"])
+    solver_tol = _solver_tol(gate_tol)
     if config.get("entry") == "standalone_bicgstab":
         # Direct MPI launch of the standalone applyCloverBistabCgQcu benchmark
         # (the only entry that implements the c128 G40 mixed-precision switch).
@@ -542,7 +558,8 @@ def _qcu_command(
             "--csw", f"{args.csw:.17g}",
             "--t-boundary", str(args.t_boundary),
             "--dtype", str(config["dtype"]),
-            "--atol", f"{float(config['tol']):.17g}",
+            "--atol", f"{solver_tol:.17g}",
+            "--acceptance-atol", f"{gate_tol:.17g}",
             "--max-iter", str(args.max_iter),
             "--warmups", str(args.warmup),
             "--repeats", str(args.repeat),
@@ -558,7 +575,8 @@ def _qcu_command(
             "side": "qcu",
             "config": config_name,
             "dtype": config["dtype"],
-            "tol": float(config["tol"]),
+            "tol": gate_tol,
+            "solver_tol": solver_tol,
             "entry": "standalone_bicgstab",
             "solver": "standalone-bicgstab",
             "ranks": ranks,
@@ -604,8 +622,8 @@ def _qcu_command(
         "--csw", f"{args.csw:.17g}",
         "--t-boundary", str(args.t_boundary),
         "--dtype", str(config["dtype"]),
-        "--atol", f"{float(config['tol']):.17g}",
-        "--acceptance-atol", f"{float(config['tol']):.17g}",
+        "--atol", f"{solver_tol:.17g}",
+        "--acceptance-atol", f"{gate_tol:.17g}",
         "--max-iter", str(args.max_iter),
         "--warmup", str(args.warmup),
         "--repeat", str(args.repeat),
@@ -626,7 +644,8 @@ def _qcu_command(
         "side": "qcu",
         "config": config_name,
         "dtype": config["dtype"],
-        "tol": float(config["tol"]),
+        "tol": gate_tol,
+        "solver_tol": solver_tol,
         "entry": "solve_case",
         "solver": "legacy-mg" if any(
             item in config["extra"] for item in ("--levels",)) else "fgmres",
@@ -650,6 +669,8 @@ def _quda_command(
 ) -> tuple[list[str], dict[str, Any]]:
     config = QUDA_CONFIGS[config_name]
     report = run_dir / "report.json"
+    gate_tol = float(config["tol"])
+    solver_tol = _solver_tol(gate_tol)
     # The Kunshan PyQUDA venv has no h5py, so QUDA writes canonical .npy
     # solutions; compare_solutions.py reads both .npy and PyQCU HDF5.
     solution_output = (
@@ -667,7 +688,8 @@ def _quda_command(
         "--csw", f"{args.csw:.17g}",
         "--t-boundary", str(args.t_boundary),
         "--dtype", str(config["dtype"]),
-        "--tol", f"{float(config['tol']):.17g}",
+        "--tol", f"{gate_tol:.17g}",
+        "--solve-tol", f"{solver_tol:.17g}",
         "--max-iter", str(args.max_iter),
         "--source", str(args.quda_source),
         "--warmups", str(args.warmup),
@@ -686,7 +708,8 @@ def _quda_command(
         "side": "quda",
         "config": config_name,
         "dtype": config["dtype"],
-        "tol": float(config["tol"]),
+        "tol": gate_tol,
+        "solver_tol": solver_tol,
         "solver": config["extra"][1] if config["extra"][0] == "--solver" else "?",
         "ranks": ranks,
         "grid": list(grid),
@@ -1438,7 +1461,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--mass", type=float, required=True)
     parser.add_argument("--csw", type=float, required=True)
     parser.add_argument("--t-boundary", type=int, choices=(1, -1), default=-1)
-    parser.add_argument("--max-iter", type=int, default=2000)
+    parser.add_argument("--max-iter", type=int, default=5000,
+                        help="max iterations per solve; 5000 required after the "
+                             "2026-12-17 PM correction (old 1000/2000 too low)")
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--ranks", nargs="+", type=int, default=(1, 2, 4))

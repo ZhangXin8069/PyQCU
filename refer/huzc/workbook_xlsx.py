@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Write the real Excel .xlsx workbook with annotation comments.
 
-Called from :mod:`make_measurements_workbook`.  The same ``SHEET_ORDER`` rows
-that feed the Markdown mirror are written to ``docs/...xlsx`` as 29 Excel
-worksheets (``00_README`` + 28 data tables).  Every data sheet has a title row,
+Called from :mod:`make_measurements_workbook` (historical Kunshan workbook) and
+:mod:`make_ac9r_aligned_workbook` (aligned corrected AC9R workbook).  The same
+``SHEET_ORDER`` rows that feed the Markdown mirror are written to
+``docs/...xlsx``; each workbook has ``00_README`` plus its data tables.  Callers
+can pass ``readme_meta``/``sheet_extra_notes`` to override boilerplate without
+forking this writer.  Every data sheet has a title row,
 a description row, an annotation row, header cell comments for every column,
 freeze panes under the header, an auto-filter, status colouring, and targeted
 comments on FAIL / best-pair cells.  Requires ``openpyxl``; on Kunshan it is
@@ -20,7 +23,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -291,7 +294,7 @@ SHEET_EXTRA_NOTES: dict[str, str] = {
     "25_SourceFiles": "数据源文件索引（排除 dryrun 与 L48 重复副本）；部分大解文件已迁移至 ~/tmp 或比较后删除，哈希/JSON 路径保留。",
     "26_SolutionComparison": "PyQCU vs QUDA canonical [spin,color,x,y,z,t] 直接解向量比对（103 个候选对）；主验收 best 对=各验证组各侧最快严格门通过配置（36/36 PASS）；4 个非 best 诊断 FAIL 保留；容差 c64 1e-4、c128 1e-6。",
     "27_SpinBasisDiagnostic": "L24 r1 自旋基诊断：当前入口 raw 直接比对通过；历史 V 变换反而失配（仅诊断，不可用于生产）。",
-    "28_QCU_MixedPrecision_BiCGStab": "仅真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish）同实例对照：Kunshan 实测 L24 r1；多 rank 5 行（L24 r2/r4、L32 r2/r4、L48 r8 raw point）原为 **实测缺口,待补齐**，已于 2026-12-16 用 AC9R 满血 QUDA 同实例实测填充（cuda-qcu 最终库 sha256 5e13ac8e…（含 halo staging copy-stream 重叠），full QUDA 库 sha256 0ef07a60…，同 raw LIME/point 源，warmup 1/repeat 3；cuda-qcu c128 full、G40 mixed、c64 全部快于满血 QUDA，比率见各行 comparison_note、任务书 §6.9 与 logs/v202612161952.txt）。**严重测试bug I31**：旧版误把 Legacy-MG 混合层级 run_mixed()/mg_best_c128/bicg_c128_mixed_mg 当作 QCU 混合精度 BiCGStab 并做成与 bicg_c128 的对照；MG 与 Clover BiCGStab 不是同一求解器，相关行已移出本表并保留在 11/15/16/18 表并标注 Legacy-MG（非 BiCGStab）。AC9R 上 cuda-qcu multi-rank G40 mixed 已补齐（最终库 5e13ac8e…）；早期 KUPL 2-rank smoke 见 logs/v202612090617.txt（非 CUDA 数据）。",
+    "28_QCU_MixedPrecision_BiCGStab": "仅真正 QCU 混合精度 Clover BiCGStab（standalone applyCloverBistabCgQcu G40：c64 Krylov + c128 reliable updates/polish）同实例对照：Kunshan 实测 L24 r1；多 rank 5 行（L24 r2/r4、L32 r2/r4、L48 r8 raw point）原为 **实测缺口,待补齐**，已于 2026-12-16 用 AC9R full-build QUDA 同实例实测填充（cuda-qcu 最终库 sha256 5e13ac8e…（含 halo staging copy-stream 重叠），QUDA full-build 库 sha256 0ef07a60…，同 raw LIME/point 源，warmup 1/repeat 3；该批 QUDA 为 QUDA_ENABLE_TUNING=0 历史 tune-off，cuda-qcu c128 full、G40 mixed、c64 当时快于 tune-off QUDA；满血 tuned QUDA 对齐重测见 docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx 与 logs/v202612170615.txt、benchmark §6.10.1，比率见各行 comparison_note、§6.9 与 logs/v202612161952.txt）。**严重测试bug I31**：旧版误把 Legacy-MG 混合层级 run_mixed()/mg_best_c128/bicg_c128_mixed_mg 当作 QCU 混合精度 BiCGStab 并做成与 bicg_c128 的对照；MG 与 Clover BiCGStab 不是同一求解器，相关行已移出本表并保留在 11/15/16/18 表并标注 Legacy-MG（非 BiCGStab）。AC9R 上 cuda-qcu multi-rank G40 mixed 已补齐（最终库 5e13ac8e…）；早期 KUPL 2-rank smoke 见 logs/v202612090617.txt（非 CUDA 数据）。",
 }
 
 
@@ -332,7 +335,13 @@ def _md_plain(text: str) -> str:
 
 
 def _readme_rows(sheet_order: Sequence[tuple[str, str, Sequence[str], Sequence[dict[str, Any]]]],
-                 readme_text: str) -> list[tuple[str, str]]:
+                 readme_text: str,
+                 meta: Mapping[str, str] | None = None,
+                 sheet_extra_notes: Mapping[str, str] | None = None) -> list[tuple[str, str]]:
+    meta = dict(meta or {})
+    notes = dict(SHEET_EXTRA_NOTES)
+    if sheet_extra_notes:
+        notes.update(sheet_extra_notes)
     rows: list[tuple[str, str]] = [
         ("工作簿", "昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿（真实 Excel .xlsx，含列批注与读数说明）"),
         ("生成脚本", "refer/huzc/make_measurements_workbook.py + workbook_xlsx.py（从 data/tmp/kunshan-bench JSON/TSV 自动生成，无手填耗时/残差）"),
@@ -359,14 +368,18 @@ def _readme_rows(sheet_order: Sequence[tuple[str, str, Sequence[str], Sequence[d
         ("列表/字典编码", "列表用分号 `;` 连接；字典用紧凑 JSON 字符串；与 Markdown 镜像编码一致（见列批注）。"),
         ("缺失/失败保留", "FAIL、stub、CANCELLED、MISSING 原始记录均保留；严格门未通过/缺失臂按硬门不进入最佳或主验收，具体见 24_IncidentsAndFixes、23_JobLedger 与 26_SolutionComparison。"),
     ]
+    rows = [(key, meta.get(key, value)) for key, value in rows]
+    if meta.get("历史口径警示"):
+        rows.insert(0, ("历史口径警示", meta["历史口径警示"]))
     for line in readme_text.splitlines():
         match = re.match(r"^- \*\*(.+?)\*\*：?(.*)$", line)
         if match:
             rows.append((_md_plain(match.group(1)), _md_plain(match.group(2))))
     for title, desc, headers, data in sheet_order:
-        rows.append((f"Sheet {title}", f"{desc}（{len(data)} 行 × {len(headers)} 列）：{SHEET_EXTRA_NOTES.get(title, '')}"))
+        extra = notes.get(title, "")
+        tail = f"：{extra}" if extra else ""
+        rows.append((f"Sheet {title}", f"{desc}（{len(data)} 行 × {len(headers)} 列）{tail}"))
     return rows
-
 
 def _apply_status_style(cell, header: str, value: Any, styles: dict[str, Any]) -> None:
     if header in ("gate_pass", "status", "sacct_state", "qcu_mixed_status",
@@ -413,6 +426,8 @@ def write_xlsx(
     creator: str = "PyQCU refer/huzc/make_measurements_workbook.py",
     description: str = "All measured runs, tuner candidates, setup breakdowns, job ledger, incidents, solution comparisons and spin-basis diagnostics with cell comments.",
     keywords: str = "PyQCU;PyQUDA;QUDA;Kunshan;benchmark;solution verification",
+    readme_meta: Mapping[str, str] | None = None,
+    sheet_extra_notes: Mapping[str, str] | None = None,
 ) -> dict[str, int]:
     """Write the real .xlsx workbook and return sheet/comment/row counts."""
     wb = Workbook()
@@ -422,6 +437,10 @@ def write_xlsx(
     wb.properties.creator = creator
     wb.properties.description = description
     wb.properties.keywords = keywords
+    meta = dict(readme_meta or {})
+    notes = dict(SHEET_EXTRA_NOTES)
+    if sheet_extra_notes:
+        notes.update(sheet_extra_notes)
 
     thin = Side(style="thin", color="BFBFBF")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -455,7 +474,7 @@ def write_xlsx(
     ws.column_dimensions["B"].width = 165
     ws.merge_cells("A1:B1")
     c = ws["A1"]
-    c.value = "昆山超算 PyQCU vs PyQUDA/QUDA 实测数据工作簿 — 00_README / 读数口径"
+    c.value = meta.get("页面标题", f"{title} — 00_README / 读数口径")
     c.fill = title_fill
     c.font = title_font
     c.alignment = Alignment(horizontal="left", vertical="center")
@@ -466,7 +485,10 @@ def write_xlsx(
     ws.row_dimensions[1].height = 28
     ws.merge_cells("A2:B2")
     c = ws["A2"]
-    c.value = "由 refer/huzc/make_measurements_workbook.py + workbook_xlsx.py 从 data/tmp/kunshan-bench JSON/TSV 自动生成；所有实测数值保留原始精度；颜色与批注仅辅助阅读。"
+    script_name = creator[len("PyQCU "):] if creator.startswith("PyQCU ") else creator
+    c.value = meta.get("生成说明", (
+        f"由 {script_name} + workbook_xlsx.py 从 data/tmp/kunshan-bench JSON/TSV "
+        "自动生成；所有实测数值保留原始精度；颜色与批注仅辅助阅读。"))
     c.fill = desc_fill
     c.font = desc_font
     c.alignment = wrap_top
@@ -481,7 +503,7 @@ def write_xlsx(
         cell.comment = Comment("字段说明：项目=说明主题/工作表名；内容=详细读数口径、图例、数据来源或表描述。", COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
         cell_comments += 1
     ws.row_dimensions[3].height = 24
-    readme_rows = _readme_rows(sheet_order, readme_text)
+    readme_rows = _readme_rows(sheet_order, readme_text, meta, sheet_extra_notes)
     for ri, (key, val) in enumerate(readme_rows, start=4):
         ws.cell(row=ri, column=1, value=_xlsx_text(key)).font = Font(bold=True)
         ws.cell(row=ri, column=1).alignment = wrap_top
@@ -510,7 +532,7 @@ def write_xlsx(
         c.font = title_font
         c.alignment = Alignment(horizontal="left", vertical="center")
         c.comment = Comment(
-            f"表名: {title}\n说明: {desc}\n{len(rows)} 行 × {len(headers)} 列\n{SHEET_EXTRA_NOTES.get(title, '')}",
+            f"表名: {title}\n说明: {desc}\n{len(rows)} 行 × {len(headers)} 列\n{notes.get(title, '')}",
             COMMENT_AUTHOR, width=COMMENT_WIDTH, height=COMMENT_HEIGHT)
         cell_comments += 1
         ws.row_dimensions[1].height = 28
@@ -521,9 +543,10 @@ def write_xlsx(
         c.alignment = wrap_top
         ws.row_dimensions[2].height = 28
         ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=ncols)
-        extra = SHEET_EXTRA_NOTES.get(title, "数据由 JSON/TSV 自动生成；点击表头查看列注释。")
+        extra = notes.get(title, meta.get("默认表注释", "数据由 JSON/TSV 自动生成；点击表头查看列注释。"))
+        source_line = meta.get("数据来源行", "数据来源：data/tmp/kunshan-bench/ 与任务书 §4/§6；列口径见 00_README。")
         c = ws.cell(row=3, column=1,
-                    value=f"注释（{len(rows)} 行 × {len(headers)} 列）：{extra} 数据来源：data/tmp/kunshan-bench/ 与任务书 §4/§6；列口径见 00_README。")
+                    value=f"注释（{len(rows)} 行 × {len(headers)} 列）：{extra} {source_line}")
         c.fill = note_fill
         c.font = note_font
         c.alignment = wrap_top

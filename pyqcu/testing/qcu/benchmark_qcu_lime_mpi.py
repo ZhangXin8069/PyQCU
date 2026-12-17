@@ -1195,6 +1195,15 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--t-boundary", type=int, choices=(1, -1), default=None,
         help="QUDA-style convenience alias for --boundary-phase 1 1 1 PT")
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
+    parser.add_argument(
+        "--acceptance-atol", type=float, default=None,
+        help=(
+            "independent true-residual acceptance gate; defaults to --atol. "
+            "Use a tighter solver target with the production gate, e.g. "
+            "--atol 5e-7 --acceptance-atol 1e-6 (c64) or --atol 5e-9 "
+            "--acceptance-atol 1e-8 (c128), so native recursive stopping does "
+            "not leave the final true residual just outside the strict gate "
+            "(2026-12-17 PM correction)."))
     parser.add_argument("--max-iter", type=int, default=DEFAULT_MAX_ITER)
     parser.add_argument("--warmups", type=int, default=DEFAULT_WARMUPS)
     parser.add_argument("--repeats", type=int, default=DEFAULT_REPEATS)
@@ -1260,6 +1269,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     lattice = _validate_lattice(args.lat)
     if not math.isfinite(float(args.atol)) or args.atol <= 0.0:
         raise ValueError("--atol must be finite and positive")
+    if (args.acceptance_atol is not None
+            and (not math.isfinite(float(args.acceptance_atol))
+                 or float(args.acceptance_atol) <= 0.0)):
+        raise ValueError("--acceptance-atol must be finite and positive")
     if int(args.max_iter) <= 0:
         raise ValueError("--max-iter must be positive")
     if int(args.warmups) < 0:
@@ -1506,7 +1519,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         boundary_phase=tuple(args.boundary_phase))
     print(json.dumps({"rank": rank, "stage": "true_residual_done",
                       "value": true_residual}), flush=True)
-    residual_floor = common.solver_acceptance(args.atol, dtype=dtype)
+    acceptance_target = float(
+        args.acceptance_atol if args.acceptance_atol is not None
+        else args.atol)
+    residual_floor = common.solver_acceptance(acceptance_target, dtype=dtype)
     independent_pass = bool(
         math.isfinite(true_residual) and true_residual <= residual_floor)
     solver_native = _solver_native_summary(
@@ -1676,6 +1692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "csw_source": csw_source,
                 "gauge_csw": gauge_csw,
                 "atol": float(args.atol),
+                "acceptance_atol": acceptance_target,
                 "max_iter": int(args.max_iter),
                 "dtype": args.dtype,
                 "boundary_phase": list(args.boundary_phase),

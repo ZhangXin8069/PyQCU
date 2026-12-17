@@ -167,7 +167,7 @@ FGMRES tuning 候选日志相加当作 `iterations`（例：L32 raw_wall c128 mg
   + `manifest_*.json`；`run_aligned.sh` 在 `~/.claude/jobs/1ecae12b/tmp/`。
 
 
-## 4. 全矩阵对齐重测结果（L24/L32 6-cell + L48 raw_point when measured）
+## 4. 全矩阵对齐重测结果（L24/L32 6-cell + L48 raw_point，已完成）
 
 > 数据来自对齐协议实测；qcu MG = `mg_best` E20/grid4444/nv3 + `--tune-solver`（11 候选）；QUDA = full build + `QUDA_ENABLE_TUNING=1` + `--quda-tuning`；other config 与 FAIL 全保留。iterations 为修正后值（原生日志重算；`iterations_reported` 见工作簿）。
 
@@ -295,3 +295,23 @@ rows 286 best_rows 26
 - 脚本：`refer/huzc/run_ac9r_aligned.sh`、`run_ac9r_aligned_l48.sh`、`make_ac9r_aligned_workbook.py`；原始 JSON/log/tunecache/manifest 在 `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/`。
 - 回归门：改动后的 `pyqcu.test --quick` 作业 75974458（1 task×4 CPU/1 DCU，Elapsed 00:02:30，`ulimit -c 0`）**30/30 PASS**（0 skip/fail/error/timeout，141.72 s，c64 8×8×8×16），队列为空。
 - 已知边界：QUDA full build 未开 GPU_MULTIGRID_DOUBLE（c128 MG 是 QUDA 标准 mixed precision double outer+single MG）；L48 c128 mg_best coarse-c64 only（fine64 在 16GB DCU OOM 边界）；Kunshan stab74 历史 QUDA 为 tune-off，跨环境/不同 tune 状态墙钟只作诊断，迭代/独立真残差是独立判据。
+
+## ⚠ 2026-12-17 PM 第二次严重实测错误与纠正（本文件 aligned v1 数据作废）
+
+用户 2026-12-17 PM 复检指出本文件记录的 aligned 重测另有四项严重错误：
+1. `--max-iter 1000` 太小，许多行在 1000 上限/边界停住未收敛（旧 c64/c128
+   还在 1e-6/1e-8 边界停止，独立真残差略超门）；
+2. qcu-mg 展示只给 `best` arm 名，未给具体配置；
+3. `qcu_mg_smallE_*` 是假 MG，测量/展示没有意义；
+4. 汇总缺独立真最终残差与真最终迭代次数，且共享 native log 曾造成迭代聚合污染。
+
+因此本文件 §4–§6 的 156 行 aligned v1 数据（含 12 arms/smallE、max_iter=1000、
+缺 true_final_residual/final_iterations）**仅作历史证据保留，不再作为主数据**。
+纠正后协议与完整结果见 `logs/v202612170959.txt` 与新的 aligned 工作簿 v2：
+- `max_iter=5000`；solver target c64 `5e-7`/c128 `5e-9`，严格 gate 保持
+  c64 `1e-6`/c128 `1e-8`（QCU `--atol` vs `--acceptance-atol`；QUDA
+  `--solve-tol` vs `--tol`）；每 arm 独立 `QCU_LOG_DIR`；
+- smallE 假 MG 彻底从 runner/矩阵/汇总/工作簿/文档删除（13 cell ×10 arms=130 行）；
+- qcu-mg 每 cell 展开 outer/mu/dof(E)/grid/nv/cmi/ctol/restart/batch/coarse64/fine64/
+  tune winner 具体配置；
+- 每行/汇总导出 `true_final_residual`、`final_iterations`；旧 156 行数据仅历史。

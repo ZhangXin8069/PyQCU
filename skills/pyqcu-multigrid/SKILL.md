@@ -6,17 +6,7 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 
-> **⚠ 2026-12-17 严重实测错误警示（MG 配置）**：不得把 raw-point 调的
-> **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当作
-> “最佳 Legacy-MG”；在 stout 近奇异格上它会恶化到 594–1000 it（c128 FAIL）。
-> 对齐 Kunshan stab74 的 best MG 是 **`mg_best`**：`--dof 12 20`（E20）、
-> `--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、
-> `--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run +
-> `--tune-solver`（逐格 tune，保留 11 候选）；c128 加
-> `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。其他配置必须记录并标注，
-> 不得冒充 best；证据 `logs/v202612170615.txt`。另：`--tune-solver` 日志含
-> tuning 候选迭代行，worker 自 2026-12-17 起按 winner outer 与最后
-> warmup+repeat 主求解解析 `iterations`（旧报告 594/570 等为误报）。
+> **⚠ 2026-12-17 / PM 两次严重实测错误警示（MG 配置）**：不得把 raw-point 调的 **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当作“最佳 Legacy-MG”；它是假 MG，已从 runner/矩阵/汇总/工作簿/文档彻底删除，不得再测/展示。对齐 Kunshan stab74 的 best MG 是 **`mg_best`**：`--dof 12 20`（E20）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run + `--tune-solver`（逐格 tune，保留 11 候选）；c128 加 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。**第二次纠正（2026-12-17 PM）**：`--max-iter 1000` 太低，aligned 重测必须 `max_iter=5000`，solver target c64 5e-7/c128 5e-9、严格 gate 1e-6/1e-8；不得只写 `qcu-mg best`，每 cell 必须展开 `outer/mu/dof(E)/mg_grid/nv_iters/cmi/ctol/restart/batch/coarse_c64/fine64/tune winner`；汇总必须含独立 `true_final_residual` 与 `final_iterations`（另附 median/per-solve），不能只有耗时/门状态。旧 02f6a27b aligned 仅历史保留；证据为 `logs/v202612170959.txt` 与 aligned 工作簿 v2。另：`--tune-solver` 日志含 tuning 候选迭代行，worker 自 2026-12-17 起按 winner outer 与最后 warmup+repeat 主求解解析 `iterations`（旧报告 594/570 等为误报），runner 每 arm 必须设置独立 `QCU_LOG_DIR` 防止共享日志污染。
 
 ## 硬性要求 1：同端 solve 必须用同端 cache 生成器
 
@@ -415,7 +405,7 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   各 rank 用 `read_lime_gauge_slab` 只读本地 QDP slab（已与 memmap
   逐位对照）。生产提交必须带该参数，否则 L48 setup 会超过 10 分钟。
 
-- AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16）：`mu_pre=2/mu_post=12`+`coarse-max-iter 1`+cmi1 与 halo staging 重叠；**2026-12-17 小 E 优化**（无代码改动，仅 `--dof 12 E`）：L24 c64 **E2 3 it/0.09769 s**（比 QUDA 0.13222 快 1.35×）、c128 **E1 4 it/0.18589 s**（比 0.20665 快 1.11×）；L32 c64 **E1 3 it/0.17880 s**（比 0.25550 快 1.43×）、c128 **E1 4 it/0.40491 s**（与 QUDA 0.40577 持平）；setup 降 55–90%。L48 需大 E（E≤10 迭代翻倍）：c128 维持 E12 1.79144 s（QUDA 快 1.18×）、c64 E12 0.78127 s（1.12×）/bicgstab cmi1 0.67580 s（1.29×）。边界：L32 c64 E4 rc=134 FAIL，生产用 E1。详见 `logs/v202612170057.txt` 与 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+- AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16，**旧 small-E 是假 MG（已彻底剔除，不得再测/展示）；QUDA 为 tune-off 历史**；对齐 `mg_best` + 满血 tuned QUDA 主数据见 `logs/v202612170959.txt`、aligned 工作簿 v2 与 benchmark §6.10.1）：`mu_pre=2/mu_post=12`+`coarse-max-iter 1`+cmi1 与 halo staging 重叠；**2026-12-17 小 E 优化（配置记录，非对齐 mg_best）**（无代码改动，仅 `--dof 12 E`）：L24 c64 **E2 3 it/0.09769 s**（比 QUDA 0.13222 快 1.35×）、c128 **E1 4 it/0.18589 s**（比 0.20665 快 1.11×）；L32 c64 **E1 3 it/0.17880 s**（比 0.25550 快 1.43×）、c128 **E1 4 it/0.40491 s**（与 QUDA 0.40577 持平）；setup 降 55–90%。L48 需大 E（E≤10 迭代翻倍）：c128 维持 E12 1.79144 s（QUDA 快 1.18×）、c64 E12 0.78127 s（1.12×）/bicgstab cmi1 0.67580 s（1.29×）。边界：L32 c64 E4 rc=134 FAIL，生产用 E1。详见 `logs/v202612170057.txt` 与 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
 
 ### 批量生产：MRHS、c64 cache、持久 V-cycle（2026-12-12，L24 AC9R 实测）
 
