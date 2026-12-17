@@ -54,6 +54,15 @@ def testCloverDslashQcu(
     gauge: torch.Tensor, set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> None: ...
 
+def applyCloverDiracQcu(
+    fermion_out: torch.Tensor, fermion_in: torch.Tensor, gauge: torch.Tensor,
+    clover_ee: torch.Tensor, clover_oo: torch.Tensor,
+    clover_ee_inv: torch.Tensor, clover_oo_inv: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+) -> None:
+    """Full-site Clover-Dirac matvec ``out = A in`` (no solve, no Schur)."""
+    ...
+
 def applyCloverQcu(
     clover: torch.Tensor, gauge: torch.Tensor,
     set_ptrs: torch.Tensor, params: torch.Tensor,
@@ -156,12 +165,39 @@ def applyStoutSmearQcu(
     (forward factor ``U_nu(x+mu)^dagger``, gauge covariant, the default) or
     ``"legacy"`` (elementwise ``conj(U_nu(x+mu))``, not covariant).
 
-    Multi-rank is not implemented yet; the entry point raises unless the
-    process grid is 1x1x1x1.
+    Multi-rank is implemented through the gauge face/corner halos; local
+    extents must be even.
     """
     ...
 
 # --- Multigrid ---
+
+def applyMultigridPhysicalProlongQcu(
+    fine_out: torch.Tensor, coarse_in: torch.Tensor,
+    null_vectors: torch.Tensor, set_ptrs: torch.Tensor, params: torch.Tensor,
+    E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+    Xc: int, Yc: int, Zc: int, Tc: int,
+) -> None:
+    """Physical-coordinate prolong for the full-operator (A) MG."""
+    ...
+
+def applyMultigridPhysicalRestrictQcu(
+    coarse_out: torch.Tensor, fine_in: torch.Tensor,
+    null_vectors: torch.Tensor, set_ptrs: torch.Tensor, params: torch.Tensor,
+    E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+    Xc: int, Yc: int, Zc: int, Tc: int,
+) -> None:
+    """Physical-coordinate restrict for the full-operator (A) MG."""
+    ...
+
+def applyMultigridACoarseSolveQcu(
+    x_out: torch.Tensor, b_in: torch.Tensor, sitting: torch.Tensor,
+    hop_nn: torch.Tensor, hop_diag: Optional[torch.Tensor],
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    max_iter: int = 100, tol: float = 1.0e-6,
+) -> int:
+    """Coarse-grid BiCGStab for the full-operator (A) MG (returns iterations)."""
+    ...
 
 def applyMultigridRestrictQcu(
     coarse_out: torch.Tensor, fine_in: torch.Tensor,
@@ -265,6 +301,22 @@ def applyMultigridBuildNullVectorsQcu(
     """C++ near-null inverse iteration plus local CGS2 on CUDA."""
     ...
 
+
+def applyMultigridBuildTransitionStencilQcu(
+    sitting: torch.Tensor, hop_nn: torch.Tensor, hop_diag: torch.Tensor,
+    null_vectors: torch.Tensor, parent_sitting: torch.Tensor,
+    parent_hop_nn: torch.Tensor, parent_hop_diag: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+    Xc: int, Yc: int, Zc: int, Tc: int, batch_size: int = 8,
+) -> int:
+    """Build one transition's 33-tensor stencil in CUDA C++ (tagged 33-run).
+
+    The transition's parent operator is a 33-tensor stencil, so this entry
+    takes the parent stencil instead of a gauge.  ``null_vectors`` is the
+    child basis in blocked layout ``[E_child, E_parent, Xc, bx, ...]``.
+    """
+    ...
 
 def applyMultigridBuildStencilLocalQcu(
     sitting: torch.Tensor, hop_nn: torch.Tensor, hop_diag: torch.Tensor,
@@ -408,10 +460,12 @@ def applyCloverMultigridQcu(
     clover_ee_inv: torch.Tensor, clover_oo_inv: torch.Tensor,
     set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> None:
-    """Full Clover multigrid V-cycle solver.
+    """Legacy Clover multigrid solver.
 
-    Performs BiStabCG iterations at the finest level with coarse-grid
-    V-cycle corrections applied every num_restart iterations.
+    A zero mode word defaults to right-preconditioned FGMRES(10) + MR V-cycle
+    with 20 post-smoothing steps; CA-GCR, BiCGStabL and the deprecated plain
+    BiCGStab (periodic additive coarse correction) are explicit mode bits.
+    Mixed coarse/fine64 is controlled by the data-type / environment setup.
 
     All tensor layouts follow parity-split (even-odd) convention:
       fermion_out/in:    [2, 4, 3, X, Y, Z, Lt/2]  (parity × spin × color × XYZT)
@@ -438,6 +492,28 @@ def applyCloverMultigridQcu(
       _ATOL_ = fine-level convergence tolerance
       _MG_LEVEL1_ATOL_ = initial coarse-level tolerance (may be overridden by relative tol)
     """
+    ...
+
+def applyCloverMultigridPreconditionerInitQcu(
+    fermion_out: torch.Tensor, fermion_in: torch.Tensor, gauge: torch.Tensor,
+    clover_ee: torch.Tensor, clover_oo: torch.Tensor,
+    clover_ee_inv: torch.Tensor, clover_oo_inv: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+) -> int:
+    """Build the persistent Legacy/mixed MG preconditioner for one slot."""
+    ...
+
+def applyCloverMultigridPreconditionerQcu(
+    fermion_out: torch.Tensor, fermion_in: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+) -> int:
+    """Apply one Legacy/mixed MG V-cycle (preconditioner) in this slot."""
+    ...
+
+def applyCloverMultigridPreconditionerEndQcu(
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+) -> int:
+    """Release the persistent multigrid preconditioner for this slot."""
     ...
 
 def verifyCloverMultigridQcu(

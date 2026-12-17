@@ -10,11 +10,11 @@ cdef extern from "pyqcu.h":
     void applyWilsonCgQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyWilsonCgDslashQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyLaplacianQcu(long long _laplacian_out, long long _laplacian_in, long long _gauge, long long _set_ptrs, long long _params) nogil
+    void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in, long long _set_ptrs, long long _params, int _nstep, double _rho, int _dir_ignore, int _staple_convention) except + nogil
     void applyCloverQcu(long long _clover, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyCloversQcu(long long _clover, long long _clover_inv, long long _gauge, long long _set_ptrs, long long _params) nogil
     void applyDslashQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover, long long _set_ptrs, long long _params) nogil
     void applyGaussGaugeQcu(long long _gauge, long long _set_ptrs, long long _params) nogil
-    void applyStoutSmearQcu(long long _gauge_out, long long _gauge_in, long long _set_ptrs, long long _params, int _nstep, double _rho, int _dir_ignore, int _staple_convention) except + nogil
     void applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) nogil
     int getCloverBistabCgIterationsQcu(long long _set_ptrs, long long _params) nogil
     void applyCloverBistabCgDslashQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) nogil
@@ -30,6 +30,7 @@ cdef extern from "pyqcu.h":
     void applyMultigridCoarseDslashWideQcu(long long _fermion_out, long long _fermion_in, long long _sitting, long long _hop_nn, long long _hop_diag, long long _set_ptrs, long long _params) nogil
     int applyMultigridLocalOrthogonalizeQcu(long long _flat_in, long long _blocked_out, int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int data_type) nogil
     int applyMultigridBuildNullVectorsQcu(long long _blocked_out, long long _gauge, long long _clover_even, long long _clover_odd, long long _clover_even_inv, long long _clover_odd_inv, long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int nv_iters, unsigned long long seed, double nv_tol) nogil
+    int applyMultigridBuildTransitionStencilQcu(long long _sitting, long long _hop_nn, long long _hop_diag, long long _null_vectors, long long _parent_sitting, long long _parent_hop_nn, long long _parent_hop_diag, long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int batch_size) nogil
     int applyMultigridBuildStencilLocalQcu(long long _sitting, long long _hop_nn, long long _hop_diag, long long _null_vectors, long long _gauge, long long _clover_even, long long _clover_odd, long long _clover_even_inv, long long _clover_odd_inv, long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int window, int batch_size, long long _null_vectors_left) nogil
     int applyMultigridStrictCoarseQcu(long long _fermion_out, long long _fermion_in, long long _links, long long _onsite_pair, long long _set_ptrs, long long _params, int E, int X, int Y, int Z, int T, int onsite_index) nogil
     int applyMultigridStrictMatPCQcu(long long _fermion_out, long long _fermion_in, long long _links, long long _scratch, long long _set_ptrs, long long _params, int E, int X, int Y, int Z, int T, int parity) nogil
@@ -43,4 +44,7 @@ cdef extern from "pyqcu.h":
     int applyMultigridStrictEndQcu(long long _set_ptrs, long long _params) nogil
     int applyMultigridStrictFgmresQcu(long long _full_out, long long _full_rhs, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _fine_null_vectors, long long _set_ptrs, long long _params, int fine_E, int fine_X, int fine_Y, int fine_Z, int fine_T, int coarse_E, int coarse_X, int coarse_Y, int coarse_Z, int coarse_T, int element_bytes, int restart, int max_iter, double tolerance, int nu_pre, int nu_post, unsigned long long max_workspace_bytes, int *_iterations, int *_converged, double *_final_true_residual, unsigned long long *_allocated_bytes) nogil
     void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil
+    int applyCloverMultigridPreconditionerInitQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil
+    int applyCloverMultigridPreconditionerQcu(long long _fermion_out, long long _fermion_in, long long _set_ptrs, long long _params) except + nogil
+    int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs, long long _params) except + nogil
     int verifyCloverMultigridQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil

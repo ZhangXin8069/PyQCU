@@ -127,9 +127,9 @@ def test_cuda_c_header_and_cython_declarations_match_exactly() -> None:
         _PXD_DECLARATION, _CUDA_QCU / "qcu_api.pxd")
     qcu_public = _declarations(_PXD_DECLARATION, _CUDA_QCU / "qcu.pxd")
 
-    # 41 since applyStoutSmearQcu landed on the CUDA backend; the same 41 are
-    # exported by KUPL, so the two public ABI surfaces are identical now.
-    assert len(header) == 41
+    # 49 since the CUDA-only Clover Dirac / A-basis MG / Cartesian transition /
+    # persistent preconditioner entries landed; KUPL exports the 41 shared ones.
+    assert len(header) == 49
     assert qcu_api == header
     assert qcu_public == header
     for path in (_CUDA_QCU / "qcu_api.pxd", _CUDA_QCU / "qcu.pxd"):
