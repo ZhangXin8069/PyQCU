@@ -10,6 +10,17 @@
 #include <vector>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL Stout smearing, 2026-12-18):
+// Math/convention is defined by Torch `pyqcu/torch/smear/_stout.py` and
+// `docs/stout_smear.md`: default `staple_convention="quda"` (forward staple
+// uses U_nu(x+mu)^dagger; covariant), historical elementwise-conj variant is
+// NOT covariant and must only be used to reproduce old bitwise results.
+// Smearing geometry is the parity-compressed gauge `[2,3,3,4,X,Y,Z,T/2]`.
+// Implementation: host OpenMP per site; `gauge_halo_` is rebuilt every smearing
+// step (face + 2D corners) under the same halo protocol as Clover.  Results
+// agree with Torch to rounding (c64 ~1e-7; c128 ~1e-16), never bitwise.
+// `dir_ignore` follows QUDA semantics (0..3 = ignore that direction / 3D
+// smearing, otherwise 4D).
 
 namespace {
 

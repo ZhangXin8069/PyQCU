@@ -52,6 +52,59 @@
 #include <complex>
 
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): LatticeCloverMultigrid 是 CUDA/DCU QCU 的
+// Legacy-MultiGrid 主实现（applyCloverMultigridQcu 后端）。完整数据流：
+//   1. 细层系统：奇偶 Schur 算子 S = A_oo - κ² D_oe A_ee^{-1} D_eo，作用在
+//      `[12, X, Y, Z, T/2]` 的 odd 半场；`prepare_b__o()` 由全格 RHS 构造
+//      b__o（与 standalone Clover BiCGStab 相同的 Schur 定义）。
+//   2. 外层 Krylov（`run()` dispatch；零字默认 FGMRES(10)|MR|post20）：
+//        - `run_fgmres()`：右预条件 FGMRES(m=10) + Givens QR（restart 固定
+//          m=10；`_MG_MODE_FGMRES_` bit 1），可带 `FGMRES-GATE` 门控；
+//        - `run_ca_gcr()`：block_dim=4 的 communication-avoiding block GCR
+//          （bit 8，事实弃用/对照）；
+//        - `run_bicgstab_l()`（bit 128）、旧 plain BiCGStab（bit 512）、CG
+//          （bit 256 fail-closed：γ5S 不定）仅对照；
+//        - 外层每次迭代算 `fine_dslash_op`（S·v）；FGMRES 用
+//          `apply_mg_prec` / `apply_mg_prec_mixed` 作为右预条件子。
+//   3. V-cycle 预条件 `apply_mg_prec(out, in)`（`apply_mg_prec_mixed` 为
+//      mixed hierarchy 版本）：
+//        pre-smooth（MR / Chebyshev / 固定步 CG；步数 mu_pre，0 表示无）
+//        → 细层残差 r = in - S·out → restrict(P^H) → 递归粗层
+//        (`coarse_correction`/`k_cycle_correction` + `coarse_solver`)
+//        → prolong(P) → post-smooth（mu_post 步 MR/Chebyshev）
+//      粗层算子为 `A_c = P^H S P` 物化的 33 点 33-tensor stencil
+//      （sit + 8 NN hop_nn + 24 diag hop_diag），由 `coarse_dslash_op` 调用
+//      `multigrid_coarse_dslash_wide*`；coarse correction 支持 V/W/F/K 递归
+//      （W/F 对 >2 层才不同于 V；K 用 m=2 FGMRES 递归预条件）。
+//   4. 粗层求解/平滑：`coarse_smoother_run` 派发 MR/Chebyshev/固定步 CG
+//      （guarded 标量更新全在 device_vals，固定步数无 host sync）；
+//      `coarse_solver` 用 guarded BiCGStab（`multigrid_coarse_solve` 单 CTA
+//      cooperative kernel 或多 rank host 协调版）——粗 Schur 算子非 Hermitian，
+//      CG 仅历史对照。
+//   5. 层级/资产：`init()` 读取 params 中的 levels[0..4]、解析外层 mode bits
+//      （`parse_params`）、建立 `MgLevelState`、查询 block-diagonal Clover；
+//      外部 coarse 指针经 `set_coarse_ops(fl, nv, hnn, hdg, sit, nv_left)`
+//      绑定（尤其 Galerkin transition >=2 / left null basis）。null 向量和
+//      stencil 由 `multigrid.cu` 的 builders 生成（block-subspace + CGS2、
+//      tagged 33-run、local patch builder、tagged transition builder）。
+//   6. 混合精度：
+//        - `_MG_USE_COARSE_C64`/`PYQCU_MG_COARSE_C64=1` + `mixed_precision`：
+//          外层 level 0 仍为 T(c128)，粗层用 `level_data_type[]` 的 c64
+//          `LatticeSet<float>`/cast kernels；`run_mixed()` 是旧 Legacy-MG
+//          mixed hierarchy（BiCGStab outer + 混合 V-cycle），不是 standalone
+//          Clover BiCGStab（I31 更正，日志 "Mixed-precision BiCGStab: N fine
+//          iterations" 是历史误名）。
+//        - `PYQCU_MG_FINE64=1`（G9）：`setup_fine64()` 建 c64 fine mirror
+//          （smoothing/dslash/残差在 <float> 上做，外层次 c128），与
+//          mixed_coarse 可叠加。
+//   7. 门控/日志：FGMRES-GATE（见 run_fgmres 内注）在弱预条件子时永久关 MG
+//      预条件并打印 native verbose 日志（worker 报告 preconditioner_gate_events/
+//      disabled）；这不是数学错误，而是保护。`_MG_USE_INIT_GUESS_` warm start
+//      在 run_fgmres/run_ca_gcr/run_bicgstab_l/run 均须遵守；`set_ptr->
+//      last_iterations` 记录真实外层迭代数。
+// 维护提示：本文件与 src/multigrid.cu 的 stale 注释很多（历史修复记录）；
+// 改动核心步骤时同时更新本总览、对应函数注释、`AGENTS.md` 与
+// `docs/kupl_vs_cuda_algorithms_20261114.md`（KUPL 对齐矩阵/菜单）。
 
 // Recursive cycle selected by the _MG_USE_OUTER_MODE_ mode bits.  V is the
 // backwards-compatible default (no cycle bit set).
@@ -1362,6 +1415,19 @@ template <typename T> struct LatticeCloverMultigrid {
   // Build the c64 mirror when PYQCU_MG_FINE64=1 (T = double only).  The
   // tag-dispatch overload is only instantiated for T = double, so the float
   // instantiation never references the c128 cast helpers.
+  // SPECIALIZATION-NOTE (G9 fine64 mirror, 2026-12-18):
+  // When PYQCU_MG_FINE64=1 and T=double, build a dedicated
+  // `LatticeSet<float>` mirror of the fine operator: the c64 gauge/Clover
+  // (derived by casting and rebuilding or mirroring A_ee/A_oo), c64 Wilson
+  // dslash, and c64 scratch vectors.  Pre/post smoothing and fine residual
+  // run on this <float> set while the outer Krylov (FGMRES) and solution
+  // accumulator stay in T.  It can be combined with mixed_coarse (the old
+  // guard that disabled fine64 on mixed runs was removed: mixed path's
+  // post-smoothing explicitly uses the c64 mirror).  `params64[_LAT_T_] *= 2`
+  // restores the physical T before give() halves it again, and plan is forced
+  // to _SET_PLAN2_ so Clover gauge face/corner buffers exist.  This is not the
+  // same switch as standalone mixed Clover BiCGStab (G40); keep both names
+  // distinct in reports.
   void setup_fine64() {
     setup_fine64_dispatch(std::is_same<T, double>{});
   }
@@ -2980,6 +3046,16 @@ template <typename T> struct LatticeCloverMultigrid {
     ++prof_n_mr_iters;
   }
 
+  // ALGORITHM-NOTE (coarse smoothing): unified fixed-step smoother dispatch
+  // on the coarse level operator (`coarse_dslash_op`).  Order of preference:
+  // Chebyshev (bit 4, needs host conservative spectral bounds), else MR
+  // (bit 2, QUDA inv_mr-style alpha=<Ar,r>/<Ar,Ar>), else the historical
+  // fixed-step CG (device-resident guarded scalars).  All are fixed-step
+  // (no inner tolerance check / host sync); MR is the production smoother and
+  // is safe for the non-Hermitian coarse Schur operator, while CG is only
+  // kept as the old default.  Do not introduce a convergence check here:
+  // the preconditioner must be linear/deterministic for FGMRES, and a
+  // data-dependent early exit turns M^-1 into a nonlinear map.
   void coarse_smoother_run(int lev, int n_iter) {
     if (use_chebyshev_smoother) {
       chebyshev_smooth_coarse(lev, n_iter);
@@ -4347,6 +4423,15 @@ template <typename T> struct LatticeCloverMultigrid {
   // One recursive coarse correction.  child_kind is explicit so the same
   // helper implements V, W, F and the K-cycle's recursively preconditioned
   // solve without duplicating restriction/prolongation state handling.
+  // ALGORITHM-NOTE: 粗修正步骤（与 V-cycle 预条件子区分）：
+  //   restrict child.rhs = R·st.r -> zero child.x -> v_cycle(child, kind)
+  //   -> prolong + add into st.x -> 重新用 fine/coarse dslash 算 st.r
+  //   -> copy r_tilde = r -> reset_bistabcg_state(lev)。
+  // 每一步都清零粗细层 BiCGStab 状态（p/v/s/t/rho_prev/alpha/omega）是 R3
+  // 修复：粗校正改变 x 后旧递推变量已失效，必须在下一轮开始前重置。V/W/F
+  // 对 2 层相同；K-cycle 走 k_cycle_correction 的 m=2 递归 FGMRES。
+  // 该函数供 coarse_correction 外层（run_fgmres/V-cycle 的 smooth+coarse）
+  // 与 `run()` 的旧 BiCGStab+周期粗修正路径共用。
   void coarse_correction(int lev, MgCycleKind child_kind) {
     auto &st = levels[lev];
     auto &child = levels[lev + 1];
@@ -6493,6 +6578,29 @@ template <typename T> struct LatticeCloverMultigrid {
     return from_env;
   }
 
+  // ALGORITHM-NOTE (Legacy-MG V-cycle preconditioner, homogeneous:
+  // `apply_mg_prec(out, in)` computes one right-preconditioned V-cycle
+  // M^-1·in:
+  //   0) num_levels<=1: identity (or smoothing-only when mu_post>0, the
+  //      control experiment isolating smoother vs coarse correction);
+  //   1) pre-smooth out=0 from in using MR/Chebyshev/CG for mu_pre steps
+  //      (`_MG_MU_PRE_`: <0 = 0 steps, 0 = historical default 4);
+  //   2) residual rt0 = in - S·out (fine_dslash_op) — note fine_dslash_op
+  //      uses device_vec0/1 as scratch, so the MR residual MUST live in rt0
+  //      (using device_vec1 aliases the oe-hop output and silently destroys
+  //      it — an already-fixed bug);
+  //   3) for levels>1: restrict child.rhs = P^H·rt0, zero child.x, recurse
+  //      coarse correction (V/W/F/K via coarse_correction), prolong+add;
+  //   4) post-smooth mu_post steps (MR / Chebyshev); `mg_mu_post()` from
+  //      packed bits 16..23, default 20;
+  //   5) fine64: if the c64 mirror is active, pre/post smoothing and residual
+  //      run on <float> (see fine64_* helpers).
+  // The preconditioner must be a deterministic linear operator for FGMRES:
+  // no data-dependent early exits (the old `r_norm < 1e-4` early return made
+  // M^-1 inhomogeneous and broke GMRES theory; see docs/AGENTS history).
+  // For mixed coarse levels use apply_mg_prec_mixed(), which dispatches
+  // restrict/prolong through level_data_type[] cast kernels instead of the
+  // homogeneous void* helpers.
   void apply_mg_prec(void *out, void *in) {
     cudaStream_t S=set_ptr->stream;
     LatticeComplex<T> *dv =
@@ -6911,6 +7019,18 @@ template <typename T> struct LatticeCloverMultigrid {
   // correction direction, and the small Gram solve is a genuine block GCR
   // update rather than an unpreconditioned power iteration.  The true
   // residual is recomputed once per block, which bounds recurrence drift.
+  // ALGORITHM-NOTE (CA-GCR arm, 事实弃用/对照): block GCR with communication-
+  // avoiding power basis (block_dim=4): per outer block build raw[j+1]=A raw[j]
+  // (m fine matvecs), MGS-orthogonalize residual space carrying coefficients
+  // into images, precondition each direction via apply_mg_prec (m V-cycles),
+  // image[j]=A correction[j] (m fine matvecs), second MGS pass on images with
+  // same coefficients applied to corrections, dense Gram solve with rank-retry,
+  // x += correction*alpha, one true residual per block.  Cost ~8 fine matvecs
+  // + 4 V-cycles per outer iteration (wall expensive; see dispatch comment in
+  // run()).  Uses host Hessenberg/Gram (complex<T>) + device vectors; keep
+  // `PYQCU_MG_USE_INIT_GUESS_` semantics identical to run_fgmres.  On Gram
+  // breakdown it falls back to run_fgmres() (line below); this is the only
+  // outer arm with such fallback.
   void run_ca_gcr() {
     auto t0 = std::chrono::high_resolution_clock::now();
     auto &st = levels[0];
@@ -7214,6 +7334,27 @@ template <typename T> struct LatticeCloverMultigrid {
     report_stale_cuda_error("ca-gcr-end");
   }
 
+  // ALGORITHM-NOTE (default outer solver, 2026-12-18):
+  // Right-preconditioned FGMRES(m=10) with Givens QR (m hardcoded; `--restart`
+  // does not change m for this arm).  Steps: per outer restart recompute true
+  // residual r = b - A x (respecting `_MG_USE_INIT_GUESS_`); each inner j:
+  //   Z[j] = M^-1 V[j]  (apply_mg_prec / apply_mg_prec_mixed; one V-cycle)
+  //   w = A Z[j]        (fine_dslash_op)
+  //   MGS orthogonalize w against V[0..j] -> H[j+1][j]
+  //   apply previous Givens rotations, new rotation, update s; convergence
+  //   when |s_{j+1}| / ||b|| < atol (relative Schur residual; dev87 uses
+  //   rn² < atol²||b__o||² semantics); on m columns solve H y = s and
+  //   x += Z y, restart.
+  // FGMRES-GATE: every window of W=6 residual-estimate factors, if the
+  // geometric mean factor gfac >= 0.9 for two consecutive windows, the MG
+  // preconditioner is permanently disabled for the rest of this solve
+  // (unpreconditioned FGMRES) and a verbose log "FGMRES-GATE: preconditioner
+  // disabled" is written; workers parse that into `preconditioner_gate_events`/
+  // `gate_disabled`.  `PYQCU_MG_GATE=0` disables the guard for ablations only;
+  // production keeps it on.  A weak coarse space (e.g. broken in-run null
+  // basis) necessarily triggers this gate rather than silently burning V-cycles.
+  // Warm start: `_MG_USE_INIT_GUESS_` keeps caller x0 and computes r=b-Ax0;
+  // zeroing x unconditionally was a real bug (silent cold start).
   void run_fgmres() {
     auto t0=std::chrono::high_resolution_clock::now();
     auto &st=levels[0]; cudaStream_t S=set_ptr->stream;

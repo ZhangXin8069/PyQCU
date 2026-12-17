@@ -7,7 +7,25 @@
 #include <limits>
 #include <vector>
 namespace qcu {
-
+// ALGORITHM-NOTE (coarse-grid 33-tensor halo, 2026-12-18):
+// This header defines the coarse-level (33-point wide stencil) communication
+// protocol shared by CUDA wide-dslash halos and the 33-tensor builders:
+//   * The 32 signed neighbour shifts are a fixed wire table (direction 2*k =
+//     positive shift, 2*k+1 = opposite, so `direction ^ 1` is the opposite).
+//   * CoarseHaloExchange<U,SetT> packs only the directions that actually cross
+//     a distributed rank boundary (a direction periodic inside this rank has
+//     zero face sites and an empty wire slot).  It supports the transport
+//     policy in lattice_mpi.h (CUDA-aware vs pinned host), overlap patching
+//     for near-boundary blocks, and begin/finish split so the host can overlap
+//     MPI with interior kernel work (`PYQCU_MPI_OVERLAP`).  The padded device
+//     halo layout is `[E, X+2, Y+2, Z+2, T+2]`.
+//   * The wire buffers are type-erased (`CoarseHaloExchangeBase`) so mixed
+//     precision levels (float vs double) never reinterpret each other's
+//     staging buffers; keep this invariant when adding new transports.
+//   * `prof_pack_ms`/`prof_wait_ms` separate pack+D2H vs MPI wait timing so
+//     stagnation can be attributed (see AGENTS.md 2026-12-12 halo notes).
+// The wide stencil itself is `multigrid_coarse_dslash_wide` / `_wide_halo`
+// in multigrid.cu (on-site + 8 NN + 24 diagonal couplings of A_c = P^H S P).
 // The 33-point coarse stencil needs the 32 signed axial/two-axis neighbour
 // directions.  The wire order is shared by the CUDA pack/unpack kernels and
 // both MPI transports.  Direction 2*k is the canonical shift and 2*k+1 is

@@ -15,6 +15,23 @@
 #include <vector>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL Clover onsite, 2026-12-18):
+// Clover construction/application mirrors CUDA/Torch math: onsite
+// A = I + T, T = (-0.125*kappa*csw/u0) * sum_{mu<nu} sigma_mu_nu F_mu_nu;
+// host OpenMP loop (this backend is CPU/OpenMP, not GPU kernels).
+// SPECIALIZATION-NOTE (KUPL choices):
+//   * Clover inverse is computed as TWO 6x6 block Gauss-Jordan eliminations
+//     with partial pivoting (the gamma basis makes the 12x12 Clover block
+//     block-diagonal), singular blocks throw; CUDA uses a 12x12 no-pivot
+//     Gauss-Jordan plus runtime block-diagonal probe, Torch uses batched
+//     torch.linalg.inv.  Same mathematical inverse, c64 rounding may differ.
+//   * gauge halo cache (face+corner) is keyed on the gauge pointer; a target
+//     parity inverse cache (cached_gauge_[parity] == gauge) avoids recomputing
+//     A^{-1} for unchanged gauges.  Both are pointer/identity guarded; keep
+//     them invalidated whenever the gauge buffer is replaced in place.
+//   * apply_clover_onsite always uses two 6x6 blocks skipping 72 structural
+//     zeros; supplied_clover_dslash keeps a general 12x12 entry for external
+//     dense Clover matrices (do not assume block diagonal there).
 namespace {
 
 bool gauge_cache_disabled() {

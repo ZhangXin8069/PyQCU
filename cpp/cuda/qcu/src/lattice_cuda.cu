@@ -1,6 +1,19 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// SPECIALIZATION-NOTE (cuBLAS bypass small-vector kernels, 2026-12-18):
+// AC9R/DCU 上每个 worker 第一次 cublasCreate 需 ~3.1 s（rocBLAS init），
+// 且 BiCGStab/MG 的内循环大量调用 copy/axpy/scal/dot。默认
+// `qcu_cublas_bypass_enabled()`（`PYQCU_NATIVE_CUBLAS=1` 可切回真实 cuBLAS）
+// 让这些 _cublasCopy/_cublasAxpy/_cublasScal/_cublasDot 入口直接走本文件的
+// grid-stride 内核：
+//   * copy/axpy/scal 是逐元素内核，支持 incx/incy（测试/布局转换用）；
+//   * dot 用 block 树形归约 + completion ticket（atomicInc 仅选最后 block，
+//     不进行浮点 atomicAdd），最后 block 按固定 partial 顺序归约；
+//     这是确定性的，且对小向量比 cuBLAS handle + API 开销更低。
+// 这些 bypass 内核只允许用于数值上严格等价的 BLAS1 操作；不要在这里加入
+// 任何融合/近似变换（Tensor 核等算法优化应在专门 kernel 完成）。改动后需
+// 用 PYQCU_NATIVE_CUBLAS=1 做 A/B：真残差/解应与默认路径在舍入级一致。
 template <typename T>
 void device_save(void *d_array, const int size, const std::string &filename) {
   T *h_array;

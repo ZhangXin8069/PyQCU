@@ -1,6 +1,30 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): BiCGStab 标量/向量更新与特化归约 kernels。
+// 公共约定：
+//   * 所有标量（rho, rho_prev, alpha, beta, omega, tmp0/1, send_tmp,
+//     norm2_tmp, diff2_tmp）驻留在 `device_vals`（LatticeComplex<T> 数组，
+//     槽号见 define.h）；kernel 之间不通过 host scalar 传递，迭代循环内
+//     除明确的停机检查外不做 D2H 同步。
+//   * `bistabcg_give_*` 是设备端标量更新（1 个线程）：1beta/1beta_rp、
+//     1rho_prev、1alpha、1omega、1diff2 对应 BiCGStab 标量递推。
+//   * `bistabcg_give_b_e/b_o/b__o/dest_o` 构造/重建奇偶 Schur 的半场组合
+//     （含 κ 因子；`_LAT_SC_=12` 分量/site、`_lat_4dim_` 读折半后的
+//     parity-compressed 长度）。
+//   * `bistabcg_give_rr/p/s/x_o/r` 与 `give_r_x` 是向量更新；`give_r_x`
+//     把 r=s-ωt 与 x+=αp+ωs 融合成一次遍历；`give_r_x_mixed` 是 c128 解
+//     向量与 c64 Krylov 向量（mixed G40 / MG mixed）的融合更新特化。
+//   * 点积特化：`bistabcg_dot_complete` / `bistabcg_dot_pair_complete`
+//     使用两遍 block 树形归约 + `atomicInc` 完成票（仅用于选最后 block，
+//     不用非确定性浮点 atomicAdd），最后一个 block 按**固定 partial 顺序**
+//     汇总后写入目标；pair 版本一次读出 `left/right0/right1` 同时得到
+//     `<left,right0>` 与 `<left,right1>`（典型 `<t,s>` 与 `<t,t>`），
+//     减少一次全局读和一次同步。比 cublasDot 更适合小/中向量和高频单 rank
+//     循环（见 AGENTS.md 成对/单点积记录）。
+//   * `bistabcg_cast/add/sub_vec` 是 mixed precision 的跨精度镜像搬运/累加。
+// 改动任何标量更新顺序或归约 partial 顺序会改变舍入与迭代数；跨端/跨版本
+// 比较必须用独立真残差与解差（见 docs/kupl_vs_cuda_algorithms_20261114.md §5）。
 template <typename T> __global__ void bistabcg_give_1beta(void *device_vals) {
   LatticeComplex<T> *vals = static_cast<LatticeComplex<T> *>(device_vals);
   vals[_beta_] =
@@ -234,6 +258,14 @@ __global__ void bistabcg_dot_complete(
     const LatticeComplex<T> *left, const LatticeComplex<T> *right, int n,
     int block_count, LatticeComplex<T> *partials, LatticeComplex<T> *result,
     unsigned int *completion_counter) {
+  // SPECIALIZATION-NOTE (single-pass deterministic dot):
+  // Grid-stride over n, block-shared tree reduction into partials[block],
+  // then the LAST block (selected by atomicInc on completion_counter, reset
+  // asynchronously before launch by the caller) performs a second tree
+  // reduction over partials in fixed block order.  No floating-point atomicAdd
+  // is used anywhere, so the result is deterministic for a fixed launch grid;
+  // `__threadfence()` is required before the counter increment.  Caller
+  // resets completion_counter with cudaMemsetAsync each launch.
   using complex_data = typename LatticeComplex<T>::_data_type;
   __shared__ complex_data shared[block_size];
   __shared__ int is_last_block;
@@ -289,6 +321,13 @@ __global__ void bistabcg_dot_pair_complete(
     const LatticeComplex<T> *right1, int n, int block_count,
     LatticeComplex<T> *partials, LatticeComplex<T> *result0,
     LatticeComplex<T> *result1, unsigned int *completion_counter) {
+  // SPECIALIZATION-NOTE (fused pair dot): reads `left` once and accumulates
+  // <left,right0> and <left,right1> in the same block-stride loop, then uses
+  // one shared completion ticket to reduce both.  Used by the single-rank
+  // Clover BiCGStab/MG fast path for (<t,s>, <t,t>) at each iteration
+  // (replaces two cuBLAS calls + host round-trips).  Determinism rules are
+  // identical to bistabcg_dot_complete: fixed partial order, no float atomics,
+  // `__threadfence()` before ticket, asynchronous counter reset by caller.
   using complex_data = typename LatticeComplex<T>::_data_type;
   __shared__ complex_data shared0[block_size];
   __shared__ complex_data shared1[block_size];
@@ -378,6 +417,12 @@ __global__ void bistabcg_give_diff2(void *device_x, void *device_ans,
 template <typename Dst, typename Src>
 __global__ void bistabcg_cast_vec(LatticeComplex<Dst> *dst,
                                   const LatticeComplex<Src> *src, size_t n) {
+  // SPECIALIZATION-NOTE (mixed-precision mirror kernels):
+  // G40 mixed Clover BiCGStab / MG mixed precision keep a c64 Krylov vector
+  // mirror.  cast_vec is a bit-exact c64->c128 widen / correctly-rounded
+  // c128->c64 narrow; add_vec/sub_vec update the c128 accumulator from a c64
+  // vector element-wise.  Keep explicit casts inside the kernel (never pass a
+  // void* mirror with a mismatched element size).
   size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
   const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
   for (; index < n; index += stride) {

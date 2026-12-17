@@ -12,6 +12,35 @@
 #include "./lattice_wilson_dslash.h"
 namespace qcu {
 // #define PRINT_MULTI_GPU_CLOVER_BISTABCG
+// ALGORITHM-NOTE (2026-12-18): LatticeCloverBistabCg 是 standalone Clover
+// BiCGStab（G40/AC9R 的 applyCloverBistabCgQcu 后端），核心为奇偶 Schur
+// (MATPC) 系统：
+//   1. `prepare()`: 由全格 RHS (b_e,b_o) 构造 odd-Schur 右端 b__o
+//      （含 A_ee^{-1} 与 D_eo/D_oe 的 κ 因子，见 bistabcg_give_b__o）；
+//   2. `_run()`: 在奇半场（或其对称预条件形式）上做 BiCGStab；每条 return
+//      路径把迭代数写入 set_ptr->last_iterations；`if_input` 时先做该题
+//      的预处理/重建。
+//   3. `run()`: 求解完成后重建共轭半场 x_e（或 even-PC 的 x_o），写回全格。
+// 预条件（`_refresh_parity()`，都可通过环境变量覆盖用于 A/B）：
+//   * 默认 symmetric odd-Schur：M_sym = I - κ² A_oo^{-1} D_oe A_ee^{-1} D_eo，
+//     RHS = A_oo^{-1} b__o（QUDA MATPC_EVEN_EVEN 对齐；单 rank 22 vs 33 it）。
+//   * even-even 对称预条件（`PYQCU_CLOVER_BISTABCG_EVEN`，默认单 rank 且
+//     非 mixed 时开启，大格 c128 full >=6e5 sites 自动回落 odd-Schur）：
+//     解 M_even x_e = A_ee^{-1}(b_e + κ D_eo A_oo^{-1} b_o)。
+//   * `PYQCU_BISTABCG_ODD_ONLY` 或 `clover_odd_inv == clover_even_inv` alias
+//     时 fail-closed 回退无条件 odd-Schur（null-vector builder 只提供
+//     A_ee^{-1} 与 A_oo；把 alias 当 A_oo^{-1} 会毁掉粗空间，2026-12-17 严重
+//     测量错误）。任何新增预条件变体都必须维持这一 fail-closed 检查。
+// 数值/精度：
+//   * `_run()` 用相对容差 tolerance = max(atol, 4ε)，判定递推残差
+//     ||r||² <= tolerance² ||b__o||²；单 rank fast path 每 2 迭代查一次
+//     `r,r`（`convergence_chunk` 语义，见注释），多 rank 每轮有全局归约
+//     （存在一迭代滞后）；求解器内不强制真残差，由驱动/verify 独立算。
+//   * cold start 为 x=0（`_run_init`），与 QUDA use_init_guess=NO 一致；
+//     `_MG_USE_INIT_GUESS_` 时保留 fermion_out 奇半的 x0 并先算 r=b-Ax0。
+//   * 混合精度 G40 见下方 mixed 段（与 Legacy-MG mixed hierarchy 严格区分，
+//     I31 更正）；`compact_clover_` 是 36-complex Hermitian 压缩 6×6 特化，
+//     开关 `PYQCU_CLOVER_COMPACT`。
 template <typename T> struct LatticeCloverBistabCg {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -1838,6 +1867,20 @@ template <typename T> struct LatticeCloverBistabCg {
   }
 
   void _run() {
+    // ALGORITHM-NOTE (stopping/tolerance): argv[_ATOL_] is interpreted as a
+    // relative Schur residual target (same convention as QUDA/KUPL):
+    // tolerance = max(atol, 4*eps) and stopping is ||r||^2 <= tolerance^2 *
+    // ||b__o||^2.  `rhs_norm2` is computed once per solve; b__o == 0 short-
+    // circuits to the zero solution.  The recurrence check is NOT a true
+    // residual: callers must recompute ||b - A x|| with the final operator.
+    // SPECIALIZATION-NOTE: single rank uses the 5-stream `_fast_loop` (c64
+    // single-rank fuses A_ee^{-1} into the Wilson kernel; c128 does not);
+    // multi-rank uses `_run_distributed_c128` with per-iteration MPI
+    // reductions.  `_mixed_should_run()` (env PYQCU_CLOVER_BISTABCG_MIXED=1,
+    // c128 only) first runs the c64 mirror recursion `_run_mixed`; if it
+    // stalls/breaks down the remaining budget is finished by the c128 loop
+    // from the last reliable update state.  All return paths set
+    // set_ptr->last_iterations.
     const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
     if (debug) {
       printf("QCU_BISTABCG rank=%d stage=run_start\n",
@@ -1950,6 +1993,16 @@ template <typename T> struct LatticeCloverBistabCg {
     _run();
     if (if_input) {
       if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") == nullptr) {
+        // ALGORITHM-NOTE (reconstruction): after the odd-Schur (or even-PC)
+        // solve, rebuild the eliminated half from the right-hand side:
+        //   !even_pc_: x_e = A_ee^{-1} (b_e + kappa D_eo x_o)
+        //   even_pc_ : x_o = A_oo^{-1} (b_o + kappa D_oe x_e)
+        // (`run_eo`/`run_oe` already carry the hopping -kappa/u_0 factor, and
+        // the extra cublasAxpy adds the kappa from the Schur block algebra;
+        // this is why the explicit kappa appears twice in the reconstruction
+        // sign convention).  Keep ODD_ONLY short-circuit for null-vector
+        // builds: the even half is not needed there and the extra dslash +
+        // clover apply would dominate setup.
         // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$, or in even-PC
         // mode get $x_{o}$ by $A_oo^-1*(b_{o}+\kappa D_{oe}x_{e})$.
         CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,

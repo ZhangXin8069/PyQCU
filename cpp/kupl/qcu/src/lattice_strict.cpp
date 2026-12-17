@@ -1,5 +1,16 @@
 // Strict-MG 事实弃用（2026-12-09）：接口保留，仅作对照/参考；除非用户强制要求
 // 动 Strict-MG，后续批次不得更新或优化本文件。生产请使用 Legacy-MG。
+// ALGORITHM-NOTE (Strict-MG reference, 2026-12-18):
+// Implements QUDA-style full-coarse strict multigrid: fine MATPC
+// H_qp -> A_q^{-1} -> H_pq -> A_p^{-1}, parity-matched R/P transfers,
+// explicit Y/X/Y^{-1}/Yhat assets, per-level Schur complement, recursive
+// V-cycle and right-preconditioned FGMRES.  Differences from CUDA strict
+// (both deprecated): KUPL uses a 1-D optimal-step Richardson smoother
+// (CUDA uses mr_smooth), blocking MPI_Sendrecv halo per dimension (CUDA uses
+// nonblocking Isend/Irecv + event overlap), and MPI_COMM_WORLD reductions.
+// Mixed precision is rejected in both.  Do not use these numbers as a
+// performance or iteration baseline for Legacy-MG, and do not port CUDA-only
+// strict assets into production paths.
 
 #include "kupl/lattice_set.h"
 #include "kupl/lattice_linalg.h"

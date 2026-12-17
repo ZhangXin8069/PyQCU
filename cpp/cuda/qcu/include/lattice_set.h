@@ -7,6 +7,41 @@
 namespace qcu {
 template <typename T>
 __global__ void give_param(void *device_param, int vals_index, int val);
+// ALGORITHM-NOTE (2026-12-18): LatticeSet 是 CUDA/DCU QCU 的运行时核心：
+//   * 几何/布局：`give()` 从公共 params(int32[58]) 拷贝到 host_params，并把
+//     `_LAT_T_` 折半（global checkerboard parity 压缩后时间轴只剩 T/2）——
+//     所以所有 C++ kernel 看到的 `lat_t`/`lat_4dim` 都是 parity-compressed 的
+//     大小；需要物理 T 的地方（如 `_LAT_T_` 恢复、Lt_full）由调用方单独保存。
+//     3D Laplacian plan(-2) 不压缩（把 `_LAT_T_` 强制置 1）。
+//   * device_params 有 5 份：no_dag/dag × even/odd + 一般版本；它们只是在
+//     拷贝后改 `_PARITY_`/`_DAGGER_` 两个 slot，供 `run_eo/oe` 与 dagger
+//     变体直接选择 kernel 分支，避免每次 launch 传额外标量。
+//   * 5 条计算流（main=`stream`，`streams[_a_.._d_]`，另有按维度的
+//     `stream_dims[_DIM_]` 和 4 条 memcpy 流）支撑 BiCGStab/MG 的流水：
+//       main   : dslash/fine MatVec
+//       _a_    : dot(r_tilde,r) -> beta -> p -> s -> r/x 更新
+//       _b_    : rho_prev -> x 更新
+//       _c_    : dot(t,s), dot(r,r) 收敛检查
+//       _d_    : dot(r_tilde,v) -> alpha -> dot(t,t) -> omega
+//     `stream_dims` 在 Prelim/Wilson multi-rank 的按方向 send/recv 中并行，
+//     也可作为 `stream_dims[0]` 的专用 D2H/H2D copy stream 与内点 kernel 重叠。
+//   * device_vals：唯一允许出现 BiCGStab 标量的位置（`_tmp0_/_tmp1_/_rho_` 等
+//     slot 编号见 define.h）；循环内不做标量 host memcpy/同步，停机判断在
+//     显式选择的迭代点 D2H。
+//   * device_vec0/1/2：各 solver 的公共 scratch（语义由调用方约定，例如
+//     Clover BiCGStab 用 vec0/vec1 暂存 D_slash 结果、MG 用 vec0..2 做
+//     restrict/prolong/fine 残差）；**不同调用方的 buffer 别名曾造成静默错误**
+//     （如 MG 的 MR residual 不能用 device_vec1），改动前先核对所有权。
+//   * halo buffers：`device_{send,recv}_vec[_WARDS_]` 为费米子 8 个方向面
+//     缓冲；`device_u_1dim_*/device_u_2dim_*` 为 Clover 构造与 stout 所需的
+//     4 面 + 4 对方向 2D corner gauge 缓冲（多 rank Clover 的 plaquette 跨
+//     两个方向时需要角点 link）；`owns_gauge_halo_` 仅 plan=-1(stout) 的
+//     分解 mesh 分配。
+//   * cublas handle：默认走 `qcu_cublas_create_bypass`（lattice_cuda.h），
+//     小向量/标量运算由 qcu_bypass_* kernels 完成以绕开 cuBLAS 调用开销；
+//     `PYQCU_NATIVE_CUBLAS=1` 可切回真实 cuBLAS handle（诊断/A-B 对照）。
+//   * 设备绑定：多进程 MPI（comm_size>1）时按 local rank 选设备；单 MPI rank
+//     不强制 `cudaSetDevice(0)`（多线程多卡测试驱动已在外部绑定线程设备）。
 template <typename T> struct LatticeSet {
   int lat_2dim[_2DIM_];
   int lat_3dim[_3DIM_];
@@ -87,6 +122,10 @@ template <typename T> struct LatticeSet {
       printf("just for laplacian, lat_t = 1, lat_d = 3, no even-odd\n");
       host_params[_LAT_T_] = 1;
     } else {
+      // ALGORITHM-NOTE: parity 压缩把物理时间 T 变成 T/2（全局 checkerboard
+      // 下每个 parity 半场的 t 奇偶由 x+y+z 决定，所以只需存 t/2 个时间片）。
+      // 所有 kernel 的 `lat_t` 读的都是折半后的值；边界相位 hop sign 的
+      // 8 个槽在 fill_hop_signs() 里按物理边界重新计算。
       host_params[_LAT_T_] /= _EVEN_ODD_; // even-odd
     }
     host_params[_LAT_XYZT_] = host_params[_LAT_X_] * host_params[_LAT_Y_] *

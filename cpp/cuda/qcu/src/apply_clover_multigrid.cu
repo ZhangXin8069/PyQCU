@@ -9,6 +9,25 @@
 #pragma optimize(5)
 using namespace qcu;
 
+// ALGORITHM-NOTE (C API entry + persistent preconditioner, 2026-12-18):
+// `applyCloverMultigridQcu` is the whole-solve Legacy-MG entry: it looks up
+// the LatticeSet handle `set_ptrs[set_index]`, builds LatticeCloverMultigrid<T>,
+// wires the per-transition coarse assets from
+//   set_ptrs[_SET_PTRS_COARSE_BASE_ + 4*fl + {0:lonv,1:hnn,2:hdg,3:sit}]
+//   and optional left null basis set_ptrs[_SET_PTRS_COARSE_LEFT_BASE_ + fl],
+// then calls run() (outer mode dispatch: FGMRES by default) and end().
+// Coarse levels without supplied pointers are validated in run()/init ->
+// fail-closed before kernel launch.  The `coarse`/`strict` pointers are read
+// via the params/set_ptrs ABI, never from Python object addresses.
+// The P2 entries below keep a persistent LatticeCloverMultigrid alive across
+// calls (block-Krylov preconditioner: init once with full fields, then
+// repeated `applyCloverMultigridPreconditionerQcu` one-V-cycle calls whose
+// buffers are ODD-HALF Schur vectors of lat_4dim_SC complex numbers — NOT
+// parity-doubled full fields).  They are CUDA-only sanctioned extensions and
+// keyed by (set_ptrs address, set_index); duplicate init replaces/frees the
+// old object under a mutex, `end` erases it.  Wrong buffer convention here
+// corrupts the Krylov basis silently.
+
 // P2 (2026-12-12): persistent Legacy/mixed multigrid preconditioner for the
 // block-Krylov path.  applyCloverMultigridQcu builds a LatticeCloverMultigrid
 // per solve; a block Krylov needs "apply ONE V-cycle" many times on the same

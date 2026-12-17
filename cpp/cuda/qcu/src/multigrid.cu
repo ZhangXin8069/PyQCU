@@ -16,7 +16,46 @@
 #pragma optimize(5)
 namespace qcu {
 namespace cg = cooperative_groups;
-
+// ALGORITHM-NOTE (2026-12-18): multigrid.cu 是 Legacy-MG 的 kernel 实现库，
+// 与 include/lattice_clover_multigrid.h 的宿主侧流程配合。阅读顺序（也对应
+// 文件内章节）：
+//   1. 几何/布局：所有 coarse 向量是 C-order `[E, X, Y, Z, Lt]`，`sitting`/
+//      `hop_nn`/`hop_diag` 的 blocked 布局与 `multigrid_coarse_dslash_wide`
+//      文档一致（32 个有符号 shift 表 `multigrid_coarse_shift_component_host`
+//      在 lattice_multigrid.h；33-tensor = on-site + 8 NN + 24 diagonal）。
+//      null-vector 的 blocked 布局 `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` 与 plain
+//      `[E,e,Xf,Yf,Zf,Tf]` 是同一个内存地址的 shape alias（`multigrid_null_index`
+//      的混合进制恒等式成立，禁止 transpose；见该函数上方的 2026-12-13 注记）。
+//   2. 局部 stencil builder 内核链（local_orthogonalize_cgs2 → gather_gauge →
+//      fill_source → onsite_inverse → onsite_subtract → restrict_stencil /
+//      patch_restrict_stencil）：先在 patch 上算 S·V，再按 33 coarse shift 做
+//      块收缩；tagged/QUDA setup 在 multigrid_quda_setup.h 中实现。
+//   3. 转移：`multigrid_restrict/prolong` 与混合精度 `*_cast`（c64/c128 显式
+//      元素搬运）；blocked lonv 的每 coarse block 局部正交/归一化在
+//      `multigrid_local_orthogonalize_cgs2`。
+//   4. 粗层算子：`multigrid_coarse_dslash_wide`（单 rank/全格 33-tensor）、
+//      `multigrid_coarse_dslash_wide_halo`（多 rank padded halo [E,X+2,...]）、
+//      `_region`/`_split`（8-lane E_in split，见函数上方 R3 注记；边界/patch
+//      filter 与 thread-per-output 版逐位相同的约束必须保持）。
+//   5. 粗层求解：`multigrid_coarse_solve`（cooperative 单 block guarded
+//      BiCGStab，含设备端标量、无 host 同步）与 `multigrid_coarse_solve_cg`；
+//      因为 Schur 粗算子非 Hermitian，主路径是 BiCGStab，CG 仅历史/对照。
+//   6. null vectors：`launch_multigrid_build_null_vectors` 实现 block-subspace
+//      逆迭代（每轮逐列解 S x=v + 每 coarse block 两遍 MGS CGS2，共 nv_iters
+//      轮；nv_iters=0 直接随机列 CGS2）。构建期间强制
+//      `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`，因为 builder 只提供
+//      A_ee^{-1} 和 raw A_oo（clover_odd_inv 是 A_ee^{-1} 的别名，绝不能当
+//      A_oo^{-1} 用——2026-12-17 严重实测错误根因）。
+//   7. 33-tensor 构建：`launch_multigrid_quda_setup`（tagged 33-run 方案：
+//      填 tag*V → S 作用 → 中心块收缩 → host/device Cholesky 拟合 33 shift；
+//      `PYQCU_MG_QUDA_SETUP` 分支）与 `launch_multigrid_build_stencil_local`
+//      （生产 local patch builder：patch 全跨度 S·V + 33-slot 块收缩，batch_size
+//      按显存受限折半重试）；`launch_multigrid_transition_setup` 是 levels>=3
+//      的 Galerkin 桥（父层 33-tensor stencil 上的同款 tagged 33-run 拟合）。
+//   8. 辅助：odd<->full 奇偶布局转换（gamma5 磁矩重构、类 QDP 转换语义）与
+//      NSVSHMEM halo（可选 `QCU_HAVE_NVSHMEM`，生产 Wilson 路径未启用）。
+// 修改任何布局/slot/累加顺序前后必须跑对应单测与跨端数值门；`AGENTS.md`
+// 记录了大量已测量过的性能/数值陷阱。
 template <typename T>
 __device__ inline bool multigrid_cg_bad(const LatticeComplex<T> &z) {
   return !((z.real() == z.real()) && (z.imag() == z.imag()) &&
@@ -180,6 +219,15 @@ struct MultigridOrthoWalker {
   }
 };
 
+// ALGORITHM-NOTE (block-local CGS2 orthonormalization, 2026-12-18):
+// One CUDA block per coarse site; the E null-vector columns restricted to
+// that coarse block are orthonormalized with two-pass MGS (CGS2) and written
+// in the blocked layout `[E,e,Xc,bx,...]` (plain-layout memory alias, see
+// multigrid_null_index).  `status` is set on a linearly dependent / non-finite
+// block; callers fail closed instead of publishing a degenerate basis.  This
+// matches KUPL/Torch local_orthogonalize's CGS2 definition and the native
+// block-subspace revision `block-subspace/1`; Torch's give_null_vecs does
+// per-column inverse iteration instead (see pyqcu/torch/AGENTS.md).
 template <typename T>
 __global__ void multigrid_local_orthogonalize_cgs2(
     const void *flat_in, void *blocked_out, int E, int e, int Xf, int Yf,
@@ -296,6 +344,22 @@ __global__ void multigrid_local_orthogonalize_cgs2(
   }
 }
 
+// SPECIALIZATION-NOTE (local stencil builder chain, 2026-12-18):
+// The local stencil builder runs a probe V inside a periodic local patch that
+// spans the full local extent in every direction.  Chain:
+//   gather gauge (this kernel) -> fill probe source from the null basis
+//   (multigrid_local_fill_source / patch_fill_source) -> Schur onsite inverse
+//   (multigrid_local_onsite_inverse, 6×6/12×12) -> subtract
+//   (local_onsite_subtract[_batched]) -> restrict/project onto the 33 coarse
+//   shifts (local_restrict_stencil / patch_restrict_stencil).
+// `patch_fill_source`/`patch_restrict_stencil` are the full-extent patch
+// variants used when the window crosses a global boundary/phase; the
+// per-block variants assume a small (3*block+2) window.  Do not mix the two
+// window conventions without rechecking gauge gather and phase signs (the
+// old overlapping per-site windows cost ~187 s at L24; production uses one
+// patch-wide S*V per probe).  For phased directions the window is anchored at
+// 0 and spans the full local extent so the global boundary coincides with
+// the patch wrap.
 template <typename T>
 __global__ void multigrid_local_gather_gauge(
     const void *global_gauge, void *local_gauge, const int *centers,
@@ -1728,6 +1792,16 @@ multigrid_coarse_dslash_wide_halo_region_split(
     void *hop_nn, void *hop_diag, int E, int X, int Y, int Z, int Lt,
     int grid_x, int grid_y, int grid_z, int grid_t, int boundary_only,
     bool site_major) {
+  // SPECIALIZATION-NOTE (R3 8-lane E_in split): the plain wide dslash has
+  // only E*vol/256 blocks (too few to fill a 60-CU DCU).  Each (64,8) block
+  // computes one output with 8 lanes splitting the E_in contraction, then
+  // reduces in shared memory; 8 lanes measured -3.7% coarse-solve wall while
+  // 16 lanes was 5% slower.  `__launch_bounds__(512)` is required for DTK's
+  // default 256-thread codegen assumptions.  The boundary filter must return
+  // without storing for filtered-out sites (the boundary launch runs after
+  // the interior launch and an unconditional zero store would overwrite it).
+  // Same stencil algebra as multigrid_coarse_dslash_wide_halo_impl; only the
+  // output partition differs.
   constexpr int kLanes = 8;
   // LatticeComplex has a constructor, which __shared__ cannot initialize;
   // stage the partials as raw real/imag pairs instead.
@@ -2078,6 +2152,16 @@ __global__ void multigrid_coarse_solve(void *x, void *rhs, void *r_tilde,
                                        void *t, void *sitting, void *hop_nn,
                                        void *hop_diag, int E, int X, int Y,
                                        int Z, int Lt, int max_iter, T tol) {
+  // ALGORITHM-NOTE (coarse guarded BiCGStab, single cooperative block):
+  // This is the legacy single-CTA coarse solve: all scalars and reductions
+  // stay in shared memory/registers with grid.sync()-style synchronization,
+  // no host round trip.  The coarse Schur operator A_c is not Hermitian
+  // (only gamma5-Hermitian / indefinite), so BiCGStab is used with guarded
+  // scalar updates (see coarse_solve guards / AGENTS.md) to survive
+  // post-convergence breakdown.  `multigrid_coarse_solve_cg` is retained for
+  // diagnostics only; the production coarse path is guarded BiCGStab (the
+  // function name "cg" in older code/docs is historical).  Multi-rank uses
+  // the host-coordinated guarded BiCGStab instead (no cooperative launch).
   const int NT = 256;
   int n = E * X * Y * Z * Lt;
   int tid = threadIdx.x;
@@ -3043,6 +3127,29 @@ __global__ void multigrid_native_to_plain(const void *native, void *plain,
       static_cast<const LatticeComplex<T> *>(native)[src];
 }
 
+// ALGORITHM-NOTE (null-vector builder, 2026-12-18):
+// Default `block-subspace/1` algorithm (aligned with KUPL and native cache
+// identity `nv_builder`):
+//   1. Start from E random columns (seeded RNG; deterministic per build for a
+//      fixed seed) on the compact odd-Schur space;
+//   2. For each of `nv_iters` rounds: solve S x = v per column to relative
+//      tolerance `nv_tol` (inner Clover BiCGStab on the same gauge/Clover;
+//      `a_basis` env expands to the A transfer full-site lattice with the
+//      plain-time permutation);
+//   3. Orthonormalize all E columns per coarse block with two-pass MGS (CGS2),
+//      then wrap the final round into the blocked layout
+//      `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` (shape alias of plain layout);
+//   4. `nv_iters=0` skips inverse iteration and just orthonormalizes random
+//      columns.
+// The builder only receives A_ee^{-1} and raw A_oo; `clover_odd_inv` is an
+// alias of `clover_ee_inv` in this path.  Therefore it forces
+// `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0` around inner solves and restores
+// environment/atol/init-guess afterwards; consuming the alias as A_oo^{-1}
+// silently corrupted the coarse basis (2026-12-17 severe measurement error,
+// FGMRES-GATE disabled preconditioner, ~1900 iterations).  Do not remove those
+// setenv/restore pairs; `PYQCU_BISTABCG_ODD_ONLY=1` is also set for non-A
+// bases to skip unused even-half reconstruction.  The returned status codes
+// are fail-closed (1 invalid args, 2+ CUDA/MPI/build failure).
 template <typename T>
 int launch_multigrid_build_null_vectors(
     void *blocked_out, long long gauge_ptr, long long clover_even_ptr,
@@ -3444,6 +3551,18 @@ static void launch_fused_contract_subtract(
                    parity, probe);
 }
 
+// ALGORITHM-NOTE (tagged 33-run Galerkin setup, 2026-12-18):
+// Implements the exact Galerkin assembly described in
+// multigrid_quda_setup.h: for each probe j and run r, fill source
+// tag_r(block)*V_j, apply the fine Schur operator (batched window kernels
+// assembled in this function), contract the result with V_i per centre block
+// (fused center_contract_runs_subtract), demux the 33 coarse shifts on host
+// (Cholesky fit, or device demux in multigrid_quda_demux.h) and write
+// `sit/hop_nn/hop_diag`.  Number of global S applications is RUNS*E,
+// independent of coarse volume (tags are per coarse block).  When a coarse
+// axis has extent 2 both shift signs hit the same block; coefficients are
+// split/halved so the wide stencil sums back to Y_b.  `PYQCU_MG_QUDA_SETUP`
+// selects this path from `launch_multigrid_build_stencil_local`.
 template <typename T>
 int launch_multigrid_quda_setup(
     void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
@@ -4295,6 +4414,16 @@ int launch_multigrid_quda_setup(
 // Xf..Tf are the parent root's coarse extents (the "fine" field of this
 // transition), Xc..Tc the child root's coarse extents, e == E_parent.
 // ---------------------------------------------------------------------------
+// SPECIALIZATION-NOTE (Galerkin transition builder, levels>=3, 2026-12-18):
+// The parent of transitions >= 2 is a 33-tensor coarse stencil (not a
+// gauge+Clover pair), so the native gauge builder cannot be reused.  This
+// entry applies the parent's wide coarse dslash to tagged null-vector probes
+// on the parent coarse lattice (`Xf..Tf`) and contracts with the child basis
+// V2 to fit the 33 shift blocks on the host (same demux/Cholesky as the
+// tagged setup).  Requires coarsening factor >=2 on every axis, returns code
+// 7 otherwise.  Allocations are synchronous cudaMalloc (one-off build; DTK
+// async-pool ordering gaps avoided here).  See docs/mg_transition_builder_20261213.md
+// for the L8/L24/L32 validation and the ABI `applyMultigridBuildTransitionStencilQcu`.
 template <typename T>
 int launch_multigrid_transition_setup(
     void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,
@@ -4690,6 +4819,23 @@ int launch_multigrid_transition_setup(
   return status;
 }
 
+// SPECIALIZATION-NOTE (production local stencil builder, 2026-12-18):
+// This is the in-run/cache stencil builder used by qcu-mg.  It splits into
+// two implementations:
+//   * `PYQCU_MG_QUDA_SETUP` set: delegates to launch_multigrid_quda_setup
+//     (tagged 33-run exact Galerkin scheme; checked before the window checks
+//     because the tagged path does not need the 3*b+2 probe window);
+//   * default: full-extent periodic local patch builder.  The patch spans the
+//     full local extent in every phased direction, so one patch-wide S*V per
+//     probe is exact for every local block; the 33-slot block reduction stays
+//     per coarse site.  It requires process-grid 1x1x1x1 (independent per-rank
+//     patches allowed; returns 6 otherwise), coarse extents dividing fine
+//     extents, `window >= max(3*b+2)` and `batch_size` in [1,64].  The host
+//     batches `batch_size` probes, retrying with smaller K on device OOM;
+//     L48 16 GB DCU needs batch 1-4 to avoid ~21 GiB src/schur batches
+//     (see AGENTS.md / docs/kunshan... benchmark notes).  `E=20` mg_best
+//     default uses the same layout/values as the tagged builder up to
+//     roundoff; both write `sit/hop_nn/hop_diag` in the wide-stencil layout.
 template <typename T>
 int launch_multigrid_build_stencil_local(
     void *sitting, void *hop_nn, void *hop_diag, long long null_vectors_ptr,

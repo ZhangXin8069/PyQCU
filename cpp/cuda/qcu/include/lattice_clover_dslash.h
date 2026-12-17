@@ -5,6 +5,27 @@
 #include "./lattice_set.h"
 #include "define.h"
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): LatticeCloverDslash 是 [12,12] 逐点 Clover
+// onsite 块操作（A = I + T，T = -κ·csw/8 Σ σ_{μν}F_{μν}）的封装：
+//   * `make()`：构造 Clover 场。单 rank 走 `clover_dslash_single.cu` 的
+//     `make_clover`（每 site 直接由 gauge 构造 6 个 μ<ν 平面）；
+//     多 rank 走 `clover_dslash_multi.cu` 的 `make_clover_all`，先用
+//     `clover_dslash_comm.cu` 的 pick_up_u_* 把邻居面/角 gauge 拷到设备缓冲，
+//     再在 kernel 内组合跨 rank 的 plaquette（避免 host 往返）。
+//   * `inverse()`：12×12 就地 Gauss-Jordan（无主元）得到 A^{-1}。调用方在
+//     solve setup 时也做 `clover_schur_matrices_block_diagonal()` 运行时探测
+//     （检查 off-block 全零），为真时启用 6×6 分块特化，任意非零/NaN/外部
+//     通用矩阵自动回退完整 12×12（不假设 make_clover 的稀疏结构）。
+//   * `give*/give_with_subtract/give_inv_subtract`：按
+//     `block_diagonal_ && compact_active_` -> compact 36-complex 特化；
+//     否则 `block_diagonal_` -> 6×6 块特化；否则 12×12 通用核。
+//     `give_with_subtract` 计算 out = subtract - scale·(A·in)，
+//     `give_inv_subtract` 计算 out = in - scale·(A_inv·subtract)（scale 通常为
+//     κ²，供 Schur/M_sym 组合）；数学上都是同一个矩阵乘，只是累加顺序与
+//     存储大小不同（见各 kernel 头部 SPECIALIZATION-NOTE）。
+//   * `skip_stream_sync_`：主流程（BiCGStab/MG）与 producer/consumer 在同一
+//     stream 上时，只靠 stream 顺序即可保证可见性，省掉单/多 rank 的
+//     streamDrain；单 rank 本来就不需要 sync（见 give() 的 2026-08-02 注释）。
 template <typename T> struct LatticeCloverDslash {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -40,6 +61,15 @@ template <typename T> struct LatticeCloverDslash {
     clover = (void *)_clover;
   }
   void _make_mpi(void *gauge, bool compute_clover = true) {
+    // SPECIALIZATION-NOTE (multi-rank Clover halo):
+    // Clover onsite 需要每个 μν 平面的 plaquette（U_mu(x) U_nu(x+mu)
+    // U_mu†(x+nu) U_nu†(x)），在分解网格上 μ 与 ν 两个方向都可能跨 rank。
+    // 因此除了 4 个轴向面（u_1dim: B/F × X/Y/Z/T），还要交换 6 对方向的
+    // 2D corner 产品（u_2dim: 4 个 B/F 组合 × 6 pair）。这里按方向把发送
+    // 缓冲用 `stream_dims[dim]` 并行 pack，MPI 交换后由接收缓冲直接喂给
+    // `make_clover_all`；`_CLOVER_TEST_MULTI_IN_SINGLE_` 是单 GPU 多 rank
+    // 调试路径（同卡内直接跑 make_clover，不产生真实跨 rank 数据）。
+    // 修改方向表 `_WARDS_2DIM_`/`_BF_` 编号必须同步 clover_dslash_comm.cu。
     if (_CLOVER_TEST_MULTI_IN_SINGLE_) {
       checkCudaErrors(cudaStreamSynchronize(set_ptr->stream)); // needed
       if (compute_clover) {
@@ -661,6 +691,17 @@ template <typename T> struct LatticeCloverDslash {
            double(duration) / 1e9);
   }
   void give(void *fermion_out) {
+    // ALGORITHM-NOTE (specialization dispatch): in-place A·x on the site's
+    // 12 spin-color components.  Dispatch order matters:
+    //   block_diagonal_ && compact_active_ -> compact 36-complex Hermitian
+    //     packed 6×6 blocks (the fastest and the production default when the
+    //     probe found a block-diagonal operator and the solver packed it);
+    //   block_diagonal_ -> full 72-complex 6×6 block storage skipping the 72
+    //     structural zeros by row/6;
+    //   else -> full 12×12 dense matvec (external/general Clover matrix).
+    // All three compute the same product; a missing probe fallback gives wrong
+    // results only if the operator is not actually block diagonal, so keep
+    // `block_diagonal_` derived from clover_schur_matrices_block_diagonal().
     // give clover
     // NOTE (2026-08-02): on a 1x1x1x1 process grid the main stream already
     // serializes give_clover against the producer/consumer kernels, so the two

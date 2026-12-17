@@ -4,7 +4,19 @@
 #include <cstdint>
 
 namespace kupl::qcu {
-
+// ALGORITHM-NOTE (KUPL ABI/protocol, 2026-12-18):
+// Same flat ABI as CUDA QCU: params int32[58], argv float[8] (argv[7]=csw),
+// set_ptrs int64[101] (slot 100 = shared four-bit boundary-phase word,
+// bit d set <=> p_d=-1; slots 30..79 legacy/strict coarse asset pointers).
+// `kSetPlan` dispatch: -2 3D Laplacian, -1 Gauss gauge/stout, 0 Wilson dslash,
+// 1 BiStabCG/CG whole solve, 2 Clover dslash/MG.  Planes/mode bits:
+// `kMgUseOuterMode` (slot 54) mirrors CUDA's mode mask but KUPL rejects the
+// non-FGMRES/non-legacy-BiCGStab arms via `mg_kupl_rejected_mode_bits()`
+// (fail-closed, never silently downgraded); `kMgMuPre`(56) <0 = zero steps,
+// 0 = unset default 4, >0 = steps; `kMgUseDeflate`(55) is ignored by
+// FGMRES/CA-GCR/BiCGStabL (A6a parity), `kMgUseInitGuess`(57) warm start.
+// `kSetPtrsSize=101`; do not reuse slots 81..84 (reserved in CUDA strict).
+// Keep all constants in sync with pyqcu/cuda/define.py and CUDA define.h.
 inline constexpr int kParamsSize = 58;
 inline constexpr int kArgvSize = 8;
 // The table is 101 entries: the historical 100 plus the shared boundary-phase

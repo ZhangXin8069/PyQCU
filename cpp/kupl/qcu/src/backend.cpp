@@ -12,6 +12,21 @@
 #include <stdexcept>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL LatticeSet facade / registry, 2026-12-18):
+// `LatticeSet<Real>` is the backend's runtime root: constructor copies the
+// flat params/argv, derives parity-compressed geometry (t2 fold), applies the
+// boundary phase word from set_ptrs[100], builds CPU affinity/NUMA topology
+// (optional `KUPL_NUMA_BIND` library binding) and allocates halo/scratch
+// buffers.  The registration table stores sets by index with the "KUPL"
+// token (not a raw pointer in set_ptrs); mixed-precision coarse solves
+// register a second c64 set and reference it via dedicated slots 48..52,
+// which must be resolved through `find_lattice_set`.  Plan dispatch
+// (kSetPlan: -2 lap, -1 gauge/stout, 0 Wilson, 1 BiCG/CG, 2 Clover/MG) is
+// handled here/lattice_cpu.cpp; unknown plans fail closed.
+// Halo allocation honors `KUPL_HALO_PACK6`/`KUPL_HALO_DEDUP_PACK` env flags
+// (see lattice_halo.h) and the shared-memory window policy for single-node
+// MPI.  Changing the registry key/token or slot layout breaks both the CUDA
+// ABI contract and mixed-precision cache wiring.
 
 template <typename Real>
 LatticeSet<Real>::LatticeSet(const int32_t *params, const Real *argv,

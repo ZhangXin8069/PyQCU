@@ -10,6 +10,19 @@
 #include <utility>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL layout / geometry, 2026-12-18):
+// Canonical C-order layouts with parity-compressed time:
+//   gauge    [2,3,3,4,X,Y,Z,T/2]
+//   fermion  [2,4,3,X,Y,Z,T/2]  (external flat index = (parity*12+component)*half_sites+site)
+//   onsite   [4,3,4,3,X,Y,Z,T/2] (Clover index = (row*12+column)*half_sites+site)
+// Parity is the full 4D checkerboard folded onto t2:
+//   t_global = 2*t2 + (((x+y+z) & 1) ^ parity)
+// i.e. t2 is the innermost contiguous axis and `half_sites = X*Y*Z*(T/2)`.
+// The 3D Laplacian plan uses separate geometry `gauge[3,3,3,X,Y,Z]`,
+// `field[3,X,Y,Z]` and ignores T/grid_t (never route it through parity code).
+// All internal views/indices are built here; changing the parity mapping or
+// component-major order requires updating lattice_halo canonical conversions,
+// Clover/stencil builders and both CUDA-conversion helpers.
 
 namespace {
 

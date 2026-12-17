@@ -12,10 +12,13 @@ warm start.
 # Dirac、Schur 或粗算子）；CUDA/KUPL 的 standalone Clover BiCGStab 是写死的
 # 奇偶 Schur 原生求解器，细节不同。若同一题上迭代数/残差轨迹对不上，先对齐：
 #   1. 初值：Torch 默认 `_torch.randn_like(b)`（全局 RNG，未显式 seed 时不可复现；
-#      `bistabcg_history` 用零初值）。CUDA 原生 cold start 用固定 seed=23333 的
-#      随机初值（lattice_clover_bistabcg.h）；KUPL 冷启动置零（solve_clover）。
-#      要复现 KUPL 轨迹请传 x0=zeros；要比较 CUDA 迭代数请用相同 tolerance 并在
-#      同一端重跑，不能直接搬 Torch 迭代数。
+#      `bistabcg_history` 用零初值）。CUDA 原生 standalone Clover BiCGStab
+#      cold start 置零（lattice_clover_bistabcg.h `_run_init`，对标 QUDA
+#      use_init_guess=NO；`_MG_USE_INIT_GUESS_` 时 x0 预填于 fermion_out 奇半）；
+#      CUDA Wilson BiCGStab 使用固定 seed=23333 随机初值
+#      （lattice_wilson_bistabcg.h:130）；KUPL 冷启动置零（solve_clover）。
+#      要复现原生轨迹请传 x0=zeros；要比较迭代数请用相同 tolerance 并在同一端
+#      重跑，不能直接搬 Torch 迭代数。
 #   2. 停机检查：Torch 每次迭代用 `norm(r)` 判 `_tol`（if_rtol=False 时是绝对
 #      容差！调用者通常要传 if_rtol=True 才等价于原生相对容差）；CUDA 单 rank
 #      每 2 迭代查一次 `dot(r,r)`、多 rank 用**上一轮**残差判停（一迭代滞后，

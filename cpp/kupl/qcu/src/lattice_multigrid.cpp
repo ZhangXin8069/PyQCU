@@ -18,6 +18,29 @@
 #include <omp.h>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL coarse-grid / stencil builders, 2026-12-18):
+// * Coarse operator layout matches CUDA's wide 33-tensor stencil:
+//     sitting [E,E,X,Y,Z,T/2]; hop_nn [2,4,E,E,X,Y,Z,T/2];
+//     hop_diag [2,2,6,E,E,X,Y,Z,T/2] (the 24 two-axis shifts).
+// * `multigrid_build_stencil_local` and the distributed builders implement
+//   P^H S P by probing the fine Schur operator on overlap patches (one coarse
+//   block of halo per axis; fewer patches/1-coarse-block halo measured 2.70x
+//   faster L24 / 2.06x L32 than the old 2-block halo, bitwise-identical
+//   cached assets).  Serial builder skips zero-probe center/neighbour blocks
+//   and window-clips the read/write shell; these optimizations assume the
+//   phase-aware window/edge convention — see skills/pyqcu-multigrid.
+// * Distributed stencil uses the extended gauge frame and applies the global
+//   boundary phase sign on the last rank's wrapping link (rebuild g_ext, then
+//   `source_at_delta`/`boundary_hop_sign` sees the same phase as the solver).
+// * `apply_multigrid_coarse_dslash_wide` processes 33 coefficients per output
+//   over 512-site tiles: it resolves the 32 neighbour views once per tile then
+//   streams coefficient-by-coefficient (site-major stencil pages stay hot);
+//   interior/boundary split and MPI halo are described in lattice_multigrid.h.
+// * coarse correction is accepted only if the new true residual decreases /
+//   stays finite (else revert and disable later corrections); after an
+//   accepted correction all BiCGStab state is reset (R3 invariant).
+// * cross-backend: same math and layout as CUDA, different summation order and
+//   halo transport; compare with true residuals, not raw iteration counts.
 
 extern bool kupl_stencil_build_active;
 extern thread_local int kupl_stencil_debug_center;

@@ -3,6 +3,19 @@
 #include <cstdlib>
 #pragma optimize(5)
 using namespace qcu;
+// ALGORITHM-NOTE (C API entry, 2026-12-18):
+// Public entry `applyCloverBistabCgQcu` (params plan 1/2, Clover standalone)
+// forwards the C pointers to LatticeCloverBistabCg<T>::init/run/end:
+//   init() builds the Schur/preconditioning assets (block-diagonal probe,
+//   symmetric/even-even preconditioner selection, optional compact Clover and
+//   mixed c64 mirror), run() executes the BiCGStab solve and reconstructs the
+//   full solution when if_input==1, end() releases the persistent workspace.
+// The `data_type` params slot chooses the float/double instantiation; any
+// unsupported type silently prints "data_type error" and returns without
+// writing a solution — callers must check status/last_iterations.
+// `getCloverBistabCgIterationsQcu` reads set_ptr->last_iterations; do not
+// confuse it with MG FGMRES iterations.  See lattice_clover_bistabcg.h header
+// for the algorithm/preconditioner variants and fail-closed alias guard.
 void applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in,
                             long long _gauge, long long _clover_ee,
                             long long _clover_oo, long long _clover_ee_inv,

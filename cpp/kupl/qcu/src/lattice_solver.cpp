@@ -17,6 +17,28 @@
 #include <vector>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL standalone solvers, 2026-12-18):
+// * Clover standalone solve (`solve_clover` / `solve_compact_bistabcg`):
+//   parity-Schur (MATPC) system S = A_oo - kappa^2 D_oe A_ee^{-1} D_eo; the
+//   RHS is formed by prepare_clover_schur, solved with BiCGStab on the compact
+//   odd field, then reconstruct_clover_schur rebuilds the even half.
+//   `acceptance_tolerance = max(relative_tolerance, residual_floor()) * ||b||`
+//   (floor: c64 2048*eps, c128 128*eps) and after the loop this backend ALWAYS
+//   recomputes the full-field true residual and throws if it exceeds the
+//   acceptance tolerance — unlike CUDA, where the driver/verify enforces it.
+//   Recurrence stops at max(relative_tol, 4*eps)*||b|| each iteration.
+// * `solve_clover_mixed` (KUPL_CLOVER_MIXED=1): true single-solve mixed
+//   precision — c64 `LatticeSet<float>` mirror for the Krylov recursion
+//   (sloppy vectors), c128 solution + true residual reliable updates every
+//   `KUPL_CLOVER_MIXED_DELTA` (default 0.1) improvement/trigger; stopping is
+//   on the c128 true residual only.  Distinct from Legacy-MG mixed hierarchy
+//   (`lattice_clover_multigrid.cpp`) and from two-stage refinement.
+// * Wilson solve paths (solve_compact_bistabcg on Wilson Schur, Wilson CG)
+//   share the ABI/dispatch; WG.7/CG note: KUPL Wilson CG solves normal
+//   equations A A† while CUDA CG applies directly to the Schur system, so
+//   iteration trajectories are not comparable.
+// * Entry dispatch checks the reconstructed full-field true residual before
+//   returning success; fail-closed, never returns a plausible buffer on failure.
 namespace {
 
 uint64_t mix64(uint64_t value) {

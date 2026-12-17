@@ -112,3 +112,34 @@ Clover 算子 `39.36%`，canonical 往返仅约每迭代墙钟 `1.73%`。
 `0.715516 s`，慢 `4.60%` 且抖动扩大。六轮均 47 iterations、verifier=0、
 PASS，候选已完整撤销。标量边界虽大，y-face SIMD 不是正确切法；后续应优先
 检查 scalar boundary 的 rank-face 分布和内存访问，而非继续扩大 SIMD lane。
+
+## 核心算法与特化实现注释索引（2026-12-18）
+
+KUPL 后端与 CUDA QCU 同套 ABI/数学定义，但实现是独立的 C++17 MPI+OpenMP
+site-lane/SIMD 代码。核心文件顶部同样使用 `ALGORITHM-NOTE` /
+`SPECIALIZATION-NOTE` 注释块，记录算法定义、布局/不变量、特化与回退开关：
+
+```bash
+grep -rn "ALGORITHM-NOTE\|SPECIALIZATION-NOTE" cpp/kupl/qcu
+```
+
+落点：
+- `include/kupl/define.h`：ABI 槽位/plan/mode bits/boundary phase；
+- `src/lattice_geometry.cpp`：component-major + t2 parity 折叠布局；
+- `src/lattice_wilson_dslash.cpp`：gamma 预投影 18 MAC、site-lane SIMD、
+  t2 lane/block 门限、共享内存窗口 halo/非阻塞多节点；
+- `src/lattice_clover_dslash.cpp`：Clover 构造、6×6 部分主元逆、gauge/inverse
+  cache、通用 12×12 回退；
+- `src/lattice_solver.cpp`：奇偶 Schur BiCGStab、真残差强制检查、mixed
+  `KUPL_CLOVER_MIXED` 镜像、Wilson CG 正规方程差异；
+- `src/lattice_clover_multigrid.cpp`：Legacy-MG FGMRES(10)+MR/Chebyshev、
+  guarded coarse BiCGStab、mixed coarse/fine64、block-subspace null builder、
+  FGMRES-GATE、warm start；
+- `src/lattice_multigrid.cpp`：33-tensor 布局、overlap patch（1 coarse-block
+  halo）stencil builder、512-site tile wide coarse dslash、粗修正验收；
+- `src/lattice_stout.cpp`：Stout `staple_convention="quda"` 参考约定/相位；
+- `src/lattice_strict.cpp`：Strict-MG（事实弃用）与 CUDA 的平滑器/halo 差异；
+- `src/backend.cpp`：LatticeSet facade、注册表 "KUPL" 令牌与混精槽位；
+- `include/kupl/mg_arithmetic.hpp`、`lattice_halo.h`：既有算法/标志说明。
+
+修改这些路径时同步注释，并按 AGENTS 顶部的 build/ctest 流程验证。

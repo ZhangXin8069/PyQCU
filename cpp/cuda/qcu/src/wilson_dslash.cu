@@ -1,6 +1,33 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): Wilson 核族（本文件负责内核实现：
+// 编译方向宏组合、融合/分拆路径、相位模板开关与 halo send/recv 打包）。
+//   * `wilson_dslash<T, ApplyClover, HopPhase>`：单 rank（或
+//     `_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_`）全 site 融合核，一次
+//     launch 完成全部 8 个 hop（x/y/z/t 正反）。每个方向用 `(1∓γ_μ)` 作用
+//     在 source 上再乘 gauge；gauge 为 6 复数压缩（第三行由叉积重建，见
+//     `get_u`/`U` 布局，节省 1/3 带宽但每 hop 多 6 次复乘）。`ApplyClover=true`
+//     时把 Clover onsite（或 already-inverted A_ee^{-1}）融进同一线程，省一次
+//     读/写整个场；`block_diagonal` 选择 6×6 块特化或 12×12 通用矩阵。
+//     `HopPhase` 编译期模板：false 时 hop sign 恒为 +1（不读 params 58..65），
+//     与旧版 bit-identical；true 时在全局边界 hop 上按 sign 对 neighbour
+//     取负（边界相位见 include/boundary_phase.h，位置由 `_HOP_POS_BASE_`
+//     指定，tagged window 的边界可在窗口内部）。
+//   * `wilson_dslash_inside`：多 rank 时在主 stream 上算所有不跨 rank 的
+//     本地 hop（含 x/y/z 的本地 wrap；t 方向即使 grid_t=1 也走单独 recv
+//     kernel）；`wilson_dslash_<dir>_send` / `_recv` 分别打包/解包每个方向
+//     的单个面（只传 `_LAT_HALF_SC_=6` 个 spinor 分量，省一半带宽），
+//     send 在独立 `stream_dims[dir]` 上并行，recv 在 MPI 完成后调用。
+//     接收 kernel 带 HopPhase 模板并在边界 hop 上应用 hop sign。
+//   * `dagger_val = +1/-1` 来自 params[_DAGGER_]：γ5 厄米共轭
+//     Γ5 D Γ5 的符号。
+//   * gamma 矩阵来自公共 `lattice.gamma`（与 Torch/KUPL 同一算法定义）；
+//     这里的乘加顺序与 Torch einsum/KUPL gamma 预投影不同，三端仅舍入级
+//     等价（见 docs/kupl_vs_cuda_algorithms_20261114.md §3）。
+// 任何修改必须重新验证：无相位实例与旧构建逐位一致；相位非平凡时
+// `<T, ..., true>` 与 `<T, ..., false>` 都保持正确实例化（见
+// lattice_wilson_dslash.h 的 run_eo_clover 注记）。
 #define __X__
 #define __Y__
 #define __Z__
@@ -349,6 +376,15 @@ __global__ void wilson_dslash(void *device_U, void *device_src,
 template <typename T>
 __global__ void wilson_dslash_inside(void *device_U, void *device_src,
                                      void *device_dest, void *device_params) {
+  // ALGORITHM-NOTE: multi-rank interior kernel: every thread computes one
+  // site's local-origin hops; jumps that would leave the local box along a
+  // distributed axis are skipped (the matching `wilson_dslash_<dir>_send`
+  // gathered them into halo buffers, and the `<dir>_recv` kernels add their
+  // contribution after MPI).  x/y/z local wraps are handled here even when
+  // grid[axis]>1; t always uses the split recv path (see lattice_wilson_dslash.h).
+  // Keep the guard/bounds split identical to the single-rank fused kernel:
+  // changing which hop lives inside vs recv changes floating-point summation
+  // order and breaks bit-identical iteration/true-residual acceptance tests.
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   // NOTE: 'parity' is reused as a temporary coordinate-decomposition variable.
   // The input 'idx' is decomposed into (x,y,z,t) using 'parity' as workspace,
@@ -670,6 +706,22 @@ template <typename T>
 __global__ void
 wilson_dslash_x_send(void *device_U, void *device_src, void *device_params,
                      void *device_b_x_send_vec, void *device_f_x_send_vec) {
+  // SPECIALIZATION-NOTE (direction halo send kernels, 4 directions):
+  // Each kernel enumerates ONE face (lat_xyzt / lat_axis sites) and packs two
+  // half-spinor messages into `device_{b,f}_<dir>_send_vec`:
+  //   * backward/forward sends are already projected by (1 -/+ gamma_mu) and
+  //     multiplied by the appropriate gauge link / dagger so the receiving
+  //     rank only has to add them; each message is `_LAT_HALF_SC_` = 6
+  //     spinor components (2 spin × 3 color) rather than 12.
+  //   * Bounds guard `parity >= lat_xyzt / lat_axis` rejects tail threads of
+  //     the last block (see 2026-07-28 note: an earlier full-volume guard let
+  //     non-multiple face sizes write out of bounds and corrupt halos).
+  //   * Matching `<dir>_recv<T, HopPhase>` kernels apply the boundary hop sign
+  //     and accumulate into the destination; send/recv stream placement and
+  //     shared/dedicated buffer ownership are managed in
+  //     LatticeWilsonDslash::run_mpi (lattice_wilson_dslash.h).
+  // Any change to the packed component count must be mirrored in run_mpi's
+  // MPI counts (`counts[d]`) and in the halo buffer allocation in lattice_set.h.
 #ifdef __X__
   int parity = blockIdx.x * blockDim.x + threadIdx.x;
   int *params = static_cast<int *>(device_params);

@@ -231,3 +231,61 @@ coarse-c64 only）。KUPL/Torch 默认未改（KUPL NSLS/任务书配方仍显�
 - 验证：`py_compile` 全过；`audit-docs-skills.py` PASS docs=77 skills=46；
   `form-audit.sh` PASS（豁免 31）；大文件闸门 PASS；`git diff --check` 干净。
   纯注释改动，无运行行为变化。
+
+## 8. QCU 原生核心与特化实现算法注释（2026-12-18）
+
+用户指示：在 qcu 的核心代码附近留下更多算法解释注释，在特化实现部分也留下
+对应详细注释，以便后续修改有所参考。
+
+- 统一标记：`ALGORITHM-NOTE`（核心算法/数学定义/布局/不变量/常见误区）与
+  `SPECIALIZATION-NOTE`（特化内核/快速路径/回退规则）；检索：
+  `grep -rn "ALGORITHM-NOTE\|SPECIALIZATION-NOTE" cpp/cuda/qcu cpp/kupl/qcu`。
+  两份 AGENTS（`cpp/cuda/qcu/AGENTS.md`、`cpp/kupl/qcu/AGENTS.md`）新增注释
+  索引与维护要求。
+- CUDA-QCU（`cpp/cuda/qcu`）：
+  - `include/define.h`：ABI（params/argv/set_ptrs）、plan、MG 层次布局、outer
+    mode bits、MU_PRE/边界相位 hop sign 槽、device_vals/压缩常量；
+  - `include/lattice_set.h`：半 T parity 压缩、5 条流（main/a/b/c/d）职责、
+    device_params 5 份变体、device_vals/vec 语义与别名风险、halo/gauge-halo
+    缓冲、cublas bypass、单 rank 设备绑定；
+  - `include/lattice_clover_dslash.h` + `src/clover_dslash_{single,multi,comm}.cu`：
+    Clover onsite 构造/系数、12×12 Gauss-Jordan、block-diagonal 运行时探测、
+    6×6 block 与 36-complex compact 特化、多 rank face+2D corner halo；
+  - `include/lattice_wilson_dslash.h` + `src/wilson_dslash.cu`：全 site 融合
+    核/inside/方向 send-recv、HopPhase 模板、单 rank 融合 A_ee^{-1}/A_oo^{-1}
+    特化与相位分发、halo 重叠/device-aware；
+  - `include/bistabcg.h` + `src/bistabcg.cu`：device_vals 标量、give_* 递推、
+    fused single/pair dot（确定性 partial 顺序，无浮点 atomicAdd）、mixed 镜像
+    矢量核；
+  - `include/lattice_clover_bistabcg.h`：奇偶 Schur BiCGStab 流程、
+    symmetric/even-even 预条件选择与 alias fail-closed、compact 特化、相对容差
+    停机、cold/warm start、重建、G40 mixed；
+  - `include/lattice_clover_multigrid.h` + `src/multigrid.cu`：Legacy-MG 全流程
+    （FGMRES(10)/CA-GCR/BiCGStabL/CG fail-closed、V-cycle、粗修正、平滑器、
+    coarse_dslash_op）、FGMRES-GATE、fine64 G9、run_mixed、null builder
+    block-subspace+forced SYMMETRIC=0/EVEN=0、tagged QUDA setup、transition
+    builder、local patch builder、局部 builder kernel 链、coarse wide dslash/
+    8-lane split、coarse guarded BiCGStab、布局 alias 不变量；
+  - `include/lattice_multigrid.h`：33-tensor 粗 halo/transport/overlap/profiling；
+  - `include/lattice_sap.h`（实验原型未接入生产）、`lattice_wilson_bistabcg.h`/
+    `lattice_wilson_cg.h`/`cg.h`（CG 与 KUPL 正规方程差异）、
+    `src/lattice_cuda.cu`（cuBLAS bypass 内核）、`src/lattice_stout.cu`（QUDA
+    约定/相位/面+角 halo）、`src/gauss_gauge.cu`（CUDA 均匀 curand vs KUPL
+    正态确定性的同 seed 不同场警告）、`src/apply_clover_{bistabcg,multigrid}.cu`
+    （C API 入口/持久预条件子奇半缓冲约定）。
+- KUPL-QCU（`cpp/kupl/qcu`）：`include/kupl/define.h`（ABI/mode bits）、
+  `lattice_geometry.cpp`（component-major+t2 parity 布局）、
+  `lattice_wilson_dslash.cpp`（gamma 预投影 18 MAC/site-lane/block 门限/共享
+  内存 halo）、`lattice_clover_dslash.cpp`（6×6 部分主元逆/cache）、
+  `lattice_solver.cpp`（Schur BiCGStab/强制真残差/mixed/CG 差异）、
+  `lattice_clover_multigrid.cpp`（FGMRES(10)+MR/guarded coarse/菜单对齐/mixed/
+  block-subspace）、`lattice_multigrid.cpp`（33-tensor/overlap patch/tile 512/
+  粗修正验收）、`lattice_stout.cpp`、`lattice_strict.cpp`、`backend.cpp`
+  （facade/注册表 "KUPL" 令牌/混精槽位）。
+- 同步修正 Torch `_bistabcg.py` 的初值注释：CUDA Clover cold start 为零初值
+  （`lattice_clover_bistabcg.h` `_run_init`），seed=23333 随机初值只属于 CUDA
+  Wilson BiCGStab（`lattice_wilson_bistabcg.h:130`），KUPL 零初值。
+
+验证：纯注释改动（`git diff` 的 C++ 变更仅新增 `//` 行/AGENTS 文档与少量空白）；
+`git diff --check` 干净；`audit-docs-skills.py` PASS docs=77 skills=46；
+`form-audit.sh` PASS（豁免 31）；`form-large-files-check.sh` PASS。

@@ -12,6 +12,33 @@
 #include <vector>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL Wilson dslash / CPU specialization, 2026-12-18):
+// Same discrete Wilson/Clover operator as CUDA (gamma basis, -kappa/u_0
+// hopping, hop-sign boundary phase), but engineered for bandwidth-bound
+// Kunpeng CPUs (docs/kupl_vs_cuda_algorithms_20261114.md §3):
+//   * gamma algebra is pre-projected into two 2x3 complex vectors per
+//     direction (two linear combinations) so each direction needs 12 complex
+//     adds + 6 complex 3x3 multiplies (=18 MAC) instead of 36;
+//   * spinors are component-major `field[component*half_sites + site]` and
+//     vectorized over contiguous sites (site-lane SIMD: 16 c64 / 8 c128
+//     lanes), not thread-per-site;
+//   * parity-compressed full checkerboard with folded time `t = 2*t2 +
+//     ((x+y+z)&1)^parity`; t2 is the innermost contiguous axis;
+//   * kernels split into interior blocks (OpenMP collapse + lane), boundary
+//     blocks, periodic faces, and distributed face blocks;
+//     `KUPL_BLOCK_DSLASH_MIN_HALF_SITES` (default 32768) gates the block/lane
+//     path — changing it changes both performance and which kernel runs, so
+//     performance A/Bs must report it;
+//   * halo: single-node default is MPI_Win_allocate_shared shared-memory
+//     window with publish/consume sequence + double buffering (face only);
+//     multi-node falls back to Irecv/Isend + Waitall; split-boundary posts
+//     halo before computing the local part (order-overlap, bitwise identical
+//     results per the project acceptance rule).
+//   * float summation order differs from CUDA/Torch by design; results agree
+//     to roundoff (~1e-7 c64 / ~1e-15 c128), never assert bitwise equality.
+// `boundary_hop_sign`/`source_at_delta` carry the global phase into multi-rank
+// stellar/face terms (see skills/pyqcu-multigrid for the distributed stencil
+// phase support).
 
 // Set while a stencil builder is running (debug phase tag).
 bool kupl_stencil_build_active = false;

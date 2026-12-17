@@ -2,6 +2,19 @@
 #include <cstdio>
 #pragma optimize(5)
 namespace qcu {
+// SPECIALIZATION-NOTE (multi-rank Clover construction, 2026-12-18):
+// `make_clover_all` is the parallel counterpart of single-rank `make_clover`.
+// The host (LatticeCloverDslash::_make_mpi) first gathers per-direction face
+// gauge links and 2D corner products through clover_dslash_comm.cu's
+// pick_up_u_* kernels into device recv buffers, then launches this kernel so
+// every site has its 6 plaquette planes available locally without host
+// roundtrips.  `*_recv_vec` arguments are the F/B × X/Y/Z/T faces and the
+// 6 two-direction corner products; the kernel detects boundary sites via
+// `move_wards[_B_*] == lat-1` / `move_wards[_F_*] == 1-lat` and substitutes
+// the received neighbour link/corner at exactly those sites.
+// Same coefficient (-kappa*csw/8), same Clover convention as single-rank; the
+// split is purely halo transport.  The corner table order must stay in sync
+// with clover_dslash_comm.cu and `_WARDS_2DIM_`.
 template <typename T>
 __global__ void make_clover_all(
     void *device_U, void *device_clover, void *device_params,

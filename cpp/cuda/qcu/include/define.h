@@ -2,6 +2,44 @@
 #define _DEFINE_H
 #include "./lattice_complex.h"
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): 本文件是 CUDA/DCU QCU 后端的公共参数与算法
+// 协议中心，必须与 pyqcu/cuda/define.py 逐项同步（params int32[58]、argv
+// float[8]、set_ptrs int64[101]）。
+// 核心算法到 ABI 字段的映射：
+//   * `_SET_PLAN_`：-2 3D Laplacian（无奇偶，T=1）；-1 Gauss gauge / stout；
+//     0 Wilson dslash；1 BiStabCG/CG 整次 solve；2 Clover dslash/MG。
+//   * 奇偶压缩：除 Laplacian 外 `LatticeSet::give()` 把 `_LAT_T_ /= 2`
+//     （host_params），场按 global checkerboard `(x+y+z+t)&1` 分 [even, odd]
+//     前缀、t 轴压缩为 t/2；`_PARITY_`/`_DAGGER_` 是分发参数。
+//   * MG 层次（params[17..50]）：`_MG_NUM_LEVEL_` + 每层 E/X/Y/Z/T/max_iter/
+//     data_type/num_restart（最多 4 个 coarse level 槽位）；
+//     `_MG_LEVEL1_E_` 起每层 8 个 int，t 也是 parity-compressed（已折半）。
+//   * `_MG_USE_OUTER_MODE_`（slot 54）是外层 Krylov + smoother + cycle 的
+//     位掩码：零字→FGMRES(10)|MR|post20；bit 1 FGMRES（`run_fgmres`，Givens QR）；
+//     bit 2 MR smoother；bit 4 Chebyshev；bit 8 CA-GCR（`run_ca_gcr`，事实弃用）；
+//     bit 16/32/64 W/F/K cycle；bit 128 BiCGStabL；bit 256 CG（fail-closed：
+//     γ5S 不定）；bit 512 旧 plain-BiCGStab（事实弃用）。bits 16..23 编码
+//     mu_post=N+1 保持 ABI 长度不变。
+//   * `_MG_MU_PRE_`（slot 56）：<0 显式 0 步；0 表示未设（历史默认 4）；
+//     >0 为 MR/Chebyshev/CG pre-smoothing 步数。
+//   * `_MG_USE_DEFLATE_`(55)：一次性 deflate 粗修正开关；
+//     `_MG_USE_INIT_GUESS_`(57)：warm start（x0 预填于 fermion_out 奇半）。
+//   * 边界相位：公共 `set_ptrs[100]` 是四方向相位掩码（bit d set <=> p_d=-1）；
+//     `LatticeSet::fill_hop_signs()` 解码后在追加的 device params 槽
+//     58..65 存 8 个 per-direction hop sign，66..73 存 patch-local 的相位
+//     作用位置（tagged transition builder 的窗口可能把全局边界包在内部）。
+//   * device_vals 标量槽：`_tmp0_/_tmp1_/_rho_prev_/_rho_/_alpha_/_beta_/
+//     _omega_/_send_tmp_/_norm2_tmp_/_diff2_tmp_`（见下），迭代循环内标量
+//     只存在此处，禁止 host<->device 标量同步（除明确的停机检查）。
+//   * 特化/压缩常量：`_LAT_T_` 半 T 压缩；`_LAT_SC_=12`（spin×color）；
+//     `_LAT_SCSC_=144` 完整 Clover 块；`_LAT_3C_` 等 gamma 分块偏移；
+//     `_LAT_COMPACT_SCSC_=36` 是 Hermitian-compressed 6×6+6×6 紧凑 Clover
+//     （见 src/clover_dslash_single.cu 的 compact section）。
+//   * `_BLOCK_SIZE_=256`：DCU/ROCm 生产默认（P100/V100 历史值见上注释；
+//     重排时保持 kernel launch 与 block 配置一致）。
+//   * 特化传输/设备常量：`_WARDS_=8`（4 方向 × 正反）、`_WARDS_2DIM_=24`、
+//     `_BF_=2`（前后）、`_LAT_D_=4` 等是 halo/Clover 2D corner 打包的固定
+//     编号表，修改任何一项都会同时改变多 rank Clover/stout 与相位窗口语义。
 // CUDA kernel block size (compile-time constant).
 // 8/16  — debugging and small-lattice tests
 // 128   — candidate for NVIDIA GPU production builds (commented out)

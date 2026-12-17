@@ -2,6 +2,13 @@
 #define _CG_H
 #include "./lattice_complex.h"
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): dimension-split CG scalar/vector update kernels
+// for the legacy Wilson CG solver (lattice_wilson_cg.h).  Same device_vals
+// protocol as bistabcg.h (scalars stay on device; no host sync inside the
+// loop).  These are NOT used by Legacy-MG (whose coarse solve is guarded
+// BiCGStab) and not by Clover production solves (CG on Clover Schur is
+// fail-closed).  CUDA CG solves Schur directly; KUPL CG solves normal
+// equations — do not compare iteration counts across backends.
 template <typename T>
 __global__ void cg_give_b_e(void *device_b_e, void *device_ans_e,
                             void *device_vec0, T kappa, void *device_vals);

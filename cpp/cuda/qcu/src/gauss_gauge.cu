@@ -1,6 +1,17 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// ALGORITHM-NOTE (Gauss gauge, 2026-12-18):
+// CUDA/DCU Gaussian gauge generation uses curand_uniform (uniform) + a 20th
+// order Taylor exponential, while KUPL uses a deterministic normal distribution
+// (mix64 + Box-Muller, 14th order scaling-squaring, seeded by global coordinate).
+// Therefore the SAME seed produces DIFFERENT gauge fields on CUDA vs KUPL —
+// never compare gauge-dependent observables assuming "same seed = same field";
+// write/read the gauge file explicitly or regenerate the field for each backend.
+// This file is also the only place where the host/device RNG contract for
+// `giveGaussGaugeQcu` is defined; keep it out of parity-compressed solver
+// geometry (plan -1 has lat_t=1 and lat_d=3).  Patch/provenance reporting must
+// record the gauge generation path, not just the seed.
 template <typename T>
 __global__ void give_random_8dtzyx(void *device_random_8dtzyx,
                                    void *device_params, unsigned long seed) {

@@ -22,6 +22,36 @@
 #include <vector>
 
 namespace kupl::qcu {
+// ALGORITHM-NOTE (KUPL Legacy-MG, 2026-12-18; menu aligned with CUDA since
+// 2026-12-15):
+//   * outer: right-preconditioned FGMRES(m=10) with Givens QR (CUDA's
+//     run_fgmres), or legacy BiCGStabL(2); CA-GCR/Chebyshev/etc. mode bits
+//     are parsed like CUDA (rejected combinations fail closed, CG rejected).
+//   * M^-1: `apply_mg_preconditioner` = zero-initialised x + nu_pre MR (or
+//     Chebyshev) smoothing -> residual -> restrict -> recursive coarse cycle /
+//     guarded coarse BiCGStab -> prolong + add -> mu_post smoothing.  Unlike
+//     a plain V-cycle implementation, this file's FGMRES preconditioner MUST
+//     NOT zero the shared level-0 solution vector (that silently discarded
+//     accumulated FGMRES updates; fixed 2026-12-15 — see comments inside).
+//   * coarse operator: 33-point stencil (sitting + 8 NN + 24 diagonal) in the
+//     same c64/c128 blocked layout as CUDA; built by lattice_multigrid.cpp's
+//     overlap-patch builder (1-coarse-block halo, `--reuse-lonv` etc.).
+//   * null vectors: default `block-subspace/1` (per-round S x = v then
+//     per-block two-pass MGS CGS2, nv_iters rounds) aligned with CUDA
+//     2026-12-16; legacy `KUPL_NV_BUILDER=inverse` remains for history.
+//   * mixed precision: two-level c128 fine + independent c64 coarse
+//     `LatticeSet<float>`; `PYQCU_MG_FINE64=1` c64 fine mirror; registry/slot
+//     lookup (`find_lattice_set`, "KUPL" tokens) instead of raw pointers.
+//   * true residuals: fine residual checked in final precision; the KUPL
+//     solve throws when the independent full true residual exceeds tolerance
+//     (see fgmres_solve and solve entry), unlike CUDA's driver-level verify.
+//   * experimental CUDA coarse switches (warm coarse / Jacobi / warm) are
+//     ported with identical env predicate `mg_env_atoi_enabled` but default
+//     off; production keeps cold-start/plain coarse.
+//   * differences from CUDA remain in floating-point reduction order,
+//     shared-memory halo vs CUDA device-aware/pinned MPI, kernel fusion, and
+//     some experimental knobs; never compare iteration counts directly across
+//     backends, use independent true residuals + solution difference.
 namespace {
 
 using MgProfileClock = std::chrono::steady_clock;

@@ -1,6 +1,22 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// SPECIALIZATION-NOTE (Clover gauge halo packing, 2026-12-18):
+// These kernels pack boundary gauge links for multi-rank Clover construction
+// (LatticeCloverDslash::_make_mpi) so `make_clover_all` can evaluate every
+// μ<ν plaquette locally.  Two families:
+//   * pick_up_u_{x,y,z,t}: copy the last/first x/y/z/t slab of the gauge
+//     field (all 4 directions × colour matrix entries, parity-compressed
+//     layout `_LAT_PCCD_`) into the per-direction send buffers.  The
+//     host/device follow-up sends them with 8 MPI request pairs; the
+//     receiving buffers become the `*_recv_vec` arguments of make_clover_all.
+//   * pick_up_u_{xy,xz,xt,yz,yt,zt}: pack the two-direction corner products
+//     needed when BOTH μ and ν are split across ranks (the plaquette crosses
+//     a 2D rank corner).  The index table `_WARDS_2DIM_`/`_BF_` is shared with
+//     lattice_set.h; changing it breaks corner exchange.
+// Caution: these kernels only gather gauge links; they do not apply boundary
+// phase signs (Clover onsite uses the periodic gauge links; the fermion
+// boundary phase lives in the dslash hopping hop-sign slots).
 template <typename T>
 __global__ void pick_up_u_x(void *device_U, void *device_params,
                             void *device_u_b_x_send_vec,

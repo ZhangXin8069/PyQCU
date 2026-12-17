@@ -30,6 +30,33 @@ inline cudaEvent_t dslash_event(int slot) {
   return cache.ev[slot];
 }
 } // namespace dslash_detail
+// ALGORITHM-NOTE (2026-12-18): LatticeWilsonDslash 是 Wilson dslash 的调度
+// 封装（含可选 Clover/A_ee^{-1} 融合与四方向边界相位）：
+//   * `run/run_eo/run_oe/run_eo_dag/run_oe_dag` 通过 5 份 device_params
+//     （even/odd × dag/no_dag）选择 hop 方向与 dagger；`run_eo(oe)` 计算
+//     D_eo/D_oe，带 κ 因子与相位符号（`dagger_val = ±1`）。
+//   * `run_mpi` 两条路径：
+//       - 单 rank（或 `_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_`）：
+//         全 site 融合 kernel `wilson_dslash<T, ApplyClover, HopPhase>`，
+//         一次 launch 完成 8 个 hop；不触发 MPI；`skip_final_sync_` 时由
+//         main-stream 顺序保证可见性（MG fast path 实测省 ~170 µs/次）。
+//       - 多 rank：分方向 send/recv kernel（x/y/z/t 各自流并行）+ inside
+//         kernel；inside 里已含 x/y/z 的本地 wrap，t 方向即使 grid_t=1
+//         也保留 split recv 路径；`PYQCU_MPI_DEVICE_AWARE` 决定 MPI 直接读
+//         设备缓冲（device-aware）还是经 pinned host 中转；非 device-aware
+//         时用专用 copy stream 把 D2H/H2D 与 inside kernel、MPI 交换重叠
+//         （2026-12-16 halo overlap，算术与 kernel 顺序不变，bit-identical）。
+//   * 相位：`HopPhase=false` 模板实例不读 hop sign，与无相位构建逐位一致；
+//     非平凡相位走 `<T, ..., true>`，按 `_HOP_SIGN_BASE_` 与 `_HOP_POS_BASE_`
+//     在正确的 hop（含 tagged window 内部边界位置）取负。
+//   * `run_eo_clover/run_oe_clover/..._dag_clover` 是单 rank 融合特化：
+//     Wilson 核内直接读取 Clover 块（`block_diagonal` 参数选择 6×6 或
+//     12×12 乘）并把 A_ee^{-1}/A_oo^{-1} 融进 eo/oe 步；多 rank 必须退回
+//     `run_eo` + 单独 clover.give()（`require_single_rank_clover()` 强制）。
+//     相位非平凡时必须走 `<T,true,true>` 实例（历史上无条件 HopPhase=false
+//     曾把反周期 t 边界的 eo/eo 路径变成周期算符，见下方 2026-12-06 注释）。
+//   * Laplacian/Gauss/stout 也只借用本类的 `run_mpi` 调度与相位 hop sign；
+//     3D Laplacian 的 lat_t=1 几何在 LatticeSet::give() 中特判。
 template <typename T> struct LatticeWilsonDslash {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -42,6 +69,11 @@ template <typename T> struct LatticeWilsonDslash {
   void give(LatticeSet<T> *_set_ptr) { set_ptr = _set_ptr; }
   void run_mpi(void *fermion_out, void *fermion_in, void *gauge,
                void *_device_params) {
+    // ALGORITHM-NOTE: see the struct-level block above for the single-rank
+    // fused vs multi-rank send/recv split and the device-aware/pinned staging
+    // policy.  Keep both branches' arithmetic and kernel ordering identical
+    // when touching halo overlap: the acceptance test is bit-identical
+    // iterations/true residual.
     const bool force_mpi = _WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_ != 0;
     const bool device_mpi = qcu_mpi_can_use_buffer<T>(
         set_ptr->device_send_vec[_B_X_]);
@@ -651,6 +683,15 @@ template <typename T> struct LatticeWilsonDslash {
   // _HOP_PARAMS_SIZE_.
   void run_eo_clover(void *fermion_out, void *fermion_in, void *gauge,
                      void *clover, bool block_diagonal = false) {
+    // SPECIALIZATION-NOTE: single-rank fused Wilson-Clover eo/oe kernels.
+    // `block_diagonal` tells the kernel to multiply two 6×6 Clover blocks
+    // instead of the dense 12×12 matrix; the caller must have verified the
+    // matrix is actually block diagonal (clover_schur_matrices_block_diagonal).
+    // The HopPhase template dispatch below is mandatory: the fused kernel
+    // used to be HopPhase=false unconditionally, which silently dropped the
+    // four-direction boundary phase on single-rank c64 antiperiodic solves
+    // (2026-12-06: 16^3x32 c64 stalled at 5.16e-2 true residual vs 7.5e-7 for
+    // t=+1).  Always keep <T,true,true> instantiated in wilson_dslash.cu.
     require_single_rank_clover();
     if (!qcu::hop_signs_trivial(set_ptr->host_params)) {
       wilson_dslash<T, true, true><<<set_ptr->gridDim, set_ptr->blockDim, 0,

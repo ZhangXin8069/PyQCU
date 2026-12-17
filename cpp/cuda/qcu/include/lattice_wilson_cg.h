@@ -9,6 +9,15 @@ namespace qcu
 {
 // clang-format on
 // #define PRINT_MULTI_GPU_WILSON_CG
+// ALGORITHM-NOTE (Wilson CG, 2026-12-18):
+// LatticeWilsonCg is the legacy Wilson CG solver over the Schur operator
+// (parity preconditioned).  KEY CROSS-BACKEND DIFFERENCE: KUPL's
+// `apply_wilson_cg` solves the normal equations `A A†` (apply A†(A x)),
+// while this CUDA solver applies CG directly to the Schur system with
+// absolute-tolerance stop `atol²`; their iterations/CG trajectories are not
+// comparable (docs/kupl_vs_cuda_algorithms_20261114.md §5.3).  For Clover and
+// production solve use BiStabCG/MG; CG on the Clover Schur operator is
+// fail-closed (`_MG_MODE_CG_`) because γ5S is indefinite.
 template <typename T> struct LatticeWilsonCg {
   LatticeSet<T> *set_ptr;
   cudaError_t err;

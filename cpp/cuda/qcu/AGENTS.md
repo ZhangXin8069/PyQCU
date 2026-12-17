@@ -360,3 +360,39 @@ worker 会把该消息计数写入报告（`preconditioner_gate_events/disabled`
   （`src/apply_multigrid_strict.cu:4897`）是 strict MPI 预检测试用 ctypes
   直接调用的**测试钩子**，故意不进入公开头文件；ABI 门只要求下界与包含
   关系，因此它不算漂移。新增公开入口仍必须三处同步。
+
+## 核心算法与特化实现注释索引（2026-12-18）
+
+为方便后续修改时快速定位"这段代码在算什么、哪里是特化路径、改它会影响
+哪些跨端/数值约束"，核心头文件/源文件新增了两种统一标记的注释块：
+
+- `// ALGORITHM-NOTE ...`：核心算法的数学定义、步骤顺序、数据布局/不变量与
+  易错点（如 5-stream、33-tensor 布局、奇偶 Schur、块 CGS2、FGMRES-GATE、
+  边界相位 hop sign）；
+- `// SPECIALIZATION-NOTE ...`：特化实现（6×6 block-diagonal / 36-complex
+  compact Clover、单 rank 融合 `A_ee^{-1}` 核、8-lane coarse dslash split、
+  local/tagged/transition stencil builder、QUDA tagged setup、DCU/ROCm halo
+  传输、cuBLAS bypass 小向量内核等）及其适用条件/回退规则。
+
+检索：
+
+```bash
+grep -rn "ALGORITHM-NOTE\|SPECIALIZATION-NOTE" cpp/cuda/qcu
+```
+
+主要落点：`include/define.h`（ABI/mode bits/boundary phase）、
+`include/lattice_set.h`（几何/布局/流/缓冲/参数）、
+`include/lattice_clover_dslash.h` + `src/clover_dslash_{single,multi,comm}.cu`
+（Clover 构造/求逆/6×6/compact/多 rank halo）、
+`include/lattice_wilson_dslash.h` + `src/wilson_dslash.cu`（融合/内核分解/
+相位）、`include/bistabcg.h` + `src/bistabcg.cu`（融合点积/标量更新/混合镜像）、
+`include/lattice_clover_bistabcg.h`（Schur BiCGStab/预条件变体/混合 G40/停机）、
+`include/lattice_clover_multigrid.h` + `src/multigrid.cu`（Legacy-MG 全流程/
+null builder/粗 stencil/V-cycle/FGMRES/CA-GCR/FGMRES-GATE/fine64）、
+`include/lattice_multigrid.h` + `multigrid_quda_setup.h` + `multigrid_quda_demux.h`
+（粗 halo/33-tensor tagged setup）、`include/lattice_mpi.h`（CUDA-aware/ROCm
+传输）、`src/lattice_cuda.cu`（cuBLAS bypass 内核）、`include/lattice_stout.cu`
+（Stout 约定/相位）。
+
+修改这些核心/特化路径时：先读对应注释与 `docs/kupl_vs_cuda_algorithms_20261114.md`，
+保持注释同步；新发现的数值坑/硬件特化必须补注释并说明回退开关。

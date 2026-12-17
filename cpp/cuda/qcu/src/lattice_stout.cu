@@ -3,7 +3,24 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
-
+// ALGORITHM-NOTE (Stout smearing, 2026-12-18): CUDA/DCU Stout 实现，约定
+// 以 Torch `pyqcu/torch/smear/_stout.py` 为参考（docs/stout_smear.md §8）：
+//   * 每步对每个 link 构造 4 个方向 staple（前向/后向 × μ≠ν），按 rho 加权
+//     与旧 link 混合后做 SU(3) 投影/指数更新（`stout_smear_step` 内核）。
+//   * `quda_staple` 必须与 Torch `staple_convention="quda"` 一致：forward
+//     staple 用 U_nu(x+μ)^dagger（规范协变）；`false` 是历史 conj(U) 约定，
+//     不协变，只用于逐位复现历史数据。两处 factor 必须一起切换。
+//   * 几何与其它 CUDA 入口一致：输入 gauge 已是 parity-compressed
+//     `[2,3,3,4,X,Y,Z,T/2]`（T 必须偶数）；time 轴按奇偶折半存储，
+//     `dir_ignore` 0..3 表示忽略该方向（3D smearing），其它值=4D。
+//   * SPECIALIZATION-NOTE (halo): 多 rank 时 `apply_stout_smear` 用
+//     `StoutHalo` 面/边缓冲（recv1[8] 面 + recv2[24] 2D 角点），由 native
+//     kernel 直接经 `stout_load_at` 读取；与 Clover/stout 共享 LatticeSet 的
+//     gauge halo 分配（plan=-1 时 owns_gauge_halo_）。分解网格上每个本地
+//     spatial extent 必须为偶数（否则 t 奇偶的 neighbour 坐标算错）。
+//   * 浮点累加顺序与 KUPL/Torch 不同 → 输出仅舍入级一致（c64 ~1e-7 量级，
+//     c128 接近双精度机器精度）；c128 误差到 1e-2 级别先查约定/轴序/rho，
+//     不要归因于并行舍入。DCU 与 CUDA 同一份源码（build-dcu.sh）。
 // ---------------------------------------------------------------------------
 // Scalar transcendentals
 //

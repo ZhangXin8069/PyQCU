@@ -4,6 +4,16 @@
 #include "./lattice_set.h"
 #include "./lattice_cuda.h"
 namespace qcu {
+// SPECIALIZATION-NOTE (SAP block smoother prototype, 2026-12-18):
+// Schur-block / additive Schwarz prototype kernels (block checkerboard mask,
+// block update, 5-step block-local Richardson `sap_block_minres_kernel`).
+// These are experimental helper kernels retained for reference/ablation; they
+// are NOT wired into the production Legacy-MG V-cycle (which uses MR/Chebyshev
+// and coarse guarded BiCGStab in lattice_clover_multigrid.h).  `sap_block_minres`
+// uses a 0.1*intra-block-neighbour heuristic operator, not the exact Schur
+// operator — do not enable it in production without a full numerical A/B.
+// Layout matches the parity-compressed `[12, X,Y,Z,T/2]` fields (vol =
+// X*Y*Z*Lt is already the odd half).
 template <typename T>
 __global__ void sap_mask_kernel(void *r, int X, int Y, int Z, int Lt, int Bx, int By, int Bz, int Bt, int color) {
   int idx = blockIdx.x * blockDim.x + threadIdx.x;

@@ -1,9 +1,40 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
+// ALGORITHM-NOTE (2026-12-18): 本文件是单 rank（及单 GPU 多 rank 调试回退）
+// 的 Clover onsite 内核族。Clover 项定义为
+//   A(x) = I + T(x),  T = -kappa*csw/8 * Σ_{μ<ν} σ_{μν} F_{μν}(x)
+// （F 为 anti-Hermitian clover 场强，6 个 μ<ν 平面由 gauge plaquette 组合，
+// 见 make_clover）；这与 KUPL `lattice_clover_dslash.cpp`、Torch `_clover.py`
+// 及 PyQUDA 的系数约定一致（系数 -κ·csw/8，csw=0 必须严格为单位阵）。
+// 本文件实现四类特化：
+//   1. `make_clover` / `make_clover_all`(multi.cu)：逐 site 构造 6 个平面；
+//      单 rank 直接读 gauge；多 rank 由 clover_dslash_comm.cu 预取面/角 halo。
+//   2. `inverse_clover`：12×12 就地 [A|I] Gauss-Jordan（无主元，主元太小/奇异
+//      时数值上由调用方/NAN 检查处理——与 KUPL 带部分主元的 6×6 两个块不同，
+//      但数学逆相同；比较逆矩阵时 c64 舍入可差 ~1e-7）。
+//   3. 通用 12×12 `give_clover*` 与 6×6 分块特化 `*_block`：
+//      `check_clover_block_diagonal` 在 solve init 时一次性扫描每 site 的
+//      off-block（行 0..5 × 列 6..11 与 行 6..11 × 列 0..5，共 72 个复数/
+//      site），任一非零/NaN 即原子置 flag，自动回退完整 12×12。绝不假设
+//      `make_clover` 的稀疏结构（外部传入的通用 Clover 矩阵也要正确）。
+//   4. compact 36-complex 存储（文件后段）：利用两个 6×6 chiral 块 Hermitian
+//      对称，只存 6 个对角实数（打包为 3 个 complex）+ 15 个上三角复数 =
+//      18 complex/块 = 36 complex/site（完整 12×12 为 144、block 为 72）。
+//      打包时读取调用方块对角 Clover 一次，之后所有 MatVec 走
+//      `give_clover_compact_block`/`give_clover_compact_subtract` 等；
+//      `PYQCU_CLOVER_COMPACT=0` 可关闭。
+// 修改任何系数/符号/plane 顺序都会直接改变三端 Clover 数值一致性；对拍前先
+// 确认 kappa 标量精度（Torch 需 float64 标量，避免 2^-27 偏差）。
 template <typename T>
 __global__ void make_clover(void *device_U, void *device_clover,
                             void *device_params, T clover_coefficient) {
+  // ALGORITHM-NOTE: one thread per parity-compressed site (lat_4dim includes
+  // both parities).  Loops over 6 μ<ν planes, each assembling 4 gauge
+  // plaquette legs from the parity-split gauge field (`_LAT_CCD_` = [parity]
+  // offset), accumulating σ_{μν}⊗F into the 12×12 onsite block; adds I at
+  // the end.  `clover_coefficient = -kappa*csw/8` is computed on the host by
+  // LatticeSet::clover_coefficient(); do not fold another kappa factor here.
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   int parity = idx;
   int *params = static_cast<int *>(device_params);
@@ -856,6 +887,11 @@ __global__ void make_clover(void *device_U, void *device_clover,
 }
 template <typename T>
 __global__ void inverse_clover(void *device_clover, void *device_params) {
+  // SPECIALIZATION-NOTE: in-place 12×12 Gauss-Jordan per site, no pivoting
+  // (`_inverse` in clover_dslash.h).  Same mathematical inverse as KUPL's
+  // partial-pivot 6×6 block Gauss-Jordan and Torch's batched torch.linalg_inv,
+  // but c64 near-singular sites can differ at rounding level.  A failed pivot
+  // is not silently masked; callers rely on final-precision true residual.
   LatticeComplex<T> *origin_clover;
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
@@ -875,6 +911,13 @@ __global__ void inverse_clover(void *device_clover, void *device_params) {
 template <typename T>
 __global__ void check_clover_block_diagonal(const void *device_clover,
                                             void *device_params, int *flag) {
+  // SPECIALIZATION-NOTE (runtime block-diagonal gate): scans only the two
+  // 6×6 off-diagonal blocks of each parity-compressed site; any nonzero or
+  // NaN element sets *flag=1 (atomicExch) so callers fall back to the full
+  // 12×12 kernels.  This is the single safety check that lets the 6×6 and
+  // compact kernels assume a chiral block structure; do NOT remove it or
+  // replace it with a compile-time assumption (external Clover matrices may
+  // be dense 12×12).
   const int idx = blockIdx.x * blockDim.x + threadIdx.x;
   const int *params = static_cast<const int *>(device_params);
   const int lat_xyzt = params[_LAT_XYZT_];
@@ -932,6 +975,12 @@ __global__ void give_clover(void *device_clover, void *device_dest,
 template <typename T>
 __global__ void give_clover_block(void *device_clover, void *device_dest,
                                   void *device_params) {
+  // SPECIALIZATION-NOTE (6×6 block Clover multiply): row r only contracts
+  // columns [6*(r/6), 6*(r/6)+6); the other 72 entries are structural zeros
+  // guaranteed by the block-diagonal probe.  When the inverse/Clover has been
+  // packed compactly, give_clover_compact_block is even smaller (36 complex
+  // vs 144/72 per site).  Numerically identical to give_clover up to the
+  // skipped zero terms / summation order.
   LatticeComplex<T> *origin_clover;
   LatticeComplex<T> *origin_dest;
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
@@ -1151,6 +1200,13 @@ __global__ void give_clover_inv_subtract_block(
 template <typename T>
 __device__ __forceinline__ LatticeComplex<T> compact_clover_entry(
     const LatticeComplex<T> *base, int lat_xyzt, int block, int r, int c) {
+  // SPECIALIZATION-NOTE (compact Hermitian 6×6 blocks): each chiral 6×6
+  // block of the Clover operator / inverse is Hermitian, stored as 3 complex
+  // diagonal pairs (6 reals) + 15 complex upper-triangle entries = 18 complex
+  // per block, 36 complex/site.  Lower triangle entries are conj(upper).
+  // Packing (pack_clover_compact) is done once per solve from the caller's
+  // full block-diagonal field; the unpacked entry helper is shared by all
+  // compact give kernels.  Only valid when the block-diagonal probe passed.
   if (r == c) {
     const LatticeComplex<T> packed = base[(block * 18 + (r >> 1)) * lat_xyzt];
     return LatticeComplex<T>((r & 1) ? packed._data.y : packed._data.x, T(0));

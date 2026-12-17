@@ -6,6 +6,17 @@
 #include "./lattice_wilson_dslash.h"
 namespace qcu {
 // #define PRINT_MULTI_GPU_WILSON_BISTABCG
+// ALGORITHM-NOTE (Wilson standalone solver, 2026-12-18):
+// LatticeWilsonBistabCg solves the pure-Wilson (clover coefficient csw=0)
+// parity-Schur system with the same 5-stream BiCGStab recurrence as the Clover
+// solver, without Clover/A_ee^{-1} blocks.  Cold start (if_input==1) is a
+// deterministic random x0 (seed 23333), unlike Clover BiCGStab's zero start;
+// stopping is relative to ||b__o|| and the solver does not enforce a final
+// true residual (callers verify).  Used by plan 0/1 Wilson paths / tests; for
+// Clover gauge use LatticeCloverBistabCg (lattice_clover_bistabcg.h).
+// CUDA Wilson CG (lattice_wilson_cg.h) solves the direct Schur CG, whereas
+// KUPL Wilson CG solves normal equations A A† — not the same iteration
+// trajectory (docs/kupl_vs_cuda_algorithms_20261114.md §5.3).
 template <typename T> struct LatticeWilsonBistabCg {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
