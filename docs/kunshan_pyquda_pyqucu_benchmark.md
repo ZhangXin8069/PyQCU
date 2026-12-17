@@ -1680,6 +1680,19 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
   （v2 standalone/QUDA 文件沿用；qcu MG 全部用重编库重测）。旧 v2 qcu MG
   行与 `02f6a27b` aligned 数据（156 行）仅历史保留，不得引用。
 
+**2026-12-18：`mg_best` 已设为 qcu-mg 驱动默认配置**。`mpi/solve_case.py
+--backend cuda`、`mpi/qcu_multigrid.py`、`simple/qcu_multigrid.py` 与
+`refer/huzc/qcu_mg.py` 的默认改为上表 `qcu_mg_best_*` 的静态配置：
+`--levels 2 --outer fgmres --smoother mr --mu-pre 0 --mu-post 20 --dof 12 20
+--mg-grid 4 4 4 4 --nv-iters 3 --coarse-max-iter 8 --coarse-tol-factor 1e9
+--restart 5`、in-run、`--max-iter 5000`、solver target 5e-7/5e-9、gate
+1e-6/1e-8、c128 自动 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；
+MPI 入口与 `refer/huzc/qcu_mg.py` 默认开启 `--tune-solver`（`--no-tune-solver`
+关闭），`solve_case.py --backend cuda` 默认 `--build-batch-size 4
+--build-device cuda`。`kupl`/`torch` 保持历史小格点默认；未给 `--grid` 时自动
+网格额外满足 local odd-Schur 各轴可被 `--mg-grid` 整除（`8 8 8 16`、4 rank +
+`4 4 4 4` → `1 1 2 2`）。显式传参仍可完整复现表内任意配置。
+
 **配置定义（10 个有效 arm；逐项来自 `01_Aligned_Configs`）**
 
 | arm | role | entry | options | env | notes |

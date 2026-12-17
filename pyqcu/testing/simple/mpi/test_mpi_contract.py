@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from types import SimpleNamespace
 
 import h5py
@@ -72,6 +73,79 @@ def test_default_grid_keeps_even_local_extents():
     assert grid == (1, 1, 1, 4)
     assert all((lattice[axis] // grid[axis]) % 2 == 0 for axis in range(4))
     assert (lattice[3] // 2) % grid[3] == 0
+
+
+def test_default_grid_reserves_mg_grid_divisibility():
+    # mg_best block 4 4 4 4 needs local odd-Schur extents divisible by 4, so
+    # the historical (1,1,1,4) split of 8 8 8 16 (local odd-Schur t = 2) must
+    # be rejected in favour of a grid whose local lattice still divides.
+    lattice = (8, 8, 8, 16)
+    grid = default_grid(lattice, 4, mg_grid=(4, 4, 4, 4))
+    assert grid == (1, 1, 2, 2)
+    local = tuple(lattice[axis] // grid[axis] for axis in range(4))
+    fine_odd = (*local[:3], local[3] // 2)
+    assert all(fine_odd[axis] % 4 == 0 for axis in range(4))
+    assert default_grid(lattice, 2, mg_grid=(4, 4, 4, 4)) == (1, 1, 1, 2)
+
+
+def test_qcu_mg_defaults_use_measured_mg_best():
+    args = _parse_args(["--backend", "cuda", "--gauge", "g.lime"])
+    assert tuple(args.dof) == (12, 20)
+    assert tuple(args.mg_grid) == (4, 4, 4, 4)
+    assert args.nv_iters == 3
+    assert args.coarse_max_iter == 8
+    assert args.coarse_tol_factor == 1.0e9
+    assert args.max_iter == 5000
+    assert args.atol == 5.0e-7
+    assert args.acceptance_atol == 1.0e-6
+    assert args.tune_solver is True
+    assert args.build_batch_size == 4
+    assert args.build_device == "cuda"
+    assert args.grid == [1, 1, 2, 2]
+
+
+def test_qcu_mg_c128_defaults_split_solver_target_and_gate():
+    args = _parse_args([
+        "--backend", "cuda", "--dtype", "c128", "--gauge", "g.lime"])
+    assert args.atol == 5.0e-9
+    assert args.acceptance_atol == 1.0e-8
+
+
+def test_kupl_defaults_keep_historical_small_lattice_config():
+    args = _parse_args(["--backend", "kupl", "--gauge", "g.lime"])
+    assert tuple(args.dof) == (12, 12)
+    assert tuple(args.mg_grid) == (2, 2, 2, 2)
+    assert args.nv_iters == 1
+    assert args.coarse_max_iter == 5
+    assert args.coarse_tol_factor == 1.0e4
+    assert args.max_iter == 1000
+    assert args.atol == 1.0e-6
+    assert args.acceptance_atol is None
+    assert args.tune_solver is False
+    assert args.build_batch_size == 33
+    assert args.build_device == "cpu"
+    assert args.grid == [1, 1, 1, 4]
+
+
+def test_explicit_grid_must_fit_local_odd_schur_mg_grid(capsys):
+    with pytest.raises(SystemExit):
+        _parse_args([
+            "--backend", "cuda", "--gauge", "g.lime",
+            "--grid", "1", "1", "1", "4",
+        ])
+    assert "is not divisible by --mg-grid" in capsys.readouterr().err
+
+
+def test_qcu_multigrid_wrapper_c128_auto_mixed_flags(monkeypatch):
+    from pyqcu.testing.simple.mpi import qcu_multigrid as wrapper
+    monkeypatch.delenv("PYQCU_MG_COARSE_C64", raising=False)
+    monkeypatch.delenv("PYQCU_MG_FINE64", raising=False)
+    wrapper._resolve_bool_env("PYQCU_MG_COARSE_C64", None, "c128")
+    wrapper._resolve_bool_env("PYQCU_MG_FINE64", None, "c64")
+    assert os.environ.get("PYQCU_MG_COARSE_C64") == "1"
+    assert "PYQCU_MG_FINE64" not in os.environ
+    wrapper._resolve_bool_env("PYQCU_MG_FINE64", False, "c128")
+    assert os.environ["PYQCU_MG_FINE64"] == "0"
 
 
 def test_distributed_mg_lonv_patch_keeps_interleaved_axes():
@@ -223,6 +297,7 @@ def test_solve_case_builds_coarse_cache_with_requested_mpi_grid(
     )
     case = {
         "gauge_path": str(tmp_path / "gauge.h5"),
+        "gauge": {"canonical_sha256": "0" * 64, "sha256": "0" * 64},
         "mass": -0.277,
         "csw": 1.160920226,
     }

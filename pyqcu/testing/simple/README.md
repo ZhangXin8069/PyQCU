@@ -250,7 +250,7 @@ mpirun --bind-to numa --map-by ppr:1:numa -np 4 ...
 | `prepare_case.py` | LIME/HDF5 输入准备、子体积切片、共享 source、manifest |
 | `prepare_mpi_slab.py` | 固定 lattice/grid 的连续 rank-local gauge/source slab 缓存 |
 | `solve_case.py` | 生产单次冷求解入口 |
-| `qcu_bistabcg.py` / `qcu_multigrid.py` | CUDA QCU 直接示例（BiCGStab standalone G40 支持 `--mixed-precision`） |
+| `qcu_bistabcg.py` / `qcu_multigrid.py` | CUDA QCU 直接示例（BiCGStab standalone G40 支持 `--mixed-precision`；`qcu_multigrid.py` 与 `mpi/qcu_multigrid.py`、`mpi/solve_case.py --backend cuda` 默认均为实测最佳 `mg_best`：E20/grid 4444/nv3/FGMRES+MR/mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/atol 5e-7(c64) 或 5e-9(c128)/max-iter 5000） |
 | `kupl_bistabcg.py` / `kupl_multigrid.py` | KUPL CPU 直接示例（BiCGStab standalone G40 支持 `--mixed-precision`） |
 | `kupl_two_stage.py` | KUPL 单命令两段式（c64 预解 + c128 热启动；支持 `--stage-atol`，粗空间参数只作用于 stage1） |
 | `torch_two_stage.py` | Torch 两段式验证/驱动（`solve_two_stage`；`--stage-mg` 用 LegacyMultigrid 作 c64 stage，须显式 `init()` 且注意 CPU setup 成本） |

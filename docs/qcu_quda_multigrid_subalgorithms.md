@@ -215,7 +215,7 @@ $E\times E$ block。
 ### 当前采用
 
 - 默认 coarse E 由 `dof[level]` 指定。
-- `simple/qcu_multigrid.py` 默认 level-1 E=48。
+- `simple/qcu_multigrid.py` 默认 level-1 E=20（aligned v3 `mg_best`；`--dof 12 20 24 24`）。
 - cache 以 lattice、mass、csw、dof、mg-grid、nv-iters、seed 等身份区分。
 
 ## A5. QCU Restriction 与 Prolongation

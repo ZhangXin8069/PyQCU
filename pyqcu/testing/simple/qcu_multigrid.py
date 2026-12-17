@@ -14,7 +14,7 @@ from statistics import median
 import numpy as np
 
 try:
-    from ._common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
+    from ._common import (DATA_DIR, DEFAULT_CSW, DEFAULT_MASS,
                           acceptance_relaxed, convergence_status,
                           cuda_memory_snapshot,
                           estimated_clover_gflops, csw_matches, lime_metadata,
@@ -23,7 +23,7 @@ try:
     from .qcu_bistabcg import (prepare_case, qcu_available,
                                qcu_unavailable_reason, true_residual)
 except ImportError:
-    from _common import (DATA_DIR, DEFAULT_ATOL, DEFAULT_CSW, DEFAULT_MASS,
+    from _common import (DATA_DIR, DEFAULT_CSW, DEFAULT_MASS,
                          acceptance_relaxed, convergence_status,
                          cuda_memory_snapshot,
                          estimated_clover_gflops, csw_matches, lime_metadata,
@@ -327,25 +327,36 @@ def main(argv=None) -> int:
     parser.add_argument("--csw", type=float, default=None,
                         help="Clover coefficient; defaults to LIME metadata or "
                              f"{DEFAULT_CSW:g}")
-    parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)
-    parser.add_argument("--max-iter", type=int, default=1000)
+    parser.add_argument(
+        "--atol", type=float, default=None,
+        help="solver target (default mg_best: 5e-7 c64 / 5e-9 c128)")
+    parser.add_argument(
+        "--max-iter", type=int, default=5000,
+        help="outer iteration cap (mg_best aligned protocol: 5000; the old "
+             "1000 cap was too low for stiff sources)")
     parser.add_argument("--levels", type=int, default=2)
-    parser.add_argument("--dof", nargs="+", type=int, default=(12, 48, 48))
-    parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
+    parser.add_argument(
+        "--dof", nargs="+", type=int, default=(12, 20, 24, 24),
+        help="per-level block degrees of freedom (default mg_best E20 for "
+             "level 1; levels 3/4 use 24)")
+    parser.add_argument(
+        "--mg-grid", nargs=4, type=int, default=(4, 4, 4, 4),
+        help="coarsening block (default mg_best 4 4 4 4)")
     parser.add_argument("--restart", type=int, default=5)
     parser.add_argument(
-        "--coarse-max-iter", type=int, default=200,
-        help="cap on the coarse BiCGStab iterations per V-cycle.  Measured on "
-             "16^3x32 c64 t=-1 (production LIME): the default 200/tol 1e-2 "
-             "costs 52.4 ms per coarse solve (88%% of the V-cycle); cap 5 cuts "
-             "it to 12.1 ms and the full solve 3.104->1.226 s (-60%%) with the "
-             "same true residual.  The coarse solve is a preconditioner "
-             "correction, not a standalone solve.")
+        "--coarse-max-iter", type=int, default=8,
+        help="cap on the coarse BiCGStab iterations per V-cycle (default "
+             "mg_best 8).  Measured on 16^3x32 c64 t=-1 (production LIME): "
+             "the old 200/tol 1e-2 cost 52.4 ms per coarse solve (88%% of the "
+             "V-cycle); cap 5 cut it to 12.1 ms and the full solve "
+             "3.104->1.226 s (-60%%) with the same true residual.  The coarse "
+             "solve is a preconditioner correction, not a standalone solve.")
     parser.add_argument(
-        "--coarse-tol-factor", type=float, default=1.0e4,
-        help="coarse relative tolerance = atol * factor.  Loosening it to "
-             "1e-1 (factor 1e5) also saves about half the wall time; "
-             "tightening it (1e-4 / 1e-6) doubled / exploded the wall time.")
+        "--coarse-tol-factor", type=float, default=1.0e9,
+        help="coarse relative tolerance = atol * factor (default mg_best "
+             "1e9).  Loosening it to 1e-1 (factor 1e5) also saves about half "
+             "the wall time; tightening it (1e-4 / 1e-6) doubled / exploded "
+             "the wall time.")
     parser.add_argument(
         "--dtype", choices=("c64", "c128"), default="c64",
         help="field precision.  The multigrid verdict depends on it: with c64 "
@@ -402,7 +413,19 @@ def main(argv=None) -> int:
              "      gamma5-Hermitian but INDEFINITE (eig(g5 S) in\n"
              "      [-1.2437, +1.2441]), so CG diverges regardless of the\n"
              "      preconditioner.")
-    parser.add_argument("--nv-iters", type=int, default=2)
+    parser.add_argument(
+        "--smoother", choices=("default", "mr", "chebyshev"), default="mr",
+        help="inner V-cycle smoother bit (default mr, mg_best)")
+    parser.add_argument(
+        "--mu-pre", type=int, default=0,
+        help="V-cycle pre-smoothing steps (default 0, mg_best; encoded as "
+             "the native -1 sentinel)")
+    parser.add_argument(
+        "--mu-post", type=int, default=20,
+        help="MR post-smoothing steps per V-cycle (default 20, mg_best)")
+    parser.add_argument(
+        "--nv-iters", type=int, default=3,
+        help="null-vector inverse iterations (default mg_best 3)")
     parser.add_argument(
         "--nv-tol", type=float, default=1e-2,
         help="relative tolerance of each null-vector inverse iteration. "
@@ -432,6 +455,8 @@ def main(argv=None) -> int:
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default="performance_qcu_multigrid.json")
     args = parser.parse_args(argv)
+    if args.atol is None:
+        args.atol = 5.0e-7 if args.dtype == "c64" else 5.0e-9
     from pyqcu._multigrid_warnings import warn_deprecated_outer_solver
     warn_deprecated_outer_solver(args.outer, backend="cuda",
                                  context="simple/qcu_multigrid")
@@ -555,13 +580,22 @@ def main(argv=None) -> int:
             f"{gauge_cache_path}:{stat.st_size}:{stat.st_mtime_ns}")
     if args.deflate:
         runtime.params[define._MG_USE_DEFLATE_] = 1
-    runtime.params[define._MG_USE_OUTER_MODE_] = {
+    outer_word = {
         # Explicit deprecated bit: a zero word now means FGMRES in C++.
         "bicgstab": define._MG_MODE_BICGSTAB_,
         "cg": define._MG_MODE_CG_,
         "fgmres": define._MG_MODE_FGMRES_,
         "ca-gcr": define._MG_MODE_CA_GCR_,
     }[args.outer]
+    if args.smoother == "mr":
+        outer_word |= define._MG_MODE_MR_SMOOTHER_
+    elif args.smoother == "chebyshev":
+        outer_word |= define._MG_MODE_CHEBYSHEV_
+    outer_word |= define.encode_mu_post(args.mu_post)
+    runtime.params[define._MG_USE_OUTER_MODE_] = outer_word
+    # Native sentinel: <0 means zero pre-smoothing, 0 means "unset, default 4".
+    runtime.params[define._MG_MU_PRE_] = (
+        int(args.mu_pre) if int(args.mu_pre) > 0 else -1)
     configure_mg(runtime.params, runtime.argv, define, tuple(args.lat), levels,
                  list(args.dof), list(args.mg_grid), args.atol,
                  args.restart, args.coarse_max_iter, args.coarse_tol_factor)
@@ -701,6 +735,12 @@ def main(argv=None) -> int:
         "warnings": warnings,
         "levels": levels, "dof": list(args.dof[:levels]),
         "mg_grid": list(args.mg_grid), "coarse_builder": coarse_builder,
+        "outer": args.outer, "smoother": args.smoother,
+        "mu_pre": int(args.mu_pre), "mu_post": int(args.mu_post),
+        "restart": int(args.restart),
+        "coarse_max_iter": int(args.coarse_max_iter),
+        "coarse_tol_factor": float(args.coarse_tol_factor),
+        "nv_iters": int(args.nv_iters), "max_iter": int(args.max_iter),
         "iterations": iterations,
         "wall_seconds": wall_seconds,
         "wall_samples": samples, "warmup": args.warmup,

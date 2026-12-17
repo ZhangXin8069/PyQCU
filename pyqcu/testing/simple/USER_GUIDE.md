@@ -456,15 +456,18 @@ python pyqcu/testing/simple/qcu_bistabcg.py \
 python pyqcu/testing/simple/qcu_multigrid.py \
   --gauge ~/data/reference.lime \
   --lat 8 8 8 16 \
-  --levels 2 \
-  --dof 12 12 \
-  --mg-grid 2 2 2 2 \
-  --restart 5 \
   --device cuda:0 \
   --warmup 0 --repeats 1 \
   --report data/qcu_mg.json
 ```
 
+默认配置是 2026-12-17 aligned v3 实测最佳 `mg_best`：E20（`--dof 12 20`）、
+`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、
+`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、`--max-iter 5000`；
+solver target 5e-7（c64）/ 5e-9（c128）。MPI 入口
+`mpi/qcu_multigrid.py` / `mpi/solve_case.py --backend cuda` 默认同一 `mg_best`
+并默认开启 `--tune-solver`、c128 默认启用 `PYQCU_MG_COARSE_C64=1
+PYQCU_MG_FINE64=1`（本单进程示例不做 tune，也不启用 mixed coarse）。
 `qcu_multigrid.py` 在 Python 侧用 full-site matvec 构建 33-tensor Galerkin 粗算子。
 `--levels 1` 是 fine-only 路径，不等价于完整递归 MG。
 

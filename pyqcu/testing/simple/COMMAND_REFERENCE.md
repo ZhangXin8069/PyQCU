@@ -135,21 +135,29 @@ python pyqcu/testing/simple/qcu_bistabcg.py [options]
 python pyqcu/testing/simple/qcu_multigrid.py [options]
 ```
 
-除 `qcu_bistabcg.py` 的通用参数外：
+默认配置为 2026-12-17 aligned v3 实测最佳 `mg_best`（`params[54]` 写入
+FGMRES|MR|post20，`params[56]=-1` 显式 0 pre）：
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--levels` | `2` | hierarchy 层数 |
-| `--dof` | `12 48 48` | 每层块自由度 |
-| `--mg-grid` | `2 2 2 2` | 粗化 block size |
+| `--outer` | `fgmres` | 外层 Krylov |
+| `--smoother` | `mr` | 内层平滑器 |
+| `--mu-pre` / `--mu-post` | `0` / `20` | MR pre/post 步数 |
+| `--dof` | `12 20 24 24` | 每层块自由度（level 1 E=20） |
+| `--mg-grid` | `4 4 4 4` | 粗化 block size |
 | `--restart` | `5` | coarse-correction interval |
-| `--coarse-max-iter` | `200` | 粗层最大迭代 |
-| `--coarse-tol-factor` | `1e4` | 粗层容差倍率 |
-| `--nv-iters` | `2` | null-vector inverse iteration 次数 |
+| `--coarse-max-iter` | `8` | 粗层最大迭代 |
+| `--coarse-tol-factor` | `1e9` | 粗层容差倍率 |
+| `--nv-iters` | `3` | null-vector inverse iteration 次数 |
+| `--atol` | `5e-7`（c64）/`5e-9`（c128） | solver target |
+| `--max-iter` | `5000` | 外层迭代上限 |
 | `--no-cache` | 关闭 | 禁用 null-vector/coarse cache |
 
 注意：该脚本的完整 coarse hierarchy 在 Python/CUDA 主进程中构建；`--levels 1`
-只是 fine-only 路径。
+只是 fine-only 路径。MPI 入口 `mpi/qcu_multigrid.py` / `mpi/solve_case.py
+--backend cuda` 默认同一 `mg_best`，并默认 `--tune-solver`、c128 默认
+`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（见 `mpi/USER_GUIDE.md` §6.2）。
 
 ## 4. 直接 KUPL 示例
 

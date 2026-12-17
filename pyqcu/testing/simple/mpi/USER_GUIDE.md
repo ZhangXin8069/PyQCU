@@ -373,24 +373,47 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 
 ### 6.2 solver/MG
 
-| 参数 | 默认 | 说明 |
-|---|---|---|
-| `--atol` | `1e-6` | 后端目标容差 |
-| `--max-iter` | `1000` | 外层迭代上限 |
-| `--levels 1|2` | `2` | hierarchy 层数 |
-| `--dof` | `12 12` | 每层 E，数量至少等于 levels |
-| `--mg-grid` | `2 2 2 2` | 粗化 block |
-| `--restart` | `5` | coarse correction interval；0 关闭 |
-| `--coarse-max-iter` | `200` | 粗层迭代上限 |
-| `--coarse-tol-factor` | `1e4` | 粗层 atol 倍率 |
-| `--nv-iters` | `1` | null-space inverse iteration |
+`--backend cuda`（qcu-mg）默认使用 2026-12-17 aligned AC9R v3 测得的
+**`mg_best`** 配置：E20（`--dof 12 20`）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、
+FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8
+--coarse-tol-factor 1e9 --restart 5`、in-run 层级、`--tune-solver`
+（`pyqcu.tools.tune` 11 候选，缓存复用）、`--max-iter 5000`；solver target 与
+验收 gate 分离：c64 5e-7 / 1e-6，c128 5e-9 / 1e-8；c128 还默认启用
+`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（显式设 `=0` 关闭）。
+`--backend kupl` / `torch` 保持历史小格点默认。未给 `--grid` 时默认网格同时要求
+local 偶数和 local odd-Schur 各轴可被 `--mg-grid` 整除（例如 `8 8 8 16`
+4 rank + `4 4 4 4` 选 `1 1 2 2`，而不是 `1 1 1 4`）。
+
+| 参数 | `--backend cuda` 默认（mg_best） | `kupl`/`torch` 默认 | 说明 |
+|---|---|---|---|
+| `--atol` | `5e-7`（c64）/`5e-9`（c128） | `1e-6` | 后端目标容差 |
+| `--acceptance-atol` | `1e-6`（c64）/`1e-8`（c128） | 跟随 `--atol` | 独立真残差验收 gate |
+| `--max-iter` | `5000` | `1000` | 外层迭代上限 |
+| `--levels 1|2` | `2` | `2` | hierarchy 层数 |
+| `--dof` | `12 20` | `12 12` | 每层 E，数量至少等于 levels |
+| `--mg-grid` | `4 4 4 4` | `2 2 2 2` | 粗化 block |
+| `--restart` | `5` | `5` | coarse correction interval；0 关闭 |
+| `--coarse-max-iter` | `8` | `5` | 粗层迭代上限 |
+| `--coarse-tol-factor` | `1e9` | `1e4` | 粗层 atol 倍率 |
+| `--nv-iters` | `3` | `1` | null-space inverse iteration |
+| `--outer` / `--smoother` | `fgmres` / `mr` | `fgmres` / `mr` | 外层 Krylov 与平滑器 |
+| `--mu-pre` / `--mu-post` | `0` / `20` | `0` / `20` | MR pre/post 步数 |
+| `--tune-solver` | 开（`--no-tune-solver` 关闭，仅 CUDA worker 使用） | 关 | 11 候选 outer/mu autotune |
+| `--tune-budget` / `--tune-repeat` | `600` / `1` | 同左 | 调优预算与重复 |
+| `--build-device` | `cuda` | `cpu` | coarse cache 构建设备 |
+| `--build-batch-size` | `4`（mg_best 记录值） | `33` | in-run stencil 构建 batch；L48 16 GB DCU 用 `1` |
+
+`--tune-solver` 首次运行按 `--tune-budget` 搜索并把 winner 写入
+`--tune-cache`（缺省 `data/tune/pyqcu-tune.json`），后续同 operator 命中缓存；
+`--tune-force` 强制重搜。发布 CUDA MG 结果前仍须按 `AGENTS.md` 核对
+`preconditioner_gate_events==0` / `gate_disabled==False` 与显式 cache A/B。
 
 ### 6.3 MPI 与绑定
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `--ranks` | `4` | MPI world size |
-| `--grid` | 自动 | process grid，乘积必须等于 ranks |
+| `--grid` | 自动（`--mg-grid` 感知） | process grid，乘积必须等于 ranks；levels>1 时还要求 local odd-Schur 各轴可被 `--mg-grid` 整除 |
 | `--omp-threads` | `8` | OMP/KUPL 线程数 |
 | `--bind-to numa|none` | 自动 | OpenMPI `--bind-to` |
 | `--map-by` | 自动 | OpenMPI `--map-by` |
@@ -432,7 +455,8 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `--build-device cpu|cuda` | `cpu` | coarse cache 构建设备 |
+| `--build-device cpu|cuda` | cuda: `cuda`；kupl/torch: `cpu` | coarse cache 构建设备 |
+| `--build-batch-size` | cuda: `4`；kupl/torch: `33` | 每批 coarse stencil 构建站点数（bit-identical；L48 16 GB 用 `1`） |
 | `--work-dir` | `data/mpi_simple/<case-tag>` | case 输出目录 |
 | `--coarse-cache` | work dir 内自动名 | 自定义全局 cache |
 | `--rebuild-coarse-cache` | 关闭 | 强制重建 cache |
@@ -472,28 +496,33 @@ start[axis] = coordinate[axis] * local[axis]
 
 - 每个 global extent 必须能被 grid 整除。
 - 每个 local extent 必须为正偶数。
-- 若使用二层级 MG，每个 local extent 还必须能被 `--mg-grid` 整除。
+- 若使用二层级 MG，local odd-Schur 格点 `(Lx/gx, Ly/gy, Lz/gz, T/(2*gt))`
+  （时间先按奇偶压缩折半）每个轴都还必须能被 `--mg-grid` 整除；启动器用
+  `legacy_mg_geometry(local, mg_grid)` 校验。
 
 ### 7.3 自动 grid
 
 未给 `--grid` 时，`pyqcu.testing.simple._common.choose_balanced_grid()` 枚举所有
 满足约束的四维分解，并取 `max(local)/min(local)` 最小的那个；比值相同时按
-`x→y→z→t` 比较，优先不切靠前的轴。
+`x→y→z→t` 比较，优先不切靠前的轴。`levels>1, restart!=0` 时还会传入
+`--mg-grid` 约束（local odd-Schur 各轴可整除）。
 
 约束（缺一即不作为候选）：
 
 - `prod(grid) == ranks`，且每个 `grid[axis]` 整除 `lattice[axis]`；
 - 每个 local extent 为正偶数（KUPL 的 time checkerboard 要求）；
-- `grid_t` 整除奇偶压缩后的时间长度 `T/2`，保证 `--mg-grid` 块仍整除 local 时间轴。
+- `grid_t` 整除奇偶压缩后的时间长度 `T/2`，保证 `--mg-grid` 块仍整除 local 时间轴；
+- 给了 `--mg-grid` 时，local odd-Schur 各轴都能被 `--mg-grid` 整除。
 
-`8x8x8x16, ranks=4` 的默认结果（四个单轴切分在 aspect=2 上并列，tie-break 取 t）：
+`8x8x8x16, ranks=4` 的默认结果：
 
 ```text
-[1,1,1,4]
+--mg-grid 2 2 2 2  -> [1,1,1,4]   # 四个单轴切分 aspect=2 并列，tie-break 取 t
+--mg-grid 4 4 4 4  -> [1,1,2,2]   # [1,1,1,4] 的 local odd-Schur t=2 被 4 拒绝
 ```
 
-若无法形成偶数 local extent（例如 `T` 为奇数、或 rank 数不能分解），启动器报错，
-要求显式 `--grid`。
+若无法形成满足约束的分解（例如 `T` 为奇数、rank 数不能分解、或 `--mg-grid` 过大），
+启动器报错，要求显式 `--grid`。
 
 > **默认值只保证几何均匀，不是性能选择。** 已发布的测量必须显式写 `--grid`：
 > L24（`24³×64`）KUPL 当前最优 `0.154883 s` 用的是纯时间切分 `--grid 1 1 1 32`
@@ -573,10 +602,12 @@ coarse_local[axis] = local_lattice[axis] / mg_grid[axis]
 
 ### 8.6 `--build-device`
 
-- `cpu`：默认，适合 KUPL 和跨架构 GPU 节点。
+- `--backend cuda` 默认 `cuda`（对齐 mg_best 实测命令）；`kupl`/`torch` 默认 `cpu`。
 - `cuda`：用 `cuda:0` 的逻辑 PyTorch 设备构建；需要 PyTorch kernel 支持该 GPU。
 
 如果目标卡是 P100 而系统 PyTorch 不支持 sm_60，优先用 `--build-device cpu`。
+`--build-batch-size` 的 `--backend cuda` 默认是 mg_best 记录的 `4`（L48 16 GB
+DCU 用 `1`）；`kupl`/`torch` 保持 `33`。两者只改变构建分块，资产数值逐位一致。
 
 ## 9. KUPL 后端
 
@@ -655,7 +686,7 @@ export PYQCU_KUPL_LIB=/absolute/path/libqcu.so
 要求：
 
 - `grid` 乘积等于 rank 数。
-- local extent 偶数且能被 `mg-grid` 整除。
+- local extent 偶数且 local odd-Schur（t 轴 `local_t/2`）各轴能被 `mg-grid` 整除。
 - `levels>1, restart!=0` 时存在全局 cache。
 - 所有 rank 使用同一 mass、csw、dtype、seed 和 cache。
 
@@ -1059,9 +1090,12 @@ python pyqcu/testing/simple/mpi/solve_case.py \
   --lime ~/data/reference.lime \
   --lat 8 8 8 16 \
   --grid 1 2 1 1 \
-  --ranks 2 --omp-threads 1 \
-  --levels 2 --dof 12 12
+  --ranks 2 --omp-threads 1
 ```
+
+不传 MG 参数时使用实测最佳 `mg_best` 默认（E20/grid 4 4 4 4/nv3/FGMRES+MR/
+mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/in-run +
+`--tune-solver`，atol 5e-7、gate 1e-6，max-iter 5000）。
 
 ### 15.7 复用 cache
 
@@ -1071,8 +1105,12 @@ python pyqcu/testing/simple/mpi/solve_case.py \
   --lime ~/data/reference.lime \
   --lat 8 8 8 16 \
   --grid 1 2 1 1 --ranks 2 \
-  --coarse-cache data/mpi_kupl_smoke/coarse_c64_lv2_E12_12_mg2x2x2x2_nvi1_s42.h5
+  --coarse-cache data/mpi_smoke/coarse_c64_lv2_E12_20_mg4x4x4x4_nvi3_s42.h5
 ```
+
+cache 文件名/身份必须与本次 `--dtype`、`--levels`、`--dof`、`--mg-grid`、
+`--nv-iters`、`--seed` 等一致（默认 mg_best 为 `E12_20_mg4x4x4x4_nvi3_s42`）；
+复用旧的小格点 cache（E12_12/mg2x2x2x2/nvi1）时必须同时显式传对应旧参数。
 
 ### 15.8 强制重建 cache
 
@@ -1170,8 +1208,7 @@ python pyqcu/testing/simple/mpi/solve_case.py \
   --backend cuda --libqcu auto \
   --lime ~/data/reference.lime \
   --lat 8 8 8 16 \
-  --grid 1 2 1 1 --ranks 2 --omp-threads 1 \
-  --levels 2 --dof 12 12
+  --grid 1 2 1 1 --ranks 2 --omp-threads 1
 ```
 
 验收：

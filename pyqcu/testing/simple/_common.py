@@ -415,6 +415,7 @@ def choose_balanced_grid(
         lattice: Sequence[int], size: int,
         *,
         axis_preference: Sequence[int] = (0, 1, 2, 3),
+        mg_grid: Sequence[int] | None = None,
 ) -> tuple[int, int, int, int] | None:
     """Return the most isotropic even-local 4D process grid for ``size`` ranks.
 
@@ -425,7 +426,13 @@ def choose_balanced_grid(
     * every local extent ``lattice[axis] // grid[axis]`` is a positive even
       number (KUPL checkerboards the time axis and rejects odd local extents);
     * ``grid[3]`` divides the parity-compressed time extent ``lattice[3] // 2``,
-      so a ``--mg-grid`` block still divides the local time axis.
+      so a ``--mg-grid`` block still divides the local time axis;
+    * when ``mg_grid`` is given, the odd-Schur local lattice
+      ``(Lx/gx, Ly/gy, Lz/gz, T/(2*gt))`` is divisible by ``mg_grid`` on every
+      axis.  This is what the Legacy hierarchy builder actually consumes: the
+      default ``mg_best`` block ``4 4 4 4`` needs a local odd-Schur extent
+      divisible by 4, so the historical ``(1,1,1,4)`` grid of ``8 8 8 16`` is
+      rejected and ``(1,1,2,2)`` is chosen instead.
 
     Candidates are ranked by the smallest ``max(local) / min(local)`` aspect
     ratio.  Ties are broken on ``grid`` read in ``axis_preference`` order, so
@@ -448,7 +455,17 @@ def choose_balanced_grid(
     order = tuple(int(axis) for axis in axis_preference)
     if sorted(order) != [0, 1, 2, 3]:
         raise ValueError(f"axis_preference must be a permutation of 0..3: {order}")
+    mg_values: tuple[int, int, int, int] | None = None
+    if mg_grid is not None:
+        mg_values = tuple(int(value) for value in mg_grid)
+        if len(mg_values) != 4 or any(value <= 0 for value in mg_values):
+            raise ValueError(
+                f"mg_grid must contain four positive extents: {mg_values}")
     if ranks == 1:
+        if mg_values is not None:
+            fine_odd = (*values[:3], values[3] // 2)
+            if any(fine_odd[axis] % mg_values[axis] for axis in range(4)):
+                return None
         return (1, 1, 1, 1)
     if any(value % 2 for value in values):
         return None
@@ -468,6 +485,11 @@ def choose_balanced_grid(
             if _product(grid) != ranks:
                 return
             local = tuple(values[index] // grid[index] for index in range(4))
+            if mg_values is not None:
+                fine_odd = (*local[:3], local[3] // 2)
+                if any(fine_odd[index] % mg_values[index]
+                       for index in range(4)):
+                    return
             aspect = Fraction(max(local), min(local))
             key = (aspect, *(grid[index] for index in order))
             if best_key is None or key < best_key:

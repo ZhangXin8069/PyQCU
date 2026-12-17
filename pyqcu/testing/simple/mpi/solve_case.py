@@ -16,6 +16,16 @@ null-vector C++ builder now forces SYMMETRIC=0/EVEN=0 and the solver fails
 closed on aliasing.  Before publishing any qcu MG result check
 preconditioner_gate_events==0 / gate_disabled==False and run an explicit-cache
 vs in-run A/B; see logs/v202612172050.txt.
+
+Default configuration (2026-12-18): `--backend cuda` (qcu-mg) defaults to the
+measured-best Legacy-MG configuration of the 2026-12-17 aligned AC9R v3 matrix
+(`mg_best`, see docs/kunshan_pyquda_pyqucu_benchmark.md §6.10.1): E20
+(--dof 12 20), --mg-grid 4 4 4 4, --nv-iters 3, FGMRES+MR, --mu-pre 0
+--mu-post 20, --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5, in-run
+hierarchy, --tune-solver (11 candidates, cached), --max-iter 5000, solver
+target 5e-7 (c64) / 5e-9 (c128) with acceptance gate 1e-6 / 1e-8, and c128
+also enables PYQCU_MG_COARSE_C64=1 / PYQCU_MG_FINE64=1 unless those variables
+are explicitly set.  KUPL/Torch keep their historical small-lattice defaults.
 """
 
 from __future__ import annotations
@@ -1119,6 +1129,44 @@ def _worker_environment_prefix() -> list[str]:
     ]
 
 
+def _resolve_backend_defaults(args: argparse.Namespace) -> None:
+    """Fill MG/stopping defaults that depend on the selected backend.
+
+    ``--backend cuda`` (qcu-mg) defaults to the measured-best Legacy-MG
+    configuration of the 2026-12-17 aligned AC9R v3 matrix (``mg_best``):
+    E20 (``--dof 12 20``), ``--mg-grid 4 4 4 4``, ``--nv-iters 3``,
+    FGMRES+MR, ``--mu-pre 0 --mu-post 20``, ``--coarse-max-iter 8
+    --coarse-tol-factor 1e9 --restart 5``, in-run hierarchy,
+    ``--tune-solver`` (11 candidates, cached), ``--max-iter 5000``, solver
+    target 5e-7 (c64) / 5e-9 (c128) and acceptance gate 1e-6 / 1e-8.
+    KUPL/Torch keep the historical small-lattice defaults.
+    """
+    cuda = args.backend == "cuda"
+    c64 = args.dtype == "c64"
+    if args.atol is None:
+        args.atol = ((5.0e-7 if c64 else 5.0e-9) if cuda else 1.0e-6)
+    if args.acceptance_atol is None and cuda:
+        args.acceptance_atol = 1.0e-6 if c64 else 1.0e-8
+    if args.max_iter is None:
+        args.max_iter = 5000 if cuda else 1000
+    if args.dof is None:
+        args.dof = (12, 20) if cuda else (12, 12)
+    if args.mg_grid is None:
+        args.mg_grid = (4, 4, 4, 4) if cuda else (2, 2, 2, 2)
+    if args.coarse_max_iter is None:
+        args.coarse_max_iter = 8 if cuda else 5
+    if args.coarse_tol_factor is None:
+        args.coarse_tol_factor = 1.0e9 if cuda else 1.0e4
+    if args.nv_iters is None:
+        args.nv_iters = 3 if cuda else 1
+    if args.tune_solver is None:
+        args.tune_solver = bool(cuda)
+    if args.build_batch_size is None:
+        args.build_batch_size = 4 if cuda else 33
+    if args.build_device is None:
+        args.build_device = "cuda" if cuda else "cpu"
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1187,8 +1235,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default="mr",
         help="inner V-cycle smoother forwarded to the native worker "
              "(default keeps the historical CG smoother)")
-    parser.add_argument("--atol", type=float, default=1.0e-6)
-    parser.add_argument("--max-iter", type=int, default=1000)
+    parser.add_argument(
+        "--atol", type=float, default=None,
+        help="solver stopping target (default: cuda qcu-mg mg_best "
+             "5e-7 c64 / 5e-9 c128; kupl/torch 1e-6)")
+    parser.add_argument(
+        "--max-iter", type=int, default=None,
+        help="outer iteration cap (default: cuda qcu-mg mg_best 5000; "
+             "kupl/torch 1000)")
     parser.add_argument("--dtype", choices=("c64", "c128"), default="c64")
     parser.add_argument(
         "--stout-nstep", type=int, default=0,
@@ -1202,17 +1256,31 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
              "but do not re-smear (worker --stout-already-applied)")
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
     parser.add_argument("--min-size", type=int, default=4)
-    parser.add_argument("--dof", nargs="+", type=int, default=(12, 12))
-    parser.add_argument("--mg-grid", nargs=4, type=int, default=(2, 2, 2, 2))
+    parser.add_argument(
+        "--dof", nargs="+", type=int, default=None,
+        help="per-level block degrees of freedom (default: cuda qcu-mg "
+             "mg_best 12 20; kupl/torch 12 12)")
+    parser.add_argument(
+        "--mg-grid", nargs=4, type=int, default=None,
+        help="coarsening block (default: cuda qcu-mg mg_best 4 4 4 4; "
+             "kupl/torch 2 2 2 2); when --grid is omitted the balanced grid "
+             "is restricted to local odd-Schur extents divisible by it")
     parser.add_argument("--restart", type=int, default=5)
     parser.add_argument(
-        "--coarse-max-iter", type=int, default=5,
-        help="coarse-solve cap per V-cycle.  Measured on L24x64 2 rank: "
-             "the GRAPH_SEG=8 segment ignored smaller caps; after the "
-             "fix cap 5 cuts coarse_iters 256->160 and wall 2.475->1.973 s "
-             "with the same true residual.")
-    parser.add_argument("--coarse-tol-factor", type=float, default=1.0e4)
-    parser.add_argument("--nv-iters", type=int, default=1)
+        "--coarse-max-iter", type=int, default=None,
+        help="coarse-solve cap per V-cycle (default: cuda qcu-mg mg_best 8; "
+             "kupl/torch 5).  Measured on L24x64 2 rank: the GRAPH_SEG=8 "
+             "segment ignored smaller caps; after the fix cap 5 cuts "
+             "coarse_iters 256->160 and wall 2.475->1.973 s with the same "
+             "true residual.")
+    parser.add_argument(
+        "--coarse-tol-factor", type=float, default=None,
+        help="coarse relative tolerance = atol * factor (default: cuda "
+             "qcu-mg mg_best 1e9; kupl/torch 1e4)")
+    parser.add_argument(
+        "--nv-iters", type=int, default=None,
+        help="null-space inverse iterations (default: cuda qcu-mg mg_best "
+             "3; kupl/torch 1)")
     parser.add_argument(
         "--nv-tol", type=float, default=1.0e-2,
         help="outer null-vector gate of the in-run hierarchy build")
@@ -1262,10 +1330,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="P5 experiment: solve each extra --num-src source with the "
              "previous source's solution as the initial guess")
     parser.add_argument(
-        "--tune-solver", action="store_true",
+        "--tune-solver", action=argparse.BooleanOptionalAction,
+        default=None,
         help="use pyqcu.tools.tune to select the outer solver and mu_pre/"
              "mu_post on this operator with real solves, then run the "
-             "reported solves with the winner (worker --tune-solver)")
+             "reported solves with the winner (worker --tune-solver).  "
+             "Default: on for --backend cuda (part of the measured mg_best "
+             "configuration; cached under --tune-cache), off otherwise; "
+             "--no-tune-solver disables it")
     parser.add_argument("--tune-cache", default=None,
                         help="pyqcu.tune.v1 JSON table path")
     parser.add_argument("--tune-budget", type=float, default=600.0,
@@ -1316,11 +1388,16 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
                         default="auto")
     parser.add_argument("--torch-device", choices=("auto", "cpu", "cuda"),
                         default="auto")
-    parser.add_argument("--build-device", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument(
-        "--build-batch-size", type=int, default=33,
-        help="coarse sites per native local-stencil launch; default 33 keeps "
-             "all 33 tagged runs in one group (L24/L32 ~0.05 s faster than 32)")
+        "--build-device", choices=("cpu", "cuda"), default=None,
+        help="coarse cache build device (default: cuda for --backend cuda "
+             "qcu-mg mg_best; cpu for kupl/torch)")
+    parser.add_argument(
+        "--build-batch-size", type=int, default=None,
+        help="coarse sites per native local-stencil launch (default: 4 for "
+             "--backend cuda qcu-mg mg_best, the measured aligned setting; "
+             "33 keeps all 33 tagged runs in one group for kupl/torch, "
+             "L24/L32 ~0.05 s faster than 32)")
     parser.add_argument("--work-dir", default=None)
     parser.add_argument("--coarse-cache", default=None)
     parser.add_argument("--coarse-cache-level", action="append", default=[])
@@ -1333,15 +1410,18 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--acceptance-atol", type=float, default=None,
         help="independent true-residual acceptance threshold; defaults to "
-             "--atol.  Set it when the task criterion is looser than the "
-             "production solve target: --atol 5e-10 stops the FGMRES at 5e-10 "
-             "while --acceptance-atol 1e-9 lets a 5-6e-10 true residual "
-             "publish (the stop rule targets the recurred residual, so the "
-             "achieved true residual lands at roughly 0.9-1.2x --atol).")
+             "--atol (cuda qcu-mg mg_best: 1e-6 c64 / 1e-8 c128, half-decade "
+             "above the solver target).  Set it when the task criterion is "
+             "looser than the production solve target: --atol 5e-10 stops "
+             "the FGMRES at 5e-10 while --acceptance-atol 1e-9 lets a "
+             "5-6e-10 true residual publish (the stop rule targets the "
+             "recurred residual, so the achieved true residual lands at "
+             "roughly 0.9-1.2x --atol).")
     parser.add_argument("--output", default=None)
     parser.add_argument("--report", default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    _resolve_backend_defaults(args)
     require_launcher_singleton(parser)
 
     args.lat = list(validate_lattice(args.lat))
@@ -1404,15 +1484,20 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         parser.error("--warmup must be nonnegative and --repeat must be positive")
     if not np.isfinite(args.atol) or args.atol <= 0.0:
         parser.error("--atol must be finite and positive")
-    args.grid = list(resolve_grid(args.lat, args.ranks, args.grid))
+    mg_constraint = (tuple(args.mg_grid)
+                     if args.levels > 1 and args.restart != 0 else None)
+    args.grid = list(resolve_grid(args.lat, args.ranks, args.grid,
+                                  mg_grid=mg_constraint))
     if any(args.lat[axis] % args.grid[axis] for axis in range(4)):
         parser.error("--grid must divide every lattice axis")
     if args.levels > 1 and args.restart != 0:
         local = [args.lat[axis] // args.grid[axis] for axis in range(4)]
-        if any(local[axis] % args.mg_grid[axis] for axis in range(4)):
+        try:
+            legacy_mg_geometry(tuple(local), args.mg_grid)
+        except ValueError as exc:
             parser.error(
                 f"local lattice {tuple(local)} is not divisible by "
-                f"--mg-grid {tuple(args.mg_grid)}")
+                f"--mg-grid {tuple(args.mg_grid)}: {exc}")
     numa_count = _local_numa_count() if args.backend == "kupl" else None
     args.binding_fallback = False
     if args.bind_to is None:
@@ -1473,6 +1558,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         pass
     args = _parse_args(argv)
+    if args.backend == "cuda" and args.dtype == "c128":
+        # mg_best_c128 (AC9R v3): c64 coarse hierarchy + c64 fine mirror.
+        # Explicit PYQCU_MG_COARSE_C64=0 / PYQCU_MG_FINE64=0 disables.
+        os.environ.setdefault("PYQCU_MG_COARSE_C64", "1")
+        os.environ.setdefault("PYQCU_MG_FINE64", "1")
     dtype = np.dtype(np.complex64 if args.dtype == "c64" else np.complex128)
 
     if args.dry_run:
@@ -1556,7 +1646,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "KUPL_DISABLE_CLOVER_CACHE",
                     "PYQCU_KUPL_PROFILE", "MKL_NUM_THREADS",
                     "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
-                    "TORCH_NUM_THREADS")
+                    "TORCH_NUM_THREADS", "PYQCU_MG_COARSE_C64",
+                    "PYQCU_MG_FINE64")
             },
         }, omit_none=True)
         print(json.dumps(dry_run_payload, indent=2, ensure_ascii=False))

@@ -106,3 +106,84 @@
 - AC9R：MG c128 相对 tuned QUDA 仍为 6/13 快、L32 E16 VMFault 等边界；
   F1 NVIDIA 侧 `last_iterations` 无设备验证（本环境无 NVIDIA，唯一遗留边界）。
 - 本地相对 `origin/main` 领先 1 个提交（`884b5a3d` 之后本次整理提交），待用户指示推送。
+
+## 6. qcu-mg 默认配置切换为实测最佳 `mg_best`（2026-12-18 02:04）
+
+用户指示：「将测的最新的最佳 qcu-mg 配置作为 qcu-mg 的默认配置」。
+以 2026-12-17 aligned AC9R v3（`docs/kunshan_pyquda_pyqucu_benchmark.md`
+§6.10.1，库 `3424ac3a…`）的 `mg_best` 为准，更新 CUDA-QCU Legacy-MG 驱动默认：
+
+| 参数 | cuda qcu-mg 新默认（mg_best） | kupl / torch 默认（不变） |
+|---|---|---|
+| `--levels` / `--outer` / `--smoother` | `2` / `fgmres` / `mr` | 同左 |
+| `--mu-pre` / `--mu-post` | `0` / `20` | 同左 |
+| `--dof` | `12 20` | `12 12` |
+| `--mg-grid` | `4 4 4 4` | `2 2 2 2` |
+| `--nv-iters` | `3` | `1` |
+| `--coarse-max-iter` | `8` | `5`（`mpi/solve_case.py` 现行值；文档旧写 200） |
+| `--coarse-tol-factor` | `1e9` | `1e4` |
+| `--restart` | `5` | `5` |
+| `--atol`（solver target） | `5e-7`（c64）/ `5e-9`（c128） | `1e-6` |
+| `--acceptance-atol`（gate） | `1e-6`（c64）/ `1e-8`（c128） | 跟随 `--atol` |
+| `--max-iter` | `5000` | `1000` |
+| `--tune-solver` | 默认开（`--no-tune-solver` 关；仅 CUDA worker；11 候选，缓存 `data/tune/pyqcu-tune.json`，`--tune-force` 重搜） | 关 |
+| `--build-device` / `--build-batch-size` | `cuda` / `4`（mg_best 记录值；L48 16 GB 用 `1`） | `cpu` / `33` |
+| c128 混合精度 | 自动 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（显式 `=0` 或 `--no-coarse-c64`/`--no-fine64` 关闭） | 未改 |
+
+改动文件：
+- `pyqcu/testing/simple/mpi/solve_case.py`：backend 感知默认（`_resolve_backend_defaults`，
+  仅 `--backend cuda` 用 mg_best）；c128 自动 mixed-coarse/fine64（`setdefault`）；
+  `--grid` 未给时把 `--mg-grid` 传给 `choose_balanced_grid`（要求 local odd-Schur 各轴
+  可整除），并修正本地校验为 `legacy_mg_geometry(local, mg_grid)`（旧的
+  `local_t % mg_t` 漏掉 t 轴折半）；`--tune-solver` 改 `BooleanOptionalAction`；
+  dry-run `environment` 增加 `PYQCU_MG_COARSE_C64/FINE64`。
+- `pyqcu/testing/simple/mpi/qcu_multigrid.py`：默认改为 mg_best；新增
+  `--acceptance-atol`、`--tune-solver/--no-tune-solver`、`--tune-cache/budget/repeat/force`、
+  `--coarse-c64/--no-coarse-c64`、`--fine64/--no-fine64` 并转发。
+- `pyqcu/testing/simple/qcu_multigrid.py`：默认 E20/grid4444/nv3/coarse-max-iter 8/
+  coarse-tol 1e9/max-iter 5000/atol 5e-7(c64)|5e-9(c128)；新增 `--smoother`/
+  `--mu-pre`/`--mu-post` 并写入 mode 字（FGMRES|MR|post20，`_MG_MU_PRE_=-1`）；
+  report 增补 outer/smoother/mu/restart/coarse/nv/max_iter 字段。
+- `refer/huzc/qcu_mg.py`：`--build-batch-size` 32→4；`--tune-solver` 默认开；
+  c128 自动 coarse-c64+fine64；solver target=`tol/2`、gate=`tol`（c64 1e-6→5e-7，
+  c128 1e-8→5e-9，对齐 v3 协议）；`--max-iter` 默认 5000。
+- `pyqcu/testing/simple/_common.py` + `mpi/_common.py`：
+  `choose_balanced_grid/default_grid/resolve_grid` 增加可选 `mg_grid`，只在
+  传参时过滤候选（无参调用行为与 `8 8 8 16,4→(1,1,1,4)` 保持不变）。
+- 文档/技能：`pyqcu/testing/simple/{mpi/}USER_GUIDE.md`、`simple/mpi/README.md`、
+  `simple/README.md`、`simple/COMMAND_REFERENCE.md`、`docs/qcu_quda_multigrid_{algorithms,subalgorithms}.md`、
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1、`skills/pyqcu-multigrid/SKILL.md`、
+  `skills/pyqcu-cuda/SKILL.md`。
+- 测试：`test_mpi_contract.py` 新增 mg-grid 感知默认网格、cuda/kupl 默认值、
+  c128 target/gate、显式网格 odd-Schur 拒绝、wrapper c128 混合标志测试；并修复
+  `test_solve_case_builds_coarse_cache_with_requested_mpi_grid` 在 HEAD 上已存在的
+  fixture 缺 `case["gauge"]`（`_coarse_cache_identity` 需要两个 SHA 字段）导致的
+  KeyError。
+
+决策说明：mg_best 实测行同时含静态层级（E20/grid4444/nv3/FGMRES+MR/mu-pre0/mu-post20/
+cmi8/ctol1e9/restart5/in-run）与 `--tune-solver`（逐格 11 候选，winner 随 cell 变化：
+raw cell 常为 bicgstab/mu8-pre4，stout cell 常为 mu6-pre4/mu8/mu10）。为符合
+「测的配置即默认」，静态层级与 tuner 默认都设为开；`--no-tune-solver` 回到静态
+fgmres-mu20 臂，显式参数可复现任意历史配置。`--build-batch-size 4`/`--build-device cuda`
+取 mg_best 实测命令值（替代通用默认 33/cpu；L48 16 GB DCU 仍用 batch 1 与
+coarse-c64 only）。KUPL/Torch 默认未改（KUPL NSLS/任务书配方仍显式传参）。
+
+验证（2026-12-18 02:20）：
+- `py_compile` 全部改动 `.py` 通过；`mpi/qcu_multigrid.py --help` /
+  `simple/qcu_multigrid.py --help` / `refer/huzc/qcu_mg.py --help` 通过。
+- dry-run 核对：`mpi/solve_case.py --backend cuda`（默认 c64）grid `[1,1,2,2]`，
+  worker 命令含 `--atol 5e-07 --acceptance-atol 1e-06 --max-iter 5000 --outer
+  fgmres --smoother mr --mu-pre 0 --mu-post 20 --dof 12 20 --mg-grid 4 4 4 4
+  --restart 5 --coarse-max-iter 8 --coarse-tol-factor 1e9 --nv-iters 3
+  --tune-solver --tune-budget 600 --tune-repeat 1 --build-batch-size 4`；
+  `--dtype c128` 为 `--atol 5e-09 --acceptance-atol 1e-08` 且 dry-run
+  environment 显示 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；`--backend kupl`
+  仍为 dof 12 12 / mg 2 2 2 2 / nv1 / cmi5 / ctol1e4 / atol1e-6 / max-iter1000 /
+  grid [1,1,1,4] / tune off。
+- pytest（venv-torch，`test_mpi_contract.py test_examples.py test_counterparts.py
+  test_grid.py`）：79 passed + 新增默认配置测试 9 passed（修复新增测试缺 `os`
+  import 后）；修复的 HEAD 既有失败用例 `test_solve_case_builds_coarse_cache_
+  with_requested_mpi_grid` 通过。
+- `audit-docs-skills.py` PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；
+  `form-large-files-check.sh` PASS；`git diff --check` 干净。
+- 本机无 GPU/无设备实测（未运行真实 solve）；默认配置的 GPU 实测留待调度器作业。

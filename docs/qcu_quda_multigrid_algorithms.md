@@ -28,7 +28,7 @@ CUDA QCU 的生产进程、MPI rank 与设备映射，以及测试专用
 | 入口 | `applyCloverMultigridQcu` | `quda_multigrid.py` -> PyQUDA -> QUDA |
 | 当前主要实现 | `cpp/cuda/qcu/include/lattice_clover_multigrid.h` | 本地 QUDA 1.1.0-sm70 + PyQUDA 0.10.54 |
 | fine operator | Clover-Wilson even/odd Schur 补 | Clover-Wilson MATPC even-even direct solve |
-| 当前验证模型 | `simple/qcu_multigrid.py` 默认 FGMRES（mode 字 0 由 C++ 改写为 FGMRES\|MR） | `simple/quda_multigrid.py` 默认 PyQUDA MG 参数 |
+| 当前验证模型 | `simple/qcu_multigrid.py` 默认 aligned v3 `mg_best`：FGMRES\|MR + post20/pre0（E20/grid4444/nv3/max-iter 5000，mode 字显式写入） | `simple/quda_multigrid.py` 默认 PyQUDA MG 参数 |
 
 > 本文所述 QCU 是 legacy `applyCloverMultigridQcu`。Strict-MG 使用
 > `applyMultigridStrictFgmresQcu`、full-coarse hierarchy、MATPC 和 fused FGMRES，
@@ -250,31 +250,32 @@ QCU 最粗层不是 CG，而是 guarded BiCGStab：
 
 ### 3.7 `simple/qcu_multigrid.py` 的实际默认
 
-该脚本默认配置：
+该脚本默认配置（2026-12-18 起为 aligned v3 实测最佳 `mg_best` 层级）：
 
 ```text
 levels = 2
-dof = [12, 48]
-mg_grid = [2,2,2,2]
+dof = [12, 20, 24, 24]   # level 1 E=20
+mg_grid = [4,4,4,4]
 restart = 5
-coarse_max_iter = 200
-coarse_tol_factor = 1e4
-params[54] = 0
-params[55] = 0  # deflate off
-params[56] = 0  # mu_pre default only used by MG preconditioner path
-params[57] = 0  # cold start
+coarse_max_iter = 8
+coarse_tol_factor = 1e9
+nv_iters = 3
+max_iter = 5000
+atol = 5e-7 (c64) / 5e-9 (c128)
+outer = fgmres
+smoother = mr
+mu_pre = 0               # params[56] = -1 (explicit zero pre)
+mu_post = 20
+params[54] = FGMRES | MR_SMOOTHER | encode_mu_post(20)
+params[55] = 0           # deflate off
+params[57] = 0           # cold start
 ```
 
-因此默认执行的是：
-
-```text
-Schur BiCGStab
-+ 每 5 次迭代候选一次 coarse correction
-+ 30 步标定与自适应 correction gate
-+ coarse BiCGStab
-```
-
-不是外层 FGMRES，也不是 CA-GCR。
+因此默认执行的是 FGMRES(10) 外层 + MR pre-0/post-20 平滑的 Legacy-MG
+（E20、grid 4×4×4×4、in-run）。`--tune-solver`（11 候选）与 c128 的
+`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1` 由 MPI 入口
+`mpi/solve_case.py --backend cuda` / `mpi/qcu_multigrid.py` 默认启用；
+本单进程示例保留 `--outer ca-gcr`/`--outer bicgstab` 作对照/消融（事实弃用）。
 
 ## 4. QUDA/PyQUDA MG
 
@@ -445,17 +446,20 @@ smoother 和下一层 cycle。
 
 ### QCU
 
-当前 `simple/qcu_multigrid.py` 的默认不是“QUDA-style GCR + CA-GCR smoother”。它是：
+当前 `simple/qcu_multigrid.py`（以及 `mpi/solve_case.py --backend cuda` /
+`mpi/qcu_multigrid.py`）的默认是 aligned v3 `mg_best` Legacy-MG 层级：
 
 ```text
-Schur BiCGStab
-  + 周期 additive coarse correction
+FGMRES(10) 外层（MR post-20 / pre-0 平滑，E20 / grid 4×4×4×4，in-run 层级）
+  + 周期 coarse correction
   + coarse guarded BiCGStab
-  + adaptive correction gate
+  + FGMRES-GATE 预条件保护
 ```
 
-如果需要 QUDA-style MG 预条件，需要显式设置 `_MG_USE_OUTER_MODE_` 的 FGMRES 或 CA-GCR
-模式，并配置 `_MG_MU_PRE_`、smoother 和 cycle 位；不能仅凭 `levels>1` 推断。
+如果需要 QUDA-style GCR/CA-GCR 或其他 outer/smoother/cycle，需显式传
+`--outer`/`--smoother`/`--mu-pre`/`--mu-post`；不能仅凭 `levels>1` 推断。
+旧的小格点配置（dof 12 12、mg-grid 2 2 2 2、nv1、coarse-max-iter 5/200 等）
+仍可通过显式参数复现。
 
 ### QUDA
 

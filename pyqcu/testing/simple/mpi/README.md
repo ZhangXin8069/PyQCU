@@ -100,11 +100,19 @@ python pyqcu/testing/simple/mpi/solve_case.py \
   --libqcu sm60 \
   --lime ~/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime \
   --lat 8 8 8 16 \
-  --grid 1 2 1 1 \
   --ranks 2 \
-  --omp-threads 1 \
-  --levels 2 --dof 12 12 --mg-grid 2 2 2 2
+  --omp-threads 1
 ```
+
+`--backend cuda` 的默认就是实测最佳 **`mg_best`**：E20（`--dof 12 20`）、
+`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、
+`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run 层级、
+`--tune-solver`（11 候选，缓存复用）、`--max-iter 5000`、solver target
+5e-7/5e-9 与验收 gate 1e-6/1e-8；c128 自动启用
+`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。省略 `--grid` 时自动网格为
+`1 1 1 2`（`8 8 8 16` + `mg-grid 4 4 4 4` 要求 local odd-Schur 各轴可整除）。
+旧的小格点显式参数（`--levels 2 --dof 12 12 --mg-grid 2 2 2 2`）仍然有效；
+`--no-tune-solver` 关闭调优，`--no-coarse-c64` / `--no-fine64` 关闭混合精度。
 
 `--libqcu auto` 按 logical `cuda:0` 所属物理卡的 compute capability 选择架构库。
 

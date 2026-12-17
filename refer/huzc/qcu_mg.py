@@ -2,8 +2,10 @@
 """PyQCU (CUDA/DCU) Legacy-MG standalone driver, unified with quda_bicg.py.
 
 Runs as an MPI program (mpirun/srun) in the PyQCU environment and calls the
-official MPI worker with the documented best Legacy-MG defaults
-(E20/grid 4x4x4x4/nv3/in-run, outer FGMRES, MR post-smoothing).
+official MPI worker with the measured-best Legacy-MG defaults (``mg_best``:
+E20/grid 4x4x4x4/nv3/in-run, outer FGMRES, MR post-smoothing, mu-pre 0 /
+mu-post 20, coarse-max-iter 8, coarse-tol-factor 1e9, restart 5,
+--tune-solver, --max-iter 5000; c128 auto-enables c64 coarse + fine64).
 
 Input/output use the same unified contract as ``quda_bicg.py`` /
 ``quda_mg.py``:
@@ -21,6 +23,7 @@ Input/output use the same unified contract as ``quda_bicg.py`` /
 """
 from __future__ import annotations
 
+import argparse
 import argparse
 import json
 import os
@@ -58,7 +61,9 @@ def _worker_argv(state, args, solver_parameters):
         "--csw", str(state["csw"]),
         "--t-boundary", str(state["t_boundary"]),
         "--dtype", state["dtype"],
-        "--atol", str(state["tol"]),
+        # mg_best aligned protocol: solver target = 0.5 * acceptance gate
+        # (c64 tol 1e-6 -> target 5e-7; c128 tol 1e-8 -> target 5e-9).
+        "--atol", str(0.5 * float(state["tol"])),
         "--acceptance-atol", str(state["tol"]),
         "--max-iter", str(state["max_iter"]),
         "--omp-threads", str(args.omp_threads),
@@ -94,8 +99,19 @@ def _worker_argv(state, args, solver_parameters):
     return argv
 
 
+def _resolve_mixed_flag(name: str, value: bool | None, dtype: str) -> bool:
+    """Set a mixed-precision flag: None = auto (on for c128), False = ``0``."""
+    if value is None:
+        if dtype == "c128":
+            os.environ.setdefault(name, "1")
+    else:
+        os.environ[name] = "1" if value else "0"
+    return os.environ.get(name) == "1"
+
+
 def main(argv=None) -> int:
     parser = common.build_common_parser(__doc__ or "PyQCU Legacy-MG unified driver")
+    parser.set_defaults(max_iter=5000)
     parser.add_argument("--omp-threads", type=int, default=1,
                         help="OpenMP threads per MPI rank")
     parser.add_argument("--levels", type=int, choices=(1, 2, 3, 4), default=2)
@@ -112,19 +128,30 @@ def main(argv=None) -> int:
     parser.add_argument("--coarse-tol-factor", type=float, default=1e9)
     parser.add_argument("--nv-iters", type=int, default=3)
     parser.add_argument("--nv-tol", type=float, default=1.0e-2)
-    parser.add_argument("--build-batch-size", type=int, default=32)
+    parser.add_argument(
+        "--build-batch-size", type=int, default=4,
+        help="coarse-stencil build batch (mg_best measured L24/L32 with 4; "
+             "L48 16 GB DCU uses 1)")
     parser.add_argument("--min-size", type=int, default=4)
     parser.add_argument("--coarse-cache", default=None)
     parser.add_argument("--two-stage", action="store_true")
     parser.add_argument("--two-stage-atol", type=float, default=1.0e-5)
-    parser.add_argument("--tune-solver", action="store_true")
+    parser.add_argument(
+        "--tune-solver", action=argparse.BooleanOptionalAction, default=True,
+        help="run the measured 11-candidate outer/mu_pre/mu_post tuner and "
+             "solve with the winner (part of mg_best); --no-tune-solver "
+             "keeps the static fgmres/mu-pre 0/mu-post 20 arm")
     parser.add_argument("--tune-cache", default=None)
     parser.add_argument("--tune-budget", type=float, default=600.0)
     parser.add_argument("--tune-repeat", type=int, default=1)
-    parser.add_argument("--coarse-c64", action="store_true",
-                        help="set PYQCU_MG_COARSE_C64=1 (mixed c64 coarse hierarchy)")
-    parser.add_argument("--fine64", action="store_true",
-                        help="set PYQCU_MG_FINE64=1 (c64 fine mirror)")
+    parser.add_argument(
+        "--coarse-c64", action=argparse.BooleanOptionalAction, default=None,
+        help="set PYQCU_MG_COARSE_C64 (mixed c64 coarse hierarchy).  Default "
+             "auto: on for --dtype c128, matching mg_best_c128")
+    parser.add_argument(
+        "--fine64", action=argparse.BooleanOptionalAction, default=None,
+        help="set PYQCU_MG_FINE64 (c64 fine mirror).  Default auto: on for "
+             "--dtype c128, matching mg_best_c128 (drop on tight memory)")
     args = parser.parse_args(argv)
     if args.omp_threads < 1:
         parser.error("--omp-threads must be positive")
@@ -133,10 +160,9 @@ def main(argv=None) -> int:
     if args.levels > 2 and not args.coarse_cache:
         parser.error("--levels > 2 requires --coarse-cache")
     os.environ["OMP_NUM_THREADS"] = str(args.omp_threads)
-    if args.coarse_c64:
-        os.environ["PYQCU_MG_COARSE_C64"] = "1"
-    if args.fine64:
-        os.environ["PYQCU_MG_FINE64"] = "1"
+    coarse_c64 = _resolve_mixed_flag("PYQCU_MG_COARSE_C64", args.coarse_c64,
+                                     args.dtype)
+    fine64 = _resolve_mixed_flag("PYQCU_MG_FINE64", args.fine64, args.dtype)
     state = common.prepare_unified_run(args, program="qcu_mg.py")
     solver_parameters = {
         "solver": "applyCloverMultigridQcu",
@@ -153,8 +179,8 @@ def main(argv=None) -> int:
         "build_batch_size": int(args.build_batch_size),
         "two_stage": bool(args.two_stage),
         "tune_solver": bool(args.tune_solver),
-        "coarse_c64": bool(args.coarse_c64 or os.environ.get("PYQCU_MG_COARSE_C64") == "1"),
-        "fine64": bool(args.fine64 or os.environ.get("PYQCU_MG_FINE64") == "1"),
+        "coarse_c64": coarse_c64,
+        "fine64": fine64,
         "dtype": state["dtype"],
         "omp_threads": int(args.omp_threads),
         "conversion": {

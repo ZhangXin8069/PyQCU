@@ -45,29 +45,38 @@ def validate_lattice(values: Sequence[int]) -> tuple[int, int, int, int]:
     return lattice
 
 
-def default_grid(lattice: Sequence[int], ranks: int) -> tuple[int, int, int, int]:
+def default_grid(lattice: Sequence[int], ranks: int,
+                 mg_grid: Sequence[int] | None = None
+                 ) -> tuple[int, int, int, int]:
     """Choose the most isotropic 4D grid with even local extents.
 
     The ranking lives in
     :func:`pyqcu.testing.simple._common.choose_balanced_grid`; this wrapper
     keeps the MPI helpers' contract of raising instead of returning ``None``.
+    ``mg_grid`` additionally requires the local odd-Schur lattice to be
+    divisible by the MG block on every axis.
     """
     lattice = validate_lattice(lattice)
     ranks = int(ranks)
     if ranks <= 0:
         raise ValueError(f"ranks must be positive, got {ranks}")
-    selected = choose_balanced_grid(lattice, ranks)
+    selected = choose_balanced_grid(lattice, ranks, mg_grid=mg_grid)
     if selected is None:
+        detail = ("with even local extents" if mg_grid is None else
+                  f"with even local extents and a local odd-Schur lattice "
+                  f"divisible by mg_grid {tuple(int(v) for v in mg_grid)}")
         raise ValueError(
-            f"{ranks} ranks cannot be mapped to {lattice} with even local "
-            "extents; pass --grid explicitly")
+            f"{ranks} ranks cannot be mapped to {lattice} {detail}; "
+            "pass --grid explicitly")
     return selected
 
 
 def resolve_grid(lattice: Sequence[int], ranks: int,
-                 grid: Sequence[int] | None) -> tuple[int, int, int, int]:
-    selected = default_grid(lattice, ranks) if grid is None else tuple4(
-        grid, "grid")
+                 grid: Sequence[int] | None,
+                 mg_grid: Sequence[int] | None = None
+                 ) -> tuple[int, int, int, int]:
+    selected = (default_grid(lattice, ranks, mg_grid=mg_grid) if grid is None
+                else tuple4(grid, "grid"))
     if any(value <= 0 for value in selected):
         raise ValueError(f"grid extents must be positive: {selected}")
     if math.prod(selected) != int(ranks):
