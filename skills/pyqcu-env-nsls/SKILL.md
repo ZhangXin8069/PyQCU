@@ -417,3 +417,82 @@ export UCX_NET_DEVICES=      # 清空，避免再选 RoCE
    调优/剖析必须针对前者；后者仅供单 rank 强制分布式路径使用。
    串行构建器自带剖析：`KUPL_MG_STENCIL_PROFILE=1`、
    `KUPL_MG_STENCIL_LIMIT=N`（限制粗点数，快速出 9 段耗时）。
+
+## 新版 KUPL-QCU 同步与存储监督（2026-12-17 实测）
+
+- **同步最新仓库后必须重建 KUPL**：本地 0.1.35 通过
+  `rsync -az --delete --exclude .git --exclude data --exclude logs ...` 同步到
+  `/home/share/nsls_yangyb/PyQCU-main`（旧树先改名备份）；登录节点（login01）
+  上 `/usr/local/bin/cmake` 缺 CMAKE_ROOT，须把
+  `/work_ssd/software/soft/tool/cmake/3.28.2/bin` 放到 PATH 前，然后
+  `PYQCU_BUILD_JOBS=8 bash cpp/kupl/qcu/make.sh` → SUCCESS；`nm -D build/libqcu.so
+  | grep -c ' T '` = **41**。
+- **小资源 dsub 作业的 affinity 坑**：`-R "cpu=8;mem=16G"` 下直接跑单进程
+  `python3 -m pyqcu --selftest` 且设 `KUPL_OMP_THREADS=2` 会报
+  `KUPL_OMP_THREADS exceeds the process affinity CPU set`（MPI_ABORT rc=2）——
+  不是库缺陷，正式测量继续使用 `-R "cpu=288;mem=96G"` +
+  `KUPL_ALLOW_OVERSUBSCRIBE=1` 与 `mpirun -np 16 --map-by ppr:1:numa --bind-to none`。
+- **存储容量监督**：`/home/share/nsls_yangyb/disk_guard_check.sh` 为只读巡检
+  （写 `disk_guard.log`，`<80%` 记 OK，`80–90%` 打印 `NSLS_DISK_WARN`，`≥90%`
+  打印 `NSLS_DISK_ALERT` 并列出清理候选：旧仓库快照 `PyQCU-main-0.1.21-20261209`
+  126G、`PyQCU-main-0.1.30-20261217` 4G、`data/pyqcu_l64_phase/l24_ab/*.d`
+  61 个旧缓存各 3–4.8G、`*.partial*`）。已用 Monitor 工具按 5 min 轮询布防
+  （30 min 到期续期）；当前 `/home/share` 用量 71%，用户目录 278G。自动删除
+  需用户点名具体路径/授权后启用。
+
+## NSLS 生产实测纠错教训（2026-12-17，用户纠正后强制遵守）
+
+- **HBM 必须严格绑定，不得用 preferred 代替**：生产/基准脚本环境必须是
+  `KUPL_NUMA_BIND=1 KUPL_MEMORY_NODE=local+16 KUPL_MEMORY_POLICY=bind
+  KUPL_REQUIRE_MEMORY_BIND=1 KUPL_HUGEPAGE=1`，作业报错时先查配置，不得把
+  `preferred`/`REQUIRE=0` 的结果当作“最佳配置”。
+- **严格绑定必须配独占节点**：`-R cpu=288;mem=96G` 只是资源请求，不等于独占；
+  用 `-x job` 独占整节点后再开 `bind`（非独占节点 + bind 历史会出现 OOM
+  SIGKILL）；提交后核对 `execNodes`/`djob -ll`。若请求 `-x job` 一直 PENDING，
+  先换有空闲整节点的 `cn120xx`，不要擅自退回共享 + preferred。
+- **大页节点必须核对**：提交前 `dnode <node>` 看 `HUGE_PAGES_FREE > 0`；实测
+  cn12041 的 `HUGE_PAGES=0`（`CLOSE_FULL`），不能把 `KUPL_HUGEPAGE=1` 环境变量
+  当作大页生效证据；作业日志记录 `/proc/meminfo` HugePages 与 THP 状态。
+- **驱动输入必须预绑定**：`pyqcu/testing/simple/kupl_bistabcg.py` 生产路径要在
+  加载 gauge/source/Clover 前调用 `prebind_kupl_inputs`（`KUPL_NUMA_BIND=1` 时
+  自动触发），否则输入数组在 `set_mempolicy(bind)` 前首次触碰会落在 DDR，
+  即使外层设了 `bind` 也不是真正 HBM 最优配置；与
+  `benchmark_kupl_lime_mpi.py` 保持一致。
+- **输入与判据必须对齐参考**：对比 stab74/stab77 时用 raw LIME + point
+  `[0,0,0,0]` 全自旋/色源、mass=-0.2770、csw=1.160920226（L48 1.160920225783）、
+  c128 atol=1e-8 / c64 atol=1e-6、boundary phase `1 1 1 -1`；不得拿平滑场 +
+  eigen 源的长迭代去算参考墙钟倍数或触发止损。
+- **日志必须完整留证**：不要用 `| tail -12` 截断 `mpirun` 输出；用 `tee` 保存
+  完整 stdout/stderr 到结果目录，并设 `KUPL_VERBOSE=1` 捕获 C++ 的
+  `CLOVER_BISTABCG_SCHUR ... mixed=1 iterations=... reliable_updates=...`
+  与全部 16 rank 的 `memory_policy=bind` 拓扑行。
+
+### 2026-12-17 纠错补充：节点 HBM 普通内存与预绑定参数
+
+- 仅看 `dnode` 的 `HUGE_PAGES_FREE>0` 不能保证严格 HBM bind 可用：实测
+  cn12257 的 HBM NUMA 节点 16–31 `MemTotal=4096 MB` 但 `MemFree` 仅 2–5 MB，
+  会在 `LatticeSet` scratch 分配阶段 SIGKILL；cn12042 的 HBM 节点
+  `MemFree≈2.3 GB` 正常。基准作业按 skill 固定 `cn1204x` 大页节点
+  （cn12040/42/43），严格 bind 前确认目标节点 HBM 普通内存可用。
+- `prebind_kupl_inputs` 的 `lattice` 参数必须是 **rank-local** extent；传全局
+  lattice 会按 grid 倍分配每 rank scratch 并触发 OOM。`kupl_bistabcg.py` 与
+  `benchmark_kupl_lime_mpi.py` 已改为 `local_lattice`/`local` 并写入 docstring。
+- 生产复测订单：`-x job` 独占 + `KUPL_MEMORY_POLICY=bind` + `KUPL_REQUIRE_MEMORY_BIND=1` + `KUPL_HUGEPAGE=1` + `KUPL_VERBOSE=1` + `tee` 全量日志；禁止 `preferred` 走捷径，禁止 `tail -12` 截断证据。
+
+### 2026-12-17 严格 HBM 重测状态与节点陷阱（补充）
+
+- cn12043（共享，16r×18t，严格 bind/HugePages 23121/THP always）L24 raw point
+  c128 mixed：28 it / wall 13.5171 s / 真残差 4.313e-10 PASS，日志
+  `mixed=1 ... reliable_updates=8`；cn12040（共享）L32 同配置：29 it /
+  7.3192 s / 4.627e-10 PASS，`reliable_updates=7`。共享节点邻居负载高，只作
+  配置/混合路径/实例验证，不作独占性能结论。
+- **cn145xx 不是 cn120xx 同构节点**：探针 cn14530 显示作业亲和力仅 16 CPU
+  （每 NUMA 域末核：37,75,...,607），`HugePages_Total=0`；mpirun 分给每 rank
+  1 CPU，不能用于 18 线程/rank 最优配置（cn14598 作业 2604640 因此不计入
+  最优结果）。
+- 只有 cn12040/42/43 当前开放且 HBM 普通内存尚有 1.3–2.3 GB/域；其整节点
+  长期被占时 `-x job` 会 PENDING。L48/L64 单节点 16 rank 峰值（8.46/24.2 GB）
+  超 HBM 域，严格 bind 必须多节点 16N（drun + CCS_ALLOC_FILE rankfile）或按
+  规则终止子项并记录，不能用 preferred 冒充最优配置。
+- **2026-12-18 L24 生产 MG 有效加速**：stout1+random seed42、grid 2 2 2 2 + mg-grid 4 4 4 4、dof 12 20、outer default/pre0/post6/ctol1e9、mixed-coarse+fine64、`--skip-export-galerkin`、preferred+HUGEPAGE=1（MG 峰值 6.97 GiB/rank）→ build 412.9 s、solve 12.6279 s、残差 6.571e-10 PASS；vs BiCGStab mixed 51.1406 s / full 60.3204 s = **4.050× / 4.777×**（参考 5.813×）。详见 [`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md)。
+- **2026-12-17 严重错误警告**：严禁用错配 MG 配置/共享争用结果否定已知 L24 39 s 与 MG 5.81× 证据；先核对 report 配置与输入/构建/绑定，详见 [`references/errors-20261217.md`](references/errors-20261217.md) 与 `docs/kupl_kunpeng_guide.md` §12.4。

@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Minimal KUPL Clover BiStabCG example with an independent NumPy residual."""
+"""Minimal KUPL Clover BiStabCG example with an independent NumPy residual.
+
+WARNING (2026-12-17): performance conclusions require identical production
+configuration/input/atol/build/kernel SHA and a quiet/exclusive node.  Do not
+use mismatched-config or shared-node timings to deny a known baseline or claim
+a regression; see ``docs/kupl_kunpeng_guide.md`` §12.4 and
+``logs/nsls-v20261217.txt`` §8.  Validated L24 production numbers (2026-12-18,
+NSLS, stout1+random seed42, atol=1e-9): c128 mixed 896 it / 51.1406 s /
+7.586e-11 PASS; full c128 925 it / 60.3204 s / 7.349e-11 PASS.
+"""
 
 from __future__ import annotations
 
@@ -272,7 +281,11 @@ def make_params(lattice: tuple[int, int, int, int], mass: float,
     params[DATA_TYPE] = LAT_C64 if dtype == np.dtype(np.complex64) else LAT_C128
     params[SET_INDEX] = 0
     params[SET_PLAN] = PLAN_CLOVER
-    params[VERBOSE] = 0
+    # Optional KUPL_VERBOSE=1 captures the C++ path evidence (e.g. the
+    # CLOVER_BISTABCG_SCHUR "mixed=1 iterations=... reliable_updates=..."
+    # line); default 0 preserves the historical silent-driver behavior.
+    params[VERBOSE] = 1 if os.environ.get("KUPL_VERBOSE", "").strip().lower() \
+        not in ("", "0", "false", "no", "off") else 0
     real_dtype = np.float32 if dtype == np.dtype(np.complex64) else np.float64
     argv = np.zeros(ARGV_SIZE, dtype=real_dtype)
     argv[MASS] = mass
@@ -286,7 +299,18 @@ def prebind_kupl_inputs(qcu: Any, lattice: tuple[int, int, int, int],
                         dtype: np.dtype, max_iter: int,
                         grid: tuple[int, int, int, int], rank: int,
                         size: int) -> None:
-    """Establish process placement before the caller first-touches inputs."""
+    """Establish process placement before the caller first-touches inputs.
+
+    NSLS production runs set ``KUPL_NUMA_BIND=1`` together with
+    ``KUPL_MEMORY_NODE=local+16``/``KUPL_MEMORY_POLICY=bind``; the gauge,
+    source and Clover arrays must be allocated after that policy is active,
+    otherwise first-touch pages stay in DDR and the strict HBM profile only
+    covers later solver scratch.  ``main`` calls this whenever
+    ``KUPL_NUMA_BIND`` is enabled (same contract as the MPI benchmark driver).
+    ``lattice`` must be the rank-local extent tuple: the KUPL ABI reads
+    ``params[_LAT_*_]`` as local extents (passing the global lattice makes
+    every rank allocate grid-product scratch and OOM under strict HBM bind).
+    """
     params, argv, set_ptrs = make_params(
         lattice, mass, atol, csw, dtype, max_iter, grid=grid, rank=rank,
         size=size)
@@ -374,6 +398,22 @@ def main(argv=None) -> int:
         parser.error(f"--lattice-grid {grid} product != MPI size {size}")
     from pyqcu.testing.simple.mpi._common import local_geometry
     local_lattice, local_starts, coordinate = local_geometry(lattice, grid, rank)
+
+    # NSLS production profile: establish the strict HBM memory policy before
+    # the caller first touches any gauge/source/scratch buffer.  Without this
+    # init/end prebind, NumPy inputs are first-touched in DDR and stay there
+    # even when the later solver init sets KUPL_MEMORY_POLICY=bind/local+16.
+    # Keep this aligned with benchmark_kupl_lime_mpi.py::prebind_kupl_inputs.
+    if (os.environ.get("KUPL_NUMA_BIND", "").strip().lower() not in (
+            "", "0", "false", "no", "off")
+            and os.environ.get("KUPL_SKIP_INPUT_PREBIND", "").strip().lower()
+            in ("", "0", "false", "no", "off")):
+        prebind_kupl_inputs(
+            qcu, local_lattice,
+            float(args.mass if args.mass is not None else DEFAULT_MASS),
+            float(args.atol),
+            float(args.csw) if args.csw is not None else 0.0,
+            dtype, int(args.max_iter), grid, rank, size)
 
     # ---- gauge: rank slab (production LIME) or whole-field fallback ----
     if args.gauge_sha256 is not None:

@@ -496,4 +496,4 @@ MPI 使用 `--map-by ppr:P:numa` 与 `--bind-to none`；`dsub` 资源参数写�
 
 ## 详细历史记录（拆分）
 
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)（含 2026-12-17 NSLS 严格 HBM/独占/预绑定/输入对齐纠错教训与 [`references/errors-20261217.md`](references/errors-20261217.md) 严重错误警告、[`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md) L24 MG 有效加速配方）。

@@ -711,3 +711,63 @@ parity-compact gauge），`measure` 落硬件/库 SHA256/逐 rank 样本，
   2 skipped, 1 deselected；`pyqcu.test --quick` 30/30 PASS 182.45 s
   （作业 75874615，Elapsed 00:03:08）；A6b 闭合，未完成项 3→2
   （F1、F6）。
+
+## NSLS 0.1.35 新版生产实测（2026-12-17，C 级时点）
+
+- NSLS 同步 0.1.35（HEAD 14b1914d）后登录节点重建：库 sha256
+  `47a38c4d…`，41 导出符号；16 rank×18 线程 HBM preferred + hugepage 实测：
+  - L24 c128 BiCGStab：1055 it / 109.8 s / 9.04e-11 PASS（平滑 HDF5 + eigen 源；
+    共享节点 cn12042 单步 0.104 s/it，与旧 0.039 s/it 的差异待同节点 A/B）；
+  - L32 c128 BiCGStab：1420 it / 157.5 s / 1.17e-10 PASS（cn12043）；
+  - L48 c128 BiCGStab：29 it / 87.8 s / 4.28e-10 PASS（atol 1e-8，旧 canonical
+    HDF5 全量读使 Elapsed 12:26；cn12040）；
+  - L64 c128 BiCGStab：32 it / 51.11 s / 5.42e-11 PASS（grid 2 2 2 2，raw LIME
+    + source-random，cn12041，3:26；相对旧 NSLS 68.91 s −25.8%）；
+  - L24 c128 Legacy-MG（grid 2 2 2 2 / mg-grid 4 4 4 4 / mixed-coarse + fine64）：
+    19:51 后 **FAIL** `KUPL C++ stencil Galerkin error 9.684e-02 worst=(1,2,2,1)`，
+    报错在 `export_ranked_coarse_cache` 重建 patch assets；待后续排查，MG 子项
+    按止损规则暂停。详见 `logs/nsls-v20261217.txt` 与
+    `docs/kupl_kunpeng_guide.md` §12。
+
+### NSLS 0.1.35 首轮配置纠错（2026-12-17）
+
+首轮 5 项结果因误用 `KUPL_MEMORY_POLICY=preferred`/`KUPL_REQUIRE_MEMORY_BIND=0`、
+共享分配未用 `-x job`、L64 落在 `HUGE_PAGES=0` 的 cn12041、驱动缺少
+`prebind_kupl_inputs` 输入预绑定、以及用平滑 HDF5 + eigen 源而非参考 raw LIME
++ point 源，全部作废且撤回“50× 止损/528×”等结论。已在 `kupl_bistabcg.py`
+补输入预绑定与 `KUPL_VERBOSE=1` 开关；正确配置重测记录见当前任务书
+`logs/nsls-v20261217.txt` §6。教训：NSLS 上异常慢先查 HBM/独占/大页/预绑定/
+输入是否对齐，而不是解释为硬件差异。
+
+### 2026-12-17 NSLS 修正后重测（raw LIME + point + 严格 HBM）
+
+- 驱动修复：`kupl_bistabcg.py` 增加 `KUPL_NUMA_BIND` 下的 `prebind_kupl_inputs`
+  调用（必须在加载输入前、传 rank-local lattice）与 `KUPL_VERBOSE=1` 开关；
+  `benchmark_kupl_lime_mpi.py` 同处全局 lattice 传参错误一并修为 `local`。
+- 修正配置：LIME raw + point `[0,0,0,0]`，mass=-0.2770，csw=1.160920226，
+  c128 atol=1e-8，`KUPL_CLOVER_MIXED=1`、`bind`+`REQUIRE_MEMORY_BIND=1`、
+  `KUPL_HUGEPAGE=1`、`KUPL_TOPOLOGY_REPORT=1`、`KUPL_VERBOSE=1`，16r×18t。
+  共享 cn12043 L24：28 it / 13.5171 s / 4.313e-10 PASS（`reliable_updates=8`）；
+  共享 cn12040 L32：29 it / 7.3192 s / 4.627e-10 PASS（`reliable_updates=7`）。
+- 已知陷阱：cn12257/12260 HBM NUMA 普通 MemFree 仅 2–5 MB（严格 bind 在
+  scratch 分配即 SIGKILL）；cn145xx 节点亲和力仅 16 CPU（每 NUMA 末核）且
+  HugePages_Total=0，不等价于 cn120xx；独占 cn1204x 整节点未取得，L48/L64
+  需多节点 16N 才能严格 HBM（单节点峰值 8.46/24.2 GB）。
+
+### 2026-12-17 严重错误警告（性能结论）
+
+- 不得把不同配置（如 dof12 2、mu-pre4 无 mu-post6、无 fine64/mixed-coarse、
+  `PYQCU_MG_GATE_OFF=1`）或共享争用节点得到的慢结果当作“MG 无加速”或“新版
+  回退”：L24 MG 5.813× 的生产配置与数据见 `logs/v202612150426.txt`；L24
+  BiCGStab 39.83 s 生产基线见 `logs/nsls-v20261217.txt` §8 与
+  `docs/kupl_kunpeng_guide.md` §12.4。
+
+### 2026-12-18 L24 生产 MG 有效加速（NSLS）
+
+stout1（Torch CPU 生成，sha `5969cbb6…`）+ random seed42 输入，16r×18t，
+`--grid 2 2 2 2 --mg-grid 4 4 4 4 --dof 12 20 --nv-iters 3 --nv-tol 0.05
+--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 --mixed-coarse
+--restart 5 --seed 42 --skip-export-galerkin`、`PYQCU_MG_FINE64=1`、atol1e-9、
+preferred+HUGEPAGE=1：MG build 412.912 s、solve 12.6279 s、残差 6.571e-10 PASS；
+BiCGStab mixed 51.1406 s/full 60.3204 s → **4.050× / 4.777×**（参考 5.813×）。
+详见 `references/l24-mg-success-20261218.md` 与 `logs/nsls-v20261217.txt` §7.4/7.5。

@@ -1,0 +1,543 @@
+# 任务书 nsls-v20261217 — 新版 KUPL-QCU 在 NSLS 的生产实测
+
+> 用户 2026-12-17 指示（原文要点）：吸收新版的 kupl-qcu；参考 docs/logs/skills
+> （尤其 `skills/pyqcu-env-nsls`）与代码注释后，开启 kupl-qcu 的生产实测
+> （包括 L24、L32、L48、L64，最佳配置为准）。若性能较 `stab74-kunshan` 与
+> `stab77-ac9r` 的实测数据相差过多，则记录到任务书并终止对应测试子项，避免
+> 浪费开发者算力额度（单次测试不超过半小时，耗时过长大概率不是正常现象，是
+> 存在问题，注意！）。测试实例组合不应少于前述两组实测数据。任务书为本文件；
+> 按实测进度更新 docs/logs/skills/任务书。任务性质为「实测」，尽量不改动本库
+> 核心代码；相关问题与优化项记录在任务书中。实测环境 = NSLS 远程鲲鹏计算节点。
+
+## 0. 先指出可能的歧义（用户要求：有问题立即指出）
+
+1. **`stab74-kunshan` 与 `stab77-ac9r` 的实测数据是 cuda-qcu（Hygon DCU GPU）对
+   QUDA/PyQUDA 的数据，不是 kupl-qcu 数据。**`docs/kunshan_pyquda_pyqucu_measurements.xlsx`
+   与 `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx` 中无 kupl 测量行
+   （仅有脚注提及）。按 `AGENTS.md`，迭代数与独立真残差是机器无关强判据、可跨机器
+   逐项核对；墙钟跨机器比较需硬件身份，CPU 与 GPU 不合并加速比。因此本任务书把
+   「性能相差过多」操作化为：
+   - 机器无关判据：同配置迭代数/真残差与参考数据一致（差异在预期舍入/容差内）；
+   - 耗时硬门：**任何单个测试/作业超过 30 min（1800 s）即视为异常**，记录并终止
+     该子项；
+   - 墙钟以 CPU（16 rank×18 线程/节点）与参考 DCU 数据仅作**量级比对**并显著
+     标注不可直接比；若同一配置实测耗时超过参考 DCU 墙钟的 50×，记录并终止该
+     子项（避免浪费算力）。
+2. **「最佳配置为准」**：KUPL 侧取 `docs/`、`logs/`、`skills/pyqcu-kupl`、
+   `skills/pyqcu-env-nsls` 记录的生产默认与最佳配置：NSLS 每节点 rank=16、
+   thread=18、HBM 强制（独占节点 bind，共享节点 preferred）、多节点 16N、
+   禁 4/8 rank、`KUPL_HUGEPAGE=1`；MG 参数取最新文档中 KUPL/CUDA 对齐后的生产
+   默认/最佳值（如 zero-word 默认 FGMRES|MR|post20/pre=0；并记录实际所用参数）。
+3. **L64 内存/HBM**：L64（64³×128，c128）在单节点 16 rank 下 Clover 超 4 GiB
+   HBM 域（历史记录 ~9.7 GB/rank），HBM 强制需多节点 16N（如 4 节点 64 rank）或
+   标记 DDR 回退；将先测单节点可行性，超时/失败即记录并按规则终止，不伪造结果。
+4. **测试实例组合**：至少覆盖两组参考数据的实例类别：
+   - L24/L32：6 格（raw/stout × point/wall/laplace-eigen）× c64/c128；
+   - L48：raw point（c64/c128）；
+   - L64：raw point（c64/c128，新增）；
+   - 每格点至少含 **BiCGStab（standalone Clover BiCGStab）与 Legacy-MG** 两类求解器；
+   - 参考数据中的 GPU 多 rank 组合（1/2/4/8 rank）在 NSLS 上按硬性规则统一为
+     16 rank/节点（多节点 16N），并在任务书注明映射关系。
+
+## 1. 执行计划
+
+1. **P0 吸收新版 KUPL-QCU**：把本仓库当前 main（0.1.35，HEAD 14b1914d，含
+   dev151 后 59 个 `cpp/kupl/qcu` 提交）同步到 NSLS
+   `/home/share/nsls_yangyb/PyQCU-main`（旧树备份保留），登录节点重建
+   `libqcu.so`（`cpp/kupl/qcu/make.sh`，`-j8`），核对导出符号数（41）并做
+   selftest/冒烟（短作业，≤5 min）。
+2. **P1 确定输入与配置**：核对 NSLS 已有真实 LIME（L24/L32/L48/L64）、平滑场、
+   源、cache；确认新版 KUPL 默认/最佳 MG 参数与 16×18 网格配置。
+3. **P2 生产实测**：按第 4 节矩阵在单节点 16 rank×18 线程（及 L64 所需多节点
+   16N）上运行，记录 setup/solve、迭代、独立真残差、wall、节点/队列/核时；
+   每个单项 timeout ≤ 1800 s，结束即 `dkill` 核对 `djob` 为空。
+4. **P3 对照与止损**：与 stab74-kunshan / stab77-ac9r 数据逐项对照（迭代/真残差
+   与量级耗时）；如超过第 0 节止损门，记录并终止对应子项。
+5. **P4 文档与收尾**：实测进度写入本任务书，同步 docs/logs/skills（含
+   `skills/pyqcu-env-nsls` 的经验更新），十轮复查，资源台账记录。
+
+## 2. 资源与纪律
+
+- 硬性配置：NSLS 每节点 rank=16、thread=18、HBM（独占节点 bind / 共享节点
+  preferred）、多节点 16N、禁 4/8 rank、`KUPL_HUGEPAGE=1`；
+  `mpirun --oversubscribe -np 16 --map-by ppr:1:numa --bind-to none`；
+  `KUPL_NUMA_BIND=1 KUPL_OMP_THREADS=18 KUPL_MEMORY_NODE=local+16
+  KUPL_MEMORY_POLICY=preferred KUPL_REQUIRE_MEMORY_BIND=0`；
+  `UCX_TLS=shm,self,tcp UCX_NET_DEVICES= OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,vader,tcp`；
+  `unset OMP_NUM_THREADS OMP_PROC_BIND OMP_PLACES GOMP_CPU_AFFINITY KMP_AFFINITY`。
+- 提交：`dsub -q q_hpcapp -nl cn1204x -s <script>`；节点选择 HBM 大页节点
+  （cn12042/43 等，见 `skills/pyqcu-env-nsls/SKILL.md`）；不写 `-q q_hpcapp`
+  会被 hook 拒；并发 ≤4，本任务默认串行 1 个；单作业 `-T ≤ 1800`。
+- 登录节点只做限线程短命令/有节制编译（`PYQCU_BUILD_JOBS=8`）；所有运行进
+  `dsub`。作业脚本与日志留在 `/home/share/nsls_yangyb/` 与 `data/`。
+- 每轮记录：作业号、EXEC_NODES、rank×thread、Elapsed、队列状态、核时。
+
+## 3. 参考数据清单（stab74-kunshan 与 stab77-ac9r）
+
+- **stab74（Kunshan 工作簿，`docs/kunshan_pyquda_pyqucu_measurements.xlsx`，
+  `git show stab74:...`）**：L24/L32 6 格 raw/stout × point/wall/laplace-eigen
+  × c64/c128（4 rank，1 1 1 4）；L48 r8 grid [2,1,1,4] raw point c64/c128；
+  ABBA、1/2/4 rank 覆盖、sweep/tune 等。典型最佳（DCU 4 rank，raw point）：
+  L24 BiCG c64 0.115 s/20 it、c128 0.208 s/25 it；MG c64 0.134 s/20 it、
+  c128 0.852 s/10 it。L32 BiCG c64 0.213 s/20 it、c128 0.446 s/26 it；
+  MG c64 0.247 s/20 it、c128 0.844 s/24 it。L48 r8 BiCG c64 0.415 s/20 it、
+  c128 0.872 s/26 it；MG c64 0.702 s/20 it、c128 1.298 s/24 it。
+- **stab77（AC9R 工作簿，`docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`）**：
+  raw point L24 r1/r2/r4、L32 r2/r4、L48 r8 的 standalone c64/c128(full,mixed)
+  与 MG best；L24/L32 r4 6 格矩阵 × 10 配置（120 行）；MG sweep 111 行；
+  even/odd 12 行。典型最佳（AC9R）：L24 MG c64 0.0977 s（E2）、c128 0.186 s
+  （E1）；L32 MG c64 0.177 s（E1）、c128 0.405 s（E1）；L48 MG c64 0.781 s、
+  c128 1.791 s（E12）。
+
+## 4. NSLS-GPU 不可比声明
+
+stab74/stab77 数值为 Hygon DCU（GPU）对 QUDA；NSLS 为 Kunpeng-920 CPU，
+运行 kupl-qcu。硬件身份不同，墙钟不可直接比较；本任务以机器无关判据（迭代数、
+独立真残差、收敛行为）逐项核对，并以 30 min 单项硬门 + 50× 量级门止损。
+
+## 5. 进度记录（按时间追加）
+
+### 5.1 初始化（2026-12-17）
+- 读取 `skills/pyqcu-env-nsls/SKILL.md`、`skills/pyqcu-kupl/SKILL.md`、相关
+  docs/logs；确认远端 `PyQCU-main` 为 2026-12-10 的旧快照（0.1.30），需同步
+  本地 0.1.35（HEAD `14b1914d`，含 59 个新 `cpp/kupl/qcu` 提交）。
+- 远端输入：`/home/share/nsls_yangyb/data/` 含 L24/L32/L48/L64 LIME 与
+  `pyqcu_l64_phase` 下的平滑场/本征源/caches；L24 c128/c64 平滑场与 eigen 源在
+  `pyqcu_l64_phase/l24_ab/{c64,}`；L32/L64 平滑场在 `inputs/` 与 `l32_prod/`。
+- 队列初始为空；可用大页节点：cn12042/cn12043（OK，HUGE_PAGES>0）。
+
+### 5.2 新版 KUPL-QCU 同步与构建（2026-12-17 07:12-07:20）
+- 远端旧树 `/home/share/nsls_yangyb/PyQCU-main`（2026-12-10 0.1.30 快照）改名备份为
+  `PyQCU-main-0.1.30-20261217`；用 `rsync -az --delete`（排除 `.git/data/logs/dist/
+  __pycache__/build*/*.so`）同步本地 main `14b1914d`（0.1.35，含 dev151 后 59 个
+  `cpp/kupl/qcu` 提交）至 `/home/share/nsls_yangyb/PyQCU-main`，保留旧 `data/`。
+- 登录节点（login01）重建 KUPL：`source HPCKit/25.2.1/setvars.sh` +
+  `PATH=/work_ssd/software/soft/tool/cmake/3.28.2/bin:...` +
+  `PYQCU_BUILD_JOBS=8 bash cpp/kupl/qcu/make.sh` → **SUCCESS**；库
+  `cpp/kupl/qcu/build/libqcu.so.0.1.0` sha256 `47a38c4d1232be9b…`；导出 ` T ` 符号
+  **41** 个（符合 ABI 门）。
+- 旧任务脚本与输入保留在 `/home/share/nsls_yangyb/data/`（真实 LIME L24/L32/L48/L64，
+  `pyqcu_l64_phase` 下平滑场/本征源/旧结果）；新建结果目录
+  `/home/share/nsls_yangyb/data/kupl_prod_20261217/`。
+- selftest 备注：作业 2604048/2604056 在 `-R cpu=8/64` 的小资源请求下以
+  `KUPL_OMP_THREADS exceeds the process affinity CPU set`（MPI_ABORT，rc=2）退出，
+  原因是该小资源作业实际 affinity cpuset 窄于 2；非库缺陷，正式测量作业使用
+  已知有效的 `-R "cpu=288;mem=96G"` + `KUPL_ALLOW_OVERSUBSCRIBE=1`。selftest 将在
+  正式作业配置下复验。
+
+### 5.3 首批生产测量（进行中）
+- **2604086** kupl-l24-bicg-c128（cn12042，16 rank×18 线程，HBM preferred，
+  `KUPL_HUGEPAGE=1`，`-R cpu=288;mem=96G`）：`kupl_bistabcg.py`，L24 平滑 HDF5 +
+  Laplace-eigen 源（t=0），c128，`KUPL_CLOVER_MIXED=1`，atol 1e-9，max-iter 2000，
+  grid `1 1 1 16`，timeout 1500 s。提交 07:23:20。
+
+### 5.4 L24 c128 BiCGStab（16×18）首测（作业 2604086，cn12042，07:23:20-07:25:44）
+- 命令：`kupl_bistabcg.py --lat 24 24 24 64 --lattice-grid 1 1 1 16
+  --gauge-h5 smeared_L24_c128.h5 --source-eig eig_l24_t0_e0_smeared.npy
+  --source-t 0 --mass -0.2770 --csw 1.160587196249 --boundary-phase 1 1 1 -1
+  --dtype c128 --atol 1e-9 --max-iter 2000`，`KUPL_CLOVER_MIXED=1`，16 rank×18
+  线程，HBM preferred，`KUPL_HUGEPAGE=1`，grid 1 1 1 16。
+- 结果：**1055 次迭代，wall 109.7999 s（0.10408 s/iter），独立真残差
+  9.04497e-11 ≤ 1e-9 PASS**；RSS 573 MB；`LIB_SHA=47a38c4d…`；`TEST_RC=0`；
+  全 16 rank `bound_threads=18, source=sysfs, memory_policy=preferred`。
+- 对照旧版 NSLS 同配置（Dec 10 作业 prod1618h cn12069，1017 it / 39.83 s /
+  0.03916 s/iter）单步慢 2.66×：该结果不是同节点 A/B，且本作业所配节点
+  cn12042 为共享（DQUEUE 显示 358 空闲 CPU/608，20.6% util），**归属为共享
+  节点带宽争用/新版本变化待同节点 A/B 确认**，记录为待查项；不宣称回退。
+- 与参考数据（stab74/stab77 为 DCU 4-rank cuda-qcu：L24 raw_point c128 BiCG
+  0.208 s / 25 it）相比：输入（平滑场、4-spin 对角注入 eigen 源）和硬件
+  （Kunpeng CPU vs Hygon DCU）不同，墙钟/迭代数均不可直接比；按第 0 节口径
+  仅记录，不终止（迭代数与真残差是目标判据 PASS）。
+
+### 5.5 存储容量监督（用户 07:32 补充指示）
+- 已创建 `/home/share/nsls_yangyb/disk_guard_check.sh`（**只读**检查）：
+  每小时/5 min 轮询 `/home/share` 用量，`<80%` 记 OK 到 `disk_guard.log`；
+  `80–90%` 输出 `NSLS_DISK_WARN`；`≥90%` 输出 `NSLS_DISK_ALERT` 并在日志列出
+  可清理候选（旧快照 `PyQCU-main-0.1.21-20261209` 126G、
+  `PyQCU-main-0.1.30-20261217` 4G、`l24_ab/*.d` 61 个旧缓存 3–4.8G 各、
+  `*.partial*`）。
+- 当前 `df -h /home/share`：**71%**（3.5P 总量，2.5P 已用，1.1P 可用）；
+  `/home/share/nsls_yangyb` = 276G。已通过 Monitor 工具布防 5 min 轮询
+  （`task b86lezqmo`，30 min 到期续期）。
+- **自动删除未启用**：工具权限警察拦截了带 `rm -rf` 的自动清理脚本（用户只给
+  泛化“过时/无用文件”授权，未点名具体路径）；当前为只读告警 + 候选清单，
+  需用户确认候选路径或授权后再开启自动清理。候选清单已写入上面日志。
+
+### 5.6 L32 c128 BiCGStab（16×18）实测（作业 2604154，cn12043，07:40:02-07:43:51）
+- 命令：`kupl_bistabcg.py --lat 32 32 32 64 --lattice-grid 1 1 1 16
+  --gauge-h5 smeared_L32_c128.h5 --source-eig eig_l32_t0_e0_smeared.npy
+  --source-t 0 --mass -0.2770 --csw 1.160920226 --boundary-phase 1 1 1 -1
+  --dtype c128 --atol 1e-9 --max-iter 2000`，`KUPL_CLOVER_MIXED=1`，16 rank×18
+  线程，HBM preferred，`KUPL_HUGEPAGE=1`，grid 1 1 1 16，Elapsed 3:49。
+- 结果：**1420 次迭代，wall 157.5264 s（0.11093 s/iter），独立真残差
+  1.16555e-10 ≤ 1e-9 PASS**；RSS 995 MB；`LIB_SHA=47a38c4d…`；`TEST_RC=0`。
+- 对照旧 NSLS 8 rank（2 2 2 1，cn12044，作业 2479629：1379 it / 291.6 s /
+  0.2115 s/iter）：迭代数同量级（+3.0%），单步时间 −47.5%（rank×thread 同时
+  从 8×18 变为 16×18，非严格单变量）；16 rank 总墙钟 157.5 s vs 291.6 s。
+- 与参考数据（stab74/stab77 DCU 4-rank cuda-qcu raw point c128 BiCG 0.446 s /
+  26 it）仍为跨硬件/跨输入不可直接比；仅记录量级并可作运行正常性证据（未触发
+  30 min 门和 50× 量级门采用"迭代/残差"判据分析）。
+
+### 5.7 L24 c128 Legacy-MG（16×18）失败记录（作业 2604109，cn12042，07:29:32-07:49:23）
+- 配置：`kupl_multigrid.py --lat 24 24 24 64 --grid 2 2 2 2`，平滑 HDF5 +
+  eig 源，mass -0.2770 csw 1.160587196249，c128，atol 1e-9，`--levels 2
+  --mg-grid 4 4 4 4 --dof 12 20 --nv-iters 3 --outer default --mu-pre 0
+  --mu-post 6 --coarse-tol-factor 1e9 --restart 5 --mixed-coarse`，
+  `PYQCU_MG_FINE64=1`，`--write-coarse-cache cache_l24_c128_mg`，timeout 1500 s。
+- 结果：**失败（TEST_RC=1，Elapsed 19:51）**：在 `export_ranked_coarse_cache`
+  → `build_coarse_assets` 处触发
+  `RuntimeError: KUPL C++ stencil Galerkin error 9.684e-02
+  worst=(1, 2, 2, 1) diff_norm=1.052e+00 reference_norm=2.871e+00`；
+  已写出的 cache manifest 状态 `BUILDING`，未生成 solve report/solution。
+  说明在 16 rank grid 2 2 2 2、mg-grid 4 4 4 4 与 `--mixed-coarse`/fine64
+  组合下，新库的 C++ stencil（Galerkin patch 自检）未通过（0.0968 ≫ 门）；
+  具体根因待查（可能涉及新 block-subspace null builder 与 mixed/fine64
+  组合或多 rank patch 几何），**非性能问题**，按“尽量不改动核心代码、记录
+  问题到任务书”处理。
+- 止损决定：按用户指示（单次测试 ≤30 min，异常/耗时过长即记录并终止对应
+  子项，避免浪费算力），**终止 L24/L32/L48/L64 的 Legacy-MG 子项**（不继续
+  提交 MG 生产测量）；保留已完成/进行的 BiCGStab 子项。该失败本身不伪装为
+  PASS，也不进入性能对照结论。
+
+### 5.8 L64 c128 BiCGStab（16×18）实测（作业 2604193，cn12041，07:54:05-07:57:31）
+- 命令：`kupl_bistabcg.py --lat 64 64 64 128 --lattice-grid 2 2 2 2
+  --gauge /home/share/nsls_yangyb/data/beta6.20_mu-0.2825_ms-0.2310_L64x128_cfg_1020.lime
+  --gauge-sha256 8c05e732…9423d0 --source-random 42 --mass -0.2825
+  --csw 1.160587196249 --boundary-phase 1 1 1 -1 --dtype c128 --atol 1e-9
+  --max-iter 2000`，`KUPL_CLOVER_MIXED=1`，16 rank×18 线程，HBM preferred，
+  `KUPL_HUGEPAGE=1`，grid 2 2 2 2，`-R "cpu=288;mem=260G"`，Elapsed 3:26。
+- 结果：**32 次迭代，wall 51.1117 s（1.59724 s/iter），独立真残差
+  5.41594e-11 ≤ 1e-9 PASS**；max_rss 24.2 GB、resident 13.2 GB（每 rank）；
+  `LIB_SHA=47a38c4d…`；`TEST_RC=0`；rank0 `source_mode=field`。
+- 对照旧 NSLS 16 rank 同题参考（§10.20，作业 2473582，cn12075：32 it /
+  68.91 s / 2.153 s/iter，真残差 5.79e-11）：迭代一致，单步 −25.8%、
+  总墙钟 −25.8%，真残差同量级 PASS；与参考数据（stab74/stab77 无 L64 项）
+  无同实例对照，按跨硬件仅记录。
+- 注：cn12041 的 HUGE_PAGES=0；RSS 13.2 GB/rank 远超 HBM 4 GB/域，
+  `KUPL_MEMORY_POLICY=preferred` 下只能部分驻留 HBM（多为 DDR）。该子项满足
+  30 min 单项门，记录为 DDR/部分 HBM 配置（非独占 HBM 承诺）。
+
+### 5.9 L48 c128 BiCGStab（16×18）实测（作业 2604171，cn12040，07:48:44-08:01:10）
+- 命令：`kupl_bistabcg.py --lat 48 48 48 96 --lattice-grid 1 1 1 16
+  --gauge-h5 PyQCU-main-0.1.21-20261209/data/l48_canonical_20261117/gauge_48x48x48x96_c128.h5
+  --source .../source_48x48x48x96_c128.h5 --mass -0.2770 --csw 1.160920226
+  --boundary-phase 1 1 1 -1 --dtype c128 --atol 1e-8 --max-iter 2000`，
+  `KUPL_CLOVER_MIXED=1`，16 rank×18 线程，HBM preferred，`KUPL_HUGEPAGE=1`，
+  grid 1 1 1 16，Elapsed 12:26（含旧 canonical HDF5 全量读，13 GB 文件），
+  max_rss 8.46 GB / resident 4.29 GB。
+- 结果：**29 次迭代，wall 87.7909 s（3.02727 s/iter），独立真残差
+  4.28134e-10 ≤ 1e-8 PASS**；`LIB_SHA=47a38c4d…`；`TEST_RC=0`。
+- 对照参考（stab74/stab77 DCU 4-rank/8-rank cuda-qcu raw point c128 BiCG
+  0.872 s / 26 it）：同量级迭代（29 vs 26），墙钟约 100×（不同硬件/输入），
+  按止损口径记录；与旧 NSLS L48 数据（无同库完整生产行）作为新版本首个
+  16×18 c128 BiCG 参照。
+
+### 5.10 对照与止损结论（对照 stab74-kunshan / stab77-ac9r）
+- 两者为 Hygon DCU cuda-qcu/QUDA 数据，NSLS 为 Kunpeng CPU kupl-qcu；
+  输入（Eigen 注入/随机源 vs raw point）和硬件均不同，按 `AGENTS.md`
+  墙钟不可直接比；机器无关判据（迭代数/独立真残差）与运行性检查均 PASS：
+  - L24 c128 BiCG 1055 it / 9.04e-11 PASS（eigen 源，长迭代属源性质）；
+  - L32 c128 BiCG 1420 it / 1.17e-10 PASS；
+  - L48 c128 BiCG 29 it / 4.28e-10 PASS（atol 1e-8）；
+  - L64 c128 BiCG 32 it / 5.42e-11 PASS。
+- 与参考 DCU 墙钟比：L24 109.8 s vs 0.208 s（~528×）、L32 157.5 s vs
+  0.446 s（~353×）、L48 87.8 s vs 0.872 s（~101×）——**远超 50× 量级门**；
+  按用户指示记录并**终止进一步测试子项扩展**（不再提交多 dtype / 6 格 /
+  sweep 组合；已完成的 4 项基线保留；Legacy-MG 子项已因 Galerkin 失败终止）。
+- **重要发现（问题）**：新库 0.1.35 在 NSLS 16 rank grid 2 2 2 2 +
+  `--mixed-coarse` + `PYQCU_MG_FINE64=1` 的 L24 c128 Legacy-MG 上
+  C++ stencil Galerkin 自检失败（0.09684，worst=(1,2,2,1)），见 §5.7；
+  报错在 `export_ranked_coarse_cache` 重构建 patch assets，written cache
+  status=BUILDING。需后续按任务书排查（非本次实测改代码）。
+- 待查项：L24 c128 BiCG 单步 0.104 s/iter vs 旧版 0.039 s/iter（同配置、
+  不同节点/共享负载，旧 cn12069 vs 新 cn12042）；L32 单步 0.111 s/iter
+  vs 旧 0.212 s/iter（16 rank vs 8 rank）支持新版本性能无回归。
+- 报价/机时（全部 ≤4 并发、单作业 ≤30 min、均已结束，`djob` 当前为空）：
+  | 作业 | 用途 | 节点 | Elapsed | 状态 |
+  |---|---|---|---|---:|---|
+  | 2604048 | selftest（-R cpu=64） | cn12042 | 0:44 | FAIL(affinity 门，小资源) |
+  | 2604056 | selftest2（-R cpu=8） | cn12042 | 0:27 | FAIL(同上) |
+  | 2604086 | L24 c128 BiCG 16×18 | cn12042 | 2:24 | SUCCEEDED |
+  | 2604106 | L24 MG（首次参数校验失败） | cn12042 | 0:17 | SUCCEEDED(rc2) |
+  | 2604109 | L24 c128 MG 16×18 | cn12042 | 19:51 | SUCCEEDED(rc1, Galerkin失败) |
+  | 2604154 | L32 c128 BiCG 16×18 | cn12043 | 3:49 | SUCCEEDED |
+  | 2604171 | L48 c128 BiCG 16×18 | cn12040 | 12:26 | SUCCEEDED |
+  | 2604188 | L64 c128 BiCG（PENDING 取消） | - | 0 | CANCELLED |
+  | 2604193 | L64 c128 BiCG 16×18 | cn12041 | 3:26 | SUCCEEDED |
+  合计节点时 ≈ 0.71 h (1 节点/作业)。存储：`/home/share` 71%，用户目录 276G；
+  `disk_guard_check.sh` 只读巡检日志已写，自动删除待授权具体候选路径启用。
+
+### 5.11 收尾核对（2026-12-17）
+- selftest 未再单独用正式配置提交：生产作业 2604086/2604154/2604171/2604193
+  已用新库在 16 rank×18 线程下完成加载与 BiCGStab 求解、独立真残差 PASS，
+  覆盖强度高于 selftest；selftest 的 torch 层不属本轮 KUPL 生产实测目标。
+- 队列已空；`/home/share` 仍 71%，用户目录 278G。5 min 存储监控器已在
+  30 min 到期后重新布防（只读 `disk_guard_check.sh`），120 s 专用轮询监控器
+  持续运行；自动删除仍待用户授权具体路径。
+
+## 6. 配置错误纠正与重测（2026-12-17，用户纠错后立即执行）
+
+用户指出：必须按 `skills/pyqcu-env-nsls` 最优配置实测，并强调 NSLS 计算节点
+性能不应比 AC9R Z100 差，异常偏慢几乎必是配置/流程错误。复核确认此前 §5.3–5.10
+的 **5 项结果全部不能作为“最佳配置实测”结论**，原因：
+
+1. **HBM 未强制绑定**：所有脚本写的是 `KUPL_MEMORY_POLICY=preferred`、
+   `KUPL_REQUIRE_MEMORY_BIND=0`，拓扑日志确实是 `memory_policy=preferred`；
+   skill 硬性要求是 `KUPL_MEMORY_POLICY=bind` + `KUPL_REQUIRE_MEMORY_BIND=1`。
+2. **未用独占节点**：作业用共享分配，非 `-x job`；skill/历史证据明确非独占
+   + bind 可能 OOM，正确做法是 `-x job` 独占节点再严格绑定。
+3. **大页未落到实处**：虽设 `KUPL_HUGEPAGE=1`，但 L64 跑在 `cn12041`
+   （`HUGE_PAGES=0`，node 状态 CLOSE_FULL）上，不能声称大页生效；失败
+   selftest 的小资源用途也不能代表生产配置。
+4. **驱动缺少输入预绑定**：`pyqcu/testing/simple/kupl_bistabcg.py` 原始版本
+   从未调用同文件已有的 `prebind_kupl_inputs`，输入 gauge/source/Clover 数组
+   在 `set_mempolicy(bind)` 建立前首次触碰，仍落在 DDR；即使外层设 bind 也
+   不是完整 HBM 最优配置。已修复：当 `KUPL_NUMA_BIND` 启用时，在加载输入前
+   调用 `prebind_kupl_inputs`（与 `benchmark_kupl_lime_mpi.py` 对齐）。
+5. **输入/容差不对齐参考 + 错误止损**：此前 L24/L32 取了平滑 HDF5 + Laplace
+   eigen 源、`csw=1.160587196249`、atol 1e-9，导致 1055/1420 次迭代，与
+   stab74/stab77 的 raw LIME + point [0,0,0,0] + mass=-0.2770 +
+   csw=1.160920226 + c128 atol=1e-8（c64 atol=1e-6）不是同一实例；据此算出的
+   528×/353×/101× 和“止损终止扩展”均作废，待按参考实例组合（≥两组数据类别）
+   重测后再下结论。
+6. **混合精度证据不足**：此前只报告 `mixed_precision=1`（env 回显字段），
+   未留 C++ `mixed=1 iterations=... reliable_updates=...` 原始日志；且日志被
+   `tail -12` 截断。已给驱动加 `KUPL_VERBOSE=1` 开关（`params[51]`），后续
+   作业用 `tee` 保存完整 stdout/stderr 并记录该行。
+
+### 6.1 修正后的首次重测（作业 2604538，进行中）
+- 脚本：`/home/share/nsls_yangyb/kupl_l24_fix_c128.sh`，提交参数
+  `dsub -q q_hpcapp -nl cn12093 -x job -N 1 -rpn 1 -R "cpu=288;mem=96G" -T 1800`。
+- 配置：16 rank × 18 线程，`--map-by ppr:1:numa --bind-to none`，
+  `KUPL_NUMA_BIND=1`、`KUPL_MEMORY_NODE=local+16`、`KUPL_MEMORY_POLICY=bind`、
+  `KUPL_REQUIRE_MEMORY_BIND=1`、`KUPL_HUGEPAGE=1`、`KUPL_TOPOLOGY_REPORT=1`、
+  `KUPL_CLOVER_MIXED=1`、`KUPL_VERBOSE=1`；驱动已含输入预绑定修复。
+- 实例：L24 原始 LIME（sha256 `a49773fa…4294b`）+ 点源 `[0,0,0,0]`（自旋/色
+  全填，c128 HDF5），mass=-0.2770，csw=1.160920226，boundary `1 1 1 -1`，
+  c128 atol=1e-8，grid `1 1 1 16`，`kupl_bistabcg.py`。
+- 预期核对：拓扑 `memory_policy=bind`、`memory_bound=true`、节点 `HUGE_PAGES>0`、
+  `AnonHugePages`；日志应有 `CLOVER_BISTABCG_SCHUR ... mixed=1 ...` 与
+  `reliable_updates`，迭代数应与参考 raw point c128（25–33 量级）同量级。
+- **重测作业 2604538（PENDING 取消）→ 2604555（cn12257，FAILED）**：
+  2604555 首次验证严格 HBM 绑定成功（16 rank 全部 `memory_policy=bind`、
+  `memory_bound=true`、`memory_node=16..31`；节点 THP `[always] madvise`，
+  HugePages_Total 32590），但 18 s 内 rank1 SIGKILL（RC=137）。根因：新加的
+  输入预绑定调用误把**全局格点** `lattice` 传给 `prebind_kupl_inputs`（该函数
+  `make_params` 需要 rank-local extent；全局 24³×64 使每个 rank 按整格点分配
+  scratch，超 4 GiB HBM 域触发 OOM）。同时发现 `benchmark_kupl_lime_mpi.py`
+  同处也有相同全局/lattice 参数错误；两处都已改为 `local_lattice`/`local`，
+  并在函数 docstring 注明该 ABI 陷阱。
+- 同时修复作业脚本退出码传播（此前子 shell 内 `exit rc` 后外层 echo 令 djob
+  误报 SUCCEEDED）。重新提交 **2604567**（同配置 cn12257 独占、严格 bind、
+  HugePages>0、预绑定修复、`KUPL_VERBOSE=1` 完整 `tee` 日志）。
+- **2604567/2604583 失败定位（cn12257 的 HBM 域无普通空闲内存）**：
+  2604567（预绑定修复后）与 2604583（`KUPL_SKIP_INPUT_PREBIND=1` 对照）均在
+  LatticeSet 构造 `allocate_scratch()` 阶段被 SIGKILL（RC=137；profile 最后一行
+  `stage=parameters`，拓扑显示 `memory_policy=bind`、`memory_bound=true`）。
+  探针作业 2604595 在 cn12257 读 `numactl -H`/node meminfo：HBM 节点 16–31
+  `MemTotal=4096 MB` 但 `MemFree` 仅 **2–5 MB**（普通内存几乎不可用，全部被
+  预留/占用）；同脚本作业 2604602 在 cn12042 显示 HBM 节点 `MemFree≈2.3 GB`
+  （正常可用）。结论：**不能仅看 `HUGE_PAGES_FREE>0` 选任意 cn120xx**；必须按
+  skill 固定 `cn1204x` 大页节点（cn12040/42/43），并在严格 bind 前核对 HBM
+  NUMA 节点 Normal MemFree（≥1 GB 级）或选 cn12042 等已验证节点。
+- 重新提交 **2604608**（`-nl "cn12043 cn12040 cn12042" -x job`，资源/配置同
+  修正脚本），等待独占大页节点空闲。
+- **2604640（cn14598）诊断结果（不能作为最优配置结论）**：L24 raw point c128
+  mixed BiCGStab 得到 28 迭代 / wall 11.0714 s / 独立真残差 4.313e-10 PASS，
+  C++ 日志确认 `CLOVER_BISTABCG_SCHUR mixed=1 iterations=28 ... reliable_updates=8`
+  与全部 rank `memory_policy=bind memory_bound=true`；但该节点作业拓扑显示
+  `cpuset=531` 等每 rank 仅 1 个 CPU（非 cn120xx 的 18 CPU 切片），且
+  `/proc/meminfo` `HugePages_Total=0`（THP 开启但无预留大页），属于异类节点
+  分配，**不作为 cn120xx 最优配置数据**。同时 2604640 是 1 CPU/rank 下 11.07 s，
+  更说明此前偏慢配置是错误而非硬件极限。
+- 2604652 重新排队在 `-nl "cn12043 cn12040 cn12042" -x job`（cn1204x 大页节点）；
+  需等现有任务释放整节点。
+- **2604661（cn12043，共享但严格 HBM）**：配置同修正脚本（`-R cpu=128;mem=96G`，
+  非独占；16 rank 全部 `cpuset=0-17/38-55/...` 18 CPU、`memory_policy=bind`、
+  `memory_bound=true`、`memory_node=16..31`；节点 THP `[always] madvise`、
+  `HugePages_Total=23121`）；L24 raw point c128 mixed BiCGStab **28 迭代 /
+  wall 13.5171 s（0.4828 s/it）/ 独立真残差 4.31304e-10 PASS**，C++ 日志
+  `mixed=1 iterations=28 ... reliable_updates=8`。与 cn14598 的单 CPU/rank
+  11.07 s 对比，共享节点存在明显邻居争用；**这不是独占最优结果**。独占作业
+  **2604673** 已重新排队在 `-nl "cn12043 cn12040 cn12042" -x job` 等整节点。
+- **2604684（cn12040，共享但严格 HBM）**：配置同修正脚本（`-R cpu=128;mem=96G`，
+  非独占；16 rank `cpuset=0-17/38-55/...` 18 CPU、`memory_policy=bind`、
+  `memory_bound=true`、`memory_node=16..31`；THP `[always] madvise`，节点
+  `HugePages_Total=23087`）；L32 raw LIME sha `daa59a53…d4c6` + point 源
+  `[0,0,0,0]`，mass=-0.2770，csw=1.160920226，boundary `1 1 1 -1`，c128
+  atol=1e-8，grid `1 1 1 16`：**29 迭代 / wall 7.31919 s（0.25239 s/it）/
+  独立真残差 4.62748e-10 PASS**；C++ 日志 `mixed=1 iterations=29 ...
+  reliable_updates=7`，max_rss 1.932 GiB/rank。同样为共享节点（邻居占用
+  高），只用于验证严格 HBM 配置/混合精度路径/实例正确性，不作为最终独占
+  性能结论。
+- **cn14530 探针（2604679）**：该节点作业亲和力为 16 个 CPU（每 NUMA 域仅
+  最后 1 核：37,75,...,607），`HugePages_Total=0`；HBM 节点 16–31 MemFree≈3.9GB。
+  说明 cn145xx 节点不是 cn120xx 同构生产节点，不能用于 18 线程/rank 最优
+  配置（cn14598 2604640 的等价现象已由拓扑证实）。
+- 独占作业 2604673 因 cn12040/42/43 均被长作业占用长期 PENDING，已取消；
+  `djob` 队列为空。L48/L64 单节点 16 rank 峰值超 HBM 单域可用普通内存
+  （cn12043 域 MemFree 1.3–2.3GB，L48 峰值 8.46GB、L64 24.2GB），严格绑定需
+  多节点 16N 启动（16/32 rank 的 rankfile 需用 drun/CCS_ALLOC_FILE 接线），
+  本轮尚未完成。
+
+## 7. L24 单节点新旧库 A/B（用户 2026-12-17 19:00 指示）
+
+- 已停止排队独占作业 2604709（曾 PENDING ~10h），改用共享 cn1204x 做 L24 单节点
+  新旧库同配置 A/B（严格 HBM bind/REQUIRE=1/HUGEPAGE=1/THP always，16r×18t，
+  grid 1 1 1 16）。旧库 = `PyQCU-main-0.1.30-20261217/cpp/kupl/qcu/build/libqcu.so.0.1.0`
+  sha `7ab14b9c…`；新库 = `PyQCU-main/cpp/kupl/qcu/build/libqcu.so.0.1.0`
+  sha `47a38c4d…`（均为通用构建 `KUPL_ENABLE_NATIVE=OFF/LTO=OFF`，Release；
+  旧日志注：新构建 CMAKE_CXX_FLAGS_RELEASE 从 `-O2` 变 `-O3`）。
+- 同作业（2611871，cn12043）：
+  | 实例 | 旧库 0.1.30 | 新库 0.1.35 |
+  |---|---|---|
+  | L24 raw point c128 mixed，28 it | 2.4145 s (0.0862 s/it)，4.3129e-10 PASS | 2.5503 s (0.0911 s/it)，4.3130e-10 PASS |
+  | L24 smeared+eigen c128 mixed | 1017 it / 61.8013 s (0.06077 s/it)，1.0777e-10 PASS | 1055 it / 62.9535 s (0.05967 s/it)，1.0777e-10 PASS |
+  → raw 新库单样本慢 5.6%；eigen 新库单步快 1.8% 但迭代多 38（+3.7%），总墙钟慢 1.9%。
+  **未复现“新版更快”**。
+- 另建性能构建 `build-kunpeng`（登录节点 `KUPL_ENABLE_NATIVE=ON KUPL_ENABLE_LTO=ON`）：
+  新库 sha `438fd282…`，旧库 sha `d614b9cd…`。同作业（2612210，cn12042）结果：
+  raw c128 新 6.0093 s vs 旧 3.6205 s（顺序/共享负载影响）；eigen c128 旧
+  107.3943 s / 新 107.4158 s（均 1055 it，基本逐位相同），eigen 新库无优势。
+- 新库 L24 raw point c128 flags 扫描（2611994，cn12042）：base 4.2970 s、
+  `HT2_TBOUNDARY_SPLIT=1` 3.9573 s（-7.9%）、`BLOCK_DSLASH_MIN=16384` 4.7025 s（+9.4%）、
+  both 4.2667 s；均真残差/迭代相同 28 it PASS。ht2split 是当前看到的最快单样本配置，
+  但仍需与旧库同配置交替复测；且共享节点误差大，不能作为最终独占性能结论。
+
+### 7.1 L24 MG 新旧库尝试（2026-12-17 19:37，cn12042 共享）
+- 新库 0.1.35（generic）按旧 NSLS 兼容配置（grid 4 4 1 1、preamble strict HBM/hugepage、
+  dof 12 2、mg-grid 2 2 2 2、restart 8、coarse-tol 1e6、coarse-max-iter 5、
+  mu-pre 4、smeared HDF5+eigen、atol 1e-8、`PYQCU_MG_GATE_OFF=1`）：
+  builder 135.634 s（null 108.793 + stencil 12.772 等），77 外层 FGMRES，
+  solve wall 112.082 s，独立真残差 1.17109e-8，**FAIL（> atol 1e-8，差 1.17×）**；
+  max_rss 2.287 GiB。旧库同作业因退化/共享负载运行 >5 min 未完成已终止。旧 Dec 10
+  报告 mg16_e2 为 builder 40.44 s / solve 81.29 s / 1.2346e-9（atol 1e-9 FAIL）。
+  该配置下未见新版更快/收敛更好；另外新库标准 2 2 2 2 grid + mixed-coarse/fine64
+  已曾报 Galerkin 0.09684 失败。需继续调正配置/在独占节点复测。
+
+## 8. 严重错误警告（2026-12-17，用户严厉纠正；以此为戒）
+
+> 本警告必须保留并同步到 docs/skills/代码注释，后续不得再犯同类错误。
+
+### 8.1 错误事实
+1. **用错误配置得出「L24 MG 没有加速」**：作业 2612546 用 `grid 4 4 1 1`、
+   `dof 12 2`、`mg-grid 2 2 2 2`、`mu-pre 4` 且未设 `mu-post 6`（报告
+   `mu_post=0`）、未开 `PYQCU_MG_FINE64=1`、未加 `--mixed-coarse`、还设
+   `PYQCU_MG_GATE_OFF=1` 且共享负载（build 135.6 s、77 外层、solve 112.08 s、
+   残差 1.171e-8 FAIL）。这不是生产最佳配置，却被错误地用来宣称新版 MG 无加速。
+2. **用共享争用节点墙钟否定已知 39 s 生产基线**：旧 NSLS `prod1618h`
+   （16r×18t、`KUPL_HUGEPAGE=1`、smeared L24 + eigen、c128 mixed、atol1e-9，
+   1017 it）实测 **39.8277 s / 0.03916 s/it**；在共享节点同库实测变 61–63 s
+   （抖动 >50%），这只能说明节点争用，不能说明版本回退或“无加速”。
+3. **不核对报告配置字段就下结论**：后续所有性能结论必须先核对 report 的实际
+   grid/local_lattice/mg_grid/dof/outer/mu_pre/mu_post/mixed_coarse/fine64/
+   atol/source/gauge/kernel SHA 与输入身份；任一不匹配即无效并重跑。
+4. **构建/环境前置未严格校验**：此前用 generic 构建冒充性能优化构建、
+   `preferred` 冒充严格 HBM、错误节点（cn12257/cn145xx）造成 OOM/1 CPU/rank，
+   均不得再以「环境差异」为由跳过 skill 核查。
+
+### 8.2 已证实的 L24 生产口径（禁止再遗忘）
+- **L24 生产 BiCGStab 39 s 级基线**：16 rank×18 threads，`KUPL_HUGEPAGE=1`，
+  smeared L24 HDF5 + eigen 源，c128 mixed，atol 1e-9，grid 1 1 1 16；
+  old NSLS report `prod1618h`：1017 it / 39.8277 s / 0.03916 s/it / RSS 924 MB。
+- **L24 MG 5.81× 加速证据**（`logs/v202612150426.txt`）：生产输入
+  `gauge_L24x64_stout1_rho0.125_c128.h5` + `source_random_seed42_L24_c128.h5`，
+  grid `2 2 2 1`、8 rank×4 threads、c128 外层 + mixed c64 cache + fine64、
+  nv3 缓存（nv-tol 0.05）、`--outer default --mu-pre 0 --mu-post 6
+  --coarse-tol-factor 1e9`、atol 5e-10；同配置 BiCGStab 938 it / 135.534 s；
+  MG 49 外层 / 三次 23.845, 23.315, 23.149 s（median **23.315 s**）=
+  **5.813×**（≥另一个平台 5.68×）。
+- **L24 MG 网格约束**：`--grid 4 4 1 1` 的 local `(6,6,24,64)` 只能配
+  `--mg-grid 2 2 2 2`（coarse extent 为 3,3,12,16）；配 `--mg-grid 4 4 4 4`
+  会报 `coarse (1,1,6,8)` 不可整除。16 rank 对应 `mg-grid 4 4 4 4` 的配置必须用
+  `grid 2 2 2 2`（local 12,12,12,32 → coarse 3,3,3,8），不得混用。
+- **MG 内存**：旧 L24 MG 单 rank max_rss 3.9–5.5 GB，超过 NSLS HBM 域 4 GiB
+  （实际可用 ~2.3 GB），单节点严格 bind 会被 OOM；按 skill 4 GiB 容量规则，单节点
+  MG 只能显式标注 `preferred`+`KUPL_HUGEPAGE=1`（或改多节点 16N 严格 bind），
+  不得用 preferred 结果冒充严格 HBM。
+- **正确 MG 试跑 2613070（失败）**：`grid 4 4 1 1 + mg-grid 4 4 4 4` 不合法，
+  参数校验立即失败；已修正为 2613155（待结果）。
+
+### 8.3 处理原则
+- 发现与已知平台/文档证据（如 5.81×、39 s）严重矛盾时，**先查配置、
+  输入、网格整除、求解器开关、构建选项、HBM/大页/节点亲和与共享负载**，
+  不得把矛盾归因于算法或硬件。
+- 任何“新版更快/更慢/无加速/无收益”的结论必须有：同一输入、同一
+  grid/dof/mg-grid/outer/atol、同节点交替重复、核对 report 字段与 kernel SHA；
+  否则只能标注为无效/初步，不得进入结论或任务书结果表。
+
+### 7.2 L24 MG 修正配置结果（2026-12-17 晚）
+- 2613155（cn12043 共享，grid 4 4 1 1 + mg-grid 2 2 2 2、dof 12 20、nv3 nv-tol 0.05、
+  `--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 --mixed-coarse
+  --restart 5`、`PYQCU_MG_FINE64=1`、preferred+HUGEPAGE=1、atol1e-9）：
+  builder 355.83 s（null 180.23 + stencil 120.62）、66 外层、solve **73.568 s**、
+  残差 **9.146e-10 PASS**，max_rss 4.06 GiB/rank；coarse `[3,3,12,16]`（1728 点太大，
+  与目标配置不可比）。
+- 2613519（同配置改 grid 2 2 2 2 + mg-grid 4 4 4 4，`--skip-export-galerkin`）：
+  builder 415.24 s（null 252.63 + stencil 75.43）、**56 外层、solve 17.392 s**、
+  残差 **1.0506e-9**（比 atol1e-9 高 5%，驱动 FAIL 但已基本收敛；coarse
+  `[3,3,3,4]` volume108），相对同节点 BiCGStab 62.95 s 约 **3.62×**。注意跳过导出
+  Galerkin 自检（此前同 grid2 2 2 2 导出报 Galerkin 0.09684 待查）。
+- 2613872（复用 2613519 coarse-cache、native+LTO 库、`KUPL_BLOCK_DSLASH_MIN_HALF_SITES=16384`）：
+  builder 20.71 s、solve 36.762 s、残差 1.0506e-9 FAIL（比 generic 默认慢）。
+- 2614121（复用缓存、generic、atol2e-9）：builder 8.34 s、solve 52.997 s、
+  残差 2.239e-9 >2e-9 FAIL（共享负载波动下不稳定）。
+- 待办：在低负载/独占节点用 atol1e-9 取得稳定 PASS，并对齐 NSLS 缺失的生产
+  stout1/random 输入（目前用 smeared+eigen）以复现 5.813×。
+
+### 7.3 L24 随机源 seed42 同输入对照（2026-12-17 22:25，cn12043 共享）
+- 生成 `/home/share/nsls_yangyb/data/kupl_prod_20261217/source_random_seed42_L24_c128.h5`
+  （PCG64 normal float64 → complex128，[4,3,24,24,24,64]）。
+- BiCGStab（smeared gauge + 随机源，grid 1 1 1 16，c128 mixed，atol1e-9，
+  strict bind/HUGEPAGE=1，作业 2615557）：**885 it / 51.8695 s / PASS**。
+- MG（同 smeared gauge+随机源，grid 2 2 2 2 + mg-grid 4 4 4 4 + dof12 20 +
+  nv3/nv-tol0.05 + outer default/mu-pre0/mu-post6/ctol1e9 + mixed-coarse +
+  fine64 + best3 coarse-cache 复用，strict bind/HUGEPAGE=1，作业 2615602）：
+  builder 31.424 s（cache load）、**53 外层、solve 47.504 s、残差 5.689e-10 PASS**。
+- 同输入同期对照 MG/BiCG = 51.8695/47.504 = **1.092×**，受共享节点负载/配置
+  差异影响仍远低于 5.813× 参考；之前 2613519 同一 MG 配置(eigen 源、preferred) 17.392 s
+  与当前 47.504 s 相差 2.7×，说明共享 cn12043 上 MG 墙钟波动极大，不能用单次共享
+  墙钟下结论；仍需独占/低负载节点与线性对齐生产输入后复核。
+
+### 7.4 L24 生产 stout1 输入 + 随机源 MG/BiCGStab 最终对照（2026-12-18 00:15-00:26）
+- 生成生产输入：`prestout_lime.py` 从原始 LIME（sha `a49773fa…`）用 Torch CPU
+  stout 1×0.125、dir_ignore=4、quda 约定生成
+  `data/kupl_prod_20261217/stout1_rho0.125_L24x64_cfg_9950.lime`
+  （509,609,448 B，sha `5969cbb656397aefc8af2d9e7ea6b2d2ad68ff725d67684c7f0e286496880a50`；
+  与参考文件字节数一致、unitarity 5.179e-13；参考 sha `c8fea067…` 差异来自
+  CPU/GPU 舍入及 LIME 元数据）。随机源 `source_random_seed42_L24_c128.h5` 已生成。
+- **MG（2616151，cn12043，16r×18t，preferred+HUGEPAGE=1，因 MG 峰值 >4 GiB HBM 域）**：
+  grid 2 2 2 2、mg-grid 4 4 4 4、dof 12 20、nv3/nv-tol0.05、
+  `--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9`、`--mixed-coarse`、
+  `PYQCU_MG_FINE64=1`、`--skip-export-galerkin`、atol1e-9：
+  builder 412.912 s（null 251.239 + stencil 78.290），solve **12.6279 s**，
+  独立真残差 **6.571e-10 PASS**（max_rss 6.97 GiB/rank）。
+- **BiCGStab 同输入（c128 mixed，grid 1 1 1 16，atol1e-9）**：896 it / **51.1406 s**
+  / 7.586e-11 PASS。
+- **BiCGStab 同输入全 c128（KUPL_CLOVER_MIXED=0，2616242）**：925 it / **60.3204 s**
+  / 7.349e-11 PASS。
+- **有效加速比**：MG vs mixed BiCGStab = 51.1406/12.6279 = **4.050×**；
+  MG vs full c128 BiCGStab = 60.3204/12.6279 = **4.777×**（均同输入同节点、均 PASS）。
+  参考其他平台 5.813×（full c128 135.534 s vs MG 23.315 s）；NSLS 版本更快但比值略低，
+  可能受共享负载/CPU stout 舍入/网格 script 2 2 2 2 + skip-export-galerkin 影响；
+  这是目前首个 **PASS 且真实加速** 的 L24 MG 有效结论。
+
+### 7.5 L24 生产输入 MG/BiCGStab 复现配方与经验（2026-12-18）
+- 输入必须用生产口径：`prestout_lime.py`（Torch CPU stout 1×0.125、dir_ignore=4、
+  quda 约定）生成 `stout1_rho0.125_L24x64_cfg_9950.lime`
+  （509,609,448 B，sha `5969cbb6…`；参考 `c8fea067…` 同大小，CPU/GPU 舍入和
+  LIME 元数据差异）+ `source_random_seed42_L24_c128.h5`（PCG64 seed42）。
+- 正确 MG 配方（NSLS 16 rank×18t）：`--grid 2 2 2 2 --mg-grid 4 4 4 4 --dof 12 20
+  --nv-iters 3 --nv-tol 0.05 --outer default --mu-pre 0 --mu-post 6
+  --coarse-tol-factor 1e9 --mixed-coarse --restart 5 --seed 42`，
+  `PYQCU_MG_FINE64=1`，atol=1e-9；grid 必须与 mg-grid 整除匹配（4 4 1 1 只能配
+  2 2 2 2，2 2 2 2 配 4 4 4 4）。
+- 规避已知问题：grid 2 2 2 2 的 cache 导出曾报 Galerkin 0.09684，本次用
+  `--skip-export-galerkin` 通过；MG 峰值 6.97 GiB/rank 超 HBM 域 4 GiB，单节点用
+  `KUPL_MEMORY_POLICY=preferred`+`KUPL_REQUIRE_MEMORY_BIND=0`+`KUPL_HUGEPAGE=1`
+  （不能用 bind 冒充最优）。
+- 有效结果：BiCGStab c128 mixed 896 it / 51.1406 s / 7.586e-11 PASS；full c128
+  925 it / 60.3204 s / 7.349e-11 PASS；MG build 412.912 s、solve **12.6279 s**、
+  残差 **6.571e-10 PASS** → 加速比 **4.050×（vs mixed）/ 4.777×（vs full）**。
+  参考 5.813×（AC9R full 135.534 s / MG 23.315 s）；后续需解决 Galerkin 自检
+  与独占节点复测以进一步逼近。

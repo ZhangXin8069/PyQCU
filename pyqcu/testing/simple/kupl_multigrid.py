@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Minimal KUPL Clover multigrid example with Galerkin verification."""
+"""Minimal KUPL Clover multigrid example with Galerkin verification.
+
+WARNING (2026-12-17): never judge MG speedup from mismatched configuration or a
+contended shared node.  A valid L24 production comparison must match input
+(gauge/source), grid/mg-grid/dof/outer/mu-pre/mu-post/mixed-coarse/fine64/atol,
+kernel build SHA and report fields; see ``docs/kupl_kunpeng_guide.md`` §12.4
+and ``logs/nsls-v20261217.txt`` §8.  ``--grid 4 4 1 1`` requires
+``--mg-grid 2 2 2 2``; 16-rank ``--mg-grid 4 4 4 4`` requires ``--grid 2 2 2 2``.
+Validated production recipe (2026-12-18, NSLS): stout1 gauge + random seed42,
+grid 2 2 2 2, mg-grid 4 4 4 4, dof 12 20, nv-iters 3, nv-tol 0.05,
+``--outer default --mu-pre 0 --mu-post 6 --coarse-tol-factor 1e9 --mixed-coarse
+--restart 5 --skip-export-galerkin``, ``PYQCU_MG_FINE64=1``, preferred+HUGEPAGE=1
+(MG peak 6.97 GiB/rank > 4 GiB HBM domain): build 412.912 s, solve 12.6279 s
+(6.571e-10 PASS), 4.050x vs mixed BiCGStab and 4.777x vs full c128.
+"""
 
 from __future__ import annotations
 

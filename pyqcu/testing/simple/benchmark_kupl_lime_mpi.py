@@ -697,7 +697,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if _environment_enabled("KUPL_NUMA_BIND"):
         started = time.perf_counter()
         prebind_kupl_inputs(
-            qcu, lattice,
+            qcu, local,
             float(args.mass if args.mass is not None else DEFAULT_MASS),
             args.atol, float(args.csw if args.csw is not None else DEFAULT_CSW),
             dtype, args.max_iter, grid, rank, size)
