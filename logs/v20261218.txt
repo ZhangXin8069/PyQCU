@@ -425,3 +425,20 @@ C API 清单、测试与近期任务结果复核 46 个技能，修正如下：
 `audit-docs-skills.py` PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；
 `form-large-files-check.sh` PASS；`git diff --check` 干净。本轮仅技能/注释/存根/
 绑定副本与对应静态测试同步，未启动 GPU/DCU/MPI 作业（作业数 0、核数 0）。
+
+## 11. 新增 pyqcu-update 技能（2026-12-18）
+
+用户指示：将此次查缺补漏并纠错的经验写入 `skills/pyqcu-update`。
+
+- 新增 `skills/pyqcu-update/SKILL.md`（182 行）与 `AGENTS.md`（12 行）：固化本轮
+  审计流程与经验——先取证再结论、命令核验计数/ABI/默认值、区分历史范围与现行
+  默认、修表述同时修载体（pxd/pyi/测试漂移）、技能结构契约（SKILL <500 行、
+  AGENTS ≤12 行、索引计数）、验证命令与反模式清单；内含 2026-12-18 审计的
+  典型发现（include 24→28、src→37、C API→49、even-even 仅多 rank、零 mode
+  word→FGMRES、transition≥2 的 C++ tagged builder、null block-subspace/1、
+  qcu.pxd/qcu.pyi/test 漂移等）。
+- 同步 `skills/AGENTS.md` 技能表（新增 1 行、计数 46/46→47/47）与根 `AGENTS.md`
+  的技能目录计数（46→47）。
+- 验证：`audit-docs-skills.py` PASS docs=77 skills=47；`form-audit.sh` PASS（47 个
+  技能目录一致，豁免 31）；`form-large-files-check.sh` PASS；`git diff --check` 干净；
+  未启动任何 GPU/DCU/MPI 作业（作业数 0、核数 0）。

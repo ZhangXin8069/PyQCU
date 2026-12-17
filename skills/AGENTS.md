@@ -24,7 +24,7 @@ PyQCU 项目专用技能库：每个技能一个子目录，内含 `SKILL.md`（
   工作流，不使用“完整生成 skill”一类实现摘要。
 - **篇幅契约**：`SKILL.md` 保持可扫描；达到 500 行前拆分到 `references/`。
   `AGENTS.md` 只做目录导航和硬边界，不复制 SKILL 正文。
-- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 46/46），
+- **技能表同步约定（硬性）**：新增/更改技能必须同步下方技能表行与计数（当前 47/47），
   避免表格与实际脱节。
 - **命名约定（硬性）**：自用技能目录一律 `pyqcu-` 前缀（2026-10-15 全量改名完成），
   frontmatter `name` 必须与目录名逐字符一致。
@@ -56,7 +56,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`
 持久路径，不写未验证内容。
 
-## 技能表（46/46）
+## 技能表（47/47）
 
 按域分组；每行用途是领域摘要，实际触发条件以各技能 frontmatter `description` 为准。2026-10-15 全量加 `pyqcu-`
 前缀，`cann.v2`/`cuda.v2`/`dtk`/`maca` 四个占位技能合并为 `pyqcu-cpp-containers`。
@@ -128,6 +128,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 |---|---|
 | `pyqcu-three-backend-parity` | **硬性约定**：CUDA/DCU、KUPL、Torch 三端在每个阶段结束前进度统一；互相做同输入交叉验证；优势实现共享、劣势实现互查；某一端环境缺失时仍推进该端代码，但必须在源文件 docstring/阶段报告/任务书三处标记“未交叉验证”。含四态词表、必备验证矩阵与数值/性能判据。 |
 | `pyqcu-docs` | PyQCU 正式文档导航与技能化提取：文档职责/生命周期、领域主责映射、稳定命令与来源边界。 |
+| `pyqcu-update` | skills/docs/注释/ABI 存根的查缺补漏与纠错审计：计数与清单用命令核验、默认值/协议逐项回源码、历史结论标注生成器与配置窗口、修复 pxd/pyi/测试漂移、保持技能结构契约与审计闭环。 |
 | `pyqcu-env-bscc` | BSCC 集群（paraai 节点 / A100-PCIE-40GB / bscc-v20261015）环境复现：模块集、`QUDA_INSTALL` 钉选、PyQUDA 0.10.54 源码安装与精度位冲突、sbatch 模板与 5/10 分钟看门狗、登录节点资源纪律。 |
 | `pyqcu-env-ac9r` | AC9R 集群（xahdtest / Hygon DCU Z100SM / gfx906 / DTK 25.04.2）环境复现：DTK 版本切换陷阱、QUDA 源码 HIP 构建、PyQUDA 扩展构建与 torch-HIP 后端绑定、sbatch 模板与 5/10 分钟看门狗、登录节点资源纪律。 |
 | `pyqcu-env-kunshan` | 昆山超算（SCNet 华东一区 / kshdnormal / Hygon DCU Z100SM / DTK 25.04.4）环境复现：PyQUDA 0.10.51 + QUDA 1.1.0 共享安装、PyQCU 双解释器隔离（py3.9 cupy vs py3.8 DTK torch）、`install.sh dcu` 的 pyproject license 缺陷与 make-dcu + 手工 Cython 桥、一卡一 rank 作业模板、c64/c128 精度路径与资源纪律；`references/quda-dcu-full-build.md` 记录 scidac 满血 QUDA/DCU 构建脚本、CMake 选项、3 个 HIP 补丁、DTK 25.04.4 vs 26.04 cache 陷阱与 double-MG 边界。 |
