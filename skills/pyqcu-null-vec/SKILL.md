@@ -9,6 +9,15 @@ Legacy-MG 的粗空间由 `E` 个 null vector 张成。它们的近零程度决�
 
 ## 生成入口
 
+> **生成器版本（2026-12-18 核对）**：下面的 `build_schur_levels` / `give_null_vecs`
+> 是 Torch 侧逐列逆迭代入口（cache revision `inverse-iteration/2`，该函数默认
+> `nv_iters=2`）。CUDA/KUPL 原生生产 builder 自 2026-12-16 起默认是
+> `block-subspace/1`：随机 E 列一起做 `nv_iters` 轮（每轮逐列解 `S x=v` 后对全部
+> E 列按 coarse block 做两遍 MGS CGS2，最后写 blocked layout），cache identity
+> 记录 `nv_builder` 版本；生产 `mg_best` 用 `--nv-iters 3 --nv-tol 1e-2`。
+> 原生 builder 与 Torch builder 的基不同，不可互换做 solve cache，也不能把本文
+> 对 `build_schur_levels` 的调参表外推到 `block-subspace/1`（见 `pyqcu-multigrid`）。
+
 ```python
 from pyqcu.cuda._multi_gpu import build_schur_levels
 
@@ -48,10 +57,13 @@ def S4(v):
     return S(v.reshape([4, 3] + lat_fine_odd))
 ```
 
-## 调参：默认值就是最优的
+## 调参：旧逐列逆迭代生成器（`build_schur_levels`）的实测
 
-`8³×16`、c64、stout 1 步、`--dof 12 24`（E=24）、`--mg-grid 2 2 2 2`、
-作业 74935814 实测：
+> 下表是 `8³×16`、c64、stout 1 步、`--dof 12 24`（E=24）、`--mg-grid 2 2 2 2`、
+> 作业 74935814 在**旧逐列逆迭代生成器**（`build_schur_levels`，默认
+> `nv_iters=2, nv_tol=1e-2`）上的结果；不是原生 `block-subspace/1` 的普适最优。
+> 原生 builder 的 `nv_iters` 是块子空间轮数、每轮带块 CGS2，`nv_tol` 是内层
+> 求解容差（生产 `mg_best` 取 nv3/1e-2）；更换 builder 后必须重测，不可直接套用。
 
 | `nv_iters` | `nv_tol` | `null_ratios` 均值 | 最大 | 构建时间 |
 |---:|---:|---:|---:|---:|
@@ -60,19 +72,22 @@ def S4(v):
 | 2 | 1e-4 | 0.171 | 0.202 | 12.5 s |
 | 5 | 1e-4 | 0.159 | 0.276 | **395 s** |
 
-### 两条反直觉结论
+### 两条反直觉结论（只对旧逐列逆迭代生成器成立）
 
-**1. 加大 `nv_iters` 是负收益。**
+**1. 在该旧生成器上加大 `nv_iters` 是负收益。**
 `2 → 5` 只把均值从 0.171 微降到 0.159（−7%），构建时间从 12.5 s 涨到
-**395 s（32 倍）**。默认的 `nv_iters=2` 已接近这套生成器的上限。
+**395 s（32 倍）**。`build_schur_levels` 默认的 `nv_iters=2` 已接近该生成器上限；
+原生 `block-subspace/1` 的轮数语义不同（每轮都做块 CGS2），不能用这个表推断其
+最优轮数。
 
-**2. 收紧 `nv_tol` 会让质量变差。**
+**2. 在该旧生成器上收紧 `nv_tol` 会让质量变差。**
 `nv_tol` 从 `1e-2` 收到 `1e-4`（其余不变），均值从 **0.078 恶化到 0.171**
 （2.2 倍）。原因是更严的容差让每次逆迭代收敛到**同一个**主导模，
 损害了基的多样性与整体近零性。
 
-> **不要凭"容差越严越好"的直觉把 `nv_tol` 调小。**
-> 想改善粗空间，优先增大 `E`（`--dof`），不是收紧 `nv_tol`。
+> **不要凭"容差越严越好"的直觉把 `nv_tol` 调小，也不要把这张表的
+> `nv_iters=2` 当成原生 builder 的默认。** 想改善粗空间，优先增大 `E`
+> （`--dof`），并在当前 builder 上重测；不要混用不同 `nv_builder` 的 cache。
 
 ## 诊断顺序
 
@@ -84,8 +99,9 @@ def S4(v):
    stencil 构建的缺陷，不是 null vector 质量。
 3. 最后才考虑增大 `E`。
 
-`null_ratios ≈ 0.078` 配合 2×3 消融矩阵（CA-GCR：fine-only 82 → MG 19）
-说明**默认粗空间是有效的**；把 MG 无效归咎于 null vector 通常是误判。
+`null_ratios ≈ 0.078`（旧生成器 8³×16 实测）配合 2×3 消融矩阵（CA-GCR：fine-only
+82 → MG 19）说明**当时默认粗空间是有效的**；把 MG 无效归咎于 null vector 通常是
+误判，但原生 cache 的质量仍须按当前 builder 与 `verify_nullvecs` 复核。
 
 ## c128 stencil 构建：共享内存与条件数门（2026-12-13 实测）
 
@@ -218,6 +234,12 @@ lonv 本地连续层合并拷贝。L32 in-run `total_seconds` 30.491 → **18.80
 `build_schur_levels(use_cache=True)` 按 lattice/dof/nv_iters/nv_tol 缓存到
 `data/logs/nullvec_cache/`。**首次构建慢、后续复用**，评估 MG 时必须把
 setup 与 solve 分开报，并写明缓存是否命中。
+
+原生 Legacy-MG cache 的 identity 还记录 `nv_builder` revision：当前原生默认
+`block-subspace/1`；旧逐列逆迭代为 `inverse-iteration/2`，KUPL 历史 residual
+路径为 `legacy-residual/1`。不同 revision 的 lonv 不能混用（loader 会按
+`nv_builder` fail-closed 拒绝），旧 cache 需要按当前 builder 重建；transition≥2
+的 `mg_transition` 仍声称 `inverse-iteration/2`（见 `pyqcu-multigrid`）。
 
 `--no-cache` 会强制重建；调参实验应该用它，避免读到旧配置的缓存。
 

@@ -1,6 +1,6 @@
 # AGENTS.md — pyqcu-cpp-qcu-src
 
-cpp/cuda/qcu/src 的 32 个 .cu 启动/模板源 skill：包含
+cpp/cuda/qcu/src 的 37 个 .cu 启动/模板源 skill：包含
 `apply_multigrid_strict.cu` 的 full-coarse/MATPC/R/P、持久层级和 fused FGMRES。
 
 - 规范全文：`SKILL.md`（frontmatter description 为触发依据）

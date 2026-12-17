@@ -49,34 +49,38 @@ benchmark worker 已自动写入 `provenance.pyqcu_library`；不要依赖口头
 ## Source Organization
 
 ```
-include/          — 24 header files (templated C++ with CUDA kernels inline)
+include/          — 28 header files (templated C++ with CUDA kernels inline)
 ├── define.h      — Parameter index constants (must mirror pyqcu/cuda/define.py)
 ├── include.h     — 系统/第三方头聚合（cuda/cublas/curand/mpi/chrono/...）
 ├── lattice_complex.h   — Complex number arithmetic (operator*= was fixed for overwrite bug)
 ├── lattice_set.h       — Lattice geometry, grid layout, site indexing
 ├── lattice_cuda.h      — CUDA utility functions (stream management, etc.)
 ├── lattice_mpi.h       — MPI halo exchange helpers (blocking Sendrecv)
+├── boundary_phase.h    — 四方向全局边界相位 hop-sign（内部 `_HOP_PARAMS_SIZE_=66` 参数块）
 ├── qcu.h               — Top-level include aggregator
 ├── dslash.h            — Dslash dispatch
 ├── wilson_dslash.h     — Wilson dslash kernel
 ├── clover_dslash.h     — Clover dslash entry
 ├── lattice_wilson_dslash.h   — Wilson dslash implementation
 ├── lattice_clover_dslash.h   — Clover dslash implementation
+├── lattice_stout.h     — Stout smearing 入口/布局/多 rank halo/约定
 ├── bistabcg.h          — BiCGStab algorithm (GPU kernels)
 ├── cg.h                — Conjugate gradient algorithm
 ├── lattice_wilson_bistabcg.h — Wilson BiStabCG solver
 ├── lattice_wilson_cg.h        — Wilson CG solver
 ├── lattice_clover_bistabcg.h  — Clover BiStabCG solver
-├── lattice_sap.h              — SAP（Schwarz 交替过程）mask/update 内核，5-stream MG 的平滑器
+├── lattice_sap.h              — SAP/Schwarz block smoother 实验原型（未被生产 MG 使用）
 ├── multigrid.h                — MG restrict/prolong/coarse-dslash
 ├── lattice_multigrid.h        — MG implementation
-├── lattice_clover_multigrid.h — Clover multigrid solver（5745 行，5-stream 架构）
+├── multigrid_quda_setup.h     — Tagged 33-run Galerkin 粗算子装配
+├── multigrid_quda_demux.h     — Tagged setup 设备端 demux（Cholesky）
+├── lattice_clover_multigrid.h — Legacy Clover multigrid 核心（7863 行，5-stream 架构）
 ├── laplacian.h / lattice_laplacian.h — Laplacian operator
 └── gauss_gauge.h              — Gaussian gauge field generation
 
-src/              — 32 个 .cu 文件：#include 对应头并做模板实例化与启动封装
+src/              — 37 个 .cu 文件：#include 对应头并做模板实例化与启动封装
 python/
-└── pyqcu.h       — C API declarations (extern "C"，37 个入口); must match pyqcu/cuda/qcu/qcu_api.pxd
+└── pyqcu.h       — C API declarations (extern "C"，49 个入口); must match pyqcu/cuda/qcu/qcu_api.pxd
 ```
 
 ## Parameter Protocol

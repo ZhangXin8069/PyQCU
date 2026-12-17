@@ -61,7 +61,7 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
     ```bash
     cd /work/home/ac9rhm6bgh/PyQCU
     source ./env.sh
-    PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 全量 34 个 .cu，约 12-17 min
+    PYQCU_BUILD_JOBS=8 bash ./build-nv.sh        # 全量 37 个 .cu，约 12-17 min
     # cgroup 2 CPU/4 GB 时改为: PYQCU_BUILD_JOBS=2 bash ./build-nv.sh
     ```
 

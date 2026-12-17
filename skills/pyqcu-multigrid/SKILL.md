@@ -37,18 +37,24 @@ setup 产物。不得用 Torch 的 Python builder 生成 CUDA/KUPL solve 的粗�
    逆迭代的 halo 交换与全局归约与串行全局构建**逐位等价**；Python 路径在
    多 rank 下需要调用方自己拼 patch。
 
-### 已知的豁免
+### 深层 transition：仍由 `mg_transition` 驱动，但 CUDA 已走 C++ tagged builder
 
-**Transition ≥ 2 无法用 C++ builder 构建。** 原生入口
-（`lattice_solver.cpp:898-899`、`lattice_multigrid.cpp:1653-1657`）要求父层算符
-是 gauge + Clover 对、且父层细格点尺寸等于 LatticeSet 几何。而 L≥2 的父层是
-33-tensor Galerkin stencil（onsite + one hop 的表示装不下 33 点模板）。
-所以：
+`applyMultigridBuildNullVectorsQcu` / `applyMultigridBuildStencilLocalQcu` 只接受
+父层的 gauge + Clover 对（父层细格点尺寸等于 `LatticeSet` 几何），不能把 33-tensor
+Galerkin 父 stencil 当 gauge 喂进去。因此 transition 1 与 transition ≥2 的入口不同：
 
-- `--levels 2`（只有 transition 1）→ **必须**走同端 C++ builder
-- `--levels ≥3` 的更高层 → 只能走 `pyqcu.testing.simple.mg_transition`
-  的 Python builder，这是**唯一**的合法跨端点，且该模块自带两道发布前闸门
-  （Galerkin `≤2e-5`、`lonv` Gram `≤1e-4`，失败不写 cache）
+- `--levels 2`（只有 transition 1）→ **必须**走同端 `applyMultigridBuildNullVectorsQcu`
+  + `applyMultigridBuildStencilLocalQcu`（或 tagged `PYQCU_MG_QUDA_SETUP`）C++ builder。
+- `--levels ≥3` 的更高层 → 由 `pyqcu.testing.simple.mg_transition` 管线构建并发布，
+  这是**唯一**的合法跨端 builder 入口，自带两道发布前闸门（Galerkin `≤2e-5`、
+  `lonv` Gram `≤1e-4`，失败不写 cache）。**2026-12-13 起**其 CUDA 路径默认：33-tensor
+  stencil 走 C++ tagged 33-run builder `applyMultigridBuildTransitionStencilQcu`
+  （`PYQCU_MG_TRANSITION_CPP=1`；`=0`/CPU 回退 Torch `build_stencil_mt`），内层
+  null-vector 求解走 CUDA fused coarse solve `applyMultigridACoarseSolveQcu`
+  （`PYQCU_MG_TRANSITION_INNER_CPP=1`；`=0`/CPU 回退 Torch `give_null_vecs`）。
+  null-vector 仍按 `inverse-iteration/2`（identity `nv_iters=1`，与 transition 1
+  的 `block-subspace/1` 不同，勿混用）。证据：`docs/mg_transition_builder_20261213.md`
+  （L8 c128 stencil A/B ≤1.9e-13、L24 c128 Galerkin 2.8e-10、L32 c64 levels=3 迭代/墙钟一致）。
 
 ### 例外 2：非平凡边界相位（`--t-boundary -1`）——原生 builder 已支持
 
@@ -86,9 +92,12 @@ restrict 内核时 18 it 变成 50 it）。改这里一定五个一起改。
 `--coarse-builder torch` 保留为独立交叉校验；实测 16³×32 一层次构建超过
 15 min（900 s 预算打满），不是生产路径。
 
-边界：`--levels ≥3` 的 `_build_native_schur_levels_deep` 只验证过 transition 1
-（同一 C++ builder）；更高 transition 走父层 33-tensor stencil 的宽模板内核，
-相位在其张量里隐式携带，但没有专门的探针回归，**不要宣称 deep 层级已验证**。
+边界：`--levels ≥3` 的 transition 2+ 已由 `mg_transition` 调用 C++ tagged transition
+builder（`applyMultigridBuildTransitionStencilQcu`，见上节与
+`docs/mg_transition_builder_20261213.md`）；相位在父层 33-tensor stencil 里隐式携带。
+`_build_native_schur_levels_deep` 的 transition-1 路径保持同一 C++ gauge builder；
+更高层仍须逐层通过 `mg_transition` 的两道闸门（Galerkin/Gram）并保留 identity，
+不要把未走该管线的任意深层配置宣称为已验证。
 
 KUPL 端（4-rank mg2 `--mixed-coarse` 的 Galerkin 4.9e-2 缺陷与粗
 halo 面级诊断见 `pyqcu-kupl` 技能 §“4-rank mg2 `--mixed-coarse`
@@ -142,8 +151,10 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 - 融合粗层求解每次 V-cycle 从零起算，默认 `max_iter=200`、`tol=atol×1e4=1e-2`
   对预条件子过解。实测：`--coarse-max-iter 5` 把粗层 52.4→12.1 ms、
   总墙钟 **3.104→1.226 s（−60%）**，外层方向 52→64，真残差不变；
-  生产建议显式传 `--coarse-max-iter 5`（或 6）。更紧的粗层 tol
-  （1e-4 / 1e-6）分别 6.2 s / 48.6 s，不要用。
+  该 2026-12-06 实测建议显式传 `--coarse-max-iter 5`（或 6）；**当前 `mg_best`
+  默认是 `--coarse-max-iter 8 --coarse-tol-factor 1e9`**（2026-12-18 起为
+  qcu-mg 驱动默认，见顶部）。更紧的粗层 tol（1e-4 / 1e-6）分别 6.2 s / 48.6 s，
+  不要用。
 - `PYQCU_MG_FUSED_COARSE=0` 强制非融合（graph segment + warm start）
   粗层路径；本 DCU 上实测更慢（5.98 s；cap5 下外层劣化到 87 blocks），
   只作诊断开关。
@@ -202,9 +213,10 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 - 验收：同一 L24×64 2 rank CA-GCR cap5 下，比较修复前后的外层方向数与独立
   真残差；不得只报单步耗时。
 
-### 2026-12-07 生产性能消融（L24×64 2 rank，c64、t=−1、atol 1e-6）
+### 2026-12-07 生产性能消融（L24×64 2 rank，c64、t=−1、atol 1e-6；历史记录）
 
-- **推荐生产配置（2026-12-07 06:25 定稿，实测最优）**：
+- **当时推荐（2026-12-07 06:25 定稿；当前默认已改为顶部 `mg_best` 2026-12-18，
+  含 E20、grid4444、nv3、coarse-max-iter 8/coarse-tol 1e9、c128 coarse-c64+fine64）**：
   `--outer fgmres --levels 1 --smoother mr --mu-pre 0 --mu-post 20`
   → **2 次 FGMRES 迭代 / 0.200 s（5 样本 median, MAD 2.4e-4）/ 独立真残差
   4.12e-7 PASS**，**不需要 coarse cache**。逐 rank（同 gauge/源/atol）：
@@ -349,8 +361,9 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   把平滑预算加到 24 步，粗层净值 < 2 步平滑。墙钟最优始终是一层平滑器
   （物理点 post20 2 次/0.199 s；m=−0.31/-0.315 post24 2 次/0.232/0.231 s；
   post16 3 次/0.237 s、post28 2 次/0.262 s）。
-- **混合精度路径缺口**：`apply_mg_prec_mixed`（仅粗细层 dtype 不同时启用）
-  没有 post-smoothing，是同源缺陷，未修；均匀精度路径不受影响。
+- **混合精度路径缺口（2026-12-12 后已修）**：`apply_mg_prec_mixed` 过去没有
+  post-smoothing，FGMRES-GATE 因此拒绝粗修正；现已补齐 `mu_post` MR 后平滑，并在
+  fine64 开启时走 c64 fine mirror（`fine64_post_smooth`）。均匀精度不受影响。
 
 ### 2026-12-07 c128 真实生产 MG 协议（L32/L48）
 

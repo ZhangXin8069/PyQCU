@@ -17,7 +17,7 @@ Cython bridge package for the C++ CUDA backend (`libqcu.so`).
 | `__init__.py` | Makes `pyqcu.cuda` a proper Python package (added 2026-07-28 R3; was missing, causing `pip install` failures) |
 | `qcu/qcu.pyx` | Cython extension source — wraps C functions from `pyqcu.h` as `applyInitQcu`, `applyWilsonDslashQcu`, etc. |
 | `qcu/qcu_api.pxd` | Cython declarations — aliases C symbols, marks calls `nogil`, and must match `pyqcu.h` |
-| `qcu/qcu.pyi` | Type stub (390 lines) — full type annotations, docstrings, and default values for IDE support。注意 `pyqcu/cuda/qcu.pyi` 是指向 `qcu/qcu.pyi` 的符号链接，不是第二份拷贝 |
+| `qcu/qcu.pyi` | Type stub (covering all 49 entries) — full type annotations, docstrings, and default values for IDE support。注意 `pyqcu/cuda/qcu.pyi` 是指向 `qcu/qcu.pyi` 的符号链接，不是第二份拷贝 |
 | `define.py` | Parameter constants (`_LAT_X_`, `_SET_PLAN_`, etc.) and dtype conversion helpers (`dtype()`, `epytd()`) |
 | `_runtime.py` | `QcuRuntime` — lifecycle-safe flat-ABI wrapper with private control arrays, free-slot selection, `mass`/`csw` configuration, and `operation()` contexts for getters |
 | `linear_operator.py` | `CudaLinearOperator` — compact Wilson/Clover Schur apply and native whole-solve adapter |
@@ -87,7 +87,7 @@ translation unit.
 
 Build with `data/tmp/slurm/build-nvcc-direct.sbatch` instead. It snapshots the
 source tree, compiles `cpp/cuda/qcu/src/*.cu` with `xargs -P 8`, links
-`data/build/cuda-qcu-dcu/libqcu.so` (40 exported `apply*` symbols), and builds the
+`data/build/cuda-qcu-dcu/libqcu.so` (45 exported `apply*` symbols; 49 total `*Qcu` entries), and builds the
 Cython bridge with `cython` + `g++` (bypassing `setup.py`, whose failure on that
 host is a `pyproject.toml` `project.license` metadata incompatibility unrelated
 to the backend). Verify with `data/tmp/slurm/verify-nvcc.sbatch`.
@@ -128,25 +128,40 @@ from pyqcu.cuda import QcuRuntime  # lifecycle-safe flat-ABI calls
 | Function | Purpose | Plan |
 |----------|---------|------|
 | `applyInitQcu` / `applyEndQcu` | Allocate / free scratch buffers | — |
+| `testWilsonDslashQcu` / `testCloverDslashQcu` | Kernel self-test entries | — |
 | `applyWilsonDslashQcu` | Wilson dslash | 0 |
 | `applyCloverDslashQcu` | Clover dslash | 2 |
+| `applyCloverDiracQcu` | Clover Dirac full-operator entry (CUDA-only) | 2 |
 | `applyWilsonBistabCgQcu` / `applyWilsonBistabCgDslashQcu` | Wilson BiStabCG solver + its dslash | 1 |
 | `applyWilsonCgQcu` / `applyWilsonCgDslashQcu` | Wilson CG solver + its dslash | 1 |
 | `applyCloverBistabCgQcu` / `applyCloverBistabCgDslashQcu` | Clover BiStabCG (needs clover_ee/oo + inverses) | 1 |
+| `getCloverBistabCgIterationsQcu` | Last completed Krylov iteration count | — |
+| `applyCloverBistabCgPrepareQcu` / `applyCloverBistabCgReconstructQcu` | Compact/full parity prepare and reconstruct | 1 |
 | `applyCloverQcu` / `applyCloversQcu` | Build Clover term (and its inverse) | 2 |
 | `applyDslashQcu` | Combined Wilson+Clover dslash | 0+2 |
+| `applyStoutSmearQcu` | Stout smearing (`nstep`, `rho`, `dir_ignore`, `staple_convention`) | — |
 | `applyLaplacianQcu` | Laplacian operator | -2 |
 | `applyGaussGaugeQcu` | Gaussian gauge field generation | -1 |
 | `applyMultigridRestrictQcu` / `applyMultigridProLongQcu` | MG restrict/prolong with null vectors | MG |
-| `applyMultigridCoarseDslashQcu` | Coarse-grid dslash (hopping + sitting) | MG |
-| `applyCloverMultigridQcu` | Full Clover multigrid V-cycle solver | MG |
+| `applyMultigridCoarseDslashQcu` / `applyMultigridCoarseDslashWideQcu` | Coarse-grid dslash (narrow hopping+sitting and wide 33-tensor) | MG |
+| `applyMultigridLocalOrthogonalizeQcu` | Per-coarse-block CGS2 orthonormalization (blocked layout) | MG |
+| `applyMultigridBuildNullVectorsQcu` | `block-subspace/1` null-vector builder (inner forced `SYMMETRIC=0/EVEN=0`) | MG |
+| `applyMultigridBuildStencilLocalQcu` | Local-patch 33-tensor stencil builder (transition 1) | MG |
+| `applyMultigridBuildTransitionStencilQcu` | Tagged Galerkin transition builder on parent 33-tensor stencil (`levels>=3`) | MG |
+| `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu` | A-basis physical transfer entries (CUDA-only) | MG |
+| `applyMultigridACoarseSolveQcu` | A-basis coarse solve (CUDA-only) | MG |
+| `applyCloverMultigridQcu` | Legacy Clover multigrid solver (default FGMRES(10)+MR V-cycle; CA-GCR/BiCGStabL arms; mixed hierarchy) | MG |
+| `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle (CUDA-only) | MG |
+| `verifyCloverMultigridQcu` | Legacy MG vs reference verification | MG |
 | `applyMultigridStrictCoarseQcu` / `applyMultigridStrictMatPCQcu` | Full-coarse `X/Yhat` operator and compact-parity MATPC | strict MG |
+| `applyMultigridStrictFineMatPCQcu` | Fine odd-Schur MATPC | strict MG |
 | `applyMultigridStrictPrepareQcu` / `applyMultigridStrictReconstructQcu` | Full↔odd-Schur preparation/reconstruction | strict MG |
 | `applyMultigridStrictRestrictQcu` / `applyMultigridStrictProLongQcu` | Compact fine-parity R/P with full coarse output/input | strict MG |
 | `applyMultigridStrictInitQcu` / `applyMultigridStrictVCycleQcu` / `applyMultigridStrictEndQcu` | Allocate, reuse, and release the persistent strict hierarchy/arena | strict MG |
 | `applyMultigridStrictFgmresQcu` | Fused restarted right-FGMRES with MPI global reductions, including warm x0 and exact workspace accounting | strict MG |
 
 All functions take raw pointers cast to `long long` from `tensor.contiguous().data_ptr()`.
+The table covers all 49 `pyqcu.h` entries documented for the Cython bridge.
 
 `getCloverBistabCgIterationsQcu` reads `LatticeSet::last_iterations` and
 reports the completed Krylov count for **every** whole-solve entry:
@@ -263,9 +278,12 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
 > cache 代表格 A/B 一致；mu35 胜出/门控关闭/数千迭代不得当成最佳配置。
 > 证据 `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。**2026-12-18 起** `mg_best` 即 qcu-mg 驱动默认配置（`mpi/solve_case.py --backend cuda`、`mpi/qcu_multigrid.py`、`simple/qcu_multigrid.py`、`refer/huzc/qcu_mg.py`）：E20/grid4444/nv3/FGMRES+MR/mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/in-run/max-iter 5000，solver target 5e-7/5e-9 与 gate 1e-6/1e-8 分离，c128 自动 coarse-c64+fine64，MPI 入口与 `refer/huzc/qcu_mg.py` 默认 `--tune-solver`（`--no-tune-solver` 关闭）；kupl/torch 默认不变。
 
-- **默认路径变化**：standalone Clover BiCGStab 在单 rank 对称求解下默认开启
-  even-even 对称预处理（`PYQCU_CLOVER_BISTABCG_SYMMETRIC=1`/`EVEN=1`，对齐
-  QUDA `QUDA_MATPC_EVEN_EVEN`）；大格点双精度 full（`lat_4dim>=600000`、非
+- **默认路径变化**：standalone Clover BiCGStab 的 symmetric 预条件按 rank 区分——
+  `even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank`：
+  **单 rank** 固定走 fused symmetric odd-Schur（`run_eo_clover`/`run_oe_clover`，
+  即使设 `PYQCU_CLOVER_BISTABCG_EVEN=1` 也不能覆盖）；**多 rank** 的 symmetric
+  求解默认开启 even-even（`SYMMETRIC=1`/`EVEN=1`，对齐 QUDA
+  `QUDA_MATPC_EVEN_EVEN`）；多 rank 大格点双精度 full（`lat_4dim>=600000`、非
   mixed、`PYQCU_CLOVER_BISTABCG_EVEN` 未设）自动改用对称 odd-Schur（L48 r8
   c128 23 it vs 26 it），显式 `EVEN=1/0` 覆盖；`SYMMETRIC=0` 回退旧奇偶算子。
   Hermitian 压缩 block-diagonal Clover 存储（`_LAT_COMPACT_SCSC_ 36`，`PYQCU_CLOVER_COMPACT=0`
@@ -417,7 +435,7 @@ finally:
 | 范围 | 技能 |
 |---|---|
 | `pyqcu/cuda/qcu/`（Cython 桥全貌，含 `qcu.pyi` 类型约定） | `skills/pyqcu-cpp-qcu/SKILL.md` |
-| C++↔Cython 边界两侧（`pyqcu.h` 40 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
+| C++↔Cython 边界两侧（`pyqcu.h` 49 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
 | QUDA 对照侧的 refer/quda 构建与 PyQUDA 调用契约 | `skills/pyqcu-testing-qcu/SKILL.md`（2026-10-15 自本文件移入） |
 
 两条只在此处出现、故予保留的约定：

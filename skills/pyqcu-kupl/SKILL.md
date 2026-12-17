@@ -30,7 +30,7 @@ metadata:
 | `cpp/kupl/qcu/src/apply_*.cpp` | 与 CUDA QCU 对应的单入口族 C ABI 薄封装 |
 | `cpp/kupl/qcu/src/backend.cpp` | `LatticeSet<Real>` 门面、参数校验与 scratch 所有权 |
 | `cpp/kupl/qcu/src/lattice_*.cpp` | geometry、halo、Wilson/Clover、solver、Laplacian、Gauss、MG 分域实现 |
-| `cpp/kupl/qcu/qcu.map` | 仅导出 41 个 CUDA 兼容 `*Qcu` 符号 |
+| `cpp/kupl/qcu/qcu.map` | 仅导出 41 个 CUDA 兼容 `*Qcu` 符号（CUDA 侧当前 49 个；多出的 8 个为 CUDA-only，见 `pyqcu/test/kupl_qcu.py::cuda_only_names`） |
 | `cpp/kupl/qcu/tests/test_kupl.cpp` | c64/c128、1/2/4-rank、canonical layout 与真残差 |
 | `cpp/kupl/qcu/tests/test_new_abi.py` | 独立 NumPy/ctypes 差分，覆盖新增 Wilson/Laplacian 入口 |
 | `cpp/kupl/qcu/tests/test_multigrid.py` | 1/2-rank Gaussian、restrict/prolong、窄/宽 coarse halo 差分 |
@@ -205,8 +205,8 @@ identity 不一致时才重建。
   阻塞 MPI 会多付约 0.6 ms/次 wait。
 - 求解器是双容差 + 强制真残差；冷启动置零。CUDA 冷启动随机、递推残差停机，
   迭代数口径不可直接比较。
-- Legacy MG 的外层与 CUDA 同构（右预条件 FGMRES(m=10)，V-cycle 只做预条件）；
-  2026-11-25 删除了细层 BiCGStab 外层与周期粗修正。
+- Legacy MG 的外层与 CUDA 同构（默认 FGMRES(m=10)，V-cycle 只做预条件）；
+  2026-11-25 删除了细层 BiCGStab 外层与周期粗修正；随后按 CUDA 菜单补齐 CA-GCR、BiCGStabL(2)、MR/Chebyshev 与 mu_post 后平滑（见下）。
 - **`_MG_USE_OUTER_MODE_`(54) 接受** `_MG_MODE_FGMRES_`(1)、
   `_MG_MODE_MR_SMOOTHER_`(2)、`_MG_MODE_CHEBYSHEV_`(4)、
   `_MG_MODE_CA_GCR_`(8)、互斥 W/F/K 循环位（16/32/64）、

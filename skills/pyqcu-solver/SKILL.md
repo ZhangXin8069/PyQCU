@@ -231,9 +231,10 @@ The unified `pyqcu.solver.Multigrid.solve()` calls `setup()` first, matching `so
 
 **Torch 外层与 CUDA 的 2×3 消融（2026-12-06 核对）**
 
-Torch `LegacyMultigrid` 只有一条外层：**BiCGStab + 周期性粗网格校正**
-（`num_restart` 步一次 `x += P A_c^{-1} R r`，接受准则为校正后真残差变小）。
-没有外层求解器选择器，也没有 FGMRES/CA-GCR 入口。
+Torch `LegacyMultigrid` 默认 `outer_solver="bicgstab"`：**BiCGStab + 周期性粗网格
+校正**（`num_restart` 步一次 `x += P A_c^{-1} R r`，接受准则为校正后真残差变小，
+行为逐位不变）；也支持显式 `outer_solver="ca-gcr"`（对齐 CUDA `_MG_MODE_CA_GCR_`，
+`ca_gcr_block_dim=4`）。仍然**没有 FGMRES 入口**，也不支持 CG（构造期拒绝）。
 
 CUDA 侧的判据（`8³×16` c128 + stout + t 反周期、atol 1e-9、作业 74933732）
 说明**短递推外层会掩盖 MG 的收益**：fine-only → MG 迭代数为
@@ -285,11 +286,13 @@ CUDA `_MG_MODE_CG_` 已 fail-closed。
 
 ## Legacy CUDA selection and stopping semantics
 
-`simple/qcu_multigrid.py` is one driver, not the definition of every Legacy entry.
-Its current defaults are two levels, `dof=[12,48]`, block `2^4`, `restart=5`,
-`coarse_max_iter=200`, `coarse_tol_factor=1e4`, and `params[54:58]=0`. This selects
-odd-Schur BiCGStab plus periodic additive coarse correction, not a right-preconditioned
-QUDA-style MG. Setting `levels>1` alone does not select FGMRES/CA-GCR preconditioning.
+`simple/qcu_multigrid.py` is one driver, not the definition of every Legacy entry. Since 2026-12-18 its defaults are the measured `mg_best` configuration: two levels, `dof=[12,20,24,24]` (first two used at 2 levels), block `4^4`, `outer=fgmres`,
+`smoother=mr`, `mu_pre=0`, `mu_post=20`, `restart=5`, `coarse_max_iter=8`,
+`coarse_tol_factor=1e9`, `nv_iters=3`, `max_iter=5000`, solver target 5e-7 (c64)/
+5e-9 (c128), acceptance gate 1e-6/1e-8; c128 enables `PYQCU_MG_COARSE_C64=1
+PYQCU_MG_FINE64=1` in the MPI entries. On the C++ side an untouched zero mode word (`params[54:58]=0`) is upgrade-interpreted by `parse_params()` as FGMRES(10)+MR with 20 post-smoothing steps and `_MG_MU_PRE_=-1` (0 pre steps);
+the historical odd-Schur BiCGStab + periodic coarse correction path now requires the
+deprecated `_MG_MODE_BICGSTAB_` bit (`params[54:58]=0` no longer selects it).
 
 | Backend | Legacy | Strict | Fail-closed boundary |
 |---|---|---|---|
@@ -297,15 +300,16 @@ QUDA-style MG. Setting `levels>1` alone does not select FGMRES/CA-GCR preconditi
 | CUDA QCU | Yes | Yes, fused right-FGMRES | Unsupported geometry/operator modes must not fall back to legacy kernels |
 | KUPL QCU | Yes | Yes | Same-precision c64/c128 only; CUDA-only GCR/CA-GCR modes must be rejected |
 
-- The default BiCGStab path checks the relative Schur residual every 4 iterations and
-  runs a 30-step calibration before comparing 12-iteration windows. Two consecutive
-  windows with less than 15% improvement permanently disable correction for that solve;
-  near convergence also skips correction. Single-rank true Schur refresh executes at
-  iteration counts satisfying `total % 48 == 0`; the old nearby comment saying 50 is
-  stale.
-- The default correction path has no fine smoother. Right-preconditioned MG applies a
-  fixed-step CG/MR/Chebyshev smoother; `_MG_MU_PRE_ <= 0` falls back to 4 steps and the
-  path has no fine post-smoother. MR and Chebyshev modes are mutually exclusive.
+- The legacy explicit BiCGStab outer (`_MG_MODE_BICGSTAB_`, deprecated) checks the
+  relative Schur residual every 4 iterations and runs a 30-step calibration before
+  comparing 12-iteration windows; two consecutive windows with less than 15% improvement
+  permanently disable correction, and near convergence also skips correction.
+  Single-rank true Schur refresh runs at `total % 48 == 0` (comment 50 is stale).
+- Right-preconditioned MG applies a fixed-step MR/Chebyshev (or explicit legacy CG)
+  smoother; `_MG_MU_PRE_=-1` = 0 pre steps, `0` = unset (resolves to 4; zero-mode
+  default rewrites it to -1), positive = explicit steps. Post-smoothing is `mu_post`
+  from mode-word bits 16..23 (zero-mode default 20); MR and Chebyshev are mutually
+  exclusive. The deprecated explicit BiCGStab correction path has no fine post-smoother.
 - Optional outer modes are BiCGStabL(2), FGMRES(10), and CA-GCR block 4. BiCGStabL
   performs a true restart every 8 cycles, FGMRES can gate a non-improving preconditioner
   to identity, and CA-GCR falls back to FGMRES on Gram breakdown. Default cycle is V;
@@ -362,7 +366,11 @@ correctness gate。完整矩阵、实际 cycle 计数和证据链接见
      `_missing_transition_root` **点名**缺哪条转移和该用哪个 flag，绝不回退到更粗的根。
      注意 depth 层只有 **depth-1** 条转移——`range(2, depth+1)` 是 off-by-one。
   2. 深层 builder 由 `pyqcu/testing/simple/mg_transition.py` 提供（checkout-only
-     开发工具，随包发行的 `pyqcu/test` 不建、只消费已有根）。
+     开发工具，随包发行的 `pyqcu/test` 不建、只消费已有根）。**2026-12-13 起**该
+     模块在 CUDA 上默认调 C++ tagged transition builder
+     `applyMultigridBuildTransitionStencilQcu` 和 fused coarse solve
+     （`PYQCU_MG_TRANSITION_CPP=1` / `PYQCU_MG_TRANSITION_INNER_CPP=1`），
+     Torch 探针只作回退/A-B（见 `docs/mg_transition_builder_20261213.md`）。
   3. `e` 不是阻塞：求解器 `restrict(parent)` 传 `p.E` 作 `e`、`c.E` 作 `E`
      （`:986-1001`），所以 transition 2 的 `e` 就是 level 1 的 `E`。ABI 的
      `e = kVectorSize`（`apply_multigrid.cpp:149,167`）只影响**独立** restrict/prolong
@@ -398,18 +406,22 @@ correctness gate。完整矩阵、实际 cycle 计数和证据链接见
   `applyMultigridBuildNullVectorsQcu` / `applyMultigridBuildStencilLocalQcu`：
   Wilson-Clover 是 onsite + 1 hop，33 点 stencil 含 2 hop 耦合，任何 gauge 都
   复现不出来，两个 builder 会静默构建**另一个**算子的层级。
-- 第 2 条 transition 的构建必须发生在 Python/torch，那里 matvec 是参数。已验证
-  的原语、数值证据与锚点见
+- 第 2 条 transition 仍不能把 coarse gauge 喂给上面的 gauge builder；它由
+  `mg_transition` 在父层 33-tensor stencil 上完成（2026-12-13 起 CUDA 默认调 C++
+  tagged transition builder `applyMultigridBuildTransitionStencilQcu`，Torch 探针
+  为回退/A-B）。见
   [`references/mg-cache-comparison.md`](references/mg-cache-comparison.md#深层-transition递归而非-coarse-gauge)
-  的“深层 transition”一节。
+  的“深层 transition”一节与 `docs/mg_transition_builder_20261213.md`。
 - legacy 与 Strict/QUDA 粗层表示的正式对照见
   [`docs/qcu_quda_multigrid_coarse_operator.md`](../../docs/qcu_quda_multigrid_coarse_operator.md)。
 
-### 2026-11-25 KUPL Legacy-MG 只有一条外层：右预条件 FGMRES(m = 10)
+### 2026-11-25 KUPL Legacy-MG 只有一条外层：右预条件 FGMRES(m = 10)（历史）
 
 见 [references/fgmres-port.md](./references/fgmres-port.md)：外层结构、`M⁻¹` 的构造、预条件门控、删除了哪些东西，以及**两次同配置三臂测量**（`2260302` 修正前 /
 `2260654` 修正后）与结论 `MG/plain = 1.41×` **更慢**（每次迭代贵 2.82×，而迭代只
-省 2 倍）。旧路径的 A/B 按设计不再存在。
+省 2 倍）。旧路径的 A/B 按设计不再存在。**更新**：2026-12-14/15 起 KUPL 已补齐
+CA-GCR、BiCGStabL(2)、MR/Chebyshev 与 mu_post 后平滑（见 `pyqcu-kupl`）；此处
+“只有一条外层/无 post-smoothing”仅指 2026-11-25 时点。
 
 ### 历史：删除前的修正器路径（勿再扫参数）
 

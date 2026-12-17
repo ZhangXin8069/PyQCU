@@ -348,3 +348,80 @@ coarse-c64 only）。KUPL/Torch 默认未改（KUPL NSLS/任务书配方仍显�
 - 验证：`git diff` 中 C++ 改动均为 `//` 注释行（另含 AGENTS 文档与 Torch
   docstring 注释性文字）；`git diff --check` 干净；`audit-docs-skills.py`
   PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；大文件闸门 PASS。
+
+## 10. skills 全面复核：修正错误与更新过时（2026-12-18）
+
+用户指示：再检查所有 skills，修正错误部分，更新过时部分。逐项对照当前源码、
+C API 清单、测试与近期任务结果复核 46 个技能，修正如下：
+
+- 头文件 / 源 / C API 计数与清单：
+  - `pyqcu-cpp-qcu-include`（SKILL + AGENTS）、`pyqcu-cpp-qcu`、`skills/AGENTS.md`：
+    include 24→28，补齐 `boundary_phase.h`、`lattice_stout.h`、
+    `multigrid_quda_setup.h`、`multigrid_quda_demux.h` 说明；`lattice_sap.h` 由
+    “5-stream MG 平滑器”更正为**实验原型、未接入生产 V-cycle**；`lattice_clover_multigrid.h`
+    5745→7863 行并补当前算法摘要。
+  - `pyqcu-cpp-qcu-src`（SKILL + AGENTS）：src 32/34→37；补 `apply_stout.cu`、
+    `apply_clover_dirac.cu`、`apply_multigrid_a.cu`、`apply_multigrid_a_coarse.cu`
+    与 `lattice_stout.cu`；补充 `getCloverBistabCgIterationsQcu`、Clover
+    prepare/reconstruct、`applyCloverMultigridPreconditioner*`、Strict
+    `FineMatPC`、`multigrid.cu` 中的 null/transition/local-stencil C API 入口；
+    注明 `testMultigridStrictGlobalReductionQcu` 不在 `pyqcu.h`。
+  - `pyqcu-cpp-qcu-python`（SKILL + AGENTS）、`pyqcu-cuda`、根 `AGENTS.md`：
+    `pyqcu.h`/`qcu_api.pxd` 37/41/44→**49** 个入口（KUPL 兼容 41）；
+    `qcu_api.pxd` 38→50 行；`qcu.pyi` 不再写死 390 行，改为“覆盖全部 49 个入口”；
+    CUDA-only 清单在根 AGENTS 中补 `applyMultigridBuildTransitionStencilQcu`；
+    `pyqcu-cuda` 的 `libqcu.so` 导出由 40 apply* 更正为 45 apply*（49 total），
+    Cython API 表补齐全部 49 项（含 test/get/verify、Stout、A 版、transition、
+    持久预条件子等）。
+- 默认行为与预条件：
+  - `pyqcu-cuda`：更正“单 rank 默认 even-even”——实际
+    `even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank`：单 rank
+    固定 fused symmetric odd-Schur（`EVEN=1` 也不能覆盖）；多 rank 的 symmetric
+    求解默认 even-even，大格点双精度 full（>=600000 sites、非 mixed、env 未设）
+    自动回落 odd-Schur。
+- null vector 生成器与缓存：
+  - `pyqcu-null-vec`：把 `nv_iters=2` / 收紧 `nv_tol` 退化的调参表明确限定为旧
+    逐列逆迭代生成器（`build_schur_levels`，`inverse-iteration/2`）；补 2026-12-16
+    起 CUDA/KUPL 原生默认 `block-subspace/1`（生产 mg_best `--nv-iters 3 --nv-tol 1e-2`）、
+    `nv_builder` cache identity 与不同 revision 不可混用的边界；同步更新
+    `skills/AGENTS.md` 行摘要。
+- 求解器 / MG 过时描述：
+  - `pyqcu-solver`：Torch `LegacyMultigrid` 已支持 `outer_solver="ca-gcr"`（仍无
+    FGMRES、无 CG）；更正 CUDA `params[54:58]=0` 已由 `parse_params()` 升级解释为
+    FGMRES(10)+MR+post20 且 `_MG_MU_PRE_=-1`，旧 BiCGStab+周期粗修正需显式弃用
+    `_MG_MODE_BICGSTAB_`；更新 `_MG_MU_PRE_`（-1=0 步、0=未设默认 4）与 mu_post
+    后平滑说明；深层 transition 与 KUPL 外层历史注记更新。
+  - `pyqcu-multigrid`：更正“Transition ≥2 无法用 C++ builder、只能 Python”——
+    `mg_transition` 管线在 CUDA 上自 2026-12-13 起默认调用 C++ tagged transition
+    builder `applyMultigridBuildTransitionStencilQcu` 与 fused coarse solve；保留
+    Galerkin/Gram 双门与 `inverse-iteration/2` identity；标注 2026-12-07 与
+    2026-12-06 推荐/参数为历史并指向当前 mg_best（coarse-max-iter 8 / ctol 1e9）；
+    更正 `apply_mg_prec_mixed`“无 post-smoothing 未修”为已补齐 mu_post/fine64。
+  - 同步更新 `skills/AGENTS.md` 的 multigrid/null-vec/cpp-qcu 行，以及
+    `pyqcu-solver/references/{fgmres-port,mg-cache-comparison}.md` 的历史范围与
+    transition 说明；`pyqcu-kupl` 补 41 兼容符号 vs CUDA 49 的说明与当前外层菜单。
+- 三端状态与集群环境：
+  - `pyqcu-three-backend-parity`：保留 2026-12-08 快照但更正逐层混合精度、真混合
+    精度（CUDA coarse-c64/fine64 + G40 多 rank；KUPL mixed-coarse/fine64）与 KUPL
+    Strict 测试覆盖行，并移除“以旧 logs/v20261208.txt 为唯一口径”。
+  - `pyqcu-env-ac9r` / `pyqcu-env-kunshan`：全量 .cu 34→37；Kunshan L48 批次注记
+    补充 2026-12-18 起 qcu-mg 默认 `--build-batch-size 4`；`env-nsls/references/traps.md`
+    更正“KUPL 比 CUDA 多一个符号”的历史表述（当前 KUPL 41 为 CUDA 49 的子集，
+    8 个 CUDA-only）。
+- 复核中顺带修正的同步缺陷（非 skills 文本，但被技能声明为不变量）：
+  - `pyqcu/cuda/qcu/qcu.pxd` 已落后于 `qcu_api.pxd`（md5 不同、缺 transition 与
+    3 个 preconditioner 入口，缺 stout 顺序差异），已重新复制为逐字节副本
+    （md5 `0ab53274be69c7b91830028942f94354`）；`test_qcu_python_interface_audit.py`
+    的入口计数 41→49。
+  - `pyqcu/cuda/qcu/qcu.pyi` 补 8 个缺失入口存根（CloverDirac、A 版 P/R/coarse、
+    transition stencil、preconditioner Init/Apply/End），并更正 stout 多 rank 与
+    `applyCloverMultigridQcu` 默认路径过时 docstring。
+  - `pyqcu/testing/simple/mg_transition.py` 模块 docstring 同步为 CUDA 默认走
+    C++ tagged transition builder / fused coarse solve（此前仍写“C++ 不能建
+    transition>=2、必须纯 Python 探针”）。
+
+验证：`pytest pyqcu/testing/python/test_qcu_python_interface_audit.py` 24 passed；
+`python3 -m py_compile pyqcu/testing/simple/mg_transition.py` PASS；
+`audit-docs-skills.py` PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；
+`form-large-files-check.sh` PASS；`git diff --check` 干净。本轮仅技能/注释/存根/
+绑定副本与对应静态测试同步，未启动 GPU/DCU/MPI 作业（作业数 0、核数 0）。

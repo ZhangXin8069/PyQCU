@@ -14,20 +14,23 @@ existing convention (``pyqcu/cuda/_multi_gpu.py:84-160`` writes one cache file
 per level, ``:229`` hands the stencil to the next level as
 ``S = lambda v: apply_stencil(hnn, hdg, sit, v)``).
 
-Transition 1 can be built by the C++ gauge + Clover builder because its parent
-operator *is* the fine Wilson-Clover odd-Schur operator.  Nothing in C++ can
-build transition >= 2: ``applyMultigridBuildNullVectorsQcu`` and
-``applyMultigridBuildStencilLocalQcu`` take the parent's gauge and Clover pair
-and require the parent's fine extents to equal the LatticeSet geometry
-(``lattice_solver.cpp:898-899``, ``lattice_multigrid.cpp:1653-1657``).  That
-representation is onsite + one hop, so it can never be the 33-point Galerkin
-stencil of the parent level.  The level-2 build therefore has to be Python, and
-this module is that builder:
+Transition 1 is built by the C++ gauge + Clover builder
+(``applyMultigridBuildNullVectorsQcu`` + ``applyMultigridBuildStencilLocalQcu``)
+because its parent operator *is* the fine Wilson-Clover odd-Schur operator.
+Those two entries cannot build transition >= 2: they take the parent's gauge
+and Clover pair and require the parent's fine extents to equal the LatticeSet
+geometry.  The parent of a higher transition is a 33-tensor Galerkin stencil
+(onsite + two hops), which no gauge + Clover pair represents.  This module is
+the cache-chain builder for every transition >= 2:
 
     parent cache root  ->  lonv/hnn/hdg/sit  ->  parent_matvec = apply_stencil(...)
-      -> give_null_vecs(matvec=parent_matvec, ...)   inverse iteration, rel tol 5e-5
-      -> local_orthogonalize(...)                    two-pass MGS per coarse site
-      -> build_stencil(parent_matvec, basis, ...)    the 33-tensor probe construction
+      -> null vectors: inverse iteration (rel tol 5e-5), two-pass MGS per coarse site
+         CUDA default (2026-12-13): fused C++ coarse dslash + A-coarse solve;
+         Torch ``give_null_vecs`` fallback with PYQCU_MG_TRANSITION_INNER_CPP=0
+      -> 33-tensor stencil:
+         CUDA default: C++ tagged transition builder
+         (applyMultigridBuildTransitionStencilQcu, PYQCU_MG_TRANSITION_CPP=1);
+         Torch probe fallback with PYQCU_MG_TRANSITION_CPP=0 or on CPU devices
       -> write_legacy_mg_rank_slice + ranked manifest
 
 Two gates run **before** anything is published, and a failed gate writes no

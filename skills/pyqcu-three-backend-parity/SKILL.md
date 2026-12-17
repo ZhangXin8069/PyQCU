@@ -93,7 +93,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 4. 在任务书写恢复后的第一条验证命令（作业模板 + `--only` 用例）。
 5. 设备恢复后先跑该命令，通过后把标记改为 `已交叉验证` 并补证据。
 
-## 当前状态（2026-12-08 01:30，随任务书更新）
+## 当前状态（2026-12-08 01:30 快照；2026-12-18 校正下列行）
 
 | 能力 | CUDA/DCU | KUPL | Torch |
 |---|---|---|---|
@@ -102,14 +102,17 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 | stout（单 rank） | 已交叉验证（`cuda/smear/stout` 正式门 4.19e-07） | 已交叉验证 | 已交叉验证 |
 | stout（多 rank 分域） | 已实测（逐轴 face 交换 ghost patch；2/4 rank × c64/c128 × nstep 1/2 × dir_ignore 4/0 与串行 CUDA 逐位 0.0，2026-12-08） | 已交叉验证 | 已交叉验证 |
 | Legacy MG levels=1 | 已实测（L32 生产；c06r2n07 8³×16 c64 92 次/0.0613 s，独立 torch 参考残差 1.12e-6 PASS） | 已交叉验证（c128 解差 ~3e-8） | 已交叉验证 |
-| 逐层混合精度（粗层 c64） | 已实测（L32），细层未实现 | 未实现（显式拒绝） | 部分（full-field 可；parity 多层已修复（两层/三层实测）） |
-| 真混合精度（c128 外层 + c64 MG 预条件） | 未实现（G9，细层 c64 缺） | 两段式已与 Torch 同输入交叉验证（6³×12，解差 1.07e-7） | 已实测 **1.17×/1.55×**（8³×16，配对中位数；固定 V-cycle 无收益，自适应 cycle 预条件） |
+| 逐层混合精度（粗层 c64） | 已实现并实测（`coarse-c64` + `PYQCU_MG_FINE64=1`；`mg_best c128` 默认自动开启，AC9R 见 `logs/v202612172050.txt`） | 已实现并实测（`--mixed-coarse` + `PYQCU_MG_FINE64=1`；NSLS L24 4-rank PASS，见 `pyqcu-kupl/references/l24-mg-success-20261218.md`） | 部分（full-field 可；parity 多层已修复（两层/三层实测）） |
+| 真混合精度（c128 外层 + c64 MG 预条件） | 已实现并实测（G9 细层 c64/coarse-c64 + G40 standalone mixed 支持多 rank；见 `pyqcu-cuda`、`pyqcu-multigrid`） | 已实现并实测（两段式已与 Torch 同输入交叉验证，6³×12 解差 1.07e-7；mixed-coarse/fine64 见 `pyqcu-kupl`） | 已实测 **1.17×/1.55×**（8³×16，配对中位数；固定 V-cycle 无收益，自适应 cycle 预条件） |
 | MRHS 批量 | 未实现（fail-closed） | 未实现（fail-closed） | 未交叉验证（仅 Torch；合成算子 + 本端参考） |
 | mu_post 后平滑（bits 16..23） | 支持（CUDA apply_mg_prec） | 已实现（8³×16 c64 **~2.4×**，G15） | — |
 | MRHS 共享 setup | 未交叉验证（架构同构，待设备） | 已交叉验证（同 gauge/源、atol 1e-9，与 Torch 解差 3.5–4.5e-8；独立加速 1.86×） | 已交叉验证（真实 Dirac，4⁴×8 B=4 **1.84×**，逐位一致；多 rank 批量 G3 2-rank 1.35e-15） |
-| Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 单 rank 已实测 | 单 rank 已实测；staggered/KD 未实现 |
+| Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 测试入口覆盖 1/2/4-rank 与 c64/c128（`pyqcu/testing/kupl/test_strict.py`，见 `pyqcu-kupl`） | 单 rank 已实测；staggered/KD 未实现 |
 | Laplacian 相位 | 已实测；未同输入交叉验证（设备缺失） | 已交叉验证（5 组相位 vs torch 参考逐位 0.0，G22 已修复） | 已交叉验证 |
 | Laplacian eigen | 已交叉验证（1/2 rank） | 已交叉验证 | 已交叉验证 |
 
-> 本表是当前快照；每次阶段结束按规则 1–5 更新，并以任务书
-> `logs/v20261208.txt` 的缺口总表为准。
+> 本表是 2026-12-08 快照；2026-12-18 已校正逐层混合精度、真混合精度与 KUPL Strict
+> 行（见各领域技能与 `logs/v202612172050.txt`、`pyqcu-kupl/references/l24-mg-success-20261218.md`
+> 等证据）。其余行仍是历史快照，每次阶段结束按规则 1–5 更新；当前缺口与配置以
+> `pyqcu-multigrid`、`pyqcu-cuda`、`pyqcu-kupl`、`pyqcu-solver` 与最新任务书为准，
+> 不再以旧 `logs/v20261208.txt` 为唯一口径。

@@ -4,7 +4,7 @@ description: 当任务涉及 cpp/cuda/qcu/include、模板化 CUDA 头文件或 
 ---
 # cpp/cuda/qcu/include
 
-C++ header files for the CUDA backend. 24 templated headers containing CUDA kernel implementations (kernels are inline in headers).
+C++ header files for the CUDA backend. 28 templated headers containing CUDA kernel implementations (kernels are inline in headers).
 
 CUDA/GPGPU production topology is one Python process = one MPI rank = one
 device. The headers remain rank-local; cross-device coordination belongs to
@@ -30,8 +30,11 @@ MPI. `MultiGpuMultigrid` is a test-only exception. See
 | `bistabcg.h` / `cg.h` | BiCGStab and CG algorithm kernels |
 | `lattice_wilson_bistabcg.h` / `lattice_wilson_cg.h` | Wilson solver wrappers |
 | `lattice_clover_bistabcg.h` | Clover BiStabCG solver |
-| `lattice_sap.h` | SAP（Schwarz 交替过程）`sap_mask_kernel`/`sap_update_kernel` — 5-stream MG 的平滑器；已被 `qcu.h:20` 与 `lattice_clover_multigrid.h:40` 实际包含 |
-| `lattice_clover_multigrid.h` | Clover multigrid V-cycle（5745 行，5-stream architecture） |
+| `lattice_sap.h` | 实验性 SAP/Schwarz block smoother 原型（`sap_mask_kernel`/`sap_update_kernel`/`sap_block_minres_kernel`）；仅保留作参考/消融，**未被生产 Legacy-MG V-cycle 使用**（生产平滑器是 MR/Chebyshev + guarded coarse BiCGStab）；`sap_block_minres` 用 0.1×块内邻接的近似算符，不能未经验证用于生产。虽被 `qcu.h`/`lattice_clover_multigrid.h` 包含，不等于已接入 |
+| `lattice_clover_multigrid.h` | Legacy Clover multigrid 核心（当前 7863 行，5-stream 架构）：FGMRES(10)+MR 默认外层、CA-GCR/BiCGStabL 臂、33-tensor 粗 stencil、block-subspace null、FGMRES-GATE、mixed coarse/fine64 |
+| `lattice_stout.h` | CUDA/DCU stout smearing 入口与约定：`quda_staple`（共变 `U^dagger`）vs 历史 elementwise-conj，parity-compressed gauge 布局，多 rank face/corner halo，`dir_ignore` |
+| `boundary_phase.h` | 四方向全局边界相位：离开全局边界的 hop 取负；8 个 hop sign 存在内部 `_HOP_PARAMS_SIZE_=66` 参数块（公开 `params` 仍 58），不占 `set_ptrs` |
+| `multigrid_quda_setup.h` / `multigrid_quda_demux.h` | Tagged 33-run Galerkin 粗算子装配（`PYQCU_MG_QUDA_SETUP=1`）：tag 源、33 shift 收缩/Cholesky、设备端 demux（`PYQCU_MG_DEMUX_GPU` opt-in）；与 `multigrid.cu` 的 tagged setup 配套 |
 | `lattice_multigrid.h` / `multigrid.h` | Multigrid restrict/prolong/coarse-dslash |
 | `laplacian.h` / `lattice_laplacian.h` | Laplacian operator |
 | `gauss_gauge.h` | Gaussian gauge field generation |
@@ -53,7 +56,7 @@ communicator is created only for local grid product one and freed in `end()`.
   `set_ptrs[80]` 存放持久 hierarchy；这些槽位不替代
   `params[_SET_INDEX_]` 指向的 `LatticeSet` 槽位。
 
-## Legacy Clover MultiGrid 性能机制（2026-08-25，dev84）
+## Legacy Clover MultiGrid 性能机制（2026-08-25，dev84；历史记录）
 
 - CUDA Graph 段回放（8 迭代/段）——WSL2 ~300µs/内核执行税的对症解（成本单位是内核个数）
 - 零拷贝映射内存标量传递 + 守卫标量内核（mg_give_1beta_rp / mg_give_1alpha /

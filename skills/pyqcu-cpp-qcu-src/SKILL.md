@@ -22,14 +22,17 @@ device. Do not add or invoke a single-process multi-device production driver;
 | `apply_clover_dslash.cu` | `applyCloverDslashQcu` |
 | `apply_wilson_bistabcg.cu` / `apply_wilson_bistabcg_dslash.cu` | Wilson BiStabCG solver + its dslash |
 | `apply_wilson_cg.cu` / `apply_wilson_cg_dslash.cu` | Wilson CG solver + its dslash |
-| `apply_clover_bistabcg.cu` / `apply_clover_bistabcg_dslash.cu` | Clover BiStabCG solver + its dslash |
+| `apply_clover_bistabcg.cu` / `apply_clover_bistabcg_dslash.cu` | Clover BiStabCG solver + its dslash；含 `getCloverBistabCgIterationsQcu`、`applyCloverBistabCgPrepareQcu`/`ReconstructQcu` |
+| `apply_clover_dirac.cu` | `applyCloverDiracQcu`（Clover Dirac 全算子入口，CUDA-only） |
 | `apply_clover.cu` / `apply_clovers.cu` | Clover 项构造与逆（`applyCloverQcu`/`applyCloversQcu`） |
+| `apply_stout.cu` | `applyStoutSmearQcu`（stout smearing；`nstep/rho/dir_ignore/staple_convention`） |
 | `apply_gauss_gauge.cu` | `applyGaussGaugeQcu` 高斯规范场生成入口 |
 | `apply_laplacian.cu` | `applyLaplacianQcu` |
-| `apply_multigrid.cu` | Legacy MG restrict/prolong/coarse-dslash |
-| `apply_clover_multigrid.cu` | Legacy Clover multigrid 求解入口（`applyCloverMultigridQcu` C API 桥） |
+| `apply_multigrid.cu` | Legacy MG restrict/prolong/coarse-dslash（含 `applyMultigridCoarseDslashWideQcu`） |
+| `apply_multigrid_a.cu` / `apply_multigrid_a_coarse.cu` | A 版物理 `applyMultigridPhysicalProlongQcu`/`RestrictQcu` 与粗层求解 `applyMultigridACoarseSolveQcu`（CUDA-only） |
+| `apply_clover_multigrid.cu` | Legacy Clover multigrid 求解入口（`applyCloverMultigridQcu`）与持久一次性 V-cycle 预条件子 `applyCloverMultigridPreconditioner{Init,,End}Qcu`（CUDA-only） |
 | `apply_clover_multigrid_verify.cu` | Legacy MG 与参考实现对照（`verifyCloverMultigridQcu`） |
-| `apply_multigrid_strict.cu` | Strict full-coarse `X/Y/Yhat`、MATPC、prepare/reconstruct、逐层 full-coarse R/P、持久递归 V-cycle 与 fused right-FGMRES |
+| `apply_multigrid_strict.cu` | Strict full-coarse `X/Y/Yhat`、MATPC（含 `applyMultigridStrictFineMatPCQcu`）、prepare/reconstruct、逐层 full-coarse R/P、持久递归 V-cycle 与 fused right-FGMRES；另导出 `testMultigridStrictGlobalReductionQcu`（不在 `pyqcu.h`） |
 
 ## 内核实现层（被上面的入口/头文件调用，不直接导出 C 符号）
 
@@ -39,7 +42,8 @@ device. Do not add or invoke a single-process multi-device production driver;
 | `clover_dslash_single.cu` / `clover_dslash_multi.cu` / `clover_dslash_comm.cu` | Clover dslash: single-GPU, multi-GPU, halo exchange |
 | `bistabcg.cu` | BiCGStab 标量/向量更新内核（`bistabcg_give_1beta/_1rho_prev/_1alpha/_1omega/_1diff2`…） |
 | `cg.cu` | CG 标量/向量更新内核（`cg_give_*`） |
-| `multigrid.cu` | Legacy MG 内核：restrict/prolong(+cast)、coarse pack/unpack halo |
+| `multigrid.cu` | Legacy MG 内核：restrict/prolong(+cast)、coarse pack/unpack halo、tagged 33-run 装配；并定义 C API `applyMultigridLocalOrthogonalizeQcu`、`applyMultigridBuildNullVectorsQcu`、`applyMultigridBuildTransitionStencilQcu`、`applyMultigridBuildStencilLocalQcu` |
+| `lattice_stout.cu` | CUDA stout smearing 内核/模板实例化 |
 | `gauss_gauge.cu` | `give_random_8dtzyx`、`_make_gauss_gauge` |
 | `laplacian.cu` | Laplacian 内核 + 逐维 send/recv |
 | `lattice_set.cu` | `give_param`（params → 设备常量的模板实例化） |

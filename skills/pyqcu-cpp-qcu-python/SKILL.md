@@ -17,18 +17,20 @@ CUDA 生产程序保持一 Python 进程 = 一 MPI rank = 一 GPU/DCU/GPGPU。AB
 
 | File | 位置 | Purpose |
 |------|------|---------|
-| `pyqcu.h` | `cpp/cuda/qcu/python/` | C 侧 `extern "C"` 声明——41 个入口，字段指针统一以 `long long` 传递，包含 legacy 与 Strict 全部入口；由 `qcu.pyx` 用 `cdef extern from "pyqcu.h"` 引入 |
-| `qcu_api.pxd` | `pyqcu/cuda/qcu/` | **权威** Cython 声明（38 行）；每个 C 调用必须带 `nogil`，`applyInitQcu` 另用 `except +` 转译 C++ 初始化异常，与 `pyqcu.h` 逐项同步 |
-| `qcu.pxd` | `pyqcu/cuda/qcu/` | `qcu_api.pxd` 的逐字节副本（同 md5），供按模块名 `qcu` 引用时使用 |
-| `qcu.pyx` | `pyqcu/cuda/qcu/` | Python 包装：`from qcu_api cimport ...` 全部 41 个入口；扩展以 C++ 编译，负责控制数组长度/dtype/device/contiguous 门禁与结果转换 |
-| `qcu.pyi` | `pyqcu/cuda/qcu/` | 390 行类型存根（IDE 支持）；`pyqcu/cuda/qcu.pyi` 是指向它的符号链接 |
+| `pyqcu.h` | `cpp/cuda/qcu/python/` | C 侧 `extern "C"` 声明——49 个入口，字段指针统一以 `long long` 传递，包含 legacy、Strict 全部入口及 CUDA-only 扩展；由 `qcu.pyx` 用 `cdef extern from "pyqcu.h"` 引入 |
+| `qcu_api.pxd` | `pyqcu/cuda/qcu/` | **权威** Cython 声明（当前 50 行）；每个 C 调用必须带 `nogil`，`applyInitQcu` 另用 `except +` 转译 C++ 初始化异常，与 `pyqcu.h` 逐项同步 |
+| `qcu.pxd` | `pyqcu/cuda/qcu/` | `qcu_api.pxd` 的逐字节副本（同 md5；修改后必须一起复制，`test_qcu_python_interface_audit.py` 检查），供按模块名 `qcu` 引用时使用 |
+| `qcu.pyx` | `pyqcu/cuda/qcu/` | Python 包装：`from qcu_api cimport ...` 全部 49 个入口；扩展以 C++ 编译，负责控制数组长度/dtype/device/contiguous 门禁与结果转换 |
+| `qcu.pyi` | `pyqcu/cuda/qcu/` | 类型存根（覆盖全部 49 个入口；IDE 支持）；`pyqcu/cuda/qcu.pyi` 是指向它的符号链接 |
 
 `pyqcu.h` 必须与 `pyqcu/cuda/qcu/qcu_api.pxd` 完全同步；声明、参数顺序或返回类型
 不一致可能导致静默内存破坏。**核对方式**：数两侧的声明条数——
 `grep -cE '^(void|int|double) [A-Za-z_]+Qcu' cpp/cuda/qcu/python/pyqcu.h` 与
-`qcu_api.pxd` 中 `cdef extern` 块内的函数行数，两者应相等（当前均为 37）；
+`qcu_api.pxd` 中 `cdef extern` 块内的函数行数，两者应相等（当前均为 49）；
 再抽查每个签名的参数个数。`apply_multigrid_strict.cu` 另导出 `testMultigridStrictGlobalReductionQcu`，
 它**不在** `pyqcu.h` 中——加新边界函数时不要把「.cu 里有定义」当作「ABI 已声明」。
+新增 CUDA-only 入口时还要同步 `pyqcu/test/kupl_qcu.py` 的 `cuda_only_names` 与
+`pyqcu/testing/kupl/check_abi.py`（KUPL 侧当前 41 个兼容符号）。
 
 ## Shared flat-array ABI
 

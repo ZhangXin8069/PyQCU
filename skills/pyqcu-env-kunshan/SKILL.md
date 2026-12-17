@@ -187,7 +187,7 @@ pyquda_use_torch
 export OMP_NUM_THREADS=4
 export PYQCU_BUILD_JOBS=8
 
-# 1) 原生库（CMake 3.25 + DTK nvcc；约 10-15 min，34 个 .cu）
+# 1) 原生库（CMake 3.25 + DTK nvcc；约 10-15 min，37 个 .cu）
 cd "$HOME/PyQCU"
 bash cpp/cuda/qcu/make-dcu.sh build
 # 产物：data/build/cuda-qcu-dcu/libqcu.so 与 cpp/cuda/qcu/libqcu.so
@@ -300,7 +300,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | L48 in-run MG 在 `comm.gather(local_gauge)` 报 `MPI_ERR_ARG` | LIME 路径原走全局 gauge gather；L48 全局 gauge ~3 GB > mpi4py pickle 2^31 字节上限 | 已加 `_lime_gauge_patch`（按连续 run 直接从 LIME 读本 rank 周期 patch，无 MPI gather）；worker 把 .lime 传入 `gauge_patch_path` |
 | L48 MG `torch.cuda.OutOfMemoryError`（null-vector copy 3.3 GiB） | `build_coarse_assets` 总是新分配 4 个 patch Clover 张量再拷贝，L48 grid214 patch fine_odd 1.84M 点、单个 2.1 GB；4 新 + 2 supplied = 12.7 GB | 已改为直接复用兼容的 supplied CUDA Clover 张量（原地），拷贝前 `empty_cache`，stencil 建完释放 patch Clover |
 | L48 MG `multigrid.cu:3398` OOM（第一次，旧 null 缓存） | 正交化后旧 3.3 GiB null-vector 仍在 torch 缓存 | 已加 `flat_null=None; torch.cuda.empty_cache()` 释放旧 buffer |
-| L48 MG `multigrid.cu:3398` OOM（第二次，batch32） | tagged stencil 分配 `src_batch+schur_batch = 2*run_group*field`；默认 `--build-batch-size 32` 在 L48 patch（field=337.5 MiB）需 ~21 GiB | L48 用 `--build-batch-size 4`（2.64 GiB）；L24/L32 默认 32 无碍 |
+| L48 MG `multigrid.cu:3398` OOM（第二次，batch32） | tagged stencil 分配 `src_batch+schur_batch = 2*run_group*field`；旧默认 `--build-batch-size 32` 在 L48 patch（field=337.5 MiB）需 ~21 GiB | 2026-12-18 起 qcu-mg 驱动默认已是 `--build-batch-size 4`（2.64 GiB）；显式设大 batch 时 L48 仍须用 4，L24/L32 可用 4–32 |
 | L48 null-vector 构建 `make_clover_all` HSA `Illegal_instruction` | `_build_cuda_null_vectors` 在 ~382 MB torch H2D 拷贝后未同步就在 QCU 非阻塞流上启 Clover 内核（`_build_patch_clovers` 已有同类修复） | 已在 `_build_cuda_null_vectors` 加 `torch.cuda.synchronize(device)` |
 | 矩阵/stout 作业重跑已完成格 | 旧 orchestrator 会重跑全部 run | `run_kunshan_matrix.sh` 已传 `--resume`（`report.json` 能解析为 PASS 才跳过；严格门 FAIL 的 run 仍重跑）；L32 6 格可拆 `CELLS="raw:point ..."` |
 | stout 1×0.125 规范场在 mass=−0.277 下 BiCGStab 迭代暴涨到 474–698 / 甚至 max-iter | stout smearing 改变规范场临界质量，该质量下算符近奇异（两侧迭代一致：c64 482/474、c128 698/661；MG 26/39） | 这是物理条件数不是 bug；stout×wall PyQCU c64 均匀 BiCGStab 2000 迭代未到 1e-6（真残差 2.06e-6，严格门 FAIL），需 MG（23 it/0.9022 s）；MG tune 胜者从 raw 的 `bicgstab` 变为 `fgmres-mu8`/`mu6-pre4` |

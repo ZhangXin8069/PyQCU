@@ -1,5 +1,10 @@
 # KUPL Legacy-MG: the single FGMRES outer solver
 
+> **历史范围（2026-11-25 时点）**：本文记录 KUPL 刚切到 FGMRES 时的状态。之后
+> KUPL 已补齐 CA-GCR、BiCGStabL(2)、MR/Chebyshev、mu_post 后平滑与 block-subspace
+> null builder（2026-12-14..16 对齐，见 `../SKILL.md`）；下文“只有 FGMRES 外层/没有
+> post-smoothing”只描述当时版本，不是当前实现。
+
 The port, the two same-configuration three-arm measurements, the verdict, and the
 list of what the port deleted. Split out of `SKILL.md` to keep the entry point under
 the 500-line gate; the content is unchanged.

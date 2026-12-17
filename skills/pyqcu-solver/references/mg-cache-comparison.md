@@ -99,7 +99,11 @@ anisotropic (2,2,2,1), E=(3,3)  : 4.26e-16，同为 33 个 offset
 的入口都只收细层 gauge 与 Clover（`cpp/kupl/qcu/src/apply_multigrid.cpp:232,281`）。
 Wilson-Clover 是 onsite + 1 hop，33 点 stencil 有 2 hop 耦合，没有任何 gauge 能
 复现它，两个 builder 会静默构建**另一个**算子的层级（§177）。level 2 的构建因此
-必须留在 Python/torch，那里 matvec 是参数。
+必须走 `mg_transition` 管线（不能喂 coarse gauge）。**2026-12-13 起 CUDA 上该
+管线默认调用 C++ tagged transition builder `applyMultigridBuildTransitionStencilQcu`**
+（`PYQCU_MG_TRANSITION_CPP=1`；父层 33-tensor stencil 上的 33-run tagged 拟合，
+fused coarse solve 为默认内层），Torch 探针仅作回退/A-B；见
+`docs/mg_transition_builder_20261213.md`。
 
 ### 建链并跑三层的可复现配方（2026-11-25 实测通过）
 
@@ -108,7 +112,7 @@ Wilson-Clover 是 onsite + 1 hop，33 点 stencil 有 2 hop 耦合，没有任�
 | 工具 | 职责 | 是否随包发行 |
 |---|---|---|
 | `pyqcu.test --mg-levels N` | N 层**求解**；深层根只消费、不构建 | 是 |
-| `pyqcu.testing.simple.mg_transition` | 构建 transition ≥ 2（33-tensor 探针） | 否（checkout-only） |
+| `pyqcu.testing.simple.mg_transition` | 构建 transition ≥ 2（CUDA 默认 C++ tagged 33-run builder，Torch 探针为回退；两道发布门） | 否（checkout-only） |
 | `pyqcu.testing.simple.kupl_multigrid.py` | 只构建 transition 1；它的 `--levels` 是"要建的层级数"，2 即上限 | 否 |
 
 在计算节点上（launcher 三要素见 `pyqcu-testing/references/remote-l48-experience.md`，
@@ -122,7 +126,7 @@ python -B pyqcu/testing/simple/kupl_multigrid.py \
   --write-coarse-cache <L1> --gauge <gauge.h5> --source <source.h5>
 # 实测：status=PASS，builder 186 s（stencil 171 s），lonv [12,12,8,2,8,2,8,2,8,2]
 
-# 2) transition 2：Python 探针，父层已是 33-tensor
+# 2) transition 2：mg_transition（CPU 上走 Torch 探针；CUDA 默认 C++ tagged builder），父层已是 33-tensor
 python -B -m pyqcu.testing.simple.mg_transition \
   --parent <L1> --output <L2> --parent-lattice 16 16 16 32 \
   --mg-grid 2 2 2 2 --dof 12 2 --dtype c64 --samples 3 --seed 42
