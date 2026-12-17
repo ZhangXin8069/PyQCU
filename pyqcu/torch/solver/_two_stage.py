@@ -17,6 +17,20 @@ that builds the *same* operator in a requested dtype (the operator depends on
 the gauge and Clover term, which must be cast consistently); keeping the
 factory explicit avoids silently solving two different operators.
 """
+# BACKEND-DIVERGENCE (mixed precision semantics, 2026-12-18):
+# 两段式是 "两次完整 solve + 热启动" 的求解器级近似（c64 完整解 → upcast →
+# c128 校正），不同于：
+#   * 单次真混合 Clover BiCGStab（Torch `mixed_bistabcg` / CUDA G40
+#     `PYQCU_CLOVER_BISTABCG_MIXED=1` / KUPL `KUPL_CLOVER_MIXED=1`）——一次外层
+#     循环里的可靠真残差刷新；
+#   * Legacy-MG 混合层级（`PYQCU_MG_COARSE_C64`+`FINE64` / KUPL `--mixed-coarse`）——
+#     外层 c128 FGMRES + c64 V-cycle 预条件；
+#   * CUDA/KUPL 原生的 `--two-stage` 等价物（mpi/worker.py、kupl_two_stage.py）
+#     在各自原生求解器内实现，默认 atol/阶段参数与这里独立演化。
+# 三者不可互称，迭代数和 wall-clock 不可互比；跨端比较请固定用最终精度独立真残差
+# 与解向量相对差（见 docs/mixed_precision.md）。
+# 注意：`stage_atol/atol` 在默认 `if_rtol=False` 下是绝对容差；原生驱动通常按
+# ||b|| 相对容差（relative）解释，跨端复现时显式传 if_rtol=True 并核对口径。
 from __future__ import annotations
 
 import time

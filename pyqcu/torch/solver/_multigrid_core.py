@@ -22,6 +22,17 @@
 探测 ``RDP`` 的代价是 O(粗格点数 × 粗自由度)；关闭时 ``apply`` 仍严格
 执行矩阵自由的 ``R(D(P(x)))``。
 """
+# BACKEND-DIVERGENCE (Strict-MG, 2026-12-18):
+# Strict-MultiGrid 已于 2026-12-09 **事实弃用**（构造发
+# StrictMultigridDeprecationWarning，只作对照/参考，不得作为默认或生产优化
+# 对象）。本文件是 Torch/Python 参考实现：Spin 4→2 显式映射、Y/X/Yhat 资产、
+# full-field/Schur 双布局；原生 CUDA/KUPL Strict 实现与其数学骨架相同但工程
+# 不同：CUDA 用 native kernel + mr_smooth + 非阻塞 halo/event 重叠，KUPL 用
+# 1 维最优步长 Richardson 平滑 + 阻塞 Sendrecv（见
+# docs/kupl_vs_cuda_algorithms_20261114.md §7）。因此 Torch Strict 与原生
+# Strict 的迭代数、残差轨迹、setup 资产不能逐项对照；不要用 Torch Strict
+# 的数字判断原生 Strict 或 Legacy-MG 的性能/收敛性。Legacy-MG 才是当前默认
+# 路线（且 Torch Legacy 本身与原生 Legacy 也不同，见 _legacy_multigrid.py 头部）。
 
 from __future__ import annotations
 

@@ -7,6 +7,23 @@ return the hopping contribution only, and the caller adds the on-site term
 back.  The four-direction boundary phase is applied through the same
 ``boundary_phase`` argument as the native backends.
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# 离散算符本身与原生两端逐项相同：
+#   M_hoppu = -kappa/u_0 * [(1 - gamma_mu) U_mu(x) delta_{x+mu}
+#                          + (1 + gamma_mu) U_mu^dag(x-mu) delta_{x-mu}]
+# gamma 基来自公共 pyqcu.lattice（CUDA 线程内展开、KUPL gamma 预投影到 2x3 复向量
+# 做 18 MAC/direction，均由此同一代数导出）。boundary_phase 也与 QUDA/CUDA/KUPL
+# 一致：把全局边界处的 link 取负（wrap slice 上乘 -1），不是另加相位因子。
+# Torch 的差异在实现层：
+#   * Torch 在 hopping 初始化时一次性生成 [12,12,x,y,z,t] 的稠密 hopping 矩阵，
+#     之后用 torch.einsum("Ss,sCxyzt->SCxyzt", ...) 逐方向收缩；原生 CUDA/KUPL
+#     在 dslash 调用内按 site 即时乘 gauge（CUDA 元数据只存 6 个复数 gauge，
+#     KUPL 存 9 个复数 + site-lane SIMD）。
+#   * 因此同一场/同一 gauge 下 Torch 的 hopping 输出与原生只保证舍入级一致
+#     （但比完整 Clover dslash 更敏感于求和顺序）；若与原生 matvec 对拍不一致，
+#     先核对 kappa/u_0 的标量精度（下一个注释）、boundary_phase 是否一致、以及
+#     U 的 [3,3,4,x,y,z,t] 轴约定，而不是先怀疑 gamma 代数。
+# 详见 docs/kupl_vs_cuda_algorithms_20261114.md §3。
 from __future__ import annotations
 
 import torch
@@ -421,6 +438,11 @@ def give_hopping_plus(ward: int, U: torch.Tensor, kappa: Optional[torch.Tensor] 
         # U[..., L-1, mu] for the temporal direction, generalised per axis).
         U_mu = apply_wrap_sign(U_mu, ward, at_start=False)
     _factor = _kappa_over_u0(kappa, u_0)
+    # BACKEND-DIVERGENCE: M_mu^+ = -kappa/u_0 (1 - gamma_mu) ⊗ U_mu, identical to
+    # the CUDA/KUPL hopping convention (CUDA expands (1-gamma) inside the dslash
+    # kernel; KUPL pre-projects the spinor).  `ward_key`/`ward` mapping and the
+    # [3,3,...] U layout must match native (lattice.wards); boundary_phase is
+    # folded into the global wrap link above, exactly like QUDA/CUDA/KUPL.
     return - _factor * _torch.einsum(
         'Ss,Ccxyzt->SCscxyzt', I_minus_gamma, U_mu).reshape([12, 12]+list(U.shape[-4:]))  # sc->e
 
@@ -451,6 +473,11 @@ def give_hopping_minus(ward: int, U: torch.Tensor, U_head: Optional[torch.Tensor
         U_dag_minus = apply_wrap_sign(
             U_dag_minus, ward, at_start=True)
     _factor = _kappa_over_u0(kappa, u_0)
+    # BACKEND-DIVERGENCE: M_mu^- = -kappa/u_0 (1 + gamma_mu) ⊗ U_mu^dag(x-mu);
+    # U_dag_minus needs the preceding rank's tail link (U_head) when the axis is
+    # MPI-partitioned — Torch exchanges it in hopping.__init__ via blocking
+    # Sendrecv/NumPy.  Same operator as native; only summation order/halo path
+    # differ (see module header and _operator.py halo comment).
     return - _factor * _torch.einsum(
         'Ss,Ccxyzt->SCscxyzt', I_plus_gamma, U_dag_minus).reshape([12, 12]+list(U.shape[-4:]))  # sc->e
 

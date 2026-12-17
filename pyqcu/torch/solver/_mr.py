@@ -5,6 +5,15 @@ non-Hermitian operator (``matvec_dag`` defaults to ``matvec``).  It is used as
 the smoother inside the multigrid hierarchy and is also available as a
 standalone iterative solver; ``omega`` overrides the step size.
 """
+# BACKEND-DIVERGENCE (smoother, 2026-12-18):
+# 本函数是 Torch 的通用 MR 平滑/迭代实现；原生 CUDA `lattice_clover_multigrid.h`
+# 的 `mr_smooth` 与 KUPL `mg_arithmetic.hpp` 的 MR/Chebyshev 平滑器在 MG 循环内
+# 按各自 kernel/向量化路径实现（步长/守卫/残差更新时机不同）。`omega` 阻尼、
+# `matvec_dag=None` 假定自共轭的语义也属于 Torch 调用约定：对非自共轭算符必须
+# 显式传 matvec_dag（如 Wilson 全算符用 γ5·A·γ5），否则迭代会发散——这是数值
+# "跑飞"的常见原因，而非原生实现 bug。比较 Torch 与原生 MG 时，平滑行为/次数
+# 与步长不同，迭代数不可互推；用同一算符的独立真残差与解差判定。
+# 详见 docs/kupl_vs_cuda_algorithms_20261114.md §6（MR 定义一致性核对）。
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List

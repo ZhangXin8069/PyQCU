@@ -5,6 +5,38 @@ BiCGStab used by the legacy hierarchy.  The functions assume the parity or
 full-field layouts documented in :mod:`pyqcu.torch.dslash`; they do not own a
 hierarchy lifecycle (that is :class:`pyqcu.torch.solver.LegacyMultigrid`).
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# 这些工具与原生 CUDA/KUPL 共享物理概念（33-tensor Galerkin 粗算子、块局部
+# 正交 null 基、restrict/prolong 的伴随关系 R = P^H），但算法实现不同——数值
+# 对不上时先核对下面的差异点，不要把 Torch 的中间数组与原生 cache 逐元素比较：
+#   * null-vector builder：`give_null_vecs` 采用"新随机列 + 逐列逆迭代"
+#     v <- v - S^{-1}(S v)（用 Torch `bistabcg`，默认相对容差 5e-5），按列顺序
+#     处理；CUDA/KUPL 原生默认 `block-subspace/1`：E 列一起、每轮每列解一次
+#     S x = v（nv_tol）后对全部 E 列按 coarse block 做两遍 MGS CGS2，共 nv_iters
+#     轮，最后一轮转 blocked（见 docs/kupl_vs_cuda_algorithms_20261114.md §6、
+#     logs/v202612160245.txt）。因此 Torch 生成的 lonv 与原生 cache 中的 lonv
+#     不是同一组向量；只允许同端 setup->同端 solve，禁止混用或要求逐元素相等。
+#     原生 legacy 还保留 `KUPL_NV_BUILDER=inverse` 的旧逐列逆迭代，与 Torch 结构
+#     更接近，但仍无 block CGS2 轮次语义。
+#   * 33-tensor 布局共享：`load_legacy_mg_assets` 能直接读 CUDA/KUPL 缓存的
+#     lonv=[E,e,X,x,Y,y,Z,z,T/2,t]、hnn=[2,4,E,E,X,Y,Z,T/2]、
+#     hdg=[2,2,6,E,E,...]、sit=[E,E,...]；但 Torch parity 层级（LegacyMultigrid
+#     support_parity=True）明确拒绝 cached 资产（用 lazy Galerkin R S P），
+#     只有 full-field 层级能消费原生 cache；反向禁止原生 solve 消费 Torch 资产。
+#   * 粗 stencil 构造：Torch `build_stencil*` 在 Python 里逐 coarse 点/批量 probe
+#     完整（或局部窗口）Schur matvec；CUDA 是 multigrid.cu 的 batched window
+#     kernel（66-int local params，可处理相位方向全窗口），KUPL 是
+#     lattice_multigrid.cpp 的 overlap patch builder。同一数学 P^H D P、同一
+#     存储约定，但舍入与探针顺序不同（典型相对差 c64 ~1e-7–1e-6）；
+#     且 Legacy 33-tensor 的 half-split 约定要求 coarse extent >= 2（见
+#     _require_coarse_extents），extent=1 只有 Strict builder 处理。
+#   * 局部正交化：CUDA 设备上的 `local_orthogonalize` 直接调原生 C++ CGS2
+#     (`applyMultigridLocalOrthogonalizeQcu`)；CPU/GPU torch 路径用两遍 MGS
+#     (CGS2) 的批量实现；NPU 走 `_npu` 变体。三者的正交化定义/阈值一致，
+#     但浮点求和顺序与 npu 路径不同；与原生 cache 的 lonv 对拍时差异可能
+#     出现在最后一轮归一化/正交化的 ~1e-7 量级。
+# 详见 skills/pyqcu-multigrid/SKILL.md「硬性要求 1：同端 solve 必须用同端 cache
+# 生成器」、docs/kupl_vs_cuda_algorithms_20261114.md §6。
 from __future__ import annotations
 
 import math
@@ -40,6 +72,13 @@ def load_legacy_mg_assets(
     ``sit=[E,E,X,Y,Z,T/2]``.  ``source`` may be an HDF5 path or an already
     loaded mapping with these four tensors.
     """
+    # BACKEND-DIVERGENCE (cache consumption): 这里只校验布局/形状并搬运；资产本身
+    # 必须由对应端 builder 生成（CUDA/KUPL 的 C++ builder 或 Torch 自己的
+    # build_stencil*）。Torch LegacyMultigrid 的 full-field 路径
+    # (support_parity=False) 可直接消费此缓存；parity 路径在调用方显式拒绝
+    # cached coarse assets（_legacy_multigrid.py:init 的 NotImplementedError），
+    # 因为 Torch 尚未实现 Schur 33-stencil 的存储格式。跨端混用资产会造成
+    # "能跑但迭代数/残差偏差"的隐性不一致：同端 setup 规则是硬性的。
     if isinstance(source, Mapping):
         missing = sorted(set(LEGACY_MG_ASSET_DATASETS) - set(source))
         if missing:
@@ -120,6 +159,19 @@ def give_null_vecs(
 ) -> torch.Tensor:
     from pyqcu.torch import solver
 
+    # BACKEND-DIVERGENCE (null-vector algorithm, 2026-12-18):
+    # Torch 的 null 向量建法 = 逐个向量独立做
+    #     v <- v - S^{-1}(S v)     （S^{-1} 用 Torch bistabcg 相对容差 tol 解）
+    # 每列独立归一化，可选用 ortho_r/ortho_null_vecs 做逐列 Gram-Schmidt。
+    # 原生 CUDA/KUPL 默认不是这样：它们用 block-subspace/1 迭代——E 列一起做
+    # nv_iters 轮，每轮逐列解 S x = v（nv_tol）后对全部 E 列按 coarse block 做
+    # 两遍 MGS CGS2 正交化，最后 wrapper 转 blocked（lattice_solver.cpp /
+    # multigrid.cu；对齐记录 logs/v202612160245.txt）。KUPL 旧路径
+    # KUPL_NV_BUILDER=inverse 才是逐列逆迭代（inverse-iteration/2）。
+    # 后果：同一算符上 Torch lonv 与原生 cache 的 lonv 数值/张成基不同（块相干度
+    # 和 rank 谱也不同），不能互换、不能逐元素比较，也不能用 Torch 的
+    # 迭代数/收敛轨迹推断 CUDA/KUPL 的 MG 行为。做跨端对比请使用同一端的
+    # setup→solve，且以独立真残差与解向量差为判据。
     dof = null_vecs.shape[0]
     # NOTE: null_vecs parameter is used as a template for shape/dtype/device only.
     # The input tensor's values are discarded; a fresh random initialization
@@ -179,6 +231,13 @@ def local_orthogonalize(null_vecs: torch.Tensor,
                         coarse_lat_size: List[int] = [2, 2, 2, 2],
                         normalize: bool = True,
                         verbose: bool = False) -> torch.Tensor:
+    # BACKEND-DIVERGENCE (local ortho): CUDA device 上直接调用原生
+    # applyMultigridLocalOrthogonalizeQcu（与 CUDA 求解器同一份 CGS2）；纯 Torch
+    # 路径用两遍 MGS (CGS2) 的批量 matmul 实现，语义与原生 CGS2（两遍 MGS、同一
+    # 依赖阈值）对齐，但浮点求和顺序不同；NPU 走 local_orthogonalize_npu
+    # （einsum 受限实现）。与原生 cache 的 lonv 对拍时允许 ~1e-7 级差异，但
+    # 不应出现秩亏/数量级偏差——若出现先查 E > local_dim、奇数 local extent
+    # 的奇偶错位或 coarse_lat_size 传错，而不是浮点顺序。
     if null_vecs.device.type == 'npu' or force_use_npu:
         return local_orthogonalize_npu(null_vecs=null_vecs, coarse_lat_size=coarse_lat_size, normalize=normalize, verbose=verbose)
     assert null_vecs.ndim == 6, "PYQCU::TOOLS::MATRIX:\n Expected shape [E,e,X*x,Y*y,Z*z,T*t]"
@@ -252,6 +311,11 @@ def local_orthogonalize(null_vecs: torch.Tensor,
 
 
 def restrict(local_ortho_null_vecs: torch.Tensor, fine_vec: torch.Tensor) -> torch.Tensor:
+    # BACKEND-DIVERGENCE (transfer): 数学上 R = P^H（与 native restrict/
+    # prolong 的 Galerkin 转移定义相同，lonv 布局为 blocked [E,e,X,x,Y,y,Z,z,T,t]）；
+    # Torch 用 einsum 一次收缩，CUDA/KUPL 用宽 stencil/预解码 patch 核，
+    # 求和顺序不同 → 仅舍入级等价；lonv 本身若由 Torch give_null_vecs 生成，
+    # 与原生 block-subspace 基不同（见文件头）。
     dtype = fine_vec.dtype
     device = fine_vec.device
     if device.type == 'npu' or force_use_npu:
@@ -747,6 +811,11 @@ def _schur_matvec_batch(op, x_b):
     一次批量 Schur，48 场单次 ~11ms vs 逐场 C++ 1.64ms×48 ≈ 79ms（7 倍）。
     单 rank（grid=1）路径：无 MPI halo，mask 由 give_wilson_plus/minus 处理。
     """
+    # BACKEND-DIVERGENCE: "等价" 只到舍入级（~1e-7）：Torch 用 torch.roll +
+    # einsum 的批量复现原生 CudaSchurOp 的三段 hopping + M_e_inv 顺序；原生
+    # CUDA/KUPL 走各自融合/紧凑 Schur 核（求和顺序、halo 传输路径不同），
+    # 绝对不保证逐位相等。此函数只用于 Torch stencil 批量探测，不得作为
+    # 原生 solve 的输入。
     B = x_b.shape[0]
     from pyqcu import lattice as _lattice
     dest_e = torch.zeros_like(x_b)
@@ -971,6 +1040,15 @@ def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, 
                + hop_nn[pm,d,j,e,c]·in[e, c + pm?(+1):(-1) e_d]
                + hop_diag[s1,s2,pair,j,e,c]·in[e, c + s1 e_d1 + s2 e_d2]
     """
+    # BACKEND-DIVERGENCE (stencil builder): 这里的 sit/hop_nn/hop_diag 阻塞布局
+    # 和 +/- 方向槽位约定与 CUDA `multigrid.cu` / KUPL `lattice_multigrid.cpp`
+    # 的 33-tensor 完全一致（Torch `apply_stencil` 与 C++ wide kernel 对拍用
+    # 同一份数组）。但 Torch 是 Python 逐 coarse 点逐 E 列的探针（或局部窗口
+    # 批量 probe）；CUDA 用 batched window kernel + 66-int local/parity params，
+    # KUPL 用 overlap patch + host OpenMP。同数学 P^H D P，浮点求和/探针顺序
+    # 不同；且 `_require_coarse_extents` 要求每个 coarse 维 >=2（extent=1 的
+    # 轴上 +/- hop 会退化成自耦合，Legacy 约定用 half-split 不成立，Strict 才
+    # 处理）。不要把这里的构建速度或中间差分当成原生 builder 的行为。
     _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd
@@ -1558,6 +1636,12 @@ def build_stencil_local(lsch, lonv, E, lat_fine_odd, lat_coarse_odd,
     (hop_nn, hop_diag, sit)。批量工作区随 K 近似线性增长，显存紧张时可
     显式传入更小的 ``batch_size``。
     """
+    # BACKEND-DIVERGENCE (local stencil): 这是 Torch 自己的局部窗口探测，不见得
+    # 与 CUDA/KUPL 的 local/overlap builder 有相同边界 halo 或相位窗口处理；只
+    # 用于 Torch 层级。若把此 stencil 与原生缓存逐个元素比较出现非舍入差异，
+    # 先查相位方向窗口是否扩到全本地跨度（原生 CUDA builder 在带相位方向把
+    # 窗口扩到 full local extent 并且原点锚定 0，见
+    # docs/kupl_vs_cuda_algorithms_20261114.md / skills/pyqcu-multigrid）。
     _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd

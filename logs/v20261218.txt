@@ -187,3 +187,47 @@ coarse-c64 only）。KUPL/Torch 默认未改（KUPL NSLS/任务书配方仍显�
 - `audit-docs-skills.py` PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；
   `form-large-files-check.sh` PASS；`git diff --check` 干净。
 - 本机无 GPU/无设备实测（未运行真实 solve）；默认配置的 GPU 实测留待调度器作业。
+
+## 7. Torch 后端与原生两端的算法差异注释（2026-12-18）
+
+用户指示：在 torch-qcu 与 cuda-qcu / kupl-qcu 核心算法不同的位置留下详细解释注释，
+防止日后数值对不上却找不到原因。
+
+- 统一标记：`BACKEND-DIVERGENCE`（`grep -rn "BACKEND-DIVERGENCE" pyqcu/torch`，
+  当前 47 处），索引与排查口径写进 `pyqcu/torch/AGENTS.md`。
+- 已注释的核心差异点：
+  - `dslash/_operator.py`：模块级差异总表；hopping 奇偶拆分/时间 t//2 压缩布局
+    vs CUDA 半 T/KUPL t2 component-major；halo 阻塞 Sendrecv+NumPy staging vs
+    KUPL 共享内存窗口/CUDA device-aware；`matvec_parity` Schur 三段式 vs 原生融合/
+    紧凑核；Galerkin 粗算子 Python 逐列 probe（fixed factor 2）vs CUDA batched
+    window / KUPL overlap patch；sitting 12×12 `torch.linalg.inv` vs KUPL 6×6
+    带主元 / CUDA 12×12 无主元 + 6×6 快路；batch probe 路径。
+  - `dslash/_wilson.py`：同一 hopping 定义/gamma/boundary phase 折叠 link；einsum
+    收缩 vs CUDA 线程展开/KUPL gamma 预投影；`kappa/u_0` float 精度（G23）。
+  - `dslash/_clover.py`：系数 `-0.125 κ csw/u_0` 与两端一致；12×12 批量逆 vs
+    6×6 带主元/12×12 无主元；face+corner halo 路径；c128 kappa float32 坑。
+  - `tools/_multigrid.py`：null-vector 逐列逆迭代 vs 原生 block-subspace/1 +
+    两遍 MGS CGS2；Lazy Galerkin vs stored 33-tensor；`load_legacy_mg_assets` 仅
+    full-field 消费原生 cache（parity 显式拒绝）；`local_orthogonalize` CUDA
+    设备直调 C++ 与 CPU/NPU 变体；`build_stencil*` 探针 vs CUDA/KUPL builder；
+    `_schur_matvec_batch` ~1e-7 等价边界。
+  - `solver/_bistabcg.py`：随机初值（未 seed 全局 RNG）/if_rtol 默认 False 绝对
+    容差/每迭代检查/不验真残差/breakdown 抛错 vs CUDA seed23333+每 2 迭代+多
+    rank 一迭代滞后/+KUPL 每轮归约+强制真残差。
+  - `solver/_mixed_bistabcg.py`：`chunk=70` 固定周期 vs CUDA interval 48/delta
+    1e-5、KUPL delta 0.1；I31 与 MG 混合层级隔离。
+  - `solver/_two_stage.py`、`_mixed_mg.py`：两段式/混合 MG 预条件 vs 原生混合
+    MG 层级/两段式的口径差异。
+  - `solver/_legacy_multigrid.py`：默认外层 BiCGStab+周期粗修正+adaptive gate
+    （无 FGMRES 入口）vs CUDA/KUPL FGMRES(10)+MR V-cycle+33-tensor；parity
+    lazy Galerkin 且拒绝 cache；null 基差异；默认 coarse_tol 1e-4/cm200 vs
+    原生 mg_best cm8/ctol 1e9；mix precision 开关缺失；`with_cuda_qcu` 混合路径；
+    48 步 reliable refresh 仅单 rank 模拟。
+  - `solver/_gmres.py` / `_ca_gcr.py` / `_mr.py` / `_multigrid_core.py` /
+    `_krylov_drivers.py` / `smear/_stout.py`：FGMRES 未接 Legacy 外层、CA-GCR
+    参考实现与 Gram retry/FGMRES fallback 差异、MR 自共轭前提、Strict-MG 事实
+    弃用/参考实现、统一 facade 契约≠同一求解器、Stout `staple_convention="quda"`
+    为参考约定（`legacy` 仅逐位历史）。
+- 验证：`py_compile` 全过；`audit-docs-skills.py` PASS docs=77 skills=46；
+  `form-audit.sh` PASS（豁免 31）；大文件闸门 PASS；`git diff --check` 干净。
+  纯注释改动，无运行行为变化。

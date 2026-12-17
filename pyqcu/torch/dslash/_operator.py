@@ -5,6 +5,31 @@ form is ``[E=12, x, y, z, t]`` with spin-major index ``spin * 3 + color``.
 The legacy parity helpers group sites with ``(x + y + z) % 2 == 0/1`` and
 compact the time axis, so an eo/oe/ee/oo block is ``[E, x, y, z, t // 2]``.
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# 数学定义与原生两端一致：同一个 Wilson/Clover 算符（hopping + sitting）、
+# 同一个奇偶 Schur 补 S_o = D_oo - D_oe D_ee^{-1} D_eo、同一组 gamma/κ/csw 约定，
+# 同一个四方向 boundary_phase（把全局边界 link 取负，等价 QUDA/CUDA/KUPL 实现）。
+# 但实现不是同一份算法，数值对不上时先核对下面几点，不要先改数学定义：
+#   1. Torch 用 torch.einsum 对预先生成的 [12,12] 逐点 stencil 做张量收缩；
+#      CUDA 是 thread-per-site 融合 kernel（并在 device 上按 6 复数重建 gauge
+#      第三行、c64 单 rank 把 A_ee^{-1} 融进 Wilson 核），KUPL 是 site-lane SIMD
+#      （gamma 预投影、每方向 18 MAC）。浮点求和顺序完全不同 → 结果只在舍入级
+#      等价，c64 典型 ~1e-7–1e-6、c128 ~1e-14–1e-16 的差异是正常的，不是 bug。
+#   2. halo：Torch 每个方向用阻塞 MPI Sendrecv，并且经 CPU NumPy 中转；KUPL 在
+#      单节点用 MPI_Win_allocate_shared 共享内存窗口 + face/corner cache，CUDA
+#      生产路径用阻塞 MPI_Sendrecv（device-aware/pinned staging）。同数学、不同
+#      累加顺序与边界实现。
+#   3. 奇偶压缩：Torch 把完整 12×12 hopping 再按目标奇偶拆成 M_e/M_o（时间轴折半
+#      t//2）；CUDA/KUPL 的 Schur 求解直接消费紧凑奇偶块/专用核。压缩前必须保证
+#      每个被 MPI 分解的轴 local extent 为偶数，否则全局棋盘奇偶在 rank 边界翻转
+#      （hopping.__init__ 已显式拒绝该情况）。
+#   4. Torch 的 Galerkin 粗算子构造（operator.__init__ 的 fine_hopping 分支）是
+#      Python 逐列探测 + 固定 2 倍粗化；CUDA/KUPL 的 native builder 是批量窗口核/
+#      overlap patch 3 倍（任意 mg_grid）。数学上都应是 P^H D P，只允许同端 setup
+#      给同端 solve 使用（hint: 见 skills/pyqcu-multigrid "同端 cache 生成器"）。
+# 详细源码对照见 docs/kupl_vs_cuda_algorithms_20261114.md（CUDA vs KUPL）与
+# skills/pyqcu-solver/SKILL.md（Torch 外层与 CUDA 的 2×3 消融）。
+# 所有此类注释以 "BACKEND-DIVERGENCE" 标记，可用 grep -rn 检索。
 from __future__ import annotations
 
 import torch
@@ -69,6 +94,18 @@ class hopping:
         self.U = U
         self.grid_size = tools.give_grid_size()
         self.grid_index = tools.give_grid_index()
+        # BACKEND-DIVERGENCE:
+        # 奇偶拆分/布局与原生两端不同之处（数值对不上时先核对）：
+        # - 这里按 (x+y+z+t) 全局棋盘定义奇偶，再因 t 方向奇偶由
+        #   t = 2*t2 + ((x+y+z)&1)^parity 决定而在 M_e/M_o 中把 t 轴压缩成 t//2；
+        #   KUPL 的 parity 压缩也是 t2 折半（component-major），CUDA 则是
+        #   host_params[_LAT_T_]/=2 的半 T 压缩 + move_*_t 的奇偶门控。三者
+        #   存储布局/最内层连续轴不同，但张成的物理空间相同。
+        # - Torch 会先构造完整 [12,12,x,y,z,t] 的 M_plus/M_minus 再按目标奇偶拆块
+        #   （M_e_*/M_o_*）；CUDA/KUPL 的 Schur 求解不依赖这种拆块形式。
+        # - 下面若 MPI 在某个轴上分解且 local extent 为奇数，oooxyzt2poooxyzt 的
+        #   局部坐标棋盘会与全局奇偶错位，混入邻居的互补 parity → 静默错算子；
+        #   所以在传输前显式 fail-closed（不是性能检查，是对拍出来的缺陷）。
         if self.support_parity and self.comm.Get_size() > 1 and self.U is not None:
             # The checkerboard is defined on global coordinates, while
             # ``oooxyzt2poooxyzt``/``give_eo_mask`` use local coordinates.  A
@@ -85,6 +122,15 @@ class hopping:
                         f"extent on every split axis: axis {axis} has "
                         f"{local_extents[axis]} sites for a {count}-way split")
         if self.U is not None:
+            # BACKEND-DIVERGENCE (halo):
+            # Torch 在构造 stencil / 每次 matvec 时都用阻塞 comm.Sendrecv 并且先把
+            # 对面切片拷贝到 CPU NumPy（.cpu().contiguous().numpy()）再拷回设备；
+            # 每个方向每次 matvec 一次 Sendrecv。原生 CUDA 生产路径同样阻塞但走
+            # device-aware/pinned staging（clover_dslash_comm.cu / lat_multi）；
+            # KUPL 单节点把面做成共享内存窗口（MPI_Win_allocate_shared），多节点
+            # 才用 Isend/Irecv，并缓存 face+corner。数学上都是同一 halo，但通信
+            # 顺序/累加顺序不同 → 不要求逐位一致，比较多 rank 与单 rank 结果时应
+            # 用相对范数（经验：c64 1e-7–1e-6，c128 1e-14 量级）。
             for ward in range(4):  # xyzt
                 if self.grid_size[ward] != 1:
                     # Building M_minus needs U(x - mu) at the local head. That
@@ -112,6 +158,12 @@ class hopping:
                     # Split each [12, 12, ...] stencil by destination parity.
                     # The compact sectors retain spin-color rows/columns and
                     # x,y,z, while time is compacted to t // 2.
+                    # BACKEND-DIVERGENCE: 这是 Torch 的 parity 块布局
+                    # [E,x,y,z,t//2]；CUDA/KUPL 的 compact Schur operator 在
+                    # C++ 里使用相同的 t//2 压缩但块顺序/缓存布局不同（CUDA
+                    # [2,4,3,...] 半 T + 奇偶门控；KUPL component-major + t2 最内
+                    # 层）。互相传数组前必须走显式 layout 转换（_layouts.py），
+                    # 不要直接 reshape 冒充。
                     plus_parity = tools.oooxyzt2poooxyzt(
                         input_array=M_plus)
                     minus_parity = tools.oooxyzt2poooxyzt(
@@ -255,6 +307,11 @@ class hopping:
                 "batch hopping source 应为 [B,E,X,Y,Z,T]，"
                 f"得到 {tuple(src.shape)}")
 
+        # BACKEND-DIVERGENCE (batch path): this fused batch einsum + single
+        # Sendrecv per face is a Torch-only probe path; native CUDA/KUPL
+        # builders evaluate the same mathematical probe with their own window/
+        # patch kernels.  Results are only roundoff-equivalent, and the Torch
+        # batch halo still stages faces through host NumPy.
         dtype = src.dtype
         device = src.device
         matrix = self.M_plus_list[0]
@@ -298,6 +355,12 @@ class sitting:
                     # The Clover block is checkerboard diagonal, so inverting
                     # the two compact sectors is equivalent to inverting the
                     # full 12x12 field and avoids a second full-size peak.
+                    # BACKEND-DIVERGENCE (inverse): Torch `inverse` is batched
+                    # torch.linalg.inv on the 12x12 blocks; KUPL uses two 6x6
+                    # partial-pivot Gauss-Jordan blocks and throws on singular;
+                    # CUDA uses 12x12 no-pivot Gauss-Jordan with a runtime 6x6
+                    # fast path.  Same mathematical inverse, c64 roundoff can
+                    # differ (see _clover.py module comment).
                     self.M_e_inv = inverse(clover_term=self.M_e)
                     self.M_o_inv = inverse(clover_term=self.M_o)
                 else:
@@ -376,6 +439,24 @@ class operator:
         self.parity_only = self.hopping.parity_only
         self.verbose = verbose
         if fine_hopping is not None and fine_sitting is not None and local_ortho_null_vecs is not None:
+            # BACKEND-DIVERGENCE (coarse Galerkin operator, 2026-12-18):
+            # 这个 Python 分支按列探测 P^H D P（对每个 coarse 基列各做一次
+            # prolong → fine matvec → restrict）并把结果存成 blocked stencil
+            # (sitting/hopping)，只在 full-field、coarsening factor 2 的 Torch
+            # 层级里使用（见后面 fixed step=2 的限制）。
+            # 原生两端不是这里：
+            #   * CUDA：cpp/cuda/qcu/src/multigrid.cu 的 batched local-window
+            #     builder，用 66-int local/parity params + 窗口 dslash，
+            #     支持非 2 倍 mg_grid（受几何整除约束；还有 C++ tagged
+            #     transition builder）；
+            #   * KUPL：cpp/kupl/qcu/src/lattice_multigrid.cpp 的 overlap patch
+            #     builder，容器语义相同但多 rank 用 1-coarse-block halo patch。
+            # 三者的数学目标都是 P^H D P、存储约定也相同（hnn/hdg/sit 33-tensor），
+            # 但探针实现/求和顺序/粗化因子支持范围不同：不要拿 Torch builder
+            # 生成的资产喂给 CUDA/KUPL 求解器（同端 setup 规则），也不要把
+            # "Torch 能建 2×2×2×2 以外网格" 当成原生能力。Parity 路径（Schur）
+            # 不会走这里，而由 LegacyMultigrid 的 _LazyGalerkinOperator 按每次
+            # 粗 matvec 组合 R S P（不落 33-tensor）。
             # Restriction is the Hermitian adjoint of prolongation (R = P^H).
             # Probing each coarse basis column computes one column of
             # A_c = P^H D_fine P; the result is stored in the same
@@ -612,6 +693,21 @@ class operator:
         source ``[12, x, y, z, t // 2]`` to a compact odd destination; the
         eo/oe steps perform any MPI halo exchange required by their hopping.
         """
+        # BACKEND-DIVERGENCE (Schur 应用, 2026-12-18):
+        # 公式与 CUDA lattice_clover_bistabcg.h（run_eo -> run_oe ->
+        # clover_dslash_oo.give_with_subtract）以及 KUPL lattice_solver.cpp
+        # （apply_schur / solve_compact_bistabcg）完全相同，都是 odd-Schur MATPC。
+        # 但 Torch 每次调用都矩阵自由地做 3 次 hopping（eo/oe/inv/oo）+ 一次逐点
+        # M_e_inv 乘（torch.linalg.inv 预算）：即
+        #   S psi = M_oo psi - M_oe M_ee^{-1} M_eo psi
+        # CUDA 单 rank c64 把 A_ee^{-1} 融进 Wilson 核（c128 不融），KUPL 有
+        # compact Schur 专用路径；同时 Torch 的 M_e_inv 是 12x12 全逆（复数
+        # batched inv），KUPL 用两个 6x6 分块部分主元消元，CUDA 用 12x12 无主元
+        # Gauss-Jordan（运行时探测可走 6x6 快路）。因此同一输入下 matvec 输出的
+        # 舍入误差不同，跨端比较 S·v 时应用相对差（c64 ~1e-7，c128 ~1e-15）。
+        # 另外注意：这里的 compact 时间轴是 t//2 且奇偶基于全局坐标；若在
+        # 被分解的轴上 local extent 为奇数，奇偶会跨 rank 错位（见 hopping.__init__
+        # 的 fail-closed 检查）。
         return self.matvec_oo(src_o=src_o)-self.matvec_oe(src_e=self.matvec_ee_inv(src_e=self.matvec_eo(src_o=src_o)))
 
     # ------------------------------------------------------------------

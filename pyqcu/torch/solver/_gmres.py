@@ -5,6 +5,19 @@ between iterations (an adaptive multigrid cycle is the production use).  The
 ``restart`` parameter bounds the Krylov dimension; the returned solution must
 be validated with an independent full-lattice residual by the caller.
 """
+# BACKEND-DIVERGENCE (FGMRES placement, 2026-12-18):
+# Torch 的 `fgmres` 是独立可调用求解器（供 `MixedPrecisionVCycle`、Torch
+# `torch_mixed_vcycle.py` 等组合），**没有**接入 `LegacyMultigrid` 的默认外层；
+# `LegacyMultigrid` 默认是 BiCGStab + 周期粗修正（见 _legacy_multigrid.py）。
+# CUDA/KUPL 生产 mg_best 则把 FGMRES(10)（m=10 硬编码在 run_fgmres，`--restart`
+# 对 FGMRES 外层无效）作为默认外层，并在每次 V-cycle 用 MR pre/post 平滑
+# （mu-pre 0/mu-post 20）+ FGMRES-GATE 预条件保护。因此：
+#   * 用 Torch `fgmres` + 某个预条件子（如 fixed MR V-cycle）得到的迭代数/残差
+#     轨迹，不能与 CUDA/KUPL 的 FGMRES(10)+MR V-cycle 逐迭代对照；
+#   * restart/true-residual 检查语义也不同（Torch 按 restart 周期末算真残差，
+#     原生有 Givens 估计残差早退 + reload/periodic true residual）。
+# 跨端比较请固定 final-precision 算符的独立真残差与解向量差，不要比较原始迭代数。
+# 详见 docs/mixed_precision.md 与 docs/kupl_vs_cuda_algorithms_20261114.md §6。
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List

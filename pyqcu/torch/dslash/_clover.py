@@ -8,6 +8,25 @@
 because a default ``torch.Tensor([...])`` is float32 and rounds the coefficient
 by about ``2**-27``.
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# 1) 系数：Torch `_clover_factor = -0.125 * (kappa/u_0) * csw` 与 CUDA
+#    `clover *= -kappa*csw*0.125; 对角 += 1`、KUPL `coefficient = -0.125*kappa*csw`
+#    完全一致（共享 anti-Hermitian F 约定）；csw=0 必须得到精确零 Clover 项。
+#    注意 kappa/u_0 取值精度（见文件头与 _wilson._kappa_over_u0）：旧驱动把
+#    kappa 当默认 float32 张量导致 c128 Clover 偏 2^-27，是实测过的
+#    "torch 与原生数值对不上" 头号原因（G23）。对拍前先确认传入的是 Python float
+#    或 float64 标量。
+# 2) 求逆：Torch 用批量 `torch.linalg.inv` 直接对 12x12 矩阵求逆（GPU 批量、
+#    CPU/cann 走 fallback）；KUPL 利用本 gamma 基下偶/奇 6x6 分块对角，做两个
+#    6x6 带部分主元的 Gauss-Jordan（奇异即 throw）；CUDA 做 12x12 就地 [A|I]
+#    Gauss-Jordan（无主元），并在运行时探测 off-block 是否为零来决定是否走 6x6
+#    快路径。数学逆相同，但 c64 舍入/病态近奇异点的结果可能差 1e-7 量级；
+#    对拍真残差时请用 c128 或最终精度算符重算，不要只比较中间 inverse 张量。
+# 3) halo：Torch `support_parallel=True` 在 Python 侧用阻塞 Sendrecv 交换
+#    face + 2D corner gauge（需要换 4 个面产品和 4 个对角角点）；CUDA 从 device
+#    halo 缓冲直接读 face/corner（clover_dslash_comm.cu），KUPL host OpenMP +
+#    gauge_halo_ cache。同数学、不同通信/累加顺序。
+# 详见 docs/kupl_vs_cuda_algorithms_20261114.md §4 与 docs/stout_smear.md §8。
 from __future__ import annotations
 
 import torch
@@ -142,6 +161,9 @@ def make_clover(U: torch.Tensor,
         raise ValueError("u_0 must be nonzero")
     if not math.isfinite(float(csw)):
         raise ValueError("csw must be finite")
+    # BACKEND-DIVERGENCE (CLOVER COEFF): 与 CUDA `-kappa*csw/8`、KUPL
+    # `-0.125*kappa*csw` 一致的 anti-Hermitian 约定；float() 读取避免 float32
+    # 标量把 c128 系数偏 2^-27（G23）。改动这里会同时破坏三端 Clover 对拍。
     _coeff = (float(kappa) / float(u_0)) * float(csw)
     _clover_factor = -0.125 * _coeff
     # Give clover term for each direction
@@ -341,6 +363,10 @@ def cut_I(clover_term: torch.Tensor, verbose: bool = False) -> torch.Tensor:
 
 
 def inverse(clover_term: torch.Tensor, verbose: bool = False) -> torch.Tensor:
+    # BACKEND-DIVERGENCE (CLOVER-INVERSE): Torch 是批量 12x12 torch.linalg_inv
+    # （全逆）；KUPL 是 6x6 分块带部分主元 Gauss-Jordan，奇异抛异常；CUDA 是
+    # 12x12 无主元 [A|I] Gauss-Jordan + 运行时 6x6 快路径。同数学逆，c64 舍入
+    # 不同；近奇异时 c64 的 inverse 可能互不逐位一致，必须用最终真残差判定。
     _clover_term = clover_term.reshape(12, 12, -1)
     if verbose:
         print('PYQCU::DSLASH::CLOVER:\n Clover is inversing......')

@@ -37,6 +37,25 @@ Constraints (measured, not assumptions):
   minimal-residual (MR) steps and the coarse solve uses BiCGStab rather than
   CG.
 """
+# BACKEND-DIVERGENCE (mixed MG hierarchy, 2026-12-18):
+# 本模块的 `MixedPrecisionVCycle`/`LegacyCyclePreconditioner` 是 Torch 侧独立
+# 的“c128 外层 FGMRES + c64 固定/自适应 cycle 预条件”工具，与原生 API 的
+# 混合 Legacy-MG 不是同一流程：
+#   * CUDA：`applyCloverMultigridQcu` 的 `PYQCU_MG_COARSE_C64=1`（c64 粗层级）
+#     + `PYQCU_MG_FINE64=1`（c64 fine mirror），外层是 native FGMRES(10)+MR
+#     pre/post V-cycle（默认 mg_best 的 c128 配置）；c64/c128 张量切换在 C++
+#     求解器内部完成。
+#   * KUPL：c128 细层 + 独立 c64 `LatticeSet<float>` 粗层（slots 48/49/50-52，
+#     `--mixed-coarse` / `PYQCU_MG_FINE64`），外层 FGMRES，内部用 registry/槽位
+#     查找。
+#   * Torch（本模块）：要求 `support_parity=False`、`levels>=2` 在 parity 路径
+#     是 broken 的（见上方约束）；无 pre/post 的 Legacy V-cycle 不适合直接当
+#     预条件子（见 doc），这里另写固定成本 MR 平滑 + coarse BiCGStab，且没有
+#     原生 `coarse_c64/fine64` 开关。
+# 因此三者的迭代数、wall time、setup 语义都不可互推；与原生对拍请固定最终
+# 精度算符和独立真残差（docs/mixed_precision.md §2）。
+# 注意区分：单次真混合 Clover BiCGStab 在 `_mixed_bistabcg.py`；两段式在
+# `_two_stage.py`；两者与 MG 混合层级是不同算法（I31 更正）。
 from __future__ import annotations
 
 from typing import Any, Optional

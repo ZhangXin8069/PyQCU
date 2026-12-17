@@ -7,6 +7,29 @@ caller must recompute ``||D x - b|| / ||b||`` with the final-precision
 operator.  A lucky breakdown is reported, not masked; ``x0`` is an optional
 warm start.
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# Torch `bistabcg` 是**通用、矩阵自由**的 BiCGStab（对传入的 matvec，可以是全
+# Dirac、Schur 或粗算子）；CUDA/KUPL 的 standalone Clover BiCGStab 是写死的
+# 奇偶 Schur 原生求解器，细节不同。若同一题上迭代数/残差轨迹对不上，先对齐：
+#   1. 初值：Torch 默认 `_torch.randn_like(b)`（全局 RNG，未显式 seed 时不可复现；
+#      `bistabcg_history` 用零初值）。CUDA 原生 cold start 用固定 seed=23333 的
+#      随机初值（lattice_clover_bistabcg.h）；KUPL 冷启动置零（solve_clover）。
+#      要复现 KUPL 轨迹请传 x0=zeros；要比较 CUDA 迭代数请用相同 tolerance 并在
+#      同一端重跑，不能直接搬 Torch 迭代数。
+#   2. 停机检查：Torch 每次迭代用 `norm(r)` 判 `_tol`（if_rtol=False 时是绝对
+#      容差！调用者通常要传 if_rtol=True 才等价于原生相对容差）；CUDA 单 rank
+#      每 2 迭代查一次 `dot(r,r)`、多 rank 用**上一轮**残差判停（一迭代滞后，
+#      `convergence_chunk=2`）；KUPL 每轮做 `global_norm_and_dot(rhat, r)`，
+#      并容忍递推残差 max(rel_tol,4ε)‖b‖。
+#   3. 真残差：Torch 求解器内从不重算真残差（文档要求调用方重算）；KUPL 循环
+#      后强制完整真残差复查，超容差直接 throw；CUDA solver 内不做，靠驱动/verify。
+#   4. breakdown：Torch 在 |rho|<1e-30 / |<rhat,v>|<1e-30 / |<t,t>|<1e-30 时
+#      抛 RuntimeError（仅当 t 消失且 ||s||<tol 时作为 lucky breakdown 返回）；
+#      KUPL 不收敛/breakdown 抛错；CUDA 有自己的 restart/回退。
+#   5. 混合精度不在这里：Torch 侧为 `_mixed_bistabcg.py`；CUDA G40 / KUPL
+#      `*_CLOVER_MIXED=1` 是各自原生实现（chunk/interval/delta 不同）。
+# 结论：跨端只比较**独立真残差**与解向量差（同一 tolerance、同一最终精度算符）；
+# 不要把原始迭代数当等价，也不要因为迭代数不同就认定算法实现有 bug。
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List
@@ -16,6 +39,9 @@ import pyqcu.cann as _torch
 
 
 def bistabcg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], tol: float = 1e-6, max_iter: int = 1000, x0:  Optional[torch.Tensor] = None, if_rtol: bool = False, verbose: bool = True, history: Optional[List[float]] = None) -> torch.Tensor:
+    # BACKEND-DIVERGENCE (initial guess): default is random like CUDA's seed=23333
+    # start, but Torch uses the unseeded global RNG; pass x0 explicitly (zeros for
+    # KUPL-like cold start, or a seeded generator result) for reproducible tests.
     x = x0.clone() if x0 is not None else _torch.randn_like(b)
     r = b - matvec(x)
     r_norm, b_norm = norm_many((r, b))
@@ -25,6 +51,13 @@ def bistabcg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], to
         _tol = b_norm*tol
     else:
         _tol = tol
+    # BACKEND-DIVERGENCE (tolerance / stopping): if_rtol defaults to False here
+    # (absolute tolerance), while native CUDA/KUPL solver tolerances are relative
+    # to ||b||.  Callers comparing against native runs must pass if_rtol=True.
+    # Torch checks this recurrence residual every iteration; CUDA single-rank checks
+    # every 2 iterations and multi-rank uses the previous-iteration residual; KUPL
+    # reduces (rhat,r) every iteration and additionally enforces a full true-
+    # residual check after the loop.  Never compare raw iteration counts alone.
     if verbose:
         print(f"PYQCU::SOLVER::BISTABCG:\n Norm of b:{b_norm}")
         print(f"PYQCU::SOLVER::BISTABCG:\n Norm of r:{r_norm}")
@@ -76,6 +109,10 @@ def bistabcg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], to
             # target and whose first BiCGStab step overshoots to machine
             # precision; the old unconditional raise turned a converged solve
             # into an exception.
+            # BACKEND-DIVERGENCE (breakdown): Torch raises RuntimeError here
+            # (unless ||s|| < tol); native CUDA/KUPL breakdown/restart handling
+            # differs (KUPL throws; CUDA may restart or return status).  A Torch
+            # exception is not evidence of a different operator or bad gauge.
             s_norm = tools.norm(s)
             if s_norm < _tol:
                 x = x + alpha * p

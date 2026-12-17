@@ -7,6 +7,20 @@ Parallel halo exchange is the caller's responsibility
 (``pyqcu.torch.smear.stout_smear``) so the kernel stays a pure tensor
 operation.
 """
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
+# Torch 是 Stout 的**参考约定**（docs/stout_smear.md §8）：默认
+# `staple_convention="quda"`（forward staple 用 U_nu(x+mu)^dagger，QUDA
+# gauge_utils.cuh 语义，规范协变误差 6.3e-16；`"legacy"` 用 conj(U) 仅保留
+# 逐位历史结果，不协变，不可作为跨端对照口径）。CUDA `lattice_stout.cu` 与
+# KUPL `lattice_stout.cpp` 必须使用同一 `"quda"` 约定、同一 `rho`/`dir_ignore`；
+# 但实现路径不同：Torch 用 einsum/torch 批量矩阵乘 + 调用方 halo（阻塞
+# Sendrecv），CUDA 用 device kernel 直接读面/角 halo（`stout_load_at`），KUPL
+# host OpenMP + `gauge_halo_` 每步重建。浮点求和顺序不同 → 输出只保证舍入级
+# 一致（c64 ~1e-7 量级；c128 通常在双精度舍入量级）；若出现 O(1e-2) 以上差异，先查
+# `staple_convention`、`dir_ignore`、rho 与 gauge 的 `[3,3,4,x,y,z,t]` 轴序/
+# 相位约定，而不是怀疑精度。另：docs 实测指出 `staple_convention` 的转置选错
+# 会破坏规范协变性（legacy 1.3 vs quda 6e-16），这是历史已纠正的错误，勿回退。
+# 详见 docs/stout_smear.md §8（四端一致性）。
 from __future__ import annotations
 
 import torch
