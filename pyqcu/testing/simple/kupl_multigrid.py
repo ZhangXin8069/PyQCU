@@ -2727,8 +2727,11 @@ def main(argv=None) -> int:
                 wrapped["even_inv"], wrapped["odd_inv"],
                 wrapped["set_ptrs"], wrapped["params"])
             wall_seconds_list.append(time.perf_counter() - started)
+            # CUDA/Torch parity (2026-12-18): the KUPL Legacy-MG solver now
+            # publishes its total outer iterations through
+            # set_.set_iterations(), so the common getter works for both
+            # BiCGStab and MG solves.
             iterations_list.append(
-                None if use_coarse_assets else
                 qcu.getCloverBistabCgIterationsQcu(
                     wrapped["set_ptrs"], wrapped["params"]))
     finally:

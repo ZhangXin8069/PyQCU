@@ -318,10 +318,10 @@ template <typename U, typename SetT> struct CoarseHaloExchange
     checkCudaErrors(cudaStreamWaitEvent(exchange_stream, input_ready, 0));
     if (compact_axis >= 0) {
       const long long total = static_cast<long long>(packed_elements);
-      const int blocks = static_cast<int>((total + _BLOCK_SIZE_ - 1) /
-                                          static_cast<long long>(_BLOCK_SIZE_));
+      const int blocks = static_cast<int>((total + runtime_block_size() - 1) /
+                                          static_cast<long long>(runtime_block_size()));
       multigrid_coarse_pack_axis_halo<U>
-          <<<blocks, _BLOCK_SIZE_, 0, exchange_stream>>>(
+          <<<blocks, runtime_block_size(), 0, exchange_stream>>>(
               device_send, device_in, E, X, Y, Z, Lt, compact_axis);
       checkCudaErrors(cudaGetLastError());
       if (!use_device_mpi) {
@@ -378,9 +378,9 @@ template <typename U, typename SetT> struct CoarseHaloExchange
       }
     }
     const long long total = static_cast<long long>(packed_elements);
-    const int blocks = static_cast<int>((total + _BLOCK_SIZE_ - 1) /
-                                        static_cast<long long>(_BLOCK_SIZE_));
-    multigrid_coarse_pack_halo<U><<<blocks, _BLOCK_SIZE_, 0, exchange_stream>>>(
+    const int blocks = static_cast<int>((total + runtime_block_size() - 1) /
+                                        static_cast<long long>(runtime_block_size()));
+    multigrid_coarse_pack_halo<U><<<blocks, runtime_block_size(), 0, exchange_stream>>>(
         device_send, device_in, E, X, Y, Z, Lt, grid[0], grid[1], grid[2],
         grid[3], static_cast<int>(max_face));
     checkCudaErrors(cudaGetLastError());
@@ -475,15 +475,15 @@ template <typename U, typename SetT> struct CoarseHaloExchange
     }
 
     const long long total = static_cast<long long>(packed_elements);
-    const int blocks = static_cast<int>((total + _BLOCK_SIZE_ - 1) /
-                                        static_cast<long long>(_BLOCK_SIZE_));
+    const int blocks = static_cast<int>((total + runtime_block_size() - 1) /
+                                        static_cast<long long>(runtime_block_size()));
     if (compact_axis >= 0) {
       multigrid_coarse_unpack_axis_halo<U>
-          <<<blocks, _BLOCK_SIZE_, 0, exchange_stream>>>(
+          <<<blocks, runtime_block_size(), 0, exchange_stream>>>(
               halo, device_recv, E, X, Y, Z, Lt, compact_axis);
     } else {
       multigrid_coarse_unpack_halo<U>
-          <<<blocks, _BLOCK_SIZE_, 0, exchange_stream>>>(
+          <<<blocks, runtime_block_size(), 0, exchange_stream>>>(
               halo, device_recv, E, X, Y, Z, Lt, grid[0], grid[1], grid[2],
               grid[3], static_cast<int>(max_face));
     }
@@ -608,8 +608,8 @@ template <typename T> struct LatticeMultigridRestrict {
            int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     int total_output = E * Xc * Yc * Zc * Tc;
-    dim3 gridDim((total_output + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    dim3 blockDim(_BLOCK_SIZE_);
+    dim3 gridDim((total_output + runtime_block_size() - 1) / runtime_block_size());
+    dim3 blockDim(runtime_block_size());
     multigrid_restrict<T><<<gridDim, blockDim, 0, set_ptr->stream>>>(
         coarse_out, fine_in, null_vecs, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
     err = cudaGetLastError();
@@ -625,8 +625,8 @@ template <typename T> struct LatticeMultigridProLong {
            int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc) {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     int total_output = e * Xf * Yf * Zf * Tf;
-    dim3 gridDim((total_output + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    dim3 blockDim(_BLOCK_SIZE_);
+    dim3 gridDim((total_output + runtime_block_size() - 1) / runtime_block_size());
+    dim3 blockDim(runtime_block_size());
     multigrid_prolong<T><<<gridDim, blockDim, 0, set_ptr->stream>>>(
         fine_out, coarse_in, null_vecs, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
     err = cudaGetLastError();
@@ -642,8 +642,8 @@ template <typename T> struct LatticeMultigridCoarseDslash {
            int E, int X, int Y, int Z, int Lt) {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     int total_output = E * X * Y * Z * Lt;
-    dim3 gridDim((total_output + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    dim3 blockDim(_BLOCK_SIZE_);
+    dim3 gridDim((total_output + runtime_block_size() - 1) / runtime_block_size());
+    dim3 blockDim(runtime_block_size());
     multigrid_coarse_dslash<T><<<gridDim, blockDim, 0, set_ptr->stream>>>(
         fermion_out, fermion_in, hopping, sitting, E, X, Y, Z, Lt);
     err = cudaGetLastError();
@@ -695,8 +695,8 @@ template <typename T> struct LatticeMultigridCoarseDslashWide {
     if (set_ptr == nullptr)
       throw std::logic_error("coarse dslash has no lattice set");
     int total_output = E * X * Y * Z * Lt;
-    dim3 gridDim((total_output + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    dim3 blockDim(_BLOCK_SIZE_);
+    dim3 gridDim((total_output + runtime_block_size() - 1) / runtime_block_size());
+    dim3 blockDim(runtime_block_size());
     const bool distributed = set_ptr->host_params[_GRID_X_] > 1 ||
                              set_ptr->host_params[_GRID_Y_] > 1 ||
                              set_ptr->host_params[_GRID_Z_] > 1 ||

@@ -1297,7 +1297,8 @@ template <typename T> struct LatticeCloverMultigrid {
         cudaMemcpyDeviceToDevice, stream));
     LatticeComplex<float> *dv =
         static_cast<LatticeComplex<float> *>(fine64_set->device_vals);
-    const int blocks = (n + 255) / 256;
+    const int bs = runtime_block_size();
+    const int blocks = (n + bs - 1) / bs;
     for (int k = 0; k < steps; ++k) {
       fine_dslash_op64(fine64_vec1, fine64_r);
       // R3: one fused pass for both MR dots.  The old pair of cuBLAS dots
@@ -1315,7 +1316,7 @@ template <typename T> struct LatticeCloverMultigrid {
               &dv[_tmp0_], &dv[_tmp1_], fine64_dot_pair_counter);
       checkCudaErrors(cudaGetLastError());
       mg_mr_give_alpha<float><<<1, 1, 0, stream>>>(dv);
-      mg_mr_update_xr<float><<<blocks, 256, 0, stream>>>(
+      mg_mr_update_xr<float><<<blocks, bs, 0, stream>>>(
           static_cast<LatticeComplex<float> *>(x),
           static_cast<LatticeComplex<float> *>(fine64_r),
           static_cast<const LatticeComplex<float> *>(fine64_vec1), dv, n);
@@ -1601,7 +1602,7 @@ template <typename T> struct LatticeCloverMultigrid {
     int E=levels[lev].dof, Xc=levels[lev].X, Yc=levels[lev].Y,
         Zc=levels[lev].Z, Ltc=levels[lev].Lt;
     int t=E*Xc*Yc*Zc*Ltc;
-    dim3 g((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
+    dim3 g((t+runtime_block_size()-1)/runtime_block_size());
     auto p0=std::chrono::high_resolution_clock::now();
     if (mg_multi) {
       auto h0=std::chrono::high_resolution_clock::now();
@@ -1610,7 +1611,7 @@ template <typename T> struct LatticeCloverMultigrid {
           std::chrono::high_resolution_clock::now()-h0).count();
       if (qcu_mpi_overlap_enabled()) {
         multigrid_coarse_dslash_wide_halo_region<T>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E,
                 Xc, Yc, Zc, Ltc, set_ptr->host_params[_GRID_X_],
@@ -1621,7 +1622,7 @@ template <typename T> struct LatticeCloverMultigrid {
         prof_coarse_halo_ms += std::chrono::duration<double,std::milli>(
             std::chrono::high_resolution_clock::now()-f0).count();
         multigrid_coarse_dslash_wide_halo_region<T>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E,
                 Xc, Yc, Zc, Ltc, set_ptr->host_params[_GRID_X_],
@@ -1633,7 +1634,7 @@ template <typename T> struct LatticeCloverMultigrid {
         prof_coarse_halo_ms += std::chrono::duration<double,std::milli>(
             std::chrono::high_resolution_clock::now()-f0).count();
         multigrid_coarse_dslash_wide_halo<T>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E,
                 Xc, Yc, Zc, Ltc, set_ptr->host_params[_GRID_X_],
@@ -1641,7 +1642,7 @@ template <typename T> struct LatticeCloverMultigrid {
                 set_ptr->host_params[_GRID_T_]);
       }
     } else {
-      multigrid_coarse_dslash_wide<T><<<g,_BLOCK_SIZE_,0,set_ptr->stream>>>(
+      multigrid_coarse_dslash_wide<T><<<g,runtime_block_size(),0,set_ptr->stream>>>(
           out,in,sit_packed[lev-1],hop_nn[lev-1],hop_diag[lev-1],E,Xc,Yc,Zc,Ltc);
     }
     auto p1=std::chrono::high_resolution_clock::now();
@@ -1753,11 +1754,11 @@ template <typename T> struct LatticeCloverMultigrid {
     int sc=_LAT_SC_, total=(int)levels[0].vol;
     int X=levels[0].X, Y=levels[0].Y, Z=levels[0].Z;
     int Lt_full=2*levels[0].Lt;
-    dim3 g((sc*total+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
-    multigrid_full_to_even<T><<<g,_BLOCK_SIZE_,0,S>>>(dst, src, sc, X, Y, Z, Lt_full);
+    dim3 g((sc*total+runtime_block_size()-1)/runtime_block_size());
+    multigrid_full_to_even<T><<<g,runtime_block_size(),0,S>>>(dst, src, sc, X, Y, Z, Lt_full);
     // NOTE: cast to LatticeComplex<T>* so the offset is in COMPLEX elements.
     // Using (T*)src + N (T=float) would advance N FLOATS = half the channel.
-    multigrid_full_to_odd<T><<<g,_BLOCK_SIZE_,0,S>>>(
+    multigrid_full_to_odd<T><<<g,runtime_block_size(),0,S>>>(
         (LatticeComplex<T>*)dst+(size_t)(_LAT_SC_*levels[0].vol), src, sc, X, Y, Z, Lt_full);
   }
 
@@ -1772,10 +1773,10 @@ template <typename T> struct LatticeCloverMultigrid {
     int sc=_LAT_SC_, total=(int)levels[0].vol;
     int X=levels[0].X, Y=levels[0].Y, Z=levels[0].Z;
     int Lt_full=2*levels[0].Lt;
-    dim3 g((sc*total+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
-    multigrid_even_to_full<T><<<g,_BLOCK_SIZE_,0,S>>>(dst, src, sc, X, Y, Z, Lt_full);
+    dim3 g((sc*total+runtime_block_size()-1)/runtime_block_size());
+    multigrid_even_to_full<T><<<g,runtime_block_size(),0,S>>>(dst, src, sc, X, Y, Z, Lt_full);
     // NOTE: cast to LatticeComplex<T>* so the offset is in COMPLEX elements.
-    multigrid_odd_to_full<T><<<g,_BLOCK_SIZE_,0,S>>>(
+    multigrid_odd_to_full<T><<<g,runtime_block_size(),0,S>>>(
         dst,(LatticeComplex<T>*)src+(size_t)(_LAT_SC_*levels[0].vol), sc, X, Y, Z, Lt_full);
   }
 
@@ -1859,7 +1860,7 @@ template <typename T> struct LatticeCloverMultigrid {
     int l=fl+1, E=levels[l].dof, e=levels[fl].dof;
     int Xf=levels[fl].X,Yf=levels[fl].Y,Zf=levels[fl].Z,Ltf=levels[fl].Lt;
     int Xc=levels[l].X,Yc=levels[l].Y,Zc=levels[l].Z,Ltc=levels[l].Lt;
-    int t=E*Xc*Yc*Zc*Ltc; dim3 g((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
+    int t=E*Xc*Yc*Zc*Ltc; dim3 g((t+runtime_block_size()-1)/runtime_block_size());
     // Petrov-Galerkin restriction: R = U^dag when the left set is wired, so
     // the coarse operator A_c = U^dag S V is consistent with the correction
     // P A_c^{-1} U^dag r.  Without it the historical V^dag is used.
@@ -1867,7 +1868,7 @@ template <typename T> struct LatticeCloverMultigrid {
                            null_vecs_left[fl] != nullptr)
                               ? null_vecs_left[fl]
                               : null_vecs[fl];
-    multigrid_restrict<T><<<g,_BLOCK_SIZE_,0,set_ptr->stream>>>(
+    multigrid_restrict<T><<<g,runtime_block_size(),0,set_ptr->stream>>>(
         co,fi,restrict_vecs,E,e,Xf,Yf,Zf,Ltf,Xc,Yc,Zc,Ltc);
   }
 
@@ -1878,8 +1879,8 @@ template <typename T> struct LatticeCloverMultigrid {
     int l=fl+1, E=levels[l].dof, e=levels[fl].dof;
     int Xf=levels[fl].X,Yf=levels[fl].Y,Zf=levels[fl].Z,Ltf=levels[fl].Lt;
     int Xc=levels[l].X,Yc=levels[l].Y,Zc=levels[l].Z,Ltc=levels[l].Lt;
-    int t=e*Xf*Yf*Zf*Ltf; dim3 g((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
-    multigrid_prolong<T><<<g,_BLOCK_SIZE_,0,set_ptr->stream>>>(
+    int t=e*Xf*Yf*Zf*Ltf; dim3 g((t+runtime_block_size()-1)/runtime_block_size());
+    multigrid_prolong<T><<<g,runtime_block_size(),0,set_ptr->stream>>>(
         fo,ci,null_vecs[fl],E,e,Xf,Yf,Zf,Ltf,Xc,Yc,Zc,Ltc);
   }
 
@@ -1916,8 +1917,8 @@ template <typename T> struct LatticeCloverMultigrid {
     const int Xc = mixed_X(l), Yc = mixed_Y(l), Zc = mixed_Z(l);
     const int Tc = mixed_Lt(l);
     const int n = E * Xc * Yc * Zc * Tc;
-    dim3 g((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    multigrid_restrict_cast<Out, In><<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+    dim3 g((n + runtime_block_size() - 1) / runtime_block_size());
+    multigrid_restrict_cast<Out, In><<<g, runtime_block_size(), 0, set_ptr->stream>>>(
         co, fi, null_vecs[fl], E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
   }
 
@@ -1948,8 +1949,8 @@ template <typename T> struct LatticeCloverMultigrid {
     const int Xc = mixed_X(l), Yc = mixed_Y(l), Zc = mixed_Z(l);
     const int Tc = mixed_Lt(l);
     const int n = e * Xf * Yf * Zf * Tf;
-    dim3 g((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    multigrid_prolong_cast<Out, In><<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+    dim3 g((n + runtime_block_size() - 1) / runtime_block_size());
+    multigrid_prolong_cast<Out, In><<<g, runtime_block_size(), 0, set_ptr->stream>>>(
         fo, ci, null_vecs[fl], E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
   }
 
@@ -2036,7 +2037,7 @@ template <typename T> struct LatticeCloverMultigrid {
     MgLevelStateAny &st = mixed_levels[lev];
     const int E = st.dof, X = st.X, Y = st.Y, Z = st.Z, Lt = st.Lt;
     const int n = E * X * Y * Z * Lt;
-    dim3 g((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+    dim3 g((n + runtime_block_size() - 1) / runtime_block_size());
     // R3: the thread-per-output kernel launches only E*vol/256 blocks; on the
     // L24 grid4 coarse volume that is 34 blocks for a 60-CU DCU, so most of
     // the device idles.  The 8-lane split spreads the E_in loop and reduces
@@ -2078,7 +2079,7 @@ template <typename T> struct LatticeCloverMultigrid {
                   set_ptr->host_params[_GRID_T_], 1, site_major);
         } else {
         multigrid_coarse_dslash_wide_halo_region<U>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E, X,
                 Y, Z, Lt, set_ptr->host_params[_GRID_X_],
@@ -2086,7 +2087,7 @@ template <typename T> struct LatticeCloverMultigrid {
                 set_ptr->host_params[_GRID_T_], 0);
         coarse_exchange[lev].finish(set_ptr->stream);
         multigrid_coarse_dslash_wide_halo_region<U>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E, X,
                 Y, Z, Lt, set_ptr->host_params[_GRID_X_],
@@ -2096,7 +2097,7 @@ template <typename T> struct LatticeCloverMultigrid {
       } else {
         coarse_exchange[lev].finish(set_ptr->stream);
         multigrid_coarse_dslash_wide_halo<U>
-            <<<g, _BLOCK_SIZE_, 0, set_ptr->stream>>>(
+            <<<g, runtime_block_size(), 0, set_ptr->stream>>>(
                 out, in, coarse_exchange[lev].device_halo(),
                 sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1], E, X,
                 Y, Z, Lt, set_ptr->host_params[_GRID_X_],
@@ -2104,7 +2105,7 @@ template <typename T> struct LatticeCloverMultigrid {
                 set_ptr->host_params[_GRID_T_]);
       }
     } else {
-      multigrid_coarse_dslash_wide<U><<<g, _BLOCK_SIZE_, 0,
+      multigrid_coarse_dslash_wide<U><<<g, runtime_block_size(), 0,
                                         set_ptr->stream>>>(
           out, in, sit_packed[lev - 1], hop_nn[lev - 1], hop_diag[lev - 1],
           E, X, Y, Z, Lt);
@@ -2606,13 +2607,13 @@ template <typename T> struct LatticeCloverMultigrid {
   dim3 site_grid(int lev) {
     size_t eff = levels[lev].is_fullsite ? 2*levels[lev].vec_sz : levels[lev].vec_sz;
     int t=(int)(eff / _LAT_SC_);
-    return dim3((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);
+    return dim3((t+runtime_block_size()-1)/runtime_block_size());
   }
   dim3 vector_grid(size_t n) {
-    return dim3((int)((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_));
+    return dim3((int)((n + runtime_block_size() - 1) / runtime_block_size()));
   }
   void copy_c(void *d,void *s,int l) {
-    give_copy_vals<T><<<site_grid(l),_BLOCK_SIZE_,0,set_ptr->stream>>>(d,s);
+    give_copy_vals<T><<<site_grid(l),runtime_block_size(),0,set_ptr->stream>>>(d,s);
   }
 
   // Host-visible norm helpers used only once per Chebyshev smoother call.
@@ -2707,13 +2708,13 @@ template <typename T> struct LatticeCloverMultigrid {
     int n = static_cast<int>(st.vec_sz);
     dim3 g = vector_grid(st.vec_sz);
     for (int k = 0; k < n_iter; ++k) {
-      mg_cheb_update_p_x<T><<<g, _BLOCK_SIZE_, 0, S>>>(
+      mg_cheb_update_p_x<T><<<g, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(st.p),
           static_cast<LatticeComplex<T> *>(st.x),
           static_cast<const LatticeComplex<T> *>(st.r), alpha, beta, n,
           coarse_breakdown);
       coarse_dslash_op(st.v, st.p, lev);
-      mg_cheb_update_r<T><<<g, _BLOCK_SIZE_, 0, S>>>(
+      mg_cheb_update_r<T><<<g, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(st.r),
           static_cast<const LatticeComplex<T> *>(st.v), n, coarse_breakdown);
 
@@ -2771,13 +2772,13 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaMemsetAsync(coarse_breakdown, 0, sizeof(int), S));
     dim3 g = vector_grid(n);
     for (int k = 0; k < n_iter; ++k) {
-      mg_cheb_update_p_x<T><<<g, _BLOCK_SIZE_, 0, S>>>(
+      mg_cheb_update_p_x<T><<<g, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(p0),
           static_cast<LatticeComplex<T> *>(out),
           static_cast<const LatticeComplex<T> *>(in), alpha, beta, n,
           coarse_breakdown);
       fine_dslash_op(set_ptr->device_vec1, p0);
-      mg_cheb_update_r<T><<<g, _BLOCK_SIZE_, 0, S>>>(
+      mg_cheb_update_r<T><<<g, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(in),
           static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1), n,
           coarse_breakdown);
@@ -2956,7 +2957,7 @@ template <typename T> struct LatticeCloverMultigrid {
   void bistabcg_iter_coarse(int lev, bool with_norm = true) {
     auto &st=levels[lev]; cudaStream_t S=set_ptr->stream;
     LatticeComplex<T> *dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
-    dim3 gv=site_grid(lev), bv=dim3(_BLOCK_SIZE_);
+    dim3 gv=site_grid(lev), bv=dim3(runtime_block_size());
     const LatticeComplex<T>* rt = static_cast<const LatticeComplex<T>*>(st.r_tilde);
     const LatticeComplex<T>* r  = static_cast<const LatticeComplex<T>*>(st.r);
     auto tc0=std::chrono::high_resolution_clock::now();
@@ -2973,8 +2974,8 @@ template <typename T> struct LatticeCloverMultigrid {
     void *p_source = st.r;
     if (jacobi) {
       const int jtotal = static_cast<int>(st.dof) * st.vol;
-      const int jblocks = (jtotal + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_;
-      mg_coarse_block_solve<T><<<jblocks, _BLOCK_SIZE_, 0, S>>>(
+      const int jblocks = (jtotal + runtime_block_size() - 1) / runtime_block_size();
+      mg_coarse_block_solve<T><<<jblocks, runtime_block_size(), 0, S>>>(
           coarse_z[lev - 1], st.r, sit_inv[lev - 1], st.dof, st.vol);
       p_source = coarse_z[lev - 1];
       cdot(rt, static_cast<const LatticeComplex<T> *>(p_source), _rho_);
@@ -3010,8 +3011,8 @@ template <typename T> struct LatticeCloverMultigrid {
       size_t eff = st.vec_sz;   // coarse levels: vec_sz/_LAT_SC_ site groups
       int t4 = (int)(eff / _LAT_SC_);
       const size_t update_count = static_cast<size_t>(t4) * _LAT_SC_;
-      mg_give_rx<T><<<(update_count+_BLOCK_SIZE_-1)/_BLOCK_SIZE_,
-                      _BLOCK_SIZE_,0,S>>>(
+      mg_give_rx<T><<<(update_count+runtime_block_size()-1)/runtime_block_size(),
+                      runtime_block_size(),0,S>>>(
           static_cast<LatticeComplex<T>*>(st.r),
           static_cast<const LatticeComplex<T>*>(st.s),
           static_cast<const LatticeComplex<T>*>(st.t),
@@ -3050,7 +3051,7 @@ template <typename T> struct LatticeCloverMultigrid {
         static_cast<const LatticeComplex<T> *>(st.v),
         static_cast<const LatticeComplex<T> *>(st.v), _tmp0_, _tmp1_);
     mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-    mg_mr_update_xr<T><<<site_grid(lev), _BLOCK_SIZE_, 0, S>>>(
+    mg_mr_update_xr<T><<<site_grid(lev), runtime_block_size(), 0, S>>>(
         static_cast<LatticeComplex<T> *>(st.x),
         static_cast<LatticeComplex<T> *>(st.r),
         static_cast<const LatticeComplex<T> *>(st.v), dv,
@@ -3150,7 +3151,7 @@ template <typename T> struct LatticeCloverMultigrid {
       int n4=(int)(n/_LAT_SC_);
       const size_t update_count = static_cast<size_t>(n4) * _LAT_SC_;
       const dim3 update_grid(
-          (update_count + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+          (update_count + runtime_block_size() - 1) / runtime_block_size());
       mg_give_rx<T><<<update_grid,bv,0,S>>>(
           static_cast<LatticeComplex<T>*>(st.r),
           static_cast<const LatticeComplex<T>*>(st.s),
@@ -3199,7 +3200,7 @@ template <typename T> struct LatticeCloverMultigrid {
       // E != 12 (e.g. dof_list=[12,24,...]) so their vec_sz/12 is used.
       size_t eff = fullsite ? 2*st.vec_sz : st.vec_sz;
       int t=(int)(eff / _LAT_SC_);
-      gv=dim3((t+_BLOCK_SIZE_-1)/_BLOCK_SIZE_);bv=dim3(_BLOCK_SIZE_);
+      gv=dim3((t+runtime_block_size()-1)/runtime_block_size());bv=dim3(runtime_block_size());
     }
 
     // Step 1: ρ = (r_tilde, r)           [stream _a_]
@@ -3416,7 +3417,7 @@ template <typename T> struct LatticeCloverMultigrid {
       int n4=(int)(n/_LAT_SC_);
       const size_t update_count = static_cast<size_t>(n4) * _LAT_SC_;
       const dim3 update_grid(
-          (update_count + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+          (update_count + runtime_block_size() - 1) / runtime_block_size());
       mg_give_rx<T><<<update_grid,bv,0,S>>>(
           static_cast<LatticeComplex<T>*>(st.r),
           static_cast<const LatticeComplex<T>*>(st.s),
@@ -3528,8 +3529,8 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaMemsetAsync(r_full, 0, r_full_size, S));
     int Lt_full_local = 2 * levels[0].Lt; // un-halved t-dimension
     int total_odd_sites = _LAT_SC_ * levels[0].X * levels[0].Y * levels[0].Z * levels[0].Lt;
-    dim3 g_conv((total_odd_sites + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    multigrid_odd_to_full<T><<<g_conv, _BLOCK_SIZE_, 0, S>>>(
+    dim3 g_conv((total_odd_sites + runtime_block_size() - 1) / runtime_block_size());
+    multigrid_odd_to_full<T><<<g_conv, runtime_block_size(), 0, S>>>(
         r_full, set_ptr->device_vec2,
         _LAT_SC_, levels[0].X, levels[0].Y, levels[0].Z, Lt_full_local);
     checkCudaErrors(cudaStreamSynchronize(S));
@@ -3568,8 +3569,8 @@ template <typename T> struct LatticeCloverMultigrid {
     cudaStream_t S=set_ptr->stream;
     int Lt_full_local = 2 * levels[0].Lt;
     int total_odd_sites = _LAT_SC_ * levels[0].X * levels[0].Y * levels[0].Z * levels[0].Lt;
-    dim3 g_conv((total_odd_sites + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
-    multigrid_full_to_odd<T><<<g_conv, _BLOCK_SIZE_, 0, S>>>(
+    dim3 g_conv((total_odd_sites + runtime_block_size() - 1) / runtime_block_size());
+    multigrid_full_to_odd<T><<<g_conv, runtime_block_size(), 0, S>>>(
         odd_out, full_in,
         _LAT_SC_, levels[0].X, levels[0].Y, levels[0].Z, Lt_full_local);
     checkCudaErrors(cudaStreamSynchronize(S));
@@ -3994,12 +3995,12 @@ template <typename T> struct LatticeCloverMultigrid {
 
   void verify_fill_any(int lev, void *out, unsigned long seed) {
     const int n = static_cast<int>(verify_elements(lev));
-    dim3 g((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+    dim3 g((n + runtime_block_size() - 1) / runtime_block_size());
     if (verify_type(lev) == _LAT_C64_)
-      multigrid_fill_test_vector<float><<<g, _BLOCK_SIZE_, 0,
+      multigrid_fill_test_vector<float><<<g, runtime_block_size(), 0,
                                           set_ptr->stream>>>(out, n, seed);
     else
-      multigrid_fill_test_vector<double><<<g, _BLOCK_SIZE_, 0,
+      multigrid_fill_test_vector<double><<<g, runtime_block_size(), 0,
                                            set_ptr->stream>>>(out, n, seed);
     checkCudaErrors(cudaGetLastError());
   }
@@ -4466,7 +4467,7 @@ template <typename T> struct LatticeCloverMultigrid {
       fine_dslash_op(set_ptr->device_vec0, st.x);
     else
       coarse_dslash_op(set_ptr->device_vec0, st.x, lev);
-    bistabcg_give_diff2<T><<<site_grid(lev), _BLOCK_SIZE_, 0, S>>>(
+    bistabcg_give_diff2<T><<<site_grid(lev), runtime_block_size(), 0, S>>>(
         st.rhs, set_ptr->device_vec0, st.r,
         static_cast<void *>(set_ptr->device_vals));
     copy_c(st.r_tilde, st.r, lev);
@@ -4650,7 +4651,7 @@ template <typename T> struct LatticeCloverMultigrid {
       fine_dslash_op(set_ptr->device_vec0, parent.x);
     else
       coarse_dslash_op(set_ptr->device_vec0, parent.x, lev);
-    bistabcg_give_diff2<T><<<site_grid(lev), _BLOCK_SIZE_, 0, S>>>(
+    bistabcg_give_diff2<T><<<site_grid(lev), runtime_block_size(), 0, S>>>(
         parent.rhs, set_ptr->device_vec0, parent.r, set_ptr->device_vals);
     copy_c(parent.r_tilde, parent.r, lev);
     reset_bistabcg_state(lev);
@@ -5288,7 +5289,7 @@ template <typename T> struct LatticeCloverMultigrid {
     const T bnorm = std::sqrt(bnorm2 > (T)0 ? bnorm2 : (T)1);
     const T target = atol * bnorm;
     // gamma5 is an exact sign flip, so ||r|| is identical before and after.
-    mg_apply_gamma5_inplace<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+    mg_apply_gamma5_inplace<T><<<g5_grid, runtime_block_size(), 0, S>>>(
         static_cast<LatticeComplex<T> *>(st.r), n_sites);
 
     // z = M^-1 r via one V-cycle, wrapped so that it approximates A^-1.
@@ -5308,7 +5309,7 @@ template <typename T> struct LatticeCloverMultigrid {
     // r_in must survive (the CG loop still needs it), so the flipped vector
     // goes through device_vec2 rather than in place.
     auto precondition = [&](void *z_out, void *r_in) {
-      mg_apply_gamma5<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+      mg_apply_gamma5<T><<<g5_grid, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(set_ptr->device_vec2),
           static_cast<const LatticeComplex<T> *>(r_in), n_sites);
       restrict_op(levels[1].rhs, set_ptr->device_vec2, 0);
@@ -5357,7 +5358,7 @@ template <typename T> struct LatticeCloverMultigrid {
       // positive for a positive-definite S.
       fine_dslash_op(set_ptr->device_vec0, st.p);
       checkCudaErrors(cudaStreamSynchronize(S));
-      mg_apply_gamma5_inplace<T><<<g5_grid, _BLOCK_SIZE_, 0, S>>>(
+      mg_apply_gamma5_inplace<T><<<g5_grid, runtime_block_size(), 0, S>>>(
           static_cast<LatticeComplex<T> *>(set_ptr->device_vec0), n_sites);
       checkCudaErrors(cudaStreamSynchronize(S));
       const T pq = fine_dot_host(st.p, set_ptr->device_vec0, n).real();
@@ -6638,7 +6639,8 @@ template <typename T> struct LatticeCloverMultigrid {
       // internal oe-hop output and silently destroyed the residual.
       checkCudaErrors(cudaMemsetAsync(out, 0, n0 * sizeof(LatticeComplex<T>), S));
       copy_c(rt0, const_cast<void *>(in), 0);
-      const int blocks0 = (n0 + 255) / 256;
+      const int bs0 = runtime_block_size();
+      const int blocks0 = (n0 + bs0 - 1) / bs0;
       for (int k = 0; k < mu_only; ++k) {
         fine_dslash_op(set_ptr->device_vec1, rt0);
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n0,
@@ -6648,7 +6650,7 @@ template <typename T> struct LatticeCloverMultigrid {
             set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
             &dv[_tmp1_]));
         mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-        mg_mr_update_xr<T><<<blocks0, 256, 0, S>>>(
+        mg_mr_update_xr<T><<<blocks0, bs0, 0, S>>>(
             static_cast<LatticeComplex<T> *>(out),
             static_cast<LatticeComplex<T> *>(rt0),
             static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
@@ -6677,7 +6679,8 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaMemcpyAsync(&dv[_rho_prev_],&dv[_tmp0_],
         sizeof(LatticeComplex<T>),cudaMemcpyDeviceToDevice,S));
 
-    const int smoother_blocks = (n + 255) / 256;
+    const int smoother_bs = runtime_block_size();
+    const int smoother_blocks = (n + smoother_bs - 1) / smoother_bs;
 
     if (use_chebyshev_smoother) {
       // Chebyshev is an explicitly selected approximate polynomial smoother;
@@ -6698,7 +6701,7 @@ template <typename T> struct LatticeCloverMultigrid {
             set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
             &dv[_tmp1_]));
         mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-        mg_mr_update_xr<T><<<smoother_blocks, 256, 0, S>>>(
+        mg_mr_update_xr<T><<<smoother_blocks, smoother_bs, 0, S>>>(
             static_cast<LatticeComplex<T> *>(out),
             static_cast<LatticeComplex<T> *>(rt0),
             static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
@@ -6714,14 +6717,14 @@ template <typename T> struct LatticeCloverMultigrid {
         fine_dslash_op(set_ptr->device_vec1, p0);            // Ap = S·p
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH,n,p0,1,set_ptr->device_vec1,1,&dv[_tmp1_]));
         mg_cg_give_alpha<T><<<1,1,0,S>>>(dv);
-        mg_cg_update_xr<T><<<smoother_blocks,256,0,S>>>(
+        mg_cg_update_xr<T><<<smoother_blocks,smoother_bs,0,S>>>(
             static_cast<LatticeComplex<T>*>(out),
             static_cast<const LatticeComplex<T>*>(p0),
             static_cast<LatticeComplex<T>*>(rt0),
             static_cast<const LatticeComplex<T>*>(set_ptr->device_vec1), dv, n);
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH,n,rt0,1,rt0,1,&dv[_tmp0_]));
         mg_cg_give_beta<T><<<1,1,0,S>>>(dv);
-        mg_cg_update_p<T><<<smoother_blocks,256,0,S>>>(
+        mg_cg_update_p<T><<<smoother_blocks,smoother_bs,0,S>>>(
             static_cast<LatticeComplex<T>*>(p0),
             static_cast<const LatticeComplex<T>*>(rt0), dv, n);
       }
@@ -6847,7 +6850,7 @@ template <typename T> struct LatticeCloverMultigrid {
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n,
             set_ptr->device_vec1, 1, set_ptr->device_vec1, 1, &dv[_tmp1_]));
         mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-        mg_mr_update_xr<T><<<smoother_blocks, 256, 0, S>>>(
+        mg_mr_update_xr<T><<<smoother_blocks, smoother_bs, 0, S>>>(
             static_cast<LatticeComplex<T> *>(out),
             static_cast<LatticeComplex<T> *>(rt0),
             static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
@@ -6893,7 +6896,8 @@ template <typename T> struct LatticeCloverMultigrid {
                                     sizeof(LatticeComplex<T>),
                                     cudaMemcpyDeviceToDevice, S));
 
-    const int blocks = (n + 255) / 256;
+    const int mixed_bs = runtime_block_size();
+    const int blocks = (n + mixed_bs - 1) / mixed_bs;
     if (use_chebyshev_smoother) {
       // This routine operates exclusively on level-0 T-typed buffers, so it
       // is already safe for a heterogeneous child hierarchy.
@@ -6914,7 +6918,7 @@ template <typename T> struct LatticeCloverMultigrid {
               set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
               &dv[_tmp1_]));
           mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-          mg_mr_update_xr<T><<<blocks, 256, 0, S>>>(
+          mg_mr_update_xr<T><<<blocks, mixed_bs, 0, S>>>(
               static_cast<LatticeComplex<T> *>(out),
               static_cast<LatticeComplex<T> *>(rt0),
               static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
@@ -6927,7 +6931,7 @@ template <typename T> struct LatticeCloverMultigrid {
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n, p0, 1,
             set_ptr->device_vec1, 1, &dv[_tmp1_]));
         mg_cg_give_alpha<T><<<1, 1, 0, S>>>(dv);
-        mg_cg_update_xr<T><<<blocks, 256, 0, S>>>(
+        mg_cg_update_xr<T><<<blocks, mixed_bs, 0, S>>>(
             static_cast<LatticeComplex<T> *>(out),
             static_cast<const LatticeComplex<T> *>(p0),
             static_cast<LatticeComplex<T> *>(rt0),
@@ -6936,7 +6940,7 @@ template <typename T> struct LatticeCloverMultigrid {
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH, n, rt0, 1, rt0, 1,
                                    &dv[_tmp0_]));
         mg_cg_give_beta<T><<<1, 1, 0, S>>>(dv);
-        mg_cg_update_p<T><<<blocks, 256, 0, S>>>(
+        mg_cg_update_p<T><<<blocks, mixed_bs, 0, S>>>(
             static_cast<LatticeComplex<T> *>(p0),
             static_cast<const LatticeComplex<T> *>(rt0), dv, n);
       }
@@ -6975,7 +6979,7 @@ template <typename T> struct LatticeCloverMultigrid {
               set_ptr->device_vec1, 1, set_ptr->device_vec1, 1,
               &dv[_tmp1_]));
           mg_mr_give_alpha<T><<<1, 1, 0, S>>>(dv);
-          mg_mr_update_xr<T><<<blocks, 256, 0, S>>>(
+          mg_mr_update_xr<T><<<blocks, mixed_bs, 0, S>>>(
               static_cast<LatticeComplex<T> *>(out),
               static_cast<LatticeComplex<T> *>(rt0),
               static_cast<const LatticeComplex<T> *>(set_ptr->device_vec1),
@@ -7689,7 +7693,7 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     cudaStream_t S=set_ptr->stream;
     int full_vol=2*levels[0].vol;
-    dim3 gf=dim3((full_vol+_BLOCK_SIZE_-1)/_BLOCK_SIZE_), bf=dim3(_BLOCK_SIZE_);
+    dim3 gf=dim3((full_vol+runtime_block_size()-1)/runtime_block_size()), bf=dim3(runtime_block_size());
     LatticeComplex<T>*dv=static_cast<LatticeComplex<T>*>(set_ptr->device_vals);
     // Patch _lat_4dim_ (in case a coarse solve left it small)
     LatticeComplex<T> fv((T)full_vol,0.0);

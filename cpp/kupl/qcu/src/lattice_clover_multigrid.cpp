@@ -671,6 +671,7 @@ public:
       store_solution(fermion_out);
       last_total_iterations_ = 0;
       last_accepted_corrections_ = 0;
+      set_.set_iterations(0);
       print_level_iterations();
       print_profile(profile_start);
       return;
@@ -722,6 +723,10 @@ public:
     }
     last_total_iterations_ = total_iterations;
     last_accepted_corrections_ = accepted_corrections;
+    // Publish the total outer iteration count through the common getter
+    // (getCloverBistabCgIterationsQcu), so KUPL MG reports carry the same
+    // iteration evidence as CUDA/Torch instead of leaving it unrecoverable.
+    set_.set_iterations(total_iterations);
     if (require_correction_ && accepted_corrections == 0) {
       throw std::runtime_error(
           "KUPL_REQUIRE_MG_CORRECTION=1 completed without an accepted coarse "

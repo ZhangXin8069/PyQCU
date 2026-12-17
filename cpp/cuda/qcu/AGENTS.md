@@ -83,7 +83,7 @@ _d_:           dot(r_tilde,v) → give_1alpha → dot(t,t) → give_1omega
 
 ## Block Size
 
-`_BLOCK_SIZE_`（define.h）：当前默认 256（AMD DCU/ROCm 生产）；小格点测试用 8/16，NVIDIA 生产候选 128（注释保留）。
+`_BLOCK_SIZE_`（define.h）：编译期兼容默认 256（AMD DCU/ROCm 生产）；运行时可用 `PYQCU_CUDA_BLOCK_SIZE`（16/32/64/128/256，`LatticeSet::init()` 读取并写入 `blockDim`/gridDim 及所有常规 kernel 发射）；Strict/宽 coarse 8-lane `__launch_bounds__(512)` 与 `64×8` split 内核仍固定。小格点测试可用 8/16（仅编译期）。
 
 ## 2026-10-21 legacy Clover BiCGStab 成对归约
 

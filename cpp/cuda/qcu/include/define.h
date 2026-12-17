@@ -1,6 +1,9 @@
 #ifndef _DEFINE_H
 #define _DEFINE_H
 #include "./lattice_complex.h"
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
 namespace qcu {
 // ALGORITHM-NOTE (2026-12-18): 本文件是 CUDA/DCU QCU 后端的公共参数与算法
 // 协议中心，必须与 pyqcu/cuda/define.py 逐项同步（params int32[58]、argv
@@ -49,6 +52,33 @@ namespace qcu {
 // #define _BLOCK_SIZE_ 16 // for test small lattice
 #define _BLOCK_SIZE_ 256
 // #define _BLOCK_SIZE_ 128 // NVIDIA production build candidate
+// Runtime CUDA launch block size (2026-12-18): read from
+// PYQCU_CUDA_BLOCK_SIZE at LatticeSet::init(); unset/empty keeps the
+// compile-time default _BLOCK_SIZE_.  Allowed values are powers of two in
+// [16, 256]: reduction kernels in multigrid.cu/strict use fixed 256-element
+// shared scratch, while the production dslash/BiCGStab/MG kernels use
+// blockDim/block-size-agnostic loops.  The value is process-wide and must be
+// fixed before creating a LatticeSet; changing it requires re-running init.
+inline int &runtime_block_size() {
+  static int value = _BLOCK_SIZE_;
+  return value;
+}
+inline int parse_runtime_block_size() {
+  const char *text = std::getenv("PYQCU_CUDA_BLOCK_SIZE");
+  if (text == nullptr || text[0] == '\0') return _BLOCK_SIZE_;
+  char *end = nullptr;
+  long parsed = std::strtol(text, &end, 10);
+  if (end == text || end == nullptr || *end != '\0' || parsed < 16 ||
+      parsed > 256 || (parsed & (parsed - 1)) != 0) {
+    throw std::invalid_argument(
+        std::string("PYQCU_CUDA_BLOCK_SIZE must be a power of two in [16,256], got '") +
+        text + "'");
+  }
+  return static_cast<int>(parsed);
+}
+inline void refresh_runtime_block_size() {
+  runtime_block_size() = parse_runtime_block_size();
+}
 #define _MAIN_RANK_ 0
 #define _a_ 0
 #define _b_ 1

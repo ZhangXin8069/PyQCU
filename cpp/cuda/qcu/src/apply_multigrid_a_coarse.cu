@@ -52,11 +52,11 @@ static int coarse_bicgstab_typed(
     checkCudaErrors(cudaMallocAsync(&scalar, sizeof(LatticeComplex<T>),
                                     stream));
 
-    const dim3 grid((n + _BLOCK_SIZE_ - 1) / _BLOCK_SIZE_);
+    const dim3 grid((n + runtime_block_size() - 1) / runtime_block_size());
     // The kernel skips the diagonal block when hop_diag is null; the A basis
     // is single-hop, so hop_diag ~ 0 by construction.
     auto apply = [&](void *out, void *in) {
-      multigrid_coarse_dslash_wide<T><<<grid, _BLOCK_SIZE_, 0, stream>>>(
+      multigrid_coarse_dslash_wide<T><<<grid, runtime_block_size(), 0, stream>>>(
           out, in, sit, hnn, hdg, E, X, Y, Z, Lt);
     };
     auto dot = [&](const void *a, const void *c) -> std::complex<T> {

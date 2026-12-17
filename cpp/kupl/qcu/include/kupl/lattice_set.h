@@ -103,6 +103,7 @@ public:
       const void *clover_odd_inv) = 0;
   virtual double real_parameter(int index) const = 0;
   virtual int iterations() const = 0;
+  virtual void set_iterations(int value) = 0;
 };
 
 template <typename Real>
@@ -195,6 +196,7 @@ public:
     return static_cast<double>(parameters_.reals[index]);
   }
   int iterations() const override { return last_iterations_; }
+  void set_iterations(int value) override { last_iterations_ = value; }
   // Snapshot of the optional KUPL_PROFILE_DSLASH/KUPL_PROFILE_OPT counters
   // used by the Legacy-MG PYQCU_KUPL_MG_PROFILE diagnostics and E1 parity
   // checks.
