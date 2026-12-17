@@ -1,3 +1,11 @@
+> **⚠ 2026-12-17 晚第三次严重错误警示**：CUDA in-run MG null builder 的
+> `clover_odd_inv=clover_even_inv` 别名被默认 symmetric BiCGStab 当 A_oo^{-1}，
+> 使 aligned v2 的 qcu_mg in-run 数据（mu10 1934 it/9.34 s vs 显式 cache
+> 51 it/1.943 s；tuner 选 mu35 4.28 s）作废；KUPL 历史数据不受影响。
+> 修复（null builder 强制 `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed）与
+> v3 重测见 `logs/v202612172050.txt`；发布 MG 数据前必须 gate_events=0 +
+> 显式 cache A/B；历史 5.68× 与 KUPL 5.813× 的 CUDA 基线是真实旧 cache 数据。
+
 ## 当前边界
 
 已实现 Wilson/Clover dslash、Wilson BiStabCG/CG、Clover 构造/逆、

@@ -252,6 +252,28 @@ fine-only 消融。结果与解释见
 合格批次还必须包含
 同输入的 QUDA aligned MG 以及 Torch/CUDA/KUPL/QUDA BiCGStab 边界对照。正式矩阵只用
 trace-off，并在进程启动前设置 `QUDA_ENABLE_TUNING=0`；trace-on 只能单独用于诊断。
+**但“满血 QUDA 经 QUDA tune”对照不得沿用 tune-off 协议**：必须
+`QUDA_PATH=quda-install-full`、`QUDA_ENABLE_TUNING=1`、benchmark 加
+`--quda-tuning`（`pyquda.init(enable_tuning=True)`，首轮 warmup 完成/加载
+QUDA autotune，warmup≥1，steady 为 post-tune），并保留 `tunecache.tsv` 与日志
+`Saving N sets`/`Loaded N sets of cached parameters`；`tuning.enabled=true`、
+`parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`。
+旧 `QUDA_ENABLE_TUNING=0` 行只能标为 tune-off 历史/其他配置，不得写入“满血
+tuned QUDA”结论（2026-12-17 严重实测错误警示；见 `logs/v202612170615.txt`）。
+**第二次纠正（2026-12-17 PM）**：对齐对照还必须 `--max-iter 5000`（1000 太低），
+solver target 5e-7/5e-9 与 gate 1e-6/1e-8 分离（QUDA `--solve-tol`/`--tol`；
+QCU `--atol`/`--acceptance-atol`），剔除 `qcu_mg_smallE_*` 假 MG，并在汇总逐项
+给出 qcu-mg 精确配置、独立 `true_final_residual` 与 `final_iterations`；不得只
+显示 `best` arm 名或省掉真残差/真迭代。详见 `logs/v202612172050.txt` 与 aligned
+工作簿 v3（v2 历史 `logs/v202612170959.txt`；v2 MG 行见下第三次纠正作废）。
+**第三次纠正（2026-12-17 晚）**：v2 `qcu_mg_best_*` in-run 行因 null-builder
+别名 bug（`clover_odd_inv=clover_even_inv` 被 symmetric BiCGStab 当 A_oo^{-1}）
+作废：粗空间垃圾→FGMRES-GATE 关闭预条件（factor ~0.90），mu8/10 1600–1900 it/
+8–9 s，tuner 选 mu35 4.28 s；同库显式历史 cache 51 it/1.943 s。修复见
+`multigrid.cu` 强制 `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测。
+**发布前强制检查**：`preconditioner_gate_events==0 && gate_disabled==False`，
+无 `FGMRES-GATE: preconditioner disabled`；mu35 胜出/数千迭代必须做显式 cache
+同配置 A/B（~51–60 it/~2 s）后才能发布。证据 `logs/v202612172050.txt`。
 详细执行与证据口径见
 [`references/qcu-multigrid-20261023.md`](references/qcu-multigrid-20261023.md)。
 

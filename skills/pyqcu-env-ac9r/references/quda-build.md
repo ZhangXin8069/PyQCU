@@ -1,5 +1,11 @@
 # QUDA 在 AC9R 的源码构建（HIP / gfx906）
 
+> **⚠ 2026-12-17 晚第三次严重错误提醒（与 QUDA 构建无关但属 AC9R 测量警示）**：
+> v2 aligned qcu_mg in-run 行因 CUDA null-builder `clover_odd_inv=clover_even_inv`
+> 别名 bug 作废（FGMRES-GATE 关闭，mu10 1934 it/9.34 s vs 显式 cache
+> 51 it/1.943 s）；QUDA lib/hash/tuning 数据未受影响。修复与 v3 重测见
+> `logs/v202612172050.txt`；发布 MG 数据前必须 gate_events=0 + 显式 cache A/B。
+
 本文件是 **从零重建 `libquda.so`** 的权威步骤，也是排错手册。所有命令都在 2026-12-01
 实际执行过；每次失败都有原始报错。
 
@@ -329,7 +335,7 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
 
 期望指纹见 `environment-facts.md` §5.1。
 
-## 13. 满血 QUDA 独立构建（2026-12-16，AC9R）
+## 13. 满血（full build）QUDA 独立构建（2026-12-16，AC9R；历史对照为 tune-off，tuned 需 --quda-tuning/QUDA_ENABLE_TUNING=1）
 
 对齐 `pyqcu-env-kunshan` 的满血配置，单独建源码/构建/安装前缀，**不覆盖**
 原有 `~/quda-build/quda-install`（默认 `env.sh` 仍指向旧前缀）：
@@ -366,9 +372,19 @@ grep -c QudaFFTSymmType "$QUDA_PATH/include/enum_quda.h"                  # 2
   export QUDA_PATH="$HOME/quda-build/quda-install-full"
   export LD_LIBRARY_PATH="$QUDA_PATH/lib:${LD_LIBRARY_PATH:-}"
   export PYTHONPATH="$HOME/quda-build/pyquda-full-site:/work/home/ac9rhm6bgh/PyQCU:${PYTHONPATH:-}"
-  export QUDA_ENABLE_TUNING=0
   export PYQCU_QUDA_ARRAY_BACKEND=torch
   export UCX_MODULES=-cuda
+  # 对齐 best-config / full tuned QUDA 对照（2026-12-17 起强制）：
+  export QUDA_ENABLE_TUNING=1
+  export QUDA_RESOURCE_PATH="$HOME/quda-build/quda-resource-full"
+  # benchmark_quda_lime_mpi.py 加 --quda-tuning --warmups 1（首轮 warmup 完成/加载
+  # QUDA autotune，steady 为 post-tune）；保留 tunecache.tsv 与 Logs 的
+  # "Saving N sets"/"Loaded N sets of cached parameters" 作为证据。
+  # 2026-12-17 PM 第二次纠正：还必须 --max-iter 5000，且把 --solve-tol
+  # (5e-7 c64 / 5e-9 c128) 与严格验收 --tol (1e-6 / 1e-8) 分开；否则旧
+  # 1000-it 上限或 1e-6/1e-8 边界停止会让独立真残差超门。汇总必须记录
+  # true_final_residual / final_iterations；qcu_mg_smallE_* 是假 MG，已剔除。
+  # 旧 QUDA_ENABLE_TUNING=0 只是历史 tune-off（禁止称“满血 tuned QUDA”）。
   ```
 
 - DCU 冒烟/4-rank 验证（2026-12-16 作业 75878201 / 75878245，L24×64 raw

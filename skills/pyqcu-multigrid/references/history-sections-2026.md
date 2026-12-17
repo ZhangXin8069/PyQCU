@@ -1,3 +1,14 @@
+> **⚠ 2026-12-17 口径警示**：本历史文件中的 AC9R/Kunshan QUDA 数值均为旧协议
+> `QUDA_ENABLE_TUNING=0` tune-off；小 E 是假 MG，已从新主数据剔除（不得再测/展示）；
+> 旧 Legacy-MG 条目为其他配置，非对齐 `mg_best`；对齐最佳配置 + 满血 tuned
+> QUDA 主数据见 `logs/v202612170959.txt`、aligned 工作簿 v2 与 benchmark §6.10.1。
+> **2026-12-17 晚第三次严重错误**：v2 `qcu_mg_best` in-run 行因 null-builder
+> `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当 A_oo^{-1}
+> 而作废（FGMRES-GATE 关闭预条件：mu10 1934 it/9.34 s vs 显式 cache 51 it/
+> 1.943 s；tuner 选 mu35 4.28 s）。修复=`multigrid.cu` 强制 `SYMMETRIC=0/EVEN=0`
+> + `lattice_clover_bistabcg.h` alias fail-closed；v3 重测见
+> `logs/v202612172050.txt`；发布前必须 gate_events=0 且显式 cache A/B 一致。
+
 ## levels=3：何时有收益、代价与已知边界（2026-12-13 实测）
 
 **结论**：levels=3 的收益来自「每 V-cycle 的粗求解变便宜」，不是迭代数

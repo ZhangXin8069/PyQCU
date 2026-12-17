@@ -182,3 +182,12 @@ p1m10 E20 4 it 0.16261；p1m10 E16 4 it 0.15893；p2m12 E20 3 it 0.14082；
 - `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9 MG 段与 §7 注记；
   `skills/pyqcu-multigrid/SKILL.md`（AC9R raw point MG 对照与参数扫描节）；
   `logs/v20261216.txt` §0.6 后续状态；本日志。
+
+## ⚠ 2026-12-17 严重实测错误更正（必读）
+
+本日志引用的 AC9R MG/QUDA 数据存在口径错误：旧 MG 为 small-E 固定配置
+（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`），非 Kunshan 对齐 `mg_best`
+（E20/grid4444/nv3 + `--tune-solver`，c128 `PYQCU_MG_COARSE_C64=1
+PYQCU_MG_FINE64=1`）；QUDA 全部 `QUDA_ENABLE_TUNING=0` tune-off，未做 QUDA
+tune，不能称“满血 tuned QUDA”。旧行仅作其他配置/tune-off 历史，不得用于
+最佳配置结论；重测数据见 `logs/v202612170615.txt` 与 aligned 工作簿 sheets。

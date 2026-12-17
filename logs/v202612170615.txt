@@ -1,0 +1,317 @@
+# 2026-12-17 06:15 AC9R 对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测 / 严重实测错误台账
+
+## 0. 严重实测错误声明（用户 2026-12-17 指示写入全库文档/日志/skills/代码注释）
+
+**错误事实**：2026-12-17 03:20 的 AC9R 6 格矩阵（`logs/v202612170320.txt`；作业
+75962289/75962335/75962336/75962337；工作簿 `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`
+旧 `05_MG_RawPoint_AC9R`/`06_MG_Sweeps_AC9R`/`08_Matrix_6cell_Rows_AC9R`/
+`09_Matrix_Summary_AC9R`；`docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`
+旧对比）存在两项严重实测口径错误：
+
+1. **cuda-qcu MG 没有用最佳配置，也没有按 stab74-Kunshan 对齐**：旧矩阵所有
+   cell 使用 raw-point 手调的小 E 固定配置
+   `mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`（L24 c64 E2、L24 c128/L32 c64/c128 E1，
+   `--mu-pre 2 --mu-post 12 --coarse-max-iter 1`，无逐格 tune）。Kunshan 对齐的
+   best MG 是 `mg_best`：**E20（`--dof 12 20`）、`--mg-grid 4 4 4 4`、
+   `--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8
+   --coarse-tol-factor 1e9 --restart 5`、in-run、逐格 `--tune-solver`（11 候选）；
+   c128 另设 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`**。小 E 在 stout 1×0.125
+   近奇异格迭代爆炸到 594–1000（c128 全部 FAIL），不是 best MG，不能用于比较。
+2. **“满血 QUDA”根本没有做 QUDA tune**：旧 QUDA 运行全部是
+   `QUDA_ENABLE_TUNING=0`，且 `benchmark_quda_lime_mpi.py` 在入口强制
+   `os.environ["QUDA_ENABLE_TUNING"]="0"`、`_activate_pyquda` 传
+   `enable_tuning=False`、`_build_dirac` 设 `invert.tune=QUDA_TUNE_NO`；
+   没有执行 QUDA autotune，不是“满血 QUDA 经 tune”。该数据最多是
+   “tune-off QUDA”历史对照，绝不能冒充 tuned/full QUDA。
+
+**处置**：旧 MG/QUDA 行全部保留为“其他配置（小 E 固定、QUDA tune-off）”并
+在原日志/文档/skills/工作簿 README 明确标注，不删除不篡改；主结论改用本台账的
+对齐重测数据。已把错误、纠正协议和防再犯规则写入：
+- 文档：`docs/kunshan_pyquda_pyqucu_benchmark.md`（头部警示 + §6.10 警示）、
+  `docs/AGENTS.md`（工作簿说明）；
+- 日志：本文件 + 旧日志 `logs/v202612161952.txt`、`v202612162056.txt`、
+  `v202612162210.txt`、`v202612170057.txt`、`v202612170154.txt`、
+  `v202612170320.txt`、`v202612170343.txt`、`v202612170409.txt` 尾部更正块；
+  任务书 `logs/v20261216.txt` 最新状态；
+- skills：`pyqcu-env-ac9r`、`pyqcu-testing-pyquda`、`pyqcu-cuda`、
+  `pyqcu-multigrid`、`pyqcu-benchmark`；
+- 代码/脚本注释：`pyqcu/testing/quda/benchmark_quda_lime_mpi.py`（新增
+  `--quda-tuning`、报告 `tuning` 块、参数契约）、`refer/huzc/bench_pyqcu_pyquda.py`
+  （`--quda-tuning`、环境/命令/元数据）、`refer/huzc/run_kunshan_matrix.sh`、
+  `refer/huzc/README.md`。
+
+## 1. 代码纠正与对齐协议
+
+### 1.1 `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`
+- 新增 CLI `--quda-tuning`：必须在 `--warmups >= 1` 下使用（parser 强校验），
+  入口在 PyQUDA import/init 前设置 `QUDA_ENABLE_TUNING=1`（旧默认仍为 0 以
+  保持历史 trace-off 可复现）；
+- `_activate_pyquda` 调用 `pyquda.init(..., enable_tuning=True,
+  enable_tuning_shared=True)`（旧为 `enable_tuning=False`）；若 PyQUDA 暴露
+  `QudaTune`/`invert.tune`/`gauge_param.tune`，tuned 模式设 YES，否则以
+  `QUDA_ENABLE_TUNING=1` 全局开关 + PyQUDA `enable_tuning=True` 控制；
+- 参数契约在 tuned 模式检查 `environment_tuning_enabled=true`、
+  `parameter_contract.tuning_enabled=true`、`quda_enable_tuning_environment="1"`；
+  报告新增顶层 `tuning` 块记录 enabled/env/resource_path/warmups/
+  steady_after_tuning；tune-off 模式保留 `environment_tuning_disabled=true`
+  兼容旧流水线；
+- 本次 full QUDA 构建未暴露 `QudaTune`（报告 `invert_tune_field_exposed=false`），
+  因此实际 tune 由 QUDA 全局 `QUDA_ENABLE_TUNING=1` + PyQUDA
+  `enable_tuning=True` 驱动；证据必须看日志/`tunecache.tsv`。
+
+### 1.2 `refer/huzc/bench_pyqcu_pyquda.py`
+- 新增 `--quda-tuning`（`--warmup >= 1` 校验），`_quda_env` 设为
+  `QUDA_ENABLE_TUNING=1`、`_quda_command` 传 `--quda-tuning`、metadata 记录
+  `quda_tuning=true`；默认仍 0 保留历史。
+- 注释与 docstring 明确禁止把 tune-off 结果写成 full tuned QUDA。
+
+### 1.3 对齐 stab74-Kunshan 的重测配置（`run_aligned.sh`；repo 版
+`refer/huzc/run_ac9r_aligned.sh`）
+每个 cell（L24/L32 × raw/stout × point/wall/laplace-eigen；4 ranks grid
+`1 1 1 4`；mass −0.277、csw 1.160920226、t-boundary −1；raw LIME 与
+stout 1×0.125 LIME `--stout-already-applied`；warmup 1 / repeat L24=3、L32=2）：
+1. `qcu_bicg_c64`：standalone `applyCloverBistabCgQcu` c64 atol 1e-6；
+2. `qcu_bicg_c128_full`：standalone c128 uniform full atol 1e-8；
+3. `qcu_bicg_c128_mixed`：standalone G40 mixed（`--mixed-precision`）c128
+   atol 1e-8（其他配置记录）；
+4. `qcu_mg_best_c64`：`solve_case.py --backend cuda` **mg_best**
+   E20 (`--dof 12 20`) / `--mg-grid 4 4 4 4` / `--nv-iters 3` /
+   `--outer fgmres --smoother mr --mu-pre 0 --mu-post 20` /
+   `--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5` /
+   `--tune-solver --tune-budget 600 --tune-repeat 1 --tune-force` / in-run；
+   保留 `report["tuning"]["samples"]` 全部 11 候选；
+5. `qcu_mg_best_c128`：同上 + `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；
+6. `qcu_mg_smallE_c64` / `smallE_c128`：旧小 E 固定配置（其他配置保留，
+   不是 best）；
+7. full QUDA **tuned**（`quda-install-full` `0ef07a60…`、`QUDA_ENABLE_TUNING=1`、
+   `--quda-tuning`、warmup 1 含 tuning、steady post-tune、保留 `tunecache.tsv`
+   与日志）五档：
+   - `quda_bicg_c64`（bicgstab c64 atol 1e-6）；
+   - `quda_bicg_c128_full`（uniform double c128 atol 1e-8，其他配置）；
+   - `quda_bicg_c128_mixed`（`--sloppy-precision single` c128 mixed，atol 1e-8）；
+   - `quda_mg_n6_post8_c64`（`--solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2
+     --nu-pre 0 --nu-post 8` c64 atol 1e-6）；
+   - `quda_mg_n6_post8_c128`（同配置 c128 atol 1e-8；auto sloppy single =
+     QUDA 标准 mixed precision MG；该 full build CMake 未开
+     `GPU_MULTIGRID_DOUBLE`，此边界单列说明）；
+8. 每个 QUDA 运行的日志/`tunecache` 指纹、每臂 report、tune 候选、作业 manifest
+   全部入 aligned 工作簿；QUDA 首次 cell 承担 autotune（例如 c64 MG 首轮
+   gauge_load_setup ~75 s），同作业后续 cell 通过 `Loaded N sets of cached
+   parameters` 复用；steady 均在 tune 后。
+
+### 1.4 同时发现并修复的第二项实测报告缺陷（iteration parser）
+在 aligned 重测日志中发现：worker 的 native-log 解析在 `--tune-solver` 下先
+匹配 `Total FGMRES iters`，即使 tuning winner 是 `outer=bicgstab` 也会把 11 个
+FGMRES tuning 候选日志相加当作 `iterations`（例：L32 raw_wall c128 mg_best
+报告 594，实际外层 24；L32 raw_laplace c64 报告 570，实际 21）。已修
+`pyqcu/testing/simple/mpi/worker.py::_outer_iters`：按实际 winner outer 选
+`Total iterations` / `Mixed-precision BiCGStab: N fine iterations` /
+`Total FGMRES iters`，并只取最后 `warmup+repeat` 个主求解条目作为
+`iterations_per_solve`；aligned 汇总器对修复前报告从原生日志重算并保留
+`iterations_reported`；工作簿 02/07 记录 `iterations_parse_note`，不要在本次
+数据中把旧误报值当迭代数。旧 Kunshan/快照数据不重写，仅标注/本台账记录。
+
+## 2. 已验证 smoke（QUDA tune 驱动与对齐配置）
+
+- **QUDA tuning smoke** 作业 75968429（`quda-tune-smoke`，4 task×4 CPU/4 DCU，
+  Elapsed 00:00:39）：L24 raw LIME + wall 源，c64 BiCGStab，`--warmups 2
+  --repeats 2 --quda-tuning`；报告 PASS；`tuning.enabled=true`、
+  `parameter_contract.tuning_enabled=true`、`environment_tuning_enabled=true`；
+  日志 `Cache file not found. All kernels will be re-tuned` + `Saving 13/26/32/70
+  sets of cached parameters`；`tunecache.tsv` 73 lines / 24,008 B；首轮 warmup
+  1.81 s（含 tune）→ 第二轮 warmup / steady 0.0470 s（post-tune）。
+- **对齐协议单 cell 冒烟** 作业 75968487（`aligned-L24-raw-point`，4 task×4 CPU/
+  4 DCU，Elapsed **00:05:41**）：`L24 raw_point` 全 12 臂 PASS（4 ranks）：
+  | arm | solve median s | it | residual | setup/notes |
+  |---|---:|---:|---:|---|
+  | qcu_bicg_c64 | 0.055218 | 17 | 6.308e-7 | PASS |
+  | qcu_bicg_c128_full | 0.117398 | 23 | 8.039e-9 | PASS |
+  | qcu_bicg_c128_mixed | 0.081810 | 24 | 2.526e-9 | PASS |
+  | qcu_mg_best_c64 | 0.100543 | 20 | 2.156e-7 | setup 7.216 s; tune winner `bicgstab` (11 candidates recorded) |
+  | qcu_mg_best_c128 | 0.367723 | 28 | 4.091e-9 | setup 7.216 s; coarse_c64+fine64; tune winner `bicgstab` (11 candidates) |
+  | qcu_mg_smallE_c64 | 0.100584 | 3 | 4.199e-7 | setup 1.783 s; other config |
+  | qcu_mg_smallE_c128 | 0.190132 | 4 | 4.232e-9 | setup 2.020 s; other config |
+  | quda_bicg_c64 | 0.049416 | 17 | 9.083e-7 | tuning=True env=1; warmup 1.817 s (tune) |
+  | quda_bicg_c128_full | 0.105166 | 22 | 9.880e-9 | tuning=True env=1; warmup 2.161 s |
+  | quda_bicg_c128_mixed | 0.073415 | 22 | 9.883e-9 | tuning=True env=1; warmup 0.305 s |
+  | quda_mg_n6_post8_c64 | 0.074928 | 4 | 3.969e-7 | tuning=True env=1; setup 75.35 s (QUDA MG autotune) |
+  | quda_mg_n6_post8_c128 | 0.127215 | 6 | 6.295e-10 | tuning=True env=1; setup 1.088 s (cached) |
+  QUDA 日志证据：`bicg_c64` 初始 `Cache file not found...Saving 13/26/32/70 sets`；
+  后续 `Loaded 70/128/134/246/292 sets of cached parameters` 并递增保存；
+  job 最终 `tunecache.tsv` 297 lines / 107,188 B sha256
+  `de1b9d016d1eb8b5c36c85368d755f29b4325b24e40d04183bc22178c3ef8df2`；
+  manifest `manifest_L24_smoke_cell_75968487.json`。
+
+## 3. 全矩阵对齐重测作业（已完成）
+
+- 提交 4 个 Slurm 作业（`squeue` 空后提交，1 node/4 task×4 CPU/4 DCU，
+  `ulimit -c 0`，`-t 02:00:00`；受账户 8 DCU 并发上限，先 2 个 running、
+  2 个 pending，总数 ≤4）：
+  - 75968988 `aligned-L24-rest`：L24 其余 5 cell（raw_point 复用 75968487），repeat 3；
+  - 75968989 `aligned-L32-raw`：L32 raw point/wall/laplace，repeat 2；
+  - 75968990 `aligned-L32-stout-pw`：L32 stout point/wall，repeat 2；
+  - 75968991 `aligned-L32-stout-lap`：L32 stout laplace，repeat 2。
+- 75972021 `aligned-L48-raw`（4 nodes/8 task/4 CPU per task/2 DCU per node，
+  Elapsed 00:23:34，COMPLETED）：raw_point 8 ranks grid [2,1,1,4]；qcu best
+  E20 初次以 `--build-batch-size 4(c64)/2(c128)` 在 `multigrid_quda_tagged_fill`
+  触发 DCU VMFault（c64/c128 FAIL，原始 JSON/log 保留为
+  `qcu_mg_best_c*.batch4_fail.*`）；小 E E12 与 QUDA tuned 五档 PASS。
+- 75973772 `retry-L48-BestMG-b1`（同样 4 nodes/8 task/8 DCU，Elapsed
+  00:06:21，COMPLETED）：L48 mg_best 改 `--build-batch-size 1`（c128 仍
+  coarse-c64 only，fine64 unset）→ c64 PASS 20 it/0.75635 s/res 1.873e-7、
+  c128 PASS 5 it/2.45250 s/res 6.023e-10；结果晋升为 aligned best 数据，
+  原 batch4/2 VMFault 失败证据保留。全矩阵（L24/L32/L48）结果/逐格比值/
+  严格门/资源台账见 §4–§6。
+- 输出：`/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/`；
+  per-cell 12 arms JSON/log + `tune_best_c64/128.json` + `quda_tunecache_*.txt`
+  + `manifest_*.json`；`run_aligned.sh` 在 `~/.claude/jobs/1ecae12b/tmp/`。
+
+
+## 4. 全矩阵对齐重测结果（L24/L32 6-cell + L48 raw_point，已完成）
+
+> 数据来自对齐协议实测；qcu MG = `mg_best` E20/grid4444/nv3 + `--tune-solver`（11 候选）；QUDA = full build + `QUDA_ENABLE_TUNING=1` + `--quda-tuning`；other config 与 FAIL 全保留。iterations 为修正后值（原生日志重算；`iterations_reported` 见工作簿）。
+
+
+### L24 aligned
+| cell | dtype | qcu best arm | qcu s | it | qcu mg_best s/it/gate/tune | QUDA best arm | QUDA s | it | QUDA MG s/it/gate | qcu_best/quda_best | mg_best/QUDA_MG |
+|---|---|---|---:|---:|---|---|---:|---:|---|---:|---:|
+| raw_point | c64 | qcu_bicg_c64 | 0.0552 | 17.0 | 0.1005/20/PASS/bicgstab | quda_bicg_c64 | 0.0494 | 17 | 0.0749/4/PASS | 1.117 | 1.342 |
+| raw_point | c128 | qcu_bicg_c128_full | 0.1174 | 23.0 | 0.3677/28/PASS/bicgstab | quda_bicg_c128_mixed | 0.0734 | 22 | 0.1272/6/PASS | 1.599 | 2.891 |
+| raw_wall | c64 | qcu_bicg_c64 | 0.0558 | 17.0 | 0.1001/20/PASS/bicgstab | quda_bicg_c64 | 0.0468 | 16 | 0.0743/4/PASS | 1.193 | 1.347 |
+| raw_wall | c128 | qcu_bicg_c128_full | 0.1170 | 23.0 | 0.3343/24/PASS/bicgstab | quda_bicg_c128_mixed | 0.0750 | 23 | 0.1254/6/PASS | 1.559 | 2.665 |
+| raw_laplace | c64 | qcu_bicg_c64 | 0.0607 | 19.0 | 0.1047/21/PASS/bicgstab | quda_bicg_c64 | 0.0569 | 18 | 0.0912/5/PASS | 1.068 | 1.148 |
+| raw_laplace | c128 | qcu_mg_smallE_c128 | 0.2307 | 5 | 0.3713/26/FAIL/bicgstab | quda_bicg_c128_mixed | 0.0862 | 27 | 0.1269/6/PASS | 2.676 | 2.925 |
+| stout_point | c64 | qcu_mg_best_c64 | 1.5173 | 489 | 1.5173/489/PASS/bicgstab | quda_bicg_c64 | 1.0773 | 460 | 2.0697/119/PASS | 1.408 | 0.733 |
+| stout_point | c128 | qcu_bicg_c128_full | 3.0651 | 640.0 | 3.5622/46/PASS/fgmres-mu35 | quda_bicg_c128_mixed | 1.5831 | 605 | 3.8975/200/PASS | 1.936 | 0.914 |
+| stout_wall | c64 | qcu_mg_best_c64 | 1.8831 | 29 | 1.8831/29/PASS/fgmres-mu35 | quda_bicg_c64 | 1.1396 | 488 | 2.2931/139/PASS | 1.652 | 0.821 |
+| stout_wall | c128 | qcu_bicg_c128_full | 3.0830 | 640.0 | 3.4646/46/PASS/fgmres-mu35 | quda_bicg_c128_mixed | 1.7210 | 698 | 4.2070/219/PASS | 1.791 | 0.824 |
+| stout_laplace | c64 | — | — | — | 2.4531/38/FAIL/fgmres-mu35 | quda_bicg_c64 | 2.6315 | 970 | 4.2564/241/PASS | — | 0.576 |
+| stout_laplace | c128 | — | — | — | 4.1221/54/FAIL/fgmres-mu35 | quda_bicg_c128_mixed | 2.0494 | 787 | 5.1131/266/PASS | — | 0.806 |
+
+### L32 aligned
+| cell | dtype | qcu best arm | qcu s | it | qcu mg_best s/it/gate/tune | QUDA best arm | QUDA s | it | QUDA MG s/it/gate | qcu_best/quda_best | mg_best/QUDA_MG |
+|---|---|---|---:|---:|---|---|---:|---:|---|---:|---:|
+| raw_point | c64 | qcu_bicg_c64 | 0.1083 | 17.0 | 0.1828/20/PASS/bicgstab | quda_bicg_c64 | 0.0848 | 17 | 0.1368/4/PASS | 1.277 | 1.336 |
+| raw_point | c128 | qcu_bicg_c128_full | 0.2493 | 22.0 | 0.6970/24/PASS/bicgstab | quda_bicg_c128_mixed | 0.1336 | 22 | 0.2257/6/PASS | 1.866 | 3.089 |
+| raw_wall | c64 | qcu_bicg_c64 | 0.1142 | 18.0 | 0.1910/21/PASS/bicgstab | quda_bicg_c64 | 0.0925 | 18 | 0.1357/4/PASS | 1.236 | 1.408 |
+| raw_wall | c128 | qcu_bicg_c128_full | 0.2767 | 24.0 | 0.7411/24/PASS/bicgstab | quda_bicg_c128_mixed | 0.1299 | 22 | 0.2252/6/PASS | 2.129 | 3.291 |
+| raw_laplace | c64 | qcu_mg_smallE_c64 | 0.2306 | 4 | 0.3345/21/PASS/bicgstab | quda_bicg_c64 | 0.0931 | 19 | 0.1676/5/PASS | 2.477 | 1.996 |
+| raw_laplace | c128 | qcu_bicg_c128_full | 0.2913 | 25.0 | 0.7672/27/PASS/bicgstab | quda_bicg_c128_mixed | 0.1502 | 26 | 0.2260/6/PASS | 1.939 | 3.395 |
+| stout_point | c64 | — | — | — | 5.4331/1000/FAIL/fgmres-mu0 | quda_bicg_c64 | 2.6217 | 645 | 4.5664/148/PASS | — | 1.190 |
+| stout_point | c128 | qcu_bicg_c128_full | 9.7295 | 895.0 | 9.5160/1000/FAIL/fgmres-mu0 | quda_bicg_c128_mixed | 3.7030 | 837 | 8.5639/247/PASS | 2.627 | 1.111 |
+| stout_wall | c64 | qcu_mg_best_c64 | 5.1526 | 37 | 5.1526/37/PASS/fgmres-mu35 | quda_bicg_c64 | 2.4618 | 605 | 4.7688/155/PASS | 2.093 | 1.080 |
+| stout_wall | c128 | qcu_bicg_c128_full | 8.9371 | 830.0 | 9.4423/1000/FAIL/fgmres-mu0 | quda_bicg_c128_mixed | 3.8331 | 867 | 8.8417/258/PASS | 2.332 | 1.068 |
+| stout_laplace | c64 | — | — | — | 5.3611/1000/FAIL/fgmres-mu0 | — | — | — | 9.9683/322/FAIL | — | 0.538 |
+| stout_laplace | c128 | — | — | — | 9.5118/1000/FAIL/fgmres-mu0 | quda_mg_n6_post8_c128 | 11.7029 | 342 | 11.7029/342/PASS | — | 0.813 |
+
+### L48 aligned
+| cell | dtype | qcu best arm | qcu s | it | qcu mg_best s/it/gate/tune | QUDA best arm | QUDA s | it | QUDA MG s/it/gate | qcu_best/quda_best | mg_best/QUDA_MG |
+|---|---|---|---:|---:|---|---|---:|---:|---|---:|---:|
+| raw_point | c64 | qcu_bicg_c64 | 0.4760 | 16.0 | 0.7563/20/PASS/bicgstab | quda_bicg_c64 | 0.5307 | 18 | 0.6749/4/PASS | 0.897 | 1.121 |
+| raw_point | c128 | qcu_bicg_c128_full | 1.2178 | 23.0 | 2.4525/5/PASS/fgmres-mu8-pre4 | quda_bicg_c128_mixed | 0.7557 | 22 | 1.1073/6/PASS | 1.611 | 2.215 |
+COUNT c64 {'n': 13, 'qmg_faster': 2, 'qmg_pass': 10, 'qdm_pass': 12, 'qbest_faster': 1, 'matched_pass': 10, 'matched_qmg_faster': 2}
+COUNT c128 {'n': 13, 'qmg_faster': 2, 'qmg_pass': 8, 'qdm_pass': 13, 'qbest_faster': 0, 'matched_pass': 8, 'matched_qmg_faster': 2}
+
+### 对齐结果计数（strict gate PASS 与 matched pass）
+
+- c64: cells=13; qcu mg_best strict PASS=10; QUDA tuned MG strict PASS=12; matched strict PASS both=10; mg_best faster vs QUDA MG on matched=2
+- c128: cells=13; qcu mg_best strict PASS=8; QUDA tuned MG strict PASS=13; matched strict PASS both=8; mg_best faster vs QUDA MG on matched=2
+
+- L48 raw_point：`mg_best` E20 c64 0.75635 s/20 it/PASS（batch1 retry）、c128
+  2.45250 s/5 it/PASS（batch1 retry，tune `fgmres-mu8-pre4`）；首次 batch4/2
+  在 DCU `multigrid_quda_tagged_fill` VMFault（作业 75972021）已保留为
+  `.batch4_fail.*`。QUDA tuned：BiCG c64 0.53068 s、c128 full 1.25635 s、
+  c128 mixed 0.75570 s、MG c64 0.67494 s（setup 524.75 s 含 autotune）、
+  c128 1.10733 s（setup 9.45 s，cached）；qcu standalone c64 0.47597 s、
+  c128 full 1.21776 s、mixed 0.74788 s；小 E c64 0.77026 s、c128 1.78522 s。
+
+### 失败 / 非 strict PASS 行（如实保留）
+
+- L24 raw_laplace qcu_bicg_c128_full status=FAIL strict=FAIL res=1.0391422104143744e-08 it=25.0 tuning=None note=
+- L24 raw_laplace qcu_bicg_c128_mixed status=FAIL strict=FAIL res=1.052294887373138e-08 it=26.0 tuning=None note=
+- L24 raw_laplace qcu_mg_best_c128 status=FAIL strict=FAIL res=1.1545312529666817e-08 it=26 tuning=None note=
+- L24 stout_point qcu_bicg_c64 status=PASS strict=FAIL res=1.3517182032941366e-06 it=425.0 tuning=None note=
+- L24 stout_point qcu_mg_smallE_c128 status=FAIL strict=FAIL res=2.2282157305195068e-08 it=1000 tuning=None note=
+- L24 stout_wall qcu_bicg_c64 status=PASS strict=FAIL res=1.1496469039249307e-06 it=489.0 tuning=None note=
+- L24 stout_wall qcu_mg_smallE_c128 status=FAIL strict=FAIL res=6.35952602215765e-08 it=1000 tuning=None note=
+- L24 stout_laplace qcu_bicg_c64 status=PASS strict=FAIL res=1.4437741868195816e-05 it=573.0 tuning=None note=
+- L24 stout_laplace qcu_bicg_c128_full status=FAIL strict=FAIL res=1.1106038890474763e-08 it=747.0 tuning=None note=
+- L24 stout_laplace qcu_bicg_c128_mixed status=FAIL strict=FAIL res=1.0769117912960233e-08 it=766.0 tuning=None note=
+- L24 stout_laplace qcu_mg_best_c64 status=PASS strict=FAIL res=2.736892569771224e-06 it=38 tuning=None note=
+- L24 stout_laplace qcu_mg_best_c128 status=FAIL strict=FAIL res=1.0968918729145751e-08 it=54 tuning=None note=
+- L24 stout_laplace qcu_mg_smallE_c64 status=PASS strict=FAIL res=2.951837300514569e-06 it=1000 tuning=None note=
+- L24 stout_laplace qcu_mg_smallE_c128 status=FAIL strict=FAIL res=1.1203361441336124e-06 it=1000 tuning=None note=
+- L32 raw_laplace qcu_bicg_c64 status=PASS strict=FAIL res=1.1846737530992109e-06 it=19.0 tuning=None note=
+- L32 stout_point qcu_bicg_c64 status=PASS strict=FAIL res=1.7627484587400771e-06 it=605.0 tuning=None note=
+- L32 stout_point qcu_mg_best_c64 status=PASS strict=FAIL res=9.01810800093067e-06 it=1000 tuning=None note=recomputed from native log; old worker parser summed tuning-candidate FGMRES lines (2026-12-17 fix)
+- L32 stout_point qcu_mg_best_c128 status=FAIL strict=FAIL res=8.437641872671075e-06 it=1000 tuning=None note=
+- L32 stout_point qcu_mg_smallE_c64 status=PASS strict=FAIL res=2.025182604071606e-06 it=1000 tuning=None note=
+- L32 stout_point qcu_mg_smallE_c128 status=FAIL strict=FAIL res=1.9916777672643605e-06 it=1000 tuning=None note=
+- L32 stout_wall qcu_bicg_c64 status=PASS strict=FAIL res=1.2976508667735625e-06 it=602.0 tuning=None note=
+- L32 stout_wall qcu_mg_best_c128 status=FAIL strict=FAIL res=4.656455623528146e-06 it=1000 tuning=None note=
+- L32 stout_wall qcu_mg_smallE_c128 status=FAIL strict=FAIL res=7.577110226631098e-07 it=1000 tuning=None note=
+- L32 stout_laplace qcu_bicg_c64 status=PASS strict=FAIL res=1.5720270101836658e-05 it=787.0 tuning=None note=
+- L32 stout_laplace qcu_bicg_c128_full status=FAIL strict=FAIL res=1.8719478590539166e-08 it=1000.0 tuning=None note=
+- L32 stout_laplace qcu_bicg_c128_mixed status=FAIL strict=FAIL res=7.841914836737554e-08 it=1000.0 tuning=None note=
+- L32 stout_laplace qcu_mg_best_c64 status=PASS strict=FAIL res=0.00010451975363447787 it=1000 tuning=None note=
+- L32 stout_laplace qcu_mg_best_c128 status=FAIL strict=FAIL res=0.00010505785274978156 it=1000 tuning=None note=
+- L32 stout_laplace qcu_mg_smallE_c64 status=PASS strict=FAIL res=1.8632217828458796e-05 it=1000 tuning=None note=
+- L32 stout_laplace qcu_mg_smallE_c128 status=FAIL strict=FAIL res=1.8181019446720422e-05 it=1000 tuning=None note=
+- L32 stout_laplace quda_bicg_c64 status=FAIL strict=FAIL res=1.3225734440486272e-06 it=1000 tuning=True note=
+- L32 stout_laplace quda_bicg_c128_full status=FAIL strict=FAIL res=2.1933682233045334e-08 it=1000 tuning=True note=
+- L32 stout_laplace quda_bicg_c128_mixed status=FAIL strict=FAIL res=2.051235878973221e-08 it=1000 tuning=True note=
+- L32 stout_laplace quda_mg_n6_post8_c64 status=FAIL strict=FAIL res=1.2358927000536507e-06 it=322 tuning=True note=
+
+## 5. QUDA tuning 证据
+
+```
+=== TUNING EVIDENCE ===
+quda_rows 65 tuning_enabled_true 65 env_1 65 contract_true 65
+tunecache_evidence_rows 65 log_cache_missing 6 log_loaded 59 log_saved 65
+MANIFEST manifest_L24_rest_75968988.json job 75968988 cells ['raw:wall', 'raw:laplace', 'stout:point', 'stout:wall', 'stout:laplace'] repeat 3 tunecache 301 108564 a8f3399fb0bc0e00833c4b2705d1123ea16389a4013ff6d6bc21fa78d597ada1 QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L24-rest_75968988
+MANIFEST manifest_L24_smoke_cell_75968487.json job 75968487 cells ['raw:point'] repeat 3 tunecache 297 107188 de1b9d016d1eb8b5c36c85368d755f29b4325b24e40d04183bc22178c3ef8df2 QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L24-smoke_cell_75968487
+MANIFEST manifest_L32_raw_75968989.json job 75968989 cells ['raw:point', 'raw:wall', 'raw:laplace'] repeat 2 tunecache 301 108489 ba7e78880cadff92f6ff91d18cde020d48c8c8ae3264806911ced8fae331eb05 QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L32-raw_75968989
+MANIFEST manifest_L32_stoutlap_75968991.json job 75968991 cells ['stout:laplace'] repeat 2 tunecache 300 108139 afa327758ed19373fdb6c102650040acc5da19e4d5de1a87bca4a635b24205f1 QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L32-stoutlap_75968991
+MANIFEST manifest_L32_stoutpw_75968990.json job 75968990 cells ['stout:point', 'stout:wall'] repeat 2 tunecache 301 108533 528d9436f4cc5dd91ce513d50ccdea08b7b977ded7b5e0365530a0693efdf4aa QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L32-stoutpw_75968990
+MANIFEST manifest_L48_l48_75972021.json job 75972021 cells ['raw:point'] repeat 2 tunecache 325 118159 f6a926607828b03eaed3a469e1e2bc9ac4e63cf789e802132d36adf192d36f73 QRES /work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/quda-resource-L48-l48_75972021
+=== TUNE CANDIDATES ===
+rows 286 best_rows 26
+=== JOBS ===
+75968429|quda-tune-smoke|COMPLETED|0:0|00:00:39||16|xahdtest
+75968487|aligned-L24-raw-point|COMPLETED|0:0|00:05:41||16|xahdtest
+75968988|aligned-L24-rest|COMPLETED|0:0|00:33:59||16|xahdtest
+75968989|aligned-L32-raw|COMPLETED|0:0|00:23:46||16|xahdtest
+75968990|aligned-L32-stout-pw|COMPLETED|0:0|00:33:31||16|xahdtest
+75968991|aligned-L32-stout-lap|COMPLETED|0:0|00:19:35||16|xahdtest
+75972021|aligned-L48-raw|COMPLETED|0:0|00:23:34||32|xahdtest
+75973772|retry-L48-BestMG-b1|COMPLETED|0:0|00:06:21||32|xahdtest
+```
+
+## 6. 资源与交付检查
+
+- 作业均 `ulimit -c 0`，提交前 `squeue -u $USER` 空；同时作业 ≤4（账户 8 DCU 上限：4-DCU 作业最多 2 个同时运行；L32 stout 两作业中 75968991 等待 75968990/L24 释放 4 DCU）；登录节点只做短命令；结束确认队列为空。
+- 具体作业 Elapsed/任务/资源见 06_Aligned_JobLedger 与上方 sacct 输出。
+- 新主工作簿：`docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（00_README + 7 数据表）；旧三个工作簿已加更正警示；`docs/AGENTS.md`、`logs/v20261216.txt` 及各 skills/code 注释已同步。
+- 脚本：`refer/huzc/run_ac9r_aligned.sh`、`run_ac9r_aligned_l48.sh`、`make_ac9r_aligned_workbook.py`；原始 JSON/log/tunecache/manifest 在 `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results/`。
+- 回归门：改动后的 `pyqcu.test --quick` 作业 75974458（1 task×4 CPU/1 DCU，Elapsed 00:02:30，`ulimit -c 0`）**30/30 PASS**（0 skip/fail/error/timeout，141.72 s，c64 8×8×8×16），队列为空。
+- 已知边界：QUDA full build 未开 GPU_MULTIGRID_DOUBLE（c128 MG 是 QUDA 标准 mixed precision double outer+single MG）；L48 c128 mg_best coarse-c64 only（fine64 在 16GB DCU OOM 边界）；Kunshan stab74 历史 QUDA 为 tune-off，跨环境/不同 tune 状态墙钟只作诊断，迭代/独立真残差是独立判据。
+
+## ⚠ 2026-12-17 PM 第二次严重实测错误与纠正（本文件 aligned v1 数据作废）
+
+用户 2026-12-17 PM 复检指出本文件记录的 aligned 重测另有四项严重错误：
+1. `--max-iter 1000` 太小，许多行在 1000 上限/边界停住未收敛（旧 c64/c128
+   还在 1e-6/1e-8 边界停止，独立真残差略超门）；
+2. qcu-mg 展示只给 `best` arm 名，未给具体配置；
+3. `qcu_mg_smallE_*` 是假 MG，测量/展示没有意义；
+4. 汇总缺独立真最终残差与真最终迭代次数，且共享 native log 曾造成迭代聚合污染。
+
+因此本文件 §4–§6 的 156 行 aligned v1 数据（含 12 arms/smallE、max_iter=1000、
+缺 true_final_residual/final_iterations）**仅作历史证据保留，不再作为主数据**。
+纠正后协议与完整结果见 `logs/v202612170959.txt` 与新的 aligned 工作簿 v2：
+- `max_iter=5000`；solver target c64 `5e-7`/c128 `5e-9`，严格 gate 保持
+  c64 `1e-6`/c128 `1e-8`（QCU `--atol` vs `--acceptance-atol`；QUDA
+  `--solve-tol` vs `--tol`）；每 arm 独立 `QCU_LOG_DIR`；
+- smallE 假 MG 彻底从 runner/矩阵/汇总/工作簿/文档删除（13 cell ×10 arms=130 行）；
+- qcu-mg 每 cell 展开 outer/mu/dof(E)/grid/nv/cmi/ctol/restart/batch/coarse64/fine64/
+  tune winner 具体配置；
+- 每行/汇总导出 `true_final_residual`、`final_iterations`；旧 156 行数据仅历史。

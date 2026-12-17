@@ -44,6 +44,7 @@
 !docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx
 !docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx
 !docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx
+!docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx
 
 # ==================================================
 # 4. Ignore hidden files and directories

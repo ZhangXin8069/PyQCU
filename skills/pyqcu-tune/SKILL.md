@@ -77,6 +77,16 @@ FGMRES-GATE（历史名 GCR-GATE）会在弱 V-cycle 上触发退化，tuner 测
 不要为了“用上 V-cycle”而关闭门控（`PYQCU_MG_GATE=0` 仅作消融，
 L32 实测 mu4 全程预条件 90 s，比退化后的 50 s 更差）。
 
+**⚠ 2026-12-17 晚第三次严重实测错误（tuner 判读）**：若 tuner 在 MG 上选
+`mu_post>=20`（尤其 `fgmres-mu35`）而历史候选 mu8/mu10 出现数千迭代，几乎
+一定是粗空间/层级坏了，不是“大 mu 最优”。实例：CUDA in-run null builder
+把 `clover_odd_inv` 别名为 `clover_even_inv`，默认 symmetric BiCGStab 用它
+当 A_oo^{-1} → 垃圾层级 → FGMRES-GATE 关闭预条件（window factor ~0.90），
+mu10 = 1934 it/9.34 s；同库显式历史 cache = 51 it/1.943 s；tuner 于是被迫
+选 mu35（4.28 s）。发布 MG tune 结果前必须检查
+report `preconditioner_gate_events==0`/`gate_disabled==False`，
+并与显式 cache 同配置 A/B 一致；证据 `logs/v202612172050.txt`。
+
 ## 设计来源（照抄与移植的依据）
 
 - QUDA（`~/quda/include/tune_quda.h`、`tune_key.h`、`lib/tune.cpp`）：

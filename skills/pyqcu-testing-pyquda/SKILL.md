@@ -398,27 +398,53 @@ c64 先炸的是 gauge，不是 fermion。
 稳态 wall 0.6326 s vs 0.6323 s（±0.05%，噪声）。**改动对 c128 路径零影响。**
 
 
-### AC9R 满血 QUDA 同实例对照（2026-12-16）
+### AC9R corrected aligned best-config + 满血 tuned QUDA 同实例对照（2026-12-17 PM，主数据）
 
-- 满血 QUDA 库 `~/quda-build/quda-install-full/lib/libquda.so`（sha256
-  `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`，
-  与 `~/quda-build/pyquda-full-site` 扩展配套，`QUDA_PATH`/`PYTHONPATH`
-  显式切换，见 `skills/pyqcu-env-ac9r`）。`benchmark_quda_lime_mpi.py`
-  用 `bicg_c64` / `bicg_c128` / `--sloppy-precision single`（c128 mixed）/
-  `--solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8`
-  完成了 AC9R L24/L32/L48 raw point 5 个缺口场景的同实例对照（终版库
-  最终库 `d48247b2…`（含 halo staging 重叠与大格点双精度 full 默认 odd-Schur）
-  （L48 r8 c128 full 对称 odd-Schur 默认）：c128 full、G40 mixed、c64 共
-  15 项全部快于满血 QUDA，full **1.15–1.78×**（L48 full 1.23849 s/23 it vs
-  QUDA 1.42010 s/22 it）、mixed 1.09–1.24×、c64 1.15–1.27×；5 场景
-  qcu 时间已用最终库 `d48247b2…` 全批复测（作业 75961846/75954769/75954764）；
-  MG 小 E 优化（2026-12-17，无代码改动）：MG c64 PyQCU 快 1.34–1.45×
-  （L24/L32；L48 1.12–1.29×）、MG c128 L24 快 1.11×、L32 持平（1.00×，
-  误差内）、L48 仍落后 QUDA 1.18×）。数据与逐场景表见
-  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9、`logs/v202612162210.txt`；
-  后续优化尝试（融合/compact/真残差/显存池评估，均回退）见
-  `logs/v202612162330.txt`、`logs/v202612170057.txt`、`logs/v202612170154.txt`；工作簿 sheet 28 的 5 个多 rank 缺口行已用
-  该批 AC9R 实测填充。
+> **⚠ 2026-12-17 / 2026-12-17 PM 两次严重口径错误警示**：
+> 第一轮旧 AC9R 6 格矩阵把 **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}`，
+> 非 `mg_best` E20 + `--tune-solver`）当最佳 MG，QUDA 全是 **tune-off**
+> （`QUDA_ENABLE_TUNING=0`）；第二轮 aligned 数据又有四项严重错误：
+> (1) **`--max-iter 1000` 太低**（大量行在 1000 上限/边界未收敛）；
+> (2) **qcu-mg 只给 `best` 名称，不给具体配置**；
+> (3) **`qcu_mg_smallE_*` 是假 MG，已彻底剔除**；
+> (4) **汇总缺独立真最终残差与真最终迭代次数**（且共享 native log 造成迭代聚合
+> 污染）。纠正后协议：`--max-iter 5000`；solver target c64 5e-7 / c128 5e-9，
+> 严格 gate c64 1e-6 / c128 1e-8（QCU `--atol` vs `--acceptance-atol`；QUDA
+> `--solve-tol` vs `--tol`）；每 arm 独立 `QCU_LOG_DIR`；矩阵仅 10 个有效 arm
+> （13 cell ×10=130 行），每行/汇总必须给 `true_final_residual`、
+> `final_iterations`（+median/per-solve）以及 qcu-mg 完整配置
+> (`outer/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/cmi/ctol/restart/batch/coarse_c64/fine64/tune winner`)。
+> 旧 aligned 数据仅历史保留。主数据见 `logs/v202612172050.txt` 与 aligned 工作簿 v3（v2 日志：`logs/v202612170959.txt`）：
+> - **⚠ 第三次严重错误（2026-12-17 晚）**：v2 `qcu_mg_best_*` **in-run** 行作废：
+>   null builder 的 `clover_odd_inv=clover_even_inv` 别名被默认 symmetric
+>   BiCGStab 当 A_oo^{-1}，粗空间垃圾→FGMRES-GATE 关闭（~0.90），mu8/10
+>   1600–1900 it/8–9 s，tuner 被迫选 mu35 4.28 s；同库显式历史 cache 51 it/
+>   1.943 s。修复：`multigrid.cu` null builder 强制 `SYMMETRIC=0/EVEN=0`；
+>   `lattice_clover_bistabcg.h` alias fail-closed；v3 重测见
+>   `logs/v202612172050.txt`。发布前必须 `gate_events==0/gate_disabled=False`
+>   + 显式 cache 对照；mu35 胜出/门控关闭/数千迭代不得发布。
+> - cuda-qcu MG = `mg_best`：`--dof 12 20`、`--mg-grid 4 4 4 4`、`--nv-iters 3`、
+>   FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8
+>   --coarse-tol-factor 1e9 --restart 5`、in-run、`--tune-solver`（保留全部 11
+>   候选）；c128 L24/L32 加 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，L48
+>   c128 仅 coarse-c64（16GB DCU 边界），L48 mg_best 需 `--build-batch-size 1`
+>   （batch4/2 VMFault 失败证据保留）。
+> - QUDA = `~/quda-build/quda-install-full/lib/libquda.so`（sha256
+>   `0ef07a60…`）+ `QUDA_ENABLE_TUNING=1` + benchmark `--quda-tuning`
+>   （`pyquda.init(enable_tuning=True)`、warmup≥1，首轮 warmup 完成/加载
+>   autotune，steady 为 post-tune），保留 tunecache.tsv 与日志；65/65 QUDA 臂
+>   报告 `tuning.enabled=true`、`parameter_contract.tuning_enabled=true`。
+> - 同时保留 worker iteration parser 修复：`--tune-solver` 下按 winner outer
+>   与最后 `warmup+repeat` 主求解解析；runner 每 arm 设置独立 `QCU_LOG_DIR`。
+> - 纠正后结果（130 行，v3 修复后）：c64 qcu mg_best strict PASS **11/13**、QUDA tuned MG
+>   **12/13**；c128 两边 **13/13**；matched 中 mg_best 快于 QUDA MG c64 **4/11**、
+>   c128 **6/13**；全有效臂 qcu 更快 c64 **5/13**、c128 **6/13**；仅 8 行 c64
+>   stout 非 strict PASS（如实保留）；65/65 QUDA 臂 tuning 证据保留。
+> - 纠正后汇总：`docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+>   （00_README + 7 数据表；10 有效 arm、130 矩阵行、26 汇总行、286 tune 候选、
+>   65 QUDA tuning 行）；`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1 与
+>   `logs/v202612172050.txt` 给出逐 cell 数值、精确配置、`true_final_residual`、
+>   `final_iterations` 与严格门结果。
 
 ## 详细历史记录（拆分）
 

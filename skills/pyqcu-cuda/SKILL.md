@@ -224,7 +224,44 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   Clover BiCGStab 求解器，不能当作混合精度 BiCGStab 数据，也不能与
   `bicg_c128` 比较；它和 G40 standalone Clover BiCGStab 完全独立。
 
-### AC9R 优化与满血 QUDA 对照（2026-12-16）
+### AC9R 优化与 full-build QUDA 对照（2026-12-16，QUDA tune-off 历史）
+
+> **⚠ 2026-12-17 严重实测错误警示**：旧 AC9R 6 格矩阵把 **small-E 固定
+> MG 配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）用于全部 cell 并称
+> MG 结果，且 QUDA 用 `QUDA_ENABLE_TUNING=0` tune-off；这是错误的“最佳配置/
+> 满血 tuned QUDA”口径，已在 stout 上出现小 E 594–1000 it/FAIL。cuda-qcu
+> 最佳 MG 必须是 `mg_best`（E20/grid4444/nv3/FGMRES+MR/cmi8/restart5/in-run +
+> `--tune-solver`；c128 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）；QUDA 必须
+> 满血库 + `--quda-tuning`（`QUDA_ENABLE_TUNING=1`，warmup≥1，保留 tunecache
+> 与日志）。旧 MG/QUDA 行仅作其他配置/tune-off 历史，不再作为主结论；见
+> `logs/v202612170615.txt`。
+>
+> **⚠ 2026-12-17 PM 第二次严重实测错误纠正**：(1) `--max-iter 1000` 太低，
+> 重测必须 `max_iter=5000`，solver target 5e-7(c64)/5e-9(c128)，严格 gate
+> 1e-6/1e-8；(2) qcu-mg 不得只展示 `best`，每 cell 必须展开具体配置
+> (`outer/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/coarse_max_iter/coarse_tol_factor/
+> restart/build_batch_size/coarse_c64/fine64/tune winner`)；(3) `qcu_mg_smallE_*`
+> 是假 MG，已完全剔除，不得再测/展示；(4) 汇总必须有 `true_final_residual` 与
+> `final_iterations`（independent true residual/final iterations），不能只有 arm/
+> 耗时/门；共享 native log 导致迭代聚合污染，runner 每 arm 用独立 `QCU_LOG_DIR`。
+> 旧 02f6a27b aligned 数据仅历史保留；新主数据见 `logs/v202612172050.txt`/
+> aligned 工作簿 v3/§6.10.1（v3 strict PASS c64 qcu mg_best 11/13、QUDA tuned MG
+> 12/13；c128 两边 13/13；matched mg_best 快于 QUDA MG c64 4/11、c128 6/13；全有效
+> 臂 qcu 更快 c64 5/13、c128 6/13；8 行 c64 stout 非 strict PASS 如实保留；65/65 tuning）。
+>
+> **⚠ 2026-12-17 晚第三次严重实测错误（必读）**：v2 aligned `qcu_mg_best_*`
+> **in-run** 行因 null-builder 别名 bug 作废：CUDA builder 只建 A_ee^{-1} 与
+> A_oo，`clover_odd_inv=clover_even_inv`，而默认 symmetric BiCGStab 预条件
+> 把它当真实 A_oo^{-1} → 粗空间垃圾；FGMRES-GATE 关闭预条件（window factor
+> ~0.90），mu8/10 变 1600–1900 it / 8–9 s，tuner 被迫选 mu35 4.28 s；同库
+> 显式历史 cache 为 **51 it / 1.943 s**（mu10），强制 `SYMMETRIC=0` in-run
+> 50 it / 1.97 s。修复：`cpp/cuda/qcu/src/multigrid.cu` null builder 强制
+> `SYMMETRIC=0/EVEN=0`；`lattice_clover_bistabcg.h::_refresh_parity()` 对
+> `clover_oo_inv==clover_ee_inv` alias fail-closed；v3 用重编库 `3424ac3a…`
+> 重测全部 qcu MG 臂。**禁再犯**：发布 MG 结果前必须确认
+> `preconditioner_gate_events==0`/`gate_disabled=False`，且 in-run 与显式
+> cache 代表格 A/B 一致；mu35 胜出/门控关闭/数千迭代不得当成最佳配置。
+> 证据 `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。
 
 - **默认路径变化**：standalone Clover BiCGStab 在单 rank 对称求解下默认开启
   even-even 对称预处理（`PYQCU_CLOVER_BISTABCG_SYMMETRIC=1`/`EVEN=1`，对齐
@@ -254,7 +291,8 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   最终库 sha256 `d48247b2…`（`5e13ac8e…` 含上述重叠；在此基础上增加大格点
   双精度 full 默认对称 odd-Schur，`lat_4dim>=600000 && double && !mixed &&
   EVEN env unset`；显式 `PYQCU_CLOVER_BISTABCG_EVEN=1/0` 覆盖），
-  15 项同口径对照全部快于满血 QUDA（`0ef07a60…`）。2026-12-17 用最终库
+  15 项对照当时 tune-off QUDA 为 cuda-qcu 领先（`0ef07a60…`；不是满血 tuned
+  QUDA，对齐 tuned 重测见 `logs/v202612170615.txt` 与 benchmark §6.10.1）。2026-12-17 用最终库
   `d48247b2…` 对全部 5 场景复测（作业 75961846 / 75954769 / 75954764）：
   按 L24 r2 / L24 r4 / L32 r2 / L32 r4 / L48 r8 顺序的 qcu/quda 比值：
   full c128 0.593 / 0.597 / 0.561 / 0.637 / **0.872**（1.15–1.78×）；
@@ -267,7 +305,8 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   `logs/v202612170154.txt`、任务书 §0.6、
   `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
 
-- **AC9R Legacy-MG 小 E 优化（2026-12-17，仅配置 `--dof 12 E`，库仍 `5e13ac8e…`）**：
+- **AC9R Legacy-MG 小 E 优化（2026-12-17，**假 MG，已彻底剔除；下述仅为历史错误记录，不得再测/展示或引用**；仅配置 `--dof 12 E`，库仍 `5e13ac8e…`）**：
+  2026-12-17 PM + 晚第三次纠正后的对齐主数据见 `logs/v202612172050.txt` / aligned 工作簿 v3 / benchmark §6.10.1。
   公共参数 p2m12+cmi1+fgmres/MR/grid4444/nv3/restart5。L24 c64 E2 3 it/0.09769 s
   （QUDA 0.13222，1.35×）、c128 E1 4 it/0.18589 s（QUDA 0.20665，1.11×）；
   L32 c64 E1 3 it/0.17880 s（QUDA 0.25550，1.43×）、c128 E1 4 it/0.40491 s

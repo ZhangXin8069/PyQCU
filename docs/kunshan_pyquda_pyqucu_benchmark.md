@@ -1,6 +1,6 @@
 # PyQCU 与 PyQUDA/QUDA 在昆山超算的真实生产性能对照
 
-> 任务书 + 实测报告。状态：**2026-12-15 更新——L24/L32 6 格
+> 任务书 + 实测报告。状态：**2026-12-17 更新（对齐 stab74-Kunshan 主数据见 §6.10.1；旧 small-E/tune-off 行见警示）——此前 2026-12-15 更新：L24/L32 6 格
 > `[stout]×[point,wall,laplace]` 矩阵、L24/L32 ABBA、1/2/4-rank 覆盖、
 > 最佳 MG（含 L48 grid [2,1,1,4]）与混合精度补测全部闭环；并追加解向量级
 > 直接比对验收（§6.7，canonical 解逐点比较，工作簿 29 表）**；
@@ -12,17 +12,88 @@
 > 候选、in-run setup 分项、冒烟/验证、全量 sacct 台账、事故修复与源文件索引、
 > 解向量直接比对、自旋基诊断与 QCU 混合精度 BiCGStab 全部实例对照；
 > 由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON 实测产物自动生成；真实 `.xlsx` 含 00_README、每表 title/desc/note 行、逐列表头批注与 FAIL/best 单元格注释）。
-> 2026-12-17 新增三份独立对比工作簿（配合 §6.10）：
-> `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`（12 表：AC9R 最终库
-> `d48247b2…` 全量实测）、`docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`
-> （29 表 = 00_README + stab74 27 数据表 + 28_AllRuns_Long 203 行长表）、
-> `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（8 表：跨环境
-> 合并汇总/差异/缺口清单，跨环境墙钟仅作参考）。
+> 2026-12-17 PM + 晚第三次纠正主工作簿（v3）：**对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA
+> 重测主数据** `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+> （00_README + 7 数据表：10 个有效 arm 配置定义、130 行 matrix rows（smallE 假 MG
+> 已剔除）、26 行 summary（含精确配置/独立 true_final_residual/final_iterations/
+> preconditioner_gate_events）、286 行 mg_best tune 候选、65 行 QUDA tuning 证据、
+> job ledger、三次严重错误更正/协议；`max_iter=5000`、solver target c64 5e-7/c128
+> 5e-9、gate c64 1e-6/c128 1e-8；`mg_best` E20/grid4444/nv3 + `--tune-solver`；
+> QUDA `QUDA_ENABLE_TUNING=1` + `--quda-tuning` + `--solve-tol`）；v2 qcu MG
+> in-run 行因 null-builder 别名 bug 作废并由 v3 重测替换（`logs/v202612172050.txt`）；
+> 旧 156 行 aligned（`02f6a27b`）仅历史保留；
+> 旧 `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`（12 表）、
+> `docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`（29 表 stab74
+> 基线）与 `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（旧 8 表 +
+> aligned sheets 08–10）保留并已加更正警示；旧 AC9R MG/QUDA 行仅作
+> “其他配置（small-E 固定、QUDA tune-off）”历史记录。
 > 当日任务书/验收快照另见 `logs/kunshan-v20261215.txt`（含监控器任务书更新）。
 > 2026-12-15 03:xx 因 L48 DCU 崩溃在仓库根目录留下 11+2 个
 > `core.<pid>`（每个 2.4–5.6 GB）写满 `/public` 50 GB 配额，已删除这些
 > 崩溃转储（非用户数据）恢复空间，并在进程内设置 `RLIMIT_CORE=0`；
 > 此项删除按事故处置记录，不属于常规文件清理。
+
+> **⚠ 严重实测错误与纠正（2026-12-17）**：2026-12-17 03:20 的 AC9R 6 格矩阵
+> （`logs/v202612170320.txt`；工作簿旧 `05_MG_RawPoint_AC9R` / `08_MG_Sweeps` /
+> `08_Matrix_6cell_Rows_AC9R` / `09_Matrix_Summary_AC9R`）有两项严重口径错误：
+> (1) **cuda-qcu MG 用的是 raw-point 小 E 固定配置**
+> `mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`，并非 Kunshan 对齐的 **`mg_best`**
+> （E20 `--dof 12 20`、`--mg-grid 4 4 4 4`、nv3、FGMRES+MR、`coarse-max-iter 8`、
+> `coarse-tol-factor 1e9`、`--restart 5`、in-run + `--tune-solver` 逐格 tune；
+> c128 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）；
+> (2) **QUDA 侧是 tune-off**（`QUDA_ENABLE_TUNING=0`、PyQUDA `enable_tuning=False`、
+> benchmark 强制 `invert.tune=NO`），并未执行 QUDA autotune，不能称为
+> “满血 QUDA 经 tune”。该批 MG/QUDA 行**只能**作为“其他配置（小 E 固定、
+> QUDA tune-off）”的历史记录保留，**绝不得**用于“cuda-qcu 最佳配置 / 满血 tuned
+> QUDA”对照或结论。已按 `stab74-Kunshan` 配置协议重测：新数据见
+> `logs/v202612170615.txt` 与工作簿 aligned sheets；完整协议与防再犯规则见
+> §6.10 末尾、`skills/pyqcu-env-ac9r`、`skills/pyqcu-testing-pyquda`。
+> 该口径更正同样适用于 §6.8/§6.9 的旧 AC9R QUDA 行（全部
+> `QUDA_ENABLE_TUNING=0` tune-off；旧 MG 为 small-E 固定配置）。
+> 另同批修复并记录 worker `--tune-solver` 迭代数解析缺陷（outer=bicgstab
+> 误把 11 个 FGMRES tuning 候选行累加为 iterations，如 L32 raw_wall c128
+> 594→实际 24、L32 raw_laplace c64 570→实际 21）；aligned 工作簿保留
+> `iterations_reported` 与由原生日志重算的修正值。
+
+> **⚠ 第二次严重实测错误与纠正（2026-12-17 PM）**：上一轮 aligned 重测仍有
+> 四项严重问题，已按用户 2026-12-17 指示重测并写入全库：(1) **`--max-iter 1000`
+> 太小**，许多 arm/cell 在 1000 上限或边界停住、未真正收敛；需 `max_iter=5000`
+> 并检查 solver target 与严格门（旧 c64/c128 在 1e-6/1e-8 边界停住，独立真残差
+> 略超门）；(2) **qcu-mg 展示只给 `best` arm 名，未给具体配置**，无法核对
+> `outer/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/coarse_max_iter/coarse_tol_factor/
+> restart/build_batch_size/coarse_c64/fine64/tune winner`；(3) **`qcu_mg_smallE_*`
+> 是假 MG**（小 E 固定配置），测量/展示它没有意义，已从 runner、矩阵、汇总、
+> 工作簿、文档和 skills 完全剔除；(4) **汇总缺独立真最终残差与真实最终迭代
+> 次数**，且旧多作业共享 native log 还造成迭代聚合同步/污染；现每行/汇总导出
+> `true_final_residual`、`final_iterations`（+ median/per-solve/source）。
+> 纠正后协议：`max_iter=5000`；c64/c128 solver target 5e-7/5e-9，严格 gate 仍
+> 1e-6/1e-8；smallE 剔除（13 cell ×10 arms=130 行）；`mg_best` 配置逐 cell 展开；
+> QUDA `--solve-tol` 5e-7/5e-9 与 `--tol` 1e-6/1e-8 分离、full build + tune ON。
+> 旧 `02f6a27b` aligned 数据仅历史保留，不得再作为主数据引用；新主数据见
+> 纠正日志 `logs/v202612170959.txt`、aligned 工作簿与 §6.10.1。
+
+> **⚠ 第三次严重实测错误与纠正（2026-12-17 晚）**：v2 aligned 的
+> **`qcu_mg_best_*` in-run** 行被静默代码缺陷污染并已作废。CUDA in-run
+> null-vector builder 只构建 `A_ee^{-1}` 与 `A_oo`，把 `clover_odd_inv` 别名
+> 为 `clover_even_inv`；`92b889cb` 后默认开启的 symmetric BiCGStab 预条件却把
+> 它当真实 `A_oo^{-1}`，粗空间变成垃圾 → V-cycle 几乎只剩平滑，FGMRES-GATE
+> 关闭预条件（window factor ~0.90），mu8/10 需要 1600–1900 it / 8–9 s，
+> tuner 被迫选 `mu35`（L24 stout_laplace c128 4.28 s）。同一当前库下显式历史
+> cache（`cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5` + fine64）仅 **51 it /
+> 1.943 s**（mu10，gate_events=0），强制 `SYMMETRIC=0` 的 in-run 为 50 it /
+> 1.97 s；历史 2.367 s/60 it 的 5.68× 数据真实存在（但其 BiCGStab 分母
+> 13.434 s 是旧版；当前优化后 BiCGStab 为 3.776 s，故同库可比的 MG/BiCG 应约
+> 1.94×，而非 v2 所显示的 BiCG 领先）。修复：`cpp/cuda/qcu/src/multigrid.cu`
+> null builder 强制 `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`（旧 odd-Schur
+> 内层，只用 A_ee^{-1} 与 A_oo，不增 L48 显存）；`lattice_clover_bistabcg.h`
+> 对 `clover_oo_inv==clover_ee_inv` alias fail-closed；`kupl_multigrid.py`
+> 修 `null_vector_seconds` 报告覆盖 bug。v2 qcu MG 数据作废；v3 用重编库
+> （sha256 `3424ac3a…`）重测全部 qcu MG 臂，强制 `preconditioner_gate_events==0`
+> / `gate_disabled==False` + 显式 cache 对照。**禁再犯**：tuner 选出
+> `mu_post≥20` 且 mu8/10 数千迭代/门控关闭 = 层级损坏信号，不得发布；详见
+> `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。原 v2 MG 表/计数
+> 已被 v3 替换（见 §6.10.1 与工作簿）；standalone QCU（旧库 d48247b2）与
+> QUDA 数据不受此 bug 影响。
 
 ## 1. 任务定义
 
@@ -639,8 +710,9 @@ L24 1-rank，`applyCloverBistabCgQcu`，真残差独立重构）。
 > BiCGStab 只有 standalone G40（Kunshan 实测时 CUDA 仅单 rank；2026-12-16
 > AC9R 已实现并验证 CUDA 多 rank G40，`logs/v202612160420.txt`；Kunshan
 > 仅 L24 r1 一档），Kunshan 其余格点/多 rank 统一标记 **实测缺口,待补齐**
-（其中 5 个多 rank 缺口场景已由 2026-12-16 AC9R 满血 QUDA 同实例实测填充，
-见 §6.9）。
+（其中 5 个多 rank 缺口场景已由 2026-12-16 AC9R full-build QUDA（该批
+`QUDA_ENABLE_TUNING=0` tune-off 历史口径，非满血 tuned）同实例实测填充，
+见 §6.9；对齐 tuned 重测见 §6.10.1）。
 
 补测路径为 `applyCloverMultigridQcu` 的 Legacy-MG 混合层级 `run_mixed()`
 （第 2 层 c64 粗/fine64，固定 `--outer bicgstab`，无 tune），历史脚本
@@ -652,8 +724,10 @@ L24 r2 / L32 r2；L24 r4 作业排队超时取消，标记为 **实测缺口,待
 `mg_best_c128`（tune 选中 `bicgstab`，混合层级）是 MG 数据，不与上述行
 重复。工作簿 `28_QCU_MixedPrecision_BiCGStab` **仅保留真正 G40 Clover
 BiCGStab**（Kunshan L24 r1 full/mixed 同实例对照）；原 5 个 **实测缺口,待补齐**
-行（L24 r2/r4、L32 r2/r4、L48 r8）已于 2026-12-16 用 AC9R 满血 QUDA 同实例
-实测填充（cuda-qcu 优化后全胜，见 §6.9 与 `logs/v202612161952.txt`）；
+行（L24 r2/r4、L32 r2/r4、L48 r8）已于 2026-12-16 用 AC9R full-build QUDA
+（该批 `QUDA_ENABLE_TUNING=0` tune-off 历史口径，非满血 tuned）同实例实测填充
+（当时对照 tune-off QUDA 全胜，见 §6.9 与 `logs/v202612161952.txt`；对齐 tuned
+重测见 §6.10.1）；
 上述 MG 原始行仍在 10/11/14/15/16/18 表并标注为 Legacy-MG（非 BiCGStab）。
 
 | 格点/rank | 作业 | 配置/入口 | solve median (s) | 迭代 | 独立真残差 | setup (s) | 状态 |
@@ -1298,10 +1372,14 @@ FAILED 00:13:10）：**
   上表/工作簿 `26_SolutionComparison`。
 
 
-### 6.8 AC9R 满血 QUDA 对照（2026-12-16）
+### 6.8 AC9R full-build QUDA 对照（2026-12-16，QUDA tune-off 历史）
+
+> **⚠ 口径限定**：本节 2026-12-16 AC9R QUDA 运行是 `QUDA_ENABLE_TUNING=0`
+> tune-off（full 构建，非满血 tuned）；数值仅作历史复现，不作“满血 tuned QUDA”
+> 结论。对齐满血 tuned QUDA 重测主数据见 §6.10.1 / `logs/v202612170615.txt`（v3 第三次纠正主数据见 `logs/v202612172050.txt`，v2 qcu MG 行因 in-run null-builder 别名 bug 作废）。
 
 按本表 Kunshan 满血配置（§2）在 AC9R（DTK 25.04.2、Z100SM/gfx906）单独构建并
-安装满血 QUDA 库（源码 `af7e15080` + 3 个 Kunshan HIP 补丁；`libquda.so`
+安装 full-build QUDA 库（本节 tune-off；源码 `af7e15080` + 3 个 Kunshan HIP 补丁；`libquda.so`
 sha256 `0ef07a6031e43d877d12a3bc3fcb380cb549cf9a47d940d7b26b4e47b4f33dc1`）
 与链接该库的 PyQUDA 0.10.54 扩展后，用同一 L24×64 raw LIME、point 源、
 t=−1 输入复测（作业 75878201 1-rank / 75878245 4-rank；`QUDA_ENABLE_TUNING=0`；
@@ -1328,7 +1406,17 @@ warmup 1 / repeat 2）。结果全部 PASS：
 - 完整构建与复现命令见 `logs/v202612160545.txt` 与
   `skills/pyqcu-env-ac9r/references/quda-build.md` §13。
 
-### 6.9 AC9R：5 缺口场景 cuda-qcu vs 满血 QUDA 与优化后对照（2026-12-16）
+### 6.9 AC9R：5 缺口场景 cuda-qcu vs full-build QUDA 与优化后对照（2026-12-16，QUDA tune-off 历史）
+
+> **⚠ 2026-12-17 复检口径更正**：本节所有 QUDA 数值（standalone、MG）均为
+> `QUDA_ENABLE_TUNING=0` tune-off 历史数据；其下旧 MG 行还使用 small-E 固定
+> 配置，不是对齐 `mg_best`。本节“15 项全部快于满血 QUDA”与“MG 小 E 优化”
+> 结论**已作废**，不得再作为最佳配置 / 满血 tuned QUDA 结论；对齐 `mg_best` +
+> 满血 tuned QUDA 的主数据（2026-12-17 PM 纠正：max-iter 5000、smallE 剔除、
+> 130 行、含精确配置/真残差/真迭代）见 §6.10.1 与纠正日志/aligned 工作簿 v3
+> （2026-12-17 晚第三次纠正：v2 qcu MG 行因 in-run null-builder 别名 bug 作废，
+> 详见 `logs/v202612172050.txt`）。
+> 对齐 standalone 计数与 MG 详见 §6.10.1（旧 156 行数据仅历史）。
 
 `28_QCU_MixedPrecision_BiCGStab` 的 5 个多 rank standalone G40 缺口场景
 （raw point，L24 r2/r4、L32 r2/r4、L48 r8）在 AC9R 上以同一 raw LIME、
@@ -1363,8 +1451,9 @@ sha256 `d48247b2…`（在 `5e13ac8e…` 的 halo staging copy-stream 重叠之�
   0.198 / 0.639 / 0.422 / 1.511 s，比 QUDA mixed 慢 1.62–2.36×；均匀
   c128 比 QUDA 均匀慢 1.10–1.35×。**优化后**（最终库 `d48247b2…`，含
   `5e13ac8e…` 的 halo/算术优化及大格点双精度 full 对称 odd-Schur 默认）
-  15 项同口径对照 cuda-qcu 全部领先：full **1.15–1.78×**、
-  G40 mixed **1.09–1.24×**、c64 **1.15–1.27×**；qcu mixed 相对自身 full 快
+  15 项对照当时 tune-off QUDA 为 cuda-qcu 领先：full **1.15–1.78×**、
+  G40 mixed **1.09–1.24×**、c64 **1.15–1.27×**（该 15 项是对 tune-off 历史的
+  结果，不是对满血 tuned QUDA；对齐 tuned 重测见 §6.10.1）；qcu mixed 相对自身 full 快
   1.42–1.76×（QUDA mixed 相对 full 快 1.78–2.42×）。L48 r8 c128 full 原
   even-even 为 26 it / 1.38025 s（1.03× 弱项）；2026-12-17 在“本地奇偶体积
   ≥600000、double、非 mixed”条件下默认切换对称 odd-Schur（原
@@ -1395,9 +1484,9 @@ sha256 `d48247b2…`（在 `5e13ac8e…` 的 halo staging copy-stream 重叠之�
   与配对 dot、混合路径 c128 逐迭代解累加（`bistabcg_give_r_x_mixed`）、
   融合 Wilson-Clover 内核、cublas bypass（`QcuBypassCublasHandle`，
   默认开启，`PYQCU_NATIVE_CUBLAS` 回退）、`_BLOCK_SIZE_ 256`。
-- **MG 对照（AC9R raw point，solve median；满血 QUDA MG n6 post8 vs
+- **MG 对照（AC9R raw point，solve median；full-build tune-off QUDA MG n6 post8 vs
   cuda-qcu Legacy-MG，`solve_case.py`）**：
-  - 满血 QUDA MG 三档已补齐（同 raw LIME/point 源，warmup 1/repeat 2）：
+  - full-build（tune-off 历史）QUDA MG 三档已补齐（同 raw LIME/point 源，warmup 1/repeat 2）：
     L24 r4 c64 0.13222 s (4 it) / c128 0.20665 s (6 it)；L32 r4 0.25550 s
     (4 it) / 0.40577 s (6 it)；L48 r8（grid [2,1,1,4]）0.87348 s (4 it) /
     1.51990 s (6 it)；全部 PASS（c64 真残差 <1e-6、c128 <1e-8）。
@@ -1447,7 +1536,7 @@ sha256 `d48247b2…`（在 `5e13ac8e…` 的 halo staging copy-stream 重叠之�
   0.6–4%；探针实测 `cudaMemPool` ReleaseThreshold=8 GiB 仅把 7×21 MiB
   alloc/free 从 0.382 降到 0.058 ms/cycle，省 0.32 ms <0.5%；建议优先持久化
   MG workspace）。均未改变上述 AC9R 对照数字。
-- **2026-12-17 小 E 优化（最终 MG 最佳；库仍 `5e13ac8e…`，无代码改动，
+- **2026-12-17 小 E 优化（**其他配置，非对齐 mg_best；下述 QUDA 为 tune-off 旧值**；库仍 `5e13ac8e…`，无代码改动，
   仅 `--dof 12 E` 配置；证据 `logs/v202612170057.txt`）**：
   共同参数同 `p2m12 + coarse-max-iter 1 + cmi1 + fgmres/MR/grid 4444/nv3/
   restart 5`，对 L24/L32 扫描 E 发现更小 E 迭代数不变而 setup/周期大幅下降：
@@ -1470,15 +1559,16 @@ sha256 `d48247b2…`（在 `5e13ac8e…` 的 halo staging copy-stream 重叠之�
   c64 1e-6）、独立真残差门 PASS 才计入。工作簿 sheet 28 的 5 行已替换为
   AC9R 实测（详见 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
 
-### 6.10 AC9R 6 格实测矩阵补充（2026-12-17，raw/stout × point/wall/laplace-eigen）
+### 6.10 AC9R 6 格实测矩阵补充（2026-12-17，raw/stout × point/wall/laplace-eigen；历史 small-E/tune-off 记录，对齐主数据见 §6.10.1）
 
 为与 Kunshan 6 格矩阵对齐并补足"比 stab74 更完整"的 AC9R 实测，AC9R 上以
 raw/stout LIME 与 point/wall/laplace-eigen 源完成 L24/L32 的 5 个缺失 cell
 （raw_wall、raw_laplace、stout_point、stout_wall、stout_laplace；raw_point 仍
-见 §6.9 / 工作簿 sheet 28），每 cell 10 档：cuda-qcu 与满血 QUDA 的
+见 §6.9 / 工作簿 sheet 28），每 cell 10 档：cuda-qcu 与 full-build QUDA（该节 tune-off）的
 c64 / c128 full / c128 mixed standalone + 两边 level-2 Legacy MG c64/c128。
 4 个 MPI rank（grid `1 1 1 4`），mass -0.277、csw 1.160920226、t-boundary -1，
-cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
+cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
+`QUDA_ENABLE_TUNING=0` tune-off 历史）；qcu MG 用小 E 固定配置
 （L24 c64 E2 / c128 E1，L32 c64/c128 E1），QUDA MG 用 nvec 6/post 8。
 完整 100 行表、逐 cell 比值、输入 sha256、严格门与资源台账见
 `logs/v202612170320.txt`（原始 JSON 在
@@ -1506,9 +1596,20 @@ cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
   stout_laplace 双方 standalone c128 均 max-iter 1000 FAIL（qcu c64 报告 PASS
   但残差 1.57e-5 未过严格门；QUDA c64 亦 max-iter FAIL）。
 - 除 L32 stout_point mixed（qcu 慢 6.8%）外，cuda-qcu standalone 在其余 29 项
-  配对墙钟均快于满血 QUDA；stout 近奇异 cell 上 c64 领先幅度最大，但部分 c64
-  残差落在 1.05e-6 严格门之外（runner 报告 PASS 用 dtype floor；严格门统计见
-  日志）。
+  配对墙钟均快于**该节 tune-off QUDA**（不能作满血 tuned 结论；对齐 tuned
+  重测见 §6.10.1，结论翻转）；stout 近奇异 cell 上 c64 领先幅度最大，但部分
+  c64 残差落在 1.05e-6 严格门之外（runner 报告 PASS 用 dtype floor；严格门统计
+  见日志）。
+
+> **⚠ 上表 §6.10 旧 MG 数据错误（2026-12-17 复检发现）**：本节旧 6 格矩阵
+> 的 cuda-qcu MG 列是 **small-E 固定配置**（`E1/E2` FGMRES p2m12 cmi1，未逐格
+> `--tune-solver`，非 `mg_best`），QUDA 列是 **tune-off**（`QUDA_ENABLE_TUNING=0`）。
+> 它们不是“cuda-qcu 最佳配置 vs 满血 tuned QUDA”的对照，旧 MG 表的“qcu MG
+> 快/慢/FAIL”结论不得再引用为 MG 最佳结论；仅保留为其他配置数据。对齐 best
+> 配置与 tuned QUDA 的重测结果/协议见 `logs/v202612170615.txt` 与后续更新。
+> standalone 表的 QCu 配置虽是最新库 c64/full/mixed，但 QUDA 同样是 tune-off，
+> 因此 standalone 比值也只能作为“其他配置历史”，不能作满血 tuned QUDA 结论；
+> 对齐 tuned QUDA 重测见 §6.10.1（standalone 结论翻转）。
 
 **MG（qcu/QUDA 时间比；qcu 状态/QUDA 状态）**：
 
@@ -1525,6 +1626,7 @@ cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
 | L32 | stout_wall | 0.649 PASS/PASS | 0.645 FAIL/PASS |
 | L32 | stout_laplace | 0.317 PASS/FAIL | 0.512 FAIL/PASS |
 
+- **以下 MG 分析仅针对本节旧 small-E/tune-off 数据，不是对齐 best 结论（见 §6.10.1）**。
 - raw wall/laplace 上 qcu MG c128 4–5 it PASS（L24 墙钟快于 QUDA，L32 慢
   1.25–1.30×）；stout 近奇异 cell 上 qcu MG c128 全部 FAIL（1000 it；FGMRES
   自适应门因预条件效果不足而禁用预条件），而 QUDA MG c128 全部 PASS；qcu MG
@@ -1536,28 +1638,212 @@ cuda-qcu 库 `d48247b2…`、QUDA 满血库 `0ef07a60…`；qcu MG 用小 E
   不逐位可比，迭代数和真残差同量级；没有发现输入/转换不一致（stout LIME
   由同一 HDF5 直接转换，双方读取同一文件并 `--stout-already-applied`）。
 
-## 7. 结论与限制（2026-12-15 更新；AC9R 补充见 §6.9–§6.10）
 
-> **AC9R 2026-12-16 补充（§6.9）**：Kunshan 表中 raw point 的 cuda-qcu
-> 数值为优化前旧库（e.g. L24 r4 c128 0.2083 s、mixed 未测）。AC9R 优化后
-> cuda-qcu（最终库 `d48247b2…`，含 halo staging copy-stream 重叠与大格点双精度
-> full 默认对称 odd-Schur；全部 5 场景 15 项于 2026-12-17 复测；L48 r8 c128
-> full 1.23849 s / 23 it vs QUDA 1.42010 s / 22 it → **1.15×**，原 even-even
-> 1.38025 s/26 it 为 1.03×）
-> 在 5 个 raw point 缺口场景的 c64 / c128 full / G40 mixed 15 项同口径对照
-> 全部快于满血 QUDA：full **1.15–1.78×**、mixed 1.09–1.24×、c64 1.15–1.27×。MG 补测
-> （满血 QUDA MG n6 post8 L24/L32/L48 三档；cuda-qcu Legacy-MG FGMRES
-> `mu_pre=2/mu_post=12`+cmi1 + **2026-12-17 小 E**：L24 c64 E2 0.09769 s
-> vs QUDA 0.13222 s（PyQCU 1.35×）、c128 E1 0.18589 s vs 0.20665 s（PyQCU
-> 1.11×）；L32 c64 E1 0.17880 s vs 0.25550 s（PyQCU 1.43×）、c128 E1
-> 0.40491 s vs 0.40577 s（持平 1.00×，误差内）；L48 r8 维持 E12：c64
-> 0.78127 s vs 0.87348 s（PyQCU 1.12×；bicgstab cmi1 0.67580 s → 1.29×）、
-> c128 1.79144 s vs 1.51990 s（QUDA 1.18×）。MG c64 三档领先 1.12–1.43×，
-> MG c128 L24 领先 1.11×、L32 持平、L48 仍落后 1.18×。详见
-> `logs/v202612162210.txt`、`logs/v202612170057.txt`、`logs/v202612170154.txt`。以下 §7 表为 Kunshan
-> stab75 历史口径，保留原值。
+### 6.10.1 纠正后对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（2026-12-17 PM + 晚第三次纠正，主数据 v3）
 
-完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引）见
+按用户 2026-12-17 指示，在上一轮 aligned 数据发现四项严重错误后重测并替换为主数据：
+
+- **旧 max-iter 1000 过低**：许多行在 1000 上限/边界未收敛；纠正后全部
+  QCU/QUDA 臂用 `--max-iter 5000`，solver target 为 c64 `5e-7` / c128 `5e-9`，
+  独立真残差验收 gate 保持 c64 `1e-6` / c128 `1e-8`（strict gate：
+  `status==PASS AND converged AND true_final_residual <= 1.05*gate_tol`）。
+  QCU 用 `--atol <solver target> --acceptance-atol <gate>`；QUDA 用
+  `--solve-tol <solver target> --tol <gate>`。
+- **旧 qcu-mg 只展示 best 名称**：现在每个 cell 展开精确配置（见下方配置表与
+  工作簿 `02/03` 列）；**`qcu_mg_smallE_*` 是假 MG，已彻底剔除**，不再测/展示。
+- **汇总缺独立真最终残差/真最终迭代次数**：每行/汇总新增
+  `true_final_residual`、`final_iterations`（并保留 `iterations_median`、
+  `iterations_per_solve`）；同时每臂使用独立 `QCU_LOG_DIR`，避免共享
+  native log 污染迭代解析。
+- **QUDA**：`~/quda-build/quda-install-full/lib/libquda.so` sha256
+  `0ef07a60…`，`QUDA_ENABLE_TUNING=1` + `--quda-tuning` + `--warmups 1`
+  （首轮 warmup 完成/加载 autotune，steady post-tune）+ `--max-iter 5000`；
+  保留 tunecache/日志；65/65 臂 `tuning.enabled=true`、
+  `parameter_contract.tuning_enabled=true`。L48 c128 `mg_best` 只开 coarse-c64
+  （16GB DCU 边界），L48 `mg_best` 用 `--build-batch-size 1`（旧 batch4/2
+  VMFault 证据保留为历史）。
+- **第三次纠正（2026-12-17 晚）**：v2 `qcu_mg_best_*` **in-run** 行因 CUDA
+  null-builder 的 `clover_odd_inv=clover_even_inv` 别名被默认 symmetric
+  BiCGStab 当 `A_oo^{-1}` 而作废：FGMRES-GATE 关闭预条件（factor ~0.90），
+  mu10 1934 it/9.34 s，tuner 被迫选 mu35 4.28 s；同库显式历史 cache 为
+  **51 it/1.943 s**；历史 2.367 s/60 it/5.68× 真实但分母含旧慢 BiCGStab。
+  修复：`multigrid.cu` null builder 强制 `SYMMETRIC=0/EVEN=0`；
+  `lattice_clover_bistabcg.h` alias fail-closed；重建库 sha256 `3424ac3a…`，
+  v3 重测全部 qcu MG 臂；每臂必须 `preconditioner_gate_events==0` 且
+  `gate_disabled==False`，并做显式 cache A/B 对照（~51–60 it/~2 s）；v2
+  setup 的 8.6 s 也因该 bug 虚快，修复后 L24 setup ~34 s（真实 null 构建）。
+- **数据**：L24/L32 6 格 + L48 raw_point =13 cell ×10 arms =130 行；
+  aligned 工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+  （00_README + 7 数据表：10 arm configs、130 matrix rows、26 summary、286
+  mg_best tune 候选、65 QUDA tuning 证据、job ledger、三次错误更正/协议）；
+  完整 JSON/log/manifest/tunecache 在 `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/`
+  （v2 standalone/QUDA 文件沿用；qcu MG 全部用重编库重测）。旧 v2 qcu MG
+  行与 `02f6a27b` aligned 数据（156 行）仅历史保留，不得引用。
+
+**配置定义（10 个有效 arm；逐项来自 `01_Aligned_Configs`）**
+
+| arm | role | entry | options | env | notes |
+|---|---|---|---|---|---|
+| `qcu_bicg_c64` | standalone_best | `benchmark_qcu_lime_mpi.py` | `--dtype c64 --atol 5e-7 --max-iter 5000 --warmups 1 --repeats 3(L24)/2(L32/L48)` | — | standalone c64; solver target 5e-7; gate 1e-6*1.05 |
+| `qcu_bicg_c128_full` | standalone_full | `benchmark_qcu_lime_mpi.py` | `--dtype c128 --atol 5e-9 --max-iter 5000 --warmups 1 --repeats 3/2` | — | uniform double standalone; solver target 5e-9; gate 1e-8*1.05 |
+| `qcu_bicg_c128_mixed` | standalone_other | `benchmark_qcu_lime_mpi.py` | `--dtype c128 --atol 5e-9 --mixed-precision --max-iter 5000 --warmups 1 --repeats 3/2` | PYQCU_CLOVER_BISTABCG_MIXED=1 | other config G40 true mixed standalone |
+| `qcu_mg_best_c64` | best_mg | `solve_case.py --backend cuda` | `--levels 2 --outer fgmres --smoother mr --mu-pre 0 --mu-post 20 --dof 12 20 --mg-grid 4 4 4 4 --nv-iters 3 --coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5 --tune-solver --tune-budget 600 --tune-repeat 1 --tune-force --build-batch-size 4(L24/L32)/1(L48) --atol 5e-7 --acceptance-atol 1e-6 --max-iter 5000` | — | aligned mg_best E20/grid4444/nv3 + per-cell tune all 11 candidates; L48 batch1 retry |
+| `qcu_mg_best_c128` | best_mg | `solve_case.py --backend cuda` | `same mg_best command as c64 with --dtype c128 --atol 5e-9 --acceptance-atol 1e-8 --max-iter 5000; --build-batch-size 1 on L48` | PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1 (L24/L32); L48 coarse-c64 only | aligned mg_best c128; L48 16GB DCU boundary coarse-c64 only + fine64 unset |
+| `quda_bicg_c64` | standalone_tuned | `benchmark_quda_lime_mpi.py` | `--dtype c64 --solver bicgstab --tol 1e-6 --solve-tol 5e-7 --max-iter 5000 --warmups 1 --repeats 3/2 --quda-tuning` | QUDA_PATH=$HOME/quda-build/quda-install-full QUDA_ENABLE_TUNING=1 QUDA_RESOURCE_PATH=<job> | full QUDA tuned; gate 1e-6, solver target 5e-7; post-tune steady |
+| `quda_bicg_c128_full` | standalone_full_tuned | `benchmark_quda_lime_mpi.py` | `--dtype c128 --solver bicgstab --sloppy-precision double --tol 1e-8 --solve-tol 5e-9 --max-iter 5000 --warmups 1 --repeats 3/2 --quda-tuning` | QUDA_ENABLE_TUNING=1 | other config uniform double tuned; gate 1e-8, solver target 5e-9 |
+| `quda_bicg_c128_mixed` | standalone_mixed_tuned | `benchmark_quda_lime_mpi.py` | `--dtype c128 --solver bicgstab --sloppy-precision single --tol 1e-8 --solve-tol 5e-9 --max-iter 5000 --warmups 1 --repeats 3/2 --quda-tuning` | QUDA_ENABLE_TUNING=1 | full QUDA mixed c128 (double outer/true residual + single sloppy) |
+| `quda_mg_n6_post8_c64` | mg_tuned | `benchmark_quda_lime_mpi.py` | `--dtype c64 --solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8 --tol 1e-6 --solve-tol 5e-7 --max-iter 5000 --warmups 1 --repeats 3/2 --quda-tuning` | QUDA_ENABLE_TUNING=1 QUDA_RESOURCE_PATH=<job> | full QUDA tuned MG c64; gate 1e-6, solver target 5e-7 |
+| `quda_mg_n6_post8_c128` | mg_tuned | `benchmark_quda_lime_mpi.py` | `--dtype c128 --solver mg --levels 2 --nvec 6 --mg-block 2 2 2 2 --nu-pre 0 --nu-post 8 --tol 1e-8 --solve-tol 5e-9 --max-iter 5000 --warmups 1 --repeats 3/2 --quda-tuning` | QUDA_ENABLE_TUNING=1 | full QUDA tuned MG c128 (QUDA standard mixed precision); gate 1e-8, solver target 5e-9 |
+
+**对齐最优臂（全有效臂取最快严格 PASS；括号内为 `final_iterations / true_final_residual`）**
+
+| lattice | cell | dtype | qcu best arm | qcu s (it / true_res) | gate | QUDA best arm | QUDA s (it / true_res) | gate | qcu/quda |
+|---|---|---|---|---:|---|---|---:|---|---:|
+| L24 | raw_point | c64 | `qcu_bicg_c64` | 0.0584 (18 / 3.686e-07) | PASS | `quda_bicg_c64` | 0.0551 (19 / 2.825e-07) | PASS | 1.0601 |
+| L24 | raw_point | c128 | `qcu_bicg_c128_mixed` | 0.0811 (24 / 2.526e-09) | PASS | `quda_bicg_c128_mixed` | 0.0757 (23 / 3.483e-09) | PASS | 1.0712 |
+| L24 | raw_wall | c64 | `qcu_bicg_c64` | 0.0585 (18 / 3.825e-07) | PASS | `quda_bicg_c64` | 0.0502 (17 / 4.681e-07) | PASS | 1.1668 |
+| L24 | raw_wall | c128 | `qcu_bicg_c128_mixed` | 0.0848 (24 / 2.113e-09) | PASS | `quda_bicg_c128_mixed` | 0.0798 (24 / 3.267e-09) | PASS | 1.0621 |
+| L24 | raw_laplace | c64 | `qcu_bicg_c64` | 0.0650 (20 / 8.904e-07) | PASS | `quda_bicg_c64` | 0.0612 (20 / 4.049e-07) | PASS | 1.0607 |
+| L24 | raw_laplace | c128 | `qcu_bicg_c128_mixed` | 0.0950 (28 / 1.022e-09) | PASS | `quda_bicg_c128_mixed` | 0.0876 (27 / 1.882e-09) | PASS | 1.0838 |
+| L24 | stout_point | c64 | `qcu_mg_best_c64` | 0.8596 (26 / 3.239e-07) | PASS | `quda_bicg_c64` | 1.1781 (507 / 4.917e-07) | PASS | 0.7297 |
+| L24 | stout_point | c128 | `qcu_mg_best_c128` | 1.5085 (43 / 2.621e-09) | PASS | `quda_bicg_c128_mixed` | 1.7436 (710 / 4.754e-09) | PASS | 0.8652 |
+| L24 | stout_wall | c64 | `qcu_mg_best_c64` | 0.8216 (25 / 3.758e-07) | PASS | `quda_bicg_c64` | 1.2187 (519 / 4.942e-07) | PASS | 0.6742 |
+| L24 | stout_wall | c128 | `qcu_mg_best_c128` | 1.5009 (40 / 3.398e-09) | PASS | `quda_bicg_c128_mixed` | 1.9694 (744 / 4.872e-09) | PASS | 0.7621 |
+| L24 | stout_laplace | c64 | `—` | — (None / —) | FAIL | `quda_mg_n6_post8_c64` | 4.2410 (256 / 9.851e-07) | PASS |  |
+| L24 | stout_laplace | c128 | `qcu_mg_best_c128` | 1.6938 (47 / 6.004e-09) | PASS | `quda_bicg_c128_mixed` | 1.9485 (798 / 4.911e-09) | PASS | 0.8693 |
+| L32 | raw_point | c64 | `qcu_bicg_c64` | 0.1081 (17 / 5.155e-07) | PASS | `quda_bicg_c64` | 0.0944 (19 / 3.556e-07) | PASS | 1.1448 |
+| L32 | raw_point | c128 | `qcu_bicg_c128_mixed` | 0.1599 (24 / 2.380e-09) | PASS | `quda_bicg_c128_mixed` | 0.1424 (24 / 2.225e-09) | PASS | 1.1228 |
+| L32 | raw_wall | c64 | `qcu_bicg_c64` | 0.1144 (18 / 3.364e-07) | PASS | `quda_bicg_c64` | 0.0904 (18 / 4.115e-07) | PASS | 1.2658 |
+| L32 | raw_wall | c128 | `qcu_bicg_c128_mixed` | 0.1714 (26 / 1.688e-09) | PASS | `quda_bicg_c128_mixed` | 0.1413 (24 / 2.751e-09) | PASS | 1.2132 |
+| L32 | raw_laplace | c64 | `qcu_bicg_c64` | 0.1262 (20 / 9.274e-07) | PASS | `quda_bicg_c64` | 0.0988 (20 / 4.345e-07) | PASS | 1.2767 |
+| L32 | raw_laplace | c128 | `qcu_bicg_c128_mixed` | 0.1829 (28 / 1.214e-09) | PASS | `quda_bicg_c128_mixed` | 0.1494 (26 / 2.877e-09) | PASS | 1.2242 |
+| L32 | stout_point | c64 | `qcu_mg_best_c64` | 2.2595 (31 / 3.295e-07) | PASS | `quda_bicg_c64` | 2.9251 (710 / 4.482e-07) | PASS | 0.7724 |
+| L32 | stout_point | c128 | `qcu_mg_best_c128` | 4.0460 (48 / 1.998e-09) | PASS | `quda_bicg_c128_mixed` | 4.2360 (986 / 4.903e-09) | PASS | 0.9552 |
+| L32 | stout_wall | c64 | `qcu_mg_best_c64` | 1.9521 (29 / 3.487e-07) | PASS | `quda_bicg_c64` | 2.5702 (623 / 4.976e-07) | PASS | 0.7595 |
+| L32 | stout_wall | c128 | `qcu_mg_best_c128` | 3.5133 (43 / 3.107e-09) | PASS | `quda_bicg_c128_mixed` | 4.0750 (949 / 3.331e-09) | PASS | 0.8622 |
+| L32 | stout_laplace | c64 | `—` | — (None / —) | FAIL | `quda_bicg_c64` | 23.4472 (5000 / 9.055e-07) | PASS |  |
+| L32 | stout_laplace | c128 | `qcu_mg_best_c128` | 4.2697 (54 / 4.761e-09) | PASS | `quda_bicg_c128_mixed` | 4.6542 (1099 / 4.549e-09) | PASS | 0.9174 |
+| L48 | raw_point | c64 | `qcu_bicg_c64` | 0.4832 (17 / 5.308e-07) | PASS | `quda_bicg_c64` | 0.5291 (18 / 2.806e-07) | PASS | 0.9133 |
+| L48 | raw_point | c128 | `qcu_bicg_c128_mixed` | 0.8416 (26 / 3.666e-09) | PASS | `quda_bicg_c128_mixed` | 0.7780 (23 / 4.672e-09) | PASS | 1.0818 |
+
+**Legacy-MG 对照（qcu `mg_best` vs full QUDA tuned MG；括号内为 `final_iterations / true_final_residual`）**
+
+| lattice | cell | dtype | qcu mg_best tune | qcu s (it / true_res) | gate | qcu it_median | QUDA MG s (it / true_res) | gate | mg_best/QUDA_MG |
+|---|---|---|---|---:|---|---:|---:|---|---:|
+| L24 | raw_point | c64 | bicgstab | 0.1048 (21 / 1.997e-07) | PASS | 21 | 0.0761 (4 / 3.991e-07) | PASS | 1.3768 |
+| L24 | raw_point | c128 | fgmres-mu8-pre4 | 0.4129 (7 / 2.573e-10) | PASS | 7 | 0.1271 (6 / 6.295e-10) | PASS | 3.2473 |
+| L24 | raw_wall | c64 | bicgstab | 0.1012 (20 / 2.468e-07) | PASS | 20 | 0.0745 (4 / 4.699e-07) | PASS | 1.3573 |
+| L24 | raw_wall | c128 | bicgstab | 0.3384 (25 / 3.198e-09) | PASS | 25 | 0.1273 (6 / 7.238e-10) | PASS | 2.6573 |
+| L24 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.1626 (4 / 5.533e-07) | PASS | 4 | 0.0911 (5 / 3.037e-07) | PASS | 1.784 |
+| L24 | raw_laplace | c128 | bicgstab | 0.3744 (27 / 5.811e-09) | PASS | 27 | 0.1280 (6 / 3.612e-09) | PASS | 2.9239 |
+| L24 | stout_point | c64 | fgmres-mu6-pre4 | 0.8596 (26 / 3.239e-07) | PASS | 26 | 2.1892 (132 / 4.800e-07) | PASS | 0.3927 |
+| L24 | stout_point | c128 | fgmres-mu8 | 1.5085 (43 / 2.621e-09) | PASS | 42 | 4.0861 (212 / 4.828e-09) | PASS | 0.3692 |
+| L24 | stout_wall | c64 | fgmres-mu6-pre4 | 0.8216 (25 / 3.758e-07) | PASS | 25 | 2.6232 (151 / 4.807e-07) | PASS | 0.3132 |
+| L24 | stout_wall | c128 | fgmres-mu8 | 1.5009 (40 / 3.398e-09) | PASS | 41 | 4.4269 (230 / 4.937e-09) | PASS | 0.339 |
+| L24 | stout_laplace | c64 | fgmres-mu10 | 1.0183 (31 / 2.294e-06) | FAIL | 31 | 4.2410 (256 / 9.851e-07) | PASS | 0.2401 |
+| L24 | stout_laplace | c128 | fgmres-mu8 | 1.6938 (47 / 6.004e-09) | PASS | 47 | 5.3780 (279 / 4.750e-09) | PASS | 0.315 |
+| L32 | raw_point | c64 | bicgstab | 0.1898 (20 / 2.529e-07) | PASS | 20 | 0.1382 (4 / 3.652e-07) | PASS | 1.373 |
+| L32 | raw_point | c128 | bicgstab | 0.7079 (25 / 1.250e-09) | PASS | 25 | 0.2239 (6 / 6.072e-10) | PASS | 3.1618 |
+| L32 | raw_wall | c64 | bicgstab | 0.1873 (20 / 2.523e-07) | PASS | 20 | 0.1656 (5 / 9.406e-08) | PASS | 1.1312 |
+| L32 | raw_wall | c128 | bicgstab | 0.7675 (27 / 3.094e-09) | PASS | 27 | 0.2240 (6 / 7.926e-10) | PASS | 3.426 |
+| L32 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.3163 (4 / 6.640e-07) | PASS | 4 | 0.1650 (5 / 3.124e-07) | PASS | 1.9164 |
+| L32 | raw_laplace | c128 | bicgstab | 0.7600 (27 / 3.787e-09) | PASS | 27 | 0.2236 (6 / 4.186e-09) | PASS | 3.3993 |
+| L32 | stout_point | c64 | fgmres-mu8-pre4 | 2.2595 (31 / 3.295e-07) | PASS | 31 | 5.0027 (162 / 4.808e-07) | PASS | 0.4516 |
+| L32 | stout_point | c128 | fgmres-mu10 | 4.0460 (48 / 1.998e-09) | PASS | 50 | 9.0636 (264 / 4.796e-09) | PASS | 0.4464 |
+| L32 | stout_wall | c64 | fgmres-mu10 | 1.9521 (29 / 3.487e-07) | PASS | 29 | 5.2780 (171 / 4.850e-07) | PASS | 0.3699 |
+| L32 | stout_wall | c128 | fgmres-mu10 | 3.5133 (43 / 3.107e-09) | PASS | 43 | 9.4398 (274 / 4.820e-09) | PASS | 0.3722 |
+| L32 | stout_laplace | c64 | fgmres-mu8-pre4 | 2.6145 (36 / 2.302e-06) | FAIL | 36 | 9.6812 (308 / 1.244e-06) | FAIL | 0.2701 |
+| L32 | stout_laplace | c128 | fgmres-mu10 | 4.2697 (54 / 4.761e-09) | PASS | 53 | 12.4759 (358 / 4.878e-09) | PASS | 0.3422 |
+| L48 | raw_point | c64 | bicgstab | 0.8505 (20 / 1.808e-07) | PASS | 20 | 0.6758 (4 / 4.432e-07) | PASS | 1.2585 |
+| L48 | raw_point | c128 | bicgstab | 2.2781 (25 / 2.549e-09) | PASS | 25 | 1.1162 (6 / 7.158e-10) | PASS | 2.041 |
+
+**qcu-mg 每 cell 精确配置（`mg_best`；参数逐项展开）**
+
+| lattice | cell | dtype | outer | mu=(pre,post) | dof | mg_grid | nv_iters | cmi | ctol | restart | smoother | levels | batch | coarse_c64 | fine64 | tune winner | gate_disabled | gate_events | solver_atol | max_iter |
+|---|---|---|---|---:|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| L24 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_point | c128 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8-pre4 | False | 0 | 5.000e-09 | 5000 |
+| L24 | raw_wall | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_wall | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L24 | raw_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_laplace | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_point | c64 | fgmres | (4,6) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu6-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_point | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_wall | c64 | fgmres | (4,6) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu6-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_wall | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_laplace | c64 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu10 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_laplace | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_point | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_wall | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_wall | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_laplace | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_point | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_point | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_wall | c64 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu10 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_wall | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_laplace | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L48 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 1 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L48 | raw_point | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 1 | 1 | 0 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+
+- **c64 计数（13 cell）**：qcu `mg_best` strict PASS **11/13**；QUDA tuned MG strict PASS **12/13**；matched strict PASS **11**，其中 `mg_best` 快于 QUDA MG **4/11**；best-arm strict PASS：qcu **11/13**、QUDA **13/13**，qcu 更快 **5/13**。
+- **c128 计数（13 cell）**：qcu `mg_best` strict PASS **13/13**；QUDA tuned MG strict PASS **13/13**；matched strict PASS **13**，其中 `mg_best` 快于 QUDA MG **6/13**；best-arm strict PASS：qcu **13/13**、QUDA **13/13**，qcu 更快 **6/13**。
+
+**非 strict-PASS 行（如实保留；失败/边界不冒充 PASS）**
+
+| lattice | cell | arm | dtype | status | strict_gate | max_iter | final_it | true_final_residual | gate_tol | max_iter_hit |
+|---|---|---|---|---|---|---:|---:|---:|---:|---|
+| L24 | stout_point | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 453 | 1.102e-06 | 1.000e-06 | no |
+| L24 | stout_laplace | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 612 | 1.497e-05 | 1.000e-06 | no |
+| L24 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 31 | 2.294e-06 | 1.000e-06 | no |
+| L32 | stout_point | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 728 | 1.669e-06 | 1.000e-06 | no |
+| L32 | stout_wall | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 638 | 1.189e-06 | 1.000e-06 | no |
+| L32 | stout_laplace | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 810 | 1.598e-05 | 1.000e-06 | no |
+| L32 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 36 | 2.302e-06 | 1.000e-06 | no |
+| L32 | stout_laplace | `quda_mg_n6_post8_c64` | c64 | FAIL | FAIL | 5000 | 308 | 1.244e-06 | 1.000e-06 | no |
+
+> 所有数值与精确配置以 aligned 工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 的 `02_Aligned_Matrix_Rows`、`03_Aligned_Matrix_Summary`、`04_Aligned_MG_Tune`、`05_Aligned_QUDA_Tuning`、`06_Aligned_JobLedger`、`07_Aligned_Notes`、`logs/v202612172050.txt`（第三次纠正/v3）为准；旧 v2 MG 行与 `02f6a27b` aligned 工作簿仅历史保留。
+
+## 7. 结论与限制（2026-12-17 晚第三次纠正更新；AC9R 纠正后主数据见 §6.10.1）
+
+> **AC9R 2026-12-17 PM + 晚第三次纠正对齐主数据（v3；替代 §6.8–§6.9 与旧 aligned）**：
+> 依据用户 2026-12-17 指示，旧 aligned 的 `--max-iter 1000` 过低、`qcu_mg_smallE_*`
+> 假 MG、只展示 `best` 不给具体配置、汇总缺独立真最终残差/真最终迭代四项严重错误
+> 已全部纠正并重测；2026-12-17 晚再纠正第三次严重错误：v2 qcu MG in-run 行因
+> null-builder `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当
+> A_oo^{-1} 而作废（FGMRES-GATE 关闭，mu10 1934 it/9.34 s vs 显式 cache
+> 51 it/1.943 s），修复后 v3 用重编库 `3424ac3a…` 重测全部 qcu MG 臂（v2
+> standalone/QUDA 文件沿用）。协议不变：`max_iter=5000`；solver target
+> c64 `5e-7` / c128 `5e-9`，严格 gate c64 `1e-6` / c128 `1e-8`；smallE 彻底
+> 剔除；13 cell ×10 arms=130 行；每行/汇总给精确配置、`true_final_residual`、
+> `final_iterations`；所有 qcu MG 行 `preconditioner_gate_events=0`、
+> `gate_disabled=False`。
+> - **MG（v3）**：qcu `mg_best` strict PASS c64 **11/13**、c128 **13/13**；
+>   QUDA tuned MG strict PASS c64 **12/13**、c128 **13/13**；
+>   matched strict PASS 中 `mg_best` 快于 QUDA MG c64 **4/11**、
+>   c128 **6/13**（v2 错误数据仅 2/11、4/13）。
+> - **全部有效臂取最快 strict PASS（v3）**：qcu 最佳臂 PASS c64 **11/13**、
+>   c128 **13/13**；QUDA 最佳臂 PASS c64 **13/13**、c128
+>   **13/13**；matched 中 qcu 更快 c64 **5/13**、c128
+>   **6/13**（v2 错误数据仅 1/13、0/13）。
+> - 例：L24 stout_laplace c128 qcu `mg_best` 修复后 **1.6938 s / 47 it /
+>   真残差 6.004e-9**（mu8，setup 34.11 s；v2 错误值 4.2826 s / mu35）；
+>   同库 standalone BiCGStab full 3.7755 s、mixed 2.3777 s，QUDA best mixed
+>   1.9485 s。历史 2.367 s/60 it/5.68× 为真实旧数据，但其 BiCGStab 分母
+>   13.434 s 是旧慢版本；当前同库 MG 相对当前 BiCGStab 的加速比须按当前
+>   分子/分母计算。
+> - 完整逐 cell 数值、精确配置（qcu-mg 逐 cell 展开）、独立真最终残差、最终
+>   迭代与严格门见 §6.10.1、`logs/v202612172050.txt`、
+>   `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`；旧 v2
+>   qcu MG 行与 `02f6a27b` aligned 数据仅历史保留。
+>
+> 以下 §7 表为 Kunshan stab74/75 历史口径（QUDA tune-off），保留原值；跨环境
+> 墙钟只作诊断，迭代/独立真残差是机器无关判据。
+
+
+完整逐档数据（含 FAIL、tune 候选、setup 分项、作业台账与源文件索引；历史 Kunshan QUDA 为 tune-off 基线）见
 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（Markdown 镜像 `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`）。
 
 **核心最佳配置对照（raw LIME、point 源、t=−1、严格门 `≤1.05×tol`；solve median 秒）：**

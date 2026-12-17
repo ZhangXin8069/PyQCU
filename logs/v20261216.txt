@@ -602,3 +602,126 @@ staging copy-stream 重叠优化（`lattice_wilson_dslash.h`，库 `5e13ac8e…`
     `d3d064ed…`）三端一致；tag-chain 为已知 11 问题/0 安全候选基线；
     干净 venv `data/pypi/venv-0135-clean` 从 PyPI 安装 0.1.35，
     `pip check` 干净，`/tmp` 下 `python -m pyqcu --json` 报 0.1.35。
+
+## ⚠ 2026-12-17 06:15 严重实测错误与对齐重测（证据 `logs/v202612170615.txt`）
+
+**用户 2026-12-17 明确指示**：上一轮 AC9R 6 格矩阵的 MG 用了 small-E 固定配置、
+没有用 stab74-Kunshan 对齐的 `mg_best`；QUDA 是 `QUDA_ENABLE_TUNING=0`
+tune-off，没有做 QUDA tune——这是严重实测错误，必须重测，并把错误写入所有
+相关文档/日志/skills/代码注释，杜绝再犯。
+
+- 旧错误数据（`logs/v202612170320.txt`、旧 `ac9r_latest…xlsx` MG/QUDA 行、
+  旧合并对比 xlsx）保留为“其他配置（small-E 固定、QUDA tune-off）”并已全部
+  加更正警示；**不得**再作为“cuda-qcu 最佳配置 / 满血 tuned QUDA”结论。
+- 纠正驱动：`benchmark_quda_lime_mpi.py` 新增 `--quda-tuning`
+  （`QUDA_ENABLE_TUNING=1`、`pyquda.init(enable_tuning=True)`、warmup≥1、
+  报告 `tuning` 块与契约 `tuning_enabled=true`、保留 tunecache/日志）；
+  `bench_pyqcu_pyquda.py` 新增 `--quda-tuning`；对齐重测 runner 每个 cell 记录
+  12 arms（cuda-qcu standalone c64/full/mixed + **`mg_best` E20/grid4444/nv3 +
+  `--tune-solver` 11候选** c64/c128 + small-E 其他配置 c64/c128；full QUDA
+  tuned bicg c64/c128 full/c128 mixed + MG n6 post8 c64/c128）。
+- 已验证 smoke：QUDA tuning 作业 75968429（Elapsed 00:00:39，log
+  `Cache file not found...Saving 13/26/32/70 sets`、tunecache 73 lines）；
+  对齐单 cell 作业 75968487（L24 raw_point，Elapsed 00:05:41，12/12 PASS，
+  `mg_best` c64 20 it/0.10054s、c128 28 it/0.36772s，QUDA tuned c64 0.04942s、
+  c128 full 0.10517s、c128 mixed 0.07341s、MG c64 0.07493s、MG c128 0.12721s；
+  tunecache 297 lines sha `de1b9d01…`）。
+- 对齐重测已完成：L24/L32 4 个作业（75968988/75968989/75968990/75968991）
+  + L48 raw_point 作业 75972021 与 L48 mg_best batch1 retry 75973772 全部
+  COMPLETED；资源/结果/比值/严格门/失败清单见 `logs/v202612170615.txt` §4–§6。
+  新主工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+  （00_README + 7 数据表，L24/L32 6 格 + L48 raw_point）；旧三个工作簿已加
+  严重错误更正警示，文档/skills/代码注释同步完成。
+
+- **2026-12-17 07:50 更新（严重实测错误整改 + 对齐重测完成；证据
+  `logs/v202612170615.txt`）**：
+  - **错误整改**：旧 AC9R 6 格矩阵 MG 小 E 固定配置（非 `mg_best`）与
+    QUDA `QUDA_ENABLE_TUNING=0` tune-off 的错误已写入旧日志/文档/skills/代码
+    注释与工作簿 README/旧 sheet 标题，旧行仅作其他配置历史保留；新增
+    `--quda-tuning`（`benchmark_quda_lime_mpi.py`/`bench_pyqcu_pyquda.py`，
+    QUDA_ENABLE_TUNING=1、`pyquda.init(enable_tuning=True)`、warmup≥1、
+    报告 `tuning.enabled=true`、保留 tunecache/日志）；cuda-qcu MG 改为
+    `mg_best` E20/grid4444/nv3 + `--tune-solver` 全 11 候选（c128
+    coarse_c64+fine64；L48 c128 coarse-c64 only、L48 batch1 retry）。
+  - **对齐结果**：L24/L32 6 格 + L48 raw_point 共 13 cell ×12 arms =156 行；
+    qcu mg_best strict PASS c64 **10/13**、c128 **8/13**；QUDA tuned MG
+    strict PASS c64 **12/13**、c128 **13/13**；matched strict-pass 中
+    mg_best 快于 QUDA MG 均仅 **2/10 (c64) / 2/8 (c128)**（L24 stout point/
+    wall 等格 mg_best 胜出，其余 QUDA tuned 更快）；QUDA tuned 65/65 臂均
+    `tuning_enabled=true/env=1/contract=true`，日志 65/65 有 Saved/Load/Cache-not-found
+    证据；L48 best c64 0.75635 s/20 it PASS、c128 2.45250 s/5 it PASS；
+    batch4/2 VMFault 失败保留 `.batch4_fail.*`。全部数据/失败行见新工作簿与
+    `logs/v202612170615.txt`。
+  - 同时修复 worker `--tune-solver` iteration parser bug（outer=bicgstab
+    误累加 FGMRES 候选日志；594/570 等旧值在 aligned 工作簿保留
+    `iterations_reported` 并给出由原生日志重算的修正值）。
+  - 改动后回归：`pyqcu.test --quick` 作业 75974458（1 task×4 CPU/1 DCU，
+    Elapsed 00:02:30，`ulimit -c 0`）**30/30 PASS**，队列为空。
+  - 全部作业 `ulimit -c 0`，提交前队列空，同时 ≤4（账户 8 DCU 上限），
+    结束后队列空；资源与 Elapsed 见 `logs/v202612170615.txt` §5–§6。
+
+- **2026-12-17 PM 第二次严重实测错误纠正 + 纠正后 aligned 重测（证据
+  `logs/v202612170959.txt`）**：
+  - 用户再次指出四项严重错误：`--max-iter 1000` 太小导致许多不收敛；qcu-mg
+    只展示 best 无具体配置；`qcu_mg_smallE_*` 是假 MG 无意义；汇总缺独立
+    true_final_residual / final_iterations。旧 aligned v1（commit `02f6a27b`，
+    156 行）已标记历史作废；全部错误已写入 docs/logs/skills/代码注释。
+  - 纠正协议：`--max-iter 5000`；solver target c64 5e-7/c128 5e-9，gate
+    1e-6/1e-8 分离（QUDA `--solve-tol`；QCU `--acceptance-atol`）；smallE
+    彻底剔除；每 arm 独立 QCU_LOG_DIR；qcu-mg 每 cell 展开具体配置；每行/汇总
+    含 true_final_residual 与 final_iterations；数据 13 cell ×10 arms=130 行，
+    summary 26、tune 286、QUDA tuning 65（65/65 tuning enabled）。
+  - 结果：c64 qcu mg_best strict PASS 11/13、QUDA tuned MG 12/13（matched 11，
+    mg_best 更快 2/11）；c128 qcu mg_best 13/13、QUDA tuned MG 13/13（matched 13，
+    mg_best 更快 4/13）；仅 8 行 c64 stout 近奇异非 strict PASS（如实保留）。
+    旧 L32 stout_laplace QUDA c64 BiCG max_iter=1000 FAIL -> 5000 it/9.055e-7 PASS；
+    L48 qcu mg c64 重试 PASS 20 it/1.873e-7（首次 job 75979702 早退 137，
+    retry 75981018 PASS）。
+  - 作业/资源：矩阵 8 个作业（75976899/75977062/75977120/75977776/75978253/
+    75979416/75979702/75981018）Elapsed 分别 00:05:12/00:31:50/00:20:34/
+    00:31:41/00:21:19/00:02:18/00:22:17/00:02:53；非 L48 作业 4 task×4 CPU/4 DCU
+    （16 CPU），L48 4 节点/8 task×4 CPU/8 DCU（32 CPU）；最大并发 2 个
+    4-DCU 作业=8 DCU；结束后队列空。改动后快速门 75981427（1 task×4 CPU/1 DCU，
+    Elapsed 00:03:38）**30/30 PASS**（207.10 s）。
+  - 交付：纠正后主工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+    重写（10 arm/130 行/26 summary/286 tune/65 QUDA tuning，含精确配置与真残差/
+    真迭代）；`ac9r_kunshan...xlsx` aligned sheets 08–10 同步刷新；docs/skills/
+    code comments 全部更新；旧 aligned v1 仅历史保留。
+
+- **2026-12-17 晚第三次严重实测错误纠正 + v3 重测（证据 `logs/v202612172050.txt`）**：
+  - **错误**：用户指出现有 aligned v2 数据中 BiCGStab 几乎全面领先，与历史 MG
+    5.68× 数据矛盾。确认 v2 的 `qcu_mg_best_*` in-run 行存在静默代码缺陷：
+    CUDA null-vector builder 只构建 A_ee^{-1} 与 A_oo，`clover_odd_inv`
+    别名 `clover_even_inv`；`92b889cb` 后默认 symmetric BiCGStab 预条件把它
+    当真实 A_oo^{-1}，粗空间损坏 → FGMRES-GATE 关闭预条件（window factor
+    ~0.90），mu8/10 需 1600–1900 it / 8–9 s，tuner 被迫选 mu35（L24
+    stout_laplace c128 4.28 s）。同当前库显式历史 cache 仅 **51 it /
+    1.943 s**（mu10）；历史 2.367 s/60 it/5.68× 真实（但旧 BiCGStab 分母
+    13.434 s，当前优化后 BiCGStab 3.776 s）。v2 setup 的 8.6 s 也虚快
+    （真实 null 构建使 L24 setup ~34 s）。
+  - **修复**：`cpp/cuda/qcu/src/multigrid.cu` null builder 强制
+    `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`（旧 odd-Schur 内层，只用
+    A_ee^{-1}+A_oo，不增 L48 显存）；`lattice_clover_bistabcg.h::_refresh_parity()`
+    对 `clover_oo_inv==clover_ee_inv` alias fail-closed；`kupl_multigrid.py`
+    修 `null_vector_seconds` 被 no-op 计时覆盖 bug；重建库 sha256
+    `3424ac3a739d89dbd5c332b5524b7a077b473b2f8ed7a0d6ebb9bd90f7696942`
+    （已 stage 到 `pyqcu/cuda/libqcu.so`）。
+  - **v3 重测**：仅 qcu MG 臂（standalone/QUDA 未受 bug 影响，沿用 v2）：
+    L24/L32/L48 全部 13 cell 26 臂 + 286 tune 候选，全部
+    `preconditioner_gate_events=0 / gate_disabled=False`；L24 stout_laplace
+    c128 **1.6938 s / 47 it / 6.004e-9 (mu8)**（v2 4.2826 s/mu35）；
+    L32 stout_point c128 4.046 s (mu10)（v2 10.869）；L48 raw_point c64/c128
+    0.8505/2.2781 s。v3 汇总：c64 qcu mg_best strict PASS 11/13、QUDA tuned
+    MG 12/13，matched mg_best 快 4/11（v2 2/11），qcu 最快臂 5/13（v2 1/13）；
+    c128 qcu mg_best 13/13、QUDA 13/13，matched mg_best 快 6/13（v2 4/13），
+    qcu 最快臂 6/13（v2 0/13）；非 strict-PASS 仍 8 行 c64 stout（如实保留）；
+    65/65 QUDA tuning 证据保留。
+  - **作业/资源**：76018495 quick gate（1 DCU，00:03:07，30/30 PASS）；
+    76018496 L24 smoke（4 DCU，00:03:24）；76018605 L24 5 格（4 DCU，
+    00:10:06）；76018606 L32 6 格（4 DCU，00:32:16）；76019835 L48（4 节点/
+    8 task×4 CPU/8 DCU，00:07:08）。全部 `ulimit -c 0`；同时最多 2×4-DCU
+    （8 DCU cap）；结束队列空。
+  - **交付**：v3 工作簿/合并对比 sheets 08–10/文档/日志/skills/代码注释全部
+    更新（`logs/v202612172050.txt` §5.3）；审计 `pyqcu.test --check` 20/20、
+    `audit-docs-skills` PASS docs=77 skills=46、form-audit PASS、大文件闸门
+    PASS、py_compile/bash -n/diff --check PASS。

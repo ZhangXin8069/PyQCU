@@ -419,6 +419,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # by an MPI block exchange instead of the dev builder's write-then-read
     # HDF5 round trip, and the gauge patch is a parallel HDF5 read of the
     # production gauge (or a gather for smeared/LIME inputs).
+    # WARNING (2026-12-17 third severe measurement error): the in-run hierarchy
+    # builder aliases clover_odd_inv=clover_even_inv; the C++ null-vector
+    # builder now forces PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0 so inner
+    # solves use the unconditional odd-Schur operator (A_ee^{-1} + A_oo), and
+    # lattice_clover_bistabcg.h fails closed on the alias.  If an in-run MG
+    # solve trips FGMRES-GATE or the tuner picks mu_post>=20 while mu8/10 take
+    # thousands of iterations, compare against an explicit historical cache
+    # (L24 stout_laplace c128 ~51-60 it/~2 s) before publishing; v2 in-run MG
+    # data was invalid for this reason (logs/v202612172050.txt).
     in_run_assets = None
     in_run_stats = None
     if (args.levels > 1 and args.restart != 0 and not args.coarse_cache
@@ -1028,6 +1037,16 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         # First candidate is the production default (ties keep the earlier
         # candidate); then the historical mu_post scale and the documented
         # best set candidates (mu_pre 4/mu_post 6, mu6/mu8/mu10).
+        # WARNING (2026-12-17 severe measurement error): a tuner winner at
+        # mu_post >= 20 while mu8/mu10 need thousands of iterations and the
+        # native log shows "FGMRES-GATE: preconditioner disabled" means the
+        # coarse hierarchy is weak/broken, NOT that large mu_post is optimal.
+        # That is exactly how a broken in-run null basis (aliased
+        # clover_odd_inv = clover_even_inv consumed as A_oo^{-1} by the
+        # symmetric BiCGStab preconditioner) silently produced a false
+        # "BiCGStab beats MG" matrix.  Before publishing MG data, verify
+        # preconditioner_gate_events == 0 / gate_disabled == False and compare
+        # in-run against an explicit reference cache on a representative cell.
         tune_candidates = [
             ("fgmres-mu20", {"outer": "fgmres", "mu_post": 20,
                              "mu_pre": 0}),
@@ -1110,6 +1129,10 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         except OSError:
             return 0
 
+    # Each aligned runner arm must use its own QCU_LOG_DIR: sharing the
+    # default logs/clover_multigrid.log across concurrent jobs made the log
+    # delta (and therefore iterations_per_solve) contain foreign lines.
+    # Start after the tuning phase so only warmup+repeat primary solves count.
     _native_log_start = _native_log_size()
     warmup_seconds: list[float] = []
     warmup_local_seconds: list[float] = []
@@ -1183,30 +1206,54 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         return int(sum(int(value) for value in _re.findall(
             r"Total FGMRES iters:\s*(\d+)", text)))
 
-    def _outer_iters(text: str) -> list[int]:
+    def _outer_iters(text: str, outer_mode: str) -> list[int]:
         """Per-solve outer iteration counts from the native log.
 
         FGMRES prints 'Total FGMRES iters: N'; the uniform BiCGStab MG outer
         prints 'Total iterations: N'; the mixed-precision c128 outer prints
         'Mixed-precision BiCGStab: N fine iterations, final residual: ...'.
-        One line is emitted per solve (warmup and steady samples included),
-        so the list length is warmup + repeat.
+        **Tuning caveat (2026-12-17 fix)**: with `--tune-solver`, the log
+        delta also contains iteration lines from all 11 tuning candidates,
+        including FGMRES candidates even when the winner is BiCGStab.  The
+        old parser always preferred the first matching regex and therefore
+        reported the sum of tuning-candidate FGMRES iterations (e.g. 570/594)
+        instead of the actual outer iterations of the final BiCGStab solves.
+        Select the pattern family for the *actual winner* outer mode, then
+        take only the last (warmup + repeat) primary solves; tuning lines
+        precede the measured solve(s).
         """
-        values = [int(value) for value in _re.findall(
-            r"Total FGMRES iters:\s*(\d+)", text)]
-        if not values:
-            values = [int(value) for value in _re.findall(
-                r"Total iterations:\s*(\d+)", text)]
-        if not values:
-            # Mixed-precision outer BiCGStab logs
-            # "Mixed-precision BiCGStab: N fine iterations, final residual: ..."
-            values = [int(value) for value in _re.findall(
+        patterns: list[str]
+        if outer_mode == "bicgstab":
+            patterns = [
+                r"Total iterations:\s*(\d+)",
                 r"Mixed-precision BiCGStab:\s*(\d+)\s+fine iterations",
-                text)]
-        return values
+                r"Total FGMRES iters:\s*(\d+)",
+            ]
+        else:
+            patterns = [
+                r"Total FGMRES iters:\s*(\d+)",
+                r"Total iterations:\s*(\d+)",
+                r"Mixed-precision BiCGStab:\s*(\d+)\s+fine iterations",
+            ]
+        for pattern in patterns:
+            values = [int(value) for value in _re.findall(pattern, text)]
+            if values:
+                return values
+        return []
 
-    _primary_fgmres_iters = _fgmres_iters(_native_delta)
-    _primary_outer_iters = _outer_iters(_native_delta)
+    _outer_mode = str(getattr(args, "outer", "fgmres")).lower()
+    _num_primary_solves = max(1, int(args.warmup) + int(args.repeat))
+    _all_outer_iters = _outer_iters(_native_delta, _outer_mode)
+    # Tuning-candidate logs precede the primary solves; keep only the last
+    # warmup+repeat entries so iterations_per_solve has exactly the measured
+    # solve list (and never sums tuning candidates).
+    _primary_outer_iters = (
+        _all_outer_iters[-_num_primary_solves:]
+        if len(_all_outer_iters) > _num_primary_solves
+        else _all_outer_iters)
+    _primary_fgmres_iters = (
+        sum(_primary_outer_iters) if _primary_outer_iters
+        else _fgmres_iters(_native_delta))
     _primary_timed_iters = (
         _primary_outer_iters[-int(args.repeat):]
         if _primary_outer_iters and int(args.repeat) > 0
@@ -1214,9 +1261,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     _primary_iterations = (
         int(median(_primary_timed_iters)) if _primary_timed_iters else None)
     if _primary_iterations is None and _primary_fgmres_iters > 0:
-        _num_solves = max(1, int(args.warmup) + int(args.repeat))
         _primary_iterations = int(round(
-            _primary_fgmres_iters / _num_solves))
+            _primary_fgmres_iters / _num_primary_solves))
     _mrhs_log_pos = _native_log_size()
 
     parity_shape = (*local_lattice[:3], local_lattice[3] // 2)
@@ -1433,6 +1479,8 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         # backward compatibility.
         "iterations": _primary_iterations,
         "iterations_per_solve": _primary_outer_iters,
+        "final_iterations": (
+            _primary_outer_iters[-1] if _primary_outer_iters else None),
         "iterations_total": (
             sum(_primary_outer_iters) if _primary_outer_iters else None),
         "iterations_source": (

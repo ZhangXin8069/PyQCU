@@ -14,6 +14,17 @@
 # resumed with a CELLS subset.  QCU runs use --no-solution-output to avoid
 # multi-hundred-MB solution files (independent residual still runs).
 # Aggregated results: docs/kunshan_pyquda_pyqucu_measurements-xlsx.md.
+# WARNING (2026-12-17): the historical stab74 matrix ran QUDA with
+# QUDA_ENABLE_TUNING=0 (tune-off) and its cuda-qcu MG was `mg_best` E20/tune;
+# tune-off QUDA rows must never be labelled "full tuned QUDA".  For aligned
+# tuned-QUDA comparisons pass --quda-tuning (warmup >= 1, QUDA_ENABLE_TUNING=1,
+# preserve tunecache) and record other configs separately; see
+# logs/v202612170615.txt and refer/huzc/run_ac9r_aligned.sh.
+# 2026-12-17 evening third error: aligned v2 qcu_mg_best in-run rows were
+# invalid (null-builder clover_odd_inv alias consumed as A_oo^{-1} by the
+# symmetric BiCGStab preconditioner; FGMRES-GATE disabled; mu35 forced).
+# Do not reuse v2 qcu MG data; require gate_events==0 + explicit-cache A/B;
+# see logs/v202612172050.txt.
 # Solution-vector acceptance (canonical .h5/.npy): run_kunshan_solution_verify.sh.
 #
 # Usage: sbatch run_kunshan_matrix.sh l24|l32

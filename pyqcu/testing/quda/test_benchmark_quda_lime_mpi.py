@@ -173,3 +173,30 @@ def test_pinned_pyquda_pointer_accepts_complex64() -> None:
     for dtype in (np.complex64, np.complex128):
         pointer = ndarrayPointer(np.zeros((4, 8), dtype=dtype))
         assert type(pointer).__name__ == "Pointers"
+
+
+def test_quda_tuning_flag_and_warmup_guard() -> None:
+    parser = BENCH.build_parser()
+    args = parser.parse_args(["--gauge", "g.lime", "--quda-tuning", "--warmups", "1"])
+    assert args.quda_tuning is True
+    default = parser.parse_args(["--gauge", "g.lime"])
+    assert default.quda_tuning is False
+    # The entry point must fail closed when tuning is requested without a
+    # warmup: otherwise the first steady sample would absorb autotuning.
+    import pytest
+    with pytest.raises(SystemExit):
+        BENCH.main(["--gauge", "missing.lime", "--quda-tuning", "--warmups", "0"])
+
+
+def test_solve_tol_parser_default_and_override() -> None:
+    parser = BENCH.build_parser()
+    default = parser.parse_args(["--gauge", "g.lime", "--tol", "1e-6"])
+    assert default.tol == 1e-6
+    assert default.solve_tol is None
+    tighter = parser.parse_args([
+        "--gauge", "g.lime", "--tol", "1e-6", "--solve-tol", "5e-7",
+        "--max-iter", "5000",
+    ])
+    assert tighter.tol == 1e-6
+    assert tighter.solve_tol == 5e-7
+    assert tighter.max_iter == 5000

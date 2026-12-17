@@ -16,6 +16,25 @@ metadata:
 登录节点 `login01`–`login10`）环境。所有数字均来自本机命令或作业日志，
 不是推断。
 
+> **⚠ 2026-12-17 实测口径警示（Kunshan 历史基线）**：stab74-Kunshan 历史
+> 6 格矩阵的 QUDA 运行是 `QUDA_ENABLE_TUNING=0`（tune-off），其 cuda-qcu MG
+> 使用 `mg_best` E20/grid4444/nv3 + `--tune-solver`。历史 QUDA 行只能称为
+> tune-off 基线，绝不能写成“满血 tuned QUDA”；AC9R 2026-12-17 对齐重测已用
+> full QUDA + `--quda-tuning`（`QUDA_ENABLE_TUNING=1`、warmups≥1、保留
+> tunecache/日志），对比时须注明 QUDA tune 状态不同，跨环境墙钟只作诊断；
+> 详见 `logs/v202612170615.txt`、`skills/pyqcu-env-ac9r`。**2026-12-17 PM
+> 第二次纠正**：AC9R aligned 重测的 `--max-iter 1000` 太低（改 5000）、
+> `qcu_mg_smallE_*` 是假 MG（彻底剔除）、不得只展示 `best` 而应展开 qcu-mg
+> 精确配置、汇总必须有独立 `true_final_residual`/`final_iterations`；新主数据
+> 见 `logs/v202612172050.txt`、aligned 工作簿 v3（v2 历史 `logs/v202612170959.txt`；v2 qcu MG 行见下方第三次纠正作废）。
+> **2026-12-17 晚第三次纠正**：v2 `qcu_mg_best_*` in-run 行因 null-builder
+> `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当 A_oo^{-1}
+> 而作废（FGMRES-GATE 关闭预条件，mu10 1934 it/9.34 s vs 显式 cache 51 it/
+> 1.943 s；tuner 被迫选 mu35 4.28 s）。修复：null builder 强制
+> `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测并要求
+> `preconditioner_gate_events==0`/`gate_disabled==False` + 显式 cache A/B；
+> 证据 `logs/v202612172050.txt`。
+
 ## 先看这里：十条硬约束
 
 0. **两个解释器，绝不能混用（最高优先级）**。
@@ -120,11 +139,13 @@ metadata:
      Clover BiCGStab 求解器**，不能作为多 rank 混合精度 BiCGStab 数据，也
      不能与 `bicg_c128` 比较；L24/L32 r2 补测与 `mg_best_c128` 行均为 MG 数据，
      保留在原表并标注 Legacy-MG。真正 G40 BiCGStab mixed 的 Kunshan 仅
-     L24 r1 一档；**工作簿 28 表 5 个多 rank 缺口行已用 AC9R 满血 QUDA 同实例
-     实测填充**（cuda-qcu 最终库 `d48247b2…`，full QUDA `0ef07a60…`，L24
-     r2/r4、L32 r2/r4、L48 r8 raw point；2026-12-17 全 5 场景以最终库复测，
-     cuda-qcu full/mixed/c64 15 项全部快于满血 QUDA，见 benchmark §6.9、
-     `logs/v202612170154.txt` 与 §6.10）。
+     L24 r1 一档；**工作簿 28 表 5 个多 rank 缺口行已用 AC9R full-build QUDA
+     （该批 `QUDA_ENABLE_TUNING=0` tune-off 历史口径，非满血 tuned）同实例实测填充**
+     （cuda-qcu 最终库 `d48247b2…`，QUDA `0ef07a60…`，L24 r2/r4、L32 r2/r4、
+     L48 r8 raw point；2026-12-17 全 5 场景以最终库复测，cuda-qcu full/mixed/c64
+     当时快于 tune-off QUDA，见 benchmark §6.9、`logs/v202612170154.txt` 与 §6.10；
+     满血 tuned QUDA 对齐重测主数据见 `logs/v202612170615.txt`、aligned 工作簿、
+     benchmark §6.10.1）。
      AC9R 早先 KUPL 2-rank smoke job 75320465（8³×16，full 0.514 s/60 it/
      9.788e-11 vs mixed 0.405 s/60 it/9.151e-11；logs/v202612090617.txt）
      为 KUPL 端数据、不属 Kunshan。
@@ -268,7 +289,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | `GLIBCXX_3.4.20 not found` | 系统 libstdc++ 太旧 | `snoc` 环境已把 gcc 13.3 lib 放进 `LD_LIBRARY_PATH`；构建桥时加 rpath |
 | PyQCU in-run MG setup 或 1-rank c128 solve 被 `SIGKILL`（rc=137），`sacct` 显示 `OUT_OF_ME+` | 2 CPU → 7.1 GB 主机内存不足；L24 1-rank 的 null/stencil 构建与 c128 场/Clover 都超限 | `--cpus-per-task=4`（14.3 GB/rank）；4-rank 生产也用 4 CPU/rank。MG 可用 in-run（无需 cache）；这是主机内存，不是 DCU OOM |
 | QUDA 基准 `ModuleNotFoundError: torch` | `_load_array_backend()` 默认 `PYQCU_QUDA_ARRAY_BACKEND=torch`，而本机 PyQUDA venv 是 cupy-only | 作业内 `export PYQCU_QUDA_ARRAY_BACKEND=cupy` |
-| QUDA 基准报 `PyQuda/QUDA parameter contract failed: ... environment_tuning_disabled: False` | `~/env.sh` 默认 `QUDA_ENABLE_TUNING=1`，基准要求受控计时为 0 | 作业内 `export QUDA_ENABLE_TUNING=0`（与 `run_mg_pair_job.sh` 一致） |
+| QUDA 基准报 `PyQuda/QUDA parameter contract failed: ... environment_tuning_disabled: False` | `~/env.sh` 默认 `QUDA_ENABLE_TUNING=1`；旧基线/历史 tune-off 对照要求受控计时为 0；2026-12-17 起对齐满血 tuned 对照必须 `QUDA_ENABLE_TUNING=1` + `--quda-tuning` + `warmup>=1` 并保留 tunecache/日志 | 历史 tune-off 作业内 `export QUDA_ENABLE_TUNING=0`；对齐 best-config / 满血 tuned 对照用 `run_ac9r_aligned.sh` 的协议（`--quda-tuning`、`QUDA_RESOURCE_PATH`、tunecache 证据） |
 | QUDA c64 非 MG 报 `mixed_precision_mg: False` 契约失败 | 旧代码把描述性状态当硬门 | 已修为记录项；只对 c128 MG 强制为 True |
 | QUDA MG `nvec=24` 1-rank 报 `Failed to allocate device memory of size 1019215872`（stdout 先出现 9.5 GB 分配） | 16 GB DCU 放不下 nvec24 的 MG 层级（不是“未实例化”） | 1 rank 用 `nvec=6`；4 rank 分域后 n24 可再试，OOM 即降 nvec |
 | PyQCU `--two-stage --levels 2` 报 `Clover Multigrid: _MG_NUM_LEVEL_=0 is outside [1,5]` | 未设 `PYQCU_MG_COARSE_C64=1`：in-run 粗层按 c128 构建，stage runtime 的层数未设置（不是缺 cache） | 设 `PYQCU_MG_COARSE_C64=1` + in-run（不传 `--coarse-cache`）即可；不必建 cache |
@@ -284,7 +305,7 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | 矩阵/stout 作业重跑已完成格 | 旧 orchestrator 会重跑全部 run | `run_kunshan_matrix.sh` 已传 `--resume`（`report.json` 能解析为 PASS 才跳过；严格门 FAIL 的 run 仍重跑）；L32 6 格可拆 `CELLS="raw:point ..."` |
 | stout 1×0.125 规范场在 mass=−0.277 下 BiCGStab 迭代暴涨到 474–698 / 甚至 max-iter | stout smearing 改变规范场临界质量，该质量下算符近奇异（两侧迭代一致：c64 482/474、c128 698/661；MG 26/39） | 这是物理条件数不是 bug；stout×wall PyQCU c64 均匀 BiCGStab 2000 迭代未到 1e-6（真残差 2.06e-6，严格门 FAIL），需 MG（23 it/0.9022 s）；MG tune 胜者从 raw 的 `bicgstab` 变为 `fgmres-mu8`/`mu6-pre4` |
 | QUDA benchmark 的 `--stout-steps` 在本机失败（KUPL lib 缺失） | QUDA benchmark 的 stout 走 `pyqcu.kupl.qcu.stout_smear`，昆山未建 KUPL 库 | 用 `refer/huzc/prestout_lime.py` 预先 smearing 写 LIME（`stout 1×0.125 dir_ignore=4 quda`），两侧读同一文件；QUDA `--stout-steps 1 ... --stout-already-applied`，PyQCU `--stout-nstep 1 ... --stout-already-applied` |
-| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry（levels=1）走 `run_bicgstab_l`，不读该 G40 环境变量（no-op）；② Kunshan stab75 时 standalone entry 的 `_mixed_should_run` 只接受 `world_size==1`（2026-12-16 起多 rank 已支持并实测） | G40 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`（多 rank 加 `--mixed-precision`；`run_qcu_bistabcg_mixed.sh` 为旧单 rank 脚本）；**AC9R 5 场景多 rank G40 与满血 QUDA 对照见 logs/v202612161952.txt / logs/v202612162210.txt / logs/v202612170154.txt（最终库 d48247b2，L48 full 默认 odd-Schur 1.23849 s/1.15×）/ 任务书 §6.9，负结果见 logs/v202612162330.txt，工作簿 28 表缺口行已填充**；`run_mixed()`/`mg_best_c128` 是 Legacy-MG 混合层级（非 BiCGStab，严重测试bug I31），不得当作混合精度 BiCGStab |
+| 设了 `PYQCU_CLOVER_BISTABCG_MIXED=1` 但输出没有 `mixed c64_iters=...` | ① `solve_case.py` 的 MG entry（levels=1）走 `run_bicgstab_l`，不读该 G40 环境变量（no-op）；② Kunshan stab75 时 standalone entry 的 `_mixed_should_run` 只接受 `world_size==1`（2026-12-16 起多 rank 已支持并实测） | G40 用 standalone `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`（多 rank 加 `--mixed-precision`；`run_qcu_bistabcg_mixed.sh` 为旧单 rank 脚本）；**AC9R 5 场景多 rank G40 与 full-build（该批 QUDA_ENABLE_TUNING=0 为历史 tune-off，非满血 tuned）QUDA 对照见 logs/v202612161952.txt / logs/v202612162210.txt / logs/v202612170154.txt（最终库 d48247b2，L48 full 默认 odd-Schur 1.23849 s/1.15×）/ 任务书 §6.9；对齐 tuned 重测主数据见 logs/v202612170615.txt、aligned 工作簿与 §6.10.1，负结果见 logs/v202612162330.txt，工作簿 28 表缺口行已填充**；`run_mixed()`/`mg_best_c128` 是 Legacy-MG 混合层级（非 BiCGStab，严重测试bug I31），不得当作混合精度 BiCGStab |
 | `srun: error: Unable to confirm allocation for job ...: Socket timed out on send/recv operation` | Slurm 控制器/steps 瞬时超时，worker 未启动（不是求解失败） | 重跑该臂；不要把该 FAIL 当数值结果 |
 | bash 脚本报 `stout_flag[@]: unbound variable` / `args[@]: unbound variable`（计算节点 bash 4.2 + `set -u`） | bash 4.2 把空数组 `"${arr[@]}"` 当未绑定变量 | 用 `${arr[@]+"${arr[@]}"}`，或只在非空时展开 |
 | 4-rank PyQCU 慢到 ~10 s，报告 `affinity_cpus` 全是 `[0]` | batch 脚本内 `mpirun` 继承了 batch step 的单 CPU cpuset | 用 `refer/huzc/srun_mpi_wrapper.sh`（`srun --mpi=pmix --ntasks=N --cpu-bind=cores`）；全 `[0]` 的 4-rank 结果作废 |
@@ -295,6 +316,10 @@ gauge Wilson invert 均成功，`MPIRUN_RC=0`。真实算例（作业 131288067�
 | `mpirun` 报 `prterun-exec-failed` | 这是 AC9R 的历史现象 | 昆山 `mpirun` 实测可用 |
 
 ## 满血 QUDA（DCU）配置经验（`scidac` 共享构建树）
+
+> 这里“满血”指完整功能构建；历史基准（stab74/75）采用 `QUDA_ENABLE_TUNING=0`
+> tune-off，不是 tuned 结果；tuned 对照必须按上方 2026-12-17 警示开启
+> `QUDA_ENABLE_TUNING=1` + `--quda-tuning` 并保留 tunecache/日志。
 
 详见 `references/quda-dcu-full-build.md`；要点：
 

@@ -72,8 +72,10 @@ while IFS=$'\t' read -r severity rule path message; do
             ;;
         WARNING:DOC_EXTENSION:docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx|\
         WARNING:DOC_EXTENSION:docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx|\
-        WARNING:DOC_EXTENSION:docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx)
-            # 2026-12-17 user-requested comparison workbooks in docs; precise
+        WARNING:DOC_EXTENSION:docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx|\
+        WARNING:DOC_EXTENSION:docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx)
+            # 2026-12-17 user-requested comparison workbooks in docs plus the
+            # corrected aligned/tuned re-measurement workbook; precise
             # single-file exceptions only.
             allowed=$((allowed + 1))
             ;;

@@ -1,0 +1,211 @@
+# 2026-12-17 PM AC9R 纠正后 aligned 重测：max_iter / 具体配置 / smallE 假 MG / 真残差+真迭代
+
+> **⚠ 2026-12-17 晚第三次严重实测错误（本日志 v2 的 qcu MG 数据已作废）**：
+> 本日志第 3 节及 aligned v2 工作簿中的 **全部 `qcu_mg_best_*` in-run 行**
+> 受静默代码缺陷污染：CUDA null-vector builder 只构建 A_ee^{-1} 与 A_oo，
+> `clover_odd_inv` 被别名为 `clover_even_inv`；提交 `92b889cb` 后默认开启的
+> symmetric BiCGStab preconditioner 把它当真实 A_oo^{-1}，粗空间变成垃圾 →
+> FGMRES-GATE 关闭预条件（window factor ~0.90），mu8/10 需 1600–1900 it /
+> 8–9 s，tuner 被迫选 μ_post=35（L24 stout_laplace c128 4.28 s）。同一当前
+> 库显式历史 cache 仅 **51 it / 1.943 s**（mu10，gate_events=0）；历史
+> 2.367 s/60 it/5.68× 数据真实（分母含旧慢 BiCGStab 13.434 s；当前优化后
+> BiCGStab 3.776 s）。修复：`multigrid.cu` null builder 强制
+> `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`；`lattice_clover_bistabcg.h`
+> alias fail-closed；`kupl_multigrid.py` 修 `null_vector_seconds` 覆盖 bug；
+> v3 用重编库 sha256 `3424ac3a…` 重测全部 qcu MG 臂并强制
+> `preconditioner_gate_events==0` + 显式 cache A/B；v2 setup 8.6 s 也因该
+> bug 虚快（真实 null 构建使 L24 setup ~34 s）。v2 standalone QCU 与 QUDA
+> 数据不受影响。完整诊断/修复/重测见 `logs/v202612172050.txt` 与 v3 工作簿。
+
+## 0. 用户再次指出的四项严重实测错误（已写入全库并重测）
+
+用户 2026-12-17 在上一轮 aligned 复检后再次指出四项严重问题（原话要点）：
+1. 求解器的最大迭代给的太少，存在许多还不收敛的情况；
+2. qcu-mg 的展示配置只给 `best`，没有具体配置；
+3. 测 `qcu_mg_smallE` 这种假 MG 没有意义（是假 MG）；
+4. 数据汇总部分没有独立真最终残差，也没有真实最终迭代次数。
+
+确认全部成立（不是展示问题）：
+- 旧 aligned runner（`logs/v202612170615.txt`，commit `02f6a27b`）把 QCU/QUDA 全部
+  臂设成 `--max-iter 1000`；stout 近奇异格大量行在 1000 上限/边界停住，c128
+  qcu mg_best 旧只 8/13 strict PASS；同时 solver 在 1e-6/1e-8 边界停住时
+  独立真残差常为 1.0–1.4× 门（或 c128 刚好 >1e-8），被错误当成“收敛/最佳”。
+- 旧 aligned 工作簿 `03_Aligned_Matrix_Summary` 只有 `qcu_mg_best_arm`/
+  `*_s`/`*_it`/`*_gate` 等列，**没有 true_final_residual 列**，且 qcu-mg 在文档
+  表里只写 `best`，没有展开 outer/mu/dof/grid/nv/cmi/ctol/restart/batch/env/tune。
+- `qcu_mg_smallE_*` 是 raw-point 调的 E1/E2 固定配置，并非真正多网格配置
+  （假 MG），旧 aligned runner/工作簿/文档仍测它、展示它，属于无意义测量。
+- 旧 runner 未为每 arm 隔离 `QCU_LOG_DIR`，多作业共享 `logs/clover_multigrid.log`
+  曾造成 `iterations_per_solve` 聚合被 tuning 候选/外部行污染（旧汇总个别
+  527/54 等与日志不一致）；此问题一并修复。
+- 旧 aligned 数据全部 156 行（13 cell ×12 arms，含 smallE、max_iter=1000、
+  缺真残差/真迭代）自本日志起**仅作历史证据保留，不得再作为主数据引用**；
+  可回溯 `git show 02f6a27b:docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`。
+
+## 1. 纠正协议与代码/脚本修改
+
+### 1.1 新协议（全部 QCU/QUDA 臂）
+- `--max-iter 5000`（原 1000）。
+- solver target 与独立验收 gate 分离：
+  - c64：solver target `5e-7`，strict gate `1e-6`；
+  - c128：solver target `5e-9`，strict gate `1e-8`；
+  - QCU solve_case：`--atol <solver> --acceptance-atol <gate>`；
+  - QUDA：`--solve-tol <solver> --tol <gate>`；
+  - QCU standalone：`--atol <solver> --acceptance-atol <gate>`（新增 CLI）。
+- strict gate 判定：`status == PASS AND converged AND true_final_residual <= 1.05*gate_tol`。
+- **`qcu_mg_smallE_*` 假 MG 从 runner/矩阵/汇总/工作簿/文档/skills 完全删除**，
+  新矩阵只保留 10 个有效 arm：qcu standalone c64 / c128 full / c128 mixed、
+  qcu mg_best c64/c128、QUDA tuned bicg c64 / c128 full / c128 mixed /
+  MG c64 / MG c128。
+- qcu-mg `mg_best` 配置逐 cell 展开：`outer/smoother/mu_pre/mu_post/dof(E)/
+  mg_grid/nv_iters/coarse_max_iter/coarse_tol_factor/restart/build_batch_size/
+  coarse_c64/fine64/tune winner/tune candidates/preconditioner_gate_disabled/
+  solver_atol/max_iter/config_description`（工作簿 02/03 列与文档配置表）。
+- 每行/汇总导出独立真值：`true_final_residual`、`final_iterations`（另附
+  `iterations_median`、`iterations_per_solve`、`iterations_source`）。
+  - QCU standalone：`true_final_residual = ranks[0].independent_true_residual.value`，
+    `final_iterations = 最后一个 steady 样本 iterations`；
+  - QCU MG：`true_final_residual = final_true_residual`（独立分布式 NumPy
+    Wilson-Clover 重算），`final_iterations = iterations_per_solve[-1]`；
+  - QUDA：`true_final_residual = 最后一个 steady 样本 true_res_max`，
+    `final_iterations = 最后一个 steady 样本 max(iterations_by_rank)`。
+- 每个 QCU arm 独立 `QCU_LOG_DIR="$OUT/qcu_log_${name}"`，不再共享 native log。
+- QUDA 仍为 full build（`libquda.so` sha256 `0ef07a60…`）+ `QUDA_ENABLE_TUNING=1`
+  + `--quda-tuning` + `--warmups 1`（首轮 warmup 完成/加载 autotune，steady
+  为 post-tune）+ `--max-iter 5000`；65/65 QUDA 臂 tuning.enabled=true、
+  environment=1、parameter_contract.tuning_enabled=true，保留 tunecache/日志。
+- L48 仍 `--build-batch-size 1`（c64/c128 mg_best），c128 只 coarse-c64
+  （16GB DCU 边界）。
+
+### 1.2 代码/脚本修改
+- `pyqcu/testing/quda/benchmark_quda_lime_mpi.py`：新增 `--solve-tol`（与
+  验收 `--tol` 分离），配置记录 `tol/solver_tol/solve_tol`；docstring 写入
+  两次严重错误；`pyqcu/testing/quda/test_benchmark_quda_lime_mpi.py` 新增
+  parser 默认/覆盖单测。
+- `pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`：新增 `--acceptance-atol`，
+  独立验收 gate 与 solver `--atol` 分离，`physics` 记录 `acceptance_atol`。
+- `pyqcu/testing/simple/mpi/worker.py`：报告新增 `final_iterations`；注释明确
+  runner 必须为每 arm 设置独立 `QCU_LOG_DIR`，并在 tune 结束后起算 log start。
+- `refer/huzc/run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh`：max_iter 5000、
+  solver/gate 分离、smallE 移除、独立 QCU_LOG_DIR、manifest protocol 记录。
+- `refer/huzc/summarize_ac9r_aligned.py`：新 v2 汇总器（10 arms、精确配置、
+  真残差/真迭代、strict gate、manifest/job）；生成
+  `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/aligned_summary.json`。
+- `refer/huzc/make_ac9r_aligned_workbook.py`：重写为 10 arm / 130 matrix rows /
+  26 summary rows / 286 tune / 65 QUDA tuning；03 汇总含精确配置字符串与
+  true_final_residual/final_iterations；README 写入四项错误与协议。
+- `refer/huzc/bench_pyqcu_pyquda.py`：同步 max-iter 默认 5000、solver/gate 0.5×
+  分离、QUDA `--solve-tol`、smallE 不再作为对齐 MG 配置。
+
+## 2. 实测作业与资源台账（全部 ulimit -c 0；硬上限并发 ≤4、单作业 ≤8 task/4 CPU/2h；L48 例外 ≤16 task/4 节点/8 DCU）
+
+提交前均 `squeue -u $USER` 确认空；实际同时最多 2 个 4-DCU 作业（8 DCU 账户上限），L48 单独使用 8 DCU；结束后队列为空。
+
+| job | 用途 | 分区/节点 | tasks × CPU | 资源 | 实际 Elapsed | 状态/备注 |
+|---|---|---|---|---|---:|---|
+| 75976899 | L24 raw_point 全 10 arm（smoke） | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:05:12 | COMPLETED；10/10 strict PASS |
+| 75977062 | L24 raw:wall/laplace + stout:point/wall/laplace | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:31:50 | COMPLETED |
+| 75977120 | L32 raw:point/wall/laplace | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:20:34 | COMPLETED |
+| 75977776 | L32 stout:point/wall | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:31:41 | COMPLETED |
+| 75978253 | L32 stout:laplace | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:21:19 | COMPLETED；其中 qcu standalone c128 full/mixed 首次因 acceptance=5e-9 被标 FAIL（真残差 5.72/5.56e-9 实际 <1e-8 gate），见 fix job |
+| 75979416 | repair L32 stout_laplace qcu c128 full/mixed（--acceptance-atol 1e-8） | xahdtest/1 | 4×4 | 4 DCU/16 CPU | 00:02:18 | COMPLETED；两臂 PASS（res 5.72/5.56e-9，真残差 < gate） |
+| 75979702 | L48 raw_point 全 10 arm（4 nodes grid [2,1,1,4]） | xahdtest/4 | 8×4 | 8 DCU/32 CPU | 00:22:17 | COMPLETED；仅 qcu_mg_best_c64 在 tuning early exit 137 无 report；其余 9/10 PASS |
+| 75981018 | retry L48 qcu_mg_best_c64（--build-batch-size 1, max_iter 5000） | xahdtest/4 | 8×4 | 8 DCU/32 CPU | 00:02:53 | COMPLETED；PASS [20,20,20] / res 1.872689e-7 / solve 0.87278 s |
+| 75981427 | 改动后快速正确性门 `pyqcu.test --quick` | xahdtest/1 | 1×4 | 1 DCU/4 CPU | 00:03:38 | 30/30 PASS (207.10 s; 0 skip/fail/error/timeout) |
+
+- 资源上限核对：所有非 L48 作业 `--ntasks 4 ≤ 8`、`--cpus-per-task 4`、
+  `--time 02:00:00`；L48 作业 4 节点/8 task/32 CPU（≤ L48 例外 4 节点/16 task）；
+  并发最大 2 个 4-DCU 作业 = 8 DCU（账户上限）；L48 独占 8 DCU；结束队列空。
+- 失败/重试证据保留：
+  - 75979702 的 `aligned2_L48.75979702.out` 保留 `rc=137 qcu_mg_best_c64 ...`
+    与 `worker did not publish a JSON report` 行；retry 75981018 输出与
+    `manifest_L48_fixc64_75981018.json` 保留。
+  - 75978253 的原始 qcu_c128_full/mixed 旧 report/log 被 fix 75979416 覆盖前
+    已保留其 stdout 行 (rc=143/1, FAIL)；修复后 reports 被 v2 汇总采用。
+- 原始数据目录：`~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/`
+  （aligned_summary.json、每 cell report JSON/log、manifest_*.json、quda
+  tunecache.tsv 指纹；旧 v1 目录保留作历史）。
+
+## 3. 实测结果（严格门：status PASS & converged & true_final_residual <= 1.05*gate_tol）
+
+- 行数：13 cell（L24/L32 × raw/stout × point/wall/laplace + L48 raw_point）
+  × 10 arms = **130 行**；summary 26 行；mg_best tune **286 行**（11 候选 ×13×2）；
+  QUDA tuning 证据 **65 行**（13×5，全部 tuning enabled/contract true/env=1）。
+- **strict-PASS 计数**：
+  - c64（13 cell）：qcu `mg_best` **11/13**、QUDA tuned MG **12/13**；matched **11**，
+    `mg_best` 快于 QUDA MG **2/11**；全有效臂 qcu best PASS **11/13**、
+    QUDA best PASS **13/13**，qcu best 更快 **1/13**。
+  - c128（13 cell）：qcu `mg_best` **13/13**、QUDA tuned MG **13/13**；matched **13**，
+    `mg_best` 快于 QUDA MG **4/13**；全有效臂 qcu best PASS **13/13**、
+    QUDA best PASS **13/13**，qcu best 更快 **0/13**。
+  - 旧数据对照（旧 max_iter=1000 且 smallE 假 MG 的 aligned v1）：
+    qcu `mg_best` 旧 c64 10/13、c128 8/13；新协议 c64 11/13、c128 **13/13**；
+    同时旧汇总缺 true_final_residual/final_iterations、旧 qcu-mg 仅 best 名。
+- **qcu-mg 逐 cell 精确配置示例/字段**：全部 26 行见 aligned 工作簿
+  `03_Aligned_Matrix_Summary` 与 `02_Aligned_Matrix_Rows`；固定参数为
+  `outer=fgmres`（或 tune 胜者 `bicgstab`）、`smoother=mr`、`mu_pre=0/mu_post=20`
+  （或 tune 胜者 mu）、`dof=12,20(E20)`、`mg_grid=4x4x4x4`、`nv_iters=3`、
+  `coarse_max_iter=8`、`coarse_tol_factor=1e9`、`restart=5`、
+  c64 `build_batch_size 4 (L24/L32) / 1 (L48)`、c128 `coarse_c64=1/fine64=1`
+  （L24/L32）或 L48 `coarse_c64=1/fine64=0`；每 cell tune winner 与真残差/迭代
+  逐行记录。文档 §6.10.1 另有完整逐 cell 配置表。
+- **非 strict-PASS 行（8 行，全部 c64 stout 近奇异/边界，原样保留不冒充 PASS）**：
+  - L24 stout_point `qcu_bicg_c64`: final_it=453, true_final_residual=1.102242e-6
+    (>1.05e-6 gate；solver 递推停住，stout 近奇异)；
+  - L24 stout_laplace `qcu_bicg_c64`: final_it=612, res=1.496873e-5；
+  - L24 stout_laplace `qcu_mg_best_c64`: final_it=40, res=2.641900e-6
+    (tune winner fgmres-mu35；preconditioner gate disabled/c64 精度边界)；
+  - L32 stout_point `qcu_bicg_c64`: final_it=728, res=1.669124e-6；
+  - L32 stout_wall `qcu_bicg_c64`: final_it=638, res=1.189083e-6；
+  - L32 stout_laplace `qcu_bicg_c64`: final_it=810, res=1.597794e-5；
+  - L32 stout_laplace `qcu_mg_best_c64`: final_it=53, res=2.256932e-6；
+  - L32 stout_laplace `quda_mg_n6_post8_c64`: status FAIL, final_it=308,
+    res=1.243890e-6 (>1e-6 gate)。
+  其余 122/130 行 strict PASS；c128 全部 65 行 strict PASS。
+- 关键修复效果：旧 L32 stout_laplace QUDA c64 BiCG max-iter 1000 FAIL -> 新
+  max_iter 5000 **PASS** 5000 it / true_res 9.055e-7；旧 L24 raw_laplace
+  qcu mg c128 FAIL (26 it/1.15e-8) -> 新 27 it / 5.067e-9 PASS；旧 L32
+  stout_point qcu mg c128 1000 it FAIL -> 新 69 it / 2.208e-9 PASS；L48
+  qcu mg c64 retry 20 it / 1.873e-7 PASS / 0.87278 s。
+- 完整逐 cell 数值/精确配置/真残差/真迭代/严格门/比值：
+  `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1、
+  `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+  （02 matrix rows、03 summary、04 tune、05 QUDA tuning、06 job ledger、07 notes）。
+
+## 4. 已写入的文档 / 日志 / skills / 代码注释（四项错误 + 新协议防再犯）
+
+- 文档：`docs/kunshan_pyquda_pyqucu_benchmark.md`（头部第二次严重错误警示、
+  §6.10.1 全量替换为纠正后表/协议/qcu-mg 精确配置表/真残差真迭代、§7 新计数、
+  旧 §6.8/§6.9/§6.10 历史标注）；`docs/AGENTS.md`（130 行/10 arm/协议/四项错误）；
+  `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`（第二次纠正指针）。
+- 日志：本文件；`logs/v202612170615.txt` 尾部追加第二纠错声明；任务书
+  `logs/v20261216.txt` 追加最新纠错与结果状态。
+- skills：`pyqcu-env-ac9r`（第二错误强制协议 + 假 MG 删除 + 精确配置/真值）、
+  `pyqcu-env-ac9r/references/quda-build.md`（--solve-tol/--max-iter 5000）、
+  `pyqcu-cuda`、`pyqcu-multigrid`（含 references history）、
+  `pyqcu-testing-pyquda`、`pyqcu-testing-qcu`、`pyqcu-benchmark`、
+  `pyqcu-env-kunshan`（含 baseline reference）。
+- 代码注释/脚本：`benchmark_quda_lime_mpi.py`（两次严重错误 + `--solve-tol`）、
+  `test_benchmark_quda_lime_mpi.py`、`benchmark_qcu_lime_mpi.py`
+  （`--acceptance-atol` 分离）、`worker.py`（QCU_LOG_DIR 隔离 + final_iterations）、
+  `run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh`、`run_kunshan_matrix.sh`、
+  `summarize_ac9r_aligned.py`、`make_ac9r_aligned_workbook.py`、
+  `bench_pyqcu_pyquda.py`、`make_measurements_workbook.py`、`workbook_xlsx.py`。
+
+## 5. 验收门与审计
+
+- `pyqcu.test --quick`（Slurm 75981427，1 task×4 CPU/1 DCU，Elapsed 00:03:38）：
+  **30/30 PASS**（207.10 s，0 skip/fail/error/timeout）。
+- 本地 `python -B -m pyqcu.test --check`：**20/20 PASS**（stdlib-only 等）。
+- `python3 -m py_compile`（改动 Python：benchmark_quda/qcu、worker、summarize、
+  generator、bench_pyqcu、workbook_xlsx、make_measurements）：PASS；
+  `bash -n run_ac9r_aligned.sh run_ac9r_aligned_l48.sh`：PASS。
+- QUDA benchmark parser 单测：新增 `--solve-tol` 默认/覆盖断言 PASS；
+  `test_quda_tuning_flag_and_warmup_guard`、`test_mg_cli_contract` PASS（手跑，
+  登录环境无 pytest）。
+- `python3 -B skills/pyqcu-docs/scripts/audit-docs-skills.py`：PASS docs=77 skills=46。
+- `bash skills/pyqcu-form/form-audit.sh`：PASS（46 技能目录与索引一致，豁免
+  30 个既有资产 finding）。
+- `${CONFIGURE_ROOT:-$HOME/configure}/skills/form/scripts/form-large-files-check.sh
+  --root "$(git rev-parse --show-toplevel)"`：通过（0 文件检查，限制 10,000,000 B）。
+- `git diff --check`：clean（exit 0）。

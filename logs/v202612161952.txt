@@ -256,3 +256,12 @@ E20（`--dof 12 20`）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、
   2 CPU/4 GB 下合规）；`pip install --target` 取 openpyxl 到会话 tmp
   （未装系统环境）；无 `mpirun`/重负载在登录节点运行。
 - `squeue -u $USER` 在本文件写入前为空，无残留作业。
+
+## ⚠ 2026-12-17 严重实测错误更正（必读）
+
+本日志引用的 AC9R MG/QUDA 数据存在口径错误：旧 MG 为 small-E 固定配置
+（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`），非 Kunshan 对齐 `mg_best`
+（E20/grid4444/nv3 + `--tune-solver`，c128 `PYQCU_MG_COARSE_C64=1
+PYQCU_MG_FINE64=1`）；QUDA 全部 `QUDA_ENABLE_TUNING=0` tune-off，未做 QUDA
+tune，不能称“满血 tuned QUDA”。旧行仅作其他配置/tune-off 历史，不得用于
+最佳配置结论；重测数据见 `logs/v202612170615.txt` 与 aligned 工作簿 sheets。
