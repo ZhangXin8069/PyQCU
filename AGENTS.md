@@ -113,6 +113,38 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - **平台支持边界**：PyQCU **不支持 macOS**；仅 Torch 后端（`pyqcu.torch`、`pyqcu/` 的 lattice/tools/api 层）在 macOS 上可用。原生 KUPL/CUDA/DCU 后端、原生构建链与 PyPI 产物只面向 Linux（x86_64/aarch64）。因此不得为 macOS 保留 Mach-O 兼容逻辑（`libqcu.dylib` 落位、`install_name_tool`/`codesign` 重链、`otool`/`_dyld_*` 探测），也不得让 `*.dylib` 进入 sdist/wheel 或 `package_data`；发现此类残留按打包缺陷处理，不按平台适配处理。
 - **测试源约定**：**性能测试统一点源**（`pyqcu.lattice.point_source`，单时空点、spin/color 全填），因为点源激发全部本征模、迭代次数更多、更接近真实生产且条件固定；**正确性测试在小格点上用「点源 + 随机源」双源**，随机源用于暴露与源无关的实现缺陷。性能数字必须记录源类型、源坐标（默认 `[0,0,0,0]`）与 gauge 身份；点源与随机源的迭代数不可互相比较。
 - **性能对比口径**：迭代数与独立真残差是机器无关的强判据，**任何机器之间都必须逐项核对**；墙钟**可以跨机器比较**，但前提是先写明硬件与环境身份（GPU 型号/compute_cap/显存/驱动、CPU 型号/核数、NUMA、编译架构 `sm_XX` 与 cubin/PTX、库 SHA256、`OMP_NUM_THREADS`、CUDA/编译器版本），并在报告中同时给出绝对值与样本统计（warmup 次数、重复次数、median/min/max）。硬件信息缺失的墙钟只能标注为「不可比」，不得据此宣称加速或回退。CPU 与 GPU 不合并成单一加速比。
+- **测量结论纪律（2026-12 三次严重实测错误 + NSLS 纠错的硬性教训）**：
+  1. **先核对配置与身份再下结论**：任何求解/MG 性能或正确性结论必须逐项核对
+     report 的 grid/local_lattice/mg_grid/dof/outer/mu_pre/mu_post/mixed_coarse/
+     fine64/atol/source/gauge/kernel SHA 与输入身份；配置不匹配即无效并重跑。
+     不得把 raw-point 小 E 固定配置（如 `mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`、
+     `dof 12 2`、缺 fine64/mixed-coarse、`PYQCU_MG_GATE_OFF=1`）当“最佳 MG”，
+     不得把 `qcu_mg_smallE_*` 假 MG 当多网格。
+  2. **MG 数据发布门**：必须 `preconditioner_gate_events==0` 且
+     `gate_disabled==False`（日志无 `FGMRES-GATE: preconditioner disabled`）；
+     `mu_post>=20` 胜出或 mu8/10 出现数千迭代/门控关闭即视为层级损坏，必须做
+     in-run vs 显式历史 cache 同配置 A/B（L24 stout_laplace c128 应 ~51–60 it /
+     ~2 s）后才可发布；`null_vector_seconds` 与 `null_vector_total_seconds` 必须
+     同量级；汇总必须含独立 `true_final_residual` 与 `final_iterations`（不能只写
+     best arm 名或耗时，每 cell 必须展开 outer/mu/dof/mg_grid/nv/cmi/ctol/restart/
+     batch/coarse_c64/fine64/tune winner）；`--max-iter` 不得过低（对齐测量用
+     5000），solver target 与验收 gate 分离（c64 5e-7/1e-6、c128 5e-9/1e-8）。
+  3. **满血 QUDA 口径**：`QUDA_ENABLE_TUNING=1` + `--quda-tuning` +
+     `pyquda.init(enable_tuning=True)` 并保留 tuning 证据；`QUDA_ENABLE_TUNING=0`
+     的行只能标为 tune-off 历史/其他配置，不得宣称“满血 tuned QUDA”。
+  4. **与历史证据矛盾时先查环境**：若新结果与已证实平台数据（L24 BiCGStab ~39 s
+     基线；L24 MG 5.813×/5.68×）严重矛盾，先核对配置/输入/网格整除（grid 4 4 1 1
+     只能配 mg-grid 2 2 2 2；16 rank 下 mg-grid 4 4 4 4 必须配 grid 2 2 2 2）/
+     求解器开关/构建（native+LTO vs generic）/HBM+大页+节点亲和/共享争用（共享
+     节点同库可抖动 >50%），不得归因于算法、版本回退或硬件；单次共享节点墙钟
+     不得否定已知基线。发现矛盾立即向用户指出，不得静默忽略。
+  5. **不得忽略现成经验**：动手前必须读并用对应 `skills/pyqcu-env-*` 与领域
+     skill（pyqcu-multigrid/pyqcu-kupl/pyqcu-testing-qcu/pyqcu-benchmark 等）的
+     “实测基线/纠错警告”节；别名 buffer 不得当逆矩阵（须 fail-closed）。
+     完整证据：`logs/v202612172050.txt`（第三次纠正/v3）、
+     `logs/nsls-v20261217.txt` §8、`docs/kunshan_pyquda_pyqucu_benchmark.md`
+     头部警示、`skills/pyqcu-env-nsls/references/errors-20261217.md`、
+     `skills/pyqcu-kupl/references/errors-20261217.md`。
 - **测试**：正式用例只在 `pyqcu.test`（`python -m pyqcu.test --quick`，31 个已声明、默认启用 30 个 tier 0 跨后端
   快速门，随 sdist/wheel 发行）；展开选项（格点/MPI 网格/MG 网格、规范场与源、
   `mass`/`kappa`/`csw`、`solver`/`dslash`、`device`/`threads`、`backend` 的

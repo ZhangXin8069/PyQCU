@@ -343,8 +343,9 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
 - 工作区：干净（`git status` 空）；当前库 `3424ac3a…`（v3 修复：null builder
   强制 `SYMMETRIC=0/EVEN=0` + alias fail-closed）在 `cpp/cuda/qcu/libqcu.so`
   与 `pyqcu/cuda/libqcu.so` 一致。并行会话若有未提交改动，绝不 stage/revert。
-- 2026-12-18：与远程 `origin/main` fast-forward 合并（无冲突）；合并后
-  `form-audit` 发现 1 项未登记 finding（新工作簿
+- 2026-12-18：近期改动整理与防再犯总则见 `logs/v20261218.txt`（三次 AC9R
+  严重实测错误 + NSLS 纠错 + 规则落点）。与远程 `origin/main` fast-forward
+  合并（无冲突）；合并后 `form-audit` 发现 1 项未登记 finding（新工作簿
   `docs/nsls_kupl_qcu_0.1.35_measurements.xlsx` 未在 allow-list），已按精确
   单文件例外登记进 `skills/pyqcu-form/form-audit.sh` 并复跑 PASS；docs 审计
   PASS docs=77 skills=46。

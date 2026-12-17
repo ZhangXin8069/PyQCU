@@ -2108,3 +2108,132 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 严重测试bug I31：旧 28 表把 Legacy-MG run_mixed()/mg_best_c128/bicg_c128_mixed_mg 误当 QCU 混合精度 BiCGStab；已改为仅 standalone G40 Clover BiCGStab 同实例对照（Kunshan 仅 L24 r1）+ 5 行 实测缺口,待补齐（不重测）；bench 配置更名 mg_mixed_hierarchy；脚本/生成器/C++ 注释/文档/skills/任务书同步；AC9R 多 rank G40 实测为 KUPL job 75320465；工作簿 29 表/691 表头批注/864 总批注；验证通过
 - 验证: path, size, required sections, conflict markers
 - 批次状态: complete
+
+## phase-v20261216 - taskbook - 2026-12-16
+- 主任务: 任务书 v20261216（真混合精度 BiCGStab、满血 QUDA、RTD 示例、0.1.34 发布、stab73-bug48 实测补齐与 cuda-qcu vs 满血 QUDA 超越优化 §0.6）
+- 日志文件: logs/v20261216.txt
+- 文件大小: 55726 bytes
+- 触发原因: 任务书
+- 关键内容: §0.1–§0.4、§0.6 全部完成；三次 AC9R 严重实测错误纠正（v3 in-run null-basis alias bug 修复、库 3424ac3a）与 NSLS 合并指针；当前 HEAD/库 hash/待办
+- 验证: 见正文各证据日志
+- 批次状态: in-progress (active taskbook)
+## ac9r-full-quda-compare - final - 2026-12-16 19:52:16 +0800
+- 主任务: AC9R stub73-bug48 5 场景 cuda-qcu vs 满血 QUDA 对照 + cuda-qcu 优化后全胜
+- 日志文件: logs/v202612161952.txt
+- 文件大小: 19301 bytes
+- 触发原因: 阶段成果
+- 关键内容: 5 场景 c128 full/mixed/c64 同口径全胜（full 1.04–1.61×、mixed 1.04–1.09×、c64 1.09–1.16×）；满血 QUDA sha 0ef07a60；MG c64 快 1.28×、c128 仍落后
+- 验证: 独立真残差 PASS
+- 批次状态: complete
+## ac9r-mg-rawpoint - stage - 2026-12-16 20:56:00 +0800
+- 主任务: AC9R raw point Legacy-MG 对照与 c128 MG 参数扫描
+- 日志文件: logs/v202612162056.txt
+- 文件大小: 12257 bytes
+- 触发原因: 阶段成果
+- 关键内容: 满血 QUDA MG n6 post8 三档；cuda-qcu Legacy-MG 最优参数扫描（初版结论后被 12-17 三次纠正替代）
+- 验证: 如实保留
+- 批次状态: complete
+## ac9r-mg-tune5 - stage - 2026-12-16 21:22:00 +0800
+- 主任务: Legacy-MG 参数精调（sweep5–7 + 三档最优配置）
+- 日志文件: logs/v202612162122.txt
+- 文件大小: 5438 bytes
+- 触发原因: 阶段成果
+- 关键内容: coarse-max-iter 1 + E12 等精调；MG c64 全面快于 QUDA、c128 仍落后 1.11–1.28×（后续被 v3 纠正）
+- 验证: PASS
+- 批次状态: complete
+## ac9r-halo-overlap - final - 2026-12-16 22:10:00 +0800
+- 主任务: 多 rank halo staging copy-stream 重叠优化（lattice_wilson_dslash.h）
+- 日志文件: logs/v202612162210.txt
+- 文件大小: 7909 bytes
+- 触发原因: 阶段成果
+- 关键内容: 迭代/真残差逐位不变；standalone 15/15 快于满血 QUDA（full 1.03–1.78×）；库 5e13ac8e；quick gate 30/30
+- 验证: quick gate 30/30
+- 批次状态: complete
+## ac9r-followup-mempool - final - 2026-12-16 23:30:00 +0800
+- 主任务: AC9R 后续优化尝试与内存池评估（均回退/未实施）
+- 日志文件: logs/v202612162330.txt
+- 文件大小: 13822 bytes
+- 触发原因: 阶段成果
+- 关键内容: 多 rank dslash+Clover epilogue 融合、MG fine Clover compact、BiCGStab 停止前残差核验均回退；cudaMemPool 探针收益 <0.5%；基线库 5e13ac8e 不变
+- 验证: quick gate / 回归
+- 批次状态: complete
+## ac9r-mg-smallE - stage - 2026-12-17 00:57:00 +0800
+- 主任务: AC9R Legacy-MG 小 E 参数优化（L24/L32；L48 维持 E12）+ L48 负结果
+- 日志文件: logs/v202612170057.txt
+- 文件大小: 10419 bytes
+- 触发原因: 阶段成果
+- 关键内容: L24/L32 小 E 使 solve/setup 大降；L48 仅 E12 保持 4 it，其余负结果
+- 验证: PASS
+- 批次状态: complete
+## ac9r-odd-schur-default - stage - 2026-12-17 01:54:00 +0800
+- 主任务: AC9R standalone L48 full c128 预条件默认优化（大格点双精度 full 默认对称 odd-Schur，f9d5d437）
+- 日志文件: logs/v202612170154.txt
+- 文件大小: 6919 bytes
+- 触发原因: 阶段成果
+- 关键内容: lat_4dim>=600000 && double && 非 mixed && EVEN 未设时默认 even_pc_=false；L48 r8 full 23 it/1.22428 s；库 d48247b2
+- 验证: quick gate 30/30
+- 批次状态: complete
+## ac9r-6cell-matrix - stage - 2026-12-17 03:20:00 +0800
+- 主任务: AC9R 6-cell matrix（raw/stout × point/wall/laplace-eigen）
+- 日志文件: logs/v202612170320.txt
+- 文件大小: 18715 bytes
+- 触发原因: 阶段成果
+- 关键内容: 旧 MG 用 small-E 固定配置、QUDA tune-off（第一次严重错误，已作废并加警示）
+- 验证: 历史保留
+- 批次状态: superseded
+## ac9r-compare-xlsx - stage - 2026-12-17 03:43:00 +0800
+- 主任务: AC9R latest / Kunshan stab74 / merged comparison xlsx 交付
+- 日志文件: logs/v202612170343.txt
+- 文件大小: 7249 bytes
+- 触发原因: 阶段成果
+- 关键内容: 三份对比工作簿交付；数据后经 v3 刷新
+- 验证: 见正文
+- 批次状态: complete
+## release-0.1.35 - final - 2026-12-17 04:09:00 +0800
+- 主任务: PyQCU 0.1.35 发布台账（全库复检 + PyPI + tag stab77 + 双远端/RTD）
+- 日志文件: logs/v202612170409.txt
+- 文件大小: 9720 bytes
+- 触发原因: 发布
+- 关键内容: sdist 1,430,953 B sha256 e440f491…；PyPI 2026-12-16T20:04:49Z；release_check 16/16、quick 30/30、在线探针 7/7；tag stab77
+- 验证: release gate / quick / PyPI / RTD
+- 批次状态: complete
+## ac9r-aligned-v1 - stage - 2026-12-17 06:15:00 +0800
+- 主任务: AC9R 对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（第一次严重错误纠正）
+- 日志文件: logs/v202612170615.txt
+- 文件大小: 27033 bytes
+- 触发原因: 阶段成果
+- 关键内容: 对齐 mg_best E20/tune-solver 与 QUDA tuning ON；旧 6 格矩阵 small-E/tune-off 作废；aligned v1 数据后被第二次纠正作废
+- 验证: 见正文
+- 批次状态: superseded
+## ac9r-aligned-v2 - stage - 2026-12-17 09:59:00 +0800
+- 主任务: AC9R 纠正后 aligned 重测（max_iter 5000、具体配置、剔除 smallE、真残差+真迭代）
+- 日志文件: logs/v202612170959.txt
+- 文件大小: 15930 bytes
+- 触发原因: 阶段成果
+- 关键内容: 四项严重问题纠正；v2 qcu MG 行后被第三次纠正（alias bug）作废；standalone/QUDA 行仍有效
+- 验证: 见正文
+- 批次状态: superseded
+## ac9r-aligned-v3-correction - final - 2026-12-17 20:50:00 +0800
+- 主任务: AC9R 第三次严重实测错误纠正（in-run MG null-basis alias bug）与 v3 重测
+- 日志文件: logs/v202612172050.txt
+- 文件大小: 18252 bytes
+- 触发原因: 阶段成果
+- 关键内容: 根因/修复（SYMMETRIC=0/EVEN=0、alias fail-closed、null_vector_seconds 修复）、新库 3424ac3a、quick 30/30、130 行 v3 重测（L24 stout_laplace c128 1.6938 s/47 it mu8；L32 4.05/3.51/4.27 s c128；L48 0.85/2.28 s）、工作簿/文档/skills/注释同步、防再犯规则
+- 验证: quick 30/30；审计 PASS
+- 批次状态: complete
+## nsls-kupl-0.1.35 - taskbook - 2026-12-17
+- 主任务: NSLS 鲲鹏 KUPL-QCU 0.1.35 生产实测（L24/L32/L48/L64，最佳配置）
+- 日志文件: logs/nsls-v20261217.txt
+- 文件大小: 41162 bytes
+- 触发原因: 任务书（远程用户指示）
+- 关键内容: 严格 HBM/独占/大页/预绑定/输入对齐纠错；L24 生产 stout1+random seed42 MG 12.6279 s vs BiCGStab 51.1406/60.3204 s = 4.050×/4.777×（参考 5.813×）；§8 严重错误警告；docs/kupl_kunpeng_guide §12.4 与 skills 同步
+- 验证: 独立真残差 PASS
+- 批次状态: in-progress
+## recent-changes-anti-misjudgment-20261218 - final - 2026-12-18
+- 主任务: 整理 2026-12-16～18 全部近期改动，汇总三次 AC9R 严重实测错误与 NSLS 纠错，落点防再犯规则
+- 日志文件: logs/v20261218.txt
+- 文件大小: 9031 bytes
+- 触发原因: 用户指示（整理近期改动、更新 docs/logs/skills/代码注释、避免错误与漏判误判及忽略现成经验）
+- 关键内容: 121 提交主题总览；AGENTS.md 新增「测量结论纪律」；skills pyqcu-kupl 头部警示与 pyqcu-benchmark 跨平台防误判清单；benchmark_kupl_lime_mpi.py NSLS 警告；logs/AGENTS.md 补近期日志索引；任务书指针；merge/form 修复记录
+- 验证: 见正文
+- 批次状态: complete

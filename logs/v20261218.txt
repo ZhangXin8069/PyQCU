@@ -1,0 +1,108 @@
+# 2026-12-18 近期改动整理与防再犯总则（2026-12-16 → 12-18）
+
+> 本文件整理 12-16 以来的全部重要改动、三次 AC9R 严重实测错误与 NSLS 纠错，
+> 并把「防再犯」规则落到 AGENTS.md / docs / skills / 代码注释的明确位置。
+> 主任务书仍为 `logs/v20261216.txt`；NSLS 任务书为 `logs/nsls-v20261217.txt`。
+
+## 1. 近期改动总览（按主题，121 个提交）
+
+### 1.1 CUDA-QCU 性能优化（AC9R）
+- MG tagged setup：one-thread-per-site fill（`41466b6a`）、dslash1+Clover
+  inverse 融合（`7386aed9`）、odd-only null solver（`489f6d42`）、block ortho
+  增量索引（`65b57d0a`）、subtract 融合（`de58eb43`）、spatial-direct lonv
+  metadata skip（`49a709e9`）、in-run batch-size 33 默认（`07f2309c`）、lonv
+  本地层整段拷贝（`7792e616`）、null-builder 随机初值缓存（`f0171a8a`）、
+  多 rank BiCGStab 成对点积归约（`9b8e4695`）。
+- standalone Clover BiCGStab 加速（`92b889cb`）、多 rank halo staging 与
+  dslash 重叠（`54c4dd2f`）、大格点双精度 full 默认对称 odd-Schur
+  （`f9d5d437`）。
+- Legacy-MG 参数与小 E 优化（`0d1fabc5`、`c2604b09`）、L48 多项负结果归档
+  （`f787bb0a`、`f10f84bd`、`7b09a1c1`、`2fa9acad`、`a383fa63` 等）。
+
+### 1.2 测量数据三轮纠正（AC9R，用户三次指正）
+- **v1 作废**（`02f6a27b`）：旧 6 格矩阵把 raw-point 小 E 固定配置当“最佳 MG”，
+  QUDA 全程 `QUDA_ENABLE_TUNING=0`（tune-off）→ 重测 aligned v1。
+- **v2 作废**（`d1722860`）：`--max-iter 1000` 太低、缺具体配置、`qcu_mg_smallE_*`
+  假 MG、缺独立真残差/真迭代 → 新协议（max-iter 5000、solver target 与 gate
+  分离、剔除 smallE、逐 arm 独立 `QCU_LOG_DIR`、汇总含 `true_final_residual`/
+  `final_iterations`）。
+- **v3（当前有效）**（`7f6c8b76`）：v2 `qcu_mg_best_*` in-run 行被**静默别名 bug**
+  污染——CUDA null-vector builder 只建 `A_ee^{-1}` 与 `A_oo` 并令
+  `clover_odd_inv` 别名 `clover_even_inv`，`92b889cb` 后默认 symmetric BiCGStab
+  预条件把它当真实 `A_oo^{-1}` → 粗空间损坏 → FGMRES-GATE 关闭（window ~0.90）
+  → mu8/10 1600–1900 it / 8–9 s，tuner 被迫选 mu35（4.28 s）。
+  修复：`multigrid.cu` null builder 强制 `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`
+  + `lattice_clover_bistabcg.h::_refresh_parity()` alias fail-closed +
+  `kupl_multigrid.py` 修 `null_vector_seconds` 被 no-op 计时覆盖 bug。
+  新库 sha256 `3424ac3a…`；quick gate 30/30（作业 76018495）。
+  v3 关键结果：L24 stout_laplace c128 **1.6938 s / 47 it / 6.004e-9 (mu8)**；
+  L32 三格 c128 4.046/3.513/4.270 s；L48 raw_point c64 0.8505 s / c128 2.2781 s；
+  c128 qcu mg_best strict PASS 13/13（matched 快于 QUDA tuned MG 6/13）；
+  c64 11/13（QUDA 12/13）；8 行 c64 stout 近奇异如实保留非 strict PASS。
+  口径：历史 5.68× 的分母是旧慢 BiCGStab 13.434 s，当前同库 BiCGStab 3.776 s，
+  跨版本不可混算。
+
+### 1.3 NSLS KUPL-QCU 0.1.35 生产实测（远程并入）
+- 提交 `7332aa85` / `2c63755c` / `bcd966e1`（tag `test50`）：新增
+  `logs/nsls-v20261217.txt`、`docs/nsls_kupl_qcu_0.1.35_measurements.xlsx`、
+  `docs/kupl_kunpeng_guide.md` +151 行、`skills/pyqcu-env-nsls` 与
+  `skills/pyqcu-kupl` 的 `errors-20261217.md` / `l24-mg-success-20261218.md`。
+- 有效结果（L24 生产 stout1+random seed42，16r×18t，c128）：BiCGStab mixed
+  51.1406 s / full 60.3204 s；MG（grid 2 2 2 2 + mg-grid 4 4 4 4 + dof 12 20 +
+  nv3/nv-tol 0.05 + outer default/mu-pre 0/mu-post 6/ctol 1e9 + mixed-coarse +
+  fine64 + `--skip-export-galerkin`）build 412.9 s、solve **12.6279 s**、
+  残差 6.571e-10 PASS → **4.050×（vs mixed）/ 4.777×（vs full）**；参考 AC9R
+  5.813×。L32/L48/L64 多格仍待完成。
+
+### 1.4 发布与仓库维护
+- **PyQCU 0.1.35** 发布（`d3d064ed`，PyPI sdist 1,430,953 B，sha256
+  `e440f491…`，tag `stab77`，双远端 + RTD）；0.1.34/`stab76` 为前一版。
+- **本次补丁**（2026-12-18）：`origin/main` fast-forward 合并（无冲突，新
+  `logs/nsls-v20261217.txt` 等）；form 审计发现新工作簿未登记 → 在
+  `skills/pyqcu-form/form-audit.sh` 加精确单文件例外，复跑 PASS（豁免 31）；
+  任务书 §2 同步 HEAD/库 hash/NSLS 指针（`884b5a3d`）。
+
+## 2. NSLS 纠错要点（`logs/nsls-v20261217.txt` §8 + 本文件 §1.3）
+
+1. **不得用错配配置评价算法**：用 `dof 12 2`、`mu-pre 4`（无 mu-post 6）、无
+   fine64/mixed-coarse、`PYQCU_MG_GATE_OFF=1` 或共享高负载得到的慢结果无效；
+   L24 MG 已证实 5.813× 的配方见 §1.3 / `skills/pyqcu-env-nsls`。
+2. **共享节点单次墙钟不得否定已知基线**（同库可抖动 >50%；L24 BiCGStab 39 s
+   基线 `prod1618h` 1017 it/39.8277 s）。
+3. **先核对 report 字段再下结论**：grid/local_lattice/mg_grid/dof/outer/mu_pre/
+   mu_post/mixed_coarse/fine64/atol/source/gauge/kernel SHA 逐项核对；
+   `grid 4 4 1 1` 只能配 `mg-grid 2 2 2 2`；16 rank 下 `mg-grid 4 4 4 4` 必须配
+   `grid 2 2 2 2`。
+4. **资源/构建/绑定**：HBM 严格模式须 `bind`+`REQUIRE=1`+独占节点（preferred
+   不得冒充）；大页节点须 `HUGE_PAGES_FREE>0`；性能构建不得用 generic 冒充
+   native+LTO；`prebind_kupl_inputs` 必须传 rank-local lattice；日志用 `tee` 全量。
+
+## 3. 防再犯规则的落点（均已写入）
+
+| 规则 | 落点 |
+|---|---|
+| 测量结论纪律（配置/身份、MG 发布门、满血 QUDA、与历史矛盾先查环境、不得忽略现成经验） | **`AGENTS.md`「测量结论纪律」**（本次新增） |
+| 三次 AC9R 纠正 + v3 口径 + 预条件门 + 别名 bug | `docs/AGENTS.md` 头部警示；`docs/kunshan_pyquda_pyqucu_benchmark.md` 头部三警示 + §6.10.1；`docs/kupl_vs_cuda_algorithms_20261114.md`；`docs/mg_legacy_tune_20261212.md`；工作簿 README/表头批注 |
+| 跨平台防误判清单（AC9R+NSLS） | `skills/pyqcu-benchmark/SKILL.md`（本次新增）；`skills/pyqcu-multigrid/SKILL.md` 头部三警示；`skills/pyqcu-testing-qcu/SKILL.md`；`skills/pyqcu-testing-pyquda/SKILL.md`；`skills/pyqcu-tune/SKILL.md`；`skills/pyqcu-cuda/SKILL.md`；`skills/pyqcu-env-ac9r/SKILL.md`；`skills/pyqcu-env-kunshan/SKILL.md` |
+| NSLS 纠错（错误配置/共享争用/HBM/预绑定/输入对齐） | `docs/kupl_kunpeng_guide.md` §12.4；`skills/pyqcu-env-nsls/SKILL.md` + `references/errors-20261217.md`、`references/l24-mg-success-20261218.md`；`skills/pyqcu-kupl/SKILL.md`（本次新增头部警示）+ `references/errors-20261217.md`、`references/l24-mg-success-20261218.md` |
+| 代码注释（错误与防再犯） | `cpp/cuda/qcu/src/multigrid.cu`（null builder 强制 SYMMETRIC=0/EVEN=0）；`cpp/cuda/qcu/include/lattice_clover_bistabcg.h`（alias fail-closed）；`pyqcu/testing/simple/mpi/_distributed_mg_cache.py`（alias 警告）；`pyqcu/testing/simple/kupl_multigrid.py`（NSLS 警告 + null_vector_seconds 修复）；`pyqcu/testing/simple/mpi/worker.py`、`solve_case.py`（v3 警示 + atol/gate 分离 + tune 解析）；`pyqcu/testing/simple/benchmark_kupl_lime_mpi.py`（本次新增 NSLS 警告）；`pyqcu/testing/simple/kupl_bistabcg.py`；`pyqcu/testing/quda/benchmark_quda_lime_mpi.py`；`pyqcu/testing/qcu/benchmark_qcu_lime_mpi.py`；`refer/huzc/**` |
+| 过程证据 | `logs/v202612170409.txt`（0.1.35 发布）；`logs/v202612170615.txt`、`logs/v202612170959.txt`、`logs/v202612172050.txt`（AC9R 三轮纠正）；`logs/nsls-v20261217.txt`；本文件 |
+
+## 4. 发布前强制自检清单（摘要，完整版见 `AGENTS.md` 与 `skills/pyqcu-benchmark`）
+
+1. 配置/身份逐项核对（report 字段 + kernel SHA；无错配配置/假 MG/别名 buffer）。
+2. 独立 `true_final_residual` + `final_iterations`；solver target 与 gate 分离
+   （c64 5e-7/1e-6、c128 5e-9/1e-8）；`--max-iter 5000`；每 cell 展开完整配置。
+3. `preconditioner_gate_events==0 && gate_disabled==False`；in-run vs 显式历史
+   cache 同配置 A/B；`null_vector_seconds` 与 `null_vector_total_seconds` 同量级。
+4. 对照方满血（QUDA tuning ON + 证据）；CPU 侧 HBM bind+独占+大页 / native+LTO。
+5. 共享节点单次墙钟不得否定既有基线；与历史证据矛盾先查配置/输入/整除/开关/
+   构建/绑定/争用；立即向用户指出异常。
+6. 先读对应 `skills/pyqcu-env-*` 与领域 skill 的「实测基线/纠错警告」。
+
+## 5. 未完成 / 后续
+- NSLS KUPL-QCU：L32/L48/L64 多格实测与 Galerkin 自检（grid 2 2 2 2 曾报
+  Galerkin 0.09684）、独占低负载节点复核 L24 MG 加速比。
+- AC9R：MG c128 相对 tuned QUDA 仍为 6/13 快、L32 E16 VMFault 等边界；
+  F1 NVIDIA 侧 `last_iterations` 无设备验证（本环境无 NVIDIA，唯一遗留边界）。
+- 本地相对 `origin/main` 领先 1 个提交（`884b5a3d` 之后本次整理提交），待用户指示推送。

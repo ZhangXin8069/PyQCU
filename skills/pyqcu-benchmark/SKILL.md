@@ -274,6 +274,25 @@ QCU `--atol`/`--acceptance-atol`），剔除 `qcu_mg_smallE_*` 假 MG，并在�
 **发布前强制检查**：`preconditioner_gate_events==0 && gate_disabled==False`，
 无 `FGMRES-GATE: preconditioner disabled`；mu35 胜出/数千迭代必须做显式 cache
 同配置 A/B（~51–60 it/~2 s）后才能发布。证据 `logs/v202612172050.txt`。
+
+**跨平台通用防误判清单（AC9R + NSLS，2026-12-17/18，发布前逐项确认）**：
+1. 配置与输入身份（report 字段 + kernel SHA；不得用错配配置、small-E 假 MG、
+   别名 buffer；每 cell 展开完整配置）；
+2. 数值门独立复算：独立 `true_final_residual` + `final_iterations`，solver target
+   与 gate 分离（c64 5e-7/1e-6、c128 5e-9/1e-8），`--max-iter 5000`，不得只写
+   best arm 名或耗时；
+3. 预条件子真的工作：`preconditioner_gate_events==0 && gate_disabled==False`，
+   in-run vs 显式历史 cache 同配置 A/B（L24 stout_laplace c128 ~51–60 it/~2 s），
+   `null_vector_seconds` 与 `null_vector_total_seconds` 同量级；
+4. 对照方满血：QUDA tuning ON + 证据（`tunecache.tsv`/`tuning.enabled`）；CPU 侧
+   HBM bind+独占+大页/native+LTO，不得用 preferred/generic 冒充最优；
+5. 共享节点单次墙钟不得否定既有基线（抖动 >50%）；与历史证据矛盾时先查
+   配置/输入/网格整除/求解器开关/构建/绑定/争用，不得归因于算法或硬件；
+6. 先读 `skills/pyqcu-env-*`（ac9r/kunshan/nsls）与领域 skill 的「实测基线/纠错
+   警告」节，不得忽略现成经验。
+证据：`logs/v202612172050.txt`、`logs/nsls-v20261217.txt` §8、
+`skills/pyqcu-env-nsls/references/errors-20261217.md`、
+`skills/pyqcu-kupl/references/errors-20261217.md`。
 详细执行与证据口径见
 [`references/qcu-multigrid-20261023.md`](references/qcu-multigrid-20261023.md)。
 

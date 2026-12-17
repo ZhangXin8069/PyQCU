@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Benchmark KUPL Clover setup and BiStabCG on an MPI-split LIME gauge."""
+"""Benchmark KUPL Clover setup and BiStabCG on an MPI-split LIME gauge.
+
+WARNING (2026-12-17 NSLS severe measurement error): performance conclusions
+require identical production inputs and configuration, per-report field checks
+(grid/local_lattice/mg_grid/dof/outer/mu_pre/mu_post/mixed_coarse/fine64/atol/
+source/gauge/kernel SHA), strict HBM binding on an exclusive node (preferred is
+not strict HBM), a native+LTO build for performance builds (generic is not),
+and full tee'd logs.  A single shared-node wall time (jitter >50%) must never
+be used to deny known baselines (L24 BiCGStab ~39 s; L24 MG 5.813x with
+stout1+random seed42, grid 2 2 2 1, 8 rank x 4t, mixed c64 cache + fine64,
+nv3/nv-tol 0.05, outer default, mu_pre 0 / mu_post 6, ctol 1e9, atol 5e-10).
+See skills/pyqcu-env-nsls/references/errors-20261217.md and
+docs/kupl_kunpeng_guide.md section 12.4.
+"""
 
 from __future__ import annotations
 
