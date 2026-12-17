@@ -146,6 +146,32 @@ data/production_L24/
 - `last_solve_<backend>.json` 是统一摘要，包含状态、迭代、耗时、真残差、MPI 几何和错误。
 - 解文件先写 `.partial`，仅当后端报告 `PASS` 时原子替换为正式文件。
 
+## 自动调优（solver_tune）
+
+`python -m pyqcu.tools.solver_tune` 以本目录的 MPI 求解驱动为执行后端，对指定
+后端自动搜索「混合精度 BiCGStab / Legacy-Multigrid 参数预设 × 合法 4D MPI
+grid × CUDA block-size 或 KUPL 每 rank 线程数」，带子进程硬超时、`min_wall_ms`
+剪枝、独立真残差与 CUDA 预条件门控，并把完整中间参数写入 JSON 缓存、
+`pyqcu.tune.profile.csv` 与 `pyqcu.tune.record.csv`。每个目录只放一个 JSON
+缓存（CSV 文件名固定在其旁）。
+
+```bash
+# CUDA/DCU（--stout-already-applied 表示输入已经 stout 涂抹）
+python -m pyqcu.tools.solver_tune --backend cuda --lat 24 24 24 64 --ranks 4 \
+  --dtype c128 --gauge conf.lime --source source.h5 --mass -0.277 \
+  --csw 1.160920226 --t-boundary -1 --stout-nstep 1 --stout-already-applied \
+  --strategy staged --timeout 300 --mpirun refer/huzc/srun_mpi_wrapper.sh
+# KUPL（--stout-nstep>0 时必须预先涂抹并加 --stout-already-applied）
+python -m pyqcu.tools.solver_tune --backend kupl --lat 24 24 24 64 --ranks 16 \
+  --dtype c128 --gauge conf.lime --source source.h5 --threads 18 9 36
+# Torch（standalone mixed BiCGStab 仅单 rank HDF5；MG 外层仅 bicgstab/ca-gcr）
+python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
+  --dtype c128 --gauge gauge.h5 --source source.h5 --quick
+```
+
+该 CLI 需要源码 checkout（驱动在 `pyqcu.testing`，安装包不含）；`--dry-run`
+可在无后端时查看候选计划。
+
 ## 快速数值对照
 
 QCU CUDA 与 QUDA BiStabCG 同 RHS 对照：

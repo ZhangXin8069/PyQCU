@@ -396,8 +396,12 @@ local 偶数和 local odd-Schur 各轴可被 `--mg-grid` 整除（例如 `8 8 8 
 | `--coarse-max-iter` | `8` | `5` | 粗层迭代上限 |
 | `--coarse-tol-factor` | `1e9` | `1e4` | 粗层 atol 倍率 |
 | `--nv-iters` | `3` | `1` | null-space inverse iteration |
-| `--outer` / `--smoother` | `fgmres` / `mr` | `fgmres` / `mr` | 外层 Krylov 与平滑器 |
+| `--nv-tol` | `1e-2` | `1e-2` | null-vector inverse iteration tolerance（KUPL test50 用 `0.05`） |
+| `--outer` / `--smoother` | `fgmres` / `mr` | `fgmres` / `mr` | 外层 Krylov 与平滑器（Torch 仅 `bicgstab`/`ca-gcr`） |
 | `--mu-pre` / `--mu-post` | `0` / `20` | `0` / `20` | MR pre/post 步数 |
+| `--mixed-coarse` | 关 | 关 | KUPL：c128 细 + c64 粗 Legacy 层级（test50 配方） |
+| `--skip-export-galerkin` | 关 | 关 | KUPL：跳过 coarse builder 的 Galerkin 导出自检（test50 配方） |
+| `--skip-solution-output` | 关 | 关 | 跳过解 HDF5 写出（tune 候选不落盘解） |
 | `--tune-solver` | 开（`--no-tune-solver` 关闭，仅 CUDA worker 使用） | 关 | 11 候选 outer/mu autotune |
 | `--tune-budget` / `--tune-repeat` | `600` / `1` | 同左 | 调优预算与重复 |
 | `--build-device` | `cuda` | `cpu` | coarse cache 构建设备 |

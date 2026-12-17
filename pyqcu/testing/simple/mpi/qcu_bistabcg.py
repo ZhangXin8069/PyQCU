@@ -37,6 +37,13 @@ def _parser() -> argparse.ArgumentParser:
         "--mixed-precision", action="store_true",
         help="enable G40 true mixed-precision Clover BiCGStab "
              "(PYQCU_CLOVER_BISTABCG_MIXED=1)")
+    parser.add_argument("--stout-nstep", type=int, default=0,
+                        help="stout steps applied to the gauge before Clover setup")
+    parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-dir-ignore", type=int, default=4)
+    parser.add_argument("--stout-already-applied", action="store_true",
+                        help="input gauge is already stout-smeared; record metadata "
+                             "but do not smear again")
     parser.add_argument("--device-aware", action=argparse.BooleanOptionalAction,
                         default=None)
     add_mpi_job_options(
@@ -70,6 +77,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         forwarded.extend(("--mass", str(args.mass)))
     if args.csw is not None:
         forwarded.extend(("--csw", str(args.csw)))
+    if args.stout_nstep > 0:
+        forwarded.extend((
+            "--stout-nstep", str(args.stout_nstep),
+            "--stout-rho", str(args.stout_rho),
+            "--stout-dir-ignore", str(args.stout_dir_ignore),
+        ))
+        if args.stout_already_applied:
+            forwarded.append("--stout-already-applied")
     updates = {
         "PYQCU_MPI_DEVICE_AWARE": (
             "1" if args.device_aware else "0"

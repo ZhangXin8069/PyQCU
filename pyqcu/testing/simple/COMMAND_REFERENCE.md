@@ -105,6 +105,30 @@ KUPL 参数：
   JSON `null`。
 - 只有最终状态 `PASS` 返回 0。
 
+## 2.1 自动调优（`pyqcu.tools.solver_tune`）
+
+```bash
+python -m pyqcu.tools.solver_tune --backend cuda|kupl|torch [options]
+```
+
+- `--backend` 指定单端；`--ranks` 固定 rank 总数，自动枚举合法 4D grid
+  （局部格点每轴偶数且 `>= --min-local`，MG odd-Schur 局部维度被 `--mg-grid`
+  整除；CUDA 还要求局部 parity 体积 `>= max(--block-sizes)`）。
+- CUDA 候选 `--block-sizes` 默认 `256 128 64`，经 `PYQCU_CUDA_BLOCK_SIZE` 注入
+  每个独立子进程；`--block-sizes` 必须是 `[16,256]` 内 2 的幂。KUPL 用
+  `--threads`（或按 `SLURM_CPUS_PER_TASK`/affinity 推导）调每 rank 线程数。
+- `--strategy staged`（默认）先扫求解器预设，再对胜出（`--top-k`）配置扫
+  grid × block/threads；`--strategy full` 展开完整乘积；`--quick` 缩小预设。
+- `--timeout` 是单候选进程组硬超时；`--min-wall-ms` 为剪枝初始上界；
+  `--budget` 为总预算。结果写 `--cache`（JSON）及同目录
+  `pyqcu.tune.profile.csv`、`pyqcu.tune.record.csv`，`--summary` 写完整样本。
+- 验收：`status=PASS`、独立真残差、迭代数 > 0；CUDA MG 必须
+  `preconditioner_gate_events==0` 且 `preconditioner_gate_disabled==False`。
+- 需要源码 checkout 中的 `pyqcu.testing.simple.mpi` 驱动；KUPL
+  `--stout-nstep>0` 需预涂抹规范场并加 `--stout-already-applied`；Torch
+  独立混合 BiCGStab 仅单 rank HDF5，Torch MG 外层仅 `bicgstab`/`ca-gcr`。
+- 完整参数、记录字段与注意事项见 `skills/pyqcu-tune/SKILL.md`。
+
 ## 3. 直接 CUDA QCU 示例
 
 ### `qcu_bistabcg.py`

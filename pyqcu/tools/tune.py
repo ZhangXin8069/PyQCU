@@ -29,7 +29,11 @@ Semantics
     calls followed by ``repeat`` calls (median + MAD, like the rest of the
     repository), and returns the fastest.  Ties keep the earlier candidate,
     so a baseline listed first wins ties — the production default is never
-    displaced by noise.
+    displaced by noise.  Per-candidate timeouts (``timeout``), the global
+    ``budget``, and ``min_wall_ms`` pruning are recorded as explicit
+    ``status=timeout|error|pruned|skipped`` samples with reasons instead of
+    aborting the sweep; ``time_key`` lets a backend-supplied metric override
+    the outer wall clock.
 ``TuneCache``
     A JSON table keyed by ``TuneKey.as_dict()`` with one row per identity.
     Rows store the winner *and every measured sample* so a tuning decision
@@ -38,6 +42,10 @@ Semantics
     two sequential tuning jobs do not drop each other's rows — the repository
     runs one tuning job at a time; concurrent writers are last-write-wins on
     the whole file (unique temp paths prevent multi-node rank collisions).
+    Two CSV sidecars are written next to the JSON table following the
+    PyQCD-einsum profile/record split: ``pyqcu.tune.profile.csv`` holds the
+    single winning row per key, and ``pyqcu.tune.record.csv`` holds every
+    candidate/sample including skipped, timeout, error and pruned rows.
 Environment
 -----------
 ``PYQCU_TUNE``
@@ -49,13 +57,18 @@ Environment
 ``PYQCU_TUNE_BUDGET_MS``
     Wall-clock budget for one search, in milliseconds.  Once exceeded, the
     remaining candidates are marked ``skipped`` instead of measured.
+``PYQCU_TUNE_TIMEOUT_S``
+    Default per-call timeout for :func:`search` (seconds; ``0`` disables).
 """
 from __future__ import annotations
 
+import csv
 import json
 import os
+import socket
 import statistics
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,13 +78,25 @@ __all__ = [
     "AUTOTUNE_ENV",
     "CACHE_ENV",
     "BUDGET_ENV",
+    "TIMEOUT_ENV",
+    "MIN_WALL_FACTOR",
+    "PROFILE_FILENAME",
+    "RECORD_FILENAME",
+    "PROFILE_COLUMNS",
+    "RECORD_COLUMNS",
     "TuneKey",
     "TuneSample",
     "TuneResult",
     "TuneCache",
+    "TuneTimeout",
+    "TunePruned",
     "tuning_enabled",
     "budget_seconds",
+    "timeout_seconds",
     "default_cache_path",
+    "profile_path",
+    "record_path",
+    "read_records",
     "search",
 ]
 
@@ -80,9 +105,52 @@ __all__ = [
 AUTOTUNE_ENV = "PYQCU_TUNE"
 CACHE_ENV = "PYQCU_TUNE_CACHE"
 BUDGET_ENV = "PYQCU_TUNE_BUDGET_MS"
+TIMEOUT_ENV = "PYQCU_TUNE_TIMEOUT_S"
+
+#: Fixed pruning factor (PyQCD-einsum convention, 1.0: cutoff == current
+#: best min_wall_ms).
+MIN_WALL_FACTOR = 1.0
+
+#: Profile/record sidecars follow the PyQCD-einsum convention: a small
+#: winner table plus a full candidate record table next to the JSON cache.
+PROFILE_FILENAME = "pyqcu.tune.profile.csv"
+RECORD_FILENAME = "pyqcu.tune.record.csv"
+PROFILE_SCHEMA_VERSION = 2
+PROFILE_COLUMNS = (
+    "schema_version", "backend", "operation", "geometry", "dtype", "device",
+    "aux", "best_label", "best_config", "best_seconds", "min_wall_ms",
+    "cached", "updated_at", "host", "pyqcu_version",
+)
+RECORD_COLUMNS = (
+    "schema_version", "backend", "operation", "geometry", "dtype", "device",
+    "aux", "label", "config", "status", "reason", "seconds",
+    "median_seconds", "mad_seconds", "best", "details", "min_wall_ms",
+    "updated_at", "host", "pyqcu_version",
+)
 
 _OFF = frozenset({"0", "false", "off", "no"})
 _SCHEMA = "pyqcu.tune.v1"
+
+
+class TuneTimeout(RuntimeError):
+    """A candidate exceeded its per-candidate timeout."""
+
+    def __init__(self, message: str = "", *, details: Any = None) -> None:
+        super().__init__(message)
+        self.details = details
+
+
+class TunePruned(RuntimeError):
+    """A candidate was terminated early because it exceeded min_wall_ms."""
+
+    def __init__(self, wall_ms: float, min_wall_ms: float,
+                 *, details: Any = None) -> None:
+        self.wall_ms = float(wall_ms)
+        self.min_wall_ms = float(min_wall_ms)
+        self.details = details
+        super().__init__(
+            "耗时大于min_wall_ms,此组被终止  "
+            f"wall_ms={self.wall_ms:.6f}  min_wall_ms={self.min_wall_ms:.6f}")
 
 
 def _switch(value: Any, default: str = "1") -> bool:
@@ -110,6 +178,18 @@ def budget_seconds(default: float | None = None) -> float | None:
     return value if value > 0.0 else default
 
 
+def timeout_seconds(default: float | None = None) -> float | None:
+    """Per-call timeout in seconds (``PYQCU_TUNE_TIMEOUT_S``)."""
+    raw = os.environ.get(TIMEOUT_ENV)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0.0 else None
+
+
 def default_cache_path() -> Path:
     """The cache file used when ``PYQCU_TUNE_CACHE`` is not set."""
     explicit = os.environ.get(CACHE_ENV)
@@ -119,6 +199,44 @@ def default_cache_path() -> Path:
     if root:
         return Path(root).expanduser() / "data" / "tune" / "pyqcu-tune.json"
     return Path.home() / ".cache" / "pyqcu" / "tune.json"
+
+
+def profile_path(cache_path: str | Path | None = None) -> Path:
+    """Profile CSV path: fixed filename next to the JSON cache."""
+    base = (Path(cache_path).expanduser() if cache_path is not None
+            else default_cache_path())
+    return base.with_name(PROFILE_FILENAME)
+
+
+def record_path(cache_path: str | Path | None = None) -> Path:
+    """Record CSV path: fixed filename next to the JSON cache."""
+    base = (Path(cache_path).expanduser() if cache_path is not None
+            else default_cache_path())
+    return base.with_name(RECORD_FILENAME)
+
+
+def read_records(cache_path: str | Path | None = None) -> list[dict[str, str]]:
+    """Read the full record CSV for reports/tools (never for cache hits)."""
+    path = record_path(cache_path)
+    if not path.is_file():
+        return []
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _pyqcu_version() -> str:
+    try:
+        from pyqcu import __version__
+        return str(__version__)
+    except Exception:
+        return "unknown"
+
+
+def _host_name() -> str:
+    try:
+        return socket.gethostname()
+    except Exception:
+        return "unknown"
 
 
 @dataclass(frozen=True)
@@ -183,6 +301,8 @@ class TuneSample:
     mad: float | None = None
     details: Any = None
     skipped: str | None = None
+    status: str = "ok"
+    reason: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -193,6 +313,9 @@ class TuneSample:
             "mad_seconds": self.mad,
             "details": _json_safe(self.details),
             "skipped": self.skipped,
+            "status": self.status if self.status else (
+                "skipped" if self.skipped else "ok"),
+            "reason": self.reason if self.reason is not None else self.skipped,
         }
 
 
@@ -207,6 +330,8 @@ class TuneResult:
     samples: list[TuneSample]
     cached: bool = False
     searched: bool = False
+    min_wall_ms: float | None = None
+    elapsed_seconds: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -217,6 +342,8 @@ class TuneResult:
             "samples": [sample.as_dict() for sample in self.samples],
             "cached": self.cached,
             "searched": self.searched,
+            "min_wall_ms": self.min_wall_ms,
+            "elapsed_seconds": self.elapsed_seconds,
         }
 
 
@@ -237,8 +364,16 @@ class TuneCache:
     """JSON-backed tuning table with atomic, merge-on-write persistence."""
 
     def __init__(self, path: str | Path | None = None, *,
-                 save_enabled: bool = True) -> None:
+                 save_enabled: bool = True,
+                 profile_path: str | Path | None = None,
+                 record_path: str | Path | None = None) -> None:
         self.path = Path(path).expanduser() if path is not None else None
+        self.profile_path = (
+            Path(profile_path).expanduser() if profile_path is not None
+            else (self.path.with_name(PROFILE_FILENAME) if self.path else None))
+        self.record_path = (
+            Path(record_path).expanduser() if record_path is not None
+            else (self.path.with_name(RECORD_FILENAME) if self.path else None))
         self.save_enabled = bool(save_enabled)
         self.rows: dict[str, dict[str, Any]] = {}
         self.load_error: str | None = None
@@ -356,6 +491,138 @@ class TuneCache:
                     os.unlink(temp_name)
                 except OSError:
                     pass
+        self._save_csv()
+
+    def _save_csv(self) -> None:
+        """Write profile.csv (winners) and record.csv (all candidates).
+
+        Follows the PyQCD-einsum profile/record split: the JSON table remains
+        the cache-lookup source (and carries every sample); profile.csv mirrors
+        the single winning row per key for schema-compatible inspection, and
+        record.csv is the full audit trail of every tested candidate including
+        skipped/timeout/error/pruned rows.
+        """
+        if not self.save_enabled:
+            return
+        if self.profile_path is None and self.record_path is None:
+            return
+        host = _host_name()
+        version = _pyqcu_version()
+        profile_rows: list[dict[str, Any]] = []
+        record_rows: list[dict[str, Any]] = []
+        for row_id, row in sorted(self.rows.items()):
+            key = row.get("key") if isinstance(row.get("key"), Mapping) else {}
+            parts = str(row_id).split("|")
+            fields = {
+                "backend": key.get("backend", parts[0] if len(parts) > 0 else ""),
+                "operation": key.get("operation", parts[1] if len(parts) > 1 else ""),
+                "geometry": key.get("geometry", parts[2] if len(parts) > 2 else ""),
+                "dtype": key.get("dtype", parts[3] if len(parts) > 3 else ""),
+                "device": key.get("device", parts[4] if len(parts) > 4 else ""),
+                "aux": key.get("aux", parts[5] if len(parts) > 5 else ""),
+            }
+            updated = row.get("written_at", time.strftime("%Y-%m-%dT%H:%M:%S"))
+            min_wall = row.get("min_wall_ms")
+            best_label = row.get("best_label")
+            profile_rows.append({
+                "schema_version": PROFILE_SCHEMA_VERSION,
+                **fields,
+                "best_label": best_label,
+                "best_config": json.dumps(_json_safe(row.get("best_config", {})),
+                                          sort_keys=True, ensure_ascii=False),
+                "best_seconds": row.get("best_seconds"),
+                "min_wall_ms": min_wall,
+                "cached": row.get("cached", False),
+                "updated_at": updated,
+                "host": host,
+                "pyqcu_version": version,
+            })
+            for sample in row.get("samples", []) or []:
+                if not isinstance(sample, Mapping):
+                    continue
+                status = sample.get("status")
+                skipped = sample.get("skipped")
+                if not status:
+                    status = "skipped" if skipped else "ok"
+                reason = sample.get("reason")
+                if reason is None:
+                    reason = skipped
+                record_rows.append({
+                    "schema_version": PROFILE_SCHEMA_VERSION,
+                    **fields,
+                    "label": sample.get("label", ""),
+                    "config": json.dumps(_json_safe(sample.get("config", {})),
+                                         sort_keys=True, ensure_ascii=False),
+                    "status": status,
+                    "reason": "" if reason is None else str(reason),
+                    "seconds": json.dumps(sample.get("seconds", [])),
+                    "median_seconds": sample.get("median_seconds"),
+                    "mad_seconds": sample.get("mad_seconds"),
+                    "best": str(sample.get("label", "")) == str(best_label),
+                    "details": json.dumps(_json_safe(sample.get("details")),
+                                          sort_keys=True, ensure_ascii=False),
+                    "min_wall_ms": min_wall,
+                    "updated_at": updated,
+                    "host": host,
+                    "pyqcu_version": version,
+                })
+        self._write_csv(self.profile_path, PROFILE_COLUMNS, profile_rows)
+        self._write_csv(self.record_path, RECORD_COLUMNS, record_rows)
+
+    @staticmethod
+    def _write_csv(path: Path | None, columns: Sequence[str],
+                   rows: Sequence[Mapping[str, Any]]) -> None:
+        if path is None:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=path.name + ".tmp.", dir=str(path.parent))
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=list(columns),
+                                        extrasaction="ignore")
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow({name: row.get(name, "") for name in columns})
+            os.replace(temp_name, path)
+        except Exception:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+            raise
+
+
+def _call_with_timeout(measure: Callable[[Mapping[str, Any]], Any],
+                       config: Mapping[str, Any],
+                       timeout: float | None) -> Any:
+    """Invoke ``measure``; enforce a soft per-call timeout when requested.
+
+    This in-process guard is useful for Python/synthetic callbacks.  For
+    native CUDA/KUPL calls use the subprocess-isolated runner in
+    ``pyqcu.tools.solver_tune`` (a Python thread cannot interrupt a
+    blocked C/CUDA call; only the parent killing a subprocess can).
+    """
+    if timeout is None:
+        return measure(config)
+    result: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            result["value"] = measure(config)
+        except BaseException as exc:  # re-raised in caller thread
+            result["error"] = exc
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    worker.join(float(timeout))
+    if worker.is_alive():
+        raise TuneTimeout(
+            f"candidate {config.get('label', '')!r} exceeded per-call "
+            f"timeout {float(timeout):.3f}s")
+    if "error" in result:
+        raise result["error"]
+    return result.get("value")
 
 
 def _measure(
@@ -364,15 +631,21 @@ def _measure(
     *,
     warmup: int,
     repeat: int,
+    timeout: float | None = None,
+    time_key: str | None = None,
 ) -> tuple[list[float], Any]:
     for _ in range(max(0, int(warmup))):
-        measure(config)
+        _call_with_timeout(measure, config, timeout)
     detail = None
     seconds: list[float] = []
     for _ in range(max(1, int(repeat))):
         started = time.perf_counter()
-        detail = measure(config)
-        seconds.append(time.perf_counter() - started)
+        detail = _call_with_timeout(measure, config, timeout)
+        elapsed = time.perf_counter() - started
+        if (time_key is not None and isinstance(detail, Mapping)
+                and detail.get(time_key) is not None):
+            elapsed = float(detail[time_key])
+        seconds.append(elapsed)
     return seconds, detail
 
 
@@ -387,15 +660,30 @@ def search(
     cache: TuneCache | None = None,
     use_cache: bool = True,
     log: Callable[[str], None] | None = None,
+    timeout: float | None = None,
+    min_wall_ms: float | None = None,
+    min_wall_factor: float = MIN_WALL_FACTOR,
+    time_key: str | None = None,
 ) -> TuneResult:
     """Measure ``candidates`` in order and return the fastest.
 
-    A cache hit skips the measurement entirely.  On a miss the search runs
-    ``warmup + repeat`` calls per candidate; once the wall-clock ``budget``
-    is exhausted the remaining candidates are recorded as ``skipped`` rather
-    than silently dropped, and the best measured candidate so far wins.
-    The winner (with every sample) is written back to ``cache`` so later
-    processes hit.
+    Semantics follow PyQCD-einsum's tune runner:
+
+    * cache hit returns immediately without calling ``measure``;
+    * candidates run in order; ties keep the earlier (production default
+      first) candidate;
+    * each candidate gets ``warmup + repeat`` calls; per-call exceptions and
+      timeouts are recorded as ``status=error/timeout`` and do **not** abort
+      the sweep;
+    * ``min_wall_ms`` pruning: the upper bound starts at ``min_wall_ms`` (or
+      ``timeout * 1000`` when only a timeout is given) and is lowered by
+      each successful candidate's fastest call.  A candidate whose single
+      call exceeds ``bound * min_wall_factor`` is aborted with the fixed
+      reason ``耗时大于min_wall_ms,此组被终止`` and marked ``status=pruned``;
+    * the overall ``budget`` marks remaining candidates ``status=skipped``;
+    * every sample (configs, intermediate details, iterations/residuals,
+      statuses, timings) is stored in the JSON cache and exported to
+      profile.csv / record.csv.
     """
     ordered = [(str(label), dict(config)) for label, config in candidates]
     if not ordered:
@@ -405,8 +693,13 @@ def search(
     if use_cache:
         row = table.get(key)
         if row is not None:
-            samples = [
-                TuneSample(
+            samples = []
+            for item in row.get("samples", []):
+                if not isinstance(item, Mapping):
+                    continue
+                skipped = item.get("skipped")
+                status = str(item.get("status", "skipped" if skipped else "ok"))
+                samples.append(TuneSample(
                     label=str(item.get("label", "")),
                     config=_json_safe(item.get("config", {})),
                     seconds=[float(value) for value in
@@ -414,11 +707,10 @@ def search(
                     median=item.get("median_seconds"),
                     mad=item.get("mad_seconds"),
                     details=item.get("details"),
-                    skipped=item.get("skipped"),
-                )
-                for item in row.get("samples", [])
-                if isinstance(item, Mapping)
-            ]
+                    skipped=skipped,
+                    status=status,
+                    reason=item.get("reason", skipped),
+                ))
             return TuneResult(
                 key=key,
                 best_label=str(row.get("best_label", ordered[0][0])),
@@ -426,39 +718,108 @@ def search(
                 best_seconds=row.get("best_seconds"),
                 samples=samples,
                 cached=True,
+                min_wall_ms=row.get("min_wall_ms"),
+                elapsed_seconds=row.get("elapsed_seconds"),
             )
 
     samples: list[TuneSample] = []
     best: TuneSample | None = None
     started = time.perf_counter()
+    bound_ms: float | None = None
+    if min_wall_ms is not None and float(min_wall_ms) > 0:
+        bound_ms = float(min_wall_ms)
+    elif timeout is not None and float(timeout) > 0:
+        bound_ms = float(timeout) * 1000.0
+    factor = float(min_wall_factor)
+
     for label, config in ordered:
         if budget is not None and best is not None:
             if time.perf_counter() - started > float(budget):
+                reason = f"budget {float(budget):.1f}s exhausted"
                 samples.append(TuneSample(
-                    label=label, config=config,
-                    skipped=f"budget {float(budget):.1f}s exhausted"))
+                    label=label, config=config, skipped=reason,
+                    status="skipped", reason=reason))
                 if log is not None:
                     log(f"TUNE {key.row_id()}: {label} skipped (budget)")
                 continue
-        seconds, detail = _measure(measure, config, warmup=warmup,
-                                   repeat=repeat)
+        seconds: list[float] = []
+        detail: Any = None
+        candidate_start = time.perf_counter()
+        try:
+            for _ in range(max(0, int(warmup))):
+                _call_with_timeout(measure, config, timeout)
+            for _ in range(max(1, int(repeat))):
+                call_start = time.perf_counter()
+                detail = _call_with_timeout(measure, config, timeout)
+                wall = time.perf_counter() - call_start
+                if (time_key is not None and isinstance(detail, Mapping)
+                        and detail.get(time_key) is not None):
+                    wall = float(detail[time_key])
+                wall_ms = wall * 1000.0
+                if bound_ms is not None and wall_ms > bound_ms * factor:
+                    raise TunePruned(wall_ms, bound_ms, details=detail)
+                seconds.append(wall)
+        except TuneTimeout as exc:
+            sample = TuneSample(
+                label=label, config=config, seconds=seconds,
+                median=(float(statistics.median(seconds)) if seconds else None),
+                mad=None, details=getattr(exc, "details", detail),
+                status="timeout", reason=str(exc))
+            samples.append(sample)
+            if log is not None:
+                log(f"TUNE {key.row_id()}: {label} timeout ({exc})")
+            continue
+        except TunePruned as exc:
+            sample = TuneSample(
+                label=label, config=config, seconds=seconds,
+                median=(float(statistics.median(seconds)) if seconds else None),
+                mad=None, details=exc.details,
+                status="pruned", reason=str(exc))
+            samples.append(sample)
+            if log is not None:
+                log(f"TUNE {key.row_id()}: {label} pruned ({exc})")
+            continue
+        except Exception as exc:  # noqa: BLE001 - record and continue sweep
+            reason = f"{type(exc).__name__}: {exc}"
+            sample = TuneSample(
+                label=label, config=config, seconds=seconds,
+                median=(float(statistics.median(seconds)) if seconds else None),
+                mad=None, details=detail, status="error", reason=reason)
+            samples.append(sample)
+            if log is not None:
+                log(f"TUNE {key.row_id()}: {label} error ({reason})")
+            continue
         median = float(statistics.median(seconds))
         mad = float(statistics.median(abs(value - median)
                                       for value in seconds))
         sample = TuneSample(label=label, config=config, seconds=seconds,
-                            median=median, mad=mad, details=detail)
+                            median=median, mad=mad, details=detail,
+                            status="ok", reason=None)
         samples.append(sample)
         if best is None or median < best.median:
             best = sample
+        elif bound_ms is not None:
+            # Keep the pruning bound from the fastest observed single call;
+            # best selection itself uses median (robust to outliers).
+            pass
+        if bound_ms is not None and seconds:
+            bound_ms = min(bound_ms, min(seconds) * 1000.0)
         if log is not None:
             log(f"TUNE {key.row_id()}: {label} {median:.6g}s "
-                f"(mad {mad:.3g})")
+                f"(mad {mad:.3g}, status=ok)")
     if best is None:
-        # Everything was skipped: keep the caller's baseline.
+        # Everything was skipped/error/timeout: keep the caller's baseline.
+        reason = "all candidates skipped"
+        if samples:
+            first_bad = samples[0]
+            if first_bad.status in ("error", "timeout", "pruned"):
+                reason = f"all candidates unavailable ({first_bad.status})"
         best = TuneSample(label=ordered[0][0], config=ordered[0][1],
-                          details="all candidates skipped")
+                          details=reason, skipped=reason,
+                          status="skipped", reason=reason)
         samples.insert(0, best)
 
+    elapsed = time.perf_counter() - started
     result = TuneResult(
         key=key,
         best_label=best.label,
@@ -466,6 +827,8 @@ def search(
         best_seconds=best.median,
         samples=samples,
         searched=True,
+        min_wall_ms=bound_ms,
+        elapsed_seconds=elapsed,
     )
     if use_cache:
         table.put(key, {**result.as_dict(), "schema": _SCHEMA,

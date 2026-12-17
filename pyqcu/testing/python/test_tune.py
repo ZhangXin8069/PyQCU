@@ -169,3 +169,95 @@ def test_default_cache_path_uses_pyqcu_root(monkeypatch, tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+def test_timeout_and_error_are_recorded_and_sweep_continues(tmp_path):
+    table = TuneCache(tmp_path / "tune.json")
+    from pyqcu.tools.tune import TuneTimeout
+
+    def measure(config):
+        delay = config["delay"]
+        if delay == "timeout":
+            time.sleep(0.2)
+            return None
+        if delay == "error":
+            raise RuntimeError("boom")
+        time.sleep(0.002)
+        return {"ok": True}
+
+    candidates = [
+        ("timeout", {"delay": "timeout"}),
+        ("error", {"delay": "error"}),
+        ("good", {"delay": 0.002}),
+    ]
+    result = search(_key("statuses"), candidates, measure, repeat=1,
+                    timeout=0.05, cache=table)
+    assert [sample.status for sample in result.samples] == [
+        "timeout", "error", "ok"]
+    assert "timeout" in (result.samples[0].reason or "")
+    assert "boom" in (result.samples[1].reason or "")
+    assert result.best_label == "good"
+
+
+def test_min_wall_ms_prunes_slower_candidates(tmp_path):
+    table = TuneCache(tmp_path / "tune.json")
+    calls = []
+
+    def measure(config):
+        calls.append(config["label"])
+        time.sleep(config["delay"])
+        return {"label": config["label"]}
+
+    candidates = [
+        ("fast", {"label": "fast", "delay": 0.005}),
+        ("slow", {"label": "slow", "delay": 0.05}),
+        ("fast2", {"label": "fast2", "delay": 0.004}),
+    ]
+    result = search(_key("prune"), candidates, measure, repeat=1,
+                    min_wall_ms=20.0, cache=table)
+    slow = [sample for sample in result.samples if sample.label == "slow"][0]
+    assert slow.status == "pruned"
+    assert "耗时大于min_wall_ms,此组被终止" in (slow.reason or "")
+    assert result.best_label in {"fast", "fast2"}
+    assert all(sample.status == "ok" for sample in result.samples
+               if sample.label != "slow")
+
+
+def test_profile_and_record_csv_sidecars(tmp_path):
+    cache_path = tmp_path / "tune.json"
+    table = TuneCache(cache_path)
+    result = search(
+        _key("csv"), [("a", {"label": "a"}), ("b", {"label": "b"})],
+        lambda config: {"iterations": 3, "detail": {"x": 1}},
+        repeat=1, cache=table)
+    assert result.searched
+    profile = cache_path.with_name("pyqcu.tune.profile.csv")
+    record = cache_path.with_name("pyqcu.tune.record.csv")
+    assert profile.is_file() and record.is_file()
+    profile_text = profile.read_text().splitlines()
+    record_text = record.read_text().splitlines()
+    assert profile_text[0].startswith("schema_version,")
+    assert "best_label" in profile_text[0]
+    assert len(profile_text) == 2
+    assert len(record_text) == 3
+    assert "status" in record_text[0]
+    from pyqcu.tools.tune import read_records
+    rows = read_records(cache_path)
+    assert [row["label"] for row in rows] == ["a", "b"]
+    assert sum(row["best"] == "True" for row in rows) == 1
+
+
+def test_time_key_allows_backend_reported_timing(tmp_path):
+    table = TuneCache(tmp_path / "tune.json")
+
+    def measure(config):
+        time.sleep(0.002)
+        return {"metric_seconds": config["reported"],
+                "iterations": config["reported"] * 100}
+
+    result = search(
+        _key("timekey"),
+        [("slow", {"reported": 0.2}), ("reported-fast", {"reported": 0.01})],
+        measure, repeat=1, time_key="metric_seconds", cache=table)
+    assert result.best_label == "reported-fast"
+    assert result.best_seconds == pytest.approx(0.01)

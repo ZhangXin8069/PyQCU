@@ -1013,6 +1013,9 @@ def _worker_arguments(args, case: dict[str, Any], cache_path: Path | None,
         "--block-reliable-update",
         str(getattr(args, "block_reliable_update", 20)),
         *(["--mrhs-warm"] if getattr(args, "mrhs_warm", False) else []),
+        *(["--mixed-coarse"] if getattr(args, "mixed_coarse", False) else []),
+        *(["--skip-export-galerkin"]
+          if getattr(args, "skip_export_galerkin", False) else []),
         *(["--tune-solver"] if getattr(args, "tune_solver", False) else []),
         *(["--tune-cache", str(args.tune_cache)]
           if getattr(args, "tune_cache", None) else []),
@@ -1329,6 +1332,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--mrhs-warm", action="store_true",
         help="P5 experiment: solve each extra --num-src source with the "
              "previous source's solution as the initial guess")
+    parser.add_argument(
+        "--mixed-coarse", action="store_true",
+        help="KUPL only: request the c128-fine/c64-coarse Legacy hierarchy "
+             "(forwarded to worker --mixed-coarse)")
+    parser.add_argument(
+        "--skip-export-galerkin", action="store_true",
+        help="KUPL only: skip the Galerkin export self-check in the coarse "
+             "builder (forwarded to worker --skip-export-galerkin)")
     parser.add_argument(
         "--tune-solver", action=argparse.BooleanOptionalAction,
         default=None,

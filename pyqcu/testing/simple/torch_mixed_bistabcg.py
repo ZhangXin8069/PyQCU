@@ -67,6 +67,9 @@ def main(argv=None):
     parser.add_argument("--stout", type=int, default=0,
                         help="stout smearing steps (0 keeps the random gauge)")
     parser.add_argument("--stout-rho", type=float, default=0.125)
+    parser.add_argument("--stout-already-applied", action="store_true",
+                        help="input gauge is already stout-smeared; record "
+                             "metadata but do not smear again")
     parser.add_argument("--t-boundary", type=int, default=1,
                         help="time boundary phase (+1 periodic, -1 anti)")
     parser.add_argument("--tol", type=float, default=1e-8)
@@ -100,7 +103,7 @@ def main(argv=None):
         gauge = torch.zeros([3, 3, 4, *lat], dtype=dtype_high)
         lattice.generate_gauge_field(gauge, sigma=0.12, seed=args.seed,
                                      verbose=False)
-    if args.stout:
+    if args.stout and not args.stout_already_applied:
         gauge = smear.stout_smear(gauge, nstep=int(args.stout),
                                   rho=float(args.stout_rho),
                                   support_parallel=False, dir_ignore=4)
@@ -189,6 +192,7 @@ def main(argv=None):
         seconds, mixed_solution, report = mixed_solve()
         mixed_samples.append({
             "seconds": seconds,
+            "iterations": report.get("iterations"),
             "relative_residual": _relative_residual(
                 operator_high, mixed_solution, b),
         })
@@ -213,6 +217,7 @@ def main(argv=None):
         "t_boundary": args.t_boundary,
         "stout": args.stout,
         "stout_rho": args.stout_rho,
+        "stout_already_applied": bool(args.stout_already_applied),
         "seed": args.seed,
         "source_seed": args.source_seed,
         "gauge_file": args.gauge_file or None,

@@ -113,6 +113,9 @@ python pyqcu/testing/simple/mpi/solve_case.py \
 `1 1 1 2`（`8 8 8 16` + `mg-grid 4 4 4 4` 要求 local odd-Schur 各轴可整除）。
 旧的小格点显式参数（`--levels 2 --dof 12 12 --mg-grid 2 2 2 2`）仍然有效；
 `--no-tune-solver` 关闭调优，`--no-coarse-c64` / `--no-fine64` 关闭混合精度。
+更完整的外层生产调优（求解器预设 × 多 rank grid × block-size/线程数）使用
+`python -m pyqcu.tools.solver_tune`（需要源码 checkout，详见
+`skills/pyqcu-tune/SKILL.md` 与 `../README.md`）。
 
 `--libqcu auto` 按 logical `cuda:0` 所属物理卡的 compute capability 选择架构库。
 

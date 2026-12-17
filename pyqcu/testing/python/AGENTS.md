@@ -16,6 +16,8 @@
 | `test_krylov_api.py` | LinearOperator、Torch Krylov driver、三后端选择器与原生 adapter 契约 |
 | `test_tilelang_optional.py` | 无 TileLang 时单次 warning、CPU fallback 和 DCU 入口 skip 契约 |
 | `test_io.py` | `save_tensor_h5` 默认连续布局往返、可选 chunk/gzip 往返与磁盘占用、dataset 名/dtype |
+| `test_tune.py` | `pyqcu.tools.tune` 搜索/缓存、超时与错误记录、`min_wall_ms` 剪枝、profile/record CSV、`time_key` 契约 |
+| `test_solver_tune.py` | `pyqcu.tools.solver_tune` 纯策略：合法 4D grid/最小局部格/MG 整除/block 约束、KUPL 线程候选、三端预设、门控与指标提取、子进程超时 |
 
 ## 用法
 

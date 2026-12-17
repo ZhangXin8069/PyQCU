@@ -106,13 +106,22 @@ def _run_kupl(args, comm: MPI.Comm) -> int:
         "--coarse-max-iter", str(args.coarse_max_iter),
         "--coarse-tol-factor", str(args.coarse_tol_factor),
         "--nv-iters", str(args.nv_iters),
+        "--nv-tol", str(getattr(args, "nv_tol", 1.0e-2)),
         "--seed", str(args.seed),
         "--report", args.report,
         "--legacy-layout", args.kupl_legacy_layout,
+        "--outer", ("ca-gcr" if str(args.outer) == "ca-gcr" else "fgmres"),
+        "--smoother", str(args.smoother),
+        *(["--mu-pre", str(args.mu_pre)]
+          if getattr(args, "mu_pre", None) is not None else []),
+        *(["--mu-post", str(args.mu_post)]
+          if getattr(args, "mu_post", None) is not None else []),
+        *(["--skip-export-galerkin"]
+          if getattr(args, "skip_export_galerkin", False) else []),
     ]
     if args.coarse_cache:
         forwarded.extend(["--coarse-cache", args.coarse_cache])
-    if args.output:
+    if args.output and not bool(getattr(args, "skip_solution_output", False)):
         forwarded.extend(["--output", args.output])
     if args.skip_independent_residual:
         forwarded.append("--skip-independent-residual")
@@ -1875,7 +1884,8 @@ def _torch_true_residual(
         clover_parity: np.ndarray, kappa: float, comm: MPI.Comm,
         coordinate: Sequence[int], process_grid: Sequence[int],
         local_lattice: Sequence[int],
-        solution_parity: np.ndarray | None = None) -> float:
+        solution_parity: np.ndarray | None = None,
+        phase: Sequence[int] | None = None) -> float:
     """Evaluate the rank-local solution with an independent NumPy operator."""
     from pyqcu.testing.simple.kupl_residual import (
         distributed_relative_residual,
@@ -1886,7 +1896,8 @@ def _torch_true_residual(
     return distributed_relative_residual(
         solution_parity, source_parity, gauge_parity,
         clover_parity[0], clover_parity[1], kappa, comm,
-        tuple(coordinate), tuple(process_grid))
+        tuple(coordinate), tuple(process_grid),
+        phase=(tuple(int(v) for v in phase) if phase is not None else None))
 
 
 def _run_torch(args, comm: MPI.Comm) -> int:
@@ -1895,6 +1906,7 @@ def _run_torch(args, comm: MPI.Comm) -> int:
     from pyqcu.torch import dslash
     from pyqcu.torch.solver._legacy_multigrid import LegacyMultigrid
 
+    boundary_phase = _run_kupl_phase(args)
     rank = int(comm.Get_rank())
     size = int(comm.Get_size())
     selected_grid = tuple(int(value) for value in args.grid)
@@ -2024,8 +2036,16 @@ def _run_torch(args, comm: MPI.Comm) -> int:
     def construct_solver():
         nonlocal solver
         coarse_assets = []
+        provided_caches = False
         if use_coarse:
             cache_paths = [args.coarse_cache, *args.coarse_cache_level]
+            # Torch parity LegacyMultigrid builds its own lazy R S P hierarchy
+            # when no coarse cache is supplied (2026-12-18 tune support).  Only
+            # enter the cached-asset path when the caller actually provided a
+            # cache path; the legacy support_parity=True hierarchy rejects
+            # cached native 33-tensor assets by design.
+            provided_caches = bool(any(cache_paths))
+        if provided_caches:
             if len(cache_paths) < actual_levels - 1:
                 raise ValueError(
                     f"levels={actual_levels} requires {actual_levels - 1} "
@@ -2074,11 +2094,15 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             support_parity=True,
             verbose=bool(args.verbose),
             seed=args.seed,
-            coarse_assets=coarse_assets if use_coarse else None,
+            coarse_assets=(coarse_assets if coarse_assets else None),
             coarse_tol=args.atol * args.coarse_tol_factor,
             coarse_max_iter=args.coarse_max_iter,
             deflate=use_coarse,
             process_grid=selected_grid,
+            outer_solver=(
+                "ca-gcr" if str(getattr(args, "outer", "fgmres")) == "ca-gcr"
+                else "bicgstab"),
+            boundary_phase=tuple(int(v) for v in boundary_phase),
         )
         return solver
 
@@ -2170,7 +2194,8 @@ def _run_torch(args, comm: MPI.Comm) -> int:
                             solution, source_parities[source_index],
                             gauge_parity, clover_parity, kappa, comm,
                             coordinate, selected_grid, local_lattice,
-                            solution_parity=prepared_solution)
+                            solution_parity=prepared_solution,
+                            phase=boundary_phase)
                         return value, time.perf_counter() - started
 
                     residual, local_residual_seconds = _collective_call(
@@ -2229,24 +2254,25 @@ def _run_torch(args, comm: MPI.Comm) -> int:
             for sample in timed_samples if sample["sample"] == last_sample]
 
         solution_io = []
-        for source_index, source_solution in enumerate(solutions):
-            assert source_solution is not None
+        if not bool(getattr(args, "skip_solution_output", False)):
+            for source_index, source_solution in enumerate(solutions):
+                assert source_solution is not None
 
-            def prepare_local_solution(field=source_solution):
-                return field.reshape(
-                    4, 3, *local_lattice).detach().cpu().numpy()
+                def prepare_local_solution(field=source_solution):
+                    return field.reshape(
+                        4, 3, *local_lattice).detach().cpu().numpy()
 
-            local_solution = _collective_call(
-                comm, "Torch local solution extraction",
-                prepare_local_solution)
-            solution_io.append(_collective_call(
-                comm, "Torch HDF5 output",
-                lambda si=source_index: _torch_publish_solution(
-                    args, rank, local_lattice, mpi_size=size,
-                    torch_num_threads=torch_num_threads, kappa=kappa,
-                    local_solution=local_solution,
-                    coordinate=tuple(coordinate), comm=comm,
-                    source_index=(si if num_src > 1 else None))))
+                local_solution = _collective_call(
+                    comm, "Torch local solution extraction",
+                    prepare_local_solution)
+                solution_io.append(_collective_call(
+                    comm, "Torch HDF5 output",
+                    lambda si=source_index: _torch_publish_solution(
+                        args, rank, local_lattice, mpi_size=size,
+                        torch_num_threads=torch_num_threads, kappa=kappa,
+                        local_solution=local_solution,
+                        coordinate=tuple(coordinate), comm=comm,
+                        source_index=(si if num_src > 1 else None))))
 
         converged = all(sample["converged"] for sample in timed_samples)
         failed = int(comm.allreduce(int(not converged), op=MPI.MAX))
@@ -2361,6 +2387,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help=("KUPL only: build a c128-fine/c64-coarse Legacy hierarchy "
               "(requires --levels 2; multi-rank needs a global --coarse-cache "
               "or --write-coarse-cache)."))
+    parser.add_argument(
+        "--skip-export-galerkin", action="store_true",
+        help=("KUPL only: skip the Galerkin export self-check in the coarse "
+              "builder; passed through to simple/kupl_multigrid.py"))
     parser.add_argument(
         "--second-source", choices=("none", "random"), default="none",
         help=("CUDA only: after the timed solves, issue one more solve with a "
