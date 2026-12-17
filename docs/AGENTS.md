@@ -5,6 +5,21 @@ PyQCU 参考文档。
 > 2026-09-27 迁移：顶层 `examples/` 已迁入 `pyqcu/testing/`。本目录旧报告中若
 > 出现 `examples/...`，应映射为 `pyqcu/testing/...`；现行文档已统一使用新路径。
 
+> **⚠ 2026-12-17 晚第三次严重实测错误警示（MG 数据；必须读）**：aligned v2
+> 的 `qcu_mg_best_*` **in-run** 行因 CUDA null-builder 静默别名 bug 作废：
+> `clover_odd_inv` 别名 `clover_even_inv`，默认 symmetric BiCGStab 预条件把
+> 它当真实 `A_oo^{-1}`，粗空间垃圾 → FGMRES-GATE 关闭预条件（window factor
+> ~0.90），mu10 1934 it / 9.34 s，tuner 被迫选 mu35 4.28 s；同库显式历史
+> cache 为 51 it / 1.943 s（mu10），历史 2.367 s/60 it/5.68× 为真实旧数据。
+> 修复：`cpp/cuda/qcu/src/multigrid.cu` null builder 强制
+> `SYMMETRIC=0/EVEN=0`；`lattice_clover_bistabcg.h` alias fail-closed；
+> `kupl_multigrid.py` 修 `null_vector_seconds` 覆盖 bug。v3 用重编库
+> `3424ac3a…` 重测全部 qcu MG；发布 MG 结果前必须
+> `preconditioner_gate_events==0` / `gate_disabled==False` 且做显式 cache
+> A/B（~51–60 it/~2 s）；mu35 胜出/门控关闭/数千迭代不得发布。主数据见
+> `logs/v202612172050.txt`、`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1
+> 与 aligned 工作簿 v3；v2 MG 行仅历史保留（standalone QCU/QUDA 不受影响）。
+
 当前 `docs/` 顶层共有 **77 份 Markdown 文档（含本索引）**。下表只维护文件职责；
 权威级别、唯一主责技能和提取边界见
 [`skills/pyqcu-docs/references/project-docs-map.md`](../skills/pyqcu-docs/references/project-docs-map.md)。
@@ -91,10 +106,10 @@ level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
 |---|---|
 | `three_way_benchmark_20261022.md` | CUDA QCU / KUPL QCU / QUDA 三方性能测评与并行扩展报告（2026-10-22） |
 | `kunshan_pyquda_pyqucu_benchmark.md` | 昆山超算 PyQCU 与 PyQUDA/QUDA 真实生产性能与解向量级对照（2026-12-17 更新）：任务书、环境指纹、同输入协议、c64/c128 候选、stout×源矩阵、ABBA/2-rank/L48、解向量直接比对与作业记录；§6.10.1 为 AC9R 对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 主数据（§6.8/§6.9 旧 QUDA 为 tune-off 历史并已加口径警示） |
-| `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` | **对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（2026-12-17 PM 纠正后主数据）**：00_README + `01_Aligned_Configs`（10 个有效 arm；smallE 假 MG 已剔除）、`02_Aligned_Matrix_Rows`（L24/L32 × 6 cell + L48 raw_point = 13 cell × 10 arms = 130 行；含精确配置、`true_final_residual`、`final_iterations`）、`03_Aligned_Matrix_Summary`（26 行；每个最佳/MG 配置均含精确配置字符串、独立真最终残差、真实最终迭代与中位迭代）、`04_Aligned_MG_Tune`（11 候选全量×13×2 = 286 行）、`05_Aligned_QUDA_Tuning`（65 行；tuning.enabled/env/契约/tunecache/真残差/真迭代）、`06_Aligned_JobLedger`、`07_Aligned_Notes`（四项严重错误更正：max-iter 1000 过低、只写 best 不显配置、smallE 假 MG、汇总缺真残差/真迭代）。纠正协议：`max_iter=5000`、solver target c64 5e-7/c128 5e-9、严格门 c64 1e-6/c128 1e-8、smallE 剔除；`02f6a27b` 旧 aligned 数据仅历史保留。由 `refer/huzc/summarize_ac9r_aligned.py` + `make_ac9r_aligned_workbook.py` 生成；证据 `logs/v202612170959.txt`。 |
+| `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` | **对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（2026-12-17 PM + 晚第三次纠正主数据 v3）**：00_README + `01_Aligned_Configs`（10 个有效 arm；smallE 假 MG 已剔除）、`02_Aligned_Matrix_Rows`（L24/L32 × 6 cell + L48 raw_point = 13 cell × 10 arms = 130 行；含精确配置、`preconditioner_gate_events`/`preconditioner_gate_disabled`、`true_final_residual`、`final_iterations`）、`03_Aligned_Matrix_Summary`（26 行；每个最佳/MG 配置均含精确配置字符串、独立真最终残差、真实最终迭代与中位迭代）、`04_Aligned_MG_Tune`（11 候选全量×13×2 = 286 行）、`05_Aligned_QUDA_Tuning`（65 行；tuning.enabled/env/契约/tunecache/真残差/真迭代）、`06_Aligned_JobLedger`、`07_Aligned_Notes`（三次严重错误更正：max-iter 1000 过低、只写 best 不显配置、smallE 假 MG、汇总缺真残差/真迭代；2026-12-17 晚 in-run null-builder 别名 bug 使 v2 qcu MG 行作废、v3 重测并加 gate_events 自检）。纠正协议：`max_iter=5000`、solver target c64 5e-7/c128 5e-9、严格门 c64 1e-6/c128 1e-8、smallE 剔除；v2 qcu MG 行与 `02f6a27b` 旧 aligned 数据仅历史保留。由 `refer/huzc/summarize_ac9r_aligned.py` + `make_ac9r_aligned_workbook.py` 生成；证据 `logs/v202612172050.txt`（v2 `logs/v202612170959.txt` 历史）。 |
 | `ac9r_latest_cuda_qcu_full_quda_measurements.xlsx` | **旧数据（历史/其他配置）**：原 AC9R 数据（12 sheets）的 MG 行是 small-E 固定配置、QUDA 是 tune-off（严重实测错误，2026-12-17 已加 README/旧 sheet 更正警示）；只作“其他配置（small-E 固定、QUDA tune-off）”历史记录，主最佳配置数据见 `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`。 |
 | `kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx` | 昆山 stab74 cuda-qcu（lib sha `14c8d143…`）与 full-build QUDA（lib sha `904e2acb…`；历史协议 `QUDA_ENABLE_TUNING=0` tune-off，非满血 tuned）独立实测数据工作簿（29 sheets = 00_README + stab74 快照 27 数据表 + 28_AllRuns_Long 规范化合并长表）：完整保留 `git show stab74:docs/kunshan_pyquda_pyqucu_measurements.xlsx` 全部实测数据（无 AC9R 填充行），附来源 tag/库指纹/口径与更正警示。 |
-| `ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx` | **旧合并对比（含 AC9R small-E/tune-off 严重口径错误）+ 刷新后的 aligned v2 sheets**：旧 8 表加警示；`08_Aligned_Matrix_Compare`（24 行 corrected aligned v2 vs Kunshan，含精确 qcu-mg 配置、true_final_residual、final_iterations；smallE 已剔除）、`09_Aligned_Summary`、`10_Aligned_Corrections`（共 11 表）；旧 MG/QUDA 行不得作最佳配置结论（Kunshan stab74 QUDA 为历史 tune-off；AC9R aligned QUDA tuned ON，跨环境/不同 tune 墙钟仅诊断）。主数据见 `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 与 `logs/v202612170959.txt`。 |
+| `ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx` | **旧合并对比（含 AC9R small-E/tune-off 严重口径错误）+ 刷新后的 aligned v3 sheets**：旧 8 表加警示；`08_Aligned_Matrix_Compare`（24 行 corrected aligned v3 vs Kunshan，含精确 qcu-mg 配置、true_final_residual、final_iterations；smallE 已剔除）、`09_Aligned_Summary`、`10_Aligned_Corrections`（共 11 表）；旧 MG/QUDA 行不得作最佳配置结论（Kunshan stab74 QUDA 为历史 tune-off；AC9R aligned QUDA tuned ON，跨环境/不同 tune 墙钟仅诊断）。主数据见 `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 与 `logs/v202612172050.txt`（v2 历史 `logs/v202612170959.txt`；v2 qcu MG 行作废）。 |
 | `kunshan_pyquda_pyqucu_measurements-xlsx.md` | 昆山对照全量实测数据工作簿（同目录真实 Excel：`kunshan_pyquda_pyqucu_measurements.xlsx`）（2026-12-16 更新，29 个工作表：00_README + 28 数据表）：最佳配置对照、环境/输入身份/配置定义、6 格矩阵汇总、ABBA、2-rank、L48、330 条 tune 候选、in-run setup 分项、冒烟/验证、71 行 sacct 台账、事故修复与源文件索引、解向量直接比对表、自旋基诊断与 28 表真正 G40 Clover BiCGStab 同实例对照（Kunshan 仅 L24 r1 + 5 行 实测缺口,待补齐；严重测试bug I31 更正 MG 混入）；真实 Excel `.xlsx` 含逐列表头批注(691 列/864 总批注)、标题/说明/注释行、冻结窗格、筛选与状态着色，`-xlsx.md` 为同源 Markdown 镜像；由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON/TSV 生成；**历史/其他配置口径**：Kunshan stab74/75 QUDA 行均为 `QUDA_ENABLE_TUNING=0` tune-off，历史 AC9R 填充行/旧 MG 含 tune-off/small-E 口径问题，主数据见 `ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 与 `logs/v202612170615.txt`。 |
 | `qcu_six_way_benchmark_20261023.md` | Torch/CUDA/KUPL 六版本、QUDA 对照、真实 LIME 前缀、coarse 执行证据与同窗口性能结果（2026-10-23） |
 | `qcu_mg_benchmark_decisions_20261023.md` | 大格 Strict 初始化的 benchmark SKIP 决策、适用范围与证据边界（2026-10-23） |

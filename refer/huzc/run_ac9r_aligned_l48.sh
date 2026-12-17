@@ -1,5 +1,10 @@
 #!/bin/bash
 # AC9R aligned L48 raw_point (8 ranks, grid [2,1,1,4], 4 nodes x (2 task x 4 CPU / 2 DCU))
+# THIRD SEVERE MEASUREMENT ERROR (2026-12-17 evening): v2 qcu_mg_best_* rows
+# used a broken in-run null basis (clover_odd_inv alias consumed as A_oo^{-1}
+# by symmetric BiCGStab; FGMRES-GATE disabled the preconditioner; tuner picked
+# mu35 instead of mu8/mu10).  This runner writes v3; see the full warning in
+# run_ac9r_aligned.sh and logs/v202612172050.txt.
 # Corrected 2026-12-17 PM protocol same as run_ac9r_aligned.sh:
 #   --max-iter 5000 (old 1000 was too low), solver targets 5e-7/5e-9 while
 #   acceptance gates stay 1e-6/1e-8; qcu_mg_smallE fake MG removed; exact
@@ -19,7 +24,7 @@ source /work/home/ac9rhm6bgh/PyQCU/env.sh >/dev/null 2>&1
 REPO=/work/home/ac9rhm6bgh/PyQCU
 PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
 WRAP="$REPO/refer/huzc/srun_mpi_wrapper.sh"
-BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2
+BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3
 JOBTAG="${JOBTAG:-${SLURM_JOB_ID:-manual}}"
 REPEAT="${REPEAT:-2}"
 MAX_ITER="${MAX_ITER:-5000}"
@@ -132,7 +137,8 @@ out={'tag':'L48','jobtag':jobtag,'job_id':os.environ.get('SLURM_JOB_ID'),'host':
                   'gate_tol': {'c64': 1e-6, 'c128': 1e-8},
                   'solver_atol': {'c64': 5e-7, 'c128': 5e-9},
                   'smallE_excluded': True,
-                  'aligned_revision': '2026-12-17-correction-2'},
+                  'null_builder_fix': 'forced unconditional odd-Schur inner solver + alias guard',
+                  'aligned_revision': '2026-12-17-correction-3-null-builder-fix'},
      'quda_enable_tuning':'1','quda_tuning_flag':True,
      'tunecache':({'path':str(qt),'bytes':qt.stat().st_size,'sha256':hashlib.sha256(qt.read_bytes()).hexdigest(),'lines':qt.read_bytes().count(b'\n')} if qt.is_file() else None)}
 p=pathlib.Path(base)/f'manifest_L48_{jobtag}.json'; p.write_text(json.dumps(out,indent=2)+'\n'); print('MANIFEST',p)

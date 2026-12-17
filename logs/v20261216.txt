@@ -687,3 +687,41 @@ tune-off，没有做 QUDA tune——这是严重实测错误，必须重测，�
     重写（10 arm/130 行/26 summary/286 tune/65 QUDA tuning，含精确配置与真残差/
     真迭代）；`ac9r_kunshan...xlsx` aligned sheets 08–10 同步刷新；docs/skills/
     code comments 全部更新；旧 aligned v1 仅历史保留。
+
+- **2026-12-17 晚第三次严重实测错误纠正 + v3 重测（证据 `logs/v202612172050.txt`）**：
+  - **错误**：用户指出现有 aligned v2 数据中 BiCGStab 几乎全面领先，与历史 MG
+    5.68× 数据矛盾。确认 v2 的 `qcu_mg_best_*` in-run 行存在静默代码缺陷：
+    CUDA null-vector builder 只构建 A_ee^{-1} 与 A_oo，`clover_odd_inv`
+    别名 `clover_even_inv`；`92b889cb` 后默认 symmetric BiCGStab 预条件把它
+    当真实 A_oo^{-1}，粗空间损坏 → FGMRES-GATE 关闭预条件（window factor
+    ~0.90），mu8/10 需 1600–1900 it / 8–9 s，tuner 被迫选 mu35（L24
+    stout_laplace c128 4.28 s）。同当前库显式历史 cache 仅 **51 it /
+    1.943 s**（mu10）；历史 2.367 s/60 it/5.68× 真实（但旧 BiCGStab 分母
+    13.434 s，当前优化后 BiCGStab 3.776 s）。v2 setup 的 8.6 s 也虚快
+    （真实 null 构建使 L24 setup ~34 s）。
+  - **修复**：`cpp/cuda/qcu/src/multigrid.cu` null builder 强制
+    `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`（旧 odd-Schur 内层，只用
+    A_ee^{-1}+A_oo，不增 L48 显存）；`lattice_clover_bistabcg.h::_refresh_parity()`
+    对 `clover_oo_inv==clover_ee_inv` alias fail-closed；`kupl_multigrid.py`
+    修 `null_vector_seconds` 被 no-op 计时覆盖 bug；重建库 sha256
+    `3424ac3a739d89dbd5c332b5524b7a077b473b2f8ed7a0d6ebb9bd90f7696942`
+    （已 stage 到 `pyqcu/cuda/libqcu.so`）。
+  - **v3 重测**：仅 qcu MG 臂（standalone/QUDA 未受 bug 影响，沿用 v2）：
+    L24/L32/L48 全部 13 cell 26 臂 + 286 tune 候选，全部
+    `preconditioner_gate_events=0 / gate_disabled=False`；L24 stout_laplace
+    c128 **1.6938 s / 47 it / 6.004e-9 (mu8)**（v2 4.2826 s/mu35）；
+    L32 stout_point c128 4.046 s (mu10)（v2 10.869）；L48 raw_point c64/c128
+    0.8505/2.2781 s。v3 汇总：c64 qcu mg_best strict PASS 11/13、QUDA tuned
+    MG 12/13，matched mg_best 快 4/11（v2 2/11），qcu 最快臂 5/13（v2 1/13）；
+    c128 qcu mg_best 13/13、QUDA 13/13，matched mg_best 快 6/13（v2 4/13），
+    qcu 最快臂 6/13（v2 0/13）；非 strict-PASS 仍 8 行 c64 stout（如实保留）；
+    65/65 QUDA tuning 证据保留。
+  - **作业/资源**：76018495 quick gate（1 DCU，00:03:07，30/30 PASS）；
+    76018496 L24 smoke（4 DCU，00:03:24）；76018605 L24 5 格（4 DCU，
+    00:10:06）；76018606 L32 6 格（4 DCU，00:32:16）；76019835 L48（4 节点/
+    8 task×4 CPU/8 DCU，00:07:08）。全部 `ulimit -c 0`；同时最多 2×4-DCU
+    （8 DCU cap）；结束队列空。
+  - **交付**：v3 工作簿/合并对比 sheets 08–10/文档/日志/skills/代码注释全部
+    更新（`logs/v202612172050.txt` §5.3）；审计 `pyqcu.test --check` 20/20、
+    `audit-docs-skills` PASS docs=77 skills=46、form-audit PASS、大文件闸门
+    PASS、py_compile/bash -n/diff --check PASS。

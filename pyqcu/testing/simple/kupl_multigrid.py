@@ -1661,6 +1661,14 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             f"seconds={time.perf_counter()-stage_started:.3f}",
             flush=True)
     if setup_stats is not None:
+        _asset_timings = dict(timings)
+        if supplied_null_vectors is not None:
+            # The caller already built the null basis (in-run path) and
+            # recorded its real wall time in setup_stats["null_vector_seconds"].
+            # The no-op branch above would otherwise overwrite it with ~1e-6 s
+            # (2026-12-17 reporting bug: report showed 7.9e-7 s while
+            # null_vector_total_seconds was 3.2 s).
+            _asset_timings.pop("null_vector_seconds", None)
         setup_stats.update({
             "method": "cxx-null-vector+local-33-stencil",
             "backend": (
@@ -1678,7 +1686,7 @@ def build_coarse_assets(gauge: np.ndarray, lattice: tuple[int, int, int, int],
             "left_null_vectors_supplied":
                 supplied_null_vectors_left is not None,
             "galerkin_validated": bool(validate_galerkin),
-            **timings,
+            **_asset_timings,
             "seconds": time.perf_counter() - stage_started,
         })
     returned = tuple([value] for value in values)

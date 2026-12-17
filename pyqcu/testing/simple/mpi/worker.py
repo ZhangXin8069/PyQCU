@@ -419,6 +419,15 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
     # by an MPI block exchange instead of the dev builder's write-then-read
     # HDF5 round trip, and the gauge patch is a parallel HDF5 read of the
     # production gauge (or a gather for smeared/LIME inputs).
+    # WARNING (2026-12-17 third severe measurement error): the in-run hierarchy
+    # builder aliases clover_odd_inv=clover_even_inv; the C++ null-vector
+    # builder now forces PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0 so inner
+    # solves use the unconditional odd-Schur operator (A_ee^{-1} + A_oo), and
+    # lattice_clover_bistabcg.h fails closed on the alias.  If an in-run MG
+    # solve trips FGMRES-GATE or the tuner picks mu_post>=20 while mu8/10 take
+    # thousands of iterations, compare against an explicit historical cache
+    # (L24 stout_laplace c128 ~51-60 it/~2 s) before publishing; v2 in-run MG
+    # data was invalid for this reason (logs/v202612172050.txt).
     in_run_assets = None
     in_run_stats = None
     if (args.levels > 1 and args.restart != 0 and not args.coarse_cache
@@ -1028,6 +1037,16 @@ def _run_cuda(args, comm: MPI.Comm) -> int:
         # First candidate is the production default (ties keep the earlier
         # candidate); then the historical mu_post scale and the documented
         # best set candidates (mu_pre 4/mu_post 6, mu6/mu8/mu10).
+        # WARNING (2026-12-17 severe measurement error): a tuner winner at
+        # mu_post >= 20 while mu8/mu10 need thousands of iterations and the
+        # native log shows "FGMRES-GATE: preconditioner disabled" means the
+        # coarse hierarchy is weak/broken, NOT that large mu_post is optimal.
+        # That is exactly how a broken in-run null basis (aliased
+        # clover_odd_inv = clover_even_inv consumed as A_oo^{-1} by the
+        # symmetric BiCGStab preconditioner) silently produced a false
+        # "BiCGStab beats MG" matrix.  Before publishing MG data, verify
+        # preconditioner_gate_events == 0 / gate_disabled == False and compare
+        # in-run against an explicit reference cache on a representative cell.
         tune_candidates = [
             ("fgmres-mu20", {"outer": "fgmres", "mu_post": 20,
                              "mu_pre": 0}),

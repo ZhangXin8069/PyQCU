@@ -25,6 +25,15 @@ optional tighter ``--solve-tol`` (5e-7 c64 / 5e-9 c128) while ``--tol`` remains
 the strict gate (1e-6 / 1e-8), small-E arms removed, and reports/summary expose
 the full config plus ``true_final_residual``/``final_iterations``.  See the
 2026-12-17 corrected aligned log/workbook.
+
+THIRD MEASUREMENT CORRECTION (2026-12-17 evening): the v2 aligned qcu_mg_best
+in-run rows were invalidated by a null-builder alias bug (clover_odd_inv =
+clover_even_inv consumed as A_oo^{-1} by the symmetric BiCGStab preconditioner;
+FGMRES-GATE disabled the preconditioner at window factor ~0.90, mu10 needed
+1934 it / 9.34 s vs 51 it / 1.943 s with the explicit historical cache, and the
+tuner was forced to mu35).  QUDA data and this script are unaffected, but when
+comparing MG arms require preconditioner_gate_events==0 / gate_disabled==False
+and an explicit-cache vs in-run spot check; see logs/v202612172050.txt.
 """
 
 from __future__ import annotations

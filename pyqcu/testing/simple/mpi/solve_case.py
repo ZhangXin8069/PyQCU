@@ -6,6 +6,16 @@ the shared 33-tensor coarse hierarchy, then launches the MPI worker. KUPL uses
 4D MPI domain decomposition plus OpenMP; CUDA uses one MPI rank per visible
 GPU. This is distinct from ``MultiGpuMultigrid``, which replicates a complete
 solve in one process and is intended for throughput/consistency studies.
+
+WARNING (2026-12-17 third severe measurement error): in-run MG hierarchies
+built by _build_cuda_null_vectors were silently corrupted because
+clover_odd_inv aliased clover_even_inv while the symmetric BiCGStab
+preconditioner consumed it as A_oo^{-1}; mu10 took 1934 it / 9.34 s with
+FGMRES-GATE disabling the preconditioner instead of ~51 it / 1.94 s.  The
+null-vector C++ builder now forces SYMMETRIC=0/EVEN=0 and the solver fails
+closed on aliasing.  Before publishing any qcu MG result check
+preconditioner_gate_events==0 / gate_disabled==False and run an explicit-cache
+vs in-run A/B; see logs/v202612172050.txt.
 """
 
 from __future__ import annotations

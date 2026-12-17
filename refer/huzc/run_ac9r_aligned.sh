@@ -1,5 +1,18 @@
 #!/bin/bash
-# AC9R aligned 6-cell matrix runner (corrected 2026-12-17 PM).
+# AC9R aligned 6-cell matrix runner (corrected 2026-12-17 PM, updated for the
+# 2026-12-17 evening third correction).
+# THIRD SEVERE MEASUREMENT ERROR (2026-12-17 evening): the v2 qcu_mg_best_*
+# rows were measured with a broken in-run MG null basis: the CUDA builder
+# aliased clover_odd_inv=clover_even_inv while the new BiCGStab symmetric
+# preconditioner consumed it as A_oo^{-1}, so the coarse space was garbage.
+# Example L24 stout_laplace c128: explicit historical cache -> 51 it / 1.943 s
+# (gate_events=0); in-run -> 1934 it / 9.337 s with FGMRES-GATE disabling the
+# preconditioner (window factor 0.928) and the tuner forced to mu_post=35.
+# C++ now forces the unconditional odd-Schur inner solver for null vectors and
+# fails closed on the alias; MG rows must be re-measured in v3 and must check
+# preconditioner_gate_events==0 / gate_disabled==False.  Never publish MG
+# results when small-mu candidates are gate-disabled or in-run disagrees with
+# the explicit cache.
 # Severe errors fixed in this protocol (must stay in docs/logs/skills/comments):
 #   - old --max-iter 1000 was too low: many rows stopped at the cap;
 #     now --max-iter 5000 for every QCU and QUDA arm.
@@ -33,7 +46,7 @@ source /work/home/ac9rhm6bgh/PyQCU/env.sh >/dev/null 2>&1
 REPO=/work/home/ac9rhm6bgh/PyQCU
 PY="${PYQUDA_VENV:-$HOME/quda-build/venv-torch}/bin/python"
 WRAP="$REPO/refer/huzc/srun_mpi_wrapper.sh"
-BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2
+BASE=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3
 IN=/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-matrix/inputs
 TAG="${TAG:?TAG=L24|L32}"
 CELLS="${CELLS:?CELLS=...}"
@@ -222,7 +235,8 @@ out={'tag':tag,'jobtag':jobtag,'job_id':os.environ.get('SLURM_JOB_ID'),'host':os
                   'gate_tol': {'c64': 1e-6, 'c128': 1e-8},
                   'solver_atol': {'c64': 5e-7, 'c128': 5e-9},
                   'smallE_excluded': True,
-                  'aligned_revision': '2026-12-17-correction-2'},
+                  'null_builder_fix': 'forced unconditional odd-Schur inner solver + alias guard',
+                  'aligned_revision': '2026-12-17-correction-3-null-builder-fix'},
      'quda_enable_tuning':'1','quda_tuning_flag':True,
      'quda_lib':{'path':str(pathlib.Path(os.environ.get('HOME',''))/'quda-build/quda-install-full/lib/libquda.so')},
      'tunecache':({'path':str(qt),'bytes':qt.stat().st_size,'sha256':hashlib.sha256(qt.read_bytes()).hexdigest(),

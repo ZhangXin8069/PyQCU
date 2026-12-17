@@ -414,7 +414,15 @@ c64 先炸的是 gauge，不是 fermion。
 > （13 cell ×10=130 行），每行/汇总必须给 `true_final_residual`、
 > `final_iterations`（+median/per-solve）以及 qcu-mg 完整配置
 > (`outer/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/cmi/ctol/restart/batch/coarse_c64/fine64/tune winner`)。
-> 旧 aligned 数据仅历史保留。主数据见 `logs/v202612170959.txt` 与 aligned 工作簿 v2：
+> 旧 aligned 数据仅历史保留。主数据见 `logs/v202612172050.txt` 与 aligned 工作簿 v3（v2 日志：`logs/v202612170959.txt`）：
+> - **⚠ 第三次严重错误（2026-12-17 晚）**：v2 `qcu_mg_best_*` **in-run** 行作废：
+>   null builder 的 `clover_odd_inv=clover_even_inv` 别名被默认 symmetric
+>   BiCGStab 当 A_oo^{-1}，粗空间垃圾→FGMRES-GATE 关闭（~0.90），mu8/10
+>   1600–1900 it/8–9 s，tuner 被迫选 mu35 4.28 s；同库显式历史 cache 51 it/
+>   1.943 s。修复：`multigrid.cu` null builder 强制 `SYMMETRIC=0/EVEN=0`；
+>   `lattice_clover_bistabcg.h` alias fail-closed；v3 重测见
+>   `logs/v202612172050.txt`。发布前必须 `gate_events==0/gate_disabled=False`
+>   + 显式 cache 对照；mu35 胜出/门控关闭/数千迭代不得发布。
 > - cuda-qcu MG = `mg_best`：`--dof 12 20`、`--mg-grid 4 4 4 4`、`--nv-iters 3`、
 >   FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8
 >   --coarse-tol-factor 1e9 --restart 5`、in-run、`--tune-solver`（保留全部 11
@@ -428,13 +436,14 @@ c64 先炸的是 gauge，不是 fermion。
 >   报告 `tuning.enabled=true`、`parameter_contract.tuning_enabled=true`。
 > - 同时保留 worker iteration parser 修复：`--tune-solver` 下按 winner outer
 >   与最后 `warmup+repeat` 主求解解析；runner 每 arm 设置独立 `QCU_LOG_DIR`。
-> - 纠正后结果（130 行）：c64 qcu mg_best strict PASS **11/13**、QUDA tuned MG
->   **12/13**；c128 qcu mg_best **13/13**、QUDA tuned MG **13/13**；仅 8 行 c64
->   stout 近奇异非 strict PASS（如实保留）；65/65 QUDA 臂 tuning 证据保留。
+> - 纠正后结果（130 行，v3 修复后）：c64 qcu mg_best strict PASS **11/13**、QUDA tuned MG
+>   **12/13**；c128 两边 **13/13**；matched 中 mg_best 快于 QUDA MG c64 **4/11**、
+>   c128 **6/13**；全有效臂 qcu 更快 c64 **5/13**、c128 **6/13**；仅 8 行 c64
+>   stout 非 strict PASS（如实保留）；65/65 QUDA 臂 tuning 证据保留。
 > - 纠正后汇总：`docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
 >   （00_README + 7 数据表；10 有效 arm、130 矩阵行、26 汇总行、286 tune 候选、
 >   65 QUDA tuning 行）；`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1 与
->   `logs/v202612170959.txt` 给出逐 cell 数值、精确配置、`true_final_residual`、
+>   `logs/v202612172050.txt` 给出逐 cell 数值、精确配置、`true_final_residual`、
 >   `final_iterations` 与严格门结果。
 
 ## 详细历史记录（拆分）

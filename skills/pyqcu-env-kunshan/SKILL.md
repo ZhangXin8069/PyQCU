@@ -26,7 +26,14 @@ metadata:
 > 第二次纠正**：AC9R aligned 重测的 `--max-iter 1000` 太低（改 5000）、
 > `qcu_mg_smallE_*` 是假 MG（彻底剔除）、不得只展示 `best` 而应展开 qcu-mg
 > 精确配置、汇总必须有独立 `true_final_residual`/`final_iterations`；新主数据
-> 见 `logs/v202612170959.txt`、aligned 工作簿 v2 与 benchmark §6.10.1。
+> 见 `logs/v202612172050.txt`、aligned 工作簿 v3（v2 历史 `logs/v202612170959.txt`；v2 qcu MG 行见下方第三次纠正作废）。
+> **2026-12-17 晚第三次纠正**：v2 `qcu_mg_best_*` in-run 行因 null-builder
+> `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当 A_oo^{-1}
+> 而作废（FGMRES-GATE 关闭预条件，mu10 1934 it/9.34 s vs 显式 cache 51 it/
+> 1.943 s；tuner 被迫选 mu35 4.28 s）。修复：null builder 强制
+> `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测并要求
+> `preconditioner_gate_events==0`/`gate_disabled==False` + 显式 cache A/B；
+> 证据 `logs/v202612172050.txt`。
 
 ## 先看这里：十条硬约束
 

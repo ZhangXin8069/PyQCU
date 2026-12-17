@@ -22,9 +22,9 @@ DCU 上的同输入生产性能对照**所需的实测编排代码与提交脚�
 | `run_kunshan_best_mg_l24.sh` / `_l32.sh` / `_l48.sh` | 文档最佳 Legacy-MG 层级（E20/grid4/nv3/fine64/in-run）+ `--tune-solver` 的 L24/L32/L48 补测。 |
 | `run_kunshan_best_mg_l48_grid214.sh` | L48 8-rank 2 节点 grid [2,1,1,4]（fine_odd 可被 mg-grid 4 整除）最佳配置具体脚本；`ONLY_PYCU_MG=1`、`SKIP_MG_C64=1`、`USE_FINE64=0`、`BUILD_BATCH_SIZE[_C128]` 开关；每档日志在 `L48/r8_grid214/logs/`。 |
 | `run_kunshan_2rank.sh` | L24/L32 2-rank 最佳配置对照（grid [1,1,1,2]；1/2/4-rank 覆盖）。 |
-| `run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh` | 对齐 stab74-Kunshan 的 AC9R 重测 runner（L24/L32 6-cell 与 L48 raw_point）：cuda-qcu `mg_best` E20/grid4444/nv3 + `--tune-solver`（11 候选）、其他配置全记录；full QUDA `QUDA_ENABLE_TUNING=1` + `--quda-tuning`（warmup≥1、保留 tunecache/日志）。证据 `logs/v202612170615.txt`。 |
-| `summarize_ac9r_aligned.py` | 解析 `ac9r-aligned-results-v2` 原始 report JSON/日志：剔除 smallE 假 MG、导出精确 qcu-mg/quda 配置、`true_final_residual`、`final_iterations`（+median/per-solve 列表）、严格门（max_iter 5000；solver 5e-7/5e-9，gate 1e-6/1e-8）；产出 `aligned_summary.json`。 |
-| `make_ac9r_aligned_workbook.py` | 生成 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（00_README + 7 数据表：10 arm 配置定义、130 行 matrix rows、26 行 summary 含精确配置/真残差/真迭代、286 行 mg_best tune 候选、65 行 QUDA tuning 证据、job ledger、四项严重错误更正/协议）。 |
+| `run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh` | 对齐 stab74-Kunshan 的 AC9R 重测 runner（L24/L32 6-cell 与 L48 raw_point）：cuda-qcu `mg_best` E20/grid4444/nv3 + `--tune-solver`（11 候选）、其他配置全记录；full QUDA `QUDA_ENABLE_TUNING=1` + `--quda-tuning`（warmup≥1、保留 tunecache/日志）。证据 `logs/v202612170615.txt`；2026-12-17 晚第三次纠正/v3 见 `logs/v202612172050.txt`。 |
+| `summarize_ac9r_aligned.py` | 解析 `ac9r-aligned-results-v3` 原始 report JSON/日志（v2 standalone/QUDA + 已修复的 v3 qcu MG）：剔除 smallE 假 MG、导出精确 qcu-mg/quda 配置、`true_final_residual`、`final_iterations`（+median/per-solve 列表）、严格门（max_iter 5000；solver 5e-7/5e-9，gate 1e-6/1e-8）与 `preconditioner_gate_events/disabled`；产出 `aligned_summary.json`。 |
+| `make_ac9r_aligned_workbook.py` | 生成 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（00_README + 7 数据表：10 arm 配置定义、130 行 matrix rows、26 行 summary 含精确配置/真残差/真迭代、286 行 mg_best tune 候选、65 行 QUDA tuning 证据、job ledger、三次严重错误更正/协议）。 |
 | `make_measurements_workbook.py` | 从 `data/tmp/kunshan-bench` 的 JSON/TSV 自动生成 `docs/kunshan_pyquda_pyqucu_measurements.xlsx`（真实 Excel，29 sheets，含逐列批注/说明/注释/筛选/冻结/着色；28 表仅真正 G40 Clover BiCGStab 同实例对照；5 个多 rank 缺口行已用 2026-12-16 AC9R full-build QUDA（该批 `QUDA_ENABLE_TUNING=0` tune-off 历史口径）同实例实测填充，静态数据块 `AC9R_MIXED_FILL`；严重测试bug I31 更正）与同源 Markdown 镜像（无手填耗时/残差；含解向量比对与自旋基诊断；2026-12-17 加历史 tune-off 口径警示）。 |
 | `workbook_xlsx.py` | 真实 `.xlsx` 写出模块（openpyxl）：00_README 读数口径/图例/目录、每表 title/desc/note 行、691 个表头 Comment（合计 864 个批注，含说明/FAIL/best/缺口状态注释）、冻结窗格、自动筛选与状态着色。 |
 | `compare_solutions.py` | 逐点比较 PyQCU HDF5 与 QUDA `.npy`/HDF5 canonical `[spin,color,x,y,z,t]` 解：relative_l2 / relative_max_abs / norm ratio / cosine；默认不加 spin transform（当前生产入口两侧同基），`--transform-quda` 仅历史诊断。 |
@@ -130,8 +130,23 @@ QUDA”。旧 MG/QUDA 行只能作为“其他配置（小 E 固定、QUDA tune-
 > 剔除（13 cell × 10 arms = 130 行）；qcu-mg 每 cell 展开精确配置；每行/汇总
 > 导出 true_final_residual 与 final_iterations；旧 02f6a27b aligned 数据仅历史
 > 保留，新数据见 `logs/v202612170959.txt` 与 aligned 工作簿（v2）。
+>
+> **⚠ 2026-12-17 晚第三次严重实测错误与纠正（必读）**：v2 的 `qcu_mg_best_*`
+> **in-run** 行被静默别名 bug 污染：CUDA null-vector builder 只构建 A_ee^{-1}
+> 与 A_oo，`clover_odd_inv` 被别名为 `clover_even_inv`；`92b889cb` 后默认开启
+> 的 symmetric BiCGStab 预条件把它当真实 A_oo^{-1}，粗空间变成垃圾 →
+> FGMRES-GATE 关闭预条件（window factor ~0.90），mu8/10 需 1600–1900 it /
+> 8–9 s，tuner 被迫选 `mu35`（L24 stout_laplace c128 4.28 s）。同一当前库
+> 显式历史 cache 仅 **51 it / 1.943 s**（mu10，gate_events=0），强制
+> `SYMMETRIC=0` 的 in-run 为 50 it / 1.97 s。修复：`multigrid.cu` null builder
+> 强制旧 odd-Schur 内层求解（`SYMMETRIC=0/EVEN=0`）；`lattice_clover_bistabcg.h`
+> 对 alias fail-closed；v3 用重编库重测全部 qcu MG 臂并强制 gate_events=0 +
+> 显式 cache 对照。**v2 qcu MG 数据作废**；完整诊断/重测见
+> `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。判据：`mu35` 胜出、
+> `preconditioner_gate_disabled=True` 或 mu8/10 数千迭代都是层级损坏信号，
+> 不得发布。standalone BiCG（当前优化后 3.78 s）与 QUDA 数据未受此 bug 影响。
 
-对齐重测协议（`run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh`；`ac9r-aligned-results-v2`）：
+对齐重测协议（`run_ac9r_aligned.sh` / `run_ac9r_aligned_l48.sh`；`ac9r-aligned-results-v3`）：
 - `cuda-qcu` 最佳 MG：`mg_best` + `--tune-solver`（逐格 tune，报告保留全部
   11 候选 `report["tuning"]["samples"]`）；每 cell 必须展开具体配置
   (`outer/mu_pre/mu_post/dof(E)/mg_grid/nv_iters/coarse_max_iter/coarse_tol_factor/
@@ -150,6 +165,13 @@ QUDA”。旧 MG/QUDA 行只能作为“其他配置（小 E 固定、QUDA tune-
 - 禁止把 tune-off 的旧行写成“满血 tuned QUDA”；禁止用 small-E 固定配置冒充
   `mg_best`；禁止跳过其他有效配置记录（standalone c64/c128 full/c128 mixed、
   QUDA 五档）。
+- **MG 发布前强制自检（2026-12-17 晚第三次严重错误）**：每个 qcu-mg 报告
+  必须有 `preconditioner_gate_events == 0` 且 `preconditioner_gate_disabled ==
+  False`，native log 不得出现 `FGMRES-GATE: preconditioner disabled`；
+  `in_run_setup.null_vector_seconds` 必须与 `null_vector_total_seconds` 同量级
+  （不能是 ~1e-6 s no-op 覆盖值）。若 tuner 选 `mu_post >= 20` 而 mu8/10
+  数千迭代/被门控关闭，立即按 in-run null basis 损坏处理：与显式历史 cache
+  同配置 A/B（L24 stout_laplace c128 应 ~51–60 it / ~2 s），不得发布。
 
 ## 全量数据工作簿
 
@@ -157,7 +179,7 @@ QUDA”。旧 MG/QUDA 行只能作为“其他配置（小 E 固定、QUDA tune-
 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`（由
 `summarize_ac9r_aligned.py` + `make_ac9r_aligned_workbook.py` 生成，00_README +
 7 数据表：10 arm configs、130 行 matrix rows、26 行 summary、286 行 mg_best
-tune 候选、65 行 QUDA tuning 证据、job ledger、四项严重错误更正/协议；
+tune 候选、65 行 QUDA tuning 证据、job ledger、三次严重错误更正/协议；
 max_iter=5000、solver target 5e-7/5e-9、gate 1e-6/1e-8、smallE 已剔除；每行/
 汇总含精确配置、true_final_residual、final_iterations）；旧 `ac9r_latest...` / 合并对比
 `ac9r_kunshan...` 的旧 AC9R small-E/tune-off 行已加警示，仅作历史/其他配置。
@@ -187,8 +209,8 @@ full-build tune-off QUDA，L24 r2/r4、L32 r2/r4、L48 r8 raw point）已按生�
 `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9，原始报告在
 `$CLAUDE_JOB_DIR/tmp/ac9r-compare/` 的 `L24_r2_final`、`L24_r4_final2`、
 `L32_r2_final`、`L32_r4_final2`、`L48_r8_opt`（旧汇总脚本
-`summarize_ac9r_final.py`）；纠正后 v2 使用 `summarize_ac9r_aligned.py` 与
-`ac9r-aligned-results-v2`。
+`summarize_ac9r_final.py`）；纠正后 v2/v3 使用 `summarize_ac9r_aligned.py` 与
+`ac9r-aligned-results-v3`（v2 MG 行因 in-run null-basis 别名 bug 作废，见上文）。
 
 验收补充：PyQCU 与 QUDA 的 canonical 解向量已在 `run_kunshan_solution_verify*.sh`
 中逐点比对（`compare_solutions.py`，主验收配对为各组各侧最快通过配置，阈值
@@ -279,8 +301,8 @@ mpirun -np 4 /public/home/jiangxy_1/.venv/bin/python refer/huzc/qcu_mg.py \
 > **⚠ 2026-12-17 PM 口径限定**：small-E 固定配置是假 MG，没有测量/展示意义，已从
 > runner/矩阵/汇总/工作簿/文档彻底删除（旧 02f6a27b aligned 数据仅历史保留）；
 > 本节 QUDA 数值为 `QUDA_ENABLE_TUNING=0` tune-off，不是满血 tuned QUDA；
-> 对齐 `mg_best` + 满血 tuned QUDA 主数据见 `logs/v202612170959.txt`、aligned 工作簿 v2
-> 与 benchmark §6.10.1。
+> 对齐 `mg_best` + 满血 tuned QUDA 主数据见 `logs/v202612172050.txt`（第三次纠正/v3）、
+> `logs/v202612170959.txt`（v2 历史）、aligned 工作簿 v3 与 benchmark §6.10.1。
 
 在 `logs/v20261216.txt` §0.6 后续中扫描 `--dof 12 E`：L24/L32 小 E 迭代数不变、
 setup 降 55–90%，c64 达 QUDA MG 的 1.35–1.45×、c128 L24 1.11×、L32 持平

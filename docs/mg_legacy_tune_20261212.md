@@ -4,6 +4,16 @@
 `logs/v202612120024.txt`（§1.2、§4.15、§4.16），原始结果
 `data/tmp/mg_tune_results.json`，表格生成器 `data/tmp/mg_tune_report.py`。
 
+> **⚠ 2026-12-17 晚第三次严重错误口径注**：本文件 §5 的 L24 MG 2.367 s /
+> 60 it / 真残差 4.98e-10 PASS 与 BiCGStab 13.434 s/916 it（5.68×）是真实
+> 历史数据（显式 c64 cache+fine64 路径）。但 2026-12-17 晚发现 aligned v2
+> 的 in-run qcu-mg 行因 null-vector builder 的 `clover_odd_inv=clover_even_inv`
+> 别名 bug（被 symmetric BiCGStab 当 A_oo^{-1}）导致粗空间损坏、FGMRES-GATE
+> 关闭、mu10 变 1934 it/9.34 s、tuner 被迫选 mu35；v2 MG 数据作废。修复：
+> null builder 强制 `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测
+> 中；当前库显式 cache 对照为 51 it/1.943 s（mu10），当前优化后 BiCGStab 为
+> 3.776 s（历史 5.68× 的分母含旧慢 BiCGStab）。详见 `logs/v202612172050.txt`。
+
 ## 1. 目标与口径
 
 - 对象：cuda-qcu 的 S 版 Legacy-MG（33 块 Schur Galerkin），L24 生产点

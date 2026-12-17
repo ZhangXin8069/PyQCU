@@ -40,7 +40,14 @@ explicit qcu-mg configuration, independent true_final_residual and
 final_iterations.  For aligned measurements pass `--quda-tuning` with full
 QUDA (`QUDA_ENABLE_TUNING=1`, warmup >= 1, preserve tunecache/logs) and use
 `mg_best_c64`/`mg_best_c128` for cuda-qcu MG; see `logs/v202612170615.txt`
-and the 2026-12-17 PM correction log.
+and the 2026-12-17 PM correction log.  THIRD CORRECTION (2026-12-17 evening):
+the in-run MG null basis was silently corrupted because clover_odd_inv aliased
+clover_even_inv while the new symmetric BiCGStab preconditioner used it as
+A_oo^{-1}; mu8/mu10 hit FGMRES-GATE at window factor ~0.90 (L24 stout_laplace
+c128: 1934 it / 9.3 s in-run vs 51 it / 1.94 s with the explicit cache; tuner
+then picked mu35).  Do not publish MG rows without checking gate events and
+an explicit-cache spot check; see `logs/v202612172050.txt` (new correction
+log).
 Setup is measured separately on both sides; it is never folded into the solve
 median.  ``--mode abba`` runs a single pair in qcu/quda/quda/qcu order to
 cancel node drift.

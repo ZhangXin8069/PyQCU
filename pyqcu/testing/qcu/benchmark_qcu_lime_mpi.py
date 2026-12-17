@@ -5,6 +5,17 @@ The script keeps setup and solve timing separate, supports one GPU per MPI
 rank, and writes one combined JSON report from rank 0. It does not initialize
 CUDA until the MPI local rank has been selected in
 ``PYQCU_MPI_DEVICE_ID``.
+
+WARNING (2026-12-17 third severe measurement error): align comparisons must
+use --max-iter 5000, split solver --atol (5e-7 c64 / 5e-9 c128) from the
+independent --acceptance-atol gate (1e-6 / 1e-8), and never publish
+qcu_mg_smallE (fake MG).  For MG results also require
+preconditioner_gate_events==0 / gate_disabled==False in the solve report and
+an explicit-cache vs in-run spot check: a null-builder alias bug
+(clover_odd_inv=clover_even_inv consumed as A_oo^{-1} by symmetric BiCGStab)
+silently produced weak in-run hierarchies (L24 stout_laplace c128: 1934 it /
+9.34 s in-run vs 51 it / 1.943 s explicit cache; tuner forced to mu35).
+Do not cite v2 qcu_mg_best in-run rows; see logs/v202612172050.txt.
 """
 
 from __future__ import annotations

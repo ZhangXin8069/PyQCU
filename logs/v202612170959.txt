@@ -1,5 +1,22 @@
 # 2026-12-17 PM AC9R 纠正后 aligned 重测：max_iter / 具体配置 / smallE 假 MG / 真残差+真迭代
 
+> **⚠ 2026-12-17 晚第三次严重实测错误（本日志 v2 的 qcu MG 数据已作废）**：
+> 本日志第 3 节及 aligned v2 工作簿中的 **全部 `qcu_mg_best_*` in-run 行**
+> 受静默代码缺陷污染：CUDA null-vector builder 只构建 A_ee^{-1} 与 A_oo，
+> `clover_odd_inv` 被别名为 `clover_even_inv`；提交 `92b889cb` 后默认开启的
+> symmetric BiCGStab preconditioner 把它当真实 A_oo^{-1}，粗空间变成垃圾 →
+> FGMRES-GATE 关闭预条件（window factor ~0.90），mu8/10 需 1600–1900 it /
+> 8–9 s，tuner 被迫选 μ_post=35（L24 stout_laplace c128 4.28 s）。同一当前
+> 库显式历史 cache 仅 **51 it / 1.943 s**（mu10，gate_events=0）；历史
+> 2.367 s/60 it/5.68× 数据真实（分母含旧慢 BiCGStab 13.434 s；当前优化后
+> BiCGStab 3.776 s）。修复：`multigrid.cu` null builder 强制
+> `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`；`lattice_clover_bistabcg.h`
+> alias fail-closed；`kupl_multigrid.py` 修 `null_vector_seconds` 覆盖 bug；
+> v3 用重编库 sha256 `3424ac3a…` 重测全部 qcu MG 臂并强制
+> `preconditioner_gate_events==0` + 显式 cache A/B；v2 setup 8.6 s 也因该
+> bug 虚快（真实 null 构建使 L24 setup ~34 s）。v2 standalone QCU 与 QUDA
+> 数据不受影响。完整诊断/修复/重测见 `logs/v202612172050.txt` 与 v3 工作簿。
+
 ## 0. 用户再次指出的四项严重实测错误（已写入全库并重测）
 
 用户 2026-12-17 在上一轮 aligned 复检后再次指出四项严重问题（原话要点）：

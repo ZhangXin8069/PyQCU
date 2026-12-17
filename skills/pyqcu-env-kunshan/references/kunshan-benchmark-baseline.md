@@ -8,6 +8,12 @@
 > `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.10.1。此外 2026-12-17 PM 第二次
 > 纠正记录：旧 aligned 的 max-iter 1000 过低、qcu_mg_smallE 是假 MG 已剔除、
 > qcu-mg 配置须逐 cell 展开、汇总须含 true_final_residual/final_iterations。
+> **2026-12-17 晚第三次严重错误**：v2 AC9R `qcu_mg_best` in-run 行因
+> null-builder `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当
+> A_oo^{-1} 而作废（FGMRES-GATE 关闭，mu10 1934 it/9.34 s vs 显式 cache
+> 51 it/1.943 s；tuner 选 mu35 4.28 s）。修复：null builder 强制
+> `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测见
+> `logs/v202612172050.txt`；发布前必须 gate_events=0 + 显式 cache A/B。
 
 > 由 `skills/pyqcu-env-kunshan/SKILL.md` 的「实测基线」节迁出以保持
 > SKILL.md < 500 行；完整任务书与全部表格见

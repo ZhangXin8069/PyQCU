@@ -8,6 +8,13 @@ Corrected protocol (2026-12-17 PM; see logs/v2026121706xx.txt):
   * qcu_mg_smallE_* removed from ARMS and workbook (fake/meaningless MG);
   * every row carries its exact config fields plus true_final_residual and
     final_iterations (plus median/steady lists), not just an arm name.
+Third correction (2026-12-17 evening): v2 qcu_mg_best_* rows were measured
+with a broken in-run null basis (clover_odd_inv alias consumed as A_oo^{-1}
+by the symmetric BiCGStab preconditioner; FGMRES-GATE disabled the
+preconditioner and tuner picked mu35).  BASE is v3, which reuses v2
+standalone/QUDA files and replaces all qcu MG files.  Rows must have
+preconditioner_gate_events==0 / gate_disabled==False; in-run vs explicit
+cache is the mandatory sanity check before publishing MG data.
 """
 import datetime
 import hashlib
@@ -18,7 +25,7 @@ import statistics
 import sys
 
 BASE = pathlib.Path(
-    '/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2')
+    '/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3')
 _CELL6 = ('raw_point', 'raw_wall', 'raw_laplace',
           'stout_point', 'stout_wall', 'stout_laplace')
 CELLS = [(lat, cell) for lat in ('L24', 'L32') for cell in _CELL6]
@@ -166,6 +173,7 @@ def _qcu_mg_config(d, cmd):
         'tune_budget': _cmd_float(cmd, '--tune-budget', 600.0),
         'tune_repeat': _cmd_int(cmd, '--tune-repeat', 1),
         'preconditioner_gate_disabled': d.get('preconditioner_gate_disabled'),
+        'preconditioner_gate_events': d.get('preconditioner_gate_events'),
     }
     dof_s = ','.join(str(x) for x in cfg['dof']) if isinstance(cfg['dof'], list) else str(cfg['dof'])
     grid_s = 'x'.join(str(x) for x in cfg['mg_grid']) if isinstance(cfg['mg_grid'], list) else str(cfg['mg_grid'])
@@ -301,6 +309,8 @@ def parse_row(lat, cell, arm, stem, side, family, dtype, kind, job_id):
             'residual_acceptance': d.get('residual_acceptance'),
             'converged': d.get('converged'),
             'setup_s': (d.get('in_run_setup') or {}).get('total_seconds'),
+            'in_run_null_vector_seconds': (d.get('in_run_setup') or {}).get('null_vector_seconds'),
+            'in_run_null_vector_total_seconds': (d.get('in_run_setup') or {}).get('null_vector_total_seconds'),
             'qcu_lib': None,
         })
         row.update({k: cfg.get(k) for k in (
@@ -309,6 +319,7 @@ def parse_row(lat, cell, arm, stem, side, family, dtype, kind, job_id):
             'restart', 'build_batch_size', 'coarse_c64', 'fine64',
             'tune_best_label', 'tune_best_config', 'tune_candidates',
             'tune_budget', 'tune_repeat', 'preconditioner_gate_disabled',
+            'preconditioner_gate_events',
             'config_description')})
         row['strict_gate'] = strict_gate(row['status'], row.get('converged'),
                                          row['residual'], gate_tol)
@@ -371,16 +382,25 @@ def parse_row(lat, cell, arm, stem, side, family, dtype, kind, job_id):
 def collect():
     manifests = []
     cell_job = {}
+    cell_job_rev = {}
     for m in sorted(BASE.glob('manifest_*.json')):
         try:
             d = json.load(open(m))
         except Exception:
             continue
         manifests.append((m.name, d))
+        rev = str((d.get('protocol') or {}).get('aligned_revision', ''))
+        is_current = rev.startswith('2026-12-17-correction-3')
         for item in d.get('cells', []):
             sm, src = item.split(':')
             cell = f'{sm}_{"laplace" if src == "laplace" else src}'
-            cell_job[(d.get('tag'), cell)] = str(d.get('job_id'))
+            key = (d.get('tag'), cell)
+            # v2 manifests are retained only for standalone/QUDA provenance;
+            # its qcu MG files copied into v3 are invalid.  For the cell->job
+            # ledger prefer the correction-3 MG re-run job.
+            if key not in cell_job or (is_current and not cell_job_rev.get(key)):
+                cell_job[key] = str(d.get('job_id'))
+                cell_job_rev[key] = is_current
     rows = []
     for lat, cell in CELLS:
         job = cell_job.get((lat, cell), '')
@@ -417,14 +437,17 @@ def main():
     payload = {
         'generated': datetime.datetime.now().isoformat(timespec='seconds'),
         'protocol': {
-            'aligned_revision': '2026-12-17-correction-2',
+            'aligned_revision': '2026-12-17-correction-3-null-builder-fix',
             'max_iter': 5000,
             'gate_tol': GATE_TOL,
             'solver_atol': SOLVER_ATOL,
             'smallE_excluded': True,
-            'notes': ('max-iter 1000 too low; qcu_mg_smallE fake MG removed; '
-                      'qcu-mg exact config and true_final_residual/final_iterations '
-                      'exposed per row/summary'),
+            'null_builder_fix': ('forced unconditional odd-Schur inner solver + alias guard; '
+                                 'v2 qcu MG rows invalidated; v3 MG re-run with lib 3424ac3a'),
+            'notes': ('third correction: in-run MG null-basis alias bug fixed; '
+                      'publish gate preconditioner_gate_events==0 and explicit-cache A/B; '
+                      'max-iter 1000 too low; qcu_mg_smallE fake MG removed; '
+                      'qcu-mg exact config and true_final_residual/final_iterations exposed'),
         },
         'rows': rows,
         'tune_candidates': tune,

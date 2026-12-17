@@ -3103,9 +3103,28 @@ int launch_multigrid_build_null_vectors(
   const char *saved_odd_only = std::getenv("PYQCU_BISTABCG_ODD_ONLY");
   const std::string saved_odd_only_value =
       saved_odd_only != nullptr ? saved_odd_only : "";
+  const char *saved_symmetric = std::getenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC");
+  const std::string saved_symmetric_value =
+      saved_symmetric != nullptr ? saved_symmetric : "";
+  const char *saved_even = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
+  const std::string saved_even_value =
+      saved_even != nullptr ? saved_even : "";
   // The non-A null-vector inner solves pass an odd-only RHS (even half zero):
   // let the solver skip the unused even-half setup and reconstruction passes.
   if (!a_basis) setenv("PYQCU_BISTABCG_ODD_ONLY", "1", 1);
+  // 2026-12-17 severe measurement error: the null builder supplies only
+  // A_ee^{-1} and the raw A_oo (clover_odd_inv is an alias of clover_ee_inv
+  // in the CUDA builder to save memory).  The QUDA-aligned symmetric
+  // preconditioner (default since 92b889cb) consumed the aliased buffer as
+  // A_oo^{-1}, silently solving the wrong system and producing a garbage
+  // coarse basis: in-run MG collapsed to a smoothing-only preconditioner,
+  // FGMRES-GATE disabled it (window factor ~0.90) and the solve needed
+  // ~1900 FGMRES iterations / 9.3 s instead of ~50 / 1.9 s.  Force the
+  // unconditional odd-Schur operator for every inner solve; it uses exactly
+  // the two matrices the builder guarantees.  Restore the environment in
+  // restore_solver_controls().
+  setenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC", "0", 1);
+  setenv("PYQCU_CLOVER_BISTABCG_EVEN", "0", 1);
   const auto restore_solver_controls = [&]() {
     set->host_argv[_ATOL_] = saved_atol;
     set->host_params[_MG_USE_INIT_GUESS_] = saved_guess;
@@ -3115,6 +3134,15 @@ int launch_multigrid_build_null_vectors(
       else
         unsetenv("PYQCU_BISTABCG_ODD_ONLY");
     }
+    if (saved_symmetric != nullptr)
+      setenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC",
+             saved_symmetric_value.c_str(), 1);
+    else
+      unsetenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC");
+    if (saved_even != nullptr)
+      setenv("PYQCU_CLOVER_BISTABCG_EVEN", saved_even_value.c_str(), 1);
+    else
+      unsetenv("PYQCU_CLOVER_BISTABCG_EVEN");
   };
   const auto release_buffers = [&]() noexcept {
     if (cached_x0 != nullptr) cudaFreeAsync(cached_x0, set->stream);

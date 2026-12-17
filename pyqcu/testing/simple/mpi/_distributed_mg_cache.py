@@ -1622,9 +1622,21 @@ def _build_cuda_null_vectors(
     clover_even_inv = torch.empty(
         onsite_shape, device=device, dtype=torch_dtype)
     clover_odd = torch.empty_like(clover_even_inv)
-    # The null-vector solver reads only clover_even_inv and clover_odd; alias
-    # the unused matrix / odd-inverse slots instead of allocating two extra
-    # full-size tensors.
+    # WARNING (2026-12-17 severe measurement error): the null-builder inner
+    # solver used to run with the QUDA-aligned symmetric preconditioner
+    # (default since 92b889cb) while clover_odd_inv here is only an alias of
+    # clover_even_inv (the true A_oo^{-1} is intentionally not built to save a
+    # full-size device tensor).  The symmetric solver consumed A_ee^{-1} as
+    # A_oo^{-1}, silently producing a garbage null basis: in-run MG degraded
+    # to a smoothing-only preconditioner, FGMRES-GATE disabled it at window
+    # factor ~0.90 and required ~1900 it / 9.3 s instead of ~50 it / 1.9 s
+    # (explicit historical cache was unaffected).  The C++ null builder now
+    # forces PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0 for these inner solves
+    # (the unconditional odd-Schur operator only needs A_ee^{-1} and A_oo);
+    # lattice_clover_bistabcg.h also fails closed if the odd inverse aliases
+    # the even inverse.  Do NOT enable the symmetric path here without
+    # allocating/build the real A_oo^{-1} (applyCloversQcu(clover_odd,
+    # clover_odd_inv) without PYQCU_CLOVER_MAKE_ONLY).
     clover_even = clover_odd
     clover_odd_inv = clover_even_inv
     null_vectors = torch.empty(
@@ -1664,6 +1676,10 @@ def _build_cuda_null_vectors(
         qcu.applyCloversQcu(
             clover_even_inv, clover_even_inv, gauge_device, set_ptrs, params)
         params[define._PARITY_] = 1
+        # Only A_oo (raw) is needed: the null builder forces the unconditional
+        # odd-Schur inner solver (no A_oo^{-1}); MAKE_ONLY skips the unused
+        # inverse and preserves the 2-tensor memory budget (L48 is tight).
+        # 2026-12-17 severe error — see the allocation comment above.
         previous_make_only = os.environ.get("PYQCU_CLOVER_MAKE_ONLY")
         os.environ["PYQCU_CLOVER_MAKE_ONLY"] = "1"
         try:

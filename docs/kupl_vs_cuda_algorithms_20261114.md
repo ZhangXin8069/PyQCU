@@ -1,6 +1,12 @@
 # KUPL-QCU 与 CUDA-QCU 算法差异（2026-11-14）
 
 > **2026-12-15 同步更新**：KUPL Legacy-MG 菜单/混合精度/fine64/block 阈值/性能与正确性门均已同步当前实现；当前用户指定任务书见 `logs/v20261213.txt`（并行台账 `logs/v20261215.txt`），证据见 `logs/v202612150001..1532.txt`。文中 2026-11-14 的旧菜单/阈值描述以本补注与第 6/9 节更新为准。D2 时间维分区压缩时间 hop 已修复，`grid_t>1` 的资产/求解/Galerkin 证据见 `logs/v202612151532.txt`。**MPI 环境归一化补充（2026-12-15）**：`env.sh` unset HPC-X 变量后显式导出 `OMPI_MCA_pml=ob1`、`OMPI_MCA_btl=self,sm,tcp`；否则 conda Open MPI 默认 PML/BTL 使 L32 CUDA MG FGMRES 1 iter/NaN（修复与二分见 `logs/v202612151817.txt`）。contract tile-2 中性（回退）、all-runs single-pass −13% 性能负结果（回退）。
+> **2026-12-17 晚第三次严重错误警示**：CUDA in-run MG null builder 的
+> `clover_odd_inv=clover_even_inv` 别名被默认 symmetric BiCGStab 当 A_oo^{-1}，
+> 使 v2 aligned qcu_mg in-run 数据（mu10 1934 it/9.34 s、tuner 选 mu35 4.28 s）
+> 作废；同库显式 cache 51 it/1.943 s，历史 2.367 s/5.68× 为真实旧数据。修复
+> （null builder 强制 `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed）与 v3 重测
+> 见 `logs/v202612172050.txt`；MG 数据发布前必须 gate_events=0 + 显式 cache A/B。
 
 
 > 证据等级：B 级（源码逐行核对 + 既有跨后端数值门），未新增远端数值实验。

@@ -1,0 +1,267 @@
+# 2026-12-17 第三次严重实测错误：in-run MG null basis 别名破坏（clover_odd_inv=A_ee^-1）与重测
+
+> 承接：`logs/v202612170959.txt`（第二次纠正后的 aligned v2 主数据）、
+> `logs/v20261216.txt`（任务书）。本文件是 2026-12-17 晚第三次严重实测错误的
+> 唯一新增日志；所有 v2 的 `qcu_mg_best_*` 行由本日志起作废并替换为 v3 重测。
+
+## 0. 用户指出的严重问题（2026-12-17 晚）
+
+用户原话：
+
+> “在过往实例中明明有mg比bistabcg快近六倍的数据，而现在给出的实测数据基本
+> 都是bistabcg领先，你绝对有问题?!”
+
+结论：**用户判断完全正确。v2 的 qcu-mg in-run 数据存在严重代码缺陷，MG 被
+错误测慢（某些历史配置甚至被门控关闭），导致汇总错误显示 BiCGStab 全面领先。**
+
+## 1. 证据链（全部为同机器、同输入、同当前库的受控对照）
+
+物理输入：L24 stout_laplace c128（24³×64、stout1 ρ=0.125、mass −0.277、
+csw 1.160920226、t=−1、E20 dof 12 20、mg-grid 4⁴、nv-iters 3、FGMRES+MR、
+mu_pre=0、mu_post=8/10、cmi8、ctol1e9、restart5、atol 5e-10、4 rank [1,1,1,4]、
+4 DCU、OMP 4、`PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`）。
+
+- 历史 5.68× 数据（真实存在，见 `logs/v20261214.txt` §2.5、
+  `docs/mg_legacy_tune_20261212.md` §5）：
+  - 显式 c64 cache `cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5` + fine64；
+  - MG **2.367 s / 60 it / 真残差 4.98e-10 PASS**（mu8–10）；
+  - 同年代 BiCGStab **13.434 s / 916 it / 6.95e-10** → 5.68×。
+- 当前 aligned v2 数据（错误，`logs/v202612170959.txt`）：
+  - L24 stout_laplace c128 `qcu_mg_best_c128` tuner 选 `fgmres-mu35`：
+    **4.2826 s / 57 it / 真残差 6.31e-9**；
+  - 同 tune 中历史配置 **mu8 = 8.331 s / 1682 it**、**mu10 = 8.314 s / 1638 it**；
+    native log：`FGMRES-GATE: preconditioner disabled (window factor 0.905733
+    >= 0.900000)`（不同样本 0.904–0.928）。
+- 受控诊断 A/B（**同一当前库 sha256 `d48247b2…`**，作业 76017878/76017957/
+  76018056/76018244，全部 `ulimit -c 0`，4 任务/4 DCU/1 节点）：
+  - **显式历史 cache 路径**（HDF5 gauge 与当前 LIME 已逐元素比对 maxabs=0.0；
+    eigen 源 SHA 相同 `6d93deac…`）：
+    mu10 **51 it / 1.943 s / 真残差 4.671e-10 / gate_events=0 / PASS**；
+    mu8 **53 it / 1.913 s / 真残差 6.319e-10 / gate_events=0 / PASS**。
+  - **in-run 路径（v2 实际使用）**：
+    mu10 **1934 it / 9.337 s / gate_events=2 / gate_disabled=True / PASS**；
+    mu8 **1682 it / 8.331 s / gate 同**。
+  - **in-run + 环境 `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0`**（对照实验，旧无权
+    预条件内层算子）：mu10 **50 it / 1.966 s / 真残差 4.150e-10 / gate_events=0**。
+  - 结论：**求解侧（MG kernel/fine64/外层/缓存加载）在当前库正常；缺陷只在
+    in-run 层级构造/内层 null-vector 构建路径**。
+- 独立 BiCGStab 现状：2026-12-16 优化后当前库 L24 stout_laplace c128 full
+  为 **3.7755 s / 769 it / 3.66e-9**（v2 数据，未受本次缺陷影响）。因此历史
+  5.68× 的分母也包含旧 BiCGStab 较慢版本（13.434→3.776 s，约 3.56×），
+  不能直接拿旧 5.68× 与当前库比较；但当前库下显式 cache MG **1.943 s** 仍应
+  快于当前 BiCGStab **3.776 s**（约 1.94×），而不是 v2 中的 4.28 s 落后。
+
+## 2. 根因（代码级）
+
+提交 `92b889cb`（2026-12-16）为 standalone Clover BiCGStab 引入默认开启的
+QUDA-aligned **symmetric preconditioner**（`PYQCU_CLOVER_BISTABCG_SYMMETRIC`
+默认 1）。symmetric odd-Schur 预条件需要真实 **A_oo^{-1}**
+（`clover_oo_inv`）。
+
+但 CUDA in-run MG 的 null-vector 构建器
+`pyqcu/testing/simple/mpi/_distributed_mg_cache.py::_build_cuda_null_vectors`
+为省显存只构建了：
+
+- `clover_even_inv` = A_ee^{-1}（parity 0，place-inverse）；
+- `clover_odd` = A_oo（parity 1，`PYQCU_CLOVER_MAKE_ONLY=1`）；
+- 并 **别名 `clover_odd_inv = clover_even_inv`**（历史注释称“null 求解只读
+  clover_even_inv 和 clover_odd”）。
+
+`92b889cb` 之后 null-vector 内层 `applyCloverBistabCgQcu` 默认走 symmetric
+路径，于是把 **A_ee^{-1} 当成 A_oo^{-1}** 做预条件（id 错的算子），内层解
+仍然收敛/返回 status 0，但 null basis 变成垃圾 → Galerkin 粗层无效 →
+外层 V-cycle 几乎只剩平滑，FGMRES-GATE 在 window factor ~0.90 停用预条件 →
+迭代爆炸到 ~1600–1900 it；tuner 只能在被门控关闭的 mu8/10 与较慢的 mu35 中
+选 mu35（57 it / 4.28 s）。历史 cache 路径不调用该构建器，故 cache 路径
+51–53 it / 1.94 s 正常。
+
+**严重性**：这是静默错误——不存在非零退出码；true residual gate 仍 PASS
+（因为最终解正确，只是慢）；如果没有对比历史 5.68× / cache 路径，极难发现。
+
+## 3. 修复（永久防再犯）
+
+1. **C++ null-vector builder 强制旧无权 odd-Schur 内层求解器**（最小内存修复，
+   仍只传 A_ee^{-1} 与 A_oo，不增加 L48 紧张显存）：
+   - `cpp/cuda/qcu/src/multigrid.cu::launch_multigrid_build_null_vectors`：
+     保存并在 null 构建期间强制设置
+     `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0`、`PYQCU_CLOVER_BISTABCG_EVEN=0`；
+     `restore_solver_controls()` 恢复原环境（同时保留已有 `ODD_ONLY` 逻辑）。
+   - 注释写明 2026-12-17 事故：builder 只保证 A_ee^{-1} 与 A_oo，不允许
+     symmetric preconditioner 把这些 buffer 中别名的 A_oo^{-1} 当真实
+     逆矩阵使用。
+2. **C++ BiCGStab fail-closed 守卫**：
+   - `cpp/cuda/qcu/include/lattice_clover_bistabcg.h::_refresh_parity()`：
+     若 `symmetric_pc_` 开启且 `clover_oo_inv == clover_ee_inv`（别名），立即
+     回退 `symmetric_pc_=false, even_pc_=false`（走仅需 A_ee^{-1} 和 A_oo 的
+     无条件 odd-Schur 算子），永不静默消费伪逆。
+3. **Python builder 注释/行为**：
+   - `_build_cuda_null_vectors` 恢复 2-tensor 显存预算（保留
+     `clover_odd_inv` 别名和 `MAKE_ONLY=1` 以不额外分配 L48 显存），但写详细
+     警告注释：若未来启用 symmetric 路径，必须分配真实 `clover_odd_inv` 并
+     调用 `applyCloversQcu(clover_odd, clover_odd_inv)`（不能 MAKE_ONLY）。
+4. **修 setup 报告字段覆盖 bug**：
+   - `pyqcu/testing/simple/kupl_multigrid.py::build_coarse_assets` 在
+     `supplied_null_vectors` 非空时会把 caller 已写入的
+     `setup_stats["null_vector_seconds"]` 覆盖为本地 0.8 µs no-op 计时
+     （v2 报告显示 `null_vector_seconds=7.9e-7`，而 `null_vector_total_seconds`
+     为 3.2 s）。现仅对非 supplied 情况写该键，保留真实 null 构建耗时。
+5. **重新编译 DCU 库**：修改触发重建；最终库 sha256 记录于本日志 §5。
+   重建后必须跑 `python -m pyqcu.test --quick`（Slurm 1 DCU）30/30 PASS，并在
+   v3 重测所有受影响的 qcu MG 臂（显式 cache 对照作为 mandatory gate）。
+
+## 4. 防再犯规则（强制，写入 docs/skills/code comments/workbook README）
+
+1. **MG 数据必须在发布前检查预条件子是否真的工作**：
+   - 每个 qcu-mg 报告必须确认 `preconditioner_gate_events == 0` 且
+     `preconditioner_gate_disabled == False`；native log 不得出现
+     `FGMRES-GATE: preconditioner disabled` / window factor ≥ 0.9。
+   - 若 tuner 选 `mu_post >= 20` 而 mu8/10 出现数千迭代或被门控关闭：
+     **立即怀疑 in-run 层级损坏，不得把 mu35 当作“最佳配置”发布**。
+2. **每个新批次至少做一次 in-run vs 显式历史 cache 同配置对照**（同一库、
+   同一输入、同一 mu8/10）：迭代数应在同一量级（历史 L24 E20/nv3 ≈ 50–60 it，
+   显式 cache 与 in-run 应一致）；in-run 慢/门控关闭即停止发布并定位。
+3. **不得把别名 buffer 当作逆矩阵**：低内存 alias 只允许在其语义明确的旧算子
+   路径使用；任何需要 A_oo^{-1} 的新 solver 路径必须 fail-closed 或显式构建。
+4. **报告字段必须自洽**：`null_vector_seconds`、`null_vector_total_seconds`、
+   `in_run_setup.total_seconds`、`iterations`、`final_true_residual` 必须来自
+   同一次构建/求解；出现 1e-6 s 级 `null_vector_seconds` 必须排查覆盖 bug。
+5. **v2 qcu_mg_best_* 数据全部作废**：不得在文档/工作簿/skills 中继续引用其
+   MG 数值或由它得出的“BiCGStab 全面领先”结论；v3 重测替换前只作历史证据。
+
+## 5. 重建、快速门、v3 重测与资源台账
+
+### 5.1 库重建与快速门
+- 登录节点 `PYQCU_BUILD_JOBS=8 bash ./build-nv.sh`（源码含 §3 的
+  `multigrid.cu` + `lattice_clover_bistabcg.h` 修复）成功；
+  `cpp/cuda/qcu/libqcu.so` = `pyqcu/cuda/libqcu.so` sha256
+  **`3424ac3a739d89dbd5c332b5524b7a077b473b2f8ed7a0d6ebb9bd90f7696942`**
+  （旧库 d48247b2… 保留于 v2 日志/历史作业）。
+- 快速正确性门：作业 **76018495**（`fix3-quick`，1 task×4 CPU / 1 DCU，
+  `ulimit -c 0`，1 节点，sacct Elapsed **00:03:07**）：
+  `python -m pyqcu.test --quick` **30/30 PASS**（177.99 s；0 skip/fail/error/
+  timeout；lib 3424ac3a…，stdout/staged sha 相同）。
+
+### 5.2 L24/L32/L48 v3 重测（同一协议，仅 qcu MG 臂；standalone/QUDA 沿用 v2）
+
+- **Smoke 单格（L24 stout_laplace）** 作业 **76018496**（4 task×4 CPU / 4 DCU，
+  1 节点，sacct Elapsed **00:03:24**）：
+  - c64：`PASS it 31 solve 1.01833 s setup 34.204 s res 2.2938e-6`（strict
+    gate c64 FAIL，因 2.29e-6 > 1e-6，如实保留），tune winner `fgmres-mu10`
+    （1.024 s）；
+  - c128：**PASS 47 it / 1.69381 s / 真残差 6.0037e-9**，setup 34.111 s，
+    tune winner `fgmres-mu8`（1.693 s），`gate_events=0 / gate_disabled=False`。
+  - 对比 v2 同格 c128：4.2826 s / mu35 → 修复后 **1.6938 s / mu8**（2.53×）。
+- **L24 其余 5 格** 作业 **76018605**（4 task×4 CPU / 4 DCU，1 节点，
+  sacct Elapsed **00:10:06**）完成；**L32 6 格** 作业 **76018606**
+  （4 task×4 CPU / 4 DCU，1 节点，sacct Elapsed **00:32:16**）完成：
+  - L24 MG 修复后（v2 → v3）：stout_point c64 2.061→**0.860 s**
+    (mu6-pre4, 26 it)、c128 3.716→**1.509 s** (mu8, 43 it)；
+    stout_wall c64 2.037→**0.822 s** (mu6-pre4, 25 it)、c128
+    3.825→**1.501 s** (mu8, 41 it)；stout_laplace c64 2.615→**1.018 s**
+    (mu10, 31 it)、c128 4.283→**1.694 s** (mu8, 47 it)；raw 三格保持
+    bicgstab/mu8-pre4（约 0.10–0.41 s），所有 c64/c128 MG 均
+    `preconditioner_gate_events=0 / gate_disabled=False`。
+  - L32 MG 修复后：stout_point c64 6.273→**2.259 s** (mu8-pre4, 31 it)、
+    c128 10.869→**4.046 s** (mu10, 50 it)；stout_wall c64 5.481→**1.952 s**
+    (mu10, 29 it)、c128 9.946→**3.513 s** (mu10, 43 it)；stout_laplace
+    c64 7.321→**2.615 s** (mu8-pre4, 36 it)、c128 12.107→**4.270 s**
+    (mu10, 53 it)；raw 三格保持 bicgstab/mu8-pre4（0.19–0.77 s），
+    `gate_events=0 / gate_disabled=False`。
+- 全部作业 `ulimit -c 0`，提交前 `squeue -u $USER` 为空；同时最多 2 个
+  4-DCU 作业（8 DCU 账户上限），L48 单独占 8 DCU/4 节点；结束后 `scancel`
+  残留并确认队列为空。原始数据目录：
+  `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/`（v2 standalone/QUDA
+  文件保留，qcu MG 文件全部由本次重测覆盖）。
+- **L48 raw_point** 作业 **76019835**（4 节点 / 8 task×4 CPU / 8 DCU，
+  grid [2,1,1,4]，`--build-batch-size 1`，sacct Elapsed **00:07:08**，
+  `billing=32,cpu=32,gres/dcu=8`）COMPLETED：
+  - c64：PASS 20 it / **0.850548 s** / 真残差 1.8077e-7 / setup 102.669 s /
+    winner `bicgstab`；c128：PASS 25 it / **2.278082 s** / 真残差 2.5487e-9 /
+    setup 102.488 s / winner `bicgstab`；`gate_events=0 / gate_disabled=False`。
+    （L48 为 raw_point 简单工况，两精度 winner 仍为 bicgstab outer；
+    v2 错误值 0.8728/2.3285 s，主要为 setup 由 100.2→102.5 s 的真实 null
+    构建口径变化 + 正常波动，无层级质量问题。）
+- **状态**：所有端点作业 COMPLETED，`squeue -u $USER` 验收时为空；未重新
+  提交 standalone/QUDA 臂（未受此 bug 影响，保留 v2 原始文件与 lib d48247b2 /
+  QUDA 0ef07a60 身份）。
+- **v3 汇总（`ac9r-aligned-results-v3/aligned_summary.json`，130 rows / 26
+  summary / 286 tune / 65 QUDA tuning / 12 manifests，全部 qcu MG
+  `preconditioner_gate_events=0 / gate_disabled=False`，`null_vector_seconds`
+  与 `null_vector_total_seconds` 同量级）**：
+  - c64：qcu `mg_best` strict PASS **11/13**；QUDA tuned MG strict PASS
+    **12/13**；matched strict PASS 11，其中 `mg_best` 快于 QUDA MG **4/11**
+    （v2 错误数据为 2/11）；全部有效臂最快 strict PASS：qcu **11/13**、QUDA
+    **13/13**，qcu 更快 **5/13**（v2 错误数据为 1/13）。
+  - c128：qcu `mg_best` strict PASS **13/13**；QUDA tuned MG strict PASS
+    **13/13**；matched 13，其中 `mg_best` 快于 QUDA MG **6/13**（v2 为 4/13）；
+    全部有效臂最快 strict PASS：qcu **13/13**、QUDA **13/13**，qcu 更快
+    **6/13**（v2 为 0/13）。
+  - 非 strict-PASS 仍为 8 行 c64 stout 近奇异（原样保留，不冒充 PASS）：
+    L24 stout_point qcu_bicg_c64、L24 stout_laplace qcu_bicg_c64、
+    L24 stout_laplace qcu_mg_best_c64（2.294e-6 > 1e-6）、L32 stout_point
+    qcu_bicg_c64、L32 stout_wall qcu_bicg_c64、L32 stout_laplace qcu_bicg_c64、
+    L32 stout_laplace qcu_mg_best_c64（2.302e-6 > 1e-6）、L32 stout_laplace
+    quda_mg_n6_post8_c64（FAIL）。
+  - 典型修复结果：L24 stout_laplace c128 **4.283 s (mu35) → 1.694 s (mu8)**
+    / 47 it / 6.00e-9；L24 stout_wall c128 3.825→**1.501 s (mu8)**；L24
+    stout_point c128 3.716→**1.509 s (mu8)**；L32 stout_point c128
+    10.869→**4.046 s (mu10)**；L32 stout_wall c128 9.946→**3.513 s (mu10)**；
+    L32 stout_laplace c128 12.107→**4.270 s (mu10)**；L24/L32 stout c64 也
+    由 2.0–7.3 s 降到 **0.82–2.61 s**。所有报告 `gate_events=0`。
+  - 关键口径：L24 stout_laplace c128 在 v3 中 qcu `mg_best` 1.694 s 已快于
+    QUDA best `bicg_c128_mixed` 1.949 s（qcu/quda=0.869），也快于同库 qcu
+    standalone full 3.776 s / mixed 2.378 s；但历史 5.68× 的 BiCGStab 分母
+    是旧慢版 13.434 s，当前优化后同库 BiCGStab 缩短约 3.56×，因此跨版本
+    “5.68×”不能直接与当前加速比混用；同库同配置 MG/BiCG 对比必须使用当前
+    BiCGStab 基线。
+- **资源台账（全部 `ulimit -c 0`，提交前队列空，结束后队列空）**：
+
+| job | 用途 | 节点 | tasks×CPU | DCU | 实际 Elapsed | 结果 |
+|---|---|---|---:|---:|---:|---|
+| 76018495 | 重编库快速门 `pyqcu.test --quick` | 1 | 1×4 | 1 | 00:03:07 | **30/30 PASS**（177.99 s） |
+| 76018496 | L24 stout_laplace smoke（c64/c128 MG） | 1 | 4×4 | 4 | 00:03:24 | 均 PASS；c128 1.6938 s / mu8 |
+| 76018605 | L24 raw:point/wall/laplace + stout:point/wall（MG） | 1 | 4×4 | 4 | 00:10:06 | 5 格完成；gate_events=0 |
+| 76018606 | L32 6 格（MG） | 1 | 4×4 | 4 | 00:32:16 | 6 格完成；gate_events=0 |
+| 76019835 | L48 raw_point（MG，grid [2,1,1,4]） | 4 | 8×4（每节点 2×4） | 8 | 00:07:08 | 两精度 PASS；gate_events=0 |
+
+  最大并发：2 个 4-DCU 作业（8 DCU 账户上限），L48 单独占 8 DCU/4 节点；
+  无残留作业。登录节点仅做语法/审计/短命令与 `-j8` 编译（`build-nv.sh`）。
+
+### 5.3 交付物更新与审计门
+- 数据/工作簿：`ac9r-aligned-results-v3/aligned_summary.json`（130 rows /
+  286 tune）、`docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
+  （8 sheets，202 header comments / 214 total comments，含 gate_events、
+  true_final_residual、final_iterations、v3 MG 重测、README 三次错误警示）、
+  `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（sheets 08–10 已
+  按 v3 刷新，含 third correction note）。
+- 文档/日志/skills/代码注释：`docs/kunshan_pyquda_pyqucu_benchmark.md`
+  （顶部第三次警示、§6.10.1 全量 v3 表、§7 新计数）、`docs/AGENTS.md`、
+  `docs/mg_legacy_tune_20261212.md`、`docs/kupl_vs_cuda_algorithms_20261114.md`、
+  `docs/kunshan_pyquda_pyqucu_measurements-xlsx.md`；历史 workbook README 已
+  追加警示；`logs/v202612170959.txt` 顶部作废声明 + 本日志；任务书
+  `logs/v20261216.txt` 追加第三次纠正；skills（env-ac9r/cuda/multigrid/
+  benchmark/testing-pyquda/testing-qcu/env-kunshan/tune/kupl refs）与
+  `refer/huzc/{README.md,bench_pyqcu_pyquda.py,run_ac9r_aligned*.sh,
+  summarize_ac9r_aligned.py,make_ac9r_aligned_workbook.py,
+  make_measurements_workbook.py,run_kunshan_matrix.sh}`；代码注释
+  `multigrid.cu`、`lattice_clover_bistabcg.h`、`_distributed_mg_cache.py`、
+  `kupl_multigrid.py`、`worker.py`、`solve_case.py`、`benchmark_qcu_lime_mpi.py`、
+  `benchmark_quda_lime_mpi.py` 全部写入本次严重错误与防再犯规则。
+- 验收门：
+  - `python -m pyqcu.test --quick`（作业 76018495，新库 3424ac3a…）：
+    **30/30 PASS、0 skip/fail/error/timeout**（177.99 s）。
+  - `python -B -m pyqcu.test --check`：**20/20 PASS**。
+  - `python3 -B skills/pyqcu-docs/scripts/audit-docs-skills.py`：
+    **PASS docs=77 skills=46**。
+  - `bash skills/pyqcu-form/form-audit.sh`：**PASS**（46 技能、豁免 30 个既有
+    资产 finding）。
+  - 大文件闸门 `form-large-files-check.sh --root ...`：**通过**（限制
+    10,000,000 B）。
+  - `py_compile`（全部改动 Python）/`bash -n`（全部改动脚本）/
+    `git diff --check`：全部 PASS。
+- **第三次错误以后禁止再犯**：任何 qcu MG 数据发布前必须确认
+  `preconditioner_gate_events==0 && preconditioner_gate_disabled==False`，
+  `null_vector_seconds` 与 `null_vector_total_seconds` 同量级，且至少一个
+  representative cell 做 in-run vs 显式历史 cache 同配置 A/B（L24
+  stout_laplace c128 应 ~51–60 it / ~2 s）；tuner 选 `mu_post>=20` 且 mu8/10
+  数千迭代/门控关闭即视为层级损坏，禁止发布。

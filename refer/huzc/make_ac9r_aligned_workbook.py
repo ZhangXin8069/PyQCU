@@ -5,7 +5,13 @@ Corrected campaign 2026-12-17 PM (supersedes the 1000-iteration / smallE
 version): max_iter=5000, solver targets 5e-7/5e-9 with gates 1e-6/1e-8,
 qcu_mg_smallE_* fake-MG arms removed, every row exposes exact configuration
 and true_final_residual/final_iterations (plus medians/lists).  Evidence:
-logs/v202612170615.txt and the corrected review/correction log.
+logs/v202612172050.txt (third correction/v3), logs/v202612170959.txt (v2 correction), logs/v202612170615.txt (first correction).
+Third correction (2026-12-17 evening): v2 qcu_mg_best_* rows were invalidated
+by a broken in-run null basis (clover_odd_inv alias used as A_oo^{-1} by the
+symmetric BiCGStab preconditioner; FGMRES-GATE disabled it and tuner picked
+mu35).  This generator reads v3 (v2 standalone/QUDA + fixed MG re-runs);
+never publish MG rows with gate_disabled=True or without the explicit-cache
+spot check.
 """
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ import sys
 
 REPO = pathlib.Path('/work/home/ac9rhm6bgh/PyQCU')
 JOB = pathlib.Path('/work/home/ac9rhm6bgh/.claude/jobs/1ecae12b/tmp')
-BASE = JOB / 'ac9r-aligned-results-v2'
+BASE = JOB / 'ac9r-aligned-results-v3'
 SUMMARY = BASE / 'aligned_summary.json'
 OUT = REPO / 'docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx'
 CELL_ORDER = [f'{lat}:{c}' for lat in ('L24', 'L32') for c in
@@ -141,6 +147,7 @@ def build_sheets(data):
         'nv_iters', 'coarse_max_iter', 'coarse_tol_factor', 'restart',
         'build_batch_size', 'coarse_c64', 'fine64', 'tune_best_label',
         'tune_best_config', 'tune_candidates', 'preconditioner_gate_disabled',
+        'preconditioner_gate_events',
         'quda_solver', 'quda_levels', 'quda_nvec_resolved', 'quda_mg_block',
         'quda_nu_pre', 'quda_nu_post', 'quda_inverter', 'quda_precision',
         'quda_sloppy_precision', 'quda_mixed_precision_mg', 'quda_tol',
@@ -203,6 +210,7 @@ def build_sheets(data):
                     'tune_best_config': val(r, 'tune_best_config'),
                     'tune_candidates': val(r, 'tune_candidates'),
                     'preconditioner_gate_disabled': val(r, 'preconditioner_gate_disabled'),
+                    'preconditioner_gate_events': val(r, 'preconditioner_gate_events'),
                     'quda_solver': val(r, 'quda_solver'),
                     'quda_levels': val(r, 'quda_levels'),
                     'quda_nvec_resolved': str(val(r, 'quda_nvec_resolved')),
@@ -244,7 +252,7 @@ def build_sheets(data):
         'qcu_mg_best_coarse_max_iter', 'qcu_mg_best_coarse_tol_factor', 'qcu_mg_best_restart',
         'qcu_mg_best_build_batch_size', 'qcu_mg_best_coarse_c64', 'qcu_mg_best_fine64',
         'qcu_mg_best_tune_winner', 'qcu_mg_best_tune_best_config', 'qcu_mg_best_tune_candidates',
-        'qcu_mg_best_preconditioner_gate_disabled',
+        'qcu_mg_best_preconditioner_gate_disabled', 'qcu_mg_best_preconditioner_gate_events',
         'quda_best_arm', 'quda_best_config', 'quda_best_s', 'quda_best_true_final_residual',
         'quda_best_final_iterations', 'quda_best_iterations_median', 'quda_best_gate', 'quda_best_job_id',
         'quda_mg_config', 'quda_mg_s', 'quda_mg_true_final_residual', 'quda_mg_final_iterations',
@@ -335,6 +343,7 @@ def build_sheets(data):
                     'qcu_mg_best_tune_best_config': qmg.get('tune_best_config'),
                     'qcu_mg_best_tune_candidates': qmg.get('tune_candidates'),
                     'qcu_mg_best_preconditioner_gate_disabled': qmg.get('preconditioner_gate_disabled'),
+                    'qcu_mg_best_preconditioner_gate_events': qmg.get('preconditioner_gate_events'),
                 })
                 if qd:
                     row.update({'quda_best_arm': qd.get('arm'),
@@ -479,7 +488,7 @@ def build_sheets(data):
         ('quda_boundary', 'full QUDA CMake 未开 GPU_MULTIGRID_DOUBLE；c128 MG 为 QUDA 标准 mixed precision（double outer + single MG kernels）；L48 c128 mg_best 只开 coarse-c64（16GB DCU 边界），L48 mg_best 使用 --build-batch-size 1（batch4/2 VMFault 证据保留）。'),
         ('other_configs', '保留的其他配置：qcu standalone c64 / c128 full / c128 mixed；qcu mg_best c64/c128（11 tune 候选全量）；QUDA tuned bicg c64 / c128 full / c128 mixed / MG c64 / MG c128。smallE 不再包含。'),
         ('l48_batch_retry', 'L48 raw_point 旧 batch4/2 在 multigrid_quda_tagged_fill 触发 VMFault；本重测使用 --build-batch-size 1，失败证据保留为旧日志历史。'),
-        ('evidence', '完整协议/结果/资源台账：logs/v202612170615.txt（旧错误）与 2026-12-17 PM 纠正日志；原始 JSON/log/manifest/tunecache 在 ~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/。'),
+        ('evidence', '完整协议/结果/资源台账：logs/v202612172050.txt（第三次纠正：in-run null-builder 别名 bug 与 v3 重测）；日志 logs/v202612170959.txt（v2 四项纠正历史）；原始 JSON/log/manifest/tunecache 在 ~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/。'),
     ]
 
     return {
@@ -508,7 +517,7 @@ def build_sheets(data):
             '作业号/manifest/tunecache/sacct state/elapsed/资源；所有作业 ulimit -c 0。',
             job_headers, jrows),
         '07_Aligned_Notes': (
-            '四项严重错误更正、协议与口径说明',
+            '三次严重错误更正、协议与口径说明',
             'max_iter/solver target/gate、smallE 剔除、qcu-mg 配置展开、真残差/真迭代定义、QUDA 边界与证据路径。',
             ['item', 'value'], [{'item': k, 'value': v} for k, v in notes_rows]),
     }
@@ -535,6 +544,22 @@ removed completely from runner, matrix, summary, docs and workbook;
 every row/summary now carries true_final_residual and final_iterations (plus
 iterations_median/iterations_per_solve/iterations_source).
 
+THIRD SEVERE ERROR CORRECTION (2026-12-17 evening): the v2 qcu_mg_best_*
+in-run rows were invalidated by a silent alias bug -- the CUDA null-vector
+builder only built A_ee^{-1} and A_oo and aliased clover_odd_inv =
+clover_even_inv, while the default symmetric BiCGStab preconditioner (since
+92b889cb) consumed it as A_oo^{-1}; the coarse basis became garbage,
+FGMRES-GATE disabled the preconditioner (window factor ~0.90), mu8/10 needed
+1600-1900 it / 8-9 s, and the tuner was forced to mu35 (L24 stout_laplace c128
+4.28 s).  On the same library the explicit historical cache needed 51 it /
+1.943 s (mu10).  Fixed by forcing SYMMETRIC=0/EVEN=0 for null-builder inner
+solves in multigrid.cu plus an alias fail-closed guard in
+lattice_clover_bistabcg.h; all qcu MG arms were re-measured in v3 with the
+rebuilt library (sha256 3424ac3a...).  v2 qcu MG rows must not be cited;
+pre-publish check: preconditioner_gate_events==0, gate_disabled==False and an
+explicit-cache in-run spot check (~51-60 it / ~2 s).  Standalone QCU (v2,
+lib d48247b2) and QUDA data are unaffected.
+
 Protocol: solver target 5e-7 (c64) / 5e-9 (c128) while the strict independent
 acceptance gate stays 1e-6 / 1e-8 (strict PASS requires status==PASS AND
 converged AND residual <= 1.05*gate_tol).  cuda-qcu MG = mg_best E20
@@ -544,23 +569,24 @@ coarse-max-iter 8, coarse-tol-factor 1e9, restart 5, in-run, --tune-solver
 PYQCU_MG_FINE64=1 (L48 c128 coarse-c64 only).  Full QUDA (quda-install-full
 0ef07a60...) uses QUDA_ENABLE_TUNING=1 + --quda-tuning + --solve-tol 5e-7/5e-9
 + --tol 1e-6/1e-8 + --max-iter 5000; warmup>=1; steady post-tune; tunecache and
-logs retained.  Evidence: logs/v202612170615.txt and the 2026-12-17 PM
-correction log; raw results in ~/.claude/jobs/1ecae12b/tmp/
-ac9r-aligned-results-v2/.  Old aligned workbook at commit 02f6a27b is
+logs retained.  Evidence: logs/v202612172050.txt (third correction/v3), logs/v202612170959.txt
+(v2 four-error correction) and logs/v202612170615.txt; raw results in
+~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/ (v2 standalone/QUDA copied;
+qcu MG code=1 invalidated by the null-basis alias bug).  Old aligned workbook at commit 02f6a27b is
 historical only and must not be cited as valid primary data.
 '''
     readme_meta = {
         '页面标题': 'AC9R 纠正后对齐最佳配置 + 满血 tuned QUDA 重测数据工作簿 — 00_README / 读数口径',
-        '生成说明': '由 refer/huzc/make_ac9r_aligned_workbook.py + workbook_xlsx.py 从 ac9r-aligned-results-v2 的 aligned_summary.json、原始 report JSON/日志、manifest 与 tunecache 指纹生成；所有实测数值保留原始精度；颜色与批注仅辅助阅读。',
+        '生成说明': '由 refer/huzc/make_ac9r_aligned_workbook.py + workbook_xlsx.py 从 ac9r-aligned-results-v3 的 aligned_summary.json、原始 report JSON/日志、manifest 与 tunecache 指纹生成；所有实测数值保留原始精度；颜色与批注仅辅助阅读。',
         '工作簿': 'AC9R 纠正后对齐 best-config + 满血 tuned QUDA 重测数据工作簿（2026-12-17 PM；真实 Excel .xlsx，含列批注与读数口径）',
-        '生成脚本': 'refer/huzc/make_ac9r_aligned_workbook.py + summarize_ac9r_aligned.py + workbook_xlsx.py（从 ~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2 生成）',
-        '数据源': '~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/{L24,L32,L48}/... report JSON/log、aligned_summary.json、manifest_*.json、quda tunecache.tsv 指纹',
-        '任务书/结论': 'logs/v202612170615.txt（旧错误）与 2026-12-17 PM 纠正日志；docs/kunshan_pyquda_pyqucu_benchmark.md §6.10.1；docs/AGENTS.md',
+        '生成脚本': 'refer/huzc/make_ac9r_aligned_workbook.py + summarize_ac9r_aligned.py + workbook_xlsx.py（从 ~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3 生成）',
+        '数据源': '~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/{L24,L32,L48}/... report JSON/log、aligned_summary.json、manifest_*.json、quda tunecache.tsv 指纹',
+        '任务书/结论': 'logs/v202612172050.txt（第三次：in-run null-builder 别名 bug + v3 重测）；logs/v202612170959.txt（v2 四项纠正历史）；docs/kunshan_pyquda_pyqucu_benchmark.md §6.10.1；docs/AGENTS.md',
         'Markdown 镜像': '无独立 Markdown 镜像；摘要见纠正日志 §4 与 docs/kunshan_pyquda_pyqucu_benchmark.md §6.10.1',
         '生成依赖': 'openpyxl（生成时加载 job tmp pydeps；原始结果 JSON/log 保留在 job tmp）',
         '空值语义': '空单元格 = 原始报告/汇总器未提供或不适用（如 standalone 无 setup 分项），不是 0。',
         '缺失/失败保留': 'FAIL、MISSING、VMFault/hit max_iter 记录均保留；严格门未通过行不进入最佳；L48 batch4/2 失败证据保留为历史并在 07_Aligned_Notes 说明。',
-        '数据来源行': '数据来源：~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/ 与纠正日志；列口径见 00_README。',
+        '数据来源行': '数据来源：~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/ 与纠正日志；列口径见 00_README。',
         '默认表注释': '由 aligned_summary.json 与原始 report JSON/log 生成；点击表头查看列注释。',
     }
     sheet_notes = {
@@ -570,7 +596,7 @@ historical only and must not be cited as valid primary data.
         '04_Aligned_MG_Tune': '286 行（11 候选 × 13 cell × 2 dtype）；is_best=True 为 winner',
         '05_Aligned_QUDA_Tuning': '65 行（13 cell × 5 QUDA 臂）；tunecache 指纹/日志/真残差/真迭代',
         '06_Aligned_JobLedger': '由 manifest_*.json 与 sacct 生成（含纠正后新作业）',
-        '07_Aligned_Notes': '四项严重错误声明、纠正协议、smallE 剔除、qcu-mg 配置口径、真残差/真迭代定义与证据路径',
+        '07_Aligned_Notes': '三次严重错误声明（含 in-run null-builder 别名 bug 与 v3 重测）、纠正协议、smallE 剔除、qcu-mg 配置口径、gate_events 自检、真残差/真迭代定义与证据路径',
     }
     stats = workbook_xlsx.write_xlsx(
         OUT, order, readme,

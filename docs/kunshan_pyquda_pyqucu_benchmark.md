@@ -12,14 +12,16 @@
 > 候选、in-run setup 分项、冒烟/验证、全量 sacct 台账、事故修复与源文件索引、
 > 解向量直接比对、自旋基诊断与 QCU 混合精度 BiCGStab 全部实例对照；
 > 由 `refer/huzc/make_measurements_workbook.py` + `workbook_xlsx.py` 从 JSON 实测产物自动生成；真实 `.xlsx` 含 00_README、每表 title/desc/note 行、逐列表头批注与 FAIL/best 单元格注释）。
-> 2026-12-17 PM 纠正后主工作簿：**对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA
+> 2026-12-17 PM + 晚第三次纠正主工作簿（v3）：**对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA
 > 重测主数据** `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
 > （00_README + 7 数据表：10 个有效 arm 配置定义、130 行 matrix rows（smallE 假 MG
-> 已剔除）、26 行 summary（含精确配置/独立 true_final_residual/final_iterations）、
-> 286 行 mg_best tune 候选、65 行 QUDA tuning 证据、job ledger、四项严重错误更正/
-> 协议；`max_iter=5000`、solver target c64 5e-7/c128 5e-9、gate c64 1e-6/c128 1e-8；
-> `mg_best` E20/grid4444/nv3 + `--tune-solver`；QUDA `QUDA_ENABLE_TUNING=1` +
-> `--quda-tuning` + `--solve-tol`）；旧 156 行 aligned（`02f6a27b`）仅历史保留；
+> 已剔除）、26 行 summary（含精确配置/独立 true_final_residual/final_iterations/
+> preconditioner_gate_events）、286 行 mg_best tune 候选、65 行 QUDA tuning 证据、
+> job ledger、三次严重错误更正/协议；`max_iter=5000`、solver target c64 5e-7/c128
+> 5e-9、gate c64 1e-6/c128 1e-8；`mg_best` E20/grid4444/nv3 + `--tune-solver`；
+> QUDA `QUDA_ENABLE_TUNING=1` + `--quda-tuning` + `--solve-tol`）；v2 qcu MG
+> in-run 行因 null-builder 别名 bug 作废并由 v3 重测替换（`logs/v202612172050.txt`）；
+> 旧 156 行 aligned（`02f6a27b`）仅历史保留；
 > 旧 `docs/ac9r_latest_cuda_qcu_full_quda_measurements.xlsx`（12 表）、
 > `docs/kunshan_baseline_cuda_qcu_full_quda_measurements.xlsx`（29 表 stab74
 > 基线）与 `docs/ac9r_kunshan_cuda_qcu_quda_comparison_summary.xlsx`（旧 8 表 +
@@ -69,6 +71,29 @@
 > QUDA `--solve-tol` 5e-7/5e-9 与 `--tol` 1e-6/1e-8 分离、full build + tune ON。
 > 旧 `02f6a27b` aligned 数据仅历史保留，不得再作为主数据引用；新主数据见
 > 纠正日志 `logs/v202612170959.txt`、aligned 工作簿与 §6.10.1。
+
+> **⚠ 第三次严重实测错误与纠正（2026-12-17 晚）**：v2 aligned 的
+> **`qcu_mg_best_*` in-run** 行被静默代码缺陷污染并已作废。CUDA in-run
+> null-vector builder 只构建 `A_ee^{-1}` 与 `A_oo`，把 `clover_odd_inv` 别名
+> 为 `clover_even_inv`；`92b889cb` 后默认开启的 symmetric BiCGStab 预条件却把
+> 它当真实 `A_oo^{-1}`，粗空间变成垃圾 → V-cycle 几乎只剩平滑，FGMRES-GATE
+> 关闭预条件（window factor ~0.90），mu8/10 需要 1600–1900 it / 8–9 s，
+> tuner 被迫选 `mu35`（L24 stout_laplace c128 4.28 s）。同一当前库下显式历史
+> cache（`cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5` + fine64）仅 **51 it /
+> 1.943 s**（mu10，gate_events=0），强制 `SYMMETRIC=0` 的 in-run 为 50 it /
+> 1.97 s；历史 2.367 s/60 it 的 5.68× 数据真实存在（但其 BiCGStab 分母
+> 13.434 s 是旧版；当前优化后 BiCGStab 为 3.776 s，故同库可比的 MG/BiCG 应约
+> 1.94×，而非 v2 所显示的 BiCG 领先）。修复：`cpp/cuda/qcu/src/multigrid.cu`
+> null builder 强制 `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`（旧 odd-Schur
+> 内层，只用 A_ee^{-1} 与 A_oo，不增 L48 显存）；`lattice_clover_bistabcg.h`
+> 对 `clover_oo_inv==clover_ee_inv` alias fail-closed；`kupl_multigrid.py`
+> 修 `null_vector_seconds` 报告覆盖 bug。v2 qcu MG 数据作废；v3 用重编库
+> （sha256 `3424ac3a…`）重测全部 qcu MG 臂，强制 `preconditioner_gate_events==0`
+> / `gate_disabled==False` + 显式 cache 对照。**禁再犯**：tuner 选出
+> `mu_post≥20` 且 mu8/10 数千迭代/门控关闭 = 层级损坏信号，不得发布；详见
+> `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。原 v2 MG 表/计数
+> 已被 v3 替换（见 §6.10.1 与工作簿）；standalone QCU（旧库 d48247b2）与
+> QUDA 数据不受此 bug 影响。
 
 ## 1. 任务定义
 
@@ -1351,7 +1376,7 @@ FAILED 00:13:10）：**
 
 > **⚠ 口径限定**：本节 2026-12-16 AC9R QUDA 运行是 `QUDA_ENABLE_TUNING=0`
 > tune-off（full 构建，非满血 tuned）；数值仅作历史复现，不作“满血 tuned QUDA”
-> 结论。对齐满血 tuned QUDA 重测主数据见 §6.10.1 / `logs/v202612170615.txt`。
+> 结论。对齐满血 tuned QUDA 重测主数据见 §6.10.1 / `logs/v202612170615.txt`（v3 第三次纠正主数据见 `logs/v202612172050.txt`，v2 qcu MG 行因 in-run null-builder 别名 bug 作废）。
 
 按本表 Kunshan 满血配置（§2）在 AC9R（DTK 25.04.2、Z100SM/gfx906）单独构建并
 安装 full-build QUDA 库（本节 tune-off；源码 `af7e15080` + 3 个 Kunshan HIP 补丁；`libquda.so`
@@ -1388,7 +1413,9 @@ warmup 1 / repeat 2）。结果全部 PASS：
 > 配置，不是对齐 `mg_best`。本节“15 项全部快于满血 QUDA”与“MG 小 E 优化”
 > 结论**已作废**，不得再作为最佳配置 / 满血 tuned QUDA 结论；对齐 `mg_best` +
 > 满血 tuned QUDA 的主数据（2026-12-17 PM 纠正：max-iter 5000、smallE 剔除、
-> 130 行、含精确配置/真残差/真迭代）见 §6.10.1 与纠正日志/aligned 工作簿 v2。
+> 130 行、含精确配置/真残差/真迭代）见 §6.10.1 与纠正日志/aligned 工作簿 v3
+> （2026-12-17 晚第三次纠正：v2 qcu MG 行因 in-run null-builder 别名 bug 作废，
+> 详见 `logs/v202612172050.txt`）。
 > 对齐 standalone 计数与 MG 详见 §6.10.1（旧 156 行数据仅历史）。
 
 `28_QCU_MixedPrecision_BiCGStab` 的 5 个多 rank standalone G40 缺口场景
@@ -1612,7 +1639,7 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
   由同一 HDF5 直接转换，双方读取同一文件并 `--stout-already-applied`）。
 
 
-### 6.10.1 纠正后对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（2026-12-17 PM，主数据）
+### 6.10.1 纠正后对齐 stab74-Kunshan 最佳配置 + 满血 tuned QUDA 重测（2026-12-17 PM + 晚第三次纠正，主数据 v3）
 
 按用户 2026-12-17 指示，在上一轮 aligned 数据发现四项严重错误后重测并替换为主数据：
 
@@ -1635,13 +1662,23 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
   `parameter_contract.tuning_enabled=true`。L48 c128 `mg_best` 只开 coarse-c64
   （16GB DCU 边界），L48 `mg_best` 用 `--build-batch-size 1`（旧 batch4/2
   VMFault 证据保留为历史）。
+- **第三次纠正（2026-12-17 晚）**：v2 `qcu_mg_best_*` **in-run** 行因 CUDA
+  null-builder 的 `clover_odd_inv=clover_even_inv` 别名被默认 symmetric
+  BiCGStab 当 `A_oo^{-1}` 而作废：FGMRES-GATE 关闭预条件（factor ~0.90），
+  mu10 1934 it/9.34 s，tuner 被迫选 mu35 4.28 s；同库显式历史 cache 为
+  **51 it/1.943 s**；历史 2.367 s/60 it/5.68× 真实但分母含旧慢 BiCGStab。
+  修复：`multigrid.cu` null builder 强制 `SYMMETRIC=0/EVEN=0`；
+  `lattice_clover_bistabcg.h` alias fail-closed；重建库 sha256 `3424ac3a…`，
+  v3 重测全部 qcu MG 臂；每臂必须 `preconditioner_gate_events==0` 且
+  `gate_disabled==False`，并做显式 cache A/B 对照（~51–60 it/~2 s）；v2
+  setup 的 8.6 s 也因该 bug 虚快，修复后 L24 setup ~34 s（真实 null 构建）。
 - **数据**：L24/L32 6 格 + L48 raw_point =13 cell ×10 arms =130 行；
   aligned 工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`
   （00_README + 7 数据表：10 arm configs、130 matrix rows、26 summary、286
-  mg_best tune 候选、65 QUDA tuning 证据、job ledger、四项错误更正/协议）；
-  完整 JSON/log/manifest/tunecache 在 `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v2/`。
-  旧 `02f6a27b` aligned 数据（156 行、含 smallE、max-iter 1000、缺真残差/真迭代）
-  仅历史保留。
+  mg_best tune 候选、65 QUDA tuning 证据、job ledger、三次错误更正/协议）；
+  完整 JSON/log/manifest/tunecache 在 `~/.claude/jobs/1ecae12b/tmp/ac9r-aligned-results-v3/`
+  （v2 standalone/QUDA 文件沿用；qcu MG 全部用重编库重测）。旧 v2 qcu MG
+  行与 `02f6a27b` aligned 数据（156 行）仅历史保留，不得引用。
 
 **配置定义（10 个有效 arm；逐项来自 `01_Aligned_Configs`）**
 
@@ -1668,24 +1705,24 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
 | L24 | raw_wall | c128 | `qcu_bicg_c128_mixed` | 0.0848 (24 / 2.113e-09) | PASS | `quda_bicg_c128_mixed` | 0.0798 (24 / 3.267e-09) | PASS | 1.0621 |
 | L24 | raw_laplace | c64 | `qcu_bicg_c64` | 0.0650 (20 / 8.904e-07) | PASS | `quda_bicg_c64` | 0.0612 (20 / 4.049e-07) | PASS | 1.0607 |
 | L24 | raw_laplace | c128 | `qcu_bicg_c128_mixed` | 0.0950 (28 / 1.022e-09) | PASS | `quda_bicg_c128_mixed` | 0.0876 (27 / 1.882e-09) | PASS | 1.0838 |
-| L24 | stout_point | c64 | `qcu_mg_best_c64` | 2.0610 (31 / 3.221e-07) | PASS | `quda_bicg_c64` | 1.1781 (507 / 4.917e-07) | PASS | 1.7494 |
-| L24 | stout_point | c128 | `qcu_bicg_c128_mixed` | 2.0490 (682 / 4.677e-09) | PASS | `quda_bicg_c128_mixed` | 1.7436 (710 / 4.754e-09) | PASS | 1.1751 |
-| L24 | stout_wall | c64 | `qcu_bicg_c64` | 1.5030 (507 / 1.046e-06) | PASS | `quda_bicg_c64` | 1.2187 (519 / 4.942e-07) | PASS | 1.2333 |
-| L24 | stout_wall | c128 | `qcu_bicg_c128_mixed` | 2.0378 (682 / 3.404e-09) | PASS | `quda_bicg_c128_mixed` | 1.9694 (744 / 4.872e-09) | PASS | 1.0347 |
-| L24 | stout_laplace | c64 | `—` | — (— / —) | FAIL | `quda_mg_n6_post8_c64` | 4.2410 (256 / 9.851e-07) | PASS |  |
-| L24 | stout_laplace | c128 | `qcu_bicg_c128_mixed` | 2.3777 (790 / 3.449e-09) | PASS | `quda_bicg_c128_mixed` | 1.9485 (798 / 4.911e-09) | PASS | 1.2203 |
+| L24 | stout_point | c64 | `qcu_mg_best_c64` | 0.8596 (26 / 3.239e-07) | PASS | `quda_bicg_c64` | 1.1781 (507 / 4.917e-07) | PASS | 0.7297 |
+| L24 | stout_point | c128 | `qcu_mg_best_c128` | 1.5085 (43 / 2.621e-09) | PASS | `quda_bicg_c128_mixed` | 1.7436 (710 / 4.754e-09) | PASS | 0.8652 |
+| L24 | stout_wall | c64 | `qcu_mg_best_c64` | 0.8216 (25 / 3.758e-07) | PASS | `quda_bicg_c64` | 1.2187 (519 / 4.942e-07) | PASS | 0.6742 |
+| L24 | stout_wall | c128 | `qcu_mg_best_c128` | 1.5009 (40 / 3.398e-09) | PASS | `quda_bicg_c128_mixed` | 1.9694 (744 / 4.872e-09) | PASS | 0.7621 |
+| L24 | stout_laplace | c64 | `—` | — (None / —) | FAIL | `quda_mg_n6_post8_c64` | 4.2410 (256 / 9.851e-07) | PASS |  |
+| L24 | stout_laplace | c128 | `qcu_mg_best_c128` | 1.6938 (47 / 6.004e-09) | PASS | `quda_bicg_c128_mixed` | 1.9485 (798 / 4.911e-09) | PASS | 0.8693 |
 | L32 | raw_point | c64 | `qcu_bicg_c64` | 0.1081 (17 / 5.155e-07) | PASS | `quda_bicg_c64` | 0.0944 (19 / 3.556e-07) | PASS | 1.1448 |
 | L32 | raw_point | c128 | `qcu_bicg_c128_mixed` | 0.1599 (24 / 2.380e-09) | PASS | `quda_bicg_c128_mixed` | 0.1424 (24 / 2.225e-09) | PASS | 1.1228 |
 | L32 | raw_wall | c64 | `qcu_bicg_c64` | 0.1144 (18 / 3.364e-07) | PASS | `quda_bicg_c64` | 0.0904 (18 / 4.115e-07) | PASS | 1.2658 |
 | L32 | raw_wall | c128 | `qcu_bicg_c128_mixed` | 0.1714 (26 / 1.688e-09) | PASS | `quda_bicg_c128_mixed` | 0.1413 (24 / 2.751e-09) | PASS | 1.2132 |
 | L32 | raw_laplace | c64 | `qcu_bicg_c64` | 0.1262 (20 / 9.274e-07) | PASS | `quda_bicg_c64` | 0.0988 (20 / 4.345e-07) | PASS | 1.2767 |
 | L32 | raw_laplace | c128 | `qcu_bicg_c128_mixed` | 0.1829 (28 / 1.214e-09) | PASS | `quda_bicg_c128_mixed` | 0.1494 (26 / 2.877e-09) | PASS | 1.2242 |
-| L32 | stout_point | c64 | `qcu_mg_best_c64` | 6.2735 (46 / 3.275e-07) | PASS | `quda_bicg_c64` | 2.9251 (710 / 4.482e-07) | PASS | 2.1447 |
-| L32 | stout_point | c128 | `qcu_bicg_c128_mixed` | 5.5103 (946 / 3.504e-09) | PASS | `quda_bicg_c128_mixed` | 4.2360 (986 / 4.903e-09) | PASS | 1.3008 |
-| L32 | stout_wall | c64 | `qcu_mg_best_c64` | 5.4807 (40 / 4.235e-07) | PASS | `quda_bicg_c64` | 2.5702 (623 / 4.976e-07) | PASS | 2.1324 |
-| L32 | stout_wall | c128 | `qcu_bicg_c128_mixed` | 5.0383 (866 / 3.608e-09) | PASS | `quda_bicg_c128_mixed` | 4.0750 (949 / 3.331e-09) | PASS | 1.2364 |
-| L32 | stout_laplace | c64 | `—` | — (— / —) | FAIL | `quda_bicg_c64` | 23.4472 (5000 / 9.055e-07) | PASS |  |
-| L32 | stout_laplace | c128 | `qcu_bicg_c128_mixed` | 6.1618 (1042 / 5.562e-09) | PASS | `quda_bicg_c128_mixed` | 4.6542 (1099 / 4.549e-09) | PASS | 1.3239 |
+| L32 | stout_point | c64 | `qcu_mg_best_c64` | 2.2595 (31 / 3.295e-07) | PASS | `quda_bicg_c64` | 2.9251 (710 / 4.482e-07) | PASS | 0.7724 |
+| L32 | stout_point | c128 | `qcu_mg_best_c128` | 4.0460 (48 / 1.998e-09) | PASS | `quda_bicg_c128_mixed` | 4.2360 (986 / 4.903e-09) | PASS | 0.9552 |
+| L32 | stout_wall | c64 | `qcu_mg_best_c64` | 1.9521 (29 / 3.487e-07) | PASS | `quda_bicg_c64` | 2.5702 (623 / 4.976e-07) | PASS | 0.7595 |
+| L32 | stout_wall | c128 | `qcu_mg_best_c128` | 3.5133 (43 / 3.107e-09) | PASS | `quda_bicg_c128_mixed` | 4.0750 (949 / 3.331e-09) | PASS | 0.8622 |
+| L32 | stout_laplace | c64 | `—` | — (None / —) | FAIL | `quda_bicg_c64` | 23.4472 (5000 / 9.055e-07) | PASS |  |
+| L32 | stout_laplace | c128 | `qcu_mg_best_c128` | 4.2697 (54 / 4.761e-09) | PASS | `quda_bicg_c128_mixed` | 4.6542 (1099 / 4.549e-09) | PASS | 0.9174 |
 | L48 | raw_point | c64 | `qcu_bicg_c64` | 0.4832 (17 / 5.308e-07) | PASS | `quda_bicg_c64` | 0.5291 (18 / 2.806e-07) | PASS | 0.9133 |
 | L48 | raw_point | c128 | `qcu_bicg_c128_mixed` | 0.8416 (26 / 3.666e-09) | PASS | `quda_bicg_c128_mixed` | 0.7780 (23 / 4.672e-09) | PASS | 1.0818 |
 
@@ -1693,66 +1730,66 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
 
 | lattice | cell | dtype | qcu mg_best tune | qcu s (it / true_res) | gate | qcu it_median | QUDA MG s (it / true_res) | gate | mg_best/QUDA_MG |
 |---|---|---|---|---:|---|---:|---:|---|---:|
-| L24 | raw_point | c64 | bicgstab | 0.1034 (21 / 2.015e-07) | PASS | 21 | 0.0761 (4 / 3.991e-07) | PASS | 1.359 |
-| L24 | raw_point | c128 | fgmres-mu6-pre4 | 0.4298 (7 / 1.115e-09) | PASS | 8 | 0.1271 (6 / 6.295e-10) | PASS | 3.3804 |
-| L24 | raw_wall | c64 | bicgstab | 0.1028 (20 / 2.439e-07) | PASS | 20 | 0.0745 (4 / 4.699e-07) | PASS | 1.379 |
-| L24 | raw_wall | c128 | bicgstab | 0.3523 (25 / 2.360e-09) | PASS | 25 | 0.1273 (6 / 7.238e-10) | PASS | 2.7665 |
-| L24 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.1651 (4 / 6.323e-07) | PASS | 4 | 0.0911 (5 / 3.037e-07) | PASS | 1.8119 |
-| L24 | raw_laplace | c128 | bicgstab | 0.3762 (27 / 5.067e-09) | PASS | 27 | 0.1280 (6 / 3.612e-09) | PASS | 2.9379 |
-| L24 | stout_point | c64 | fgmres-mu35 | 2.0610 (31 / 3.221e-07) | PASS | 31 | 2.1892 (132 / 4.800e-07) | PASS | 0.9414 |
-| L24 | stout_point | c128 | fgmres-mu35 | 3.7162 (49 / 2.298e-09) | PASS | 49 | 4.0861 (212 / 4.828e-09) | PASS | 0.9095 |
-| L24 | stout_wall | c64 | fgmres-mu35 | 2.0365 (31 / 3.858e-07) | PASS | 31 | 2.6232 (151 / 4.807e-07) | PASS | 0.7763 |
-| L24 | stout_wall | c128 | fgmres-mu35 | 3.8252 (49 / 3.550e-09) | PASS | 49 | 4.4269 (230 / 4.937e-09) | PASS | 0.8641 |
-| L24 | stout_laplace | c64 | fgmres-mu35 | 2.6153 (40 / 2.642e-06) | FAIL | 40 | 4.2410 (256 / 9.851e-07) | PASS | 0.6167 |
-| L24 | stout_laplace | c128 | fgmres-mu35 | 4.2826 (57 / 6.313e-09) | PASS | 57 | 5.3780 (279 / 4.750e-09) | PASS | 0.7963 |
-| L32 | raw_point | c64 | bicgstab | 0.1864 (20 / 3.018e-07) | PASS | 20 | 0.1382 (4 / 3.652e-07) | PASS | 1.3487 |
-| L32 | raw_point | c128 | bicgstab | 0.7024 (25 / 2.762e-09) | PASS | 25 | 0.2239 (6 / 6.072e-10) | PASS | 3.1375 |
-| L32 | raw_wall | c64 | bicgstab | 0.1910 (21 / 2.628e-07) | PASS | 21 | 0.1656 (5 / 9.406e-08) | PASS | 1.1534 |
-| L32 | raw_wall | c128 | bicgstab | 0.7019 (25 / 2.656e-09) | PASS | 25 | 0.2240 (6 / 7.926e-10) | PASS | 3.1329 |
-| L32 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.3143 (4 / 5.888e-07) | PASS | 4 | 0.1650 (5 / 3.124e-07) | PASS | 1.9045 |
-| L32 | raw_laplace | c128 | bicgstab | 0.7613 (27 / 5.715e-09) | PASS | 27 | 0.2236 (6 / 4.186e-09) | PASS | 3.4051 |
-| L32 | stout_point | c64 | fgmres-mu35 | 6.2735 (46 / 3.275e-07) | PASS | 46 | 5.0027 (162 / 4.808e-07) | PASS | 1.254 |
-| L32 | stout_point | c128 | fgmres-mu35 | 10.8685 (69 / 2.208e-09) | PASS | 69 | 9.0636 (264 / 4.796e-09) | PASS | 1.1991 |
-| L32 | stout_wall | c64 | fgmres-mu35 | 5.4807 (40 / 4.235e-07) | PASS | 40 | 5.2780 (171 / 4.850e-07) | PASS | 1.0384 |
-| L32 | stout_wall | c128 | fgmres-mu35 | 9.9465 (63 / 3.772e-09) | PASS | 63 | 9.4398 (274 / 4.820e-09) | PASS | 1.0537 |
-| L32 | stout_laplace | c64 | fgmres-mu35 | 7.3210 (53 / 2.257e-06) | FAIL | 53 | 9.6812 (308 / 1.244e-06) | FAIL | 0.7562 |
-| L32 | stout_laplace | c128 | fgmres-mu35 | 12.1066 (76 / 5.827e-09) | PASS | 76 | 12.4759 (358 / 4.878e-09) | PASS | 0.9704 |
-| L48 | raw_point | c64 | bicgstab | 0.8728 (20 / 1.873e-07) | PASS | 20 | 0.6758 (4 / 4.432e-07) | PASS | 1.2914 |
-| L48 | raw_point | c128 | bicgstab | 2.3285 (26 / 1.467e-09) | PASS | 26 | 1.1162 (6 / 7.158e-10) | PASS | 2.0862 |
+| L24 | raw_point | c64 | bicgstab | 0.1048 (21 / 1.997e-07) | PASS | 21 | 0.0761 (4 / 3.991e-07) | PASS | 1.3768 |
+| L24 | raw_point | c128 | fgmres-mu8-pre4 | 0.4129 (7 / 2.573e-10) | PASS | 7 | 0.1271 (6 / 6.295e-10) | PASS | 3.2473 |
+| L24 | raw_wall | c64 | bicgstab | 0.1012 (20 / 2.468e-07) | PASS | 20 | 0.0745 (4 / 4.699e-07) | PASS | 1.3573 |
+| L24 | raw_wall | c128 | bicgstab | 0.3384 (25 / 3.198e-09) | PASS | 25 | 0.1273 (6 / 7.238e-10) | PASS | 2.6573 |
+| L24 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.1626 (4 / 5.533e-07) | PASS | 4 | 0.0911 (5 / 3.037e-07) | PASS | 1.784 |
+| L24 | raw_laplace | c128 | bicgstab | 0.3744 (27 / 5.811e-09) | PASS | 27 | 0.1280 (6 / 3.612e-09) | PASS | 2.9239 |
+| L24 | stout_point | c64 | fgmres-mu6-pre4 | 0.8596 (26 / 3.239e-07) | PASS | 26 | 2.1892 (132 / 4.800e-07) | PASS | 0.3927 |
+| L24 | stout_point | c128 | fgmres-mu8 | 1.5085 (43 / 2.621e-09) | PASS | 42 | 4.0861 (212 / 4.828e-09) | PASS | 0.3692 |
+| L24 | stout_wall | c64 | fgmres-mu6-pre4 | 0.8216 (25 / 3.758e-07) | PASS | 25 | 2.6232 (151 / 4.807e-07) | PASS | 0.3132 |
+| L24 | stout_wall | c128 | fgmres-mu8 | 1.5009 (40 / 3.398e-09) | PASS | 41 | 4.4269 (230 / 4.937e-09) | PASS | 0.339 |
+| L24 | stout_laplace | c64 | fgmres-mu10 | 1.0183 (31 / 2.294e-06) | FAIL | 31 | 4.2410 (256 / 9.851e-07) | PASS | 0.2401 |
+| L24 | stout_laplace | c128 | fgmres-mu8 | 1.6938 (47 / 6.004e-09) | PASS | 47 | 5.3780 (279 / 4.750e-09) | PASS | 0.315 |
+| L32 | raw_point | c64 | bicgstab | 0.1898 (20 / 2.529e-07) | PASS | 20 | 0.1382 (4 / 3.652e-07) | PASS | 1.373 |
+| L32 | raw_point | c128 | bicgstab | 0.7079 (25 / 1.250e-09) | PASS | 25 | 0.2239 (6 / 6.072e-10) | PASS | 3.1618 |
+| L32 | raw_wall | c64 | bicgstab | 0.1873 (20 / 2.523e-07) | PASS | 20 | 0.1656 (5 / 9.406e-08) | PASS | 1.1312 |
+| L32 | raw_wall | c128 | bicgstab | 0.7675 (27 / 3.094e-09) | PASS | 27 | 0.2240 (6 / 7.926e-10) | PASS | 3.426 |
+| L32 | raw_laplace | c64 | fgmres-mu8-pre4 | 0.3163 (4 / 6.640e-07) | PASS | 4 | 0.1650 (5 / 3.124e-07) | PASS | 1.9164 |
+| L32 | raw_laplace | c128 | bicgstab | 0.7600 (27 / 3.787e-09) | PASS | 27 | 0.2236 (6 / 4.186e-09) | PASS | 3.3993 |
+| L32 | stout_point | c64 | fgmres-mu8-pre4 | 2.2595 (31 / 3.295e-07) | PASS | 31 | 5.0027 (162 / 4.808e-07) | PASS | 0.4516 |
+| L32 | stout_point | c128 | fgmres-mu10 | 4.0460 (48 / 1.998e-09) | PASS | 50 | 9.0636 (264 / 4.796e-09) | PASS | 0.4464 |
+| L32 | stout_wall | c64 | fgmres-mu10 | 1.9521 (29 / 3.487e-07) | PASS | 29 | 5.2780 (171 / 4.850e-07) | PASS | 0.3699 |
+| L32 | stout_wall | c128 | fgmres-mu10 | 3.5133 (43 / 3.107e-09) | PASS | 43 | 9.4398 (274 / 4.820e-09) | PASS | 0.3722 |
+| L32 | stout_laplace | c64 | fgmres-mu8-pre4 | 2.6145 (36 / 2.302e-06) | FAIL | 36 | 9.6812 (308 / 1.244e-06) | FAIL | 0.2701 |
+| L32 | stout_laplace | c128 | fgmres-mu10 | 4.2697 (54 / 4.761e-09) | PASS | 53 | 12.4759 (358 / 4.878e-09) | PASS | 0.3422 |
+| L48 | raw_point | c64 | bicgstab | 0.8505 (20 / 1.808e-07) | PASS | 20 | 0.6758 (4 / 4.432e-07) | PASS | 1.2585 |
+| L48 | raw_point | c128 | bicgstab | 2.2781 (25 / 2.549e-09) | PASS | 25 | 1.1162 (6 / 7.158e-10) | PASS | 2.041 |
 
 **qcu-mg 每 cell 精确配置（`mg_best`；参数逐项展开）**
 
-| lattice | cell | dtype | outer | mu=(pre,post) | dof | mg_grid | nv_iters | cmi | ctol | restart | smoother | levels | batch | coarse_c64 | fine64 | tune winner | gate_disabled | solver_atol | max_iter |
-|---|---|---|---|---:|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---:|---:|---:|
-| L24 | raw_point | c64 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 5.000e-07 | 5000 |
-| L24 | raw_point | c128 | fgmres | (4,6) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu6-pre4 | False | 5.000e-09 | 5000 |
-| L24 | raw_wall | c64 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 5.000e-07 | 5000 |
-| L24 | raw_wall | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 5.000e-09 | 5000 |
-| L24 | raw_laplace | c64 | fgmres | (4,8) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 5.000e-07 | 5000 |
-| L24 | raw_laplace | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 5.000e-09 | 5000 |
-| L24 | stout_point | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L24 | stout_point | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L24 | stout_wall | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L24 | stout_wall | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L24 | stout_laplace | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L24 | stout_laplace | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L32 | raw_point | c64 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 5.000e-07 | 5000 |
-| L32 | raw_point | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 5.000e-09 | 5000 |
-| L32 | raw_wall | c64 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 5.000e-07 | 5000 |
-| L32 | raw_wall | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 5.000e-09 | 5000 |
-| L32 | raw_laplace | c64 | fgmres | (4,8) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 5.000e-07 | 5000 |
-| L32 | raw_laplace | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 5.000e-09 | 5000 |
-| L32 | stout_point | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L32 | stout_point | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L32 | stout_wall | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L32 | stout_wall | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L32 | stout_laplace | c64 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu35 | False | 5.000e-07 | 5000 |
-| L32 | stout_laplace | c128 | fgmres | (0,35) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu35 | False | 5.000e-09 | 5000 |
-| L48 | raw_point | c64 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 1 | 0 | 0 | bicgstab | False | 5.000e-07 | 5000 |
-| L48 | raw_point | c128 | bicgstab | (0,0) | 12,20 | 4x4x4x4 | 3 | 8 | 1e9 | 5 | mr | 2 | 1 | 1 | 0 | bicgstab | False | 5.000e-09 | 5000 |
+| lattice | cell | dtype | outer | mu=(pre,post) | dof | mg_grid | nv_iters | cmi | ctol | restart | smoother | levels | batch | coarse_c64 | fine64 | tune winner | gate_disabled | gate_events | solver_atol | max_iter |
+|---|---|---|---|---:|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| L24 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_point | c128 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8-pre4 | False | 0 | 5.000e-09 | 5000 |
+| L24 | raw_wall | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_wall | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L24 | raw_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | raw_laplace | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_point | c64 | fgmres | (4,6) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu6-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_point | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_wall | c64 | fgmres | (4,6) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu6-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_wall | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L24 | stout_laplace | c64 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu10 | False | 0 | 5.000e-07 | 5000 |
+| L24 | stout_laplace | c128 | fgmres | (0,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu8 | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_point | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_wall | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_wall | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | raw_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | raw_laplace | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | bicgstab | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_point | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_point | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_wall | c64 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu10 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_wall | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L32 | stout_laplace | c64 | fgmres | (4,8) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 0 | 0 | fgmres-mu8-pre4 | False | 0 | 5.000e-07 | 5000 |
+| L32 | stout_laplace | c128 | fgmres | (0,10) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 4 | 1 | 1 | fgmres-mu10 | False | 0 | 5.000e-09 | 5000 |
+| L48 | raw_point | c64 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 1 | 0 | 0 | bicgstab | False | 0 | 5.000e-07 | 5000 |
+| L48 | raw_point | c128 | bicgstab | (0,0) | [12,20] | [4,4,4,4] | 3 | 8 | 1e+09 | 5 | mr | 2 | 1 | 1 | 0 | bicgstab | False | 0 | 5.000e-09 | 5000 |
 
-- **c64 计数（13 cell）**：qcu `mg_best` strict PASS **11/13**；QUDA tuned MG strict PASS **12/13**；matched strict PASS **11**，其中 `mg_best` 快于 QUDA MG **2/11**；best-arm strict PASS：qcu **11/13**、QUDA **13/13**，qcu 更快 **1/13**。
-- **c128 计数（13 cell）**：qcu `mg_best` strict PASS **13/13**；QUDA tuned MG strict PASS **13/13**；matched strict PASS **13**，其中 `mg_best` 快于 QUDA MG **4/13**；best-arm strict PASS：qcu **13/13**、QUDA **13/13**，qcu 更快 **0/13**。
+- **c64 计数（13 cell）**：qcu `mg_best` strict PASS **11/13**；QUDA tuned MG strict PASS **12/13**；matched strict PASS **11**，其中 `mg_best` 快于 QUDA MG **4/11**；best-arm strict PASS：qcu **11/13**、QUDA **13/13**，qcu 更快 **5/13**。
+- **c128 计数（13 cell）**：qcu `mg_best` strict PASS **13/13**；QUDA tuned MG strict PASS **13/13**；matched strict PASS **13**，其中 `mg_best` 快于 QUDA MG **6/13**；best-arm strict PASS：qcu **13/13**、QUDA **13/13**，qcu 更快 **6/13**。
 
 **非 strict-PASS 行（如实保留；失败/边界不冒充 PASS）**
 
@@ -1760,35 +1797,47 @@ cuda-qcu 库 `d48247b2…`、QUDA full-build 库 `0ef07a60…`（本节为
 |---|---|---|---|---|---|---:|---:|---:|---:|---|
 | L24 | stout_point | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 453 | 1.102e-06 | 1.000e-06 | no |
 | L24 | stout_laplace | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 612 | 1.497e-05 | 1.000e-06 | no |
-| L24 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 40 | 2.642e-06 | 1.000e-06 | no |
+| L24 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 31 | 2.294e-06 | 1.000e-06 | no |
 | L32 | stout_point | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 728 | 1.669e-06 | 1.000e-06 | no |
 | L32 | stout_wall | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 638 | 1.189e-06 | 1.000e-06 | no |
 | L32 | stout_laplace | `qcu_bicg_c64` | c64 | PASS | FAIL | 5000 | 810 | 1.598e-05 | 1.000e-06 | no |
-| L32 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 53 | 2.257e-06 | 1.000e-06 | no |
+| L32 | stout_laplace | `qcu_mg_best_c64` | c64 | PASS | FAIL | 5000 | 36 | 2.302e-06 | 1.000e-06 | no |
 | L32 | stout_laplace | `quda_mg_n6_post8_c64` | c64 | FAIL | FAIL | 5000 | 308 | 1.244e-06 | 1.000e-06 | no |
 
-> 所有数值与精确配置以 aligned 工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 的 `02_Aligned_Matrix_Rows`、`03_Aligned_Matrix_Summary`、`04_Aligned_MG_Tune`、`05_Aligned_QUDA_Tuning`、`06_Aligned_JobLedger`、`07_Aligned_Notes` 与 `logs/v202612170959.txt` 为准；旧的 `02f6a27b` aligned 工作簿（含 smallE、1000-it、缺真残差/真迭代）仅历史保留。
+> 所有数值与精确配置以 aligned 工作簿 `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx` 的 `02_Aligned_Matrix_Rows`、`03_Aligned_Matrix_Summary`、`04_Aligned_MG_Tune`、`05_Aligned_QUDA_Tuning`、`06_Aligned_JobLedger`、`07_Aligned_Notes`、`logs/v202612172050.txt`（第三次纠正/v3）为准；旧 v2 MG 行与 `02f6a27b` aligned 工作簿仅历史保留。
 
-## 7. 结论与限制（2026-12-17 PM 更新；AC9R 纠正后主数据见 §6.10.1）
+## 7. 结论与限制（2026-12-17 晚第三次纠正更新；AC9R 纠正后主数据见 §6.10.1）
 
-> **AC9R 2026-12-17 PM 纠正后对齐主数据（替代 §6.8–§6.9 与旧 aligned）**：
+> **AC9R 2026-12-17 PM + 晚第三次纠正对齐主数据（v3；替代 §6.8–§6.9 与旧 aligned）**：
 > 依据用户 2026-12-17 指示，旧 aligned 的 `--max-iter 1000` 过低、`qcu_mg_smallE_*`
 > 假 MG、只展示 `best` 不给具体配置、汇总缺独立真最终残差/真最终迭代四项严重错误
-> 已全部纠正并重测：`max_iter=5000`；solver target c64 `5e-7` / c128 `5e-9`，
-> 严格 gate c64 `1e-6` / c128 `1e-8`；smallE 彻底剔除；13 cell ×10 arms=130 行；
-> 每行/汇总给精确配置、`true_final_residual`、`final_iterations`。
-> - **MG**：qcu `mg_best` strict PASS c64 **11/13**、c128 **13/13**；
+> 已全部纠正并重测；2026-12-17 晚再纠正第三次严重错误：v2 qcu MG in-run 行因
+> null-builder `clover_odd_inv=clover_even_inv` 别名被 symmetric BiCGStab 当
+> A_oo^{-1} 而作废（FGMRES-GATE 关闭，mu10 1934 it/9.34 s vs 显式 cache
+> 51 it/1.943 s），修复后 v3 用重编库 `3424ac3a…` 重测全部 qcu MG 臂（v2
+> standalone/QUDA 文件沿用）。协议不变：`max_iter=5000`；solver target
+> c64 `5e-7` / c128 `5e-9`，严格 gate c64 `1e-6` / c128 `1e-8`；smallE 彻底
+> 剔除；13 cell ×10 arms=130 行；每行/汇总给精确配置、`true_final_residual`、
+> `final_iterations`；所有 qcu MG 行 `preconditioner_gate_events=0`、
+> `gate_disabled=False`。
+> - **MG（v3）**：qcu `mg_best` strict PASS c64 **11/13**、c128 **13/13**；
 >   QUDA tuned MG strict PASS c64 **12/13**、c128 **13/13**；
->   matched strict PASS 中 `mg_best` 快于 QUDA MG c64 **2/11**、
->   c128 **4/13**。
-> - **全部有效臂取最快 strict PASS**：qcu 最佳臂 PASS c64 **11/13**、
+>   matched strict PASS 中 `mg_best` 快于 QUDA MG c64 **4/11**、
+>   c128 **6/13**（v2 错误数据仅 2/11、4/13）。
+> - **全部有效臂取最快 strict PASS（v3）**：qcu 最佳臂 PASS c64 **11/13**、
 >   c128 **13/13**；QUDA 最佳臂 PASS c64 **13/13**、c128
->   **13/13**；matched 中 qcu 更快 c64 **1/11**、c128
->   **0/13**。
+>   **13/13**；matched 中 qcu 更快 c64 **5/13**、c128
+>   **6/13**（v2 错误数据仅 1/13、0/13）。
+> - 例：L24 stout_laplace c128 qcu `mg_best` 修复后 **1.6938 s / 47 it /
+>   真残差 6.004e-9**（mu8，setup 34.11 s；v2 错误值 4.2826 s / mu35）；
+>   同库 standalone BiCGStab full 3.7755 s、mixed 2.3777 s，QUDA best mixed
+>   1.9485 s。历史 2.367 s/60 it/5.68× 为真实旧数据，但其 BiCGStab 分母
+>   13.434 s 是旧慢版本；当前同库 MG 相对当前 BiCGStab 的加速比须按当前
+>   分子/分母计算。
 > - 完整逐 cell 数值、精确配置（qcu-mg 逐 cell 展开）、独立真最终残差、最终
->   迭代与严格门见 §6.10.1、`logs/v202612170959.txt`、
->   `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`；旧
->   `02f6a27b` aligned 数据仅历史保留。
+>   迭代与严格门见 §6.10.1、`logs/v202612172050.txt`、
+>   `docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx`；旧 v2
+>   qcu MG 行与 `02f6a27b` aligned 数据仅历史保留。
 >
 > 以下 §7 表为 Kunshan stab74/75 历史口径（QUDA tune-off），保留原值；跨环境
 > 墙钟只作诊断，迭代/独立真残差是机器无关判据。

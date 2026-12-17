@@ -247,10 +247,12 @@ QUDA 结果冒充“满血 QUDA”；结果在 stout 近奇异格上小 E MG 迭
    `iterations_median`/`iterations_per_solve`/`iterations_source`）；runner
    为每个 arm 设置独立 `QCU_LOG_DIR`。
 新主数据为 13 cell ×10 arms=130 行（旧 156 行/含 smallE、1000-it 的
-`02f6a27b` 数据仅历史保留）；strict PASS：c64 qcu mg_best **11/13**、QUDA tuned
-MG **12/13**；c128 qcu mg_best **13/13**、QUDA tuned MG **13/13**；仅 8 行 c64
-stout 近奇异非 strict PASS（如实保留），65/65 QUDA 臂 tuning 证据保留；证据为
-`logs/v202612170959.txt` 与 aligned 工作簿 v2。
+`02f6a27b` 数据仅历史保留；2026-12-17 晚 v3 修复后全部 qcu MG 重测）；strict PASS：
+c64 qcu mg_best **11/13**、QUDA tuned MG **12/13**；c128 两边 **13/13**；v3
+matched 中 mg_best 快于 QUDA MG c64 **4/11**、c128 **6/13**，全有效臂 qcu 更快
+c64 **5/13**、c128 **6/13**；仅 8 行 c64 stout 非 strict PASS（如实保留），65/65
+QUDA 臂 tuning 证据保留；证据为 `logs/v202612172050.txt` 与 aligned 工作簿 v3（`logs/v202612170959.txt` 为 v2 历史）。
+**⚠ 2026-12-17 晚第三次严重错误（必须读）**：v2 `qcu_mg_best_*` **in-run** 行被静默别名 bug 污染——null builder 只构建 A_ee^{-1} 与 A_oo，`clover_odd_inv=clover_even_inv`，而 `92b889cb` 后默认 symmetric BiCGStab 把它当 A_oo^{-1}；粗空间垃圾→FGMRES-GATE 关闭预条件（window factor ~0.90），mu10 1934 it/9.34 s，tuner 被迫选 mu35 4.28 s；同一当前库显式历史 cache 仅 **51 it/1.943 s**。v2 MG 数据作废；修复=`multigrid.cu` null builder 强制 `SYMMETRIC=0/EVEN=0` + `lattice_clover_bistabcg.h` alias fail-closed；v3 用重编库（sha `3424ac3a…`）重测，发布前必须 `preconditioner_gate_events==0/gate_disabled==False` + 显式 cache A/B；详见 `logs/v202612172050.txt`。
 
 ## 快速套用（已配置好的机器）
 
@@ -288,7 +290,7 @@ sbatch ~/quda-build/verify-env-final.sh
 # 详见 references/quda-build.md §13 与 logs/v202612160545.txt。
 # 历史 full-build/tune-off QUDA 同实例对照（旧 MG 小 E 是假 MG，已剔除；不是 aligned best）：
 # docs/kunshan_pyquda_pyqucu_benchmark.md §6.8–§6.10 旧表、logs/v202612170154.txt；
-# 对齐最佳配置 + 满血 tuned QUDA 主数据（2026-12-17 PM 纠正 v2）：
+# 对齐最佳配置 + 满血 tuned QUDA 主数据（2026-12-17 晚第三次纠正 v3）：
 # docs/ac9r_aligned_best_config_full_tuned_quda_measurements.xlsx 与纠正日志；
 # 旧 logs/v202612170615.txt 为 max-iter1000/smallE 历史数据，不再作主数据。
 
@@ -407,7 +409,7 @@ rc=0
   **答案是不能**，别重复这条路。
 - 硬件/模块/分区/QOS/路径/版本/指纹 → [`references/environment-facts.md`](references/environment-facts.md)
 - QUDA 从源码构建（CPM、amd_comgr、clang、C++20 头、链接器；含 2026-12-16 满血独立前缀配置与实测） → [`references/quda-build.md`](references/quda-build.md)（§13 满血构建）
-- 满血 QUDA tuned 同实例对照实测（AC9R aligned best 配置；`--quda-tuning`/`QUDA_ENABLE_TUNING=1`）：`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§6.10 + `logs/v202612170615.txt`（旧 `logs/v202612170154.txt`/`logs/v202612170320.txt` 的 MG/QUDA 行见上方严重错误警示）
+- 满血 QUDA tuned 同实例对照实测（AC9R aligned best 配置；`--quda-tuning`/`QUDA_ENABLE_TUNING=1`）：`docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9/§6.10 + `logs/v202612170615.txt`（旧 `logs/v202612170154.txt`/`logs/v202612170320.txt` 的 MG/QUDA 行见上方严重错误警示；2026-12-17 晚第三次纠正/v3 见 `logs/v202612172050.txt`）
 - PyQUDA 扩展构建、pycparser 包装器、torch-HIP 绑定 → [`references/pyquda-install.md`](references/pyquda-install.md)
 - 登录节点纪律、sbatch 模板、5/10 分钟看门狗、阈值表 → [`references/job-templates.md`](references/job-templates.md)
 - 可直接执行的作业骨架 → [`scripts/ac9r_job_template.sh`](scripts/ac9r_job_template.sh)

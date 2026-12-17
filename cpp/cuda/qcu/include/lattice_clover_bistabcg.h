@@ -103,6 +103,20 @@ template <typename T> struct LatticeCloverBistabCg {
       even_pc_ = false;
     }
     if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) even_pc_ = false;
+    // Fail closed: the symmetric odd-Schur preconditioner consumes
+    // clover_oo_inv as A_oo^{-1}.  Callers such as null-vector builders may
+    // alias clover_oo_inv = clover_ee_inv when they only built A_ee^{-1} and
+    // A_oo; treating that alias as A_oo^{-1} silently solves the wrong
+    // preconditioned system and destroys the coarse basis (2026-12-17
+    // severe measurement error: in-run MG needed ~1900 FGMRES it and
+    // triggered FGMRES-GATE while the explicit cache needed 51).  If the odd
+    // inverse is aliased, fall back to the unconditional odd-Schur operator,
+    // which only needs A_ee^{-1} and A_oo.
+    if (symmetric_pc_ && clover_ee_inv != nullptr &&
+        clover_oo_inv != nullptr && clover_oo_inv == clover_ee_inv) {
+      symmetric_pc_ = false;
+      even_pc_ = false;
+    }
   }
   // Hermitian-compressed block-diagonal Clover copy (36 complex/site) used
   // by the standalone solver kernels.  Disable with PYQCU_CLOVER_COMPACT=0.

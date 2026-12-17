@@ -1,5 +1,7 @@
 # KUPL 与 CUDA 的实现取向差异（鲲鹏 = 高带宽 / 低算力）
 
+> **⚠ 2026-12-17 晚第三次严重错误警示**：CUDA in-run MG null builder 的 `clover_odd_inv=clover_even_inv` 别名被默认 symmetric BiCGStab 当 A_oo^{-1}，使 v2 aligned qcu_mg in-run 数据作废（mu10 1934 it/9.34 s vs 显式 cache 51 it/1.943 s；tuner 选 mu35 4.28 s）；历史 5.68× 与 KUPL 5.813× 数据为真实旧 cache/基线数据但分母含旧慢 BiCGStab。修复/null builder 强制 `SYMMETRIC=0/EVEN=0` + C++ alias fail-closed；v3 重测见 `logs/v202612172050.txt`；发布 MG 数据须 `gate_events==0` + 显式 cache A/B。
+
 本文是 [`docs/kupl_vs_cuda_algorithms_20261114.md`](../../../docs/kupl_vs_cuda_algorithms_20261114.md)
 的**技能速查版**。只记录“为什么这样写”和“什么时候不能照搬”，完整算法对照与
 `文件:行号` 证据见正式文档。
