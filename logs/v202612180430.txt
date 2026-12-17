@@ -1,0 +1,372 @@
+# 2026-12-18 三端求解器自动调优（0.2.0）：运行时 block-size、solver_tune、实测与发布
+
+> 本日志记录 PyQCU 0.2.0 的自动调优功能、CUDA 运行时 block-size、KUPL MG
+> 迭代数接线、验证证据与发布台账。相关规范：`AGENTS.md`（测量结论纪律）、
+> `skills/pyqcu-tune/SKILL.md`、`skills/pyqcu-pypi-release/SKILL.md`。
+> 参考基准：AC9R aligned v3 `bug50`（`logs/v202612172050.txt`）、NSLS KUPL
+> `test50`（`logs/nsls-v20261217.txt`、`skills/pyqcu-env-nsls/references/l24-mg-success-20261218.md`）。
+
+## 0. 结论
+
+- **`pyqcu.tools.tune`** 增补 timeout、`min_wall_ms` 剪枝（含可调
+  `min_wall_factor`）、`time_key`、全部样本状态记录，以及与 JSON 同目录的
+  `pyqcu.tune.profile.csv` / `pyqcu.tune.record.csv`（PyQCD-einsum
+  profile/record 分层；JSON 表保持命中源）。
+- **`pyqcu.tools.solver_tune`**（新 CLI）按指定后端（CUDA/DCU、KUPL、Torch）
+  自动组合「混合/全精度 BiCGStab 与 Legacy-Multigrid 参数预设 × 合法 4D MPI
+  grid 分割 × CUDA 运行时 block-size / KUPL 每 rank OpenMP 线程数」，每候选
+  独立子进程 + 进程组硬超时；固定 rank 数下自动枚举合法 grid（局部每轴偶数且
+  `>= min_local`，MG odd-Schur 局部维度被 `mg_grid` 整除，CUDA 局部 parity
+  体积 `>= block_size`）；发布门强制 `status=PASS`、独立真残差、迭代数存在且
+  >0、CUDA MG `preconditioner_gate_events==0` 且
+  `preconditioner_gate_disabled==False`；详见 §1.3。
+- **CUDA/DCU 运行时 block-size**：`PYQCU_CUDA_BLOCK_SIZE`（16/32/64/128/256）
+  在 `LatticeSet::init()` 读取并驱动常规生产 dslash/BiCGStab/Legacy-MG
+  launch；Strict 与固定宽核保持编译期值。新库 sha256 `ba882939129a8f8f...`。
+- **KUPL MG 迭代数 getter 修复**：`LegacyCloverMultigrid` 通过
+  `LatticeSetBase::set_iterations()` 发布总外层迭代数，`kupl_multigrid.py`
+  恢复读取；新库 sha256 `33e04e9e002c1c...`，4×4×4×8 冒烟报告
+  `iterations=5 / iterations_per_source=[5]`。
+- **AC9R L24 bug50 对齐验证（作业 76037861）**：`best=mg_mu6|grid=1x1x1x4;bs=256`
+  1.67110 s / 53 it / 真残差 5.0351e-9 / gate 0/False（setup 34.42 s，
+  null 28.85 vs 29.15 s）；同配置族与 bug50 winner（mu8 1.6938 s / 47 it；
+  本作业 mu8 1.68595 s / 47 it）一致；`mg_mu0`/`mg_grid2` 触发 FGMRES-GATE
+  被拒绝；stage2 全 7 合法 grid ×3 block 扫描中仅 t-split `[1,1,1,4]`
+  bs256/128 通过（1.6946/1.6853 s），其余全部剪枝（1.711–2.983 s）；
+  cache-hit 复跑 10.7 s 且两阶段 `cached=True`；约比同输入满血 tuned QUDA
+  best 1.949 s 快 1.17×。详见 §4。
+- **Smoke 三端（作业 76035878）**：三端均产出 PASS 候选与 profile/record
+  CSV；CUDA 选 `bistabcg-mixed|bs=64` 0.0150 s，KUPL 选
+  `mg_test50|thr=2` 0.7397 s，Torch 选 `mg_base` 13.50 s（详见 §3）。
+- **文档/skills/版本**：README 中英、RTD `overview`/`production`/`install`/
+  `solvers` 中英、`docs/env.md`、simple README/COMMAND_REFERENCE/USER_GUIDE、
+  `skills/pyqcu-tune`、`pyqcu-cuda/cpp-qcu/cpp-containers/multigrid`、
+  根 `AGENTS.md` 与版本 0.2.0 同步；docs 审计 PASS docs=77 skills=47，
+  form 审计通过（豁免 31）。
+- **发布 0.2.0**：版本同步与离线门禁 16/16 已通过（临时 sdist 1,516,540 B）；
+  正式发布台账（最终 sdist sha256、PyPI 上传、tag `stab78`、三端同步、RTD、
+  干净 venv）在 §7 后续台账提交中补记。
+
+## 1. 实现
+
+### 1.1 CUDA/DCU 运行时 block-size
+
+- `cpp/cuda/qcu/include/define.h`：新增 `runtime_block_size()` /
+  `parse_runtime_block_size()` / `refresh_runtime_block_size()`；环境变量
+  未设/空串用编译期 `_BLOCK_SIZE_=256`；非 `[16,256]` 的 2 的幂抛
+  `std::invalid_argument`。
+- `lattice_set.h`（`init()` 刷新并替换全部 `_BLOCK_SIZE_` grid/block 计算）、
+  `lattice_multigrid.h`、`lattice_clover_multigrid.h`（含原硬编码 256 的
+  fine64/MR smoother launch）、`src/apply_multigrid_a_coarse.cu` 改走
+  `runtime_block_size()`；`apply_multigrid_strict.cu`、固定
+  `__launch_bounds__(512)`/`64x8` split 与固定 256 归约保持不动。
+- `cpp/cuda/qcu/AGENTS.md` 与相关 skills/docs 同步边界。
+- 构建：`PYQCU_BUILD_JOBS=8 bash ./build-nv.sh` 成功；`cpp/cuda/qcu/libqcu.so`
+  sha256 `ba882939129a8f8f11881ab19c5d30447a28fc1adac092236020058188b3c1e5`。
+  冒烟验证 block 256/128/64 下 CUDA MG 与 BiCGStab 均 PASS（§3）。
+
+### 1.2 `pyqcu.tools.tune`
+
+- `TuneSample` 增加 `status`（`ok|timeout|error|pruned|skipped`）与 `reason`；
+  `TuneResult` 增加 `min_wall_ms`/`elapsed_seconds`。
+- `search(..., timeout=None, min_wall_ms=None, min_wall_factor=1.0,
+  time_key=None)`：进程内 daemon-thread 软超时；异常/超时不中止扫描并逐候选
+  入表；`min_wall_ms` 初值取显式值或 `timeout*1000`，成功候选把上界降到其最快
+  单次调用，超过 `min_wall_ms*min_wall_factor` 记固定原因
+  `耗时大于min_wall_ms,此组被终止  wall_ms=...  min_wall_ms=...`；
+  `time_key` 用后端自报受测时间覆盖外层墙钟。
+- `TuneCache` 保存 JSON（schema `pyqcu.tune.v1`，原子写 + merge-on-write）并
+  同目录写 `pyqcu.tune.profile.csv`（每 key 胜者一行）与
+  `pyqcu.tune.record.csv`（全部样本、状态、原因、配置与中间 details）；
+  `read_records()` 读取 record CSV。命中查找仍走 JSON 表（含全部 samples），
+  CSV 为 PyQCD 风格导出/审计 sidecar。
+- 测试：`pyqcu/testing/python/test_tune.py` 新增超时/错误继续、
+  `min_wall_ms` 剪枝、profile/record CSV、`time_key` 四组。
+
+### 1.3 `pyqcu.tools.solver_tune`
+
+- CLI 参数：`--backend cuda|kupl|torch`、`--lat/--ranks/--dtype`、
+  `--gauge/--source/--mass/--csw`、`--atol/--acceptance-atol/--max-iter`、
+  `--t-boundary/--boundary-phase`、`--stout-*`、`--block-sizes`（CUDA，默认
+  `256 128 64`，2 的幂 `[16,256]`）、`--threads`（KUPL，缺省由
+  `SLURM_CPUS_PER_TASK`/affinity ÷ ranks 推导）、`--strategy staged|full`、
+  `--top-k`、`--quick`、`--timeout`、`--budget`、`--min-wall-ms`、
+  `--min-wall-factor`、`--repeat`、`--metric solve|total`、`--cache`、
+  `--force`、`--work-dir`、`--summary`、`--dry-run`/`--dump-candidates`、
+  `--max-grids`、`--max-candidates`、`--min-local`、`--min-size` 等。
+- 候选矩阵：CUDA 预设首项 `mg_best`（E20 `dof 12 20`、`mg_grid 4 4 4 4`、
+  `nv_iters 3`、`nv_tol 1e-2`、FGMRES+MR、`mu_pre 0/mu_post 20`、
+  `coarse_max_iter 8`、`coarse_tol_factor 1e9`、`restart 5`、c128
+  coarse-c64+fine64），变体覆盖 `mu_post 16/12/10/8/6/0`、`mu_pre 4`、
+  Chebyshev、cmi 4/16、ctol 1e6/1e8、restart10、grid2、dof16、nv2、
+  c64coarse/c64full、CUDA-only `two_stage`，以及 `bistabcg-mixed/full`。
+  KUPL 首项 `mg_test50`（test50 配方：`dof 12 20`、`mg_grid 4^4`、nv3、
+  nv_tol 0.05、`mu_pre 0/mu_post 6`、cmi 200、ctol 1e9、mixed-coarse、
+  fine64、skip-export-galerkin），变体覆盖 mu16/12/10/8/0、mgbest_like、
+  cmi8/4、restart10、nv_tol 1e-2、nomixedcoarse/nofine64/noskip_export 等；
+  Torch 首项 `mg_base`（LegacyMultigrid `bicgstab` 外层、FGMRES 不存在于
+  Torch Legacy 入口）并含 `ca-gcr`、dof/restart/cmi/ctol/grid 变体；所有
+  后端均含 `bistabcg`（c128 有 mixed，三端均 full）。
+- 排除/拒绝：c64 不生成 mixed BiCGStab；Torch standalone mixed BiCGStab 仅
+  单 rank HDF5；KUPL 不生成 `mg_two_stage` 且 `--stout-nstep>0` 未带
+  `--stout-already-applied` 直接 parser 拒绝（避免两臂用不同涂抹算子）；
+  `--two-stage` 仅 CUDA worker 支持；不生成已剔除的 small-E 假 MG 配置。
+- 执行：每候选独立子进程（`Popen(start_new_session=True)`、进程组
+  SIGTERM→SIGKILL 硬超时），日志 `cand_*/run.log`、报告
+  `cand_*/report.json`；通过 `solve_case`（三端 MG，`--no-tune-solver`、
+  `--in-run-setup`、`--skip-solution-output`）与 `qcu_bistabcg` /
+  `kupl_bistabcg` / `torch_mixed_bistabcg.py`（BiCGStab）执行。
+  `--repeat 3` 时 worker 在同一次 setup 后取 3 次计时中位数。
+- 指标与门控：`_extract_mg_metrics` 支持 CUDA/KUPL/Torch MG 报告，提取
+  `solve_seconds`（CUDA `two_stage_seconds` 计入总 solve，防止漏算第一段
+  造成假加速）、`setup_seconds`、iterations（顶层/`iterations_per_source`/
+  per_source/样本迭代）、独立真残差/acceptance、gate 字段，以及
+  `null_vector_seconds`/`null_vector_total_seconds`/mu/dof/mg_grid/restart/
+  coarse_max_iter 等实际 report 参数；`_extract_bistabcg_metrics` 提取 CUDA
+  steady 中位 solve 与 Clover setup、KUPL steady/independent residual/
+  setup、Torch mixed/full median/residual/iterations/setup。验证拒绝缺少
+  迭代数、残差超门、非 PASS 或 CUDA MG 门控触发/禁用候选。
+- 缓存身份（`tune_solver=3`）：aux 含 mass/csw/stout/phase/ranks/
+  min_local/min_size/atol/gate/max_iter/repeat/seed/chunk/metric/库 SHA/
+  候选计划摘要（presets/quick/strategy/top_k/block_sizes/threads/min_local/
+  min_size/max_grids/max_candidates）；host 只写 CSV 行不参与 key（同硬件
+  节点可复用缓存）；staged layout key 另带胜出 preset。
+- 边界：CLI 需要源码 checkout 中的 `pyqcu.testing.simple.mpi` 驱动；`main()`
+  启动即检查并明确报错（`--dry-run` 不依赖驱动与输入文件）。
+
+### 1.4 驱动接线与 KUPL MG 迭代数
+
+- `pyqcu/testing/simple/mpi/solve_case.py`：新增 `--mixed-coarse`、
+  `--skip-export-galerkin` 并仅在开启时转发 worker。
+- `pyqcu/testing/simple/mpi/worker.py`：KUPL 转发 `--outer/--smoother/
+  --mu-pre/--mu-post/--nv-tol/--skip-export-galerkin` 并遵守
+  `--skip-solution-output`；Torch 路径接通 boundary_phase（含独立残差）、
+  outer_solver（`ca-gcr`/`bicgstab`）、无 cache 时的懒层级构建（
+  `coarse_assets=None`）与 `--skip-solution-output`。
+- `pyqcu/testing/simple/mpi/qcu_bistabcg.py`：新增并转发
+  `--stout-nstep/--stout-rho/--stout-dir-ignore/--stout-already-applied`。
+- `pyqcu/testing/simple/torch_mixed_bistabcg.py`：支持
+  `--stout-already-applied`（不重复涂抹）、mixed sample 记录 iterations、
+  JSON 记录 `stout_already_applied`。
+- KUPL C++ `lattice_set.h` 增加 `LatticeSetBase::set_iterations(int)` 与
+  `LatticeSet::set_iterations` 实现；`lattice_clover_multigrid.cpp` 在
+  零 rhs 与正常完成路径发布 `last_total_iterations_`；
+  `pyqcu/testing/simple/kupl_multigrid.py` 不再在 `use_coarse_assets` 时跳过
+  `getCloverBistabCgIterationsQcu`。重建 KUPL 库
+  sha256 `33e04e9e002c1c72412ee436201c1d56313737d382d7ab7da7eb9d9f3c3a9e97`；
+  4×4×4×8 Legacy-MG 冒烟报告 `iterations=5`、`iterations_per_source=[5]`。
+
+### 1.5 文档与版本
+
+- 版本 0.2.0 同步：`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/{en,zh}/conf.py`、两语 `install.md` 断言与 `overview.md`；RTD
+  `overview` 增 0.2.0 更新要点，`production` 增自动调优章节（含源码
+  checkout 边界、KUPL 预涂抹要求、Torch 限制、每目录单缓存、`--repeat 3`/
+  `--min-wall-factor` 建议），`install` 增运行时调优变量，`solvers` 增调优器
+  入口；`docs/env.md` 增环境变量表。
+- README 中英增自动调优章节（说明需要源码 checkout）；simple
+  `README.md`/`COMMAND_REFERENCE.md`/`mpi/README.md`/`mpi/USER_GUIDE.md` 同步
+  `solver_tune` 与新 worker 参数。
+- `skills/pyqcu-tune/SKILL.md` 全面重写并记录缓存/门控/边界；相关
+  `skills/AGENTS.md`、`pyqcu-cpp-containers/cpp-qcu/cuda/multigrid`、
+  `pyqcu/testing/python/AGENTS.md` 与根 `AGENTS.md` 同步。
+
+## 2. 单元/契约与静态审计
+
+- `pytest -q pyqcu/testing/python/test_tune.py pyqcu/testing/python/test_solver_tune.py`：
+  27 passed（含超时/错误、min_wall_ms、CSV、time_key、grid/
+  min_local/MG整除/block约束、任意正整数 rank、线程候选、预设顺序与 CUDA
+  two-stage/KUPL 缺省、两段计时、迭代门控、BiCGStab setup/iterations 提取、
+  子进程组超时、checkout-only 检查）。
+- `pytest -q` API/Krylov/Multigrid API + tune 组合（sourced env）：
+  49 passed, 1 skipped；KUPL geometry+Krylov API：7 passed；KUPL Python
+  数值/符号 12 passed（修复 `test_kupl_python.py` 过时的 41==CUDA49 全集
+  断言为显式 CUDA-only 差集，commit `76885b97`）；KUPL runtime/env/profile
+  25 passed；multigrid 代数 35 passed；IO/namespace 14 passed；simple
+  coarse-cache 2 passed。L24 作业的 22+21 候选、smoke 三端与缓存复跑报告
+  均独立可复算。
+- `python -m pyqcu.test --check`：20 checks, 20 passed；`docs_examples`：
+  ok=46 skipped=8 failed=0；Sphinx `-W` en/zh 本地均 exit=0。
+- `audit-docs-skills.py`：`PASS docs=77 skills=47`；`form-audit.sh`：PASS
+  （豁免 31）；`git diff --check` 清洁；`python -m py_compile` 全部改动文件通过。
+
+## 3. AC9R 三端 smoke（作业 76035878）
+
+- 资源：1 节点，1 task×4 CPU / 1 DCU，`--time 00:30:00`，`ulimit -c 0`，
+  sacct Elapsed **00:08:36**，COMPLETED；日志
+  `data/tmp/slurm/tune-smoke-76035878.log`，输出
+  `data/tmp/tune-smoke-76035878/`。输入 `data/tmp/g40/gauge_gauss_8x8x8x16_seed42_c128.h5`
+  与 `source_point_8x8x8x16_c128.h5`（8×8×8×16，c128，mass 0.05，csw 1.0，
+  t 周期，atol 5e-9，gate 1e-8，`--quick --strategy full --timeout 180
+  --budget 360`）。
+- 结果（全部 `status=ok` / PASS）：
+  | 后端 | best | metric solve | 说明 |
+  |---|---|---:|---|
+  | CUDA (Z100SM) | `bistabcg-mixed\|grid=1x1x1x1;bs=64` | 0.0150164 s | MG bs256 0.115608 s、bs128 0.112965 s；bs64 0.120005 s pruned；mixed bs256 0.015024 s；full bs64 0.015041 s |
+  | KUPL | `mg_test50\|grid=1x1x1x1;thr=2` | 0.739728 s | thr1 1.403 s pruned；bistabcg-mixed thr2 0.75755 s pruned；独立残差 1.312e-9 |
+  | Torch | `mg_base\|grid=1x1x1x1` | 13.4999 s | setup 88.391 s；bistabcg-mixed 19.489 s、full 17.199 s pruned；残差 2.009e-9 |
+- 关键发现：首次 smoke（旧 KUPL 库）中 KUPL MG 报告无 iterations，触发本次
+  `set_iterations` 修复；Torch mixed 样本缺 iterations 也已补齐。旧库下 smoke
+  的 profile/record CSV 因三个 backend 共用同一目录的固定文件名而只保留最后
+  一份；随后文档明确每目录单 JSON 缓存，最终验证作业使用独立工作/缓存目录。
+
+## 4. AC9R L24 bug50 对齐验证（作业 76037861）
+
+- 资源：1 节点 c10r3n14，4 tasks×4 CPU / 4 DCU（`--time 01:00:00`，
+  `ulimit -c 0`），当前库 CUDA sha `ba882939129a8f8f...`；日志
+  `data/tmp/slurm/tune-l24-76037861.log`，输出
+  `data/tmp/tune-l24-76037861/`（`tune.json`、`pyqcu.tune.profile.csv`、
+  `pyqcu.tune.record.csv`、`summary.json`、候选目录）。
+- 输入/身份：LIME
+  `~/.claude/jobs/1ecae12b/tmp/ac9r-matrix/inputs/gauge_L24x64_stout1_rho0.125.lime`
+  （sha256 `bcabe5ef3e8809d9...`），source
+  `data/l24-prod/source_eig_L24_t0_c128.h5`；L24 24×24×24×64，c128，
+  mass −0.277，csw 1.160920226，stout 1×0.125 dir_ignore=4
+  `--stout-already-applied`，phase `1 1 1 -1`，atol 5e-9，acceptance gate
+  1e-8，`--max-iter 5000`，`--ranks 4`，`--min-local 4`，`--min-size 4`，
+  `--strategy staged --top-k 1 --repeat 3 --timeout 300 --budget 3300`，
+  `--block-sizes 256 128 64`，`--metric solve`，`--mpirun` 为
+  `refer/huzc/srun_mpi_wrapper.sh`。
+- **Stage 1（solver 配置，默认 grid `1x1x1x4`、block 256，22 候选）**：
+  `best=mg_mu6|grid=1x1x1x4;bs=256`，median solve **1.67110 s**
+  （samples `[1.70255, 1.67110, 1.64583]`），**iterations 53**，独立真残差
+  **5.0351e-9**，`preconditioner_gate_events=0` /
+  `preconditioner_gate_disabled=False`，setup 34.416 s
+  （`null_vector_seconds=28.85`、`null_vector_total_seconds=29.15`，同量级）。
+  - 关键对比（同库/同输入/同协议，bug50 aligned v3）：
+    | 配置 | 本作业 median (s) | iterations | 残差 | gate |
+    |---|---:|---:|---:|---|
+    | `mg_best` (mu20) | 2.05250 | 38 | 6.188e-9 | 0/False |
+    | `mg_mu16` | 2.29394 (pruned) | 40 | 4.917e-9 | 0/False |
+    | `mg_mu12` | 1.75479 | 42 | 5.340e-9 | 0/False |
+    | `mg_mu10` | 1.73328 | 45 | 5.617e-9 | 0/False |
+    | `mg_mu8` | 1.68595 | **47** | 5.043e-9 | 0/False |
+    | **`mg_mu6` (winner)** | **1.67110** | **53** | **5.035e-9** | 0/False |
+    | `mg_mu0` | 9.12299 (rejected) | 2059 | 6.300e-9 | **3/True** |
+    | `mg_pre4` | 2.40064 (pruned) | 40 | 4.245e-9 | 0/False |
+    | `mg_cheb` | 2.03757 (pruned) | 38 | 5.182e-9 | 0/False |
+    | `mg_cmi4` | 2.94938 (pruned) | 60 | 5.971e-9 | 0/False |
+    | `mg_cmi16` | 2.10348 (pruned) | 39 | 4.076e-9 | 0/False |
+    | `mg_ctol1e6` | 2.08814 (pruned) | 37 | 5.113e-9 | 0/False |
+    | `mg_ctol1e8` | 2.08804 (pruned) | 38 | 5.407e-9 | 0/False |
+    | `mg_restart10` | 2.04617 (pruned) | 38 | 5.345e-9 | 0/False |
+    | `mg_grid2` | 11.90220 (rejected) | 2085 | 6.322e-9 | **3/True** |
+    | `mg_dof16` | 2.11095 (pruned) | 41 | 4.319e-9 | 0/False |
+    | `mg_nv2` | 2.27292 (pruned) | 41 | 4.008e-9 | 0/False |
+    | `mg_c64coarse` | 2.20154 (pruned) | 34 | 5.602e-9 | 0/False |
+    | `mg_c64full` | 2.49884 (pruned) | 34 | 4.669e-9 | 0/False |
+    | `mg_two_stage` | 1.95002 (pruned) | 21 | 3.962e-9 | 0/False |
+    | `bistabcg-mixed` | 2.38521 (pruned) | 790 | 3.449e-9 | n/a |
+    | `bistabcg-full` | 3.71700 (pruned) | 769 | 3.663e-9 | n/a |
+  - 与 bug50 v3 对齐结果一致：相同最优配置族 E20（`dof 12 20`）、`mg_grid 4 4 4 4`、
+    `nv_iters 3`、FGMRES+MR、`mu_pre 0`、`coarse_max_iter 8`、
+    `coarse_tol_factor 1e9`、`restart 5`、in-run 层级、c128
+    `PYQCU_MG_COARSE_C64=1` + `PYQCU_MG_FINE64=1`；bug50 winner `mu8` 为
+    1.6938 s / **47 it**（本作业 `mg_mu8` 1.68595 s / **47 it**，完全一致），
+    `mu6` 1.67110 s / 53 it 为同一最优区间。`mg_grid2` 与 `mg_mu0` 均因
+    FGMRES-GATE 触发被 fail-closed 拒绝（events=3/disabled=True），未参与选优；
+    `two_stage` 计入 `two_stage_seconds`（0.7549 s）后为 1.9500 s 被剪枝（修正了
+    不计 stage 的假 1.195 s 加速）。
+  - 参考满血 tuned QUDA（同输入/同环境 bug50 v3）：L24 stout_laplace c128
+    QUDA best `bicg_c128_mixed` 1.949 s；本调优 winner 1.671 s（约 1.17×
+    快于该 QUDA tuned 结果，且低于同库之前 `qcu_mg_best` 1.694 s）。
+- **Stage 2（layout：7 合法 grid × 3 block-size，对 `mg_mu6`，21 候选全部执行，
+  elapsed 1646.8 s）**：
+  - 仅 t-split `grid=1x1x1x4` 的 bs256（1.69461 s）与 bs128（1.68527 s）
+    为 `status=ok`；bs64 1.71103 s 被剪枝；其余 6 个合法 grid
+    （`1x1x2x2`、`1x2x1x2`、`2x1x1x2`、`1x2x2x1`、`2x1x2x1`、`2x2x1x1`）
+    × 3 block 全部被 `min_wall_ms=1685.27 ms` 剪枝（实测 wall 2.512–2.983 s，
+    说明 L24 上 t 方向 4 分域最优，与 bug50 的 `grid [1,1,1,4]` 一致）。
+  - 最终 primary winner 取 stage1/stage2 较小 median：
+    `mg_mu6|grid=1x1x1x4;bs=256` 1.67110 s（block 128 与 256 在 1% 噪声内，
+    block 64 更慢）。
+- **Cache-hit 复跑（同 job 末尾）**：耗时 **10.7 s**（含 Python/环境启动），
+  `summary-cached.json` 两阶段均 `cached=True`，返回同一 winner
+  `mg_mu6|grid=1x1x1x4;bs=256` 1.67110 s；cache JSON 3 行（`stage=best`
+  43 samples、`stage=solver` 22、`stage=layout;winner=mg_mu6` 21），
+  profile CSV 3 数据行、record CSV 86 数据行。
+- 作业资源：`sacct` Elapsed **00:52:15**，AllocCPUS 16（4 tasks×4 CPU /
+  4 DCU，1 节点 c10r3n14），COMPLETED；首轮 51m40.8s + cache-hit 10.7s。
+  `--budget 3300` 使 stage1 1393.8 s + stage2 1646.8 s 均在预算内，squeue
+  结束时为空。
+
+
+## 5. 取消的中间作业（如实记录，未作为最终证据）
+
+| job | host | 资源 | Elapsed | 状态/原因 |
+|---|---|---|---:|---|
+| 76036386 | c10r3n12 | 1 node, 4 tasks×4 CPU / 4 DCU | 00:21:22 | CANCELLED：发现 `mg_two_stage` 的 `wall_seconds` 未含 `two_stage_seconds`（0.749 s），修正 `_extract_mg_metrics` 后重跑 |
+| 76037537 | c10r3n12 | 1 node, 4 tasks×4 CPU / 4 DCU | 00:02:25 | CANCELLED：为容纳 `--repeat 3` 全量扫描把 `--budget` 从 2400 提到 3300 后重提交为 76037861 |
+
+## 6. 缓存命中 / staged 策略 / KUPL 新库验证（作业 76040198）
+
+- 资源：1 节点 c06r2n07，1 task×4 CPU / 1 DCU，`--time 00:20:00`，sacct
+  Elapsed **00:03:05**，COMPLETED；输出
+  `data/tmp/tune-cache-76040198/`（日志
+  `data/tmp/slurm/tune-cache-76040198.log`）。
+- **CUDA staged + cache**（8×8×8×16，c128，mass 0.05，csw 1.0，atol 5e-9，
+  gate 1e-8，`--quick --strategy staged --timeout 180 --budget 600`）：
+  - 冷跑 1m44.9s：stage1 三候选 `mg_best|bs=256` 0.111804 s、
+    `bistabcg-mixed|bs=256` 0.015438 s、`bistabcg-full|bs=256` 0.015252 s；
+    stage2 对胜出 `bistabcg-full` 展开 3 个 block：bs64 **0.0150475 s** 胜出，
+    bs128/256 被剪枝；最终 `best=bistabcg-full|grid=1x1x1x1;bs=64`。
+  - 同 cache 复跑 **7.2 s**：两阶段 `cached=True`，返回同一 winner；
+    profile CSV 3 数据行、record CSV 12 数据行（3 stage1 + 3 stage2 + 6
+    primary 汇总）。
+- **KUPL 快速全量调优（新 KUPL 库 33e04e9e… 迭代 getter 验证）**：
+  8×8×8×16，c128，`--threads 2 --quick --strategy full`（3 候选，1m08s）：
+  `mg_test50|grid=1x1x1x1;thr=2` **0.725476 s** PASS，报告
+  `iterations=12`、`iterations_per_source=[12]`、独立真残差 1.3123e-9；
+  `bistabcg-mixed`/`bistabcg-full` 分别 0.76546/0.77403 s 被
+  `min_wall_ms=725.48 ms` 剪枝（metrics 提取 iterations=59）；最终 winner
+  `mg_test50|thr=2`；profile/record CSV 写入独立目录
+  `data/tmp/tune-cache-76040198/kupl/`（3 行 profile、7 行 record）。
+- 两个 CSV 目录分离验证了“每目录单缓存”约定；cache-hit 命中且未重跑候选。
+
+## 7. 发布 PyQCU 0.2.0
+
+- 版本落点：`pyproject.toml`、`pyqcu/__init__.py`、`docs/{en,zh}/conf.py`、
+  两语 `install.md` 版本断言与 `overview.md` 全部 0.2.0；旧版本 grep 仅剩
+  历史 logs 与 KUPL soname 0.1.0。
+- 试构建 sdist：1,516,540 B（311 成员 / 130 `.py` / 0 `pyqcu/testing` /
+  0 `.so` / KUPL src 36 / CUDA src 38 / 24 `pyqcu.test` 模块 /
+  README.zh-CN.md 1 / 无 `/home/` 路径）；`twine check` PASSED；
+  `release_check --offline` 16/16 PASS（含 bilingual blocks、docs_examples
+  46/8/0、Sphinx en/zh -W exit=0）。
+- 正式提交后从干净树重建 sdist、计算节点发布门（release_check offline +
+  `pyqcu.test --quick`）、PyPI 上传、tag `stab78` 与 GitLab/Gitee/GitHub
+  同步、RTD en/zh 0.2.0 与干净 venv 安装结果在发布后台账提交补记。
+
+## 8. 资源台账（调度作业）
+
+| job | 用途 | 资源 | Elapsed | 结果 |
+|---|---|---|---:|---|
+| 76035878 | AC9R 三端调优 smoke | 1 node, 1 task×4 CPU / 1 DCU | 00:08:36 | COMPLETED，cuda/kupl/torch 三端 PASS + CSV |
+| 76036386 | L24 初测（two-stage 计时修正前） | 1 node c10r3n12, 4 tasks×4 CPU / 4 DCU | 00:21:22 | CANCELLED（发现 two_stage_seconds 漏计） |
+| 76037537 | L24 重测（提高 budget 前） | 1 node c10r3n12, 4 tasks×4 CPU / 4 DCU | 00:02:25 | CANCELLED（改 budget 3300 + repeat 3 重提） |
+| 76037861 | L24 bug50 对齐验证 + cache 复跑 | 1 node c10r3n14, 4 tasks×4 CPU / 4 DCU | 00:52:15 | COMPLETED，winner mg_mu6/bs256 1.6711 s；cache-hit 10.7 s |
+| 76040198 | staged/cache-hit + KUPL 新库验证 | 1 node c06r2n07, 1 task×4 CPU / 1 DCU | 00:03:05 | COMPLETED，CUDA staged/cache PASS；KUPL mg_test50 0.7255 s/12 it |
+| 待补 | 发布门 release_check + quick gate | 1 node, 1 task×4 CPU / 1 DCU | 待补 | 待补（发布后台账补记） |
+
+所有作业提交前 `squeue -u $USER` 为空，结束后 `scancel` 无残留且队列为空；
+登录节点仅做短命令（OMP≤1/4 线程）与受限编译（KUPL `-j8`、CUDA
+`PYQCU_BUILD_JOBS=8`）。同时作业数最多 1（≤4），单作业 ntasks ≤4（≤8）、
+cpus/task =4（≤4）、time ≤1h（≤2h）。
+
+## 9. 已知边界
+
+- `solver_tune` 需要源码 checkout（执行驱动在 `pyqcu.testing.simple.mpi`；
+  安装的 sdist/wheel 不含 `pyqcu.testing`，CLI 启动即检查并清晰退出；
+  `--dry-run` 仍可用）。
+- KUPL BiCGStab 驱动按原样使用规范场：`--backend kupl` + `--stout-nstep>0`
+  必须提供预涂抹规范场并加 `--stout-already-applied`；Torch standalone mixed
+  BiCGStab 只支持单 rank HDF5；Torch Legacy-Multigrid 无 FGMRES 外层（仅
+  `bicgstab`/`ca-gcr`）；CUDA `--two-stage` 仅 CUDA worker 实现。
+- CUDA 运行时 block-size 仅覆盖常规生产 kernel；Strict 与固定宽核保持
+  编译期值；进程级环境变量需在 `LatticeSet::init()` 前设置（tuner 每候选
+  新进程）。
+- 子进程 runner 的 `min_wall_ms` 剪枝是在候选测完后判定并保留 details
+  （硬超时才 kill 进程组）；单次共享节点噪声可能剪掉近优候选，生产决赛建议
+  `--repeat 3` 与可选 `--min-wall-factor 1.05`。
+- 满血 tuned QUDA 对照数值引用 `bug50` v3 既有同输入实测（本轮未重跑
+  QUDA）；本日志中所有新测量均为当前库且配置/身份逐项记录。
