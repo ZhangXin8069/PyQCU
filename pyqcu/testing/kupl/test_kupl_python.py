@@ -43,9 +43,22 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
     kupl_declarations = _declarations(kupl_header)
     cuda_names = set(cuda_declarations)
     kupl_names = set(kupl_declarations)
+    # CUDA-only entries (P2 persistent MG preconditioner, physical A
+    # prolong/restrict and tagged transition builder) are documented in
+    # AGENTS.md and pyqcu/test/kupl_qcu.py; KUPL stays a strict subset.
+    cuda_only = {
+        "applyCloverDiracQcu",
+        "applyMultigridPhysicalProlongQcu",
+        "applyMultigridPhysicalRestrictQcu",
+        "applyMultigridACoarseSolveQcu",
+        "applyCloverMultigridPreconditionerInitQcu",
+        "applyCloverMultigridPreconditionerQcu",
+        "applyCloverMultigridPreconditionerEndQcu",
+        "applyMultigridBuildTransitionStencilQcu",
+    }
     assert len(kupl_names) == 41
     assert len(qcu._SIGNATURES) == 41
-    assert kupl_names == cuda_names
+    assert kupl_names == cuda_names - cuda_only
     # CUDA's Legacy stencil builder takes an optional trailing left
     # null-vector pointer (Petrov-Galerkin); KUPL has no such path, and each
     # binding matches its own header.  Every other shared declaration must be
@@ -54,7 +67,7 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
         name for name in kupl_names & cuda_names
         if kupl_declarations[name] != cuda_declarations[name]}
     assert shared_differences == {"applyMultigridBuildStencilLocalQcu"}
-    for name in sorted(cuda_names):
+    for name in sorted(kupl_names):
         assert getattr(qcu._LIBRARY, name)
         assert callable(getattr(qcu, name))
         return_type, arguments = kupl_declarations[name]
