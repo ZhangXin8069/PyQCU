@@ -335,11 +335,19 @@ cuda-qcu 进一步优化任务项，直至 cuda-qcu 显著超越 QUDA（QUDA 必
   `e019bc15`（RTD 文档完整实例/致谢/生产页）→ `009c5fd2`（AC9R sheet 28
   最终库 d48247b2 全 5 场景复测）→ `10ede310`（AC9R 6 格矩阵报告）→
   `55ce01e4`（三份 AC9R/Kunshan 对比 xlsx 交付）→ `d3d064ed`（全面复检 +
-  0.1.35 发布前准备/发布内容提交）。
-- 工作区：干净（`git status` 空）；当前库 `d48247b2…`（`5e13ac8e…` + 大格点
-  双精度 full 默认对称 odd-Schur）在 `cpp/cuda/qcu/libqcu.so`、
-  `pyqcu/cuda/libqcu.so`、`data/build/cuda-qcu-dcu/libqcu.so` 三处一致。
-  并行会话若有未提交改动，绝不 stage/revert。
+  0.1.35 发布前准备/发布内容提交）→ `7f6c8b76`（第三次严重实测错误修复 +
+  v3 重测 + tag `bug50`）→ `7332aa85` / `2c63755c` / `bcd966e1`（origin/main
+  合并：NSLS KUPL-QCU 0.1.35 实测任务书 `logs/nsls-v20261217.txt`、工作簿
+  `docs/nsls_kupl_qcu_0.1.35_measurements.xlsx`、docs/skills 更新；tag
+  `test50`）。
+- 工作区：干净（`git status` 空）；当前库 `3424ac3a…`（v3 修复：null builder
+  强制 `SYMMETRIC=0/EVEN=0` + alias fail-closed）在 `cpp/cuda/qcu/libqcu.so`
+  与 `pyqcu/cuda/libqcu.so` 一致。并行会话若有未提交改动，绝不 stage/revert。
+- 2026-12-18：与远程 `origin/main` fast-forward 合并（无冲突）；合并后
+  `form-audit` 发现 1 项未登记 finding（新工作簿
+  `docs/nsls_kupl_qcu_0.1.35_measurements.xlsx` 未在 allow-list），已按精确
+  单文件例外登记进 `skills/pyqcu-form/form-audit.sh` 并复跑 PASS；docs 审计
+  PASS docs=77 skills=46。
 - 正在运行/暂停的后台任务：无调度作业、无登录节点后台编译（调度队列为空，
   quick gate 等已完成）；会话 cron `7198aed1` 与磁盘配额 Monitor 已按用户
   2026-12-17 明确指示停止（不再续期），其余监控器不得自行停止。
