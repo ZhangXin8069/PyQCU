@@ -97,6 +97,40 @@ mpirun -np 4 python docs/zh/guide/production.py \
 源码 checkout 中的生产驱动是 `pyqcu/testing/simple/mpi/worker.py`，它额外
 提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。
 
+## 自动调优求解器配置
+
+`pyqcu.tools.solver_tune` 每次只调一端（CUDA/DCU、KUPL 或 Torch），需在源码
+checkout 中运行（求解驱动位于不随安装包发行的 `pyqcu.testing`）。它把真混合
+/全精度 Clover BiCGStab 与 Legacy-Multigrid 参数预设，同固定 rank 数下的所有
+合法 4D 进程网格分解组合起来搜索。CUDA/DCU 还搜索运行时内核 block-size
+（`PYQCU_CUDA_BLOCK_SIZE`，16..256 的 2 的幂），KUPL 搜索每个 rank 的 OpenMP
+线程数。每个候选在独立进程中运行，带硬超时与 `min_wall_ms` 剪枝；全部中间参数、
+独立残差、门控字段和计时写入 JSON 缓存以及 `pyqcu.tune.profile.csv`、
+`pyqcu.tune.record.csv`（沿用 PyQCD-einsum 的 profile/record 记录方式）。
+不支持的端/组合会跳过或拒绝；CUDA MG 候选必须报告
+`preconditioner_gate_events == 0` 且 `preconditioner_gate_disabled == False`。
+
+```bash
+# CUDA/DCU: fixed rank count, automatic legal grid x block-size x solver preset
+python -m pyqcu.tools.solver_tune --backend cuda \
+  --lat 24 24 24 64 --ranks 4 --dtype c128 \
+  --gauge conf.lime --source source.h5 --mass -0.277 --csw 1.160920226 \
+  --t-boundary -1 --timeout 900 --budget 7200 --strategy staged
+
+# KUPL: fixed rank count, automatic grid x per-rank threads x solver preset
+python -m pyqcu.tools.solver_tune --backend kupl \
+  --lat 24 24 24 64 --ranks 16 --dtype c128 \
+  --gauge conf.lime --source source.h5 --threads 18 9 36 --timeout 900
+
+# Torch: one rank, HDF5 or LIME input
+python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
+  --dtype c128 --gauge gauge.h5 --source source.h5 --quick --timeout 300
+```
+
+加 `--dry-run` 只打印候选计划，`--strategy full` 展开完整笛卡尔积，
+`--metric total` 按 setup+solve 总时间排序，`--quick` 做短冒烟扫描。完整契约
+与发布门见 `skills/pyqcu-tune/SKILL.md`。
+
 ## 输入与输出
 
 PyQCU 使用 HDF5 数据集 `data`，时空维永远是最后四轴：

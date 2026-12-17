@@ -62,6 +62,13 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - **环境默认值**：`source ./env.sh` 导出当前仓库优先的 `PYTHONPATH`、`PYQCU_ROOT`，
   以及 `PYQCU_CUDA_LIB`、`PYQCU_DCU_LIB`、`PYQCU_KUPL_LIB`；KUPL 默认库路径是
   `cpp/kupl/qcu/libqcu.so` 稳定软链接，指向当前 build 中的实际库。
+- **运行时 block-size 与求解器自动调优**：CUDA/DCU 生产内核的启动 block-size 可由
+  环境变量 `PYQCU_CUDA_BLOCK_SIZE`（16/32/64/128/256）在 `LatticeSet::init()` 设置
+  （缺省编译期 256；Strict/固定宽核不随之改变）。生产调优 CLI 为
+  `python -m pyqcu.tools.solver_tune`（需源码 checkout 的 `pyqcu.testing` 驱动；
+  固定 rank 数下自动扫求解器预设 × 合法 4D grid × block-size/线程数，带子进程硬超时、
+  `min_wall_ms` 剪枝、独立真残差/预条件门控与 JSON+profile/record CSV 记录，见
+  `skills/pyqcu-tune/SKILL.md`）。
 - **环境复用是强制前置检查（硬性要求）**：任何涉及原生后端、DCU/GPU、QUDA/PyQUDA、
   MPI 实测或外部数据集的任务，**动手前必须先读 `skills/pyqcu-env-*/SKILL.md`**
   （当前：`pyqcu-env-ac9r`＝AC9R/SCNet 的 Hygon DCU Z100SM + DTK 25.04.2 +

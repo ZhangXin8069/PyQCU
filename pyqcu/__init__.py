@@ -23,6 +23,6 @@ libraries reported by ``python -m pyqcu --json``.  See ``docs/en/quickstart.md``
 for a runnable first solve.
 """
 
-__version__ = "0.1.35"
+__version__ = "0.2.0"
 
 __all__ = ["__version__"]

@@ -74,6 +74,54 @@ The HDF5 gauge/fermion layouts are canonical (`[3,3,4,X,Y,Z,T]` and
 detects LIME and returns canonical layout.  For an NPY/NPZ QDP array pass
 `--gauge-layout qdp`.
 
+## Solver autotuning
+
+Use `pyqcu.tools.solver_tune` to measure true mixed/full Clover BiCGStab and
+Legacy-Multigrid parameter presets together with every legal process-grid
+partition for the fixed rank count on one selected backend.  CUDA/DCU sweeps
+runtime launch block sizes through `PYQCU_CUDA_BLOCK_SIZE` (powers of two from
+16 to 256); KUPL sweeps per-rank OpenMP thread counts.  Each candidate runs in
+an isolated process with a hard timeout and `min_wall_ms` pruning, and writes
+its complete parameters, independent true residual, convergence-gate fields
+and timings into the JSON cache plus `pyqcu.tune.profile.csv` and
+`pyqcu.tune.record.csv`.  CUDA Multigrid candidates fail closed unless
+`preconditioner_gate_events == 0` and `preconditioner_gate_disabled == False`.
+Use `--dry-run` to inspect the plan and `--strategy staged` (default) for
+production or `--strategy full` for exhaustive sweeps.
+
+**Source checkout required**: the tuner executes the production solve drivers
+in `pyqcu.testing.simple.mpi`, which are shipped only in the PyQCU source
+checkout (the installed wheel/sdist excludes `pyqcu.testing`); the CLI checks
+this up front and exits with an explicit message instead of failing inside a
+candidate.  Other boundaries: KUPL BiCGStab consumes the gauge as given, so
+`--backend kupl` with `--stout-nstep > 0` requires a pre-stouted gauge plus
+`--stout-already-applied`; Torch standalone mixed BiCGStab requires one rank
+and HDF5 inputs, while Torch Legacy-Multigrid exposes `bicgstab`/`ca-gcr`
+outers only (no FGMRES outer).  Keep one JSON cache per directory: the
+profile/record CSV filenames are fixed next to it, matching the PyQCD einsum
+profile-directory convention (`PYQCU_TUNE_CACHE` defaults to one shared cache
+that accumulates every backend).  For noisy shared nodes or final confirmation,
+pass `--repeat 3` (median/MAD over three timed solves per candidate) and
+optionally `--min-wall-factor 1.05` so near-tied candidates are not pruned on
+single-sample noise.
+
+```bash
+# CUDA/DCU: fixed rank count, automatic legal grid x block-size x solver preset
+python -m pyqcu.tools.solver_tune --backend cuda \
+  --lat 24 24 24 64 --ranks 4 --dtype c128 \
+  --gauge conf.lime --source source.h5 --mass -0.277 --csw 1.160920226 \
+  --t-boundary -1 --timeout 900 --budget 7200 --strategy staged
+
+# KUPL: fixed rank count, automatic grid x per-rank threads x solver preset
+python -m pyqcu.tools.solver_tune --backend kupl \
+  --lat 24 24 24 64 --ranks 16 --dtype c128 \
+  --gauge conf.lime --source source.h5 --threads 18 9 36 --timeout 900
+
+# Torch: one rank, HDF5 or LIME input
+python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
+  --dtype c128 --gauge gauge.h5 --source source.h5 --quick --timeout 300
+```
+
 ## File I/O and data-format conversion
 
 Canonical layouts and public converters live in `pyqcu.tools` and do **not**

@@ -12,6 +12,13 @@ convenience functions remain available for small scripts.
 | Torch mixed-precision BiCGStab | `pyqcu.solver.mixed_bistabcg(b, build_operator, ...)` | Standalone G40 Clover BiCGStab with c64 recurrence + c128 true residual |
 | Lowest eigenvalues | `pyqcu.torch.solver.laplacian_eigenpairs(...)` | 3D Laplacian Lanczos |
 
+For production selection of the mixed/full Clover BiCGStab or Legacy
+multigrid configuration together with process-grid, CUDA launch block size and
+KUPL thread count, use the source-checkout autotuner
+`python -m pyqcu.tools.solver_tune`; see {doc}`production` for its CLI,
+timeout/min-wall pruning and profile/record CSV contract.  The manual calls
+below show how each solver is invoked for a fixed configuration.
+
 Legacy multigrid is the production hierarchy (level >= 2).  The standalone
 native Clover BiCGStab (`applyCloverBistabCgQcu`) is an independent solver and
 must not be confused with the Legacy-MG mixed hierarchy

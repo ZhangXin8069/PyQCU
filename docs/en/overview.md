@@ -1,6 +1,6 @@
 # Overview
 
-This release is PyQCU 0.1.35.
+This release is PyQCU 0.2.0.
 
 PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
 Krylov solves, Legacy multigrid hierarchies, and 3D Laplacian eigenpairs on a
@@ -15,6 +15,22 @@ program drives three kernels:
 
 The Torch kernel is always available. KUPL and CUDA/DCU are optional native
 libraries; `python -m pyqcu --json` reports whether each was found.
+
+## What's new in 0.2.0
+
+* **Solver autotuning** (`python -m pyqcu.tools.solver_tune`): sweeps mixed-precision
+  BiCGStab and Legacy multigrid configurations together with automatic 4D MPI grid
+  decomposition, CUDA launch block size, and KUPL OpenMP threads; rejects failed or
+  unvalidated candidates, enforces per-candidate timeouts and `min_wall_ms` pruning,
+  and writes a JSON cache plus `pyqcu.tune.profile.csv` / `pyqcu.tune.record.csv`.
+* **Runtime CUDA block size**: `PYQCU_CUDA_BLOCK_SIZE` selects a power-of-two launch
+  block size in `[16,256]` at runtime for production kernels; Strict and fixed
+  wide kernels keep their compile-time bounds.
+* **Shared tune engine**: timeout, `min_wall_ms`, CSV profile/record sidecars, and
+  `time_key` support are available to any backend through `pyqcu.tools.tune`.
+
+See {doc}`production` for the CLI examples and {doc}`install` for the environment
+variables.
 
 ## Data layout
 

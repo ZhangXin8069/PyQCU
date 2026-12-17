@@ -287,7 +287,7 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
   mixed、`PYQCU_CLOVER_BISTABCG_EVEN` 未设）自动改用对称 odd-Schur（L48 r8
   c128 23 it vs 26 it），显式 `EVEN=1/0` 覆盖；`SYMMETRIC=0` 回退旧奇偶算子。
   Hermitian 压缩 block-diagonal Clover 存储（`_LAT_COMPACT_SCSC_ 36`，`PYQCU_CLOVER_COMPACT=0`
-  回退 144/72）、`_BLOCK_SIZE_ 256` 与 cublas bypass
+  回退 144/72）、`PYQCU_CUDA_BLOCK_SIZE` 运行时 block-size（16..256 的 2 的幂；缺省 `_BLOCK_SIZE_=256`，每候选需在 `LatticeSet::init()` 前设置）与 cublas bypass
   （`QcuBypassCublasHandle`/`qcu_bypass_*` 自研 dot/copy/axpy/scal，默认开；
   设 `PYQCU_NATIVE_CUBLAS` 回退 native cuBLAS/rocBLAS，避免每进程 ~3.1 s
   首次 rocBLAS 初始化）。`PYQCU_CLOVER_BISTABCG_MIXED_TRIGGER` 可调 mixed

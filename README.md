@@ -105,6 +105,45 @@ The production solver in the source checkout is
 `pyqcu/testing/simple/mpi/worker.py`; it adds LIME input, native multi-level
 cache build/reuse, and the full JSON ledger.
 
+## Autotune the solver configuration
+
+`pyqcu.tools.solver_tune` tunes one selected kernel at a time (CUDA/DCU, KUPL
+or Torch) and runs from a source checkout (its solve drivers live under
+`pyqcu.testing`, which is not shipped in the installed sdist).  It combines
+true mixed/full Clover BiCGStab and Legacy-Multigrid
+parameter presets with all legal 4D process-grid decompositions for the fixed
+rank count.  CUDA/DCU also searches runtime kernel block sizes
+(`PYQCU_CUDA_BLOCK_SIZE`, powers of two 16..256), while KUPL searches per-rank
+OpenMP thread counts.  Every candidate runs in its own process with a hard
+timeout and `min_wall_ms` pruning; the complete intermediate parameters,
+independent residuals, gate fields and timings are written to the JSON cache
+plus `pyqcu.tune.profile.csv` and `pyqcu.tune.record.csv` (PyQCD-einsum
+profile/record layout).  Unsupported backend/combination entries are skipped
+or rejected; CUDA MG candidates must report `preconditioner_gate_events == 0`
+and `preconditioner_gate_disabled == False`.
+
+```bash
+# CUDA/DCU: fixed rank count, automatic legal grid x block-size x solver preset
+python -m pyqcu.tools.solver_tune --backend cuda \
+  --lat 24 24 24 64 --ranks 4 --dtype c128 \
+  --gauge conf.lime --source source.h5 --mass -0.277 --csw 1.160920226 \
+  --t-boundary -1 --timeout 900 --budget 7200 --strategy staged
+
+# KUPL: fixed rank count, automatic grid x per-rank threads x solver preset
+python -m pyqcu.tools.solver_tune --backend kupl \
+  --lat 24 24 24 64 --ranks 16 --dtype c128 \
+  --gauge conf.lime --source source.h5 --threads 18 9 36 --timeout 900
+
+# Torch: one rank, HDF5 or LIME input
+python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
+  --dtype c128 --gauge gauge.h5 --source source.h5 --quick --timeout 300
+```
+
+Add `--dry-run` to print the candidate plan, `--strategy full` for the complete
+Cartesian product, `--metric total` to rank setup+solve time, and
+`--quick` for a short smoke sweep.  The tuning skill documents the full
+contract and publication gates.
+
 ## Input and output
 
 PyQCU uses HDF5 dataset `data` with the four spacetime axes last:

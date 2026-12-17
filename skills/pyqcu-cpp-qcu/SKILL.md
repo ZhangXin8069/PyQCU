@@ -271,7 +271,7 @@ done; done
 
 ## Block Size
 
-`_BLOCK_SIZE_` in `define.h`: current default 256 (AMD DCU/ROCm production); use 8/16 for testing small lattices; 128 is the NVIDIA production candidate kept commented out.
+`_BLOCK_SIZE_` in `define.h`: compile-time compatibility default 256 (AMD DCU/ROCm production). Runtime `PYQCU_CUDA_BLOCK_SIZE` (power of two 16..256) is read in `LatticeSet::init()` and drives `blockDim`/gridDim and all regular production dslash/BiCGStab/MG launches; Strict and fixed `__launch_bounds__(512)` / `64x8` split kernels stay fixed. 8/16 remain compile-time test values only.
 
 ## Related skill documents
 

@@ -55,6 +55,21 @@ PYQCU_KUPL_LIB=<repo>/cpp/kupl/qcu/libqcu.so
 `KUPL_NUMA_BIND=1` 时还会清除冲突的 `OMP_PROC_BIND`、`OMP_PLACES`、
 `GOMP_CPU_AFFINITY` 和 `KMP_AFFINITY`。
 
+## 自动调优与运行时 block-size 环境变量
+
+- `PYQCU_CUDA_BLOCK_SIZE`：CUDA/DCU 后端运行时 kernel block-size，缺省为编译期
+  `_BLOCK_SIZE_=256`；允许 16/32/64/128/256（2 的幂）。在 `LatticeSet::init()` 读取，
+  必须在首次 `applyInitQcu` 前设置；Strict/宽 coarse 8-lane 固定 kernel 不随之改变。
+  自动调优按候选在独立进程中设置该值。
+- `PYQCU_TUNE=0/false/off/no`：关闭 autotune（缺省开启）。
+- `PYQCU_TUNE_CACHE`：tune JSON 表路径，缺省 `$PYQCU_ROOT/data/tune/pyqcu-tune.json`；
+  同目录写 `pyqcu.tune.profile.csv`（每 key 胜者一行）与 `pyqcu.tune.record.csv`
+  （全部候选/样本/状态/中间参数）。
+- `PYQCU_TUNE_BUDGET_MS`：整轮搜索预算（毫秒）。
+- `PYQCU_TUNE_TIMEOUT_S`：通用 `search` 的每次调用软超时；生产
+  `python -m pyqcu.tools.solver_tune` 使用子进程组硬超时（`--timeout`）与
+  `--min-wall-ms` 剪枝。
+
 `KUPL_NUMA_BIND=0`/`KUPL_HUGEPAGE=0` 只是不绑定的起点，不是多 rank KUPL 的
 生产配置：鲲鹏节点上 `pyqcu.test` 的多 rank KUPL 运行要求 `KUPL_NUMA_BIND=1`、
 `KUPL_MEMORY_NODE=local+16`、`KUPL_HUGEPAGE=1`，并配 `mpirun --bind-to none`

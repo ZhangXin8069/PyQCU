@@ -53,5 +53,5 @@ CUDA/DCU/GPGPU 生产运行遵循一 Python 进程 = 一 MPI rank = 一设备；
 - **Clover MultiGrid 5 stream 架构**与 **Critical Invariants**（标量只住
   `device_vals`、每轮全流同步、点积走 `_send_tmp_` 槽 7、`mpi_real_type<T>()` 分派、
   `run_mpi` 用阻塞 `MPI_Sendrecv`）见 `pyqcu-cpp-qcu/SKILL.md`。
-- **`_BLOCK_SIZE_`**（`include/define.h`）：当前默认 256（AMD DCU/ROCm 生产）；
+- **`_BLOCK_SIZE_`**（`include/define.h`）：编译期默认 256，运行时由 `PYQCU_CUDA_BLOCK_SIZE`（16..256 的 2 的幂）在 `LatticeSet::init()` 覆盖（常规 dslash/BiCGStab/MG kernel；Strict/固定宽核不变）；
   小格点测试用 8/16，NVIDIA 生产候选 128（头文件中为注释值）。

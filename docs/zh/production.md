@@ -69,6 +69,48 @@ HDF5 规范场/费米子使用规范布局（`[3,3,4,X,Y,Z,T]` 与 `[4,3,X,Y,Z,T
 LIME/QDP 文件可直接传给 `--gauge`，读取器自动识别 LIME 并转为规范布局；
 NPY/NPZ 的 QDP 数组需传 `--gauge-layout qdp`。
 
+## 求解器自动调优
+
+使用 `pyqcu.tools.solver_tune` 在选定的单一后端上，把真混合/全精度 Clover
+BiCGStab 与 Legacy-Multigrid 参数预设，同固定 rank 数下的所有合法进程网格分解
+一起测量。CUDA/DCU 通过 `PYQCU_CUDA_BLOCK_SIZE`（16 到 256 的 2 的幂）搜索运行时
+发射 block-size；KUPL 搜索每个 rank 的 OpenMP 线程数。每个候选在隔离进程中运行，
+带硬超时与 `min_wall_ms` 剪枝；完整参数、独立真残差、收敛门控字段与计时写入
+JSON 缓存以及 `pyqcu.tune.profile.csv`、`pyqcu.tune.record.csv`。CUDA 多重网格
+候选必须满足 `preconditioner_gate_events == 0` 且
+`preconditioner_gate_disabled == False`，否则 fail-closed。`--dry-run` 查看计划；
+生产默认 `--strategy staged`，完整笛卡尔积用 `--strategy full`。
+
+**需要源码 checkout**：调优器执行的求解驱动位于 `pyqcu.testing.simple.mpi`，
+只随 PyQCU 源码 checkout 发行（安装的 wheel/sdist 不含 `pyqcu.testing`）；
+CLI 启动时即检查并给出明确错误，不会等到某候选内部才失败。其他边界：KUPL
+BiCGStab 按原样使用输入的规范场，因此 `--backend kupl` 配
+`--stout-nstep > 0` 时必须提供已经 stout 涂抹的规范场并加
+`--stout-already-applied`；Torch 独立混合 BiCGStab 只支持单 rank 与 HDF5
+输入，Torch Legacy-Multigrid 只提供 `bicgstab`/`ca-gcr` 外层（没有 FGMRES
+外层）。每个目录只放一个 JSON 缓存：profile/record CSV 文件名固定在其旁
+（沿用 PyQCD einsum 的 profile-dir 约定；`PYQCU_TUNE_CACHE` 缺省为同一份
+累积所有后端的缓存）。共享节点噪声较大或最终确认时，传 `--repeat 3`（每个
+候选取 3 次计时的 median/MAD）并可加 `--min-wall-factor 1.05`，避免近优候选
+被单次噪声剪枝。
+
+```bash
+# CUDA/DCU: fixed rank count, automatic legal grid x block-size x solver preset
+python -m pyqcu.tools.solver_tune --backend cuda \
+  --lat 24 24 24 64 --ranks 4 --dtype c128 \
+  --gauge conf.lime --source source.h5 --mass -0.277 --csw 1.160920226 \
+  --t-boundary -1 --timeout 900 --budget 7200 --strategy staged
+
+# KUPL: fixed rank count, automatic grid x per-rank threads x solver preset
+python -m pyqcu.tools.solver_tune --backend kupl \
+  --lat 24 24 24 64 --ranks 16 --dtype c128 \
+  --gauge conf.lime --source source.h5 --threads 18 9 36 --timeout 900
+
+# Torch: one rank, HDF5 or LIME input
+python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
+  --dtype c128 --gauge gauge.h5 --source source.h5 --quick --timeout 300
+```
+
 ## 文件读写与数据格式转换
 
 规范布局与转换函数位于 `pyqcu.tools`，不依赖原生后端或 MPI：

@@ -66,7 +66,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.35"
+assert report["version"] == "0.2.0"
 print("pyqcu", report["version"], "at", report["path"])
 ```
 
@@ -85,5 +85,18 @@ QCU_DCU_CUDA_COMPILER=/path/to/dtk/nvcc bash ./install.sh dcu
 The checkout additionally provides the test and benchmark drivers under
 `pyqcu/testing/`; they are excluded from the wheel. Developer build and test
 details are in {doc}`dev/backends` and {doc}`dev/testing`.
+
+## Runtime tuning variables
+
+- `PYQCU_CUDA_BLOCK_SIZE` selects the production CUDA/DCU launch block size at
+  runtime (16, 32, 64, 128 or 256; default 256) when a new `LatticeSet` is
+  initialized; Strict and fixed wide kernels keep their compile-time bounds.
+- `PYQCU_TUNE_CACHE` points at the tune JSON table (default
+  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`); `pyqcu.tune.profile.csv` and
+  `pyqcu.tune.record.csv` are written next to it.
+- `PYQCU_TUNE=0` disables autotune; `PYQCU_TUNE_BUDGET_MS` and
+  `PYQCU_TUNE_TIMEOUT_S` set the generic search budget and per-call timeout.
+- The production solver tuner `python -m pyqcu.tools.solver_tune` needs the
+  source checkout for its solve drivers; see {doc}`production`.
 
 For installation failures see {doc}`troubleshooting`.

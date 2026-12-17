@@ -1,6 +1,6 @@
 # 概览
 
-本版本为 PyQCU 0.1.35。
+本版本为 PyQCU 0.2.0。
 
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
@@ -14,6 +14,20 @@ Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Pyt
 
 Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 `python -m pyqcu --json` 报告各自是否找到。
+
+## 0.2.0 更新要点
+
+* **求解器自动调优**（`python -m pyqcu.tools.solver_tune`）：联合扫描混合精度
+  BiCGStab 与 Legacy 多重网格配置、自动四维 MPI 网格分割、CUDA 启动 block size
+  和 KUPL OpenMP 线程数；拒绝失败或未通过独立残差/BiCGStab 门控的候选，支持
+  单候选超时与 `min_wall_ms` 剪枝，并输出 JSON 缓存与
+  `pyqcu.tune.profile.csv` / `pyqcu.tune.record.csv`。
+* **运行时 CUDA block size**：`PYQCU_CUDA_BLOCK_SIZE` 在运行时为生产内核选择
+  `[16,256]` 内的 2 的幂启动块大小；Strict 与固定宽核保持编译期上限。
+* **共享 tune 引擎**：超时、`min_wall_ms`、CSV profile/record 与 `time_key`
+  通过 `pyqcu.tools.tune` 对所有后端可用。
+
+CLI 示例见 {doc}`production`，环境变量见 {doc}`install`。
 
 ## 数据布局
 

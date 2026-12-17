@@ -62,7 +62,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.1.35"
+assert report["version"] == "0.2.0"
 print("pyqcu", report["version"], "at", report["path"])
 ```
 
@@ -80,5 +80,18 @@ QCU_DCU_CUDA_COMPILER=/path/to/dtk/nvcc bash ./install.sh dcu
 
 checkout 还提供 `pyqcu/testing/` 下的测试与基准驱动，它们不进入 wheel。
 开发者构建/测试细节见 {doc}`dev/backends` 与 {doc}`dev/testing`。
+
+## 运行时调优变量
+
+- `PYQCU_CUDA_BLOCK_SIZE` 在初始化新的 `LatticeSet` 时选择 CUDA/DCU 生产内核
+  的启动 block size（16、32、64、128 或 256；缺省 256）；Strict 与固定宽核
+  保持编译期上限。
+- `PYQCU_TUNE_CACHE` 指定 tune JSON 表路径（缺省
+  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`）；`pyqcu.tune.profile.csv` 与
+  `pyqcu.tune.record.csv` 写在其同目录。
+- `PYQCU_TUNE=0` 关闭 autotune；`PYQCU_TUNE_BUDGET_MS` 与
+  `PYQCU_TUNE_TIMEOUT_S` 设置通用搜索预算与每次调用超时。
+- 生产求解器调优器 `python -m pyqcu.tools.solver_tune` 需要源码 checkout
+  提供的求解驱动；见 {doc}`production`。
 
 安装失败见 {doc}`troubleshooting`。

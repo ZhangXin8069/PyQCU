@@ -466,7 +466,7 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   mg-grid 2 对照需 E20/mg2 匹配 cache（现有 E16 与 dof 20 不匹配，
   重建 OOM）。
 - **Halo 内核守卫必须用面大小（2026-12-12 实测）**：send/recv 内核按面
-  启动 `ceil(face/_BLOCK_SIZE_)` 个块；守卫若用整体积 `lat_xyzt`，当面
+  启动 `ceil(face/blockDim.x)` 个块（运行时 block-size 见 `PYQCU_CUDA_BLOCK_SIZE`）；守卫若用整体积 `lat_xyzt`，当面
   大小不是 128 的整数倍时最后一块的尾部线程会越界写 halo 缓冲/场内存。
   典型中招：8-rank `[2,2,2,1]` 的 t 面 = 12³ = 1728 = 13.5×128（64 个
   尾部线程），表现为 fine-only/MG/mixed 全部停滞而 1D/2D 网格正常；

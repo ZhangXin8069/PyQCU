@@ -11,6 +11,11 @@ PyQCU 在三个执行层上使用同一个公共求解器控制面。生产代�
 | Torch 混合精度 BiCGStab | `pyqcu.solver.mixed_bistabcg(b, build_operator, ...)` | 独立 G40 Clover BiCGStab：c64 递推 + c128 真残差 |
 | 最低本征值 | `pyqcu.torch.solver.laplacian_eigenpairs(...)` | 3D Laplacian Lanczos |
 
+生产环境中自动选择混合/全精度 Clover BiCGStab 或 Legacy 多重网格配置、并行网格、
+CUDA 启动 block size 与 KUPL 线程数，请使用源码 checkout 中的调优器
+`python -m pyqcu.tools.solver_tune`；CLI、超时/min-wall 剪枝与 profile/record
+CSV 契约见 {doc}`production`。下列手动调用展示固定配置下的求解方式。
+
 Legacy 多重网格是生产层级（level >= 2）。原生独立 Clover BiCGStab
 （`applyCloverBistabCgQcu`）是独立求解器，不能与 Legacy-MG 混合层级
 （`LatticeCloverMultigrid::run_mixed()`）混淆。原生独立混合精度 BiCGStab 在
