@@ -4,9 +4,10 @@ namespace qcu {
 // ALGORITHM-NOTE (2026-12-18): 本文件是单 rank（及单 GPU 多 rank 调试回退）
 // 的 Clover onsite 内核族。Clover 项定义为
 //   A(x) = I + T(x),  T = -kappa*csw/8 * Σ_{μ<ν} σ_{μν} F_{μν}(x)
-// （F 为 anti-Hermitian clover 场强，6 个 μ<ν 平面由 gauge plaquette 组合，
-// 见 make_clover）；这与 KUPL `lattice_clover_dslash.cpp`、Torch `_clover.py`
-// 及 PyQUDA 的系数约定一致（系数 -κ·csw/8，csw=0 必须严格为单位阵）。
+// （u0=1 约定；host 传 kappa*csw，内核乘 -0.125。F 为 anti-Hermitian clover
+// 场强，6 个 μ<ν 平面由 gauge plaquette 组合，见 make_clover）；这与 KUPL
+// `lattice_clover_dslash.cpp`、Torch `_clover.py`（u0=1）及 PyQUDA 的系数
+// 约定一致（系数 -κ·csw/8，csw=0 必须严格为单位阵）。
 // 本文件实现四类特化：
 //   1. `make_clover` / `make_clover_all`(multi.cu)：逐 site 构造 6 个平面；
 //      单 rank 直接读 gauge；多 rank 由 clover_dslash_comm.cu 预取面/角 halo。
@@ -33,8 +34,10 @@ __global__ void make_clover(void *device_U, void *device_clover,
   // both parities).  Loops over 6 μ<ν planes, each assembling 4 gauge
   // plaquette legs from the parity-split gauge field (`_LAT_CCD_` = [parity]
   // offset), accumulating σ_{μν}⊗F into the 12×12 onsite block; adds I at
-  // the end.  `clover_coefficient = -kappa*csw/8` is computed on the host by
-  // LatticeSet::clover_coefficient(); do not fold another kappa factor here.
+  // the end.  The host passes `clover_coefficient = kappa*csw`
+  // (LatticeSet::clover_coefficient()); the kernel applies `* -0.125 ≡ / -8`
+  // so the total factor is `-kappa*csw/8`.  Do not fold another kappa/csw
+  // factor into the host or kernel side (would double-count).
   int idx = blockIdx.x * blockDim.x + threadIdx.x;
   int parity = idx;
   int *params = static_cast<int *>(device_params);

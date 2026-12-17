@@ -289,3 +289,62 @@ coarse-c64 only）。KUPL/Torch 默认未改（KUPL NSLS/任务书配方仍显�
 验证：纯注释改动（`git diff` 的 C++ 变更仅新增 `//` 行/AGENTS 文档与少量空白）；
 `git diff --check` 干净；`audit-docs-skills.py` PASS docs=77 skills=46；
 `form-audit.sh` PASS（豁免 31）；`form-large-files-check.sh` PASS。
+
+## 9. 注释复核与错误/过时修正（2026-12-18）
+
+用户指示：再检查所有注释，修正错误部分，更新过时部分。逐条对照源码复核
+本轮新增标记与相关旧注释，修正如下：
+
+- CUDA QCU：
+  - `lattice_clover_dslash.h`：`give_with_subtract` 实际是
+    `out = A·fermion_in − scale·subtract`（原写反），`give_inv_subtract` 为
+    `out = fermion_in − scale·(A^{-1}·subtract)`；补充 u0=1 系数说明。
+  - `clover_dslash_single.cu`：host 传入 `clover_coefficient = kappa*csw`，
+    内核乘 `-0.125` 得 `-κ·csw/8`（原注释误写 host 已乘 -1/8）；另补 u0=1 约定。
+  - `lattice_clover_bistabcg.h`：even-even 预条件并非单 rank 默认——代码
+    `even_pc_ = ... && !solver_single_rank`，单 rank 固定走 fused symmetric
+    odd-Schur（env=1 也不能解除），多 rank 默认 even-even（大格 c128 full
+    >=6e5 sites 自动回落）；更新旧注释与顶部 ALGORITHM-NOTE；G40 mixed 注释
+    由 "single-rank" 更新为 "multi-rank supported since 2026-12-16"，环境
+    未设时的 bit-for-bit 旧表述改为"保持标准非 mixed 路径不变"；重构注释
+    不再自行推导符号，改为引用 kernel 的 sign/kappa 约定。
+  - `lattice_clover_multigrid.h`：mixed coarse 的驱动方式是 worker 设置
+    `_MG_LEVEL1_DATA_TYPE_=c64`（不存在 `_MG_USE_COARSE_C64` 宏）；`mu_pre`
+    0/unset 语义澄清；旧 2026-08-01 文件头标注 HISTORICAL 并指向顶部
+    ALGORITHM-NOTE（原头把默认描述成 BiCGStab+V-cycle）。
+  - `lattice_set.h`：`stream_memcpy[_WARDS_]` 是未使用保留字段（原写"4 条
+    memcpy 流"错误）；`stream_dims` 用途区分旧 multi-rank 并行 send 与
+    2026-12-16 单流 fast path 的 copy-stream 重叠；gauge halo 是 4 方向正反面
+    + 6 对方向×4 B/F 组合的 2D corner（原写"4 对方向"错误）；`PYQCU_NATIVE_CUBLAS`
+    的谓词是 `getenv()==nullptr`（任意值即切回 cuBLAS，非只认 =1），同步修正
+    `lattice_cuda.h` 旧注释。
+  - `lattice_wilson_dslash.h` / `wilson_dslash.cu`：补充 2026-12-16 单流
+    fast path（send 在 main stream、copy stream 重叠）与旧 `stream_dims[dir]`
+    并行路径的区别；`clover_dslash_comm.cu` 的 MPI request 数量表述改为不精确
+    计数；`multigrid.cu`：本地 builder 链与 `local_orthogonalize_cgs2` 分列
+    （后者属 null-vector），NVSHMEM 说明改为 coarse-halo 可选启用，补
+    `PYQCU_MG_DEMUX_GPU` opt-in；`lattice_sap.h` 等已核对。
+- KUPL QCU：
+  - `lattice_clover_multigrid.cpp`：旧文件头声称"只有 FGMRES 单臂、无
+    post-smoothing"已过时——更新为 FGMRES(10)/CA-GCR/BiCGStabL(2) 三外层、
+    MR/Chebyshev + W/F/K + mu_post 菜单、`apply_mg_preconditioner` 含
+    pre/post 平滑且不能清零共享 level-0 x；`define.h` 注释同步为实际菜单
+    （仅 CG/未知或互斥组合 fail-closed）。
+  - `lattice_stout.cpp`：c128 舍入表述与头文件验收门（1e-13）对齐；修正
+    "Steering" 笔误。
+- Torch：
+  - `_operator.py`："overlap patch 3 倍（任意 mg_grid）"笔误改为"支持非 2 倍
+    粗化（受几何整除约束）"。
+  - `tools/_multigrid.py`：局部正交化 CUDA 设备走原生 C++、CPU 走 torch
+    两遍 MGS、NPU 走 `_npu`（原写 CPU/GPU torch 路径不准）。
+  - `solver/_legacy_multigrid.py`：`with_cuda_qcu` 实际调用列为
+    `applyCloverBistabCgDslashQcu`（level0 matvec）、
+    `applyMultigridCoarseDslashQcu`（coarse matvec）、
+    `applyMultigridRestrict/ProlongQcu` 与 null 构建的
+    `applyCloverBistabCgQcu`；模块 docstring 同步说明默认是 BiCGStab+
+    周期粗修正而非 FGMRES V-cycle。
+  - `solver/_bistabcg.py`：CUDA Clover cold start 为零初值，seed=23333 仅属
+    Wilson BiCGStab（上一轮已修，本轮复核保持）。
+- 验证：`git diff` 中 C++ 改动均为 `//` 注释行（另含 AGENTS 文档与 Torch
+  docstring 注释性文字）；`git diff --check` 干净；`audit-docs-skills.py`
+  PASS docs=77 skills=46；`form-audit.sh` PASS（豁免 31）；大文件闸门 PASS。

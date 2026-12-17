@@ -26,10 +26,11 @@ namespace cg = cooperative_groups;
 //      null-vector 的 blocked 布局 `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` 与 plain
 //      `[E,e,Xf,Yf,Zf,Tf]` 是同一个内存地址的 shape alias（`multigrid_null_index`
 //      的混合进制恒等式成立，禁止 transpose；见该函数上方的 2026-12-13 注记）。
-//   2. 局部 stencil builder 内核链（local_orthogonalize_cgs2 → gather_gauge →
-//      fill_source → onsite_inverse → onsite_subtract → restrict_stencil /
-//      patch_restrict_stencil）：先在 patch 上算 S·V，再按 33 coarse shift 做
-//      块收缩；tagged/QUDA setup 在 multigrid_quda_setup.h 中实现。
+//   2. null-vector 块正交化 `multigrid_local_orthogonalize_cgs2`，以及局部
+//      stencil builder 内核链（gather_gauge → fill_source → onsite_inverse →
+//      onsite_subtract → restrict_stencil / patch_restrict_stencil）：先在
+//      patch 上算 S·V，再按 33 coarse shift 做块收缩；tagged/QUDA setup 在
+//      multigrid_quda_setup.h 中实现。
 //   3. 转移：`multigrid_restrict/prolong` 与混合精度 `*_cast`（c64/c128 显式
 //      元素搬运）；blocked lonv 的每 coarse block 局部正交/归一化在
 //      `multigrid_local_orthogonalize_cgs2`。
@@ -53,7 +54,9 @@ namespace cg = cooperative_groups;
 //      按显存受限折半重试）；`launch_multigrid_transition_setup` 是 levels>=3
 //      的 Galerkin 桥（父层 33-tensor stencil 上的同款 tagged 33-run 拟合）。
 //   8. 辅助：odd<->full 奇偶布局转换（gamma5 磁矩重构、类 QDP 转换语义）与
-//      NSVSHMEM halo（可选 `QCU_HAVE_NVSHMEM`，生产 Wilson 路径未启用）。
+//      可选 NVSHMEM coarse-halo 传输（`QCU_HAVE_NVSHMEM` 且
+//      `qcu_nvshmem_init_for_mpi` 成功时启用，否则回退 MPI；
+//      `multigrid_nvshmem_put_halo`）；Wilson dslash 生产路径不启用 NVSHMEM。
 // 修改任何布局/slot/累加顺序前后必须跑对应单测与跨端数值门；`AGENTS.md`
 // 记录了大量已测量过的性能/数值陷阱。
 template <typename T>
@@ -3557,8 +3560,9 @@ static void launch_fused_contract_subtract(
 // tag_r(block)*V_j, apply the fine Schur operator (batched window kernels
 // assembled in this function), contract the result with V_i per centre block
 // (fused center_contract_runs_subtract), demux the 33 coarse shifts on host
-// (Cholesky fit, or device demux in multigrid_quda_demux.h) and write
-// `sit/hop_nn/hop_diag`.  Number of global S applications is RUNS*E,
+// (host Cholesky fit, or opt-in device demux in multigrid_quda_demux.h via
+// `PYQCU_MG_DEMUX_GPU`) and write `sit/hop_nn/hop_diag`.  Number of global
+// S applications is RUNS*E,
 // independent of coarse volume (tags are per coarse block).  When a coarse
 // axis has extent 2 both shift signs hit the same block; coefficients are
 // split/halved so the wide stencil sums back to Y_b.  `PYQCU_MG_QUDA_SETUP`

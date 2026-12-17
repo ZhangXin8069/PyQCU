@@ -17,9 +17,12 @@ namespace qcu {
 //   * `wilson_dslash_inside`：多 rank 时在主 stream 上算所有不跨 rank 的
 //     本地 hop（含 x/y/z 的本地 wrap；t 方向即使 grid_t=1 也走单独 recv
 //     kernel）；`wilson_dslash_<dir>_send` / `_recv` 分别打包/解包每个方向
-//     的单个面（只传 `_LAT_HALF_SC_=6` 个 spinor 分量，省一半带宽），
-//     send 在独立 `stream_dims[dir]` 上并行，recv 在 MPI 完成后调用。
-//     接收 kernel 带 HopPhase 模板并在边界 hop 上应用 hop sign。
+//     的单个面（只传 `_LAT_HALF_SC_=6` 个 spinor 分量，省一半带宽）。旧版
+//     split 路径把 send 放到独立 `stream_dims[dir]` 并行；2026-12-16 起的
+//     单流 fast path 把 send/inside 都放在 main stream，D2H/H2D 用专用 copy
+//     stream + 事件重叠（见 lattice_wilson_dslash.h 的 run_mpi 注释）。recv
+//     在 MPI 完成后调用，接收 kernel 带 HopPhase 模板并在边界 hop 上应用
+//     hop sign。
 //   * `dagger_val = +1/-1` 来自 params[_DAGGER_]：γ5 厄米共轭
 //     Γ5 D Γ5 的符号。
 //   * gamma 矩阵来自公共 `lattice.gamma`（与 Torch/KUPL 同一算法定义）；

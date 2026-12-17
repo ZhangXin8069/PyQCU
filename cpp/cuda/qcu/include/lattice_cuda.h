@@ -4,10 +4,12 @@
 #include <cstddef>
 #include <cstdlib>
 namespace qcu {
-// Native bypass for rocBLAS/cuBLAS handles (default on; PYQCU_NATIVE_CUBLAS=1
-// opts back into cuBLAS).  The first cublasCreate in each worker costs ~3.1 s
-// on AC9R (rocBLAS init); these helpers replace the handle with a small
-// stream/scratch holder used by the native kernels in lattice_cuda.cu.
+// Native bypass for rocBLAS/cuBLAS handles (default on; setting
+// PYQCU_NATIVE_CUBLAS to any value, conventionally 1, opts back into cuBLAS —
+// the predicate is getenv(...) == nullptr, not value == "1").  The first
+// cublasCreate in each worker costs ~3.1 s on AC9R (rocBLAS init); these
+// helpers replace the handle with a small stream/scratch holder used by the
+// native kernels in lattice_cuda.cu.
 struct QcuBypassCublasHandle {
   cudaStream_t stream;
   int pointer_mode;

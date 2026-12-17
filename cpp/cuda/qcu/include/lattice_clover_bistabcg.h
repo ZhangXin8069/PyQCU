@@ -18,14 +18,18 @@ namespace qcu {
 //   1. `prepare()`: 由全格 RHS (b_e,b_o) 构造 odd-Schur 右端 b__o
 //      （含 A_ee^{-1} 与 D_eo/D_oe 的 κ 因子，见 bistabcg_give_b__o）；
 //   2. `_run()`: 在奇半场（或其对称预条件形式）上做 BiCGStab；每条 return
-//      路径把迭代数写入 set_ptr->last_iterations；`if_input` 时先做该题
-//      的预处理/重建。
+//      路径把迭代数写入 set_ptr->last_iterations。b__o/预条件 RHS 的预处理在
+//      `init()` 调用的 `prepare()` 中完成，解的偶半场重建在 `run()` 中完成。
 //   3. `run()`: 求解完成后重建共轭半场 x_e（或 even-PC 的 x_o），写回全格。
 // 预条件（`_refresh_parity()`，都可通过环境变量覆盖用于 A/B）：
 //   * 默认 symmetric odd-Schur：M_sym = I - κ² A_oo^{-1} D_oe A_ee^{-1} D_eo，
-//     RHS = A_oo^{-1} b__o（QUDA MATPC_EVEN_EVEN 对齐；单 rank 22 vs 33 it）。
-//   * even-even 对称预条件（`PYQCU_CLOVER_BISTABCG_EVEN`，默认单 rank 且
-//     非 mixed 时开启，大格 c128 full >=6e5 sites 自动回落 odd-Schur）：
+//     RHS = A_oo^{-1} b__o（!even_pc_ 路径，含单 rank；单 rank 走 fused
+//     `run_eo_clover`/`run_oe_clover` 路径；实测 L24 r4 22 vs 33 it）。
+//   * even-even 对称预条件（`PYQCU_CLOVER_BISTABCG_EVEN`）：仅在非单 rank
+//     （multi-rank）的 symmetric 求解默认开启（`!solver_single_rank`），
+//     单 rank 固定走 fused symmetric odd-Schur 路径；大格 c128 full
+//     （rank-local parity volume >=6e5、非 mixed）自动回落 odd-Schur，
+//     显式 env=0 可关；env=1 不能解除单 rank 限制。
 //     解 M_even x_e = A_ee^{-1}(b_e + κ D_eo A_oo^{-1} b_o)。
 //   * `PYQCU_BISTABCG_ODD_ONLY` 或 `clover_odd_inv == clover_even_inv` alias
 //     时 fail-closed 回退无条件 odd-Schur（null-vector builder 只提供
@@ -64,8 +68,9 @@ template <typename T> struct LatticeCloverBistabCg {
   int if_input, if_test;
 
   // -------------------------------------------------------------------------
-  // G40 true mixed precision Clover BiCGStab (opt-in, c128 solves only,
-  // single-rank standalone CUDA path).  SEVERE TEST BUG CORRECTION (I31):
+  // G40 true mixed precision Clover BiCGStab (opt-in, c128 solves only;
+  // standalone CUDA/DCU path, multi-rank supported since 2026-12-16).
+  // SEVERE TEST BUG CORRECTION (I31):
   // lattice_clover_multigrid.h::run_mixed() is a Legacy-MG mixed-hierarchy
   // solver (BiCGStab outer), NOT this Clover BiCGStab solver; do not label
   // MG results as QCU mixed-precision BiCGStab.
@@ -77,8 +82,8 @@ template <typename T> struct LatticeCloverBistabCg {
   // residual r = b - A x is recomputed with the c128 operator, and the c64
   // BiCGStab recursion is restarted from the cast residual (QUDA
   // sloppy/reliable-update/restart semantics).  Stopping is decided ONLY on the
-  // c128 true residual.  The default (env unset) path is bit-for-bit the
-  // previous c128 solver.
+  // c128 true residual.  With the env unset the mixed path stays disabled and
+  // the standard non-mixed solve path runs unchanged.
   // -------------------------------------------------------------------------
   bool mixed_active = false;
   bool mixed_converged = false;
@@ -101,11 +106,13 @@ template <typename T> struct LatticeCloverBistabCg {
   // Even-even symmetric preconditioning (matches QUDA QUDA_MATPC_EVEN_EVEN):
   // solve M_even x_e = A_ee^{-1}(b_e + kappa D_eo A_oo^{-1} b_o) with
   // M_even = I - kappa^2 A_ee^{-1} D_eo A_oo^{-1} D_oe, then reconstruct x_o.
-  // Controlled by PYQCU_CLOVER_BISTABCG_EVEN: enabled by default on
-  // single-rank symmetric solves, except that large double-precision full
-  // solves (rank-local parity volume >= 600000, non-mixed) automatically use
-  // the symmetric odd-Schur operator; explicit 0/1 overrides the automatic
-  // choice (0 selects the historical odd-Schur operator for A/B).
+  // Controlled by PYQCU_CLOVER_BISTABCG_EVEN: enabled by default only on
+  // non-single-rank (multi-rank) symmetric solves (`!solver_single_rank`);
+  // single-rank deliberately uses the fused symmetric odd-Schur path
+  // (run_eo_clover/run_oe_clover) and even env=1 cannot override that.
+  // Large double-precision full solves (rank-local parity volume >= 600000,
+  // non-mixed) automatically use the symmetric odd-Schur operator; explicit
+  // env 0 disables even-even, env 1 overrides only the large-volume fallback.
   bool even_pc_ = false;
   static bool _even_pc_enabled() {
     const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
@@ -1994,17 +2001,17 @@ template <typename T> struct LatticeCloverBistabCg {
     if (if_input) {
       if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") == nullptr) {
         // ALGORITHM-NOTE (reconstruction): after the odd-Schur (or even-PC)
-        // solve, rebuild the eliminated half from the right-hand side:
-        //   !even_pc_: x_e = A_ee^{-1} (b_e + kappa D_eo x_o)
-        //   even_pc_ : x_o = A_oo^{-1} (b_o + kappa D_oe x_e)
-        // (`run_eo`/`run_oe` already carry the hopping -kappa/u_0 factor, and
-        // the extra cublasAxpy adds the kappa from the Schur block algebra;
-        // this is why the explicit kappa appears twice in the reconstruction
-        // sign convention).  Keep ODD_ONLY short-circuit for null-vector
-        // builds: the even half is not needed there and the extra dslash +
-        // clover apply would dominate setup.
-        // get $x_{e}$ by $A_ee^-1*(b_{e}+\kappa D_{eo}x_{o})$, or in even-PC
-        // mode get $x_{o}$ by $A_oo^-1*(b_{o}+\kappa D_{oe}x_{e})$.
+        // solve, rebuild the eliminated half from the stored inverse and the
+        // original RHS:
+        //   !even_pc_: vec0 = b_e + kappa * run_eo(x_o);  x_e = A_ee^{-1} vec0
+        //   even_pc_ : vec0 = b_o + kappa * run_oe(x_e);  x_o = A_oo^{-1} vec0
+        // (`run_eo`/`run_oe` return hopping-only contributions with the
+        // -kappa/u0 factor already applied, so the explicit cublasAxpy kappa
+        // is part of the Schur block algebra; see kernel comments in
+        // bistabcg.cu for the exact sign/kappa convention in b_e/b_o.
+        // Keep the ODD_ONLY short-circuit for null-vector builds: the even
+        // half is not needed there and the extra dslash + clover apply would
+        // dominate setup.
         CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,
                                     set_ptr->lat_4dim_SC * _REAL_IMAG_,
                                     (T *)b_e, 1, (T *)set_ptr->device_vec0,

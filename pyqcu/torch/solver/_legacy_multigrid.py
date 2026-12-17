@@ -1,9 +1,11 @@
 """Torch Legacy-MultiGrid hierarchy.
 
 The hierarchy owns per-level null vectors, Galerkin coarse operators (lazy
-``R A P`` composition for the parity/Schur path), and the V-cycle that
-supplies ``M^-1`` to the outer solver.  ``support_parity=True`` works on the
-compact odd-Schur field ``[12, X, Y, Z, T/2]`` and reconstructs the full
+``R A P`` composition for the parity/Schur path), and the V-cycle machinery
+used by its outer solver.  The default outer solver is BiCGStab + periodic
+additive coarse correction with an adaptive correction gate (NOT FGMRES(10)
+plus MR V-cycle; see BACKEND-DIVERGENCE below).  ``support_parity=True`` works
+on the compact odd-Schur field ``[12, X, Y, Z, T/2]`` and reconstructs the full
 solution.  Cached coarse assets are not supported on the parity path; the
 Legacy hierarchy is the production default, Strict is opt-in.
 """
@@ -43,10 +45,13 @@ Legacy hierarchy is the production default, Strict is opt-in.
 #   5. 混合精度：本类没有 `PYQCU_MG_COARSE_C64`/`PYQCU_MG_FINE64` 的 c64 粗层/
 #      fine64 mirror 逻辑（见 _mixed_mg.py 与 _two_stage.py 是独立工具）；与原生
 #      "单次求解混合层级"不能直接对比。
-#   6. `with_cuda_qcu=True`（传入 clover_ee_inv/clover_oo_inv）时 level 0 的
-#      matvec/求解会调用 CUDA C++ `applyCloverBistabCgQcu`/
-#      `applyMultigridCoarseDslashQcu`；此时数值跟随 CUDA 原生求解器（但仍受本类
-#      BiCGStab+粗修正外层控制），不要把它当作"纯 Torch 数值"或"原生 Legacy-MG"。
+#   6. `with_cuda_qcu=True`（传入 clover_ee_inv/clover_oo_inv）时 level-0
+#      matvec 走 C++ `applyCloverBistabCgDslashQcu`，level-1 coarse matvec 走
+#      `applyMultigridCoarseDslashQcu`，transfer 走
+#      `applyMultigridRestrictQcu`/`applyMultigridProLongQcu`，null-vector 内层
+#      求解还调用 `applyCloverBistabCgQcu`；此时数值跟随 CUDA 原生求解器（但仍
+#      受本类 BiCGStab+粗修正外层控制），不要把它当作"纯 Torch 数值"或
+#      "原生 Legacy-MG"。
 # 排查 "Torch 与 CUDA/KUPL 数值对不上"：先核对上述流程是否相同（尤其是否拿
 # Torch 默认 BiCGStab 外层去对比原生 FGMRES 外层、是否混用不同来源 lonv/cache、
 # 是否 parity 的 lazy Galerkin vs stored 33-tensor）；再固定 gauge/source、

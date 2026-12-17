@@ -31,9 +31,9 @@ hierarchy lifecycle (that is :class:`pyqcu.torch.solver.LegacyMultigrid`).
 #     且 Legacy 33-tensor 的 half-split 约定要求 coarse extent >= 2（见
 #     _require_coarse_extents），extent=1 只有 Strict builder 处理。
 #   * 局部正交化：CUDA 设备上的 `local_orthogonalize` 直接调原生 C++ CGS2
-#     (`applyMultigridLocalOrthogonalizeQcu`)；CPU/GPU torch 路径用两遍 MGS
-#     (CGS2) 的批量实现；NPU 走 `_npu` 变体。三者的正交化定义/阈值一致，
-#     但浮点求和顺序与 npu 路径不同；与原生 cache 的 lonv 对拍时差异可能
+#     (`applyMultigridLocalOrthogonalizeQcu`)；CPU 上的纯 Torch 路径用两遍 MGS
+#     (CGS2) 的批量 matmul 实现；NPU 走 `_npu` 变体。三者的正交化定义/阈值
+#     一致，但浮点求和顺序与 npu 路径不同；与原生 cache 的 lonv 对拍时差异可能
 #     出现在最后一轮归一化/正交化的 ~1e-7 量级。
 # 详见 skills/pyqcu-multigrid/SKILL.md「硬性要求 1：同端 solve 必须用同端 cache
 # 生成器」、docs/kupl_vs_cuda_algorithms_20261114.md §6。

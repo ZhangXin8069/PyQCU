@@ -5,6 +5,15 @@
  * @brief Multi-threaded, multi-precision CUDA C++ Multigrid solver with BiStabCG
  *        smoothing and V-cycle coarse-grid correction.
  *
+ * @note HISTORICAL header (2026-08-01 era, written when the algorithm was a
+ * Python-mirroring parity BiCGStab+V-cycle).  The current architecture (outer
+ * FGMRES(10)+MR default, CA-GCR/BiCGStabL arms, 33-tensor coarse stencil,
+ * block-subspace null vectors, FGMRES-GATE, mixed coarse/fine64) is described
+ * by the ALGORITHM-NOTE block immediately after `namespace qcu {` below.
+ * Several statements in this old comment (e.g. "BiStabCG smoothing", full-site
+ * V-cycle residual) describe the legacy `run()` path, not the default; read the
+ * ALGORITHM-NOTE first.
+ *
  * Algorithm: mirrors pyqcu/solver/_multigrid.py.
  * Target API:  applyCloverBistabCgDslashQcu (parity-preconditioned Clover dslash).
  *
@@ -68,7 +77,8 @@ namespace qcu {
 //          `apply_mg_prec` / `apply_mg_prec_mixed` 作为右预条件子。
 //   3. V-cycle 预条件 `apply_mg_prec(out, in)`（`apply_mg_prec_mixed` 为
 //      mixed hierarchy 版本）：
-//        pre-smooth（MR / Chebyshev / 固定步 CG；步数 mu_pre，0 表示无）
+//        pre-smooth（MR / Chebyshev / 固定步 CG；`_MG_MU_PRE_` <0→0 步，
+//        0(unset)→默认 4，>0→步数）
 //        → 细层残差 r = in - S·out → restrict(P^H) → 递归粗层
 //        (`coarse_correction`/`k_cycle_correction` + `coarse_solver`)
 //        → prolong(P) → post-smooth（mu_post 步 MR/Chebyshev）
@@ -88,9 +98,11 @@ namespace qcu {
 //      stencil 由 `multigrid.cu` 的 builders 生成（block-subspace + CGS2、
 //      tagged 33-run、local patch builder、tagged transition builder）。
 //   6. 混合精度：
-//        - `_MG_USE_COARSE_C64`/`PYQCU_MG_COARSE_C64=1` + `mixed_precision`：
-//          外层 level 0 仍为 T(c128)，粗层用 `level_data_type[]` 的 c64
-//          `LatticeSet<float>`/cast kernels；`run_mixed()` 是旧 Legacy-MG
+//        - mixed coarse hierarchy（driver/worker 设 `PYQCU_MG_COARSE_C64=1`
+//          并把 `_MG_LEVEL1_DATA_TYPE_` 设为 c64 时）：外层 level 0 仍为
+//          T(c128)，粗层用 `level_data_type[]` 的 c64 `LatticeSet<float>` /
+//          cast kernels；`parse_params()` 只要发现任一 coarse level 数据类型
+//          与 fine 不同就置 `mixed_precision=true`；`run_mixed()` 是旧 Legacy-MG
 //          mixed hierarchy（BiCGStab outer + 混合 V-cycle），不是 standalone
 //          Clover BiCGStab（I31 更正，日志 "Mixed-precision BiCGStab: N fine
 //          iterations" 是历史误名）。

@@ -25,8 +25,9 @@ compact the time axis, so an eo/oe/ee/oo block is ``[E, x, y, z, t // 2]``.
 #      （hopping.__init__ 已显式拒绝该情况）。
 #   4. Torch 的 Galerkin 粗算子构造（operator.__init__ 的 fine_hopping 分支）是
 #      Python 逐列探测 + 固定 2 倍粗化；CUDA/KUPL 的 native builder 是批量窗口核/
-#      overlap patch 3 倍（任意 mg_grid）。数学上都应是 P^H D P，只允许同端 setup
-#      给同端 solve 使用（hint: 见 skills/pyqcu-multigrid "同端 cache 生成器"）。
+#      overlap patch builder（支持非 2 倍粗化，受各端几何整除约束）。数学上都应是
+#      P^H D P，只允许同端 setup 给同端 solve 使用（hint: 见
+#      skills/pyqcu-multigrid "同端 cache 生成器"）。
 # 详细源码对照见 docs/kupl_vs_cuda_algorithms_20261114.md（CUDA vs KUPL）与
 # skills/pyqcu-solver/SKILL.md（Torch 外层与 CUDA 的 2×3 消融）。
 # 所有此类注释以 "BACKEND-DIVERGENCE" 标记，可用 grep -rn 检索。

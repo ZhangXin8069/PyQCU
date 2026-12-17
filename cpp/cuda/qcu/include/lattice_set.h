@@ -16,15 +16,17 @@ __global__ void give_param(void *device_param, int vals_index, int val);
 //   * device_params 有 5 份：no_dag/dag × even/odd + 一般版本；它们只是在
 //     拷贝后改 `_PARITY_`/`_DAGGER_` 两个 slot，供 `run_eo/oe` 与 dagger
 //     变体直接选择 kernel 分支，避免每次 launch 传额外标量。
-//   * 5 条计算流（main=`stream`，`streams[_a_.._d_]`，另有按维度的
-//     `stream_dims[_DIM_]` 和 4 条 memcpy 流）支撑 BiCGStab/MG 的流水：
+//   * 5 条计算流（main=`stream`，`streams[_a_.._d_]`）支撑 BiCGStab/MG 的流水：
 //       main   : dslash/fine MatVec
 //       _a_    : dot(r_tilde,r) -> beta -> p -> s -> r/x 更新
 //       _b_    : rho_prev -> x 更新
 //       _c_    : dot(t,s), dot(r,r) 收敛检查
 //       _d_    : dot(r_tilde,v) -> alpha -> dot(t,t) -> omega
-//     `stream_dims` 在 Prelim/Wilson multi-rank 的按方向 send/recv 中并行，
-//     也可作为 `stream_dims[0]` 的专用 D2H/H2D copy stream 与内点 kernel 重叠。
+//     另有 4 条 `stream_dims[_DIM_]`：旧版 multi-rank Wilson 按方向并行
+//     send/recv 用；2026-12-16 的 multi-rank 单流 fast path 把 send/inside
+//     放回 main stream，而用 `stream_dims[0]` 作为专用 D2H/H2D copy stream
+//     与内点 kernel/MPI 交换重叠。`stream_memcpy[_WARDS_]` 数组是保留字段，
+//     当前实现未使用（不要假定它已分配）。
 //   * device_vals：唯一允许出现 BiCGStab 标量的位置（`_tmp0_/_tmp1_/_rho_` 等
 //     slot 编号见 define.h）；循环内不做标量 host memcpy/同步，停机判断在
 //     显式选择的迭代点 D2H。
@@ -34,12 +36,14 @@ __global__ void give_param(void *device_param, int vals_index, int val);
 //     （如 MG 的 MR residual 不能用 device_vec1），改动前先核对所有权。
 //   * halo buffers：`device_{send,recv}_vec[_WARDS_]` 为费米子 8 个方向面
 //     缓冲；`device_u_1dim_*/device_u_2dim_*` 为 Clover 构造与 stout 所需的
-//     4 面 + 4 对方向 2D corner gauge 缓冲（多 rank Clover 的 plaquette 跨
-//     两个方向时需要角点 link）；`owns_gauge_halo_` 仅 plan=-1(stout) 的
-//     分解 mesh 分配。
+//     4 方向正反面 gauge 缓冲 + 6 对方向 × 4 个 B/F 组合的 2D corner gauge
+//     缓冲（多 rank Clover 的 plaquette 可能跨两个方向时需要角点 link）；
+//     `owns_gauge_halo_` 仅 plan=-1(stout) 的分解 mesh 分配。
 //   * cublas handle：默认走 `qcu_cublas_create_bypass`（lattice_cuda.h），
 //     小向量/标量运算由 qcu_bypass_* kernels 完成以绕开 cuBLAS 调用开销；
-//     `PYQCU_NATIVE_CUBLAS=1` 可切回真实 cuBLAS handle（诊断/A-B 对照）。
+//     只要环境中设置了 `PYQCU_NATIVE_CUBLAS`（任意值，惯用 1）就切回真实
+//     cuBLAS handle（诊断/A-B 对照；`qcu_cublas_bypass_enabled()` 以
+//     `getenv(...) == nullptr` 判断，并非只认 "=1"）。
 //   * 设备绑定：多进程 MPI（comm_size>1）时按 local rank 选设备；单 MPI rank
 //     不强制 `cudaSetDevice(0)`（多线程多卡测试驱动已在外部绑定线程设备）。
 template <typename T> struct LatticeSet {

@@ -10,11 +10,14 @@ namespace kupl::qcu {
 // bit d set <=> p_d=-1; slots 30..79 legacy/strict coarse asset pointers).
 // `kSetPlan` dispatch: -2 3D Laplacian, -1 Gauss gauge/stout, 0 Wilson dslash,
 // 1 BiStabCG/CG whole solve, 2 Clover dslash/MG.  Planes/mode bits:
-// `kMgUseOuterMode` (slot 54) mirrors CUDA's mode mask but KUPL rejects the
-// non-FGMRES/non-legacy-BiCGStab arms via `mg_kupl_rejected_mode_bits()`
-// (fail-closed, never silently downgraded); `kMgMuPre`(56) <0 = zero steps,
-// 0 = unset default 4, >0 = steps; `kMgUseDeflate`(55) is ignored by
-// FGMRES/CA-GCR/BiCGStabL (A6a parity), `kMgUseInitGuess`(57) warm start.
+// `kMgUseOuterMode` (slot 54) mirrors CUDA's mode mask; KUPL implements and
+// accepts FGMRES(10), CA-GCR, BiCGStabL(2), MR/Chebyshev smoothers, W/F/K cycle
+// and mu_post bits, while CG and unknown or mutually-exclusive combinations
+// are rejected fail-closed via `mg_kupl_rejected_mode_bits()` / the solver
+// constructor (never silently downgraded).  Zero word -> FGMRES(10)|MR|post20
+// and `kMgMuPre=-1` like CUDA. `kMgMuPre`(56) <0 = zero steps, 0 = unset default
+// 4, >0 = steps; `kMgUseDeflate`(55) is ignored by FGMRES/CA-GCR/BiCGStabL
+// (A6a parity), `kMgUseInitGuess`(57) warm start.
 // `kSetPtrsSize=101`; do not reuse slots 81..84 (reserved in CUDA strict).
 // Keep all constants in sync with pyqcu/cuda/define.py and CUDA define.h.
 inline constexpr int kParamsSize = 58;

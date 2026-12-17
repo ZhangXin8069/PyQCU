@@ -25,9 +25,13 @@ namespace kupl::qcu {
 // ALGORITHM-NOTE (KUPL Legacy-MG, 2026-12-18; menu aligned with CUDA since
 // 2026-12-15):
 //   * outer: right-preconditioned FGMRES(m=10) with Givens QR (CUDA's
-//     run_fgmres), or legacy BiCGStabL(2); CA-GCR/Chebyshev/etc. mode bits
-//     are parsed like CUDA (rejected combinations fail closed, CG rejected).
-//   * M^-1: `apply_mg_preconditioner` = zero-initialised x + nu_pre MR (or
+//     run_fgmres) is the default; CA-GCR (block GCR, kMgModeCaGcr) and
+//     BiCGStabL(2) (kMgModeBicgstabL) are also implemented, mirroring CUDA.
+//     The mode-bit menu mirrors CUDA (FGMRES|CA-GCR|BiCGStabL + MR/Chebyshev +
+//     W/F/K cycle + mu_post bits; CG and unknown/mutually-exclusive
+//     combinations are rejected fail-closed via mg_kupl_rejected_mode_bits()).
+//     Zero word -> FGMRES(10)|MR|post20 and _MG_MU_PRE_=-1 like CUDA.
+//   * M^-1: `apply_mg_preconditioner` = zero-initialised out + nu_pre MR (or
 //     Chebyshev) smoothing -> residual -> restrict -> recursive coarse cycle /
 //     guarded coarse BiCGStab -> prolong + add -> mu_post smoothing.  Unlike
 //     a plain V-cycle implementation, this file's FGMRES preconditioner MUST
@@ -73,21 +77,23 @@ bool mg_env_atoi_enabled(const char *name) {
 }
 
 // The Legacy-MG solves with the SAME structure as CUDA, so the two backends can
-// be compared: a right-preconditioned FGMRES(m) whose preconditioner is one
-// application of the hierarchy.
+// be compared: right-preconditioned FGMRES(m) (default) / CA-GCR / BiCGStabL(2)
+// with one hierarchy application as the preconditioner.
 //
-//   M^-1 v = nu_pre MR smoothing steps on v, then one coarse cycle on the
-//            residual that remains, then the prolongation of that correction
-//            added with weight 1.  No post-smoothing: CUDA omits it and leaves
-//            the remaining high frequencies to the outer Krylov
-//            (cpp/cuda/qcu/include/lattice_clover_multigrid.h:5377).
+//   M^-1 v = nu_pre MR (or Chebyshev) smoothing steps on v -> residual ->
+//            restrict -> recursive coarse cycle (guarded coarse BiCGStab) ->
+//            prolong + add -> mu_post MR/Chebyshev smoothing.
+//            The zero mode word selects FGMRES(10)|MR|post20 and mu_pre=-1
+//            (0 pre-smoothing), matching CUDA's parse_params() default; do not
+//            zero the shared level-0 x inside M^-1 (FGMRES accumulates x).
 //
 //   outer:  z_j = M^-1 v_j; w = A z_j; Arnoldi with j+1 projections in one
-//           collective; x += Z y; restart at m = 10 on a true residual
-//           (lattice_clover_multigrid.h:5755-5900).
+//           collective; x += Z y; restart at m = 10 on a true residual;
+//           FGMRES-GATE watches 6-step residual-factor windows and disables the
+//           preconditioner after two bad windows (PYQCU_MG_GATE=0 ablation).
 //
-//   coarse: cycle() is CUDA's V-cycle body - two BiCGStab steps of pre-smoothing,
-//           restrict, recurse, prolong, two steps of post-smoothing - and the
+//   coarse: cycle() is CUDA's W/F/K-recursive V-cycle body (fixed-step
+//           smoothing, restrict, recurse, prolong, post-smoothing) and the
 //           coarsest level solves to its tolerance.  At two levels the entry
 //           level IS the coarsest, so the body does not run; that is a property
 //           of the hierarchy depth, identical on both backends.
@@ -107,11 +113,12 @@ bool mg_env_atoi_enabled(const char *name) {
 // the FGMRES/CA-GCR/BiCGStabL outers supported here do not read it on CUDA, so
 // parity requires ignoring it here too (A6a, 2026-12-15).
 //
-// _MG_USE_OUTER_MODE_ is a mode bit mask on CUDA that picks between BiCGStab, FGMRES,
-// CA-GCR, BiCGStabL and CG outer solvers. Here there is only the FGMRES arm, so
-// kMgModeFgmres (CUDA's run_fgmres) and kMgModeMrSmoother name the solver this file
-// already runs and are accepted; every other bit is rejected by
-// mg_kupl_rejected_mode_bits() rather than silently downgraded to FGMRES.
+// _MG_USE_OUTER_MODE_ is a mode bit mask on CUDA that picks between BiCGStab,
+// FGMRES, CA-GCR, BiCGStabL and CG outer solvers.  This backend implements
+// FGMRES(10), CA-GCR (kMgModeCaGcr) and BiCGStabL(2) (kMgModeBicgstabL) and
+// accepts the same MR/Chebyshev + W/F/K cycle + mu_post bits as CUDA; CG and
+// unknown/mutually-exclusive combinations are rejected by
+// mg_kupl_rejected_mode_bits()/the constructor rather than silently downgraded.
 // The measured reason the outer solver matters at all: MG lowers the iteration
 // count only under a long-recurrence Krylov, and FGMRES is the portable one.
 

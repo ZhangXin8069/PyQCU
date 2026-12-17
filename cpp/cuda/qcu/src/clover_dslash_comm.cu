@@ -8,8 +8,9 @@ namespace qcu {
 //   * pick_up_u_{x,y,z,t}: copy the last/first x/y/z/t slab of the gauge
 //     field (all 4 directions × colour matrix entries, parity-compressed
 //     layout `_LAT_PCCD_`) into the per-direction send buffers.  The
-//     host/device follow-up sends them with 8 MPI request pairs; the
-//     receiving buffers become the `*_recv_vec` arguments of make_clover_all.
+//     host/device follow-up posts MPI requests for the per-direction
+//     backward/forward faces; the receiving buffers become the `*_recv_vec`
+//     arguments of make_clover_all.
 //   * pick_up_u_{xy,xz,xt,yz,yt,zt}: pack the two-direction corner products
 //     needed when BOTH μ and ν are split across ranks (the plaquette crosses
 //     a 2D rank corner).  The index table `_WARDS_2DIM_`/`_BF_` is shared with

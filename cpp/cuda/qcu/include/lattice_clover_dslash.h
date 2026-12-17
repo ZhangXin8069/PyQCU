@@ -6,7 +6,8 @@
 #include "define.h"
 namespace qcu {
 // ALGORITHM-NOTE (2026-12-18): LatticeCloverDslash 是 [12,12] 逐点 Clover
-// onsite 块操作（A = I + T，T = -κ·csw/8 Σ σ_{μν}F_{μν}）的封装：
+// onsite 块操作（A = I + T，T = -κ·csw/8 Σ σ_{μν}F_{μν}；u0=1 约定，内核
+// 从 host 传入 κ·csw 再乘 -0.125）的封装：
 //   * `make()`：构造 Clover 场。单 rank 走 `clover_dslash_single.cu` 的
 //     `make_clover`（每 site 直接由 gauge 构造 6 个 μ<ν 平面）；
 //     多 rank 走 `clover_dslash_multi.cu` 的 `make_clover_all`，先用
@@ -19,10 +20,14 @@ namespace qcu {
 //   * `give*/give_with_subtract/give_inv_subtract`：按
 //     `block_diagonal_ && compact_active_` -> compact 36-complex 特化；
 //     否则 `block_diagonal_` -> 6×6 块特化；否则 12×12 通用核。
-//     `give_with_subtract` 计算 out = subtract - scale·(A·in)，
-//     `give_inv_subtract` 计算 out = in - scale·(A_inv·subtract)（scale 通常为
-//     κ²，供 Schur/M_sym 组合）；数学上都是同一个矩阵乘，只是累加顺序与
-//     存储大小不同（见各 kernel 头部 SPECIALIZATION-NOTE）。
+//     `give_with_subtract(fermion_in, subtract, fermion_out, scale)` 计算
+//       out = A·fermion_in − scale·subtract；
+//     `give_inv_subtract(fermion_in, subtract, fermion_out, scale)` 计算
+//       out = fermion_in − scale·(A^{-1}·subtract)
+//     （scale 通常为 κ²，供 odd-Schur / M_sym 组合；注意第一个参数在
+//     give_with_subtract 中是矩阵作用对象，在 give_inv_subtract 中是减法
+//     基底的来源，两个接口的参数语义不对称）。数学上都是同一个矩阵乘，
+//     只是累加顺序与存储大小不同（见各 kernel 头部 SPECIALIZATION-NOTE）。
 //   * `skip_stream_sync_`：主流程（BiCGStab/MG）与 producer/consumer 在同一
 //     stream 上时，只靠 stream 顺序即可保证可见性，省掉单/多 rank 的
 //     streamDrain；单 rank 本来就不需要 sync（见 give() 的 2026-08-02 注释）。

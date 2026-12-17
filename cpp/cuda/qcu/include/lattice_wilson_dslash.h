@@ -40,12 +40,13 @@ inline cudaEvent_t dslash_event(int slot) {
 //         全 site 融合 kernel `wilson_dslash<T, ApplyClover, HopPhase>`，
 //         一次 launch 完成 8 个 hop；不触发 MPI；`skip_final_sync_` 时由
 //         main-stream 顺序保证可见性（MG fast path 实测省 ~170 µs/次）。
-//       - 多 rank：分方向 send/recv kernel（x/y/z/t 各自流并行）+ inside
-//         kernel；inside 里已含 x/y/z 的本地 wrap，t 方向即使 grid_t=1
-//         也保留 split recv 路径；`PYQCU_MPI_DEVICE_AWARE` 决定 MPI 直接读
-//         设备缓冲（device-aware）还是经 pinned host 中转；非 device-aware
-//         时用专用 copy stream 把 D2H/H2D 与 inside kernel、MPI 交换重叠
-//         （2026-12-16 halo overlap，算术与 kernel 顺序不变，bit-identical）。
+//       - 多 rank：分方向 send/recv kernel（旧路径 x/y/z/t 各自 stream_dims
+//         并行；2026-12-16 单流 fast path 改回 main stream 并用事件/专用
+//         copy stream 重叠）+ inside kernel；inside 里已含 x/y/z 的本地 wrap，
+//         t 方向即使 grid_t=1 也保留 split recv 路径；`PYQCU_MPI_DEVICE_AWARE`
+//         决定 MPI 直接读设备缓冲（device-aware）还是经 pinned host 中转；
+//         非 device-aware 时用 copy stream (stream_dims[0]) 把 D2H/H2D 与
+//         inside kernel、MPI 交换重叠（算术与 kernel 顺序不变，bit-identical）。
 //   * 相位：`HopPhase=false` 模板实例不读 hop sign，与无相位构建逐位一致；
 //     非平凡相位走 `<T, ..., true>`，按 `_HOP_SIGN_BASE_` 与 `_HOP_POS_BASE_`
 //     在正确的 hop（含 tagged window 内部边界位置）取负。
