@@ -2237,11 +2237,11 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: 121 提交主题总览；AGENTS.md 新增「测量结论纪律」；skills pyqcu-kupl 头部警示与 pyqcu-benchmark 跨平台防误判清单；benchmark_kupl_lime_mpi.py NSLS 警告；logs/AGENTS.md 补近期日志索引；任务书指针；merge/form 修复记录
 - 验证: 见正文
 - 批次状态: complete
-## tune-autotune-0.2.0 - stage - 2026-12-18 05:10:00 +0800
+## tune-autotune-0.2.0 - final - 2026-12-18 05:10:00 +0800
 - 主任务: PyQCU 0.2.0 求解器自动调优（solver_tune 三端求解器×grid×block/threads）、CUDA 运行时 block-size、KUPL MG 迭代 getter 与验证
 - 日志文件: logs/v202612180430.txt
-- 文件大小: 25437 bytes
+- 文件大小: 31747 bytes
 - 触发原因: 用户指示（tune 功能三端生产化、参考stab74-test50/PyQCD einsum、实测通过后更新全库并发布 0.2.0）
 - 关键内容: runtime PYQCU_CUDA_BLOCK_SIZE；pyqcu.tools.tune timeout/min_wall/profile-record CSV；solver_tune 自动合法 grid×预设×block/threads 与发布门；KUPL MG set_iterations；L24 bug50 对齐 winner mg_mu6/bs256 1.6711 s/53 it 与 MU8 47 it 一致；smoke/cache/KUPL 验证；发布 0.2.0 准备
 - 验证: pytest 27+49/35/14/12/25/7/2 passed；docs audit PASS 77/47；form PASS；release_check 16/16；L24/cache 实测
-- 批次状态: in-progress
+- 批次状态: complete

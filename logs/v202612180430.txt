@@ -43,9 +43,15 @@
   `skills/pyqcu-tune`、`pyqcu-cuda/cpp-qcu/cpp-containers/multigrid`、
   根 `AGENTS.md` 与版本 0.2.0 同步；docs 审计 PASS docs=77 skills=47，
   form 审计通过（豁免 31）。
-- **发布 0.2.0**：版本同步与离线门禁 16/16 已通过（临时 sdist 1,516,540 B）；
-  正式发布台账（最终 sdist sha256、PyPI 上传、tag `stab78`、三端同步、RTD、
-  干净 venv）在 §7 后续台账提交中补记。
+- **发布 0.2.0**：PyPI sdist **1,516,551 B**，sha256
+  `b9d72f637c78ae0638c315081954291a895272770f6e8a74e364451ea702a962`，
+  上传时间 **2026-12-17T21:17:33.852958Z**；tag **`stab78`**（对象
+  `0a2e516e…`，peeled `df70f198…`）已推 GitLab/Gitee 且 GitHub 镜像/GitHub
+  tag ref 一致；RTD en/zh 标题 0.2.0；在线探针 7/7；干净 venv 从 PyPI 安装
+  `pyqcu==0.2.0` 成功（`pip check` 干净、`--json` 指向 site-packages、
+  `solver_tune --dry-run` exit 0 且非 dry-run 给出 checkout 边界错误）；
+  发布门作业 76040318 `release_check --offline` 16/16、`pyqcu.test --quick`
+  30/30（227.60 s）。详见 §7。
 
 ## 1. 实现
 
@@ -328,14 +334,49 @@
 - 版本落点：`pyproject.toml`、`pyqcu/__init__.py`、`docs/{en,zh}/conf.py`、
   两语 `install.md` 版本断言与 `overview.md` 全部 0.2.0；旧版本 grep 仅剩
   历史 logs 与 KUPL soname 0.1.0。
-- 试构建 sdist：1,516,540 B（311 成员 / 130 `.py` / 0 `pyqcu/testing` /
-  0 `.so` / KUPL src 36 / CUDA src 38 / 24 `pyqcu.test` 模块 /
-  README.zh-CN.md 1 / 无 `/home/` 路径）；`twine check` PASSED；
-  `release_check --offline` 16/16 PASS（含 bilingual blocks、docs_examples
-  46/8/0、Sphinx en/zh -W exit=0）。
-- 正式提交后从干净树重建 sdist、计算节点发布门（release_check offline +
-  `pyqcu.test --quick`）、PyPI 上传、tag `stab78` 与 GitLab/Gitee/GitHub
-  同步、RTD en/zh 0.2.0 与干净 venv 安装结果在发布后台账提交补记。
+- 提交链（最终 tag `stab78` 指向发布内容 HEAD）：
+  `fc164224`（native block-size + KUPL iteration getter）→ `066c52f8`
+  （tune/solver_tune + drivers/tests）→ `c4b72183`（docs/skills/版本 0.2.0）→
+  `76885b97`（KUPL symbol 测试对齐 49-entry CUDA API）→ `df70f198`
+  （验证日志与 logs 索引）= **发布内容 HEAD**；干净树构建最终 sdist。
+- sdist：`dist/pyqcu-0.2.0.tar.gz`，**1,516,551 B**，sha256
+  `b9d72f637c78ae0638c315081954291a895272770f6e8a74e364451ea702a962`；
+  311 成员 / 130 `.py` / 0 `pyqcu/testing` / 0 `.so` / KUPL src 36 /
+  CUDA src 38 / 24 `pyqcu.test` 模块 / README.zh-CN.md 1 / SOURCES.txt 无
+  `/home/`；`twine check` PASSED。
+- 计算节点发布门（作业 **76040318**，1 task×4 CPU / 1 DCU，Elapsed
+  **00:05:35**，COMPLETED，`ulimit -c 0`）：
+  - `release_check --offline`：**16/16 PASS**（version、sdist 11 项、
+    twine、bilingual blocks、docs_examples 46/8/0、Sphinx en/zh -W exit=0）；
+  - `python -m pyqcu.test --quick`：**30 cases, 30 pass, 0 skip/fail/error/
+    timeout（227.60 s，c64 8×8×8×16）PASS**。
+- PyPI：上传仅 `dist/pyqcu-0.2.0.tar.gz`（凭据仅从环境变量读取，未打印/
+  未写入仓库），项目页 `https://pypi.org/project/pyqcu/0.2.0/`；PyPI JSON
+  核对：version 0.2.0、size 1,516,551 B、sha256 与本地一致、upload time
+  `2026-12-17T21:17:33.852958Z`、latest metadata=0.2.0、simple index 已列出；
+  在线探针（check_pypi + check_rtd）**7/7 PASS**。
+- Git 三端与 tag：
+  - 发布内容 `df70f198bdf0adde8678b72e8ff15e80e7aa3e4f`；GitLab `origin`
+    main 与 Gitee main 均 `ada2e90d..df70f198` / `bcd966e1..df70f198`；
+    `refs/heads/main` 回读 GitLab/Gitee/GitHub API 均为 `df70f198…`；
+  - 注释 tag `stab78`（follow `test50`，消息含 test50 follow 前缀与
+    `; [claude code].`）：tag 对象 `0a2e516e40d503c5cfc75d61b087e7ee1d4d101d`，
+    peeled `df70f198…`；GitLab/Gitee `refs/tags/stab78` 与 `^{}` 一致，
+    GitHub tag ref 对象同为 `0a2e516e…`；
+  - `tag-chain.sh --check` 仍为既有基线 11 个问题（`bug45` 等历史
+    `[BLOCK]`），可安全修正候选 0，未改写任何旧标签。
+- RTD：`en/latest` 与 `zh-cn/latest` HTTP 200，标题
+  `PyQCU — PyQCU 0.2.0 documentation` / `PyQCU — PyQCU（中文文档） 0.2.0 文档`。
+- 干净 venv 安装复验：`data/pypi/venv-020-clean`（`--system-site-packages`，
+  从 PyPI sdist 以 `PYQCU_SKIP_NATIVE_BUILD=1` 构建安装）：
+  `pip check` → `No broken requirements found.`；在 `/tmp` 清环境
+  （`env -u PYTHONPATH -u PYQCU_KUPL_LIB -u PYQCU_CUDA_LIB -u PYQCU_ROOT
+  -u LD_LIBRARY_PATH`）下 `python -m pyqcu --json` 显示 version 0.2.0、
+  path 为 `.../venv-020-clean/lib/python3.10/site-packages/pyqcu/__init__.py`；
+  `python -m pyqcu --selftest --json` 为 torch PASS、kupl/cuda SKIP（无原生库
+  的合法降级）；`python -m pyqcu.tools.solver_tune --dry-run` 正常输出计划
+  exit 0；非 dry-run 在安装态明确报告需要源码 checkout 的
+  `pyqcu.testing` 驱动并 exit 1。
 
 ## 8. 资源台账（调度作业）
 
@@ -346,7 +387,7 @@
 | 76037537 | L24 重测（提高 budget 前） | 1 node c10r3n12, 4 tasks×4 CPU / 4 DCU | 00:02:25 | CANCELLED（改 budget 3300 + repeat 3 重提） |
 | 76037861 | L24 bug50 对齐验证 + cache 复跑 | 1 node c10r3n14, 4 tasks×4 CPU / 4 DCU | 00:52:15 | COMPLETED，winner mg_mu6/bs256 1.6711 s；cache-hit 10.7 s |
 | 76040198 | staged/cache-hit + KUPL 新库验证 | 1 node c06r2n07, 1 task×4 CPU / 1 DCU | 00:03:05 | COMPLETED，CUDA staged/cache PASS；KUPL mg_test50 0.7255 s/12 it |
-| 待补 | 发布门 release_check + quick gate | 1 node, 1 task×4 CPU / 1 DCU | 待补 | 待补（发布后台账补记） |
+| 76040318 | 发布门 release_check + quick gate | 1 node, 1 task×4 CPU / 1 DCU | 00:05:35 | COMPLETED，release_check 16/16；quick gate 30/30 PASS |
 
 所有作业提交前 `squeue -u $USER` 为空，结束后 `scancel` 无残留且队列为空；
 登录节点仅做短命令（OMP≤1/4 线程）与受限编译（KUPL `-j8`、CUDA
@@ -370,3 +411,50 @@ cpus/task =4（≤4）、time ≤1h（≤2h）。
   `--repeat 3` 与可选 `--min-wall-factor 1.05`。
 - 满血 tuned QUDA 对照数值引用 `bug50` v3 既有同输入实测（本轮未重跑
   QUDA）；本日志中所有新测量均为当前库且配置/身份逐项记录。
+
+## 10. 全面十轮复检结论
+
+1. **R1 版本与身份**：4 个版本权威点与两语 install/overview 全部 0.2.0；
+   `--check-version-free` 在构建前报 free；旧版本 grep 仅剩历史 `logs/` 与
+   KUPL soname `0.1.0`；CUDA/KUPL 库 SHA 与日志/记录一致 —— PASS。
+2. **R2 文档/skills**：`audit-docs-skills.py` `PASS docs=77 skills=47`；
+   RTD 10 页围栏块 en/zh 逐块一致；`docs_examples` ok=46 skipped=8 failed=0；
+   Sphinx en/zh `-W` 本地与发布门作业均 exit=0 —— PASS。
+3. **R3 格式/治理**：`form-audit.sh` PASS（47 技能目录、豁免 31）；大文件闸门
+   通过；`git diff --check` 清洁；全部改动 Python `py_compile`/compileall 通过
+   —— PASS。
+4. **R4 正确性回归**：tune 单测 27 passed；API/Krylov/Multigrid 合同 + tune
+   49 passed/1 skipped；MG 代数 35 passed；IO/namespace 14 passed；KUPL
+   Python 12 passed（修复陈旧 41==CUDA49 断言）；KUPL 合同 25 passed；
+   geometry/Krylov 7 passed；coarse-cache 2 passed；`pyqcu.test --check`
+   20/20 —— PASS。
+5. **R5 测量身份与配置纪律**：L24 报告逐项核对 lattice/grid/dof/mg_grid/
+   outer/mu_pre/mu_post/restart/two_stage/stout/phase/mass/csw/dtype/atol；
+   `max_iter=5000`、target 5e-9 与 gate 1e-8 分离；未使用 small-E 假 MG 或
+   QUDA tune-off 数据；CUDA MG gate events=0/disabled=False（mu0/grid2 被
+   fail-closed 拒绝）；winner 与 bug50 v3 一致（mu8 47 it 完全相同）——
+   PASS。
+6. **R6 运行时 block-size 与 KUPL 迭代**：CUDA 新库 `ba882939…` 在 smoke
+   block 256/128/64 与 L24 256/128/64 全 PASS；KUPL 新库 `33e04e9e…`
+   4^4x8 `iterations=5`、cache 作业 `mg_test50` `iterations=12`，quick
+   gate 30/30 覆盖 KUPL/CUDA 路径 —— PASS。
+7. **R7 timeout/min-wall/缓存/CSV**：超时/错误继续、`min_wall_ms` 剪枝、
+   `time_key`、CSV 侧车单测全过；子进程组超时 kill 单测通过；L24 cache-hit
+   10.7 s、staged/cache 作业冷 1m44.9s→命中 7.2s 且两阶段 cached=True；
+   L24 记录 3 行 profile/86 行 record，含完整中间 params/metrics/status；
+   KUPL 独立目录 CSV 验证 —— PASS。
+8. **R8 发布门**：最终 sdist 1,516,551 B / sha256 `b9d72f63…`，311 成员 /
+   0 testing / 0 .so / 无 home 路径；`twine check` PASSED；计算节点作业
+   76040318 `release_check --offline` **16/16** + `pyqcu.test --quick`
+   **30/30**（227.60 s）—— PASS。
+9. **R9 PyPI/RTD/干净环境**：PyPI 0.2.0 metadata/size/sha256/upload time
+   一致；在线探针 **7/7**；RTD en/zh 标题均含 0.2.0；干净 venv 从 PyPI
+   安装 0.2.0，`pip check` 干净、`--json` 指向 site-packages、selftest
+   PASS（原生 SKIP）、installed CLI dry-run 0 / checkout 边界错误 exit 1
+   —— PASS。
+10. **R10 Git/资源/台账**：tag `stab78` 对象 `0a2e516e…` peeled
+    `df70f198…` 在 GitLab/Gitee/GitHub 一致；main `df70f198…` 三端一致；
+    `tag-chain.sh --check` 保持既有 11 项（无新增，0 可安全修正）；所有调度
+    作业 COMPLETED/CANCELLED 记录在 §8，最终 `squeue -u $USER` 为空；本日志
+    与 `logs/AGENTS.md`/`skills/pyqcu-pypi-release` 台账同步（本发布台账提交
+    仅改 logs/skills，不改变 tag 指向的发布内容）—— PASS。
