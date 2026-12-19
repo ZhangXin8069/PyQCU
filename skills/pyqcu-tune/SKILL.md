@@ -48,8 +48,8 @@ restart 5 / in-run），NSLS KUPL 的最佳 L24 配方为 test50（mu-post 6 / n
 - `TuneCache(path, save_enabled=True)`：
   - JSON schema `pyqcu.tune.v1`，行键是 `TuneKey.row_id()`；原子写 +
     merge-on-write；坏文件只记 `load_error`，不阻断搜索；
-  - 同时写出与 JSON 同目录的 `pyqcu.tune.profile.csv`（每个 key 一行 winner）
-    与 `pyqcu.tune.record.csv`（全部候选、全部样本、status/reason、details）；
+  - 同时写出与 JSON 同目录的 `pyqcu.solver.profile.csv`（每个 key 一行 winner）
+    与 `pyqcu.solver.record.csv`（全部候选、全部样本、status/reason、details）；
     参考 `~/PyQCD/pyqcd/einsum/_profile_cache.py` 的 profile/record 分层；
   - `read_records(path)` 供报告/工具读取 record.csv；命中查找由 JSON 表承载
     （JSON 同时保存 winner 与全部 samples），profile.csv 是每 key 胜者的
@@ -119,8 +119,8 @@ python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
     Torch MG 外层只有 `bicgstab`/`ca-gcr`（无 FGMRES 外层）。
   - CUDA 预设包含 `mg_mu8`/`mg_mu10`/`mg_mu12` 等（bug50 实测最优在
     mu8/mu10 区间，L24 stout_laplace c128 应复现 mu8/mu10 胜出、E20/grid 4⁴）。
-  - 缓存目录：profile/record 文件名固定为 `pyqcu.tune.profile.csv` /
-    `pyqcu.tune.record.csv`（与 PyQCD einsum profile-dir 约定一致），每个目录
+  - 缓存目录：profile/record 文件名固定为 `pyqcu.solver.profile.csv` /
+    `pyqcu.solver.record.csv`（与 PyQCD einsum profile-dir 约定一致），每个目录
     只放一个 JSON 缓存（默认 `PYQCU_TUNE_CACHE` 统一累积三端 key）。
   - `--metric solve`（默认，solve-only）或 `total`（setup+solve）；记录中同时
     保留 `solve_seconds`/`setup_seconds`/`total_seconds` 与原始 report 字段，

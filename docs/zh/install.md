@@ -87,8 +87,8 @@ checkout 还提供 `pyqcu/testing/` 下的测试与基准驱动，它们不进�
   的启动 block size（16、32、64、128 或 256；缺省 256）；Strict 与固定宽核
   保持编译期上限。
 - `PYQCU_TUNE_CACHE` 指定 tune JSON 表路径（缺省
-  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`）；`pyqcu.tune.profile.csv` 与
-  `pyqcu.tune.record.csv` 写在其同目录。
+  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`）；`pyqcu.solver.profile.csv` 与
+  `pyqcu.solver.record.csv` 写在其同目录。
 - `PYQCU_TUNE=0` 关闭 autotune；`PYQCU_TUNE_BUDGET_MS` 与
   `PYQCU_TUNE_TIMEOUT_S` 设置通用搜索预算与每次调用超时。
 - 生产求解器调优器 `python -m pyqcu.tools.solver_tune` 需要源码 checkout

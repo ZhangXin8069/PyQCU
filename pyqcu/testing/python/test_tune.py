@@ -231,8 +231,8 @@ def test_profile_and_record_csv_sidecars(tmp_path):
         lambda config: {"iterations": 3, "detail": {"x": 1}},
         repeat=1, cache=table)
     assert result.searched
-    profile = cache_path.with_name("pyqcu.tune.profile.csv")
-    record = cache_path.with_name("pyqcu.tune.record.csv")
+    profile = cache_path.with_name("pyqcu.solver.profile.csv")
+    record = cache_path.with_name("pyqcu.solver.record.csv")
     assert profile.is_file() and record.is_file()
     profile_text = profile.read_text().splitlines()
     record_text = record.read_text().splitlines()

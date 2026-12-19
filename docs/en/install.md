@@ -92,8 +92,8 @@ details are in {doc}`dev/backends` and {doc}`dev/testing`.
   runtime (16, 32, 64, 128 or 256; default 256) when a new `LatticeSet` is
   initialized; Strict and fixed wide kernels keep their compile-time bounds.
 - `PYQCU_TUNE_CACHE` points at the tune JSON table (default
-  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`); `pyqcu.tune.profile.csv` and
-  `pyqcu.tune.record.csv` are written next to it.
+  `$PYQCU_ROOT/data/tune/pyqcu-tune.json`); `pyqcu.solver.profile.csv` and
+  `pyqcu.solver.record.csv` are written next to it.
 - `PYQCU_TUNE=0` disables autotune; `PYQCU_TUNE_BUDGET_MS` and
   `PYQCU_TUNE_TIMEOUT_S` set the generic search budget and per-call timeout.
 - The production solver tuner `python -m pyqcu.tools.solver_tune` needs the

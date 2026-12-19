@@ -83,8 +83,8 @@ runtime launch block sizes through `PYQCU_CUDA_BLOCK_SIZE` (powers of two from
 16 to 256); KUPL sweeps per-rank OpenMP thread counts.  Each candidate runs in
 an isolated process with a hard timeout and `min_wall_ms` pruning, and writes
 its complete parameters, independent true residual, convergence-gate fields
-and timings into the JSON cache plus `pyqcu.tune.profile.csv` and
-`pyqcu.tune.record.csv`.  CUDA Multigrid candidates fail closed unless
+and timings into the JSON cache plus `pyqcu.solver.profile.csv` and
+`pyqcu.solver.record.csv`.  CUDA Multigrid candidates fail closed unless
 `preconditioner_gate_events == 0` and `preconditioner_gate_disabled == False`.
 Use `--dry-run` to inspect the plan and `--strategy staged` (default) for
 production or `--strategy full` for exhaustive sweeps.

@@ -121,7 +121,7 @@ python -m pyqcu.tools.solver_tune --backend cuda|kupl|torch [options]
   grid × block/threads；`--strategy full` 展开完整乘积；`--quick` 缩小预设。
 - `--timeout` 是单候选进程组硬超时；`--min-wall-ms` 为剪枝初始上界；
   `--budget` 为总预算。结果写 `--cache`（JSON）及同目录
-  `pyqcu.tune.profile.csv`、`pyqcu.tune.record.csv`，`--summary` 写完整样本。
+  `pyqcu.solver.profile.csv`、`pyqcu.solver.record.csv`，`--summary` 写完整样本。
 - 验收：`status=PASS`、独立真残差、迭代数 > 0；CUDA MG 必须
   `preconditioner_gate_events==0` 且 `preconditioner_gate_disabled==False`。
 - 需要源码 checkout 中的 `pyqcu.testing.simple.mpi` 驱动；KUPL

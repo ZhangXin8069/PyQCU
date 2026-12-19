@@ -21,7 +21,7 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   BiCGStab 与 Legacy 多重网格配置、自动四维 MPI 网格分割、CUDA 启动 block size
   和 KUPL OpenMP 线程数；拒绝失败或未通过独立残差/BiCGStab 门控的候选，支持
   单候选超时与 `min_wall_ms` 剪枝，并输出 JSON 缓存与
-  `pyqcu.tune.profile.csv` / `pyqcu.tune.record.csv`。
+  `pyqcu.solver.profile.csv` / `pyqcu.solver.record.csv`。
 * **运行时 CUDA block size**：`PYQCU_CUDA_BLOCK_SIZE` 在运行时为生产内核选择
   `[16,256]` 内的 2 的幂启动块大小；Strict 与固定宽核保持编译期上限。
 * **共享 tune 引擎**：超时、`min_wall_ms`、CSV profile/record 与 `time_key`

@@ -117,7 +117,7 @@ rank count.  CUDA/DCU also searches runtime kernel block sizes
 OpenMP thread counts.  Every candidate runs in its own process with a hard
 timeout and `min_wall_ms` pruning; the complete intermediate parameters,
 independent residuals, gate fields and timings are written to the JSON cache
-plus `pyqcu.tune.profile.csv` and `pyqcu.tune.record.csv` (PyQCD-einsum
+plus `pyqcu.solver.profile.csv` and `pyqcu.solver.record.csv` (PyQCD-einsum
 profile/record layout).  Unsupported backend/combination entries are skipped
 or rejected; CUDA MG candidates must report `preconditioner_gate_events == 0`
 and `preconditioner_gate_disabled == False`.

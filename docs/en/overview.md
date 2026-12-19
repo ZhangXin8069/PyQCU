@@ -22,7 +22,7 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   BiCGStab and Legacy multigrid configurations together with automatic 4D MPI grid
   decomposition, CUDA launch block size, and KUPL OpenMP threads; rejects failed or
   unvalidated candidates, enforces per-candidate timeouts and `min_wall_ms` pruning,
-  and writes a JSON cache plus `pyqcu.tune.profile.csv` / `pyqcu.tune.record.csv`.
+  and writes a JSON cache plus `pyqcu.solver.profile.csv` / `pyqcu.solver.record.csv`.
 * **Runtime CUDA block size**: `PYQCU_CUDA_BLOCK_SIZE` selects a power-of-two launch
   block size in `[16,256]` at runtime for production kernels; Strict and fixed
   wide kernels keep their compile-time bounds.

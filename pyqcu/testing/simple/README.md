@@ -152,7 +152,7 @@ data/production_L24/
 后端自动搜索「混合精度 BiCGStab / Legacy-Multigrid 参数预设 × 合法 4D MPI
 grid × CUDA block-size 或 KUPL 每 rank 线程数」，带子进程硬超时、`min_wall_ms`
 剪枝、独立真残差与 CUDA 预条件门控，并把完整中间参数写入 JSON 缓存、
-`pyqcu.tune.profile.csv` 与 `pyqcu.tune.record.csv`。每个目录只放一个 JSON
+`pyqcu.solver.profile.csv` 与 `pyqcu.solver.record.csv`。每个目录只放一个 JSON
 缓存（CSV 文件名固定在其旁）。
 
 ```bash

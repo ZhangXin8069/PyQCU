@@ -43,8 +43,8 @@ Semantics
     runs one tuning job at a time; concurrent writers are last-write-wins on
     the whole file (unique temp paths prevent multi-node rank collisions).
     Two CSV sidecars are written next to the JSON table following the
-    PyQCD-einsum profile/record split: ``pyqcu.tune.profile.csv`` holds the
-    single winning row per key, and ``pyqcu.tune.record.csv`` holds every
+    PyQCD-einsum profile/record split: ``pyqcu.solver.profile.csv`` holds the
+    single winning row per key, and ``pyqcu.solver.record.csv`` holds every
     candidate/sample including skipped, timeout, error and pruned rows.
 Environment
 -----------
@@ -113,8 +113,8 @@ MIN_WALL_FACTOR = 1.0
 
 #: Profile/record sidecars follow the PyQCD-einsum convention: a small
 #: winner table plus a full candidate record table next to the JSON cache.
-PROFILE_FILENAME = "pyqcu.tune.profile.csv"
-RECORD_FILENAME = "pyqcu.tune.record.csv"
+PROFILE_FILENAME = "pyqcu.solver.profile.csv"
+RECORD_FILENAME = "pyqcu.solver.record.csv"
 PROFILE_SCHEMA_VERSION = 2
 PROFILE_COLUMNS = (
     "schema_version", "backend", "operation", "geometry", "dtype", "device",
