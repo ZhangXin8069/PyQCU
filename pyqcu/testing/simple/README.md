@@ -146,6 +146,17 @@ data/production_L24/
 - `last_solve_<backend>.json` 是统一摘要，包含状态、迭代、耗时、真残差、MPI 几何和错误。
 - 解文件先写 `.partial`，仅当后端报告 `PASS` 时原子替换为正式文件。
 
+## 术语说明（slab / sub-volume / sublattice）
+
+- **rank-local block / rank-local slab**：MPI 进程网格切给当前 rank 的四维局部块
+  （起点 `starts`、尺寸 `local_lattice`/`local_shape`），不是一维时间片；
+  `--gauge-slab-dir` / `--source-slab-dir` 中的 `rank_XXXX.h5` 就是该块。
+- **prefix sub-volume**：`prepare_case.py` 或 `mpi/solve_case.py --lat` 从输入全局
+  格点截取的前缀小块，保留原 links、seams 非周期；不是 MPI rank 分块。
+- **sublattice**：偶/奇 checkerboard 或粗层 checkerboard/block 子格，与 MPI 分块无关。
+- HDF5 读取的 `slab` 模式（`mpio` vs `slab`）只是 rank 独立 hyperslab 读取的 I/O
+  路径名。完整定义见 [`docs/dims.md`](../../../docs/dims.md)。
+
 ## 自动调优（solver_tune）
 
 `python -m pyqcu.tools.solver_tune` 以本目录的 MPI 求解驱动为执行后端，对指定

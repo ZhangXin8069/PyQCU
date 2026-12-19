@@ -417,6 +417,8 @@ def _materialize_case(args, dtype: np.dtype) -> dict[str, Any]:
             {"path": str(source_path), "sha256": file_sha256(source_path),
              "bytes": source_path.stat().st_size,
              "mtime_ns": source_path.stat().st_mtime_ns}),
+        # "sub-volume" = user-requested prefix truncation of the input lattice
+        # (nonperiodic seams), not a rank-local block/slab from the MPI grid.
         "sub_volume_note": (
             "The requested lattice is a prefix sub-volume of the input gauge; "
             "its boundary seams are not periodic."),

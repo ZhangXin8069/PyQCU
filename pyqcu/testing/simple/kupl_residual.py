@@ -2,12 +2,15 @@
 """Distributed, independent true residual for multi-rank KUPL fields.
 
 KUPL distributes a periodic 4D lattice over an MPI process grid.  Each rank
-owns a local sub-volume and stores fermions/gauge links in the parity-compressed
-layout ``[parity, ..., x, y, z, t/2]``.  This module reconstructs the full
-Wilson-Clover operator on every rank using only NumPy: it assembles the local
-full-site fields, exchanges the one-site boundary planes and the backward gauge
-links through MPI, applies the operator in a vectorised way, and finally
-Allreduces the local residual norms.
+owns one **rank-local block** (also called a *rank-local slab* in the I/O and
+native-test code; see ``docs/dims.md``) and stores fermions/gauge links in the
+parity-compressed layout ``[parity, ..., x, y, z, t/2]``.  This is not the
+``prefix sub-volume`` used by prepare_case/solve_case to truncate an input
+lattice, nor a parity/coarse ``sublattice``.  This module reconstructs the
+full Wilson-Clover operator on every rank using only NumPy: it assembles the
+local full-site fields, exchanges the one-site boundary planes and the
+backward gauge links through MPI, applies the operator in a vectorised way,
+and finally Allreduces the local residual norms.
 
 The operator convention matches ``kupl_bistabcg.relative_full_residual`` and
 therefore the single-rank independent check::

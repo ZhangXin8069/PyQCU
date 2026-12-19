@@ -22,6 +22,12 @@ CUDA-compatible API，因此本文中的设备名和 `backend="cuda"` 规则继�
 rank-local 子格点，跨 rank 边界通过 halo 交换，标量内积和停机判据通过全局归约
 同步。
 
+> 术语：本文的 `local subdomain` 指当前 MPI rank 的 **rank-local block / local
+> lattice**（I/O 与 native 测试代码中也简称 **rank-local slab**，见
+> [`dims.md`](dims.md)）。它不同于 `prepare_case.py`/`solve_case.py` 中的
+> `prefix sub-volume`（输入格点的前缀截断，seams 非周期），也不同于 parity/coarse
+> `sublattice`。
+
 推荐结构：
 
 ```text

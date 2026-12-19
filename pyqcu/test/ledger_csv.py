@@ -464,7 +464,9 @@ COLUMN_RULES: tuple[ColumnRule, ...] = (
                note="which HDF5 reader produced the rank block: 'mpio' = "
                     "collective parallel read (driver='mpio' on the world "
                     "communicator), 'slab' = independent per-rank hyperslab "
-                    "read. A native row carries it as "
+                    "read (an I/O mode name only; the block itself is the "
+                    "full 4D rank-local block, not a 1D slice). A native row "
+                    "carries it as "
                     "metrics['gauge_read_mode']; the reference driver writes "
                     "cold/warm/pre-generated into the same column, and this "
                     "export leaves the column empty"),

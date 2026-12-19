@@ -5,6 +5,9 @@ tensors.  That is correct only when the lattice is not partitioned.  This
 module provides a small thread-local context that turns the same operation
 into a global periodic roll, while moving only the two face slabs per axis.
 
+Here a *face slab* is a one-site boundary plane at the low/high end of an
+axis (not a rank-local block/slab; see ``docs/dims.md``).
+
 The implementation deliberately stages the face slabs through CPU memory.
 This is a setup-time reference path, not a solver hot loop.  Peak host
 traffic is proportional to the tensor surface, never to its volume.

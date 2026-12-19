@@ -1471,6 +1471,8 @@ def _read_block(path: Path, *, geometry: LocalGeometry, rank: int,
 
     Returns ``(array, mode)`` with ``mode`` one of ``"mpio"``, ``"slab"`` or
     ``"full"`` so the report records which path produced the numbers.
+    Here ``"slab"`` is only the I/O mode name (independent per-rank hyperslab
+    read); the returned block is the full 4D rank-local block, not a 1D slice.
     """
     import h5py
     import numpy as np
@@ -2559,6 +2561,9 @@ def _residual_tiled(torch: Any, tools: Any, *, solution: Any, source: Any,
                     gauge: Any, plan: Mapping[str, Any], kappa: float,
                     csw: float, started: float) -> dict[str, Any]:
     """Whole-lattice residual computed one bounded ``t`` slab at a time.
+
+    This ``t`` slab (a contiguous band along the time axis for memory
+    bounding) is not the rank-local block/slab from the MPI process grid.
 
     Every slab carries one compact halo index on each side (two sites), which
     keeps the parity expansion exact (the slab's ``t`` origin stays even) and

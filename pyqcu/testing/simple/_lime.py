@@ -1,4 +1,11 @@
-"""Single-file SciDAC/LIME gauge metadata and payload helpers."""
+"""Single-file SciDAC/LIME gauge metadata and payload helpers.
+
+Terminology (see ``docs/dims.md``): a ``slab`` in this module is the
+rank-local 4D block (a rectangular hyperslab) read from the global LIME
+payload for the MPI process grid; it is not restricted to a 1D time slice.
+A ``prefix sub-volume`` is a different concept (a smaller input lattice
+truncated by prepare_case/solve_case, with nonperiodic seams).
+"""
 
 from __future__ import annotations
 
@@ -150,6 +157,12 @@ def read_lime_gauge_slab(
         path: str | os.PathLike[str], starts: Sequence[int],
         local_shape: Sequence[int]) -> np.ndarray:
     """Read one rank's QDP slab of a single-file QIO/LIME gauge field.
+
+    ``slab`` here denotes the **rank-local 4D block** (a rectangular
+    hyperslab of the global ``(lt, lz, ly, lx, 4, 3, 3)`` payload), not a 1D
+    time slab: ``starts`` is the global ``(x0, y0, z0, t0)`` origin and
+    ``local_shape`` is ``(nx, ny, nz, nt)``.  The returned array has QDP shape
+    ``(dir=4, nt, nz, ny, nx, 3, 3)``.
 
     The payload is memory-mapped in its native ``(lt, lz, ly, lx, 4, 3, 3)``
     order, so only ``local_shape`` sites are copied instead of the whole
