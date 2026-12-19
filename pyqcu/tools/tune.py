@@ -49,8 +49,9 @@ Semantics
 Environment
 -----------
 ``PYQCU_TUNE``
-    ``0/false/off/no`` disables tuning (production runs then fall back to the
-    caller's default candidate).  Default: enabled.
+    ``1/true/on/yes`` enables tuning; unset or ``0/false/off/no`` disables it
+    (production runs then fall back to the caller's default candidate).
+    Default: disabled;
 ``PYQCU_TUNE_CACHE``
     Cache path override.  Default: ``$PYQCU_ROOT/data/tune/pyqcu-tune.json``
     when ``PYQCU_ROOT`` is set, else ``~/.cache/pyqcu/tune.json``.
@@ -129,6 +130,7 @@ RECORD_COLUMNS = (
 )
 
 _OFF = frozenset({"0", "false", "off", "no"})
+_ON = frozenset({"1", "true", "on", "yes"})
 _SCHEMA = "pyqcu.tune.v1"
 
 
@@ -153,11 +155,19 @@ class TunePruned(RuntimeError):
             f"wall_ms={self.wall_ms:.6f}  min_wall_ms={self.min_wall_ms:.6f}")
 
 
-def _switch(value: Any, default: str = "1") -> bool:
+def _switch(value: Any, default: str = "0") -> bool:
+    """Parse one switch value: unset/off words false, on words true.
+
+    Autotuning is disabled by default; ``PYQCU_TUNE=1/true/on/yes`` opts in.
+    Unknown strings fail closed instead of being treated as truthy.
+    """
     if value is None:
         value = os.environ.get(AUTOTUNE_ENV, default)
     if isinstance(value, str):
-        return value.strip().lower() not in _OFF
+        token = value.strip().lower()
+        if token in _OFF or not token:
+            return False
+        return token in _ON
     return bool(value)
 
 

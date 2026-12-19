@@ -22,6 +22,8 @@ PyQCU 顶层 Python 包：CUDA 加速格点 QCD 库。实现 Wilson/Clover Dirac
 | `torch/smear/` | Torch Stout 与 Wuppertal smearing |
 | `torch/tools/` | Torch 线性代数、null vectors、restrict/prolong、strict Galerkin、TileLang |
 | `tools/` | 公共 MPI 网格、布局、HDF5 I/O、env/budget、绘图 |
+| `mrhs.py` | 顶层四段式 MRHS 生产门面 `mrhs`/`MRHS`（give/init/run/end；引用持有输入、`mrhs_batch` 分组、B=1 单源回退、当前实现基于公开 Torch Legacy-MG，不依赖 `pyqcu.testing`） |
+| `production.py` | 顶层生产布局辅助函数（LIME/HDF5 规范场→local `CCDxyzt`、fermion 全局/local 互转、Laplace eigen `CZYX`→local `Cxyz`、local perambulator 收缩/全局 Allreduce/原子 npy/hdf5 写出） |
 | `solver/multigrid/` | Torch/CUDA/KUPL 统一 `Multigrid` 选择器 |
 | `solver/krylov/` | Torch 迭代与 CUDA/KUPL 原生整次 solve 的统一 `Krylov` 选择器 |
 | `test/` | 正式快速测试端口：`python -m pyqcu.test`（31 个已声明、默认启用 30 个 tier 0 跨后端正确性门；严格多网格弃用用例需 `--include-deprecated`，可加 `--lattice-size`/`--mass`/`--kappa`/`--solver`/`--dslash`/`--device`/`--backend cpu/dcu/npu` 等选项；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账；`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录；随 sdist/wheel 发行，安装态可运行） |

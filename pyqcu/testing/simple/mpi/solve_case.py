@@ -1141,9 +1141,10 @@ def _resolve_backend_defaults(args: argparse.Namespace) -> None:
     configuration of the 2026-12-17 aligned AC9R v3 matrix (``mg_best``):
     E20 (``--dof 12 20``), ``--mg-grid 4 4 4 4``, ``--nv-iters 3``,
     FGMRES+MR, ``--mu-pre 0 --mu-post 20``, ``--coarse-max-iter 8
-    --coarse-tol-factor 1e9 --restart 5``, in-run hierarchy,
-    ``--tune-solver`` (11 candidates, cached), ``--max-iter 5000``, solver
-    target 5e-7 (c64) / 5e-9 (c128) and acceptance gate 1e-6 / 1e-8.
+    --coarse-tol-factor 1e9 --restart 5``, in-run hierarchy;
+    ``--tune-solver`` is optional (11 candidates, cached; default **off**),
+    ``--max-iter 5000``, solver target 5e-7 (c64) / 5e-9 (c128) and
+    acceptance gate 1e-6 / 1e-8.
     KUPL/Torch keep the historical small-lattice defaults.
     """
     cuda = args.backend == "cuda"
@@ -1165,7 +1166,7 @@ def _resolve_backend_defaults(args: argparse.Namespace) -> None:
     if args.nv_iters is None:
         args.nv_iters = 3 if cuda else 1
     if args.tune_solver is None:
-        args.tune_solver = bool(cuda)
+        args.tune_solver = False
     if args.build_batch_size is None:
         args.build_batch_size = 4 if cuda else 33
     if args.build_device is None:
@@ -1348,9 +1349,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="use pyqcu.tools.tune to select the outer solver and mu_pre/"
              "mu_post on this operator with real solves, then run the "
              "reported solves with the winner (worker --tune-solver).  "
-             "Default: on for --backend cuda (part of the measured mg_best "
-             "configuration; cached under --tune-cache), off otherwise; "
-             "--no-tune-solver disables it")
+             "Default: off for every backend; pass --tune-solver to enable "
+             "(cached under --tune-cache).  --no-tune-solver disables it")
     parser.add_argument("--tune-cache", default=None,
                         help="pyqcu.tune.v1 JSON table path")
     parser.add_argument("--tune-budget", type=float, default=600.0,

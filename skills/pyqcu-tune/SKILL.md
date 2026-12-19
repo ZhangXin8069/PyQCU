@@ -55,7 +55,9 @@ restart 5 / in-run），NSLS KUPL 的最佳 L24 配方为 test50（mu-post 6 / n
     （JSON 同时保存 winner 与全部 samples），profile.csv 是每 key 胜者的
     PyQCD 风格导出 sidecar，record.csv 是全量审计 sidecar。
 - 环境/CLI：
-  - `PYQCU_TUNE=0/false/off/no`（缺省开启，词表解析，禁止 `bool("0")`）；
+  - `PYQCU_TUNE=1/true/on/yes` 开启 autotune，未设置或 `0/false/off/no`
+    为**默认关闭**（未知值按关闭，禁止 `bool("0")`）；显式
+    `solver_tune` CLI 不受该开关限制；
   - `PYQCU_TUNE_CACHE`、`PYQCU_TUNE_BUDGET_MS`、`PYQCU_TUNE_TIMEOUT_S`；
   - `python -m pyqcu.tools.tune --list|--show '<row>'|--clear '<row>'`
 

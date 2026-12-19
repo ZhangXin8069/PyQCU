@@ -182,7 +182,7 @@ FGMRES|MR|post20，`params[56]=-1` 显式 0 pre）：
 
 注意：该脚本的完整 coarse hierarchy 在 Python/CUDA 主进程中构建；`--levels 1`
 只是 fine-only 路径。MPI 入口 `mpi/qcu_multigrid.py` / `mpi/solve_case.py
---backend cuda` 默认同一 `mg_best`，并默认 `--tune-solver`、c128 默认
+--backend cuda` 默认同一 `mg_best`，并可显式加 `--tune-solver`（默认关闭）、c128 默认
 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（见 `mpi/USER_GUIDE.md` §6.2）。
 
 ## 4. 直接 KUPL 示例

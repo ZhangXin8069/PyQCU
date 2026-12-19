@@ -94,8 +94,10 @@ details are in {doc}`dev/backends` and {doc}`dev/testing`.
 - `PYQCU_TUNE_CACHE` points at the tune JSON table (default
   `$PYQCU_ROOT/data/tune/pyqcu-tune.json`); `pyqcu.solver.profile.csv` and
   `pyqcu.solver.record.csv` are written next to it.
-- `PYQCU_TUNE=0` disables autotune; `PYQCU_TUNE_BUDGET_MS` and
-  `PYQCU_TUNE_TIMEOUT_S` set the generic search budget and per-call timeout.
+- `PYQCU_TUNE=1` enables autotune; it is **off by default** (unset or
+  `0/false/off/no` disables it). Explicit `python -m pyqcu.tools.solver_tune`
+  runs are unaffected. `PYQCU_TUNE_BUDGET_MS` and `PYQCU_TUNE_TIMEOUT_S` set
+  the generic search budget and per-call timeout.
 - The production solver tuner `python -m pyqcu.tools.solver_tune` needs the
   source checkout for its solve drivers; see {doc}`production`.
 

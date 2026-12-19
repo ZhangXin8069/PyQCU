@@ -92,3 +92,85 @@ because each side stops at 1e-6; cross-validation must use a tight tolerance.
   parity path still loops per member (G4).
 - KUPL assets must stay alive while the solver runs (`configure_mg` stores raw
   pointers) and `KUPL_BOUNDARY_PHASE` must be set before the first QCU call.
+
+## Production four-stage facade: `pyqcu.mrhs`
+
+`pyqcu.mrhs` is the stateful production wrapper for repeated source groups on
+one unchanged gauge/hierarchy.  It is a **shipped** top-level class (never
+imports `pyqcu.testing`); the current implementation uses the public Torch
+Legacy-MG backend (`pyqcu.torch.solver.LegacyMultigrid`) and rejects native
+`backend="cuda"/"kupl"` fail-closed until their shared asset builders are in
+the shipped package.
+
+```python
+import pyqcu
+
+m = pyqcu.mrhs()
+m.give(
+    local_fermion_out_list_in_SCxyzt=outputs,   # list, [S,C,x,y,z,t]
+    local_fermion_in_list_in_SCxyzt=inputs,     # list, [S,C,x,y,z,t]
+    local_gauge_in_CCDxyzt=gauge,               # [C,C,D,x,y,z,t]
+    whole_lat_size=(24, 24, 24, 64),
+    grid_size=(1, 1, 1, 4),
+    qcu_verbose=0, mrhs_verbose=0,
+    mrhs_batch=2,                               # divisor of len(inputs)
+    backend="torch", mass=-0.277, csw=1.160920226,
+    atol=5e-9, acceptance_atol=1e-8, max_iter=5000,
+    levels=2, dof=(12, 20), mg_grid=(4, 4, 4, 4),
+)
+m.init()                                        # solver init + MG hierarchy setup
+m.run()                                         # solve current inputs -> outputs in place
+# Replace Python data objects by reference (no copy into mrhs):
+m.local_fermion_in_list_in_SCxyzt = next_inputs
+m.local_fermion_out_list_in_SCxyzt = next_outputs
+m.run()                                         # same hierarchy, rerun
+m.end()                                         # release intermediates, NOT given data
+```
+
+- `give` enforces the exact layout/shape/contiguity/dtype/device form and
+  stores the list and tensor objects **by reference**; it never copies input
+  tensors.  `mrhs_batch` must divide the number of input sources; `1` disables
+  MRHS grouping and runs the single-source fallback path (`mode=
+  "single_source_fallback"`).  Invalid updates are rejected on `run`.
+- `init()` takes no arguments and maps to solver init + MG setup.
+- `run()` reads the current `local_fermion_in_list_in_SCxyzt` and
+  `local_fermion_out_list_in_SCxyzt` attributes fresh, writes solutions in
+  place into the caller-provided output tensors and records
+  `m.last_report` (`mode`, `batch_count`, per-source timings/iterations).
+- `end()` releases solver/hierarchy intermediates; it never clears or frees
+  the tensors/lists passed to `give()` (gauge, inputs, outputs remain owned by
+  the caller).
+
+### Production layout helpers (`pyqcu.get_*`)
+
+All helpers below are lazy-exported from `pyqcu`, work with Torch tensors where
+the production path is Torch (preserving device/dtype) with NumPy accepted as a
+convenience, and never use CuPy or `pyqcu.testing`:
+
+| function | conversion |
+|---|---|
+| `get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC` | LIME/QIO gauge `[T,Z,Y,X,D,C,C]` (or QDP `[D,T,Z,Y,X,3,3]`, or a `.lime` path) → rank-local canonical `[C,C,D,x,y,z,t]` |
+| `get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT` | global HDF5/array gauge `[C,C,D,X,Y,Z,T]` (or HDF5 path) → rank-local `[C,C,D,x,y,z,t]` |
+| `get_whole_gauge_in_CCDXYZT_from_local_gauge_in_CCDxyzt` | gather local gauge blocks to global `[C,C,D,X,Y,Z,T]` |
+| `get_local_fermion_in_SCxyzt_from_whole_fermion_in_SCXYZT` | slice global fermion `[S,C,X,Y,Z,T]` → local `[S,C,x,y,z,t]` |
+| `get_whole_fermion_out_in_SCXYZT_from_local_fermion_out_in_SCxyzt` | gather local fermion output(s) `[S,C,x,y,z,t]` → global `[S,C,X,Y,Z,T]` (list preserved; root result) |
+| `get_whole_fermion_in_SCXYZT_from_local_fermion_in_SCxyzt` | same gather for input fields |
+| `get_local_laplace_eigen_list_in_Cxyz_from_npy_laplace_eigen_list_in_CZYX` | global `[C,Z,Y,X]`/legacy `[Z,Y,X,C]` or `.npy` (or a list/stacked array of eigenvectors) → local `[C,x,y,z]` (list preserved) |
+| `get_local_perambulator_in_SSEN_from_local_fermion_out_list_in_SCxyzt` | local four-spin output list `(source,eigen,spin)` + local eigenvectors `[C,x,y,z]` list/array → local partial perambulator `[spin,spin,eigen,source]` (Torch complex128 on device, NumPy fallback) |
+| `get_whole_perambulator_in_SSEN_from_local_perambulator` | `MPI.Allreduce(SUM)` local partial perambulators → global `[spin,spin,eigen,source]` on root |
+| `write_whole_perambulator_npy_from_local_perambulator` | reduce + atomically write one global `.npy` (`root` only) |
+| `write_whole_perambulator_hdf5_from_local_perambulator` | reduce + atomically write HDF5 dataset `data` (`pyqcu.perambulator.v1`, `[spin,spin,eigen,source]`) |
+| aliases | `local_fermion_out_list_to_local_perambulator`, `local_perambulator_to_whole_perambulator_npy`, `local_perambulator_to_whole_perambulator_hdf5` |
+
+The perambulator contraction is `P[i,j,e,s] = Σ_{x,y,z,c} conj(phi[e,c,x,y,z])
+· psi[s,e,j][i,c,x,y,z,t_src]`, matching the reference perambulator convention;
+`source_time` may be global (when `whole_lat_size`/`grid_size` are given) or
+local.  Local partial contractions must be reduced before file writing; file
+writes use unique temporary files + `os.replace` and only the root rank writes.
+
+## Tune default
+
+Autotune is **off by default** since 2026-12-20: `PYQCU_TUNE` unset/`0/false/
+off/no` disables it; set `PYQCU_TUNE=1/true/on/yes` to enable.  The explicit
+`python -m pyqcu.tools.solver_tune` CLI is unaffected, while
+`solve_case.py --tune-solver` is also off unless requested.

@@ -98,7 +98,7 @@ def test_qcu_mg_defaults_use_measured_mg_best():
     assert args.max_iter == 5000
     assert args.atol == 5.0e-7
     assert args.acceptance_atol == 1.0e-6
-    assert args.tune_solver is True
+    assert args.tune_solver is False
     assert args.build_batch_size == 4
     assert args.build_device == "cuda"
     assert args.grid == [1, 1, 2, 2]

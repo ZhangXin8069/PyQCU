@@ -376,8 +376,8 @@ A = I + T, T_onsite coefficient = -kappa*csw/8
 `--backend cuda`（qcu-mg）默认使用 2026-12-17 aligned AC9R v3 测得的
 **`mg_best`** 配置：E20（`--dof 12 20`）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、
 FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8
---coarse-tol-factor 1e9 --restart 5`、in-run 层级、`--tune-solver`
-（`pyqcu.tools.tune` 11 候选，缓存复用）、`--max-iter 5000`；solver target 与
+--coarse-tol-factor 1e9 --restart 5`、in-run 层级、可选 `--tune-solver`
+（`pyqcu.tools.tune` 11 候选、默认关闭、缓存复用）、`--max-iter 5000`；solver target 与
 验收 gate 分离：c64 5e-7 / 1e-6，c128 5e-9 / 1e-8；c128 还默认启用
 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（显式设 `=0` 关闭）。
 `--backend kupl` / `torch` 保持历史小格点默认。未给 `--grid` 时默认网格同时要求
@@ -402,7 +402,7 @@ local 偶数和 local odd-Schur 各轴可被 `--mg-grid` 整除（例如 `8 8 8 
 | `--mixed-coarse` | 关 | 关 | KUPL：c128 细 + c64 粗 Legacy 层级（test50 配方） |
 | `--skip-export-galerkin` | 关 | 关 | KUPL：跳过 coarse builder 的 Galerkin 导出自检（test50 配方） |
 | `--skip-solution-output` | 关 | 关 | 跳过解 HDF5 写出（tune 候选不落盘解） |
-| `--tune-solver` | 开（`--no-tune-solver` 关闭，仅 CUDA worker 使用） | 关 | 11 候选 outer/mu autotune |
+| `--tune-solver` | 关（`--tune-solver` 显式开启，仅 CUDA worker 使用） | 关 | 11 候选 outer/mu autotune |
 | `--tune-budget` / `--tune-repeat` | `600` / `1` | 同左 | 调优预算与重复 |
 | `--build-device` | `cuda` | `cpu` | coarse cache 构建设备 |
 | `--build-batch-size` | `4`（mg_best 记录值） | `33` | in-run stencil 构建 batch；L48 16 GB DCU 用 `1` |

@@ -5,7 +5,7 @@ The defaults are the measured-best qcu-mg configuration ``mg_best`` of the
 2026-12-17 aligned AC9R v3 matrix: E20 (``--dof 12 20``), ``--mg-grid 4 4 4 4``,
 ``--nv-iters 3``, FGMRES+MR, ``--mu-pre 0 --mu-post 20``,
 ``--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5``, in-run hierarchy,
-``--tune-solver`` (11 candidates, cached), ``--max-iter 5000``; solver target
+optional ``--tune-solver`` (11 candidates, cached; **default off**), ``--max-iter 5000``; solver target
 5e-7 (c64) / 5e-9 (c128) with acceptance gate 1e-6 / 1e-8.  ``--dtype c128``
 also enables ``PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`` by default.
 """
@@ -68,11 +68,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--coarse-tol-factor", type=float, default=1.0e9)
     parser.add_argument("--nv-iters", type=int, default=3)
     parser.add_argument(
-        "--tune-solver", action=argparse.BooleanOptionalAction, default=True,
+        "--tune-solver", action=argparse.BooleanOptionalAction, default=False,
         help="run the measured 11-candidate outer/mu_pre/mu_post tuner "
-             "(pyqcu.tools.tune; cached) and solve with the winner; part of "
-             "the measured mg_best configuration.  --no-tune-solver uses the "
-             "static fgmres/mu-pre 0/mu-post 20 arm")
+             "(pyqcu.tools.tune; cached) and solve with the winner; default "
+             "off, pass --tune-solver to enable")
     parser.add_argument("--tune-cache", default=None)
     parser.add_argument("--tune-budget", type=float, default=600.0)
     parser.add_argument("--tune-repeat", type=int, default=1)

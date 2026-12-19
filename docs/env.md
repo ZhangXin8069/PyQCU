@@ -61,7 +61,9 @@ PYQCU_KUPL_LIB=<repo>/cpp/kupl/qcu/libqcu.so
   `_BLOCK_SIZE_=256`；允许 16/32/64/128/256（2 的幂）。在 `LatticeSet::init()` 读取，
   必须在首次 `applyInitQcu` 前设置；Strict/宽 coarse 8-lane 固定 kernel 不随之改变。
   自动调优按候选在独立进程中设置该值。
-- `PYQCU_TUNE=0/false/off/no`：关闭 autotune（缺省开启）。
+- `PYQCU_TUNE=1/true/on/yes`：开启 autotune；未设置或
+  `0/false/off/no` 为**默认关闭**（未知值按关闭处理）。显式调用
+  `python -m pyqcu.tools.solver_tune` 不受该开关限制。
 - `PYQCU_TUNE_CACHE`：tune JSON 表路径，缺省 `$PYQCU_ROOT/data/tune/pyqcu-tune.json`；
   同目录写 `pyqcu.solver.profile.csv`（每 key 胜者一行）与 `pyqcu.solver.record.csv`
   （全部候选/样本/状态/中间参数）。
