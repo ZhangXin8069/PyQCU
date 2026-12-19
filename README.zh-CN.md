@@ -100,9 +100,9 @@ mpirun -np 4 python docs/zh/guide/production.py \
 ## 自动调优求解器配置
 
 `pyqcu.tools.solver_tune` 每次只调一端（CUDA/DCU、KUPL 或 Torch），需在源码
-checkout 中运行（求解驱动位于不随安装包发行的 `pyqcu.testing`）。它把真混合
-/全精度 Clover BiCGStab 与 Legacy-Multigrid 参数预设，同固定 rank 数下的所有
-合法 4D 进程网格分解组合起来搜索。CUDA/DCU 还搜索运行时内核 block-size
+checkout 中运行（求解驱动位于不随安装包发行的 `pyqcu.testing`）。它把按 dtype
+匹配的 Clover BiCGStab（c128 混合精度、c64 全精度）与 Legacy-Multigrid
+参数预设，同固定 rank 数下的所有合法 4D 进程网格分解组合起来搜索。CUDA/DCU 还搜索运行时内核 block-size
 （`PYQCU_CUDA_BLOCK_SIZE`，16..256 的 2 的幂），KUPL 搜索每个 rank 的 OpenMP
 线程数。每个候选在独立进程中运行，带硬超时与 `min_wall_ms` 剪枝；全部中间参数、
 独立残差、门控字段和计时写入 JSON 缓存以及 `pyqcu.solver.profile.csv`、

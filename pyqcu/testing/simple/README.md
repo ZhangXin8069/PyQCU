@@ -149,7 +149,8 @@ data/production_L24/
 ## 自动调优（solver_tune）
 
 `python -m pyqcu.tools.solver_tune` 以本目录的 MPI 求解驱动为执行后端，对指定
-后端自动搜索「混合精度 BiCGStab / Legacy-Multigrid 参数预设 × 合法 4D MPI
+后端自动搜索「按 dtype 匹配的 BiCGStab（c128 混合精度 / c64 全精度）/
+Legacy-Multigrid 参数预设 × 合法 4D MPI
 grid × CUDA block-size 或 KUPL 每 rank 线程数」，带子进程硬超时、`min_wall_ms`
 剪枝、独立真残差与 CUDA 预条件门控，并把完整中间参数写入 JSON 缓存、
 `pyqcu.solver.profile.csv` 与 `pyqcu.solver.record.csv`。每个目录只放一个 JSON

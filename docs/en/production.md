@@ -76,8 +76,9 @@ detects LIME and returns canonical layout.  For an NPY/NPZ QDP array pass
 
 ## Solver autotuning
 
-Use `pyqcu.tools.solver_tune` to measure true mixed/full Clover BiCGStab and
-Legacy-Multigrid parameter presets together with every legal process-grid
+Use `pyqcu.tools.solver_tune` to measure the dtype-matched Clover BiCGStab
+(mixed for c128, full for c64) and Legacy-Multigrid parameter presets together
+with every legal process-grid
 partition for the fixed rank count on one selected backend.  CUDA/DCU sweeps
 runtime launch block sizes through `PYQCU_CUDA_BLOCK_SIZE` (powers of two from
 16 to 256); KUPL sweeps per-rank OpenMP thread counts.  Each candidate runs in

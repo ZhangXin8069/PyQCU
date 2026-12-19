@@ -69,7 +69,7 @@ frontmatter：name 与目录名一致 + description 写触发场景（何时使�
 | `pyqcu-lattice` | pyqcu.lattice：gamma/Gell-Mann 矩阵、SU(3) 检查、规范场生成与 Ward 负索引约定。 |
 | `pyqcu-dslash` | pyqcu.torch.dslash：Wilson/Clover 狄拉克算子，顶层 pyqcu.dslash 仅兼容。 |
 | `pyqcu-solver` | pyqcu.torch.solver 与 pyqcu.solver：统一 Solver/Krylov、Legacy/Strict MultiGrid、MG cache 与 identity-safe 复用。含 `solve_mrhs`（批 matvec 的 MRHS 门面，CUDA/KUPL fail-closed）与 `solve_mrhs_shared`（共享一次 MG setup 的多 RHS 门面；Torch 真实 Dirac 4⁴×8 B=4 实测 1.84×、解逐位一致）、`block_bicgstab`（真块 Krylov / 保守 `diagonal` 双变体）、`laplacian_eigenpairs`（Laplacian 本征对端到端）、`tr_lanczos` 的 `atol` 混合判据，以及 `_bistabcg_batch` 的 MPI 缺陷警告。 |
-| `pyqcu-tune` | pyqcu.tools.tune/`solver_tune`：后端中立 autotune（`TuneKey/TuneCache/search`、超时/`min_wall_ms` 剪枝、JSON `pyqcu.tune.v1` + profile/record CSV，`PYQCU_TUNE*`）；`solver_tune` 自动扫 CUDA/KUPL/Torch 的 mixed/full BiCGStab + MG 参数预设 × 合法 rank/grid 分割（CUDA 运行时 block-size、KUPL 单 rank 线程数），带子进程硬超时、发布门与中间参数记录；worker `--tune-solver` 保留 11 候选兼容路径。 |
+| `pyqcu-tune` | pyqcu.tools.tune/`solver_tune`：后端中立 autotune（`TuneKey/TuneCache/search`、超时/`min_wall_ms` 剪枝、JSON `pyqcu.tune.v1` + profile/record CSV，`PYQCU_TUNE*`）；`solver_tune` 自动扫 CUDA/KUPL/Torch 的按 dtype 匹配 BiCGStab（c128 mixed / c64 full）+ MG 参数预设 × 合法 rank/grid 分割（CUDA 运行时 block-size、KUPL 单 rank 线程数），带子进程硬超时、发布门与中间参数记录；worker `--tune-solver` 保留 11 候选兼容路径。 |
 | `pyqcu-smear` | pyqcu.torch.smear：stout 与 Wuppertal smearing，顶层 pyqcu.smear 仅兼容。stout 含 QUDA 对齐的 `dir_ignore`（4=全 4D、0..3=空间 3D）与 NPU parity 三分支（`f0.imag`/`f1.real`/`f2.imag`）。 |
 | `pyqcu-cann` | pyqcu.cann：Ascend NPU 的 torch 兼容层，将复数算子分解为实/虚部；含 force_use_npu 全局标志与 einsum 组合分解算法。 |
 | `pyqcu-cuda` | pyqcu.cuda：Cython/libqcu.so 桥接、Strict MultiGrid、params[58]/argv[8]/set_ptrs[101] 与显存生命周期。 |

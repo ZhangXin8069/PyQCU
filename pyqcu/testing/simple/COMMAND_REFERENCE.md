@@ -119,6 +119,8 @@ python -m pyqcu.tools.solver_tune --backend cuda|kupl|torch [options]
   `--threads`（或按 `SLURM_CPUS_PER_TASK`/affinity 推导）调每 rank 线程数。
 - `--strategy staged`（默认）先扫求解器预设，再对胜出（`--top-k`）配置扫
   grid × block/threads；`--strategy full` 展开完整乘积；`--quick` 缩小预设。
+  独立 BiCGStab 预设按 dtype 二选一：c128 只测 `bistabcg-mixed`，c64 只测
+  `bistabcg-full`（不测另一项以节约 tune 时间）。
 - `--timeout` 是单候选进程组硬超时；`--min-wall-ms` 为剪枝初始上界；
   `--budget` 为总预算。结果写 `--cache`（JSON）及同目录
   `pyqcu.solver.profile.csv`、`pyqcu.solver.record.csv`，`--summary` 写完整样本。

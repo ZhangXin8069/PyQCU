@@ -44,9 +44,10 @@ def test_solver_presets_are_ordered_and_backend_specific():
     cuda = st.solver_presets("cuda", "c128")
     assert cuda[0][0] == "mg_best"
     assert any(label == "bistabcg-mixed" for label, _ in cuda)
-    assert any(label == "bistabcg-full" for label, _ in cuda)
+    assert not any(label == "bistabcg-full" for label, _ in cuda)
     cuda64 = st.solver_presets("cuda", "c64")
     assert not any(label == "bistabcg-mixed" for label, _ in cuda64)
+    assert any(label == "bistabcg-full" for label, _ in cuda64)
     kupl = st.solver_presets("kupl", "c128")
     assert kupl[0][0] == "mg_test50"
     base = kupl[0][1]
@@ -58,6 +59,39 @@ def test_solver_presets_are_ordered_and_backend_specific():
     assert torch[0][0] == "mg_base"
     assert torch[0][1]["outer"] == "bicgstab"
     assert any(label == "bistabcg-mixed" for label, _ in torch)
+    assert not any(label == "bistabcg-full" for label, _ in torch)
+
+
+@pytest.mark.parametrize("backend", ["cuda", "kupl", "torch"])
+def test_bistabcg_preset_matches_dtype(backend):
+    p128 = dict(st.solver_presets(backend, "c128"))
+    p64 = dict(st.solver_presets(backend, "c64"))
+    assert "bistabcg-mixed" in p128 and "bistabcg-full" not in p128
+    assert p128["bistabcg-mixed"]["precision"] == "mixed"
+    assert "bistabcg-full" in p64 and "bistabcg-mixed" not in p64
+    assert p64["bistabcg-full"]["precision"] == "full"
+
+
+def test_torch_bistabcg_command_sets_dtype_and_full_only(tmp_path):
+    gauge = tmp_path / "gauge.h5"
+    source = tmp_path / "source.h5"
+    report = tmp_path / "report.json"
+    for dtype, precision, want_full_only in (
+            ("c64", "full", True), ("c128", "mixed", False)):
+        args = st._parse_args([
+            "--backend", "torch", "--lat", "8", "8", "8", "16",
+            "--ranks", "1", "--dtype", dtype,
+            "--gauge", str(gauge), "--source", str(source),
+        ])
+        config = {
+            "backend": "torch", "dtype": dtype, "grid": (1, 1, 1, 1),
+            "solver": "bistabcg", "precision": precision,
+        }
+        command = st._bistabcg_command(
+            args, config, gauge=gauge, source=source, mass=0.05, csw=1.0,
+            report=report)
+        assert command[command.index("--dtype") + 1] == dtype
+        assert ("--full-only" in command) is want_full_only
 
 
 def test_candidate_matrix_multiplies_solver_grid_and_backend_layout():

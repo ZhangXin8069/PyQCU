@@ -76,14 +76,16 @@ python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
 ```
 
 - **候选空间**：
-  - 求解器族：`bistabcg-mixed`（真混合精度 BiCGStab：CUDA G40 / KUPL
-    `KUPL_CLOVER_MIXED=1` / Torch `mixed_bistabcg`）、`bistabcg-full` 与
-    Legacy-Multigrid 参数预设。CUDA 以 `mg_best` 为首，变体覆盖 mu_post /
+  - 求解器族：按 dtype 只生成一个 BiCGStab 预设以节约 tune 时间——c128 用
+    `bistabcg-mixed`（真混合精度 BiCGStab：CUDA G40 / KUPL
+    `KUPL_CLOVER_MIXED=1` / Torch `mixed_bistabcg`），c64 用 `bistabcg-full`；
+    另含 Legacy-Multigrid 参数预设。CUDA 以 `mg_best` 为首，变体覆盖 mu_post /
     mu_pre / smoother / cmi / ctol / restart / mg-grid / dof / nv_iters /
     coarse-c64 / fine64 / two-stage；KUPL 以 test50 配方为首并覆盖对应变体；
     Torch 以 Legacy-Multigrid `bicgstab` 为首并含 `ca-gcr`、dof/restart/
-    cmi/ctol/mg-grid 变体。不同后端/精度不支持的组合不生成（例如 c64 无
-    mixed BiCGStab，Torch standalone mixed BiCGStab 只支持单 rank HDF5 输入）。
+    cmi/ctol/mg-grid 变体。不同后端/精度不支持的组合不生成（例如 c64 不测
+    mixed BiCGStab、c128 不测 full BiCGStab；Torch standalone mixed BiCGStab
+    只支持单 rank HDF5 输入）。
   - 并行分割：`--ranks` 固定；自动枚举所有合法 4D grid（`prod(grid)==ranks`、
     每轴整除格点、局部格点每轴偶数且 `>= --min-local`（默认 4）、MG 的
     odd-Schur 局部格点 `(lx,ly,lz,lt/2)` 被 `mg_grid` 整除；CUDA 另要求局部
