@@ -498,3 +498,36 @@ stout 只操作规范 link，不涉及费米子边界条件；`KUPL_BOUNDARY_PHA
 
 若要反周期时间边界，它作用在**费米子**算符上（dslash / 求解器），
 作用在 stout 之后——即先涂抹周期 link，再在费米子跳跃时施加相位。
+
+---
+
+## 8. 顶层四段式门面 `pyqcu.stout_smear`（2026-12-20）
+
+`pyqcu.stout_smear`（别名 `pyqcu.StoutSmear`，实现于 `pyqcu/_stout_smear.py`）
+把三端 stout smearing 统一到与 `pyqcu.mrhs` 相同的四段式生命周期：
+
+```python
+sm = pyqcu.stout_smear().give(
+    local_gauge_out_list_in_CCDxyzt=[out],
+    local_gauge_in_list_in_CCDxyzt=[gauge],
+    whole_lat_size=lat, grid_size=grid,
+    stout_smear_batch=1, backend="torch",   # torch / cuda / kupl
+    nstep=1, rho=0.125, dir_ignore=4, staple_convention="quda",
+).init()
+sm.run()
+sm.end()
+```
+
+- 输入/输出均是 `[3,3,4,x,y,z,t]` gauge 列表，必须同 dtype/device、不得互相别名；
+  `give` 与 `run` 只持有/读取列表引用，可在 `init()` 与 `end()` 之间替换列表。
+- `stout_smear_batch` 必须整除列表长度；每 chunk 逐场调用对应后端函数并在同一
+  会话上输出到预分配 tensor；`last_report` 记录 backend/mode/batch 与耗时。
+- `backend="torch"` 走 `pyqcu.torch.smear.stout_smear`（`support_parallel` 在
+  多 rank 网格自动开启 MPI halo）；`backend="cuda"` 走 `pyqcu.cuda.stout.stout_smear`
+  （原生 rank halo；`PYQCU_CUDA_STOUT_GHOST_PATCH=1` 保留参考路径）；
+  `backend="kupl"` 走 `pyqcu.kupl.qcu.stout_smear`（CPU、每步重建 MPI halo）。
+- 原生后端要求本地时间轴偶整（parity-compressed `[2,3,3,4,x,y,z,t/2]`），CUDA 多 rank
+  还要求本地空间偶整与 rank 起点偶整；`nstep=0` 将输入原样复制到独立输出 tensor。
+- QUDA 对照正确性（2026-12-20 AC9R，8³×16 c128，`dir_ignore=4, nstep=1, rho=0.125`）：
+  torch/KUPL/CUDA 三端输出相对差均约 `1.07e-14`（QUDA `GaugeField.stoutSmear`）。
+  实测证据见 `data/tmp/new-facades-compare/comparison.json` 与 `logs/v20261220.txt`。

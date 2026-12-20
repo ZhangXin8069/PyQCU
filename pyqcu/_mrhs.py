@@ -41,13 +41,14 @@ solve.
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Sequence
 
 import numpy as np
 
-__all__ = ["MRHS", "mrhs"]
+__all__ = ["MRHS", "dirac_mrhs", "mrhs"]
 
 
 def _torch_module():
@@ -494,11 +495,29 @@ class mrhs:
         from pyqcu.torch import dslash as _dslash
         from pyqcu.torch.solver import LegacyMultigrid
 
+        # Torch dslash/hopping and make_clover resolve the MPI geometry from
+        # ``PYQCU_PROCESS_GRID``.  ``give(grid_size=...)`` is the authoritative
+        # process grid, so pin the environment before constructing the
+        # operator; otherwise the default factorisation for 4 ranks is
+        # [1,1,2,2] and rank data/halos would silently disagree with grid
+        # [1,1,1,4].
+        os.environ["PYQCU_PROCESS_GRID"] = ",".join(
+            str(int(value)) for value in grid)
+        from pyqcu import tools as _tools
+        observed_grid = tuple(int(value) for value in _tools.give_grid_size())
+        if observed_grid != tuple(grid):
+            raise RuntimeError(
+                f"process grid {observed_grid} does not match grid_size "
+                f"{grid}")
+
         real_dtype = torch.float64 if gauge.dtype == torch.complex128 else torch.float32
         kappa = float(self.kappa)
         csw = float(self.csw)
+        # Multi-rank Clover construction must exchange face/corner gauge
+        # halos; a local-only clover term is the wrong operator at rank seams.
         _clover = _dslash.make_clover(
-            gauge, kappa=kappa, u_0=self.u_0, csw=csw)
+            gauge, kappa=kappa, u_0=self.u_0, csw=csw,
+            support_parallel=(math.prod(grid) > 1))
         dtype_list = [gauge.dtype] * self.levels
         device_list = [gauge.device] * self.levels
         solver_kwargs: dict[str, Any] = dict(
@@ -573,18 +592,28 @@ class mrhs:
         # is the only tensor update; the caller's input tensor is untouched.
         output.copy_(solution)
         report = getattr(self._solver, "last_solve_report", None) or {}
+        relative = report.get("full_relative_residual")
+        if relative is None:
+            relative = report.get("native_relative_residual")
+        if relative is None:
+            samples = report.get("iteration_samples")
+            if isinstance(samples, list) and samples:
+                relative = samples[-1].get("relative_residual")
+        if relative is None:
+            history = report.get("convergence_history")
+            if isinstance(history, list) and history:
+                history_value = history[-1]
+                if isinstance(history_value, (int, float)):
+                    relative = float(history_value)
         row: dict[str, Any] = {
             "source_index": int(source_index),
             "batch_index": int(batch_index),
             "seconds": float(seconds),
             "iterations": report.get("iterations"),
             "vcycles": report.get("vcycles"),
-            "relative_residual": (
-                report.get("full_relative_residual")
-                if report.get("full_relative_residual") is not None
-                else report.get("convergence_history", [None])[-1]
-                if isinstance(report.get("convergence_history"), list)
-                and report.get("convergence_history") else None),
+            "relative_residual": relative,
+            "stop_reason": report.get("stop_reason"),
+            "native_residual": report.get("native_residual"),
         }
         return row
 
@@ -599,6 +628,15 @@ class mrhs:
             raise RuntimeError("init() must be called before run()")
         inputs, outputs, _local_shape, _grid = self._validate_current_fields(
             label="run")
+        pinned = os.environ.get("PYQCU_PROCESS_GRID", "")
+        try:
+            pinned_grid = tuple(int(value) for value in pinned.split(","))
+        except ValueError:
+            pinned_grid = ()
+        if pinned_grid != tuple(_grid):
+            raise RuntimeError(
+                "PYQCU_PROCESS_GRID changed after init(); the Torch "
+                "operator/hierarchy is tied to the grid given to give()")
         if self.local_gauge_in_CCDxyzt is not self._init_gauge_ref:
             raise RuntimeError(
                 "local_gauge_in_CCDxyzt changed after init(); call end() and "
@@ -698,3 +736,6 @@ class mrhs:
 
 # CamelCase alias for callers that prefer project type naming.
 MRHS = mrhs
+# Alias used by the paired production facades (dirac_mrhs/
+# dirac_matvec and laplace_eigen/laplace_matvec).
+dirac_mrhs = mrhs

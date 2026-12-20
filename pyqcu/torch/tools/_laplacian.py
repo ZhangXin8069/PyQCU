@@ -356,6 +356,33 @@ class NativeLaplacianSession:
             out = out.to(self._out_dtype)
         return out
 
+    def matvec_into(self, x, out):
+        """Apply the Laplacian writing directly into caller-owned ``out``.
+
+        Avoids the extra clone/copy of :meth:`matvec` when the caller already
+        owns a preallocated output tensor (the four-stage facade path).
+        """
+        if self._closed:
+            raise RuntimeError("NativeLaplacianSession is closed")
+        if tuple(x.shape) != tuple(self._out.shape):
+            raise ValueError(
+                f"session matvec shape {tuple(x.shape)} != "
+                f"{tuple(self._out.shape)}")
+        if tuple(out.shape) != tuple(self._out.shape):
+            raise ValueError(
+                f"out shape {tuple(out.shape)} != {tuple(self._out.shape)}")
+        if (out.dtype != x.dtype or out.device != x.device or
+                not out.is_contiguous() or not x.is_contiguous()):
+            raise ValueError(
+                "matvec_into requires contiguous x/out with matching "
+                "dtype/device")
+        self._native.applyLaplacianQcu(
+            out, x, self._gauge, self._set_ptrs, self._params)
+        if self._out_dtype is not None and out.dtype != self._out_dtype:
+            converted = out.to(self._out_dtype)
+            out.copy_(converted)
+        return out
+
     def close(self) -> None:
         if not self._closed:
             self._native.applyEndQcu(self._set_ptrs, self._params)

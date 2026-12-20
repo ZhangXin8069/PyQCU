@@ -2245,3 +2245,10 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: runtime PYQCU_CUDA_BLOCK_SIZE；pyqcu.tools.tune timeout/min_wall/profile-record CSV；solver_tune 自动合法 grid×预设×block/threads 与发布门；KUPL MG set_iterations；L24 bug50 对齐 winner mg_mu6/bs256 1.6711 s/53 it 与 MU8 47 it 一致；smoke/cache/KUPL 验证；发布 0.2.0 准备
 - 验证: pytest 27+49/35/14/12/25/7/2 passed；docs audit PASS 77/47；form PASS；release_check 16/16；L24/cache 实测
 - 批次状态: complete
+## production-facades-quda-l24-20261220 - final - 2026-12-20
+- 主任务: 顶层四段式生产门面（mrhs/matvec/laplace_matvec/laplace_eigen/stout_smear）、生产辅助函数与三种 perambulator/12SC 区分、KUPL applyCloverDiracQcu 薄 ABI、QUDA 正确性对照与 L24 生产实测、refer/sush & refer/huzc 平替实例
+- 日志文件: logs/v20261220.txt
+- 触发原因: 用户指示（完成门面/helper/KUPL ABI/对照/L24 实测，整理文档日志注释 skills 并更新监控器任务书；十轮复查后发布 PyPI/RTD/push~tag）
+- 关键内容: lazy root 私有模块防覆盖；25+15 passed/2 skipped、KUPL 12 passed、kupl/abi/symbols PASS；8³×16 c128 与 QUDA 对照 PASS（stout ~1.07e-14、matvec ~6e-16、laplace 6×M ~1e-16、eigen λ 2.2e-13、mrhs 1e-8 解差）；L24 生产与 benchmark 见正文
+- 验证: pytest/release gates (待补最终结果)
+- 批次状态: in-progress

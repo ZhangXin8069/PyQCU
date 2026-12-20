@@ -329,3 +329,21 @@ Clover epilogue 融合、MG compact 绑定、多 rank BiCGStab 真残差核验/�
 `$PYQUDA_VENV/bin/python`（无 torch），PyQCU 用
 `/public/home/jiangxy_1/.venv/bin/python`（有 DTK torch）；登录节点无 DCU，
 设备运算必须 `sbatch kshdnormal`。
+
+## 2026-12-20：新增运行依赖与 PyQCU 平替实例
+
+- 运行实例新增 `EasyDistillation`（指向上游参考树）与 `lqcd_analysis/` 依赖目录：
+  `lqcd_analysis/include/include_phys.py::gamma(n)` 是 16 个 gamma 矩阵的权威约定
+  （bit 0..3 依次选 `gamma_x`、`gamma_y`、`gamma_z`、`gamma_t`，index 15 = `gamma_5`）；
+  `lqcd_analysis/include/hadspec/include_momentum.py::get_pmodes(Q2)` 是动量模式的
+  权威顺序（按 x→y→z 枚举并返回 `[x,y,z]`，调用方解包为 `Pz,Py,Px`）。
+- 对照 PyQCU 平替脚本 `runs/main_pion_C2-pyqcu.py`：
+  * 只在 shipped `pyqcu` + 这两个 numpy-only 依赖上运行（不 import `pyquda`/`pyqcu.testing`）；
+  * 优先从 `refer/huzc/lqcd_analysis`（或 `PYQCU_HUZC_REFER_DIR` / cwd 的
+    `refer/huzc`）加载上述 `gamma` 与 `get_pmodes`，与 PyQCU `lattice.gamma` 逐元素
+    核对一致后再构造 16 通道收缩；依赖不在当前目录时退化到同约定实现；
+  * gauge LIME 读取 → `pyqcu.stout_smear`（torch/cuda/kupl）→ 12 个点源
+    `pyqcu.mrhs` 共享 setup 求解（`mrhs_batch` 分组）→
+    `pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt`
+    组装 12SC → 本地收缩后 MPI 归约/收集时间轴，按参考格式写出每个动量
+    `[16,4,4,T,T]` 的 pickle。

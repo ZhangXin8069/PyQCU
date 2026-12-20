@@ -30,7 +30,7 @@ metadata:
 | `cpp/kupl/qcu/src/apply_*.cpp` | 与 CUDA QCU 对应的单入口族 C ABI 薄封装 |
 | `cpp/kupl/qcu/src/backend.cpp` | `LatticeSet<Real>` 门面、参数校验与 scratch 所有权 |
 | `cpp/kupl/qcu/src/lattice_*.cpp` | geometry、halo、Wilson/Clover、solver、Laplacian、Gauss、MG 分域实现 |
-| `cpp/kupl/qcu/qcu.map` | 仅导出 41 个 CUDA 兼容 `*Qcu` 符号（CUDA 侧当前 49 个；多出的 8 个为 CUDA-only，见 `pyqcu/test/kupl_qcu.py::cuda_only_names`） |
+| `cpp/kupl/qcu/qcu.map` | 仅导出 42 个 CUDA 兼容 `*Qcu` 符号（CUDA 侧当前 49 个；多出的 7 个为 CUDA-only，见 `pyqcu/test/kupl_qcu.py::cuda_only_names`；`applyCloverDiracQcu` 为 `LatticeSet::clover_full_apply` 的薄 ABI 封装） |
 | `cpp/kupl/qcu/tests/test_kupl.cpp` | c64/c128、1/2/4-rank、canonical layout 与真残差 |
 | `cpp/kupl/qcu/tests/test_new_abi.py` | 独立 NumPy/ctypes 差分，覆盖新增 Wilson/Laplacian 入口 |
 | `cpp/kupl/qcu/tests/test_multigrid.py` | 1/2-rank Gaussian、restrict/prolong、窄/宽 coarse halo 差分 |
@@ -48,8 +48,8 @@ metadata:
 | `pyqcu/testing/kupl/submit_kunpeng_all.sh` | 按节点分组的 `#DSUB` 提交器：单任务独占整节点、`--shard-index/count`、`--dry-run` |
 | `cpp/kupl/qcu/tests/test_failure_modes.py` | 非收敛与 fail-closed 入口的显式失败门 |
 | `cpp/kupl/qcu/tests/benchmark_kupl.cpp` | Wilson/Clover Dslash 吞吐与 rank affinity 证据 |
-| `pyqcu/testing/kupl/check_abi.py` | KUPL/CUDA C 声明与动态库 40 项下界一致性门（允许 8 个已知 CUDA-only 入口，未知 CUDA-only 仍失败；与 `pyqcu.test.kupl_qcu.cuda_only_names` 同步） |
-| `pyqcu/kupl/qcu.py` | `ctypes.CDLL(..., RTLD_LOCAL)` Python 绑定；41 个 ABI 名称均有 Python 包装 |
+| `pyqcu/testing/kupl/check_abi.py` | KUPL/CUDA C 声明与动态库下界一致性门（当前 42 个 KUPL 声明；允许 7 个已知 CUDA-only 入口，未知 CUDA-only 仍失败；与 `pyqcu.test.kupl_qcu.cuda_only_names` 同步） |
+| `pyqcu/kupl/qcu.py` | `ctypes.CDLL(..., RTLD_LOCAL)` Python 绑定；42 个 ABI 名称均有 Python 包装 |
 | `pyqcu/kupl/linear_operator.py` | `KuplLinearOperator` — compact Wilson/Clover Schur apply 与 native whole-solve adapter |
 | `pyqcu/kupl/krylov.py` | `KuplBiCGStabDriver` / `KuplCGDriver` — 每次请求只调用一次 C++ solve |
 | `pyqcu/kupl/multigrid/` | 统一 KUPL multigrid 入口：`LegacyMultigrid` / `StrictMultigrid`，生命周期为 `setup/solve/close` |
@@ -496,4 +496,4 @@ MPI 使用 `--map-by ppr:P:numa` 与 `--bind-to none`；`dsub` 资源参数写�
 
 ## 详细历史记录（拆分）
 
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)（含 2026-12-17 NSLS 严格 HBM/独占/预绑定/输入对齐纠错教训与 [`references/errors-20261217.md`](references/errors-20261217.md) 严重错误警告、[`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md) L24 MG 有效加速配方）。
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)（含 2026-12-17 NSLS 严格 HBM/独占/预绑定/输入对齐纠错教训与 [`references/errors-20261217.md`](references/errors-20261217.md) 严重错误警告、[`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md) L24 MG 有效加速配方）。 2026-12-20 4-rank 小格/ABI/基准见 [`references/facades-20261220.md`](references/facades-20261220.md)。

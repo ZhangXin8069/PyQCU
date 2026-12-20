@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""PyQCU vs QUDA 五维对照脚本骨架（stout_smear / laplacian / laplacian-eigenvector /
+"""PyQCU vs QUDA 五维对照脚本骨架
+
+> 2026-12-20 说明：实际已运行的新门面对照见同目录 `compare_new_facades.py`
+> （stout_smear / matvec / laplace_matvec / laplace_eigen / mrhs，8³×16 c128，
+> QUDA spin-basis V、`QUDA_KAPPA_NORMALIZATION` 与 Laplacian `6×` 口径已实测）。
+> 本文件的 CAPABILITY 表与“未实际运行”状态是历史骨架记录，不再代表当前能力。（stout_smear / laplacian / laplacian-eigenvector /
 t_boundary=-1 / MRHS）。
 
 **状态：未实际运行**。本脚本在登录节点上只能给出 SKIP 表格；任何数值 PASS 都必须

@@ -43,6 +43,7 @@ __global__ void make_clover_all(
   int lat_z = params[_LAT_Z_];
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
   int move0;
   int move1;
   move0 = lat_y * lat_z * lat_t;

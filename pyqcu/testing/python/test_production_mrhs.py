@@ -29,8 +29,13 @@ def test_top_level_lazy_exports_include_mrhs_and_helpers():
             "get_whole_fermion_out_in_SCXYZT_from_local_fermion_out_in_SCxyzt",
             "get_local_laplace_eigen_list_in_Cxyz_from_npy_laplace_eigen_list_in_CZYX",
             "get_local_perambulator_in_SSEN_from_local_fermion_out_list_in_SCxyzt",
-            "write_whole_perambulator_npy_from_local_perambulator",
-            "write_whole_perambulator_hdf5_from_local_perambulator"):
+            "save_local_perambulator_in_SSEN_to_npy_whole_perambulator_in_SSEN",
+            "save_local_perambulator_in_SSEN_to_hdf5_whole_perambulator_in_SSEN",
+            "get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt",
+            "save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE",
+            "get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt",
+            "save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT",
+            "save_local_propagator_in_12SCxyzt_to_hdf5_whole_propagator_in_12SCXYZT"):
         assert callable(getattr(pyqcu, name))
 
 
@@ -135,24 +140,145 @@ def test_perambulator_contraction_reduction_and_file_writers(tmp_path):
     assert torch.allclose(local_torch, torch.from_numpy(ref),
                           rtol=0.0, atol=1e-12)
     # Single-rank global reduction and writers.
-    whole_np = pyqcu.get_whole_perambulator_in_SSEN_from_local_perambulator(local_np)
+    whole_np = pyqcu.get_whole_perambulator_in_SSEN_from_local_perambulator_in_SSEN(local_np)
     assert np.array_equal(whole_np, ref)
-    whole_torch = pyqcu.get_whole_perambulator_in_SSEN_from_local_perambulator(local_torch)
+    whole_torch = pyqcu.get_whole_perambulator_in_SSEN_from_local_perambulator_in_SSEN(local_torch)
     assert isinstance(whole_torch, torch.Tensor)
     assert torch.allclose(whole_torch, torch.from_numpy(ref),
                           rtol=0.0, atol=1e-12)
     npy_path = tmp_path / "perambulator.npy"
     h5_path = tmp_path / "perambulator.h5"
-    assert pyqcu.write_whole_perambulator_npy_from_local_perambulator(
+    assert pyqcu.save_local_perambulator_in_SSEN_to_npy_whole_perambulator_in_SSEN(
         local_np, npy_path) == str(npy_path)
     assert np.array_equal(np.load(npy_path), ref)
-    assert pyqcu.write_whole_perambulator_hdf5_from_local_perambulator(
+    assert pyqcu.save_local_perambulator_in_SSEN_to_hdf5_whole_perambulator_in_SSEN(
         local_torch, h5_path) == str(h5_path)
     import h5py
     with h5py.File(h5_path, "r") as handle:
         assert np.allclose(handle["data"][...], ref, rtol=0.0, atol=1e-12)
         assert handle.attrs["layout"] == "[spin,spin,eigen,source]"
         assert handle.attrs["format"] == "pyqcu.perambulator.v1"
+
+
+def test_sush_full_tSSEE_perambulator_cross_eigen_and_time(tmp_path):
+    """refer/sush form keeps sink time and both eigen axes, unlike 12SC/SSEN."""
+    lx, ly, lz, lt = 2, 4, 4, 3
+    ne_sink, ne_source = 2, 2
+    rng = np.random.default_rng(31)
+    # Per-time sink eigenvectors: list[t][e][C,x,y,z].
+    eigs_by_t = [
+        [
+            (rng.normal(size=(3, lx, ly, lz))
+             + 1j * rng.normal(size=(3, lx, ly, lz))).astype(np.complex128)
+            for _ in range(ne_sink)
+        ]
+        for _ in range(lt)
+    ]
+    fields = [
+        (rng.normal(size=(4, 3, lx, ly, lz, lt))
+         + 1j * rng.normal(size=(4, 3, lx, ly, lz, lt))).astype(np.complex128)
+        for _ in range(ne_source * 4)
+    ]
+    local_np = (
+        pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt(
+            fields, eigs_by_t))
+    assert local_np.shape == (lt, 4, 4, ne_sink, ne_source)
+    ref = np.zeros_like(local_np)
+    for t in range(lt):
+        for src in range(ne_source):
+            for sink_e in range(ne_sink):
+                for slot in range(4):
+                    field = fields[src * 4 + slot][..., t]
+                    ref[t, :, slot, sink_e, src] = np.einsum(
+                        "cxyz,scxyz->s", np.conj(eigs_by_t[t][sink_e]),
+                        field, optimize=True)
+    assert np.allclose(local_np, ref, rtol=0.0, atol=1e-12)
+    # Torch path matches and preserves Torch container (CPU here).
+    local_torch = (
+        pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt(
+            [torch.from_numpy(item) for item in fields],
+            torch.from_numpy(np.stack([
+                np.stack(eigs_by_t[t], axis=0) for t in range(lt)], axis=0))))
+    assert isinstance(local_torch, torch.Tensor)
+    assert torch.allclose(local_torch, torch.from_numpy(ref),
+                          rtol=0.0, atol=1e-12)
+    # Stacked [t, Ne, C, x, y, z] input and single-rank writers.
+    stacked = np.stack([np.stack(eigs_by_t[t], axis=0)
+                        for t in range(lt)], axis=0)
+    assert np.array_equal(
+        pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt(
+            fields, stacked), local_np)
+    whole = pyqcu.get_whole_perambulator_in_TSSEE_from_local_perambulator_in_tSSEE(
+        local_np, whole_lat_size=(lx, ly, lz, lt), grid_size=(1, 1, 1, 1))
+    assert np.allclose(whole, ref, rtol=0.0, atol=1e-12)
+    npy_path = tmp_path / "sush_perambulator.npy"
+    h5_path = tmp_path / "sush_perambulator.h5"
+    assert pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE(
+        local_np, npy_path, whole_lat_size=(lx, ly, lz, lt),
+        grid_size=(1, 1, 1, 1)) == str(npy_path)
+    assert np.allclose(np.load(npy_path), ref, rtol=0.0, atol=1e-12)
+    assert pyqcu.save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE(
+        local_np, h5_path, whole_lat_size=(lx, ly, lz, lt),
+        grid_size=(1, 1, 1, 1)) == str(h5_path)
+    import h5py
+    with h5py.File(h5_path, "r") as handle:
+        assert np.allclose(handle["data"][...], ref, rtol=0.0, atol=1e-12)
+        assert handle.attrs["layout"] == (
+            "[T,spin,spin,eigen_sink,eigen_source]")
+    # Per-time nested list must have exactly local_t entries.
+    with pytest.raises(ValueError):
+        pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt(
+            fields, eigs_by_t[:-1])
+
+
+def test_huzc_12sc_point_propagator_is_distinct_from_sush_perambulator(tmp_path):
+    """refer/huzc prop stacks 12 point-source fields; sush contracts eigenvectors."""
+    lat = (2, 4, 4, 3)
+    rng = np.random.default_rng(23)
+    # 12 source spin/color point-source solutions, each [4,3,x,y,z,t].
+    fields = [
+        (rng.normal(size=(4, 3, *lat))
+         + 1j * rng.normal(size=(4, 3, *lat))).astype(np.complex128)
+        for _ in range(12)
+    ]
+    local_np = (
+        pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt(
+            fields))
+    assert local_np.shape == (12, 4, 3, *lat)
+    assert all(np.array_equal(local_np[i], fields[i]) for i in range(12))
+    # Torch input preserves Torch output/device/dtype (CPU here).
+    torch_fields = [torch.from_numpy(item) for item in fields]
+    local_torch = (
+        pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt(
+            torch_fields))
+    assert isinstance(local_torch, torch.Tensor)
+    assert torch.equal(local_torch, torch.from_numpy(local_np))
+    # Single-rank gather and atomic npy/hdf5 writers.
+    whole = pyqcu.get_whole_propagator_in_12SCXYZT_from_local_propagator_in_12SCxyzt(
+        local_np, whole_lat_size=lat, grid_size=(1, 1, 1, 1))
+    assert np.array_equal(whole, local_np)
+    npy_path = tmp_path / "propagator.npy"
+    h5_path = tmp_path / "propagator.h5"
+    assert pyqcu.save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT(
+        local_torch, npy_path, whole_lat_size=lat,
+        grid_size=(1, 1, 1, 1)) == str(npy_path)
+    assert np.array_equal(np.load(npy_path), local_np)
+    assert pyqcu.save_local_propagator_in_12SCxyzt_to_hdf5_whole_propagator_in_12SCXYZT(
+        local_np, h5_path, whole_lat_size=lat,
+        grid_size=(1, 1, 1, 1)) == str(h5_path)
+    import h5py
+    with h5py.File(h5_path, "r") as handle:
+        assert np.array_equal(handle["data"][...], local_np)
+        assert handle.attrs["layout"] == (
+            "[source_component,spin,color,x,y,z,t]")
+        assert handle.attrs["format"] == "pyqcu.propagator.v1"
+    # Hard form gates: exactly 12 homogeneous fields, no mixing.
+    with pytest.raises(ValueError):
+        pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt(
+            fields[:-1])
+    with pytest.raises(TypeError):
+        pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt(
+            [torch.from_numpy(item) for item in fields[:11]] + [fields[11]])
 
 
 class _FakeLegacyMultigrid:
@@ -227,6 +353,12 @@ def test_mrhs_four_stage_lifecycle_references_and_batch(monkeypatch):
     m.local_fermion_out_list_in_SCxyzt = new_outputs
     m.mrhs_batch = 1
     second = m.run()
+    import os
+    assert os.environ.get("PYQCU_PROCESS_GRID") == "1,1,1,1"
+    os.environ["PYQCU_PROCESS_GRID"] = "1,1,2,1"
+    with pytest.raises(RuntimeError):
+        m.run()
+    os.environ["PYQCU_PROCESS_GRID"] = "1,1,1,1"
     assert second is new_outputs
     assert fake.solved[2:] == [id(value) for value in new_inputs]
     assert m.last_report["mode"] == "single_source_fallback"

@@ -173,3 +173,48 @@ KUPL 侧用环境变量 `KUPL_BOUNDARY_PHASE="px,py,pz,pt"`，Torch 侧用函数
 - `boundary_phase` 与 `t_boundary` 同时给出且矛盾时会抛错（由
   `normalize_boundary_phase` 校验），不会静默覆盖。
 - 相位只作用于**全局**边界；MPI 分域时的 rank 间 hop 不受影响。
+
+## 顶层四段式生产门面（2026-12-20）
+
+- `pyqcu.matvec` / `dirac_matvec`（`pyqcu/_matvec.py`）：列表接口
+  `local_fermion_out_list_in_SCxyzt` / `local_fermion_in_list_in_SCxyzt`、gauge
+  `local_gauge_in_CCDxyzt`、`whole_lat_size`、`grid_size`、`matvec_batch`（整除列表长度）、
+  `backend="torch"|"cuda"|"kupl"`、`mass/csw/kappa/u_0/boundary_phase|t_boundary`；
+  `give/init/run/end`，可变列表按引用读取；torch 批走 `matvec_batch` 融合路径，原生
+  cuda/kupl 走 parity-compact `[2,4,3,X,Y,Z,T/2]` 的 `applyCloverDiracQcu`（KUPL 新薄
+  ABI 封装复用 `LatticeSet::clover_full_apply`，不新增内核；原生要求偶 local extent、
+  `u_0==1`）。8³×16 c128 与 QUDA `MatQuda(KAPPA)` 对照原始相对差约 `6e-16`（三端）。
+- `pyqcu.laplace_matvec`（`pyqcu/_laplace_matvec.py`）：场 `[3,x,y,z]`、gauge
+  `[3,3,3,x,y,z]`，三端可选；torch 批 einsum+三轴 MPI halo 与可选空间相位，原生走
+  `NativeLaplacianSession`（周期）；`matvec_batch` 整除列表长度。与 QUDA
+  `GaugeDirac.laplace` 对照满足 `PyQCU L = 6 × QUDA M`，相对差约 `1e-16`。
+- `pyqcu.laplace_eigen`（`pyqcu/_laplace_eigen.py`）：多 batch 输出
+  `local_laplace_eigen_out_list_in_ECxyz`（`[n_conv,3,x,y,z]` 或逐场 `[3,x,y,z]` 列表，
+  eigen 最快）、三端、全局 MPI Lanczos + 全重正交 + 显式 deflation + 原算符真残差；
+  参数 `laplace_eigen_batch`、`n_conv/ncv/tol/atol/spectrum/max_iter/seed/v0`。
+  8³×16 c128 与 QUDA `eigensolveQuda` 本征值相对差 `2.2e-13`、本征矢 QUDA 算子残差
+  `4.4e-16`（三端一致；注意 QuDA 本征值乘 6 后才等于 PyQCU 的 λ）。
+
+对照 runner：`pyqcu/testing/quda/compare_new_facades.py`（prepare/qcu/quda/compare
+角色，spin-basis 用 `data/tmp/quda-pyqcu/t_dir_V_correct.json`）。测试：
+`pyqcu/testing/python/test_matvec_facade.py`、`test_laplace_facades.py`。
+
+## 2026-12-20 根辅助函数扩展与原生优化
+
+- 根 lazy 生产辅助函数由 20 扩到 87（`pyqcu/production.py`，详见
+  `docs/mrhs_shared_setup.md`）：新增几何/rank、QDP/SciDAC/PyQUDA parity 布局互转、
+  LIME/NPY/HDF5 读写、eigen `CXYZ↔Cxyz`/`ECxyz`、空间规范场切片、点/墙/随机/本征源、
+  旋量基 V/动量模式与相位/γ/边界相位/范数/相对误差/文件摘要、SSEN/TSSEE/12SC 读取；
+  全部带 `_in_<layout>` 且不依赖 `pyqcu.testing`/CuPy。
+- `tools.oooxyzt2poooxyzt`/`poooxyzt2oooxyzt` 增加棋盘掩码缓存与 `out=` 复用；
+  `pyqcu.matvec` 原生端复用源/目标 compact scratch 并直接回写连续 output 张量；
+  `NativeLaplacianSession.matvec_into` 去除 clone+copy，`pyqcu.laplace_matvec` 原生端
+  直接写入输出。
+- `pyqcu.laplace_eigen` `_solve_batch` 的批量正交化在单 rank 保持 Torch 张量内积
+  （不再每步 D2H→NumPy），MPI 路径仍在宿主 allreduce。
+- CUDA 内核边界修复（`cpp/cuda/qcu/src/clover_dslash_{single,multi}.cu`）：`make_clover`,
+  `make_clover_all`, `inverse_clover`, `give_clover*`, `give_clover_subtract*`,
+  `give_clover_inv_subtract*` 增加 `if (idx >= lat_xyzt) return;`。此前 local 体积不是
+  256 倍数时尾部线程越界写，导致 4-rank 小格 CUDA `matvec` 相对差 ~0.93（4³×8 grid
+  2×2×1×1 local=(2,2,4,8)）；修复后同配置 4-rank 三端全 PASS，CUDA `matvec` 对 torch
+  相对差 ~2e-16。库重建后 sha256 `ce2399799b6dfb99...`（worktree/main 同步记录）。
