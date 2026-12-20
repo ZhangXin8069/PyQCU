@@ -26,8 +26,9 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   默认 `mu_pre=0, mu_post=20`）。
 * **根 `pyqcu.mrhs` 扩展**：Torch 支持 `support_parity`、`outer="fgmres"`、
   `mu_pre/mu_post`、`coarse_assets` 与 `mixed_precision=True`；原生
-  `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab 与可选
-  `mixed_precision=True`（原生 `levels>=2` 仍需 checkout 驱动）。
+  `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab、可选
+  `mixed_precision=True`，以及 `levels>=2` 真实原生 Legacy 多重网格（CUDA 2–4 层/
+  多 rank；KUPL 2 层）。
 * **跨节点验证**：2 节点 8 rank 通过 Torch/KUPL/CUDA 门面对照、Laplacian 本征对
   与原生 MRHS 求解；同节点 4 rank 综合门与单测契约通过。
 * **语言规范**：第一方代码注释/docstring 使用英文；docs/logs/skills 以中文为主；

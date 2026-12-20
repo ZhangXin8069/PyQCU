@@ -198,6 +198,41 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
     `$CONDA_PREFIX/lib`；2 节点作业里 `KUPL_DEBUG_SOLVE=1` 的
     `COMM_DEBUG` 首行 `probe_rc=0`。证据 `logs/v2026121414.txt`。
 
+## 2026-12-21 参考 runs 真实 MG 配置（v3 mg_best 对齐与诚实边界）
+
+- `refer/huzc/runs` 与 `refer/sush/runs` 的 QCU/QUDA 参考实例统一真实
+  Legacy-MG（不用 `--multigrid none`）与 4 时间片（术语：huzc 每片 12 点源 =
+  4 spin×3 color，4 片 48 src；sush 每片 4 spin 场×3 color=12 分量，4 片 16
+  场/48 分量）：
+  - 资源档：L24 1 node×2 tasks×2 DCU grid `1 1 1 2`；L32 1 node×4 tasks×4 DCU
+    grid `1 1 1 4`；L48 2 nodes×4 tasks×4 DCU/node（8 DCU，`cpus-per-task=4`）
+    grid `2 1 1 4`（只允许 1–2 个分布式轴；3 轴/纯 t 跨节点曾异常）。
+    t-list L24/L32 `0 16 32 48`，L48 `0 24 48 72`。
+  - QCU mg_best：`solver="multigrid", levels=2, dof=(12,20), mg_grid=(4,4,4,4),
+    nv_iters=3, nv_tol=1e-2, restart=5, coarse_max_iter=8,
+    coarse_tol_factor=1e9`；`m.tune_solver` 实测 11 候选（fgmres-mu20/35/24/16/
+    10/8/6/mu6-pre4/mu8-pre4/mu0/bicgstab，rank0 写 TuneCache JSON+CSV，MPI MAX
+    统一排名）。**必须**同时设（L24/L32）`PYQCU_MG_COARSE_C64=1
+    PYQCU_MG_FINE64=1`；（L48 16 GB DCU 边界）`COARSE_C64=1 FINE64=0` +
+    `--cpu-gauge`。in-run 无 MG cache；solver target 5e-9 / gate 1e-8。
+  - QUDA 满血 tuned MG：`QUDA_ENABLE_TUNING=1` + `pyquda.init(enable_tuning=True)`
+    + `--enable-tuning --resource-path $OUT_ROOT/quda_tunecache`；显式
+    `--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8`（回读验证），
+    `--solve-tol 5e-9` / 验收 `--tol 1e-8`；`quda_tuning_warmup` 分开计时。
+    旧两段固定块会让 PyQUDA 追加第三层并触发 aggregate size 错误。
+- 原生 `pyqcu.mrhs` MG 构建器：CUDA 多 rank 用分布式 overlap-patch setup
+  （`_distributed_legacy.py`：lonv patch 交换/正交化、周期 gauge patch、局部
+  tagged 33-stencil、coarse slab 切分；释放 patch/输入缓冲适配 16 GB DCU）。
+  旧“全局 tagged 构建”说法已过时。
+- **证据与诚实边界**：per-source `last_report` 已补 `iterations`/独立残差
+  （`applyCloverDiracQcu`）/native log 残差/gate 事件，MPI bcast 一致；
+  `tune_solver` 候选缺证据 fail-closed。原生 ABI `applyCloverMultigridQcu`
+  单 RHS，`mrhs_batch>1` 只是组内持久 `QcuSession`（48 src batch=12 4 组事务
+  vs batch=1 48 事务），无融合多右端内核（`native_multi_rhs_kernel=False`）；
+  历史 shared-setup 2× 数据只是 vs 每源重建 setup 的摊销，不得写成批量内核
+  加速。微格验证 76247971 PASS；大格 tuned 对照数据待补，旧 2026-12-20 8-DCU
+  未 mixed/未 tuned 数据作废不作结论。
+
 ## ⚠ 2026-12-17 严重实测错误（必须读，勿再犯）
 
 AC9R 6 格矩阵（`logs/v202612170320.txt`，工作簿旧 MG/QUDA 行）曾把

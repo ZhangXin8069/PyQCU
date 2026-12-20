@@ -6,10 +6,10 @@ PyQCU 的生产 API 是根快捷层（`pyqcu.mrhs`、`pyqcu.matvec`、
 
 | 任务 | 统一公共调用 | 运行内容 |
 |---|---|---|
-| 独立 Clover BiCGStab / CG | 根 `pyqcu.mrhs(levels=1, ...)` 或 `pyqcu.solver.Krylov(...)` | rank 局部场共享 setup |
-| 真实 Legacy 多重网格（level >= 2） | 根 `pyqcu.mrhs(levels=2, ...)`（Torch）或原生源码驱动 | FGMRES(10) + MR 平滑 V-cycle |
-| 多右端项 | 根 `pyqcu.mrhs(mrhs_batch=..., ...)` | 一次 setup 共享给 `B` 个源；逐源真残差 |
-| Torch 混合精度 BiCGStab | 根 `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` | 独立 G40 c64 递推 + c128 真残差 |
+| 独立 Clover BiCGStab / CG | 根 `pyqcu.mrhs(solver="bicgstab", levels=1, ...)` 或 `pyqcu.solver.Krylov(...)` | rank 局部场共享 setup |
+| 真实 Legacy 多重网格（level >= 2） | 根 `pyqcu.mrhs(solver="multigrid", levels=2, ...)`（Torch/KUPL/CUDA）或原生源码驱动 | FGMRES(10) + MR 平滑 V-cycle |
+| 多右端项 | 根 `pyqcu.mrhs(mrhs_batch=..., ...)` | 一次 setup 共享给列表源；原生后端 `batch>1` 为组内持久 `QcuSession` 逐源单 RHS（无融合多右端内核），每源独立真残差 |
+| Torch 混合精度 BiCGStab | 根 `pyqcu.mrhs(solver="bicgstab", mixed_precision=True, levels=1, ...)` | 独立 G40 c64 递推 + c128 真残差 |
 | 最低本征值 | 根 `pyqcu.laplace_eigen(backend="torch"|"kupl"|"cuda", ...)` | 多 batch 三维 Laplacian Lanczos |
 
 生产环境中自动选择按 dtype 匹配的 Clover BiCGStab（c128 混合精度、c64

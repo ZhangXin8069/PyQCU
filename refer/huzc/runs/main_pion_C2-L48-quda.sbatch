@@ -1,13 +1,13 @@
 #!/bin/bash
-#SBATCH --job-name=ref-sush-L32-quda
+#SBATCH --job-name=ref-huzc-L48-quda
 #SBATCH --partition=xahdtest
 #SBATCH --nodes=2
 #SBATCH --ntasks=8
 #SBATCH --ntasks-per-node=4
-#SBATCH --cpus-per-task=1
+#SBATCH --cpus-per-task=4
 #SBATCH --gres=dcu:4
-#SBATCH --time=01:00:00
-#SBATCH --output=/work/home/ac9rhm6bgh/PyQCU/data/tmp/slurm/ref-sush-L32-quda-%j.log
+#SBATCH --time=02:00:00
+#SBATCH --output=/work/home/ac9rhm6bgh/PyQCU/data/tmp/slurm/ref-huzc-L48-quda-%j.log
 set -uo pipefail
 ulimit -c 0
 # Slurm executes a spooled copy of this script, so locate the checkout from
@@ -19,7 +19,7 @@ done
 if [ ! -f "$REPO/pyproject.toml" ]; then
     REPO="$HOME/PyQCU"
 fi
-RUNS_DIR="$REPO/refer/sush/runs"
+RUNS_DIR="$REPO/refer/huzc/runs"
 . "$HOME/miniforge3/etc/profile.d/conda.sh"; conda activate base
 source "$HOME/env.sh" >/dev/null 2>&1
 source "$REPO/env.sh" >/dev/null 2>&1
@@ -29,35 +29,39 @@ export LD_LIBRARY_PATH="$HOME/quda-build/quda-install-full/lib:$REPO/cpp/cuda/qc
 export PYQCU_CUDA_LIB="$REPO/cpp/cuda/qcu/libqcu.so"
 export PYQCU_KUPL_LIB="$REPO/cpp/kupl/qcu/libqcu.so"
 export UCX_MODULES=-cuda OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYQCU_MPI_DEVICE_AWARE=0
+export QUDA_ENABLE_TUNING=1
 PY="${PYQUDA_VENV:-/work/home/ac9rhm6bgh/quda-build/venv-torch}/bin/python"
 PROD_ROOT="${PYQCU_PROD_DATA_ROOT:-$HOME/PyQCU/data}"
-if [ ! -d "$PROD_ROOT/l32-prod" ] && [ -d "$REPO/data/l32-prod" ]; then
+if [ ! -d "$PROD_ROOT/l48-prod" ] && [ -d "$REPO/data/l48-prod" ]; then
     PROD_ROOT="$REPO/data"
 fi
 LIME_DIR="${PYQCU_LIME_DIR:-$HOME/data}"
-LAT="32 32 32 64"
-LATTAG=L32
-LIME="$LIME_DIR/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime"
-EIG="$PROD_ROOT/l32-prod/eigvec_L32_t0_c128.npy"
-CONF_ID=11000
+LAT="48 48 48 96"
+LATTAG=L48
+LIME="$LIME_DIR/beta6.20_mu-0.2770_ms-0.2400_L48x96_cfg_7000.lime"
+CONF_ID=7000
 OUT_ROOT="${PYQCU_REF_OUT_ROOT:-$HOME/PyQCU/data/refer_runs}"
-OUT="$OUT_ROOT/sush/${LATTAG}/quda"
-LOG="${PYQCU_REF_LOG:-$RUNS_DIR/sush_${LATTAG}_quda.log}"
+QUDA_TUNE_DIR="${PYQCU_QUDA_TUNE_DIR:-$OUT_ROOT/quda_tunecache}"
+mkdir -p "$OUT_ROOT" "$QUDA_TUNE_DIR"
+RUN_TAG="${PYQCU_RUN_TAG:-quda}"
+OUT="$OUT_ROOT/huzc/$LATTAG/$RUN_TAG"
+LOG="${PYQCU_REF_LOG:-$RUNS_DIR/huzc_${LATTAG}_${RUN_TAG}.log}"
 mkdir -p "$OUT" "$(dirname "$LOG")"
 exec > >(tee "$LOG") 2>&1
-echo "=== ref sush ${LATTAG} quda host=$(hostname) job=${SLURM_JOB_ID:-local} nodes=${SLURM_JOB_NUM_NODES:-1} tasks=${SLURM_NTASKS:-1} date=$(date -Is) ==="
-echo "repo=$REPO lime=$LIME eigen=$EIG out=$OUT"
-echo "python=$PY"
+echo "=== ref huzc L48 quda host=$(hostname) job=${SLURM_JOB_ID:-local} nodes=${SLURM_JOB_NUM_NODES:-1} tasks=${SLURM_NTASKS:-1} date=$(date -Is) ==="
+echo "repo=$REPO lime=$LIME out=$OUT"
+echo "python=$PY quda_path=$QUDA_PATH"
 echo "libs cuda=$(sha256sum "$PYQCU_CUDA_LIB" | cut -d' ' -f1) kupl=$(sha256sum "$PYQCU_KUPL_LIB" | cut -d' ' -f1)"
+MRHS="${PYQCU_QUDA_MRHS:-12}"
+T_LIST="${PYQCU_T_LIST:-0 24 48 72}"
 cd "$REPO"
-timeout 2400 srun --mpi=pmix --ntasks=8 --ntasks-per-node=4 --cpus-per-task=1 --gres=dcu:4 --kill-on-bad-exit=1 \
-  "$PY" -u -B "$RUNS_DIR/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-quda.py" \
-  --conf-id $CONF_ID --lat $LAT --grid 2 2 2 1 \
-  --lime "$LIME" --eigen-file "$EIG" --eigen-file-time 0 \
-  --eigen-name e0 --t-list 0 --source-range 0 \
-  --mass -0.277 --csw 1.160920226 --tol 1e-8 --max-iter 5000 \
-  --multigrid none \
-  --out-prefix "$OUT"
+timeout 6900 srun --mpi=pmix --ntasks=8 --ntasks-per-node=4 --cpus-per-task=4 --gres=dcu:4 --kill-on-bad-exit=1 \
+  "$PY" -u -B "$RUNS_DIR/main_pion_C2-quda.py" \
+  --lime "$LIME" --lat $LAT --grid 2 1 1 4 \
+  --mass -0.277 --mq -0.277 --csw 1.160920226 --precise 1e-8 --tol 1e-8 --solve-tol 5e-9 \
+  --t-list $T_LIST --mom 0 --mrhs "$MRHS" --max-iter 5000 --multigrid reference --mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 \
+  --enable-tuning --resource-path "$QUDA_TUNE_DIR" \
+  --out-dir "$OUT" --lqcd-root "$REPO/refer/huzc/lqcd_analysis"
 rc=$?
-echo "SUSH_L32_QUDA_RC=$rc out=$OUT log=$LOG"
+echo "HUZC_L48_QUDA_RC=$rc out=$OUT log=$LOG"
 exit $rc

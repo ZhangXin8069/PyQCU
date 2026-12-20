@@ -7,10 +7,10 @@ linear-operator protocols.
 
 | Task | Unified public call | Runs |
 |---|---|---|
-| Standalone Clover BiCGStab / CG | root `pyqcu.mrhs(levels=1, ...)` or `pyqcu.solver.Krylov(...)` | shared setup over rank-local fields |
-| Real Legacy multigrid (level >= 2) | root `pyqcu.mrhs(levels=2, ...)` (Torch) or native checkout driver | FGMRES(10) + MR-smoothed V-cycle |
-| Multiple right-hand sides | root `pyqcu.mrhs(mrhs_batch=..., ...)` | one setup shared by `B` solves; per-source true residual |
-| Torch mixed-precision BiCGStab | root `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` | standalone G40 c64 recurrence + c128 true residual |
+| Standalone Clover BiCGStab / CG | root `pyqcu.mrhs(solver="bicgstab", levels=1, ...)` or `pyqcu.solver.Krylov(...)` | shared setup over rank-local fields |
+| Real Legacy multigrid (level >= 2) | root `pyqcu.mrhs(solver="multigrid", levels=2, ...)` (Torch/KUPL/CUDA) or native checkout driver | FGMRES(10) + MR-smoothed V-cycle |
+| Multiple right-hand sides | root `pyqcu.mrhs(mrhs_batch=..., ...)` | one setup shared across the source list; native `batch>1` groups sources in one persistent `QcuSession` but calls single-RHS solves per source (no fused multi-RHS kernel), with per-source independent true residual |
+| Torch mixed-precision BiCGStab | root `pyqcu.mrhs(solver="bicgstab", mixed_precision=True, levels=1, ...)` | standalone G40 c64 recurrence + c128 true residual |
 | Lowest eigenvalues | root `pyqcu.laplace_eigen(backend="torch"|"kupl"|"cuda", ...)` | multi-batch 3D Laplacian Lanczos |
 
 For production selection of the dtype-matched Clover BiCGStab (mixed for

@@ -381,13 +381,16 @@ print(f"root mrhs fine-level solve residual = {relative:.3e}")
 
 ### Native `kupl-qcu` / `cuda-qcu`: root standalone Clover solve
 
-`pyqcu.mrhs` with `levels=1` wraps the native `QcuRuntime`, parity gauge and
+`pyqcu.mrhs` with `solver="bicgstab"` (`levels=1`) wraps the native `QcuRuntime`, parity gauge and
 Clover assets, and the shared native Clover BiCGStab solve for KUPL or CUDA/DCU.
 The facade converts to the compact parity layout internally and returns the
 full-lattice solution in the caller-provided output tensor.  This block uses
 KUPL; switch `backend` to `"cuda"` and `device` to the rank device for
-CUDA/DCU.  Real native `levels >= 2` Legacy multigrid setup remains the
-checkout-only driver recipe below:
+CUDA/DCU.  Real native `levels >= 2` Legacy multigrid is also built into the
+root `pyqcu.mrhs` (shipped native null-vector / 33-tensor stencil builders and
+`applyCloverMultigridQcu`; CUDA supports 2-4 levels and multi-rank, KUPL
+supports 2 levels); the checkout-only driver recipe below remains for full
+parameter sweeps:
 
 ```python
 # docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
@@ -538,9 +541,19 @@ input/output list attributes between `init()` and `end()`, and solve every
 right-hand side on that same setup.  Every source still gets its own
 independently recomputed full-lattice true residual.  Native `pyqcu.mrhs`
 supports `levels=1` standalone Clover BiCGStab; native `levels >= 2` real
-multigrid MRHS is driven by `guide/mrhs.py` because its shared native MG asset
-builder lives in the checkout-only `pyqcu.testing` tree.  A complete root
-shared-setup example with mutable input/output lists:
+multigrid is supported by root `pyqcu.mrhs` with the shipped native MG asset
+builders (CUDA multi-rank uses distributed overlap-patch setup, CUDA 2-4
+levels / KUPL 2 levels single rank; `PYQCU_MG_COARSE_C64=1`,
+`PYQCU_MG_FINE64=1`).  On native backends `mrhs_batch>1` groups sources in one
+persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`) but still
+issues one single-RHS `applyCloverMultigridQcu` call per source; there is no
+fused multi-RHS kernel (`last_report` records `native_multi_rhs_kernel=False`),
+per-source rows carry independent residual/iterations, and
+`m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical
+"shared setup vs fresh-per-source" ratios measure setup amortization, not
+batch-kernel acceleration.  The complete checkout program `guide/mrhs.py`
+remains for batch HDF5 output and `--compare-sequential` timing.  A complete
+root shared-setup example with mutable input/output lists:
 
 ```python
 import math

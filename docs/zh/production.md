@@ -361,11 +361,13 @@ print(f"root mrhs fine-level solve residual = {relative:.3e}")
 
 ### 原生 `kupl-qcu` / `cuda-qcu`：根独立 Clover 求解
 
-`pyqcu.mrhs` 在 `levels=1` 时封装原生 `QcuRuntime`、奇偶规范场/Clover 资产与
+`pyqcu.mrhs` 在 `solver="bicgstab"`（`levels=1`）时封装原生 `QcuRuntime`、奇偶规范场/Clover 资产与
 共享原生 Clover BiCGStab 求解（KUPL 或 CUDA/DCU）。门面内部转换到紧凑奇偶
 布局，并把完整格点解写入调用方输出张量。下面代码块使用 KUPL；CUDA/DCU 把
 `backend` 改为 `"cuda"`、`device` 改为本 rank 设备。真实原生 `levels >= 2`
-Legacy 多重网格 setup 仍使用上方仅源码 checkout 可运行的驱动配方：
+Legacy 多重网格也已由根 `pyqcu.mrhs` 内置支持（原生 null-vector / 33-tensor
+stencil 构建与 `applyCloverMultigridQcu`；CUDA 支持 2–4 层与多 rank，KUPL 支持
+2 层）；上方仅源码 checkout 可运行的驱动配方保留用于完整参数扫描：
 
 ```python
 # docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
@@ -506,9 +508,17 @@ assert report["backend"] == "torch" and report["source_count"] == 1
 生产 MRHS 路线通过根 `pyqcu.mrhs` 实现**共享 setup**：Torch 层级或原生独立
 算符只构造一次，在 `init()`/`end()` 之间替换输入/输出列表属性，在同一 setup 上
 逐个求解右端项；每个源仍独立重算完整格点真残差。原生 `pyqcu.mrhs` 支持
-`levels=1` 独立 Clover BiCGStab；原生 `levels >= 2` 真实多重网格 MRHS 使用
-`guide/mrhs.py` 驱动，因为原生 MG 共享资产构建器位于仅源码 checkout 可用的
-`pyqcu.testing` 中。下面是带可变输入/输出列表的完整根共享 setup 示例：
+`levels=1` 独立 Clover BiCGStab；原生 `levels >= 2` 真实多重网格由根
+`pyqcu.mrhs` 支持（共享原生 MG 资产构建器随包发行；CUDA 多 rank 使用分布式
+overlap-patch setup，CUDA 2-4 层 / KUPL 2 层单 rank；支持 `PYQCU_MG_COARSE_C64=1`
+与 `PYQCU_MG_FINE64=1`）。原生后端 `mrhs_batch>1` 只做组内持久 `QcuSession`
+分组（`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`），组内仍逐源调用单 RHS
+`applyCloverMultigridQcu`，没有融合多右端内核；`last_report` 明确记录
+`native_multi_rhs_kernel=False`、每源 `iterations` 和独立残差，并支持
+`m.tune_solver(source)` 调优 outer/mu_pre/mu_post。带批量 HDF5 输出与
+`--compare-sequential` 计时的完整源码程序 `guide/mrhs.py` 仍保留。历史
+`shared setup vs fresh-per-source` 数字只表示 setup 摊销，不是批量内核加速。
+下面是带可变输入/输出列表的完整根共享 setup 示例：
 
 完整 Torch 共享 setup 示例：
 

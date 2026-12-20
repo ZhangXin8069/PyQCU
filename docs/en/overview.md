@@ -29,7 +29,8 @@ libraries; `python -m pyqcu --json` reports whether each was found.
 * **Root `pyqcu.mrhs` expanded**: Torch `support_parity`, `outer="fgmres"`,
   `mu_pre/mu_post`, `coarse_assets`, and standalone `mixed_precision=True`;
   native `kupl`/`cuda` `levels=1` shared-setup Clover BiCGStab with optional
-  `mixed_precision=True` (native `levels>=2` remains checkout-driver-only).
+  `mixed_precision=True`, plus real native `levels>=2` Legacy multigrid (CUDA
+  2-4 levels and multi-rank; KUPL 2 levels).
 * **Cross-node validation**: 8 ranks over 2 nodes passed Torch, KUPL and CUDA
   facade comparisons, Laplacian eigenpairs, and native MRHS solves; 4-rank
   same-node facade gate and unit contracts passed.

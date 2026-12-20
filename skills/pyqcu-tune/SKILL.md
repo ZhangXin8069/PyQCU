@@ -175,6 +175,16 @@ fine64）、block-size 或 grid/threads；要全空间生产调优请用 `solver
   环境分别与各自参考（AC9R CUDA 对齐 v3 `bug50`、NSLS KUPL `test50`、同输入
   满血 tuned QUDA `QUDA_ENABLE_TUNING=1`）比较，不要求三端共享同一配置。
 
+## 2026-12-21 shipped `pyqcu.mrhs.tune_solver`
+
+- `m.tune_solver(source, repeat=, budget=, cache=, use_cache=, log=)` 在已建好的
+  原生 CUDA Legacy-MG 层级上用真实 solve 扫 11 候选（fgmres-mu20/35/24/16/10/
+  8/6/mu6-pre4/mu8-pre4/mu0/bicgstab），候选计时取 MPI MAX（跨 rank 同 winner），
+  rank0 写 `TuneCache` JSON + profile/record CSV；`use_cache=False` 先 pop 当前
+  key 仍以 `use_cache=True` 搜索并保存；候选在计时外做独立
+  `applyCloverDiracQcu` 残差校验，缺迭代/残差、gate 事件非 0 或超验收容差记
+  error fail-closed。微格 76247971 已验证 `tune_rank0.json` 写出与 winner 应用。
+
 ## 设计来源与新增调优维步骤
 
 - QUDA `tune_quda.h`/`tune_key.h`/`lib/tune.cpp`：`TuneKey→TuneParam`、按身份

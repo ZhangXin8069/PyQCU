@@ -1,51 +1,42 @@
-=== ref huzc L24 quda host=c10r3n18 job=76236614 nodes=2 tasks=8 date=2026-12-20T22:21:28+0800 ===
+=== ref huzc L24 quda host=c10r4n09 job=76244020 nodes=2 tasks=8 date=2026-12-21T00:12:53+0800 ===
 repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda
 python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python quda_path=/work/home/ac9rhm6bgh/quda-build/quda-install-full
 libs cuda=ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
 PyQUDA INFO: Using default grid mapping
-PyQUDA INFO: Using grid size [2, 2, 2, 1]
+PyQUDA INFO: Using grid size [4, 1, 1, 2]
 PyQUDA INFO: Using torch with hip as Array API
 PyQUDA INFO: Using device 0
-PyQUDA WARNING: Neither QUDA_RESOURCE_PATH nor init(resource_path) is set
-RuntimeWarning: Neither QUDA_RESOURCE_PATH nor init(resource_path) is set
+PyQUDA INFO: Using QUDA_RESOURCE_PATH=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
 PyQUDA INFO: Using QUDA_ENABLE_NVSHMEM=0
-PyQUDA INFO: Using QUDA_ENABLE_TUNING=0
+PyQUDA INFO: Using QUDA_ENABLE_TUNING=1
 PyQUDA INFO: Using QUDA_ENABLE_DEVICE_MEMORY_POOL=0
 PyQUDA INFO: Using QUDA_ENABLE_PINNED_MEMORY_POOL=0
 Disabling GPU-Direct RDMA access
 Enabling peer-to-peer copy engine and direct load/store access
-Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   2 (gpu=2) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   2 (gpu=2) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   4 (gpu=0) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   4 (gpu=0) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   0 (gpu=0) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   0 (gpu=0) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   6 (gpu=2) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   3 (gpu=3) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   1 (gpu=1) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   1 (gpu=1) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   7 (gpu=3) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   5 (gpu=1) dir=0, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   5 (gpu=1) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   7 (gpu=3) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=0, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   3 (gpu=3) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   6 (gpu=2) dir=1, dim=1, access rank = (  2)
-Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=1, dim=2, access rank = (  2)
-Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   0 (gpu=0) dir=0, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   7 (gpu=3) dir=1, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   3 (gpu=3) dir=1, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   1 (gpu=1) dir=0, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   4 (gpu=0) dir=0, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   5 (gpu=1) dir=0, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   6 (gpu=2) dir=1, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   2 (gpu=2) dir=1, dim=0, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=1, dim=3, access rank = (  2)
 QUDA 1.1.0 (git 1.1.0--gfx906)
 *** HIP BACKEND ***
 HIP Driver version = 60325422
@@ -56,107 +47,975 @@ Found device 2: Z100SM
 Found device 3: Z100SM
 Using device 0: Z100SM
 WARNING: Data reordering done on GPU (set with QUDA_REORDER_LOCATION=GPU/CPU)
-WARNING: Environment variable QUDA_RESOURCE_PATH is not set.
-WARNING: Caching of tuned parameters will be disabled
-WARNING: Autotuning disabled
+WARNING: Cache file not found.  All kernels will be re-tuned (if tuning is enabled).
 WARNING: Not using device memory pool allocator
 WARNING: Not using pinned memory pool allocator
 hipblasCreated successfully
-QUDA_REF_STAGE_TIMING stage=pyquda_init seconds=4.976194
-PYQCU::HUZC_REF_QUDA: init ens=11 cfg=0 lat=(24, 24, 24, 64) grid=(2, 2, 2, 1) local=(12, 12, 12, 64) device=cuda:0 rank=0 size=8 torch=2.1.0 pyquda=0.10.54 csw=1.160920226 mass=-0.277 tol=1e-08
-QUDA_REF_STAGE_TIMING stage=gauge_load seconds=0.668097
+QUDA_REF_STAGE_TIMING stage=pyquda_init seconds=4.991856
+PYQCU::HUZC_REF_QUDA: init ens=11 cfg=0 lat=(24, 24, 24, 64) grid=(4, 1, 1, 2) local=(6, 24, 24, 32) device=cuda:0 rank=0 size=8 torch=2.1.0 pyquda=0.10.54 csw=1.160920226 mass=-0.277 tol=1e-08
+QUDA_REF_STAGE_TIMING stage=gauge_load seconds=0.829760
+WARNING: Unexpected regression when tuning candidates for N4quda12ExtractGhostIdLi3ENS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s18EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEELb0EEE: (7.43624e-05 > 1.1 * 6.192e-05)
+Saving 12 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+performGaugeSmearQuda: WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s18EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (8.69829e-05 > 1.1 * 7.248e-05)
+performGaugeSmearQuda: WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s18EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (8.70401e-05 > 1.1 * 7.128e-05)
+performGaugeSmearQuda: Saving 21 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
 performGaugeSmearQuda: step 000 plaquette (mean 0.0000000000000000e+00, spatial 0.0000000000000000e+00 temporal 0.0000000000000000e+00) Q charge = 0.0000000000000000e+00
-QUDA_REF_STAGE_TIMING stage=stout_smear seconds=0.378817
-QUDA_REF_STAGE_TIMING stage=dirac_create seconds=0.000190
-QUDA_REF_STAGE_TIMING stage=load_gauge seconds=0.114934
-QUDA_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.062346
-BiCGstab: Convergence at 669 iterations, n = 0, L2 relative residual: iterated = 6.747380e-09, true = 6.747380e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 1, L2 relative residual: iterated = 4.324742e-09, true = 4.324742e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 2, L2 relative residual: iterated = 4.379833e-09, true = 4.379833e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 3, L2 relative residual: iterated = 8.425986e-09, true = 8.425986e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 4, L2 relative residual: iterated = 4.798358e-09, true = 4.798358e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 5, L2 relative residual: iterated = 1.491966e-09, true = 1.491966e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 6, L2 relative residual: iterated = 3.932206e-09, true = 3.932206e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 7, L2 relative residual: iterated = 9.164102e-09, true = 9.164102e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 8, L2 relative residual: iterated = 2.173746e-09, true = 2.173746e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 9, L2 relative residual: iterated = 6.945951e-09, true = 6.945951e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 10, L2 relative residual: iterated = 2.059200e-09, true = 2.059200e-09 (requested = 1.000000e-08)
-BiCGstab: Convergence at 669 iterations, n = 11, L2 relative residual: iterated = 4.489308e-09, true = 4.489308e-09 (requested = 1.000000e-08)
-PyQUDA INFO: Time = 77.268 secs, Performance = 403.808 GFLOPS
-QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=0] seconds=77.290654
-QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=2.849287
-QUDA_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=0.512775
-PYQCU::HUZC_REF_QUDA: tsrc=0 shape=(12, 4, 3, 12, 12, 12, 64)
+Saving 23 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+Saving 26 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+QUDA_REF_STAGE_TIMING stage=stout_smear seconds=1.531233
+QUDA_REF_STAGE_TIMING stage=dirac_create seconds=0.000610
+PYQCU::HUZC_REF_QUDA: multigrid=reference n_level=2 geo_block_size=[[2, 2, 2, 2, 1, 1], [4, 4, 4, 4, 1, 1]] n_vec=[6, 6, 6, 6, 6] enable_tuning=True resource_path=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
+WARNING: Unexpected regression when tuning candidates for N4quda12ExtractGhostIdLi3ENS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEELb0EEE: (6.172e-05 > 1.1 * 5.016e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda9CopyGaugeINS_12CopyGaugeArgIfdLi18ELb0ENS_5gauge11FloatNOrderIfLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEENS3_IdLi18ELS4_12ELS5_0ELS6_n2147483648ELb0ELb0ELS7_n2147483648EEEEEEE: (4.65216e-05 > 1.1 * 4.072e-05)
+Saving 45 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (5.31134e-05 > 1.1 * 4.344e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (5.376e-05 > 1.1 * 4.448e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda12CloverInvertIdEE: (0.00034572 > 1.1 * 0.00027872)
+Saving 57 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (0.000512694 > 1.1 * 0.00043712)
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (6.99023e-05 > 1.1 * 5.744e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (6.95112e-05 > 1.1 * 5.8e-05)
+Saving 64 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+Saving 212 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+QUDA_REF_STAGE_TIMING stage=load_gauge seconds=89.099518
+QUDA_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.021614
+WARNING: Unexpected regression when tuning candidates for N4quda4blas5Norm2IddEE: (0.000624427 > 1.1 * 0.000525201)
+WARNING: Unexpected regression when tuning candidates for N4quda4blas5Norm2IddEE: (0.000441536 > 1.1 * 0.00022224)
+WARNING: Unexpected regression when tuning candidates for N4quda10CopySpinorIddLi4ELi3ENS_11colorspinor12FieldOrderCBIdLi4ELi3ELi1EL16QudaFieldOrder_s0EddLb0ELb0EEES4_EE: (7.31483e-05 > 1.1 * 6.16e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda10CopySpinorIfdLi4ELi3ENS_11colorspinor12FieldOrderCBIfLi4ELi3ELi1EL16QudaFieldOrder_s0EffLb0ELb0EEENS2_IdLi4ELi3ELi1ELS3_0EddLb0ELb0EEEEE: (9.58286e-05 > 1.1 * 7.176e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda26WilsonCloverPreconditionedINS_15WilsonCloverArgIdLi3ELi4ENS_4DDNoEL21QudaReconstructType_s12ELb0EEEEE: (0.000107507 > 1.1 * 8.672e-05)
+WARNING: Unexpected regression when tuning candidates for N4quda26WilsonCloverPreconditionedINS_15WilsonCloverArgIdLi3ELi4ENS_4DDNoEL21QudaReconstructType_s12ELb0EEEEE: (0.00012032 > 1.1 * 9.728e-05)
+GCR: Convergence at 218 iterations, n = 0, L2 relative residual: iterated = 9.898163e-09, true = 9.898163e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 1, L2 relative residual: iterated = 2.517618e-10, true = 2.517618e-10 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 2, L2 relative residual: iterated = 6.723971e-09, true = 6.723971e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 3, L2 relative residual: iterated = 5.467483e-09, true = 5.467483e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 4, L2 relative residual: iterated = 7.145732e-09, true = 7.145732e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 5, L2 relative residual: iterated = 1.155664e-09, true = 1.155664e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 6, L2 relative residual: iterated = 1.286783e-09, true = 1.286783e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 7, L2 relative residual: iterated = 5.522350e-09, true = 5.522350e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 8, L2 relative residual: iterated = 2.745364e-09, true = 2.745364e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 9, L2 relative residual: iterated = 4.392279e-09, true = 4.392279e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 10, L2 relative residual: iterated = 8.359394e-09, true = 8.359394e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 11, L2 relative residual: iterated = 5.401627e-09, true = 5.401627e-09 (requested = 1.000000e-08)
+Saving 308 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+PyQUDA INFO: Time = 123.755 secs, Performance = 678.994 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_tuning_warmup[tsrc=0] seconds=123.781077
+GCR: Convergence at 218 iterations, n = 0, L2 relative residual: iterated = 9.898163e-09, true = 9.898163e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 1, L2 relative residual: iterated = 2.517618e-10, true = 2.517618e-10 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 2, L2 relative residual: iterated = 6.723971e-09, true = 6.723971e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 3, L2 relative residual: iterated = 5.467483e-09, true = 5.467483e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 4, L2 relative residual: iterated = 7.145732e-09, true = 7.145732e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 5, L2 relative residual: iterated = 1.155664e-09, true = 1.155664e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 6, L2 relative residual: iterated = 1.286783e-09, true = 1.286783e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 7, L2 relative residual: iterated = 5.522350e-09, true = 5.522350e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 8, L2 relative residual: iterated = 2.745364e-09, true = 2.745364e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 9, L2 relative residual: iterated = 4.392279e-09, true = 4.392279e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 10, L2 relative residual: iterated = 8.359394e-09, true = 8.359394e-09 (requested = 1.000000e-08)
+GCR: Convergence at 218 iterations, n = 11, L2 relative residual: iterated = 5.401627e-09, true = 5.401627e-09 (requested = 1.000000e-08)
+PyQUDA INFO: Time = 79.751 secs, Performance = 889.060 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=0] seconds=79.758481
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.806849
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=0.324363
+PYQCU::HUZC_REF_QUDA: tsrc=0 shape=(12, 4, 3, 6, 24, 24, 32)
 SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
-QUDA_REF_STAGE_TIMING stage=pickle_save seconds=0.021298
-QUDA_REF_TIMING_SUMMARY {"Resource_path": "", "backend": "quda", "cfg_id": 0, "csw": 1.160920226, "device": "cuda:0", "dtype": "complex128", "ens": 11, "gauge": "/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime", "grid": [2, 2, 2, 1], "host": "c10r3n18", "lattice": [24, 24, 24, 64], "local_shape": [12, 12, 12, 64], "mass": -0.277, "max_iter": 1000, "mom": 0, "mpi_size": 8, "mrhs": 12, "multigrid": "none", "pyquda_backend": "torch", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-quda.py", "spin_basis": "/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/quda_spin_basis_V.json", "stages": [{"seconds": 4.976194086950272, "stage": "pyquda_init"}, {"seconds": 0.6680967900902033, "stage": "gauge_load"}, {"seconds": 0.3788171820342541, "stage": "stout_smear"}, {"seconds": 0.00019023893401026726, "stage": "dirac_create"}, {"seconds": 0.1149336660746485, "stage": "load_gauge"}, {"seconds": 0.062345953891053796, "stage": "gamma_phase_setup"}, {"seconds": 77.29065383109264, "stage": "quda_invert[tsrc=0]"}, {"seconds": 2.849287307821214, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 0.5127746269572526, "stage": "contraction[tsrc=0]"}, {"seconds": 0.02129807393066585, "stage": "pickle_save"}], "t_list": [0], "tol": 1e-08, "total_seconds": 81.91187483910471}
-WARNING: Storing profile info disabled
+QUDA_REF_STAGE_TIMING stage=pickle_save seconds=0.011695
+QUDA_REF_TIMING_SUMMARY {"Resource_path": "/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache", "backend": "quda", "cfg_id": 0, "csw": 1.160920226, "device": "cuda:0", "dtype": "complex128", "enable_tuning": true, "ens": 11, "gauge": "/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime", "grid": [4, 1, 1, 2], "host": "c10r4n09", "lattice": [24, 24, 24, 64], "local_shape": [6, 24, 24, 32], "mass": -0.277, "max_iter": 1000, "mg_block": [2, 2, 2, 2], "mg_level": 2, "mom": 0, "mpi_size": 8, "mrhs": 12, "multigrid": "reference", "nvec": 6, "pyquda_backend": "torch", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-quda.py", "spin_basis": "/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/quda_spin_basis_V.json", "stages": [{"seconds": 4.991855832049623, "stage": "pyquda_init"}, {"seconds": 0.8297596641350538, "stage": "gauge_load"}, {"seconds": 1.5312331130262464, "stage": "stout_smear"}, {"seconds": 0.0006104209460318089, "stage": "dirac_create"}, {"seconds": 89.09951788093895, "stage": "load_gauge"}, {"seconds": 0.021613846998661757, "stage": "gamma_phase_setup"}, {"seconds": 123.78107674792409, "stage": "quda_tuning_warmup[tsrc=0]"}, {"seconds": 79.75848092907108, "stage": "quda_invert[tsrc=0]"}, {"seconds": 0.8068488468416035, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 0.32436347496695817, "stage": "contraction[tsrc=0]"}, {"seconds": 0.01169537310488522, "stage": "pickle_save"}], "t_list": [0], "tol": 1e-08, "total_seconds": 296.17591322096996}
+WARNING: Environment variable QUDA_PROFILE_OUTPUT_BASE not set; writing to profile.tsv and profile_async.tsv
+Saving 240 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/profile_0.tsv
+Saving 0 sets of cached profiles to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/profile_async_0.tsv
+WARNING: The following internal memory allocations were not freed.
 
-               initQuda Total time =     4.692 secs
-                     init     =     4.692 secs ( 99.999%),	 with        2 calls at 2.346e+06 us per call
-        total accounted       =     4.692 secs ( 99.999%)
+Type    Pointer          Size             Location
+----------------------------------------------------------
+Device   0x2b6036f44000           442368  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:103
+Device   0x2b6037200000          5308416  RNG(), random.cu:39
+Device   0x2b604f200000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6050000000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6094800000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6095600000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6096400000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6097200000         10616832  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6098000000           442368  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:104
+Device   0x2b609806c000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6098400000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6098800000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b6098944000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a2400000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a2544000           663552  RNG(), random.cu:39
+Device   0x2b60a2800000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a2c00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a6600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a6a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a6e00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a7400000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a7a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a7e00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a8200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a8600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a8a00000           995328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a8af3000           995328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60a9600000         63700992  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ad600000        169869312  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60b7a00000         15925248  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60b8c00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60b9200000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60b9800000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60b9c00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba000000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba144000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba400000           995328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba4f3000           995328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba800000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60ba944000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60bae00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60bb200000         15925248  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60be000000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60be144000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60be400000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60be544000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2e00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c2f44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b60c3a00000        169869312  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619e200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619e344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619e600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619e744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619ea00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619eb44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619ee00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619ef44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619f200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619f344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619f600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619f744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619fa00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619fb44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619fe00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b619ff44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0e00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a0f44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1e00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1ea2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a1f44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2200000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a22a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2600000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a26a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2a00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2aa2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2e00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2ea2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a2f44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3200000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a32a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3600000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a36a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3a00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3aa2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3e00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3ea2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a3f44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4200000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a42a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4344000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4600000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a46a2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4744000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4a00000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4aa2000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4b44000           663552  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a4e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a5600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a5e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a6600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a6e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a7600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a7e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a8600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a8e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a9600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61a9e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61aa600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61aae00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ab600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61abe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ac600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ace00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ad600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ade00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ae600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61aee00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61af600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61afe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b0600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b0e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b1600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b1e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b2600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b2e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b3600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b3e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b4600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b4e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b5600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b5e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b6600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b6e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b7600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b7e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b8600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b8e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b9600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61b9e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ba600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bae00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bb600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bbe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bc600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bce00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bd600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bde00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61be600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bee00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bf600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61bfe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c0600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c0e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c1600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c1e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c2600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c2e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c3600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c3e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c4600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c4e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c5600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c5e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c6600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c6e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c7600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c7e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c8600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c8e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c9600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61c9e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ca600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cae00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cb600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cbe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cc600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cce00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cd600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cde00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61ce600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cee00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cf600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61cfe00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d0600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d0e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d1600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d1e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d2600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d2e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d3600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d3e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d4600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d4e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d5600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d5e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d6600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d6e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d7600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d7e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d8600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d8e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d9600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61d9e00000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2b61da600000          5308416  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Host   0x56359d542a30              628  create(), color_spinor_field.cpp:208
+Host   0x56359d542d40              628  create(), color_spinor_field.cpp:208
+Host   0x56359d548120             3136  operator new(), object.h:22
+Host   0x56359d548d70             3136  operator new(), object.h:22
+Host   0x56359d5499c0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d648950             3136  operator new(), object.h:22
+Host   0x56359d6538d0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x56359d6e8d40             3360  operator new(), object.h:22
+Host   0x56359d6eaa20             3360  operator new(), object.h:22
+Host   0x56359d6eb750             3360  operator new(), object.h:22
+Host   0x56359d6ec8e0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d6ecbc0             3136  operator new(), object.h:22
+Host   0x56359d6ed810             3136  operator new(), object.h:22
+Host   0x56359d701730              628  create(), color_spinor_field.cpp:208
+Host   0x56359d701a40              628  create(), color_spinor_field.cpp:208
+Host   0x56359d702550             3136  operator new(), object.h:22
+Host   0x56359d7031a0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d703520             3136  operator new(), object.h:22
+Host   0x56359d704170              628  create(), color_spinor_field.cpp:208
+Host   0x56359d7044f0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d704de0             3136  operator new(), object.h:22
+Host   0x56359d705a30              628  create(), color_spinor_field.cpp:208
+Host   0x56359d705d70             3136  operator new(), object.h:22
+Host   0x56359d7069c0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d706d40              628  create(), color_spinor_field.cpp:208
+Host   0x56359d707690             3136  operator new(), object.h:22
+Host   0x56359d7082e0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d708620             3136  operator new(), object.h:22
+Host   0x56359d709270              628  create(), color_spinor_field.cpp:208
+Host   0x56359d7095f0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d709ed0             3136  operator new(), object.h:22
+Host   0x56359d70ab20              628  create(), color_spinor_field.cpp:208
+Host   0x56359d70ae70             3136  operator new(), object.h:22
+Host   0x56359d70bac0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d70be40              628  create(), color_spinor_field.cpp:208
+Host   0x56359d70c770             3136  operator new(), object.h:22
+Host   0x56359d70d3c0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d70d740             3136  operator new(), object.h:22
+Host   0x56359d70e390              628  create(), color_spinor_field.cpp:208
+Host   0x56359d70e920              628  create(), color_spinor_field.cpp:208
+Host   0x56359d712020             3136  operator new(), object.h:22
+Host   0x56359d716370             3136  operator new(), object.h:22
+Host   0x56359d716fc0              628  create(), color_spinor_field.cpp:208
+Host   0x56359d9a7040                8  Transfer(), transfer.cpp:110
+Host   0x5635a168cf20               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a168d5b0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a173f380               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17a8a00               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17abf20               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17aefa0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17b1380               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17d1200               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17d18f0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17d86f0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17d8850               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17d96b0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17d96d0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17daa80               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17dd950               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17dd970               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17de340               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17de360               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a17de830               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a17de850               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a1804570               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a1808280               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a180ab20             3600  operator new(), object.h:22
+Host   0x5635a180b940             3600  operator new(), object.h:22
+Host   0x5635a181e350               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a192d5d0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a1941b30               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a19520d0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a19904f0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a19b5250               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a19b5540               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a19b5650               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a1a0c000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0cad0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0d060              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0d5c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0d900              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0e800              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1a0f360              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1f89100             3136  operator new(), object.h:22
+Host   0x5635a1f89d50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1f93a70             3136  operator new(), object.h:22
+Host   0x5635a1f94be0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1f95170              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1f954f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb4be0             3136  operator new(), object.h:22
+Host   0x5635a1fb5830              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb5bb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb5f30             3136  operator new(), object.h:22
+Host   0x5635a1fb6b80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb6e90             3136  operator new(), object.h:22
+Host   0x5635a1fb7ae0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb8070              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb88d0             3136  operator new(), object.h:22
+Host   0x5635a1fb9520              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fb9ab0             3136  operator new(), object.h:22
+Host   0x5635a1fba700              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbaa80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbb2e0             3136  operator new(), object.h:22
+Host   0x5635a1fbbf30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbc4c0             3136  operator new(), object.h:22
+Host   0x5635a1fbd110              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbd490              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbdcf0             3136  operator new(), object.h:22
+Host   0x5635a1fbe940              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fbeed0             3136  operator new(), object.h:22
+Host   0x5635a1fbfb20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fc0080              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fc09f0             3136  operator new(), object.h:22
+Host   0x5635a1fc1640              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fc1bd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a1fc1f50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a200a2b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2024570               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a202bbb0               32  Transfer(), transfer.cpp:109
+Host   0x5635a202f490             3136  operator new(), object.h:22
+Host   0x5635a2036cb0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a20379c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2075e50                8  Transfer(), transfer.cpp:110
+Host   0x5635a2076a00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2076f90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2077b60             3136  operator new(), object.h:22
+Host   0x5635a20787b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2078b30             3136  operator new(), object.h:22
+Host   0x5635a2079780              628  create(), color_spinor_field.cpp:208
+Host   0x5635a207b9e0             3136  operator new(), object.h:22
+Host   0x5635a207c630             3136  operator new(), object.h:22
+Host   0x5635a209ec50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a209f7d0             3136  operator new(), object.h:22
+Host   0x5635a20a0420              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20a4740              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20a6200                8  Transfer(), transfer.cpp:110
+Host   0x5635a20a69b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20a7560             3136  operator new(), object.h:22
+Host   0x5635a20a81b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20a8530             3136  operator new(), object.h:22
+Host   0x5635a20ac8a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20adbe0                8  Transfer(), transfer.cpp:110
+Host   0x5635a20aeb20               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a20d47b0             3136  operator new(), object.h:22
+Host   0x5635a20d56c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20d5a10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20da100              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20da660              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20da9b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20dca80             3136  operator new(), object.h:22
+Host   0x5635a20dd800             3136  operator new(), object.h:22
+Host   0x5635a20de450              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20def80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20e0530             3136  operator new(), object.h:22
+Host   0x5635a20e1180              628  create(), color_spinor_field.cpp:208
+Host   0x5635a20e1500              628  create(), color_spinor_field.cpp:208
+Host   0x5635a214e010             3136  operator new(), object.h:22
+Host   0x5635a214ec60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a214efb0             3136  operator new(), object.h:22
+Host   0x5635a214fc00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2207b90               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2231440               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2232330               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2232440               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2237270               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2237380               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2237820               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2237840               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2237950               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2241770              628  create(), color_spinor_field.cpp:208
+Host   0x5635a2241db0             3600  operator new(), object.h:22
+Host   0x5635a2245c00               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2249670               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a2249de0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x5635a2249ec0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a224a130               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x5635a33ac700             3136  operator new(), object.h:22
+Host   0x5635a33ad7f0             3136  operator new(), object.h:22
+Host   0x5635a33ae4d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33ae7e0             3136  operator new(), object.h:22
+Host   0x5635a33af4c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33afa20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b0240              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b06f0             3136  operator new(), object.h:22
+Host   0x5635a33b13d0             3136  operator new(), object.h:22
+Host   0x5635a33b20b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b2610              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b2e10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b32c0             3136  operator new(), object.h:22
+Host   0x5635a33b3fa0             3136  operator new(), object.h:22
+Host   0x5635a33b4c80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b51e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b59e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b5e90             3136  operator new(), object.h:22
+Host   0x5635a33b6b70             3136  operator new(), object.h:22
+Host   0x5635a33b7850              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33b7db0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c1340             3136  operator new(), object.h:22
+Host   0x5635a33c1f90             3136  operator new(), object.h:22
+Host   0x5635a33c2be0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c2e60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c3900             3136  operator new(), object.h:22
+Host   0x5635a33c45e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c4b40             3136  operator new(), object.h:22
+Host   0x5635a33c5790              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c5a10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c63b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c6860             3136  operator new(), object.h:22
+Host   0x5635a33c7540             3136  operator new(), object.h:22
+Host   0x5635a33c8220              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c8780              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c8f80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33c9430             3136  operator new(), object.h:22
+Host   0x5635a33ca110             3136  operator new(), object.h:22
+Host   0x5635a33cadf0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33cb350              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33cbb50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33cc000             3136  operator new(), object.h:22
+Host   0x5635a33ccce0             3136  operator new(), object.h:22
+Host   0x5635a33cd9c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33cdf20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33ce720              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33cebd0             3136  operator new(), object.h:22
+Host   0x5635a33cf8b0             3136  operator new(), object.h:22
+Host   0x5635a33d0590              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d0af0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d12f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d17a0             3136  operator new(), object.h:22
+Host   0x5635a33d2480             3136  operator new(), object.h:22
+Host   0x5635a33d3160              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d36c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d3ec0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d4370             3136  operator new(), object.h:22
+Host   0x5635a33d5050             3136  operator new(), object.h:22
+Host   0x5635a33d5d30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d6290              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d6a90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d6f40             3136  operator new(), object.h:22
+Host   0x5635a33d7c20             3136  operator new(), object.h:22
+Host   0x5635a33d8900              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d8e60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d9660              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33d9b10             3136  operator new(), object.h:22
+Host   0x5635a33da7f0             3136  operator new(), object.h:22
+Host   0x5635a33db4d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33dba30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33dc230              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33dc6e0             3136  operator new(), object.h:22
+Host   0x5635a33dd3c0             3136  operator new(), object.h:22
+Host   0x5635a33de0a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33de600              628  create(), color_spinor_field.cpp:208
+Host   0x5635a33f6420              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3409700              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340a020              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340a8b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340b3a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340b9a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340bd20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340c0a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340c420              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340c7a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340cb20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340d020              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340db50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a340e1b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3417780              628  create(), color_spinor_field.cpp:208
+Host   0x5635a341bd10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a341d360              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342cee0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342d640              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342dfb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342e710              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342f080              628  create(), color_spinor_field.cpp:208
+Host   0x5635a342f7e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3439460              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3439dd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343a4a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343ae10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343b7b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343beb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343c850              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343d1f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343d8f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343e290              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343ec30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a343f330              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3448bd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3449160              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34494e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3449860              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3449be0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3449f60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344a2e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344a660              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344a9e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344ad60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344b0e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a344b460              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34550e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3455870              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3456000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3456ba0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3457540              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3457cd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3458870              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3459000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3459a00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a345a570              628  create(), color_spinor_field.cpp:208
+Host   0x5635a345ad00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a345b6a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3464f40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34652c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3465640              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34659c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3465d40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34660c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3466440              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34667c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3466b40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3466ec0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3467240              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34675c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3471280              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34719a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3472280              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3472d60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3473640              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3473f20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3474a00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34752e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3475bc0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34766a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3476f80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3477860              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3481100              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3481660              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34819e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3481d60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34820e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3482460              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34827e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3482b60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3482ee0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3483260              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34835e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3483960              628  create(), color_spinor_field.cpp:208
+Host   0x5635a348d600              628  create(), color_spinor_field.cpp:208
+Host   0x5635a348dd90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a348e520              628  create(), color_spinor_field.cpp:208
+Host   0x5635a348f000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a348f8e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34901c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3490ca0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3491580              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3491e60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3492940              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3493220              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3493b00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349d3a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349d900              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349dc80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349e000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349e380              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349e700              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349ea80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349ee00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349f180              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349f500              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349f880              628  create(), color_spinor_field.cpp:208
+Host   0x5635a349fc00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34a9290              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34a9610              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34a9990              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34a9d10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34aa090              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34aa410              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34aa790              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34aab10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34aae90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ab210              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ab590              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ab910              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34bd550              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34be300              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34bf190              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c0b00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c0e80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c1200              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c1580              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c1900              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c1c80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34c2000              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34d23a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34d2dd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34d4330              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34d4a50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34db950              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dc390              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dc6e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dca60              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dcde0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dd160              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ddb70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34de100              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34de690              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34dff20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e0930              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e1720              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e22f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e2c10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e3a20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e4bc0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e5690              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e6180              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e6cc0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e7820              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e7b70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e8100              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e8480              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e8800              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e8b80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e8f00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e9280              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e9600              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e9980              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34e9d00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ea080              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ea400              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ead70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34eb6a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ec200              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ecb20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ed5e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ee180              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34eead0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ef510              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f0070              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f0840              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f0bc0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f0f40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f12c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f1640              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f25f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f3120              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f4380              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f4df0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f5930              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f6490              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f6db0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f7e70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f8400              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f8780              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f8b00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f8e80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f9200              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34f9580              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fb2c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fba20              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fbda0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fc120              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fc9e0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fd310              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fdb30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fe420              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34fed00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a34ff840              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3500ec0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35014a0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3501b40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3502950              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3504270              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3504860              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3505390              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3506e80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355be40              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355c940              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355d290              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355dd30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355e7d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355f270              628  create(), color_spinor_field.cpp:208
+Host   0x5635a355fd10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35695b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3569b10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3569e90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356a210              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356a590              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356a910              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356ac90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356b010              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356b390              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356b710              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356ba90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a356be10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3575a70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35763c0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3576d10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35777b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3578250              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3578cf0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3579790              628  create(), color_spinor_field.cpp:208
+Host   0x5635a357a230              628  create(), color_spinor_field.cpp:208
+Host   0x5635a357acd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a357b770              628  create(), color_spinor_field.cpp:208
+Host   0x5635a357c210              628  create(), color_spinor_field.cpp:208
+Host   0x5635a357ccb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3586550              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3586ab0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3586e30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35871b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3587530              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35878b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3587c30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3587fb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3588330              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35886b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3588a30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3588db0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3592a10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3593360              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3593cb0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3594750              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35951f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3595c90              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3596730              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35971d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3597c70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3598710              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35991b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3599c50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a34f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a3a50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a3dd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a4150              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a44d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a4850              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a4bd0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a4f50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a52d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a5650              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a59d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35a5d50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35af9b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b0300              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b0c50              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b16f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b2190              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b2c30              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b36d0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b4170              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b4c10              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b56b0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b6150              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35b6bf0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c0490              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c09f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c0d70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c10f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c1470              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c17f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c1b70              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c1ef0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c2270              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c25f0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c2970              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35c2cf0              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cc380              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cc700              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cca80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cce00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cd180              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cd500              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cd880              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cdc00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cdf80              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35ce300              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35ce680              628  create(), color_spinor_field.cpp:208
+Host   0x5635a35cea00              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3bbc960              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3bbe220              628  create(), color_spinor_field.cpp:208
+Host   0x5635a3bc1630              628  create(), color_spinor_field.cpp:208
+Host Pinned   0x5635a20e2000           442368  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:100
+Host Pinned   0x5635a2150000           442368  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:101
+
+
+               initQuda Total time =     4.784 secs
+                     init     =     4.784 secs ( 99.999%),	 with        2 calls at 2.392e+06 us per call
+        total accounted       =     4.784 secs ( 99.999%)
         total missing         =     0.000 secs (  0.001%)
 
-          loadGaugeQuda Total time =     0.123 secs
-                 download     =     0.069 secs ( 56.175%),	 with        3 calls at 2.300e+04 us per call
-                   upload     =     0.002 secs (  1.443%),	 with        1 calls at 1.772e+03 us per call
-                     init     =     0.003 secs (  2.107%),	 with       47 calls at 5.506e+01 us per call
-                  compute     =     0.001 secs (  0.581%),	 with       13 calls at 5.492e+01 us per call
-                    comms     =     0.046 secs ( 37.626%),	 with        1 calls at 4.622e+04 us per call
-                     free     =     0.000 secs (  0.177%),	 with       16 calls at 1.356e+01 us per call
-        total accounted       =     0.121 secs ( 98.109%)
-        total missing         =     0.002 secs (  1.891%)
+          loadGaugeQuda Total time =     1.238 secs
+                 download     =     0.342 secs ( 27.609%),	 with        3 calls at 1.140e+05 us per call
+                   upload     =     0.058 secs (  4.670%),	 with        1 calls at 5.784e+04 us per call
+                     init     =     0.003 secs (  0.267%),	 with       57 calls at 5.798e+01 us per call
+                  compute     =     0.139 secs ( 11.185%),	 with       23 calls at 6.022e+03 us per call
+                    comms     =     0.595 secs ( 48.012%),	 with        1 calls at 5.946e+05 us per call
+                     free     =     0.000 secs (  0.023%),	 with       21 calls at 1.371e+01 us per call
+        total accounted       =     1.136 secs ( 91.767%)
+        total missing         =     0.102 secs (  8.233%)
 
-         loadCloverQuda Total time =     0.046 secs
-                     init     =     0.001 secs (  2.549%),	 with        4 calls at 2.962e+02 us per call
-                  compute     =     0.014 secs ( 29.141%),	 with        3 calls at 4.516e+03 us per call
-                    comms     =     0.031 secs ( 67.566%),	 with        1 calls at 3.142e+04 us per call
-                     free     =     0.000 secs (  0.103%),	 with        1 calls at 4.800e+01 us per call
-        total accounted       =     0.046 secs ( 99.359%)
-        total missing         =     0.000 secs (  0.641%)
+         loadCloverQuda Total time =     2.117 secs
+                     init     =     0.001 secs (  0.066%),	 with        6 calls at 2.328e+02 us per call
+                  compute     =     1.255 secs ( 59.299%),	 with        3 calls at 4.184e+05 us per call
+                    comms     =     0.789 secs ( 37.269%),	 with        1 calls at 7.888e+05 us per call
+                     free     =     0.000 secs (  0.004%),	 with        1 calls at 9.000e+01 us per call
+        total accounted       =     2.045 secs ( 96.638%)
+        total missing         =     0.071 secs (  3.362%)
 
-     invertMultiSrcQuda Total time =    77.262 secs
-                     init     =     0.018 secs (  0.024%),	 with      377 calls at 4.843e+01 us per call
-                 preamble     =     0.057 secs (  0.074%),	 with       38 calls at 1.496e+03 us per call
-                  compute     =    77.147 secs ( 99.851%),	 with        1 calls at 7.715e+07 us per call
-                 epilogue     =     0.021 secs (  0.028%),	 with        2 calls at 1.073e+04 us per call
-                     free     =     0.002 secs (  0.002%),	 with       86 calls at 1.981e+01 us per call
-        total accounted       =    77.245 secs ( 99.978%)
-        total missing         =     0.017 secs (  0.022%)
+             invertQuda Total time =    86.059 secs
+                     init     =     0.272 secs (  0.316%),	 with      290 calls at 9.382e+02 us per call
+                 preamble     =     0.000 secs (  0.000%),	 with        6 calls at 3.500e+00 us per call
+                  compute     =    63.364 secs ( 73.629%),	 with       30 calls at 2.112e+06 us per call
+                 epilogue     =     0.226 secs (  0.263%),	 with        6 calls at 3.773e+04 us per call
+                     free     =     0.007 secs (  0.008%),	 with      104 calls at 6.335e+01 us per call
+        total accounted       =    63.870 secs ( 74.216%)
+        total missing         =    22.189 secs ( 25.784%)
+
+     invertMultiSrcQuda Total time =   203.495 secs
+                     init     =     0.340 secs (  0.167%),	 with    23306 calls at 1.458e+01 us per call
+                 preamble     =    30.774 secs ( 15.123%),	 with     1138 calls at 2.704e+04 us per call
+                  compute     =   171.724 secs ( 84.388%),	 with    57058 calls at 3.010e+03 us per call
+                 epilogue     =     0.407 secs (  0.200%),	 with        4 calls at 1.018e+05 us per call
+                     free     =     0.023 secs (  0.011%),	 with      786 calls at 2.921e+01 us per call
+                    eigen     =     0.056 secs (  0.028%),	 with    10464 calls at 5.362e+00 us per call
+        total accounted       =   203.325 secs ( 99.916%)
+        total missing         =     0.170 secs (  0.084%)
 
    gaugeObservablesQuda Total time =     0.000 secs
 
-         gaugeSmearQuda Total time =     0.312 secs
-                     init     =     0.001 secs (  0.375%),	 with        2 calls at 5.850e+02 us per call
-                  compute     =     0.002 secs (  0.736%),	 with        1 calls at 2.295e+03 us per call
-                    comms     =     0.164 secs ( 52.526%),	 with        1 calls at 1.637e+05 us per call
-                     free     =     0.000 secs (  0.029%),	 with        1 calls at 8.900e+01 us per call
-        total accounted       =     0.167 secs ( 53.666%)
-        total missing         =     0.144 secs ( 46.334%)
+         gaugeSmearQuda Total time =     1.170 secs
+                     init     =     0.001 secs (  0.071%),	 with        2 calls at 4.170e+02 us per call
+                  compute     =     0.332 secs ( 28.377%),	 with        1 calls at 3.319e+05 us per call
+                    comms     =     0.681 secs ( 58.246%),	 with        1 calls at 6.813e+05 us per call
+                     free     =     0.000 secs (  0.008%),	 with        1 calls at 9.500e+01 us per call
+        total accounted       =     1.014 secs ( 86.702%)
+        total missing         =     0.156 secs ( 13.298%)
 
-                endQuda Total time =     0.014 secs
-                     free     =     0.000 secs (  3.266%),	 with       25 calls at 1.808e+01 us per call
-        total accounted       =     0.000 secs (  3.266%)
-        total missing         =     0.013 secs ( 96.734%)
+                endQuda Total time =     0.127 secs
+                     free     =     0.001 secs (  0.686%),	 with       57 calls at 1.526e+01 us per call
+        total accounted       =     0.001 secs (  0.686%)
+        total missing         =     0.126 secs ( 99.314%)
 
-       initQuda-endQuda Total time =    86.731 secs
+       initQuda-endQuda Total time =   301.100 secs
 
-                   QUDA Total time =    82.449 secs
-                 download     =     0.069 secs (  0.084%),	 with        3 calls at 2.300e+04 us per call
-                   upload     =     0.002 secs (  0.002%),	 with        1 calls at 1.772e+03 us per call
-                     init     =     4.715 secs (  5.719%),	 with      432 calls at 1.091e+04 us per call
-                 preamble     =     0.057 secs (  0.069%),	 with       38 calls at 1.496e+03 us per call
-                  compute     =    77.164 secs ( 93.590%),	 with       18 calls at 4.287e+06 us per call
-                    comms     =     0.241 secs (  0.293%),	 with        3 calls at 8.045e+04 us per call
-                 epilogue     =     0.021 secs (  0.026%),	 with        2 calls at 1.073e+04 us per call
-                     free     =     0.003 secs (  0.003%),	 with      129 calls at 1.950e+01 us per call
-        total accounted       =    82.271 secs ( 99.785%)
-        total missing         =     0.177 secs (  0.215%)
+                   QUDA Total time =   298.989 secs
+                 download     =     0.342 secs (  0.114%),	 with        3 calls at 1.140e+05 us per call
+                   upload     =     0.058 secs (  0.019%),	 with        1 calls at 5.784e+04 us per call
+                     init     =     5.402 secs (  1.807%),	 with    23663 calls at 2.283e+02 us per call
+                 preamble     =    30.775 secs ( 10.293%),	 with     1144 calls at 2.690e+04 us per call
+                  compute     =   236.818 secs ( 79.206%),	 with    57115 calls at 4.146e+03 us per call
+                    comms     =     2.065 secs (  0.691%),	 with        3 calls at 6.882e+05 us per call
+                 epilogue     =     0.634 secs (  0.212%),	 with       10 calls at 6.337e+04 us per call
+                     free     =     0.031 secs (  0.010%),	 with      970 calls at 3.190e+01 us per call
+                    eigen     =     0.056 secs (  0.019%),	 with    10464 calls at 5.373e+00 us per call
+        total accounted       =   276.180 secs ( 92.371%)
+        total missing         =    22.809 secs (  7.629%)
 
-Device memory used = 1504.5 MiB
-Pinned device memory used = 432.0 MiB
+Device memory used = 3367.9 MiB
+Pinned device memory used = 240.0 MiB
 Managed memory used = 0.0 MiB
-Page-locked host memory used = 432.1 MiB
-Total host memory used >= 432.5 MiB
+Page-locked host memory used = 234.0 MiB
+Total host memory used >= 411.1 MiB
 
 HUZC_L24_QUDA_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L24_quda.log

@@ -110,7 +110,20 @@ def _parse_args(argv=None):
     p.add_argument("--mass", type=float, default=-0.2334)
     p.add_argument("--csw", type=float, default=1.140825606017)
     p.add_argument("--tol", type=float, default=1e-9)
+    p.add_argument("--dtype", choices=("c128", "c64"), default="c128",
+                   help="complex field precision (c64 halves HBM for L48)")
     p.add_argument("--acceptance-tol", type=float, default=1e-8)
+    p.add_argument("--cpu-gauge", action="store_true",
+                   help="keep the input gauge on host for hierarchy setup")
+    p.add_argument("--mrhs-batch", type=int, default=4,
+                   help="source group size (divisor of the 4 spin fields)")
+    p.add_argument("--tune-solver", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="tune outer/mu_pre/mu_post with real solves")
+    p.add_argument("--tune-budget", type=float, default=600.0)
+    p.add_argument("--tune-repeat", type=int, default=1)
+    p.add_argument("--tune-cache", default=None)
+    p.add_argument("--tune-force", action="store_true")
     p.add_argument("--max-iter", type=int, default=10000)
     p.add_argument("--stout-nstep", type=int, default=1)
     p.add_argument("--stout-rho", type=float, default=0.125)
@@ -120,9 +133,20 @@ def _parse_args(argv=None):
     p.add_argument("--backend", choices=("torch", "kupl", "cuda"), default="torch")
     p.add_argument("--device", default="auto")
     p.add_argument("--levels", type=int, default=2)
-    p.add_argument("--dof", nargs="+", type=int, default=[12, 4])
-    p.add_argument("--mg-grid", nargs=4, type=int, default=[2, 2, 2, 2])
+    p.add_argument("--dof", nargs="+", type=int, default=[12, 20])
+    p.add_argument("--mg-grid", nargs=4, type=int, default=[4, 4, 4, 4])
     p.add_argument("--min-size", type=int, default=2)
+    p.add_argument("--nv-iters", type=int, default=3)
+    p.add_argument("--nv-tol", type=float, default=1e-2)
+    p.add_argument("--restart", type=int, default=5)
+    p.add_argument("--coarse-max-iter", type=int, default=8)
+    p.add_argument("--coarse-tol-factor", type=float, default=1e9)
+    p.add_argument("--outer", choices=("bicgstab", "ca-gcr", "fgmres"),
+                   default="fgmres")
+    p.add_argument("--smoother", choices=("default", "mr", "chebyshev"),
+                   default="mr")
+    p.add_argument("--mu-pre", type=int, default=0)
+    p.add_argument("--mu-post", type=int, default=20)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--save-h5", action="store_true")
     args = p.parse_args(argv)
@@ -137,6 +161,14 @@ def _parse_args(argv=None):
             args.t_list = list(CONF_T_LIST[args.conf_id])
         else:
             args.t_list = list(T_LIST)
+    if (args.cpu_gauge and not args.gauge_already_smeared
+            and int(args.stout_nstep) > 0):
+        p.error("--cpu-gauge requires --gauge-already-smeared or "
+                "--stout-nstep 0")
+    if int(args.mrhs_batch) < 1 or 4 % int(args.mrhs_batch):
+        p.error("--mrhs-batch must divide 4 spin sources")
+    if int(args.tune_repeat) < 1 or float(args.tune_budget) <= 0.0:
+        p.error("--tune-repeat must be >= 1 and --tune-budget > 0")
     return args
 
 
@@ -314,7 +346,7 @@ def main(argv=None) -> int:
     local_shape = tuple(lat[a] // grid[a] for a in range(4))
     lx, ly, lz, lt = local_shape
     device = _torch_device(args.device, torch, rank=rank, size=size)
-    dtype = torch.complex128
+    dtype = torch.complex64 if args.dtype == "c64" else torch.complex128
     sync = ((lambda: torch.cuda.synchronize(device))
             if device.type == "cuda" else None)
     timer = _RefTimer(comm, rank, sync=sync)
@@ -337,7 +369,20 @@ def main(argv=None) -> int:
         return torch.from_numpy(np.ascontiguousarray(gauge_np)).to(
             device=device, dtype=dtype).contiguous()
 
-    gauge = timer.measure("gauge_load", _load_gauge)
+    gauge_target = torch.device("cpu") if args.cpu_gauge else device
+    gauge = timer.measure(
+        "gauge_load", _load_gauge) if not args.cpu_gauge else timer.measure(
+            "gauge_load", lambda: torch.from_numpy(
+                np.ascontiguousarray(
+                    pyqcu.get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT(
+                        args.gauge_h5, whole_lat_size=lat, grid_size=grid,
+                        rank=rank)
+                    if args.gauge_h5 else
+                    pyqcu.get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC(
+                        args.lime if args.lime is not None else
+                        f"{FILE_PATH}{int(args.conf_id)}.lime",
+                        whole_lat_size=lat, grid_size=grid, rank=rank))).to(
+                            device=gauge_target, dtype=dtype))
 
     def _smear_gauge():
         if args.gauge_already_smeared or int(args.stout_nstep) <= 0:
@@ -381,6 +426,11 @@ def main(argv=None) -> int:
             flush=True)
 
     # ---- one shared hierarchy, consumed by the four-stage mrhs facade ----
+    out_root_path = Path(args.out_prefix)
+    qcu_log_dir = out_root_path / "qcu_logs"
+    qcu_log_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["QCU_LOG_DIR"] = str(qcu_log_dir)
+    comm.Barrier()
     dummy_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
                 for _ in range(4)]
     dummy_out = [torch.zeros_like(v) for v in dummy_in]
@@ -390,22 +440,74 @@ def main(argv=None) -> int:
         local_gauge_in_CCDxyzt=gauge,
         whole_lat_size=lat, grid_size=grid,
         qcu_verbose=0, mrhs_verbose=0,
-        mrhs_batch=4, backend=args.backend,
+        mrhs_batch=int(args.mrhs_batch), backend=args.backend,
         mass=float(args.mass), csw=float(args.csw),
         atol=float(args.tol), acceptance_atol=float(args.acceptance_tol),
-        max_iter=int(args.max_iter),
+        max_iter=int(args.max_iter), solver="multigrid",
         levels=int(args.levels), dof=tuple(args.dof),
-        mg_grid=tuple(args.mg_grid), min_size=int(args.min_size),
-        t_boundary=-1, seed=int(args.seed))
+        mg_grid=tuple(args.mg_grid),
+        nv_iters=int(args.nv_iters), nv_tol=float(args.nv_tol),
+        restart=int(args.restart), coarse_max_iter=int(args.coarse_max_iter),
+        coarse_tol_factor=float(args.coarse_tol_factor),
+        outer=str(args.outer), smoother=str(args.smoother),
+        mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
+        min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
     timer.measure("mrhs_init", m.init)
-    try:
-        conf = str(int(args.conf_id))
-        destination = Path(args.out_prefix) / "light" / conf
-        if rank == 0:
-            destination.mkdir(parents=True, exist_ok=True)
+    conf = str(int(args.conf_id))
+    destination = out_root_path / "light" / conf
+    if rank == 0:
+        destination.mkdir(parents=True, exist_ok=True)
+    comm.Barrier()
+    t0 = int(coord[3]) * lt
+    t1 = t0 + lt
+
+    def _source_fields(t_source: int, eigen_index: int):
+        fields_in = [
+            torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
+            for _ in range(4)
+        ]
+        fields_out = [torch.zeros_like(v) for v in fields_in]
+        if t0 <= int(t_source) < t1:
+            local_source_t = int(t_source) - t0
+            phi = sink_eigs[local_source_t, int(eigen_index)]  # [3,x,y,z]
+            for slot in range(4):
+                fields_in[slot][slot, :, :, :, :, local_source_t] = phi
+        return fields_in, fields_out
+
+    tune_payload = None
+    if args.tune_solver:
+        tune_in, _tune_out = _source_fields(
+            int(args.t_list[0]), int(args.source_range[0]))
+        m.local_fermion_in_list_in_SCxyzt = tune_in
+        m.local_fermion_out_list_in_SCxyzt = _tune_out
         comm.Barrier()
-        t0 = int(coord[3]) * lt
-        t1 = t0 + lt
+        sync() if sync is not None else None
+        tune_started = perf_counter()
+
+        def _tune_log(message):
+            if rank == 0:
+                print(message, flush=True)
+
+        tune_payload = m.tune_solver(
+            tune_in[0], repeat=int(args.tune_repeat),
+            budget=float(args.tune_budget), cache=args.tune_cache,
+            use_cache=not bool(args.tune_force), log=_tune_log)
+        sync() if sync is not None else None
+        comm.Barrier()
+        tune_seconds = perf_counter() - tune_started
+        timer.add("qcu_tune", tune_seconds)
+        if rank == 0:
+            print(
+                f"PYQCU_REF_TUNE seconds={tune_seconds:.6f} "
+                f"best={tune_payload.get('best_label')} "
+                f"config={tune_payload.get('best_config')} "
+                f"cached={tune_payload.get('cached')} "
+                f"searched={tune_payload.get('searched')}", flush=True)
+            out_tune = destination / "qcu_tune_result.json"
+            import json as _json
+            out_tune.write_text(_json.dumps(tune_payload, indent=2,
+                                            default=str))
+    try:
         for t_source in args.t_list:
             local_out = torch.zeros(
                 (lt, 4, 4, ne_sink, ne_total),
@@ -417,16 +519,8 @@ def main(argv=None) -> int:
                 if eigen_index < 0 or eigen_index >= ne_sink:
                     raise ValueError(
                         f"source eigen index {eigen_index} outside [0,{ne_sink})")
-                fields_in = [
-                    torch.zeros((4, 3, *local_shape),
-                                dtype=dtype, device=device)
-                    for _ in range(4)
-                ]
-                fields_out = [torch.zeros_like(v) for v in fields_in]
-                if owner_t:
-                    phi = sink_eigs[local_source_t, eigen_index]  # [3,x,y,z]
-                    for slot in range(4):
-                        fields_in[slot][slot, :, :, :, :, local_source_t] = phi
+                fields_in, fields_out = _source_fields(
+                    int(t_source), eigen_index)
                 # Current list attributes are read fresh by mrhs.run().
                 m.local_fermion_in_list_in_SCxyzt = fields_in
                 m.local_fermion_out_list_in_SCxyzt = fields_out
@@ -440,13 +534,25 @@ def main(argv=None) -> int:
                 solve_seconds = perf_counter() - started
                 timer.add(solve_label, solve_seconds)
                 report = getattr(m, "last_report", None) or {}
+                sources = report.get("sources", [])
+                relative_values = [
+                    row.get("relative_residual") for row in sources]
+                if any(value is None for value in relative_values):
+                    raise RuntimeError(
+                        f"t={t_source} eigen={eigen_index}: native residual "
+                        f"missing from last_report rows={sources}")
+                if any(float(value) > float(args.acceptance_tol)
+                       for value in relative_values):
+                    raise RuntimeError(
+                        f"t={t_source} eigen={eigen_index}: residual gate "
+                        f"{args.acceptance_tol} failed: {relative_values}")
                 if rank == 0:
-                    sources = report.get("sources", [])
                     print(
                         f"PYQCU_REF_SOLVE t={t_source} eigen={eigen_index} "
                         f"seconds={solve_seconds:.6f} "
+                        f"mode={report.get('mode')} "
                         f"iterations={[row.get('iterations') for row in sources]} "
-                        f"relative_residual={[row.get('relative_residual') for row in sources]}",
+                        f"relative_residual={relative_values}",
                         flush=True)
                 local_partial = timer.measure(
                     f"contraction[t={t_source},eigen={eigen_index}]",
@@ -473,13 +579,21 @@ def main(argv=None) -> int:
         timer.measure("mrhs_end", m.end)
     comm.Barrier()
     timer.summary(
-        script="refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py",
+        script="refer/sush/runs/perambulator_L24_L32-qcu.py",
         backend=args.backend, lattice=list(lat), grid=list(grid),
-        local_shape=list(local_shape), dtype="complex128",
+        local_shape=list(local_shape), dtype=str(args.dtype),
         mass=float(args.mass), csw=float(args.csw), tol=float(args.tol),
         levels=int(args.levels), dof=list(args.dof),
         mg_grid=list(args.mg_grid), t_list=[int(v) for v in args.t_list],
         source_range=[int(v) for v in args.source_range],
+        mrhs_batch=int(args.mrhs_batch), outer=str(m.outer),
+        mu_pre=m.mu_pre, mu_post=m.mu_post,
+        tune_winner=(None if tune_payload is None
+                     else tune_payload.get("best_label")),
+        tune_cached=(None if tune_payload is None
+                     else tune_payload.get("cached")),
+        coarse_c64=os.environ.get("PYQCU_MG_COARSE_C64"),
+        fine64=os.environ.get("PYQCU_MG_FINE64"),
         device=str(device), rank=int(rank), mpi_size=int(size),
         host=__import__("socket").gethostname())
     return 0

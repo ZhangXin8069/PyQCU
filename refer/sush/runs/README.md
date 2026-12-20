@@ -2,55 +2,66 @@
 
 本目录保留 sush 全 perambulator（`tSSEE`，输出
 `[T, spin_out, spin_in, eigen_sink, eigen_source]`）的 QUDA/PyQUDA 与 PyQCU
-平替实例；同一实例支持真实 L24（`cfg_9950`）与 L32（`cfg_11000`）格点。
+平替实例；同一实例支持真实 L24（`cfg_9950`）、L32（`cfg_11000`）与 L48
+（`cfg_7000`，预涂抹 H5 gauge + `eigvec_L48_t0_c128.npy`）格点。
+2026-12-21 起统一按 **4 个时间片**、tuned/mixed 协议更新脚本与 sbatch；旧
+2026-12-20 数据是未 tuned/未开 mixed flags/单时间片配置，仅作历史记录，不能
+作为 best QCU vs 满血 tuned QUDA 结论。
 
 | 文件 | 作用 |
 |---|---|
-| `perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-quda.py` | PyQUDA/QUDA 实例（AC9R 使用 torch/HIP；源 `V`、解 `V†` 自旋基旋转；支持 `--multigrid reference/none`；本地 L24/L32 sbatch 用 `--multigrid none`） |
-| `perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、单 `--eigen-file` 或按时间 eigen 目录） |
+| `perambulator_L24_L32-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；源 `V`、解 `V†` 自旋基旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于 `--tol`；支持 `--t-list` 与 `--eigen-file`（省略 `--eigen-file-time` 时同一空间本征矢复制到所有 t）） |
+| `perambulator_L24_L32-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--mrhs-batch`；每源 `last_report` 输出 `iterations`/独立残差并在 `mrhs_solve` 后过残差门） |
 | `quda_spin_basis_V.json` | 实测 QUDA/PyQCU Wilson 自旋基矩阵 `V` |
 | `compare_quda_qcu_cpu.py` | CPU-only（NumPy）一致性对照脚本（shape/finite/相对 L2 与 max 范数） |
-| `perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-quda.sh` | 原用户提供的远程 sush 集群 QUDA 启动脚本（保留原样） |
-| `perambulator.async-L24-{qcu,quda}.sbatch`, `perambulator.async-L32-{qcu,quda}.sbatch` | L24/L32 实际运行 sbatch：2 节点×4 tasks×4 DCU、grid `2 2 2 1`、`ulimit -c 0` |
-| `sush_L24_{qcu,quda}.log`, `sush_L32_{qcu,quda}.log` | 真实运行日志（gauge_load、stout_smear、eigen_load、mrhs_init/load_gauge、mrhs_solve/quda_invert、contraction、save_perambulator 全阶段计时及摘要 JSON） |
-| `sush_compare_L24.log/.json`, `sush_compare_L32.log/.json` | CPU 数值一致性对照日志与 JSON |
+| `perambulator_remote_original.sh` | 原用户提供的远程 sush 集群 QUDA 启动脚本（保留原样） |
+| `perambulator-{L24,L32,L48}-{qcu,quda}.sbatch` | 三档资源 sbatch：L24 1 node×2 tasks×2 DCU（grid `1 1 1 2`）；L32 1 node×4 tasks×4 DCU（grid `1 1 1 4`）；L48 2 nodes×4 tasks×4 DCU/node（8 DCU，`cpus-per-task=4`，grid `2 1 1 4`，H5 预涂抹 gauge + `--cpu-gauge`）；t-list L24/L32 `0 16 32 48`、L48 `0 24 48 72`；`ulimit -c 0` |
+| `sush_L24_{qcu,quda}.log`, `sush_L32_{qcu,quda}.log` | 旧单时间片/未 tuned 历史日志（仅供历史参考） |
+| `sush_compare_L24.log/.json`, `sush_compare_L32.log/.json` | 旧 CPU 数值一致性对照日志与 JSON |
+
+## 统一协议（2026-12-21 修订）
+
+- **时间片/源**：4 个源时间片（L24/L32 `0 16 32 48`，L48 `0 24 48 72`）；每个
+  时间片 1 个源本征矢 × 4 个 spin 场（每场 3 color 分量，共 48 个 spin-color
+  分量）。本地仅保存 t=0 空间本征矢，sbatch 省略 `--eigen-file-time`，按测试
+  约定把该空间本征矢复制到所有 t（QCU/QUDA 一致），文档与日志明示。
+- **QCU mg_best + tune**：`solver="multigrid"`, `levels=2`, `dof=(12,20)`,
+  `mg_grid=(4,4,4,4)`, `nv_iters=3`, `nv_tol=1e-2`, `restart=5`,
+  `coarse_max_iter=8`, `coarse_tol_factor=1e9`；`m.tune_solver` 实测 11 候选；
+  in-run 构建层级，**无 MG cache**。L24/L32 开
+  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`；L48 开 `COARSE_C64=1`,
+  `FINE64=0`、`--cpu-gauge`、`cpus-per-task=4`。solver target `--tol 5e-9`，
+  验收 `--acceptance-tol 1e-8`；逐源独立残差门控。
+- **满血 tuned QUDA**：`QUDA_ENABLE_TUNING=1`、`pyquda.init(enable_tuning=True)`、
+  `--enable-tuning --resource-path $OUT_ROOT/quda_tunecache`；`--mg-block 2 2 2 2
+  --nvec 6 --nu-pre 0 --nu-post 8`，c128 double 外层 + single sloppy/precondition；
+  `--solve-tol 5e-9`，验收 `--tol 1e-8`；`quda_tuning_warmup` 分开计时。
+- **mrhs_batch 诚实边界**：`--mrhs-batch 4` 每组 4 个 spin 源共用一个持久
+  `QcuSession`，`--mrhs-batch 1` 每源独立 transaction；原生
+  `applyCloverMultigridQcu` 是单 RHS ABI，组内逐源调用，**无融合多右端内核**
+  （`last_report` 记录 `native_multi_rhs_kernel=False`）。历史
+  “shared setup vs fresh-per-source” 数字仅表示 setup 摊销，不是批量内核加速。
 
 ## 运行
 
 ```bash
-sbatch refer/sush/runs/perambulator.async-L24-qcu.sbatch
-sbatch refer/sush/runs/perambulator.async-L24-quda.sbatch
-sbatch refer/sush/runs/perambulator.async-L32-qcu.sbatch
-sbatch refer/sush/runs/perambulator.async-L32-quda.sbatch
+sbatch refer/sush/runs/perambulator-L24-qcu.sbatch
+sbatch refer/sush/runs/perambulator-L24-quda.sbatch
+sbatch refer/sush/runs/perambulator-L32-qcu.sbatch
+sbatch refer/sush/runs/perambulator-L32-quda.sbatch
+sbatch refer/sush/runs/perambulator-L48-qcu.sbatch
+sbatch refer/sush/runs/perambulator-L48-quda.sbatch
 
 python refer/sush/runs/compare_quda_qcu_cpu.py \
   --quda-dir $HOME/PyQCU/data/refer_runs/sush/L24/quda/light/9950 \
   --qcu-dir  $HOME/PyQCU/data/refer_runs/sush/L24/qcu/light/9950
-# 当前实例范围：--t-list 0 --source-range 0 --eigen-file-time 0（eigen0 单基）
 ```
 
-## 终态实测结果（2026-12-20，AC9R 2 节点 × 4 DCU = 8 ranks，grid `2 2 2 1`）
+## 验证状态
 
-| 实例 | Slurm 作业 | Elapsed | 求解/总耗时 | 迭代与残差 | CPU 对照 (`rel_l2` / `rel_inf`) |
-|---|---|---|---|---|---|
-| sush L24 QCU | 76235612 | 1:11 | 53.607 s / 61.123 s | 4 源迭代 751–803 | `2.393e-9` / `2.234e-9` **PASS** |
-| sush L24 QUDA | 76236800 | 1:03 | 41.645 s / 43.132 s | 4 源 BiCGStab 791 it，residual 2.81e-9–9.39e-9 | 同上（`sush_compare_L24.log/.json`） |
-| sush L32 QCU | 76236998 | 2:06 | 97.857 s / 113.624 s | 4 源迭代 992–1039 | `3.246e-9` / `3.804e-9` **PASS** |
-| sush L32 QUDA | 76237320 | 1:45 | 81.919 s / 85.582 s | 4 源 BiCGStab 1045 it，residual 5.09e-9–9.67e-9 | 同上（`sush_compare_L32.log/.json`） |
-
-分阶段耗时（秒，日志 `sush_L{24,32}_{qcu,quda}.log` 的 `*_REF_TIMING_SUMMARY`）：
-- L24 QCU：`gauge_load 1.729`, `stout_smear 0.232`, `eigen_load 0.006`,
-  `mrhs_init 0.397`, `mrhs_solve 53.607`, `contraction 5.117`, `save 0.021`。
-- L24 QUDA：`pyquda_init 5.054`, `gauge_load 0.691`, `stout_smear 0.383`,
-  `load_gauge 0.115`, `eigen_load 0.053`, `quda_invert 41.645`,
-  `contraction 0.223`, `save 0.010`。
-- L32 QCU：`gauge_load 8.403`, `stout_smear 0.639`, `eigen_load 0.047`,
-  `mrhs_init 1.499`, `mrhs_solve 97.857`, `contraction 5.029`, `save 0.017`。
-- L32 QUDA：`pyquda_init 4.982`, `gauge_load 2.010`, `stout_smear 0.656`,
-  `load_gauge 0.180`, `eigen_load 0.006`, `quda_invert 81.919`,
-  `contraction 0.589`, `save 0.209`。
-
-注意事项同 `refer/huzc/runs/README.md`：使用空间跨节点 grid `2 2 2 1`（避免
-AC9R 原生 CUDA 纯时间跨节点切分的数值错误）；QUDA torch/HIP 后端；c128 MG 用
-double 外层 + single sloppy/precondition；输出默认写
-`$HOME/PyQCU/data/refer_runs/sush/<LAT>/{quda,qcu}/light/<conf>/`。
+- 微格验证（作业 76247971）覆盖：mixed coarse-c64/fine64、`m.tune_solver` 11 候选
+  与 cache、FGMRES/BiCGStab 每源 `iterations`/独立残差、`mrhs_batch=1 vs 2`
+  分组会话（解一致、事务墙钟差）。大格 4 时间片 L24/L32/L48 实测在缺口闭合与
+  文档/技能检查完成后执行并更新本文件；目前没有新的 tuned 大格结果。
+- 旧 2026-12-20 表格（2 节点×4 DCU、grid 2 2 2 1、单时间片、未 tuned/未 mixed）
+  仅作历史，不能用于新协议结论。

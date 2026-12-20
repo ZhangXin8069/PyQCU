@@ -32,13 +32,24 @@ result = solve_mrhs_shared(
 `total_seconds` and `setup_calls=1`; `method="shared_setup"`.  The default norm
 is local; a multi-rank caller must pass a global `norm` callable.
 
-## Why shared setup is the real acceleration
+## What the historical "speedup" numbers actually compare
 
 A batched dslash contraction performs `B` times the flops of `B` sequential
 applications (real Dirac, 8³×16 c128, B=4: `matvec_batch` 1.18 s versus
 0.120 s for four sequential `matvec`; the rolling part is only 4 ms).  Batching
-saves launches and collectives, not arithmetic.  Shared setup removes the
-hierarchy/coarse-stencil construction outright, so it is a real speedup.
+saves launches and collectives, not arithmetic.
+
+The 2.04×/1.86× figures below compare **one shared setup plus B solves against
+rebuilding the whole hierarchy for every source**.  The ratio is therefore a
+setup-amortization comparison, not evidence of a fused multi-RHS solve kernel,
+and it must not be quoted as `mrhs_batch=12` vs `batch=1` acceleration.
+Sharing one setup across sources is real; a native fused multi-RHS MG kernel is
+not implemented (CUDA/KUPL `applyCloverMultigridQcu` is single-RHS, and the P2
+native block solver is documented as diverging on production operators).
+`mrhs_batch=1` vs `>1` on the native facade changes runtime transaction
+grouping only (`single_source_fallback` vs one persistent `QcuSession` per
+group; see `usage.md`); `last_report` records
+`native_multi_rhs_kernel=False` and `batch_kernel_granularity=per_source_single_rhs`.
 
 ## Measured results (historical `solve_mrhs_shared` matrix)
 
@@ -141,13 +152,46 @@ single-source fallback (`mode="single_source_fallback"`).  Torch runs the
 public Legacy-MG implementation with optional `support_parity=True`,
 `outer="bicgstab"|"ca-gcr"|"fgmres"`, `mu_pre`/`mu_post`,
 `coarse_assets`/`coarse_cache` (shared 33-tensor `lonv/hnn/hdg/sit`) and
-`mixed_precision=True` standalone c128/c64 BiCGStab.  Native
-`backend="kupl"|"cuda"` with `levels=1` wraps the shared native Clover
-BiCGStab (and native `mixed_precision=True`); native `levels>=2` remains
-checkout-driver-only and is rejected fail-closed here.  CUDA multi-rank mixed
-precision requires every local extent >=4.  Per-source reports include
-`iterations`, `vcycles`, `relative_residual` (with
-`native_relative_residual` fallback), `stop_reason` and `native_residual`.
+`mixed_precision=True` standalone c128/c64 BiCGStab.  The solver family is
+selected explicitly: `solver="bicgstab"` (`levels=1`) runs the standalone
+Clover BiCGStab, while `solver="multigrid"` (`levels>=2`) builds the real
+Legacy-MG hierarchy (omitting `solver` keeps the legacy levels-based spelling).
+Native `backend="kupl"|"cuda"` BiCGStab wraps the shared native Clover
+BiCGStab (and native `mixed_precision=True`); native multigrid builds a real
+Legacy-MG hierarchy with the shipped native asset builders
+(`applyMultigridBuildNullVectorsQcu` / `applyMultigridBuildStencilLocalQcu`)
+and solves with `applyCloverMultigridQcu` (CUDA supports 2-4 levels, including
+multi-rank distributed overlap-patch assembly; KUPL supports 2 levels, single
+rank).  On CUDA the default `outer`/`smoother`/`mu_pre`/`mu_post` map to the
+native Legacy-MG mode word; `restart` must be positive and `dof[0]=12`.  CUDA
+multi-rank mixed precision requires every local extent >=4.
+`PYQCU_MG_COARSE_C64=1` builds the hierarchy assets (null vectors, patch
+Clovers, 33-tensor stencil) in complex64 while the fine solve stays complex128
+and writes `_MG_LEVEL1_DATA_TYPE_=c64`; `PYQCU_MG_FINE64=1` enables the C++
+c64 fine mirror.  `give()` accepts a CPU `local_gauge_in_CCDxyzt` for the
+native CUDA path (`--cpu-gauge` in the reference scripts): the device-side
+fine compact gauge and Clover terms are built after hierarchy setup, keeping
+L48 inside 16 GB device memory.
+
+`mrhs_batch` semantics (native and Torch): a positive divisor of the source
+list length.  `mrhs_batch=1` keeps independent per-source runtime
+transactions (`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`); `mrhs_batch > 1` opens one
+persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`), so a 48-source
+list with `batch=12` performs 4 grouped sessions while `batch=1` performs 48
+independent transactions.  Numerically the two modes execute the same
+per-source solver sequence; the difference is lifecycle/grouping overhead.
+The native `applyCloverMultigridQcu` ABI is single-RHS: a group still invokes
+one solve per source inside the shared session; PyQCU has no fused multi-RHS
+MG kernel and does not claim one.  Per-source reports include `iterations`,
+`vcycles`, `relative_residual` (independent `applyCloverDiracQcu` residual,
+`residual_source="independent_applyCloverDiracQcu"`), `native_full_relative_residual`
+(parsed from the native `clover_multigrid.log` delta), `preconditioner_gate_events`,
+`stop_reason` and `native_residual`; evidence is synchronized across ranks with
+MPI broadcast.  `mrhs.tune_solver(source, repeat=, budget=, cache=,
+use_cache=, log=)` runs the 11-candidate outer/mu_pre/mu_post sweep with real
+solves on the active hierarchy, ranks candidates by MPI-MAX wall time, stores
+the winner in the `pyqcu.tools.tune` JSON/profile/record files, and applies it
+to subsequent solves.
 
 ### `pyqcu.matvec` — three-backend full Wilson-Clover dslash
 
@@ -377,7 +421,7 @@ off/no` disables it; set `PYQCU_TUNE=1/true/on/yes` to enable.  The explicit
 
 ## Non-regression references
 
-`refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py`
+`refer/sush/runs/perambulator_L24_L32-qcu.py`
 and `refer/huzc/runs/main_pion_C2-qcu.py` are complete PyQCU replacements
 for the corresponding PyQUDA reference scripts, using the shipped facades and
 helpers above.  `pyqcu/testing/quda/compare_new_facades.py` compares `stout`,

@@ -10,10 +10,10 @@ All three execution layers expose the same public selectors:
 
 | Task | Public call |
 |---|---|
-| Standalone Clover BiCGStab / CG | root facade `pyqcu.mrhs(backend="torch"|"kupl"|"cuda", levels=1, ...)` or `pyqcu.solver.Krylov(...)` |
-| Real Legacy multigrid (level >= 2) | root facade `pyqcu.mrhs(backend="torch", levels=2, outer="fgmres", ...)` or `pyqcu.solver.Multigrid(...)` |
+| Standalone Clover BiCGStab / CG | root facade `pyqcu.mrhs(solver="bicgstab", levels=1, backend="torch"|"kupl"|"cuda", ...)` or `pyqcu.solver.Krylov(...)` |
+| Real Legacy multigrid (level >= 2) | root facade `pyqcu.mrhs(solver="multigrid", levels=2, backend="torch"|"cuda", outer="fgmres", ...)` or `pyqcu.solver.Multigrid(...)` |
 | Multiple right-hand sides | root facade `pyqcu.mrhs(mrhs_batch=..., ...)` or `pyqcu.solver.solve_mrhs_shared(...)` |
-| Torch mixed-precision BiCGStab | root facade `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` |
+| Torch mixed-precision BiCGStab | root facade `pyqcu.mrhs(solver="bicgstab", mixed_precision=True, levels=1, ...)` |
 
 The root four-stage facades (`give -> init -> run -> end`) wrap the
 unified lower-level selectors (`Krylov`, `Multigrid`, `solve_mrhs_shared`).
@@ -263,8 +263,20 @@ sites starts independent singleton MPI processes.
 ## 4. Multiple right-hand sides (MRHS)
 
 Root `pyqcu.mrhs` shares one setup across a source batch and supports
-replacing the input/output list attributes between runs.  This complete example
-solves two right-hand sides and verifies both residuals with root `pyqcu.matvec`:
+replacing the input/output list attributes between runs.  On the native
+CUDA/KUPL backends, `mrhs_batch=1` uses one independent runtime transaction per
+source (`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`), while `mrhs_batch>1` opens one
+persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`).  The native
+`applyCloverMultigridQcu` ABI is single-RHS: a group still calls one solve per
+source and there is no fused multi-RHS kernel (`last_report` explicitly records
+`native_multi_rhs_kernel=False` and
+`batch_kernel_granularity="per_source_single_rhs"`).  Native MG per-source
+`last_report` rows carry `iterations`, the independent
+`applyCloverDiracQcu` residual (`relative_residual`), the parsed native
+`native_full_relative_residual` and `preconditioner_gate_events`;
+`m.tune_solver(source)` sweeps outer/mu_pre/mu_post on the active hierarchy.
+This complete example solves two right-hand sides and verifies both residuals
+with root `pyqcu.matvec`:
 
 ```python
 import math
@@ -316,10 +328,11 @@ for residual, source in zip(residuals, inputs):
     assert relative < 1e-4, relative
 ```
 
-Native `levels=1` standalone MRHS is also supported by root `pyqcu.mrhs`.
-Native `levels >= 2` real multigrid MRHS, batch HDF5 output and optional
-`--compare-sequential` timing are implemented in the complete checkout program
-[`guide/mrhs.py`](guide/mrhs.py), which owns the native MG asset builder.
+Native `levels=1` standalone MRHS and real native `levels >= 2` Legacy
+multigrid MRHS (`pyqcu.mrhs`: CUDA 2-4 levels and multi-rank, KUPL 2 levels) are
+supported by root `pyqcu.mrhs`.  Batch HDF5 output and optional
+`--compare-sequential` timing remain in the complete checkout program
+[`guide/mrhs.py`](guide/mrhs.py).
 
 ## 5. Complete direct-call guides
 

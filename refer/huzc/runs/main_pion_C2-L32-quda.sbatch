@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --job-name=ref-huzc-L32-quda
 #SBATCH --partition=xahdtest
-#SBATCH --nodes=2
-#SBATCH --ntasks=8
+#SBATCH --nodes=1
+#SBATCH --ntasks=4
 #SBATCH --ntasks-per-node=4
 #SBATCH --cpus-per-task=1
 #SBATCH --gres=dcu:4
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --output=/work/home/ac9rhm6bgh/PyQCU/data/tmp/slurm/ref-huzc-L32-quda-%j.log
 set -uo pipefail
 ulimit -c 0
@@ -29,6 +29,7 @@ export LD_LIBRARY_PATH="$HOME/quda-build/quda-install-full/lib:$REPO/cpp/cuda/qc
 export PYQCU_CUDA_LIB="$REPO/cpp/cuda/qcu/libqcu.so"
 export PYQCU_KUPL_LIB="$REPO/cpp/kupl/qcu/libqcu.so"
 export UCX_MODULES=-cuda OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYQCU_MPI_DEVICE_AWARE=0
+export QUDA_ENABLE_TUNING=1
 PY="${PYQUDA_VENV:-/work/home/ac9rhm6bgh/quda-build/venv-torch}/bin/python"
 PROD_ROOT="${PYQCU_PROD_DATA_ROOT:-$HOME/PyQCU/data}"
 if [ ! -d "$PROD_ROOT/l24-prod" ] && [ -d "$REPO/data/l24-prod" ]; then
@@ -40,20 +41,26 @@ LATTAG=L32
 LIME="$LIME_DIR/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime"
 CONF_ID=11000
 OUT_ROOT="${PYQCU_REF_OUT_ROOT:-$HOME/PyQCU/data/refer_runs}"
-OUT="$OUT_ROOT/huzc/$LATTAG/quda"
-LOG="${PYQCU_REF_LOG:-$RUNS_DIR/huzc_${LATTAG}_quda.log}"
+QUDA_TUNE_DIR="${PYQCU_QUDA_TUNE_DIR:-$OUT_ROOT/quda_tunecache}"
+mkdir -p "$OUT_ROOT" "$QUDA_TUNE_DIR"
+RUN_TAG="${PYQCU_RUN_TAG:-quda}"
+OUT="$OUT_ROOT/huzc/$LATTAG/$RUN_TAG"
+LOG="${PYQCU_REF_LOG:-$RUNS_DIR/huzc_${LATTAG}_${RUN_TAG}.log}"
 mkdir -p "$OUT" "$(dirname "$LOG")"
 exec > >(tee "$LOG") 2>&1
 echo "=== ref huzc L32 quda host=$(hostname) job=${SLURM_JOB_ID:-local} nodes=${SLURM_JOB_NUM_NODES:-1} tasks=${SLURM_NTASKS:-1} date=$(date -Is) ==="
 echo "repo=$REPO lime=$LIME out=$OUT"
 echo "python=$PY quda_path=$QUDA_PATH"
 echo "libs cuda=$(sha256sum "$PYQCU_CUDA_LIB" | cut -d' ' -f1) kupl=$(sha256sum "$PYQCU_KUPL_LIB" | cut -d' ' -f1)"
+MRHS="${PYQCU_QUDA_MRHS:-12}"
+T_LIST="${PYQCU_T_LIST:-0 16 32 48}"
 cd "$REPO"
-timeout 3200 srun --mpi=pmix --ntasks=8 --ntasks-per-node=4 --cpus-per-task=1 --gres=dcu:4 --kill-on-bad-exit=1 \
+timeout 6900 srun --mpi=pmix --ntasks=4 --ntasks-per-node=4 --cpus-per-task=1 --gres=dcu:4 --kill-on-bad-exit=1 \
   "$PY" -u -B "$RUNS_DIR/main_pion_C2-quda.py" \
-  --lime "$LIME" --lat $LAT --grid 2 2 2 1 \
-  --mass -0.277 --mq -0.277 --csw 1.160920226 --precise 1e-8 --tol 1e-8 \
-  --t-list 0 --mom 0 --mrhs 12 --max-iter 1000 --multigrid none \
+  --lime "$LIME" --lat $LAT --grid 1 1 1 4 \
+  --mass -0.277 --mq -0.277 --csw 1.160920226 --precise 1e-8 --tol 1e-8 --solve-tol 5e-9 \
+  --t-list $T_LIST --mom 0 --mrhs "$MRHS" --max-iter 5000 --multigrid reference --mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 \
+  --enable-tuning --resource-path "$QUDA_TUNE_DIR" \
   --out-dir "$OUT" --lqcd-root "$REPO/refer/huzc/lqcd_analysis"
 rc=$?
 echo "HUZC_L32_QUDA_RC=$rc out=$OUT log=$LOG"

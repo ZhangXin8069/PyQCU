@@ -9,10 +9,10 @@
 
 | 任务 | 公共调用 |
 |---|---|
-| 独立 Clover BiCGStab / CG | 根门面 `pyqcu.mrhs(backend="torch"|"kupl"|"cuda", levels=1, ...)` 或 `pyqcu.solver.Krylov(...)` |
-| 真实 Legacy 多重网格（level >= 2） | 根门面 `pyqcu.mrhs(backend="torch", levels=2, outer="fgmres", ...)` 或 `pyqcu.solver.Multigrid(...)` |
+| 独立 Clover BiCGStab / CG | 根门面 `pyqcu.mrhs(solver="bicgstab", levels=1, backend="torch"|"kupl"|"cuda", ...)` 或 `pyqcu.solver.Krylov(...)` |
+| 真实 Legacy 多重网格（level >= 2） | 根门面 `pyqcu.mrhs(solver="multigrid", levels=2, backend="torch"|"cuda", outer="fgmres", ...)` 或 `pyqcu.solver.Multigrid(...)` |
 | 多右端项 | 根门面 `pyqcu.mrhs(mrhs_batch=..., ...)` 或 `pyqcu.solver.solve_mrhs_shared(...)` |
-| Torch 混合精度 BiCGStab | 根门面 `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` |
+| Torch 混合精度 BiCGStab | 根门面 `pyqcu.mrhs(solver="bicgstab", mixed_precision=True, levels=1, ...)` |
 
 根四段式门面（`give -> init -> run -> end`）封装统一低层选择器（`Krylov`、
 `Multigrid`、`solve_mrhs_shared`）。输入/输出张量由调用方持有并按引用传递；
@@ -252,7 +252,16 @@ mpirun -np 4 python docs/en/guide/production.py \
 ## 4. 多右端项（MRHS）
 
 根 `pyqcu.mrhs` 对多个源共享一次 setup，并支持在两次运行之间替换输入/输出
-列表属性。下面完整示例求解两个右端项并用根 `pyqcu.matvec` 校验两个残差：
+列表属性。原生 CUDA/KUPL 后端的 `mrhs_batch=1` 对每个源使用独立 runtime 事务
+（`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`），`mrhs_batch>1` 对每组源打开一个持久
+`QcuSession`（`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`）；原生 `applyCloverMultigridQcu`
+ABI 是单 RHS，组内仍逐源调用，没有融合多右端内核（`last_report` 明确记录
+`native_multi_rhs_kernel=False` 与 `batch_kernel_granularity="per_source_single_rhs"`）。
+原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`（独立
+`applyCloverDiracQcu` 残差）、`native_full_relative_residual`（解析原生
+`clover_multigrid.log`）与 `preconditioner_gate_events`；`m.tune_solver(source)`
+可在当前层级上实测调优 outer/mu_pre/mu_post。下面完整示例求解两个右端项并用根
+`pyqcu.matvec` 校验两个残差：
 
 ```python
 import math
@@ -304,9 +313,9 @@ for residual, source in zip(residuals, inputs):
     assert relative < 1e-4, relative
 ```
 
-原生 `levels=1` 独立 MRHS 同样受根 `pyqcu.mrhs` 支持。原生 `levels >= 2`
-真实多重网格 MRHS、批量 HDF5 输出与可选 `--compare-sequential` 计时由完整
-源码程序 [`guide/mrhs.py`](guide/mrhs.py) 实现（其持有原生 MG 资产构建器）。
+原生 `levels=1` 独立 MRHS 与 `levels >= 2` 真实原生 Legacy 多重网格 MRHS 同样
+受根 `pyqcu.mrhs` 支持（CUDA 2–4 层/多 rank，KUPL 2 层）；批量 HDF5 输出与可选
+`--compare-sequential` 计时由完整源码程序 [`guide/mrhs.py`](guide/mrhs.py) 实现。
 
 ## 5. 完整直接调用指南
 

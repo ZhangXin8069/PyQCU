@@ -4,6 +4,29 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 ---
 # MultiGrid：setup 与 cache 的硬性要求
 
+### 根 `pyqcu.mrhs` 原生 Legacy-MG（2026-12-20 补齐）
+
+- `backend="cuda"|"kupl"` 的 `levels>=2` 现在由随包 `pyqcu/_native_mg_assets.py`
+  构建真实层级：`applyMultigridBuildNullVectorsQcu` +
+  `applyMultigridBuildStencilLocalQcu`，再用 `applyCloverMultigridQcu` 求解；
+  不再依赖 checkout-only `pyqcu.testing` 构建器。
+- CUDA 支持 2–4 层；多 rank（`prod(grid)>1`）先分布式构造 null vectors，再以
+  全局 tagged Galerkin patch（`PYQCU_MG_QUDA_SETUP=1`，`batch_size=1` 控制 16GB
+  显存）构建 stencil 并切出各 rank 本地 coarse slab；L8/4-rank c128 小格相对
+  levels=1 高精度参考 `3.69e-7` PASS。KUPL 支持单 rank 2 层；KUPL 多 rank
+  原生 MG 仍 fail-closed（需走 testing 的分布式 patch builder）。
+- `restart>0`、`dof[0]=12`；`mixed_precision=True` 不适用于原生 MG；`outer`
+  映射到 `_MG_USE_OUTER_MODE_`（默认 FGMRES+MR+post20，`mu_pre=0` 编码为 -1）。
+- `pyqcu.mrhs.give` 以显式 `solver="bicgstab"`（`levels=1`）与
+  `solver="multigrid"`（`levels>=2`）分开 BiCGStab 与多重网格输入；省略 `solver`
+  时保留旧 `levels` 兼容映射。
+- 参考 runs 的 QCU/QUDA 实例统一真实 MG：QCU 用 `mg_best` 参数
+  (`levels=2`, `dof 12 20`, `mg_grid 4 4 4 4`, FGMRES+MR mu0/20, restart5,
+  coarse-max-iter8, coarse-tol-factor1e9, nv-iters3)；QUDA 用
+  `--multigrid reference --mg-block 2 2 2 2 --nvec 6` + `QUDA_ENABLE_TUNING=1` +
+  `pyquda.init(enable_tuning=True)` + 持久 tunecache + warmup，不再使用 no-MG/固定
+  旧 geo-block 配置。
+
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 
 > **⚠ 2026-12-17 / PM 两次严重实测错误警示（MG 配置）**：不得把 raw-point 调的 **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当作“最佳 Legacy-MG”；它是假 MG，已从 runner/矩阵/汇总/工作簿/文档彻底删除，不得再测/展示。对齐 Kunshan stab74 的 best MG 是 **`mg_best`**：`--dof 12 20`（E20）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run + `--tune-solver`（逐格 tune，保留 11 候选）；c128 加 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。**第二次纠正（2026-12-17 PM）**：`--max-iter 1000` 太低，aligned 重测必须 `max_iter=5000`，solver target c64 5e-7/c128 5e-9、严格 gate 1e-6/1e-8；不得只写 `qcu-mg best`，每 cell 必须展开 `outer/mu/dof(E)/mg_grid/nv_iters/cmi/ctol/restart/batch/coarse_c64/fine64/tune winner`；汇总必须含独立 `true_final_residual` 与 `final_iterations`（另附 median/per-solve），不能只有耗时/门状态。旧 02f6a27b aligned 仅历史保留；证据为 `logs/v202612172050.txt`（第三次纠正/v3）与 aligned 工作簿 v3（v2 历史见 `logs/v202612170959.txt`）。另：`--tune-solver` 日志含 tuning 候选迭代行，worker 自 2026-12-17 起按 winner outer 与最后 warmup+repeat 主求解解析 `iterations`（旧报告 594/570 等为误报），runner 每 arm 必须设置独立 `QCU_LOG_DIR` 防止共享日志污染。
@@ -496,3 +519,36 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 ## 详细历史记录（拆分）
 
 长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+
+## 2026-12-21 原生 mrhs MG 证据、mixed flags、tune 与诚实边界
+
+- **per-source 证据（已修）**：`_NativeMrhsMultigridAdapter` 每次 solve 在计时后
+  调用独立 `applyCloverDiracQcu` 计算 `||b-Ax||/||b||`，并用
+  `$QCU_LOG_DIR/clover_multigrid.log` 增量解析 `Total FGMRES iters` /
+  `Mixed-precision BiCGStab: N fine iterations` / `Final res/full relative` /
+  `n_vcycles` / `FGMRES-GATE`，通过 MPI bcast(root=0) 同步所有 rank；
+  `last_report.sources[*]` 必含 `iterations`、`relative_residual`
+  (`residual_source=independent_applyCloverDiracQcu`)、
+  `native_full_relative_residual`、`preconditioner_gate_events`。独立残差计算
+  放在 solve 计时之外；`tune_solver` 候选缺证据或 gate 触发即 error fail-closed。
+- **mixed coarse-c64 / fine64**：`PYQCU_MG_COARSE_C64=1` 时 `_mrhs._init_native`
+  用独立 c64 `QcuRuntime` 构建本地 c64 Clover/null vectors，释放 asset Clover 后
+  调用分布式 patch builder（c64 gauge patch/clover/stencil），主 runtime 保持
+  c128 fine，level descriptor 写 `_MG_LEVEL1_DATA_TYPE_=c64`；`PYQCU_MG_FINE64=1`
+  由 C++ 建 c64 fine mirror。L48 16 GB DCU 用 coarse-c64 only + `--cpu-gauge`
+  + `cpus-per-task=4`（host patch ~3.5 GB/rank）；`_distributed_legacy.py` 在
+  ortho 后释放 `lonv_patch_t`、stencil 前释放 patch Clover/gauge。
+- **`m.tune_solver(source)`**：与 worker `--tune-solver` 相同 11 候选
+  （前 `fgmres-mu20`；含 mu8/mu10/pre4/bicgstab），真实 solve 计时经 MPI MAX
+  统一排名、rank0 写 `TuneCache` JSON/profile/record CSV，winner 应用到 runtime。
+  `--tune-force` 强扫但仍保存（pop 后 search use_cache=True）。
+- **mrhs_batch 诚实边界（不得再宣称多右端内核）**：原生 ABI
+  `applyCloverMultigridQcu` 单 RHS；`mrhs_batch>1` 仅打开一个组内持久
+  `QcuSession`（一次 applyInit/End 覆盖组内逐源调用），`mrhs_batch=1` 每源独立
+  transaction。微格作业 76247971：batch=1 vs 2 解逐位一致（BATCH_DIFF=0），
+  墙钟 0.8187→0.6643 s；`last_report` 记录 `native_multi_rhs_kernel=False`、
+  `batch_kernel_granularity="per_source_single_rhs"`。历史 shared-setup 2× 数据
+  只是 setup 摊销 vs 每源重建，不得写成批量内核加速。
+- 微格验证（4 DCU，8³×16 grid 2 2 1 1）：mixed MG 两源 FGMRES per-source
+  iterations=2、独立残差 2.089e-7/2.443e-7、gate_events=0；tune 选 bicgstab
+  时 iterations=6、独立残差 2.740e-7/2.666e-7；tune cache 写出。
