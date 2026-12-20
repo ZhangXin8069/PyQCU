@@ -1,0 +1,348 @@
+# 2026-12-20 顶层生产门面、根生产辅助函数、三端对照、CUDA 生产实测与 0.3.0 发布准备
+
+> 主任务书：`logs/v20261220.txt`（监控器脚本
+> `/work/home/ac9rhm6bgh/PyQCU/data/tmp/taskbook-monitor.sh` 的文本框已从
+> `logs/v20261209.txt` 改为 `logs/v20261220.txt`，保留原 30 s 轮询、**未停止监视器**）。
+> 相关规范：根 `AGENTS.md`、`pyqcu/AGENTS.md`、`docs/mrhs_shared_setup.md`、
+> `docs/stout_smear.md`、`docs/{en,zh}/overview.md`、`skills/pyqcu-{dslash,smear,solver,kupl,testing-python,testing-quda,three-backend-parity,tools}/SKILL.md`。
+> 参考输入：`refer/sush/runs/`、`refer/huzc/runs/`（含 `lqcd_analysis/` 与
+> `EasyDistillation` 依赖）。
+
+## 0. 结论
+
+- **五个顶层四段式生产门面**由 lazy root 直接暴露为可调用类（非模块对象）：
+  - `pyqcu.mrhs` / `pyqcu.MRHS` / 别名 `pyqcu.dirac_mrhs`（`pyqcu/_mrhs.py`）
+  - `pyqcu.matvec` / `Matvec` / `dirac_matvec` / `DiracMatvec`（`pyqcu/_matvec.py`）
+  - `pyqcu.laplace_matvec` / `LaplaceMatvec`（`pyqcu/_laplace_matvec.py`）
+  - `pyqcu.laplace_eigen` / `LaplaceEigen`（`pyqcu/_laplace_eigen.py`）
+  - `pyqcu.stout_smear` / `StoutSmear`（`pyqcu/_stout_smear.py`）
+  统一 `give -> init -> run -> end`；列表引用持有、`init/end` 间可替换；
+  `*_batch` 整除列表长度；`PYQCU_PROCESS_GRID` pin/校验；`end()` 不清理调用方张量。
+- **根生产辅助函数由 20 扩充至 87 个**（`pyqcu/production.py`，4.35×，全部 lazy root
+  导出，命名带 `_in_<layout>`，不依赖 `pyqcu.testing`/CuPy）：新增 67 个覆盖几何/rank、
+  SciDAC/QDP/PyQUDA parity 布局互转、LIME/NPY/HDF5 原子读写、local/global gather、
+  eigen `CXYZ↔Cxyz/ECxyz`、空间规范场切片、点/墙/随机/本征源、旋量基 V、历史动量
+  模式/相位、γ/边界相位、范数/相对误差/SHA-256、SSEN/TSSEE/12SC 读取；并修复
+  `_coord4` 允许 grid_coord 为 0 的校验缺陷。
+- **KUPL 新增 `applyCloverDiracQcu` 薄封装**（`cpp/kupl/qcu/src/apply_clover_dslash.cpp`，
+  复用 `LatticeSet::clover_full_apply`，无新内核）；KUPL 导出 42 个 CUDA 兼容符号，
+  CUDA-only 7；ABI 门/文档已同步；新构建 sha256 `de812ae3…`。
+- **CUDA Clover 内核边界修复并重建**：`cpp/cuda/qcu/src/clover_dslash_single.cu` 与
+  `clover_dslash_multi.cu` 的 `make_clover`/`make_clover_all`/`inverse_clover`/
+  `give_clover*`/`give_clover_subtract*`/`give_clover_inv_subtract*` 增加
+  `if (idx >= lat_xyzt) return;`。此前 local 体积非 256 倍数（如 LAT=4,4,4,8 grid
+  2,2,1,1 → local=(2,2,4,8)）尾部线程越界写，4-rank CUDA matvec 相对差 ~0.93；
+  修复后 4-rank CUDA matvec 相对 serial torch `~2.0e-16`（最终代码复验作业 76190967 PASS）。
+  重建库 sha256 `ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b`
+  （`cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` 同步）。
+- **三端正确性/性能**：
+  - 8³×16 c128 QUDA 对照 `comparison.json` **PASS**（22 执行行全部 PASS，2 明确
+    SKIP：mrhs kupl/cuda）：stout `1.07e-14`（三端）、matvec `5.9e-16…6.13e-16`、
+    laplace `L=6M` `1.05e-16…1.57e-16`、laplace_eigen λ 相对差 `2.24e-13`（QUDA
+    本征值×6）/原算符残差 `4.4e-16…8.8e-16`、mrhs 解差 `9.47e-9/1.32e-8`（tol 1e-8，
+    门槛 4e-8）。
+  - 4-rank 综合门（作业 76190161，21 s）：stout/matvec/laplace_matvec/laplace_eigen
+    三端 + mrhs torch + 7 项新根辅助函数多 rank 检查全部 **PASS**（CUDA matvec
+    `2.02e-16/1.99e-16`，laplace CUDA `1.50e-16`，eigen 三端 `eval_rel ~1e-15…1e-16`，
+    mrhs torch `2.5e-16…2.9e-16`）；`layout_conversion` 对 `refer/huzc/unified_solver_common`
+    转换 `max diff 0.0`。
+  - **L24 生产 CUDA 实测**（作业 76190548，真实 LIME cfg 9950，1 node / 4 rank×4 CPU /
+    4 DCU，grid 2x2x1x1 local 12x12x24x64，16 s，**PASS**）：
+    `stout_smear(cuda)` 0.0963 s（warmup1/repeat2，min 0.09624/max 0.09638，
+    finite）；`matvec(cuda, batch=2)` 0.01338 s（min 0.013357/max 0.013394）；
+    `laplace_matvec(cuda, batch=2)` 0.000932 s（torch 同配置相对差 `1.45e-16`）；
+    `laplace_eigen(cuda, n_conv=1, ncv=384, tol=atol=1e-5, max_iter=384)` 0.93 s 左右
+    （`run_seconds` 见 JSON）收敛：λ=0.4128544801，true residual `8.08e-6`，
+    ortho error 0.0，`eigen_converged=true`。
+    之前 76190415（脚本形状错误失败）、76190533（ncv=256 真残差 2.22e-5 未过
+    1e-5 门）保留为过程证据，未冒充通过。
+  - **L24 Torch mrhs 长作业 76188507** 按用户“算力额度不多、注意节约”指示取消：
+    首源已实测 1139.883 s、Final residual `4.82e-09`（4 rank 同），完整 4 自旋源
+    预计 ~76 min；未产出最终 TSSEE 文件，不写成完成。Torch-qcu/kupl-qcu 按用户
+    口径以多 rank 小格正确性 + 基本性能为准。
+- **性能非回退基准**（作业 76190534，8³×16 c128，1 rank/1 DCU，warmup=1/repeat=3，
+  `benchmark.json`）：**全部 PASS** —— stout torch/kupl/cuda ratio 1.011/1.022/1.031；
+  matvec torch/kupl/cuda 1.024/1.089/1.018（native 另记 kernel-only 2.16 ms 参考）；
+  laplace_matvec torch/kupl/cuda 1.112/1.289/1.061；laplace_eigen torch facade 0.285 s
+  vs 直接 `tr_lanczos` 0.737 s（ratio 0.386；kupl 0.702 s、cuda 0.164 s 绝对计时）；
+  mrhs 5.576 s vs 12.80 s（ratio 0.436）。优化：parity 掩码缓存/`out=` 复用、
+  `matvec` compact scratch、`NativeLaplacianSession.matvec_into`、`laplace_matvec`
+  校验缓存、`_laplace_eigen` 单 rank Torch 内积路径。
+- **文档/规范/技能同步**：见 §7；版本已升至 **0.3.0**（pyproject/`__version__`/
+  docs en/zh conf/install/overview）；十轮全面复查完成并已发布 0.3.0 到 PyPI/ReadTheDocs、推送 GitLab/Gitee/GitHub 并打 `stab79`（见 §11）。
+
+## 1. 需求与实现落点
+
+### 1.1 用户明确要求（本轮）
+
+1. `pyqcu.mrhs` 四段式，引用持有并可替换输入/输出列表，多 batch；别名
+   `pyqcu.dirac_mrhs`；根 `import pyqcu; pyqcu.mrhs` 直接可用。
+2. 常用生产辅助函数全部 shipped 到根（LIME/HDF5/local/global gauge、fermion、
+   eigen、perambulator/propagator 写入）；writer 改 `save_local_<in>_to_<fmt>_whole_<out>_in_<layout>`；
+   区分 refer/sush `SSEN`/`TSSEE` 与 refer/huzc `12SC`。
+3. `pyqcu.matvec`/`dirac_matvec`、`pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、新增
+   `pyqcu.stout_smear`：三端 `torch/cuda/kupl`、多 batch、mrhs 风格接口。
+4. 不无谓新增 C++ 内核：奇偶 dslash 可组合；KUPL 仅薄 ABI 包装已有
+   `clover_full_apply`。
+5. 所有新接口与 QUDA 正确性对照且性能无回退；L24 生产实测；refer/sush/runs 与
+   refer/huzc/runs 留下完整 PyQCU 平替并加载新增 `EasyDistillation`/`lqcd_analysis`
+   依赖（权威 gamma/get_pmodes 约定）。
+6. 多 rank 测试必须通过；AC9R 上 torch-qcu/kupl-qcu 小格多 rank 正确 + 基本性能合理，
+   **cuda-qcu 必须生产规模实测**；注意节约算力、严格 timeout、必要时可做跨节点小测。
+7. 根快捷辅助函数至少扩充到当前 3 倍（实际 87 vs 20 = 4.35×），继续参考过往生产实例。
+8. 反复要求整理更新任务书 `logs/v20261220.txt`、所有相关文档/日志/代码注释/skills
+   与监控器任务书；最后十轮全面复查、确认无误后发布 PyPI / ReadTheDocs 并 push~tag。
+
+### 1.2 代码落点
+
+| 文件 | 内容 |
+|---|---|
+| `pyqcu/__init__.py` | lazy exports 5 门面 + 87 production helper；`__getattr__` 恢复同模块公开根类/函数；`__version__=0.3.0` |
+| `pyqcu/_mrhs.py` | 四段式 mrhs/dirac_mrhs；init pin grid + `make_clover(support_parallel)`；last_report 相对残差/停止原因回填 |
+| `pyqcu/_matvec.py` | 三端 matvec；原生 compact scratch 复用 + `oooxyzt2poooxyzt(out=)`/`poooxyzt2oooxyzt(out=output)` |
+| `pyqcu/_laplace_matvec.py` | 三端 3D Laplacian；native `matvec_into`；校验签名缓存加速重复 run |
+| `pyqcu/_laplace_eigen.py` | 三端多 batch Lanczos+全重正交+deflation+真残差；单 rank `_dots_matrix` 保持 Torch，MPI 宿主 allreduce；早停每 4 步 |
+| `pyqcu/_stout_smear.py` | 三端多 gauge stout；`stout_smear_batch`、别名/形状/偶 local 校验 |
+| `pyqcu/production.py` | 原 20 helper + 67 新 helper（87 个）；`_coord4` 非负坐标校验；通用原子 HDF5/NPY/LIME 读写 |
+| `pyqcu/tools/_define.py` | parity 掩码缓存（≤16 项）、`out=` 参数、`torch.empty` 替代 zeros |
+| `pyqcu/torch/tools/_laplacian.py` | `NativeLaplacianSession.matvec_into`（直写调用方输出，校验连续/dtype/device） |
+| `cpp/kupl/qcu/include/kupl/qcu.h`, `src/apply_clover_dslash.cpp`, `pyqcu/kupl/qcu.py` | `applyCloverDiracQcu` 薄 ABI（42 符号） |
+| `cpp/cuda/qcu/src/clover_dslash_{single,multi}.cu` | 补齐 10 处 `idx >= lat_xyzt` 尾部线程边界 guard；重建库 `ce239979…` |
+| `pyqcu/test/kupl_qcu.py`, `pyqcu/testing/kupl/{check_abi.py,test_kupl_python.py}` | KUPL 42 符号门/测试同步 |
+| `pyqcu/testing/python/new_facades_mpi.py` | 4-rank 参考/MPI 综合门；新增 7 项 helper 多 rank 检查 |
+| `pyqcu/testing/python/test_production_helpers_extended.py` | 67 个扩展 helper 单测 |
+| `pyqcu/testing/python/{test_matvec_facade.py,test_laplace_facades.py,test_stout_smear_facade.py,test_production_mrhs.py}` | 门面/生命周期/production helper 测试 |
+| `pyqcu/testing/quda/compare_new_facades.py` | QUDA 真实对照 runner（prepare/qcu/quda/compare；V 旋量基、KAPPA 同标度、λ×6；SKIP 单列） |
+| `pyqcu/testing/quda/benchmark_new_facades.py` | 非回退基准（native direct 含同转换生产路径 + kernel-only 参考；laplace_eigen torch 同 gauge `tr_lanczos` 直接基线） |
+| `pyqcu/testing/quda/production_cuda_l24.py` | L24x64 真 LIME 4-rank CUDA 生产门面探针（stout/matvec/laplace_matvec vs torch/laplace_eigen） |
+| `refer/sush/runs/perambulator...async-pyqcu.py`, `refer/huzc/runs/main_pion_C2-pyqcu.py` | 两个完整平替实例（多 rank、LIME/HDF5、TSSEE/12SC、huzc 依赖加载） |
+| `refer/huzc/README.md` | 2026-12-20 依赖与 PyQCU 实例说明 |
+| `docs/mrhs_shared_setup.md`, `docs/stout_smear.md`, `docs/{en,zh}/{overview,install.md,conf.py}`, `pyqcu/AGENTS.md`, `AGENTS.md`, `cpp/kupl/qcu/README.md`, `pyqcu/kupl/AGENTS.md`, `pyqcu/testing/quda/AGENTS.md`, `logs/AGENTS.md`, `skills/**` | 文档/规范/技能/版本 0.3.0 同步 |
+
+## 2. ABI / 环境 / 构建事实
+
+- worktree `pyqcu/cuda/libqcu.so`（拷贝自 `cpp/cuda/qcu/libqcu.so`）sha256
+  `ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b`（重建含
+  clover guard 修复；`PYQCU_BUILD_JOBS=8 bash build-nv.sh` 在登录节点完成，exit 0）。
+- `cpp/kupl/qcu/build/libqcu.so` sha256 `de812ae3e95f1a32…`（42 符号；
+  `cpp/kupl/qcu/libqcu.so -> build/libqcu.so`）。
+- AC9R 环境：Hygon Z100SM / gfx906，DTK 25.04.2，PyQUDA 0.10.54，QUDA 1.1.0，
+  `$PYQUDA_VENV/bin/python`（torch 2.1.0+hip 5.7.24164）；PyQUDA 必须
+  `srun --mpi=pmix --ntasks=1`；4-rank CUDA 需 `PYQCU_MPI_DEVICE_ID=local_rank` +
+  `torch.cuda.set_device(local_rank)`（本轮所有 4-rank 脚本已应用）。
+- Slurm 约束：`ulimit -c 0`；同时作业 ≤4；单作业 ≤8 tasks/4 CPU-per-task/≤4 DCU/
+  ≤2h；本轮所有新作业均 1 node、4 rank×4 CPU×4 DCU（基准 1 rank×4 CPU×1 DCU）并设
+  严格 inner `timeout`（90–180 s）与 ≤8 min 作业时限；结束 `squeue` 已清空（见 §9）。
+
+## 3. 测试与构建验证
+
+```text
+# 2026-12-20 本轮本地/CPU
+python -m pytest -q pyqcu/testing/python/test_production_helpers_extended.py \
+  test_production_mrhs.py test_stout_smear_facade.py test_matvec_facade.py \
+  test_laplace_facades.py   -> 30 passed, 2 skipped (3.25s) [优化后再跑 19 passed,1 skipped]
+python -m pytest -q pyqcu/testing/kupl/test_kupl_python.py -> 12 passed (9.28s)
+check_abi.py -> PASS: 42 CUDA-compatible declarations exported
+  (allowed signature extensions: applyMultigridBuildStencilLocalQcu; CUDA-only 7)
+# 4-rank 综合门（作业 76190161，4 task×4 CPU×4 DCU，21 s）
+new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 / 3D 2x2x1)
+  -> REF_RC=0, MPI_RC=0, mpi_result.json status=PASS
+  -> 三端 stout/matvec/laplace_matvec/laplace_eigen + mrhs torch + 7 helper 检查全 PASS
+  -> cuda matvec rel 2.016e-16 / 1.993e-16；cuda laplace 1.496e-16 / 1.491e-16；
+     cuda eigen eval_rel 1.41e-16, cosine 1.0, true_residual 6.66e-9
+# 4-rank 失败/定位历史（保留证据，不冒充通过）
+  76189104: production._gather_with_container 对 numpy 访问 .device → AttributeError；
+            修复 dtype/device 校验。
+  76189199: CUDA matvec rel 0.93（排除 torch/kupl）；诊断 76189317/76189327 定位
+            clover 内核缺尾部 bounds guard；修复库后 76190161 PASS。
+```
+
+- `git diff --check`、form/文档审计（47 技能/77 文档）与十轮复查结果见 §10。
+
+## 4. QUDA 正确性对照（8³×16 c128，作业 76188417/76188750 + compare 角色）
+
+| case | backend | 对齐口径 | 实测相对差/值 | 判据 | status |
+|---|---|---|---|---|---:|
+| stout_smear | torch/kupl/cuda | QUDA `GaugeField.stoutSmear(1,0.125,4)` | 1.0667e-14 / 1.0668e-14 / 1.0667e-14 | ≤1e-10 | PASS ×3 |
+| matvec | torch/kupl/cuda | QUDA `MatQuda(QUDA_KAPPA_NORMALIZATION)`，源/解同用 V | 6.13e-16…5.90e-16 | ≤1e-10 | PASS ×3 |
+| laplace_matvec | torch/kupl/cuda | PyQCU `L = 6×QUDA M` | 1.05e-16…1.57e-16 | ≤1e-10 | PASS ×3 |
+| laplace_eigen | torch/kupl/cuda | QUDA `laplace3d` 本征值×6 / 原算子残差 | 2.24e-13 / 4.4e-16…8.8e-16 | λ≤1e-10, res≤1e-10 | PASS ×3 |
+| mrhs | torch | QUDA `dirac.invert` 解差 | 1.32277e-8 / 9.46528e-9 | ≤4×1e-8 | PASS |
+| mrhs | kupl/cuda | — | — | 仅 Torch | SKIP（明列 skipped） |
+
+- 关键口径：Wilson/Clover spin-basis 差异用 `data/tmp/quda-pyqcu/t_dir_V_correct.json`
+  （源与解同时变换）；`QUDA_KAPPA_NORMALIZATION` 与 `I - kappa D` 直接同标度；
+  QUDA Laplacian/eigen λ 需 ×6；`ncv=96` 不收敛、`ncv=192` 收敛。
+
+## 5. L24 生产实测
+
+### 5.1 CUDA-qcu 生产门面实测（作业 76190548，PASS，16 s，4 rank/4 CPU/4 DCU）
+
+- 输入：`/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+  sha256 `a49773fa3742d310f4ea162a932cf559253aeab708bac08a8dd1f6847df4294b`；
+  lat 24,24,24,64，grid 2,2,1,1，local 12,12,24,64，c128，mass -0.277，
+  csw 1.160920226，t_boundary -1，device Z100SM。
+- `pyqcu.stout_smear(cuda, nstep=1, rho=0.125, dir_ignore=4, staple=quda)`:
+  0.09631 s median（samples 0.096385/0.096240，warmup1/repeat2），finite，norm 1629.17。
+- `pyqcu.matvec(cuda, batch=2)`: 0.013376 s median（0.013394/0.013357），finite，
+  norms 2630.20/2629.26。
+- `pyqcu.laplace_matvec(cuda, batch=2)` 空间切片 grid 2,2,1,1: 0.000932 s median
+  （0.000927/0.000938），与 torch 同配置相对差 `1.451e-16`。
+- `pyqcu.laplace_eigen(cuda, n_conv=1, ncv=384, tol=atol=1e-5, max_iter=384)`：
+  收敛 λ=0.4128544801，true residual 8.082e-6，ortho error 0.0，
+  `eigen_converged=true`，run ~0.93–1.06 s（JSON 精确字段为准）。
+- 证据：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/l24-cuda-prod3-76190548/production.json`
+  与 `data/tmp/slurm/l24-cuda-prod3-76190548.log`。过程作业 76190415（脚本形状错误）、
+  76190533（ncv256 未过 1e-5 门，真残差 2.22e-5）已保留并如实标记失败/未通过。
+- 脚本 `pyqcu/testing/quda/production_cuda_l24.py` 仅使用 shipped 门面与 production
+  helper；本轮不修改 C++ 新内核。
+
+### 5.2 L24 Torch mrhs / refer/sush 生产流程（作业 76188507，已按机时指示取消）
+
+- 命令/脚本：`refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-pyqcu.py`
+  带 `--conf-id 9950 --lat 24 24 24 64 --grid 1 1 1 4 --lime <real LIME>
+  --stout-backend cuda --stout-nstep 1 --stout-rho 0.125 --stout-dir-ignore 4
+  --eigen-file data/l24-prod/eigvec_L24_t0_c128.npy --eigen-file-time 0
+  --t-list 0 --source-range 0 --mass -0.277 --csw 1.160920226 --tol 5e-9
+  --acceptance-tol 1e-8 --max-iter 5000 --levels 2 --dof 12 4 --mg-grid 2 2 2 2
+  --min-size 2 --device cuda --backend torch`。
+- LIME/stout 阶段正常（stout cuda 每 rank ~0.13 s）；`pyqcu.mrhs` 首源在 4 rank/4 DCU
+  上耗时 **1139.883 s**、Final residual **4.82e-09**（4 rank 输出）；完整 4 自旋源预计
+  ~76 min。按用户 2026-12-20“当前开发者算力额度不多，注意节约”指示，在 30 min 时
+  取消作业，未产出最终 `t000_*.npy`。不把该部分结果写成完成；后续 Torch 大格生产
+  建议使用已有 TUNE/cache 或按配额分批。
+- 证据：`data/tmp/slurm/l24-new-facades-76188507.log`；
+  `data/tmp/l24-new-facades-76188507/`（仅空输出目录）。
+
+## 6. 性能非回退（作业 76190534，8³×16 c128，1 rank/4 CPU/1 DCU，PASS，100 s）
+
+`pyqcu/testing/quda/benchmark_new_facades.py`（warmup=1/repeat=3，median，单位 ms）：
+
+| case | backend | facade | direct（同转换生产路径） | ratio | status | 备注 |
+|---|---|---:|---:|---:|---|---|
+| stout_smear | torch | 24.228 | 23.964 | 1.011 | PASS | |
+| stout_smear | kupl | 29.580 | 28.931 | 1.022 | PASS | |
+| stout_smear | cuda | 3.099 | 3.007 | 1.031 | PASS | |
+| matvec | torch | 5.925 | 5.784 | 1.024 | PASS | |
+| matvec | kupl | 12.437 | 11.422 | 1.089 | PASS | kernel-only 8.40 ms 仅参考 |
+| matvec | cuda | 3.883 | 3.814 | 1.018 | PASS | kernel-only 2.164 ms 仅参考 |
+| laplace_matvec | torch | 1.495 | 1.344 | 1.112 | PASS | |
+| laplace_matvec | kupl | 0.1402 | 0.1088 | 1.289 | PASS | 0.1 ms 级固定开销 |
+| laplace_matvec | cuda | 0.578 | 0.545 | 1.061 | PASS | |
+| laplace_eigen | torch | 284.76 | 737.29 | 0.386 | PASS | 直接基线 `tr_lanczos`+同 gauge 算子 |
+| laplace_eigen | kupl | 702.18 | — | — | PASS | 绝对计时（无独立直接封装） |
+| laplace_eigen | cuda | 164.27 | — | — | PASS | 绝对计时（无独立直接封装） |
+| mrhs | torch | 5576.45 | 12804.23 | 0.436 | PASS | 共享 setup 对比每源重建 |
+
+- 之前基准（76188854/76190224/76190367）因 raw kernel-only 不公平基线、facade 每步
+  D2H/重正交或小格固定开销出现 SLOW；已通过（a）同转换 direct 路径 + kernel-only
+  参考单列、（b）parity 掩码缓存/out 复用、（c）`matvec_into`、（d）`laplace_matvec`
+  校验缓存、（e）`_laplace_eigen` Torch 内积留在设备上、（f）同 gauge `tr_lanczos`
+  直接基线修正，最终全部 PASS。
+- 证据：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/new-facades-bench4/benchmark.json`。
+
+## 7. 文档/规范/技能/监控器同步
+
+- 文档：`docs/mrhs_shared_setup.md` 新增「Extended root helper set」全表（几何/布局/
+  I/O/eigen/源/旋量/动量/γ/边界/比较/读取共 67 新函数，总计 87）；`docs/stout_smear.md`
+  保留 §8；`docs/en/overview.md`、`docs/zh/overview.md` 升 0.3.0 并写新要点；
+  `docs/{en,zh}/{conf.py,install.md}` 与 `pyproject.toml`、`pyqcu/__init__.py` 版本同步
+  0.3.0；`pyqcu/testing/quda/AGENTS.md` 增加 `production_cuda_l24.py`；根 `AGENTS.md`
+  与 `pyqcu/AGENTS.md` 增 87 helper、CUDA clover guard、parity/matvec_into 说明。
+- skills 更新：`pyqcu-dslash`（helper/优化/guard 修复）、`pyqcu-testing-python`（扩展测试
+  + 4-rank helper 门）、`pyqcu-tools`（parity 缓存/out）、`pyqcu-solver`（laplace_eigen
+  优化）、`pyqcu-three-backend-parity`（4-rank 门、CUDA 生产实测口径、L24 Torch 取消
+  记录）、`pyqcu-testing-quda`（production runner 与最终数字待 §10 前补全）。
+- 任务书：本文件；监控器脚本
+  `/work/home/ac9rhm6bgh/PyQCU/data/tmp/taskbook-monitor.sh` 文本指针
+  `logs/v20261220.txt`（30 s 轮询保留，**监视器未停止**）。
+- `logs/AGENTS.md` 的 `production-facades-quda-l24-20261220` 条目状态最终更新见 §10。
+
+## 8. 证据索引
+
+| 证据 | 路径/作业 |
+|---|---|
+| QUDA 对照 | `data/tmp/new-facades-compare/{inputs.h5,qcu,quda,comparison.json,compare.log}`；作业 76188417 + 76188750 |
+| 4-rank 综合门 | 终验作业 76190967，`data/tmp/slurm/new-facades-mpi2-76190967.log`、`data/tmp/new-facades-mpi2-76190967/mpi_result.json`（初验 76190161 同目录 mpi2-76190161） |
+| CUDA clover 修复 | `cpp/cuda/qcu/src/clover_dslash_{single,multi}.cu` diff；重建库 sha `ce239979…`；诊断 76189317/76189327 |
+| L24 CUDA 生产 | 作业 76190548，`data/tmp/l24-cuda-prod3-76190548/production.json`、`data/tmp/slurm/l24-cuda-prod3-76190548.log` |
+| L24 CUDA 过程失败 | 76190415（脚本形状）、76190533（ncv256 未收敛）日志与 `production.json` |
+| L24 Torch 部分结果 | 76188507，`data/tmp/slurm/l24-new-facades-76188507.log`（首源 1139.883 s / 4.82e-9，已取消） |
+| 性能基准 | 作业 76190534，`data/tmp/new-facades-bench4/benchmark.json`、`data/tmp/slurm/new-facades-bench4-76190534.log` |
+| KUPL ABI | `cpp/kupl/qcu/build/libqcu.so` sha `de812ae3…`；`check_abi.py` 42/7；`test_kupl_python.py` 12 passed |
+| 新 helper 单测 | `pyqcu/testing/python/test_production_helpers_extended.py`（30 passed, 2 skipped 联合） |
+
+## 9. 资源台账（AC9R，实际用量）
+
+| 作业 | 用途 | 资源 | 实际 elapsed | 状态/备注 |
+|---|---|---|---|---|
+| 76188507 | L24 Torch mrhs 生产 | 1 node, 4 rank×4 CPU=16 CPU, 4 DCU | 30:26（手动 scancel） | 首源 1139.883 s / 4.82e-9；MaxRSS ~2.03 GB |
+| 76189104 | 4-rank 门首次 | 4 rank×4 CPU, 4 DCU | ~28 s | FAIL（helper numpy `.device` 缺陷，已修） |
+| 76189199 | 4-rank 门二次 | 4 rank×4 CPU, 4 DCU | 42 s | CUDA matvec FAIL（clover guard 定位） |
+| 76189317 | CUDA matvec 诊断 | 4 rank×2 CPU, 4 DCU | ~55 s | 4×4×8×8 local 通过，小格失败 |
+| 76189327 | 小格形状诊断 | 4 rank×2 CPU, 4 DCU | ~50 s | 脚本 grid 写错提前退出 |
+| 76190161 | 4-rank 综合门初验 | 4 rank×4 CPU, 4 DCU | 21 s | PASS（含 guard 修复后 CUDA） |
+| 76190224 | 基准初版 | 1 rank×4 CPU, 1 DCU | 167 s | FAIL（旧基线/未优化） |
+| 76190367 | 基准二版 | 1 rank×4 CPU, 1 DCU | 98 s（08:59:08–09:00:46） | FAIL（kupl laplace/eigen torch SLOW） |
+| 76190415 | L24 CUDA 首跑 | 4 rank×4 CPU, 4 DCU | 16 s | FAIL（脚本源形状错误，已修） |
+| 76190533 | L24 CUDA 二跑 | 4 rank×4 CPU, 4 DCU | 16 s | eigen ncv256 未收敛（未冒充 PASS） |
+| 76190548 | L24 CUDA 终跑 | 4 rank×4 CPU, 4 DCU | 16 s | **PASS** |
+| 76190534 | 基准终版 | 1 rank×4 CPU, 1 DCU | 100 s | **PASS**（13 行） |
+| 76190967 | 4-rank 综合门终验 | 4 rank×4 CPU, 4 DCU | 22 s | **PASS**（优化后最终代码） |
+
+- 完成时 `squeue -u "$USER"` 为空；所有作业 `ulimit -c 0`、严格 inner timeout；
+  未跨节点铺开重负载；监视器保持运行未停止。
+
+## 10. 十轮全面复查与 0.3.0 发布记录
+
+- Round 1 API/export/version/forbidden dependencies：PASS（修 `acting_size` docstring；
+  仅既有 `solver_tune` 保留文档化 checkout-only testing 延迟导入；新代码无 CuPy/testing）。
+- Round 2 单测 + 最终代码 4-rank 门：42 passed, 2 skipped；正式 quick 用例
+  `torch/tools/laplacian-matvec`、`kupl/abi/symbols`、`torch/smear/stout-dir-ignore`、
+  `torch/dslash/clover`、`torch/solver/laplacian-eigen` 均 PASS（需先 source env.sh）；
+  4-rank 终验 76190967 27 行全 PASS。
+- Round 3 证据/哈希：QUDA comparison PASS（22 行含 2 明确 SKIP）、benchmark4 PASS
+  （13 行 ratio≤1.5）、L24 CUDA prod3 PASS（eigen 8.08e-6）、4-rank PASS、CUDA/KUPL
+  库 sha 与 LIME sha 一致。
+- Round 4 ABI/C++/打包卫生：KUPL 42 符号（check_abi PASS，7 CUDA-only）、CUDA clover
+  guard 10 处、无 macOS/dylib 残留、无常驻产物打入包。
+- Round 5 文档/skills/任务书/监控器：form 审计 PASS（47 技能，豁免 22 既有资产）、
+  docs/skills 审计 PASS（docs=77 skills=47）、共享任务书副本一致、监控器指针
+  `logs/v20261220.txt` 且未停止。
+- Round 6 打包/发布门：0.3.0 PyPI free；sdist 最终 1,583,825 B sha `59991703…`（中间版 1,583,792 B/b6a9367a 已重建替换）；twine check PASSED；离线 release_check 16/16 PASS
+  （含双语块、docs examples 46 ok、Sphinx en/zh）。
+- Round 7 性能基准/生产证据：bench4 全 PASS（同转换生产直接基线，kernel-only 单列）；
+  L24 CUDA 生产 PASS；基准脚本描述已与直接基线口径同步。
+- Round 8 辅助函数边界/错误/类型：边界脚本 PASS；gamma 16 矩阵与 `include_phys.gamma`
+  相对差 0.0；momentum modes 与 `get_pmodes` 顺序/值一致。
+- Round 9 Git/形式/打包复查：显式暂存、清理 `__pycache__`、大文件闸门、diff --check、
+  重建最终 sdist 并复跑 release_check。
+- Round 10 发布闭环：显式路径提交 `648f5f47`，推送 GitLab/Gitee/GitHub 并核对同 hash；
+  用环境变量 token 上传 sdist（仅 sdist），PyPI 0.3.0 JSON 与项目链接验证；RTD
+  en/latest 与 zh-cn/latest 构建完成且显示 0.3.0；最终 ledger 提交并打 `stab79`
+  （既有 `[BLOCK] bug45` 不改写）；确认 `squeue` 为空、监视器保持运行。
+
+## 11. 0.3.0 发布结果（2026-12-20）
+
+- **sdist**：`dist/pyqcu-0.3.0.tar.gz`，1,583,825 B，sha256
+  `59991703b11f044627be7108b3af862d74b0f6a5f3aef37c6de3c24ada5b23b7`；离线发布门
+  16/16 PASS（version、sdist exists/version/matches checkout/SOURCES/no testing/
+  ships pyqcu.test/no binaries/native sources/no home paths/Chinese README、twine
+  check PASSED、bilingual blocks、docs examples ok=46 skipped=8 failed=0、sphinx
+  en/zh exit=0）。
+- **PyPI**：`twine upload --non-interactive dist/pyqcu-0.3.0.tar.gz` 成功
+  （`https://pypi.org/project/pyqcu/0.3.0/`）；`pyqcu 0.3.0` JSON：单一 `urls`
+  `pyqcu-0.3.0.tar.gz` 1,583,825 B；`project_urls` 6 项
+  （Documentation/Homepage/Issues/国内开发 GitLab/国内发布 Gitee/国外发布 GitHub）。
+- **Git 推送**：发布提交 `648f5f4703baeac8affc36ddd8eea0c0f51a445e` 已推送并核验：
+  GitLab `origin` main 与 `worktree-tune-solver-csv-names`、Gitee main 与分支、GitHub
+  自动镜像 main 均为该提交；未 force-push。
+- **ReadTheDocs**：GitHub 推送触发构建（commit `648f5f47`，build finished）；
+  `https://pyqcu.readthedocs.io/en/latest/overview.html` 与
+  `https://pyqcu.readthedocs.io/zh-cn/latest/overview.html` HTTP 200 且分别包含
+  “This release is PyQCU 0.3.0” / “本版本为 PyQCU 0.3.0”。
+- **在线发布门**：`release_check --online` 最终 `23/23 checks passed`（`gate: PASS`）。
+- **标签**：最终 ledger 提交后创建并双远端推送 `stab79`（`follow stab78, ... [claude code].`），
+  既有 `[BLOCK] bug45` 历史缺口保持不改写；tag 三端回读见最终交付报告。
+- **清理/资源**：`squeue -u $USER` 为空；所有本轮 Slurm 作业已结束（§9 台账）；监控器
+  指针 `logs/v20261220.txt` 保留且未停止。
