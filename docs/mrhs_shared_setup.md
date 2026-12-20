@@ -377,8 +377,8 @@ off/no` disables it; set `PYQCU_TUNE=1/true/on/yes` to enable.  The explicit
 
 ## Non-regression references
 
-`refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-pyqcu.py`
-and `refer/huzc/runs/main_pion_C2-pyqcu.py` are complete PyQCU replacements
+`refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py`
+and `refer/huzc/runs/main_pion_C2-qcu.py` are complete PyQCU replacements
 for the corresponding PyQUDA reference scripts, using the shipped facades and
 helpers above.  `pyqcu/testing/quda/compare_new_facades.py` compares `stout`,
 `matvec`, `laplace`, `laplace_eigen` and `mrhs` against PyQUDA/QUDA on the same

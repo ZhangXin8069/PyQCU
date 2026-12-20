@@ -337,7 +337,7 @@ Clover epilogue 融合、MG compact 绑定、多 rank BiCGStab 真残差核验/�
   （bit 0..3 依次选 `gamma_x`、`gamma_y`、`gamma_z`、`gamma_t`，index 15 = `gamma_5`）；
   `lqcd_analysis/include/hadspec/include_momentum.py::get_pmodes(Q2)` 是动量模式的
   权威顺序（按 x→y→z 枚举并返回 `[x,y,z]`，调用方解包为 `Pz,Py,Px`）。
-- 对照 PyQCU 平替脚本 `runs/main_pion_C2-pyqcu.py`：
+- 对照 PyQCU 平替脚本 `runs/main_pion_C2-qcu.py`：
   * 只在 shipped `pyqcu` + 这两个 numpy-only 依赖上运行（不 import `pyquda`/`pyqcu.testing`）；
   * 优先从 `refer/huzc/lqcd_analysis`（或 `PYQCU_HUZC_REFER_DIR` / cwd 的
     `refer/huzc`）加载上述 `gamma` 与 `get_pmodes`，与 PyQCU `lattice.gamma` 逐元素

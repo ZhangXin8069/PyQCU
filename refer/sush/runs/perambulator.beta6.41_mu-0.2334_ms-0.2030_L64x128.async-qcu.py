@@ -29,12 +29,12 @@ other clusters (for example AC9R's ``data/l24-prod`` production input).
 
 Example (AC9R L24 production smoke; one eigenvector npy at t=0):
 
-    mpirun -np 4 python refer/sush/runs/perambulator...async-pyqcu.py \
+    mpirun -np 4 python refer/sush/runs/perambulator...async-qcu.py \
         --conf-id 9950 --lat 24 24 24 64 --grid 1 1 1 4 \
         --lime data/l24-prod/gauge...h5?  # use --gauge-h5, or LIME below
         --eigen-file data/l24-prod/eigvec_L24_t0_c128.npy \
         --eigen-file-time 0 --t-list 0 --source-range 0 \
-        --out-prefix data/tmp/l24-sush-pyqcu
+        --out-prefix data/tmp/l24-sush-qcu
 """
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ import json
 import math
 import os
 import sys
+from time import perf_counter
 from pathlib import Path
 
 import numpy as np
@@ -116,7 +117,7 @@ def _parse_args(argv=None):
     p.add_argument("--stout-dir-ignore", type=int, default=4)
     p.add_argument("--stout-backend", choices=("auto", "torch", "cuda", "kupl"),
                    default="auto")
-    p.add_argument("--backend", choices=("torch",), default="torch")
+    p.add_argument("--backend", choices=("torch", "kupl", "cuda"), default="torch")
     p.add_argument("--device", default="auto")
     p.add_argument("--levels", type=int, default=2)
     p.add_argument("--dof", nargs="+", type=int, default=[12, 4])
@@ -163,12 +164,28 @@ def _torch_device(name: str, torch, rank: int = 0, size: int = 1):
 
 
 def _normalize_eigen(array: np.ndarray, local_shape: tuple[int, int, int],
-                     expected_ne: int | None = None) -> np.ndarray:
-    """Return ``[Ne, 3, lx, ly, lz]`` from a reference-local npy array."""
+                     expected_ne: int | None = None,
+                     full_spatial: tuple[int, int, int] | None = None,
+                     coord=None) -> np.ndarray:
+    """Return ``[Ne, 3, lx, ly, lz]`` from a local or global npy array."""
     arr = np.asarray(array)
     if not np.issubdtype(arr.dtype, np.complexfloating):
         raise ValueError(f"eigenvector must be complex, got {arr.dtype}")
     lx, ly, lz = local_shape
+    if full_spatial is not None and coord is not None:
+        fx, fy, fz = (int(v) for v in full_spatial)
+        x0, y0, z0 = (int(coord[i]) * local_shape[i] for i in range(3))
+        if arr.ndim == 4 and arr.shape == (3, fx, fy, fz):
+            arr = np.ascontiguousarray(
+                arr[:, x0:x0 + lx, y0:y0 + ly, z0:z0 + lz])
+        elif arr.ndim == 5 and arr.shape[1:] == (3, fx, fy, fz):
+            arr = np.ascontiguousarray(
+                arr[:, :, x0:x0 + lx, y0:y0 + ly, z0:z0 + lz])
+        elif (arr.ndim == 5 and arr.shape[1:4] == (fz, fy, fx)
+              and arr.shape[4] == 3):
+            arr = np.transpose(arr, (0, 4, 3, 2, 1))
+            arr = np.ascontiguousarray(
+                arr[:, :, x0:x0 + lx, y0:y0 + ly, z0:z0 + lz])
     if arr.ndim == 4 and arr.shape == (3, lx, ly, lz):
         arr = arr[None]
     elif arr.ndim == 5:
@@ -200,9 +217,11 @@ def _normalize_eigen(array: np.ndarray, local_shape: tuple[int, int, int],
 def _load_local_eigens(args, rank: int, coord, local_shape, lt: int, torch,
                        device, dtype):
     lx, ly, lz = local_shape[:3]
+    full_spatial = tuple(int(v) for v in args.lat[:3])
     if args.eigen_file:
         array = _normalize_eigen(np.load(args.eigen_file, allow_pickle=False),
-                                 (lx, ly, lz))
+                                 (lx, ly, lz), full_spatial=full_spatial,
+                                 coord=coord)
         # Optional production single-eigen mode: fill every local slice, or
         # only the slice matching --eigen-file-time.
         by_time = []
@@ -223,12 +242,58 @@ def _load_local_eigens(args, rank: int, coord, local_shape, lt: int, torch,
             global_t = int(coord[3]) * lt + local_t
             path = base / f"{conf}_t{global_t:03d}_{args.eigen_name}.npy"
             array = _normalize_eigen(np.load(path, allow_pickle=False),
-                                     (lx, ly, lz))
+                                     (lx, ly, lz), full_spatial=full_spatial,
+                                     coord=coord)
             if ne_expected is None:
                 ne_expected = int(array.shape[0])
             by_time.append(array)
         stacked = np.stack(by_time, axis=0)
     return torch.from_numpy(stacked).to(device=device, dtype=dtype).contiguous()
+
+
+class _RefTimer:
+    """Wall-clock stage timings for the reference instance (root log)."""
+
+    def __init__(self, comm, rank: int, sync=None) -> None:
+        self.comm = comm
+        self.rank = int(rank)
+        self.sync = sync
+        self._t0 = perf_counter()
+        self.stages: list[tuple[str, float]] = []
+
+    def sync_now(self) -> None:
+        if self.sync is not None:
+            self.sync()
+
+    def add(self, label: str, seconds: float) -> None:
+        self.stages.append((label, float(seconds)))
+        if self.rank == 0:
+            print(f"PYQCU_REF_STAGE_TIMING stage={label} "
+                  f"seconds={float(seconds):.6f}", flush=True)
+
+    def measure(self, label: str, fn, *args, **kwargs):
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.sync_now()
+        started = perf_counter()
+        result = fn(*args, **kwargs)
+        self.sync_now()
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.add(label, perf_counter() - started)
+        return result
+
+    def summary(self, **meta) -> None:
+        total = perf_counter() - self._t0
+        if self.rank == 0:
+            payload = {
+                "stages": [{"stage": name, "seconds": value}
+                           for name, value in self.stages],
+                "total_seconds": total,
+            }
+            payload.update(meta)
+            print("PYQCU_REF_TIMING_SUMMARY " + json.dumps(
+                payload, sort_keys=True), flush=True)
 
 
 def main(argv=None) -> int:
@@ -250,33 +315,36 @@ def main(argv=None) -> int:
     lx, ly, lz, lt = local_shape
     device = _torch_device(args.device, torch, rank=rank, size=size)
     dtype = torch.complex128
+    sync = ((lambda: torch.cuda.synchronize(device))
+            if device.type == "cuda" else None)
+    timer = _RefTimer(comm, rank, sync=sync)
     import pyqcu
 
     # ---- local gauge loading (production helper, LIME slab / HDF5) --------
-    if args.gauge_h5:
-        gauge_np = pyqcu.get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT(
-            args.gauge_h5, whole_lat_size=lat, grid_size=grid, rank=rank)
-        gauge = torch.from_numpy(np.ascontiguousarray(gauge_np)).to(
-            device=device, dtype=dtype).contiguous()
-    else:
+    def _load_gauge():
+        if args.gauge_h5:
+            gauge_np = pyqcu.get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT(
+                args.gauge_h5, whole_lat_size=lat, grid_size=grid, rank=rank)
+            return torch.from_numpy(np.ascontiguousarray(gauge_np)).to(
+                device=device, dtype=dtype).contiguous()
         lime = args.lime
         if lime is None:
             lime = f"{FILE_PATH}{int(args.conf_id)}.lime"
         gauge_np = pyqcu.get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC(
             lime, whole_lat_size=lat, grid_size=grid, rank=rank)
         if hasattr(gauge_np, "detach"):
-            gauge = gauge_np.to(device=device, dtype=dtype).contiguous()
-        else:
-            gauge = torch.from_numpy(
-                np.ascontiguousarray(gauge_np)).to(
-                    device=device, dtype=dtype).contiguous()
-    if not args.gauge_already_smeared and int(args.stout_nstep) > 0:
+            return gauge_np.to(device=device, dtype=dtype).contiguous()
+        return torch.from_numpy(np.ascontiguousarray(gauge_np)).to(
+            device=device, dtype=dtype).contiguous()
+
+    gauge = timer.measure("gauge_load", _load_gauge)
+
+    def _smear_gauge():
+        if args.gauge_already_smeared or int(args.stout_nstep) <= 0:
+            return gauge, "skipped"
         smear_backend = args.stout_backend
         if smear_backend == "auto":
-            if device.type == "cuda":
-                smear_backend = "cuda"
-            else:
-                smear_backend = "torch"
+            smear_backend = "cuda" if device.type == "cuda" else "torch"
         smear_out = torch.zeros_like(gauge)
         sm = pyqcu.stout_smear().give(
             local_gauge_out_list_in_CCDxyzt=[smear_out],
@@ -290,17 +358,19 @@ def main(argv=None) -> int:
         sm.init()
         sm.run()
         sm.end()
-        gauge = smear_out
-        del gauge_np
+        return smear_out, smear_backend
+
+    gauge, smear_backend = timer.measure("stout_smear", _smear_gauge)
     if rank == 0:
         print(
             f"PYQCU::SUSH_PERAMBULATOR: init conf={args.conf_id} "
             f"lat={lat} grid={grid} local={local_shape} "
-            f"device={device} backend={args.backend}",
+            f"device={device} backend={args.backend} smear={smear_backend}",
             flush=True)
 
     # ---- eigenvectors: local per-time sink basis [lt,Ne,3,x,y,z] ----------
-    sink_eigs = _load_local_eigens(
+    sink_eigs = timer.measure(
+        "eigen_load", _load_local_eigens,
         args, rank, coord, local_shape, lt, torch, device, dtype)
     ne_sink = int(sink_eigs.shape[1])
     ne_total = len(args.source_range)
@@ -327,22 +397,20 @@ def main(argv=None) -> int:
         levels=int(args.levels), dof=tuple(args.dof),
         mg_grid=tuple(args.mg_grid), min_size=int(args.min_size),
         t_boundary=-1, seed=int(args.seed))
-    m.init()
+    timer.measure("mrhs_init", m.init)
     try:
         conf = str(int(args.conf_id))
         destination = Path(args.out_prefix) / "light" / conf
         if rank == 0:
             destination.mkdir(parents=True, exist_ok=True)
         comm.Barrier()
-        owner_base = (int(coord[0]) == 0 and int(coord[1]) == 0
-                      and int(coord[2]) == 0)
         t0 = int(coord[3]) * lt
         t1 = t0 + lt
         for t_source in args.t_list:
             local_out = torch.zeros(
                 (lt, 4, 4, ne_sink, ne_total),
                 dtype=dtype, device=device)
-            owner_t = owner_base and t0 <= int(t_source) < t1
+            owner_t = t0 <= int(t_source) < t1
             local_source_t = int(t_source) - t0 if owner_t else 0
             for column, eigen_index in enumerate(args.source_range):
                 eigen_index = int(eigen_index)
@@ -362,27 +430,58 @@ def main(argv=None) -> int:
                 # Current list attributes are read fresh by mrhs.run().
                 m.local_fermion_in_list_in_SCxyzt = fields_in
                 m.local_fermion_out_list_in_SCxyzt = fields_out
+                solve_label = f"mrhs_solve[t={t_source},eigen={eigen_index}]"
+                comm.Barrier()
+                sync() if sync is not None else None
+                started = perf_counter()
                 m.run()
-                local_partial = (
-                    pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt(
-                        fields_out, sink_eigs))
+                sync() if sync is not None else None
+                comm.Barrier()
+                solve_seconds = perf_counter() - started
+                timer.add(solve_label, solve_seconds)
+                report = getattr(m, "last_report", None) or {}
+                if rank == 0:
+                    sources = report.get("sources", [])
+                    print(
+                        f"PYQCU_REF_SOLVE t={t_source} eigen={eigen_index} "
+                        f"seconds={solve_seconds:.6f} "
+                        f"iterations={[row.get('iterations') for row in sources]} "
+                        f"relative_residual={[row.get('relative_residual') for row in sources]}",
+                        flush=True)
+                local_partial = timer.measure(
+                    f"contraction[t={t_source},eigen={eigen_index}]",
+                    pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt,
+                    fields_out, sink_eigs)
                 local_out[..., column] = local_partial[..., 0]
             suffix = ".h5" if args.save_h5 else ".npy"
             path = destination / f"t{int(t_source):03d}_{args.eigen_name}{suffix}"
-            if args.save_h5:
-                saved = pyqcu.save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE(
+
+            def _save():
+                if args.save_h5:
+                    return pyqcu.save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE(
+                        local_out, path, whole_lat_size=lat, grid_size=grid)
+                return pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE(
                     local_out, path, whole_lat_size=lat, grid_size=grid)
-            else:
-                saved = pyqcu.save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE(
-                    local_out, path, whole_lat_size=lat, grid_size=grid)
+
+            saved = timer.measure(f"save_perambulator[t={t_source}]", _save)
             if rank == 0 and saved is not None:
                 print(
                     f"SAVED {path} shape={tuple(local_out.shape)} "
                     f"(global [T,4,4,{ne_sink},{ne_total}])",
                     flush=True)
     finally:
-        m.end()
+        timer.measure("mrhs_end", m.end)
     comm.Barrier()
+    timer.summary(
+        script="refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py",
+        backend=args.backend, lattice=list(lat), grid=list(grid),
+        local_shape=list(local_shape), dtype="complex128",
+        mass=float(args.mass), csw=float(args.csw), tol=float(args.tol),
+        levels=int(args.levels), dof=list(args.dof),
+        mg_grid=list(args.mg_grid), t_list=[int(v) for v in args.t_list],
+        source_range=[int(v) for v in args.source_range],
+        device=str(device), rank=int(rank), mpi_size=int(size),
+        host=__import__("socket").gethostname())
     return 0
 
 

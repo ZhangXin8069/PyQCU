@@ -208,8 +208,8 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   本征源、旋量基/动量/γ/边界相位/范数/相对误差/文件摘要、perambulator/propagator 读取）；
   相关文档见 `docs/mrhs_shared_setup.md`，QUDA 对照脚本见
   `pyqcu/testing/quda/compare_new_facades.py`，CUDA 生产实测脚本见
-  `pyqcu/testing/quda/production_cuda_l24.py`，示例平替脚本见 `refer/sush/runs/*-pyqcu.py`
-  与 `refer/huzc/runs/main_pion_C2-pyqcu.py`。KUPL 新增 `applyCloverDiracQcu` 薄 ABI 封装
+  `pyqcu/testing/quda/production_cuda_l24.py`，示例平替脚本见 `refer/sush/runs/*-qcu.py`
+  与 `refer/huzc/runs/main_pion_C2-qcu.py`。KUPL 新增 `applyCloverDiracQcu` 薄 ABI 封装
   （复用 `LatticeSet::clover_full_apply`，无新内核），KUPL 符号数 42、CUDA-only 7。
   CUDA `clover_dslash_single.cu`/`clover_dslash_multi.cu` 补齐 `idx >= lat_xyzt` 尾部线程
   边界检查（小 local 体积非 256 倍数时原缺 guard 会写坏设备内存；2026-12-20 修复并重建库）。

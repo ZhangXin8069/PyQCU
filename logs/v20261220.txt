@@ -771,3 +771,196 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
 - `release_check --online` 23/23 PASS；RTD en/zh 0.3.1；`squeue -u $USER` 为空；
   L24 CUDA production 1.45e-16、QUDA 24/24、quick 30/30、终态 4-rank 76213801 PASS、
   跨节点 76214482 PASS。监控器 `bque9md1f` 保持 100 s 轮询（到期约 18:30:58 续期）。
+
+## 13. runs 参考实例整理与 L24/L32 真实多卡跨节点对照（2026-12-20 21:00 后）
+
+- 用户要求：`refer/**/runs` 的 `-pyqcu` 改名 `-qcu`；在 runs 留下 QUDA/QCU 实例
+  sbatch、真实运行日志（含各关键阶段耗时）、CPU 数值一致性对照脚本与日志；
+  runs 实例使用多卡跨节点；同步增加 L24/L32 真实实例。
+- 已完成改名：`refer/huzc/runs/main_pion_C2-qcu.py`、`refer/sush/runs/
+  perambulator...async-qcu.py`；同步更新 `AGENTS.md`、`docs/mrhs_shared_setup.md`、
+  `refer/huzc/README.md` 引用。
+- 入口脚本补齐计时与后端支持：
+  - QCU `-qcu.py` 支持 `--backend cuda/kupl/torch`，记录 gauge_load/stout_smear/
+    gamma_phase_setup/mrhs_init/per-source solve/contraction/save/end 等
+    `PYQCU_REF_STAGE_TIMING` 与 `PYQCU_REF_TIMING_SUMMARY`；
+  - QUDA `-quda.py` 改写为 AC9R PyQUDA torch/hip 可运行（CuPy 在 DTK 不可用），
+    c128 外层 double + MG sloppy/precondition single（QUDA 构建未启用 double MG），
+    记录 `QUDA_REF_STAGE_TIMING/SUMMARY`；huzc 支持 `--lat/--lime/--t-list/--mrhs`
+    等本地参数，sush 支持 `--lat/--grid/--lime/--eigen-file/--t-list/--source-range`。
+  - 已生成 8 个 sbatch（2 节点 × 4 tasks × 4 DCU、1 CPU/task、`ulimit -c 0`）：
+    huzc L24/L32 `-qcu.sbatch`/`-quda.sbatch`；sush L24/L32 `async-L24/L32-
+    qcu/quda.sbatch`；修复 Slurm spool 路径导致 `BASH_SOURCE` 失效问题，改用
+    `SLURM_SUBMIT_DIR`/pyproject.toml 向上定位 repo。
+  - 新增 CPU 对照脚本 `refer/huzc/runs/compare_quda_qcu_cpu.py`、
+    `refer/sush/runs/compare_quda_qcu_cpu.py`（匹配文件名、shape/finite、相对 L2/
+    max 范数，≤rtol 判 PASS）。
+- 测试进展：PyQUDA 8 rank 2 节点探测（76233545/76233657/76233835/76233966/
+  76234122）确认 torch/hip 后端、降精度问题（须外层 double + 单精度 sloppy）与
+  QUDA 单 rank L24 c128 GCR 196 it/41.5s（MG single-sloppy）；首份 huzc L24 QCU
+  多卡跨节点实跑 76234385 因 spool 路径失败，修复后 76234448 正在运行。
+
+### 13.1 L24 huzc QCU 真实实例（2026-12-20 21:40）
+
+- 作业 76234448（`main_pion_C2-L24-qcu.sbatch`，2 节点 / 8 tasks / 1 CPU / 4 DCU per node，
+  `ulimit -c 0`，21:38:16–21:40:19，总 109.35 s，RC=0）：
+  `backend=cuda levels=1 grid=[1,1,1,8] lat=[24,24,24,64] t_list=[0] mom=0`；
+  阶段计时：gauge_load 4.372s、stout_smear 0.667s、gamma_phase_setup 0.162s、
+  mrhs_init 1.709s、mrhs_solve[tsrc=0] 97.255s（12 源 iterations 674..578）、
+  propagator_assemble 0.0027s、contraction 5.109s、mrhs_end 0.00026s、
+  pickle_save 0.0084s；输出 `.../data/refer_runs/huzc/L24/qcu/MesonC2_...pkl`
+  shape (16,4,4,64,64)。日志 `refer/huzc/runs/huzc_L24_qcu.log`。
+- 已提交 huzc L24 QUDA 作业 76234516（同资源，`--mrhs 12`）；等待结果。
+
+### 13.2 L24 QUDA/QCU 实例与自旋基发现（2026-12-20 21:50）
+
+- huzc L24 QUDA 作业 76234516（2 节点/8 tasks/1 CPU/4 DCU per node，Elapsed 6:06，
+  RC=0）：`--mrhs 12` 一次 GCR 批量求解 12 源（各 196 it，residual 3.9e-10–9.8e-9），
+  quda_invert 279.4 s；阶段：pyquda_init 4.98、gauge_load 0.61、stout 0.17、
+  dirac_create 0.0006、load_gauge 69.4、gamma_phase 0.006、propagator_assemble 0.354、
+  contraction 0.174、pickle_save 0.0065 s，总 350.1 s；输出 pickle 与
+  `refer/huzc/runs/huzc_L24_quda.log` 已保留。
+- sush L24 QCU 作业 76234558（同资源，Elapsed 0:56，RC=0，44.25 s）：gauge_load
+  0.66、smear 0.24、eigen_load 0.026、mrhs_init 0.51、mrhs_solve 37.63（4 源
+  iters 783/742/751/756）、contraction 5.15、save 0.0097 s；输出 npy shape
+  (64,4,4,1,1)，日志 `refer/sush/runs/sush_L24_qcu.log`。
+- CPU 对照发现 huzc L24 QUDA vs QCU 相对差 0.1316（FAIL）：归因于 QUDA/PyQCU
+  Wilson 自旋基差异（`V` 矩阵 `data/tmp/quda-pyqcu/t_dir_V_correct.json`，历史实测
+  PyQCU `{gx,gy,gz,gt}` vs QUDA `{gx,-gy,gz,g5}`；必须同时旋转源与解）。已将 V 复制到
+  `refer/{huzc,sush}/runs/quda_spin_basis_V.json` 并给两 `-quda.py` 加默认 V 旋转
+  （`--spin-basis`/`--no-spin-transform` 诊断）；huzc 传播子做 `P_py=V^T P_q V*`，
+  sush 源 `V @ source`、解 `V† @ solution`。
+- 提交小格 L8 8-rank 2 节点调试作业 76234917 验证自旋基修正（LIME/eig 在 tmp）；
+  待其通过后重跑 L24 QUDA 并完成 L32 实例。
+
+### 13.3 对照根因修复与空间跨节点切分验证（2026-12-20 22:05）
+
+- 发现并修复两个对照口径缺陷：
+  1. huzc QCU/QUDA `_contract_local` 旧公式与权威独立实现
+     `pyqcu.testing.quda.test_pion_c2.meson_c2` 不一致（Frobenius 范数相同但
+     spin/color 配对差 12.8%）；两脚本统一改为权威公式（g5/γ 配对、phase xyz）。
+  2. QUDA/PyQCU Wilson 自旋基需 `V` 旋转：huzc propagator `P_py=V† P_q V`（复现 QCU
+     propagator 相对差 5.07e-9），sush 源 `V`、解 `V†`；`quda_spin_basis_V.json` 已放入
+     两 runs。
+- 小格 L8 8-rank 2 节点验证还发现：原生 CUDA 在 grid [1,1,1,8]（纯时间维跨节点）
+  给出的 QCU 解与单节点 grid4 相对差 0.376（cuda/torch stout 路径相同，非 smearing）；
+  改用空间跨节点 grid [2,2,2,1] 后 QCU propagator 与 grid4 单节点相对差 1.7e-16；
+  sush QCU 同步补上全局 eigenfile 空间切片与 source owner_t；sush QUDA 保存改为
+  显式全时间数组 MPI allreduce。
+- 小格 grid2221 huzc QUDA vs QCU 对照：relative_l2=7.29e-11、relative_inf=7.03e-11
+  **PASS**（作业 76235505，2 节点×4 DCU，1 node/... 实为 2 nodes/8 tasks）。
+- 8 个 L24/L32 sbatch 已改 `--grid 2 2 2 1`；因旧 grid1118 日志/输出无效，正在用
+  修复后的脚本重新生成全部 L24/L32 真实日志与对照（先 L24 后 L32，按资源约束串行）。
+
+### 13.4 L24 终态实例（grid 2x2x2x1）与 sush PASS（2026-12-20 22:15）
+
+- sush L24 QCU 重跑（作业 76235612，2 节点/8 tasks/4 DCU per node，grid [2,2,2,1]）：
+  RC=0；gauge_load 1.73、stout 0.23、eigen_load 0.0058、mrhs_init 0.397、
+  mrhs_solve[t=0,eigen=0] 53.607 s、contraction 5.117、save 0.021 s；输出
+  `.../sush/L24/qcu/light/9950/t000_e0.npy` shape (64,4,4,1,1)。
+- sush L24 QUDA 作业 76235722（同资源，Elapsed 6:12，352.7 s，RC=0）：
+  pyquda_init 5.01、gauge_load 0.664、stout 0.361、dirac_create 0.0005、
+  load_gauge（含 MG setup）148.85、eigen_load 0.004、quda_invert 202.59
+  （GCR 190 it/4 源，residual 4.0e-9..1.0e-8）、contraction 0.222、save 0.0095 s。
+- CPU 对照（`refer/sush/runs/compare_quda_qcu_cpu.py`）：**PASS**
+  `rel_l2=1.0113e-8, rel_inf=1.0683e-8`，日志 `refer/sush/runs/sush_compare_L24.log`。
+- huzc L24 QCU 重跑 76236069 进行中；之后重跑 huzc L24 QUDA，再运行 L32 四个实例。
+
+### 13.5 huzc L24 QCU 修复重跑（grid 2x2x2x1，2026-12-20 22:16）
+
+- 作业 76236069（2 节点/8 tasks/1 CPU/4 DCU per node，RC=0，总 140.74 s）：
+  gauge_load 0.667、stout_smear 0.238、gamma_phase_setup 0.041、mrhs_init 0.493、
+  mrhs_solve[tsrc=0] 133.638（12 源）、propagator_assemble 0.00219、
+  contraction 5.612（权威公式）、mrhs_end 0.00007、pickle_save 0.011 s；
+  输出 shape (16,4,4,64,64)，日志 `refer/huzc/runs/huzc_L24_qcu.log`。
+- 已提交 huzc L24 QUDA 修复重跑 76236290（grid 2x2x2x1，spin V + 权威收缩公式，
+  `--mrhs 12`，2 节点×4 DCU）；等待完成后做 CPU 对照。
+
+### 13.6 huzc L24 终态 PASS 与 QUDA no-MG（2026-12-20 22:23）
+
+- huzc L24 QUDA 首次空间 grid 作业 76236290 因原 MG geo-block 配置
+  (`[[4,6,2,6],[6,4,6,3]]`) 在 L24 grid [2,2,2,1] 上导致 QUDA `Invalid MG aggregate
+  size 9` 失败；参考实例 sbatch 改用 `--multigrid none`（no-MG BiCGStab，脚本仍支持
+  `--multigrid reference` 原配置）并重跑 76236614：**PASS**（Elapsed 1:43，
+  RC=0）；12 源 BiCGStab 各 669 it、residual 1.49e-9–9.16e-9，quda_invert 77.29 s；
+  load_gauge 0.115 s、contraction 0.513 s、propagator_assemble 2.849 s、
+  pickle_save 0.021 s，总 81.91 s。
+- CPU 对照 huzc L24：**PASS** `rel_l2=3.635e-8, rel_inf=3.133e-8`，日志
+  `refer/huzc/runs/huzc_compare_L24.log`。
+- sush L24 QUDA 首次 `--multigrid reference` 作业 76235722 已 PASS（352.7 s，
+  compare rel_l2 1.011e-8），现按统一 sbatch 口径用 `--multigrid none` 重跑 76236800，
+  预计显著缩短；随后执行 L32 四个实例。
+
+### 13.7 L32 sush QCU 及 L24 最终复核（2026-12-20 22:28）
+
+- sush L24 QUDA 统一改为 `--multigrid none` 重跑 76236800：完成 43.13 s，quda_invert
+  41.65 s（4 源 BiCGStab 791 it，residual 2.8e-9–9.4e-9），load_gauge 0.115 s；
+  CPU 对照 **PASS** `rel_l2=2.3929e-9, rel_inf=2.2344e-9`
+  （`refer/sush/runs/sush_compare_L24.log/json`）。
+- sush L32 QCU 作业 76236998（2 节点/8 tasks/4 DCU per node，Elapsed 2:06，
+  RC=0，总 113.62 s）：gauge_load 8.403、stout 0.639、eigen_load 0.047、
+  mrhs_init 1.499、mrhs_solve 97.857、contraction 5.029、save 0.017 s；输出
+  `.../sush/L32/qcu/light/11000/t000_e0.npy` shape (64,4,4,1,1)，日志
+  `refer/sush/runs/sush_L32_qcu.log`。
+- 已提交 sush L32 QUDA（76237320，no-MG，空间 grid 2x2x2x1）；等待完成后对照。
+
+### 13.8 sush L32 终态 PASS 与 huzc L32 启动（2026-12-20 22:30）
+
+- sush L32 QUDA no-MG 作业 76237320（2 节点/8 tasks/4 DCU per node，Elapsed 1:45，
+  总 85.58 s，RC=0）：gauge_load 2.010、stout 0.656、dirac_create 0.00024、
+  load_gauge 0.180、eigen_load 0.006、quda_invert 81.92（4 源 BiCGStab 1045 it，
+  residual 5.1e-9–9.7e-9）、contraction 0.589、save 0.209 s。
+- CPU 对照 L32 **PASS**：`rel_l2=3.2459e-9, rel_inf=3.8044e-9`
+  （`refer/sush/runs/sush_compare_L32.log/json`）。sush L24/L32 QUDA+QCU 全部完成。
+- huzc L32 QCU 作业 76237615 已提交运行（grid 2x2x2x1，2 节点×4 DCU）；之后 huzc L32 QUDA。
+
+### 13.9 huzc L32 QCU 完成与 QUDA 提交（2026-12-20 22:35）
+
+- huzc L32 QCU 作业 76237615（2 节点/8 tasks/4 DCU per node，Elapsed 4:27，
+  RC=0，总 256.53 s）：gauge_load 1.985、stout 0.296、gamma_phase 0.068、
+  mrhs_init 0.645、mrhs_solve 247.029、propagator_assemble 0.0046、
+  contraction 6.470、pickle_save 0.0064 s；输出 shape (16,4,4,64,64)，日志
+  `refer/huzc/runs/huzc_L32_qcu.log`。
+- 已提交 huzc L32 QUDA no-MG 作业 76238239（grid 2x2x2x1，2 节点×4 DCU）；
+  等待完成后 CPU 对照并收尾文档/日志/提交。
+
+### 13.10 终态结果、CPU 一致性与资源台账（2026-12-20 22:45）
+
+- huzc L32 QUDA no-MG 作业 76238239（2 节点/8 tasks/1 CPU/4 DCU per node，
+  grid [2,2,2,1]，`--mrhs 12`，Elapsed 4:40，RC=0，总 253.74 s）：pyquda_init
+  4.967、gauge_load 1.409、stout_smear 0.531、dirac_create 0.0002、load_gauge
+  0.166、gamma_phase_setup 0.0044、quda_invert 192.319（12 源 BiCGStab 936 it，
+  residual 1.67e-9–7.20e-9）、propagator_assemble 57.724、contraction 1.567、
+  pickle_save 0.0060 s；输出 shape (16,4,4,64,64)，日志
+  `refer/huzc/runs/huzc_L32_quda.log`。
+- CPU 一致性对照（`compare_quda_qcu_cpu.py`，仅 NumPy）：全部 **PASS**
+  （`rtol=1e-4`，检查 shape/finite 与相对 L2 / 相对 max 范数）：
+  - huzc L24：`rel_l2=3.635443e-8`, `rel_inf=3.133048e-8`
+    （`refer/huzc/runs/huzc_compare_L24.log/.json`）
+  - huzc L32：`rel_l2=4.535953e-8`, `rel_inf=3.737313e-8`
+    （`refer/huzc/runs/huzc_compare_L32.log/.json`）
+  - sush L24：`rel_l2=2.392949e-9`, `rel_inf=2.234428e-9`
+    （`refer/sush/runs/sush_compare_L24.log/.json`）
+  - sush L32：`rel_l2=3.245922e-9`, `rel_inf=3.804381e-9`
+    （`refer/sush/runs/sush_compare_L32.log/.json`）
+- 终态 8 实例资源台账（均 2 节点、8 tasks、1 CPU/task、4 DCU/node；串行提交，
+  并发 ≤1；最终 `squeue -u $USER` 为空）：
+  - 76235612 ref-sush-L24-qcu   COMPLETED Elapsed 00:01:11
+  - 76236069 ref-huzc-L24-qcu   COMPLETED Elapsed 00:02:31
+  - 76236614 ref-huzc-L24-quda  COMPLETED Elapsed 00:01:43
+  - 76236800 ref-sush-L24-quda  COMPLETED Elapsed 00:01:03
+  - 76236998 ref-sush-L32-qcu   COMPLETED Elapsed 00:02:06
+  - 76237320 ref-sush-L32-quda  COMPLETED Elapsed 00:01:45
+  - 76237615 ref-huzc-L32-qcu   COMPLETED Elapsed 00:04:27
+  - 76238239 ref-huzc-L32-quda  COMPLETED Elapsed 00:04:40
+- 终态分阶段耗时（秒）已写入两 runs README；关键结果：
+  - huzc L24 QCU solve 133.638 / total 140.738；QUDA invert 77.291 / total 81.912。
+  - huzc L32 QCU solve 247.029 / total 256.533；QUDA invert 192.319 / total 253.740。
+  - sush L24 QCU solve 53.607 / total 61.123；QUDA invert 41.645 / total 43.132。
+  - sush L32 QCU solve 97.857 / total 113.624；QUDA invert 81.919 / total 85.582。
+- 对齐结论：`refer/{huzc,sush}/runs` 各保留 `*-qcu.py` / `*-quda.py`、
+  4 个 L24/L32 sbatch、真实运行日志、`compare_quda_qcu_cpu.py` 与对照
+  log/json、`quda_spin_basis_V.json` 与 README；`--pyqcu` 旧名已全部改为 `--qcu`。
+  已知边界：AC9R 原生 CUDA 纯时间维跨节点 grid [1,1,1,8] 数值错误（网格空间切分
+  [2,2,2,1] 已验证 1.71e-16 一致）；QUDA 本地 L24/L32 参考实例统一 `--multigrid none`
+  （规避 QUDA 固定 geo-block 与空间 grid 的 MG aggregate 大小错误并显著缩短 setup）。

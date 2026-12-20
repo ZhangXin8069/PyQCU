@@ -1,0 +1,106 @@
+=== ref sush L32 qcu host=c10r3n18 job=76236998 nodes=2 tasks=8 date=2026-12-20T22:25:32+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime eigen=/work/home/ac9rhm6bgh/PyQCU/data/l32-prod/eigvec_L32_t0_c128.npy out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/sush/L32/qcu
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+libs cuda=ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=8.402524
+lattice set whole time:0.202605423 sec
+lattice set whole time:0.543518250 sec
+lattice set whole time:0.544890259 sec
+lattice set whole time:0.544248657 sec
+lattice set whole time:0.198306351 sec
+lattice set whole time:0.200656448 sec
+lattice set whole time:0.204070190 sec
+lattice set whole time:0.552552734 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.638824
+PYQCU::SUSH_PERAMBULATOR: init conf=11000 lat=(32, 32, 32, 64) grid=(2, 2, 2, 1) local=(16, 16, 16, 64) device=cuda:0 backend=cuda smear=cuda
+PYQCU_REF_STAGE_TIMING stage=eigen_load seconds=0.046813
+PYQCU::SUSH_PERAMBULATOR: sink eigen basis local shape (64, 1, 3, 16, 16, 16), source_range=1
+lattice set whole time:0.691066895 sec
+lattice set whole time:0.209795334 sec
+lattice set whole time:0.693971252 sec
+lattice set whole time:0.212706512 sec
+lattice set whole time:0.694102661 sec
+lattice set whole time:0.211926987 sec
+lattice set whole time:0.214352737 sec
+lattice set whole time:0.695075134 sec
+lattice set whole time:0.185463684 sec
+lattice set whole time:0.185539337 sec
+lattice set whole time:0.185490158 sec
+lattice set whole time:0.185338821 sec
+lattice set whole time:0.182311966 sec
+lattice set whole time:0.186025909 sec
+lattice set whole time:0.189814682 sec
+lattice set whole time:0.186075195 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=1.499060
+##RANK:1##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:2##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:7##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:4##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:6##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:0##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:5##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+##RANK:3##LOOP:1038##Residual(norm2):(1.61304e-16,-1.6253e-37i)##Relative(norm2):9.58017e-17
+lattice set whole time:24.659675781 sec
+lattice set whole time:24.660353516 sec
+lattice set whole time:24.660160156 sec
+lattice set whole time:24.660783203 sec
+lattice set whole time:24.661025391 sec
+lattice set whole time:24.661427734 sec
+lattice set whole time:24.662687500 sec
+lattice set whole time:24.665345703 sec
+##RANK:2##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:5##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:3##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:1##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:6##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:4##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:7##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+##RANK:0##LOOP:991##Residual(norm2):(1.63944e-16,-9.82856e-37i)##Relative(norm2):9.68111e-17
+lattice set whole time:23.547968750 sec
+lattice set whole time:23.548287109 sec
+lattice set whole time:23.547886719 sec
+lattice set whole time:23.549759766 sec
+lattice set whole time:23.549919922 sec
+lattice set whole time:23.550205078 sec
+lattice set whole time:23.550722656 sec
+lattice set whole time:23.554328125 sec
+##RANK:2##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:6##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:0##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:4##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:1##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:5##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:7##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+##RANK:3##LOOP:1030##Residual(norm2):(1.04204e-16,-4.20805e-37i)##Relative(norm2):6.16392e-17
+lattice set whole time:25.225496094 sec
+lattice set whole time:25.225863281 sec
+lattice set whole time:25.225875000 sec
+lattice set whole time:25.225882813 sec
+lattice set whole time:25.225943359 sec
+lattice set whole time:25.226845703 sec
+lattice set whole time:25.227851562 sec
+lattice set whole time:25.224839844 sec
+##RANK:2##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:6##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:3##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:7##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:0##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:4##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:5##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+##RANK:1##LOOP:1010##Residual(norm2):(1.59428e-16,-5.93686e-37i)##Relative(norm2):9.46074e-17
+lattice set whole time:24.334615234 sec
+lattice set whole time:24.335078125 sec
+lattice set whole time:24.335855469 sec
+lattice set whole time:24.335492188 sec
+lattice set whole time:24.336273438 sec
+lattice set whole time:24.337191406 sec
+lattice set whole time:24.334083984 sec
+lattice set whole time:24.340509766 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[t=0,eigen=0] seconds=97.856642
+PYQCU_REF_SOLVE t=0 eigen=0 seconds=97.856642 iterations=[1039, 992, 1031, 1011] relative_residual=[None, None, None, None]
+PYQCU_REF_STAGE_TIMING stage=contraction[t=0,eigen=0] seconds=5.028817
+PYQCU_REF_STAGE_TIMING stage=save_perambulator[t=0] seconds=0.016629
+SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/sush/L32/qcu/light/11000/t000_e0.npy shape=(64, 4, 4, 1, 1) (global [T,4,4,1,1])
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.001023
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 4], "dtype": "complex128", "grid": [2, 2, 2, 1], "host": "c10r3n18", "lattice": [32, 32, 32, 64], "levels": 1, "local_shape": [16, 16, 16, 64], "mass": -0.277, "mg_grid": [2, 2, 2, 2], "mpi_size": 8, "rank": 0, "script": "refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-qcu.py", "source_range": [0], "stages": [{"seconds": 8.402524469885975, "stage": "gauge_load"}, {"seconds": 0.6388238840736449, "stage": "stout_smear"}, {"seconds": 0.0468132309615612, "stage": "eigen_load"}, {"seconds": 1.499059742083773, "stage": "mrhs_init"}, {"seconds": 97.8566420970019, "stage": "mrhs_solve[t=0,eigen=0]"}, {"seconds": 5.028816647827625, "stage": "contraction[t=0,eigen=0]"}, {"seconds": 0.016628919169306755, "stage": "save_perambulator[t=0]"}, {"seconds": 0.0010226108133792877, "stage": "mrhs_end"}], "t_list": [0], "tol": 1e-08, "total_seconds": 113.62430444685742}
+SUSH_L32_QCU_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/sush/L32/qcu log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/sush/runs/sush_L32_qcu.log

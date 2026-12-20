@@ -40,9 +40,11 @@ it never imports ``pyquda`` or ``pyqcu.testing``.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import pickle
+from time import perf_counter
 from pathlib import Path
 
 import numpy as np
@@ -185,7 +187,7 @@ def _parse_args(argv=None):
     p.add_argument("--stout-dir-ignore", type=int, default=4)
     p.add_argument("--stout-backend", choices=("auto", "torch", "cuda", "kupl"),
                    default="auto")
-    p.add_argument("--backend", choices=("torch",), default="torch")
+    p.add_argument("--backend", choices=("torch", "kupl", "cuda"), default="torch")
     p.add_argument("--device", default="auto")
     p.add_argument("--t-list", nargs="+", type=int, default=None)
     p.add_argument("--levels", type=int, default=2)
@@ -267,28 +269,82 @@ def _smeared_gauge(args, gauge, rank: int, device, torch, lat, grid):
 
 
 def _contract_local(local_prop, table, phase, dtype):
-    """Contract a local 12SC propagator to ``[16,4,4,t_local]``.
+    """Contract canonical 12SC propagator into ``[16, 4, 4, local_t]``.
 
-    ``local_prop`` is ``[12, spin_sink, color_sink, x, y, z, t]`` (12SC
-    canonical).  ``phase`` is the momentum phase ``[z, y, x]`` including
-    global coordinates; the spatial sum and the local time axis remain.
+    Independent index pairing matching ``pyqcu.testing.quda.test_pion_c2``
+    and the original huzc ``MesonC2`` convention (gamma acts on spin, color
+    closes at source/sink; phase is ``[z, y, x]`` local coordinates).
     """
-    torch = _torch()
-    # [12, 4, 3, x, y, z, t] -> [s_src, c_src, s_snk, c_snk, x, y, z, t]
-    p = local_prop.reshape(4, 3, 4, 3, *local_prop.shape[-4:])
-    # reference prop layout [t,z,y,x, s_src, s_snk, c_src, c_snk]
-    prop = p.permute(7, 6, 5, 4, 0, 2, 1, 3).contiguous()
+    torch = _torch_contract_module(local_prop)
+    q = local_prop.reshape(4, 3, 4, 3, *local_prop.shape[-4:])
     g5 = table[15]
-    anti = torch.einsum("ab,tzyxcbij,cd->tzyxadji",
-                        g5, prop.conj(), g5)
-    phase_dev = torch.as_tensor(phase, dtype=dtype, device=prop.device)
+    anti = torch.einsum("ab,bjciwxyz,cd->adjiwxyz",
+                        g5, q.conj(), g5)
+    anti = anti.permute(0, 1, 3, 2, 4, 5, 6, 7)
+    p2 = q.permute(2, 0, 3, 1, 4, 5, 6, 7)
+    phase_dev = torch.as_tensor(phase, dtype=local_prop.dtype,
+                                device=local_prop.device)
+    if tuple(phase_dev.shape) == tuple(reversed(tuple(local_prop.shape[-4:-1]))):
+        phase_dev = phase_dev.permute(2, 1, 0).contiguous()
     channels = []
-    for i, gm in enumerate(table):
+    for gm in table:
         c2 = torch.einsum(
-            "tzyxabij,bc,tzyxcdji,de,zyx->aet",
-            anti, gm, prop, gm, phase_dev)
+            "abjixyzt,bc,cdjixyzt,de,xyz->aet",
+            anti, gm, p2, gm, phase_dev)
         channels.append(c2)
     return torch.stack(channels, dim=0).contiguous()
+
+
+def _torch_contract_module(local_prop):
+    return _contract_module_of(local_prop)
+
+
+def _contract_module_of(tensor):
+    import torch
+    return torch
+class _RefTimer:
+    """Wall-clock stage timings for the reference instance (root log)."""
+
+    def __init__(self, comm, rank: int, sync=None) -> None:
+        self.comm = comm
+        self.rank = int(rank)
+        self.sync = sync
+        self._t0 = perf_counter()
+        self.stages: list[tuple[str, float]] = []
+
+    def sync_now(self) -> None:
+        if self.sync is not None:
+            self.sync()
+
+    def add(self, label: str, seconds: float) -> None:
+        self.stages.append((label, float(seconds)))
+        if self.rank == 0:
+            print(f"PYQCU_REF_STAGE_TIMING stage={label} "
+                  f"seconds={float(seconds):.6f}", flush=True)
+
+    def measure(self, label: str, fn, *args, **kwargs):
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.sync_now()
+        started = perf_counter()
+        result = fn(*args, **kwargs)
+        self.sync_now()
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.add(label, perf_counter() - started)
+        return result
+
+    def summary(self, **meta) -> None:
+        total = perf_counter() - self._t0
+        if self.rank == 0:
+            payload = {
+                "stages": [{"stage": name, "seconds": value}
+                           for name, value in self.stages],
+                "total_seconds": total,
+            }
+            payload.update(meta)
+            print("PYQCU_REF_TIMING_SUMMARY " + json.dumps(
+                payload, sort_keys=True), flush=True)
 
 
 def main(argv=None) -> int:
@@ -307,27 +363,38 @@ def main(argv=None) -> int:
     lx, ly, lz, lt = local_shape
     device = _torch_device(args.device, torch, rank=rank, size=size)
     dtype = torch.complex128
+    sync = ((lambda: torch.cuda.synchronize(device))
+            if device.type == "cuda" else None)
+    timer = _RefTimer(comm, rank, sync=sync)
+    sync_now = timer.sync_now
     import pyqcu
 
-    gauge = _load_gauge(args, rank, device, dtype, torch, lat, grid)
-    gauge = _smeared_gauge(args, gauge, rank, device, torch, lat, grid)
+    gauge = timer.measure(
+        "gauge_load", _load_gauge, args, rank, device, dtype, torch, lat, grid)
+    gauge = timer.measure(
+        "stout_smear", _smeared_gauge, args, gauge, rank, device, torch, lat, grid)
 
-    table = _gamma_table(dtype, device)
-    pmodes = _pmodes(int(args.mom), lat)
-    pnum = len(pmodes)
-    # global coordinate arrays for local slabs (for momentum phases)
-    x_global = int(coord[0]) * lx + np.arange(lx, dtype=np.float64)
-    y_global = int(coord[1]) * ly + np.arange(ly, dtype=np.float64)
-    z_global = int(coord[2]) * lz + np.arange(lz, dtype=np.float64)
-    phases = []
-    for _pz, _py, _px in pmodes:
-        phase = np.exp(
-            -2.0j * np.pi * (
-                _px * x_global[None, None, :] / lat[0]
-                + _py * y_global[None, :, None] / lat[1]
-                + _pz * z_global[:, None, None] / lat[2]
-            )).astype(np.complex128)
-        phases.append(np.ascontiguousarray(phase))
+    def _preprocess():
+        table = _gamma_table(dtype, device)
+        pmodes = _pmodes(int(args.mom), lat)
+        pnum = len(pmodes)
+        # global coordinate arrays for local slabs (for momentum phases)
+        x_global = int(coord[0]) * lx + np.arange(lx, dtype=np.float64)
+        y_global = int(coord[1]) * ly + np.arange(ly, dtype=np.float64)
+        z_global = int(coord[2]) * lz + np.arange(lz, dtype=np.float64)
+        phases = []
+        for _pz, _py, _px in pmodes:
+            phase = np.exp(
+                -2.0j * np.pi * (
+                    _px * x_global[None, None, :] / lat[0]
+                    + _py * y_global[None, :, None] / lat[1]
+                    + _pz * z_global[:, None, None] / lat[2]
+                )).astype(np.complex128)
+            phases.append(np.ascontiguousarray(phase))
+        return table, pmodes, pnum, phases
+
+    table, pmodes, pnum, phases = timer.measure(
+        "gamma_phase_setup", _preprocess)
 
     dummy_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
                 for _ in range(12)]
@@ -344,7 +411,7 @@ def main(argv=None) -> int:
         max_iter=int(args.max_iter), levels=int(args.levels),
         dof=tuple(args.dof), mg_grid=tuple(args.mg_grid),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
-    m.init()
+    timer.measure("mrhs_init", m.init)
     global_t = int(lat[3])
     c2 = np.zeros((pnum, 16, 4, 4, global_t, global_t), dtype=np.complex128)
     t0 = int(coord[3]) * lt
@@ -374,42 +441,64 @@ def main(argv=None) -> int:
                     fields_in[component][spin, color, 0, 0, 0, local_t] = 1.0
             m.local_fermion_in_list_in_SCxyzt = fields_in
             m.local_fermion_out_list_in_SCxyzt = fields_out
-            t_started = __import__("time").perf_counter()
+            comm.Barrier()
+            sync_now()
+            solve_started = perf_counter()
             m.run()
-            solve_seconds = __import__("time").perf_counter() - t_started
-            local_prop = pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt(
+            sync_now()
+            comm.Barrier()
+            solve_seconds = perf_counter() - solve_started
+            timer.add(f"mrhs_solve[tsrc={tsrc}]", solve_seconds)
+            report = getattr(m, "last_report", None) or {}
+            if rank == 0:
+                print(
+                    f"PYQCU_REF_SOLVE tsrc={tsrc} seconds={solve_seconds:.6f} "
+                    f"sources={report.get('source_count')} "
+                    f"iterations={[row.get('iterations') for row in report.get('sources', [])]} "
+                    f"relative_residual={[row.get('relative_residual') for row in report.get('sources', [])]}",
+                    flush=True)
+            local_prop = timer.measure(
+                f"propagator_assemble[tsrc={tsrc}]",
+                pyqcu.get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt,
                 fields_out)  # [12,4,3,x,y,z,t]
             if args.save_propagator:
                 prop_path = out_dir / f"propagator_t{tsrc:03d}.npy"
-                pyqcu.save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT(
-                    local_prop, prop_path, whole_lat_size=lat,
-                    grid_size=grid)
-            contraction_started = __import__("time").perf_counter()
-            local_c2 = torch.zeros(
-                (pnum, 16, 4, 4, lt), dtype=dtype, device=device)
-            for ip, phase in enumerate(phases):
-                local_c2[ip] = _contract_local(
-                    local_prop, table, phase, dtype)
-            local_np = local_c2.detach().cpu().numpy().astype(np.complex128)
-            local_fill = np.zeros(
-                (pnum, 16, 4, 4, global_t), dtype=np.complex128)
-            local_fill[..., t0:t1] = local_np
-            from mpi4py import MPI
-            global_slice = comm.allreduce(local_fill, op=MPI.SUM)
-            contraction_seconds = __import__("time").perf_counter() - contraction_started
+
+                def _save_prop():
+                    pyqcu.save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT(
+                        local_prop, prop_path, whole_lat_size=lat,
+                        grid_size=grid)
+
+                timer.measure(f"propagator_save[tsrc={tsrc}]", _save_prop)
+
+            def _contract():
+                local_c2 = torch.zeros(
+                    (pnum, 16, 4, 4, lt), dtype=dtype, device=device)
+                for ip, phase in enumerate(phases):
+                    local_c2[ip] = _contract_local(
+                        local_prop, table, phase, dtype)
+                local_np = local_c2.detach().cpu().numpy().astype(np.complex128)
+                local_fill = np.zeros(
+                    (pnum, 16, 4, 4, global_t), dtype=np.complex128)
+                local_fill[..., t0:t1] = local_np
+                from mpi4py import MPI
+                return comm.allreduce(local_fill, op=MPI.SUM)
+
+            global_slice = timer.measure(
+                f"contraction[tsrc={tsrc}]", _contract)
             if rank == 0:
                 c2[..., tsrc, :] = global_slice
                 print(
                     f"PYQCU::HUZC_PION_C2: tsrc={tsrc} "
                     f"solve={solve_seconds:.4f}s "
-                    f"contract={contraction_seconds:.4f}s "
                     f"shape={tuple(local_prop.shape)}",
                     flush=True)
             comm.Barrier()
     finally:
-        m.end()
+        timer.measure("mrhs_end", m.end)
     comm.Barrier()
     if rank == 0:
+        save_started = perf_counter()
         precision_label = str(args.precise)
         for ip, (pz, py, px) in enumerate(pmodes):
             filename = (
@@ -419,7 +508,16 @@ def main(argv=None) -> int:
             with path.open("wb") as handle:
                 pickle.dump(c2[ip], handle)
             print(f"SAVED {path} shape={c2[ip].shape}", flush=True)
+        timer.add("pickle_save", perf_counter() - save_started)
     comm.Barrier()
+    timer.summary(
+        script="refer/huzc/runs/main_pion_C2-qcu.py", backend=args.backend,
+        lattice=list(lat), grid=list(grid), local_shape=list(local_shape),
+        dtype="complex128", mass=float(args.mass), csw=float(args.csw),
+        levels=int(args.levels), dof=list(args.dof),
+        mg_grid=list(args.mg_grid), t_list=list(args.t_list), mom=int(args.mom),
+        device=str(device), rank=int(rank), mpi_size=int(size),
+        host=__import__("socket").gethostname())
     return 0
 
 

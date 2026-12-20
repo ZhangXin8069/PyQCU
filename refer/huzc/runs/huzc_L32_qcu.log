@@ -1,0 +1,234 @@
+=== ref huzc L32 qcu host=c10r3n18 job=76237615 nodes=2 tasks=8 date=2026-12-20T22:30:30+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/qcu
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+libs cuda=ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=1.985306
+lattice set whole time:0.224383255 sec
+lattice set whole time:0.206470169 sec
+lattice set whole time:0.206167023 sec
+lattice set whole time:0.226134323 sec
+lattice set whole time:0.224224731 sec
+lattice set whole time:0.211752640 sec
+lattice set whole time:0.223347610 sec
+lattice set whole time:0.214480545 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.295575
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.068193
+lattice set whole time:0.226353485 sec
+lattice set whole time:0.330990326 sec
+lattice set whole time:0.224291687 sec
+lattice set whole time:0.320599487 sec
+lattice set whole time:0.225470932 sec
+lattice set whole time:0.326587189 sec
+lattice set whole time:0.227429428 sec
+lattice set whole time:0.325416595 sec
+lattice set whole time:0.194778534 sec
+lattice set whole time:0.197960815 sec
+lattice set whole time:0.197481552 sec
+lattice set whole time:0.196990189 sec
+lattice set whole time:0.197137756 sec
+lattice set whole time:0.198318649 sec
+lattice set whole time:0.203950012 sec
+lattice set whole time:0.202602478 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=0.644517
+##RANK:2##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:3##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:1##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:5##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:0##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:6##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:7##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+##RANK:4##LOOP:829##Residual(norm2):(8.72169e-17,1.20786e-36i)##Relative(norm2):8.55557e-17
+lattice set whole time:19.474220703 sec
+lattice set whole time:19.474605469 sec
+lattice set whole time:19.474443359 sec
+lattice set whole time:19.474968750 sec
+lattice set whole time:19.474998047 sec
+lattice set whole time:19.475181641 sec
+lattice set whole time:19.473923828 sec
+lattice set whole time:19.479259766 sec
+##RANK:2##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:5##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:3##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:6##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:1##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:7##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:4##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+##RANK:0##LOOP:872##Residual(norm2):(1.06767e-16,7.96596e-37i)##Relative(norm2):9.99406e-17
+lattice set whole time:20.372832031 sec
+lattice set whole time:20.372779297 sec
+lattice set whole time:20.372845703 sec
+lattice set whole time:20.373316406 sec
+lattice set whole time:20.373572266 sec
+lattice set whole time:20.373832031 sec
+lattice set whole time:20.371519531 sec
+lattice set whole time:20.378148437 sec
+##RANK:1##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:6##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:2##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:7##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:3##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:4##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:5##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+##RANK:0##LOOP:805##Residual(norm2):(9.78572e-17,-1.95195e-37i)##Relative(norm2):9.46827e-17
+lattice set whole time:18.907468750 sec
+lattice set whole time:18.907501953 sec
+lattice set whole time:18.907541016 sec
+lattice set whole time:18.907894531 sec
+lattice set whole time:18.907855469 sec
+lattice set whole time:18.908320312 sec
+lattice set whole time:18.911376953 sec
+lattice set whole time:18.906822266 sec
+##RANK:5##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:2##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:7##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:3##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:1##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:4##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:6##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+##RANK:0##LOOP:862##Residual(norm2):(9.59206e-17,1.73779e-38i)##Relative(norm2):9.05729e-17
+lattice set whole time:20.312900391 sec
+lattice set whole time:20.313582031 sec
+lattice set whole time:20.313292969 sec
+lattice set whole time:20.313833984 sec
+lattice set whole time:20.314087891 sec
+lattice set whole time:20.314013672 sec
+lattice set whole time:20.314679687 sec
+lattice set whole time:20.318677734 sec
+##RANK:6##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:1##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:7##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:3##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:0##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:4##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:5##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+##RANK:2##LOOP:855##Residual(norm2):(9.99954e-17,-1.5288e-36i)##Relative(norm2):9.76758e-17
+lattice set whole time:20.178226563 sec
+lattice set whole time:20.178048828 sec
+lattice set whole time:20.178810547 sec
+lattice set whole time:20.178650391 sec
+lattice set whole time:20.179240234 sec
+lattice set whole time:20.179388672 sec
+lattice set whole time:20.183238281 sec
+lattice set whole time:20.183552734 sec
+##RANK:5##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:2##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:7##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:3##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:0##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:4##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:6##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+##RANK:1##LOOP:873##Residual(norm2):(9.00823e-17,8.76218e-37i)##Relative(norm2):8.83827e-17
+lattice set whole time:20.939566406 sec
+lattice set whole time:20.939984375 sec
+lattice set whole time:20.939755859 sec
+lattice set whole time:20.939171875 sec
+lattice set whole time:20.940451172 sec
+lattice set whole time:20.940734375 sec
+lattice set whole time:20.944292969 sec
+lattice set whole time:20.944660156 sec
+##RANK:5##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:1##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:6##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:3##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:0##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:7##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:4##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+##RANK:2##LOOP:857##Residual(norm2):(9.38031e-17,-1.02215e-36i)##Relative(norm2):9.98812e-17
+lattice set whole time:20.645960937 sec
+lattice set whole time:20.646876953 sec
+lattice set whole time:20.647375000 sec
+lattice set whole time:20.647431641 sec
+lattice set whole time:20.647898438 sec
+lattice set whole time:20.648222656 sec
+lattice set whole time:20.645794922 sec
+lattice set whole time:20.651771484 sec
+##RANK:1##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:6##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:2##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:4##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:3##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:5##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:7##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+##RANK:0##LOOP:825##Residual(norm2):(9.59545e-17,3.08052e-37i)##Relative(norm2):9.65226e-17
+lattice set whole time:20.100667969 sec
+lattice set whole time:20.100677734 sec
+lattice set whole time:20.100224609 sec
+lattice set whole time:20.100773437 sec
+lattice set whole time:20.100470703 sec
+lattice set whole time:20.102591797 sec
+lattice set whole time:20.102716797 sec
+lattice set whole time:20.104111328 sec
+##RANK:1##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:6##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:3##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:7##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:0##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:4##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:5##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+##RANK:2##LOOP:917##Residual(norm2):(1.19233e-16,-4.07821e-37i)##Relative(norm2):9.99453e-17
+lattice set whole time:22.119419922 sec
+lattice set whole time:22.119714844 sec
+lattice set whole time:22.120023437 sec
+lattice set whole time:22.119984375 sec
+lattice set whole time:22.119201172 sec
+lattice set whole time:22.120894531 sec
+lattice set whole time:22.118707031 sec
+lattice set whole time:22.125539062 sec
+##RANK:6##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:2##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:4##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:3##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:1##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:5##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:7##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+##RANK:0##LOOP:893##Residual(norm2):(1.08039e-16,-9.40958e-37i)##Relative(norm2):9.55365e-17
+lattice set whole time:21.829294922 sec
+lattice set whole time:21.830755859 sec
+lattice set whole time:21.831376953 sec
+lattice set whole time:21.832255859 sec
+lattice set whole time:21.830509766 sec
+lattice set whole time:21.830357422 sec
+lattice set whole time:21.831564453 sec
+lattice set whole time:21.835392578 sec
+##RANK:1##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:6##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:3##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:7##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:0##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:4##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:5##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+##RANK:2##LOOP:931##Residual(norm2):(9.85381e-17,-8.05068e-37i)##Relative(norm2):9.32135e-17
+lattice set whole time:22.453023438 sec
+lattice set whole time:22.453761719 sec
+lattice set whole time:22.453935547 sec
+lattice set whole time:22.454228516 sec
+lattice set whole time:22.454361328 sec
+lattice set whole time:22.455978516 sec
+lattice set whole time:22.457566406 sec
+lattice set whole time:22.457718750 sec
+##RANK:6##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:2##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:7##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:3##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:0##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:4##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:5##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+##RANK:1##LOOP:806##Residual(norm2):(8.69054e-17,1.4104e-37i)##Relative(norm2):9.37633e-17
+lattice set whole time:19.552398437 sec
+lattice set whole time:19.552250000 sec
+lattice set whole time:19.554070312 sec
+lattice set whole time:19.553726562 sec
+lattice set whole time:19.555009766 sec
+lattice set whole time:19.554259766 sec
+lattice set whole time:19.551199219 sec
+lattice set whole time:19.551841797 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=247.029447
+PYQCU_REF_SOLVE tsrc=0 seconds=247.029447 sources=12 iterations=[830, 873, 806, 863, 856, 874, 858, 826, 918, 894, 932, 807] relative_residual=[None, None, None, None, None, None, None, None, None, None, None, None]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.004580
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.469847
+PYQCU::HUZC_PION_C2: tsrc=0 solve=247.0294s shape=(12, 4, 3, 16, 16, 16, 64)
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000066
+SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/qcu/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.006367
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 4], "dtype": "complex128", "grid": [2, 2, 2, 1], "host": "c10r3n18", "lattice": [32, 32, 32, 64], "levels": 1, "local_shape": [16, 16, 16, 64], "mass": -0.277, "mg_grid": [2, 2, 2, 2], "mom": 0, "mpi_size": 8, "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "stages": [{"seconds": 1.985305564943701, "stage": "gauge_load"}, {"seconds": 0.29557539499364793, "stage": "stout_smear"}, {"seconds": 0.06819321890361607, "stage": "gamma_phase_setup"}, {"seconds": 0.6445174810942262, "stage": "mrhs_init"}, {"seconds": 247.0294466051273, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.004579900996759534, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.4698474949691445, "stage": "contraction[tsrc=0]"}, {"seconds": 6.570294499397278e-05, "stage": "mrhs_end"}, {"seconds": 0.006367000984027982, "stage": "pickle_save"}], "t_list": [0], "total_seconds": 256.5329761111643}
+HUZC_L32_QCU_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/qcu log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L32_qcu.log

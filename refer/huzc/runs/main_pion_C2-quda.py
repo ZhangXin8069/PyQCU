@@ -1,171 +1,476 @@
-import numpy as np
-import cupy
-import pyquda
-import sys
-from opt_einsum import contract
+#!/usr/bin/env python3
+"""PyQUDA/QUDA reference instance for the huzc pion two-point correlator.
 
-lqcd_analysis = "/public/home/huzhch_p/application/lqcd_analysis/"
-sys.path.append(lqcd_analysis) 
-import include
-from include import MPI_init,MPI_gather_np,MPI_scatter_np,MPI_scatter_np,MPI_get_nparr,MPI_slice_extract,MPI_print
-from include import Inform_clover
-from include import general as general
-from include.hadspec import get_pmodes
-# from include.include_phys import gamma
-from timeit import default_timer as timer
+The original script used remote ``/public/home/huzhch_p`` reference paths and
+CuPy; this runnable reference keeps the same physics (12 point-source solves
+per source time, gamma-loop contraction, per-momentum pickles with shape
+``[16, 4, 4, T, T]``) while using PyQUDA's torch/HIP array backend on the
+AC9R Hygon DCU cluster.  CuPy is not available on this stack, so the torch
+backend is the supported reference path here.
 
-easy_dist = "/public/home/huzhch_p/application/EasyDistillation/"
-sys.path.append(easy_dist) 
-from lattice import set_backend, get_backend, check_QUDA
-from pyquda_utils import io,core
+Every key stage records wall-clock seconds in the log
+(``QUDA_REF_STAGE_TIMING`` lines and one ``QUDA_REF_TIMING_SUMMARY`` JSON
+line).  The companion ``-qcu.py`` script has the same CLI for local inputs
+and the ``compare_quda_qcu_cpu.py`` script checks the numerical agreement of
+the produced data files on CPU.
+
+Original ensemble invocation (L64x128) still works by passing ``-ens`` and
+``-cfg_id``; local L24/L32 reference runs pass ``--lat``, ``--lime``,
+``--csw``, ``--grid`` and ``--out-dir`` explicitly.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import math
+import os
 import pickle
+import socket
+import sys
+from pathlib import Path
 from time import perf_counter
 
-def main(
-        ens,cfg_id, 
-        grid_size, mom, 
-        mq,precise,
-    ):
-    comm,mpisize, rank = MPI_init()
-    root = (rank==0)
-    set_backend("cupy")
-    backend = get_backend()
-    clover = Inform_clover(ens)
-    latt_size = clover.size
-    
-    Lx, Ly, Lz, Lt = latt_size
-    Gx, Gy, Gz, Gt = grid_size
-    Lx, Ly, Lz, Lt = [Lx // Gx, Ly // Gy, Lz // Gz, Lt // Gt]
+import numpy as np
 
-    MPI_print(clover.cfg_name)
-    MPI_print(clover.size)
-    
-    xi_0, nu = 1.0, 1.0
-    coeff_r, coeff_t = float(clover.vI0)**(-3),float(clover.vI0)**(-3)
-    
-    set_backend("cupy")
-    backend = get_backend()
-    grid_size=[1,1,1,4]
-    
-    g5   = backend.asarray(include.include_phys.gamma(15))
-    latt_info = pyquda.LatticeInfo(latt_size=latt_size, t_boundary=-1, anisotropy=xi_0/nu)
-    pyquda.init(grid_size=grid_size, backend="cupy", resource_path=None)
-    
-    gauge_folder = "/public/home/huzhch_p/Configure_clover/"
-    gauge_file   = f"{gauge_folder}/{clover.cfg_name}/{clover.cfg_name}_cfg_{cfg_id}.lime"
-    gauge        = io.readQIOGauge(gauge_file)
-    gauge.smearSTOUT(1, 0.125, 4)
-    
-    dslash = core.getDirac(latt_info,float(mq),float(precise), 1000, xi_0, coeff_t, coeff_r,[[4,6,2,6], [6,4,6,3]])
-    dslash.loadGauge(gauge)
+SCRIPT_DIR = Path(__file__).resolve().parent
+HUZC_DIR = SCRIPT_DIR.parent
+ORIGINAL_LQCD = Path("/public/home/huzhch_p/application/lqcd_analysis")
+ORIGINAL_GAUGE_FOLDER = Path("/public/home/huzhch_p/Configure_clover")
 
 
-
-    Plist = get_pmodes(int(mom)**2) 
-    MPI_print(Plist)
-    pnum = len(Plist)
-    # c2 = np.zeros( (pnum,4,4,clover.size[3],clover.size[3]), dtype=complex )
-    c2 = np.zeros( (pnum,16,4,4,clover.size[3],clover.size[3]), dtype=complex )
-
-    for tsrc in range(Lt*Gt):
-        
-        ##invertion
-        s = perf_counter()
-        MPI_print("tsrc=",tsrc)
-        # prop = core.invert(dirac=dslash, source_type="wall", t_srce=[0, 0, 0, tsrc]).data.get()
-        prop = core.invert(dirac=dslash, source_type="point", t_srce=[0, 0, 0, tsrc]).data.get()
-        invert_time = perf_counter() - s
-        general.get_gpu_memory()
-        MPI_print(prop.shape)
+def _load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load reference helper {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-        ##contraction
-        s = perf_counter()
-        prop = backend.asarray( core.lexico(  prop,  [0, 1, 2, 3, 4] ) )
-        MPI_print(prop.shape)
-        g5   = backend.asarray(include.include_phys.gamma(15))
-        anti_prop = contract(  "ab, tzyx cb ij , cd -> tzyx ad ji  ",g5,prop.conj(),g5  )
+def _lqcd_root(explicit: str | None) -> Path:
+    candidates = []
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    env = os.environ.get("PYQCU_HUZC_REFER_DIR", "").strip()
+    if env:
+        candidates.append(Path(env).expanduser() / "lqcd_analysis")
+    candidates.extend([
+        HUZC_DIR / "lqcd_analysis",
+        Path.cwd() / "refer" / "huzc" / "lqcd_analysis",
+        ORIGINAL_LQCD,
+    ])
+    for candidate in candidates:
+        if (candidate / "include" / "include_phys.py").is_file():
+            return candidate
+    raise FileNotFoundError(
+        "cannot find huzc lqcd_analysis (set --lqcd-root or "
+        "PYQCU_HUZC_REFER_DIR)")
 
-        for i in range(16):
-            gm   = backend.asarray(include.include_phys.gamma(i))
-            if (mom == 0):
-                Px,Py,Pz = 0,0,0 
-                _c2 = contract( "tzyx ab ij, bc, tzyx cd ji, de -> aet", anti_prop, gm, prop, gm ).get()
-                _c2 = core.gatherLattice(_c2, [2, -1, -1, -1]) 
-                if root:
-                    print(_c2.shape)
-                    print( contract("aat-> t",_c2)  )
-                c2[0,i,...,tsrc,:] = _c2
-            else:
-                iP = -1
-                for P in Plist:
-                    iP += 1 
-                    Pz,Py,Px = P
-                    pvector = np.array([Pz,Py,Px])
-                    MPI_print( f"momentum phase: {pvector}" )
 
-                    z,y,x   = np.meshgrid(np.arange(Lz), np.arange(Ly), np.arange(Lx), indexing='ij')
-                    cords   = np.stack((z,y,x), axis=-1)
-                    phase   = np.exp( -2*1j*np.pi/(Lx*Gx)*contract("zyxv,v->zyx", cords, pvector) ) 
+class _RefTimer:
+    def __init__(self, rank: int, comm, sync=None) -> None:
+        self.rank = int(rank)
+        self.comm = comm
+        self.sync = sync
+        self._t0 = perf_counter()
+        self.stages: list[tuple[str, float]] = []
 
-                    _c2 = contract( 
-                        "tzyx ab ij, bc, tzyx cd ji,   de,         zyx            -> aet", 
-                        anti_prop,   gm,     prop,     gm,   backend.asarray(phase) 
-                    ).get()
-                    _c2 = core.gatherLattice(_c2, [2, -1, -1, -1]) 
-                    if root:
-                        print(_c2.shape)
-                        print( contract("aat-> t",_c2)  )
-                    c2[iP,i,...,tsrc,:] = _c2
-        contraction_time = perf_counter() - s
-        free, total = cupy.cuda.runtime.memGetInfo()
+    def sync_now(self) -> None:
+        if self.sync is not None:
+            self.sync()
 
-        MPI_print(
-            f"Tsrc = {tsrc}:  inv t = {invert_time:.4f} sec, contraction t = {contraction_time:.4f} sec, device mem: {(total - free) / 1024**3} GB, free:{free / 1024**3} GB."
-        )
-        general.get_memory()
+    def add(self, label: str, seconds: float) -> None:
+        self.stages.append((label, float(seconds)))
+        if self.rank == 0:
+            print(f"QUDA_REF_STAGE_TIMING stage={label} "
+                  f"seconds={float(seconds):.6f}", flush=True)
 
-        # break
+    def measure(self, label: str, fn, *args, **kwargs):
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.sync_now()
+        started = perf_counter()
+        result = fn(*args, **kwargs)
+        self.sync_now()
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.add(label, perf_counter() - started)
+        return result
 
-    if root:
-        iP = -1
-        for P in Plist:
-            iP += 1 
-            Pz,Py,Px = P
-            outc2path = general.mk_outpath("./output",clover.cfg_bfn,"Meson_loopGM")
-            outlink   = general.mk_outpath(outc2path,cfg_id)
-            # c2_file   = outlink + f"PionC2_NoTrace_PiontSource_mq{mq}_precise{precise}_Px{Px}Py{Py}Pz{Pz}.pkl"
-            c2_file   = outlink + f"MesonC2_NoTraceLoopGM_PiontSource_mq{mq}_precise{precise}_Px{Px}Py{Py}Pz{Pz}.pkl"
-            pickle.dump(c2[iP],open(c2_file,"wb"))
-            print(general.get_func_name(), f":save c2 to [{c2_file}]" )
-    comm.Barrier() 
+    def summary(self, **meta) -> None:
+        total = perf_counter() - self._t0
+        if self.rank == 0:
+            payload = {
+                "stages": [{"stage": name, "seconds": value}
+                           for name, value in self.stages],
+                "total_seconds": total,
+            }
+            payload.update(meta)
+            print("QUDA_REF_TIMING_SUMMARY " + json.dumps(
+                payload, sort_keys=True), flush=True)
 
-    dslash.destroy()
+
+def _load_spin_basis(path_value: str | None, script_dir: Path):
+    if path_value is None:
+        candidate = script_dir / "quda_spin_basis_V.json"
+        if not candidate.is_file():
+            return None, None
+        path_value = str(candidate)
+    path = Path(path_value).expanduser()
+    payload = json.loads(path.read_text())
+    raw = payload.get("V", payload) if isinstance(payload, dict) else payload
+    matrix = np.asarray([[complex(v) for v in row] for row in raw],
+                        dtype=np.complex128)
+    if matrix.shape != (4, 4):
+        raise ValueError(f"spin basis matrix must be 4x4, got {matrix.shape}")
+    if not np.allclose(matrix @ matrix.conj().T, np.eye(4),
+                       rtol=0.0, atol=1e-10):
+        raise ValueError("spin basis matrix V is not unitary")
+    return matrix, path
+
+
+def _parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("-ens", "--ens", type=int, default=11,
+                   help="Inform_clover ensemble index (default L64x128)")
+    p.add_argument("-cfg_id", "--cfg-id", "--cfg_id", dest="cfg_id",
+                   type=int, default=0)
+    p.add_argument("-grid_size", "--grid", "--grid-size", dest="grid",
+                   nargs=4, type=int, default=None,
+                   help="4D MPI grid [Gx,Gy,Gz,Gt] (default [1,1,1,4])")
+    p.add_argument("-mom", "--mom", type=int, default=0)
+    p.add_argument("-mq", "--mq", "--mass", dest="mass", type=float,
+                   default=-0.277)
+    p.add_argument("-precise", "--precise", "--tol", dest="tol", type=float,
+                   default=1e-8)
+    p.add_argument("--lat", nargs=4, type=int, default=None,
+                   help="global lattice [Lx,Ly,Lz,Lt]")
+    p.add_argument("--lime", "--gauge-lime", dest="lime", default=None,
+                   help="explicit LIME/QIO gauge file")
+    p.add_argument("--csw", type=float, default=None,
+                   help="Clover coefficient (default vI0^-3 from ensemble)")
+    p.add_argument("--xi-0", type=float, default=1.0)
+    p.add_argument("--nu", type=float, default=1.0)
+    p.add_argument("--stout-nstep", type=int, default=1)
+    p.add_argument("--stout-rho", type=float, default=0.125)
+    p.add_argument("--stout-dir-ignore", type=int, default=4)
+    p.add_argument("--t-list", nargs="+", type=int, default=None,
+                   help="source time slices (default all Lt)")
+    p.add_argument("--mrhs", type=int, default=12,
+                   help="multi-source batch size passed to core.invert")
+    p.add_argument("--max-iter", type=int, default=1000)
+    p.add_argument("--multigrid", choices=("reference", "none"),
+                   default="reference")
+    p.add_argument("--out-dir", default="./output")
+    p.add_argument("--pyquda-backend", choices=("torch",), default="torch")
+    p.add_argument("--resource-path", default="")
+    p.add_argument("--enable-tuning", action="store_true")
+    p.add_argument("--lqcd-root", default=None)
+    p.add_argument("--spin-basis", default=None,
+                   help="4x4 QUDA/PyQCU spin-basis matrix V JSON")
+    p.add_argument("--no-spin-transform", action="store_true",
+                   help="diagnostic: leave QUDA propagator in QUDA basis")
+    p.add_argument("--save-raw-propagator-dir", default=None,
+                   help="diagnostic: save untransformed local propagator npy")
+    args = p.parse_args(argv)
+    if args.grid is None:
+        args.grid = [1, 1, 1, 4]
+    return args
+
+
+def _gamma_table(lqcd_root: Path, torch, device):
+    module = _load_module(lqcd_root / "include" / "include_phys.py",
+                          "_huzc_include_phys")
+    table = []
+    for index in range(16):
+        array = np.asarray(module.gamma(index), dtype=np.complex128)
+        if array.shape != (4, 4):
+            raise ValueError(f"gamma({index}) has shape {array.shape}")
+        table.append(torch.as_tensor(array, dtype=torch.complex128,
+                                     device=device).contiguous())
+    return table
+
+
+def _pmodes(lqcd_root: Path, mom: int) -> list[tuple[int, int, int]]:
+    module = _load_module(
+        lqcd_root / "include" / "hadspec" / "include_momentum.py",
+        "_huzc_include_momentum")
+    return [tuple(int(v) for v in mode)
+            for mode in module.get_pmodes(int(mom) * int(mom))]
+
+
+def _contract_local(local_prop, table, phase, dtype):
+    """Contract canonical 12SC propagator into ``[16, 4, 4, local_t]``.
+
+    Independent index pairing matching ``pyqcu.testing.quda.test_pion_c2``
+    and the original huzc ``MesonC2`` convention (gamma acts on spin, color
+    closes at source/sink; phase is ``[z, y, x]`` local coordinates).
+    """
+    torch = _torch_contract_module(local_prop)
+    q = local_prop.reshape(4, 3, 4, 3, *local_prop.shape[-4:])
+    g5 = table[15]
+    anti = torch.einsum("ab,bjciwxyz,cd->adjiwxyz",
+                        g5, q.conj(), g5)
+    anti = anti.permute(0, 1, 3, 2, 4, 5, 6, 7)
+    p2 = q.permute(2, 0, 3, 1, 4, 5, 6, 7)
+    phase_dev = torch.as_tensor(phase, dtype=local_prop.dtype,
+                                device=local_prop.device)
+    if tuple(phase_dev.shape) == tuple(reversed(tuple(local_prop.shape[-4:-1]))):
+        phase_dev = phase_dev.permute(2, 1, 0).contiguous()
+    channels = []
+    for gm in table:
+        c2 = torch.einsum(
+            "abjixyzt,bc,cdjixyzt,de,xyz->aet",
+            anti, gm, p2, gm, phase_dev)
+        channels.append(c2)
+    return torch.stack(channels, dim=0).contiguous()
+
+
+def _torch_contract_module(local_prop):
+    return _contract_module_of(local_prop)
+
+
+def _contract_module_of(tensor):
+    import torch
+    return torch
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    spin_V, spin_V_path = _load_spin_basis(args.spin_basis, SCRIPT_DIR)
+    if args.no_spin_transform:
+        spin_V, spin_V_path = None, None
+    lqcd_root = _lqcd_root(args.lqcd_root)
+    clover_mod = _load_module(
+        lqcd_root / "include" / "clover" / "include_information_clover.py",
+        "_huzc_include_information_clover")
+    clover = clover_mod.Inform_clover(int(args.ens))
+    lat = tuple(int(v) for v in (args.lat if args.lat is not None else clover.size))
+    grid = tuple(int(v) for v in args.grid)
+    if math.prod(grid) <= 0 or any(lat[i] % grid[i] for i in range(4)):
+        raise SystemExit(f"grid {grid} does not divide lattice {lat}")
+    csw = (float(args.csw) if args.csw is not None
+           else float(clover.vI0) ** -3)
+    if args.lime:
+        gauge_path = Path(args.lime).expanduser()
+    else:
+        gauge_path = (ORIGINAL_GAUGE_FOLDER / clover.cfg_name
+                      / f"{clover.cfg_name}_cfg_{int(args.cfg_id)}.lime")
+    if args.t_list is None:
+        args.t_list = list(range(int(lat[3])))
+
+    import torch
+    for name, fallback in (("uint16", torch.int16),
+                           ("uint32", torch.int32),
+                           ("uint64", torch.int64)):
+        if not hasattr(torch, name):
+            setattr(torch, name, fallback)
+    import pyquda
+    import pyquda_utils.core as core
+    from pyquda_utils import io
+    from pyquda.field import LatticeGauge
+    from pyquda.enum_quda import (QudaMassNormalization, QudaPrecision)
+
+    t_init = perf_counter()
+    pyquda.init(grid_size=list(grid), latt_size=list(lat),
+                backend="torch", backend_target="hip",
+                resource_path=str(args.resource_path or ""),
+                enable_nvshmem=False,
+                enable_tuning=bool(args.enable_tuning),
+                enable_device_memory_pool=False,
+                enable_pinned_memory_pool=False)
+    size = int(pyquda.getMPISize())
+    rank = int(pyquda.getMPIRank())
+    if size != math.prod(grid):
+        raise SystemExit(f"MPI size {size} != grid product {math.prod(grid)}")
+    gdev = int(pyquda.getArrayDevice())
+    torch.cuda.set_device(gdev)
+    torch.set_default_device(f"cuda:{gdev}")
+    device = torch.device("cuda", gdev)
+    comm = pyquda.getMPIComm() if hasattr(pyquda, "getMPIComm") else None
+    sync = lambda: torch.cuda.synchronize(device)
+    timer = _RefTimer(rank, comm, sync=sync)
+    timer.add("pyquda_init", perf_counter() - t_init)
+    if rank == 0:
+        print(
+            f"PYQCU::HUZC_REF_QUDA: init ens={int(args.ens)} "
+            f"cfg={int(args.cfg_id)} lat={lat} grid={grid} "
+            f"local={tuple(lat[i] // grid[i] for i in range(4))} "
+            f"device={device} rank={rank} size={size} "
+            f"torch={torch.__version__} pyquda={pyquda.__version__} "
+            f"csw={csw:.12g} mass={args.mass:.12g} tol={args.tol:.3g}",
+            flush=True)
+
+    info = core.LatticeInfo(list(lat), t_boundary=-1,
+                            anisotropy=float(args.xi_0) / float(args.nu))
+
+    def _load_gauge():
+        raw = io.readQIOGauge(str(gauge_path))
+        arr = torch.as_tensor(raw.data).to(device=device).contiguous()
+        gauge = LatticeGauge(info, 4, arr)
+        sync()
+        return gauge
+
+    gauge = timer.measure("gauge_load", _load_gauge)
+
+    def _smear():
+        gauge.stoutSmear(int(args.stout_nstep), float(args.stout_rho),
+                         int(args.stout_dir_ignore))
+        sync()
+
+    if int(args.stout_nstep) > 0:
+        timer.measure("stout_smear", _smear)
+    else:
+        timer.add("stout_smear", 0.0)
+
+    mg_config = ([[4, 6, 2, 6], [6, 4, 6, 3]]
+                 if args.multigrid == "reference" else None)
+    dirac = timer.measure(
+        "dirac_create", core.getDirac, info, float(args.mass),
+        float(args.tol), int(args.max_iter), float(args.xi_0), csw, csw,
+        mg_config)
+    # QUDA production c128 MG uses a double outer solve with single-precision
+    # sloppy/preconditioner coarse levels (double coarse MG is not compiled in
+    # the Z100SM QUDA build).  Non-MG solves use all double precision.
+    prec_d = QudaPrecision.QUDA_DOUBLE_PRECISION
+    prec_s = (QudaPrecision.QUDA_SINGLE_PRECISION
+              if mg_config is not None else prec_d)
+    dirac.setPrecision(cuda=prec_d, sloppy=prec_s, precondition=prec_s,
+                       refinement_sloppy=prec_s, eigensolver=prec_s)
+    dirac.invert_param.mass_normalization = \
+        QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
+    dirac.invert_param.tol = float(args.tol)
+    dirac.invert_param.maxiter = int(args.max_iter)
+    timer.measure("load_gauge", dirac.loadGauge, gauge)
+
+    table, pmodes = timer.measure(
+        "gamma_phase_setup", lambda: (_gamma_table(lqcd_root, torch, device),
+                                      _pmodes(lqcd_root, int(args.mom))))
+    pnum = len(pmodes)
+    coord = tuple(int(v) for v in pyquda.getGridCoord())
+    local_shape = tuple(lat[i] // grid[i] for i in range(4))
+    lx, ly, lz, lt = local_shape
+    x_global = int(coord[0]) * lx + np.arange(lx, dtype=np.float64)
+    y_global = int(coord[1]) * ly + np.arange(ly, dtype=np.float64)
+    z_global = int(coord[2]) * lz + np.arange(lz, dtype=np.float64)
+    phases = []
+    for _pz, _py, _px in pmodes:
+        phase = np.exp(
+            -2.0j * np.pi * (
+                _px * x_global[None, None, :] / lat[0]
+                + _py * y_global[None, :, None] / lat[1]
+                + _pz * z_global[:, None, None] / lat[2]
+            )).astype(np.complex128)
+        phases.append(np.ascontiguousarray(phase))
+
+    global_t = int(lat[3])
+    t0 = int(coord[3]) * lt
+    t1 = t0 + lt
+    c2 = np.zeros((pnum, 16, 4, 4, global_t, global_t), dtype=np.complex128)
+    out_dir = Path(args.out_dir)
+    if rank == 0:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    comm.Barrier()
+
+    for tsrc in args.t_list:
+        tsrc = int(tsrc)
+        if not 0 <= tsrc < global_t:
+            raise ValueError(f"tsrc {tsrc} outside [0,{global_t})")
+
+        def _invert():
+            prop = core.invert(dirac=dirac, source_type="point",
+                               t_srce=[0, 0, 0, tsrc], mrhs=int(args.mrhs))
+            sync()
+            return prop
+
+        prop = timer.measure(f"quda_invert[tsrc={tsrc}]", _invert)
+
+        def _propagator_canonical():
+            # Extract each source component in canonical PyQCU layout
+            # [12, spin_out, color_out, x, y, z, t] for the shared contraction.
+            local_prop = np.zeros(
+                (12, 4, 3, lx, ly, lz, lt), dtype=np.complex128)
+            for spin in range(4):
+                for color in range(3):
+                    field = prop.getFermion(spin, color)
+                    lex = field.lexico(force_numpy=True)
+                    local_prop[spin * 3 + color] = np.transpose(
+                        lex, (4, 5, 3, 2, 1, 0))
+            if args.save_raw_propagator_dir:
+                raw_dir = Path(args.save_raw_propagator_dir)
+                raw_dir.mkdir(parents=True, exist_ok=True)
+                np.save(raw_dir / f"raw_t{tsrc}_rank{rank}.npy", local_prop)
+            if spin_V is not None:
+                # QUDA solves in its own spin basis: P_py = V^dagger P_q V.
+                local = local_prop.reshape(4, 3, 4, 3, lx, ly, lz, lt)
+                moved = np.transpose(local, (0, 2, 1, 3, 4, 5, 6, 7))
+                m2 = moved.reshape(4, 4, -1)
+                r2 = np.einsum("is,ijr,ja->sar", spin_V, m2,
+                               spin_V.conj(), optimize=True)
+                r = r2.reshape(moved.shape)
+                local_prop = np.ascontiguousarray(
+                    np.transpose(r, (0, 2, 1, 3, 4, 5, 6, 7))
+                    .reshape(12, 4, 3, lx, ly, lz, lt))
+            return torch.as_tensor(local_prop, device=device,
+                                   dtype=torch.complex128).contiguous()
+
+        local_prop = timer.measure(
+            f"propagator_assemble[tsrc={tsrc}]", _propagator_canonical)
+
+        def _contract():
+            local_c2 = torch.zeros((pnum, 16, 4, 4, lt), dtype=torch.complex128,
+                                   device=device)
+            for ip, phase in enumerate(phases):
+                local_c2[ip] = _contract_local(local_prop, table, phase, torch)
+            sync()
+            local_np = local_c2.cpu().numpy()
+            local_fill = np.zeros((pnum, 16, 4, 4, global_t),
+                                  dtype=np.complex128)
+            local_fill[..., t0:t1] = local_np
+            return comm.allreduce(local_fill, op=pyquda_mpi_sum())
+
+        global_slice = timer.measure(f"contraction[tsrc={tsrc}]", _contract)
+        if rank == 0:
+            c2[..., tsrc, :] = global_slice
+            print(f"PYQCU::HUZC_REF_QUDA: tsrc={tsrc} "
+                  f"shape={tuple(local_prop.shape)}", flush=True)
+        comm.Barrier()
+
+    def _save():
+        if rank != 0:
+            return
+        precision_label = str(float(args.tol))
+        for ip, (pz, py, px) in enumerate(pmodes):
+            filename = (
+                f"MesonC2_NoTraceLoopGM_PiontSource_mq{float(args.mass):g}"
+                f"_precise{precision_label}_Px{px}Py{py}Pz{pz}.pkl")
+            path = out_dir / filename
+            with path.open("wb") as handle:
+                pickle.dump(c2[ip], handle)
+            print(f"SAVED {path} shape={c2[ip].shape}", flush=True)
+
+    timer.measure("pickle_save", _save)
+    comm.Barrier()
+    timer.summary(
+        script="refer/huzc/runs/main_pion_C2-quda.py",
+        backend="quda", pyquda_backend=args.pyquda_backend,
+        ens=int(args.ens), cfg_id=int(args.cfg_id),
+        lattice=list(lat), grid=list(grid), local_shape=list(local_shape),
+        dtype="complex128", mass=float(args.mass), csw=float(csw),
+        tol=float(args.tol), max_iter=int(args.max_iter),
+        multigrid=str(args.multigrid), mrhs=int(args.mrhs),
+        t_list=[int(v) for v in args.t_list], mom=int(args.mom),
+        gauge=str(gauge_path), Resource_path=str(args.resource_path),
+        spin_basis=None if spin_V_path is None else str(spin_V_path),
+        device=str(device), rank=rank, mpi_size=size,
+        host=socket.gethostname())
     return 0
 
-if __name__ == '__main__':
-    comm,mpisize,rank = MPI_init()
-    import traceback
-    from include import bash2py
-    try:
-        import argparse
-        parser = argparse.ArgumentParser(description='Process some integers.')
-        parser.add_argument('-ens',          type=int,             help='ensemble')
-        parser.add_argument('-cfg_id',       type=int,             help='conf_id')
-        parser.add_argument('-grid_size',    type=bash2py.IntList, help='[Gx,Gy,Gz,Gt]')
-        parser.add_argument('-mom',          type=int,             help='momentum')
-        parser.add_argument('-mq',           type=str,           help='quark mass')
-        parser.add_argument('-precise',      type=str,           help='...')
-        args = parser.parse_args()
-        if (rank==0): print(args)
-        main(
-            args.ens,args.cfg_id, 
-            args.grid_size, args.mom, 
-            args.mq,args.precise
-        )
 
-    except Exception as e:
-        general.cprint(f"Error in process {rank}: {str(e)}")
-        traceback.print_exc()
-        comm.Abort(1)
+def pyquda_mpi_sum():
+    """Return the MPI SUM reduction op (imported lazily for CPU-only tools)."""
+    from mpi4py import MPI
+    return MPI.SUM
 
+
+if __name__ == "__main__":
+    raise SystemExit(main())

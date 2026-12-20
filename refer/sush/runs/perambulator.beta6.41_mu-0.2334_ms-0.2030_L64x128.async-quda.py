@@ -1,464 +1,463 @@
-"""GPU MRHS inversion + independent CPU contraction; physical inputs are fixed.
+#!/usr/bin/env python3
+"""PyQUDA/QUDA reference instance for the sush perambulator generator.
 
-Launch using the adjacent .async.sh script. MPI/CUDA initialization is inside
-main() because spawn imports this file again in the CPU-only child process.
+The original sush script ran on a 16-rank remote cluster with CuPy and a
+multiprocessing CPU contraction worker.  This runnable reference keeps the
+same physics, file convention and output layout
+``[T, spin_out, spin_in, eigen_sink, eigen_source]`` (``tXXX_<eigen>.npy``)
+while using PyQUDA's torch/HIP backend and a synchronous contraction that is
+portable to the AC9R Hygon DCU cluster.  The companion ``-qcu.py`` script
+provides the PyQCU replacement and the same local CLI options; the
+``compare_quda_qcu_cpu.py`` script checks numerical file agreement on CPU.
+
+Key stages are timed on rank 0 with ``QUDA_REF_STAGE_TIMING`` lines and one
+``QUDA_REF_TIMING_SUMMARY`` JSON line.
+
+Original remote invocation (``python ...-quda.py CONFIG_ID``) remains
+accepted; local L24/L32 reference runs pass ``--lat``, ``--grid``, ``--lime``,
+``--eigen-file``, ``--eigen-file-time``, ``--t-list``, ``--source-range`` and
+``--out-prefix``.
 """
-from contextlib import ExitStack
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
 import math
-import multiprocessing as mp
-from multiprocessing import shared_memory
 import os
-from pathlib import Path
-import queue
+import socket
 import sys
+from pathlib import Path
 from time import perf_counter
-import traceback
-from uuid import uuid4
 
+import numpy as np
 
-# ---------------- Fixed inputs, corresponding to the original program ----------------
-grid_size = [1, 1, 1, 16]
-latt_size = [64, 64, 64, 128]
-Ne, Ns, Nc = 300, 4, 3
-source_range = range(300)
-t_list = range(0, 128, 1)
-project_path = "/public/home/sush/EasyDistillation"
-resource_path = project_path + "/work/resource/beta6.41_mu-0.2334_ms-0.2030_L64x128/H20"
-file_path = (
+SCRIPT_DIR = Path(__file__).resolve().parent
+FILE_PATH = (
     "/public/home/sunp/sunpeng_public/HMC_2026_01_09/"
     "hmc_tune_sunpeng_v3_fix_mass_2334_2030_b6.41_u0_64_128/"
     "beta6.41_mu-0.2334_ms-0.2030_L64x128_cfg_"
 )
-eigen_path = "/public/group/lqcd/sush/eigenvectors/beta6.41_mu-0.2334_ms-0.2030_L64x128"
-out_prefix = "/nexdata/project/lqcd/sush/perambulators/beta6.41_mu-0.2334_ms-0.2030_L64x128"
-# out_prefix = "/public/home/sush/EasyDistillation/work/new/perambulators"
-eigen_name = "e300_stout_smear_10_0.12"
+EIGEN_PATH = "/public/group/lqcd/sush/eigenvectors/beta6.41_mu-0.2334_ms-0.2030_L64x128"
+OUT_PREFIX = "/nexdata/project/lqcd/sush/perambulators/beta6.41_mu-0.2334_ms-0.2030_L64x128"
+EIGEN_NAME = "e300_stout_smear_10_0.12"
+CONF_T_LIST = {
+    2340: list(range(128)),
+    2460: list(range(62, 128)),
+    2700: list(range(128)),
+    2780: [127], 2800: [78, 127], 2820: [56, 127], 2840: [60, 127],
+    2860: [127], 2880: [127], 2900: [127], 2920: [127], 2940: [127],
+    2980: [127], 3020: [127], 3040: [66, 128, 1], 3060: [92, 128, 1],
+    3080: [71, 128, 1],
+}
+DEFAULT_GRID = [1, 1, 1, 16]
+DEFAULT_LAT = [64, 64, 64, 128]
 
 
-def new_shared_array(shape):
-    import numpy as np
-    memory = shared_memory.SharedMemory(create=True, size=math.prod(shape) * 16)
-    try:
-        array = np.ndarray(shape, dtype="<c16", buffer=memory.buf)
-    except BaseException:
-        memory.unlink()
-        memory.close()
-        raise
-    return memory, array
+class _RefTimer:
+    def __init__(self, rank: int, comm, sync=None) -> None:
+        self.rank = int(rank)
+        self.comm = comm
+        self.sync = sync
+        self._t0 = perf_counter()
+        self.stages: list[tuple[str, float]] = []
+
+    def sync_now(self) -> None:
+        if self.sync is not None:
+            self.sync()
+
+    def add(self, label: str, seconds: float) -> None:
+        self.stages.append((label, float(seconds)))
+        if self.rank == 0:
+            print(f"QUDA_REF_STAGE_TIMING stage={label} "
+                  f"seconds={float(seconds):.6f}", flush=True)
+
+    def measure(self, label: str, fn, *args, **kwargs):
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.sync_now()
+        started = perf_counter()
+        result = fn(*args, **kwargs)
+        self.sync_now()
+        if self.comm is not None:
+            self.comm.Barrier()
+        self.add(label, perf_counter() - started)
+        return result
+
+    def summary(self, **meta) -> None:
+        total = perf_counter() - self._t0
+        if self.rank == 0:
+            payload = {
+                "stages": [{"stage": name, "seconds": value}
+                           for name, value in self.stages],
+                "total_seconds": total,
+            }
+            payload.update(meta)
+            print("QUDA_REF_TIMING_SUMMARY " + json.dumps(
+                payload, sort_keys=True), flush=True)
 
 
-def attach_shared_array(description):
-    import numpy as np
-    name, shape = description
-    memory = shared_memory.SharedMemory(name=name)
-    return memory, np.ndarray(shape, dtype="<c16", buffer=memory.buf)
+def _load_spin_basis(path_value: str | None, script_dir: Path):
+    if path_value is None:
+        candidate = script_dir / "quda_spin_basis_V.json"
+        if not candidate.is_file():
+            return None, None
+        path_value = str(candidate)
+    path = Path(path_value).expanduser()
+    payload = json.loads(path.read_text())
+    raw = payload.get("V", payload) if isinstance(payload, dict) else payload
+    matrix = np.asarray([[complex(v) for v in row] for row in raw],
+                        dtype=np.complex128)
+    if matrix.shape != (4, 4):
+        raise ValueError(f"spin basis matrix must be 4x4, got {matrix.shape}")
+    if not np.allclose(matrix @ matrix.conj().T, np.eye(4),
+                       rtol=0.0, atol=1e-10):
+        raise ValueError("spin basis matrix V is not unitary")
+    return matrix, path
 
 
-def save_perambulator(path, data):
-    import numpy as np
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}.partial")
-    stream = temporary.open("xb")
-    try:
-        with stream:
-            np.save(stream, data, allow_pickle=False)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+def _parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("conf_id", nargs="?", type=int, default=None,
+                   help="configuration id (reference positional argument)")
+    p.add_argument("--conf-id", dest="conf_id_opt", type=int, default=None)
+    p.add_argument("--lat", nargs=4, type=int, default=DEFAULT_LAT)
+    p.add_argument("--grid", nargs=4, type=int, default=DEFAULT_GRID)
+    p.add_argument("--lime", default=None,
+                   help="explicit LIME/QIO gauge file (overrides remote path)")
+    p.add_argument("--eigen-dir", default=EIGEN_PATH)
+    p.add_argument("--eigen-name", default=EIGEN_NAME)
+    p.add_argument("--eigen-file", default=None,
+                   help="single npy eigenvector file for local runs")
+    p.add_argument("--eigen-file-time", type=int, default=None,
+                   help="global time defining --eigen-file (other times zero)")
+    p.add_argument("--out-prefix", default=OUT_PREFIX)
+    p.add_argument("--source-range", nargs="+", type=int, default=None)
+    p.add_argument("--t-list", nargs="+", type=int, default=None)
+    p.add_argument("--mass", type=float, default=-0.2334)
+    p.add_argument("--csw", type=float, default=1.140825606017)
+    p.add_argument("--tol", type=float, default=1e-9)
+    p.add_argument("--max-iter", type=int, default=10000)
+    p.add_argument("--stout-nstep", type=int, default=1)
+    p.add_argument("--stout-rho", type=float, default=0.125)
+    p.add_argument("--stout-dir-ignore", type=int, default=4)
+    p.add_argument("--multigrid", choices=("reference", "none"),
+                   default="reference")
+    p.add_argument("--pyquda-backend", choices=("torch",), default="torch")
+    p.add_argument("--resource-path", default="")
+    p.add_argument("--enable-tuning", action="store_true")
+    p.add_argument("--spin-basis", default=None,
+                   help="4x4 QUDA/PyQCU spin-basis matrix V JSON")
+    p.add_argument("--no-spin-transform", action="store_true",
+                   help="diagnostic: solve/compare in QUDA basis")
+    args = p.parse_args(argv)
+    if args.conf_id is None:
+        args.conf_id = args.conf_id_opt
+    elif args.conf_id_opt is not None and int(args.conf_id_opt) != int(args.conf_id):
+        p.error("positional conf_id and --conf-id disagree")
+    if args.source_range is None:
+        args.source_range = list(range(300))
+    if args.t_list is None:
+        if args.conf_id in CONF_T_LIST:
+            args.t_list = list(CONF_T_LIST[args.conf_id])
+        else:
+            args.t_list = list(range(int(args.lat[3])))
+    return args
 
 
-def cpu_contraction(eigen_description, slot_descriptions, output_description,
-                    tasks, free_slots, messages, cpu_cores, rank):
-    """CPU-only child: no CuPy, PyQUDA or MPI imports in this function."""
-    os.sched_setaffinity(0, cpu_cores)
-    for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[key] = "7"
-    memories = []
-    try:
-        import numpy as np
-        # Verify NumPy complex matrix multiplication before acknowledging startup.
-        np.matmul(np.eye(1, dtype=np.complex128), np.eye(1, dtype=np.complex128))
-        memory, eigen_dagger = attach_shared_array(eigen_description)
-        memories.append(memory)
-        eigen_dagger.flags.writeable = False
-        slots = []
-        for description in slot_descriptions:
-            memory, array = attach_shared_array(description)
-            memories.append(memory)
-            slots.append(array)
-        memory, output = attach_shared_array(output_description)
-        memories.append(memory)
-        messages.put(("ready",))
-        while True:
-            task = tasks.get()
-            if task is None:
-                break
-            if task[0] == "finish_time":
-                messages.put(("finished", task[1]))
-                continue
-            _, slot, source_t, source_index, eigen_index = task
-            start = perf_counter()
-            sv = slots[slot]  # [e,t,z,y,x/2,i,j,a], read-only until done.
-            for t in range(eigen_dagger.shape[0]):
-                # q=(e,z,y,x/2,a): A[k,q] B[q,(i,j)]. A is ALREADY conjugated.
-                a = eigen_dagger[t].reshape(eigen_dagger.shape[1], -1)
-                b = np.asfortranarray(
-                    sv[:, t].transpose(0, 1, 2, 3, 6, 4, 5).reshape(-1, 16)
-                )
-                c = np.matmul(a, b)  # A is already conjugated; no extra conjugation.
-                output[t, :, :, :, source_index] = c.reshape(-1, 4, 4).transpose(1, 2, 0)
-            contraction_time = perf_counter() - start
-            messages.put(("contracted", source_t, source_index, eigen_index, contraction_time))
-            # Ownership is returned ONLY after every read of this slot is complete.
-            free_slots.put(slot)
-        messages.put(("stopped",))
-    except BaseException:
-        messages.put(("error", traceback.format_exc()))
-        raise
-    finally:
-        for memory in memories:
-            memory.close()  # The parent owns unlink().
+def _eigen_local(array: np.ndarray, local_shape: tuple[int, int, int],
+                 coord: tuple[int, int, int, int],
+                 full_spatial: tuple[int, int, int]) -> np.ndarray:
+    """Return canonical local ``[Ne, 3, lx, ly, lz]`` eigenvector array."""
+    arr = np.asarray(array)
+    if not np.issubdtype(arr.dtype, np.complexfloating):
+        raise ValueError(f"eigenvector must be complex, got {arr.dtype}")
+    lx, ly, lz = local_shape
+    if arr.ndim == 4 and arr.shape == (3, lx, ly, lz):
+        arr = arr[None]
+    elif arr.ndim == 4 and arr.shape[0] == 3 and arr.shape[1:] == full_spatial:
+        x0, y0, z0 = (int(coord[i]) * local_shape[i] for i in range(3))
+        arr = arr[None, :, x0:x0 + lx, y0:y0 + ly, z0:z0 + lz]
+    elif arr.ndim == 5 and arr.shape[1:] == (3, lx, ly, lz):
+        pass
+    elif arr.ndim == 5 and arr.shape[1:] == (lz, ly, lx, 3):
+        arr = np.transpose(arr, (0, 4, 3, 2, 1))
+    elif arr.ndim == 5 and arr.shape[1:-1] == tuple(full_spatial[::-1]):
+        # Reference layout [Ne, z, y, x, color] on the global lattice.
+        transposed = np.transpose(arr, (0, 4, 3, 2, 1))
+        x0, y0, z0 = (int(coord[i]) * local_shape[i] for i in range(3))
+        arr = transposed[:, :, x0:x0 + lx, y0:y0 + ly, z0:z0 + lz]
+    else:
+        raise ValueError(
+            f"cannot interpret eigenvector shape {arr.shape} for local "
+            f"shape {(lx, ly, lz)}")
+    return np.ascontiguousarray(arr, dtype=np.complex128)
 
 
-class PerambulatorGenerator:
-    def __init__(self):
-        import cupy as cp
-        from mpi4py import MPI
-        from pyquda_utils import core
-        from pyquda import enum_quda
-
-        self.latt_info = core.LatticeInfo(latt_size, t_boundary=-1, anisotropy=1.0)
-        self.source_range = source_range
-        self.dirac = core.getDirac(
-            self.latt_info, -0.2334, 1e-9, 10000, 1.0,
-            1.140825606017, 1.140825606017, [[8, 8, 4, 2], [4, 4, 8, 2]],
-        )
-        self.dirac.invert_param.verbosity = enum_quda.QudaVerbosity.QUDA_SUMMARIZE
-        self.dirac.multigrid.param.setup_use_mma = [0] * 5
-        self.dirac.multigrid.param.dslash_use_mma = [0] * 5
-        self.rank = core.getMPIRank()
-        self.cores = sorted(os.sched_getaffinity(0))
-        if len(self.cores) < 8:
-            raise RuntimeError("This script needs 8 CPU cores per MPI rank.")
-        lx, ly, lz, lt = self.latt_info.size
-        self.memories = []
-        self.shared_names_linked = True
-        self.registered = []
-        self.worker = None
-        self.gauge_loaded = False
-        self.queues = []
-        self.timings = {}
-
-        # Two host result slots permit CPU contraction while the GPU advances.
-        eigen_shape = (lt, Ne, 2, lz, ly, lx // 2, Nc)
-        sv_shape = (2, lt, lz, ly, lx // 2, Ns, Ns, Nc)
-        output_shape = (lt, Ns, Ns, Ne, len(self.source_range))
-        needed = 16 * (math.prod(eigen_shape) + 2 * math.prod(sv_shape) + math.prod(output_shape))
-        local_comm = MPI.COMM_WORLD.Split_type(MPI.COMM_TYPE_SHARED)
-        node_needed = local_comm.reduce(needed, op=MPI.SUM, root=0)
-        shm_error = None
-        if local_comm.rank == 0:
-            hostname = MPI.Get_processor_name()
-            try:
-                fs = os.statvfs("/dev/shm")
-                available = fs.f_bavail * fs.f_frsize
-                if node_needed > available:
-                    gib = 1024**3
-                    shm_error = (
-                        f"{hostname}: /dev/shm needs {node_needed / gib:.2f} GiB, "
-                        f"only {available / gib:.2f} GiB available"
-                    )
-            except OSError as exc:
-                shm_error = f"{hostname}: cannot check /dev/shm: {exc}"
-        local_comm.Free()
-        shm_errors = [error for error in MPI.COMM_WORLD.allgather(shm_error) if error]
-        if shm_errors:
-            raise MemoryError("\n".join(shm_errors))
-        try:
-            self.eigen_memory, self.eigen_dagger = self.allocate(eigen_shape)
-            self.slots = [self.allocate(sv_shape) for _ in range(2)]
-            self.output_memory, self.output = self.allocate(output_shape)
-            self._SV = cp.empty(sv_shape, dtype="<c16")
-        except BaseException:
-            self.close()
-            raise
-
-    def allocate(self, shape):
-        memory, array = new_shared_array(shape)
-        self.memories.append(memory)
-        return memory, array
-
-    def stout_smear(self, nstep, rho, dir_ignore=3):
-        self.gauge_field_smear.stoutSmear(nstep, rho, dir_ignore)
-
-    def start_cpu(self):
-        import cupy as cp
-        ctx = mp.get_context("spawn")  # Never fork an initialized MPI/CUDA rank.
-        self.tasks = ctx.SimpleQueue()  # Direct delivery; no Python feeder thread.
-        self.free_slots = ctx.Queue()
-        self.messages = ctx.Queue()
-        self.queues = [self.tasks, self.free_slots, self.messages]
-        for slot in range(2):
-            self.free_slots.put(slot)
-        describe = lambda memory, array: (memory.name, array.shape)
-        self.worker = ctx.Process(
-            target=cpu_contraction,
-            args=(describe(self.eigen_memory, self.eigen_dagger),
-                  [describe(*slot) for slot in self.slots],
-                  describe(self.output_memory, self.output), self.tasks,
-                  self.free_slots, self.messages, self.cores[1:8], self.rank),
-        )
-        self.worker.start()
-        self.wait_cpu("ready")
-        # Both processes have mapped the arrays. Remove the names so a forced
-        # job exit releases the pages as soon as those mappings are gone.
-        self.unlink_shared_arrays()
-        os.sched_setaffinity(0, self.cores[:1])
-        self.eigen_dagger.flags.writeable = False
-        try:
-            for _, array in self.slots:
-                cp.cuda.runtime.hostRegister(array.ctypes.data, array.nbytes, 0)
-                self.registered.append(array.ctypes.data)
-        except cp.cuda.runtime.CUDARuntimeError:
-            for pointer in self.registered:
-                cp.cuda.runtime.hostUnregister(pointer)
-            self.registered.clear()
-            print(f"rank={self.rank}: hostRegister failed; using synchronous D2H.", flush=True)
-
-    def check_cpu(self):
-        if self.worker.exitcode is not None:
-            raise RuntimeError(f"CPU contraction worker exited: {self.worker.exitcode}")
-
-    def log_cpu_result(self, message):
-        if message[0] == "error":
-            raise RuntimeError(message[1])
-        if message[0] != "contracted":
-            return False
-        _, source_t, source_index, eigen, cpu_time = message
-        invert_time, copy_time, wait_time, used, free, total = self.timings.pop((source_t, source_index))
-        print(f"rank={self.rank}, t_source={source_t}, Ne = {eigen}: "
-              f"GPU inv t = {invert_time:.4f} sec, CPU contraction t = {cpu_time:.4f} sec, "
-              f"device mem: {used:.3f} GiB, free: {free:.3f} GiB, total: {total:.3f} GiB, "
-              f"D2H = {copy_time:.4f} sec, buffer wait = {wait_time:.6f} sec.", flush=True)
-        return True
-
-    def collect_cpu_logs(self):
-        # Logging never waits for a contraction; QUDA may continue immediately.
-        while True:
-            try:
-                message = self.messages.get_nowait()
-            except queue.Empty:
-                return
-            if not self.log_cpu_result(message):
-                raise RuntimeError(f"Unexpected CPU worker message: {message}")
-
-    def wait_cpu(self, kind, source_t=None):
-        while True:
-            try:
-                message = self.messages.get(timeout=0.2)
-            except queue.Empty:
-                self.check_cpu()
-                continue
-            if self.log_cpu_result(message):
-                continue
-            if message[0] != kind or (source_t is not None and message[1] != source_t):
-                raise RuntimeError(f"Unexpected CPU worker message: {message}")
-            return
-
-    def calc(self, t):
-        import cupy as cp
-        from pyquda_utils import core
-        if self.worker is None:
-            self.start_cpu()
-        if not self.gauge_loaded:
-            self.dirac.loadGauge(self.gauge_field_smear)
-            self.gauge_loaded = True
-        lx, ly, lz, lt = self.latt_info.size
-        gt = self.latt_info.grid_coord[3]
-        for source_index, eigen in enumerate(self.source_range):
-            self.collect_cpu_logs()
-            start = perf_counter()
-            # Exactly the original four-spin MRHS source and inversion.
-            v = core.MultiLatticeFermion(self.latt_info, Ns)
-            v.data[...] = 0
-            if gt * lt <= t < (gt + 1) * lt:
-                vector = cp.asarray(self.eigen_dagger[t % lt, eigen].conj())
-                for spin in range(Ns):
-                    data = v[spin].data.reshape(2, lt, lz, ly, lx // 2, Ns, Nc)
-                    data[:, t % lt, :, :, :, spin, :] = vector
-                del vector
-            solution = self.dirac.invertMultiSrc(v)
-            cp.cuda.runtime.deviceSynchronize()
-            invert_time = perf_counter() - start
-            wait_start = perf_counter()
-            while True:
-                self.check_cpu()
-                try:
-                    slot = self.free_slots.get(timeout=0.2)
-                    break
-                except queue.Empty:
-                    self.collect_cpu_logs()
-            wait_time = perf_counter() - wait_start
-            for spin in range(Ns):
-                self._SV.reshape(-1, Ns, Ns, Nc)[:, :, spin, :] = solution[spin].data.reshape(-1, Ns, Nc)
-            del solution, v
-            copy_start = perf_counter()
-            # Wait for the COPY, then deliver the slot directly. Do NOT wait for
-            # CPU contraction: the next loop iteration starts the next inversion.
-            self._SV.get(out=self.slots[slot][1], blocking=True)
-            copy_time = perf_counter() - copy_start
-            # Device-wide usage after this source's inversion/copy, including
-            # QUDA and CuPy memory pools. Store it with this exact source index.
-            free, total = cp.cuda.runtime.memGetInfo()
-            self.timings[(t, source_index)] = (
-                invert_time, copy_time, wait_time,
-                (total-free)/1024**3, free/1024**3, total/1024**3,
-            )
-            self.tasks.put(("contract", slot, t, source_index, eigen))
-            self.collect_cpu_logs()
-        # FIFO marker: all sources for this time must finish BEFORE MPI gather.
-        self.tasks.put(("finish_time", t))
-        self.wait_cpu("finished", t)
-        if self.timings:
-            raise RuntimeError("Missing CPU timing messages at end of source time.")
-        return self.output
-
-    def unlink_shared_arrays(self):
-        if self.shared_names_linked:
-            for memory in self.memories:
-                try:
-                    memory.unlink()
-                except FileNotFoundError:
-                    pass
-            self.shared_names_linked = False
-
-    def close(self):
-        # ExitStack attempts the remaining releases even if a cleanup step fails.
-        with ExitStack() as cleanup:
-            cleanup.callback(os.sched_setaffinity, 0, self.cores)
-            for memory in self.memories:
-                cleanup.callback(memory.close)
-            cleanup.callback(self.unlink_shared_arrays)
-            if self.registered:
-                import cupy as cp
-                for pointer in self.registered:
-                    cleanup.callback(cp.cuda.runtime.hostUnregister, pointer)
-            for q in self.queues:
-                cleanup.callback(q.close)
-                if hasattr(q, "cancel_join_thread"):
-                    cleanup.callback(q.cancel_join_thread)
-            if self.worker is not None and self.worker.pid is not None:
-                try:
-                    if self.worker.is_alive():
-                        self.tasks.put(None)
-                        self.worker.join(timeout=10)
-                finally:
-                    if self.worker.is_alive():
-                        self.worker.terminate()
-                        self.worker.join(timeout=10)
-                        if self.worker.is_alive():
-                            self.worker.kill()
-                    self.worker.join()
-
-
-def load_compress(self, key):
-    """Read the same files; keep the full conjugated eigenbasis in CPU memory."""
-    import numpy as np
-    from pyquda_utils import io
-    self.gauge_field_smear = io.readQIOGauge(f"{file_path}{key}.lime")
-    lx, ly, lz, lt = self.latt_info.size
-    gt = self.latt_info.grid_coord[3]
+def _load_local_eigens(args, coord, local_shape, lt, lat, global_t_list):
+    lx, ly, lz = local_shape
+    full_spatial = (int(lat[0]), int(lat[1]), int(lat[2]))
+    by_time = []
+    if args.eigen_file:
+        array = _eigen_local(np.load(args.eigen_file, allow_pickle=False),
+                             local_shape, coord, full_spatial)
+        ne = int(array.shape[0])
+        for local_t in range(lt):
+            global_t = int(coord[3]) * lt + local_t
+            if (args.eigen_file_time is None
+                    or int(args.eigen_file_time) == global_t):
+                by_time.append(array)
+            else:
+                by_time.append(np.zeros_like(array))
+        stacked = np.stack(by_time, axis=0)
+        return stacked
+    conf = str(int(args.conf_id))
+    base = Path(args.eigen_dir) / conf
+    ne_expected = None
     for local_t in range(lt):
-        global_t = gt * lt + local_t
-        array = np.load(f"{eigen_path}/{key}/{key}_t{global_t:03d}_{eigen_name}.npy", allow_pickle=False)
-        if array.shape != (Ne, lz, ly, lx, Nc) or array.dtype != np.dtype("<c16"):
-            raise ValueError(f"Unexpected eigenvector shape/dtype at t={global_t}: {array.shape}, {array.dtype}")
-        for z in (0, 1):
-            for y in (0, 1):
-                p = (local_t + z + y) % 2
-                np.conjugate(array[:, z::2, y::2, p::2],
-                             out=self.eigen_dagger[local_t, :, 0, z::2, y::2])
-                np.conjugate(array[:, z::2, y::2, 1-p::2],
-                             out=self.eigen_dagger[local_t, :, 1, z::2, y::2])
-        del array
-        print(f"LOAD rank={self.rank} t={global_t}", flush=True)
+        global_t = int(coord[3]) * lt + local_t
+        path = base / f"{conf}_t{global_t:03d}_{args.eigen_name}.npy"
+        array = _eigen_local(np.load(path, allow_pickle=False),
+                             local_shape, coord, full_spatial)
+        if ne_expected is None:
+            ne_expected = int(array.shape[0])
+        by_time.append(array)
+    return np.stack(by_time, axis=0)
 
 
-def main():
-    # Only the configuration changes between Slurm array tasks.
-    if len(sys.argv) != 2 or not sys.argv[1].isdigit():
-        raise ValueError("Usage: python perambulator....async.py CONFIG_ID")
-    conf_id = str(int(sys.argv[1]))
-    
-    conf_id_dict = {}
-    conf_id_dict['2340'] = [x for x in range(128)]
-    conf_id_dict['2460'] = [x for x in range(62, 128, 1)]
-    conf_id_dict['2700'] = [x for x in range(128)]
-    
-    conf_id_dict['2780'] = [127]
-    conf_id_dict['2800'] = [78, 127]
-    conf_id_dict['2820'] = [56, 127]
-    conf_id_dict['2840'] = [60, 127]
-    conf_id_dict['2860'] = [127]
-    conf_id_dict['2880'] = [127]
-    conf_id_dict['2900'] = [127]
-    conf_id_dict['2920'] = [127]
-    conf_id_dict['2940'] = [127]
-    conf_id_dict['2980'] = [127]
-    conf_id_dict['3020'] = [127]
-    conf_id_dict['3040'] = [x for x in {66, 128, 1}]
-    conf_id_dict['3060'] = [x for x in {92, 128, 1}]
-    conf_id_dict['3080'] = [x for x in {71, 128, 1}]
-    
+def _fermion_to_canonical(field) -> np.ndarray:
+    arr = np.asarray(field.lexico(force_numpy=True))
+    # lexico returns [T, Z, Y, X, spin, color] for a LatticeFermion.
+    return np.transpose(arr, (4, 5, 3, 2, 1, 0)).astype(
+        np.complex128, copy=False)
 
-    
-    if conf_id in conf_id_dict.keys():
-        t_list = conf_id_dict[conf_id]
-        
-    for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[key] = "1"
-    from mpi4py import MPI
+
+def _canonical_to_evenodd(field_canonical: np.ndarray, info) -> np.ndarray:
+    # canonical [spin, color, x, y, z, t] -> PyQUDA qdp [t, z, y, x, spin, color]
+    qdp = np.ascontiguousarray(
+        np.transpose(field_canonical, (5, 4, 3, 2, 0, 1)))
+    return np.ascontiguousarray(info.evenodd(qdp, False))
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    spin_V, spin_V_path = _load_spin_basis(args.spin_basis, SCRIPT_DIR)
+    if args.no_spin_transform:
+        spin_V, spin_V_path = None, None
+    lat = tuple(int(v) for v in args.lat)
+    grid = tuple(int(v) for v in args.grid)
+    if any(int(v) <= 0 for v in grid) or any(lat[i] % grid[i] for i in range(4)):
+        raise SystemExit(f"grid {grid} does not divide lattice {lat}")
+
+    import torch
+    for name, fallback in (("uint16", torch.int16),
+                           ("uint32", torch.int32),
+                           ("uint64", torch.int64)):
+        if not hasattr(torch, name):
+            setattr(torch, name, fallback)
     import pyquda
-    from packaging.version import Version
-    if MPI.COMM_WORLD.size != 16:
-        raise ValueError("Launch exactly 16 MPI ranks on two 8-GPU nodes.")
-    # Initialize directly: importing lattice also pulls in unrelated SymPy APIs.
-    pyquda.init(grid_size, backend="cupy", resource_path=resource_path)
-    if Version(pyquda.__version__) < Version("0.9.0"):
-        raise RuntimeError(f"PyQUDA {pyquda.__version__} < required 0.9.0")
-    if MPI.COMM_WORLD.rank == 0:
-        print(f"PyQUDA installed in: {pyquda.__file__}", flush=True)
-    from pyquda_utils.core import gatherLattice, getMPIRank
-    PerambulatorGenerator.load_compress = load_compress
-    destination = Path(out_prefix) / "light" / conf_id
-    if getMPIRank() == 0:
-        destination.mkdir(parents=True, exist_ok=True)
-    MPI.COMM_WORLD.Barrier()
+    import pyquda_utils.core as core
+    from pyquda_utils import io
+    from pyquda.field import LatticeGauge
+    from pyquda.enum_quda import QudaMassNormalization, QudaPrecision
 
-    # Same order as the original: create -> load -> smear -> calc -> gather -> save.
-    perambulator = PerambulatorGenerator()
-    try:
-        perambulator.load_compress(conf_id)
-        perambulator.stout_smear(1, 0.125, 4)
-        for t in t_list:
-            peramb = perambulator.calc(t)
-            peramb_h = gatherLattice(peramb, axes=[0, -1, -1, -1], reduce_op="sum", root=0)
-            if getMPIRank() == 0:
-                path = destination / f"t{t:03d}_{eigen_name}.npy"
-                save_perambulator(path, peramb_h)
-                print(f"SAVED {path} shape={peramb_h.shape}", flush=True)
-        # Other ranks must wait until rank 0 has written the final result.
-        MPI.COMM_WORLD.Barrier()
-        if perambulator.gauge_loaded:
-            perambulator.dirac.freeGauge()
-    finally:
-        perambulator.close()
+    t_init = perf_counter()
+    pyquda.init(grid_size=list(grid), latt_size=list(lat),
+                backend="torch", backend_target="hip",
+                resource_path=str(args.resource_path or ""),
+                enable_nvshmem=False,
+                enable_tuning=bool(args.enable_tuning),
+                enable_device_memory_pool=False,
+                enable_pinned_memory_pool=False)
+    size = int(pyquda.getMPISize())
+    rank = int(pyquda.getMPIRank())
+    if size != math.prod(grid):
+        raise SystemExit(f"MPI size {size} != grid product {math.prod(grid)}")
+    gdev = int(pyquda.getArrayDevice())
+    torch.cuda.set_device(gdev)
+    torch.set_default_device(f"cuda:{gdev}")
+    device = torch.device("cuda", gdev)
+    comm = pyquda.getMPIComm()
+    sync = lambda: torch.cuda.synchronize(device)
+    timer = _RefTimer(rank, comm, sync=sync)
+    timer.add("pyquda_init", perf_counter() - t_init)
+
+    info = core.LatticeInfo(list(lat), t_boundary=-1, anisotropy=1.0)
+    coord = tuple(int(v) for v in pyquda.getGridCoord())
+    local_shape = tuple(lat[i] // grid[i] for i in range(4))
+    lx, ly, lz, lt = local_shape
+    if rank == 0:
+        print(
+            f"PYQCU::SUSH_REF_QUDA: init conf={args.conf_id} "
+            f"lat={lat} grid={grid} local={local_shape} "
+            f"device={device} backend={args.pyquda_backend} "
+            f"mass={args.mass:.12g} csw={args.csw:.12g} tol={args.tol:.3g}",
+            flush=True)
+
+    if args.lime:
+        lime = args.lime
+    else:
+        lime = f"{FILE_PATH}{int(args.conf_id)}.lime"
+
+    def _load_gauge():
+        raw = io.readQIOGauge(str(lime))
+        arr = torch.as_tensor(raw.data).to(device=device).contiguous()
+        gauge = LatticeGauge(info, 4, arr)
+        sync()
+        return gauge
+
+    gauge = timer.measure("gauge_load", _load_gauge)
+
+    def _smear():
+        gauge.stoutSmear(int(args.stout_nstep), float(args.stout_rho),
+                         int(args.stout_dir_ignore))
+        sync()
+
+    if int(args.stout_nstep) > 0:
+        timer.measure("stout_smear", _smear)
+    else:
+        timer.add("stout_smear", 0.0)
+
+    mg_config = ([[8, 8, 4, 2], [4, 4, 8, 2]]
+                 if args.multigrid == "reference" else None)
+    dirac = timer.measure(
+        "dirac_create", core.getDirac, info, float(args.mass),
+        float(args.tol), int(args.max_iter), 1.0, float(args.csw),
+        float(args.csw), mg_config)
+    prec_d = QudaPrecision.QUDA_DOUBLE_PRECISION
+    prec_s = (QudaPrecision.QUDA_SINGLE_PRECISION
+              if mg_config is not None else prec_d)
+    dirac.setPrecision(cuda=prec_d, sloppy=prec_s, precondition=prec_s,
+                       refinement_sloppy=prec_s, eigensolver=prec_s)
+    dirac.invert_param.mass_normalization = \
+        QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
+    dirac.invert_param.tol = float(args.tol)
+    dirac.invert_param.maxiter = int(args.max_iter)
+    timer.measure("load_gauge", dirac.loadGauge, gauge)
+
+    sink_eigs = timer.measure(
+        "eigen_load", _load_local_eigens, args, coord, local_shape[:3], lt,
+        lat, args.t_list)
+    ne_sink = int(sink_eigs.shape[1])
+    ne_total = len(args.source_range)
+    if rank == 0:
+        print(
+            f"PYQCU::SUSH_REF_QUDA: sink eigen basis local shape "
+            f"{tuple(sink_eigs.shape)}, source_range={ne_total}",
+            flush=True)
+
+    global_t = int(lat[3])
+    t0 = int(coord[3]) * lt
+    t1 = t0 + lt
+    destination = Path(args.out_prefix) / "light" / str(int(args.conf_id))
+    if rank == 0:
+        destination.mkdir(parents=True, exist_ok=True)
+    comm.Barrier()
+
+    for t_source in args.t_list:
+        t_source = int(t_source)
+        if not 0 <= t_source < global_t:
+            raise ValueError(f"t_source {t_source} outside [0,{global_t})")
+        local_out = np.zeros((lt, 4, 4, ne_sink, ne_total),
+                             dtype=np.complex128)
+        owner_t = t0 <= t_source < t1
+        local_source_t = t_source - t0 if owner_t else 0
+        for column, eigen_index in enumerate(args.source_range):
+            eigen_index = int(eigen_index)
+            if eigen_index < 0 or eigen_index >= ne_sink:
+                raise ValueError(
+                    f"source eigen index {eigen_index} outside [0,{ne_sink})")
+
+            def _make_source():
+                fields = np.zeros((4, 4, 3, lx, ly, lz, lt),
+                                  dtype=np.complex128)
+                if owner_t:
+                    phi = sink_eigs[local_source_t, eigen_index]
+                    for slot in range(4):
+                        fields[slot, slot, :, :, :, :, local_source_t] = phi
+                if spin_V is not None:
+                    # Source in QUDA basis: source_q = V @ source_py.
+                    fields = np.einsum("ab,sb...->sa...", spin_V, fields,
+                                       optimize=True)
+                even = [_canonical_to_evenodd(fields[slot], info)
+                        for slot in range(4)]
+                v = core.MultiLatticeFermion(info, 4)
+                v.data.copy_(torch.as_tensor(
+                    np.stack(even, axis=0), device=device,
+                    dtype=torch.complex128))
+                return v
+
+            # Source preparation is small but include it in the solve stage.
+            def _solve():
+                v = _make_source()
+                solution = dirac.invertMultiSrc(v)
+                sync()
+                return solution
+
+            solution = timer.measure(
+                f"quda_invert[t={t_source},eigen={eigen_index}]", _solve)
+
+            def _contract():
+                for slot in range(4):
+                    canonical = _fermion_to_canonical(solution[slot])
+                    if spin_V is not None:
+                        # Solution back in PyQCU basis: x_py = V^dagger x_q.
+                        canonical = np.einsum(
+                            "ab,b...->a...", spin_V.conj().T, canonical,
+                            optimize=True)
+                    for sink_t in range(lt):
+                        phi = sink_eigs[sink_t, :, :, :, :, :]  # [Ne,3,x,y,z]
+                        contrib = np.einsum(
+                            "ecxyz,scxyz->se",
+                            np.conj(phi), canonical[..., sink_t],
+                            optimize=True)
+                        local_out[sink_t, :, slot, :, column] = contrib
+                return None
+
+            timer.measure(
+                f"contraction[t={t_source},eigen={eigen_index}]", _contract)
+
+        suffix = ".npy"
+        path = destination / f"t{t_source:03d}_{args.eigen_name}{suffix}"
+
+        def _save():
+            from mpi4py import MPI
+            global_out = np.zeros(
+                (global_t, 4, 4, ne_sink, ne_total), dtype=np.complex128)
+            global_out[t0:t1] = local_out
+            summed = comm.allreduce(global_out, op=MPI.SUM)
+            if rank == 0:
+                temporary = path.with_name(
+                    f".{path.name}.{os.getpid()}.partial")
+                try:
+                    with temporary.open("wb") as handle:
+                        np.save(handle, summed, allow_pickle=False)
+                    os.replace(temporary, path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+                print(
+                    f"SAVED {path} shape={summed.shape} "
+                    f"(global [T,4,4,{ne_sink},{ne_total}])",
+                    flush=True)
+            return None
+
+        timer.measure(f"save_perambulator[t={t_source}]", _save)
+
+    comm.Barrier()
+    timer.summary(
+        script="refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-quda.py",
+        backend="quda", pyquda_backend=args.pyquda_backend,
+        conf_id=int(args.conf_id), lattice=list(lat), grid=list(grid),
+        local_shape=list(local_shape), dtype="complex128",
+        mass=float(args.mass), csw=float(args.csw), tol=float(args.tol),
+        max_iter=int(args.max_iter), multigrid=str(args.multigrid),
+        t_list=[int(v) for v in args.t_list],
+        source_range=[int(v) for v in args.source_range],
+        gauge=str(lime), device=str(device), rank=rank, mpi_size=size,
+        spin_basis=None if spin_V_path is None else str(spin_V_path),
+        host=socket.gethostname())
+    return 0
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except BaseException:
-        traceback.print_exc()
-        if "mpi4py.MPI" in sys.modules:
-            sys.modules["mpi4py.MPI"].COMM_WORLD.Abort(1)
-        raise
+    raise SystemExit(main())

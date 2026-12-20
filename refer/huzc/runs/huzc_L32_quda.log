@@ -1,0 +1,162 @@
+=== ref huzc L32 quda host=c10r3n18 job=76238239 nodes=2 tasks=8 date=2026-12-20T22:35:27+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/quda
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python quda_path=/work/home/ac9rhm6bgh/quda-build/quda-install-full
+libs cuda=ce2399799b6dfb995f32c0718d2dd2f639543d5ac619d7bcb73138d0ce8c097b kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PyQUDA INFO: Using default grid mapping
+PyQUDA INFO: Using grid size [2, 2, 2, 1]
+PyQUDA INFO: Using torch with hip as Array API
+PyQUDA INFO: Using device 0
+PyQUDA WARNING: Neither QUDA_RESOURCE_PATH nor init(resource_path) is set
+RuntimeWarning: Neither QUDA_RESOURCE_PATH nor init(resource_path) is set
+PyQUDA INFO: Using QUDA_ENABLE_NVSHMEM=0
+PyQUDA INFO: Using QUDA_ENABLE_TUNING=0
+PyQUDA INFO: Using QUDA_ENABLE_DEVICE_MEMORY_POOL=0
+PyQUDA INFO: Using QUDA_ENABLE_PINNED_MEMORY_POOL=0
+Disabling GPU-Direct RDMA access
+Enabling peer-to-peer copy engine and direct load/store access
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   2 (gpu=2) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   3 (gpu=3) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   3 (gpu=3) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   0 (gpu=0) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   4 (gpu=0) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   2 (gpu=2) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   1 (gpu=1) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   1 (gpu=1) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   3 (gpu=3) with neighbor   2 (gpu=2) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   6 (gpu=2) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   6 (gpu=2) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   4 (gpu=0) with neighbor   5 (gpu=1) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   0 (gpu=0) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   7 (gpu=3) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   7 (gpu=3) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   5 (gpu=1) with neighbor   4 (gpu=0) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   2 (gpu=2) with neighbor   3 (gpu=3) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   4 (gpu=0) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   6 (gpu=2) with neighbor   7 (gpu=3) dir=1, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   5 (gpu=1) dir=0, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=0, dim=2, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   5 (gpu=1) dir=1, dim=1, access rank = (  2)
+Peer-to-peer enabled for rank   7 (gpu=3) with neighbor   6 (gpu=2) dir=1, dim=2, access rank = (  2)
+QUDA 1.1.0 (git 1.1.0--gfx906)
+*** HIP BACKEND ***
+HIP Driver version = 60325422
+HIP Runtime version = 60325422
+Found device 0: Z100SM
+Found device 1: Z100SM
+Found device 2: Z100SM
+Found device 3: Z100SM
+Using device 0: Z100SM
+WARNING: Data reordering done on GPU (set with QUDA_REORDER_LOCATION=GPU/CPU)
+WARNING: Environment variable QUDA_RESOURCE_PATH is not set.
+WARNING: Caching of tuned parameters will be disabled
+WARNING: Autotuning disabled
+WARNING: Not using device memory pool allocator
+WARNING: Not using pinned memory pool allocator
+hipblasCreated successfully
+QUDA_REF_STAGE_TIMING stage=pyquda_init seconds=4.967089
+PYQCU::HUZC_REF_QUDA: init ens=11 cfg=0 lat=(32, 32, 32, 64) grid=(2, 2, 2, 1) local=(16, 16, 16, 64) device=cuda:0 rank=0 size=8 torch=2.1.0 pyquda=0.10.54 csw=1.160920226 mass=-0.277 tol=1e-08
+QUDA_REF_STAGE_TIMING stage=gauge_load seconds=1.408790
+performGaugeSmearQuda: step 000 plaquette (mean 0.0000000000000000e+00, spatial 0.0000000000000000e+00 temporal 0.0000000000000000e+00) Q charge = 0.0000000000000000e+00
+QUDA_REF_STAGE_TIMING stage=stout_smear seconds=0.530740
+QUDA_REF_STAGE_TIMING stage=dirac_create seconds=0.000231
+QUDA_REF_STAGE_TIMING stage=load_gauge seconds=0.165901
+QUDA_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.004352
+BiCGstab: Convergence at 936 iterations, n = 0, L2 relative residual: iterated = 2.036965e-09, true = 2.036965e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 1, L2 relative residual: iterated = 2.142792e-09, true = 2.142792e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 2, L2 relative residual: iterated = 6.274930e-09, true = 6.274930e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 3, L2 relative residual: iterated = 2.840129e-09, true = 2.840129e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 4, L2 relative residual: iterated = 1.668206e-09, true = 1.668206e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 5, L2 relative residual: iterated = 5.303908e-09, true = 5.303908e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 6, L2 relative residual: iterated = 7.198930e-09, true = 7.198930e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 7, L2 relative residual: iterated = 2.538447e-09, true = 2.538447e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 8, L2 relative residual: iterated = 3.131895e-09, true = 3.131895e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 9, L2 relative residual: iterated = 2.276046e-09, true = 2.276046e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 10, L2 relative residual: iterated = 3.314919e-09, true = 3.314919e-09 (requested = 1.000000e-08)
+BiCGstab: Convergence at 936 iterations, n = 11, L2 relative residual: iterated = 4.045860e-09, true = 4.045860e-09 (requested = 1.000000e-08)
+PyQUDA INFO: Time = 192.289 secs, Performance = 535.626 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=0] seconds=192.318837
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=57.724419
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=1.567370
+PYQCU::HUZC_REF_QUDA: tsrc=0 shape=(12, 4, 3, 16, 16, 16, 64)
+SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/quda/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+QUDA_REF_STAGE_TIMING stage=pickle_save seconds=0.006003
+QUDA_REF_TIMING_SUMMARY {"Resource_path": "", "backend": "quda", "cfg_id": 0, "csw": 1.160920226, "device": "cuda:0", "dtype": "complex128", "ens": 11, "gauge": "/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime", "grid": [2, 2, 2, 1], "host": "c10r3n18", "lattice": [32, 32, 32, 64], "local_shape": [16, 16, 16, 64], "mass": -0.277, "max_iter": 1000, "mom": 0, "mpi_size": 8, "mrhs": 12, "multigrid": "none", "pyquda_backend": "torch", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-quda.py", "spin_basis": "/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/quda_spin_basis_V.json", "stages": [{"seconds": 4.967089273966849, "stage": "pyquda_init"}, {"seconds": 1.4087895341217518, "stage": "gauge_load"}, {"seconds": 0.5307401239406317, "stage": "stout_smear"}, {"seconds": 0.00023100199177861214, "stage": "dirac_create"}, {"seconds": 0.16590067581273615, "stage": "load_gauge"}, {"seconds": 0.004351869923993945, "stage": "gamma_phase_setup"}, {"seconds": 192.31883696001023, "stage": "quda_invert[tsrc=0]"}, {"seconds": 57.72441922407597, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 1.5673698321916163, "stage": "contraction[tsrc=0]"}, {"seconds": 0.006002943031489849, "stage": "pickle_save"}], "t_list": [0], "tol": 1e-08, "total_seconds": 253.73998864600435}
+WARNING: Storing profile info disabled
+
+               initQuda Total time =     4.710 secs
+                     init     =     4.710 secs ( 99.999%),	 with        2 calls at 2.355e+06 us per call
+        total accounted       =     4.710 secs ( 99.999%)
+        total missing         =     0.000 secs (  0.001%)
+
+          loadGaugeQuda Total time =     0.149 secs
+                 download     =     0.076 secs ( 51.204%),	 with        3 calls at 2.540e+04 us per call
+                   upload     =     0.003 secs (  1.874%),	 with        1 calls at 2.789e+03 us per call
+                     init     =     0.004 secs (  2.921%),	 with       47 calls at 9.247e+01 us per call
+                  compute     =     0.001 secs (  0.980%),	 with       13 calls at 1.122e+02 us per call
+                    comms     =     0.062 secs ( 41.396%),	 with        1 calls at 6.160e+04 us per call
+                     free     =     0.000 secs (  0.190%),	 with       16 calls at 1.762e+01 us per call
+        total accounted       =     0.147 secs ( 98.565%)
+        total missing         =     0.002 secs (  1.435%)
+
+         loadCloverQuda Total time =     0.077 secs
+                     init     =     0.002 secs (  2.393%),	 with        4 calls at 4.577e+02 us per call
+                  compute     =     0.027 secs ( 35.102%),	 with        3 calls at 8.952e+03 us per call
+                    comms     =     0.047 secs ( 61.997%),	 with        1 calls at 4.743e+04 us per call
+                     free     =     0.000 secs (  0.068%),	 with        1 calls at 5.200e+01 us per call
+        total accounted       =     0.076 secs ( 99.561%)
+        total missing         =     0.000 secs (  0.439%)
+
+     invertMultiSrcQuda Total time =   192.283 secs
+                     init     =     0.023 secs (  0.012%),	 with      377 calls at 6.183e+01 us per call
+                 preamble     =     0.085 secs (  0.044%),	 with       38 calls at 2.233e+03 us per call
+                  compute     =   192.108 secs ( 99.909%),	 with        1 calls at 1.921e+08 us per call
+                 epilogue     =     0.038 secs (  0.020%),	 with        2 calls at 1.911e+04 us per call
+                     free     =     0.002 secs (  0.001%),	 with       86 calls at 2.323e+01 us per call
+        total accounted       =   192.256 secs ( 99.986%)
+        total missing         =     0.026 secs (  0.014%)
+
+   gaugeObservablesQuda Total time =     0.000 secs
+
+         gaugeSmearQuda Total time =     0.455 secs
+                     init     =     0.002 secs (  0.335%),	 with        2 calls at 7.635e+02 us per call
+                  compute     =     0.002 secs (  0.377%),	 with        1 calls at 1.715e+03 us per call
+                    comms     =     0.239 secs ( 52.511%),	 with        1 calls at 2.391e+05 us per call
+                     free     =     0.000 secs (  0.020%),	 with        1 calls at 9.100e+01 us per call
+        total accounted       =     0.242 secs ( 53.243%)
+        total missing         =     0.213 secs ( 46.757%)
+
+                endQuda Total time =     0.068 secs
+                     free     =     0.000 secs (  0.683%),	 with       25 calls at 1.852e+01 us per call
+        total accounted       =     0.000 secs (  0.683%)
+        total missing         =     0.067 secs ( 99.317%)
+
+       initQuda-endQuda Total time =   258.591 secs
+
+                   QUDA Total time =   197.741 secs
+                 download     =     0.076 secs (  0.039%),	 with        3 calls at 2.540e+04 us per call
+                   upload     =     0.003 secs (  0.001%),	 with        1 calls at 2.790e+03 us per call
+                     init     =     4.741 secs (  2.398%),	 with      432 calls at 1.097e+04 us per call
+                 preamble     =     0.085 secs (  0.043%),	 with       38 calls at 2.233e+03 us per call
+                  compute     =   192.138 secs ( 97.166%),	 with       18 calls at 1.067e+07 us per call
+                    comms     =     0.348 secs (  0.176%),	 with        3 calls at 1.161e+05 us per call
+                 epilogue     =     0.038 secs (  0.019%),	 with        2 calls at 1.911e+04 us per call
+                     free     =     0.003 secs (  0.001%),	 with      129 calls at 2.236e+01 us per call
+        total accounted       =   197.432 secs ( 99.844%)
+        total missing         =     0.309 secs (  0.156%)
+
+Device memory used = 3523.7 MiB
+Pinned device memory used = 680.0 MiB
+Managed memory used = 0.0 MiB
+Page-locked host memory used = 675.1 MiB
+Total host memory used >= 675.5 MiB
+
+HUZC_L32_QUDA_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/quda log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L32_quda.log
