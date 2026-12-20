@@ -2252,3 +2252,12 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 关键内容: lazy root 私有模块防覆盖；5 个四段式门面 + 87 根生产辅助函数；KUPL 42 符号薄 ABI；CUDA clover 尾部边界 guard 修复；QUDA 8³×16 c128 对照全 PASS；4-rank 综合门（76190161/76190967）全 PASS；L24x64 真 LIME CUDA 生产实测 PASS（作业 76190548，stout 0.0963 s/matvec 0.01338 s/laplace 0.000932 s vs torch 1.45e-16/eigen λ 0.41285448 residual 8.08e-6）；Torch L24 mrhs 首源 1139.9 s/4.82e-9 按机时指示取消；benchmark 76190534 全 PASS；0.3.0 sdist 59991703… 已发 PyPI/RTD 并推送 GitLab/Gitee/GitHub
 - 验证: 42 passed/2 skipped + KUPL 12 passed；4-rank 27 行全 PASS；QUDA comparison PASS；benchmark 13 行 PASS；release_check offline 16/16；十轮复查；0.3.0 PyPI/RTD 在线验证；tag stab79
 - 批次状态: complete
+
+## release-v0.3.1-20261220 - final - 2026-12-20 18:06:00 +0800
+- 主任务: PyQCU 0.3.1 正式发布、根快捷示例文档与三端同步、代码注释英文规范、十轮/终极细查、多 rank/跨节点与 QUDA 对照验证
+- 日志文件: logs/v20261220.txt
+- 文件大小: 55827 bytes
+- 触发原因: 用户指示（补齐 Torch/原生缺口、用户文档根快捷示例、语言规范、[PASS-v20261220] 终极审计，持续到北京时间 2026-12-20 18:00 后正式发布）
+- 关键内容: release commit c61b1db5（280 files）；根 pyqcu.mrhs Torch parity cache/FGMRES(10)+MR 与 native levels=1 mixed；用户文档全部根快捷示例；QUDA 24/24、quick 30/30、离线 16/16、在线 23/23、4-rank 与 2 节点 8-rank 终态复跑 PASS；PyPI 0.3.1 sdist 1,568,566 B sha256 ae889dd2…；RTD en/zh 0.3.1；tag stab80
+- 验证: release_check --online 23/23；联网 PyPI/RTD；多 rank/跨节点作业 76213801/76214482；squeue 空
+- 批次状态: complete

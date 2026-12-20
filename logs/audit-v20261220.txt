@@ -130,3 +130,12 @@
   1.02e-7、matvec 6.10e-7、laplace_matvec 7.96e-8、eigen eval rel 1.65e-6、
   mrhs 4.45e-6（28/28 it）；日志 `data/tmp/slurm/final-xnode-gate-76214482.log`。
 - 提交前后 `squeue -u $USER` 均为空（无残留作业）。
+
+## 正式发布结果（2026-12-20 18:06 CST）
+
+- release commit `c61b1db5321bef5d6a07bd5f3bfa9e31b79786b8`；GitLab/Gitee main 与 GitHub 镜像已同步。
+- PyPI 0.3.1 仅 sdist `pyqcu-0.3.1.tar.gz`（1,568,566 B，sha256 `ae889dd2…`）已上传；PyPI metadata 1 file/6 project_urls。
+- RTD en/latest 与 zh-cn/latest 均显示 0.3.1。
+- `release_check --online`: **23/23 PASS, gate: PASS**。
+- `squeue -u $USER` 为空；监控器按 30 min 周期续期（当前 bque9md1f）未停止。
+- `[PASS-v20261220]` 子模块、测试、多 rank/跨节点与发布门全部通过。

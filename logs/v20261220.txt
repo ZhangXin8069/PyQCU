@@ -719,3 +719,38 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
   76213801（1 node / 4 tasks / 4 CPU each / 4 DCU，Elapsed 2:58，16 AllocCPUs）
   与 76214482（2 nodes / 8 tasks / 1 CPU each / 4 DCU/node，Elapsed 2:22，8 AllocCPUs）
   均 COMPLETED/PASS。
+
+### 12.22 正式发布执行（2026-12-20 18:01 CST 后）
+
+- 18:00 后窗口到达（监控器 b5s8hjfn0 于约 18:00:56 到期后立即续期
+  `bque9md1f`，到期约 18:30:58；未停止）。
+- 显式暂存并提交发行：280 files changed，commit
+  `c61b1db5` `release: PyQCU 0.3.1 root docs, Torch MG gaps, and final audit`；
+  `git diff --cached --check` PASS、大文件门 通过（已检查 280，限制 10,000,000 B）。
+- 推送：GitLab `origin` main dd32dd48→c61b1db5 与
+  worktree-tune-solver-csv-names 05332aa7→c61b1db5；Gitee main
+  05332aa7→c61b1db5；GitHub 镜像轮询进行中。
+- PyPI 上传：`dist/pyqcu-0.3.1.tar.gz`（1,568,566 B，sha256
+  `ae889dd276e4e8803b28b944a8f83e944e11c7bd836027555365945ef19a2f82`）经 env token
+  上传成功（rc=0，无 wheel；日志 `pypi_upload_031.log`，View at
+  https://pypi.org/project/pyqcu/0.3.1/ ）。
+
+### 12.23 在线发布门与三端同步（2026-12-20 18:06）
+
+- 18:00 锁定后完成发行提交与上传：
+  - release commit `c61b1db5321bef5d6a07bd5f3bfa9e31b79786b8`（上述提交）；
+  - GitLab main / worktree-tune-solver-csv-names 已推进到该 commit；
+  - Gitee main 已推进到该 commit；
+  - GitHub mirror API 核准 `main = c61b1db5321bef5d6a07bd5f3bfa9e31b79786b8`；
+  - PyPI `pyqcu-0.3.1.tar.gz` 上传成功（1 个文件、1,568,566 B，sha256
+    `ae889dd276e4e8803b28b944a8f83e944e11c7bd836027555365945ef19a2f82`，6 个
+    project_urls 全部正确）；
+  - ReadTheDocs en/latest 与 zh-cn/latest 均已出现版本 `0.3.1`。
+- `python -m pyqcu.testing.release_check --online`：**23/23 PASS, gate: PASS**
+  （离线 16 项 + PyPI JSON HTTP 200/project links missing=[]/repositories section/
+  latest metadata version=0.3.1 attempt=2/simple index HTTP 200 attempt=2 +
+  RTD en/latest & zh-cn/latest version_present=True）。
+- 资源：`squeue -u $USER` 无作业（仅 header）；监控器 bque9md1f 到期约 18:30:58
+  继续按规则续期，未停止。
+- 待办：提交 `docs(logs)` 发布记录、推 GitLab/Gitee/GitHub 同步、创建并推送
+  注释标签 `stab80`（follow stab79），确认三端 tag/refs。
