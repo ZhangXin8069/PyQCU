@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Contract and real-kernel tests for the ``pyqcu.stout_smear`` facade."""
 from __future__ import annotations
 

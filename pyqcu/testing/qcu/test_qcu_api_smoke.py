@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""QCU Cython API 单功能冒烟检查。
+"""QCU Cython API single-function smoke check.
 
-默认只检查桥接模块是否导出 ``pyqcu.h`` 中声明的接口，因此可在无 CUDA
-设备的 CI 中运行；设置 ``QCU_API_REQUIRE_CUDA=1`` 时再执行最小 init/end
-生命周期检查。
+By default only checks whether the bridge module exports the interfaces declared in ``pyqcu.h``,
+so it can run in CI without a CUDA device; when ``QCU_API_REQUIRE_CUDA=1`` is set,
+additionally performs a minimal init/end lifecycle check.
 """
 from __future__ import annotations
 

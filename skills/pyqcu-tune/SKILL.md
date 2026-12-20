@@ -120,7 +120,7 @@ python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
     `--stout-already-applied`，否则参数解析直接拒绝（避免 MG 用涂抹后算子而
     BiCGStab 用未涂抹算子）；CUDA/`torch_mixed_bistabcg` 会透传
     `--stout-already-applied`；Torch standalone 混合 BiCGStab 仅单 rank HDF5，
-    Torch MG 外层只有 `bicgstab`/`ca-gcr`（无 FGMRES 外层）。
+    Torch MG 外层支持 `bicgstab`/`ca-gcr`/`fgmres`（FGMRES(10)+MR 平滑）。
   - CUDA 预设包含 `mg_mu8`/`mg_mu10`/`mg_mu12` 等（bug50 实测最优在
     mu8/mu10 区间，L24 stout_laplace c128 应复现 mu8/mu10 胜出、E20/grid 4⁴）。
   - 缓存目录：profile/record 文件名固定为 `pyqcu.solver.profile.csv` /

@@ -1,8 +1,9 @@
-"""Strict/Legacy Python multigrid 的小格回归与代数验证。
+"""Strict/Legacy Python multigrid small-lattice regression and algebraic verification.
 
-这些测试只使用 CPU、4^4 格点和复数单精度，目标是验证 transfer/coarse
-operator 的代数关系与边界约定，而不是测量性能。统一入口 ``Multigrid``
-显式选择 strict 或 legacy hierarchy。
+These tests use only CPU, 4^4 lattices, and complex single precision; the goal
+is to verify algebraic relations and boundary conventions of the transfer/coarse
+operator, not to measure performance. The unified entry point ``Multigrid``
+explicitly selects the strict or legacy hierarchy.
 """
 
 from __future__ import annotations
@@ -90,7 +91,7 @@ def _fine_matvec_with_hop(diagonal, link, backward=None):
 
 
 def _apply_qcu_blocked_transfer(blocked, coarse, fine_shape, block_size):
-    """用 QCU blocked V 的内存逻辑直接实现 ``P``，供布局回归使用。"""
+    """Directly implement ``P`` using the in-memory logic of QCU blocked V, for layout regression."""
     E, e = (int(blocked.shape[0]), int(blocked.shape[1]))
     coarse_shape = tuple(n // b for n, b in zip(fine_shape, block_size))
     Xc, Yc, Zc, Tc = coarse_shape
@@ -101,7 +102,7 @@ def _apply_qcu_blocked_transfer(blocked, coarse, fine_shape, block_size):
 
 
 def _restrict_qcu_blocked_transfer(blocked, fine, fine_shape, block_size):
-    """用 QCU blocked V 的内存逻辑直接实现 ``R=V^dagger``。"""
+    """Directly implement ``R=V^dagger`` using the in-memory logic of QCU blocked V."""
     Xc, Yc, Zc, Tc = (n // b for n, b in zip(fine_shape, block_size))
     bx, by, bz, bt = block_size
     fine_blocked = fine.reshape(
@@ -111,7 +112,7 @@ def _restrict_qcu_blocked_transfer(blocked, fine, fine_shape, block_size):
 
 
 def _apply_quda_stored_links(links, value, onsite=None):
-    """按 QUDA ``Y/Yhat`` 的 forward/backward link 存储约定作用。"""
+    """Apply according to QUDA ``Y/Yhat`` forward/backward link storage conventions."""
     result = (torch.zeros_like(value) if onsite is None else
               torch.einsum("ijxyzt,jxyzt->ixyzt", onsite, value))
     for dim in range(4):
@@ -127,7 +128,7 @@ def _apply_quda_stored_links(links, value, onsite=None):
 
 
 def _make_full_qcu_blocks(dof, shape):
-    """构造支持所有 33 个 canonical 位移的合成粗算子。"""
+    """Construct a synthetic coarse operator supporting all 33 canonical displacements."""
     identity = torch.eye(dof, dtype=DTYPE).reshape(
         dof, dof, 1, 1, 1, 1).expand(dof, dof, *shape).clone()
     blocks = {(0, 0, 0, 0): identity}
@@ -163,7 +164,7 @@ def test_fgmres_breakdown_keeps_singular_case_finite():
 
 
 def test_complex_givens_is_unitary_under_phase_cancellation():
-    """QUDA norm(a)+norm(b) 旋转不能被 a^2+b^2 的相位抵消击穿。"""
+    """QUDA norm(a)+norm(b) rotation must not break down under phase cancellation of a^2+b^2."""
     H = [[1.0j], [1.0 + 0.0j]]
     g = [2.0 - 3.0j, 0.0 + 0.0j]
     cs = [0.0 + 0.0j]
@@ -179,7 +180,7 @@ def test_complex_givens_is_unitary_under_phase_cancellation():
 
 
 def test_strict_rejects_unimplemented_modes_and_odd_coarse_extent():
-    """strict runtime 不得静默接受尚未实现或不可 checkerboard 的层。"""
+    """The strict runtime must not silently accept layers that are unimplemented or not checkerboard-able."""
     null, _ = _random_nulls(20260874)
     diagonal = _identity_diagonal(12, FINE_SHAPE)
     common = dict(
@@ -255,7 +256,7 @@ def test_transfer_galerkin_and_strict_yhat_conventions():
 
 
 def test_single_parity_transfer_is_adjoint_and_keeps_full_coarse_geometry():
-    """QUDA 的 parity transfer 只裁 fine 场，coarse 场仍是完整格。"""
+    """QUDA parity transfer truncates only the fine field; the coarse field remains a full lattice."""
     null, _ = _random_nulls(20260846)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=BLOCK)
     checkerboard = Checkerboard(FINE_SHAPE)
@@ -279,7 +280,7 @@ def test_single_parity_transfer_is_adjoint_and_keeps_full_coarse_geometry():
 
 
 def test_strict_matpc_matches_left_preconditioned_block_elimination():
-    """逐层 MATPC 必须是 ``I-Hhat_pq Hhat_qp``，而非永久缩格。"""
+    """Per-level MATPC must be ``I-Hhat_pq Hhat_qp`` rather than a permanent lattice reduction."""
     null, _ = _random_nulls(20260847)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=BLOCK)
     diagonal = _component_diagonal()
@@ -314,7 +315,7 @@ def test_strict_matpc_matches_left_preconditioned_block_elimination():
 
 
 def test_strict_hierarchy_coarsens_full_preconditioned_operator():
-    """二次粗化保持 spin=2/full geometry，并逐层满足 ``R X^-1 D P``。"""
+    """Second-stage coarsening preserves spin=2/full geometry and satisfies ``R X^-1 D P`` at each level."""
     torch.manual_seed(20260848)
     diagonal = _component_diagonal()
     link = torch.randn(12, 12, *FINE_SHAPE, dtype=DTYPE) * 0.0005
@@ -428,7 +429,7 @@ def test_strict_propagate_null_vectors_preserves_restriction_order():
 
 
 def test_strict_qcu_assets_preserve_link_storage_and_actions():
-    """strict 四槽资产必须逐元素重现 raw D 与 ``X^-1 H``。"""
+    """The strict four-slot assets must reproduce raw D and ``X^-1 H`` element by element."""
     null, _ = _random_nulls(20260850)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=BLOCK)
     diagonal = _component_diagonal()
@@ -461,7 +462,7 @@ def test_strict_qcu_assets_preserve_link_storage_and_actions():
 
 
 def test_qcu_blocked_transfer_layout_matches_python_transfer():
-    """验证 QCU 的 10 维 blocked V 与 Python ``P/R`` 的逐元素约定。"""
+    """Verify the element-wise convention between QCU 10-dimensional blocked V and Python ``P/R``."""
     null, _ = _random_nulls(20260829)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=BLOCK)
     blocked = transfer.to_qcu_blocked()
@@ -481,7 +482,7 @@ def test_qcu_blocked_transfer_layout_matches_python_transfer():
 
 
 def test_qcu_stencil_pack_matches_all_33_periodic_slots():
-    """验证 33 点槽位顺序及 2 点周期维的重复邻居分摊。"""
+    """Verify the 33-point slot order and duplicate-neighbor allocation on 2-point periodic dimensions."""
     null, _ = _random_nulls(20260830)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=BLOCK)
     operator = StrictCoarseOperator(transfer, lambda value: value)
@@ -502,7 +503,7 @@ def test_qcu_stencil_pack_matches_all_33_periodic_slots():
 
 
 def test_qcu_stencil_degenerate_extent_and_strict_support_guard():
-    """验证 extent=1 折入 sitting，并拒绝无法表达的宽支撑。"""
+    """Verify that extent=1 folds into sitting and that inexpressible wide supports are rejected."""
     null, _ = _random_nulls(20260832)
     transfer = StrictTransfer(null, FINE_SHAPE, block_size=FINE_SHAPE)
     operator = StrictCoarseOperator(transfer, lambda value: value)
@@ -533,7 +534,7 @@ def test_qcu_stencil_degenerate_extent_and_strict_support_guard():
 
 
 def test_multigrid_qcu_transition_assets_are_paired_and_guard_lazy_mode():
-    """验证多层导出把每条 P 与下一层 stencil 正确配对。"""
+    """Verify that multi-level export pairs each P with the next-level stencil correctly."""
     null, next_null = _random_nulls(20260833)
     diagonal = _identity_diagonal(12, FINE_SHAPE, value=2.0)
     mg = _MultigridHierarchy(
@@ -574,7 +575,7 @@ def test_multigrid_qcu_transition_assets_are_paired_and_guard_lazy_mode():
 
 
 def test_strict_test_vector_setup_matches_zero_guess_solve():
-    """TEST_VECTOR_SETUP 应等价于从零初值求解 ``D B_new = B``。"""
+    """TEST_VECTOR_SETUP should be equivalent to solving ``D B_new = B`` from a zero initial guess."""
     torch.manual_seed(20260834)
     initial = torch.randn(1, 4, 3, *FINE_SHAPE, dtype=DTYPE)
     diagonal = _identity_diagonal(12, FINE_SHAPE, value=2.0)
@@ -607,7 +608,7 @@ def test_strict_test_vector_setup_matches_zero_guess_solve():
      ("krylov", "full"), ("gcr", "full")],
 )
 def test_strict_setup_solver_family_is_finite(method, operator_kind):
-    """QUDA setup solver 家族都应产生有限且可继续 transfer 的基。"""
+    """All QUDA setup solver families should produce a finite basis that can still be transferred."""
     torch.manual_seed(20260835)
     initial = torch.randn(1, 4, 3, *FINE_SHAPE, dtype=DTYPE)
     diagonal = _component_diagonal()
@@ -662,7 +663,7 @@ def test_strict_normal_setup_requires_custom_adjoint():
 
 
 def test_strict_wilson_gamma5_adjoint_enables_normal_setup():
-    """物理 Wilson 路径未显式给 adjoint 时自动使用 γ5 D γ5。"""
+    """The physical Wilson path automatically uses γ5 D γ5 when no adjoint is supplied explicitly."""
     gauge = torch.zeros(3, 3, 4, *FINE_SHAPE, dtype=DTYPE)
     for color in range(3):
         gauge[color, color] = 1.0
@@ -737,7 +738,7 @@ def test_checkerboard_schur_reconstructs_even_equation():
 
 
 def test_compact_parity_layout_roundtrip_matches_qcu_mapping():
-    """紧凑 odd/even 布局应与 QCU 的空间 parity-dependent t 配对一致。"""
+    """The compact odd/even layout should match QCU spatial parity-dependent t pairing."""
     layout = CompactParityLayout(FINE_SHAPE)
     field = torch.arange(12 * 4 * 4 * 4 * 4, dtype=torch.float32).reshape(
         12, *FINE_SHAPE)
@@ -759,7 +760,7 @@ def test_compact_parity_layout_roundtrip_matches_qcu_mapping():
 
 
 def test_compact_schur_matches_dslash_parity_and_adjoint():
-    """compact Schur 应与现有 dslash.operator 的 odd 路径严格同构。"""
+    """The compact Schur operator must be strictly isomorphic to the odd path of the existing dslash.operator."""
     gauge = torch.zeros(3, 3, 4, *FINE_SHAPE, dtype=DTYPE)
     for color in range(3):
         gauge[color, color] = 1.0
@@ -830,7 +831,7 @@ def test_parity_only_operator_reconstructs_full_matvec():
 
 
 def test_compact_test_vector_setup_uses_schur_operator():
-    """TEST_VECTOR_SETUP 在 compact 模式应求解 odd ``S B_new = B``。"""
+    """In compact mode, TEST_VECTOR_SETUP should solve the odd ``S B_new = B``."""
     torch.manual_seed(20260841)
     initial = torch.randn(1, 4, 3, *FINE_SHAPE, dtype=DTYPE)
     diagonal = _identity_diagonal(12, FINE_SHAPE, value=2.0)
@@ -862,7 +863,7 @@ def test_compact_test_vector_setup_uses_schur_operator():
 
 
 def test_compact_multilevel_galerkin_solve_and_qcu_assets():
-    """compact 多层应递归构造 ``R S_o P``，并可重构 full 解/资产。"""
+    """Compact multilevel mode should recursively construct ``R S_o P`` and reconstruct the full solution/assets."""
     torch.manual_seed(20260842)
     diagonal = _identity_diagonal(12, FINE_SHAPE, value=1.7)
     link = torch.randn(12, 12, *FINE_SHAPE, dtype=DTYPE) * 0.003
@@ -1036,7 +1037,7 @@ def test_wilson_and_clover_gauge_setup():
 
 
 def test_compact_wilson_and_clover_gauge_setup():
-    """实际 Wilson/Clover + Gauge 输入也应进入紧凑 odd hierarchy。"""
+    """Real Wilson/Clover + gauge inputs should also enter the compact odd hierarchy."""
     torch.manual_seed(20260844)
     gauge = torch.zeros(3, 3, 4, *FINE_SHAPE, dtype=DTYPE)
     lattice.generate_gauge_field(gauge, seed=20260844, sigma=0.02,

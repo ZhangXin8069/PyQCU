@@ -61,62 +61,73 @@
 #include <complex>
 
 namespace qcu {
-// ALGORITHM-NOTE (2026-12-18): LatticeCloverMultigrid 是 CUDA/DCU QCU 的
-// Legacy-MultiGrid 主实现（applyCloverMultigridQcu 后端）。完整数据流：
-//   1. 细层系统：奇偶 Schur 算子 S = A_oo - κ² D_oe A_ee^{-1} D_eo，作用在
-//      `[12, X, Y, Z, T/2]` 的 odd 半场；`prepare_b__o()` 由全格 RHS 构造
-//      b__o（与 standalone Clover BiCGStab 相同的 Schur 定义）。
-//   2. 外层 Krylov（`run()` dispatch；零字默认 FGMRES(10)|MR|post20）：
-//        - `run_fgmres()`：右预条件 FGMRES(m=10) + Givens QR（restart 固定
-//          m=10；`_MG_MODE_FGMRES_` bit 1），可带 `FGMRES-GATE` 门控；
-//        - `run_ca_gcr()`：block_dim=4 的 communication-avoiding block GCR
-//          （bit 8，事实弃用/对照）；
-//        - `run_bicgstab_l()`（bit 128）、旧 plain BiCGStab（bit 512）、CG
-//          （bit 256 fail-closed：γ5S 不定）仅对照；
-//        - 外层每次迭代算 `fine_dslash_op`（S·v）；FGMRES 用
-//          `apply_mg_prec` / `apply_mg_prec_mixed` 作为右预条件子。
-//   3. V-cycle 预条件 `apply_mg_prec(out, in)`（`apply_mg_prec_mixed` 为
-//      mixed hierarchy 版本）：
-//        pre-smooth（MR / Chebyshev / 固定步 CG；`_MG_MU_PRE_` <0→0 步，
-//        0(unset)→默认 4，>0→步数）
-//        → 细层残差 r = in - S·out → restrict(P^H) → 递归粗层
-//        (`coarse_correction`/`k_cycle_correction` + `coarse_solver`)
-//        → prolong(P) → post-smooth（mu_post 步 MR/Chebyshev）
-//      粗层算子为 `A_c = P^H S P` 物化的 33 点 33-tensor stencil
-//      （sit + 8 NN hop_nn + 24 diag hop_diag），由 `coarse_dslash_op` 调用
-//      `multigrid_coarse_dslash_wide*`；coarse correction 支持 V/W/F/K 递归
-//      （W/F 对 >2 层才不同于 V；K 用 m=2 FGMRES 递归预条件）。
-//   4. 粗层求解/平滑：`coarse_smoother_run` 派发 MR/Chebyshev/固定步 CG
-//      （guarded 标量更新全在 device_vals，固定步数无 host sync）；
-//      `coarse_solver` 用 guarded BiCGStab（`multigrid_coarse_solve` 单 CTA
-//      cooperative kernel 或多 rank host 协调版）——粗 Schur 算子非 Hermitian，
-//      CG 仅历史对照。
-//   5. 层级/资产：`init()` 读取 params 中的 levels[0..4]、解析外层 mode bits
-//      （`parse_params`）、建立 `MgLevelState`、查询 block-diagonal Clover；
-//      外部 coarse 指针经 `set_coarse_ops(fl, nv, hnn, hdg, sit, nv_left)`
-//      绑定（尤其 Galerkin transition >=2 / left null basis）。null 向量和
-//      stencil 由 `multigrid.cu` 的 builders 生成（block-subspace + CGS2、
-//      tagged 33-run、local patch builder、tagged transition builder）。
-//   6. 混合精度：
-//        - mixed coarse hierarchy（driver/worker 设 `PYQCU_MG_COARSE_C64=1`
-//          并把 `_MG_LEVEL1_DATA_TYPE_` 设为 c64 时）：外层 level 0 仍为
-//          T(c128)，粗层用 `level_data_type[]` 的 c64 `LatticeSet<float>` /
-//          cast kernels；`parse_params()` 只要发现任一 coarse level 数据类型
-//          与 fine 不同就置 `mixed_precision=true`；`run_mixed()` 是旧 Legacy-MG
-//          mixed hierarchy（BiCGStab outer + 混合 V-cycle），不是 standalone
-//          Clover BiCGStab（I31 更正，日志 "Mixed-precision BiCGStab: N fine
-//          iterations" 是历史误名）。
-//        - `PYQCU_MG_FINE64=1`（G9）：`setup_fine64()` 建 c64 fine mirror
-//          （smoothing/dslash/残差在 <float> 上做，外层次 c128），与
-//          mixed_coarse 可叠加。
-//   7. 门控/日志：FGMRES-GATE（见 run_fgmres 内注）在弱预条件子时永久关 MG
-//      预条件并打印 native verbose 日志（worker 报告 preconditioner_gate_events/
-//      disabled）；这不是数学错误，而是保护。`_MG_USE_INIT_GUESS_` warm start
-//      在 run_fgmres/run_ca_gcr/run_bicgstab_l/run 均须遵守；`set_ptr->
-//      last_iterations` 记录真实外层迭代数。
-// 维护提示：本文件与 src/multigrid.cu 的 stale 注释很多（历史修复记录）；
-// 改动核心步骤时同时更新本总览、对应函数注释、`AGENTS.md` 与
-// `docs/kupl_vs_cuda_algorithms_20261114.md`（KUPL 对齐矩阵/菜单）。
+// ALGORITHM-NOTE (2026-12-18): LatticeCloverMultigrid is the main
+// Legacy-MultiGrid implementation of CUDA/DCU QCU (the applyCloverMultigridQcu
+// backend). Full data flow:
+//   1. Fine-level system: odd-even Schur operator S = A_oo - κ² D_oe A_ee^{-1} D_eo,
+//      acting on the `[12, X, Y, Z, T/2]` odd half-field; `prepare_b__o()`
+//      constructs b__o from the full-lattice RHS (same Schur definition as
+//      standalone Clover BiCGStab).
+//   2. Outer Krylov (`run()` dispatch; zero word defaults to FGMRES(10)|MR|post20):
+//        - `run_fgmres()`: right-preconditioned FGMRES(m=10) + Givens QR (restart
+//          fixed at m=10; `_MG_MODE_FGMRES_` bit 1), optionally with `FGMRES-GATE`
+//          gating;
+//        - `run_ca_gcr()`: communication-avoiding block GCR with block_dim=4
+//          (bit 8, effectively deprecated/comparison only);
+//        - `run_bicgstab_l()` (bit 128), old plain BiCGStab (bit 512), CG
+//          (bit 256 fail-closed: γ5S indefinite) are comparison only;
+//        - each outer iteration computes `fine_dslash_op` (S·v); FGMRES uses
+//          `apply_mg_prec` / `apply_mg_prec_mixed` as right preconditioner.
+//   3. V-cycle preconditioner `apply_mg_prec(out, in)` (`apply_mg_prec_mixed`
+//      is the mixed hierarchy version):
+//        pre-smooth (MR / Chebyshev / fixed-step CG; `_MG_MU_PRE_` <0 -> 0 steps,
+//        0 (unset) -> default 4, >0 -> step count)
+//        -> fine residual r = in - S·out -> restrict(P^H) -> recursive coarse
+//        level (`coarse_correction`/`k_cycle_correction` + `coarse_solver`)
+//        -> prolong(P) -> post-smooth (mu_post steps of MR/Chebyshev)
+//      The coarse-level operator is the materialized 33-point 33-tensor stencil
+//      `A_c = P^H S P` (sit + 8 NN hop_nn + 24 diag hop_diag), called by
+//      `coarse_dslash_op` via `multigrid_coarse_dslash_wide*`; coarse correction
+//      supports V/W/F/K recursion (W/F differ from V only for >2 levels; K uses
+//      m=2 FGMRES recursive preconditioning).
+//   4. Coarse solve/smoothing: `coarse_smoother_run` dispatches MR/Chebyshev/
+//      fixed-step CG (guarded scalar updates all in device_vals, fixed step count
+//      without host sync); `coarse_solver` uses guarded BiCGStab
+//      (`multigrid_coarse_solve` single-CTA cooperative kernel or multi-rank host
+//      coordinated version) -- the coarse Schur operator is non-Hermitian, CG is
+//      historical comparison only.
+//   5. Hierarchy/assets: `init()` reads levels[0..4] from params, parses outer
+//      mode bits (`parse_params`), sets up `MgLevelState`, and queries
+//      block-diagonal Clover; external coarse pointers are bound via
+//      `set_coarse_ops(fl, nv, hnn, hdg, sit, nv_left)` (especially Galerkin
+//      transition >=2 / left null basis). Null vectors and stencils are generated
+//      by `multigrid.cu` builders (block-subspace + CGS2, tagged 33-run, local
+//      patch builder, tagged transition builder).
+//   6. Mixed precision:
+//        - mixed coarse hierarchy (when the driver/worker sets
+//          `PYQCU_MG_COARSE_C64=1` and `_MG_LEVEL1_DATA_TYPE_` to c64): outer
+//          level 0 remains T(c128), coarse levels use the c64
+//          `LatticeSet<float>` / cast kernels per `level_data_type[]`;
+//          `parse_params()` sets `mixed_precision=true` whenever any coarse
+//          level's data type differs from fine; `run_mixed()` is the old
+//          Legacy-MG mixed hierarchy (BiCGStab outer + mixed V-cycle), not
+//          standalone Clover BiCGStab (I31 correction; the log line
+//          "Mixed-precision BiCGStab: N fine iterations" is a historical
+//          misnomer).
+//        - `PYQCU_MG_FINE64=1` (G9): `setup_fine64()` builds a c64 fine mirror
+//          (smoothing/dslash/residual done in <float>, outer layer c128), and can
+//          be combined with mixed_coarse.
+//   7. Gating/logging: FGMRES-GATE (see the note inside run_fgmres) permanently
+//      disables MG preconditioning under a weak preconditioner and prints native
+//      verbose logs (worker reports preconditioner_gate_events/disabled); this is
+//      not a math error but protection. `_MG_USE_INIT_GUESS_` warm start must be
+//      respected in run_fgmres/run_ca_gcr/run_bicgstab_l/run; `set_ptr->
+//      last_iterations` records the true outer iteration count.
+// Maintenance hint: this file and src/multigrid.cu have many stale comments
+// (historical fix records); when changing core steps update this overview, the
+// corresponding function comments, `AGENTS.md`, and
+// `docs/kupl_vs_cuda_algorithms_20261114.md` (KUPL alignment matrix/menu)
+// together.
 
 // Recursive cycle selected by the _MG_USE_OUTER_MODE_ mode bits.  V is the
 // backwards-compatible default (no cycle bit set).
@@ -1670,10 +1681,11 @@ template <typename T> struct LatticeCloverMultigrid {
     int grid_sz = (n + NT - 1) / NT;
     // Cap the grid to what can be co-resident on this device (cooperative
     // launch requires the whole grid resident at once).
-    // BUGFIX 2026-08-14 (P100/sm_60 多线程多卡): 必须按**当前线程绑定设备**
-    // 查询 SM 数与 occupancy —— 硬编码 device 0（V100, 80 SM）会让 P100
-    // 线程（56 SM）的 grid 超限；且 static 缓存须按设备分槽，否则多线程
-    // 共用一份值互相污染。
+    // BUGFIX 2026-08-14 (P100/sm_60 multi-thread multi-GPU): query SM count and
+    // occupancy from the **currently thread-bound device** -- hard-coding
+    // device 0 (V100, 80 SM) exceeds the grid limit on P100 threads (56 SM);
+    // and the static cache must be per-device, otherwise multiple threads share
+    // one value and contaminate each other.
     static int max_blocks_per_sm[16], sm_count[16];
     static bool occ_init[16] = {false};
     int cur_dev = 0;
@@ -3412,7 +3424,7 @@ template <typename T> struct LatticeCloverMultigrid {
     fine_dot_pair_complete(st.t, st.s, st.t, _tmp0_, _tmp1_);
     mg_fine_give_1omega<T><<<1,1,0,S>>>(dv);
     // 9. r = s - omega*t ;  x = x + alpha*p + omega*s
-    //    dev84 kernel-count diet: 双元素级更新融合为一次发射 (mg_give_rx)
+    //    dev84 kernel-count diet: fuse the two element-wise updates into one launch (mg_give_rx)
     {
       int n4=(int)(n/_LAT_SC_);
       const size_t update_count = static_cast<size_t>(n4) * _LAT_SC_;
@@ -3426,7 +3438,7 @@ template <typename T> struct LatticeCloverMultigrid {
           static_cast<const LatticeComplex<T>*>(st.p), dv, n4);
     }
     // 10. single sync so check_host[1] (mapped) is valid for the caller
-    // dev87 SYNC-DIET: 非检查点迭代跳过末尾同步（调用方在检查点统一读）
+    // dev87 SYNC-DIET: non-checkpoint iterations skip the trailing sync (caller reads uniformly at checkpoints)
     if(host_sync)
       checkCudaErrors(cudaStreamSynchronize(S));
   }
@@ -4436,15 +4448,19 @@ template <typename T> struct LatticeCloverMultigrid {
   // One recursive coarse correction.  child_kind is explicit so the same
   // helper implements V, W, F and the K-cycle's recursively preconditioned
   // solve without duplicating restriction/prolongation state handling.
-  // ALGORITHM-NOTE: 粗修正步骤（与 V-cycle 预条件子区分）：
+  // ALGORITHM-NOTE: coarse correction step (distinct from V-cycle
+  // preconditioner):
   //   restrict child.rhs = R·st.r -> zero child.x -> v_cycle(child, kind)
-  //   -> prolong + add into st.x -> 重新用 fine/coarse dslash 算 st.r
-  //   -> copy r_tilde = r -> reset_bistabcg_state(lev)。
-  // 每一步都清零粗细层 BiCGStab 状态（p/v/s/t/rho_prev/alpha/omega）是 R3
-  // 修复：粗校正改变 x 后旧递推变量已失效，必须在下一轮开始前重置。V/W/F
-  // 对 2 层相同；K-cycle 走 k_cycle_correction 的 m=2 递归 FGMRES。
-  // 该函数供 coarse_correction 外层（run_fgmres/V-cycle 的 smooth+coarse）
-  // 与 `run()` 的旧 BiCGStab+周期粗修正路径共用。
+  //   -> prolong + add into st.x -> recompute st.r with fine/coarse dslash
+  //   -> copy r_tilde = r -> reset_bistabcg_state(lev).
+  // Resetting coarse/fine BiCGStab state (p/v/s/t/rho_prev/alpha/omega) at every
+  // step is the R3 fix: after coarse correction changes x, old recurrence
+  // variables are invalid and must be reset before the next round. V/W/F are
+  // the same for 2 levels; K-cycle goes through k_cycle_correction's m=2
+  // recursive FGMRES.
+  // This function is shared by the coarse_correction outer layer
+  // (smooth+coarse of run_fgmres/V-cycle) and the old BiCGStab+periodic coarse
+  // correction path of `run()`.
   void coarse_correction(int lev, MgCycleKind child_kind) {
     auto &st = levels[lev];
     auto &child = levels[lev + 1];
@@ -4718,9 +4734,10 @@ template <typename T> struct LatticeCloverMultigrid {
     }();
     if (!fused_coarse_disabled && lev == num_levels - 1 &&
         st.vec_sz < 262144 && !mg_multi) {
-      // Fused single-launch coarse solve.  dev87: 多 rank 下 cooperative
-      // grid.sync 与 MPI 组合在本平台触发 illegal access（实测 np=2 崩溃），
-      // 回退普通迭代路径；单 rank 语义不变。
+      // Fused single-launch coarse solve.  dev87: with multiple ranks,
+      // cooperative grid.sync combined with MPI triggers illegal access on this
+      // platform (measured np=2 crash), so fall back to the normal iterative
+      // path; single-rank semantics unchanged.
       st.has_solution = coarse_solve_fused(lev);
       // On breakdown coarse_solve_fused() has already dropped x to zero;
       // forcing a cold solve on the next V-cycle avoids warm-starting from a
@@ -4751,17 +4768,21 @@ template <typename T> struct LatticeCloverMultigrid {
       coarse_graph_ensure(lev);
 
     // ---- Init ----
-    // 2026-08-22 dev84 WARM START: 中间/粗层在连续 V-cycle 间复用上次解作为初值
-    // (同一 A_c, 不同 RHS)。粗残差在相邻校正间变化缓慢, 从零解起每轮要 ~100 次
-    // 粗迭代 (dev84 实测 19 V-cycle 共 2665ms 粗迭代开销); 热启动把每轮粗解成本
-    // 压到数十次以内。首轮 (has_solution=false) 保持 x=0 原语义。
-    // dev84 SYNC DIET: 全部发射在 S 上按序执行, 中途无需同步。
+    // 2026-08-22 dev84 WARM START: intermediate/coarse levels reuse the previous
+    // solution between consecutive V-cycles as the initial guess (same A_c,
+    // different RHS). The coarse residual changes slowly between adjacent
+    // corrections; starting from zero requires ~100 coarse iterations per round
+    // (dev84 measured 19 V-cycles totaling 2665ms coarse iteration overhead);
+    // warm start cuts the per-round coarse solve cost to tens of iterations.
+    // The first round (has_solution=false) keeps the original x=0 semantics.
+    // dev84 SYNC DIET: all launches execute in order on S, no sync needed midway.
     bool first_solve = !(st.r0_ref > (T)0);
 
-    // Initial residual norm — dev84: 只在本层首次求解时计算 (host 需要它定标
-    // target=r0_ref·tol 与守卫量表 _diff2_tmp_)；热启动周期直接复用 r0_ref,
-    // 省掉一次 D2H + MPI_Barrier×2 (~3 次同步/V-cycle)。WSL2 上每次同步 ~1ms。
-    // 此处对 rhs 取范数 (冷启动 x=0 ⇒ r=rhs)。
+    // Initial residual norm — dev84: only computed on this level's first solve
+    // (host needs it to scale target=r0_ref·tol and the guard scalar
+    // _diff2_tmp_); warm-start cycles reuse r0_ref directly, saving one D2H +
+    // MPI_Barrier x2 (~3 syncs/V-cycle). Each sync on WSL2 is ~1ms.
+    // Here take the norm of rhs (cold start x=0 => r=rhs).
     T r0 = 0;
     if (first_solve || !st.has_solution) {
       LatticeComplex<T> hc0;
@@ -4805,9 +4826,10 @@ template <typename T> struct LatticeCloverMultigrid {
     }
 
     // ---- ONE-TIME TOP sync ----
-    // dev84 SYNC DIET: 粗层所有工作发射在主流 S (cublasH 绑定 S, cdot 内核也在
-    // S)。r0 的 D2H 已在其分支内同步 streams[_a_]。这里只保留一次 S 同步,
-    // 替换原先的 5 流全同步 (WSL2 每次 ~1ms)。
+    // dev84 SYNC DIET: all coarse-level work is launched on main stream S
+    // (cublasH bound to S, cdot kernel also on S). The D2H of r0 has already
+    // synchronized streams[_a_] in its branch. Only one S sync is kept here,
+    // replacing the previous 5-stream full sync (WSL2 ~1ms each).
     checkCudaErrors(cudaStreamSynchronize(S));
     bool is_coarsest = (lev == num_levels-1);
     T tol_factor = levels[lev].tol;
@@ -4873,9 +4895,10 @@ template <typename T> struct LatticeCloverMultigrid {
     auto ci0=std::chrono::high_resolution_clock::now();
     if (is_coarsest) {
       // ---- segment-replay solve: GRAPH_SEG iterations per host check ----
-      // dev84: 每段一次检查 — 图回放把 8 次迭代压成 1 次 launch, 队列浅,
-      // 检查同步在本箱上从 ~40-500ms 掉回毫秒级; 收敛语义与 r5 一致
-      // (target=r0_ref·tol, 爆炸即丢弃 x_c)。
+      // dev84: one check per segment — graph replay compresses 8 iterations into
+      // 1 launch, keeping the queue shallow; check sync drops from ~40-500ms to
+      // millisecond level on this box; convergence semantics match r5
+      // (target=r0_ref·tol, discard x_c on blow-up).
       int done = 0;
       while (done < st.max_iter) {
         // Honor per-level max_iter even when it is smaller than the graph
@@ -4938,12 +4961,12 @@ template <typename T> struct LatticeCloverMultigrid {
     auto ci1=std::chrono::high_resolution_clock::now();
     prof_coarse_solve_ms += std::chrono::duration<double,std::milli>(ci1-ci0).count();
 
-    // dev84: 记录本层已有解, 下一 V-cycle 热启动
+    // dev84: record that this level has a solution, warm-start next V-cycle
     st.has_solution = true;
     prof_n_coarse_iters += idx;
 
     // ---- Restore _lat_4dim_ ----
-    // dev84 SYNC DIET: async H2D on S — 后续内核同流有序, 无需同步
+    // dev84 SYNC DIET: async H2D on S -- subsequent kernels are ordered on the same stream, no sync needed
     LatticeComplex<T> restore_vol(parent_lat_4dim, 0.0);
     checkCudaErrors(cudaMemcpyAsync(&dv[_lat_4dim_], &restore_vol,
         sizeof(LatticeComplex<T>), cudaMemcpyHostToDevice, S));
@@ -5027,8 +5050,9 @@ template <typename T> struct LatticeCloverMultigrid {
     b_e=fermion_in_eo;
     b_o=static_cast<LatticeComplex<T>*>(fermion_in_eo)+set_ptr->lat_4dim_SC;
     x_o=static_cast<LatticeComplex<T>*>(fermion_out_eo)+set_ptr->lat_4dim_SC;
-    // dev87 S3: warm start —— params[_MG_USE_INIT_GUESS_]!=0 时跳过清零，
-    // 以调用方预填在 fermion_out 奇半中的解作为 x0（对标 quda use_init_guess）。
+    // dev87 S3: warm start -- when params[_MG_USE_INIT_GUESS_]!=0 skip zeroing
+    // and use the solution pre-filled by the caller in the odd half of
+    // fermion_out as x0 (matching QUDA use_init_guess).
     if(set_ptr->host_params[_MG_USE_INIT_GUESS_]){
       if(rank==0&&verbose)
         log_write<T>("PYQCU::SOLVER::MULTIGRID::\n INIT_GUESS: x_o seeded from fermion_out",rank,true);
@@ -6032,8 +6056,9 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaStreamSynchronize(S));
 
     // 2. Initialise BiStabCG state on the ODD vectors (x=0, r=b__o, ...)
-    // dev87 S3: warm start 时保留调用方经 fermion_out 预填的 x0（st.x≡x_o），
-    // 初值残差 r = b__o − S·x0 真实计算。
+    // dev87 S3: on warm start preserve the x0 pre-filled by the caller via
+    // fermion_out (st.x≡x_o), and compute the initial residual r = b__o − S·x0
+    // honestly.
     if(set_ptr->host_params[_MG_USE_INIT_GUESS_]){
       fine_dslash_op(set_ptr->device_vec0, st.x);
       checkCudaErrors(cudaStreamSynchronize(S));
@@ -6049,11 +6074,14 @@ template <typename T> struct LatticeCloverMultigrid {
     bool corrections_enabled=num_levels>1 && num_restart>0;
 
     // ---- dev84 R5 DEFLATED START ----------------------------------------
-    // quda/DDalphaAMG 粗空间的主要价值在"低模消除"。把一次 V-cycle 校正作为
-    // 初始猜测 (x₀ = P·A_c⁻¹·Pᵀ·b)：近零模被粗解吸收后剩余谱聚于高频带，
-    // Krylov 收敛大幅加快。与循环内校正不同：只做一次、**不触碰任何
-    // BiCGStab 状态**（r̂₀ 直接取收缩后的真残差）。循环内校正仍由
-    // num_restart 独立控制（rs=0 ⇒ 纯 deflated BiCGStab）。
+    // quda/DDalphaAMG coarse space's main value is "low-mode elimination". Taking
+    // one V-cycle correction as initial guess (x₀ = P·A_c⁻¹·Pᵀ·b): after
+    // near-zero modes are absorbed by the coarse solution the remaining spectrum
+    // concentrates in the high-frequency band, greatly accelerating Krylov
+    // convergence. Unlike in-loop correction: done only once and **touches no
+    // BiCGStab state** (r̂₀ directly takes the contracted true residual).
+    // In-loop corrections are still independently controlled by num_restart
+    // (rs=0 => pure deflated BiCGStab).
     if(corrections_enabled && set_ptr->host_params[_MG_USE_DEFLATE_]!=0){
       auto df_t0=std::chrono::high_resolution_clock::now();
       prof_n_vcycles++;
@@ -6142,11 +6170,13 @@ template <typename T> struct LatticeCloverMultigrid {
 
     // 4. Main BiStabCG loop (level-0 Schur)
     T atol2=atol*atol;
-    // dev87: 相对停机 —— atol 以 ‖b__o‖ 归一（与 run_fgmres 的 r_norm/b_norm 语义
-    // 对齐）。fp32 真残差可达 ~1e-7 相对量级，绝对判据在大 ||b|| 下失真。
+    // dev87: relative stopping -- atol normalized by ‖b__o‖ (aligned with
+    // run_fgmres's r_norm/b_norm semantics). fp32 true residual can reach
+    // ~1e-7 relative level; an absolute criterion is distorted when ||b|| is
+    // large.
     T bnorm2=(T)1;
     if(mg_multi){
-      // dev87: 多 rank 下 ‖b__o‖² 必须全局归约（分布式奇子格）
+      // dev87: with multiple ranks ‖b__o‖² must be globally reduced (distributed odd sublattice)
       dot_mpi(b__o,b__o,_norm2_tmp_,0);
       bnorm2=host_vals[_norm2_tmp_].real();
     } else {
@@ -6185,8 +6215,10 @@ template <typename T> struct LatticeCloverMultigrid {
 
     for(int it=0; it<max_iter; it++){
       auto ti0=std::chrono::high_resolution_clock::now();
-      // dev87 SYNC-DIET: 每 CHECK_STRIDE 次迭代才做一次主机同步+收敛检查；
-      // 非检查点迭代跳过末尾同步（算术不变，仅观测降频，至多多算 K-1 步）。
+      // dev87 SYNC-DIET: only every CHECK_STRIDE iterations do a host sync +
+      // convergence check; non-checkpoint iterations skip the trailing sync
+      // (arithmetic unchanged, only observation frequency reduced, at most K-1
+      // extra iterations).
       const int CHECK_STRIDE = 4;
       // Once the residual is within 4x tolerance, a coarse-grained check can
       // overshoot the Torch stop by a whole Krylov window.  Keep the cheap
@@ -6211,15 +6243,18 @@ template <typename T> struct LatticeCloverMultigrid {
           rn2 <= (T)16 * atol2 * bnorm2;
 
       // ---- dev87 RELIABLE-RESIDUAL REFRESH (quda-style reliable update) ----
-      // fp32 递推漂移：跟踪 rn 与真残差脱钩（实测 16^3x48：tracked 9.2e-7 而
-      // 真值 62.9）。每 50 次迭代用 compute_full_residual() 的真 Schur 残差
-      // （r_o_full ≡ b__o − S·x_o）覆写递推向量并复位 Krylov 标量，随后以
-      // 真值刷新映射收敛量。仅单 rank（多 rank 需全局归约，走 MPI 路径不变）。
+      // fp32 recurrence drift: tracked rn decouples from the true residual
+      // (measured 16^3x48: tracked 9.2e-7 while true value 62.9). Every 50
+      // iterations, use compute_full_residual()'s true Schur residual
+      // (r_o_full ≡ b__o − S·x_o) to overwrite the recurrence vector and reset
+      // Krylov scalars, then map the convergence quantity with the true value.
+      // Single rank only (multi-rank requires a global reduction; MPI path
+      // unchanged).
       if(set_ptr->host_params[_GRID_X_] == 1 &&
          set_ptr->host_params[_GRID_Y_] == 1 &&
          set_ptr->host_params[_GRID_Z_] == 1 &&
          set_ptr->host_params[_GRID_T_] == 1 &&
-         total > 0 && total % 48 == 0){  // 48 对齐 CHECK_STRIDE=4 检查网格
+         total > 0 && total % 48 == 0){  // 48 aligned with CHECK_STRIDE=4 check grid
         compute_full_residual();
         auto &stR=levels[0];
         CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,set_ptr->lat_4dim_SC*_REAL_IMAG_,
@@ -6334,10 +6369,10 @@ template <typename T> struct LatticeCloverMultigrid {
 
         // 0. SAP pre-smoothing: 16-color 1h coding tested 0.746× (1.688→2.261, 6vc534ms vs 159ms)
         //    16×0.12ms=1.9ms + 12ms dslash =14ms per VC, 6×14=84ms extra, but 534-159=375ms extra (4×), 137 vs 147 iters (-10) not enough, 0.746× <0.88× baseline, revert to disabled.
-        //    True 16-color MINRES (5-step block) diverged 0.12× (1000it 10), left for next 1h FGMRES精修.
+        //    True 16-color MINRES (5-step block) diverged 0.12x (1000it 10), left for next 1h FGMRES refinement.
         // 1. Restrict the SCHUR residual (odd-site) -> coarse RHS
-        // dev84 SYNC DIET: 全部工作发射在主流 S 上按序执行, 中途同步全部去除
-        // (WSL2 每次 host↔device 往返 ~1-40ms, 见 v_cycle 内注释)。
+        // dev84 SYNC DIET: all work is launched in order on main stream S; all intermediate syncs removed
+        // (WSL2 each host↔device round trip ~1-40ms, see comment in v_cycle).
         restrict_op(levels[1].rhs, st.r, 0);
         zero_c(levels[1].x, 1);
         levels[1].has_solution = false;
@@ -6484,7 +6519,7 @@ template <typename T> struct LatticeCloverMultigrid {
       log_write<T>(am.str(),rank,true);
       std::ostringstream fm;fm<<"PYQCU::SOLVER::MULTIGRID::\n Final Schur residual: "<<std::scientific<<fn;
       log_write<T>(fm.str(),rank,true);
-      // ---- dev87 S6-lite: 末次真残差（全算子口径, quda verify() 精神） ----
+      // ---- dev87 S6-lite: final true residual (full-operator definition, quda verify() spirit) ----
       {
         std::ostringstream tr;tr<<"PYQCU::SOLVER::MULTIGRID::\n FINAL TRUE residual (full-op) = "
           <<std::scientific<<final_true_residual<<"  relative = "<<std::scientific
@@ -6561,20 +6596,27 @@ template <typename T> struct LatticeCloverMultigrid {
   // Input:  in  (fine residual, odd)
   // Output: out (preconditioned vector, odd)
   //
-  // 2026-08-22 dev84 — quda MG::operator() (lib/multigrid.cpp:1131) 对齐改造:
-  //   pre-smoothing (μ_pre 固定步 CG) → R → coarse → P。
-  //   此前的"纯粗校正"预条件子有两个致命问题:
-  //   a) 无平滑 → 高频误差全留给外层 FGMRES, ρ≈0.5+ 无加速;
-  //   b) 粗 RHS < 1e-4 时 v_cycle 跳过解 → 返回零向量 → Arnoldi 崩溃
-  //      (实测 dev84 GCR 轮: 1100 iters 残差卡在 0.77)。
-  //   平滑器选固定步数 CG。注意: 这里用 CG 只在"固定步数、不做收敛判断"
-  //   的意义上成立 (quda smoother_tol/Nsteps 语义, 每步恰 1 次 matvec) ——
-  //   **不能**据此认为 S 正定。稠密谱实测 (2×2×2×4, odd 192 维, 2026-12-05):
-  //   S 只是 γ5-Hermitian, γ5S Hermitian 但不定 (eig 跨 −1.244..+1.244),
-  //   有限步 CG 因此是被外层 Krylov 吸收的近似平滑步, 不是收敛迭代。
-  //   想让 CG 真正收敛到 S 的解是错的, 见 _MG_MODE_CG_ 的 fail-closed。
-  //   复用 levels[0] 的 BiCGStab 空闲缓冲 rt0(r_s)/p0(p_s)/device_vec1(Ap_s)
-  //   —— GCR 模式下 run() 主循环不在运行, 无冲突。
+  // 2026-08-22 dev84 -- aligned with quda MG::operator() (lib/multigrid.cpp:1131):
+  //   pre-smoothing (μ_pre fixed-step CG) → R → coarse → P.
+  //   The previous "pure coarse correction" preconditioner had two fatal
+  //   problems:
+  //   a) no smoothing → all high-frequency error left to outer FGMRES, ρ≈0.5+
+  //      no acceleration;
+  //   b) when coarse RHS < 1e-4, v_cycle skips solving → returns zero vector →
+  //      Arnoldi breaks down (measured dev84 GCR round: 1100 iters stuck at
+  //      residual 0.77).
+  //   Smoother chooses fixed-step CG. Note: CG here holds only in the sense of
+  //   "fixed step count, no convergence check" (quda smoother_tol/Nsteps
+  //   semantics, exactly 1 matvec per step) -- **must not** infer S is positive
+  //   definite from this. Dense spectrum measurement (2x2x2x4, odd 192
+  //   dimensions, 2026-12-05): S is only γ5-Hermitian, γ5S is Hermitian but
+  //   indefinite (eig spans −1.244..+1.244), so finite-step CG is an
+  //   approximate smoothing step absorbed by outer Krylov, not a convergent
+  //   iteration. Expecting CG to actually converge to the solution of S is
+  //   wrong; see the fail-closed note for _MG_MODE_CG_.
+  //   Reuses idle BiCGStab buffers of levels[0]:
+  //   rt0(r_s)/p0(p_s)/device_vec1(Ap_s) -- in GCR mode the run() main loop is
+  //   not running, so no conflict.
   // ==================================================================
   // Post-smoothing count.  Bits 16..23 of the outer-mode word carry the
   // value + 1 (0 = unset), so the params[58] ABI stays unchanged.  The
@@ -6666,8 +6708,8 @@ template <typename T> struct LatticeCloverMultigrid {
     if (mu_pre < 0) mu_pre = 0;
     else if (mu_pre == 0) mu_pre = 4;
 
-    // ---- init: out=0, r_s=rt0←in, p_s=p0←r, rr=<r,r>, ω槽清零 ----
-    // dev84: rr/rr_prev 驻留设备端 (_tmp0_/_rho_prev_)，循环内零 host 同步。
+    // ---- init: out=0, r_s=rt0←in, p_s=p0←r, rr=<r,r>, ω slots cleared ----
+    // dev84: rr/rr_prev reside on device (_tmp0_/_rho_prev_), zero host sync in loop.
     checkCudaErrors(cudaMemsetAsync(out, 0, n*sizeof(LatticeComplex<T>), S));
     CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,n*_REAL_IMAG_,(T*)in,1,(T*)rt0,1));
     CUBLAS_CHECK(_cublasCopy<T>(set_ptr->cublasH,n*_REAL_IMAG_,(T*)rt0,1,(T*)p0,1));
@@ -6687,11 +6729,12 @@ template <typename T> struct LatticeCloverMultigrid {
       // its scale sample is computed once and the recurrence is fixed-step.
       chebyshev_smooth_fine(out, rt0, mu_pre);
     } else if (use_mr_smoother) {
-      // ---- μ_pre 步固定 MR（匹配 quda inv_mr_quda.cpp 的核心更新） ----
-      // 每步: Ar=S·r → α=<Ar,r>/<Ar,Ar> → x+=αr, r-=αAr。
-      // MR 不要求 S 为 Hermitian；这正是 Schur 粗算子相对 CG 的稳健性
-      // 优势。两个点积和标量更新均在主流设备端完成。
-      // G9: PYQCU_MG_FINE64=1 时这一整段改用 c64 镜像。
+      // ---- μ_pre fixed MR steps (matching the core update in quda inv_mr_quda.cpp) ----
+      // Per step: Ar=S·r → α=<Ar,r>/<Ar,Ar> → x+=αr, r-=αAr.
+      // MR does not require S to be Hermitian; this is exactly why it is more
+      // robust than CG for the Schur coarse operator. Both dots and scalar
+      // updates run device-side on the main stream.
+      // G9: with PYQCU_MG_FINE64=1 this whole section switches to the c64 mirror.
       if (!fine64_pre_smooth(out, in, mu_pre)) {
       for (int k = 0; k < mu_pre; ++k) {
         fine_dslash_op(set_ptr->device_vec1, rt0);  // Ar = S·r
@@ -6710,9 +6753,9 @@ template <typename T> struct LatticeCloverMultigrid {
       }
       if (fine64_enabled) fine64_residual(rt0, in, out);
     } else {
-      // ---- μ_pre 步固定 CG (无收敛检查；α/β 设备端计算, quda Nsteps 语义) ----
-      // 每步: Ap=S·p → pv=<p,Ap> → α=rr/pv → x+=αp, r-=αAp → rr=<r,r>
-      //       → β=rr_new/rr_prev → p=r+βp。全程单流 S, 无任何同步/D2H。
+      // ---- μ_pre fixed CG steps (no convergence check; α/β computed device-side, quda Nsteps semantics) ----
+      // Per step: Ap=S·p → pv=<p,Ap> → α=rr/pv → x+=αp, r-=αAp → rr=<r,r>
+      //       → β=rr_new/rr_prev → p=r+βp. Entirely single stream S, no sync/D2H.
       for (int k=0;k<mu_pre;k++) {
         fine_dslash_op(set_ptr->device_vec1, p0);            // Ap = S·p
         CUBLAS_CHECK(_cublasDot<T>(set_ptr->cublasH,n,p0,1,set_ptr->device_vec1,1,&dv[_tmp1_]));
@@ -6731,11 +6774,12 @@ template <typename T> struct LatticeCloverMultigrid {
     }
     checkCudaErrors(cudaStreamSynchronize(S));
 
-    // ---- R: 当前残差限制到粗层 ----
+    // ---- R: restrict current residual to coarse level ----
     restrict_op(levels[1].rhs, rt0, 0);
-    // dev84: 不再清零 levels[1].x —— coarse_solve_cg 普通路径配合 has_solution
-    // 热启动可跨 V-cycle 复用粗解；fused 路径内核从零起算并整体覆写 x，
-    // 两条路径语义均正确。
+    // dev84: no longer zero levels[1].x -- the normal coarse_solve_cg path
+    // with has_solution warm start can reuse the coarse solution across
+    // V-cycles; the fused path kernel starts from zero and overwrites x
+    // entirely, so both paths have correct semantics.
     checkCudaErrors(cudaStreamSynchronize(S));
     // ---- coarse solve ----
     static const bool warm_coarse = []() {
@@ -6775,7 +6819,7 @@ template <typename T> struct LatticeCloverMultigrid {
     } else {
       v_cycle(1, cycle_kind);
     }
-    // ---- P: 校正延拓回细层并累加 ----
+    // ---- P: prolong correction back to fine level and accumulate ----
     prolong_op(set_ptr->device_vec1, levels[1].x, 0);
     checkCudaErrors(cudaStreamSynchronize(S));
     static const bool trace_vcycle = []() {
@@ -6829,9 +6873,11 @@ template <typename T> struct LatticeCloverMultigrid {
     CUBLAS_CHECK(_cublasAxpy<T>(set_ptr->cublasH, n, &one,
         set_ptr->device_vec1, 1, out, 1));
     checkCudaErrors(cudaStreamSynchronize(S));
-    // ν_post 平滑：v1 依赖外层 Krylov 吸收高频误差，QUDA 则固定 nu_post=2-4。
-    // 通过 PYQCU_MG_MU_POST>0 启用 MR 后平滑（Schur 算子非 Hermitian，CG 不适用），
-    // 用于方向数/单步成本消融；默认 0 保持原行为。
+    // ν_post smoothing: v1 relies on outer Krylov to absorb high-frequency
+    // error, while QUDA fixes nu_post=2-4.
+    // Enable MR post-smoothing via PYQCU_MG_MU_POST>0 (Schur operator is
+    // non-Hermitian, CG not applicable), used for direction-count/per-step cost
+    // ablation; default 0 keeps the original behavior.
     const int mu_post = mg_mu_post();
     if (mu_post > 0) {
       if (!fine64_dslash_apply(set_ptr->device_vec1, out))  // S·out
@@ -7035,7 +7081,8 @@ template <typename T> struct LatticeCloverMultigrid {
   // correction direction, and the small Gram solve is a genuine block GCR
   // update rather than an unpreconditioned power iteration.  The true
   // residual is recomputed once per block, which bounds recurrence drift.
-  // ALGORITHM-NOTE (CA-GCR arm, 事实弃用/对照): block GCR with communication-
+  // ALGORITHM-NOTE (CA-GCR arm, effectively deprecated/comparison): block GCR
+  // with communication-
   // avoiding power basis (block_dim=4): per outer block build raw[j+1]=A raw[j]
   // (m fine matvecs), MGS-orthogonalize residual space carrying coefficients
   // into images, precondition each direction via apply_mg_prec (m V-cycles),
@@ -7412,16 +7459,20 @@ template <typename T> struct LatticeCloverMultigrid {
     int total=0;
     double tti=0;
     // Outer restart loop
-    // dev84 GATE: 预条件子自适应门控 —— 窗口(W=6 步)几何平均残差因子 g,
-    // g>=0.9 连续 2 窗即永久停用 MG 预条件子(退化为无预条件 FGMRES),
-    // 防止弱预条件子纯烧 V-cycle。粗空间有效时门控永不触发。
+    // dev84 GATE: adaptive preconditioner gate -- over a window (W=6 steps),
+    // geometric-mean residual factor g; if g>=0.9 for 2 consecutive windows,
+    // permanently disable the MG preconditioner (degrades to unpreconditioned
+    // FGMRES), preventing a weak preconditioner from burning V-cycles. When the
+    // coarse space is effective the gate never triggers.
     //
-    // 2026-12-05 AC9R 实测补注（作业 74933732）：在 c128 + stout +
-    // t 反周期的生产工况上，用 FGMRES 外层时门控**没有触发**，
-    // 即 36 次迭代全程都在用 V-cycle（fine-only 同算符要 326 次）。
-    // 所以那条"FGMRES+MG 仍是 20 次迭代、MG 无效"的旧记录，
-    // 根因是当时用 BiCGStab 外层（107→83，只 1.29×），不是门控关掉了 MG。
-    // 排查 MG 是否生效时，先看外层是不是 GCR/FGMRES，再看门控日志。
+    // 2026-12-05 AC9R measurement note (job 74933732): on the c128 + stout +
+    // antiperiodic-t production case, with FGMRES outer the gate
+    // **did not trigger**, i.e. all 36 iterations used the V-cycle (same
+    // operator without MG took 326 iterations). Therefore the old record
+    // "FGMRES+MG still 20 iterations, MG ineffective" was rooted in using a
+    // BiCGStab outer (107→83, only 1.29×), not the gate disabling MG. When
+    // diagnosing whether MG works, first check whether the outer is GCR/FGMRES,
+    // then check the gate logs.
     const int gW = 6; const double gTH = 0.9;
     int g_win_n=0, g_fail=0; double g_win_ln=0; bool g_prec_off=false;
     // PYQCU_MG_GATE=0 keeps the preconditioner enabled for the whole solve.
@@ -7470,7 +7521,7 @@ template <typename T> struct LatticeCloverMultigrid {
       auto Hidx = [&](int row,int col){ return row*m + col; };
       for(int j=0;j<m;j++){
         auto j_t0=std::chrono::high_resolution_clock::now();
-        // z_j = M^{-1} v_j   (dev84 GATE: 停用时 M=identity)
+        // z_j = M^{-1} v_j   (dev84 GATE: when disabled M=identity)
         auto prec_t0=std::chrono::high_resolution_clock::now();
         if(!g_prec_off) {
           if (mixed_precision) apply_mg_prec_mixed(Z[j], V[j]);
@@ -7545,7 +7596,7 @@ template <typename T> struct LatticeCloverMultigrid {
         // Check convergence: |s_{j+1}|/beta < tol ?
         T s_next_abs = std::abs(s[j+1]);
         conv_history.push_back(s_next_abs);
-        // dev84 GATE 窗口评估
+        // dev84 GATE window evaluation
         {
           T residual_floor = s_next_abs > (T)1e-30 ? s_next_abs : (T)1e-30;
           double ln_r=std::log((double)residual_floor);

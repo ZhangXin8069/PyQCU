@@ -1,35 +1,36 @@
-"""显存/内存/磁盘预算模型（大格子可运行性预测）。
+"""GPU memory / RAM / disk budget model (large-lattice feasibility prediction).
 
-整合自 pyqcu/testing/qcu/multigrid/scaling/budget.py（主本，含物理依据）与
+Consolidated from pyqcu/testing/qcu/multigrid/scaling/budget.py (primary version, including the physical basis) and
 logs/test11/main.py::vram_model/rss_model/disk_cache_bytes/budget_table/fit_from_bench
-（16/32GB 档位分数并入 vram_gb 参数；E 已参数化，最新套件 DOF_LIST 用 E=24 时显式传入）。
-scaling 套件已于 2026-10-15 删除，本模块为其预算模型的规范位置。
+(16/32GB tier fractions folded into the vram_gb parameter; E is parameterized -- the latest suite's DOF_LIST uses E=24, pass it explicitly).
+The scaling suite was removed on 2026-10-15; this module is the canonical location of its budget model.
 
-物理依据（c64 = 每复元素 8B，V = Lx·Ly·Lz·Lt 全格点数，奇偶分割后每子格 V/2）：
+Physical basis (c64 = 8 B per complex element, V = Lx*Ly*Lz*Lt total lattice sites, V/2 per sublattice after parity splitting):
 
-  张量                     形状                         每格点字节
+  tensor                    shape                        bytes per lattice site
   -------------------------------------------------------------------------
-  g  规范场                 [2,3,3,4,V/2]               288
-  fi/fo_ref/fo_mg (×3)      [2,4,3,V/2] ×3              288
-  ce/coo/cei/coi (×4)       [4,3,4,3,V/2] ×4            2304
+  g  gauge field            [2,3,3,4,V/2]               288
+  fi/fo_ref/fo_mg (x3)      [2,4,3,V/2] x3              288
+  ce/coo/cei/coi (x4)       [4,3,4,3,V/2] x4            2304
   lonv (L1)                 [48,12,V/2]                 2304
   hnn (L1)                  [2,4,48,48,Vc], Vc=V/32     4608
   hdg (L1)                  [2,2,6,48,48,Vc]            13824
   sit (L1)                  [48,48,Vc]                  576
   -------------------------------------------------------------------------
-  小计                                                    24192 ≈ 23.6 KB/V
+  subtotal                                               24192 ~= 23.6 KB/V
 
-C++ LatticeSet scratch（每 set_index：device_vec0/1/2 等 ~6 份 SC 场 + r/b/p/v/s/t/
-x_o 等）与求解中间量按实测校准系数 α 外推：VRAM(V) = α·V + β。
+C++ LatticeSet scratch (per set_index: device_vec0/1/2 etc., ~6 SC fields + r/b/p/v/s/t/
+x_o etc.) and solver intermediates are extrapolated with a measured calibration
+coefficient alpha: VRAM(V) = alpha*V + beta.
 """
 import json
 import os
 from typing import Dict, List, Optional, Tuple
 
-# 按格点体积的常量（c64, 2L, E=48）
-CONST_PER_V = 24192.0   # bytes per lattice point（Python 侧张量，见上表）
-ALPHA_DEFAULT = 2.6     # KB/V 综合校准系数（含 C++ scratch 与求解中间量）实测拟合
-BETA_DEFAULT = 512.0    # MB 固定开销（CUDA context、缓存器、Python 环境）
+# Constants per lattice volume (c64, 2L, E=48)
+CONST_PER_V = 24192.0   # bytes per lattice point (Python-side tensors, see table above)
+ALPHA_DEFAULT = 2.6     # combined calibration coefficient (KB/V, including C++ scratch and solver intermediates), fitted from measurements
+BETA_DEFAULT = 512.0    # fixed overhead in MB (CUDA context, caches, Python environment)
 
 LATTICES = {
     "local": [(8, 8, 8, 16), (8, 16, 16, 16), (16, 16, 16, 16)],
@@ -39,9 +40,9 @@ LATTICES = {
 
 def disk_cache_bytes(v: float, levels: int = 2, E: int = 48,
                      E_prev: int = 12) -> float:
-    """nullvec 缓存（lonv/hnn/hdg/sit，CPU 保存）磁盘占用预测（bytes）。
+    """Predict disk usage (bytes) of the nullvec cache (lonv/hnn/hdg/sit, stored on CPU).
 
-    lonv 形状 [E,E_prev,V/2]；hnn/hdg/sit 为 33-tensor stencil（Vc=V/32）。
+    lonv shape [E,E_prev,V/2]; hnn/hdg/sit are 33-tensor stencils (Vc=V/32).
     """
     Vc = v / 32.0
     lonv = E * E_prev * v / 2 * 8
@@ -53,16 +54,16 @@ def disk_cache_bytes(v: float, levels: int = 2, E: int = 48,
 
 def vram_model(v: float, alpha_kb_per_v: float = ALPHA_DEFAULT,
                beta_mb: float = BETA_DEFAULT) -> float:
-    """预测峰值显存（MB）—— cold（含粗算子构建）峰值。"""
+    """Predict peak GPU memory (MB) -- cold peak (including coarse-operator construction)."""
     return CONST_PER_V * v / 1e6 + alpha_kb_per_v * v / 1024.0 + beta_mb
 
 
 def vram_model_warm(v: float, alpha_kb_per_v: float = ALPHA_DEFAULT,
                     beta_mb: float = BETA_DEFAULT) -> float:
-    """预测峰值显存（MB）—— warm（nullvec 缓存命中，仅求解）。
+    """Predict peak GPU memory (MB) -- warm peak (nullvec cache hit, solve only).
 
-    常驻粗算子张量（lonv/hnn/hdg/sit，24.2 KB/V）+ 求解中间量
-    （实测 ref 阶段 ~α/11 KB/V），叠加 C++ scratch 校准项。
+    Resident coarse-operator tensors (lonv/hnn/hdg/sit, 24.2 KB/V) + solver intermediates
+    (measured ref phase ~alpha/11 KB/V), plus the calibrated C++ scratch term.
     """
     return (CONST_PER_V * v / 1e6 +
             (alpha_kb_per_v / 11.0) * v / 1024.0 + beta_mb)
@@ -70,15 +71,15 @@ def vram_model_warm(v: float, alpha_kb_per_v: float = ALPHA_DEFAULT,
 
 def rss_model(v: float, alpha_ram_kb_per_v: float = 5.0,
               beta_ram_mb: float = 1200.0) -> float:
-    """预测进程峰值内存 RSS（MB）—— 粗算子 CPU 副本 + Python/PyTorch 环境。"""
+    """Predict process peak RSS (MB) -- coarse-operator CPU copies + Python/PyTorch environment."""
     return alpha_ram_kb_per_v * v / 1024.0 + beta_ram_mb
 
 
 def fit_from_bench(bench_path: Optional[str] = None,
                    log_dir: Optional[str] = None) -> Optional[Tuple[float, float]]:
-    """从 bench 实测 json（results[].lattice/.peak_vram_mb）线性拟合 α。
+    """Linearly fit alpha from measured bench json (results[].lattice/.peak_vram_mb).
 
-    返回 (alpha_kb_per_v, beta_mb)；数据不足两个点或文件缺失返回 None。
+    Returns (alpha_kb_per_v, beta_mb); returns None if fewer than two data points or the file is missing.
     """
     path = bench_path or os.path.join(
         log_dir or os.path.join(os.path.dirname(os.path.dirname(
@@ -95,7 +96,7 @@ def fit_from_bench(bench_path: Optional[str] = None,
     import numpy as np
     Vs = np.array([L[0] * L[1] * L[2] * L[3] for L, _ in pts], dtype=float)
     y = np.array([m for _, m in pts], dtype=float)
-    # VRAM(MB) = a*V + b；a = CONST_PER_V/1e6 + alpha/1024 → 反解 alpha
+    # VRAM(MB) = a*V + b; a = CONST_PER_V/1e6 + alpha/1024 -> solve for alpha
     a, b = np.polyfit(Vs, y, 1)
     alpha = (a * 1e6 - CONST_PER_V) / (1e6 / 1024.0)
     return (float(alpha), float(b))
@@ -105,7 +106,7 @@ def budget_table(mode: str = "cluster", vram_gb: int = 32,
                  alpha: Optional[float] = None,
                  beta: Optional[float] = None,
                  levels: int = 2, E: int = 48) -> List[Dict]:
-    """预算表：各格子的显存/RSS/磁盘预测与占档比例。"""
+    """Budget table: predicted GPU memory/RSS/disk usage and tier fraction for each lattice."""
     if alpha is None:
         alpha = ALPHA_DEFAULT
     if beta is None:

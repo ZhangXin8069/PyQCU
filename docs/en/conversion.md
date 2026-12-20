@@ -1,9 +1,9 @@
 # Format conversion
 
 PyQCU and PyQUDA store the same physics with different axis orders.  The
-conversion helpers live in `pyqcu.tools` and do **not** import a backend or
-initialize MPI, so they work on a login node and in a preprocessing step.
-Every Python block below is self-contained and runnable.
+root production helpers (`pyqcu.get_*`, `pyqcu.save_*`) wrap the `pyqcu.tools`
+conversion kernels, do **not** import a native backend and work on a login
+node.  Every Python block below is self-contained and runnable.
 
 ## Dimension orders
 
@@ -21,16 +21,15 @@ container (SciDAC/LIME); sources and eigenvectors use HDF5/NPY/NPZ.
 
 ## Complete Python conversion example
 
-The example writes canonical HDF5, LIME, QDP NPY, full and parity-compressed
-QDP fermions, and QDP eigenvectors, then reads each file back and checks
-round-trip values:
+The example writes canonical HDF5/LIME/NPY files, converts root layouts for
+QDP/PyQUDA and parity splits, then checks round-trip values:
 
 ```python
 import tempfile
 from pathlib import Path
 
 import numpy as np
-from pyqcu import tools
+import pyqcu
 
 lat = (4, 4, 4, 8)
 rng = np.random.default_rng(17)
@@ -38,85 +37,90 @@ gauge = (rng.normal(size=(3, 3, 4, *lat))
          + 1j * rng.normal(size=(3, 3, 4, *lat))).astype(np.complex128)
 source = (rng.normal(size=(4, 3, *lat))
           + 1j * rng.normal(size=(4, 3, *lat))).astype(np.complex128)
-eigen = (rng.normal(size=(3, 4, 4, 4))
-         + 1j * rng.normal(size=(3, 4, 4, 4))).astype(np.complex128)
-
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
-
-    # LIME/QDP gauge -> canonical HDF5 -> QDP NPY/NPZ
-    tools.write_gauge(directory / "conf.lime", gauge,
-                      csw=1.160920226, reference_mass=-0.277)
-    gauge_canon, lime_meta = tools.read_gauge(directory / "conf.lime")
-    assert tuple(lime_meta["lattice_xyzt"]) == lat
-    assert abs(float(lime_meta["csw"]) - 1.160920226) < 1e-12
-    assert np.allclose(gauge_canon, gauge)
-    tools.write_gauge(directory / "conf.h5", gauge_canon,
-                      metadata={"csw": 1.160920226,
-                                "reference_mass": -0.277})
-    tools.write_gauge(directory / "conf_qdp.npy", gauge_canon, layout="qdp")
-    tools.write_gauge(directory / "conf_qdp.npz", gauge_canon, layout="qdp")
-    gauge_h5, h5_meta = tools.read_gauge(directory / "conf.h5")
-    gauge_npy, _ = tools.read_gauge(directory / "conf_qdp.npy", layout="qdp")
-    gauge_npz, _ = tools.read_gauge(directory / "conf_qdp.npz", layout="qdp")
+    pyqcu.save_whole_gauge_in_CCDXYZT_to_lime_gauge_in_TZYXSCC(
+        gauge, directory / "conf.lime", csw=1.160920226,
+        reference_mass=-0.277)
+    gauge_from_lime = pyqcu.get_whole_gauge_in_CCDXYZT_from_lime_gauge_in_TZYXSCC(
+        directory / "conf.lime")
+    pyqcu.save_whole_gauge_in_CCDXYZT_to_hdf5_gauge_in_CCDXYZT(
+        gauge_from_lime, directory / "conf.h5",
+        dataset="data")
+    pyqcu.save_whole_fermion_in_SCXYZT_to_npy_fermion_in_SCXYZT(
+        source, directory / "src.npy")
+    gauge_h5 = pyqcu.get_whole_gauge_in_CCDXYZT_from_hdf5_gauge_in_CCDXYZT(
+        directory / "conf.h5")
+    source_read = pyqcu.get_whole_fermion_in_SCXYZT_from_npy_fermion_in_SCXYZT(
+        directory / "src.npy")
+    qdp_gauge = pyqcu.get_whole_gauge_in_DPTZYXCC_from_whole_gauge_in_CCDXYZT(
+        gauge)
+    gauge_back = pyqcu.get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_DPTZYXCC(
+        qdp_gauge)
+    tz_gauge = pyqcu.get_whole_gauge_in_DTZYXCC_from_whole_gauge_in_CCDXYZT(
+        gauge)
+    tz_back = pyqcu.get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_DTZYXCC(
+        tz_gauge)
+    lime_layout = pyqcu.get_whole_gauge_in_TZYXSCC_from_whole_gauge_in_CCDXYZT(
+        gauge)
+    lime_back = pyqcu.get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_TZYXSCC(
+        lime_layout)
+    qdp_fermion = pyqcu.get_whole_fermion_in_TZYXSC_from_whole_fermion_in_SCXYZT(
+        source)
+    fermion_back = pyqcu.get_whole_fermion_in_SCXYZT_from_whole_fermion_in_TZYXSC(
+        qdp_fermion)
+    parity_fermion = pyqcu.get_whole_fermion_in_PTZYXSC_from_whole_fermion_in_SCXYZT(
+        source)
+    parity_back = pyqcu.get_whole_fermion_in_SCXYZT_from_whole_fermion_in_PTZYXSC(
+        parity_fermion)
+    assert np.allclose(gauge_from_lime, gauge)
     assert np.array_equal(gauge_h5, gauge)
-    assert np.array_equal(gauge_npy, gauge)
-    assert np.array_equal(gauge_npz, gauge)
-    assert abs(float(h5_meta["csw"]) - 1.160920226) < 1e-12
-
-    # Source/dest: full and parity-compressed QDP
-    tools.write_fermion(directory / "src_qdp.npy", source, layout="qdp")
-    source_full, _ = tools.read_fermion(
-        directory / "src_qdp.npy", layout="qdp")
-    assert np.array_equal(source_full, source)
-    tools.write_fermion(directory / "src_parity.npz", source,
-                        layout="qdp_compressed")
-    source_parity, _ = tools.read_fermion(
-        directory / "src_parity.npz", layout="qdp_compressed")
-    assert np.array_equal(source_parity, source)
-
-    # Laplace eigenvector: canonical [3,X,Y,Z] <-> QDP [Z,Y,X,3]
-    tools.write_laplace_eigen(directory / "eig_qdp.npz", eigen, layout="qdp")
-    eigen_out, _ = tools.read_laplace_eigen(
-        directory / "eig_qdp.npz", layout="qdp")
-    assert np.array_equal(eigen_out, eigen)
-    tools.write_laplace_eigen(directory / "eig.h5", eigen, layout="qcu")
-    eigen_h5, _ = tools.read_laplace_eigen(directory / "eig.h5")
-    assert np.array_equal(eigen_h5, eigen)
+    assert np.array_equal(source_read, source)
+    assert np.array_equal(gauge_back, gauge)
+    assert np.array_equal(tz_back, gauge)
+    assert np.array_equal(lime_back, gauge)
+    assert np.array_equal(fermion_back, source)
+    assert np.array_equal(parity_back, source)
 ```
 
-`read_*` returns `(array, metadata)`; `write_*` accepts either public layout
-and emits the requested one.  `canonical_gauge`, `canonical_fermion`,
-`qcu_gauge_to_qdp`, `qdp_gauge_to_qcu`, and the fermion/eigenvector pairs are
-exported for callers that want only the array transformation.
+Each root `get_*_from_*` helper is a pure array transformation preserving
+NumPy/Torch container and device; each `save_*` helper writes atomically and
+never mutates the caller's array.
 
 ## Native parity layout
 
-The native KUPL/CUDA ABI uses the parity-split time-compressed layout
+The native KUPL/CUDA ABI uses the parity-split layout
 `[2, ..., X, Y, Z, T/2]`: gauge `[2,3,3,4,X,Y,Z,T/2]`, fermion
-`[2,4,3,X,Y,Z,T/2]`.  Use the helpers instead of reshaping arrays manually:
+`[2,4,3,X,Y,Z,T/2]`.  Use the root parity helpers instead of reshaping arrays
+manually:
 
 ```python
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import tools
 
 device = torch.device("cpu")
 field = torch.randn((4, 3, 4, 4, 4, 8), dtype=torch.complex64,
                     device=device)
+parity = pyqcu.get_parity_split_fermion_in_PSCxyzt_from_fermion_in_SCxyzt(
+    field)
+assert tuple(parity.shape) == (2, 4, 3, 4, 4, 4, 4)
+restored = pyqcu.get_fermion_in_SCxyzt_from_parity_split_fermion_in_PSCxyzt(
+    parity)
+assert pyqcu.get_relative_error_in_SCXYZT_from_fermion_a_in_SCXYZT_and_fermion_b_in_SCXYZT(
+    restored, field) == 0.0
 gauge = torch.randn((3, 3, 4, 4, 4, 4, 8), dtype=torch.complex64,
                     device=device)
-field_parity = tools.oooxyzt2poooxyzt(field)
-gauge_parity = tools.oooxyzt2poooxyzt(gauge)
-assert tuple(field_parity.shape) == (2, 4, 3, 4, 4, 4, 4)
+gauge_parity = pyqcu.get_parity_split_gauge_in_PCCDxyzt_from_gauge_in_CCDxyzt(
+    gauge)
 assert tuple(gauge_parity.shape) == (2, 3, 3, 4, 4, 4, 4, 4)
-assert tools.norm(tools.poooxyzt2oooxyzt(field_parity) - field) == 0.0
-assert tools.norm(tools.poooxyzt2oooxyzt(gauge_parity) - gauge) == 0.0
+gauge_restored = pyqcu.get_gauge_in_CCDxyzt_from_parity_split_gauge_in_PCCDxyzt(
+    gauge_parity)
+assert float((gauge_restored - gauge).abs().max()) == 0.0
 ```
 
 Do **not** reshape a QUDA/QDP fermion directly into PyQCU parity layout: the
-checkerboard parity convention and the compressed time axis must match.  The
-boundary phase is separate from the gauge array and is encoded with
-`tools.encode_boundary_phase(phase)` into `set_ptrs[100]`.
+checkerboard parity convention and the compressed axis convention must match.
+The boundary phase is separate from the gauge array.
 
 ## Command line
 
@@ -150,16 +154,16 @@ non-default NPZ/HDF5 dataset name.  `--kind dest` is an alias of `source`.
 
 ## Round-trip checks
 
-All conversions are exact axis permutations, except LIME's on-disk
-complex endianness/type conversion (LIME stores double-precision links); a
-write/read round trip returns the same values up to that precision.  A
-minimal array-only check:
+All root conversions are exact axis permutations; LIME stores
+double-precision links so its write/read round trip matches to double
+precision.  A minimal array-only root check:
 
 ```python
 import numpy as np
-from pyqcu import tools
+import pyqcu
 
 gauge = np.zeros((3, 3, 4, 4, 4, 4, 8), dtype=np.complex128)
-qdp = tools.qcu_gauge_to_qdp(gauge)
-assert np.array_equal(tools.qdp_gauge_to_qcu(qdp), gauge)
+qdp = pyqcu.get_whole_gauge_in_DPTZYXCC_from_whole_gauge_in_CCDXYZT(gauge)
+gauge_back = pyqcu.get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_DPTZYXCC(qdp)
+assert np.array_equal(gauge_back, gauge)
 ```

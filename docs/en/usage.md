@@ -10,113 +10,126 @@ All three execution layers expose the same public selectors:
 
 | Task | Public call |
 |---|---|
-| Standalone Clover BiCGStab / CG | `pyqcu.solver.Krylov(backend="torch"|"kupl"|"cuda", method=..., operator=..., control=...).solve_result(rhs)` |
-| Real Legacy multigrid (level >= 2) | `pyqcu.solver.Multigrid(variant="legacy", backend=..., ...)` |
-| Multiple right-hand sides | `pyqcu.solver.solve_mrhs_shared(...)` |
-| Torch mixed-precision BiCGStab | `pyqcu.solver.mixed_bistabcg(...)` |
+| Standalone Clover BiCGStab / CG | root facade `pyqcu.mrhs(backend="torch"|"kupl"|"cuda", levels=1, ...)` or `pyqcu.solver.Krylov(...)` |
+| Real Legacy multigrid (level >= 2) | root facade `pyqcu.mrhs(backend="torch", levels=2, outer="fgmres", ...)` or `pyqcu.solver.Multigrid(...)` |
+| Multiple right-hand sides | root facade `pyqcu.mrhs(mrhs_batch=..., ...)` or `pyqcu.solver.solve_mrhs_shared(...)` |
+| Torch mixed-precision BiCGStab | root facade `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` |
 
-Torch operators are adapted with `pyqcu.torch.dslash.TorchLinearOperator`;
-native KUPL/CUDA operators are built from `QcuRuntime` plus
-`KuplLinearOperator` / `CudaLinearOperator`.  The control object
-(`BiCGStabControl`, `CGControl`, `MRHSControl`) and the result envelope
-(`SolveResult`, `MRHSSolveResult`) are shared by every backend.
+The root four-stage facades (`give -> init -> run -> end`) wrap the
+unified lower-level selectors (`Krylov`, `Multigrid`, `solve_mrhs_shared`).
+Inputs and outputs are caller-owned tensors held by reference; `*_batch` counts
+must divide the current list length, and `PYQCU_PROCESS_GRID` is pinned and
+validated at init.
 
-### Torch standalone solve through `Krylov`
-
-```python
-import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.api import BiCGStabControl
-from pyqcu.solver import Krylov
-from pyqcu.torch import dslash
-from pyqcu.torch.dslash import TorchLinearOperator
-
-lat = (4, 4, 4, 8)
-device = torch.device("cpu")
-dtype = torch.complex64
-mass, csw, phase = 0.1, 1.160920226, (1, 1, 1, -1)
-U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-kappa = 1.0 / (2.0 * mass + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=float(csw))
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa),
-    boundary_phase=phase, verbose=False)
-result = Krylov(
-    backend="torch", method="bicgstab",
-    operator=TorchLinearOperator(operator, mode="full"),
-    control=BiCGStabControl(rtol=1e-5, max_iter=500)).solve_result(b)
-relative = float(tools.norm(operator.matvec(result.x) - b) / tools.norm(b))
-assert result.converged and relative < 1e-4, (result, relative)
-```
-
-The Torch convenience wrapper `pyqcu.torch.solver.bistabcg(b, ...)` returns
-the solution tensor directly; `Krylov` adds the common control/result contract
-used by the native backends.
-
-### Native KUPL / CUDA standalone solve
-
-Native production code constructs one `QcuRuntime`, one parity gauge/Clover
-set, one operator adapter, then calls `Krylov`.  `rhs` and `result.x` use the
-parity-split layout `[2, 4, 3, X, Y, Z, T/2]`; expand with
-`tools.poooxyzt2oooxyzt` and recompute the full-lattice residual before
-publishing.  This block is complete for KUPL; for CUDA/DCU change `backend` to
-`"cuda"`, `device` to the rank device, `qcu_module` to `pyqcu.cuda.qcu` and
-the adapter to `CudaLinearOperator`:
+### Torch fine-level solve through root `pyqcu.mrhs`
 
 ```python
-# docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
+import math
+
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.api import BiCGStabControl
-from pyqcu.cuda import QcuRuntime, define
-from pyqcu.kupl import qcu as kupl_qcu
-from pyqcu.kupl.linear_operator import KuplLinearOperator
-from pyqcu.solver import Krylov
-from pyqcu.torch import dslash
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
-mass, csw, phase, tol = 0.1, 1.160920226, (1, 1, 1, -1), 1e-6
+mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex64
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
 lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
 b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-
-runtime = QcuRuntime.from_lattice(
-    lat, mass=mass, csw=csw, atol=tol, dtype=dtype, device=device,
-    plan=1, max_iter=500, qcu_module=kupl_qcu)
-runtime.set_ptrs[tools.SET_PTRS_BOUNDARY_PHASE_] = (
-    tools.encode_boundary_phase(phase))
-compact = define.lat_shape(runtime.params)
-gauge = torch.zeros((2, 3, 3, 4, *compact), dtype=dtype, device=device)
-gauge.copy_(tools.oooxyzt2poooxyzt(U.contiguous()))
-rhs = torch.zeros((2, 4, 3, *compact), dtype=dtype, device=device)
-rhs.copy_(tools.oooxyzt2poooxyzt(b.contiguous()))
-runtime.configure(plan=define._SET_PLAN2_)
-ce, cei = runtime.make_clover(gauge, with_inverse=True, parity=0)
-co, coi = runtime.make_clover(gauge, with_inverse=True, parity=1)
-operator = KuplLinearOperator(
-    runtime=runtime, gauge=gauge, parity=1, clover=(ce, co, cei, coi))
-result = Krylov(
-    backend="kupl", method="bicgstab", operator=operator,
-    control=BiCGStabControl(rtol=tol, max_iter=500)).solve_result(rhs)
-assert result.converged
-x = tools.poooxyzt2oooxyzt(result.x.contiguous()).to(device=device, dtype=dtype)
-kappa = 1.0 / (2.0 * mass + 8.0)
-reference = dslash.operator(
-    U=U, clover_term=dslash.make_clover(
-        U=U, kappa=float(kappa), csw=float(csw)),
-    kappa=float(kappa), boundary_phase=phase, verbose=False)
-relative = float(tools.norm(reference.matvec(x) - b) / tools.norm(b))
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(b)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - b)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b))
 assert relative < 1e-4, relative
 ```
 
-`result.residual_scope` is `SCHUR`; the Schur recurrence residual is not the
-full-lattice acceptance number.  For standalone mixed-precision Clover BiCGStab
-set `KUPL_CLOVER_MIXED=1` or `PYQCU_CLOVER_BISTABCG_MIXED=1` before the solve
-(see {doc}`mixed_precision`).  For real level-2 Legacy multigrid see
+The finished solution is written in place into the preallocated output
+list; a root `pyqcu.matvec` call independently recomputes the residual.
+
+### Native KUPL / CUDA standalone solve
+
+The same root facade with `backend="kupl"` or `backend="cuda"` and
+`levels=1` runs the native standalone Clover BiCGStab on rank-local parity
+layout internally and writes the expanded full-lattice solution to the
+caller's output tensor.  For native mixed precision pass
+`mixed_precision=True` (or set the native environment flag):
+
+```python
+# docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.1, 1.160920226
+backend = "kupl"                 # "cuda" for CUDA/DCU
+device = torch.device("cpu")     # "cuda:0" or rank device for CUDA/DCU
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend=backend,
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(b)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend=backend,
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - b)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b))
+assert relative < 1e-4, relative
+```
+
+Standalone mixed-precision Clover BiCGStab is selected with
+`mixed_precision=True` on the root facade (native backends set the same
+`KUPL_CLOVER_MIXED` / `PYQCU_CLOVER_BISTABCG_MIXED` env switches internally;
+see {doc}`mixed_precision`).  Real native level-2 Legacy multigrid setup uses
 {doc}`true_mg` and {doc}`production`.
 
 ## 2. Data and input/output
@@ -130,14 +143,14 @@ Canonical HDF5 dataset `data` layouts (four spacetime axes last):
 | Batch source / solution | `[B, 4, 3, X, Y, Z, T]` | same as solve |
 | Laplace eigenvector | `[3, X, Y, Z]` | complex64 / complex128 |
 
-A complete read/write/convert example using public `pyqcu.tools` functions:
+A complete read/write/convert example using root production helpers:
 
 ```python
 import tempfile
 from pathlib import Path
 
 import numpy as np
-from pyqcu import tools
+import pyqcu
 
 lat = (4, 4, 4, 8)
 rng = np.random.default_rng(13)
@@ -147,36 +160,38 @@ source = (rng.normal(size=(4, 3, *lat))
           + 1j * rng.normal(size=(4, 3, *lat))).astype(np.complex128)
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
-    tools.write_gauge(directory / "gauge.h5", gauge,
-                      metadata={"csw": 1.160920226,
-                                "reference_mass": -0.277})
-    tools.write_gauge(directory / "gauge_qdp.npy", gauge, layout="qdp")
-    tools.write_fermion(directory / "source.h5", source)
-    tools.write_fermion(directory / "source_parity.npz", source,
-                        layout="qdp_compressed")
-    gauge_canon, meta = tools.read_gauge(directory / "gauge.h5")
-    gauge_qdp, _ = tools.read_gauge(directory / "gauge_qdp.npy", layout="qdp")
-    source_canon, _ = tools.read_fermion(directory / "source.h5")
-    source_comp, _ = tools.read_fermion(
-        directory / "source_parity.npz", layout="qdp_compressed")
-    assert np.array_equal(gauge_canon, gauge)
-    assert abs(float(meta["csw"]) - 1.160920226) < 1e-12
-    assert np.array_equal(gauge_qdp, gauge)
-    assert np.array_equal(source_canon, source)
-    assert np.array_equal(source_comp, source)
+    pyqcu.save_whole_gauge_in_CCDXYZT_to_hdf5_gauge_in_CCDXYZT(
+        gauge, directory / "gauge.h5")
+    pyqcu.save_whole_gauge_in_CCDXYZT_to_lime_gauge_in_TZYXSCC(
+        gauge, directory / "gauge.lime", csw=1.160920226,
+        reference_mass=-0.277)
+    pyqcu.save_whole_gauge_in_CCDXYZT_to_npy_gauge_in_CCDXYZT(
+        gauge, directory / "gauge.npy")
+    pyqcu.save_whole_fermion_in_SCXYZT_to_hdf5_fermion_in_SCXYZT(
+        source, directory / "source.h5")
+    gauge_h5 = pyqcu.get_whole_gauge_in_CCDXYZT_from_hdf5_gauge_in_CCDXYZT(
+        directory / "gauge.h5")
+    gauge_lime = pyqcu.get_whole_gauge_in_CCDXYZT_from_lime_gauge_in_TZYXSCC(
+        directory / "gauge.lime")
+    gauge_npy = pyqcu.get_whole_gauge_in_CCDXYZT_from_npy_gauge_in_CCDXYZT(
+        directory / "gauge.npy")
+    source_h5 = pyqcu.get_whole_fermion_in_SCXYZT_from_hdf5_fermion_in_SCXYZT(
+        directory / "source.h5")
+    assert np.array_equal(gauge_h5, gauge)
+    assert np.allclose(gauge_lime, gauge)
+    assert np.array_equal(gauge_npy, gauge)
+    assert np.array_equal(source_h5, source)
 ```
 
-`tools.read_gauge`/`read_fermion` also read LIME gauge fields and return the
-canonical layout; `tools.read_laplace_eigen`/`write_laplace_eigen` handle
-`[3,X,Y,Z]` eigenvectors.  `tools.save_tensor_h5`/`load_tensor_h5` persist an
-arbitrary tensor under HDF5 `data` preserving its shape.  Conversion details
-and the CLI are in {doc}`conversion`.
+The root helpers also read LIME gauge fields, eigen lists and
+perambulator/propagator datasets; lower-level `pyqcu.tools` converters remain
+available for custom layouts.  Conversion details and the CLI are in
+{doc}`conversion`.
 
 The native parity layout splits a full field into `[2, ..., X, Y, Z, T/2]`;
-use `tools.oooxyzt2poooxyzt` and `tools.poooxyzt2oooxyzt` rather than reshaping
-QDP/QDP-compressed arrays by hand.  The boundary phase is packed with
-`tools.encode_boundary_phase(phase)` into `set_ptrs[100]`; a solve and its
-residual must use the same phase.
+use root `get_parity_split_*_from_*` / `get_*_from_parity_split_*` helpers rather
+than reshaping arrays by hand; a solve and its residual must use the same
+boundary phase.
 
 ## 3. Multi-rank execution (MPI domain decomposition)
 
@@ -191,35 +206,39 @@ residual must use the same phase.
   `tools.gridoooxyzt2hdf5oooxyzt`.
 * `tools.norm` and `tools.vdot` are MPI-global reductions.
 
-Complete multi-rank slab example (runs as a single process too; under
-`mpirun -np 4` it uses `--grid 2 2 1 1`):
+Complete multi-rank root-helper example (runs as a single process too;
+under `mpirun -np 4` it uses grid `2 2 1 1`):
 
 ```python
-import os
+import numpy as np
 from mpi4py import MPI
+import pyqcu
 
 comm = MPI.COMM_WORLD
 size = comm.Get_size()
+lat = (4, 4, 4, 8)
 grid = (2, 2, 1, 1) if size == 4 else (1, 1, 1, 1)
-os.environ["PYQCU_PROCESS_GRID"] = ",".join(str(v) for v in grid)
-
-import pyqcu.cann as torch
-from pyqcu import lattice, tools
-
-global_lat = (4, 4, 4, 8)
-local_lat = tuple(global_lat[i] // grid[i] for i in range(4))
+rng = np.random.default_rng(31)
+whole = (rng.normal(size=(3, 3, 4, *lat))
+         + 1j * rng.normal(size=(3, 3, 4, *lat))).astype(np.complex128)
+local_shape = pyqcu.get_local_shape_in_xyzt_from_whole_lat_size_and_grid_size(
+    lat, grid)
+local = pyqcu.get_local_gauge_in_CCDxyzt_from_whole_gauge_in_CCDXYZT(
+    whole, whole_lat_size=lat, grid_size=grid, comm=comm)
+assert tuple(local.shape) == (3, 3, 4, *local_shape)
+gathered = pyqcu.get_whole_gauge_in_CCDXYZT_from_local_gauge_in_CCDxyzt(
+    local, whole_lat_size=lat, grid_size=grid, comm=comm, root=0)
 if comm.Get_rank() == 0:
-    whole = torch.zeros((3, 3, 4, *global_lat), dtype=torch.complex64,
-                        device=torch.device("cpu"))
-    lattice.generate_gauge_field(whole, sigma=0.1, seed=7, verbose=False)
-else:
-    whole = None
-local = tools.whole_xyzt2local_xyzt(
-    torch.complex64, torch.device("cpu"), list(global_lat), whole, root=0)
-assert tuple(local.shape[-4:]) == local_lat
-gathered = tools.local_xyzt2whole_xyzt(local, root=0)
+    assert np.array_equal(gathered, whole)
+fermion = (rng.normal(size=(4, 3, *lat))
+           + 1j * rng.normal(size=(4, 3, *lat))).astype(np.complex128)
+local_fermion = pyqcu.get_local_fermion_in_SCxyzt_from_whole_fermion_in_SCXYZT(
+    fermion, whole_lat_size=lat, grid_size=grid, comm=comm)
+assert tuple(local_fermion.shape) == (4, 3, *local_shape)
+gathered_fermion = pyqcu.get_whole_fermion_in_SCXYZT_from_local_fermion_in_SCxyzt(
+    local_fermion, whole_lat_size=lat, grid_size=grid, comm=comm, root=0)
 if comm.Get_rank() == 0:
-    assert tools.norm(gathered - whole) == 0.0
+    assert np.array_equal(gathered_fermion, fermion)
 ```
 
 Launch multi-rank native solves with the complete production driver:
@@ -243,49 +262,64 @@ sites starts independent singleton MPI processes.
 
 ## 4. Multiple right-hand sides (MRHS)
 
-`solve_mrhs_shared` runs one shared setup and one solve per right-hand side,
-recomputing each residual independently through the `apply` callable.  This
-complete Torch example solves two right-hand sides on one operator:
+Root `pyqcu.mrhs` shares one setup across a source batch and supports
+replacing the input/output list attributes between runs.  This complete example
+solves two right-hand sides and verifies both residuals with root `pyqcu.matvec`:
 
 ```python
+import math
+
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.api import MRHSControl
-from pyqcu.solver import bistabcg, solve_mrhs_shared
-from pyqcu.torch import dslash
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex64
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
 lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa),
-    boundary_phase=(1, 1, 1, -1), verbose=False)
-batch = torch.randn((2, 4, 3, *lat), dtype=dtype, device=device)
-result = solve_mrhs_shared(
-    backend="torch",
-    setup=lambda: operator,
-    solve=lambda op, rhs: bistabcg(
-        b=rhs, matvec=op.matvec, tol=1e-5, max_iter=500,
-        x0=torch.zeros_like(rhs), if_rtol=True, verbose=False),
-    apply=lambda op, field: op.matvec(field),
-    b_batch=batch,
-    control=MRHSControl(rtol=1e-5, max_iter=500,
-                        block_size=int(batch.shape[0])),
-    norm=tools.norm,
+inputs = [torch.randn((4, 3, *lat), dtype=dtype, device=device)
+          for _ in range(2)]
+outputs = [torch.zeros_like(item) for item in inputs]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=outputs,
+    local_fermion_in_list_in_SCxyzt=inputs,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=2, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=42,
 )
-assert result.converged and len(result.x) == 2, result
-assert all(value < 1e-4 for value in result.relative_true_residual), result
+solver.init()
+returned = solver.run()
+assert returned is outputs
+assert solver.last_report["mode"] == "mrhs_shared_setup"
+assert solver.last_report["batch_count"] == 1
+solver.end()
+residuals = [torch.zeros_like(item) for item in inputs]
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=residuals,
+    local_fermion_in_list_in_SCxyzt=outputs,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=2, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+for residual, source in zip(residuals, inputs):
+    relative = math.sqrt(
+        pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - source)
+        / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(source))
+    assert relative < 1e-4, relative
 ```
 
-The native KUPL/CUDA shared-setup implementation, including real multigrid
-context reuse, batch HDF5 output and optional `--compare-sequential` timing, is
-the complete program [`guide/mrhs.py`](guide/mrhs.py).  Native backends do not
-expose a batched block-Krylov ABI; `solve_mrhs(backend="kupl"/"cuda")` fails
-closed, while `solve_mrhs_shared` is supported for all backends.
+Native `levels=1` standalone MRHS is also supported by root `pyqcu.mrhs`.
+Native `levels >= 2` real multigrid MRHS, batch HDF5 output and optional
+`--compare-sequential` timing are implemented in the complete checkout program
+[`guide/mrhs.py`](guide/mrhs.py), which owns the native MG asset builder.
 
 ## 5. Complete direct-call guides
 

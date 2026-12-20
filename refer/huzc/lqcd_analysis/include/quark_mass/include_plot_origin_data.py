@@ -17,14 +17,14 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
     def chanl_quark(m_quark,m_pi,z):
         # for i in m_quark.shape[0]:
         z=1
-        data_arr = z*numpy.sinh(m_pi)/m_pi*m_quark 
+        data_arr = z*numpy.sinh(m_pi)/m_pi*m_quark
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
 
     def chanl_f_pi(m_quark,m_pi,zwp,f_pi,z):
         z=1
         data_arr = m_pi**2/(2*z*m_quark*zwp**(0.5))*f_pi
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
-    
+
     def chanl_mpi(t,m_pi,zwp):
         data_arr = zwp/(m_pi)*numpy.exp(-tlen/2*m_pi)*numpy.cosh((t-tlen/2)*m_pi)
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
@@ -38,7 +38,7 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
         print(tlen)
         # joint order: "pp-wp" "dtAP" "ratio_pw"
         ##---------------------------------------------------------------
-        plt.figure(figsize=(20, 10), dpi=140)  # 设置图像大小
+        plt.figure(figsize=(20, 10), dpi=140)  # Set figure size
         ax = [0.0]*4
         fig = 0
         ax[fig] = plt.subplot(2,2,1)
@@ -47,10 +47,10 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
                     ecolor=color[0],
                     linewidth=0 ,elinewidth=3,
                     marker='o', markersize=10,color=color[0],
-                    # label = r'$m_q=$'+quark_mass_arr[0],    
+                    # label = r'$m_q=$'+quark_mass_arr[0],
                     label = 'Data',
-                    capthick=5,                                                                                 # 误差帽宽度
-                    capsize=5,                                                                                  # 误差帽大小
+                    capthick=5,                                                                                 # Error cap width
+                    capsize=5,                                                                                  # Error cap size
                     mew=1,
                     linestyle="none",
                     fillstyle='none'
@@ -58,8 +58,8 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
         x_plot = numpy.array( range(int(fit_windows_start[m]),int(fit_windows_end[m])) )
         y_plot = chanl_quark(chipt_data_list[m].m_quark,chipt_data_list[m].m_pi,zp/za)*numpy.ones_like(x_plot)
         # print(y_plot)
-        ax[fig].fill_between( 
-                    x_plot, 
+        ax[fig].fill_between(
+                    x_plot,
                     [a.mean+a.sdev for a in y_plot],
                     [a.mean-a.sdev for a in y_plot],
                     alpha=0.6,
@@ -70,40 +70,40 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
                     frameon=False,
                     fontsize=15)
 
-        plt.grid(False) 
-        # plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$\frac{ C_{\rm 2,wp}^{ A_4 P}(t-1)-C_{\rm 2,wp}^{ A_4 P}(t+1)}{4 C_{2,wp}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        # plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$\frac{ C_{\rm 2,wp}^{ A_4 P}(t-1)-C_{\rm 2,wp}^{ A_4 P}(t+1)}{4 C_{2,wp}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=0.01)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -126,15 +126,15 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
                     ecolor=color[0],
                     linewidth=0 ,elinewidth=3,
                     marker='o', markersize=10,color=color[0],
-                    # label = r'$m_q=$'+quark_mass_arr[0],    
-                    capthick=5,                         # 误差帽宽度
-                    capsize=5,                          # 误差帽大小
+                    # label = r'$m_q=$'+quark_mass_arr[0],
+                    capthick=5,                         # Error cap width
+                    capsize=5,                          # Error cap size
                     mew=1,
                     linestyle="none",
                     fillstyle='none'
         )
-        ax[fig].fill_between( 
-                    x_plot, 
+        ax[fig].fill_between(
+                    x_plot,
                     [a.mean+a.sdev for a in y_plot],
                     [a.mean-a.sdev for a in y_plot],
                     alpha=0.6,
@@ -144,40 +144,40 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
                     frameon=False,
                     fontsize=15)
 
-        plt.grid(False) 
-        # plt.xlabel(r'$t/$lattice',fontsize=15,labelpad = 3)	                                # x轴标题
-        plt.ylabel(r'$\sqrt{C_{2,wp}^{PP}(t) /C_{2,ww}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                    ##设置坐标轴颜色
+        plt.grid(False)
+        # plt.xlabel(r'$t/$lattice',fontsize=15,labelpad = 3)	                                # x-axis title
+        plt.ylabel(r'$\sqrt{C_{2,wp}^{PP}(t) /C_{2,ww}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                    ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=0.01)
         plt.yticks(fontsize=10)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -198,9 +198,9 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
                         ecolor=color[0],
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color[0],
-                        # label = r'$m_q=$'+quark_mass_arr[0],    
-                        capthick=5,                         # 误差帽宽度
-                        capsize=5,                          # 误差帽大小
+                        # label = r'$m_q=$'+quark_mass_arr[0],
+                        capthick=5,                         # Error cap width
+                        capsize=5,                          # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle='none'
@@ -223,8 +223,8 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax[fig].fill_between( 
-                    func_meff['t_lst'][m][start:end], 
+        ax[fig].fill_between(
+                    func_meff['t_lst'][m][start:end],
                     func_meff['func_up'][m][start:end],
                     func_meff['func_down'][m][start:end],
                     alpha=0.6,
@@ -234,38 +234,38 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
 
         x_plot = numpy.array(range(int(fit_windows_start[m]),int(fit_windows_end[m])))
         y_plot = numpy.array(
-                    [chanl_mpi(t,chipt_data_list[m].m_pi,chipt_data_list[m].zwp) for t in x_plot]  
+                    [chanl_mpi(t,chipt_data_list[m].m_pi,chipt_data_list[m].zwp) for t in x_plot]
         )
         print("Effective mass:\n}",y_plot)
-        plt.grid(False) 
-        plt.xlabel(r'$t/$lattice',fontsize=20,labelpad = 3)	        	            # x轴标题
-        plt.ylabel(r'$am_{eff}$',fontsize=20,labelpad = 3)	                    #   x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t/$lattice',fontsize=20,labelpad = 3)	        	            # x-axis title
+        plt.ylabel(r'$am_{eff}$',fontsize=20,labelpad = 3)	                    #   x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
         ax[fig].tick_params(
-                axis="both", 
+                axis="both",
                 which="minor",
-                direction="in", 
+                direction="in",
                 width=2, length=6
-        )                                                          ##设置副刻度
+        )                                                          ## Set minor ticks
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
         # ax[fig].set( ylim=(0.06, 0.08) )
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -278,62 +278,62 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
         ##-----------------------------------------------------------------------------------------------------
         fig = 3
         ax[fig] = plt.subplot(2,2,4)
-        ax[fig].errorbar( range(2,int(tlen/2)), 
+        ax[fig].errorbar( range(2,int(tlen/2)),
                     [ joint_data_list[m]["mean"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ],
                     yerr=[ joint_data_list[m]["cov"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ],
                     ecolor=color[0],
                     linewidth=0 ,elinewidth=3,
                     marker='o', markersize=10,color=color[0],
-                    # label = r'$m_q=$'+quark_mass_arr[0],    
-                    capthick=5,                         # 误差帽宽度
-                    capsize=5,                          # 误差帽大小
+                    # label = r'$m_q=$'+quark_mass_arr[0],
+                    capthick=5,                         # Error cap width
+                    capsize=5,                          # Error cap size
                     mew=1,
                     linestyle="none",
                     fillstyle='none'
         )
         # print([ joint_data_list[m]["mean"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ])
         # print([ joint_data_list[m]["cov"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ])
-        ax[fig].fill_between( 
-                    x_plot, 
+        ax[fig].fill_between(
+                    x_plot,
                     [a.mean+a.sdev for a in y_plot],
                     [a.mean-a.sdev for a in y_plot],
                     alpha=0.6,
                     color=color[1]
         )
-        plt.grid(False) 
-        plt.xlabel(r'$t/a$',fontsize=20,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$C_{2,wp}^{PP}$',fontsize=20,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t/a$',fontsize=20,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$C_{2,wp}^{PP}$',fontsize=20,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -342,7 +342,7 @@ def plot_origin_data(quark_mass_arr,joint_data_list,array_meff,func_meff,
 
         # ##adding text in figure
         # plt.text(8,1.14,r'$\frac{Z_q}{Z_V}$', fontsize=35, color='black')
-        plt.subplots_adjust(wspace=0.2, hspace=0)    #wspace 子图横向间距， hspace 代表子图间的纵向距离，left 代表位于图像不同位置
+        plt.subplots_adjust(wspace=0.2, hspace=0)    # wspace horizontal spacing between subplots; hspace is the vertical distance between subplots; left is the position within the figure
         plt.semilogy()
 
 
@@ -365,14 +365,14 @@ def plot_origin_data_cap(
     def chanl_quark(m_quark,m_pi,z):
         # for i in m_quark.shape[0]:
         z=1
-        data_arr = z*numpy.sinh(m_pi)/m_pi*m_quark 
+        data_arr = z*numpy.sinh(m_pi)/m_pi*m_quark
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
 
     def chanl_f_pi(m_quark,m_pi,zwp,f_pi,z):
         z=1
         data_arr = m_pi**2/(2*z*m_quark*zwp**(0.5))*f_pi
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
-    
+
     def chanl_mpi(t,m_pi,zwp):
         data_arr = zwp/(m_pi)*numpy.exp(-tlen/2*m_pi)*numpy.cosh((t-tlen/2)*m_pi)
         return gvar.gvar(numpy.mean(data_arr),numpy.std(data_arr))
@@ -388,11 +388,11 @@ def plot_origin_data_cap(
         print(tlen)
         # joint order: "pp-wp" "dtAP" "ratio_pw"
         ##---------------------------------------------------------------
-        plt.figure(figsize=(20, 10), dpi=140)  # 设置图像大小
+        plt.figure(figsize=(20, 10), dpi=140)  # Set figure size
         ax = [0.0]*4
         fig = 0
         ax[fig] = plt.subplot(2,2,1)
-        
+
         for xxx in range(2):
             if xxx == 0:
                 labelx = "Data_new"
@@ -403,10 +403,10 @@ def plot_origin_data_cap(
                         ecolor=color_arr[xxx],
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color_arr[xxx],
-                        # label = r'$m_q=$'+quark_mass_arr[0],    
+                        # label = r'$m_q=$'+quark_mass_arr[0],
                         label = labelx,
-                        capthick=5,                                                                                 # 误差帽宽度
-                        capsize=5,                                                                                  # 误差帽大小
+                        capthick=5,                                                                                 # Error cap width
+                        capsize=5,                                                                                  # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle='none'
@@ -418,8 +418,8 @@ def plot_origin_data_cap(
                 labelx = "Fit_old"
             x_plot = numpy.array( range(int(fit_windows_start[xxx][m]),int(fit_windows_end[xxx][m])) )
             y_plot = chanl_quark( chipt_data_list[xxx][m].m_quark, chipt_data_list[xxx][m].m_pi,zp/za )*numpy.ones_like(x_plot)
-            ax[fig].fill_between( 
-                        x_plot, 
+            ax[fig].fill_between(
+                        x_plot,
                         [a.mean+a.sdev for a in y_plot],
                         [a.mean-a.sdev for a in y_plot],
                         alpha=0.8,
@@ -431,40 +431,40 @@ def plot_origin_data_cap(
                         frameon=False,
                         fontsize=15)
 
-        plt.grid(False) 
-        # plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$\frac{ C_{\rm 2,wp}^{ A_4 P}(t-1)-C_{\rm 2,wp}^{ A_4 P}(t+1)}{4 C_{2,wp}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        # plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$\frac{ C_{\rm 2,wp}^{ A_4 P}(t-1)-C_{\rm 2,wp}^{ A_4 P}(t+1)}{4 C_{2,wp}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=0.01)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -483,21 +483,21 @@ def plot_origin_data_cap(
             x_plot = numpy.array(range(int(fit_windows_start[xxx][m]),int(fit_windows_end[xxx][m])))
             y_plot = chanl_f_pi(chipt_data_list[xxx][m].m_quark, chipt_data_list[xxx][m].m_pi, chipt_data_list[xxx][m].zwp,
                                 chipt_data_list[xxx][m].f_pi,zp)*numpy.ones_like(x_plot)
-            
+
             ax[fig].errorbar( range(2,int(tlen/2)), [ joint_data_list[xxx][m]["mean"][i] for i in 2*tlen+numpy.array(range(2,int(tlen/2))) ],
                         yerr=[ joint_data_list[xxx][m]["cov"][i] for i in 2*tlen+numpy.array(range(2,int(tlen/2))) ],
                         ecolor=color_arr[xxx],
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color_arr[xxx],
-                        # label = r'$m_q=$'+quark_mass_arr[0],    
-                        capthick=5,                         # 误差帽宽度
-                        capsize=5,                          # 误差帽大小
+                        # label = r'$m_q=$'+quark_mass_arr[0],
+                        capthick=5,                         # Error cap width
+                        capsize=5,                          # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle='none'
             )
-            ax[fig].fill_between( 
-                        x_plot, 
+            ax[fig].fill_between(
+                        x_plot,
                         [a.mean+a.sdev for a in y_plot],
                         [a.mean-a.sdev for a in y_plot],
                         alpha=0.8,
@@ -507,40 +507,40 @@ def plot_origin_data_cap(
                     frameon=False,
                     fontsize=15)
 
-        plt.grid(False) 
-        # plt.xlabel(r'$t/$lattice',fontsize=15,labelpad = 3)	                                # x轴标题
-        plt.ylabel(r'$\sqrt{C_{2,wp}^{PP}(t) /C_{2,ww}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                    ##设置坐标轴颜色
+        plt.grid(False)
+        # plt.xlabel(r'$t/$lattice',fontsize=15,labelpad = 3)	                                # x-axis title
+        plt.ylabel(r'$\sqrt{C_{2,wp}^{PP}(t) /C_{2,ww}^{PP}(t)}$',fontsize=15,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                    ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=0.01)
         plt.yticks(fontsize=10)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -562,9 +562,9 @@ def plot_origin_data_cap(
                             ecolor=color_arr[xxx],
                             linewidth=0 ,elinewidth=3,
                             marker='o', markersize=10,color=color_arr[xxx],
-                            # label = r'$m_q=$'+quark_mass_arr[0],    
-                            capthick=5,                         # 误差帽宽度
-                            capsize=5,                          # 误差帽大小
+                            # label = r'$m_q=$'+quark_mass_arr[0],
+                            capthick=5,                         # Error cap width
+                            capsize=5,                          # Error cap size
                             mew=1,
                             linestyle="none",
                             fillstyle='none'
@@ -587,8 +587,8 @@ def plot_origin_data_cap(
             # print(func_meff['t_lst'][list_mass][start:end])
             # print(func_meff['func_up'][list_mass][start:end])
 
-            ax[fig].fill_between( 
-                        func_meff[xxx]['t_lst'][m][start:end], 
+            ax[fig].fill_between(
+                        func_meff[xxx]['t_lst'][m][start:end],
                         func_meff[xxx]['func_up'][m][start:end],
                         func_meff[xxx]['func_down'][m][start:end],
                         alpha=0.8,
@@ -598,38 +598,38 @@ def plot_origin_data_cap(
 
             x_plot = numpy.array(range(int(fit_windows_start[xxx][m]),int(fit_windows_end[xxx][m])))
             y_plot = numpy.array(
-                        [chanl_mpi(t,chipt_data_list[xxx][m].m_pi,chipt_data_list[xxx][m].zwp) for t in x_plot]  
+                        [chanl_mpi(t,chipt_data_list[xxx][m].m_pi,chipt_data_list[xxx][m].zwp) for t in x_plot]
             )
         print("Effective mass:\n}",y_plot)
-        plt.grid(False) 
-        plt.xlabel(r'$t/a$',fontsize=20,labelpad = 3)	        	            # x轴标题
-        plt.ylabel(r'$am_{eff}$',fontsize=20,labelpad = 3)	                    #   x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.08, 0.1) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t/a$',fontsize=20,labelpad = 3)	        	            # x-axis title
+        plt.ylabel(r'$am_{eff}$',fontsize=20,labelpad = 3)	                    #   x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.08, 0.1) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
         ax[fig].tick_params(
-                axis="both", 
+                axis="both",
                 which="minor",
-                direction="in", 
+                direction="in",
                 width=2, length=6
-        )                                                          ##设置副刻度
+        )                                                          ## Set minor ticks
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
         plt.gca().set( ylim=(0.125, 0.145))
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -643,64 +643,64 @@ def plot_origin_data_cap(
         fig = 3
         ax[fig] = plt.subplot(2,2,4)
         for xxx in range(2):
-            ax[fig].errorbar( range(2,int(tlen/2)), 
+            ax[fig].errorbar( range(2,int(tlen/2)),
                         [ joint_data_list[xxx][m]["mean"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ],
                         yerr=[ joint_data_list[xxx][m]["cov"][i] for i in 0*tlen+numpy.array(range(2,int(tlen/2))) ],
                         ecolor=color_arr[xxx],
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color_arr[xxx],
-                        # label = r'$m_q=$'+quark_mass_arr[0],    
-                        capthick=5,                         # 误差帽宽度
-                        capsize=5,                          # 误差帽大小
+                        # label = r'$m_q=$'+quark_mass_arr[0],
+                        capthick=5,                         # Error cap width
+                        capsize=5,                          # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle='none'
             )
             x_plot = numpy.array(range(int(fit_windows_start[xxx][m]),int(fit_windows_end[xxx][m])))
             y_plot = numpy.array(
-                        [chanl_mpi(t,chipt_data_list[xxx][m].m_pi,chipt_data_list[xxx][m].zwp) for t in x_plot]  
+                        [chanl_mpi(t,chipt_data_list[xxx][m].m_pi,chipt_data_list[xxx][m].zwp) for t in x_plot]
             )
-            ax[fig].fill_between( 
-                        x_plot, 
+            ax[fig].fill_between(
+                        x_plot,
                         [a.mean+a.sdev for a in y_plot],
                         [a.mean-a.sdev for a in y_plot],
                         alpha=0.6,
                         color=color_arr[xxx]
             )
-        plt.grid(False) 
-        plt.xlabel(r'$t/(a)$',fontsize=20,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$C_{2,wp}^{PP}$',fontsize=20,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.125, 0.195) ) 
-        ax[fig].tick_params(axis='both',colors='black'),                                  ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t/(a)$',fontsize=20,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$C_{2,wp}^{PP}$',fontsize=20,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.125, 0.195) )
+        ax[fig].tick_params(axis='both',colors='black'),                                  ## Set axis colors
         ax[fig].tick_params( which='major',
             direction='in',
-            width=3,length=10)                                                         ##设置主刻度
-        ax[fig].minorticks_on()                                                           ##开启副刻度
-        ax[fig].tick_params(axis="both", 
+            width=3,length=10)                                                         ## Set major ticks
+        ax[fig].minorticks_on()                                                           ## Enable minor ticks
+        ax[fig].tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)                                                          ##设置副刻度
+            direction="in",
+            width=2, length=6)                                                          ## Set minor ticks
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
-        ax[fig].xaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
-        ax[fig].yaxis.set_tick_params(pad=8)                                              #数字与坐标轴的距离
+        ax[fig].xaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
+        ax[fig].yaxis.set_tick_params(pad=8)                                              #Distance between ticks and axes
         # plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         # plt.title(f"2pt_l_{cfg_name}", fontsize=30,
         #         color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax[fig].spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax[fig].spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax[fig].spines['top'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['right'].set_color('black')  # Set the 'spine' to black
+        ax[fig].spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax[fig].spines['bottom'].set_linewidth(bwith)
         ax[fig].spines['left'].set_linewidth(bwith)
         ax[fig].spines['top'].set_linewidth(bwith)
@@ -709,7 +709,7 @@ def plot_origin_data_cap(
 
         # ##adding text in figure
         # plt.text(8,1.14,r'$\frac{Z_q}{Z_V}$', fontsize=35, color='black')
-        plt.subplots_adjust(wspace=0.2, hspace=0)    #wspace 子图横向间距， hspace 代表子图间的纵向距离，left 代表位于图像不同位置
+        plt.subplots_adjust(wspace=0.2, hspace=0)    # wspace horizontal spacing between subplots; hspace is the vertical distance between subplots; left is the position within the figure
         plt.semilogy()
 
 

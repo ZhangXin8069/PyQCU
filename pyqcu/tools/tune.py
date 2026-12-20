@@ -689,7 +689,8 @@ def search(
       ``timeout * 1000`` when only a timeout is given) and is lowered by
       each successful candidate's fastest call.  A candidate whose single
       call exceeds ``bound * min_wall_factor`` is aborted with the fixed
-      reason ``耗时大于min_wall_ms,此组被终止`` and marked ``status=pruned``;
+      reason string (min_wall_ms exceeded; this group was terminated) and
+      marked ``status=pruned``;
     * the overall ``budget`` marks remaining candidates ``status=skipped``;
     * every sample (configs, intermediate details, iterations/residuals,
       statuses, timings) is stored in the JSON cache and exported to

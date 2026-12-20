@@ -25,7 +25,7 @@ try:
 
     nv = _torch.randn(size=[E, E] + LAT_F, dtype=DT, device=CUDA)
     lonv_blk = local_orthogonalize(null_vecs=nv, coarse_lat_size=COARSE, verbose=False)
-    # verify_nullvecs 的 restrict/prolong/ortho 分支均要求 10 维块结构(C8 误传全局布局为崩溃根因)
+    # verify_nullvecs's restrict/prolong/ortho branches all require the 10-dimensional block structure (passing the global layout was the root cause of the C8 crash)
     g = lonv_blk
 
     lsch = BatchedLocalSchur(op, *LAT_F, W=10)
@@ -33,8 +33,8 @@ try:
                                         DT, CUDA, verbose=False)
 
     def S_matvec(v_o):
-        # 奇偶 Schur 补 — kappa 已吸收进 hopping 组件(matvec_parity 官方口径,
-        # 与 C9 全格参考等价性一致;勿再显式乘 k^2)
+        # Odd-Schur complement — kappa is already absorbed into the hopping component (matvec_parity official convention,
+        # consistent with C9 full-lattice reference equivalence; do not multiply explicitly by k^2 again)
         return op.matvec_parity(v_o)
 
     diag = verify_nullvecs(S=S_matvec, lonv=g, lat_fine=LAT_F,

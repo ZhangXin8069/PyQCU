@@ -1,5 +1,5 @@
-"""_budget.py 预算模型 + _env.py 环境快照冒烟。
-注意: vram_model/vram_model_warm/rss_model 返回 **MB**; disk_cache_bytes 返回 bytes。
+"""_budget.py budget model + _env.py environment snapshot smoke test.
+Note: vram_model/vram_model_warm/rss_model return **MB**; disk_cache_bytes returns bytes.
 """
 import torch
 from pyqcu.tools import _budget as B, _env as E

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""三端 Laplacian 本征对正确性：8^3、U=I、周期边界。
+"""Three-backend Laplacian eigenpair correctness: 8^3, U=I, periodic boundaries.
 
-参考端是纯 torch 的 ``6x - Σ hop``（``laplacian_reference_matvec``）；
-原生端是 ``applyLaplacianQcu``（KUPL / CUDA）。判据：
+The reference side is the pure-torch ``6x - Σ hop``
+(``laplacian_reference_matvec``); the native side is
+``applyLaplacianQcu`` (KUPL / CUDA). Criteria:
 
-1. 每个原生本征对用**参考算符**独立重算残差
-   ``||A v - λ v|| / max(|λ|, 1) ≤ 1e-8``（不信任原生端自报残差）；
-2. 原生本征值与参考谱按序相对差 ≤ 1e-8；
-3. 原生本征向量正交归一（|v_i†v_j - δ_ij| ≤ 1e-8）；
-4. 周期零模 λ0 ≈ 0。
+1. Recompute the residual of every native eigenpair independently with the
+   **reference operator**: ``||A v - λ v|| / max(|λ|, 1) ≤ 1e-8`` (do not
+   trust the native side's self-reported residual);
+2. Native eigenvalues vs. the reference spectrum, ordered relative difference
+   ≤ 1e-8;
+3. Native eigenvectors are orthonormal (|v_i†v_j - δ_ij| ≤ 1e-8);
+4. Periodic zero mode λ0 ≈ 0.
 
-用法（登录节点不行，必须进调度器）::
+Usage (does not work on login nodes; must run in the scheduler)::
 
     srun --mpi=pmix --ntasks=1 python \\
         pyqcu/testing/python/conftest.laplacian_eigen_native.py --backend both

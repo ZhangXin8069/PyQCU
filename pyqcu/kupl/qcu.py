@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """ctypes binding for the independent KUPL CPU QCU implementation.
 
 This module exposes the same flat Python ABI as the CUDA bridge. ``params`` is

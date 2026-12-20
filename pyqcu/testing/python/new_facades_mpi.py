@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Multi-rank correctness gate for the new PyQCU production facades.
 
 Run twice from one Slurm allocation::

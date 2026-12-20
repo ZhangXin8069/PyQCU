@@ -1,9 +1,9 @@
-"""quda_comparison 公共设施：设备选择、统一 gauge/nullvec 加载、PyQCU<->QDP 布局转换、结果落盘。
+"""quda_comparison shared facilities: device selection, unified gauge/nullvec loading, PyQCU<->QDP layout conversion, result persistence.
 
-数据约定（继承 dev84）：data/gauge_{lat}_m{mass}_seed{seed}_c64.h5 的
-  g  = [2(parity),3,3,4,x,y,z,T/2] c64（奇偶压缩布局，t 方向对半）
-  fi = [2,4,3,x,y,z,T/2] c64（随机源场）
-GPU 规约（v20260825 指令17）：单卡测试用 V100-32GB；多卡测试用 P100×2。
+Data convention (inherited from dev84): data/gauge_{lat}_m{mass}_seed{seed}_c64.h5's
+  g  = [2(parity),3,3,4,x,y,z,T/2] c64 (even-odd compressed layout, t direction halved)
+  fi = [2,4,3,x,y,z,T/2] c64 (random source field)
+GPU convention (v20260825 instruction 17): single-GPU tests use V100-32GB; multi-GPU tests use P100×2.
 """
 import json
 import os
@@ -29,11 +29,11 @@ SEED_DEFAULT = 42
 
 
 def parse_complex_dtype(value):
-    """解析 dev87 CLI/调用方使用的复数精度名称。
+    """Parse the complex precision name used by dev87 CLI/callers.
 
-    QCU 的数据类型协议只支持 ``complex64`` 和 ``complex128``；这里把
-    用户输入统一成 ``(torch.dtype, params code)``，避免 Python 层某处
-    只改了张量 dtype、另一处仍把 ``_DATA_TYPE_`` 留在 c64 的半混合状态。
+    QCU's data-type protocol supports only ``complex64`` and ``complex128``; here user input is unified into
+    ``(torch.dtype, params code)``, avoiding a half-mixed state where one Python layer changed only the tensor dtype
+    while another left ``_DATA_TYPE_`` at c64.
     """
     if isinstance(value, torch.dtype):
         if value == torch.complex64:
@@ -64,7 +64,7 @@ def _real_dtype_for_code(data_type):
 
 
 def process_grid(grid=None):
-    """返回与 C++ rank 映射一致的 4D process grid ``[x,y,z,t]``。"""
+    """Return the 4D process grid ``[x,y,z,t]`` consistent with the C++ rank mapping."""
     values = tools.give_grid_size() if grid is None else list(grid)
     values = [int(v) for v in values]
     if len(values) != 4 or any(v <= 0 for v in values):
@@ -73,7 +73,7 @@ def process_grid(grid=None):
 
 
 def grid_index_for_rank(grid, rank):
-    """按 ``np.arange(size).reshape(grid)`` 取得 C++ 使用的 rank 坐标。"""
+    """Obtain rank coordinates used by C++ according to ``np.arange(size).reshape(grid)``."""
     grid = process_grid(grid)
     size = int(np.prod(grid))
     rank = int(rank)
@@ -83,11 +83,11 @@ def grid_index_for_rank(grid, rank):
 
 
 def local_geometry(lat, grid=None, rank=None, require_even=False):
-    """返回 ``(local_lat, starts, grid_index)``，轴顺序均为 ``[X,Y,Z,T]``。
+    """Return ``(local_lat, starts, grid_index)``, axis order always ``[X,Y,Z,T]``.
 
-    奇偶压缩需要每个 local physical 轴保持 checkerboard 的局部周期约定；
-    因此调用方在准备 fine 场时应要求四个 local 轴为偶数。粗层本身不做
-    checkerboard 压缩，允许最后一层出现尺寸 1，故默认不强制偶数。
+    Even-odd compression requires each local physical axis to preserve the checkerboard local periodicity convention;
+    hence callers preparing fine fields should require all four local axes to be even. Coarse levels themselves are not
+    checkerboard-compressed and may have size 1 on the last level, so evenness is not enforced by default.
     """
     global_lat = [int(v) for v in lat]
     if len(global_lat) != 4 or any(v <= 0 for v in global_lat):
@@ -122,12 +122,12 @@ def _slice_last4(array, starts, sizes):
 
 def global_parity_to_local(parity, global_lat, grid=None, rank=None,
                            device=None, dtype=None):
-    """将全局奇偶布局转换为本 rank 的 local 奇偶布局。
+    """Convert the global parity layout to this rank's local parity layout.
 
-    不能直接对 ``[parity,X,Y,Z,T/2]`` 的最后四轴做普通 block slice：
-    每个 parity 页的压缩 t 索引依赖 ``x+y+z``，而 rank block 的 checkerboard
-    原点可能不同。先恢复全格点、切 physical block、再重新压缩，保证边界
-    与 C++ local coordinate convention 一致。
+    Do not directly block-slice the last four axes of ``[parity,X,Y,Z,T/2]``:
+    the compressed t index on each parity page depends on ``x+y+z``, and the rank block's checkerboard
+    origin may differ. First restore the full lattice, slice the physical block, then re-compress, ensuring boundaries
+    match the C++ local coordinate convention.
     """
     global_lat = [int(v) for v in global_lat]
     if tuple(int(v) for v in parity.shape[-4:]) != tuple(
@@ -147,7 +147,7 @@ def global_parity_to_local(parity, global_lat, grid=None, rank=None,
 
 
 def pick_v100():
-    """按 v20260825 指令17 选 V100-32GB；QCU_DEVICE_ID 可显式覆盖。"""
+    """Select V100-32GB per v20260825 instruction 17; QCU_DEVICE_ID can override explicitly."""
     env = os.environ.get("QCU_DEVICE_ID")
     if env is not None:
         i = int(env); torch.cuda.set_device(i)
@@ -170,7 +170,7 @@ def nv_tag(lat, E, nvi, suf="", level=1):
 
 def load_gauge_h5(lat, mass=MASS_DEFAULT, seed=SEED_DEFAULT, device="cuda",
                   dtype=None):
-    """读 data/*.h5 -> g_dev[2,3,3,4,x,y,z,T/2]。"""
+    """Read data/*.h5 -> g_dev[2,3,3,4,x,y,z,T/2]."""
     import h5py
     path = DATA_DIR / gauge_tag(lat, mass, seed)
     if not path.exists():
@@ -185,10 +185,10 @@ def load_gauge_h5(lat, mass=MASS_DEFAULT, seed=SEED_DEFAULT, device="cuda",
 
 def load_local_gauge_h5(lat, mass=MASS_DEFAULT, seed=SEED_DEFAULT,
                         grid=None, rank=None, device="cuda", dtype=None):
-    """只向设备上传本 rank 的 gauge block。
+    """Upload only this rank's gauge block to the device.
 
-    HDF5 gauge 是奇偶压缩格式，局部读取前需要经过全格点重排；全局临时
-    副本只留在 CPU，设备端和后续 C++ operator 均只保留 local block。
+    HDF5 gauge is in even-odd compressed format; reading a local slice requires full-lattice rearrangement first; the global temporary
+    copy remains on CPU only, while the device side and subsequent C++ operator retain only the local block.
     """
     torch_dtype = dtype
     if torch_dtype is None:
@@ -212,10 +212,10 @@ def _stencil_path(lat, E, nvi=1, suf="", level=1):
 
 def load_stencil(lat, E=12, nvi=1, suf="", device="cuda", level=1,
                  dtype=None):
-    """读取指定层的 33-tensor 粗算子缓存。
+    """Read the 33-tensor coarse-operator cache for the specified level.
 
-    ``level`` 是从细层到粗层的 transition 编号：1 表示 level-0→1，
-    2 表示 level-1→2。兼容历史缓存中的 ``t0.01`` 文件名。
+    ``level`` is the transition number from fine to coarse: 1 means level-0→1,
+    2 means level-1→2. Compatible with ``t0.01`` file naming in legacy caches.
     """
     path = _stencil_path(lat, E, nvi, suf, level)
     if not path.exists():
@@ -229,13 +229,13 @@ def load_stencil(lat, E=12, nvi=1, suf="", device="cuda", level=1,
 
 def load_stencil_local(lat, E=12, nvi=1, suf="", grid=None, rank=None,
                        device="cuda", dtype=None, level=1):
-    """从粗算子 HDF5 缓存直接读取本 rank 的 local transition。
+    """Read this rank's local transition directly from the coarse-operator HDF5 cache.
 
-    缓存轴约定：
-      ``lonv=[E,e,Xc,x,Yc,y,Zc,z,Tc,t]``；
-      ``hnn=[2,4,E,E,Xc,Yc,Zc,Tc]``；
-      ``hdg=[2,2,6,E,E,Xc,Yc,Zc,Tc]``；
-      ``sit=[E,E,Xc,Yc,Zc,Tc]``。
+    Cache axis conventions:
+      ``lonv=[E,e,Xc,x,Yc,y,Zc,z,Tc,t]``;
+      ``hnn=[2,4,E,E,Xc,Yc,Zc,Tc]``;
+      ``hdg=[2,2,6,E,E,Xc,Yc,Zc,Tc]``;
+      ``sit=[E,E,Xc,Yc,Zc,Tc]``.
     """
     import h5py
 
@@ -272,15 +272,15 @@ def load_stencil_local(lat, E=12, nvi=1, suf="", grid=None, rank=None,
 
 
 def full_gauge_numpy(g_dev):
-    """PyQCU 奇偶布局 -> 全格点 numpy [3,3,4,X,Y,Z,T]。"""
+    """PyQCU parity layout -> full-lattice numpy [3,3,4,X,Y,Z,T]."""
     U_full = tools.poooxyzt2oooxyzt(g_dev)
     return U_full.detach().cpu().contiguous().numpy()
 
 
 def full_to_qdp(u_full):
-    """全格点 [3,3,4,X,Y,Z,T] -> QDP 序 numpy (4,Lt,Lz,Ly,Lx,3,3)（供 pyquda loadGauge）。
+    """Full lattice [3,3,4,X,Y,Z,T] -> QDP-order numpy (4,Lt,Lz,Ly,Lx,3,3) (for pyquda loadGauge).
 
-    色指标行/列次序与 dagger 约定的最终核对由 cmp_dslash 数值对照闭环裁决。
+    The final check of color index row/column order and dagger convention is closed by the cmp_dslash numerical comparison.
     """
     u = np.asarray(u_full)
     u = np.ascontiguousarray(np.transpose(u, (2, 6, 5, 4, 3, 0, 1)))
@@ -289,7 +289,7 @@ def full_to_qdp(u_full):
 
 def make_clover_tensors(g_dev, lat, mass=MASS_DEFAULT, grid=None, rank=None,
                         dtype=None, data_type=None, csw=1.0):
-    """经 C++ applyCloversQcu 构建 (ce,cei,coo,coi)。调用方负责生命周期。"""
+    """Construct (ce,cei,coo,coi) via C++ applyCloversQcu. Caller owns the lifecycle."""
     if data_type is None:
         if dtype is None:
             dtype, data_type = torch.complex64, define._LAT_C64_

@@ -1,9 +1,10 @@
-"""环境与资源快照工具。
+"""Environment and resource snapshot utilities.
 
-整合自 logs/dev78_2/main.py::_git_snapshot/_gpu_snapshot/_gpu_used_mb/
-rss_kb/cache_disk_mb/dump_env_h5 与 pyqcu/testing/qcu/multigrid/scaling/benchmark.py
-（scaling 套件已于 2026-10-15 删除）。
-用途：基准测试环境快照（env.h5，跨环境比对）与运行期资源统计。
+Consolidated from logs/dev78_2/main.py::_git_snapshot/_gpu_snapshot/_gpu_used_mb/
+rss_kb/cache_disk_mb/dump_env_h5 and pyqcu/testing/qcu/multigrid/scaling/benchmark.py
+(the scaling suite was removed on 2026-10-15).
+Purpose: benchmark environment snapshots (env.h5, cross-environment comparison)
+and runtime resource statistics.
 """
 import os
 import resource
@@ -16,7 +17,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 
 
 def git_snapshot() -> Dict[str, str]:
-    """git 分支与最新提交（子进程失败时返回 '?' 占位）。"""
+    """git branch and latest commit (returns '?' placeholders if the subprocess fails)."""
     try:
         br = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
                             cwd=_REPO, capture_output=True, text=True, timeout=10)
@@ -28,7 +29,7 @@ def git_snapshot() -> Dict[str, str]:
 
 
 def gpu_snapshot() -> str:
-    """nvidia-smi GPU 静态信息（index,name,memory.total,driver_version；不可用返回 '?'）。"""
+    """nvidia-smi static GPU information (index,name,memory.total,driver_version; returns '?' if unavailable)."""
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=index,name,memory.total,driver_version",
@@ -40,7 +41,7 @@ def gpu_snapshot() -> str:
 
 
 def gpu_used_mb() -> str:
-    """当前各卡显存占用采样（nvidia-smi，MB；不可用返回 '?'）。"""
+    """Sample current memory usage of each GPU (nvidia-smi, MB; returns '?' if unavailable)."""
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=index,memory.used",
@@ -52,18 +53,18 @@ def gpu_used_mb() -> str:
 
 
 def rss_kb() -> int:
-    """本进程峰值 RSS（KB，getrusage ru_maxrss）。"""
+    """Peak RSS of this process (KB, getrusage ru_maxrss)."""
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
 def nullvec_cache_dir() -> str:
-    """null 向量/粗算子共享缓存目录（PYQCU_NULLVEC_CACHE 可覆盖）。"""
+    """Shared cache directory for null vectors/coarse operators (overridable via PYQCU_NULLVEC_CACHE)."""
     return os.environ.get("PYQCU_NULLVEC_CACHE",
                           os.path.join(_REPO, "data", "logs", "nullvec_cache"))
 
 
 def cache_disk_mb(directory: Optional[str] = None) -> float:
-    """目录磁盘占用（du -s，MB；目录不存在或 du 失败返回 0.0）。"""
+    """Directory disk usage (du -s, MB; returns 0.0 if the directory is missing or du fails)."""
     target = directory or nullvec_cache_dir()
     try:
         out = subprocess.run(["du", "-s", target], capture_output=True,
@@ -77,10 +78,10 @@ def cache_disk_mb(directory: Optional[str] = None) -> float:
 
 def dump_env_h5(path: Optional[str] = None,
                 cmdline: Optional[str] = None) -> Dict:
-    """环境快照写入 .h5（经 tools.save_dict_h5），返回快照 dict。
+    """Write an environment snapshot to .h5 (via tools.save_dict_h5) and return the snapshot dict.
 
-    快照内容：git branch/head、GPU 静态信息、torch 版本/CUDA 设备数、
-    主机名、命令行。默认写到 ./env.h5（当前工作目录）。
+    Snapshot contents: git branch/head, static GPU information, torch version/CUDA device count,
+    hostname, command line.  By default writes to ./env.h5 (current working directory).
     """
     import torch
     from pyqcu.tools._io import save_dict_h5

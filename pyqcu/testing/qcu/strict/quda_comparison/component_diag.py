@@ -1,8 +1,8 @@
-"""quda_comparison G5/G6/G7 组件级诊断：null 向量质量、P/R 一致性、Galerkin 一致性。
+"""quda_comparison G5/G6/G7 component-level diagnostics: null-vector quality, P/R consistency, Galerkin consistency.
 
-对 data/ 缓存的 33-tensor stencil（16×32×32×48, E12, nvi1）做标准验收，
-结果落 out/component_diag.json 并供报告 §8 引用。仅 PyQCU 侧（quda 组件
-不暴露同层接口，结构性差异已在矩阵注明）。
+Performs standard acceptance on the data/ cached 33-tensor stencil (16×32×32×48, E12, nvi1),
+writing results to out/component_diag.json for report §8; PyQCU side only (quda components
+do not expose same-level interfaces; structural differences are noted in the matrix).
 """
 import json
 import sys

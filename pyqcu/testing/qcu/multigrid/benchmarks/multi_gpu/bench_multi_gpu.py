@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-volume32_2 多卡并行验证 — P100*2 vs V100 单卡
+volume32_2 multi-GPU parallel validation — P100*2 vs V100 single GPU
 TEST-ONLY: explicit MultiGpuMultigrid test; production CUDA uses one Python
 process = one MPI rank = one GPU/DCU/GPGPU.
-- 单卡 V100: 1 线程 cuda:0
-- 双卡 P100: 2 线程 cuda:1,2 (torch 不支持 sm_60，故主线程 V100 预生成 gauge/coarse 后拷贝)
-- 对照：单线程 MG vs 双线程 MG 一致性 (rel <1e-5)
+- Single GPU V100: 1 thread cuda:0
+- Dual GPU P100: 2 threads cuda:1,2 (torch does not support sm_60, so the main thread pre-generates gauge/coarse on V100 then copies)
+- Reference: single-thread MG vs dual-thread MG consistency (rel <1e-5)
 """
 import os, sys, time, json
 from pathlib import Path
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 import torch
 from pyqcu.cuda._multi_gpu import MultiGpuMultigrid
 
-LAT = [16,32,32,48]  # 目标格子, 8×8×8×16 用于快速验证 (单线程 0.43s)
+LAT = [16,32,32,48]  # Target lattice; 8×8×8×16 for quick validation (single-thread 0.43s)
 MASS = 0.05
 ATOL = 1e-6
 
@@ -31,7 +31,7 @@ def run_single():
 
 def run_multi():
     print("=== Multi P100*2 (2 threads, cuda:1,2) ===")
-    # 主线程仍在 V100 生成，workers 在 P100 求解（libqcu.so 含 sm_60）
+    # The main thread still generates on V100; workers solve on P100 (libqcu.so includes sm_60)
     mg = MultiGpuMultigrid(lat_size=LAT, mass=MASS, atol=ATOL, num_levels=2, dof_list=[12,12], mg_grid=[2,2,2,2],
                            num_restart=3, coarse_max_iter=15, coarse_tol_factor=1e3, nv_iters=1,
                            nthreads=2, device_ids=[1,2], use_cache=True, cache_dir=str(ROOT/"data"), verbose=True)

@@ -33,7 +33,7 @@ only then is the bad file - and nothing else - removed and re-created.
 Storage contract
 ----------------
 The in-memory layout is the canonical PyQCU layout, space-time last and in
-``x, y, z, t`` order (``AGENTS.md``, "张量布局"):
+``x, y, z, t`` order (``AGENTS.md``, "Tensor layouts"):
 
 ``gauge``   ``[3, 3, 4, x, y, z, t]`` (full) or
             ``[2, 3, 3, 4, x, y, z, t/2]`` (parity-compressed)

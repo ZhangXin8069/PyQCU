@@ -23,13 +23,14 @@ def _require_tilelang():
 
 
 def _patch_tilelang_mma_legalize():
-    """tilelang 0.1.7.post3 上游 bug 本地热修(2026-08-24)。
+    """Local hotfix for an upstream tilelang 0.1.7.post3 bug (2026-08-24).
 
-    mma_macro_generator.TensorCoreIntrinEmitter 的 copy/gemm lowering 调用
-    self._legalize_to_buffer_region(共 4 处),但该类未定义此方法
-    (仅 mfma_macro_generator.MatrixCoreIntrinEmitter 有)→ T.gemm 编译期
-    AttributeError: 'TensorCoreIntrinEmitter' object has no attribute
-    '_legalize_to_buffer_region'。照抄上游 mfma 实现补挂;已存在则不动。
+    In mma_macro_generator.TensorCoreIntrinEmitter, copy/gemm lowering calls
+    self._legalize_to_buffer_region (4 places), but the class does not define
+    this method (only mfma_macro_generator.MatrixCoreIntrinEmitter does).
+    Result: compile-time T.gemm AttributeError: 'TensorCoreIntrinEmitter'
+    object has no attribute '_legalize_to_buffer_region'. Attach the upstream
+    mfma implementation; leave untouched if already present.
     """
     try:
         from tilelang.intrinsics import mma_macro_generator as _mmg
@@ -39,7 +40,8 @@ def _patch_tilelang_mma_legalize():
         if _src is None:
             return
         _fn = getattr(_src, "__func__", _src)
-        # 三处同名 TensorCoreIntrinEmitter(mma/wgmma/tcgen05)+基类,幂等补挂
+        # Three same-named TensorCoreIntrinEmitter classes (mma/wgmma/tcgen05)
+        # plus the base class; idempotent attachment.
         import importlib
         for _mod_name in ("tilelang.intrinsics.mma_macro_generator",
                           "tilelang.intrinsics.wgemma_macro_generator",

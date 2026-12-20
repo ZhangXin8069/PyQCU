@@ -1,70 +1,70 @@
 #!/usr/bin/env python3
-"""PyQCU(C++ Clover MultiGrid) 对照原生 QUDA 的 pion 两点关联函数入口。
+"""PyQCU (C++ Clover MultiGrid) entry point for the pion two-point correlator compared against native QUDA.
 
-物理口径
---------
-对每个时间片 ``tsrc`` 在空间原点放置全 12 分量点源
-``b[s, c, 0, 0, 0, tsrc] = 1``（与 ``pyqcu.lattice.point_source`` 的
-``spin=None/color=None`` 约定一致），求解 Clover-Wilson 系统
-``D x = b``，得到 12 分量传播子 ``Q[(s0,c0), s, c, x, y, z, t]``，再按下式
-构造动量投影的介子两点函数（基脚本 ``main_pion_C2.py`` 的 GM-loop 结构，
-其中 gamma 只作用在 spin 指标、color 指标在源汇两端闭合）::
+Physics conventions
+-------------------
+For each time slice ``tsrc``, place a full 12-component point source at the spatial origin
+``b[s, c, 0, 0, 0, tsrc] = 1`` (consistent with the ``spin=None/color=None`` convention of
+``pyqcu.lattice.point_source``), solve the Clover-Wilson system
+``D x = b``, obtain the 12-component propagator ``Q[(s0,c0), s, c, x, y, z, t]``, and construct the
+momentum-projected meson two-point function by the formula below (the GM-loop structure of the base script ``main_pion_C2.py``,
+where gamma acts only on spin indices and color indices close at the source and sink)::
 
     anti[a,d,j,i,x] = sum_{b,c} g5[a,b] conj(Q[(b,j), c, i, x]) g5[c,d]
     C2[a,e,t]       = sum_x phase(x) sum_{b,c,d,i,j}
                       anti[a,b,j,i,x] * gamma[b,c] * Q[(d,i), c, j, x] * gamma[d,e]
     C2_pion(t)      = sum_a C2[a,a,t]
 
-两套后端的归一化不同（已在单位规范场下逐点实测）：
-``D_QUDA = (m+4) * D_PyQCU``，即 ``x_PyQCU = (m+4) * x_QUDA = (2*kappa)^-1 x_QUDA``；
-本脚本不盲缩放，而是先用最小二乘拟合复数标度 ``c``，再检查去除 ``c`` 后的
-相对残差，``c`` 与 ``1/(2*kappa)`` 的偏差也会写入记录。
+The two backends use different normalizations (measured point by point on a unit gauge field):
+``D_QUDA = (m+4) * D_PyQCU``, i.e. ``x_PyQCU = (m+4) * x_QUDA = (2*kappa)^-1 x_QUDA``;
+this script does not scale blindly; instead, it first fits a complex scale ``c`` by least squares, then checks the
+relative residual after removing ``c``; the deviation of ``c`` from ``1/(2*kappa)`` is also written to the record.
 
-排布转换（QUDA/QDP 与 PyQCU 不同）
-----------------------------------
-* PyQCU: gauge ``[3,3,4,X,Y,Z,T]``、fermion ``[4,3,X,Y,Z,T]``，棋盘按
-  ``(x+y+z+t)%2`` 在 **t 轴**压缩（``tools.oooxyzt2poooxyzt``）。
-* QUDA/QDP: gauge ``[4,T,Z,Y,X,3,3]``、fermion ``[2,T,Z,Y,X/2,4,3]``，
-  棋盘在 **x 轴**压缩。
-两者往返使用 ``pyqcu.testing.quda.common`` 的显式转换函数，运行前先做
-round-trip 门禁（误差必须为 0），禁止直接 reshape 冒充转换。
+Layout conversion (QUDA/QDP differs from PyQCU)
+-----------------------------------------------
+* PyQCU: gauge ``[3,3,4,X,Y,Z,T]``, fermion ``[4,3,X,Y,Z,T]``, checkerboard compressed along the **t axis** by
+  ``(x+y+z+t)%2`` (``tools.oooxyzt2poooxyzt``).
+* QUDA/QDP: gauge ``[4,T,Z,Y,X,3,3]``, fermion ``[2,T,Z,Y,X/2,4,3]``,
+  checkerboard compressed along the **x axis**.
+Round trips between the two use the explicit conversion functions in ``pyqcu.testing.quda.common``; a
+round-trip gate runs before execution (error must be 0); directly reshaping and pretending it is a conversion is forbidden.
 
-进程隔离
---------
-libqcu.so 与 libquda.so 不能在同一进程加载，因此默认 ``compare`` 角色会
-以子进程方式分别执行 QCU 与 QUDA 求解（共享 HDF5 输入/输出）。
+Process isolation
+-----------------
+libqcu.so and libquda.so cannot be loaded in the same process, so the default ``compare`` role
+runs QCU and QUDA solves separately in subprocesses (sharing HDF5 input/output).
 
-用法
-----
+Usage
+-----
 ::
 
-    # 全流程：PyQCU 生成测试 gauge → QCU MG → QUDA MG → 对照
+    # Full workflow: PyQCU generates test gauge → QCU MG → QUDA MG → comparison
     source ./env.sh
     python pyqcu/testing/quda/test_pion_c2.py --lat 8 8 8 16 --ntsrc 1
 
-    # 指定已有 gauge（PyQCU 排布 [3,3,4,X,Y,Z,T] 的 HDF5 或 .npy）
+    # Specify an existing gauge (HDF5 or .npy in PyQCU layout [3,3,4,X,Y,Z,T])
     python pyqcu/testing/quda/test_pion_c2.py --gauge data/my_gauge.h5
 
-    # 多卡（一线程一卡，QCU 侧；QUDA 侧可用 --quda-mpi 走 MPI 进程网格）
+    # Multi-GPU (one thread per GPU on the QCU side; QUDA side can use --quda-mpi for an MPI process grid)
     python pyqcu/testing/quda/test_pion_c2.py --qcu-devices 0 1 --qcu-threads 2
 
-    # 只做 CPU 可复现部分
+    # CPU-reproducible part only
     python pyqcu/testing/quda/test_pion_c2.py --role check
 
-环境提示
---------
-* P100(sm_60) 上 torch 2.10 无 SASS 时会失败，请先 ``source
-  pyqcu/testing/qcu/strict/quda_comparison/p100_env.sh``；
-* QUDA 的 half/sloppy 精度在本机 clover 路径不可用，脚本显式把
-  cuda/sloppy/precondition/refinement_sloppy/eigensolver 全部设为所选精度；
-* P100 无 tensor core，QUDA MMA 粗层内核不可用，脚本在 CC<7.0 时自动关闭
-  ``setup_use_mma/dslash_use_mma/transfer_use_mma``；
-* QCU C++ 后端时间方向为周期边界，故 QUDA 默认 ``t_boundary=+1``；
-  ``--t-boundary -1`` 只允许在 ``--role quda`` 单独运行时使用。
+Environment notes
+-----------------
+* On P100 (sm_60), torch 2.10 fails when SASS is missing; first ``source
+  pyqcu/testing/qcu/strict/quda_comparison/p100_env.sh``;
+* QUDA half/sloppy precision is unavailable on this machine's clover path; the script explicitly sets
+  cuda/sloppy/precondition/refinement_sloppy/eigensolver all to the selected precision;
+* P100 has no tensor cores, so QUDA MMA coarse-level kernels are unavailable; the script automatically disables
+  ``setup_use_mma/dslash_use_mma/transfer_use_mma`` when CC<7.0;
+* The QCU C++ backend uses periodic boundaries in time, so QUDA defaults to ``t_boundary=+1``;
+  ``--t-boundary -1`` is only allowed when running ``--role quda`` alone.
 
-产物（默认 ``data/testing/pion_c2/<run_id>/``）：``inputs/gauge_xyzt.h5``、
-``qcu/solutions*.h5``、``quda/solutions*.h5``、两侧 ``metrics.json`` 与汇总
-``record.json``（含求解总迭代次数、总耗时、真残差、标度与 C2 差异）。
+Outputs (default ``data/testing/pion_c2/<run_id>/``): ``inputs/gauge_xyzt.h5``,
+``qcu/solutions*.h5``, ``quda/solutions*.h5``, both sides' ``metrics.json``, and summary
+``record.json`` (containing total solve iterations, total wall time, true residual, scale, and C2 difference).
 """
 from __future__ import annotations
 
@@ -87,14 +87,14 @@ COMPONENTS = 12
 
 
 # --------------------------------------------------------------------------
-# 通用工具
+# Common utilities
 # --------------------------------------------------------------------------
 class RunFailure(RuntimeError):
-    """可解释的失败（用于 fail-closed 输出）。"""
+    """Explainable failure (used for fail-closed output)."""
 
 
 class StepTimer:
-    """同步计时：只统计被测段，避免把 setup/转换算进求解耗时。"""
+    """Synchronized timing: only counts the measured section, avoiding setup/conversion in solve time."""
 
     def __init__(self, sync=None) -> None:
         self.sync = sync
@@ -118,7 +118,7 @@ class StepTimer:
 
 
 def precision_spec(name: str) -> Dict[str, Any]:
-    """精度必须两端一致：single↔complex64↔QUDA_SINGLE，double↔complex128↔QUDA_DOUBLE。"""
+    """Precision must match on both ends: single↔complex64↔QUDA_SINGLE, double↔complex128↔QUDA_DOUBLE."""
     if name == "single":
         return {"name": "single", "np": np.complex64, "real_np": np.float32,
                 "torch": "complex64", "torch_real": "float32", "quda": "QUDA_SINGLE_PRECISION",
@@ -171,10 +171,10 @@ def run_dir_from_args(args: argparse.Namespace) -> Path:
 
 
 # --------------------------------------------------------------------------
-# 排布转换（复用 pyqcu/testing/quda/common.py 的审计过的转换，另加压缩布局）
+# Layout conversion (reuses the audited conversions in pyqcu/testing/quda/common.py, plus compressed layout)
 # --------------------------------------------------------------------------
 def layout_roundtrip_large(lat: Tuple[int, int, int, int]) -> Dict[str, float]:
-    """转换门禁：gauge/fermion 往返必须 bit-exact（transpose/reshape 组合）。"""
+    """Conversion gate: gauge/fermion round trip must be bit-exact (composition of transpose/reshape)."""
     from pyqcu.testing.quda.common import (
         pyqcu_fermion_to_quda,
         pyqcu_gauge_to_quda,
@@ -192,7 +192,7 @@ def layout_roundtrip_large(lat: Tuple[int, int, int, int]) -> Dict[str, float]:
 
 
 def pyqcu_gauge_to_qcu_compact(u: np.ndarray) -> np.ndarray:
-    """PyQCU 全格点 [3,3,4,X,Y,Z,T] → QCU/C++ 压缩 [2,3,3,4,X,Y,Z,T/2]。"""
+    """PyQCU full lattice [3,3,4,X,Y,Z,T] → QCU/C++ compressed [2,3,3,4,X,Y,Z,T/2]."""
     import torch
     from pyqcu import tools
 
@@ -210,10 +210,10 @@ def qcu_compact_to_pyqcu_gauge(compact: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------
-# gauge 生成 / 读取 / 保存
+# Gauge generation / reading / saving
 # --------------------------------------------------------------------------
 def prepare_gauge(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
-    """无输入 gauge 时用 PyQCU 生成 SU(3) 测试 gauge，并（可选）stout 平滑。"""
+    """When no input gauge is given, generate an SU(3) test gauge with PyQCU and (optionally) stout-smooth it."""
     spec = precision_spec(args.precision)
     lat = tuple(int(v) for v in args.lat)
     out_path = run_dir / "inputs" / "gauge_xyzt.h5"
@@ -294,10 +294,10 @@ def load_gauge_xyzt(path: Path, precision: str) -> np.ndarray:
 
 def point_source_xyzt(lat: Sequence[int], tsrc: int, component: Optional[int],
                       dtype) -> np.ndarray:
-    """点源 [4,3,X,Y,Z,T]。
+    """Point source [4,3,X,Y,Z,T].
 
-    ``component=None`` 表示该时空点全部 spin/color 分量同时置 1（PyQCU
-    ``lattice.point_source`` 默认约定）；否则只填 ``component = spin*3+color``。
+    ``component=None`` means all spin/color components at that spacetime point are set to 1 simultaneously (default
+    convention of PyQCU ``lattice.point_source``); otherwise only fill ``component = spin*3+color``.
     """
     source = np.zeros((4, 3, *lat), dtype=dtype)
     if component is None:
@@ -310,7 +310,7 @@ def point_source_xyzt(lat: Sequence[int], tsrc: int, component: Optional[int],
 
 def momentum_phase(lat: Sequence[int], mom: Sequence[int], grid_coord=(0, 0, 0, 0),
                    local_shape: Optional[Sequence[int]] = None) -> np.ndarray:
-    """e^{-2*pi*i p·x/L}，x 为全局坐标（多 rank 时按 rank 偏移）。"""
+    """e^{-2*pi*i p·x/L}, where x is the global coordinate (offset by rank in multi-rank runs)."""
     lx, ly, lz, _ = (list(local_shape) if local_shape is not None else list(lat))
     gx, gy, gz, _ = grid_coord
     x = gx * lx + np.arange(lx)
@@ -322,31 +322,31 @@ def momentum_phase(lat: Sequence[int], mom: Sequence[int], grid_coord=(0, 0, 0, 
 
 
 # --------------------------------------------------------------------------
-# pion 两点函数收缩
+# Pion two-point function contraction
 # --------------------------------------------------------------------------
 def meson_c2(prop: np.ndarray, gamma: np.ndarray, g5: np.ndarray,
              phase: Optional[np.ndarray] = None) -> Dict[str, np.ndarray]:
-    """按模块 docstring 的公式计算 C2。
+    """Compute C2 according to the formula in the module docstring.
 
-    prop: [12, 4, 3, X, Y, Z, T]（第 0 轴 = (s0,c0) 源分量，row-major）。
-    phase: [X,Y,Z] 动量相位（None 表示零动量）。
+    prop: [12, 4, 3, X, Y, Z, T] (axis 0 = (s0,c0) source component, row-major).
+    phase: [X,Y,Z] momentum phase (None means zero momentum).
     """
     if prop.ndim != 7 or prop.shape[1] != 4 or prop.shape[2] != 3 or prop.shape[0] != COMPONENTS:
         raise RunFailure(f"propagator 必须为 [12,4,3,X,Y,Z,T]，收到 {prop.shape}")
     q = prop.reshape(4, 3, 4, 3, *prop.shape[3:])                   # [s0,c0,s,c,X,Y,Z,T]
-    anti = np.einsum("ab,bjcixyzt,cd->adjixyzt", g5, q.conj(), g5)  # [a,d,源color,汇color]
-    anti = np.swapaxes(anti, 2, 3)                                  # [a,d,汇color,源color]
-    # [c,d,j,i,X,Y,Z,T] = [汇 spin, 源 spin, 汇 color, 源 color]
+    anti = np.einsum("ab,bjcixyzt,cd->adjixyzt", g5, q.conj(), g5)  # [a,d,source color,sink color]
+    anti = np.swapaxes(anti, 2, 3)                                  # [a,d,sink color,source color]
+    # [c,d,j,i,X,Y,Z,T] = [sink spin, source spin, sink color, source color]
     p2 = np.transpose(q, (2, 0, 3, 1, 4, 5, 6, 7))
     weights = np.ones(prop.shape[3:6]) if phase is None else phase
-    # anti[a,b,j,i] → Γ1[b,c] → quark[c,d,j,i] → Γ2[d,e]，最后对 a 取迹。
+    # anti[a,b,j,i] → Γ1[b,c] → quark[c,d,j,i] → Γ2[d,e], then trace over a.
     c2 = np.einsum("abjixyzt,bc,cdjixyzt,de,xyz->aet", anti, gamma, p2, gamma, weights)
     return {"c2_spin": c2, "c2_pion": np.einsum("aat->t", c2)}
 
 
 def meson_c2_reference(prop: np.ndarray, gamma: np.ndarray, g5: np.ndarray,
                        phase: Optional[np.ndarray] = None) -> np.ndarray:
-    """逐点循环的独立实现，仅用于 CPU 门禁交叉验证 ``meson_c2`` 的指标配对。"""
+    """Independent point-loop implementation, used only for CPU gate cross-validation of the index pairing in ``meson_c2``."""
     x_dim, y_dim, z_dim, t_dim = prop.shape[3:]
     out = np.zeros((4, 4, t_dim), dtype=np.complex128)
     weights = np.ones((x_dim, y_dim, z_dim)) if phase is None else phase
@@ -363,13 +363,13 @@ def meson_c2_reference(prop: np.ndarray, gamma: np.ndarray, g5: np.ndarray,
                                     for d in range(4):
                                         for i in range(3):
                                             for j in range(3):
-                                                # 约定：第 3 指标 = 汇 color，第 4 指标 = 源 color
+                                                # Convention: index 3 = sink color, index 4 = source color
                                                 # anti[a,b,j,i] = sum_{b2,c2} g5[a,b2] conj(Q[(b2,i),c2,j]) g5[c2,b]
                                                 anti = sum(g5[a, b2] *
                                                            np.conj(prop[b2 * 3 + i, c2, j, x, y, z, t]) *
                                                            g5[c2, b]
                                                            for b2 in range(4) for c2 in range(4))
-                                                # C2 中配对的传播子项：[c,d,j,i] = Q[(d,i), c, j]
+                                                # Propagator term paired in C2: [c,d,j,i] = Q[(d,i), c, j]
                                                 quark = prop[d * 3 + i, c, j, x, y, z, t]
                                                 total += anti * gamma[b, c] * quark * gamma[d, e]
                             out[a, e, t] += w * total
@@ -384,7 +384,7 @@ def pyqcu_gammas() -> Tuple[np.ndarray, np.ndarray]:
 
 def reference_true_residual(prop_row: np.ndarray, source: np.ndarray, gauge: np.ndarray,
                             kappa: float) -> Dict[str, float]:
-    """用纯 PyTorch(PyQCU) 参考算子独立复算 ||D x - b|| / ||b||（CPU，不依赖两后端）。"""
+    """Independently recompute ||D x - b|| / ||b|| using pure PyTorch (PyQCU) reference operators (CPU, independent of both backends)."""
     import torch
     from pyqcu.torch import dslash
 
@@ -402,10 +402,10 @@ def reference_true_residual(prop_row: np.ndarray, source: np.ndarray, gauge: np.
 def propagator_true_residual(propagator: np.ndarray, gauge: np.ndarray, kappa: float,
                              lat: Sequence[int], tsrc: int,
                              max_rows: int = 12) -> Dict[str, float]:
-    """整条传播子的最坏真残差。
+    """Worst true residual over the entire propagator.
 
-    12 分量模式逐行对各自单分量点源复核；1 分量模式对应“全 12 分量置 1”的点源。
-    ``max_rows`` 限制参与复核的行数（大格点上按需抽样，降低非求解开销）。
+    In 12-component mode, verify row by row against each single-component point source; in 1-component mode this corresponds to the "all 12 components set to 1" point source.
+    ``max_rows`` limits the number of rows verified (sampled on demand for large lattices to reduce non-solve overhead).
     """
     if propagator.shape[0] == COMPONENTS:
         rows = list(range(COMPONENTS))[:max(1, int(max_rows))]
@@ -420,7 +420,7 @@ def propagator_true_residual(propagator: np.ndarray, gauge: np.ndarray, kappa: f
 
 
 # --------------------------------------------------------------------------
-# HDF5 结果读写
+# HDF5 result read/write
 # --------------------------------------------------------------------------
 def save_solution(path: Path, propagators: Dict[int, np.ndarray], meta: Dict[str, Any]) -> None:
     import h5py
@@ -445,10 +445,10 @@ def load_solutions(path: Path) -> Dict[int, np.ndarray]:
 
 
 # --------------------------------------------------------------------------
-# QUDA 侧
+# QUDA side
 # --------------------------------------------------------------------------
 def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
-    """原生 pyquda(QUDA) Clover MultiGrid 求解,每个 tsrc × 12 分量独立求解。"""
+    """Native pyquda (QUDA) Clover MultiGrid solve, solving each tsrc × 12 components independently."""
     import cupy as cp
     import threading
     import pyquda
@@ -461,20 +461,20 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
     spec = precision_spec(args.precision)
     lat = tuple(int(v) for v in args.lat)
     grid = tuple(int(v) for v in args.mpi_grid)
-    # 同一 run-dir 复用（换格子/换 MPI 规模）时必须先清掉本角色旧产物，
-    # 否则 compare 会把不同格点的文件混在一起（实测 T=16 与 T=32 混入）。
+    # When reusing the same run-dir (changing lattice or MPI size), old outputs of this role must be cleared first,
+    # otherwise compare mixes files from different lattices (measured: T=16 and T=32 were mixed in).
     worker_index = int(getattr(args, "quda_worker_index", 0))
     quda_workers = int(getattr(args, "quda_workers", 1))
     self_label = (worker_index if quda_workers > 1
                   else int(os.environ.get("OMPI_COMM_WORLD_RANK", 0)))
-    # 仅清理本 worker 自己的旧产物：多 worker 顺序启动时不得互删（实测会被抹掉）。
+    # Clean only this worker's own old outputs: workers started sequentially must not delete each other's (measured to be wiped out).
     for pattern in (f"solutions_rank{self_label}.h5", f"metrics_rank{self_label}.json",
                     f"c2_rank{self_label}.npz"):
         for stale in (run_dir / "quda").glob(pattern):
             stale.unlink()
 
-    # 输出文件名标签：worker 模式下用 worker 序号（每个单 rank 进程的 MPI rank 都是 0，
-    # 不区分会互相覆盖——实测只留下最后一个 worker 的 tsrc）。
+    # Output filename tag: in worker mode use the worker index (every single-rank process has MPI rank 0,
+    # so without distinction they overwrite each other — measured leaving only the last worker's tsrc).
     rank_label = (worker_index if quda_workers > 1
                   else int(os.environ.get("OMPI_COMM_WORLD_RANK", 0)))
     all_tsrc = parse_tsrc(args.tsrc, lat[3])
@@ -501,7 +501,7 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
     local_rank = int(os.environ.get("OMPI_COMM_WORLD_LOCAL_RANK", "0"))
     mpi_size = int(os.environ.get("OMPI_COMM_WORLD_SIZE", "1"))
     if mpi_size > 1:
-        # 多 rank 时由 PyQUDA 按 local rank 绑定设备，避免所有 rank 抢同一张卡。
+        # With multiple ranks, PyQUDA binds devices by local rank, preventing all ranks from contending for the same card.
         device_id = int(os.environ.get("PYQCU_QUDA_DEVICE", device_id + local_rank))
         if not 0 <= device_id < device_count:
             raise RunFailure(f"QUDA rank {local_rank} 绑定的 device {device_id} 不可见")
@@ -544,9 +544,9 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         if observed != [int(args.quda_nvec)] * len(column):
             raise RunFailure(f"QUDA n_vec 写回失败：{observed}")
     mg_enabled_mma = compute_capability[0] >= 7 and not args.quda_no_mma
-    # 公平性记录（只读）：QUDA coarse_color = n_vec * (fine_spin / spin_block_size)。
-    # 不对 QUDA 参数做运行中改写——改写顺序/整列语义出错会被 QUDA 拒绝
-    # （实测写入 cycle_type 列表 → "Multigrid cycle type 0 not supported"）。
+    # Fairness record (read-only): QUDA coarse_color = n_vec * (fine_spin / spin_block_size).
+    # Do not rewrite QUDA parameters at runtime — rewriting order/column semantics incorrectly is rejected by QUDA
+    # (measured writing a cycle_type list → "Multigrid cycle type 0 not supported").
     alignment: Dict[str, Any] = {}
     if dirac.multigrid is not None and dirac.multigrid.param is not None:
         param = dirac.multigrid.param
@@ -581,7 +581,7 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
             setattr(param, field, [QudaBoolean.QUDA_BOOLEAN_FALSE] * len(column))
 
     sync = lambda: cp.cuda.runtime.deviceSynchronize()
-    # 峰值显存采样（目标要求"直至达到显存上限"需可审计的数字）
+    # Peak VRAM sampling (the goal requirement "until the VRAM limit is reached" needs auditable numbers)
     mem_peak = {"used_bytes": 0, "total_bytes": 0, "samples": 0}
     _stop = threading.Event()
 
@@ -602,7 +602,7 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
     timer = StepTimer(sync=sync)
     timer.measure("loadGauge", dirac.loadGauge, gauge_field)
 
-    # MG/求解器口径：迭代数语义与 QCU 不同，必须随结果一起记录。
+    # MG/solver conventions: iteration-count semantics differ from QCU and must be recorded with the result.
     mg_config: Dict[str, Any] = {}
     try:
         param = dirac.multigrid.param if dirac.multigrid is not None else None
@@ -619,13 +619,13 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         mg_config["inv_type"] = str(dirac.invert_param.inv_type)
         mg_config["tol"] = float(dirac.invert_param.tol)
         mg_config["maxiter"] = int(dirac.invert_param.maxiter)
-    except Exception as exc:  # 记录失败不阻断求解
+    except Exception as exc:  # Record failure without blocking the solve
         mg_config["probe_error"] = repr(exc)
 
     warmup_seconds = 0.0
     if args.quda_warmup > 0:
-        # 首轮 QUDA 会重调所有 kernel（日志 All kernels will be re-tuned），
-        # 必须与计时求解分离，否则耗时不可信。
+        # The first QUDA round re-tunes all kernels (log: All kernels will be re-tuned),
+        # and must be separated from the timed solve, otherwise the timing is not trustworthy.
         warmup_source = np.zeros((4, 3, *local_shape), dtype=spec["np"])
         warmup_source[:, :, 0, 0, 0, max(0, (tsrc_list[0] - gt * info.Lt))] = 1.0
         tzyxsc = np.ascontiguousarray(np.transpose(warmup_source.astype(np.complex128),
@@ -654,8 +654,8 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         if owns_tsrc:
             local_t = tsrc - gt * info.Lt
         else:
-            # 非属主 rank 仍须参加同一集合调用序列（QUDA invert 是集合操作，
-            # 跳过会导致属主 rank 在 MG 粗层通信中永久等待），源取本地 t=0。
+            # Non-owner ranks must still participate in the same collective call sequence (QUDA invert is a collective operation;
+            # skipping causes the owner rank to wait forever in MG coarse-level communication); the source uses local t=0.
             local_t = 0
         solved: List[np.ndarray] = []
         worst_residual = 0.0
@@ -693,9 +693,9 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
     _stop.set()
     sampler.join(timeout=2.0)
 
-    # 多 rank：所有 rank 按同一 tsrc 序列参加 gather（集合调用必须对称，
-    # 否则属主 rank 会在 gather 上永久等待——实测 rank1 无 tsrc 直接退出即死锁），
-    # 之后统一 Barrier，再由 rank0 落全局解。
+    # Multi-rank: all ranks participate in the gather on the same tsrc sequence (collective calls must be symmetric,
+    # otherwise the owner rank waits forever in gather — measured deadlock when rank1 exits immediately with no tsrc),
+    # then a uniform Barrier, followed by rank0 writing the global solution.
     if mpi_size > 1:
         from mpi4py import MPI as _MPI
 
@@ -764,9 +764,9 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
                metrics)
     print(f"[quda] tsrc={tsrc_list} iters={metrics['solve_total_iterations']} "
           f"solve={metrics['solve_total_seconds']:.3f}s", flush=True)
-    # 产物已落盘后再清理：本机 QUDA 在 MPI 2-rank 下 finalize/collective 清理
-    # 会挂住（实测 >20 min），因此多 rank 默认跳过清理并直接退出，保证驱动
-    # 进程能继续对照；需要完整清理时显式 --quda-cleanup。
+    # Clean up only after outputs are on disk: on this machine QUDA under MPI 2-rank finalize/collective cleanup
+    # hangs (measured >20 min), so multi-rank skips cleanup by default and exits directly, ensuring the driver
+    # process can continue comparison; use explicit --quda-cleanup when full cleanup is needed.
     if args.quda_cleanup:
         try:
             dirac.freeGauge()
@@ -778,15 +778,15 @@ def run_quda(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         print(f"[quda] rank {rank_label}: 跳过 QUDA 清理（避免 MPI finalize 挂起），"
               "产物已写盘", flush=True)
         sys.stdout.flush()
-        # 不做 MPI.Barrier/Finalize：rank 之间完成任务时间不对称，先到达者
-        # Finalize 会让后到者在 Barrier 上永久等待（实测）。直接退出即可，
-        # 各 rank 产物已在退出前落盘，驱动侧以产物齐全判定成功。
+        # Do not call MPI.Barrier/Finalize: ranks finish at asymmetric times, so an earlier arrival
+        # calling Finalize makes later arrivals wait forever in Barrier (measured). Just exit directly;
+        # each rank's outputs are already on disk before exit, and the driver judges success by complete outputs.
         os._exit(0)
     return metrics
 
 
 # --------------------------------------------------------------------------
-# QCU 侧
+# QCU side
 # --------------------------------------------------------------------------
 def _qcu_configure(params, argv, lat, mass, tol, levels, dof_list, block, torch_dtype):
     import pyqcu.cuda.define as define
@@ -833,7 +833,7 @@ def _qcu_configure(params, argv, lat, mass, tol, levels, dof_list, block, torch_
 
 
 def _qcu_build_coarse(args, full_gauge_cpu, mass, primary_device):
-    """构建（或按 gauge 指纹复用）C++ MG 粗层算子。"""
+    """Build (or reuse by gauge fingerprint) C++ MG coarse-level operators."""
     import torch
     from pyqcu.torch import dslash
     from pyqcu.cuda._multi_gpu import _coarse_cache_paths, build_schur_levels
@@ -849,8 +849,8 @@ def _qcu_build_coarse(args, full_gauge_cpu, mass, primary_device):
     if args.mg_cache_dir:
         base = Path(args.mg_cache_dir).expanduser()
         fingerprint = sha256_array(np.asarray(full_gauge_cpu))
-        # 粗层算子只在同一 gauge 下有效：缓存必须落在按 gauge 指纹隔离的子目录，
-        # 否则会误加载仓库里为别的 gauge 预生成的 h5（静默给出错误的粗空间）。
+        # Coarse-level operators are valid only under the same gauge: the cache must live in a subdirectory isolated by gauge fingerprint,
+        # otherwise a pre-generated h5 for another gauge in the repository may be loaded by mistake (silently giving a wrong coarse space).
         if args.reuse_coarse:
             coarse_cache = str(base / fingerprint[:16])
             Path(coarse_cache).mkdir(parents=True, exist_ok=True)
@@ -863,7 +863,7 @@ def _qcu_build_coarse(args, full_gauge_cpu, mass, primary_device):
 
 
 def run_qcu(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
-    """PyQCU C++ Clover MultiGrid 求解（一线程一卡，tsrc 轮转分派）。"""
+    """PyQCU C++ Clover MultiGrid solve (one thread per GPU, tsrc dispatched in round-robin)."""
     import torch
     from pyqcu import tools
     from pyqcu.cuda import qcu
@@ -925,7 +925,7 @@ def run_qcu(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
                               int(args.mg_levels), args.mg_dof, args.mg_block[0], dtype)
         g = shared["g"].to(device)
         ls = define.lat_shape(params)
-        # Clover 项由 C++ 后端按注入的 gauge 现场构造（每张卡各自一份）。
+        # The Clover term is constructed on the fly by the C++ backend from the injected gauge (one copy per card).
         clover_even = torch.empty([4, 3, 4, 3, *ls], dtype=dtype, device=device)
         clover_even_inv = torch.empty_like(clover_even)
         clover_odd = torch.empty_like(clover_even)
@@ -1067,14 +1067,14 @@ def run_qcu(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
 
 
 def _compact_source(source_xyzt: np.ndarray, tools):
-    """PyQCU 全格点 [4,3,X,Y,Z,T] → C++ [2,4,3,X,Y,Z,T/2]。"""
+    """PyQCU full lattice [4,3,X,Y,Z,T] → C++ [2,4,3,X,Y,Z,T/2]."""
     import torch
 
     return tools.oooxyzt2poooxyzt(torch.from_numpy(np.ascontiguousarray(source_xyzt)))
 
 
 def _last_total_iterations(log_path: Path) -> int:
-    """读取 C++ MG 日志中最近一次 ``Total iterations: N``（每次求解一行）。"""
+    """Read the most recent ``Total iterations: N`` from the C++ MG log (one line per solve)."""
     if not Path(log_path).is_file():
         raise RunFailure(f"缺少 QCU MG 日志：{log_path}")
     last = None
@@ -1092,7 +1092,7 @@ def _last_total_iterations(log_path: Path) -> int:
 
 
 # --------------------------------------------------------------------------
-# 对照与汇总
+# Comparison and summary
 # --------------------------------------------------------------------------
 def _gather_solutions(directory: Path, pattern: str) -> Dict[int, np.ndarray]:
     merged: Dict[int, np.ndarray] = {}
@@ -1150,8 +1150,8 @@ def compare(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         else:
             c2_diff, c2_qcu_store, c2_quda_store = None, None, None
         scales.append(scale)
-        # 统一转到 QUDA/QDP 排布 [2,T,Z,Y,X/2,4,3] 做最终差异对比
-        # （spin/color、tzyx 轴序与 x 轴棋盘压缩都由 common.py 的显式转换给出）。
+        # Convert uniformly to QUDA/QDP layout [2,T,Z,Y,X/2,4,3] for final difference comparison
+        # (spin/color, tzyx axis order, and x-axis checkerboard compression are all given by explicit conversions in common.py).
         scaled_qcu = x_qcu.astype(spec["np"])
         scaled_quda = (scale * x_quda).astype(spec["np"])
         qdp_qcu = np.stack([pyqcu_fermion_to_quda(row) for row in scaled_qcu], axis=0)
@@ -1204,7 +1204,7 @@ def compare(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
         comparison["status"] = "FAIL"
     if any(item["scale_residual"] > args.compare_tol for item in comparison["per_tsrc"].values()):
         comparison["status"] = "FAIL"
-    # 数值差异对比为必要项：QDP 排布下的 relL2 / maxabs 必须显式过闸，不允许跳过。
+    # Numerical difference comparison is mandatory: relL2 / maxabs under QDP layout must explicitly pass the gate; skipping is not allowed.
     qdp_failures = {
         tsrc: item["qdp_layout_difference"]
         for tsrc, item in comparison["per_tsrc"].items()
@@ -1228,7 +1228,7 @@ def compare(args: argparse.Namespace, run_dir: Path) -> Dict[str, Any]:
 
 
 def _multi_gpu_report(run_dir: Path) -> Dict[str, Any]:
-    """多卡环节汇总：QCU 一线程一卡（含跨卡一致性）+ QUDA MPI 分 rank 明细。"""
+    """Multi-GPU stage summary: QCU one thread per GPU (including cross-GPU consistency) + QUDA MPI per-rank details."""
     report: Dict[str, Any] = {}
     qcu_path = run_dir / "qcu" / "metrics.json"
     if qcu_path.is_file():
@@ -1256,12 +1256,12 @@ def _multi_gpu_report(run_dir: Path) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 角色编排
+# Role orchestration
 # --------------------------------------------------------------------------
 def run_check(args: argparse.Namespace) -> Dict[str, Any]:
-    """CPU 可复现门禁：排布往返 + 收缩恒等式（不依赖 CUDA/QUDA）。"""
+    """CPU-reproducible gate: layout round trip + contraction identities (does not depend on CUDA/QUDA)."""
     lat = tuple(int(v) for v in args.lat)
-    # 门禁固定用小格点，避免大格点上为非求解环节分配整场内存。
+    # The gate uses a fixed small lattice to avoid allocating full-field memory for non-solve stages on large lattices.
     report = {"roundtrip": layout_roundtrip_large((4, 4, 4, 4))}
     rng = np.random.default_rng(7)
     prop = (rng.normal(size=(COMPONENTS, 4, 3, *lat)) +
@@ -1292,7 +1292,7 @@ def run_check(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def _wait_rank_artifacts(run_dir: Path, ranks: int, timeout: float) -> int:
-    """等待各 rank 的 metrics 落盘；mpirun 可能先于存活 rank 返回。"""
+    """Wait for each rank's metrics to be written; mpirun may return before surviving ranks finish."""
     deadline = time.time() + max(1.0, float(timeout))
     found = 0
     while time.time() < deadline:
@@ -1303,7 +1303,7 @@ def _wait_rank_artifacts(run_dir: Path, ranks: int, timeout: float) -> int:
     return len(list((run_dir / "quda").glob("metrics_rank*.json")))
 
 def spawn(args: argparse.Namespace, run_dir: Path, role: str) -> None:
-    """以子进程执行指定后端（libqcu 与 libquda 必须进程隔离）。"""
+    """Execute the specified backend as a subprocess (libqcu and libquda must be process-isolated)."""
     command = [sys.executable, str(Path(__file__).resolve()), "--role", role,
                "--run-dir", str(run_dir), "--lat", *[str(v) for v in args.lat],
                "--mass", str(args.mass), "--tol", str(args.tol),
@@ -1351,8 +1351,8 @@ def spawn(args: argparse.Namespace, run_dir: Path, role: str) -> None:
         env["OMPI_ALLOW_RUN_AS_ROOT_CONFIRM"] = "1"
     print(f"[spawn] {' '.join(command)}")
     if role == "quda" and args.quda_mpi > 1:
-        # 本机 QUDA 在 MPI 下即使各 rank 已写盘退出，mpirun 仍可能不返回；
-        # 只要全部 rank 的 metrics 已落盘就视为完成（科学产物完整）。
+        # On this machine QUDA under MPI may not return from mpirun even after all ranks have written outputs and exited;
+        # as long as all ranks' metrics are on disk, consider it complete (scientific outputs are intact).
         try:
             result = subprocess.run(command, cwd=REPO, env=env, timeout=args.quda_mpi_timeout)
         except subprocess.TimeoutExpired:
@@ -1364,7 +1364,7 @@ def spawn(args: argparse.Namespace, run_dir: Path, role: str) -> None:
                 return
             raise RunFailure(f"quda MPI 超时且仅 {found}/{args.quda_mpi} 个 rank 落盘")
         if result.returncode != 0:
-            # mpirun 可能因先退出 rank 的 improper termination 先返回；等存活 rank 落盘
+            # mpirun may return early due to improper termination of an already-exited rank; wait for surviving ranks to write
             found = _wait_rank_artifacts(run_dir, int(args.quda_mpi), args.quda_mpi_timeout)
             if found >= int(args.quda_mpi):
                 print(f"[spawn] mpirun 退出码 {result.returncode}，但 {found} 个 rank 产物完整 → 继续",
@@ -1466,7 +1466,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.mg_levels < 2:
         raise SystemExit("MultiGrid 对照要求 --mg-levels >= 2")
     if args.multi_gpu:
-        # 多卡环节：QCU 需要 >=2 张同构卡；QUDA 需要 >=2 MPI rank。
+        # Multi-GPU stage: QCU needs >=2 homogeneous GPUs; QUDA needs >=2 MPI ranks.
         args.qcu_verify = True
         qcu_devices = args.qcu_devices or []
         if len(qcu_devices) < 2 and args.quda_mpi < 2:
@@ -1611,7 +1611,7 @@ def _print_summary(record: Dict[str, Any]) -> None:
 
 
 def test_pion_c2_layouts() -> None:
-    """pytest 入口：仅 CPU 可复现门禁，GPU 流程由 main() 显式触发。"""
+    """pytest entry: CPU-reproducible gate only; the GPU workflow is triggered explicitly by main()."""
     report = run_check(argparse.Namespace(lat=(4, 4, 4, 4)))
     assert report["status"] == "PASS", report
 

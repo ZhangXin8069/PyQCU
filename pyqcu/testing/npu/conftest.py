@@ -31,11 +31,11 @@ def _select_device() -> torch.device:
 
 
 def _check_stout_npu_parity() -> None:
-    """stout 的 NPU parity 分支必须与标准分支逐位一致。
+    """stout's NPU parity branch must be bitwise identical to the standard branch.
 
-    防复发：2026-12-02 修复前 f2 被当作 f1 处理（real 取负），
-    在 c0<0 的场点上产出错误 exp(iQ)；真实 staple 下 c0<0 约占一半场点。
-    权威公式见 QUDA include/quda_matrix.h:955-959。
+    Regression guard: before the 2026-12-02 fix, f2 was handled as f1 (real part negated),
+    producing an incorrect exp(iQ) at field points with c0<0; under a real staple, c0<0 affects about half the field points.
+    Authoritative formula: QUDA include/quda_matrix.h:955-959.
     """
     from pyqcu.smear import stout_smear
     from pyqcu.torch.smear import _stout

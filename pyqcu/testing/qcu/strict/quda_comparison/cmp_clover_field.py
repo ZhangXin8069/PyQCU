@@ -1,8 +1,8 @@
-"""quda_comparison G3 Clover 场级锚定：同一随机规范下逐点比较 quda resident clover 与 PyQCU make_clover。
+"""quda_comparison G3 Clover field-level anchor: pointwise comparison of quda resident clover and PyQCU make_clover under the same random gauge.
 
-quda 侧经 saveClover 取 PACKED_CLOVER_ORDER host 缓冲，按 clover_field_order.h:377 解码为
-每站点 6x6 复矩阵（chirality 块 {0,3}/{1,2}）。PyQCU 侧 make_clover -> [4,3,4,3,X,Y,Z,T]。
-扫描变换（恒等/共轭/厄米/转置/chiral 块交换）并做全局最小二乘尺度拟合。
+The quda side obtains a PACKED_CLOVER_ORDER host buffer via saveClover, decoded per clover_field_order.h:377 into
+a 6x6 complex matrix per site (chirality blocks {0,3}/{1,2}). PyQCU side make_clover -> [4,3,4,3,X,Y,Z,T].
+Scan transforms (identity/conjugate/Hermitian/transpose/chiral block swap) and perform a global least-squares scale fit.
 """
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ MASS = 0.05
 
 
 def phase_a():
-    """独立进程：仅 PyQCU（libqcu），产出 U/cl numpy。"""
+    """Independent process: PyQCU only (libqcu), producing U/cl numpy."""
     import torch
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pyqcu.testing.qcu.strict.quda_comparison.common import MASS_DEFAULT
@@ -25,7 +25,8 @@ def phase_a():
     from pyqcu.cuda.define import params as mp, argv as ma, set_ptrs as ms
     from pyqcu.cuda import qcu
 
-    """纯 PyQCU：生成规范场与 clover 项，落盘 numpy 后退出（隔离 CUDA 上下文）。"""
+    """PyQCU-only path: generate gauge and Clover terms, save NumPy, and exit
+    to keep the CUDA context isolated."""
     X, Y, Z, T = LAT
     p = mp.clone(); av = ma.clone(); s = ms.clone()
     dt = define._LAT_C64_
@@ -49,7 +50,7 @@ def phase_a():
 
 
 def phase_b():
-    """独立进程：仅 quda/PyQUDA，绝不 import pyqcu。"""
+    """Independent process: quda/PyQUDA only, never imports pyqcu."""
     import torch
     import pyquda
     pyquda.init(grid_size=[1, 1, 1, 1], latt_size=LAT, backend="torch", backend_target="cuda",
@@ -65,7 +66,7 @@ def phase_b():
     cl_np_full = z_["cl"]  # [4,3,4,3,X,Y,Z,T]
     X, Y, Z, T = LAT
 
-    # ---- quda 侧 ----
+    # ---- quda side ----
     info = core.LatticeInfo(list(LAT), 1, 1.0)
     u_np = np.ascontiguousarray(np.transpose(U.double().cpu().numpy(), (2, 6, 5, 4, 3, 0, 1)))
     gq = LatticeGauge(info, 4,
@@ -77,11 +78,11 @@ def phase_b():
     data = data.cpu().numpy() if hasattr(data, "cpu") else np.asarray(data)
     print("[clover] quda saved buffer shape:", data.shape, data.dtype,
           "absmax=", float(np.abs(data).max()), "nnz=", int(np.count_nonzero(data)))
-    # 形状 (p, T, Z, Y, X/2, chi, 36)，eo 压缩沿 x；PACKED 每块 72 doubles
+    # Shape (p, T, Z, Y, X/2, chi, 36), eo-compressed along x; PACKED has 72 doubles per block
     N = 6
 
     def unpack_full(buf2):
-        """buf (2,36) -> 12x12 complex；chiral 块 {0,3}/{1,2}，物理行=s_phys*3+c。"""
+        """buf (2,36) -> 12x12 complex; chiral blocks {0,3}/{1,2}, physical row = s_phys*3+c."""
         M = np.zeros((12, 12), dtype=np.complex128)
         for chi in range(2):
             blk = buf2[chi]
@@ -107,7 +108,7 @@ def phase_b():
         return cl_np[:, :, :, :, x, y, z, t].reshape(12, 12)
 
     def pack_expected(P):
-        """PyQCU 12x12 -> (2,36)，与 quda accessor 索引一致。"""
+        """PyQCU 12x12 -> (2,36), with indexing consistent with the quda accessor."""
         out = np.zeros((2, 36))
         for chi in range(2):
             phys = (0, 3) if chi == 0 else (1, 2)

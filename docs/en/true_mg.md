@@ -6,10 +6,11 @@ one.  Real Legacy multigrid builds a hierarchy with at least two levels:
 near-null vectors and a 33-tensor Galerkin coarse operator are constructed on
 each transition, and the solver applies the hierarchy as a preconditioner.
 
-The production hierarchy is the native C++ Legacy hierarchy inside
-`cuda-qcu` and `kupl-qcu`; the Torch Legacy hierarchy is available through the
-same public selector for small correctness checks and CPU/NPU prototyping.
-Both are invoked with `pyqcu.solver.Multigrid(variant="legacy", backend=...)`.
+Native production hierarchies are built and solved by the checkout native
+Legacy driver in `cuda-qcu` and `kupl-qcu`.  The root `pyqcu.mrhs` facade exposes
+the Torch Legacy hierarchy (including parity cached 33-tensor assets and the
+native-style FGMRES(10)+MR outer) for small correctness checks, CPU/NPU
+prototyping and cross-backend numerical baselines.
 
 ## Native `cuda-qcu` / `kupl-qcu`: complete level-2 program
 
@@ -72,52 +73,66 @@ scripts enforce this.  The cache identity in production drivers covers
 lattice, dtype, mass, csw, dof, `mg_grid`, seed, stout and boundary phase so
 stale coarse assets are rejected instead of silently reused.
 
-## Torch: two-level Legacy hierarchy
+## Torch: two-level Legacy hierarchy through root `pyqcu.mrhs`
 
-The same `Multigrid` selector exposes the Torch Legacy hierarchy.  This block
-is complete and runnable on CPU; the residual is recomputed independently:
+This complete block builds a level-2 Torch Legacy hierarchy on parity fields
+with FGMRES(10)+MR smoothing and independently verifies the full-lattice
+residual:
 
 ```python
+import math
+
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.solver import Multigrid
-from pyqcu.torch import dslash
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
-phase = (1, 1, 1, -1)
+mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
-dtype = torch.complex128
+dtype = torch.complex64
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
 lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
 src = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-
-with Multigrid(
-    variant="legacy", backend="torch",
-    dtype_list=[dtype] * 2,
-    device_list=[device] * 2,
-    U=U, clover_term=clover, kappa=float(kappa),
-    max_level=2, min_size=2, mg_grid_size=[2, 2, 2, 2],
-    dof_list=[12, 4], tol=1e-6, max_iter=300, num_restart=5,
-    support_parity=True, boundary_phase=phase, verbose=False,
-) as mg:
-    x = mg.solve(src)
-
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa), boundary_phase=phase,
-    verbose=False)
-residual = float(tools.norm(operator.matvec(x) - src) / tools.norm(src))
-assert residual < 1e-4, residual
+x = [torch.zeros_like(src)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[src],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=2, dof=(12, 4), mg_grid=(2, 2, 2, 2), min_size=2,
+    support_parity=True, outer="fgmres", mu_pre=0, mu_post=20,
+    t_boundary=-1, seed=11,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(src)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - src)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(src))
+assert relative < 1e-4, relative
 ```
 
-Constructor groups: geometry (`max_level`, `min_size`, `mg_grid_size`,
-`dof_list`), solver (`tol`, `max_iter`, `num_restart`, `coarse_tol`,
-`coarse_max_iter`), placement (`dtype_list`, `device_list`, `process_grid`),
-assets (`coarse_assets`, `clover_ee_inv`, `clover_oo_inv`) and behavior
-(`support_parity`, `deflate`, `seed`, `verbose`).  Native hierarchy construction
-is significantly faster than the Torch hierarchy on large lattices; use the
-native hierarchy for production timings and Torch for cross-checks.
+The root facade exposes `levels`, `dof`, `mg_grid`, `min_size`,
+`support_parity`, `outer` (`bicgstab`/`ca-gcr`/`fgmres`), `mu_pre`/`mu_post`,
+`coarse_assets`/`coarse_cache`, `restart`, `seed` and `t_boundary`.  Torch
+FGMRES(10) defaults to `mu_pre=0, mu_post=20`, uses native-style MR smoothing,
+and can consume native-style shared 33-tensor `lonv/hnn/hdg/sit` caches.  Use
+native hierarchies for large-lattice production timings and Torch for
+cross-checks.
 
 ## Validity rules
 

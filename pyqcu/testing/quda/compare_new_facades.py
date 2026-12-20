@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Compare the new PyQCU facades with QUDA on identical canonical inputs.
 
 The four new/facade entry points covered here are:
@@ -297,45 +298,47 @@ def run_qcu(args: argparse.Namespace, work_dir: Path) -> None:
                         "status": "SKIP", "reason": f"{type(exc).__name__}: {exc}"}
         # ---- mrhs --------------------------------------------------------
         if "mrhs" in args.cases:
-            if backend != "torch":
+            try:
+                gauge_t = check_tensor(gauge)
+                inputs_t = [check_tensor(v) for v in fermions]
+                outputs_t = [torch.zeros_like(v) for v in inputs_t]
+                # Torch runs the full Legacy-MG hierarchy level requested by
+                # --mrhs-levels; native root mrhs implements levels=1 shared
+                # setup standalone Clover BiCGStab (the same Dirac operator,
+                # so solutions remain comparable at the solve tolerance).
+                mrhs_levels = int(args.mrhs_levels) if backend == "torch" else 1
+                mrhs_dof = (12, 4) if mrhs_levels > 1 else (12,)
+                facade = pyqcu.mrhs().give(
+                    local_fermion_out_list_in_SCxyzt=outputs_t,
+                    local_fermion_in_list_in_SCxyzt=inputs_t,
+                    local_gauge_in_CCDxyzt=gauge_t,
+                    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+                    mrhs_batch=2, backend=backend,
+                    mass=args.mass, csw=args.csw, atol=args.solve_tol,
+                    acceptance_atol=args.solve_tol,
+                    max_iter=args.solve_max_iter,
+                    levels=mrhs_levels, dof=mrhs_dof,
+                    mg_grid=(2, 2, 2, 2), min_size=2, t_boundary=-1)
+                t0 = __import__("time").perf_counter()
+                facade.init()
+                facade.run()
+                seconds = __import__("time").perf_counter() - t0
+                report_data = facade.last_report
+                facade.end()
+                path = out_dir / f"mrhs_{backend}.h5"
+                with h5py.File(path, "w") as handle:
+                    for index, value in enumerate(outputs_t):
+                        handle.create_dataset(
+                            f"out_{index}",
+                            data=value.detach().cpu().numpy())
                 records["mrhs"] = {
-                    "status": "SKIP",
-                    "reason": "mrhs facade only supports backend='torch'"}
-            else:
-                try:
-                    gauge_t = check_tensor(gauge)
-                    inputs_t = [check_tensor(v) for v in fermions]
-                    outputs_t = [torch.zeros_like(v) for v in inputs_t]
-                    facade = pyqcu.mrhs().give(
-                        local_fermion_out_list_in_SCxyzt=outputs_t,
-                        local_fermion_in_list_in_SCxyzt=inputs_t,
-                        local_gauge_in_CCDxyzt=gauge_t,
-                        whole_lat_size=lat, grid_size=(1, 1, 1, 1),
-                        mrhs_batch=2, backend="torch",
-                        mass=args.mass, csw=args.csw, atol=args.solve_tol,
-                        acceptance_atol=args.solve_tol,
-                        max_iter=args.solve_max_iter,
-                        levels=args.mrhs_levels, dof=(12, 4),
-                        mg_grid=(2, 2, 2, 2), min_size=2, t_boundary=-1)
-                    t0 = __import__("time").perf_counter()
-                    facade.init()
-                    facade.run()
-                    seconds = __import__("time").perf_counter() - t0
-                    report_data = facade.last_report
-                    facade.end()
-                    path = out_dir / f"mrhs_{backend}.h5"
-                    with h5py.File(path, "w") as handle:
-                        for index, value in enumerate(outputs_t):
-                            handle.create_dataset(
-                                f"out_{index}",
-                                data=value.detach().cpu().numpy())
-                    records["mrhs"] = {
-                        "status": "PASS", "seconds": float(seconds),
-                        "path": str(path), "report": report_data,
-                    }
-                except Exception as exc:  # noqa: BLE001
-                    records["mrhs"] = {
-                        "status": "SKIP", "reason": f"{type(exc).__name__}: {exc}"}
+                    "status": "PASS", "seconds": float(seconds),
+                    "path": str(path), "report": report_data,
+                    "levels": mrhs_levels,
+                }
+            except Exception as exc:  # noqa: BLE001
+                records["mrhs"] = {
+                    "status": "SKIP", "reason": f"{type(exc).__name__}: {exc}"}
         report["results"][backend] = records
     (out_dir / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps({
@@ -789,9 +792,8 @@ def compare(args: argparse.Namespace, work_dir: Path) -> int:
         "lattice": list(lat), "dtype": args.dtype, "mass": float(args.mass),
         "csw": float(args.csw), "tolerance": tolerance,
         "rows": rows, "skipped": skipped,
-        # PASS means every executed combination passed; explicitly recorded
-        # SKIP entries are unsupported backend combinations (for example
-        # mrhs is Torch Legacy-MG only), never counted as numeric PASSes.
+        # PASS means every executed combination passed; any explicitly
+        # recorded SKIP entry is never counted as a numeric PASS.
         "status": ("FAIL" if any(row["status"] == "FAIL" for row in rows)
                    else "SKIP" if not any(row["status"] == "PASS" for row in rows)
                    else "PASS"),
@@ -823,7 +825,7 @@ def main(argv=None) -> int:
     parser.add_argument("--mrhs-levels", type=int, default=2)
     parser.add_argument("--eig-nconv", type=int, default=2)
     parser.add_argument("--eig-ncv", type=int, default=192)
-    parser.add_argument("--eig-tol", type=float, default=1e-10)
+    parser.add_argument("--eig-tol", type=float, default=1e-11)
     parser.add_argument("--eig-maxiter", type=int, default=400)
     parser.add_argument("--eig-seed", type=int, default=7)
     args = parser.parse_args(argv)

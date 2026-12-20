@@ -11,20 +11,20 @@ class Xmltable():
         self.root = self.tree.getroot()
         return 0
     def print_element(self):
-        def print_element_sub(element, indent=''):   
-            # 递归函数，用于打印元素及其子元素
+        def print_element_sub(element, indent=''):
+            # Recursive function to print an element and its child elements
             # element = self.root
-            print(f"{indent}<{element.tag}>")  # 打印开始标签
-            # 打印元素的属性
+            print(f"{indent}<{element.tag}>")  # Print opening tag
+            # Print element attributes
             for attr, value in element.attrib.items():
                 print(f"{indent}  {attr}: {value}")
-            # 打印元素的文本内容
+            # Print element text content
             if element.text:
                 print(f"{indent}  {element.text.strip()}")
-            # 递归打印子元素
+            # Recursively print child elements
             for child in element:
                 print_element_sub(child, indent + '  ')
-            print(f"{indent}</{element.tag}>")  # 打印结束标签
+            print(f"{indent}</{element.tag}>")  # Print closing tag
             return 0
         print_element_sub(element = self.root)
         return 0
@@ -68,7 +68,7 @@ class Xmltable():
                         # print(dir0[k][0])
                         a= dir0[k][0]
                         if isinstance(a,dict):
-                            dir0[k] = dir2list(a)  
+                            dir0[k] = dir2list(a)
                         else:
                             dir0[k] = a.split()
                             if len(dir0[k])==1:
@@ -92,7 +92,7 @@ class Xmltable():
 
 
 def xml_func2excute(name_func):
-    from include.distillation.include_read_peram import read_peram 
+    from include.distillation.include_read_peram import read_peram
     if name_func=="read_peram":
         return read_peram
 

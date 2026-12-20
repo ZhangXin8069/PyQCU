@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""逐函数验证 ``pyqcu.h`` 的 QCU CUDA 实现。
+"""Per-function validation of the QCU CUDA implementation of ``pyqcu.h``.
 
-默认覆盖所有导出符号的可调用性；设置 ``QCU_FUNCTION_LIFECYCLE=1`` 时，
-额外执行真实的 ``applyInitQcu/applyEndQcu`` 生命周期，作为其它函数调用
-测试的共同前置检查。
+By default covers the callability of all exported symbols; when ``QCU_FUNCTION_LIFECYCLE=1`` is set,
+additionally executes the real ``applyInitQcu/applyEndQcu`` lifecycle as a common prerequisite check
+for other function-call tests.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def header_functions() -> list[str]:
 
 @pytest.mark.parametrize("name", header_functions())
 def test_pyqcu_h_function_is_exported(name: str) -> None:
-    """每个 pyqcu.h 函数都必须由 Cython 桥导出为可调用对象。"""
+    """Every pyqcu.h function must be exported by the Cython bridge as a callable object."""
     qcu = pytest.importorskip("pyqcu.cuda.qcu")
     fn = getattr(qcu, name, None)
     assert callable(fn), f"{name} 未导出或不可调用"

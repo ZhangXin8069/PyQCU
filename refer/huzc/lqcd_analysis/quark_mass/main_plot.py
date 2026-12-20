@@ -48,7 +48,7 @@ from include.quark_mass.include_plot_meff import plot_meff,plot_meff4kyon
 from include.quark_mass.include_plot_origin_data import plot_origin_data
 
 if meson=="pion":
-    plot_meff(  
+    plot_meff(
                 array_m_eff_arcch, energy,    outpath,     func_meff,
                 win_start,         win_end,   quark_mass,  cfg_name,
                 particles,xlim,
@@ -70,7 +70,7 @@ if meson=="pion":
 
 
 if meson=="kyon":
-    plot_meff4kyon(  
+    plot_meff4kyon(
             array_m_eff_arcch, energy,    outpath,     func_meff,
             win_start,         win_end,   quark_mass,  cfg_name,
             particles,xlim,
@@ -85,7 +85,7 @@ if meson=="kyon":
 
 
 # size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-# plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+# plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
 # color=["blue","green","red","blue","green","red","blue","green","red"]
 
 # ax1 = plt.axes(size)

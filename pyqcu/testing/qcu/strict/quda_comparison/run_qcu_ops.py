@@ -1,11 +1,11 @@
-"""quda_comparison PyQCU 侧基线运行器：把对照单测所需的功能输出与计时落盘到 out/。
+"""quda_comparison PyQCU-side baseline runner: write functional outputs and timings needed by comparison unit tests to out/.
 
-用法（须先 source ./env.sh）：
+Usage (must source ./env.sh first):
   python pyqcu/testing/qcu/strict/quda_comparison/run_qcu_ops.py --case all
-案例：
-  schur_dslash : C++ Schur 奇偶算子单次作用 S·v（G4 依赖 + G7 对照输入）
-  clover_solve : applyCloverBistabCgQcu 全求解器（G4.1 基线，quda --inv-type bicgstab 对标）
-同时导出 quda 侧所需的 QDP 序 gauge npy 与元数据。
+Cases:
+  schur_dslash : C++ Schur parity operator single application S·v (G4 dependency + G7 comparison input)
+  clover_solve : applyCloverBistabCgQcu full solver (G4.1 baseline, compared with quda --inv-type bicgstab)
+Also exports QDP-order gauge npy and metadata needed by the quda side.
 """
 import argparse
 import os
@@ -31,7 +31,7 @@ OUT = Path(__file__).resolve().parent / "out"
 
 
 def export_qdp_gauge(g_dev, lat, mass):
-    """全格点 -> QDP 序 npy（供 pyquda loadGauge），并写元数据。"""
+    """Full lattice -> QDP-order npy (for pyquda loadGauge), and write metadata."""
     u_np = full_gauge_numpy(g_dev)
     qdp = full_to_qdp(u_np)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -118,7 +118,7 @@ def case_clover_solve(lat, mass, g_dev, ce, coo, cei, coi, s, p, av, atol=ATOL_D
 
 
 def parse_history():
-    """从 QCU_LOG_DIR 下最新 clover_multigrid*.log 提取 CONVERGENCE_HISTORY。"""
+    """Extract CONVERGENCE_HISTORY from the latest clover_multigrid*.log under QCU_LOG_DIR."""
     import glob
     import re
     logs = sorted(glob.glob(os.environ["QCU_LOG_DIR"] + "/**/*.log"), key=os.path.getmtime)

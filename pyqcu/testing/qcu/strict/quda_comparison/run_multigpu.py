@@ -1,20 +1,20 @@
-"""quda_comparison 多线程多卡 MultiGrid 对照与性能运行器。
+"""quda_comparison multithreaded multi-GPU MultiGrid comparison and performance runner.
 
 TEST-ONLY: this runner explicitly opts into ``MultiGpuMultigrid`` for
 consistency/throughput evidence. Production CUDA uses one Python process =
 one MPI rank = one GPU/DCU/GPGPU and MPI lattice domain decomposition.
 
-默认配置与项目约定一致：V100 单线程作为基线，P100×2（一线程一卡）
-作为并行配置；两者使用同一 gauge、同一 E=12 33-tensor 缓存和同一
-MultiGpuMultigrid 参数。结果写入 ``out/multigpu.json``。
+Default configuration matches project convention: V100 single-thread as baseline, P100×2 (one thread per GPU)
+as parallel configuration; both use the same gauge, same E=12 33-tensor cache, and same
+MultiGpuMultigrid parameters. Results written to ``out/multigpu.json``.
 
-用法：
+Usage:
   source ./env.sh
   python pyqcu/testing/qcu/strict/quda_comparison/run_multigpu.py
   python pyqcu/testing/qcu/strict/quda_comparison/run_multigpu.py --devices 1 2 --single-device 0
 
-该脚本测的是并行吞吐/线程隔离，不把不同 GPU 型号的单卡时间误称为
-纯算法加速；报告同时保存单线程和每线程真实计时。
+This script measures parallel throughput/thread isolation; it does not mislabel single-GPU times from different GPU models as
+pure algorithm speedup; the report also records single-thread and per-thread real timings.
 """
 import argparse
 import gc
@@ -49,7 +49,7 @@ def _find_devices():
 
 
 def _run_one(label, device_ids, args):
-    """在一个 MultiGpuMultigrid 实例中运行并采集所有数值指标。"""
+    """Run inside one MultiGpuMultigrid instance and collect all numerical metrics."""
     t0 = time.perf_counter()
     mg = MultiGpuMultigrid(
         lat_size=list(args.lat), mass=args.mass, atol=args.atol,
@@ -126,7 +126,7 @@ def main():
     if args.only in ("all", "multi") and len(multi) < 2:
         raise RuntimeError(f"需要两张 P100 进行多卡测试，发现 {p100}")
     if list(args.lat) != LAT_DEFAULT:
-        # 只允许使用已有的 E=12 缓存；若用户切换格子，应显式先准备缓存。
+        # Only allow using an existing E=12 cache; if the user changes lattices, prepare the cache explicitly first.
         print(f"[multigpu] lat={args.lat}; 将从 {args.cache_dir} 查找对应缓存",
               flush=True)
 
@@ -145,8 +145,8 @@ def main():
         print(f"[multigpu] single V100 device={single[0]}", flush=True)
         report["results"]["single_v100"] = _run_one("single_v100", single, args)
     if args.only == "all":
-        # 同一 P100 型号的单卡基线才可用于判断线程并行效率；V100
-        # 单卡仅作为跨型号参考，不能替代这个基线。
+        # Only a single-GPU baseline of the same P100 model can be used to judge thread parallel efficiency; V100
+        # single-GPU is only a cross-model reference and cannot replace that baseline.
         p100_single = [multi[0]]
         print(f"[multigpu] single P100 device={p100_single[0]}", flush=True)
         report["results"]["single_p100"] = _run_one(

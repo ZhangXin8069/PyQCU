@@ -50,6 +50,74 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu # KUPL 缺失�
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu                        # KUPL + CUDA/DCU
 ```
 
+## 根快捷 API
+
+所有生产入口都是 `pyqcu` 顶层快捷类/函数，统一采用四段式生命周期
+`give(...) -> init() -> run() -> end()`。输入与输出张量始终归调用方所有；
+门面按引用持有列表，`run()` 每次读取当前列表内容，因此可在 `init()` 与
+`end()` 之间替换输入/输出列表。
+
+| 快捷入口 | 用途 |
+|---|---|
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`） |
+| `pyqcu.matvec` / `pyqcu.dirac_matvec` | 完整 Wilson-Clover dslash，`backend="torch"|"kupl"|"cuda"` |
+| `pyqcu.laplace_matvec` | 三维规范协变 Laplacian，三端可选 |
+| `pyqcu.laplace_eigen` | 多 batch 三维 Laplacian 本征对，三端可选 |
+| `pyqcu.stout_smear` | 多规范场列表 stout 涂抹，三端可选 |
+
+87 个根生产辅助函数（`pyqcu.get_*` / `pyqcu.save_*`）覆盖 LIME/QDP/PyQUDA/
+HDF5/NPY 读写、奇偶与布局互转、local/global gather、rank 几何、源构造、空间
+规范场切片、Laplace 本征列表、perambulator（`SSEN`、`tSSEE`/`TSSEE`）与
+12SC propagator、旋量基 `V`、动量相位、γ 矩阵、边界相位、范数与文件哈希。
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = [torch.zeros_like(b)]
+mv = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=residual,
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+mv.init()
+mv.run()
+mv.end()
+difference = residual[0] - b
+assert math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(difference)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
+```
+
+完整 Torch、KUPL、CUDA/DCU 根示例见 `docs/zh/quickstart.md`、`docs/zh/production.md` 与
+`docs/zh/usage.md`。
+
 ## 运行一次生产求解
 
 用户指南提供完整、可直接运行的程序：
@@ -95,7 +163,10 @@ mpirun -np 4 python docs/zh/guide/production.py \
 数据集 `[batch, spin, color, X, Y, Z, T]`。
 
 源码 checkout 中的生产驱动是 `pyqcu/testing/simple/mpi/worker.py`，它额外
-提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。
+提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。Python 内嵌调用应
+使用根快捷入口 `pyqcu.mrhs`、`pyqcu.matvec`、`pyqcu.laplace_matvec`、
+`pyqcu.laplace_eigen`、`pyqcu.stout_smear` 以及 `pyqcu.get_*` / `pyqcu.save_*`
+辅助函数，示例见快速开始、生产指南与用法页。
 
 ## 自动调优求解器配置
 
@@ -146,9 +217,10 @@ PyQCU 使用 HDF5 数据集 `data`，时空维永远是最后四轴：
 约 `2**-27` 的舍入。
 
 PyQUDA/QDP 的规范场、源、解与 Laplace 本征矢文件（`.lime`、`.npy`、`.npz`，
-full 或 parity-compressed）与 PyQCU HDF5 布局之间的独立转换在
-`pyqcu.tools.read_gauge`/`write_gauge`、`read_fermion`/`write_fermion`、
-`read_laplace_eigen`/`write_laplace_eigen`，以及
+full 或 parity-compressed）与 PyQCU 布局之间的转换由根辅助函数完成，例如
+`get_whole_gauge_in_CCDXYZT_from_lime_gauge_in_TZYXSCC`、
+`save_whole_gauge_in_CCDXYZT_to_hdf5_gauge_in_CCDXYZT`、
+`get_whole_fermion_in_SCXYZT_from_whole_fermion_in_TZYXSC`，也可使用
 `python -m pyqcu.tools.convert` CLI。详见用户指南的“格式转换”与
 “真正的多重网格（level >= 2）”页。
 

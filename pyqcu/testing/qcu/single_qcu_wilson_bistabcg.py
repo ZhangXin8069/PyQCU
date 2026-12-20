@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyWilsonBistabCgQcu，使用 PyTorch Wilson 真残差验收。"""
+"""Single-function test: applyWilsonBistabCgQcu, accepted using the PyTorch Wilson true residual."""
 from __future__ import annotations
 import json
 import os

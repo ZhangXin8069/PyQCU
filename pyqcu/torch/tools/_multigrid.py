@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Torch multigrid building blocks.
 
 Block aggregation/prolongation, coarse stencil assembly, and the batched
@@ -5,38 +6,32 @@ BiCGStab used by the legacy hierarchy.  The functions assume the parity or
 full-field layouts documented in :mod:`pyqcu.torch.dslash`; they do not own a
 hierarchy lifecycle (that is :class:`pyqcu.torch.solver.LegacyMultigrid`).
 """
-# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
-# 这些工具与原生 CUDA/KUPL 共享物理概念（33-tensor Galerkin 粗算子、块局部
-# 正交 null 基、restrict/prolong 的伴随关系 R = P^H），但算法实现不同——数值
-# 对不上时先核对下面的差异点，不要把 Torch 的中间数组与原生 cache 逐元素比较：
-#   * null-vector builder：`give_null_vecs` 采用"新随机列 + 逐列逆迭代"
-#     v <- v - S^{-1}(S v)（用 Torch `bistabcg`，默认相对容差 5e-5），按列顺序
-#     处理；CUDA/KUPL 原生默认 `block-subspace/1`：E 列一起、每轮每列解一次
-#     S x = v（nv_tol）后对全部 E 列按 coarse block 做两遍 MGS CGS2，共 nv_iters
-#     轮，最后一轮转 blocked（见 docs/kupl_vs_cuda_algorithms_20261114.md §6、
-#     logs/v202612160245.txt）。因此 Torch 生成的 lonv 与原生 cache 中的 lonv
-#     不是同一组向量；只允许同端 setup->同端 solve，禁止混用或要求逐元素相等。
-#     原生 legacy 还保留 `KUPL_NV_BUILDER=inverse` 的旧逐列逆迭代，与 Torch 结构
-#     更接近，但仍无 block CGS2 轮次语义。
-#   * 33-tensor 布局共享：`load_legacy_mg_assets` 能直接读 CUDA/KUPL 缓存的
-#     lonv=[E,e,X,x,Y,y,Z,z,T/2,t]、hnn=[2,4,E,E,X,Y,Z,T/2]、
-#     hdg=[2,2,6,E,E,...]、sit=[E,E,...]；但 Torch parity 层级（LegacyMultigrid
-#     support_parity=True）明确拒绝 cached 资产（用 lazy Galerkin R S P），
-#     只有 full-field 层级能消费原生 cache；反向禁止原生 solve 消费 Torch 资产。
-#   * 粗 stencil 构造：Torch `build_stencil*` 在 Python 里逐 coarse 点/批量 probe
-#     完整（或局部窗口）Schur matvec；CUDA 是 multigrid.cu 的 batched window
-#     kernel（66-int local params，可处理相位方向全窗口），KUPL 是
-#     lattice_multigrid.cpp 的 overlap patch builder。同一数学 P^H D P、同一
-#     存储约定，但舍入与探针顺序不同（典型相对差 c64 ~1e-7–1e-6）；
-#     且 Legacy 33-tensor 的 half-split 约定要求 coarse extent >= 2（见
-#     _require_coarse_extents），extent=1 只有 Strict builder 处理。
-#   * 局部正交化：CUDA 设备上的 `local_orthogonalize` 直接调原生 C++ CGS2
-#     (`applyMultigridLocalOrthogonalizeQcu`)；CPU 上的纯 Torch 路径用两遍 MGS
-#     (CGS2) 的批量 matmul 实现；NPU 走 `_npu` 变体。三者的正交化定义/阈值
-#     一致，但浮点求和顺序与 npu 路径不同；与原生 cache 的 lonv 对拍时差异可能
-#     出现在最后一轮归一化/正交化的 ~1e-7 量级。
-# 详见 skills/pyqcu-multigrid/SKILL.md「硬性要求 1：同端 solve 必须用同端 cache
-# 生成器」、docs/kupl_vs_cuda_algorithms_20261114.md §6。
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu):
+# These tools share the mathematical objects (33-tensor Galerkin coarse
+# operator, block-local orthonormal null basis, adjoint restrict/prolong
+# R = P^H) with the native backends, but the builders differ:
+#   * null-vector builder: ``give_null_vecs`` uses per-column random inverse
+#     iteration via Torch ``bistabcg``, while native CUDA/KUPL defaults use
+#     ``block-subspace/1`` (per-column S x = v followed by per-block two-pass
+#     MGS CGS2 over ``nv_iters`` rounds).  Bases differ; never compare lonv
+#     arrays bitwise or mix cache providers/solvers across backends.
+#   * shared 33-tensor layout: ``load_legacy_mg_assets`` reads
+#     ``lonv=[E,e,X,x,Y,y,Z,z,T/2,t]``,
+#     ``hnn=[2,4,E,E,X,Y,Z,T/2]``,
+#     ``hdg=[2,2,6,E,E,X,Y,Z,T/2]`` and ``sit=[E,E,X,Y,Z,T/2]``.
+#     Both full-field and parity ``LegacyMultigrid`` paths consume this cache;
+#     a native solve must still use assets built by the same backend.
+#   * stencil construction: Torch probes via Python einsum/window operations;
+#     CUDA uses the batched window kernel in ``multigrid.cu`` and KUPL uses
+#     the overlap patch builder in ``lattice_multigrid.cpp``.  The math is
+#     P^H D P with the same storage convention, but floating-point summation
+#     order differs (typical c64 difference 1e-7..1e-6).  The Legacy 33-tensor
+#     half-split convention requires every coarse extent >= 2.
+#   * local orthogonalization: CUDA dispatches native CGS2, CPU Torch uses
+#     batched two-pass MGS, and NPU has a separate path; definitions match but
+#     rounding/order differs at the ~1e-7 level.
+# See skills/pyqcu-multigrid/SKILL.md (same-end setup rule) and
+# docs/kupl_vs_cuda_algorithms_20261114.md section 6.
 from __future__ import annotations
 
 import math
@@ -72,13 +67,13 @@ def load_legacy_mg_assets(
     ``sit=[E,E,X,Y,Z,T/2]``.  ``source`` may be an HDF5 path or an already
     loaded mapping with these four tensors.
     """
-    # BACKEND-DIVERGENCE (cache consumption): 这里只校验布局/形状并搬运；资产本身
-    # 必须由对应端 builder 生成（CUDA/KUPL 的 C++ builder 或 Torch 自己的
-    # build_stencil*）。Torch LegacyMultigrid 的 full-field 路径
-    # (support_parity=False) 可直接消费此缓存；parity 路径在调用方显式拒绝
-    # cached coarse assets（_legacy_multigrid.py:init 的 NotImplementedError），
-    # 因为 Torch 尚未实现 Schur 33-stencil 的存储格式。跨端混用资产会造成
-    # "能跑但迭代数/残差偏差"的隐性不一致：同端 setup 规则是硬性的。
+    # BACKEND-DIVERGENCE (cache consumption): this validates layout/shapes and
+    # moves tensors only.  Assets must be built by the matching backend
+    # builder (native CUDA/KUPL C++ builders or Torch build_stencil*).  Both
+    # the full-field and compact-parity Torch LegacyMultigrid paths can
+    # consume this cache, but mixing a cache built by one backend with another
+    # backend's solve silently changes iteration counts/residuals; the
+    # same-backend setup rule remains mandatory.
     if isinstance(source, Mapping):
         missing = sorted(set(LEGACY_MG_ASSET_DATASETS) - set(source))
         if missing:
@@ -160,18 +155,25 @@ def give_null_vecs(
     from pyqcu.torch import solver
 
     # BACKEND-DIVERGENCE (null-vector algorithm, 2026-12-18):
-    # Torch 的 null 向量建法 = 逐个向量独立做
-    #     v <- v - S^{-1}(S v)     （S^{-1} 用 Torch bistabcg 相对容差 tol 解）
-    # 每列独立归一化，可选用 ortho_r/ortho_null_vecs 做逐列 Gram-Schmidt。
-    # 原生 CUDA/KUPL 默认不是这样：它们用 block-subspace/1 迭代——E 列一起做
-    # nv_iters 轮，每轮逐列解 S x = v（nv_tol）后对全部 E 列按 coarse block 做
-    # 两遍 MGS CGS2 正交化，最后 wrapper 转 blocked（lattice_solver.cpp /
-    # multigrid.cu；对齐记录 logs/v202612160245.txt）。KUPL 旧路径
-    # KUPL_NV_BUILDER=inverse 才是逐列逆迭代（inverse-iteration/2）。
-    # 后果：同一算符上 Torch lonv 与原生 cache 的 lonv 数值/张成基不同（块相干度
-    # 和 rank 谱也不同），不能互换、不能逐元素比较，也不能用 Torch 的
-    # 迭代数/收敛轨迹推断 CUDA/KUPL 的 MG 行为。做跨端对比请使用同一端的
-    # setup→solve，且以独立真残差与解向量差为判据。
+    # Torch builds null vectors column by column:
+    #     v <- v - S^{-1}(S v)     (S^{-1} solved with Torch bistabcg at relative tolerance tol)
+    # Each column is normalized independently; optional ortho_r/ortho_null_vecs
+    # perform per-column Gram-Schmidt.
+    # Native CUDA/KUPL defaults differ: they use block-subspace/1 iterations -- all E
+    # columns together for nv_iters rounds, solving S x = v per column each round
+    # (nv_tol) followed by two-pass MGS CGS2 orthogonalization over all E columns
+    # per coarse block, and the wrapper finally converts to blocked layout
+    # (lattice_solver.cpp / multigrid.cu; alignment record
+    # logs/v202612160245.txt).  The KUPL legacy path with
+    # KUPL_NV_BUILDER=inverse is the one that performs per-column inverse
+    # iteration (inverse-iteration/2).
+    # Consequence: on the same operator the Torch lonv differs from the native
+    # cache lonv in values and spanned basis (block coherence and rank spectrum
+    # also differ); they cannot be interchanged or compared elementwise, and
+    # Torch iteration counts or convergence traces cannot be used to infer
+    # CUDA/KUPL MG behavior.  For cross-backend comparison use setup→solve on
+    # the same backend and judge by independent true residuals and
+    # solution-vector differences.
     dof = null_vecs.shape[0]
     # NOTE: null_vecs parameter is used as a template for shape/dtype/device only.
     # The input tensor's values are discarded; a fresh random initialization
@@ -194,10 +196,13 @@ def give_null_vecs(
             null_vecs[i] -= bistabcg(b=matvec(null_vecs[i]),
                                      tol=tol, verbose=verbose)
         else:
-            # dev84 修复: nv_tol/tol 此前为绝对容差语义 —— 大格子上 ‖Av‖~O(10²-10³)
-            # 时 5e-5 绝对值近似精确解, v-A⁻¹(Av)≈舍入噪声, 归一化后得到的是
-            # 随机向量而非近零模 (实测 ‖Sv‖/‖v‖≈0.4≈谱 RMS, ρ_V≈0.976,
-            # 见 pyqcu/testing/qcu/multigrid/benchmarks/large_volume/report.md §3.2)。改相对容差。
+            # dev84 fix: nv_tol/tol previously had absolute-tolerance semantics --
+            # on large lattices with ‖Av‖~O(10²-10³), an absolute 5e-5 is nearly
+            # an exact solve, v-A⁻¹(Av)≈ roundoff noise, and after normalization
+            # one gets a random vector rather than a near-null mode (measured
+            # ‖Sv‖/‖v‖≈0.4≈spectral RMS, ρ_V≈0.976, see
+            # pyqcu/testing/qcu/multigrid/benchmarks/large_volume/report.md §3.2).
+            # Switch to a relative tolerance.
             null_vecs[i] -= solver.bistabcg(b=matvec(null_vecs[i]),
                                             matvec=matvec, tol=tol,
                                             if_rtol=True, verbose=verbose)
@@ -231,13 +236,17 @@ def local_orthogonalize(null_vecs: torch.Tensor,
                         coarse_lat_size: List[int] = [2, 2, 2, 2],
                         normalize: bool = True,
                         verbose: bool = False) -> torch.Tensor:
-    # BACKEND-DIVERGENCE (local ortho): CUDA device 上直接调用原生
-    # applyMultigridLocalOrthogonalizeQcu（与 CUDA 求解器同一份 CGS2）；纯 Torch
-    # 路径用两遍 MGS (CGS2) 的批量 matmul 实现，语义与原生 CGS2（两遍 MGS、同一
-    # 依赖阈值）对齐，但浮点求和顺序不同；NPU 走 local_orthogonalize_npu
-    # （einsum 受限实现）。与原生 cache 的 lonv 对拍时允许 ~1e-7 级差异，但
-    # 不应出现秩亏/数量级偏差——若出现先查 E > local_dim、奇数 local extent
-    # 的奇偶错位或 coarse_lat_size 传错，而不是浮点顺序。
+    # BACKEND-DIVERGENCE (local ortho): on CUDA device this calls the native
+    # applyMultigridLocalOrthogonalizeQcu directly (the same CGS2 as the CUDA
+    # solver); the pure Torch path uses a batched matmul implementation of
+    # two-pass MGS (CGS2), aligned semantically with native CGS2 (two-pass MGS,
+    # same dependence threshold) but with a different floating-point summation
+    # order; NPU uses local_orthogonalize_npu (a restricted einsum
+    # implementation).  Cross-checking against the native cache lonv allows
+    # ~1e-7 level differences, but rank deficiency or order-of-magnitude
+    # deviations must not appear -- if they do, first check E > local_dim,
+    # parity misalignment for odd local extents, or an incorrect
+    # coarse_lat_size, rather than floating-point summation order.
     if null_vecs.device.type == 'npu' or force_use_npu:
         return local_orthogonalize_npu(null_vecs=null_vecs, coarse_lat_size=coarse_lat_size, normalize=normalize, verbose=verbose)
     assert null_vecs.ndim == 6, "PYQCU::TOOLS::MATRIX:\n Expected shape [E,e,X*x,Y*y,Z*z,T*t]"
@@ -311,11 +320,13 @@ def local_orthogonalize(null_vecs: torch.Tensor,
 
 
 def restrict(local_ortho_null_vecs: torch.Tensor, fine_vec: torch.Tensor) -> torch.Tensor:
-    # BACKEND-DIVERGENCE (transfer): 数学上 R = P^H（与 native restrict/
-    # prolong 的 Galerkin 转移定义相同，lonv 布局为 blocked [E,e,X,x,Y,y,Z,z,T,t]）；
-    # Torch 用 einsum 一次收缩，CUDA/KUPL 用宽 stencil/预解码 patch 核，
-    # 求和顺序不同 → 仅舍入级等价；lonv 本身若由 Torch give_null_vecs 生成，
-    # 与原生 block-subspace 基不同（见文件头）。
+    # BACKEND-DIVERGENCE (transfer): mathematically R = P^H (the same Galerkin
+    # transfer definition as native restrict/prolong; lonv layout is blocked
+    # [E,e,X,x,Y,y,Z,z,T,t]); Torch contracts in one einsum, while CUDA/KUPL use
+    # wide-stencil/predecoded patch kernels, so summation order differs →
+    # equivalence holds only to roundoff; if lonv itself was generated by Torch
+    # give_null_vecs, its basis differs from the native block-subspace basis
+    # (see the file header).
     dtype = fine_vec.dtype
     device = fine_vec.device
     if device.type == 'npu' or force_use_npu:
@@ -480,9 +491,9 @@ def prolong_npu(local_ortho_null_vecs: torch.Tensor, coarse_vec: torch.Tensor) -
     return dest.reshape(e, X*x, Y * y, Z * z, T * t)
 
 
-# ===================== Schur 33-tensor stencil build（Galerkin 粗网格算子） =====================
-# 由 pyqcu/testing/qcu/multigrid/legacy/mg_stencil_build.py 与 test12/main.py::build_stencil_mt 合并迁移
-# （legacy 套件已于 2026-10-15 删除，代码可由 git 历史恢复）。
+# ===================== Schur 33-tensor stencil build (Galerkin coarse operator) =====================
+# Merged and migrated from pyqcu/testing/qcu/multigrid/legacy/mg_stencil_build.py and test12/main.py::build_stencil_mt
+# (the legacy suite was removed on 2026-10-15; the code can be recovered from git history).
 
 PAIRS = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)]  # (d1,d2) with d1<d2
 SIGN = [1, -1]
@@ -490,15 +501,19 @@ SIGN = [1, -1]
 
 def _bistabcg_batch(b_batch, matvec_batch, tol=1e-2, max_iter=2000,
                     if_rtol=False):
-    """批量 BiCGStab：同时对 batch 维（B）内的全部右端求解。
+    """Batched BiCGStab: solve all right-hand sides in the batch dimension (B) simultaneously.
 
-    b_batch: [B, e, X, Y, Z, T/2]；matvec_batch: 批量 matvec（同形 → 同形）。
-    标量（rho/alpha/omega/beta）按批独立（[B] 向量），迭代直到全部批次收敛
-    或 max_iter。breakdown（rho/rtv/tts≈0）批次用 eps 保护避免除零，
-    最终未收敛批次由调用方回退随机（与 give_null_vecs_mt 语义一致）。
-    if_rtol=True 时 tol 为相对容差（以各批初始 ‖b‖ 为基准）。
-    2026-08-15：null 向量生成批量化 —— 16x16x16x32 lv2 的 48 个右端
-    （196608 未知数）一次迭代（C++ 逐场 40min+ → torch 批量分钟级）。
+    b_batch: [B, e, X, Y, Z, T/2]; matvec_batch: batched matvec (same shape → same shape).
+    Scalars (rho/alpha/omega/beta) are per-batch ([B] vectors); iterate until all
+    batches converge or max_iter is reached.  Batches that break down
+    (rho/rtv/tts≈0) are protected with eps against division by zero; batches
+    that remain unconverged are handled by the caller falling back to random
+    vectors (same semantics as give_null_vecs_mt).
+    With if_rtol=True, tol is a relative tolerance (based on each batch's
+    initial ‖b‖).
+    2026-08-15: batched null-vector generation -- 16x16x16x32 lv2, all 48
+    right-hand sides (196608 unknowns) iterate together (C++ field-by-field
+    40min+ → Torch batched minutes).
     """
     B = b_batch.shape[0]
     x = torch.zeros_like(b_batch)
@@ -524,12 +539,12 @@ def _bistabcg_batch(b_batch, matvec_batch, tol=1e-2, max_iter=2000,
     eps = 1e-30
 
     def _safe_div(a, b):
-        """复数安全除法：|b|<eps 时置 1（该批次可能不收敛，调用方回退随机）。"""
+        """Complex-safe division: replace |b|<eps with 1 (that batch may not converge; the caller falls back to random)."""
         b_abs = torch.abs(b)
         b_safe = torch.where(b_abs < eps, torch.ones_like(b), b)
         return a / b_safe
 
-    # 标量 [B] 广播形状：尾维全 1（与 b_batch 尾维数一致）
+    # Scalar [B] broadcast shape: all trailing dimensions are 1 (same rank as b_batch)
     bc = [B] + [1] * (b_batch.ndim - 1)
     for i in range(max_iter):
         rho = _vdot_batch(r_tilde, r)
@@ -552,7 +567,7 @@ def _bistabcg_batch(b_batch, matvec_batch, tol=1e-2, max_iter=2000,
 
 
 def _vdot_batch(a, b):
-    """批量内积：a/b [B, ...]（任意尾维）→ [B]（每批独立，收缩尾维）。"""
+    """Batched inner product: a/b [B, ...] (arbitrary trailing dims) → [B] (per-batch independent, contracting trailing dims)."""
     B = a.shape[0]
     a_flat = a.reshape(B, -1)
     b_flat = b.reshape(B, -1)
@@ -588,25 +603,34 @@ def _nullvec_batch_chunk_from_free(dof, field_numel, itemsize, free_bytes,
 def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
                       nv_iters=1, nthreads=None, seed=42, verbose=True,
                       nv_tol=1e-2, batch_matvec=None, batch_chunk=6):
-    """多线程 null 向量生成（逆迭代，向量相互独立，写集不相交）。
+    """Multithreaded null-vector generation (inverse iteration; vectors are mutually independent with disjoint write sets).
 
-    matvec_ops: 每线程一个 matvec 算子（如 CudaSchurOp 实例列表；各实例持独立
-                LatticeSet/cublas handle，多线程调用安全）。
-    语义与 give_null_vecs 等价：v = randn；v -= A^{-1} A v（bistabcg 解）；
-    归一化。返回 [dof, e]+lat_fine_odd 张量（device 上）。
-    多线程安全性：每线程独立 CUDA RNG generator（避免全局 RNG 竞争产生相关
-    随机序列导致 BiCGStab 病态）；breakdown/nan 时重采样重试，最终回退随机向量。
-    nv_tol: null 向量 BiCGStab 解容差（dev84 起为**相对**容差，if_rtol=True）。
-    null 向量只需近似近零空间（逆迭代的收敛要求远低于最终求解 atol），
-    2026-08-15 实测 5e-5 在粗层大系统（16x16x16x32 lv2，196608 未知数）上
-    迭代爆炸（>34min 未完成）；放宽至 1e-2 显著加速，粗算子质量足够
-    （MG 收敛由细层平滑保证）。
-    dev84 教训：此前 nv_tol 为绝对容差 —— 大格子上 ‖Av‖~O(10²-10³) 时它近似
-    精确逆，v-A⁻¹(Av)≈舍入噪声，归一化后得到随机向量（‖Sv‖/‖v‖≈谱 RMS，
-    ρ_V≈0.976，粗空间无效）；改相对容差后逆迭代真正按 λ⁻¹ 富集低模。
-    batch_matvec: 可选批量 matvec（[B,e,...] → 同形）。给定时全部 dof 个
-    右端一次批量 BiCGStab（_bistabcg_batch）——16x16x16x32 等大格子
-    null 向量从逐场 C++（40min+）提速至分钟级。
+    matvec_ops: one matvec operator per thread (e.g. a list of CudaSchurOp
+                instances; each instance owns an independent
+                LatticeSet/cublas handle, so concurrent calls are safe).
+    Semantics match give_null_vecs: v = randn; v -= A^{-1} A v (solved with
+    bistabcg); normalize.  Returns a [dof, e]+lat_fine_odd tensor (on device).
+    Thread safety: each thread has an independent CUDA RNG generator (avoids
+    global RNG races producing correlated random sequences that make BiCGStab
+    ill-conditioned); on breakdown/nan it resamples and retries, with a final
+    fallback to a random vector.
+    nv_tol: null-vector BiCGStab solve tolerance (since dev84 a **relative**
+    tolerance, if_rtol=True).
+    Null vectors only need an approximate near-null space (the inverse-iteration
+    convergence requirement is far below the final solve atol); measured
+    2026-08-15, 5e-5 on large coarse-level systems (16x16x16x32 lv2, 196608
+    unknowns) caused iteration blow-up (>34min without finishing), while
+    relaxing to 1e-2 speeds up significantly and the coarse operator quality is
+    sufficient (MG convergence is guaranteed by fine-level smoothing).
+    dev84 lesson: nv_tol was previously an absolute tolerance -- on large
+    lattices with ‖Av‖~O(10²-10³) it approximates an exact inverse,
+    v-A⁻¹(Av)≈ roundoff noise, and after normalization one gets a random vector
+    (‖Sv‖/‖v‖≈spectral RMS, ρ_V≈0.976, an invalid coarse space); with a
+    relative tolerance, inverse iteration genuinely enriches low modes by λ⁻¹.
+    batch_matvec: optional batched matvec ([B,e,...] → same shape).  When
+    given, all dof right-hand sides run in one batched BiCGStab
+    (_bistabcg_batch) -- on large lattices such as 16x16x16x32 this speeds up
+    null-vector generation from field-by-field C++ (40min+) to minutes.
     """
     from pyqcu.torch import solver
 
@@ -621,7 +645,7 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
     chunk = (dof + nthreads - 1) // nthreads
 
     def _gen(op, i, tid):
-        # 每向量独立 CUDA generator（线程内顺序使用，无竞争）
+        # Per-vector independent CUDA generator (used sequentially within a thread, race-free)
         gen = torch.Generator(device=device).manual_seed(
             (seed + tid * 104729 + i * 10007) % (2**31 - 1))
         mv = op.matvec if hasattr(op, 'matvec') else op
@@ -631,9 +655,11 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
                             device=device, generator=gen)
             try:
                 for _ in range(nv_iters):
-                    # 与单线程 give_null_vecs 一致的语义；容差见 nv_tol 说明。
-                    # dev84: if_rtol=True — nv_tol 为相对容差 (修复绝对容差
-                    # 在大格子上退化为精确逆→噪声向量的问题, 见报告 §3.2)。
+                    # Same semantics as single-threaded give_null_vecs; see the
+                    # nv_tol description for the tolerance.
+                    # dev84: if_rtol=True -- nv_tol is a relative tolerance (fixes
+                    # absolute tolerance degenerating to an exact inverse → noise
+                    # vector on large lattices, see report §3.2).
                     v = v - solver.bistabcg(b=mv(v), matvec=mv, tol=nv_tol,
                                             if_rtol=True, verbose=False)
                 nrm = torch.linalg.norm(v)
@@ -645,7 +671,7 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
             except RuntimeError:
                 # BiCGStab breakdown on random rhs: resample and retry
                 continue
-        # 最终回退：归一化随机向量（避免 zeros 导致 norm 除零）
+        # Final fallback: normalized random vector (avoids zeros causing division by zero in norm)
         if v is None or not torch.isfinite(v).all() or float(torch.linalg.norm(v)) == 0.0:
             v = torch.randn([e] + list(lat_fine_odd), dtype=dtype,
                             device=device, generator=gen)
@@ -653,7 +679,7 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
         return v
 
     if batch_matvec is not None:
-        # 批量模式：dof 个右端一次批量 BiCGStab（逆迭代 nv_iters 次）。
+        # Batched mode: all dof right-hand sides in one batched BiCGStab (nv_iters inverse-iteration steps).
         # Target six fields per batch for 24^3x64 c64 on V100, then shrink
         # against live free memory.  Full dof=12 exhausted 32 GiB and was
         # 4--5x slower; chunk=4 left measurable launch/tensor-core headroom.
@@ -681,7 +707,7 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
             vb = torch.randn([c1 - c0, e] + list(lat_fine_odd), dtype=dtype,
                              device=device)
             for _ in range(nv_iters):
-                # dev84: 相对容差 — 以各批次初始 ‖r‖ 为基准
+                # dev84: relative tolerance -- based on each batch's initial ‖r‖
                 xb = _bistabcg_batch(batch_matvec(vb), batch_matvec,
                                      tol=nv_tol, if_rtol=True)
                 vb = vb - xb
@@ -697,9 +723,11 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
         null = v_all
     else:
         def worker(tid):
-            # 显式绑定设备上下文（与 MultiGpuMultigrid 约定一致）：worker 线程
-            # 首次 CUDA 操作须 set_device，否则 torch per-thread 默认流/CUDA 状态
-            # 与 C++ 后端调用环境不一致，导致多线程下 matvec 结果异常。
+            # Explicitly bind the device context (consistent with the
+            # MultiGpuMultigrid convention): a worker thread's first CUDA
+            # operation must set_device, otherwise torch's per-thread default
+            # stream/CUDA state is inconsistent with the C++ backend call
+            # environment, causing anomalous matvec results under multithreading.
             torch.cuda.set_device(device.index if (device.type == 'cuda' and device.index is not None) else 0)
             op = matvec_ops[tid % len(matvec_ops)]
             c0 = tid * chunk
@@ -708,7 +736,7 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
                 null[i] = _gen(op, i, tid)
 
         if nthreads <= 1:
-            # 单线程直接执行（避免嵌套线程池触发 torch lazy-wrapper 冲突）
+            # Execute directly on a single thread (avoids nested thread pools triggering torch lazy-wrapper conflicts)
             worker(0)
         else:
             with ThreadPoolExecutor(max_workers=nthreads) as ex:
@@ -723,11 +751,11 @@ def give_null_vecs_mt(matvec_ops, dof, e, lat_fine_odd, dtype, device,
 
 
 def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, Nc):
-    """快速单点探测（与 _probe_point 数学等价，避免 10 维全格 einsum）。
+    """Fast single-point probe (mathematically equivalent to _probe_point, avoids 10-D full-lattice einsum).
 
-    src_c[ee, c]=1 的单位向量探测：
-      * prolong：f 为全细格零场 + lonv[ee] 在 c 块的局部填充（切片拷贝，零 einsum）
-      * restrict：dc[p] 只依赖 (S f)[p块] 局部值，只需 c 的 ±1 邻域（≤33 点）批量收缩
+    Unit-vector probe with src_c[ee, c]=1:
+      * prolong: f is a zero fine field + a local fill of lonv[ee] in the c block (slice copy, zero einsum)
+      * restrict: dc[p] depends only on local (S f)[p-block] values, so only c's ±1 neighborhood (≤33 points) is batch-contracted
     """
     mv = matvec.matvec if hasattr(matvec, 'matvec') else matvec
     Xc, Yc, Zc, Tc = dims
@@ -737,12 +765,12 @@ def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, N
     cz = rem // Tc; ct = rem % Tc
     ccoords = [cx, cy, cz, ct]
     E_l, e, X, x, Y, y, Z, z, T, t = lonv.shape
-    # 1) prolong 切片化：零场 + 局部块填充（单位向量的 prolong 结果）
+    # 1) Slice-based prolong: zero field + local block fill (prolong result of the unit vector)
     f = torch.zeros([e, X * x, Y * y, Z * z, T * t], dtype=lonv.dtype, device=lonv.device)
     f[:, cx*x:(cx+1)*x, cy*y:(cy+1)*y, cz*z:(cz+1)*z, ct*t:(ct+1)*t] = \
         lonv[ee, :, cx, :, cy, :, cz, :, ct, :].reshape(e, x, y, z, t)
     dc_full = mv(f)
-    # 2) 收集相关粗格点：c 本身 + 4 方向 ±1 + 6 对角 ±1（去重，保序）
+    # 2) Collect relevant coarse points: c itself + 4 directions ±1 + 6 diagonals ±1 (deduplicated, order-preserving)
     pts = [(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
@@ -759,7 +787,7 @@ def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, N
     for p in pts:
         if p not in seen:
             seen.add(p); uniq.append(p)
-    # 3) 批量局部 restrict：dc[p] = Σ lonv[:,:,p块]† · dc_full[p块]
+    # 3) Batched local restrict: dc[p] = Σ lonv[:,:,p-block]† · dc_full[p-block]
     lonv_p = torch.stack([lonv[:, :, p[0], :, p[1], :, p[2], :, p[3], :]
                           for p in uniq])  # [P,E,e,x,y,z,t]
     dc_p = torch.stack([
@@ -768,7 +796,7 @@ def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, N
         for p in uniq])  # [P,e,x,y,z,t]
     dc_vals = _torch.einsum("PEexyzt,Pexyzt->PE", lonv_p.conj(), dc_p)  # [P,E]
     dc_by_pt = {p: dc_vals[i] for i, p in enumerate(uniq)}
-    # 4) 写回（系数约定与原版一致）
+    # 4) Write back (coefficient convention matches the original version)
     sit[:, ee, cx, cy, cz, ct] = dc_by_pt[(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
@@ -803,30 +831,32 @@ def _probe_point_fast(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, N
 
 
 def _schur_matvec_batch(op, x_b):
-    """批量 Schur 奇偶算子：S = A_oo - k² D_oe A_ee⁻¹ D_eo（torch einsum 版）。
+    """Batched Schur odd-even operator: S = A_oo - k² D_oe A_ee⁻¹ D_eo (Torch einsum version).
 
-    x_b: [B, e, X, Y, Z, T/2]（B = 批维，e = spin×color 12）→ 同形输出。
-    与 C++ CudaSchurOp.matvec 等价（实测 8x8x8x16 相对误差 ~1e-7）。
-    2026-08-15：stencil 探测批量化 —— 固定粗格点 c_idx 的 E 个探针合并为
-    一次批量 Schur，48 场单次 ~11ms vs 逐场 C++ 1.64ms×48 ≈ 79ms（7 倍）。
-    单 rank（grid=1）路径：无 MPI halo，mask 由 give_wilson_plus/minus 处理。
+    x_b: [B, e, X, Y, Z, T/2] (B = batch dim, e = spin×color 12) → same-shape output.
+    Equivalent to C++ CudaSchurOp.matvec (measured relative error ~1e-7 on 8x8x8x16).
+    2026-08-15: batched stencil probing -- the E probes at a fixed coarse site c_idx
+    are merged into one batched Schur application; 48 fields take ~11ms per call
+    vs field-by-field C++ 1.64ms×48 ≈ 79ms (7x).
+    Single-rank (grid=1) path: no MPI halo; masks are handled by give_wilson_plus/minus.
     """
-    # BACKEND-DIVERGENCE: "等价" 只到舍入级（~1e-7）：Torch 用 torch.roll +
-    # einsum 的批量复现原生 CudaSchurOp 的三段 hopping + M_e_inv 顺序；原生
-    # CUDA/KUPL 走各自融合/紧凑 Schur 核（求和顺序、halo 传输路径不同），
-    # 绝对不保证逐位相等。此函数只用于 Torch stencil 批量探测，不得作为
-    # 原生 solve 的输入。
+    # BACKEND-DIVERGENCE: "equivalent" holds only to roundoff (~1e-7): Torch uses
+    # batched torch.roll + einsum to reproduce native CudaSchurOp's three-stage
+    # hopping + M_e_inv order; native CUDA/KUPL use their own fused/compact Schur
+    # kernels (different summation order and halo transfer paths), so bitwise
+    # equality is definitely not guaranteed.  This function is only for Torch
+    # batched stencil probing and must not be used as input to a native solve.
     B = x_b.shape[0]
     from pyqcu import lattice as _lattice
     dest_e = torch.zeros_like(x_b)
     for ward in range(4):
-        # give_wilson_plus: shifts=-1 配 M_plus；give_wilson_minus: shifts=+1 配 M_minus
+        # give_wilson_plus: shifts=-1 pairs with M_plus; give_wilson_minus: shifts=+1 pairs with M_minus
         wd = _lattice.wards[_lattice.ward_keys[ward]]
         for pm, M in ((-1, op.hopping.M_e_plus_list[ward]),
                       (1, op.hopping.M_e_minus_list[ward])):
             src = _mpi_roll.roll(x_b, shifts=pm, dims=wd)
             if ward == 3:
-                # give_wilson_plus(parity=1)→even_mask；give_wilson_minus(parity=1)→odd_mask
+                # give_wilson_plus(parity=1)→even_mask; give_wilson_minus(parity=1)→odd_mask
                 mask = (tools.give_eo_mask(oootzy_t_p=x_b[0], eo=0) if pm == -1
                         else tools.give_eo_mask(oootzy_t_p=x_b[0], eo=1))
                 src[..., mask] = x_b[..., mask]
@@ -840,7 +870,7 @@ def _schur_matvec_batch(op, x_b):
                       (1, op.hopping.M_o_minus_list[ward])):
             src = _mpi_roll.roll(xe_inv, shifts=pm, dims=wd)
             if ward == 3:
-                # give_wilson_plus(parity=0)→odd_mask；give_wilson_minus(parity=0)→even_mask
+                # give_wilson_plus(parity=0)→odd_mask; give_wilson_minus(parity=0)→even_mask
                 mask = (tools.give_eo_mask(oootzy_t_p=x_b[0], eo=1) if pm == -1
                         else tools.give_eo_mask(oootzy_t_p=x_b[0], eo=0))
                 src[..., mask] = xe_inv[..., mask]
@@ -850,11 +880,11 @@ def _schur_matvec_batch(op, x_b):
 
 
 def _stencil_matvec_batch(stencil, x_b):
-    """批量 33-tensor 粗层 Schur matvec（apply_stencil 的批量版）。
+    """Batched 33-tensor coarse-level Schur matvec (batched version of apply_stencil).
 
-    stencil: (sit, hop_nn, hop_diag)；x_b: [B, E, Xc, Yc, Zc, Tc] → 同形。
-    对应 CudaCoarseSchurOp.matvec（C++ 宽版）的 torch 等价物，
-    用于 lvl>=2 的粗层探测批量化。
+    stencil: (sit, hop_nn, hop_diag); x_b: [B, E, Xc, Yc, Zc, Tc] → same shape.
+    Torch equivalent of CudaCoarseSchurOp.matvec (the C++ wide version),
+    used for batched coarse-level probing at lvl>=2.
     """
     sit, hop_nn, hop_diag = stencil
     B = x_b.shape[0]
@@ -876,15 +906,19 @@ def _stencil_matvec_batch(stencil, x_b):
 
 
 def _probe_point_batch(matvec_batch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, Nc):
-    """批量单点探测：固定 c_idx 一次计算全部 E 个 ee 的 33-tensor 耦合。
+    """Batched single-point probe: compute all E 33-tensor couplings for every ee at fixed c_idx at once.
 
-    matvec_batch: 批量 matvec 函数（x_b [B, e, Xf, Yf, Zf, Tf] → 同形），
-        细层用 _schur_matvec_batch(op)，粗层用 _stencil_matvec_batch(stencil)。
-    数学等价于对全部 ee 调 _probe_point（prolong 线性 + restrict 块局部）：
-      * prolong：全部 E 个单位向量 e_ee 一次切片填充（f_b[ee] = lonv[ee] 的 c 块）
-      * restrict：dc[p, ee] = Σ_{fine∈p块} lonv[:, :, p块]† · dc_full[ee, :, p块]，
-        批量 einsum 一次得到全部 E 探针在 p 的耦合（p 仅需 c 的 ±1 邻域，≤33 点）
-    写集与 _probe_point 一致（sit/hop_nn/hop_diag 不同坐标片），可并行。
+    matvec_batch: batched matvec function (x_b [B, e, Xf, Yf, Zf, Tf] → same shape),
+        using _schur_matvec_batch(op) on fine levels and
+        _stencil_matvec_batch(stencil) on coarse levels.
+    Mathematically equivalent to calling _probe_point for all ee (prolong linear +
+    restrict block-local):
+      * prolong: slice-fill all E unit vectors e_ee at once (f_b[ee] = c block of lonv[ee])
+      * restrict: dc[p, ee] = Σ_{fine∈p-block} lonv[:, :, p-block]† · dc_full[ee, :, p-block],
+        one batched einsum yields the couplings of all E probes at p (p only needs
+        c's ±1 neighborhood, ≤33 points)
+    Write set matches _probe_point (disjoint coordinate slices of sit/hop_nn/hop_diag),
+    so it is parallelizable.
     """
     Xc, Yc, Zc, Tc = dims
     str_Y, str_Z = Yc * Zc * Tc, Zc * Tc
@@ -893,13 +927,13 @@ def _probe_point_batch(matvec_batch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims
     cz = rem // Tc; ct = rem % Tc
     ccoords = [cx, cy, cz, ct]
     E_l, e, X, x, Y, y, Z, z, T, t = lonv.shape
-    # 1) 批量 prolong：f_b[ee] = lonv[ee] 在 c 块的零填充切片
+    # 1) Batched prolong: f_b[ee] = zero-padded slice of lonv[ee] in the c block
     f_b = torch.zeros([E, e, X * x, Y * y, Z * z, T * t], dtype=lonv.dtype,
                       device=lonv.device)
     f_b[:, :, cx*x:(cx+1)*x, cy*y:(cy+1)*y, cz*z:(cz+1)*z, ct*t:(ct+1)*t] = \
         lonv[:, :, cx, :, cy, :, cz, :, ct, :].reshape(E, e, x, y, z, t)
     dc_full = matvec_batch(f_b)  # [E, e, Xf, Yf, Zf, Tf]
-    # 2) 相关粗格点集合（c 本身 + 4 方向 ±1 + 6 对角 ±1，去重保序）
+    # 2) Relevant coarse-point set (c itself + 4 directions ±1 + 6 diagonals ±1, deduplicated, order-preserving)
     pts = [(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
@@ -916,18 +950,18 @@ def _probe_point_batch(matvec_batch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims
     for p in pts:
         if p not in seen:
             seen.add(p); uniq.append(p)
-    # 3) 批量局部 restrict：dc[p, ee]（[E, E]：p 块输出 dof × E 探针）
+    # 3) Batched local restrict: dc[p, ee] ([E, E]: p-block output dof × E probes)
     lonv_p = torch.stack([lonv[:, :, p[0], :, p[1], :, p[2], :, p[3], :]
                           for p in uniq])  # [P,E,e,x,y,z,t]
     dc_p = torch.stack([
         dc_full[:, :, p[0]*x:(p[0]+1)*x, p[1]*y:(p[1]+1)*y,
                 p[2]*z:(p[2]+1)*z, p[3]*t:(p[3]+1)*t]
         for p in uniq])  # [P,E,e,x,y,z,t]
-    # dc[p] = [E(粗 dof), E(探针)]：lonv_p [P,a,e,x,y,z,t] conj · dc_p [P,b,e,x,y,z,t]
+    # dc[p] = [E (coarse dof), E (probes)]: lonv_p [P,a,e,x,y,z,t] conj · dc_p [P,b,e,x,y,z,t]
     dc_vals = _torch.einsum("Paexyzt,Pbexyzt->Pab",
                             lonv_p.conj(), dc_p)  # [P, E_dof, E_probe]
     dc_by_pt = {p: dc_vals[i] for i, p in enumerate(uniq)}
-    # 4) 写回（与 _probe_point 相同的系数约定；ee 维用冒号批量）
+    # 4) Write back (same coefficient convention as _probe_point; the ee dim uses a colon for batching)
     sit[:, :, cx, cy, cz, ct] = dc_by_pt[(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]; b[d] = (b[d] - 1 + dims[d]) % dims[d]
@@ -961,9 +995,9 @@ def _probe_point_batch(matvec_batch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims
 
 def _probe_point(matvec, lonv, E, ee, c_idx, sit, hop_nn, hop_diag, dims, Nc,
                   src_c=None):
-    """单点探测：(c_idx, ee) 处的 33-tensor 耦合。写集互不相交，可并行。
+    """Single-point probe: the 33-tensor couplings at (c_idx, ee).  Write sets are disjoint, so it is parallelizable.
 
-    src_c: 可选预分配探针张量 [E, Xc, Yc, Zc, Tc]（每 probe 复用，省分配开销）。
+    src_c: optional preallocated probe tensor [E, Xc, Yc, Zc, Tc] (reused per probe to avoid allocation overhead).
     """
     mv = matvec.matvec if hasattr(matvec, 'matvec') else matvec
     Xc, Yc, Zc, Tc = dims
@@ -1027,7 +1061,7 @@ def _require_coarse_extents(lat_coarse_odd) -> None:
 
 
 def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, verbose=True):
-    """单线程 33-tensor 粗网格 Schur 算子构建。
+    """Single-threaded 33-tensor coarse-grid Schur operator builder.
 
     Stencil:
       sit      [E,E,Xc,Yc,Zc,Tc]                       on-site
@@ -1040,15 +1074,19 @@ def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, 
                + hop_nn[pm,d,j,e,c]·in[e, c + pm?(+1):(-1) e_d]
                + hop_diag[s1,s2,pair,j,e,c]·in[e, c + s1 e_d1 + s2 e_d2]
     """
-    # BACKEND-DIVERGENCE (stencil builder): 这里的 sit/hop_nn/hop_diag 阻塞布局
-    # 和 +/- 方向槽位约定与 CUDA `multigrid.cu` / KUPL `lattice_multigrid.cpp`
-    # 的 33-tensor 完全一致（Torch `apply_stencil` 与 C++ wide kernel 对拍用
-    # 同一份数组）。但 Torch 是 Python 逐 coarse 点逐 E 列的探针（或局部窗口
-    # 批量 probe）；CUDA 用 batched window kernel + 66-int local/parity params，
-    # KUPL 用 overlap patch + host OpenMP。同数学 P^H D P，浮点求和/探针顺序
-    # 不同；且 `_require_coarse_extents` 要求每个 coarse 维 >=2（extent=1 的
-    # 轴上 +/- hop 会退化成自耦合，Legacy 约定用 half-split 不成立，Strict 才
-    # 处理）。不要把这里的构建速度或中间差分当成原生 builder 的行为。
+    # BACKEND-DIVERGENCE (stencil builder): the sit/hop_nn/hop_diag blocked
+    # layout and +/- direction slot convention here exactly match the
+    # 33-tensor of CUDA `multigrid.cu` / KUPL `lattice_multigrid.cpp` (Torch
+    # `apply_stencil` and the C++ wide kernel cross-check against the same
+    # arrays).  However, Torch probes point by point and E-column by E-column in
+    # Python (or via batched local-window probes); CUDA uses a batched window
+    # kernel + 66-int local/parity params, and KUPL uses overlap patches + host
+    # OpenMP.  The math is the same P^H D P, but floating-point summation/probe
+    # order differs; moreover `_require_coarse_extents` requires every coarse
+    # extent >=2 (on an extent=1 axis the +/- hops degenerate to self-coupling,
+    # where the Legacy half-split convention does not hold; only Strict handles
+    # it).  Do not treat this builder's speed or intermediate differences as
+    # native builder behavior.
     _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd
@@ -1074,19 +1112,22 @@ def build_stencil(matvec, lonv, E, e, lat_fine_odd, lat_coarse_odd, dt, device, 
 def build_stencil_mt(matvec_ops, lonv, E, e, lat_fine_odd, lat_coarse_odd,
                      dt, device, nthreads=4, verbose=True, fast=True,
                      batch=False):
-    """多线程 33-tensor stencil build。matvec_ops: 每线程一个 matvec 算子（如 CudaSchurOp 列表）。
+    """Multithreaded 33-tensor stencil build.  matvec_ops: one matvec operator per thread (e.g. a list of CudaSchurOp).
 
-    各线程探测点写集不相交（probe_point 写 sit/hop_nn/hop_diag 的不同坐标片），
-    线程安全；适合多卡（一线程一卡）场景用每线程独立 GPU 算子并行构建。
+    Threads probe points with disjoint write sets (probe_point writes different
+    coordinate slices of sit/hop_nn/hop_diag), so this is thread-safe and fits
+    multi-GPU scenarios (one thread per GPU) with per-thread independent GPU
+    operators building in parallel.
 
-    fast=True（默认）：_probe_point_fast（单位向量探测切片化，prolong 零 einsum、
-    restrict 邻域块局部化）。
+    fast=True (default): _probe_point_fast (slice-based unit-vector probing,
+    zero-einsum prolong and neighborhood-block-localized restrict).
 
-    batch=True：_probe_point_batch（固定 c_idx 一次批量全部 E 探针，torch
-    批量 matvec）——2026-08-15 实测 8x8x8x16 lv1 从 135s → ~15s（10 倍）。
-    batch 模式 matvec_ops 传批量 matvec 函数（如 _schur_matvec_batch(op) 或
-    _stencil_matvec_batch(stencil)），nthreads 仅用于分片探测点（单卡时
-    nthreads=1 最优：多线程全设备同步竞争反而更慢）。
+    batch=True: _probe_point_batch (all E probes at fixed c_idx in one batched
+    torch matvec) -- measured 2026-08-15, 8x8x8x16 lv1 went from 135s → ~15s (10x).
+    In batch mode pass a batched matvec function as matvec_ops (e.g.
+    _schur_matvec_batch(op) or _stencil_matvec_batch(stencil)); nthreads only
+    shards probe points (on a single GPU nthreads=1 is optimal: multithreaded
+    global device synchronization contention is actually slower).
     """
     _require_coarse_extents(lat_coarse_odd)
     from concurrent.futures import ThreadPoolExecutor
@@ -1136,7 +1177,7 @@ def build_stencil_mt(matvec_ops, lonv, E, e, lat_fine_odd, lat_coarse_odd,
 
 
 def apply_stencil(hop_nn, hop_diag, sit, v_c):
-    """应用 33-tensor 粗网格算子 A_c = P^T S P（Python 参考实现）。"""
+    """Apply the 33-tensor coarse-grid operator A_c = P^T S P (Python reference implementation)."""
     out = _torch.einsum("EeXYZT,eXYZT->EXYZT", sit, v_c).clone()
     for d in range(4):
         fwd = _mpi_roll.roll(v_c, shifts=-1, dims=d+1)
@@ -1154,30 +1195,34 @@ def apply_stencil(hop_nn, hop_diag, sit, v_c):
 
 
 # ======================================================================
-# 局部化批量 Schur 与 stencil 构建（2026-08-18，test15 24x24x24x72 大格子）
+# Localized batched Schur and stencil construction (2026-08-18, test15 24x24x24x72 large lattice)
 # ----------------------------------------------------------------------
-# 背景：24x24x24x72 lv1（31104 粗格点）stencil 探测，全格 torch 批量
-# (_schur_matvec_batch, 2.58s/点) 约 22 小时、C++ 逐场 (CudaSchurOp 14.33ms
-# × 746496) 约 178 分钟均不可行。本文件实现局部化：每个粗格点 c 只需
-# Schur 在 c 窗口（W=10，覆盖 c±1 块 + 半径 2 padding）内的作用，
-# 与全格 Schur 在中心 c±1 块逐点验证 diff=0（local_test4/local_probe2）。
-# 实测 24x24x24x72 lv1 单点 ~54ms → 31104 点 ~28 min（setup 一次性，缓存复用）。
+# Background: for 24x24x24x72 lv1 (31104 coarse sites) stencil probing, full-lattice
+# Torch batching (_schur_matvec_batch, 2.58s/site) would take ~22 hours and
+# field-by-field C++ (CudaSchurOp 14.33ms × 746496) ~178 minutes, both infeasible.
+# This file implements localization: each coarse site c only needs the action of
+# Schur within the c window (W=10, covering the c±1 blocks + radius-2 padding),
+# cross-checked pointwise against full-lattice Schur in the central c±1 blocks
+# with diff=0 (local_test4/local_probe2).
+# Measured for 24x24x24x72 lv1: ~54ms per site → 31104 sites in ~28 min (setup is
+# one-time and cached for reuse).
 # ======================================================================
 
 
 class BatchedLocalSchur:
-    """局部化批量 Schur 奇偶算子 S = A_oo - k² D_oe A_ee⁻¹ D_eo。
+    """Localized batched Schur odd-even operator S = A_oo - k² D_oe A_ee⁻¹ D_eo.
 
-    op: dslash.operator（支持奇偶，保留 hopping.M_e/o_plus/minus_list、
-        sitting.M_e_inv/M_o 组件；其余可 slim 释放）。
-    idx: [K,4,W] 每个粗格点 c 的窗口全局坐标（x0..x0+W 模格点）。
-    x_local: [K, B, e, W,W,W,W]（K=窗口批量、B=探针数=24、e=12 dof）。
-    输出 [K, B, e, W,W,W,W]，在中心 c±1 块与全格 Schur 一致。
+    op: dslash.operator (parity-aware; keeps hopping.M_e/o_plus/minus_list and
+        sitting.M_e_inv/M_o components; everything else can be slimmed/released).
+    idx: [K,4,W] window global coordinates for each coarse site c (x0..x0+W mod lattice).
+    x_local: [K, B, e, W,W,W,W] (K=window batch, B=number of probes=24, e=12 dof).
+    Output [K, B, e, W,W,W,W], consistent with full-lattice Schur in the central c±1 blocks.
 
-    2026-08-18：窗口起点 x0 = 2c - (W//2 - 1)，c 块 [2c,2c+2) 居中；
-    输出只需中心 [W//2-3, W//2+3)（c±1 块）。einsum 的 dof 标签约定：
-    M（[E,e,..]）的第一维是输出 dof（E），第二维是输入 dof（e）；
-    x 的 dof 维是输入，须标 e（不能用 E），否则 einsum 语义错（数值错）。
+    2026-08-18: window start x0 = 2c - (W//2 - 1), centering the c block [2c,2c+2);
+    output needs only the central [W//2-3, W//2+3) (c±1 blocks).  einsum dof-label
+    convention: M ([E,e,..]) has output dof (E) as its first dimension and input
+    dof (e) as its second; the dof dimension of x is an input and must be labeled
+    e (not E), otherwise einsum semantics are wrong (wrong numerics).
     """
 
     def __init__(self, op, Xf, Yf, Zf, Tf, W=10):
@@ -1207,12 +1252,14 @@ class BatchedLocalSchur:
         ).reshape(K, -1)
 
     def _slicem(self, M, idx, starts=None, flat_idx=None):
-        """对 K 个窗口做 M[:, :, 窗口] 切片 → [K,E,e,W,W,W,W]。
+        """Slice M[:, :, window] for K windows → [K,E,e,W,W,W,W].
 
-        ``flat_idx`` 可由调用方在一次算子应用前统一构造，避免每个矩阵重复
-        计算窗口索引。使用 expanded base + gather，一次完成全部 K 个窗口，
-        同时消除逐窗口 CPU assignment 和同步。``starts`` 保留以兼容既有
-        probe 调用，实际窗口位置始终由周期坐标 ``idx`` 决定。
+        ``flat_idx`` may be built once by the caller before an operator
+        application, avoiding recomputation of window indices for every matrix.
+        Uses expanded base + gather to process all K windows at once, also
+        eliminating per-window CPU assignment and synchronization.  ``starts``
+        is kept for compatibility with existing probe calls; the actual window
+        positions are always determined by the periodic coordinates ``idx``.
         """
         K = idx.shape[0]
         W = self.W
@@ -1225,7 +1272,7 @@ class BatchedLocalSchur:
         return values.reshape(K, M.shape[0], M.shape[1], W, W, W, W)
 
     def _masks(self, idx, K, E):
-        """t 方向 (wd=3) 掩码：even 格点 (x+y+z)%2==0，odd 反之（全局坐标）。"""
+        """t-direction (wd=3) masks: even sites (x+y+z)%2==0, odd sites otherwise (global coordinates)."""
         W = self.W
         xgk = idx[:, 0].view(K, W, 1, 1, 1)
         ygk = idx[:, 1].view(K, 1, W, 1, 1)
@@ -1271,18 +1318,18 @@ class BatchedLocalSchur:
                 ))
                 del mat, src
 
-        # even: D_oe（even 输出），配 M_e_plus/minus，t 向 mask
+        # even: D_oe (even output), paired with M_e_plus/minus, t-direction mask
         dest_e = torch.zeros([K, E, 12, W, W, W, W], dtype=x_local.dtype, device=x_local.device)
         accumulate_hopping(x_local, self.Mep, self.Mem, dest_e, mek, mok)
-        # xe_inv = A_ee⁻¹ · dest_e：dest_e 的 dof 是 even 输入 → 标 e
+        # xe_inv = A_ee⁻¹ · dest_e: dest_e's dof is an even input → label e
         Me_inv = self._slicem(self.Me_inv, idx, starts, flat_idx)
         xe_inv = torch.einsum("kEeXYZT,kBeXYZT->kBEXYZT", Me_inv, dest_e)
         del Me_inv, dest_e
 
-        # odd: D_eo（odd 输出），配 M_o_plus/minus，t 向 mask（odd/eo 对调）
+        # odd: D_eo (odd output), paired with M_o_plus/minus, t-direction mask (odd/eo swapped)
         dest_o = torch.zeros([K, E, 12, W, W, W, W], dtype=x_local.dtype, device=x_local.device)
         accumulate_hopping(xe_inv, self.Mop, self.Mom, dest_o, mok, mek)
-        # out = A_oo · x：x 的 dof 是 odd 输入 → 标 e
+        # out = A_oo · x: x's dof is an odd input → label e
         Mo = self._slicem(self.Mo, idx, starts, flat_idx)
         out = torch.einsum("kEeXYZT,kBeXYZT->kBEXYZT", Mo, x_local)
         out.sub_(dest_o)
@@ -1333,10 +1380,12 @@ class BatchedLocalWilsonClover(BatchedLocalSchur):
 
 
 def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, Nc, W):
-    """局部化批量单点探测：用 BatchedLocalSchur 替代全格 _schur_matvec_batch。
+    """Localized batched single-point probe: use BatchedLocalSchur instead of full-lattice _schur_matvec_batch.
 
-    与 _probe_point_batch 数学等价（中心 c±1 块验证 diff=0）：prolong 在
-    窗口内 c 块填充 lonv，局部 Schur，restrict 到 c±1 邻域 33 个粗格点。
+    Mathematically equivalent to _probe_point_batch (verified diff=0 in the
+    central c±1 blocks): prolong fills the c block of lonv inside the window,
+    apply the local Schur operator, and restrict to the 33 coarse sites in the
+    c±1 neighborhood.
     """
     Xc, Yc, Zc, Tc = dims
     str_Y, str_Z = Yc * Zc * Tc, Zc * Tc
@@ -1355,14 +1404,14 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
     z0 = 2 * cz - off
     t0 = 2 * ct - off
     _opdev = lsch.Mep[0].device
-    # dev84: lonv 可驻留 CPU —— 探测工作张量全部锚定算子设备
+    # dev84: lonv may reside on CPU -- all probe working tensors are pinned to the operator device
     ix = (torch.arange(x0, x0 + W, device=_opdev)) % Xf
     iy = (torch.arange(y0, y0 + W, device=_opdev)) % Yf
     iz = (torch.arange(z0, z0 + W, device=_opdev)) % Zf
     it = (torch.arange(t0, t0 + W, device=_opdev)) % Tf
     idx = torch.stack([ix, iy, iz, it]).unsqueeze(0)  # [1,4,W]
     f_local = torch.zeros([1, E, e, W, W, W, W], dtype=lonv.dtype, device=_opdev)
-    # bug35: e46a4cf 重构曾遗失本赋值语句(探测输入恒零→stencil 静默全零),恢复之。
+    # bug35: the e46a4cf refactor once dropped this assignment (probe input always zero -> stencil silently all zero); restored.
     _blk = lonv[:, :, cx, :, cy, :, cz, :, ct, :].reshape(E, e, x, y, z, t)
     if _blk.device != _opdev:
         _blk = _blk.to(_opdev, non_blocking=True)
@@ -1370,7 +1419,7 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
     starts = [(x0 % Xf, y0 % Yf, z0 % Zf, t0 % Tf)]
     dc_local = lsch(f_local, idx, starts)[0]  # [E, e, W,W,W,W]
     del f_local, idx, _blk
-    # 33 个相关粗格点（c 本身 + 4 方向 ±1 + 6 对角 ±1，去重保序）
+    # 33 relevant coarse sites (c itself + 4 directions ±1 + 6 diagonals ±1, deduplicated, order-preserving)
     pts = [(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]
@@ -1391,7 +1440,7 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
         if p not in seen:
             seen.add(p)
             uniq.append(p)
-    # 窗口内 p 块偏移（全局 2p 减去窗口起点，模格点）
+    # p-block offsets within the window (global 2p minus window start, mod lattice)
     x0m = x0 % Xf
     y0m = y0 % Yf
     z0m = z0 % Zf
@@ -1403,7 +1452,7 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
                 (2 * p[3] - t0m) % Tf:(2 * p[3] - t0m) % Tf + 2]
         for p in uniq])
     del dc_local
-    # dev84: lonv 可驻留 CPU —— 邻域切片统一上卡后再收缩
+    # dev84: lonv may reside on CPU -- bring neighborhood slices to device before contraction
     _lp = [lonv[:, :, pp[0], :, pp[1], :, pp[2], :, pp[3], :] for pp in uniq]
     _dev = dc_p.device
     _lp = [t.to(_dev) if t.device != _dev else t for t in _lp]
@@ -1411,7 +1460,7 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
     dc_vals = torch.einsum("Paexyzt,Pbexyzt->Pab", lonv_p.conj(), dc_p)  # [P,E,E]
     del lonv_p, dc_p, _lp
     dc_by_pt = {p: dc_vals[i] for i, p in enumerate(uniq)}
-    # 写回（系数约定与 _probe_point_batch 一致）
+    # Write back (coefficient convention matches _probe_point_batch)
     sit[:, :, cx, cy, cz, ct] = dc_by_pt[(cx, cy, cz, ct)]
     for d in range(4):
         b = ccoords[:]
@@ -1448,16 +1497,19 @@ def _probe_point_batch_local(lsch, lonv, E, c_idx, sit, hop_nn, hop_diag, dims, 
 
 def _probe_points_batch_local(lsch, lonv, E, c_indices, sit, hop_nn,
                               hop_diag, dims, Nc, W):
-    """合并多个粗格点的局部 Galerkin 探测。
+    """Combine localized Galerkin probes for multiple coarse sites.
 
-    ``_probe_point_batch_local`` 已经把一个粗点的 E 个单位探针合并为
-    batch；本函数再沿粗点方向增加一个 K 维，把 K 个互不相交的窗口交给
-    ``BatchedLocalSchur`` 一次处理。窗口之间没有数据依赖，最终仍按各自
-    粗点写入 stencil，因此不会引入写竞争。
+    ``_probe_point_batch_local`` already merges the E unit probes of one coarse
+    site into a batch; this function adds a K dimension along coarse sites and
+    hands K mutually disjoint windows to ``BatchedLocalSchur`` in one call.
+    Windows have no data dependencies and are ultimately written to the stencil
+    under their respective coarse sites, so no write races are introduced.
 
-    K 维主要减少局部切片、mask、einsum 和 Python/CUDA 调度开销。窗口边界
-    的坐标仍按每个粗点单独计算；对于周期退化导致 unique 邻域数量不一致
-    的极小格子，回退到已验证的逐点实现，保持原有边界语义。
+    The K dimension mainly reduces local slicing, masks, einsum, and Python/CUDA
+    scheduling overhead.  Window-boundary coordinates are still computed per
+    coarse site; for very small lattices where periodic degeneracy makes the
+    number of unique neighbors inconsistent, it falls back to the validated
+    point-by-point implementation, preserving the original boundary semantics.
     """
     if not c_indices:
         return
@@ -1628,20 +1680,25 @@ def _probe_points_batch_local(lsch, lonv, E, c_indices, sit, hop_nn,
 
 def build_stencil_local(lsch, lonv, E, lat_fine_odd, lat_coarse_odd,
                         dt, device, verbose=True, batch_size=4):
-    """局部化 33-tensor stencil 构建（24x24x24x72 大格子）。
+    """Localized 33-tensor stencil build (24x24x24x72 large lattice).
 
-    用 BatchedLocalSchur 在 c 窗口内计算 Schur（替代全格 matvec），
-    单线程探测全部粗格点。默认每批合并 4 个粗格点；``batch_size=1``
-    保留原逐点路径；工作区不足时自动将当前批次减半重试。返回
-    (hop_nn, hop_diag, sit)。批量工作区随 K 近似线性增长，显存紧张时可
-    显式传入更小的 ``batch_size``。
+    Uses BatchedLocalSchur to compute Schur within the c window (instead of a
+    full-lattice matvec), probing all coarse sites from a single thread.  By
+    default 4 coarse sites are merged per batch; ``batch_size=1`` keeps the
+    original point-by-point path; if workspace is insufficient the current
+    batch is automatically halved and retried.  Returns (hop_nn, hop_diag, sit).
+    Batch workspace grows approximately linearly with K; when VRAM is tight,
+    pass a smaller ``batch_size`` explicitly.
     """
-    # BACKEND-DIVERGENCE (local stencil): 这是 Torch 自己的局部窗口探测，不见得
-    # 与 CUDA/KUPL 的 local/overlap builder 有相同边界 halo 或相位窗口处理；只
-    # 用于 Torch 层级。若把此 stencil 与原生缓存逐个元素比较出现非舍入差异，
-    # 先查相位方向窗口是否扩到全本地跨度（原生 CUDA builder 在带相位方向把
-    # 窗口扩到 full local extent 并且原点锚定 0，见
-    # docs/kupl_vs_cuda_algorithms_20261114.md / skills/pyqcu-multigrid）。
+    # BACKEND-DIVERGENCE (local stencil): this is Torch's own local-window
+    # probing and does not necessarily share the boundary halo or phase-window
+    # handling of the CUDA/KUPL local/overlap builders; it is for the Torch
+    # hierarchy only.  If comparing this stencil against a native cache shows
+    # non-roundoff differences, first check whether the window along a phased
+    # direction is expanded to the full local span (the native CUDA builder
+    # expands the window to the full local extent along phased directions and
+    # anchors the origin at 0; see docs/kupl_vs_cuda_algorithms_20261114.md /
+    # skills/pyqcu-multigrid).
     _require_coarse_extents(lat_coarse_odd)
     import time
     Xc, Yc, Zc, Tc = lat_coarse_odd

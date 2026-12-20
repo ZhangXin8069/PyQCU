@@ -21,9 +21,10 @@ class StrictMultigrid:
     wrapper owns the LatticeSet and persistent strict workspace lifecycle and
     exposes the common setup/solve/close contract.
 
-    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
-    ``StrictMultigridDeprecationWarning``。除非用户强制要求动 Strict-MG，
-    后续批次不更新或优化本类。
+    **De facto deprecated (2026-12-09)**: the interface is retained for
+    comparison/reference only; construction emits
+    ``StrictMultigridDeprecationWarning``.  Unless the user explicitly requires
+    work on Strict-MG, future batches do not update or optimize this class.
     """
 
     variant = "strict"

@@ -2860,9 +2860,10 @@ def run_solve_block_krylov(*args: Any, **kwargs: Any) -> Dict[str, Any]:
         if len(one_iterations) else -1,
         single_block_converged=one_converged,
         block_residual=block_residual,
-        # 块 BiCGStab 在宽谱上没有残差极小化性质（块 omega 步会失效），
-        # 所以不能把 block_residual 当正确性门；这里只要求结果有限。
-        # 正确性由 diagonal_relative / single_block_relative 承担。
+        # Block BiCGStab has no residual-minimization property on a wide spectrum
+        # (the block omega step breaks down), so block_residual cannot serve as a
+        # correctness gate; here we only require the result to be finite.
+        # Correctness is covered by diagonal_relative / single_block_relative.
         block_finite=bool(torch.isfinite(block).all()),
         block_converged=block_converged,
         block_iterations=[int(value) for value in block_iterations],

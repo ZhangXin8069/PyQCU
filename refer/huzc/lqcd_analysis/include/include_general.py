@@ -4,13 +4,13 @@ from .MPI.include_MPI_tool import (MPI_init,MPI_task_distribution,MPI_gather_np,
 #     'check every element of list1 and list2 has the same type.'
 #     if len(list1) != len(list2):
 #         print(get_func_name(),":","error!","list1 and list2 don't have same length")
-#         raise TypeError 
+#         raise TypeError
 #     if isinstance(list1,list) and isinstance(list2,list):
 #         types_list1 = [type(item) for item in list1]
 #         types_list2 = [type(item) for item in list2]
 #     else:
 #         print(get_func_name(),":error! Both list1 and list2 should be list type.")
-#         raise TypeError 
+#         raise TypeError
 #     if types_list1 == types_list2:
 #         return True
 #     else:
@@ -36,7 +36,7 @@ def check_list_element_types(list1, list2):
         types_list2 = [type(item) for item in list2]
     else:
         print(get_func_name(),":error! Both list1 and list2 should be list type.")
-        raise TypeError 
+        raise TypeError
 
     if len(list1) == len(list2) and types_list1 == types_list2:
         return True
@@ -54,13 +54,13 @@ def pass_para(inp_dir,inp_list):
                 k=k+1
         else:
             print(get_func_name(),"errors!input parameters is wrong!")
-            raise TypeError    
+            raise TypeError
     else:
         print(get_func_name(),"errors!input varibles should be dictionary and list.")
-        raise TypeError    
-    return para 
+        raise TypeError
+    return para
 
-def get_cfg_list(path):     
+def get_cfg_list(path):
     cfg_list = [ int(line.strip("\n")) for line in open(path,"r") ]
     return cfg_list
 
@@ -83,7 +83,7 @@ def mk_outpath(*para,mpiopen=True):
 
     out = ""
     ip = -1
-    for f1 in para: 
+    for f1 in para:
         ip = ip+1
         out = str(f1) if (ip==0) else (str(out) +"/"+ str(f1))
         if mpiopen==True:
@@ -96,8 +96,8 @@ def mk_outpath(*para,mpiopen=True):
                 os.mkdir(out)
     out = out + '/'
     return out
-        
- 
+
+
 def get_memory(open_print=1,MPIprint=0):
     import psutil
     comm,mpisize, rank = MPI_init(0)
@@ -116,8 +116,8 @@ def get_memory(open_print=1,MPIprint=0):
     # Convert to readable format
     used_memory_readable      = convert_bytes_to_readable(used_memory)
     available_memory_readable = convert_bytes_to_readable(available_memory)
-    if open_print==1:  
-        if MPIprint==0: 
+    if open_print==1:
+        if MPIprint==0:
             if rank==0: print("Used memory:", used_memory_readable,".","Available memory:", available_memory_readable,".")
         else:
             MPI_print(  "Used memory:", used_memory_readable,".","Available memory:", available_memory_readable,"." )
@@ -128,7 +128,7 @@ def get_gpu_memory(MPIprint=1):
     comm,mpisize, rank = MPI_init(0)
     import cupy
     free, total = cupy.cuda.runtime.memGetInfo()
-    if MPIprint==0: 
+    if MPIprint==0:
         if rank==0: print(f"MPI-RANK{rank}:device mem: {(total - free) / 1024**3} GB, free:{free / 1024**3} GB.")
     else: MPI_print(f"MPI-RANK{rank}:device mem: {(total - free) / 1024**3} GB, free:{free / 1024**3} GB.")
     return 0
@@ -166,31 +166,31 @@ def GPU_clear():
 #     backend = include.get_backend()
 #     node_name = MPI.Get_processor_name()
 #     def check_gpu_id_range():
-#         """检查gpu_id的有效范围"""
+#         """Check the valid range of gpu_id"""
 #         if not cp.cuda.is_available():
 #             return []
 #         device_count = cp.cuda.runtime.getDeviceCount()
 #         valid_ids = []
-#         # 测试每个可能的gpu_id
+#         # Test each possible gpu_id
 #         for gpu_id in range(device_count):
 #             try:
-#                 # 尝试创建Device对象
+#                 # Try to create a Device object
 #                 device = cp.cuda.Device(gpu_id)
-#                 # 尝试使用设备（验证真正可用）
+#                 # Try to use the device (verify it is actually usable)
 #                 with device:
 #                     test_array = cp.ones(1)
 #                 valid_ids.append(gpu_id)
-#                 # print(f"gpu_id {gpu_id}: 有效")
+#                 # print(f"gpu_id {gpu_id}: valid")
 #             except Exception as e:
 #                 pass
-#                 # print(f"gpu_id {gpu_id}: 无效 - {e}")
+#                 # print(f"gpu_id {gpu_id}: invalid - {e}")
 #         return valid_ids
 
 #     if backend==cp:
 #         valid_gpu_ids = check_gpu_id_range()
 #         gpu_num_each_note = len(valid_gpu_ids )
 #         if mpisize%gpu_num_each_note != 0: raise ValueError("mpisize could not be division by gups.")
-#         gpu_id = rank % gpu_num_each_note 
+#         gpu_id = rank % gpu_num_each_note
 #         cp.cuda.Device(gpu_id).use()
 #         # device = cp.cuda.Device(gpu_id)
 #         MPI_print(f"Bind to GPU device {gpu_id} on Note [{node_name}]")

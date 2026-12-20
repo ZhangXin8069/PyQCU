@@ -1,7 +1,7 @@
-"""阶段 2（pyquda 进程）：读 h5 -> PyQUDA 侧 dslash/solver -> h5/json。
+"""Stage 2 (pyquda process): read h5 -> PyQUDA-side dslash/solver -> h5/json.
 
-独立进程运行（dev87 F2：pyquda 与 pyqcu 不得同进程加载 libquda.so/libqcu.so）。
-本进程不 import pyqcu。用法：python pyqcu/testing/pyquda/run_pyquda.py [--lat 8 8 8 16]
+Runs in a separate process (dev87 F2: pyquda and pyqcu must not load libquda.so/libqcu.so in the same process).
+This process does not import pyqcu. Usage: python pyqcu/testing/pyquda/run_pyquda.py [--lat 8 8 8 16]
       [--mass 0.05] [--tol 1e-8] [--max-iter 2000] [--csw 1.0] [--dslash-only]
 """
 import argparse
@@ -26,7 +26,7 @@ def make_wilson(latt_info, mass, tol, maxiter, verbosity=None, csw=None):
 
     if verbosity is None:
         verbosity = QudaVerbosity.QUDA_SUMMARIZE
-    # LatticeInfo 默认 t_boundary=+1，与 PyQCU 的周期 T 边界一致。
+    # LatticeInfo defaults to t_boundary=+1, consistent with PyQCU's periodic T boundary.
     cls = CloverWilsonDirac if csw is not None else WilsonDirac
     kwargs = {"clover_csw": csw} if csw is not None else {}
     d = cls(latt_info, mass, tol, maxiter, **kwargs)
@@ -93,12 +93,12 @@ def main():
 
     in_h5 = load_input(data_dir)
     U_q, b_q = in_h5["U_q"], in_h5["b_q"]
-    # value 须为 device（cupy）数组：QUDA 按 CUDA_FIELD_LOCATION 取指针，
-    # 传 numpy（host）会导致 NaN/发散（实测）。
+    # value must be a device (cupy) array: QUDA takes the pointer according to CUDA_FIELD_LOCATION,
+    # passing numpy (host) causes NaN/divergence (measured).
     import cupy as cp
 
-    # PyQUDA field 的 host storage 使用 complex128；device precision 由
-    # make_wilson() 显式设为 single，与 PyQCU 的 canonical c64 数据对齐。
+    # PyQUDA field host storage uses complex128; device precision is controlled by
+    # make_wilson(), which explicitly sets single to align with PyQCU's canonical c64 data.
     U = LatticeGauge(
         latt_info, cp.asarray(U_q.astype(np.complex128)))
     b_lf = LatticeFermion(
@@ -111,7 +111,7 @@ def main():
     d.loadGauge(U)
 
     if not args.dslash_only:
-        # ---- solver（CG/NORMOP，mass 归一化解 D_mass x = b）
+        # ---- solver (CG/NORMOP, mass-normalized solution D_mass x = b)
         t0 = time.perf_counter()
         x, ip, log = solve_quda(d, b_lf, capture=True)
         wall_s = time.perf_counter() - t0
@@ -130,7 +130,7 @@ def main():
             "n_cg_rows": len(parse_cg_iters(log)),
         })
 
-        # ---- 干净计时（SUMMARIZE，无逐迭代打印开销）
+        # ---- Clean timing (SUMMARIZE, no per-iteration printing overhead)
         d2 = make_wilson(latt_info, args.mass, args.tol, args.max_iter)
         d2.loadGauge(U)
         t0 = time.perf_counter()
@@ -144,7 +144,7 @@ def main():
         })
         d2.freeGauge()
 
-        # ---- Clover solver（csw）
+        # ---- Clover solver (csw)
         dc = make_wilson(
             latt_info, args.mass, args.tol, args.max_iter, csw=args.csw)
         t0 = time.perf_counter()
@@ -167,7 +167,7 @@ def main():
         })
         dc.freeGauge()
 
-    # ---- dslash 单步中间量（跳跃部分，kappa 归一化；out/in 均为对应奇偶半场）
+    # ---- dslash single-step intermediate quantity (hopping part, kappa-normalized; out/in are the corresponding parity half-fields)
     d.loadGauge(U)
     y = d.dslash(b_lf)
     y_q = y.data.get().reshape(2, lat[3], lat[2], lat[1], lat[0] // 2, 4, 3)

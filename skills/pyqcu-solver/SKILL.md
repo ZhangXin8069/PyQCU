@@ -234,7 +234,9 @@ The unified `pyqcu.solver.Multigrid.solve()` calls `setup()` first, matching `so
 Torch `LegacyMultigrid` 默认 `outer_solver="bicgstab"`：**BiCGStab + 周期性粗网格
 校正**（`num_restart` 步一次 `x += P A_c^{-1} R r`，接受准则为校正后真残差变小，
 行为逐位不变）；也支持显式 `outer_solver="ca-gcr"`（对齐 CUDA `_MG_MODE_CA_GCR_`，
-`ca_gcr_block_dim=4`）。仍然**没有 FGMRES 入口**，也不支持 CG（构造期拒绝）。
+`ca_gcr_block_dim=4`）。已新增 `outer_solver="fgmres"`（FGMRES(10) + 原生风格 MR
+pre/post 平滑 V-cycle，`mu_pre=0/mu_post=20` 默认）与 parity 共享 33-tensor cached
+assets；CG 仍构造期拒绝（Schur 补 γ5-Hermitian 但不定）。
 
 CUDA 侧的判据（`8³×16` c128 + stout + t 反周期、atol 1e-9、作业 74933732）
 说明**短递推外层会掩盖 MG 的收益**：fine-only → MG 迭代数为
@@ -492,7 +494,6 @@ L32/L48 setup-budget history. Legacy-MG is the QCU default; Strict is opt-in via
 
 `_verify_coarse_dslash(level, tol)` compares CUDA coarse dslash against Python einsum reference.
 
-
 ## 详细历史记录（拆分）
 
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。 2026-12-20 顶层四段式门面与 laplace_eigen 见 [`references/facades-20261220.md`](references/facades-20261220.md)。
+长篇历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)；2026-12-20 顶层四段式门面与 laplace_eigen 见 [`references/facades-20261220.md`](references/facades-20261220.md)。

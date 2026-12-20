@@ -5,18 +5,18 @@
 #SBATCH --gpus=1
 #SBATCH --time=15
 
-# BSCC 单卡作业模板（格式同 ~/sleep.sh）。
-# 改两处即可用：上面 -J 的名称，下面 run_payload() 里的命令。
+# BSCC single-GPU job template (same format as ~/sleep.sh).
+# Edit two places and it is ready to use: the -J name above, and the commands in run_payload() below.
 #
-# 看门狗语义（默认策略，见 references/job-templates.md §3）：
-#   WATCHDOG_HEALTH_SECONDS=300  运行满 5 min 做一次健康性检查（不杀）
-#   WATCHDOG_KILL_SECONDS=600    运行满 10 min 留证后强杀，exit 124
-# 放宽须有实测依据，并在注释里写明来源。
+# Watchdog semantics (default policy; see references/job-templates.md §3):
+#   WATCHDOG_HEALTH_SECONDS=300  run a health check after 5 min (does not kill)
+#   WATCHDOG_KILL_SECONDS=600    capture evidence and force-kill after 10 min, exit 124
+# Relaxing these requires measured justification and a note in the comment stating the source.
 
 set -u
 
-# sbatch 继承提交者 shell 环境；旧 PYTHONPATH（如 ~/lib/PyQuda-master 0.3.2）
-# 会在计算节点上遮蔽已安装的 PyQUDA 0.10.54。
+# sbatch inherits the submitter's shell environment; an old PYTHONPATH (e.g. ~/lib/PyQuda-master 0.3.2)
+# shadows the installed PyQUDA 0.10.54 on the compute node.
 unset PYTHONPATH
 source /home/bingxing2/home/scx8080/configure/lib/bscc-v20261015/env.sh
 cd /home/bingxing2/home/scx8080/PyQCU || exit 1

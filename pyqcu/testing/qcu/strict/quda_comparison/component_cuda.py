@@ -1,14 +1,14 @@
-"""quda_comparison MG C++ 组件实测：transfer 与窄/宽粗 dslash。
+"""quda_comparison MG C++ component measurements: transfer and narrow/wide coarse dslash.
 
-本脚本只调用 ``qcu`` 的 Cython/CUDA 入口，并将同一输入交给 Python
-参考实现逐元素比较。它不把缓存文件本身当作测试结果：缓存只提供已经
-正交化的 null vector 与 Galerkin 33-tensor。
+This script only calls ``qcu`` Cython/CUDA entry points and feeds the same input to Python
+reference implementations for elementwise comparison. It does not treat cache files themselves as test results: the cache only provides already
+orthogonalized null vectors and Galerkin 33-tensors.
 
-运行（需先 ``source ./env.sh``）：
+Run (after ``source ./env.sh``):
   python pyqcu/testing/qcu/strict/quda_comparison/component_cuda.py
 
-默认使用 data/ 中 16x32x32x48、E=12、nvi=1 的资产；结果写入
-pyqcu/testing/qcu/strict/quda_comparison/out/component_cuda.json。
+By default uses the 16x32x32x48, E=12, nvi=1 assets in data/; results are written to
+pyqcu/testing/qcu/strict/quda_comparison/out/component_cuda.json.
 """
 import json
 import sys
@@ -32,7 +32,7 @@ MG_GRID = (2, 2, 2, 2)
 
 
 def _params(fine_lat, coarse_lat, device_type):
-    """构造只供组件 kernel 使用的独立参数/指针张量。"""
+    """Construct independent parameter/pointer tensors used only by component kernels."""
     p = define.params.clone()
     a = define.argv.clone()
     s = define.set_ptrs.clone()
@@ -56,13 +56,13 @@ def _params(fine_lat, coarse_lat, device_type):
     p[define._MG_LEVEL1_T_] = int(coarse_lat[3])
     a[define._MASS_] = 0.05
     a[define._ATOL_] = 1e-6
-    # device_type 只用于让调用点明确该张量属于哪一设备；当前数据类型固定 c64。
+    # device_type only makes explicit which device the tensor belongs to at the call site; data type currently fixed to c64.
     del device_type
     return p, a, s
 
 
 def _rel(a, b):
-    """返回 L2 相对差及最大绝对差。"""
+    """Return L2 relative difference and maximum absolute difference."""
     d = (a - b).reshape(-1)
     den = torch.linalg.norm(b.reshape(-1)).item()
     return (float(torch.linalg.norm(d).item() / max(den, 1e-30)),
@@ -93,7 +93,7 @@ def main():
 
     lonv, hnn, hdg, sit = load_stencil(list(full_lat), E=E, nvi=1,
                                         device=device)
-    # 10 维块布局的连续内存就是 kernel 所需的 [E,e,Xf,Yf,Zf,Tf]。
+    # Contiguous memory in the 10-dimensional block layout is the kernel-required [E,e,Xf,Yf,Zf,Tf].
     if tuple(lonv.shape) != (E, 12, 8, 2, 16, 2, 16, 2, 12, 2):
         raise ValueError(f"unexpected lonv shape: {tuple(lonv.shape)}")
     p, a, s = _params(fine_lat, coarse_lat, device)
@@ -110,8 +110,8 @@ def main():
         "device_name": torch.cuda.get_device_name(dev_id),
     }
     try:
-        # CPU 生成后拷贝，避免在不带 sm_60 PyTorch kernel 的 P100 上误触发
-        # torch.randn/arange CUDA kernel；本脚本的单卡规范是 V100。
+        # Generate on CPU then copy, avoiding accidentally triggering on P100 without sm_60 PyTorch kernels
+        # torch.randn/arange CUDA kernels; this script's single-GPU standard is V100.
         nf = int(np.prod(fine_lat))
         nc = int(np.prod(coarse_lat))
         base_f = torch.arange(E * nf, dtype=torch.float32).reshape(E, *fine_lat)
@@ -161,8 +161,8 @@ def main():
             "pass": bool(rp_rel < 1e-5),
         }
 
-        # 同一粗输入同时走窄/宽 C++ kernel 与 Python 参考；窄核只包含
-        # sitting + 8 nearest terms，宽核再加 24 个 diagonal terms。
+        # Same coarse input goes through narrow/wide C++ kernels and Python reference simultaneously; narrow kernel contains only
+        # sitting + 8 nearest terms, wide kernel adds 24 diagonal terms.
         coarse_in = (torch.sin(base_c * 0.013) +
                      1j * torch.cos(base_c * 0.017)).to(torch.complex64).to(device)
         narrow_cpp = torch.empty_like(coarse_in)
@@ -184,8 +184,8 @@ def main():
             qcu.applyMultigridCoarseDslashWideQcu(
                 wide_cpp, coarse_in, sit, hnn, hdg, s, p)
 
-        # stack() 每次调用窄核会产生临时张量；预先固定指针，计时才只包含
-        # 组件调用本身。
+        # stack() produces temporary tensors on each narrow-kernel call; pin pointers beforehand so timing includes only
+        # the component call itself.
         hopping = torch.stack((hnn[0], hnn[1]), dim=0).contiguous()
 
         def narrow_call_fixed():

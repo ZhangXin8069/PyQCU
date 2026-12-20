@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyCloverQcu/applyCloversQcu 的构造与逆一致性。"""
+"""Single-function test: construction and inverse consistency of applyCloverQcu/applyCloversQcu."""
 from __future__ import annotations
 import json
 import torch

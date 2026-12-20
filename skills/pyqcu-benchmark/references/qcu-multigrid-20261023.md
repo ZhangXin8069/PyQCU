@@ -245,17 +245,17 @@ cgroup 未完成，且没有 QUDA 同窗。
 > `git show <commit>:<path>` 读取原文件。
 
 - 决策文档：[`docs/qcu_mg_benchmark_decisions_20261023.md`](../../../docs/qcu_mg_benchmark_decisions_20261023.md)
-- Strict skip：[`strict-skip.json`](../../../logs/qcu_l24x64_mpi_20261023/strict-skip.json)
-- 2-rank 2-level PASS：[`cuda-legacy-2l-deflate.json`](../../../data/logs/qcu_l24x64_mpi_20261023/multi2/cuda-legacy-2l-deflate.json)
-- 修复后单 rank 2L/3L/4L：[`qcu_mg_final_20261023`](../../../logs/qcu_mg_final_20261023)
-- 修复后 2-rank 2L/3L/4L：[`qcu_mg_final_20261023`](../../../data/logs/qcu_mg_final_20261023)
-- 16^4 完整矩阵：[`summary.json`](../../../logs/qcu_mg_matrix_16cubed_20261023/summary.json)
-- 跨实现 parity：[`summary.json`](../../../logs/qcu_16cubed_quick_20261023/parity/summary.json)
-- BiCGStab 对照：[`qcu_bicgstab_final_20261023`](../../../logs/qcu_bicgstab_final_20261023)
-- L32 汇总：[`summary.json`](../../../logs/qcu_l32x64_mpi_20261023/summary.json)
-- L32 odd cache build：[`legacy-cache-odd-schur-2l-build.json`](../../../logs/qcu_l32x64_mpi_20261023/legacy-cache-odd-schur-2l-build.json)
-- L32 BiCGStab：[`summary.json`](../../../logs/qcu_l32x64_mpi_20261023/bicgstab_three_way/summary.json)
-- QUDA MG status：[`quda-multigrid-status.json`](../../../logs/qcu_l32x64_mpi_20261023/quda-multigrid-status.json)
+- Strict skip：`strict-skip.json`
+- 2-rank 2-level PASS：`cuda-legacy-2l-deflate.json`
+- 修复后单 rank 2L/3L/4L：`qcu_mg_final_20261023`
+- 修复后 2-rank 2L/3L/4L：`qcu_mg_final_20261023`
+- 16^4 完整矩阵：`summary.json`
+- 跨实现 parity：`summary.json`
+- BiCGStab 对照：`qcu_bicgstab_final_20261023`
+- L32 汇总：`summary.json`
+- L32 odd cache build：`legacy-cache-odd-schur-2l-build.json`
+- L32 BiCGStab：`summary.json`
+- QUDA MG status：`quda-multigrid-status.json`
 - rank validator：[`mpi_ranks_power_of_two.py`](../../../pyqcu/testing/simple/mpi/mpi_ranks_power_of_two.py)
 
 引用 JSON 时只读取上述字段和对应 side record；不要复制大段原始 JSON，也不要把

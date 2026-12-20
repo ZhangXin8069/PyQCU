@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""重复测量 dev87 的单 P100 / 双 P100 Clover MultiGrid 吞吐。
+"""Repeatedly measure single-P100 / dual-P100 Clover MultiGrid throughput from dev87.
 
-该程序复用 ``run_multigpu._run_one`` 的真实 C++ 后端路径。每个 repeat
-先运行一张 P100，再运行两张 P100；两者都在同一正式大格、同一 Gauge/Clover、
-同一 coarse cache 和同一参数下求解。双卡模式是线程×GPU 的独立完整问题
-并发，不是一个问题的空间域分解，因此结果只解释为并行吞吐/线程隔离。
+This program reuses the real C++ backend path of ``run_multigpu._run_one``. Each repeat
+first runs one P100, then two P100s; both solve on the same official large lattice, same Gauge/Clover,
+same coarse cache, and same parameters. Dual-GPU mode runs independent full problems as thread×GPU
+concurrency, not spatial domain decomposition of one problem, so results are interpreted only as parallel throughput/thread isolation.
 """
 
 from __future__ import annotations

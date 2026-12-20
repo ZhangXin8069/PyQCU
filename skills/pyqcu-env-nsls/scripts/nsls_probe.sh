@@ -83,9 +83,9 @@ echo "thp_enabled    = $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/
 
 echo
 echo "=== 5-8. toolchain, python stack, MPI binding, KUPL binding"
-# 全部在**同一个子 shell** 里做：HPCKit 的 setvars.sh 必须用 `.` 载入，而它设的
-# PATH/LD_LIBRARY_PATH 只在那个 shell 里有效。把它写成一整块，别指望变量带回来
-# （实测：分开做时 mpicc 报 libopen-pal.so.40 找不到）。
+# Do everything in the **same subshell**: HPCKit's setvars.sh must be loaded with `.`, and the
+# PATH/LD_LIBRARY_PATH it sets are valid only inside that shell. Write it as one whole block; do not
+# expect those variables to propagate back (measured: when split, mpicc reports libopen-pal.so.40 not found).
 (
   . "$HPCKIT/setvars.sh" >/dev/null 2>&1
   export PATH="$HPCKIT/hmpi/bisheng/release/hmpi/bin:$CONDA/bin:$PATH"
@@ -161,8 +161,8 @@ CBIND
 
   echo
   echo "=== 8. KUPL topology report (configs A / B / C)"
-  # 先校验库本身：绑定结论只有在库对得上时才成立（陷阱 21）。少于 41 个导出符号
-  # 就是过期库，此时任何"绑定没生效"的结论都是误判。
+  # First validate the library itself: binding conclusions hold only when the library matches (trap 21).
+  # Fewer than 41 exported symbols means a stale library; any "binding did not take effect" conclusion is a misdiagnosis.
   KUPL_LIB="${PYQCU_KUPL_LIB:-$REPO/cpp/kupl/qcu/libqcu.so}"
   KUPL_LIB=$(readlink -f "$KUPL_LIB" 2>/dev/null || echo "$KUPL_LIB")
   exports=$(nm -D --defined-only "$KUPL_LIB" 2>/dev/null | grep -c ' T ')
@@ -198,10 +198,10 @@ PYKUPL
     run_config() {
       label="$1"; bindto="$2"; shift 2
       echo "-- $label"
-      # 不用窄 grep 直接吞掉输出：先保留原始输出，只有确实出现拓扑行时才裁剪；
-      # 否则把过滤噪声后的原始输出打出来，让 ValueError/ImportError 这类不匹配
-      # 期望模式的信息仍然可见（本脚本曾因 set_ptrs=100 的 ValueError 被吞而
-      # 留下空白的 B/A/C 段）。
+      # Do not swallow the output with a narrow grep: keep the raw output first and trim only if a topology line appears;
+      # otherwise print the raw output with filter noise removed, so messages that do not match the expected
+      # pattern (ValueError/ImportError, etc.) remain visible (this script once swallowed the ValueError from set_ptrs=100
+      # and left empty B/A/C sections).
       raw=$(env KUPL_TOPOLOGY_REPORT=1 OMP_NUM_THREADS=18 "$@" \
         mpirun -np 2 --map-by ppr:1:numa --bind-to "$bindto" \
         python3 "$SHARE/nsls_kupl_probe.py" 2>&1 |
@@ -226,8 +226,8 @@ PYKUPL
 
 )
 echo "=== 9. scheduler view of this job"
-# 任务里**没有**暴露自己的 job id（实测 env 里只有 CCS_CLI_HOME / DONAU_UI_VERSION
-# 等，没有 DSUB_JOB_ID），所以按作业名反查。名字在 #DSUB -n 里固定为 nsls-probe。
+# The job does **not** expose its own job id (measured: env has only CCS_CLI_HOME / DONAU_UI_VERSION
+# etc., no DSUB_JOB_ID), so look it up by job name. The name is fixed as nsls-probe in #DSUB -n.
 if command -v djob >/dev/null 2>&1; then
   djob -n nsls-probe -l 2>&1 | head -4
   echo "-- detail of the newest one:"

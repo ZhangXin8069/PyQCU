@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QUDA Wilson dslash 单功能测试与 PyQCU 参考。"""
+"""QUDA Wilson dslash single-function test and PyQCU reference."""
 import torch
 import os
 from pyqcu.testing.quda.common import *

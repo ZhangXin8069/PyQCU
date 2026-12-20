@@ -1,4 +1,4 @@
-"""Canonical full-null-vector 预处理器的秒级、CPU-only 协议测试。"""
+"""Seconds-scale, CPU-only protocol test for the canonical full-null-vector preprocessor."""
 
 from __future__ import annotations
 

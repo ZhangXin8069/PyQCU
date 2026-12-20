@@ -1,14 +1,16 @@
-"""显存有界的 strict Clover multigrid CUDA 求解器。
+"""Memory-bounded strict Clover multigrid CUDA solver.
 
-生产拓扑固定为一个 Python 进程对应一个 MPI rank、对应一张
-GPU/DCU/GPGPU。一个 ``StrictMultigrid`` 只管理当前进程绑定的
-一张设备；跨设备并行必须由 MPI 多 rank 完成，不得在单进程内复制该求解器
-来冒充一次分布式 solve。
+The production topology fixes one Python process per MPI rank, hence per
+GPU/DCU/GPGPU.  A single ``StrictMultigrid`` manages only the one device bound
+to the current process; cross-device parallelism must be done by MPI multi-rank,
+not by duplicating this solver within one process to fake a distributed solve.
 
-该路径与旧 ``applyCloverMultigridQcu`` 并列：fine 层求解目标奇偶的归一化
-Clover Schur 系统，预条件器执行 fine MR -> parity R -> strict coarse V-cycle ->
-parity P -> fine MR，外层使用 C++ fused 右预条件 FGMRES。粗层 hierarchy
-常驻，Krylov workspace 在首次求解时一次分配并复用，迭代内不扩张显存。
+This path coexists with the legacy ``applyCloverMultigridQcu``: the fine level
+solves the target-parity normalized Clover Schur system, the preconditioner
+runs fine MR -> parity R -> strict coarse V-cycle -> parity P -> fine MR, and
+the outer solver uses C++ fused right-preconditioned FGMRES.  Coarse hierarchies
+stay resident, and Krylov workspace is allocated once on the first solve and
+reused, so device memory does not grow during iterations.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from pyqcu.torch.solver._multigrid_core import QcuStrictAssetBinding
 
 def _strict_cuda_runtime_descriptor(
         hierarchy: Any, params: torch.Tensor) -> Dict[str, Any]:
-    """提取 setup 前即可获得的 rank-local hierarchy/params 几何。"""
+    """Extract rank-local hierarchy/params geometry available before setup."""
 
     if (hasattr(params, "device") and
             (params.device.type != "cpu" or not params.is_contiguous())):
@@ -84,7 +86,7 @@ def _strict_cuda_runtime_descriptor(
 
 def _collective_strict_cuda_preflight(
         hierarchy: Any, params: torch.Tensor) -> StrictMpiPreflightResult:
-    """在 hierarchy setup/CUDA 分配前执行 production fail-closed。"""
+    """Run production fail-closed validation before hierarchy setup/CUDA allocation."""
 
     comm = strict_mpi_world_communicator()
     return collective_validate_strict_runtime(
@@ -95,18 +97,20 @@ def _collective_strict_cuda_preflight(
 
 
 class StrictMultigrid:
-    """Clover odd-Schur + strict coarse hierarchy 的 CUDA 求解器。
+    """CUDA solver for the Clover odd-Schur system with a strict coarse hierarchy.
 
-    ``hierarchy`` 必须是已配置为 ``target_parity=0/1`` 的
-    :class:`pyqcu.torch.solver.StrictMultigrid`；fine 层使用对应目标奇偶的归一化
-    Clover MATPC。``params`` 提供 fine lattice/MPI/dtype
-    协议；粗层几何由 hierarchy 覆盖写入。默认将 Krylov arena 限制在
-    512 MiB，并按 fused 总 workspace（含两份 coarse transfer field）自动
-    缩短 restart，而不是超预算分配。
+    ``hierarchy`` must be a :class:`pyqcu.torch.solver.StrictMultigrid` already
+    configured with ``target_parity=0/1``; the fine level uses the normalized
+    Clover MATPC for the corresponding target parity.  ``params`` provides the
+    fine lattice/MPI/dtype protocol; coarse-level geometry is overwritten from
+    the hierarchy.  By default the Krylov arena is limited to 512 MiB, and
+    restart is automatically shortened according to the fused total workspace
+    (including two coarse transfer fields) instead of allocating over budget.
 
-    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
-    ``StrictMultigridDeprecationWarning``。除非用户强制要求动 Strict-MG，
-    后续批次不更新或优化本类。
+    **De facto deprecated (2026-12-09)**: interface retained for comparison/
+    reference only; construction emits ``StrictMultigridDeprecationWarning``.
+    Unless the user explicitly requires work on Strict-MG, future batches do
+    not update or optimize this class.
     """
 
     variant = "strict"
@@ -288,7 +292,7 @@ class StrictMultigrid:
     def solve(self, full_rhs: torch.Tensor, x0: Optional[torch.Tensor] = None,
               out: Optional[torch.Tensor] = None, tol: Optional[float] = None,
               max_iter: Optional[int] = None) -> torch.Tensor:
-        """求解完整 parity-split Clover 系统并重构 even 分量。"""
+        """Solve the full parity-split Clover system and reconstruct the even component."""
         if self._closed:
             raise RuntimeError("CUDA StrictMultigrid 已关闭")
         if tuple(full_rhs.shape) != self.full_shape or not full_rhs.is_contiguous():
@@ -366,7 +370,7 @@ class StrictMultigrid:
         return out
 
     def memory_report(self) -> Dict[str, Any]:
-        """返回本求解器可精确归属的显存字节账本。"""
+        """Return the device-memory byte ledger that this solver can attribute exactly."""
         if self._closed:
             raise RuntimeError("CUDA StrictMultigrid 已关闭")
         binding = ({"resident_bytes": 0, "omitted_raw_bytes": 0}

@@ -2,13 +2,13 @@ from mpi4py import MPI
 import numpy as np,numpy
 import math
 import matplotlib.pyplot as plt
-import include.include_object as object 
+import include.include_object as object
 import gvar as gv,gvar
 import sys
 import random
 import pickle
 from timeit import default_timer as timer
-import pandas 
+import pandas
 import gc
 
 
@@ -70,8 +70,8 @@ def include_bin():
     if (rank==0):
         print('cfg_list=',cfg_list)
         print(f'>>>>>>>>>>>>>>>>num_cfg={len(cfg_list)}<<<<<<<<<<<<<<<<<<<<<')
- 
-    def readpart(keys,symmetry): 
+
+    def readpart(keys,symmetry):
         # two_pt = object.Correlator()
         if rank==0:
             print("read origin file:","\"",keys,"\"")
@@ -90,8 +90,8 @@ def include_bin():
         else:
             del two_pt
             return 0
-    
-    # readpart(key_PPwp[0], symmetry=0) 
+
+    # readpart(key_PPwp[0], symmetry=0)
     input_path = arr_input_path[0]
     if (rank==0):
         tic = timer()
@@ -174,19 +174,19 @@ def plot_bin( x_plot,y_plot,ylabel,title,figure_path):
     import gvar as gv
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     color=["blue","green","red","blue","green","red","blue","green","red"]
     ax1 = plt.axes(size)
 
-    ax1.errorbar( 
-        x_plot, 
+    ax1.errorbar(
+        x_plot,
         [y_plot[i].mean for i in range(y_plot.shape[0])],
         yerr=[y_plot[i].sdev for i in range(y_plot.shape[0])],
         ecolor="red",
         linewidth=0 ,elinewidth=3,
         marker='o', markersize=10,color="red",
-        capthick=5,                         # 误差帽宽度
-        capsize=5,                          # 误差帽大小
+        capthick=5,                         # Error cap width
+        capsize=5,                          # Error cap size
         mew=1,
         linestyle="none",
         fillstyle='none'
@@ -196,40 +196,40 @@ def plot_bin( x_plot,y_plot,ylabel,title,figure_path):
                     frameon=False,
                     fontsize=30)
 
-    plt.grid(False) 
-    plt.xlabel(r'bin',fontsize=30,labelpad = 3)	# x轴标题
-    plt.ylabel(ylabel,fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-    # plt.gca().set( ylim=( 0.08, 0.1) ) 
-    ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'bin',fontsize=30,labelpad = 3)	# x-axis title
+    plt.ylabel(ylabel,fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+    # plt.gca().set( ylim=( 0.08, 0.1) )
+    ax1.tick_params(axis='both',colors='black'), ## Set axis colors
     ax1.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax1.minorticks_on()    ##开启副刻度
-    ax1.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax1.minorticks_on()    ## Enable minor ticks
+    ax1.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(fontsize=30)
-    ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     # plt.gca().set( xlim=(0, xlimend))
 
-    ##抬头
+    ## Title
     plt.title(title, fontsize=30,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax1.spines['bottom'].set_linewidth(bwith)
     ax1.spines['left'].set_linewidth(bwith)
     ax1.spines['top'].set_linewidth(bwith)
@@ -245,7 +245,7 @@ def plot_bin( x_plot,y_plot,ylabel,title,figure_path):
     plt.savefig(f'{figure_path}')
     return 0
 
-    
+
 
 
 

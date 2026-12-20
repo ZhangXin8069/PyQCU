@@ -12,39 +12,51 @@
 #include "./lattice_wilson_dslash.h"
 namespace qcu {
 // #define PRINT_MULTI_GPU_CLOVER_BISTABCG
-// ALGORITHM-NOTE (2026-12-18): LatticeCloverBistabCg 是 standalone Clover
-// BiCGStab（G40/AC9R 的 applyCloverBistabCgQcu 后端），核心为奇偶 Schur
-// (MATPC) 系统：
-//   1. `prepare()`: 由全格 RHS (b_e,b_o) 构造 odd-Schur 右端 b__o
-//      （含 A_ee^{-1} 与 D_eo/D_oe 的 κ 因子，见 bistabcg_give_b__o）；
-//   2. `_run()`: 在奇半场（或其对称预条件形式）上做 BiCGStab；每条 return
-//      路径把迭代数写入 set_ptr->last_iterations。b__o/预条件 RHS 的预处理在
-//      `init()` 调用的 `prepare()` 中完成，解的偶半场重建在 `run()` 中完成。
-//   3. `run()`: 求解完成后重建共轭半场 x_e（或 even-PC 的 x_o），写回全格。
-// 预条件（`_refresh_parity()`，都可通过环境变量覆盖用于 A/B）：
-//   * 默认 symmetric odd-Schur：M_sym = I - κ² A_oo^{-1} D_oe A_ee^{-1} D_eo，
-//     RHS = A_oo^{-1} b__o（!even_pc_ 路径，含单 rank；单 rank 走 fused
-//     `run_eo_clover`/`run_oe_clover` 路径；实测 L24 r4 22 vs 33 it）。
-//   * even-even 对称预条件（`PYQCU_CLOVER_BISTABCG_EVEN`）：仅在非单 rank
-//     （multi-rank）的 symmetric 求解默认开启（`!solver_single_rank`），
-//     单 rank 固定走 fused symmetric odd-Schur 路径；大格 c128 full
-//     （rank-local parity volume >=6e5、非 mixed）自动回落 odd-Schur，
-//     显式 env=0 可关；env=1 不能解除单 rank 限制。
-//     解 M_even x_e = A_ee^{-1}(b_e + κ D_eo A_oo^{-1} b_o)。
-//   * `PYQCU_BISTABCG_ODD_ONLY` 或 `clover_odd_inv == clover_even_inv` alias
-//     时 fail-closed 回退无条件 odd-Schur（null-vector builder 只提供
-//     A_ee^{-1} 与 A_oo；把 alias 当 A_oo^{-1} 会毁掉粗空间，2026-12-17 严重
-//     测量错误）。任何新增预条件变体都必须维持这一 fail-closed 检查。
-// 数值/精度：
-//   * `_run()` 用相对容差 tolerance = max(atol, 4ε)，判定递推残差
-//     ||r||² <= tolerance² ||b__o||²；单 rank fast path 每 2 迭代查一次
-//     `r,r`（`convergence_chunk` 语义，见注释），多 rank 每轮有全局归约
-//     （存在一迭代滞后）；求解器内不强制真残差，由驱动/verify 独立算。
-//   * cold start 为 x=0（`_run_init`），与 QUDA use_init_guess=NO 一致；
-//     `_MG_USE_INIT_GUESS_` 时保留 fermion_out 奇半的 x0 并先算 r=b-Ax0。
-//   * 混合精度 G40 见下方 mixed 段（与 Legacy-MG mixed hierarchy 严格区分，
-//     I31 更正）；`compact_clover_` 是 36-complex Hermitian 压缩 6×6 特化，
-//     开关 `PYQCU_CLOVER_COMPACT`。
+// ALGORITHM-NOTE (2026-12-18): LatticeCloverBistabCg is the standalone Clover
+// BiCGStab backend (the G40/AC9R applyCloverBistabCgQcu backend), centered on
+// the odd-even Schur (MATPC) system:
+//   1. `prepare()`: constructs the odd-Schur right-hand side b__o from the
+//      full-lattice RHS (b_e,b_o) (including A_ee^{-1} and D_eo/D_oe κ factors;
+//      see bistabcg_give_b__o);
+//   2. `_run()`: runs BiCGStab on the odd half (or its symmetric preconditioned
+//      form); every return path writes the iteration count to
+//      set_ptr->last_iterations. Preprocessing of b__o/preconditioned RHS is
+//      done in `prepare()` called from `init()`, and even-half reconstruction of
+//      the solution is done in `run()`.
+//   3. `run()`: after solving, reconstructs the conjugate half x_e (or even-PC's
+//      x_o) and writes back the full lattice.
+// Preconditioning (`_refresh_parity()`, all overridable via environment
+// variables for A/B):
+//   * Default symmetric odd-Schur: M_sym = I - κ² A_oo^{-1} D_oe A_ee^{-1} D_eo,
+//     RHS = A_oo^{-1} b__o (!even_pc_ path, including single rank; single rank
+//     uses fused `run_eo_clover`/`run_oe_clover` paths; measured L24 r4 22 vs
+//     33 it).
+//   * even-even symmetric preconditioning (`PYQCU_CLOVER_BISTABCG_EVEN`): on by
+//     default only for non-single-rank (multi-rank) symmetric solves
+//     (`!solver_single_rank`); single rank always uses the fused symmetric
+//     odd-Schur path; large-lattice c128 full (rank-local parity volume >=6e5,
+//     not mixed) automatically falls back to odd-Schur; explicit env=0 disables
+//     it; env=1 cannot lift the single-rank restriction.
+//     Solves M_even x_e = A_ee^{-1}(b_e + κ D_eo A_oo^{-1} b_o).
+//   * `PYQCU_BISTABCG_ODD_ONLY` or when clover_odd_inv == clover_even_inv alias,
+//     fail-closed fallback to unconditional odd-Schur (the null-vector builder
+//     only provides A_ee^{-1} and A_oo; treating the alias as A_oo^{-1} would
+//     destroy the coarse space, a severe measurement error on 2026-12-17). Any
+//     new preconditioner variant must keep this fail-closed check.
+// Numerical/precision:
+//   * `_run()` uses relative tolerance tolerance = max(atol, 4ε), judging the
+//     recurrence residual ||r||² <= tolerance² ||b__o||²; the single-rank fast
+//     path checks `r,r` every 2 iterations (`convergence_chunk` semantics, see
+//     comment), multi-rank performs a global reduction each iteration (with a
+//     one-iteration lag); the solver does not enforce a true residual internally,
+//     it is computed independently by the driver/verify.
+//   * cold start is x=0 (`_run_init`), consistent with QUDA
+//     use_init_guess=NO; with `_MG_USE_INIT_GUESS_`, preserves x0 pre-filled in
+//     the odd half of fermion_out and first computes r=b-Ax0.
+//   * Mixed precision G40 is in the mixed section below (strictly distinct from
+//     Legacy-MG mixed hierarchy, corrected in I31); `compact_clover_` is the
+//     36-complex Hermitian compressed 6x6 specialization, controlled by
+//     `PYQCU_CLOVER_COMPACT`.
 template <typename T> struct LatticeCloverBistabCg {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -1218,8 +1230,9 @@ template <typename T> struct LatticeCloverBistabCg {
         <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(p, 0.0,
                                                                       0.0);
     if(set_ptr->host_params[_MG_USE_INIT_GUESS_]){
-      // dev87 S3: warm start —— 保留调用方预填在 fermion_out 奇半的 x0
-      // （对标 quda use_init_guess；r 由下方 dslash+give_rr 真实计算）
+      // dev87 S3: warm start -- preserve the x0 pre-filled by the caller in the
+      // odd half of fermion_out (matching QUDA use_init_guess; r is computed
+      // honestly by dslash+give_rr below)
       dslash(r, x_o);
       if (debug) {
         printf("QCU_BISTABCG rank=%d stage=run_init_after_dslash\n",

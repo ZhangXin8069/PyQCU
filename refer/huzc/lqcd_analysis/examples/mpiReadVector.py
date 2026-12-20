@@ -3,7 +3,7 @@ import numpy as np
 import threading
 import sys
 lqcd_analysis = "/home/wsl//application/lqcd_analysis/"
-sys.path.append(lqcd_analysis) 
+sys.path.append(lqcd_analysis)
 
 from include.MPI.include_MPI_tool import MPI_init,MPI_task_distribution,MPI_pass_numarr,MPI_slice_extract,MPI_print,Comm_data_exchange
 from include import Inform_clover_U
@@ -32,7 +32,7 @@ def main():
     #! initial MPI
     comm,mpisize, rank = MPI_init()
     root = (rank==0)
-    assert mpisize  == Gx*Gy*Gz*Gt 
+    assert mpisize  == Gx*Gy*Gz*Gt
     MPI_print(clover.cfg_name)
     MPI_print(clover.size)
     cfg_name = clover.cfg_name
@@ -53,20 +53,20 @@ def main():
         )
         eigranV = dist.EigRan_vector( Neig = Neig,Nrv=Nrv,eigenField=eigenField,randField=ranV )
     else: eigranV = eigenField
-    data_each = eigranV.load_eigenField_t( t=(1+rank*Lt)//(latt_size[3]) )  # 每个进程加载不同时间片的eigenField数据
+    data_each = eigranV.load_eigenField_t( t=(1+rank*Lt)//(latt_size[3]) )  # Each process loads eigenField data for a different time slice
     print(data_each.shape)
-    data_shape = (Lt,Neig+Nrv,Lz,Ly,Lx,3)  
-    
+    data_shape = (Lt,Neig+Nrv,Lz,Ly,Lx,3)
+
     vector_allt = np.zeros(data_shape, dtype=complex)
 
-    for it in range(Lt):   vector_allt[it] = eigranV.load_eigenField_t( t=(it+rank*Lt) )  
+    for it in range(Lt):   vector_allt[it] = eigranV.load_eigenField_t( t=(it+rank*Lt) )
     print(vector_allt.shape)
 
     vecCommExchange = Comm_data_exchange(data = vector_allt, axis = 0)
     eigranV.InitVectorCommExchange(nw = 40)
     tList = [2,30,15,10,23]
     for t in tList:
-        if root: 
+        if root:
             vecLoad = eigranV.load_eigenField_t(t)
             print(vecLoad[10,4,5,4,:])
         beGot  = vecCommExchange.get_data(t).copy()

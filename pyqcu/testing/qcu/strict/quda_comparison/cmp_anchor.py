@@ -1,8 +1,8 @@
-"""quda_comparison G4.1 约定锚定：用 Python 参考全算子 M 对双方解做残差交叉验证。
+"""quda_comparison G4.1 convention anchor: cross-validate both solutions with the Python reference full operator M residual.
 
-r_x = b - M x 的相对范数判定各侧解在"同一算子定义"下是否自洽：
-  - 若 quda 解与 PyQCU 解都在 Python-M 下残差小 -> 算子同义，差异来自求解器容差
-  - 若仅一侧小 -> 该侧与 Python-M 约定一致，另一侧存在尺度/布局错位
+The relative norm of r_x = b - M x determines whether each side's solution is self-consistent under "the same operator definition":
+  - if both quda and PyQCU solutions have small residuals under Python-M -> operators are equivalent; the difference comes from solver tolerance
+  - if only one side is small -> that side agrees with the Python-M convention; the other side has scale/layout misalignment
 """
 import sys
 from pathlib import Path
@@ -19,7 +19,7 @@ OUT = Path(__file__).resolve().parent / "out"
 
 
 def full_res(x_full_dev, U_full, cl, src_full, kappa):
-    """dev84 配方：||give_wilson+give_clover - b|| / ||b||。"""
+    """dev84 recipe: ||give_wilson+give_clover - b|| / ||b||."""
     r = dslash.give_wilson(x_full_dev, U_full, kappa, True) \
         + dslash.give_clover(x_full_dev, cl) - src_full
     return float(tools.norm(r) / tools.norm(src_full))

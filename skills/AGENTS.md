@@ -51,6 +51,11 @@ PyQCU 项目专用技能库：每个技能一个子目录，内含 `SKILL.md`（
 
 ## 文档范式
 
+**语言规范（硬性，2026-12-20）**：第一方代码注释与 docstring 统一使用规范英文（面向
+后续 agent/开发者），新增或修改代码时同步把触碰到的中文注释改为英文；`docs/**`、
+`logs/**`、`skills/**` 正文以中文为主（面向开发者）；`README.md`/`README.zh-CN.md`
+与 ReadTheDocs `docs/en`/`docs/zh` 中英文并行（面向用户）。历史日志原件只读保留。
+
 frontmatter：name 与目录名一致 + description 写触发场景（何时使用）；正文为目录技能文档
 （Files / Exported API / Key Anti-Patterns / Lessons）。项目知识条目须带实测数字与
 可复现出处；tag 报告用 `git show <tag>:<path>` 引用，不写工作区 `logs/<tag>/...`

@@ -9,7 +9,7 @@ CUDA = torch.device('cuda')
 DT = torch.complex64
 
 try:
-    LAT_F = [16, 16, 16, 8]        # lat_fine_odd 约定: [Lx,Ly,Lz,Lt//2]
+    LAT_F = [16, 16, 16, 8]        # lat_fine_odd convention: [Lx,Ly,Lz,Lt//2]
     COARSE = [8, 8, 8, 4]
     E = 12
     U = _torch.zeros(size=[3, 3, 4] + [16, 16, 16, 16], dtype=DT, device=CUDA)
@@ -38,7 +38,7 @@ try:
     assert out.shape == v_c.shape and torch.isfinite(out.real).all()
     print(f"[C7] apply_stencil ok shape={tuple(out.shape)} norm={float(tools.norm(out)):.3e}", flush=True)
 
-    # 确定性: 同 lonv 二次构建逐元素一致
+    # Determinism: rebuilding twice from the same lonv is elementwise identical
     hnn2, hdg2, sit2 = build_stencil_local(lsch, lonv, E, LAT_F, COARSE,
                                            DT, CUDA, verbose=False)
     dmax = max(float((a - b).abs().max().item()) for a, b in ((hnn, hnn2), (hdg, hdg2), (sit, sit2)))

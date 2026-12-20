@@ -1,6 +1,6 @@
-# dev87 对照环境：优先使用仓库 data/quda-sm70-install，否则回退到旧的双精度构建；
-# 调用方仍可通过
-# 预先设置 QUDA_INSTALL/QUDA_BUILD_DIR 覆盖。LD_LIBRARY_PATH 前缀压过全局旧库。
+# dev87 comparison environment: prefer repository data/quda-sm70-install, otherwise fall back to the old double-precision build;
+# callers can still override by
+# presetting QUDA_INSTALL/QUDA_BUILD_DIR. LD_LIBRARY_PATH prefix takes precedence over the global old library.
 if [ -n "${BASH_SOURCE[0]-}" ]; then
     DEV87_ENV_FILE=${BASH_SOURCE[0]}
 elif [ -n "${ZSH_VERSION:-}" ]; then

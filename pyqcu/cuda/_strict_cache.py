@@ -1,13 +1,16 @@
-"""Strict MultiGrid CUDA runtime assets 的流式 HDF5 cache。
+"""Streaming HDF5 cache for Strict MultiGrid CUDA runtime assets.
 
-该模块只持久化求解期真正需要的 packed 资产：fine transition 的 blocked
-``V``、每条 transition 的 ``Yhat/(X, X^-1)``，以及递归 transition 的
-``V``。写入期间始终只保留一个 HDF5 句柄，并逐张量执行 device -> CPU ->
-HDF5；读取先逐块复核所有逻辑内容摘要，再逐张量、逐块执行
-HDF5 -> CPU -> device，避免额外聚合整个 hierarchy 的 host/device 副本。
+This module persists only the packed assets actually needed during solves: the
+fine transition's blocked ``V``, each transition's ``Yhat/(X, X^-1)``, and the
+``V`` of recursive transitions.  During writes it keeps exactly one HDF5 handle
+at a time and streams tensor by tensor device -> CPU -> HDF5; reads first verify
+all logical content digests chunk-wise, then stream tensor by tensor, chunk by
+chunk HDF5 -> CPU -> device, avoiding extra aggregated host/device copies of the
+whole hierarchy.
 
-cache 是按 identity 不可变的。发布使用同目录唯一临时文件和 ``link(2)``
-的 no-clobber 语义：完整文件才会原子出现，并发写入不会覆盖既有文件。
+The cache is immutable per identity.  Publication uses a unique temporary file
+in the same directory and the no-clobber semantics of ``link(2)``: only complete
+files appear atomically, and concurrent writers never overwrite existing files.
 """
 
 from __future__ import annotations
@@ -69,7 +72,7 @@ _DIGEST_TENSOR_SPEC_KEYS = frozenset({"digest_algorithm", "sha256"})
 
 
 class StrictRuntimeCacheConflictError(RuntimeError):
-    """目标 cache 已存在，但不能证明它与待写 identity 相同。"""
+    """The target cache already exists, but cannot be proven to match the identity being written."""
 
 
 class _CacheMiss(Exception):
@@ -81,7 +84,7 @@ class _CacheMiss(Exception):
 
 @dataclass
 class StrictRuntimeLevelAssets:
-    """一条 strict hierarchy transition 的运行期资产。"""
+    """Runtime assets of one strict hierarchy transition."""
 
     preconditioned_links: Any
     onsite_pair: Any
@@ -99,7 +102,7 @@ class StrictRuntimeLevelAssets:
 
 @dataclass
 class StrictRuntimeCacheAssets:
-    """一次 cache hit 后返回的完整、device-resident 资产集合。"""
+    """Complete, device-resident asset set returned after a cache hit."""
 
     fine_blocked_v: Any
     levels: tuple[StrictRuntimeLevelAssets, ...]
@@ -114,17 +117,17 @@ class StrictRuntimeCacheAssets:
 
     @property
     def null_vectors(self) -> tuple[Any, ...]:
-        """仅返回后续 transition 的递归 V；fine V 单独存放。"""
+        """Return only recursive V vectors of subsequent transitions; the fine V is stored separately."""
         return tuple(level.null_vectors for level in self.levels[1:])
 
     def to_runtime_levels(self) -> list[dict[str, Any]]:
-        """转换成 ``QcuStrictAssetBinding`` 可消费的 level mappings。"""
+        """Convert to level mappings consumable by ``QcuStrictAssetBinding``."""
         return [level.to_dict() for level in self.levels]
 
 
 @dataclass
 class StrictRuntimeCacheLoadResult:
-    """结构化 cache 查询结果；cache 内容问题均表现为明确 miss。"""
+    """Structured cache query result; all cache content problems appear as an explicit miss."""
 
     hit: bool
     reason: str
@@ -145,7 +148,7 @@ class StrictRuntimeCacheLoadResult:
 
 @dataclass(frozen=True)
 class StrictRuntimeCacheWriteResult:
-    """不可变 cache 写入结果。"""
+    """Immutable cache write result."""
 
     written: bool
     reason: str
@@ -157,7 +160,7 @@ class StrictRuntimeCacheWriteResult:
 
 
 def _normalise_json(value: Any, name: str) -> Any:
-    """转成严格 JSON 数据树；拒绝非字符串 key、NaN/Inf 和对象回退。"""
+    """Convert to a strict JSON data tree; reject non-string keys, NaN/Inf, and object fallback."""
 
     active: set[int] = set()
 
@@ -330,10 +333,11 @@ def make_strict_runtime_cache_manifest(
         *, fine_blocked_v: Any,
         levels: Sequence[Mapping[str, Any] | StrictRuntimeLevelAssets],
 ) -> dict[str, Any]:
-    """返回不含内容摘要、可用于加载端的结构 expected-contract。
+    """Return the structural expected-contract without content digests, usable by the loader.
 
-    文件内 v2 manifest 会额外包含每个 tensor 的 digest algorithm/SHA256；
-    调用方在资产尚未生成时只需提供这里返回的 shape/dtype/nbytes 契约。
+    The in-file v2 manifest additionally includes each tensor's digest algorithm/SHA256;
+    callers that only need to specify the contract before assets exist provide the
+    shape/dtype/nbytes contract returned here.
     """
     return _build_manifest(fine_blocked_v, _normalise_levels(levels))
 
@@ -341,7 +345,7 @@ def make_strict_runtime_cache_manifest(
 def _iter_tensor_slices(
         shape: Sequence[int], itemsize: int,
 ) -> Any:
-    """按 C-order 连续区间切片，单块不超过目标 host workspace。"""
+    """Slice contiguous C-order ranges so that no chunk exceeds the target host workspace."""
 
     extents = tuple(int(value) for value in shape)
     max_elements = max(1, int(_TENSOR_IO_CHUNK_BYTES) // int(itemsize))
@@ -446,7 +450,7 @@ def _write_cache_file(
         fine_blocked_v: Any,
         levels: tuple[StrictRuntimeLevelAssets, ...],
 ) -> None:
-    """使用一个 HDF5 handle 分块写入，并同步生成内容摘要。"""
+    """Write in chunks using one HDF5 handle, generating content digests along the way."""
     full_manifest = _full_manifest_copy(manifest)
     with h5py.File(path, "w") as handle:
         handle.attrs["schema"] = STRICT_RUNTIME_CACHE_SCHEMA
@@ -852,7 +856,7 @@ def _verify_tensor_digests(
         datasets: Mapping[str, h5py.Dataset],
         manifest: Mapping[str, Any],
 ) -> None:
-    """在任何 torch/device 分配前，逐块复核全部 tensor 内容。"""
+    """Before any torch/device allocation, verify all tensor contents chunk-wise."""
 
     for path, spec in manifest["tensors"].items():
         dataset = datasets[path]
@@ -924,7 +928,7 @@ def _read_existing_identity(path: str) -> tuple[dict[str, Any], str]:
 
 
 def _check_existing_target(path: str, identity_text: str) -> bool:
-    """返回是否已有同 identity cache；任何其他既有目标都拒绝覆盖。"""
+    """Return whether a same-identity cache already exists; refuse to overwrite any other existing target."""
     if not os.path.lexists(path):
         return False
     if os.path.islink(path) or not os.path.isfile(path):
@@ -949,11 +953,12 @@ def save_strict_runtime_cache(
         metadata: Any = None,
         stats: Any = None,
 ) -> StrictRuntimeCacheWriteResult:
-    """流式写入并原子发布一个 identity 不可变的 strict runtime cache。
+    """Stream-write and atomically publish an identity-immutable strict runtime cache.
 
-    若目标已是同 identity 的完整 cache，函数幂等返回 ``already_exists``；
-    若目标身份不同、损坏或是符号链接/目录，则抛出
-    :class:`StrictRuntimeCacheConflictError`，绝不覆盖。
+    If the target is already a complete cache with the same identity, the function
+    returns ``already_exists`` idempotently; if the target has a different identity,
+    is corrupt, or is a symlink/directory, it raises
+    :class:`StrictRuntimeCacheConflictError` and never overwrites.
     """
 
     target = os.path.abspath(os.fspath(path))
@@ -999,7 +1004,7 @@ def save_strict_runtime_cache(
         )
         _fsync_file(temporary)
         try:
-            # 同目录 hard-link 是原子 no-clobber 发布；随后移除临时名字。
+            # Same-directory hard-link is an atomic no-clobber publish; then remove the temporary name.
             os.link(temporary, target)
             published = True
         except FileExistsError:
@@ -1047,7 +1052,7 @@ def _cache_evidence(
         path: str, *, identity_text: str, metadata_text: str,
         stats_text: str, manifest_text: str,
         manifest: Mapping[str, Any]) -> dict[str, Any]:
-    """返回已逐张量验证的、可写入 benchmark JSON 的语义摘要。"""
+    """Return the semantic summary verified tensor by tensor, suitable for benchmark JSON."""
 
     return {
         "schema": STRICT_RUNTIME_CACHE_SCHEMA,
@@ -1078,12 +1083,13 @@ def load_strict_runtime_cache(
         device: Any = "cpu",
         expected_manifest: Mapping[str, Any] | None = None,
 ) -> StrictRuntimeCacheLoadResult:
-    """严格验证并逐张量加载 cache，返回明确的 hit/miss 原因。
+    """Strictly validate and load the cache tensor by tensor, returning explicit hit/miss reasons.
 
-    ``expected_manifest`` 可由 :func:`make_strict_runtime_cache_manifest`
-    生成，允许仅含结构字段，也接受 ``c64/c128`` 精度别名。无论是否提供，
-    文件内完整 manifest、dataset attrs 和逻辑内容 SHA256 都会在任何 device
-    transfer 前交叉校验。cache miss 不抛异常，调用参数非法则直接抛出。
+    ``expected_manifest`` may be generated by :func:`make_strict_runtime_cache_manifest`;
+    it may contain only structural fields and also accepts ``c64/c128`` precision aliases.
+    Regardless of whether it is provided, the complete in-file manifest, dataset attrs, and
+    logical content SHA256 are cross-checked before any device transfer.  A cache miss does
+    not raise; invalid call arguments raise directly.
     """
 
     target = os.path.abspath(os.fspath(path))
@@ -1205,7 +1211,7 @@ def inspect_strict_runtime_cache(
         path: str | os.PathLike[str], *, identity: Mapping[str, Any],
         expected_manifest: Mapping[str, Any] | None = None,
 ) -> StrictRuntimeCacheLoadResult:
-    """无 device transfer 地流式验证 cache，供父进程 merge/fair gate 使用。"""
+    """Stream-validate the cache without device transfer, for parent-process merge/fair gate."""
 
     target = os.path.abspath(os.fspath(path))
     if not isinstance(identity, Mapping):
@@ -1289,7 +1295,7 @@ def inspect_strict_runtime_cache(
     )
 
 
-# 与 pyqcu.tools.save/load 命名并存的显式读写别名。
+# Explicit read/write aliases coexisting with the pyqcu.tools.save/load naming.
 write_strict_runtime_cache = save_strict_runtime_cache
 read_strict_runtime_cache = load_strict_runtime_cache
 

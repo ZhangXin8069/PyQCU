@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Real-operator tests for pyqcu.laplace_matvec and pyqcu.laplace_eigen."""
 from __future__ import annotations
 

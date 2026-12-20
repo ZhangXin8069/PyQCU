@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Backend-neutral multigrid selector.
 
 Concrete Torch, CUDA and KUPL hierarchies remain in their backend packages;

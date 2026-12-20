@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyWilsonDslashQcu 与 PyQCU Wilson 参考。"""
+"""Single-function test: applyWilsonDslashQcu and the PyQCU Wilson reference."""
 from __future__ import annotations
 import json
 import os

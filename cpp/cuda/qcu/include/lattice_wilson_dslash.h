@@ -30,34 +30,42 @@ inline cudaEvent_t dslash_event(int slot) {
   return cache.ev[slot];
 }
 } // namespace dslash_detail
-// ALGORITHM-NOTE (2026-12-18): LatticeWilsonDslash 是 Wilson dslash 的调度
-// 封装（含可选 Clover/A_ee^{-1} 融合与四方向边界相位）：
-//   * `run/run_eo/run_oe/run_eo_dag/run_oe_dag` 通过 5 份 device_params
-//     （even/odd × dag/no_dag）选择 hop 方向与 dagger；`run_eo(oe)` 计算
-//     D_eo/D_oe，带 κ 因子与相位符号（`dagger_val = ±1`）。
-//   * `run_mpi` 两条路径：
-//       - 单 rank（或 `_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_`）：
-//         全 site 融合 kernel `wilson_dslash<T, ApplyClover, HopPhase>`，
-//         一次 launch 完成 8 个 hop；不触发 MPI；`skip_final_sync_` 时由
-//         main-stream 顺序保证可见性（MG fast path 实测省 ~170 µs/次）。
-//       - 多 rank：分方向 send/recv kernel（旧路径 x/y/z/t 各自 stream_dims
-//         并行；2026-12-16 单流 fast path 改回 main stream 并用事件/专用
-//         copy stream 重叠）+ inside kernel；inside 里已含 x/y/z 的本地 wrap，
-//         t 方向即使 grid_t=1 也保留 split recv 路径；`PYQCU_MPI_DEVICE_AWARE`
-//         决定 MPI 直接读设备缓冲（device-aware）还是经 pinned host 中转；
-//         非 device-aware 时用 copy stream (stream_dims[0]) 把 D2H/H2D 与
-//         inside kernel、MPI 交换重叠（算术与 kernel 顺序不变，bit-identical）。
-//   * 相位：`HopPhase=false` 模板实例不读 hop sign，与无相位构建逐位一致；
-//     非平凡相位走 `<T, ..., true>`，按 `_HOP_SIGN_BASE_` 与 `_HOP_POS_BASE_`
-//     在正确的 hop（含 tagged window 内部边界位置）取负。
-//   * `run_eo_clover/run_oe_clover/..._dag_clover` 是单 rank 融合特化：
-//     Wilson 核内直接读取 Clover 块（`block_diagonal` 参数选择 6×6 或
-//     12×12 乘）并把 A_ee^{-1}/A_oo^{-1} 融进 eo/oe 步；多 rank 必须退回
-//     `run_eo` + 单独 clover.give()（`require_single_rank_clover()` 强制）。
-//     相位非平凡时必须走 `<T,true,true>` 实例（历史上无条件 HopPhase=false
-//     曾把反周期 t 边界的 eo/eo 路径变成周期算符，见下方 2026-12-06 注释）。
-//   * Laplacian/Gauss/stout 也只借用本类的 `run_mpi` 调度与相位 hop sign；
-//     3D Laplacian 的 lat_t=1 几何在 LatticeSet::give() 中特判。
+// ALGORITHM-NOTE (2026-12-18): LatticeWilsonDslash is the Wilson dslash dispatch
+// wrapper (with optional Clover/A_ee^{-1} fusion and four-direction boundary
+// phase):
+//   * `run/run_eo/run_oe/run_eo_dag/run_oe_dag` select hop direction and dagger
+//     through 5 device_params sets (even/odd x dag/no_dag); `run_eo(oe)` computes
+//     D_eo/D_oe, including the κ factor and phase signs (`dagger_val = ±1`).
+//   * `run_mpi` has two paths:
+//       - single rank (or `_WILSON_AND_LAPLACIAN_TEST_SINGLE_IN_MULTI_`):
+//         all-site fused kernel `wilson_dslash<T, ApplyClover, HopPhase>`, one
+//         launch performs all 8 hops; no MPI is triggered; with
+//         `skip_final_sync_`, main-stream ordering guarantees visibility
+//         (measured MG fast path saving ~170 µs per call).
+//       - multi-rank: per-direction send/recv kernels (old path used separate
+//         stream_dims per x/y/z/t; since 2026-12-16 the single-stream fast path
+//         returns to the main stream and overlaps using events/a dedicated copy
+//         stream) + inside kernel; inside already includes local x/y/z wraps, and
+//         the t direction keeps the split recv path even when grid_t=1;
+//         `PYQCU_MPI_DEVICE_AWARE` selects direct device-buffer MPI
+//         (device-aware) or staging through pinned host; when not device-aware, a
+//         copy stream (stream_dims[0]) overlaps D2H/H2D with the inside kernel
+//         and MPI exchange (arithmetic and kernel order unchanged, bit-identical).
+//   * Phase: `HopPhase=false` template instances do not read hop signs and are
+//     bit-identical to no-phase builds; nontrivial phases use `<T, ..., true>`,
+//     negating at the correct hop according to `_HOP_SIGN_BASE_` and
+//     `_HOP_POS_BASE_` (including boundary positions inside tagged windows).
+//   * `run_eo_clover/run_oe_clover/..._dag_clover` are single-rank fused
+//     specializations: the Wilson kernel reads Clover blocks directly (the
+//     `block_diagonal` parameter selects 6x6 or 12x12 multiply) and fuses
+//     A_ee^{-1}/A_oo^{-1} into the eo/oe step; multi-rank must fall back to
+//     `run_eo` + separate clover.give() (`require_single_rank_clover()` enforces
+//     this). Nontrivial phase must use `<T,true,true>` instances (historically,
+//     unconditional HopPhase=false turned the antiperiodic-t-boundary eo/eo path
+//     into a periodic operator; see the 2026-12-06 comment below).
+//   * Laplacian/Gauss/stout only borrow this class's `run_mpi` dispatch and phase
+//     hop signs; 3D Laplacian's lat_t=1 geometry is special-cased in
+//     LatticeSet::give().
 template <typename T> struct LatticeWilsonDslash {
   LatticeSet<T> *set_ptr;
   cudaError_t err;
@@ -111,11 +119,13 @@ template <typename T> struct LatticeWilsonDslash {
     // required.  In the normal fast path all consumers are on the main
     // stream; skip_final_sync_ therefore has the same meaning as below.
     if (single_rank) {
-      // 四方向边界相位：signs 由 lattice_set.h:125 的 fill_params_hop_signs()
-      // 写进 params[_HOP_SIGN_BASE_ .. +7]（追加在公开 58 槽之后，ABI 不变）。
-      // 全为 +1 时走 HopPhase=false，与加相位前的代码逐位相同；
-      // 任一为 -1 时才实例化 HopPhase=true 的内核去读这些 signs。
-      // 判据用 hop_signs_trivial()（boundary_phase.h:151），只读 8 个 int。
+      // Four-direction boundary phase: signs are written by fill_params_hop_signs()
+      // (lattice_set.h:125) into params[_HOP_SIGN_BASE_ .. +7] (appended after
+      // the public 58 slots, ABI unchanged).
+      // When all are +1, use HopPhase=false, bit-identical to pre-phase code;
+      // only when any is -1 instantiate HopPhase=true kernels to read these signs.
+      // The predicate uses hop_signs_trivial() (boundary_phase.h:151), reading
+      // only 8 ints.
       if (qcu::hop_signs_trivial(set_ptr->host_params)) {
         wilson_dslash<T, false, false><<<set_ptr->gridDim, set_ptr->blockDim, 0,
                                   set_ptr->stream>>>(
@@ -130,14 +140,18 @@ template <typename T> struct LatticeWilsonDslash {
       return;
     }
 
-    // 多 rank 四方向边界相位：signs 由 lattice_set.h 的 fill_hop_signs() 写进
-    // host_params[_HOP_SIGN_BASE_ .. +7]（追加在公开 58 槽之后，ABI 不变）。
-    // 全 +1（single-rank 快路径已自行判定；这里给 split 路径用）
-    // -> launch_wilson_recv 走 HopPhase=false，与加相位前逐位相同；
-    // 任一 -1（本 rank 确实落在该方向的全局边上）才走 HopPhase=true。
-    // 边界 hop 的 link 乘法只发生在 _recv：_send 只是把已应用 gamma 结构的
-    // 旋量拷进 halo buffer，_inside 整段跳过跨界 hop，故两者都不需要相位；
-    // 见 wilson_dslash.cu 的 `hop_b_x < 0 && move == lat_x - 1` 门控。
+    // Multi-rank four-direction boundary phase: signs are written by
+    // fill_hop_signs() in lattice_set.h into host_params[_HOP_SIGN_BASE_ .. +7]
+    // (appended after the public 58 slots, ABI unchanged).
+    // All +1 (the single-rank fast path already decides itself; this is for the
+    // split path) -> launch_wilson_recv uses HopPhase=false, bit-identical to
+    // pre-phase code; any -1 (this rank actually lies on that direction's global
+    // boundary) -> HopPhase=true.
+    // The link multiplication of a boundary hop happens only in _recv: _send only
+    // copies spinors with the gamma structure already applied into the halo
+    // buffer, and _inside skips cross-boundary hops entirely, so neither needs
+    // the phase; see the `hop_b_x < 0 && move == lat_x - 1` gate in
+    // wilson_dslash.cu.
     const bool phase = !qcu::hop_signs_trivial(set_ptr->host_params);
 
     // ====================================================================

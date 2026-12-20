@@ -136,9 +136,10 @@ python -m twine check dist/pyqcu-<ver>.tar.gz
 python -m pyqcu.testing.release_check --offline   # 逐条记录条目数与通过数，不写死历史数字
 ```
 
-`release_check --offline` 覆盖：version、sdist exists、no testing、ships pyqcu.test、
-no binaries、native sources、no home paths、Chinese README、twine check、bilingual blocks、
-docs examples、sphinx en、sphinx zh（13 项，以实际输出为准）。
+`release_check --offline` 覆盖：version、sdist exists、sdist version、sdist matches
+checkout、sdist SOURCES present、no testing、ships pyqcu.test、no binaries、native
+sources、no home paths、Chinese README、twine check、bilingual blocks、docs examples、
+sphinx en、sphinx zh（16 项，以实际输出为准）。
 0.1.0 台账（`logs/v20261109.txt`）：585 KiB、sha256 `bed98ee7e6d774c69efa8f8752d40fe0d24b79c02df91701d720be9627927ba4`、
 86 个 Python 文件、0 个 `pyqcu/testing`、0 个 `.so`、KUPL 34 条 src、CUDA 33 条 src、无 `/home/`。
 

@@ -1,4 +1,4 @@
-"""lattice/_source.py 五种源场构造冒烟（物理性质级验证）。"""
+"""lattice/_source.py smoke test for constructing the five source types (physical-property-level validation)."""
 import traceback
 import torch
 from pyqcu.lattice._source import (point_source, wall_source, volume_source,
@@ -64,7 +64,7 @@ def t_momentum():
     mode = [1, 0, 0, 0]
     t_srce = None
     s = momentum_source(LAT, mode=mode, t_srce=t_srce, dtype=DT, device=torch.device('cpu'))
-    # 动量源 |值| 恒定(平面波), 相位沿 x 以 2π/Lx 旋转
+    # Momentum source has constant |value| (plane wave); phase rotates along x by 2π/Lx
     amp = s.abs()
     assert torch.allclose(amp, amp[0, 0, 0, 0].expand_as(amp)), \
         "momentum source amplitude must be constant"

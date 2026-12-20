@@ -45,11 +45,11 @@ _M.COMM_WORLD.Barrier()
 print(f"[G] r={rank} post-barrier -> gather", flush=True)
 gathered = tools.local_xyzt2whole_xyzt(local_array=out_local, root=root)
 print(f"[G] r={rank} gather done", flush=True)
-# tools.norm 内含 comm.Allreduce —— 必须全体 rank 对称参与(非 root 以零场占位)
+# tools.norm includes comm.Allreduce — all ranks must participate symmetrically (non-root placeholders use a zero field)
 num = tools.norm((gathered.to(CUDA) - ref) if rank == root else torch.zeros(1, dtype=DT, device=CUDA))
 den = tools.norm(ref.to(CUDA) if rank == root and ref is not None else torch.zeros(1, dtype=DT, device=CUDA))
 if rank == root:
-    diff = num / den   # tools.norm 已返回 float(勿再 .item())
+    diff = num / den   # tools.norm already returns float (do not call .item() again)
     verdict = "PASS" if diff < 1e-5 else "FAIL"
     print(f"[C6][GOLD] np={comm.Get_size()} grid={tools.give_grid_size()} "
           f"rel_vs_serial_ref={diff:.2e} -> {verdict}", flush=True)

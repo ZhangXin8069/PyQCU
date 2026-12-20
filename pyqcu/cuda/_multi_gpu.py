@@ -1,32 +1,43 @@
-"""测试专用：单进程多线程多 GPU 的 Legacy Clover-MG 驱动。
+"""Test-only: single-process multithreaded multi-GPU Legacy Clover-MG driver.
 
-生产 CUDA 拓扑固定为一个 Python 进程对应一个 MPI rank、对应一张
-GPU/DCU/GPGPU。本模块中的 ``MultiGpuMultigrid`` 是该规则的显式测试例外：
-``pyqcu`` 导入时不会创建实例、启动线程或选择多张设备；只有调用方显式导入
-并构造该类时才启用。``build_schur_levels`` 与 cache helper 不启动多设备
-worker，仍可供单进程、单 rank、单设备的 Legacy MG 程序使用。
+The production CUDA topology fixes one Python process per MPI rank, hence per
+GPU/DCU/GPGPU.  ``MultiGpuMultigrid`` in this module is an explicit test
+exception to that rule: importing ``pyqcu`` never creates instances, starts
+threads, or selects multiple devices; it is enabled only when a caller
+explicitly imports and constructs this class.  ``build_schur_levels`` and the
+cache helper do not start multi-device workers and remain usable by
+single-process, single-rank, single-device Legacy MG programs.
 
-模式：N 个线程并行，每个线程绑定一张 GPU（device_id = tid % num_gpus），
-各自在绑定的设备上运行完整的 C++ 后端流程：
-  生成/拷贝规范场与 Clover 项 → 参考 BiStabCG（applyCloverBistabCgQcu）
-  → 完整 Clover Multigrid V-cycle（applyCloverMultigridQcu）。
+Mode: N threads run in parallel, each bound to one GPU
+(device_id = tid % num_gpus), each running the full C++ backend flow on its
+bound device:
+  generate/copy gauge field and Clover terms -> reference BiStabCG (applyCloverBistabCgQcu)
+  -> full Clover Multigrid V-cycle (applyCloverMultigridQcu).
 
-线程隔离约定：
-  * 每线程持独立 params/argv/set_ptrs 副本（int32[58]/float[8]/int64[101]），
-    _SET_INDEX_ 在各自副本中从 0 起独立计数 —— 无共享写竞争。
-  * 每线程独立 CUDA 上下文：worker 内先 torch.cuda.set_device(dev_id)
-    （CUDA 运行时 API 的 current device 是线程局部的）。
-  * Cython 桥（pyqcu.cuda.qcu）所有函数均以 with nogil 释放 GIL 后调用
-    C++ 后端 —— 多线程可真正并行进入 libqcu.so，一线程一卡才有效。
-  * 粗网格 Schur 算子（33-tensor）在主线程构建一次（确定性探测，写集
-    不相交），各线程拷贝到本卡后填入自己的 set_ptrs 槽位（只读共享）。
+Thread-isolation conventions:
+  * Each thread holds independent params/argv/set_ptrs copies
+    (int32[58]/float[8]/int64[101]), with _SET_INDEX_ starting at 0 in its own
+    copy -- no shared-write races.
+  * Each thread has an independent CUDA context: the worker calls
+    torch.cuda.set_device(dev_id) first (the CUDA runtime API current device is
+    thread-local).
+  * All functions in the Cython bridge (pyqcu.cuda.qcu) release the GIL via
+    with nogil before calling the C++ backend -- threads can genuinely enter
+    libqcu.so in parallel; one-thread-per-GPU is meaningful only under this.
+  * The coarse-grid Schur operators (33-tensor) are built once on the main
+    thread (deterministic probes, disjoint write sets); each thread copies them
+    to its GPU and fills its own set_ptrs slots (read-only sharing).
 
-该驱动不是单次 solve 的跨 GPU 格点分域实现，不用于生产 ``solve_case``。
-需要多个 GPGPU 协同求解同一格点场时，必须使用 MPI 多进程、一 rank 一设备。
+This driver is not a cross-GPU lattice-decomposition implementation of a
+single solve and is not used for production ``solve_case``.
+To solve the same lattice field cooperatively across multiple GPGPUs, use MPI
+multi-process with one rank per device.
 
-验证语义：默认所有线程求解同一问题（同 seed 生成的规范场/源），
-solve() 返回各线程解，verify_consistency() 校验线程间一致性
-（与主线程单线程参考解相对误差 < tol）—— 多卡正确性的等价判据。
+Verification semantics: by default all threads solve the same problem (gauge
+field/source generated from the same seed); solve() returns each thread's
+solution, and verify_consistency() checks inter-thread consistency (relative
+error vs the main-thread single-thread reference solution < tol) -- an
+equivalent criterion for multi-GPU correctness.
 """
 
 import hashlib
@@ -77,7 +88,7 @@ def _coarse_cache_paths(cache_dir, lat_full, level, E, nv_iters, nv_tol,
 
 
 def _clone_state():
-    """每线程独立 params/argv/set_ptrs 副本。"""
+    """Independent params/argv/set_ptrs copies per thread."""
     return (_module_params.clone(), _module_argv.clone(), _module_set_ptrs.clone())
 
 
@@ -88,32 +99,38 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                        seed=None, cache_tag=None, local_stencil=None,
                        local_stencil_batch_size=4, null_batch_chunk=None,
                        E_parent=None):
-    """构建 S 的 null 向量 + 33-tensor Galerkin 粗算子 A_c = P^T S P。
+    """Build null vectors of S + 33-tensor Galerkin coarse operators A_c = P^T S P.
 
-    返回 (lonvs, hnn_l, hdg_l, sit_l) 列表（每粗层一项）。
-    结果以 h5py 缓存到磁盘（keyed by lattice/dof/nv_iters/nv_tol），
-    重复运行跳过昂贵的 setup（与 h5py 多线程读写约定一致）。
+    Returns lists (lonvs, hnn_l, hdg_l, sit_l) (one entry per coarse level).
+    Results are cached to disk with h5py (keyed by lattice/dof/nv_iters/nv_tol),
+    so repeated runs skip the expensive setup (consistent with the h5py
+    multithreaded read/write convention).
 
-    matvec_ops: 可选，每线程一个 matvec 算子（如 CudaSchurOp 实例列表）——
-                给定时 null 向量生成（give_null_vecs_mt）与 stencil 构建
-                （build_stencil_mt）均多线程并行，适合多卡/多线程加速；
-                否则用单线程 Python matvec S。
-    2026-08-15 扩展：lvl>=2 同样走多线程 C++ matvec。每层构建完成后用
-                本层 33-tensor stencil 创建 CudaCoarseSchurOp 列表（宽版
-                粗层 Schur 算子，任意 DOF E），替换细层 CudaSchurOp 继续
-                下一层 —— 消除 lvl>=2 的单线程 Python stencil 瓶颈。
-                av/params_template 给定时才启用；否则 lvl>=2 回退单线程。
+    matvec_ops: optional, one matvec operator per thread (e.g. a list of CudaSchurOp
+                instances) -- when given, null-vector generation (give_null_vecs_mt)
+                and stencil construction (build_stencil_mt) both run in parallel
+                across threads, suitable for multi-GPU/multithreaded speedup;
+                otherwise a single-threaded Python matvec S is used.
+    2026-08-15 extension: lvl>=2 also uses multithreaded C++ matvec.  After each
+                level finishes building, create a CudaCoarseSchurOp list from this
+                level's 33-tensor stencil (wide coarse-level Schur operator,
+                arbitrary DOF E) to replace the fine-level CudaSchurOp and continue
+                to the next level -- eliminating the lvl>=2 single-threaded Python
+                stencil bottleneck.  Enabled only when av/params_template are given;
+                otherwise lvl>=2 falls back to single-threaded.
 
-    nv_tol: null 向量 BiCGStab 解容差（1e-2 默认，5e-5 在粗层大系统迭代爆炸）。
+    nv_tol: null-vector BiCGStab solve tolerance (default 1e-2; 5e-5 makes
+            coarse-level large-system iterations explode).
 
-    batch_build=True（默认）：stencil 探测批量化 —— 固定 c_idx 一次批量全部
-                E 探针（_probe_point_batch，torch 批量 matvec）。细层用
-                _schur_matvec_batch(op)（dslash.operator 组件 einsum），
-                lvl>=2 用 _stencil_matvec_batch（本层 stencil 批量版），
-                消除逐探针 C++ 调用+同步开销。要求 op 为 dslash.operator
-                （V100 主线程 torch 可用；P100 sm_60 无 torch kernel 时
-                构建本就在主线程 V100 完成）。实测 8x8x8x16 lv1：
-                135s → ~15s（10 倍），16x16x16x32 lv1（196608 probes）~36min → ~3min。
+    batch_build=True (default): stencil probes are batched -- fixed c_idx probes
+                all E at once (_probe_point_batch, torch batched matvec).  Fine
+                level uses _schur_matvec_batch(op) (dslash.operator component
+                einsum), lvl>=2 uses _stencil_matvec_batch (batched version of
+                this level's stencil), eliminating per-probe C++ call+sync
+                overhead.  Requires op to be dslash.operator (V100 main-thread
+                torch works; on P100 sm_60 with no torch kernel the build already
+                runs on the main-thread V100).  Measured 8x8x8x16 lv1:
+                135s -> ~15s (10x), 16x16x16x32 lv1 (196608 probes) ~36min -> ~3min.
     """
     from pyqcu.tools import build_stencil, apply_stencil, build_stencil_mt, give_null_vecs_mt
     from pyqcu.torch.tools._multigrid import (
@@ -140,10 +157,10 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
     # 24-dof CudaCoarseSchurOp; the wide dslash read past them and the DCU
     # aborted with a HSA VMFault (jobs 75043627).
     E_prev = 12 if E_parent is None else int(E_parent)
-    coarse_ops = matvec_ops  # 当前层 matvec 算子（细层 CudaSchurOp / 粗层 CudaCoarseSchurOp）
-    created_ops = []         # 本函数创建的粗层 ops（结束时统一 release）
-    # 批量 matvec（batch_build 模式）：细层用 dslash.operator 的批量 Schur，
-    # lvl>=2 用本层 stencil 的批量版（_stencil_matvec_batch）
+    coarse_ops = matvec_ops  # current-level matvec operator (fine CudaSchurOp / coarse CudaCoarseSchurOp)
+    created_ops = []         # coarse-level ops created by this function (released uniformly at the end)
+    # batched matvec (batch_build mode): fine level uses dslash.operator's batched Schur,
+    # lvl>=2 uses the batched form of this level's stencil (_stencil_matvec_batch)
     if batch_build and op is not None:
         batch_mv = lambda x, _op=op: _schur_matvec_batch(_op, x)
     else:
@@ -201,14 +218,14 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                 use_local_stencil = bool(local_stencil) and lvl == 1 and op is not None
             report(f"level {lvl} null-space start E={E_c} shape={lat_fine_odd}")
             if batch_build and batch_mv is not None:
-                # 批量 null 向量生成（torch 批量 BiCGStab）+ 批量探测
+                # batched null-vector generation (torch batched BiCGStab) + batched probes
                 _null = give_null_vecs_mt(
                     coarse_ops, E_c, E_prev, lat_fine_odd, dt, device,
                     nv_iters=nv_iters, nthreads=nthreads, verbose=False,
                     nv_tol=nv_tol, batch_matvec=batch_mv,
                     batch_chunk=null_batch_chunk)
             elif coarse_ops is not None:
-                # 多线程 C++ matvec（细层 CudaSchurOp；粗层 CudaCoarseSchurOp）
+                # multithreaded C++ matvec (fine CudaSchurOp; coarse CudaCoarseSchurOp)
                 _null = give_null_vecs_mt(
                     coarse_ops, E_c, E_prev, lat_fine_odd, dt, device,
                     nv_iters=nv_iters, nthreads=nthreads, verbose=False,
@@ -234,7 +251,7 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                     device, verbose=verbose,
                     batch_size=local_stencil_batch_size)
             elif batch_build and batch_mv is not None:
-                # 批量探测（torch einsum，主线程 V100）
+                # batched probes (torch einsum, main-thread V100)
                 hnn, hdg, sit = build_stencil_mt(
                     [batch_mv], lonv, E_c, E_prev, lat_fine_odd, lat_coarse_odd,
                     dt, device, nthreads=1, verbose=verbose, batch=True)
@@ -246,8 +263,8 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
                 hnn, hdg, sit = build_stencil(S, lonv, E_c, E_prev,
                                               lat_fine_odd, lat_coarse_odd,
                                               dt=dt, device=device, verbose=verbose)
-            # 单句柄一次写入全部 dataset（避免逐 dataset 覆盖重建文件）。
-            # use_cache=False 表示调用方明确不要磁盘缓存：不写文件。
+            # Single handle writes all datasets at once (avoid overwriting/recreating the file per dataset).
+            # use_cache=False means the caller explicitly does not want disk caching: do not write files.
             if use_cache:
                 import h5py
                 with h5py.File(cache_file, 'w') as f:
@@ -259,12 +276,12 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
             report(f"level {lvl} stencil done {time.perf_counter() - t0:.3f}s")
         lonvs.append(lonv); hnn_l.append(hnn); hdg_l.append(hdg); sit_l.append(sit)
         S = lambda v, _hnn=hnn, _hdg=hdg, _sit=sit: apply_stencil(_hnn, _hdg, _sit, v)
-        # 下一层批量 matvec：本层 stencil 的批量版（任意 E）
+        # next-level batched matvec: batched form of this level's stencil (arbitrary E)
         if batch_build and op is not None:
-            st = (sit, hnn, hdg)  # _stencil_matvec_batch 约定 (sit, hop_nn, hop_diag)
+            st = (sit, hnn, hdg)  # _stencil_matvec_batch convention: (sit, hop_nn, hop_diag)
             batch_mv = lambda x, _st=st: _stencil_matvec_batch(_st, x)
-        # 下一层 matvec：本层 stencil 的 C++ 宽版算子（任意 E），
-        # 未传 av/params_template 时回退单线程 Python（coarse_ops=None）。
+        # next-level matvec: C++ wide coarse-level operator from this level's stencil (arbitrary E),
+        # falls back to single-threaded Python (coarse_ops=None) when av/params_template are not given.
         if coarse_ops is not None and av is not None and params_template is not None:
             coarse_ops = [
                 CudaCoarseSchurOp(av, E_c, lat_coarse_odd,
@@ -283,9 +300,9 @@ def build_schur_levels(op, S, num_levels, dof_list, mg_grid, lat_full, E, dt, de
 
 def _setup_gpu_tensors(params_t, argv_t, set_ptrs_t, device, mass, atol, csw,
                        dt, seed=42, verbose=False, gauge=None, source=None):
-    """在指定设备上生成规范场/Clover 项/源（C++ 后端）。
+    """Generate gauge field / Clover terms / source on the given device (C++ backend).
 
-    返回 (g, fi, ce, cei, coo, coi, U_full, b_full, clover_full, kappa)。
+    Returns (g, fi, ce, cei, coo, coi, U_full, b_full, clover_full, kappa).
     """
     params_t[define._PARITY_] = 0
     params_t[define._NODE_RANK_] = 0
@@ -301,12 +318,14 @@ def _setup_gpu_tensors(params_t, argv_t, set_ptrs_t, device, mass, atol, csw,
     av[define._SIGMA_] = 0.1
     av[define._CSW_] = csw
     ls = define.lat_shape(params_t)
-    # P100(sm_60) 兼容：torch 2.10 无 sm_60 kernel image，zeros/randn 填充内核
-    # 在 P100 上失败并污染 CUDA 错误状态；empty（纯 cudaMalloc）与 CPU 生成 +
-    # H2D 拷贝（driver memcpy）均可用。C++ 后端会写满 g/ce/coo 等输出缓冲。
+    # P100(sm_60) compatibility: torch 2.10 has no sm_60 kernel image; zeros/randn
+    # fill kernels fail on P100 and poison the CUDA error state; empty (pure cudaMalloc)
+    # and CPU generation + H2D copy (driver memcpy) both work.  The C++ backend writes
+    # all of g/ce/coo etc. into the output buffers.
     g = torch.empty([2, 3, 3, 4] + ls, dtype=dt, device=device)
-    # 与规范场 seed 一样固定源场的随机流；这样单卡/多卡性能和数值对照
-    # 使用完全相同的输入，而不是被全局 RNG 的调用顺序悄悄改变。
+    # Fix the source's random stream like the gauge seed; so single-GPU/multi-GPU
+    # performance and numerical comparisons use exactly the same input, rather than
+    # being silently altered by global RNG call order.
     if source is None:
         fi_gen = torch.Generator(device='cpu').manual_seed(int(seed) + 1)
         fi = torch.randn([2, 4, 3] + ls, dtype=dt, device='cpu',
@@ -343,31 +362,36 @@ def _setup_gpu_tensors(params_t, argv_t, set_ptrs_t, device, mass, atol, csw,
 
 
 class MultiGpuMultigrid(object):
-    """测试专用：单进程多线程多 GPU 的 Legacy Clover-MG 驱动。
+    """Test-only: single-process multithreaded multi-GPU Legacy Clover-MG driver.
 
-    本类刻意使用 Legacy-MultiGrid，即 QCU 默认开发、调试和优化路线；
-    Strict-MultiGrid 不在此测试驱动中隐式启用。
+    This class deliberately uses Legacy-MultiGrid, QCU's default development,
+    debugging, and optimization path; Strict-MultiGrid is not implicitly enabled
+    in this test driver.
 
-    该类只在显式构造时启用，不属于 CUDA 生产执行拓扑。生产程序必须保持
-    ``一个 Python 进程 = 一个 MPI rank = 一张 GPU/DCU/GPGPU``；多设备
-    协同通过 MPI 格点分域完成，而不是在一个进程内创建多个整题求解 worker。
+    This class is enabled only by explicit construction and is not part of the CUDA
+    production execution topology.  Production programs must keep
+    ``one Python process = one MPI rank = one GPU/DCU/GPGPU``; multi-device
+    cooperation is done via MPI lattice decomposition, not by creating multiple
+    full-problem solver workers in one process.
 
-    构造参数：
+    Constructor parameters:
         lat_size: [Lx, Ly, Lz, Lt]
-        mass / atol: 求解质量参数与容差
+        mass / atol: solve quality parameters and tolerance
         num_levels / dof_list / mg_grid / num_restart / coarse_max_iter /
-        coarse_tol_factor / nv_iters: 粗网格配置（与现行 MG benchmark 协议一致）
-        nthreads: 线程数（默认 = 设备数）
-        device_ids: 显式设备 id 列表（默认 range(可见设备数)；
-            线程 tid 绑定 device_ids[tid % len(device_ids)]）
-        use_cache / cache_dir: 粗网格算子 h5py 缓存
-        verbose: 详细输出；seed: 规范场与源场的可复现实验种子
-        run_reference: 是否在线计算 BiStabCG 参考解；一致性验证需要开启，
-            纯 MG 吞吐模式可关闭以省去一次完整求解和独立 LatticeSet 初始化
+        coarse_tol_factor / nv_iters: coarse-grid configuration (consistent with
+        the current MG benchmark protocol)
+        nthreads: thread count (default = device count)
+        device_ids: explicit device id list (default range(visible device count);
+            thread tid binds device_ids[tid % len(device_ids)])
+        use_cache / cache_dir: coarse-grid operator h5py cache
+        verbose: verbose output; seed: reproducible experiment seed for gauge/source
+        run_reference: whether to compute a BiStabCG reference solution online;
+            consistency verification requires it on; pure MG throughput mode may
+            turn it off to skip a full solve and an independent LatticeSet initialization
 
-    方法：
-        solve(): 并行求解（每线程一个完整 MG 流程），返回结果字典
-        verify_consistency(tol): 线程间解与主线程参考解的一致性校验
+    Methods:
+        solve(): parallel solve (one full MG flow per thread), returns result dict
+        verify_consistency(tol): consistency check between threads and main-thread reference
     """
 
     def __init__(self, lat_size=None, mass=0.05, atol=1e-6,
@@ -379,8 +403,9 @@ class MultiGpuMultigrid(object):
                  run_reference=True, gauge=None, source=None,
                  input_tag=None, verify_residual=False, use_deflate=False):
         from mpi4py import MPI
-        # C++ LatticeSet::init 用 MPI_COMM_WORLD 真实 rank 覆盖 _NODE_RANK_，
-        # 多线程独立实例语义要求单 rank（多进程分布走每进程单线程实例路径）。
+        # C++ LatticeSet::init overwrites _NODE_RANK_ with the real MPI_COMM_WORLD rank;
+        # multithreaded independent-instance semantics require a single rank (multi-process
+        # distribution uses the per-process single-thread instance path).
         if MPI.COMM_WORLD.Get_size() > 1:
             raise RuntimeError(
                 "PYQCU::CUDA::MULTI_GPU:\n MultiGpuMultigrid requires a single "
@@ -439,7 +464,7 @@ class MultiGpuMultigrid(object):
         self.last_timings = None
 
     def _build_coarse_ops(self, S, E, device):
-        """主线程构建 Schur 粗网格算子（h5py 缓存）。"""
+        """Build Schur coarse-grid operators on the main thread (h5py cache)."""
         return build_schur_levels(
             op=None, S=S, num_levels=self.num_levels, dof_list=self.dof_list,
             mg_grid=self.mg_grid, lat_full=self.lat_size, E=E, dt=self.dt,
@@ -453,14 +478,14 @@ class MultiGpuMultigrid(object):
         params_t[define._LAT_X_] = Lx; params_t[define._LAT_Y_] = Ly
         params_t[define._LAT_Z_] = Lz; params_t[define._LAT_T_] = Lt
         params_t[define._LAT_XYZT_] = Lx * Ly * Lz * Lt
-        # 每线程/每进程独立完整实例：单 rank 网格（无 MPI 分布 halo），
-        # 多卡并行通过线程×卡绑定实现，不依赖 MPI 通信。
+        # Independent complete instance per thread/process: single-rank grid (no MPI
+        # distributed halo); multi-GPU parallelism uses thread x GPU binding, not MPI communication.
         params_t[define._GRID_X_], params_t[define._GRID_Y_], \
             params_t[define._GRID_Z_], params_t[define._GRID_T_] = 1, 1, 1, 1
         params_t[define._NODE_RANK_] = 0
         params_t[define._NODE_SIZE_] = 1
         params_t[define._DATA_TYPE_] = define.epytd(self.dt)
-        # mass/atol/sigma 必须显式设置（模块级 argv 默认 mass=-3.5 会奇异）
+        # mass/atol/sigma must be set explicitly (module-level argv default mass=-3.5 is singular)
         av[define._MASS_] = self.mass
         av[define._ATOL_] = self.atol
         av[define._SIGMA_] = 0.1
@@ -491,11 +516,12 @@ class MultiGpuMultigrid(object):
                 av[level_atols[level - 1]] = self.atol * self.coarse_tol_factor
 
     def _worker(self, tid, shared):
-        """单线程完整 MG 流程（绑定 device_ids[tid % n]）。
+        """Complete MG flow for one thread (bound to device_ids[tid % n]).
 
-        independent_problems=True 时每线程独立生成规范场/Clover/源与粗算子
-        （每线程不同 seed），无共享状态 —— 多卡吞吐并行模式；
-        否则共享输入 + 每线程拷贝（一致性验证模式）。
+        When independent_problems=True, each thread independently generates
+        gauge/Clover/source and coarse operators (different seed per thread), with
+        no shared state -- multi-GPU throughput parallelism mode; otherwise shared
+        input + per-thread copies (consistency verification mode).
         """
         dev_id = self.device_ids[tid % len(self.device_ids)]
         torch.cuda.set_device(dev_id)
@@ -503,31 +529,37 @@ class MultiGpuMultigrid(object):
         params_t, argv_t, set_ptrs_t = _clone_state()
         self._config_params(params_t, argv_t, set_ptrs_t, argv_t)
         if self.independent_problems:
-            # 独立问题：规范场/Clover/源与粗算子由主线程在 V100 预构建
-            # （P100 无 torch kernel image，粗算子构建的 torch 运算只能在 V100
-            # 完成），本线程只做 D2D 拷贝 + C++ 求解。
+            # Independent problem: gauge/Clover/source and coarse operators are
+            # prebuilt by the main thread on V100 (P100 has no torch kernel image;
+            # coarse operator build torch ops can only run on V100); this thread
+            # only does D2D copies + C++ solve.
             st = shared['t'][tid]
             g = st['g'].to(dev); fi = st['fi'].to(dev)
             ce = st['ce'].to(dev); cei = st['cei'].to(dev)
             coo = st['coo'].to(dev); coi = st['coi'].to(dev)
             coarse = st['coarse']
         else:
-            # 共享输入（规范场/Clover/源）拷贝到本卡
+            # shared input (gauge field/Clover/source) copied to this GPU
             g = shared['g'].to(dev); fi = shared['fi'].to(dev)
             ce = shared['ce'].to(dev); cei = shared['cei'].to(dev)
             coo = shared['coo'].to(dev); coi = shared['coi'].to(dev)
             coarse = shared['coarse']
-        # 2026-08-20 dev80 fix: 共享/独立模式均由主线程在 V100 预生成 gauge/clover 并拷贝，
-        # worker 不再本地重新生成（P100 sm_60 上 GaussGauge/BiStabCG 内核缺 image 且浪费显存）。
-        # 原逻辑共享模式每 worker 重跑 GaussGauge（seed 一致）+ 2 次 Clovers（各需 LatticeSet scratch），
-        # 在 32^4 上每 worker 额外 ~3GB scratch 且 P100 上直接 no kernel image。
-        # 现改为零拷贝复用：g/ce/coo 均为 V100 预生成后 D2D 拷贝到本卡，worker 仅需 BiStabCG/MG 的 plan1 LatticeSet。
-        # 若需独立 gauge 演化，改为主线程按 seed=42+tid 预生成（solve() 独立分支已做）。
-        pass  # gauge/clover 已由主线程生成并拷贝，无需 worker 本地重建
-        # 保留占位以保持 set_ptrs 槽位计数与旧逻辑兼容（但不再 init 0/1/2）
-        # 粗网格算子拷贝到本卡，填入 set_ptrs 槽位
-        # 注意：.to(dev) 在跨设备时产生新张量，必须保留引用（_coarse_dev），
-        # 否则临时对象被 GC 回收后 data_ptr 悬垂，C++ 求解读到垃圾（nan）。
+        # 2026-08-20 dev80 fix: both shared and independent modes pre-generate
+        # gauge/clover on the main thread V100 and copy; workers no longer regenerate
+        # locally (on P100 sm_60 GaussGauge/BiStabCG kernels lack images and waste device memory).
+        # The old shared-mode logic reran GaussGauge (same seed) + 2 Clovers per worker
+        # (each needing LatticeSet scratch), costing ~3GB extra scratch per worker on 32^4
+        # and directly hitting "no kernel image" on P100.
+        # Now zero-copy reuse: g/ce/coo are all pre-generated on V100 and D2D-copied to this GPU;
+        # workers need only plan1 LatticeSet for BiStabCG/MG.
+        # If independent gauge evolution is needed, the main thread pre-generates by seed=42+tid
+        # (already done in the solve() independent branch).
+        pass  # gauge/clover already generated and copied by the main thread; no worker-local rebuild needed
+        # keep placeholder to preserve set_ptrs slot count compatibility with old logic (but no longer init 0/1/2)
+        # copy coarse-grid operators to this GPU and fill set_ptrs slots
+        # Note: .to(dev) creates a new tensor across devices; references must be kept
+        # (_coarse_dev), otherwise the temporary is GC'd and data_ptr dangles, and C++
+        # solve reads garbage (nan).
         _coarse_dev = []
         for fl, (lonv, hnn, hdg, sit) in enumerate(coarse):
             base = _SET_PTRS_COARSE_BASE_ + 4 * fl
@@ -607,25 +639,27 @@ class MultiGpuMultigrid(object):
                 'mg_residual_seconds': mg_residual_seconds}
 
     def solve(self):
-        """并行求解：每线程一个完整 C++ MG 流程。返回 {'threads': [...], 'results': ...}。"""
+        """Parallel solve: one complete C++ MG flow per thread. Returns {'threads': [...], 'results': ...}."""
         from concurrent.futures import ThreadPoolExecutor
         solve_started = time.perf_counter()
-        # 主线程 Python 层运算（粗算子构建、poooxyzt2oooxyzt、make_clover 等）
-        # 统一在 cuda:0（V100, sm_70+）：P100(sm_60) 无 torch kernel image，
-        # 任何 torch 内核在 P100 上都会报 cudaErrorNoKernelImageForDevice；
-        # workers 各卡只做 D2D 拷贝 + C++ 求解（libqcu.so 含 sm_60 SASS）。
+        # Main-thread Python-layer operations (coarse operator build, poooxyzt2oooxyzt,
+        # make_clover, etc.) all stay on cuda:0 (V100, sm_70+): P100(sm_60) has no torch
+        # kernel image, and any torch kernel on P100 reports cudaErrorNoKernelImageForDevice;
+        # worker GPUs only do D2D copies + C++ solve (libqcu.so contains sm_60 SASS).
         main_dev = torch.device('cuda:0')
-        # BUGFIX 2026-08-15: 主线程 current device 必须锁定 V100。上一实例
-        # （或本实例共享模式结尾）可能把主线程 current device 切到 P100
-        # （torch.cuda.set_device 是进程级、C++ 线程局部 current device 跟随），
-        # 导致后续实例主线程的 C++ 调用（applyInitQcu/applyGaussGaugeQcu 等）
-        # 在 P100 上执行而张量在 V100 → illegal memory access。
-        # （CUDA current device 是线程局部的：主线程显式设定 V100 后，
-        #   worker 线程各自 set_device 不受影响。）
+        # BUGFIX 2026-08-15: the main thread's current device must be locked to V100.
+        # A previous instance (or this instance's shared-mode tail) may have switched the
+        # main thread's current device to P100 (torch.cuda.set_device is process-wide,
+        # and the C++ thread-local current device follows), causing subsequent instances'
+        # main-thread C++ calls (applyInitQcu/applyGaussGaugeQcu, etc.) to execute on P100
+        # while tensors are on V100 -> illegal memory access.
+        # (CUDA current device is thread-local: after the main thread explicitly sets V100,
+        #  worker threads setting their own device are unaffected.)
         torch.cuda.set_device(int(main_dev.index))
-        # 主线程预热 torch lazy 初始化（clover inverse 等）：worker 线程并发
-        # 首次触发 torch.linalg.inv 等 lazy backend 会报 "lazy wrapper should
-        # be called at most once"，预热后在主线程完成初始化。
+        # Warm up torch lazy initialization on the main thread (clover inverse, etc.):
+        # if worker threads concurrently trigger torch.linalg.inv and other lazy backends
+        # for the first time, they report "lazy wrapper should be called at most once";
+        # after warmup, initialization completes on the main thread.
         try:
             _w = torch.randn([4, 4], dtype=self.dt, device=main_dev)
             torch.linalg.inv(_w)
@@ -633,11 +667,12 @@ class MultiGpuMultigrid(object):
         except Exception:
             pass
         if self.independent_problems:
-            # 每线程独立问题：主线程在 V100 上为每线程预构建规范场/Clover/源与
-            # 粗算子（P100 无 torch kernel image，粗算子构建的 torch 运算只能在
-            # V100 完成；线程只在各自卡上做 D2D 拷贝 + C++ 求解）。
-            # 各线程 seed 不同 → 缓存 key 相同 → 必须按线程分目录，否则多线程
-            # 写同一缓存文件互相污染。
+            # Independent problem per thread: the main thread prebuilds gauge/Clover/
+            # source and coarse operators for each thread on V100 (P100 has no torch
+            # kernel image; coarse operator build torch ops can only run on V100;
+            # threads only do D2D copies + C++ solve on their own GPU).
+            # Different seeds per thread -> identical cache key -> must use per-thread
+            # directories, otherwise multiple threads write/contaminate the same cache file.
             shared_t = {}
             for tid in range(self.nthreads):
                 pt, at, st = _clone_state()
@@ -701,7 +736,7 @@ class MultiGpuMultigrid(object):
                                  kappa=torch.Tensor([kappa]), support_parity=True,
                                  verbose=False)
             S = op.matvec_parity
-            # 粗算子构建：缓存命中时免 C++ 构建（24³×72 大格子显存优化）。
+            # Coarse operator build: a cache hit skips C++ construction (24^3x72 large-lattice device memory optimization).
             cache_hit = False
             if self.use_cache and self.cache_dir is not None:
                 try:
@@ -766,7 +801,7 @@ class MultiGpuMultigrid(object):
             # V100 capacity limit.
             del U_full, b_full, clover_full, op, S
             torch.cuda.empty_cache()
-            # 清理主线程临时 LatticeSet（setup 用），避免槽位与工作线程混淆
+            # Clean up the main thread's temporary LatticeSet (used for setup), avoiding slot confusion with workers
             params_t[define._SET_INDEX_] = 0
             params_t[define._SET_PLAN_] = -1
             qcu.applyEndQcu(set_ptrs_t, params_t)
@@ -779,10 +814,11 @@ class MultiGpuMultigrid(object):
         with ThreadPoolExecutor(max_workers=self.nthreads) as ex:
             for r in ex.map(lambda tid: self._worker(tid, shared), range(self.nthreads)):
                 threads.append(r)
-        # BUGFIX 2026-08-15: 移除污染主线程 current device 的 set_device
-        # （历史残留：无主线程参考解计算）。主线程 device 已由 solve() 开头
-        # 锁定 V100，连续多实例安全（否则下一实例主线程 C++ 在 P100 上写
-        # V100 张量 → illegal memory access）。
+        # BUGFIX 2026-08-15: removed set_device that polluted the main thread current device
+        # (historical leftover: no main-thread reference solve).  The main thread device is
+        # already locked to V100 at the start of solve(), so consecutive instances are safe
+        # (otherwise the next instance's main-thread C++ would write V100 tensors on P100 ->
+        # illegal memory access).
         results = {'threads': threads, 'lat_size': self.lat_size,
                    'mass': self.mass, 'atol': self.atol, 'csw': self.csw,
                    'nthreads': self.nthreads, 'device_ids': self.device_ids,
@@ -807,7 +843,7 @@ class MultiGpuMultigrid(object):
             torch.cuda.empty_cache()
 
     def save_report(self, path: str):
-        """导出求解报告（JSON：配置/每线程耗时/残差/一致性）。"""
+        """Export solve report (JSON: config/per-thread timing/residual/consistency)."""
         import json
         if self._results is None:
             raise RuntimeError("PYQCU::CUDA::MULTI_GPU:\n call solve() first")
@@ -824,7 +860,7 @@ class MultiGpuMultigrid(object):
         print(f"PYQCU::CUDA::MULTI_GPU:\n report saved to {path}")
 
     def verify_consistency(self, tol: float = 1e-5) -> dict:
-        """校验各线程解与线程 0 解（参考）的一致性（相对误差 < tol）。"""
+        """Verify each thread's solution against thread 0's solution (reference) for consistency (relative error < tol)."""
         if self._results is None:
             raise RuntimeError("PYQCU::CUDA::MULTI_GPU:\n call solve() first")
         threads = self._results['threads']
@@ -846,10 +882,10 @@ class MultiGpuMultigrid(object):
 
 
 def verify_multi_gpu_mg(**kwargs):
-    """一行式验证入口（供 pyqcu.testing 使用）。
+    """One-line verification entry point (for pyqcu.testing).
 
-    kwargs 透传 MultiGpuMultigrid（lat_size/mass/atol/nthreads/...）。
-    返回 (results, consistency)。
+    kwargs are forwarded to MultiGpuMultigrid (lat_size/mass/atol/nthreads/...).
+    Returns (results, consistency).
     """
     mg = MultiGpuMultigrid(**kwargs)
     results = mg.solve()

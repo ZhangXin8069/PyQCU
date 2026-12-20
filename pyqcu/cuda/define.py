@@ -122,14 +122,14 @@ _MG_MODE_FGMRES_ = 1
 _MG_MODE_MR_SMOOTHER_ = 2
 # Alternative coarse smoothers / outer solver.
 _MG_MODE_CHEBYSHEV_ = 4
-_MG_MODE_CA_GCR_ = 8  # 事实弃用（2026-12-09）：保留接口，仅作对照/消融；
-# 除非开发者明确要求，后续不再更新。
+_MG_MODE_CA_GCR_ = 8  # De facto deprecated (2026-12-09): interface retained for comparison/ablation only;
+# not updated in future batches unless explicitly requested by a developer.
 # Recursive cycle selection; zero means the historical V-cycle.
 _MG_MODE_W_CYCLE_ = 16
 _MG_MODE_F_CYCLE_ = 32
 _MG_MODE_K_CYCLE_ = 64
-_MG_MODE_BICGSTABL_ = 128  # 事实弃用（2026-12-09）：保留接口，仅作对照/消融；
-# 除非开发者明确要求，后续不再更新。
+_MG_MODE_BICGSTABL_ = 128  # De facto deprecated (2026-12-09): interface retained for comparison/ablation only;
+# not updated in future batches unless explicitly requested by a developer.
 #: CG outer solver with multigrid preconditioning.  **UNSUPPORTED, fail-closed.**
 #: The Clover Schur complement is only gamma5-Hermitian (S^dag = g5 S g5), and
 #: ``g5 S`` is Hermitian but INDEFINITE: dense diagonalisation on 2x2x2x4
@@ -143,11 +143,12 @@ _MG_MODE_BICGSTABL_ = 128  # 事实弃用（2026-12-09）：保留接口，仅�
 #: fine-only -> MG iteration counts are 107 -> 83 for BiCGStab, 326 -> 36 for
 #: FGMRES and 82 -> 19 for CA-GCR.  The outer Krylov's recurrence length, not
 #: the hierarchy, decides whether MG reduces the iteration count.
-#: 事实弃用（2026-12-09）：显式选择旧的 plain-BiCGStab 外层，仅作消融；
-#: 除非开发者明确要求，后续不再更新。未写该位时 FGMRES 是默认外层。
+#: De facto deprecated (2026-12-09): explicitly selects the old plain-BiCGStab outer
+#: solver, kept for ablation only; not updated in future batches unless explicitly
+#: requested by a developer.  FGMRES is the default outer solver when this bit is unset.
 _MG_MODE_BICGSTAB_ = 512
-_MG_MODE_CG_ = 256  # 事实弃用（2026-12-09）：保留接口，仅作对照/消融；
-# 除非开发者明确要求，后续不再更新。
+_MG_MODE_CG_ = 256  # De facto deprecated (2026-12-09): interface retained for comparison/ablation only;
+# not updated in future batches unless explicitly requested by a developer.
 _MG_MODE_CYCLE_MASK_ = _MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_
 #: Post-smoothing count packed into bits 16..23 of ``_MG_USE_OUTER_MODE_``
 #: as ``value + 1`` (0 = unset, which lets the backend fall back to its own

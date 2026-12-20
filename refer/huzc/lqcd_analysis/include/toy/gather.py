@@ -10,10 +10,10 @@ if __name__ == "__main__":
     rank = comm.Get_rank()
     size = comm.Get_size()
 
-    # 分发任务
+    # Distribute tasks
     local_result = parallel_function(rank)
 
-    # 汇总结果
+    # Gather results
     results = comm.gather(local_result, root=0)
     print(rank,results)
     if rank == 0:

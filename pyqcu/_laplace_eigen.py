@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Four-stage multi-batch 3D Laplacian eigenpair facade (``pyqcu.laplace_eigen``).
 
 The interface mirrors :class:`pyqcu.mrhs` / :class:`pyqcu.laplace_matvec`:

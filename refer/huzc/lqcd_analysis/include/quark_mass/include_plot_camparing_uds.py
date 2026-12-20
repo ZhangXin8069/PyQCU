@@ -48,14 +48,14 @@ def plot_camp_l():
     ]
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -65,37 +65,37 @@ def plot_camp_l():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
                 4,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.01
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(0.0,10,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(0.0,10,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -111,66 +111,66 @@ def plot_camp_l():
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     plt.text(
-        2.7,0.95,r"$\bf{N_f=2+1+1}$", 
+        2.7,0.95,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        2.7,0.85,r"$\bf{N_f=2+1}$", 
+        2.7,0.85,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     # plt.text(
-    #                 0.98,0.1,r"$\bf{N_f=2}$", 
+    #                 0.98,0.1,r"$\bf{N_f=2}$",
     #                 rotation=90,
     #                 color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     #                 )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(2.8,4.5))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_{ud}({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -226,14 +226,14 @@ def plot_camp_s():
     ]
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -243,37 +243,37 @@ def plot_camp_s():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
                 107,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.01
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(70,150,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(70,150,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -289,66 +289,66 @@ def plot_camp_s():
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     plt.text(
-        85,0.95,r"$\bf{N_f=2+1+1}$", 
+        85,0.95,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        85,0.85,r"$\bf{N_f=2+1}$", 
+        85,0.85,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     # plt.text(
-    #                 0.98,0.1,r"$\bf{N_f=2}$", 
+    #                 0.98,0.1,r"$\bf{N_f=2}$",
     #                 rotation=90,
     #                 color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     #                 )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(87,120))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_s({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -404,14 +404,14 @@ def plot_camp_ratio_sl():
 
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -421,37 +421,37 @@ def plot_camp_ratio_sl():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
 
-        ax.text(    
+        ax.text(
             34,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_ratio_2p1p1)):
         if data_ratio_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_ratio_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_ratio_2p1p1[i],y=y,color="black",fillstyle="none")
         else:
             plot_point(list_data=data_ratio_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
 
     y_split0 = y+0.005
     ax.plot(
-        np.linspace(20,40,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(20,40,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split0,1,100),
             (data_ratio_2p1p1[0][1]+data_ratio_2p1p1[0][2])*np.ones(100),
             (data_ratio_2p1p1[0][1]-data_ratio_2p1p1[0][3])*np.ones(100),
             alpha=0.2,
             color="black",
-    )      
+    )
 
 
     for i in range(len(data_ratio_2p1)):
@@ -463,66 +463,66 @@ def plot_camp_ratio_sl():
             plot_point(list_data=data_ratio_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_ratio_2p1[0][1]+data_ratio_2p1[0][2])*np.ones(100),
             (data_ratio_2p1[0][1]-data_ratio_2p1[0][3])*np.ones(100),
             alpha=0.2,
             color="black",
-    )      
+    )
 
 
     plt.text(
-        24,0.96,r"$\bf{N_f=2+1+1}$", 
+        24,0.96,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        24,0.88,r"$\bf{N_f=2+1}$", 
+        24,0.88,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     # plt.text(
-    #                 0.98,0.1,r"$\bf{N_f=2}$", 
+    #                 0.98,0.1,r"$\bf{N_f=2}$",
     #                 rotation=90,
     #                 color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     #                 )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(24.5, 37))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_s/m_{ud}$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -576,14 +576,14 @@ def plot_camp_ratio_ud():
 
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -593,38 +593,38 @@ def plot_camp_ratio_ud():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
 
-        ax.text(    
+        ax.text(
             0.78,y-0.003,list_data[0],
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_ratio_2p1p1)):
         if data_ratio_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_ratio_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_ratio_2p1p1[i],y=y,color="black",fillstyle="none")
         else:
             plot_point(list_data=data_ratio_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
 
     y_split0 = y+0.005
     ax.plot(
-        np.linspace(0,1.2,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(0,1.2,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split0,1.1,100),
             (data_ratio_2p1p1[0][1]+data_ratio_2p1p1[0][2])*np.ones(100),
             (data_ratio_2p1p1[0][1]-data_ratio_2p1p1[0][3])*np.ones(100),
             alpha=0.2,
             color="black",
-    )      
+    )
     for i in range(len(data_ratio_2p1)):
         if data_ratio_2p1[i][0]=="FLAG 2021":
             plot_point(list_data=data_ratio_2p1[i],y=y,color="black",fillstyle="none")
@@ -634,60 +634,60 @@ def plot_camp_ratio_ud():
             plot_point(list_data=data_ratio_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_ratio_2p1[0][1]+data_ratio_2p1[0][2])*np.ones(100),
             (data_ratio_2p1[0][1]-data_ratio_2p1[0][3])*np.ones(100),
             alpha=0.2,
             color="black",
-    )      
+    )
 
 
     plt.text(
-        0.29,0.96,r"$\bf{N_f=2+1+1}$", 
+        0.29,0.96,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        0.29,0.92,r"$\bf{N_f=2+1}$", 
+        0.29,0.92,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
 
 
-    plt.grid(False) 
+    plt.grid(False)
 
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(0.33, 1.15))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_u/m_{d}$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -725,14 +725,14 @@ def plot_camp_u():
     ]
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -742,37 +742,37 @@ def plot_camp_u():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
                 2.81,y-0.001,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.003
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(0,10,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(0,10,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -788,66 +788,66 @@ def plot_camp_u():
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     plt.text(
-        1.9,0.975,r"$\bf{N_f=2+1+1}$", 
+        1.9,0.975,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        1.9,0.93,r"$\bf{N_f=2+1}$", 
+        1.9,0.93,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     # plt.text(
-    #                 0.98,0.1,r"$\bf{N_f=2}$", 
+    #                 0.98,0.1,r"$\bf{N_f=2}$",
     #                 rotation=90,
     #                 color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     #                 )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(2, 3.301))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_u({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -880,20 +880,20 @@ def plot_camp_d():
     ]
 
     data_s_2p1p1 = [
-        ["FLAG 2021",          4.70,0.05,0.05,0,0], 
+        ["FLAG 2021",          4.70,0.05,0.05,0,0],
         ["FNAL/MILC/TUMQCD 18", 4.690,0.03,0.030, 0.045 ,   0.045],
         ["RM123 17",             4.88, 0.18, 0.18,0.08,0.08],
     ]
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -903,37 +903,37 @@ def plot_camp_d():
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
             5.3,y-0.001,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.003
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(0,10,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(0,10,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -949,66 +949,66 @@ def plot_camp_d():
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1-0.005,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     plt.text(
-        4.3,0.975,r"$\bf{N_f=2+1+1}$", 
+        4.3,0.975,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        4.3,0.93,r"$\bf{N_f=2+1}$", 
+        4.3,0.93,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     # plt.text(
-    #                 0.98,0.1,r"$\bf{N_f=2}$", 
+    #                 0.98,0.1,r"$\bf{N_f=2}$",
     #                 rotation=90,
     #                 color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     #                 )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(4.4,5.81))
     plt.gca().set( ylim=(y_split1-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$m_d({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -1031,9 +1031,9 @@ def plot_camp_sigma(sigma_plot):
     # print(gvar.gvar(np.mean(usd['d']), np.std(usd['d'])) )
     # s = 1000*gvar.gvar(np.mean(usd['d']), np.std(usd['d']))
     data_s_2p1p1 = [
-        [    "FLAG 2021",        286,    23, 23,  0, 0 ], #1             
-        [    "ETM 21A ",         267.7, 1.8,1.8,1.1,1.1], #2           
-        [    "ETM 17E",          318,  21,21,21,21     ], #3       
+        [    "FLAG 2021",        286,    23, 23,  0, 0 ], #1
+        [    "ETM 21A ",         267.7, 1.8,1.8,1.1,1.1], #2
+        [    "ETM 17E",          318,  21,21,21,21     ], #3
         [    "ETM 13",          280, 8,8,15,15        ]     #4
     ]
 
@@ -1069,14 +1069,14 @@ def plot_camp_sigma(sigma_plot):
 
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -1086,37 +1086,37 @@ def plot_camp_sigma(sigma_plot):
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
             355,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.003
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(200,500,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(200,500,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1132,15 +1132,15 @@ def plot_camp_sigma(sigma_plot):
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
     ax.plot(
-        np.linspace(200,500,100),[y_split1 for i in range(100)], color='black', 
+        np.linspace(200,500,100),[y_split1 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1156,67 +1156,67 @@ def plot_camp_sigma(sigma_plot):
             plot_point(list_data=data_s_2[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split2 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split2-0.005,y_split1,100),
             (data_s_2[0][1]+data_s_2[0][2])*np.ones(100),
             (data_s_2[0][1]-data_s_2[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
 
     plt.text(
-        220,0.96,r"$\bf{N_f=2+1+1}$", 
+        220,0.96,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        220,0.88,r"$\bf{N_f=2+1}$", 
+        220,0.88,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        220,0.77,r"$\bf{N_f=2}$", 
+        220,0.77,r"$\bf{N_f=2}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(230,420))
     plt.gca().set( ylim=(y_split2-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$\Sigma^{1/3}({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -1239,9 +1239,9 @@ def plot_camp_F(f_plot):
     # print(gvar.gvar(np.mean(usd['d']), np.std(usd['d'])) )
     # s = 1000*gvar.gvar(np.mean(usd['d']), np.std(usd['d']))
     data_s_2p1p1 = [
-        [    "FLAG 2021",        85.63,    0.27, 0.27,  0, 0 ], #1             
-        [    "ETM 21A ",         86.85, 0.23,0.23,0.26,0.26], #2           
-        [    "ETM 21",           85.60,  0.04,0.04,0.13,0.13     ], #3       
+        [    "FLAG 2021",        85.63,    0.27, 0.27,  0, 0 ], #1
+        [    "ETM 21A ",         86.85, 0.23,0.23,0.26,0.26], #2
+        [    "ETM 21",           85.60,  0.04,0.04,0.13,0.13     ], #3
     ]
 
     data_s_2p1=[
@@ -1276,14 +1276,14 @@ def plot_camp_F(f_plot):
 
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -1293,37 +1293,37 @@ def plot_camp_F(f_plot):
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
             92,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.003
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(1.1,y_split0,100),
             (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
             (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(80,120,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(80,120,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1339,15 +1339,15 @@ def plot_camp_F(f_plot):
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
     ax.plot(
-        np.linspace(80,120,100),[y_split1 for i in range(100)], color='black', 
+        np.linspace(80,120,100),[y_split1 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1363,67 +1363,67 @@ def plot_camp_F(f_plot):
             plot_point(list_data=data_s_2[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split2 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split2-0.005,y_split1,100),
             (data_s_2[0][1]+data_s_2[0][2])*np.ones(100),
             (data_s_2[0][1]-data_s_2[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
 
     plt.text(
-        81,0.96,r"$\bf{N_f=2+1+1}$", 
+        81,0.96,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        81,0.88,r"$\bf{N_f=2+1}$", 
+        81,0.88,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        81,0.80,r"$\bf{N_f=2}$", 
+        81,0.80,r"$\bf{N_f=2}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(82,97.5))
     plt.gca().set( ylim=(y_split2-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$F({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -1446,10 +1446,10 @@ def plot_camp_Fka(f_plot):
     # print(gvar.gvar(np.mean(usd['d']), np.std(usd['d'])) )
     # s = 1000*gvar.gvar(np.mean(usd['d']), np.std(usd['d']))
     data_s_2p1p1 = [
-        [    "FLAG 2021",        155.7,    0.3, 0.3,  0, 0 ], #1             
+        [    "FLAG 2021",        155.7,    0.3, 0.3,  0, 0 ], #1
         [    "ETM 14E",          154.4, 1.5,1.5,1.3,1.3],
-        [    "FNAL/MILC 14A",    155.92,0.13,0.13,0.35,0.23], #2           
-        [    "HPQCD 13A",        155.37,0.20,0.20,0.27,0.27       ], #3       
+        [    "FNAL/MILC 14A",    155.92,0.13,0.13,0.35,0.23], #2
+        [    "HPQCD 13A",        155.37,0.20,0.20,0.27,0.27       ], #3
         [   "MILC 13A",          155.80,0.34,0.34,0.54,0.54],
         [   "ETM 10E",           159.6,2.0,2.0,0,0]
     ]
@@ -1482,14 +1482,14 @@ def plot_camp_Fka(f_plot):
 
 
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-    plt.figure(figsize=(10, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(10, 10), dpi=140)  # Set figure size
     ax = plt.axes(size)
 
     def plot_point(list_data,y,color,fillstyle):
         err_up  = list_data[2]
         err_low = list_data[3]
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',markersize=12,
             capsize=4,capthick=3,
             color=color,
@@ -1499,37 +1499,37 @@ def plot_camp_Fka(f_plot):
         err_up  = (list_data[2]**2+list_data[4]**2)**(0.5)
         err_low = (list_data[3]**2+list_data[5]**2)**(0.5)
         ax.errorbar(
-            list_data[1], y, xerr=[[err_low],[err_up]], 
+            list_data[1], y, xerr=[[err_low],[err_up]],
             fmt='o',
             elinewidth=3,markersize=12,
             capsize=6,capthick=3,
             color=color,fillstyle=fillstyle)
-        
-        ax.text(    
+
+        ax.text(
             165,y-0.003,rf"{list_data[0]}",
             fontdict={'size':'15','color':'Black'}
         )
-    
+
     y=1
     for i in range(len(data_s_2p1p1)):
         if data_s_2p1p1[i][0]=="FLAG 2021":
-            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none") 
+            plot_point(list_data=data_s_2p1p1[i],y=y,color="black",fillstyle="none")
             y=y-0.003
         else:
             plot_point(list_data=data_s_2p1p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split0 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
         np.linspace(1.1,y_split0,100),
         (data_s_2p1p1[0][1]+data_s_2p1p1[0][2])*np.ones(100),
         (data_s_2p1p1[0][1]-data_s_2p1p1[0][3])*np.ones(100),
         alpha=0.5,
         color="gray",
-    )      
+    )
 
 
     ax.plot(
-        np.linspace(80,1200,100),[y_split0 for i in range(100)], color='black', 
+        np.linspace(80,1200,100),[y_split0 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1545,15 +1545,15 @@ def plot_camp_Fka(f_plot):
             plot_point(list_data=data_s_2p1[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split1 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split1,y_split0,100),
             (data_s_2p1[0][1]+data_s_2p1[0][2])*np.ones(100),
             (data_s_2p1[0][1]-data_s_2p1[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
     ax.plot(
-        np.linspace(80,1200,100),[y_split1 for i in range(100)], color='black', 
+        np.linspace(80,1200,100),[y_split1 for i in range(100)], color='black',
         linewidth=3,linestyle="-",
     )
 
@@ -1569,67 +1569,67 @@ def plot_camp_Fka(f_plot):
             plot_point(list_data=data_s_2[i],y=y,color="green",fillstyle="none")
         y=y-0.01
     y_split2 = y+0.005
-    ax.fill_betweenx( 
+    ax.fill_betweenx(
             np.linspace(y_split2-0.005,y_split1,100),
             (data_s_2[0][1]+data_s_2[0][2])*np.ones(100),
             (data_s_2[0][1]-data_s_2[0][3])*np.ones(100),
             alpha=0.5,
             color="gray",
-    )      
+    )
 
 
 
     plt.text(
-        143,0.94,r"$\bf{N_f=2+1+1}$", 
+        143,0.94,r"$\bf{N_f=2+1+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        143,0.84,r"$\bf{N_f=2+1}$", 
+        143,0.84,r"$\bf{N_f=2+1}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
     plt.text(
-        143,0.77,r"$\bf{N_f=2}$", 
+        143,0.77,r"$\bf{N_f=2}$",
         rotation=90,
         color='black', fontdict={'size':'20','color':'black','weight':'heavy'}
     )
 
-    plt.grid(False) 
-    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x轴标题
-    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-                
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    # plt.xlabel(r'$F_\pi/F$',fontsize=30,labelpad = 3)	# x-axis title
+    # plt.ylabel(r'',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=20)
     plt.yticks(fontsize=0)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(145,175))
     plt.gca().set( ylim=(y_split2-0.005, 1.005))
 
-    ##抬头
+    ## Title
     plt.title(r"$f_{K^\pm}({\rm MeV})$", fontsize=40,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -1649,7 +1649,7 @@ if __name__ == '__main__':
     # F_new = gvar.gvar(numpy.mean(lowences['F']),numpy.std(lowences['F']))
     # sigma_plot = gvar.gvar(numpy.mean(lowences['sigma']),numpy.std(lowences['sigma']))**(1/3)
 
-    # plot_camp_s()    
+    # plot_camp_s()
     # plot_camp_ratio_sl()
     plot_camp_ratio_ud()
     # plot_camp_u()

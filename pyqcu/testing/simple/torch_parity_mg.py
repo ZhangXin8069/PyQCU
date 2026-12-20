@@ -6,10 +6,10 @@ and the compact-odd (Schur) hierarchy, then solves the same random source and
 compares the independent full-operator residual and the solution difference.
 
 The parity hierarchy lives on ``[12, Lx, Ly, Lz, Lt//2]`` with Schur-based null
-vectors and a lazy ``R A P`` coarse operator at every level.  It is
-correctness-first: one coarse application costs one fine-level matvec (a stored
-33-stencil is the performance follow-up), and cached coarse assets are not
-supported on this path.
+vectors.  Without cached assets it uses a lazy ``R A P`` coarse operator at
+every level (one coarse application costs one fine-level matvec); when
+``coarse_assets`` are supplied it consumes the shared 33-tensor
+``lonv/hnn/hdg/sit`` cache.
 
 Usage::
 

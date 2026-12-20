@@ -11,10 +11,10 @@ from typing import Optional, List, Union
 import torch
 import pyqcu.cann as _torch
 
-"""源场构造 — 参考实现 PyQUDA pyquda_utils/source.py（point/wall/volume/momentum）。
+"""Source construction -- reference implementation PyQUDA pyquda_utils/source.py (point/wall/volume/momentum).
 
-布局约定：费米子场 [4, 3, Lx, Ly, Lz, Lt] = [spin, color, x, y, z, t]，时空维最后 4 轴。
-spin/color 为 None 时表示该自由度维全填（对 spin/color 不做 δ 选择）。
+Layout convention: fermion field [4, 3, Lx, Ly, Lz, Lt] = [spin, color, x, y, z, t], with the four spacetime axes last.
+When spin/color is None, that degree of freedom is filled entirely (no delta selection on spin/color).
 """
 
 
@@ -25,13 +25,13 @@ def _give_latt(latt_size: List[int], dtype: torch.dtype, device) -> torch.Tensor
 def point_source(latt_size: List[int], t_srce: List[int], spin: Optional[int] = None,
                  color: Optional[int] = None, dtype: torch.dtype = torch.complex128,
                  device=torch.device('cpu')) -> torch.Tensor:
-    """点源：时空 δ(x - x_src)，spin/color 任选（None → 全填）。
+    """Point source: spacetime delta(x - x_src), spin/color optional (None -> fill all).
 
     Args:
         latt_size: [Lx, Ly, Lz, Lt]
-        t_srce: 源坐标 [x, y, z, t]
+        t_srce: source coordinate [x, y, z, t]
     Returns:
-        [4, 3, Lx, Ly, Lz, Lt] 源场
+        [4, 3, Lx, Ly, Lz, Lt] source field
     """
     b = _give_latt(latt_size, dtype, device)
     if spin is None:
@@ -46,7 +46,7 @@ def point_source(latt_size: List[int], t_srce: List[int], spin: Optional[int] = 
 def wall_source(latt_size: List[int], t_srce: int, spin: Optional[int] = None,
                 color: Optional[int] = None, dtype: torch.dtype = torch.complex128,
                 device=torch.device('cpu')) -> torch.Tensor:
-    """墙源：固定时间片全空间填充，spin/color 任选（None → 全填）。"""
+    """Wall source: fill the full spatial volume at a fixed time slice, spin/color optional (None -> fill all)."""
     b = _give_latt(latt_size, dtype, device)
     if spin is None:
         b[:, :, :, :, :, t_srce] = 1.0
@@ -60,7 +60,7 @@ def wall_source(latt_size: List[int], t_srce: int, spin: Optional[int] = None,
 def volume_source(latt_size: List[int], spin: Optional[int] = None,
                   color: Optional[int] = None, dtype: torch.dtype = torch.complex128,
                   device=torch.device('cpu')) -> torch.Tensor:
-    """体积源：全时空填充，spin/color 任选（None → 全填）。"""
+    """Volume source: fill all spacetime, spin/color optional (None -> fill all)."""
     b = _give_latt(latt_size, dtype, device)
     if spin is None:
         b[:, :] = 1.0
@@ -74,10 +74,10 @@ def volume_source(latt_size: List[int], spin: Optional[int] = None,
 def z2_source(latt_size: List[int], seed: Optional[int] = None,
               dtype: torch.dtype = torch.complex128, device=torch.device('cpu'),
               verbose: bool = False) -> torch.Tensor:
-    """Z2 随机噪声源：每自由度独立取 ±1（实值），用于随机源平均。
+    """Z2 random-noise source: each degree of freedom independently takes +/-1 (real-valued), used for random-source averaging.
 
     Args:
-        seed: 随机种子（None → 不重置全局种子）
+        seed: random seed (None -> do not reset the global seed)
     """
     if seed is not None:
         torch.manual_seed(seed)
@@ -94,9 +94,9 @@ def momentum_source(latt_size: List[int], mode: List[int], t_srce: Optional[int]
                     spin: Optional[int] = None, color: Optional[int] = None,
                     dtype: torch.dtype = torch.complex128,
                     device=torch.device('cpu')) -> torch.Tensor:
-    """平面波动量源：exp(i·2π·(n·x)/L)，mode=[nx, ny, nz, nt] 整数模式号。
+    """Plane-wave momentum source: exp(i*2*pi*(n.x)/L), mode=[nx, ny, nz, nt] integer mode numbers.
 
-    t_srce=None → 全时空（volume 型动量源）；int → 固定时间片（wall 型动量源）。
+    t_srce=None -> all spacetime (volume-type momentum source); int -> fixed time slice (wall-type momentum source).
     """
     Lx, Ly, Lz, Lt = latt_size
     nx, ny, nz, nt = mode
@@ -125,10 +125,10 @@ def fermion_source(latt_size: List[int], kind: str, t_srce: Union[List[int], int
                    mode: Optional[List[int]] = None, seed: Optional[int] = None,
                    dtype: torch.dtype = torch.complex128,
                    device=torch.device('cpu')) -> torch.Tensor:
-    """统一分派入口（PyQUDA source() 语义）：kind ∈ {point, wall, volume, momentum, z2}。
+    """Unified dispatch entry point (PyQUDA source() semantics): kind in {point, wall, volume, momentum, z2}.
 
-    point → t_srce=[x,y,z,t]；wall → t_srce=int；momentum → mode 必填；
-    z2 → seed 可选；volume → 其余忽略。
+    point -> t_srce=[x,y,z,t]; wall -> t_srce=int; momentum -> mode required;
+    z2 -> seed optional; volume -> other arguments ignored.
     """
     kind = kind.lower()
     if kind == 'point':

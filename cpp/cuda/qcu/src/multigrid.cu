@@ -16,49 +16,63 @@
 #pragma optimize(5)
 namespace qcu {
 namespace cg = cooperative_groups;
-// ALGORITHM-NOTE (2026-12-18): multigrid.cu 是 Legacy-MG 的 kernel 实现库，
-// 与 include/lattice_clover_multigrid.h 的宿主侧流程配合。阅读顺序（也对应
-// 文件内章节）：
-//   1. 几何/布局：所有 coarse 向量是 C-order `[E, X, Y, Z, Lt]`，`sitting`/
-//      `hop_nn`/`hop_diag` 的 blocked 布局与 `multigrid_coarse_dslash_wide`
-//      文档一致（32 个有符号 shift 表 `multigrid_coarse_shift_component_host`
-//      在 lattice_multigrid.h；33-tensor = on-site + 8 NN + 24 diagonal）。
-//      null-vector 的 blocked 布局 `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` 与 plain
-//      `[E,e,Xf,Yf,Zf,Tf]` 是同一个内存地址的 shape alias（`multigrid_null_index`
-//      的混合进制恒等式成立，禁止 transpose；见该函数上方的 2026-12-13 注记）。
-//   2. null-vector 块正交化 `multigrid_local_orthogonalize_cgs2`，以及局部
-//      stencil builder 内核链（gather_gauge → fill_source → onsite_inverse →
-//      onsite_subtract → restrict_stencil / patch_restrict_stencil）：先在
-//      patch 上算 S·V，再按 33 coarse shift 做块收缩；tagged/QUDA setup 在
-//      multigrid_quda_setup.h 中实现。
-//   3. 转移：`multigrid_restrict/prolong` 与混合精度 `*_cast`（c64/c128 显式
-//      元素搬运）；blocked lonv 的每 coarse block 局部正交/归一化在
-//      `multigrid_local_orthogonalize_cgs2`。
-//   4. 粗层算子：`multigrid_coarse_dslash_wide`（单 rank/全格 33-tensor）、
-//      `multigrid_coarse_dslash_wide_halo`（多 rank padded halo [E,X+2,...]）、
-//      `_region`/`_split`（8-lane E_in split，见函数上方 R3 注记；边界/patch
-//      filter 与 thread-per-output 版逐位相同的约束必须保持）。
-//   5. 粗层求解：`multigrid_coarse_solve`（cooperative 单 block guarded
-//      BiCGStab，含设备端标量、无 host 同步）与 `multigrid_coarse_solve_cg`；
-//      因为 Schur 粗算子非 Hermitian，主路径是 BiCGStab，CG 仅历史/对照。
-//   6. null vectors：`launch_multigrid_build_null_vectors` 实现 block-subspace
-//      逆迭代（每轮逐列解 S x=v + 每 coarse block 两遍 MGS CGS2，共 nv_iters
-//      轮；nv_iters=0 直接随机列 CGS2）。构建期间强制
-//      `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`，因为 builder 只提供
-//      A_ee^{-1} 和 raw A_oo（clover_odd_inv 是 A_ee^{-1} 的别名，绝不能当
-//      A_oo^{-1} 用——2026-12-17 严重实测错误根因）。
-//   7. 33-tensor 构建：`launch_multigrid_quda_setup`（tagged 33-run 方案：
-//      填 tag*V → S 作用 → 中心块收缩 → host/device Cholesky 拟合 33 shift；
-//      `PYQCU_MG_QUDA_SETUP` 分支）与 `launch_multigrid_build_stencil_local`
-//      （生产 local patch builder：patch 全跨度 S·V + 33-slot 块收缩，batch_size
-//      按显存受限折半重试）；`launch_multigrid_transition_setup` 是 levels>=3
-//      的 Galerkin 桥（父层 33-tensor stencil 上的同款 tagged 33-run 拟合）。
-//   8. 辅助：odd<->full 奇偶布局转换（gamma5 磁矩重构、类 QDP 转换语义）与
-//      可选 NVSHMEM coarse-halo 传输（`QCU_HAVE_NVSHMEM` 且
-//      `qcu_nvshmem_init_for_mpi` 成功时启用，否则回退 MPI；
-//      `multigrid_nvshmem_put_halo`）；Wilson dslash 生产路径不启用 NVSHMEM。
-// 修改任何布局/slot/累加顺序前后必须跑对应单测与跨端数值门；`AGENTS.md`
-// 记录了大量已测量过的性能/数值陷阱。
+// ALGORITHM-NOTE (2026-12-18): multigrid.cu is the kernel implementation library
+// for Legacy-MG, paired with the host-side flow in
+// include/lattice_clover_multigrid.h. Reading order (also the sections in this
+// file):
+//   1. Geometry/layout: all coarse vectors are C-order `[E, X, Y, Z, Lt]`; the
+//      blocked layout of `sitting`/`hop_nn`/`hop_diag` matches the
+//      `multigrid_coarse_dslash_wide` documentation (the 32 signed shift table
+//      `multigrid_coarse_shift_component_host` is in lattice_multigrid.h;
+//      33-tensor = on-site + 8 NN + 24 diagonal). The blocked layout of
+//      null-vectors `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]` and plain
+//      `[E,e,Xf,Yf,Zf,Tf]` are shape aliases of the same memory address (the
+//      mixed-radix identity of `multigrid_null_index` holds; transpose is
+//      forbidden; see the 2026-12-13 note above that function).
+//   2. null-vector block orthogonalization
+//      `multigrid_local_orthogonalize_cgs2`, and the local stencil builder
+//      kernel chain (gather_gauge -> fill_source -> onsite_inverse ->
+//      onsite_subtract -> restrict_stencil / patch_restrict_stencil): first
+//      compute S·V on the patch, then do block contraction over 33 coarse
+//      shifts; tagged/QUDA setup is implemented in multigrid_quda_setup.h.
+//   3. Transfers: `multigrid_restrict/prolong` and mixed-precision `*_cast`
+//      (explicit element-wise c64/c128 movement); per-coarse-block local
+//      orthogonalization/normalization of blocked lonv is in
+//      `multigrid_local_orthogonalize_cgs2`.
+//   4. Coarse operator: `multigrid_coarse_dslash_wide` (single rank/full-lattice
+//      33-tensor), `multigrid_coarse_dslash_wide_halo` (multi-rank padded halo
+//      [E,X+2,...]), `_region`/`_split` (8-lane E_in split, see the R3 note above
+//      the function; must keep the boundary/patch filter bit-identical to the
+//      thread-per-output version).
+//   5. Coarse solve: `multigrid_coarse_solve` (cooperative single-block guarded
+//      BiCGStab, with device-side scalars and no host synchronization) and
+//      `multigrid_coarse_solve_cg`; since the Schur coarse operator is
+//      non-Hermitian, the main path is BiCGStab, CG is historical/comparison
+//      only.
+//   6. null vectors: `launch_multigrid_build_null_vectors` implements
+//      block-subspace inverse iteration (each round solves S x=v column by
+//      column + two-pass MGS CGS2 per coarse block, for nv_iters rounds;
+//      nv_iters=0 directly uses random-column CGS2). During construction it
+//      forces `PYQCU_CLOVER_BISTABCG_SYMMETRIC=0/EVEN=0`, because the builder
+//      provides only A_ee^{-1} and raw A_oo (clover_odd_inv is an alias of
+//      A_ee^{-1} and must never be used as A_oo^{-1} -- root cause of the severe
+//      2026-12-17 measurement error).
+//   7. 33-tensor construction: `launch_multigrid_quda_setup` (tagged 33-run
+//      scheme: fill tag*V -> apply S -> center-block contraction -> host/device
+//      Cholesky fit of the 33 shifts; `PYQCU_MG_QUDA_SETUP` branch) and
+//      `launch_multigrid_build_stencil_local` (production local patch builder:
+//      full-span patch S·V + 33-slot block contraction, batch_size halved and
+//      retried when memory-limited); `launch_multigrid_transition_setup` is the
+//      Galerkin bridge for levels>=3 (same tagged 33-run fit on the parent-level
+//      33-tensor stencil).
+//   8. Helpers: odd<->full parity layout conversion (gamma5 magnetic-moment
+//      reconstruction, QDP-like conversion semantics) and optional NVSHMEM
+//      coarse-halo transfer (`QCU_HAVE_NVSHMEM` and `qcu_nvshmem_init_for_mpi`
+//      succeeds enables it, otherwise falls back to MPI; `multigrid_nvshmem_put_halo`);
+//      the Wilson dslash production path does not enable NVSHMEM.
+// Run the corresponding unit tests and cross-backend numerical gates before and
+// after modifying any layout/slot/accumulation order; `AGENTS.md` records many
+// measured performance/numerical pitfalls.
 template <typename T>
 __device__ inline bool multigrid_cg_bad(const LatticeComplex<T> &z) {
   return !((z.real() == z.real()) && (z.imag() == z.imag()) &&

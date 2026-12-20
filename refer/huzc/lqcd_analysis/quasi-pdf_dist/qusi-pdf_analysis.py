@@ -1,9 +1,9 @@
 from mpi4py import MPI
-import numpy as np,numpy                         
+import numpy as np,numpy
 import math
 import matplotlib.pyplot as plt
 plt.switch_backend('Agg')
-import include.include_object as object 
+import include.include_object as object
 import gvar as gv, gvar
 import sys
 import random
@@ -34,7 +34,7 @@ def main():
     tseq_list = [6,12,18,24,32,34,36]
     print(tseq_list)
     # tseq_list = [10,20]
-    list_file ="./list_folder/beta6.20_mu-0.2770_ms-0.2400_L24x72.list" 
+    list_file ="./list_folder/beta6.20_mu-0.2770_ms-0.2400_L24x72.list"
     cfg_list = [ line.strip("\n") for line in open(list_file,"r")]
     cfg_num = len(cfg_list)
     Nt = 72
@@ -51,7 +51,7 @@ def main():
             threept[ic] = pickle.load(open(f'./output/beta6.20_mu-0.2770_ms-0.2400_L24x72/{cfg}/Pion_3pt_cfg{cfg}_P000_tseq{tseq}_eig{eig_max}.pkl','rb'))
             print(f'./output/beta6.20_mu-0.2770_ms-0.2400_L24x72/{cfg}/Pion_3pt_cfg{cfg}_P000_tseq{tseq}_eig{eig_max}.pkl')
         return twopt,threept
-    
+
     # for tseq in tseq_list:
     def ratio(tseq):
         twopt,threept = read_data(tseq)
@@ -91,7 +91,7 @@ def main():
         tpc.eff_mass(comm,30,'arcch')
         print("effective mass:\n",tpc.meff.eff_mass)
         eff_mass = tpc.meff.eff_mass
-        time     =numpy.array(range(eff_mass.shape[0])) 
+        time     =numpy.array(range(eff_mass.shape[0]))
 
         return time,eff_mass
 
@@ -105,62 +105,62 @@ def main():
     # print(three_eigen/eig_num_arr/twopt[11]*100)
 
     def core_plot_ratio():
-        plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+        plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
         colors=["black","red","violet","blue","green","blue","palegreen","cyan","darkorchid","violet"]
         markers=["o","<","x","+",">","s","v","star"]
         size = [0.13,0.1,0.82,0.8]                                                  ##left,buttom, wide ,high
         ax1 = plt.axes(size)
-        
+
         def plot_delt():
             x =  numpy.array(range(1,101))
             # y = three_eigen/eig_num_arr/twopt[11]*100
-            # ax1.plot( 
+            # ax1.plot(
             #     x,y,
             #     linewidth=0 ,
             #     marker=markers[im], markersize=6,color=colors[im],
-            #     label = f'$t_{seq}={tseq}$',    
+            #     label = f'$t_{seq}={tseq}$',
             #     fillstyle='none'
             # )
 
             # x = numpy.array(range(twopt[im].shape[0]))
             y =    numpy.array([bar_ratio[ie].mean for ie in range(100)])
             yerr = numpy.array([bar_ratio[ie].sdev for ie in range(100)])
-            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])]) 
-            ax1.errorbar( 
+            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])])
+            ax1.errorbar(
                 x,y,yerr,
                 ecolor=colors[im],
                 linewidth=0 ,elinewidth=3,
                 marker=markers[im], markersize=10,color=colors[im],
-                label = f'$t_s={tseq}$',    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = f'$t_s={tseq}$',
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
             )
-        im = -1 
+        im = -1
         for tseq in tseq_list:
             im = im + 1
             bar_ratio = ratio(tseq)
             plot_delt()
 
         # plt.yscale('log')
-        plt.grid(False) 
-        plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x轴标题
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x-axis title
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,) ##设置主刻度
-        ax1.minorticks_on()    ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,) ## Set major ticks
+        ax1.minorticks_on()    ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
         plt.gca().set( xlim=(0, 100))
         plt.gca().set( ylim=(0.91,1.01 ))
 
@@ -177,38 +177,38 @@ def main():
         # leg = ax1.legend(
         #     loc=(0.03,0.2  ),frameon=false,fontsize=20,ncol=2,
         # )
-        ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
         ax1.spines['right'].set_linewidth(bwith)
         fig_save = f"./{output}/qusipdf_dis_eig.pdf"
-        plt.savefig(fig_save)       
+        plt.savefig(fig_save)
         print(f"save Twopt figure to [{fig_save}]")
         return 0
     # core_plot()
 
 
     def core_plot_2pt_3pt(tsnk):
-        plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+        plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
         colors=["black","red","violet","blue","green","blue","palegreen","cyan","darkorchid","violet"]
         markers=["o","<","x","+",">","s","v","star"]
         size = [0.13,0.1,0.82,0.8]                                                  ##left,buttom, wide ,high
         ax1 = plt.axes(size)
-        
+
         def plot_delt(x,y,z,r):
             # x =  numpy.array(range(1,101))
             # y = three_eigen/eig_num_arr/twopt[11]*100
-            # ax1.plot( 
+            # ax1.plot(
             #     x,y,
             #     linewidth=0 ,
             #     marker=markers[im], markersize=6,color=colors[im],
-            #     label = f'$t_{seq}={tseq}$',    
+            #     label = f'$t_{seq}={tseq}$',
             #     fillstyle='none'
             # )
 
@@ -216,16 +216,16 @@ def main():
             print(y)
             mean =    numpy.array([y[ie].mean for ie in range(eig_max)])
             err  =    numpy.array([y[ie].sdev for ie in range(eig_max)])
-            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])]) 
+            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])])
             im = 0
-            ax1.errorbar( 
+            ax1.errorbar(
                 x,mean,err,
                 ecolor=colors[im],
                 linewidth=0 ,elinewidth=3,
                 marker=markers[im], markersize=10,color=colors[im],
-                label = r'$C_{2pt}^n$',    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$C_{2pt}^n$',
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -234,16 +234,16 @@ def main():
             print(z)
             mean =    numpy.array([z[ie].mean for ie in range(eig_max)])
             err  =    numpy.array([z[ie].sdev for ie in range(eig_max)])
-            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])]) 
+            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])])
             im = im+1
-            ax1.errorbar( 
+            ax1.errorbar(
                 x,mean,err,
                 ecolor=colors[im],
                 linewidth=0 ,elinewidth=3,
                 marker=markers[im], markersize=10,color=colors[im],
-                label = r'$C_{3pt}^n$',    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$C_{3pt}^n$',
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -252,16 +252,16 @@ def main():
             print(r)
             mean =    numpy.array([r[ie].mean for ie in range(eig_max)])
             err  =    numpy.array([r[ie].sdev for ie in range(eig_max)])
-            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])]) 
-            im = im +1 
-            ax1.errorbar( 
+            # yerr =  numpy.array( [twopt[im][i].sdev for i in range(twopt[im].shape[0])])
+            im = im +1
+            ax1.errorbar(
                 x,mean,err,
                 ecolor=colors[im],
                 linewidth=0 ,elinewidth=3,
                 marker=markers[im], markersize=10,color=colors[im],
-                label = r'$C_{3pt}/C_{2pt}$',    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$C_{3pt}/C_{2pt}$',
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -276,12 +276,12 @@ def main():
 
 
         two_ne   =   numpy.array([ [jack_2pt[cfg,eig,tsnk]/jack_2pt[cfg,-1,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,time
-        y        =   gvar.gvar( numpy.mean( two_ne,axis=0), cfg_num**0.5*numpy.std(two_ne,axis=0)) 
+        y        =   gvar.gvar( numpy.mean( two_ne,axis=0), cfg_num**0.5*numpy.std(two_ne,axis=0))
         three_ne   =   numpy.array([ [ numpy.mean(jack_3pt[cfg,eig,1:tsnk])/jack_2pt[cfg,-1,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,time
-        z          =   gvar.gvar( numpy.mean( three_ne,axis=0), cfg_num**0.5*numpy.std(three_ne,axis=0)) 
+        z          =   gvar.gvar( numpy.mean( three_ne,axis=0), cfg_num**0.5*numpy.std(three_ne,axis=0))
 
         ratio      = numpy.array([ [ numpy.mean(jack_3pt[cfg,eig,1:tsnk])/jack_2pt[cfg,eig,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,timenumpy.array()
-        r          =   gvar.gvar( numpy.mean( ratio,axis=0), cfg_num**0.5*numpy.std(ratio,axis=0)) 
+        r          =   gvar.gvar( numpy.mean( ratio,axis=0), cfg_num**0.5*numpy.std(ratio,axis=0))
 
         plot_delt(x,y,z,r)
         # exit()
@@ -296,22 +296,22 @@ def main():
         # plot_delt()
 
         # plt.yscale('log')
-        plt.grid(False) 
-        plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x轴标题
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x-axis title
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,) ##设置主刻度
-        ax1.minorticks_on()    ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,) ## Set major ticks
+        ax1.minorticks_on()    ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
         plt.gca().set( xlim=(0, 100))
         plt.gca().set( ylim=(0.4,1.2 ))
 
@@ -328,18 +328,18 @@ def main():
         # leg = ax1.legend(
         #     loc=(0.03,0.2  ),frameon=false,fontsize=20,ncol=2,
         # )
-        ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
         ax1.spines['right'].set_linewidth(bwith)
         fig_save = f"./{output}/qusipdf_2pt-3pt_t{tsnk}.png"
-        plt.savefig(fig_save)       
+        plt.savefig(fig_save)
         print(f"save Twopt figure to [{fig_save}]")
     # core_plot()
         return 0
@@ -348,25 +348,25 @@ def main():
 
 
     def core_plot_effE():
-        plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+        plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
         colors=["black","red","violet","blue","green","blue","palegreen","cyan","darkorchid","violet"]
         markers=["o","<","x","+",">","s","v","star"]
         size = [0.13,0.1,0.82,0.8]                                                  ##left,buttom, wide ,high
         ax1 = plt.axes(size)
-        
+
         def plot_delt():
             time,effE = effeE()
             x = time
             y    = numpy.array( [effE[i].mean for i in range(effE.shape[0])]  )
             yerr = numpy.array( [effE[i].sdev for i in range(effE.shape[0])]  )
-            ax1.errorbar( 
+            ax1.errorbar(
                 x,y,yerr,
                 ecolor=colors[im],
                 linewidth=0 ,elinewidth=3,
                 marker=markers[im], markersize=15,color=colors[im],
-                label = f'$P={mom}$',    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = f'$P={mom}$',
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -374,26 +374,26 @@ def main():
 
         im = -1
         for mom in [0]:
-            im = im +1 
+            im = im +1
             plot_delt()
 
         # plt.yscale('log')
-        plt.grid(False) 
-        plt.xlabel(r'$t(a)$',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$aE_{\rm eff}$',fontsize=30,labelpad = 3)	# x轴标题
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t(a)$',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$aE_{\rm eff}$',fontsize=30,labelpad = 3)	# x-axis title
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,) ##设置主刻度
-        ax1.minorticks_on()    ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,) ## Set major ticks
+        ax1.minorticks_on()    ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
         plt.gca().set( xlim=(0, 30))
         plt.gca().set( ylim=(0.1,0.25 ))
 
@@ -410,19 +410,19 @@ def main():
         # leg = ax1.legend(
         #     loc=(0.03,0.2  ),frameon=false,fontsize=20,ncol=2,
         # )
-        ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
         ax1.spines['right'].set_linewidth(bwith)
         fig_save = f"{output}/eff_pion.png"
         # f"{output_link}/Twopt_{cfg_name}_P{mom}_ds{ds}_m{mq}_psk.pkl"
-        plt.savefig(fig_save)       
+        plt.savefig(fig_save)
         print(f"save Twopt figure to [{fig_save}]")
     # effeE()
     # core_plot_effE()

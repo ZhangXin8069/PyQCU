@@ -12,13 +12,17 @@ import torch
 from pyqcu import tools
 import pyqcu.cann as _torch
 
-"""多质量 CG（multi-shift CG）— 一次 matvec 序列同时求解 (A + σ_i)·x_i = b。
+"""Multi-mass CG: solve (A + sigma_i) x_i = b in one shared Krylov space.
 
-参考实现 quda lib/inv_multi_cg_quda.cpp（updateAlphaZeta 递推，Jegerlehner
-hep-lat/9612014 多移位 CG）。约定：shifts 升序排列，最低移位 σ_0 为**主链**，
-其移位折叠进标量积 pAp = <p,Ap> + σ_0<p,p>（不修改算子）；其余链的 zeta/alpha
-相对主链递推。每迭代仅一次 A·p（全部链共享），内存 O(N_shift) 个向量。
-适用：A Hermitian 正定（如 D†D、奇偶 Schur 补 M_oo−M_oe·M_ee⁻¹·M_eo 的 γ₅ 变换）。
+Implemented from QUDA inv_multi_cg_quda.cpp (updateAlphaZeta recurrence,
+Jegerlehner hep-lat/9612014 multi-shift CG).  Convention: shifts are sorted
+ascending; the lowest shift sigma_0 is the primary chain and is folded into
+the scalar pAp = <p, A p> + sigma_0 <p, p> without modifying the operator.
+Other chains update zeta/alpha relative to the primary chain.  Every
+iteration performs one A*p matvec shared by all chains and stores
+O(N_shift) vectors.
+Applicable to Hermitian positive-definite A (e.g. D^H D, the gamma5-
+transformed odd-even Schur complement M_oo - M_oe M_ee^-1 M_eo).
 """
 
 
@@ -26,16 +30,18 @@ def multishift_cg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor
                   shifts: List[float], tol: float = 1e-6, max_iter: int = 1000,
                   x0: Optional[List[Optional[torch.Tensor]]] = None, if_rtol: bool = False,
                   verbose: bool = True) -> List[torch.Tensor]:
-    """多质量 CG 求解 (A + σ_i)·x_i = b。
+    """Multi-shift CG solver for (A + sigma_i)*x_i = b.
 
     Args:
-        b: 右端项; matvec: 基础算子 A·v（不含移位）
-        shifts: 移位列表（内部升序排序；最低者为主链）
-        tol/if_rtol: 各移位统一的收敛容差（估计残差 ||r_i|| ≈ zeta_i·||r_0||）
-        x0: 初解列表（None 元素取零；当前版本忽略初解差异——各链初值须同为
-            b − A·x0 的 Krylov 起点，非零 x0 时自动退化为零初值并告警）
+        b: right-hand side; matvec: base operator A*v (without shifts)
+        shifts: list of shifts (sorted ascending internally; lowest is the primary chain)
+        tol/if_rtol: unified convergence tolerance for all shifts (estimated residual ||r_i|| ~ zeta_i*||r_0||)
+        x0: list of initial guesses (None entries use zero; this version ignores
+            initial-guess differences -- each chain's initial value must share the
+            b - A*x0 Krylov starting point; non-zero x0 degrades to zero initial
+            guess with a warning)
     Returns:
-        与升序 shifts 对齐的解列表
+        solution list aligned with ascending shifts
     """
     n = len(shifts)
     if n == 0:
@@ -67,7 +73,8 @@ def multishift_cg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor
     active = [zeta[i] * zeta[i] * r2 >= stop for i in range(n)]
     k = 0
     while k < max_iter and converged_count < n:
-        # 主链移位 σ₀ 就地折入 Ap（quda axpyReDot 语义）——否则内部 r 漂移 σ·x
+        # Fold the primary-chain shift sigma_0 into Ap in place (QUDA
+        # axpyReDot semantics) -- otherwise internal r drifts by sigma*x
         Ap = matvec(ps[0])
         if sig[0] != 0.0:
             Ap = Ap + sig[0] * ps[0]
@@ -88,7 +95,8 @@ def multishift_cg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor
             zeta_old[j] = zeta[j]
             denom = c1 + c2
             zeta_new = c0 / denom if denom != 0.0 else 0.0
-            # 数值防护：c64 精度地板下 ζ 递推可能爆炸/失真，冻结该移位
+            # Numerical guard: near the c64 precision floor the zeta recurrence
+            # can blow up/distort; freeze that shift
             if not math.isfinite(zeta_new) or abs(zeta_new) > 1e15:
                 zeta[j] = 0.0
                 alpha[j] = 0.0
@@ -118,8 +126,10 @@ def multishift_cg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor
         if active[0] and r2 < stop and converged_count >= n - 1:
             active[0] = False
             converged_count += 1
-        # 注：σ₀ 已逐步折入 Ap，内部 r 恒为真残差（舍入级），无需中途重同步；
-        # 周期性 r 替换/p 清理会打断 CG 共轭性导致发散（2026-08-22 实测），勿加回。
+        # Note: sigma_0 is folded into Ap each step, so internal r remains the
+        # true residual up to rounding and no mid-loop resync is needed;
+        # periodic r replacement/p cleanup breaks CG conjugacy and diverges
+        # (measured 2026-08-22); do not add it back.
         if verbose and k % 50 == 0:
             print(f"PYQCU::SOLVER::MULTISHIFTCG:\n Iteration {k}: primary residual = {math.sqrt(r2):.6e}")
         k += 1
@@ -133,7 +143,8 @@ def multishift_cg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor
 
 def multishift_cg_true_residuals(b: torch.Tensor, shifted_matvec: Callable[[float, torch.Tensor], torch.Tensor],
                                  shifts: List[float], xs: List[torch.Tensor]) -> List[float]:
-    """逐移位真实残差 ||b − (A+σ)x||（验证用；shifted_matvec(s,v) 返回 (A+σ·I)v）。"""
+    """Per-shift true residual ||b - (A+sigma)x|| (for verification;
+    shifted_matvec(s,v) returns (A+sigma*I)v)."""
     res = []
     for s, x in zip(shifts, xs):
         r = b - shifted_matvec(s, x)

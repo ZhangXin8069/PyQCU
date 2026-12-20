@@ -1,7 +1,7 @@
-"""quda_comparison G2 算子级锚定：单位规范下对比 PyQCU(Python) 与 quda(MatQuda) 的 Wilson M。
+"""quda_comparison G2 operator-level anchor: compare Wilson M of PyQCU (Python) and quda (MatQuda) on a unit gauge.
 
-单位规范 -> clover 项为零，M = 2κm·1 + κD_hop（各库质量项约定差异直接显形）。
-对同一随机源作用并扫描匹配变体（直配/转置色/厄米），报告最优相对差。
+Unit gauge -> clover term is zero, M = 2κm·1 + κD_hop (mass-term convention differences of the libraries become visible directly).
+Act on the same random source and scan matching variants (direct / color transpose / Hermitian), reporting the best relative difference.
 """
 import os
 import sys
@@ -32,9 +32,9 @@ def unit_gauge_full(lat):
 def main():
     kappa = 1.0 / (2 * MASS + 8)
     import pyquda
-    # pyquda 0.10.54 initDevice 硬编码 device=-1 → rank0 恒选 GPU0(P100)。
-    # 本机 libquda 仅编 sm_70 → 须 V100(cuda 物理卡2)。用 CUDA_VISIBLE_DEVICES
-    # 无法穿透(pyquda 内部 MPI 枚举仍见全卡), 故直接 patch initDevice 默认值。
+    # pyquda 0.10.54 initDevice hardcodes device=-1 → rank0 always selects GPU0 (P100).
+    # Local libquda is built only for sm_70 → must use V100 (physical cuda card 2). Using CUDA_VISIBLE_DEVICES
+    # cannot penetrate (pyquda internal MPI enumeration still sees all cards), so directly patch the initDevice default.
     import pyquda as _pq
     import pyquda_comm as _pc
     _orig_id = _pc.initDevice
@@ -42,8 +42,8 @@ def main():
     def _dev1(backend, target, device=-1, enable_mps=False):
         return _orig_id(backend, target, 1, enable_mps)
     _pq.initDevice = _dev1
-    # initQUDA(getGridSize(), getArrayDevice()) — getArrayDevice 在
-    # initDevice 后返回 _ARRAY_DEVICE=2 ✓ 无需再改
+    # initQUDA(getGridSize(), getArrayDevice()) — getArrayDevice after
+    # initDevice returns _ARRAY_DEVICE=2 ✓ no further change needed
     pyquda.init(grid_size=[1, 1, 1, 1], latt_size=LAT, backend="torch", backend_target="cuda",
                 enable_nvshmem=False, enable_tuning=False,
                 resource_path="/tmp/opencode/quda_resource",
@@ -55,7 +55,7 @@ def main():
     gen = torch.Generator(device="cpu").manual_seed(7)
     src = torch.randn([4, 3] + LAT, generator=gen, dtype=torch.float32, device="cpu").to(torch.complex64).cuda()
 
-    # PyQCU 侧：M = with_I*src + (kappa/u_0)*hopping（u_0=1）
+    # PyQCU side: M = with_I*src + (kappa/u_0)*hopping (u_0=1)
     y_pyqcu = dslash.give_wilson(src, U, torch.Tensor([kappa]), torch.Tensor([1.0]))
 
 
@@ -76,7 +76,7 @@ def main():
     print(f"||y_quda||={nb:.4e}")
     rd = float(tools.norm((y_pyqcu - y_quda).ravel()) / nb)
     print(f"rel_diff(pyqcu_M, quda_MatQuda)={rd:.3e}")
-    # 变体扫描：色转置 / 共轭
+    # Variant scan: color transpose / conjugate
     rd_t = float(tools.norm(((y_pyqcu.reshape(4,3,LAT[0],LAT[1],LAT[2],LAT[3]).transpose(1,0).reshape(4,3,-1)
                               .view_as(y_pyqcu)) - y_quda).ravel()) / nb) if False else None
     yc = y_pyqcu.reshape(4, 3, LAT[0], LAT[1], LAT[2], LAT[3])

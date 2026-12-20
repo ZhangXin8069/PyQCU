@@ -122,7 +122,7 @@ def t_verify_nullvecs():
     del mg
     ratios = diag['null_ratios']
     body = ratios[1:]
-    assert max(body) < 0.1, diag          # near-null suppression (sample0 已知欠收敛)
+    assert max(body) < 0.1, diag          # near-null suppression (sample0 known under-converged)
     assert diag['ortho_offdiag_max'] < 1e-12, diag
     return f"ratios={[f'{r:.3f}' for r in ratios]} ortho={diag['ortho_offdiag_max']:.1e}"
 

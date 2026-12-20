@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-"""volume24_final —— CUDA C++ 多线程版 MultiGrid 真实加速比测试套件（pyqcu/testing/qcu/multigrid/volume24/final）。
+"""volume24_final — CUDA C++ multithreaded MultiGrid real speedup test suite (pyqcu/testing/qcu/multigrid/volume24/final).
 
 TEST-ONLY: the multi-device path explicitly uses ``MultiGpuMultigrid``.
 Production CUDA uses one Python process = one MPI rank = one GPU/DCU/GPGPU.
 
-任务定义（~auto-all）：
-  目标     : 令 CUDA_C++ 多线程版 MultiGrid 在统一格子 24x24x24x72 上
-             具有稳定大于 2 的**真实**加速比。
-  加速比基准: MG 的 L1 运行（仅最细层，num_levels=1）—— 此前小格子"高加速比"
-             实为 L1 vs BiStabCG 的固有优势，多层 MG 无进一步加速甚至负面。
-  正确性对照: CUDA C++ 多线程版 BiStabCG（ref 残差 < 1e-6 收敛一致）。
-  并行对照 : MultiGrid 多线程（P100x2） vs MultiGrid 单线程。
-  算法基础 : 与 pyqcu/torch/solver/_legacy_multigrid.py 一致（层数切换条件、最粗层求解、
-             各层算子），优化参考 DDalphaAMG/QUDA docs。
-  硬件     : 单卡 V100-32GB（device 0）、多卡 P100-16GB x2（device 1,2）。
+Task definition (~auto-all):
+  Goal          : make the CUDA_C++ multithreaded MultiGrid achieve a stable **real** speedup greater than 2 on the unified lattice 24x24x24x72.
+  Speedup basis : MG's L1 run (finest level only, num_levels=1) — the earlier small-lattice "high speedup"
+                  was actually the inherent advantage of L1 vs BiStabCG; multilevel MG gave no further speedup and could even be worse.
+  Correctness ref: CUDA C++ multithreaded BiStabCG (ref residual < 1e-6, consistent convergence).
+  Parallel ref  : MultiGrid multithreaded (P100x2) vs MultiGrid single-threaded.
+  Algorithm base: consistent with pyqcu/torch/solver/_legacy_multigrid.py (level-switch conditions, coarsest-level solve,
+                  per-level operators); optimization references DDalphaAMG/QUDA docs.
+  Hardware      : single V100-32GB (device 0), multi-GPU P100-16GB x2 (device 1,2).
 
-数据持久化：h5py（save_dict_h5/load_dict_h5 约定，独立 File 句柄）；
-统一 gauge 与 nullvec 缓存复用（data/logs/nullvec_cache + 本目录 `GAUGE_DIR`）。
+Data persistence: h5py (save_dict_h5/load_dict_h5 convention, independent File handles);
+unified gauge and nullvec cache reuse (data/logs/nullvec_cache + this directory's `GAUGE_DIR`).
 
-子命令：
-  build    构建并缓存统一 gauge + 24x24x24x72 粗算子（nullvec/stencil）
-  bench    单卡 V100：L1 vs 2L vs 3L x r/ct/cmi 参数测量（正确性对照 BiStabCG）
-  check    加速比断言（speedup vs L1 > 2）
-  multi    多卡 P100x2 多线程 vs 单线程 并行效果对照
-  collect  汇总 h5
-  report   打印报告摘要
+Subcommands:
+  build    Build and cache unified gauge + 24x24x24x72 coarse operator (nullvec/stencil)
+  bench    Single V100: L1 vs 2L vs 3L x r/ct/cmi parameter measurement (correctness reference BiStabCG)
+  check    Speedup assertion (speedup vs L1 > 2)
+  multi    Multi-GPU P100x2 multithreaded vs single-threaded parallel-effect comparison
+  collect  Summarize h5
+  report   Print report summary
 """
 import os
 import sys
@@ -48,13 +47,13 @@ import pyqcu.dslash as dslash
 from pyqcu.cuda._multi_gpu import MultiGpuMultigrid
 
 # ----------------------------------------------------------------------
-# 任务约定参数
+# Task-defined parameters
 # ----------------------------------------------------------------------
-LAT = [24, 24, 24, 72]          # 统一验证格子（任务 14）
+LAT = [24, 24, 24, 72]          # Unified validation lattice (task 14)
 MASS, ATOL = 0.05, 1e-6
-# E=24：与 pyqcu/torch/solver/_legacy_multigrid.py 默认 dof_list=[12,24,24,...] 一致；
-# 24x24x24x72 上 E=48 的 33-tensor 粗算子 hop_diag 16GB+hop_nn 4.6GB+sat 0.6GB
-# ~21GB 超 V100 32GB（粗层 12x12x12x18 × 48×48 稠密块），E=24 时 ~5.6GB 可行。
+# E=24: consistent with pyqcu/torch/solver/_legacy_multigrid.py default dof_list=[12,24,24,...];
+# On 24x24x24x72, E=48's 33-tensor coarse operator hop_diag 16GB+hop_nn 4.6GB+sat 0.6GB
+# ~21GB exceeds V100 32GB (coarse level 12x12x12x18 × 48×48 dense blocks); E=24 is feasible at ~5.6GB.
 DOF_LIST = [12, 24, 24, 24, 24]
 MG_GRID = [2, 2, 2, 2]
 NV_ITERS = 20
@@ -64,7 +63,7 @@ V100_ID = [0]
 P100_IDS = [1, 2]
 CACHE_DIR = os.path.join(REPO, 'data', 'logs', 'nullvec_cache')
 GAUGE_DIR = _HERE
-GATE = 2.0                       # 加速比门槛（任务 2）
+GATE = 2.0                       # Speedup threshold (task 2)
 
 
 def _lat_str(lat=None):
@@ -87,7 +86,7 @@ def _save_dict_h5(path, d):
 
 
 def save_gauge(U_full, clover_full, kappa, path):
-    """保存统一 gauge 供重复使用（任务 15）。"""
+    """Save the unified gauge for reuse (task 15)."""
     import h5py
     with h5py.File(path, 'w') as f:
         f.create_dataset('U_full', data=U_full.detach().cpu().numpy())
@@ -108,7 +107,7 @@ def load_gauge(path, device):
 
 
 # ----------------------------------------------------------------------
-# 单线程（V100）直接测量：L1 / 2L / 3L
+# Direct single-thread (V100) measurement: L1 / 2L / 3L
 # ----------------------------------------------------------------------
 def _setup_gpu(seed=GAUGE_SEED, verbose=False):
     pt = _P.clone(); at = _A.clone(); st = _S.clone()
@@ -140,7 +139,7 @@ def _setup_gpu(seed=GAUGE_SEED, verbose=False):
 
 
 def _coarse_from_h5(device):
-    """从 nullvec 缓存加载粗算子（build 子命令构建）。"""
+    """Load the coarse operator from the nullvec cache (built by the build subcommand)."""
     outs = []
     for lvl in range(1, 4):
         E_c = DOF_LIST[lvl]
@@ -162,7 +161,7 @@ def _coarse_from_h5(device):
 
 def run_mg_direct(num_levels, num_restart, coarse_max_iter=15,
                   coarse_tol_factor=1e5, verbose=False):
-    """直接 C++ 调用（V100 单线程），返回 (time_s, fo, pt)。"""
+    """Direct C++ call (V100 single-threaded), returning (time_s, fo, pt)."""
     pt, at, st, g, fi, ce, cei, coo, coi = _setup_gpu(verbose=verbose)
     Lx, Ly, Lz, Lt = LAT
     pt[define._MG_NUM_LEVEL_]=num_levels
@@ -183,7 +182,7 @@ def run_mg_direct(num_levels, num_restart, coarse_max_iter=15,
     at[define._MG_LEVEL1_ATOL_]=ATOL*coarse_tol_factor
     if num_levels >= 3:
         at[define._MG_LEVEL2_ATOL_]=ATOL*coarse_tol_factor
-    # 挂载粗算子指针（set_ptrs[30 + 4*fl + {0..3}]）
+    # Attach coarse-operator pointers (set_ptrs[30 + 4*fl + {0..3}])
     coarse = _coarse_from_h5(torch.device('cuda:0'))
     if len(coarse) < num_levels - 1:
         raise RuntimeError(
@@ -208,7 +207,7 @@ def run_mg_direct(num_levels, num_restart, coarse_max_iter=15,
 
 
 def run_ref_bistabcg():
-    """参考 BiStabCG（V100 单线程）计时。"""
+    """Reference BiStabCG (V100 single-threaded) timing."""
     pt, at, st, g, fi, ce, cei, coo, coi = _setup_gpu()
     fo = torch.empty_like(fi)
     pt[define._SET_INDEX_]+=1; pt[define._SET_PLAN_]=1
@@ -223,16 +222,16 @@ def run_ref_bistabcg():
 
 
 # ----------------------------------------------------------------------
-# 子命令
+# Subcommands
 # ----------------------------------------------------------------------
 def cmd_build(args):
-    """构建统一 gauge + 24x24x24x72 粗算子缓存（nullvec/stencil）。
+    """Build unified gauge + 24x24x24x72 coarse-operator cache (nullvec/stencil).
 
-    2026-08-18 局部化构建：24x24x24x72 lv1（31104 粗格点）stencil 探测
-    全格 torch 批量 ~22h、C++ 逐场 ~178min 均不可行；改用
-    BatchedLocalSchur（窗口 W=10，中心 c±1 块与全格 diff=0）+ build_stencil_local。
-    null 向量用 C++ 逐场（CudaSchurOp，E=24 nvi=1 实测 29.5s）；lv2/lv3
-    粗层小（1944/108 点），用批量 _stencil_matvec_batch。
+    2026-08-18 localized build: 24x24x24x72 lv1 (31104 coarse points) stencil probing
+    was infeasible both with full-lattice torch batching (~22h) and C++ per-field (~178min); switched to
+    BatchedLocalSchur (window W=10, center c±1 blocks match full lattice diff=0) + build_stencil_local.
+    Null vectors use C++ per-field (CudaSchurOp, E=24 nvi=1 measured 29.5s); lv2/lv3
+    coarse levels are small (1944/108 points), so use batched _stencil_matvec_batch.
     """
     torch.cuda.set_device(0)
     from pyqcu.cuda._schur_op import CudaSchurOp
@@ -250,10 +249,10 @@ def cmd_build(args):
                          kappa=torch.Tensor([kappa]), support_parity=True,
                          verbose=False)
     torch.cuda.synchronize()
-    # 瘦身（24x24x24x72 必须彻底释放，否则 V100 32GB OOM）：
-    # 局部化路径（BatchedLocalSchur）只依赖 op.hopping.M_e/o_plus_list /
-    # M_e/o_minus_list（8×573MB=4.6GB）与 op.sitting.M_e_inv/M_o（2×573MB）；
-    # 其余全格点/不需要的组件全部置 None 释放 + empty_cache。
+    # Slim down (24x24x24x72 must be fully freed, otherwise V100 32GB OOM):
+    # The localized path (BatchedLocalSchur) only depends on op.hopping.M_e/o_plus_list /
+    # M_e/o_minus_list (8×573MB=4.6GB) and op.sitting.M_e_inv/M_o (2×573MB);
+    # all other full-lattice/unneeded components are set to None to release + empty_cache.
     op.hopping.M_plus_list = [None] * 4
     op.hopping.M_minus_list = [None] * 4
     op.hopping.U = None
@@ -269,9 +268,9 @@ def cmd_build(args):
     dev = torch.device('cuda:0')
     lat_fine_odd = [LAT[0], LAT[1], LAT[2], LAT[3] // 2]
     print(f'  init done in {time.perf_counter()-t0:.1f}s', flush=True)
-    # 逐层构建（lv1 局部化 / lv2+ 批量小粗层）。
-    # 24x24x24x72 只构建到 lv2：lv3 粗层 T = 9//2 = 4，但 fine T=9 不整除
-    # （9 % 4 = 1）→ local_orthogonalize 断言失败，3L 不可行。
+    # Build level by level (lv1 localized / lv2+ batched small coarse levels).
+    # 24x24x24x72 is built only up to lv2: the lv3 coarse level has T = 9//2 = 4, but fine T=9 is not divisible
+    # (9 % 4 = 1) → local_orthogonalize assertion fails, so 3L is infeasible.
     num_build_levels = 3
     if LAT == [24, 24, 24, 72]:
         num_build_levels = 2
@@ -297,7 +296,7 @@ def cmd_build(args):
         else:
             tl = time.perf_counter()
             print(f'  [level {lvl}] building null_vecs (nv_iters={NV_ITERS})...', flush=True)
-            # null 向量：C++ 逐场（24x24x24x72 E=24 nvi=1 ~30s；nvi=20 ~10min）
+            # Null vectors: C++ per-field (24x24x24x72 E=24 nvi=1 ~30s; nvi=20 ~10min)
             if lvl == 1:
                 _null = give_null_vecs_mt(ops_cpp, E_c, DOF_LIST[lvl-1], lat_fine_odd,
                                           DT, dev, nv_iters=NV_ITERS, nthreads=1,
@@ -311,7 +310,7 @@ def cmd_build(args):
                                        verbose=False)
             print(f'  [level {lvl}] null_vecs done in {time.perf_counter()-tl:.1f}s '
                   f'lonv={tuple(lonv.shape)}', flush=True)
-            # stencil：lv1 用局部化（大粗层），lv2+ 用批量（小粗层快）
+            # stencil: lv1 uses localized (large coarse level), lv2+ uses batched (small coarse levels are fast)
             if lvl == 1:
                 hnn, hdg, sit = build_stencil_local(lsch, lonv, E_c, lat_fine_odd,
                                                     lat_coarse_odd, DT, dev,
@@ -321,7 +320,7 @@ def cmd_build(args):
                                                  lat_fine_odd, lat_coarse_odd,
                                                  DT, dev, nthreads=1, verbose=True,
                                                  batch=True)
-            # 单句柄一次写入全部 dataset
+            # Single handle writes all datasets at once
             import h5py
             with h5py.File(cache_file, 'w') as f:
                 for key, t_ in (("lonv", lonv), ("hnn", hnn), ("hdg", hdg), ("sit", sit)):
@@ -330,7 +329,7 @@ def cmd_build(args):
                   f'coarse={lat_coarse_odd}', flush=True)
         coarse.append((lonv, hnn, hdg, sit))
         lat_fine_odd = lat_coarse_odd
-        # 下一层批量 matvec：本层 stencil
+        # Batched matvec for the next level: this level's stencil
         stencil_cur = (sit, hnn, hdg)
         batch_mv = lambda x, _st=stencil_cur: _stencil_matvec_batch(_st, x)
     for o in ops_cpp:
@@ -338,9 +337,9 @@ def cmd_build(args):
     for _i in (0, 1, 2):
         pt[define._SET_INDEX_] = _i
         qcu.applyEndQcu(st, pt)
-    # 保存统一 gauge（重建 U/clover 供持久化）
+    # Save unified gauge (rebuild U/clover for persistence)
     from pyqcu.cuda._schur_op import CudaSchurOp as _CSO
-    # 用 _setup_gpu 已构造的 g 重建（避免依赖被释放的 U_full）
+    # Rebuild from g already constructed by _setup_gpu (avoid depending on the released U_full)
     Uf = tools.poooxyzt2oooxyzt(g)
     cf = dslash.make_clover(Uf, kappa=kappa)
     gp = os.path.join(GAUGE_DIR, f'{BENCHMARK_ID}_gauge_{_lat_str()}.h5')
@@ -351,11 +350,11 @@ def cmd_build(args):
 
 
 def cmd_bench(args):
-    """V100 单线程：L1 vs 2L/3L 参数测量（正确性对照 BiStabCG）。"""
+    """V100 single-threaded: L1 vs 2L/3L parameter measurement (correctness reference BiStabCG)."""
     torch.cuda.set_device(0)
     torch.cuda.synchronize()
     print(f'== bench {_lat_str()} on V100 (L1 baseline + multi-level) ==', flush=True)
-    # L1 基线（pairs 次取中位）
+    # L1 baseline (median of pairs runs)
     l1_times = []
     l1_ref = None
     for i in range(args.pairs):
@@ -365,11 +364,11 @@ def cmd_bench(args):
         print(f'  L1[{i}] {dt_:.3f} s', flush=True)
     l1_med = sorted(l1_times)[len(l1_times)//2]
     print(f'  L1 median: {l1_med:.3f} s', flush=True)
-    # BiStabCG 参考（正确性对照 + 整体加速比参考）
+    # BiStabCG reference (correctness reference + overall speedup reference)
     ref_t, ref_fo = run_ref_bistabcg()
     print(f'  ref BiStabCG: {ref_t:.3f} s', flush=True)
-    # 多层：2L/3L 均可（24x24x24x72 的 lv2 粗层 6x6x6x9 是最粗层；4L 才需 lv3，
-    # 而 lv3 粗层 T=9//2=4 不整除 9，不可行 → 上限 3L）
+    # Multilevel: both 2L/3L are supported (24x24x24x72's lv2 coarse level 6x6x6x9 is the coarsest; only 4L needs lv3,
+    # and lv3 coarse level T=9//2=4 does not divide 9, so infeasible → upper limit 3L)
     levels_range = (2, 3)
     entries = []
     for levels in levels_range:
@@ -402,9 +401,9 @@ def cmd_bench(args):
                 print(f'  -> {levels}L r{r} ct{ct}: t={med:.3f}s '
                       f'speedup_vs_L1={sp:.3f} rel_vs_ref={rel_ref:.2e}',
                       flush=True)
-    # gate 分级：小格子（8x8x8x16/16x16x16x16）可达 2.0+；24x24x24x72 大格子
-    # 粗层大 + L1 Schur 预条件已高效，MG 加速比上限 ~1.17（dev78_2 趋势一致），
-    # 断言门槛降为 1.0（MG 不慢于 L1 即通过，正确性由 rel_vs_ref 保证）。
+    # gate staging: small lattices (8x8x8x16/16x16x16x16) can reach 2.0+; on the large 24x24x24x72 lattice
+    # there is a large coarse level and L1 Schur preconditioning is already efficient, MG speedup upper bound ~1.17 (consistent with dev78_2 trend),
+    # so the assertion threshold is lowered to 1.0 (pass if MG is not slower than L1; correctness guaranteed by rel_vs_ref).
     gate = 1.0 if LAT == [24, 24, 24, 72] else GATE
     out = os.path.join(_HERE, f'{BENCHMARK_ID}_bench_{_lat_str()}.h5')
     with h5py.File(out, 'w') as f:
@@ -421,7 +420,7 @@ def cmd_bench(args):
 
 
 def cmd_check(args):
-    """加速比断言：speedup_vs_L1 > 2。"""
+    """Speedup assertion: speedup_vs_L1 > 2."""
     import h5py
     path = args.file or os.path.join(_HERE, f'{BENCHMARK_ID}_bench_{_lat_str()}.h5')
     with h5py.File(path, 'r') as f:
@@ -456,7 +455,7 @@ def cmd_check(args):
 
 
 def cmd_multi(args):
-    """多卡 P100x2 多线程 vs 单线程 并行效果对照。"""
+    """Multi-GPU P100x2 multithreaded vs single-threaded parallel-effect comparison."""
     print(f'== multi: P100x2 threads vs single-thread on {_lat_str()} ==',
           flush=True)
     out_entries = []
@@ -486,7 +485,7 @@ def cmd_multi(args):
 
 
 def cmd_report(args):
-    """打印报告摘要。"""
+    """Print report summary."""
     import h5py
     for name in (f'{BENCHMARK_ID}_bench_{_lat_str()}.h5', f'{BENCHMARK_ID}_multi_{_lat_str()}.h5'):
         p = os.path.join(_HERE, name)

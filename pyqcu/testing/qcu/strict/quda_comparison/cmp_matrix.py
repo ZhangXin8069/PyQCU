@@ -1,6 +1,6 @@
-"""quda_comparison 对照矩阵状态聚合：读 out/*.json 更新 comparison_matrix.md 的状态列。
+"""quda_comparison comparison-matrix state aggregation: read out/*.json and update the status column in comparison_matrix.md.
 
-用法：python pyqcu/testing/qcu/strict/quda_comparison/cmp_matrix.py   （幂等，只改 [ ] -> [x]/[~] 标记行）
+Usage: python pyqcu/testing/qcu/strict/quda_comparison/cmp_matrix.py   (idempotent; only changes [ ] -> [x]/[~] marker lines)
 """
 import json
 from pathlib import Path

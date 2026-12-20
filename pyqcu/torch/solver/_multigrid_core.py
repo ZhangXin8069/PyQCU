@@ -1,38 +1,48 @@
-"""Strict 聚合多重网格参考实现。
+"""Strict aggregation multigrid reference implementation.
 
-本模块对应 QUDA ``Transfer``、``DiracCoarse`` 和 ``MG`` 的算法骨架，
-使用 PyTorch 张量实现，定位是 CPU/CUDA 上可验证的参考路径。它与
-``LegacyMultigrid`` 并列存在：Legacy 路径保留原有的扁平 ``E`` 自由度/33 点实现，
-本模块则显式保留
+This module corresponds to the algorithmic skeleton of QUDA ``Transfer``,
+``DiracCoarse``, and ``MG``, implemented with PyTorch tensors as a
+verifiable reference path on CPU/CUDA. It coexists with
+``LegacyMultigrid``: the Legacy path retains the original flat ``E``
+degree-of-freedom / 33-point implementation, while this module explicitly
+retains
 
-* fine-spin -> coarse-spin 的映射（Wilson/Clover: 4 -> 2）；
-* 每个 aggregate、每个 coarse-spin block 的重复 CGS 正交化；
-* ``P``、``R=P^dagger`` 和 ``D_c=R D_f P``；
-* 局部 ``X``、正反向 ``Y``、``X^{-1}``、``Yhat``；
-* 每个层级的 even/odd Schur complement；
-* MR 平滑、递归 V-cycle 和 flexible GMRES 外迭代。
+* the fine-spin -> coarse-spin mapping (Wilson/Clover: 4 -> 2);
+* repeated CGS orthogonalization per aggregate and per coarse-spin block;
+* ``P``, ``R=P^dagger`` and ``D_c=R D_f P``;
+* local ``X``, forward/backward ``Y``, ``X^{-1}``, and ``Yhat``;
+* the even/odd Schur complement at each level;
+* MR smoothing, recursive V-cycle, and flexible GMRES outer iteration.
 
-显式 ``setup_operator="schur"`` 时，首层采用 QUDA MATPC 的紧凑 odd
-布局 ``[dof, X, Y, Z, T/2]``，其后的层级直接对 ``R S_o P`` 做 Galerkin
-粗化；这条新路径与保留的旧 ``use_parity=True`` full-coarse 实现并列。
+When ``setup_operator="schur"`` is explicitly set, the first level uses
+QUDA MATPC's compact odd layout ``[dof, X, Y, Z, T/2]``, and subsequent
+levels perform Galerkin coarsening directly on ``R S_o P``; this new path
+coexists with the retained old ``use_parity=True`` full-coarse
+implementation.
 
-张量的规范布局为 ``[dof, X, Y, Z, T]``，最后四轴始终是时空轴。为了
-兼容 PyQCU 现有的 ``[spin, color, ...]`` 输入，公开的求解器也接受并返回
-``[spin, color, X, Y, Z, T]``。粗算子构造默认可关闭，因为对大格子逐列
-探测 ``RDP`` 的代价是 O(粗格点数 × 粗自由度)；关闭时 ``apply`` 仍严格
-执行矩阵自由的 ``R(D(P(x)))``。
+The canonical tensor layout is ``[dof, X, Y, Z, T]``, with the last four
+axes always spacetime. For compatibility with PyQCU's existing
+``[spin, color, ...]`` input, the public solver also accepts and returns
+``[spin, color, X, Y, Z, T]``. Coarse-operator materialization can be
+disabled by default because column-by-column ``RDP`` probing on large
+lattices costs O(coarse_grid_volume * coarse_dof); when disabled,
+``apply`` still strictly executes the matrix-free ``R(D(P(x)))``.
 """
 # BACKEND-DIVERGENCE (Strict-MG, 2026-12-18):
-# Strict-MultiGrid 已于 2026-12-09 **事实弃用**（构造发
-# StrictMultigridDeprecationWarning，只作对照/参考，不得作为默认或生产优化
-# 对象）。本文件是 Torch/Python 参考实现：Spin 4→2 显式映射、Y/X/Yhat 资产、
-# full-field/Schur 双布局；原生 CUDA/KUPL Strict 实现与其数学骨架相同但工程
-# 不同：CUDA 用 native kernel + mr_smooth + 非阻塞 halo/event 重叠，KUPL 用
-# 1 维最优步长 Richardson 平滑 + 阻塞 Sendrecv（见
-# docs/kupl_vs_cuda_algorithms_20261114.md §7）。因此 Torch Strict 与原生
-# Strict 的迭代数、残差轨迹、setup 资产不能逐项对照；不要用 Torch Strict
-# 的数字判断原生 Strict 或 Legacy-MG 的性能/收敛性。Legacy-MG 才是当前默认
-# 路线（且 Torch Legacy 本身与原生 Legacy 也不同，见 _legacy_multigrid.py 头部）。
+# Strict-MultiGrid was **factually deprecated on 2026-12-09** (construction
+# emits StrictMultigridDeprecationWarning; for reference/comparison only, never
+# a default or production-optimization target). This file is the Torch/Python
+# reference implementation: explicit Spin 4->2 mapping, Y/X/Yhat assets,
+# full-field/Schur dual layouts; native CUDA/KUPL Strict implementations share
+# the mathematical skeleton but differ in engineering: CUDA uses native kernels
+# + mr_smooth + non-blocking halo/event overlap, KUPL uses 1D optimal-step
+# Richardson smoothing + blocking Sendrecv (see
+# docs/kupl_vs_cuda_algorithms_20261114.md §7). Therefore Torch Strict and
+# native Strict iteration counts, residual trajectories, and setup assets
+# cannot be compared item by item; do not use Torch Strict numbers to judge
+# native Strict or Legacy-MG performance/convergence. Legacy-MG is the current
+# default route (and Torch Legacy itself differs from native Legacy, see the
+# header of _legacy_multigrid.py).
 
 from __future__ import annotations
 
@@ -73,11 +83,13 @@ def _distributed_roll_method(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class QcuStrictAssetBinding:
-    """拥有 strict CUDA 资产并把稳定指针绑定到 ``set_ptrs``。
+    """Own strict CUDA assets and bind stable pointers into ``set_ptrs``.
 
-    绑定对象的生命周期必须覆盖所有后端调用。默认只持有运行期必需的
-    ``Yhat/(X,X^-1)`` 以及递归层间 ``V``；raw ``Y`` 留作 setup/诊断资产，
-    不进入求解期显存。``close`` 只清除仍指向本对象的槽，避免覆盖后来者。
+    The owner's lifetime must cover all backend calls. By default it retains
+    only runtime-required ``Yhat/(X,X^-1)`` plus recursive inter-level ``V``;
+    raw ``Y`` remains a setup/diagnostic asset and does not enter solve-time
+    device memory. ``close`` clears only slots still pointing to this object,
+    avoiding overwriting later owners.
     """
 
     def __init__(self, set_ptrs: Tensor, assets: Sequence[Dict[str, Any]],
@@ -140,11 +152,12 @@ class QcuStrictAssetBinding:
                 bind(base + define._SET_PTRS_STRICT_RAW_LINKS_, raw,
                      f"transition {transition} raw Y")
             else:
-                # raw Y 与 Yhat 形状/精度完全相同，可由后者精确计量省下的显存。
+                # raw Y and Yhat have identical shape/dtype, so the latter
+                # exactly quantifies the device memory saved.
                 self.omitted_raw_bytes += (
                     int(preconditioned.numel()) *
                     int(preconditioned.element_size()))
-            # C++ 在 level L 递归到 L+1 时读取 transition L 的 V。
+            # C++ reads transition L's V when recursing from level L to L+1.
             if transition >= self.start_level:
                 bind(base + define._SET_PTRS_STRICT_NULL_,
                      asset.get("null_vectors"),
@@ -217,7 +230,7 @@ def _zero_key(ndim: int = 4) -> BlockKey:
 
 
 def _signed_displacement(value: int, extent: int) -> int:
-    """把模 ``extent`` 的位移折叠为可读的 signed displacement。"""
+    """Fold a displacement modulo ``extent`` into a readable signed displacement."""
     if extent == 1:
         return 0
     value %= extent
@@ -227,7 +240,7 @@ def _signed_displacement(value: int, extent: int) -> int:
 
 
 def _roll_field(field: Tensor, displacement: BlockKey) -> Tensor:
-    """返回 ``out[c] = field[c + displacement]`` 的周期平移。"""
+    """Periodic shift returning ``out[c] = field[c + displacement]``."""
     result = field
     for dim, delta in enumerate(displacement):
         if delta:
@@ -249,7 +262,7 @@ def _roll_field_batch(field: Tensor, displacement: BlockKey) -> Tensor:
 
 
 def _roll_site_tensor(field: Tensor, shift: BlockKey) -> Tensor:
-    """对 ``[*, X, Y, Z, T]`` 张量按输出索引 ``c <- c-shift`` 平移。"""
+    """Shift an ``[*, X, Y, Z, T]`` tensor by output index ``c <- c-shift``."""
     result = field
     for dim, delta in enumerate(shift):
         if delta:
@@ -286,7 +299,7 @@ def _callable_is_distributed(value: Any) -> bool:
 
 
 def _matvec_block(matrix: Tensor, vector: Tensor) -> Tensor:
-    """批量局部矩阵作用，矩阵布局 ``[out, in, X, Y, Z, T]``。"""
+    """Batched local matrix application with matrix layout ``[out, in, X, Y, Z, T]``."""
     return _torch.einsum("ijxyzt,jxyzt->ixyzt", matrix, vector)
 
 
@@ -347,7 +360,7 @@ def _matvec_block_adjoint_chunked(matrix: Tensor, vector: Tensor,
 
 
 def _matmul_site(left: Tensor, right: Tensor) -> Tensor:
-    """批量局部矩阵乘法，矩阵布局均为 ``[row, col, X, Y, Z, T]``。"""
+    """Batched local matrix multiplication; both matrices use layout ``[row, col, X, Y, Z, T]``."""
     return _torch.einsum("ijxyzt,jkxyzt->ikxyzt", left, right)
 
 
@@ -356,7 +369,7 @@ def _adjoint_site(matrix: Tensor) -> Tensor:
 
 
 def _sum_block_axes(value: Tensor) -> Tensor:
-    """对 ``[Cx,bx,Cy,by,Cz,bz,Ct,bt]`` 的 block 内轴求和。"""
+    """Sum over intra-block axes of ``[Cx,bx,Cy,by,Cz,bz,Ct,bt]``."""
     result = value
     for dim in (7, 5, 3, 1):
         result = result.sum(dim=dim)
@@ -378,12 +391,14 @@ def _call_matvec(operator: Any, value: Tensor) -> Tensor:
 
 
 def _global_orthogonalise(vectors: Tensor, normalize: bool = True) -> Tensor:
-    """对一组全场向量做重复 CGS 的全局正交化。
+    """Global repeated-CGS orthogonalization of a set of full-field vectors.
 
-    QUDA 在 ``generateNullVectors`` 中可以先做全局正交化，setup 求解后
-    默认还会再做一次；这与 ``StrictTransfer`` 内部的 aggregate-local
-    正交化是两个不同层次。这里使用 ``tools.vdot``，因此在 MPI 运行时
-    内积仍然是全局内积，而不是只在当前 rank 上正交化。
+    QUDA can perform global orthogonalization in ``generateNullVectors`` and
+    by default does it once more after the setup solve; this is a different
+    level from the aggregate-local orthogonalization inside
+    ``StrictTransfer``. Here we use ``tools.vdot``, so under MPI the inner
+    product remains global rather than orthogonalizing only on the current
+    rank.
     """
     if vectors.ndim < 2:
         raise ValueError("null vectors 至少需要 [Nvec, ...] 两个维度")
@@ -406,7 +421,7 @@ def _global_orthogonalise(vectors: Tensor, normalize: bool = True) -> Tensor:
 
 def _normalise_null_shape(null_vectors: Tensor, fine_spin: int,
                           fine_color: int, fine_shape: Shape4) -> Tensor:
-    """统一为 ``[Nvec, fine_spin, fine_color, X, Y, Z, T]``。"""
+    """Normalize to ``[Nvec, fine_spin, fine_color, X, Y, Z, T]``."""
     expected = tuple(fine_shape)
     if null_vectors.ndim == 6:
         if tuple(null_vectors.shape[-4:]) != expected:
@@ -434,10 +449,11 @@ def _normalise_null_shape(null_vectors: Tensor, fine_spin: int,
 
 def _cg_orthogonalise(matrix: Tensor, passes: int,
                       normalize: bool = True) -> Tensor:
-    """QUDA block_orthogonalize.cuh 的重复 CGS 核心。
+    """Repeated-CGS core of QUDA block_orthogonalize.cuh.
 
-    ``matrix`` 为 ``[n_block, local_dim, nvec]``。第一个 pass 使用 B，
-    后续 pass 使用上一 pass 的 V；每个向量先对前面向量做 CGS，再归一化。
+    ``matrix`` is ``[n_block, local_dim, nvec]``. The first pass uses B; later
+    passes use the previous pass's V; each vector first undergoes CGS against
+    preceding vectors, then normalization.
     """
     if passes < 1:
         raise ValueError(f"n_block_ortho 必须 >= 1，得到 {passes}")
@@ -469,12 +485,13 @@ def _cg_orthogonalise(matrix: Tensor, passes: int,
 
 
 class StrictTransfer:
-    """QUDA aggregate transfer ``P/R``。
+    """QUDA aggregate transfer ``P/R``.
 
-    对 Wilson/Clover，典型参数为 ``fine_spin=4``、``fine_color=3``、
-    ``coarse_spin=2``、``spin_block_size=2``。``nvec`` 是每个 coarse-spin
-    block 的颜色数，因此 coarse 总自由度是 ``2*nvec``，与旧实现把它
-    直接称为 ``E`` 的约定不同。
+    For Wilson/Clover, typical parameters are ``fine_spin=4``,
+    ``fine_color=3``, ``coarse_spin=2``, ``spin_block_size=2``. ``nvec`` is
+    the number of colors per coarse-spin block, so the total coarse DOF is
+    ``2*nvec``, unlike the old implementation's convention of calling it
+    directly ``E``.
     """
 
     def __init__(self, null_vectors: Tensor, fine_shape: Sequence[int],
@@ -571,7 +588,7 @@ class StrictTransfer:
         return int(fine_spin) // self.spin_block_size
 
     def _block_orthogonalise(self, passes: int, normalize: bool) -> Tensor:
-        """按 QUDA 的 aggregate/chirality 组织 B 并做重复 CGS。"""
+        """Organize B by QUDA aggregate/chirality and perform repeated CGS."""
         dtype = self.B.dtype
         device = self.B.device
         bx, by, bz, bt = self.block_size
@@ -591,8 +608,9 @@ class StrictTransfer:
                 self.coarse_spin, self.nvec, self.fine_spin, self.fine_color,
                 *self.fine_shape).permute(2, 3, 0, 1, 4, 5, 6, 7)
 
-        # Wilson/Clover fast path: 同一 coarse-spin block 内所有 fine spin
-        # 属于相同的 aggregate，直接 reshape/permute 到批量矩阵。
+        # Wilson/Clover fast path: all fine spin within the same coarse-spin
+        # block belong to the same aggregate, so reshape/permute directly into
+        # a batched matrix.
         if self.spin_block_size != 0:
             for coarse_spin in range(self.coarse_spin):
                 s0 = coarse_spin * self.spin_block_size
@@ -604,8 +622,8 @@ class StrictTransfer:
                     3, 5, 7, 9, 0, 1, 2, 4, 6, 8, 10).contiguous()
                 local_dim = self.spin_block_size * self.fine_color * prod(self.block_size)
                 matrix = block.reshape(-1, self.nvec, local_dim).transpose(1, 2)
-                # 上面的 transpose 把 [block,nvec,local] 变为
-                # [block,local,nvec]，与 CGS 核心一致。
+                # The transpose above turns [block,nvec,local] into
+                # [block,local,nvec], matching the CGS core.
                 matrix = _cg_orthogonalise(matrix, passes, normalize=normalize)
                 matrix = matrix.transpose(1, 2).reshape(
                     cx, cy, cz, ct, self.nvec, self.spin_block_size,
@@ -619,8 +637,8 @@ class StrictTransfer:
                     1, 2, 0, 3, 4, 5, 6)
             return V
 
-        # Staggered 1->2 的 slow reference path：每个 coarse-spin 只收集
-        # aggregate 内对应 checkerboard parity 的 fine site。
+        # Staggered 1->2 slow reference path: each coarse-spin collects only
+        # fine sites of the corresponding checkerboard parity in the aggregate.
         for coarse_coord in _all_coords(self.coarse_shape):
             ranges = [
                 range(c * b, (c + 1) * b)
@@ -689,8 +707,9 @@ class StrictTransfer:
         for spin in range(self.fine_spin):
             coarse_spin = self.spin_map(spin, 0)
             if self.spin_block_size == 0:
-                # full-field staggered P 的 coarse-spin 由 fine-site parity 决定；
-                # 其 slow path 用显式 site assignment 保持语义清楚。
+                # The coarse-spin of full-field staggered P is determined by
+                # fine-site parity; its slow path uses explicit site assignment
+                # to keep the semantics clear.
                 for coord in _all_coords(self.fine_shape):
                     for color in range(self.fine_color):
                         fine[(spin, color, *coord)] = _torch.einsum(
@@ -711,19 +730,21 @@ class StrictTransfer:
     P = prolong
 
     def to_qcu_blocked(self, dtype: Any = None, device: Any = None) -> Tensor:
-        """导出 C++ QCU transfer kernel 所需的 blocked ``V`` 布局。
+        """Export the blocked ``V`` layout required by C++ QCU transfer kernels.
 
-        Python 参考实现把正交化后的基存为
-        ``[fine_spin, fine_color, coarse_spin, nvec, X, Y, Z, T]``，而
-        ``multigrid_restrict/prolong`` 按 C-order 读取
-        ``[E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt]``。这里的 ``E`` 是
-        ``coarse_spin*nvec``，``e`` 是 ``fine_spin*fine_color``；只做
-        轴重排和每个物理轴的拆分，不改变数值或共轭约定。
+        The Python reference stores the orthogonalized basis as
+        ``[fine_spin, fine_color, coarse_spin, nvec, X, Y, Z, T]``, while
+        ``multigrid_restrict/prolong`` read C-order
+        ``[E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt]``. Here ``E`` is
+        ``coarse_spin*nvec`` and ``e`` is ``fine_spin*fine_color``; only axis
+        reordering and per-physical-axis splitting are performed, without
+        changing values or conjugation conventions.
 
-        返回值始终 contiguous，可直接作为
-        ``qcu.applyMultigridRestrictQcu``/
-        ``qcu.applyMultigridProLongQcu`` 的 ``null_vecs`` 参数。默认保留
-        正交化基的 dtype/device；显式传入时用于跨精度或跨设备导出。
+        The result is always contiguous and can be passed directly as the
+        ``null_vecs`` argument of ``qcu.applyMultigridRestrictQcu``/
+        ``qcu.applyMultigridProLongQcu``. By default it keeps the
+        orthogonalized basis dtype/device; explicit arguments are used for
+        cross-precision or cross-device export.
         """
         blocked = getattr(self, "_qcu_blocked_storage", None)
         if blocked is None:
@@ -740,13 +761,14 @@ class StrictTransfer:
 
     @property
     def qcu_blocked_shape(self) -> Tuple[int, ...]:
-        """返回 ``to_qcu_blocked`` 的静态 shape，便于 C++ ABI 守卫。"""
+        """Return the static shape of ``to_qcu_blocked`` for C++ ABI guards."""
         cx, cy, cz, ct = self.coarse_shape
         bx, by, bz, bt = self.block_size
         return (self.coarse_dof, self.fine_dof,
                 cx, bx, cy, by, cz, bz, ct, bt)
 
-    # 语义别名：调用方可按“导出 QCU null vector”或“转换布局”理解。
+    # Semantic aliases: callers may view this as "export QCU null vector" or
+    # "convert layout".
     as_qcu_null_vectors = to_qcu_blocked
 
     def offload_qcu_blocked(self) -> None:
@@ -837,11 +859,13 @@ class StrictTransfer:
     R = restrict
 
     def prolong_parity(self, coarse: Tensor, parity: int) -> Tensor:
-        """把完整 coarse 场延拓到指定 fine parity。
+        """Prolong a full coarse field to the specified fine parity.
 
-        这对应 QUDA ``Transfer::setSiteSubset(PARITY, parity)`` 后的 ``P``：
-        ``V`` 与输入 coarse 场仍定义在完整格上，仅输出 fine 场是单 parity。
-        返回 checkerboard 紧凑布局 ``[fine_dof, fine_volume/2]``。
+        This corresponds to ``P`` after QUDA
+        ``Transfer::setSiteSubset(PARITY, parity)``: ``V`` and the input coarse
+        field are still defined on the full lattice, and only the output fine
+        field is single-parity. Returns checkerboard compact layout
+        ``[fine_dof, fine_volume/2]``.
         """
         parity = int(parity)
         if parity not in (0, 1):
@@ -850,11 +874,12 @@ class StrictTransfer:
         return checkerboard.extract(self.prolong(coarse), parity)
 
     def restrict_parity(self, fine: Tensor, parity: int) -> Tensor:
-        """把指定 fine parity 限制到完整 coarse 场。
+        """Restrict the specified fine parity to a full coarse field.
 
-        ``fine`` 可为完整 ``[fine_dof,*fine_shape]``，也可为 checkerboard
-        紧凑布局 ``[fine_dof,fine_volume/2]``。完整输入只读取指定 parity；
-        输出始终为 ``[coarse_dof,*coarse_shape]``，不会永久缩减粗格几何。
+        ``fine`` may be full ``[fine_dof,*fine_shape]`` or checkerboard
+        compact layout ``[fine_dof,fine_volume/2]``. Full input reads only the
+        specified parity; output is always ``[coarse_dof,*coarse_shape]`` and
+        does not permanently shrink the coarse-grid geometry.
         """
         parity = int(parity)
         if parity not in (0, 1):
@@ -875,7 +900,7 @@ class StrictTransfer:
         return self.restrict(full)
 
     def orthogonality_error(self) -> float:
-        """返回所有 aggregate/coarse-spin Gram 矩阵的最大非单位误差。"""
+        """Return the maximum non-identity error over all aggregate/coarse-spin Gram matrices."""
         worst = 0.0
         for coarse in _all_coords(self.coarse_shape):
             ranges = [
@@ -921,7 +946,7 @@ class _Level:
 
 
 class _FineOperator:
-    """把 PyQCU fine dslash 或用户 callable 统一为 flat-field operator。"""
+    """Normalize a PyQCU fine dslash or user callable into a flat-field operator."""
 
     def __init__(self, matvec: Callable[[Tensor], Tensor], shape: Shape4,
                  spin: int, color: int,
@@ -1047,7 +1072,7 @@ class _FineOperator:
         return _matvec_block_batch(matrix, work).to(dtype=dtype, device=device)
 
     def diagonal_adjoint_apply(self, value: Tensor) -> Tensor:
-        """应用局部对角块的伴随。"""
+        """Apply the adjoint of the local diagonal block."""
         dtype = value.dtype
         device = value.device
         matrix = _adjoint_site(self.diagonal(value))
@@ -1057,7 +1082,7 @@ class _FineOperator:
         return _matvec_block(matrix, work).to(dtype=dtype, device=device)
 
     def diagonal_inverse_adjoint_apply(self, value: Tensor) -> Tensor:
-        """应用 ``(D_diag^{-1})^dagger``，用于 compact Schur 的伴随。"""
+        """Apply ``(D_diag^{-1})^dagger``, used for the compact Schur adjoint."""
         dtype = value.dtype
         device = value.device
         matrix = self.diagonal_inverse(value)
@@ -1066,10 +1091,12 @@ class _FineOperator:
 
 
 class _LeftPreconditionedOperator:
-    """完整场上的 ``X^{-1}D``，即 QUDA 粗化 PC 算子时使用的一阶对象。
+    """Full-field ``X^{-1}D``, the first-order object QUDA uses for coarse PC
+    operators.
 
-    它仍作用于 full lattice；与 parity Schur ``I-Hhat_pq Hhat_qp`` 不同，
-    支撑只是一跳，因此 ``R (X^{-1}D) P`` 仍可保存为粗层 ``X/Y``。
+    It still acts on the full lattice; unlike the parity Schur
+    ``I-Hhat_pq Hhat_qp``, its support is only one hop, so ``R (X^{-1}D) P``
+    can still be stored as coarse ``X/Y``.
     """
 
     def __init__(self, operator: Any):
@@ -1122,15 +1149,16 @@ class _LeftPreconditionedOperator:
 
 
 class StrictCoarseOperator:
-    """Galerkin coarse operator and QUDA-style ``X/Y/Yhat`` metadata。
+    """Galerkin coarse operator and QUDA-style ``X/Y/Yhat`` metadata.
 
-    ``blocks[d]`` 使用目标点约定
-    ``(D_c x)(q) += blocks[d](q) x(q+d)``。因此 ``Y_forward`` 与
-    ``Y_backward`` 是便于矩阵自由动作验证的目标点系数；
-    ``Yhat_backward`` 则额外转换成 QUDA 的 link 存储位置 ``q-d``，供
-    ``preconditioned_apply`` 按 backward gather 取其伴随。这样既保留
-    Python 参考实现的直接 ``RDP`` 语义，也不会丢失 QUDA backward link
-    的坐标与左右乘法约定。
+    ``blocks[d]`` uses the target-site convention
+    ``(D_c x)(q) += blocks[d](q) x(q+d)``. Hence ``Y_forward`` and
+    ``Y_backward`` are target-site coefficients convenient for matrix-free
+    action verification; ``Yhat_backward`` is additionally converted to
+    QUDA's link storage position ``q-d`` so ``preconditioned_apply`` can take
+    its adjoint via backward gather. This preserves both the Python
+    reference's direct ``RDP`` semantics and QUDA's backward-link coordinate
+    and left/right multiplication conventions.
     """
 
     def __init__(self, transfer: StrictTransfer, fine_operator: Any,
@@ -1281,7 +1309,7 @@ class StrictCoarseOperator:
     Mdag = adjoint_apply
 
     def build(self) -> "StrictCoarseOperator":
-        """逐列探测 ``RDP`` 并按 coarse displacement 组织 block。"""
+        """Probe ``RDP`` column by column and organize blocks by coarse displacement."""
         if self.blocks is not None:
             return self
         one_block_elements = self.dof * self.dof * prod(self.shape)
@@ -1370,26 +1398,29 @@ class StrictCoarseOperator:
 
     def to_qcu_stencil(self, dtype: Any = None, device: Any = None,
                        strict: bool = True) -> Tuple[Tensor, Tensor, Tensor]:
-        """导出 QCU 宽 33 点粗算子的 ``(sit, hop_nn, hop_diag)``。
+        """Export the QCU wide 33-point coarse operator as ``(sit, hop_nn, hop_diag)``.
 
-        ``blocks[d]`` 的约定是
-        ``(D_c x)(q) += blocks[d](q) x(q+d)``。QCU 宽核的存储顺序为：
+        The ``blocks[d]`` convention is
+        ``(D_c x)(q) += blocks[d](q) x(q+d)``. QCU wide-kernel storage order
+        is:
 
-        * ``sit[E,E,X,Y,Z,T]``：``d=(0,0,0,0)``；
-        * ``hop_nn[2,4,E,E,X,Y,Z,T]``：``pm=0`` 读取 ``q+mu``，
-          ``pm=1`` 读取 ``q-mu``；
-        * ``hop_diag[2,2,6,E,E,X,Y,Z,T]``：符号 0/1 分别表示
-          ``+1/-1``，pair 顺序为 ``xy,xz,xt,yz,yt,zt``。
+        * ``sit[E,E,X,Y,Z,T]``: ``d=(0,0,0,0)``;
+        * ``hop_nn[2,4,E,E,X,Y,Z,T]``: ``pm=0`` reads ``q+mu``, ``pm=1``
+          reads ``q-mu``;
+        * ``hop_diag[2,2,6,E,E,X,Y,Z,T]``: signs 0/1 denote ``+1/-1``,
+          pair order ``xy,xz,xt,yz,yt,zt``.
 
-        粗格某一维为 2 时，``+1`` 与 ``-1`` 指向同一邻点；同一系数会
-        被平均分到所有等价槽位，因而 QCU kernel 的求和仍与
-        ``blocks`` 完全一致。尺寸为 1 的维度直接折入等价的较低阶位移
-        （全零位移进入 ``sit``）。
+        When a coarse dimension is 2, ``+1`` and ``-1`` point to the same
+        neighbor; the same coefficient is split evenly across all equivalent
+        slots, so the QCU kernel sum still matches ``blocks`` exactly.
+        Dimensions of size 1 are folded directly into equivalent lower-order
+        displacements (all-zero displacement goes into ``sit``).
 
-        ``strict=True`` 时，遇到 33 点模板无法表示的非零位移会抛出异常，
-        避免把更宽的 Galerkin 支撑静默丢失。返回 tensor 均 contiguous，
-        可直接传给 ``qcu.applyMultigridCoarseDslashWideQcu``；其顺序与
-        ``CudaCoarseSchurOp`` 的 stencil 参数一致。
+        With ``strict=True``, a nonzero displacement not representable by the
+        33-point stencil raises an exception, avoiding silent loss of a wider
+        Galerkin support. Returned tensors are all contiguous and can be passed
+        directly to ``qcu.applyMultigridCoarseDslashWideQcu``; their order
+        matches ``CudaCoarseSchurOp`` stencil parameters.
         """
         if self.blocks is None:
             self.build()
@@ -1513,8 +1544,9 @@ class StrictCoarseOperator:
             minus_key = tuple(minus)  # type: ignore[assignment]
             forward = self._link(plus_key)
             backward = self._link(minus_key)
-            # coarse extent=2 时 +1/-1 是同一邻居；QUDA 的两个方向各
-            # 持有一份 link，避免由 RDP 的合并 block 在 apply 时重复计数。
+            # When a coarse extent is 2, +1/-1 are the same neighbor; QUDA
+            # holds one link in each of the two directions to avoid
+            # double-counting merged RDP blocks during apply.
             global_extent = _active_global_shape(self.shape)[dim]
             if (global_extent == 2 and
                     plus_key == tuple(-x for x in minus_key)):
@@ -1551,19 +1583,20 @@ class StrictCoarseOperator:
                              device: Any = None,
                              include_raw_links: bool = True
                              ) -> Dict[str, Any]:
-        """导出 strict coarse level 的 QUDA ``X/Y/Yhat`` 四槽资产。
+        """Export the QUDA ``X/Y/Yhat`` four-slot assets of a strict coarse
+        level.
 
-        返回张量均采用 C-order、时空轴在末尾：
+        Returned tensors all use C-order with spacetime axes last:
 
-        * ``raw_links[2,4,E,E,X,Y,Z,T]``：原始 ``Y``；
-        * ``preconditioned_links[2,4,E,E,X,Y,Z,T]``：``Yhat``；
-        * ``onsite_pair[2,E,E,X,Y,Z,T]``：依次为 ``X``、``X^{-1}``。
+        * ``raw_links[2,4,E,E,X,Y,Z,T]``: raw ``Y``;
+        * ``preconditioned_links[2,4,E,E,X,Y,Z,T]``: ``Yhat``;
+        * ``onsite_pair[2,E,E,X,Y,Z,T]``: ``X``, ``X^{-1}`` in that order.
 
-        ``pm=0`` 是目标点 ``q`` 的 forward link。``pm=1`` 是 QUDA 的
-        backward-link 存储：对目标点 ``q`` 的后向动作读取 ``q-mu`` 处
-        link 并取矩阵伴随。这样 CUDA 可直接复现 ``DiracCoarse`` 与
-        ``DiracCoarsePC`` 的非 dagger gather 约定，而无须在 setup 后
-        再转置整个场。
+        ``pm=0`` is the forward link at target site ``q``. ``pm=1`` is QUDA's
+        backward-link storage: the backward action at target site ``q`` reads
+        the link at ``q-mu`` and takes its matrix adjoint. This lets CUDA
+        reproduce ``DiracCoarse`` and ``DiracCoarsePC`` non-dagger gather
+        conventions directly without transposing the whole field after setup.
         """
         if (self._strict_packed_assets is not None and
                 (not include_raw_links or
@@ -1711,17 +1744,19 @@ class StrictCoarseOperator:
         return _matvec_block(matrix, work).to(dtype=dtype, device=device)
 
     def preconditioned_apply(self, value: Tensor) -> Tensor:
-        """应用 QUDA ``DiracCoarsePC::Dslash`` 的非对角部分。
+        """Apply the off-diagonal part of QUDA ``DiracCoarsePC::Dslash``.
 
-        本参考实现的 ``Y_forward/Y_backward`` 是按 ``D_c`` 的目标点存储
-        的、已经包含原算子系数的 action coefficient，而非 QUDA 内部
-        ``Y[d]``/``Y[d+4]`` 的 gauge-link 命名。因此这里把两种存储约定
-        连接起来后，结果应满足
+        This reference implementation's ``Y_forward/Y_backward`` are
+        action coefficients stored at ``D_c`` target sites and already
+        include the original operator coefficient, rather than QUDA's internal
+        ``Y[d]``/``Y[d+4]`` gauge-link naming. Therefore, after connecting the
+        two storage conventions here, the result must satisfy
 
-        ``preconditioned_apply(x) = X^{-1} (D_c-X) x``。
+        ``preconditioned_apply(x) = X^{-1} (D_c-X) x``.
 
-        这正是 QUDA 的 ``DiracCoarsePC::Dslash`` 在非 dagger 路径上表达的
-        邻点动作；局部 ``X`` 不在该接口中重复加入。
+        This is exactly the nearest-neighbor action expressed by QUDA's
+        ``DiracCoarsePC::Dslash`` on the non-dagger path; the local ``X`` is
+        not added again in this interface.
         """
         if self.X is None or self.Yhat_forward is None or self.Yhat_backward is None:
             self.build()
@@ -1779,7 +1814,7 @@ class StrictCoarseOperator:
         return result.to(dtype=dtype, device=device)
 
     def preconditioned_full_apply(self, value: Tensor) -> Tensor:
-        """返回 ``X^{-1}D_c``，即局部项加上 PC hopping。"""
+        """Return ``X^{-1}D_c``, i.e. the local term plus PC hopping."""
         # X^{-1} X is the identity, while preconditioned_apply contains
         # X^{-1}(D_c-X).
         return value + self.preconditioned_apply(value)
@@ -1790,7 +1825,7 @@ class StrictCoarseOperator:
 
 
 class Checkerboard:
-    """全场与 compact even/odd field 之间的确定性映射。"""
+    """Deterministic mapping between full fields and compact even/odd fields."""
 
     def __init__(self, shape: Sequence[int]):
         self.shape = _shape4(shape)
@@ -1825,16 +1860,17 @@ class Checkerboard:
 
 
 class StrictMatPCOperator:
-    """QUDA ``DiracCoarsePC`` 的逐层对称 even/odd Schur 算子。
+    """Per-level symmetric even/odd Schur operator of QUDA ``DiracCoarsePC``.
 
-    对 ``D=X+H`` 先定义完整场左预处理算子
-    ``Dhat=X^{-1}D=I+Hhat``，再在目标 parity ``p`` 上作用
+    For ``D=X+H``, first define the full-field left-preconditioned operator
+    ``Dhat=X^{-1}D=I+Hhat``, then act on target parity ``p`` as
 
-    ``M_p = I - Hhat_pq Hhat_qp``，``q=1-p``。
+    ``M_p = I - Hhat_pq Hhat_qp``, ``q=1-p``.
 
-    该对象只负责当前层的求解/平滑；其底层 ``operator`` 和下一层 transfer
-    仍保留完整格几何。这正是 QUDA 将 ``DiracCoarse`` 与
-    ``DiracCoarsePC`` 分开的语义。
+    This object is responsible only for the current level's solve/smoothing;
+    its underlying ``operator`` and next-level transfer still retain the full
+    lattice geometry. This is exactly the semantic separation of
+    ``DiracCoarse`` and ``DiracCoarsePC`` in QUDA.
     """
 
     def __init__(self, operator: Any, parity: int = 0):
@@ -1866,7 +1902,7 @@ class StrictMatPCOperator:
 
     def _hopping(self, compact: Tensor, source_parity: int,
                  target_parity: int) -> Tensor:
-        """应用 ``X_target^{-1} H_target,source``。"""
+        """Apply ``X_target^{-1} H_target,source``."""
         full = self.checkerboard.embed(
             self._validate_compact(compact), source_parity, self.dof)
         image = self._preconditioned_full(full)
@@ -1883,7 +1919,7 @@ class StrictMatPCOperator:
     matvec = apply
 
     def adjoint_apply(self, value: Tensor) -> Tensor:
-        """参考路径的精确伴随；小格 setup 通过显式 MATPC 矩阵实现。"""
+        """Exact adjoint of the reference path; small-lattice setup is implemented via an explicit MATPC matrix."""
         value = self._validate_compact(value)
         dense = self.dense_matrix
         return (dense.conj().transpose(0, 1) @ value.reshape(-1)).reshape_as(value)
@@ -1904,7 +1940,7 @@ class StrictMatPCOperator:
         return dense
 
     def rhs(self, full_rhs: Tensor) -> Tensor:
-        """构造对称预处理右端 ``X_p^-1(b_p-H_pq X_q^-1 b_q)``。"""
+        """Construct the symmetric preconditioned RHS ``X_p^-1(b_p-H_pq X_q^-1 b_q)``."""
         if (full_rhs.ndim != 5 or int(full_rhs.shape[0]) != self.dof or
                 tuple(int(x) for x in full_rhs.shape[-4:]) != self.shape):
             raise ValueError(
@@ -1927,7 +1963,8 @@ class StrictMatPCOperator:
                 correction)
 
     def reconstruct(self, full_rhs: Tensor, target_solution: Tensor) -> Tensor:
-        """由目标 parity 解恢复另一 parity，并精确满足被消去方程。"""
+        """Recover the other parity from the target-parity solution and
+        satisfy the eliminated equation exactly."""
         target_solution = self._validate_compact(target_solution)
         if (full_rhs.ndim != 5 or int(full_rhs.shape[0]) != self.dof or
                 tuple(int(x) for x in full_rhs.shape[-4:]) != self.shape):
@@ -1978,15 +2015,18 @@ class StrictMatPCOperator:
 
 
 class CompactParityLayout:
-    """把完整格点的一个 checkerboard 映射为 ``[X,Y,Z,T/2]``。
+    """Map one checkerboard of the full lattice to ``[X,Y,Z,T/2]``.
 
-    PyQCU/QCU 的奇子格布局不是把完整场简单截掉一半，而是固定前三个
-    坐标后沿最后一个坐标配对：
+    PyQCU/QCU's odd-sublattice layout does not simply truncate the full field
+    by half; it fixes the first three coordinates and pairs along the last
+    coordinate:
 
-    ``t_full = 2*t_compact + ((parity - x - y - z) mod 2)``。
+    ``t_full = 2*t_compact + ((parity - x - y - z) mod 2)``.
 
-    该顺序与 ``tools.oooxyzt2poooxyzt`` 的 mask 展平顺序一致，因此既能
-    连接完整 Wilson/Clover 算子，也能直接交给 QCU 的奇子格接口。
+    This order matches the mask flattening order of
+    ``tools.oooxyzt2poooxyzt``, so it connects to the full Wilson/Clover
+    operator and can also be passed directly to QCU's odd-sublattice
+    interface.
     """
 
     def __init__(self, full_shape: Sequence[int]):
@@ -2048,15 +2088,17 @@ class CompactParityLayout:
 
 
 class CompactParityOperator:
-    """完整算子的单奇子格 Schur 补，采用 QCU 紧凑布局。
+    """Single odd-sublattice Schur complement of the full operator in QCU
+    compact layout.
 
-    给定完整块矩阵
+    Given the full block matrix
 
-    ``D = [[D_ee, D_eo], [D_oe, D_oo]]``，默认消去 even，暴露
-    ``S_o = D_oo - D_oe D_ee^{-1} D_eo``，输入输出均为
-    ``[dof, X, Y, Z, T/2]``。这与 ``dslash.operator.matvec_parity`` 和
-    ``CudaSchurOp`` 的代数语义相同，但保留可供 Python 层 Galerkin
-    transfer 使用的四维紧凑几何。
+    ``D = [[D_ee, D_eo], [D_oe, D_oo]]``, eliminate even by default to expose
+    ``S_o = D_oo - D_oe D_ee^{-1} D_eo``, with input and output both
+    ``[dof, X, Y, Z, T/2]``. This has the same algebraic semantics as
+    ``dslash.operator.matvec_parity`` and ``CudaSchurOp``, while retaining the
+    four-dimensional compact geometry usable by Python-level Galerkin
+    transfers.
     """
 
     def __init__(self, operator: Any, parity: int = 1):
@@ -2069,8 +2111,9 @@ class CompactParityOperator:
         self.eliminated_parity = 1 - self.parity
         self.shape = self.layout.compact_shape
         self.dof = int(operator.dof)
-        # 以 spin=1/color=dof 进入 StrictTransfer，避免再次引入 coarse
-        # chirality block；compact Wilson Schur 的 12 个分量是一个整体。
+        # Enter StrictTransfer with spin=1/color=dof to avoid introducing
+        # another coarse chirality block; the 12 components of compact Wilson
+        # Schur form one unit.
         self.spin = 1
         self.color = self.dof
 
@@ -2115,10 +2158,11 @@ class CompactParityOperator:
     matvec = apply
 
     def adjoint_apply(self, value: Tensor) -> Tensor:
-        """应用 Schur 补的严格伴随，而非把 ``S`` 当作 Hermitian。"""
+        """Apply the exact adjoint of the Schur complement instead of assuming ``S`` is Hermitian."""
         value = self._validate(value)
         target_full = self.layout.embed(value, self.parity, self.dof)
-        # (D_pq)^dagger v：完整 D^dagger 作用在 p 子格，取 q 分量。
+        # (D_pq)^dagger v: apply full D^dagger on the p sublattice, then take
+        # the q component.
         pq_adjoint = self.layout.extract(
             self.operator.adjoint_apply(target_full), self.eliminated_parity)
         pq_adjoint_full = self.layout.embed(
@@ -2179,12 +2223,13 @@ class CompactParityOperator:
 
 
 class ParitySchurOperator:
-    """任意 full coarse operator 的 even/odd Schur 补。
+    """Even/odd Schur complement of an arbitrary full coarse operator.
 
-    约定消去 even 分量，返回 odd Schur：
+    By convention the even component is eliminated, returning the odd Schur
+    system:
 
-    ``S_o = D_oo - D_oe X_e^{-1} D_eo``，
-    ``b_o^S = b_o - D_oe X_e^{-1} b_e``。
+    ``S_o = D_oo - D_oe X_e^{-1} D_eo``,
+    ``b_o^S = b_o - D_oe X_e^{-1} b_e``.
     """
 
     def __init__(self, operator: Any):
@@ -2233,7 +2278,7 @@ class ParitySchurOperator:
         return result
 
     def mr_correction(self, full_rhs: Tensor, steps: int = 1) -> Tensor:
-        """以 compact odd Schur 做 ``steps`` 次 MR，返回 full correction。"""
+        """Run ``steps`` MR iterations on the compact odd Schur complement and return a full correction."""
         rhs = self.rhs(full_rhs)
         odd = _torch.zeros_like(rhs)
         for _ in range(max(0, int(steps))):
@@ -2257,34 +2302,45 @@ class ParitySchurOperator:
 
 
 class _MultigridHierarchy:
-    """可切换的 QUDA 风格递归聚合 MG。
+    """Switchable QUDA-style recursive aggregation MG.
 
-    QCU 的默认开发、调试和优化对象是 Legacy-MultiGrid；本基类的
-    ``hierarchy_mode`` 因此保持 ``legacy``。Strict-MultiGrid 只用于显式
-    对照、算法参考或特殊备选，不得作为隐式回退或默认生产路径。
+    QCU's default development, debugging, and optimization target is
+    Legacy-MultiGrid; this base class therefore keeps
+    ``hierarchy_mode`` as ``legacy``. Strict-MultiGrid is only for explicit
+    comparison, algorithmic reference, or special alternatives, and must not
+    be an implicit fallback or default production path.
 
-    参数要点：
+    Parameter highlights:
 
-    ``fine_matvec`` 采用 flat ``[fine_spin*fine_color, ...]`` 输入；也可以
-    直接给 ``U``/``clover_term``，此时复用 PyQCU 的 Wilson/Clover dslash。
-    ``null_vectors`` 是每个过渡层的列表，元素为 ``[Nvec, fine_dof, ...]``；
-    显式传入时默认视为已经准备好的向量。没有向量时按 ``nvec_list``
-    生成随机起点；若显式选择 ``setup_method``，则会按 QUDA 的
-    ``NULL_VECTOR_SETUP``/``TEST_VECTOR_SETUP`` 语义迭代更新这些起点。
-    ``setup_method`` 支持 ``random``、``inverse``、``test``、``cg``、
-    ``ca-cg``、``krylov``/``gcr``。其中 ``cg`` 与 ``ca-cg`` 默认作用于
-    正规算子 ``D^dagger D``，其余 Krylov setup 默认作用于原始算子。
-    ``setup_operator="schur"`` 会切换到 QUDA MATPC 风格的紧凑奇子格层级：
-    首层先构造 ``S_o``，之后每层直接对当前粗 Schur 算子做 ``R S_o P``；
-    此模式的 ``null_vectors`` 形状为 ``[Nvec, fine_dof, X,Y,Z,T/2]``，
-    也接受完整场并自动抽取 odd 分量。``solve`` 仍接收完整 rhs，并在
-    返回前重构 eliminated parity。
-    ``dof_list`` 仍可使用旧项目的总 coarse DOF 约定，例如 ``[12,24,24]``；
-    普通 full 模式会将粗层总 DOF 除以 2 得到每个 coarse-spin block 的
-    ``Nvec``；compact Schur 模式则把每个条目直接作为粗自由度。
-    ``materialize_coarse=True`` 是小格验证模式，会逐列显式保存 ``RDP`` 的
-    位移块；大格点应关闭它以使用矩阵自由动作（并同时关闭 ``use_parity``，
-    因为奇偶 Schur 需要已构造的每层 ``X/Y``）。
+    ``fine_matvec`` takes flat ``[fine_spin*fine_color, ...]`` input; you may
+    alternatively pass ``U``/``clover_term`` directly, in which case PyQCU's
+    Wilson/Clover dslash is reused.
+    ``null_vectors`` is a per-transition list whose elements are
+    ``[Nvec, fine_dof, ...]``; when explicitly passed they are assumed to be
+    prepared vectors. When no vectors are supplied, random start vectors are
+    generated according to ``nvec_list``; if ``setup_method`` is explicitly
+    selected, those starts are iteratively updated per QUDA's
+    ``NULL_VECTOR_SETUP``/``TEST_VECTOR_SETUP`` semantics.
+    ``setup_method`` supports ``random``, ``inverse``, ``test``, ``cg``,
+    ``ca-cg``, ``krylov``/``gcr``. ``cg`` and ``ca-cg`` default to acting on
+    the normal operator ``D^dagger D``; other Krylov setups default to the
+    original operator.
+    ``setup_operator="schur"`` switches to a QUDA MATPC-style compact
+    odd-sublattice hierarchy: the first level builds ``S_o``, then each level
+    performs ``R S_o P`` directly on the current coarse Schur operator; in
+    this mode ``null_vectors`` has shape ``[Nvec, fine_dof, X,Y,Z,T/2]`` and
+    also accepts full fields, automatically extracting the odd component.
+    ``solve`` still takes a full RHS and reconstructs the eliminated parity
+    before returning.
+    ``dof_list`` may still use the old project's total coarse DOF convention,
+    e.g. ``[12,24,24]``; full mode divides the coarse total DOF by 2 to get
+    ``Nvec`` per coarse-spin block, while compact Schur mode treats each entry
+    directly as the coarse DOF.
+    ``materialize_coarse=True`` is a small-lattice validation mode that
+    explicitly saves ``RDP`` displacement blocks column by column; large
+    lattices should disable it to use matrix-free actions (and disable
+    ``use_parity`` at the same time, since parity Schur needs the constructed
+    per-level ``X/Y``).
     """
 
     def __init__(self, U: Optional[Tensor] = None,
@@ -2370,8 +2426,9 @@ class _MultigridHierarchy:
         self.restart = int(restart)
         self.setup_method = self._normalise_setup_method(setup_method)
         if setup_iters is None:
-            # 保持旧接口的默认行为：random 不做迭代；显式选择 setup
-            # 算法时默认执行一次 QUDA 风格 setup。
+            # Keep the old interface default behavior: random does no
+            # iterations; explicitly selecting a setup algorithm runs one
+            # QUDA-style setup by default.
             setup_iters = 0 if self.setup_method == "random" else 1
         self.setup_iters = int(setup_iters)
         self.propagate_null_vectors = bool(propagate_null_vectors)
@@ -2419,8 +2476,9 @@ class _MultigridHierarchy:
             self.process_grid = grid  # type: ignore[assignment]
         self._distributed_process_grid = any(
             value > 1 for value in self.process_grid)
-        # ``setup_operator='schur'`` 是旧 compact RSP 层级的入口。严格
-        # QUDA 模式将 setup 算子选择与层级几何分离，始终保留 full fields。
+        # ``setup_operator='schur'`` is the entry to the old compact RSP
+        # hierarchy. Strict QUDA mode separates setup operator choice from
+        # hierarchy geometry, always retaining full fields.
         self._compact_parity = (
             self.setup_operator == "schur" and not self._strict_mode)
         if self._compact_parity and not self.use_parity:
@@ -2527,8 +2585,9 @@ class _MultigridHierarchy:
             self.fine_dslash = fine_dslash
             fine_matvec = fine_dslash.matvec
             if fine_adjoint is None and self.fine_spin == 4:
-                # Wilson/Clover 满足 gamma5-Hermiticity：D^dagger = gamma5 D
-                # gamma5。这样 CG/CA-CG setup 不需要用户重复写伴随算子。
+                # Wilson/Clover satisfies gamma5-Hermiticity: D^dagger = gamma5
+                # D gamma5. Thus CG/CA-CG setup does not require the user to
+                # write the adjoint operator again.
                 fine_adjoint = self._gamma5_hermitian_adjoint(
                     fine_matvec, self.fine_spin, self.fine_color,
                     self.fine_shape)
@@ -2797,7 +2856,7 @@ class _MultigridHierarchy:
         return list(null_vectors)
 
     def _normalise_compact_null_list(self, null_vectors: List[Tensor]) -> List[Tensor]:
-        """把 compact/full 两种输入统一成 ``[Nvec,dof,X,Y,Z,T/2]``。"""
+        """Normalize both compact and full inputs to ``[Nvec,dof,X,Y,Z,T/2]``."""
         if self._fine_compact is None:
             return null_vectors
         layout = self._fine_compact.layout
@@ -2875,9 +2934,10 @@ class _MultigridHierarchy:
     def _random_null(self, operator: Any, nvec: int,
                      dtype: Any, device: Any) -> Tensor:
         shape = [nvec, operator.spin, operator.color, *operator.shape]
-        # cann.randn 当前不接受 generator；用逐层固定 seed 的 CPU/CUDA
-        # 全局调用即可保证单线程 setup 的可复现性，MultiGPU 路径由调用方
-        # 显式传 null_vectors 管理独立 RNG。
+        # cann.randn currently does not accept a generator; per-level fixed-
+        # seed CPU/CUDA global calls ensure single-thread setup reproducibility,
+        # while the MultiGPU path has callers pass null_vectors explicitly to
+        # manage independent RNGs.
         return _torch.randn(size=shape, dtype=dtype, device=device)
 
     def _setup_solver_kind(self) -> str:
@@ -2893,8 +2953,9 @@ class _MultigridHierarchy:
 
     def _setup_operator_kind(self, solver_kind: str, level: int = 0) -> str:
         if self.setup_operator == "schur":
-            # 首层已经是 compact S_o；其后的 operator 是在 odd 几何上
-            # 递归生成的 Galerkin coarse operator，不应再次做 checkerboard。
+            # The first level is already compact S_o; subsequent operators are
+            # recursively generated Galerkin coarse operators on the odd
+            # geometry and must not be checkerboarded again.
             if level == 0:
                 return "normal" if solver_kind in {"cg", "ca-cg"} else "schur"
             return "normal" if solver_kind in {"cg", "ca-cg"} else "full"
@@ -2902,15 +2963,16 @@ class _MultigridHierarchy:
             return "normal"
         if self.setup_operator == "full":
             return "full"
-        # QUDA 的 CG/CA-CG setup 用 DiracMdagM；BiCGStab/GCR 直接作用于
-        # 非厄米 Dirac 算子。auto 正是这一按 solver 类型的默认映射。
+        # QUDA's CG/CA-CG setup uses DiracMdagM; BiCGStab/GCR acts directly on
+        # the non-Hermitian Dirac operator. auto is exactly this default mapping
+        # by solver type.
         return "normal" if solver_kind in {"cg", "ca-cg"} else "full"
 
     @staticmethod
     def _cg_setup_solve(rhs: Tensor, matvec: Callable[[Tensor], Tensor],
                         tol: float, max_iter: int,
                         x0: Optional[Tensor] = None) -> Tensor:
-        """稳健的复数 CG，用于 ``D^dagger D`` null-vector setup。"""
+        """Robust complex CG for ``D^dagger D`` null-vector setup."""
         x = _torch.zeros_like(rhs) if x0 is None else x0.clone()
         residual = rhs - matvec(x)
         initial_norm = float(_torch.norm(residual).item())
@@ -2939,13 +3001,14 @@ class _MultigridHierarchy:
 
     def _setup_linear_solve(self, rhs: Tensor, matvec: Callable[[Tensor], Tensor],
                             solver_kind: str, tol: float) -> Tensor:
-        """以统一的绝对阈值调用 setup solver。
+        """Invoke a setup solver with a unified absolute threshold.
 
-        QUDA 对零右端的 NULL_VECTOR_SETUP 会以初始 ``||A B||`` 作为
-        relative residual 的基准。这里把 null setup 改写成求解
-        ``A delta = A B``，所以所有 solver 都接收非零右端和同一个绝对
-        阈值；数值上与 ``B <- B-delta`` 完全等价，而且避免了通用
-        FGMRES/CG 对零 RHS 的特殊早停路径。
+        For a zero RHS, QUDA's NULL_VECTOR_SETUP uses the initial ``||A B||``
+        as the relative-residual baseline. Here null setup is rewritten as
+        solving ``A delta = A B``, so every solver receives a nonzero RHS and
+        the same absolute threshold; numerically identical to ``B <- B-delta``,
+        and it avoids special early-stop paths in generic FGMRES/CG for zero
+        RHS.
         """
         if solver_kind == "cg":
             return self._cg_setup_solve(
@@ -2958,8 +3021,9 @@ class _MultigridHierarchy:
                     x0=None, n_krylov=self.setup_krylov,
                     if_rtol=False, verbose=False)
             except RuntimeError:
-                # 幂基在病态/低维 toy operator 上可能塌缩；CG 是同一正规
-                # 算子的稳定 fallback，不能让 setup 因为表示方式失败。
+                # The power basis may collapse on ill-conditioned/low-dimensional
+                # toy operators; CG is a stable fallback for the same normal
+                # operator, so setup must not fail due to the representation.
                 return self._cg_setup_solve(
                     rhs, matvec, tol=tol, max_iter=self.setup_max_iter)
         if solver_kind == "fgmres":
@@ -2975,9 +3039,10 @@ class _MultigridHierarchy:
                 rhs, matvec, tol=tol, max_iter=self.setup_max_iter,
                 x0=None, if_rtol=False, verbose=False)
         except RuntimeError:
-            # BiCGStab 在精确一步收敛（例如单位阵）时会遇到 t=0 的
-            # breakdown；QUDA 会把它视作 lucky convergence。用 GMRES
-            # 完成同一个线性问题，保留 setup 的结果而不是丢弃该向量。
+            # BiCGStab encounters a t=0 breakdown when converging in one exact
+            # step (e.g. identity); QUDA treats it as lucky convergence. Finish
+            # the same linear problem with GMRES to keep the setup result
+            # instead of discarding that vector.
             from ._gmres import fgmres
             return fgmres(
                 rhs, matvec, tol=tol, max_iter=self.setup_max_iter,
@@ -2987,7 +3052,7 @@ class _MultigridHierarchy:
     def _setup_vectors(self, operator: Any, vectors: Tensor,
                        level: int, solver_kind: str,
                        operator_kind: str, setup_type: str) -> Tensor:
-        """执行一个层级的 strict null-vector setup。"""
+        """Perform strict null-vector setup for one level."""
         if self.setup_iters == 0:
             return vectors
 
@@ -3089,9 +3154,11 @@ class _MultigridHierarchy:
                 "Python setup 资产已释放")
         if self._setup_done:
             return self
-        # ``cann`` 负责屏蔽 NPU/复数差异；将种子也放在兼容层内，避免
-        # 纯 Python 求解器重新直接依赖 torch。显式 null_vectors 时不会
-        # 生成随机向量，但仍保持后续随机诊断的可复现起点。
+        # ``cann`` hides NPU/complex differences; keep the seed inside the
+        # compatibility layer too, avoiding new direct torch dependencies in
+        # the pure Python solver. With explicit null_vectors no random vectors
+        # are generated, but later random diagnostics still keep a reproducible
+        # starting point.
         _torch.manual_seed(self.seed)
         self.setup_history = []
         solver_kind = self._setup_solver_kind()
@@ -3143,8 +3210,9 @@ class _MultigridHierarchy:
                 operator_kind = self._setup_operator_kind(solver_kind, level=level)
                 null = self._setup_vectors(
                     current, null, level, solver_kind, operator_kind, setup_type)
-                # 保存 setup 后的逻辑向量，便于后续诊断/调用方检查；
-                # StrictTransfer 内部还会按 aggregate 做一次局部正交化。
+                # Save logical vectors after setup for later diagnostics/caller
+                # inspection; StrictTransfer additionally performs one
+                # aggregate-local orthogonalization internally.
                 if level < len(self._null_vectors):
                     self._null_vectors[level] = null
                 else:
@@ -3284,16 +3352,18 @@ class _MultigridHierarchy:
             self.matpc_operators = [
                 StrictMatPCOperator(op, parity=self.target_parity)
                 for op in self.operators]
-            # 保留 raw Schur 对象仅供与旧 full-coarse 路径对照；严格 V-cycle
-            # 使用上面的对称左预处理 MATPC 对象。
+            # Retain the raw Schur object only for comparison with the old
+            # full-coarse path; the strict V-cycle uses the symmetric
+            # left-preconditioned MATPC object above.
             self.parity_operators = [ParitySchurOperator(op)
                                      for op in self.operators]
         elif self.use_parity and not self._compact_parity:
             self.parity_operators = [ParitySchurOperator(op)
                                      for op in self.operators]
         elif self._compact_parity:
-            # 保留原始 full Schur 入口供 solve_parity/diagnostics 使用；
-            # 紧凑 hierarchy 自身不再对 coarse operator 二次 checkerboard。
+            # Retain the original full Schur entry for solve_parity/diagnostics;
+            # the compact hierarchy itself no longer checkerboards the coarse
+            # operator a second time.
             self.parity_operators = [ParitySchurOperator(self._fine_full)]
         self._setup_done = True
         return self
@@ -3421,8 +3491,9 @@ class _MultigridHierarchy:
         else:
             dtype = device = None
         if dtype is None:
-            # coarse transfer 总能从上层 V 找到 dtype/device；fine 无 diagonal
-            # 的用户 callable 需要在第一次 solve 前给出 null_vectors。
+            # The coarse transfer can always obtain dtype/device from the
+            # parent V; a fine user callable without diagonal needs
+            # null_vectors supplied before the first solve.
             raise ValueError("随机 null vectors 需要显式 null_vectors 或 fine operator diagonal")
         return _torch.zeros(size=[operator.dof, *operator.shape], dtype=dtype, device=device)
 
@@ -3444,11 +3515,11 @@ class _MultigridHierarchy:
 
     @_distributed_roll_method
     def apply_compact(self, value: Tensor) -> Tensor:
-        """应用 MATPC 层级首层的 compact ``S_o``。
+        """Apply the current MATPC hierarchy's compact ``S_o``.
 
-        该入口只在 ``setup_operator='schur'`` 时存在语义；full 模式仍应
-        使用 ``apply``。输入输出布局均为
-        ``[fine_dof, X, Y, Z, T/2]``。
+        This entry point is meaningful only when
+        ``setup_operator='schur'``; full mode should still use ``apply``. Input
+        and output layouts are both ``[fine_dof, X, Y, Z, T/2]``.
         """
         self.setup()
         if not self._compact_parity or self._fine_compact is None:
@@ -3478,7 +3549,7 @@ class _MultigridHierarchy:
     @staticmethod
     def _strict_mr_smooth(matpc: StrictMatPCOperator, rhs: Tensor,
                           solution: Tensor, steps: int) -> Tensor:
-        """在当前层的 compact MATPC 空间做固定步数 MR。"""
+        """Run a fixed number of MR steps in the current level's compact MATPC space."""
         x = solution
         for _ in range(max(0, int(steps))):
             residual = rhs - matpc.apply(x)
@@ -3491,11 +3562,12 @@ class _MultigridHierarchy:
         return x
 
     def _strict_v_cycle(self, rhs: Tensor, level: int) -> Tensor:
-        """复现 QUDA 的 MATPC V-cycle 字段语义。
+        """Reproduce QUDA's MATPC V-cycle field semantics.
 
-        当前层可接收 full rhs（递归层入口）或已准备好的单 parity rhs
-        （最外层 MATPC 预条件器入口）。restriction 只读取目标 parity，
-        但下一层 rhs 始终恢复为完整 coarse lattice。
+        The current level accepts either a full RHS (recursive-level entry) or
+        an already-prepared single-parity RHS (outermost MATPC preconditioner
+        entry). Restriction reads only the target parity, but the next level
+        RHS is always restored to the full coarse lattice.
         """
         matpc = self.matpc_operators[level]
         full_input = (
@@ -3581,9 +3653,10 @@ class _MultigridHierarchy:
                           restart=min(self.restart, max(1, self.coarse_max_iter)),
                           if_rtol=True, verbose=self.verbose)
         if self.use_parity:
-            # QUDA 在启用 MATPC 时把每层的粗求解也落到目标 parity 的
-            # Schur 系统；这样 max_level=1 时 finest 层同样走完整的
-            # parity 路径，而不是只在平滑阶段使用 checkerboard。
+            # When MATPC is enabled, QUDA also lands each level's coarse solve
+            # on the target-parity Schur system; thus with max_level=1 the
+            # finest level likewise follows the full parity path instead of
+            # using checkerboard only in smoothing.
             return self.parity_operators[level].solve(
                 rhs, tol=self.coarse_tol, max_iter=self.coarse_max_iter,
                 restart=min(self.restart, max(1, self.coarse_max_iter)),
@@ -3620,21 +3693,25 @@ class _MultigridHierarchy:
     def qcu_transition_assets(self, dtype: Any = None, device: Any = None,
                               strict: bool = True,
                               materialize: bool = False) -> List[Dict[str, Any]]:
-        """导出每条 fine-to-coarse transition 的 QCU 可消费资产。
+        """Export QCU-consumable assets for every fine-to-coarse transition.
 
-        每个返回项包含 ``null_vectors``（QCU blocked ``P`` 布局）以及
-        ``sitting``、``hop_nn``、``hop_diag``（宽 33 点粗算子），并附带
-        两端几何/自由度元数据。返回项的 ``level`` 从 0 开始，对应
-        ``operators[level] -> operators[level + 1]``；compact 模式的
-        ``operator_kind`` 首层为 ``compact_schur``，后续为
-        ``compact_galerkin``，避免把粗层误认为再次 checkerboard Schur。
+        Each returned item contains ``null_vectors`` (QCU blocked ``P``
+        layout), ``sitting``, ``hop_nn``, ``hop_diag`` (wide 33-point coarse
+        operator), plus metadata for both endpoint geometries/DOFs. The item's
+        ``level`` starts at 0 and corresponds to ``operators[level] ->
+        operators[level + 1]``; in compact mode ``operator_kind`` is
+        ``compact_schur`` for the first level and ``compact_galerkin``
+        thereafter, avoiding mistaking coarse levels for another checkerboard
+        Schur.
 
-        ``StrictCoarseOperator`` 处于 matrix-free 状态时，默认只读而不触发
-        逐列 materialize；若确实需要从通用 fine operator 生成精确 33 点
-        资产，调用方必须显式传 ``materialize=True``。大格推荐使用
-        ``pyqcu.torch.tools.build_stencil_mt`` 的批量/局部构建器生成 stencil，
-        再交给 CUDA 驱动，以免把 O(N_site*N_dof) 的 reference 探测误当成
-        可扩展 setup 路径。
+        While ``StrictCoarseOperator`` is matrix-free, this export is
+        read-only by default and does not trigger column-wise materialization;
+        if exact 33-point assets really must be generated from a generic fine
+        operator, the caller must explicitly pass ``materialize=True``. For
+        large lattices prefer the batched/local builders in
+        ``pyqcu.torch.tools.build_stencil_mt`` to generate stencils for the
+        CUDA driver, so O(N_site*N_dof) reference probing is not mistaken for a
+        scalable setup path.
         """
         self.setup()
         assets: List[Dict[str, Any]] = []
@@ -3676,7 +3753,8 @@ class _MultigridHierarchy:
             })
         return assets
 
-    # 面向调用方的同义入口；保留一个明确的主名称，避免与旧 MG API 混淆。
+    # Caller-facing synonymous entry point; keep one explicit primary name to
+    # avoid confusion with the old MG API.
     export_qcu_assets = qcu_transition_assets
 
     def qcu_strict_transition_assets(
@@ -3684,11 +3762,12 @@ class _MultigridHierarchy:
             materialize: bool = False, include_raw_links: bool = True,
             runtime_start_level: Optional[int] = None
             ) -> List[Dict[str, Any]]:
-        """导出 strict hierarchy 的四槽后端资产。
+        """Export the four-slot backend assets of a strict hierarchy.
 
-        每条 transition 的固定槽序为 ``V/raw Y/Yhat/(X,Xinv)``。与旧
-        33 点 compact-Schur 四槽不同，这里的两端几何都是完整 lattice；
-        single-parity 只在运行 ``R/P`` 时选择 fine site，不改变资产尺寸。
+        The fixed slot order per transition is ``V/raw Y/Yhat/(X,Xinv)``.
+        Unlike the old 33-point compact-Schur four slots, both endpoint
+        geometries here are the full lattice; single-parity only selects fine
+        sites when running ``R/P`` and does not change asset sizes.
         """
         self.setup()
         if not self._strict_mode:
@@ -3737,11 +3816,13 @@ class _MultigridHierarchy:
             self, set_ptrs: Tensor, dtype: Any = None, device: Any = None,
             start_level: int = 1, retain_raw_links: bool = False,
             materialize: bool = False) -> QcuStrictAssetBinding:
-        """导出并绑定 strict CUDA 运行期资产，返回显式生命周期句柄。
+        """Export and bind strict CUDA runtime assets, returning an explicit
+        lifetime handle.
 
-        ``start_level=1`` 表示由首个 coarse 层进入递归；因此 fine→level-1
-        的 ``V`` 不在该 coarse hierarchy 内驻留。raw ``Y`` 默认省略，诊断
-        原语需要时可显式 ``retain_raw_links=True``。
+        ``start_level=1`` means recursion enters from the first coarse level;
+        thus the fine->level-1 ``V`` is not resident in this coarse hierarchy.
+        Raw ``Y`` is omitted by default; pass ``retain_raw_links=True``
+        explicitly when diagnostic primitives need it.
         """
         assets = self.qcu_strict_transition_assets(
             dtype=dtype, device=device, materialize=materialize,
@@ -3853,7 +3934,7 @@ class _MultigridHierarchy:
     @_distributed_roll_method
     def solve_parity(self, b: Tensor, tol: Optional[float] = None,
                      max_iter: Optional[int] = None) -> Tensor:
-        """直接以 finest Schur 求解并重构 full 解，用于 parity 对照验证。"""
+        """Solve directly with the finest Schur complement and reconstruct a full solution, for parity comparison validation."""
         self.setup()
         if not self.use_parity:
             raise RuntimeError("solve_parity 要求 use_parity=True")
@@ -3879,7 +3960,7 @@ class _MultigridHierarchy:
 
     @_distributed_roll_method
     def diagnostics(self, seed_field: Optional[Tensor] = None) -> Dict[str, float]:
-        """执行小格验证所需的 P/R、Galerkin、伴随和 Schur 诊断。"""
+        """Run P/R, Galerkin, adjoint, and Schur diagnostics needed for small-lattice validation."""
         self.setup()
         if not self.transfers:
             raise RuntimeError("至少需要一个 coarse 层才能运行 MG diagnostics")
@@ -3942,8 +4023,8 @@ class _MultigridHierarchy:
         result["galerkin_RDP"] = _relative_norm(coarse_operator.apply(coarse) - direct, direct)
         if self.use_parity:
             result["transfer_block_ortho"] = transfer.orthogonality_error()
-            # Schur 的重构误差使用一个随机 full rhs；只测试块代数，不要求
-            # 外层迭代收敛。
+            # Schur reconstruction error uses a random full RHS; it only tests
+            # block algebra and does not require outer iteration convergence.
             if self._strict_mode:
                 schur = self.matpc_operators[0]
                 target_trial = _torch.randn(
@@ -3980,15 +4061,20 @@ class _MultigridHierarchy:
 
 
 class StrictMultigrid(_MultigridHierarchy):
-    """严格保持 full-coarse/逐层 MATPC 语义的公开入口。
+    """Public entry point strictly preserving full-coarse/per-level MATPC
+    semantics.
 
-    ``_MultigridHierarchy`` 的 legacy/compact 行为继续保留；本类只固定
-    ``hierarchy_mode='strict'``，其余构造参数完全相同。直接构造本类或用
-    ``Multigrid(variant='strict')`` 是显式选择 Strict 的两种方式。
+    ``_MultigridHierarchy`` keeps its legacy/compact behavior; this class only
+    fixes ``hierarchy_mode='strict'``, with all other constructor parameters
+    identical. Constructing this class directly or using
+    ``Multigrid(variant='strict')`` are the two ways to explicitly select
+    Strict.
 
-    **事实弃用（2026-12-09）**：接口保留、仅作对照/参考；构造发出
-    :class:`pyqcu._multigrid_warnings.StrictMultigridDeprecationWarning`。
-    除非用户强制要求动 Strict-MG，后续批次不更新或优化本类。
+    **Factually deprecated (2026-12-09)**: the interface is retained for
+    comparison/reference only; construction emits
+    :class:`pyqcu._multigrid_warnings.StrictMultigridDeprecationWarning`.
+    Unless the user explicitly requires touching Strict-MG, future batches do
+    not update or optimize this class.
     """
 
     residual_scope = "matpc"
@@ -4016,7 +4102,7 @@ class StrictMultigrid(_MultigridHierarchy):
         return super().solve(b, x0=x0)
 
     def close(self) -> None:
-        """释放不再使用的 Python setup 层级。"""
+        """Release Python setup hierarchies no longer in use."""
         if self._setup_done and not self._python_setup_assets_released:
             self.release_python_setup_assets()
         self._closed = True

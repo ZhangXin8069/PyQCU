@@ -20,9 +20,9 @@ class Correlator:
         self.jack_cfunc_im       = 0
         self.bar_cfunc_re        = 0
         self.bar_cfunc_im        = 0
-        self.btstrp_cfunc_re     = 0 
+        self.btstrp_cfunc_re     = 0
         self.bar_btstrp_cfunc_re = 0
-        self.btstrp_cfunc_im     = 0 
+        self.btstrp_cfunc_im     = 0
         self.im_btstrp_cfunc_im  = 0
         self.resample_type       = ''
         return 0
@@ -61,7 +61,7 @@ class Correlator:
         self.cfunc_re = arr_2D_re
         self.cfunc_im = arr_2D_im
         return 0
-        
+
     #------------------------------------------------------------------------
     def ave_fwd_bcwd(self,mpi_comm, symmetry):
         rank    = mpi_comm.Get_rank()
@@ -70,13 +70,13 @@ class Correlator:
             tf = self.size[3]//2
 
             cfunc_fwd_re = self.cfunc_re[: , 0:tf+1]                              #0:36
-            cfunc_bwd_re = self.cfunc_re[: , tf:][:,::-1]                         # 71:36   切片的切片
+            cfunc_bwd_re = self.cfunc_re[: , tf:][:,::-1]                         # 71:36   slice of a slice
             cfunc_ave_re = (cfunc_fwd_re[:,1:] + (-1)**symmetry*cfunc_bwd_re[:,0:])/2
             self.cfunc_re[:,1:tf+1] = cfunc_ave_re
             self.cfunc_re[:,tf:]    = cfunc_ave_re[:,::-1]
 
             cfunc_fwd_im = self.cfunc_im[: , 0:tf+1]                              #0:36
-            cfunc_bwd_im = self.cfunc_im[: , tf:][:,::-1]                         # 71:36   切片的切片
+            cfunc_bwd_im = self.cfunc_im[: , tf:][:,::-1]                         # 71:36   slice of a slice
             cfunc_ave_im = (cfunc_fwd_im[:,1:] + (-1)**symmetry*cfunc_bwd_im[:,0:])/2
             cfunc_im_temp = numpy.zeros_like(self.cfunc_im)
             cfunc_im_temp[:,1:tf+1] = cfunc_ave_im
@@ -87,7 +87,7 @@ class Correlator:
 
             # del tf, cfunc_fwd_re, cfunc_bwd_re, cfunc_fwd_im, cfunc_bwd_im
         return 0
-    
+
     #------------------------------------------------------------------------
     def jackknife(self):
         comm,mpisize,rank = MPI_init(1)
@@ -99,7 +99,7 @@ class Correlator:
         if rank==0:
             temp_bar_cfunc_re = np.sum(self.cfunc_re,axis=0)/self.numf
             self.jack_cfunc_re = ( temp_bar_cfunc_re * self.numf - self.cfunc_re )/(self.numf-1)
-            temp_err_bar_data_re = np.sqrt(self.numf-1)*np.std(self.jack_cfunc_re,axis=0)  
+            temp_err_bar_data_re = np.sqrt(self.numf-1)*np.std(self.jack_cfunc_re,axis=0)
 
             self.bar_cfunc_re = np.array([gv.gvar(404.0,404.0)]*self.size[3])
             for i in range(self.size[3]):
@@ -133,7 +133,7 @@ class Correlator:
             size =0
             cfunc_re = 0
             cfunc_im = 0
-        numf     = mpi_comm.bcast(numf,    root=0)        
+        numf     = mpi_comm.bcast(numf,    root=0)
         size     = mpi_comm.bcast(size,    root=0)
         cfunc_re = mpi_comm.bcast(cfunc_re,root=0)
         cfunc_im = mpi_comm.bcast(cfunc_im,root=0)
@@ -144,7 +144,7 @@ class Correlator:
                 random_arr[i,j] = random.randint(0,numf-1)
         # tem_btstrp = np.array([[0.0]*size[3]]*len(task))
         # print(np.array(random_arr))
-        
+
         ##for real part
         if rank==0:
             self.btstrp_cfunc_re     = np.array([[0.]*self.size[3]]*nb)
@@ -221,7 +221,7 @@ class Correlator:
         self.bar_cfunc_im = self.bar_btstrp_cfunc_im  if root else 0
 
         return 0
- 
+
     def eff_mass(self,tcut,type):
         comm,mpisize,rank = MPI_init(1)
         mpi_comm = comm
@@ -249,15 +249,15 @@ def read2pt(input_path,size,comdition,intrptr):
     # intrptr  = ["z","gs","t"]
     V=(size[0]*size[1]*size[2])
     # V=1
-    cfunc_re = np.zeros( (numb_path,size[3]) )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
-    cfunc_im = np.zeros( (numb_path,size[3]) )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
+    cfunc_re = np.zeros( (numb_path,size[3]) )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
+    cfunc_im = np.zeros( (numb_path,size[3]) )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
     c=0
     print("file=",input_path)
     for file_same_list in input_path:
         arr1cfg_2pt_re = np.zeros((len(file_same_list),size[3]))
         arr1cfg_2pt_im = np.zeros((len(file_same_list),size[3]))
         i=0
-        
+
         for f in file_same_list:
             print(f)
             iog = iog_read(f,intrptr)
@@ -276,7 +276,7 @@ def read2pt(input_path,size,comdition,intrptr):
                 tsr = int(re.findall(res,f)[0])
             except:
                 tsr = 0
-            arr1cfg_2pt_re[i,0:len(iog_re[tsr:])]  = iog_re[tsr:]/V 
+            arr1cfg_2pt_re[i,0:len(iog_re[tsr:])]  = iog_re[tsr:]/V
             arr1cfg_2pt_re[i,len(iog_re[tsr:]):]   = iog_re[:tsr]/V
             arr1cfg_2pt_im[i,0:len(iog_im[tsr:])]  = iog_im[tsr:]/V
             arr1cfg_2pt_im[i,len(iog_im[tsr:]):]   = iog_im[:tsr]/V
@@ -295,8 +295,8 @@ def read2pt_simple(input_path,size,comdition,intrptr):
     # intrptr  = ["z","gs","t"]
     V=(size[0]*size[1]*size[2])
     # V=1
-    cfunc_re = np.zeros( (numb_path,size[3]) )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
-    cfunc_im = np.zeros( (numb_path,size[3]) )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
+    cfunc_re = np.zeros( (numb_path,size[3]) )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
+    cfunc_im = np.zeros( (numb_path,size[3]) )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
     i=0
     for f in input_path:
         iog = iog_read(f,intrptr)
@@ -326,7 +326,7 @@ def find_file(input_path,keys):
     for f in files:
         delta=1
         for k in arr_key:
-            delta = delta*(k in f) 
+            delta = delta*(k in f)
         if (delta==1):
             folder.append(f'{input_path}/{f}')
     if not folder:
@@ -338,12 +338,12 @@ def find_file(input_path,keys):
 
 def read2pt_cfg(comm,list_1D_filepath,size,comdition,intrptr):
     rank    = comm.Get_rank()
-    mpisize = comm.Get_size() 
+    mpisize = comm.Get_size()
     loc_task_list = MPI_task_distribution( len(list_1D_filepath),mpisize,rank)
-    loc_1D_filepath = [list_1D_filepath[i] for i in loc_task_list] 
+    loc_1D_filepath = [list_1D_filepath[i] for i in loc_task_list]
     arr_2d_cfunc_re = np.array([[0.0]*size[3]]*len(loc_1D_filepath))
     arr_2d_cfunc_im = np.zeros_like(arr_2d_cfunc_re)
-    
+
     [arr_2d_cfunc_re,arr_2d_cfunc_im] = read2pt_simple(
         loc_1D_filepath,size,comdition,intrptr
     )
@@ -374,7 +374,7 @@ def read2pt_cfg_tsrc(arr_1D_cfg,arr_2D_tsrc,list_2D_filepath,size,comdition,intr
 
     arr_2d_cfunc_re = np.array([[0.0]*size[3]]*arr_1D_cfg.shape[0])
     arr_2d_cfunc_im = np.array([[0.0]*size[3]]*arr_1D_cfg.shape[0])
-    
+
     [arr_2d_cfunc_re,arr_2d_cfunc_im] = read2pt(list_2D_filepath,size,comdition,intrptr)
 
     return arr_2d_cfunc_re, arr_2d_cfunc_im
@@ -429,18 +429,18 @@ class Tmdwf:
         No_ens      =inp_para['No_ens']
         self.No_ens =inp_para['No_ens']
         self.pmax   = inp_para['pmax']
-        self.lmax   = inp_para["lmax"] 
+        self.lmax   = inp_para["lmax"]
         self.bmax   = inp_para["bmax"]
         self.zmax   = inp_para["zmax"]
         self.clover =info_clover.Information_clover()
 
-        self.size = [ 
+        self.size = [
                 self.clover.setup['nx'][No_ens], self.clover.setup['nx'][No_ens], self.clover.setup['nx'][No_ens],
                 self.clover.setup['nt'][No_ens]
             ]
         comm.Barrier()
-        return None 
-    
+        return None
+
     def read_2darray(self,comm,*para,**k_para):
         "read iog file with 2-d filepath"
         from timeit import default_timer as timer
@@ -493,9 +493,9 @@ class Tmdwf:
             # intrptr  = ["z","gs","t"]
             V=(size[0]*size[1]*size[2])
             # V=1
-            # cfunc_re = np.zeros( (numb_path,size[3]) )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
-            cfunc_re = np.zeros( dim)    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
-            cfunc_im = np.zeros( dim )    #储存不同组态的关联函数,[i][j],i=组态数, j=时间
+            # cfunc_re = np.zeros( (numb_path,size[3]) )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
+            cfunc_re = np.zeros( dim)    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
+            cfunc_im = np.zeros( dim )    # Store correlation functions for different configurations, [i][j], i=configuration index, j=time
             i=0
             for f in input_path:
                 iog = iog_read(f,intrptr)
@@ -514,9 +514,9 @@ class Tmdwf:
 
 
         rank    = comm.Get_rank()
-        mpisize = comm.Get_size() 
+        mpisize = comm.Get_size()
         loc_task_list = MPI_task_distribution( len(list_1D_filepath),mpisize,rank)
-        loc_1D_filepath = [list_1D_filepath[i] for i in loc_task_list] 
+        loc_1D_filepath = [list_1D_filepath[i] for i in loc_task_list]
 
         dim = (len(loc_task_list), self.lmax+1,self.bmax+1,self.zmax+1,2,self.size[3])
         arr_2d_cfunc_re = np.zeros(dim)
@@ -536,7 +536,7 @@ class Tmdwf:
             comm.send( arr_2d_cfunc_re, dest=0, tag=0 )
             comm.send( arr_2d_cfunc_im, dest=0, tag=1 )
             return 0,0
-    
+
     def get_wf(self,comm,*para,**k_para):
         ##### parameter#####
         inp_para = {}
@@ -552,7 +552,7 @@ class Tmdwf:
         inp_para = comm.bcast(inp_para,root=0)
         ##### parameter#####
         tpc = Correlator()
-        if self.root: 
+        if self.root:
             tpc.initail_with_2Darr(
                 size=self.size,
                 arr_2D_re=self.ori_data[:,

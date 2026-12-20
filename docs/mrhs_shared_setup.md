@@ -137,12 +137,17 @@ m.end()                                         # release intermediates, NOT giv
 ```
 
 `mrhs_batch` is a positive divisor of the source-list length; `1` selects the
-single-source fallback (`mode="single_source_fallback"`).  The current
-shipped backend is the public Torch Legacy-MG implementation;
-`backend="cuda"`/`"kupl"` are rejected fail-closed until their shared asset
-builders are part of the shipped package.  Per-source reports include
-`iterations`, `vcycles`, `relative_residual` (with `native_relative_residual`
-fallback), `stop_reason` and `native_residual`.
+single-source fallback (`mode="single_source_fallback"`).  Torch runs the
+public Legacy-MG implementation with optional `support_parity=True`,
+`outer="bicgstab"|"ca-gcr"|"fgmres"`, `mu_pre`/`mu_post`,
+`coarse_assets`/`coarse_cache` (shared 33-tensor `lonv/hnn/hdg/sit`) and
+`mixed_precision=True` standalone c128/c64 BiCGStab.  Native
+`backend="kupl"|"cuda"` with `levels=1` wraps the shared native Clover
+BiCGStab (and native `mixed_precision=True`); native `levels>=2` remains
+checkout-driver-only and is rejected fail-closed here.  CUDA multi-rank mixed
+precision requires every local extent >=4.  Per-source reports include
+`iterations`, `vcycles`, `relative_residual` (with
+`native_relative_residual` fallback), `stop_reason` and `native_residual`.
 
 ### `pyqcu.matvec` — three-backend full Wilson-Clover dslash
 

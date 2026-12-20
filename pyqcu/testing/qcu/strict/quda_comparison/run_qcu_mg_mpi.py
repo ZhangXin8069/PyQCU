@@ -1,8 +1,8 @@
-"""quda_comparison MPI 多 rank MG 冒烟：验证分布式下相对停机/真残差刷新路径。
+"""quda_comparison MPI multi-rank MG smoke: validate distributed relative stopping / true-residual refresh path.
 
-用法（source ./env.sh 后）：
+Usage (after source ./env.sh):
   mpirun --allow-run-as-root -np 2 python pyqcu/testing/qcu/strict/quda_comparison/run_qcu_mg_mpi.py
-两 rank 可共享同一 GPU（仅正确性冒烟，不做性能声明）。
+Two ranks may share the same GPU (correctness smoke only; no performance claims).
 """
 import os
 import sys

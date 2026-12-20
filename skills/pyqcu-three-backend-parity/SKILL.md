@@ -104,7 +104,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 | Legacy MG levels=1 | 已实测（L32 生产；c06r2n07 8³×16 c64 92 次/0.0613 s，独立 torch 参考残差 1.12e-6 PASS） | 已交叉验证（c128 解差 ~3e-8） | 已交叉验证 |
 | 逐层混合精度（粗层 c64） | 已实现并实测（`coarse-c64` + `PYQCU_MG_FINE64=1`；`mg_best c128` 默认自动开启，AC9R 见 `logs/v202612172050.txt`） | 已实现并实测（`--mixed-coarse` + `PYQCU_MG_FINE64=1`；NSLS L24 4-rank PASS，见 `pyqcu-kupl/references/l24-mg-success-20261218.md`） | 部分（full-field 可；parity 多层已修复（两层/三层实测）） |
 | 真混合精度（c128 外层 + c64 MG 预条件） | 已实现并实测（G9 细层 c64/coarse-c64 + G40 standalone mixed 支持多 rank；见 `pyqcu-cuda`、`pyqcu-multigrid`） | 已实现并实测（两段式已与 Torch 同输入交叉验证，6³×12 解差 1.07e-7；mixed-coarse/fine64 见 `pyqcu-kupl`） | 已实测 **1.17×/1.55×**（8³×16，配对中位数；固定 V-cycle 无收益，自适应 cycle 预条件） |
-| MRHS 批量 | 未实现（fail-closed） | 未实现（fail-closed） | 未交叉验证（仅 Torch；合成算子 + 本端参考） |
+| MRHS 批量 | 未实现（fail-closed，低层 `solve_mrhs`） | 未实现（fail-closed，低层） | 根 `pyqcu.mrhs`：Torch full/parity/mixed/FGMRES，原生 `levels=1` 与混合精度；跨节点 8 rank 与 QUDA 三端均 PASS |
 | mu_post 后平滑（bits 16..23） | 支持（CUDA apply_mg_prec） | 已实现（8³×16 c64 **~2.4×**，G15） | — |
 | MRHS 共享 setup | 未交叉验证（架构同构，待设备） | 已交叉验证（同 gauge/源、atol 1e-9，与 Torch 解差 3.5–4.5e-8；独立加速 1.86×） | 已交叉验证（真实 Dirac，4⁴×8 B=4 **1.84×**，逐位一致；多 rank 批量 G3 2-rank 1.35e-15） |
 | Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 测试入口覆盖 1/2/4-rank 与 c64/c128（`pyqcu/testing/kupl/test_strict.py`，见 `pyqcu-kupl`） | 单 rank 已实测；staggered/KD 未实现 |

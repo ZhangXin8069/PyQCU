@@ -137,11 +137,14 @@ def halo_pad_last4(tensor: Any, local_shape: Sequence[int],
                    *, rank: Optional[int] = None) -> Any:
     """Pad only decomposed spacetime axes and exchange their ghost faces.
 
-    正确性论证：时空是最后四轴，Dirac 算子是最近邻模板；padded 格点上
-    按周期边界作用后，本地体积内每个输出只读取本地点和一层 ghost。把
-    ghost 填成真实邻 rank 的 face 后，结果限制回本地体积，逐点等于分布式
-    算子的 action。padded 边界自身如何周期闭合不影响本地体积，因此无须
-    allgather 整个场。
+    Correctness argument: spacetime is the final four axes and the Dirac
+    operator is a nearest-neighbor stencil; acting periodically on the padded
+    lattice means each output inside the local volume reads only local sites
+    and one ghost layer. Once ghosts are filled with real neighbor-rank faces
+    and the result is restricted back to the local volume, it equals the
+    distributed operator action pointwise. How the padded boundary closes
+    periodically does not affect the local volume, so there is no need to
+    allgather the entire field.
     """
     shape = _shape4(local_shape, "local_shape")
     grid = _shape4(process_grid, "process_grid")

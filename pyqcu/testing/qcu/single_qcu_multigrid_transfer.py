@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyMultigridRestrictQcu/applyMultigridProLongQcu。"""
+"""Single-function test: applyMultigridRestrictQcu/applyMultigridProLongQcu."""
 from __future__ import annotations
 import json
 import torch

@@ -1,8 +1,8 @@
-"""CudaSchurOp vs Python matvec_parity 等价性验证（共享 clover 组件）。
+"""CudaSchurOp vs Python matvec_parity equivalence validation (shared clover components).
 
-bug36 同族思路: 执行从未运行的 pyqcu/cuda/_schur_op.py；
-共享 sitting.M_e/M_o/M_e_inv/M_o_inv 消除 clover 约定差异，
-纯对比两侧 Schur matvec 计算路径。
+Same family of ideas as bug36: exercise the never-run pyqcu/cuda/_schur_op.py;
+share sitting.M_e/M_o/M_e_inv/M_o_inv to eliminate clover convention differences,
+and purely compare the two sides' Schur matvec computation paths.
 """
 import traceback
 import torch
@@ -19,7 +19,7 @@ try:
     DT = torch.complex64
     DEV = torch.device('cuda')
 
-    # ---- params 模板(conftest.wilson 协议, mass=0) ----
+    # ---- params template (conftest.wilson protocol, mass=0) ----
     for ax, v in zip((define._LAT_X_, define._LAT_Y_, define._LAT_Z_,
                       define._LAT_T_), LAT):
         params[ax] = v
@@ -42,7 +42,7 @@ try:
     av[define._ATOL_] = 1e-9
     av[define._SIGMA_] = 0.1
 
-    # ---- C++ gauss 规范场(独立源) ----
+    # ---- C++ gauss gauge field (independent source) ----
     gauge_eo = torch.zeros([2, 3, 3, 4] + define.lat_shape(params),
                            dtype=DT, device=DEV)
     qcu.applyInitQcu(set_ptrs, params, av)
@@ -50,13 +50,13 @@ try:
     torch.cuda.synchronize()
     U = tools.poooxyzt2oooxyzt(input_array=gauge_eo)
 
-    # ---- Python 算子(clover 组件供双方共享) ----
+    # ---- Python operators (clover components shared by both sides) ----
     clover = torch.zeros([4, 3, 4, 3] + [LAT[0], LAT[1], LAT[2], LAT[3]],
                          dtype=DT, device=DEV)
     op_py = dslash.operator(U=U, kappa=KAPPA, clover_term=clover,
                             support_parity=True, verbose=False)
 
-    # ---- CudaSchurOp(共享 Python clover 组件) ----
+    # ---- CudaSchurOp (shared Python clover components) ----
     ptpl = params.clone()
     schur = CudaSchurOp(av.clone(), gauge_eo, op_py.sitting.M_e,
                         op_py.sitting.M_o, op_py.sitting.M_e_inv,

@@ -1,4 +1,4 @@
-"""秒级协议测试；不得启动 CUDA、PyQUDA 或正式 16x32x32x48 benchmark。"""
+"""Seconds-scale protocol test; must not start CUDA, PyQUDA, or the official 16x32x32x48 benchmark."""
 
 from __future__ import annotations
 

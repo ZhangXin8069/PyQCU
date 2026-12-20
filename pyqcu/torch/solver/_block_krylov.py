@@ -1,96 +1,126 @@
-"""块 Krylov 求解器：``block_bicgstab``（真块 BiCGStab + 保守的块内积锁定路径）。
+"""Block Krylov solver: ``block_bicgstab`` (true block BiCGStab plus a
+conservative block-inner-product locking path).
 
-本模块是 ``pyqcu/torch/tools/_multigrid.py:417`` ``_bistabcg_batch``（批内独立：
-``_vdot_batch`` 对角内积 ``einsum("Bk,Bk->B")``、逐 RHS 系数 ``ones([B])``、
-联合停机 ``.all()``）的**块 Krylov 升级版**，只新增不替换：旧实现保留作对照，
-本轮**没有任何调用点被切换**（唯一真实调用点仍是 ``_multigrid.py:611`` 的
-``give_null_vecs_mt`` 逆迭代分支，唯一生产入口 ``pyqcu/cuda/_multi_gpu.py:173-179``）。
+This module is a **block Krylov upgrade** of ``_bistabcg_batch`` at
+``pyqcu/torch/tools/_multigrid.py:417`` (batch-independent: diagonal inner
+products ``einsum("Bk,Bk->B")`` via ``_vdot_batch``, per-RHS coefficients
+``ones([B])``, joint stopping ``.all()``); it only adds and does not replace:
+the old implementation is kept for comparison, and **no call site is switched
+in this round** (the only real call site is still the ``give_null_vecs_mt``
+inverse-iteration branch at ``_multigrid.py:611``; the only production entry is
+``pyqcu/cuda/_multi_gpu.py:173-179``).
 
-与 QUDA 的对应关系
-------------------
-QUDA 的真块 BiCGStab 在 ``lib/inv_bicgstab_quda.cpp:80``
-（``BiCGstab::operator()(cvector_ref<ColorSpinorField>&, ...)``），内部走块 BLAS
-``blas::norm2(b)``（``:85``）与 ``blas::xmyNorm(b, r)``（``:122``），一次 kernel
-处理 N 个场。``block_vdot``（``pyqcu/torch/tools/_linalg.py:158``）是同一语义的
-torch 侧底座：一次集合通信给出完整 ``[B, B]`` Gram。
+Correspondence with QUDA
+------------------------
+QUDA's true block BiCGStab is in ``lib/inv_bicgstab_quda.cpp:80``
+(``BiCGstab::operator()(cvector_ref<ColorSpinorField>&, ...)``), internally
+using block BLAS ``blas::norm2(b)`` (``:85``) and ``blas::xmyNorm(b, r)``
+(``:122``), processing N fields per kernel. ``block_vdot``
+(``pyqcu/torch/tools/_linalg.py:158``) is the torch-side base with the same
+semantics: one collective gives the full ``[B, B]`` Gram.
 
-两种路径（``variant``）
+Two paths (``variant``)
 -----------------------
-``variant="block"``（默认，**真块 Krylov**）
-    块 BiCGStab 的矩阵系数形式。所有标量系数升级为 ``[a, a]`` 矩阵（``a`` = 当前
-    活跃右端项数），标量除法升级为 ``[a, a]`` 小系统求解；搜索方向块
-    ``P = [p_1, ..., p_a]``、校正方向块 ``S``、``V = A P``、``T = A S`` 都是**向量块**::
+``variant="block"`` (default, **true block Krylov**)
+    Matrix-coefficient form of block BiCGStab. All scalar coefficients are
+    upgraded to ``[a, a]`` matrices (``a`` = number of currently active
+    right-hand sides), and scalar division is upgraded to solving an ``[a, a]``
+    small system; the search-direction block ``P = [p_1, ..., p_a]``,
+    correction-direction block ``S``, ``V = A P``, and ``T = A S`` are all
+    **vector blocks**::
 
-        R_0 = B - A X_0,   R~ = R_0                     # 影子块固定
-        rho_k   = R~^H R_k                              # [a,a] Gram（block_vdot）
+        R_0 = B - A X_0,   R~ = R_0                     # shadow block fixed
+        rho_k   = R~^H R_k                              # [a,a] Gram (block_vdot)
         beta_k  = rho_{k-1}^{-1} rho_k alpha_{k-1} omega_{k-1}^{-1}
         P_k     = R_k + (P_{k-1} - V_{k-1} omega_{k-1}) beta_k
-        V_k     = A P_k                                 # 单次批量 matvec
-        alpha_k = (R~^H V_k)^{-1} rho_k                 # [a,a] 小系统
+        V_k     = A P_k                                 # single batched matvec
+        alpha_k = (R~^H V_k)^{-1} rho_k                 # [a,a] small system
         S_k     = R_k - V_k alpha_k
-        T_k     = A S_k                                 # 单次批量 matvec
-        omega_k = (T_k^H T_k)^{-1} (T_k^H S_k)          # [a,a] 块最小二乘
+        T_k     = A S_k                                 # single batched matvec
+        omega_k = (T_k^H T_k)^{-1} (T_k^H S_k)          # [a,a] block least squares
         X_{k+1} = X_k + P_k alpha_k + S_k omega_k
         R_{k+1} = S_k - T_k omega_k
 
-    ``a = 1`` 时逐项还原为点 BiCGStab（``rho/rho_prev``、``alpha/omega``、
-    ``<t,s>/<t,t>``），所以 B=1 与 ``_bistabcg_batch`` 走同一条数值轨迹（V1）。
+    When ``a = 1`` this reduces term by term to point BiCGStab
+    (``rho/rho_prev``, ``alpha/omega``, ``<t,s>/<t,t>``), so B=1 follows the
+    same numerical trajectory as ``_bistabcg_batch`` (V1).
 
-``variant="diagonal"``（**不是**真块 Krylov，保守路径）
-    保留逐 RHS 系数，只把内积从 ``einsum("Bk,Bk->B")`` 换成 ``block_vdot`` 的 Gram
-    对角 + 收敛锁定。迭代轨迹与"B 次独立单源 BiCGStab"**逐位相同**（V2 用来验证
-    这一点），收益只有集合通信次数（B 次内积 → 1 次）和锁定省下的空转。这是
-    任务书 A.2 的"保守路径"，明确标注**不是块 Krylov**。
+``variant="diagonal"`` (**not** true block Krylov, conservative path)
+    Keeps per-RHS coefficients and only replaces inner products from
+    ``einsum("Bk,Bk->B")`` with the diagonal of ``block_vdot``'s Gram plus
+    convergence locking. Its iteration trajectory is **bitwise identical** to
+    "B independent single-source BiCGStab" (V2 verifies this); the gain is only
+    fewer collective communications (B inner products -> 1) and skipped work
+    from locking. This is the task book A.2 "conservative path", explicitly
+    marked **not block Krylov**.
 
-块的耦合从哪里来
-----------------
-不是"一次批量 matvec 处理 B 个向量"（那只是发射摊销），而是 ``rho``、``R~^H V``、
-``T^H T``、``T^H S`` 这四个 **``[a, a]`` Gram** 进入递推：``beta/alpha/omega`` 是
-矩阵，``x_i`` 的更新含有其它右端项的方向。这是块 Krylov 与批内独立的分界线。
-
-块正交化的落点（必要步骤，不是装饰）
-------------------------------------
-1. ``omega`` 一步用 **Hermitian Gram 的 Cholesky** 求解：``T^H T = R^H R`` 的 ``R``
-   就是 ``T`` 块 QR 的上三角因子，``omega = R^{-1}(R^{-H} T^H S)``。这等价于把
-   ``S`` 对 ``T`` 张成的块空间做正交投影（``T^H R_{k+1} = 0``），是块最小二乘。
-2. 秩亏（两右端项线性相关、或某列已收敛到机器精度）时 Cholesky/LU 失败，降级到
-   **截断 SVD 伪逆**（相对阈值 ``rcond``）——等价于对块方向做 deflation，而不是
-   让 ``1/0`` 把整块污染成 NaN。
-3. **不做**显式块 MGS 正交化整个活跃块：那会把 ``a`` 个右端项混合成新的正交基，
-   "逐 RHS 收敛锁定"（冻结某个 ``b_i`` 的 ``x_i``）就失去定义了。块间条件数由
-   ``rho`` 的 off-diagonal 反映，秩亏由第 2 条兜住。
-
-收敛锁定（convergence locking）
+Where block coupling comes from
 -------------------------------
-每轮开头用同一个打包 Gram 同时拿到 ``rho`` 与各 RHS 残差范数（1 次 Allreduce）；
-已满足判据的右端项立刻从**活跃集**摘除，其 ``x_i`` 从此不再更新，后续
-``[a, a]`` 小系统只在剩余活跃列上求解、批量 matvec 也只跑活跃块。这是标准的
-active-set 块 Krylov。``lock=False`` 退化为联合停机（与 ``_bistabcg_batch``
-语义一致），用于对照实验（V3）。
+Not "one batched matvec handling B vectors" (that is only launch amortization),
+but the four **``[a, a]`` Grams** ``rho``, ``R~^H V``, ``T^H T``, ``T^H S``
+entering the recurrence: ``beta/alpha/omega`` are matrices, and the update of
+``x_i`` contains directions from other right-hand sides. This is the boundary
+between block Krylov and batch independence.
 
-集合通信
---------
-每轮 3 次 ``block_vdot`` → **3 次 Allreduce，与 B 无关**（O(1) in B）：
-``(R~^H R, R^H R)`` 打包一次、``R~^H V`` 一次、``(T^H S, T^H T)`` 打包一次。
-朴素逐对标量实现要 ``3*B^2`` 次（B=4 时 48 次），旧单源路径要 ``5*B`` 次
-（B=4 时 20 次）。末轮真残差复核再加 1 次。
+Where block orthogonalization happens (necessary, not decoration)
+------------------------------------------------------------------
+1. The ``omega`` step is solved with **Cholesky of the Hermitian Gram**: the
+   ``R`` in ``T^H T = R^H R`` is exactly the upper-triangular factor of the
+   ``T`` block QR, and ``omega = R^{-1}(R^{-H} T^H S)``. This is equivalent to
+   orthogonally projecting ``S`` onto the block space spanned by ``T``
+   (``T^H R_{k+1} = 0``), i.e. block least squares.
+2. On rank deficiency (two right-hand sides linearly dependent, or a column
+   converged to machine precision), Cholesky/LU fails and falls back to a
+   **truncated SVD pseudoinverse** (relative threshold ``rcond``) -- equivalent
+   to deflating block directions instead of letting ``1/0`` contaminate the
+   whole block into NaN.
+3. **Do not** explicitly block-MGS-orthogonalize the whole active block: that
+   would mix the ``a`` right-hand sides into a new orthogonal basis, breaking
+   the definition of "per-RHS convergence locking" (freezing ``x_i`` for a given
+   ``b_i``). Inter-block conditioning is reflected by off-diagonal entries of
+   ``rho``, and rank deficiency is handled by item 2.
 
-约定
-----
-* 库内不 ``import torch``，统一 ``import pyqcu.cann as _torch``（NPU 复数兼容层）；
-  ``pyqcu.cann`` 尚未包装的算子（``cat``/``where``/SVD/三角回代等）走
-  ``_torch.torch``，与 ``pyqcu/torch/tools/_linalg.py`` 的既有写法一致。
-* **已导出**（2026-12-02）：``pyqcu.torch.solver.__all__`` 与 ``pyqcu.solver.__all__``
-  都按字典序导出 ``block_bicgstab``。后端无关的门面是
-  ``pyqcu/solver/_mrhs.py`` 的 ``solve_mrhs``（backend 能力门禁 + 独立真残差）。
-* **MPI**：所有标量都走 ``block_vdot``（单次 Allreduce 的全局 Gram），本模块
-  **没有任何** rank 局部内积，所以多 rank 下各 rank 的系数、活跃集与判停逐位一致。
-  与 ``_bistabcg_batch``（rank 局部标量）的根本区别就在这里。2 rank 实测
-  ALL PASS：``OMP_NUM_THREADS=1 prterun -n 2 python3
-  data/tmp/quda-pyqcu/test_block_krylov.py``。
-* **已知算法限制**：``variant="block"`` 在宽谱（cond=1e4）上不收敛（800 轮后
-  真残差 0.43）。块 BiCGStab 无残差极小化性质，块 ``omega`` 步失效是**算法
-  性质**，不是 bug。生产默认仍是 ``variant="diagonal"``。
+Convergence locking
+-------------------
+At the start of each iteration one packed Gram gives both ``rho`` and each RHS
+residual norm (1 Allreduce); right-hand sides already satisfying the criterion
+are immediately removed from the **active set**, their ``x_i`` is never updated
+again, subsequent ``[a, a]`` small systems solve only over the remaining active
+columns, and batched matvecs run only on the active block. This is standard
+active-set block Krylov. ``lock=False`` degrades to joint stopping (same
+semantics as ``_bistabcg_batch``), for comparison experiments (V3).
+
+Collective communication
+------------------------
+Each iteration uses 3 ``block_vdot`` calls -> **3 Allreduces, independent of B**
+(O(1) in B): ``(R~^H R, R^H R)`` packed once, ``R~^H V`` once, ``(T^H S, T^H T)``
+packed once. A naive per-pair scalar implementation needs ``3*B^2`` calls
+(48 for B=4); the old single-source path needs ``5*B`` (20 for B=4). The final
+true-residual check adds 1 more.
+
+Conventions
+-----------
+* Do not ``import torch`` in the library; use ``import pyqcu.cann as _torch``
+  uniformly (NPU complex compatibility layer); operators not yet wrapped by
+  ``pyqcu.cann`` (``cat``/``where``/SVD/triangular solve, etc.) go through
+  ``_torch.torch``, matching existing style in
+  ``pyqcu/torch/tools/_linalg.py``.
+* **Exported** (2026-12-02): ``pyqcu.torch.solver.__all__`` and
+  ``pyqcu.solver.__all__`` both export ``block_bicgstab`` in lexicographic
+  order. The backend-agnostic facade is ``solve_mrhs`` in
+  ``pyqcu/solver/_mrhs.py`` (backend capability gate + independent true
+  residual).
+* **MPI**: all scalars go through ``block_vdot`` (global Gram via one Allreduce);
+  this module has **no** rank-local inner products, so across ranks the
+  coefficients, active sets, and stopping decisions are bitwise identical. This
+  is the fundamental difference from ``_bistabcg_batch`` (rank-local scalars).
+  2-rank measured ALL PASS: ``OMP_NUM_THREADS=1 prterun -n 2 python3
+  data/tmp/quda-pyqcu/test_block_krylov.py``.
+* **Known algorithmic limitation**: ``variant="block"`` does not converge on a
+  wide spectrum (cond=1e4) (true residual 0.43 after 800 iterations). Block
+  BiCGStab has no residual-minimization property, so failure of the block
+  ``omega`` step is an **algorithmic property**, not a bug. The production
+  default remains ``variant="diagonal"``.
 """
 
 from __future__ import annotations
@@ -106,7 +136,7 @@ _TAG = "PYQCU::SOLVER::BLOCK_BICGSTAB"
 
 
 # ---------------------------------------------------------------------------
-# 形状 / 小工具
+# Shapes / small utilities
 # ---------------------------------------------------------------------------
 def _inner_size(shape: Sequence[int]) -> int:
     size = 1
@@ -116,17 +146,21 @@ def _inner_size(shape: Sequence[int]) -> int:
 
 
 def _apply(coeff: Any, flat: Any) -> Any:
-    """行形式块向量右乘列约定系数：``y_i = sum_j coeff[j, i] * x_j``。
+    """Row-form block-vector times column-convention coefficient:
+    ``y_i = sum_j coeff[j, i] * x_j``.
 
-    生产块张量是 ``[a, ...]``（前导轴为批维，即"行"）。列约定下 ``X @ coeff``
-    对应逐 RHS 标量乘 ``x_i * c_i`` 的推广；行形式实现为 ``coeff^T @ X``。
-    ``a = 1`` 时退化为标量乘。
+    Production block tensors are ``[a, ...]`` (the leading axis is the batch
+    dimension, i.e. "rows"). Under the column convention ``X @ coeff``
+    generalizes per-RHS scalar multiplication ``x_i * c_i``; the row-form
+    implementation is ``coeff^T @ X``. With ``a = 1`` it reduces to scalar
+    multiplication.
     """
     return _torch.matmul(coeff.transpose(0, 1), flat)
 
 
 def _sqrt_diag(gram: Any) -> Any:
-    """``[B, B]`` Gram → 各分量 2-范数 ``[B]``（取对角实部，clamp 非负）。"""
+    """``[B, B]`` Gram -> per-component 2-norm ``[B]`` (real part of the
+    diagonal, clamped non-negative)."""
     diagonal = _torch.torch.diagonal(gram).real.contiguous()
     return _torch.sqrt(diagonal.clamp(min=0.0))
 
@@ -141,7 +175,7 @@ def _eye_like(matrix: Any) -> Any:
 
 
 def _cat(blocks: Sequence[Any], dim: int = 0) -> Any:
-    """``cat``（``pyqcu.cann`` 目前没有包装，走 ``_torch.torch``）。"""
+    """``cat`` (not yet wrapped by ``pyqcu.cann``; goes through ``_torch.torch``)."""
     fn = getattr(_torch, "cat", None)
     if fn is not None:
         return fn(list(blocks), dim=dim)
@@ -149,7 +183,7 @@ def _cat(blocks: Sequence[Any], dim: int = 0) -> Any:
 
 
 def _diag_matrix(values: Any) -> Any:
-    """``[a]`` 对角量 → ``[a, a]`` 对角矩阵（保守路径用）。"""
+    """``[a]`` diagonal values -> ``[a, a]`` diagonal matrix (conservative path)."""
     fn = getattr(_torch, "diag", None)
     if fn is not None:
         return fn(values)
@@ -167,7 +201,8 @@ def _on_npu_complex(matrix: Any) -> bool:
 
 
 def _svd(matrix: Any) -> Tuple[Any, Any, Any]:
-    """``[a, a]`` 薄 SVD；NPU 复数走 CPU 兼容路径（与 ``pyqcu.cann`` 同风格）。"""
+    """``[a, a]`` thin SVD; NPU complex input uses the CPU compatibility path
+    (same style as ``pyqcu.cann``)."""
     if _on_npu_complex(matrix):
         u, s, vh = _torch.torch.linalg.svd(matrix.cpu(), full_matrices=False)
         return u.to(matrix.device), s.to(matrix.device), vh.to(matrix.device)
@@ -182,13 +217,17 @@ def _triangular_solve(matrix: Any, rhs: Any, *, upper: bool) -> Any:
 
 
 def _rank_cut(matrix: Any, rcond: float) -> Tuple[int, Any, Any, Any]:
-    """数值秩判定：返回 ``(rank, u, s, vh)``；SVD 失败时返回 ``(-1, None, None, None)``。
+    """Numerical rank determination: returns ``(rank, u, s, vh)``; on SVD
+    failure returns ``(-1, None, None, None)``.
 
-    块系数矩阵只有 ``[a, a]``（a ≤ ~16）这么大，SVD 的成本可以忽略，但它给出的
-    **相对奇异值截断** 是把"块内两个方向线性相关/某列已收敛到机器精度"识别成
-    deflation 的唯一可靠手段：直接 LU 求解时，秩亏矩阵会返回"有限但巨大"的
-    垃圾解，把整块拖成 NaN（实测：条件数 2e18 的 ``omega_prev`` 求逆后第 5 轮
-    残差从 1e-3 跳到 1e0，第 6 轮崩成 1e10）。
+    Block coefficient matrices are only ``[a, a]`` (a <= ~16), so SVD cost is
+    negligible, but its **relative singular-value cutoff** is the only reliable
+    way to recognize "two block directions linearly dependent / a column
+    converged to machine precision" as deflation: with direct LU the
+    rank-deficient matrix returns a "finite but huge" garbage solution and drags
+    the whole block into NaN (measured: inverting ``omega_prev`` with condition
+    number 2e18 made the iteration-5 residual jump from 1e-3 to 1e0 and crash
+    to 1e10 at iteration 6).
     """
     try:
         u, s, vh = _svd(matrix)
@@ -202,7 +241,8 @@ def _rank_cut(matrix: Any, rcond: float) -> Tuple[int, Any, Any, Any]:
 
 
 def _pinv_apply(u: Any, s: Any, vh: Any, rhs: Any, rcond: float) -> Any:
-    """截断 SVD 伪逆（最小范数解）：秩亏时等价于块方向 deflation。"""
+    """Truncated SVD pseudoinverse (minimum-norm solution): on rank deficiency
+    equivalent to block-direction deflation."""
     if s is None or s.numel() == 0:
         return _torch.zeros_like(rhs)
     cutoff = max(float(rcond) * float(s.reshape(-1)[0].real), 0.0)
@@ -218,23 +258,32 @@ def _pinv_apply(u: Any, s: Any, vh: Any, rhs: Any, rcond: float) -> Any:
 
 def _solve_small(matrix: Any, rhs: Any, *, rcond: float = 1e-12,
                  hermitian: bool = False) -> Any:
-    """解 ``[a, a]`` 小系统 ``matrix @ Y = rhs``（``rhs`` 可以是 ``[a, m]``）。
+    """Solve the ``[a, a]`` small system ``matrix @ Y = rhs`` (``rhs`` may be
+    ``[a, m]``).
 
-    路径优先级：
+    Path priority:
 
-    1. **秩亏（相对奇异值 < rcond）→ 截断伪逆**：这是块 Krylov 的必要一环，
-       等价于把线性相关/已收敛的块方向 deflate 掉。不做这一步，秩亏的
-       ``rho``/``omega`` 求逆会产生"有限但巨大"的垃圾解并摧毁整块。
-    2. 满秩 + ``hermitian=True``：**Gram 的 Cholesky 回代**——``T^H T = R^H R``
-       的 ``R`` 正是 ``T`` 块 QR 的上三角因子，``Y = R^{-1}(R^{-H} rhs)`` 就是块
-       正交投影的数值形式。这是本实现"块内正交化"的实质落点。
-    3. 满秩：LU 直接解（``pyqcu.cann.linalg_solve``，NPU 复数走 CPU 兼容路径）。
-       满秩时它比伪逆更精确——B=1 与 ``_bistabcg_batch`` 逐位同轨迹依赖这一点
-       （``alpha = rho / <r~,v>`` 必须是真的除，而不是 SVD 重构的量）。
-    4. 兜底：非有限输入返回 0（该 RHS 随后被冻结/标记未收敛）。
+    1. **Rank deficient (relative singular value < rcond) -> truncated
+       pseudoinverse**: a necessary part of block Krylov; equivalent to
+       deflating linearly dependent/converged block directions. Without it,
+       inverting a rank-deficient ``rho``/``omega`` yields a "finite but huge"
+       garbage solution that destroys the whole block.
+    2. Full rank + ``hermitian=True``: **Cholesky back-substitution of the
+       Gram** -- the ``R`` in ``T^H T = R^H R`` is exactly the upper-triangular
+       factor of the ``T`` block QR, and ``Y = R^{-1}(R^{-H} rhs)`` is the
+       numerical form of block orthogonal projection. This is where "block
+       orthogonalization" actually happens in this implementation.
+    3. Full rank: direct LU solve (``pyqcu.cann.linalg_solve``, NPU complex uses
+       the CPU compatibility path). At full rank it is more accurate than the
+       pseudoinverse -- bitwise same-trajectory agreement between B=1 and
+       ``_bistabcg_batch`` depends on this (``alpha = rho / <r~,v>`` must be a
+       true division, not a quantity reconstructed by SVD).
+    4. Fallback: non-finite input returns 0 (that RHS is then frozen/marked
+       unconverged).
 
-    ``a`` 只有活跃右端项个数那么大（生产上限 ~6-16），稠密直接法没有性能顾虑；
-    真正的开销是每轮两次批量 matvec 和三次 Allreduce。
+    ``a`` is only the number of active right-hand sides (production max ~6-16),
+    so dense direct solves have no performance concern; the real cost is two
+    batched matvecs and three Allreduces per iteration.
     """
     size = int(matrix.shape[0])
     if size == 0:
@@ -252,7 +301,7 @@ def _solve_small(matrix: Any, rhs: Any, *, rcond: float = 1e-12,
                 chol = _torch.torch.linalg.cholesky(matrix.cpu()).to(matrix.device)
             else:
                 chol = _torch.torch.linalg.cholesky(matrix)
-            # matrix = L L^H（chol 是下三角 L）：先解 L y = rhs，再解 L^H x = y。
+            # matrix = L L^H (chol is lower-triangular L): first solve L y = rhs, then L^H x = y.
             forward = _triangular_solve(chol, rhs, upper=False)
             solved = _triangular_solve(chol.transpose(0, 1).conj(), forward,
                                        upper=True)
@@ -275,14 +324,15 @@ def _solve_small(matrix: Any, rhs: Any, *, rcond: float = 1e-12,
 
 
 # ---------------------------------------------------------------------------
-# 系数构造：块路径（真块 Krylov）
+# Coefficient construction: block path (true block Krylov)
 # ---------------------------------------------------------------------------
 def _block_beta(rho: Any, rho_prev: Any, alpha_prev: Any, omega_prev: Any,
                 first: bool, rcond: float) -> Any:
-    """``beta_k = rho_{k-1}^{-1} rho_k alpha_{k-1} omega_{k-1}^{-1}``（[a,a]）。
+    """``beta_k = rho_{k-1}^{-1} rho_k alpha_{k-1} omega_{k-1}^{-1}`` ([a,a]).
 
-    第 0 轮 ``rho_prev = alpha_prev = omega_prev = I``（与旧实现
-    ``rho_prev/alpha/omega = ones([B])`` 对齐），于是 ``beta_0 = rho_0``。
+    At iteration 0 ``rho_prev = alpha_prev = omega_prev = I`` (aligned with the
+    old implementation ``rho_prev/alpha/omega = ones([B])``), so
+    ``beta_0 = rho_0``.
     """
     if first:
         return rho
@@ -295,20 +345,20 @@ def _block_beta(rho: Any, rho_prev: Any, alpha_prev: Any, omega_prev: Any,
 
 
 def _block_alpha(gram_rv: Any, rho: Any, rcond: float) -> Any:
-    """``alpha = (R~^H V)^{-1} rho``：块双正交条件 ``R~^H S = 0``。"""
+    """``alpha = (R~^H V)^{-1} rho``: block biorthogonality condition ``R~^H S = 0``."""
     return _solve_small(gram_rv, rho, rcond=rcond)
 
 
 def _block_omega(gram_tt: Any, gram_ts: Any, rcond: float) -> Any:
-    """``omega = (T^H T)^{-1} (T^H S)``：块最小二乘 / 正交投影。"""
+    """``omega = (T^H T)^{-1} (T^H S)``: block least squares / orthogonal projection."""
     return _solve_small(gram_tt, gram_ts, rcond=rcond, hermitian=True)
 
 
 # ---------------------------------------------------------------------------
-# 系数构造：保守路径（逐 RHS 系数 + 块内积 + 锁定）——不是块 Krylov
+# Coefficient construction: conservative path (per-RHS coefficients + block inner product + locking) -- not block Krylov
 # ---------------------------------------------------------------------------
 def _safe_div(numerator: Any, denominator: Any, eps: float = 1e-30) -> Any:
-    """复数安全除法：``|denominator| < eps`` 处返回 0（该 RHS 交给锁定/回退）。"""
+    """Complex-safe division: returns 0 where ``|denominator| < eps`` (that RHS is left to locking/fallback)."""
     magnitude = _torch.abs(denominator)
     safe = _torch.torch.where(magnitude < eps, _torch.torch.ones_like(denominator),
                               denominator)
@@ -319,10 +369,11 @@ def _safe_div(numerator: Any, denominator: Any, eps: float = 1e-30) -> Any:
 
 def _diagonal_beta(rho: Any, rho_prev: Any, alpha_prev: Any, omega_prev: Any,
                    first: bool, _rcond: float = 1e-12) -> Any:
-    """逐 RHS 标量 ``beta = (rho/rho_prev)(alpha/omega)``，装成对角矩阵。
+    """Per-RHS scalar ``beta = (rho/rho_prev)(alpha/omega)`` assembled as a diagonal matrix.
 
-    与 ``_bistabcg_batch:462`` 逐项同式：第 0 轮 ``rho_prev=alpha=omega=1`` 时
-    ``beta_0 = rho_0``，所以 ``first`` 直接返回 ``diag(rho_diag)``。
+    Same term-by-term formula as ``_bistabcg_batch:462``: at iteration 0 with
+    ``rho_prev=alpha=omega=1``, ``beta_0 = rho_0``, so ``first`` returns
+    ``diag(rho_diag)`` directly.
     """
     rho_d = _diagonal_of(rho)
     if first:
@@ -341,7 +392,7 @@ def _diagonal_omega(gram_tt: Any, gram_ts: Any, _rcond: float = 1e-12) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# 主入口
+# Main entry point
 # ---------------------------------------------------------------------------
 def block_bicgstab(b: Any,
                    matvec_batch: Callable[[Any], Any],
@@ -358,58 +409,79 @@ def block_bicgstab(b: Any,
                    verbose: bool = False,
                    trace: Optional[List[Dict[str, Any]]] = None,
                    ) -> Tuple[Any, List[int], List[bool]]:
-    """块 BiCGStab：一次求解 ``matvec_batch`` 描述的同一算子的 ``B`` 个右端项。
+    """Block BiCGStab: solve ``B`` right-hand sides of the same operator
+    described by ``matvec_batch`` in one call.
 
     Parameters
     ----------
     b
-        ``[B, ...]`` 块右端项（前导轴是批维，尾维任意，例如 PyQCU 生产布局
-        ``[B, e, X, Y, Z, T/2]``）。初始猜测恒为 ``x_0 = 0``（与
-        ``_bistabcg_batch:430`` 一致；逆迭代建 null 向量依赖这一语义）。
+        ``[B, ...]`` block right-hand sides (leading axis is the batch
+        dimension, trailing dimensions arbitrary, e.g. PyQCU production layout
+        ``[B, e, X, Y, Z, T/2]``). The initial guess is always ``x_0 = 0``
+        (consistent with ``_bistabcg_batch:430``; inverse iterations building
+        null vectors rely on this semantics).
     matvec_batch
-        批量 matvec ``[a, ...] -> [a, ...]``。**必须支持任意前导批大小 a**——
-        收敛锁定之后活跃块会变小，传进来的是原块的一个子集。
+        Batched matvec ``[a, ...] -> [a, ...]``. **Must support any leading
+        batch size a** -- after convergence locking the active block shrinks
+        and the passed block is a subset of the original.
     tol, max_iter, atol
-        逐 RHS 判据 ``||r_i|| <= max(tol*||b_i||, atol)``（``if_rtol=True``，默认；
-        生产路径 ``_multigrid.py:612`` 也是相对容差 ``nv_tol``）。``if_rtol=False``
-        时判据为 ``max(tol, atol)``。``atol`` 是绝对下限，默认 0。
+        Per-RHS criterion ``||r_i|| <= max(tol*||b_i||, atol)`` (``if_rtol=True``,
+        default; production path ``_multigrid.py:612`` also uses relative
+        tolerance ``nv_tol``). With ``if_rtol=False`` the criterion is
+        ``max(tol, atol)``. ``atol`` is an absolute floor, default 0.
     if_rtol
-        相对/绝对容差语义开关，命名与 ``_bistabcg_batch(if_rtol=...)`` 一致。
+        Relative/absolute tolerance semantics switch, named consistently with
+        ``_bistabcg_batch(if_rtol=...)``.
     lock
-        ``True``（默认）→ 收敛锁定（已收敛 RHS 冻结并从活跃块摘除）；
-        ``False`` → 联合停机（全部 RHS 一起跑到最后一个收敛），对照用。
+        ``True`` (default) -> convergence locking (converged RHS frozen and
+        removed from the active block); ``False`` -> joint stopping (all RHS
+        run until the last one converges), for comparison.
     variant
-        ``"block"``（默认）→ 真块 Krylov（``[a,a]`` 矩阵系数）；
-        ``"diagonal"`` → 保守路径：逐 RHS 系数 + 块 Gram 对角 + 锁定，
-        **不是**块 Krylov（迭代轨迹与 B 次独立单源 BiCGStab 逐位相同）。
+        ``"block"`` (default) -> true block Krylov (``[a,a]`` matrix
+        coefficients); ``"diagonal"`` -> conservative path: per-RHS
+        coefficients + block Gram diagonal + locking, **not** block Krylov
+        (iteration trajectory bitwise identical to B independent single-source
+        BiCGStab).
     rcond
-        小系统秩亏判定阈值（相对最大奇异值）。相对奇异值小于它的块方向被
-        deflate（截断伪逆），而不是用 ``1/eps`` 放大成 NaN。
+        Small-system rank-deficiency threshold (relative to the largest
+        singular value). Block directions with relative singular value below it
+        are deflated (truncated pseudoinverse) instead of being amplified to
+        NaN by ``1/eps``.
     reliable_update
-        每 N 轮用真残差 ``b - A x`` 替换递归残差并重置块系数状态
-        （Sleijpen–van der Vorst residual replacement）。**块 BiCGStab 必需**：
-        块递归残差在 1e-7 附近停滞而真残差停在 1e-6（实测），会造成假收敛。
-        **默认 ``None`` → 块路径取 20、保守路径取 0（关闭）**：保守路径的逐 RHS
-        系数与单源 BiCGStab 逐位同轨迹（V1/V2），加上替换反而破坏这个等价性；
-        块路径默认开，因为不开会停在假收敛（V2c 实测）。
-        ``0`` 明确关闭，用于对照实验。每次替换多 1 次批量 matvec。
+        Every N iterations, replace the recurrence residual with the true
+        residual ``b - A x`` and reset block coefficient state (Sleijpen-van
+        der Vorst residual replacement). **Required for block BiCGStab**: the
+        block recurrence residual stalls near 1e-7 while the true residual
+        stays at 1e-6 (measured), causing false convergence.
+        **Default ``None`` -> 20 for the block path, 0 (disabled) for the
+        conservative path**: the conservative path's per-RHS coefficients
+        follow the bitwise same trajectory as single-source BiCGStab (V1/V2),
+        and adding replacement breaks that equivalence; the block path enables
+        it by default because otherwise it stalls at false convergence (V2c
+        measured). ``0`` explicitly disables it for comparison experiments.
+        Each replacement adds 1 batched matvec.
     comm
-        覆盖集合通信用 communicator（默认按 ``_linalg._communicator`` 规则回落）。
+        Override communicator for collectives (default falls back per
+        ``_linalg._communicator`` rules).
     verbose
-        打印逐轮信息（仓库风格 ``PYQCU::SOLVER::BLOCK_BICGSTAB:``）。
+        Print per-iteration information (repository style
+        ``PYQCU::SOLVER::BLOCK_BICGSTAB:``).
     trace
-        传入 list 时逐轮追加诊断字典（``iteration``/``active``/``rho``/
-        ``res_norm``/``alpha``/``omega``/``r``/``r_tilde``/``s``/``t``），
-        末尾追加 ``{"final": True, "true_residual": [...], "true_converged": [...]}``。
+        When given a list, append per-iteration diagnostic dicts (``iteration``/
+        ``active``/``rho``/``res_norm``/``alpha``/``omega``/``r``/``r_tilde``/
+        ``s``/``t``), and append at the end ``{"final": True, "true_residual":
+        [...], "true_converged": [...]}``.
 
     Returns
     -------
     (x, iterations_per_rhs, converged_mask)
-        ``x``: ``[B, ...]`` 解块；``iterations_per_rhs[i]``: 第 ``i`` 个右端项
-        **实际参与**的迭代轮数（锁定后不再增长，``sum`` 即总向量 matvec 工作量；
-        联合停机时它等于块迭代数乘以 B）；``converged_mask[i]``: 以**真残差**
-        ``b - A x``（末轮补算）为准的收敛标志——BiCGStab 的递归残差会漂移，
-        所以不用它下结论。
+        ``x``: ``[B, ...]`` solution block; ``iterations_per_rhs[i]``: number
+        of iterations in which right-hand side ``i`` **actually participated**
+        (stops growing after locking; ``sum`` is total vector matvec effort;
+        under joint stopping it equals block iteration count times B);
+        ``converged_mask[i]``: convergence flag based on the **true residual**
+        ``b - A x`` (recomputed in the final round) -- BiCGStab's recurrence
+        residual drifts, so it is not used for the conclusion.
     """
     if b.ndim < 1:
         raise ValueError("block_bicgstab 的 b 必须有批维，形如 [B, ...]")
@@ -425,8 +497,10 @@ def block_bicgstab(b: Any,
         return (_torch.zeros(shape, dtype=dtype, device=device), iterations, [])
 
     block = variant == "block"
-    # 默认值依赖路径：块路径的递归残差会漂移到假收敛，必须开残差替换；
-    # 保守路径的逐 RHS 系数与单源 BiCGStab 同轨迹，替换会破坏这个等价性。
+    # Defaults depend on the path: the block path's recurrence residual drifts
+    # to false convergence, so residual replacement is required; the
+    # conservative path's per-RHS coefficients share the single-source BiCGStab
+    # trajectory, which replacement would break.
     replace_every = (20 if block else 0) if reliable_update is None \
         else max(0, int(reliable_update))
 
@@ -438,13 +512,15 @@ def block_bicgstab(b: Any,
     s = _torch.zeros([batch, inner], dtype=dtype, device=device)
     t = _torch.zeros([batch, inner], dtype=dtype, device=device)
 
-    # 折叠状态：与 _bistabcg_batch 的 rho_prev/alpha/omega = ones([B]) 对齐，
-    # 矩阵版用单位矩阵，保证第 0 轮 beta = rho_0（→ B=1 与旧实现逐步同轨迹）。
+    # Folded state: aligned with _bistabcg_batch's
+    # rho_prev/alpha/omega = ones([B]); the matrix version uses identity
+    # matrices, ensuring beta = rho_0 at iteration 0 (-> B=1 follows the same
+    # trajectory step by step as the old implementation).
     rho_prev = _torch.eye(batch, dtype=dtype, device=device)
     alpha_prev = _torch.eye(batch, dtype=dtype, device=device)
     omega_prev = _torch.eye(batch, dtype=dtype, device=device)
 
-    # 初始残差范数 ||r_0|| = ||b||：一次 block_vdot（全局范数，MPI 正确）。
+    # Initial residual norm ||r_0|| = ||b||: one block_vdot (global norm, MPI-correct).
     gram_rr = block_vdot(r, r, comm=comm)
     b_norm = [float(value) for value in _sqrt_diag(gram_rr).reshape(-1)]
     if trace is not None:
@@ -454,7 +530,8 @@ def block_bicgstab(b: Any,
         thresholds = [max(float(tol) * value, float(atol)) for value in b_norm]
     else:
         thresholds = [max(float(tol), float(atol)) for _ in range(batch)]
-    # 零右端项（||b||=0 → 阈值 0）直接算已收敛：x = 0 就是解。
+    # Zero right-hand sides (||b||=0 -> threshold 0) are immediately considered
+    # converged: x = 0 is the solution.
     converged_flags = [b_norm[i] <= thresholds[i] for i in range(batch)]
     active: List[int] = [i for i in range(batch) if not converged_flags[i]]
 
@@ -479,21 +556,26 @@ def block_bicgstab(b: Any,
         r_tilde_act = r_tilde.index_select(0, active_index)
         r_act = r.index_select(0, active_index)
 
-        # ---- 1. 打包块内积（1 次 Allreduce）：rho = R~^H R 与 R^H R（范数）
+        # ---- 1. Packed block inner products (1 Allreduce): rho = R~^H R and
+        # R^H R (norms)
         packed = block_vdot(_cat([r_tilde_act, r_act], 0),
                            _cat([r_act, r_act], 0), comm=comm)
         rho = packed[:a, :a]
         norm_active = _sqrt_diag(packed[a:, a:])
 
-        # ---- 2. 收敛锁定：本轮开头已满足判据的 RHS 立即冻结
+        # ---- 2. Convergence locking: freeze RHS already satisfying the
+        # criterion at the start of this iteration
         keep: List[int] = []
         dropped: List[int] = []
         norm_list = [float(value) for value in norm_active.reshape(-1)]
-        # lock=False 是**联合停机**：全部 RHS 一起迭代，直到最后一个也满足判据。
-        # 早期版本只写了 `lock and ...` 分支，lock=False 时 keep 恒为全体、
-        # dropped 恒为空，于是 `if a == 0: break` 永不触发，恒定跑满 max_iter
-        # （实测同一良条件数系统：lock=True 7/6 轮，lock=False 200 轮）。
-        # 注意这里同样**必须用真残差确认**：递归残差会漂移（见下方 suspect 段）。
+        # lock=False is **joint stopping**: all RHS iterate together until the
+        # last one satisfies the criterion.
+        # Early versions only had the `lock and ...` branch, so when lock=False
+        # keep was always all rows and dropped always empty, `if a == 0: break`
+        # never triggered, and it always ran the full max_iter (measured on the
+        # same well-conditioned system: lock=True 7/6 iterations, lock=False 200).
+        # Note this likewise **must confirm with the true residual**: the
+        # recurrence residual drifts (see the suspect block below).
         if not lock and a and all(
                 norm_list[position] <= thresholds[active[position]]
                 for position in range(a)):
@@ -508,10 +590,13 @@ def block_bicgstab(b: Any,
                     converged_flags[rhs] = True
                 active = []
                 break
-        # 递归残差会漂移（见 9b 节说明），所以**锁定判据必须用真残差**：
-        # 只在递归残差已过闸时才付出一次 ``b - A x`` 的代价去确认。
-        # 早期版本直接信递归残差，结果在 7 轮就"收敛"，真残差却停在 6e-02
-        # （比门槛大 8 个量级）——而 reliable_update 默认 20 轮，第一次替换都没发生。
+        # The recurrence residual drifts (see 9b below), so the **locking
+        # criterion must use the true residual**: pay for one ``b - A x`` only
+        # to confirm when the recurrence residual has already passed the gate.
+        # Early versions trusted the recurrence residual directly and "converged"
+        # at iteration 7 while the true residual stayed at 6e-02 (8 orders above
+        # the threshold) -- and with reliable_update defaulting to 20, the first
+        # replacement had not even happened.
         suspect = [position for position in range(a)
                    if norm_list[position] <= thresholds[active[position]]]
         if suspect:
@@ -549,32 +634,33 @@ def block_bicgstab(b: Any,
             r_tilde_act = r_tilde.index_select(0, active_index)
             r_act = r.index_select(0, active_index)
 
-        # ---- 3. 块系数 beta（[a,a]；a=1 即 (rho/rho_prev)(alpha/omega)）
+        # ---- 3. Block coefficient beta ([a,a]; a=1 is (rho/rho_prev)(alpha/omega))
         beta = make_beta(rho, rho_prev, alpha_prev, omega_prev, first, rcond)
 
-        # ---- 4. 搜索方向块 P = R + (P - omega V) beta
+        # ---- 4. Search-direction block P = R + (P - omega V) beta
         p_act = p.index_select(0, active_index)
         v_act = v.index_select(0, active_index)
         p_new = r_act + _apply(beta, p_act - _apply(omega_prev, v_act))
         p[active_index] = p_new
 
-        # ---- 5. V = A P（单次批量 matvec）
+        # ---- 5. V = A P (single batched matvec)
         v_new = _flat_result(matvec_batch(p_new.reshape([a] + list(shape[1:]))),
                              a, inner)
         v[active_index] = v_new
 
-        # ---- 6. alpha（1 次 Allreduce + [a,a] 小系统）
+        # ---- 6. alpha (1 Allreduce + [a,a] small system)
         gram_rv = block_vdot(r_tilde_act, v_new, comm=comm)
         alpha = make_alpha(gram_rv, rho, rcond)
 
-        # ---- 7. S = R - V alpha；T = A S（单次批量 matvec）
+        # ---- 7. S = R - V alpha; T = A S (single batched matvec)
         s_new = r_act - _apply(alpha, v_new)
         s[active_index] = s_new
         t_new = _flat_result(matvec_batch(s_new.reshape([a] + list(shape[1:]))),
                              a, inner)
         t[active_index] = t_new
 
-        # ---- 8. omega = (T^H T)^{-1}(T^H S)：块正交投影（1 次 Allreduce）
+        # ---- 8. omega = (T^H T)^{-1}(T^H S): block orthogonal projection
+        # (1 Allreduce)
         packed_ts = block_vdot(_cat([t_new, t_new], 0),
                               _cat([s_new, t_new], 0), comm=comm)
         gram_ts = packed_ts[:a, :a]
@@ -587,12 +673,15 @@ def block_bicgstab(b: Any,
         r_new = s_new - _apply(omega, t_new)
         r[active_index] = r_new
 
-        # ---- 9b. 残差替换（reliable update）：每 reliable_update 轮用真残差
-        # ``b - A x`` 覆盖递归残差，并重置影子向量与块系数状态。这是 Sleijpen &
-        # van der Vorst 的 standard residual replacement——**没有它，块递归残差会
-        # 漂移到假收敛**（实测 B=4 SPD 系统：递归残差 5e-9 时真残差仍 2e-6，
-        # 递归残差在 1e-7 附近停滞而真残差停在 1e-6；替换后 36 轮达到真残差
-        # 7.4e-9）。`reliable_update=0` 关闭，用于对照实验。
+        # ---- 9b. Residual replacement (reliable update): every reliable_update
+        # iterations, overwrite the recurrence residual with the true residual
+        # ``b - A x`` and reset shadow vectors and block coefficient state. This
+        # is Sleijpen & van der Vorst's standard residual replacement -- **without
+        # it the block recurrence residual drifts to false convergence** (measured
+        # B=4 SPD system: recurrence residual 5e-9 while true residual still
+        # 2e-6; recurrence stalls near 1e-7 while true residual stays at 1e-6;
+        # after replacement, true residual 7.4e-9 at iteration 36).
+        # `reliable_update=0` disables it for comparison experiments.
         if replace_every and (it + 1) % replace_every == 0:
             r_true_block = _flat_copy(b, batch, inner) - _flat_result(
                 matvec_batch(x.reshape(shape)), batch, inner)
@@ -608,7 +697,7 @@ def block_bicgstab(b: Any,
             omega_prev = _torch.eye(size, dtype=dtype, device=device)
             first = True
 
-        # ---- 10. 状态推进、计数、诊断
+        # ---- 10. State advance, counters, diagnostics
         if not (replace_every and (it + 1) % replace_every == 0):
             rho_prev = rho
             alpha_prev = alpha
@@ -618,7 +707,8 @@ def block_bicgstab(b: Any,
         for rhs in active:
             iterations[rhs] += 1
         if not (_finite(x.index_select(0, active_index)) and _finite(r_new)):
-            # 数值崩坏（极端非正规算子）：冻结这些右端项，交由调用方回退随机。
+            # Numerical breakdown (extremely non-normal operator): freeze these
+            # right-hand sides, leaving fallback to the caller.
             if verbose:
                 print(f"{_TAG}:\n iter {it}: non-finite block update, "
                       f"freeze {active}", flush=True)
@@ -642,7 +732,8 @@ def block_bicgstab(b: Any,
             print(f"{_TAG}:\n iter {it}: active={active} "
                   f"res={['%.3e' % value for value in norm_list]}", flush=True)
 
-    # ---- 末轮真残差复核：递归残差会漂移，converged_mask 以真残差为准。
+    # ---- Final true-residual recheck: the recurrence residual drifts, so
+    # converged_mask is based on the true residual.
     r_true = _flat_copy(b, batch, inner) - _flat_result(
         matvec_batch(x.reshape(shape)), batch, inner)
     true_gram = block_vdot(r_true, r_true, comm=comm)
@@ -660,13 +751,13 @@ def block_bicgstab(b: Any,
 
 
 # ---------------------------------------------------------------------------
-# 视图辅助（放在末尾避免打断阅读顺序）
+# View helpers (placed at the end to preserve reading order)
 # ---------------------------------------------------------------------------
 def _flat_copy(block: Any, batch: int, inner: int) -> Any:
-    """``[B, ...]`` → 新的 ``[B, n]`` 缓冲（后续就地写入）。"""
+    """``[B, ...]`` -> fresh ``[B, n]`` buffer (written in place later)."""
     return block.reshape(batch, inner).clone()
 
 
 def _flat_result(block: Any, batch: int, inner: int) -> Any:
-    """matvec 结果 ``[a, ...]`` → ``[a, n]``（reshape 视图，调用方按需复制）。"""
+    """matvec result ``[a, ...]`` -> ``[a, n]`` (reshape view; caller copies if needed)."""
     return block.reshape(batch, inner)

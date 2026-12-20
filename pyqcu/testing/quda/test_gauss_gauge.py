@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QUDA gauss-gauge 单功能入口；先验证 QDP↔PyQCU 规范场排布。"""
+"""QUDA gauss-gauge single-function entry; first validates the QDP<->PyQCU gauge layout."""
 from pyqcu.testing.quda.common import layout_roundtrip, identity_gauge, pyqcu_gauge_to_quda, quda_status, run_setup
 
 def main(argv=None):

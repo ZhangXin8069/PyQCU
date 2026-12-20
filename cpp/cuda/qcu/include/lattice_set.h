@@ -7,45 +7,56 @@
 namespace qcu {
 template <typename T>
 __global__ void give_param(void *device_param, int vals_index, int val);
-// ALGORITHM-NOTE (2026-12-18): LatticeSet 是 CUDA/DCU QCU 的运行时核心：
-//   * 几何/布局：`give()` 从公共 params(int32[58]) 拷贝到 host_params，并把
-//     `_LAT_T_` 折半（global checkerboard parity 压缩后时间轴只剩 T/2）——
-//     所以所有 C++ kernel 看到的 `lat_t`/`lat_4dim` 都是 parity-compressed 的
-//     大小；需要物理 T 的地方（如 `_LAT_T_` 恢复、Lt_full）由调用方单独保存。
-//     3D Laplacian plan(-2) 不压缩（把 `_LAT_T_` 强制置 1）。
-//   * device_params 有 5 份：no_dag/dag × even/odd + 一般版本；它们只是在
-//     拷贝后改 `_PARITY_`/`_DAGGER_` 两个 slot，供 `run_eo/oe` 与 dagger
-//     变体直接选择 kernel 分支，避免每次 launch 传额外标量。
-//   * 5 条计算流（main=`stream`，`streams[_a_.._d_]`）支撑 BiCGStab/MG 的流水：
+// ALGORITHM-NOTE (2026-12-18): LatticeSet is the runtime core of CUDA/DCU QCU:
+//   * Geometry/layout: `give()` copies from the public params (int32[58]) into
+//     host_params and halves `_LAT_T_` (after global checkerboard parity
+//     compression the time axis only has T/2 left) -- so every `lat_t`/`lat_4dim`
+//     seen by C++ kernels is the parity-compressed size; callers separately keep
+//     places that need physical T (e.g. `_LAT_T_` restoration, Lt_full). The 3D
+//     Laplacian plan (-2) does not compress (forces `_LAT_T_` to 1).
+//   * There are 5 device_params copies: no_dag/dag x even/odd + a generic
+//     version; after copying they only change the `_PARITY_`/`_DAGGER_` two slots
+//     so that `run_eo/oe` and dagger variants can select the kernel branch
+//     directly, avoiding extra scalars per launch.
+//   * The 5 compute streams (main=`stream`, `streams[_a_.._d_]`) support the
+//     BiCGStab/MG pipeline:
 //       main   : dslash/fine MatVec
-//       _a_    : dot(r_tilde,r) -> beta -> p -> s -> r/x 更新
-//       _b_    : rho_prev -> x 更新
-//       _c_    : dot(t,s), dot(r,r) 收敛检查
+//       _a_    : dot(r_tilde,r) -> beta -> p -> s -> r/x updates
+//       _b_    : rho_prev -> x update
+//       _c_    : dot(t,s), dot(r,r) convergence check
 //       _d_    : dot(r_tilde,v) -> alpha -> dot(t,t) -> omega
-//     另有 4 条 `stream_dims[_DIM_]`：旧版 multi-rank Wilson 按方向并行
-//     send/recv 用；2026-12-16 的 multi-rank 单流 fast path 把 send/inside
-//     放回 main stream，而用 `stream_dims[0]` 作为专用 D2H/H2D copy stream
-//     与内点 kernel/MPI 交换重叠。`stream_memcpy[_WARDS_]` 数组是保留字段，
-//     当前实现未使用（不要假定它已分配）。
-//   * device_vals：唯一允许出现 BiCGStab 标量的位置（`_tmp0_/_tmp1_/_rho_` 等
-//     slot 编号见 define.h）；循环内不做标量 host memcpy/同步，停机判断在
-//     显式选择的迭代点 D2H。
-//   * device_vec0/1/2：各 solver 的公共 scratch（语义由调用方约定，例如
-//     Clover BiCGStab 用 vec0/vec1 暂存 D_slash 结果、MG 用 vec0..2 做
-//     restrict/prolong/fine 残差）；**不同调用方的 buffer 别名曾造成静默错误**
-//     （如 MG 的 MR residual 不能用 device_vec1），改动前先核对所有权。
-//   * halo buffers：`device_{send,recv}_vec[_WARDS_]` 为费米子 8 个方向面
-//     缓冲；`device_u_1dim_*/device_u_2dim_*` 为 Clover 构造与 stout 所需的
-//     4 方向正反面 gauge 缓冲 + 6 对方向 × 4 个 B/F 组合的 2D corner gauge
-//     缓冲（多 rank Clover 的 plaquette 可能跨两个方向时需要角点 link）；
-//     `owns_gauge_halo_` 仅 plan=-1(stout) 的分解 mesh 分配。
-//   * cublas handle：默认走 `qcu_cublas_create_bypass`（lattice_cuda.h），
-//     小向量/标量运算由 qcu_bypass_* kernels 完成以绕开 cuBLAS 调用开销；
-//     只要环境中设置了 `PYQCU_NATIVE_CUBLAS`（任意值，惯用 1）就切回真实
-//     cuBLAS handle（诊断/A-B 对照；`qcu_cublas_bypass_enabled()` 以
-//     `getenv(...) == nullptr` 判断，并非只认 "=1"）。
-//   * 设备绑定：多进程 MPI（comm_size>1）时按 local rank 选设备；单 MPI rank
-//     不强制 `cudaSetDevice(0)`（多线程多卡测试驱动已在外部绑定线程设备）。
+//     There are also 4 `stream_dims[_DIM_]`: the old multi-rank Wilson path used
+//     them for per-direction parallel send/recv; since the 2026-12-16
+//     multi-rank single-stream fast path, send/inside are placed back on the
+//     main stream, and `stream_dims[0]` is used as a dedicated D2H/H2D copy
+//     stream overlapped with the inside kernel/MPI exchange. The
+//     `stream_memcpy[_WARDS_]` array is a reserved field not used by the current
+//     implementation (do not assume it is allocated).
+//   * device_vals: the only place BiCGStab scalars may reside (`_tmp0_/_tmp1_/
+//     _rho_` etc., slot indices in define.h); no scalar host memcpy/sync in the
+//     loop; stopping decisions use D2H at explicitly chosen iteration points.
+//   * device_vec0/1/2: shared scratch for each solver (semantics defined by the
+//     caller, e.g. Clover BiCGStab uses vec0/vec1 to hold D_slash results, MG
+//     uses vec0..2 for restrict/prolong/fine residual); **buffer aliasing between
+//     different callers has caused silent errors** (e.g. MG's MR residual must
+//     not use device_vec1); verify ownership before changing.
+//   * halo buffers: `device_{send,recv}_vec[_WARDS_]` are the 8-direction face
+//     buffers for fermions; `device_u_1dim_*/device_u_2dim_*` are the 4-direction
+//     forward/backward gauge buffers needed by Clover construction and stout +
+//     the 2D corner gauge buffers for 6 direction pairs x 4 B/F combinations
+//     (multi-rank Clover plaquettes may span two directions and need corner
+//     links); `owns_gauge_halo_` is allocated only for the decomposed mesh of
+//     plan=-1 (stout).
+//   * cublas handle: by default uses `qcu_cublas_create_bypass` (lattice_cuda.h);
+//     small-vector/scalar operations are performed by qcu_bypass_* kernels to
+//     bypass cuBLAS call overhead; whenever `PYQCU_NATIVE_CUBLAS` is set in the
+//     environment (any value, conventionally 1) it switches back to a real
+//     cuBLAS handle (diagnosis/A-B comparison; `qcu_cublas_bypass_enabled()`
+//     tests `getenv(...) == nullptr`, not only "=1").
+//   * Device binding: with multi-process MPI (comm_size>1), selects the device by
+//     local rank; a single MPI rank does not force `cudaSetDevice(0)` (the
+//     multi-thread multi-GPU test driver already binds thread devices
+//     externally).
 template <typename T> struct LatticeSet {
   int lat_2dim[_2DIM_];
   int lat_3dim[_3DIM_];
@@ -126,10 +137,12 @@ template <typename T> struct LatticeSet {
       printf("just for laplacian, lat_t = 1, lat_d = 3, no even-odd\n");
       host_params[_LAT_T_] = 1;
     } else {
-      // ALGORITHM-NOTE: parity 压缩把物理时间 T 变成 T/2（全局 checkerboard
-      // 下每个 parity 半场的 t 奇偶由 x+y+z 决定，所以只需存 t/2 个时间片）。
-      // 所有 kernel 的 `lat_t` 读的都是折半后的值；边界相位 hop sign 的
-      // 8 个槽在 fill_hop_signs() 里按物理边界重新计算。
+      // ALGORITHM-NOTE: parity compression turns physical time T into T/2 (under
+      // global checkerboard the t parity of each parity half is determined by
+      // x+y+z, so only t/2 time slices need to be stored).
+      // All kernels' `lat_t` reads the halved value; the 8 boundary phase hop
+      // sign slots are recomputed against the physical boundary in
+      // fill_hop_signs().
       host_params[_LAT_T_] /= _EVEN_ODD_; // even-odd
     }
     host_params[_LAT_XYZT_] = host_params[_LAT_X_] * host_params[_LAT_Y_] *
@@ -406,11 +419,13 @@ template <typename T> struct LatticeSet {
           // One rank per GPU (local rank within the shared-memory node).
           // _TEST_SINGLE_GPU_MULTI_RANK_ forces device 0 for single-GPU
           // multi-rank MPI tests (see define.h).
-          // BUGFIX 2026-08-14 (P100/sm_60 多线程多卡): 单 MPI rank 时不得
-          // 强制 cudaSetDevice(0) —— MultiGpuMultigrid 一线程一卡模式下
-          // 线程已 torch.cuda.set_device(dev_id) 绑定本卡，C++ 再切换到
-          // device 0 会使后续内核在 V100 上写 P100 内存 → illegal memory
-          // access。仅多进程分布（comm_size>1）时按 local rank 绑定设备。
+          // BUGFIX 2026-08-14 (P100/sm_60 multi-thread multi-GPU): a single MPI
+          // rank must not force cudaSetDevice(0) -- in MultiGpuMultigrid's
+          // one-thread-per-GPU mode the thread has already bound its device via
+          // torch.cuda.set_device(dev_id); switching C++ back to device 0 makes
+          // subsequent kernels on V100 write P100 memory -> illegal memory
+          // access. Bind the device by local rank only for multi-process
+          // distribution (comm_size>1).
           {
             int _comm_size = 1;
             MPI_Comm_size(MPI_COMM_WORLD, &_comm_size);

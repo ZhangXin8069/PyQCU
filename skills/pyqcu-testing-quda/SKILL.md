@@ -299,7 +299,7 @@ python 不进入 Slurm task cgroup 会挂起）；`qcu` 侧同样用 srun。
 
 **本次结果**（作业 `76188417` qcu/quda + 本地重跑 compare 角色；8³×16 c128）：
 `comparison.json` 所有已执行组合 `status=PASS`：stout×3、matvec×3、laplace×3、
-laplace_eigen×3、mrhs×1（`mrhs` 仅 torch，kupl/cuda 组合明确登记到 `skipped`，
+laplace_eigen×3、mrhs×3（2026-12-20 更新：根 `pyqcu.mrhs` 原生 `levels=1` 已接入，24/24 行全 PASS、0 SKIP；eig 门需 `--eig-tol 1e-11`；旧记录中 mrhs 仅 torch 时 kupl/cuda 登记 `skipped`，
 不是 PASS）。对照入口与产物：
 - runner：`pyqcu/testing/quda/compare_new_facades.py`
 - 输入/输出/报告：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/new-facades-compare/`

@@ -6,14 +6,20 @@ the smoother inside the multigrid hierarchy and is also available as a
 standalone iterative solver; ``omega`` overrides the step size.
 """
 # BACKEND-DIVERGENCE (smoother, 2026-12-18):
-# 本函数是 Torch 的通用 MR 平滑/迭代实现；原生 CUDA `lattice_clover_multigrid.h`
-# 的 `mr_smooth` 与 KUPL `mg_arithmetic.hpp` 的 MR/Chebyshev 平滑器在 MG 循环内
-# 按各自 kernel/向量化路径实现（步长/守卫/残差更新时机不同）。`omega` 阻尼、
-# `matvec_dag=None` 假定自共轭的语义也属于 Torch 调用约定：对非自共轭算符必须
-# 显式传 matvec_dag（如 Wilson 全算符用 γ5·A·γ5），否则迭代会发散——这是数值
-# "跑飞"的常见原因，而非原生实现 bug。比较 Torch 与原生 MG 时，平滑行为/次数
-# 与步长不同，迭代数不可互推；用同一算符的独立真残差与解差判定。
-# 详见 docs/kupl_vs_cuda_algorithms_20261114.md §6（MR 定义一致性核对）。
+# This function is Torch's general MR smoothing/iteration implementation; native
+# CUDA `mr_smooth` in `lattice_clover_multigrid.h` and KUPL MR/Chebyshev
+# smoothers in `mg_arithmetic.hpp` implement their own kernel/vectorization
+# paths inside the MG loop (different step size/guards/residual update timing).
+# `omega` damping and the `matvec_dag=None` self-adjoint assumption are also
+# Torch calling conventions: for a non-self-adjoint operator you must pass
+# matvec_dag explicitly (e.g. gamma5*A*gamma5 for the full Wilson operator),
+# otherwise iterations diverge -- a common cause of numerical "blow-up", not a
+# native implementation bug. When comparing Torch and native MG, smoothing
+# behavior/count and step size differ, so iteration counts cannot be inferred
+# across them; judge by independent true residual and solution difference on
+# the same operator.
+# See docs/kupl_vs_cuda_algorithms_20261114.md §6 (MR definition consistency
+# check).
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List
@@ -26,26 +32,29 @@ def mr(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor],
        matvec_dag: Optional[Callable[[torch.Tensor], torch.Tensor]] = None,
        omega: float = 1.0, if_rtol: bool = False, verbose: bool = True,
        history: Optional[List[float]] = None) -> torch.Tensor:
-    """MR（最小残差）求解器 — 非对称算子的非 Krylov 平滑/求解迭代。
+    """MR (minimal-residual) solver -- non-Krylov smoothing/solve iteration for
+    non-symmetric operators.
 
-    算法参考 quda lib/inv_mr_quda.cpp 思想（正规方程方向 + 步长阻尼）：
-        r = b - A·x
-        p  = A†·r                    （matvec_dag=None 时取 A 自共轭，如 Schur 奇偶算子）
-        Ap = A·p
-        α  = ω · <p,p>/<Ap,Ap>       （最小化 ||r - α·A·p||²，ω≤1 防过冲）
-        x += α·p ;  r -= α·Ap
+    Algorithm follows the idea of QUDA lib/inv_mr_quda.cpp (normal-equation
+    direction + step damping):
+        r = b - A*x
+        p  = A^dag*r                 (matvec_dag=None assumes A self-adjoint, e.g. Schur parity operator)
+        Ap = A*p
+        alpha = omega * <p,p>/<Ap,Ap>  (minimizes ||r - alpha*A*p||^2; omega<=1 prevents overshoot)
+        x += alpha*p ;  r -= alpha*Ap
 
-    每迭代一次 A 与一次 A†；无全局正交化，内存 O(1) 向量数，
-    适合作为多重网格 smoother 或粗略预求解。
+    Each iteration costs one A and one A^dag; no global orthogonalization and
+    O(1) vector storage, suitable as a multigrid smoother or rough pre-solve.
 
     Args:
-        b: 右端项; matvec: A·v; matvec_dag: A†·v（None → 取 matvec）
-        omega: 步长阻尼因子（quda mr_parameter，默认 1.0）
-        tol/if_rtol/verbose/history: 同 solver.bistabcg 约定
+        b: right-hand side; matvec: A*v; matvec_dag: A^dag*v (None -> use matvec)
+        omega: step damping factor (QUDA mr_parameter, default 1.0)
+        tol/if_rtol/verbose/history: same conventions as solver.bistabcg
     Returns:
-        解张量（形状同 b）
+        solution tensor (same shape as b)
 
-    Breakdown：`<p,p> ≈ 0`（残差已零）或 `<Ap,Ap> ≈ 0` 时抛 RuntimeError。
+    Breakdown: raises RuntimeError when `<p,p> ~ 0` (residual already zero) or
+    `<Ap,Ap> ~ 0`.
     """
     dag = matvec if matvec_dag is None else matvec_dag
     x = x0.clone() if x0 is not None else _torch.zeros_like(b)

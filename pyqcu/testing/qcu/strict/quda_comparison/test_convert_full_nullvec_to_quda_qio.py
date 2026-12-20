@@ -1,4 +1,4 @@
-"""QIO 转换协议的秒级 CPU 测试；不导入 CUDA、PyQUDA 或 QUDA。"""
+"""Seconds-scale CPU test for the QIO conversion protocol; does not import CUDA, PyQUDA, or QUDA."""
 
 from __future__ import annotations
 
@@ -348,7 +348,7 @@ def test_cli_dependency_error_is_machine_readable(tmp_path: Path, capsys: pytest
         "--block", *map(str, BLOCK),
         "--nvec", str(NVEC),
     ])
-    # CLI 固定限制到仓库根；测试输入在 pytest tmpdir，先触发边界错误也是结构化失败。
+    # CLI restricts output fixedly to repository root; test input lives in pytest tmpdir, triggering the boundary error first is also a structured failure.
     assert rc == 2
     line = capsys.readouterr().out.strip()
     assert line.startswith(converter.RESULT_MARKER)

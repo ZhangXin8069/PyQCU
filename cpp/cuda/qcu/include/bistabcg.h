@@ -3,13 +3,16 @@
 #include <cstddef>
 #include "./lattice_complex.h"
 namespace qcu {
-// ALGORITHM-NOTE (2026-12-18): 声明 BiCGStab 的 device 端标量/向量更新与
-// 确定性点积 kernel（实现与详细算法说明见 src/bistabcg.cu 文件头）。
-// 所有标量通过 `device_vals`（槽号 define.h）传递，kernel 之间不做 host 同步；
-// `bistabcg_dot_complete`/`bistabcg_dot_pair_complete` 的两级树形归约用
-// completion ticket 选最后 block、按固定 partial 顺序汇总（非浮点 atomicAdd），
-// 调用方需在每次 launch 前 cudaMemsetAsync 清零 counter。混合精度桥
-// `bistabcg_cast/add/sub_vec` 的实例仅用于 <float,double>/<double,float>。
+// ALGORITHM-NOTE (2026-12-18): Declares BiCGStab device-side scalar/vector
+// updates and deterministic dot-product kernels (implementation and detailed
+// algorithm notes are at the top of src/bistabcg.cu).
+// All scalars are passed through `device_vals` (slot indices in define.h) with
+// no host synchronization between kernels; the two-level tree reductions in
+// `bistabcg_dot_complete`/`bistabcg_dot_pair_complete` use a completion ticket
+// to elect the last block and reduce partials in fixed order (no floating-point
+// atomicAdd); the caller must zero the counter with cudaMemsetAsync before each
+// launch. The mixed-precision bridge instantiations
+// `bistabcg_cast/add/sub_vec` are used only for <float,double>/<double,float>.
 template <typename T> __global__ void bistabcg_give_1beta(void *device_vals);
 template <typename T>
 __global__ void bistabcg_give_1beta_rp(void *device_vals);

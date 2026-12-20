@@ -1,4 +1,4 @@
-"""_hierarchical.py 分层显存管理冒烟（VRAM→RAM→DISK）。"""
+"""_hierarchical.py hierarchical memory management smoke test (VRAM→RAM→DISK)."""
 import traceback
 import torch
 from pathlib import Path
@@ -50,11 +50,11 @@ def t_cache_lru_flow():
     b = torch.randn(256, device='cuda')
     c.register("a", a)
     c.register("b", b)
-    # 访问 a 使 b 成为 LRU 尾部，然后回迁 a 前先 offload b
+    # Accessing a makes b the LRU tail; before migrating a back, offload b first
     _ = c.get("a", torch.device('cuda'))
     import time
     time.sleep(0.01)
-    c.offload_lru(torch.device('cuda'), needed_bytes=1)  # 触发一次 LRU offload
+    c.offload_lru(torch.device('cuda'), needed_bytes=1)  # Trigger one LRU offload
     st = c.status()
     va = c.get("a", torch.device('cuda'))
     vb = c.get("b", torch.device('cuda'))

@@ -1,4 +1,4 @@
-#!/bin/bash 
+#!/bin/bash
 
 mid_words()
 {
@@ -9,7 +9,7 @@ mid_words()
     echo $information
 }
 
-# 生成随机数的函数
+# Function to generate a random number
 function generate_random_number() {
   local num
   while true; do
@@ -28,36 +28,36 @@ function generate_random_number() {
   done
 }
 
-# 生成随机整数数组的函数
+# Function to generate a random integer array
 function generate_random_array() {
   local min=$1
   local max=$2
   local count=$3
   local input_array=("${@:4}")
 
-  # 检查输入数组是否有重复元素
+  # Check whether the input array contains duplicate elements
   if [ ${#input_array[@]} -ne "$(echo "${input_array[@]}" | tr ' ' '\n' | sort -u | wc -l)" ]; then
     echo "输入数组中存在重复元素，请确保输入数组中的元素互不相同。"
     return
   fi
 
-  # 生成随机数数组
+  # Generate the random number array
   local random_numbers=()
   while [ ${#random_numbers[@]} -lt "$count" ]; do
     random_numbers+=("$(generate_random_number)")
   done
 
-  # 确保数组包含手动输入的数组内的所有数
+  # Ensure the array contains all numbers from the manually provided array
   for num in "${input_array[@]}"; do
     if ! [[ " ${random_numbers[@]} " =~ " $num " ]]; then
       random_numbers+=("$num")
     fi
   done
 
-  # 对数组进行排序
+  # Sort the array
   sorted_numbers=($(printf "%s\n" "${random_numbers[@]}" | sort -n))
 
-  # 输出指定数量的随机整数数组
+  # Output the requested number of random integers
   echo "${sorted_numbers[@]:0:$count}"
 }
 
@@ -66,7 +66,7 @@ generate_random_numbers() {
   local end=$2
   local count=$3
 
-  # 判断输入的参数是否有效
+  # Check whether the input parameters are valid
   if [[ $start -gt $end ]]; then
     echo "错误：起始值大于结束值！"
     return 1
@@ -77,13 +77,13 @@ generate_random_numbers() {
     return 1
   fi
 
-  # 使用 shuf 命令生成随机数，并通过 sort 命令排序
+  # Generate random numbers with the shuf command and sort them with sort
   local numbers=$(shuf -i $start-$end -n $count | sort -n | tr '\n' ' ' | awk '!a[$0]++')
 
   echo "${numbers}"
 }
 
-# 定义快速排序函数
+# Define the quicksort function
 function quick_sort() {
   local arr=("$@")
   local len=${#arr[@]}
@@ -136,7 +136,7 @@ do
                 if [[ ${arr[$i]} != ${arr[$(($i-1))]} ]];then
                     i=$(($i+1))
                 fi
-            else 
+            else
                 i=$(($i+1))
             fi
         done
@@ -169,7 +169,7 @@ do
 
 
 
-    
+
     mkdir ${list_cfg_folder}
     list_file="${list_cfg_folder}/${list}"
     # if [ ! -e ${list_file} ]; then

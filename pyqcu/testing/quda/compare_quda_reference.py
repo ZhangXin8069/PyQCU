@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
-"""PyQCU vs QUDA 五维对照脚本骨架
+"""PyQCU vs QUDA five-dimensional comparison script skeleton
 
-> 2026-12-20 说明：实际已运行的新门面对照见同目录 `compare_new_facades.py`
-> （stout_smear / matvec / laplace_matvec / laplace_eigen / mrhs，8³×16 c128，
-> QUDA spin-basis V、`QUDA_KAPPA_NORMALIZATION` 与 Laplacian `6×` 口径已实测）。
-> 本文件的 CAPABILITY 表与“未实际运行”状态是历史骨架记录，不再代表当前能力。（stout_smear / laplacian / laplacian-eigenvector /
-t_boundary=-1 / MRHS）。
+> 2026-12-20 note: for new-facade comparisons that have actually been run, see `compare_new_facades.py` in the same directory
+> (stout_smear / matvec / laplace_matvec / laplace_eigen / mrhs, 8³×16 c128;
+> QUDA spin-basis V, `QUDA_KAPPA_NORMALIZATION`, and the Laplacian `6×` convention have been measured).
+> The CAPABILITY table and "not actually run" status in this file are a historical skeleton record and no longer represent current capabilities. (stout_smear / laplacian / laplacian-eigenvector /
+t_boundary=-1 / MRHS).
 
-**状态：未实际运行**。本脚本在登录节点上只能给出 SKIP 表格；任何数值 PASS 都必须
-在 GPU 节点上用真实 QUDA 库跑出来。本文件的用途是给最终对照实测提供固定 CLI、
-固定输入契约、固定判据和不会把 SKIP 当 PASS 的表格输出。
+**Status: not actually run**. On a login node this script can only produce a SKIP table; any numerical PASS must
+be produced on a GPU node with the real QUDA library. The purpose of this file is to provide fixed CLI,
+fixed input contracts, fixed criteria, and table output that never treats SKIP as PASS for final comparison measurements.
 
-五维 × 三后端 × 两精度的实现状态见 ``CAPABILITY`` 表，``--capability-matrix``
-直接打印它（不需要 GPU）。
+Implementation status across the five dimensions × three backends × two precisions is in the ``CAPABILITY`` table;
+``--capability-matrix`` prints it directly (no GPU needed).
 
-输入
-----
-统一由 ``generate_comparison_input.py`` 生成，默认目录 ``data/quda-comparison/``：:
+Inputs
+------
+All generated uniformly by ``generate_comparison_input.py``; default directory ``data/quda-comparison/``::
 
     pyqcu_gauge_L16x16x16x32_seed20261202_s0.1_c64.h5         PyQCU [3,3,4,x,y,z,t]
     pyqcu_source_point_..._c64.h5                              PyQCU [4,3,x,y,z,t]
     pyqcu_source_random_z2_..._c64.h5                          PyQCU [4,3,x,y,z,t]
     quda_gauge_..._c64.h5                                      PyQUDA evenodd HDF5
     quda_source_*_..._c64.h5                                   PyQUDA evenodd HDF5
-    quda_*_qdp.npy / quda_*_tzyxsc.npy                         QDP 序裸数组
-    manifest_..._c64.json                                      seed / sha256 / 布局
+    quda_*_qdp.npy / quda_*_tzyxsc.npy                         QDP-order raw arrays
+    manifest_..._c64.json                                      seed / sha256 / layout
 
-用法（GPU 节点）::
+Usage (GPU node)::
 
     mpirun -np 4 python pyqcu/testing/quda/compare_quda_reference.py \
         --backend cuda --quda-ext /path/to/pyquda_ext.so --ranks 4 \
         --lattice 16 16 16 32 --dtype c64 --dims all
 
-不设 ``--quda-ext`` / 无 CUDA 设备时，所有 QUDA 列自动 SKIP 并写明原因；PyQCU
-列仍会被计算（可离线核对 PyQCU 侧自洽性）。
+When ``--quda-ext`` is not set / no CUDA device is present, all QUDA columns automatically SKIP with a stated reason; PyQCU
+columns are still computed (allowing offline self-consistency checks on the PyQCU side).
 
-判据（无论哪一维，PASS 都必须同时满足"量值"与"真残差/幺正性"两类判据）
+Criteria (for any dimension, PASS must satisfy both value and true-residual/unitarity criteria)
 --------------------------------------------------------------------------
-见 ``CRITERIA`` 与 ``skills/pyqcu-testing-quda/SKILL.md`` 的对照实测一节。
+See ``CRITERIA`` and the comparison-measurement section of ``skills/pyqcu-testing-quda/SKILL.md``.
 """
 from __future__ import annotations
 
@@ -63,12 +63,12 @@ BACKENDS = ("torch", "kupl", "cuda")
 DIMS = ("stout_smear", "laplacian", "laplacian-eigenvector", "t-boundary", "mrhs")
 
 # ---------------------------------------------------------------------------
-# 判据（写进报告，也写进 skill；改这里必须同步 skill 的同名表）
+# Criteria (written into the report and the skill; changing this must synchronize the same-named table in the skill)
 # ---------------------------------------------------------------------------
-#   rel      : ‖a-b‖ / ‖b‖，b 为 QUDA 侧结果
-#   tol_c64  : complex64 全场量级下的相对差上限
-#   tol_c128 : complex128 上限
-#   extra    : 该维度额外必须具备的物理门（不给就无法判 PASS）
+#   rel      : ‖a-b‖ / ‖b‖, where b is the QUDA-side result
+#   tol_c64  : upper bound on relative difference at complex64 full-field scale
+#   tol_c128 : complex128 upper bound
+#   extra    : additional physical gate required for this dimension (without it PASS cannot be awarded)
 CRITERIA = {
     "stout_smear": {
         "rel": True,
@@ -111,10 +111,10 @@ CRITERIA = {
 }
 
 # ---------------------------------------------------------------------------
-# 能力矩阵：五维 × 三后端 × 两精度
-#   True        = 本次骨架已实现该组合的调用路径
-#   False       = 该组合在该后端上不存在对应 API（结构性缺失，不是待办）
-#   "TODO: ..." = 路径已留好但需要补实现
+# Capability matrix: five dimensions × three backends × two precisions
+#   True        = this skeleton has implemented the call path for this combination
+#   False       = no corresponding API exists for this combination on this backend (structural gap, not a TODO)
+#   "TODO: ..." = path is reserved but implementation still needs to be added
 # ---------------------------------------------------------------------------
 CAPABILITY = {
     # (dim, backend) -> {"c64": status, "c128": status}
@@ -166,7 +166,7 @@ CAPABILITY = {
     ("mrhs", "cuda"): {"c64": True, "c128": True},
 }
 
-# SKIP 的合法理由清单（skill 同文）。新增理由必须先在这里登记。
+# Legal reasons for SKIP (same text as the skill). New reasons must be registered here first.
 SKIP_REASONS = {
     "no_quda_ext": "未提供 --quda-ext（PyQUDA C 扩展路径），QUDA 列无法计算",
     "no_cuda_device": "torch.cuda.is_available()==False，本机无可用 GPU",
@@ -180,7 +180,7 @@ SKIP_REASONS = {
 
 
 # ---------------------------------------------------------------------------
-# 报告
+# Report
 # ---------------------------------------------------------------------------
 @dataclass
 class Row:
@@ -238,7 +238,7 @@ class Report:
 
 
 def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
-    """‖a-b‖/‖b‖；b=0 时退回 ‖a-b‖。"""
+    """‖a-b‖/‖b‖; falls back to ‖a-b‖ when b=0."""
     a = a.reshape(-1).to(torch.complex128) if a.is_complex() else a.reshape(-1).double()
     b = b.reshape(-1).to(torch.complex128) if b.is_complex() else b.reshape(-1).double()
     nb = float(torch.linalg.vector_norm(b))
@@ -247,7 +247,7 @@ def _rel(a: torch.Tensor, b: torch.Tensor) -> float:
 
 
 # ---------------------------------------------------------------------------
-# 输入装载（PyQCU 侧）
+# Input loading (PyQCU side)
 # ---------------------------------------------------------------------------
 def tag_of(lattice, dtype_name: str, seed: int, sigma: float = 0.1) -> str:
     lat = "x".join(str(int(v)) for v in lattice)
@@ -270,18 +270,18 @@ def load_pyqcu_field(manifest: dict, key: str, device="cpu") -> torch.Tensor:
 
 
 # ---------------------------------------------------------------------------
-# QUDA 运行时
+# QUDA runtime
 # ---------------------------------------------------------------------------
 QUDA_RUNTIME = {"ready": False, "reason": None, "info": None}
 
 
 def init_quda(lattice, t_boundary: int, quda_ext: Optional[str],
               ranks: int, dtype_name: str) -> dict:
-    """初始化 PyQUDA/QUDA 运行时。返回 {"ready": bool, "reason": str|None}。
+    """Initialize the PyQUDA/QUDA runtime. Returns {"ready": bool, "reason": str|None}.
 
-    刻意把 pyquda 放在函数内 import：登录节点上 ``import pyquda`` 能成功，但
-    ``pyquda.init`` 会 initDevice → 需要 libcuda.so.1；提前 import 也不会报错，
-    真正失败点在 init，所以这里统一在 init 处捕获并写 SKIP 理由。
+    Deliberately imports pyquda inside the function: on a login node ``import pyquda`` can succeed, but
+    ``pyquda.init`` will initDevice → requires libcuda.so.1; importing early also raises no error,
+    the real failure point is init, so failures are uniformly caught at init and a SKIP reason is recorded here.
     """
     if QUDA_RUNTIME["ready"]:
         return QUDA_RUNTIME
@@ -319,15 +319,15 @@ def init_quda(lattice, t_boundary: int, quda_ext: Optional[str],
 
 
 # ---------------------------------------------------------------------------
-# 维度实现
+# Dimension implementations
 # ---------------------------------------------------------------------------
 def run_stout_smear(args, manifest, report: Report) -> None:
-    """stout smearing：PyQCU torch vs QUDA performGaugeSmearQuda(STOUT)。"""
+    """stout smearing: PyQCU torch vs QUDA performGaugeSmearQuda(STOUT)."""
     dim = "stout_smear"
     U = load_pyqcu_field(manifest, "gauge").to(DTYPES[args.dtype])
     nstep, rho, dir_ignore = args.stout_steps, args.stout_rho, args.stout_dir_ignore
 
-    # --- PyQCU 列
+    # --- PyQCU column
     pyqcu_status = CAPABILITY[(dim, args.backend)]
     ok = pyqcu_status.get(args.dtype, False)
     U_s = None
@@ -342,7 +342,7 @@ def run_stout_smear(args, manifest, report: Report) -> None:
         t0 = time.perf_counter()
         U_s = stout_smear(U, nstep=nstep, rho=rho, dir_ignore=dir_ignore)
         _ = time.perf_counter() - t0
-        # SU(3) 保持（判据的物理门）
+        # SU(3) preservation (physical gate of the criterion)
         sample = U_s[:, :, :, :2, :2, :2].permute(5, 6, 7, 3, 0, 1).reshape(-1, 3, 3)
         eye = torch.eye(3, dtype=sample.dtype).expand(sample.shape[0], 3, 3)
         unit = float((sample.conj().transpose(-1, -2) @ sample - eye).abs().max())
@@ -350,7 +350,7 @@ def run_stout_smear(args, manifest, report: Report) -> None:
                        pyqcu=unit, criterion="<1e-5(c64)/1e-12(c128)",
                        status="PASS" if unit < (1e-5 if args.dtype == "c64" else 1e-12) else "FAIL"))
 
-    # --- QUDA 列
+    # --- QUDA column
     rt = init_quda(args.lattice, args.t_boundary, args.quda_ext, args.ranks, args.dtype)
     if not rt["ready"]:
         report.add(Row(dim, args.backend, args.dtype, f"{dim} vs QUDA",
@@ -364,8 +364,8 @@ def run_stout_smear(args, manifest, report: Report) -> None:
 
         info = rt["info"]
         gauge = LatticeGauge(info, 4, np.ascontiguousarray(info.evenodd(qdp, True)))
-        # PyQUDA 的 LatticeGauge.stoutSmear 就地更新 self 并走
-        # performGaugeSmearQuda；n_steps/rho/dir_ignore 三参数必须与 PyQCU 相同。
+        # PyQUDA's LatticeGauge.stoutSmear updates self in place and goes through
+        # performGaugeSmearQuda; the three parameters n_steps/rho/dir_ignore must match PyQCU.
         gauge.stoutSmear(n_steps=nstep, rho=rho, dir_ignore=dir_ignore)
         quda_full = _qdp_to_pyqcu_gauge(np.asarray(info.lexico(gauge.data, True)))
         rd = _rel(U_s, torch.from_numpy(quda_full))
@@ -380,16 +380,16 @@ def run_stout_smear(args, manifest, report: Report) -> None:
 
 
 def run_laplacian(args, manifest, report: Report) -> None:
-    """3D Laplacian：PyQCU applyLaplacianQcu vs QUDA GaugeLaplace (laplace3D=3)。"""
+    """3D Laplacian: PyQCU applyLaplacianQcu vs QUDA GaugeLaplace (laplace3D=3)."""
     dim = "laplacian"
     U = load_pyqcu_field(manifest, "gauge").to(DTYPES[args.dtype])
     src = load_pyqcu_field(manifest, f"source_random_{args.random_kind}").to(DTYPES[args.dtype])
     crit = CRITERIA[dim]
     criterion = f"rel<{crit['tol_' + args.dtype]:.0e}"
 
-    # PyQCU 侧：原生 Laplacian 只吃 3D 色向量场 [3,x,y,z]（t 维被 params 置 1）。
-    # 这里取 t=0 切片，与 QUDA 侧 laplace3D=3（omit t）对齐。
-    x3 = src[:, :, :, :, :, 0].mean(dim=0)  # [3,x,y,z]（spin 求均值只是构造一个色向量）
+    # PyQCU side: native Laplacian only accepts 3D color-vector fields [3,x,y,z] (the t dimension is set to 1 by params).
+    # Here we take the t=0 slice to align with QUDA-side laplace3D=3 (omit t).
+    x3 = src[:, :, :, :, :, 0].mean(dim=0)  # [3,x,y,z] (averaging over spin only constructs a color vector)
     x3 = x3.contiguous()
     gauge3 = U[..., 0].contiguous()  # [3,3,3,x,y,z]
 
@@ -407,7 +407,7 @@ def run_laplacian(args, manifest, report: Report) -> None:
             from pyqcu.torch.tools._laplacian import laplacian_matvec
 
             y = laplacian_matvec(x3, backend=args.backend, gauge=gauge3)
-        # 零模判据：周期 3D Laplacian 吃掉常数向量
+        # Zero-mode criterion: the periodic 3D Laplacian annihilates a constant vector
         ones = torch.ones_like(x3)
         if args.backend == "torch":
             from pyqcu.torch.tools._laplacian import laplacian_matvec as lmv
@@ -436,22 +436,22 @@ def run_laplacian(args, manifest, report: Report) -> None:
         from pyquda.field import LatticeGauge, LatticeStaggeredFermion
 
         info = rt["info"]
-        # QUDA GaugeLaplace 是 staggered 单分量场（LatticeStaggeredFermion）。
+        # QUDA GaugeLaplace is a staggered single-component field (LatticeStaggeredFermion).
         tzyxsc = np.ascontiguousarray(np.transpose(
-            x3.numpy()[None, :, None, ...].repeat(1, axis=0)  # 占位，见下
+            x3.numpy()[None, :, None, ...].repeat(1, axis=0)  # Placeholder, see below
         )) if False else None
         del tzyxsc
-        # QUDA 侧色向量：(t,z,y,x,color) -> evenodd
+        # QUDA-side color vector: (t,z,y,x,color) -> evenodd
         color_tzyx = np.ascontiguousarray(np.transpose(x3.numpy(), (3, 2, 1, 0)))
         x_q = LatticeStaggeredFermion(info, np.ascontiguousarray(
             info.evenodd(color_tzyx, False)))
         g = LatticeGauge(info, 4, np.ascontiguousarray(
             info.evenodd(_pyqcu_gauge_to_qdp(U), True)))
         dirac = g.gauge_dirac
-        y_q = dirac.laplace(x_q, laplace3D=3)   # 3 = omit t → 纯 3D Laplacian
+        y_q = dirac.laplace(x_q, laplace3D=3)   # 3 = omit t → pure 3D Laplacian
         y_np = np.transpose(np.asarray(info.lexico(y_q.data, False)), (3, 2, 1, 0))
         # QUDA GaugeLaplace: M = 1·x - κ·Σ(U…) with κ=1/(2·laplaceDim)=1/6
-        # → 与 PyQCU 的 (6x - Σ) 差整体标度 6；比较前统一乘 6。
+        # → differs from PyQCU's (6x - Σ) by an overall scale factor of 6; multiply by 6 before comparison.
         y_quda = torch.from_numpy(np.ascontiguousarray(y_np)) * (2 * 3)
         rd = _rel(y, y_quda)
         tol = crit["tol_" + args.dtype]
@@ -465,7 +465,7 @@ def run_laplacian(args, manifest, report: Report) -> None:
 
 
 def run_laplacian_eigenvector(args, manifest, report: Report) -> None:
-    """3D Laplacian 低本征对：PyQCU tr_lanczos vs QUDA eigensolveQuda。"""
+    """3D Laplacian low eigenpair: PyQCU tr_lanczos vs QUDA eigensolveQuda."""
     dim = "laplacian-eigenvector"
     crit = CRITERIA[dim]
     U = load_pyqcu_field(manifest, "gauge").to(DTYPES[args.dtype])
@@ -489,7 +489,7 @@ def run_laplacian_eigenvector(args, manifest, report: Report) -> None:
         evals, _ = tr_lanczos(matvec, v0, ncv=args.eig_ncv, k=args.eig_k,
                               tol=args.eig_tol, max_iter=args.eig_maxiter,
                               verbose=False, atol=args.eig_atol)
-        # 零模（周期 3D Laplacian 的常数模）在相对判据下无意义，单列出来。
+        # The zero mode (constant mode of the periodic 3D Laplacian) is meaningless under the relative criterion; list it separately.
         report.add(Row(dim, args.backend, args.dtype,
                        f"λ_min(PyQCU, k={args.eig_k})", pyqcu=float(evals[0]),
                        criterion="|λ|≈0 属零模（无相对判据）", status="SKIP",
@@ -509,9 +509,9 @@ def run_laplacian_eigenvector(args, manifest, report: Report) -> None:
         report.add(Row(dim, args.backend, args.dtype, f"{dim} vs QUDA",
                        criterion=criterion, status="SKIP", reason=rt["reason"]))
         return
-    # QUDA eigensolveQuda 的 PyQUDA 封装：GaugeDirac.eig_param + eigensolveQuda。
-    # 该路径需要 QudaEigParam 的完整配置（eig_type/n_ev/n_kr/n_ev_max 等），
-    # 本骨架只登记构造入口，实际调用留给 GPU 节点首次实测时补齐。
+    # PyQUDA wrapper for QUDA eigensolveQuda: GaugeDirac.eig_param + eigensolveQuda.
+    # This path requires a complete QudaEigParam configuration (eig_type/n_ev/n_kr/n_ev_max, etc.);
+    # this skeleton only registers the construction entry; the actual call is left to be filled in during the first benchmark on a GPU node.
     report.add(Row(dim, args.backend, args.dtype, f"{dim} vs QUDA",
                    criterion=criterion, status="SKIP",
                    reason=f"{SKIP_REASONS['not_implemented']}: "
@@ -520,7 +520,7 @@ def run_laplacian_eigenvector(args, manifest, report: Report) -> None:
 
 
 def run_t_boundary(args, manifest, report: Report) -> None:
-    """t_boundary=-1（时间反周期）：PyQCU vs QUDA LatticeInfo(t_boundary=-1)。"""
+    """t_boundary=-1 (antiperiodic in time): PyQCU vs QUDA LatticeInfo(t_boundary=-1)."""
     dim = "t-boundary"
     crit = CRITERIA[dim]
     criterion = f"rel<{crit['tol_' + args.dtype]:.0e}"
@@ -530,7 +530,7 @@ def run_t_boundary(args, manifest, report: Report) -> None:
                        criterion=criterion, status="SKIP",
                        reason=f"{SKIP_REASONS['no_api']}: "
                               f"{CAPABILITY[(dim, args.backend)].get('why', '')}"))
-    # QUDA 侧单独也要报：即使 PyQCU 侧缺 API，QUDA 侧真实值仍可记录为参考。
+    # The QUDA side must be reported separately too: even if the PyQCU side lacks the API, the real QUDA-side value can still be recorded as a reference.
     rt = init_quda(args.lattice, -1, args.quda_ext, args.ranks, args.dtype)
     if not rt["ready"]:
         report.add(Row(dim, args.backend, args.dtype, f"{dim} QUDA 参考",
@@ -543,7 +543,7 @@ def run_t_boundary(args, manifest, report: Report) -> None:
 
 
 def run_mrhs(args, manifest, report: Report) -> None:
-    """MRHS：n 个右端的集合求解（PyQCU 逐源 vs QUDA invertMultiSrcQuda）。"""
+    """MRHS: set solve for n right-hand sides (PyQCU source-by-source vs QUDA invertMultiSrcQuda)."""
     dim = "mrhs"
     crit = CRITERIA[dim]
     criterion = f"逐源 rel<{crit['tol_' + args.dtype]:.0e}"
@@ -568,20 +568,20 @@ def run_mrhs(args, manifest, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 布局转换（与 run_quda_py.py / pyqcu/testing/quda/common.py 同约定）
+# Layout conversion (same convention as run_quda_py.py / pyqcu/testing/quda/common.py)
 # ---------------------------------------------------------------------------
 def _pyqcu_gauge_to_qdp(U: torch.Tensor) -> np.ndarray:
-    """[3,3,4,x,y,z,t] -> (mu,t,z,y,x,row,col)。"""
+    """[3,3,4,x,y,z,t] -> (mu,t,z,y,x,row,col)."""
     return np.ascontiguousarray(np.transpose(U.numpy(), (2, 6, 5, 4, 3, 0, 1)))
 
 
 def _qdp_to_pyqcu_gauge(qdp: np.ndarray) -> np.ndarray:
-    """(mu,t,z,y,x,row,col) -> [3,3,4,x,y,z,t]。"""
+    """(mu,t,z,y,x,row,col) -> [3,3,4,x,y,z,t]."""
     return np.ascontiguousarray(np.transpose(qdp, (5, 6, 0, 4, 3, 2, 1)))
 
 
 # ---------------------------------------------------------------------------
-# 能力矩阵输出
+# Capability matrix output
 # ---------------------------------------------------------------------------
 def print_capability_matrix() -> None:
     print("# PyQCU vs QUDA 对照能力矩阵（实现状态，非测量结果）\n")
@@ -691,7 +691,7 @@ def main(argv=None) -> int:
             continue
         try:
             handlers[dim](args, manifest, report)
-        except Exception as exc:  # noqa: BLE001 - 一维失败不拖垮整表
+        except Exception as exc:  # noqa: BLE001 - one dimension failing must not break the entire table
             report.add(Row(dim, args.backend, args.dtype, f"{dim} (未捕获异常)",
                            criterion="—", status="SKIP",
                            reason=f"{type(exc).__name__}: {exc}"))

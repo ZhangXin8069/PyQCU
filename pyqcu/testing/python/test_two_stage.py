@@ -41,7 +41,7 @@ def _mpi_singleton_usable() -> bool:
     """Probe the buffered Allreduce that every Torch solver performs.
 
     A login shell with the hpcx-polluted ``OPAL_PREFIX`` makes mpi4py raise
-    ``MPI_ERR_OTHER`` even for a single process (pyqcu-env-ac9r 坑 3b); the
+    ``MPI_ERR_OTHER`` even for a single process (pyqcu-env-ac9r pitfall 3b); the
     solver then cannot run regardless of the operator.  Skip instead of
     failing so the suite stays meaningful on login nodes.
     """

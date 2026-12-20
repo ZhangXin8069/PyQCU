@@ -1,36 +1,36 @@
 #!/bin/bash
 
-# 定义函数
+# Define function
 process_arrays() {
-  # 接收两个数组作为参数
+  # Accept two arrays as arguments
   local array1=("${!1}")
   local array2=("${!2}")
-  
-  local result=()  # 存储结果的数组
-  
-  # 遍历第一个数组
+
+  local result=()  # Array to store results
+
+  # Iterate over the first array
   for element in "${array1[@]}"; do
     local found=false
-    
-    # 遍历第二个数组，检查是否存在相同的元素
+
+    # Iterate over the second array and check whether an identical element exists
     for item in "${array2[@]}"; do
       if [[ "$item" == "$element" ]]; then
         found=true
         break
       fi
     done
-    
-    # 如果在第二个数组中找不到元素，则将其添加到结果数组中
+
+    # If the element is not found in the second array, add it to the result array
     if [[ $found == false ]]; then
       result+=("$element")
     fi
   done
-  
-  # 输出结果数组
+
+  # Output the result array
   echo "${result[@]}"
 }
 
-# 测试
+# Test
 cfg_list=($(cat "./list_folder/list_beta6.72_mu-0.1850_ms-0.1700_L48x144"))
 
 for li in ${cfg_list[@]}
@@ -56,4 +56,4 @@ done
 
 # result_array=($(process_arrays array1[@] array2[@]))
 
-# echo "结果数组: ${result_array[@]}"
+# echo "Result array: ${result_array[@]}"

@@ -1,40 +1,51 @@
-"""3D Laplacian matvec 适配器 —— 把 ``applyLaplacianQcu`` 接到 ``tr_lanczos``。
+# [PASS-v20261220]
+"""3D Laplacian matvec adapter -- connects ``applyLaplacianQcu`` to ``tr_lanczos``.
 
-本模块只负责"形状与后端适配"，不实现 Laplacian 本身。
+This module only handles shape and backend adaptation, not the Laplacian
+itself.
 
-## 为什么需要它
+## Why it is needed
 
-`pyqcu.torch.solver.tr_lanczos` 的接口是 ``matvec(v: Tensor) -> Tensor``，
-且它假设 ``v`` 的形状就是算符定义域（`_lanczos.py:36,41-42,54`）。
-而 PyQCU 的 3D Laplacian（``applyLaplacianQcu``）有几个特殊的布局约束：
+`pyqcu.torch.solver.tr_lanczos` has interface ``matvec(v: Tensor) -> Tensor``
+and assumes ``v``'s shape is exactly the operator domain
+(`_lanczos.py:36,41-42,54`). PyQCU's 3D Laplacian (``applyLaplacianQcu``) has
+several special layout constraints:
 
-- 场是 ``[3, Lx, Ly, Lz]`` 的**色向量**，没有 spin 维，也不是 parity-split 布局
-  （对照 ``pyqcu/testing/qcu/single_qcu_laplacian.py:23-26``）；
-- 必须把 ``params[_LAT_T_]`` 设为 1、``params[_LAT_XYZT_]`` 设为 ``Lx*Ly*Lz``
-  （``single_qcu_laplacian.py:31``）；
-- gauge 形状是 ``[3, 3, 3, Lx, Ly, Lz]``，即 ``[colour_out, colour_in, direction, ...]``；
-- 每次调用要走一个完整的 QCU 生命周期（init → operation → end）。
+- The field is a ``[3, Lx, Ly, Lz]`` **color vector**, with no spin dimension
+  and not a parity-split layout (compare
+  ``pyqcu/testing/qcu/single_qcu_laplacian.py:23-26``);
+- ``params[_LAT_T_]`` must be set to 1 and ``params[_LAT_XYZT_]`` to
+  ``Lx*Ly*Lz`` (``single_qcu_laplacian.py:31``);
+- Gauge shape is ``[3, 3, 3, Lx, Ly, Lz]``, i.e.
+  ``[colour_out, colour_in, direction, ...]``;
+- Each call goes through a complete QCU lifecycle (init -> operation -> end).
 
-直接手搓这些细节容易出错，而且会把测试脚本的临时约定扩散到生产代码里。
-这里把它们收敛成一个可复用的 callable。
+Hand-rolling these details is error-prone and spreads test-script temporary
+conventions into production code. Here they are consolidated into a reusable
+callable.
 
-## 三种后端
+## Three backends
 
-``backend="reference"``（默认）
-    纯 PyTorch 参考实现 ``6*x - Σ_{mu∈{x,y,z}}(shift)``，单位规范场。
-    与 ``single_qcu_laplacian.py:10-14`` 的 ``laplace_ref`` 完全一致。
-    不依赖 CUDA/KUPL，可在任何设备上跑，适合先用它验证 tr_lanczos 的算法行为。
+``backend="reference"`` (default)
+    Pure PyTorch reference implementation
+    ``6*x - sum_{mu in {x,y,z}}(shift)`` with unit gauge field. Identical to
+    ``laplace_ref`` in ``single_qcu_laplacian.py:10-14``. Independent of
+    CUDA/KUPL, runs on any device, and is suitable for first validating
+    tr_lanczos algorithm behavior.
 
 ``backend="cuda"`` / ``backend="kupl"``
-    调用原生 ``applyLaplacianQcu``。需要对应后端已构建且设备可用。
-    非单位规范场时通过 ``gauge`` 参数传入。
+    Calls native ``applyLaplacianQcu``. Requires the corresponding backend to
+    be built and the device to be available. Non-unit gauge fields are passed
+    via the ``gauge`` argument.
 
-## 边界条件
+## Boundary conditions
 
-原生 Laplacian kernel 是**纯周期**的（``move_forward``/``move_backward`` 只做取模），
-PyQCU 目前没有任何方向性边界相位。因此本适配器也默认周期；
-``reference`` 后端提供 ``boundary_phase`` 参数以便在纯 Python 侧做反周期对照实验
-（这是唯一能验证边界效应的地方，因为原生后端还不支持）。
+Native Laplacian kernels are **purely periodic**
+(``move_forward``/``move_backward`` only take modulo), and PyQCU currently has
+no directional boundary phase. This adapter therefore also defaults to
+periodic; the ``reference`` backend provides ``boundary_phase`` for pure
+Python antiperiodic comparison experiments (the only place boundary effects
+can be validated, since native backends do not yet support them).
 """
 
 from __future__ import annotations
@@ -59,18 +70,20 @@ def _normalize_phase(boundary_phase: Optional[Sequence[float]]) -> tuple:
 
 
 def laplacian_reference_matvec(x, *, boundary_phase=None, dtype=None):
-    """单位规范场的 3D Laplacian 参考 matvec：``6*x - Σ_{mu<3}(x_{mu+} + x_{mu-})``。
+    """Unit-gauge 3D Laplacian reference matvec:
+    ``6*x - sum_{mu<3}(x_{mu+} + x_{mu-})``.
 
     Args:
-        x: ``[3, Lx, Ly, Lz]``，时空维是最后 3 轴。
-        boundary_phase: 4 方向相位 ``[p_x, p_y, p_z, p_t]``，默认全 +1（周期）。
-            空间方向的反周期通过在被环绕的那一层乘 ``-1`` 实现；时间方向在本函数里
-            不参与（Laplacian 是 3D 的），保留该分量只是为了与 QUDA/MILC 的
-            ``boundary_phase[4]`` 约定对齐。
-        dtype: 输出 dtype，默认保持 ``x`` 的 dtype。
+        x: ``[3, Lx, Ly, Lz]``, with spacetime as the last 3 axes.
+        boundary_phase: four-direction phase ``[p_x, p_y, p_z, p_t]``, default
+            all +1 (periodic). Spatial antiperiodicity is implemented by
+            multiplying the wrapped slice by ``-1``; the time component does
+            not participate in this function (Laplacian is 3D) and is retained
+            only to align with the QUDA/MILC ``boundary_phase[4]`` convention.
+        dtype: output dtype; defaults to preserving ``x``'s dtype.
 
     Returns:
-        与 ``x`` 同形状的张量。
+        Tensor of the same shape as ``x``.
     """
     phase = _normalize_phase(boundary_phase)
     out = 6.0 * x
@@ -79,9 +92,12 @@ def laplacian_reference_matvec(x, *, boundary_phase=None, dtype=None):
         forward = _torch.roll(x, -1, ward)
         backward = _torch.roll(x, 1, ward)
         if phase[axis] < 0:
-            # 反周期：跨越该方向全局边界的那个 hop 乘 -1。
-            # roll(x,-1)[i] = x[i+1]，故 roll(x,-1)[末位] = x[0]：前向 hop 只在**末位**跨边界。
-            # roll(x,+1)[i] = x[i-1]，故 roll(x,+1)[首位] = x[末位]：后向 hop 只在**首位**跨边界。
+            # Antiperiodic: the single hop crossing the global boundary in
+            # this direction is multiplied by -1.
+            # roll(x,-1)[i] = x[i+1], so roll(x,-1)[last] = x[0]: the forward
+            # hop crosses the boundary only at the **last** slice.
+            # roll(x,+1)[i] = x[i-1], so roll(x,+1)[first] = x[last]: the
+            # backward hop crosses the boundary only at the **first** slice.
             forward = _apply_boundary_sign(forward, ward, at_start=False)
             backward = _apply_boundary_sign(backward, ward, at_start=True)
         out = out - forward - backward
@@ -91,7 +107,7 @@ def laplacian_reference_matvec(x, *, boundary_phase=None, dtype=None):
 
 
 def _apply_boundary_sign(field, axis: int, *, at_start: bool):
-    """在 ``axis`` 的起始或末尾切片上乘 -1（用于反周期边界）。"""
+    """Multiply the start or end slice along ``axis`` by -1 (for antiperiodic boundaries)."""
     index = 0 if at_start else -1
     selector = [slice(None)] * field.ndim
     selector[axis] = index
@@ -131,28 +147,33 @@ def laplacian_matvec(
     dtype=None,
     grid=None,
 ):
-    """把 ``applyLaplacianQcu`` 或纯 torch 参考实现包装成 ``tr_lanczos`` 可用的 matvec。
+    """Wrap ``applyLaplacianQcu`` or the pure-torch reference implementation
+    into a matvec usable by ``tr_lanczos``.
 
     Args:
-        x: ``[3, Lx, Ly, Lz]`` 色向量场。
-        backend: ``"reference"``（默认）/ ``"cuda"`` / ``"kupl"``。
-        gauge: 原生后端使用的规范场，形状 ``[3, 3, 3, Lx, Ly, Lz]``；
-            ``backend="reference"`` 时忽略。
-        boundary_phase: 仅 ``reference`` 后端支持（见 :func:`laplacian_reference_matvec`）。
-        device: 输出设备，默认跟随 ``x``。
-        dtype: 输出 dtype，默认跟随 ``x``。
-        grid: 原生后端的 3D 进程网格，四元组且 ``grid[3]`` 必须为 1。
-            默认把 ``give_grid_size()`` 的 t 因子折入 x（2 rank →
-            ``[2,1,1,1]``，4 rank → ``[2,1,2,1]``）；MPI 调用方的本地切片
-            与 rank 坐标必须使用同一个网格，若采用 x 四等分请显式传
-            ``grid=(4,1,1,1)``。
+        x: ``[3, Lx, Ly, Lz]`` color-vector field.
+        backend: ``"reference"`` (default) / ``"cuda"`` / ``"kupl"``.
+        gauge: gauge field used by native backends, shape
+            ``[3, 3, 3, Lx, Ly, Lz]``; ignored for
+            ``backend="reference"``.
+        boundary_phase: supported only by the ``reference`` backend (see
+            :func:`laplacian_reference_matvec`).
+        device: output device; defaults to follow ``x``.
+        dtype: output dtype; defaults to follow ``x``.
+        grid: 3D process grid for native backends, a 4-tuple with
+            ``grid[3]`` required to be 1. By default the t factor from
+            ``give_grid_size()`` is folded into x (2 ranks ->
+            ``[2,1,1,1]``, 4 ranks -> ``[2,1,2,1]``); the MPI caller's local
+            slicing and rank coordinates must use the same grid; pass
+            ``grid=(4,1,1,1)`` explicitly if splitting x into four parts.
 
     Returns:
-        与 ``x`` 同形状的张量。
+        Tensor of the same shape as ``x``.
 
     Raises:
-        ValueError: ``backend`` 未知、``x`` 形状不对、或原生后端缺 ``gauge``。
-        RuntimeError: 原生后端不可用（未构建或设备缺失）。
+        ValueError: unknown ``backend``, wrong ``x`` shape, or missing
+            ``gauge`` for native backends.
+        RuntimeError: native backend unavailable (not built or device missing).
     """
     if backend == "reference":
         return laplacian_reference_matvec(x, boundary_phase=boundary_phase, dtype=dtype)
@@ -175,8 +196,9 @@ def laplacian_matvec(
 
     from pyqcu.cuda import define
 
-    # 原生 kernel 用**同一个** _DATA_TYPE_ 解释 gauge 与场指针，所以两者必须同
-    # dtype；不匹配时若靠 reinterpret 会静默给出 O(1e158) 的错解，必须失败关闭。
+    # Native kernels interpret gauge and field pointers with the **same**
+    # _DATA_TYPE_, so both must have the same dtype; on mismatch, reinterpreting
+    # would silently give an O(1e158) wrong answer, so fail closed.
     if gauge.dtype != x.dtype:
         raise ValueError(
             f"backend={backend!r} 需要 gauge 与场的 dtype 一致，"
@@ -185,23 +207,26 @@ def laplacian_matvec(
     if backend == "cuda":
         from pyqcu.cuda import qcu as native
     else:
-        # 必须取子模块 qcu，而不是包 pyqcu.kupl 本身：
-        # `from pyqcu import kupl` 拿到的是包，`kupl.applyLaplacianQcu` 会走包的
-        # __getattr__ 白名单（只放行 qcu/define/multigrid/Legacy/Strict），
-        # 于是抛 AttributeError 而不是转发到绑定层。
+        # Must import the qcu submodule, not the pyqcu.kupl package itself:
+        # `from pyqcu import kupl` gets the package, and `kupl.applyLaplacianQcu`
+        # goes through the package __getattr__ whitelist (only qcu/define/
+        # multigrid/Legacy/Strict), raising AttributeError instead of forwarding
+        # to the binding layer.
         from pyqcu.kupl import qcu as native
 
     if device is not None and getattr(x, "device", None) != device:
         x = x.to(device)
     out = _torch.zeros_like(x)
 
-    # define.py 提供的是模块级模板（params/argv/set_ptrs），不是工厂函数；
-    # 复制一份以免污染全局约定（AGENTS.md 的参数协议）。
+    # define.py provides module-level templates (params/argv/set_ptrs), not
+    # factory functions; copy to avoid polluting global conventions (AGENTS.md
+    # parameter protocol).
     params = define.params.clone()
     params[define._LAT_X_] = lx
     params[define._LAT_Y_] = ly
     params[define._LAT_Z_] = lz
-    # 独立 Laplacian kernel 内部是 T=1 的 3D 色场，必须显式覆盖这两项。
+    # The standalone Laplacian kernel internally uses a T=1 3D color field;
+    # these two entries must be overridden explicitly.
     params[define._LAT_T_] = 1
     params[define._LAT_XYZT_] = lx * ly * lz
     params[define._SET_PLAN_] = define._SET_PLAN_N_2_
@@ -231,18 +256,22 @@ def laplacian_matvec(
     params[define._NODE_RANK_] = int(define.rank)
     params[define._NODE_SIZE_] = int(define.size)
 
-    # 模块级模板的 _DATA_TYPE_ 恒为 _LAT_C64_（pyqcu/cuda/define.py 的 params
-    # 初始化），必须按实际场 dtype 覆盖：否则 c128 调用方的 16 字节元素会被
-    # KUPL 按 8 字节 reinterpret，实测相对误差 8.3e158（不是舍入噪声）。
+    # The module-level template's _DATA_TYPE_ is always _LAT_C64_
+    # (pyqcu/cuda/define.py params initialization) and must be overridden to
+    # the actual field dtype: otherwise a c128 caller's 16-byte elements are
+    # reinterpreted as 8-byte by KUPL, measured relative error 8.3e158 (not
+    # roundoff noise).
     params[define._DATA_TYPE_] = int(define.epytd(x.dtype).item())
 
     set_ptrs = define.set_ptrs.clone()
 
-    # **两个后端都必须走 applyInitQcu -> 操作 -> applyEndQcu 的事务**
-    # （AGENTS.md「调用生命周期」）。Cython 桥的 applyLaplacianQcu 只是
-    # 把 5 个指针直接转给 C API（`qcu.pyx:197-205`），**不管理生命周期**。
-    # 早先 CUDA 分支直接调用它，`set_ptrs` 全零 -> C++ 侧解引用空指针
-    # -> SIGSEGV（实测 job 74786529：`define_set_ptrs_absmax: 0`）。
+    # **Both backends must use the applyInitQcu -> operation -> applyEndQcu
+    # transaction** (AGENTS.md "call lifecycle"). The Cython bridge's
+    # applyLaplacianQcu only forwards 5 pointers to the C API
+    # (`qcu.pyx:197-205`) and **does not manage lifecycle**.
+    # Earlier the CUDA branch called it directly with all-zero `set_ptrs` ->
+    # C++ dereferenced null pointers -> SIGSEGV (measured job 74786529:
+    # `define_set_ptrs_absmax: 0`).
     argv = define.make_argv(
         float(define.argv[define._MASS_]),
         atol=float(define.argv[define._ATOL_]),

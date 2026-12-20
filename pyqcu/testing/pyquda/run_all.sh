@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# pyquda 对比套件一键运行（双进程隔离，dev87 F2）。
-# 用法: bash pyqcu/testing/pyquda/run_all.sh [lat串 如 8x8x8x16] [tol] [csw]
+# One-shot runner for the pyquda comparison suite (two-process isolation, dev87 F2).
+# Usage: bash pyqcu/testing/pyquda/run_all.sh [lat string e.g. 8x8x8x16] [tol] [csw]
 set -e
 LAT=${1:-8x8x8x16}
 TOL=${2:-1e-8}

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Contract tests for the Torch parity (Schur) two-level Legacy hierarchy.
 
 The hierarchy is built on the compact odd field ``[12, Lx, Ly, Lz, Lt//2]``
@@ -13,7 +14,7 @@ import math
 
 import torch
 
-from pyqcu import lattice
+from pyqcu import lattice, tools
 from pyqcu.torch import dslash, smear
 from pyqcu.torch.solver import LegacyMultigrid
 
@@ -24,7 +25,8 @@ KAPPA = 1.0 / (2.0 * MASS + 8.0)
 PHASE = (1, 1, 1, -1)
 
 
-def _build(support_parity: bool):
+def _build(support_parity: bool, coarse_assets=None,
+           outer_solver: str = "bicgstab", **kwargs):
     torch.manual_seed(21)
     U = torch.zeros([3, 3, 4, *LAT], dtype=torch.complex128)
     lattice.generate_gauge_field(U, sigma=0.12, seed=21, verbose=False)
@@ -42,7 +44,8 @@ def _build(support_parity: bool):
         min_size=2, max_level=2, mg_grid_size=(2, 2, 2, 2),
         dof_list=[12, 4], tol=1e-6, max_iter=2000,
         support_parity=support_parity, verbose=False,
-        process_grid=(1, 1, 1, 1), boundary_phase=PHASE)
+        coarse_assets=coarse_assets, outer_solver=outer_solver,
+        process_grid=(1, 1, 1, 1), boundary_phase=PHASE, **kwargs)
     mg.init()
     return mg, operator
 
@@ -122,7 +125,66 @@ def test_parity_deflated_coarse_correction_accepts_dof24():
         mg.end()
 
 
+def test_parity_cached_coarse_assets_match_lazy_galerkin():
+    """Parity hierarchies consume the shared 33-tensor coarse cache format."""
+    parity, operator = _build(support_parity=True)
+    lonv = parity.lonv_list[0]
+    hop_nn, hop_diag, sitting = tools.build_stencil(
+        parity.op_list[0].matvec_parity, lonv, 4, 12,
+        (4, 4, 4, 4), (2, 2, 2, 2), torch.complex128,
+        torch.device("cpu"), verbose=False)
+    cached, _ = _build(
+        support_parity=True,
+        coarse_assets=[{"lonv": lonv, "hnn": hop_nn,
+                        "hdg": hop_diag, "sit": sitting}])
+    try:
+        generator = torch.Generator().manual_seed(77)
+        coarse_vector = torch.randn(
+            [4, 2, 2, 2, 2], dtype=torch.complex128,
+            generator=generator)
+        cached_action = cached.op_list[1].matvec(coarse_vector)
+        lazy_action = parity.op_list[1].matvec(coarse_vector)
+        difference = cached_action - lazy_action
+        relative = math.sqrt(float((difference.real ** 2
+                                    + difference.imag ** 2).sum())) / max(
+            math.sqrt(float((lazy_action.real ** 2
+                             + lazy_action.imag ** 2).sum())), 1e-300)
+        assert relative <= 1e-12, relative
+        assert len(cached.asset_identities) == 1
+
+        rhs = torch.randn(
+            [4, 3, *LAT], dtype=torch.complex128, generator=generator)
+        solution = cached.solve(rhs)
+        residual = _rel_residual(operator, solution, rhs)
+        assert residual <= 1e-5, residual
+    finally:
+        parity.end()
+        cached.end()
+
+
+def test_fgmres_outer_with_mr_smoothing():
+    """FGMRES(10) + MR-smoothed V-cycle reaches the full-operator gate."""
+    parity, operator = _build(
+        support_parity=True, outer_solver="fgmres")
+    try:
+        generator = torch.Generator().manual_seed(91)
+        rhs = torch.randn(
+            [4, 3, *LAT], dtype=torch.complex128, generator=generator)
+        solution = parity.solve(rhs)
+        residual = _rel_residual(operator, solution, rhs)
+        report = parity.last_solve_report
+        assert residual <= 1e-5, residual
+        assert report["outer_solver"] == "FGMRES(10)"
+        assert report["preconditioner"] == "v-cycle"
+        assert parity.mu_pre == 0 and parity.mu_post == 20
+        assert report["iterations"] >= 1
+    finally:
+        parity.end()
+
+
 if __name__ == "__main__":
     test_parity_two_level_solve_matches_the_full_operator()
     test_parity_deflated_coarse_correction_accepts_dof24()
+    test_parity_cached_coarse_assets_match_lazy_galerkin()
+    test_fgmres_outer_with_mr_smoothing()
     print("PARITY_MG_CONTRACTS PASS")

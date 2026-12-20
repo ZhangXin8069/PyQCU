@@ -17,7 +17,7 @@ import pickle
 script_path = os.path.dirname(os.path.abspath(__file__))
 text_file_path = os.path.join(script_path, "../../EasyDist_extent/path_ED.txt")
 easy_dist=open(text_file_path,'r').readline().strip('\n')
-sys.path.append(easy_dist) 
+sys.path.append(easy_dist)
 
 class Salo_eigen():
     def __init__(self,Ne,nx,ny,nz,nt, save_path,cfg,status="r"):
@@ -40,8 +40,8 @@ class Salo_eigen():
 
 
         for t in range(nt):
-            self.eigField_path[t] =  f"{save_link}/eigField_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"   
-            self.eigVal_path[t]   =  f"{save_link}/eigVal_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"   
+            self.eigField_path[t] =  f"{save_link}/eigField_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"
+            self.eigVal_path[t]   =  f"{save_link}/eigVal_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"
 
     def save(self,eigen_fields,eigen_vals,t):
         if (eigen_fields.shape != (self.Ne, self.size[2], self.size[1], self.size[0], 3)):   #[Ne,z,y,x,Nc,2]
@@ -73,33 +73,33 @@ class Salo_eigen():
             print(general.get_func_name(),f": load data of timeslice {t} from [{self.eigField_path[t]}] with time {timer()-t0} secs.")
         if nw ==-1: return eigField
         else:       return eigField[:nw,...]
-    
+
     def InitVectorCommExchange(self,nw = -1):
         """
             nw = number of eigenvectors want to exchange, default is all, w=want
-        """ 
+        """
         if nw ==-1: nw = self.Ne
         assert nw <= self.Ne
         comm,mpisize,rank = MPI_init(0)
-        Lx, Ly, Lz, Lt = self.size 
+        Lx, Ly, Lz, Lt = self.size
         Lt = Lt// mpisize
-        data_shape = (Lt,nw,Lz,Ly,Lx,3)  
+        data_shape = (Lt,nw,Lz,Ly,Lx,3)
 
         vector_allt = np.zeros(data_shape, dtype=complex)
-        for it in range(Lt):   vector_allt[it] = self.load_eigenField_t( t=(it+rank*Lt),nw=nw )  
+        for it in range(Lt):   vector_allt[it] = self.load_eigenField_t( t=(it+rank*Lt),nw=nw )
         self.vecCommExchange = Comm_data_exchange(data = vector_allt, axis = 0)
         self.commExchange = 1
         MPI_print("Initialize VectorCommExchange with data shape [Lt,nw,Lz,Ly,Lx,Nc]=",data_shape)
 
-    def getVComm(self,t,timeout=30): 
+    def getVComm(self,t,timeout=30):
         return self.vecCommExchange.get_data(t,timeout).copy()
-    def delVComm(self): 
+    def delVComm(self):
         self.vecCommExchange.stop_listener()
         self.vecCommExchange.cleanup_unexpected_messages()
         del self.vecCommExchange.local_data
         del self.vecCommExchange
         self.commExchange = 0
-   
+
     def load_eigenVal_t(self,t,nw=-1):
         if nw ==-1:
             nw =self.Ne
@@ -176,13 +176,13 @@ class Salo_eigen():
 
         def VDV_contrac( ):
             mom = np.array([Pz, Py, Px])
-            # coordinates vector 
+            # coordinates vector
             z,y,x = np.meshgrid(np.arange(Nz), np.arange(Ny), np.arange(Nx), indexing='ij')
             cords = np.stack((z,y,x), axis=-1)
-            phase = np.exp(-2*1j*math.pi/Nx*contract("zyxv,v->zyx", cords, mom)) 
+            phase = np.exp(-2*1j*math.pi/Nx*contract("zyxv,v->zyx", cords, mom))
             phase_x = np.concatenate((phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1)),axis=3)
 
-            vdv_t = contract("azyxc,zyxc,bzyxc->ab", eig_vc.conj(),backend.asarray(phase_x),eig_vc ) 
+            vdv_t = contract("azyxc,zyxc,bzyxc->ab", eig_vc.conj(),backend.asarray(phase_x),eig_vc )
             import cupy
             if backend==cupy:
                 vdv_t = vdv_t.get()
@@ -191,7 +191,7 @@ class Salo_eigen():
         return VDV_contrac()
 
 
-    
+
     def vdv_allt(self,ne, Px, Py, Pz):
         t0 = timer()
         Nt = self.size[3]
@@ -201,7 +201,7 @@ class Salo_eigen():
         tf = timer()
         print(general.get_func_name(),":Return vdv with shape ",vdv.shape,f" with time {tf-t0} secs.")
         return vdv
-    
+
     def vdv_allt_mpi(self,ne, Px, Py, Pz,gather=0):
 
         from include import MPI_init,MPI_gather_np
@@ -240,7 +240,7 @@ class Salo_eigen():
         root = (rank==0)
         comm.Barrier()
         vdv_link = general.mk_outpath(self.save_path,'VDV')
-        vdv_file =  f"{vdv_link}/VDV_Px{Px}_Py{Py}_Pz{Pz}.pkl"   
+        vdv_file =  f"{vdv_link}/VDV_Px{Px}_Py{Py}_Pz{Pz}.pkl"
         def cal_save():
             vdv = self.vdv_allt_mpi(self.Ne,Px,Py,Pz,gather=1)
             if root:
@@ -295,7 +295,7 @@ class Salo_eigen():
 
         gauge_field =  read_gauge.readGaugeLime(gauge_field_path) #if root else None ###(Nd, Lt, Lz, Ly, Lx, Nc, Nc)
         gauge_field = cupy.asarray(gauge_field[:,t,...])
-        VdzV = numpy.zeros((nw,nw), dtype=complex) 
+        VdzV = numpy.zeros((nw,nw), dtype=complex)
 
         import include.gauge_field.shift as shift
         # for it in range(Lt):
@@ -323,9 +323,9 @@ class Salo_eigen():
         #     else:
         #         comm.send(VdzV,dest=0,tag=159)
         #         VdzV = None
-        if root: 
+        if root:
             print("\n\n")
-        return VdzV 
+        return VdzV
 
     def VDV_link_CUPY(self,z,direc,gauge_field_path,nw,gather=0):
 
@@ -345,7 +345,7 @@ class Salo_eigen():
 
         gauge_field =  read_gauge.readGaugeLime(gauge_field_path) #if root else None ###(Nd, Lt, Lz, Ly, Lx, Nc, Nc)
         print(gauge_field.shape)
-        VdzV = backend.zeros((Lt,nw,nw), dtype=complex) 
+        VdzV = backend.zeros((Lt,nw,nw), dtype=complex)
 
         import include.gauge_field.shift as shift
 
@@ -372,9 +372,9 @@ class Salo_eigen():
             else:
                 comm.send(VdzV,dest=0,tag=159)
                 VdzV = None
-        if root: 
+        if root:
             print("\n\n")
-        return VdzV 
+        return VdzV
 
     def cal_VDV_link_CUPY_MPIT(self,vec_field,z,direc,gauge_field,nw,gather=0):
         t0=timer()
@@ -403,7 +403,7 @@ class Salo_eigen():
         # t_sm_0      = timer()
         # gauge_field = self.stout_smear(gauge_field_path,stout_smear[0],stout_smear[1])[:4]
         # t_sm_f      = timer()
-        
+
         # print(
         #     general.get_func_name(),
         #     f"read gauge and Stout-link Smear {stout_smear[0]} step with rho={stout_smear[1]} using time {t_sm_f-t_sm_0} secs.",
@@ -411,7 +411,7 @@ class Salo_eigen():
         #     gauge_field.shape
         # )
 
-        VzdV = backend.zeros((Lt,nw,nw), dtype=complex) 
+        VzdV = backend.zeros((Lt,nw,nw), dtype=complex)
         for it in range(Lt):
             _vec_field = cupy.asarray( vec_field[:nw,it]  )
             _vec_sf    = cupy.zeros_like(_vec_field)
@@ -435,7 +435,7 @@ class Salo_eigen():
             else:
                 comm.send(VdzV,dest=0,tag=159)
                 VzdV = None
-        # if root: 
+        # if root:
         #     print("\n",end='')
         import cupy
         if backend==cupy: VzdV = VzdV.get()
@@ -443,7 +443,7 @@ class Salo_eigen():
 
     def stout_smear(self,gauge_field_path,step,rho):
         """
-            Don't suppose MPI 
+            Don't suppose MPI
         """
         import cupy
         comm,mpisize, rank = MPI_init(1)
@@ -500,7 +500,7 @@ class Salo_eigen():
 
     #     import include.gauge_field.shift as shift
 
-    #     VzdV = backend.zeros((Lt,nw,nw), dtype=complex) 
+    #     VzdV = backend.zeros((Lt,nw,nw), dtype=complex)
     #     for it in range(Lt):
     #         _vec_field = cupy.asarray( vec_field[:nw,it]  )
     #         _vec_sf    = cupy.zeros_like(_vec_field)
@@ -524,7 +524,7 @@ class Salo_eigen():
     #         else:
     #             comm.send(VdzV,dest=0,tag=159)
     #             VzdV = None
-    #     # if root: 
+    #     # if root:
     #     #     print("\n",end='')
     #     if backend==cupy:
     #         VzdV = VzdV.get()
@@ -537,7 +537,7 @@ class Salo_eigen():
 
         vec_field  = numpy.asarray(self.load_eigenField_MPI(nw,gather=0))
         return self.cal_VDV_link_CUPY_MPIT(vec_field,z,direc,gauge_field_path,nw,gather)
-    
+
     def vector_glue(self,vec1,vec2):
         comm,mpisize, rank = MPI_init(1)
         root = (rank==0)
@@ -555,7 +555,7 @@ class Salo_eigen():
         vzdv_new = numpy.zeros_like(vzdv,dtype=complex)
 
         if Nrv==0:
-            w0 = 0           
+            w0 = 0
             w1 = 0
         elif Nrv==1:
             w0 = (Nv - Neig)/Nrv
@@ -564,7 +564,7 @@ class Salo_eigen():
             w0 = (Nv - Neig)/Nrv
             w1 = (Nv - Neig - 1)/( Nrv - 1 )
 
-            
+
         for i in range(Neig+Nrv):
             for j in range(Neig+Nrv):
                 if i<Neig and j<Neig:
@@ -575,7 +575,7 @@ class Salo_eigen():
                     w = w0*w1
                 else:
                     raise ValueError
-                vzdv_new[:,i,j] = w * vzdv[:,i,j]  
+                vzdv_new[:,i,j] = w * vzdv[:,i,j]
 
         return vzdv_new
 
@@ -594,10 +594,10 @@ class Salo_eigen():
 
         def VVV_contrac():
             mom = np.array([Pz, Py, Px])
-            # coordinates vector 
+            # coordinates vector
             # z,y,x = np.meshgrid(np.arange(Nz), np.arange(Ny), np.arange(Nx), indexing='ij')
             # cords = np.stack((z,y,x), axis=-1)
-            # phase = np.exp(-2*1j*math.pi/Nx*contract("zyxv,v->zyx", cords, mom)) 
+            # phase = np.exp(-2*1j*math.pi/Nx*contract("zyxv,v->zyx", cords, mom))
 
             def phase_calc():
                 phase_factor = np.zeros((Nz , Ny , Nx), dtype=complex)
@@ -647,7 +647,7 @@ class Salo_eigen():
                 vvv_t = vvv_t.get()
             return vvv_t
         # general.get_gpu_memory()
-        
+
 
         return VVV_contrac()
 
@@ -694,7 +694,7 @@ class Salo_eigen():
         vvv_link = self.save_path+'/VVV/'
         if not losa ==0:
             general.mk_outpath(vvv_link)
-        vvv_file =  f"{vvv_link}/VVV_Px{Px}_Py{Py}_Pz{Pz}_Neig{ne}.pkl"   
+        vvv_file =  f"{vvv_link}/VVV_Px{Px}_Py{Py}_Pz{Pz}_Neig{ne}.pkl"
         def cal_save():
             vvv = self.vvv_allt_mpi(ne,Px,Py,Pz,gather=1)
             if root:
@@ -744,7 +744,7 @@ def gram_schmidt(V):
     U = backend.asarray(V)
     n,m = V.shape
     for i in range(n):
-        for j in range(i): 
+        for j in range(i):
             U[i] -= backend.dot( np.conj(U[j]), U[i].T ) * U[j]
         if backend.linalg.norm(U[i]) < 1e-10:
             # U[i][np.abs(U[i]) < 1e-10] =0.0
@@ -756,13 +756,13 @@ def gram_schmidt(V):
     return U
 
 def extend_orthonormal_basis(vectors, nrv):
-    """ 
-        generate a set of vectors orthogonal to an existing orthonormal basis. 
+    """
+        generate a set of vectors orthogonal to an existing orthonormal basis.
         vectors dimension should be 2-dims numpy array [Neig, dim ]
     """
 
     print(general.get_func_name(),": input vectors shape is", vectors.shape)
-    Neig = vectors.shape[0]         # number of input eigens 
+    Neig = vectors.shape[0]         # number of input eigens
     dim = vectors.shape[1]          # dimension
 
     if not check_orthonormality(vectors):
@@ -813,7 +813,7 @@ def spasen_noiseV(Nst,dim,mu,sigma):
         choice_ME = np.zeros(N, dtype=int)
         ones_indices = np.random.choice(N, size=S, replace=False)
         choice_ME[ones_indices] = 1
-        while True: 
+        while True:
             sum = np.sum(choice_ME)
             if sum > 0: break
             else: choice_ME  =  generate_accept_vector(N, mu, sigma)
@@ -823,7 +823,7 @@ def spasen_noiseV(Nst,dim,mu,sigma):
     new_vectors  = backend.asarray(new_vectors)
     choice_ME    = backend.zeros((Nst,dim),dtype=int)
     for n in range(Nst): choice_ME[n,:] = backend.asarray( generate_accept_vector(dim, mu, sigma) )
-    new_vectors  =  contract("na,na->na",choice_ME,new_vectors) 
+    new_vectors  =  contract("na,na->na",choice_ME,new_vectors)
     nor_fac      =  contract("na,na->n", new_vectors.conj(),new_vectors)**(-0.5)
     new_vectors  =  contract("na,n->na", new_vectors, nor_fac)
     return new_vectors
@@ -835,7 +835,7 @@ def smearing_NoiseV(t,Nst,eigsys,vec,mu=10,sigma=5,min_step=2,max_step=18):
         # print("smearing nstep=",nstep)
         # print(nst)
         return nstep
-    
+
     import numpy as np
     backend = include.get_backend()
     assert len(vec.shape) == 2
@@ -845,20 +845,20 @@ def smearing_NoiseV(t,Nst,eigsys,vec,mu=10,sigma=5,min_step=2,max_step=18):
     for n in range(Nst):
         sm_vec[n,:]  = backend.asarray(vec[n,:])
         nstep = random_nstep()
-        for ns in range(nstep):  
+        for ns in range(nstep):
             sm_vec[n,:] = (eigsys.Laplacian(sm_vec[n,:],t)).reshape(Nv)
     nor_fac   =  contract("na,na->n", sm_vec.conj(),sm_vec)**(-0.5)
     sm_vec    =  contract("na,n->na", sm_vec, nor_fac)
     return sm_vec
 
 def extend_orthonormal_basis_SmearingSpasening(t,vectors,eigensys, nrv,mu_spa,sigma_spa,mu_GS,sigma_GS,ntsepmax=3,nstepmin=18):
-    """ 
-        generate a set of vectors orthogonal to an existing orthonormal basis. 
+    """
+        generate a set of vectors orthogonal to an existing orthonormal basis.
         vectors dimension should be 2-dims numpy array [Neig, dim ]
     """
 
     MPI_print( general.get_func_name(),": input vectors shape is", vectors.shape)
-    Neig = vectors.shape[0]         # number of input eigens 
+    Neig = vectors.shape[0]         # number of input eigens
     dim  = vectors.shape[1]         # dimension
 
     if not check_orthonormality(vectors):
@@ -870,7 +870,7 @@ def extend_orthonormal_basis_SmearingSpasening(t,vectors,eigensys, nrv,mu_spa,si
     ### new_vectors = np.random.randn(  nrv, dim) + 1j * np.random.randn( nrv, dim)                                #Uniform distribution
     MPI_print(general.get_func_name(),": useing Spasen+GaussionSmearing to generate noise vector.")
     spasen_noise_vec  =  spasen_noiseV(nrv,dim,mu_spa,sigma_spa)
-    new_vectors       =  smearing_NoiseV(t,nrv,eigensys,spasen_noise_vec.reshape(nrv,dim)) 
+    new_vectors       =  smearing_NoiseV(t,nrv,eigensys,spasen_noise_vec.reshape(nrv,dim))
 
     combined_vectors = np.vstack( [vectors, new_vectors] )
     # Gram-Schmidt
@@ -918,30 +918,30 @@ class Random_vector(Salo_eigen):
         else:                           save_link  = f"{save_path}/{cfg}/"
 
         for t in range(nt):
-            self.eigField_path[t] =  f"{save_link}/randomVector_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nrv{self.Nrv}.pkl"   
+            self.eigField_path[t] =  f"{save_link}/randomVector_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nrv{self.Nrv}.pkl"
 
 
     def general_random_vector(self,t:int):
         "nw: eigen number want we want."
-        feixs = os.path.exists(self.eigField_path[t])         
+        feixs = os.path.exists(self.eigField_path[t])
         if not feixs:
             _eig_vec = self.eigField.load_eigenField_t(t,self.Neig)
-            ran_vec = extend_orthonormal_basis( 
+            ran_vec = extend_orthonormal_basis(
                         _eig_vec.reshape(self.Neig,3*self.vol),self.Nrv
                       ).reshape(self.Nrv, self.size[2], self.size[1], self.size[0],3)
-            self.save(ran_vec,t) 
+            self.save(ran_vec,t)
             return ran_vec
         else:
             print(general.get_func_name(),f": WARNING!! [{self.eigField_path[t]}] exist.",)
             return  self.load_eigenField_t(t)
-             
+
     def general_random_vector_MPI(self):
         "MPI paraller in tslices."
 
         comm,mpisize, rank = MPI_init(1)
         root = (rank==0)
 
-        
+
         loc_task_list = MPI_task_distribution(self.size[3], mpisize, rank)
         for t in loc_task_list:
             if root:
@@ -960,34 +960,34 @@ class Random_vector(Salo_eigen):
         local_t = global_t%Lt
         MPI_print("global_t=",global_t)
         MPI_print("local_t=", local_t )
-        feixs = os.path.exists(self.eigField_path[global_t])         
+        feixs = os.path.exists(self.eigField_path[global_t])
         if not feixs:
             _eig_vec = self.eigField.load_eigenField_t(global_t,self.Neig)
-            ran_vec = extend_orthonormal_basis_SmearingSpasening( 
-                        local_t,  
+            ran_vec = extend_orthonormal_basis_SmearingSpasening(
+                        local_t,
                         _eig_vec.reshape(self.Neig,3*self.vol),
                         eigensys,
                         self.Nrv,
                         mu_spa,sigma_spa,mu_GS,sigma_GS
                       ).reshape(self.Nrv, self.size[2], self.size[1], self.size[0],3)
-            self.save(ran_vec,global_t) 
+            self.save(ran_vec,global_t)
             return ran_vec
         else:
             print(general.get_func_name(),f": WARNING!! [{self.eigField_path[global_t]}] exist.",)
             return  self.load_eigenField_t(global_t)
- 
+
     def generate_random_vector_SpaGS_MPI(self,eigensys,mu_spa,sigma_spa,mu_GS,sigma_GS):
         "MPI paraller in tslices."
 
         comm,mpisize, rank = MPI_init(1)
         root = (rank==0)
-        
+
         loc_task_list = MPI_task_distribution(self.size[3], mpisize, rank)
         for global_t in loc_task_list:   ##t is global t
             if root: t0 = timer()
             self.generate_random_vector_SmearingSpasening(global_t,eigensys,mu_spa,sigma_spa,mu_GS,sigma_GS)
             comm.Barrier()
-            if root: 
+            if root:
                 tf=timer()
                 print(general.get_func_name(),f": use time {tf-t0} secs.\n\n")
         return 0
@@ -996,7 +996,7 @@ class Random_vector(Salo_eigen):
         req_shape = (self.Nrv, self.size[2], self.size[1], self.size[0], 3)
 
 
-        feixs = os.path.exists(self.eigField_path[t])         
+        feixs = os.path.exists(self.eigField_path[t])
         if not feixs:
             if (vecs.shape != req_shape):                   #[Ne,z,y,x,Nc,2]
                 # print( general.get_func_name(),":", f"vecs has wrong dimensions.{req_shape} or {req_shape_v2}  required, not", eigen_fields.shape,".")
@@ -1024,17 +1024,17 @@ class Plane_wave(Salo_eigen):
         self.save_path      = save_link
 
         for t in range(nt):
-            self.eigField_path[t]    =  f"{self.save_path}/PlaneWave_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"   
-            self.vectorPmode_path[t] =  f"{self.save_path}/PlaneMode_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"   
+            self.eigField_path[t]    =  f"{self.save_path}/PlaneWave_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"
+            self.vectorPmode_path[t] =  f"{self.save_path}/PlaneMode_t{str(t).zfill(3)}_cfg{cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"
 
         print("INFO:Place_wave Object initial successful.")
-            # self.eigVal_path[t]   =  f"{save_link}/eigVal_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"   
+            # self.eigVal_path[t]   =  f"{save_link}/eigVal_t{str(t).zfill(3)}_cfg{cfg}_Ne{self.Ne}.pkl"
 
 
     def get_momentum_modes(self,p2):
         """
             pmod = numpy.zeros((Neig,4),dtype=int)
-            pmod[ne]=[pz,py,pz,ic] 
+            pmod[ne]=[pz,py,pz,ic]
         """
         max_value = int(p2**0.5) + 1
         modes = []
@@ -1048,7 +1048,7 @@ class Plane_wave(Salo_eigen):
                     if p_squared <= p2:
                         modes.append((p_squared, x, y, z))
                         inp = inp + 1
-    
+
         modes.sort()
         modes_array = np.array(modes)
         modes_array_new = modes_array[...,1:]
@@ -1062,13 +1062,13 @@ class Plane_wave(Salo_eigen):
 
         self.pmode_low  = pmode
         self.Neig       = pmode.shape[0]
-    
+
         return pmode
 
     def get_random_modes(self,Nst):
         """
             pmod = numpy.zeros((Neig,4),dtype=int)
-            pmod[ne]=[pz,py,pz,ic] 
+            pmod[ne]=[pz,py,pz,ic]
         """
         import random
         self.Nrv = Nst
@@ -1079,7 +1079,7 @@ class Plane_wave(Salo_eigen):
         for e in range(self.Neig):
             pmode_low_set.add(tuple(self.pmode_low[e]))
         print(pmode_low_set)
-            
+
         while len(pmode_high_set) < (self.Nrv):
             assert self.size[0]%2 ==0
             z = random.randint(-self.size[0]/2+1,self.size[0]/2)
@@ -1090,10 +1090,10 @@ class Plane_wave(Salo_eigen):
             if not ele in pmode_low_set:
                 pmode_high_set.add(ele)
 
-        
+
 
         self.pmode_high = numpy.array( [ a for a in  pmode_high_set])
-    
+
         return  self.pmode_high
 
 
@@ -1102,7 +1102,7 @@ class Plane_wave(Salo_eigen):
 
         assert len(pmode.shape) == 2
         assert pmode.shape[1]   ==4
-        
+
         ne = pmode.shape[0]
         p_field = numpy.zeros((ne,self.size[2],self.size[1],self.size[0],3),dtype=complex)
         for e in range(ne):
@@ -1120,14 +1120,14 @@ class Plane_wave(Salo_eigen):
         pmode_high = self.get_random_modes(Nst)
         pmodes     = np.concatenate((self.pmode_low,pmode_high),axis=0)
         self.Neig  = self.pmode_low.shape[0]
-        self.Nst   = pmode_high.shape[0] 
+        self.Nst   = pmode_high.shape[0]
         self.Ne    = self.Neig + self.Nst
         print(pmodes)
         print(pmodes.shape)
 
         for t in range(self.size[3]):
-            self.eigField_path[t]    =  f"{self.save_path}/PlaneWave_t{str(t).zfill(3)}_cfg{self.cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"   
-            self.vectorPmode_path[t] =  f"{self.save_path}/PlaneMode_t{str(t).zfill(3)}_cfg{self.cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"   
+            self.eigField_path[t]    =  f"{self.save_path}/PlaneWave_t{str(t).zfill(3)}_cfg{self.cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"
+            self.vectorPmode_path[t] =  f"{self.save_path}/PlaneMode_t{str(t).zfill(3)}_cfg{self.cfg}_Neig{self.Neig}_Nst{self.Nst}.pkl"
 
         data_planeField = self.generate_plane(pmodes)
         return data_planeField,pmodes
@@ -1166,10 +1166,10 @@ class Plane_wave(Salo_eigen):
 class EigRan_vector(Salo_eigen):
     def __init__(self,Neig,Nrv,eigenField:Salo_eigen,randField:Random_vector):
         self.eigField  = eigenField
-        self.randField = randField 
+        self.randField = randField
         self.size      = self.randField.size
         self.Neig      = Neig
-        self.Nrv       = Nrv                                          
+        self.Nrv       = Nrv
         self.Ne        = Neig + Nrv
 
         assert self.Neig == self.randField.Neig
@@ -1193,7 +1193,7 @@ class EigRan_vector(Salo_eigen):
             nw = self.Neig + self.Nrv
 
         if nw <= self.Neig:
-            # 本次 Nex=150、Neig=150 会直接走这里
+            # In this run Nex=150, Neig=150 will take this path directly
             return self.eigField.load_eigenField_t(t, nw=nw,printSwitch=printSwitch)
 
         if nw > self.Neig + self.Nrv:
@@ -1218,7 +1218,7 @@ class EigRan_vector(Salo_eigen):
 
         if nw ==-1: return eigranV
         else:       return eigranV[:nw]
-    
+
 
 
 

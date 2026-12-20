@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""为 PyQCU/QUDA 公平 benchmark 生成 canonical full null vectors。
+"""Generate canonical full null vectors for the PyQCU/QUDA fair benchmark.
 
-默认输入是 dev87 的 12 个 odd-Schur blocked ``lonv`` 与同一规范场。
-生产路径逐个向量调用已验证的 Clover 零右端块重构：
+Default input is dev87's 12 odd-Schur blocked ``lonv`` and the same gauge field.
+The production path calls the validated Clover zero-RHS block reconstruction per vector:
 
     psi_e = C_ee^{-1} (kappa D_eo psi_o),  psi_o = lonv
 
-输出为 ``/null=[12,4,3,16,32,32,48] complex64``。写入使用一个
-HDF5 writer、同目录唯一临时文件和无覆盖原子发布；既有输出只有在身份、
-shape 与逻辑 dataset SHA256 全部匹配时才复用。
+Output is ``/null=[12,4,3,16,32,32,48] complex64``. Writing uses one
+HDF5 writer, a unique temporary file in the same directory, and no-clobber atomic publication; an existing output is reused only if identity,
+shape, and logical dataset SHA256 all match.
 
-常用命令：
+Common commands:
 
   python -B pyqcu/testing/qcu/strict/quda_comparison/prepare_fair_nullvec.py --dry-run
   python -B pyqcu/testing/qcu/strict/quda_comparison/prepare_fair_nullvec.py
   python -B pyqcu/testing/qcu/strict/quda_comparison/prepare_fair_nullvec.py --verify-only
 
-本工具只生成 canonical HDF5；QUDA QIO 转换和 QIO round-trip 校验属于后续阶段。
+This tool generates only canonical HDF5; QUDA QIO conversion and QIO round-trip verification belong to a later stage.
 """
 
 from __future__ import annotations
@@ -63,12 +63,12 @@ CLOVER_SIGMA = 0.1
 
 
 class PreparationError(RuntimeError):
-    """输入、身份、持久化或 reconstruction 协议不满足。"""
+    """Input, identity, persistence, or reconstruction protocol not satisfied."""
 
 
 @dataclass(frozen=True)
 class PreparationSpec:
-    """一次 canonical full-vector 生成的完整、可哈希规格。"""
+    """Complete, hashable specification for one canonical full-vector generation."""
 
     source_path: Path = DEFAULT_SOURCE
     gauge_path: Path = DEFAULT_GAUGE
@@ -194,7 +194,7 @@ def _hash_numpy_array(value: np.ndarray, dataset: str) -> str:
 
 
 def fingerprint_dataset(path: Path, dataset: str) -> Dict[str, Any]:
-    """按第一轴流式计算与 benchmark 一致的逻辑 HDF5 dataset SHA256。"""
+    """Compute logical HDF5 dataset SHA256 streaming along axis 0, consistent with the benchmark."""
     path = Path(path)
     if not path.is_file():
         raise PreparationError(f"missing input file: {path}")
@@ -228,7 +228,7 @@ def _validate_paths(spec: PreparationSpec) -> None:
 
 
 def fingerprint_inputs(spec: PreparationSpec) -> Dict[str, Dict[str, Any]]:
-    """验证正式输入的 shape/dtype，并返回其稳定身份指纹。"""
+    """Validate official input shape/dtype and return its stable identity fingerprint."""
     _validate_paths(spec)
     source = fingerprint_dataset(spec.source_path, spec.source_dataset)
     gauge = fingerprint_dataset(spec.gauge_path, spec.gauge_dataset)
@@ -253,7 +253,7 @@ def build_identity(
     spec: PreparationSpec,
     fingerprints: Mapping[str, Mapping[str, Any]],
 ) -> Dict[str, Any]:
-    """构造决定输出数值的身份；文件路径与 Git revision 不参与身份。"""
+    """Construct the identity determining output values; file path and Git revision do not participate in identity."""
     source = fingerprints["source"]
     gauge = fingerprints["gauge"]
     return {
@@ -316,7 +316,7 @@ def verify_canonical_output(
     spec: PreparationSpec,
     identity: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    """完整验证既有输出；任何不匹配都 fail，不修复也不覆盖。"""
+    """Fully validate an existing output; any mismatch fails, without repair or overwrite."""
     path = spec.output_path
     if path.is_symlink():
         raise PreparationError(f"output must be a regular non-symlink file: {path}")
@@ -540,7 +540,7 @@ def _write_temporary(
     vectors: Iterable[np.ndarray],
     git_revision: str,
 ) -> str:
-    """用唯一一个 HDF5 writer 写完 dataset 与全部元数据。"""
+    """Write the dataset and all metadata using a single unique HDF5 writer."""
     digest = _dataset_digest(
         spec.output_dataset, spec.expected_output_shape, np.dtype("complex64")
     )
@@ -612,7 +612,7 @@ def _write_temporary(
 
 
 def _publish_no_replace(temporary: Path, output: Path) -> bool:
-    """同文件系统 hard-link 发布；目标存在时原子失败，绝不覆盖。"""
+    """Publish via same-filesystem hard link; atomically fail if target exists, never overwrite."""
     try:
         os.link(temporary, output)
     except FileExistsError:
@@ -643,7 +643,7 @@ def _cuda_vectors(
     spec: PreparationSpec,
     fingerprints: Mapping[str, Mapping[str, Any]],
 ) -> Iterable[np.ndarray]:
-    """逐 vector 重构，避免 12-vector full 张量同时常驻 CPU/GPU。"""
+    """Reconstruct vector by vector, avoiding 12-vector full tensor residency on CPU/GPU simultaneously."""
     try:
         import torch
         from pyqcu import tools
@@ -749,7 +749,7 @@ def prepare(
     vector_factory: Optional[VectorFactory] = None,
     git_revision_fn: Optional[Callable[[], str]] = None,
 ) -> Dict[str, Any]:
-    """执行 preflight、复用/验证或无覆盖原子生成。"""
+    """Execute preflight, reuse/verify, or no-clobber atomic generation."""
     if mode not in {"create", "dry-run", "verify-only"}:
         raise ValueError(f"unsupported mode: {mode}")
     fingerprints = fingerprint_inputs(spec)
@@ -820,10 +820,10 @@ def upgrade_gamma_basis_metadata(
     path: Path = DEFAULT_OUTPUT,
     dataset: str = "null",
 ) -> Dict[str, Any]:
-    """为已验证的 schema-v1 canonical 文件补上显式 gamma-basis 契约。
+    """Add an explicit gamma-basis contract to a verified schema-v1 canonical file.
 
-    数值 dataset 不重写；升级前把旧 metadata/attrs 写入同目录 no-clobber
-    JSON 旁路备份。任何数值摘要或旧 identity 不一致都会失败关闭。
+    The numerical dataset is not rewritten; before upgrade, write old metadata/attrs to a no-clobber
+    JSON sidecar backup in the same directory. Any numerical digest or old identity mismatch fails closed.
     """
 
     path = Path(path)

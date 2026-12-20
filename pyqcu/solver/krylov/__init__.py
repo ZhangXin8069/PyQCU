@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Backend-neutral Krylov selector.
 
 :class:`Krylov` dispatches ``backend="torch"|"kupl"|"cuda"`` and

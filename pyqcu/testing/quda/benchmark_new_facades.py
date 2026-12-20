@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Non-regression timing probe for the new top-level PyQCU facades.
 
 For each facade we compare the new ``give/init/run/end`` call against the

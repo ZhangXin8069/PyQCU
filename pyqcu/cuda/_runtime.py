@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Lifecycle-safe wrapper around the flat QCU Cython/ctypes ABI.
 
 Every call crosses the backend boundary through three contiguous tensors:

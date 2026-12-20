@@ -58,6 +58,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   `_SET_PTRS_COARSE_BASE_=30` 之后保留给 coarse/strict 指针。新代码优先使用
   `QcuRuntime.call/operation()`；Strict 多调用生命周期在同一私有槽位内保持索引不变。
 - **张量布局**：规范场 `[3,3,4,Lx,Ly,Lz,Lt]`、费米子场 `[4,3,Lx,Ly,Lz,Lt]`、Clover 项 `[4,3,4,3,Lx,Ly,Lz,Lt]`；时空维永远是最后 4 轴（`...xyzt`），ward 索引用负整数（`wards['x']=-4`）。HDF5 内部用 `zyxt` 序，经 `ccdxyzt2ccdptzyx`/`scxyzt2psctzyx` 转换。
+- **语言规范（硬性，2026-12-20）**：第一方代码（`pyqcu/**`、`cpp/**`、根脚本）的注释与 docstring 统一使用规范英文表述（面向后续 agent 与开发者），新增或修改代码不得写中文注释，触碰到的既有中文注释须改为英文；`docs/**`、`logs/**`、`skills/**` 正文以中文为主（面向开发者）；`README.md`/`README.zh-CN.md` 与 ReadTheDocs `docs/en`/`docs/zh` 中英文并行（面向用户）。历史日志原件可保留原文，审计时按只读存档处理。
 - **日志约定**：`PYQCU::MODULE::SUBMODULE:\n message`，由 verbose 标志控制。
 - **环境默认值**：`source ./env.sh` 导出当前仓库优先的 `PYTHONPATH`、`PYQCU_ROOT`，
   以及 `PYQCU_CUDA_LIB`、`PYQCU_DCU_LIB`、`PYQCU_KUPL_LIB`；KUPL 默认库路径是

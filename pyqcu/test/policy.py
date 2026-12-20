@@ -440,11 +440,11 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
     "laplacian": {
         "periodic_relative": {"le": "compare"},
         "anti_relative": {"gt": 0.0},
-        # 反周期平面波必须复现解析的 ``4 sin^2(p/2)``。容差随 dtype 走：
-        # c128 下 fp64 舍入约 1e-15，可要求 1e-10；c64 的 eps32 是 1.19e-7，
-        # 实测 analytic_relative 落在 1.2e-06（roll 与乘法序列的累积舍入），
-        # 所以 tier-0 的 c64 默认格点上 1e-10 是不可达的——那是判据写错，
-        # 不是实现缺陷。用 "compare"（与 dtype 的验收门挂钩）避免误判。
+        # Anti-periodic plane waves must reproduce the analytic ``4 sin^2(p/2)``.  Tolerance follows dtype:
+        # under c128, fp64 rounding is ~1e-15, so 1e-10 can be required; for c64 eps32 is 1.19e-7,
+        # and the measured analytic_relative falls at 1.2e-06 (accumulated rounding from roll and the multiplication order),
+        # so 1e-10 is unreachable on the tier-0 c64 default lattice -- that would be a wrong criterion,
+        # not an implementation defect.  Use "compare" (hooked to the dtype acceptance gate) to avoid false failures.
         "analytic_relative": {"le": "compare"},
         "rejects_unknown_backend": {"eq": True},
         "native_failures": {"eq": 0},
@@ -469,14 +469,15 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
         "legacy_bitwise": {"eq": True},
         "rejects_negative_atol": {"eq": True},
         "zero_mode_eigenvalue": {"le": 1e-3},
-        # 真残差必须落在 **atol 同源的 dtype 求解门** 内：c64 atol=1e-3 时实测
-        # 8.90e-04，c128 atol=1e-6 时实测 9.39e-07。写死 1e-4 在 c64 上不可达
-        # （atol 是绝对量，其可达值由工作精度决定），会把正确实现判成红。
+        # The true residual must fall within the **dtype solver gate derived from the same atol**: measured
+        # 8.90e-04 for c64 atol=1e-3 and 9.39e-07 for c128 atol=1e-6.  Hard-coding 1e-4 is unreachable on c64
+        # (atol is absolute, and its attainable value is set by the working precision), which would mark a correct implementation red.
         "zero_mode_residual": {"le": "solve"},
-        # 判据本意是"零模算符能在 max_iter 预算内收敛"。实测 c64=22、c128=30 次
-        # matvec；旧实现因 atol=1e-6 在 c64 上不可达而耗尽预算，报 401。上限取
-        # 200 既能捕获"预算耗尽"（401 > 200），又给不同代数实现留足余量。
-        # 注意该计数在 runner 内按单次调用取增量，不随 --warmup/--repeat 放大。
+        # The criterion's intent is "a zero-mode operator can converge within the max_iter budget".  Measured:
+        # 22 (c64) and 30 (c128) matvecs; the old implementation exhausted the budget because atol=1e-6 was
+        # unreachable on c64, reporting 401.  The cap of 200 both catches "budget exhausted" (401 > 200) and
+        # leaves ample headroom for different algebraic implementations.
+        # Note this counter is incremented per single call inside the runner and is not scaled by --warmup/--repeat.
         "zero_mode_matvecs": {"lt": 200},
     },
     # ``block_bicgstab``: the ``diagonal`` variant must reproduce the
@@ -496,10 +497,10 @@ RESIDUAL_GATES: dict[str, dict[str, dict[str, Any]]] = {
         "single_block_relative": {"le": 1e-4},
         # ``block_residual`` is the independent ``||A x_i - b_i|| / ||b_i||`` of
         # the ``variant="block"`` solve, inside the dtype solver gate.  Measured
-        # 9.99e-7 at c64 (tol=1e-6, 44 iterations).  块 BiCGStab 确实没有残差极小
-        # 化性质，但那体现在"需要更多轮"，而不是"残差可以无限大"：早先观察到
-        # 的 4.2 是 per_rhs 用 ``A x - x`` 而非 ``A x - b`` 造成的判据缺陷。
-        # 修正后必须设上限，否则该门恒真、捕获不了回归。
+        # 9.99e-7 at c64 (tol=1e-6, 44 iterations).  Block BiCGStab indeed has no residual-minimization
+        # property, but that shows up as "needing more rounds", not "the residual can be arbitrarily large": the
+        # previously observed 4.2 came from a criterion bug where per_rhs used ``A x - x`` instead of ``A x - b``.
+        # After the fix an upper bound is required; otherwise this gate is vacuously true and catches no regressions.
         "block_residual": {"le": "solve"},
         "block_finite": {"eq": True},
         "block_converged": {"eq": True},

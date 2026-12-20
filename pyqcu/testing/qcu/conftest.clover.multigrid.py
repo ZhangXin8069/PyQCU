@@ -26,7 +26,7 @@ def main() -> int:
         ("8x8x8x16_c64_m0.05_1L",  8, 8, 8, 16, 0.05, 1e-6, 1, [12],       [2,2,2,1], 5,  50,  10.0),
         ("8x8x8x16_c64_m0.05_2L",  8, 8, 8, 16, 0.05, 1e-6, 2, [12,48],    [2,2,2,1], 5, 200, 3000.0),
         # ("8x8x8x16_c64_m0.05_2L_r3",8, 8, 8, 16, 0.05, 1e-6, 2, [12,48],   [2,2,2,1], 3, 200,  10.0),
-        # 3L: 大格子较 2L 提速 37-47%（coarsest 变小、level1 迭代 ~13 次即达 tol）
+        # 3L: on large lattices 37-47% faster than 2L (smaller coarsest level, level1 converges to tol in ~13 iterations)
         ("12x12x12x16_c64_m0.05_2L",12,12,12,16,0.05, 1e-6, 2, [12,48,48],  [2,2,2,1], 5, 200, 3000.0),
         ("12x12x12x16_c64_m0.05_1L",12,12,12,16,0.05, 1e-6, 1, [12,48,48],  [2,2,2,1], 5, 200, 3000.0),
         ("12x12x12x16_c64_m0.05_3L",12,12,12,16,0.05, 1e-6, 3, [12,48,48],  [2,2,2,1], 5, 200, 3000.0),
@@ -45,16 +45,16 @@ def main() -> int:
             f.write(line + "\n")
 
     os.makedirs(log_dir, exist_ok=True)
-    # C++ 端 log_write 默认写 cwd/logs/clover_multigrid.log（相对路径），与本脚本
-    # 的 log_dir（~/PyQCU/logs/tmp）错配会导致收敛历史解析为空、出图失败。
-    # 用环境变量 QCU_LOG_DIR 把 C++ 日志重定向到与 Python 相同的目录。
+    # The C++ side's log_write defaults to cwd/logs/clover_multigrid.log (relative path), which mismatches this script's
+    # log_dir (~/PyQCU/logs/tmp), causing convergence-history parsing to be empty and plotting to fail.
+    # Use the QCU_LOG_DIR environment variable to redirect the C++ log to the same directory as Python.
     os.environ["QCU_LOG_DIR"] = log_dir
 
     # ---- Device selection ----
-    # 注意：CUDA 运行时枚举顺序与 nvidia-smi 顺序可能不同——本机实测
-    # cuda:0=V100-32G（性能最佳）、cuda:1/2=P100-16G（nvidia-smi 为 0/1=P100, 2=V100）。
-    # C++ 端单 rank 不调用 cudaSetDevice，跟随 torch 当前设备，故 set_device 同时
-    # 约束 Python 与 C++ 两端。可用 QCU_DEVICE_ID 覆盖（如 1/2 强制 P100）。
+    # Note: CUDA runtime enumeration order may differ from nvidia-smi order — measured on this machine:
+    # cuda:0=V100-32G (best performance), cuda:1/2=P100-16G (nvidia-smi reports 0/1=P100, 2=V100).
+    # The C++ side does not call cudaSetDevice in single-rank mode and follows torch's current device, so set_device
+    # constrains both Python and C++ sides. Can be overridden with QCU_DEVICE_ID (e.g. 1/2 to force P100).
     QCU_DEVICE_ID = int(os.environ.get("QCU_DEVICE_ID", "0"))
     torch.cuda.set_device(QCU_DEVICE_ID)
 
@@ -93,7 +93,7 @@ def main() -> int:
 
         params[define._MG_NUM_LEVEL_] = NUM_LEVELS
         if NUM_LEVELS >= 2:
-            level1_T = Lt // (2 * MG_GRID[3])  # SCHUR mode: odd-lattice T/2 再粗化 2 = T_full/4（对齐 C++ parse_params）
+            level1_T = Lt // (2 * MG_GRID[3])  # SCHUR mode: odd-lattice T/2 coarsened again by 2 = T_full/4 (matches C++ parse_params)
             params[define._MG_LEVEL1_E_] = DOF_LIST[1]
             params[define._MG_LEVEL1_X_] = Lx // MG_GRID[0]
             params[define._MG_LEVEL1_Y_] = Ly // MG_GRID[1]
@@ -101,17 +101,17 @@ def main() -> int:
             params[define._MG_LEVEL1_T_] = level1_T
             params[define._MG_LEVEL1_MAX_ITER_] = COARSE_MAX_ITER
             params[define._MG_LEVEL1_DATA_TYPE_] = define._LAT_C64_
-            params[define._MG_LEVEL1_NUM_RESTART_] = 5  # V-cycle 频率（3→5: 扫描最优，vcycle 次数 6→4）
+            params[define._MG_LEVEL1_NUM_RESTART_] = 5  # V-cycle frequency (3→5: sweep optimum; vcycle count 6→4)
 
         if NUM_LEVELS >= 3:
             params[define._MG_LEVEL2_E_] = DOF_LIST[2] if len(DOF_LIST) > 2 else 24
             params[define._MG_LEVEL2_X_] = Lx // (MG_GRID[0] * MG_GRID[0])
             params[define._MG_LEVEL2_Y_] = Ly // (MG_GRID[1] * MG_GRID[1])
             params[define._MG_LEVEL2_Z_] = Lz // (MG_GRID[2] * MG_GRID[2])
-            params[define._MG_LEVEL2_T_] = level1_T // MG_GRID[3]  # SCHUR: level1 T 再粗化（build_schur_levels 同约定）
+            params[define._MG_LEVEL2_T_] = level1_T // MG_GRID[3]  # SCHUR: level1 T coarsened again (same convention as build_schur_levels)
             params[define._MG_LEVEL2_MAX_ITER_] = 200
             params[define._MG_LEVEL2_DATA_TYPE_] = define._LAT_C64_
-            params[define._MG_LEVEL2_NUM_RESTART_] = 5  # level1→level2 校正频率
+            params[define._MG_LEVEL2_NUM_RESTART_] = 5  # level1→level2 correction frequency
 
         argv_new = argv.to(dtype=define.real_dtype(
             define.dtype(params[define._DATA_TYPE_])))
@@ -119,7 +119,7 @@ def main() -> int:
         if NUM_LEVELS >= 2:
             argv_new[define._MG_LEVEL1_ATOL_] = ATOL * COARSE_TOL_FACTOR
         if NUM_LEVELS >= 3:
-            argv_new[define._MG_LEVEL2_ATOL_] = ATOL * COARSE_TOL_FACTOR * 3  # level2 可比 level1 松（迭代 ~1/2）
+            argv_new[define._MG_LEVEL2_ATOL_] = ATOL * COARSE_TOL_FACTOR * 3  # level2 can be looser than level1 (iterations ~1/2)
 
         device = torch.device(f"cuda:{QCU_DEVICE_ID}")
         dtype_t = define.dtype(params[define._DATA_TYPE_])
@@ -167,7 +167,7 @@ def main() -> int:
             U_full = qcu_U
             op_fine = dslash.operator(U=U_full, clover_term=ref_cl, kappa=KAPPA,
                                        support_parity=True, verbose=False)
-            # 粗算子构建需要 Schur 算子（奇数格输入）
+            # Coarse operator construction requires the Schur operator (odd-lattice input)
             S_build = op_fine.matvec_parity if hasattr(op_fine, 'matvec_parity') else op_fine.matvec
 
             lat_sizes = [[Lx, Ly, Lz, Lt]]
@@ -183,7 +183,7 @@ def main() -> int:
 
             log(f"    Coarse ops: {len(lonv_list)} level(s) built")
 
-            # Wire into set_ptrs (新协议: base=30, 4 槽/层: lonv/hop_nn/hop_diag/sit)
+            # Wire into set_ptrs (new protocol: base=30, 4 slots/level: lonv/hop_nn/hop_diag/sit)
             for fl in range(len(lonv_list)):
                 set_ptrs[30 + 4*fl + 0] = lonv_list[fl].contiguous().data_ptr()
                 set_ptrs[30 + 4*fl + 1] = hop_nn_l[fl].contiguous().data_ptr()

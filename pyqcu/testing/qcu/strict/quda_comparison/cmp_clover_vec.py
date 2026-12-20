@@ -1,7 +1,7 @@
-"""quda_comparison G3 向量级 Clover 隔离：MatQuda(csw=1) − MatWilson(csw=0) 与 PyQCU give_clover 对照。
+"""quda_comparison G3 vector-level Clover isolation: MatQuda(csw=1) − MatWilson(csw=0) vs PyQCU give_clover.
 
-两库各自对同一随机源作用，取差分得纯 Clover 贡献；扫描变换（恒等/共轭/厄米/转置）
-并做复标量最小二乘，报告余弦与残差。双进程阶段隔离（libqcu/libquda 不同进程）。
+Both libraries act on the same random source and take the difference to obtain the pure Clover contribution; scan transforms (identity/conjugate/Hermitian/transpose)
+and perform complex scalar least squares, reporting cosine and residual. Two-process stage isolation (libqcu/libquda in different processes).
 """
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ KAPPA = 1.0 / (2 * MASS + 8)
 
 
 def phase_a():
-    """PyQCU：gauge/clover 差分基向量落盘。"""
+    """PyQCU: save gauge/clover difference baseline vector to disk."""
     import torch
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from pyqcu.testing.qcu.strict.quda_comparison.common import MASS_DEFAULT
@@ -94,7 +94,7 @@ def phase_b():
     except Exception:
         pass
 
-    # quda clover 差分（t,z,y,x,s,c -> s,c,x,y,z,t）
+    # quda clover difference (t,z,y,x,s,c -> s,c,x,y,z,t)
     d_q = np.transpose(y1_full - y0_full, (4, 5, 3, 2, 1, 0))
     d_q_t = torch.from_numpy(np.ascontiguousarray(d_q)).to("cuda")
 

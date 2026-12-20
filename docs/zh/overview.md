@@ -1,6 +1,6 @@
 # 概览
 
-本版本为 PyQCU 0.3.0。
+本版本为 PyQCU 0.3.1。
 
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
@@ -14,6 +14,26 @@ Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Pyt
 
 Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 `python -m pyqcu --json` 报告各自是否找到。
+
+## 0.3.1 更新要点
+
+* **根 API 文档**：所有面向用户的指南、README 与概览均改为根快捷入口
+  （`pyqcu.mrhs`、`pyqcu.matvec`、`pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、
+  `pyqcu.stout_smear` 及根生产辅助函数）的可运行实例，中英文代码块保持同步。
+* **补齐 Torch Legacy-MG 缺口**：parity 层级支持共享 33-tensor
+  `lonv/hnn/hdg/sit` 粗缓存（`coarse_assets`）；`LegacyMultigrid` 新增
+  `outer_solver="fgmres"`（FGMRES(10) + 原生风格 MR pre/post 平滑 V-cycle，
+  默认 `mu_pre=0, mu_post=20`）。
+* **根 `pyqcu.mrhs` 扩展**：Torch 支持 `support_parity`、`outer="fgmres"`、
+  `mu_pre/mu_post`、`coarse_assets` 与 `mixed_precision=True`；原生
+  `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab 与可选
+  `mixed_precision=True`（原生 `levels>=2` 仍需 checkout 驱动）。
+* **跨节点验证**：2 节点 8 rank 通过 Torch/KUPL/CUDA 门面对照、Laplacian 本征对
+  与原生 MRHS 求解；同节点 4 rank 综合门与单测契约通过。
+* **语言规范**：第一方代码注释/docstring 使用英文；docs/logs/skills 以中文为主；
+  README 与 ReadTheDocs 中英文并行。
+* **审计台账**：通过彻底审查的子模块在 `logs/v20261220.txt` 中标记字面
+  `[PASS-v20261220]`；未审计区域明确保留为待查。
 
 ## 0.3.0 更新要点
 
@@ -49,6 +69,119 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   通过 `pyqcu.tools.tune` 对所有后端可用。
 
 CLI 示例见 {doc}`production`，环境变量见 {doc}`install`。
+
+## 根快捷示例
+
+五个生产门面与生产布局辅助函数均直接导出在顶层包上，统一采用四段式生命周期
+`give(...) -> init() -> run() -> end()`；输入/输出列表按引用持有，可在
+`init()` 与 `end()` 之间替换：
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+smeared = [torch.zeros_like(U)]
+smear = pyqcu.stout_smear().give(
+    local_gauge_out_list_in_CCDxyzt=smeared,
+    local_gauge_in_list_in_CCDxyzt=[U],
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    stout_smear_batch=1, backend="torch", nstep=1, rho=0.125,
+)
+smear.init()
+smear.run()
+smear.end()
+field = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+image = [torch.zeros_like(field)]
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=image,
+    local_fermion_in_list_in_SCxyzt=[field],
+    local_gauge_in_CCDxyzt=smeared[0],
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=0.05, csw=1.160920226, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+assert pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(image[0]) > 0.0
+assert float((smeared[0] - U).abs().max()) > 0.0
+```
+
+## 根快捷 API
+
+所有生产入口都是 `pyqcu` 顶层快捷类/函数，统一采用四段式生命周期
+`give(...) -> init() -> run() -> end()`。输入与输出张量始终归调用方所有；
+门面按引用持有列表，`run()` 每次读取当前列表内容，因此可在 `init()` 与
+`end()` 之间替换输入/输出列表。
+
+| 快捷入口 | 用途 |
+|---|---|
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`） |
+| `pyqcu.matvec` / `pyqcu.dirac_matvec` | 完整 Wilson-Clover dslash，`backend="torch"|"kupl"|"cuda"` |
+| `pyqcu.laplace_matvec` | 三维规范协变 Laplacian，三端可选 |
+| `pyqcu.laplace_eigen` | 多 batch 三维 Laplacian 本征对，三端可选 |
+| `pyqcu.stout_smear` | 多规范场列表 stout 涂抹，三端可选 |
+
+87 个根生产辅助函数（`pyqcu.get_*` / `pyqcu.save_*`）覆盖 LIME/QDP/PyQUDA/
+HDF5/NPY 读写、奇偶与布局互转、local/global gather、rank 几何、源构造、空间
+规范场切片、Laplace 本征列表、perambulator（`SSEN`、`tSSEE`/`TSSEE`）与
+12SC propagator、旋量基 `V`、动量相位、γ 矩阵、边界相位、范数与文件哈希。
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = [torch.zeros_like(b)]
+mv = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=residual,
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+mv.init()
+mv.run()
+mv.end()
+difference = residual[0] - b
+assert math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(difference)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
+```
+
+完整 Torch、KUPL、CUDA/DCU 根示例见 {doc}`quickstart`、{doc}`production` 与
+{doc}`usage`。
 
 ## 数据布局
 

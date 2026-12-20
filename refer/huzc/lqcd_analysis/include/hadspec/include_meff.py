@@ -8,13 +8,13 @@ def meff_log(r_cfunc):
     numb_conf = r_cfunc.shape[ax_confg]
     time = r_cfunc.shape[ax_time]
     timehalf = time//2
-   
-    r_cfunc_fwd = r_cfunc[: , 0:timehalf+1]   #0:36
-    r_cfunc_bwd = r_cfunc[: , timehalf:][:,::-1]   # 71:36   切片的切片
-    r_cfunc_ave = (r_cfunc_fwd[:,1:] + r_cfunc_bwd[:,0:])/2  
 
-    m_eff_fwd_log = np.log(r_cfunc_fwd[: , 0:-1]/r_cfunc_fwd[: , 1:] ) 
-    m_eff_bwd_log = np.log(r_cfunc_bwd[: , 0:-1]/r_cfunc_bwd[: , 1:] ) 
+    r_cfunc_fwd = r_cfunc[: , 0:timehalf+1]   #0:36
+    r_cfunc_bwd = r_cfunc[: , timehalf:][:,::-1]   # 71:36   slice of a slice
+    r_cfunc_ave = (r_cfunc_fwd[:,1:] + r_cfunc_bwd[:,0:])/2
+
+    m_eff_fwd_log = np.log(r_cfunc_fwd[: , 0:-1]/r_cfunc_fwd[: , 1:] )
+    m_eff_bwd_log = np.log(r_cfunc_bwd[: , 0:-1]/r_cfunc_bwd[: , 1:] )
 
     bar_m_eff_fwd_log     = np.mean(m_eff_fwd_log,axis=ax_confg)
     err_bar_m_eff_fwd_log = np.sqrt(numb_conf-1)* np.std(m_eff_fwd_log,axis=ax_confg)
@@ -29,12 +29,12 @@ def meff_log_single(r_cfunc):
     """
         this is function for effective mass of 1-D date.
     """
-    import numpy as np 
+    import numpy as np
     import gvar as gv
     from scipy.optimize import fsolve
-    
-    m_eff_log = np.zeros(r_cfunc.shape[0]-1) 
-    m_eff_log = np.log(r_cfunc[0:-1]/r_cfunc[1:] ) 
+
+    m_eff_log = np.zeros(r_cfunc.shape[0]-1)
+    m_eff_log = np.log(r_cfunc[0:-1]/r_cfunc[1:] )
 
     return m_eff_log
 
@@ -45,7 +45,7 @@ def meff_log_multi(comm,r_cfunc,tl,err_factor,time):
     tl = comm.bcast(tl,root=0)
     nb = r_cfunc.shape[0]
     lentg = r_cfunc.shape[1]
-    
+
     loc_task = task_distribution(num_task=nb, size=mpisize)
     m_eff_arcch = np.array([[0.0]*(lentg-1)]*len(loc_task[rank]))
     ii=0
@@ -65,7 +65,7 @@ def meff_log_multi(comm,r_cfunc,tl,err_factor,time):
         return [],[]
 
 def meff_log_sample_pall(comm,Correlator,tcut):
-    import numpy as np 
+    import numpy as np
     import gvar as gv
     from scipy.optimize import fsolve
 
@@ -88,7 +88,7 @@ def meff_log_sample_pall(comm,Correlator,tcut):
     nb    = numb_conf
     lentg = r_cfunc.shape[1]
     time  = Correlator.size[3]
-    
+
     tl        = np.array(range(time))[0:tcut]+0.5
     loc_task  = task_distribution(num_task=nb, size=mpisize)
     m_eff_log = np.array([[0.0]*(tl.shape[0]-1)]*len(loc_task[rank]))
@@ -108,7 +108,7 @@ def meff_log_sample_pall(comm,Correlator,tcut):
         eff_mass.get_data(time_1D=tl[:-1], eff_mass_1d = [gv.gvar(bar_m_eff_log[i],err_m_eff_log[i]) for i in range(bar_m_eff_log.shape[0])])
         eff_mass.get_boots(bt_data_2D = m_eff_log)
         # return np.array([gv.gvar(bar_m_eff_log[i],err_m_eff_log[i]) for i in range(bar_m_eff_log.shape[0])])
-        return eff_mass 
+        return eff_mass
     else:
         comm.send( m_eff_log, dest=0, tag=662 )
         del m_eff_log
@@ -118,7 +118,7 @@ def meff_log_sample_pall(comm,Correlator,tcut):
 
 ##-------------------------------------------------------------------------
 def meff_arcch(r_cfunc):
-    import numpy as np 
+    import numpy as np
     import gvar as gv
     from scipy.optimize import fsolve
 
@@ -132,7 +132,7 @@ def meff_arcch(r_cfunc):
     ini = 0.5*np.ones_like(t_ary)
     def eff_mass_eqn(c2pt):
         return lambda E0: (c2pt[:-1]/c2pt[1:]) - (np.cosh(E0*(time/2-t_ary)) / np.cosh(E0*(time/2-(t_ary+1))))
-    
+
     def fndroot(eqnf,ini):
         sol = fsolve(eqnf,ini, xtol=1e-5)
         return sol
@@ -140,12 +140,12 @@ def meff_arcch(r_cfunc):
     m_eff_arcch = np.array([fndroot(eff_mass_eqn(c2pt),ini) for c2pt in r_cfunc])
     bar_m_eff_arcch = np.mean(m_eff_arcch,axis=0)
     err_m_eff_arcch = np.sqrt(numb_conf-1) * np.std(m_eff_arcch,axis=0)
-    
+
     return np.array([gv.gvar(bar_m_eff_arcch[i],err_m_eff_arcch[i]) for i in range(time-1)])
 
 
 def meff_arcch_single(t_lst,r_cfunc,time):
-    import numpy as np 
+    import numpy as np
     import gvar as gv
     from scipy.optimize import fsolve
 
@@ -153,18 +153,18 @@ def meff_arcch_single(t_lst,r_cfunc,time):
     t_ary = t_lst
 
     timehalf = time//2
-    
+
     ini = 0.3*np.ones(len(r_cfunc)-1)
 
     def eff_mass_eqn(c2pt):
         return lambda E0: (c2pt[:-1]/c2pt[1:]) - (np.cosh(E0*(timehalf-t_ary[:-1])) / np.cosh( E0*(timehalf-(t_ary[1:])) ) )
-    
+
     def fndroot(eqnf,ini):
         sol = fsolve(eqnf,ini, xtol=1e-5)
         return sol
 
     m_eff_arcch = np.array(fndroot(eff_mass_eqn(r_cfunc),ini))
-    
+
     i=0
     # while ((m_eff_arcch[0]  == ini[0]) and (m_eff_arcch[5]  == ini[5]) and (m_eff_arcch[10] == ini[10])):
     while ((m_eff_arcch[0]  == ini[0]) and (m_eff_arcch[5]  == ini[5]) ):
@@ -184,7 +184,7 @@ def meff_arcch_multi(comm,r_cfunc,tl,err_factor,time):
     tl = comm.bcast(tl,root=0)
     nb = r_cfunc.shape[0]
     lentg = r_cfunc.shape[1]
-    
+
     loc_task = task_distribution(num_task=nb, size=mpisize)
     m_eff_arcch = np.array([[0.0]*(lentg-1)]*len(loc_task[rank]))
     ii=0
@@ -220,7 +220,7 @@ def task_distribution(num_task,size):       ## size=mpisize
     return loc_task
 
 def meff_arcch_sample_pall(comm,Correlator,tcut):
-    import numpy as np 
+    import numpy as np
     import gvar as gv
     from scipy.optimize import fsolve
 
@@ -243,7 +243,7 @@ def meff_arcch_sample_pall(comm,Correlator,tcut):
     nb = numb_conf
     lentg = r_cfunc.shape[1]
     time = Correlator.size[3]
-    
+
     tl = np.array(range(time))[0:tcut]
     loc_task = MPI_task_distribution(nb,mpisize,rank)
     m_eff_arcch = np.array([[0.0]*(tl.shape[0]-1)]*loc_task.shape[0])
@@ -263,7 +263,7 @@ def meff_arcch_sample_pall(comm,Correlator,tcut):
         eff_mass.get_data(time_1D=tl[:-1], eff_mass_1d = [gv.gvar(bar_m_eff_arcch[i],err_m_eff_arcch[i]) for i in range(bar_m_eff_arcch.shape[0])])
         eff_mass.get_boots(bt_data_2D = m_eff_arcch)
         # return np.array([gv.gvar(bar_m_eff_arcch[i],err_m_eff_arcch[i]) for i in range(bar_m_eff_arcch.shape[0])])
-        return eff_mass 
+        return eff_mass
     else:
         comm.send( m_eff_arcch, dest=0, tag=662 )
         del m_eff_arcch
@@ -289,5 +289,5 @@ class Eff_mass():
         return 0
 
 
-    
+
 

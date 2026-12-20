@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Production-scale CUDA facade measurement on the real L24x64 LIME gauge.
 
 Run on four MPI ranks (one DCU each) with grid ``2 2 1 1``::

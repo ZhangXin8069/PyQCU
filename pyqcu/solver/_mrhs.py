@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Backend-neutral multi-right-hand-side (MRHS) facade: :func:`solve_mrhs`.
 
 Why this module exists
@@ -10,7 +11,7 @@ callable, and has no backend capability gate.  The historical batched solver
 Krylov method at all (per-RHS scalars, diagonal ``einsum("Bk,Bk->B")`` inner
 products) and, more importantly, **uses rank-local scalars under MPI** — its
 Gram and residual norms are local sums, so on more than one rank it solves a
-different (per-rank) system.  See the "MPI 缺陷" note in
+different (per-rank) system.  See the "MPI defect" note in
 ``skills/pyqcu-solver/SKILL.md``.
 
 This module is the single public entry point for "solve N right-hand sides with
@@ -454,8 +455,9 @@ def solve_mrhs(
     backend
         ``"torch"`` / ``"cuda"`` / ``"kupl"``.  Only ``torch`` has a batch
         kernel; the other two raise :class:`MRHSNotSupportedError` with an
-        explicit "当前后端不支持批量，请用 torch" message.  They do **not** fall
-        back to looping single-source solves.
+        explicit error message stating that the current backend does not
+        support batching and instructing the caller to use ``torch``.  They do
+        **not** fall back to looping single-source solves.
     operator
         Object exposing a batch apply (``apply_batch`` / ``matvec_batch`` /
         ``block_apply``, see :class:`BatchCallableOperator`).  A bare callable
@@ -679,7 +681,7 @@ def solve_mrhs(
             "mask_mismatch_rhs": tuple(mask_mismatch),
             "collective_per_reduction": "1 block_vdot Allreduce",
             "true_residual_recomputed": True,
-            "batch_matvec_calls": None,  # 由调用方的 operator 计量，门面不插桩
+            "batch_matvec_calls": None,  # measured by the caller's operator; the facade does not instrument
         },
     )
 

@@ -1,15 +1,15 @@
-import numpy 
+import numpy
 import cupy
 import sys
 import os
 # lqcd_analysis = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lqcd_analysis")
 # sys.path.insert(0, lqcd_analysis)
 lqcd_analysis = "/home/wsl//application/lqcd_analysis/"
-sys.path.append(lqcd_analysis) 
+sys.path.append(lqcd_analysis)
 
 # path_PyLatticeIO = "/public/home/huzhicheng/application/PyLatticeIO/"
 path_PyLatticeIO = "/home/wsl/application/PyLatticeIO/"
-sys.path.append( path_PyLatticeIO ) 
+sys.path.append( path_PyLatticeIO )
 
 # import pylatticeio as pyIO
 
@@ -36,10 +36,10 @@ def print_dict_structure_with_types(d, indent=0):
             print_dict_structure_with_types(value, indent + 1)
         elif isinstance(value, (list, tuple, set)):
             print(f"{type(value).__name__}[{len(value)}]")
-            if value and isinstance(value[0], (dict, list, tuple, set)):  # 如果元素仍可递归
+            if value and isinstance(value[0], (dict, list, tuple, set)):  # If the element can still be recursed
                 print_dict_structure_with_types({f"[{i}]": v for i, v in enumerate(value)}, indent + 1)
         else:
-            print(type(value).__name__)  
+            print(type(value).__name__)
 
 def set2list(branch):
     squenlist = []
@@ -90,7 +90,7 @@ def main( ):
     if root: cb_feynman.show_branches()
     branches = cb_feynman.get_branches()
     comm.Barrier()
-    
+
     # set_backend("cupy")
     set_backend("numpy")
     backend = get_backend()
@@ -117,7 +117,7 @@ def main( ):
     bld_ope    =  dist.BLD_Operator(eigranV,args.Neig,args.Nrv)
 
 
-    
+
     vvv_mg = dist.Vtensor_manager(cla="VVV",Ne=args.Nex, bld_ope=bld_ope,mom_list=vvv_mom_list)
     vvv_mg.build_Vtensor()
     vdv_mg = dist.Vtensor_manager(cla="VDV",Ne=args.Nex, bld_ope=bld_ope,mom_list=vdv_mom_list)
@@ -138,13 +138,13 @@ def main( ):
     peramL_save = dist.Salo_IPV_peram(args.Neig,args.Nrv,Lx,Ly,Lz,int(gt*Lt),args.peramL_path,args.conf_id)
     peramL_save.load_allT_MPI(nw=max(NexList))
     include.general.get_memory()
-    func_get_data_L = partial(peramL_save.com_get_peram,timeout=30) 
+    func_get_data_L = partial(peramL_save.com_get_peram,timeout=30)
 
     peramS_save = dist.Salo_IPV_peram(args.Neig,args.Nrv,Lx,Ly,Lz,int(gt*Lt),args.peramS_path,args.conf_id)
     peramS_save.load_allT_MPI(nw=max(NexList))
 
     include.general.get_memory()
-    func_get_data_S = partial(peramS_save.com_get_peram,timeout=30) 
+    func_get_data_S = partial(peramS_save.com_get_peram,timeout=30)
 
     ii = -1
     for it in range(Lt):                            #!tsrc loop
@@ -162,7 +162,7 @@ def main( ):
 
             auto_cal = include.Contract_BLD(nodes=[0,1],NexList=NexList)
             tlist    = [tsrc,tsnk]
-            
+
             auto_cal.add_perambulator_auto(func_get_data_L,'u',tlist)
             auto_cal.add_perambulator_auto(func_get_data_L,'d',tlist)
             auto_cal.add_perambulator_auto(func_get_data_S,'s',tlist)
@@ -176,18 +176,18 @@ def main( ):
                     node = _dir['node']
                     t    = tlist[ _dir['node'] ]
                     if _dir['TensorClass'] == "VDV":
-                        auto_cal.add_operator( 
-                            ope_name, 
+                        auto_cal.add_operator(
+                            ope_name,
                             get_VDV_nodes[node]( t=t, mom=_dir['mom'] ),
-                            k,   
-                            t=node  
+                            k,
+                            t=node
                         )
                     elif _dir['TensorClass'] == "VVV":
-                        auto_cal.add_operator( 
-                            ope_name, 
+                        auto_cal.add_operator(
+                            ope_name,
                             get_VVV_nodes[node]( t=t, mom=_dir['mom'] ),
-                            k,   
-                            t=node  
+                            k,
+                            t=node
                         )
                     auto_cal.add_dirac_contract(_gm[0],gamma(_gm[1]))
                 # if root: auto_cal.check_operator()

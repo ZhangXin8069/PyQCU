@@ -13,24 +13,28 @@ import mpi4py.MPI as MPI
 from pyqcu import tools
 import pyqcu.cann as _torch
 
-"""Wuppertal 高斯 smearing（费米子场）— 参考 PyQUDA gaussianSmear / quda wuppertalSmear。
+"""Wuppertal Gaussian smearing on fermion fields (PyQUDA/QUDA convention).
 
-迭代（Chroma 同约定，σ = ρ²/(4·nstep)）：
-    x'(x) = (1 − 6σ)·x(x) + σ·Σ_μ [ U_μ(x)·x(x+μ̂) + U_μ†(x−μ̂)·x(x−μ̂) ]
+Iteration (Chroma convention, sigma = rho^2 / (4 * nstep)):
+    x'(x) = (1 - 6 sigma) x(x)
+            + sigma * sum_mu [ U_mu(x) x(x + mu_hat)
+                               + U_mu(x - mu_hat)^dagger x(x - mu_hat) ]
 
-规范场在迭代期间固定 → U 的 halo 每次调用只交换一次；
-费米子场每步变化 → src 边界每步重算（stout BUGFIX 2026-07-28 同教训）。
+The gauge field stays fixed during the iteration, so its halo is exchanged
+once per call; the fermion field changes each step, so its boundary slices
+must be refreshed every step (same lesson as the 2026-07-28 stout fix).
 """
 
 force_use_npu = False
 
 
 def _exchange_boundaries(field: torch.Tensor, dims_num: int):
-    """对张量的最后 4 轴（xyzt）做 ±1 halo 交换。
+    """Exchange ±1 halos along the last 4 axes (xyzt) of a tensor.
 
     Returns:
-        (head_list, tail_list)：head_list[w] = 负方向邻居的尾切片，
-        tail_list[w] = 正方向邻居的头切片（仅 grid_size>1 的方向非占位）。
+        (head_list, tail_list): head_list[w] = tail slice of the negative
+        neighbor, tail_list[w] = head slice of the positive neighbor (only
+        non-placeholder where grid_size>1).
     """
     grid_size = tools.give_grid_size()
     comm = MPI.COMM_WORLD
@@ -48,9 +52,11 @@ def _exchange_boundaries(field: torch.Tensor, dims_num: int):
             head_list[w] = torch.from_numpy(head4recv).to(device=field.device)
             head4send = field[tools.slice_dim(dims_num=dims_num, ward=w, point=0)].cpu().contiguous().numpy()
             tail4recv = np.zeros_like(head4send)
-            # tag 语义: #1 tag=发方rank; #2 sendtag=minus(发方)=收方rank ⇒ 接收侧 recvtag 必须
-            # 等于本 rank(=对方的 minus)。原 recvtag=rank_plus 在 grid=2 周期退化(plus==minus)
-            # 时与对方 sendtag 交叉错位 → 双方各等一条永不出现的消息(Sendrecv 死锁)。
+            # Tag semantics: #1 tag=sender rank; #2 sendtag=minus (sender) ==
+            # receiver rank, so the receiver's recvtag must equal this rank
+            # (= the peer's minus). The old recvtag=rank_plus crosses/misaligns
+            # when grid=2 degenerates (plus==minus), leaving both sides waiting
+            # forever for a message that never arrives (Sendrecv deadlock).
             comm.Sendrecv(sendbuf=head4send, dest=rank_minus_list[w], sendtag=rank_minus_list[w],
                           recvbuf=tail4recv, source=rank_plus_list[w], recvtag=rank)
             tail_list[w] = torch.from_numpy(tail4recv).to(device=field.device)
@@ -60,25 +66,28 @@ def _exchange_boundaries(field: torch.Tensor, dims_num: int):
 def wuppertal_smear(src: torch.Tensor, U: torch.Tensor, rho: float = 4.0,
                     nstep: int = 40, support_parallel: bool = False,
                     verbose: bool = False) -> torch.Tensor:
-    """Wuppertal 高斯 smearing。
+    """Wuppertal Gaussian smearing.
 
     Args:
-        src: 费米子场 [4, 3, Lx, Ly, Lz, Lt]
-        U: 规范场 [3, 3, 4, Lx, Ly, Lz, Lt]，迭代期间固定
-        rho: 高斯宽度 ρ；sigma = rho²/(4·nstep)
-        nstep: 迭代步数 N
-        support_parallel: MPI 多进程支持（每步交换 src 边界）
+        src: Fermion field [4, 3, Lx, Ly, Lz, Lt]
+        U: Gauge field [3, 3, 4, Lx, Ly, Lz, Lt], fixed during iterations
+        rho: Gaussian width rho; sigma = rho^2/(4*nstep)
+        nstep: Number of iterations N
+        support_parallel: MPI multi-process support (exchange src boundaries each step)
     Returns:
-        smeared 场（形状同 src）
+        Smeared field (same shape as src)
     """
     assert src.ndim == 6 and src.shape[0] == 4 and src.shape[1] == 3, \
         "PYQCU::SMEAR::WUPPERTAL:\n src must be [4, 3, Lx, Ly, Lz, Lt]"
     assert nstep >= 1, \
         "PYQCU::SMEAR::WUPPERTAL:\n nstep must be >= 1 (sigma = rho^2/(4*nstep) divides by nstep)"
     sigma = rho * rho / (4.0 * nstep)
-    # 空间三维 (x,y,z) smear，6 邻居 — 与中心系数 (1-6*sigma) 自洽（文献 Wuppertal/quda
-    # wuppertalSmear 仅空间；时间切片保持局域）。若含 t(-1) 则为 8 邻居，常数场每步
-    # 被放大 x(1+2*sigma)，nstep 步后指数发散（实测 U=I 常数场 dev=44@nstep=10, rho=4）。
+    # Spatial 3D (x,y,z) smearing, 6 neighbors — self-consistent with the
+    # central coefficient (1-6*sigma) (literature Wuppertal/QUDA wuppertalSmear
+    # is spatial-only; time slices stay local). Including t would make 8
+    # neighbors and amplify a constant field by (1+2*sigma) per step, diverging
+    # exponentially after nstep steps (measured U=I constant field
+    # dev=44@nstep=10, rho=4).
     wards = [-4, -3, -2]
     x = src.clone()
     grid_size = tools.give_grid_size()
@@ -93,9 +102,9 @@ def wuppertal_smear(src: torch.Tensor, U: torch.Tensor, rho: float = 4.0,
         for mu in range(len(wards)):
             w = wards[mu]
             U_mu = U[:, :, mu]
-            # 前向：U_μ(x)·x(x+μ̂)
+            # Forward: U_mu(x) * x(x+mu_hat)
             x_plus = _torch.roll(x, -1, w)
-            # 后向：U_μ†(x−μ̂)·x(x−μ̂)；V[a,b](y)=conj(U[b,a](y))
+            # Backward: U_mu^dag(x-mu_hat) * x(x-mu_hat); V[a,b](y)=conj(U[b,a](y))
             V = U_mu.conj().permute(1, 0, *range(2, U_mu.ndim))
             V_roll = _torch.roll(V, +1, w)
             x_minus = _torch.roll(x, +1, w)

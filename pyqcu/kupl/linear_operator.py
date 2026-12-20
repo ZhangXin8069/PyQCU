@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """KUPL LinearOperator adapter over the flat QCU ABI."""
 
 from __future__ import annotations

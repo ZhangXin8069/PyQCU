@@ -286,15 +286,15 @@ AttributeError: .../build/libqcu.so: undefined symbol: applyStoutSmearQcu
 | 重编后（12-03） | **41** | 1 |
 
 **40 vs 41 是当时旧库与重编后的 KUPL 自身差异**（旧库缺少 `applyStoutSmearQcu`）。
-注意这一历史表述已不是跨端 ABI 关系：CUDA 侧后来也加入 stout，当前 CUDA 49 个、
-KUPL 41 个；KUPL 是 CUDA 的子集（8 个 CUDA-only 入口见
-`pyqcu/test/kupl_qcu.py::cuda_only_names`）。因此对 KUPL 而言**少于 41 就是过期库**，
-但不要再按“KUPL 比 CUDA 多一个符号”判断。
+注意这一历史表述已不是跨端 ABI 关系：CUDA 侧后来也加入 stout，截至 2026-12-20
+当前 CUDA 49 个、KUPL 42 个；KUPL 是 CUDA 的子集（7 个 CUDA-only 入口见
+`pyqcu/test/kupl_qcu.py::cuda_only_names`；2026-12-03 当时为 KUPL 41/8 个）。
+因此对 KUPL 而言**少于 42 就是过期库**，但不要再按“KUPL 比 CUDA 多一个符号”判断。
 
 判据（同步源码后先跑这个，再跑任何测试）：
 
 ```bash
-nm -D --defined-only "$PYQCU_KUPL_LIB" | grep -c ' T '        # 期望 41
+nm -D --defined-only "$PYQCU_KUPL_LIB" | grep -c ' T '        # 期望 42
 ```
 
 重编（用独立 build 目录，不动归档树）：

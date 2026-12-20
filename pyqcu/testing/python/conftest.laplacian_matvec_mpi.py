@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""2 rank 原生 Laplacian matvec 隔离测试（KUPL/CUDA）。
+"""2-rank native Laplacian matvec isolation test (KUPL/CUDA).
 
-单次 ``laplacian_matvec``：本地随机向量 ``[3, Lx/gx, Ly, Lz]`` 经过域分解
-算子后收集到 rank 0，与纯 torch 参考算符（U=I、周期）在同一条全局向量上
-的结果比较。用于把"分布式本征求解"的失败定位到算子层还是 Krylov 层。
+Single ``laplacian_matvec``: a local random vector ``[3, Lx/gx, Ly, Lz]`` is
+passed through the domain-decomposed operator and gathered on rank 0, where
+the result is compared with the pure-torch reference operator (U=I, periodic)
+on the same global vector. Used to localize failures of "distributed
+eigen-solves" to the operator layer or the Krylov layer.
 
-用法::
+Usage::
 
     srun --mpi=pmix --ntasks=2 python \\
         pyqcu/testing/python/conftest.laplacian_matvec_mpi.py --backend kupl

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QUDA Clover multigrid 单功能入口：验证 Clover 参考与 QDP 排布。"""
+"""QUDA Clover multigrid single-function entry: validates the Clover reference and QDP layout."""
 import torch
 import os
 from pyqcu.testing.quda.common import *

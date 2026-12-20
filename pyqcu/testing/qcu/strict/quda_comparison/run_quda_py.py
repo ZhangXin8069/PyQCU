@@ -1,9 +1,9 @@
-"""quda_comparison quda/PyQUDA 侧对照运行器（目标b 辅助目标a）。
+"""quda_comparison quda/PyQUDA-side comparison runner (target b auxiliary target a).
 
-前置：quda 编译安装至 $QUDA_INSTALL，PyQUDA 以 QUDA_PATH 指向该安装重装成功。
-用法：
+Prerequisite: quda built and installed to $QUDA_INSTALL, PyQUDA reinstalled successfully with QUDA_PATH pointing to that install.
+Usage:
   python pyqcu/testing/qcu/strict/quda_comparison/run_quda_py.py --case solve|mg|all [--nvec 24]
-对照输入：out/gauge_qdp_c64.npy 与 out/qcu_clover_solve.npz（由 run_qcu_ops.py 产出）。
+Comparison input: out/gauge_qdp_c64.npy and out/qcu_clover_solve.npz (produced by run_qcu_ops.py).
 """
 import argparse
 import os
@@ -44,12 +44,12 @@ def build_core(lat_xyzt):
 
 
 def make_info(core, lat_xyzt):
-    # t_boundary=+1（周期）与 PyQCU 一致；各向同性
+    # t_boundary=+1 (periodic) consistent with PyQCU; isotropic
     return core.LatticeInfo(list(lat_xyzt), 1, 1.0)
 
 
 def to_gauge_field(core, info, qdp_npy):
-    """qdp (mu,t,z,y,row,col) -> LatticeGauge（内部 eo 压缩）。"""
+    """qdp (mu,t,z,y,row,col) -> LatticeGauge (internal eo compression)."""
     import torch
     from pyquda.field import LatticeGauge
     eo = info.evenodd(np.ascontiguousarray(qdp_npy), True)
@@ -57,7 +57,7 @@ def to_gauge_field(core, info, qdp_npy):
 
 
 def to_fermion_field(core, info, scxyzt):
-    """PyQCU 全格点 (s,c,x,y,z,t) -> LatticeFermion。"""
+    """PyQCU full lattice (s,c,x,y,z,t) -> LatticeFermion."""
     import torch
     from pyquda.field import LatticeFermion
     tzyxsc = np.ascontiguousarray(np.transpose(scxyzt.astype(np.complex128),
@@ -67,19 +67,19 @@ def to_fermion_field(core, info, scxyzt):
 
 
 def field_to_scxyzt(info, f):
-    """LatticeFermion -> (s,c,x,y,z,t) numpy。"""
+    """LatticeFermion -> (s,c,x,y,z,t) numpy."""
     data = f.data.cpu().numpy() if hasattr(f.data, "cpu") else np.asarray(f.data)
     arr = np.asarray(info.lexico(data, False))  # (t,z,y,x,s,c)
     return np.ascontiguousarray(np.transpose(arr, (4, 5, 3, 2, 1, 0)))
 
 
 def reconstruct_full_b(b_eo):
-    """PyQCU [2,s,c,X,Y,Z,T/2] -> [s*c,X,Y,Z,T]。
+    """PyQCU [2,s,c,X,Y,Z,T/2] -> [s*c,X,Y,Z,T].
 
-    ``oooxyzt2poooxyzt`` 按四维 checkerboard
-    ``(X+Y+Z+T) % 2`` 展平后写入两个 parity 面；它不是只在某一
-    个坐标轴上交错。这里用同一掩码逆变换，避免跨库 b/x 比较被布局
-    重排污染。
+    ``oooxyzt2poooxyzt`` flattens by the 4D checkerboard
+    ``(X+Y+Z+T) % 2`` and writes into two parity planes; it is not merely interleaved along one
+    coordinate axis. Here the inverse transform uses the same mask, avoiding cross-library b/x comparison being polluted by layout
+    permutation.
     """
     p_, s_, c_, X_, Y_, Z_, T_half = b_eo.shape
     if p_ != 2:
@@ -106,7 +106,7 @@ def rel_diff(a, b):
 
 
 def _force_double(dirac):
-    """WSL2 映射原子受限：全链路 double，规避 clover 降精度 max_element 路径。"""
+    """WSL2 mapped atomics limited: full chain double, avoiding the clover reduced-precision max_element path."""
     from pyquda.enum_quda import QudaPrecision as P
     dirac.setPrecision(cuda=P.QUDA_DOUBLE_PRECISION, sloppy=P.QUDA_DOUBLE_PRECISION,
                        precondition=P.QUDA_DOUBLE_PRECISION,
@@ -127,10 +127,10 @@ def case_solve(core, lat, mass, tol, maxiter):
     qdp = np.load(OUT / "gauge_qdp_c64.npy")
     npz = np.load(OUT / "qcu_clover_solve.npz")
     b_full = reconstruct_full_b(npz["b_eo"])
-    x_qcu = reconstruct_full_b(npz["x_eo"])  # 同一布局恢复管线
+    x_qcu = reconstruct_full_b(npz["x_eo"])  # Same layout restoration pipeline
 
     info = make_info(core, lat)
-    # b_full: (s,c,X,y,z,T) → tzyxsc 给 quda evenodd
+    # b_full: (s,c,X,y,z,T) → tzyxsc for quda evenodd
     b_12 = np.ascontiguousarray(b_full.reshape(12, *lat))  # [12,X,Y,Z,T]
     tzyxsc = np.ascontiguousarray(np.transpose(b_12.astype(np.complex128), (4,3,2,1,0)))
     x_np = info.evenodd(tzyxsc, False)
@@ -144,12 +144,12 @@ def case_solve(core, lat, mass, tol, maxiter):
     except Exception as e:
         print("[solve] keep default inv_type:", e)
     if os.environ.get("DEV87_NO_CLOVER"):
-        # Wilson 纯 dslash 对照：绕开 loadClover 挂点（pyquda 0.10.54 的
-        # CloverWilsonDirac.loadClover 在本机构造即卡死，根因待查上游）
+        # Wilson pure dslash comparison: bypasses the loadClover hang point (pyquda 0.10.54's
+        # CloverWilsonDirac.loadClover hangs immediately on construction on this machine; upstream root cause pending)
         from pyquda.dirac.wilson import WilsonDirac
         wd = WilsonDirac(info, mass, tol, maxiter)
-        # gdb 定位: invertQuda 尾部 checkClover 因 inv_param 仍为 clover 型而
-        # 解引用未加载的 clover 指针 → SIGSEGV。显式降级为 WILSON 型跳过。
+        # gdb diagnosis: invertQuda tail checkClover still sees inv_param as clover type and
+        # dereferences an unloaded clover pointer → SIGSEGV. Explicitly downgrade to WILSON type to skip.
         from pyquda.enum_quda import QudaDiracType as _QDT
         wd.invert_param.dslash_type = _QDT.QUDA_WILSON_DIRAC
         wd.loadGauge(to_gauge_field(core, info, qdp))
@@ -192,7 +192,7 @@ def case_mg(core, lat, mass, tol, maxiter, nvec=24, block=(2, 2, 2, 2)):
         qdp = np.load(qdp_path)
         b_full = reconstruct_full_b(np.load(npz_path)["b_eo"])
     else:
-        # 格子不匹配（如 smoke）：内部生成随机规范+源，保持流程自洽
+        # Lattice mismatch (e.g. smoke): internally generate random gauge+source, keeping workflow self-consistent
         rng = np.random.default_rng(42)
         X, Y, Z, T = lat
         e3 = np.zeros((3, 3), dtype=np.complex128); e3[:] = np.eye(3)
@@ -231,15 +231,15 @@ def case_mg(core, lat, mass, tol, maxiter, nvec=24, block=(2, 2, 2, 2)):
     dirac = core.getClover(info, mass, tol, maxiter, clover_csw_t=1.0,
                            multigrid=geo_levels)
     try:
-        # nvec 经 Multigrid.setParam 覆盖为指定值（默认工厂为 24）
+        # nvec overridden by Multigrid.setParam to the specified value (default factory is 24)
         mg_obj = dirac.multigrid
         if mg_obj is not None and mg_obj.param is not None:
-            # PyQUDA 的 setParam 只接收 solver tolerance/平滑参数，
-            # n_vec 是 QudaMultigridParam 的独立属性。
+            # PyQUDA's setParam only accepts solver tolerance/smoothing parameters,
+            # n_vec is an independent attribute of QudaMultigridParam.
             mg_obj.param.n_vec = [nvec] * len(mg_obj.param.n_vec)
-            # 该 QUDA 构建的 MMA Y-hat 内核只实例化 N=12/48/64/128/192；
-            # Clover spin block=2 时 nvec=12 会形成 N=24，必须走 SIMT
-            # 粗算子路径，否则 setup 直接 MPI_ABORT。
+            # MMA Y-hat kernels in this QUDA build only instantiate N=12/48/64/128/192;
+            # with Clover spin block=2, nvec=12 yields N=24, which must use the SIMT
+            # coarse-operator path, otherwise setup directly MPI_ABORTs.
             mg_obj.param.setup_use_mma = [0] * len(mg_obj.param.setup_use_mma)
             mg_obj.param.dslash_use_mma = [0] * len(mg_obj.param.dslash_use_mma)
             mg_obj.param.transfer_use_mma = [0] * len(mg_obj.param.transfer_use_mma)
@@ -253,7 +253,7 @@ def case_mg(core, lat, mass, tol, maxiter, nvec=24, block=(2, 2, 2, 2)):
     x = dirac.invert(b)
     solve_s = time.perf_counter() - t0
     ip = dirac.invert_param
-    # 解一致性导出：与 PyQCU 同 b 的 MG 解对照（归一化 m+4）
+    # Solution-consistency export: MG solution compared on same b as PyQCU (m+4 normalization)
     try:
         yd = x.data.cpu().numpy() if hasattr(x.data, "cpu") else np.asarray(x.data)
         y_lex = np.asarray(info.lexico(np.ascontiguousarray(yd), False))
@@ -278,7 +278,7 @@ def case_mg(core, lat, mass, tol, maxiter, nvec=24, block=(2, 2, 2, 2)):
 
 
 def case_opcmp(core, lat, mass, random_gauge=False):
-    """单位/随机规范下 M 算子级对比（G2/G3 锚点）：quda MatQuda vs PyQCU give_wilson(+clover)。"""
+    """Operator-level comparison of M under unit/random gauge (G2/G3 anchors): quda MatQuda vs PyQCU give_wilson(+clover)."""
     import torch
     from pyqcu import tools
     from pyqcu.torch import dslash
@@ -318,7 +318,7 @@ def case_opcmp(core, lat, mass, random_gauge=False):
     y_quda = torch.from_numpy(np.ascontiguousarray(y_np)).to("cuda").to(torch.complex64)
     nb = float(tools.norm(y_quda))
     rd = float(tools.norm((y_pyqcu - y_quda).ravel()) / nb)
-    # 线性回归 y_q ?= c1*y_p + c2*src（判约定差：对角/跃迁系数）
+    # Linear regression y_q ?= c1*y_p + c2*src (determine convention differences: diagonal/hopping coefficients)
     Ap = np.stack([part_src.ravel().cpu().numpy(),
                    part_hop.ravel().cpu().numpy(),
                    part_clov.ravel().cpu().numpy()], axis=1)
@@ -342,7 +342,7 @@ def case_opcmp(core, lat, mass, random_gauge=False):
 
 
 def main():
-    import torch  # noqa: F401  (backend=torch 时 pyquda 内部使用)
+    import torch  # noqa: F401  (used internally by pyquda when backend=torch)
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", default="all", choices=["solve", "mg", "opcmp", "all"])
     ap.add_argument("--lat", type=int, nargs=4, default=[16, 32, 32, 48])

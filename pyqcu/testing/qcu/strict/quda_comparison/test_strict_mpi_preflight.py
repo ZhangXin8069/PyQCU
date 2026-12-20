@@ -361,7 +361,7 @@ def test_production_constructor_accepts_distributed_setup_modes(setup_mode):
 )
 def test_two_rank_x_t_topologies_validate_and_collectively_reject_mismatch(
         process_grid):
-    # x/t 分区现在具备完整 capability，合法拓扑在 setup 前通过。
+    # x/t partitioning now has full capability; valid topology passes before setup.
     valid = collective_validate_strict_mpi(
         WORLD,
         process_grid=process_grid,
@@ -374,8 +374,8 @@ def test_two_rank_x_t_topologies_validate_and_collectively_reject_mismatch(
     assert valid.backend_ready
     valid.require_backend_ready()
 
-    # 只让 rank 0 带入错误 parity convention。collective preflight 必须让
-    # rank 1 也在同一 allgather 后抛出完全相同的错误，不能进入后端。
+    # Let only rank 0 carry a wrong parity convention. Collective preflight must make
+    # rank 1 also raise the exact same error after the same allgather, and not enter the backend.
     local_parity = (1, 0) if WORLD.Get_rank() == 0 else (0, 0)
     with pytest.raises(StrictMpiPreflightError) as caught:
         collective_validate_strict_mpi(
@@ -537,7 +537,7 @@ def test_strict_global_reduction_numeric_gate(
     # threshold-consistency Allgather before the two numerical reductions.
     assert calls == (0 if active == 1 else 4)
 
-    # 每个 rank 必须从同一全局 Arnoldi/真残差标量导出同一停机决定。
+    # Every rank must derive the same stopping decision from the same global Arnoldi/true-residual scalars.
     gathered = WORLD.allgather(result)
     assert len(set(gathered)) == 1
 

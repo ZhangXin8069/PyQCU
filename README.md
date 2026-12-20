@@ -55,6 +55,76 @@ PYQCU_BUILD_BACKEND=kupl PYQCU_REQUIRE_NATIVE=1 pip install pyqcu # hard error i
 PYQCU_BUILD_BACKEND=cuda pip install pyqcu                       # KUPL + CUDA/DCU
 ```
 
+## Root shortcut API
+
+Every production entry point is a top-level shortcut on `pyqcu` with the
+uniform four-stage lifecycle `give(...) -> init() -> run() -> end()`.  Input
+and output tensors stay caller-owned; the facade holds the lists by reference
+and `run()` reads their current contents, so inputs/outputs may be replaced
+between `init()` and `end()`.
+
+| Shortcut | Purpose |
+|---|---|
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`) |
+| `pyqcu.matvec` / `pyqcu.dirac_matvec` | full Wilson-Clover dslash, `backend="torch"|"kupl"|"cuda"` |
+| `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
+| `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |
+| `pyqcu.stout_smear` | multi-gauge stout smearing, three backends |
+
+The 87 root production helpers (`pyqcu.get_*` / `pyqcu.save_*`) cover
+LIME/QDP/PyQUDA/HDF5/NPY I/O, parity/layout conversion, local/global gathers,
+rank geometry, sources, spatial gauge slices, Laplace eigen lists,
+perambulators (`SSEN`, `tSSEE`/`TSSEE`) and 12SC propagators, spin-basis `V`,
+momentum phases, gamma matrices, boundary phases, norms and file hashes.
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = [torch.zeros_like(b)]
+mv = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=residual,
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+mv.init()
+mv.run()
+mv.end()
+difference = residual[0] - b
+assert math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(difference)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
+```
+
+See `docs/en/quickstart.md`, `docs/en/production.md` and `docs/en/usage.md` for complete root
+examples across Torch, KUPL and CUDA/DCU.
+
 ## Run a production solve
 
 The user guide is complete, runnable programs:
@@ -103,7 +173,10 @@ atomic batch HDF5 dataset `[batch, spin, color, X, Y, Z, T]`.
 
 The production solver in the source checkout is
 `pyqcu/testing/simple/mpi/worker.py`; it adds LIME input, native multi-level
-cache build/reuse, and the full JSON ledger.
+cache build/reuse, and the full JSON ledger.  Python embedding should use the
+root shortcuts `pyqcu.mrhs`, `pyqcu.matvec`, `pyqcu.laplace_matvec`,
+`pyqcu.laplace_eigen`, `pyqcu.stout_smear` and the `pyqcu.get_*` / `pyqcu.save_*`
+helpers documented in the quickstart, production and usage pages.
 
 ## Autotune the solver configuration
 
@@ -160,9 +233,10 @@ For a complex128 field pass a Python float or a float64 scalar to the Clover
 coefficient; a default float32 tensor scalar rounds it by about `2**-27`.
 
 PyQUDA/QDP gauge, source, dest, and Laplace-eigenvector files (`.lime`, `.npy`,
-`.npz`, full or parity-compressed) convert to/from the PyQCU HDF5 layout with
-`pyqcu.tools.read_gauge`/`write_gauge`, `read_fermion`/`write_fermion`, and
-`read_laplace_eigen`/`write_laplace_eigen`, or the
+`.npz`, full or parity-compressed) convert to/from PyQCU layouts with root
+helpers such as `get_whole_gauge_in_CCDXYZT_from_lime_gauge_in_TZYXSCC`,
+`save_whole_gauge_in_CCDXYZT_to_hdf5_gauge_in_CCDXYZT`,
+`get_whole_fermion_in_SCXYZT_from_whole_fermion_in_TZYXSC` and the
 `python -m pyqcu.tools.convert` CLI. See the conversion and **true
 multigrid (level >= 2)** pages in the user guide.
 

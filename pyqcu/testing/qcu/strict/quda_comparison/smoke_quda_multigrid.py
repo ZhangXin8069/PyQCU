@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""8^4 单 rank QUDA Clover-MultiGrid Nc=24 setup-only 快速闸门。
+"""8^4 single-rank QUDA Clover-MultiGrid Nc=24 setup-only fast gate.
 
-本脚本只构造单位规范场并调用 ``dirac.loadGauge``。对 Clover-Wilson 来说，
-这一步会建立 QUDA 的 MultiGrid 层级和粗算子；脚本不会调用 ``invert``，因此
-输出的 ``setup_seconds`` 不含任何求解时间。所有会影响本闸门的参数都在 setup
-前以整列 ``setattr`` 写回并立即读回，setup 后再读回一次，避免 PyQUDA 的
-“数组 getter 返回副本”造成静默配置失败。
+This script only constructs a unit gauge field and calls ``dirac.loadGauge``. For Clover-Wilson, this
+step builds QUDA's MultiGrid hierarchy and coarse operator; the script does not call ``invert``, so
+the output ``setup_seconds`` contains no solve time. All parameters affecting this gate are written back as whole-column
+``setattr`` and immediately read back before setup, and read back once after setup, avoiding PyQUDA's
+"array getter returns a copy" causing silent configuration failure.
 
-QUDA 的 QudaMultigridParam 没有独立的 ``coarse_spin`` 成员。Clover-Wilson
-默认细自旋为 4，``spin_block_size[0]=2`` 因而表示
-``coarse_spin = 4 / 2 = 2``，对应第一粗层颜色
-``coarse_color = n_vec[0] * coarse_spin = 12 * 2 = 24``。
+QUDA's QudaMultigridParam has no separate ``coarse_spin`` member. Clover-Wilson
+defaults to fine spin 4, so ``spin_block_size[0]=2`` means
+``coarse_spin = 4 / 2 = 2``, corresponding to first coarse-level color
+``coarse_color = n_vec[0] * coarse_spin = 12 * 2 = 24``.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ _CLOVER_PRECISION_FIELDS = tuple(f"clover_{field}" for field in _PRECISION_FIELD
 
 
 class SmokeFailure(RuntimeError):
-    """可写入 JSON 的前置、配置或 setup 闸门失败。"""
+    """Precondition/configuration/setup gate failure recordable as JSON."""
 
     def __init__(self, code: str, detail: str):
         super().__init__(detail)
@@ -108,7 +108,7 @@ def _file_summary(path: Path) -> dict[str, Any]:
 
 
 def _load_bench_helpers() -> Any:
-    """加载 benchmark 的标准库 helper；此时仍不导入 PyQUDA/CUDA。"""
+    """Load benchmark standard-library helpers; PyQUDA/CUDA are still not imported at this point."""
     text = str(HERE)
     if text not in sys.path:
         sys.path.insert(0, text)
@@ -175,14 +175,14 @@ def _quda_prefix_and_library() -> tuple[Path, Path]:
 
 
 def _unit_gauge_qdp(np: Any, lattice: Sequence[int] = LATTICE) -> Any:
-    """返回连续 QDP host gauge ``(mu,t,z,y,x,row,col)``，恒为 complex128。"""
+    """Return contiguous QDP host gauge ``(mu,t,z,y,x,row,col)``, always complex128."""
     x, y, z, t = (int(value) for value in lattice)
     eye = np.eye(3, dtype=np.complex128)
     return np.ascontiguousarray(np.broadcast_to(eye, (4, t, z, y, x, 3, 3)))
 
 
 def _normalise(value: Any) -> Any:
-    """把 QUDA enum、bytes、嵌套数组变为可比较/可 JSON 化的值。"""
+    """Convert QUDA enum, bytes, nested arrays into comparable/JSON-serializable values."""
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).split(b"\0", 1)[0].decode("utf-8", errors="replace")
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -217,7 +217,7 @@ def _read_array(target: Any, field: str) -> list[Any]:
 
 
 def _set_whole_array(target: Any, field: str, values: Sequence[Any]) -> list[Any]:
-    """整列 ``setattr``，随后整列读回并比较，而不是修改 getter 的副本。"""
+    """Whole-column ``setattr``, then whole-column readback and comparison, instead of modifying a getter copy."""
     expected = copy.deepcopy(list(values))
     if not hasattr(target, field):
         raise SmokeFailure("quda_param_missing", field)
@@ -239,7 +239,7 @@ def _set_whole_array(target: Any, field: str, values: Sequence[Any]) -> list[Any
 
 def _set_array_item_whole_column(
         target: Any, field: str, index: int, value: Any) -> list[Any]:
-    """修改一项但仍整列写回/整列读回，覆盖 PyQUDA getter-copy 语义。"""
+    """Modify one item but still write/read back the whole column, covering PyQUDA getter-copy semantics."""
     column = _read_array(target, field)
     if index < 0 or index >= len(column):
         raise SmokeFailure(
@@ -277,7 +277,7 @@ def _replace_geometry_prefix(row: Sequence[Any], prefix: Sequence[int]) -> list[
 def _configure_multigrid(
         mg_param: Any, *, boolean_false: Any, boolean_true: Any,
         compute_null_vector_yes: Any) -> dict[str, Any]:
-    """配置一层 fine->coarse 转移，并记录每次整列写回的即时结果。"""
+    """Configure one fine->coarse transfer layer and record the immediate result of each whole-column writeback."""
     writes: dict[str, Any] = {}
     writes["n_level"] = _set_scalar(mg_param, "n_level", LEVELS)
 
@@ -288,7 +288,7 @@ def _configure_multigrid(
             f"expected {LEVELS} geometry rows, got {len(geometry)}")
     desired_geometry = copy.deepcopy(geometry)
     desired_geometry[0] = _replace_geometry_prefix(desired_geometry[0], BLOCK)
-    # QUDA 的 terminal geometry 是 block 后的粗格尺寸，而不是 fine lattice。
+    # QUDA's terminal geometry is the coarse lattice size after blocking, not the fine lattice.
     desired_geometry[1] = _replace_geometry_prefix(
         desired_geometry[1], COARSE_LATTICE)
     writes["geo_block_size"] = _set_whole_array(
@@ -555,7 +555,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     resource = _resource_path(args.resource_path)
     rank = _single_rank_report()
 
-    # WSL2 guard/QMP 必须先于 PyQUDA import；两者均复用正式 benchmark helper。
+    # WSL2 guard/QMP must precede PyQUDA import; both reuse official benchmark helpers.
     bench = _load_bench_helpers()
     try:
         reduction_runtime = bench._prepare_quda_reduction_runtime()
@@ -567,7 +567,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     runtime_evidence = dict(reduction_runtime)
     runtime_evidence["qmp"] = qmp_runtime
 
-    # 直到 QMP 初始化并通过 V100 guard 后才导入 CUDA/PyQUDA。
+    # Import CUDA/PyQUDA only after QMP initialization and passing the V100 guard.
     import numpy as np
     import torch
 
@@ -578,7 +578,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     from pyquda.enum_quda import QudaBoolean, QudaComputeNullVector, QudaPrecision
     from pyquda.field import LatticeGauge
 
-    resource.mkdir(parents=True, exist_ok=True)  # 闸门不删除 tuning/resource 文件
+    resource.mkdir(parents=True, exist_ok=True)  # Gate does not delete tuning/resource files
     torch.cuda.synchronize(device)
     runtime_started = time.perf_counter()
     pyquda.init(
@@ -599,7 +599,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     info = core.LatticeInfo(list(LATTICE), 1, 1.0)
     input_started = time.perf_counter()
     gauge_eo = np.ascontiguousarray(info.evenodd(qdp, True))
-    # 即使设备精度为 single，这里的 QDP host staging 仍保持 complex128。
+    # Even when device precision is single, QDP host staging here remains complex128.
     gauge_field = LatticeGauge(
         info, 4, torch.from_numpy(gauge_eo).to(device))
     input_seconds = time.perf_counter() - input_started
@@ -643,11 +643,11 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         dirac.loadGauge(gauge_field)
         torch.cuda.synchronize(device)
         setup_seconds = time.perf_counter() - setup_started
-        # 这是 setup 后的第二次读回，所有 PASS 判断均只依据此快照。
+        # This is the second readback after setup; all PASS decisions are based only on this snapshot.
         after = _snapshot_multigrid(mg_param)
         precision_after = _snapshot_precision(dirac, mg_param)
-        # 在释放 QUDA 层级前采样，避免把 cleanup 后的较小 allocator 数值
-        # 误标为 setup 后驻留量；cleanup 仍不计入 setup_seconds。
+        # Sample before releasing the QUDA hierarchy, avoiding marking smaller post-cleanup allocator numbers
+        # as post-setup residency; cleanup is still not counted in setup_seconds.
         memory_after_setup = {
             "cuda_allocated_bytes": int(torch.cuda.memory_allocated(device)),
             "cuda_reserved_bytes": int(torch.cuda.memory_reserved(device)),

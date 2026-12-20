@@ -11,16 +11,16 @@ if __name__ == "__main__":
     rank = comm.Get_rank()
     size = comm.Get_size()
 
-    # 创建共享变量
+    # Create shared variable
     shared_variable = multiprocessing.Value("i", 0)
 
-    # 在共享变量中存储数据
+    # Store data in the shared variable
     shared_variable.value = 0
 
-    # 启动并行函数
+    # Start the parallel function
     parallel_function(rank, shared_variable)
 
-    # 等待所有进程完成
+    # Wait for all processes to finish
     comm.Barrier()
 
     if rank == 0:

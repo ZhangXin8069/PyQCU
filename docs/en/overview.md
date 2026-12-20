@@ -1,6 +1,6 @@
 # Overview
 
-This release is PyQCU 0.3.0.
+This release is PyQCU 0.3.1.
 
 PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
 Krylov solves, Legacy multigrid hierarchies, and 3D Laplacian eigenpairs on a
@@ -15,6 +15,28 @@ program drives three kernels:
 
 The Torch kernel is always available. KUPL and CUDA/DCU are optional native
 libraries; `python -m pyqcu --json` reports whether each was found.
+
+## What's new in 0.3.1
+
+* **Root-API documentation**: every user-facing guide, README and overview now
+  uses the root shortcuts (`pyqcu.mrhs`, `pyqcu.matvec`, `pyqcu.laplace_matvec`,
+  `pyqcu.laplace_eigen`, `pyqcu.stout_smear`, and root production helpers) as
+  its runnable examples, with synchronized Chinese/English fenced code blocks.
+* **Torch Legacy-MG gaps closed**: parity hierarchies now consume the shared
+  33-tensor `lonv/hnn/hdg/sit` coarse cache (`coarse_assets`), and
+  `LegacyMultigrid` exposes `outer_solver="fgmres"` — FGMRES(10) with
+  native-style MR pre/post-smoothed V-cycle (`mu_pre=0, mu_post=20`).
+* **Root `pyqcu.mrhs` expanded**: Torch `support_parity`, `outer="fgmres"`,
+  `mu_pre/mu_post`, `coarse_assets`, and standalone `mixed_precision=True`;
+  native `kupl`/`cuda` `levels=1` shared-setup Clover BiCGStab with optional
+  `mixed_precision=True` (native `levels>=2` remains checkout-driver-only).
+* **Cross-node validation**: 8 ranks over 2 nodes passed Torch, KUPL and CUDA
+  facade comparisons, Laplacian eigenpairs, and native MRHS solves; 4-rank
+  same-node facade gate and unit contracts passed.
+* **Language convention**: first-party code comments/docstrings use English;
+  docs/logs/skills remain Chinese-first; README and ReadTheDocs stay bilingual.
+* **Audit ledger**: audited submodules carry the literal `[PASS-v20261220]`
+  marker in `logs/v20261220.txt`; unaudited areas remain explicitly open.
 
 ## What's new in 0.3.0
 
@@ -58,6 +80,122 @@ libraries; `python -m pyqcu --json` reports whether each was found.
 
 See {doc}`production` for the CLI examples and {doc}`install` for the environment
 variables.
+
+## Root shortcut example
+
+All five production facades and the production layout helpers are exported
+directly on the top-level package.  They follow the same four-stage lifecycle
+`give(...) -> init() -> run() -> end()`; input/output lists are held by
+reference and may be replaced between `init()` and `end()`:
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+smeared = [torch.zeros_like(U)]
+smear = pyqcu.stout_smear().give(
+    local_gauge_out_list_in_CCDxyzt=smeared,
+    local_gauge_in_list_in_CCDxyzt=[U],
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    stout_smear_batch=1, backend="torch", nstep=1, rho=0.125,
+)
+smear.init()
+smear.run()
+smear.end()
+field = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+image = [torch.zeros_like(field)]
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=image,
+    local_fermion_in_list_in_SCxyzt=[field],
+    local_gauge_in_CCDxyzt=smeared[0],
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=0.05, csw=1.160920226, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+assert pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(image[0]) > 0.0
+assert float((smeared[0] - U).abs().max()) > 0.0
+```
+
+## Root shortcut API
+
+Every production entry point is a top-level shortcut on `pyqcu` with the
+uniform four-stage lifecycle `give(...) -> init() -> run() -> end()`.  Input
+and output tensors stay caller-owned; the facade holds the lists by reference
+and `run()` reads their current contents, so inputs/outputs may be replaced
+between `init()` and `end()`.
+
+| Shortcut | Purpose |
+|---|---|
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`) |
+| `pyqcu.matvec` / `pyqcu.dirac_matvec` | full Wilson-Clover dslash, `backend="torch"|"kupl"|"cuda"` |
+| `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
+| `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |
+| `pyqcu.stout_smear` | multi-gauge stout smearing, three backends |
+
+The 87 root production helpers (`pyqcu.get_*` / `pyqcu.save_*`) cover
+LIME/QDP/PyQUDA/HDF5/NPY I/O, parity/layout conversion, local/global gathers,
+rank geometry, sources, spatial gauge slices, Laplace eigen lists,
+perambulators (`SSEN`, `tSSEE`/`TSSEE`) and 12SC propagators, spin-basis `V`,
+momentum phases, gamma matrices, boundary phases, norms and file hashes.
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = [torch.zeros_like(b)]
+mv = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=residual,
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+mv.init()
+mv.run()
+mv.end()
+difference = residual[0] - b
+assert math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(difference)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
+```
+
+See {doc}`quickstart`, {doc}`production` and {doc}`usage` for complete root
+examples across Torch, KUPL and CUDA/DCU.
 
 ## Data layout
 

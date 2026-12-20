@@ -1,6 +1,6 @@
 import sys
 lqcd_analysis = "../../"
-sys.path.append(lqcd_analysis) 
+sys.path.append(lqcd_analysis)
 import include
 from include.include_phys import gamma
 import pickle
@@ -28,10 +28,10 @@ def print_dict_structure_with_types(d, indent=0):
             print_dict_structure_with_types(value, indent + 1)
         elif isinstance(value, (list, tuple, set)):
             print(f"{type(value).__name__}[{len(value)}]")
-            if value and isinstance(value[0], (dict, list, tuple, set)):  # 如果元素仍可递归
+            if value and isinstance(value[0], (dict, list, tuple, set)):  # If the element can still be recursed
                 print_dict_structure_with_types({f"[{i}]": v for i, v in enumerate(value)}, indent + 1)
         else:
-            print(type(value).__name__)  
+            print(type(value).__name__)
 
 def main():
 
@@ -41,14 +41,14 @@ def main():
     #! initail operator
     vdv_src  = np.random.random((50,50))
     vdv_snk  = np.random.random((50,50))
-    vvv_src  = np.random.random((50,50,50)) 
-    vvv_snk  = np.random.random((50,50,50)) 
+    vvv_src  = np.random.random((50,50,50))
+    vvv_snk  = np.random.random((50,50,50))
 
     peram_u  =  np.random.random((4,4,50,50))
     peram_d  =  peram_u
 
     cal = include.Contract_BLD(Nex=50,tnotes=[0,1])
-    
+
     cal.add_perambulator(peram=peram_u,flv='u',t=[0,1])
     cal.add_perambulator(peram=peram_u,flv='u',t=[0,0])
     cal.add_perambulator(peram=peram_u,flv='u',t=[1,1])
@@ -57,7 +57,7 @@ def main():
     cal.add_perambulator(peram=peram_d,flv='d',t=[1,1])
     cal.add_perambulator(peram=peram_d,flv='s',t=[0,0])
     print_dict_structure_with_types(cal.peram_lib)
-    
+
     # cal.add_operator("N_snk",vvv_snk,[1,2,3]  ,['','',''], t=1)
     cal.add_operator( "N_snk",  vvv_snk, 'u1u2d3',     t=1)
     cal.add_dirac_contract([2,3],gamma(5))
@@ -84,13 +84,13 @@ def main():
     _re = {  }
     # print(_re)
 
-    for branch in branches: 
+    for branch in branches:
         # print(branch)
         sqlist = branch2list(branch)
         # print(sqlist)
         _re[branch] = cal.contract_by_indices(sqlist)
     pickle.dump(_re,open('contract_result.pkl','wb'))
-    for key,value in _re.items():  
+    for key,value in _re.items():
         print(f"{key}:\n{value}\n")
 
 

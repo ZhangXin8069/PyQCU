@@ -14,7 +14,7 @@ class BLD_Operator():
         comm,mpisize, rank = MPI_init(1)
         self.Neig = Neig
         self.Nrv  = Nrv
-        if SaloVec is None: 
+        if SaloVec is None:
             self.Lx =  Lx
             self.size = [Lx, Lx, Lx, Lx]
         else:
@@ -35,7 +35,7 @@ class BLD_Operator():
         vzdv_new = numpy.zeros_like(vzdv,dtype=complex)
 
         if Nrv==0:
-            w0 = 0           
+            w0 = 0
             w1 = 0
         elif Nrv==1:
             w0 = (Nv - Neig)/Nrv
@@ -44,7 +44,7 @@ class BLD_Operator():
             w0 = (Nv - Neig)/Nrv
             w1 = (Nv - Neig - 1)/( Nrv - 1 )
 
-            
+
         for i in range(Neig+Nrv):
             for j in range(Neig+Nrv):
                 if i<Neig and j<Neig:
@@ -55,7 +55,7 @@ class BLD_Operator():
                     w = w0*w1
                 else:
                     raise ValueError
-                vzdv_new[:,i,j] = w * vzdv[:,i,j]  
+                vzdv_new[:,i,j] = w * vzdv[:,i,j]
 
         return vzdv_new
 
@@ -67,7 +67,7 @@ class BLD_Operator():
         vzdv_new = numpy.zeros_like(vzdv,dtype=complex)
 
         if Nrv==0:
-            w0 = 0           
+            w0 = 0
             w1 = 0
         elif Nrv==1:
             w0 = (Nv - Neig)/Nrv
@@ -76,7 +76,7 @@ class BLD_Operator():
             w0 = (Nv - Neig)/Nrv
             w1 = (Nv - Neig - 1)/( Nrv - 1 )
 
-            
+
         for i in range(Neig+Nrv):
             for j in range(Neig+Nrv):
                 if i<Neig and j<Neig:
@@ -87,7 +87,7 @@ class BLD_Operator():
                     w = 0
                 else:
                     raise ValueError
-                vzdv_new[:,i,j] = w * vzdv[:,i,j]  
+                vzdv_new[:,i,j] = w * vzdv[:,i,j]
 
         return vzdv_new
 
@@ -100,16 +100,16 @@ class BLD_Operator():
         MPI_print(f"===>add wight \t Nv={Nv} \t Neig={Neig} \t Nrv={Nrv}<===")
 
         if Nrv==0:
-            w0 = 0           
+            w0 = 0
             w1 = 0
-        else: 
+        else:
             w0 = (Nv - Neig)/Nrv
         for i in range(Neig+Nrv):
             for j in range(Neig+Nrv):
                 if i<Neig and j<Neig: w = 1
                 elif ( (i>=Neig and j<Neig ) or (i<Neig and j>=Neig) ):  w = w0
                 else: w = w0**2
-                vzdv_new[:,i,j] = w * vzdv[:,i,j]  
+                vzdv_new[:,i,j] = w * vzdv[:,i,j]
         return vzdv_new[:,:(Neig+Nrv),:(Neig+Nrv)]
 
 
@@ -133,21 +133,21 @@ class BLD_Operator():
 
         def VDV_contract( ):
             mom = np.array([Pz, Py, Px])
-            # coordinates vector 
+            # coordinates vector
             z,y,x = np.meshgrid(np.arange(Nz), np.arange(Ny), np.arange(Nx), indexing='ij')
             cords = np.stack((z,y,x), axis=-1)
-            phase = np.exp(-2*1j*np.pi/Nx*contract("zyxv,v->zyx", cords, mom)) 
+            phase = np.exp(-2*1j*np.pi/Nx*contract("zyxv,v->zyx", cords, mom))
             phase_x = np.concatenate( (phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1)),axis=3)
-            # vdv_t = contract("azyxc,zyxc,bzyxc->ab", backend.asarray(eig_cp).conj(),backend.asarray(phase_x),backend.asarray(eig_cp)) 
+            # vdv_t = contract("azyxc,zyxc,bzyxc->ab", backend.asarray(eig_cp).conj(),backend.asarray(phase_x),backend.asarray(eig_cp))
             vdv_t = backend.zeros((ne,ne),dtype=complex)
             for x in range(Nx):
                 vx = backend.asarray(eig_cp[...,x,:])
                 vdv_t += contract(
-                            "azyc,zyc,bzyc->ab", 
+                            "azyc,zyc,bzyc->ab",
                             vx.conj(),
                             backend.asarray(phase_x[...,x,:]),
                             vx
-                        ) 
+                        )
             if backend==cupy: vdv_t = vdv_t.get()
             return vdv_t
 
@@ -181,28 +181,28 @@ class BLD_Operator():
 
             def VDV_contrac( ):
                 mom = np.array([Pz, Py, Px])
-                # coordinates vector 
+                # coordinates vector
                 z,y,x = np.meshgrid(np.arange(Nz), np.arange(Ny), np.arange(Nx), indexing='ij')
                 cords = np.stack((z,y,x), axis=-1)
-                phase = np.exp(-2*1j*np.pi/Nx*contract("zyxv,v->zyx", cords, mom)) 
+                phase = np.exp(-2*1j*np.pi/Nx*contract("zyxv,v->zyx", cords, mom))
                 phase_x = np.concatenate((phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1),phase.reshape(Nz,Ny,Nx,1)),axis=3)
                 phase_x_backend = backend.asarray(phase_x)
-                # vdv_t = contract("azyxc,zyxc,bzyxc->ab", backend.asarray(eig_cp).conj(),backend.asarray(phase_x),backend.asarray(eig_cp)) 
+                # vdv_t = contract("azyxc,zyxc,bzyxc->ab", backend.asarray(eig_cp).conj(),backend.asarray(phase_x),backend.asarray(eig_cp))
                 vdv_t = backend.zeros((ne,ne),dtype=complex)
                 for x in range(Nx):
                     vx = backend.asarray(eig_cp[...,x,:])
-                     
+
                     # vdv_t += contract(
-                    #             "azyc,zyc,bzyc->ab", 
+                    #             "azyc,zyc,bzyc->ab",
                     #             backend.asarray(eig_cp[...,x,:]).conj(),
                     #             backend.asarray(phase_x[...,x,:]),
                     #             backend.asarray(eig_cp[...,x,:])
-                    #         ) 
+                    #         )
 
                     vdv_t += contract(
-                                "azyc,            zyc,                bzyc->ab", 
+                                "azyc,            zyc,                bzyc->ab",
                                 vx.conj(),  phase_x_backend[...,x,:],   vx
-                            ) 
+                            )
 
                 if backend==cupy: vdv_t = vdv_t.get()
                 return vdv_t
@@ -211,7 +211,7 @@ class BLD_Operator():
             del eig_cp
             return  vdv
 
-        vdv = numpy.zeros((Lt,nw,nw), dtype=complex) 
+        vdv = numpy.zeros((Lt,nw,nw), dtype=complex)
         for it in range(Lt):
             t = rank*Lt+it
             vdv[it] = vdv_t( nw, t, Px=Plist[0],Py=Plist[1],Pz=Plist[2])
@@ -304,7 +304,7 @@ class BLD_Operator():
         nt = self.size[3]
         Lt = nt//mpisize
         nx = self.size[0]
-        
+
         t0 = timer()
         MPI_print(general.get_func_name(),f": calculate VVV with mpisize={mpisize} under {ne} vectors......\n")
         if ne ==-1: ne = self.Ne
@@ -312,7 +312,7 @@ class BLD_Operator():
         faker_phase =  backend.zeros((nx,nx),dtype=complex)
         faker_vec   =  backend.zeros((ne,nx,nx),dtype=complex)
         optimal_path, path_info = opt_einsum.contract_path(
-            "zy,azy,bzy,czy->abc", faker_phase, faker_vec,faker_vec,faker_vec, 
+            "zy,azy,bzy,czy->abc", faker_phase, faker_vec,faker_vec,faker_vec,
             optimize='optimal'  # 'greedy'，'optimal'
         )
 
@@ -397,14 +397,14 @@ class BLD_Operator():
             # break
         ##gather data to root
         if gather==1:
-            if rank == 0: 
-                for process in range(1, mpisize): 
+            if rank == 0:
+                for process in range(1, mpisize):
                     vvv_allt = np.concatenate( (vvv_allt , comm.recv(source=process, tag=284)),axis=0)
-            else: 
+            else:
                 comm.send(vvv_allt,dest=0,tag=284)
                 vvv_allt = None
         MPI_print("Return vvv with shape ",vvv_allt.shape,f" with time {timer()-t0} secs.")
-        if backend ==cupy:  
+        if backend ==cupy:
             general.get_gpu_memory()
             general.GPU_clear()
 
@@ -548,12 +548,12 @@ class BLD_Operator():
         Lt = nt//mpisize
         nx = self.size[0]
 
-        VOV = backend.zeros((Lt,nw,nw), dtype=complex) 
+        VOV = backend.zeros((Lt,nw,nw), dtype=complex)
         _vec_field  = numpy.zeros((nw,Lt,nx,nx,nx,3),dtype=complex)
         for it in range(Lt):
             t_g = rank*Lt + it
             _vec_field[:,it,:] = self.vec.load_eigenField_t(t_g)[:nw]
-        
+
         _vec_sf    = numpy.zeros_like(_vec_field)
         for ie in range(nw):  _vec_sf[ie] = shift.shift_4d_MPIT( gauge_field, _vec_field[ie,...], direc, int(z) )
         for it in range(Lt):
@@ -588,15 +588,15 @@ class BLD_Operator():
         Lt = nt//mpisize
         nx = self.size[0]
 
-        VzdV = backend.zeros((Lt,nw,nw), dtype=complex) 
+        VzdV = backend.zeros((Lt,nw,nw), dtype=complex)
         for it in range(Lt):
             t = rank*Lt+it
             _vec_field = self.vec.load_eigenField_t(t)[:nw]
             # _vec_field = cupy.asarray( vec_field[:nw,t]  )
             _vec_sf    = backend.zeros_like(_vec_field)
             for ie in range(nw):
-                _vec_sf[ie] = shift.shift_3d( 
-                    gauge_field[:,it,...], _vec_field[ie,...], direc, int(z) 
+                _vec_sf[ie] = shift.shift_3d(
+                    gauge_field[:,it,...], _vec_field[ie,...], direc, int(z)
                 )
             VzdV[it]  = contract(
                     "azyxc,bzyxc->ab",
@@ -654,7 +654,7 @@ class BLD_Operator():
 
         z_list = list(range(-zmax,zmax+1))
 
-        VzdV = numpy.zeros((len(z_list),Lt,nw,nw), dtype=complex) 
+        VzdV = numpy.zeros((len(z_list),Lt,nw,nw), dtype=complex)
         for it in range(Lt):
             t = rank*Lt+it
             _vec_field = self.vec.load_eigenField_t(t)[:nw]
@@ -691,14 +691,14 @@ class BLD_Operator():
 
         def filter_greater_than_b(arr, b):
             import numpy as np
-            np_arr = np.array(arr)  
-            return np_arr[np_arr >= b].flatten()  
+            np_arr = np.array(arr)
+            return np_arr[np_arr >= b].flatten()
 
         ne = self.Neig
 
         nv = (3* self.size[0]**3-ne)
         if nst ==0:
-            w0,w1,w2,w3 = 0,0,0,0             
+            w0,w1,w2,w3 = 0,0,0,0
         else:
             w0 =  nv/nst
             w1 =  (nv-1)/(nst-1)
@@ -719,7 +719,7 @@ class BLD_Operator():
             if   (i==j and j==k): return w0
             elif (i!=j and j!=k and i!=k): return w0*w1*w2
             else:    return w0*w1*w2
-        
+
         def w4d(i,j,k,l):
 
             def classify_four_dim_indices():
@@ -727,7 +727,7 @@ class BLD_Operator():
                 from collections import Counter
                 # Then use collections.Counter()
                 counts = Counter([i, j, k, l])
-                freq = sorted(counts.values(), reverse=True)  # 按出现次数降序排列
+                freq = sorted(counts.values(), reverse=True)  # Sort in descending order by occurrence count
 
                 if freq[0] == 4:                                       return 1  #? i=j=k=l
                 elif freq[0] == 3:                                     return 2  #? i=j=k!=l
@@ -739,15 +739,15 @@ class BLD_Operator():
             elif (ca == 2 or ca ==3): return w0*w1
             elif (ca==4): return w0*w1*w2
             else: return w0*w1*w2*w3
-        
-        if D == 1: 
+
+        if D == 1:
             rw_matrix = numpy.zeros((ne+nst),dtype=float)
             for i in range(ne+nst):
                 index = [i]
                 _index  = filter_greater_than_b(index,ne)
                 if    _index.shape[0] == 0:  rw_matrix[i] = 1
                 elif  _index.shape[0] == 1:  rw_matrix[i] = w1d(_index[0])
-        elif D == 2: 
+        elif D == 2:
             rw_matrix = numpy.zeros((ne+nst,ne+nst),dtype=float)
             for i in range(ne+nst):
                 for j in range(ne+nst):
@@ -757,7 +757,7 @@ class BLD_Operator():
                     elif  _index.shape[0] == 1:  rw_matrix[i,j] = w1d(_index[0])
                     elif  _index.shape[0] == 2:  rw_matrix[i,j] = w2d(_index[0],_index[1])
             return rw_matrix
-        elif D == 3: 
+        elif D == 3:
             rw_matrix = numpy.zeros((ne+nst,ne+nst,ne+nst),dtype=float)
             for i in range(ne+nst):
                 for j in range(ne+nst):
@@ -768,7 +768,7 @@ class BLD_Operator():
                         elif  _index.shape[0] == 1:  rw_matrix[i,j,k] = w1d(_index[0])
                         elif  _index.shape[0] == 2:  rw_matrix[i,j,k] = w2d(_index[0],_index[1])
                         elif  _index.shape[0] == 3:  rw_matrix[i,j,k] = w3d(_index[0],_index[1],_index[2])
-        elif D == 4: 
+        elif D == 4:
             rw_matrix = numpy.zeros((ne+nst,ne+nst,ne+nst,ne+nst),dtype=float)
             for i in range(ne+nst):
                 for j in range(ne+nst):
@@ -782,7 +782,7 @@ class BLD_Operator():
                             elif  _index.shape[0] == 3:  rw_matrix[i,j,k,l] = w3d(_index[0],_index[1],_index[2])
                             elif  _index.shape[0] == 4:  rw_matrix[i,j,k,l] = w4d(_index[0],_index[1],_index[2],_index[3])
         return rw_matrix
-    
+
 
 class Vtensor_manager:
     def __init__(self, cla,Ne, bld_ope:BLD_Operator,mom_list=set()):
@@ -791,7 +791,7 @@ class Vtensor_manager:
         self.cla = cla
         self.Ne  = Ne
         MPI_print(f"Vtensor_manager class initilized as [{self.cla}] and Ne={self.Ne}")
-        self.bld_ope  = bld_ope 
+        self.bld_ope  = bld_ope
         self.mom_list = mom_list
 
     def build_Vtensor(self,):
@@ -835,7 +835,7 @@ class Vtensor_manager:
     def get_tensor(self, mom,t,src2snk,timeout=10):
         key  = (mom[0],mom[1],mom[2])
         data = self.VT[key].get_data(t,timeout=timeout)
-        if    src2snk == "SRC":  
+        if    src2snk == "SRC":
             if   self.cla=="VVV": return data.conj()
             elif self.cla=="VDV": return data.conj().transpose(1,0)
             # return data.conj()
@@ -849,7 +849,7 @@ class Vtensor_managerOPT:
         self.cla = cla
         self.Ne  = Ne
         MPI_print(f"Vtensor_managerOPT class initilized as [{self.cla}] and Ne={self.Ne}")
-        self.bld_ope  = bld_ope 
+        self.bld_ope  = bld_ope
         self.mom_list = mom_list
 
     def build_Vtensor(self):
@@ -1015,15 +1015,15 @@ class Vtensor_managerOPT:
     def get_tensor(self, mom,t,src2snk,timeout=10):
         key  = (mom[0],mom[1],mom[2])
         data = self.VT[key].get_data(t,timeout=timeout)
-        if    src2snk == "SRC":  
+        if    src2snk == "SRC":
             if   self.cla=="VVV": return data.conj()
             elif self.cla=="VDV": return data.conj().transpose(1,0)
             # return data.conj()
-        else: return data  
+        else: return data
 
 
 
-   
+
 
 
 

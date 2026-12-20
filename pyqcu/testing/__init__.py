@@ -461,7 +461,7 @@ def test_matmul():
         return tflops
     from pyqcu.tools import matmul_gpu
     func_gpu = matmul_gpu(M_gpu, N_gpu, K_gpu, **gpu_tile)  # type: ignore
-    # bug36 热修后: 默认 target 即可(显式 "c" 会路由到不兼容的 CPU gemm lower)
+    # After the bug36 hotfix: the default target is sufficient (explicit "c" routes to an incompatible CPU gemm lower)
     jit_gpu = tilelang.compile(func_gpu, out_idx=[2])
     a_gpu = _torch.randn(M_gpu, K_gpu, device=torch.device(
         'cuda'), dtype=torch.float16)
@@ -521,7 +521,7 @@ def test_matmul():
         torch.testing.assert_close(c_cpu, ref_c_cpu, rtol=1e-2, atol=1e-2)
         cpu_ok = True
     except Exception as _e:
-        # tilelang 0.1.7.post3 CPU gemm lower 不可用(bug36 同族上游限制) — GPU 结果不受影响
+        # tilelang 0.1.7.post3 CPU gemm lower is unavailable (upstream limitation in the same family as bug36) — GPU results are unaffected
         print(f"CPU TileLang segment SKIPPED: {type(_e).__name__}: {str(_e)[:120]}")
     line = "=" * 65
     print(f"\n{line}")
@@ -596,12 +596,12 @@ def test_smear_stout(lat_size: List[int] = [8, 8, 8, 16], device: torch.device =
 def test_smear_wuppertal(lat_size: List[int] = [8, 8, 8, 16], rho: float = 4.0,
                          nstep: int = 40, device: torch.device = torch.device('cpu'),
                          dtype: torch.dtype = torch.complex64):
-    """Wuppertal 高斯 smearing 三重不变量回归（2026-08-24，bug33/nstep 防护整合）。
+    """Wuppertal Gaussian smearing triple-invariant regression (2026-08-24, bug33/nstep guard integration).
 
-    1. nstep>=1 输入防护（nstep=0 曾致 sigma=rho^2/(4*nstep) 裸除零）；
-    2. 自由场(U=I)常数场不动点 —— wards 含 t 维时为 8 邻居 hop 配 (1-6σ) 系数，
-       常数场每步 x(1+2σ) 指数发散（bug33，实测 U=I dev=44@nstep10）；
-    3. 默认参数白噪声范数收缩（高频压制物理预期，σ=rho²/(4·nstep)=0.1<1/6 收缩域）。
+    1. nstep>=1 input guard (nstep=0 previously caused a bare division by zero in sigma=rho^2/(4*nstep));
+    2. Free-field (U=I) constant-field fixed point — when wards include the t dimension, the 8-neighbor hop pairs with (1-6σ) coefficients,
+       the constant field diverges exponentially by x(1+2σ) at each step (bug33, measured U=I dev=44@nstep10);
+    3. Default-parameter white-noise norm contraction (high-frequency suppression is physically expected; σ=rho²/(4·nstep)=0.1<1/6 is in the contraction regime).
     """
     from pyqcu.smear import wuppertal_smear
     U_eye = torch.eye(3, dtype=dtype, device=device)
@@ -621,7 +621,7 @@ def test_smear_wuppertal(lat_size: List[int] = [8, 8, 8, 16], rho: float = 4.0,
     c = _torch.randn(size=[4, 3] + lat_size, dtype=dtype, device=device)
     const = c[0, 0, 0, 0, 0, 0].expand_as(c).contiguous()
     out_const = wuppertal_smear(const, U_eye, rho=rho, nstep=10)
-    # 注意: tools.norm 已返回 float(内部 .item()),勿再二次 .item()
+    # Note: tools.norm already returns float (internally .item()); do not call .item() on it again
     rel_dev = tools.norm(out_const - const) / tools.norm(const)
     assert rel_dev < 1e-4, \
         f"free-field constant field not a fixed point: rel_dev={rel_dev:.2e}"
@@ -639,12 +639,12 @@ def test_smear_wuppertal(lat_size: List[int] = [8, 8, 8, 16], rho: float = 4.0,
 def test_npu_emulation(lat_size: List[int] = [8, 8, 8, 16],
                        dtype: torch.dtype = torch.complex64,
                        device: torch.device = torch.device('cpu')):
-    """cann 层 NPU 复数分解路径模拟回归（2026-08-24 整合）。
+    """cann-layer NPU decomposed-complex path emulation regression (2026-08-24 integration).
 
-    force_use_npu=True 强制 cann 复数算术(vdot/norm/abs)走实虚分解分支
-    （与真机 NPU 行为同构），在 CPU 上验证该路径正确性。
-    覆盖 lattice/dslash_wilson/smear_stout/solver_bistabcg 四组件；
-    全局开关以 try/finally 恢复，防污染后续测试。
+    force_use_npu=True forces cann complex arithmetic (vdot/norm/abs) onto the real/imaginary decomposition branch
+    (structurally identical to real NPU behavior), validating that path's correctness on CPU.
+    Covers four components: lattice/dslash_wilson/smear_stout/solver_bistabcg;
+    the global switch is restored via try/finally to avoid contaminating subsequent tests.
     """
     import pyqcu.cann as _cann_mod
     _saved = _cann_mod.force_use_npu
@@ -665,10 +665,10 @@ def test_npu_emulation(lat_size: List[int] = [8, 8, 8, 16],
 def test_h5py_multithread(nthreads: int = 4, tmp_dir: str = None,
                           dtype: torch.dtype = torch.complex64,
                           lat_size: List[int] = [4, 4, 4, 8]):
-    """h5py 多线程读写验证（任务②）。
+    """h5py multithreaded read/write validation (task ②).
 
-    每线程独立 h5py.File 句柄（with 语句），并发写/读各自文件，
-    校验往返一致（逐元素相等）；再验证多线程并发读同一文件。
+    Each thread uses an independent h5py.File handle (with statement) to concurrently write/read its own file,
+    verifying round-trip consistency (elementwise equality); then validates concurrent multithreaded reading of the same file.
     """
     import tempfile, os
     from concurrent.futures import ThreadPoolExecutor
@@ -685,7 +685,7 @@ def test_h5py_multithread(nthreads: int = 4, tmp_dir: str = None,
         return float((back - data[tid]).abs().max().item())
 
     def read_shared(fname, tid):
-        # 多线程并发读同一文件（独立句柄）
+        # Multithreaded concurrent read of the same file (independent handles)
         return float(load_tensor_h5(fname, dataset="data",
                                     device=torch.device('cpu')).abs().max().item())
 
@@ -708,17 +708,17 @@ def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8
                                verbose: bool = False,
                                outer_solver: str = "bicgstab",
                                max_level: int = 1):
-    """Python multigrid 多线程实例并行验证。
+    """Python multigrid multithreaded independent-instance parallel validation.
 
-    每线程独立 solver.LegacyMultigrid 实例（with_cuda_qcu 混合路径）并行求解，
-    判据：各实例残差 < 1e-5。要求调用方已预热 torch lazy 初始化
-    （MultiGpuMultigrid.solve 内置预热；本测试开头也预热）。
+    Each thread solves in parallel with an independent solver.LegacyMultigrid instance (with_cuda_qcu hybrid path);
+    criterion: each instance's residual < 1e-5. Requires the caller to have prewarmed torch lazy initialization
+    (MultiGpuMultigrid.solve prewarms internally; this test also prewarms at the start).
 
-    outer_solver: 传给 LegacyMultigrid 的外层求解器，``"bicgstab"``（历史默认）
-        或 ``"ca-gcr"``。用 ca-gcr 验证时请同时把 max_level 提到 2 以上，
-        否则 num_level==1 让 precond=None、CA-GCR 退化为无预条件求解，
-        测不到 MG 相关的路径。
-    max_level: 层级上限。默认 1 保持历史行为（只建细层）。
+    outer_solver: outer solver passed to LegacyMultigrid, ``"bicgstab"`` (historical default)
+        or ``"ca-gcr"``. When validating with ca-gcr, also raise max_level to at least 2,
+        otherwise num_level==1 makes precond=None and CA-GCR degenerates to an unpreconditioned solve,
+        failing to exercise the MG-related path.
+    max_level: maximum number of levels. Default 1 preserves historical behavior (fine level only).
     """
     from concurrent.futures import ThreadPoolExecutor
     from pyqcu import lattice
@@ -747,9 +747,9 @@ def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8
                               seed=100 + _,
                               outer_solver=outer_solver)
         mg.init()
-        # bug38: 右端项固定 seed —— multigrid tol 为绝对容差,随机 b 使收敛残差
-        # 具统计方差(实测 3.7e-04~9.5e-06 波动),套件连跑时偶发假失败;
-        # seed 确定性化后残差逐位可复现(8.39e-06/9.49e-06)。
+        # bug38: right-hand side uses a fixed seed — multigrid tol is an absolute tolerance; random b causes the converged residual
+        # to have statistical variance (measured 3.7e-04~9.5e-06 fluctuation), causing occasional false failures during repeated suite runs;
+        # after making the seed deterministic, the residual is reproducible bit for bit (8.39e-06/9.49e-06).
         g = torch.Generator(device='cpu').manual_seed(42 + _)
         # .contiguous(): solve() reshapes b to [12, ...] before handing it to
         # the QCU bridge, and a non-contiguous source makes that reshape
@@ -760,7 +760,7 @@ def test_multigrid_multithread(nthreads: int = 2, lat_size: List[int] = [8, 8, 8
                         device='cpu').to(dev).contiguous()
         mg.solve(b)
         res = float(mg.convergence_history[-1])
-        # 多实例资源管理(AGENTS.md): 显式释放防隐式 GC 与后续实例 C++ 操作竞争
+        # Multi-instance resource management (AGENTS.md): explicit release prevents implicit GC from racing with subsequent instances' C++ operations
         import gc as _gc
         mg.end()
         del mg
@@ -780,14 +780,14 @@ def test_multi_gpu_multigrid(nthreads: int = 2, lat_size: List[int] = [8, 8, 8, 
                              mass: float = 0.05, atol: float = 1e-6,
                              num_levels: int = 2, tol: float = 1e-5, verbose: bool = True,
                              independent_problems: bool = False):
-    """多线程多卡 C++ Clover Multigrid 验证（任务①，一线程一卡）。
+    """Multithreaded multi-GPU C++ Clover Multigrid validation (task 1, one thread per GPU).
 
-    单卡环境：nthreads 线程共享一张卡，验证线程隔离与结果一致性；
-    多卡环境：每线程绑定 device_ids[tid % n_gpus]，验证跨卡一致性。
-    independent_problems=False（默认）：共享输入，各线程解一致（< tol）；
-    =True：每线程独立问题（不同 seed），解应不同且各自收敛。
-    判据：一致性模式各线程解与线程 0 最大相对差 < tol，且每个线程的
-    MG 解与自身 BiStabCG 参考解的相对残差达标（数值上 ≈ 1）。
+    Single-GPU environment: nthreads threads share one GPU, validating thread isolation and result consistency;
+    Multi-GPU environment: each thread is bound to device_ids[tid % n_gpus], validating cross-GPU consistency.
+    independent_problems=False (default): shared input, all threads' solutions agree (< tol);
+    =True: each thread solves an independent problem (different seed); solutions should differ and each converges.
+    Criterion: in consistency mode, the maximum relative difference between each thread's solution and thread 0's is < tol, and each thread's
+    MG solution meets the relative-residual criterion against its own BiStabCG reference solution (numerically ≈ 1).
     """
     from pyqcu.cuda._multi_gpu import MultiGpuMultigrid
     mg = MultiGpuMultigrid(lat_size=list(lat_size), mass=mass, atol=atol,
@@ -801,7 +801,7 @@ def test_multi_gpu_multigrid(nthreads: int = 2, lat_size: List[int] = [8, 8, 8, 
         rel = d / (ref_max + 1e-30)
         assert rel < 1e-3, f"tid={t['tid']} MG vs BiStabCG rel diff {rel} >= 1e-3"
     if independent_problems:
-        # 独立问题：不同线程解应不同（不同 seed 的规范场/源）
+        # Independent problems: different threads should produce different solutions (gauges/sources with different seeds)
         mg0 = results['threads'][0]['mg']; mg1 = results['threads'][1]['mg']
         d = float((mg0 - mg1).abs().max())
         assert d > 1e-4, f"independent problems gave identical solutions (d={d})"
@@ -819,29 +819,29 @@ def test_multi_gpu_multigrid(nthreads: int = 2, lat_size: List[int] = [8, 8, 8, 
 
 def verify_nullvecs(S, lonv, lat_fine: List[int], lat_coarse: List[int],
                     n_sample: int = 4, stencil=None, verbose: bool = False):
-    """null 向量质量四重诊断。
+    """Quadruple null-vector quality diagnostic.
 
-    整合自 pyqcu/testing/qcu/multigrid/legacy/integrated_single_thread/main.py::verify_nullvecs 与
+    Integrated from pyqcu/testing/qcu/multigrid/legacy/integrated_single_thread/main.py::verify_nullvecs and
     pyqcu/testing/qcu/multigrid/legacy/verify_results.py::verify_nullvecs
-    （legacy 套件已于 2026-10-15 删除，本函数为其规范位置）：
-    粗算子构建（tools.build_stencil*/give_null_vecs*）后的标准验收工具。
+    (the legacy suite was deleted on 2026-10-15; this function is its canonical location):
+    standard acceptance tool after coarse-operator construction (tools.build_stencil*/give_null_vecs*).
 
     Args:
-        S: 细层算子可调用（[E_prev]+lat_fine → 同形，如奇偶 Schur 算子
-           op.matvec_parity —— kappa 已吸收进 hopping 组件，勿显式乘 k²）
-        lonv: 局部正交 null 向量组，**10 维块结构** [E, E_prev, X,x,Y,y,Z,z,T,t]
-              （local_orthogonalize 输出原样传入；restrict/prolong/Gram 分支均按
-              块约定索引，传物理布局会在 prolong 处 shape 崩溃）
-        lat_fine / lat_coarse: 细/粗格子 [X, Y, Z, T]
-        n_sample: 近零性抽样检查的向量数
-        stencil: 可选 (hnn, hdg, sit) 33-tensor 粗层 stencil；提供时追加
-                 Galerkin 一致性检查 A_c ≈ Pᵀ S P（tools.apply_stencil 对照）
+        S: fine-level operator callable ([E_prev]+lat_fine -> same shape, e.g. parity Schur operator
+           op.matvec_parity — kappa is already absorbed into the hopping component; do not multiply explicitly by k²)
+        lonv: locally orthogonal null-vector set, **10-dimensional block structure** [E, E_prev, X,x,Y,y,Z,z,T,t]
+              (pass the local_orthogonalize output as-is; the restrict/prolong/Gram branches all index by
+              the block convention; passing the physical layout crashes shapes at prolong)
+        lat_fine / lat_coarse: fine/coarse lattice [X, Y, Z, T]
+        n_sample: number of vectors used in near-zero sampling checks
+        stencil: optional (hnn, hdg, sit) 33-tensor coarse-level stencil; when provided, a
+                 Galerkin consistency check A_c ≈ Pᵀ S P is appended (tools.apply_stencil comparison)
 
     Returns:
-        dict：null_ratios（||S v||/||v||，越小越近零空间）、
-              S_lambda_max（幂迭代谱半径估计）、
-              ortho_offdiag_max / ortho_diag_min / ortho_diag_max（块内 Gram 矩阵，
-              理想 0 / 1 / 1）、galerkin_rel_diff（仅提供 stencil 时，fp32 ~1e-5 内）
+        dict: null_ratios (||S v||/||v||; smaller means closer to the null space),
+              S_lambda_max (power-iteration spectral radius estimate),
+              ortho_offdiag_max / ortho_diag_min / ortho_diag_max (intra-block Gram matrix,
+              ideal 0 / 1 / 1), galerkin_rel_diff (only when stencil is provided; within fp32 ~1e-5)
     """
     dt, device = lonv.dtype, lonv.device
     E, E_prev = lonv.shape[0], lonv.shape[1]

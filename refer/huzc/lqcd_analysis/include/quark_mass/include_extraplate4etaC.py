@@ -29,13 +29,13 @@ def extraplate4etaC(
     )->int:
     # print(cfg_name_arr)
     def func_extrap_etaC(inp, p):     ##fitting function to be fitted ----------------------------------------------------------------------------------
-        # func = {'m_pi2':[],  'F_pi':[]}      
-        func = { } 
+        # func = {'m_pi2':[],  'F_pi':[]}
+        func = { }
         for i in range(len(channal)):
             yl = inp['m_ls'][i,:]
-            ys = inp['m_ss'][i,:]   
+            ys = inp['m_ss'][i,:]
             yc = inp['m_cv'][i,:]
-            a   = inp['a'][i,:]   
+            a   = inp['a'][i,:]
             m_etaC = inp['m_etaC'][i,:]
             L   = inp['L'][i,:]
 
@@ -62,13 +62,13 @@ def extraplate4etaC(
             inp['m_ss']    = ave_m_ss
             inp['m_cv']    = ave_m_cv
             inp['a']       = ave_arr_a
-            inp['L']       = ave_arr_L 
-            
+            inp['L']       = ave_arr_L
+
             for i in range(len(channal)):
                 # key ='f_ka in '+ inp['cfg_name'][i]
                 key ='m_etaC^2 in '+ inp['cfg_name'][i]
-                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
-                oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])   
+                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
+                oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])
         else:
             # lat2Gev = 0.1973/ave_arr_a
             inp['m_etaC2']   = (gvar.gvar(m_etaC[:,:,li],err_m_etaC))**2     #11x9
@@ -79,15 +79,15 @@ def extraplate4etaC(
             inp['m_ss']    = m_ss[:,:,li]
             inp['m_cv']    = m_cv[:,:,li]
             inp['a']       = arr_a[:,:,li]
-            inp['L']       = arr_L[:,:,li] 
+            inp['L']       = arr_L[:,:,li]
             # inp['L']       = ave_arr_L
 
-            
+
             for i in range(len(channal)):
                 # key ='f_ka in '+ inp['cfg_name'][i]
                 key ='m_etaC^2 in '+ inp['cfg_name'][i]
-                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
-                oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])   
+                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
+                oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])
         # inp,fit_data = assemble_chipt_data(,quark,sea_quark,aspace_arr,pi,f_pi,cfg_name)
         return inp,oup
 
@@ -104,10 +104,10 @@ def extraplate4etaC(
     #         inp['m_sv']    = ave_m_sv
     #         inp['a']       = ave_arr_a
 
-            
+
     #         for i in range(len(channal)):
     #             key ='m_etaC^2 in '+ inp['cfg_name'][i]
-    #             oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])   
+    #             oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])
     #     else:
     #         # lat2Gev = 0.1973/ave_arr_a
     #         inp['m_etaC2']   = (gvar.gvar(m_etaC[:,:,list],err_m_etaC))**2      #11x9
@@ -117,10 +117,10 @@ def extraplate4etaC(
     #         inp['m_sv']    = m_sv[:,:,list]
     #         inp['a']       = arr_a[:,:,list]
 
-            
+
     #         for i in range(len(channal)):
     #             key ='m_etaC^2 in '+ inp['cfg_name'][i]
-    #             oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])   
+    #             oup[key]=numpy.array(inp['m_etaC2'][i])                   #np.array([a**2 for a in ])
     #     # inp,fit_data = assemble_chipt_data(,quark,sea_quark,aspace_arr,pi,f_pi,cfg_name)
     #     return inp,oup
     #------------
@@ -182,7 +182,7 @@ def extraplate4etaC(
             ave_m_ls[ii,i] = numpy.mean(m_ls[ii,i,:])
             ave_m_ss[ii,i] = numpy.mean(m_ss[ii,i,:])
             ave_m_cv[ii,i] = numpy.mean(m_cv[ii,i,:])
- 
+
             err_m_etaC[ii,i] = err_factor*numpy.std(m_etaC[ii,i,:])
             ave_m_etaC[ii,i] = numpy.mean(m_etaC[ii,i,:])
 
@@ -238,7 +238,7 @@ def extraplate4etaC(
     #             ave_m_lv[ens,3*i+j] = numpy.mean(m_lv[ens,3*i+j,:])
     #             ave_m_ss[ens,3*i+j] = numpy.mean(m_ss[ens,3*i+j,:])
     #             ave_m_sv[ens,3*i+j] = numpy.mean(m_sv[ens,3*i+j,:])
-            
+
     ini_val_v = {
             'kc':1,'ks':1,
                  'kl':1,
@@ -284,7 +284,7 @@ def extraplate4etaC(
     if rank==0:
         pickle.dump(dir_res_para,open(f"./{output_path}/func_paras_metaC.pickle","wb"))
         print(f"save function pameters to \"./{output_path}/func_paras_metaC.pickle\"")
-        para_keys = ini_val_v.keys() 
+        para_keys = ini_val_v.keys()
         result_para = {}
         print("\n")
         for k in para_keys:
@@ -295,14 +295,14 @@ def extraplate4etaC(
                 end=""
             )
         print("\n")
-        
+
 
     return 0
 
 
 
 #----------------------------------------------------------------------------------------------------------------------------
-def func_etaC_vs_qm(        
+def func_etaC_vs_qm(
         MPI_comm,
         channel: list,
         cfg_name_arr: list,
@@ -377,18 +377,18 @@ def func_etaC_vs_qm(
         metaC2_boots = numpy.array([
             func_corr_etaC_data(metaC_1D[i],p_1D[i],mcv_1D[i],mss_1D[i],mls_1D[i],ms_phys_1D[i],ml_phys_1D[i],alattice_1D[i]) for i in range(stats)
         ])
-                                
+
         return statistics_data(metaC2_boots)**(0.5)
-        
+
 
 
     ##---------------------------------------------------------------------------------------------------------
-        
+
     ##---------------------------------------------------------------------------------------------------------
     rank    = MPI_comm.Get_rank()
     mpisize = MPI_comm.Get_size()
 
-   ###--------------------------------------------------------------------------------------- 
+   ###---------------------------------------------------------------------------------------
     statistics = data_c_chifit[0][0].m_pi.shape[0]
     err_factor = (statistics/(statistics-1))**0.5
     m_etaC = numpy.array([[[0.0]*statistics]*3]*len(channal))         #11x9x4000
@@ -442,7 +442,7 @@ def func_etaC_vs_qm(
             ave_m_ls[ii,i] = numpy.mean(m_ls[ii,i,:])
             ave_m_ss[ii,i] = numpy.mean(m_ss[ii,i,:])
             ave_m_cv[ii,i] = numpy.mean(m_cv[ii,i,:])
- 
+
             err_m_etaC[ii,i] = err_factor*numpy.std(m_etaC[ii,i,:])
             ave_m_etaC[ii,i] = numpy.mean(m_etaC[ii,i,:])
 
@@ -453,7 +453,7 @@ def func_etaC_vs_qm(
     for k in list(dir_paras[0].keys()):
         print("{:^15}".format(statistics_data(numpy.array([dir_paras[i][k].mean for i in range(len(dir_paras))] ) )),end="")
     print("")
-    
+
     statistic = len(dir_paras)
     # print("<blv+bls>=",statistics_data(numpy.array([dir_paras[i]['bls'].mean + dir_paras[i]['blv'].mean for i in range(statistic) ])))
     # print("<bsv+bss>=",statistics_data(numpy.array([dir_paras[i]['bss'].mean + dir_paras[i]['bsv'].mean for i in range(statistic) ])))
@@ -497,21 +497,21 @@ def func_etaC_vs_qm(
     metaC_y_plot_list = []
     c_x_plot_arr   = numpy.linspace(start=1.1,stop=1.3,num=200)
     #continuun case
-    metaC_y_plot_arr = numpy.array([ 
+    metaC_y_plot_arr = numpy.array([
         plot_xy_cqm2metaC(
             p_dir_Boost=dir_paras,
             mc=c_x_plot_arr[i],
-            ml_Boots=arr_m_l_phy, 
+            ml_Boots=arr_m_l_phy,
             ms_Boots=arr_m_s_phy,
-            alattice_Boots=numpy.zeros(arr_m_l_phy.shape[0])) 
+            alattice_Boots=numpy.zeros(arr_m_l_phy.shape[0]))
         for i in range(c_x_plot_arr.shape[0])
     ])
     metaC_y_plot_list.append(metaC_y_plot_arr)
 
-    
+
     a_boots_ens11 = include.include_err4z.lattice_bootstrp(nB=4000,read=1,write=0)
     for a_order in [0,6,10]:
-        metaC_y_plot_arr = numpy.array([ 
+        metaC_y_plot_arr = numpy.array([
             plot_xy_cqm2metaC(
                 p_dir_Boost=dir_paras,
                 mc=c_x_plot_arr[i],
@@ -519,7 +519,7 @@ def func_etaC_vs_qm(
                 ml_Boots=arr_m_l_phy,
                 alattice_Boots=a_boots_ens11[a_order,:]) for i in range(c_x_plot_arr.shape[0])
             ])
-       # mk2_y_plot_arr = numpy.array([ 
+       # mk2_y_plot_arr = numpy.array([
        #      plot_xy_sqm2mk(
        #          p_dir_Boost=dir_paras,ml_Boots=arr_m_l_phy,ms=s_x_plot_arr[i],alattice_Boots=a_boots_ens11[a_order,:]) for i in range(s_x_plot_arr.shape[0])
        #  ])
@@ -561,7 +561,7 @@ def plot_mk2_vs_lattice(
         data_ori_s,data_ori_k,
         output_path
 ):
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小    
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     size = [0.13,0.15,0.82,0.8]       ##left,buttom, wide ,high
     ax = plt.axes(size)
     colors = ["black","red","blue","green"]
@@ -569,16 +569,16 @@ def plot_mk2_vs_lattice(
     alphas = [0.1,0.05,0.05,0.1]
     # print(y_band1_list)
     for i in range(4):
-        ax.fill_between( 
-            x_band1, 
+        ax.fill_between(
+            x_band1,
             [(a.mean-a.sdev) for a in y_band1_list[i]],
             [(a.mean+a.sdev) for a in y_band1_list[i]],
             alpha=alphas[i],
             color=colors[i],
             label=labels[i]
         )
-        ax.plot(      
-            x_band1, 
+        ax.plot(
+            x_band1,
             [a.mean for a in y_band1_list[i]],
             color=colors[i],
             linewidth=3,linestyle="-",
@@ -606,9 +606,9 @@ def plot_mk2_vs_lattice(
                 #     ecolor=color,
                 #     linewidth=0 ,elinewidth=3,
                 #     marker='o', markersize=8,color=color,
-                #     # label = f"corrected",    
-                #     capthick=5,                                                             # 误差帽宽度
-                #     capsize=5,                                                              # 误差帽大小
+                #     # label = f"corrected",
+                #     capthick=5,                                                             # Error cap width
+                #     capsize=5,                                                              # Error cap size
                 #     mew=1,
                 #     linestyle="none",
                 #     fillstyle=fillstyle
@@ -621,9 +621,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.1053fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.1053fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -635,9 +635,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.0775fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0775fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -649,9 +649,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -663,9 +663,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        # label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        # label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -680,32 +680,32 @@ def plot_mk2_vs_lattice(
                     frameon=False,
                     fontsize=25,ncol=2)
 
-    plt.grid(False) 
-    plt.xlabel(r'$m_{c}(GeV)$',fontsize=35,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$m_{\eta_c}$(GeV)',fontsize=35,labelpad = 3)	# x轴标题
-    
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$m_{c}(GeV)$',fontsize=35,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$m_{\eta_c}$(GeV)',fontsize=35,labelpad = 3)	# x-axis title
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=5,length=12) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=5,length=12) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=3, length=8)##设置副刻度
+        direction="in",
+        width=3, length=8)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(fontsize=30)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     # plt.gca().set( xlim=(0, 25))
     # plt.gca().set( ylim=(0, 0.13))
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -736,14 +736,14 @@ def extraplate4f_ka(
     )->int:
     # print(cfg_name_arr)
     def func_extrap_f_ka(inp, p):     ##fitting function to be fitted ----------------------------------------------------------------------------------
-        # func = {'m_pi2':[],  'F_pi':[]}      
-        func = { } 
+        # func = {'m_pi2':[],  'F_pi':[]}
+        func = { }
         for i in range(len(channal)):
             ylv = inp['m_lv'][i,:]                  #9
             yls = inp['m_ls'][i,:]
             ysv = inp['m_sv'][i,:]
-            yss = inp['m_ss'][i,:]   
-            a   = inp['a'][i,:]   
+            yss = inp['m_ss'][i,:]
+            a   = inp['a'][i,:]
             m_etaC = inp['m_etaC'][i,:]
             L   = inp['L'][i,:]
 
@@ -753,9 +753,9 @@ def extraplate4f_ka(
             func[key] = numpy.array(
                 ( p['df']+p['dlv']*ylv+p['dls']*yls +p['dsv']*ysv +p['dss']*yss )\
                 *( 1 + p['cfk']*a**2  + p['cfl']*numpy.exp(-m_etaC*L/0.1973) )
-               # *( 1 + p['cfk']*a**2 ) 
+               # *( 1 + p['cfk']*a**2 )
             )
-            
+
                # *( 1 + p['cfk']*a**2 + p['cfk0']*a**4 ))
             # func[key] = numpy.array(
             #         p['c0']*( 1 + p['ca']*a**2) + p['clv']*ylv +p['cls']*yls + p['csv']*(ysv-m_s_phys)+p['css']*(yss-m_s_phys)
@@ -774,11 +774,11 @@ def extraplate4f_ka(
             inp['m_ss']    = ave_m_ss
             inp['m_sv']    = ave_m_sv
             inp['a']       = ave_arr_a
-            inp['L']       = ave_arr_L 
-            
+            inp['L']       = ave_arr_L
+
             for i in range(len(channal)):
                 key ='f_ka in '+ inp['cfg_name'][i]
-                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
+                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
         else:
             # lat2Gev = 0.1973/ave_arr_a
             # inp['m_etaC2']   = (gvar.gvar(m_etaC[:,:,list],err_m_etaC))**2     #11x9
@@ -790,13 +790,13 @@ def extraplate4f_ka(
             inp['m_ss']    = m_ss[:,:,li]
             inp['m_sv']    = m_sv[:,:,li]
             inp['a']       = arr_a[:,:,li]
-            inp['L']       = arr_L[:,:,li] 
+            inp['L']       = arr_L[:,:,li]
             # inp['L']       = ave_arr_L
 
-            
+
             for i in range(len(channal)):
                 key ='f_ka in '+ inp['cfg_name'][i]
-                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
+                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
         # inp,fit_data = assemble_chipt_data(,quark,sea_quark,aspace_arr,pi,f_pi,cfg_name)
         return inp,oup
     #-----------------------------------------------------------------------------------------------------
@@ -931,7 +931,7 @@ def extraplate4f_ka(
     if rank==0:
         pickle.dump(dir_res_para,open(f"./{output_path}/func_paras_f_ka.pickle","wb"))
         print(f"save function pameters to \"./{output_path}/func_paras_f_ka.pickle\"")
-        para_keys = ini_val_v.keys() 
+        para_keys = ini_val_v.keys()
         result_para = {}
         print("\n")
         for k in para_keys:
@@ -949,7 +949,7 @@ def extraplate4f_ka(
 
 
 #----------------------------------------------------------------------------------------------------------------------------
-def func_fk_vs_qm(        
+def func_fk_vs_qm(
         channel: list,
         cfg_name_arr: list,
         data_l_chifit:list , data_s_chifit:list,data_c_chifit:list,
@@ -971,7 +971,7 @@ def func_fk_vs_qm(
         for i in range(statis):
             f_ka_boots[i] = func_sqm2fka_tot(
                 p_single=p_dir_Boost[i],
-                dir_phys=tran_data2dir(ml_Boots[i],ml_Boots[i],ms,ms,m_etaC=100,a=alattice,L=9999999) 
+                dir_phys=tran_data2dir(ml_Boots[i],ml_Boots[i],ms,ms,m_etaC=100,a=alattice,L=9999999)
             )
         return gvar.gvar(numpy.mean(f_ka_boots),numpy.std(f_ka_boots))
     ##---------------------------------------------------------------------------------------------------------
@@ -1005,16 +1005,16 @@ def func_fk_vs_qm(
     def fka_data_boost(
             p_1D,
             arr_dir):
-        stats = len(p_1D) 
+        stats = len(p_1D)
         fka_boots = numpy.array([0.0 for i in range(stats)])
         fka_boots = numpy.array([
-            func_sqm2fka_tot(p_1D[i],arr_dir[i]) 
+            func_sqm2fka_tot(p_1D[i],arr_dir[i])
             for i in range(stats)
         ])
-                                
+
         return statistics_data(fka_boots)
     def tran_data2dir(mlv,mls,msv,mss,m_etaC,a,L):
-        dir_fka ={} 
+        dir_fka ={}
         dir_fka['msv']  = msv
         dir_fka['mss']  = mss
         dir_fka['mlv']  = mlv
@@ -1022,7 +1022,7 @@ def func_fk_vs_qm(
         dir_fka['m_etaC'] = m_etaC
         dir_fka['a']    = a
         dir_fka['L']    = L
-        return dir_fka 
+        return dir_fka
 
     ##---------------------------------------------------------------------------------------------------------
 
@@ -1142,7 +1142,7 @@ def func_fk_vs_qm(
     for k in list(dir_paras[0].keys()):
         print("{:^15}".format(statistics_data(numpy.array([dir_paras[i][k].mean for i in range(len(dir_paras))] ) )),end="")
     print("")
-    
+
     arr_m_l_phy = pickle.load(open(f"{output_path}/m_l_sol.pickle","rb"))
     m_l_phy  = gvar.gvar(numpy.mean(arr_m_l_phy),numpy.std(arr_m_l_phy))
     print(m_l_phy)
@@ -1152,7 +1152,7 @@ def func_fk_vs_qm(
 
     s_x_plot_arr   = numpy.linspace(start=0.080,stop=0.115,num=200)
     for a in [0,0.10530,0.07746,0.05187]:
-        fka_y_plot_arr = numpy.array([ 
+        fka_y_plot_arr = numpy.array([
             plot_xy_sqm2fka(p_dir_Boost=dir_paras,ml_Boots=arr_m_l_phy,ms=s_x_plot_arr[i],alattice=a) for i in range(s_x_plot_arr.shape[0])
         ])
         fka_y_plot_list.append(fka_y_plot_arr)
@@ -1190,13 +1190,13 @@ def func_fk_vs_qm(
     f_k = fka_data_boost(
         p_1D=dir_paras,
         arr_dir = [tran_data2dir(m_udsl_boots['d'][i],m_udsl_boots['l'][i], m_udsl_boots['s'][i], m_udsl_boots['s'][i],m_etaC=1000,a=0.0,L=10000) for i in range(m_udsl_boots['s'].shape[0]) ]
-    ) 
+    )
     print("huzhch:f_K0 = ",f_k)
 
     plot_fka_vs_lattice(
         channal,
         x_band1=s_x_plot_arr,y_band1_list = fka_y_plot_list,
-        data_ori_s=numpy.array([[statistics_data(m_sv[ens,i,:])  for i in range(9)] for ens in range(len(channal))]),  
+        data_ori_s=numpy.array([[statistics_data(m_sv[ens,i,:])  for i in range(9)] for ens in range(len(channal))]),
         data_ori_k = corr_fka,
         output_path=output_path
     )
@@ -1216,23 +1216,23 @@ def plot_fka_vs_lattice(
     import matplotlib
     import matplotlib.pyplot as plt
     from matplotlib import style
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小    
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     size = [0.13,0.15,0.82,0.8]       ##left,buttom, wide ,high
     ax = plt.axes(size)
     colors = ["black","red","blue","green"]
     labels = ["Continuum","a=0.105fm","a=0.0775fm","a=0.0519fm"]
     alphas = [0.1,0.05,0.05,0.1]
     for i in range(4):
-        ax.fill_between( 
-            x_band1, 
+        ax.fill_between(
+            x_band1,
             [(a.mean-a.sdev) for a in y_band1_list[i]],
             [(a.mean+a.sdev) for a in y_band1_list[i]],
             alpha=alphas[i],
             color=colors[i],
             label=labels[i]
         )
-        ax.plot(      
-            x_band1, 
+        ax.plot(
+            x_band1,
             [a.mean for a in y_band1_list[i]],
             color=colors[i],
             linewidth=3,linestyle="-",
@@ -1261,9 +1261,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.1053fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.1053fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1275,9 +1275,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.0775fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0775fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1289,9 +1289,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1303,9 +1303,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color,
-                        # label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        # label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1321,32 +1321,32 @@ def plot_fka_vs_lattice(
                     frameon=False,
                     fontsize=25,ncol=2)
 
-    plt.grid(False) 
-    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$f_{K}$(GeV)',fontsize=35,labelpad = 3)	# x轴标题
-    
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$f_{K}$(GeV)',fontsize=35,labelpad = 3)	# x-axis title
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=5,length=12) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=5,length=12) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=3, length=8)##设置副刻度
+        direction="in",
+        width=3, length=8)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(numpy.linspace(start=0.14,stop=0.16,num=5),fontsize=30)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     # plt.gca().set( xlim=(0, 25))
     # plt.gca().set( ylim=(0, 0.13))
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)

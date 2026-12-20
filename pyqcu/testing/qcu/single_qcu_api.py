@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""逐函数单文件 ABI 检查：pyqcu.h、qcu_api.pxd 与 qcu.pyx 的符号集合。"""
+"""Per-function single-file ABI check: symbol sets of pyqcu.h, qcu_api.pxd, and qcu.pyx."""
 from __future__ import annotations
 import re
 from pathlib import Path

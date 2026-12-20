@@ -1,7 +1,7 @@
-"""阶段 1（pyqcu 进程）：生成规范场/源 -> h5；pyqcu 侧 dslash/solver 计算 -> h5/json。
+"""Stage 1 (pyqcu process): generate gauge field/source -> h5; pyqcu-side dslash/solver computation -> h5/json.
 
-独立进程运行（dev87 F2：pyqcu 与 pyquda 不得同进程加载 libqcu.so/libquda.so）。
-用法：python pyqcu/testing/pyquda/run_pyqcu.py [--lat 8 8 8 16] [--mass 0.05] [--csw 1.0] [--tol 1e-8]
+Runs in a separate process (dev87 F2: pyqcu and pyquda must not load libqcu.so/libquda.so in the same process).
+Usage: python pyqcu/testing/pyquda/run_pyqcu.py [--lat 8 8 8 16] [--mass 0.05] [--csw 1.0] [--tol 1e-8]
       [--max-iter 2000] [--device cuda] [--dslash-only]
 """
 import argparse
@@ -73,11 +73,11 @@ def main():
         _mv_count[0] += 1
         return out
 
-    # ---- dslash 单步中间量（D b）
+    # ---- dslash single-step intermediate quantity (D b)
     y_p = matvec(b)
     print(f"[pyqcu] D b : norm = {_torch.norm(y_p).item():.6e}")
 
-    # ---- solver（BiCGStab，解 D x = b）
+    # ---- solver (BiCGStab, solving D x = b)
     x_p, hist = None, []
     if not args.dslash_only:
         t0 = torch.cuda.Event(enable_timing=True) if device.type == "cuda" else None
@@ -115,7 +115,7 @@ def main():
         })
         print(f"[pyqcu] rel_res(D x_p - b) = {rel_res:.3e}")
 
-        # ---- Clover solver（D_cl = give_wilson + give_clover，csw=1）
+        # ---- Clover solver (D_cl = give_wilson + give_clover, csw=1)
         cl = dslash.make_clover(U, kappa, csw=args.csw, verbose=False)
         matvec_cl = lambda psi: (  # noqa: E731
             dslash.give_wilson(psi, U, kappa, verbose=False)

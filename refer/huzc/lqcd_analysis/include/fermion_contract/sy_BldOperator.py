@@ -3,7 +3,7 @@ from sympy import symbols, Function, expand, Mul, Number, Symbol,simplify
 
 import sys
 lqcd_analysis = "/public/home/huzhch_p/application/lqcd_analysis/"
-sys.path.append(lqcd_analysis) 
+sys.path.append(lqcd_analysis)
 import include
 
 
@@ -16,11 +16,11 @@ def print_dict_structure_with_types(d, indent=0):
         elif isinstance(value, (list, tuple, set)):
             # print(f"{type(value).__name__}[{len(value)}]")
             print(value)
-            if value and isinstance(value[0], (dict, list, tuple, set)):  # 如果元素仍可递归
+            if value and isinstance(value[0], (dict, list, tuple, set)):  # If the element can still be recursed
                 print_dict_structure_with_types({f"[{i}]": v for i, v in enumerate(value)}, indent + 1)
         else:
-            # print(type(value).__name__)  
-            print(value)  
+            # print(type(value).__name__)
+            print(value)
 
 
 
@@ -49,7 +49,7 @@ class Sy_OpeQuark:
     def get_sy(self):      return self.symbols
     def show_operator(self):
         print("------------------------------------------------------")
-        for k in self.tensor_set.keys(): 
+        for k in self.tensor_set.keys():
             print(
                 '||',k,'||:\n',
                 '\tTensor:'
@@ -97,7 +97,7 @@ class Sy_OpeQuark:
             s,t,g,
             loc=self.loc + other.loc,
             deltaL=self.deltaL + other.deltaL
-        )       
+        )
 
 
     def __mul__(self, other):
@@ -113,15 +113,15 @@ class Sy_OpeQuark:
                 s,t,g,
                 loc=self.loc + other.loc,
                 deltaL=self.deltaL + other.deltaL
-            )       
-        elif (isinstance(other,float) or isinstance(other,int) or isinstance(other,complex) ):  
+            )
+        elif (isinstance(other,float) or isinstance(other,int) or isinstance(other,complex) ):
             # s = self.symbols * other
             s = expand( self.symbols * other)
             return Sy_OpeQuark(
                 s,t,g,
                 loc=self.loc ,
                 deltaL=self.deltaL
-            )       
+            )
         else: raise ValueError("Unsupported operand type(s) for *: 'Sy_OpeQuark' and '{}'".format(type(other)))
 
     def __rmul__(self, other):
@@ -130,12 +130,12 @@ class Sy_OpeQuark:
         return self.__mul__(other)
 
     def _copy(self, other):
-        # """从另一个对象复制所有属性到当前对象"""
+        # """Copy all attributes from another object to the current object"""
         for attr_name in dir(other):
             if not attr_name.startswith('__'):
                 attr_value = getattr(other, attr_name)
                 setattr(self, attr_name, attr_value)
-    
+
 
 class Bilinear(Sy_OpeQuark):
     def __init__(
@@ -158,7 +158,7 @@ class Bilinear(Sy_OpeQuark):
         if gm in [0,7,8,9,10,12]: eta_gm = +1     #?[0=I, 7=g5g4, 8=g4, 9=g1g4，10=g2g4，12=g3g4]
         else:                     eta_gm = -1
 
-        if dagger:  self.symbols = eta_gm*symbols(f'A{q1}{l2}{q2}{l1}',    commutative=False)   
+        if dagger:  self.symbols = eta_gm*symbols(f'A{q1}{l2}{q2}{l1}',    commutative=False)
         else:       self.symbols =  symbols(f'A{q2}{l2}{q1}{l1}',    commutative=False)
 
         free_s       =  list(self.symbols.free_symbols )
@@ -173,7 +173,7 @@ class Bilinear(Sy_OpeQuark):
             else:       key = f'A{_q2}{l2}{_q1}{l1}'
 
         self.tensor_set = {
-            key:  
+            key:
                 {
                     'hadron':     meson+"-"+key,
                     'TensorClass': "VDV",
@@ -181,7 +181,7 @@ class Bilinear(Sy_OpeQuark):
                     "mom":         mom,
                     "node":        node
                 }
-        } 
+        }
         self.gamma_set  = { key:  [[l2,l1],gm] }
         self.deltaL     = 2
 
@@ -205,7 +205,7 @@ class Bilinear(Sy_OpeQuark):
 #         assert len(free_s) == 1
 #         key          =  str(free_s[0])
 #         self.tensor_set = {
-#             key:  
+#             key:
 #                 {
 #                     'hadron':     "pion+"+key,
 #                     'TensorClass': "VDV",
@@ -213,7 +213,7 @@ class Bilinear(Sy_OpeQuark):
 #                     "mom":         mom,
 #                     "node":        node
 #                 }
-#         } 
+#         }
 #         self.gamma_set  = {key:  [[l2,l1],15]         }
 #         self.deltaL     = 2
 
@@ -235,7 +235,7 @@ class IsoMesonPlus(Sy_OpeQuark):
         assert len(free_s) == 1
         key          =  str(free_s[0])
         self.tensor_set = {
-            key:  
+            key:
                 {
                     # 'hadron':     "pion+",
                     'hadron':      f"IsoMesonPlus-gm{gm}-"+key,
@@ -244,14 +244,14 @@ class IsoMesonPlus(Sy_OpeQuark):
                     "mom":         mom,
                     "node":        node
                 }
-        } 
+        }
         self.gamma_set  = {key:  [[l2,l1],gm] }
         self.deltaL     = 2
 
     def sybol(self,lbes:list,dagger:bool):
         assert len(lbes) == 2
         l1,l2 = lbes
-        if dagger:  return  -symbols(f'Au{l1}d{l2}',    commutative=False)   
+        if dagger:  return  -symbols(f'Au{l1}d{l2}',    commutative=False)
         else:       return   symbols(f'Ad{l1}u{l2}',    commutative=False)
 
 
@@ -282,7 +282,7 @@ class F1S(Sy_OpeQuark):
         assert len(free_s) == 1
         key          =  str(free_s[0])
         self.tensor_set = {
-            key:  
+            key:
                 {
                     'hadron':     "f1S="+key,
                     'TensorClass': "VDV",
@@ -290,7 +290,7 @@ class F1S(Sy_OpeQuark):
                     "mom":         mom,
                     "node":        node
                 }
-        } 
+        }
         self.gamma_set  = {key:  [[l2,l1],11]         }
         self.deltaL     = 2
 
@@ -320,7 +320,7 @@ class F1(Sy_OpeQuark):
         else: raise ValueError("Invalid value for mu. Expected 1, 2, or 3.")
 
         self.tensor_set = {
-            key:  
+            key:
                 {
                     'hadron':       f"f1-gm{gm}-"+key,
                     'TensorClass':   "VDV",
@@ -328,14 +328,14 @@ class F1(Sy_OpeQuark):
                     "mom":          mom,
                     "node":         node
                 }
-        } 
+        }
         self.gamma_set  = {key:  [[l2,l1],gm]         }
         self.deltaL     = 2
     def get_sympol(self,lbes:list,dagger:bool,flavour):
         assert len(lbes) == 2
         l1,l2 = lbes
         f = flavour
-        if dagger:  return  -symbols(f'A{f}{l1}{f}{l2}',    commutative=False)   
+        if dagger:  return  -symbols(f'A{f}{l1}{f}{l2}',    commutative=False)
         else:       return   symbols(f'A{f}{l1}{f}{l2}',    commutative=False)
 
 
@@ -381,9 +381,9 @@ class F1SingletUDm2S(Sy_OpeQuark):
         mul       -= (1/6)**0.5 * 2 * F1(_l,mom,dagger,node,'s',mu=mu)
         _l = _l + 2
         self._copy(mul)
- 
 
-   
+
+
 
 # class F1(Sy_OpeQuark):
 #     def __init__(
@@ -403,7 +403,7 @@ class F1SingletUDm2S(Sy_OpeQuark):
 #         mul       += (1/3)**0.5 * F1(_l,mom,dagger,node,'s')
 #         _l = _l + 2
 #         self._copy(mul)
-   
+
 
 
 
@@ -434,13 +434,13 @@ class Pion_0(Sy_OpeQuark):
 
         src2snk = "SRC" if dagger else "SNK"
 
-        if isosys: 
+        if isosys:
             l1, l2 = l, l + 1
             self.loc = [[l2,l1]]
             self.symbols =  include.sy_pi0([l2,l1],dagger,isosys)
             free_s       =  list( self.symbols.free_symbols )
             key          =  str(free_s[0])
-            self.tensor_set = {key:  
+            self.tensor_set = {key:
                 {
                     'hadron':      "pion0="+key,
                     'TensorClass': "VDV",
@@ -448,17 +448,17 @@ class Pion_0(Sy_OpeQuark):
                     "mom":          mom,
                     "node":         node
                 }
-            } 
+            }
             self.gamma_set  = {key:  [[l2,l1],gm]         }
             self.deltaL     = 2
-        else:      
-            l1,l2,l3,l4  =  l, l + 1, l+2,l+3 
+        else:
+            l1,l2,l3,l4  =  l, l + 1, l+2,l+3
             self.loc = [[l4,l3],[l2,l1]]
             # self.symbols =  include.sy_pi0([l4,l3,l2,l1],dagger,isosys)
             self.symbols =  include.sy_pi0([l2,l1,l4,l3],dagger,isosys)
             free_s       =  list( self.symbols.free_symbols )
             key          =  str(free_s[0])
-            self.tensor_set = {key:  
+            self.tensor_set = {key:
                 {
                     'hadron':      "pion0="+key,
                     'TensorClass': "VDV",
@@ -466,12 +466,12 @@ class Pion_0(Sy_OpeQuark):
                     "mom":         mom,
                     "node":        node
                 }
-            } 
+            }
             self.gamma_set  = {key:  [[l2,l1],gm]         }
 
             key          =  str(free_s[1])
             self.tensor_set.update(
-                { 
+                {
                     key:
                     {
                         'hadron':      "pion0"+key,
@@ -503,7 +503,7 @@ class IsoMeson(Sy_OpeQuark):
         self.symbols =  include.sy_pi0([l2,l1],dagger,True)
         free_s       =  list( self.symbols.free_symbols )
         key          =  str(free_s[0])
-        self.tensor_set = {key:  
+        self.tensor_set = {key:
             {
                 'hadron':      "IsoMeson-"+str(gMN)+'-'+key,
                 'TensorClass': "VDV",
@@ -511,7 +511,7 @@ class IsoMeson(Sy_OpeQuark):
                 "mom":          mom,
                 "node":         node,
             }
-        } 
+        }
         self.gamma_set  = {key:  [[l2,l1], gMN]         }
 
         self.deltaL     = 2
@@ -534,7 +534,7 @@ class IsoMeson_v2(Sy_OpeQuark):
         self.symbols =  include.sy_pi0([l2,l1],dagger,True)
         free_s       =  list( self.symbols.free_symbols )
         key          =  str(free_s[0])
-        self.tensor_set = {key:  
+        self.tensor_set = {key:
             {
                 'hadron':      "IsoMeson-"+str(gMN)+'-'+key,
                 'TensorClass': "VDV",
@@ -542,12 +542,12 @@ class IsoMeson_v2(Sy_OpeQuark):
                 "mom":          mom,
                 "node":         node,
             }
-        } 
+        }
         self.gamma_set  = {key:  [[l2,l1], gMN]         }
 
         # key =  str(free_s[1])
         # self.tensor_set.update(
-        #     {key:  
+        #     {key:
         #         {
         #             'hadron':      "IsoMeson-"+str(gMN)+'-'+key,
         #             'TensorClass': "VDV",
@@ -555,7 +555,7 @@ class IsoMeson_v2(Sy_OpeQuark):
         #             "mom":          mom,
         #             "node":         node,
         #         }
-        #     } 
+        #     }
         # )
         # self.gamma_set.update( {key:  [[l2,l1], gMN]})
 
@@ -582,7 +582,7 @@ class Proton(Sy_OpeQuark):
         free_s       =  list(self.symbols.free_symbols )
         assert len(free_s) == 1
         key          =  str(free_s[0])
-        self.tensor_set = {key:  
+        self.tensor_set = {key:
             {
                 'hadron':       "Proton="+key,
                 'TensorClass':  "VVV",
@@ -590,7 +590,7 @@ class Proton(Sy_OpeQuark):
                 "mom":           mom,
                 "node":          node
             }
-        } 
+        }
         if dagger:  self.gamma_set  = {key:  [[l3,l2],5]   }
         else:       self.gamma_set  = {key:  [[l2,l1],5]   }
         self.deltaL     = 3
@@ -598,7 +598,7 @@ class Proton(Sy_OpeQuark):
 class Neutron(Proton):
     def __init__(self, l: int = 0, mom: list = [0, 0, 0], dagger: int = 0, node: int = 0) -> None:
         # super().__init__(l, mom, dagger, node)
-        
+
         # updata "symbols" and "hadron"
         l1, l2, l3   =  l, l + 1, l + 2
         self.loc     =  [[l3, l2, l1]]
@@ -610,7 +610,7 @@ class Neutron(Proton):
         if dagger: src2snk = "SRC"
         else:      src2snk = "SNK"
 
-        self.tensor_set = {key:  
+        self.tensor_set = {key:
             {
                 'hadron':       "Neutron="+key,
                 'TensorClass':  "VVV",
@@ -618,13 +618,13 @@ class Neutron(Proton):
                 "mom":           mom,
                 "node":          node
             }
-        } 
+        }
 
         if dagger:  self.gamma_set  = {key:  [[l3,l2],5]   }
         else:       self.gamma_set  = {key:  [[l2,l1],5]   }
         self.deltaL     = 3
 
- 
+
 
 
 
@@ -687,9 +687,9 @@ class ProntonPi0_Pwave_PzRep(Sy_OpeQuark):
         ) -> None:
 
             pa    =  [dagger,node,isosys]
-            ope   =  ProntonPi0_Pwave_single(l,[0,0,_mom],*pa) 
+            ope   =  ProntonPi0_Pwave_single(l,[0,0,_mom],*pa)
             _l    =  l + ope.deltaL
-            ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa) 
+            ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa)
             self._copy(ope)
 
 class ProntonPi0_Pwave(Sy_OpeQuark):
@@ -705,25 +705,25 @@ class ProntonPi0_Pwave(Sy_OpeQuark):
         pa    =  [dagger,node,isosys]
 
         #**  x-dir **#
-        ope   =  ProntonPi0_Pwave_single(l,[_mom,0,0],*pa) 
+        ope   =  ProntonPi0_Pwave_single(l,[_mom,0,0],*pa)
         _l    =  l + ope.deltaL
-        ope  += -1*ProntonPi0_Pwave_single(_l,[-_mom,0,0],*pa) 
+        ope  += -1*ProntonPi0_Pwave_single(_l,[-_mom,0,0],*pa)
         _l    =  l + ope.deltaL
         #**  y-dir **#
         if dagger:
             ope  +=  1j * ProntonPi0_Pwave_single(_l,[0,_mom,0],*pa)
             _l    =  l + ope.deltaL
-            ope  += -1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa) 
+            ope  += -1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa)
             _l    =  l + ope.deltaL
         else:
             ope  += -1j * ProntonPi0_Pwave_single(_l,[0,_mom,0],*pa)
             _l    =  l + ope.deltaL
-            ope  +=  1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa) 
+            ope  +=  1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa)
             _l    =  l + ope.deltaL
         #**  z-dir **#
-        ope  +=  ProntonPi0_Pwave_single(_l,[0,0,_mom],*pa) 
+        ope  +=  ProntonPi0_Pwave_single(_l,[0,0,_mom],*pa)
         _l    =  l + ope.deltaL
-        ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa) 
+        ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa)
 
         self._copy(ope)
 
@@ -741,19 +741,19 @@ class ProntonPi0_Pwave(Sy_OpeQuark):
 #             pa    =  [dagger,node,isosys]
 
 #             #?  x-dir
-#             ope   =  ProntonPi0_Pwave_single(l,[_mom,0,0],*pa) 
+#             ope   =  ProntonPi0_Pwave_single(l,[_mom,0,0],*pa)
 #             _l    =  l + ope.deltaL
-#             ope  += -1*ProntonPi0_Pwave_single(_l,[-_mom,0,0],*pa) 
+#             ope  += -1*ProntonPi0_Pwave_single(_l,[-_mom,0,0],*pa)
 #             _l    =  l + ope.deltaL
 #             #?  y-dir
-#             ope  += -1j * ProntonPi0_Pwave_single(_l,[0,_mom,0],*pa) 
+#             ope  += -1j * ProntonPi0_Pwave_single(_l,[0,_mom,0],*pa)
 #             _l    =  l + ope.deltaL
-#             ope  +=  1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa) 
+#             ope  +=  1j * ProntonPi0_Pwave_single(_l,[0,-_mom,0],*pa)
 #             _l    =  l + ope.deltaL
 #             #?  z-dir
-#             ope  +=  ProntonPi0_Pwave_single(_l,[0,0,_mom],*pa) 
+#             ope  +=  ProntonPi0_Pwave_single(_l,[0,0,_mom],*pa)
 #             _l    =  l + ope.deltaL
-#             ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa) 
+#             ope  += -1*ProntonPi0_Pwave_single(_l,[0,0,-_mom],*pa)
 #             _l    =  l + ope.deltaL
 
 #             self._copy(ope)
@@ -780,7 +780,7 @@ class cur_isovector(Sy_OpeQuark):
             # free_s       =  list( self.symbols.free_symbols )
             # key          =  str(free_s[0])
             key            = f"Au{l2}u{l1}"
-            self.tensor_set = {key:  
+            self.tensor_set = {key:
                 {
                     'hadron':      f"iso-cur-gm{gm}_[Au{l2}u{l1}-Ad{l2}d{l1}]",
                     'TensorClass': "VDV",
@@ -788,7 +788,7 @@ class cur_isovector(Sy_OpeQuark):
                     "mom":          mom,
                     "node":         node
                 }
-            } 
+            }
             self.gamma_set  = {key:  [[l2,l1],gm]}
             self.deltaL     = 2
         else:
@@ -806,7 +806,7 @@ class cur_isovector(Sy_OpeQuark):
             # for k in free_s:
             key = f'Au{l2}u{l1}'
             self.tensor_set.update( {
-                    key:  
+                    key:
                         {
                             'hadron':      f"iso-cur-gm{gm}",
                             'TensorClass': "VDV",
@@ -814,12 +814,12 @@ class cur_isovector(Sy_OpeQuark):
                             "mom":          mom,
                             "node":         node
                         }
-                    } 
+                    }
                 )
             self.gamma_set.update({key:  [[l2,l1],gm]})
             key = f'Ad{l4}d{l3}'
             self.tensor_set.update( {
-                    key:  
+                    key:
                         {
                             'hadron':      f"iso-cur-gm{gm}",
                             'TensorClass': "VDV",
@@ -827,7 +827,7 @@ class cur_isovector(Sy_OpeQuark):
                             "mom":          mom,
                             "node":         node
                         }
-                    } 
+                    }
                 )
             self.gamma_set.update({key:  [[l4,l3],gm]})
             self.deltaL     = 4
@@ -855,7 +855,7 @@ class Cur_barqq(Sy_OpeQuark):
             # free_s       =  list( self.symbols.free_symbols )
             # key          =  str(free_s[0])
             key            = f"A{quark}{l2}{quark}{l1}"
-            self.tensor_set = {key:  
+            self.tensor_set = {key:
                 {
                     'hadron':      f"Bilinely_cur-gm{gm}-{key}",
                     'TensorClass': "VDV",
@@ -863,7 +863,7 @@ class Cur_barqq(Sy_OpeQuark):
                     "mom":          mom,
                     "node":         node
                 }
-            } 
+            }
             self.gamma_set  = {key:  [[l2,l1],gm]}
             self.deltaL     = 2
 
@@ -885,11 +885,11 @@ class cur_isovector_NucME(Sy_OpeQuark):
         ) -> None:
 
         src2snk = "SRC" if dagger else "SNK"
-        
+
         gmlist = [0,8,14,13,11,6,5,3]
         mul = None
         for gm in gmlist:
-            if mul is None:  
+            if mul is None:
                 mul = cur_isovector(l,mom,dagger,node,True,gm)
             else:
                 mul = mul  +  cur_isovector(l,mom,dagger,node,True,gm)
@@ -915,7 +915,7 @@ class Qbarq(Sy_OpeQuark):
             self.loc = [[l2,l1]]
             self.symbols = (symbols(f'A{quark}{l2}{quark}{l1}', commutative=False) )
             key            = f"A{quark}{l2}{quark}{l1}"
-            self.tensor_set = {key:  
+            self.tensor_set = {key:
                 {
                     'hadron':      f"qbarq-gm{gm}"+key,
                     'TensorClass': "VDV",
@@ -923,7 +923,7 @@ class Qbarq(Sy_OpeQuark):
                     "mom":          mom,
                     "node":         node
                 }
-            } 
+            }
             self.gamma_set  = {key:  [[l2,l1],gm]}
             self.deltaL     = 2
 

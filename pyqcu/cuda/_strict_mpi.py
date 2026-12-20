@@ -1,12 +1,15 @@
-"""Strict MultiGrid 的 MPI 安全前置层。
+"""MPI safety preflight layer for Strict MultiGrid.
 
-本模块只验证分布式几何、cache shard 元数据和运行期资产形状。它不包含
-coarse halo，也不会把通过 preflight 解释为多 rank strict 后端已经可用。
-调用方在进入任何可能包含 halo/collective 的后端之前，应使用
-``collective_validate_strict_mpi``，使所有 rank 先完成同一次错误汇聚。
+This module only validates distributed geometry, cache shard metadata, and
+runtime asset shapes.  It does not include coarse halo support, and a passing
+preflight does not mean the multi-rank strict backend is usable.  Before
+entering any backend that may involve halos/collectives, callers should use
+``collective_validate_strict_mpi`` so that all ranks complete the same error
+gathering first.
 
-该模块有意只依赖 Python 标准库；传入的 communicator 仅需提供 mpi4py
-风格的 ``Get_size``、``Get_rank`` 和 ``allgather`` 方法。
+The module intentionally depends only on the Python standard library; the
+supplied communicator only needs mpi4py-style ``Get_size``, ``Get_rank``, and
+``allgather`` methods.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ STRICT_MPI_CACHE_SCHEMA_VERSION = 1
 
 
 class StrictMpiPreflightError(RuntimeError):
-    """所有 rank 都会看到相同文本的 collective preflight 错误。"""
+    """A collective preflight error with identical text visible on every rank."""
 
     def __init__(self, failures: Sequence[tuple[int, str, str]]):
         self.failures = tuple(
@@ -44,11 +47,11 @@ class StrictMpiPreflightError(RuntimeError):
 
 
 class StrictMpiCapabilityError(NotImplementedError):
-    """请求了本安全层明确未实现的 strict MPI capability。"""
+    """A strict MPI capability explicitly not implemented by this safety layer was requested."""
 
 
 class _SerialCommunicator:
-    """mpi4py 不可用时供真实单进程使用的最小 communicator。"""
+    """Minimal communicator for real single-process use when mpi4py is unavailable."""
 
     @staticmethod
     def Get_size() -> int:
@@ -67,11 +70,12 @@ _SERIAL_COMMUNICATOR = _SerialCommunicator()
 
 
 def strict_mpi_world_communicator() -> Any:
-    """返回 ``MPI.COMM_WORLD``；未安装 mpi4py 时退化为单进程通信器。
+    """Return ``MPI.COMM_WORLD``; fall back to a single-process communicator when mpi4py is not installed.
 
-    该退化只表达“当前 Python 进程没有 MPI Python 绑定”。production
-    preflight 仍会核对 ``params`` 的 node/grid 协议；C++ strict ABI 还会
-    独立查询真实 ``MPI_COMM_WORLD``，因此该便利入口不会放宽后端闸门。
+    This fallback only expresses "the current Python process has no MPI Python bindings".
+    Production preflight still checks the ``params`` node/grid protocol; the C++ strict ABI
+    also independently queries the real ``MPI_COMM_WORLD``, so this convenience entry point
+    does not relax the backend gate.
     """
 
     try:
@@ -137,7 +141,7 @@ def _shape_levels(value: Sequence[Sequence[int]], name: str) -> tuple[Shape4, ..
         raise TypeError(f"{name} 必须是 4D shape 序列") from exc
     if not items:
         raise ValueError(f"{name} 至少需要一层")
-    # 单层调用允许直接传 ``(X,Y,Z,T)``。
+    # Single-level calls may pass ``(X,Y,Z,T)`` directly.
     if len(items) == 4 and all(isinstance(item, Integral) for item in items):
         return (_shape4(items, f"{name}[0]"),)
     return tuple(_shape4(item, f"{name}[{level}]")
@@ -197,7 +201,7 @@ class StrictMpiLevelGeometry:
 
 @dataclass(frozen=True)
 class StrictMpiGeometry:
-    """通过校验的、所有层使用同一 process grid 的 rank-local 几何。"""
+    """Validated rank-local geometry using the same process grid on every level."""
 
     comm_size: int
     comm_rank: int
@@ -234,12 +238,14 @@ def validate_strict_mpi_geometry(
     rank_coordinate: Sequence[int] | None = None,
     local_parity_origins: Sequence[int] | None = None,
 ) -> StrictMpiGeometry:
-    """验证 strict full-coarse hierarchy 的 MPI 分区不变量。
+    """Validate the MPI partitioning invariants of the strict full-coarse hierarchy.
 
-    当前 checkerboard kernel 把每个 rank 的 local 原点视为偶点。因此除了
-    每层 local 四维都必须为正偶数外，本函数还显式核对 local 原点在全局
-    坐标中的 parity。aggregate 必须完整留在一个 rank 内；首版不允许层间
-    改变 process grid 或做 rank agglomeration。
+    The current checkerboard kernel treats each rank's local origin as an even site.
+    Therefore, in addition to requiring every level's local shape to be positive and
+    even in all four dimensions, this function explicitly verifies the parity of each
+    local origin in global coordinates.  Each aggregate must lie entirely within one
+    rank; the first version does not allow changing the process grid between levels
+    or rank agglomeration.
     """
 
     size = _positive_int(comm_size, "comm_size")
@@ -410,7 +416,7 @@ def _normalise_dtype(value: Any) -> str:
 
 @dataclass(frozen=True)
 class StrictCacheShardMetadata:
-    """一个 rank 的 strict hierarchy cache shard 身份与布局。"""
+    """Identity and layout of one rank's strict hierarchy cache shard."""
 
     gauge_fingerprint: str
     operator_fingerprint: str
@@ -490,8 +496,8 @@ class StrictCacheShardMetadata:
         object.__setattr__(self, "rank_coordinate", coordinate)
 
     def _key_payload(self) -> dict[str, Any]:
-        # 每个字段都进入 canonical JSON；rank coordinate/local shape 因而会
-        # 产生真正的 shard key，而不是只标识全局 hierarchy 的 key。
+        # Every field enters the canonical JSON; rank coordinate/local shape thus
+        # produce a true shard key rather than a key identifying only the global hierarchy.
         return {
             "schema": self.schema,
             "schema_version": self.schema_version,
@@ -577,7 +583,7 @@ def make_strict_cache_shard_metadata(
     target_parity: int,
     dofs: Sequence[int],
 ) -> StrictCacheShardMetadata:
-    """由已验证几何构造包含 deterministic shard key 的 metadata。"""
+    """Build metadata containing the deterministic shard key from validated geometry."""
 
     return StrictCacheShardMetadata(
         gauge_fingerprint=gauge_fingerprint,
@@ -714,7 +720,7 @@ def validate_strict_cache_shard_assets(
     Yhat: Any = None,
     onsite: Any = None,
 ) -> tuple[StrictCacheAssetShapes, ...]:
-    """验证 rank-local ``V/Yhat/onsite`` 的每层精确 shape 与 dtype。"""
+    """Validate exact per-level shape and dtype of rank-local ``V/Yhat/onsite``."""
 
     metadata = validate_strict_cache_shard_metadata(metadata)
     expected = expected_strict_cache_asset_shapes(metadata)
@@ -772,7 +778,7 @@ def validate_strict_cache_shard(
 
 @dataclass(frozen=True)
 class StrictMpiCapabilities:
-    """strict 分布式后端的真实能力；单 rank 不需要这些通信能力。"""
+    """Real capabilities of the strict distributed backend; single rank does not need these communication capabilities."""
 
     setup_halo: bool = True
     fine_halo: bool = True
@@ -784,7 +790,7 @@ class StrictMpiCapabilities:
 
     @property
     def strict_coarse_halo(self) -> bool:
-        """兼容旧能力名；完整粗层通信链路就绪时为真。"""
+        """Legacy capability alias; true when the full coarse-level communication chain is ready."""
 
         return (
             self.setup_halo and self.full_halo and self.compact_halo and
@@ -883,7 +889,7 @@ class StrictMpiPreflightResult:
 
     @property
     def backend_ready(self) -> bool:
-        # 单 rank 不需要分布式 halo/reduction；多 rank 必须全部能力就绪。
+        # Single rank does not need distributed halo/reduction; multiple ranks require all capabilities ready.
         return (
             self.geometry.comm_size == 1 or
             self.capabilities.distributed_backend_ready
@@ -913,11 +919,12 @@ def collective_strict_preflight(
     comm: Any,
     check: Callable[[], ResultT],
 ) -> ResultT:
-    """先 ``allgather`` 本地错误，再在所有 rank 统一抛出。
+    """``allgather`` local errors first, then raise uniformly on all ranks.
 
-    ``check`` 内只能做不会进入后端通信的数据/几何校验。即使一个 rank
-    失败，其余 rank 也仍会进入同一次 allgather，避免后续出现部分 rank
-    已进入 halo、部分 rank 已抛异常的死锁模式。
+    ``check`` may only perform data/geometry validation that does not enter backend
+    communication.  Even if one rank fails, the remaining ranks still enter the same
+    allgather, avoiding a deadlock pattern where some ranks enter halo communication
+    while others have already raised.
     """
 
     rank = int(comm.Get_rank())
@@ -925,15 +932,15 @@ def collective_strict_preflight(
     local_failure: tuple[int, str, str] | None = None
     try:
         local_result = check()
-    except Exception as exc:  # 不吞 KeyboardInterrupt/SystemExit
+    except Exception as exc:  # does not swallow KeyboardInterrupt/SystemExit
         local_failure = (rank, type(exc).__name__, str(exc))
 
     gathered = tuple(comm.allgather(local_failure))
     failures = tuple(failure for failure in gathered if failure is not None)
     if failures:
         raise StrictMpiPreflightError(failures)
-    # 所有 rank 的 check 均成功，因此本 rank 一定有结果；
-    # 结果对象本身允许为 None。
+    # All ranks' checks succeeded, so this rank must have a result;
+    # the result object itself may be None.
     return local_result  # type: ignore[return-value]
 
 
@@ -956,11 +963,12 @@ def collective_validate_strict_mpi(
     onsite_pair: Any = None,
     require_backend_ready: bool = False,
 ) -> StrictMpiPreflightResult:
-    """collective 地验证几何、可选 cache shard 和真实 capability。
+    """Collectively validate geometry, optional cache shard, and real capabilities.
 
-    对可能不合法的持久化 metadata，推荐传原始 mapping 或 ``factory``；其
-    解析会发生在 collective 错误汇聚内部。若 ``require_backend_ready`` 为
-    真，多 rank 当前会在所有 rank 一致失败，因为 coarse halo 尚未实现。
+    For potentially invalid persisted metadata, prefer passing the raw mapping or a
+    ``factory``; its parsing then occurs inside collective error gathering.  If
+    ``require_backend_ready`` is true, multiple ranks currently fail consistently on
+    all ranks because coarse halo is not yet implemented.
     """
 
     size = int(comm.Get_size())
@@ -1009,8 +1017,9 @@ def collective_validate_strict_mpi(
 
     result = collective_strict_preflight(comm, local_check)
 
-    # 第一轮 allgather 已保证所有本地校验成功。第二轮只核对 rank 间公共
-    # 配置一致，防止每个 shard 各自合法、但 gauge/operator 等身份不同。
+    # The first allgather has already ensured all local validations succeed.  The
+    # second round only checks cross-rank agreement of shared configuration, preventing
+    # each shard from being individually valid while gauge/operator identities differ.
     descriptors = tuple(comm.allgather(result._collective_descriptor()))
     canonical = tuple(
         dumps(value, sort_keys=True, separators=(",", ":"), default=list)
@@ -1034,12 +1043,12 @@ def collective_validate_strict_runtime(
     *,
     require_backend_ready: bool = True,
 ) -> StrictMpiPreflightResult:
-    """校验 production strict runtime 描述并复用几何/capability 闸门。
+    """Validate production strict runtime descriptors and reuse the geometry/capability gate.
 
-    ``descriptor_factory`` 在 collective 错误汇聚内部执行，必须返回：
-    ``process_grid``、``node_size``、``node_rank``、``local_shapes`` 和
-    ``block_sizes``。这样即使某个 rank 的 hierarchy/params 描述损坏，
-    其他 rank 也不会越过 preflight 进入 setup 或 CUDA 分配。
+    ``descriptor_factory`` runs inside collective error gathering and must return:
+    ``process_grid``, ``node_size``, ``node_rank``, ``local_shapes``, and
+    ``block_sizes``.  Thus even if one rank's hierarchy/params description is corrupt,
+    other ranks do not pass preflight into setup or CUDA allocation.
     """
 
     size = int(comm.Get_size())
@@ -1095,7 +1104,7 @@ def collective_validate_strict_runtime(
             "global_shapes": global_shapes,
             "block_sizes": blocks,
             "level_process_grids": (grid,) * len(global_shapes),
-            # strict CUDA checkerboard decode 当前把每个 local origin 当偶点。
+            # The strict CUDA checkerboard decode currently treats each local origin as an even site.
             "local_parity_origins": (0,) * len(global_shapes),
         }
 

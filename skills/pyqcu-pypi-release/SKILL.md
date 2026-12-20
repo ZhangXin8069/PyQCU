@@ -352,11 +352,12 @@ site-packages/pyqcu/cuda/qcu.cpython-312-x86_64-linux-gnu.so   # Cython 桥
   `env -u PYTHONPATH -u PYQCU_KUPL_LIB` 后再跑诊断。从 PyPI 干净安装后
   `--json` 指向 venv 的 `site-packages`，KUPL 落位 `pyqcu/kupl/libqcu.dylib`。
 
-发布门 13 项（`release_check --offline` 顺序）：version、sdist exists、sdist no
-testing、sdist ships pyqcu.test、sdist no binaries、sdist native sources、sdist
-no home paths、sdist Chinese README、twine check、bilingual blocks、docs
-examples、sphinx en、sphinx zh。`--online` 追加 PyPI JSON、PyPI project links、
-PyPI repositories section、PyPI simple index、RTD en/zh-cn。
+发布门 16 项（`release_check --offline` 顺序）：version、sdist exists、sdist
+version、sdist matches checkout、sdist SOURCES present、sdist no testing、sdist
+ships pyqcu.test、sdist no binaries、sdist native sources、sdist no home paths、
+sdist Chinese README、twine check、bilingual blocks、docs examples、sphinx en、
+sphinx zh。`--online` 追加 PyPI JSON、PyPI project links、PyPI repositories
+section、PyPI simple index、RTD en/zh-cn。
 
 ### 已知的 tag-chain 既有阻塞（`bug45`）
 

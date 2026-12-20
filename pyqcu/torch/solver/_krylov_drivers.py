@@ -1,14 +1,18 @@
 """Common-result BiCGStab and CG drivers for Torch LinearOperator objects."""
 # BACKEND-DIVERGENCE (unified Krylov facade, 2026-12-18):
-# 本模块把 Torch `_bistabcg`/`_gmres` 等包装成统一的 SolveResult 控制面；
-# CUDA/KUPL 的 `pyqcu.solver.Krylov` adapter 则走各自的原生整次 solve ABI
-# （applyCloverBistabCgQcu / applyCloverMultigridQcu 等），内部停机/真残差语义
-# 不同（见 _bistabcg.py 头部：Torch 每次迭代查递推残差、if_rtol=False 为绝对
-# 容差、求解器内不算真残差；CUDA/KUPL 是各自的相对容差/检查频率/真残差复查）。
-# 统一的是接口/结果契约与独立残差重算字段，不是同一套迭代算法或迭代数；
-# 跨后端只能比较 SolveResult 的独立真残差/解差，不能把同一 control 下的
-# krylov_iterations 当成等价。详见 pyqcu/solver/krylov/AGENTS.md 与
-# docs/kupl_vs_cuda_algorithms_20261114.md §5。
+# This module wraps Torch `_bistabcg`/`_gmres` etc. in the unified SolveResult
+# control surface; CUDA/KUPL `pyqcu.solver.Krylov` adapters use their native
+# full-solve ABIs (applyCloverBistabCgQcu / applyCloverMultigridQcu, etc.) with
+# different internal stopping/true-residual semantics (see the header of
+# _bistabcg.py: Torch checks the recurrence residual every iteration,
+# if_rtol=False is an absolute tolerance, and the solver does not compute the
+# true residual; CUDA/KUPL have their own relative tolerance/check frequency/
+# true-residual recheck). What is unified is the interface/result contract and
+# independent residual recomputation fields, not the same iteration algorithm or
+# iteration count; across backends compare only SolveResult's independent true
+# residual and solution difference, and do not treat krylov_iterations under
+# the same control as equivalent. See pyqcu/solver/krylov/AGENTS.md and
+# docs/kupl_vs_cuda_algorithms_20261114.md §5.
 
 from __future__ import annotations
 

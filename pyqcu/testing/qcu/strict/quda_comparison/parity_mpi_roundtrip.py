@@ -1,11 +1,11 @@
-"""MPI 奇偶压缩布局的切分/重建回环测试。
+"""MPI parity-compressed layout split/rebuild round-trip test.
 
-该测试专门守护 ``global_parity_to_local`` 的边界约定：全局奇偶布局不能
-直接按最后的 ``T/2`` 轴切块，因为每个奇偶页的压缩索引依赖物理坐标。
-测试先恢复全局物理格点，再按 rank 的物理 block 切分，最后将各 rank
-重建回全局并重新压缩；这样可以同时覆盖 X/Y/Z/T 方向的 rank 原点。
+This test specifically guards the boundary convention of ``global_parity_to_local``: the global parity layout cannot
+directly be chunked along the last ``T/2`` axis because the compressed index on each parity page depends on physical coordinates.
+The test first restores the global physical lattice, then splits by each rank's physical block, and finally reconstructs each rank
+back to the global lattice and re-compresses; this covers rank origins in X/Y/Z/T directions simultaneously.
 
-示例（不需要 CUDA）：
+Example (no CUDA needed):
     mpirun --allow-run-as-root --oversubscribe -np 2 \
       python pyqcu/testing/qcu/strict/quda_comparison/parity_mpi_roundtrip.py --grid 2 1 1 1
     mpirun --allow-run-as-root --oversubscribe -np 4 \

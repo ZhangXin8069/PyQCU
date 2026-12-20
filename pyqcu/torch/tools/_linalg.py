@@ -163,24 +163,28 @@ def _as_block_matrix(value: Any, name: str) -> Any:
 
 
 def block_vdot(a: Any, b: Any = None, *, comm: Any = None) -> Any:
-    """块内积（完整 Gram 矩阵），一次 MPI 归约。
+    """Block inner product (full Gram matrix) with one MPI reduction.
 
-    ``a``/``b`` 形状为 ``[B, ...]``（前导轴是批维，其余维度任意，会被展平），
-    返回 ``[Ba, Bb]`` 的 Gram 矩阵::
+    ``a``/``b`` have shape ``[B, ...]`` (leading axis is the batch dimension,
+    remaining dimensions arbitrary and flattened), returning the ``[Ba, Bb]``
+    Gram matrix::
 
         G[i, j] = <a_i, b_j> = sum_k conj(a_i[k]) * b_j[k]
 
-    ``b`` 省略时取 ``b = a``，得到 Hermitian Gram ``G = A A^H``（对角为各向
-    量模方）。``comm`` 省略时按 ``_communicator`` 规则回落。
+    When ``b`` is omitted, ``b = a``, giving the Hermitian Gram ``G = A A^H``
+    (diagonal entries are per-vector squared norms). When ``comm`` is omitted
+    it falls back per ``_communicator`` rules.
 
-    与 ``vdot_many`` 的区别：``vdot_many`` 只算**对角**（返回 ``[B]``，第 i 项
-    是 ``<a_i, b_i>``，无法耦合不同 RHS），``block_vdot`` 返回**完整** ``[B, B]``
-    Gram，块系数与块正交化都建立在它之上。二者在 ``a=b`` 时对角一致（见
-    ``block_norm_many``）。
+    Difference from ``vdot_many``: ``vdot_many`` computes only the
+    **diagonal** (returns ``[B]``, entry i is ``<a_i, b_i>``, unable to couple
+    different RHS); ``block_vdot`` returns the **full** ``[B, B]`` Gram on
+    which block coefficients and block orthogonalization are built. The two
+    agree diagonally when ``a=b`` (see ``block_norm_many``).
 
-    归约次数：不论 B 多大都**只有一次** Allreduce（B^2 个标量打包进一个连续
-    缓冲区），刻意不提供 ``PYQCU_TORCH_BATCH_REDUCTIONS=0`` 那种逐标量回退，
-    因为 B^2 次集合通信正是要消除的开销。
+    Reduction count: regardless of B there is **only one** Allreduce (B^2
+    scalars packed into one contiguous buffer); the scalar-by-scalar fallback
+    ``PYQCU_TORCH_BATCH_REDUCTIONS=0`` is deliberately not offered, because
+    B^2 collective communications are exactly the overhead being eliminated.
     """
     if b is None:
         b = a
@@ -203,11 +207,13 @@ def block_vdot(a: Any, b: Any = None, *, comm: Any = None) -> Any:
 
 
 def block_norm_many(a: Any, *, comm: Any = None) -> Tuple[float, ...]:
-    """各分量的全局 2-范数，取自 ``block_vdot(a, a)`` 的对角。
+    """Global 2-norm of each component, taken from the diagonal of
+    ``block_vdot(a, a)``.
 
-    返回长度为 ``B`` 的 float 元组；与 ``norm_many`` 数值等价，但复用
-    ``block_vdot`` 的 Gram 计算，供块 Krylov 在同一次集合通信里同时拿到
-    ``||a_i||`` 与块耦合系数。
+    Returns a float tuple of length ``B``; numerically equivalent to
+    ``norm_many``, but reuses ``block_vdot``'s Gram computation so block
+    Krylov obtains both ``||a_i||`` and block-coupling coefficients in the same
+    collective communication.
     """
     gram = block_vdot(a, a, comm=comm)
     diagonal = _torch.torch.diagonal(gram)

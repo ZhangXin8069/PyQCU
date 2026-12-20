@@ -1,4 +1,4 @@
-"""8^4 QUDA MultiGrid setup-only 闸门的 CPU/协议快速测试。"""
+"""CPU/protocol fast test for the 8^4 QUDA MultiGrid setup-only gate."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pyqcu.testing.qcu.strict.quda_comparison import smoke_quda_multigrid as smo
 
 
 class _CopyOnReadParam:
-    """模拟 PyQUDA：getter 返回副本，setter 才会写入 backing struct。"""
+    """Simulate PyQUDA: getter returns a copy; setter writes the backing struct."""
 
     def __init__(self) -> None:
         self._values = {

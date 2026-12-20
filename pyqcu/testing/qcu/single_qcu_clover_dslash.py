@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyCloverDslashQcu 与 PyQCU Clover 参考。"""
+"""Single-function test: applyCloverDslashQcu and the PyQCU Clover reference."""
 from __future__ import annotations
 import json
 import os

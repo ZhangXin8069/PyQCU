@@ -1,61 +1,66 @@
+# [PASS-v20261220]
 """Torch Legacy-MultiGrid hierarchy.
 
-The hierarchy owns per-level null vectors, Galerkin coarse operators (lazy
-``R A P`` composition for the parity/Schur path), and the V-cycle machinery
-used by its outer solver.  The default outer solver is BiCGStab + periodic
-additive coarse correction with an adaptive correction gate (NOT FGMRES(10)
-plus MR V-cycle; see BACKEND-DIVERGENCE below).  ``support_parity=True`` works
-on the compact odd-Schur field ``[12, X, Y, Z, T/2]`` and reconstructs the full
-solution.  Cached coarse assets are not supported on the parity path; the
-Legacy hierarchy is the production default, Strict is opt-in.
+The hierarchy owns per-level null vectors, Galerkin coarse operators, and the
+V-cycle machinery used by its outer solver.  Without cached assets the
+parity/Schur path composes a lazy ``R A P`` operator; with ``coarse_assets``
+both the full-field and compact-parity paths consume the same shared 33-tensor
+``lonv/hnn/hdg/sit`` cache format.  The default outer solver is BiCGStab plus
+periodic additive coarse correction with an adaptive correction gate (not
+FGMRES(10) plus MR V-cycle; see BACKEND-DIVERGENCE below).
+``support_parity=True`` works on the compact odd-Schur field
+``[12, X, Y, Z, T/2]`` and reconstructs the full solution.  The Legacy
+hierarchy is the production default; Strict is opt-in.
 """
-# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18; 最易“数值对不上”的位置):
-# Torch LegacyMultigrid 与 CUDA/KUPL 原生 Legacy-MG 共享同样的数学目标
-# （Galerkin 粗校正 + 块局部正交 null 基 + BiCGStab/CA-GCR 类外层 + 33 点粗 stencil
-# 概念），但**默认算法流程和粗算子表示不同**，不是同一份实现：
-#   1. 外层：本类默认 `outer_solver="bicgstab"` = BiCGStab + 每 `num_restart` 步
-#      一次 additive coarse correction `x += P A_c^{-1} R r`（仅当校正后真残差
-#      下降才接受，否则关闭后续校正），并在 `correction_calibration=30` 次迭代后
-#      启用 adaptive correction gate。CUDA/KUPL 生产默认（含本仓库 2026-12-18
-#      起的 qcu-mg 默认 mg_best）是右预条件 **FGMRES(10) + MR pre/post V-cycle**
-#      （`mu_pre=0/mu_post=20`，FGMRES-GATE 预条件保护）+ 33-tensor 粗算子。
-#      本类**没有 FGMRES 外层入口**（只有 `outer_solver="ca-gcr"` 对齐 CUDA
-#      `_MG_MODE_CA_GCR_`）；因此同一问题下迭代数不可互推，Torch MG 迭代数也
-#      不能用来判断 CUDA/KUPL MG 收益（skills/pyqcu-solver: 2×3 消融，CUDA
-#      BiCGStab 107→83 1.29× vs FGMRES 326→36 9.06×；Torch 8³×16 c64 实测
-#      MG BiCGStab 137 it 反比 fine-only 117 it 差）。详见
-#      skills/pyqcu-solver/SKILL.md "Torch 外层与 CUDA 的 2×3 消融（2026-12-06 核对）"。
-#   2. 粗算子（parity 路径）：`_LazyGalerkinOperator` 每次 coarse matvec 现场做
-#      prolong → 细层 `matvec_parity` → restrict，即矩阵自由的 `R S P` 组合；不
-#      存储 33-tensor stencil。CUDA/KUPL 是原生 builder 预先物化 `lonv/hnn/hdg/sit`
-#      并由宽 stencil kernel 应用；两者结果在数学上是 P^H S P，但：
-#        * 计算代价/舍入不同（Torch coarse 申请非常贵且每次遍历细格）；
-#        * Torch parity 路径**显式拒绝** cached coarse assets（见 init 的
-#          NotImplementedError）；只有 full-field 路径（support_parity=False）
-#          能消费原生 33-tensor 缓存。
-#   3. null 向量：Torch 调 `tools.give_null_vecs`（逐列随机逆迭代 + 逐列归一化），
-#      不是 CUDA/KUPL 默认的 block-subspace/1（E 列一起、每轮逐列解 S x = v 后
-#      按 coarse block 两遍 MGS CGS2、共 nv_iters 轮）；同一层级上基向量差异会
-#      导致粗空间/迭代数/残差轨迹不同，属算法差异不是 bug。
-#   4. 默认参数/终止语义：Torch `coarse_tol=1e-4, coarse_max_iter=200,
-#      adaptive_correction=True, deflate=False`；原生生产（尤其 qcu-mg 默认）
-#      `coarse-max-iter 8, coarse-tol-factor 1e9, mu_pre 0, mu_post 20,
-#      FGMRES(10), deflate=1`（驱动写入 `_MG_USE_DEFLATE_=1`）。Torch 的
-#      `adaptive correction gate` 与原生 `FGMRES-GATE` 也不是同一个门。
-#   5. 混合精度：本类没有 `PYQCU_MG_COARSE_C64`/`PYQCU_MG_FINE64` 的 c64 粗层/
-#      fine64 mirror 逻辑（见 _mixed_mg.py 与 _two_stage.py 是独立工具）；与原生
-#      "单次求解混合层级"不能直接对比。
-#   6. `with_cuda_qcu=True`（传入 clover_ee_inv/clover_oo_inv）时 level-0
-#      matvec 走 C++ `applyCloverBistabCgDslashQcu`，level-1 coarse matvec 走
-#      `applyMultigridCoarseDslashQcu`，transfer 走
-#      `applyMultigridRestrictQcu`/`applyMultigridProLongQcu`，null-vector 内层
-#      求解还调用 `applyCloverBistabCgQcu`；此时数值跟随 CUDA 原生求解器（但仍
-#      受本类 BiCGStab+粗修正外层控制），不要把它当作"纯 Torch 数值"或
-#      "原生 Legacy-MG"。
-# 排查 "Torch 与 CUDA/KUPL 数值对不上"：先核对上述流程是否相同（尤其是否拿
-# Torch 默认 BiCGStab 外层去对比原生 FGMRES 外层、是否混用不同来源 lonv/cache、
-# 是否 parity 的 lazy Galerkin vs stored 33-tensor）；再固定 gauge/source、
-# kappa/csw、boundary phase、dtype、atol，比较**独立真残差**与解向量相对差。
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu; the easiest place for numerical
+# mismatch):
+# Torch LegacyMultigrid shares the mathematical target with native CUDA/KUPL
+# Legacy-MG (Galerkin coarse correction, block-local orthonormal null basis,
+# 33-point coarse stencil, FGMRES/BiCGStab/CA-GCR class outer solvers), but
+# the default control flow and some builders are not the same implementation:
+#   1. Outer solver: this class still defaults to ``outer_solver="bicgstab"``
+#      (BiCGStab + periodic additive coarse correction + adaptive gate;
+#      ``outer="ca-gcr"`` mirrors CUDA ``_MG_MODE_CA_GCR_``; ``outer="fgmres"``
+#      now provides right-preconditioned FGMRES(10) with MR pre/post-smoothed
+#      V-cycle preconditioning, matching the native production default when
+#      requested).  ``mu_pre`` defaults to 0 and ``mu_post`` defaults to 20 for
+#      FGMRES(10) and 0 for the historical BiCGStab/CA-GCR paths; the native
+#      zero-word default is FGMRES(10)|MR|post20 and mu_pre=0.
+#      Iteration counts are not comparable across algorithms or backends; use
+#      independent true residuals and solution differences.
+#   2. Coarse operator: without cached assets the parity path uses
+#      ``_LazyGalerkinOperator`` (matrix-free R S P on every coarse matvec).
+#      With ``coarse_assets`` both full-field and parity paths consume the
+#      shared 33-tensor ``lonv/hnn/hdg/sit`` cache via
+#      ``_CachedLegacyCoarseOperator``; the native wide-stencil kernel has a
+#      different summation order, so arrays are mathematically equivalent but
+#      not bitwise identical.
+#   3. Null vectors: the default builder is ``tools.give_null_vecs``
+#      (per-column random inverse iteration), while native CUDA/KUPL defaults
+#      to ``block-subspace/1`` (per-column S x = v followed by per-block two-pass
+#      MGS CGS2).  Resulting bases differ; do not compare lonv arrays or expect
+#      identical coarse spaces across backends.
+#   4. Default parameters and stopping: Torch defaults to
+#      ``coarse_tol=1e-4, coarse_max_iter=200, adaptive_correction=True,
+#      deflate=False``; native production typically uses
+#      ``coarse_max_iter=8, coarse_tol_factor=1e9, mu_pre=0, mu_post=20,
+#      FGMRES(10), deflate=1``.  The Torch adaptive gate is not the native
+#      FGMRES-GATE.
+#   5. Mixed precision: this class does not implement
+#      ``PYQCU_MG_COARSE_C64``/``PYQCU_MG_FINE64`` mirrors (see ``_mixed_mg.py``
+#      and ``_two_stage.py`` for separate tools), so it cannot replace a native
+#      mixed-hierarchy solve.
+#   6. With ``with_cuda_qcu=True`` (clover_ee_inv/clover_oo_inv supplied),
+#      level-0 matvec calls ``applyCloverBistabCgDslashQcu``, level-1 coarse
+#      matvec calls ``applyMultigridCoarseDslashQcu``, transfers call
+#      ``applyMultigridRestrictQcu``/``applyMultigridProLongQcu``, and the
+#      null-vector inner solve calls ``applyCloverBistabCgQcu``; the numerics
+#      then follow the native CUDA kernels while the outer loop remains this
+#      class's control flow.
+# To diagnose a Torch vs CUDA/KUPL mismatch: first verify whether outer,
+# smoother, cache source, and coarse representation agree; then fix gauge,
+# source, kappa/csw, boundary phase, dtype and atol and compare independent
+# true residuals and solution relative differences.
 from __future__ import annotations
 
 from pathlib import Path
@@ -153,69 +158,54 @@ class _LazyGalerkinOperator:
 
 
 class LegacyMultigrid:
-    """Legacy 33-stencil 自适应多重网格实现。
+    """Adaptive 33-stencil Legacy multigrid hierarchy.
 
-    外层求解器：**BiCGStab + 周期性粗网格校正**（不是 FGMRES，也不是固定
-    V-cycle 循环）。``cycle(level=0)`` 在最短层跑 BiCGStab，每 ``num_restart``
-    步做一次 ``x += P A_c^{-1} R r``；``coarse_correct`` 只在校正后真残差
-    变小时接受，否则整次 solve 关闭后续校正（``corrections_enabled=False``）。
-    粗层 ``cycle(level>0)`` 也是 BiCGStab，收敛阈值 ``coarse_tol``。
+    The outer solver defaults to BiCGStab plus periodic coarse-grid
+    correction: ``cycle(level=0)`` runs BiCGStab at the finest level and
+    every ``num_restart`` steps tries ``x += P A_c^{-1} R r``; a correction
+    is accepted only when the recomputed residual decreases.  ``outer_solver``
+    also accepts ``"ca-gcr"`` (block GCR) and ``"fgmres"`` (right-preconditioned
+    FGMRES(10) with the MR-smoothed V-cycle as right preconditioner).
 
-    这是**短递推**外层：每次粗校正改变 x 之后 ``r_tilde/p/v/s/t`` 与
-    ``rho_prev/alpha/omega`` 全部重置（R3 fix），Krylov 空间不跨校正保留。
-    CUDA Legacy 的 2×3 消融（``8³×16`` c128 + stout + t 反周期、atol 1e-9、
-    作业 74933732）说明这正是 MG 收益上不去的原因：fine-only → MG 的迭代数
-    为 BiCGStab 107 → 83（1.29×）、FGMRES 326 → 36（9.06×）、
-    CA-GCR 82 → 19（4.32×）。**不要用本类的 BiCGStab 迭代数判断 torch MG
-    是否有用**——要判断必须同时测 fine-only 与长递推外层。
+    The default BiCGStab path is a short-recurrence outer solver: after an
+    accepted coarse correction the BiCGStab recurrence resets.  Do not infer
+    native CUDA/KUPL multigrid gains from Torch BiCGStab iteration counts; use
+    matching outer solvers and compare independent true residuals.
 
-    **不要把这套 BiCGStab 外层换成 CG。** Clover Schur 补 ``S`` 只是
-    γ5-Hermitian（``S† = γ5 S γ5``）：稠密对角化（2×2×2×4，odd 向量 192 维，
-    2026-12-06 torch 实测）给出 ``|S − γ5S†γ5|/|S| = 4.1e-17``、``|S − S†|/|S| = 0.22``、
-    ``eig(γ5S) ∈ [−1.040, +1.041]``。``γ5S`` Hermitian 但**不定**，CG 的
-    ``<p, Ap>`` 会变号，第一步就以负曲率发散。CUDA 侧 ``_MG_MODE_CG_`` 已
-    fail-closed，本类也没有 CG 外层入口。
-
-    ``pyqcu.torch.dslash._adapter.TorchLinearOperator.apply_adjoint`` 的 γ5
-    包裹与此**不矛盾**：它实现的是 ``S† = γ5 S γ5`` 这一正确恒等式（实测
-    ``|apply_adjoint(v) − S†v|/|S†v| = 2.8e-16``）。Hermitian 化后的
-    ``γ5S`` 仍不定，所以不能用它喂 CG；该 adapter 的
-    ``capabilities['hpd_cg'] = False`` 正是这条边界。
-
-    关于 FGMRES 外层（CUDA Legacy 的推荐路线）：本实现的 V-cycle 目前**不能**
-    直接当 FGMRES 右预条件子。``cycle(level>0)`` 在以
-    ``pyqcu.torch.tools.restrict/prolong`` 构造的 M⁻¹ 里带两个数据相关早退
-    （``r_norm < 1e-4`` 与 ``coarse_tol`` 锚点），使 M⁻¹ 非齐次；同时 33-stencil
-    粗算子与 ``P^H A P`` 的相对差在 4⁴×8 上实测 0.85（``‖A_c x‖`` 是
-    ``‖P^H A P x‖`` 的 1.80 倍）。8³×16 c64 实测（2026-12-06，本机 CPU）：
-    fine-only BiCGStab 117 it / 4.93 s、本类 MG BiCGStab 137 it / 15 V-cycle /
-    6.62 s，V-cycle 单次收缩因子 0.980。因此 CUDA 的 9.06× 结论**没有**在 torch
-    侧复现，接 FGMRES 需要先把粗算子与预条件线性性修好，不能只换外层。
+    CG is intentionally rejected for the outer solve: the Clover Schur
+    complement ``S`` is gamma5-Hermitian but indefinite
+    (``eig(gamma5 S) in [-1.040, +1.041]`` measured on 2x2x2x4 odd vectors),
+    so ``<p, A p>`` changes sign and CG diverges.  The FGMRES path uses the
+    native-style MR recurrence ``alpha = <A r, r> / <A r, A r>`` inside the
+    V-cycle preconditioner; the parity path also supports shared 33-tensor
+    cached coarse assets when supplied through ``coarse_assets``.
     """
 
     variant = "legacy"
 
-    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None, outer_solver: str = "bicgstab", ca_gcr_block_dim: int = 4, boundary_phase=None, t_boundary=None):
-        """自适应多重网格 V-cycle 求解器。
+    def __init__(self, dtype_list: List[torch.dtype], device_list: List[torch.device],  U: torch.Tensor, clover_term: torch.Tensor, kappa: Optional[torch.Tensor] = torch.Tensor([0.1]), u_0: Optional[torch.Tensor] = torch.Tensor([1.0]), clover_ee_inv: Optional[torch.Tensor] = None, clover_oo_inv: Optional[torch.Tensor] = None, min_size: int = 4, max_level: int = 4, mg_grid_size: List[int] = [2, 2, 2, 2], num_convergence_sample: int = 50, dof_list: List[int] = [12, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24], tol: float = 1e-6, max_iter: int = 1000, num_restart: int = 5, root: int = 0, support_parity: bool = False, verbose: bool = True, seed: Optional[int] = None, coarse_assets: Optional[Sequence[Union[str, Path, Mapping[str, Any]]]] = None, coarse_tol: float = 1e-4, coarse_max_iter: int = 200, deflate: bool = False, adaptive_correction: bool = True, correction_calibration: int = 30, correction_window: int = 12, process_grid: Optional[Sequence[int]] = None, outer_solver: str = "bicgstab", ca_gcr_block_dim: int = 4, boundary_phase=None, t_boundary=None, mu_pre: Optional[int] = None, mu_post: Optional[int] = None):
+        """Adaptive multigrid V-cycle solver.
 
-        seed: 可选确定性种子 —— 给定时初始 b/x0 用独立本地 Generator 生成
-        （多线程实例并行时消除全局 RNG 竞争，残差可复现）；None 保持全局 RNG 行为。
-        coarse_assets: 每个 coarse transition 一个 HDF5 路径或已加载资产映射。
-        传入 CUDA Legacy ``lonv/hnn/hdg/sit`` 缓存时，Torch 直接消费同一
-        null basis 与 33-tensor Galerkin 算子，不再生成另一套层级。
-        outer_solver: ``"bicgstab"``（默认，历史路径，行为逐位不变）或
-        ``"ca-gcr"``（对齐 CUDA ``_MG_MODE_CA_GCR_`` 的通信规避 block GCR）。
-        CA-GCR 每个外层方向要做 2 次 fine matvec + 1 次预条件，单步代价约
-        是 BiCGStab 的 4 倍；选它是因为长递推能在变预条件子下保住 Krylov
-        空间，而不是因为它单步更便宜。
-        ca_gcr_block_dim: CA-GCR 每块的幂基方向数，CUDA 用 4。
+        seed: optional deterministic seed; when given, initial b/x0 use an
+            independent local Generator so parallel instances do not race on
+            the global RNG.  ``None`` keeps historical global-RNG behavior.
+        coarse_assets: one HDF5 path or loaded asset mapping per coarse
+            transition.  Both full-field and parity paths consume the shared
+            native-style ``lonv/hnn/hdg/sit`` 33-tensor cache rather than
+            building a second hierarchy.
+        outer_solver: ``"bicgstab"`` (default historical path, unchanged),
+            ``"ca-gcr"`` (CUDA ``_MG_MODE_CA_GCR_``-aligned block GCR), or
+            ``"fgmres"`` (FGMRES(10) + MR-smoothed V-cycle, native default
+            when selected).
+        mu_pre / mu_post: MR smoothing steps in the V-cycle preconditioner.
+            ``None`` selects 0 / (20 when outer is fgmres else 0).
+        ca_gcr_block_dim: power-basis direction count per CA-GCR block
+            (CUDA uses 4).
         """
-        # BACKEND-DIVERGENCE (see module header): this class defaults to
-        # BiCGStab + periodic additive coarse correction + adaptive gate, not
-        # the CUDA/KUPL FGMRES(10)+MR V-cycle; the parity coarse operator is a
-        # lazy R S P (no stored 33-tensor) and cached coarse assets are refused
-        # on that path; null vectors come from per-column inverse iteration.
-        # Its iteration counts are not comparable with native Legacy-MG.
+        # BACKEND-DIVERGENCE (see module header): the default outer remains
+        # BiCGStab + periodic additive correction + adaptive gate; ``fgmres``
+        # and ``ca-gcr`` are explicit alternatives.  Null vectors still come
+        # from per-column inverse iteration unless cached assets are supplied.
         self.comm = MPI.COMM_WORLD
         self.rank = self.comm.Get_rank()
         outer_name = str(outer_solver).strip().lower().replace("_", "-")
@@ -223,14 +213,26 @@ class LegacyMultigrid:
             outer_name = "bicgstab"
         elif outer_name in {"ca-gcr", "cagcr", "gcr"}:
             outer_name = "ca-gcr"
+        elif outer_name in {"fgmres", "gmres"}:
+            outer_name = "fgmres"
         else:
             raise ValueError(
-                "outer_solver must be 'bicgstab' or 'ca-gcr', got "
+                "outer_solver must be 'bicgstab', 'ca-gcr' or 'fgmres', got "
                 f"{outer_solver!r}.  CG is not an option: the Clover Schur "
                 "complement is gamma5-Hermitian but indefinite, so CG "
                 "diverges (measured eig(gamma5 S) in [-1.24, +1.24]).")
         self.outer_solver = outer_name
         self.ca_gcr_block_dim = int(ca_gcr_block_dim)
+        # Native apply_mg_prec semantics: negative or unset pre-smoothing is
+        # zero; the zero-word native default for FGMRES(10) uses mu_pre=0 and
+        # mu_post=20.  Preserve the historical zero-smoothing V-cycle for
+        # BiCGStab/CA-GCR unless the caller supplies explicit counts.
+        if mu_pre is None:
+            mu_pre = 0
+        if mu_post is None:
+            mu_post = 20 if self.outer_solver == "fgmres" else 0
+        self.mu_pre = max(0, int(mu_pre))
+        self.mu_post = max(0, int(mu_post))
         # Global fermion boundary condition.  The level-0 operator must carry
         # it explicitly: dslash.operator defaults to fully periodic, which is a
         # *different* operator near the t-boundary (measured 0.157 relative
@@ -322,9 +324,12 @@ class LegacyMultigrid:
             t_boundary=self.t_boundary,
         )]
         if seed is not None:
-            # bug40 后续: 多线程实例并行时全局 RNG 竞争使初始 b/x0 非确定;
-            # 显式 seed 时用本地 Generator(每实例独立流),残差可复现。
-            # 实数 randn 无需 cann 复数分解; cann.randn 不透传 generator 故直用 torch
+            # bug40 follow-up: with parallel multithreaded instances, racing on
+            # the global RNG makes the initial b/x0 non-deterministic; when seed
+            # is given explicitly, use a local Generator (per-instance independent
+            # stream) so residuals are reproducible.
+            # Real randn needs no cann complex split; cann.randn does not forward
+            # generator, so use torch directly.
             g_b = torch.Generator(device=self.device_list[0]).manual_seed(seed)
             self.b = torch.randn(size=[12]+self.lat_size,
                                  dtype=self.dtype_list[0],
@@ -354,7 +359,7 @@ class LegacyMultigrid:
         self._mg_coarse_dslash_out = None
         self._mg_coarse_hopping_packed = None
         self._mg_coarse_hopping_packed_level = None  # track which level is cached
-        self._max_set_index = -1  # init 创建的 C++ LatticeSet 最大槽位（end 释放用）
+        self._max_set_index = -1  # highest C++ LatticeSet slot created by init (released in end)
         self._setup_done = False
         self.asset_identities: List[Dict[str, Any]] = []
         self.last_solve_report: Dict[str, Any] = {}
@@ -383,7 +388,7 @@ class LegacyMultigrid:
                 [E, Xc, Yc, Zc, Tc], dtype=fine_vec.dtype, device=fine_vec.device)
         qcu.applyMultigridRestrictQcu(
             self._mg_restrict_out, fine_vec, lonv, self.set_ptrs, self.params)
-        torch.cuda.synchronize()  # C++ 私有流完成后再返回（固定缓冲复用）
+        torch.cuda.synchronize()  # wait for the C++ private stream before returning (fixed buffer reuse)
         return self._mg_restrict_out
 
     def _prolong_cuda(self, coarse_vec: torch.Tensor, level: int) -> torch.Tensor:
@@ -555,25 +560,68 @@ class LegacyMultigrid:
                 # the level-1 null vectors from the full operator (the old
                 # behaviour) made the lonv 9-D product twice the Schur
                 # residual size and tools.restrict raised a shape error.
-                # BACKEND-DIVERGENCE (parity coarse operator, 2026-12-18):
-                # Torch parity 层级用 _LazyGalerkinOperator（矩阵自由 R S P），
-                # 不物化 33-tensor；原生 CUDA/KUPL 用 hnn/hdg/sit 缓存 +
-                # wide-stencil kernel。因此：
-                #   * 同一 lonv 下两者的算子作用在数学上等价（P^H S P），但
-                #     浮点顺序/每步成本不同，迭代数不能逐一对齐；
-                #   * Torch parity 拒绝 cached coarse assets（原生 33-tensor 是
-                #     Schur 存储格式，尚未实现），若传 coarse_assets 直接抛
-                #     NotImplementedError（不是静默忽略）。要消费 CUDA/KUPL 缓存
-                #     必须用 support_parity=False 的 full-field 层级。
-                if self.coarse_assets:
-                    raise NotImplementedError(
-                        "Legacy parity hierarchy does not support cached "
-                        "coarse assets")
+                # BACKEND-DIVERGENCE (parity coarse operator):
+                # Without cached assets this path composes a lazy R S P
+                # operator instead of materializing a 33-tensor stencil.
+                # With coarse_assets it consumes the same shared
+                # lonv/hnn/hdg/sit cache format as the full-field path and
+                # native CUDA/KUPL caches; float summation order still
+                # differs from the native wide-stencil kernel, so compare
+                # independent true residuals, not bitwise array equality.
                 fine = ([self.lat_size[0], self.lat_size[1],
                          self.lat_size[2], self.lat_size[3] // 2]
                         if i == 1 else parity_fine)
                 coarse = [fine[axis] // self.mg_grid_size[axis]
                           for axis in range(4)]
+                if self.coarse_assets:
+                    expected_shape = tuple(int(v) for v in coarse)
+                    asset = load_legacy_mg_assets(
+                        self.coarse_assets[i - 1],
+                        dtype=self.dtype_list[i],
+                        device=self.device_list[i])
+                    lonv_shape = tuple(int(v) for v in asset["lonv"].shape)
+                    if len(lonv_shape) != 10:
+                        raise ValueError(
+                            f"Legacy parity cache level {i} lonv must be "
+                            f"10-D blocked layout, got {lonv_shape}")
+                    if (lonv_shape[0] != int(self.dof_list[i]) or
+                            lonv_shape[1] != int(self.dof_list[i - 1])):
+                        raise ValueError(
+                            f"Legacy parity cache level {i} dofs "
+                            f"({lonv_shape[0]}, {lonv_shape[1]}) != expected "
+                            f"({self.dof_list[i]}, {self.dof_list[i - 1]})")
+                    if tuple(asset["coarse_shape"]) != expected_shape:
+                        raise ValueError(
+                            f"Legacy parity cache level {i} coarse shape "
+                            f"{asset['coarse_shape']} != expected "
+                            f"{expected_shape}")
+                    blocked_fine = (
+                        lonv_shape[2] * lonv_shape[3],
+                        lonv_shape[4] * lonv_shape[5],
+                        lonv_shape[6] * lonv_shape[7],
+                        lonv_shape[8] * lonv_shape[9],
+                    )
+                    if blocked_fine != tuple(int(v) for v in fine):
+                        raise ValueError(
+                            f"Legacy parity cache level {i} blocked fine "
+                            f"shape {blocked_fine} != expected {tuple(fine)}")
+                    self.nv_list.append(None)
+                    self.lonv_list.append(asset["lonv"])
+                    self.b_list.append(torch.zeros(
+                        size=[int(self.dof_list[i]), *expected_shape],
+                        dtype=self.dtype_list[i],
+                        device=self.device_list[i]))
+                    self.op_list.append(_CachedLegacyCoarseOperator(
+                        asset["hnn"], asset["hdg"], asset["sit"],
+                        comm=self.comm, process_grid=self.process_grid,
+                        local_extents=expected_shape))
+                    self.asset_identities.append({
+                        key: asset[key]
+                        for key in ("path", "file_sha256",
+                                    "dataset_sha256", "coarse_shape")
+                    })
+                    parity_fine = coarse
+                    continue
                 _null_vecs = _torch.randn(
                     size=[self.dof_list[i], self.dof_list[i - 1]] + fine,
                     dtype=self.dtype_list[i - 1],
@@ -612,12 +660,16 @@ class LegacyMultigrid:
                 continue
             if self.coarse_assets:
                 # BACKEND-DIVERGENCE (cached 33-tensor, full-field path):
-                # 这是唯一与原生 CUDA/KUPL cache 共享同一份 lonv/hnn/hdg/sit
-                # 的 Torch 路径（support_parity=False）。资产由原生 C++ builder
-                # 生成，布局 blocked 与 Torch apply_stencil 约定一致；但 Torch
-                # 用 einsum/roll 应用，CUDA/KUPL 用宽 stencil/预解码核，求和顺序
-                # 不同 → 算子输出仅舍入级等价；不要对缓存数组做逐位断言。原生
-                # solve 绝不能反向消费 Torch builder 生成的资产（同端 setup 规则）。
+                # This is the only Torch path (support_parity=False) that shares
+                # the same lonv/hnn/hdg/sit cache with native CUDA/KUPL.  Assets
+                # are built by the native C++ builder, with blocked layout
+                # matching Torch apply_stencil's convention; however, Torch
+                # applies them with einsum/roll while CUDA/KUPL use wide
+                # stencil/predecoded kernels, so summation order differs →
+                # operator output is equivalent only to roundoff; do not make
+                # bitwise assertions on cached arrays.  A native solve must
+                # never consume assets produced by the Torch builder in reverse
+                # (same-backend setup rule).
                 asset = load_legacy_mg_assets(
                     self.coarse_assets[i - 1],
                     dtype=self.dtype_list[i], device=self.device_list[i])
@@ -693,10 +745,11 @@ class LegacyMultigrid:
         return self
 
     def end(self):
-        """释放 C++ LatticeSet 资源（防多实例/重复调用显存泄漏 OOM）。
+        """Release C++ LatticeSet resources (prevents VRAM leak OOM across multiple instances or repeated calls).
 
-        init 创建的 LatticeSet（槽位 0.._max_set_index，含 _bistabcg 的
-        逆迭代实例）全部 applyEndQcu 释放；调用后实例不可再 solve。
+        All LatticeSets created by init (slots 0.._max_set_index, including the
+        inverse-iteration instances of _bistabcg) are released with
+        applyEndQcu; after this call the instance cannot solve again.
         """
         if self.with_cuda_qcu and self._max_set_index >= 0:
             for _idx in range(self._max_set_index + 1):
@@ -724,8 +777,10 @@ class LegacyMultigrid:
         self.close()
 
     def __del__(self):
-        # 隐式 GC 释放时机不可控：先同步设备再释放，减少与并发 C++ 操作的干扰。
-        # 多实例循环场景请显式 end() + del + gc.collect()（见 AGENTS.md）。
+        # Implicit GC timing is uncontrollable: synchronize the device before
+        # releasing to reduce interference with concurrent C++ operations.
+        # For multi-instance loops call end() + del + gc.collect() explicitly
+        # (see AGENTS.md).
         try:
             torch.cuda.synchronize()
             self.end()
@@ -846,10 +901,14 @@ class LegacyMultigrid:
         # V-cycle smoothing and a *different* FGMRES-GATE preconditioner guard;
         # a "gate disabled" outcome in Torch is not the same event as native
         # FGMRES-GATE.  CA-GCR below mirrors native run_ca_gcr() but still has
-        # no FGMRES entry/fallback.  Never compare raw iteration counts between
-        # this loop and native Legacy-MG; compare independent true residuals.
+        # outer_solver='fgmres' is handled by _fgmres_cycle; CA-GCR breakdown
+        # does not auto-retry FGMRES here.  Never compare raw iteration counts
+        # between this loop and native Legacy-MG; compare independent true residuals.
         if level == 0 and self.outer_solver == "ca-gcr":
             return self._ca_gcr_cycle(b=b, matvec=matvec, b_origin=b_origin,
+                                      b_e=b_e)
+        if level == 0 and self.outer_solver == "fgmres":
+            return self._fgmres_cycle(b=b, matvec=matvec, b_origin=b_origin,
                                       b_e=b_e)
 
         if level == 0 and self._warm_x0 is not None:
@@ -1173,28 +1232,55 @@ class LegacyMultigrid:
                     f"{self._cycle_stats['full_residual_norm']:.2e}")
         return x
 
-    def _vcycle_preconditioner(self, level: int = 0):
-        """Right preconditioner ``M^-1`` used by the CA-GCR outer solver.
+    def _vcycle_preconditioner(self, level: int = 0, matvec=None,
+                               mu_pre: Optional[int] = None,
+                               mu_post: Optional[int] = None):
+        """Right preconditioner ``M^-1`` used by CA-GCR and FGMRES.
 
-        One V-cycle on the residual: restrict -> one coarse solve ->
-        prolong.  This mirrors ``apply_mg_prec`` in the CUDA backend, which is
-        what ``run_ca_gcr`` calls for ``correction[j]``.
-
-        Known limitation (measured 2026-12-06, torch, 4^4x8): the coarse solve
-        below is ``cycle(level+1)``, whose early exits (``r_norm < 1e-4`` and
-        the ``coarse_tol`` anchor) make this map non-linear, and the 33-stencil
-        coarse hopping blocks are only ~0.71x the norm of ``P^H A P``.  A
-        CA-GCR block therefore cannot reduce the residual faster than the
-        hierarchy allows; this is a property of the hierarchy, not of the
-        outer solver.
+        Mirrors the native ``apply_mg_prec`` sequence: zero initial solution,
+        ``mu_pre`` MR smoothing steps, restrict the remaining residual to the
+        coarse grid, one coarse solve, prolong and add the coarse correction
+        with weight one, then ``mu_post`` MR steps on the residual recomputed
+        as ``in - A x``.  The flexible outer solvers absorb the data-dependent
+        coarse-map behavior; MR steps use the native
+        ``alpha = <A r, r>/<A r, A r>`` recurrence.
         """
+        if mu_pre is None:
+            mu_pre = self.mu_pre
+        if mu_post is None:
+            mu_post = self.mu_post
+        if matvec is None:
+            matvec = self.op_list[level].matvec
+
+        def mr_steps(rhs: torch.Tensor, start: torch.Tensor,
+                     steps: int) -> torch.Tensor:
+            x = start
+            residual = rhs - matvec(x)
+            for _ in range(max(0, int(steps))):
+                image = matvec(residual)
+                denominator = tools.vdot(image, image)
+                if not bool(torch.isfinite(denominator)) or abs(denominator) < 1e-30:
+                    break
+                alpha = tools.vdot(image, residual) / denominator
+                if not bool(torch.isfinite(alpha)):
+                    break
+                x = x + alpha * residual
+                residual = residual - alpha * image
+            return x
+
         def apply(residual: torch.Tensor) -> torch.Tensor:
+            x = mr_steps(residual, torch.zeros_like(residual), mu_pre)
+            if mu_pre:
+                residual_for_coarse = residual - matvec(x)
+            else:
+                residual_for_coarse = residual
             if self.with_cuda_qcu and level == 0:
-                restricted = self._restrict_cuda(fine_vec=residual, level=level)
+                restricted = self._restrict_cuda(
+                    fine_vec=residual_for_coarse, level=level)
             else:
                 restricted = tools.restrict(
                     local_ortho_null_vecs=self.lonv_list[level],
-                    fine_vec=residual)
+                    fine_vec=residual_for_coarse)
             self.b_list[level + 1] = restricted.to(
                 dtype=self.dtype_list[level + 1],
                 device=self.device_list[level + 1])
@@ -1202,10 +1288,15 @@ class LegacyMultigrid:
                 dtype=self.dtype_list[level],
                 device=self.device_list[level])
             if self.with_cuda_qcu and level == 0:
-                return self._prolong_cuda(coarse_vec=coarse_error, level=level)
-            return tools.prolong(
-                local_ortho_null_vecs=self.lonv_list[level],
-                coarse_vec=coarse_error)
+                x = x + self._prolong_cuda(
+                    coarse_vec=coarse_error, level=level)
+            else:
+                x = x + tools.prolong(
+                    local_ortho_null_vecs=self.lonv_list[level],
+                    coarse_vec=coarse_error)
+            if mu_post:
+                x = mr_steps(residual, x, mu_post)
+            return x
         return apply
 
     def _ca_gcr_cycle(self, b: torch.Tensor, matvec, b_origin,
@@ -1217,8 +1308,9 @@ class LegacyMultigrid:
         stats: Dict[str, Any] = {}
         tolerance = self.tol * max(float(tools.norm(b)), 1e-30)
         self.convergence_history.append(float(tools.norm(b - matvec(b * 0))))
-        precond = (self._vcycle_preconditioner(level=0)
-                   if self.num_level > 1 else None)
+        precond = (self._vcycle_preconditioner(
+            level=0, matvec=matvec, mu_pre=self.mu_pre,
+            mu_post=self.mu_post) if self.num_level > 1 else None)
         x = ca_gcr(
             b, matvec, tol=tolerance, max_iter=self.max_iter,
             block_dim=self.ca_gcr_block_dim,
@@ -1238,12 +1330,65 @@ class LegacyMultigrid:
             float(value) for value in history)
         if stats.get("stop_reason") == "breakdown":
             # The CUDA path re-enters FGMRES from a clean state on a singular
-            # Gram block.  This class has no outer FGMRES entry yet, so record
-            # the honest outcome and let the caller's true-residual gate fail
-            # rather than silently returning a half-converged iterate.
+            # Gram block.  This CA-GCR path records the honest outcome and lets
+            # the caller's true-residual gate decide (use outer_solver='fgmres'
+            # explicitly for the FGMRES outer) rather than silently returning a
+            # half-converged iterate.
             if self.verbose:
                 print("PYQCU::SOLVER::LEGACY_MULTIGRID:\n CA-GCR block "
-                      "breakdown (no FGMRES fallback on the torch path)")
+                      "breakdown (use outer_solver='fgmres' for FGMRES outer; "
+                      "CA-GCR path has no automatic FGMRES retry)")
+        if self.support_parity:
+            x_e = self.op_list[0].give_x_e(b_e=b_e, x_o=x)
+            x_origin = tools.poooxyzt2oooxyzt(
+                input_array=torch.stack([x_e, x], dim=0))
+            r_origin = b_origin - self.op_list[0].matvec(src=x_origin)
+            r_origin_norm, b_origin_norm = norm_many((r_origin, b_origin))
+            self._cycle_stats["full_residual_norm"] = r_origin_norm
+            self._cycle_stats["full_relative_residual"] = (
+                r_origin_norm / max(b_origin_norm, 1e-30))
+            x = x_origin.clone()
+        return x
+
+    def _fgmres_cycle(self, b: torch.Tensor, matvec, b_origin,
+                      b_e) -> torch.Tensor:
+        """Level-0 right-preconditioned FGMRES(10) outer solve.
+
+        Mirrors the native CUDA/KUPL default outer algorithm: restarted
+        flexible GMRES with m=10 and a V-cycle right preconditioner.  The
+        native driver hard-codes m=10 (its restart CLI knob does not alter the
+        FGMRES outer); this path uses the same fixed m=10.  The Torch coarse
+        solve and null basis still differ from native setup, so compare
+        independent true residuals and solution differences rather than raw
+        iteration counts.
+        """
+        from ._gmres import fgmres
+
+        history: List[float] = []
+        stats: Dict[str, Any] = {}
+        tolerance = self.tol * max(float(tools.norm(b)), 1e-30)
+        self.convergence_history.append(float(tools.norm(b - matvec(b * 0))))
+        precond = (self._vcycle_preconditioner(
+            level=0, matvec=matvec, mu_pre=self.mu_pre,
+            mu_post=self.mu_post) if self.num_level > 1 else None)
+        x = fgmres(
+            b, matvec, tol=self.tol, max_iter=self.max_iter, restart=10,
+            x0=(self._level0_warm_start(b) if self._warm_x0 is not None
+                else None),
+            precond=precond,
+            if_rtol=True, verbose=self.verbose, history=history, stats=stats)
+        self._cycle_stats.update(stats)
+        self._cycle_stats["outer_solver"] = "fgmres"
+        self._cycle_stats["restart"] = 10
+        self._cycle_stats["restart_cycles"] = int(stats.get("restart_cycles", 0))
+        self._cycle_stats["preconditioner"] = (
+            "v-cycle" if precond is not None else "none")
+        self._cycle_stats["iteration_samples"] = [
+            {"iteration": index + 1, "residual": float(value)}
+            for index, value in enumerate(
+                stats.get("estimated_residual_samples", []))]
+        self.convergence_history.extend(
+            float(value) for value in history)
         if self.support_parity:
             x_e = self.op_list[0].give_x_e(b_e=b_e, x_o=x)
             x_origin = tools.poooxyzt2oooxyzt(
@@ -1277,7 +1422,7 @@ class LegacyMultigrid:
                     self.params[define._SET_INDEX_] = 0
                     qcu.applyCloverBistabCgDslashQcu(self.dest_o, src_o, self.gauge_eo,
                                                      self.clover_ee, self.clover_oo, self.clover_ee_inv, self.clover_oo_inv,  self.set_ptrs, self.params)  # type: ignore
-                    torch.cuda.synchronize()  # C++ 私有流完成后再读固定缓冲
+                    torch.cuda.synchronize()  # wait for the C++ private stream before reading the fixed buffer
                     return self.dest_o.reshape(src_o.shape)
                 matvec = _matvec
         x = torch.zeros_like(b)
@@ -1312,9 +1457,11 @@ class LegacyMultigrid:
         for i in range(self.max_iter):
             iter_start_time = perf_counter()
             # BUGFIX 2026-07-28 R2: BiCGStab breakdown detection (same as _bistabcg.py).
-            # 2026-08-14: breakdown 改为自动重启（保留当前 x/r，重置影子向量与系数）
-            # 而非抛错 —— BiCGStab 对某些右端项在迭代中会合法 breakdown，
-            # 重启后通常继续收敛；迭代预算不变。
+            # 2026-08-14: breakdown now restarts automatically (keeping the
+            # current x/r, resetting the shadow vector and scalars) instead of
+            # raising -- BiCGStab can legitimately break down mid-iteration for
+            # some right-hand sides, and usually continues converging after a
+            # restart; the iteration budget is unchanged.
             try:
                 rho = tools.vdot(r_tilde, r)
                 if abs(rho) < 1e-20:
@@ -1468,13 +1615,18 @@ class LegacyMultigrid:
             "backend": "torch",
             "variant": "legacy",
             "device": str(self.device_list[0]),
-            "outer_solver": ("CA-GCR" if self.outer_solver == "ca-gcr"
-                             else "BiCGStab"),
+            "outer_solver": (
+                "CA-GCR" if self.outer_solver == "ca-gcr" else
+                "FGMRES(10)" if self.outer_solver == "fgmres" else
+                "BiCGStab"),
             "outer_solver_selection": self.outer_solver,
             "residual_scope": "schur",
-            "stop_criterion": ("native_absolute_residual"
-                               if self.outer_solver == "ca-gcr" else
-                               "relative_schur_residual"),
+            "stop_criterion": (
+                "native_absolute_residual"
+                if self.outer_solver == "ca-gcr"
+                else "relative_true_residual"
+                if self.outer_solver == "fgmres"
+                else "relative_schur_residual"),
             # CUDA ablation (8^3x16 c128, job 74933732): MG-only iteration
             # gain is BiCGStab 1.29x, FGMRES 9.06x, CA-GCR 4.32x.  The torch
             # hierarchy cannot reproduce those gains yet -- its 33-stencil

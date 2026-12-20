@@ -1,6 +1,6 @@
-"""阶段 3（聚合进程）：pyqcu vs pyquda 结果对比 + 性能对比 + 作图。
+"""Stage 3 (aggregation process): pyqcu vs pyquda result comparison + performance comparison + plotting.
 
-用法：python pyqcu/testing/pyquda/compare.py [--lat 8 8 8 16] [--mass 0.05] [--csw 1.0]
+Usage: python pyqcu/testing/pyquda/compare.py [--lat 8 8 8 16] [--mass 0.05] [--csw 1.0]
 """
 import argparse
 import json
@@ -33,10 +33,10 @@ def main():
     lat = list(args.lat)
     tag = "x".join(map(str, lat))
     data_dir = DATA_DIR / tag
-    scale = args.mass + 4.0  # D_mass = (m+4)*D_kappa（dev87 G2 锚定）
+    scale = args.mass + 4.0  # D_mass = (m+4)*D_kappa (dev87 G2 anchor)
     kappa_value = 1.0 / (2.0 * args.mass + 8.0)
 
-    # ---------------- 数据
+    # ---------------- Data
     import h5py
 
     with h5py.File(data_dir / "input.h5", "r") as f:
@@ -54,7 +54,7 @@ def main():
     qj = json.loads((OUT_DIR / f"pyquda_{tag}.json").read_text())
     qpj = json.loads((OUT_DIR / f"pyquda_perf_{tag}.json").read_text())
 
-    # ---------------- 结果对比
+    # ---------------- Result comparison
     c, rd_scale = linreg_scale(x_p, x_q_p)
     rd_raw = rel_diff(x_p, x_q_p)
     rd_mass = rel_diff(x_p, x_q_p * scale)
@@ -62,8 +62,8 @@ def main():
           f"regress c={c:.6f} (expect {scale:.4f}) rel={rd_scale:.3e}")
     print(f"[compare] x_p vs (m+4)*x_q: rel_diff={rd_mass:.3e}")
 
-    # 两侧各自"代入原方程"残差（相同归一化的 D_mass 方程）
-    # pyqcu 侧残差由 run_pyqcu 在 D_kappa 下计算；统一换算到 D_mass 后应与 quda true_res 同量级
+    # Residual of each side when "substituted into the original equation" (the same normalized D_mass equation)
+    # The pyqcu-side residual is computed by run_pyqcu under D_kappa; after uniform conversion to D_mass it should match the order of magnitude of quda true_res
     rp = pj.get("rel_res_full", float("nan"))
     rq = qj.get("true_res", float("nan"))
     print(f"[compare] rel_res: pyqcu(D x_p-b)/|b|={rp:.3e}  quda true_res={rq:.3e}")
@@ -80,7 +80,7 @@ def main():
         "secs_quda_internal": qj.get("secs"),
     }
 
-    # ---------------- 算子级中间量对比（dslash 跳跃部分）
+    # ---------------- Operator-level intermediate quantity comparison (dslash hopping part)
     if y_hop is not None:
         with h5py.File(data_dir / "pyquda_dslash.h5", "r") as f:
             y_q = np.asarray(f["y_q"])
@@ -90,7 +90,7 @@ def main():
         res["hop_regress_rel"] = r_hop
         print(f"[compare] hop y_p vs y_q: regress c={c_hop:.6f} rel={r_hop:.3e}")
 
-    # ---------------- Clover 解对比
+    # ---------------- Clover solution comparison
     try:
         with h5py.File(data_dir / "pyqcu_clover.h5", "r") as f:
             xc_p = np.asarray(f["x_cl_p"])
@@ -116,9 +116,9 @@ def main():
 
     save_json(f"compare_{tag}", res)
 
-    # ---------------- 性能对比 + 作图
+    # ---------------- Performance comparison + plotting
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.2))
-    # 逐迭代残差曲线（Wilson + Clover）
+    # Per-iteration residual curves (Wilson + Clover)
     hist_p = pj.get("hist", [])
     ax = axes[0]
     if hist_p:
@@ -130,7 +130,7 @@ def main():
     ax.set_title(f"residual vs iteration ({tag})")
     ax.grid(True, which="both", alpha=0.3)
     ax.legend()
-    # Clover 残差曲线
+    # Clover residual curve
     ax = axes[1]
     try:
         pcj = json.loads((OUT_DIR / f"pyqcu_clover_{tag}.json").read_text())
@@ -148,7 +148,7 @@ def main():
     ax.set_title(f"clover residual vs iteration ({tag})")
     ax.grid(True, which="both", alpha=0.3)
     ax.legend()
-    # 迭代次数 + 耗时柱状
+    # Iteration count + time bar chart
     ax = axes[2]
     labels = ["pyqcu\nBiCGStab", "pyquda\nCG"]
     iters = [pj.get("iters", 0), qj.get("iters", 0)]
@@ -173,7 +173,7 @@ def main():
     fig.savefig(png)
     print(f"[compare] plot -> {png}")
 
-    # ---------------- 汇总报告 md
+    # ---------------- Summary report md
     md = OUT_DIR / f"compare_{tag}.md"
     md.write_text(f"""# pyqcu vs pyquda 对比报告（lat={'x'.join(map(str,lat))}, m={args.mass}）
 

@@ -185,22 +185,28 @@ def save_tensor_h5(tensor: torch.Tensor, file_name: str, dataset: str = 'data',
                    verbose: bool = False, *, chunks=None,
                    compression: Union[str, None] = None,
                    compression_opts=None):
-    """单张量 HDF5 保存（h5py，多线程安全）。
+    """Save a single tensor to HDF5 (h5py, thread-safe).
 
-    每次调用新建独立 File 句柄（with 语句），不持有全局句柄；
-    多线程各线程独立调用即可安全并发（HDF5 线程安全模式），
-    适用于 null-vector / 粗网格算子缓存等本地持久化。
-    张量内部布局 xyzt 原样保存；用户自行保证与加载端布局约定一致。
+    Each call creates an independent File handle (with statement) and holds no
+    global handle; independent calls from multiple threads are safe concurrently
+    (HDF5 thread-safe mode), suitable for local persistence such as null-vector /
+    coarse-operator caches.  The tensor's internal xyzt layout is stored verbatim;
+    the caller must ensure it matches the layout convention of the loading side.
 
-    ``chunks``/``compression``/``compression_opts`` 默认全为 ``None``，
-    此时与历史行为逐位一致（连续数据集、无压缩）。需要压缩时：
+    ``chunks``/``compression``/``compression_opts`` all default to ``None``,
+    in which case behavior is bit-for-bit identical to the historical behavior
+    (contiguous dataset, no compression).  When compression is needed:
 
-    * 低熵/稀疏内容（全零点源、只填少量点的缓存）用
-      ``chunks=True, compression="gzip", compression_opts=1``，实测
-      4 GB 全零源降到数 MB；``compression_opts`` 是 gzip 级别 1–9。
-    * 密集随机内容（null 向量、随机规范场）压缩几乎没有收益、初始构建
-      还要付 CPU 代价，测量后仅在 I/O 占比高时启用。
-    * 读取端无需知道这些参数：``load_tensor_h5`` 直接按 dataset 读。
+    * For low-entropy/sparse content (all-zero sources, caches with only a few
+      populated points), use
+      ``chunks=True, compression="gzip", compression_opts=1``; measured: a
+      4 GB all-zero source shrinks to a few MB; ``compression_opts`` is the
+      gzip level 1-9.
+    * For dense random content (null vectors, random gauge fields), compression
+      gives almost no benefit and adds CPU cost during initial construction;
+      enable it only after measurement shows a high I/O share.
+    * The reader does not need to know these parameters: ``load_tensor_h5``
+      reads directly by dataset.
     """
     import numpy as np
     arr = tensor.detach().cpu().contiguous().numpy()
@@ -220,9 +226,10 @@ def save_tensor_h5(tensor: torch.Tensor, file_name: str, dataset: str = 'data',
 
 def load_tensor_h5(file_name: str, dataset: str = 'data', device: torch.device = torch.device('cpu'),
                    verbose: bool = False) -> torch.Tensor:
-    """单张量 HDF5 读取（h5py，多线程安全）。
+    """Load a single tensor from HDF5 (h5py, thread-safe).
 
-    每次调用新建独立 File 句柄（with 语句）；多线程并发读取安全。
+    Each call creates an independent File handle (with statement); concurrent
+    reads from multiple threads are safe.
     """
     with h5py.File(file_name, 'r') as f:
         arr = f[dataset][...]
@@ -233,14 +240,15 @@ def load_tensor_h5(file_name: str, dataset: str = 'data', device: torch.device =
 
 
 # ----------------------------------------------------------------------
-# dict ↔ HDF5（嵌套结果字典持久化）
-# 整合自 logs/dev78_2/main.py::save_dict_h5/load_dict_h5
-# （pyqcu/testing/qcu/multigrid/volume24/final/main.py::_save_dict_h5 等 9 份拷贝的收敛实现）。
-# 单句柄一次写全部内容（tmp + os.replace 原子替换），多线程安全。
+# dict <-> HDF5 (nested result-dictionary persistence)
+# Consolidated from logs/dev78_2/main.py::save_dict_h5/load_dict_h5
+# (the converged implementation of 9 copies such as
+# pyqcu/testing/qcu/multigrid/volume24/final/main.py::_save_dict_h5).
+# One handle writes all contents at once (tmp + os.replace atomic replacement), thread-safe.
 # ----------------------------------------------------------------------
 
 def _dict_h5_write(g, k: str, v):
-    """单个键值写入：标量/字符串 → attrs；数组/列表 → dataset 'd_<key>'；dict → 子组。"""
+    """Write one key-value pair: scalar/string -> attrs; array/list -> dataset 'd_<key>'; dict -> subgroup."""
     if isinstance(v, dict):
         sub = g.create_group(k)
         for kk, vv in v.items():
@@ -254,22 +262,22 @@ def _dict_h5_write(g, k: str, v):
     elif isinstance(v, (bool, int, float, complex)):
         g.attrs[k] = v
     elif isinstance(v, (str, np.str_)):
-        # h5py 对 numpy.str_（定长 unicode）无转换路径，统一转 python str
+        # h5py has no conversion path for numpy.str_ (fixed-length unicode); convert to Python str uniformly
         g.attrs[k] = str(v)
     elif isinstance(v, (list, tuple)):
         if v and all(isinstance(x, dict) for x in v):
-            # dict 列表 → 子组 '0','1',...（h5py 无 Object dtype 等价物）
+            # list of dicts -> subgroups '0','1',... (h5py has no Object dtype equivalent)
             sub = g.create_group(k)
             for i, x in enumerate(v):
                 _dict_h5_write(sub, str(i), x)
         elif v and all(isinstance(x, (list, tuple)) for x in v):
-            # 变长数值列表（如 MG 残差历史每线程一条）→ h5py vlen dataset
+            # variable-length numeric list (e.g. one MG residual history per thread) -> h5py vlen dataset
             dt = h5py.vlen_dtype(np.dtype('f8'))
             dset = g.create_dataset("d_" + k, (len(v),), dtype=dt)
             for i, x in enumerate(v):
                 dset[i] = np.asarray(x, dtype='f8')
         elif v and all(isinstance(x, str) for x in v):
-            # 字符串列表 → vlen utf-8（h5py 无定长 unicode 转换路径）
+            # list of strings -> vlen utf-8 (h5py has no fixed-length unicode conversion path)
             g.create_dataset("d_" + k,
                              data=np.array(v, dtype=h5py.string_dtype('utf-8')))
         else:
@@ -281,11 +289,12 @@ def _dict_h5_write(g, k: str, v):
 
 
 def save_dict_h5(path: str, d: dict, verbose: bool = False):
-    """dict（标量/字符串/列表/ndarray/torch.Tensor/嵌套 dict）→ .h5。
+    """dict (scalars/strings/lists/ndarrays/torch.Tensor/nested dicts) -> .h5.
 
-    单句柄一次写入全部内容（h5py 多线程安全约定：每次调用独立 File 句柄，
-    tmp + os.replace 原子替换）。标量/字符串 → attrs；list/tuple/ndarray/
-    Tensor → dataset 'd_<key>'；嵌套 dict → 子组；dict 列表 → 数字 key 子组。
+    One handle writes all contents at once (h5py multithread-safety convention:
+    an independent File handle per call, tmp + os.replace atomic replacement).
+    Scalars/strings -> attrs; list/tuple/ndarray/Tensor -> dataset 'd_<key>';
+    nested dict -> subgroup; list of dicts -> numeric-key subgroups.
     """
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
@@ -298,7 +307,7 @@ def save_dict_h5(path: str, d: dict, verbose: bool = False):
 
 
 def _dict_h5_attr_val(v):
-    """h5py attr 值还原为 python 标量（bytes/ndarray/generic 解包）。"""
+    """Restore an h5py attr value to a Python scalar (unpacking bytes/ndarray/generic)."""
     if isinstance(v, bytes):
         return v.decode()
     if isinstance(v, np.ndarray) and v.dtype.kind in "US":
@@ -309,7 +318,7 @@ def _dict_h5_attr_val(v):
 
 
 def _dict_h5_load_group(g) -> Union[dict, list]:
-    """h5 Group → dict（attrs 标量 + datasets 数组 + 子组递归）。"""
+    """h5 Group -> dict (attrs scalars + datasets arrays + recursive subgroups)."""
     d = {}
     for k, v in g.attrs.items():
         d[k] = _dict_h5_attr_val(v)
@@ -319,23 +328,24 @@ def _dict_h5_load_group(g) -> Union[dict, list]:
             arr = item[...]
             if getattr(arr.dtype, "kind", None) == "O" and arr.size \
                     and isinstance(arr.ravel()[0], bytes):
-                # 字符串列表 dataset（vlen utf-8）→ 解码为 str 数组
+                # string-list dataset (vlen utf-8) -> decode to a str array
                 arr = np.array([x.decode("utf-8") for x in arr.ravel()],
                                dtype=object).reshape(arr.shape)
-            # 剥去写入端加的 'd_' 前缀（与 save_dict_h5 对称往返）
+            # strip the 'd_' prefix added by the writer (symmetric round trip with save_dict_h5)
             d[k[2:] if k.startswith("d_") else k] = arr
         else:
             d[k] = _dict_h5_load_group(item)
     if d and all(k.isdigit() for k in d):
-        # 数字 key 组 → dict 列表还原（_dict_h5_write 的对称操作）
+        # numeric-key group -> restore dict list (symmetric operation of _dict_h5_write)
         return [d[str(i)] for i in range(len(d))]
     return d
 
 
 def load_dict_h5(path: str, verbose: bool = False) -> Union[dict, list]:
-    """save_dict_h5 的逆：.h5 → dict（attrs 标量 + datasets 数组 + 子组）。
+    """Inverse of save_dict_h5: .h5 -> dict (attrs scalars + datasets arrays + subgroups).
 
-    顶层键全为数字字符串时返回列表（与 _dict_h5_write 的 dict 列表编码对称）。
+    Returns a list when all top-level keys are digit strings (symmetric with the
+    list-of-dicts encoding in _dict_h5_write).
     """
     with h5py.File(path, 'r') as f:
         d = _dict_h5_load_group(f)

@@ -63,18 +63,22 @@ cdef int _set_index(object params):
     return index
 
 
-# CUDA 生产拓扑：一个 Python 进程 = 一个 MPI rank = 一张 GPU/DCU/GPGPU。
-# 单进程多线程多卡仅由测试专用 MultiGpuMultigrid 显式启用。
+# CUDA production topology: one Python process = one MPI rank = one GPU/DCU/GPGPU.
+# Single-process multithreaded multi-GPU execution is enabled only explicitly by
+# the test-only MultiGpuMultigrid.
 #
-# 测试驱动使用的一线程一卡约定：
-#   * 所有桥函数在 GIL 段校验并提取连续张量指针，
-#     随后 with nogil 释放 GIL 调用 C++ 后端 —— 多线程可真正并行进入
-#     libqcu.so，各线程在各自绑定的 CUDA 设备上运行。
-#   * 指针均声明为函数内局部 cdef 变量（栈变量，线程安全），
-#     不再使用模块级共享 cdef 变量（曾依赖 GIL 串行化，见 2026-07-28 注释）。
-#   * 测试驱动须保证：每线程独立 params/argv/set_ptrs 副本与设备绑定
-#     （见 pyqcu/cuda/_multi_gpu.py、pyqcu/cuda/_schur_op.py）。nogil
-#     仍是桥接层通用不变量，不表示生产程序应创建多 GPU worker。
+# One-thread-per-GPU convention used by the test driver:
+#   * All bridge functions validate and extract contiguous tensor pointers in the
+#     GIL section, then release the GIL with ``with nogil`` to call the C++ backend
+#     -- threads can genuinely enter libqcu.so in parallel, each running on its own
+#     bound CUDA device.
+#   * All pointers are declared as function-local cdef variables (stack variables,
+#     thread-safe); module-level shared cdef variables are no longer used (they
+#     previously relied on GIL serialization; see the 2026-07-28 note).
+#   * The test driver must guarantee independent per-thread params/argv/set_ptrs
+#     copies and device binding (see pyqcu/cuda/_multi_gpu.py,
+#     pyqcu/cuda/_schur_op.py).  ``nogil`` remains a general bridge invariant and
+#     does not imply that production programs should create multi-GPU workers.
 def applyInitQcu(_set_ptrs, _params, _argv):
     cdef long long set_ptrs, params, argv
     if _set_ptrs.numel() != define._SET_PTRS_SIZE_:

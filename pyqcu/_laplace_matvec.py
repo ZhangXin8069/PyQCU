@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Four-stage multi-field 3D Laplacian matvec facade (``pyqcu.laplace_matvec``).
 
 This mirrors :class:`pyqcu.matvec.matvec` (``give -> init -> run -> end``)

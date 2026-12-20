@@ -15,22 +15,22 @@ cfg_num = twopt.shape[0]
 
 
 def core_plot_2pt_3pt():
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     colors=["black","red","violet","blue","green","blue","palegreen","cyan","darkorchid","violet"]
     markers=["o","<","x","+",">","s","v","star"]
     size = [0.13,0.1,0.82,0.8]                                                  ##left,buttom, wide ,high
     ax1 = plt.axes(size)
 
-    
+
     def plot_delt():
         x =  numpy.array(range(cfg_num))
         y =  twopt[:,tsnk]
-        
-        ax1.plot( 
+
+        ax1.plot(
             x,y,
             linewidth=0 ,
             marker=markers[im], markersize=6,color=colors[im],
-            label = f'$t=${tsnk}',    
+            label = f'$t=${tsnk}',
             fillstyle='none'
         )
 
@@ -41,12 +41,12 @@ def core_plot_2pt_3pt():
     # jack_3pt =  jack_3pt/n_arr
 
     # two_ne   =   numpy.array([ [jack_2pt[cfg,eig,tsnk]/jack_2pt[cfg,-1,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,time
-    # y        =   gvar.gvar( numpy.mean( two_ne,axis=0), cfg_num**0.5*numpy.std(two_ne,axis=0)) 
+    # y        =   gvar.gvar( numpy.mean( two_ne,axis=0), cfg_num**0.5*numpy.std(two_ne,axis=0))
     # three_ne   =   numpy.array([ [ numpy.mean(jack_3pt[cfg,eig,1:tsnk])/jack_2pt[cfg,-1,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,time
-    # z          =   gvar.gvar( numpy.mean( three_ne,axis=0), cfg_num**0.5*numpy.std(three_ne,axis=0)) 
+    # z          =   gvar.gvar( numpy.mean( three_ne,axis=0), cfg_num**0.5*numpy.std(three_ne,axis=0))
 
     # ratio      = numpy.array([ [ numpy.mean(jack_3pt[cfg,eig,1:tsnk])/jack_2pt[cfg,eig,tsnk]  for eig in range(eig_max)] for cfg in range(cfg_num)  ])   #cfg,eig,timenumpy.array()
-    # r          =   gvar.gvar( numpy.mean( ratio,axis=0), cfg_num**0.5*numpy.std(ratio,axis=0)) 
+    # r          =   gvar.gvar( numpy.mean( ratio,axis=0), cfg_num**0.5*numpy.std(ratio,axis=0))
     im = -1
     for tsnk in range(6,36,6):
         im = im + 1
@@ -64,22 +64,22 @@ def core_plot_2pt_3pt():
     # plot_delt()
 
     # plt.yscale('log')
-    plt.grid(False) 
-    plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x轴标题
-    ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$N_{e}$',fontsize=30,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$q(x)$',fontsize=30,labelpad = 3)	# x-axis title
+    ax1.tick_params(axis='both',colors='black'), ## Set axis colors
     ax1.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax1.minorticks_on()    ##开启副刻度
-    ax1.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax1.minorticks_on()    ## Enable minor ticks
+    ax1.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(fontsize=30)
-    ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(0, 550))
     # plt.gca().set( ylim=(0.4,1.2 ))
 
@@ -96,18 +96,18 @@ def core_plot_2pt_3pt():
     # leg = ax1.legend(
     #     loc=(0.03,0.2  ),frameon=false,fontsize=20,ncol=2,
     # )
-    ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax1.spines['bottom'].set_linewidth(bwith)
     ax1.spines['left'].set_linewidth(bwith)
     ax1.spines['top'].set_linewidth(bwith)
     ax1.spines['right'].set_linewidth(bwith)
     fig_save = f"./{output}/check_2pt.png"
-    plt.savefig(fig_save)       
+    plt.savefig(fig_save)
     print(f"save Twopt figure to [{fig_save}]")
 # core_plot()
 

@@ -1,10 +1,10 @@
-"""quda_comparison PyQCU C++ MultiGrid 端到端运行器。
+"""quda_comparison PyQCU C++ MultiGrid end-to-end runner.
 
-复用 data/ 统一 gauge、源 b 与 33-tensor stencil 缓存；支持 1/2/3-level、
-GCR/CA-GCR、CG/MR/Chebyshev 平滑器、V/W/F/K-cycle、deflate 以及同一 RHS 的 warm start。3-level 只读取已有缓存，
-缺缓存时立即失败，不自动触发长时间 setup。
+Reuses unified gauge, source b, and 33-tensor stencil cache in data/; supports 1/2/3-level,
+GCR/CA-GCR, CG/MR/Chebyshev smoothers, V/W/F/K-cycle, deflate, and warm start on the same RHS. 3-level only reads existing cache;
+fails immediately when cache is missing, without automatically triggering a long setup.
 
-示例（source ./env.sh 后）：
+Examples (after source ./env.sh):
   python pyqcu/testing/qcu/strict/quda_comparison/run_qcu_mg.py --levels 1
   python pyqcu/testing/qcu/strict/quda_comparison/run_qcu_mg.py --levels 2 --E 12
   python pyqcu/testing/qcu/strict/quda_comparison/run_qcu_mg.py --lat 8 8 8 16 --levels 3 --E 24 --coarse-E 24
@@ -41,7 +41,7 @@ OUT = Path(__file__).resolve().parent / "out"
 
 
 def _parse_last_history():
-    """读取本次 C++ 调用写入的最后一条收敛历史（缺失时返回空）。"""
+    """Read the last convergence history entry written by this C++ call (empty if missing)."""
     import re
 
     log_file = Path(os.environ["QCU_LOG_DIR"]) / "clover_multigrid.log"
@@ -55,7 +55,7 @@ def _parse_last_history():
 
 
 def _full_residual_rel(x, b, g, mass, U=None, clover=None):
-    """Python 参考实现计算 full Clover-Wilson 相对残差。"""
+    """Compute full Clover-Wilson relative residual with the Python reference implementation."""
     from pyqcu import tools
     from pyqcu.torch import dslash
 
@@ -167,16 +167,16 @@ def main():
     g = load_gauge_h5(lat, args.mass, device="cuda", dtype=fine_dtype)
     coarse_assets = []
     for level, E in enumerate(level_es, start=1):
-        # 只读既有缓存；load_stencil 不会生成文件。
+        # Read-only existing cache; load_stencil does not generate files.
         coarse_assets.append(load_stencil(
             lat, E, args.nvi, device="cuda", level=level,
             dtype=level_dtypes[level]))
         print(f"[dev87-mg] cache level={level} E={E} "
               f"dtype={level_dtype_names[level]} loaded", flush=True)
 
-    # Clover 张量构建会返回新的参数/指针副本（SET_INDEX 已推进到 2），
-    # 所以先完成它，再把 MG 配置写回最终会传给 solver 的 p/av。否则
-    # 返回值会覆盖这里提前写入的 _MG_NUM_LEVEL_ 等字段。
+    # Clover tensor construction returns new parameter/pointer copies (SET_INDEX has advanced to 2),
+    # so finish it first, then write the MG configuration back into the final p/av passed to solver; otherwise
+    # the return value would overwrite fields such as _MG_NUM_LEVEL_ written here earlier.
     from pyqcu.testing.qcu.strict.quda_comparison.common import make_clover_tensors
     ce, cei, coo, coi, s, p, av = make_clover_tensors(
         g, lat, args.mass, dtype=fine_dtype, data_type=fine_code)
@@ -214,7 +214,7 @@ def main():
     p[define._MG_MU_PRE_] = args.mu_pre
     p[define._MAX_ITER_] = args.max_iter
     for level, E in enumerate(level_es, start=1):
-        # 每条记录 8 个 int：E,X,Y,Z,T,max_iter,data_type,num_restart。
+        # Each record has 8 ints: E,X,Y,Z,T,max_iter,data_type,num_restart.
         off = (level - 1) * define._MG_PARAMS_SIZE_
         p[define._MG_LEVEL1_E_ + off] = E
         p[define._MG_LEVEL1_X_ + off] = Lx // (args.mg_grid[0] ** level)
@@ -226,7 +226,7 @@ def main():
         p[define._MG_LEVEL1_NUM_RESTART_ + off] = args.restart
         av[define._MG_LEVEL1_ATOL_ + level - 1] = args.atol * args.ctf
 
-    # 清理并填充每一条 fine→coarse transition 的四个指针。
+    # Clean up and fill the four pointers for each fine→coarse transition.
     s[_SET_PTRS_COARSE_BASE_:_SET_PTRS_COARSE_BASE_ + 16] = 0
     coarse_keep = []
     for fl, assets in enumerate(coarse_assets):
@@ -236,7 +236,7 @@ def main():
             coarse_keep.append(keep)
             s[base + j] = keep.data_ptr()
 
-    # dev87 形状守卫：基线 npz 与目标格子不一致时自动经 run_qcu_ops 重建
+    # dev87 shape guard: if baseline npz does not match target lattice, rebuild automatically via run_qcu_ops
     import subprocess
     expect = [Lx, Ly, Lz, Lt // 2]
     npz_path = OUT / "qcu_clover_solve.npz"
@@ -259,10 +259,10 @@ def main():
     b_eo = torch.from_numpy(npz["b_eo"]).to(device="cuda", dtype=fine_dtype)
     x_ref = torch.from_numpy(npz["x_eo"]).to(device="cuda", dtype=fine_dtype)
 
-    s[:_SET_PTRS_COARSE_BASE_] = 0   # 清除已结束集合的陈旧句柄
+    s[:_SET_PTRS_COARSE_BASE_] = 0   # Clear stale handles of finished collective
 
     def run_once(slot, use_init_guess, initial=None):
-        """在独立 LatticeSet 槽位运行一次，返回 (x, wall, history)。"""
+        """Run once in an independent LatticeSet slot, returning (x, wall, history)."""
         p_run = p.clone()
         p_run[define._SET_INDEX_] = slot
         p_run[define._SET_PLAN_] = 1
@@ -324,7 +324,7 @@ def main():
     else:
         x_save = x_mg
 
-    # 与 quda 对照共享的 Python full-operator 真残差；只构造一次 U/clover。
+    # Python full-operator true residual shared with the quda comparison; construct U/clover only once.
     U_full = None
     clover_full = None
     try:
@@ -339,7 +339,7 @@ def main():
         if args.warm:
             result["warm_true_residual_rel"] = _full_residual_rel(
                 x_save, b_eo, g, args.mass, U=U_full, clover=clover_full)
-    except Exception as exc:  # 真残差失败不掩盖 C++ 求解结果
+    except Exception as exc:  # True-residual failure does not mask the C++ solve result
         result["true_residual_error"] = repr(exc)
 
     label = args.label

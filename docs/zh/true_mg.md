@@ -5,9 +5,10 @@
 在每个过渡层构造近零空间向量与 33-tensor Galerkin 粗算符，求解器把层级作为
 预条件子使用。
 
-生产层级是 `cuda-qcu` 与 `kupl-qcu` 内部的原生 C++ Legacy 层级；Torch
-Legacy 层级通过同一公共选择器提供，用于小规模正确性检查与 CPU/NPU 原型。
-两者都用 `pyqcu.solver.Multigrid(variant="legacy", backend=...)` 调用。
+原生生产层级由源码 checkout 的 `cuda-qcu`/`kupl-qcu` 原生 Legacy 驱动构建并
+求解。根 `pyqcu.mrhs` 门面暴露 Torch Legacy 层级（含奇偶 cached 33-tensor 资产
+与原生风格 FGMRES(10)+MR 外层），用于小规模正确性检查、CPU/NPU 原型与三端数值
+一致性基准。
 
 ## 原生 `cuda-qcu` / `kupl-qcu`：完整 level-2 程序
 
@@ -66,51 +67,64 @@ mpirun -np 4 python docs/en/guide/production.py \
 格点、dtype、mass、csw、dof、`mg_grid`、seed、stout 与边界相位，陈旧粗资产
 会被拒绝而不是静默复用。
 
-## Torch：两级 Legacy 层级
+## Torch：通过根 `pyqcu.mrhs` 构建两级 Legacy 层级
 
-同一个 `Multigrid` 选择器也暴露 Torch Legacy 层级。下面代码块完整且可在
-CPU 运行，残差独立重算：
+下面的完整代码块在奇偶场上构建 level-2 Torch Legacy 层级并启用 FGMRES(10)+MR
+平滑，随后独立校验完整格点残差：
 
 ```python
+import math
+
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.solver import Multigrid
-from pyqcu.torch import dslash
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
-phase = (1, 1, 1, -1)
+mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
-dtype = torch.complex128
+dtype = torch.complex64
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
 lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
 src = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-
-with Multigrid(
-    variant="legacy", backend="torch",
-    dtype_list=[dtype] * 2,
-    device_list=[device] * 2,
-    U=U, clover_term=clover, kappa=float(kappa),
-    max_level=2, min_size=2, mg_grid_size=[2, 2, 2, 2],
-    dof_list=[12, 4], tol=1e-6, max_iter=300, num_restart=5,
-    support_parity=True, boundary_phase=phase, verbose=False,
-) as mg:
-    x = mg.solve(src)
-
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa), boundary_phase=phase,
-    verbose=False)
-residual = float(tools.norm(operator.matvec(x) - src) / tools.norm(src))
-assert residual < 1e-4, residual
+x = [torch.zeros_like(src)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[src],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=2, dof=(12, 4), mg_grid=(2, 2, 2, 2), min_size=2,
+    support_parity=True, outer="fgmres", mu_pre=0, mu_post=20,
+    t_boundary=-1, seed=11,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(src)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - src)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(src))
+assert relative < 1e-4, relative
 ```
 
-构造参数分组：几何（`max_level`、`min_size`、`mg_grid_size`、`dof_list`）、
-求解（`tol`、`max_iter`、`num_restart`、`coarse_tol`、`coarse_max_iter`）、
-放置（`dtype_list`、`device_list`、`process_grid`）、资产
-（`coarse_assets`、`clover_ee_inv`、`clover_oo_inv`）以及行为
-（`support_parity`、`deflate`、`seed`、`verbose`）。大格点上原生层级的构建
-与求解显著快于 Torch 层级；生产计时用原生层级，Torch 层级用于交叉检查。
+根门面暴露 `levels`、`dof`、`mg_grid`、`min_size`、`support_parity`、
+`outer`（`bicgstab`/`ca-gcr`/`fgmres`）、`mu_pre`/`mu_post`、
+`coarse_assets`/`coarse_cache`、`restart`、`seed` 与 `t_boundary`。Torch
+FGMRES(10) 默认 `mu_pre=0, mu_post=20`，使用原生风格 MR 平滑，并可消费原生风格
+共享 33-tensor `lonv/hnn/hdg/sit` 缓存。大格点生产计时用原生层级，Torch 用于
+交叉检查。
 
 ## 有效性规则
 

@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""把 PyQCU 与 QUDA 的 BiCGStab JSON 报告汇总成一张真实数值对照表。
+"""Summarize PyQCU and QUDA BiCGStab JSON reports into one table of real numerical comparisons.
 
-设计原则（与 ``compare_quda_reference.py`` 同精神）：
-  * **只报告 JSON 里真实存在的字段**。缺失一律写 ``未提供``，绝不推断、绝不补零。
-  * **SKIP / FAIL 必须带原因**。没有原因的行不允许出现在输出里。
-  * 对照有效性的前提（同一 gauge / 同一 RHS / 同一质量归一化）先核验，
-    不成立时把结论降级为 ``INVALID``，而不是照样给出"一致"。
+Design principles (same spirit as ``compare_quda_reference.py``):
+  * **Report only fields actually present in the JSON**. Missing values are always written as ``MISSING``; never infer and never fill zeros.
+  * **SKIP / FAIL must include a reason**. Rows without a reason are not allowed in the output.
+  * First validate the prerequisites for comparison validity (same gauge / same RHS / same mass normalization);
+    if they do not hold, downgrade the verdict to ``INVALID`` instead of still reporting "consistent".
 
-输入是两类报告：
-  * QUDA 侧：``benchmark_quda_lime_mpi.py`` 产出，schema ``pyqcu.quda-lime-mpi.v1``
-  * PyQCU 侧：``data/tmp/slurm/pyqcu_lime_clover_solve.py`` 产出（含
-    ``true_residual_independent`` / ``solution_vs_quda``）
+Inputs are two types of reports:
+  * QUDA side: produced by ``benchmark_quda_lime_mpi.py``, schema ``pyqcu.quda-lime-mpi.v1``
+  * PyQCU side: produced by ``data/tmp/slurm/pyqcu_lime_clover_solve.py`` (contains
+    ``true_residual_independent`` / ``solution_vs_quda``)
 
-用法::
+Usage::
 
     python pyqcu/testing/quda/summarize_comparison.py \
         --pyqcu data/tmp/quda-lime/pyqcu_bicgstab_c128.json \
         --quda  data/tmp/quda-lime/quda_bicgstab_1r_c128.json \
         --out   data/tmp/quda-lime/comparison_c128.md
 
-    # 或不显式给 --pyqcu/--quda，让它按 --dir 自动配对：
+    # Or omit --pyqcu/--quda and pair automatically by --dir:
     python pyqcu/testing/quda/summarize_comparison.py --dir data/tmp/quda-lime
 
-本脚本不启动 DCU、不 import torch/pyquda，纯 JSON + 标准库，登录节点可直接跑。
+This script does not start DCU or import torch/pyquda; it uses only JSON + standard library, and can run directly on the login node.
 """
 from __future__ import annotations
 
@@ -36,18 +36,18 @@ from typing import Any, Optional
 SCHEMA = "pyqcu.quda-lime-comparison.v1"
 MISSING = "未提供"
 
-# 判据（写进表里，改这里必须同步 skills/pyqcu-testing-quda/SKILL.md）
-#   true_res  : 两侧真残差都必须 < tol（tol 取报告里的 config.tol）
-#   iterations: 只判"数量级"—— 比值落在 [1/3, 3] 即 PASS；绝对差单独在原因里
-#               陈述（47 vs 23 属同一数量级，但确实是 2.04×，必须写出来）
-#   wall      : 只做陈述，不设 PASS 判据（两侧计时口径不同，见 reason）
-#   solution  : 两侧解向量相对差 < 1e-6 才算"同一个解"
+# Criteria (entered into the table; changing this must synchronize skills/pyqcu-testing-quda/SKILL.md)
+#   true_res  : true residuals on both sides must be < tol (tol taken from config.tol in the report)
+#   iterations: only judge "order of magnitude" — a ratio in [1/3, 3] is PASS; report the absolute difference separately in the reason
+#               note (47 vs 23 is the same order of magnitude, but it really is 2.04×, which must be stated)
+#   wall      : statement only, no PASS criterion (the two sides use different timing scopes; see reason)
+#   solution  : only when the relative difference between both sides' solution vectors is < 1e-6 is it "the same solution"
 TOL_ITER_RATIO = 3.0
 TOL_SOLUTION_REL = 1e-6
 
 
 # ---------------------------------------------------------------------------
-# 读取与取值
+# Reading and value lookup
 # ---------------------------------------------------------------------------
 def load(path: Path) -> dict[str, Any]:
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -57,7 +57,7 @@ def load(path: Path) -> dict[str, Any]:
 
 
 def dig(node: Any, *keys: str, default: Any = None) -> Any:
-    """安全取嵌套字段；任何一级缺失都返回 default。"""
+    """Safely fetch nested fields; returns default if any level is missing."""
     cur = node
     for key in keys:
         if isinstance(cur, dict) and key in cur:
@@ -75,7 +75,7 @@ def first_rank(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def fmt(value: Any, digits: int = 4) -> str:
-    """按数量级自适应格式化；None -> 未提供。"""
+    """Format adaptively by magnitude; None -> ``MISSING``."""
     if value is None:
         return MISSING
     if isinstance(value, bool):
@@ -99,17 +99,17 @@ def fmt(value: Any, digits: int = 4) -> str:
 
 
 def rel_diff(a: Optional[float], b: Optional[float]) -> Optional[float]:
-    """|a-b|/|b|；任一缺失或 b==0 时返回 None（不猜）。"""
+    """|a-b|/|b|; returns None if either is missing or b==0 (no guessing)."""
     if a is None or b is None or b == 0:
         return None
     return abs(float(a) - float(b)) / abs(float(b))
 
 
 # ---------------------------------------------------------------------------
-# 两侧报告的归一化视图
+# Normalized view of both sides' reports
 # ---------------------------------------------------------------------------
 class Side:
-    """把一份报告摊平成对照需要的字段；缺失一律 None。"""
+    """Flatten a report into the fields needed for comparison; missing values are always None."""
 
     def __init__(self, name: str, path: Path, report: dict[str, Any]) -> None:
         self.name = name
@@ -121,8 +121,8 @@ class Side:
         self.dtype = config.get("dtype")
         self.grid = config.get("process_grid_xyzt")
         self.tol = config.get("tol")
-        # PyQCU 侧报告把 config.mass/config.csw 写成 null，真实值在顶层；
-        # QUDA 侧相反。两边都查，缺失仍为 None（绝不猜）。
+        # The PyQCU-side report writes config.mass/config.csw as null, with real values at top level;
+        # the QUDA side is the opposite. Check both; still None when missing (never guess).
         self.mass = config.get("mass")
         if self.mass is None:
             self.mass = report.get("mass")
@@ -140,10 +140,10 @@ class Side:
                            or dig(report, "input", "source", "global_sha256"))
         self.rhs_dtype = (dig(report, "rhs", "dtype")
                           or dig(report, "input", "source", "dtype"))
-        # 解向量
+        # Solution vector
         self.solution_sha256 = dig(report, "solution", "sha256")
         self.solution_path = dig(report, "solution", "path")
-        # 数值结果
+        # Numerical results
         rank0 = first_rank(report)
         self.iterations = (dig(report, "phases", "steady", "samples", "0",
                                "iterations_by_rank", "0")
@@ -151,15 +151,15 @@ class Side:
         self.true_residual = (dig(report, "phases", "steady", "samples", "0",
                                   "true_res_max")
                               or report.get("true_residual_independent"))
-        # 计时
+        # Timing
         self.setup_seconds = (dig(report, "phases", "gauge_load_setup",
                                   "median_seconds")
                              or rank0.get("gauge_load_setup_seconds"))
         self.setup_scope = dig(report, "phases", "gauge_load_setup",
                                "timing_scope")
         if self.setup_seconds is None:
-            # PyQCU 侧报告没有合并的 setup 字段，但有拆分计时；
-            # 相加得到是同口径的等价量，必须显式标注是派生的。
+            # The PyQCU-side report has no merged setup field, but has split timings;
+            # adding them gives an equivalent quantity with the same scope, but it must be explicitly marked as derived.
             read = report.get("gauge_read_seconds")
             build = report.get("clover_build_seconds")
             if read is not None and build is not None:
@@ -184,13 +184,13 @@ class Side:
         elif report.get("wall_seconds") is not None:
             self.steady_scope = "PyQCU solver.bistabcg 调用（不含 clover 构建）"
             self.solver_seconds = report.get("wall_seconds")
-        # 解向量对照（只有 PyQCU 侧报告会带）
+        # Solution-vector comparison (only the PyQCU-side report carries it)
         self.solution_vs_ref = report.get("solution_vs_quda")
-        # QUDA 侧独有的 fairness
+        # QUDA-side-only fairness
         self.fairness = report.get("fairness")
 
     def failure_reason(self) -> str:
-        """把 errors[] 压成一句可读原因。"""
+        """Compress errors[] into a readable reason."""
         if not self.errors:
             return f"报告 status={self.status}，errors 为空"
         parts = []
@@ -205,7 +205,7 @@ class Side:
 
 
 # ---------------------------------------------------------------------------
-# 表格行
+# Table rows
 # ---------------------------------------------------------------------------
 class Table:
     def __init__(self) -> None:
@@ -214,7 +214,7 @@ class Table:
     def add(self, item: str, pyqcu: Any, quda: Any, rel: Any,
             criterion: str, status: str, reason: str = "") -> None:
         if status in ("SKIP", "FAIL") and not reason:
-            # fail-closed：没有原因就不允许声称 SKIP/FAIL
+            # fail-closed: without a reason, claiming SKIP/FAIL is not allowed
             status, reason = "FAIL", "本脚本内部错误：SKIP/FAIL 行缺少原因"
         self.rows.append({"item": item, "pyqcu": pyqcu, "quda": quda,
                           "rel": rel, "criterion": criterion,
@@ -225,16 +225,16 @@ class Table:
                 if r["item"].startswith(item_prefix)]
 
     def notes(self) -> list[tuple[str, str]]:
-        """陈述性行（N/A，无阈值）的口径说明，放在表格下方，不污染表格。"""
+        """Scope notes for declarative rows (N/A, no threshold), placed below the table without polluting it."""
         return [(r["item"], r["reason"]) for r in self.rows
                 if r["status"] == "N/A" and r["reason"]]
 
     def markdown(self) -> str:
-        """固定 6 列：| 项 | PyQCU | QUDA | 相对差 | 判据 | 状态 |。
+        """Fixed 6 columns: | Item | PyQCU | QUDA | Rel diff | Criterion | Status |.
 
-        原因只在 SKIP/FAIL 行后追加一行 ``↳ 原因``（仍在"项"列），
-        保证列数恒为 6，且 SKIP/FAIL 永远带原因；N/A 只是"不设阈值"，
-        属于陈述性行，不额外占一行。
+        The reason is appended only after SKIP/FAIL rows as an extra reason line (still in the "Item" column),
+        guaranteeing the column count is always 6 and SKIP/FAIL always has a reason; N/A only means "no threshold",
+        a declarative row that does not occupy an extra line.
         """
         lines = ["| 项 | PyQCU | QUDA | 相对差 | 判据 | 状态 |",
                  "|---|---|---|---|---|---|"]
@@ -257,7 +257,7 @@ class Table:
 def build_table(py: Side, qu: Side) -> Table:
     table = Table()
 
-    # --- 1. 真残差：逐侧对自己声明的 tol 判（两侧 tol 可能不同，必须分别判）
+    # --- 1. True residual: each side judged against its own declared tol (the two sides' tol may differ; judge separately)
     r_rel = rel_diff(py.true_residual, qu.true_residual)
     py_tol, qu_tol = py.tol, qu.tol
     py_ok = (py.true_residual is not None and py_tol is not None
@@ -291,7 +291,7 @@ def build_table(py: Side, qu: Side) -> Table:
     table.add("真残差 ‖Ax-b‖/‖b‖", py.true_residual, qu.true_residual,
               r_rel, criterion, status, reason)
 
-    # --- 1b. 自述 status 是否与自身真残差/tol 自洽
+    # --- 1b. Whether the self-reported status is consistent with its own true residual/tol
     inconsistent = []
     if py.status == "PASS" and py.true_residual is not None and py_tol is not None \
             and py.true_residual >= py_tol:
@@ -308,7 +308,7 @@ def build_table(py: Side, qu: Side) -> Table:
                                          "max(tol,1e-6)，比 config.tol 松）"
                                          if inconsistent else ""))
 
-    # --- 2. 迭代数（只判数量级）
+    # --- 2. Iteration count (judge order of magnitude only)
     p_it, q_it = py.iterations, qu.iterations
     if p_it is None or q_it is None:
         status = "SKIP"
@@ -320,14 +320,14 @@ def build_table(py: Side, qu: Side) -> Table:
         reason = ("" if ok else f"迭代数量级不一致：{p_it} vs {q_it} "
                                 f"(ratio={fmt(ratio)})")
         if ok and ratio is not None and abs(ratio - 1) > 0.25:
-            # PASS 但需如实写出倍差：同一数量级 != 同一迭代数
+            # PASS but must faithfully report the ratio: same order of magnitude != same iteration count
             reason = (f"同一数量级（PASS），但绝对是 {p_it} vs {q_it}，"
                       f"PyQCU/QUDA = {ratio:.2f}×，不可说迭代数一致")
     table.add("迭代数", p_it, q_it, rel_diff(p_it, q_it),
               f"数量级：比值∈[1/{TOL_ITER_RATIO:g},{TOL_ITER_RATIO:g}]",
               status, reason)
 
-    # --- 3. setup 时间（口径不同，只陈述）
+    # --- 3. setup time (different scopes; statement only)
     setup_note = (f"PyQCU={py.setup_scope or MISSING}／"
                   f"QUDA={qu.setup_scope or MISSING}")
     if py.setup_seconds is None or qu.setup_seconds is None:
@@ -342,7 +342,7 @@ def build_table(py: Side, qu: Side) -> Table:
                   rel_diff(py.setup_seconds, qu.setup_seconds),
                   "无阈值（口径不同）", "N/A", setup_note)
 
-    # --- 4. solve 时间（口径不同，只陈述；同时给绝对加速比）
+    # --- 4. solve time (different scopes; statement only; also give absolute speedup)
     speedup = None
     if py.solver_seconds and qu.solver_seconds:
         speedup = py.solver_seconds / qu.solver_seconds
@@ -361,7 +361,7 @@ def build_table(py: Side, qu: Side) -> Table:
                   rel_diff(py.solver_seconds, qu.solver_seconds),
                   "无阈值（口径不同）", "N/A", solve_note)
 
-    # --- 5. 解向量
+    # --- 5. Solution vector
     diff = py.solution_vs_ref or {}
     if "rel_diff" in diff:
         value = diff.get("rel_diff")
@@ -403,7 +403,7 @@ def build_table(py: Side, qu: Side) -> Table:
 
 
 def _norm_ratio_hint(diff: dict[str, Any]) -> Optional[float]:
-    """best_scale 的模 ≈ ||x_p||/||x_q||（最小二乘标度就是范数比）。"""
+    """The magnitude of best_scale ≈ ||x_p||/||x_q|| (the least-squares scale is the norm ratio)."""
     scale = diff.get("best_scale")
     if scale is None:
         return None
@@ -414,7 +414,7 @@ def _norm_ratio_hint(diff: dict[str, Any]) -> Optional[float]:
 
 
 # ---------------------------------------------------------------------------
-# 前置有效性核查（RHS / gauge / 物理参数）
+# Precondition validity check (RHS / gauge / physical parameters)
 # ---------------------------------------------------------------------------
 def fairness_checks(py: Side, qu: Side) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
@@ -451,7 +451,7 @@ def fairness_checks(py: Side, qu: Side) -> list[dict[str, Any]]:
         "质量、csw 与 κ 归一化一致" if (same_mass and same_csw and same_kappa)
         else "质量/csw/κ 不一致 —— 对照无效")
 
-    # QUDA 侧自述 fairness
+    # QUDA-side self-reported fairness
     if qu.fairness:
         expected = {"same_lime_sha256", "same_rhs_sha256", "same_libquda_sha256",
                     "same_mass_csw_and_normalization",
@@ -481,13 +481,13 @@ def fairness_checks(py: Side, qu: Side) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 结论
+# Verdict
 # ---------------------------------------------------------------------------
 def verdict(table: Table, checks: list[dict[str, Any]]) -> tuple[str, str]:
-    """返回 (verdict, 说明)。verdict ∈ {INVALID, FAIL, PASS, PARTIAL, SKIP}。
+    """Returns (verdict, explanation). verdict ∈ {INVALID, FAIL, PASS, PARTIAL, SKIP}.
 
-    ``同一精度 dtype`` 不同不算 INVALID —— 它只让"解向量逐元素比较"无意义，
-    收敛性与迭代数量级仍可比；解向量那几行会各自 FAIL/SKIP 并写明原因。
+    Different ``dtype`` does not make it INVALID — it only makes "elementwise solution-vector comparison" meaningless;
+    convergence and iteration order of magnitude are still comparable; the solution-vector rows will each FAIL/SKIP with a stated reason.
     """
     for check in checks:
         if check["status"] in ("FAIL", "INVALID") and \
@@ -549,7 +549,7 @@ def conclusion_text(py: Side, qu: Side, table: Table,
 
 
 # ---------------------------------------------------------------------------
-# 主流程
+# Main flow
 # ---------------------------------------------------------------------------
 def render(py_path: Path, qu_path: Path) -> tuple[str, dict[str, Any]]:
     py = Side("PyQCU", py_path, load(py_path))
@@ -603,7 +603,7 @@ def render(py_path: Path, qu_path: Path) -> tuple[str, dict[str, Any]]:
 
 
 def autodetect(directory: Path) -> list[tuple[Path, Path]]:
-    """按 c128/c64 把 pyqcu_*.json 与 quda_bicgstab_1r_*.json 配对。"""
+    """Pair pyqcu_*.json with quda_bicgstab_1r_*.json by c128/c64."""
     pairs: list[tuple[Path, Path]] = []
     for dtype in ("c128", "c64"):
         py = directory / f"pyqcu_bicgstab_{dtype}.json"

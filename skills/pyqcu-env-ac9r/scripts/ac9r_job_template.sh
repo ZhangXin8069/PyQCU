@@ -1,15 +1,15 @@
 #!/bin/bash
 # ============================================================
-# AC9R（xahdtest / Hygon DCU Z100SM / gfx906）作业模板
+# AC9R (xahdtest / Hygon DCU Z100SM / gfx906) job template
 #
-# 改两处即可用：
-#   1. 上面 -J 的作业名
-#   2. 下面 run_payload() 里的命令
+# Edit two places and it is ready to use:
+#   1. the job name in -J above
+#   2. the commands in run_payload() below
 #
-# 看门狗语义（默认策略，见 references/job-templates.md §4）：
-#   WATCHDOG_HEALTH_SECONDS=300  运行满 5 min 做一次健康性检查（不杀）
-#   WATCHDOG_KILL_SECONDS=600    运行满 10 min 留证后强杀，exit 124
-# 放宽须有实测依据，并在注释里写明来源。
+# Watchdog semantics (default policy; see references/job-templates.md §4):
+#   WATCHDOG_HEALTH_SECONDS=300  run a health check after 5 min (does not kill)
+#   WATCHDOG_KILL_SECONDS=600    capture evidence and force-kill after 10 min, exit 124
+# Relaxing these requires measured justification and a note in the comment stating the source.
 # ============================================================
 
 #SBATCH --job-name=ac9r-template
@@ -21,18 +21,18 @@
 #SBATCH --time=00:15:00
 #SBATCH --output=%x-%j.log
 #
-# 资源约束（实测报错验证，勿改）：
-#   --gres=dcu:1  必填，QOS 限制每作业最多 1 块，不写会被拒
-#   -c 不超过 8   16 核会报 "node configuration is not available"
-#   不写 --mem    按 DefMemPerCPU=3500MB × 核数 自动分配，写超了会被拒
+# Resource constraints (verified by actual submission errors; do not change):
+#   --gres=dcu:1  required; QOS limits each job to at most 1 device, omitting it gets rejected
+#   -c not above 8   16 cores reports "node configuration is not available"
+#   omit --mem    auto-allocated as DefMemPerCPU=3500MB × core count; requesting more is rejected
 
 set -uo pipefail
 
-# ---- 环境准备（sbatch 不读 .bashrc）----
+# ---- Environment preparation (sbatch does not read .bashrc) ----
 . "$HOME/miniforge3/etc/profile.d/conda.sh"
 conda activate base
 
-# env.sh 已内含：DTK 25.04.2 切换、openssl11 前置、QUDA_PATH/PYQUDA_VENV
+# env.sh already includes: DTK 25.04.2 switch, openssl11 prerequisite, QUDA_PATH/PYQUDA_VENV
 source "$HOME/env.sh" >/dev/null 2>&1
 quda_activate_pyquda
 
@@ -40,7 +40,7 @@ HEALTH_SECONDS=${WATCHDOG_HEALTH_SECONDS:-300}
 KILL_SECONDS=${WATCHDOG_KILL_SECONDS:-600}
 LOG=${SLURM_JOB_ID:-$$}.payload.log
 
-# ---- 只改这里 ----
+# ---- Only edit here ----
 run_payload() {
     "$PYQUDA_VENV/bin/python" -u -c "
 from pyquda import init
@@ -52,7 +52,7 @@ print('sum =', float(torch.ones(4, device='cuda').sum()))
 "
 }
 
-# ---- 看门狗 ----
+# ---- Watchdog ----
 dcu_stats() {
     if command -v rocm-smi >/dev/null 2>&1; then
         rocm-smi --showuse 2>&1 | head -12

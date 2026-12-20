@@ -81,7 +81,7 @@ DEFAULT_NE = 8
 #: historical ``mass = -0.277`` maps to ``kappa = 0.13430 > kappa_c`` and the
 #: operator has an exact zero mode at ``cos p_x = 1/(2*kappa) - 3 = 0.7230``, so
 #: the solution is not unique and no cross-backend *element-wise* comparison is
-#: meaningful there (see ``skills/pyqcu-testing-pyquda/SKILL.md``, "近奇异陷阱").
+#: meaningful there (see ``skills/pyqcu-testing-pyquda/SKILL.md``, "near-singular trap").
 DEFAULT_MASS = 0.1
 DEFAULT_CSW = 1.160587196
 DEFAULT_TOL = 1.0e-8
@@ -520,10 +520,11 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
     from pyquda import enum_quda
     from pyquda.field import LatticeGauge
 
-    # 与 benchmark_quda_lime_mpi.py:960-970 保持一致的初始化参数。
-    # 关键：enable_device_memory_pool / enable_pinned_memory_pool = False。
-    # 开着内存池时，DTK 的 libgalaxyhip / libhsa-runtime64 会在首次分配时
-    # abort（实测 job 74784400：libgalaxyhip.so.5 -> libhsa-runtime64 -> Aborted）。
+    # Initialization parameters match benchmark_quda_lime_mpi.py:960-970.
+    # Key point: enable_device_memory_pool / enable_pinned_memory_pool = False.
+    # With the memory pool enabled, DTK's libgalaxyhip / libhsa-runtime64 aborts
+    # on the first allocation (measured in job 74784400:
+    # libgalaxyhip.so.5 -> libhsa-runtime64 -> Aborted).
     pyquda.init(list(grid), backend="torch", backend_target="hip",
                 enable_mps=bool(args.mps),
                 enable_tuning=False,
@@ -665,14 +666,16 @@ def run_quda(args: argparse.Namespace, lattice: tuple[int, int, int, int],
             (len(sources), int(args.ne), 2, lz, ly, lx // 2, ns, ns, 3),
             dtype=np.complex128)
         for eigen in range(args.eigen_start, args.eigen_stop):
-            # ``invertMultiSrc(b: MultiLatticeFermion)`` 要求 MultiLatticeFermion。
-            # 注意 pyquda_utils 0.10.54 的构造是
+            # ``invertMultiSrc(b: MultiLatticeFermion)`` requires a
+            # MultiLatticeFermion. Note that pyquda_utils 0.10.54 constructs it as
             #   MultiLatticeFermion(latt_info, L5, value=None, init_data=True)
-            # 第二参数是**第五维长度**，不是 spin 数——`refer/sush` 里的
-            # `MultiLatticeFermion(latt_info, Ns)` 是旧版 API。
-            # 传 L5=ns 会造出 5D 场，随后按 spin 切片触发
-            # "expanded size (2) ... existing size (4)"（实测 job 74783713）。
-            # 这里用 L5=1 得到单层、但仍可交给 invertMultiSrc 的多源场。
+            # where the second argument is the **fifth-dimension length**, not
+            # the spin count -- `MultiLatticeFermion(latt_info, Ns)` in
+            # `refer/sush` is the old API. Passing L5=ns creates a 5D field,
+            # after which slicing by spin triggers
+            # "expanded size (2) ... existing size (4)" (measured in job
+            # 74783713). Here L5=1 gives a single-layer field that can still be
+            # passed to invertMultiSrc as a multi-source field.
             # ``invertMultiSrc`` takes a MultiLatticeFermion whose L5 axis is
             # the number of right-hand sides; each RHS is a full four-component
             # field.  The old code passed L5=1 and filled the four *spin*
@@ -1252,7 +1255,7 @@ def compare_reports(quda_paths: Sequence[Path], qcu_paths: Sequence[Path],
     Every number printed is read back from a JSON report that a *finished* run
     wrote (``status == "PASS"``) and, for the perambulator columns, from the
     ``.npy`` those runs saved.  A missing or failed artifact makes the row say
-    ``未提供`` / ``FAILED`` -- nothing is ever inferred or filled in.
+    ``not provided`` / ``FAILED`` -- nothing is ever inferred or filled in.
 
     Rows are keyed by ``(mpi_size of the QUDA report, t_source)`` so a run with
     1/2/4 ranks produces three distinguishable rows instead of collapsing onto
@@ -1363,7 +1366,7 @@ def compare_reports(quda_paths: Sequence[Path], qcu_paths: Sequence[Path],
         lines.append(
             f"| QUDA {rank} | {t} | {cell_q} | {cell_u} | {cell_p} | {status} |")
 
-    # ---- 基无关判据 -------------------------------------------------------
+    # ---- Basis-independent criteria ----------------------------------------
     # A perambulator's two leading indices are **spin** indices, so any spin
     # basis change acts as ``P[i,j] -> (S P S^-1)[i,j]`` at fixed (e, source).
     # Two combinations survive that: ``Tr_s P`` (tr(S P S^-1) = tr P) and the

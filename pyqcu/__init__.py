@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """PyQCU: CUDA/DCU/KUPL-accelerated lattice-QCD operators and solvers.
 
 Public subpackages
@@ -23,7 +24,7 @@ libraries reported by ``python -m pyqcu --json``.  See ``docs/en/quickstart.md``
 for a runnable first solve.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 # Lazy top-level production facade: importing ``pyqcu`` alone stays light
 # (``python -m pyqcu --json`` and ``pyqcu.test --list`` do not pull Torch or

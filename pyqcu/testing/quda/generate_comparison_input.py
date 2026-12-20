@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""生成 "PyQCU vs QUDA" 最终对照实测的可复现输入（随机规范场 + 点源 + 随机源）。
+"""Generate reproducible inputs for the final "PyQCU vs QUDA" comparison measurement (random gauge field + point source + random source).
 
-设计目标
---------
-一次调用产出**全部**对照所需输入，并把 seed / sha256 / 布局 / 形状写进 sidecar
-JSON。任何人都能用同一条命令重新生成逐字节相同的场（CPU 单进程，无 GPU 需求）。
+Design goals
+------------
+One invocation produces **all** inputs required for the comparison and writes seed / sha256 / layout / shape into a sidecar
+JSON. Anyone can use the same command to regenerate byte-identical fields (CPU single process, no GPU required).
 
-三个出口（按可用性自动降级，不可用者只记录状态，绝不自造 API）
+Three outputs (automatically degrade based on availability; unavailable ones only record status, never fabricate APIs)
 --------------------------------------------------------------
-1. **PyQCU HDF5**（始终产出）：`pyqcu.tools.save_tensor_h5`，dataset ``data``，
-   布局遵循 AGENTS.md：规范场 ``[3,3,4,Lx,Ly,Lz,Lt]``、费米子 ``[4,3,Lx,Ly,Lz,Lt]``。
-2. **PyQUDA 原生 HDF5**（默认产出）：`pyquda.field.LatticeGauge.saveH5` /
-   `LatticeFermion.saveH5`，即 QUDA 侧 `LatticeGauge.loadH5` 能直接读回的
-   奇偶压缩格式。该路径只需 ``pyquda_comm.initGrid``，**不需要 GPU 和 libquda**，
-   也不依赖 `pyquda_utils`（本机未安装，见 manifest 的 ``quda_lime`` 段）。
-3. **QDP 序裸数组 .npy**（默认产出）：``(mu,t,z,y,x,row,col)`` / ``(t,z,y,x,s,c)``，
-   与 `pyqcu/testing/qcu/strict/quda_comparison/run_quda_py.py` 里
-   ``out/gauge_qdp_c64.npy`` 的既有约定一致。
-4. **LIME/QIO 文件**（本机不可产出，只写原因）：见 ``LIME_REQUIREMENTS``。
+1. **PyQCU HDF5** (always produced): `pyqcu.tools.save_tensor_h5`, dataset ``data``,
+   layout follows AGENTS.md: gauge ``[3,3,4,Lx,Ly,Lz,Lt]``, fermion ``[4,3,Lx,Ly,Lz,Lt]``.
+2. **PyQUDA native HDF5** (produced by default): `pyquda.field.LatticeGauge.saveH5` /
+   `LatticeFermion.saveH5`, i.e. the even-odd compressed format that the QUDA side's `LatticeGauge.loadH5`
+   can read back directly. This path only needs ``pyquda_comm.initGrid``, **no GPU or libquda**,
+   and does not depend on `pyquda_utils` (not installed on this machine; see the ``quda_lime`` section of the manifest).
+3. **QDP-order raw array .npy** (produced by default): ``(mu,t,z,y,x,row,col)`` / ``(t,z,y,x,s,c)``,
+   consistent with the existing convention for ``out/gauge_qdp_c64.npy`` in
+   `pyqcu/testing/qcu/strict/quda_comparison/run_quda_py.py`.
+4. **LIME/QIO files** (cannot be produced on this machine; reason recorded only): see ``LIME_REQUIREMENTS``.
 
-运行（登录节点安全，单进程、`OMP_NUM_THREADS=1`、16^3x32 约 1 分钟 / <1 GB RSS）：
+Run (login-node safe, single process, `OMP_NUM_THREADS=1`, 16^3x32 about 1 minute / <1 GB RSS):
 
     source ./env.sh
     OMP_NUM_THREADS=1 python pyqcu/testing/quda/generate_comparison_input.py \
         --lattice 16 16 16 32 --dtype c64 --seed 20261202
 
-注意：本脚本只生成输入，不做任何 QUDA 计算。产出的场**未经 QUDA 侧读取验证**。
+Note: this script only generates inputs and performs no QUDA computation. Produced fields are **not verified by QUDA-side reads**.
 """
 from __future__ import annotations
 
@@ -41,13 +41,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
-# ``pyqcu.lattice`` 顶层 import 了 mpi4py；没 source ./env.sh 时会因 Open MPI
-# 符号不匹配失败（undefined symbol: ompi_mpi_short_float），所以先给出可读提示。
+# ``pyqcu.lattice`` imports mpi4py at top level; without source ./env.sh it fails due to Open MPI
+# symbol mismatch (undefined symbol: ompi_mpi_short_float), so give a readable hint first.
 try:
     from pyqcu import lattice, tools
 
-    _lattice_mod = lattice  # 各函数把格点参数命名为 lattice，模块别名避免遮蔽
-except ImportError as exc:  # pragma: no cover - 环境问题，非逻辑分支
+    _lattice_mod = lattice  # Each function names the lattice parameter lattice; the module alias avoids shadowing
+except ImportError as exc:  # pragma: no cover - environment issue, not a logic branch
     raise SystemExit(
         "无法导入 pyqcu（多为未 source ./env.sh 导致 mpi4py 加载失败）："
         f"{exc}\n请先执行  source ./env.sh 后重试。"
@@ -57,17 +57,17 @@ REPO = Path(__file__).resolve().parents[3]
 DEFAULT_OUT = REPO / "data" / "quda-comparison"
 SCHEMA = "pyqcu.quda-comparison.input.v1"
 
-# LIME/QIO 写入在本机不可用的**已核实**原因（见模块评测记录，勿改写成猜测）：
+# **Verified** reasons why LIME/QIO writing is unavailable on this machine (see module measurement record; do not rewrite as guesses):
 #   * QUDA C API ``writeGaugeQuda(const char *file, QudaGaugeParam *param)``
-#     （quda/include/quda.h:1199）需要活着的 QUDA 运行时（GPU + libquda.so）。
-#   * QIO 记录写入器 ``write_gauge_field(...)``（quda/include/qio_field.h:6）
-#     只在 QUDA 以 HAVE_QIO 构建时可用；否则该头文件直接 ``exit(-1)``。
-#   * PyQUDA 0.10.54 只封装了 ``saveGaugeQuda``/``loadGaugeQuda``，
-#     ``dir(pyquda.quda)`` 里**没有** ``writeGaugeQuda``；pyquda 扩展也不导出
-#     任何 LIME/QIO 写入符号。
-#   * 上游 PyQUDA 把 QIO 读写放在独立的 ``pyquda_utils.io``，但本机
-#     site-packages 里没有 ``pyquda_utils``（ModuleNotFoundError），
-#     因此其具体函数名**无法核实**，本脚本不假设、不调用。
+#     (quda/include/quda.h:1199) requires a live QUDA runtime (GPU + libquda.so).
+#   * QIO record writer ``write_gauge_field(...)`` (quda/include/qio_field.h:6)
+#     is only available when QUDA is built with HAVE_QIO; otherwise that header directly calls ``exit(-1)``.
+#   * PyQUDA 0.10.54 only wraps ``saveGaugeQuda``/``loadGaugeQuda``;
+#     ``dir(pyquda.quda)`` has **no** ``writeGaugeQuda``; the pyquda extension also exports
+#     no LIME/QIO write symbols.
+#   * Upstream PyQUDA puts QIO read/write in the separate ``pyquda_utils.io``, but this machine's
+#     site-packages does not have ``pyquda_utils`` (ModuleNotFoundError),
+#     so its concrete function names **cannot be verified**; this script neither assumes nor calls them.
 LIME_REQUIREMENTS = [
     "GPU + 与 PyQUDA 成对编译的 libquda.so（QUDA_PRECISION 必须含目标精度）",
     "QUDA 以 HAVE_QIO 构建（否则 qio_field.h 的写入器直接 exit(-1)）",
@@ -80,7 +80,7 @@ DTYPES = {"c64": torch.complex64, "c128": torch.complex128}
 
 
 # ----------------------------------------------------------------------------
-# 小工具
+# Small utilities
 # ----------------------------------------------------------------------------
 def sha256_of(path: Path, chunk: int = 1 << 22) -> str:
     h = hashlib.sha256()
@@ -100,15 +100,15 @@ def _log(msg: str) -> None:
 
 
 # ----------------------------------------------------------------------------
-# 规范场
+# Gauge field
 # ----------------------------------------------------------------------------
 def generate_gauge(lattice, dtype, sigma: float, seed: int):
-    """随机 SU(3) 规范场，PyQCU 布局 ``[3,3,4,Lx,Ly,Lz,Lt]``。
+    """Random SU(3) gauge field, PyQCU layout ``[3,3,4,Lx,Ly,Lz,Lt]``.
 
-    直接调用 ``pyqcu.lattice.generate_gauge_field(U, sigma=..., seed=...)``：
-    它以 ``torch.manual_seed(seed)`` 后抽 4*V*8 个高斯系数，经 Gell-Mann 基
-    指数映射生成 SU(3)（``pyqcu/lattice/__init__.py:170-207``），原地写 U。
-    CPU 上同 seed 逐位可复现（同一 torch 版本 + 同 dtype）。
+    Directly calls ``pyqcu.lattice.generate_gauge_field(U, sigma=..., seed=...)``:
+    it uses ``torch.manual_seed(seed)`` then draws 4*V*8 Gaussian coefficients, mapping them via the Gell-Mann basis
+    exponential to generate SU(3) (``pyqcu/lattice/__init__.py:170-207``), writing U in place.
+    Bitwise reproducible on CPU for the same seed (same torch version + same dtype).
     """
     n = [int(v) for v in lattice]
     U = torch.zeros([3, 3, 4, *n], dtype=dtype, device=torch.device("cpu"))
@@ -120,7 +120,7 @@ def generate_gauge(lattice, dtype, sigma: float, seed: int):
 
 
 def su3_sample_check(U: torch.Tensor, n_sample: int = 4096, tol: float = 1e-4):
-    """抽样检查 U†U=I 与 det U=1（全量 4.7M 矩阵做 SVD 太重，抽样即可发现生成缺陷）。"""
+    """Sampled check of U†U=I and det U=1 (SVD over all 4.7M matrices is too heavy; sampling suffices to detect generation defects)."""
     flat = U.permute(3, 4, 5, 6, 2, 0, 1).reshape(-1, 3, 3)  # [V*4, 3, 3]
     total = flat.shape[0]
     idx = torch.randperm(total)[: min(n_sample, total)]
@@ -141,19 +141,19 @@ def su3_sample_check(U: torch.Tensor, n_sample: int = 4096, tol: float = 1e-4):
 
 
 # ----------------------------------------------------------------------------
-# 源
+# Sources
 # ----------------------------------------------------------------------------
 def generate_point_source(lattice, dtype, coord):
-    """点源：单时空点、spin/color 全填（``pyqcu.lattice.point_source`` 的 None 语义）。"""
+    """Point source: single spacetime point, all spin/color components filled (None semantics of ``pyqcu.lattice.point_source``)."""
     return _lattice_mod.point_source([int(v) for v in lattice],
                                      [int(c) for c in coord], dtype=dtype)
 
 
 def generate_random_source(lattice, dtype, kind: str, seed: int):
-    """随机源：``z2``（±1 实值）或 ``gauss``（复高斯，逐分量 N(0,1)/√2 归一）。
+    """Random source: ``z2`` (±1 real-valued) or ``gauss`` (complex Gaussian, componentwise N(0,1)/√2 normalized).
 
-    两者都遵循本库"正确性测试用点源 + 随机源双源"约定（AGENTS.md 测试源约定）。
-    随机数走独立 ``torch.Generator``，不污染全局随机状态。
+    Both follow this library's "correctness tests use point source + random source dual sources" convention (AGENTS.md test-source convention).
+    Random numbers use an independent ``torch.Generator`` and do not perturb global random state.
     """
     n = [int(v) for v in lattice]
     if kind == "z2":
@@ -164,37 +164,37 @@ def generate_random_source(lattice, dtype, kind: str, seed: int):
         gen = torch.Generator(device="cpu").manual_seed(int(seed))
         re = torch.randn([4, 3, *n], generator=gen, dtype=torch.float32)
         im = torch.randn([4, 3, *n], generator=gen, dtype=torch.float32)
-        # /√2 使每个复分量满足 E|z|²=1，与 PyQUDA 侧 randn 源的常见归一一致。
+        # /√2 makes each complex component satisfy E|z|²=1, matching the common normalization of PyQUDA-side randn sources.
         return ((re + 1j * im) / (2 ** 0.5)).to(dtype)
     raise ValueError(f"未知随机源 kind={kind!r}（只支持 z2 / gauss）")
 
 
 # ----------------------------------------------------------------------------
-# QUDA 侧交换格式：PyQUDA 原生 HDF5 + QDP 序 npy
+# QUDA-side exchange formats: PyQUDA native HDF5 + QDP-order npy
 # ----------------------------------------------------------------------------
 def _pyqcu_gauge_to_qdp(U: torch.Tensor) -> np.ndarray:
-    """[3,3,4,x,y,z,t] -> QDP (mu,t,z,y,x,row,col)，与 run_quda_py.py 同一转置。"""
+    """[3,3,4,x,y,z,t] -> QDP (mu,t,z,y,x,row,col), same transpose as run_quda_py.py."""
     return np.ascontiguousarray(np.transpose(U.numpy(), (2, 6, 5, 4, 3, 0, 1)))
 
 
 def _pyqcu_fermion_to_tzyxsc(x: torch.Tensor) -> np.ndarray:
-    """[4,3,x,y,z,t] -> (t,z,y,x,spin,color)。"""
+    """[4,3,x,y,z,t] -> (t,z,y,x,spin,color)."""
     return np.ascontiguousarray(np.transpose(x.numpy(), (5, 4, 3, 2, 0, 1)))
 
 
 def write_pyquda_h5(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: str,
                     use_fp32: bool = False):
-    """用 PyQUDA 自己的 ``saveH5`` 写 QUDA 侧可直接 ``loadH5`` 的 HDF5。
+    """Write HDF5 that the QUDA side can read directly with ``loadH5``, using PyQUDA's own ``saveH5``.
 
-    只调用 ``pyquda_comm.initGrid``（纯 CPU 路径），**不**调用 ``pyquda.init``，
-    因为后者会 initDevice → 需要 CUDA。返回值是可写进 manifest 的状态字典。
+    Only calls ``pyquda_comm.initGrid`` (pure CPU path); does **not** call ``pyquda.init``,
+    because the latter calls initDevice → requires CUDA. The return value is a status dict recordable in the manifest.
     """
     status = {"available": False, "files": {}, "reason": None}
     try:
         import pyquda_comm
         from pyquda_comm.field import LatticeInfo
         from pyquda.field import LatticeFermion, LatticeGauge
-    except Exception as exc:  # noqa: BLE001 - 记录真实失败原因，不吞成 PASS
+    except Exception as exc:  # noqa: BLE001 - record real failure reasons; do not swallow them as PASS
         status["reason"] = f"{type(exc).__name__}: {exc}"
         return status
     try:
@@ -206,13 +206,13 @@ def write_pyquda_h5(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: st
     info = LatticeInfo(list(lat), 1, 1.0)
     host_dtype = np.complex64 if use_fp32 else np.complex128
 
-    # gauge: QDP 序全格点 -> evenodd 压缩（PyQUDA 内部布局）
+    # gauge: QDP-order full lattice -> evenodd compression (PyQUDA internal layout)
     qdp = _pyqcu_gauge_to_qdp(U).astype(host_dtype, copy=False)
     gauge_eo = info.evenodd(qdp, True)
     del qdp
-    # pyquda_comm 的 array 层默认 backend="numpy"（未调 initDevice），
-    # 因此这里必须传 ndarray；传 torch.Tensor 会在 arrayIsContiguous 里
-    # 触发 ``'Tensor' object has no attribute 'flags'``。
+    # The array layer of pyquda_comm defaults to backend="numpy" (initDevice not called),
+    # so an ndarray must be passed here; passing a torch.Tensor in arrayIsContiguous
+    # triggers ``'Tensor' object has no attribute 'flags'``.
     gauge = LatticeGauge(info, 4, np.ascontiguousarray(gauge_eo))
     del gauge_eo
     gpath = out_dir / f"quda_gauge_{tag}.h5"
@@ -234,8 +234,8 @@ def write_pyquda_h5(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: st
         fobj = LatticeFermion(info, np.ascontiguousarray(eo))
         del eo
         fpath = out_dir / f"quda_{name}_{tag}.h5"
-        # LatticeFermion 是单场（L5=0），saveH5 需要一个 str label（gauge 用
-        # 固定的 ["X","Y","Z","T"] 四标签，见 pyquda/field.py:141-145）。
+        # LatticeFermion is a single field (L5=0); saveH5 needs a str label (gauge uses
+        # fixed four labels ["X","Y","Z","T"], see pyquda/field.py:141-145).
         fobj.saveH5(str(fpath), name, annotation=f"pyqcu {name} {tag}",
                     check=True, use_fp32=use_fp32)
         status["files"][name] = {
@@ -252,7 +252,7 @@ def write_pyquda_h5(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: st
 
 
 def write_qdp_npy(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: str):
-    """QDP 序裸数组（既有 run_quda_py.py 约定），给只会读 npy 的对照运行器用。"""
+    """QDP-order raw arrays (existing run_quda_py.py convention), for comparison runners that only read npy."""
     files = {}
     gpath = out_dir / f"quda_gauge_{tag}_qdp.npy"
     np.save(gpath, _pyqcu_gauge_to_qdp(U))
@@ -268,7 +268,7 @@ def write_qdp_npy(lat, U: torch.Tensor, fermions: dict, out_dir: Path, tag: str)
 
 
 def probe_lime_writer():
-    """探测 LIME/QIO 写入能力。只报告**核实过**的事实，不猜函数名。"""
+    """Probe LIME/QIO write capability. Report only **verified** facts; do not guess function names."""
     status = {"available": False, "probed_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     try:
         import pyquda_utils  # noqa: F401
@@ -306,7 +306,7 @@ def probe_lime_writer():
 
 
 # ----------------------------------------------------------------------------
-# 主流程
+# Main flow
 # ----------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -353,7 +353,7 @@ def main(argv=None) -> int:
                       "random_kind": args.random_kind,
                       "out_dir": str(out_dir)}, ensure_ascii=False), flush=True)
 
-    # 1) 规范场
+    # 1) Gauge field
     U = generate_gauge(lat, dtype, args.sigma, seed)
     su3 = su3_sample_check(U, args.check_sample) if args.check_sample > 0 else None
     if su3 is not None:
@@ -361,7 +361,7 @@ def main(argv=None) -> int:
              f"det 误差 {su3['max_determinant_error']:.2e} → "
              f"{'OK' if su3['unitarity_ok'] and su3['determinant_ok'] else '异常'}")
 
-    # 2) 双源
+    # 2) Dual sources
     point = generate_point_source(lat, dtype, args.source_coord)
     rand = generate_random_source(lat, dtype, args.random_kind, source_seed)
     _log(f"点源 {tuple(point.shape)} 非零 {int((point.abs() > 0).sum())} 个分量；"
@@ -407,7 +407,7 @@ def main(argv=None) -> int:
         "su3_sample_check": su3,
     }
 
-    # 3) PyQCU HDF5（始终）
+    # 3) PyQCU HDF5 (always)
     for name, field in fields.items():
         path = out_dir / (f"pyqcu_{name}_{tag}.h5" if name != "gauge"
                           else f"pyqcu_gauge_{tag}.h5")
@@ -420,7 +420,7 @@ def main(argv=None) -> int:
         print(f"[input] PyQCU HDF5 {name}: {path}  {path.stat().st_size/1e6:.2f} MB  "
               f"sha256={digest[:16]}…", flush=True)
 
-    # 4) QUDA 侧交换格式
+    # 4) QUDA-side exchange formats
     if args.quda_h5 == "auto":
         manifest["pyquda_hdf5"] = write_pyquda_h5(
             lat, U, {"source_point": point,

@@ -151,12 +151,12 @@ login node currently fails even a single-rank `Allreduce`).
 ## Known boundaries
 
 - Torch `support_parity=True` is fixed for any level count (2026-12-08):
-  Schur-based null vectors, a lazy ``R S P`` coarse operator per level, and
-  full-field reconstruction on both the normal and the
-  ``initial_residual`` early exit.  Two and three levels are measured
-  (`test_parity_mg.py`, `torch_parity_mg.py`); cached coarse assets are
-  still refused explicitly because storing the Schur 33-stencil is not
-  implemented.
+  Schur-based null vectors, full-field reconstruction on both the normal and
+  the ``initial_residual`` early exit.  Without cached assets it uses a lazy
+  ``R S P`` coarse operator per level; with `coarse_assets` it consumes the
+  shared 33-tensor `lonv/hnn/hdg/sit` cache (`_CachedLegacyCoarseOperator`).
+  Two and three levels are measured (`test_parity_mg.py`,
+  `torch_parity_mg.py`).
 - `operator.matvec` now requires `ndim == 6` for the canonical `[4,3,...]`
   layout; without that a coarse `[E=4, X=3, ...]` field was misidentified.
 - KUPL `_MG_USE_OUTER_MODE_` implements CUDA's mu_post packing bits 16..23

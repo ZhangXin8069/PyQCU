@@ -1,32 +1,40 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
-// ALGORITHM-NOTE (2026-12-18): 本文件是单 rank（及单 GPU 多 rank 调试回退）
-// 的 Clover onsite 内核族。Clover 项定义为
+// ALGORITHM-NOTE (2026-12-18): This file contains the Clover onsite kernel
+// family for single rank (and the single-GPU multi-rank debug fallback). The
+// Clover term is defined as
 //   A(x) = I + T(x),  T = -kappa*csw/8 * Σ_{μ<ν} σ_{μν} F_{μν}(x)
-// （u0=1 约定；host 传 kappa*csw，内核乘 -0.125。F 为 anti-Hermitian clover
-// 场强，6 个 μ<ν 平面由 gauge plaquette 组合，见 make_clover）；这与 KUPL
-// `lattice_clover_dslash.cpp`、Torch `_clover.py`（u0=1）及 PyQUDA 的系数
-// 约定一致（系数 -κ·csw/8，csw=0 必须严格为单位阵）。
-// 本文件实现四类特化：
-//   1. `make_clover` / `make_clover_all`(multi.cu)：逐 site 构造 6 个平面；
-//      单 rank 直接读 gauge；多 rank 由 clover_dslash_comm.cu 预取面/角 halo。
-//   2. `inverse_clover`：12×12 就地 [A|I] Gauss-Jordan（无主元，主元太小/奇异
-//      时数值上由调用方/NAN 检查处理——与 KUPL 带部分主元的 6×6 两个块不同，
-//      但数学逆相同；比较逆矩阵时 c64 舍入可差 ~1e-7）。
-//   3. 通用 12×12 `give_clover*` 与 6×6 分块特化 `*_block`：
-//      `check_clover_block_diagonal` 在 solve init 时一次性扫描每 site 的
-//      off-block（行 0..5 × 列 6..11 与 行 6..11 × 列 0..5，共 72 个复数/
-//      site），任一非零/NaN 即原子置 flag，自动回退完整 12×12。绝不假设
-//      `make_clover` 的稀疏结构（外部传入的通用 Clover 矩阵也要正确）。
-//   4. compact 36-complex 存储（文件后段）：利用两个 6×6 chiral 块 Hermitian
-//      对称，只存 6 个对角实数（打包为 3 个 complex）+ 15 个上三角复数 =
-//      18 complex/块 = 36 complex/site（完整 12×12 为 144、block 为 72）。
-//      打包时读取调用方块对角 Clover 一次，之后所有 MatVec 走
-//      `give_clover_compact_block`/`give_clover_compact_subtract` 等；
-//      `PYQCU_CLOVER_COMPACT=0` 可关闭。
-// 修改任何系数/符号/plane 顺序都会直接改变三端 Clover 数值一致性；对拍前先
-// 确认 kappa 标量精度（Torch 需 float64 标量，避免 2^-27 偏差）。
+// (u0=1 convention; host passes kappa*csw, the kernel multiplies by -0.125. F is
+// the anti-Hermitian clover field strength, with the 6 μ<ν planes formed from
+// gauge plaquettes, see make_clover); this matches the coefficient conventions
+// of KUPL `lattice_clover_dslash.cpp`, Torch `_clover.py` (u0=1), and PyQUDA
+// (coefficient -κ·csw/8; csw=0 must give exactly the identity matrix).
+// This file implements four specializations:
+//   1. `make_clover` / `make_clover_all` (multi.cu): build the 6 planes per
+//      site; single rank reads gauge directly; multi-rank prefetches face/corner
+//      halos in clover_dslash_comm.cu.
+//   2. `inverse_clover`: in-place 12x12 [A|I] Gauss-Jordan (no pivoting;
+//      too-small/singular pivots are handled numerically by the caller/NaN
+//      checks -- unlike KUPL's two 6x6 blocks with partial pivoting, but the
+//      mathematical inverse is identical; when comparing inverses c64 rounding
+//      can differ by ~1e-7).
+//   3. Generic 12x12 `give_clover*` and the 6x6 block specialization `*_block`:
+//      `check_clover_block_diagonal` scans each site's off-blocks once at solve
+//      init (rows 0..5 x cols 6..11 and rows 6..11 x cols 0..5, 72 complexes/site
+//      total); any nonzero/NaN atomically sets a flag and automatically falls
+//      back to full 12x12. Never assume `make_clover`'s sparsity structure
+//      (externally supplied generic Clover matrices must also work).
+//   4. compact 36-complex storage (later in this file): exploits the Hermitian
+//      symmetry of the two 6x6 chiral blocks, storing only 6 diagonal reals
+//      (packed as 3 complexes) + 15 upper-triangular complexes = 18 complexes/
+//      block = 36 complexes/site (full 12x12 is 144, block is 72). Packaging
+//      reads the caller's block-diagonal Clover once; afterwards all MatVecs go
+//      through `give_clover_compact_block`/`give_clover_compact_subtract` etc.;
+//      `PYQCU_CLOVER_COMPACT=0` disables it.
+// Modifying any coefficient/sign/plane order directly changes three-backend
+// Clover numerical consistency; before comparisons confirm the kappa scalar
+// precision (Torch needs float64 scalars to avoid the 2^-27 bias).
 template <typename T>
 __global__ void make_clover(void *device_U, void *device_clover,
                             void *device_params, T clover_coefficient) {

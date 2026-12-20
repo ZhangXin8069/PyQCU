@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Contract tests for ``pyqcu.mrhs`` and the production layout helpers.
 
 Pure Torch/NumPy (no GPU or external MPI ranks).  The mrhs solver backend is
@@ -407,5 +408,10 @@ def test_mrhs_give_hard_requires_input_form_and_types():
     with pytest.raises(TypeError):
         m.give(**{**good, "local_fermion_in_list_in_SCxyzt": [
             torch.zeros((4, 3, *lat), dtype=torch.complex64)]})
-    with pytest.raises(NotImplementedError):
-        m.give(**{**good, "backend": "cuda"})
+    with pytest.raises(ValueError):
+        m.give(**{**good, "backend": "invalid-backend"})
+    # fgmres and mixed_precision are accepted by the root facade parser.
+    m.give(**{**good, "outer": "fgmres", "support_parity": True,
+              "mixed_precision": False})
+    with pytest.raises(ValueError):
+        m.give(**{**good, "mu_post": -1})

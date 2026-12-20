@@ -1,10 +1,10 @@
-"""CUDA C++ Multigrid 的粗层 breakdown 回归。
+"""Coarse-level breakdown regression for CUDA C++ Multigrid.
 
-粗算子故意取零，但限制后的粗 RHS 保持非零；BiStabCG 因而会遇到
-``<r_tilde, A p> = 0``。实现应停止当前粗求解并保留有限解，而不能让
-复数除零产生 NaN，再经 prolongation 污染细层输出。
+The coarse operator is intentionally taken as zero, while the restricted coarse RHS remains nonzero; BiStabCG therefore encounters
+``<r_tilde, A p> = 0``. The implementation should stop the current coarse solve and preserve a finite solution, rather than letting
+complex division by zero produce NaN and pollute the fine-level output through prolongation.
 
-运行：
+Run:
     source ./env.sh
     pytest -q pyqcu/testing/qcu/strict/quda_comparison/test_mg_breakdown.py
 """
@@ -76,7 +76,7 @@ def test_zero_coarse_operator_does_not_poison_solution():
     rhs = torch.ones((2, 4, 3, *ls), dtype=dt, device=device)
     out = torch.empty_like(rhs)
 
-    # [E, 12, X, Y, Z, T/2]；非零 null vector 使 restrict 的 RHS 非零。
+    # [E, 12, X, Y, Z, T/2]; nonzero null vector keeps the restrict RHS nonzero.
     null_vecs = torch.ones((E, 12, *ls), dtype=dt, device=device)
     hop_nn = torch.zeros((2, 4, E, E, Xc, Yc, Zc, Tc),
                          dtype=dt, device=device)

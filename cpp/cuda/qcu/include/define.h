@@ -5,44 +5,55 @@
 #include <stdexcept>
 #include <string>
 namespace qcu {
-// ALGORITHM-NOTE (2026-12-18): 本文件是 CUDA/DCU QCU 后端的公共参数与算法
-// 协议中心，必须与 pyqcu/cuda/define.py 逐项同步（params int32[58]、argv
-// float[8]、set_ptrs int64[101]）。
-// 核心算法到 ABI 字段的映射：
-//   * `_SET_PLAN_`：-2 3D Laplacian（无奇偶，T=1）；-1 Gauss gauge / stout；
-//     0 Wilson dslash；1 BiStabCG/CG 整次 solve；2 Clover dslash/MG。
-//   * 奇偶压缩：除 Laplacian 外 `LatticeSet::give()` 把 `_LAT_T_ /= 2`
-//     （host_params），场按 global checkerboard `(x+y+z+t)&1` 分 [even, odd]
-//     前缀、t 轴压缩为 t/2；`_PARITY_`/`_DAGGER_` 是分发参数。
-//   * MG 层次（params[17..50]）：`_MG_NUM_LEVEL_` + 每层 E/X/Y/Z/T/max_iter/
-//     data_type/num_restart（最多 4 个 coarse level 槽位）；
-//     `_MG_LEVEL1_E_` 起每层 8 个 int，t 也是 parity-compressed（已折半）。
-//   * `_MG_USE_OUTER_MODE_`（slot 54）是外层 Krylov + smoother + cycle 的
-//     位掩码：零字→FGMRES(10)|MR|post20；bit 1 FGMRES（`run_fgmres`，Givens QR）；
-//     bit 2 MR smoother；bit 4 Chebyshev；bit 8 CA-GCR（`run_ca_gcr`，事实弃用）；
-//     bit 16/32/64 W/F/K cycle；bit 128 BiCGStabL；bit 256 CG（fail-closed：
-//     γ5S 不定）；bit 512 旧 plain-BiCGStab（事实弃用）。bits 16..23 编码
-//     mu_post=N+1 保持 ABI 长度不变。
-//   * `_MG_MU_PRE_`（slot 56）：<0 显式 0 步；0 表示未设（历史默认 4）；
-//     >0 为 MR/Chebyshev/CG pre-smoothing 步数。
-//   * `_MG_USE_DEFLATE_`(55)：一次性 deflate 粗修正开关；
-//     `_MG_USE_INIT_GUESS_`(57)：warm start（x0 预填于 fermion_out 奇半）。
-//   * 边界相位：公共 `set_ptrs[100]` 是四方向相位掩码（bit d set <=> p_d=-1）；
-//     `LatticeSet::fill_hop_signs()` 解码后在追加的 device params 槽
-//     58..65 存 8 个 per-direction hop sign，66..73 存 patch-local 的相位
-//     作用位置（tagged transition builder 的窗口可能把全局边界包在内部）。
-//   * device_vals 标量槽：`_tmp0_/_tmp1_/_rho_prev_/_rho_/_alpha_/_beta_/
-//     _omega_/_send_tmp_/_norm2_tmp_/_diff2_tmp_`（见下），迭代循环内标量
-//     只存在此处，禁止 host<->device 标量同步（除明确的停机检查）。
-//   * 特化/压缩常量：`_LAT_T_` 半 T 压缩；`_LAT_SC_=12`（spin×color）；
-//     `_LAT_SCSC_=144` 完整 Clover 块；`_LAT_3C_` 等 gamma 分块偏移；
-//     `_LAT_COMPACT_SCSC_=36` 是 Hermitian-compressed 6×6+6×6 紧凑 Clover
-//     （见 src/clover_dslash_single.cu 的 compact section）。
-//   * `_BLOCK_SIZE_=256`：DCU/ROCm 生产默认（P100/V100 历史值见上注释；
-//     重排时保持 kernel launch 与 block 配置一致）。
-//   * 特化传输/设备常量：`_WARDS_=8`（4 方向 × 正反）、`_WARDS_2DIM_=24`、
-//     `_BF_=2`（前后）、`_LAT_D_=4` 等是 halo/Clover 2D corner 打包的固定
-//     编号表，修改任何一项都会同时改变多 rank Clover/stout 与相位窗口语义。
+// ALGORITHM-NOTE (2026-12-18): This file is the shared parameter and algorithm
+// protocol center of the CUDA/DCU QCU backend; it must be kept in item-by-item
+// sync with pyqcu/cuda/define.py (params int32[58], argv float[8],
+// set_ptrs int64[101]).
+// Mapping from core algorithms to ABI fields:
+//   * `_SET_PLAN_`: -2 3D Laplacian (no parity, T=1); -1 Gauss gauge / stout;
+//     0 Wilson dslash; 1 BiStabCG/CG full solve; 2 Clover dslash/MG.
+//   * Parity compression: except for Laplacian, `LatticeSet::give()` does
+//     `_LAT_T_ /= 2` (host_params); fields are split into [even, odd] prefixes by
+//     global checkerboard `(x+y+z+t)&1`, with the t axis compressed to t/2;
+//     `_PARITY_`/`_DAGGER_` are dispatch parameters.
+//   * MG hierarchy (params[17..50]): `_MG_NUM_LEVEL_` + per-level E/X/Y/Z/T/
+//     max_iter/data_type/num_restart (up to 4 coarse level slots); starting at
+//     `_MG_LEVEL1_E_`, each level uses 8 ints, and t is also parity-compressed
+//     (halved).
+//   * `_MG_USE_OUTER_MODE_` (slot 54) is the outer Krylov + smoother + cycle bit
+//     mask: zero word -> FGMRES(10)|MR|post20; bit 1 FGMRES (`run_fgmres`, Givens
+//     QR); bit 2 MR smoother; bit 4 Chebyshev; bit 8 CA-GCR (`run_ca_gcr`,
+//     effectively deprecated); bit 16/32/64 W/F/K cycle; bit 128 BiCGStabL;
+//     bit 256 CG (fail-closed: γ5S indefinite); bit 512 old plain-BiCGStab
+//     (effectively deprecated). bits 16..23 encode mu_post=N+1 to keep the ABI
+//     length unchanged.
+//   * `_MG_MU_PRE_` (slot 56): <0 explicit 0 steps; 0 means unset (historical
+//     default 4); >0 is the number of MR/Chebyshev/CG pre-smoothing steps.
+//   * `_MG_USE_DEFLATE_`(55): one-shot deflate coarse correction switch;
+//     `_MG_USE_INIT_GUESS_`(57): warm start (x0 pre-filled in the odd half of
+//     fermion_out).
+//   * Boundary phase: public `set_ptrs[100]` is the four-direction phase mask
+//     (bit d set <=> p_d=-1); after decoding, `LatticeSet::fill_hop_signs()`
+//     stores 8 per-direction hop signs in appended device params slots 58..65,
+//     and 66..73 hold the patch-local phase action positions (tagged transition
+//     builder windows may wrap the global boundary inside).
+//   * device_vals scalar slots: `_tmp0_/_tmp1_/_rho_prev_/_rho_/_alpha_/_beta_/
+//     _omega_/_send_tmp_/_norm2_tmp_/_diff2_tmp_` (see below); iteration-loop
+//     scalars exist only here, and host<->device scalar sync is forbidden
+//     (except for explicit stopping checks).
+//   * Specialization/compression constants: `_LAT_T_` halved T compression;
+//     `_LAT_SC_=12` (spin x color); `_LAT_SCSC_=144` full Clover block;
+//     `_LAT_3C_` etc. gamma block offsets; `_LAT_COMPACT_SCSC_=36` is the
+//     Hermitian-compressed 6x6+6x6 compact Clover (see the compact section of
+//     src/clover_dslash_single.cu).
+//   * `_BLOCK_SIZE_=256`: DCU/ROCm production default (P100/V100 historical
+//     values in the comment above; keep kernel launch and block configuration
+//     consistent when reordering).
+//   * Specialized transfer/device constants: `_WARDS_=8` (4 directions x
+//     forward/backward), `_WARDS_2DIM_=24`, `_BF_=2` (backward/forward),
+//     `_LAT_D_=4`, etc. form the fixed index tables for halo/Clover 2D corner
+//     packing; changing any item changes multi-rank Clover/stout and phase
+//     window semantics simultaneously.
 // CUDA kernel block size (compile-time constant).
 // 8/16  — debugging and small-lattice tests
 // 128   — candidate for NVIDIA GPU production builds (commented out)
@@ -217,14 +228,14 @@ inline void refresh_runtime_block_size() {
 #define _MG_MODE_FGMRES_ 1
 #define _MG_MODE_MR_SMOOTHER_ 2
 #define _MG_MODE_CHEBYSHEV_ 4
-// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
-// 后续不再更新。
+// Effectively deprecated (2026-12-09): interface retained for comparison/
+// ablation only; no further updates unless explicitly requested by developers.
 #define _MG_MODE_CA_GCR_ 8
 #define _MG_MODE_W_CYCLE_ 16
 #define _MG_MODE_F_CYCLE_ 32
 #define _MG_MODE_K_CYCLE_ 64
-// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
-// 后续不再更新。
+// Effectively deprecated (2026-12-09): interface retained for comparison/
+// ablation only; no further updates unless explicitly requested by developers.
 #define _MG_MODE_BICGSTABL_ 128
 /* CG outer solver with MG preconditioning.  UNSUPPORTED, fail-closed: the
  * Clover Schur complement is only gamma5-Hermitian and gamma5*S is Hermitian
@@ -233,10 +244,12 @@ inline void refresh_runtime_block_size() {
  * reason and skips the solve.  Use _MG_MODE_FGMRES_ (FGMRES) or
  * _MG_MODE_CA_GCR_; see pyqcu/cuda/define.py and
  * skills/pyqcu-cpp-qcu/SKILL.md for the 2x3 fine-only-vs-MG ablation. */
-// 事实弃用（2026-12-09）：保留接口，仅作对照/消融；除非开发者明确要求，
-// 后续不再更新。
-// 事实弃用（2026-12-09）：显式选择旧的 plain-BiCGStab 外层，仅作消融；
-// 除非开发者明确要求，后续不再更新。不写该位时 FGMRES 是默认外层。
+// Effectively deprecated (2026-12-09): interface retained for comparison/
+// ablation only; no further updates unless explicitly requested by developers.
+// Effectively deprecated (2026-12-09): explicitly selects the old
+// plain-BiCGStab outer solver, for ablation only; no further updates unless
+// explicitly requested by developers. When this bit is not set, FGMRES is the
+// default outer solver.
 #define _MG_MODE_BICGSTAB_ 512
 #define _MG_MODE_CG_ 256
 #define _MG_MODE_CYCLE_MASK_ (_MG_MODE_W_CYCLE_ | _MG_MODE_F_CYCLE_ | _MG_MODE_K_CYCLE_)

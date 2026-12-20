@@ -1,8 +1,8 @@
-"""局部批量 stencil 探测的 CPU 等价性回归。
+"""CPU equivalence regression for localized batched stencil probing.
 
-该测试不需要 CUDA：用确定性的块对角 coarse/fine 组件构造
-``BatchedLocalSchur``，比较 K=1 参考路径与 K>1 批量路径，样本包含
-周期边界和内部粗点。
+This test does not need CUDA: uses deterministic block-diagonal coarse/fine components to construct
+``BatchedLocalSchur``, comparing the K=1 reference path with the K>1 batched path; samples include
+periodic boundaries and interior coarse points.
 """
 
 from types import SimpleNamespace

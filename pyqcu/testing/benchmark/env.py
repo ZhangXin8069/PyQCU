@@ -1,7 +1,7 @@
-# PyTorch硬件性能测试：整合后的完整代码
-# 基于搜索结果，我为您整合了一套完整的PyTorch硬件性能测试代码，这套代码综合了多种测试方法，旨在对特定计算设备（CPU/GPU）和数据类型（如float32, float16, bfloat16）进行可靠、可重复的性能评估。
-# 一、 环境验证与基础信息获取
-# 在进行任何性能测试前，必须首先验证环境并获取基准信息。
+# PyTorch hardware performance test: complete consolidated code
+# Based on search results, this consolidated PyTorch hardware performance test suite combines multiple test methods to reliably and reproducibly evaluate a given computing device (CPU/GPU) and data types (such as float32, float16, bfloat16).
+# 1. Environment validation and basic information acquisition
+# Before any performance test, validate the environment and acquire baseline information.
 import matplotlib.pyplot as plt
 import pandas as pd
 from torch.profiler import profile, record_function, ProfilerActivity
@@ -15,20 +15,20 @@ import time
 
 
 def verify_environment():
-    """验证PyTorch环境和硬件配置[1](@ref)[4](@ref)"""
+    """Verify the PyTorch environment and hardware configuration[1](@ref)[4](@ref)"""
     print("=" * 60)
     print("PyTorch环境验证报告")
     print("=" * 60)
-    # 基础信息
+    # Basic information
     print(f"PyTorch版本: {torch.__version__}")
     print(f"Python版本: {sys.version}")
     print(f"操作系统: {platform.platform()}")
-    # CUDA信息
+    # CUDA information
     if torch.cuda.is_available():
         print(f"CUDA可用: 是")
         print(f"CUDA版本: {torch.version.cuda}")
         print(f"cuDNN版本: {torch.backends.cudnn.version()}")
-        # GPU详细信息
+        # GPU details
         device_count = torch.cuda.device_count()
         print(f"GPU数量: {device_count}")
         for i in range(device_count):
@@ -43,20 +43,20 @@ def verify_environment():
         print("CUDA可用: 否 (将使用CPU进行测试)")
     print("=" * 60)
     return torch.cuda.is_available()
-# 二、 核心性能测试框架
-# 1. 使用PyTorch Timer进行精确微基准测试
-# 这是最可靠的性能测试方法，自动处理预热和多次运行取平均。
+# 2. Core performance test framework
+# 1. Use PyTorch Timer for accurate microbenchmarks
+# This is the most reliable performance test method; it automatically handles warmup and averaging over multiple runs.
 
 
 class DeviceDtypeBenchmark:
-    """设备与数据类型性能基准测试类"""
+    """Device and data-type performance benchmark class"""
 
     def __init__(self, device='cuda', dtype=torch.float32):
         """
-        初始化测试类
+        Initialize the benchmark class.
         Args:
-            device: 测试设备 ('cpu', 'cuda', 'cuda:0'等)
-            dtype: 测试数据类型 (torch.float32, torch.float16, torch.bfloat16等)
+            device: Test device ('cpu', 'cuda', 'cuda:0', etc.)
+            dtype: Test data type (torch.float32, torch.float16, torch.bfloat16, etc.)
         """
         self.device = torch.device(device)
         self.dtype = dtype
@@ -64,13 +64,13 @@ class DeviceDtypeBenchmark:
 
     def get_measurement_stats(self, measurement):
         """
-        从Measurement对象获取完整的统计信息
+        Get complete statistics from a Measurement object.
         Args:
-            measurement: torch.utils.benchmark.utils.common.Measurement对象
+            measurement: torch.utils.benchmark.utils.common.Measurement object
         Returns:
-            dict: 包含各种统计指标的字典
+            dict: Dictionary containing various statistical metrics
         """
-        # 首先验证measurement对象是否具有所需的基本属性
+        # First verify that the measurement object has the required basic attributes
         if not hasattr(measurement, 'times'):
             raise AttributeError("Measurement对象缺少'times'属性")
         stats = {
@@ -78,12 +78,12 @@ class DeviceDtypeBenchmark:
             'mean': measurement.mean,
             'raw_times': measurement.times
         }
-        # 计算时间统计
+        # Compute timing statistics
         if measurement.times:
             stats['min'] = min(measurement.times)
             stats['max'] = max(measurement.times)
             stats['total_time'] = sum(measurement.times)
-            # 计算标准差和方差
+            # Compute standard deviation and variance
             if len(measurement.times) > 1:
                 stats['std'] = np.std(measurement.times)
                 stats['var'] = np.var(measurement.times)
@@ -100,17 +100,17 @@ class DeviceDtypeBenchmark:
             stats['std'] = 0.0
             stats['var'] = 0.0
             stats['cv'] = 0.0
-        # 获取测量次数信息
-        # 从measurement对象的字符串表示中提取
+        # Obtain measurement count information
+        # Extract from the string representation of the measurement object
         import re
         measurement_str = str(measurement)
-        # 尝试提取运行次数
+        # Try to extract runs per measurement
         runs_match = re.search(r'(\d+) runs per measurement', measurement_str)
         if runs_match:
             stats['runs_per_measurement'] = int(runs_match.group(1))
         else:
             stats['runs_per_measurement'] = 1
-        # 尝试提取总运行次数
+        # Try to extract total runs
         total_runs_match = re.search(r'(\d+) total runs', measurement_str)
         if total_runs_match:
             stats['total_runs'] = int(total_runs_match.group(1))
@@ -121,30 +121,30 @@ class DeviceDtypeBenchmark:
 
     def test_matrix_multiplication(self, sizes=[1024, 2048, 4096, 8192]):
         """
-    测试矩阵乘法性能 (TFLOPS计算)
+    Test matrix multiplication performance (TFLOPS calculation)
     """
         print(f"\n{'='*60}")
         print(f"矩阵乘法性能测试 (设备: {self.device}, 类型: {self.dtype})")
         print(f"{'='*60}")
         results = {}
         for n in sizes:
-            # 创建测试数据
+            # Create test data
             a = torch.randn(n, n, dtype=self.dtype, device=self.device)
             b = torch.randn(n, n, dtype=self.dtype, device=self.device)
-            # 使用Timer进行精确计时
+            # Use Timer for accurate timing
             timer = Timer(
                 stmt='torch.matmul(a, b)',
                 globals={'a': a, 'b': b, 'torch': torch},
                 label=f"MatMul {n}x{n}",
                 description=f"dtype={self.dtype}, device={self.device}",
-                num_threads=1  # 明确指定线程数
+                num_threads=1  # Explicitly specify the number of threads
             )
-            # 运行基准测试
-            measurement = timer.timeit(50)  # 运行50次取中位数
-            # 获取统计信息
+            # Run benchmark
+            measurement = timer.timeit(50)  # Run 50 times and take the median
+            # Get statistics
             stats = self.get_measurement_stats(measurement)
-            # 计算TFLOPS (理论浮点运算次数 / 时间)
-            # 矩阵乘法浮点运算次数: 2 * n^3
+            # Compute TFLOPS (theoretical floating-point operations / time)
+            # Floating-point operations for matrix multiplication: 2 * n^3
             flops = 2 * n ** 3
             tflops = flops / stats['median'] / 1e12
             results[n] = {
@@ -171,20 +171,20 @@ class DeviceDtypeBenchmark:
 
     def test_memory_bandwidth(self, vector_sizes=[1_000_000, 10_000_000, 100_000_000]):
         """
-        测试内存带宽 (向量加法测试)[2](@ref)
-        这种方法常用于评估GPU的内存带宽性能
+        Test memory bandwidth (vector addition test)[2](@ref)
+        This method is commonly used to evaluate GPU memory bandwidth performance
         """
         print(f"\n{'='*60}")
         print(f"内存带宽测试 (设备: {self.device}, 类型: {self.dtype})")
         print(f"{'='*60}")
         results = {}
         for N in vector_sizes:
-            # 创建大向量
+            # Create large vectors
             data = torch.ones(N, dtype=self.dtype, device=self.device)
-            # 确保CUDA操作同步[5](@ref)
+            # Ensure CUDA operations synchronize[5](@ref)
             if self.device.type == 'cuda':
                 torch.cuda.synchronize()
-            # 测试向量加法
+            # Test vector addition
             timer = Timer(
                 stmt='data + 1.0',
                 globals={'data': data, 'torch': torch},
@@ -193,11 +193,11 @@ class DeviceDtypeBenchmark:
             )
             measurement = timer.timeit(100)
             stats = self.get_measurement_stats(measurement)
-            # 计算有效带宽 (GB/s)
-            # 每次操作读取和写入各N个元素
+            # Compute effective bandwidth (GB/s)
+            # Each operation reads and writes N elements
             bytes_per_element = torch.tensor(
                 [], dtype=self.dtype).element_size()
-            bytes_transferred = 2 * N * bytes_per_element  # 读取+写入
+            bytes_transferred = 2 * N * bytes_per_element  # Reads + writes
             bandwidth_gbs = bytes_transferred / stats['median'] / 1e9
             results[N] = {
                 'time_median': stats['median'],
@@ -215,7 +215,7 @@ class DeviceDtypeBenchmark:
                                     channels=[64, 128, 256],
                                     spatial_sizes=[56, 112, 224]):
         """
-        测试卷积操作性能 (模拟CNN工作负载)
+        Test convolution operation performance (simulating a CNN workload)
         """
         print(f"\n{'='*60}")
         print(f"卷积操作性能测试 (设备: {self.device}, 类型: {self.dtype})")
@@ -224,18 +224,18 @@ class DeviceDtypeBenchmark:
         for bs in batch_sizes:
             for c in channels:
                 for hw in spatial_sizes:
-                    # 创建输入和卷积核
+                    # Create input and convolution kernel
                     x = torch.randn(
                         bs, c, hw, hw, dtype=self.dtype, device=self.device)
                     conv = torch.nn.Conv2d(c, c, kernel_size=3, padding=1)
                     conv = conv.to(self.device).to(self.dtype)
-                    # 预热[6](@ref)
+                    # Warmup[6](@ref)
                     with torch.no_grad():
                         for _ in range(5):
                             _ = conv(x)
                     if self.device.type == 'cuda':
                         torch.cuda.synchronize()
-                    # 计时
+                    # Timing
                     timer = Timer(
                         stmt='conv(x)',
                         globals={'conv': conv, 'x': x, 'torch': torch},
@@ -248,7 +248,7 @@ class DeviceDtypeBenchmark:
                     results[key] = {
                         'time_median': stats['median'],
                         'time_mean': stats['mean'],
-                        'throughput': bs / stats['median']  # 样本/秒
+                        'throughput': bs / stats['median']  # Samples/sec
                     }
                     print(f"Batch={bs}, Channels={c}, Size={hw}x{hw}:")
                     print(f"  时间: {stats['median']:.6f} s")
@@ -258,8 +258,8 @@ class DeviceDtypeBenchmark:
 
     def test_mixed_precision(self):
         """
-        测试混合精度性能 (仅适用于CUDA设备)[3](@ref)
-        混合精度训练可以显著提升性能并减少内存占用
+        Test mixed-precision performance (CUDA devices only)[3](@ref)
+        Mixed-precision training can significantly improve performance and reduce memory usage
         """
         if self.device.type != 'cuda':
             print("混合精度测试仅适用于CUDA设备")
@@ -268,7 +268,7 @@ class DeviceDtypeBenchmark:
         print(f"混合精度性能测试")
         print(f"{'='*60}")
         from torch.cuda.amp import autocast, GradScaler
-        # 创建模型和数据
+        # Create model and data
         model = torch.nn.Sequential(
             torch.nn.Linear(1024, 2048),
             torch.nn.ReLU(),
@@ -276,15 +276,15 @@ class DeviceDtypeBenchmark:
             torch.nn.ReLU(),
             torch.nn.Linear(1024, 512)
         ).to(self.device)
-        # 创建不同精度的模型副本
+        # Create model copies with different precisions
         model_fp32 = model.to(torch.float32)
         model_fp16 = model.to(torch.float16)
-        # 测试数据
+        # Test data
         batch_size = 64
         x = torch.randn(batch_size, 1024, device=self.device)
         y = torch.randn(batch_size, 512, device=self.device)
         results = {}
-        # 测试FP32
+        # Test FP32
         model_fp32.eval()
         with torch.no_grad():
             timer_fp32 = Timer(
@@ -294,7 +294,7 @@ class DeviceDtypeBenchmark:
             )
             measurement_fp32 = timer_fp32.timeit(50)
             stats_fp32 = self.get_measurement_stats(measurement_fp32)
-        # 测试FP16
+        # Test FP16
         model_fp16.eval()
         with torch.no_grad():
             timer_fp16 = Timer(
@@ -304,7 +304,7 @@ class DeviceDtypeBenchmark:
             )
             measurement_fp16 = timer_fp16.timeit(50)
             stats_fp16 = self.get_measurement_stats(measurement_fp16)
-        # 测试自动混合精度
+        # Test automatic mixed precision
         model_amp = model.to(torch.float32)
         model_amp.eval()
         with torch.no_grad(), autocast():
@@ -315,7 +315,7 @@ class DeviceDtypeBenchmark:
             )
             measurement_amp = timer_amp.timeit(50)
             stats_amp = self.get_measurement_stats(measurement_amp)
-        # 计算加速比
+        # Compute speedup
         speedup_fp16 = stats_fp32['median'] / stats_fp16['median']
         speedup_amp = stats_fp32['median'] / stats_amp['median']
         results = {
@@ -330,13 +330,13 @@ class DeviceDtypeBenchmark:
         print(
             f"  FP16: {stats_fp16['median']:.6f} s (加速: {speedup_fp16:.2f}x)")
         print(f"  AMP:  {stats_amp['median']:.6f} s (加速: {speedup_amp:.2f}x)")
-        # 测试训练性能
+        # Test training performance
         print("\n训练性能对比:")
         model_fp32.train()
         model_fp16.train()
-        # 简单的训练循环测试
+        # Simple training-loop test
         test_iterations = 10
-        # FP32训练
+        # FP32 training
         optimizer_fp32 = torch.optim.SGD(model_fp32.parameters(), lr=0.01)
         criterion = torch.nn.MSELoss()
         start = torch.cuda.Event(enable_timing=True)
@@ -350,8 +350,8 @@ class DeviceDtypeBenchmark:
             optimizer_fp32.step()
         end.record()
         torch.cuda.synchronize()
-        fp32_train_time = start.elapsed_time(end) / 1000  # 转换为秒
-        # AMP训练
+        fp32_train_time = start.elapsed_time(end) / 1000  # Convert to seconds
+        # AMP training
         model_amp.train()
         optimizer_amp = torch.optim.SGD(model_amp.parameters(), lr=0.01)
         scaler = GradScaler()
@@ -374,37 +374,37 @@ class DeviceDtypeBenchmark:
         return results
 
     def run_comprehensive_test(self):
-        """运行全面的性能测试套件"""
+        """Run the comprehensive performance test suite"""
         print(f"\n{'='*60}")
         print(f"开始全面性能测试套件")
         print(f"设备: {self.device}, 数据类型: {self.dtype}")
         print(f"{'='*60}")
         all_results = {}
-        # 1. 矩阵乘法测试[5](@ref)
+        # 1. Matrix multiplication test[5](@ref)
         all_results['matmul'] = self.test_matrix_multiplication()
-        # 2. 内存带宽测试[2](@ref)
+        # 2. Memory bandwidth test[2](@ref)
         all_results['memory'] = self.test_memory_bandwidth()
-        # 3. 卷积操作测试
+        # 3. Convolution operation test
         all_results['conv'] = self.test_convolution_operations()
-        # 4. 混合精度测试 (仅CUDA)[3](@ref)
+        # 4. Mixed-precision test (CUDA only)[3](@ref)
         if self.device.type == 'cuda':
             all_results['mixed_precision'] = self.test_mixed_precision()
-        # 5. 设备对比测试
+        # 5. Device comparison test
         if self.device.type == 'cuda':
-            # 与CPU对比
+            # Compare with CPU
             print(f"\n{'='*60}")
             print(f"设备对比测试: CUDA vs CPU")
             print(f"{'='*60}")
-            # 创建CPU测试实例
+            # Create CPU test instance
             cpu_benchmark = DeviceDtypeBenchmark(
                 device='cpu', dtype=torch.float32)
-            # 测试中等规模矩阵乘法
+            # Test medium-scale matrix multiplication
             n = 2048
             a_gpu = torch.randn(n, n, dtype=self.dtype, device=self.device)
             b_gpu = torch.randn(n, n, dtype=self.dtype, device=self.device)
             a_cpu = a_gpu.cpu()
             b_cpu = b_gpu.cpu()
-            # GPU测试
+            # GPU test
             timer_gpu = Timer(
                 stmt='torch.matmul(a, b)',
                 globals={'a': a_gpu, 'b': b_gpu, 'torch': torch},
@@ -412,7 +412,7 @@ class DeviceDtypeBenchmark:
             )
             measurement_gpu = timer_gpu.timeit(20)
             stats_gpu = self.get_measurement_stats(measurement_gpu)
-            # CPU测试
+            # CPU test
             timer_cpu = Timer(
                 stmt='torch.matmul(a, b)',
                 globals={'a': a_cpu, 'b': b_cpu, 'torch': torch},
@@ -431,40 +431,40 @@ class DeviceDtypeBenchmark:
                 'speedup': speedup
             }
         return all_results
-# 三、 使用PyTorch Profiler进行深度性能分析
-# 对于需要深入分析性能瓶颈的场景，使用Profiler。
+# 3. Deep performance analysis with PyTorch Profiler
+# For scenarios requiring in-depth performance bottleneck analysis, use Profiler.
 
 
 def profile_model_performance(model, input_shape, device='cuda', dtype=torch.float32):
     """
-    使用PyTorch Profiler分析模型性能[3](@ref)
+    Use PyTorch Profiler to analyze model performance[3](@ref)
     Args:
-        model: 要分析的模型
-        input_shape: 输入张量形状
-        device: 设备
-        dtype: 数据类型
+        model: Model to analyze
+        input_shape: Input tensor shape
+        device: Device
+        dtype: Data type
     """
-    # 准备模型和数据
+    # Prepare model and data
     device = torch.device(device)
     model = model.to(device).to(dtype)
     model.eval()
-    # 创建输入数据
+    # Create input data
     x = torch.randn(input_shape, dtype=dtype, device=device)
     print(f"\n{'='*60}")
     print(f"模型性能分析")
     print(f"设备: {device}, 数据类型: {dtype}")
     print(f"输入形状: {input_shape}")
     print(f"{'='*60}")
-    # 使用Profiler[3](@ref)
+    # Use Profiler[3](@ref)
     with profile(
         activities=[
             ProfilerActivity.CPU,
             ProfilerActivity.CUDA if device.type == 'cuda' else None
         ],
         schedule=torch.profiler.schedule(
-            wait=1,  # 跳过前1次迭代
-            warmup=2,  # 预热2次迭代
-            active=5,  # 分析5次迭代
+            wait=1,  # Skip the first iteration
+            warmup=2,  # Warm up for 2 iterations
+            active=5,  # Profile for 5 iterations
             repeat=1
         ),
         on_trace_ready=lambda prof: prof.export_chrome_trace(
@@ -472,33 +472,33 @@ def profile_model_performance(model, input_shape, device='cuda', dtype=torch.flo
         ),
         record_shapes=True,
         profile_memory=True,
-        with_stack=True  # 记录调用栈
+        with_stack=True  # Record call stack
     ) as prof:
         with torch.no_grad():
-            for i in range(8):  # 总共8次迭代
+            for i in range(8):  # 8 iterations in total
                 with record_function(f"model_inference_{i}"):
                     output = model(x)
                     if device.type == 'cuda':
                         torch.cuda.synchronize()
-                prof.step()  # 通知profiler步骤完成
-    # 打印性能摘要
+                prof.step()  # Notify profiler that the step is complete
+    # Print performance summary
     print("\n性能摘要表:")
     print(prof.key_averages().table(
         sort_by="cuda_time_total" if device.type == 'cuda' else "cpu_time_total",
         row_limit=20
     ))
-    # 内存使用分析
+    # Memory usage analysis
     print("\n内存使用摘要:")
     print(prof.key_averages().table(
         sort_by="self_cpu_memory_usage" if device.type == 'cpu' else "self_cuda_memory_usage",
         row_limit=10
     ))
     return prof
-# 四、 多设备与多数据类型对比测试
+# 4. Multi-device and multi-data-type comparison tests
 
 
 def compare_devices_and_dtypes():
-    """比较不同设备和数据类型的性能[1](@ref)[5](@ref)"""
+    """Compare performance across different devices and data types[1](@ref)[5](@ref)"""
     devices = []
     if torch.cuda.is_available():
         devices.append('cuda:0')
@@ -514,12 +514,12 @@ def compare_devices_and_dtypes():
             print(f"{'='*60}")
             try:
                 benchmark = DeviceDtypeBenchmark(device=device, dtype=dtype)
-                # 运行核心测试
+                # Run core tests
                 matmul_results = benchmark.test_matrix_multiplication(sizes=[
                                                                       1024, 2048])
                 memory_results = benchmark.test_memory_bandwidth(
                     vector_sizes=[10_000_000])
-                # 收集结果
+                # Collect results
                 for size, res in matmul_results.items():
                     comparison_results.append({
                         'device': device,
@@ -541,12 +541,12 @@ def compare_devices_and_dtypes():
             except Exception as e:
                 print(f"测试失败: {e}")
                 continue
-    # 创建DataFrame并分析
+    # Create DataFrame and analyze
     df = pd.DataFrame(comparison_results)
     print(f"\n{'='*60}")
     print(f"性能对比总结")
     print(f"{'='*60}")
-    # 矩阵乘法性能对比
+    # Matrix multiplication performance comparison
     matmul_df = df[df['test_type'] == 'matmul']
     if not matmul_df.empty:
         print("\n矩阵乘法性能对比 (TFLOPS, 越高越好):")
@@ -557,7 +557,7 @@ def compare_devices_and_dtypes():
             aggfunc='mean'
         )
         print(pivot)
-    # 内存带宽对比
+    # Memory bandwidth comparison
     memory_df = df[df['test_type'] == 'memory']
     if not memory_df.empty:
         print("\n内存带宽对比 (GB/s, 越高越好):")
@@ -568,10 +568,10 @@ def compare_devices_and_dtypes():
             aggfunc='mean'
         )
         print(pivot)
-    # 可视化
+    # Visualization
     try:
         fig, axes = plt.subplots(1, 2, figsize=(14, 6))
-        # TFLOPS对比图
+        # TFLOPS comparison plot
         if not matmul_df.empty:
             for (device, dtype), group in matmul_df.groupby(['device', 'dtype']):
                 axes[0].plot(group['size'], group['tflops'],
@@ -581,7 +581,7 @@ def compare_devices_and_dtypes():
             axes[0].set_title('Matrix Multiplication Performance')
             axes[0].legend()
             axes[0].grid(True)
-        # 带宽对比图
+        # Bandwidth comparison plot
         if not memory_df.empty:
             for (device, dtype), group in memory_df.groupby(['device', 'dtype']):
                 axes[1].plot(group['size'], group['bandwidth_gbs'],
@@ -600,12 +600,12 @@ def compare_devices_and_dtypes():
     return df
 
 
-# 五、 主程序入口
+# 5. Main program entry point
 if __name__ == "__main__":
-    # 验证环境
+    # Validate environment
     has_cuda = verify_environment()
     if has_cuda:
-        # 测试不同数据类型在GPU上的性能
+        # Test performance of different data types on GPU
         dtypes_to_test = [torch.float32, torch.float16, torch.bfloat16]
         for dtype in dtypes_to_test:
             print(f"\n{'='*60}")
@@ -613,43 +613,43 @@ if __name__ == "__main__":
             print(f"{'='*60}")
             benchmark = DeviceDtypeBenchmark(device='cuda:0', dtype=dtype)
             results = benchmark.run_comprehensive_test()
-            # 保存结果
+            # Save results
             import json
             import pickle
-            # 保存为JSON (可读)
+            # Save as JSON (readable)
             with open(f'benchmark_results_cuda_{dtype}.json', 'w') as f:
-                # 转换Tensor为Python原生类型
+                # Convert Tensor to native Python types
                 def convert(obj):
                     if isinstance(obj, torch.Tensor):
                         return obj.cpu().numpy().tolist()
                     return obj
                 json.dump(results, f, default=convert, indent=2)
-            # 保存为pickle (完整保存)
+            # Save as pickle (complete save)
             with open(f'benchmark_results_cuda_{dtype}.pkl', 'wb') as f:
                 pickle.dump(results, f)
             print(f"结果已保存到 benchmark_results_cuda_{dtype}.json/pkl")
-    # CPU测试
+    # CPU test
     print(f"\n{'='*60}")
     print(f"CPU性能测试")
     print(f"{'='*60}")
     cpu_benchmark = DeviceDtypeBenchmark(device='cpu', dtype=torch.float32)
     cpu_results = cpu_benchmark.run_comprehensive_test()
-    # 保存CPU结果
+    # Save CPU results
     with open('benchmark_results_cpu_float32.json', 'w') as f:
         def convert(obj):
             if isinstance(obj, torch.Tensor):
                 return obj.cpu().numpy().tolist()
             return obj
         json.dump(cpu_results, f, default=convert, indent=2)
-    # 运行对比测试
+    # Run comparison test
     print(f"\n{'='*60}")
     print(f"设备与数据类型对比测试")
     print(f"{'='*60}")
     comparison_df = compare_devices_and_dtypes()
-    # 保存对比结果
+    # Save comparison results
     comparison_df.to_csv('device_dtype_comparison.csv', index=False)
     print("\n对比结果已保存到 'device_dtype_comparison.csv'")
-    # 示例：创建并分析一个测试模型
+    # Example: create and analyze a test model
     if has_cuda:
         class TestModel(nn.Module):
             def __init__(self):
@@ -672,25 +672,25 @@ if __name__ == "__main__":
                 x = self.fc(x)
                 return x
         model = TestModel()
-        # 分析不同数据类型的性能
+        # Analyze performance of different data types
         for dtype in [torch.float32, torch.float16]:
             profiler = profile_model_performance(
                 model=model,
-                input_shape=(32, 3, 224, 224),  # batch=32, 3通道, 224x224
+                input_shape=(32, 3, 224, 224),  # batch=32, 3 channels, 224x224
                 device='cuda:0',
                 dtype=dtype
             )
     print(f"\n{'='*60}")
     print(f"所有测试完成！")
     print(f"{'='*60}")
-# 六、 代码特点与可信度保证
-# 这套整合后的代码具有以下特点：
-# 高可信度计时：使用PyTorch内置的torch.utils.benchmark.Timer而非简单time.time()，自动处理预热和多次运行。
-# 正确的统计处理：通过get_measurement_stats函数正确处理Measurement对象的统计信息，避免了AttributeError: 'Measurement' object has no attribute 'std'错误。
-# 全面的测试覆盖：包括矩阵乘法、内存带宽、卷积操作、混合精度训练等多种测试场景。
-# 设备与数据类型对比：支持CPU与GPU对比，以及不同数据类型（float32, float16, bfloat16）的性能对比。
-# 深度性能分析：集成PyTorch Profiler进行详细的性能分析。
-# 结果保存与可视化：自动保存测试结果为JSON、pickle和CSV格式，并生成可视化图表。
-# 环境验证：测试前验证PyTorch版本、CUDA版本和硬件兼容性。
-# 错误处理：完善的异常处理，避免单点失败影响整体测试。
-# 这套代码提供了从基础验证到深度分析的全套工具，能够可靠地评估特定设备和数据类型在PyTorch中的性能表现，为模型优化和硬件选型提供数据支持。
+# 6. Code features and reliability guarantees
+# This consolidated code has the following features:
+# Reliable timing: uses PyTorch built-in torch.utils.benchmark.Timer rather than simple time.time(), automatically handling warmup and multiple runs.
+# Correct statistics handling: uses get_measurement_stats to correctly handle statistics from the Measurement object, avoiding AttributeError: 'Measurement' object has no attribute 'std'.
+# Comprehensive test coverage: includes matrix multiplication, memory bandwidth, convolution operations, mixed-precision training, and other test scenarios.
+# Device and data-type comparison: supports CPU vs GPU and performance comparisons across data types (float32, float16, bfloat16).
+# In-depth performance analysis: integrates PyTorch Profiler for detailed performance analysis.
+# Result saving and visualization: automatically saves test results to JSON, pickle, and CSV formats and generates visual charts.
+# Environment validation: validates PyTorch version, CUDA version, and hardware compatibility before testing.
+# Error handling: comprehensive exception handling prevents a single failure from affecting the whole test.
+# This code provides a complete toolkit from basic validation to in-depth analysis, reliably evaluating the performance of a given device and data type in PyTorch to support model optimization and hardware selection.

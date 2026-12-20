@@ -346,3 +346,376 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
   既有 `[BLOCK] bug45` 历史缺口保持不改写；tag 三端回读见最终交付报告。
 - **清理/资源**：`squeue -u $USER` 为空；所有本轮 Slurm 作业已结束（§9 台账）；监控器
   指针 `logs/v20261220.txt` 保留且未停止。
+
+
+## 12. 2026-12-20 10:48 起动新阶段：git 完整合并、根 API 文档、注释语言规范、三端缺口、终极细查、QUDA 完美对照与再发布
+
+- 新阶段硬性要求（用户 2026-12-20 10:48 后连续指示）：
+  1. Git 之前未完全合并、push/tag/发布不充分；须完整合并 main、推送所有相关分支/标签并
+     完成新版本再发布（GitLab/Gitee/GitHub + PyPI sdist + ReadTheDocs）。
+  2. 面向用户的所有文档/README/RTD 示例改用 PyQCU 根快捷类与函数（`pyqcu.mrhs`、
+     `dirac_mrhs`、`matvec`、`dirac_matvec`、`laplace_matvec`、`laplace_eigen`、
+     `stout_smear` 及 87 个根生产辅助函数中适用者）作为新实例。
+  3. 新硬规范：第一方代码注释/docstring 统一规范英文（面向后续 agent/开发者）；
+     `docs/**`、`logs/**`、`skills/**` 以中文为主（面向开发者）；README 与
+     ReadTheDocs 中英文并行（面向用户）。已写入根 `AGENTS.md`、`pyqcu/AGENTS.md`、
+     `skills/AGENTS.md`。
+  4. 三端彻底进度同步：KUPL/CUDA 面向真实生产，Torch 作为算法验证、小尺寸通过性探针
+     与各端数值一致性基准之一；补齐 Torch 相对 KUPL/CUDA 的缺失实现并逐项对齐；
+     同时继续排查 CUDA/KUPL 缺口。本环境（AC9R）Torch/KUPL 用 L8/L16 通过性+基本性能，
+     CUDA 必须真实 L24 生产实测；保持算力节约与严格超时。
+  5. 正式发布前终极细查全部代码/注释/文档/日志/脚本，逐子模块审计；只有彻底审查通过
+     的子模块才可留下字面标识 `[PASS-v20261220]`，未标记者继续核查。
+  6. 硬性要求：持续工作到北京时间 2026-12-20 18:00 之后。
+  7. 与 QUDA/PyQUDA 的对照必须完美比对通过（不能只有小部分通过或跳过未说明）。
+- 监控器：按用户 2026-12-20 要求新增专门针对本 agent 自身的 100 s 轮询永久监控器
+  （Monitor 任务 `bxxysmqf3`，消息“继续推进,任务书为{logs/v20261220.txt}”），
+  30 分钟到期必须立即续期；既有 30 s 任务书监控器脚本
+  `/work/home/ac9rhm6bgh/PyQCU/data/tmp/taskbook-monitor.sh` 与任务书指针保持，不得停止。
+- Git 起点：worktree 分支已 fast-forward 合并用户新 main `dd32dd48`（含 `cadce0cc`
+  新增的 huzc/sush run 脚本）；待完成后统一推送 GitLab/Gitee/GitHub 并打新标签。
+- 当前状态：进行中（见后续各节回填）。
+
+### 12.1 本阶段资源台账（起始）
+
+- 作业：无新增；`squeue -u $USER` 为空。所有后续作业须记录作业号/节点/核数/DCU/墙钟/结果。
+
+- 用户补充（2026-12-20 11:00）：**多 rank 和跨节点测试是绝对必要的**。除本机 1-rank
+  冒烟外，必须安排真实多 rank（Torch/KUPL 按 AC9R 口径 L8/L16；CUDA 使用多 rank 真实
+  L24 生产）与跨节点 MPI 小格测试；跨节点测试仍须遵守 ≤4 并发作业、单作业 ≤8 tasks/
+  ≤4 CPU per task/≤4 DCU per node/≤2 h，提交前查 `squeue`、`ulimit -c 0`、极严格的
+  inner/outer timeout（小格子短时间，避免空转），完成后 `scancel` 清理并核对队列为空。
+  测试结果须写明节点数、rank/核/DCU 数、实际墙钟、独立真残差与配置身份，不能以 1-rank
+  结果代替。
+
+- 用户 2026-12-20 11:06 再次强调并列入任务书（逐项验收）：
+  1. Git 未完全合并，push/tag/发布不充分；
+  2. 各个面向用户的文档应全部使用 PyQCU 根快捷类和函数作为新实例；
+  3. 硬规范：代码注释统一规范英文（面向后续 agent/开发者），docs/logs/skills 中文为主
+     （面向开发者），ReadTheDocs 和 README 中英文并行（面向用户）；
+  4. 补齐剩余缺口，三端彻底进度同步：KUPL/CUDA 面向真实生产，Torch 作为算法验证、
+     小尺寸通过性探针与各端数值一致性基准之一；补齐 Torch 缺失实现并逐项对齐
+     KUPL/CUDA 全部实现；继续查补 CUDA/KUPL 缺口；本环境 AC9R 上 Torch/KUPL 用
+     L8/L16，CUDA 必须真实生产实测；
+  5. 正式发布前终极细查所有代码/注释/文档/日志/脚本，彻底审查通过的子模块才可留下
+     字面标识 `[PASS-v20261220]`，未标记的持续核查；
+  6. 硬性要求：持续到北京时间 2026-12-20 18:00 之后；
+  7. 与 QUDA/PyQUDA 必须完美比对通过。
+- 当前进展记录：多 rank/跨节点测试绝对必要；Torch LegacyMultigrid parity 路径新增
+  共享 33-tensor `coarse_assets` 消费（`lonv/hnn/hdg/sit`，校验 dof/coarse/fine
+  blocked 形状，`asset_identities` 记录来源），单测
+  `test_parity_mg.py::test_parity_cached_coarse_assets_match_lazy_galerkin` 通过
+  （coarse 作用相对差 5.8e-16，全算符残差 4.04e-9，3 passed）。
+
+### 12.2 新阶段进展（截至 2026-12-20 11:55）
+
+- 规则/文档：
+  - 硬语言规范写入根 `AGENTS.md`、`pyqcu/AGENTS.md`、`skills/AGENTS.md`。
+  - 用户文档全部改为根快捷实例（`pyqcu.mrhs`、`pyqcu.matvec`、`pyqcu.laplace_matvec`、
+    `pyqcu.laplace_eigen`、`pyqcu.stout_smear`、87 个根生产辅助函数），英中代码块保持
+    完全相同；`quickstart`、`production`、`usage`、`solvers`、`conversion`、`true_mg`、
+    `mixed_precision`、`overview` 的 docs_examples 全部通过（混合精度 native 块按
+    设计 docs-skip）；中文正文已同步；README/README.zh-CN.md 增加根快捷 API 节。
+- Torch 缺口补齐：
+  - `LegacyMultigrid` parity 路径支持共享 33-tensor `coarse_assets`（`lonv/hnn/hdg/sit`，
+    校验 dof/coarse/fine blocked 形状并记录 `asset_identities`）；单测相对差 5.8e-16。
+  - `LegacyMultigrid` 增加 `outer_solver="fgmres"`（FGMRES(10) + 原生风格 MR
+    pre/post V-cycle，默认 mu_pre=0/mu_post=20），parity 与 full 残差通过；单测新增
+    3 个 parity/MG 用例。
+  - 根 `pyqcu.mrhs` 支持 `outer="fgmres"`、`mu_pre/mu_post`、`support_parity`、
+    `mixed_precision=True`；原生 `backend="kupl"|"cuda"` 支持 `levels=1` 共享 setup
+    Clover BiCGStab 与混合精度开关（`levels>=2` 仍因原生资产构建器仅在 checkout 中
+    fail-closed 并写明）。
+- 单测：`test_parity_mg.py test_production_mrhs.py test_matvec_facade.py
+  test_laplace_facades.py test_stout_smear_facade.py test_production_helpers_extended.py`
+  联合 **34 passed, 2 skipped**（72.9 s，登录节点限线程）。
+- 强制多 rank/跨节点验证：
+  - 作业 76198271：2 节点 `c10r3n[10-11]` × 8 ranks（4/node，1 CPU/task，4 DCU/node，
+    10 min cap），实际内层 wall 50 s，**PASS**；Torch 相对参考 0.0；KUPL max
+    8.22e-8；CUDA max 6.10e-7；3D laplace_eigen 本征值相对差 1.7e-6；`mrhs` 解差
+    Torch 8.7e-6 / KUPL 4.5e-6 / CUDA 4.45e-6。
+    结果：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/xnode-20261220-76198271/cross_node_result.json`。
+  - 作业 76198414（1 节点 4 ranks，4 CPU/task，4 DCU）：既有 4-rank
+    `new_facades_mpi.py` 27 行全 PASS（stout/matvec/laplace/eigen/mrhs 三端 + helper
+    gather）；新 `new_features_mpi.py`：Torch parity FGMRES 2.74e-6、KUPL mixed
+    4.55e-7 PASS；**CUDA mixed 4-rank 在小 local (2,2,4,8) 发散 max_iter=500（FAIL）**，
+    已提交 1-rank probe 作业 76198581 排查（不冒充通过）。
+- 待办：CUDA mixed 根因/修复或边界说明；L24 CUDA 生产复测；QUDA 全后端
+  （含 mrhs 三端）完美比对；代码注释英文转换与终极审计 `[PASS-v20261220]`；版本
+  0.3.1 构建/发布/推送/tag；保持工作至北京时间 18:00 后。
+
+### 12.3 新阶段进展（截至 2026-12-20 12:00）
+
+- CUDA mixed 根因排查：单 rank L4/L8 probe（作业 76198581，1 task/4 CPU/1 DCU，
+  44 s，PASS）：full c128 L4 rel 1.14e-7 / mixed L4 3.45e-7 / mixed L8 5.90e-7；
+  4-rank grid 2,2,1,1 在 L4 local(2,2,4,8) 失败是极小 local 边界。
+  改用 L8（local 4,4,8,8）4-rank 门（作业 76198831，1 node/4 tasks/4 CPU/4 DCU，
+  墙钟 ~86 s，PASS）：Torch parity FGMRES 1.60e-6（4 it/源）、KUPL mixed
+  5.59e-7（31 it）、CUDA mixed 2.99e-6（28 it）；根因边界在 `_mrhs._init_native`
+  增加 fail-closed 校验：CUDA mixed 多 rank 要求每个 local extent ≥4，极小 local
+  直接 ValueError（不再静默发散）。
+- L24 CUDA 生产复测（作业 76199035，1 node/4 rank×4 CPU/4 DCU，17 s，PASS）：
+  stout/laplace_matvec/matvec 与 torch 相对差 1.45e-16；laplace_eigen ncv384
+  λ=0.4128544801，独立真残差 8.082e-6，ortho error 2.22e-16，converged；
+  `data/tmp/l24-cuda-prod4-76199035/production.json`。
+- QUDA 完美对照刷新（作业 76199130）：`compare_new_facades.py` 已扩展 mrhs 到
+  kupl/cuda 原生 levels=1（取消原 2 个 SKIP），结果待回填。
+- `docs/en/guide/root_facades.py`（zh 同版）新增完整根门面示例并实测 PASS。
+
+### 12.4 QUDA 完美对照与发布准备（2026-12-20 12:03）
+
+- 作业 76199130（1 node/1 task/4 CPU/1 DCU，`quda-compare-final`，8³×16 c128）：
+  QUDA/PyQUDA 对照仅 `laplace_eigen` 因 `--eig-tol 1e-9` 使 PyQCU 合法停在
+  `tol*|λ|≈1.5e-9`、大于对照脚本 1e-10 真残差门而 FAIL；其余行（含 kupl/cuda
+  原生 mrhs）PASS。
+- 作业 76199402（同资源，`--eig-tol 1e-11`，`quda-compare-final2`）：
+  **24/24 行 PASS、0 SKIP、status=PASS**：
+  - stout：torch/kupl/cuda rel 1.067e-14 / 1.067e-14 / 1.067e-14
+  - matvec：全六行 5.90e-16…6.13e-16
+  - laplace：全六行 1.05e-16…1.57e-16（rel_raw=5 即 L=6M）
+  - laplace_eigen：三端 QUDA operator residual 1.303e-11 PASS（原算符残差/λ 匹配）
+  - mrhs：Torch 1.323e-8 / 9.465e-9；KUPL 1.041e-9 / 8.993e-10；CUDA
+    1.342e-9 / 1.002e-9（全部 ≤4e-8 criterion）；无任何 SKIP。
+  - 证据：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/new-facades-compare3-76199402/comparison.json`；
+    `compare_new_facades.py` 默认 `--eig-tol` 改为 1e-11 防回归。
+- 版本升至 **0.3.1**：`pyproject.toml`、`pyqcu/__init__.py`、`docs/{en,zh}/conf.py`、
+  `overview.md`、`install.md` 已同步；overview 增加 0.3.1 更新要点。
+- 代码注释英文翻译并行执行中（子代理覆盖 shipped non-torch、testing python/simple、
+  testing 其他组、cpp、refer），完成后统一 py_compile/回归/审计。
+
+### 12.5 终极细查、测试与 0.3.1 构建（2026-12-20 12:25）
+
+- 代码注释英文转换：6 个并行子任务覆盖 shipped pyqcu、cpp、pyqcu/testing、
+  refer 第一方代码；最终扫描 `python_cjk_comments=0`、`cpp_cjk_comments=0`、
+  `refer_cjk_comments=0`（仅保留中文运行期字符串字面量/输出，不破坏测试断言）；
+  `pyqcu/torch/tools/_multigrid.py` 与 `_legacy_multigrid.py` 的剩余 106 行也已清零。
+  shell skills 脚本仍有少量中文注释待清理（skills 文档中文为主，仅脚本注释）。
+- 文档/技能审计：`audit-docs-skills.py` PASS（docs=77 skills=47；`pyqcu-solver/SKILL.md`
+  压到 499 行）；`form-audit.sh` PASS（47 技能目录、豁免 22 既有资产）；`git diff --check`
+  PASS（清理 39 个变更文件尾随空白）；`docs_examples` en/zh 各 **27 ok, 3 skipped,
+  0 failed**；en/zh fenced blocks 完全一致。
+- 文档/技能过时点修正：`docs/mrhs_shared_setup.md`、`docs/mixed_precision.md`、
+  `skills/pyqcu-{solver,tune,testing-quda,three-backend-parity,kupl}`、
+  `pyqcu/AGENTS.md`、`pyqcu/torch/AGENTS.md` 更新 parity cached assets、
+  FGMRES outer、root mrhs native levels=1/mixed、CUDA mixed local>=4 边界、
+  QUDA 24/24 全 PASS 与 eig-tol 1e-11；新增 `docs/{en,zh}/guide/root_facades.py`
+  （实测 PASS，已链接 production 指南）。
+- 测试复核：受影响 pytest **34 passed, 2 skipped**（102 s，OMP=1）；py_compile
+  除 `refer/huzc/lqcd_analysis/quark_mass/temp.py`（历史缩进片段，无导入依赖，
+  非本次修改）外全部通过（该文件在审计台账记为 OPEN/历史片段）。
+- 0.3.1 sdist：`dist/pyqcu-0.3.1.tar.gz` 1,568,701 B，已构建；离线 release_check
+  全量门与 `pyqcu.test --quick`（作业 76200473，1 task/4 CPU/1 DCU，12 min cap，
+  启动 12:24:55）运行中，结果待回填。
+
+### 12.6 门禁结果与资源台账（2026-12-20 12:32）
+
+- 离线发布门（0.3.1 sdist 1,568,701 B）：**16/16 PASS, gate: PASS**
+  （version、sdist exists/version/matches checkout、SOURCES、no testing、ships
+  pyqcu.test 24 modules、no binaries、native sources、no home paths、Chinese README、
+  twine PASSED、bilingual blocks、docs examples **ok=54 skipped=6 failed=0**、
+  sphinx en exit=0、sphinx zh exit=0）。
+- 正式 quick tier-0 门（作业 76200473，1 node / 1 task / 4 CPU / 1 DCU，
+  12:24:55–12:28:32，墙钟 217 s，timeout 660 s）：**30 cases, 30 pass, 0 skip,
+  0 fail, 0 error, 0 timeout, overall PASS**（c64 8³×16；含 Torch/KUPL/CUDA/QUDA
+  与 mrhs-shared、laplacian 用例）；结果
+  `/work/home/ac9rhm6bgh/PyQCU/data/tmp/quick-gate-031-76200473.json`。
+- KUPL ABI 审计修正：`pyqcu/testing/kupl/check_abi.py` `EXPECTED_ABI_SYMBOLS`
+  从历史 41 改为 42；实跑 PASS：42 CUDA-compatible declarations exported（允许
+  签名尾部扩展 `applyMultigridBuildStencilLocalQcu`，CUDA-only 7）。
+- 资源台账（全部 `ulimit -c 0`，作业结束后 `squeue -u $USER` 为空）：
+  | 作业 | 用途 | 节点/tasks/CPU/DCU | 起止/墙钟 | 结果 |
+  |---|---|---|---|---|
+  | 76198271 | 跨节点 8-rank 门 | 2 节点 / 8 / 1 CPU each / 4 DCU/节点 | 11:44:10–11:46:04，内层50s | PASS |
+  | 76198414 | 4-rank 既有+新特性首跑 | 1 / 4 / 4 / 4 | 11:48:08–11:48:59，51s | 既有 PASS；cuda mixed 小 local FAIL |
+  | 76198581 | CUDA mixed 单 rank probe | 1 / 1 / 4 / 1 | 11:51:52–11:53:22，90s | PASS |
+  | 76198831 | 新特性 L8 4-rank 门 | 1 / 4 / 4 / 4 | 11:56:28–11:57:54，86s | PASS |
+  | 76199035 | L24 CUDA 生产复测 | 1 / 4 / 4 / 4 | 11:59:04–11:59:24，17s | PASS |
+  | 76199130 | QUDA 对照初跑 | 1 / 1 / 4 / 1 | 12:00:02–12:00:40，38s | 仅 eig tol 门 FAIL |
+  | 76199402 | QUDA 完美对照终跑 | 1 / 1 / 4 / 1 | 12:02:35–12:03:11，36s | **24/24 PASS, 0 SKIP** |
+  | 76200473 | 正式 quick tier-0 门 | 1 / 1 / 4 / 1 | 12:24:55–12:28:32，217s | **30/30 PASS** |
+- 审计台账：新增 `logs/audit-v20261220.txt`（`[PASS-v20261220]` 子模块与 OPEN 项）。
+
+### 12.7 第二轮十项发布前细查进展（2026-12-20 12:40）
+
+- R1 根 API/导出/依赖：root `__all__`=101、lazy=100、87 根生产辅助函数、5 门面类
+  7 个别名名全部可调用且含 give/init/run/end；无 CuPy/macOS/dylib；唯一 shipped
+  运行期 tested import 为文档化的 `solver_tune` checkout 懒导入；用户文档无低层
+  import 代码块（剩余 prose 仅说明更低层封装仍可用）。
+- R2 Torch 缺口：parity cached 资产、FGMRES(10)+MR 平滑、root mixed/parity/
+  fgmres、34 passed/2 skipped 单测、quick formal tier-0 30/30 PASS、README/README.zh-CN
+  根示例均实际执行 PASS。
+- R3 原生 ABI/库：`qcu_api.pxd` 与 `qcu.pxd` md5 一致
+  `0ab53274be69c7b91830028942f94354`；CUDA lib sha `ce2399799b6d...`、
+  KUPL lib sha `de812ae3e95f...`；pyqcu.h 49 入口、KUPL 导出 42；
+  `check_abi` 经 42 floor 后 PASS（7 CUDA-only）。
+- R4 QUDA 证据：comparison.json 24 行全 PASS、0 skipped、5 case×3 后端完整矩阵；
+  L24 production 确认真残差 8.082e-6、eigen λ 0.4128544801；compare 默认
+  `--eig-tol` 已明确设为 1e-11。
+- R5/R6 最终多 rank/跨节点：待 18:00 前最终代码重跑（见后续）；本阶段已有
+  76198271 2 节点 8-rank PASS、76198414 4-rank 原门 PASS、76198831 L8 新特性 PASS。
+- R7 打包：加 `[PASS-v20261220]` 标记后重建 sdist 1,569,022 B sha256
+  `101b024785650df4e87350dea35c0dd0145c24ebdf443e6fbbaddafaba834b09`；离线发布门
+  后台复跑中。
+- R8 语言/格式/链接：CJK 注释扫描 Python=0/C++=0/refer=0；skills 5 个 shell 脚本
+  注释英文且 `bash -n` PASS（仅运行期 echo 中文字符串保留）；docs/skills 审计 PASS
+  （77/47）；form 审计 PASS；相对 Markdown 链接 0 broken；修正 skills 脚本/pyqcu
+  `[PASS-v20261220]` 标记 36 处；`git diff --check` PASS。
+
+### 12.8 最终 sdist 离线发布门（2026-12-20 12:42）
+
+- `python -m pyqcu.testing.release_check --offline` 对最终重建 sdist
+  `dist/pyqcu-0.3.1.tar.gz`（1,569,022 B，sha256
+  `101b024785650df4e87350dea35c0dd0145c24ebdf443e6fbbaddafaba834b09`，
+  含 36 处 `[PASS-v20261220]` 标记）**16/16 PASS**：
+  version/sdist version/sdist matches checkout 0 stale or missing/sdist SOURCES/
+  no testing/ships pyqcu.test 24 modules/no binaries/native sources KUPL+CUDA/
+  no home paths/Chinese README/twine PASSED/bilingual blocks match/
+  docs examples ok=54 skipped=6 failed=0/sphinx en exit=0/sphinx zh exit=0。
+- 截至此时 `squeue -u $USER` 为空（无残留作业）；12:42 CST 监控器 b24db2zck 仍在
+  按 100 s 轮询，下次到期（13:00）立即续期。
+
+### 12.9 终极细查新增发现与修复（2026-12-20 12:45）
+
+- 对全部第一方 Python 做 AST docstring + tokenize comment 双语扫描时，发现
+  `pyqcu/torch/solver/_gmres.py::fgmres` 内部 docstring 仍为中文（此前扫描只覆盖
+  module docstring/部分文件而漏报）；已完整改为英文，`ast.parse` 通过。
+  复扫结果：pyqcu+refer（排除 vendored git-rep）注释 CJK=0、docstring CJK=0；
+  cpp 注释 CJK=0；唯一剩余为历史 `refer/huzc/.../temp.py` 缩进片段（OPEN）。
+- 复核 C++ 17 个改动文件：去除注释/空白后与 HEAD 代码 token 完全一致
+  （`CPP_COMMENT_ONLY_PASS`）；证实无需重建原生库。
+- 重建 sdist `dist/pyqcu-0.3.1.tar.gz` 1,568,566 B，sha256
+  `ae889dd276e4e8803b28b944a8f83e944e11c7bd836027555365945ef19a2f82`；
+  离线门重跑 **16/16 PASS**（twine PASSED、docs examples ok=54/skipped=6/failed=0、
+  sphinx en/zh exit=0）。
+- 差异性质复核：`pyqcu/**/*.py` 相对 HEAD 变更 171 个（含 AGENTS.md）；按注释/字符串
+  剥离后仅 154 个文档注释/字符串变更，非字符串逻辑变更仅 6 个文件
+  （`_mrhs.py`、`_legacy_multigrid.py`、`check_abi.py`、`test_parity_mg.py`、
+  `test_production_mrhs.py`、`compare_new_facades.py`），均为本阶段有意功能/测试/
+  门禁修改；其余 11 个为版本号/测试显式断言等预期字符串更新。
+- 解包 sdist 独立探针：从解包目录以 `PYTHONPATH` 导入 0.3.1 通过（version、
+  `__all__`=101、5 门面 + 7 别名 give/init/run/end、production 87、
+  `python -m pyqcu.test --list` 30 行正常）；`root_facades.py` en/zh 逐字节相同。
+
+### 12.10 解包 sdist 正式用例冒烟（2026-12-20 12:49）
+
+- 从解包的 `pyqcu-0.3.1.tar.gz`（独立 `PYTHONPATH`，不依赖 checkout）运行
+  `python -m pyqcu.test --only torch/lattice torch/dslash/wilson torch/smear/stout
+  --backend torch --device cpu --quick --timeout 90`：**3 cases, 3 pass, 0 skip,
+  0 fail, 0 timeout, overall PASS**（62.81 s；c64 8x8x8x16；
+  `sdist_smoke.json` 在作业 tmp）。
+- 至此 sdist 独立可导入 + `--list` 30 行 + Torch 核心门 3/3 通过，打包完整性与
+  安装态可运行性获证据。
+
+### 12.11 中英文档一致性细查（2026-12-20 12:55）
+
+- 发现 `docs/zh/overview.md` 中 `## Root shortcut example` 标题与说明段落、
+  表格正文仍为英文（此前只核对了 fenced blocks 同步）；已译为中文（`## 根快捷示例`
+  与中文说明），代码块保持与 en 完全一致。
+- 复扫 `docs/zh/**/*.md` 代码块外正文：无整段英文散文（仅跨行代码标识符）；
+  `docs/en/**/*.md` 正文 CJK=0；docs/skills 审计 PASS、form 审计 PASS；离线门
+  重跑 **16/16 PASS**（sdist 1,568,566 B / sha256 `ae889dd2...` 未受文档修改影响，
+  sdist matches checkout 0 stale；docs examples 54 ok/6 skipped/0 failed；
+  Sphinx en/zh exit=0）。
+
+### 12.12 再补语言审计（2026-12-20 12:57）
+
+- 对 `pyqcu/**` 非 docstring 独立字符串表达式（import 之后的伪 docstring）复扫，
+  发现 `pyqcu/testing/qcu/strict/quda_comparison/cmp_clover_field.py::phase_a`
+  中一行中文独立字符串（与英文 docstring 重复），已译为英文并 `py_compile` 通过；
+  复扫独立 CJK 字符串表达式=0。该文件属非发行 testing 脚本，不影响 sdist。
+
+### 12.13 监控器到期续期（2026-12-20 13:00）
+
+- b24db2zck 于 12:59:54 到期（30 min/18 events）；按用户硬要求立即重新布防
+  `b9zcnmzk2`（100 s 轮询，prompt “继续推进,任务书为{logs/v20261220.txt}”，
+  30 min 有效期，下次到期约 13:29:54 续期）；用户监视器未停止。
+
+### 12.14 技能过时条目更新（2026-12-20 13:03）
+
+- `skills/pyqcu-testing/SKILL.md` 发布闸门小节仍写 0.1.1 的 13/13 与 30 ok/8
+  skipped；已更新为 0.3.1 实测 16/16、docs_examples 54 ok/6 skipped/0 failed
+  （en+zh），列全 16 项并保留 11→12→13→16 历史；行数 470 ≤500，docs/skills 审计
+  PASS（77/47）。
+
+- 同步更新过时发布说明：`skills/pyqcu-form/references/packaging-delivery.md`、
+  `skills/pyqcu-pypi-release/SKILL.md` 的 13 项→16 项；`skills/pyqcu-docs/references/
+  readthedocs-release.md` 基线 30/8/0→0.3.1 实测 54/6/0（60 块）；docs/skills 审计
+  再跑 PASS（77/47）。
+
+### 12.15 技能/ABI 数值同步（2026-12-20 13:09）
+
+- `skills/pyqcu-cpp-qcu-python/SKILL.md` KUPL 兼容符号 41→42；
+  `skills/pyqcu-env-nsls/references/traps.md` 当前 ABI 关系更新为 CUDA 49 /
+  KUPL 42 / 7 CUDA-only（保留 12-03 历史 41/8 注记），`nm -D` 期望 42；
+  `check_abi.py` 实跑 PASS：42 CUDA-compatible declarations exported
+  （允许 signature extension `applyMultigridBuildStencilLocalQcu`，7 CUDA-only）。
+  docs/skills 审计 PASS（77/47）。
+
+### 12.16 文档符号/工时值守核对（2026-12-20 13:16）
+
+- 扫描 README.md/README.zh-CN.md/docs/{en,zh}/*.md 中全部 `pyqcu.<name>` 引用
+  （54 个名称）：除子模块名/模式占位（cann、tools、solver、test、testing、torch、
+  get_、save_、readthedocs）外，所有根门面与生产辅助函数均可在 0.3.1 根包解析，
+  无缺失符号；同时确认直接由 venv 从非仓库目录运行需显式 `sys.path`/`PYTHONPATH`
+  指向工作树（避免导入 site-packages 旧版）。
+- 复核 `check_abi.py` 实跑 42 兼容符号/7 CUDA-only PASS。
+
+### 12.17 监控器第二次续期（2026-12-20 13:30）
+
+- b9zcnmzk2 于 13:30 到期（30 min/18 events）；立即续期 `bpm6zf1hz`（100 s 轮询，
+  prompt 同上，到期约 14:00:03）。`squeue -u $USER` 为空（仅 header）。
+
+### 12.18 监控器后续周期续期（2026-12-20 14:00/14:30）
+
+- bpm6zf1hz 于 14:00:06 到期后续期 `b04qgpmox`；b04qgpmox 于 14:30:06 到期后
+  续期 `b2p3fl2mz`（到期约 15:00:15）。每周期保持 100 s 轮询、监控器未停止，
+  `squeue -u $USER` 均为空（仅 header）。
+
+### 12.19 终态复跑与值守（2026-12-20 16:00）
+
+- 监控器续期链：15:00 bvquq1h06、15:30 b5bf2t0w9、16:00 b2uajl9nc（到期约
+  16:30:37）；每 30 min 到期立即续期，未停止。
+- 镜像/本地最终冻结：docs/zh/overview 修正后离线门 16/16 PASS；skills 发布计数
+  更新后 docs/skills 审计 77/47 PASS、form 审计 PASS；sdist 未受非发行文件改动影响，
+  sha256 `ae889dd276e4e8803b28b944a8f83e944e11c7bd836027555365945ef19a2f82`。
+- 16:00 提交终态 4-rank 综合门（`final-mpi-gate.sbatch`，作业 76213801：
+  1 node/4 tasks/4 CPU each/4 DCU，ulimit -c 0，前一次 queue 为空）；等待结果。
+
+- **终态 4-rank 作业 76213801 PASS**（host c10r3n02，git head dd32dd48 工作树，
+  CUDA lib ce239979…/KUPL lib de812ae3…；1 node / 4 tasks / 4 CPU each / 4 DCU，
+  `ulimit -c 0`，16:01:17–16:03:45，墙钟 2:58，AllocCPUS 16）：
+  `new_facades_mpi.py` reference+MPI 4-rank 全 PASS（REF_RC=0, MPI_RC=0；
+  rel 误差 0…2.02e-16；mrhs 相对残差 8.27e-8/3.58e-8）；
+  `new_features_mpi.py` reference+MPI 4-rank 全 PASS（NF_REF_RC=0,
+  NF_MPI_RC=0；CUDA mixed 2.98955e-6，31/28 it converged）；日志
+  `data/tmp/slurm/final-mpi-gate-76213801.log`。
+- 16:04 提交终态 2 节点 8-rank 跨节点门作业 **76214482**（`final-xnode-gate.sbatch`：
+  2 nodes / 8 tasks / 4 tasks-per-node / 1 CPU per task / 4 DCU per node，
+  `ulimit -c 0`，提交前 queue 为空）；等待结果。
+
+- **终态 2 节点 8-rank 跨节点作业 76214482 PASS**（host c10r3n17，2 nodes /
+  8 tasks / 4 tasks-per-node / 1 CPU per task / 4 DCU per node，`ulimit -c 0`，
+  16:04:40–16:06:32，sacct Elapsed 2:22 / inner wall 50 s / AllocCPUS 8 / gres DCU 8）：
+  `cross_node_mpi.py --mode mpi` status=PASS，CROSS_NODE_RC=0；CUDA/Legacy 等三端
+  results 全 pass（cuda stout 1.02e-7、matvec 6.10e-7、laplace_matvec 7.96e-8、
+  laplace_eigen eval rel 1.65e-6、mrhs 4.45e-6，迭代 28/28 converged）；
+  日志 `data/tmp/slurm/final-xnode-gate-76214482.log`。提交前/后 `squeue -u $USER`
+  均为空（仅 header），无残留作业；R5/R6 最终代码复跑完成。
+
+### 12.20 终态 Torch 关键单测复跑（2026-12-20 16:36）
+
+- `pyqcu/testing/python/test_parity_mg.py` 在最终树上复跑：归一化 MPI 环境
+  （unset OPAL_PREFIX/OMPI_HOME/MPI_HOME/OMPI_MCA_pml/OMPI_MCA_btl，设
+  `OMPI_MCA_pml=ob1 OMPI_MCA_btl=self,sm,tcp`）后 **4 passed**（95.79 s，c64/c128
+  parity cache、deflated dof24、FGMRES(10)+MR 平滑）；未归一化时在 Allreduce
+  触发已知 HPC-X/conda MPI `MPI_ERR_OTHER` 环境错误，非代码缺陷。
+
+### 12.21 最终冻结树离线门（2026-12-20 16:52）
+
+- 全部代码/注释/文档/技能修改完成后，`release_check --offline` 再跑一次：
+  **16/16 PASS, gate: PASS**（sdist 残留 stale/missing=0；twine PASSED；
+  docs examples 54 ok/6 skipped/0 failed；Sphinx en/zh exit=0）。
+- 终态资源复核：`squeue -u $USER` 为空（仅 header）；最终 2 次作业
+  76213801（1 node / 4 tasks / 4 CPU each / 4 DCU，Elapsed 2:58，16 AllocCPUs）
+  与 76214482（2 nodes / 8 tasks / 1 CPU each / 4 DCU/node，Elapsed 2:22，8 AllocCPUs）
+  均 COMPLETED/PASS。

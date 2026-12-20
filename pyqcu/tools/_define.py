@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 from pyqcu import lattice
 import mpi4py.MPI as MPI
 import torch

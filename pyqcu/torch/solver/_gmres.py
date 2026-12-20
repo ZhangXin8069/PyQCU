@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Right-preconditioned flexible GMRES (FGMRES).
 
 ``fgmres`` keeps an explicit preconditioned basis, so ``precond`` may change
@@ -5,19 +6,16 @@ between iterations (an adaptive multigrid cycle is the production use).  The
 ``restart`` parameter bounds the Krylov dimension; the returned solution must
 be validated with an independent full-lattice residual by the caller.
 """
-# BACKEND-DIVERGENCE (FGMRES placement, 2026-12-18):
-# Torch 的 `fgmres` 是独立可调用求解器（供 `MixedPrecisionVCycle`、Torch
-# `torch_mixed_vcycle.py` 等组合），**没有**接入 `LegacyMultigrid` 的默认外层；
-# `LegacyMultigrid` 默认是 BiCGStab + 周期粗修正（见 _legacy_multigrid.py）。
-# CUDA/KUPL 生产 mg_best 则把 FGMRES(10)（m=10 硬编码在 run_fgmres，`--restart`
-# 对 FGMRES 外层无效）作为默认外层，并在每次 V-cycle 用 MR pre/post 平滑
-# （mu-pre 0/mu-post 20）+ FGMRES-GATE 预条件保护。因此：
-#   * 用 Torch `fgmres` + 某个预条件子（如 fixed MR V-cycle）得到的迭代数/残差
-#     轨迹，不能与 CUDA/KUPL 的 FGMRES(10)+MR V-cycle 逐迭代对照；
-#   * restart/true-residual 检查语义也不同（Torch 按 restart 周期末算真残差，
-#     原生有 Givens 估计残差早退 + reload/periodic true residual）。
-# 跨端比较请固定 final-precision 算符的独立真残差与解向量差，不要比较原始迭代数。
-# 详见 docs/mixed_precision.md 与 docs/kupl_vs_cuda_algorithms_20261114.md §6。
+# BACKEND-DIVERGENCE (FGMRES placement):
+# ``fgmres`` is an independent callable solver also wired into
+# ``LegacyMultigrid(outer_solver="fgmres")`` as a right-preconditioned
+# FGMRES(10) with the MR-smoothed V-cycle preconditioner.  The historical
+# LegacyMultigrid default remains BiCGStab + periodic coarse correction.
+# CUDA/KUPL native production uses FGMRES(10) with MR smoothing as the
+# zero-word default; their native kernels, null-vector builder and cached
+# coarse assets differ from Torch defaults, so compare independent true
+# residuals and solution differences rather than raw iteration counts.
+# See docs/mixed_precision.md and docs/kupl_vs_cuda_algorithms_20261114.md.
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List
@@ -27,7 +25,7 @@ import pyqcu.cann as _torch
 
 def _givens_rotation(H: List[List[complex]], g: List[complex],
                      cs: List[complex], sn: List[complex], j: int):
-    """复 Givens 旋转：将 Hessenberg 列 j 旋至上三角（DDalphaAMG-SM fgmres.cpp::rotation）。"""
+    """Apply complex Givens rotations to reduce Hessenberg column ``j``."""
     for i in range(j):
         temp = cs[i].conjugate() * H[i][j] + sn[i].conjugate() * H[i + 1][j]
         H[i + 1][j] = -sn[i] * H[i][j] + cs[i] * H[i + 1][j]
@@ -54,7 +52,7 @@ def _givens_rotation(H: List[List[complex]], g: List[complex],
 
 def _solve_upper_triangular(H: List[List[complex]], g: List[complex],
                             n: int) -> List[complex]:
-    """上三角回代（DDalphaAMG-SM fgmres.cpp::solve_upper_triangular）。"""
+    """Solve the upper-triangular system by back substitution."""
     eta = [0.0 + 0.0j] * n
     for i in range(n - 1, -1, -1):
         s = g[i]
@@ -77,28 +75,34 @@ def fgmres(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor],
            if_rtol: bool = False, verbose: bool = True,
            history: Optional[List[float]] = None,
            stats: Optional[dict] = None) -> torch.Tensor:
-    """FGMRES(m) — 右预条件广义极小残量求解器（flexible GMRES）。
+    """FGMRES(m) -- right-preconditioned flexible GMRES.
 
-    算法移植参考：refer/git-rep/DDalphaAMG-SM/{include/fgmres.h, src/fgmres.cpp}
-    （Arnoldi 正交化 + 复 Givens 旋转 + 上三角回代 + 重启）；
-    右预条件可逐迭代变化（flexible），precond=None 时退化为标准 GMRES(m)。
+    Ported from ``refer/git-rep/DDalphaAMG-SM/{include/fgmres.h,
+    src/fgmres.cpp}`` (Arnoldi orthogonalization, complex Givens rotations,
+    upper-triangular back substitution, and restart).  The right
+    preconditioner may change per iteration (flexible); ``precond=None``
+    reduces to standard GMRES(m).
 
     Args:
-        b: 右端项（任意形状，时空布局 ...xyzt 或展平均可）
-        matvec: 算子作用 matvec(src) → dest（形状与 src 相同）
-        tol: 收敛容差；if_rtol=True 时为相对容差 tol*||b||
-        max_iter: 内迭代总预算（跨重启周期累计）
-        restart: 重启长度 m（Krylov 子空间维数上限）
-        x0: 初值解（None → 零初始解）
-        precond: 右预条件算子（如 SAP/MG smoother），逐迭代可变化
-        if_rtol: 容差语义开关
-        verbose: 日志输出（PYQCU::SOLVER::FGMRES）
-        history: 传入 list 时逐内迭代追加残差估计 |g[j+1]|，
-                 每重启周期末尾追加真实残差 ||b-Ax||（画收敛曲线用）
-        stats: 可选字典；写入外层迭代数、停机原因、真实残差样本及阈值。
+        b: Right-hand side (any shape; ``...xyzt`` or flattened both work).
+        matvec: Operator application ``matvec(src) -> dest`` (same shape).
+        tol: Convergence tolerance; with ``if_rtol=True`` the threshold is
+            ``tol * ||b||``.
+        max_iter: Total inner-iteration budget across restart cycles.
+        restart: Restart length m (Krylov subspace dimension cap).
+        x0: Initial guess (``None`` starts from zero).
+        precond: Right preconditioner (such as an SAP/MG smoother); may vary
+            between iterations.
+        if_rtol: Relative-tolerance mode switch.
+        verbose: Emit ``PYQCU::SOLVER::FGMRES`` progress lines.
+        history: When given a list, append the estimated residual
+            ``|g[j+1]|`` per inner iteration and the true residual
+            ``||b - A x||`` at the end of each restart cycle.
+        stats: Optional dictionary receiving outer iteration count, stop
+            reason, true-residual samples, and thresholds.
 
     Returns:
-        解张量（形状同 b）
+        Solution tensor with the same shape as ``b``.
     """
     shp = b.shape
     x = x0.clone() if x0 is not None else _torch.zeros_like(b)

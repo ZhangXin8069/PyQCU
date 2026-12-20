@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QUDA Clover BiCGStab 单功能参考测试。"""
+"""QUDA Clover BiCGStab single-function reference test."""
 import torch
 import os
 from pyqcu.testing.quda.common import *

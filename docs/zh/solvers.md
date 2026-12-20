@@ -1,15 +1,16 @@
 # 求解器
 
-PyQCU 在三个执行层上使用同一个公共求解器控制面。生产代码应调用统一选择器；
-底层便捷函数仍可用于小脚本。
+PyQCU 的生产 API 是根快捷层（`pyqcu.mrhs`、`pyqcu.matvec`、
+`pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、`pyqcu.stout_smear`）。
+更低层选择器继续供自定义线性算符协议使用。
 
 | 任务 | 统一公共调用 | 运行内容 |
 |---|---|---|
-| 独立 Clover BiCGStab / CG | `pyqcu.solver.Krylov(backend="torch"|"kupl"|"cuda", method="bicgstab"|"cg", operator=..., control=...).solve_result(rhs)` | Torch Python 迭代或一次原生 C++ 整体求解 |
-| 真实 Legacy 多重网格（level >= 2） | `pyqcu.solver.Multigrid(variant="legacy", backend="torch"|"kupl"|"cuda", ...)` | 围绕 Legacy V-cycle 预条件的层级 setup/solve/close |
-| 多右端项 | `pyqcu.solver.solve_mrhs_shared(backend=..., setup=..., solve=..., apply=..., b_batch=..., control=...)` | 一次 setup 共享给 `B` 次求解；逐右端项真残差 |
-| Torch 混合精度 BiCGStab | `pyqcu.solver.mixed_bistabcg(b, build_operator, ...)` | 独立 G40 Clover BiCGStab：c64 递推 + c128 真残差 |
-| 最低本征值 | `pyqcu.torch.solver.laplacian_eigenpairs(...)` | 3D Laplacian Lanczos |
+| 独立 Clover BiCGStab / CG | 根 `pyqcu.mrhs(levels=1, ...)` 或 `pyqcu.solver.Krylov(...)` | rank 局部场共享 setup |
+| 真实 Legacy 多重网格（level >= 2） | 根 `pyqcu.mrhs(levels=2, ...)`（Torch）或原生源码驱动 | FGMRES(10) + MR 平滑 V-cycle |
+| 多右端项 | 根 `pyqcu.mrhs(mrhs_batch=..., ...)` | 一次 setup 共享给 `B` 个源；逐源真残差 |
+| Torch 混合精度 BiCGStab | 根 `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` | 独立 G40 c64 递推 + c128 真残差 |
+| 最低本征值 | 根 `pyqcu.laplace_eigen(backend="torch"|"kupl"|"cuda", ...)` | 多 batch 三维 Laplacian Lanczos |
 
 生产环境中自动选择按 dtype 匹配的 Clover BiCGStab（c128 混合精度、c64
 全精度）或 Legacy 多重网格配置、并行网格、
@@ -28,219 +29,288 @@ Legacy 多重网格是生产层级（level >= 2）。原生独立 Clover BiCGSta
 `pyqcu.torch.dslash.TorchLinearOperator(operator, mode="full")`。三个后端返回
 相同的 `SolveResult` 封装（`converged`、`krylov_iterations`、残差字段与计时）。
 
-## Torch 独立 BiCGStab
+## 用根 `pyqcu.mrhs` 调用 Torch 细层求解
 
 ```python
+import math
+
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.torch import dslash, solver
-
-lat = (8, 8, 8, 16)
-device = torch.device("cpu")
-dtype = torch.complex64
-U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa),
-    boundary_phase=(1, 1, 1, -1), verbose=False)
-b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-x = solver.bistabcg(
-    b=b, matvec=operator.matvec, tol=1e-6, max_iter=2000,
-    x0=torch.zeros_like(b), if_rtol=True, verbose=False)
-relative = float(tools.norm(operator.matvec(x) - b) / tools.norm(b))
-assert relative < 1e-5, relative
-```
-
-`bistabcg(b, matvec, tol=1e-6, max_iter=1000, x0=None, if_rtol=False,
-verbose=True, history=None)` 返回解张量。报告的数字必须是独立重算的
-`||D x - b|| / ||b||`；传入 `history` 列表可记录递推残差历史。
-
-## 统一 `Krylov` 选择器（示例为 Torch；原生使用同一调用）
-
-```python
-import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.api import BiCGStabControl
-from pyqcu.solver import Krylov
-from pyqcu.torch import dslash
-from pyqcu.torch.dslash import TorchLinearOperator
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex64
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
 lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
 b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-kappa = 1.0 / (2.0 * 0.1 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa),
-    boundary_phase=(1, 1, 1, -1), verbose=False)
-result = Krylov(
-    backend="torch", method="bicgstab",
-    operator=TorchLinearOperator(operator, mode="full"),
-    control=BiCGStabControl(rtol=1e-5, max_iter=500)).solve_result(b)
-relative = float(tools.norm(operator.matvec(result.x) - b) / tools.norm(b))
-assert result.converged and relative < 1e-4, (result, relative)
-```
-
-## Torch 混合精度 BiCGStab（G40）
-
-```python
-import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.solver import mixed_bistabcg
-from pyqcu.torch import dslash
-
-lat = (4, 4, 4, 8)
-device = torch.device("cpu")
-U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-b = torch.randn((4, 3, *lat), dtype=torch.complex128, device=device)
-
-def build_operator(dtype):
-    return dslash.operator(
-        U=U.to(dtype), clover_term=clover.to(dtype),
-        kappa=float(kappa), boundary_phase=(1, 1, 1, -1), verbose=False)
-
-x, report = mixed_bistabcg(
-    b, build_operator, low_dtype=torch.complex64,
-    high_dtype=torch.complex128, tol=1e-6, max_iter=2000, chunk=70)
-high = build_operator(torch.complex128)
-relative = float(tools.norm(high.matvec(x) - b) / tools.norm(b))
-assert report["converged"] and relative < 1e-5, (report, relative)
-```
-
-这是真正的独立 Clover BiCGStab 混合求解器（c64 粗递推 + c128 解与可靠真残差）。
-KUPL/CUDA 上的同一求解器通过 `KUPL_CLOVER_MIXED=1` /
-`PYQCU_CLOVER_BISTABCG_MIXED=1` 开启，并用 `Krylov` 直接调用（见下）；两个
-原生实现都支持多 rank MPI。
-
-## 原生整体求解（KUPL / CUDA 直接调用）
-
-完整原生调用序列是 `QcuRuntime.from_lattice` → `make_clover` →
-`KuplLinearOperator` / `CudaLinearOperator` → `Krylov`。下面代码块对 KUPL
-完整（CUDA 需替换 `backend`/`device`/适配器/模块）：
-
-```python
-# docs-skip: requires a native KUPL/CUDA library (and DCU/GPU for backend="cuda")
-import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.api import BiCGStabControl
-from pyqcu.cuda import QcuRuntime, define
-from pyqcu.kupl import qcu as kupl_qcu
-from pyqcu.kupl.linear_operator import KuplLinearOperator
-from pyqcu.solver import Krylov
-from pyqcu.torch import dslash
-
-lat = (4, 4, 4, 8)
-mass, csw, phase = 0.1, 1.160920226, (1, 1, 1, -1)
-device = torch.device("cpu")                   # "cuda:0" for backend="cuda"
-dtype = torch.complex64
-U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
-
-runtime = QcuRuntime.from_lattice(
-    lat, mass=mass, csw=csw, atol=1e-8, dtype=dtype,
-    device=device, plan=1, max_iter=2000, qcu_module=kupl_qcu)
-runtime.set_ptrs[tools.SET_PTRS_BOUNDARY_PHASE_] = (
-    tools.encode_boundary_phase(phase))
-compact = define.lat_shape(runtime.params)
-gauge = torch.zeros((2, 3, 3, 4, *compact), dtype=dtype, device=device)
-gauge.copy_(tools.oooxyzt2poooxyzt(U.contiguous()))
-rhs = torch.zeros((2, 4, 3, *compact), dtype=dtype, device=device)
-rhs.copy_(tools.oooxyzt2poooxyzt(b.contiguous()))
-runtime.configure(plan=define._SET_PLAN2_)
-ce, cei = runtime.make_clover(gauge, with_inverse=True, parity=0)
-co, coi = runtime.make_clover(gauge, with_inverse=True, parity=1)
-operator = KuplLinearOperator(
-    runtime=runtime, gauge=gauge, parity=1, clover=(ce, co, cei, coi))
-result = Krylov(
-    backend="kupl", method="bicgstab", operator=operator,
-    control=BiCGStabControl(rtol=1e-6, max_iter=2000)).solve_result(rhs)
-assert result.converged
-x = tools.poooxyzt2oooxyzt(result.x.contiguous()).to(device=device, dtype=dtype)
-kappa = 1.0 / (2.0 * mass + 8.0)
-reference = dslash.operator(
-    U=U, clover_term=dslash.make_clover(
-        U=U, kappa=float(kappa), csw=float(csw)),
-    kappa=float(kappa), boundary_phase=phase, verbose=False)
-relative = float(tools.norm(reference.matvec(x) - b) / tools.norm(b))
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(b)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - b)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b))
 assert relative < 1e-4, relative
 ```
 
-CUDA 使用 `from pyqcu.cuda import qcu as qcu_module`、`CudaLinearOperator`、
-`device=torch.device("cuda:0")`（一个进程对应一个设备/rank；多 rank 通过 MPI）。
-此紧凑求解的 `result.residual_scope` 为 `SCHUR`；发布前用
-`tools.poooxyzt2oooxyzt` 还原并用最终精度算符重算完整格点残差。独立混合精度
-Clover BiCGStab 在调用 `Krylov` 前设置 `KUPL_CLOVER_MIXED=1`（KUPL）或
-`PYQCU_CLOVER_BISTABCG_MIXED=1`（CUDA）；不要为此使用 `run_mixed()`
-（Legacy-MG）。
+预分配输出列表被就地填写；打印/断言的数字是根 `pyqcu.matvec` 独立重算的残差
+`||D x - b||/||b||`。
 
-## 真实 Legacy 多重网格（level >= 2）
+## 通过根 `pyqcu.matvec` 调用三端算符
 
 ```python
+import pyqcu
 import pyqcu.cann as torch
-from pyqcu import lattice, tools
-from pyqcu.solver import Multigrid
-from pyqcu.torch import dslash
+from pyqcu import lattice
 
 lat = (4, 4, 4, 8)
-phase = (1, 1, 1, -1)
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+out = [torch.zeros_like(b)]
+facade = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=out,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=0.1, csw=1.160920226, t_boundary=-1,
+)
+facade.init()
+facade.run()
+facade.end()
+image = out[0]
+assert tuple(image.shape) == tuple(b.shape)
+assert pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(image) > 0.0
+assert facade.last_report["backend"] == "torch"
+```
+
+## 通过根 `pyqcu.mrhs` 调用 Torch 混合精度 BiCGStab
+
+```python
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.1, 1.160920226
 device = torch.device("cpu")
 dtype = torch.complex128
 U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
-lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
-kappa = 1.0 / (2.0 * 0.05 + 8.0)
-clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-src = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), min_size=2, mixed_precision=True,
+    t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+rows = solver.last_report["sources"]
+solver.end()
+residual = torch.zeros_like(b)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - b)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b))
+assert rows and rows[0]["stop_reason"] == "converged"
+assert relative < 1e-5, relative
+```
 
-with Multigrid(
-    variant="legacy", backend="torch",
-    dtype_list=[dtype] * 2,
-    device_list=[device] * 2,
-    U=U, clover_term=clover, kappa=float(kappa),
-    max_level=2, min_size=2, mg_grid_size=[2, 2, 2, 2],
-    dof_list=[12, 4], tol=1e-6, max_iter=300, num_restart=5,
-    support_parity=True, boundary_phase=phase, verbose=False,
-) as mg:
-    x = mg.solve(src)
+`mixed_precision=True` 选择独立 G40 Clover BiCGStab（c64 松弛递推 + c128
+解/可靠真残差）。在原生 KUPL/CUDA 上同一根选项内部启用
+`KUPL_CLOVER_MIXED=1` / `PYQCU_CLOVER_BISTABCG_MIXED=1`；三端均支持多 rank MPI。
 
-operator = dslash.operator(
-    U=U, clover_term=clover, kappa=float(kappa), boundary_phase=phase,
-    verbose=False)
-relative = float(tools.norm(operator.matvec(x) - src) / tools.norm(src))
+## 原生独立求解（KUPL / CUDA）
+
+根门面在 `backend="kupl"` 或 `backend="cuda"` 且 `levels=1` 时封装完整原生调用
+序列（`QcuRuntime.from_lattice` → `make_clover` → `KuplLinearOperator` /
+`CudaLinearOperator` → `Krylov`）：
+
+```python
+# docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
+import math
+
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.1, 1.160920226
+backend = "kupl"                 # "cuda" for CUDA/DCU
+device = torch.device("cpu")     # "cuda:0" or rank device for CUDA/DCU
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
+b = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(b)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[b],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend=backend,
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=1, dof=(12,), t_boundary=-1, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(b)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend=backend,
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - b)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b))
 assert relative < 1e-4, relative
 ```
 
-构造参数分组：几何（`max_level`、`min_size`、`mg_grid_size`、`dof_list`）、
-求解（`tol`、`max_iter`、`num_restart`、`coarse_tol`、`coarse_max_iter`）、
-放置（`dtype_list`、`device_list`、`process_grid`）、资产
-（`coarse_assets`、`clover_ee_inv`、`clover_oo_inv`）以及行为
-（`support_parity`、`deflate`、`seed`、`verbose`）。原生 level-2 Legacy
-多重网格构建（KUPL/CUDA）见 {doc}`true_mg` 与
-[`guide/native_mg.py`](guide/native_mg.py)；生产驱动见 {doc}`production`。
+CUDA 使用 `backend="cuda"` 且每个 MPI rank 一张卡。门面会展开奇偶紧凑解并
+汇报完整格点残差。混合精度使用 `mixed_precision=True`；不要把独立 G40 路线与
+Legacy-MG `run_mixed()` 混淆。
 
-## 本征值
+## 通过根 `pyqcu.mrhs` 调用真实 Legacy 多重网格（level >= 2）
 
 ```python
-from pyqcu.torch.solver import laplacian_eigenpairs
+import math
 
-values, vectors, info = laplacian_eigenpairs(
-    n_conv=4, spectrum="lowest", lattice=(6, 6, 6),
-    backend="reference", max_iter=200, verbose=False)
-assert len(values) == 4
-assert all(value == value for value in values)
-assert info["status"] in ("converged", "not_converged")
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+lat = (4, 4, 4, 8)
+mass, csw = 0.05, 1.160920226
+device = torch.device("cpu")
+dtype = torch.complex64
+U = torch.zeros((3, 3, 4, *lat), dtype=dtype, device=device)
+lattice.generate_gauge_field(U, sigma=0.12, seed=42, verbose=False)
+src = torch.randn((4, 3, *lat), dtype=dtype, device=device)
+x = [torch.zeros_like(src)]
+solver = pyqcu.mrhs().give(
+    local_fermion_out_list_in_SCxyzt=x,
+    local_fermion_in_list_in_SCxyzt=[src],
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    mrhs_batch=1, backend="torch",
+    mass=mass, csw=csw, atol=1e-6, max_iter=500,
+    levels=2, dof=(12, 4), mg_grid=(2, 2, 2, 2), min_size=2,
+    support_parity=True, outer="fgmres", mu_pre=0, mu_post=20,
+    t_boundary=-1, seed=11,
+)
+solver.init()
+solver.run()
+solver.end()
+residual = torch.zeros_like(src)
+matvec = pyqcu.matvec().give(
+    local_fermion_out_list_in_SCxyzt=[residual],
+    local_fermion_in_list_in_SCxyzt=x,
+    local_gauge_in_CCDxyzt=U,
+    whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+    matvec_batch=1, backend="torch",
+    mass=mass, csw=csw, t_boundary=-1,
+)
+matvec.init()
+matvec.run()
+matvec.end()
+relative = math.sqrt(
+    pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(residual - src)
+    / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(src))
+assert relative < 1e-4, relative
 ```
 
-`spectrum` 接受 `lowest`/`highest`（以及 QUDA 别名 `SM`/`LM`）；3D Laplacian
-谱为实数，因此 `LI`/`SI` 被拒绝。
+根门面暴露 `levels`、`dof`、`mg_grid`、`min_size`、`support_parity`、
+`outer`（`bicgstab`/`ca-gcr`/`fgmres`）、`mu_pre`/`mu_post`、
+`coarse_assets`/`coarse_cache`、`restart`、`seed` 与 `t_boundary`。Torch
+FGMRES(10) 默认 `mu_pre=0, mu_post=20` 加原生风格 MR 平滑，并支持奇偶 cached
+33-tensor 资产。原生 level-2 Legacy 多重网格构建见 {doc}`true_mg` 与
+[`guide/native_mg.py`](guide/native_mg.py)。
+
+## 通过根 `pyqcu.laplace_eigen` 求本征值
+
+```python
+import pyqcu
+import pyqcu.cann as torch
+from pyqcu import lattice
+
+device = torch.device("cpu")
+lat4 = (4, 4, 4, 4)
+lat3 = (4, 4, 4)
+gauge4 = torch.zeros((3, 3, 4, *lat4), dtype=torch.complex64, device=device)
+lattice.generate_gauge_field(gauge4, sigma=0.1, seed=7, verbose=False)
+gauge3 = pyqcu.get_whole_spatial_gauge_in_CCDXYZ_from_whole_gauge_in_CCDXYZT_and_global_t(
+    gauge4, 0)
+outputs = [torch.zeros((1, 3, *lat3), dtype=torch.complex64, device=device)]
+solver = pyqcu.laplace_eigen().give(
+    local_laplace_eigen_out_list_in_ECxyz=outputs,
+    local_gauge_in_CCDxyz=gauge3,
+    whole_lat_size=lat3, grid_size=(1, 1, 1),
+    laplace_eigen_batch=1, backend="torch",
+    n_conv=1, ncv=64, tol=1e-5, atol=1e-5, max_iter=300, seed=7,
+)
+solver.init()
+solver.run()
+solver.end()
+report = solver.last_report
+assert tuple(outputs[0].shape) == (1, 3, *lat3)
+assert report["backend"] == "torch" and report["batches"][0]["converged"]
+assert report["batches"][0]["true_residuals"][0] < 1e-4
+```
+
+门面支持一个或多个 batch，带全局 MPI 归约、显式 deflation 与独立真残差。
+`spectrum` 接受 `lowest`/`highest` 及 `SM`/`LM` 别名；实谱 Laplacian 拒绝
+`LI`/`SI`。
 
 ## 容差选择
 

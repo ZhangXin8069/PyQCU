@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyCloverBistabCgQcu 及其 Schur dslash/prepare/reconstruct 接口。"""
+"""Single-function test: applyCloverBistabCgQcu and its Schur dslash/prepare/reconstruct interfaces."""
 from __future__ import annotations
 import json
 import os

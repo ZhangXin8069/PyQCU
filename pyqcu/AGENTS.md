@@ -22,7 +22,7 @@ PyQCU 顶层 Python 包：CUDA 加速格点 QCD 库。实现 Wilson/Clover Dirac
 | `torch/smear/` | Torch Stout 与 Wuppertal smearing |
 | `torch/tools/` | Torch 线性代数、null vectors、restrict/prolong、strict Galerkin、TileLang |
 | `tools/` | 公共 MPI 网格、布局、HDF5 I/O、env/budget、绘图 |
-| `_mrhs.py` | 顶层四段式 MRHS 生产门面 `mrhs`/`MRHS` 与 `dirac_mrhs` 别名（私有模块避免 lazy import 覆盖根类；give/init/run/end；引用持有输入、`mrhs_batch` 分组、B=1 单源回退、当前实现基于公开 Torch Legacy-MG，不依赖 `pyqcu.testing`） |
+| `_mrhs.py` | 顶层四段式 MRHS 生产门面 `mrhs`/`MRHS` 与 `dirac_mrhs` 别名（私有模块避免 lazy import 覆盖根类；give/init/run/end；引用持有输入、`mrhs_batch` 分组、B=1 单源回退；Torch 支持 full/parity Legacy-MG、`outer=bicgstab/ca-gcr/fgmres`、`coarse_assets` 与 `mixed_precision`；原生 `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab 与混合精度开关；不依赖 `pyqcu.testing`） |
 | `_matvec.py` | 四段式全 Wilson-Clover dslash 门面 `matvec`/`Matvec` 与 `dirac_matvec`/`DiracMatvec` 别名；三端 `torch`/`cuda`/`kupl`（KUPL 薄包装 `applyCloverDiracQcu`→`clover_full_apply`），支持 `matvec_batch`、可变输入/输出列表引用 |
 | `_laplace_matvec.py` | 四段式 3D 协变 Laplacian 门面 `laplace_matvec`/`LaplaceMatvec`；`[3,x,y,z]` 场、`[3,3,3,x,y,z]` gauge，三端可选、MPI halo、可选空间边界相位（原生周期）、`matvec_batch` |
 | `_laplace_eigen.py` | 四段式多 batch 3D Laplacian 本征对门面 `laplace_eigen`/`LaplaceEigen`；`[n_conv,3,x,y,z]` 或逐场输出、`laplace_eigen_batch`、三端、MPI 全局内积、显式 deflation 与独立真残差 |
@@ -39,6 +39,11 @@ PyQCU 顶层 Python 包：CUDA 加速格点 QCD 库。实现 Wilson/Clover Dirac
 | `maca/` | Maca 后端占位（暂无实现） |
 
 ## 关键约定
+
+**语言规范（硬性，2026-12-20）**：本包所有代码注释与 docstring 使用规范英文（面向后续
+agent/开发者）；`docs/**`、`logs/**`、`skills/**` 以中文为主；README 与 ReadTheDocs
+中英文并行。新增/修改代码不得新增中文注释，触碰到的既有中文注释一并改为英文。
+文档注释里必须继续如实写明布局形状、生命周期与异常/回退边界。
 
 所有代码 `import pyqcu.cann as _torch` 而非直接 `import torch`。CPU/CUDA 上委托 torch；NPU 上把复数运算分解为实虚部（昇腾 NPU 不原生支持复数张量）。
 

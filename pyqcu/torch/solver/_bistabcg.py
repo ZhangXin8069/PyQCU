@@ -8,31 +8,43 @@ operator.  A lucky breakdown is reported, not masked; ``x0`` is an optional
 warm start.
 """
 # BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
-# Torch `bistabcg` 是**通用、矩阵自由**的 BiCGStab（对传入的 matvec，可以是全
-# Dirac、Schur 或粗算子）；CUDA/KUPL 的 standalone Clover BiCGStab 是写死的
-# 奇偶 Schur 原生求解器，细节不同。若同一题上迭代数/残差轨迹对不上，先对齐：
-#   1. 初值：Torch 默认 `_torch.randn_like(b)`（全局 RNG，未显式 seed 时不可复现；
-#      `bistabcg_history` 用零初值）。CUDA 原生 standalone Clover BiCGStab
-#      cold start 置零（lattice_clover_bistabcg.h `_run_init`，对标 QUDA
-#      use_init_guess=NO；`_MG_USE_INIT_GUESS_` 时 x0 预填于 fermion_out 奇半）；
-#      CUDA Wilson BiCGStab 使用固定 seed=23333 随机初值
-#      （lattice_wilson_bistabcg.h:130）；KUPL 冷启动置零（solve_clover）。
-#      要复现原生轨迹请传 x0=zeros；要比较迭代数请用相同 tolerance 并在同一端
-#      重跑，不能直接搬 Torch 迭代数。
-#   2. 停机检查：Torch 每次迭代用 `norm(r)` 判 `_tol`（if_rtol=False 时是绝对
-#      容差！调用者通常要传 if_rtol=True 才等价于原生相对容差）；CUDA 单 rank
-#      每 2 迭代查一次 `dot(r,r)`、多 rank 用**上一轮**残差判停（一迭代滞后，
-#      `convergence_chunk=2`）；KUPL 每轮做 `global_norm_and_dot(rhat, r)`，
-#      并容忍递推残差 max(rel_tol,4ε)‖b‖。
-#   3. 真残差：Torch 求解器内从不重算真残差（文档要求调用方重算）；KUPL 循环
-#      后强制完整真残差复查，超容差直接 throw；CUDA solver 内不做，靠驱动/verify。
-#   4. breakdown：Torch 在 |rho|<1e-30 / |<rhat,v>|<1e-30 / |<t,t>|<1e-30 时
-#      抛 RuntimeError（仅当 t 消失且 ||s||<tol 时作为 lucky breakdown 返回）；
-#      KUPL 不收敛/breakdown 抛错；CUDA 有自己的 restart/回退。
-#   5. 混合精度不在这里：Torch 侧为 `_mixed_bistabcg.py`；CUDA G40 / KUPL
-#      `*_CLOVER_MIXED=1` 是各自原生实现（chunk/interval/delta 不同）。
-# 结论：跨端只比较**独立真残差**与解向量差（同一 tolerance、同一最终精度算符）；
-# 不要把原始迭代数当等价，也不要因为迭代数不同就认定算法实现有 bug。
+# Torch `bistabcg` is a **general, matrix-free** BiCGStab (for any supplied
+# matvec: full Dirac, Schur, or coarse operator); CUDA/KUPL standalone Clover
+# BiCGStab is a hard-coded parity-Schur native solver with different details.
+# If iteration counts or residual trajectories disagree on the same problem,
+# first align these points:
+#   1. Initial guess: Torch defaults to `_torch.randn_like(b)` (global RNG, not
+#      reproducible without an explicit seed; `bistabcg_history` uses a zero
+#      initial guess). CUDA standalone Clover BiCGStab cold-starts at zero
+#      (lattice_clover_bistabcg.h `_run_init`, like QUDA use_init_guess=NO;
+#      with `_MG_USE_INIT_GUESS_` x0 is prefilled in the odd half of
+#      fermion_out); CUDA Wilson BiCGStab uses a fixed seed=23333 random initial
+#      guess (lattice_wilson_bistabcg.h:130); KUPL cold-starts at zero
+#      (solve_clover). To reproduce native trajectories pass x0=zeros; to
+#      compare iteration counts use the same tolerance and rerun on the same
+#      backend; do not reuse Torch iteration counts directly.
+#   2. Stopping check: Torch checks `norm(r)` against `_tol` every iteration
+#      (absolute tolerance when if_rtol=False! Callers typically pass
+#      if_rtol=True to match native relative tolerance); CUDA single-rank checks
+#      `dot(r,r)` every 2 iterations and multi-rank stops on the **previous**
+#      iteration's residual (one-iteration lag, `convergence_chunk=2`); KUPL
+#      computes `global_norm_and_dot(rhat, r)` each cycle and tolerates recurrence
+#      residual max(rel_tol,4*eps)*||b||.
+#   3. True residual: Torch solvers never recompute the true residual (the
+#      caller must); KUPL forces a full true-residual recheck after the loop and
+#      throws if it exceeds tolerance; CUDA does not do it inside the solver,
+#      relying on the driver/verify.
+#   4. Breakdown: Torch raises RuntimeError when |rho|<1e-30 or
+#      |<rhat,v>|<1e-30 or |<t,t>|<1e-30 (returns only when t vanishes and
+#      ||s||<tol as a lucky breakdown); KUPL throws on non-convergence/breakdown;
+#      CUDA has its own restart/fallback.
+#   5. Mixed precision lives elsewhere: Torch uses `_mixed_bistabcg.py`; CUDA G40
+#      / KUPL `*_CLOVER_MIXED=1` are their own native implementations
+#      (different chunk/interval/delta).
+# Conclusion: across backends compare only the **independent true residual** and
+# solution-vector difference (same tolerance, same final-precision operator); do
+# not treat raw iteration counts as equivalent or infer a bug from differing
+# counts.
 import torch
 from time import perf_counter
 from typing import Callable, Optional, List
@@ -165,14 +177,17 @@ def bistabcg(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], to
 
 
 def bistabcg_history(b: torch.Tensor, matvec: Callable[[torch.Tensor], torch.Tensor], tol: float = 1e-6, max_iter: int = 2000, if_rtol: bool = False) -> List[float]:
-    """零初始解复现 BiCGStab 逐迭代残差历史（返回 [||r0||, ||r1||, ...]）。
+    """Reproduce BiCGStab per-iteration residual history from zero initial guess
+    (returns [||r0||, ||r1||, ...]).
 
-    整合自 logs/dev78_2/main.py::_bistabcg_history 与
+    Consolidated from logs/dev78_2/main.py::_bistabcg_history and
     pyqcu/testing/qcu/multigrid/legacy/reference_benchmark.py::bistabcg_history
-    （legacy 套件已于 2026-10-15 删除）：
-    用于给只输出收敛点的 C++ 求解路径补参考收敛曲线（同一 matvec、
-    同一 BiCGStab 算法在 torch 上数学等价复现，零 C++ 改动）。
-    breakdown 时打印提示并返回已收集的部分历史（不抛异常，画图友好）。
+    (the legacy suite was deleted on 2026-10-15):
+    Provides reference convergence curves for C++ solve paths that output only
+    the converged point (same matvec, same BiCGStab algorithm reproduced
+    mathematically on torch, zero C++ changes).
+    On breakdown, print a notice and return the partial history collected so
+    far (no exception, convenient for plotting).
     """
     hist: List[float] = []
     try:

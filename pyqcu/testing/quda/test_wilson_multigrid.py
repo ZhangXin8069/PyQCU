@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""QUDA Wilson multigrid 单功能入口：验证 transfer 数据排布和纯 PyTorch R/P。"""
+"""QUDA Wilson multigrid single-function entry: validates transfer data layout and pure PyTorch R/P."""
 import torch
 import os
 from pyqcu.testing.quda.common import *

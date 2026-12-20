@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyGaussGaugeQcu（plan=-1）。"""
+"""Single-function test: applyGaussGaugeQcu (plan=-1)."""
 from __future__ import annotations
 import json
 import torch

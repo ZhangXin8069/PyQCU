@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# [PASS-v20261220]
 """Contract and real-operator tests for the ``pyqcu.matvec`` facade."""
 from __future__ import annotations
 

@@ -33,17 +33,17 @@ def FloatList(str):
 
 def StrList(s):
     """
-    将逗号或空格分隔的字符串转换为字符串列表
-    例如: "a,b,c" -> ["a", "b", "c"]
-           "a b c" -> ["a", "b", "c"]
+    Convert a comma- or space-separated string into a list of strings
+    For example: "a,b,c" -> ["a", "b", "c"]
+                 "a b c" -> ["a", "b", "c"]
     """
     if not s:
         return []
-    
-    # 使用正则分割，支持逗号、空格或混合分隔符
+
+    # Split using regex, supporting commas, spaces, or mixed delimiters
     result = re.split(r'[ ,]+', s.strip())
-    
-    # 过滤空字符串
+
+    # Filter out empty strings
     return [item for item in result if item]
 
 

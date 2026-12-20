@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""严格 MultiGrid 与 QUDA 的可恢复、公平性能采集器。
+"""Resumable, fair performance collector for Strict MultiGrid vs QUDA.
 
-正式运行固定使用 ``16x32x32x48``，并以 dev87 的 HDF5 ``g``/``fi``
-及预先验证的 canonical full ``null`` 为唯一输入。E12 odd-Schur cache 只在
-独立预处理器中做一次零右端块消元；双方都直接消费同一 full dataset。父进程只负责输入指纹、隔离 worker、
-超时和 JSON 合并；PyQCU/QUDA 均在独立进程内初始化 CUDA，避免一个后端
-污染另一个后端的 context、allocator 或峰值显存。
+Official runs are fixed at ``16x32x32x48``, using dev87's HDF5 ``g``/``fi``
+and pre-validated canonical full ``null`` as the only inputs. The E12 odd-Schur cache is only
+used once for zero-RHS block elimination in the independent preconditioner; both sides directly consume the same full dataset. The parent process only handles input fingerprints, isolated workers,
+timeouts, and JSON merging; PyQCU/QUDA both initialize CUDA in independent processes, avoiding one backend
+polluting the other backend's context, allocator, or peak VRAM.
 
-默认流程不会把 QUDA 自行生成的随机 near-null vectors 当作公平对照。
-QUDA 侧必须提供由同一 canonical ``null`` 转换出的 QIO 前缀及转换清单；缺少时明确
-标记 ``skipped``。这项约束是有意的：只有双方输入摘要、精度和求解配置均
-一致时，输出才包含速度比。
+The default workflow does not treat QUDA's self-generated random near-null vectors as a fair comparison.
+The QUDA side must provide a QIO prefix converted from the same canonical ``null`` and a conversion manifest; when missing, explicitly
+mark ``skipped``. This constraint is intentional: only when both sides' input digests, precision, and solver configuration all
+match does the output contain a speed ratio.
 
-常用命令（正式 benchmark 很慢，本文件的单元测试不会执行它）：
+Common commands (the official benchmark is very slow; unit tests in this file do not execute it):
 
   python pyqcu/testing/qcu/strict/quda_comparison/bench_strict_vs_quda.py --list
   python pyqcu/testing/qcu/strict/quda_comparison/bench_strict_vs_quda.py --dry-run
@@ -24,11 +24,11 @@ QUDA 侧必须提供由同一 canonical ``null`` 转换出的 QIO 前缀及转�
   python pyqcu/testing/qcu/strict/quda_comparison/bench_strict_vs_quda.py \
       --merge pyqcu.json quda.json --output combined.json
 
-统计口径：2 次不计时 warmup（第一次同时采集首次 solve 的显存峰值），
-随后默认 5 次独立零初值 steady solve；
-报告 wall-time median/MAD。setup、输入读取、运行时初始化、steady solve 和
-真残差复算分别计时，不能互相混入。真残差统一为 PyQCU Wilson/Clover
-归一化 ``||b-Dx||_2/||b||_2``；QUDA 解先乘 ``mass+4`` 再进入同一复算。
+Statistical methodology: 2 untimed warmups (the first also samples peak VRAM of the first solve),
+followed by default 5 independent zero-initial-guess steady solves;
+report wall-time median/MAD. setup, input reading, runtime initialization, steady solve, and
+true-residual recomputation are timed separately and must not be mixed. True residual is uniformly PyQCU Wilson/Clover
+normalization ``||b-Dx||_2/||b||_2``; QUDA solutions are first multiplied by ``mass+4`` before entering the same recomputation.
 """
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ def _strict_coarse_tolerance(config: Mapping[str, Any]) -> float:
 
 
 class BenchmarkSkip(RuntimeError):
-    """环境或公平输入缺失；这是明确 skip，不是成功。"""
+    """Environment or fair input missing; this is an explicit skip, not success."""
 
     def __init__(self, code: str, detail: str):
         super().__init__(detail)
@@ -181,7 +181,7 @@ class BenchmarkSkip(RuntimeError):
 
 
 class BenchmarkFailure(RuntimeError):
-    """协议、公平性或运行期失败。"""
+    """Protocol, fairness, or runtime failure."""
 
     def __init__(self, code: str, detail: str,
                  context: Optional[Mapping[str, Any]] = None):
@@ -1860,7 +1860,7 @@ def _side_placeholder(side: str, selected: bool, dry_run: bool) -> Dict[str, Any
 
 
 def build_document(args: argparse.Namespace, *, dry_run: bool) -> Dict[str, Any]:
-    """构造不触发重型依赖的 v1 JSON 文档。供 CLI 与协议测试复用。"""
+    """Construct a v1 JSON document without triggering heavy dependencies. Reused by CLI and protocol tests."""
     config = _canonical_config(args)
     selected = set(SIDE_NAMES if args.side == "both" else (args.side,))
     phases = _phases_from_args(args)
@@ -1922,7 +1922,7 @@ def build_document(args: argparse.Namespace, *, dry_run: bool) -> Dict[str, Any]
 
 
 def _hash_hdf5_dataset(path: Path, dataset: str) -> Dict[str, Any]:
-    """按第一轴流式计算逻辑 dataset SHA256，避免一次复制多 GiB。"""
+    """Compute logical dataset SHA256 streaming along axis 0, avoiding copying multiple GiB at once."""
     try:
         import h5py
         import numpy as np
@@ -1959,7 +1959,7 @@ def _hash_hdf5_dataset(path: Path, dataset: str) -> Dict[str, Any]:
 
 
 def _hash_loaded_array(array: Any, dataset: str) -> str:
-    """使用与 HDF5 流式指纹完全相同的逻辑布局验证 worker 实际输入。"""
+    """Verify the worker's actual input using the exact same logical layout as the HDF5 streaming fingerprint."""
     import numpy as np
 
     value = np.asarray(array)
@@ -2387,7 +2387,7 @@ def _nvidia_smi_used(
         pid: Optional[int] = None,
         device_uuid: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """读取目标 GPU 上的本进程/设备显存快照。"""
+    """Read this process/device VRAM snapshot on the target GPU."""
     executable = shutil.which("nvidia-smi")
     if executable is None:
         return {"available": False, "process_used_bytes": None,
@@ -2734,7 +2734,7 @@ def _select_v100(torch: Any) -> Any:
 def _canonical_true_residual(
         solution_eo: Any, rhs_eo: Any, gauge_eo: Any, mass: float,
         *, full_gauge: Any = None, clover: Any = None) -> float:
-    """双方共用的 full Wilson/Clover 真相对残差。"""
+    """Full Wilson/Clover true relative residual shared by both sides."""
     try:
         import torch
         from pyqcu import tools
@@ -2848,7 +2848,7 @@ def _canonical_true_residual_mpi(
 def _unpack_odd_null_vectors(
         blocked: Any, *, lattice: Sequence[int] = LATTICE,
         block: Sequence[int] = BLOCK, nvec: int = NVECS) -> Any:
-    """把 legacy blocked cache 还原为 ``nvec`` 个 odd-Schur vectors。"""
+    """Restore legacy blocked cache into ``nvec`` odd-Schur vectors."""
     lattice4 = tuple(int(value) for value in lattice)
     block4 = tuple(int(value) for value in block)
     odd_shape = (*lattice4[:3], lattice4[3] // 2)
@@ -2871,7 +2871,7 @@ def _reconstruct_full_null_vectors(
         blocked: Any, rhs: Any, gauge: Any, clover_ee: Any,
         clover_oo: Any, clover_ee_inv: Any, clover_oo_inv: Any,
         params: Any, argv: Any) -> Any:
-    """由 odd-Schur 向量和 ``b=0`` 块消元重构 full near-null vectors。"""
+    """Reconstruct full near-null vectors from odd-Schur vectors and ``b=0`` block elimination."""
     import torch
     from pyqcu import tools
     from pyqcu.cuda import define, qcu
@@ -2969,7 +2969,7 @@ def _configured_strict_runtime(
         clover_ee: Any, clover_oo: Any, clover_ee_inv: Any,
         clover_oo_inv: Any, *,
         release_setup_before_runtime: bool = False) -> Dict[str, Any]:
-    """创建 fused strict 所需最小 runtime，避免额外 Python Krylov arena。"""
+    """Create the minimal runtime required by fused strict, avoiding an extra Python Krylov arena."""
     import torch
 
     fine_null_source = hierarchy.transfers[0].to_qcu_blocked()
@@ -3042,7 +3042,7 @@ def _close_strict_runtime(runtime: Optional[Mapping[str, Any]]) -> None:
 
 def _seal_pyqcu_hierarchy_runtime(
         hierarchy: Any, torch: Any, device: Any) -> Tuple[Any, Dict[str, Any]]:
-    """保存 setup 诊断后释放已由 C++ runtime 接管的 Python 资产。"""
+    """Save setup diagnostics, then release Python assets already taken over by the C++ runtime."""
     setup_stats = copy.deepcopy(
         getattr(hierarchy, "strict_setup_stats", None))
     allocated_before = int(torch.cuda.memory_allocated(device))
@@ -3394,7 +3394,7 @@ def _run_pyqcu_worker(payload: Mapping[str, Any]) -> Dict[str, Any]:
                     f"expected={expected_null_shape}")
             null_vectors = torch.from_numpy(local_null_np).to(
                 device=device, dtype=complex_dtype).contiguous()
-            # hierarchy 持有 device null vectors；CPU HDF5 arrays 不跨入 setup。
+            # hierarchy holds device null vectors; CPU HDF5 arrays do not cross into setup.
             del gauge_np, source_np, null_np
             from mpi4py import MPI
             hierarchy = StrictMultigrid(
@@ -3446,8 +3446,8 @@ def _run_pyqcu_worker(payload: Mapping[str, Any]) -> Dict[str, Any]:
                 comm=MPI.COMM_WORLD,
                 verbose=False,
             )
-            # hierarchy 已持有输入引用。删除局部别名后，runtime seal 才能真正
-            # 回收 transfer.B/V，而不是只从 hierarchy 对象上解除引用。
+            # hierarchy already holds input references. After deleting local aliases, runtime seal can truly
+            # reclaim transfer.B/V, rather than only dropping references from the hierarchy object.
             del null_vectors
             hierarchy.setup()
             _validate_strict_setup_contract(
@@ -5441,7 +5441,7 @@ def _process_group_exists(process_group: int) -> bool:
 
 
 def _terminate_process_group(process: subprocess.Popen[str], grace_seconds: float = 2.0) -> None:
-    """先 TERM 后 KILL 整个新 session，避免 benchmark 孙进程残留。"""
+    """TERM first, then KILL the entire new session, avoiding leftover benchmark grandchild processes."""
     process_group = process.pid
     try:
         os.killpg(process_group, signal.SIGTERM)
@@ -5468,7 +5468,7 @@ def _terminate_process_group(process: subprocess.Popen[str], grace_seconds: floa
 def run_process_group(
         command: Sequence[str], timeout: float,
         *, env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
-    """运行独立 session，并在超时时终止完整进程组。"""
+    """Run an independent session and terminate the full process group on timeout."""
     started = time.perf_counter()
     process = subprocess.Popen(
         list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -6292,8 +6292,8 @@ def _comparison(document: Mapping[str, Any]) -> Dict[str, Any]:
             reasons.append(f"{side} steady median missing")
 
     if profile == "smoke":
-        # Smoke 只回答“两个后端是否按本次探索配置跑通”；它不构成公平
-        # 性能证据，因此不要求 cache hit、同一 GPU UUID，也绝不产生 speedup。
+        # Smoke only answers "whether both backends run through this exploratory configuration"; it does not constitute fair
+        # performance evidence, so it requires neither cache hit nor identical GPU UUID, and never produces a speedup.
         for error in validate_document(document, allow_planned=True):
             reasons.append(f"document evidence invalid: {error}")
         reasons = list(dict.fromkeys(reasons))
@@ -6383,7 +6383,7 @@ def _comparison(document: Mapping[str, Any]) -> Dict[str, Any]:
             "reasons": ["non-positive timing median"],
             "speedup_pyqcu_over_quda": None,
         }
-    # >1 表示 PyQCU 更快：QUDA wall / PyQCU wall。
+    # >1 means PyQCU is faster: QUDA wall / PyQCU wall.
     return {
         "status": "pass",
         "profile": profile,
@@ -6733,7 +6733,7 @@ def _validate_mg_levels(value: Any, level_count: int, side: str) -> List[str]:
 
 
 def validate_document(document: Mapping[str, Any], *, allow_planned: bool = False) -> List[str]:
-    """轻量内建 schema 校验；不依赖 jsonschema，dry-run 也能执行。"""
+    """Lightweight built-in schema validation; does not depend on jsonschema, so dry-run can also execute it."""
     errors: List[str] = []
     schema = document.get("schema")
     if schema != {"name": SCHEMA_NAME, "version": SCHEMA_VERSION}:
@@ -7409,8 +7409,8 @@ def _run_parent(args: argparse.Namespace) -> Tuple[Dict[str, Any], int]:
                         "resume_stale_input", "; ".join(stale))
                 _compatible(document, previous)
                 document = previous
-                # 恢复 PyQCU partial 后，允许本次补充 QUDA QIO 适配器；这不
-                # 改变 canonical config/input hash，只改变 QUDA 的读取入口。
+                # After resuming PyQCU partial, allow supplementing the QUDA QIO adapter for this run; this does not
+                # change canonical config/input hash, only the QUDA read entry point.
                 document["inputs"]["quda_qio"] = requested_qio
                 document["execution"] = requested_execution
                 document["input_fingerprints"] = current_fingerprints

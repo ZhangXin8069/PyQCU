@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyLaplacianQcu；验证布局、有限值和单位规范离散拉普拉斯。"""
+"""Single-function test: applyLaplacianQcu; validates layout, finite values, and the unit-gauge discrete Laplacian."""
 from __future__ import annotations
 import json
 import os

@@ -1,30 +1,40 @@
 #include "../include/qcu.h"
 #pragma optimize(5)
 namespace qcu {
-// ALGORITHM-NOTE (2026-12-18): BiCGStab 标量/向量更新与特化归约 kernels。
-// 公共约定：
-//   * 所有标量（rho, rho_prev, alpha, beta, omega, tmp0/1, send_tmp,
-//     norm2_tmp, diff2_tmp）驻留在 `device_vals`（LatticeComplex<T> 数组，
-//     槽号见 define.h）；kernel 之间不通过 host scalar 传递，迭代循环内
-//     除明确的停机检查外不做 D2H 同步。
-//   * `bistabcg_give_*` 是设备端标量更新（1 个线程）：1beta/1beta_rp、
-//     1rho_prev、1alpha、1omega、1diff2 对应 BiCGStab 标量递推。
-//   * `bistabcg_give_b_e/b_o/b__o/dest_o` 构造/重建奇偶 Schur 的半场组合
-//     （含 κ 因子；`_LAT_SC_=12` 分量/site、`_lat_4dim_` 读折半后的
-//     parity-compressed 长度）。
-//   * `bistabcg_give_rr/p/s/x_o/r` 与 `give_r_x` 是向量更新；`give_r_x`
-//     把 r=s-ωt 与 x+=αp+ωs 融合成一次遍历；`give_r_x_mixed` 是 c128 解
-//     向量与 c64 Krylov 向量（mixed G40 / MG mixed）的融合更新特化。
-//   * 点积特化：`bistabcg_dot_complete` / `bistabcg_dot_pair_complete`
-//     使用两遍 block 树形归约 + `atomicInc` 完成票（仅用于选最后 block，
-//     不用非确定性浮点 atomicAdd），最后一个 block 按**固定 partial 顺序**
-//     汇总后写入目标；pair 版本一次读出 `left/right0/right1` 同时得到
-//     `<left,right0>` 与 `<left,right1>`（典型 `<t,s>` 与 `<t,t>`），
-//     减少一次全局读和一次同步。比 cublasDot 更适合小/中向量和高频单 rank
-//     循环（见 AGENTS.md 成对/单点积记录）。
-//   * `bistabcg_cast/add/sub_vec` 是 mixed precision 的跨精度镜像搬运/累加。
-// 改动任何标量更新顺序或归约 partial 顺序会改变舍入与迭代数；跨端/跨版本
-// 比较必须用独立真残差与解差（见 docs/kupl_vs_cuda_algorithms_20261114.md §5）。
+// ALGORITHM-NOTE (2026-12-18): BiCGStab scalar/vector updates and specialized
+// reduction kernels.
+// Common conventions:
+//   * All scalars (rho, rho_prev, alpha, beta, omega, tmp0/1, send_tmp,
+//     norm2_tmp, diff2_tmp) reside in `device_vals` (a LatticeComplex<T> array;
+//     slot indices in define.h); kernels do not pass scalars via host, and the
+//     iteration loop performs no D2H synchronization except for explicit
+//     stopping checks.
+//   * `bistabcg_give_*` are device-side scalar updates (1 thread): 1beta/1beta_rp,
+//     1rho_prev, 1alpha, 1omega, 1diff2 correspond to the BiCGStab scalar
+//     recurrences.
+//   * `bistabcg_give_b_e/b_o/b__o/dest_o` construct/reconstruct the odd-even
+//     Schur half-field combinations (including the kappa factor; `_LAT_SC_=12`
+//     components/site, `_lat_4dim_` reads the halved parity-compressed length).
+//   * `bistabcg_give_rr/p/s/x_o/r` and `give_r_x` are vector updates; `give_r_x`
+//     fuses r=s-omega*t and x+=alpha*p+omega*s into a single traversal;
+//     `give_r_x_mixed` is the fused update specialization for the c128 solution
+//     vector and c64 Krylov vectors (mixed G40 / MG mixed).
+//   * Dot-product specialization: `bistabcg_dot_complete` /
+//     `bistabcg_dot_pair_complete` use a two-pass block tree reduction + an
+//     `atomicInc` completion ticket (used only to elect the last block, not
+//     non-deterministic floating-point atomicAdd); the last block sums partials
+//     in **fixed partial order** and writes the result; the pair version reads
+//     `left/right0/right1` once to obtain both `<left,right0>` and
+//     `<left,right1>` (typically `<t,s>` and `<t,t>`), saving one global read
+//     and one synchronization. It is better suited than cublasDot to small/medium
+//     vectors and high-frequency single-rank loops (see AGENTS.md pair/single
+//     dot records).
+//   * `bistabcg_cast/add/sub_vec` are cross-precision mirror copy/accumulate
+//     operations for mixed precision.
+// Changing any scalar update order or reduction partial order changes rounding
+// and iteration counts; cross-backend/cross-version comparisons must use
+// independent true residual and solution differences
+// (see docs/kupl_vs_cuda_algorithms_20261114.md §5).
 template <typename T> __global__ void bistabcg_give_1beta(void *device_vals) {
   LatticeComplex<T> *vals = static_cast<LatticeComplex<T> *>(device_vals);
   vals[_beta_] =

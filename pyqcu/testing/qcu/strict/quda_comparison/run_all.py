@@ -1,9 +1,9 @@
-"""quda_comparison 一键回归闸门：串联本工作区全部核心校验，输出 out/regression.json。
+"""quda_comparison one-shot regression gate: chains all core validations in this workspace, outputting out/regression.json.
 
-用法（source ./env.sh 后，单卡 V100）：
+Usage (after source ./env.sh, single-GPU V100):
   python pyqcu/testing/qcu/strict/quda_comparison/run_all.py [--with-quda]
-默认仅 PyQCU 侧（当前约 30 秒）；--with-quda 追加 quda/PyQUDA 解对照（需 QUDA
-环境与 libquda 可用，当前无调优缓存时约另需 7 分钟）。任一断言失败即 exit 1。
+Default is PyQCU side only (currently ~30 seconds); --with-quda appends quda/PyQUDA solution comparison (requires QUDA
+environment and libquda available; currently ~7 minutes without tuning cache). Any assertion failure exits 1.
 """
 import argparse
 import json
@@ -42,7 +42,7 @@ def check(name, ok, detail):
 
 
 def _quda_process_env():
-    """为 QUDA 子进程显式选择 dev87 的库，隔离 env.sh 的旧库前缀。"""
+    """Explicitly select the dev87 library for the QUDA subprocess, isolating env.sh's old library prefix."""
     env = os.environ.copy()
     install = env.get("QUDA_INSTALL")
     script = HERE / "quda_env.sh"
@@ -62,7 +62,7 @@ def _quda_process_env():
 
 
 def t_clover_solve_and_truth():
-    """G4.1 基线：全求解器解的全算子真相对残差（修复后应 ~1e-7）。"""
+    """G4.1 baseline: full-operator true relative residual of all solver solutions (after fix should be ~1e-7)."""
     lat, m = LAT_DEFAULT, MASS_DEFAULT
     kappa = 1.0 / (2 * m + 8)
     g = load_gauge_h5(lat, m, device="cuda")
@@ -88,7 +88,7 @@ def t_clover_solve_and_truth():
 
 
 def t_mg_end_to_end():
-    """G8/G10 PyQCU MG：解 vs BiCGStab 参考一致性。"""
+    """G8/G10 PyQCU MG: solution vs BiCGStab reference consistency."""
     import subprocess
     out_dir = HERE / "out"
     mg_json = out_dir / "qcu_clover_mg.json"
@@ -122,7 +122,7 @@ def t_mg_end_to_end():
 
 
 def t_component():
-    """G5-G7 组件诊断：Galerkin/正交性阈值断言。"""
+    """G5-G7 component diagnostics: Galerkin/orthogonality threshold assertions."""
     import component_diag
     path = HERE / "out" / "component_diag.json"
     before_ns = path.stat().st_mtime_ns if path.exists() else -1
@@ -144,7 +144,7 @@ def t_component():
 
 
 def t_quda_scaled():
-    """G4.1 双方真实运行与解对照（缩放 m+4 口径）。"""
+    """G4.1 both sides real run and solution comparison (scaled m+4 convention)."""
     import subprocess
     out_dir = HERE / "out"
     solve_json = out_dir / "quda_clover_solve.json"
@@ -180,15 +180,15 @@ def t_quda_scaled():
         return
     check("quda_solve_scaled_agreement", ok, detail)
 
-    # MG 的 QUDA 端解也必须与同一 b、同一布局下的 PyQCU MG 解比较；只
-    # 看求解器迭代数会遗漏 transfer/coarse-op 的系统性布局错误。
+    # QUDA-side MG solution must also be compared against the PyQCU MG solution on the same b and same layout; looking only
+    # at solver iteration counts would miss systematic layout errors in transfer/coarse-op.
     try:
         from run_quda_py import reconstruct_full_b
         qcu_x = reconstruct_full_b(np.load(out_dir / "qcu_clover_mg.npz")["x_eo"])
         quda_x = np.load(out_dir / "quda_clover_mg.npz")["x_scxyzt"]
-        # reconstruct_full_b 返回合并 spin/color 的 [12,X,Y,Z,T]；
-        # PyQUDA 导出保留 [4,3,X,Y,Z,T]。两者是同一内存语义，比较前
-        # 只展开/合并这两个内部自由度，不能把形状差误判为布局差。
+        # reconstruct_full_b returns merged spin/color [12,X,Y,Z,T];
+        # PyQUDA export preserves [4,3,X,Y,Z,T]. They have the same in-memory semantics; before comparison
+        # only expand/merge these two internal degrees of freedom, not misjudge a shape difference as a layout difference.
         if quda_x.ndim == 6 and quda_x.shape[:2] == (4, 3):
             qcu_cmp = qcu_x.reshape(quda_x.shape)
         else:
@@ -218,7 +218,7 @@ def main():
         t_component()
         if args.with_quda:
             t_quda_scaled()
-    except Exception as e:  # noqa: BLE001 —— 闸门需捕获一切并如实报告
+    except Exception as e:  # noqa: BLE001 — gate must catch everything and report faithfully
         check("exception", False, repr(e))
     total = time.perf_counter() - t0
 

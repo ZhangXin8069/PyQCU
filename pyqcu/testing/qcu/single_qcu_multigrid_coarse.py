@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：applyMultigridCoarseDslashQcu 与 Wide 变体的布局/有限值契约。"""
+"""Single-function test: layout/finite-value contracts of applyMultigridCoarseDslashQcu and its Wide variant."""
 from __future__ import annotations
 import json
 import torch

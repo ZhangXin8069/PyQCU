@@ -194,7 +194,7 @@ def test_strict_galerkin_fast_matches_columns_assets_and_matpc():
 
 
 def test_colored_memory_model_bounds_large_e48_block4_geometry_workspace():
-    """较大 E48/block4 几何必须选 colored path，不能分配 K×E 全场。"""
+    """Larger E48/block4 geometry must select the colored path and cannot allocate a K×E full field."""
     common = {
         "coarse_dof": 48,
         "fine_dof": 12,

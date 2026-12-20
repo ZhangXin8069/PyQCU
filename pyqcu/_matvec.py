@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Four-stage multi-field Dslash matvec facade (``pyqcu.matvec``).
 
 The class mirrors :class:`pyqcu.mrhs` (``give -> init -> run -> end``)

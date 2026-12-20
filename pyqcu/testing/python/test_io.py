@@ -1,10 +1,13 @@
-"""HDF5 持久化回归：``save_tensor_h5`` 的往返与可选 chunk/压缩。
+"""HDF5 persistence regression: round-trip and optional chunk/compression for
+``save_tensor_h5``.
 
-覆盖两件事：
+Covers two things:
 
-1. 默认参数与历史行为逐位一致（连续数据集、无压缩），任何调用方都不用改；
-2. 显式 ``chunks``/``compression`` 生效且往返逐位相等——全零/低熵张量的
-   磁盘占用显著下降（LU/源场缓存常是这种形状）。
+1. Default arguments remain bit-identical to historical behavior (contiguous
+   dataset, no compression), so no caller needs to change;
+2. Explicit ``chunks``/``compression`` take effect and round-trip bit-exactly —
+   all-zero/low-entropy tensors use markedly less disk space (LU/source-field
+   caches often have this shape).
 """
 import h5py
 import numpy as np
@@ -14,7 +17,7 @@ from pyqcu.tools._io import load_tensor_h5, save_tensor_h5
 
 
 def test_save_tensor_h5_default_is_contiguous_roundtrip(tmp_path):
-    """默认保存不引入 chunk/压缩，读回与原张量逐位相同。"""
+    """Default save introduces neither chunks nor compression; reading back matches the original tensor bit-for-bit."""
     tensor = (torch.randn(2, 3, 4, 4, 4, 8, dtype=torch.float64)
               + 1j * torch.randn(2, 3, 4, 4, 4, 8, dtype=torch.float64))
     path = tmp_path / "default.h5"
@@ -30,7 +33,7 @@ def test_save_tensor_h5_default_is_contiguous_roundtrip(tmp_path):
 
 
 def test_save_tensor_h5_chunks_and_compression_roundtrip(tmp_path):
-    """显式 chunk + gzip 生效，稀疏张量文件显著变小且数据逐位保留。"""
+    """Explicit chunks + gzip take effect: the sparse tensor file shrinks substantially and data is preserved bit-for-bit."""
     tensor = torch.zeros(4, 3, 8, 8, 8, 16, dtype=torch.complex128)
     tensor[1, 2, 0, 0, 0, 0] = 3.0 - 4.0j
     plain_path = tmp_path / "plain.h5"
@@ -51,7 +54,7 @@ def test_save_tensor_h5_chunks_and_compression_roundtrip(tmp_path):
 
 
 def test_save_tensor_h5_dataset_name_and_dtype(tmp_path):
-    """dataset 名与复数 dtype 原样往返（缓存文件按 dataset 分槽）。"""
+    """Dataset name and complex dtype round-trip unchanged (cache files are slotted by dataset)."""
     tensor = torch.arange(24, dtype=torch.float32).reshape(4, 3, 2, 1, 1, 1)
     path = tmp_path / "named.h5"
     save_tensor_h5(tensor, str(path), dataset="coarse_op")

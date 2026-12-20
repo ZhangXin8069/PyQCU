@@ -1,14 +1,14 @@
-"""小格 CUDA 回归：QUDA 风格 Python transfer/stencil 到 QCU kernel。
+"""Small-lattice CUDA regression: QUDA-style Python transfer/stencil to QCU kernel.
 
-该测试不依赖外部 QUDA 二进制；它用同一个 ``StrictTransfer`` 生成正交化
-基，用合成的 33 点粗算子验证两个边界最容易出错的接口：
+This test does not depend on external QUDA binaries; it uses the same ``StrictTransfer`` to generate orthogonal basis,
+and a synthetic 33-point coarse operator to verify the two interfaces most prone to boundary errors:
 
-* Python ``[spin,color,coarse_spin,nvec,X,Y,Z,T]`` 到 QCU
-  ``[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]``；
-* 目标点位移到 C++ ``sit/hop_nn/hop_diag``，包括粗格尺寸为 2 时的
-  ``+1/-1`` 重合邻点分摊。
+* Python ``[spin,color,coarse_spin,nvec,X,Y,Z,T]`` to QCU
+  ``[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]``;
+* target-point displacement to C++ ``sit/hop_nn/hop_diag``, including when coarse lattice size is 2,
+  ``+1/-1`` coincident neighbor splitting.
 
-运行：
+Run:
 
     source ./env.sh
     pytest -q pyqcu/testing/qcu/strict/quda_comparison/test_strict_transfer_cuda.py
@@ -34,7 +34,7 @@ try:
                                     StrictMatPCOperator, StrictMultigrid,
                                     StrictTransfer)
     from pyqcu.torch.tools._strict_galerkin import build_strict_galerkin_colored
-except (ImportError, OSError) as exc:  # pragma: no cover - 环境相关
+except (ImportError, OSError) as exc:  # pragma: no cover - environment-dependent
     pytest.skip(f"QCU Cython/CUDA 后端不可用: {exc}", allow_module_level=True)
 
 
@@ -92,7 +92,7 @@ def _relative(a, b):
 
 
 def _synthetic_strict_operator(shape, seed):
-    """构造对角占优的 full-coarse ``X+Y``，避免测试依赖 fine Clover。"""
+    """Construct diagonally dominant full-coarse ``X+Y``, avoiding test dependence on fine Clover."""
     dof = 4
     torch.manual_seed(seed)
     metadata_null = torch.randn(2, 2, 2, *shape, dtype=DTYPE)
@@ -147,7 +147,7 @@ def _strict_params(operators, index=0, parity=0, smoother_steps=2):
 
 
 def _bind_strict_assets(set_ptrs, operators, transfers, device):
-    """只驻留运行期必需的 ``V/Yhat/(X,Xinv)``，raw ``Y`` 保持空槽。"""
+    """Retain only runtime-required ``V/Yhat/(X,Xinv)``; raw ``Y`` stays in an empty slot."""
     assets = []
     for transition, operator in enumerate(operators):
         packed = operator.to_qcu_strict_assets(
@@ -197,7 +197,7 @@ def _reference_strict_vcycle(operators, transfers, full_rhs, parity,
 
 
 def _expected_strict_workspace_bytes(operators):
-    # CUDA 实现按 256 B 对齐 complex64 arena 切片。
+    # CUDA implementation slices the complex64 arena in 256 B aligned blocks.
     alignment = 256 // torch.empty((), dtype=DTYPE).element_size()
 
     def aligned(elements):
@@ -284,8 +284,8 @@ def _fine_full_clover_term(shape, even_field, odd_field):
 
 
 def test_strict_transfer_and_stencil_match_qcu_kernels():
-    # 先在 CPU 生成随机输入，再搬到 CUDA；这样也兼容没有对应 PyTorch
-    # architecture kernel 的旧卡，真正需要 GPU kernel 的仅是 QCU/参考运算。
+    # Generate random input on CPU first, then move to CUDA; this also supports old cards without corresponding PyTorch
+    # architecture kernels; the only operations truly requiring GPU kernels are QCU/reference.
     torch.manual_seed(20260831)
     device = torch.device("cuda")
     null = torch.randn(2, 4, 3, *FINE_SHAPE, dtype=DTYPE).to(device)
@@ -305,8 +305,8 @@ def test_strict_transfer_and_stencil_match_qcu_kernels():
     set_ptrs = define.set_ptrs.clone()
     initialized = []
     try:
-        # 每个 C++ 调用使用独立 set_index；这遵守 applyInit/applyEnd 的
-        # 生命周期约定，也避免把两个不同 operation 的 scratch 混用。
+        # Each C++ call uses an independent set_index; this follows the applyInit/applyEnd
+        # lifecycle convention and also avoids mixing scratch from two different operations.
         p_restrict, av = _params(FINE_SHAPE, transfer.coarse_dof,
                                  transfer.coarse_shape, 0)
         p_prolong, _ = _params(FINE_SHAPE, transfer.coarse_dof,
@@ -395,7 +395,7 @@ def test_strict_galerkin_colored_cpu_block_staging_matches_reference():
 
 
 def test_strict_transfer_coarse_and_matpc_match_cuda_kernels():
-    """strict ``P/R``, ``X/Y/Yhat`` 与逐层 MATPC 的逐元素 CUDA 闭环。"""
+    """Elementwise CUDA closed loop for strict ``P/R``, ``X/Y/Yhat``, and per-level MATPC."""
     torch.manual_seed(20260850)
     device = torch.device("cuda")
     null = torch.randn(2, 4, 3, *FINE_SHAPE, dtype=DTYPE).to(device)
@@ -410,8 +410,8 @@ def test_strict_transfer_coarse_and_matpc_match_cuda_kernels():
         E, E, 1, 1, 1, 1).expand(E, E, *shape).clone()
     operator.blocks[(0, 0, 0, 0)] = 1.7 * identity
     for dim in range(4):
-        # extent=2 时 +mu/-mu 是同一 canonical neighbour；materialize
-        # 后只有一个合并 block，_build_links 会把它均分给两个方向。
+        # At extent=2, +mu/-mu are the same canonical neighbor; after materialize
+        # there is only one merged block, and _build_links splits it evenly across the two directions.
         displacement = [0, 0, 0, 0]
         displacement[dim] = 1
         torch.manual_seed(20260851 + dim)
@@ -514,7 +514,7 @@ def test_strict_transfer_coarse_and_matpc_match_cuda_kernels():
 @pytest.mark.parametrize("depth", (1, 2), ids=lambda value: f"depth{value}")
 @pytest.mark.parametrize("parity", (0, 1), ids=lambda value: f"parity{value}")
 def test_strict_recursive_vcycle_matches_reference_and_arena(depth, parity):
-    """递归 coarse V-cycle 应匹配参考，且临时显存遵守 arena 精确预算。"""
+    """Recursive coarse V-cycle should match the reference, and temporary VRAM should obey the exact arena budget."""
     operators, transfers = _strict_hierarchy(depth)
     torch.manual_seed(20260862 + depth)
     full_rhs_cpu = torch.randn(
@@ -559,7 +559,7 @@ def test_strict_recursive_vcycle_matches_reference_and_arena(depth, parity):
         else:
             assert _relative(full_out.cpu(), expected) < 2e-4
     finally:
-        # binding 明确延长资产生命周期到 C++ 同步完成之后。
+        # Binding explicitly extends asset lifetime until C++ synchronization completes.
         assert not binding.closed
         if persistent_initialized:
             qcu.applyMultigridStrictEndQcu(set_ptrs, params)
@@ -569,7 +569,7 @@ def test_strict_recursive_vcycle_matches_reference_and_arena(depth, parity):
 
 
 def test_fine_clover_prepare_and_reconstruct_match_existing_solver():
-    """锚定 odd Schur RHS/重构与现有 Clover BiCGStab 的 κ/奇偶约定。"""
+    """Anchor odd-Schur RHS/reconstruction and existing Clover BiCGStab κ/parity conventions."""
     device = torch.device("cuda")
     shape = FINE_SHAPE
     gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv = (
@@ -612,7 +612,7 @@ def test_fine_clover_prepare_and_reconstruct_match_existing_solver():
 
 
 def test_strict_fine_matpc_nontrivial_clover_matches_python_both_parities():
-    """严格细层归一化 MATPC 必须同时匹配非平凡 Clover 的两种奇偶。"""
+    """Strict fine-level normalized MATPC must match both parities with nontrivial Clover."""
     shape = FINE_SHAPE
     compact = (*shape[:3], shape[3] // 2)
     device = torch.device("cuda")
@@ -658,7 +658,7 @@ def test_strict_fine_matpc_nontrivial_clover_matches_python_both_parities():
 
 
 def test_strict_fused_nontrivial_clover_matches_python_matpc_both_parities():
-    """fused FGMRES 的 Clover RHS prepare/reconstruct 必须双奇偶闭环。"""
+    """Fused FGMRES Clover RHS prepare/reconstruct must close the loop on both parities."""
     shape = FINE_SHAPE
     compact = (*shape[:3], shape[3] // 2)
     device = torch.device("cuda")
@@ -736,7 +736,7 @@ def test_strict_fused_nontrivial_clover_matches_python_matpc_both_parities():
 
 
 def test_cuda_strict_solver_converges_with_bounded_krylov_arena():
-    """完整 fine Schur + strict coarse V-cycle 应收敛且严格服从显存预算。"""
+    """Full fine Schur + strict coarse V-cycle should converge and strictly obey the VRAM budget."""
     shape = FINE_SHAPE
     diagonal = torch.eye(12, dtype=DTYPE).reshape(
         12, 12, 1, 1, 1, 1).expand(12, 12, *shape).clone() * 1.5

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""2 rank 分布式 Laplacian 本征对（原生 KUPL/CUDA 算子）。
+"""2-rank distributed Laplacian eigenpairs (native KUPL/CUDA operators).
 
-流程：每个 rank 持 x 方向的一个 slab（grid=(2,1,1,1)），原生
-``applyLaplacianQcu`` 做域分解；``_laplacian_eigen_mpi`` 用全程全局内积的
-Lanczos 求最低 ``n_conv`` 个 Ritz 对。检验：
+Workflow: each rank holds one slab along x (grid=(2,1,1,1)); native
+``applyLaplacianQcu`` performs the domain decomposition, and
+``_laplacian_eigen_mpi`` uses Lanczos with global inner products throughout to
+find the lowest ``n_conv`` Ritz pairs. Checks:
 
-1. 本征值对解析值（U=I、周期、8^3）：``0``（×3）与
-   ``4*sin^2(pi/8)=0.5857864376269``（×3）；
-2. rank 0 收集全局向量后，用**参考算符**独立重算
-   ``||A v - λ v|| / max(|λ|,1) ≤ 1e-8``；
-3. 全局向量正交归一。
+1. Eigenvalues against analytic values (U=I, periodic, 8^3): ``0`` (x3) and
+   ``4*sin^2(pi/8)=0.5857864376269`` (x3);
+2. After rank 0 gathers the global vectors, the residual is recomputed
+   independently with the **reference operator**:
+   ``||A v - λ v|| / max(|λ|,1) ≤ 1e-8``;
+3. Global vectors are orthonormal.
 
-用法::
+Usage::
 
     srun --mpi=pmix --ntasks=2 python \\
         pyqcu/testing/python/conftest.laplacian_eigen_mpi.py --backend both \\

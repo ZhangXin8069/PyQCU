@@ -1,14 +1,15 @@
-"""C++ CUDA 后端收敛日志解析（clover_multigrid.log）。
+"""C++ CUDA backend convergence log parser (clover_multigrid.log).
 
-整合自 logs/dev78_2/main.py::parse_mg_log/_parse_conv_histories 与
-pyqcu/testing/qcu/multigrid/legacy/reference_benchmark.py::parse_mg_log（4 处内联重复的库级收敛；
-legacy 套件已于 2026-10-15 删除，本模块为其规范位置）。
+Consolidated from logs/dev78_2/main.py::parse_mg_log/_parse_conv_histories and
+pyqcu/testing/qcu/multigrid/legacy/reference_benchmark.py::parse_mg_log (four
+inlined duplicates of library-level convergence parsing; the legacy suite was
+removed on 2026-10-15 and this module is its canonical location).
 
-C++ 端（lattice_clover_multigrid.h）无条件写入：
-  - CONVERGENCE_HISTORY: [r0,r1,...]   逐迭代残差（一次求解一行）
-  - Residual(norm2):(v,...)            逐 V-cycle 残差点
-  - PROF_SECTIONS: k=v(ms) ...         分段耗时剖析
-  - Total iterations: N                总迭代数
+The C++ side (lattice_clover_multigrid.h) unconditionally writes:
+  - CONVERGENCE_HISTORY: [r0,r1,...]   per-iteration residuals (one line per solve)
+  - Residual(norm2):(v,...)            per-V-cycle residual points
+  - PROF_SECTIONS: k=v(ms) ...         per-section timing profile
+  - Total iterations: N                total iteration count
 """
 import os
 import re
@@ -19,10 +20,11 @@ DEFAULT_LOG_PATH = os.path.join(_REPO, 'logs', 'clover_multigrid.log')
 
 
 def parse_mg_log(path: Optional[str] = None) -> Tuple[List[float], Dict[str, float], Optional[int]]:
-    """解析整份日志 → (残差列表, PROF_SECTIONS 字典(ms), 总迭代数)。
+    """Parse the whole log -> (residual list, PROF_SECTIONS dictionary (ms), total iterations).
 
-    残差列表合并两种来源：CONVERGENCE_HISTORY 行取整段（最后一次覆盖），
-    Residual(norm2) 行逐条追加；文件不存在时返回 ([], {}, None)。
+    The residual list merges two sources: each CONVERGENCE_HISTORY line takes the
+    whole segment (the last one wins), and Residual(norm2) lines are appended one
+    by one; when the file does not exist, returns ([], {}, None).
     """
     path = DEFAULT_LOG_PATH if path is None else path
     conv: List[float] = []
@@ -54,11 +56,13 @@ def parse_mg_log(path: Optional[str] = None) -> Tuple[List[float], Dict[str, flo
 
 
 def parse_convergence_histories(path: Optional[str] = None, offset: int = 0) -> Tuple[List[List[float]], int]:
-    """偏移 offset 之后全部 CONVERGENCE_HISTORY → (histories, 新偏移)。
+    """All CONVERGENCE_HISTORY entries after offset -> (histories, new offset).
 
-    增量解析：每次调用从上次返回的新偏移继续，实现逐次求解的残差历史
-    一一对应收集（多线程时每次求解各产生一条）。offset 超过当前文件大小
-    （日志被截断/轮转）时自动从 0 重读。
+    Incremental parsing: each call continues from the new offset returned last
+    time, collecting the residual history of each successive solve in one-to-one
+    correspondence (in multithreaded runs each solve emits one entry).  When
+    offset exceeds the current file size (log truncated/rotated), it automatically
+    re-reads from 0.
     """
     path = DEFAULT_LOG_PATH if path is None else path
     histories: List[List[float]] = []

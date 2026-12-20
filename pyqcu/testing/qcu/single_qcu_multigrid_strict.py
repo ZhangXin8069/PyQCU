@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""单功能测试：Strict coarse/MATPC/prepare/reconstruct/R/P 生命周期与布局。"""
+"""Single-function test: Strict coarse/MATPC/prepare/reconstruct/R/P lifecycle and layout."""
 from __future__ import annotations
 import json
 import torch

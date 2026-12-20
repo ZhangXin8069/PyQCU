@@ -32,15 +32,15 @@ def extraplate4kaon(
         output_path,fit_type,vol_beh
     )->int:
     def func_extrap_kaon(inp, p):     ##fitting function to be fitted ----------------------------------------------------------------------------------
-        clover_info = info_clover.Information_clover() 
-        func = { } 
+        clover_info = info_clover.Information_clover()
+        func = { }
         for i in range(len(channal)):
             alpha = clover_info.setup['alpha'][int(i/3)]
             ylv = inp['m_lv'][i,:]                  #9
             yls = inp['m_ls'][i,:]
             ysv = inp['m_sv'][i,:]
-            yss = inp['m_ss'][i,:]   
-            a   = inp['a'][i,:]   
+            yss = inp['m_ss'][i,:]
+            a   = inp['a'][i,:]
             m_ka = inp['m_ka'][i,:]
             m_pi = inp['m_pi'][i,:]
             L   = inp['L'][i,:]
@@ -52,7 +52,7 @@ def extraplate4kaon(
             elif fit_type=="a2_plus_axalpha":
                 mcor_a =   (1 + p['cmk_alpha']*a*alpha + p['cmk']*a**2 )
             else:
-                print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.") 
+                print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.")
                 raise ValueError
 
             if vol_beh == "Pion":
@@ -85,11 +85,11 @@ def extraplate4kaon(
             inp['m_ss']    = ave_m_ss
             inp['m_sv']    = ave_m_sv
             inp['a']       = ave_arr_a
-            inp['L']       = ave_arr_L 
-            
+            inp['L']       = ave_arr_L
+
             for i in range(len(channal)):
                 key ='m_Ka^2 in '+ inp['cfg_name'][i]
-                oup[key]=numpy.array(inp['m_ka2'][i])                   #np.array([a**2 for a in ])   
+                oup[key]=numpy.array(inp['m_ka2'][i])                   #np.array([a**2 for a in ])
         else:
             inp['m_ka2']   = (gvar.gvar(m_ka[:,:,li],err_m_ka))**2     #11x9
             inp['f_ka']    = gvar.gvar(f_ka[:,:,li],err_f_ka)             #11x9
@@ -100,14 +100,14 @@ def extraplate4kaon(
             inp['m_ss']    = m_ss[:,:,li]
             inp['m_sv']    = m_sv[:,:,li]
             inp['a']       = arr_a[:,:,li]
-            inp['L']       = arr_L[:,:,li] 
+            inp['L']       = arr_L[:,:,li]
 
-            
+
             for i in range(len(channal)):
                 # key ='f_ka in '+ inp['cfg_name'][i]
                 key ='m_Ka^2 in '+ inp['cfg_name'][i]
-                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
-                oup[key]=numpy.array(inp['m_ka2'][i])                   #np.array([a**2 for a in ])   
+                # oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
+                oup[key]=numpy.array(inp['m_ka2'][i])                   #np.array([a**2 for a in ])
         # inp,fit_data = assemble_chipt_data(,quark,sea_quark,aspace_arr,pi,f_pi,cfg_name)
         return inp,oup
     #------------
@@ -180,7 +180,7 @@ def extraplate4kaon(
                 ave_m_lv[ii,3*i+j] = numpy.mean(m_lv[ii,3*i+j,:])
                 ave_m_ss[ii,3*i+j] = numpy.mean(m_ss[ii,3*i+j,:])
                 ave_m_sv[ii,3*i+j] = numpy.mean(m_sv[ii,3*i+j,:])
- 
+
                 err_m_ka[ii,3*i+j] = err_factor*numpy.std(m_ka[ii,3*i+j,:])
                 ave_m_ka[ii,3*i+j] = numpy.mean(m_ka[ii,3*i+j,:])
 
@@ -189,14 +189,14 @@ def extraplate4kaon(
 
 
     #--------------------------------------
-           
+
 
     if fit_type=="a2":
         ini_val_v = {
             'blv':0.9,'bls':0.01,'bsv':2,'bss':0.2,
             'clk':10,'cmk':-5,'cml':1.0
         }
-    elif fit_type=="axalpha": 
+    elif fit_type=="axalpha":
         ini_val_v = {
             'blv':0.9,'bls':0.01,'bsv':2,'bss':0.2,
             'clk':10,'cmk_alpha':-5,'cml':1.0
@@ -246,7 +246,7 @@ def extraplate4kaon(
     if rank==0:
         pickle.dump(dir_res_para,open(f"./{output_path}/func_paras_mka_fit-{fit_type}_volbeh-{vol_beh}.pickle","wb"))
         print(general.get_func_name(),f":save function pameters to [./{output_path}/func_paras_mka_fit-{fit_type}_volbeh-{vol_beh}.pickle]")
-        para_keys = ini_val_v.keys() 
+        para_keys = ini_val_v.keys()
         result_para = {}
         print("\n")
         for k in para_keys:
@@ -257,14 +257,14 @@ def extraplate4kaon(
                 end=""
             )
         print("\n")
-    if root:        
+    if root:
         print(general.get_func_name(),":finished successfully!","\n","<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<")
     return 0
 
 
 
 #----------------------------------------------------------------------------------------------------------------------------
-def func_ka_vs_qm(        
+def func_ka_vs_qm(
         MPI_comm,
         channel: list,
         cfg_name_arr: list,
@@ -304,7 +304,7 @@ def func_ka_vs_qm(
                     10,
                     10,
                     alattice_Boots[i],
-                    999999  
+                    999999
                 ),
                 )
         return (gvar.gvar(numpy.mean(mk_boots),numpy.std(mk_boots)))**0.5
@@ -334,29 +334,29 @@ def func_ka_vs_qm(
                 alpha = 0.2234
             mcor_a =   ( 1 + p_single['cmk_alpha'].mean * dir_phys['a']*alpha+ p_single['cmk'].mean*dir_phys['a']**2)
         else:
-            print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.") 
+            print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.")
             raise ValueError
 
         if dir_phys['L']<999:
             if vol_beh == "Pion":
                 mcor_ml_v = (
                               1 + p_single['clk'].mean*dir_phys['mlv']
-                                + p_single['cml'].mean*numpy.exp(-dir_phys['m_pi']*dir_phys['L']/0.1973 ) 
+                                + p_single['cml'].mean*numpy.exp(-dir_phys['m_pi']*dir_phys['L']/0.1973 )
                             )
             elif vol_beh =="Kaon":
-                mcor_ml_v = ( 
-                              1 + p_single['clk'].mean*dir_phys['mlv'] 
-                                + p_single['cml'].mean*numpy.exp(-dir_phys['m_ka']*dir_phys['L']/0.1973 ) 
+                mcor_ml_v = (
+                              1 + p_single['clk'].mean*dir_phys['mlv']
+                                + p_single['cml'].mean*numpy.exp(-dir_phys['m_ka']*dir_phys['L']/0.1973 )
                             )
         else:
-            mcor_ml_v = (  1 + p_single['clk'].mean*dir_phys['mlv'] ) 
+            mcor_ml_v = (  1 + p_single['clk'].mean*dir_phys['mlv'] )
 
         mcor = mcor_a * mcor_ml_v
-        
+
         mk2 = (
             (
-                p_single['blv'].mean*dir_phys['mlv']  + p_single['bls'].mean*dir_phys['mls']  
-              + p_single['bsv'].mean*dir_phys['msv']  + p_single['bss'].mean*dir_phys['mss'] 
+                p_single['blv'].mean*dir_phys['mlv']  + p_single['bls'].mean*dir_phys['mls']
+              + p_single['bsv'].mean*dir_phys['msv']  + p_single['bss'].mean*dir_phys['mss']
             )\
             *mcor
         )
@@ -381,7 +381,7 @@ def func_ka_vs_qm(
         return (statistics_data(mk2_boots))**(0.5)
 
     def tran_data2dir(mlv,mls,msv,mss,m_ka,m_pi,a,L):
-        dir_mka ={    } 
+        dir_mka ={    }
         dir_mka['mlv']  = mlv
         dir_mka['mls']  = mls
         dir_mka['msv']  = msv
@@ -390,12 +390,12 @@ def func_ka_vs_qm(
         dir_mka['m_pi'] = m_pi
         dir_mka['a']    = a
         dir_mka['L']    = L
-        return dir_mka 
-       
+        return dir_mka
+
 
 
     ##---------------------------------------------------------------------------------------------------------
-        
+
     ##---------------------------------------------------------------------------------------------------------
     rank    = MPI_comm.Get_rank()
     root = (rank==0)
@@ -471,7 +471,7 @@ def func_ka_vs_qm(
     for k in list(dir_paras[0].keys()):
         print("{:^15}".format(statistics_data(numpy.array([dir_paras[i][k].mean for i in range(len(dir_paras))] ) )),end="")
     print("")
-    
+
     statistic = len(dir_paras)
     print(general.get_func_name(),"<blv+bls>=",statistics_data(numpy.array([dir_paras[i]['bls'].mean + dir_paras[i]['blv'].mean for i in range(statistic) ])))
     print(general.get_func_name(),"<bsv+bss>=",statistics_data(numpy.array([dir_paras[i]['bss'].mean + dir_paras[i]['bsv'].mean for i in range(statistic) ])))
@@ -492,7 +492,7 @@ def func_ka_vs_qm(
     print(general.get_func_name(),":load file -",'[',load_para_path,']')
     arr_m_l_phy = pickle.load(open(load_para_path,"rb"))
     m_l_phy  = gvar.gvar(numpy.mean(arr_m_l_phy),numpy.std(arr_m_l_phy))
-    
+
 
     err_fac = (statistic/(statistic-1))**(0.5)
 
@@ -526,22 +526,22 @@ def func_ka_vs_qm(
     ##plot sqm vs kaon ------------------------------------------------------------------------------------
     mk2_y_plot_list = []
     s_x_plot_arr   = numpy.linspace(start=0.080,stop=0.115,num=200)
-    
+
     a_boots_ens11 = include.include_err4z.lattice_bootstrp(nB=4000,read=1,write=0)
     for a_order in [0,6,10]:
-        mk2_y_plot_arr = numpy.array([ 
+        mk2_y_plot_arr = numpy.array([
             plot_xy_sqm2mk(
                 p_dir_Boost=dir_paras,
                 ml_Boots=arr_m_l_phy,
                 ms=s_x_plot_arr[i],
                 # alattice_Boots= numpy.mean(a_boots_ens11[a_order,:])*numpy.ones_like(a_boots_ens11[a_order,:])
                 alattice_Boots= a_boots_ens11[a_order,:]
-            ) 
+            )
                 for i in range(s_x_plot_arr.shape[0])
         ])
         mk2_y_plot_list.append(mk2_y_plot_arr)
     #continuun case
-    mk2_y_plot_arr = numpy.array([ 
+    mk2_y_plot_arr = numpy.array([
         plot_xy_sqm2mk(
             p_dir_Boost=dir_paras,ml_Boots=arr_m_l_phy, ms=s_x_plot_arr[i],
             alattice_Boots=numpy.zeros_like(arr_m_l_phy)
@@ -567,7 +567,7 @@ def func_ka_vs_qm(
                                     m_sv[ens,3*i+j,k],
                                     m_ka=1000.0,m_pi=1000.0,
                                     a=arr_a[ens,3*i+j,k],
-                                    L=10000000.0)   
+                                    L=10000000.0)
                                     for k in range(m_sv[ens,3*i+j,:].shape[0])
                             ],
                             dir_phys2_1d = [
@@ -580,7 +580,7 @@ def func_ka_vs_qm(
                                     m_pi=m_pi[ens,3*i+j,k],
                                     a=arr_a[ens,3*i+j,k],
                                     L=arr_L[ens,3*i+j,k]
-                                ) 
+                                )
                                 for k in range( m_sv[ens,3*i+j,:].shape[0] )
                             ]
 
@@ -602,7 +602,7 @@ def func_ka_vs_qm(
         output_path=output_path,
         fit_type=fit_type, vol_beh=vol_beh
     )
-    if root:        
+    if root:
         print(general.get_func_name(),":finished successfully!","\n","<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<")
     return 0
 
@@ -614,7 +614,7 @@ def plot_mk2_vs_lattice(
         data_ori_s,data_ori_k,
         output_path,fit_type,vol_beh
     ):
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小    
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     size = [0.13,0.15,0.82,0.8]       ##left,buttom, wide ,high
     ax = plt.axes(size)
     colors = ["red","blue","green","black"]
@@ -622,16 +622,16 @@ def plot_mk2_vs_lattice(
     lines  = [':','-.','--','-']
     alphas = [0.1,0.1,0.1,0.1]
     for i in range(4):
-        ax.fill_between( 
-            x_band1, 
+        ax.fill_between(
+            x_band1,
             [(a.mean-a.sdev) for a in y_band1_list[i]],
             [(a.mean+a.sdev) for a in y_band1_list[i]],
             alpha=alphas[i],
             color=colors[i],
         )
         if i==3:
-            ax.plot(      
-                x_band1, 
+            ax.plot(
+                x_band1,
                 [a.mean for a in y_band1_list[i]],
                 color=colors[i],
                 linewidth=3,
@@ -639,8 +639,8 @@ def plot_mk2_vs_lattice(
                 label=labels[i]
             )
         else:
-            ax.plot(      
-                x_band1, 
+            ax.plot(
+                x_band1,
                 [a.mean for a in y_band1_list[i]],
                 color=colors[i],
                 linewidth=3,
@@ -677,9 +677,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.1053fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.1053fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -691,9 +691,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.0775fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0775fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -705,9 +705,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -719,9 +719,9 @@ def plot_mk2_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        # label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        # label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -736,32 +736,32 @@ def plot_mk2_vs_lattice(
                     frameon=False,
                     fontsize=25,ncol=1)
 
-    plt.grid(False) 
-    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$m_{K}$(GeV)',fontsize=35,labelpad = 3)	# x轴标题
-    
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$m_{K}$(GeV)',fontsize=35,labelpad = 3)	# x-axis title
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=5,length=12) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=5,length=12) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=3, length=8)##设置副刻度
+        direction="in",
+        width=3, length=8)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(fontsize=30)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     # plt.gca().set( xlim=(0, 25))
     # plt.gca().set( ylim=(0, 0.13))
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)
@@ -793,15 +793,15 @@ def extraplate4f_ka(
         vol_beh
     )->int:
     def func_extrap_f_ka(inp, p):     ##fitting function to be fitted ----------------------------------------------------------------------------------
-        clover_info = info_clover.Information_clover() 
-        func = { } 
+        clover_info = info_clover.Information_clover()
+        func = { }
         for i in range(len(channal)):
             alpha = clover_info.setup['alpha'][int(i/3)]
             ylv = inp['m_lv'][i,:]                  #9
             yls = inp['m_ls'][i,:]
             ysv = inp['m_sv'][i,:]
-            yss = inp['m_ss'][i,:]   
-            a   = inp['a'][i,:]   
+            yss = inp['m_ss'][i,:]
+            a   = inp['a'][i,:]
             m_ka = inp['m_ka'][i,:]
             m_pi = inp['m_pi'][i,:]
             L   = inp['L'][i,:]
@@ -826,7 +826,7 @@ def extraplate4f_ka(
                 * mcor
                 # *( 1 + p['cfk']*a**2  + p['cfl']*numpy.exp(-m_ka*L/0.1973) )
             )
-            
+
         return func
 
     def assemble_data(li,ave):                    #--------------------------------------------------------------------------------------------------------
@@ -842,11 +842,11 @@ def extraplate4f_ka(
             inp['m_ss']    = ave_m_ss
             inp['m_sv']    = ave_m_sv
             inp['a']       = ave_arr_a
-            inp['L']       = ave_arr_L 
-            
+            inp['L']       = ave_arr_L
+
             for i in range(len(channal)):
                 key ='f_ka in '+ inp['cfg_name'][i]
-                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
+                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
         else:
             # lat2Gev = 0.1973/ave_arr_a
             # inp['m_ka2']   = (gvar.gvar(m_ka[:,:,list],err_m_ka))**2     #11x9
@@ -859,13 +859,13 @@ def extraplate4f_ka(
             inp['m_ss']    = m_ss[:,:,li]
             inp['m_sv']    = m_sv[:,:,li]
             inp['a']       = arr_a[:,:,li]
-            inp['L']       = arr_L[:,:,li] 
+            inp['L']       = arr_L[:,:,li]
             # inp['L']       = ave_arr_L
 
-            
+
             for i in range(len(channal)):
                 key ='f_ka in '+ inp['cfg_name'][i]
-                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])   
+                oup[key]=numpy.array(inp['f_ka'][i])                   #np.array([a**2 for a in ])
         # inp,fit_data = assemble_chipt_data(,quark,sea_quark,aspace_arr,pi,f_pi,cfg_name)
         return inp,oup
     #-----------------------------------------------------------------------------------------------------
@@ -954,7 +954,7 @@ def extraplate4f_ka(
             'df':0.130,'dlv':0.2,'dls':0.1,'dsv':0.2,'dss':0.1,
             'cfk':0.1,'cfl':0.1,
         }
-    elif fit_type=="axalpha": 
+    elif fit_type=="axalpha":
         ini_val_v = {
             'df':0.130,'dlv':0.2,'dls':0.1,'dsv':0.2,'dss':0.1,
             'cfk_alpha':0.1,'cfl':0.1,
@@ -1020,7 +1020,7 @@ def extraplate4f_ka(
         paras_f_ka_path = f"./{output_path}/func_paras_f_ka_fit-{fit_type}_volbeh-{vol_beh}.pickle"
         pickle.dump(dir_res_para,open(paras_f_ka_path,"wb"))
         print(general.get_func_name(),f":save function pameters of decay cons vs quark mass to [{paras_f_ka_path}]")
-        para_keys = ini_val_v.keys() 
+        para_keys = ini_val_v.keys()
         result_para = {}
         print("\n")
         print(general.get_func_name(),f":the parameters is as follows:")
@@ -1033,7 +1033,7 @@ def extraplate4f_ka(
             )
         print("\n")
 
-    if root:        
+    if root:
         print(general.get_func_name(),":finished successfully!","\n","<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<")
         print("\n")
 
@@ -1042,7 +1042,7 @@ def extraplate4f_ka(
 
 
 #----------------------------------------------------------------------------------------------------------------------------
-def func_fk_vs_qm(        
+def func_fk_vs_qm(
         channel: list,
         cfg_name_arr: list,
         data_l_chifit:list , data_s_chifit:list,data_k_chifit:list,
@@ -1082,7 +1082,7 @@ def func_fk_vs_qm(
                 alpha = 0.2234
             mcor_a =   ( 1 + p_single['cfk_alpha'].mean*dir_phys['a']*alpha + p_single['cfk'].mean*dir_phys['a']**2)
         else:
-            print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.") 
+            print(general.get_func_name(), f"there is no {fit_type} case, please check fit_type.")
             raise ValueError
 
         if dir_phys['L']<999:
@@ -1091,8 +1091,8 @@ def func_fk_vs_qm(
             elif vol_beh =="Kaon":
                 mcor_v = ( 1 + p_single['cfl'].mean*numpy.exp(-dir_phys['m_ka']*dir_phys['L']/0.1973 ) )
         else:
-            mcor_v = 1 
-        
+            mcor_v = 1
+
         mcor = mcor_a * mcor_v
 
         m_s_phys = 0.0976
@@ -1122,7 +1122,7 @@ def func_fk_vs_qm(
                     ms,
                     m_ka=1000,m_pi=1000,
                     a=alattice,
-                    L=9999999) 
+                    L=9999999)
             )
         return gvar.gvar(numpy.mean(f_ka_boots),numpy.std(f_ka_boots))
     ##---------------------------------------------------------------------------------------------------------
@@ -1146,25 +1146,25 @@ def func_fk_vs_qm(
         return statistics_data(fka_boots)
     ##---------------------------------------------------------------------
     def fka_data_boost(p_1D,arr_dir):
-        stats = len(p_1D) 
+        stats = len(p_1D)
         fka_boots = numpy.array([0.0 for i in range(stats)])
         fka_boots = numpy.array([
-            func_sqm2fka_tot(p_1D[i],arr_dir[i]) 
+            func_sqm2fka_tot(p_1D[i],arr_dir[i])
             for i in range(stats)
         ])
         return statistics_data(fka_boots)
-        
+
     def fka_data_boost_arr(p_1D,arr_dir):
-        stats = len(p_1D) 
+        stats = len(p_1D)
         fka_boots = numpy.array([0.0 for i in range(stats)])
         fka_boots = numpy.array([
-            func_sqm2fka_tot(p_1D[i],arr_dir[i]) 
+            func_sqm2fka_tot(p_1D[i],arr_dir[i])
             for i in range(stats)
         ])
         return fka_boots
 
     def tran_data2dir(mlv,mls,msv,mss,m_ka,m_pi,a,L):
-        dir_fka ={} 
+        dir_fka ={}
         dir_fka['msv']  = msv
         dir_fka['mss']  = mss
         dir_fka['mlv']  = mlv
@@ -1173,7 +1173,7 @@ def func_fk_vs_qm(
         dir_fka['m_pi'] = m_pi
         dir_fka['a']    = a
         dir_fka['L']    = L
-        return dir_fka 
+        return dir_fka
 
     ##---------------------------------------------------------------------------------------------------------
 
@@ -1257,7 +1257,7 @@ def func_fk_vs_qm(
     for k in list(dir_paras[0].keys()):
         print("{:^15}".format(statistics_data(numpy.array([dir_paras[i][k].mean for i in range(len(dir_paras))] ) )),end="")
     print("")
-    
+
     load_para_path = f"./{output_path}/m_l_sol_fit-{fit_type}.pickle"
     print(general.get_func_name(),f":load file:[{load_para_path}]")
     arr_m_l_phy = pickle.load(open(load_para_path,"rb"))
@@ -1269,7 +1269,7 @@ def func_fk_vs_qm(
 
     s_x_plot_arr   = numpy.linspace(start=0.080,stop=0.115,num=200)
     for a in [0.10530,0.07746,0.05187,0]:
-        fka_y_plot_arr = numpy.array([ 
+        fka_y_plot_arr = numpy.array([
             plot_xy_sqm2fka(
                 p_dir_Boost=dir_paras,
                 ml_Boots=arr_m_l_phy,
@@ -1294,7 +1294,7 @@ def func_fk_vs_qm(
                                     m_sv[ens,3*i+j,k],
                                     m_ka=1000.0,m_pi=1000.0,
                                     a=arr_a[ens,3*i+j,k],L=1000.0
-                                ) 
+                                )
                                 for k in range(m_sv[ens,3*i+j,:].shape[0])
                             ],
                             dir_phys2_1d = [
@@ -1306,7 +1306,7 @@ def func_fk_vs_qm(
                                     m_ka=m_ka[ens,3*i+j,k],
                                     m_pi=m_pi[ens,3*i+j,k],
                                     a=arr_a[ens,3*i+j,k],L=arr_L[ens,3*i+j,k]
-                                ) 
+                                )
                                 for k in range(m_sv[ens,3*i+j,:].shape[0] )
                             ]
                 )   #
@@ -1320,8 +1320,8 @@ def func_fk_vs_qm(
             arr_dir = [
                 tran_data2dir(
                     m_udsl_boots['l'][i],
-                    m_udsl_boots['l'][i], 
-                    m_udsl_boots['s'][i], 
+                    m_udsl_boots['l'][i],
+                    m_udsl_boots['s'][i],
                     m_udsl_boots['s'][i],
                     m_ka=1000, m_pi=1000,
                     a=0.0,L=10000)  for i in range(m_udsl_boots['s'].shape[0]) ]
@@ -1333,8 +1333,8 @@ def func_fk_vs_qm(
         arr_dir = [
             tran_data2dir(
                 m_udsl_boots['u'][i],
-                m_udsl_boots['l'][i], 
-                m_udsl_boots['s'][i], 
+                m_udsl_boots['l'][i],
+                m_udsl_boots['s'][i],
                 m_udsl_boots['s'][i],
                 m_ka=1000,m_pi=1000,
                 a=0.0,L=10000
@@ -1345,15 +1345,15 @@ def func_fk_vs_qm(
         arr_dir = [
             tran_data2dir(
                 m_udsl_boots['u'][i],
-                m_udsl_boots['l'][i], 
-                m_udsl_boots['s'][i], 
+                m_udsl_boots['l'][i],
+                m_udsl_boots['s'][i],
                 m_udsl_boots['s'][i],
                 m_ka=1000,m_pi=1000,
                 a=0.0,L=10000
             ) for i in range(m_udsl_boots['s'].shape[0]) ]
         )
     print(general.get_func_name(),f":read F_\pi data from [{output_path}/F_pi_sol_fit-{fit_type}.pickle]")
-    f_pi_sol_boost = (2**0.5)*pickle.load(open(f"{output_path}/F_pi_sol_fit-{fit_type}.pickle",'rb')) 
+    f_pi_sol_boost = (2**0.5)*pickle.load(open(f"{output_path}/F_pi_sol_fit-{fit_type}.pickle",'rb'))
     general.cprint(
         general.get_func_name(),
         ":f_K+- = ",f_k,
@@ -1365,18 +1365,18 @@ def func_fk_vs_qm(
         arr_dir = [
             tran_data2dir(
                 m_udsl_boots['d'][i],
-                m_udsl_boots['l'][i], 
-                m_udsl_boots['s'][i], 
+                m_udsl_boots['l'][i],
+                m_udsl_boots['s'][i],
                 m_udsl_boots['s'][i],
                 m_ka=1000, m_pi=1000,
                 a=0.0,L=10000) for i in range(m_udsl_boots['s'].shape[0]) ]
-    ) 
+    )
     print(general.get_func_name(),":f_K0 = ",f_k)
 
     plot_fka_vs_lattice(
         channal,
         x_band1=s_x_plot_arr,y_band1_list = fka_y_plot_list,
-        data_ori_s=numpy.array([[statistics_data(m_sv[ens,i,:])  for i in range(9)] for ens in range(len(channal))]),  
+        data_ori_s=numpy.array([[statistics_data(m_sv[ens,i,:])  for i in range(9)] for ens in range(len(channal))]),
         data_ori_k = corr_fka,
         output_path=output_path,
         fit_type=fit_type,
@@ -1400,7 +1400,7 @@ def plot_fka_vs_lattice(
     import matplotlib
     import matplotlib.pyplot as plt
     from matplotlib import style
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小    
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     size = [0.13,0.15,0.82,0.8]       ##left,buttom, wide ,high
     ax = plt.axes(size)
     colors = ["red","blue","green","black"]
@@ -1408,16 +1408,16 @@ def plot_fka_vs_lattice(
     lines  = [':','-.','--','-']
     alphas = [0.1,0.1,0.1,0.1]
     for i in range(4):
-        ax.fill_between( 
-            x_band1, 
+        ax.fill_between(
+            x_band1,
             [(a.mean-a.sdev) for a in y_band1_list[i]],
             [(a.mean+a.sdev) for a in y_band1_list[i]],
             alpha=alphas[i],
             color=colors[i],
         )
         if i==3:
-            ax.plot(      
-                x_band1, 
+            ax.plot(
+                x_band1,
                 [a.mean for a in y_band1_list[i]],
                 color=colors[i],
                 linewidth=3,
@@ -1425,8 +1425,8 @@ def plot_fka_vs_lattice(
                 label=labels[i]
             )
         else:
-            ax.plot(      
-                x_band1, 
+            ax.plot(
+                x_band1,
                 [a.mean for a in y_band1_list[i]],
                 color=colors[i],
                 linewidth=3,
@@ -1462,9 +1462,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.1053fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.1053fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1476,9 +1476,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.0775fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0775fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1490,9 +1490,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1504,9 +1504,9 @@ def plot_fka_vs_lattice(
                         ecolor=color,
                         linewidth=0 ,elinewidth=3,
                         marker=marker, markersize=10,color=color,
-                        # label = f"a=0.0519fm",    
-                        capthick=5,                                                             # 误差帽宽度
-                        capsize=5,                                                              # 误差帽大小
+                        # label = f"a=0.0519fm",
+                        capthick=5,                                                             # Error cap width
+                        capsize=5,                                                              # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle=fillstyle
@@ -1523,32 +1523,32 @@ def plot_fka_vs_lattice(
                     fontsize=25,
                     ncol=1)
 
-    plt.grid(False) 
-    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$f_{K}$(GeV)',fontsize=35,labelpad = 3)	# x轴标题
-    
-    ax.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$m_{s}(GeV)$',fontsize=35,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$f_{K}$(GeV)',fontsize=35,labelpad = 3)	# x-axis title
+
+    ax.tick_params(axis='both',colors='black'), ## Set axis colors
     ax.tick_params( which='major',
         direction='in',
-        width=5,length=12) ##设置主刻度
-    ax.minorticks_on()    ##开启副刻度
-    ax.tick_params(axis="both", 
+        width=5,length=12) ## Set major ticks
+    ax.minorticks_on()    ## Enable minor ticks
+    ax.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=3, length=8)##设置副刻度
+        direction="in",
+        width=3, length=8)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(numpy.linspace(start=0.14,stop=0.16,num=5),fontsize=30)
-    # plt.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    # plt.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    # plt.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    # plt.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     # plt.gca().set( xlim=(0, 25))
     # plt.gca().set( ylim=(0, 0.13))
 
-    ax.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax.spines['bottom'].set_linewidth(bwith)
     ax.spines['left'].set_linewidth(bwith)
     ax.spines['top'].set_linewidth(bwith)

@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Shared compact-Schur adapter for the CUDA/KUPL flat QCU ABI."""
 
 from __future__ import annotations

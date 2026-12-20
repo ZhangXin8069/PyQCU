@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""汇总本目录中的 PyQCU CUDA-C++ MultiGrid 实测结果。"""
+"""Summarize the PyQCU CUDA-C++ MultiGrid measurement results in this directory."""
 
 from __future__ import annotations
 
@@ -57,8 +57,8 @@ def cpp_stats(text: str):
     if not iterations:
         iterations = [int(v) for v in re.findall(
             r"Mixed-precision BiCGStab: ([0-9]+) fine iterations", text)]
-    # 标准性能块的 ``Total time`` 精度更高；混合精度路径没有该行时，
-    # 再回退到 ``MG ... solve=...ms``。
+    # The standard performance block's ``Total time`` is more precise; when the mixed-precision path lacks that line,
+    # fall back to ``MG ... solve=...ms``.
     solves = times or solve_ms
     return solves, iterations
 
@@ -158,7 +158,7 @@ memory_map = {
     "current_3l_f": "mg_3l_f",
 }
 
-# 单次参数矩阵。
+# Single-run parameter matrix.
 for path in sorted(ROOT.glob("current_*.stdout")):
     if path.name in {"current_bistabcg.stdout", "current_multigpu.stdout",
                      "current_mpi_np2.stdout", "current_mpi_np4.stdout"}:
@@ -212,7 +212,7 @@ for row in rows:
     if row["run_group"] == "scan_small_single" and not row["warm_start"]:
         row["speedup_vs_l1_wall"] = small_l1 / row["wall_s"]
 
-# 固定 cmi=15 的三次严格重复。
+# Three strict repeats with fixed cmi=15.
 strict_root = ROOT / "strict_cmi15_8x8x8x16"
 strict_labels = {"l1": "strict_l1", "2l_mr": "strict_2l_mr", "3l_f": "strict_3l_f"}
 strict_rows = []
@@ -262,7 +262,7 @@ for row in strict_rows:
     row["speedup_vs_l1_wall"] = strict_l1_wall / row["wall_s"]
     row["speedup_vs_bistabcg_solve"] = strict_l1_solve / row["solve_s"]
 
-# 多格点单次运行；显存来自同配置独立监测运行。
+# Single runs across multiple lattices; VRAM comes from independent monitoring runs with the same configuration.
 lattice_rows = []
 for path in sorted(ROOT.glob("lattice_*/*/stdout.txt")):
     if path.parent.name == "bistabcg":
@@ -310,7 +310,7 @@ for lat in sorted({r["lattice"] for r in lattice_rows}):
         if row["lattice"] == lat:
             row["speedup_vs_l1_wall"] = baseline / row["wall_s"]
 
-# 独立 BiStabCG 基线（仅用其后端计时；未把它混成 L1 算法基线）。
+# Independent BiStabCG baseline (only its backend timing is used; it is not mixed into the L1 algorithm baseline).
 baseline_specs = [
     ("8x8x8x16", "small_bistabcg", ROOT / "peak_v100_8x8x8x16/bistabcg"),
     ("16x16x16x16", "lat16_bistabcg", ROOT / "peak_v100_large/lat16_bistabcg"),
@@ -337,7 +337,7 @@ for row in rows:
     if baseline and finite(solve) and row.get("levels", 0) > 0:
         row["speedup_vs_bistabcg_solve"] = baseline / solve
 
-# MultiGpu：目标卡峰值与全机同时峰值都记录。
+# MultiGpu: both the target-card peak and the simultaneous whole-machine peak are recorded.
 multi_specs = [
     ("single_v100", "V100", {2}),
     ("single_p100", "P100", {0}),
@@ -380,7 +380,7 @@ p100x2 = next(r for r in multi_rows if r["label"] == "p100x2")
 p100x2["throughput_scale_vs_single_p100"] = 2 * single_p100["solve_s"] / p100x2["solve_s"]
 p100x2["speedup_vs_l1_wall"] = single_p100["solve_s"] / p100x2["solve_s"]
 
-# MPI 路径：rank 共享同一 V100，故明确标为非扩展性数据。
+# MPI path: ranks share the same V100, so this is explicitly marked as non-scaling data.
 single_rank_wall = next(r["wall_s"] for r in rows if r["label"] == "current_2l_cg_v")
 for np, grid in ((2, "1x1x1x2"), (4, "1x1x2x2")):
     directory = ROOT / "mpi" / f"np{np}"
@@ -407,8 +407,8 @@ for np, grid in ((2, "1x1x1x2"), (4, "1x1x2x2")):
                   str((directory / "memory.tsv").relative_to(REPO)),
     })
 
-# logs/*.txt 指向的历史性能证据：保留版本演进，不与本轮中位数混算。
-# 迁移前路径位于 pyqcu/testing/logs；当前归档路径位于仓库 logs/ 下。
+# Historical performance evidence pointed to by logs/*.txt: preserve version evolution and do not mix it into this round's median.
+# Before migration the path was pyqcu/testing/logs; the current archive path is under repository logs/.
 historical_candidates = {
     "multi_gpu": (
         REPO / "pyqcu/testing/logs/multigrid/benchmarks/multi_gpu/bench_out.txt",

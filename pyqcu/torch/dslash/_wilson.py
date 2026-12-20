@@ -8,22 +8,27 @@ back.  The four-direction boundary phase is applied through the same
 ``boundary_phase`` argument as the native backends.
 """
 # BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
-# 离散算符本身与原生两端逐项相同：
+# The discrete operator itself matches the native backends term by term:
 #   M_hoppu = -kappa/u_0 * [(1 - gamma_mu) U_mu(x) delta_{x+mu}
 #                          + (1 + gamma_mu) U_mu^dag(x-mu) delta_{x-mu}]
-# gamma 基来自公共 pyqcu.lattice（CUDA 线程内展开、KUPL gamma 预投影到 2x3 复向量
-# 做 18 MAC/direction，均由此同一代数导出）。boundary_phase 也与 QUDA/CUDA/KUPL
-# 一致：把全局边界处的 link 取负（wrap slice 上乘 -1），不是另加相位因子。
-# Torch 的差异在实现层：
-#   * Torch 在 hopping 初始化时一次性生成 [12,12,x,y,z,t] 的稠密 hopping 矩阵，
-#     之后用 torch.einsum("Ss,sCxyzt->SCxyzt", ...) 逐方向收缩；原生 CUDA/KUPL
-#     在 dslash 调用内按 site 即时乘 gauge（CUDA 元数据只存 6 个复数 gauge，
-#     KUPL 存 9 个复数 + site-lane SIMD）。
-#   * 因此同一场/同一 gauge 下 Torch 的 hopping 输出与原生只保证舍入级一致
-#     （但比完整 Clover dslash 更敏感于求和顺序）；若与原生 matvec 对拍不一致，
-#     先核对 kappa/u_0 的标量精度（下一个注释）、boundary_phase 是否一致、以及
-#     U 的 [3,3,4,x,y,z,t] 轴约定，而不是先怀疑 gamma 代数。
-# 详见 docs/kupl_vs_cuda_algorithms_20261114.md §3。
+# The gamma basis comes from shared pyqcu.lattice (CUDA expands in-thread; KUPL
+# pre-projects gamma to 2x3 complex vectors for 18 MAC/direction; both are
+# derived from this same algebra). boundary_phase also matches QUDA/CUDA/KUPL:
+# links at the global boundary are negated (multiplied by -1 on the wrap slice),
+# not given an extra phase factor.
+# Torch differs at the implementation level:
+#   * Torch builds dense [12,12,x,y,z,t] hopping tensors during hopping
+#     initialization, then contracts per direction with
+#     torch.einsum("Ss,sCxyzt->SCxyzt", ...); native CUDA/KUPL multiply by the
+#     gauge field per site inside the dslash call (CUDA metadata stores only 6
+#     complex gauges, KUPL stores 9 complex values + site-lane SIMD).
+#   * Thus for the same field/gauge, Torch hopping output is only guaranteed to
+#     agree with native at the rounding level (though more sensitive to
+#     summation order than the full Clover dslash); if matvec cross-checks
+#     against native disagree, first check kappa/u_0 scalar precision (next
+#     comment), boundary_phase consistency, and the U [3,3,4,x,y,z,t] axis
+#     convention before suspecting gamma algebra.
+# See docs/kupl_vs_cuda_algorithms_20261114.md §3.
 from __future__ import annotations
 
 import torch

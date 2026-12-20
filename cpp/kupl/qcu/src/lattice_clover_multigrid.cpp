@@ -1114,7 +1114,8 @@ private:
   // w = A z_j, Arnoldi, then x += Z y.  M^-1 is one fine pre-smoothing pass
   // (nu_pre steps of MR, CG or Chebyshev, :5292-5345) followed by one coarse
   // cycle and a prolongation added with weight 1; post-smoothing is omitted on
-  // purpose (:5378 "nu_post 平滑省略 (v1): 外层 FGMRES 承担剩余高频误差").
+  // purpose (:5378 "nu_post smoothing omitted (v1): outer FGMRES handles the
+  // remaining high-frequency error").
   //
   // This backend used to run the OPPOSITE structure - the MG corrected a running
   // BiCGStab residual in place, with analytic optimal damping - which is why no

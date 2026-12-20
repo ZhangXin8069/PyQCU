@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Four-stage multi-field Stout smearing facade (``pyqcu.stout_smear``).
 
 The class mirrors :class:`pyqcu.mrhs` / :class:`pyqcu.matvec`

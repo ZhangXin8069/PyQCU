@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""可复用的 QUDA reduction 快速 smoke。
+"""Reusable QUDA reduction fast smoke.
 
-本脚本故意不在模块导入阶段加载 PyQUDA。运行时先复用
-``bench_strict_vs_quda.py`` 的 WSL2 reduction guard 与 QMP 初始化 helper，
-再初始化 PyQUDA；这样可以覆盖 ``QMP_init -> PyQUDA.init`` 的真实顺序。
+This script deliberately does not load PyQUDA at module import time. At runtime it first reuses
+``bench_strict_vs_quda.py``'s WSL2 reduction guard and QMP initialization helper,
+then initializes PyQUDA; this covers the real ``QMP_init -> PyQUDA.init`` ordering.
 
-默认问题是单 rank、周期边界的 ``4^4`` 单位规范场。源为
-``psi(x)=(-1)^x psi_0``，即 ``k_x=pi`` 的自由 Wilson 本征模。因为其它三个
-方向的动量为零，Wilson 自旋项在正负跳跃中成对抵消，
-``D_W psi = (mass + 2) psi``；CPU 校验因此可以独立地用这个已知本征值计算
-``||D_W x-b||_2 / ||b||_2``，不依赖 QUDA 的 residual 实现或 PyQCU 算子。
+The default problem is a single-rank, periodic-boundary ``4^4`` unit gauge field. The source is
+``psi(x)=(-1)^x psi_0``, i.e. a free Wilson eigenmode with ``k_x=pi``. Since momenta in the other three
+directions are zero, Wilson spin terms cancel in pairs between forward/backward hops,
+``D_W psi = (mass + 2) psi``; CPU validation can therefore independently compute
+``||D_W x-b||_2 / ||b||_2`` using this known eigenvalue, independent of QUDA's residual implementation or PyQCU operators.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ SCHEMA_VERSION = 1
 
 
 class SmokeFailure(RuntimeError):
-    """可报告给 JSON 的前置或运行期失败。"""
+    """Precondition or runtime failure reportable to JSON."""
 
     def __init__(self, code: str, detail: str):
         super().__init__(detail)
@@ -71,7 +71,7 @@ def _file_summary(path: Path) -> dict[str, Any]:
 
 
 def _load_bench_helpers() -> Any:
-    """只加载 benchmark 的纯 Python helper；此处仍未 import pyquda。"""
+    """Load only benchmark pure-Python helpers; pyquda is still not imported here."""
     here_text = str(HERE)
     if here_text not in sys.path:
         sys.path.insert(0, here_text)
@@ -168,7 +168,7 @@ def _unit_gauge_qdp(np: Any, lattice: Sequence[int]) -> Any:
     _, _, _, t = (int(v) for v in lattice)
     x, y, z, _ = (int(v) for v in lattice)
     eye = np.eye(3, dtype=np.complex128)
-    # PyQUDA 的 QDP host layout 是 (mu,t,z,y,x,row,col)，x 最快。
+    # PyQUDA's QDP host layout is (mu,t,z,y,x,row,col), x fastest.
     return np.ascontiguousarray(np.broadcast_to(
         eye, (4, t, z, y, x, 3, 3)))
 
@@ -205,7 +205,7 @@ def _field_to_scxyzt(np: Any, field: Any, info: Any) -> Any:
     if hasattr(data, "cpu"):
         data = data.cpu()
     data = np.asarray(data)
-    # info.lexico 返回 (t,z,y,x,s,c)，转回本脚本的 (s,c,x,y,z,t)。
+    # info.lexico returns (t,z,y,x,s,c); transform back to this script's (s,c,x,y,z,t).
     lex = np.asarray(info.lexico(np.ascontiguousarray(data), False))
     return np.ascontiguousarray(np.transpose(lex, (4, 5, 3, 2, 1, 0)))
 
@@ -221,8 +221,8 @@ def _cpu_mode_true_residual(solution: Any, rhs: Any, mass: float) -> float:
 
 
 def np_norm(value: Any) -> float:
-    """延迟使用 NumPy 的 norm，保持校验函数与 PyTorch 解耦。"""
-    # value 是 numpy ndarray；调用其实现不涉及 CUDA 或 PyQCU。
+    """Lazily use NumPy's norm, keeping validation functions decoupled from PyTorch."""
+    # value is a numpy ndarray; calling its implementation does not involve CUDA or PyQCU.
     import numpy as np
     return float(np.linalg.norm(np.asarray(value).ravel()))
 
@@ -275,8 +275,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     resource = _resource_path(args.resource_path)
     rank = _single_rank_report()
 
-    # 这两个 helper 必须发生在 import pyquda 之前；QMP helper 自己保持
-    # ctypes 对象和 argv 生命周期，并以 atexit LIFO 保证 endQuda 先执行。
+    # These two helpers must happen before import pyquda; the QMP helper itself keeps
+    # ctypes objects and argv lifetime, with atexit LIFO ensuring endQuda runs first.
     bench = _load_bench_helpers()
     wsl2_guard = bench._prepare_quda_reduction_runtime()
     prefix, libquda = _quda_prefix_and_library()
@@ -289,18 +289,18 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "qmp_runtime": dict(qmp_runtime),
     }
 
-    # 到这里才允许加载 CUDA/PyQUDA；CUDA_VISIBLE_DEVICES 已经生效。
+    # Only now may CUDA/PyQUDA be loaded; CUDA_VISIBLE_DEVICES is already in effect.
     import numpy as np
     import torch
     device, device_report = _select_visible_device(torch, args.device)
 
-    # 先确认 CUDA_VISIBLE_DEVICES 映射到的可见卡确实是 V100，再让
-    # PyQUDA 读取 CUDA/MPI 运行时，避免错误设备的初始化副作用。
+    # First confirm the visible card mapped by CUDA_VISIBLE_DEVICES is indeed V100, then let
+    # PyQUDA read the CUDA/MPI runtime, avoiding initialization side effects on the wrong device.
     import pyquda
     import pyquda_utils.core as core
     from pyquda.enum_quda import QudaBoolean, QudaInverterType, QudaPrecision
 
-    resource.mkdir(parents=True, exist_ok=True)  # 永不由本脚本删除
+    resource.mkdir(parents=True, exist_ok=True)  # Never deleted by this script
     torch.cuda.synchronize(device)
 
     runtime_started = time.perf_counter()
@@ -446,7 +446,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         if dirac is not None:
             try:
                 dirac.freeGauge()
-            except BaseException as exc:  # 清理不能覆盖主异常
+            except BaseException as exc:  # Cleanup must not mask the primary exception
                 cleanup_errors.append(repr(exc))
 
 

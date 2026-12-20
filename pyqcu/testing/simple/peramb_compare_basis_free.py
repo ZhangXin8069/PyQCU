@@ -1,31 +1,36 @@
 #!/usr/bin/env python3
-"""Perambulator 跨后端对照：只算**基无关**的量。
+"""Perambulator cross-backend comparison: compute only **basis-independent** quantities.
 
-为什么需要这个脚本
-------------------
-PyQCU 与 QUDA 的 perambulator ``P[t][i, j, e, s]`` 都是
-``sum_x conj(phi_e(x)) S_{ij}(x)``，但 ``S`` 的自旋基不同：
+Why this script is needed
+-------------------------
+PyQCU and QUDA perambulators ``P[t][i, j, e, s]`` both equal
+``sum_x conj(phi_e(x)) S_{ij}(x)``, but ``S`` uses different spin bases:
 
-* PyQCU 的 ``gamma[0..3]`` 与 QUDA 的 ``DeGrandRossiMatrix`` 逐元素相同
-  （SKILL「0.73 差异的根因」节），**这不是问题**。
-* 但 hop 的 projection 约定不同（``(1±γμ)/2`` 的符号与前后向系数），
-  实测 t 方向 QUDA 给出 ``-2κ`` 单分量结构、PyQCU 给出 textbook
-  ``(1-γt)`` 四分量结构（SKILL §E）。这使 ``S_ij`` 的**矩阵元**两侧不同。
+* PyQCU ``gamma[0..3]`` and QUDA ``DeGrandRossiMatrix`` are element-wise
+  identical (SKILL "root cause of the 0.73 difference" section); **this is not
+  a problem**.
+* However, the hop projection conventions differ (signs and forward/backward
+  coefficients in ``(1±γμ)/2``). Measured along t, QUDA produces a ``-2κ``
+  single-component structure while PyQCU produces the textbook ``(1-γt)``
+  four-component structure (SKILL §E). This makes the **matrix elements** of
+  ``S_ij`` differ between the two sides.
 
-因此 ``P`` 的逐点值**不可比**（``rel_diff`` 实测 1.5e-2 ~ 0.73，见 skill）。
-可比的是：
+Therefore the point-wise values of ``P`` are **not comparable** (measured
+``rel_diff`` 1.5e-2 ~ 0.73; see the skill). What is comparable:
 
-1. 各自对自己算符的残差（每侧的 ``records[].residual``）；
-2. 耗时；
-3. ``P`` 的 **Frobenius 范数** ``‖P‖``——自旋空间的任意酉/线性换基都保范数，
-   所以它是基无关的。
+1. Each side's residual against its own operator (``records[].residual``);
+2. Runtime;
+3. The **Frobenius norm** ``‖P‖`` of ``P`` -- any unitary/linear basis change
+   in spin space preserves the norm, so it is basis-independent.
 
-注意 ``Tr_s P``（自旋求和）**不是**基无关的：它只在 ``U(4)`` 变换下不变，
-而 hop 约定差异对应的不是酉变换而是算符本身不同。所以本脚本只报
-``‖P‖``（整块与按 t 逐层）和每个 source time 的范数比。
+Note that ``Tr_s P`` (spin trace) is **not** basis-independent: it is invariant
+only under ``U(4)`` transformations, whereas the hop convention difference is
+not a unitary transformation but a different operator itself. Hence this script
+reports only ``‖P‖`` (whole block and per-t slices) and the norm ratio for each
+source time.
 
-用法
-----
+Usage
+-----
     python pyqcu/testing/simple/peramb_compare_basis_free.py \
         --report data/tmp/peramb-1632/report.json \
         --quda data/tmp/peramb-1632/quda_1r.npy \
@@ -90,7 +95,7 @@ def main() -> int:
         lines.append(text)
         print(text, flush=True)
 
-    # ---- 1. 每侧的残差 / 迭代 / 耗时 / 内存 ---------------------------------
+    # ---- 1. Per-side residual / iterations / runtime / memory --------------
     emit("## 1. 各后端自报（每侧对自己的算符）")
     emit("")
     emit("| 报告 | 后端 | grid | 状态 | 残差 max | 迭代 | 单次反演 | 总耗时 | GFLOP/s | 峰值显存 |")
@@ -111,7 +116,7 @@ def main() -> int:
         if s.get("error"):
             emit(f"|   ↳ ERROR | | | | | | | | | {s['error']} |")
 
-    # ---- 2. 基无关量：perambulator 范数 ------------------------------------
+    # ---- 2. Basis-independent quantity: perambulator norm ------------------
     emit("")
     emit("## 2. 基无关量：perambulator Frobenius 范数")
     emit("")
@@ -124,7 +129,7 @@ def main() -> int:
     for name, arr in {**quda_arrays, **qcu_arrays}.items():
         emit(f"* `{name}`: shape={arr.shape}  ‖P‖={np.linalg.norm(arr.ravel()):.10e}")
 
-    # rank 之间的等价性（同一后端，必须机器精度相同）
+    # Equivalence across ranks (same backend must agree to machine precision)
     if len(quda_arrays) > 1:
         emit("")
         emit("### 2a. QUDA 各 rank 档之间（同一算符，应当逐位一致）")
@@ -142,13 +147,15 @@ def main() -> int:
                  f"{float(np.max(np.abs(ref - got))):.4e} | "
                  f"{np.linalg.norm(got.ravel()) / den:.16f} |")
 
-    # PyQCU vs QUDA：只比范数
+    # PyQCU vs QUDA: compare norms only
     if quda_arrays and qcu_arrays:
         ref_name = "quda_1r" if "quda_1r" in quda_arrays else list(quda_arrays)[0]
         ref = quda_arrays[ref_name]
-        # ``P`` 的最后一轴是 source time。两侧的 source 数可以不同（这里 QUDA 跑
-        # 了 0 与 16，PyQCU 只跑 0），所以只在**共同的 source 轴**上比较：取
-        # 最小长度切片，并把轴标签打出来，绝不静默对齐错位。
+        # The last axis of ``P`` is source time. The two sides can have
+        # different numbers of sources (here QUDA ran 0 and 16, while PyQCU ran
+        # only 0), so compare only on the **common source axis**: take the
+        # minimum-length slice and print the axis labels; never silently
+        # misalign.
         nsrc_ref, nsrc_qcu = ref.shape[-1], min(
             arr.shape[-1] for arr in qcu_arrays.values())
         nsrc = min(nsrc_ref, nsrc_qcu)
@@ -202,7 +209,7 @@ def main() -> int:
                 continue
             a = arr[..., :nsrc]
             diag = np.einsum("tiie s->tie s", a) if a.ndim == 5 else a
-            # 4x4 spin block 的对角：直接取 i==j
+            # Diagonal of the 4x4 spin block: directly take i==j
             diag_vals = np.stack([a[..., i, i, :, :] for i in range(a.shape[1])], axis=-3)
             d2 = float(np.linalg.norm(diag_vals.ravel()) ** 2)
             t2 = float(np.linalg.norm(a.ravel()) ** 2)

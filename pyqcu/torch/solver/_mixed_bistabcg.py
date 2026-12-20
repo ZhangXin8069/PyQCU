@@ -12,25 +12,35 @@ Unlike the two-stage recipe, this does not require a complete sloppy solve
 before the first high-precision correction; the chunk size bounds drift.
 """
 # BACKEND-DIVERGENCE (mixed-precision BiCGStab, 2026-12-18):
-# 本模块的“单次求解真混合精度”思路（c64 sloppy Krylov 递推 + c128 解与可靠真残差
-# 刷新/收尾）与 CUDA standalone G40（applyCloverBistabCgQcu +
-# PYQCU_CLOVER_BISTABCG_MIXED=1）和 KUPL `KUPL_CLOVER_MIXED=1` 目标一致，但
-# 三端实现/触发策略不同，迭代数不能互推：
-#   * Torch（本文件）：sloppy 固定跑 `chunk`（默认 70）步迭代后做一次高精度真残差
-#     刷新并重启 sloppy 递推；算子由 `build_operator(dtype)` 在两种精度各建一次。
-#   * CUDA G40：c64 镜像 LatticeSet<float> + c128 解/真残差；刷新间隔
-#     `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL` 默认 48，判据
-#     `PYQCU_CLOVER_BISTABCG_MIXED_DELTA` 默认 1e-5（lattice_clover_bistabcg.h）。
-#   * KUPL：独立 c64 `LatticeSet<float>` 镜像，`KUPL_CLOVER_MIXED_DELTA` 默认 0.1
-#     （lattice_solver.cpp），触发/收尾逻辑不同。
-# 实测对照（docs/mixed_precision.md）：4³×8 c128 smoke Torch 60 it vs KUPL 33 it，
-# 解向量相对差 5.545e-6，两侧各自独立真残差 PASS；L24 4-rank CUDA full 25 it vs
-# mixed 32 c64 it，解差 6.795e-9。说明"迭代数不同、物理解一致"是正常的。
-# 比较时一律用最终精度算符重算真残差（相对 ||b||）与解向量相对差；不要用 sloppy
-# 迭代数或逐迭代残差轨迹判断一致性。该模块与 Legacy-MG 混合层级
-# （`LatticeCloverMultigrid::run_mixed()` / `PYQCU_MG_COARSE_C64` / `--mixed-coarse`）
-# 是两件不同的事（I31 严重测试 bug 的更正），绝不能混称“混合精度 BiCGStab”。
-# 详见 docs/mixed_precision.md 与 skills/pyqcu-solver/SKILL.md。
+# This module's "single-solve true mixed precision" approach (c64 sloppy Krylov
+# recurrence + c128 solution and reliable true-residual refresh/finalization)
+# matches the goals of CUDA standalone G40 (applyCloverBistabCgQcu +
+# PYQCU_CLOVER_BISTABCG_MIXED=1) and KUPL `KUPL_CLOVER_MIXED=1`, but the three
+# implementations/trigger strategies differ, so iteration counts cannot be
+# inferred across backends:
+#   * Torch (this file): sloppy runs `chunk` (default 70) iterations, then does
+#     one high-precision true-residual refresh and restarts sloppy recurrence;
+#     operators are built once per dtype by `build_operator(dtype)`.
+#   * CUDA G40: c64 mirror LatticeSet<float> + c128 solution/true residual;
+#     refresh interval `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL` defaults to 48,
+#     criterion `PYQCU_CLOVER_BISTABCG_MIXED_DELTA` defaults to 1e-5
+#     (lattice_clover_bistabcg.h).
+#   * KUPL: separate c64 `LatticeSet<float>` mirror, `KUPL_CLOVER_MIXED_DELTA`
+#     defaults to 0.1 (lattice_solver.cpp), with different trigger/finalization
+#     logic.
+# Measured comparison (docs/mixed_precision.md): 4^3x8 c128 smoke Torch 60 it vs
+# KUPL 33 it, solution relative difference 5.545e-6, both sides' independent
+# true residual PASS; L24 4-rank CUDA full 25 it vs mixed 32 c64 it, solution
+# difference 6.795e-9. Thus "different iteration counts, same physical solution"
+# is normal.
+# When comparing, always recompute the true residual (relative to ||b||) with
+# the final-precision operator and compute the solution-vector relative
+# difference; do not judge consistency from sloppy iteration counts or
+# per-iteration residual trajectories. This module is distinct from Legacy-MG
+# mixed hierarchies (`LatticeCloverMultigrid::run_mixed()` /
+# `PYQCU_MG_COARSE_C64` / `--mixed-coarse`) (an I31 severe test-bug correction);
+# never conflate them as "mixed-precision BiCGStab".
+# See docs/mixed_precision.md and skills/pyqcu-solver/SKILL.md.
 
 from __future__ import annotations
 

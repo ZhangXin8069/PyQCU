@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Four-stage multi-RHS production solver facade (``pyqcu.mrhs``).
 
 The public class :class:`mrhs` manages a shared-setup solve over a mutable
@@ -18,11 +19,16 @@ group of right-hand sides:
      number of sources per MRHS call (must be a divisor of the current input
      list length; ``1`` rolls back to ordinary single-source solves).
 
-2. :meth:`mrhs.init` (no arguments) initializes the underlying solver and
-   builds the Legacy-MG hierarchy once.  It currently uses the public Torch
-   Legacy-MG backend (which runs on CPU or any Torch-visible device); native
-   CUDA/KUPL shared-setup asset builders live outside the shipped package and
-   are rejected fail-closed rather than silently substituting another backend.
+2. :meth:`mrhs.init` (no arguments) initializes the solver once.  Torch uses
+   the public Legacy-MG hierarchy (full field, or compact parity with
+   ``support_parity=True``; ``coarse_assets``/``coarse_cache`` consume the
+   shared 33-tensor ``lonv/hnn/hdg/sit`` cache; ``outer`` accepts
+   ``bicgstab``, ``ca-gcr`` and ``fgmres``; ``mixed_precision=True`` selects
+   standalone complex128/complex64 ``mixed_bistabcg`` at ``levels=1``).
+   Native ``kupl``/``cuda`` with ``levels=1`` wraps the shared-setup native
+   Clover BiCGStab through ``QcuRuntime`` and ``Krylov`` (and enables native
+   mixed precision via ``mixed_precision=True``); native ``levels>=2`` remains
+   fail-closed here because its hierarchy asset builder is checkout-only.
 3. :meth:`mrhs.run` (no arguments) solves the **current** contents of
    ``local_fermion_in_list_in_SCxyzt`` into the **current** contents of
    ``local_fermion_out_list_in_SCxyzt``.  The attributes may be replaced
@@ -97,6 +103,123 @@ def _mpi_state() -> tuple[int, int]:
     return 0, 1
 
 
+class _TorchMixedMrhsAdapter:
+    """One-setup c128/c64 standalone mixed BiCGStab adapter for ``mrhs``."""
+
+    def __init__(self, *, gauge: Any, mass: float, csw: float, kappa: float,
+                 u_0: float, phase: tuple[int, int, int, int],
+                 support_parallel: bool, atol: float, max_iter: int,
+                 torch: Any, dslash_module: Any, mixed_solver: Any) -> None:
+        self.gauge = gauge
+        self.mass = float(mass)
+        self.csw = float(csw)
+        self.kappa = float(kappa)
+        self.u_0 = u_0
+        self.phase = tuple(int(v) for v in phase)
+        self.support_parallel = bool(support_parallel)
+        self.atol = float(atol)
+        self.max_iter = int(max_iter)
+        self.torch = torch
+        self.dslash = dslash_module
+        self.mixed_solver = mixed_solver
+        self._operators: dict[Any, Any] = {}
+        self.last_solve_report: dict[str, Any] = {}
+
+    def _build_operator(self, dtype: Any) -> Any:
+        cached = self._operators.get(dtype)
+        if cached is not None:
+            return cached
+        gauge = self.gauge.to(dtype)
+        clover = self.dslash.make_clover(
+            gauge, kappa=self.kappa, u_0=self.u_0, csw=self.csw,
+            support_parallel=self.support_parallel)
+        operator = self.dslash.operator(
+            U=gauge, clover_term=clover, kappa=self.kappa, u_0=self.u_0,
+            boundary_phase=self.phase, verbose=False)
+        self._operators[dtype] = operator
+        return operator
+
+    def solve(self, source: Any) -> Any:
+        solution, report = self.mixed_solver(
+            source, self._build_operator,
+            low_dtype=self.torch.complex64,
+            high_dtype=self.torch.complex128,
+            tol=self.atol, max_iter=self.max_iter, chunk=70)
+        self.last_solve_report = {
+            **report,
+            "backend": "torch",
+            "variant": "mixed_standalone",
+            "stop_reason": ("converged" if report.get("converged")
+                            else "iteration_limit"),
+        }
+        return solution
+
+    def close(self) -> None:
+        self._operators.clear()
+
+
+class _NativeMrhsAdapter:
+    """One-setup native whole-solve adapter used by :class:`mrhs`."""
+
+    def __init__(self, *, backend: str, operator: Any, runtime: Any,
+                 atol: float, max_iter: int,
+                 local_shape: tuple[int, int, int, int], dtype: Any,
+                 device: Any, tools: Any, Krylov: Any,
+                 BiCGStabControl: Any, torch: Any) -> None:
+        self.backend = backend
+        self.operator = operator
+        self.runtime = runtime
+        self.atol = float(atol)
+        self.max_iter = int(max_iter)
+        self.local_shape = tuple(int(v) for v in local_shape)
+        self.dtype = dtype
+        self.device = device
+        self.tools = tools
+        self.Krylov = Krylov
+        self.BiCGStabControl = BiCGStabControl
+        self.torch = torch
+        self.last_solve_report: dict[str, Any] = {}
+        compact_shape = (2, 4, 3, *self.local_shape[:3],
+                         self.local_shape[3] // 2)
+        self._compact_rhs = torch.empty(
+            compact_shape, dtype=dtype, device=device)
+
+    def solve(self, source: Any) -> Any:
+        self.tools.oooxyzt2poooxyzt(source, out=self._compact_rhs)
+        result = self.Krylov(
+            backend=self.backend, method="bicgstab", operator=self.operator,
+            control=self.BiCGStabControl(
+                rtol=self.atol, max_iter=self.max_iter)).solve_result(
+                    self._compact_rhs)
+        expanded = self.torch.empty(
+            (4, 3, *self.local_shape), dtype=self.dtype, device=self.device)
+        self.tools.poooxyzt2oooxyzt(result.x.contiguous(), out=expanded)
+        iterations = getattr(result, "krylov_iterations", None)
+        if iterations is None:
+            iterations = getattr(result, "iterations", None)
+        relative = getattr(result, "relative_true_residual", None)
+        if relative is None:
+            relative = getattr(result, "final_residual", None)
+        self.last_solve_report = {
+            "backend": self.backend,
+            "variant": "native_standalone",
+            "iterations": iterations,
+            "converged": bool(getattr(result, "converged", False)),
+            "native_relative_residual": relative,
+            "relative_true_residual": relative,
+            "stop_reason": str(getattr(getattr(result, "status", None),
+                                       "value", getattr(result, "status", ""))),
+        }
+        return expanded
+
+    def close(self) -> None:
+        # QcuRuntime uses per-call transactions; dropping the adapter and
+        # operator references releases the native Clover assets.
+        self.operator = None
+        self.runtime = None
+        self._compact_rhs = None
+
+
 class mrhs:
     """Stateful shared-setup multi-RHS solver (``give -> init -> run -> end``).
 
@@ -109,6 +232,8 @@ class mrhs:
         self._ended = False
         self._solver: Any = None
         self._clover_term: Any = None
+        self._native_runtime: Any = None
+        self._native_operator: Any = None
         self._init_gauge_ref: Any = None
         self._gauge_id: int | None = None
         self._last_report: dict[str, Any] | None = None
@@ -147,8 +272,10 @@ class mrhs:
             min_size: int = 4,
             outer: str = "bicgstab",
             smoother: str = "default",
-            mu_pre: int = 0,
-            mu_post: int = 0,
+            mu_pre: int | None = None,
+            mu_post: int | None = None,
+            support_parity: bool = False,
+            mixed_precision: bool = False,
             boundary_phase: Sequence[int] | None = None,
             t_boundary: int | None = None,
             seed: int = 42,
@@ -271,14 +398,14 @@ class mrhs:
                     f"device {device!r} does not match gauge device {from_device}")
 
         backend_name = str(backend).strip().lower()
-        if backend_name == "auto":
+        if backend_name in ("auto", "reference"):
             backend_name = "torch"
-        if backend_name != "torch":
-            raise NotImplementedError(
-                "pyqcu.mrhs currently implements the Torch Legacy-MG "
-                f"shared-setup backend (backend='torch'), got {backend!r}; "
-                "native CUDA/KUPL MRHS requires its same-end MG asset builder"
-                " and is fail-closed here")
+        if backend_name == "dcu":
+            backend_name = "cuda"
+        if backend_name not in ("torch", "kupl", "cuda"):
+            raise ValueError(
+                "backend must be 'torch', 'kupl', 'cuda' ('dcu' alias) or "
+                f"'auto', got {backend!r}")
         if not math.isfinite(float(csw)):
             raise ValueError("csw must be finite")
         mass_value = 0.05 if mass is None else float(mass)
@@ -328,10 +455,20 @@ class mrhs:
         if not math.isfinite(float(coarse_tol_factor)) or float(coarse_tol_factor) <= 0.0:
             raise ValueError("coarse_tol_factor must be finite and positive")
         outer_name = str(outer).strip().lower().replace("_", "-")
-        if outer_name not in ("bicgstab", "ca-gcr"):
+        if outer_name in {"bistabcg", "bicgstab-default"}:
+            outer_name = "bicgstab"
+        elif outer_name in {"cagcr", "gcr"}:
+            outer_name = "ca-gcr"
+        elif outer_name in {"gmres"}:
+            outer_name = "fgmres"
+        if outer_name not in ("bicgstab", "ca-gcr", "fgmres"):
             raise ValueError(
-                "Torch Legacy-MG supports outer 'bicgstab' or 'ca-gcr', got "
-                f"{outer!r} (there is no FGMRES outer); pass a compatible outer")
+                "Torch Legacy-MG supports outer 'bicgstab', 'ca-gcr' or "
+                f"'fgmres', got {outer!r}")
+        if mu_pre is not None and int(mu_pre) < 0:
+            raise ValueError("mu_pre must be nonnegative or None")
+        if mu_post is not None and int(mu_post) < 0:
+            raise ValueError("mu_post must be nonnegative or None")
         if boundary_phase is not None:
             phase = tuple(int(v) for v in boundary_phase)
             if len(phase) != 4 or any(v not in (-1, 1) for v in phase):
@@ -378,8 +515,10 @@ class mrhs:
         self.min_size = int(min_size)
         self.outer = outer_name
         self.smoother = str(smoother)
-        self.mu_pre = int(mu_pre)
-        self.mu_post = int(mu_post)
+        self.mu_pre = None if mu_pre is None else int(mu_pre)
+        self.mu_post = None if mu_post is None else int(mu_post)
+        self.support_parity = bool(support_parity)
+        self.mixed_precision = bool(mixed_precision)
         self.boundary_phase = phase
         self.t_boundary = (None if t_boundary is None else int(t_boundary))
         self.seed = int(seed)
@@ -492,7 +631,54 @@ class mrhs:
             label="init")
         gauge = self.local_gauge_in_CCDxyzt
         torch = _torch_module()
+        started = perf_counter()
+        os.environ["PYQCU_PROCESS_GRID"] = ",".join(
+            str(int(value)) for value in grid)
+        if self.backend != "torch":
+            self._init_native(gauge, grid, _local_shape)
+            self._init_gauge_ref = gauge
+            self._gauge_id = id(gauge)
+            self._initialized = True
+            self._init_seconds = perf_counter() - started
+            if bool(self.mrhs_verbose):
+                print(
+                    "PYQCU::MRHS::INIT:\n"
+                    f" backend={self.backend} mode=native_standalone "
+                    f"levels=1 local_lattice={_local_shape} grid={grid} "
+                    f"seconds={self._init_seconds:.3f}",
+                    flush=True)
+            return self
         from pyqcu.torch import dslash as _dslash
+        if self.mixed_precision:
+            if gauge.dtype != torch.complex128:
+                raise ValueError(
+                    "mixed_precision requires complex128 gauge/fermion inputs "
+                    "(the low-precision mirror is derived internally)")
+            if self.levels != 1 or self.support_parity:
+                raise ValueError(
+                    "mixed_precision standalone BiCGStab requires levels=1 "
+                    "and support_parity=False")
+            from pyqcu.torch.solver import mixed_bistabcg
+            self._solver = _TorchMixedMrhsAdapter(
+                gauge=gauge, mass=self.mass, csw=self.csw, kappa=self.kappa,
+                u_0=float(self.u_0) if not _is_tensor(self.u_0)
+                else float(self.u_0.reshape(-1)[0].item()),
+                phase=self._pinned_phase(),
+                support_parallel=(math.prod(grid) > 1),
+                atol=self.atol, max_iter=self.max_iter, torch=torch,
+                dslash_module=_dslash, mixed_solver=mixed_bistabcg)
+            self._clover_term = None
+            self._init_gauge_ref = gauge
+            self._gauge_id = id(gauge)
+            self._initialized = True
+            self._init_seconds = perf_counter() - started
+            if bool(self.mrhs_verbose):
+                print(
+                    "PYQCU::MRHS::INIT:\n"
+                    f" backend=torch mode=mixed_standalone levels=1 "
+                    f"local_lattice={_local_shape} grid={grid} "
+                    f"seconds={self._init_seconds:.3f}", flush=True)
+            return self
         from pyqcu.torch.solver import LegacyMultigrid
 
         # Torch dslash/hopping and make_clover resolve the MPI geometry from
@@ -533,7 +719,7 @@ class mrhs:
             tol=self.atol,
             max_iter=self.max_iter,
             num_restart=self.restart,
-            support_parity=False,
+            support_parity=self.support_parity,
             verbose=bool(self.qcu_verbose),
             seed=self.seed,
             coarse_assets=self.coarse_assets,
@@ -544,6 +730,10 @@ class mrhs:
             boundary_phase=self.boundary_phase,
             t_boundary=self.t_boundary,
         )
+        if self.mu_pre is not None:
+            solver_kwargs["mu_pre"] = self.mu_pre
+        if self.mu_post is not None:
+            solver_kwargs["mu_post"] = self.mu_post
         # ``u_0`` is accepted as a Python scalar or tensor; the Torch wrapper
         # expects a tensor (or leaves its default).
         u0 = self.u_0
@@ -574,6 +764,91 @@ class mrhs:
                 f"seconds={self._init_seconds:.3f}",
                 flush=True)
         return self
+
+    def _pinned_phase(self) -> tuple[int, int, int, int]:
+        if self.boundary_phase is not None:
+            return tuple(int(v) for v in self.boundary_phase)  # type: ignore[return-value]
+        if self.t_boundary is not None:
+            return (1, 1, 1, int(self.t_boundary))
+        return (1, 1, 1, 1)
+
+    def _init_native(self, gauge: Any, grid: tuple[int, int, int, int],
+                     local_shape: tuple[int, int, int, int]) -> None:
+        """Initialize native KUPL/CUDA standalone shared-setup solve.
+
+        The shipped package contains the native runtime and Krylov adapters
+        but not the source-checkout native Legacy-MG asset builder; real
+        level >= 2 hierarchy setup therefore remains fail-closed here and is
+        driven by ``pyqcu.testing.simple`` / ``guide/production.py`` in a
+        checkout.  ``levels=1`` uses the native whole-solve Clover BiCGStab
+        ABI (``applyCloverBistabCgQcu``) with the same shared setup per call.
+        """
+        if self.levels != 1:
+            raise NotImplementedError(
+                "pyqcu.mrhs native backend currently supports levels=1 "
+                "(shared native Clover BiCGStab); levels>=2 requires the "
+                "same-end native MG asset builder which is only in the "
+                "source-checkout pyqcu.testing driver")
+        if (self.backend == "cuda" and self.mixed_precision
+                and math.prod(grid) > 1
+                and any(int(extent) < 4 for extent in local_shape)):
+            raise ValueError(
+                "CUDA mixed-precision multi-rank requires every local extent "
+                f">= 4; got local_shape={tuple(local_shape)} grid={grid}. "
+                "The tiny-local c64-mirror path is not validated and is "
+                "rejected fail-closed; use a larger local lattice.")
+        if self.coarse_assets:
+            raise NotImplementedError(
+                "coarse_assets are only consumed by the Torch Legacy-MG "
+                "backend in pyqcu.mrhs")
+        from pyqcu import tools as _tools
+        from pyqcu.api import BiCGStabControl
+        from pyqcu.cuda import QcuRuntime, define
+        from pyqcu.solver import Krylov
+        torch = _torch_module()
+        if self.backend == "kupl":
+            from pyqcu.kupl import qcu as qcu_module
+            from pyqcu.kupl.linear_operator import KuplLinearOperator as Operator
+            device = torch.device("cpu")
+            if gauge.device.type != "cpu":
+                raise ValueError(
+                    "KUPL backend requires CPU tensors, got gauge device "
+                    f"{gauge.device}")
+        else:
+            from pyqcu.cuda import qcu as qcu_module
+            from pyqcu.cuda.linear_operator import CudaLinearOperator as Operator
+            device = gauge.device
+        runtime_mass = float(self.mass)
+        if abs(1.0 / float(self.kappa) - 8.0 - 2.0 * runtime_mass) > 1e-12 * max(
+                1.0, abs(runtime_mass)):
+            runtime_mass = 0.5 * (1.0 / float(self.kappa) - 8.0)
+        if self.mixed_precision:
+            os.environ[
+                "KUPL_CLOVER_MIXED" if self.backend == "kupl"
+                else "PYQCU_CLOVER_BISTABCG_MIXED"] = "1"
+        runtime = QcuRuntime.from_lattice(
+            tuple(int(v) for v in local_shape), mass=runtime_mass,
+            csw=float(self.csw), atol=float(self.atol),
+            dtype=gauge.dtype, device=device, plan=define._SET_PLAN2_,
+            max_iter=int(self.max_iter), seed=int(self.seed), grid=grid,
+            qcu_module=qcu_module)
+        runtime.set_ptrs[define._SET_PTRS_BOUNDARY_PHASE_] = int(
+            _tools.encode_boundary_phase(self._pinned_phase()))
+        gauge_compact = _tools.oooxyzt2poooxyzt(gauge).contiguous()
+        ce, cei = runtime.make_clover(gauge_compact, with_inverse=True, parity=0)
+        co, coi = runtime.make_clover(gauge_compact, with_inverse=True, parity=1)
+        runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
+        operator = Operator(
+            runtime=runtime, gauge=gauge_compact, parity=1,
+            clover=(ce, co, cei, coi))
+        self._native_runtime = runtime
+        self._native_operator = operator
+        self._solver = _NativeMrhsAdapter(
+            backend=self.backend, operator=operator, runtime=runtime,
+            atol=float(self.atol), max_iter=int(self.max_iter),
+            local_shape=local_shape, dtype=gauge.dtype, device=gauge.device,
+            tools=_tools, Krylov=Krylov, BiCGStabControl=BiCGStabControl,
+            torch=torch)
 
     # ------------------------------------------------------------------
     # Stage 3: run

@@ -1,5 +1,7 @@
-// Strict-MG 事实弃用（2026-12-09）：接口保留，仅作对照/参考；除非用户强制要求
-// 动 Strict-MG，后续批次不得更新或优化本文件。生产请使用 Legacy-MG。
+// Strict-MG is effectively deprecated (2026-12-09): the interface is retained
+// for comparison/reference only; unless the user explicitly requests Strict-MG
+// work, subsequent batches must not update or optimize this file. Use Legacy-MG
+// in production.
 // ALGORITHM-NOTE (Strict-MG reference, 2026-12-18):
 // Implements QUDA-style full-coarse strict multigrid: fine MATPC
 // H_qp -> A_q^{-1} -> H_pq -> A_p^{-1}, parity-matched R/P transfers,

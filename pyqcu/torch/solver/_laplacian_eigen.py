@@ -1,121 +1,155 @@
-"""Laplacian 本征对端到端求解 —— 把 ``laplacian_matvec`` 接到 ``tr_lanczos``。
+"""End-to-end solver for Laplacian eigenpairs -- connects ``laplacian_matvec``
+to ``tr_lanczos``.
 
-本模块补齐此前缺失的一环：``pyqcu/torch/tools/_laplacian.py`` 已给出
-``matvec`` 级适配器，``tr_lanczos`` 已给出 Krylov 底座，但**没有任何 API**
-把两者接成"给我 n_conv 个最低本征对"的可用入口（QUDA 侧的对应物是
-``eigensolveQuda``）。这里就提供那个入口。
+This module fills the previously missing link: ``pyqcu/torch/tools/_laplacian.py``
+already provides the ``matvec``-level adapter and ``tr_lanczos`` provides the
+Krylov base, but **no API** connected them into a usable entry point for "give
+me n_conv lowest eigenpairs" (the QUDA counterpart is ``eigensolveQuda``). This
+module provides that entry point.
 
-## 与 QUDA ``eigensolveQuda`` / ``QudaEigParam`` 的字段对应
+## Field correspondence with QUDA ``eigensolveQuda`` / ``QudaEigParam``
 
-``QudaEigParam``（``include/quda.h:474-644``）里与本函数相关的字段：
+Relevant fields in ``QudaEigParam`` (``include/quda.h:474-644``):
 
 ===============  ==========================  =================================
-QUDA 字段        本函数参数                  说明
+QUDA field       This function parameter     Description
 ===============  ==========================  =================================
-``n_conv``       ``n_conv``                  要几个**已收敛**的本征对
-``n_kr``         ``ncv``                     Krylov 空间大小（单向量轨迹）
-``tol``          ``tol``                    相对残差容差
-``spectrum``     ``spectrum``               ``QUDA_SPECTRUM_SR_EIG``/``LR_EIG``
+``n_conv``       ``n_conv``                  How many **converged** eigenpairs
+``n_kr``         ``ncv``                     Krylov space size (single-vector trajectory)
+``tol``          ``tol``                     Relative residual tolerance
+``spectrum``     ``spectrum``                ``QUDA_SPECTRUM_SR_EIG``/``LR_EIG``
 ``invert_param`` ``backend``/``gauge``/``boundary_phase``
-                                             决定算符；这里是 Laplacian 专用
+                                             determines the operator; Laplacian-specific here
 ===============  ==========================  =================================
 
-``eig_type``（TRLM/BLKTRLM/TRLM3D/IRAM）在本函数里固定为 **单向量
-thick-restart Lanczos**（等价于 QUDA 的 ``QUDA_EIG_TR_LANCZOS``，非 block）；
-退化簇的重数由显式 deflation 逐个解锁（见下）。``use_poly_acc``/``a_min``/
-``a_max``（Chebyshev 多项式加速）、``max_restarts``、``qr_tol``、
-``require_convergence``、``preserve_deflation``、``use_dagger``/``use_norm_op``/
-``use_pc`` 均**未实现**，且这里的“未实现”是有意边界：
+``eig_type`` (TRLM/BLKTRLM/TRLM3D/IRAM) is fixed in this function to
+**single-vector thick-restart Lanczos** (equivalent to QUDA
+``QUDA_EIG_TR_LANCZOS``, non-block); multiplicity of degenerate clusters is
+unlocked one by one via explicit deflation (see below). ``use_poly_acc``/
+``a_min``/``a_max`` (Chebyshev polynomial acceleration), ``max_restarts``,
+``qr_tol``, ``require_convergence``, ``preserve_deflation``, ``use_dagger``/
+``use_norm_op``/``use_pc`` are **not implemented**, and "not implemented" here
+is an intentional boundary:
 
-- ``max_restarts`` 由 ``max_iter``（每次 Lanczos 的 matvec 上限）承担；
-  thick-restart 由 ``tr_lanczos`` 自己的 ``ncv``/deflation 完成。
-- ``qr_tol`` 不适用：本实现不做 QR 迭代（单向量 Lanczos + 显式 deflation）。
-- ``use_pc``/``use_poly_acc``/``a_min``/``a_max``：Chebyshev 加速需要一个
-  **谱切割点**（把不需要的谱段映射到 [-1,1]、目标段放到区间外）；公开 API
-  只有谱上下界，没有切割点语义，强行实现会变成“参数看起来生效、实际
-  只缩放起点”的假加速，因此不提供。
-- ``spectrum`` 的 QUDA 别名：``SR/LR/SM/LM`` 已支持（SM/LM 按 PSD 规范
-  Laplacian 映射到 lowest/highest）；``LI/SI`` 在实谱上退化，显式拒绝。
+- ``max_restarts`` is covered by ``max_iter`` (matvec limit per Lanczos call);
+  thick-restart is done by ``tr_lanczos``'s own ``ncv``/deflation.
+- ``qr_tol`` is not applicable: this implementation does no QR iteration
+  (single-vector Lanczos + explicit deflation).
+- ``use_pc``/``use_poly_acc``/``a_min``/``a_max``: Chebyshev acceleration needs
+  a **spectral cut point** (mapping the unwanted spectral segment to [-1,1] and
+  placing the target segment outside the interval); the public API only has
+  spectral lower/upper bounds and no cut-point semantics, so forcing it would
+  amount to a fake acceleration where "parameters look active but actually only
+  scale the starting point", and is therefore not provided.
+- ``spectrum`` QUDA aliases: ``SR/LR/SM/LM`` are supported (SM/LM map to
+  lowest/highest under the PSD Laplacian convention); ``LI/SI`` are degenerate
+  on a real spectrum and are explicitly rejected.
 
-## 为什么默认 ``atol`` 非 None —— 零模算符
+## Why default ``atol`` is not None -- zero-mode operators
 
-周期边界 3D Laplacian 的最低本征值**精确为 0**（本征向量是常数色向量）。
-``tr_lanczos`` 的纯相对判据是 ``tol·max(|θ|, 1e-30)``，在 λ=0 处退化到
-``tol·1e-30 ≈ 1e-38``：要么跑满 ``max_iter``（θ 其实已精确），要么"收敛"
-但 λ 带 O(eps) 符号噪声（物理上应 ≥ 0）——**调用方无法预知落在哪一侧**
-（两次独立实测见 ``skills/pyqcu-solver/SKILL.md`` 的"tr_lanczos 的零模判据"节）。
+The lowest eigenvalue of a periodic 3D Laplacian is **exactly 0** (eigenvector
+is the constant color vector). ``tr_lanczos``'s pure relative criterion is
+``tol*max(|theta|, 1e-30)``, which degrades at lambda=0 to ``tol*1e-30 ~
+1e-38``: either it runs the full ``max_iter`` (even though theta is already
+exact), or it "converges" with lambda carrying O(eps) sign noise (physically
+should be >= 0) -- **the caller cannot predict which side it lands on** (two
+independent measurements are in the "tr_lanczos zero-mode criterion" section of
+``skills/pyqcu-solver/SKILL.md``).
 
-Laplacian 里零模是常态而非例外（周期边界），所以本函数**默认
-``atol=1e-8``**，把判据变成 ``max(tol·|λ|, atol)``，直接消除这个不确定性。
-传 ``atol=None`` 会退回纯相对判据并发出 ``RuntimeWarning``——只有在你明确
-知道谱里没有 0 本征值时才该这么做。
+Zero modes are the norm rather than the exception for Laplacian (periodic
+boundaries), so this function **defaults to ``atol=1e-8``**, turning the
+criterion into ``max(tol*|lambda|, atol)`` and directly removing this
+uncertainty. Passing ``atol=None`` reverts to the pure relative criterion and
+issues a ``RuntimeWarning`` -- do this only when you explicitly know the
+spectrum has no zero eigenvalue.
 
-## 退化：单向量 Lanczos 只解析"不同"的本征值
+## Degeneracy: single-vector Lanczos resolves only "distinct" eigenvalues
 
-单向量 Lanczos 在精确算术下每个不同本征值只给一个向量。周期 4³ Laplacian 的
-前三个本征值按重数是 ``0, 2, 2``（第二个值 6 重简并），裸 ``tr_lanczos(k=3)``
-给出的却是 ``0, 2, 4``——第三个槽被下一个**不同的**值填掉，重数信息丢了。
-QUDA 用 block Lanczos（BLKTRLM/TRLM3D）解决；这里用**显式 deflation**：
+In exact arithmetic single-vector Lanczos gives only one vector per distinct
+eigenvalue. For the periodic 4^3 Laplacian the first three eigenvalues by
+multiplicity are ``0, 2, 2`` (the second value has multiplicity 6), while bare
+``tr_lanczos(k=3)`` returns ``0, 2, 4`` -- the third slot is filled by the next
+**distinct** value and multiplicity information is lost. QUDA solves this with
+block Lanczos (BLKTRLM/TRLM3D); here we use **explicit deflation**:
 
-    A_j = A + σ·Σ_{i<j} u_i u_i†
+    A_j = A + sigma * sum_{i<j} u_i u_i^dag
 
-把已找到的方向整体抬高 σ（σ 由一次次幂迭代估的 ``|λ|_max`` 自动取定，
-``σ = 4·|λ|_max + 1`` 对谱宽恒有 σ > λ_max − λ_min），于是 A_j 的最低本征值
-就是下一个待求值（含重数）。每次都是新的随机起点跑一个新 Lanczos，互不干扰。
+shifting already-found directions up by sigma (sigma is set automatically from
+``|lambda|_max`` estimated by repeated power iterations, ``sigma =
+4*|lambda|_max + 1`` always satisfies sigma > lambda_max - lambda_min for the
+spectral width), so the lowest eigenvalue of A_j is the next value to find
+(including multiplicity). Each call starts a fresh Lanczos from a new random
+start vector, independently.
 
 ## MPI
 
-**归约口径不一致，这是本模块必须显式处理的地方。** ``tr_lanczos`` 里：
+**Reduction conventions are inconsistent, and this is what this module must
+handle explicitly.** Inside ``tr_lanczos``:
 
-- ``beta = tools.norm(w)``（``_lanczos.py:110``）与 ``v0`` 的归一化
-  （``:53``）、真残差核验（``:129``）走 ``pyqcu.tools.norm``，那是**全局**
-  MPI Allreduce（``pyqcu/torch/tools/_linalg.py:102-110``）；
-- 但 H 矩阵的列 ``col_all = _torch.matmul(Vm, Av...)``（``:101``、``:177``）
-  与重正交化系数 ``_torch.vdot(u, w)``（``:108``）、
-  ``H[0][0] = _torch.vdot(...)``（``:56``）走的是 **本地** torch 内积。
+- ``beta = tools.norm(w)`` (``_lanczos.py:110``), the normalization of ``v0``
+  (``:53``), and the true-residual verification (``:129``) use
+  ``pyqcu.tools.norm``, which is a **global** MPI Allreduce
+  (``pyqcu/torch/tools/_linalg.py:102-110``);
+- but the H-matrix column ``col_all = _torch.matmul(Vm, Av...)`` (``:101``,
+  ``:177``), the reorthogonalization coefficient ``_torch.vdot(u, w)``
+  (``:108``), and ``H[0][0] = _torch.vdot(...)`` (``:56``) use **local** torch
+  inner products.
 
-也就是说 ``_lanczos.py`` 把"本地投影矩阵 + 全局 beta"混在一起。这个组合在
-**真正做域分解**（每 rank 只持有一部分格点）时是错的：H 会被算成全局内积的
-一个 rank 的部分和（≈ 真值的 1/N），而 beta 仍是全局量，两者不成比例。
-r>1 的 rank 上 ``_torch.randn_like`` 的 breakdown 注入还会让各 rank 的基
-分叉。**这不是本模块能修的**（``_lanczos.py`` 属禁改文件）。
+In other words, ``_lanczos.py`` mixes "local projection matrix + global beta".
+This combination is wrong under **true domain decomposition** (each rank holds
+only part of the lattice): H is computed as one rank's partial sum of a global
+inner product (~1/N of the true value), while beta remains global, so the two
+are not on the same scale. On ranks with r>1, ``_torch.randn_like`` breakdown
+injection also makes bases diverge across ranks. **This is not something this
+module can fix** (``_lanczos.py`` is a no-edit file).
 
-因此本模块用 ``mpi_mode`` 显式限定多 rank 语义：
+Therefore this module constrains multi-rank semantics explicitly with
+``mpi_mode``:
 
-``mpi_mode="auto"``（默认）
-    单 rank：什么都不做。多 rank：走 **replicated 模式**——在读法上把
-    ``pyqcu.tools.norm``/``vdot`` 的归约临时降为本地（方法见下），于是每个
-    rank 独立地在自己持有**整格副本**上跑完同一套计算，结果与单 rank 逐位
-    相同、并且各 rank 一致。前提：**每个 rank 都持有完整格点**（这是
-    ``reference`` 后端唯一正确的用法，见上）。
+``mpi_mode="auto"`` (default)
+    Single rank: do nothing. Multiple ranks: use **replicated mode** -- at the
+    call level, temporarily reduce ``pyqcu.tools.norm``/``vdot`` reductions to
+    local (method below), so each rank independently runs the same computation
+    on its own **full-lattice copy**, producing bitwise identical results to
+    single rank and consistent across ranks. Prerequisite: **every rank holds
+    the full lattice** (the only correct usage of the ``reference`` backend, see
+    above).
 
 ``mpi_mode="replicated"``
-    显式要求 replicated 模式（即使 size==1 也无害）。
+    Explicitly request replicated mode (harmless even when size==1).
 
 ``mpi_mode="strict"``
-    不动归约。只有在你确信自己在单 rank 上跑时才该用它；``size > 1`` 时
-    发出 ``RuntimeWarning``——按上面的分析，域分解下结果是**不可信**的。
+    Do not touch reductions. Use only when you are sure you run on a single
+    rank; with ``size > 1`` it issues a ``RuntimeWarning`` -- per the analysis
+    above, results under domain decomposition are **untrustworthy**.
 
-replicated 模式的实现：往 ``pyqcu.torch.tools._mpi_roll`` 的上下文栈压一个
-``process_grid=(1,1,1,1)``、communicator 大小 1 的局部上下文。
-``_linalg._communicator()`` 优先取该上下文的 comm（``_linalg.py:15-26``），
-于是 ``tools.norm``/``tools.vdot`` 的 Allreduce 退化成恒等拷贝，全部归约都
-变成 rank 本地——与 ``_lanczos.py`` 里本来就本地的 ``torch.matmul`` 口径一致。
+Replicated mode implementation: push a local context with
+``process_grid=(1,1,1,1)`` and communicator size 1 onto the context stack of
+``pyqcu.torch.tools._mpi_roll``. ``_linalg._communicator()`` prefers that
+context's comm (``_linalg.py:15-26``), so Allreduce in
+``tools.norm``/``tools.vdot`` degenerates to an identity copy and all
+reductions become rank-local -- consistent with the already-local
+``torch.matmul`` convention in ``_lanczos.py``.
 
-**域分解（每 rank 只持一部分格点）当前不支持**：``lat_size`` 由
-``x.shape`` 决定，``laplacian_matvec`` 的 ``cuda``/``kupl`` 后端虽然
-``LatticeLaplacian::run_mpi``（``cpp/cuda/qcu/include/lattice_laplacian.h:11``）
-自带 ``MPI_Sendrecv`` halo，但 ``_lanczos.py`` 的局部投影会让 H 错。
-多 rank 的实测数字见 ``skills/pyqcu-solver/SKILL.md``。
+**Domain decomposition (each rank holds only part of the lattice) is currently
+unsupported**: ``lat_size`` is determined by ``x.shape``; although the
+``cuda``/``kupl`` backends of ``laplacian_matvec`` include
+``LatticeLaplacian::run_mpi`` (``cpp/cuda/qcu/include/lattice_laplacian.h:11``)
+with ``MPI_Sendrecv`` halo exchange, ``_lanczos.py``'s local projection still
+makes H wrong. Multi-rank measured numbers are in
+``skills/pyqcu-solver/SKILL.md``.
 
-**replicated 模式下调用方的内积口径也要跟着变。** 归约被降为本地之后，
-"物理内积"就是 rank 本地的 ``torch.vdot``；调用方若再拿 ``pyqcu.tools.vdot``
-（全局 Allreduce）去算 ``⟨v_i, v_j⟩``，会把 size 份整格副本重复累加，对角元
-直接变成 ``size`` 而不是 1。``info["mpi_local_reductions"]`` 就是给调用方用的
-开关：``True`` 时请用本地内积，``False`` 时用 ``pyqcu.tools.vdot``。
+**The caller's inner-product convention must also change in replicated mode.**
+After reductions are lowered to local, the "physical inner product" is the
+rank-local ``torch.vdot``; if the caller also uses ``pyqcu.tools.vdot`` (global
+Allreduce) to compute ``<v_i, v_j>``, it will repeatedly accumulate size
+full-lattice copies, pushing diagonal entries to ``size`` instead of 1.
+``info["mpi_local_reductions"]`` is the switch for callers: when ``True`` use
+local inner products, when ``False`` use ``pyqcu.tools.vdot``.
 
-replicated 模式还要求各 rank 的起点逐位相同，所以 ``seed=None`` 会被钉到
-``_DEFAULT_MPI_SEED``；显式传 ``v0`` 时请自行保证各 rank 的 ``v0`` 一致。
+Replicated mode also requires all ranks to have bitwise identical start vectors,
+so ``seed=None`` is pinned to ``_DEFAULT_MPI_SEED``; when passing ``v0``
+explicitly, ensure ``v0`` matches across ranks yourself.
 """
 
 from __future__ import annotations
@@ -126,11 +160,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-# 裸 torch 的刻意例外（本库一般要求用 `import pyqcu.cann as _torch` 以兼容 NPU 复数）：
-#   - `torch.Generator` / `randn(..., generator=...)` 用于**可复现的固定起点**，
-#     而 `pyqcu.cann.randn` 的签名（pyqcu/cann/__init__.py:254）不接受 generator。
-#   - 生成一律在 CPU 上完成再 `.to(device)`，所以不触碰 NPU 的复数分解路径，
-#     也不违反"复数张量不得直接建在 NPU 上"的约束。
+# Deliberate exception for bare torch (the library normally requires
+# `import pyqcu.cann as _torch` for NPU complex compatibility):
+#   - `torch.Generator` / `randn(..., generator=...)` are used for
+#     **reproducible fixed start vectors**, while `pyqcu.cann.randn`'s signature
+#     (pyqcu/cann/__init__.py:254) does not accept a generator.
+#   - Generation always happens on CPU before `.to(device)`, so it does not touch
+#     NPU complex decomposition and does not violate "complex tensors must not
+#     be created directly on NPU".
 import torch
 
 import pyqcu.cann as _torch
@@ -151,15 +188,17 @@ _HIGHEST_ALIASES = ("highest", "largest", "lr", "largest_real",
 _IMAGINARY_ALIASES = ("li", "si", "largest_imaginary", "smallest_imaginary",
                       "quda_spectrum_li_eig", "quda_spectrum_si_eig")
 _MPI_MODES = ("auto", "replicated", "strict")
-# 多 rank 下必须让所有 rank 用同一条起点，否则各 rank 的 Ritz 轨迹分叉。
+# Across ranks all ranks must use the same start vector, otherwise Ritz
+# trajectories diverge between ranks.
 _DEFAULT_MPI_SEED = 20261202
 
 
 class _LocalReductionComm:
-    """大小 1 的 communicator：Allreduce 退化为恒等拷贝。
+    """Size-1 communicator: Allreduce degenerates to an identity copy.
 
-    只用来把 ``pyqcu.tools.norm``/``vdot`` 的归约临时降为 rank 本地，
-    让 ``tr_lanczos`` 的"本地 H + 全局 beta"口径在 replicated 模式下自洽。
+    Used only to temporarily lower ``pyqcu.tools.norm``/``vdot`` reductions to
+    rank-local, making ``tr_lanczos``'s "local H + global beta" convention
+    self-consistent under replicated mode.
     """
 
     @staticmethod
@@ -179,7 +218,7 @@ class _LocalReductionComm:
 def _mpi_size() -> int:
     try:
         from mpi4py import MPI
-    except Exception:                     # pragma: no cover - 无 mpi4py 的单机
+    except Exception:                     # pragma: no cover - single host without mpi4py
         return 1
     try:
         return int(MPI.COMM_WORLD.Get_size())
@@ -189,7 +228,7 @@ def _mpi_size() -> int:
 
 @contextmanager
 def _reduction_scope(mpi_mode: str, verbose: bool):
-    """把 ``tools.norm``/``tools.vdot`` 的归约口径按 ``mpi_mode`` 设定好。"""
+    """Configure the ``tools.norm``/``tools.vdot`` reduction convention according to ``mpi_mode``."""
     from pyqcu.torch.tools import _mpi_roll
 
     size = _mpi_size()
@@ -207,7 +246,8 @@ def _reduction_scope(mpi_mode: str, verbose: bool):
         yield {"mpi_mode": "single", "mpi_size": size, "local_reductions": False}
         return
 
-    # size > 1 且要求 replicated：真正做域分解的上下文下拒绝静默出错。
+    # size > 1 and replicated requested: refuse to fail silently under a context
+    # that actually performs domain decomposition.
     active = _mpi_roll.current_context()
     if active is not None and getattr(active, "distributed", False):
         raise NotImplementedError(
@@ -252,7 +292,8 @@ def _normalize_spectrum(spectrum: str) -> str:
 
 
 def _resolve_field(lattice: Any, dtype: Any, device: Any, seed: Optional[int]):
-    """把 ``lattice`` 规范成 ``[3, Lx, Ly, Lz]`` 形状的随机起点。"""
+    """Normalize ``lattice`` into a random start vector of shape
+    ``[3, Lx, Ly, Lz]``."""
     if lattice is None:
         raise ValueError(
             "PYQCU::SOLVER::LAPLACIENEIGEN:\n lattice 或 v0 必须给一个（定义算符作用域）")
@@ -273,8 +314,9 @@ def _resolve_field(lattice: Any, dtype: Any, device: Any, seed: Optional[int]):
     generator = None
     if seed is not None:
         generator = torch.Generator(device="cpu").manual_seed(int(seed))
-    # 在 CPU 上生成（只在 seed 明确时用显式 generator，cann.randn 不支持该参数），
-    # 再搬到目标设备，保证 cuda/npu 后端也能拿到同一条起点。
+    # Generate on CPU (use an explicit generator only when seed is given;
+    # cann.randn does not accept that parameter), then move to the target
+    # device, ensuring cuda/npu backends get the same start vector.
     field = torch.randn(tuple(extents), dtype=out_dtype, generator=generator)
     if device is not None:
         field = field.to(device)
@@ -282,7 +324,8 @@ def _resolve_field(lattice: Any, dtype: Any, device: Any, seed: Optional[int]):
 
 
 def _spectral_norm_estimate(matvec, v0, n_iter: int = 24) -> float:
-    """幂迭代估 ``|λ|_max``（只需量级，给 deflation 的 σ 定上界）。"""
+    """Power iteration estimate of ``|lambda|_max`` (only magnitude needed, to
+    bound the deflation shift sigma)."""
     v = v0 / tools.norm(v0)
     estimate = 0.0
     for _ in range(max(1, n_iter)):
@@ -297,16 +340,21 @@ def _spectral_norm_estimate(matvec, v0, n_iter: int = 24) -> float:
 
 def _plain_lanczos_lowest(matvec, v0, *, max_iter: int, tol: float,
                           atol: Optional[float], verbose: bool = False):
-    """单向量三项递推 Lanczos，只求最低本征对（无全重正交、无重启）。
+    """Single-vector three-term-recurrence Lanczos, finding only the lowest
+    eigenpair (no full reorthogonalization, no restart).
 
-    为 CPU 大格点本征生成而加。``tr_lanczos`` 每步做 O(ncv) 次全重正交，
-    c128 复数 matmul 在 Kunpeng/torch 1.12.1 上实测 6-8 s/步（L64、j≈50），
-    300 步不可接受。三项递推每步只有一次 matvec 和常数次向量运算
-    （~0.5 s/步），代价是基向量逐渐失去正交性（出现 ghost Ritz 值）——
-    对**最低**本征对的影响由末尾的直接真残差核验兜底：候选 Ritz 向量必须
-    通过 ``matvec(vec) - lam*vec`` 的独立核验才会被接受。
+    Added for CPU large-lattice eigenvector generation. ``tr_lanczos`` does
+    O(ncv) full reorthogonalizations per step; c128 complex matmul measured
+    6-8 s/step on Kunpeng/torch 1.12.1 (L64, j~50), so 300 steps is
+    unacceptable. The three-term recurrence needs only one matvec and a
+    constant number of vector operations per step (~0.5 s/step), at the cost of
+    basis vectors gradually losing orthogonality (producing ghost Ritz values)
+    -- the effect on the **lowest** eigenpair is guarded by a direct true-
+    residual verification at the end: a candidate Ritz vector is accepted only
+    if it passes the independent ``matvec(vec) - lam*vec`` check.
 
-    仅用于 ``n_conv == 1``；多本征对/重数仍走 ``tr_lanczos``。
+    Used only for ``n_conv == 1``; multiple eigenpairs/multiplicity still go
+    through ``tr_lanczos``.
     """
     if v0 is None:
         raise ValueError("PYQCU::SOLVER::PLAINLANCZOS:\n v0 is required")
@@ -398,76 +446,91 @@ def laplacian_eigenpairs(
     verbose: bool = True,
     method: str = "tr_lanczos",
 ) -> Tuple[List[float], List[Any], Dict[str, Any]]:
-    """求 3D Laplacian 的 ``n_conv`` 个最低（或最高）本征对。
+    """Find the ``n_conv`` lowest (or highest) eigenpairs of the 3D Laplacian.
 
-    这是 ``eigensolveQuda`` 在 PyQCU 侧的对应入口：算符固定是 3D
-    色空间 Laplacian（``6x − Σ_μ(正向+反向 hop)``），其余参数对齐
-    ``QudaEigParam`` 的 ``n_conv``/``n_kr``/``tol``/``spectrum``。
+    This is the PyQCU counterpart of ``eigensolveQuda``: the operator is fixed
+    to the 3D color-space Laplacian (``6x - sum_mu(forward + backward hop)``),
+    and the remaining parameters align with ``QudaEigParam``'s
+    ``n_conv``/``n_kr``/``tol``/``spectrum``.
 
     Args:
-        n_conv: 要几个已收敛的本征对（QUDA ``QudaEigParam.n_conv``）。
-        ncv: Krylov 空间大小（QUDA ``n_kr``）。每次单向量 Lanczos 用它；
-            需 ``>= 4``（``tr_lanczos`` 要求 ``ncv >= 2k+2``，这里 ``k=1``）。
-            退化簇较重时建议 ``ncv >= 2*n_conv + 2``。
-        tol: 相对残差容差，判据 ``max(tol·|λ|, atol)``。
-        atol: 绝对残差容差。**默认 1e-8，不是 None。** 理由见模块 docstring：
-            Laplacian 在周期边界下 λ_min 精确为 0，纯相对判据
-            ``tol·max(|λ|,1e-30)`` 在 λ=0 处退化到 ~1e-38，会让求解器要么
-            跑满 ``max_iter``、要么返回带 O(eps) 符号噪声的 λ。传 ``None``
-            会恢复旧行为并发出 ``RuntimeWarning``（只有谱里确实没有 0 本征值
-            时才安全）。
-        spectrum: ``"lowest"``（默认；别名 ``"smallest"``/``"sr"``）或
-            ``"highest"``（别名 ``"largest"``/``"lr"``）。``"highest"`` 通过
-            求解 ``-A`` 的最低谱再取负实现，不额外引入近似。
-        boundary_phase: 4 方向边界相位 ``[px,py,pz,pt]``，``+1`` 周期 /
-            ``-1`` 反周期。**仅 ``backend="reference"`` 支持**（原生 kernel
-            是纯周期的，见 ``_laplacian.py``）；时间分量不参与 3D 算符。
-        backend: ``"reference"``（默认）/ ``"cuda"`` / ``"kupl"``。
-        gauge: 原生后端需要的规范场 ``[3,3,3,Lx,Ly,Lz]``。
-        device: 输出设备，默认跟随起点。
-        dtype: 场 dtype；``lattice`` 给定时默认 ``complex128``。
-        lattice: 用来构造随机起点：``int``、``[Lx,Ly,Lz]`` 或 ``[3,Lx,Ly,Lz]``。
-            与 ``v0`` 二选一。
-        v0: 显式起点（形状即算符作用域）。给了就忽略 ``lattice``。
-        seed: 构造随机起点用的种子（可复现）。
-        max_iter: 每次 Lanczos 的 matvec 上限（QUDA ``max_restarts`` 的粗对应）。
-        deflation_shift: deflation 的抬高量 σ；默认 ``4·|λ|_max + 1``
-            （``|λ|_max`` 由 24 次幂迭代估）。显式给值时不再估谱范数。
-        mpi_mode: ``"auto"``（默认）/ ``"replicated"`` / ``"strict"``，见模块
-            docstring 的 MPI 一节。多 rank + replicated 模式下所有 rank 必须
-            看到同一条起点，因此 ``seed=None`` 会被钉到
-            ``_DEFAULT_MPI_SEED``。
-        verbose: 透传给 ``tr_lanczos``（并额外打印每对本征对的进度）。
+        n_conv: number of converged eigenpairs to find (QUDA ``QudaEigParam.n_conv``).
+        ncv: Krylov space size (QUDA ``n_kr``). Used by each single-vector
+            Lanczos call; must be ``>= 4`` (``tr_lanczos`` requires
+            ``ncv >= 2k+2``, here ``k=1``). With heavily degenerate clusters
+            ``ncv >= 2*n_conv + 2`` is recommended.
+        tol: relative residual tolerance; criterion ``max(tol*|lambda|, atol)``.
+        atol: absolute residual tolerance. **Default 1e-8, not None.** See the
+            module docstring for the rationale: under periodic boundaries the
+            Laplacian has lambda_min exactly 0, and the pure relative criterion
+            ``tol*max(|lambda|,1e-30)`` degrades at lambda=0 to ~1e-38, causing
+            the solver either to run the full ``max_iter`` or to return lambda
+            with O(eps) sign noise. Passing ``None`` restores the old behavior
+            and issues a ``RuntimeWarning`` (safe only when the spectrum truly
+            has no zero eigenvalue).
+        spectrum: ``"lowest"`` (default; aliases ``"smallest"``/``"sr"``) or
+            ``"highest"`` (aliases ``"largest"``/``"lr"``). ``"highest"`` is
+            implemented by solving the lowest spectrum of ``-A`` and negating,
+            introducing no extra approximation.
+        boundary_phase: four-direction boundary phases ``[px,py,pz,pt]``,
+            ``+1`` periodic / ``-1`` antiperiodic. **Supported only by
+            ``backend="reference"``** (native kernels are purely periodic, see
+            ``_laplacian.py``); the time component does not enter the 3D operator.
+        backend: ``"reference"`` (default) / ``"cuda"`` / ``"kupl"``.
+        gauge: gauge field required by native backends
+            ``[3,3,3,Lx,Ly,Lz]``.
+        device: output device; defaults to follow the start vector.
+        dtype: field dtype; defaults to ``complex128`` when ``lattice`` is given.
+        lattice: used to build a random start vector: ``int``, ``[Lx,Ly,Lz]``
+            or ``[3,Lx,Ly,Lz]``. Mutually exclusive with ``v0``.
+        v0: explicit start vector (its shape defines the operator domain). When
+            given, ``lattice`` is ignored.
+        seed: seed for building the random start vector (reproducible).
+        max_iter: matvec limit per Lanczos call (rough counterpart of QUDA
+            ``max_restarts``).
+        deflation_shift: deflation lifting amount sigma; default ``4*|lambda|_max + 1``
+            (``|lambda|_max`` estimated by 24 power iterations). When given
+            explicitly, the spectral norm is not estimated.
+        mpi_mode: ``"auto"`` (default) / ``"replicated"`` / ``"strict"``, see
+            the MPI section of the module docstring. In multi-rank + replicated
+            mode all ranks must see the same start vector, so ``seed=None`` is
+            pinned to ``_DEFAULT_MPI_SEED``.
+        verbose: passed through to ``tr_lanczos`` (and additionally prints
+            per-pair progress).
 
     Returns:
-        ``(evals, evecs, info)``：
+        ``(evals, evecs, info)``:
 
-        - ``evals``: ``list[float]``，按 ``spectrum`` 排序（``lowest`` 升序、
-          ``highest`` 降序）。
-        - ``evecs``: ``list[Tensor]``，与算符作用域同形状，全局范数为 1，
-          且满足 ``<v_i, v_j> = δ_ij``（对已有向量做 Gram–Schmidt +
-          重归一化）。
-        - ``info``: dict。主键沿用本库 ``SolveResult``（``pyqcu/api/models.py:134``）
-          的 snake_case 风格：
+        - ``evals``: ``list[float]``, sorted by ``spectrum`` (``lowest``
+          ascending, ``highest`` descending).
+        - ``evecs``: ``list[Tensor]``, same shape as the operator domain, global
+          norm 1, satisfying ``<v_i, v_j> = delta_ij`` (Gram-Schmidt +
+          renormalization against existing vectors).
+        - ``info``: dict. Primary keys follow this library's ``SolveResult``
+          (``pyqcu/api/models.py:134``) snake_case style:
 
-          - ``converged`` (bool)：所有本征对真残差都过闸门。
-          - ``iterations`` (int)：累计 matvec 次数（含 deflation 的幂迭代）。
-          - ``true_residuals`` (list[float])：每对的 ``‖Av − λv‖``。
-          - ``status`` (str)：``"converged"`` / ``"not_converged"``。
-          - ``orthonormality_error`` (float)：``max|⟨v_i,v_j⟩ − δ_ij|``。
-          - 以及 ``spectrum``/``backend``/``n_conv``/``ncv``/``tol``/``atol``/
-            ``deflation_shift``/``matvecs_lanczos``/``max_iter``。
+          - ``converged`` (bool): all eigenpair true residuals pass the gate.
+          - ``iterations`` (int): cumulative matvec count (including deflation
+            power iterations).
+          - ``true_residuals`` (list[float]): per-pair ``||Av - lambda*v||``.
+          - ``status`` (str): ``"converged"`` / ``"not_converged"``.
+          - ``orthonormality_error`` (float): ``max|<v_i,v_j> - delta_ij|``.
+          - plus ``spectrum``/``backend``/``n_conv``/``ncv``/``tol``/``atol``/
+            ``deflation_shift``/``matvecs_lanczos``/``max_iter``.
 
-          **兼容别名**：任务口径要求的 ``Converged``/``Iterations``/
-          ``TrueResiduals`` 三个驼峰键同时存在，值与 snake_case 主键逐位相同。
+          **Compatibility aliases**: the task-convention CamelCase keys
+          ``Converged``/``Iterations``/``TrueResiduals`` also exist, with values
+          bitwise identical to the snake_case primary keys.
 
     Raises:
-        ValueError: 参数非法（``n_conv < 1``、``ncv`` 太小、未知 ``spectrum``、
-            既无 ``v0`` 也无 ``lattice`` 等）。
+        ValueError: invalid parameters (``n_conv < 1``, ``ncv`` too small,
+            unknown ``spectrum``, neither ``v0`` nor ``lattice``, etc.).
 
     Notes:
-        单向量 Lanczos 在精确算术下每个**不同**本征值只给一个向量；本函数靠
-        ``A + σ·Σ u_i u_i†`` 的显式 deflation 逐个解锁重数。见模块 docstring。
+        In exact arithmetic single-vector Lanczos gives one vector per
+        **distinct** eigenvalue; this function unlocks multiplicity one by one
+        via explicit deflation of ``A + sigma*sum u_i u_i^dag``. See the module
+        docstring.
     """
     if int(n_conv) < 1:
         raise ValueError("PYQCU::SOLVER::LAPLACIENEIGEN:\n n_conv 必须 >= 1")
@@ -504,12 +567,12 @@ def laplacian_eigenpairs(
     if mpi_mode_token == "auto":
         mpi_mode_token = "replicated" if _mpi_size() > 1 else "strict"
     if seed is None and _mpi_size() > 1:
-        seed = _DEFAULT_MPI_SEED      # 各 rank 必须共用同一条起点
+        seed = _DEFAULT_MPI_SEED      # all ranks must share the same start vector
 
     spectrum_token = _normalize_spectrum(spectrum)
     sign = 1.0 if spectrum_token == "lowest" else -1.0
 
-    # ---- 起点 ----
+    # ---- Start vector ----
     start = v0 if v0 is not None else _resolve_field(lattice, dtype, device, seed)
     if dtype is not None and start.dtype != dtype:
         start = start.to(dtype)
@@ -538,7 +601,7 @@ def laplacian_eigenpairs(
         return out if sign > 0.0 else -out
 
     with _reduction_scope(mpi_mode_token, verbose) as reduction:
-        # ---- deflation 的 σ ----
+        # ---- Deflation sigma ----
         if n_conv > 1:
             if deflation_shift is not None:
                 sigma = float(deflation_shift)
@@ -554,7 +617,7 @@ def laplacian_eigenpairs(
         def deflated_matvec(x):
             out = base_matvec(x)
             if kept:
-                # A + σ·Σ|u><u|：厄米，已找到的方向整体抬高 σ。
+                # A + sigma*sum|u><u|: Hermitian, lifts already-found directions by sigma.
                 for u in kept:
                     out = out + sigma * tools.vdot(u, x) * u
             return out
@@ -603,13 +666,13 @@ def laplacian_eigenpairs(
                 print(f"PYQCU::SOLVER::LAPLACIENEIGEN:\n pair {index + 1}/{n_conv} "
                       f"lambda={evals[-1]:.12e} matvecs={counters['matvecs']}")
 
-        # 最终口径：按请求的谱顺序排序（同时把 evec 一起排）
+        # Final convention: sort by requested spectral order (permuting evecs together)
         order = sorted(range(len(evals)), key=lambda i: evals[i],
                        reverse=(spectrum_token == "highest"))
         evals = [evals[i] for i in order]
         evecs = [kept[i] for i in order]
 
-        # ---- 真残差 / 正交归一 ----
+        # ---- True residuals / orthonormality ----
         true_residuals: List[float] = []
         for lam, vec in zip(evals, evecs):
             residual = (session.matvec(vec) if session is not None else
@@ -655,7 +718,7 @@ def laplacian_eigenpairs(
         "mpi_size": int(reduction["mpi_size"]),
         "mpi_local_reductions": bool(reduction["local_reductions"]),
     }
-    # 任务口径要求的驼峰别名：与 snake_case 主键逐位相同
+    # Task-convention CamelCase aliases: bitwise identical to the snake_case primary keys
     info["Converged"] = info["converged"]
     info["Iterations"] = info["iterations"]
     info["TrueResiduals"] = list(info["true_residuals"])

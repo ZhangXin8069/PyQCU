@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""MRHS 奇偶路径（Torch Schur/MATPC）：``parity_preconditioned=True``。
+"""MRHS parity path (Torch Schur/MATPC): ``parity_preconditioned=True``.
 
-算子 = Wilson-Clover 的奇偶 Schur 补
-``S_o = D_oo - D_oe D_ee^{-1} D_eo``。facade 负责
+Operator = Wilson-Clover parity Schur complement
+``S_o = D_oo - D_oe D_ee^{-1} D_eo``. The facade performs
 
     b'_o = b_o - D_oe D_ee^{-1} b_e,   S_o x_o = b'_o,
     x_e  = D_ee^{-1}(b_e - D_eo x_o),
 
-并在**完整算符**上重算每个 RHS 的真残差（``ResidualScope.FULL``）——Schur
-残差只是预条件量，不能当收敛判据。契约：``parity_preconditioned`` 只接受
-``convergence_policy="per_rhs"``（锁定 RHS 需要逐 RHS 冻结）。
+and recomputes the true residual of every RHS on the **full operator**
+(``ResidualScope.FULL``) — the Schur residual is only a preconditioned
+quantity and cannot serve as the convergence criterion. Contract:
+``parity_preconditioned`` accepts only ``convergence_policy="per_rhs"``
+(locking RHS requires per-RHS freezing).
 
-用法（调度器内，1 rank 即可）::
+Usage (inside the scheduler, 1 rank is enough)::
 
     srun --mpi=pmix --ntasks=1 python \\
         pyqcu/testing/python/conftest.mrhs_parity.py --lat 4 4 4 8 --batch 2

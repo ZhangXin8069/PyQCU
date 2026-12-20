@@ -36,16 +36,16 @@ joint_data_arr          = []
 
 xxx=0
 for output_link in output_link_arr:
-    array_m_eff_arcch_mean.append(np.load(f"{output_link}/array_m_eff_arcch_mean.npy"))      
-    array_m_eff_arcch_sdev.append(np.load(f"{output_link}/array_m_eff_arcch_sdev.npy"))    
-    energy_mean.append(np.load(f"{output_link}/energy_mean.npy"))                        
-    energy_sdev.append(np.load(f"{output_link}/energy_sdev.npy"))                        
-    outpath.append(np.load(f"{output_link}/outpath.npy"))                            
-    win_start.append(np.load(f"{output_link}/win_start.npy"))                          
-    win_end.append(np.load(f"{output_link}/win_end.npy"))                            
-    quark_mass.append(np.load(f"{output_link}/quark_mass.npy"))                         
-    cfg_name.append(np.load(f"{output_link}/cfg_name.npy"))                               
-    func_meff.append(pickle.load(open(f"{output_link}/func_meff.npy",'rb')))               
+    array_m_eff_arcch_mean.append(np.load(f"{output_link}/array_m_eff_arcch_mean.npy"))
+    array_m_eff_arcch_sdev.append(np.load(f"{output_link}/array_m_eff_arcch_sdev.npy"))
+    energy_mean.append(np.load(f"{output_link}/energy_mean.npy"))
+    energy_sdev.append(np.load(f"{output_link}/energy_sdev.npy"))
+    outpath.append(np.load(f"{output_link}/outpath.npy"))
+    win_start.append(np.load(f"{output_link}/win_start.npy"))
+    win_end.append(np.load(f"{output_link}/win_end.npy"))
+    quark_mass.append(np.load(f"{output_link}/quark_mass.npy"))
+    cfg_name.append(np.load(f"{output_link}/cfg_name.npy"))
+    func_meff.append(pickle.load(open(f"{output_link}/func_meff.npy",'rb')))
     chipt_data_list = [0.0]*particles.shape[0]
     for i in range(particles.shape[0]):
         chipt_data_list[i] = pickle.load(
@@ -71,7 +71,7 @@ for outlink in range(2):
 # from include.include_plot_meff import plot_meff,plot_meff4kyon
 from include.include_plot_origin_data import plot_origin_data_cap
 # if meson=="pion":
-    # plot_meff(  
+    # plot_meff(
     #             array_m_eff_arcch, energy,    outpath,     func_meff,
     #             win_start,         win_end,   quark_mass,  cfg_name,
     #             particles,xlim,
@@ -89,7 +89,7 @@ plot_origin_data_cap(
 
 
 # if meson=="kyon":
-#     plot_meff4kyon(  
+#     plot_meff4kyon(
 #             array_m_eff_arcch, energy,    outpath,     func_meff,
 #             win_start,         win_end,   quark_mass,  cfg_name,
 #             particles,xlim,
@@ -104,7 +104,7 @@ plot_origin_data_cap(
 
 
 # # size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
-# # plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+# # plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
 # # color=["blue","green","red","blue","green","red","blue","green","red"]
 
 # # ax1 = plt.axes(size)

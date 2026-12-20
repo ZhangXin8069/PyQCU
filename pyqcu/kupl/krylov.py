@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """KUPL whole-solve Krylov driver adapters.
 
 Each driver binds a :class:`pyqcu.solver.krylov.WholeSolveKrylovDriver` to the

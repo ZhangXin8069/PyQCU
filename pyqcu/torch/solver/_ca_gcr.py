@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """CA-GCR: communication-avoiding block GCR with a right preconditioner.
 
 Port of ``run_ca_gcr()`` in ``cpp/cuda/qcu/include/lattice_clover_multigrid.h``
@@ -32,19 +33,18 @@ This module is the *torch* reference implementation.  It is deliberately
 written against the same ``matvec``/``precond`` callables as ``fgmres`` so a
 hierarchy can be swapped in without touching the algorithm.
 """
-# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
-# 算法骨架逐项照 CUDA lattice_clover_multigrid.h::run_ca_gcr()（块幂基 + 两遍
-# MGS + 小 Gram 求解 + rank-decreasing retry + 每块一次真残差），但 Torch 是
-# 通用矩阵自由参考实现：预条件子由调用方/`_vcycle_preconditioner` 提供、块内
-# 内积/求和用 torch 归约；原生 CUDA/KUPL 的 CA-GCR 在各自 dslash/kernel 路径中
-# 实现，且 Gram solve/正交化累加顺序不同 → 输出仅舍入级等价、迭代数可能差 1–2
-# 步（甚至因 Float 舍入导致 Gram 奇异 retry 分支不同）。本函数不是默认外层
-# （LegacyMultigrid 默认 outer_solver="bicgstab"；原生生产默认 FGMRES(10)）；
-# CUDA 在 Gram breakdown 时回退 FGMRES，而 Torch Legacy 没有 FGMRES fallback
-# （_legacy_multigrid._ca_gcr_cycle 只记录 stop_reason="breakdown"）。
-# 另外 ca-gcr 在原生两端均属“事实弃用(2026-12-09)：仅作对照/消融”，不要把它
-# 的迭代数当作默认配置对照。详见 docs/kupl_vs_cuda_algorithms_20261114.md §6。
-
+# BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu):
+# The algorithm skeleton follows CUDA ``run_ca_gcr()`` in
+# ``lattice_clover_multigrid.h`` (power basis, two MGS passes, small Gram solve
+# with rank-decreasing retry, and one true residual per block).  Torch is a
+# matrix-free reference implementation: the caller provides the preconditioner,
+# and reductions use Torch operations.  Native CUDA/KUPL execute their own
+# kernel/vector paths with different summation order, so outputs are only
+# rounding-equivalent and iteration counts can differ by a step or two.
+# ``ca-gcr`` is not the default outer solver (LegacyMultigrid defaults to
+# ``bicgstab``; native production defaults to FGMRES(10)); CA-GCR is retained
+# as an explicit comparison/ablation arm.  See
+# docs/kupl_vs_cuda_algorithms_20261114.md section 6.
 from time import perf_counter
 from typing import Callable, List, Optional
 

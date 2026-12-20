@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """
-dev84 — 16×32×32×48 统一格子 CUDA C++ 多线程 MultiGrid 稳定 >2 真实加速比套件
+dev84 — 16×32×32×48 unified-lattice CUDA C++ multithreaded MultiGrid stable >2 real speedup suite
 
 TEST-ONLY: multi-device commands explicitly use ``MultiGpuMultigrid``.
 Production CUDA uses one Python process = one MPI rank = one GPU/DCU/GPGPU.
 
-判据: speedup_vs_L1 = t(MG_L1) / t(MG_多层) > 2.0 (solve 阶段墙钟, setup 全缓存)
-对照: BiStabCG 正确性 | MG 单线程 vs P100x2 并行 | Python 全算子残差
-器件: V100-32GB = torch cuda:0 单卡; P100-16GB*2 = torch cuda:1,2 多卡
-数据: gauge/nullvec 统一 data/ (seed=42 一一对应), 见 README.md
+Criterion: speedup_vs_L1 = t(MG_L1) / t(MG_multilevel) > 2.0 (solve-phase wall time, setup fully cached)
+Reference: BiStabCG correctness | MG single-thread vs P100x2 parallel | Python full-operator residual
+Devices: V100-32GB = torch cuda:0 single GPU; P100-16GB*2 = torch cuda:1,2 multi-GPU
+Data: gauge/nullvec unified under data/ (seed=42 one-to-one correspondence), see README.md
 
-子命令:
-  setup    生成/校验统一 gauge + 高质量 nullvec 缓存 (data/)
-  bench    基准: BiStabCG / MG_L1 / MG_多层 (参数化 rs/cf/cmi/nvi/E)
-  verify   正确性: rel_vs_ref + Python 全算子残差
-  multi    单线程 V100 vs P100x2 双线程并行 + 一致性
-  hotspot  torch.profiler 热点剖析
-  check    加速比断言 gate>2
-  report   汇总报告 + 图表
+Subcommands:
+  setup    Generate/validate unified gauge + high-quality nullvec cache (data/)
+  bench    Benchmark: BiStabCG / MG_L1 / MG_multilevel (parameterized rs/cf/cmi/nvi/E)
+  verify   Correctness: rel_vs_ref + Python full-operator residual
+  multi    Single-thread V100 vs P100x2 dual-thread parallel + consistency
+  hotspot  torch.profiler hotspot analysis
+  check    Speedup assertion gate>2
+  report   Summary report + charts
 
-产物: pyqcu/testing/qcu/multigrid/benchmarks/large_volume/out/ (镜像 pyqcu/testing/logs/multigrid/benchmarks/large_volume/)
+Outputs: pyqcu/testing/qcu/multigrid/benchmarks/large_volume/out/ (mirrors pyqcu/testing/logs/multigrid/benchmarks/large_volume/)
 """
 import os
 import sys
@@ -67,7 +67,7 @@ def nv_tag(lat, E, nvi, suf=""):
 
 
 def load_nullvec(lat, E, nvi, device, suf=""):
-    """加载 data/ 的 33-tensor 粗算子缓存 (lonv/hnn/hdg/sit)。"""
+    """Load the 33-tensor coarse-operator cache from data/ (lonv/hnn/hdg/sit)."""
     cf = DATA_DIR / nv_tag(lat, E, nvi, suf)
     if not cf.exists():
         raise RuntimeError(f"nullvec cache missing: {cf} (run setup)")
@@ -76,7 +76,7 @@ def load_nullvec(lat, E, nvi, device, suf=""):
 
 
 def load_gauge(lat, mass, atol, seed=42, verbose=False):
-    """加载(或生成)统一 gauge -> data/, 返回 volume32_3 兼容元组。生成设备=当前。"""
+    """Load (or generate) the unified gauge -> data/, returning a volume32_3-compatible tuple. Generation device=current."""
     tag = gauge_tag(lat, mass, seed)
     gpath = DATA_DIR / tag
     device = torch.device("cuda:0")
@@ -148,14 +148,14 @@ def load_gauge(lat, mass, atol, seed=42, verbose=False):
 
 def ensure_nullvec(lat, E, nvi, op, S, device, verbose=False, timeout_s=600,
                    cpp_ctx=None, gen="invit", suf=""):
-    """确保 data/ 有高质量 nullvec 缓存 (33-tensor stencil), miss 则构建。
+    """Ensure data/ has a high-quality nullvec cache (33-tensor stencil); build on miss.
 
-    cpp_ctx 给定时走 C++ Schur matvec 逐向量路径 (CudaSchurOp, ~13ms/matvec,
-    分钟级)；否则批量 Python einsum 路径 (大格子 ~108s/迭代, 仅小格子可用)。
-    gen="invit": 原逆迭代语义 (nv_tol 为绝对容差 — 2026-08-22 dev84 诊断发现
-    该路径在本格子生成近似随机噪声向量: ‖Sv‖/‖v‖≈0.4≈谱 RMS, ρ_V≈0.976)。
-    gen="ddamg": DDalphaAMG 式测试向量 — 松相对容差 (1e-1 rtol) 单次近似逆
-    S x = randn, x≈S⁻¹r 按谱放大低模, 归一化后即近零模富集向量。
+    When cpp_ctx is provided, use the C++ Schur matvec per-vector path (CudaSchurOp, ~13ms/matvec,
+    minutes-scale); otherwise the batched Python einsum path (large lattice ~108s/iteration, only usable for small lattices).
+    gen="invit": original inverse-iteration semantics (nv_tol is an absolute tolerance — 2026-08-22 dev84 diagnostics found
+    this path generates near-random noise vectors on this lattice: ‖Sv‖/‖v‖≈0.4≈spectral RMS, ρ_V≈0.976).
+    gen="ddamg": DDalphaAMG-style test vectors — loose relative tolerance (1e-1 rtol) single approximate inverse
+    S x = randn, x≈S⁻¹r amplifies low modes by spectrum, normalized to low-mode-enriched vectors.
     """
     dof_list = [12, E]
     lat_fine_odd = [lat[0], lat[1], lat[2], lat[3] // 2]
@@ -211,7 +211,7 @@ def ensure_nullvec(lat, E, nvi, op, S, device, verbose=False, timeout_s=600,
                                   device, nv_iters=nvi, nthreads=1, verbose=False,
                                   nv_tol=1e-2, batch_matvec=batch_mv)
     from pyqcu.torch.tools._multigrid import local_orthogonalize, build_stencil_local, BatchedLocalSchur
-    # dev84 指令23 分级: QR 正交化 OOM 时转 CPU (纯数学, 无算子依赖)
+    # dev84 instruction 23 staging: fall back to CPU when QR orthogonalization OOMs (pure math, no operator dependency)
     try:
         lonv = local_orthogonalize(null_vecs=_null,
                                    coarse_lat_size=[d // 2 for d in lat_fine_odd],
@@ -224,8 +224,8 @@ def ensure_nullvec(lat, E, nvi, op, S, device, verbose=False, timeout_s=600,
         _nc = _null.cpu()
         del _null
         torch.cuda.empty_cache()
-        # 驻留 CPU: 探测循环按需取块切片(_probe_point_batch_local 已守卫),
-        # 避免 GPU 上 op 资产+lonv 双峰
+        # Stay on CPU: the probe loop slices blocks on demand (_probe_point_batch_local is guarded),
+        # avoiding simultaneous peak of op assets + lonv on GPU
         lonv = local_orthogonalize(null_vecs=_nc,
                                    coarse_lat_size=[d // 2 for d in lat_fine_odd],
                                    verbose=False)
@@ -241,7 +241,7 @@ def ensure_nullvec(lat, E, nvi, op, S, device, verbose=False, timeout_s=600,
         for key, tt in (("lonv", lonv), ("hnn", hnn), ("hdg", hdg), ("sit", sit)):
             f.create_dataset(key, data=tt.detach().cpu().contiguous().numpy())
     os.replace(tmp, str(cf))
-    # 兼容 build_schur_levels/MultiGpuMultigrid 两套 tag 命名 (t0.01 vs t1e-2)
+    # Compatible with both build_schur_levels/MultiGpuMultigrid tag naming schemes (t0.01 vs t1e-2)
     alt = DATA_DIR / f"L{lat[0]}x{lat[1]}x{lat[2]}x{lat[3]}_lv1_E{E}_nvi{nvi}{suf}_t0.01.h5"
     try:
         if not alt.exists():
@@ -255,11 +255,11 @@ def ensure_nullvec(lat, E, nvi, op, S, device, verbose=False, timeout_s=600,
 
 
 def cmd_setup_staged(args):
-    """dev84 指令23 三阶段分进程构建（大体量 OOM 规避）：
-      stage=nulls   : CudaSchurOp 逆迭代 -> data/<tag>.rawnulls.h5   后退出
-      stage=ortho   : CPU local_orthogonalize -> data/<tag>.lonv.h5  后退出
-      stage=stencil : 全新进程建算子+流式探测 -> data/<tag> 完整缓存     后退出
-    每进程只持一份大资产。"""
+    """dev84 instruction 23 three-stage multi-process build (large-volume OOM avoidance):
+      stage=nulls   : CudaSchurOp inverse iteration -> data/<tag>.rawnulls.h5   then exit
+      stage=ortho   : CPU local_orthogonalize -> data/<tag>.lonv.h5  then exit
+      stage=stencil : fresh process builds operator + streaming probe -> data/<tag> full cache     then exit
+    Each process holds only one large asset."""
     import h5py
     lat = [int(x) for x in args.lat.split(",")]
     lat_fine_odd = [lat[0], lat[1], lat[2], lat[3] // 2]
@@ -307,13 +307,13 @@ def cmd_setup_staged(args):
         _, _, _, _, _, _, U_full, _, clover_full, kappa, av, p = \
             load_gauge(lat, args.mass, args.atol, verbose=False)
         from pyqcu.torch.tools._multigrid import BatchedLocalSchur, build_stencil_local
-        # 探测需 hopping/sitting: 与 cmd_setup 同路径构建算子视图
+        # Probing needs hopping/sitting: build operator view via the same path as cmd_setup
         opv = dslash.operator(U=U_full, clover_term=clover_full,
                               kappa=torch.Tensor([kappa]),
                               support_parity=True, verbose=False)
         lsch = BatchedLocalSchur(opv, *lat_fine_odd, W=10)
         with h5py.File(f_lonv, "r") as f:
-            lonv = torch.from_numpy(f["lonv"][()]).to(dt)  # 驻留 CPU(探测切片守卫)
+            lonv = torch.from_numpy(f["lonv"][()]).to(dt)  # Stay on CPU (probe slice guard)
         hnn, hdg, sit = build_stencil_local(lsch, lonv, E, lat_fine_odd,
                                             [d // 2 for d in lat_fine_odd],
                                             dt, device, verbose=True)
@@ -330,7 +330,7 @@ def cmd_setup_staged(args):
 
 
 def solve_bistabcg(g, fi, ce, cei, coo, coi, lat, mass, atol, timeout=300, max_iter=1000):
-    """参考求解器 applyCloverBistabCgQcu。返回 (fo, t, stat, err)。"""
+    """Reference solver applyCloverBistabCgQcu. Returns (fo, t, stat, err)."""
     def _run():
         p = mod_params.clone(); a = mod_argv.clone(); s = mod_set_ptrs.clone()
         Lx, Ly, Lz, Lt = lat
@@ -365,7 +365,7 @@ def solve_bistabcg(g, fi, ce, cei, coo, coi, lat, mass, atol, timeout=300, max_i
 
 
 def parse_last_log(patterns=("CONVERGENCE_HISTORY", "PROF_SECTIONS")):
-    """解析 out/clover_multigrid.log 最后一条匹配行。"""
+    """Parse the last matching line of out/clover_multigrid.log."""
     lp = OUT_DIR / "clover_multigrid.log"
     found = {k: None for k in patterns}
     if not lp.exists():
@@ -403,11 +403,11 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
              num_levels, E, device_gen, timeout=300, verbose=False,
              rs=5, cf=3e3, cmi=200, nvi=20, mp=False, fgmres=True, deflate=False,
              nvsuf=""):
-    """applyCloverMultigridQcu (num_levels 层)。setup 走 data/ 缓存, 只计 solve 墙钟。
-    fgmres=True（默认，2026-12-07 生产口径）时 params[_MG_USE_OUTER_MODE_]=1 →
-    C++ run_fgmres (FGMRES(10)⊕V-cycle 预条件子, quda 式)；fgmres=False 是已事实
-    弃用的 plain-BiCGStab 外层，仅作消融。FGMRES 与 CA-GCR 是不同算法。
-    返回 (fo, t_solve, conv, prof, stat, err)。"""
+    """applyCloverMultigridQcu (num_levels levels). setup uses data/ cache; only solve wall time is measured.
+    fgmres=True (default, 2026-12-07 production convention) sets params[_MG_USE_OUTER_MODE_]=1 →
+    C++ run_fgmres (FGMRES(10) ⊕ V-cycle preconditioner, QUDA-style); fgmres=False is the factually
+    deprecated plain-BiCGStab outer solver, included only for ablation. FGMRES and CA-GCR are different algorithms.
+    Returns (fo, t_solve, conv, prof, stat, err)."""
     def _run():
         nonlocal U_full, clover_full
         p = mod_params.clone(); a = mod_argv.clone(); s = mod_set_ptrs.clone()
@@ -434,7 +434,7 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
             p[define._MG_LEVEL1_DATA_TYPE_] = DT_C32 if mp else DT
             p[define._MG_LEVEL1_NUM_RESTART_] = rs
             av[define._MG_LEVEL1_ATOL_] = atol * cf
-        # --- setup: nullvec/stencil 缓存命中或构建 (不计入 solve 时间) ---
+        # --- setup: nullvec/stencil cache hit or build (not counted in solve time) ---
         if num_levels >= 2:
             lonv, hnn, hdg, sit = load_nullvec(lat, E, nvi, torch.device("cuda:0"), suf=nvsuf)
             del U_full, clover_full
@@ -444,7 +444,7 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
             s[30 + 1] = hnn.contiguous().data_ptr()
             s[30 + 2] = hdg.contiguous().data_ptr()
             s[30 + 3] = sit.contiguous().data_ptr()
-        # --- solve (计时段) ---
+        # --- solve (timed section) ---
         p[define._SET_INDEX_] = 0; p[define._SET_PLAN_] = 1
         p[define._VERBOSE_] = 1 if verbose else 0
         qcu.applyInitQcu(s, p, av)
@@ -470,7 +470,7 @@ def solve_mg(g, fi, ce, cei, coo, coi, U_full, clover_full, lat, mass, atol,
 
 
 def full_residual_rel(x_full_dev, g, fi, kappa):
-    """Python 全算子相对残差 ||D x - b||/||b|| (奇偶掩码布局)。"""
+    """Python full-operator relative residual ||D x - b||/||b|| (parity-mask layout)."""
     U = tools.poooxyzt2oooxyzt(g)
     src = tools.poooxyzt2oooxyzt(fi)
     out = tools.poooxyzt2oooxyzt(x_full_dev)
@@ -485,7 +485,7 @@ def cmd_setup(args):
         load_gauge(lat, args.mass, args.atol, verbose=True)
     if args.E > 0:
         device = torch.device("cuda:0")
-        # dev84 指令23: 大体量 setup 先释放非 CudaSchurOp 所需资产
+        # dev84 instruction 23: for large-volume setup, first release assets not needed by CudaSchurOp
         del b_full
         import gc as _gc; _gc.collect(); torch.cuda.empty_cache()
         op = dslash.operator(U=U_full, clover_term=clover_full,
@@ -514,7 +514,7 @@ def cmd_bench(args):
     g, fi, ce, cei, coo, coi, U_full, b_full, clover_full, kappa, av, p = \
         load_gauge(lat, args.mass, args.atol, verbose=True)
     results = []
-    # 1) BiStabCG 参考
+    # 1) BiStabCG reference
     print("\n[1/3] BiStabCG reference ...")
     fo_ref, t_ref, st_ref, err_ref = solve_bistabcg(g, fi, ce, cei, coo, coi,
                                                     lat, args.mass, args.atol, timeout=args.timeout)
@@ -526,7 +526,7 @@ def cmd_bench(args):
     else:
         print(f"  BiStabCG {st_ref}: {err_ref}")
         results.append({"label": "BiStabCG", "t": None, "stat": st_ref, "err": err_ref})
-    # 2) MG 各层
+    # 2) MG levels
     for nl in levels:
         dof = [12] + [args.E] * (nl - 1)
         print(f"\n[{nl}] MG_{nl}L dof={dof} ...")
@@ -559,7 +559,7 @@ def cmd_bench(args):
         if nl >= 2 and len(conv) > 0:
             np.savetxt(OUT_DIR / f"conv_{nl}L{suffix}.txt", np.array(conv))
         results.append(entry)
-    # 3) 加速比汇总 (基准=L1)
+    # 3) Speedup summary (baseline=L1)
     t_l1 = next((r["t"] for r in results if r["label"] == "MG_1L" and r["t"]), None)
     print("\n=== SUMMARY ===")
     best = 0.0
@@ -590,7 +590,7 @@ def cmd_bench(args):
 
 
 def cmd_verify(args):
-    """正确性: 重跑 bench 的解对比已在 bench 内做; 此处对已有 report.json 断言。"""
+    """Correctness: re-running bench solution comparison is already done inside bench; here assert against existing report.json."""
     rp = OUT_DIR / "report.json"
     if not rp.exists():
         print("missing report.json — run bench first"); sys.exit(2)
@@ -610,7 +610,7 @@ def cmd_verify(args):
 
 def cmd_multi(args):
     lat = [int(x) for x in args.lat.split(",")]
-    # 兼容两种输入: "1,2"(层列表,len=层数) / 单整数 "N"(=N 层); 默认值 "1,2" 此前 int() 直接崩溃
+    # Supports two input forms: "1,2" (level list, len=number of levels) / single integer "N" (= N levels); default "1,2" previously crashed in int()
     _lv = [int(x) for x in args.levels.split(",") if x.strip()]
     nl = len(_lv) if len(_lv) > 1 else (_lv[0] if _lv else 2)
     dof = [12] + [args.E] * (nl - 1)

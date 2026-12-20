@@ -62,10 +62,10 @@ OUT=$SHARE/bind_bench
 
   rm -rf "$OUT"; mkdir -p "$OUT"
 
-  # prepare_gauge/prepare_source 没有 rank 保护：N 个 rank 会同时写同一份输入，
-  # 8 rank 实测全部失败于 h5py 的文件锁
+  # prepare_gauge/prepare_source have no rank guard: N ranks write the same input concurrently,
+  # and an 8-rank measured run failed on the h5py file lock
   #   BlockingIOError: Unable to create file (unable to lock file, errno = 11)
-  # 所以先在**单进程**里把输入生成好，各臂只读。
+  # so generate inputs first in a **single process**; each arm only reads them.
   echo "-- preparing inputs once, single process"
   python3 pyqcu/testing/simple/prepare_case.py \
     --lat 24 24 24 24 --out-dir "$OUT/inputs" --seed 42 2>&1 | tail -3
@@ -82,7 +82,7 @@ OUT=$SHARE/bind_bench
 
   # 4^3 x 8 per rank at 8 ranks is too small to say anything; L16 keeps the run short
   # while still exercising halo exchange on a 2x2x2x1 grid.
-  # L16 的 solve 只有 0.15 s，墙钟被启动成本淹没；L32 让 dslash 真正占主导。
+  # L16 solve takes only 0.15 s, so wall clock is dominated by startup cost; L32 lets dslash really dominate.
   LAT="24 24 24 24"
   RANKS=8
   THREADS=9          # 8 ranks over 16 NUMA nodes -> each rank gets a whole 37-CPU node
@@ -94,9 +94,9 @@ OUT=$SHARE/bind_bench
     echo "########## $label"
     arm="$OUT/$label"
     mkdir -p "$arm"
-    # solve_case.py 自己拉起 MPI（它内部按 --kupl-ranks/--kupl-grid 组 kupl_command）。
-    # 外面再包一层 mpirun 会得到 "mpirun does not support recursive calls" —— 这是
-    # 技能硬约束第 3 条（一个作业=一个 task=整个驱动）的直接后果，别重复犯。
+    # solve_case.py launches MPI itself (it builds kupl_command from --kupl-ranks/--kupl-grid).
+    # Wrapping another mpirun outside yields "mpirun does not support recursive calls" -- this is
+    # a direct consequence of skill hard constraint #3 (one job = one task = the whole driver); do not repeat it.
     env "$@" \
       python3 pyqcu/testing/simple/solve_case.py \
         --backend kupl --lat $LAT --kupl-ranks $RANKS --kupl-threads $THREADS \
@@ -121,9 +121,9 @@ PYREPORT
     fi
   }
 
-  # solve_case.py 的 kupl_command 硬编码了 mpirun --bind-to none（_runner.py:220），
-  # 所以这个入口只能表达"库内绑定"与"完全不绑"。配置 A（调度器绑定）必须绕过它、
-  # 直接调 kupl_multigrid.py —— 那是另一条路径，本批次不混进来。
+  # solve_case.py's kupl_command hardcodes mpirun --bind-to none (_runner.py:220),
+  # so this entry point can express only "in-library binding" and "no binding". Configuration A (scheduler binding) must bypass it
+  # and call kupl_multigrid.py directly -- that is a separate path and is not mixed into this batch.
   run_arm "B_library_bind" KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 \
     KUPL_OMP_THREADS=$THREADS OMP_NUM_THREADS=$THREADS
   run_arm "C_hbm_bind" KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 \
@@ -133,7 +133,7 @@ PYREPORT
     KUPL_OMP_THREADS=$THREADS OMP_NUM_THREADS=$THREADS
   run_arm "E_unbound_1thread" KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=0 \
     KUPL_OMP_THREADS=1 OMP_NUM_THREADS=1
-  # 第二轮：单样本不能当作结论（技能 §5）
+  # Second round: a single sample cannot support a conclusion (skill §5)
   run_arm "B2_library_bind" KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=1 \
     KUPL_OMP_THREADS=$THREADS OMP_NUM_THREADS=$THREADS
   run_arm "D2_unbound_control" KUPL_TOPOLOGY_REPORT=1 KUPL_NUMA_BIND=0 \

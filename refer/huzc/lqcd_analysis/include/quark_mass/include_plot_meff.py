@@ -27,13 +27,13 @@ def plot_meff(
             if (particle==i):
                 delta =1
         return delta
-        
+
 
     xlimend=int(xlim/2)
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
 
 
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     color=["blue","green","red","blue","green","red","blue","green","red"]
 
     ax1 = plt.axes(size)
@@ -47,9 +47,9 @@ def plot_meff(
                         ecolor=color[list_mass],
                         linewidth=0 ,elinewidth=3,
                         marker='o', markersize=10,color=color[list_mass],
-                        label = r'$m_q=$'+quark_mass[list_mass],    
-                        capthick=5,                         # 误差帽宽度
-                        capsize=5,                          # 误差帽大小
+                        label = r'$m_q=$'+quark_mass[list_mass],
+                        capthick=5,                         # Error cap width
+                        capsize=5,                          # Error cap size
                         mew=1,
                         linestyle="none",
                         fillstyle='none'
@@ -72,8 +72,8 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
@@ -83,15 +83,15 @@ def plot_meff(
     mass=1
     if (func_dis_particle(mass,particles)):
         list_mass = list_mass+1
-        ax1.errorbar( 
+        ax1.errorbar(
                 range(1,xlimend+5), [arr_meff[list_mass][i].mean for i in range(1,xlimend+5)],
                 yerr=[arr_meff[list_mass][i].sdev for i in range(1,xlimend+5)],
                 ecolor=color[list_mass],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -111,13 +111,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -131,9 +131,9 @@ def plot_meff(
                     ecolor=color[list_mass],
                     linewidth=0 ,elinewidth=3,
                     marker='o', markersize=10,color=color[list_mass],
-                    label = r'$m_q=$'+quark_mass[list_mass],    
-                    capthick=5,                         # 误差帽宽度
-                    capsize=5,                          # 误差帽大小
+                    label = r'$m_q=$'+quark_mass[list_mass],
+                    capthick=5,                         # Error cap width
+                    capsize=5,                          # Error cap size
                     mew=1,
                     linestyle="none",
                     fillstyle='none'
@@ -153,13 +153,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-    # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+    # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
     #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
     #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
     #             alpha=0.6,
@@ -170,40 +170,40 @@ def plot_meff(
                     frameon=False,
                     fontsize=30)
 
-        plt.grid(False) 
-        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        # plt.gca().set( ylim=( 0.08, 0.1) ) 
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        plt.grid(False)
+        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        # plt.gca().set( ylim=( 0.08, 0.1) )
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,) ##设置主刻度
-        ax1.minorticks_on()    ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,) ## Set major ticks
+        ax1.minorticks_on()    ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
         plt.gca().set( xlim=(0, xlimend))
 
-        ##抬头
+        ## Title
         plt.title(f"2pt_l_{cfg_name}", fontsize=30,
                 color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
@@ -220,8 +220,8 @@ def plot_meff(
 
 
 #>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>mass=3<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-    
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     color=["blue","green","red","blue","green","red","blue","green","red"]
 
     ax1 = plt.axes(size)
@@ -233,9 +233,9 @@ def plot_meff(
                 ecolor=color[list_mass],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -255,14 +255,14 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
 
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -276,9 +276,9 @@ def plot_meff(
                     yerr=[arr_meff[list_mass][i].sdev for i in range(1,xlimend+5)],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -298,13 +298,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -317,9 +317,9 @@ def plot_meff(
                     yerr=[arr_meff[list_mass][i].sdev for i in range(1,xlimend+5)],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -339,13 +339,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-    # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+    # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
     #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
     #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
     #             alpha=0.6,
@@ -354,43 +354,43 @@ def plot_meff(
         leg = ax1.legend(loc='lower right',
                     frameon=False,
                     fontsize=30)
-        
-        plt.grid(False) 
-        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        
-        
+
+        plt.grid(False)
+        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+
+
         plt.gca().set( xlim=(0, xlimend))
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,)                     ##设置主刻度
-        ax1.minorticks_on()                         ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,)                     ## Set major ticks
+        ax1.minorticks_on()                         ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
 
 
-        ##抬头
+        ## Title
         plt.title(f"2pt_s_{cfg_name}", fontsize=30,
                 color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax1.spines['top'].set_color('black')    # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')   # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')    # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')   # Set the 'spine' to black
 
-        bwith = 4                               #边框宽度设置为2 setting the width of box as 2
+        bwith = 4                               # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
@@ -407,8 +407,8 @@ def plot_meff(
 
 
 
-#>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>mass=6<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<    
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+#>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>mass=6<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     color=["blue","green","red","blue","green","red","blue","green","red"]
 
     ax1 = plt.axes(size)
@@ -421,9 +421,9 @@ def plot_meff(
                 ecolor=color[list_mass],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -445,14 +445,14 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
 
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -466,9 +466,9 @@ def plot_meff(
                 ecolor=color[list_mass],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -488,13 +488,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
 
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -508,9 +508,9 @@ def plot_meff(
                 ecolor=color[list_mass],
                 linewidth=0 ,elinewidth=3,
                 marker='o', markersize=10,color=color[list_mass],
-                label = r'$m_q=$'+quark_mass[list_mass],    
-                capthick=5,                         # 误差帽宽度
-                capsize=5,                          # 误差帽大小
+                label = r'$m_q=$'+quark_mass[list_mass],
+                capthick=5,                         # Error cap width
+                capsize=5,                          # Error cap size
                 mew=1,
                 linestyle="none",
                 fillstyle='none'
@@ -530,13 +530,13 @@ def plot_meff(
         # print(func_meff['t_lst'][list_mass][start:end])
         # print(func_meff['func_up'][list_mass][start:end])
         # print(t_lst[start:end])
-        ax1.fill_between( 
-                    func_meff['t_lst'][list_mass][start:end], 
+        ax1.fill_between(
+                    func_meff['t_lst'][list_mass][start:end],
                     func_meff['func_up'][list_mass][start:end],
                     func_meff['func_down'][list_mass][start:end],
                     alpha=0.6,
                     color=color[list_mass]) #? plot fitted function errorband
-        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])), 
+        # ax1.fill_between( range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean - arr_fit_E[list_mass].sdev),
         #             np.ones_like(range(int(fit_windows_start[list_mass]),int(fit_windows_end[list_mass])))*(arr_fit_E[list_mass].mean + arr_fit_E[list_mass].sdev),
         #             alpha=0.6,
@@ -545,42 +545,42 @@ def plot_meff(
         leg = ax1.legend(loc='lower right',
                     frameon=False,
                     fontsize=30)
-        
-        plt.grid(False) 
-        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-        plt.ylabel(r'$am_{eff}$',fontsize=30,labelpad = 3)	# x轴标题
-        #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-        plt.gca().set( ylim=( 0.801, 0.832) ) 
+
+        plt.grid(False)
+        plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+        plt.ylabel(r'$am_{eff}$',fontsize=30,labelpad = 3)	# x-axis title
+        #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+        plt.gca().set( ylim=( 0.801, 0.832) )
         plt.gca().set( xlim=(5, xlimend))
-        ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+        ax1.tick_params(axis='both',colors='black'), ## Set axis colors
         ax1.tick_params( which='major',
             direction='in',
-            width=3,length=10,) ##设置主刻度
-        ax1.minorticks_on()    ##开启副刻度
-        ax1.tick_params(axis="both", 
+            width=3,length=10,) ## Set major ticks
+        ax1.minorticks_on()    ## Enable minor ticks
+        ax1.tick_params(axis="both",
             which="minor",
-            direction="in", 
-            width=2, length=6)##设置副刻度
+            direction="in",
+            width=2, length=6)## Set minor ticks
         plt.xticks(fontsize=30)
         plt.yticks(fontsize=30)
-        ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-        ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+        ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+        ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
 
 
-        ##抬头
+        ## Title
         plt.title(f"2pt_c_{cfg_name}", fontsize=30,
                 color = 'black')
         #leg= ax.legend()
         # leg.get_frame().set_edgecolor('b')
         # leg.get_frame().set_linewidth(0.0)
-        #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+        #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-        ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-        ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+        ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+        ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-        bwith = 4 #边框宽度设置为2 setting the width of box as 2
+        bwith = 4 # Border width set to 2; setting the width of box as 2
         ax1.spines['bottom'].set_linewidth(bwith)
         ax1.spines['left'].set_linewidth(bwith)
         ax1.spines['top'].set_linewidth(bwith)
@@ -615,13 +615,13 @@ def plot_meff4kyon(
             if (particle==i):
                 delta =1
         return delta
-        
+
 
     xlimend=int(xlim/2)
     size = [0.13,0.1,0.82,0.8]       ##left,buttom, wide ,high
 
 
-    plt.figure(figsize=(15, 10), dpi=140)  # 设置图像大小
+    plt.figure(figsize=(15, 10), dpi=140)  # Set figure size
     color=["blue","green","red","blue","green","red","blue","green","red"]
 
     ax1 = plt.axes(size)
@@ -641,7 +641,7 @@ def plot_meff4kyon(
                 # marker = ">"
                 x=x+0.1
                 colorx = "green"
-            else: 
+            else:
                 # marker = "s"
                 x=x+0.2
                 colorx = "blue"
@@ -660,9 +660,9 @@ def plot_meff4kyon(
                             ecolor=colorx,
                             linewidth=0 ,elinewidth=3,
                             marker=marker, markersize=10,color=colorx,
-                            label = f"{label}",    
-                            capthick=5,                         # 误差帽宽度
-                            capsize=5,                          # 误差帽大小
+                            label = f"{label}",
+                            capthick=5,                         # Error cap width
+                            capsize=5,                          # Error cap size
                             mew=1,
                             linestyle="none",
                             fillstyle='none'
@@ -677,8 +677,8 @@ def plot_meff4kyon(
                 if t_lst[i] >= (fit_windows_end[list_mass]-1):
                     end=i
                     break
-            ax1.fill_between( 
-                        func_meff['t_lst'][list_mass][start:end], 
+            ax1.fill_between(
+                        func_meff['t_lst'][list_mass][start:end],
                         func_meff['func_up'][list_mass][start:end],
                         func_meff['func_down'][list_mass][start:end],
                         alpha=0.6,
@@ -688,40 +688,40 @@ def plot_meff4kyon(
                     frameon=False,
                     fontsize=18)
 
-    plt.grid(False) 
-    plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x轴标题
-    plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x轴标题
-    #plt.xticks(size = 9,rotation = 30)# x轴标签旋转
-    # plt.gca().set( ylim=( 0.125, 0.195) ) 
-    ax1.tick_params(axis='both',colors='black'), ##设置坐标轴颜色
+    plt.grid(False)
+    plt.xlabel(r'$t/$lattice',fontsize=30,labelpad = 3)	# x-axis title
+    plt.ylabel(r'$m_{eff}/GeV$',fontsize=30,labelpad = 3)	# x-axis title
+    #plt.xticks(size = 9,rotation = 30)# Rotate x-axis tick labels
+    # plt.gca().set( ylim=( 0.125, 0.195) )
+    ax1.tick_params(axis='both',colors='black'), ## Set axis colors
     ax1.tick_params( which='major',
         direction='in',
-        width=3,length=10,) ##设置主刻度
-    ax1.minorticks_on()    ##开启副刻度
-    ax1.tick_params(axis="both", 
+        width=3,length=10,) ## Set major ticks
+    ax1.minorticks_on()    ## Enable minor ticks
+    ax1.tick_params(axis="both",
         which="minor",
-        direction="in", 
-        width=2, length=6)##设置副刻度
+        direction="in",
+        width=2, length=6)## Set minor ticks
     plt.xticks(fontsize=30)
     plt.yticks(fontsize=30)
-    ax1.xaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
-    ax1.yaxis.set_tick_params(pad=8)     #数字与坐标轴的距离
+    ax1.xaxis.set_tick_params(pad=8)     #Distance between ticks and axes
+    ax1.yaxis.set_tick_params(pad=8)     #Distance between ticks and axes
     plt.gca().set( xlim=(0, xlimend+5))
 
-    ##抬头
+    ## Title
     plt.title(f"2pt_l_{cfg_name}", fontsize=30,
             color = 'black')
     #leg= ax.legend()
     # leg.get_frame().set_edgecolor('b')
     # leg.get_frame().set_linewidth(0.0)
-    #plt.legend(loc='best')              #定义图标所处位置，这里表示右上
+    #plt.legend(loc='best')              #Define legend position; here it indicates upper right
 
-    ax1.spines['top'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['bottom'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['right'].set_color('black')  # 设置上‘脊梁'为黑色
-    ax1.spines['left'].set_color('black')  # 设置上‘脊梁'为黑色
+    ax1.spines['top'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['bottom'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['right'].set_color('black')  # Set the 'spine' to black
+    ax1.spines['left'].set_color('black')  # Set the 'spine' to black
 
-    bwith = 4 #边框宽度设置为2 setting the width of box as 2
+    bwith = 4 # Border width set to 2; setting the width of box as 2
     ax1.spines['bottom'].set_linewidth(bwith)
     ax1.spines['left'].set_linewidth(bwith)
     ax1.spines['top'].set_linewidth(bwith)
@@ -738,5 +738,5 @@ def plot_meff4kyon(
 
 
 #>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>mass=3<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-    
-    
+
+

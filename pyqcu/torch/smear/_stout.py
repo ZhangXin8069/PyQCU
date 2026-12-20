@@ -8,19 +8,24 @@ Parallel halo exchange is the caller's responsibility
 operation.
 """
 # BACKEND-DIVERGENCE (CUDA-qcu / KUPL-qcu, 2026-12-18):
-# Torch 是 Stout 的**参考约定**（docs/stout_smear.md §8）：默认
-# `staple_convention="quda"`（forward staple 用 U_nu(x+mu)^dagger，QUDA
-# gauge_utils.cuh 语义，规范协变误差 6.3e-16；`"legacy"` 用 conj(U) 仅保留
-# 逐位历史结果，不协变，不可作为跨端对照口径）。CUDA `lattice_stout.cu` 与
-# KUPL `lattice_stout.cpp` 必须使用同一 `"quda"` 约定、同一 `rho`/`dir_ignore`；
-# 但实现路径不同：Torch 用 einsum/torch 批量矩阵乘 + 调用方 halo（阻塞
-# Sendrecv），CUDA 用 device kernel 直接读面/角 halo（`stout_load_at`），KUPL
-# host OpenMP + `gauge_halo_` 每步重建。浮点求和顺序不同 → 输出只保证舍入级
-# 一致（c64 ~1e-7 量级；c128 通常在双精度舍入量级）；若出现 O(1e-2) 以上差异，先查
-# `staple_convention`、`dir_ignore`、rho 与 gauge 的 `[3,3,4,x,y,z,t]` 轴序/
-# 相位约定，而不是怀疑精度。另：docs 实测指出 `staple_convention` 的转置选错
-# 会破坏规范协变性（legacy 1.3 vs quda 6e-16），这是历史已纠正的错误，勿回退。
-# 详见 docs/stout_smear.md §8（四端一致性）。
+# Torch is the **reference convention** for Stout (docs/stout_smear.md §8):
+# default `staple_convention="quda"` (forward staple uses U_nu(x+mu)^dagger,
+# QUDA gauge_utils.cuh semantics, gauge-covariance error 6.3e-16; `"legacy"`
+# uses conj(U) only to preserve bitwise historical results, is not covariant,
+# and must not be used as a cross-backend reference). CUDA `lattice_stout.cu`
+# and KUPL `lattice_stout.cpp` must use the same `"quda"` convention and the
+# same `rho`/`dir_ignore`; implementation paths differ: Torch uses einsum/torch
+# batched matrix multiplication plus caller-side halo (blocking Sendrecv), CUDA
+# uses a device kernel reading face/corner halos directly (`stout_load_at`), and
+# KUPL uses host OpenMP rebuilding `gauge_halo_` each step. Different
+# floating-point summation order means output is only guaranteed to agree at the
+# rounding level (c64 ~1e-7; c128 usually at double rounding level); if a
+# difference above O(1e-2) appears, first check `staple_convention`,
+# `dir_ignore`, rho, and gauge `[3,3,4,x,y,z,t]` axis order/phase conventions
+# rather than suspecting precision. Also, docs measurements show that the wrong
+# transpose in `staple_convention` breaks gauge covariance (legacy 1.3 vs quda
+# 6e-16); this was corrected historically and must not be reverted.
+# See docs/stout_smear.md §8 for four-backend consistency.
 from __future__ import annotations
 
 import torch
@@ -58,16 +63,20 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
         The difference is confined to that one factor, so a field smeared with
         ``"legacy"`` cannot be converted into a ``"quda"`` result after the fact.
 
-    dir_ignore 语义与 QUDA 完全对齐：
-      * 0/1/2/3 = 忽略该方向（3D smearing，典型用途是只 smear 空间 link）：
-        - staple 求和中跳过 nu == dir_ignore；
-        - 该方向的 link 本身不参与更新，原样返回（QUDA stoutDim=3 只写 3 个方向）。
-      * 其它值（含默认 4）= 不忽略任何方向（4D），与没有该参数时逐位相同。
-    QUDA 对应：lib/gauge_stout.cpp:18 `if (dir_ignore < 0 || dir_ignore > 3) dir_ignore = 4;`
+    dir_ignore semantics match QUDA exactly:
+      * 0/1/2/3 = ignore that direction (3D smearing, typically to smear only
+        spatial links):
+        - skip nu == dir_ignore in the staple sum;
+        - the link in that direction is not updated and is returned unchanged
+          (QUDA stoutDim=3 writes only 3 directions).
+      * Any other value (including the default 4) = ignore no direction (4D),
+        bitwise identical to omitting the parameter.
+    QUDA reference: lib/gauge_stout.cpp:18 `if (dir_ignore < 0 || dir_ignore > 3) dir_ignore = 4;`
               include/kernels/gauge_utils.cuh:39 `if (mu != nu && mu != dir_ignore)`
               include/kernels/gauge_stout.cuh:68 `dir = dir + (dir >= arg.dir_ignore)`
-    注意 QUDA 对 APE/STOUT 的默认值是 3（lib/interface_quda.cpp:5396-5399），
-    本函数为了兼容既有调用默认 4（4D），需要空间 smearing 时必须显式传 dir_ignore=3。
+    Note QUDA's APE/STOUT default is 3 (lib/interface_quda.cpp:5396-5399), while
+    this function defaults to 4 (4D) for compatibility with existing callers;
+    for spatial smearing, pass dir_ignore=3 explicitly.
     """
     if staple_convention not in ("quda", "legacy"):
         raise ValueError(
@@ -84,8 +93,9 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
     # BUGFIX 2026-07-28: MPI boundary data must be recomputed each step
     # since the gauge field U changes with each smearing step.
     for step in range(nstep):
-        # 3D 模式下需要保留本步输入，用于把被忽略方向的 link 原样透传（QUDA stoutDim=3）。
-        # dir_ignore==4 时保持 None，完全不产生额外拷贝/分支开销。
+        # In 3D mode, retain this step's input to pass ignored-direction links
+        # through unchanged (QUDA stoutDim=3).
+        # When dir_ignore==4 keep None to avoid extra copies/branches.
         U_keep = None if dir_ignore == 4 else U.clone()
         if support_parallel:
             grid_size = tools.give_grid_size()
@@ -132,9 +142,11 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
                         U_head_tail_list[mu][nu] = torch.from_numpy(U_head_tail4recv).to(
                             device=U.device)
         Q = torch.zeros_like(U)
-        # QUDA 3D 模式：stoutDim=3 时内核用 `dir = dir + (dir >= dir_ignore)` 把 0..2
-        # 重映射到跳过一个方向的实际 mu，即被忽略方向既不进 staple 也不被更新
-        # （include/kernels/gauge_stout.cuh:68）。这里用 mu_list 复刻同一行为。
+        # QUDA 3D mode: stoutDim=3 uses `dir = dir + (dir >= dir_ignore)` to
+        # remap 0..2 to actual mu values that skip one direction, so the ignored
+        # direction enters neither the staple nor the update
+        # (include/kernels/gauge_stout.cuh:68). Reproduce that behavior with
+        # mu_list here.
         mu_list = list(range(4)) if dir_ignore == 4 else \
             [mu for mu in range(4) if mu != dir_ignore]
         for mu in mu_list:
@@ -142,9 +154,11 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
             Q_mu = torch.zeros_like(Q[:, :, mu, :, :, :, :])
             for nu in range(4):
                 # for nu in range(4 - 1):
-                # 跳过对角线方向与被忽略方向：QUDA include/kernels/gauge_utils.cuh:39
-                # `if (mu != nu && mu != dir_ignore)`。dir_ignore==4 时 `nu != 4` 恒真，
-                # 故默认行为逐位不变。
+                # Skip diagonal and ignored directions: QUDA
+                # include/kernels/gauge_utils.cuh:39
+                # `if (mu != nu && mu != dir_ignore)`. When dir_ignore==4,
+                # `nu != 4` is always true, so default behavior is bitwise
+                # unchanged.
                 if mu != nu and nu != dir_ignore:
                     U_mu = U[:, :, mu, :, :, :, :]
                     U_nu = U[:, :, nu, :, :, :, :]
@@ -290,12 +304,14 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
             # already has the right sign and `f1 -> -conj(f1)` would flip it.
             parity = parity & ~small_q
         if (U.device.type == 'npu' or force_use_npu) and torch.is_complex(U):
-            # NPU 无复数张量，按实/虚部展开等价于下面的标准分支。权威公式为
-            # QUDA include/quda_matrix.h:955-959（c0<0 时 fj(-c0,c1)=(-1)^j f*_j(c0,c1)）：
+            # NPU has no complex tensors; split into real/imag parts as in the
+            # standard branch below. Authoritative formula is QUDA
+            # include/quda_matrix.h:955-959 (for c0<0, fj(-c0,c1)=(-1)^j f*_j(c0,c1)):
             #   f0 ->  f0.conj()        = ( a, -b)
             #   f1 -> -f1.conj()        = (-a,  b)
-            #   f2 ->  f2.conj()        = ( a, -b)   ← j=2 为偶，与 f0 同号
-            # f2 曾误按 f1 处理（real 取负），会把 exp(iQ) 展开成错误矩阵。
+            #   f2 ->  f2.conj()        = ( a, -b)   <- j=2 is even, same sign as f0
+            # f2 was once mistakenly handled like f1 (negating real), producing a
+            # wrong exp(iQ) matrix.
             f0.imag[parity] = -f0.imag[parity]
             f1.real[parity] = -f1.real[parity]
             f2.imag[parity] = -f2.imag[parity]
@@ -313,10 +329,13 @@ def stout_smear(U: torch.Tensor, nstep: int = 1, rho: float = 0.12, support_para
         # the new tensor, and the loop body rebinds the local variable.
         U = _torch.einsum("abDxyzt,bcDxyzt->acDxyzt", f0 + f1 + f2, U)
         if dir_ignore != 4 and U_keep is not None:
-            # 与 QUDA 完全一致：stoutDim=3 时被忽略方向的 link 根本不写出
-            # （lib/gauge_stout.hpp:42 + include/kernels/gauge_stout.cuh:68），
-            # 输出该方向 == 输入（QUDA 每次 STOUTStep 先 copyExtendedGauge）。
-            # 注意不能靠"Q_mu=0 ⇒ f0=1"来隐式实现：c1 被 clamp 到 1e-15 后
-            # f0 ≈ 1 + O(1e-8)i，会让该方向 link 产生 ~1e-8 的假旋转。
+            # Matches QUDA exactly: with stoutDim=3 the ignored-direction link is
+            # never written (lib/gauge_stout.hpp:42 +
+            # include/kernels/gauge_stout.cuh:68), so the output for that
+            # direction equals the input (QUDA copies extended gauge at the start
+            # of every STOUTStep).
+            # Do not rely on "Q_mu=0 => f0=1" implicitly: after c1 is clamped to
+            # 1e-15, f0 ~ 1 + O(1e-8)i, giving that direction a spurious ~1e-8
+            # rotation.
             U[:, :, dir_ignore, :, :, :, :] = U_keep[:, :, dir_ignore, :, :, :, :]
     return U

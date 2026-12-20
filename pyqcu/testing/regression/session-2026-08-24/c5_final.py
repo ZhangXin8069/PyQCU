@@ -28,7 +28,7 @@ from pyqcu.smear import wuppertal_smear
 
 
 def t_wtal_const_freefield():
-    # U=I（自由场）：核退化为普通高斯平均 ⇒ 常数场是精确不动点
+    # U=I (free field): kernel reduces to ordinary Gaussian averaging ⇒ constant field is an exact fixed point
     I4 = torch.eye(3, dtype=DT, device=CUDA)
     U_eye = I4[:, :, None, None, None, None, None].expand(3, 3, 4, *LAT).contiguous()
     c = _torch.randn(size=[4, 3] + LAT, dtype=DT, device=CUDA)
@@ -36,7 +36,7 @@ def t_wtal_const_freefield():
     out = wuppertal_smear(const, U_eye, rho=4.0, nstep=10)
     dev = float((out - const).abs().max().item())
     import math
-    predict = abs((1 - 6*0.1) + 8*0.1)**10 - 1   # 若 4 维全 smear 而系数按 6 邻居: 每步 x(1+2sigma)
+    predict = abs((1 - 6*0.1) + 8*0.1)**10 - 1   # If smearing is full 4D but coefficients use 6 neighbors: each step x(1+2sigma)
     print(f"    [diag] dev={dev:.3e}  4dim-mismatch_predict_ratio={(abs(1.2)**10):.1f}", flush=True)
     assert dev < 1e-4, f"free-field constant not fixed: dev={dev:.2e} (predict x{predict:.1f} if 6-vs-8 neighbor mismatch)"
     return f"free_field_max_dev={dev:.2e}"
@@ -44,7 +44,7 @@ def t_wtal_const_freefield():
 
 def t_wtal_default_shrink():
     src = _torch.randn(size=[4, 3] + LAT, dtype=DT, device=CUDA)
-    out = wuppertal_smear(src, U, rho=4.0, nstep=40)   # 默认 σ=0.1<1/6 收缩域
+    out = wuppertal_smear(src, U, rho=4.0, nstep=40)   # Default σ=0.1<1/6 is in the contraction regime
     r_in = float(tools.norm(src)); r_out = float(tools.norm(out))
     shrink = r_out / r_in
     assert shrink < 1.0, f"white noise norm must shrink (docs), got ratio={shrink:.3f}"
@@ -67,7 +67,7 @@ run("wtal_const_fixed_point_freefield", t_wtal_const_freefield)
 run("wtal_default_norm_shrinks", t_wtal_default_shrink)
 run("wtal_nstep0_guard", t_wtal_nstep0)
 
-# Gauss gauge：conftest 生产协议（缓冲形状 = [2,3,3,4]+lat_shape(params)）
+# Gauss gauge: conftest production protocol (buffer shape = [2,3,3,4]+lat_shape(params))
 
 
 def t_gauss_conftest_protocol():

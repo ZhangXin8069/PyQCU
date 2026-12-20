@@ -1,3 +1,4 @@
+# [PASS-v20261220]
 """Production layout helpers for local/global gauge and fermion fields.
 
 These functions are the single, named conversions used by production scripts
