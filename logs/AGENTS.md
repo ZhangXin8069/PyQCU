@@ -2249,6 +2249,6 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 - 主任务: 顶层四段式生产门面（mrhs/matvec/laplace_matvec/laplace_eigen/stout_smear）、生产辅助函数与三种 perambulator/12SC 区分、KUPL applyCloverDiracQcu 薄 ABI、QUDA 正确性对照与 L24 生产实测、refer/sush & refer/huzc 平替实例
 - 日志文件: logs/v20261220.txt
 - 触发原因: 用户指示（完成门面/helper/KUPL ABI/对照/L24 实测，整理文档日志注释 skills 并更新监控器任务书；十轮复查后发布 PyPI/RTD/push~tag）
-- 关键内容: lazy root 私有模块防覆盖；25+15 passed/2 skipped、KUPL 12 passed、kupl/abi/symbols PASS；8³×16 c128 与 QUDA 对照 PASS（stout ~1.07e-14、matvec ~6e-16、laplace 6×M ~1e-16、eigen λ 2.2e-13、mrhs 1e-8 解差）；L24 生产与 benchmark 见正文
-- 验证: pytest/release gates (待补最终结果)
-- 批次状态: in-progress
+- 关键内容: lazy root 私有模块防覆盖；5 个四段式门面 + 87 根生产辅助函数；KUPL 42 符号薄 ABI；CUDA clover 尾部边界 guard 修复；QUDA 8³×16 c128 对照全 PASS；4-rank 综合门（76190161/76190967）全 PASS；L24x64 真 LIME CUDA 生产实测 PASS（作业 76190548，stout 0.0963 s/matvec 0.01338 s/laplace 0.000932 s vs torch 1.45e-16/eigen λ 0.41285448 residual 8.08e-6）；Torch L24 mrhs 首源 1139.9 s/4.82e-9 按机时指示取消；benchmark 76190534 全 PASS；0.3.0 sdist 59991703… 已发 PyPI/RTD 并推送 GitLab/Gitee/GitHub
+- 验证: 42 passed/2 skipped + KUPL 12 passed；4-rank 27 行全 PASS；QUDA comparison PASS；benchmark 13 行 PASS；release_check offline 16/16；十轮复查；0.3.0 PyPI/RTD 在线验证；tag stab79
+- 批次状态: complete

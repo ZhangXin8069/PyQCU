@@ -69,7 +69,7 @@
   `matvec` compact scratch、`NativeLaplacianSession.matvec_into`、`laplace_matvec`
   校验缓存、`_laplace_eigen` 单 rank Torch 内积路径。
 - **文档/规范/技能同步**：见 §7；版本已升至 **0.3.0**（pyproject/`__version__`/
-  docs en/zh conf/install/overview），待完成十轮复查与发行。
+  docs en/zh conf/install/overview）；十轮全面复查完成并已发布 0.3.0 到 PyPI/ReadTheDocs、推送 GitLab/Gitee/GitHub 并打 `stab79`（见 §11）。
 
 ## 1. 需求与实现落点
 
@@ -309,8 +309,7 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
 - Round 5 文档/skills/任务书/监控器：form 审计 PASS（47 技能，豁免 22 既有资产）、
   docs/skills 审计 PASS（docs=77 skills=47）、共享任务书副本一致、监控器指针
   `logs/v20261220.txt` 且未停止。
-- Round 6 打包/发布门：0.3.0 PyPI free；sdist 1,583,792 B sha `b6a9367a…`（最终文档
-  修订后重建，以最终 sha 为准）；twine check PASSED；离线 release_check 16/16 PASS
+- Round 6 打包/发布门：0.3.0 PyPI free；sdist 最终 1,583,825 B sha `59991703…`（中间版 1,583,792 B/b6a9367a 已重建替换）；twine check PASSED；离线 release_check 16/16 PASS
   （含双语块、docs examples 46 ok、Sphinx en/zh）。
 - Round 7 性能基准/生产证据：bench4 全 PASS（同转换生产直接基线，kernel-only 单列）；
   L24 CUDA 生产 PASS；基准脚本描述已与直接基线口径同步。
@@ -318,7 +317,32 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
   相对差 0.0；momentum modes 与 `get_pmodes` 顺序/值一致。
 - Round 9 Git/形式/打包复查：显式暂存、清理 `__pycache__`、大文件闸门、diff --check、
   重建最终 sdist 并复跑 release_check。
-- Round 10 发布闭环：显式路径提交、推送 GitLab/Gitee/GitHub 并核对四端 hash；
-  用环境变量 token 上传 sdist（仅 sdist），轮询 PyPI/RTD 版本页；打下一 `stab` 标签
-  `stab79`（既有 `[BLOCK] bug45` 不改写）；确认 `squeue` 为空、监视器仍运行并回填最终
-  结果与资源。
+- Round 10 发布闭环：显式路径提交 `648f5f47`，推送 GitLab/Gitee/GitHub 并核对同 hash；
+  用环境变量 token 上传 sdist（仅 sdist），PyPI 0.3.0 JSON 与项目链接验证；RTD
+  en/latest 与 zh-cn/latest 构建完成且显示 0.3.0；最终 ledger 提交并打 `stab79`
+  （既有 `[BLOCK] bug45` 不改写）；确认 `squeue` 为空、监视器保持运行。
+
+## 11. 0.3.0 发布结果（2026-12-20）
+
+- **sdist**：`dist/pyqcu-0.3.0.tar.gz`，1,583,825 B，sha256
+  `59991703b11f044627be7108b3af862d74b0f6a5f3aef37c6de3c24ada5b23b7`；离线发布门
+  16/16 PASS（version、sdist exists/version/matches checkout/SOURCES/no testing/
+  ships pyqcu.test/no binaries/native sources/no home paths/Chinese README、twine
+  check PASSED、bilingual blocks、docs examples ok=46 skipped=8 failed=0、sphinx
+  en/zh exit=0）。
+- **PyPI**：`twine upload --non-interactive dist/pyqcu-0.3.0.tar.gz` 成功
+  （`https://pypi.org/project/pyqcu/0.3.0/`）；`pyqcu 0.3.0` JSON：单一 `urls`
+  `pyqcu-0.3.0.tar.gz` 1,583,825 B；`project_urls` 6 项
+  （Documentation/Homepage/Issues/国内开发 GitLab/国内发布 Gitee/国外发布 GitHub）。
+- **Git 推送**：发布提交 `648f5f4703baeac8affc36ddd8eea0c0f51a445e` 已推送并核验：
+  GitLab `origin` main 与 `worktree-tune-solver-csv-names`、Gitee main 与分支、GitHub
+  自动镜像 main 均为该提交；未 force-push。
+- **ReadTheDocs**：GitHub 推送触发构建（commit `648f5f47`，build finished）；
+  `https://pyqcu.readthedocs.io/en/latest/overview.html` 与
+  `https://pyqcu.readthedocs.io/zh-cn/latest/overview.html` HTTP 200 且分别包含
+  “This release is PyQCU 0.3.0” / “本版本为 PyQCU 0.3.0”。
+- **在线发布门**：`release_check --online` 最终 `23/23 checks passed`（`gate: PASS`）。
+- **标签**：最终 ledger 提交后创建并双远端推送 `stab79`（`follow stab78, ... [claude code].`），
+  既有 `[BLOCK] bug45` 历史缺口保持不改写；tag 三端回读见最终交付报告。
+- **清理/资源**：`squeue -u $USER` 为空；所有本轮 Slurm 作业已结束（§9 台账）；监控器
+  指针 `logs/v20261220.txt` 保留且未停止。
