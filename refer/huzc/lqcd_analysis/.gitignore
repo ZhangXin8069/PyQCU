@@ -1,0 +1,16 @@
+*__pycache__*
+*.xml
+*.PDF
+*.pdf
+*.png
+*.txt
+*.list
+*.pickle
+*.pkl
+*.err
+*.out
+*.swp
+ouput/
+input/
+log/
+global_fit_quark_mass
