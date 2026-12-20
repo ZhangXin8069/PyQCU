@@ -194,6 +194,30 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 - **HDF5 持久化（h5py）**：所有保存/读取走 h5py；`pyqcu/tools/_io.py` 的 `save_tensor_h5`/`load_tensor_h5`（每调用独立 File 句柄，多线程安全）+ MPI mpio 路径（`gridoooxyzt2hdf5oooxyzt`）。null-vector/粗网格算子缓存 `.h5`（单句柄一次写全部 dataset，勿逐 dataset 覆盖重建）。
 - **分布式 benchmark 输入**：`pyqcu/testing/qcu/strict/quda_comparison/bench_strict_vs_quda.py::_load_h5_local_array` 在多 rank 下用 h5py mpio 读取 rank slab（gauge/source 为 checkerboard-compressed 尾部轴，null 为 full \(x,y,z,t\)）；不要退回每 rank 全量读取。trace-on 与 trace-off 的 Strict runtime cache identity 相同，formal 编排优先让 trace-on 复用 trace-off cache；显式 `--cache-expect hit` 时 cold 与 warm/steady phase 也应允许同一 cache。
 
+- **顶层生产门面（2026-12-20）**：`pyqcu.mrhs`（别名 `dirac_mrhs`，Torch Legacy-MG）、
+  `pyqcu.matvec`（别名 `dirac_matvec`，三端 `torch`/`cuda`/`kupl` 全 Wilson-Clover Dslash）、
+  `pyqcu.laplace_matvec`（三端 3D 协变 Laplacian）、`pyqcu.laplace_eigen`（三端多 batch
+  Laplacian 本征对）、`pyqcu.stout_smear`（三端多 gauge stout smearing）统一为
+  `give -> init -> run -> end` 四段式，引用持有输入/输出列表（可在 init/end 之间换表），
+  `*_batch` 必须整除列表长度。实现位于私有模块 `pyqcu/_mrhs.py`、`_matvec.py`、
+  `_laplace_matvec.py`、`_laplace_eigen.py`、`_stout_smear.py`，根导出保持可调用类。
+  `pyqcu.production` 保留带显式 `_in_<layout>` 的 LIME/HDF5/NPY/eigen/SSEN/tSSEE(TSSEE)/12SC
+  生产辅助函数（2026-12-20 扩充到 87 个 lazy root 快捷名：20 原始 + 67 新函数覆盖几何/布局互转/
+  QDP-PyQUDA-parity 编码、LIME/HDF5/NPY 读写、本征列表 gather、空间规范场切片、点/墙/随机/
+  本征源、旋量基/动量/γ/边界相位/范数/相对误差/文件摘要、perambulator/propagator 读取）；
+  相关文档见 `docs/mrhs_shared_setup.md`，QUDA 对照脚本见
+  `pyqcu/testing/quda/compare_new_facades.py`，CUDA 生产实测脚本见
+  `pyqcu/testing/quda/production_cuda_l24.py`，示例平替脚本见 `refer/sush/runs/*-pyqcu.py`
+  与 `refer/huzc/runs/main_pion_C2-pyqcu.py`。KUPL 新增 `applyCloverDiracQcu` 薄 ABI 封装
+  （复用 `LatticeSet::clover_full_apply`，无新内核），KUPL 符号数 42、CUDA-only 7。
+  CUDA `clover_dslash_single.cu`/`clover_dslash_multi.cu` 补齐 `idx >= lat_xyzt` 尾部线程
+  边界检查（小 local 体积非 256 倍数时原缺 guard 会写坏设备内存；2026-12-20 修复并重建库）。
+- **Apache/PyQCU 生产规则**：所有新接口与 QUDA 的正确性对照、性能无回退证据归档在
+  `logs/v20261220.txt` / `data/tmp/new-facades-compare/comparison.json`；跨实现对照必须
+  同时变换源与解的自旋基（`t_dir_V_correct.json` 的 `V`），QUDA `QUDA_KAPPA_NORMALIZATION`
+  与 PyQCU `I - kappa D` 直接同标度（matvec/solve 原始相对差 1e-16/求解容差），Laplacian
+  比较为 `PyQCU L = 6 × QUDA M`。
+
 ## 目录结构
 
 | 路径 | 内容 |

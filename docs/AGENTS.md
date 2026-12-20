@@ -47,7 +47,7 @@ level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
 | 文件 | 内容 |
 |---|---|
 | `ORGANIZATION.md` | `docs/`、`data/`、`logs/`、正式 `pyqcu/test/` 与非正式 `pyqcu/testing/` 的统一分类规则、垃圾清理与构建树例外 |
-| `dims.md` | 维度命名方案（`s`=spin、`c`=color、`d`=direction、`p`=parity、`x/y/z/t`=时空）。`ccdxyzt`、`scxyzt`、`psctzyx` 等约定 |
+| `dims.md` | 维度命名方案（`s`=spin、`c`=color、`d`=direction、`p`=parity、`x/y/z/t`=时空）。`ccdxyzt`、`scxyzt`、`psctzyx` 等约定；并行分块术语区分（rank-local block/slab、t-slab、face slab、prefix sub-volume、local subdomain、sublattice） |
 | `env.md` | Python 环境设置；`env.sh` 导出当前仓库优先的 `PYTHONPATH`、CUDA/DCU/KUPL 库路径与保守 KUPL 默认值，并配置可用 QUDA 安装树 |
 | `install.md` | 安装指南 — CUDA/DCU/KUPL 后端选择和 install.sh 工作流 |
 | `testing_workflow.md` | 测试全流程：环境准备、原生构建、`pyqcu.test` 快速/筛选/判据、`pyqcu.testing`、MPI、生产驱动、失败复现与资源纪律 |
@@ -57,7 +57,7 @@ level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
 | `boundary_phase.md` | 四方向作用量周期性条件（hop sign）的数学定义、存储布局与三端接线 |
 | `boundary_phase_tier0_design.md` | 边界相位并入 `pyqcu.test` 的只读调查与设计（C 级时点） |
 | `mrhs.md` | MRHS 块 BiCGStab 的形式化定义、停机语义与后端能力契约 |
-| `mrhs_shared_setup.md` | 共享一次 MG setup 的多 RHS 策略：契约、Torch/KUPL 实测与同输入交叉验证 |
+| `mrhs_shared_setup.md` | 共享一次 MG setup 的多 RHS 策略：契约、Torch/KUPL 实测与同输入交叉验证；`pyqcu.mrhs` 四段式 give/init/run/end 生产门面、生产布局/perambulator 辅助函数与 tune 默认关闭说明 |
 | `mixed_precision.md` | 两段式 vs 单次求解真混合精度：三端入口、实测、验收与边界 |
 | `quda_pyqcu_completion_ledger_20261202.md` | 2026-12-02 QUDA/PyQCU 功能完成度台账（60 格矩阵，C 级） |
 | `quda_vs_pyqcu_stout_laplacian_boundary_mrhs_20261202.md` | QUDA 与 PyQCU 在 stout/Laplacian/边界/MRHS 的源码对照（C 级） |

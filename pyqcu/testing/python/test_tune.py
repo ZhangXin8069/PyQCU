@@ -29,15 +29,20 @@ def _key(operation: str = "solve", aux: str = "default") -> TuneKey:
 
 
 def test_env_switch_parses_the_documented_word_list(monkeypatch):
-    for value in ("0", "false", "off", "no", " OFF "):
+    # Default is off when PYQCU_TUNE is unset/empty.
+    monkeypatch.delenv(AUTOTUNE_ENV, raising=False)
+    assert tuning_enabled() is False
+    for value in ("0", "false", "off", "no", " OFF ", "", "unknown"):
         monkeypatch.setenv(AUTOTUNE_ENV, value)
         assert tuning_enabled() is False, value
-    for value in ("1", "true", "on", "yes", ""):
+    for value in ("1", "true", "on", "yes", " ON "):
         monkeypatch.setenv(AUTOTUNE_ENV, value)
         assert tuning_enabled() is True, value
     # Explicit argument beats the environment in both directions.
     monkeypatch.setenv(AUTOTUNE_ENV, "0")
     assert tuning_enabled(True) is True
+    monkeypatch.setenv(AUTOTUNE_ENV, "1")
+    assert tuning_enabled(False) is False
 
 
 def test_budget_seconds(monkeypatch):
@@ -231,8 +236,8 @@ def test_profile_and_record_csv_sidecars(tmp_path):
         lambda config: {"iterations": 3, "detail": {"x": 1}},
         repeat=1, cache=table)
     assert result.searched
-    profile = cache_path.with_name("pyqcu.tune.profile.csv")
-    record = cache_path.with_name("pyqcu.tune.record.csv")
+    profile = cache_path.with_name("pyqcu.solver.profile.csv")
+    record = cache_path.with_name("pyqcu.solver.record.csv")
     assert profile.is_file() and record.is_file()
     profile_text = profile.read_text().splitlines()
     record_text = record.read_text().splitlines()

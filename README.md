@@ -110,14 +110,15 @@ cache build/reuse, and the full JSON ledger.
 `pyqcu.tools.solver_tune` tunes one selected kernel at a time (CUDA/DCU, KUPL
 or Torch) and runs from a source checkout (its solve drivers live under
 `pyqcu.testing`, which is not shipped in the installed sdist).  It combines
-true mixed/full Clover BiCGStab and Legacy-Multigrid
-parameter presets with all legal 4D process-grid decompositions for the fixed
+a dtype-matched Clover BiCGStab (mixed for c128, full for c64) and
+Legacy-Multigrid parameter presets with all legal 4D process-grid
+decompositions for the fixed
 rank count.  CUDA/DCU also searches runtime kernel block sizes
 (`PYQCU_CUDA_BLOCK_SIZE`, powers of two 16..256), while KUPL searches per-rank
 OpenMP thread counts.  Every candidate runs in its own process with a hard
 timeout and `min_wall_ms` pruning; the complete intermediate parameters,
 independent residuals, gate fields and timings are written to the JSON cache
-plus `pyqcu.tune.profile.csv` and `pyqcu.tune.record.csv` (PyQCD-einsum
+plus `pyqcu.solver.profile.csv` and `pyqcu.solver.record.csv` (PyQCD-einsum
 profile/record layout).  Unsupported backend/combination entries are skipped
 or rejected; CUDA MG candidates must report `preconditioner_gate_events == 0`
 and `preconditioner_gate_disabled == False`.

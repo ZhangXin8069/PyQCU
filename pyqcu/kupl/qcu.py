@@ -60,6 +60,7 @@ _SIGNATURES = {
     "applyWilsonCgDslashQcu": (_LL, _LL, _LL, _LL, _LL),
     "testWilsonDslashQcu": (_LL, _LL, _LL, _LL, _LL),
     "applyCloverDslashQcu": (_LL, _LL, _LL, _LL, _LL),
+    "applyCloverDiracQcu": (_LL,) * 9,
     "testCloverDslashQcu": (_LL, _LL, _LL, _LL, _LL),
     "applyCloverQcu": (_LL, _LL, _LL, _LL),
     "applyCloversQcu": (_LL, _LL, _LL, _LL, _LL),
@@ -346,6 +347,23 @@ def applyCloverDslashQcu(out, src, gauge, set_ptrs, params) -> None:
     """
     _LIBRARY.applyCloverDslashQcu(
         _pointer(out), _pointer(src), _pointer(gauge),
+        _pointer(set_ptrs), _pointer(params))
+
+
+def applyCloverDiracQcu(out, src, gauge, clover_even, clover_odd,
+                        clover_even_inv, clover_odd_inv, set_ptrs,
+                        params) -> None:
+    """Full-site Clover-Dirac matvec ``out = (A - kappa D_bare) in``.
+
+    ``out`` and ``src`` are full parity-compact fields
+    ``[2,4,3,X,Y,Z,T/2]``; ``clover_even``/``clover_odd`` are the completed
+    onsite matrices ``A = I + T`` built by :func:`applyCloversQcu` for the two
+    parities.  The inverse arguments are accepted for CUDA ABI symmetry.
+    """
+    _LIBRARY.applyCloverDiracQcu(
+        _pointer(out), _pointer(src), _pointer(gauge),
+        _pointer(clover_even), _pointer(clover_odd),
+        _pointer(clover_even_inv), _pointer(clover_odd_inv),
         _pointer(set_ptrs), _pointer(params))
 
 

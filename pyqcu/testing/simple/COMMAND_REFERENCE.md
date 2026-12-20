@@ -119,9 +119,11 @@ python -m pyqcu.tools.solver_tune --backend cuda|kupl|torch [options]
   `--threads`（或按 `SLURM_CPUS_PER_TASK`/affinity 推导）调每 rank 线程数。
 - `--strategy staged`（默认）先扫求解器预设，再对胜出（`--top-k`）配置扫
   grid × block/threads；`--strategy full` 展开完整乘积；`--quick` 缩小预设。
+  独立 BiCGStab 预设按 dtype 二选一：c128 只测 `bistabcg-mixed`，c64 只测
+  `bistabcg-full`（不测另一项以节约 tune 时间）。
 - `--timeout` 是单候选进程组硬超时；`--min-wall-ms` 为剪枝初始上界；
   `--budget` 为总预算。结果写 `--cache`（JSON）及同目录
-  `pyqcu.tune.profile.csv`、`pyqcu.tune.record.csv`，`--summary` 写完整样本。
+  `pyqcu.solver.profile.csv`、`pyqcu.solver.record.csv`，`--summary` 写完整样本。
 - 验收：`status=PASS`、独立真残差、迭代数 > 0；CUDA MG 必须
   `preconditioner_gate_events==0` 且 `preconditioner_gate_disabled==False`。
 - 需要源码 checkout 中的 `pyqcu.testing.simple.mpi` 驱动；KUPL
@@ -180,7 +182,7 @@ FGMRES|MR|post20，`params[56]=-1` 显式 0 pre）：
 
 注意：该脚本的完整 coarse hierarchy 在 Python/CUDA 主进程中构建；`--levels 1`
 只是 fine-only 路径。MPI 入口 `mpi/qcu_multigrid.py` / `mpi/solve_case.py
---backend cuda` 默认同一 `mg_best`，并默认 `--tune-solver`、c128 默认
+--backend cuda` 默认同一 `mg_best`，并可显式加 `--tune-solver`（默认关闭）、c128 默认
 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`（见 `mpi/USER_GUIDE.md` §6.2）。
 
 ## 4. 直接 KUPL 示例

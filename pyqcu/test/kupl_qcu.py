@@ -1594,18 +1594,19 @@ def _exported_symbols(library: str) -> tuple[list[str] | None, str]:
 
 
 # ---------------------------------------------------------------------------
-# Runner: 40-symbol C ABI parity
+# Runner: 41-symbol-floor C ABI parity
 # ---------------------------------------------------------------------------
 
 
 def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
-    """Check the KUPL library against the 40-symbol CUDA QCU C ABI.
+    """Check the KUPL library against the CUDA QCU C ABI surface (42 today).
 
     Required observations (the ``kupl/abi/symbols`` gate):
 
     ``symbol_count``
         Number of ABI names bound on the loaded library (at least
-        ``EXPECTED_ABI_SYMBOLS`` = 40; 41 since stout smearing landed).
+        ``EXPECTED_ABI_SYMBOLS`` = 40 floor; 42 since the shared
+        ``applyCloverDiracQcu`` ABI wrapper joined stout smearing).
     ``count``
         Alias of ``symbol_count``, for readers that prefer the shorter name.
     ``set_match``
@@ -1649,7 +1650,6 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     # path); kept at function scope because both the header-parity and the
     # export checks consume it.
     cuda_only_names = {
-        "applyCloverDiracQcu",
         "applyMultigridPhysicalProlongQcu",
         "applyMultigridPhysicalRestrictQcu",
         "applyMultigridACoarseSolveQcu",
@@ -1715,14 +1715,14 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     signature_differences: list[str] = []
     allowed_signature_extensions: list[str] = []
     if kupl_declared is not None and cuda_declared is not None:
-        # KUPL is allowed to be a **superset** of the CUDA entry points, not an
-        # exact match.  The two backends do not expose the same feature set:
-        # stout smearing exists on KUPL only (`applyStoutSmearQcu`, no CUDA
-        # kernel), and pinning equality here made every legitimate
-        # backend-specific addition turn this gate red (observed: 41 vs 40
-        # after stout landed).  What the gate must still catch is a **missing**
-        # entry point, so require CUDA's set to be contained in KUPL's.
-        # Sanctioned CUDA-only entry points (KUPL has no A-based MG path).
+        # KUPL is allowed to be a **subset** plus additive entries rather than
+        # an exact match.  The two backends do not expose the same feature
+        # set: the sanctioned CUDA-only entries below (block-Krylov
+        # preconditioner, physical A-version MG, transition stencil builder)
+        # have no KUPL implementation, while both expose stout smearing and
+        # the Clover-Dirac ABI wrapper.  What the gate must still catch is a
+        # **missing** entry point, so require CUDA minus this allow-list to be
+        # contained in KUPL's set.
         cuda_only = cuda_only_names
         name_set_matches_cuda = (
             set(cuda_declared) - cuda_only) <= set(kupl_declared)
@@ -1752,8 +1752,9 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
             and set(kupl_declared) - set(cuda_declared) <= {"applyStoutSmearQcu"})
 
     # A **floor**, not equality: the gate exists to catch a lost entry point.
-    # Growing the C API (stout smearing took KUPL from 40 to 41) is additive
-    # and must not turn the port red.
+    # Growing the C API (stout smearing took KUPL from 40 to 41; the shared
+    # applyCloverDiracQcu wrapper took it to 42) is additive and must not turn
+    # the port red.
     kupl_header_count_ok = (None if kupl_declared is None
                             else len(kupl_declared) >= EXPECTED_ABI_SYMBOLS)
     cuda_header_count_ok = (None if cuda_declared is None

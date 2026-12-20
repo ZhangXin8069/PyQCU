@@ -445,12 +445,40 @@ def set_device(device: torch.device, verbose: bool = True):
             f"PYQCU::TOOLS::DEFINE:\n [MPI Rank {rank}/{size}] Using {dev_type}:{local_rank}")
 
 
-def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.Tensor:
+_PARITY_MASK_CACHE: dict[tuple[tuple[int, ...], str], torch.Tensor] = {}
+
+
+def _parity_even_mask(shape4: tuple[int, int, int, int],
+                      device: torch.device) -> torch.Tensor:
+    """Cached checkerboard boolean mask for the last-four axes ``xyzt``."""
+    key = (tuple(int(v) for v in shape4), str(device))
+    cached = _PARITY_MASK_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if len(_PARITY_MASK_CACHE) >= 16:
+        _PARITY_MASK_CACHE.clear()
+    t, z, y, x = shape4
+    coords = torch.meshgrid(
+        torch.arange(t, device=device),
+        torch.arange(z, device=device),
+        torch.arange(y, device=device),
+        torch.arange(x, device=device),
+        indexing="ij",
+    )
+    mask = ((coords[0] + coords[1] + coords[2] + coords[3]) % 2 == 0)
+    _PARITY_MASK_CACHE[key] = mask
+    return mask
+
+
+def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False, *,
+                     out: torch.Tensor | None = None) -> torch.Tensor:
     """Split a full field into the two checkerboard parities.
 
     The last four axes are ``xyzt``; the result is ``[2, prefix..., X, Y, Z, T/2]``
     with the **time** axis compressed.  The parity convention matches the native
-    ABI, so do not reshape a QUDA/QDP field directly into this layout.
+    ABI, so do not reshape a QUDA/QDP field directly into this layout.  The
+    optional ``out`` tensor reuses a caller-owned destination (validated for
+    shape/dtype/device) to avoid an extra allocation in production loops.
     """
     if verbose:
         print("PYQCU::TOOLS::DEFINE:\n oooxyzt2poooxyzt......")
@@ -459,50 +487,50 @@ def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.
     device = input_array.device
     prefix_shape = shape[:-4]
     t, z, y, x = shape[-4:]
-    # Create coordinate grids
-    coords = torch.meshgrid(
-        torch.arange(t, device=device),
-        torch.arange(z, device=device),
-        torch.arange(y, device=device),
-        torch.arange(x, device=device),
-        indexing='ij'
-    )
-    # Sum coordinates to determine checkerboard pattern
-    sums = coords[0] + coords[1] + coords[2] + coords[3]
-    even_mask = (sums % 2 == 0)
+    if int(x) % 2:
+        raise ValueError(
+            f"oooxyzt2poooxyzt requires an even compressed time extent, "
+            f"got shape {tuple(shape)}")
+    even_mask = _parity_even_mask((int(t), int(z), int(y), int(x)), device)
     odd_mask = ~even_mask
-    # Initialize output tensor with two channels
-    splited_array = torch.zeros(
-        (2, *prefix_shape, t, z, y, x//2),
-        dtype=dtype,
-        device=device
-    )
-    # Reshape masked elements and assign to output
-    if (input_array.device.type == 'npu' or force_use_npu) and torch.is_complex(input_array):
-        splited_array.real[0] = input_array.real[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
-        splited_array.real[1] = input_array.real[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
-        splited_array.imag[0] = input_array.imag[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
-        splited_array.imag[1] = input_array.imag[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
+    expected_shape = (2, *prefix_shape, t, z, y, x // 2)
+    if out is not None:
+        if tuple(out.shape) != tuple(expected_shape):
+            raise ValueError(
+                f"out shape {tuple(out.shape)} != expected {expected_shape}")
+        if out.dtype != dtype or out.device != device:
+            raise TypeError("out must match input dtype/device")
+        splited_array = out
     else:
-        splited_array[0] = input_array[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
-        splited_array[1] = input_array[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x//2)
+        splited_array = torch.empty(
+            expected_shape, dtype=dtype, device=device)
+    if (input_array.device.type == "npu" or force_use_npu) and torch.is_complex(input_array):
+        splited_array.real[0].copy_(input_array.real[..., even_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
+        splited_array.real[1].copy_(input_array.real[..., odd_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
+        splited_array.imag[0].copy_(input_array.imag[..., even_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
+        splited_array.imag[1].copy_(input_array.imag[..., odd_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
+    else:
+        splited_array[0].copy_(input_array[..., even_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
+        splited_array[1].copy_(input_array[..., odd_mask].reshape(
+            *prefix_shape, t, z, y, x // 2))
     if verbose:
         print(
             f"PYQCU::TOOLS::DEFINE:\n Splited Array Shape: {splited_array.shape}")
     return splited_array
 
 
-def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.Tensor:
+def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False, *,
+                     out: torch.Tensor | None = None) -> torch.Tensor:
     """Restore a full field from the two checkerboard parity blocks.
 
     Inverse of :func:`oooxyzt2poooxyzt`; the parity axis is removed and the time
-    axis is expanded back to ``T``.
+    axis is expanded back to ``T``.  ``out`` optionally names a caller-owned
+    destination tensor (shape/dtype/device validated).
     """
     if verbose:
         print("PYQCU::TOOLS::DEFINE:\n poooxyzt2oooxyzt......")
@@ -512,26 +540,20 @@ def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False) -> torch.
     prefix_shape = shape[1:-4]
     t, z, y, x_half = shape[-4:]
     x = x_half * 2  # Restore original x dimension
-    # Create coordinate grids for original shape
-    coords = torch.meshgrid(
-        torch.arange(t, device=device),
-        torch.arange(z, device=device),
-        torch.arange(y, device=device),
-        torch.arange(x, device=device),
-        indexing='ij'
-    )
-    # Sum coordinates to determine checkerboard pattern
-    sums = coords[0] + coords[1] + coords[2] + coords[3]
-    even_mask = (sums % 2 == 0)
+    even_mask = _parity_even_mask((int(t), int(z), int(y), int(x)), device)
     odd_mask = ~even_mask
-    # Initialize output tensor with original shape
-    restored_array = torch.zeros(
-        (*prefix_shape, t, z, y, x),
-        dtype=dtype,
-        device=device
-    )
-    # Assign values from input array using masks
-    if (input_array.device.type == 'npu' or force_use_npu) and torch.is_complex(input_array):
+    expected_shape = (*prefix_shape, t, z, y, x)
+    if out is not None:
+        if tuple(out.shape) != tuple(expected_shape):
+            raise ValueError(
+                f"out shape {tuple(out.shape)} != expected {expected_shape}")
+        if out.dtype != dtype or out.device != device:
+            raise TypeError("out must match input dtype/device")
+        restored_array = out
+    else:
+        restored_array = torch.empty(
+            expected_shape, dtype=dtype, device=device)
+    if (input_array.device.type == "npu" or force_use_npu) and torch.is_complex(input_array):
         restored_array.real[..., even_mask] = input_array.real[0].reshape(
             *prefix_shape, -1)
         restored_array.real[..., odd_mask] = input_array.real[1].reshape(

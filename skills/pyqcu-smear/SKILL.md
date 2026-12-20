@@ -308,3 +308,24 @@ KUPL 与 Torch 都是这个行为，不是缺陷。
   `1.4e-1`、转置/共轭/伴随 0.2–0.33，均远离主对照 → **`quda` 约定与 QUDA 一致**，
   perambulator 的 `8.57e-3` **不是** stout 约定差异。
 - probe：`data/tmp/stout_quda_probe.py`、作业 74844541（1 rank，40 s）。
+
+## 顶层四段式门面 `pyqcu.stout_smear`（2026-12-20）
+
+`pyqcu.stout_smear` / `pyqcu.StoutSmear`（`pyqcu/_stout_smear.py`，lazy root 导出）
+统一 `give -> init -> run -> end`，输入/输出列表键为
+`local_gauge_out_list_in_CCDxyzt`、`local_gauge_in_list_in_CCDxyzt`，参数
+`whole_lat_size`、`grid_size`、`stout_smear_batch`、`backend`（`torch`/`cuda`/`kupl`）、
+`nstep`、`rho`、`dir_ignore`、`staple_convention`、`support_parallel`。
+输入/输出按引用持有并在 `init`/`end` 之间可替换；不得别名；原生端要求 local t 偶、
+CUDA 多 rank 还要求 local x/y/z 与 rank origin 偶；`nstep=0` 复制为独立输出。
+后端分别调用 `pyqcu.torch.smear` / `pyqcu.cuda.stout` / `pyqcu.kupl.qcu.stout_smear`。
+AC9R 8³×16 c128 与 QUDA `stoutSmear` 对照三端相对差约 `1.07e-14`；测试见
+`pyqcu/testing/python/test_stout_smear_facade.py`，对照 runner 见
+`pyqcu/testing/quda/compare_new_facades.py`。
+
+## 2026-12-20 更新
+
+`pyqcu.stout_smear` 三端多 gauge 门面已通过 4-rank 小格（作业 76190161：torch 0.0、
+KUPL 1.27e-16、CUDA 2.09e-16 相对 serial reference）；8³×16 c128 QUDA 对照三端
+1.067e-14；L24x64 真实 LIME 4-rank CUDA 生产实测 0.0963 s/次（作业 76190548 PASS）；
+性能非回退基准 1.011/1.022/1.031（torch/kupl/cuda，作业 76190534 全 PASS）。

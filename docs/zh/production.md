@@ -71,12 +71,12 @@ NPY/NPZ 的 QDP 数组需传 `--gauge-layout qdp`。
 
 ## 求解器自动调优
 
-使用 `pyqcu.tools.solver_tune` 在选定的单一后端上，把真混合/全精度 Clover
-BiCGStab 与 Legacy-Multigrid 参数预设，同固定 rank 数下的所有合法进程网格分解
-一起测量。CUDA/DCU 通过 `PYQCU_CUDA_BLOCK_SIZE`（16 到 256 的 2 的幂）搜索运行时
+使用 `pyqcu.tools.solver_tune` 在选定的单一后端上，把按 dtype 匹配的 Clover
+BiCGStab（c128 混合精度、c64 全精度）与 Legacy-Multigrid 参数预设，同固定
+rank 数下的所有合法进程网格分解一起测量。CUDA/DCU 通过 `PYQCU_CUDA_BLOCK_SIZE`（16 到 256 的 2 的幂）搜索运行时
 发射 block-size；KUPL 搜索每个 rank 的 OpenMP 线程数。每个候选在隔离进程中运行，
 带硬超时与 `min_wall_ms` 剪枝；完整参数、独立真残差、收敛门控字段与计时写入
-JSON 缓存以及 `pyqcu.tune.profile.csv`、`pyqcu.tune.record.csv`。CUDA 多重网格
+JSON 缓存以及 `pyqcu.solver.profile.csv`、`pyqcu.solver.record.csv`。CUDA 多重网格
 候选必须满足 `preconditioner_gate_events == 0` 且
 `preconditioner_gate_disabled == False`，否则 fail-closed。`--dry-run` 查看计划；
 生产默认 `--strategy staged`，完整笛卡尔积用 `--strategy full`。

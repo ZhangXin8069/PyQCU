@@ -19,15 +19,16 @@ _EXPORTED_SYMBOL = re.compile(
     r"(?:apply|test|get|verify)[A-Za-z0-9]+Qcu"
 )
 #: Floor, not equality: the gate catches a lost entry point.  Stout smearing
-#: took the surface from 40 to 41 symbols.
-EXPECTED_ABI_SYMBOLS = 40
+#: took the surface from 40 to 41 symbols; the Clover-Dirac ABI wrapper
+#: (shared with CUDA, backed by the existing KUPL full-operator path) took
+#: KUPL from 41 to 42 symbols.
+EXPECTED_ABI_SYMBOLS = 41
 #: CUDA-only entry points documented by pyqcu.test.kupl_qcu.cuda_only_names.
 #: KUPL does not implement these (CUDA block-Krylov persistent preconditioner,
-#: physical A-version prolong/restrict/coarse solve, Clover-Dirac direct
-#: kernel, and the tagged level>=2 transition stencil builder); the gate is
-#: "KUPL contains the CUDA surface minus this allow-list", not exact equality.
+#: physical A-version prolong/restrict/coarse solve, and the tagged level>=2
+#: transition stencil builder); the gate is "KUPL contains the CUDA surface
+#: minus this allow-list", not exact equality.
 KNOWN_CUDA_ONLY = {
-    "applyCloverDiracQcu",
     "applyMultigridPhysicalProlongQcu",
     "applyMultigridPhysicalRestrictQcu",
     "applyMultigridACoarseSolveQcu",

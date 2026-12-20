@@ -266,3 +266,63 @@ hopping 的 twist 表示问题，不是全局归一化/换基问题（tneg 的 m
 
 **报告口径**：t 方向相位可以写「QCU/QUDA 已闭环」；空间 x/y/z 相位不得写成
 「已与 QUDA 一致」，只能写「两侧各自收敛但解/算符不一致，原因未定位」。
+
+## 2026-12-20 新门面 vs QUDA 实测（`compare_new_facades.py`）
+
+`pyqcu/testing/quda/compare_new_facades.py` 是独立角色 runner（`prepare` / `qcu` / `quda` /
+`compare`，PyQCU 与 PyQUDA 分进程）：输入为确定性 SU(3) gauge + 规范场/fermion/色场
+HDF5；`qcu` 角色在单 rank 跑 `pyqcu.stout_smear`（torch/cuda/kupl）、`pyqcu.matvec`
+（torch/cuda/kupl）、`pyqcu.laplace_matvec`（三端）、`pyqcu.laplace_eigen`（三端）与
+`pyqcu.mrhs`（torch Legacy-MG）；`quda` 角色用 PyQUDA 0.10.54（`backend="torch",
+backend_target="hip"`，`QUDA_PATH=$HOME/quda-build/quda-install-full`）跑同输入
+`GaugeField.stoutSmear`、`MatQuda`、`GaugeDirac.laplace`、`pyquda_utils.eigensolve.laplace3d`
+与 `dirac.invert`。运行该角色必须经 `srun --mpi=pmix --ntasks=1`（直接 batch-step
+python 不进入 Slurm task cgroup 会挂起）；`qcu` 侧同样用 srun。
+
+**对齐口径（实测锚定）**：
+- Wilson/Clover 算符：QUDA 自旋基 `{g_x,-g_y,g_z,g_5}` 与 PyQCU 不同；输入源与输出解
+  必须同时乘/逆乘 4×4 `V`（`$MAIN/data/tmp/quda-pyqcu/t_dir_V_correct.json`），否则
+  逐点比较会给出 O(0.6) 假阴性（本次 `matvec`/`mrhs` 已使用 `--spin-basis`）。
+- `QUDA_KAPPA_NORMALIZATION` 与 PyQCU `I - kappa D` **直接同标度**；本次同输入 8³×16
+  c128 实测 `matvec` 三端相对差 `5.9e-16…6.1e-16`（不乘 `(m+4)`）；`mrhs` 解差
+  `9.5e-9…1.3e-8`（两侧 solver tol 1e-8，容差取 `4*solve_tol`）——旧套件
+  `x_pyqcu=(m+4)x_quda` 只适用于 asymmetric normalization 历史路径，勿照搬。
+- Laplacian：QUDA `M = 1 - (1/6)Σ`，PyQCU `L = 6M`；`laplace_matvec` 三端 `rel(L_p, 6L_q)`
+  为 `1.0e-16…1.6e-16`。
+- `laplace_eigen`：PyQCU 8³×16 c128 `n_conv=2,ncv=192,tol=1e-9` 收敛（本征值
+  `1.510155416610, 1.542407628567`）；QUDA `laplace3d` 返回的 `M` 本征值乘 6 后与 PyQCU
+  相对差 `2.24e-13`；QUDA 算子作用在原算符真残差 `4.4e-16`；三端结果一致
+  （`kupl` `radiation` 差同量级）。`ncv=96` 时 8³×16 不收敛（残差 1e-5…3e-4），不能
+  发布为 PASS。
+- `stout_smear`：QUDA `stoutSmear(1,0.125,dir_ignore=4)` 与三端相对差
+  `1.07e-14`（c128，8³×16）；SU(3) 协变/单位性保持通过。
+
+**本次结果**（作业 `76188417` qcu/quda + 本地重跑 compare 角色；8³×16 c128）：
+`comparison.json` 所有已执行组合 `status=PASS`：stout×3、matvec×3、laplace×3、
+laplace_eigen×3、mrhs×1（`mrhs` 仅 torch，kupl/cuda 组合明确登记到 `skipped`，
+不是 PASS）。对照入口与产物：
+- runner：`pyqcu/testing/quda/compare_new_facades.py`
+- 输入/输出/报告：`/work/home/ac9rhm6bgh/PyQCU/data/tmp/new-facades-compare/`
+  （`inputs.h5`, `qcu/*.h5`, `quda/*.h5`, `comparison.json`, `compare.log`）
+- 旧骨架 `compare_quda_reference.py` 的 CAPABILITY 表为历史记录；实际对照以本 runner 为准。
+
+## 2026-12-20 CUDA 生产实测与性能非回退
+
+- `pyqcu/testing/quda/production_cuda_l24.py`（真实 L24x64 LIME cfg 9950，4 rank
+  grid 2x2x1x1，local 12x12x24x64，c128）：作业 76190548 **PASS**（16 s）：
+  `stout_smear(cuda)` 0.0963 s、`matvec(cuda,batch=2)` 0.01338 s、
+  `laplace_matvec(cuda,batch=2)` 0.000932 s（vs torch 同配置 rel 1.45e-16）、
+  `laplace_eigen(cuda,n_conv=1,ncv=384,tol=atol=1e-5,max_iter=384)` 收敛
+  λ=0.4128544801、true residual 8.08e-6、ortho 0.0、~0.93–1.06 s。
+  过程 76190415（脚本形状错误）/76190533（ncv256 残差 2.22e-5 未过 1e-5 门）如实保留。
+- `benchmark_new_facades.py` 最终 8³×16 c128 1 DCU 作业 76190534 **全 PASS**：
+  facade/direct ratio stout 1.011/1.022/1.031（torch/kupl/cuda）、matvec
+  1.024/1.089/1.018（native kernel-only 8.40/2.16 ms 仅参考）、laplace_matvec
+  1.112/1.289/1.061；laplace_eigen torch facade 284.8 ms vs 同 gauge `tr_lanczos`
+  737.3 ms（ratio 0.386）；kupl 702.2 ms、cuda 164.3 ms；mrhs 5.58 s vs 12.80 s
+  （0.436）。同转换生产路径是 native direct 公平基线，kernel-only 单列不用于门控。
+- 4-rank 小格综合门 76190161（grid4 2x2x1x1 / grid3 2x2x1）全部 PASS（含 7 项新根
+  helper 多 rank 检查）；CUDA matvec 对 torch ~2e-16。
+- 注意：L24 Torch `mrhs` 4 自旋源长作业 76188507 首源 1139.883 s/residual 4.82e-9，
+  按用户算力额度指示取消，不写成完成；AC9R 上 torch/kupl 以多 rank 小格正确性+性能
+  合理为准，CUDA 做生产实测。

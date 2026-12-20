@@ -57,6 +57,13 @@ def main(argv=None):
     parser.add_argument("--lat", type=int, nargs=4, default=(8, 8, 8, 16))
     parser.add_argument("--mass", type=float, default=0.1)
     parser.add_argument("--csw", type=float, default=1.160587196)
+    parser.add_argument("--dtype", choices=("c64", "c128"), default="c128",
+                        help="problem precision: c128 runs the mixed/full "
+                             "pair; c64 runs a single-precision full solve "
+                             "(used by solver_tune for --dtype c64)")
+    parser.add_argument("--full-only", action="store_true",
+                        help="run only the high-precision full BiCGStab "
+                             "(skip the mixed baseline)")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--source-seed", type=int, default=7)
@@ -88,8 +95,12 @@ def main(argv=None):
     lat = tuple(int(value) for value in args.lat)
     phase = (1, 1, 1, -1 if int(args.t_boundary) < 0 else 1)
     kappa = 1.0 / (2.0 * args.mass + 8.0)
-    dtype_high = torch.complex128
-    dtype_low = torch.complex64
+    if args.dtype == "c64":
+        dtype_high = torch.complex64
+        dtype_low = torch.complex64
+    else:
+        dtype_high = torch.complex128
+        dtype_low = torch.complex64
     device = torch.device(args.device)
 
     if args.gauge_file:
@@ -146,7 +157,8 @@ def main(argv=None):
         return operator
 
     build(dtype_high)
-    build(dtype_low)
+    if not args.full_only:
+        build(dtype_low)
     setup_seconds = {str(dtype): seconds
                      for dtype, seconds in build_times.items()}
     operator_high = operators[dtype_high]
@@ -174,7 +186,8 @@ def main(argv=None):
 
     for _ in range(max(int(args.warmup), 0)):
         high_solve()
-        mixed_solve()
+        if not args.full_only:
+            mixed_solve()
 
     high_samples = []
     mixed_samples = []
@@ -189,6 +202,8 @@ def main(argv=None):
             "relative_residual": _relative_residual(
                 operator_high, high_solution, b),
         })
+        if args.full_only:
+            continue
         seconds, mixed_solution, report = mixed_solve()
         mixed_samples.append({
             "seconds": seconds,
@@ -198,19 +213,28 @@ def main(argv=None):
         })
         reports.append(report)
 
-    difference = mixed_solution - high_solution
-    solution_relative = math.sqrt(float(
-        (difference.real ** 2 + difference.imag ** 2).sum())) / max(
-            math.sqrt(float((high_solution.real ** 2
-                             + high_solution.imag ** 2).sum())), 1e-300)
+    if args.full_only:
+        solution_relative = None
+    else:
+        difference = mixed_solution - high_solution
+        solution_relative = math.sqrt(float(
+            (difference.real ** 2 + difference.imag ** 2).sum())) / max(
+                math.sqrt(float((high_solution.real ** 2
+                                 + high_solution.imag ** 2).sum())), 1e-300)
 
     high_seconds = [sample["seconds"] for sample in high_samples]
-    mixed_seconds = [sample["seconds"] for sample in mixed_samples]
     high_median = _median(high_seconds)
-    mixed_median = _median(mixed_seconds)
+    if args.full_only:
+        mixed_seconds = []
+        mixed_median = None
+    else:
+        mixed_seconds = [sample["seconds"] for sample in mixed_samples]
+        mixed_median = _median(mixed_seconds)
     report = {
         "lattice": list(lat),
         "device": str(device),
+        "dtype": args.dtype,
+        "full_only": bool(args.full_only),
         "mass": args.mass,
         "kappa": kappa,
         "csw": args.csw,
@@ -234,30 +258,38 @@ def main(argv=None):
             "min_seconds": min(high_seconds),
             "max_seconds": max(high_seconds),
         },
-        "mixed": {
+    }
+    high_ok = (high_samples[-1]["relative_residual"]
+               <= max(args.tol * 2.0, 1e-7))
+    if args.full_only:
+        report["status"] = "PASS" if high_ok else "FAIL"
+    else:
+        report["mixed"] = {
             "samples": mixed_samples,
             "median_seconds": mixed_median,
             "min_seconds": min(mixed_seconds),
             "max_seconds": max(mixed_seconds),
             "report": reports[-1],
-        },
-        "speedup": high_median / mixed_median,
-        "solution_relative_difference": solution_relative,
-        "status": ("PASS" if (high_samples[-1]["relative_residual"]
-                              <= max(args.tol * 2.0, 1e-7)
-                              and mixed_samples[-1]["relative_residual"]
-                              <= max(args.tol * 2.0, 1e-7)
-                              and solution_relative <= 1e-4)
-                   else "FAIL"),
-    }
+        }
+        report["speedup"] = high_median / mixed_median
+        report["solution_relative_difference"] = solution_relative
+        report["status"] = "PASS" if (
+            high_ok
+            and mixed_samples[-1]["relative_residual"]
+            <= max(args.tol * 2.0, 1e-7)
+            and solution_relative <= 1e-4) else "FAIL"
     solution_meta = {
-        "backend": "torch", "solver": "mixed_bistabcg",
+        "backend": "torch",
+        "solver": "bistabcg" if args.full_only else "mixed_bistabcg",
         "mass": args.mass, "csw": args.csw, "tol": args.tol,
         "lattice": list(lat), "layout": "[spin,color,x,y,z,t]",
         "gauge_sha256": gauge_digest, "t_boundary": args.t_boundary,
     }
     if args.solution_out:
-        write_h5(args.solution_out, mixed_solution.detach().to("cpu").numpy(),
+        written_solution = (high_solution if args.full_only
+                            else mixed_solution)
+        write_h5(args.solution_out,
+                 written_solution.detach().to("cpu").numpy(),
                  metadata=solution_meta)
         report["solution_out"] = args.solution_out
     if args.high_solution_out:

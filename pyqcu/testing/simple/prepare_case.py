@@ -6,6 +6,12 @@ sub-volume, converts it to the QCU HDF5 layout, generates the shared
 complex64 source, and writes a manifest with the exact paths, shapes and
 SHA256 digests used by every backend.
 
+Terminology (see ``docs/dims.md``): ``sub-volume`` here means a **prefix
+truncation** of the input lattice (``--lat`` smaller than the stored
+dimensions; original links kept, seams nonperiodic).  It is not the
+rank-local block (``rank-local slab``) produced by the MPI process grid, and
+it is not a parity/coarse ``sublattice``.
+
 Example::
 
     source ./env.sh

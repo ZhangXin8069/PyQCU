@@ -43,6 +43,17 @@ KUPL_QCU_API void testWilsonDslashQcu(long long _fermion_out,
 KUPL_QCU_API void applyCloverDslashQcu(long long _fermion_out,
                                        long long _fermion_in, long long _gauge,
                                        long long _set_ptrs, long long _params);
+// Full-site Clover-Dirac matvec ``out = (A - kappa D_bare) in`` with separate
+// even/odd Clover terms A (and their inverses, accepted for ABI symmetry with
+// CUDA).  Input/output use the full parity-compact layout
+// ``[2,4,3,X,Y,Z,T/2]``; the two parity halves are processed in one call.
+KUPL_QCU_API void applyCloverDiracQcu(long long _fermion_out,
+                                      long long _fermion_in, long long _gauge,
+                                      long long _clover_even,
+                                      long long _clover_odd,
+                                      long long _clover_even_inv,
+                                      long long _clover_odd_inv,
+                                      long long _set_ptrs, long long _params);
 KUPL_QCU_API void testCloverDslashQcu(long long _fermion_out,
                                       long long _fermion_in, long long _gauge,
                                       long long _set_ptrs, long long _params);

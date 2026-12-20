@@ -1,12 +1,12 @@
-# MRHS shared setup: the second MRHS strategy
+# MRHS shared setup and the production root facades
 
 `docs/mrhs.md` defines the block-Krylov formulation (`solve_mrhs`, batched
 matvec).  This document covers the **shared-setup** strategy
-(`pyqcu.solver.solve_mrhs_shared`), which is the mechanism that accelerates
-multiple right-hand sides on every backend, including those without a batch
-kernel.
+(`pyqcu.solver.solve_mrhs_shared`), the shipped four-stage production facades
+(`pyqcu.mrhs`, `pyqcu.matvec`, `pyqcu.laplace_matvec`, `pyqcu.laplace_eigen`,
+`pyqcu.stout_smear`) and the canonical layout helpers in `pyqcu.production`.
 
-## What it does
+## What `solve_mrhs_shared` does
 
 `solve_mrhs_shared` calls a caller-provided `setup()` **exactly once**, then
 one `solve()` per right-hand side, and recomputes every true residual with a
@@ -32,7 +32,7 @@ result = solve_mrhs_shared(
 `total_seconds` and `setup_calls=1`; `method="shared_setup"`.  The default norm
 is local; a multi-rank caller must pass a global `norm` callable.
 
-## Why it is the real CPU acceleration
+## Why shared setup is the real acceleration
 
 A batched dslash contraction performs `B` times the flops of `B` sequential
 applications (real Dirac, 8³×16 c128, B=4: `matvec_batch` 1.18 s versus
@@ -40,7 +40,7 @@ applications (real Dirac, 8³×16 c128, B=4: `matvec_batch` 1.18 s versus
 saves launches and collectives, not arithmetic.  Shared setup removes the
 hierarchy/coarse-stencil construction outright, so it is a real speedup.
 
-## Measured results
+## Measured results (historical `solve_mrhs_shared` matrix)
 
 | backend | configuration | measured |
 |---|---|---|
@@ -80,15 +80,303 @@ because each side stops at 1e-6; cross-validation must use a tight tolerance.
 | KUPL shared-setup driver | `pyqcu/testing/simple/kupl_mrhs.py` |
 | Same-input cross-check | `pyqcu/testing/simple/mrhs_cross_check.py` |
 | Facade contract tests | `pyqcu/testing/python/test_mrhs_shared.py` |
+| Production facade tests | `pyqcu/testing/python/test_production_mrhs.py` |
 | Formal port case | `python -m pyqcu.test --only torch/solver/mrhs-shared` |
-| Native formal port case | `python -m pyqcu.test --only kupl/solver/mrhs-shared` — one native runtime, B=2 RHS, per-RHS true residual and a Torch Wilson reference solve (c64: 2.23e-7 / 6.57e-6; c128: 7.45e-12 / 8.14e-10; both PASS) |
+| Native formal port case | `python -m pyqcu.test --only kupl/solver/mrhs-shared` |
+| New facades vs QUDA/QUDA-eigensolver | `pyqcu/testing/quda/compare_new_facades.py` |
+| Root facade tests | `test_matvec_facade.py`, `test_laplace_facades.py`, `test_stout_smear_facade.py` |
 
-## Known boundaries
+## Shipped four-stage production facades
 
-- CUDA/DCU shared setup has no driver yet (G1/G7 in `logs/v20261208.txt`);
-  mark it **未交叉验证** until a device run exists.
-- Torch batched matvec now exchanges the whole block halo in one Sendrecv per
-  direction on a partitioned axis (G3; 2-rank batch-vs-single 1.35e-15).  The
-  parity path still loops per member (G4).
-- KUPL assets must stay alive while the solver runs (`configure_mg` stores raw
-  pointers) and `KUPL_BOUNDARY_PHASE` must be set before the first QCU call.
+All five classes are lazy-exported from the top-level package and are
+implemented in private modules (so importing `pyqcu` stays lightweight and
+`pyqcu.mrhs`, `pyqcu.matvec`, etc. remain callable classes rather than module
+attributes):
+
+| root shortcut | private module | aliases |
+|---|---|---|
+| `pyqcu.mrhs` | `pyqcu/_mrhs.py` | `pyqcu.MRHS`, `pyqcu.dirac_mrhs` |
+| `pyqcu.matvec` | `pyqcu/_matvec.py` | `pyqcu.Matvec`, `pyqcu.dirac_matvec`, `pyqcu.DiracMatvec` |
+| `pyqcu.laplace_matvec` | `pyqcu/_laplace_matvec.py` | `pyqcu.LaplaceMatvec` |
+| `pyqcu.laplace_eigen` | `pyqcu/_laplace_eigen.py` | `pyqcu.LaplaceEigen` |
+| `pyqcu.stout_smear` | `pyqcu/_stout_smear.py` | `pyqcu.StoutSmear` |
+
+Each class has the same lifecycle: `give(...) -> init() -> run() -> end()`.
+`give` validates and stores the input/output **list references** (never copies
+the caller's tensors); `run` reads the current list attributes fresh, so a
+caller may replace them between `init()` and `end()`; `end()` releases solver
+or native session resources but never clears or frees the caller's data.
+`init()` and `run()` pin `PYQCU_PROCESS_GRID` to the supplied `grid_size` and
+fail closed if it changed afterwards.  `last_report` records backend, mode,
+batch count, timings and per-source rows.
+
+### `pyqcu.mrhs` (Torch Legacy-MG production facade)
+
+```python
+import pyqcu
+
+m = pyqcu.mrhs()
+m.give(
+    local_fermion_out_list_in_SCxyzt=outputs,   # list, [S=4,C=3,x,y,z,t]
+    local_fermion_in_list_in_SCxyzt=inputs,     # list, [S=4,C=3,x,y,z,t]
+    local_gauge_in_CCDxyzt=gauge,               # [C,C,D,x,y,z,t]
+    whole_lat_size=(24, 24, 24, 64),
+    grid_size=(1, 1, 1, 4),
+    qcu_verbose=0, mrhs_verbose=0,
+    mrhs_batch=2,                               # divisor of len(inputs)
+    backend="torch", mass=-0.277, csw=1.160920226,
+    atol=5e-9, acceptance_atol=1e-8, max_iter=5000,
+    levels=2, dof=(12, 20), mg_grid=(4, 4, 4, 4),
+)
+m.init()                                        # solver init + MG hierarchy setup
+m.run()                                         # solve current inputs -> outputs in place
+m.local_fermion_in_list_in_SCxyzt = next_inputs
+m.local_fermion_out_list_in_SCxyzt = next_outputs
+m.run()                                         # same hierarchy, rerun
+m.end()                                         # release intermediates, NOT given data
+```
+
+`mrhs_batch` is a positive divisor of the source-list length; `1` selects the
+single-source fallback (`mode="single_source_fallback"`).  The current
+shipped backend is the public Torch Legacy-MG implementation;
+`backend="cuda"`/`"kupl"` are rejected fail-closed until their shared asset
+builders are part of the shipped package.  Per-source reports include
+`iterations`, `vcycles`, `relative_residual` (with `native_relative_residual`
+fallback), `stop_reason` and `native_residual`.
+
+### `pyqcu.matvec` — three-backend full Wilson-Clover dslash
+
+Interface mirrors `mrhs`: lists `local_fermion_out_list_in_SCxyzt` /
+`local_fermion_in_list_in_SCxyzt`, gauge `local_gauge_in_CCDxyzt`, `grid_size`,
+`whole_lat_size`, `matvec_batch`, `backend`, `mass`, `csw`, `kappa`, `u_0`,
+`boundary_phase` or `t_boundary`.  The operator applied is the full
+Wilson-Clover operator `I + T - (kappa/u_0)·hopping` on `[S=4,C=3,x,y,z,t]`.
+
+- `backend="torch"` (default/`auto`/`reference`): public Torch operator;
+  `matvec_batch > 1` uses the fused batch hopping/sitting path and records
+  `batched_kernel=True`, `mode="matvec_batch"`; `matvec_batch=1` records
+  `single_field_fallback`.
+- `backend="cuda"` (alias `dcu`): requires CUDA/DCU tensors and even local
+  extents; builds Clover terms/inverses and uses the persistent runtime
+  session calling CUDA `applyCloverDiracQcu` on parity-compact fields
+  (`[2,4,3,X,Y,Z,T/2]`).  A batch is issued field-by-field on one session.
+- `backend="kupl"`: requires CPU tensors and even local extents; calls the
+  KUPL `applyCloverDiracQcu` C ABI wrapper, which is a thin adapter around the
+  existing `LatticeSet::clover_full_apply` (no new kernel).  The wrapper adds
+  one CUDA-compatible name to KUPL (42 symbols total; 7 CUDA-only remain).
+- Native backends assume `u_0 == 1`; a non-unit `u_0` fails closed.
+
+### `pyqcu.laplace_matvec` — three-backend 3D gauge-covariant Laplacian
+
+Field layout `[C=3, x, y, z]` (colour only; no spin/time/parity), gauge layout
+`[3, 3, 3, x, y, z]`, `whole_lat_size` 3D (or 4D with `grid[3]==1`),
+`matvec_batch` divisor.  Operator:
+`L x(n) = 6 x(n) - Σ_{μ=x,y,z}[U_μ(n)x(n+μ) + U_μ(n-μ)†x(n-μ)]`.
+
+- `backend="torch"`: batched einsum with MPI face exchange on the three
+  spatial axes and optional spatial `boundary_phase` (`+1/-1` per direction;
+  the t component is accepted and unused by a 3D operator).
+- `backend="cuda"` / `"kupl"`: native `applyLaplacianQcu` through a persistent
+  `NativeLaplacianSession`; pure periodic spatial boundaries (non-periodic
+  spatial phase fails closed).  Batches issue field-by-field on one session.
+- `last_report` includes `operator="laplacian_3d"`, `mode`, `matvec_batch`,
+  `batch_count`, `source_count`, timings and `batched_kernel`.
+
+### `pyqcu.laplace_eigen` — three-backend multi-batch eigenpair solver
+
+Output list `local_laplace_eigen_out_list_in_ECxyz` (keyword alias
+`local_laplace_eigen_out_list_in_Cxyz`): either per-batch tensors
+`[n_conv, 3, x, y, z]` or per-field `[3, x, y, z]` tensors grouped
+`(batch, eigen)` with the eigen index fastest.  Optional start list
+`local_laplace_eigen_in_list_in_Cxyz` (one per batch/field) or `v0`; otherwise
+a deterministic seeded local random start per batch/rank.  Parameters:
+`laplace_eigen_batch` divisor of batch count, `backend`, `n_conv`, `ncv`,
+`tol`, `atol`, `spectrum` (`lowest`/`highest`), `max_iter`, `deflation_shift`,
+`seed`, `v0`, `boundary_phase`/`t_boundary`.  It uses a global MPI-reduced
+Lanczos with full reorthogonalization, explicit deflation (`A + σ Σ u u†`) and
+independent true residuals under the original operator.  `last_report` records
+per-batch `evals`, `true_residuals`, `accepted`, `converged`, `status`,
+`iterations`, `matvecs`, `lanczos_steps`, `orthonormality_error` and
+`deflation_shift`.  Native `cuda`/`kupl` use the persistent Laplacian session
+and are spatially periodic.
+
+### `pyqcu.stout_smear` — three-backend multi-field stout smearing
+
+Lists `local_gauge_out_list_in_CCDxyzt` / `local_gauge_in_list_in_CCDxyzt`
+with gauge layout `[3, 3, 4, x, y, z, t]`, `whole_lat_size`, `grid_size`,
+`stout_smear_batch` divisor, `backend`, `nstep`, `rho`, `dir_ignore` (`0..3`
+exclude that direction, anything else selects 4D), `staple_convention`
+(`"quda"` default gauge-covariant, `"legacy"` historical only) and optional
+`support_parallel` (defaults to `grid_size` product > 1; explicitly disabling
+it on a multi-rank grid fails closed).  `nstep=0` copies input through to the
+distinct output tensor.  Native `cuda`/`kupl` require an even local time extent;
+CUDA distributed grids additionally require even local extents and even rank
+origins (same constraints as the direct CUDA wrapper).  Input and output
+gauge tensors must not alias.  `last_report` records backend, `mode`,
+`stout_smear_batch`, `batch_count`, `source_count`, `nstep`, `rho`,
+`dir_ignore`, `staple_convention`, `support_parallel` and per-field rows.
+
+### Production layout helpers (`pyqcu.get_*`, `pyqcu.save_*`)
+
+All helpers are lazy-exported from `pyqcu`, preserve Torch tensors/device where
+the production path is Torch (NumPy accepted as a convenience), never mutate
+inputs, and never use CuPy or `pyqcu.testing`.  Root names carry an explicit
+`_in_<layout>` suffix:
+
+| function | conversion / side effect |
+|---|---|
+| `get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC` | LIME/QIO `[T,Z,Y,X,D,C,C]` (or QDP `[D,T,Z,Y,X,3,3]`, or `.lime` path read via a rank-local mmap slab) → local `[C,C,D,x,y,z,t]` |
+| `get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT` | global HDF5/array gauge `[C,C,D,X,Y,Z,T]` (or HDF5 path reading only the local slab) → local `[C,C,D,x,y,z,t]` |
+| `get_whole_gauge_in_CCDXYZT_from_local_gauge_in_CCDxyzt` | gather local gauge blocks → global `[C,C,D,X,Y,Z,T]` |
+| `get_local_fermion_in_SCxyzt_from_whole_fermion_in_SCXYZT` | slice global fermion `[S,C,X,Y,Z,T]` → local `[S,C,x,y,z,t]` |
+| `get_whole_fermion_out_in_SCXYZT_from_local_fermion_out_in_SCxyzt` | gather local fermion output(s) → global `[S,C,X,Y,Z,T]` (container preserved; root result) |
+| `get_whole_fermion_in_SCXYZT_from_local_fermion_in_SCxyzt` | same gather for input fields |
+| `get_local_fermion_out_list_in_SCxyzt_from_whole_fermion_out_in_SCXYZT` | slice a global field/stack into per-rank local list |
+| `get_local_laplace_eigen_list_in_Cxyz_from_npy_laplace_eigen_list_in_CZYX` | global `[C,Z,Y,X]` / legacy `[Z,Y,X,C]` / `.npy` (mmap, local slice before transpose) / list → local `[C,x,y,z]` (list preserved) |
+| `get_local_perambulator_in_SSEN_from_local_fermion_out_list_in_SCxyzt` | local four-spin output list `(source,eigen,spin)` + local eigenvectors `[C,x,y,z]` → local partial perambulator `[spin,spin,eigen,source]` |
+| `get_whole_perambulator_in_SSEN_from_local_perambulator_in_SSEN` | `MPI.Allreduce(SUM)` local partial perambulators → global `[spin,spin,eigen,source]` on root |
+| `save_local_perambulator_in_SSEN_to_npy_whole_perambulator_in_SSEN` | reduce + atomically write global `.npy` (root only) |
+| `save_local_perambulator_in_SSEN_to_hdf5_whole_perambulator_in_SSEN` | reduce + atomically write HDF5 dataset `data` (`pyqcu.perambulator.v1`, `[spin,spin,eigen,source]`) |
+| `get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt` | full `refer/sush` per-time perambulator: local outputs `(source_eigen, spin_slot)` + per-local-time sink eigenvectors → local `[t_local, spin_out, spin_in, eigen_sink, eigen_source]` |
+| `get_whole_perambulator_in_TSSEE_from_local_perambulator_in_tSSEE` | gather/reduce local `tSSEE` → global `[T, spin, spin, eigen_sink, eigen_source]` on root |
+| `save_local_perambulator_in_tSSEE_to_npy_whole_perambulator_in_TSSEE` | gather/reduce + atomic global `.npy` (`TSSEE`) |
+| `save_local_perambulator_in_tSSEE_to_hdf5_whole_perambulator_in_TSSEE` | gather/reduce + atomic HDF5 dataset (`[T,spin,spin,eigen_sink,eigen_source]`) |
+| `get_local_propagator_in_12SCxyzt_from_local_fermion_out_list_in_SCxyzt` | stack exactly 12 homogeneous point-source solution fields → local propagator `[12, spin_sink=4, color_sink=3, x, y, z, t]` (`12SC`; source component `spin_src*3+color_src`) |
+| `get_whole_propagator_in_12SCXYZT_from_local_propagator_in_12SCxyzt` | gather local 12SC propagators → global `[12,4,3,X,Y,Z,T]` on root |
+| `save_local_propagator_in_12SCxyzt_to_npy_whole_propagator_in_12SCXYZT` | gather + atomic global `.npy` |
+| `save_local_propagator_in_12SCxyzt_to_hdf5_whole_propagator_in_12SCXYZT` | gather + atomic HDF5 dataset (`pyqcu.propagator.v1`, `[source_component,spin,color,x,y,z,t]`) |
+
+Layout distinctions, deliberately kept separate:
+
+- `SSEN` is the single-source-time/single-sink-time partial perambulator
+  `[spin_out, spin_in, eigen, source]`.
+- `tSSEE` / `TSSEE` is the complete `refer/sush` distillation perambulator
+  retaining **all sink times** and both sink/source eigen axes
+  `[T, spin_out, spin_in, eigen_sink, eigen_source]`.
+- `12SC` is the `refer/huzc` 12-point-source full propagator
+  `[source_component, spin_sink, color_sink, x, y, z, t]`; it is not a
+  perambulator and performs no eigenvector contraction.
+
+Local partial contractions are reduced before file writing; writers use a
+unique temporary file + `os.replace` and only the root rank publishes the
+path.  `source_time` may be global (with `whole_lat_size`/`grid_size`) or
+local; `_spatial_geometry` accepts a 4D grid with `grid[3] > 1` (t-split).
+
+### Extended root helper set (2026-12-20)
+
+The root production helper surface grew from 20 to **87** lazy shortcuts
+(4.35×): the 20 original helpers above plus **67** new helpers mined from the
+historical production scripts (`refer/huzc/unified_solver_common.py`,
+`compare_solutions.py`, `make_point_source.py`,
+`make_laplace_eigen_source.py`, `refer/sush` and the QUDA comparison runners).
+All 67 are implemented in `pyqcu/production.py`, exported from
+`pyqcu.__all__` lazily, validate inputs, preserve Torch/NumPy container type
+and device where applicable, and write files atomically.
+
+**Geometry / rank (4)**
+
+| function | result |
+|---|---|
+| `get_rank_coord_in_xyzt_from_rank` | C-order 4D process coordinate of an MPI rank |
+| `get_rank_from_grid_coord_in_xyzt` | inverse rank from a 4D process coordinate |
+| `get_local_shape_in_xyzt_from_whole_lat_size_and_grid_size` | `whole // grid` extents with divisibility checks |
+| `get_local_starts_in_xyzt_from_whole_lat_size_and_grid_size` | this rank's global `(x0,y0,z0,t0)` origin |
+
+**Layout conversions (14)**
+
+| conversion pair | layouts |
+|---|---|
+| `get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_TZYXSCC` / `get_whole_gauge_in_TZYXSCC_from_whole_gauge_in_CCDXYZT` | SciDAC payload `[T,Z,Y,X,D,C,C]` ↔ canonical `[C,C,D,X,Y,Z,T]` |
+| `get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_DTZYXCC` / `get_whole_gauge_in_DTZYXCC_from_whole_gauge_in_CCDXYZT` | QDP `[D,T,Z,Y,X,C,C]` ↔ canonical |
+| `get_whole_gauge_in_CCDXYZT_from_whole_gauge_in_DPTZYXCC` / `get_whole_gauge_in_DPTZYXCC_from_whole_gauge_in_CCDXYZT` | PyQUDA/QUDA `[D,P,T,Z,Y,X/2,C,C]` ↔ canonical (checkerboard `(x+y+z+t)%2`) |
+| `get_whole_fermion_in_SCXYZT_from_whole_fermion_in_TZYXSC` / `get_whole_fermion_in_TZYXSC_from_whole_fermion_in_SCXYZT` | QDP `[T,Z,Y,X,S,C]` ↔ canonical `[S,C,X,Y,Z,T]` |
+| `get_whole_fermion_in_SCXYZT_from_whole_fermion_in_PTZYXSC` / `get_whole_fermion_in_PTZYXSC_from_whole_fermion_in_SCXYZT` | PyQUDA/QUDA `[P,T,Z,Y,X/2,S,C]` ↔ canonical |
+| `get_parity_split_gauge_in_PCCDxyzt_from_gauge_in_CCDxyzt` / `get_gauge_in_CCDxyzt_from_parity_split_gauge_in_PCCDxyzt` | native fold-compact `[P,C,C,D,x,y,z,t/2]` ↔ canonical (same convention as `tools.oooxyzt2poooxyzt`, NumPy/Torch) |
+| `get_parity_split_fermion_in_PSCxyzt_from_fermion_in_SCxyzt` / `get_fermion_in_SCxyzt_from_parity_split_fermion_in_PSCxyzt` | native fold-compact `[P,S,C,x,y,z,t/2]` ↔ canonical |
+
+**LIME / NPY / HDF5 I/O and local slices (17)**
+
+| function | behavior |
+|---|---|
+| `get_lime_metadata_in_xyzt_from_lime_file` | dims + `csw` / `reference_mass` |
+| `get_lime_checksum_from_lime_file` | stored SciDAC checksum record or `None` |
+| `get_whole_gauge_in_CCDXYZT_from_lime_gauge_in_TZYXSCC` | whole LIME read (shipped mmap reader) → NumPy canonical |
+| `save_whole_gauge_in_CCDXYZT_to_lime_gauge_in_TZYXSCC` | atomic LIME write (`csw`/`reference_mass` metadata) |
+| `get_whole_gauge_in_CCDXYZT_from_npy_gauge_in_CCDXYZT` / `save_whole_gauge_in_CCDXYZT_to_npy_gauge_in_CCDXYZT` | canonical gauge `.npy` read/atomic write |
+| `get_whole_gauge_in_CCDXYZT_from_hdf5_gauge_in_CCDXYZT` / `save_whole_gauge_in_CCDXYZT_to_hdf5_gauge_in_CCDXYZT` | canonical gauge HDF5 dataset read/atomic write |
+| `get_whole_fermion_in_SCXYZT_from_npy_fermion_in_SCXYZT` / `save_whole_fermion_in_SCXYZT_to_npy_fermion_in_SCXYZT` | canonical fermion `.npy` read/atomic write |
+| `get_whole_fermion_in_SCXYZT_from_hdf5_fermion_in_SCXYZT` / `save_whole_fermion_in_SCXYZT_to_hdf5_fermion_in_SCXYZT` | canonical fermion HDF5 dataset read/atomic write |
+| `get_local_gauge_in_CCDxyzt_from_whole_gauge_in_CCDXYZT` | slice a global gauge array/tensor (or HDF5 path) to local block |
+| `save_local_gauge_in_CCDxyzt_to_npy_whole_gauge_in_CCDXYZT` / `save_local_gauge_in_CCDxyzt_to_hdf5_whole_gauge_in_CCDXYZT` | gather local gauge blocks and atomically write global file on root |
+| `save_local_fermion_in_SCxyzt_to_npy_whole_fermion_in_SCXYZT` / `save_local_fermion_in_SCxyzt_to_hdf5_whole_fermion_in_SCXYZT` | gather local fermion blocks and atomically write global file on root |
+
+**Eigenvector lists and `ECxyz` (10)**
+
+| function | behavior |
+|---|---|
+| `get_local_eigen_list_in_Cxyz_from_whole_eigen_list_in_CXYZ` | slice global `[3,X,Y,Z]` list/stack → local `[3,x,y,z]` list |
+| `get_whole_eigen_list_in_CXYZ_from_local_eigen_list_in_Cxyz` | MPI `Gatherv` local eigen lists → global list on root (grid_t=1) |
+| `save_local_eigen_list_in_Cxyz_to_npy_whole_eigen_list_in_CXYZ` / `save_local_eigen_list_in_Cxyz_to_hdf5_whole_eigen_list_in_CXYZ` | gather + atomic stacked write `[N,3,X,Y,Z]` |
+| `get_whole_eigen_list_in_CXYZ_from_npy_eigen_list_in_CXYZ` / `get_whole_eigen_list_in_CXYZ_from_hdf5_eigen_list_in_CXYZ` | read stacked `[N,3,X,Y,Z]` as a list |
+| `save_whole_eigen_list_in_CXYZ_to_npy_eigen_list_in_CXYZ` / `save_whole_eigen_list_in_CXYZ_to_hdf5_eigen_list_in_CXYZ` | atomic stacked eigen-list write |
+| `get_local_laplace_eigen_list_in_Cxyz_from_local_laplace_eigen_in_ECxyz` | split `[n_conv,3,x,y,z]` → list of `[3,x,y,z]` |
+| `get_local_laplace_eigen_in_ECxyz_from_local_laplace_eigen_list_in_Cxyz` | stack local `[3,x,y,z]` list → `[n_conv,3,x,y,z]` |
+
+**Spatial gauge slices and sources (6)**
+
+| function | behavior |
+|---|---|
+| `get_whole_spatial_gauge_in_CCDXYZ_from_whole_gauge_in_CCDXYZT_and_global_t` | `[3,3,4,X,Y,Z,T]` at `global_t` → `[3,3,3,X,Y,Z]` |
+| `get_local_spatial_gauge_in_CCDxyz_from_local_gauge_in_CCDxyzt_and_local_t` | local gauge at `local_t` → local `[3,3,3,x,y,z]` |
+| `get_whole_point_source_in_SCXYZT_from_whole_lat_size_site_and_spin_color` | deterministic point source; `spin`/`color` optional selection |
+| `get_whole_wall_source_in_SCXYZT_from_whole_lat_size_time_and_spin_color` | wall source on one time slice |
+| `get_whole_random_source_in_SCXYZT_from_whole_lat_size_seed_and_dtype` | deterministic Gaussian complex source |
+| `get_whole_laplace_eigen_source_in_SCXYZT_from_whole_laplace_eigen_in_CXYZ_and_spin_time` | embed `[3,X,Y,Z]` eigenvector into a spin-projected source at `time` |
+
+**Spin basis, momentum, gamma, boundary, checks (10)**
+
+| function | behavior |
+|---|---|
+| `get_spin_basis_transformed_fermion_in_SCXYZT_from_fermion_in_SCXYZT_and_V` | rotate spin axis by `V` (`out = V @ in`, historical `compare_solutions.apply_spin`) |
+| `get_fermion_in_SCXYZT_from_spin_basis_transformed_fermion_in_SCXYZT_and_V` | inverse for unitary `V` (`V† @ in`) |
+| `get_momentum_modes_in_pxyz_from_Q2` | integer `(px,py,pz)` triples, `include_momentum.get_pmodes` order mapped to standard pxyz |
+| `get_momentum_phase_in_zyx_from_pxyz_and_lat_size` | `exp(-2πi p·x/L)` in `[Z,Y,X]` with optional global origin |
+| `get_gamma_matrix_in_SS_from_gamma_index` | index 0..15 (`include_phys.gamma`/`lattice.gamma` basis, 15 = gamma5) |
+| `get_boundary_phase_in_xyzt_from_t_boundary` | `t_boundary ±1` → `(1,1,1,±1)` |
+| `get_boundary_phase_word_from_boundary_phase` | four-direction phase → 4-bit ABI word |
+| `get_sha256_from_file` | streamed SHA-256 hex digest |
+| `get_norm2_in_SCXYZT_from_fermion_in_SCXYZT` | squared L2 norm (Torch/NumPy) |
+| `get_relative_error_in_SCXYZT_from_fermion_a_in_SCXYZT_and_fermion_b_in_SCXYZT` | `||a-b|| / max(||b||, 1e-300)` |
+
+**Perambulator / propagator readers (6)**
+
+| function | behavior |
+|---|---|
+| `get_whole_perambulator_in_SSEN_from_npy_whole_perambulator_in_SSEN` / `..._from_hdf5_...` | read `[spin,spin,eigen,source]` (validates square spin axes) |
+| `get_whole_perambulator_in_TSSEE_from_npy_whole_perambulator_in_TSSEE` / `..._from_hdf5_...` | read `[T,spin,spin,eigen_sink,eigen_source]` |
+| `get_whole_propagator_in_12SCXYZT_from_npy_whole_propagator_in_12SCXYZT` / `..._from_hdf5_...` | read `[12,4,3,X,Y,Z,T]` |
+
+Tests: `pyqcu/testing/python/test_production_helpers_extended.py` (roundtrips,
+error checks, LIME/HDF5/NPY, sources, spin/momentum/gamma, readers) and the
+4-rank branch of `pyqcu/testing/python/new_facades_mpi.py` (geometry,
+localization/gather, conversions, parity, spatial gauge, eigen gather, gather
+I/O).
+
+
+## Tune default
+
+Autotune is **off by default** since 2026-12-20: `PYQCU_TUNE` unset/`0/false/
+off/no` disables it; set `PYQCU_TUNE=1/true/on/yes` to enable.  The explicit
+`python -m pyqcu.tools.solver_tune` CLI is unaffected, while
+`solve_case.py --tune-solver` is also off unless requested.
+
+## Non-regression references
+
+`refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-pyqcu.py`
+and `refer/huzc/runs/main_pion_C2-pyqcu.py` are complete PyQCU replacements
+for the corresponding PyQUDA reference scripts, using the shipped facades and
+helpers above.  `pyqcu/testing/quda/compare_new_facades.py` compares `stout`,
+`matvec`, `laplace`, `laplace_eigen` and `mrhs` against PyQUDA/QUDA on the same
+canonical inputs (with the measured `V` spin-basis matrix for the
+Wilson/Clover sectors and the exact `6×` Laplacian normalization); its
+`comparison.json` is the machine-readable evidence.

@@ -189,3 +189,13 @@ Kernels use `warp_size = 128` from `_define`.
 ## Logging Convention
 
 `PYQCU::TOOLS::<SUBMODULE>::\n message`
+
+## 2026-12-20 根生产辅助函数与 parity 工具优化
+
+- 根生产辅助函数由 20 扩充到 87（`pyqcu/production.py`，lazy root）：详见
+  `docs/mrhs_shared_setup.md`「Extended root helper set」；LIME 读写复用
+  `pyqcu.tools._lime`（`lime_metadata`/`lime_checksum`/`read_lime_gauge`/
+  `write_lime_gauge`），HDF5/NPY 新读写均走临时文件 + `os.replace`。
+- `oooxyzt2poooxyzt`/`poooxyzt2oooxyzt`（`pyqcu/tools/_define.py`）增加最后四轴
+  checkerboard 掩码缓存（最多 16 项）与可选 `out=`，并用 `torch.empty` 替代
+  `torch.zeros`（两 parity 块覆盖全部元素）；NPU 复数实/虚分支保留。

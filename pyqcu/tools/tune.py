@@ -43,14 +43,15 @@ Semantics
     runs one tuning job at a time; concurrent writers are last-write-wins on
     the whole file (unique temp paths prevent multi-node rank collisions).
     Two CSV sidecars are written next to the JSON table following the
-    PyQCD-einsum profile/record split: ``pyqcu.tune.profile.csv`` holds the
-    single winning row per key, and ``pyqcu.tune.record.csv`` holds every
+    PyQCD-einsum profile/record split: ``pyqcu.solver.profile.csv`` holds the
+    single winning row per key, and ``pyqcu.solver.record.csv`` holds every
     candidate/sample including skipped, timeout, error and pruned rows.
 Environment
 -----------
 ``PYQCU_TUNE``
-    ``0/false/off/no`` disables tuning (production runs then fall back to the
-    caller's default candidate).  Default: enabled.
+    ``1/true/on/yes`` enables tuning; unset or ``0/false/off/no`` disables it
+    (production runs then fall back to the caller's default candidate).
+    Default: disabled;
 ``PYQCU_TUNE_CACHE``
     Cache path override.  Default: ``$PYQCU_ROOT/data/tune/pyqcu-tune.json``
     when ``PYQCU_ROOT`` is set, else ``~/.cache/pyqcu/tune.json``.
@@ -113,8 +114,8 @@ MIN_WALL_FACTOR = 1.0
 
 #: Profile/record sidecars follow the PyQCD-einsum convention: a small
 #: winner table plus a full candidate record table next to the JSON cache.
-PROFILE_FILENAME = "pyqcu.tune.profile.csv"
-RECORD_FILENAME = "pyqcu.tune.record.csv"
+PROFILE_FILENAME = "pyqcu.solver.profile.csv"
+RECORD_FILENAME = "pyqcu.solver.record.csv"
 PROFILE_SCHEMA_VERSION = 2
 PROFILE_COLUMNS = (
     "schema_version", "backend", "operation", "geometry", "dtype", "device",
@@ -129,6 +130,7 @@ RECORD_COLUMNS = (
 )
 
 _OFF = frozenset({"0", "false", "off", "no"})
+_ON = frozenset({"1", "true", "on", "yes"})
 _SCHEMA = "pyqcu.tune.v1"
 
 
@@ -153,11 +155,19 @@ class TunePruned(RuntimeError):
             f"wall_ms={self.wall_ms:.6f}  min_wall_ms={self.min_wall_ms:.6f}")
 
 
-def _switch(value: Any, default: str = "1") -> bool:
+def _switch(value: Any, default: str = "0") -> bool:
+    """Parse one switch value: unset/off words false, on words true.
+
+    Autotuning is disabled by default; ``PYQCU_TUNE=1/true/on/yes`` opts in.
+    Unknown strings fail closed instead of being treated as truthy.
+    """
     if value is None:
         value = os.environ.get(AUTOTUNE_ENV, default)
     if isinstance(value, str):
-        return value.strip().lower() not in _OFF
+        token = value.strip().lower()
+        if token in _OFF or not token:
+            return False
+        return token in _ON
     return bool(value)
 
 

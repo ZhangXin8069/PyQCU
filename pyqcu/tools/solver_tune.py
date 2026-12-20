@@ -3,7 +3,8 @@
 
 The tuner evaluates the Cartesian product of
 
-* solver families: true mixed/full Clover BiCGStab and Legacy-Multigrid
+* solver families: dtype-matched Clover BiCGStab (complex64 full;
+  complex128 mixed) and Legacy-Multigrid
   parameter sets (outer/smoother/mu_pre/mu_post/mg-grid/dof/nv-iters/coarse
   solver/restart/mixed-precision hierarchy)
 * valid MPI grid decompositions for the fixed rank count (minimum local
@@ -261,9 +262,13 @@ def solver_presets(
 
     The first MG preset is the measured production default for that backend
     (CUDA: AC9R aligned v3 ``mg_best``; KUPL: NSLS L24 test50 recipe; Torch:
-    Legacy-Multigrid default bicgstab path).  Mixed-precision BiCGStab is
-    only offered for complex128; unsupported combinations are simply absent
-    (never silently mapped to a different algorithm).
+    Legacy-Multigrid default bicgstab path).  Exactly one standalone
+    BiCGStab preset is generated per dtype to avoid measuring a redundant
+    solver family: complex128 gets ``bistabcg-mixed`` (true c64 Krylov +
+    c128 reliable residual), complex64 gets ``bistabcg-full`` (c64 is
+    already single precision, so mixed is meaningless).  Unsupported
+    combinations are simply absent (never silently mapped to a different
+    algorithm).
     """
     if backend not in ("cuda", "kupl", "torch"):
         raise ValueError(f"unknown backend {backend!r}")
@@ -349,15 +354,20 @@ def solver_presets(
             add("mg_ctol1e6", coarse_tol_factor=1.0e6)
             add("mg_grid4", mg_grid=[4, 4, 4, 4], dof=[12, 24])
 
+    # Pick the one meaningful standalone BiCGStab variant for this dtype:
+    # c128 uses true mixed precision; c64 is already the sloppy precision and
+    # uses full c64.  The other family is not measured (saves tune time and
+    # removes a redundant candidate).
     if c128:
         presets.append(("bistabcg-mixed", {
             "solver": "bistabcg", "precision": "mixed",
             "levels": 1,
         }))
-    presets.append(("bistabcg-full", {
-        "solver": "bistabcg", "precision": "full",
-        "levels": 1,
-    }))
+    else:
+        presets.append(("bistabcg-full", {
+            "solver": "bistabcg", "precision": "full",
+            "levels": 1,
+        }))
     # De-duplicate identical parameter sets while preserving order.
     seen: set[str] = set()
     result: list[tuple[str, dict[str, Any]]] = []
@@ -810,24 +820,25 @@ def _bistabcg_command(args: argparse.Namespace, config: Mapping[str, Any],
     elif backend == "torch":
         if int(args.ranks) != 1:
             raise RuntimeError(
-                "Torch standalone mixed_bistabcg tuning currently supports "
+                "Torch standalone BiCGStab tuning currently supports "
                 "single-rank only (use --ranks 1 or the Torch MG solver)")
         if gauge.suffix.lower() == ".lime" or source.suffix.lower() == ".lime":
             raise RuntimeError(
-                "Torch standalone mixed_bistabcg requires HDF5 --gauge and "
+                "Torch standalone BiCGStab requires HDF5 --gauge and "
                 "--source files")
         if float(args.atol) < 1.0e-12:
             pass
         t_boundary = int(phase[3]) if phase is not None else 1
         if phase is not None and tuple(phase[:3]) != (1, 1, 1):
             raise RuntimeError(
-                "Torch mixed_bistabcg only supports t-direction boundary "
+                "Torch standalone BiCGStab only supports t-direction boundary "
                 "phase; use (1,1,1,+-1)")
         command = [
             sys.executable, "-B",
             str(REPO / "pyqcu/testing/simple/torch_mixed_bistabcg.py"),
             "--lat", *(str(int(v)) for v in args.lat),
             "--mass", str(mass), "--csw", str(csw),
+            "--dtype", str(config["dtype"]),
             "--device", str(args.torch_device if args.torch_device != "auto"
                             else "cpu"),
             "--seed", str(int(args.seed)),
@@ -842,6 +853,8 @@ def _bistabcg_command(args: argparse.Namespace, config: Mapping[str, Any],
             "--repeat", str(int(args.repeat)), "--warmup", "0",
             "--json-out", str(report),
         ]
+        if not mixed:
+            command.append("--full-only")
     else:
         raise ValueError(f"unknown backend {backend!r}")
     if phase is not None and backend in ("cuda", "kupl"):

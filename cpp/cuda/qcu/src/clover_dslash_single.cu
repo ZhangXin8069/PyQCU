@@ -46,6 +46,7 @@ __global__ void make_clover(void *device_U, void *device_clover,
   int lat_z = params[_LAT_Z_];
   int lat_t = params[_LAT_T_];
   int lat_xyzt = params[_LAT_XYZT_];
+  if (idx >= lat_xyzt) return;
   int move0;
   int move1;
   move0 = lat_y * lat_z * lat_t;
@@ -899,6 +900,7 @@ __global__ void inverse_clover(void *device_clover, void *device_params) {
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
   }
   {
@@ -959,6 +961,7 @@ __global__ void give_clover(void *device_clover, void *device_dest,
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_dest = ((static_cast<LatticeComplex<T> *>(device_dest)) + idx);
   }
@@ -989,6 +992,7 @@ __global__ void give_clover_block(void *device_clover, void *device_dest,
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_dest = ((static_cast<LatticeComplex<T> *>(device_dest)) + idx);
   }
@@ -1015,6 +1019,7 @@ __global__ void give_clover_to(void *device_clover, const void *device_src,
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
@@ -1043,6 +1048,7 @@ __global__ void give_clover_to_block(void *device_clover,
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
@@ -1073,6 +1079,7 @@ __global__ void give_clover_subtract(
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
@@ -1105,6 +1112,7 @@ __global__ void give_clover_subtract_block(
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
@@ -1138,6 +1146,7 @@ __global__ void give_clover_inv_subtract(
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);
@@ -1170,6 +1179,7 @@ __global__ void give_clover_inv_subtract_block(
   int lat_xyzt = static_cast<int *>(device_params)[_LAT_XYZT_];
   {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= lat_xyzt) return;
     origin_clover = ((static_cast<LatticeComplex<T> *>(device_clover)) + idx);
     origin_src =
         ((static_cast<const LatticeComplex<T> *>(device_src)) + idx);

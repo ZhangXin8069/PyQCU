@@ -48,14 +48,16 @@ restart 5 / in-run），NSLS KUPL 的最佳 L24 配方为 test50（mu-post 6 / n
 - `TuneCache(path, save_enabled=True)`：
   - JSON schema `pyqcu.tune.v1`，行键是 `TuneKey.row_id()`；原子写 +
     merge-on-write；坏文件只记 `load_error`，不阻断搜索；
-  - 同时写出与 JSON 同目录的 `pyqcu.tune.profile.csv`（每个 key 一行 winner）
-    与 `pyqcu.tune.record.csv`（全部候选、全部样本、status/reason、details）；
+  - 同时写出与 JSON 同目录的 `pyqcu.solver.profile.csv`（每个 key 一行 winner）
+    与 `pyqcu.solver.record.csv`（全部候选、全部样本、status/reason、details）；
     参考 `~/PyQCD/pyqcd/einsum/_profile_cache.py` 的 profile/record 分层；
   - `read_records(path)` 供报告/工具读取 record.csv；命中查找由 JSON 表承载
     （JSON 同时保存 winner 与全部 samples），profile.csv 是每 key 胜者的
     PyQCD 风格导出 sidecar，record.csv 是全量审计 sidecar。
 - 环境/CLI：
-  - `PYQCU_TUNE=0/false/off/no`（缺省开启，词表解析，禁止 `bool("0")`）；
+  - `PYQCU_TUNE=1/true/on/yes` 开启 autotune，未设置或 `0/false/off/no`
+    为**默认关闭**（未知值按关闭，禁止 `bool("0")`）；显式
+    `solver_tune` CLI 不受该开关限制；
   - `PYQCU_TUNE_CACHE`、`PYQCU_TUNE_BUDGET_MS`、`PYQCU_TUNE_TIMEOUT_S`；
   - `python -m pyqcu.tools.tune --list|--show '<row>'|--clear '<row>'`
 
@@ -76,14 +78,16 @@ python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
 ```
 
 - **候选空间**：
-  - 求解器族：`bistabcg-mixed`（真混合精度 BiCGStab：CUDA G40 / KUPL
-    `KUPL_CLOVER_MIXED=1` / Torch `mixed_bistabcg`）、`bistabcg-full` 与
-    Legacy-Multigrid 参数预设。CUDA 以 `mg_best` 为首，变体覆盖 mu_post /
+  - 求解器族：按 dtype 只生成一个 BiCGStab 预设以节约 tune 时间——c128 用
+    `bistabcg-mixed`（真混合精度 BiCGStab：CUDA G40 / KUPL
+    `KUPL_CLOVER_MIXED=1` / Torch `mixed_bistabcg`），c64 用 `bistabcg-full`；
+    另含 Legacy-Multigrid 参数预设。CUDA 以 `mg_best` 为首，变体覆盖 mu_post /
     mu_pre / smoother / cmi / ctol / restart / mg-grid / dof / nv_iters /
     coarse-c64 / fine64 / two-stage；KUPL 以 test50 配方为首并覆盖对应变体；
     Torch 以 Legacy-Multigrid `bicgstab` 为首并含 `ca-gcr`、dof/restart/
-    cmi/ctol/mg-grid 变体。不同后端/精度不支持的组合不生成（例如 c64 无
-    mixed BiCGStab，Torch standalone mixed BiCGStab 只支持单 rank HDF5 输入）。
+    cmi/ctol/mg-grid 变体。不同后端/精度不支持的组合不生成（例如 c64 不测
+    mixed BiCGStab、c128 不测 full BiCGStab；Torch standalone mixed BiCGStab
+    只支持单 rank HDF5 输入）。
   - 并行分割：`--ranks` 固定；自动枚举所有合法 4D grid（`prod(grid)==ranks`、
     每轴整除格点、局部格点每轴偶数且 `>= --min-local`（默认 4）、MG 的
     odd-Schur 局部格点 `(lx,ly,lz,lt/2)` 被 `mg_grid` 整除；CUDA 另要求局部
@@ -119,8 +123,8 @@ python -m pyqcu.tools.solver_tune --backend torch --lat 8 8 8 16 --ranks 1 \
     Torch MG 外层只有 `bicgstab`/`ca-gcr`（无 FGMRES 外层）。
   - CUDA 预设包含 `mg_mu8`/`mg_mu10`/`mg_mu12` 等（bug50 实测最优在
     mu8/mu10 区间，L24 stout_laplace c128 应复现 mu8/mu10 胜出、E20/grid 4⁴）。
-  - 缓存目录：profile/record 文件名固定为 `pyqcu.tune.profile.csv` /
-    `pyqcu.tune.record.csv`（与 PyQCD einsum profile-dir 约定一致），每个目录
+  - 缓存目录：profile/record 文件名固定为 `pyqcu.solver.profile.csv` /
+    `pyqcu.solver.record.csv`（与 PyQCD einsum profile-dir 约定一致），每个目录
     只放一个 JSON 缓存（默认 `PYQCU_TUNE_CACHE` 统一累积三端 key）。
   - `--metric solve`（默认，solve-only）或 `total`（setup+solve）；记录中同时
     保留 `solve_seconds`/`setup_seconds`/`total_seconds` 与原始 report 字段，

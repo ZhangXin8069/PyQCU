@@ -116,3 +116,25 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 > 等证据）。其余行仍是历史快照，每次阶段结束按规则 1–5 更新；当前缺口与配置以
 > `pyqcu-multigrid`、`pyqcu-cuda`、`pyqcu-kupl`、`pyqcu-solver` 与最新任务书为准，
 > 不再以旧 `logs/v20261208.txt` 为唯一口径。
+
+## 2026-12-20 新门面三端一致性
+
+`pyqcu.matvec`、`pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、`pyqcu.stout_smear`
+三端（torch/cuda/kupl）在同输入 8³×16 c128 上与 QUDA / 彼此一致：stout 三端对 QUDA
+rel ~`1.07e-14`；matvec 三端对 QUDA ~`6e-16`；laplace 三端对 QUDA `6M` ~`1e-16`；
+laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2.2e-13`、QUDA 算子
+残差 `4.4e-16`。KUPL 新增 `applyCloverDiracQcu` 薄包装（复用 `LatticeSet::clover_full_apply`，
+无新 kernel），ABI 42 符号、7 CUDA-only；`pyqcu/testing/kupl/check_abi.py` 与
+`test_kupl_python.py::test_kupl_exports_the_complete_qcu_symbol_set` 已同步。证据
+`data/tmp/new-facades-compare/comparison.json`、`logs/v20261220.txt`。
+
+## 2026-12-20 更新：4-rank 小格门与 CUDA 生产实测口径
+
+- 4-rank 综合门 `pyqcu/testing/python/new_facades_mpi.py`（作业 76190161，grid4
+  2x2x1x1 / grid3 2x2x1）：stout/matvec/laplace_matvec/laplace_eigen 三端 + mrhs torch
+  + 7 项根 helper 多 rank 检查全部 PASS；CUDA matvec 相对 serial torch ~2e-16。
+- 资源口径（用户 2026-12-20 指示）：AC9R 上 torch-qcu/kupl-qcu 以多 rank 小格正确性
+  通过 + 基本性能不异常为准；**cuda-qcu 必须生产规模实测**（L24x64 真 LIME，
+  `pyqcu/testing/quda/production_cuda_l24.py`，4 rank/grid 2x2x1x1，严格 timeout）。
+  L24 Torch `pyqcu.mrhs` 长作业 76188507 首源 1139.9 s/residual 4.82e-9 后按机时额度
+  指示取消，不冒充完整 L24 perambulator 结果。

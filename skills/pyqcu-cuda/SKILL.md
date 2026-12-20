@@ -276,7 +276,7 @@ c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持�
 > 重测全部 qcu MG 臂。**禁再犯**：发布 MG 结果前必须确认
 > `preconditioner_gate_events==0`/`gate_disabled=False`，且 in-run 与显式
 > cache 代表格 A/B 一致；mu35 胜出/门控关闭/数千迭代不得当成最佳配置。
-> 证据 `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。**2026-12-18 起** `mg_best` 即 qcu-mg 驱动默认配置（`mpi/solve_case.py --backend cuda`、`mpi/qcu_multigrid.py`、`simple/qcu_multigrid.py`、`refer/huzc/qcu_mg.py`）：E20/grid4444/nv3/FGMRES+MR/mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/in-run/max-iter 5000，solver target 5e-7/5e-9 与 gate 1e-6/1e-8 分离，c128 自动 coarse-c64+fine64，MPI 入口与 `refer/huzc/qcu_mg.py` 默认 `--tune-solver`（`--no-tune-solver` 关闭）；kupl/torch 默认不变。
+> 证据 `logs/v202612172050.txt` 与 `ac9r-aligned-results-v3`。**2026-12-18 起** `mg_best` 即 qcu-mg 驱动默认配置（`mpi/solve_case.py --backend cuda`、`mpi/qcu_multigrid.py`、`simple/qcu_multigrid.py`、`refer/huzc/qcu_mg.py`）：E20/grid4444/nv3/FGMRES+MR/mu-pre 0/mu-post 20/coarse-max-iter 8/coarse-tol 1e9/restart 5/in-run/max-iter 5000，solver target 5e-7/5e-9 与 gate 1e-6/1e-8 分离，c128 自动 coarse-c64+fine64，MPI 入口与 `refer/huzc/qcu_mg.py` 默认 `--tune-solver`（`--no-tune-solver` 关闭）；kupl/torch 默认不变。**2026-12-20 更正：tune 默认关闭**（`PYQCU_TUNE`/`--tune-solver` 均需显式开启）。
 
 - **默认路径变化**：standalone Clover BiCGStab 的 symmetric 预条件按 rank 区分——
   `even_pc_ = _even_pc_enabled() && symmetric_pc_ && !solver_single_rank`：

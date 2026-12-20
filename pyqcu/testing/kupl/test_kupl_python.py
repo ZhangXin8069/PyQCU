@@ -47,7 +47,6 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
     # prolong/restrict and tagged transition builder) are documented in
     # AGENTS.md and pyqcu/test/kupl_qcu.py; KUPL stays a strict subset.
     cuda_only = {
-        "applyCloverDiracQcu",
         "applyMultigridPhysicalProlongQcu",
         "applyMultigridPhysicalRestrictQcu",
         "applyMultigridACoarseSolveQcu",
@@ -56,8 +55,8 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
         "applyCloverMultigridPreconditionerEndQcu",
         "applyMultigridBuildTransitionStencilQcu",
     }
-    assert len(kupl_names) == 41
-    assert len(qcu._SIGNATURES) == 41
+    assert len(kupl_names) == 42
+    assert len(qcu._SIGNATURES) == 42
     assert kupl_names == cuda_names - cuda_only
     # CUDA's Legacy stencil builder takes an optional trailing left
     # null-vector pointer (Petrov-Galerkin); KUPL has no such path, and each

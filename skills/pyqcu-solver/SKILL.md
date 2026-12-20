@@ -495,4 +495,4 @@ L32/L48 setup-budget history. Legacy-MG is the QCU default; Strict is opt-in via
 
 ## 详细历史记录（拆分）
 
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。 2026-12-20 顶层四段式门面与 laplace_eigen 见 [`references/facades-20261220.md`](references/facades-20261220.md)。
