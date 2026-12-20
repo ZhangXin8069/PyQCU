@@ -1303,9 +1303,11 @@ template <typename T> struct LatticeCloverMultigrid {
   void fine64_mr_inplace(void *x, const void *r, int steps) {
     const int n = static_cast<int>(levels[0].vec_sz);
     cudaStream_t stream = fine64_set->stream;
-    checkCudaErrors(cudaMemcpyAsync(
-        fine64_r, r, (size_t)n * sizeof(LatticeComplex<float>),
-        cudaMemcpyDeviceToDevice, stream));
+    if (r != fine64_r) {
+      checkCudaErrors(cudaMemcpyAsync(
+          fine64_r, r, (size_t)n * sizeof(LatticeComplex<float>),
+          cudaMemcpyDeviceToDevice, stream));
+    }
     LatticeComplex<float> *dv =
         static_cast<LatticeComplex<float> *>(fine64_set->device_vals);
     const int bs = runtime_block_size();
@@ -1390,10 +1392,13 @@ template <typename T> struct LatticeCloverMultigrid {
                          void *residual_out = nullptr) {
     if (!fine64_enabled) return false;
     const size_t n = static_cast<size_t>(levels[0].vec_sz);
-    cudaStream_t stream = set_ptr->stream;
-    // The mirror owns a private stream; make the caller's input visible
-    // before the casts/dslash read it.
-    checkCudaErrors(cudaStreamSynchronize(stream));
+    cudaStream_t outer = set_ptr->stream;
+    cudaStream_t stream = fine64_set->stream;
+    // All mirror casts and kernels must run on the mirror stream.  Mixing
+    // outer-stream casts with fine64_mr_inplace on fine64_set->stream raced
+    // with the MR copy/dslash and could leave the preconditioner output zero,
+    // making FGMRES report spurious one-iteration convergence.
+    checkCudaErrors(cudaStreamSynchronize(outer));
     checkCudaErrors(cudaMemsetAsync(
         fine64_x, 0, n * sizeof(LatticeComplex<float>), stream));
     mg_cast_128_to_64(
@@ -1420,8 +1425,9 @@ template <typename T> struct LatticeCloverMultigrid {
   bool fine64_post_smooth(void *out, const void *residual, int steps) {
     if (!fine64_enabled) return false;
     const size_t n = static_cast<size_t>(levels[0].vec_sz);
-    cudaStream_t stream = set_ptr->stream;
-    checkCudaErrors(cudaStreamSynchronize(stream));
+    cudaStream_t outer = set_ptr->stream;
+    cudaStream_t stream = fine64_set->stream;
+    checkCudaErrors(cudaStreamSynchronize(outer));
     mg_cast_128_to_64(
         static_cast<LatticeComplex<float> *>(fine64_x),
         static_cast<const LatticeComplex<double> *>(out), n, stream);
@@ -5999,6 +6005,18 @@ template <typename T> struct LatticeCloverMultigrid {
     checkCudaErrors(cudaFree(p));
     p = nullptr;
   }
+
+  // Fused multi-RHS solve entry (2026-12-21).  The persistent hierarchy must
+  // already be initialized.  Input/output batches use a planar compact layout:
+  // the first n_rhs*n elements hold the even-parity channels and the next
+  // n_rhs*n elements hold the odd-parity channels (each b occupies n elements,
+  // n == levels[0].vec_sz == set_ptr->lat_4dim_SC).  It returns one fused
+  // batched FGMRES solve over all right-hand sides in the batch; per-RHS
+  // iteration counts and true full-operator relative residuals are written to
+  // the caller-provided host arrays.  Implemented in mrhs_multigrid.cu.
+  void run_multi_rhs(int n_rhs, void *out_batch, void *in_batch,
+                     int *iterations_out, double *relative_out,
+                     int rhs_tile);
 
   void run() {
     // applyCloverMultigridQcu wires the external coarse assets immediately

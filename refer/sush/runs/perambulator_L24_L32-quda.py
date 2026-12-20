@@ -487,6 +487,10 @@ def main(argv=None) -> int:
 
             timer.measure(
                 f"contraction[t={t_source},eigen={eigen_index}]", _contract)
+            # Free the multi-source QUDA solution before solving the next
+            # eigenvector, otherwise old and new solution sets coexist on GPU.
+            del solution
+            torch.cuda.empty_cache()
 
         suffix = ".npy"
         path = destination / f"t{t_source:03d}_{args.eigen_name}{suffix}"

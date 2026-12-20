@@ -124,7 +124,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 rel ~`1.07e-14`；matvec 三端对 QUDA ~`6e-16`；laplace 三端对 QUDA `6M` ~`1e-16`；
 laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2.2e-13`、QUDA 算子
 残差 `4.4e-16`。KUPL 新增 `applyCloverDiracQcu` 薄包装（复用 `LatticeSet::clover_full_apply`，
-无新 kernel），ABI 42 符号、7 CUDA-only；`pyqcu/testing/kupl/check_abi.py` 与
+无新 kernel），ABI 42 符号、8 CUDA-only；`pyqcu/testing/kupl/check_abi.py` 与
 `test_kupl_python.py::test_kupl_exports_the_complete_qcu_symbol_set` 已同步。证据
 `data/tmp/new-facades-compare/comparison.json`、`logs/v20261220.txt`。
 

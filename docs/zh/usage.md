@@ -253,13 +253,29 @@ mpirun -np 4 python docs/en/guide/production.py \
 
 根 `pyqcu.mrhs` 对多个源共享一次 setup，并支持在两次运行之间替换输入/输出
 列表属性。原生 CUDA/KUPL 后端的 `mrhs_batch=1` 对每个源使用独立 runtime 事务
-（`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`），`mrhs_batch>1` 对每组源打开一个持久
-`QcuSession`（`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`）；原生 `applyCloverMultigridQcu`
-ABI 是单 RHS，组内仍逐源调用，没有融合多右端内核（`last_report` 明确记录
-`native_multi_rhs_kernel=False` 与 `batch_kernel_granularity="per_source_single_rhs"`）。
-原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`（独立
-`applyCloverDiracQcu` 残差）、`native_full_relative_residual`（解析原生
-`clover_multigrid.log`）与 `preconditioner_gate_events`；`m.tune_solver(source)`
+（`mode="single_source_fallback"`，
+`batch_grouping="independent_single_source_transactions"`）；`mrhs_batch>1`
+对每组源打开一个持久 `QcuSession`（`mode="mrhs_shared_setup"`，
+`batch_grouping="shared_qcu_session_per_group"`）。CUDA 组还通过
+`applyCloverMultigridPreconditionerInitQcu` 初始化一个持久原生
+`LatticeCloverMultigrid` 对象，组结束用
+`applyCloverMultigridPreconditionerEndQcu` 释放。c128 两层混合层级
+（`PYQCU_MG_COARSE_C64=1`，可选 `PYQCU_MG_FINE64=1`）的组走融合多右端入口
+`applyCloverMultigridMultiRhsQcu`：批量融合 Wilson/Clover/fine64-MR/FGMRES/
+向量 kernel 在一个 tile 内处理多个 RHS 列（默认 tile 4，`PYQCU_MRHS_TILE`），
+粗层仍按活跃 RHS 调用既有已验证混合粗求解器；`last_report` 记录
+`native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、
+`native_multi_rhs_scope` 与 `native_rhs_tile`。不支持配置（或
+`PYQCU_MRHS_FUSED=0`）保持逐源持久组路径
+（`applyCloverMultigridGroupSolveQcu`，单 RHS，
+`native_multi_rhs_kernel=False`）；KUPL 保持 `QcuSession` 内逐源
+`applyCloverMultigridQcu`。
+原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`
+（优先解析原生 `clover_multigrid.log` 的 full-operator residual gate，
+`residual_source="native_full_residual_gate"`；日志缺 full residual 的
+BiCGStab mixed outer 才回退 `applyCloverDiracQcu` 独立残差，
+`residual_source="independent_applyCloverDiracQcu"`）、
+`native_full_relative_residual` 与 `preconditioner_gate_events`；`m.tune_solver(source)`
 可在当前层级上实测调优 outer/mu_pre/mu_post。下面完整示例求解两个右端项并用根
 `pyqcu.matvec` 校验两个残差：
 

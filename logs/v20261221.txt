@@ -17,6 +17,12 @@
      则为 16 次 4-spin 场求解 / 48 个 spin-color 分量。
 3. （2026-12-21 00:46 期间）`同时进一步整理并完善并更新任务书[logs/v20261221.txt]
    以及所有此次相关的文档与日志与代码注释与skills,并更新监控器的任务书`
+4. （2026-12-21 04:20–04:33，最高优先级纠正）用户反复明确：
+   `我要真正的mrhs ... 我要“融合多右端内核”！`；指出当前 `mrhs_batch>1`
+   仍是逐源单 RHS 循环调用（只复用持久对象/session），不得把 setup 摊销或对象
+   复用冒充真 mrhs，并要求**先补齐融合多右端内核实现缺口，再继续实测**。
+5. （2026-12-21 04:35 后）再次要求同步整理并更新任务书、相关文档/日志/代码注释/
+   skills，并更新监控器任务书（仍指向 `logs/v20261221.txt`）。
 
 ## 2. 仍需遵守的硬约束
 
@@ -27,19 +33,28 @@
   `--time ≤02:00:00`、每节点 ≤4 DCU；提交前 `squeue -u $USER`，结束后取消残留
   并确认队列为空；脚本 `ulimit -c 0`；`mpirun`/`srun` 只能经 Slurm；
   登录节点短命令 ≤120 s、`OMP_NUM_THREADS ≤4`。
-- 本次资源分档：L24 单节点 2 DCU（1 node×2 tasks×1 CPU×dcu:2，grid `2 1 1 1`）；
-  L32 单节点 4 DCU（1 node×4 tasks×1 CPU×dcu:4，grid `2 1 1 2`）；
-  L48 跨节点 8 DCU（2 nodes×4 tasks×1 CPU×dcu:4，计划 grid `2 1 1 4`，避开已验证
-  会 VMFault 的 3 个分布式轴布局）。
+- 本次资源分档（04:00 后实际执行口径，见 §10）：L24 单节点 2 DCU
+  （1 node×2 tasks×1 CPU×dcu:2，grid `1 1 1 2`）；L32 单节点 4 DCU
+  （1 node×4 tasks×1 CPU×dcu:4，grid `1 1 1 4`）；L48 跨节点 8 DCU
+  （2 nodes×4 tasks×4 CPU×dcu:4，计划 grid `2 1 1 4`）。早期 §4.1/§4.2 草案
+  写的 L24 grid `2 1 1 1`/mg `3 3 3 4`、L32 grid `2 1 1 2` 已废弃；
+  当前统一 mg `4 4 4 4`、c128 外层 + coarse-c64/fine64（L48 coarse-c64 only），
+  避开已验证数值错误的纯时间维跨节点分布。
 - 多时间片输入约定：huzc L24/L32（Lt=64）选 `--t-list 0 16 32 48`，L48（Lt=96）
   选 `--t-list 0 24 48 72`（均匀覆盖 4 个时间片）；sush 使用同样 4 个时间片，
   `--eigen-file` 仅 t=0 的单个空间本征矢，为保持 4 个源片非零，省略
   `--eigen-file-time 0`（脚本会把该空间本征矢复制到所有 t，作为测试约定并在
   日志/README 明示）。
-- `mrhs_batch=1` 与 `mrhs_batch=12` 均需实测并记录；原生 C++ ABI 是单 RHS
-  solve（`applyCloverMultigridQcu` 每次一个源），`mrhs_batch` 当前只改变
-  Python 层的分组/报告模式，预计两者 solve 时间相同——必须如实报告，不得
-  伪造 batch 加速；真正的加速来自多源共享一次 MG setup 与原生整次 solve。
+- **mrhs 语义（04:33 纠正后的最终口径）**：原生 C++ ABI 仍是单 RHS solve
+  （`applyCloverMultigridQcu` / `applyCloverMultigridGroupSolveQcu` 每次一个源）。
+  现行 `mrhs_batch>1` 仅复用持久 `QcuSession` 与 CUDA 持久原生
+  `LatticeCloverMultigrid`（层级/fine64 mirror/workspace），**不是融合多右端
+  内核**；`last_report` 必须记录 `native_multi_rhs_kernel=False`、
+  `batch_kernel_granularity="per_source_single_rhs"`；所有历史 mrhs 加速表述
+  （含 shared-setup 2× 与 L24 batch=12 vs batch=1 ~6.5%）均已撤回/限定为
+  setup 与对象生命周期摊销，**不得再宣称真 mrhs 完成或加速**。下一步必须先
+  实现并验证真正的 `n_rhs` 融合 CUDA 内核（fine/coarse dslash、halo、fine64
+  平滑、块 Krylov/归约等），再恢复实测矩阵。
 - 任务结束/阶段完成必须更新文档、日志、代码注释、skills 并维持监控器任务书
   指向 `logs/v20261221.txt`；用户明确要求更新监控器任务书，因此允许按此指令
   重启轮询器，其他时候不得自行停止监控器。
@@ -84,6 +99,11 @@
       4 DCU / L48 8 DCU）；保留 tuning 证据与 `QUDA_ENABLE_TUNING=1`。
 
 ### 4.2 实测矩阵（串行、每次前查队列）
+
+> 2026-12-21 02:00 后按 v3 `mg_best` 对齐口径实际执行（取代本节早期草案）：
+> L24 用 grid `1 1 1 2`（2 DCU）、L32 用 grid `1 1 1 4`（4 DCU）、L48 用
+> grid `2 1 1 4`（8 DCU），均 mg_grid `4 4 4 4`，c128 外层 + coarse-c64/fine64
+> （L48 coarse-c64 only），in-run 无 MG cache；实测记录见 §10 起。
 - [ ] L24 huzc QCU 2 DCU，grid `2 1 1 1`，mg `3 3 3 4`，t-list `0 16 32 48`
       （48 src），batch=12 与 batch=1 各一次，记录 4 时间片 solve 时间、总时间、
       迭代与残差、输出 shape 与对照；
@@ -297,4 +317,513 @@
      权限拦截且未执行）；待用户/任务书确认是接受现有分组语义并开展诚实
      对照，还是先立项实现原生多右端内核。
 
+## 9. 2026-12-21 02:00 后：原生 CUDA 持久 MG 分组求解实现（组级复用 MG 对象）
 
+用户指示「先补齐实现缺口再实测」。针对原生 `mrhs` 只是 Python
+`QcuSession` 分组、每个源仍重建 `LatticeCloverMultigrid`（含 fine64 mirror、
+level/coarse 缓冲）的缺口，实施原生 CUDA 组级求解（仍诚实声明每次 kernel
+单 RHS，无融合多右端向量内核）：
+
+- `cpp/cuda/qcu/src/apply_clover_multigrid.cu`：
+  - 复用 P2 持久对象 map `g_mg_precond`：`applyCloverMultigridPreconditionerInitQcu`
+    在组开始时建一次完整 `LatticeCloverMultigrid<T>`（init 含 level/coarse/
+    fine64 mirror 与 coarse stencil 绑定；`run()` 不自动执行），
+    `applyCloverMultigridPreconditionerEndQcu` 组末 end+释放。
+  - 新增 CUDA-only API `applyCloverMultigridGroupSolveQcu(out,in,set_ptrs,params)`：
+    查持久对象，用 `mg_rebind_rhs<T>` 重新绑定该源 compact 输入/输出指针
+    （`fermion_out_eo/fermion_in_eo/b_e/b_o/x_o/levels[0].x/rhs` 及 mixed
+    `mixed_levels[0]`），重置 coarse `has_solution/r0_ref`、`conv_history`、
+    profiler/MPI 计数，然后调用现有生产 `run()`；单次调用仍执行一个源的单
+    RHS 外层/kernel（FGMRES/CA-GCR/BiStabCG/mixed），但组内 12 源共享一次
+    MG init/fine64 setup/缓冲分配，替代每源重建销毁。
+- ABI 同步：`cpp/cuda/qcu/python/pyqcu.h`（CUDA 入口 49→50）、
+  `pyqcu/cuda/qcu/qcu_api.pxd`、`qcu.pxd`、`qcu.pyx`（返回 status）、`qcu.pyi`；
+  KUPL 白名单同步：`pyqcu/test/kupl_qcu.py::cuda_only_names`（CUDA-only 7→8）、
+  `pyqcu/testing/kupl/check_abi.py`、`pyqcu/testing/kupl/test_kupl_python.py`；
+  ABI 静态审计计数更新 49→50，`test_qcu_python_interface_audit.py` 24 passed。
+- Python `pyqcu/_mrhs.py`：
+  - `mrhs_batch>1` + CUDA：`begin_batch` 打开持久 `QcuSession`，首源调用
+    `applyCloverMultigridPreconditionerInitQcu`（并检查 status），每源调用
+    `applyCloverMultigridGroupSolveQcu`（检查 status），`end_batch` 调
+    `applyCloverMultigridPreconditionerEndQcu` 后退出 session；`mrhs_batch=1`
+    保持每源独立 `applyInitQcu→applyCloverMultigridQcu→applyEndQcu`。
+  - KUPL 保留 `QcuSession` 内逐源 `applyCloverMultigridQcu`（无持久全解入口）；
+    每次仍单 RHS，`last_report` 记录
+    `native_group_solver="persistent_LatticeCloverMultigrid"`（CUDA batch>1）或
+    `"per_call_applyCloverMultigridQcu"`，`native_multi_rhs_kernel=False`、
+    `batch_kernel_granularity="per_source_single_rhs"` 不变。
+  - 文档/技能/README 已同步持久对象分组、仍无融合多右端内核的诚实表述；
+    `pyqcu/test/kupl_qcu.py` ABI 计数、`AGENTS.md`/docs/skills 50 入口、
+    CUDA-only 8 计数同步。
+- 构建/验证结果（2026-12-21 02:17）：
+  - CUDA 库重建成功（`cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` sha256
+    `fcef9ffb37eb44f5c68e3f9adfa750a26a712bfa321b6fcc5ccfd388b132199f`，导出
+    `applyCloverMultigridGroupSolveQcu`）；Cython 扩展重建成功。
+  - 静态门：`test_qcu_python_interface_audit.py` 24 passed +
+    `test_production_mrhs.py`/`test_mrhs_shared.py` 8 passed（1 skipped）。
+  - 微格验证作业 **76251851**（1 node/4 tasks/4 DCU，8³×16 grid 2 2 1 1，
+    coarse_c64+fine64，in-run 无 cache）RC=0 `MIXED_TUNE_TEST_PASS`：
+    - `MIXED_B2` 实际走 `native_group_solver="persistent_LatticeCloverMultigrid"`；
+      batch=2 持久对象复用两源后，与 batch=1 逐源路径解逐位一致：
+      `BATCH_DIFF=0.000000e+00 BATCH_DIFF_SRC1=0.000000e+00`；
+    - 同配置事务墙钟 `t_b1=0.8237 s` vs `t_b2_same=0.6265 s`（2 源约 1.31×，
+      复用持久 MG 对象/层级/fine64/coarse workspace，非融合多 RHS 内核）；
+      tuned `t_b2_tuned=0.2829 s`（tune 选 bicgstab，独立残差
+      2.740e-7/2.666e-7，iterations=6，gate_events=0）；
+    - FGMRES 独立残差与 native log full relative 完全一致
+      `2.089315e-7 / 2.442838e-7`，`iterations=2`，`vcycles=2`；
+    - `tune_rank0.json` 写出，`native_multi_rhs_kernel=False` 仍诚实记录。
+  - 原生 CUDA 组级求解已实现并通过微格验证；已提交 L24 2-DCU 4 时间片 batch=12
+    tuned QCU 作业 **76252003**（`huzc_L24_qcu_2dcu_b12_tuned_v2.log`），后续
+    按资源档补 batch=1 与 QUDA 对照。
+  - **76252003 失败与修复（02:27；03:00 纠正根因）**：作业在 tsrc=0 完成
+    （12 源 34.71 s，FGMRES 34–36 it，独立残差 3.47–5.39e-9，tune winner
+    fgmres-mu10 3.0578 s，mrhs_init 96.29 s，qcu_tune 78.79 s）后，tsrc=1
+    组建层级/求解时 OOM（CUDA error 0002，`lattice_clover_multigrid.h:7443`）。
+    **纠正（此前“applyCloverDiracQcu 泄漏 workspace”诊断错误）**：
+    - `applyCloverDiracQcu` 的轻量 `init(gauge,...)` 只绑定 dslash 指针，
+      `dirac_full` 只用 `LatticeSet::device_vec*` 共享 scratch，并未调用
+      `_init()` 分配 solver workspace；猜测的 `_op.end()` 补丁会从未初始化的
+      `if_input`/指针执行释放，既错误又危险。该补丁在编译/拷贝前已撤销，
+      安装库保持 persistent-group 构建 sha256
+      `fcef9ffb37eb44f5c68e3f9adfa750a26a712bfa321b6fcc5ccfd388b132199f`
+      未改变。
+    - 真正根因是参考脚本的显存生命周期：`dummy_in/out`（2.04 GB）、
+      `tune_in/out`（2.04 GB）、上一轮 `fields_in/out`（2.04 GB，下一轮新建
+      字段时仍被 `m` 与局部变量持有而临时双份）、`local_prop`（1.02 GB）在
+      4 个时间片之间持续占用；PyTorch caching allocator 保留的已释放块不能
+      被原生 C++ `cudaMallocAsync` 复用，导致 tsrc=1 的 MG 分配（21 个
+      FGMRES V/Z 向量等）OOM。
+    - 修复：`main_pion_C2-qcu.py` 改为一次分配 rank-local `fields_in/out` 并
+      在 4 个时间片复用（`_prepare_source` 只清除上一时间片点源并写新点源），
+      tuning 复用同一字段，`del local_prop` + `torch.cuda.empty_cache()` 释放
+      每片传播子，并加 `PYQCU_REF_MEM` 诊断；`perambulator_L24_L32-qcu.py`
+      同样复用 4-spin 字段并清缓存；QUDA 两份参考脚本在每个时间片后
+      `del prop, local_prop` + `torch.cuda.empty_cache()`，防止相邻时间片两套
+      mrhs=12 解并存。
+    - `_mrhs.py::verify_solution` 保留“优先 native log full residual gate，
+      缺失才回退 `applyCloverDiracQcu`”的实现（减少额外 matvec 并准确标注
+      `residual_source`），但不再归因为泄漏修复。
+    - 76252262（`huzc_L24_qcu_2dcu_b12_tuned_v3.log`）使用旧脚本同样在
+      tsrc=1 OOM，是该根因的第二个复现；已舍弃。
+    - 重提 L24 2-DCU 4 时间片 batch=12 tuned QCU 作业 **76252789**
+      （`huzc_L24_qcu_2dcu_b12_tuned_v4.log`，fresh tune cache
+      `qcu_tune_v4.json`）：已完成 tsrc=0（solve 34.236 s，12 源 FGMRES
+      36–39 it，native residual 3.61e-9–5.46e-9；`PYQCU_REF_MEM` solve 前后
+      free 均 ~8.578 GB），继续运行其余时间片。
+
+## 10. 2026-12-21 02:51 实测：L24 QCU 2 DCU batch=12（4 时间片，48 src）
+
+- 作业 **76252789**，`ref-huzc-L24-qcu`，1 node / 2 tasks / 2 DCU / 2 CPU
+  （`c06r2n07`，grid `1 1 1 2`，mg `4 4 4 4`，levels=2 dof 12 20，c128，
+  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，in-run 无 MG cache，
+  `mrhs_batch=12`，t-list `0 16 32 48`）；sacct `COMPLETED`，`Elapsed 00:06:46`，
+  AllocCPUS 2；日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_b12_tuned_v4.log`，
+  输出 `data/refer_runs/huzc/L24/qcu_b12_v4`。
+- 阶段：gauge_load 9.547 s、stout_smear 0.698 s、gamma_phase_setup 0.205 s、
+  mrhs_init 94.731 s（`PYQCU_REF_MEM` after_init free `8,791,314,432`）、
+  qcu_tune 76.925 s（11 候选，winner `fgmres-mu8`，cached=False searched=True，
+  cache `qcu_tune_v4.json`）、mrhs_end 0.0002 s、pickle_save 0.016 s。
+- 4 时间片 solve（每片 12 源共享持久 `LatticeCloverMultigrid` 对象，
+  `native_group_solver=persistent_LatticeCloverMultigrid`）：
+  - tsrc=0: 34.235987 s，iterations 36–39，relative_residual
+    3.904e-9–5.464e-9；contraction 7.304 s（首片含 warm/cache 初始化）；
+  - tsrc=16: 35.655441 s，iterations 37–42，relative_residual
+    3.669e-9–5.467e-9；contraction 1.535 s；
+  - tsrc=32: 35.573331 s，iterations 38–41，relative_residual
+    3.864e-9–5.277e-9；contraction 1.533 s；
+  - tsrc=48: 35.013010 s，iterations 37–42，relative_residual
+    3.708e-9–5.306e-9；contraction 1.532 s；
+  - solve 合计 140.478 s，4 片 relative_residual 全部落在 solver target 5e-9
+    附近且 <= 验收门 1e-8；
+  - `PYQCU_REF_MEM`：tsrc0 before 8,577,699,840 → after_solve 8,577,679,360
+    → after_tsrc 8,550,277,120（contraction 后一次性下降 27.4 MB）；tsrc16
+    before 8,550,277,120 → 8,550,178,816；tsrc32 8,550,178,816 →
+    8,550,137,856；tsrc48 恒 8,550,137,856；after_mrhs_end 8,550,137,856。
+    后两片完全稳定（仅 ~40–100 KB 级抖动，无逐片增长），证明持久组对象每
+    tsrc/组结束释放、PyTorch 每片传播子已释放，无跨时间片泄漏。
+- 当前提交 L24 QCU batch=1（作业 76253022，同 tune cache
+  `qcu_tune_v4.json`、`TUNE_FORCE=0`、`MRHS_BATCH=1`，日志
+  `huzc_L24_qcu_2dcu_b1_tuned_v4.log`）。
+
+### 10.1 L24 QCU batch=1（对照，同一 tune cache `qcu_tune_v4.json`）
+
+- 作业 **76253022**，1 node / 2 tasks / 2 DCU / 2 CPU（`c06r2n07`，grid
+  `1 1 1 2`，mg `4 4 4 4`，c128，`COARSE_C64=1/FINE64=1`，in-run 无 cache，
+  `mrhs_batch=1`，t-list `0 16 32 48`）；sacct `COMPLETED`，
+  `Elapsed 00:04:28`，AllocCPUS 2；日志
+  `refer/huzc/runs/huzc_L24_qcu_2dcu_b1_tuned_v4.log`，输出
+  `data/refer_runs/huzc/L24/qcu_b1_v4`。
+- 阶段：gauge_load 1.561 s、stout_smear 0.376 s、gamma_phase_setup 0.031 s、
+  mrhs_init 93.575 s、qcu_tune 0.023 s（cached=True searched=False winner
+  fgmres-mu8）、mrhs_end 0.0002 s、pickle_save 0.014 s；
+  4 时间片 solve 分别 37.171 / 38.159 / 37.702 / 37.258 s（合计 **150.289 s**，
+  全部 48 源独立 `applyInitQcu→applyCloverMultigridQcu→applyEndQcu` 事务，
+  `mode=single_source_fallback`，per-source iterations 36–42，native
+  `relative_residual` 3.55e-9–5.57e-9，均 ≤1e-8 验收门）。
+- `PYQCU_REF_MEM`：after_init/after_tune 8,791,277,568；before_solve 每片
+  ~8,677,000,000，after_solve/after_tsrc 稳定（tsrc=16 后
+  8,676,999,168，无逐片泄漏）。
+- **batch=12 vs batch=1 真实差异**：同配置 4 片 solve 合计
+  **140.478 s vs 150.289 s**（batch=12 快约 9.81 s / 6.5%；按 48 源折算约
+  0.20 s/源，来自每组持久 MG 对象/缓冲区一次初始化与 4 次 session 事务
+  替代 48 次独立事务及逐源 MG init/end；**非融合多 RHS 内核**）。
+  是否可归因为 batch 的因素已由相同 tune winner fgmres-mu8 / 同精度同源确认。
+  两份 C2 pickle 对照：`rel_l2=2.9595e-9`、`rel_inf=3.6167e-9`、
+  `max_abs=1.548e-8`（同 solver target 5e-9 下的数值等价，有限值）。
+
+### 10.2 L24 QUDA 2 DCU mrhs=12 尝试失败（QUDA 自身显存 OOM）
+
+- 作业 **76253327**（`ref-huzc-L24-quda`，1 node / 2 tasks / 2 DCU / 2 CPU，
+  grid `1 1 1 2`，local `24×24×24×32`，c128 tuned MG：
+  `QUDA_ENABLE_TUNING=1`、`enable_tuning=True`、`--mg-block 2 2 2 2 --nvec 6
+  --nu-pre 0 --nu-post 8`，`--mrhs 12`，t-list `0 16 32 48`）：
+  日志 `refer/huzc/runs/huzc_L24_quda_2dcu_mrhs12_tuned_v4.log`；
+  `pyquda_init 6.104 s`、`gauge_load 1.683 s`、`stout_smear 1.671 s`、
+  `dirac_create 0.0004 s`、`load_gauge 182.541 s` 成功（QUDA 加载 359 sets，
+  写回 tunecache 至 525 sets），随后第一次 MG warmup 求解在
+  `MG level 0 (GPU): hipMalloc failed ... size 21233664` 失败
+  （`MPI_ABORT`，`HUZC_L24_QUDA_RC=1`，sacct `FAILED` / `Elapsed 00:03:45`，
+  2 CPU/1 node/2 DCU；随后提交 `--mrhs 1` 见 §10.3）。
+- 原因：2-DCU 档每 rank local 体积是旧 8-DCU 参考（`6×24×24×32`）的 4 倍，
+  QUDA c128 MG `mrhs=12` 的多 RHS solve workspace + 层级/规范场超出 16 GB
+  DCU。这不是 `pyqcu` 侧问题，也不是 tune-off；是 QUDA 在该资源档该 local
+  体积下无法运行 mrhs=12。不能把该失败行写成 QUDA batch=12 对照。
+- 下一步：同 2-DCU 档尝试 `--mrhs 1`（同一 tuned MG 配置、同 4 时间片，仍
+  `QUDA_ENABLE_TUNING=1`）；若仍 OOM 再如实记录并考虑用相同 2-DCU 档下可运行的
+  QUDA 配置或向用户报告资源门槛，不擅自增加 DCU 档位。
+
+### 10.3 L24 QUDA 2 DCU mrhs=1 首次尝试：host OOM（脚本变换内存，非 GPU）
+
+- 作业 **76253445**（同 2-DCU 档，`--mrhs 1`，tuned MG，仍
+  `QUDA_ENABLE_TUNING=1`）：`load_gauge` 8.781 s（tunecache 已含 MG tuned 条目）、
+  `quda_tuning_warmup[tsrc=0]` 149.116 s；`quda_invert[tsrc=0]` 117.865 s 成功，
+  12 个单源 GCR 各 7.8–10.5 s，true residual 4.77e-9–4.96e-9（<=5e-9）。
+  随后 host 侧 `propagator_assemble[tsrc=0]` 的 spin-basis einsum 整块变换产生
+  ~5 GB/rank 临时内存，Slurm `oom_kill`，`task 0: Out Of Memory`，
+  `State=OUT_OF_MEMORY`（step 0 exit 0:125），`Elapsed 00:11:13`，2 CPU /
+  1 node / 2 DCU / `c06r2n07`；日志
+  `refer/huzc/runs/huzc_L24_quda_2dcu_mrhs1_tuned_v4.log`，输出目录
+  `quda_mrhs1_v4` 无有效结果。
+- 修复：`main_pion_C2-quda.py` 的 spin-basis 变换改为按 site chunk=8192
+  原地分块（每块 ~19 MB，避免 ~4–5 GB einsum/transpose 临时量），离线随机
+  张量验证与整块公式 `maxdiff=0.0`；仅改 host 侧（QUDA GPU 求解/调优口径
+  不变）。重提 `--mrhs 1` 作业（新 tag `quda_mrhs1_v5`）。
+
+### 10.4 L24 QUDA 2 DCU mrhs=1（分块 spin 变换后）完成与 CPU 对照
+
+- 作业 **76253809**（`ref-huzc-L24-quda`，同资源档 1 node / 2 tasks / 2 DCU /
+  2 CPU，`c06r2n07`，grid `1 1 1 2`，`mrhs=1`，tuned MG，t-list
+  `0 16 32 48`，`QUDA_ENABLE_TUNING=1`）：sacct `COMPLETED`，
+  `Elapsed 00:10:35`，AllocCPUS 2，step MaxRSS `2,203,176K`（chunked spin
+  变换将 host 峰值从 OOM 的 5.4 GB/rank 降下来）；输出
+  `data/refer_runs/huzc/L24/quda_mrhs1_v5`，日志
+  `refer/huzc/runs/huzc_L24_quda_2dcu_mrhs1_tuned_v5.log`。
+- 阶段：pyquda_init 6.743 s、gauge_load 1.403 s、stout_smear 0.194 s、
+  dirac_create 0.0004 s、load_gauge 8.946 s、gamma_phase_setup 0.004 s、
+  quda_tuning_warmup[tsrc=0] 117.776 s；4 片 `quda_invert` 117.735 / 113.501 /
+  117.178 / 111.770 s（合计 **460.184 s**），`propagator_assemble` 4.136 /
+  4.075 / 4.083 / 4.104 s，`contraction` 1.556 / 1.531 / 1.538 / 1.533 s，
+  pickle_save 0.012 s；总 total_seconds 611.086 s。每个单源 GCR 171–233 it，
+  true residual 4.77e-9–4.96e-9（<=5e-9）；tunecache 最终 600 行，sha256
+  `e2a0d1eccffec6266ff6163709457737356c0825e31967e888d088524ca86a67`。
+- CPU 对照（`compare_quda_qcu_cpu.py`，rtol 1e-4）：
+  - QUDA mrhs1 vs QCU `qcu_b12_v4`: PASS `rel_l2=2.919631e-08`,
+    `rel_inf=3.249185e-08`，shape `(16,4,4,64,64)`，finite；
+    JSON `refer/huzc/runs/huzc_compare_L24_quda_mrhs1_vs_qcu_b12.json`。
+  - QUDA mrhs1 vs QCU `qcu_b1_v4`: PASS `rel_l2=2.929816e-08`,
+    `rel_inf=3.252359e-08`；JSON `refer/huzc/runs/huzc_compare_L24_quda_mrhs1_vs_qcu_b1.json`。
+- 对照边界（不得混淆）：QUDA `mrhs=12` 在 2-DCU 档因 GPU OOM 未产出数据
+  （§10.2）；有效 QUDA 对照是 `mrhs=1`（单源顺序 GCR）。同 4 片 solve 总时：
+  QCU batch12 140.478 s、QCU batch1 150.289 s（12 源组/逐源） vs QUDA mrhs1
+  460.184 s（12 单源 GCR ×4 片，不含 QUDA warmup 117.776 s / load_gauge 8.946 s
+  / 脚本 host 变换 ~5.7 s/片 与 QCU init/tune 94.731+76.925 s）；两边算法
+  迭代数不同（FGMRES ~36–42 vs GCR ~171–233），且 batch 档位不完全对等，
+  报告须同时给出各自配置与绝对墙钟，不能只写加速比。
+- 随后提交 L32 QCU 4 DCU batch=12（grid `1 1 1 4`，mg `4 4 4 4`，fresh
+  tune cache `qcu_tune_v4.json`，t-list `0 16 32 48`）。
+
+### 10.5 L32 QCU 4 DCU batch=12 首次运行：tsrc16/32/48 异常 NaN（排查中）
+
+- 作业 **76254197**（`ref-huzc-L32-qcu`，1 node / 4 tasks / 4 DCU / 4 CPU，
+  `c06r2n07`，grid `1 1 1 4`，local `32×32×32×16`，mg `4 4 4 4`，c128，
+  `COARSE_C64=1/FINE64=1`，in-run 无 cache，`mrhs_batch=12`，t-list
+  `0 16 32 48`）：sacct `COMPLETED`，Elapsed `00:07:58`，AllocCPUS 4，step
+  MaxRSS `2,478,848K`；日志 `refer/huzc/runs/huzc_L32_qcu_4dcu_b12_tuned_v4.log`，
+  输出 `data/refer_runs/huzc/L32/qcu_b12_v4`（**无效：后 3 片含 NaN**）。
+- 阶段：mrhs_init 185.896 s、qcu_tune 129.144 s（winner `fgmres-mu8-pre4`，
+  cached=False searched=True）；tsrc0 solve 120.285 s，12 源 iterations
+  `[48,49,46,52,2647,44,57,50,57,1086,53,57]`（source 4/9 迭代异常大但
+  residual 4.60e-9–5.68e-9 有效），contraction 7.020 s。
+  **tsrc16/32/48** solve 1.913/1.834/1.850 s，iterations 全 1、
+  `relative_residual` 全 `nan`；C++ 日志各源为 `Final res: 0 full relative: inf`。
+  C2 pickle 检查：t=0 finite norm 23.59，t=16/32/48 全 NaN。
+- 暴露的参考脚本缺陷：原 residual gate 只检查 `float(value) > precise`，
+  NaN 不会被拒绝；已改为显式拒绝 None/non-finite（本文件记录前脚本已修，
+  但本次作业产物作废、不得引用）。
+- 当前排查：源点应来自 rank1（L32 grid t=4，rank1 的 local_t=0），脚本
+  `_prepare_source` 与 L24 相同逻辑；已加 `PYQCU_SOURCE_DEBUG=1` 打印每 rank
+  fields_in 总模，提交 L32 `PYQCU_T_LIST="0 16"` 复现作业 **76254828**
+  （1 node/4 tasks/4 DCU，缓存命中 tune，日志
+  `refer/huzc/runs/huzc_L32_qcu_4dcu_dbg_v4.log`），以判断是参考脚本源场
+  写入还是 `mrhs`/原生持久组路径在 4-rank t 分解下的真实缺陷。
+
+### 10.6 L32 NaN 根因定位：原生混合 MG `fine64` 预处理跨 CUDA stream 竞态（真实 bug）
+
+- 调试作业：
+  - **76254828**（`huzc_L32_qcu_4dcu_dbg_v4.log`，t-list `0 16`，cached tune）：
+    `PYQCU_SOURCE_DEBUG` 打印 rank0 `tsrc=0 total=12.0`（rank1-3 0）、rank1
+    `tsrc=16 total=12.0`（其余 0），证明参考脚本按 rank 正确写入源场；
+    tsrc0 solve 正常（82.835 s，iterations 44–75，residual 3.97e-9–5.5e-9），
+    tsrc16 仍返回 `iters=1`, `relative_residual=nan`、C++ `Final res: 0
+    full relative: inf`（作业按新 non-finite 门控报错退出，`FAILED`
+    Elapsed 00:04:51，4 CPU/1 node/4 DCU）。
+  - **76254934**（`..._dbg16_v4.log`，t-list 仅 `16`）：同源 rank1、同配置，
+    tsrc16 solve 成功（80.740 s，iterations 42–76，residual 4.00e-9–5.51e-9，
+    `COMPLETED`）；说明不是 rank1 源场或布局本身必然失败。
+  - **76255062**（`..._dbg2_v4.log`，t-list `0 16`，含 compact 源打印）：
+    `PYQCU_COMPACT_DEBUG` 显示 rank0 `source_sum=1.0 compact_sum=1.0`
+    （rank1-3 0），但本次 tsrc0 也出现 `iters=1 / Final res 0 / full
+    relative inf`，进一步证明是**时序相关竞态**而非源场写入/compact 布局错误。
+- 根因：`cpp/cuda/qcu/include/lattice_clover_multigrid.h` 的混合 MG 路径
+  （`PYQCU_MG_FINE64=1`，L32 `mu_pre=4` 走 pre-smoothing；L24 `mu_pre=-1`
+  pre 步数为 0 但 post-smoothing 同样走该路径）：
+  `fine64_pre_smooth` 和 `fine64_post_smooth` 在外部 `set_ptr->stream` 上执行
+  `cudaMemsetAsync`/`mg_cast_128_to_64`/`mg_cast_64_to_128`，随后调用
+  `fine64_mr_inplace` 使用 **`fine64_set->stream`**（另一条 stream）读取/改写
+  `fine64_x/fine64_r`，两条 stream 间没有任何同步；且 `fine64_mr_inplace` 还会
+  对传入的 `r == fine64_r` 在内部 stream 上执行一次自拷贝。时序不利时
+  preconditioner 读到/留下零向量，FGMRES 第一轮 `w=A·0=0` 误判收敛
+  （`iters=1`, `Final res 0`, `full relative inf`），输出 NaN（`_mrhs` 的
+  fallback 独立残差为 0/0=nan）。该 bug 与 `mrhs` 源场/批次/rank 映射无关，
+  是原生 MG fine64 预处理实现的真实缺陷，必须修复并重建库。
+- 修复（2026-12-21 04:05）：
+  - `fine64_pre_smooth` / `fine64_post_smooth`：先
+    `cudaStreamSynchronize(set_ptr->stream)` 保证外部输入可见，然后把所有
+    memset/cast/MR 工作全部放在 `fine64_set->stream` 上，末尾
+    `cudaStreamSynchronize(fine64_set->stream)` 后再返回；消除跨 stream 竞争。
+  - `fine64_mr_inplace`：仅当 `r != fine64_r` 才做拷贝，去掉自拷贝。
+  - 已启动 `PYQCU_BUILD_JOBS=8 bash build-nv.sh` 重建 `libqcu.so`；
+    重建完成后需拷贝到 `pyqcu/cuda/libqcu.so`（build-nv.sh 不 stage），
+    重跑 L32 QCU 验证（此前 L32 输出/作业作废），并复核 L24 输出不受影响。
+- 另：参考脚本已拒绝 NaN/Inf residual；`_mrhs.py` 增加仅 `PYQCU_SOURCE_DEBUG=1`
+  触发的源/compact 模打印，供后续调试（不改变默认语义）。
+
+### 10.7 fine64 流同步修复后 L32 验证（76255954）
+
+- 修复后的库 `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`
+  已复制到 `pyqcu/cuda/libqcu.so`。作业 **76255954**（1 node/4 tasks/4 DCU/
+  4 CPU，`c10r3n01`，grid `1 1 1 4`，t-list `0 16`，tune cache 命中
+  `fgmres-mu8-pre4`）：`COMPLETED`，Elapsed `00:06:17`；mrhs_init 183.085 s，
+  tsrc0 solve 61.299 s（iterations 39–44，residual 3.61e-9–5.52e-9），
+  tsrc16 solve 60.834 s（iterations 39–42，residual 4.13e-9–5.36e-9），
+  contractions 7.499/1.683 s，`HUZC_L32_QCU_RC=0`；日志
+  `refer/huzc/runs/huzc_L32_qcu_4dcu_streamfix_v5.log`。证实跨 stream 竞态
+  修复后 L32 两时间片均稳定收敛，不再出现 `iters=1/Final res=0/NaN`。
+- 用户 04:20–04:33 明确要求：「我要真正的mrhs...我要“融合多右端内核”！」；
+  并指出当前仍是逐源单 RHS 循环，不是真 mrhs。**截至本行，融合多右端 CUDA
+  内核尚未实现，构建进度为 0；现有 `mrhs_batch>1` 只是持久对象/session 复用，
+  必须明确标注不满足该要求，不得再宣称它为真 mrhs。**
+
+## 11. 2026-12-21 04:40 状态总整理、更正与未闭合缺口
+
+### 11.1 作业与资源总账（2026-12-21 实测，均无 MG cache）
+
+| 作业 | 角色/配置 | 结果 | 资源/Elapsed | 关键证据 |
+|---|---|---|---|---|
+| 76252789 | L24 QCU batch=12，4 t-list 0/16/32/48，48 src，grid 1112，mg4444，c128+coarse-c64+fine64 | COMPLETED | 1 node/2 tasks/2 CPU/2 DCU，00:06:46，c06r2n07 | fresh tune 76.925 s（11 候选，winner `fgmres-mu8`），mrhs_init 94.731 s；solve 34.236/35.655/35.573/35.013 s 合计 140.478 s，36–42 it，native residual 3.61e-9–5.47e-9；输出 `qcu_b12_v4` |
+| 76253022 | L24 QCU batch=1（同 cache winner） | COMPLETED | 1 node/2 tasks/2 CPU/2 DCU，00:04:28 | tune cache 命中 cached=True；mrhs_init 93.575 s；solve 37.171/38.159/37.702/37.258 s 合计 150.289 s，36–42 it，residual 3.55e-9–5.57e-9；输出 `qcu_b1_v4`；b12 vs b1 `rel_l2=2.959548e-9` PASS |
+| 76253327 | L24 QUDA `--mrhs 12` | FAILED（GPU OOM） | 1 node/2 tasks/2 CPU/2 DCU，00:03:45 | load_gauge 182.541 s 后在 MG level0 warmup `hipMalloc failed ... 21233664`；该档无 QUDA mrhs12 结果 |
+| 76253445 | L24 QUDA `--mrhs 1` 首次 | OUT_OF_MEMORY（host） | 1 node/2 tasks/2 CPU/2 DCU，00:11:13 | solve 成功（tsrc0 12 GCR 7.8–10.5 s，true residual 4.77–4.96e-9），整块 spin-basis einsum ~5.4 GB/rank 被 Slurm kill |
+| 76253809 | L24 QUDA `--mrhs 1`（chunk=8192 原地变换后） | COMPLETED | 1 node/2 tasks/2 CPU/2 DCU，00:10:35，MaxRSS 2,203,176K | load_gauge 8.946 s，warmup 117.776 s；quda_invert 117.735/113.501/117.178/111.770 s 合计 460.184 s；每源 GCR 171–233 it，true residual 4.77–4.96e-9；tunecache 600 行 sha e2a0d1ec…；CPU 对照 vs `qcu_b12_v4` `rel_l2=2.919631e-8` PASS，vs `qcu_b1_v4` `rel_l2=2.929816e-8` PASS |
+| 76254197 | L32 QCU batch=12 首次，grid 1114 | COMPLETED 但数据作废 | 1 node/4 tasks/4 CPU/4 DCU，00:07:58 | tsrc0 120.285 s 有效；tsrc16/32/48 `iters=1`, residual NaN，C++ `Final res 0 / full relative inf`；输出 NaN |
+| 76254828 / 76254934 / 76255062 | L32 调试（t-list 0 16 / 16 / 0 16 + compact） | FAILED/有效定位 | 均 1 node/4 tasks/4 CPU/4 DCU | 76254828 tsrc0 正常、tsrc16 NaN；76254934 仅 tsrc16 成功（80.740 s，42–76 it）；76255062 source/compact sum 正确但 tsrc0 也出现 NaN → 证明是跨 stream 时序竞态 |
+| 76255954 | L32 QCU 修复后验证（t-list 0 16，cache winner `fgmres-mu8-pre4`） | COMPLETED | 1 node/4 tasks/4 CPU/4 DCU，00:06:17，c10r3n01 | 库 sha `960a39fa…`；mrhs_init 183.085 s；solve 61.299 s（39–44 it，3.61e-9–5.52e-9）/60.834 s（39–42 it，4.13e-9–5.36e-9）；contraction 7.499/1.683 s；RC=0 |
+
+未运行/待重跑：L32 QCU 缺 tsrc32/48 与 batch=1 对照（且 76254197 作废，cache 需
+在修复库上复核）；L32 QUDA、L48 QCU/QUDA、sush 4 时间片大格结果均未产生。
+队列在 04:40 前已确认为空。
+
+### 11.2 已证实的缺陷/根因与撤回的错误判断
+
+1. **撤回**“`applyCloverDiracQcu` 泄漏 workspace / 缺 `_op.end()`”：轻量 init 不分配
+   求解 workspace，`_op.end()` 会读未初始化状态；该补丁已回退。真实 OOM 根因是
+   参考脚本保留 dummy/tune/旧 `fields_in/out/local_prop`，PyTorch caching
+   allocator 占块不能被 C++ `cudaMallocAsync` 复用；脚本已改为复用字段、释放
+   + `empty_cache()`。QUDA 对照另将整块 spin-basis einsum 改为 chunk=8192 原地
+   分块（maxdiff=0.0）。
+2. **真实库缺陷（已修复并重建校验）**：mixed fine64 预处理
+   `fine64_pre_smooth`/`fine64_post_smooth` 在 `set_ptr->stream` 上 cast/memset
+   后又在 `fine64_set->stream` 上调用 `fine64_mr_inplace`，两 stream 无同步；
+   `fine64_mr_inplace` 还对 `r == fine64_r` 做自拷贝。时序不利时预条件器读/留零
+   向量，FGMRES 首轮误判收敛（`iters=1`/`Final res 0`/`full relative inf`/NaN）。
+   修复：先 `cudaStreamSynchronize(set_ptr->stream)`，全部工作留在
+   `fine64_set->stream` 并在返回前同步；去掉自拷贝。重建库
+   `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`
+   已复制到 `pyqcu/cuda/libqcu.so` 与 `cpp/cuda/qcu/libqcu.so`；作业 76255954
+   验证 L32 两时间片稳定收敛。
+3. **脚本门控修复**：`main_pion_C2-qcu.py` 残差门控此前 `float(NaN) > precise`
+   为 false 而未拒绝，现显式拒绝 None/NaN/Inf；`_mrhs.py` 的
+   `verify_solution` 优先 native full residual gate，缺失才回退
+   `applyCloverDiracQcu`；新增仅 `PYQCU_SOURCE_DEBUG=1` 的 compact 源模打印。
+4. **诚实边界（必须保留）**：当前所有“mrhs”实测只是共享 setup/持久
+   `QcuSession`/持久 `LatticeCloverMultigrid` 对象生命周期复用，每次 native
+   solve 仍单 RHS；L24 batch=12 vs batch=1 solve 合计 140.478 vs 150.289 s
+   仅约 6.5%（对象/session 开销），**不是融合多右端内核加速**。此前任何
+   “mrhs 2× 加速”“batch=12 真 mrhs”表述均撤回；`native_multi_rhs_kernel=False`
+   必须随报告保留。
+
+### 11.3 当前最高优先级未闭合缺口：真正的融合多右端内核
+
+- 用户 04:20–04:33 明确要求“我要真正的mrhs…我要‘融合多右端内核’”，并指令
+  **先补齐实现缺口再实测**。截至本行：**0 个融合多右端内核已实现，构建进度 0**。
+- 缺口范围（需在 `cpp/cuda/qcu` 原生路径实现并由 `pyqcu.mrhs` 接入）：
+  1. fine Wilson/Clover dslash（含多 rank halo）以 `n_rhs`（或 block 维）融合启动；
+  2. mixed fine64 cast / MR 预平滑与后平滑的 batch 版内核；
+  3. coarse 33-tensor stencil dslash、halo/MPI 交换、coarse dot/axpy/vector ops
+     与块 Krylov（Block FGMRES / Block BiCGStab 等）批处理；
+  4. C API/set_ptrs/params、Python adapter、报告字段改为真实
+     `native_multi_rhs_kernel=True` 与块粒度证据，并通过独立真残差/跨 batch
+     数值一致性与性能验证。
+- 04:38 尝试新建独立增量 CMake 目录 `/work/home/ac9rhm6bgh/.claude/jobs/
+  76162ff8/tmp/build_qcu` 时，配置失败于 FindMPI
+  (`MPI::MPI_C includes non-existent path "/include"`)，未编译任何对象；后续应
+  复用仓库既有可用构建链（如 `build-nv.sh` 的正确 env/cmake 调用）或修正
+  MPI 路径后重建。当前生效库仍是 04:25 的 stream-fix 库 `960a39fa…`。
+- **在真正融合多右端内核完成并通过验证前，禁止再启动旧路径的“mrhs 加速”
+  大格实测，也禁止把现有结果改称真 mrhs。**
+
+### 11.4 本次文档/任务书/技能同步范围
+
+已同步/需持续保持：
+- `logs/v20261221.txt`（本文件，唯一监控器任务书；当前监控器 100 s 轮询指向
+  此处，不得自行停止，到期立即续期）；
+- `refer/huzc/runs/README.md`（L24/L32 结果、stream 修复与作废作业、无融合
+  内核边界）、`refer/sush/runs/README.md`（状态与边界）；
+- `docs/mrhs_shared_setup.md`、`docs/{zh,en}/{usage,solvers,production,overview}.md`、
+  `README.md`/`README.zh-CN.md`（无融合多右端内核、batch 语义与资源档）；
+- `skills/pyqcu-multigrid/SKILL.md`、`skills/pyqcu-solver/SKILL.md`、
+  `skills/pyqcu-solver/references/facades-20261220.md`、
+  `skills/pyqcu-env-ac9r/SKILL.md` 等（stream 竞态修复、L32 验证、mrhs 诚实
+  边界、构建故障、下一阶段融合内核缺口）；
+- `pyqcu/_mrhs.py`、`cpp/cuda/qcu/include/lattice_clover_multigrid.h` 注释保持
+  英文规范并明确 `native_multi_rhs_kernel=False`。
+
+
+## 12. 2026-12-21 05:00–06:30 融合多右端内核实现、修复与 L24 生产实测
+
+> 本节覆盖 §11.3 的“未实现”状态：融合多右端 CUDA 内核已落地并实测；
+> §11.3 的记录保留为当时历史，所有旧“mrhs 加速”结论仍按 §11.2 撤回/限定。
+
+### 12.1 实现与 ABI
+
+- 新增 CUDA-only C ABI `applyCloverMultigridMultiRhsQcu`（`pyqcu.h` /
+  `qcu_api.pxd` / `qcu.pxd` / `qcu.pyx` / `qcu.pyi` 同步；CUDA 入口 50→51，
+  CUDA-only 8→9，KUPL 仍 42）。实现：
+  - `cpp/cuda/qcu/src/mrhs_multigrid.cu`：CUDA 多右端 FGMRES + 两级混合
+    V-cycle 批处理、批量粗层 BiCGStab 辅助、属性/接口；
+  - `cpp/cuda/qcu/include/lattice_clover_mrhs_kernels.h`：单 rank 完整和
+    multi-rank inside 的 `wilson_dslash_batch` / `wilson_dslash_inside_batch`
+    （真实 `n_rhs` 循环内核；multi-rank halo 仍调用既有 send/recv 核并逐
+    RHS 收发）；
+  - `cpp/cuda/qcu/include/lattice_clover_mrhs_kernels_ext.h`：批量 Clover
+    apply/subtract、fine64/typed MR device 端 α/update、批量 restrict/
+    prolong（null-vector 读跨 RHS 共享）、批量向量/点积/归约、
+    `mrhs_mr_give_alpha_batch_kernel`、`mrhs_coarse_update_batch_kernel` 等；
+  - 持久原生 MG 对象由既有 `applyCloverMultigridPreconditionerInitQcu` 建，
+    `pyqcu.mrhs` 在 CUDA c128、`levels=2`、`PYQCU_MG_COARSE_C64=1` 且
+    `mrhs_batch>1` 时走融合入口；默认 `PYQCU_MRHS_TILE=4`，
+    `PYQCU_MRHS_FUSED=0` 可强制回退逐源路径；不支持配置保持逐源
+    `applyCloverMultigridGroupSolveQcu`，报告 `native_multi_rhs_kernel=False`。
+  - 当前实际粒度/诚实 scope：fine 层 Wilson/Clover、fine64 MR、restrict/
+    prolong、FGMRES Arnoldi/向量/点积、粗层 BiCGStab 向量更新与点积/归约
+    按 tile 批量融合；粗层 dslash+halo 仍逐列调用既有已验证
+    `mixed_coarse_dslash_typed`（breakdown 或 `coarse_max_iter!=8` 回退既有
+    逐 RHS `mixed_solve_typed`）。报告 scope 字符串更新为
+    `fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_vector_dots_batched_dslash_halo_per_column`
+    （v9 运行时日志尚打印此前缀 `coarse_solve_per_rhs_existing`；后续运行实测
+    新字符串）。默认 tile=4 是 16 GB DCU 显存约束（V/Z basis 约 5.3 GB 峰值）。
+  - 最终库 sha256 `b24c302443e8ca8fd035db78576f43585bd85776a13ad8c67e34172386aa477b`
+    已同步 `cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so`；Cython 扩展已重编
+    并通过 `test_qcu_python_interface_audit.py` 24 passed（单 rank 审计）。
+
+### 12.2 调试中定位并修复的真实缺陷
+
+1. **FGMRES restart 未清零 `s[m]`**：每次 restart 只清零 `s[0..m-1]`，第
+   m 列的 Givens 旋转读入上一轮 `s[m]`，导致最后一个 Arnoldi 列 s 残差跳升，
+   x 更新使真残差反增（debug 日志 restart 处 ratio 从 ~5e-6 跳到 ~2e-4，
+   迭代 >140 不停）。修复 `s[0..m]` 全清零；medium `m=2` 与 L24 收敛恢复。
+2. **MR 每步 host 同步**：初版批量 MR 每步在 host 算 α 再上传并同步；改为
+   device 端 pair-dot → `mrhs_mr_give_alpha_batch_kernel` → update，且 MR
+   α 采用与生产一致的 rank-local 点积（不做 MPI 归约）。
+3. **t 方向 halo staging 双倍拷贝**：`HaloWorkspace` 原按
+   `lat_3dim_Half_SC[T]` 分配/拷贝，实际消息只需 `mpi_count[T]/2` complex；
+   收紧 stride 后 D2H/H2D 减半。
+4. **批量 restrict/prolong** 从 b 外层循环改为共享 null-vector 读取的 b 内层
+   累加（每线程 `kMaxChunk=16` 分组）；粗层求解改为批量向量/点积。
+5. **诊断/核验**：`PYQCU_MRHS_DEBUG=1`（rank0 每个 restart/j/粗求解打印）、
+   `PYQCU_MRHS_PRECOND_CHECK=1`（与既有 `apply_mg_prec_mixed` 同输入对比，
+   medium diff rel 7.9e-8、L24 diff rel 1.55e-7，证明预条件器一致）、
+   `PYQCU_MRHS_M=<m>` 仅调试覆盖 restart 宽度。`PYQCU_SOURCE_DEBUG` 等生产
+   默认行为不变。
+
+### 12.3 正确性与性能实测（同库同配置）
+
+- **2-rank 小格 smoke 76257421**（1 node/2 tasks/2 CPU/2 DCU，grid 1112，
+  lat 8×8×8×32，batch=4，coarse-c64+fine64，随机规范场）：`COMPLETED`，
+  Elapsed `00:01:27`；baseline（`PYQCU_MRHS_FUSED=0`）4 源 batch=4
+  0.826282 s，fused 0.397982 s；两者 iterations=3，full residual
+  2.59–2.78e-10 vs 2.51–2.71e-10，解相对差 `rel_l2` 9.76e-11–1.77e-10
+  （PASS）；报告 `native_multi_rhs_kernel=True`。
+- **medium 2-rank（16×16×16×64）smoke** 多次：m=2 restart 验证通过
+  （76257932/76258029/76258162/76258295）；MR/halo 优化后 clean smoke
+  0.631836 s vs baseline 0.934470 s（约 1.48×，仅随机规范场 smoke）；
+  batched coarse 后带 PRECOND_CHECK 的 0.803 s 含额外基线预条件对比调用，
+  不能当性能样本。正确性 `rel_l2` <= 6.0e-12。
+- **单 rank smoke 76257442**：`FAILED`（Elapsed 12 s, 1 CPU/1 DCU），失败在
+  `m.init()` 的既有 `_mrhs` coarse-c64 资产构建分支调用
+  `build_distributed_cuda_assets` 时要求 MPI size>1（
+  `ValueError: distributed patch builder requires MPI size > 1`），**不是
+  融合内核**；单 rank 融合路径仍未有运行时验证。
+- **L24 2-DCU 全量 4 时间片 48-src 对照（当前库 b24c3024…，同 tune cache
+  `fgmres-mu8`，in-run 无 MG cache，grid 1112，mg4444，c128+coarse-c64+fine64，
+  t-list 0/16/32/48）**：
+  - fused batch=12 作业 **76258312**（`COMPLETED`，1 node/2 tasks/2 CPU/2 DCU，
+    Elapsed `00:04:12`）：solve 4 片 **32.707847 / 34.152255 / 32.993121 /
+    33.295075 s**，合计 **133.148298 s**；每源 iterations 36–42，native
+    full residual 3.60e-9–5.57e-9（全部 <=1e-8）；输出
+    `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志
+    `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log`。
+  - batch=1 同库对照作业 **76258404**（`COMPLETED`，同资源档，Elapsed
+    `00:04:31`，`mode=single_source_fallback`，
+    `native_multi_rhs_kernel=False`，`batch_kernel_granularity=per_source_single_rhs`）：
+    solve 4 片 **36.520309 / 37.596007 / 37.134567 / 36.053114 s**，合计
+    **147.304 s**；迭代/残差与 fused 一致（37–40 it / 3.74e-9–5.50e-9）。
+    **solve 阶段 fused batch=12 相对 batch=1 = 147.304/133.148 = 1.106×
+    （+10.6%，少 14.156 s）**；整段 driver total 255.504 s → 241.639 s
+    （1.057×，init 95 s 固定开销占大头）。相对融合前旧 batch=12 基线
+    76252789 solve 140.478 s，本融合版少 7.330 s（1.055×）；旧 batch=1
+    150.289 s 仅作历史，不与同库对照混用。两份输出均为 4 片完整解，残差门全部
+    PASS。
+  - 中间版本：v8 作业 76258177（`COMPLETED`, 4:26）solve 合计 148.598 s
+    （慢于旧基线，已被 v9 取代）；v7 首片 37.993 s、v6 76257495 等调试/中间
+    作业均已 `scancel`，队列确认空；调试作业 76257650/76257774/76257871/
+    76257969 等为定位上述缺陷运行，均已取消或未作为结果。
+  - **当前结论边界**：L24 2-DCU 的 true fused mrhs solve 加速为
+    **+10.6% vs 同库 batch=1**（L24 整体 driver 约 5.7%，因 95 s init 未摊销）；
+    L32 fused batch12/batch1、L48 跨节点 8-DCU、sush 4 时间片、QUDA 同口径
+    batch=12 对照仍**未执行**。粗层 dslash/halo 尚未多 RHS 融合；单 rank 融合
+    未验证；不得把旧数据或 smoke 比值当成生产结论。
+
+### 12.4 本次同步的文档/技能/监控器
+
+- `docs/mrhs_shared_setup.md`、`docs/{en,zh}/{usage,solvers,production}.md`、
+  `README.md`/`README.zh-CN.md`、`AGENTS.md`、`skills/AGENTS.md`、
+  `skills/pyqcu-multigrid/SKILL.md`、`skills/pyqcu-solver/SKILL.md`、
+  `skills/pyqcu-solver/references/facades-20261220.md`、
+  `skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-env-ac9r/SKILL.md`、
+  `skills/pyqcu-cpp-qcu-python/{SKILL.md,AGENTS.md}`、`skills/pyqcu-cpp-qcu/SKILL.md`、
+  `refer/huzc/runs/README.md`、`refer/sush/runs/README.md` 已同步融合入口、
+  范围、L24 实测与旧结论边界；
+- `logs/v20261221.txt` 即监控器任务书（100 s 轮询，30 min 到期立即续期，
+  不得自行停止）。

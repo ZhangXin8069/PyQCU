@@ -544,11 +544,21 @@ supports `levels=1` standalone Clover BiCGStab; native `levels >= 2` real
 multigrid is supported by root `pyqcu.mrhs` with the shipped native MG asset
 builders (CUDA multi-rank uses distributed overlap-patch setup, CUDA 2-4
 levels / KUPL 2 levels single rank; `PYQCU_MG_COARSE_C64=1`,
-`PYQCU_MG_FINE64=1`).  On native backends `mrhs_batch>1` groups sources in one
-persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`) but still
-issues one single-RHS `applyCloverMultigridQcu` call per source; there is no
-fused multi-RHS kernel (`last_report` records `native_multi_rhs_kernel=False`),
-per-source rows carry independent residual/iterations, and
+`PYQCU_MG_FINE64=1`).  On native backends `mrhs_batch>1` uses one persistent
+`QcuSession` per group (`mode="mrhs_shared_setup"`,
+`batch_grouping="shared_qcu_session_per_group"`); CUDA additionally
+initializes one persistent native `LatticeCloverMultigrid` object per group
+and releases it at group end.  For c128 two-level mixed hierarchies the group
+runs the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu` (fused batch
+Wilson/Clover/fine64-MR/FGMRES/vector kernels per native tile, default 4 RHS
+via `PYQCU_MRHS_TILE`; the tiny coarse solve remains per active RHS in the
+existing validated mixed coarse solver), reported with
+`native_multi_rhs_kernel=True`, `batch_kernel_granularity="fused_multi_rhs_kernel"`,
+`native_multi_rhs_scope` and `native_rhs_tile`.  Unsupported configurations
+or `PYQCU_MRHS_FUSED=0` keep `applyCloverMultigridGroupSolveQcu` per source
+(`native_multi_rhs_kernel=False`), and KUPL issues one
+`applyCloverMultigridQcu` call per source inside the session.  Per-source
+rows carry iteration counts and full-operator residuals, and
 `m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical
 "shared setup vs fresh-per-source" ratios measure setup amortization, not
 batch-kernel acceleration.  The complete checkout program `guide/mrhs.py`

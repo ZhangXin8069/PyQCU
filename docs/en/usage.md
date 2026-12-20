@@ -265,14 +265,31 @@ sites starts independent singleton MPI processes.
 Root `pyqcu.mrhs` shares one setup across a source batch and supports
 replacing the input/output list attributes between runs.  On the native
 CUDA/KUPL backends, `mrhs_batch=1` uses one independent runtime transaction per
-source (`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`), while `mrhs_batch>1` opens one
-persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`).  The native
-`applyCloverMultigridQcu` ABI is single-RHS: a group still calls one solve per
-source and there is no fused multi-RHS kernel (`last_report` explicitly records
-`native_multi_rhs_kernel=False` and
-`batch_kernel_granularity="per_source_single_rhs"`).  Native MG per-source
-`last_report` rows carry `iterations`, the independent
-`applyCloverDiracQcu` residual (`relative_residual`), the parsed native
+source (`mode="single_source_fallback"`,
+`batch_grouping="independent_single_source_transactions"`), while
+`mrhs_batch>1` opens one persistent `QcuSession` per group
+(`mode="mrhs_shared_setup"`, `batch_grouping="shared_qcu_session_per_group"`).
+On CUDA the group also initializes one persistent native
+`LatticeCloverMultigrid` object through
+`applyCloverMultigridPreconditionerInitQcu` and releases it with
+`applyCloverMultigridPreconditionerEndQcu`.  For c128 two-level mixed
+hierarchies (`PYQCU_MG_COARSE_C64=1`, optional `PYQCU_MG_FINE64=1`) the group
+runs the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu`: fused batch
+Wilson/Clover/fine64-MR/FGMRES/vector kernels process a native tile of RHS
+columns in one launch (default tile 4, `PYQCU_MRHS_TILE`), while the tiny
+coarse solve remains per active RHS in the existing validated mixed coarse
+solver.  `last_report` records `native_multi_rhs_kernel=True`,
+`batch_kernel_granularity="fused_multi_rhs_kernel"`, `native_multi_rhs_scope`
+and `native_rhs_tile`.  Unsupported configurations (or
+`PYQCU_MRHS_FUSED=0`) keep the persistent per-source group path
+(`applyCloverMultigridGroupSolveQcu`, single-RHS;
+`native_multi_rhs_kernel=False`), and KUPL keeps one
+`applyCloverMultigridQcu` call per source inside the session.  Native MG per-source
+`last_report` rows carry `iterations`, `relative_residual` (preferring the
+native full-operator residual gate parsed from the log,
+`residual_source="native_full_residual_gate"`; only outer modes without a
+logged full residual fall back to the independent `applyCloverDiracQcu`
+residual, `residual_source="independent_applyCloverDiracQcu"`),
 `native_full_relative_residual` and `preconditioner_gate_events`;
 `m.tune_solver(source)` sweeps outer/mu_pre/mu_post on the active hierarchy.
 This complete example solves two right-hand sides and verifies both residuals

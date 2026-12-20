@@ -433,12 +433,29 @@ def main(argv=None) -> int:
     os.environ["QCU_LOG_DIR"] = str(log_dir)
     comm.Barrier()
 
-    dummy_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-                for _ in range(12)]
-    dummy_out = [torch.zeros_like(v) for v in dummy_in]
+    def _mem_report(tag):
+        if rank != 0 or device.type != "cuda":
+            return
+        try:
+            free, total = torch.cuda.mem_get_info(device)
+        except Exception:
+            return
+        print(
+            f"PYQCU_REF_MEM stage={tag} free={int(free)} total={int(total)}",
+            flush=True)
+
+    _mem_report("after_gauge")
+    # Reuse one rank-local source/output list for all time slices.  Creating
+    # fresh 12-source lists while the previous list, tuning tensors or
+    # propagator are still alive exhausts device memory on the 2-DCU tier:
+    # PyTorch's caching allocator retains freed torch blocks that the native
+    # C++ cudaMallocAsync path cannot reuse.
+    fields_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
+                 for _ in range(12)]
+    fields_out = [torch.zeros_like(v) for v in fields_in]
     m = pyqcu.mrhs().give(
-        local_fermion_out_list_in_SCxyzt=dummy_out,
-        local_fermion_in_list_in_SCxyzt=dummy_in,
+        local_fermion_out_list_in_SCxyzt=fields_out,
+        local_fermion_in_list_in_SCxyzt=fields_in,
         local_gauge_in_CCDxyzt=gauge,
         whole_lat_size=lat, grid_size=grid,
         qcu_verbose=0, mrhs_verbose=0,
@@ -455,6 +472,7 @@ def main(argv=None) -> int:
         mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
     timer.measure("mrhs_init", m.init)
+    _mem_report("after_mrhs_init")
     global_t = int(lat[3])
     c2 = np.zeros((pnum, 16, 4, 4, global_t, global_t), dtype=np.complex128)
     t0 = int(coord[3]) * lt
@@ -462,28 +480,38 @@ def main(argv=None) -> int:
     spatial_origin_rank = (coord[0] == 0 and coord[1] == 0 and coord[2] == 0)
     if args.save_propagator and rank == 0:
         out_dir.mkdir(parents=True, exist_ok=True)
-    def _source_fields(tsrc):
-        fields_in = [
-            torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-            for _ in range(12)
-        ]
-        fields_out = [torch.zeros_like(v) for v in fields_in]
+    previous_tsrc = None
+
+    def _prepare_source(tsrc):
+        nonlocal previous_tsrc
+        if (spatial_origin_rank and previous_tsrc is not None
+                and t0 <= previous_tsrc < t1):
+            old_t = previous_tsrc - t0
+            for component in range(12):
+                spin, color = divmod(component, 3)
+                fields_in[component][spin, color, 0, 0, 0, old_t] = 0.0
         owner = spatial_origin_rank and t0 <= tsrc < t1
         if owner:
             local_t = tsrc - t0
             for component in range(12):
                 spin, color = divmod(component, 3)
                 fields_in[component][spin, color, 0, 0, 0, local_t] = 1.0
-        return fields_in, fields_out, owner
+        previous_tsrc = tsrc
+        if os.environ.get("PYQCU_SOURCE_DEBUG") == "1":
+            sync_now()
+            total = sum(float(tensor.abs().sum().item())
+                        for tensor in fields_in)
+            print(
+                f"PYQCU_SOURCE_DEBUG rank={rank} tsrc={tsrc} owner={owner} "
+                f"t0={t0} total={total:.1f}", flush=True)
+        return owner
 
     tune_payload = None
     if args.tune_solver:
         first_tsrc = int(args.t_list[0])
         if not 0 <= first_tsrc < global_t:
             raise ValueError(f"tsrc {first_tsrc} outside [0,{global_t})")
-        tune_in, tune_out, _ = _source_fields(first_tsrc)
-        m.local_fermion_in_list_in_SCxyzt = tune_in
-        m.local_fermion_out_list_in_SCxyzt = tune_out
+        _prepare_source(first_tsrc)
         comm.Barrier()
         sync_now()
         tune_started = perf_counter()
@@ -493,7 +521,7 @@ def main(argv=None) -> int:
                 print(message, flush=True)
 
         tune_payload = m.tune_solver(
-            tune_in[0], repeat=int(args.tune_repeat),
+            fields_in[0], repeat=int(args.tune_repeat),
             budget=float(args.tune_budget), cache=args.tune_cache,
             use_cache=not bool(args.tune_force), log=_tune_log)
         sync_now()
@@ -514,30 +542,33 @@ def main(argv=None) -> int:
                 import json as _json
                 out_tune.write_text(_json.dumps(tune_payload, indent=2,
                                                 default=str))
+    sync_now()
+    _mem_report("after_tune")
     comm.Barrier()
     try:
         for tsrc in args.t_list:
             tsrc = int(tsrc)
             if not 0 <= tsrc < global_t:
                 raise ValueError(f"tsrc {tsrc} outside [0,{global_t})")
-            fields_in, fields_out, owner = _source_fields(tsrc)
-            m.local_fermion_in_list_in_SCxyzt = fields_in
-            m.local_fermion_out_list_in_SCxyzt = fields_out
+            _prepare_source(tsrc)
             comm.Barrier()
             sync_now()
+            _mem_report(f"before_solve[tsrc={tsrc}]")
             solve_started = perf_counter()
             m.run()
             sync_now()
             comm.Barrier()
             solve_seconds = perf_counter() - solve_started
             timer.add(f"mrhs_solve[tsrc={tsrc}]", solve_seconds)
+            _mem_report(f"after_solve[tsrc={tsrc}]")
             report = getattr(m, "last_report", None) or {}
             rows = report.get("sources", [])
             relative_values = [row.get("relative_residual") for row in rows]
-            if any(value is None for value in relative_values):
+            if any(value is None or not math.isfinite(float(value))
+                   for value in relative_values):
                 raise RuntimeError(
-                    f"tsrc={tsrc}: native per-source residual missing from "
-                    f"last_report rows={rows}")
+                    f"tsrc={tsrc}: native per-source residual missing or "
+                    f"non-finite in last_report rows={rows}")
             if any(float(value) > float(args.precise)
                    for value in relative_values):
                 raise RuntimeError(
@@ -548,6 +579,9 @@ def main(argv=None) -> int:
                     f"PYQCU_REF_SOLVE tsrc={tsrc} seconds={solve_seconds:.6f} "
                     f"sources={report.get('source_count')} "
                     f"mode={report.get('mode')} "
+                    f"native_multi_rhs_kernel={report.get('native_multi_rhs_kernel')} "
+                    f"batch_kernel_granularity={report.get('batch_kernel_granularity')} "
+                    f"native_rhs_tile={report.get('native_rhs_tile')} "
                     f"iterations={[row.get('iterations') for row in rows]} "
                     f"relative_residual={relative_values}",
                     flush=True)
@@ -587,9 +621,15 @@ def main(argv=None) -> int:
                     f"solve={solve_seconds:.4f}s "
                     f"shape={tuple(local_prop.shape)}",
                     flush=True)
+            del local_prop
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+            _mem_report(f"after_tsrc[tsrc={tsrc}]")
             comm.Barrier()
     finally:
         timer.measure("mrhs_end", m.end)
+    sync_now()
+    _mem_report("after_mrhs_end")
     comm.Barrier()
     if rank == 0:
         save_started = perf_counter()

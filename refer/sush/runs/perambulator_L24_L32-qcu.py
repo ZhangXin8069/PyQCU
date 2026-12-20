@@ -431,12 +431,31 @@ def main(argv=None) -> int:
     qcu_log_dir.mkdir(parents=True, exist_ok=True)
     os.environ["QCU_LOG_DIR"] = str(qcu_log_dir)
     comm.Barrier()
-    dummy_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-                for _ in range(4)]
-    dummy_out = [torch.zeros_like(v) for v in dummy_in]
+    def _mem_report(tag):
+        if rank != 0 or device.type != "cuda":
+            return
+        try:
+            free, total = torch.cuda.mem_get_info(device)
+        except Exception:
+            return
+        print(
+            f"PYQCU_REF_MEM stage={tag} free={int(free)} total={int(total)}",
+            flush=True)
+
+    def _sync_cuda():
+        if sync is not None:
+            sync()
+
+    _mem_report("after_gauge")
+    # Reuse one 4-spin source/output list for every (t, eigen) solve so
+    # sequential source slices do not accumulate torch-cached blocks that the
+    # native C++ cudaMallocAsync workspace cannot reuse.
+    fields_in = [torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
+                 for _ in range(4)]
+    fields_out = [torch.zeros_like(v) for v in fields_in]
     m = pyqcu.mrhs().give(
-        local_fermion_out_list_in_SCxyzt=dummy_out,
-        local_fermion_in_list_in_SCxyzt=dummy_in,
+        local_fermion_out_list_in_SCxyzt=fields_out,
+        local_fermion_in_list_in_SCxyzt=fields_in,
         local_gauge_in_CCDxyzt=gauge,
         whole_lat_size=lat, grid_size=grid,
         qcu_verbose=0, mrhs_verbose=0,
@@ -453,6 +472,7 @@ def main(argv=None) -> int:
         mu_pre=int(args.mu_pre), mu_post=int(args.mu_post),
         min_size=int(args.min_size), t_boundary=-1, seed=int(args.seed))
     timer.measure("mrhs_init", m.init)
+    _mem_report("after_mrhs_init")
     conf = str(int(args.conf_id))
     destination = out_root_path / "light" / conf
     if rank == 0:
@@ -461,27 +481,20 @@ def main(argv=None) -> int:
     t0 = int(coord[3]) * lt
     t1 = t0 + lt
 
-    def _source_fields(t_source: int, eigen_index: int):
-        fields_in = [
-            torch.zeros((4, 3, *local_shape), dtype=dtype, device=device)
-            for _ in range(4)
-        ]
-        fields_out = [torch.zeros_like(v) for v in fields_in]
+    def _prepare_source(t_source: int, eigen_index: int):
+        for tensor in fields_in:
+            tensor.zero_()
         if t0 <= int(t_source) < t1:
             local_source_t = int(t_source) - t0
             phi = sink_eigs[local_source_t, int(eigen_index)]  # [3,x,y,z]
             for slot in range(4):
                 fields_in[slot][slot, :, :, :, :, local_source_t] = phi
-        return fields_in, fields_out
 
     tune_payload = None
     if args.tune_solver:
-        tune_in, _tune_out = _source_fields(
-            int(args.t_list[0]), int(args.source_range[0]))
-        m.local_fermion_in_list_in_SCxyzt = tune_in
-        m.local_fermion_out_list_in_SCxyzt = _tune_out
+        _prepare_source(int(args.t_list[0]), int(args.source_range[0]))
         comm.Barrier()
-        sync() if sync is not None else None
+        _sync_cuda()
         tune_started = perf_counter()
 
         def _tune_log(message):
@@ -489,10 +502,11 @@ def main(argv=None) -> int:
                 print(message, flush=True)
 
         tune_payload = m.tune_solver(
-            tune_in[0], repeat=int(args.tune_repeat),
+            fields_in[0], repeat=int(args.tune_repeat),
             budget=float(args.tune_budget), cache=args.tune_cache,
             use_cache=not bool(args.tune_force), log=_tune_log)
-        sync() if sync is not None else None
+        _sync_cuda()
+        _mem_report("after_tune")
         comm.Barrier()
         tune_seconds = perf_counter() - tune_started
         timer.add("qcu_tune", tune_seconds)
@@ -519,20 +533,18 @@ def main(argv=None) -> int:
                 if eigen_index < 0 or eigen_index >= ne_sink:
                     raise ValueError(
                         f"source eigen index {eigen_index} outside [0,{ne_sink})")
-                fields_in, fields_out = _source_fields(
-                    int(t_source), eigen_index)
-                # Current list attributes are read fresh by mrhs.run().
-                m.local_fermion_in_list_in_SCxyzt = fields_in
-                m.local_fermion_out_list_in_SCxyzt = fields_out
+                _prepare_source(int(t_source), eigen_index)
                 solve_label = f"mrhs_solve[t={t_source},eigen={eigen_index}]"
                 comm.Barrier()
-                sync() if sync is not None else None
+                _sync_cuda()
+                _mem_report(f"before_solve[t={t_source},eigen={eigen_index}]")
                 started = perf_counter()
                 m.run()
-                sync() if sync is not None else None
+                _sync_cuda()
                 comm.Barrier()
                 solve_seconds = perf_counter() - started
                 timer.add(solve_label, solve_seconds)
+                _mem_report(f"after_solve[t={t_source},eigen={eigen_index}]")
                 report = getattr(m, "last_report", None) or {}
                 sources = report.get("sources", [])
                 relative_values = [
@@ -559,6 +571,11 @@ def main(argv=None) -> int:
                     pyqcu.get_local_perambulator_in_tSSEE_from_local_fermion_out_list_in_SCxyzt,
                     fields_out, sink_eigs)
                 local_out[..., column] = local_partial[..., 0]
+                del local_partial
+                if device.type == "cuda":
+                    torch.cuda.empty_cache()
+                _mem_report(
+                    f"after_contraction[t={t_source},eigen={eigen_index}]")
             suffix = ".h5" if args.save_h5 else ".npy"
             path = destination / f"t{int(t_source):03d}_{args.eigen_name}{suffix}"
 
@@ -577,6 +594,8 @@ def main(argv=None) -> int:
                     flush=True)
     finally:
         timer.measure("mrhs_end", m.end)
+    _sync_cuda()
+    _mem_report("after_mrhs_end")
     comm.Barrier()
     timer.summary(
         script="refer/sush/runs/perambulator_L24_L32-qcu.py",

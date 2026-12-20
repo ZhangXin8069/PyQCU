@@ -65,7 +65,7 @@ between `init()` and `end()`.
 
 | Shortcut | Purpose |
 |---|---|
-| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`) |
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`; CUDA c128 two-level mixed hierarchies with `batch>1` use the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu` (fused Wilson/Clover/fine64-MR/FGMRES/vector kernels; batch coarse BiCGStab vector/dot updates with per-column coarse dslash/halo); unsupported configurations keep persistent native MG object reuse with single-RHS calls; `last_report` records the actual `native_multi_rhs_kernel` scope) |
 | `pyqcu.matvec` / `pyqcu.dirac_matvec` | full Wilson-Clover dslash, `backend="torch"|"kupl"|"cuda"` |
 | `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
 | `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |

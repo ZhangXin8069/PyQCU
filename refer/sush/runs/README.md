@@ -11,7 +11,7 @@
 | 文件 | 作用 |
 |---|---|
 | `perambulator_L24_L32-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；源 `V`、解 `V†` 自旋基旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于 `--tol`；支持 `--t-list` 与 `--eigen-file`（省略 `--eigen-file-time` 时同一空间本征矢复制到所有 t）） |
-| `perambulator_L24_L32-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--mrhs-batch`；每源 `last_report` 输出 `iterations`/独立残差并在 `mrhs_solve` 后过残差门） |
+| `perambulator_L24_L32-qcu.py` | PyQCU 平替实例（只依赖 shipped `pyqcu`；支持 `--backend torch/kupl/cuda`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--mrhs-batch`；每源 `last_report` 输出 `iterations`/`relative_residual`（native full residual gate 优先，缺失时回退独立 `applyCloverDiracQcu` 残差）并在 `mrhs_solve` 后过残差门） |
 | `quda_spin_basis_V.json` | 实测 QUDA/PyQCU Wilson 自旋基矩阵 `V` |
 | `compare_quda_qcu_cpu.py` | CPU-only（NumPy）一致性对照脚本（shape/finite/相对 L2 与 max 范数） |
 | `perambulator_remote_original.sh` | 原用户提供的远程 sush 集群 QUDA 启动脚本（保留原样） |
@@ -36,11 +36,16 @@
   `--enable-tuning --resource-path $OUT_ROOT/quda_tunecache`；`--mg-block 2 2 2 2
   --nvec 6 --nu-pre 0 --nu-post 8`，c128 double 外层 + single sloppy/precondition；
   `--solve-tol 5e-9`，验收 `--tol 1e-8`；`quda_tuning_warmup` 分开计时。
-- **mrhs_batch 诚实边界**：`--mrhs-batch 4` 每组 4 个 spin 源共用一个持久
-  `QcuSession`，`--mrhs-batch 1` 每源独立 transaction；原生
-  `applyCloverMultigridQcu` 是单 RHS ABI，组内逐源调用，**无融合多右端内核**
-  （`last_report` 记录 `native_multi_rhs_kernel=False`）。历史
-  “shared setup vs fresh-per-source” 数字仅表示 setup 摊销，不是批量内核加速。
+- **mrhs_batch 语义（2026-12-21 融合入口更新）**：`--mrhs-batch 4` 每组 4 个
+  spin 源共用一个持久 `QcuSession`，`--mrhs-batch 1` 每源独立 transaction；
+  原生 CUDA 组初始化一次持久原生 `LatticeCloverMultigrid` 对象。c128 两层混合
+  层级（`PYQCU_MG_COARSE_C64=1`）的 `batch>1` 组走 CUDA-only
+  `applyCloverMultigridMultiRhsQcu` 融合多右端入口（默认 `PYQCU_MRHS_TILE=4`；
+  融合 Wilson/Clover/fine64-MR/FGMRES/向量/点积；粗层仍按活跃 RHS 求解），
+  `last_report` 记 `native_multi_rhs_kernel=True`、`native_multi_rhs_scope`；
+  `PYQCU_MRHS_FUSED=0` 或不支持配置回退逐源
+  `applyCloverMultigridGroupSolveQcu`（`native_multi_rhs_kernel=False`）。历史
+  “shared setup vs fresh-per-source” 数字仍只表示 setup 摊销。
 
 ## 运行
 
@@ -61,7 +66,21 @@ python refer/sush/runs/compare_quda_qcu_cpu.py \
 
 - 微格验证（作业 76247971）覆盖：mixed coarse-c64/fine64、`m.tune_solver` 11 候选
   与 cache、FGMRES/BiCGStab 每源 `iterations`/独立残差、`mrhs_batch=1 vs 2`
-  分组会话（解一致、事务墙钟差）。大格 4 时间片 L24/L32/L48 实测在缺口闭合与
-  文档/技能检查完成后执行并更新本文件；目前没有新的 tuned 大格结果。
+  分组会话（解一致、事务墙钟差）。大格 4 时间片 L24/L32/L48 实测尚未产生；
+  原生 mixed fine64 跨 stream 竞态已于 2026-12-21 修复（库 sha256
+  `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`），
+  L32 huzc 两时间片验证作业 76255954 通过（详见 `refer/huzc/runs/README.md`）。
+- **mrhs 诚实边界（2026-12-21）**：融合前路径只复用持久 `QcuSession`/CUDA
+  持久原生 `LatticeCloverMultigrid`，每次求解仍单 RHS 内核
+  （`native_multi_rhs_kernel=False`）；2026-12-21 05:xx 起 CUDA c128 两层混合
+  层级已接入真实融合多右端 `applyCloverMultigridMultiRhsQcu`（fine 核融合，
+  粗层逐 RHS）；报告必须保留实际 `native_multi_rhs_kernel`、scope 与 tile，
+  不得把旧 shared-setup 2× 或对象复用差写成融合内核加速。sush 4 时间片大格
+  融合实测尚未执行。
 - 旧 2026-12-20 表格（2 节点×4 DCU、grid 2 2 2 1、单时间片、未 tuned/未 mixed）
   仅作历史，不能用于新协议结论。
+- **参考脚本显存生命周期（2026-12-21 实测修正）**：QCU perambulator 脚本复用
+  一份 rank-local 4-spin `fields_in/fields_out`（每个 `(t, eigen)` 只清零并
+  写点源，不重复分配），每步 contraction 后释放 `local_partial` 并
+  `torch.cuda.empty_cache()`；QUDA 脚本每个 `(t, eigen)` 后释放 `solution`
+  并清缓存，避免相邻源两份 multi-source 解同时占用 16 GiB DCU。

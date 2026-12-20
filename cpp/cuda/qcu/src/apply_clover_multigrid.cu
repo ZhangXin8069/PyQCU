@@ -180,6 +180,119 @@ int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
   return 0;
 }
 
+// Rebind one right-hand side to an already initialized hierarchy so the
+// persistent Legacy-MG object can solve a group without re-running init/end.
+// All fields of LatticeCloverMultigrid are public (struct); per-RHS state and
+// profiling counters are reset explicitly here.
+template <typename T>
+static void mg_rebind_rhs(LatticeCloverMultigrid<T> *mg, void *fo, void *fi) {
+  auto *set_ptr = mg->set_ptr;
+  mg->fermion_out_eo = fo;
+  mg->fermion_in_eo = fi;
+  mg->b_e = fi;
+  mg->b_o = static_cast<LatticeComplex<T> *>(fi) + set_ptr->lat_4dim_SC;
+  mg->x_o = static_cast<LatticeComplex<T> *>(fo) + set_ptr->lat_4dim_SC;
+  if (mg->num_levels > 0) {
+    mg->levels[0].x = mg->x_o;
+    mg->levels[0].rhs = mg->b__o;
+  }
+  for (int i = 1; i < mg->num_levels; ++i) {
+    mg->levels[i].has_solution = false;
+    mg->levels[i].r0_ref = (T)0;
+  }
+  if (mg->mixed_precision && mg->mixed_levels != nullptr) {
+    if (mg->num_levels > 0) {
+      mg->mixed_levels[0].x = mg->x_o;
+      mg->mixed_levels[0].rhs = mg->b__o;
+    }
+    for (int i = 1; i < mg->num_levels; ++i)
+      mg->mixed_levels[i].has_solution = false;
+  }
+  mg->conv_history.clear();
+  mg->prof_fine_iter_ms = 0;
+  mg->prof_vcycle_ms = 0;
+  mg->prof_coarse_solve_ms = 0;
+  mg->prof_n_vcycles = 0;
+  mg->prof_coarse_dslash_ms = 0;
+  mg->prof_coarse_halo_ms = 0;
+  mg->prof_halo_pack_ms = 0;
+  mg->prof_halo_wait_ms = 0;
+  mg->prof_coarse_dot_ms = 0;
+  mg->prof_coarse_vec_ms = 0;
+  mg->prof_n_coarse_iters = 0;
+  mg->prof_n_mr_iters = 0;
+  mg->prof_check_ms = 0;
+  mg->prof_n_checks = 0;
+  mg->prof_ck_kernel_ms = 0;
+  mg->prof_ck_d2h_ms = 0;
+  mg->prof_ck_sync_ms = 0;
+  mg->mixed_last_iters = 0;
+  mg->fine_dot_single_checks = 0;
+  mg->fine_dot_pair_checks = 0;
+  mg->n_mpi_logical_complex_reductions = 0;
+  mg->n_mpi_pair_reductions = 0;
+  mg->n_mpi_scalar_reductions = 0;
+  mg->n_mpi_real_reductions = 0;
+  mg->n_mpi_allreduce_calls = 0;
+  mg->n_mpi_unmodified_pair_reductions = 0;
+  mg->n_mpi_candidate_logical_reductions = 0;
+  mg->n_mpi_candidate_pair_reductions = 0;
+  mg->n_mpi_candidate_scalar_reductions = 0;
+  mg->n_mpi_pair_fine_dot_host = 0;
+  mg->n_mpi_pair_coarse_dot_slot = 0;
+  mg->n_mpi_pair_coarse_dot_host = 0;
+  mg->n_mpi_pair_dot_coarse = 0;
+  mg->n_mpi_pair_mixed_dot_host = 0;
+  mg->n_mpi_fused_dot_pair_reductions = 0;
+  mg->n_mpi_explicit_reduction_barriers = 0;
+  mg->solve_time_ms = 0;
+}
+
+// Solve one RHS on a persistent full Legacy-MG object previously initialized
+// by applyCloverMultigridPreconditionerInitQcu.  The hierarchy/workspace is
+// initialized once per source group via the Init entry and reused across the
+// group's RHS: this is the native grouped-MRHS lifecycle (CUDA-only).  The
+// outer solver and kernels remain the production single-RHS solver; no fused
+// multi-RHS math kernel is implied.
+int applyCloverMultigridGroupSolveQcu(long long _fermion_out,
+                                      long long _fermion_in,
+                                      long long _set_ptrs,
+                                      long long _params) {
+  void *out = reinterpret_cast<void *>(_fermion_out);
+  void *in = reinterpret_cast<void *>(_fermion_in);
+  const int set_index =
+      static_cast<int *>(reinterpret_cast<void *>(_params))[_SET_INDEX_];
+  const long long key = mg_precond_key(_set_ptrs, set_index);
+  std::lock_guard<std::mutex> lock(g_mg_precond_mutex);
+  auto it = g_mg_precond.find(key);
+  if (it == g_mg_precond.end() || it->second.object == nullptr) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::MG_GROUP: no persistent MG object for slot %d\n",
+                 set_index);
+    return 2;
+  }
+  try {
+    if (it->second.data_type == _LAT_C64_) {
+      auto *mg = static_cast<LatticeCloverMultigrid<float> *>(
+          it->second.object);
+      mg_rebind_rhs(mg, out, in);
+      mg->run();
+    } else {
+      auto *mg = static_cast<LatticeCloverMultigrid<double> *>(
+          it->second.object);
+      mg_rebind_rhs(mg, out, in);
+      mg->run();
+    }
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "PYQCU::SOLVER::MG_GROUP: %s\n", error.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "PYQCU::SOLVER::MG_GROUP: unknown failure\n");
+    return 1;
+  }
+  return 0;
+}
+
 int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs,
                                              long long _params) {
   const int set_index = static_cast<int *>(reinterpret_cast<void *>(_params))
@@ -378,4 +491,51 @@ void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in,
     printf("applyCloverMultigridQcu: unsupported data_type=%d\n", data_type);
   }
   cudaDeviceSynchronize();
+}
+
+// Fused multi-RHS solve on the persistent two-level mixed Legacy-MG object.
+// The object is the same one initialized by
+// applyCloverMultigridPreconditionerInitQcu; all right-hand sides in the batch
+// are solved together by LatticeCloverMultigrid::run_multi_rhs (fused batch
+// Wilson/Clover/fine64/vector kernels; see mrhs_multigrid.cu).
+int applyCloverMultigridMultiRhsQcu(long long _fermion_out_batch,
+                                    long long _fermion_in_batch,
+                                    long long _iterations_out,
+                                    long long _relative_out,
+                                    long long _set_ptrs, long long _params,
+                                    int n_rhs, int rhs_tile) {
+  const int set_index = static_cast<int *>(
+      reinterpret_cast<void *>(_params))[_SET_INDEX_];
+  const int data_type = static_cast<int *>(
+      reinterpret_cast<void *>(_params))[_DATA_TYPE_];
+  const long long key = mg_precond_key(_set_ptrs, set_index);
+  std::lock_guard<std::mutex> lock(g_mg_precond_mutex);
+  auto it = g_mg_precond.find(key);
+  if (it == g_mg_precond.end() || it->second.object == nullptr) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::MG_MRHS: no persistent MG object for slot %d\n",
+                 set_index);
+    return 2;
+  }
+  if (data_type != _LAT_C128_) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::MG_MRHS: fused batch path requires c128\n");
+    return 3;
+  }
+  try {
+    auto *mg = static_cast<LatticeCloverMultigrid<double> *>(
+        it->second.object);
+    mg->run_multi_rhs(n_rhs,
+                      reinterpret_cast<void *>(_fermion_out_batch),
+                      reinterpret_cast<void *>(_fermion_in_batch),
+                      reinterpret_cast<int *>(_iterations_out),
+                      reinterpret_cast<double *>(_relative_out), rhs_tile);
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "PYQCU::SOLVER::MG_MRHS: %s\n", error.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "PYQCU::SOLVER::MG_MRHS: unknown failure\n");
+    return 1;
+  }
+  return 0;
 }

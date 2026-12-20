@@ -46,5 +46,7 @@ cdef extern from "pyqcu.h":
     void applyCloverMultigridQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil
     int applyCloverMultigridPreconditionerInitQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil
     int applyCloverMultigridPreconditionerQcu(long long _fermion_out, long long _fermion_in, long long _set_ptrs, long long _params) except + nogil
+    int applyCloverMultigridGroupSolveQcu(long long _fermion_out, long long _fermion_in, long long _set_ptrs, long long _params) except + nogil
+    int applyCloverMultigridMultiRhsQcu(long long _fermion_out_batch, long long _fermion_in_batch, long long _iterations_out, long long _relative_out, long long _set_ptrs, long long _params, int n_rhs, int rhs_tile) except + nogil
     int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs, long long _params) except + nogil
     int verifyCloverMultigridQcu(long long _fermion_out, long long _fermion_in, long long _gauge, long long _clover_ee, long long _clover_oo, long long _clover_ee_inv, long long _clover_oo_inv, long long _set_ptrs, long long _params) except + nogil

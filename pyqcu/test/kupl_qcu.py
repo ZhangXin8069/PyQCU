@@ -1658,6 +1658,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         "applyCloverMultigridPreconditionerInitQcu",
         "applyCloverMultigridPreconditionerQcu",
         "applyCloverMultigridPreconditionerEndQcu",
+        "applyCloverMultigridGroupSolveQcu",
+        "applyCloverMultigridMultiRhsQcu",
         # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
         # KUPL bridge has no transition builder yet.
         "applyMultigridBuildTransitionStencilQcu",

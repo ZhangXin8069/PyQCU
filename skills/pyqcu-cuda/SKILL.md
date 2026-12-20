@@ -151,7 +151,9 @@ from pyqcu.cuda import QcuRuntime  # lifecycle-safe flat-ABI calls
 | `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu` | A-basis physical transfer entries (CUDA-only) | MG |
 | `applyMultigridACoarseSolveQcu` | A-basis coarse solve (CUDA-only) | MG |
 | `applyCloverMultigridQcu` | Legacy Clover multigrid solver (default FGMRES(10)+MR V-cycle; CA-GCR/BiCGStabL arms; mixed hierarchy) | MG |
-| `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle (CUDA-only) | MG |
+| `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle, also reused as full persistent Legacy-MG object init/end for grouped sources (CUDA-only) | MG |
+| `applyCloverMultigridGroupSolveQcu` | Solve one RHS on the persistent full `LatticeCloverMultigrid` object created by `applyCloverMultigridPreconditionerInitQcu` and released by `...EndQcu`; reuses hierarchy/fine64/workspace across a source group, single-RHS kernel per call (CUDA-only) | MG |
+| `applyCloverMultigridMultiRhsQcu` | Fused multi-RHS solve on the same persistent two-level mixed Legacy-MG object: batched Wilson/Clover/fine64-MR/FGMRES/vector kernels over a native RHS tile (default 4), coarse solve per active RHS; CUDA-only, reports per-RHS iterations/full residual | MG |
 | `verifyCloverMultigridQcu` | Legacy MG vs reference verification | MG |
 | `applyMultigridStrictCoarseQcu` / `applyMultigridStrictMatPCQcu` | Full-coarse `X/Yhat` operator and compact-parity MATPC | strict MG |
 | `applyMultigridStrictFineMatPCQcu` | Fine odd-Schur MATPC | strict MG |
@@ -435,7 +437,7 @@ finally:
 | 范围 | 技能 |
 |---|---|
 | `pyqcu/cuda/qcu/`（Cython 桥全貌，含 `qcu.pyi` 类型约定） | `skills/pyqcu-cpp-qcu/SKILL.md` |
-| C++↔Cython 边界两侧（`pyqcu.h` 49 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
+| C++↔Cython 边界两侧（`pyqcu.h` 51 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
 | QUDA 对照侧的 refer/quda 构建与 PyQUDA 调用契约 | `skills/pyqcu-testing-qcu/SKILL.md`（2026-10-15 自本文件移入） |
 
 两条只在此处出现、故予保留的约定：

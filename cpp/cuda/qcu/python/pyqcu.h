@@ -195,6 +195,16 @@ int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
                                           long long _fermion_in,
                                           long long _set_ptrs,
                                           long long _params);
+int applyCloverMultigridGroupSolveQcu(long long _fermion_out,
+                                      long long _fermion_in,
+                                      long long _set_ptrs,
+                                      long long _params);
+int applyCloverMultigridMultiRhsQcu(long long _fermion_out_batch,
+                                    long long _fermion_in_batch,
+                                    long long _iterations_out,
+                                    long long _relative_out,
+                                    long long _set_ptrs, long long _params,
+                                    int n_rhs, int rhs_tile);
 int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs,
                                              long long _params);
 int verifyCloverMultigridQcu(

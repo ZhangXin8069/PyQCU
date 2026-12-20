@@ -43,13 +43,57 @@ The 2.04×/1.86× figures below compare **one shared setup plus B solves against
 rebuilding the whole hierarchy for every source**.  The ratio is therefore a
 setup-amortization comparison, not evidence of a fused multi-RHS solve kernel,
 and it must not be quoted as `mrhs_batch=12` vs `batch=1` acceleration.
-Sharing one setup across sources is real; a native fused multi-RHS MG kernel is
-not implemented (CUDA/KUPL `applyCloverMultigridQcu` is single-RHS, and the P2
-native block solver is documented as diverging on production operators).
-`mrhs_batch=1` vs `>1` on the native facade changes runtime transaction
-grouping only (`single_source_fallback` vs one persistent `QcuSession` per
-group; see `usage.md`); `last_report` records
-`native_multi_rhs_kernel=False` and `batch_kernel_granularity=per_source_single_rhs`.
+The historical grouped path (`applyCloverMultigridGroupSolveQcu`) remains
+single-RHS per call and `native_multi_rhs_kernel=False`.
+
+**Fused multi-RHS native path (2026-12-21)**: CUDA `c128` two-level mixed
+hierarchies (`PYQCU_MG_COARSE_C64=1`, optional `PYQCU_MG_FINE64=1`) with
+`mrhs_batch>1` now route through the CUDA-only
+`applyCloverMultigridMultiRhsQcu` entry on the same persistent
+`LatticeCloverMultigrid` object.  The entry runs a fused multi-RHS FGMRES
+over a native tile (default 4 RHS, `PYQCU_MRHS_TILE`; set
+`PYQCU_MRHS_FUSED=0` to force the historical per-source group path):
+fused batch Wilson hopping kernels (single-rank and multi-rank halo),
+batch Clover apply/subtract kernels, batch fine64/typed MR smoothing,
+batch restrict/prolong, and batch FGMRES vector/dot/AXPY kernels that process
+all tile columns in one launch (one global reduction per Gram/dot across the
+tile).  The tiny coarsest solve still calls the existing validated
+`mixed_solve_typed` per active RHS on the shared coarse state; the report
+records the exact scope (`native_multi_rhs_kernel=True`,
+`batch_kernel_granularity="fused_multi_rhs_kernel"`,
+`native_multi_rhs_scope="fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_vector_dots_batched_dslash_halo_per_column"`,
+`native_rhs_tile`).  Unsupported configurations remain on the persistent
+per-source group path with `native_multi_rhs_kernel=False` rather than
+silently claiming fused execution.  Each fused RHS row still carries its own
+iteration count and full-operator relative residual; the older L24
+`140.478 s` vs `150.289 s` measurement is the pre-fusion group path and is
+kept only as the setup/object-reuse baseline.
+
+`mrhs_batch=1` runs one independent native call per source
+(`mode="single_source_fallback"`).  `mrhs_batch>1` opens one persistent
+`QcuSession` per group (`mode="mrhs_shared_setup"`,
+`batch_grouping="shared_qcu_session_per_group"`); on CUDA it initializes one
+persistent `LatticeCloverMultigrid` object per group
+(`applyCloverMultigridPreconditionerInitQcu`) and releases it at group end
+(`applyCloverMultigridPreconditionerEndQcu`).  On KUPL (and CUDA
+configurations where the fused entry is unavailable) each source uses
+`applyCloverMultigridGroupSolveQcu` / `applyCloverMultigridQcu` with the
+single-RHS path (`native_group_solver="persistent_LatticeCloverMultigrid"`).
+
+Current native measurement boundary (2026-12-21): the L24 2-DCU four-time-slice
+run (`48` sources) measured `mrhs_batch=12` solve total `140.478 s` versus
+`mrhs_batch=1` `150.289 s` on the pre-fusion grouped path; the roughly `6.5%`
+difference is persistent session/object lifecycle amortization, not a fused
+multi-RHS kernel speedup.  The fused multi-RHS path above implements the
+required batch kernels; its independent validation/measurement is recorded in
+`logs/v20261221.txt`.
+**L24 2-DCU 融合实测（2026-12-21，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
+
+Mixed fine64 stream synchronization was fixed in
+`cpp/cuda/qcu/include/lattice_clover_multigrid.h` (library sha256
+`960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`) and the
+L32 four-DCU two-time-slice validation (`job 76255954`) converged with native
+residuals `3.61e-9–5.52e-9` and `4.13e-9–5.36e-9`.
 
 ## Measured results (historical `solve_mrhs_shared` matrix)
 
@@ -173,21 +217,60 @@ native CUDA path (`--cpu-gauge` in the reference scripts): the device-side
 fine compact gauge and Clover terms are built after hierarchy setup, keeping
 L48 inside 16 GB device memory.
 
+Micro validation (2026-12-21 job 76251851, 8³×16, 4-rank CUDA, coarse-c64 + fine64,
+in-run no cache): `mrhs_batch=2` used
+`native_group_solver="persistent_LatticeCloverMultigrid"`, both sources matched
+the batch=1 path bit-for-bit (`BATCH_DIFF=0`, source 0 and source 1), same-config
+wall `0.824 s → 0.627 s`; `tune_solver` wrote `tune_rank0.json`; per-source
+independent residual and iterations were populated (FGMRES `2.089e-7/2.443e-7`,
+`iterations=2`; tuned BiCGStab `2.740e-7/2.666e-7`, `iterations=6`, gate 0).
+
+Full-lattice reference validation (2026-12-21, L24 24^3×64, 2 DCU,
+grid `1 1 1 2`, `mg_grid=(4,4,4,4)`, c128 with coarse-c64 + fine64 fine
+mirror, in-run setup with no MG cache, four time slices `0 16 32 48` = 48
+point sources, tuned `fgmres-mu8`):
+job 76252789 (`mrhs_batch=12`, persistent native group object per slice)
+solved the four slices in 34.236 / 35.655 / 35.573 / 35.013 s (total
+140.478 s; 36–42 iterations, native full residuals 3.61e-9–5.47e-9;
+driver-visible GPU free memory after solve matched the pre-solve value at
+~8.55 GB); job 76253022 (`mrhs_batch=1`, independent per-source
+`applyInitQcu/applyCloverMultigridQcu/applyEndQcu` transactions) solved them
+in 37.171 / 38.159 / 37.702 / 37.258 s (total 150.289 s; 36–42 iterations,
+residuals 3.55e-9–5.57e-9).  The two C2 pickle outputs agree at
+`rel_l2=2.96e-9`, `rel_inf=3.62e-9`.  The ~6.5% solve-time difference is
+session/object-lifecycle amortization only; every source still runs the
+single-RHS native MG solver (`native_multi_rhs_kernel=False`).
+
 `mrhs_batch` semantics (native and Torch): a positive divisor of the source
 list length.  `mrhs_batch=1` keeps independent per-source runtime
-transactions (`mode="single_source_fallback" (batch_grouping="independent_single_source_fallbacks")`); `mrhs_batch > 1` opens one
-persistent `QcuSession` per group (`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`), so a 48-source
-list with `batch=12` performs 4 grouped sessions while `batch=1` performs 48
-independent transactions.  Numerically the two modes execute the same
-per-source solver sequence; the difference is lifecycle/grouping overhead.
-The native `applyCloverMultigridQcu` ABI is single-RHS: a group still invokes
-one solve per source inside the shared session; PyQCU has no fused multi-RHS
-MG kernel and does not claim one.  Per-source reports include `iterations`,
-`vcycles`, `relative_residual` (independent `applyCloverDiracQcu` residual,
-`residual_source="independent_applyCloverDiracQcu"`), `native_full_relative_residual`
-(parsed from the native `clover_multigrid.log` delta), `preconditioner_gate_events`,
-`stop_reason` and `native_residual`; evidence is synchronized across ranks with
-MPI broadcast.  `mrhs.tune_solver(source, repeat=, budget=, cache=,
+transactions (`mode="single_source_fallback"`,
+`batch_grouping="independent_single_source_transactions"`); `mrhs_batch > 1`
+opens one persistent `QcuSession` per group (`mode="mrhs_shared_setup"`,
+`batch_grouping="shared_qcu_session_per_group"`), so a 48-source list with
+`batch=12` performs 4 grouped sessions while `batch=1` performs 48 independent
+transactions.  On CUDA the group also initializes a persistent native
+`LatticeCloverMultigrid` object once via
+`applyCloverMultigridPreconditionerInitQcu`; for c128 two-level mixed
+hierarchies it runs the fused multi-RHS entry
+`applyCloverMultigridMultiRhsQcu` described above (`native_multi_rhs_kernel=True`,
+fused fine kernels over a native tile, batched coarse BiCGStab vector/dot updates with per-column coarse dslash/halo), while
+unsupported configurations use `applyCloverMultigridGroupSolveQcu` per source
+(`rebind_rhs` refreshes RHS pointers and resets per-RHS state/statistics while
+reusing the hierarchy, fine64 mirror and coarse workspace,
+`native_multi_rhs_kernel=False`,
+`batch_kernel_granularity="per_source_single_rhs"`).  The object is released
+with `applyCloverMultigridPreconditionerEndQcu` at group end.  KUPL retains the
+session-grouped per-source `applyCloverMultigridQcu` path (no persistent full
+solver entry).  Per-source reports
+include `iterations`, `vcycles`, `relative_residual` (the native
+full-operator residual gate parsed from the log when present,
+`residual_source="native_full_residual_gate"`; otherwise independent
+`applyCloverDiracQcu` fallback,
+`residual_source="independent_applyCloverDiracQcu"`),
+`native_full_relative_residual` (parsed from the native
+`clover_multigrid.log` delta), `preconditioner_gate_events`, `stop_reason` and
+`native_residual`; evidence is synchronized across ranks with MPI broadcast.
+`mrhs.tune_solver(source, repeat=, budget=, cache=,
 use_cache=, log=)` runs the 11-candidate outer/mu_pre/mu_post sweep with real
 solves on the active hierarchy, ranks candidates by MPI-MAX wall time, stores
 the winner in the `pyqcu.tools.tune` JSON/profile/record files, and applies it
@@ -212,7 +295,7 @@ Wilson-Clover operator `I + T - (kappa/u_0)·hopping` on `[S=4,C=3,x,y,z,t]`.
 - `backend="kupl"`: requires CPU tensors and even local extents; calls the
   KUPL `applyCloverDiracQcu` C ABI wrapper, which is a thin adapter around the
   existing `LatticeSet::clover_full_apply` (no new kernel).  The wrapper adds
-  one CUDA-compatible name to KUPL (42 symbols total; 7 CUDA-only remain).
+  one CUDA-compatible name to KUPL (42 symbols total; 8 CUDA-only remain).
 - Native backends assume `u_0 == 1`; a non-unit `u_0` fails closed.
 
 ### `pyqcu.laplace_matvec` — three-backend 3D gauge-covariant Laplacian

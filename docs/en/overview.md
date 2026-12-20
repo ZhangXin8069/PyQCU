@@ -64,7 +64,7 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   native Laplacian session writes directly into caller outputs.
 * **KUPL ABI**: thin `applyCloverDiracQcu` wrapper (reuses
   `LatticeSet::clover_full_apply`, no new kernel); 42 CUDA-compatible symbols,
-  7 CUDA-only.
+  8 CUDA-only.
 
 ## What's new in 0.2.0
 

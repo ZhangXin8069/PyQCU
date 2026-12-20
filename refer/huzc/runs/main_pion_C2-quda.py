@@ -471,15 +471,27 @@ def main(argv=None) -> int:
                 np.save(raw_dir / f"raw_t{tsrc}_rank{rank}.npy", local_prop)
             if spin_V is not None:
                 # QUDA solves in its own spin basis: P_py = V^dagger P_q V.
-                local = local_prop.reshape(4, 3, 4, 3, lx, ly, lz, lt)
-                moved = np.transpose(local, (0, 2, 1, 3, 4, 5, 6, 7))
-                m2 = moved.reshape(4, 4, -1)
-                r2 = np.einsum("is,ijr,ja->sar", spin_V, m2,
-                               spin_V.conj(), optimize=True)
-                r = r2.reshape(moved.shape)
-                local_prop = np.ascontiguousarray(
-                    np.transpose(r, (0, 2, 1, 3, 4, 5, 6, 7))
-                    .reshape(12, 4, 3, lx, ly, lz, lt))
+                # Apply the 4x4 spin-basis transform in place over site chunks
+                # to avoid 1+ GiB host-side einsum intermediates that tripped
+                # the node memory cgroup on the 2-DCU local volume.
+                if not local_prop.flags.c_contiguous:
+                    local_prop = np.ascontiguousarray(local_prop)
+                view = local_prop.reshape(4, 3, 4, 3, lx * ly * lz * lt)
+                sites = view.shape[-1]
+                chunk = 8192
+                for start in range(0, sites, chunk):
+                    stop = min(sites, start + chunk)
+                    sl = slice(start, stop)
+                    block = np.ascontiguousarray(
+                        view[:, :, :, :, sl].transpose(0, 2, 1, 3, 4))
+                    cs, ct, cc, cd, cn = block.shape
+                    m2 = block.reshape(4, 4, cc * cd * cn)
+                    r2 = np.einsum("is,ijr,ja->sar", spin_V, m2,
+                                   spin_V.conj(), optimize=True)
+                    out = r2.reshape(4, 4, cc, cd, cn).transpose(
+                        0, 2, 1, 3, 4)
+                    view[:, :, :, :, sl] = out
+                del view
             return torch.as_tensor(local_prop, device=device,
                                    dtype=torch.complex128).contiguous()
 
@@ -503,6 +515,12 @@ def main(argv=None) -> int:
             c2[..., tsrc, :] = global_slice
             print(f"PYQCU::HUZC_REF_QUDA: tsrc={tsrc} "
                   f"shape={tuple(local_prop.shape)}", flush=True)
+        # Release the previous QUDA solution and GPU propagator before the next
+        # time slice; otherwise two mrhs=12 solution sets coexist and exhaust
+        # the 16 GiB DCU on the second slice.
+        sync()
+        del prop, local_prop
+        torch.cuda.empty_cache()
         comm.Barrier()
 
     def _save():

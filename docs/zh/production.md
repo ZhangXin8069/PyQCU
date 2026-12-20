@@ -511,10 +511,17 @@ assert report["backend"] == "torch" and report["source_count"] == 1
 `levels=1` 独立 Clover BiCGStab；原生 `levels >= 2` 真实多重网格由根
 `pyqcu.mrhs` 支持（共享原生 MG 资产构建器随包发行；CUDA 多 rank 使用分布式
 overlap-patch setup，CUDA 2-4 层 / KUPL 2 层单 rank；支持 `PYQCU_MG_COARSE_C64=1`
-与 `PYQCU_MG_FINE64=1`）。原生后端 `mrhs_batch>1` 只做组内持久 `QcuSession`
-分组（`mode="mrhs_shared_setup" (batch_grouping="shared_qcu_session_per_group")`），组内仍逐源调用单 RHS
-`applyCloverMultigridQcu`，没有融合多右端内核；`last_report` 明确记录
-`native_multi_rhs_kernel=False`、每源 `iterations` 和独立残差，并支持
+与 `PYQCU_MG_FINE64=1`）。原生后端 `mrhs_batch>1` 使用组内持久 `QcuSession`
+（`mode="mrhs_shared_setup"`，`batch_grouping="shared_qcu_session_per_group"`）；
+CUDA 组另外只初始化一次持久原生 `LatticeCloverMultigrid` 对象并在组末释放。
+c128 两层混合层级的组走融合多右端入口 `applyCloverMultigridMultiRhsQcu`：每个
+原生 tile（默认 4 RHS，`PYQCU_MRHS_TILE`）用融合批量 Wilson/Clover/fine64-MR/
+FGMRES/向量 kernel 一起求解，粗层仍按活跃 RHS 调用既有已验证混合粗求解器；
+`last_report` 如实记录 `native_multi_rhs_kernel=True`、
+`batch_kernel_granularity="fused_multi_rhs_kernel"`、`native_multi_rhs_scope`
+与 `native_rhs_tile`。不支持配置或 `PYQCU_MRHS_FUSED=0` 保持逐源
+`applyCloverMultigridGroupSolveQcu`（`native_multi_rhs_kernel=False`），KUPL 仍
+逐源调 `applyCloverMultigridQcu`。每源报告迭代数与全算符残差，并支持
 `m.tune_solver(source)` 调优 outer/mu_pre/mu_post。带批量 HDF5 输出与
 `--compare-sequential` 计时的完整源码程序 `guide/mrhs.py` 仍保留。历史
 `shared setup vs fresh-per-source` 数字只表示 setup 摊销，不是批量内核加速。

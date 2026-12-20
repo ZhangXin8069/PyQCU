@@ -523,12 +523,15 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 ## 2026-12-21 原生 mrhs MG 证据、mixed flags、tune 与诚实边界
 
 - **per-source 证据（已修）**：`_NativeMrhsMultigridAdapter` 每次 solve 在计时后
-  调用独立 `applyCloverDiracQcu` 计算 `||b-Ax||/||b||`，并用
+  优先使用 native log full residual gate；日志缺 full residual 时才调用独立
+  `applyCloverDiracQcu` 计算 `||b-Ax||/||b||`，并用
   `$QCU_LOG_DIR/clover_multigrid.log` 增量解析 `Total FGMRES iters` /
   `Mixed-precision BiCGStab: N fine iterations` / `Final res/full relative` /
   `n_vcycles` / `FGMRES-GATE`，通过 MPI bcast(root=0) 同步所有 rank；
   `last_report.sources[*]` 必含 `iterations`、`relative_residual`
-  (`residual_source=independent_applyCloverDiracQcu`)、
+  （优先 native log full residual gate，
+  `residual_source=native_full_residual_gate`；仅日志缺 full residual 时回退
+  `applyCloverDiracQcu`，`residual_source=independent_applyCloverDiracQcu`）、
   `native_full_relative_residual`、`preconditioner_gate_events`。独立残差计算
   放在 solve 计时之外；`tune_solver` 候选缺证据或 gate 触发即 error fail-closed。
 - **mixed coarse-c64 / fine64**：`PYQCU_MG_COARSE_C64=1` 时 `_mrhs._init_native`
@@ -542,13 +545,40 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
   （前 `fgmres-mu20`；含 mu8/mu10/pre4/bicgstab），真实 solve 计时经 MPI MAX
   统一排名、rank0 写 `TuneCache` JSON/profile/record CSV，winner 应用到 runtime。
   `--tune-force` 强扫但仍保存（pop 后 search use_cache=True）。
-- **mrhs_batch 诚实边界（不得再宣称多右端内核）**：原生 ABI
-  `applyCloverMultigridQcu` 单 RHS；`mrhs_batch>1` 仅打开一个组内持久
-  `QcuSession`（一次 applyInit/End 覆盖组内逐源调用），`mrhs_batch=1` 每源独立
-  transaction。微格作业 76247971：batch=1 vs 2 解逐位一致（BATCH_DIFF=0），
+- **mrhs_batch 历史分组路径（单 RHS；CUDA c128 两层混合层级的新融合入口见本节末尾）**：原生 ABI
+  求解 kernel 单 RHS；`mrhs_batch>1` 打开一个组内持久 `QcuSession`，CUDA
+  另用 `applyCloverMultigridPreconditionerInitQcu` 建一次持久
+  `LatticeCloverMultigrid` 并通过新增 CUDA-only `applyCloverMultigridGroupSolveQcu`
+  逐源复用层级/fine64 mirror/coarse workspace（组结束
+  `applyCloverMultigridPreconditionerEndQcu`），`mrhs_batch=1` 每源独立
+  transaction/完整 MG init/end。微格作业 76247971：batch=1 vs 2 解逐位一致（BATCH_DIFF=0），
   墙钟 0.8187→0.6643 s；`last_report` 记录 `native_multi_rhs_kernel=False`、
   `batch_kernel_granularity="per_source_single_rhs"`。历史 shared-setup 2× 数据
-  只是 setup 摊销 vs 每源重建，不得写成批量内核加速。
+  只是 setup 摊销 vs 每源重建，不得写成批量内核加速。2026-12-21 L24 2-DCU
+  4 时间片 48-src 实测：76252789 batch=12 solve 合计 140.478 s
+  （fgmres-mu8，36–42 it，residual 3.61e-9–5.47e-9），76253022 batch=1
+  solve 合计 150.289 s（cached fgmres-mu8，36–42 it，3.55e-9–5.57e-9），
+  两输出 `rel_l2=2.96e-9`；batch=12 仅省约 6.5% 的对象/session 生命周期开销。
+- **参考脚本显存生命周期（防止把脚本 OOM 误判为内核泄漏）**：4 时间片参考
+  脚本须复用 rank-local `fields_in/out`、tune 复用同一字段，每片
+  `del local_prop`/`del prop` + `torch.cuda.empty_cache()`（QCU/QUDA 均适用）；
+  否则 PyTorch caching allocator 保留块与 C++ `cudaMallocAsync` 争用会在
+  tsrc=1 的 FGMRES V/Z 分配处报 OOM（76252003/76252262 根因；不是
+  `applyCloverDiracQcu` 泄漏，勿补 `_op.end()`）。详细配置见
+  `skills/pyqcu-env-ac9r/SKILL.md`。
 - 微格验证（4 DCU，8³×16 grid 2 2 1 1）：mixed MG 两源 FGMRES per-source
   iterations=2、独立残差 2.089e-7/2.443e-7、gate_events=0；tune 选 bicgstab
   时 iterations=6、独立残差 2.740e-7/2.666e-7；tune cache 写出。
+- **2026-12-21 mixed fine64 跨 stream 竞态修复**：`fine64_pre_smooth`/
+  `fine64_post_smooth` 在 `set_ptr->stream` 上做 memset/cast 后又在
+  `fine64_set->stream` 上调用 `fine64_mr_inplace`，两 stream 无同步；
+  `fine64_mr_inplace` 还对 `r == fine64_r` 做自拷贝。时序不利时预条件器读/写
+  零向量，外层 FGMRES 误判 `iters=1 / Final res 0 / full relative inf` 并输出
+  NaN。现已先 `cudaStreamSynchronize(set_ptr->stream)`，全部工作留在
+  `fine64_set->stream` 并在返回前同步，去掉自拷贝；重建库 sha256
+  `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`。
+  L32 4-DCU 修复后验证作业 76255954（t-list 0/16）：solve 61.299/60.834 s，
+  39–44/39–42 it，native residual 3.61e-9–5.52e-9 / 4.13e-9–5.36e-9，RC=0；
+  旧 L32 作业 76254197 数据作废。
+- **融合多右端内核实现（2026-12-21 05:xx 起）**：融合入口实现/验证：CUDA-only `applyCloverMultigridMultiRhsQcu`（`mrhs_multigrid.cu` + `lattice_clover_mrhs_kernels.h`/`lattice_clover_mrhs_kernels_ext.h`，库 sha256 `b24c302443e8ca8fd035db78576f43585bd85776a13ad8c67e34172386aa477b`）。`pyqcu.mrhs` 在 CUDA c128、levels=2、`PYQCU_MG_COARSE_C64=1`、`mrhs_batch>1` 时路由到该入口（默认 `PYQCU_MRHS_TILE=4`，可用 `PYQCU_MRHS_FUSED=0` 关闭）；内核按 tile 内全部 RHS 融合 Wilson hopping（单 rank 全核 + 多 rank inside batch 核/逐 RHS halo 收发）、Clover apply/subtract、fine64/typed MR 平滑、restrict/prolong、FGMRES Arnoldi/向量/点积（每个 Gram/点积一次跨 tile MPI_Allreduce）。小格 2-rank 正确性作业 76257421（grid 1112，lat 8x8x8x32，batch=4，coarse-c64+fine64）：`native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、iters=3、full residual 2.51–2.71e-10（基线 2.64–3.11e-10）、解 rel_l2 9.8e-11–1.8e-10 PASS，墙钟 0.398 vs 0.826 s（仅小格 smoke，不作大格/生产加速结论）。**诚实边界**：粗层 BiCGStab 的向量更新与点积/归约已按 tile 批量融合，逐列粗 dslash/halo 仍走既有已验证路径（breakdown/非 8 迭代配置回退逐 RHS `mixed_solve_typed`），报告记 `native_multi_rhs_scope="fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_vector_dots_batched_dslash_halo_per_column"`；不支持配置/KUPL 仍走单 RHS 持久组路径且 `native_multi_rhs_kernel=False`。单 rank 作业 76257442 在进入求解前因既有 `_mrhs` coarse-c64 资产构建器要求 MPI size>1 而失败（非融合内核失败），单 rank 融合路径尚未由该 smoke 覆盖。
+- **L24 融合生产对照（2026-12-21 v9，作业 76258312）**： **L24 2-DCU 融合实测（2026-12-21，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
