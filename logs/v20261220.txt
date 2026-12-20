@@ -754,3 +754,20 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
   继续按规则续期，未停止。
 - 待办：提交 `docs(logs)` 发布记录、推 GitLab/Gitee/GitHub 同步、创建并推送
   注释标签 `stab80`（follow stab79），确认三端 tag/refs。
+
+### 12.24 标签、三端一致性与 PyPI 产物复核（2026-12-20 18:10）
+
+- 发布日志提交 `577ee34cee62bd527c6833a94e61e69cfa72d46d`
+  (`docs(logs): record 0.3.1 release, validation, and online gate`) 已推送：
+  GitLab main/worktree 分支、Gitee main、GitHub mirror 均为 `577ee34c…`。
+- 创建并推送注释标签 **`stab80`**（follow stab79；tag object
+  `54ee98a63837d86e25864ee0e0058cc76dbbc5a6`，peeled commit `577ee34c…`）：
+  GitLab `git ls-remote`、Gitee `git ls-remote`、GitHub API 均确认
+  peeled commit = 577ee34c…，三端一致。
+- PyPI 产物复核：从 `https://pypi.org/pypi/pyqcu/0.3.1/json` 的 URL 下载
+  `pyqcu-0.3.1.tar.gz`（1,568,566 B），SHA256
+  `ae889dd276e4e8803b28b944a8f83e944e11c7bd836027555365945ef19a2f82`，与本地发行
+  文件逐字节一致（PYPI_ARTIFACT_MATCH True）。
+- `release_check --online` 23/23 PASS；RTD en/zh 0.3.1；`squeue -u $USER` 为空；
+  L24 CUDA production 1.45e-16、QUDA 24/24、quick 30/30、终态 4-rank 76213801 PASS、
+  跨节点 76214482 PASS。监控器 `bque9md1f` 保持 100 s 轮询（到期约 18:30:58 续期）。

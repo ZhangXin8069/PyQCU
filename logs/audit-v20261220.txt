@@ -139,3 +139,10 @@
 - `release_check --online`: **23/23 PASS, gate: PASS**。
 - `squeue -u $USER` 为空；监控器按 30 min 周期续期（当前 bque9md1f）未停止。
 - `[PASS-v20261220]` 子模块、测试、多 rank/跨节点与发布门全部通过。
+
+## 标签与三端一致性（2026-12-20 18:10 CST）
+
+- 注释标签 `stab80`：tag object `54ee98a63837d86e25864ee0e0058cc76dbbc5a6`，
+  peeled commit `577ee34cee62bd527c6833a94e61e69cfa72d46d`，follow `stab79`。
+- GitLab/Gitee `git ls-remote` 与 GitHub API 均返回 main=577ee34c…、stab80^{}=577ee34c…。
+- PyPI `pyqcu-0.3.1.tar.gz` 下载字节与本地发行 sdist 完全一致（sha256 `ae889dd2…`）。

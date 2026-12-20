@@ -2256,8 +2256,9 @@ git show dev94:logs/stab33/report_multigrid_python_20260828.tex
 ## release-v0.3.1-20261220 - final - 2026-12-20 18:06:00 +0800
 - 主任务: PyQCU 0.3.1 正式发布、根快捷示例文档与三端同步、代码注释英文规范、十轮/终极细查、多 rank/跨节点与 QUDA 对照验证
 - 日志文件: logs/v20261220.txt
-- 文件大小: 55827 bytes
+- 文件大小: 56964 bytes
 - 触发原因: 用户指示（补齐 Torch/原生缺口、用户文档根快捷示例、语言规范、[PASS-v20261220] 终极审计，持续到北京时间 2026-12-20 18:00 后正式发布）
 - 关键内容: release commit c61b1db5（280 files）；根 pyqcu.mrhs Torch parity cache/FGMRES(10)+MR 与 native levels=1 mixed；用户文档全部根快捷示例；QUDA 24/24、quick 30/30、离线 16/16、在线 23/23、4-rank 与 2 节点 8-rank 终态复跑 PASS；PyPI 0.3.1 sdist 1,568,566 B sha256 ae889dd2…；RTD en/zh 0.3.1；tag stab80
 - 验证: release_check --online 23/23；联网 PyPI/RTD；多 rank/跨节点作业 76213801/76214482；squeue 空
+- 最终标签: stab80（tag object 54ee98a6…，peeled commit 577ee34c…）；GitLab/Gitee/GitHub 三端一致；PyPI 下载产物与本地 sha256 ae889dd2… 逐字节一致
 - 批次状态: complete
