@@ -1134,6 +1134,12 @@ def build_in_run_mg_assets(
        or a gather for smeared/LIME inputs);
     4. the 33-tensor coarse stencil via ``build_coarse_assets``.
 
+    The tagged stencil defaults to the device demux (``PYQCU_MG_DEMUX_GPU``)
+    in this in-run path only: production setups have no persisted cache values
+    to match, and it cuts the host-only Cholesky demux from the critical path.
+    Cache builders keep the host demux default; set
+    ``PYQCU_MG_INRUN_HOST_DEMUX=1`` to force the host path in-run.
+
     Returns the rank-local asset slabs in the same flat structure as
     ``mpi/_common.load_coarse_assets(with_left=True)``:
     ``(lonv, hnn, hdg, sit, None)``.
@@ -1322,24 +1328,43 @@ def build_in_run_mg_assets(
         gauge_device_in = device_holder.get("gauge_device")
         stats["clover_patch_seconds"] = time.perf_counter() - stage
 
+    # In-run production setups have no persisted cache values to preserve, so
+    # use the device demux by default (2026-12-21 A/B: L24 stencil_total
+    # 2.10 -> 1.40 s, L32 6.13 -> 4.03 s, both PASS with gate_events=0).
+    # Cache builders keep the host demux default because their manifests were
+    # generated with it and the last bits differ.  An explicit
+    # PYQCU_MG_DEMUX_GPU always wins; PYQCU_MG_INRUN_HOST_DEMUX=1 opts out.
+    demux_prev = os.environ.get("PYQCU_MG_DEMUX_GPU")
+    demux_defaulted = False
+    if (device_name.startswith("cuda") and demux_prev is None
+            and os.environ.get("PYQCU_MG_INRUN_HOST_DEMUX", "0").strip().lower()
+            not in ("1", "true", "yes", "on")):
+        os.environ["PYQCU_MG_DEMUX_GPU"] = "1"
+        demux_defaulted = True
     stage = time.perf_counter()
-    patch_assets = build_coarse_assets(
-        gauge_patch, patch_extent, float(mass), 1.0 / (2.0 * float(mass) + 8.0),
-        float(csw), dtype, 2, list(dof[:2]), list(mg_grid), int(nv_iters),
-        int(seed), verbose=bool(verbose), local_stencil=True,
-        local_stencil_batch_size=int(batch_size),
-        # The phase-safe patch ends at the twisted global boundary whenever
-        # the window would contain it, so the validated hop-sign path applies
-        # the phase at the right link.
-        boundary_phase=phase,
-        boundary_positions=_boundary_sign_positions(
-            patch_starts, patch_extent, lattice, phase),
-        device_name=device_name, gauge_parity=gauge_parity,
-        gauge_device_in=gauge_device_in,
-        setup_stats=stats, supplied_null_vectors=lonv_patch,
-        clover_assets=clover_assets, validate_galerkin=_patch_galerkin_enabled(),
-        host_starts=coarse_centers, host_shape=local_coarse,
-        device_assets=bool(return_device and device_name.startswith("cuda")))
+    try:
+        patch_assets = build_coarse_assets(
+            gauge_patch, patch_extent, float(mass),
+            1.0 / (2.0 * float(mass) + 8.0), float(csw), dtype, 2,
+            list(dof[:2]), list(mg_grid), int(nv_iters), int(seed),
+            verbose=bool(verbose), local_stencil=True,
+            local_stencil_batch_size=int(batch_size),
+            # The phase-safe patch ends at the twisted global boundary whenever
+            # the window would contain it, so the validated hop-sign path
+            # applies the phase at the right link.
+            boundary_phase=phase,
+            boundary_positions=_boundary_sign_positions(
+                patch_starts, patch_extent, lattice, phase),
+            device_name=device_name, gauge_parity=gauge_parity,
+            gauge_device_in=gauge_device_in,
+            setup_stats=stats, supplied_null_vectors=lonv_patch,
+            clover_assets=clover_assets,
+            validate_galerkin=_patch_galerkin_enabled(),
+            host_starts=coarse_centers, host_shape=local_coarse,
+            device_assets=bool(return_device and device_name.startswith("cuda")))
+    finally:
+        if demux_defaulted:
+            os.environ.pop("PYQCU_MG_DEMUX_GPU", None)
     stats["stencil_total_seconds"] = time.perf_counter() - stage
     # The coarse stencil has copied everything it needs; drop the patch
     # Clover tensors and their cached GPU blocks before the fine solve.

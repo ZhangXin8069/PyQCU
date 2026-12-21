@@ -69,6 +69,15 @@
   仍是 host demux。两个实现陷阱：shared 里 double2 缓冲必须 16 B
   对齐（3×33 个 int = 396 B，需补到 400 B）；shifted 系数写到
   **center** 而不是 target（写错时 sit 对、hnn/hdg 全错）。
+- **in-run tagged setup 默认 device demux（2026-12-21，
+  `logs/v202612152206.txt` §69）**：Python
+  `_distributed_mg_cache.py::build_in_run_mg_assets` 在 in-run CUDA stencil
+  调用期间默认设置 `PYQCU_MG_DEMUX_GPU=1`（`PYQCU_MG_INRUN_HOST_DEMUX=1`
+  回退 host；cache builder 保持 host）。同节点 A/B（76262376）：
+  L24 setup 6.069→5.419 s（−10.7%，stencil_total 2.103→1.395）、
+  L32 15.030→12.639 s（−15.9%，stencil_total 6.128→4.030），全部 PASS
+  且 `preconditioner_gate_events=0`；默认路径复核 L24 5.407 s / L32
+  13.029 s（76262503），正式快速门 30/30 PASS（76262760，111.24 s）。
 - **subtract 的 shared-staging tile（2026-12-14，L32 实测）**：
   逐 run subtract 每次读 144 个 Clover 复数，528 次调用 ≈ 640 GB。
   批量摊销有两个坑：**调用重排无效**（`source` 是当前 run 的已填充

@@ -1340,3 +1340,47 @@
   `PYQCU_NATIVE_CUBLAS` 回退均在真实库上通过验证；L24/L32 setup 相对
   QUDA（总量 ~32 s / ~50 s）约 0.19× / 0.30×，任务书 v20261213 的
   “≤ QUDA 一半”目标保持达成。
+
+## 69. 正结果：in-run tagged setup 默认启用 device demux（2026-12-21）
+
+- 动机：§68 的 `stencil_seconds` 中 kernel 相位合计仅 1.33 s（L24）/
+  3.65 s（L32），其余约 0.6 / 2.3 s 是 host demux（每粗点 33-target
+  Cholesky + E² RHS 求解）。`PYQCU_MG_DEMUX_GPU` 自 `5d974492` 起已实现
+  并验证，但默认保持 host（stencil 值与 host 非逐位一致，历史 cache 按
+  host 构建）；in-run 生产 setup 不读写 cache，可默认启用 device demux。
+- 改动（`pyqcu/testing/simple/mpi/_distributed_mg_cache.py`，
+  `build_in_run_mg_assets`）：仅在 in-run CUDA 的 `build_coarse_assets`
+  调用期间临时设置 `PYQCU_MG_DEMUX_GPU=1`，`finally` 恢复；显式
+  `PYQCU_MG_DEMUX_GPU` 仍优先，`PYQCU_MG_INRUN_HOST_DEMUX=1` 强制回退
+  host；cache builder（`_main_native`）默认路径不变（host demux）。无
+  C++/ABI 变更。
+- 同作业 A/B（76262376，node c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed
+  00:02:56，warmup 0/repeat 1 单样本；全部 PASS 且
+  `preconditioner_gate_events=0`、`gate_disabled=False`）：
+
+  | 行 | 迭代 | 真残差 | solve (s) | total (s) | stencil (s) | stencil_total (s) |
+  |---|---:|---:|---:|---:|---:|---:|
+  | L24 host | 106 | 6.0158e-10 | 3.418 | 6.0687 | 1.9834 | 2.1029 |
+  | L24 gpudm | 109 | 5.6383e-10 | 3.194 | **5.4194** (−10.7%) | 1.3093 | **1.3951** |
+  | L32 host | 137 | 6.0089e-10 | 8.7579 | 15.0298 | 5.7414 | 6.1277 |
+  | L32 gpudm | 139 | 5.9005e-10 | 8.7591 | **12.6394** (−15.9%) | 3.7261 | **4.0298** |
+
+- 默认路径验证（76262503，同节点，4 tasks×4 CPU/4 DCU，Elapsed 00:01:59）：
+  - `l24_default`（无 env）：PASS 106 it / 6.1429e-10 / solve 3.2965 s /
+    total **5.4069 s** / stencil 1.3142 / stencil_total 1.4161 / gate 0；
+  - `l24_host_optout`（`PYQCU_MG_INRUN_HOST_DEMUX=1`）：PASS 114 it /
+    5.2689e-10 / solve 3.3859 s / total 6.0285 s / stencil 1.9396 /
+    stencil_total 2.0673 / gate 0（回退开关有效）；
+  - `l32_default`（无 env）：PASS 136 it / 6.1936e-10 / solve 8.6523 s /
+    total **13.0287 s** / stencil 3.7208 / stencil_total 4.0621 / gate 0。
+- 正式快速门：首次 76262584 的 6 个 kupl 用例 ERROR 是主 checkout 的
+  KUPL 库为 12-18 旧构建（缺 0.3.0 新增 `applyCloverDiracQcu`），非本次
+  改动；登录节点增量重建 KUPL 库后，76262760 重跑 **30/30 PASS、0
+  SKIP/FAIL/ERROR/TIMEOUT、111.24 s**
+  （`data/tmp/quick-gate-demux-20261221/quick.json`）。
+- 证据：`data/tmp/mg-demux-ab-20261221/{l24_host,l24_gpudm,l32_host,l32_gpudm}.json`、
+  `data/tmp/mg-inrun-demux-default-20261221/{l24_default,l24_host_optout,l32_default}.json`
+  及对应 `slurm-*.log`。
+- 结论：in-run 生产 L24/L32 setup 达 **5.41 s / 13.03 s**，相对 QUDA
+  （~32 s / ~50 s）约 0.17× / 0.26×；同节点 A/B 比 host demux 再降
+  **10.7% / 15.9%**，任务书 v20261213 目标保持达成。

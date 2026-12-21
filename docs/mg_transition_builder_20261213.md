@@ -256,6 +256,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
     **14.904 s**（null_total 7.728、lonv 1.061、stencil_total 6.070）。
   三次均 `preconditioner_gate_events=0`、`gate_disabled=False`；L24/L32
   相对 QUDA 总量（~32 s / ~50 s）约 0.19× / 0.30×。
+- **2026-12-21 in-run 默认 device demux（`logs/v202612152206.txt` §69）**：
+  Python in-run 构建器仅在 in-run CUDA stencil 调用期间默认
+  `PYQCU_MG_DEMUX_GPU=1`（`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退 host；cache
+  builder 保持 host）。同节点 A/B 76262376：L24 setup 6.069→5.419 s
+  （−10.7%，stencil_total 2.103→1.395）、L32 15.030→12.639 s（−15.9%，
+  stencil_total 6.128→4.030），均 PASS 且 `gate_events=0`。默认路径复核
+  76262503：L24 **5.407 s**（106 it / 6.143e-10）、L32 **13.029 s**
+  （136 it / 6.194e-10）；正式快速门 76262760 **30/30 PASS**（111.24 s）。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

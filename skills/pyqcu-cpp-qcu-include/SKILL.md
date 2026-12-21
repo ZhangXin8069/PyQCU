@@ -34,7 +34,7 @@ MPI. `MultiGpuMultigrid` is a test-only exception. See
 | `lattice_clover_multigrid.h` | Legacy Clover multigrid 核心（当前 7863 行，5-stream 架构）：FGMRES(10)+MR 默认外层、CA-GCR/BiCGStabL 臂、33-tensor 粗 stencil、block-subspace null、FGMRES-GATE、mixed coarse/fine64 |
 | `lattice_stout.h` | CUDA/DCU stout smearing 入口与约定：`quda_staple`（共变 `U^dagger`）vs 历史 elementwise-conj，parity-compressed gauge 布局，多 rank face/corner halo，`dir_ignore` |
 | `boundary_phase.h` | 四方向全局边界相位：离开全局边界的 hop 取负；8 个 hop sign 存在内部 `_HOP_PARAMS_SIZE_=66` 参数块（公开 `params` 仍 58），不占 `set_ptrs` |
-| `multigrid_quda_setup.h` / `multigrid_quda_demux.h` | Tagged 33-run Galerkin 粗算子装配（`PYQCU_MG_QUDA_SETUP=1`）：tag 源、33 shift 收缩/Cholesky、设备端 demux（`PYQCU_MG_DEMUX_GPU` opt-in）；与 `multigrid.cu` 的 tagged setup 配套 |
+| `multigrid_quda_setup.h` / `multigrid_quda_demux.h` | Tagged 33-run Galerkin 粗算子装配（`PYQCU_MG_QUDA_SETUP=1`）：tag 源、33 shift 收缩/Cholesky、设备端 demux（in-run tagged setup 默认开启：Python in-run 构建器调用期间设 `PYQCU_MG_DEMUX_GPU=1`；`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退 host，cache builder 仍默认 host）；与 `multigrid.cu` 的 tagged setup 配套 |
 | `lattice_multigrid.h` / `multigrid.h` | Multigrid restrict/prolong/coarse-dslash |
 | `laplacian.h` / `lattice_laplacian.h` | Laplacian operator |
 | `gauss_gauge.h` | Gaussian gauge field generation |

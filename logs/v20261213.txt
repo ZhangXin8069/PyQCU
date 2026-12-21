@@ -87,6 +87,20 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 后续正结果（in-run 默认 device demux，最新在上；仍闭环）**：
+> `pyqcu/testing/simple/mpi/_distributed_mg_cache.py::build_in_run_mg_assets`
+> 在 in-run CUDA 的 stencil 调用期间默认 `PYQCU_MG_DEMUX_GPU=1`
+> （`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退 host；cache builder 保持 host）。
+> 同节点 A/B（76262376）：L24 setup 6.069→5.419 s（−10.7%，stencil_total
+> 2.103→1.395）、L32 15.030→12.639 s（−15.9%，stencil_total 6.128→4.030），
+> 全部 PASS、`preconditioner_gate_events=0`。默认路径复核（76262503）：
+> L24 **5.407 s**（106 it / 6.143e-10）、L32 **13.029 s**（136 it /
+> 6.194e-10）；opt-out 行 L24 6.029 s；正式快速门 76262760 30/30 PASS、
+> 0 SKIP/FAIL/ERROR/TIMEOUT（111.24 s）。证据
+> `logs/v202612152206.txt` §69、`data/tmp/mg-demux-ab-20261221/*.json`、
+> `data/tmp/mg-inrun-demux-default-20261221/*.json`。对 QUDA 总量
+> （L24 ~32 s / L32 ~50 s）约 0.17× / 0.26×。
+>
 > **2026-12-21 复核（0.3.1 库，最新在上；本任务书仍闭环无待办项）**：
 > 主分支 `1329d4da`（基于 `origin/main 5fe47c3d` 0.3.1）与当前库
 > `ba882939…` 上重跑原生产配置（任务 76261765，1 node c10r3n05 /
