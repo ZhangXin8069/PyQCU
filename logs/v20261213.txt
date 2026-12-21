@@ -87,6 +87,20 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-16 收尾（最新在上；本任务书仍闭环无待办项）**：
+> native cuBLAS bypass 正结果（默认开启；`PYQCU_NATIVE_CUBLAS=1` 回退真实
+> cuBLAS/rocBLAS）消除了每 worker 首次 `cublasCreate` 的 ~3.1 s rocBLAS 初始化，
+> 实现与验证见 `logs/v202612152206.txt` §67、`logs/v202612161952.txt` §4。
+> L24 生产 in-run setup **8.840 → 6.062 s**（PASS 107 it / 5.697e-10 / solve
+> 3.360 s，作业 75891587），L32 batch33 setup **18.253–18.499 → 15.426 s**
+> （75891619，a 行 PASS 133 it / 5.664e-10；b 行 575 it / 6.307e-10 伴
+> FGMRES-GATE 预条件关闭记录）；后续库 `02312277…` L24 setup 进一步
+> 5.068–5.094 s（75916728）。L8 缓存重建 PASS（真残差 9.525394e-9，lonv
+> 逐位相同）、快速门 30/30 PASS（0 SKIP/FAIL/ERROR/TIMEOUT）。对 QUDA
+> L24 总量 ~32 s 的比值约 0.19×，已远优于“QUDA 一半”的目标。原生 MG
+> 后续阶段（`logs/v20261216.txt`、`logs/v20261220.txt`、`logs/v20261221.txt`）
+> 承接本任务书成果，本文件仅保留 2026-12-13..16 历史证据。
+>
 > **2026-12-15 17:1x 负/中性结果与订正（2026-12-15 18:17 更新，
 > 证据 `logs/v202612151718.txt`、`logs/v202612151817.txt`）**：按本节
 > 下一批候选实现了 `multigrid_quda_center_contract_runs` 全 runs 单 pass

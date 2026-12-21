@@ -1239,3 +1239,61 @@
   total 18.140 s；s2（双流）PASS 127 it / 6.189e-10 / stencil **3.839**
   （+3%）/ stencil_total **4.041** / total 18.272 s —— 并发调度/事件同步
   反而变慢（dslash 内核已足够占满，双流争用资源）。已放弃，源码未提交。
+
+## 67. 正结果：native cuBLAS bypass（默认开启）消除每进程 ~3.1 s rocBLAS 初始化（2026-12-16 12:1x–17:0x）
+
+- 目标/定位：§65 发现 `LatticeSet::init` 中每 worker 首次 `cublasCreate`
+  固定消耗 3.14–3.56 s（同进程后续 init 仅 ~2 ms），是 null setup 临界路径上
+  唯一非计算开销。采用自研 BLAS1 内核替换 `_cublasCopy/_cublasAxpy/_cublasDot/_cublasScal`
+  并把 `cublasHandle_t` 换成轻量 `QcuBypassCublasHandle`，从而完全避开
+  rocBLAS/cuBLAS 初始化。
+- 实现（`lattice_cuda.h`、`lattice_set.h`、`lattice_cuda.cu`、
+  `apply_multigrid_strict.cu`，并入后续提交 `92b889cb`；无 ABI 变更）：
+  - `QcuBypassCublasHandle{cudaStream_t stream; int pointer_mode; void *partials;
+    void *scalar; unsigned int *counter;}`；`qcu_cublas_create_bypass(stream)`
+    分配 partials（1024×double×2）+ scalar + counter（+32 B）并清零 counter，
+    `qcu_cublas_destroy_bypass` 释放；
+  - `qcu_cublas_bypass_enabled()` 判定 `getenv("PYQCU_NATIVE_CUBLAS") == nullptr`：
+    默认开启，设置任意值（惯用 `PYQCU_NATIVE_CUBLAS=1`）切回真实 cuBLAS/rocBLAS
+    做 A/B；
+  - `lattice_set.h` init/end 默认用 fake handle（单流与多流 `cublasHs[i]` 均走
+    bypass），不调用 `cublasCreate/cublasDestroy/cublasSetStream`；
+    `apply_multigrid_strict.cu` 的 `cublasGetPointerMode/SetPointerMode` 改为
+    `qcu_cublas_get/set_pointer_mode` 以兼容 fake handle；
+  - `lattice_cuda.cu` 实现 `qcu_bypass_copy_kernel<T>`、`qcu_bypass_axpy_kernel<T>`、
+    `qcu_bypass_scal_kernel<T>`、`qcu_bypass_dot_kernel<T,256>`：copy/axpy/scal 支持
+    incx/incy；dot 用 block 内 tree reduction 写 partials[block]，`__threadfence` +
+    `atomicInc` 完成计数器自复位选最后 block，再按固定顺序归约 partials（确定性、
+    无浮点 atomicAdd）；device 模式直接写结果，host 模式经 handle scalar D2H +
+    stream sync；n<=0 时 device 模式 `cudaMemsetAsync` 清零。
+- 验证（最终 clean 库
+  `575450016980a68c45ef1115fe167184d584f3328cf37a7c0b0b9175aa593bd1` =
+  干净 HEAD + fused stencil + bypass；后续与 xdouble 等优化合并为 `02312277…`）：
+  - L24 生产（75891587，1 node/4 tasks/4 DCU，Elapsed 00:00:52，16 AllocCPU）：
+    PASS 107 it / 真残差 5.697234e-10 / solve 3.360 s；null 4.253 / lonv 0.227 /
+    stencil 1.359 / stencil_total 1.493 / block_ortho 0.033 / total_seconds
+    **6.062 s**（bypass 前 clean HEAD `3dcbfbd9` 基线 8.840 s：−2.78 s /
+    −31.5%；外层迭代 107 不变）。
+  - L32 生产 batch33（75891619，1 node/4 tasks/4 DCU，Elapsed 00:02:16，
+    16 AllocCPU）：a 行 PASS 133 it / 5.664e-10 / solve 9.269 s / total
+    **15.426 s**（基线 18.253–18.499 s，约 −15%）；b 行 PASS 575 it /
+    6.307e-10，FGMRES-GATE 触发 preconditioner disabled（window factor
+    0.900210 ≥ 0.9，见 `logs/v202612161952.txt` §4）。原型库 `348bf5fe…`
+    （开启 bypass）L32 两行 PASS 133/132 it、真残差 5.980e-10/6.291e-10、
+    total 15.356/15.252 s（外层迭代 +5–6，真残差满足 ≤1e-9）。
+  - L8 c128 tagged 缓存重建（75891259 原型库，1 task/4 CPU/1 DCU，
+    Elapsed 00:00:28）：PASS verify 0 / 真残差 9.525394399945e-09 /
+    builder 3.578 s；lonv 逐位相同，hnn/hdg/sit maxabs 6.722e-12 /
+    9.733e-12 / 2.308e-12。
+  - 快速门：原型库 75891260（Elapsed 00:04:31）30/30 PASS；最终合并库
+    `02312277…` 75915282（Elapsed 00:04:25，1 task/4 CPU/1 DCU）30/30 PASS，
+    0 SKIP/FAIL/ERROR/TIMEOUT；`test_mg_transition.py` 5/5 PASS。
+  - 后续 L24 生产在含 bypass 的库 `02312277…` 上（75916728，4 rank）：
+    c64 `bicgstab` in-run setup **5.068 s**（PASS 20 it / 2.156e-7 /
+    solve 0.10366 s），c128 混合层级 setup **5.094 s**（PASS 10 it /
+    1.503e-9 / solve 0.44020 s）。
+- 负/放弃：`ROCBLAS_TENSILE_LIBPATH` 指向本地 gfx906 拷贝（178 文件复制
+  2.84 s）仍段错误/不可行；不采用预暖移出 setup 计时的口径。
+- 资源：作业 75891259/75891260（1 DCU，Elapsed 00:00:28/00:04:31）、
+  75891587/75891619（4 DCU，Elapsed 00:00:52/00:02:16）、75915282（1 DCU，
+  Elapsed 00:04:25）；结束后 `squeue -u $USER` 为空。

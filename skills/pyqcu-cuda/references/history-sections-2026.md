@@ -505,12 +505,14 @@ L24 生产行 in-run `total_seconds` **8.840 s**
 | block ortho 索引增量 walker | `65b57d0a` | block_ortho 0.137→0.090 s（−33%）；L8 与基线库逐位相同；干净 HEAD 库 L32 batch32 PASS 127 it / 6.16–6.27e-10 / total 18.590–18.604 s |
 | tagged stencil subtract+contract 融合（shared 就地 + block-diag 紧凑 Clover） | 本批（`multigrid_quda_setup.h`/`multigrid.cu`，§59） | contract 2.066 vs subtract+contract 2.342 s（−0.28 s）；stencil_total 4.592→4.284 s |
 | c64 tile8/chunk17 + shared stride pad8 + 归约复用 s_shared | 本批（`multigrid_quda_setup.h`/`multigrid.cu`，§60–61） | chunk17 contract 1.810→1.769 s（−2.3%）；L32 batch33 contract 1.770–1.774 / stencil_total 3.982–3.984 / total 18.253–18.499 s；L24 total 8.840 s |
+| native cuBLAS bypass（`QcuBypassCublasHandle` + 自研 copy/axpy/scal/dot，默认开启，`PYQCU_NATIVE_CUBLAS` 回退） | 本批（`lattice_cuda.h`/`lattice_set.h`/`lattice_cuda.cu`/`apply_multigrid_strict.cu`，§67） | 消除每进程首次 rocBLAS init ~3.14 s；L24 setup 8.840→6.062 s（−31.5%，107 it / 5.697e-10）、L32 total 18.253–18.499→15.426 s（a 行 133 it / 5.664e-10；b 行 575 it / 6.307e-10 伴 FGMRES-GATE 记录）；L8 逐位相同、快速门 30/30 PASS；后续库 L24 setup 5.068–5.094 s |
 
 负/中性结果（已回退，勿重复）：contract chunk11+Clover/null shared 复用
 （21,504 B/VGPR75，contract 1.806 s 慢于 padded chunk17 1.769 s）、null 内层
 容差 0.25（setup −0.8 s 但外层 107–110→133 it/solve +0.7 s）与 0.22（中性）、
 tagged stencil 双流 dslash（stencil 3.724→3.839 s）；首次 `cublasCreate` 在
-in-run setup 内占 3.14 s 固定进程启动成本（后续 init 2 ms）；fused contract tile4/chunk16（4 blocks/SM 但 32 B
+in-run setup 内占 3.14 s 的固定成本已由 native cuBLAS bypass 消除（§67；
+`PYQCU_NATIVE_CUBLAS=1` 可回退）；fused contract tile4/chunk16（4 blocks/SM 但 32 B
 连续段访存使 contract 3.058 s，+49%）、decode hoist（compile-time tile/kE 首版
 VGPR125 使 contract 3.258–3.356 s；`#pragma unroll 1` 次版 VGPR111 contract
 1.820 s 仍慢于 padded 1.769 s）、contract all-runs/双缓冲/full-tile 重展开、c128 tile2、

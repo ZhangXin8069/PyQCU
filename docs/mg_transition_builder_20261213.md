@@ -223,8 +223,24 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **3.14 s 固定开销** 为进程内首次 `cublasCreate`（rocBLAS 首次初始化；同一
   进程后续 init 仅 2 ms），其余 `LatticeSet::init` 分段均 ≤0.04 s；worker
   读 gauge/source HDF5 共 <0.5 s，无可隐藏空间。不采用预暖移出 setup 计时的
-  口径；除非后续用自研 dot/copy/axpy 替换 cuBLAS（会改变 Krylov 归约末位，
-  需全量回归）否则该成本保持。
+  口径（该 3.14 s 随后由 native cuBLAS bypass 消除，见下一 bullet）。
+- **2026-12-16 正结果（native cuBLAS bypass，默认开启，`logs/v202612152206.txt` §67）**：
+  `QcuBypassCublasHandle` + `qcu_bypass_copy/axpy/scal/dot_kernel`（dot 用
+  block partials + `atomicInc` 完成计数自复位选最后 block 做确定性归约）
+  替代 `LatticeSet::init/end` 的 `cublasCreate/Destroy` 与
+  `_cublas{Copy,Axpy,Dot,Scal}`，`apply_multigrid_strict.cu` 的 pointer-mode
+  调用改走 `qcu_cublas_get/set_pointer_mode`；无 ABI 变更。默认开启，设置
+  `PYQCU_NATIVE_CUBLAS`（任意值，惯用 1）切回真实 cuBLAS/rocBLAS 做 A/B。
+  最终 clean 库 `57545001…`：L24 生产（75891587）PASS 107 it / 5.697e-10 /
+  solve 3.360 s / setup total **6.062 s**（基线 8.840 s，−31.5%）；L32
+  batch33（75891619）a 行 PASS 133 it / 5.664e-10 / total **15.426 s**
+  （基线 18.253–18.499 s），b 行 PASS 575 it / 6.307e-10（FGMRES-GATE
+  预条件关闭记录，见 `logs/v202612161952.txt` §4）；L8 c128 缓存重建 PASS
+  （真残差 9.525394399945e-9，lonv 逐位相同，hnn/hdg/sit maxabs ≤9.8e-12）；
+  快速门 30/30 PASS（0 SKIP/FAIL/ERROR/TIMEOUT）。后续含 bypass 库
+  `02312277…` 的 L24 c64 / c128 混合 in-run setup 进一步 **5.068 / 5.094 s**
+  （75916728）。负结果：`ROCBLAS_TENSILE_LIBPATH` 指向本地 gfx906 拷贝仍
+  段错误，已放弃。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两
