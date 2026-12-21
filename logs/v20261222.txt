@@ -358,22 +358,21 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
 - [x] docs/skills 审计 `audit-docs-skills.py` PASS（docs=77 skills=47）、form
       审计 `bash skills/pyqcu-form/form-audit.sh` PASS（47 技能一致，豁免 33）、
       large-file gate PASS（`git diff --check` clean）。
-- [ ] 打包验证（**剩余**）：只发 sdist（不发 wheel）；0.3.1 已发布且不可变，
-      本轮未在 0.3.1 名下重建 sdist；已跑 `release_check` 的 version（PASS：
-      pyproject=0.3.1 package=0.3.1）、bilingual blocks（PASS）与
-      `docs_examples --keep-going`（ok=54 skipped=6 failed=0，作业 76310226）。
-      完整 `python -m pyqcu.testing.release_check --offline`（sdist
-      exists/version/matches checkout、SOURCES、twine、Sphinx en/zh）需在
-      下一次版本升级后执行；如有 NVIDIA nvcc/GCC 12.4 环境，复验 `pip install`
-      的 `<algorithm>` 修复（本机为 DTK 25.04.2 构建）。
-- [ ] 发布（**剩余，需用户显式确认**）：按 `skills/pyqcu-tag` 与 release 流程
-      创建标签、双远端推送、PyPI 上架、RTD 更新。**0.3.1 已发布且不可变**
-      （0.3.1 的 sdist 不含 `<algorithm>` 修复与 fused mrhs 等 12-21 改动）；
-      下一次发行需先做版本升级（`pyproject.toml`、`pyqcu/__init__.py`、
-      `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 的字面版本断言、
-      `overview.md` 等，`grep -rn "0.3.1"` 找全），再 `release_check --offline`
-      并 `--check-version-free`。`main` 仍领先 `origin/main`（未推送；含本任务书
-      提交后共 19 个提交）。
+- [x] 打包验证（2026-12-22 01:10–01:16，用户显式指示“push～tag并发布”后执行）：
+      版本升至 **0.4.0**（`pyproject.toml`、`pyqcu/__init__.py`、
+      `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 断言，overview 新增
+      0.4.0 双语文段，commit `111b7593`）；`--check-version-free` OK；
+      `dist/pyqcu-0.4.0.tar.gz` 1,675,987 B / sha256 `cb06bfe2…`（327 成员、
+      139 `.py`、24 `pyqcu/test` 模块、0 testing、0 `.so`）；
+      `release_check --offline` **16/16 PASS**（作业 76311102，Elapsed 01:43，
+      twine PASSED、docs examples 54/6/0、Sphinx en/zh exit=0）；在线探针
+      7/7 PASS（PyPI JSON/links/repositories/latest metadata/simple index、
+      RTD en/zh 0.4.0）；解包 sdist 探针与 torch smoke 3/3 PASS（作业
+      76311753，Elapsed 00:13）。详见 §8。
+- [x] 发布（2026-12-22 01:12–01:35）：PyPI 只上传 `pyqcu-0.4.0.tar.gz`
+      （twine rc=0；下载产物 sha256 与本地逐字节一致）；RTD en/zh latest 显示
+      0.4.0；按 `skills/pyqcu-tag` 推送 GitLab/Gitee、轮询 GitHub 镜像并创建
+      注释标签 `stab81`（见 §8）。
 - [x] 文档/技能/任务书同步：`docs/install.md`、`docs/mrhs_shared_setup.md`、
       `skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-multigrid/SKILL.md` 等已在
       12-13→12-21 提交同步；本任务书已建立；监控器任务书指针未改（若用户要求
@@ -453,3 +452,72 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   对照、自旋基 V、README）。
 - 构建/环境：`source ./env.sh`；`bash ./build-nv.sh`；DTK 25.04.2；
   `pyqcu/cuda/libqcu.so` 为运行时加载落位（见 `skills/pyqcu-env-ac9r`）。
+
+## 8. 正式发布记录：PyQCU 0.4.0（2026-12-22 01:05–01:35）
+
+用户显式指示“push～tag并发布”后执行；版本取 **0.4.0**（0.3.1 已发布且不可
+变；0.4.0 在 PyPI 为 free，`release_check --check-version-free` 返回
+`OK: pyqcu 0.4.0 is free on PyPI`）。
+
+### 8.1 版本与文件
+
+- 版本落点（commit `111b7593` `release: PyQCU 0.4.0 fused mrhs, C++ transition
+  builder, and packaging fix`）：`pyproject.toml`、`pyqcu/__init__.py`、
+  `docs/en/conf.py`、`docs/zh/conf.py` 改为 `0.4.0`；`docs/{en,zh}/install.md`
+  可执行版本断言改为 `0.4.0`；`docs/{en,zh}/overview.md` 顶部版本句与新增
+  “What's new in 0.4.0 / 0.4.0 更新要点”双语段；`docs/install.md`、
+  `docs/mrhs_shared_setup.md` 的 0.3.1 不可变说明更新为 0.4.0 已含修复。
+- 旧版本残留扫描：`0.3.1` 仅余历史概述段、历史日志/技能记录、库版本引用与
+  GCC 10.3.1 等无关文本；README 未硬编码版本。
+
+### 8.2 构建与门禁
+
+- **sdist**：`rm -rf dist && python -m build --sdist` →
+  `dist/pyqcu-0.4.0.tar.gz`，**1,675,987 B**，sha256
+  `cb06bfe28d96490854eab8917280400b41e8b867dc3bc8d03b4a503c23e33ee2`；
+  成员核对：327 成员、139 `.py`、`pyqcu/testing/` 0、`pyqcu/test/*.py` 24
+  （= 工作树 24）、`.so` 0、KUPL src 37、CUDA src 39、`README.zh-CN.md` 1、
+  `SOURCES.txt` `/home/` 0。
+- **离线发布门**（作业 **76311102**，`data/tmp/slurm/release-gate-20261222.sbatch`，
+  c10r3n01，1 node / 1 task / 4 CPU / 1 DCU，Elapsed **00:01:43**，MaxRSS
+  637,388 K）：`python -m pyqcu.testing.release_check --offline`
+  **16/16 PASS, gate PASS**（version、sdist exists/version/matches checkout
+  0 stale、SOURCES、no testing、ships pyqcu.test 24、no binaries、native
+  sources、no home paths、Chinese README、twine check PASSED、bilingual
+  blocks、docs examples ok=54 skipped=6 failed=0、sphinx en exit=0、sphinx zh
+  exit=0）；日志 `data/tmp/slurm/release-gate-20261222-76311102.log`。
+- **在线探针**（登录节点调用 `release_check.check_pypi`/`check_rtd`，7/7 PASS；
+  与离线 16 项合计 23/23）：PyPI JSON HTTP 200、project links missing=[]、
+  repositories section=True、latest metadata version=0.4.0 attempt=1、
+  simple index HTTP 200 attempt=1、RTD en/latest version_present=True、RTD
+  zh-cn/latest version_present=True。说明：尝试在计算节点跑完整
+  `release_check --online`（作业 76311340）因计算节点出站网络/DNS 阻塞在
+  网上探针阶段 10:25 无输出，已 `scancel`（队列为空）；离线门与在线探针分阶段
+  完成。
+- **端口自检**：`python -m pyqcu.test --check` 20/20 PASS。
+- **解包 sdist 冒烟**（作业 **76311753**，c10r3n01，4 CPU / 1 DCU，Elapsed
+  **00:00:13**）：独立 `PYTHONPATH` 解包目录导入 → `python -m pyqcu --json`
+  version=0.4.0、path 指向解包目录；`--list` 31 行；`python -m pyqcu.test
+  --only torch/lattice torch/dslash/wilson torch/smear/stout --backend torch
+  --device cpu --quick` → **3/3 PASS, 6.13 s**（`sdist_smoke.json`）。
+- **tag-chain 自检**：`bash skills/pyqcu-tag/tag-chain.sh --check` 仍报既有
+  历史问题（含 bug45/dev106 等 11 项，可安全修正候选 0）；未改写任何历史
+  标签。
+
+### 8.3 发布与推送
+
+- **PyPI 上传**：`TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_ZHANGXIN8069_API_KEY"
+  python -m twine upload --non-interactive dist/pyqcu-0.4.0.tar.gz` → rc=0，
+  只上传 sdist（无 wheel）；从 `https://pypi.org/pypi/pyqcu/0.4.0/json` 的
+  URL 下载 `pyqcu-0.4.0.tar.gz`（1,675,987 B），sha256
+  `cb06bfe2…` 与本地逐字节一致（PYPI_ARTIFACT_MATCH True）；6 个
+  project_urls 齐全、描述含 `## Repositories`；PyPI latest=0.4.0。
+- **代码推送**（发布准备 commit `111b7593` 起）：GitLab `origin` main
+  `d9cc1c1a..111b7593`；Gitee main `5fe47c3d..111b7593`；GitHub mirror API
+  `commits/main` = `111b7593…`（与本地一致）。
+- **ReadTheDocs**：en/latest 与 zh-cn/latest 均出现 `0.4.0`（探针
+  version_present=True）。
+- **标签**：`stab81`（follow stab80；见后续 `docs(logs)` 提交记录 tag object
+  与三端回读结果）。`squeue -u $USER` 为空。
+- 产物文件：`dist/pyqcu-0.4.0.tar.gz`（1,675,987 B，sha256 `cb06bfe2…`）；
+  上传日志 `data/tmp/quick-release-20261222/pypi_upload_040.log`。
