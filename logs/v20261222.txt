@@ -45,10 +45,12 @@
 
 - **已完成发布**：0.4.0（`stab81`）/ 0.4.1（`stab82`，release commit `c7d1f23c`，
   sdist 1,676,143 B sha256 `ffb938fb…`，quick 30/30 作业 76317932，offline 16/16
-  作业 76318223，online 7/7，RTD 0.4.1）；GitHub/Gitee main = `f961e487`（含 C
-  增量），GitLab 最后已知 `ea213f66`（端口 22/443 超时，2026-12-22 04:53 复查仍超时；待补推全部领先提交 16 个，含自动时间戳快照提交）。GitHub 镜像 `main` 已核对为 `af284cc2`。
+  作业 76318223，online 7/7，RTD 0.4.1）；GitHub/Gitee main = `e9bd9561`（含 C
+  增量与 L16 4-rank 探针记录，2026-12-22 05:00），GitLab 最后已知 `ea213f66`
+  （端口 22/443 超时，2026-12-22 04:53 复查仍超时；待补推全部领先提交 19 个，含
+  自动时间戳快照提交）。GitHub 镜像 `main` 已核对为 `e9bd9561`。
 - **C 已完成增量**（提交 `e28186eb`、`f961e487`，详见 §11/§14）：`_mrhs._solve_one`
-  补 `converged`；KUPL 4-rank MG L8 探针 PASS（76318446/76318580，res 6.8637e-8）；
+  补 `converged`；KUPL 4-rank MG L8/L16 探针 PASS（76318446/76318580/76320021，res 6.8637e-8 / 9.8473e-8）；
   KUPL 新增 `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
   / `applyMultigridACoarseSolveQcu` / `applyCloverMultigridGroupSolveQcu` /
   `applyCloverMultigridPreconditionerQcu`（51 声明 / known CUDA-only 1，新测试 16 passed）。
@@ -978,5 +980,5 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - 推送：Gitee 与 GitHub 镜像 `main` 已到 `af284cc2`（2026-12-22 04:53 核对 GitHub
   `commits/main` = `af284cc2fcb7c7ccd7f8b67ce7e710b2b404fac9`）；GitLab
   `gitlab.itp.ac.cn` 端口 22/443 持续超时（04:53 复查 `git push origin main` 仍
-  SSH 超时），待网络恢复后补推全部领先提交（16 个，含自动时间戳快照提交）并核对三端 hash。
+  SSH 超时），待网络恢复后补推全部领先提交（19 个，含自动时间戳快照提交）并核对三端 hash。
   `squeue -u $USER` 为空。
