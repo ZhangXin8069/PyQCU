@@ -279,7 +279,9 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   同步，数值逐位一致。同节点 A/B 76265429：L24 lonv 0.401→0.331 s
   （−17.5%，setup total 5.432→5.278 s，−2.8%）、L32 0.805→0.688 s
   （−14.5%，12.290→12.141 s，−1.2%）；默认复核 76265601 L24 5.379 s /
-  L32 12.657 s，L8 单 rank 76265797 PASS。
+  L32 12.657 s，L8 单 rank 76265797 PASS。重叠默认下三样本
+  （76266129，c10r3n19）：L24 median **5.198 s**（5.158–5.315）、
+  L32 median **12.053 s**（12.050–12.127），全部 PASS、`gate_events=0`。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

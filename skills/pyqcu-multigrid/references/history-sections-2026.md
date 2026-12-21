@@ -91,7 +91,9 @@
   `PYQCU_LONV_OVERLAP_LOCAL=0` 回退同步。同节点 A/B 76265429：
   L24 lonv 0.401→0.331 s（−17.5%）、setup 5.432→5.278 s（−2.8%）；
   L32 lonv 0.805→0.688 s（−14.5%）、setup 12.290→12.141 s（−1.2%）；
-  默认复核 76265601 与 L8 单 rank 76265797 均 PASS。
+  默认复核 76265601 与 L8 单 rank 76265797 均 PASS。重叠默认三样本
+  （76266129，c10r3n19）：L24 median 5.198 s、L32 median 12.053 s，
+  全部 PASS/gate0。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层

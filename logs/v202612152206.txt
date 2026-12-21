@@ -1572,3 +1572,21 @@
 - 证据：`data/tmp/mg-lonv-ovl-20261221/{l24_base,l24_ovl,l32_base,l32_ovl}.json`、
   `data/tmp/mg-lonv-ovl-default-20261221/{l24_default,l24_optout,l32_default,l8_default}.json`
   与对应 `slurm-*.log`。
+- 三样本统计（76266129，c10r3n19，4 tasks×4 CPU/4 DCU，Elapsed 00:04:01，
+  MaxRSS 16.4 GiB；默认路径，每格点三个独立新进程，warmup 0/repeat 1）：
+  - L24 setup total：5.3151 / 5.1979 / 5.1576 s，**median 5.1979，min
+    5.1576，max 5.3151**；null median 3.4566（3.399–3.560）、lonv median
+    **0.3275**（0.260–0.345）、stencil_total median 1.4272（1.406–1.428）；
+    迭代 107/106/109，真残差 5.451e-10/6.075e-10/5.630e-10，solve
+    3.326/3.092/3.167 s；全部 PASS、gate_events=0。
+  - L32 setup total：12.1273 / 12.0531 / 12.0504 s，**median 12.0531，min
+    12.0504，max 12.1273**；null median 7.3751（7.302–7.494）、lonv median
+    **0.6844**（0.676–0.789）、stencil_total median 3.9544（3.943–3.993）；
+    迭代 135/139/136，真残差 5.701e-10/5.615e-10/5.939e-10，solve
+    8.427/8.847/8.458 s；全部 PASS、gate_events=0。
+  - 对比前一轮三样本（76263242，c10r3n05，lonv 重叠前）：L24 median
+    5.508→5.198 s（−5.6%）、L32 12.916→12.053 s（−6.7%）；lonv median
+    0.497→0.328 s / 1.137→0.684 s。节点差异存在，同节点 A/B（76265429，
+    c10r3n19）已隔离 lonv 重叠本身收益（−17.5% / −14.5%）。
+- 证据补充：`data/tmp/mg-setup-stats2-20261221/{l24_s1..s3,l32_s1..s3}.json`
+  与 `slurm-76266129.log`。
