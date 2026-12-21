@@ -1,6 +1,6 @@
 # 概览
 
-本版本为 PyQCU 0.3.1。
+本版本为 PyQCU 0.4.0。
 
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
@@ -14,6 +14,36 @@ Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Pyt
 
 Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 `python -m pyqcu --json` 报告各自是否找到。
+
+## 0.4.0 更新要点
+
+* **融合多右端内核**：CUDA 原生 Legacy-MG group solve 与 standalone even-odd
+  Clover BiCGStab 融合批量内核（持久预条件对象、批量 halo 交换、批量粗层
+  BiCGStab 与 restrict/prolong）、Torch 批量 Legacy-MG 驱动与 standalone 批量、
+  KUPL 原生批量内核并新增 4 个 ABI（KUPL 声明 46 个、6 个已知 CUDA-only）。
+  `pyqcu.mrhs` 报告 `native_multi_rhs_kernel`、`fused_multi_rhs_kernel`、
+  `native_rhs_tile` 与批处理 scope；L24 2-DCU 48 源 MG 求解降至 88.77 s
+  （较融合前库 1.18×）。
+* **C++ levels=3 transition builder**：tagged Galerkin transition stencil 与
+  其中 null 基/内层 probe 求解在 CUDA 上默认走 C++ 路径
+  （`applyMultigridBuildTransitionStencilQcu`，可用
+  `PYQCU_MG_TRANSITION_CPP` / `PYQCU_MG_TRANSITION_INNER_CPP` 回退），增加中心块
+  条件数门并记录 `stencil_backend` / `inner_solver` 来源；L32 block-2 构建时间
+  由 323 s 降至 39–40 s。
+* **MG in-run setup 优化**：native cuBLAS bypass、device demux 默认开启、lonv
+  本地拷贝与通信重叠、分布式 c64 BiCGStab 单流循环、null builder 跨列复用探针、
+  dual-run 融合 stencil dslash、probe-source 去重与 2D `dual_null` 网格、
+  contract 累加器标量化、null/Clover AoS staging。L24/L32 `stencil_seconds`
+  较 fed9 基线累计降低 23.6% / 24.2%（L24 setup 4.53 s、L32 setup 10.83 s，
+  相对 QUDA 总量约 32 s / 50 s）。
+* **缺陷修复**：FGMRES restart `s[m]` 归零、fine64 预条件跨 stream 竞态
+  （L32 NaN 根因）、粗层批量 BiCGStab 小 rho 回退判定、`#pragma optimize(5)`
+  位置、KUPL 路径 `_SET_PTRS_LEGACY_LAYOUT_` 设置，以及 CUDA 打包修复
+  （`.cu` 不再显式 `#include <algorithm>`、`CMAKE_CUDA_STANDARD 11`，修复
+  NVIDIA nvcc + GCC 12.4 构建失败）。
+* **验证**：快速门 30/30 PASS、文档示例 54 ok / 6 skipped / 0 failed、
+  KUPL/CUDA ABI 门 46 导出（6 个已知 CUDA-only）、L8/L16 三端一致性、L24
+  2-DCU 融合 mrhs 与 tuned QUDA 参考实测及 CPU 解对照 PASS。
 
 ## 0.3.1 更新要点
 

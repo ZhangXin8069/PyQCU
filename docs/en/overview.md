@@ -1,6 +1,6 @@
 # Overview
 
-This release is PyQCU 0.3.1.
+This release is PyQCU 0.4.0.
 
 PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
 Krylov solves, Legacy multigrid hierarchies, and 3D Laplacian eigenpairs on a
@@ -15,6 +15,41 @@ program drives three kernels:
 
 The Torch kernel is always available. KUPL and CUDA/DCU are optional native
 libraries; `python -m pyqcu --json` reports whether each was found.
+
+## What's new in 0.4.0
+
+* **Fused multi-RHS kernels**: native CUDA fused batch kernels for the
+  Legacy-MG group solve and standalone even-odd Clover BiCGStab (persistent
+  preconditioner, batched halo exchange, batched coarse BiCGStab and
+  restrict/prolong), Torch batched Legacy-MG driver/standalone batch, and KUPL
+  native batch kernels with four new ABI entries (46 KUPL declarations, 6
+  known CUDA-only).  `pyqcu.mrhs` reports `native_multi_rhs_kernel`,
+  `fused_multi_rhs_kernel`, `native_rhs_tile`, and the batch scope; L24 2-DCU
+  48-source MG solve dropped to 88.77 s (1.18x faster than the pre-fusion
+  library).
+* **C++ levels=3 transition builder**: the tagged Galerkin transition stencil
+  and its inner null-basis/probe solve now run in CUDA C++ by default
+  (`applyMultigridBuildTransitionStencilQcu`,
+  `PYQCU_MG_TRANSITION_CPP` / `PYQCU_MG_TRANSITION_INNER_CPP` opt-outs),
+  with a centre-block condition gate and recorded `stencil_backend` /
+  `inner_solver` provenance; L32 block-2 build time dropped from 323 s to
+  39-40 s.
+* **MG in-run setup optimizations**: native cuBLAS bypass, device demux
+  default, overlapped lonv local copy, single-stream distributed c64
+  BiCGStab, null-builder probe reuse, fused dual-run stencil dslash,
+  probe-source dedup with 2D `dual_null` grid, scalarized contract
+  accumulators, and null/Clover AoS staging.  L24/L32 `stencil_seconds` are
+  23.6% / 24.2% lower than the fed9 baseline (L24 setup 4.53 s, L32 setup
+  10.83 s vs roughly 32 s / 50 s QUDA totals).
+* **Bug fixes**: FGMRES restart `s[m]` reset, fine64 preconditioner
+  cross-stream race (L32 NaN), coarse batch BiCGStab small-rho fallback,
+  `#pragma optimize(5)` placement for fused kernels, `_SET_PTRS_LEGACY_LAYOUT_`
+  in the KUPL path, and the CUDA packaging fix (no `<algorithm>` include in
+  `.cu` files, `CMAKE_CUDA_STANDARD 11`; fixes NVIDIA nvcc on GCC 12.4).
+* **Validation**: quick port 30/30 PASS, docs examples 54 ok / 6 skipped /
+  0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only), L8/L16
+  three-backend parity, and L24 2-DCU fused mrhs / tuned QUDA reference runs
+  with CPU solution comparison PASS.
 
 ## What's new in 0.3.1
 

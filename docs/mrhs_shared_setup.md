@@ -676,10 +676,9 @@ multi-RHS Wilson batches and supersede the earlier v9 library (`...b24c...`,
   Removed the include from `multigrid.cu`, `apply_multigrid_strict.cu` and
   `mrhs_multigrid.cu` (`std::min/max/copy/fill` come from `<vector>`/`<string>`
   via `<bits/stl_algobase.h>`) and set `CMAKE_CUDA_STANDARD 11` in
-  `CMakeLists-nv.txt`.  Local DTK incremental build passes; the already
-  published PyPI 0.3.1 sdist is immutable, so a new release/clean wheel build
-  on the external NVIDIA/GCC 12.4 host remains required before pip users get
-  the fix.
+  `CMakeLists-nv.txt`.  The fix is included in PyPI `pyqcu-0.4.0` and later
+  releases; local DTK 25.04.2 builds pass, while a clean wheel build on an
+  external NVIDIA/GCC 12.4 host has not been run here.
 
 
 ### Device-memory accounting across mrhs_batch (L24 2-DCU, 16 GiB/DCU, total 15.984 GiB)
