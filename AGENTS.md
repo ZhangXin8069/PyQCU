@@ -213,8 +213,8 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
   （复用 `LatticeSet::clover_full_apply`，无新内核）；2026-12-21 KUPL 补齐
   `applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`、
   `applyCloverMultigridPreconditionerEndQcu`、`applyCloverMultigridMultiRhsQcu`
-  融合批量入口，KUPL 符号数 46、CUDA-only 6（物理 prolong/restrict、ACoarseSolve、
-  PreconditionerQcu、GroupSolve、BuildTransitionStencil）。CUDA `clover_dslash_single.cu`/`clover_dslash_multi.cu` 补齐 `idx >= lat_xyzt` 尾部线程
+  融合批量入口，KUPL 符号数 49、CUDA-only 3（2026-12-22 补齐物理 prolong/restrict、
+  ACoarseSolve；剩余 PreconditionerQcu、GroupSolve、BuildTransitionStencil）。CUDA `clover_dslash_single.cu`/`clover_dslash_multi.cu` 补齐 `idx >= lat_xyzt` 尾部线程
   边界检查（小 local 体积非 256 倍数时原缺 guard 会写坏设备内存；2026-12-20 修复并重建库）。
 - **Apache/PyQCU 生产规则**：所有新接口与 QUDA 的正确性对照、性能无回退证据归档在
   `logs/v20261220.txt` / `data/tmp/new-facades-compare/comparison.json`；跨实现对照必须
@@ -227,7 +227,7 @@ Wilson/Clover Dirac 算子、BiStabCG 与多重网格求解器、stout smearing�
 | 路径 | 内容 |
 |---|---|
 | `pyqcu/` | 公共门面与后端：`api/`（后端无关的配置、结果、能力、资产清单与 Protocol）、`torch/`（Torch/CANN 的 dslash、solver、smear、张量专用 tools）、`lattice/`（公共 gamma/Gell-Mann、SU(3)、源场定义）、`tools/`（公共 MPI/HDF5/env/budget/绘图）、`solver/multigrid/`（三后端统一 MG 选择器）、`solver/krylov/`（Torch 迭代与 CUDA/KUPL 原生整次 solve 的统一 Krylov 选择器）、`cuda/`（Cython CUDA 后端与多卡测试驱动）、`kupl/`（独立 CPU 后端）、`test/`（随包发行的正式快速测试）、`testing/`（非正式集成/性能测试，仅 checkout）、`cann/dtk/maca`（Tensor 兼容层与占位）。顶层 `dslash/`、`smear/`、`solver/`、`tools/` 保留旧导入兼容。 |
-| `cpp/cuda/qcu/` | C++ CUDA 后端：`src/`（37 个 .cu 内核）、`include/`（28 个模板头）、`python/pyqcu.h`（C API 52 个入口，须与 `qcu_api.pxd`、`qcu.pxd` 同步）。KUPL 侧 46 个（含 `applyStoutSmearQcu`）；`pyqcu/test/kupl_qcu.py` 的 ABI 门只要求**下界 + KUPL 包含 CUDA 集合**，允许未来单端新增入口，以及共享入口的**可选尾参**扩展（当前唯一豁免：CUDA `applyMultigridBuildStencilLocalQcu` 的 `_null_vectors_left`），不要求两边精确相等；CUDA-only 入口登记在 `cuda_only_names`（`applyMultigridPhysicalProlongQcu`、`applyMultigridPhysicalRestrictQcu`、`applyMultigridACoarseSolveQcu`、`applyCloverMultigridPreconditionerQcu`、`applyCloverMultigridGroupSolveQcu`、`applyMultigridBuildTransitionStencilQcu`） |
+| `cpp/cuda/qcu/` | C++ CUDA 后端：`src/`（37 个 .cu 内核）、`include/`（28 个模板头）、`python/pyqcu.h`（C API 52 个入口，须与 `qcu_api.pxd`、`qcu.pxd` 同步）。KUPL 侧 49 个（含 `applyStoutSmearQcu`）；`pyqcu/test/kupl_qcu.py` 的 ABI 门只要求**下界 + KUPL 包含 CUDA 集合**，允许未来单端新增入口，以及共享入口的**可选尾参**扩展（当前唯一豁免：CUDA `applyMultigridBuildStencilLocalQcu` 的 `_null_vectors_left`），不要求两边精确相等；CUDA-only 入口登记在 `cuda_only_names`（`applyCloverMultigridPreconditionerQcu`、`applyCloverMultigridGroupSolveQcu`、`applyMultigridBuildTransitionStencilQcu`） |
 | `cpp/kupl/qcu/` | 独立 C++17 MPI+OpenMP CPU 后端：4D rank halo、NUMA/OpenMP 绑定、canonical c64/c128 Wilson/Clover dslash、Wilson/Clover 求解器、3D Laplacian、正确性与吞吐测试 |
 | `cpp/{cann,dtk,maca}/qcu/` | 占位 PASS，无实现 |
 | `pyqcu/test/` | 正式快速测试端口：`python -m pyqcu.test`（`--list`/`--quick`/`--json`，以及格点/MPI 网格/MG 网格、`--gauge`/`--source`、`--mass`/`--kappa`/`--csw`、`--solver`/`--dslash`、`--device`/`--threads`、`--backend cpu/dcu/npu` 等选项），stdlib-only 导入，随 sdist/wheel 发行；31 个已声明 tier 0 跨后端正确性门（默认启用 30 个，Strict-MG 弃用用例需 `--include-deprecated`；`[8,8,8,16]`、c64、单 rank、无数据文件），不承载性能结论；`--mode list/prepare/prewarm/solve/merge/run/validate` 是 full-mode 工作台账（rows/reports/solutions/caches，`--resume`/`--skip-failed`/`--run-label`），`--threads` 只在 torch runner 应用、KUPL/CUDA runner 仅记录 |

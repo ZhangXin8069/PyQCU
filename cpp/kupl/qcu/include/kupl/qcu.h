@@ -125,6 +125,18 @@ KUPL_QCU_API void applyMultigridCoarseDslashWideQcu(
     long long _fermion_out, long long _fermion_in, long long _sitting,
     long long _hop_nn, long long _hop_diag, long long _set_ptrs,
     long long _params);
+KUPL_QCU_API void applyMultigridPhysicalProlongQcu(
+    long long _fine_out, long long _coarse_in, long long _null_vectors,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc);
+KUPL_QCU_API void applyMultigridPhysicalRestrictQcu(
+    long long _coarse_out, long long _fine_in, long long _null_vectors,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc);
+KUPL_QCU_API int applyMultigridACoarseSolveQcu(
+    long long _x_out, long long _b_in, long long _sitting, long long _hop_nn,
+    long long _hop_diag, long long _set_ptrs, long long _params,
+    int max_iter, double tol);
 KUPL_QCU_API int applyMultigridLocalOrthogonalizeQcu(
     long long _flat_in, long long _blocked_out, int E, int e, int Xf, int Yf,
     int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int data_type);

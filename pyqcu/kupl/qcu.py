@@ -73,6 +73,9 @@ _SIGNATURES = {
     "applyMultigridProLongQcu": (_LL,) * 5,
     "applyMultigridCoarseDslashQcu": (_LL,) * 6,
     "applyMultigridCoarseDslashWideQcu": (_LL,) * 7,
+    "applyMultigridPhysicalProlongQcu": (_LL,) * 5 + (_I,) * 10,
+    "applyMultigridPhysicalRestrictQcu": (_LL,) * 5 + (_I,) * 10,
+    "applyMultigridACoarseSolveQcu": (_LL,) * 7 + (_I, _D),
     "applyMultigridLocalOrthogonalizeQcu": (_LL,) * 2 + (_I,) * 11,
     "applyMultigridBuildNullVectorsQcu": (
         (_LL,) * 8 + (_I,) * 11 + (_ULL, _D)),
@@ -110,6 +113,7 @@ _STATUS_FUNCTIONS = {
     "applyMultigridLocalOrthogonalizeQcu",
     "applyMultigridBuildNullVectorsQcu",
     "applyMultigridBuildStencilLocalQcu",
+    "applyMultigridACoarseSolveQcu",
     "applyMultigridStrictCoarseQcu",
     "applyMultigridStrictMatPCQcu",
     "applyMultigridStrictFineMatPCQcu",
@@ -476,6 +480,38 @@ def applyMultigridCoarseDslashWideQcu(out, src, sitting, hop_nn, hop_diag,
     _LIBRARY.applyMultigridCoarseDslashWideQcu(
         _pointer(out), _pointer(src), _pointer(sitting), _pointer(hop_nn),
         _pointer(hop_diag), _pointer(set_ptrs), _pointer(params))
+
+
+def applyMultigridPhysicalProlongQcu(
+        fine_out, coarse_in, null_vectors, set_ptrs, params,
+        E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+        Xc: int, Yc: int, Zc: int, Tc: int) -> None:
+    """Physical-coordinate prolong for the full-operator (A) MG."""
+    _LIBRARY.applyMultigridPhysicalProlongQcu(
+        _pointer(fine_out), _pointer(coarse_in), _pointer(null_vectors),
+        _pointer(set_ptrs), _pointer(params), E, e, Xf, Yf, Zf, Tf,
+        Xc, Yc, Zc, Tc)
+
+
+def applyMultigridPhysicalRestrictQcu(
+        coarse_out, fine_in, null_vectors, set_ptrs, params,
+        E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+        Xc: int, Yc: int, Zc: int, Tc: int) -> None:
+    """Physical-coordinate restrict for the full-operator (A) MG."""
+    _LIBRARY.applyMultigridPhysicalRestrictQcu(
+        _pointer(coarse_out), _pointer(fine_in), _pointer(null_vectors),
+        _pointer(set_ptrs), _pointer(params), E, e, Xf, Yf, Zf, Tf,
+        Xc, Yc, Zc, Tc)
+
+
+def applyMultigridACoarseSolveQcu(
+        x_out, b_in, sitting, hop_nn, hop_diag, set_ptrs, params,
+        max_iter: int = 100, tol: float = 1.0e-6) -> int:
+    """Coarse-grid BiCGStab for the full-operator (A) MG (iterations)."""
+    hop_diag_ptr = 0 if hop_diag is None else _pointer(hop_diag)
+    return int(_LIBRARY.applyMultigridACoarseSolveQcu(
+        _pointer(x_out), _pointer(b_in), _pointer(sitting), _pointer(hop_nn),
+        hop_diag_ptr, _pointer(set_ptrs), _pointer(params), max_iter, tol))
 
 
 def applyMultigridLocalOrthogonalizeQcu(

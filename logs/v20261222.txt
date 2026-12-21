@@ -683,17 +683,26 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 
 ### 11.1 未同步（CUDA-only 能力，KUPL 缺失；Torch 仅部分有低性能 fallback）
 
-- 6 个 CUDA-only C ABI 入口（CUDA 52 声明 vs KUPL 46 声明，known CUDA-only 6，
-  见 `check_abi.py`）：
-  1. `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
-     （物理 prolong/restrict）；
-  2. `applyMultigridACoarseSolveQcu`（粗层 A 求解，含 transition 内层融合）；
-  3. `applyCloverMultigridPreconditionerQcu`（block-Krylov 持久预条件器）；
-  4. `applyCloverMultigridGroupSolveQcu`（block-Krylov group solve）；
-  5. `applyMultigridBuildTransitionStencilQcu`（levels=3 C++ tagged transition
+- CUDA-only C ABI 入口：原 6 个（CUDA 52 声明 vs KUPL 46），2026-12-22 已在
+  KUPL 实现 3 个（KUPL 46→**49** 声明，known CUDA-only **3**，`check_abi.py`
+  PASS 49/3）：
+  1. ✅ `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
+     （物理 prolong/restrict，KUPL `apply_multigrid_a.cpp`，折叠布局 + blocked
+     null 索引，互为伴随；新测试 `test_kupl_multigrid_a.py` 通过）；
+  2. ✅ `applyMultigridACoarseSolveQcu`（粗层 A BiCGStab，KUPL 复用
+     `multigrid_coarse_dslash_wide`；支持 `hop_diag=None` 零对角；新测试
+     残差 <1e-5、返回迭代数）；
+  3. ⬜ `applyCloverMultigridPreconditionerQcu`（block-Krylov 持久预条件器）；
+  4. ⬜ `applyCloverMultigridGroupSolveQcu`（block-Krylov group solve）；
+  5. ⬜ `applyMultigridBuildTransitionStencilQcu`（levels=3 C++ tagged transition
      builder）。
-- KUPL：上述 6 项均无原生实现（levels=3 transition builder 仅 CUDA 原生 +
-  Torch Python fallback，KUPL 无；block-Krylov/持久预条件器/group solve 仅 CUDA）。
+- KUPL：剩余 3 项（3/4/5）尚无原生实现（levels=3 transition builder 仅 CUDA
+  原生 + Torch Python fallback，KUPL 无；block-Krylov/持久预条件器/group solve
+  仅 CUDA）。已实现 3 项的测试与 ABI 更新：`cpp/kupl/qcu/include/kupl/qcu.h`、
+  `pyqcu/kupl/qcu.py`、`check_abi.py`（floor 49）/ `pyqcu/test/kupl_qcu.py`
+  （`EXPECTED_ABI_SYMBOLS=49`、cuda_only 3）/ `test_kupl_python.py`（49）；
+  `pytest test_kupl_multigrid_a.py test_kupl_python.py` **15 passed**（5.4 s）；
+  KUPL 重编 `make.sh` SUCCESS（`cpp/kupl/qcu/libqcu.so` 新库）。
 - Torch：无原生融合多右端内核（报告 `native_multi_rhs_kernel=False`，仅
   `fused_multi_rhs_kernel=True` 的批量驱动）；MG setup 性能远落后于原生
   （L16 MG init：Torch 344.06 s vs KUPL 117.17 s vs CUDA 3.755 s）。
@@ -743,7 +752,8 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **C-B4（NVIDIA 侧确认）**：0.4.1 的 NVIDIA nvcc 构建/数值需真实 NVIDIA 主机
   确认（本机无 NVIDIA CUDA toolkit/GPU）。
 
-- **状态**：OPEN（快速迭代进行中；小修已做，阻塞项待开发者决议）。
+- **C 进度（2026-12-22）**：小修 2 项（`converged` 报告、KUPL 4-rank MG 探针）已做；KUPL 已实现 3 个 CUDA-only ABI（49/3）；剩余 3 个 ABI、Torch 原生融合内核与性能对齐仍待推进/决议。
+- **状态**：IN PROGRESS（快速迭代进行中；小修与 3 个 KUPL ABI 已落地；大阻塞项 C-B1–C-B4 待开发者决议）。
 
 ## 12. 任务项 D：文档 / 日志 / 代码注释 / skills 同步
 
