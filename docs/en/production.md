@@ -557,7 +557,11 @@ existing validated mixed coarse solver), reported with
 `native_multi_rhs_scope` and `native_rhs_tile`.  Unsupported configurations
 or `PYQCU_MRHS_FUSED=0` keep `applyCloverMultigridGroupSolveQcu` per source
 (`native_multi_rhs_kernel=False`), and KUPL issues one
-`applyCloverMultigridQcu` call per source inside the session.  Per-source
+`applyCloverMultigridQcu` call per source inside the session.  Standalone c128
+Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` uses the
+CUDA-only fused entry `applyCloverBistabCgMultiRhsQcu` (compact Clover,
+halo-overlapped batch Wilson/vector/dot kernels) and reports its own scope;
+mixed-precision/unsupported configurations keep per-source solves.  Per-source
 rows carry iteration counts and full-operator residuals, and
 `m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical
 "shared setup vs fresh-per-source" ratios measure setup amortization, not

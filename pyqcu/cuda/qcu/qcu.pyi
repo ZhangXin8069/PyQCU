@@ -112,6 +112,15 @@ def getCloverBistabCgIterationsQcu(
     set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> int: ...
 
+def applyCloverBistabCgMultiRhsQcu(
+    fermion_out_batch: torch.Tensor, fermion_in_batch: torch.Tensor,
+    iterations_out: torch.Tensor, relative_out: torch.Tensor,
+    gauge: torch.Tensor, clover_ee: torch.Tensor, clover_oo: torch.Tensor,
+    clover_ee_inv: torch.Tensor, clover_oo_inv: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    n_rhs: int, rhs_tile: int,
+) -> int: ...
+
 def applyCloverBistabCgDslashQcu(
     fermion_out: torch.Tensor, fermion_in: torch.Tensor, gauge: torch.Tensor,
     clover_ee: torch.Tensor, clover_oo: torch.Tensor,

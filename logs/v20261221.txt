@@ -827,3 +827,146 @@ level/coarse 缓冲）的缺口，实施原生 CUDA 组级求解（仍诚实声�
   范围、L24 实测与旧结论边界；
 - `logs/v20261221.txt` 即监控器任务书（100 s 轮询，30 min 到期立即续期，
   不得自行停止）。
+
+## 13. Fused standalone BiCGStab, L24 solver/batch sweep, packaging fix (2026-12-21)
+
+### 13.1 Packaging build failure reported by user
+
+- Failure: `pip` native CUDA build `bash build-nv.sh` exited 2 compiling
+  `multigrid.cu`; NVIDIA nvcc parsing GCC 12.4 libstdc++ `bits/stl_algo.h`
+  reported `error: expected a ";"` at `{` (12 errors).
+- Cause/fix: explicit `#include <algorithm>` in CUDA TUs (`multigrid.cu`,
+  `apply_multigrid_strict.cu`, `mrhs_multigrid.cu`) triggers the libstdc++
+  header path; only `std::min/max/copy/fill` are used, which `<vector>`/`<string>`
+  already supply from `<bits/stl_algobase.h>`.  Removed the include from all
+  three CUDA TUs and added `set(CMAKE_CUDA_STANDARD 11)` to
+  `cpp/cuda/qcu/CMakeLists-nv.txt`.
+- Verification: local DTK incremental build succeeds (library sha256
+  `63a5b6489dee0cc9d4959c6eb7801929a366748434d40506667dfbfc65d04d16`);
+  compiling with NVIDIA nvcc 11.0 + GCC 12.2 (`-allow-unsupported-compiler`)
+  shows zero `stl_algo.h` references/errors (only expected legacy-CUDA
+  `cudaFreeAsync` undefined on CUDA 11.0).  A clean wheel/sdist build on the
+  external NVIDIA/GCC 12.4 host was not run here; PyPI `0.3.1` is immutable,
+  so pip users need the next release.  `apply_multigrid_strict.cu` was touched
+  only for this packaging include removal (no Strict-MG update/optimization).
+
+### 13.2 Fused standalone c128 Clover BiCGStab implementation and defects fixed
+
+- Added CUDA-only `applyCloverBistabCgMultiRhsQcu` (header
+  `lattice_clover_mrhs_standalone.h`, ABI in `apply_clover_bistabcg.cu`,
+  implementation in `mrhs_multigrid.cu` + `lattice_clover_mrhs_kernels_ext.h`,
+  Cython `qcu.pyx`/`.pxd`/`.pyi`).  ABI now 52 entries total, 10 CUDA-only
+  (KUPL 42).  `pyqcu.mrhs` routes CUDA c128 standalone `solver="bicgstab"` +
+  `batch>1` to this real fused path; report scope prefix
+  `standalone_clover_bicgstab_evenpc_fused_`, `native_group_solver=
+  native_CloverBistabCg_fused_batch`.  Mixed/odd-only/non-CUDA fall back to
+  persistent/session single-RHS path.
+- Fixed: 1D batch kernels (`mrhs_axpy_scalar_batch_kernel`,
+  `mrhs_axpy_diff_batch_kernel`, `mrhs_diff_batch_kernel`,
+  `mrhs_scale_scalar_kernel`) were capped at 65535 blocks without grid-stride,
+  truncating columns beyond ~6.3 for `batch=12`; changed to grid-stride loops.
+  Fixed compact Clover batch kernel missing `+idx` site offset.  Added
+  compact 36-complex/site block Clover give and fused inverse-subtract batch
+  kernels, halo copy-stream overlap with merged per-direction MPI messages, and
+  pinned async scalar uploads.
+- Smoke: 2-rank B=12 random-gauge test PASS (`rel_l2 ~2e-16`, 9 it, residual
+  ~1e-9; job 76261845 Elapsed 00:00:11).  L24 t0 B=12 previously failed with
+  exact-zero inner products from truncated columns; after grid-stride fix PASS
+  with residuals 3.6e-9–9.2e-9 and `native_multi_rhs_kernel=True`.
+
+### 13.3 L24 2-DCU measurements (current library `63a5b648…`, grid 1112, mg4444, c128+coarse-c64+fine64, in-run no MG cache)
+
+- Tune cache created in worktree `data/refer_runs/huzc/L24/qcu_tune.json` winner
+  `fgmres-mu10` (fresh tune 77.1 s in job 76262128, cached thereafter).
+- **MG fused batch=12 full 48-src** job 76262256 (1 node/2 tasks/2 CPU/2 DCU,
+  Elapsed 00:03:43): solve 25.700421 / 26.510051 / 26.767590 / 26.036659 =
+  **105.014721 s**; iterations 33–37; native full residual 3.58e-9–5.59e-9 all
+  <=1e-8 PASS.  Output `data/refer_runs/huzc/L24/qcu_mg_new_b12`, log
+  `refer/huzc/runs/huzc_L24_qcu_mg_new_b12.log`.
+- **MG batch=1 full 48-src** job 76262435 (same resource, Elapsed 00:04:22):
+  solve 36.088486 / 37.030757 / 36.648424 / 36.620995 = **146.388662 s**;
+  iterations 33–39; residuals 3.42e-9–5.54e-9 PASS; `native_multi_rhs_kernel=False`.
+  **mrhs batching acceleration on MG = 146.388662/105.014721 = 1.394× (+39.4%)**.
+- **MG t0 batch sweep** (12-src, jobs 76262795/76262896/76262599/76262703/76262128):
+  b1 36.088 (bt0 from full), b2 27.126, b3 26.454, b4 26.109, b6 25.920,
+  b12 25.700 s; iterations 34–35; residuals <=1e-8.
+- **Standalone c128 Clover BiCGStab nonfused batch=12 full 48-src** job
+  76259375 (library `397555…`; baseline code unchanged, same rerun scheduled
+  current lib job 76263401): solve 71.292190+69.831938+69.391245+71.669440 =
+  **282.184813 s**, iterations 574–749, residuals 5.07e-9–9.38e-9 PASS.
+- **Standalone fused c128 t0 batch sweep** (current lib `63a5b648…`):
+  b2 81.709023, b3 80.394694, b4 81.504604, b6 82.679430, b12 84.998852 s;
+  all residual gates PASS, iterations [675,655,681,708,658,621,574,662,675,620,
+  618,580].  Fused path is correct but **slower (~0.83–0.87×)** than nonfused
+  standalone baseline on this 12-single-component-point-source protocol; do
+  not claim positive mrhs acceleration for standalone.
+- **MG vs standalone solve acceleration (48 src)**: MG fused b12 105.015 s vs
+  standalone nonfused b12 282.185 s = **2.69×**; separate from batching gain.
+- **Mixed-precision standalone Clover BiCGStab** (`PYQCU_CLOVER_BISTABCG_MIXED=1`,
+  batch=1, t0, job 76263304, Elapsed 00:01:19): per-source solve 3.987087–
+  6.883176 s, median 4.681297, mean 4.911246, sum 58.934947 (script wall
+  59.485303 s); iterations 582–791, median 679, mean 673.833; residuals
+  4.16e-9–9.19e-9 PASS.  Log `refer/huzc/runs/huzc_L24_qcu_bicg_mixed_b1_t0.log`.
+- Resource ledger (all our jobs 1 node / 2 tasks / 1 CPU/task = 2 CPU / 2 DCU;
+  Slurm Elapsed): 76259271 7:05, 76259375 5:11, 76260726 1:42, 76260810 1:44,
+  76261018 1:45, 76261845 0:11, 76261999 1:43, 76262128 3:36, 76262256 3:43,
+  76262435 4:22, 76262599 2:16, 76262703 2:17, 76262795 2:20, 76262896 2:21,
+  76263069 1:41, 76263133 1:40, 76263169 1:42, 76263217 1:44, 76263304 1:19,
+  76263401 5:06.
+  Failed debug jobs 76258916/76260698/76260949/76261503 all exited without
+  residual jobs.  Queue at task end: only our jobs checked; no residual of ours.
+
+### 13.4 Documentation/skills sync
+
+Updated `AGENTS.md`, `README.md`, `README.zh-CN.md`, `docs/mrhs_shared_setup.md`,
+`docs/{en,zh}/{overview,solvers,usage,production}.md`, `docs/install.md`,
+`skills/pyqcu-cuda/SKILL.md`, `skills/pyqcu-cpp-qcu-python/{SKILL.md,AGENTS.md}`,
+`skills/pyqcu-cpp-qcu/SKILL.md`, `skills/pyqcu-multigrid/SKILL.md`,
+`skills/pyqcu-solver/{SKILL.md,references/facades-20261220.md}`,
+`skills/pyqcu-env-ac9r/SKILL.md`, `skills/pyqcu-env-nsls/references/traps.md`,
+`skills/pyqcu-kupl/references/facades-20261220.md`,
+`skills/pyqcu-three-backend-parity/SKILL.md`, `cpp/kupl/qcu/README.md`,
+`pyqcu/kupl/AGENTS.md`, `refer/huzc/runs/README.md`, and `pyqcu/_mrhs.py`
+docstring.  Monitor taskbook remains `logs/v20261221.txt` (100 s loop; never
+stop; rearm at expiry).
+
+
+### Device-memory accounting across mrhs_batch (L24 2-DCU, 16 GiB/DCU, total 15.984 GiB)
+
+Per-device peak is modeled from the exact fused workspace allocations (bytes are
+freed at the end of each tile/group, so the logged `after_solve` delta only
+captures the PyTorch stack cache that remains allocated; both are listed):
+
+| solver / setting | chunk width (tile=4 MG, tile=12 standalone) | modeled extra peak GiB | modeled total used GiB | logged `after_solve` retained GiB |
+|---|---:|---:|---:|---:|
+| MG batch=1 (single-source fallback) | 1, no fused workspace | n/a | n/a | 0.0008 |
+| MG batch=2 | 2 | 2.887 | 10.684 | 0.376 |
+| MG batch=3 | 3 | 4.331 | 12.128 | 0.537 |
+| MG batch=4 | 4 | 5.775 | 13.572 | 0.693 |
+| MG batch=6 (chunks 4+2) | 4 | 5.775 | 13.572 | 0.693 |
+| MG batch=12 (chunks 4+4+4) | 4 | 5.775 | 13.572 | 0.693 |
+| standalone batch=2 | 2 | 1.315 | 7.672 | 0.343 |
+| standalone batch=3 | 3 | 1.854 | 8.211 | 0.503 |
+| standalone batch=4 | 4 | 2.393 | 8.750 | 0.659 |
+| standalone batch=6 | 6 | 3.471 | 9.828 | 0.975 |
+| standalone batch=12 | 12 | 6.704 | 13.061 | 1.925 |
+| standalone nonfused batch=12 | 1 sequential | ~0 (persistent solver only) | n/a | 0.810 |
+
+- MG fused model per RHS = 29 c128 vectors + 5 half-width float vectors
+  (31.5 x n=2,654,208 complex128 = 1.246 GiB) + c128 halo (0.025 GiB) + fine64
+  float halo (0.012 GiB) + coarse state (0.003 GiB) = 1.286 GiB, plus PyTorch
+  in/out stack 4 x n complex128 = 0.158 GiB => 1.444 GiB per active RHS.
+  `fixed used before solve` = 15.984 - 8.188 = 7.797 GiB.
+- Standalone fused per RHS = 9 c128 vectors (0.356 GiB) + halo (0.025 GiB) +
+  PyTorch stack (0.158 GiB) = 0.539 GiB; plus fixed 2 compact Clover matrices
+  (6 x n complex128 = 0.237 GiB) => `0.539*B + 0.237` GiB per call.
+  `fixed used before solve` = 15.984 - 9.627 = 6.357 GiB.
+- The modeled peak at MG direct B=6 with tile=4 would be 16.46 GiB > 15.984 GiB,
+  so `PYQCU_MRHS_TILE=4` is the safe default; tile 4 chunks fit with ~2.4 GiB
+  headroom.  Standalone `batch=12` leaves ~2.9 GiB headroom.
+- `mixed_precision` standalone batch=1 logged `after_solve` retained 1.435 GiB
+  (c64 mirror/workspace cache; `after_tsrc` 1.479 GiB) and still fits; its
+  per-source timings are in §13.3.  Versus the same-library c128 standalone
+  t0 (`source_seconds` sum 71.146 s, mean 5.929 s; iterations mean 639.4), mixed
+  precision per-source sum 58.935 s / mean 4.911 s is **1.207× faster** on the
+  same 12 single-component point sources (iterations mean 673.8; all PASS).

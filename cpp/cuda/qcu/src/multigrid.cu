@@ -1,7 +1,6 @@
 #include "../include/qcu.h"
 #include "../include/multigrid_quda_setup.h"
 #include "../python/pyqcu.h"
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>

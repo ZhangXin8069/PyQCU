@@ -1815,3 +1815,107 @@ git diff --check
   代码不要探测 `torch.cuda.*`（作业 75745995 即因此崩溃）。
 - 证据：75745941（启动器探测）、75746358（CPU）、75746359（DCU），
   记录 `logs/v2026121402.txt`。
+
+---
+
+## 看门狗阈值速查
+
+| 任务类型 | 健康检查 | 硬终止 | `--time` |
+|---|---|---|---|
+| 单卡冒烟（`init` + 张量运算） | 5 min | 10 min | 15 min |
+| PyQCU `--selftest` | 5 min | 10 min | 15 min |
+| PyQUDA 单进程求解 | 5 min | 10 min | 30 min |
+| QUDA 全量编译（实测 ~75 min） | 10 min | 90 min | 2 h |
+| PyQUDA 扩展构建（实测 ~5 min） | 5 min | 10 min | 30 min |
+
+放宽只在有实测依据时进行，并在作业脚本注释里写明来源与余量倍数；收紧不需依据。
+
+## 误判清单（2026-12-02 实测踩到，勿重复）
+
+1. **在登录节点跑 `pyquda.init()` 得到 `RuntimeError: No devices found`
+   ——这不能作为「QUDA 不可用」的证据。** 登录节点本无 `/dev/kfd`，
+   本技能第 2 条硬约束已写明。正确判据是 `sbatch` 到计算节点后的作业日志
+   （基线见「实测基线」节的 `>>> PyQUDA + QUDA + DCU OK` / `DCU: Z100SM sum = 4.0`）。
+2. **`rocm-smi` 报 `No DRM devices available` 同上是登录节点现象**，
+   不等于 DCU 故障；计算节点上 `rocm-smi --showuse` 正常。
+3. **`pyquda_utils` 必须单独安装，PyQUDA 的 sdist 里没有它。**
+   PyQUDA 0.10.54 的源码包只有 `pyquda/` 与 `pyquda_comm/`；`pyquda_utils`
+   （提供 `pyquda_utils.core` / `.io` 等）是**独立发行包**，版本号与 PyQUDA 对齐：
+
+   ```bash
+   pip install pyquda-utils==0.10.54.post0    # 实测可从 PyPI 直接下载
+   ```
+
+   缺失时的症状：`benchmark_quda_lime_mpi.py` 报
+   `ModuleNotFoundError: No module named 'pyquda_utils'`，回退再报
+   `No module named 'pyquda.core'`（0.10.54 也没有 `pyquda.core`）。
+   本库 15 个文件引用 `pyquda_utils`，所以这不是可选项。
+   **`pyquda_utils` 在 DCU venv（`$PYQUDA_VENV`）与 base 环境都要装**：
+   QUDA 计算用 venv，PyQCU 侧脚本可能用 base。
+
+4. **`import pyquda` 在默认 `python3`（miniforge base）下可用**，但
+   **DCU 计算必须用 `$PYQUDA_VENV/bin/python`**（`~/quda-build/venv-torch`，
+   `include-system-site-packages = true`，里面是 DTK torch 2.1.0 + HIP 5.7）。
+   用错解释器会得到 `torch.cuda.is_available() == False`。
+   **这条已于 2026-12-05 升级为硬约束第 0 条，见本文档开头。**
+
+   **更硬的判据（2026-12-04 实测）**：base 的 torch 是 **CUDA 12.4 轮子**
+   （`2.6.0+cu124`，`torch.version.cuda=12.4`），在 DCU 节点上
+   **`import torch` 就会段错误**——栈顶是
+   `libcudart.so.12` → `libcuda.so.1(dcuGetProcAddress_v2)` → `cuGetProcAddress`，
+   `torch.cuda.device_count()` 触发。这不是「CUDA 不可用」的软失败，是进程级崩溃
+   （作业 74859970 / 74859984，`rc=139`）。所以**任何**要 import torch 的作业
+   （包括 `python -m pyqcu.test --quick`，即便 `--backend cpu`）都必须用
+   `$PYQUDA_VENV/bin/python`。用 base 跑出来的「段错误」不是 PyQCU 的缺陷。
+   venv 侧对应值：`torch 2.1.0`、`torch.version.hip=5.7.24164`。
+5. **`pyquda` 的 C 扩展加载 `libquda.so` 需要 `LD_LIBRARY_PATH` 含
+   `$QUDA_PATH/lib`**，由 `quda_activate_pyquda` 设置；跳过它会 `ImportError`。
+6. **`LD_LIBRARY_PATH` 里不能有 DTK 的 CUDA 兼容层**（`*/dtk-25.04.2/cuda*`，
+   `~/env.sh` 自 `2026-12-03 00:28` 起会加进去）。原因链条是
+   **`libuct_cuda.so.0` 的 `DT_NEEDED` 含 `libcuda.so.1`，而全机唯一的
+   `libcuda.so.1` 就在 DTK 的 CUDA 兼容层里**；它一旦可解析，UCX 的
+   `pml_ucx` 就会在 `MPI_Init` 阶段 `dlopen` 它并调
+   `cuDeviceGetAttribute(124)`，桩不认识该枚举而 `abort(6)`，整个 `srun` step
+   `rc=134`。**这与卡数无关，单卡也一样崩**。
+
+   **运行期的标准解法是 `export UCX_MODULES=-cuda`**（见「✅ 已修复」一节），
+   它比清 `LD_LIBRARY_PATH` 更外科手术式、副作用更小。该兼容层只在构建期需要
+   （给 QCU DCU 后端找 `nvcc`），运行期走 HIP 不需要。
+
+
+## 2026-12-16 显存池/负结果（AC9R）
+
+- 未启用显式 `cudaMemPool`：standalone workspace 缓存使 steady 无分配（≈0）；
+  Legacy-MG 每 solve init/end 约 1.5–4.1 ms（solve 的 0.6–4.1%），池化收益
+  上限 ~4%；探针（作业 75940287）实测默认池 7×21 MiB alloc/free 0.382 ms，
+  ReleaseThreshold=8 GiB 后 0.058 ms/cycle，仅省 0.32 ms（<0.5%）。
+- gfx906 多 rank dslash 内核已约 159 VGPR；融合 Clover epilogue 会让 12 分量
+  局部旋量数组溢出到 208 B private stack 并慢 45–94%，不要在该路径内联 Clover。
+  详见 `logs/v202612162330.txt`。
+
+## 详细历史记录（拆分）
+
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+
+### 2026-12-21 新库 L24 求解器/batch 实测与打包修复（库 `63a5b648…`）
+
+- 新库（`63a5b6489dee0cc9d4959c6eb7801929a366748434d40506667dfbfc65d04d16`）在
+  `run_wilson_batch` 增加 copy-stream overlap + 合并 halo MPI 消息。L24 2-DCU
+  (`grid 1112`, mg `4444`, c128+coarse-c64+fine64, in-run 无 cache, tune cache
+  worktree `data/refer_runs/huzc/L24/qcu_tune.json` winner `fgmres-mu10`)：
+  MG fused b12 48-src solve **105.015 s**（四片 25.700/26.510/26.768/26.037；
+  it 33–37，残差 3.58e-9–5.59e-9 PASS）vs b1 **146.389 s**（36.088/37.031/
+  36.648/36.621；it 33–39），**mrhs batching 1.394×(+39.4%)**；t0 batch 扫描
+  b1/2/3/4/6/12 = 36.088/27.126/26.454/26.109/25.920/25.700 s。
+- 新 CUDA-only `applyCloverBistabCgMultiRhsQcu` standalone fused c128 BiCGStab
+  (ABI 52 total / 10 CUDA-only) 已接入；L24 t0 b2/3/4/6/12 =
+  81.709/80.395/81.505/82.679/84.999 s vs 同库非融合 b12 t0 71.292 s
+  （48-src 282.185 s）；融合正确性 smoke B=12 rel_l2 ~2e-16，但本 L24 12 单分量点源
+  协议下尚未获得正加速（~0.83–0.87×）。MG vs standalone 48-src solve =
+  105.015/282.185 = **2.69×**（算法对照，须与 batching 1.394× 分开）。
+- Mixed-precision standalone BiCGStab (`PYQCU_CLOVER_BISTABCG_MIXED=1`, batch=1,
+  t0, job 76263304) 每源 3.987–6.883 s（中位 4.681 s，mean 4.911 s；sum 58.935 s），
+  迭代 582–791（中位 679，mean 673.8），残差 4.16e-9–9.19e-9 PASS。
+- 打包修复：移除 CUDA TUs 显式 `<algorithm>`（避免 NVIDIA nvcc+GCC12.4
+  `stl_algo.h` 解析失败）并给 `CMakeLists-nv.txt` 加 `CMAKE_CUDA_STANDARD 11`；
+  当前 PyPI 0.3.1 不可覆盖，需后续发布修复。

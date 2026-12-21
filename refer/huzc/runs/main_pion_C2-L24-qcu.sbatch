@@ -49,20 +49,26 @@ echo "=== ref huzc L24 qcu host=$(hostname) job=${SLURM_JOB_ID:-local} nodes=${S
 echo "repo=$REPO lime=$LIME out=$OUT"
 echo "python=$PY"
 echo "libs cuda=$(sha256sum "$PYQCU_CUDA_LIB" | cut -d' ' -f1) kupl=$(sha256sum "$PYQCU_KUPL_LIB" | cut -d' ' -f1)"
+SOLVER="${PYQCU_SOLVER:-multigrid}"
 MRHS_BATCH="${PYQCU_MRHS_BATCH:-12}"
 DTYPE="${PYQCU_DTYPE:-c128}"
 T_LIST="${PYQCU_T_LIST:-0 16 32 48}"
 export PYQCU_MG_COARSE_C64="${PYQCU_MG_COARSE_C64:-1}"
 export PYQCU_MG_FINE64="${PYQCU_MG_FINE64:-1}"
 TUNE_FORCE="${PYQCU_TUNE_FORCE:-1}"
-if [ "$TUNE_FORCE" = "1" ]; then TUNE_FORCE_FLAG="--tune-force"; else TUNE_FORCE_FLAG=""; fi
+if [ "$SOLVER" = "multigrid" ]; then
+  TUNE_ARGS=(--tune-solver --tune-budget 600 --tune-repeat 1 --tune-cache "$TUNE_CACHE")
+  if [ "$TUNE_FORCE" = "1" ]; then TUNE_ARGS+=(--tune-force); fi
+else
+  TUNE_ARGS=(--no-tune-solver)
+fi
 cd "$REPO"
 timeout 3300 srun --mpi=pmix --ntasks=2 --ntasks-per-node=2 --cpus-per-task=1 --gres=dcu:2 --kill-on-bad-exit=1 \
   "$PY" -u -B "$RUNS_DIR/main_pion_C2-qcu.py" \
   --lime "$LIME" --lat $LAT --grid 1 1 1 2 \
   --mass -0.277 --mq -0.277 --csw 1.160920226 --precise 1e-8 --tol 1e-8 \
   --dtype "$DTYPE" --t-list $T_LIST --mom 0 --max-iter 5000 --mrhs-batch "$MRHS_BATCH" \
-  --tune-solver --tune-budget 600 --tune-repeat 1 --tune-cache "$TUNE_CACHE" $TUNE_FORCE_FLAG \
+  --solver "$SOLVER" "${TUNE_ARGS[@]}" \
   --levels 2 --dof 12 20 --mg-grid 4 4 4 4 --min-size 2 \
   --outer fgmres --smoother mr --mu-pre 0 --mu-post 20 \
   --restart 5 --coarse-max-iter 8 --coarse-tol-factor 1e9 \

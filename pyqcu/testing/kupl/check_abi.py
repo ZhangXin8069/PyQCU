@@ -37,6 +37,7 @@ KNOWN_CUDA_ONLY = {
     "applyCloverMultigridPreconditionerEndQcu",
     "applyCloverMultigridGroupSolveQcu",
     "applyCloverMultigridMultiRhsQcu",
+    "applyCloverBistabCgMultiRhsQcu",
     "applyMultigridBuildTransitionStencilQcu",
 }
 

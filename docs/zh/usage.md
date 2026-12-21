@@ -252,7 +252,7 @@ mpirun -np 4 python docs/en/guide/production.py \
 ## 4. 多右端项（MRHS）
 
 根 `pyqcu.mrhs` 对多个源共享一次 setup，并支持在两次运行之间替换输入/输出
-列表属性。原生 CUDA/KUPL 后端的 `mrhs_batch=1` 对每个源使用独立 runtime 事务
+列表属性。原生 CUDA/KUPL 后端的 `mrhs_batch` 默认 `4`；`mrhs_batch=1` 对每个源使用独立 runtime 事务
 （`mode="single_source_fallback"`，
 `batch_grouping="independent_single_source_transactions"`）；`mrhs_batch>1`
 对每组源打开一个持久 `QcuSession`（`mode="mrhs_shared_setup"`，
@@ -269,7 +269,10 @@ mpirun -np 4 python docs/en/guide/production.py \
 `PYQCU_MRHS_FUSED=0`）保持逐源持久组路径
 （`applyCloverMultigridGroupSolveQcu`，单 RHS，
 `native_multi_rhs_kernel=False`）；KUPL 保持 `QcuSession` 内逐源
-`applyCloverMultigridQcu`。
+`applyCloverMultigridQcu`。standalone c128 Clover BiCGStab（`solver="bicgstab"`，
+`levels=1`）在 CUDA `batch>1` 时同样走独立 `applyCloverBistabCgMultiRhsQcu` 融合
+路径（scope 前缀 `standalone_clover_bicgstab_evenpc_fused_`），混合/不支持配置
+保留逐源路径。
 原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`
 （优先解析原生 `clover_multigrid.log` 的 full-operator residual gate，
 `residual_source="native_full_residual_gate"`；日志缺 full residual 的

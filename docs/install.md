@@ -193,3 +193,13 @@ python pyqcu/testing/simple/quda_bistabcg.py --lat 8 8 8 16 --mass 0.05 \
 
 期望 `status=PASS` 且 `true_residual` 在 `atol` 量级；本机 A100-PCIE-40GB 实测
 30 iterations、`1.36e-07`。
+
+## 2026-12-21 CUDA 打包构建修复（NVIDIA nvcc + GCC 12.4）
+
+cu 文件不再显式 `#include <algorithm>`：NVIDIA nvcc 解析 GCC 12.4 libstdc++
+的 `bits/stl_algo.h` 会报 `expected a ";"` 导致 `build-nv.sh`/pip 构建退出 2；
+当前代码仅使用由 `<vector>`/`<string>` 经 `<bits/stl_algobase.h>` 带入的
+`std::min/max/copy/fill`。`cpp/cuda/qcu/CMakeLists-nv.txt` 同步固定
+`CMAKE_CUDA_STANDARD 11`。已发布的 PyPI `pyqcu-0.3.1` 为不可变产物，需要下一次
+发行才能让 pip 用户直接拿到修复；本地增量 DTK 构建已通过，外部 NVIDIA/GCC 12.4
+干净 wheel 验证仍应在发布前执行。

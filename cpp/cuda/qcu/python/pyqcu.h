@@ -78,6 +78,12 @@ void applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in,
                             long long _clover_oo_inv, long long _set_ptrs,
                             long long _params);
 int getCloverBistabCgIterationsQcu(long long _set_ptrs, long long _params);
+int applyCloverBistabCgMultiRhsQcu(
+    long long _fermion_out_batch, long long _fermion_in_batch,
+    long long _iterations_out, long long _relative_out, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params,
+    int n_rhs, int rhs_tile);
 void applyCloverBistabCgDslashQcu(long long _fermion_out, long long _fermion_in,
                                   long long _gauge, long long _clover_ee,
                                   long long _clover_oo,

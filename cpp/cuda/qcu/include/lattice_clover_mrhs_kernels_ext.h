@@ -86,9 +86,12 @@ __global__ void mrhs_axpy_scalar_batch_kernel(LatticeComplex<T> *y,
                                               const LatticeComplex<T> *x,
                                               LatticeComplex<T> alpha,
                                               size_t total) {
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i >= total) return;
-  y[i] += alpha * x[i];
+  const size_t stride =
+      static_cast<size_t>(gridDim.x) * static_cast<size_t>(blockDim.x);
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < total; i += stride) {
+    y[i] += alpha * x[i];
+  }
 }
 
 template <typename T>
@@ -105,9 +108,12 @@ __global__ void mrhs_scale_batch_kernel(LatticeComplex<T> *y,
 template <typename T>
 __global__ void mrhs_scale_scalar_kernel(LatticeComplex<T> *y, T scale,
                                          size_t total) {
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i >= total) return;
-  y[i] = y[i] * scale;
+  const size_t stride =
+      static_cast<size_t>(gridDim.x) * static_cast<size_t>(blockDim.x);
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < total; i += stride) {
+    y[i] = y[i] * scale;
+  }
 }
 
 template <typename T>
@@ -115,9 +121,12 @@ __global__ void mrhs_diff_batch_kernel(LatticeComplex<T> *dst,
                                        const LatticeComplex<T> *a,
                                        const LatticeComplex<T> *b,
                                        size_t total) {
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i >= total) return;
-  dst[i] = a[i] - b[i];
+  const size_t stride =
+      static_cast<size_t>(gridDim.x) * static_cast<size_t>(blockDim.x);
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < total; i += stride) {
+    dst[i] = a[i] - b[i];
+  }
 }
 
 template <typename T>
@@ -126,9 +135,12 @@ __global__ void mrhs_axpy_diff_batch_kernel(LatticeComplex<T> *dst,
                                             const LatticeComplex<T> *other,
                                             LatticeComplex<T> alpha,
                                             size_t total) {
-  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i >= total) return;
-  dst[i] = base[i] - alpha * other[i];
+  const size_t stride =
+      static_cast<size_t>(gridDim.x) * static_cast<size_t>(blockDim.x);
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < total; i += stride) {
+    dst[i] = base[i] - alpha * other[i];
+  }
 }
 
 // x[b] += sum_{k < cols} coeff[b * coeff_stride + k] * zbasis[k][b].
@@ -165,6 +177,124 @@ __global__ void mrhs_coarse_update_batch_kernel(
   x[idx] += a * p[idx];
   x[idx] += o * s[idx];
   r[idx] = s[idx] - o * t[idx];
+}
+
+// Compact Hermitian 6x6 block-diagonal Clover (36 complex/site) batch
+// kernels.  The entry decoding matches compact_clover_entry in
+// clover_dslash_single.cu exactly; these kernels halve the per-site Clover
+// matrix traffic relative to the raw block-diagonal layout in the hot
+// standalone BiCGStab iteration.
+template <typename T>
+__device__ __forceinline__ LatticeComplex<T> mrhs_compact_clover_entry(
+    const LatticeComplex<T> *base, int lat_xyzt, int block, int r, int c) {
+  if (r == c) {
+    const LatticeComplex<T> packed = base[(block * 18 + (r >> 1)) * lat_xyzt];
+    return LatticeComplex<T>((r & 1) ? packed._data.y : packed._data.x,
+                             static_cast<T>(0));
+  }
+  if (r < c) {
+    const int off = 3 + r * 5 - (r * (r - 1)) / 2 + (c - r - 1);
+    return base[(block * 18 + off) * lat_xyzt];
+  }
+  const int off = 3 + c * 5 - (c * (c - 1)) / 2 + (r - c - 1);
+  return base[(block * 18 + off) * lat_xyzt].conj();
+}
+
+template <typename T>
+__global__ void mrhs_clover_compact_give_batch(
+    const LatticeComplex<T> *clover, const LatticeComplex<T> *src,
+    LatticeComplex<T> *dst, int n_rhs, long long vec_stride, int lat_xyzt) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= lat_xyzt) return;
+  for (int b = 0; b < n_rhs; ++b) {
+    const size_t base = static_cast<size_t>(b) *
+                        static_cast<size_t>(vec_stride);
+    const LatticeComplex<T> *sb = src + base;
+    LatticeComplex<T> *db = dst + base;
+    LatticeComplex<T> s[_LAT_SC_];
+    for (int i = 0; i < _LAT_SC_; ++i) s[i] = sb[i * lat_xyzt + idx];
+    for (int row = 0; row < _LAT_SC_; ++row) {
+      const int block = row / 6;
+      const int r = row - block * 6;
+      LatticeComplex<T> value(0.0, 0.0);
+      for (int c = 0; c < 6; ++c) {
+        value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
+                 s[block * 6 + c];
+      }
+      db[row * lat_xyzt + idx] = value;
+    }
+  }
+}
+
+// dest = base_in - scale * (A^{-1} * subtract) in one pass.
+template <typename T>
+__global__ void mrhs_clover_compact_inv_subtract_batch(
+    const LatticeComplex<T> *clover, const LatticeComplex<T> *base_in,
+    const LatticeComplex<T> *subtract, LatticeComplex<T> *dst, T scale,
+    int n_rhs, long long vec_stride, int lat_xyzt) {
+  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= lat_xyzt) return;
+  for (int b = 0; b < n_rhs; ++b) {
+    const size_t base = static_cast<size_t>(b) *
+                        static_cast<size_t>(vec_stride);
+    const LatticeComplex<T> *bb = base_in + base;
+    const LatticeComplex<T> *sub = subtract + base;
+    LatticeComplex<T> *db = dst + base;
+    LatticeComplex<T> s[_LAT_SC_];
+    for (int i = 0; i < _LAT_SC_; ++i) s[i] = sub[i * lat_xyzt + idx];
+    for (int row = 0; row < _LAT_SC_; ++row) {
+      const int block = row / 6;
+      const int r = row - block * 6;
+      LatticeComplex<T> value(0.0, 0.0);
+      for (int c = 0; c < 6; ++c) {
+        value += mrhs_compact_clover_entry<T>(clover + idx, lat_xyzt, block, r, c) *
+                 s[block * 6 + c];
+      }
+      db[row * lat_xyzt + idx] =
+          bb[row * lat_xyzt + idx] - value * scale;
+    }
+  }
+}
+
+// Standalone Clover BiCGStab batch recurrence kernels.  Per-RHS scalar
+// coefficients live in device arrays [n_rhs]; arithmetic order mirrors
+// bistabcg_give_p/s/r_x as closely as a batched kernel allows.
+template <typename T>
+__global__ void mrhs_bicgstab_p_batch_kernel(
+    LatticeComplex<T> *p, const LatticeComplex<T> *r,
+    const LatticeComplex<T> *v, const LatticeComplex<T> *beta,
+    const LatticeComplex<T> *omega, int n_rhs, size_t n) {
+  const int b = blockIdx.y;
+  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || i >= n) return;
+  const size_t idx = static_cast<size_t>(b) * n + i;
+  p[idx] = r[idx] + (p[idx] - v[idx] * omega[b]) * beta[b];
+}
+
+template <typename T>
+__global__ void mrhs_bicgstab_s_batch_kernel(
+    LatticeComplex<T> *s, const LatticeComplex<T> *r,
+    const LatticeComplex<T> *v, const LatticeComplex<T> *alpha,
+    int n_rhs, size_t n) {
+  const int b = blockIdx.y;
+  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || i >= n) return;
+  const size_t idx = static_cast<size_t>(b) * n + i;
+  s[idx] = r[idx] - v[idx] * alpha[b];
+}
+
+template <typename T>
+__global__ void mrhs_bicgstab_rx_batch_kernel(
+    LatticeComplex<T> *r, LatticeComplex<T> *x, const LatticeComplex<T> *p,
+    const LatticeComplex<T> *s, const LatticeComplex<T> *t,
+    const LatticeComplex<T> *alpha, const LatticeComplex<T> *omega,
+    int n_rhs, size_t n) {
+  const int b = blockIdx.y;
+  const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (b >= n_rhs || i >= n) return;
+  const size_t idx = static_cast<size_t>(b) * n + i;
+  r[idx] = s[idx] - t[idx] * omega[b];
+  x[idx] = x[idx] + p[idx] * alpha[b] + s[idx] * omega[b];
 }
 
 template <typename T>
@@ -274,6 +404,51 @@ __global__ void mrhs_dot_pair_batch_kernel(
     const size_t off = static_cast<size_t>(b_idx) * nblocks + blockIdx.x;
     partials0[off] = LatticeComplex<T>(shared0[0].x, shared0[0].y);
     partials1[off] = LatticeComplex<T>(shared1[0].x, shared1[0].y);
+  }
+}
+
+// Two independent batched dots (different left and right operands) with a
+// single block reduction; used for rho=<r_tilde,r> and norm2=<r,r>.
+template <typename T>
+__global__ void mrhs_dot_two_batch_kernel(
+    const LatticeComplex<T> *left0, const LatticeComplex<T> *right0,
+    const LatticeComplex<T> *left1, const LatticeComplex<T> *right1,
+    LatticeComplex<T> *partials0, LatticeComplex<T> *partials1, int n,
+    int nblocks, int n_rhs) {
+  using complex_data = typename LatticeComplex<T>::_data_type;
+  __shared__ complex_data shared0[256];
+  __shared__ complex_data shared1[256];
+  const int b_idx = blockIdx.y;
+  const int tid = threadIdx.x;
+  const size_t off = static_cast<size_t>(b_idx) * static_cast<size_t>(n);
+  const LatticeComplex<T> *l0 = left0 + off;
+  const LatticeComplex<T> *r0 = right0 + off;
+  const LatticeComplex<T> *l1 = left1 + off;
+  const LatticeComplex<T> *r1 = right1 + off;
+  LatticeComplex<T> sum0(0.0, 0.0), sum1(0.0, 0.0);
+  for (int i = blockIdx.x * blockDim.x + tid; i < n;
+       i += nblocks * blockDim.x) {
+    sum0 += l0[i].conj() * r0[i];
+    sum1 += l1[i].conj() * r1[i];
+  }
+  shared0[tid].x = sum0.real();
+  shared0[tid].y = sum0.imag();
+  shared1[tid].x = sum1.real();
+  shared1[tid].y = sum1.imag();
+  __syncthreads();
+  for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+    if (tid < s) {
+      shared0[tid].x += shared0[tid + s].x;
+      shared0[tid].y += shared0[tid + s].y;
+      shared1[tid].x += shared1[tid + s].x;
+      shared1[tid].y += shared1[tid + s].y;
+    }
+    __syncthreads();
+  }
+  if (tid == 0) {
+    const size_t poff = static_cast<size_t>(b_idx) * nblocks + blockIdx.x;
+    partials0[poff] = LatticeComplex<T>(shared0[0].x, shared0[0].y);
+    partials1[poff] = LatticeComplex<T>(shared1[0].x, shared1[0].y);
   }
 }
 

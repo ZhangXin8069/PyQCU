@@ -59,7 +59,7 @@ PYQCU_BUILD_BACKEND=cuda pip install pyqcu                        # KUPL + CUDA/
 
 | 快捷入口 | 用途 |
 |---|---|
-| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`；CUDA c128 两层混合层级 `batch>1` 走融合多右端入口 `applyCloverMultigridMultiRhsQcu`（融合 Wilson/Clover/fine64-MR/FGMRES/向量内核；粗层 BiCGStab 向量/点积批量融合、逐列粗 dslash/halo）；不支持配置保持持久原生 MG 对象复用、逐源单 RHS；`last_report` 如实记录 `native_multi_rhs_kernel` 范围） |
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`；CUDA c128 两层混合层级 `batch>1` 走融合多右端入口 `applyCloverMultigridMultiRhsQcu`（融合 Wilson/Clover/fine64-MR/FGMRES/向量内核；粗层 BiCGStab 向量/点积批量融合、逐列粗 dslash/halo），standalone c128 Clover BiCGStab `batch>1` 走 CUDA-only `applyCloverBistabCgMultiRhsQcu`（compact Clover/halo-overlap 批量 Wilson/向量/点积内核，报告记录独立 scope）；不支持配置保持持久原生 MG 对象复用、逐源单 RHS；`last_report` 如实记录 `native_multi_rhs_kernel` 范围） |
 | `pyqcu.matvec` / `pyqcu.dirac_matvec` | 完整 Wilson-Clover dslash，`backend="torch"|"kupl"|"cuda"` |
 | `pyqcu.laplace_matvec` | 三维规范协变 Laplacian，三端可选 |
 | `pyqcu.laplace_eigen` | 多 batch 三维 Laplacian 本征对，三端可选 |

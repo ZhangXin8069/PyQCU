@@ -521,3 +521,25 @@ subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列�
 缓冲、lonv permuted send-pack、跳过二次 block ortho（资产差 ~1e-12）、mpi4py
 Alltoallw datatype（Open MPI 5 拒绝）、lonv 非阻塞 Isend/Irecv。完整证据与分相
 时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
+
+---
+
+## 2026-12-16 AC9R 后续优化负结果与内存池评估（避免重复）
+
+- 多 rank `wilson_dslash_inside`/`recv` 融合 Clover epilogue：迭代不变，但
+  L24 r4 full/mixed/c64 墙钟 +94%/+45%/+52%；gfx906 元数据 12 分量局部旋量
+  数组溢出 208 B private stack（recv VGPR 83→122–253），全展开/宏化/宏
+  pragma 未消栈；已回退，保持 split Clover 内核。
+- MG fine Clover compact 绑定：quick gate 30/30，L24/L32/L48 收益 −1.2%~+0.3%
+  噪声级、c64 真残差漂移 13%、L48 +764 MB 风险，已回退。
+- 多 rank BiCGStab 真残差核验 / `PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 4/16/64：
+  迭代数不变，只增开销，已回退；L48 26 vs QUDA 22 it 非停止判据问题。
+- 显存池：未显式用 `cudaMemPool*`；standalone `SolverWorkspace` /
+  `MixedMirrorWorkspace` 已缓存，steady 无分配（≈0）；MG init/end 1.5–4.1 ms
+  （0.6–4.1%），探针实测 ReleaseThreshold=8 GiB 仅把 7×21 MiB alloc/free
+  从 0.382 降到 0.058 ms/cycle（省 0.32 ms，<0.5%），优先持久 MG workspace。
+  详见 `logs/v202612162330.txt`。
+
+## 详细历史记录（拆分）
+
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

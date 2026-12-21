@@ -17,8 +17,9 @@ group of right-hand sides:
      process grid; every local tensor must match ``whole // grid``;
    * ``qcu_verbose``, ``mrhs_verbose`` and ``mrhs_batch`` — verbosity and the
      source-group size (must be a divisor of the current input list length).
-     ``mrhs_batch=1`` runs one independent runtime transaction per source
-     (``mode="single_source_fallback"``); ``mrhs_batch>1`` opens one
+     ``mrhs_batch`` defaults to 4 and must divide the current input list
+     length; ``mrhs_batch=1`` runs one independent runtime transaction per
+     source (``mode="single_source_fallback"``), while ``mrhs_batch>1`` opens one
      persistent ``QcuSession`` per group (``mode="mrhs_shared_setup"``,
      ``batch_grouping="shared_qcu_session_per_group"``).  On CUDA that group
      also initializes one persistent native ``LatticeCloverMultigrid`` object
@@ -39,6 +40,14 @@ group of right-hand sides:
      and coarse workspace; released by the End entry) with
      ``native_multi_rhs_kernel=False``.  KUPL keeps one
      ``applyCloverMultigridQcu`` call per source inside the session.
+     Standalone CUDA c128 Clover BiCGStab (``solver="bicgstab"``,
+     ``levels=1``) with ``mrhs_batch>1`` routes through the CUDA-only fused
+     entry ``applyCloverBistabCgMultiRhsQcu`` (compact block-diagonal Clover,
+     halo-overlapped batch Wilson hopping, batch BiCGStab vectors/dots and
+     per-RHS full-operator residual); its row scope begins with
+     ``standalone_clover_bicgstab_evenpc_fused_``.  Mixed-precision, odd-only
+     and non-CUDA configurations keep the persistent per-source standalone
+     path.
 
 2. :meth:`mrhs.init` (no arguments) initializes the solver once.  Torch uses
    the public Legacy-MG hierarchy (full field, or compact parity with
@@ -261,10 +270,17 @@ class _NativeMrhsAdapter:
                          self.local_shape[3] // 2)
         self._compact_rhs = torch.empty(
             compact_shape, dtype=dtype, device=device)
+        self._compact_out = torch.empty(
+            compact_shape, dtype=dtype, device=device)
+        self._full_out = torch.empty(
+            (4, 3, *self.local_shape), dtype=dtype, device=device)
         self._compact_solution: Any = None
         self._verify_ax: Any = None
         self._has_solution = False
         self._closed = False
+        self._batch_session: Any = None
+        self._group_mode = False
+        self._group_started = False
         self._comm: Any = None
         try:
             from mpi4py import MPI as _MPI
@@ -274,8 +290,185 @@ class _NativeMrhsAdapter:
         except Exception:
             self._comm = None
 
+    def begin_batch(self, *, grouped: bool) -> None:
+        """Open one persistent native transaction for a standalone source group."""
+        if not grouped or self._closed:
+            return
+        params = self.runtime.params
+        self.runtime.argv[self.define._ATOL_] = self.atol
+        params[self.define._MAX_ITER_] = self.max_iter
+        params[self.define._SET_PLAN_] = self.define._SET_PLAN1_
+        params[self.define._PARITY_] = 0
+        params[self.define._MG_USE_INIT_GUESS_] = 0
+        session = self.runtime.session()
+        session.__enter__()
+        self._batch_session = session
+        self._group_mode = True
+        self._group_started = False
+
+    def end_batch(self) -> None:
+        session = self._batch_session
+        self._batch_session = None
+        self._group_mode = False
+        self._group_started = False
+        if session is not None:
+            session.__exit__(None, None, None)
+
+    def fused_batch_available(self) -> bool:
+        """Return True for the CUDA c128 fused standalone BiCGStab path."""
+        if self._closed or self.backend != "cuda":
+            return False
+        if str(self.dtype) != "torch.complex128":
+            return False
+        if os.environ.get("PYQCU_MRHS_FUSED", "1").lower() in (
+                "0", "false", "off", "no"):
+            return False
+        if os.environ.get("PYQCU_BISTABCG_ODD_ONLY") is not None:
+            return False
+        mixed = os.environ.get("PYQCU_CLOVER_BISTABCG_MIXED", "")
+        if mixed not in ("", "0"):
+            return False
+        if os.environ.get("PYQCU_CLOVER_BISTABCG_SYMMETRIC") == "0":
+            return False
+        operator = self.operator
+        if operator is None or getattr(operator, "_clover_assets", None) is None:
+            return False
+        return True
+
+    def solve_batch(self, sources: list[Any], outputs: list[Any], *,
+                    source_indices: list[int], batch_index: int,
+                    tolerance: float) -> list[dict[str, Any]]:
+        """Solve a group through ``applyCloverBistabCgMultiRhsQcu``."""
+        if not self.fused_batch_available():
+            raise RuntimeError("fused standalone BiCGStab path is not available")
+        session = self._batch_session
+        if session is None:
+            raise RuntimeError("standalone solve_batch requires begin_batch")
+        count = len(sources)
+        if len(outputs) != count or len(source_indices) != count:
+            raise RuntimeError("solve_batch input/output/index length mismatch")
+        try:
+            tile = int(os.environ.get("PYQCU_MRHS_TILE", "12"))
+        except ValueError:
+            tile = 12
+        tile = max(1, min(tile, count))
+        # Bound the native [9 vectors]*B + [4 parity blocks]*B allocation by
+        # currently free device memory; leave 1.4 GiB for runtime/control.
+        try:
+            free_bytes, _total = self.torch.cuda.mem_get_info(self.device)
+            n_vec = int(self._compact_rhs[0].numel())
+            per_rhs = 13 * int(n_vec) * 16
+            avail = max(0, int(free_bytes) - int(1.4 * (1 << 30)))
+            tile = max(1, min(tile, avail // max(1, per_rhs)))
+        except Exception:
+            pass
+        compact_inner = tuple(int(v) for v in self._compact_rhs.shape[1:])
+        operator = self.operator
+        gauge = operator.gauge
+        ce, co, cei, coi = operator._clover_assets
+        runtime = session.runtime
+        require_ready = getattr(session, "_require_ready", None)
+        qcu_module = runtime._qcu()
+        rows: list[dict[str, Any]] = []
+        for chunk_start in range(0, count, tile):
+            chunk_count = min(tile, count - chunk_start)
+            chunk_sources = sources[chunk_start:chunk_start + chunk_count]
+            started = perf_counter()
+            in_stack = self.torch.empty(
+                (2, chunk_count, *compact_inner),
+                dtype=self.dtype, device=self.device)
+            for offset, src in enumerate(chunk_sources):
+                self.tools.oooxyzt2poooxyzt(src, out=self._compact_rhs)
+                in_stack[0, offset].copy_(self._compact_rhs[0])
+                in_stack[1, offset].copy_(self._compact_rhs[1])
+            out_stack = self.torch.empty_like(in_stack)
+            iterations_cpu = self.torch.empty(
+                (chunk_count,), dtype=self.torch.int32, device="cpu")
+            relative_cpu = self.torch.empty(
+                (chunk_count,), dtype=self.torch.float64, device="cpu")
+            if require_ready is not None:
+                require_ready()
+            if session.poisoned:
+                raise RuntimeError(
+                    f"QCU session is poisoned: {session._poison_reason}")
+            self.torch.cuda.synchronize(self.device)
+            status = qcu_module.applyCloverBistabCgMultiRhsQcu(
+                out_stack, in_stack, iterations_cpu, relative_cpu,
+                gauge, ce, co, cei, coi, runtime.set_ptrs, runtime.params,
+                int(chunk_count), int(chunk_count))
+            self.torch.cuda.synchronize(self.device)
+            if status is not None and int(status) != 0:
+                raise RuntimeError(
+                    "applyCloverBistabCgMultiRhsQcu failed with status "
+                    f"{int(status)}")
+            self._group_started = True
+            elapsed = perf_counter() - started
+            per_source_seconds = elapsed / float(chunk_count)
+            for offset in range(chunk_count):
+                out_index = chunk_start + offset
+                self._compact_out[0].copy_(out_stack[0, offset])
+                self._compact_out[1].copy_(out_stack[1, offset])
+                self.tools.poooxyzt2oooxyzt(
+                    self._compact_out, out=outputs[out_index])
+                iterations = int(iterations_cpu[offset].item())
+                relative = float(relative_cpu[offset].item())
+                row: dict[str, Any] = {
+                    "source_index": int(source_indices[out_index]),
+                    "batch_index": int(batch_index),
+                    "seconds": float(per_source_seconds),
+                    "batch_seconds": float(elapsed),
+                    "iterations": iterations,
+                    "vcycles": None,
+                    "relative_residual": relative,
+                    "independent_relative_residual": None,
+                    "native_full_relative_residual": relative,
+                    "native_relative_residual": relative,
+                    "residual_source": "native_batch_full_residual_gate",
+                    "preconditioner_gate_events": 0,
+                    "stop_reason": "native_batch_bicgstab",
+                    "native_residual": None,
+                    "converged": bool(math.isfinite(relative)
+                                      and relative <= float(tolerance)),
+                    "fused_multi_rhs_kernel": True,
+                    "fused_rhs_width": int(chunk_count),
+                    "fused_rhs_total": int(count),
+                    "fused_multi_rhs_scope": (
+                        "standalone_clover_bicgstab_evenpc_fused_"
+                        "wilson_clover_vector_dot_reconstruct_"
+                        "true_residual"),
+                    "native_group_solver": "native_CloverBistabCg_fused_batch",
+                }
+                rows.append(row)
+            del in_stack, out_stack, iterations_cpu, relative_cpu
+        return rows
+
     def solve(self, source: Any) -> Any:
         self.tools.oooxyzt2poooxyzt(source, out=self._compact_rhs)
+        if self._batch_session is not None:
+            session = self._batch_session
+            self._compact_out.zero_()
+            gauge = self.operator.gauge
+            ce, co, cei, coi = self.operator._clover_assets
+            session("applyCloverBistabCgQcu", self._compact_out,
+                    self._compact_rhs, gauge, ce, co, cei, coi)
+            iterations = session.read("getCloverBistabCgIterationsQcu")
+            expanded = self.torch.empty(
+                (4, 3, *self.local_shape), dtype=self.dtype, device=self.device)
+            self.tools.poooxyzt2oooxyzt(self._compact_out, out=expanded)
+            self._compact_solution = self._compact_out
+            self._has_solution = True
+            self.last_solve_report = {
+                "backend": self.backend,
+                "variant": "native_standalone_grouped",
+                "iterations": int(iterations) if iterations is not None else None,
+                "converged": None,
+                "native_relative_residual": None,
+                "relative_true_residual": None,
+                "relative_residual": None,
+                "stop_reason": "native_group_solve",
+                "report_source": "native_getter",
+            }
+            return expanded
         result = self.Krylov(
             backend=self.backend, method="bicgstab", operator=self.operator,
             control=self.BiCGStabControl(
@@ -322,7 +515,8 @@ class _NativeMrhsAdapter:
         relative, absolute = _independent_residual(
             self.runtime, qcu_module, self.define, gauge_compact, clover,
             self._compact_solution, self._compact_rhs, torch=self.torch,
-            comm=self._comm, ax_scratch=self._verify_ax)
+            session=self._batch_session, comm=self._comm,
+            ax_scratch=self._verify_ax)
         report = dict(self.last_solve_report)
         report["native_relative_residual"] = (
             report.get("native_relative_residual")
@@ -339,13 +533,16 @@ class _NativeMrhsAdapter:
         return report
 
     def close(self) -> None:
-        # QcuRuntime uses per-call transactions; dropping the adapter and
-        # operator references releases the native Clover assets.
+        # Drop the adapter/operator references; the persistent session (if
+        # still open) is ended by the caller's end_batch in a finally block.
         self.operator = None
         self.runtime = None
         self._compact_rhs = None
+        self._compact_out = None
+        self._full_out = None
         self._compact_solution = None
         self._verify_ax = None
+        self._batch_session = None
         self._closed = True
 
 
@@ -801,7 +998,7 @@ class mrhs:
             mrhs_verbose: Any = False,
             *,
             local_fermion_in_list_in_SCxyzt: Any = None,
-            mrhs_batch: int = 1,
+            mrhs_batch: int = 4,
             backend: str = "torch",
             mass: float | None = 0.05,
             csw: float = 1.0,
@@ -1945,6 +2142,25 @@ class mrhs:
                          for row in rows)
         fused_widths = [int(row.get("fused_rhs_width") or 0)
                         for row in rows if row.get("fused_rhs_width")]
+        fused_scopes = []
+        for row in rows:
+            scope = (row.get("fused_multi_rhs_scope")
+                     or row.get("native_multi_rhs_scope"))
+            if scope and scope not in fused_scopes:
+                fused_scopes.append(scope)
+        row_solvers = [row.get("native_group_solver") for row in rows
+                       if row.get("native_group_solver")]
+        if hasattr(self._solver, "_group_solver_used"):
+            native_group_solver = (
+                ("persistent_LatticeCloverMultigrid_fused_batch"
+                 if fused_used else "persistent_LatticeCloverMultigrid")
+                if (fused_used or getattr(
+                    self._solver, "_group_solver_used", False))
+                else "per_call_applyCloverMultigridQcu")
+        elif row_solvers:
+            native_group_solver = row_solvers[-1]
+        else:
+            native_group_solver = None
         self._last_report = {
             "backend": self.backend,
             "mode": mode,
@@ -1958,17 +2174,10 @@ class mrhs:
                 "fused_multi_rhs_kernel" if fused_used
                 else "per_source_single_rhs"),
             "native_multi_rhs_scope": (
-                "fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;"
-                "coarse_bicgstab_vector_dots_batched_"
-                "dslash_halo_per_column" if fused_used else None),
+                ";".join(fused_scopes) if fused_used and fused_scopes
+                else None),
             "native_rhs_tile": (max(fused_widths) if fused_widths else None),
-            "native_group_solver": (
-                ("persistent_LatticeCloverMultigrid_fused_batch"
-                 if fused_used else "persistent_LatticeCloverMultigrid")
-                if (fused_used or getattr(
-                    self._solver, "_group_solver_used", False))
-                else "per_call_applyCloverMultigridQcu")
-                if hasattr(self._solver, "_group_solver_used") else None,
+            "native_group_solver": native_group_solver,
             "seconds": float(elapsed),
             "sources": rows,
         }

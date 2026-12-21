@@ -55,6 +55,7 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
         "applyCloverMultigridPreconditionerEndQcu",
         "applyCloverMultigridGroupSolveQcu",
         "applyCloverMultigridMultiRhsQcu",
+        "applyCloverBistabCgMultiRhsQcu",
         "applyMultigridBuildTransitionStencilQcu",
     }
     assert len(kupl_names) == 42

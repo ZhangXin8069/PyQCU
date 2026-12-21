@@ -130,7 +130,7 @@ for the complex phase structure used by the Clover matrix.
 
 ## Implemented operations
 
-The header exports 42 CUDA-compatible QCU ABI entry names (49 CUDA names minus 7 CUDA-only entries), and all 42 now have real
+The header exports 42 CUDA-compatible QCU ABI entry names (52 CUDA names minus 10 CUDA-only entries), and all 42 now have real
 CPU implementations.
 
 - `applyInitQcu`, `applyEndQcu`

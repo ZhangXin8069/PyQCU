@@ -264,7 +264,7 @@ sites starts independent singleton MPI processes.
 
 Root `pyqcu.mrhs` shares one setup across a source batch and supports
 replacing the input/output list attributes between runs.  On the native
-CUDA/KUPL backends, `mrhs_batch=1` uses one independent runtime transaction per
+CUDA/KUPL backends, `mrhs_batch` defaults to `4`; `mrhs_batch=1` uses one independent runtime transaction per
 source (`mode="single_source_fallback"`,
 `batch_grouping="independent_single_source_transactions"`), while
 `mrhs_batch>1` opens one persistent `QcuSession` per group
@@ -284,7 +284,12 @@ and `native_rhs_tile`.  Unsupported configurations (or
 `PYQCU_MRHS_FUSED=0`) keep the persistent per-source group path
 (`applyCloverMultigridGroupSolveQcu`, single-RHS;
 `native_multi_rhs_kernel=False`), and KUPL keeps one
-`applyCloverMultigridQcu` call per source inside the session.  Native MG per-source
+`applyCloverMultigridQcu` call per source inside the session.  Standalone c128
+Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` similarly uses
+CUDA-only `applyCloverBistabCgMultiRhsQcu` on CUDA
+(`native_multi_rhs_scope="standalone_clover_bicgstab_evenpc_fused_..."`), with
+the same persistent per-source fallback for mixed/unsupported configurations.
+Native MG per-source
 `last_report` rows carry `iterations`, `relative_residual` (preferring the
 native full-operator residual gate parsed from the log,
 `residual_source="native_full_residual_gate"`; only outer modes without a

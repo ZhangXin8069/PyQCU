@@ -521,7 +521,11 @@ FGMRES/向量 kernel 一起求解，粗层仍按活跃 RHS 调用既有已验证
 `batch_kernel_granularity="fused_multi_rhs_kernel"`、`native_multi_rhs_scope`
 与 `native_rhs_tile`。不支持配置或 `PYQCU_MRHS_FUSED=0` 保持逐源
 `applyCloverMultigridGroupSolveQcu`（`native_multi_rhs_kernel=False`），KUPL 仍
-逐源调 `applyCloverMultigridQcu`。每源报告迭代数与全算符残差，并支持
+逐源调 `applyCloverMultigridQcu`。standalone c128 Clover BiCGStab
+（`solver="bicgstab"`，`levels=1`）的 CUDA `batch>1` 走融合入口
+`applyCloverBistabCgMultiRhsQcu`（compact Clover、halo-overlap 批量
+Wilson/向量/点积内核，报告独立 scope），混合/不支持配置保留逐源求解。
+每源报告迭代数与全算符残差，并支持
 `m.tune_solver(source)` 调优 outer/mu_pre/mu_post。带批量 HDF5 输出与
 `--compare-sequential` 计时的完整源码程序 `guide/mrhs.py` 仍保留。历史
 `shared setup vs fresh-per-source` 数字只表示 setup 摊销，不是批量内核加速。

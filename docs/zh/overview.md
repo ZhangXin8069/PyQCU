@@ -55,7 +55,7 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   修复小 local 体积越界；parity 布局工具增加掩码缓存与 `out=` 预分配复用；原生
   Laplacian 会话可直接写入调用方输出张量。
 * **KUPL ABI**：新增 `applyCloverDiracQcu` 薄封装（复用
-  `LatticeSet::clover_full_apply`，无新内核）；42 个 CUDA 兼容符号、7 个 CUDA-only。
+  `LatticeSet::clover_full_apply`，无新内核）；42 个 CUDA 兼容符号、10 个 CUDA-only。
 
 ## 0.2.0 更新要点
 

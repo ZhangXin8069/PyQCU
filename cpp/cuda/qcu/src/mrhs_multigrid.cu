@@ -1,8 +1,8 @@
 #include "../include/qcu.h"
 #include "../include/lattice_clover_mrhs_kernels.h"
 #include "../include/lattice_clover_mrhs_kernels_ext.h"
+#include "../include/lattice_clover_mrhs_standalone.h"
 #include "../python/pyqcu.h"
-#include <algorithm>
 #include <complex>
 #include <cstring>
 #include <stdexcept>
@@ -43,6 +43,9 @@ struct HaloWorkspace {
   void *host_sF[_DIM_] = {nullptr, nullptr, nullptr, nullptr};
   void *host_rB[_DIM_] = {nullptr, nullptr, nullptr, nullptr};
   void *host_rF[_DIM_] = {nullptr, nullptr, nullptr, nullptr};
+  cudaEvent_t ev_send = nullptr;
+  cudaEvent_t ev_d2h = nullptr;
+  cudaEvent_t ev_h2d = nullptr;
 
   void ensure(LatticeSet<T> *s, int nr) {
     if (set == s && alloc_rhs >= nr) {
@@ -78,6 +81,14 @@ struct HaloWorkspace {
       checkCudaErrors(cudaMallocHost(&host_rB[d], bytes));
       checkCudaErrors(cudaMallocHost(&host_rF[d], bytes));
     }
+    if (ev_send == nullptr) {
+      checkCudaErrors(cudaEventCreateWithFlags(&ev_send,
+                                               cudaEventDisableTiming));
+      checkCudaErrors(cudaEventCreateWithFlags(&ev_d2h,
+                                               cudaEventDisableTiming));
+      checkCudaErrors(cudaEventCreateWithFlags(&ev_h2d,
+                                               cudaEventDisableTiming));
+    }
   }
 
   void free() {
@@ -93,6 +104,9 @@ struct HaloWorkspace {
       dev_sB[d] = dev_sF[d] = dev_rB[d] = dev_rF[d] = nullptr;
       host_sB[d] = host_sF[d] = host_rB[d] = host_rF[d] = nullptr;
     }
+    if (ev_send != nullptr) { cudaEventDestroy(ev_send); ev_send = nullptr; }
+    if (ev_d2h != nullptr) { cudaEventDestroy(ev_d2h); ev_d2h = nullptr; }
+    if (ev_h2d != nullptr) { cudaEventDestroy(ev_h2d); ev_h2d = nullptr; }
     alloc_rhs = 0;
     n_rhs = 0;
     set = nullptr;
@@ -181,66 +195,65 @@ void run_wilson_batch(LatticeSet<T> *set, void *gauge, void *out_batch,
                 gauge, src, device_params, sb, sf);
     }
   }
+  // Record when the send kernels have produced the halo buffers, then run
+  // the interior kernel on the main stream while the D2H copy, blocking MPI
+  // exchange and H2D copy execute on the dedicated copy stream.  This mirrors
+  // LatticeWilsonDslash::run_mpi's 2026-12-16 overlap and keeps the arithmetic
+  // and kernel order unchanged (all data kernels remain on the main stream).
+  checkCudaErrors(cudaEventRecord(halo.ev_send, stream));
+  cudaStream_t copy_stream = set->stream_dims[0];
   wilson_dslash_inside_batch<T>
       <<<set->gridDim, set->blockDim, 0, stream>>>(
           gauge, const_cast<void *>(in_batch), out_batch, device_params,
           n_rhs, n_vec);
   check_kernel_error<T>();
-  // Copy the forward/backward send buffers for all active directions.
+  checkCudaErrors(cudaStreamWaitEvent(copy_stream, halo.ev_send, 0));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
     const size_t bytes = static_cast<size_t>(n_rhs) *
                          static_cast<size_t>(halo.stride_bytes[d]);
     checkCudaErrors(cudaMemcpyAsync(halo.host_sB[d], halo.dev_sB[d], bytes,
-                                    cudaMemcpyDeviceToHost, stream));
+                                    cudaMemcpyDeviceToHost, copy_stream));
     checkCudaErrors(cudaMemcpyAsync(halo.host_sF[d], halo.dev_sF[d], bytes,
-                                    cudaMemcpyDeviceToHost, stream));
+                                    cudaMemcpyDeviceToHost, copy_stream));
   }
-  checkCudaErrors(cudaStreamSynchronize(stream));
-  std::vector<MPI_Request> requests;
-  requests.reserve(16 * n_rhs);
+  checkCudaErrors(cudaEventRecord(halo.ev_d2h, copy_stream));
+  // Only the D2H staging copies must finish before host MPI reads them; the
+  // interior kernel continues concurrently on the main stream.
+  checkCudaErrors(cudaEventSynchronize(halo.ev_d2h));
+  MPI_Request requests[4 * _DIM_];
+  int nreq = 0;
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
     const int nb_b = set->move_wards[b_idx[d]];
     const int nb_f = set->move_wards[f_idx[d]];
-    for (int b = 0; b < n_rhs; ++b) {
-      const size_t off = static_cast<size_t>(b) *
-                         static_cast<size_t>(halo.stride_bytes[d]);
-      void *send_b = static_cast<char *>(halo.host_sB[d]) + off;
-      void *send_f = static_cast<char *>(halo.host_sF[d]) + off;
-      void *recv_b = static_cast<char *>(halo.host_rB[d]) + off;
-      void *recv_f = static_cast<char *>(halo.host_rF[d]) + off;
-      const int tag_b = b_idx[d] + 16 * b;
-      const int tag_f = f_idx[d] + 16 * b;
-      MPI_Request r0, r1, r2, r3;
-      check_mpi(_MPI_Irecv<T>(recv_f, counts[d], nb_f, tag_b,
-                              MPI_COMM_WORLD, &r0));
-      check_mpi(_MPI_Irecv<T>(recv_b, counts[d], nb_b, tag_f,
-                              MPI_COMM_WORLD, &r1));
-      check_mpi(_MPI_Isend<T>(send_b, counts[d], nb_b, tag_b,
-                              MPI_COMM_WORLD, &r2));
-      check_mpi(_MPI_Isend<T>(send_f, counts[d], nb_f, tag_f,
-                              MPI_COMM_WORLD, &r3));
-      requests.push_back(r0);
-      requests.push_back(r1);
-      requests.push_back(r2);
-      requests.push_back(r3);
-    }
+    const int count_total = n_rhs * counts[d];
+    const int tag_b = b_idx[d];
+    const int tag_f = f_idx[d];
+    check_mpi(_MPI_Irecv<T>(halo.host_rF[d], count_total, nb_f, tag_b,
+                            MPI_COMM_WORLD, &requests[nreq++]));
+    check_mpi(_MPI_Irecv<T>(halo.host_rB[d], count_total, nb_b, tag_f,
+                            MPI_COMM_WORLD, &requests[nreq++]));
+    check_mpi(_MPI_Isend<T>(halo.host_sB[d], count_total, nb_b, tag_b,
+                            MPI_COMM_WORLD, &requests[nreq++]));
+    check_mpi(_MPI_Isend<T>(halo.host_sF[d], count_total, nb_f, tag_f,
+                            MPI_COMM_WORLD, &requests[nreq++]));
   }
-  if (!requests.empty()) {
-    check_mpi(MPI_Waitall(static_cast<int>(requests.size()), requests.data(),
-                          MPI_STATUSES_IGNORE));
-  }
+  if (nreq > 0)
+    check_mpi(MPI_Waitall(nreq, requests, MPI_STATUSES_IGNORE));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
     const size_t bytes = static_cast<size_t>(n_rhs) *
                          static_cast<size_t>(halo.stride_bytes[d]);
     checkCudaErrors(cudaMemcpyAsync(halo.dev_rB[d], halo.host_rB[d], bytes,
-                                    cudaMemcpyHostToDevice, stream));
+                                    cudaMemcpyHostToDevice, copy_stream));
     checkCudaErrors(cudaMemcpyAsync(halo.dev_rF[d], halo.host_rF[d], bytes,
-                                    cudaMemcpyHostToDevice, stream));
+                                    cudaMemcpyHostToDevice, copy_stream));
   }
-  checkCudaErrors(cudaStreamSynchronize(stream));
+  checkCudaErrors(cudaEventRecord(halo.ev_h2d, copy_stream));
+  // Receive kernels on the main stream wait for the H2D copies (and, by
+  // main-stream order, for the interior kernel).
+  checkCudaErrors(cudaStreamWaitEvent(stream, halo.ev_h2d, 0));
   for (int d = 0; d < _DIM_; ++d) {
     if (!comm[d]) continue;
     for (int b = 0; b < n_rhs; ++b) {
@@ -375,6 +388,58 @@ void batch_dot_pair_host(LatticeComplex<T> *partials0,
 }
 
 template <typename T>
+void batch_dot_two_host(LatticeComplex<T> *partials0,
+                        LatticeComplex<T> *partials1,
+                        LatticeComplex<T> *result0,
+                        LatticeComplex<T> *result1,
+                        const LatticeComplex<T> *left0,
+                        const LatticeComplex<T> *right0,
+                        const LatticeComplex<T> *left1,
+                        const LatticeComplex<T> *right1, int n, int n_rhs,
+                        int nblocks, cudaStream_t stream,
+                        std::vector<std::complex<T> > &out0,
+                        std::vector<std::complex<T> > &out1) {
+  dim3 grid(nblocks, n_rhs);
+  mrhs_dot_two_batch_kernel<T><<<grid, 256, 0, stream>>>(
+      left0, right0, left1, right1, partials0, partials1, n, nblocks, n_rhs);
+  mrhs_dot_pair_reduce_batch_kernel<T><<<n_rhs, 256, 0, stream>>>(
+      partials0, partials1, result0, result1, nblocks, n_rhs);
+  check_kernel_error<T>();
+  std::vector<LatticeComplex<T> > h0(n_rhs), h1(n_rhs);
+  checkCudaErrors(cudaMemcpyAsync(h0.data(), result0,
+                                  n_rhs * sizeof(LatticeComplex<T>),
+                                  cudaMemcpyDeviceToHost, stream));
+  checkCudaErrors(cudaMemcpyAsync(h1.data(), result1,
+                                  n_rhs * sizeof(LatticeComplex<T>),
+                                  cudaMemcpyDeviceToHost, stream));
+  checkCudaErrors(cudaStreamSynchronize(stream));
+  out0.assign(n_rhs, std::complex<T>(0, 0));
+  out1.assign(n_rhs, std::complex<T>(0, 0));
+  int world_size = 1;
+  MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+  if (world_size > 1) {
+    std::vector<T> send(4 * n_rhs), recv(4 * n_rhs);
+    for (int b = 0; b < n_rhs; ++b) {
+      send[4 * b + 0] = h0[b].real();
+      send[4 * b + 1] = h0[b].imag();
+      send[4 * b + 2] = h1[b].real();
+      send[4 * b + 3] = h1[b].imag();
+    }
+    check_mpi(_MPI_Allreduce<T>(send.data(), recv.data(), 4 * n_rhs, MPI_SUM,
+                                MPI_COMM_WORLD));
+    for (int b = 0; b < n_rhs; ++b) {
+      out0[b] = std::complex<T>(recv[4 * b + 0], recv[4 * b + 1]);
+      out1[b] = std::complex<T>(recv[4 * b + 2], recv[4 * b + 3]);
+    }
+  } else {
+    for (int b = 0; b < n_rhs; ++b) {
+      out0[b] = std::complex<T>(h0[b].real(), h0[b].imag());
+      out1[b] = std::complex<T>(h1[b].real(), h1[b].imag());
+    }
+  }
+}
+
+template <typename T>
 void clover_give_batch(const void *clover, const void *src, void *dst,
                        int n_rhs, int n_vec, int lat_xyzt,
                        bool block_diag, cudaStream_t stream) {
@@ -392,6 +457,33 @@ void clover_subtract_batch(const void *clover, const void *src,
   dim3 grid((lat_xyzt + 255) / 256);
   mrhs_clover_subtract_batch<T><<<grid, 256, 0, stream>>>(
       clover, src, sub, dst, scale, n_rhs, n_vec, lat_xyzt, block_diag);
+  check_kernel_error<T>();
+}
+
+template <typename T>
+void clover_compact_give_batch(const void *clover, const void *src, void *dst,
+                               int n_rhs, int n_vec, int lat_xyzt,
+                               cudaStream_t stream) {
+  dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256));
+  mrhs_clover_compact_give_batch<T><<<grid, 256, 0, stream>>>(
+      static_cast<const LatticeComplex<T> *>(clover),
+      static_cast<const LatticeComplex<T> *>(src),
+      static_cast<LatticeComplex<T> *>(dst), n_rhs,
+      static_cast<long long>(n_vec), lat_xyzt);
+  check_kernel_error<T>();
+}
+
+template <typename T>
+void clover_compact_inv_subtract_batch(
+    const void *clover, const void *base_in, const void *subtract, void *dst,
+    T scale, int n_rhs, int n_vec, int lat_xyzt, cudaStream_t stream) {
+  dim3 grid(static_cast<unsigned int>((lat_xyzt + 255) / 256));
+  mrhs_clover_compact_inv_subtract_batch<T><<<grid, 256, 0, stream>>>(
+      static_cast<const LatticeComplex<T> *>(clover),
+      static_cast<const LatticeComplex<T> *>(base_in),
+      static_cast<const LatticeComplex<T> *>(subtract),
+      static_cast<LatticeComplex<T> *>(dst), scale, n_rhs,
+      static_cast<long long>(n_vec), lat_xyzt);
   check_kernel_error<T>();
 }
 
@@ -1560,3 +1652,602 @@ void qcu::LatticeCloverMultigrid<T>::run_multi_rhs(
 
 template void qcu::LatticeCloverMultigrid<double>::run_multi_rhs(
     int, void *, void *, int *, double *, int);
+
+namespace qcu {
+namespace mrhs_detail {
+
+template <typename T>
+struct BistabcgBatchScratch {
+  int n_rhs = 0;
+  size_t n = 0;
+  cudaStream_t stream = nullptr;
+  int nblocks = 256;
+  HaloWorkspace<T> halo;
+  LatticeComplex<T> *x = nullptr;
+  LatticeComplex<T> *r = nullptr;
+  LatticeComplex<T> *r_tilde = nullptr;
+  LatticeComplex<T> *p = nullptr;
+  LatticeComplex<T> *v = nullptr;
+  LatticeComplex<T> *s = nullptr;
+  LatticeComplex<T> *t = nullptr;
+  LatticeComplex<T> *ds0 = nullptr;
+  LatticeComplex<T> *ds1 = nullptr;
+  LatticeComplex<T> *coeff = nullptr;
+  LatticeComplex<T> *host_coeff = nullptr;
+  LatticeComplex<T> *compact0 = nullptr;
+  LatticeComplex<T> *compact1 = nullptr;
+  LatticeComplex<T> *partials0 = nullptr;
+  LatticeComplex<T> *partials1 = nullptr;
+  LatticeComplex<T> *result0 = nullptr;
+  LatticeComplex<T> *result1 = nullptr;
+  bool valid = false;
+
+  void alloc(int nr, size_t vec_n, cudaStream_t st) {
+    n_rhs = nr;
+    n = vec_n;
+    stream = st;
+    const size_t total_bytes = static_cast<size_t>(nr) * vec_n *
+                               sizeof(LatticeComplex<T>);
+    cuda_alloc<T>(reinterpret_cast<void **>(&x), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&r), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&r_tilde), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&p), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&v), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&s), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&t), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&ds0), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&ds1), total_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&coeff),
+                  3 * static_cast<size_t>(nr) * sizeof(LatticeComplex<T>));
+    checkCudaErrors(cudaMallocHost(
+        reinterpret_cast<void **>(&host_coeff),
+        3 * static_cast<size_t>(nr) * sizeof(LatticeComplex<T>)));
+    const size_t dot_bytes =
+        static_cast<size_t>(nr) * nblocks * sizeof(LatticeComplex<T>);
+    // 36 complex/site compact Clover buffer = 3 * vec_n complex (vec_n = 12 * lat_xyzt).
+    const size_t compact_bytes =
+        3 * vec_n * sizeof(LatticeComplex<T>);
+    cuda_alloc<T>(reinterpret_cast<void **>(&compact0), compact_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&compact1), compact_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&partials0), dot_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&partials1), dot_bytes);
+    cuda_alloc<T>(reinterpret_cast<void **>(&result0),
+                  static_cast<size_t>(nr) * sizeof(LatticeComplex<T>));
+    cuda_alloc<T>(reinterpret_cast<void **>(&result1),
+                  static_cast<size_t>(nr) * sizeof(LatticeComplex<T>));
+    valid = true;
+  }
+
+  template <typename P>
+  static void free_one(P *&ptr) {
+    if (ptr != nullptr) {
+      cudaFree(ptr);
+      ptr = nullptr;
+    }
+  }
+
+  void free() {
+    if (stream != nullptr) cudaStreamSynchronize(stream);
+    free_one(x); free_one(r); free_one(r_tilde); free_one(p); free_one(v);
+    free_one(s); free_one(t); free_one(ds0); free_one(ds1);
+    free_one(coeff);
+    if (host_coeff != nullptr) {
+      cudaFreeHost(host_coeff);
+      host_coeff = nullptr;
+    }
+    free_one(compact0); free_one(compact1);
+    free_one(partials0); free_one(partials1);
+    free_one(result0); free_one(result1);
+    halo.free();
+    valid = false;
+  }
+  ~BistabcgBatchScratch() { free(); }
+};
+
+template <typename T>
+void bistabcg_apply_m_batch(
+    LatticeSet<T> *set, void *gauge, const void *clover_solved_inv,
+    const void *clover_other_inv, T kappa2, bool block_diag,
+    bool solved_even, LatticeComplex<T> *out, const LatticeComplex<T> *in,
+    LatticeComplex<T> *ds0, LatticeComplex<T> *ds1, int n_rhs, int n_vec,
+    int lat_xyzt, cudaStream_t stream, HaloWorkspace<T> &halo) {
+  // M_solved = I - kappa^2 A_solved^{-1} D_{s,o} A_other^{-1} D_{o,s}.
+  void *hop_s_to_o = solved_even ? set->device_params_odd_no_dag
+                                 : set->device_params_even_no_dag;
+  void *hop_o_to_s = solved_even ? set->device_params_even_no_dag
+                                 : set->device_params_odd_no_dag;
+  run_wilson_batch<T>(set, gauge, ds0, in, n_rhs, hop_s_to_o, stream, halo);
+  if (block_diag) {
+    clover_compact_give_batch<T>(clover_other_inv, ds0, ds0, n_rhs, n_vec,
+                                 lat_xyzt, stream);
+  } else {
+    clover_give_batch<T>(clover_other_inv, ds0, ds0, n_rhs, n_vec, lat_xyzt,
+                         false, stream);
+  }
+  run_wilson_batch<T>(set, gauge, ds1, ds0, n_rhs, hop_o_to_s, stream, halo);
+  if (block_diag) {
+    clover_compact_inv_subtract_batch<T>(
+        clover_solved_inv, in, ds1, out, kappa2, n_rhs, n_vec, lat_xyzt,
+        stream);
+  } else {
+    clover_give_batch<T>(clover_solved_inv, ds1, ds1, n_rhs, n_vec, lat_xyzt,
+                         false, stream);
+    const size_t total =
+        static_cast<size_t>(n_rhs) * static_cast<size_t>(n_vec);
+    int blocks = static_cast<int>((total + 255) / 256);
+    if (blocks > 65535) blocks = 65535;
+    mrhs_axpy_diff_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+        out, in, ds1, LatticeComplex<T>(kappa2, static_cast<T>(0)), total);
+    check_kernel_error<T>();
+  }
+}
+
+template <typename T>
+void bistabcg_prepare_rhs_batch(
+    LatticeSet<T> *set, void *gauge, const void *clover_solved_inv,
+    const void *clover_other_inv, T kappa, bool block_diag, bool solved_even,
+    LatticeComplex<T> *rhs, const LatticeComplex<T> *be,
+    const LatticeComplex<T> *bo, LatticeComplex<T> *ds0,
+    LatticeComplex<T> *ds1, int n_rhs, int n_vec, int lat_xyzt,
+    cudaStream_t stream, HaloWorkspace<T> &halo) {
+  const LatticeComplex<T> *bs = solved_even ? be : bo;
+  const LatticeComplex<T> *bother = solved_even ? bo : be;
+  void *hop_o_to_s = solved_even ? set->device_params_even_no_dag
+                                 : set->device_params_odd_no_dag;
+  const size_t total = static_cast<size_t>(n_rhs) * static_cast<size_t>(n_vec);
+  // rhs = A_solved^{-1} (b_solved + kappa * D_other->solved A_other^{-1} b_other)
+  if (block_diag) {
+    clover_compact_give_batch<T>(clover_other_inv, bother, ds0, n_rhs, n_vec,
+                                 lat_xyzt, stream);
+  } else {
+    clover_give_batch<T>(clover_other_inv, bother, ds0, n_rhs, n_vec,
+                         lat_xyzt, false, stream);
+  }
+  run_wilson_batch<T>(set, gauge, ds1, ds0, n_rhs, hop_o_to_s, stream, halo);
+  checkCudaErrors(cudaMemcpyAsync(rhs, bs,
+                                  total * sizeof(LatticeComplex<T>),
+                                  cudaMemcpyDeviceToDevice, stream));
+  int blocks = static_cast<int>((total + 255) / 256);
+  if (blocks > 65535) blocks = 65535;
+  mrhs_axpy_scalar_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+      rhs, ds1, LatticeComplex<T>(kappa, static_cast<T>(0)), total);
+  check_kernel_error<T>();
+  if (block_diag) {
+    clover_compact_give_batch<T>(clover_solved_inv, rhs, rhs, n_rhs, n_vec,
+                                 lat_xyzt, stream);
+  } else {
+    clover_give_batch<T>(clover_solved_inv, rhs, rhs, n_rhs, n_vec, lat_xyzt,
+                         false, stream);
+  }
+}
+
+}  // namespace mrhs_detail
+
+template <typename T>
+void run_clover_bistabcg_multi_rhs(
+    LatticeSet<T> *set_ptr, void *fermion_out_batch,
+    const void *fermion_in_batch, void *gauge, void *clover_ee,
+    void *clover_oo, void *clover_ee_inv, void *clover_oo_inv, int n_rhs,
+    int rhs_tile, int *iterations_out, double *relative_out) {
+  using namespace qcu::mrhs_detail;
+  if (n_rhs <= 0 || iterations_out == nullptr || relative_out == nullptr)
+    throw std::runtime_error("fused standalone BiCGStab: invalid arguments");
+  if (set_ptr == nullptr || gauge == nullptr || clover_ee == nullptr ||
+      clover_oo == nullptr || clover_ee_inv == nullptr ||
+      clover_oo_inv == nullptr)
+    throw std::runtime_error("fused standalone BiCGStab: null pointer");
+  if (set_ptr->host_params[_MG_USE_INIT_GUESS_] != 0)
+    throw std::runtime_error(
+        "fused standalone BiCGStab supports cold-start solves only");
+  const T atol = set_ptr->atol();
+  const int max_iter = set_ptr->max_iter();
+  if (max_iter <= 0)
+    throw std::runtime_error("fused standalone BiCGStab: max_iter <= 0");
+
+  const bool symmetric_env = []() {
+    const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_SYMMETRIC");
+    return !(env != nullptr && env[0] == '0' && env[1] == '\0');
+  }();
+  const bool solver_single_rank =
+      set_ptr->host_params[_GRID_X_] == 1 &&
+      set_ptr->host_params[_GRID_Y_] == 1 &&
+      set_ptr->host_params[_GRID_Z_] == 1 &&
+      set_ptr->host_params[_GRID_T_] == 1;
+  const char *even_env = std::getenv("PYQCU_CLOVER_BISTABCG_EVEN");
+  const bool even_enabled =
+      !(even_env != nullptr && even_env[0] == '0' && even_env[1] == '\0');
+  bool even_pc = even_enabled && symmetric_env && !solver_single_rank;
+  const bool mixed_env = []() {
+    const char *env = std::getenv("PYQCU_CLOVER_BISTABCG_MIXED");
+    return env != nullptr && env[0] != '\0' &&
+           !(env[0] == '0' && env[1] == '\0');
+  }();
+  if (even_pc && even_env == nullptr && sizeof(T) == sizeof(double) &&
+      !mixed_env && set_ptr->lat_4dim >= 600000) {
+    even_pc = false;
+  }
+  if (std::getenv("PYQCU_BISTABCG_ODD_ONLY") != nullptr) even_pc = false;
+  bool symmetric_pc = symmetric_env;
+  if (symmetric_pc && clover_oo_inv == clover_ee_inv) symmetric_pc = false;
+  if (!symmetric_pc)
+    throw std::runtime_error(
+        "fused standalone BiCGStab requires symmetric Schur preconditioning");
+  if (mixed_env)
+    throw std::runtime_error(
+        "fused standalone BiCGStab does not support the mixed c64 mirror");
+  if (set_ptr->host_params[_SET_PLAN_] != _SET_PLAN1_ &&
+      set_ptr->host_params[_SET_PLAN_] != _SET_PLAN2_)
+    throw std::runtime_error(
+        "fused standalone BiCGStab requires plan 1 or 2");
+  const bool solved_even = even_pc;
+  const int n = set_ptr->lat_4dim_SC;
+  const int lat_xyzt = set_ptr->host_params[_LAT_XYZT_];
+  if (n != 12 * lat_xyzt)
+    throw std::runtime_error(
+        "fused standalone BiCGStab: compact vector size mismatch");
+  const int tile = (rhs_tile > 0 && rhs_tile < n_rhs) ? rhs_tile : n_rhs;
+  const int Bmax = std::min(tile, n_rhs);
+  cudaStream_t stream = set_ptr->stream;
+  const bool block_diag = clover_schur_matrices_block_diagonal<T>(
+      clover_ee_inv, clover_oo, set_ptr);
+  BistabcgBatchScratch<T> ws;
+  ws.alloc(Bmax, static_cast<size_t>(n), stream);
+  const void *compact_ee_inv = clover_ee_inv;
+  const void *compact_oo_inv = clover_oo_inv;
+  if (block_diag) {
+    pack_clover_compact<T, T><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                 stream>>>(
+        clover_ee_inv, ws.compact0, set_ptr->device_params);
+    check_kernel_error<T>();
+    pack_clover_compact<T, T><<<set_ptr->gridDim, set_ptr->blockDim, 0,
+                                 stream>>>(
+        clover_oo_inv, ws.compact1, set_ptr->device_params);
+    check_kernel_error<T>();
+    compact_ee_inv = ws.compact0;
+    compact_oo_inv = ws.compact1;
+  }
+  LatticeComplex<T> *alpha_dev = ws.coeff;
+  LatticeComplex<T> *omega_dev = ws.coeff + ws.n_rhs;
+  LatticeComplex<T> *beta_dev = ws.coeff + 2 * ws.n_rhs;
+  LatticeComplex<T> *host_alpha = ws.host_coeff;
+  LatticeComplex<T> *host_omega = ws.host_coeff + ws.n_rhs;
+  LatticeComplex<T> *host_beta = ws.host_coeff + 2 * ws.n_rhs;
+  const bool bistabcg_dbg =
+      std::getenv("PYQCU_MRHS_DEBUG") != nullptr;
+  const int bistabcg_rank =
+      set_ptr->host_params[_NODE_RANK_];
+  auto upload_scalar_async =
+      [&](LatticeComplex<T> *host, LatticeComplex<T> *dev,
+          const std::vector<std::complex<T> > &vals, int count) {
+        for (int i = 0; i < count; ++i)
+          host[i] = LatticeComplex<T>(vals[i].real(), vals[i].imag());
+        checkCudaErrors(cudaMemcpyAsync(
+            dev, host, static_cast<size_t>(count) *
+                           sizeof(LatticeComplex<T>),
+            cudaMemcpyHostToDevice, stream));
+      };
+  const auto ptr_in = static_cast<const LatticeComplex<T> *>(fermion_in_batch);
+  auto ptr_out = static_cast<LatticeComplex<T> *>(fermion_out_batch);
+  const T kappa = set_ptr->kappa();
+  const T kappa2 = kappa * kappa;
+  const double roundoff_floor =
+      static_cast<double>(std::numeric_limits<T>::epsilon()) * 4.0;
+  const double tolerance =
+      static_cast<double>(atol) > roundoff_floor ? static_cast<double>(atol)
+                                                 : roundoff_floor;
+  auto finite_c = [](const std::complex<T> &z) {
+    return std::isfinite(static_cast<double>(z.real())) &&
+           std::isfinite(static_cast<double>(z.imag()));
+  };
+
+  for (int tile_start = 0; tile_start < n_rhs; tile_start += tile) {
+    const int B = std::min(tile, n_rhs - tile_start);
+    const size_t elems = static_cast<size_t>(B) * static_cast<size_t>(n);
+    const LatticeComplex<T> *be =
+        ptr_in + static_cast<size_t>(tile_start) * static_cast<size_t>(n);
+    const LatticeComplex<T> *bo =
+        ptr_in + static_cast<size_t>(n_rhs) * static_cast<size_t>(n) +
+        static_cast<size_t>(tile_start) * static_cast<size_t>(n);
+    LatticeComplex<T> *oe =
+        ptr_out + static_cast<size_t>(tile_start) * static_cast<size_t>(n);
+    LatticeComplex<T> *oo =
+        ptr_out + static_cast<size_t>(n_rhs) * static_cast<size_t>(n) +
+        static_cast<size_t>(tile_start) * static_cast<size_t>(n);
+
+    LatticeComplex<T> *x = ws.x;
+    LatticeComplex<T> *r = ws.r;
+    LatticeComplex<T> *r_tilde = ws.r_tilde;
+    LatticeComplex<T> *p = ws.p;
+    LatticeComplex<T> *v = ws.v;
+    LatticeComplex<T> *s = ws.s;
+    LatticeComplex<T> *t = ws.t;
+    LatticeComplex<T> *ds0 = ws.ds0;
+    LatticeComplex<T> *ds1 = ws.ds1;
+
+    const void *solved_inv = solved_even ? compact_ee_inv : compact_oo_inv;
+    const void *other_inv = solved_even ? compact_oo_inv : compact_ee_inv;
+
+    checkCudaErrors(cudaMemsetAsync(x, 0, elems * sizeof(LatticeComplex<T>),
+                                    stream));
+    checkCudaErrors(cudaMemsetAsync(p, 0, elems * sizeof(LatticeComplex<T>),
+                                    stream));
+    checkCudaErrors(cudaMemsetAsync(v, 0, elems * sizeof(LatticeComplex<T>),
+                                    stream));
+    bistabcg_prepare_rhs_batch<T>(
+        set_ptr, gauge, solved_inv, other_inv, kappa, block_diag, solved_even,
+        r, be, bo, ds0, ds1, B, n, lat_xyzt, stream, ws.halo);
+    checkCudaErrors(cudaMemcpyAsync(r_tilde, r,
+                                    elems * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyDeviceToDevice, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+
+    std::vector<std::complex<T> > rhs_dot;
+    batch_dot_host<T>(ws.partials0, ws.result0, r, r, n, B, ws.nblocks,
+                      stream, rhs_dot);
+    std::vector<double> stop_tol2(B, 0.0);
+    std::vector<int> iterations(B, 0);
+    std::vector<char> active(B, 1), converged(B, 0);
+    bool any_initial = false;
+    for (int b = 0; b < B; ++b) {
+      const double rhs2 = static_cast<double>(rhs_dot[b].real());
+      if (!std::isfinite(rhs2) || rhs2 < 0.0)
+        throw std::runtime_error(
+            "fused standalone BiCGStab: invalid initial residual norm");
+      if (rhs2 == 0.0) {
+        active[b] = 0;
+        converged[b] = 1;
+        iterations[b] = 0;
+        continue;
+      }
+      stop_tol2[b] = tolerance * tolerance * rhs2;
+      any_initial = true;
+    }
+    std::vector<std::complex<T> > rho_prev(B, std::complex<T>(1, 0));
+    std::vector<std::complex<T> > alpha(B, std::complex<T>(1, 0));
+    std::vector<std::complex<T> > omega(B, std::complex<T>(1, 0));
+    std::vector<std::complex<T> > beta(B, std::complex<T>(0, 0));
+    std::vector<std::complex<T> > alpha_up(B, std::complex<T>(0, 0));
+    std::vector<std::complex<T> > omega_up(B, std::complex<T>(0, 0));
+
+    if (any_initial) {
+      for (int loop = 0; loop < max_iter; ++loop) {
+        std::vector<std::complex<T> > rho, norm2;
+        batch_dot_two_host<T>(ws.partials0, ws.partials1, ws.result0,
+                              ws.result1, r_tilde, r, r, r, n, B,
+                              ws.nblocks, stream, rho, norm2);
+        if (bistabcg_dbg && bistabcg_rank == 0 && (loop % 250) == 0) {
+          int nact = 0;
+          for (int b = 0; b < B; ++b) nact += active[b] ? 1 : 0;
+          std::fprintf(stderr,
+                       "PYQCU_BISTABCG_MRHS_DEBUG rank=0 loop=%d B=%d "
+                       "active=%d norm2_0=%.6e\n",
+                       loop, B, nact,
+                       static_cast<double>(norm2[0].real()));
+          std::fflush(stderr);
+        }
+        bool any_active = false;
+        for (int b = 0; b < B; ++b) {
+          if (!active[b]) continue;
+          const double n2 = static_cast<double>(norm2[b].real());
+          if (!std::isfinite(n2) || n2 < 0.0)
+            throw std::runtime_error(
+                "fused standalone BiCGStab: non-finite residual norm");
+          if (loop > 0 && n2 < stop_tol2[b]) {
+            active[b] = 0;
+            converged[b] = 1;
+            iterations[b] = loop;
+            continue;
+          }
+          any_active = true;
+        }
+        if (!any_active) break;
+        for (int b = 0; b < B; ++b) {
+          if (!active[b]) {
+            beta[b] = std::complex<T>(0, 0);
+            omega_up[b] = std::complex<T>(1, 0);
+            continue;
+          }
+          if (!finite_c(rho[b]) || !finite_c(rho_prev[b]) ||
+              !finite_c(alpha[b]) || !finite_c(omega[b]) ||
+              std::abs(omega[b]) <= static_cast<T>(1e-300) ||
+              std::abs(rho_prev[b]) <= static_cast<T>(1e-300))
+            throw std::runtime_error(
+                "fused standalone BiCGStab: scalar breakdown in beta");
+          beta[b] = (rho[b] / rho_prev[b]) * (alpha[b] / omega[b]);
+          if (!finite_c(beta[b]))
+            throw std::runtime_error(
+                "fused standalone BiCGStab: non-finite beta");
+          rho_prev[b] = rho[b];
+          omega_up[b] = omega[b];
+        }
+        upload_scalar_async(host_beta, beta_dev, beta, B);
+        upload_scalar_async(host_omega, omega_dev, omega_up, B);
+        {
+          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+                    static_cast<unsigned int>(B));
+          mrhs_bicgstab_p_batch_kernel<T><<<grid, 256, 0, stream>>>(
+              p, r, v, beta_dev, omega_dev, B, static_cast<size_t>(n));
+          check_kernel_error<T>();
+        }
+        bistabcg_apply_m_batch<T>(
+            set_ptr, gauge, solved_inv, other_inv, kappa2, block_diag,
+            solved_even, v, p, ds0, ds1, B, n, lat_xyzt, stream, ws.halo);
+        std::vector<std::complex<T> > rtv;
+        batch_dot_host<T>(ws.partials0, ws.result0, r_tilde, v, n, B,
+                          ws.nblocks, stream, rtv);
+        for (int b = 0; b < B; ++b) {
+          if (!active[b]) {
+            alpha_up[b] = std::complex<T>(0, 0);
+            continue;
+          }
+          if (!finite_c(rtv[b]) ||
+              std::abs(rtv[b]) <= static_cast<T>(1e-300)) {
+            if (bistabcg_dbg) {
+              std::vector<std::complex<T> > dbg_v, dbg_p, dbg_rt;
+              batch_dot_host<T>(ws.partials0, ws.result0, v, v, n, B,
+                                ws.nblocks, stream, dbg_v);
+              batch_dot_host<T>(ws.partials0, ws.result0, p, p, n, B,
+                                ws.nblocks, stream, dbg_p);
+              batch_dot_host<T>(ws.partials0, ws.result0, r_tilde, r_tilde,
+                                n, B, ws.nblocks, stream, dbg_rt);
+              std::fprintf(stderr,
+                           "PYQCU_BISTABCG_MRHS_DEBUG rank=%d loop=%d b=%d "
+                           "rtv=(%.6e,%.6e) rho=(%.6e,%.6e) norm2=(%.6e,%.6e) "
+                           "v2=(%.6e,%.6e) p2=(%.6e,%.6e) rt2=(%.6e,%.6e)\n",
+                           bistabcg_rank, loop, b,
+                           static_cast<double>(rtv[b].real()),
+                           static_cast<double>(rtv[b].imag()),
+                           static_cast<double>(rho[b].real()),
+                           static_cast<double>(rho[b].imag()),
+                           static_cast<double>(norm2[b].real()),
+                           static_cast<double>(norm2[b].imag()),
+                           static_cast<double>(dbg_v[b].real()),
+                           static_cast<double>(dbg_v[b].imag()),
+                           static_cast<double>(dbg_p[b].real()),
+                           static_cast<double>(dbg_p[b].imag()),
+                           static_cast<double>(dbg_rt[b].real()),
+                           static_cast<double>(dbg_rt[b].imag()));
+              std::fflush(stderr);
+            }
+            throw std::runtime_error(
+                "fused standalone BiCGStab: scalar breakdown in alpha");
+          }
+          alpha[b] = rho[b] / rtv[b];
+          if (!finite_c(alpha[b]))
+            throw std::runtime_error(
+                "fused standalone BiCGStab: non-finite alpha");
+          alpha_up[b] = alpha[b];
+        }
+        upload_scalar_async(host_alpha, alpha_dev, alpha_up, B);
+        {
+          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+                    static_cast<unsigned int>(B));
+          mrhs_bicgstab_s_batch_kernel<T><<<grid, 256, 0, stream>>>(
+              s, r, v, alpha_dev, B, static_cast<size_t>(n));
+          check_kernel_error<T>();
+        }
+        bistabcg_apply_m_batch<T>(
+            set_ptr, gauge, solved_inv, other_inv, kappa2, block_diag,
+            solved_even, t, s, ds0, ds1, B, n, lat_xyzt, stream, ws.halo);
+        std::vector<std::complex<T> > ts, tt;
+        batch_dot_pair_host<T>(ws.partials0, ws.partials1, ws.result0,
+                               ws.result1, t, s, t, n, B, ws.nblocks, stream,
+                               ts, tt, true);
+        for (int b = 0; b < B; ++b) {
+          if (!active[b]) {
+            omega_up[b] = std::complex<T>(0, 0);
+            continue;
+          }
+          if (!finite_c(ts[b]) || !finite_c(tt[b]) ||
+              std::abs(tt[b]) <= static_cast<T>(1e-300))
+            throw std::runtime_error(
+                "fused standalone BiCGStab: scalar breakdown in omega");
+          omega[b] = ts[b] / tt[b];
+          if (!finite_c(omega[b]))
+            throw std::runtime_error(
+                "fused standalone BiCGStab: non-finite omega");
+          omega_up[b] = omega[b];
+        }
+        upload_scalar_async(host_omega, omega_dev, omega_up, B);
+        {
+          dim3 grid(static_cast<unsigned int>((n + 255) / 256),
+                    static_cast<unsigned int>(B));
+          mrhs_bicgstab_rx_batch_kernel<T><<<grid, 256, 0, stream>>>(
+              r, x, p, s, t, alpha_dev, omega_dev, B,
+              static_cast<size_t>(n));
+          check_kernel_error<T>();
+        }
+        for (int b = 0; b < B; ++b) {
+          if (active[b]) iterations[b] = loop + 1;
+        }
+      }
+    }
+    // Reconstruct complement half and publish the planar output layout.
+    void *hop_s_to_o = solved_even ? set_ptr->device_params_odd_no_dag
+                                   : set_ptr->device_params_even_no_dag;
+    const LatticeComplex<T> *bother = solved_even ? bo : be;
+    run_wilson_batch<T>(set_ptr, gauge, ds1, x, B, hop_s_to_o, stream,
+                        ws.halo);
+    checkCudaErrors(cudaMemcpyAsync(ds0, bother,
+                                    elems * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyDeviceToDevice, stream));
+    {
+      int blocks = static_cast<int>((elems + 255) / 256);
+      if (blocks > 65535) blocks = 65535;
+      mrhs_axpy_scalar_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+          ds0, ds1, LatticeComplex<T>(kappa, static_cast<T>(0)), elems);
+      check_kernel_error<T>();
+    }
+    LatticeComplex<T> *out_solved = solved_even ? oe : oo;
+    LatticeComplex<T> *out_other = solved_even ? oo : oe;
+    if (block_diag) {
+      clover_compact_give_batch<T>(other_inv, ds0, out_other, B, n, lat_xyzt,
+                                   stream);
+    } else {
+      clover_give_batch<T>(other_inv, ds0, out_other, B, n, lat_xyzt, false,
+                           stream);
+    }
+    checkCudaErrors(cudaMemcpyAsync(out_solved, x,
+                                    elems * sizeof(LatticeComplex<T>),
+                                    cudaMemcpyDeviceToDevice, stream));
+    checkCudaErrors(cudaStreamSynchronize(stream));
+
+    // Full-operator true residual for every RHS in the tile:
+    //   even: A_ee x_e - kappa D_eo x_o; odd: A_oo x_o - kappa D_oe x_e.
+    const LatticeComplex<T> *x_even = oe;
+    const LatticeComplex<T> *x_odd = oo;
+    run_wilson_batch<T>(set_ptr, gauge, ds0, x_odd, B,
+                        set_ptr->device_params_even_no_dag, stream, ws.halo);
+    clover_subtract_batch<T>(clover_ee, x_even, ds0, r, kappa, B, n,
+                             lat_xyzt, block_diag, stream);
+    run_wilson_batch<T>(set_ptr, gauge, ds1, x_even, B,
+                        set_ptr->device_params_odd_no_dag, stream, ws.halo);
+    clover_subtract_batch<T>(clover_oo, x_odd, ds1, p, kappa, B, n,
+                             lat_xyzt, block_diag, stream);
+    {
+      int blocks = static_cast<int>((elems + 255) / 256);
+      if (blocks > 65535) blocks = 65535;
+      mrhs_axpy_diff_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+          s, be, r, LatticeComplex<T>(1, static_cast<T>(0)), elems);
+      mrhs_axpy_diff_batch_kernel<T><<<blocks, 256, 0, stream>>>(
+          v, bo, p, LatticeComplex<T>(1, static_cast<T>(0)), elems);
+      check_kernel_error<T>();
+    }
+    std::vector<std::complex<T> > de, dodd, be_dot, bo_dot;
+    batch_dot_host<T>(ws.partials0, ws.result0, s, s, n, B, ws.nblocks,
+                      stream, de);
+    batch_dot_host<T>(ws.partials0, ws.result0, v, v, n, B, ws.nblocks,
+                      stream, dodd);
+    batch_dot_host<T>(ws.partials0, ws.result0, be, be, n, B, ws.nblocks,
+                      stream, be_dot);
+    batch_dot_host<T>(ws.partials0, ws.result0, bo, bo, n, B, ws.nblocks,
+                      stream, bo_dot);
+    for (int b = 0; b < B; ++b) {
+      const double res2 =
+          static_cast<double>(de[b].real()) +
+          static_cast<double>(dodd[b].real());
+      const double rhs2 =
+          static_cast<double>(be_dot[b].real()) +
+          static_cast<double>(bo_dot[b].real());
+      double rel = 0.0;
+      if (rhs2 > 0.0) {
+        rel = (std::isfinite(res2) && res2 >= 0.0)
+                  ? std::sqrt(res2) / std::sqrt(rhs2)
+                  : std::numeric_limits<double>::infinity();
+      } else if (rhs2 == 0.0 && res2 == 0.0) {
+        rel = 0.0;
+      } else {
+        rel = std::numeric_limits<double>::infinity();
+      }
+      iterations_out[tile_start + b] = iterations[b];
+      relative_out[tile_start + b] = rel;
+    }
+    checkCudaErrors(cudaStreamSynchronize(stream));
+  }
+}
+
+template void run_clover_bistabcg_multi_rhs<double>(
+    LatticeSet<double> *, void *, const void *, void *, void *, void *, void *,
+    void *, int, int, int *, double *);
+
+}  // namespace qcu

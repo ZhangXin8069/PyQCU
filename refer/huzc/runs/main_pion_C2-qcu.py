@@ -192,6 +192,9 @@ def _parse_args(argv=None):
     p.add_argument("--backend", choices=("torch", "kupl", "cuda"), default="torch")
     p.add_argument("--device", default="auto")
     p.add_argument("--t-list", nargs="+", type=int, default=None)
+    p.add_argument("--solver", choices=("multigrid", "bicgstab"),
+                   default="multigrid",
+                   help="native solver: Legacy-MG or standalone Clover BiCGStab")
     p.add_argument("--levels", type=int, default=2)
     p.add_argument("--dof", nargs="+", type=int, default=[12, 20])
     p.add_argument("--mg-grid", nargs=4, type=int, default=[4, 4, 4, 4])
@@ -221,6 +224,8 @@ def _parse_args(argv=None):
     p.add_argument("--out-dir", default="./output")
     p.add_argument("--save-propagator", action="store_true")
     args = p.parse_args(argv)
+    if args.solver != "multigrid" and args.tune_solver:
+        p.error("--tune-solver requires --solver multigrid")
     if args.mass is None:
         args.mass = float(args.mq)
     if args.tol is None:
@@ -462,8 +467,8 @@ def main(argv=None) -> int:
         mrhs_batch=int(args.mrhs_batch), backend=args.backend,
         mass=float(args.mass), csw=float(args.csw),
         atol=float(args.tol), acceptance_atol=float(args.precise),
-        max_iter=int(args.max_iter), solver="multigrid",
-        levels=int(args.levels),
+        max_iter=int(args.max_iter), solver=str(args.solver),
+        levels=(1 if args.solver == "bicgstab" else int(args.levels)),
         dof=tuple(args.dof), mg_grid=tuple(args.mg_grid),
         nv_iters=int(args.nv_iters), nv_tol=float(args.nv_tol),
         restart=int(args.restart), coarse_max_iter=int(args.coarse_max_iter),
@@ -582,6 +587,9 @@ def main(argv=None) -> int:
                     f"native_multi_rhs_kernel={report.get('native_multi_rhs_kernel')} "
                     f"batch_kernel_granularity={report.get('batch_kernel_granularity')} "
                     f"native_rhs_tile={report.get('native_rhs_tile')} "
+                    f"native_multi_rhs_scope={report.get('native_multi_rhs_scope')} "
+                    f"native_group_solver={report.get('native_group_solver')} "
+                    f"source_seconds={[round(float(row.get('seconds', 0.0)), 6) for row in rows]} "
                     f"iterations={[row.get('iterations') for row in rows]} "
                     f"relative_residual={relative_values}",
                     flush=True)
@@ -648,7 +656,9 @@ def main(argv=None) -> int:
         script="refer/huzc/runs/main_pion_C2-qcu.py", backend=args.backend,
         lattice=list(lat), grid=list(grid), local_shape=list(local_shape),
         dtype=str(args.dtype), mass=float(args.mass), csw=float(args.csw),
-        levels=int(args.levels), dof=list(args.dof),
+        solver=str(args.solver),
+        levels=(1 if args.solver == "bicgstab" else int(args.levels)),
+        dof=list(args.dof),
         mg_grid=list(args.mg_grid), t_list=list(args.t_list), mom=int(args.mom),
         mrhs_batch=int(args.mrhs_batch), outer=str(m.outer),
         mu_pre=m.mu_pre, mu_post=m.mu_post,

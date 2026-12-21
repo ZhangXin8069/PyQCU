@@ -127,11 +127,11 @@ def test_cuda_c_header_and_cython_declarations_match_exactly() -> None:
         _PXD_DECLARATION, _CUDA_QCU / "qcu_api.pxd")
     qcu_public = _declarations(_PXD_DECLARATION, _CUDA_QCU / "qcu.pxd")
 
-    # 51 since the CUDA-only Clover Dirac / A-basis MG / Cartesian transition /
+    # 52 since the CUDA-only Clover Dirac / A-basis MG / Cartesian transition /
     # persistent preconditioner entries, the persistent MG group-solve entry
     # and the fused multi-RHS MG solve entry landed; KUPL exports the 42
     # shared ones.
-    assert len(header) == 51
+    assert len(header) == 52
     assert qcu_api == header
     assert qcu_public == header
     for path in (_CUDA_QCU / "qcu_api.pxd", _CUDA_QCU / "qcu.pxd"):

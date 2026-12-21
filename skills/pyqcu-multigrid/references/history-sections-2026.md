@@ -164,3 +164,171 @@
 - raw point 上双方最佳求解器仍是 standalone 混合 BiCGStab；证据
   `logs/v202612162056.txt`、`logs/v202612162122.txt` 与
   `docs/kunshan_pyquda_pyqucu_benchmark.md` §6.9。
+
+---
+
+### 批量生产：MRHS、c64 cache、持久 V-cycle（2026-12-12，L24 AC9R 实测）
+
+- **生产最佳 set（2026-12-12）**：c64 构建的 cache
+  `cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（1.03 GB，null 70.3 +
+  stencil 44.0 = **120.7 s** 构建；c128 版 216 s / 2.06 GB），运行时
+  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，FGMRES + MR，
+  mu_pre 0 / mu_post 6、cmi 8、ctol 1e9、restart 5、atol **5e-10**
+  （atol 1e-9 真残差会漂到 0.92–1.26e-9，必须 5e-10）。L24 4 rank
+  原 [2,1,2,1] 基线 t=0 **3.82 s / 4.69e-10**、t=6 3.83 s / 6.22e-10；
+  **2026-12-12 强扩展性结论：4 rank 改用 t-only `[1,1,1,4]`，
+  t=0 中位 2.367 s / 4.98e-10（1.61×）**；A/B 与 c128
+  cache 无回归。
+- **MRHS（`solve_case.py --num-src N`，P1 生产默认）**：源 HDF5
+  `data` 为 `[N,4,3,x,y,z,t]`，一个进程/一份 gauge+Clover+层级解 N 源，
+  逐源 `out.srcK.h5`、逐源独立真残差与报告行。L24 4 自旋源
+  （t=0 Laplace 本征矢按 spin 拆分）实测 3.93/3.77/3.84/3.84 s
+  （合计 15.4 s），真残差 5.0–6.3e-10；对比 4 次独立生产运行
+  （~216 s 作业墙钟）约 **2.6×**。注意 `--num-src 1` 不能读
+  批格式源文件（shape 校验会报 `fermion must be [spin,color,x,y,z,t]`），
+  单源请用单源文件。
+- **two-stage（方向 1）**：c64 **MG** 阶段（不是 fine-only）给出 c128
+  初值，抛光 28 cycle；L24 单解 3.727 s（-2.6%），多解摊销
+  **1.96 s/解**（`--two-stage --two-stage-atol 1e-5`）。stage 每 cycle
+  54.6 ms 与 c128 相同，单解收益有限、批量才明显；默认关闭。
+- **持久 MG V-cycle ABI**（`applyCloverMultigridPreconditioner
+  {Init,Qcu,End}Qcu`，CUDA-only、`pyqcu/test/kupl_qcu.py` 的
+  `cuda_only_names` 豁免）：init 用全宇称场基址建层级（b_e/b_o/x_o 按
+  `lat_4dim_SC` 偏移），apply 施加**一次** V-cycle 且参数是
+  **odd-half Schur 向量**（`lat_4dim_SC` 个复数，与内部
+  `apply_mg_prec(Z,V)` 一致），end 析构；注册表按
+  `(set_ptrs, set_index)` 键控，必须与 `QcuSession` 同槽使用。
+  1-rank L24 smoke：单次 V-cycle 把 Schur 真残差降到 **1.08e-3·‖b‖**、
+  84–99 ms，apply 确定性逐位一致；init→apply×2→end 全 0。
+- **强扩展性与分维方向（L24x64，2026-12-12）**：1→4 rank 接近平坦；
+  **t 方向分维最优**（halo 面 = V/L_axis，t=64 最大且是内存最快轴）：
+  4-rank t-only `[1,1,1,4]` solve **2.391 s**（warmup1/repeat3）vs 原
+  现役 `[2,1,2,1]` 3.859 s = **1.61×**（同 4 DCU/同 cache）。8 rank
+  （2 节点）：3D 网格 `[2,2,2,1]` 的 fine-only/MG/mixed 全部停滞（3D
+  角 halo 缺陷）；**t-only `[1,1,1,8]` 可用**（solve 2.534 s / 63 it /
+  4.81e-10），但比 4 rank 无增益且资源翻倍。t 分维的 mpio 发布慢已修
+  （slab 对齐 `chunks=(1,1,*local)`：4 rank 0.175 s，原 ~2 min）。
+  mg-grid 2 对照需 E20/mg2 匹配 cache（现有 E16 与 dof 20 不匹配，
+  重建 OOM）。
+- **Halo 内核守卫必须用面大小（2026-12-12 实测）**：send/recv 内核按面
+  启动 `ceil(face/blockDim.x)` 个块（运行时 block-size 见 `PYQCU_CUDA_BLOCK_SIZE`）；守卫若用整体积 `lat_xyzt`，当面
+  大小不是 128 的整数倍时最后一块的尾部线程会越界写 halo 缓冲/场内存。
+  典型中招：8-rank `[2,2,2,1]` 的 t 面 = 12³ = 1728 = 13.5×128（64 个
+  尾部线程），表现为 fine-only/MG/mixed 全部停滞而 1D/2D 网格正常；
+  所有旧配置面大小可被 128 整除，所以此前从未暴露。修复：守卫用
+  `lat_xyzt / params[_LAT_<axis>_]`（x/y/z/t 的 send+recv 共 8 个内核）。
+- **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
+  的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
+  （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与
+  `pyqcu/torch/solver/_block_krylov.py` 记载的块路径宽谱失效一致；
+  合成 SPD 对照与参考实现一致（x 差 4e-7），非实现错误。多源生产
+  仍走 MRHS；`--block-solver` 仅实验入口。标量 BiCGStab（B=1）虽能
+  收敛（49 轮/34.2 s），但每轮 2 matvec+2 V-cycle，远慢于 FGMRES。
+
+
+## 2026-12-16 后续负结果与内存池（AC9R）
+
+- 在 `LatticeCloverMultigrid::init` 绑定 36-complex compact Clover 实测仅
+  −2%~+0.3%（L24/L32/L48 c64/c128，噪声级），c64 真残差漂移 13%、L48
+  +764 MB，已回退，不要重复。
+- 真残差提前核验（含预触发因子 4/16/64）不降 BiCGStab 迭代（L24 23 / L32 22
+  不变），只增开销。
+- Legacy-MG 每次 `applyCloverMultigridQcu` 的 init/end 实测 1.5–4.1 ms
+  （solve 88–664 ms 的 0.6–4.1%）；持久 MG workspace/显存池上限约 4%，优先
+  对象/缓冲复用并改善 L48 c128 内存稳定；显存池探针实测 ReleaseThreshold=8GiB
+  仅省 0.32 ms/cycle（<0.5%）；详见 `logs/v202612162330.txt`。
+
+## 详细历史记录（拆分）
+
+长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+
+## 2026-12-21 原生 mrhs MG 证据、mixed flags、tune 与诚实边界
+
+- **per-source 证据（已修）**：`_NativeMrhsMultigridAdapter` 每次 solve 在计时后
+  优先使用 native log full residual gate；日志缺 full residual 时才调用独立
+  `applyCloverDiracQcu` 计算 `||b-Ax||/||b||`，并用
+  `$QCU_LOG_DIR/clover_multigrid.log` 增量解析 `Total FGMRES iters` /
+  `Mixed-precision BiCGStab: N fine iterations` / `Final res/full relative` /
+  `n_vcycles` / `FGMRES-GATE`，通过 MPI bcast(root=0) 同步所有 rank；
+  `last_report.sources[*]` 必含 `iterations`、`relative_residual`
+  （优先 native log full residual gate，
+  `residual_source=native_full_residual_gate`；仅日志缺 full residual 时回退
+  `applyCloverDiracQcu`，`residual_source=independent_applyCloverDiracQcu`）、
+  `native_full_relative_residual`、`preconditioner_gate_events`。独立残差计算
+  放在 solve 计时之外；`tune_solver` 候选缺证据或 gate 触发即 error fail-closed。
+- **mixed coarse-c64 / fine64**：`PYQCU_MG_COARSE_C64=1` 时 `_mrhs._init_native`
+  用独立 c64 `QcuRuntime` 构建本地 c64 Clover/null vectors，释放 asset Clover 后
+  调用分布式 patch builder（c64 gauge patch/clover/stencil），主 runtime 保持
+  c128 fine，level descriptor 写 `_MG_LEVEL1_DATA_TYPE_=c64`；`PYQCU_MG_FINE64=1`
+  由 C++ 建 c64 fine mirror。L48 16 GB DCU 用 coarse-c64 only + `--cpu-gauge`
+  + `cpus-per-task=4`（host patch ~3.5 GB/rank）；`_distributed_legacy.py` 在
+  ortho 后释放 `lonv_patch_t`、stencil 前释放 patch Clover/gauge。
+- **`m.tune_solver(source)`**：与 worker `--tune-solver` 相同 11 候选
+  （前 `fgmres-mu20`；含 mu8/mu10/pre4/bicgstab），真实 solve 计时经 MPI MAX
+  统一排名、rank0 写 `TuneCache` JSON/profile/record CSV，winner 应用到 runtime。
+  `--tune-force` 强扫但仍保存（pop 后 search use_cache=True）。
+- **mrhs_batch 历史分组路径（单 RHS；CUDA c128 两层混合层级的新融合入口见本节末尾）**：原生 ABI
+  求解 kernel 单 RHS；`mrhs_batch>1` 打开一个组内持久 `QcuSession`，CUDA
+  另用 `applyCloverMultigridPreconditionerInitQcu` 建一次持久
+  `LatticeCloverMultigrid` 并通过新增 CUDA-only `applyCloverMultigridGroupSolveQcu`
+  逐源复用层级/fine64 mirror/coarse workspace（组结束
+  `applyCloverMultigridPreconditionerEndQcu`），`mrhs_batch=1` 每源独立
+  transaction/完整 MG init/end。微格作业 76247971：batch=1 vs 2 解逐位一致（BATCH_DIFF=0），
+  墙钟 0.8187→0.6643 s；`last_report` 记录 `native_multi_rhs_kernel=False`、
+  `batch_kernel_granularity="per_source_single_rhs"`。历史 shared-setup 2× 数据
+  只是 setup 摊销 vs 每源重建，不得写成批量内核加速。2026-12-21 L24 2-DCU
+  4 时间片 48-src 实测：76252789 batch=12 solve 合计 140.478 s
+  （fgmres-mu8，36–42 it，residual 3.61e-9–5.47e-9），76253022 batch=1
+  solve 合计 150.289 s（cached fgmres-mu8，36–42 it，3.55e-9–5.57e-9），
+  两输出 `rel_l2=2.96e-9`；batch=12 仅省约 6.5% 的对象/session 生命周期开销。
+- **参考脚本显存生命周期（防止把脚本 OOM 误判为内核泄漏）**：4 时间片参考
+  脚本须复用 rank-local `fields_in/out`、tune 复用同一字段，每片
+  `del local_prop`/`del prop` + `torch.cuda.empty_cache()`（QCU/QUDA 均适用）；
+  否则 PyTorch caching allocator 保留块与 C++ `cudaMallocAsync` 争用会在
+  tsrc=1 的 FGMRES V/Z 分配处报 OOM（76252003/76252262 根因；不是
+  `applyCloverDiracQcu` 泄漏，勿补 `_op.end()`）。详细配置见
+  `skills/pyqcu-env-ac9r/SKILL.md`。
+- 微格验证（4 DCU，8³×16 grid 2 2 1 1）：mixed MG 两源 FGMRES per-source
+  iterations=2、独立残差 2.089e-7/2.443e-7、gate_events=0；tune 选 bicgstab
+  时 iterations=6、独立残差 2.740e-7/2.666e-7；tune cache 写出。
+- **2026-12-21 mixed fine64 跨 stream 竞态修复**：`fine64_pre_smooth`/
+  `fine64_post_smooth` 在 `set_ptr->stream` 上做 memset/cast 后又在
+  `fine64_set->stream` 上调用 `fine64_mr_inplace`，两 stream 无同步；
+  `fine64_mr_inplace` 还对 `r == fine64_r` 做自拷贝。时序不利时预条件器读/写
+  零向量，外层 FGMRES 误判 `iters=1 / Final res 0 / full relative inf` 并输出
+  NaN。现已先 `cudaStreamSynchronize(set_ptr->stream)`，全部工作留在
+  `fine64_set->stream` 并在返回前同步，去掉自拷贝；重建库 sha256
+  `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`。
+  L32 4-DCU 修复后验证作业 76255954（t-list 0/16）：solve 61.299/60.834 s，
+  39–44/39–42 it，native residual 3.61e-9–5.52e-9 / 4.13e-9–5.36e-9，RC=0；
+  旧 L32 作业 76254197 数据作废。
+- **融合多右端内核实现（2026-12-21 05:xx 起）**：融合入口实现/验证：CUDA-only `applyCloverMultigridMultiRhsQcu`（`mrhs_multigrid.cu` + `lattice_clover_mrhs_kernels.h`/`lattice_clover_mrhs_kernels_ext.h`，库 sha256 `b24c302443e8ca8fd035db78576f43585bd85776a13ad8c67e34172386aa477b`）。`pyqcu.mrhs` 在 CUDA c128、levels=2、`PYQCU_MG_COARSE_C64=1`、`mrhs_batch>1` 时路由到该入口（默认 `PYQCU_MRHS_TILE=4`，可用 `PYQCU_MRHS_FUSED=0` 关闭）；内核按 tile 内全部 RHS 融合 Wilson hopping（单 rank 全核 + 多 rank inside batch 核/逐 RHS halo 收发）、Clover apply/subtract、fine64/typed MR 平滑、restrict/prolong、FGMRES Arnoldi/向量/点积（每个 Gram/点积一次跨 tile MPI_Allreduce）。小格 2-rank 正确性作业 76257421（grid 1112，lat 8x8x8x32，batch=4，coarse-c64+fine64）：`native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、iters=3、full residual 2.51–2.71e-10（基线 2.64–3.11e-10）、解 rel_l2 9.8e-11–1.8e-10 PASS，墙钟 0.398 vs 0.826 s（仅小格 smoke，不作大格/生产加速结论）。**诚实边界**：粗层 BiCGStab 的向量更新与点积/归约已按 tile 批量融合，逐列粗 dslash/halo 仍走既有已验证路径（breakdown/非 8 迭代配置回退逐 RHS `mixed_solve_typed`），报告记 `native_multi_rhs_scope="fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_vector_dots_batched_dslash_halo_per_column"`；不支持配置/KUPL 仍走单 RHS 持久组路径且 `native_multi_rhs_kernel=False`。单 rank 作业 76257442 在进入求解前因既有 `_mrhs` coarse-c64 资产构建器要求 MPI size>1 而失败（非融合内核失败），单 rank 融合路径尚未由该 smoke 覆盖。
+- **L24 融合生产对照（2026-12-21 v9，作业 76258312）**： **L24 2-DCU 融合实测（2026-12-21，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
+
+### 2026-12-21 后续：halo overlap 与 L24 batch 扫描（新库 `63a5b648…`）
+
+- 在 `run_wilson_batch` 加入 copy-stream D2H/H2D overlap 与每方向合并 MPI halo 消息，
+  并把 standalone 标量上传改为 pinned async；MG 48-src L24 2-DCU
+  (`grid 1112`, mg `4444`, c128+coarse-c64+fine64, in-run 无 cache, tune
+  `fgmres-mu10`)：**batch=12 solve 105.015 s**（4 片 25.700/26.510/26.768/26.037）
+  vs **batch=1 146.389 s**（36.088/37.031/36.648/36.621），**mrhs 批处理加速
+  1.394×（+39.4%）**。这是当前新库结论，取代旧 v9 库（`b24c…`）的 133.148 s /
+  1.106×（历史保留）。
+- t0 12-src batch 扫描：b1 36.088、b2 27.126、b3 26.454、b4 26.109、b6 25.920、
+  b12 25.700 s；B≥4 后饱和。作业 76262256/76262435（各 1 node/2 tasks/2 CPU/2 DCU，
+  Elapsed 00:03:43 / 00:04:22），日志
+  `refer/huzc/runs/huzc_L24_qcu_mg_new_b12.log` / `..._b1.log`。
+- standalone c128 BiCGStab 新融合入口 `applyCloverBistabCgMultiRhsQcu` 已实现
+  （compact Clover block batches、halo overlap、批量 BiCGStab 向量/点积），
+  但 L24 t0 融合 b2/3/4/6/12 = 81.709/80.395/81.505/82.679/84.999 s，仍慢于
+  同库非融合单源基线 t0 71.292 s（~0.83×）；该结论不得写成 standalone 正加速。
+  MG 对 standalone 同 48-src solve：105.015 vs 282.185 s = **2.69×**，须与
+  mrhs 批处理 1.394× 分开报告。混合精度 standalone `PYQCU_CLOVER_BISTABCG_MIXED=1`
+  batch=1 t0：每源 3.987–6.883 s（中位 4.681 s），迭代 582–791（中位 679），
+  残差门 PASS。
+- **打包构建修复**：CUDA `.cu` 不得显式 `#include <algorithm>`（NVIDIA nvcc +
+  GCC 12.4 libstdc++ 在 `bits/stl_algo.h` 解析失败，pip 构建 `build-nv.sh`
+  exit 2）；已从 `multigrid.cu`/`apply_multigrid_strict.cu`/`mrhs_multigrid.cu`
+  移除并给 `CMakeLists-nv.txt` 加 `CMAKE_CUDA_STANDARD 11`。PyPI 0.3.1 不可变，
+  需新 release 才能修复 pip 用户；本地 DTK 增量构建通过，外部 NVIDIA/GCC12.4
+  的干净 wheel 构建仍待发布验证。

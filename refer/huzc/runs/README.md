@@ -9,7 +9,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `main_pion_C2-qcu.py` | PyQCU 实例：`pyqcu.mrhs(solver="multigrid")`；支持 `--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--t-list`、`--mrhs-batch`；每源 `last_report` 输出 `iterations`/`relative_residual`（优先 native full residual gate，缺失时回退 `applyCloverDiracQcu` 独立残差）/gate 事件，并在 `mrhs_solve` 后执行残差门控 |
+| `main_pion_C2-qcu.py` | PyQCU 实例：`pyqcu.mrhs(solver="multigrid")`；支持 `--solver multigrid|bicgstab`、`--dtype c64/c128`、`--cpu-gauge`、`--tune-solver/--tune-budget/--tune-repeat/--tune-cache/--tune-force`、`--t-list`、`--mrhs-batch`（`PYQCU_SOLVER=... sbatch` 选择 solver；`--no-tune-solver` 用于 standalone；日志含每源 `source_seconds`）；每源 `last_report` 输出 `iterations`/`relative_residual`（优先 native full residual gate，缺失时回退 `applyCloverDiracQcu` 独立残差）/gate 事件，并在 `mrhs_solve` 后执行残差门控 |
 | `main_pion_C2-quda.py` | PyQUDA/QUDA 实例（AC9R torch/HIP；自旋基 `V` 旋转；`--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning`；`--solve-tol` 独立于验收 `--tol`；`--mrhs` 12/1；`--t-list` 4 时间片；`quda_tuning_warmup` 与 `quda_invert` 分阶段记录） |
 | `quda_spin_basis_V.json` | 实测 QUDA/PyQCU Wilson 自旋基矩阵 `V`（`P_py = V^dagger P_q V`） |
 | `compare_quda_qcu_cpu.py` | CPU-only（NumPy）数值对照：按文件名配对、检查 shape/finite、报告 `rel_l2`/`rel_inf`，`≤rtol` 为 PASS |
@@ -18,6 +18,7 @@
 | `huzc_L24_qcu.log`, `huzc_L24_quda.log`, `huzc_L32_qcu.log`, `huzc_L32_quda.log` | 旧 8-DCU 历史日志（未 tuned/mixed/4-slice；仅历史参考） |
 | `huzc_L24_qcu_2dcu_b12.log`, `huzc_L24_qcu_2dcu_b12_4t.log` | 2026-12-21 2-DCU 过渡日志（12-src 与 48-src 未 tuned 基线；不用于 best 结论） |
 | `huzc_compare_L24.log/.json`, `huzc_compare_L32.log/.json` | 旧 CPU 数值对照日志与 JSON（对应旧未 tuned 实例） |
+| `huzc_L24_qcu_mg_new_b12.log`, `huzc_L24_qcu_mg_new_b1.log`, `huzc_L24_qcu_bicg_*.log`, `huzc_L24_qcu_bicg_mixed_b1_t0.log` | 2026-12-21 新库（`63a5b648…`）L24 2-DCU MG/standalone BiCGStab batch 扫描与混合精度单源结果 |
 
 ## 统一协议（2026-12-21 修订）
 
@@ -167,7 +168,7 @@ python refer/huzc/runs/compare_quda_qcu_cpu.py \
   多右端内核 `applyCloverMultigridMultiRhsQcu`（fine Wilson/Clover、fine64 MR、
   FGMRES/向量/点积按 tile 融合；粗层逐 RHS，scope 如实记录）；融合路径的 L24
   实测与旧基线比较见 `logs/v20261221.txt` 与 `skills/pyqcu-env-ac9r/SKILL.md`。
-- **2026-12-21 融合多右端内核实现与 L24 实测（最终 v9）**：
+- **2026-12-21 融合多右端内核实现与 L24 实测（历史 v9，库 `b24c…`）**：
   - 代码：CUDA-only `applyCloverMultigridMultiRhsQcu`（`mrhs_multigrid.cu` +
     `lattice_clover_mrhs_kernels.h`/`_ext.h`，库 sha256
     `b24c302443e8ca8fd035db78576f43585bd85776a13ad8c67e34172386aa477b`）；
@@ -205,3 +206,25 @@ python refer/huzc/runs/compare_quda_qcu_cpu.py \
   新建字段/传播子与 tune 张量同时驻留会让 PyTorch caching allocator 占住
   DCU 显存、原生 C++ `cudaMallocAsync` 无法复用，在 tsrc=1 触发 OOM；
   QCU 日志新增 `PYQCU_REF_MEM stage=... free=... total=...` 记录每片显存。
+
+### 2026-12-21 新库 L24 2-DCU solver/batch 实测与打包修复（`63a5b648…`）
+
+同一 L24 实例（`grid 1 1 1 2`，mg `4 4 4 4`，c128+coarse-c64+fine64，in-run 无
+MG cache，tune cache `data/refer_runs/huzc/L24/qcu_tune.json` winner `fgmres-mu10`）：
+
+| 配置 | solve 结果（48 src 4 片或标注 t0） | 说明 |
+|---|---|---|
+| MG fused batch=12（作业 76262256，1 node/2 tasks/2 CPU/2 DCU，Elapsed 00:03:43） | 25.700/26.510/26.768/26.037 = **105.015 s** | it 33–37，残差 3.58e-9–5.59e-9 PASS，`native_rhs_tile=4` |
+| MG batch=1（作业 76262435，同资源，Elapsed 00:04:22） | 36.088/37.031/36.648/36.621 = **146.389 s** | it 33–39，残差 3.42e-9–5.54e-9 PASS |
+| MG t0 batch 扫描 | b2=27.126、b3=26.454、b4=26.109、b6=25.920、b12=25.700 s（b1=36.088） | 12-src t0；B≥4 后饱和 |
+| standalone c128 BiCGStab 非融合 batch=12 | 4 片 solve 合计 **282.185 s**（t0=71.292 s） | it 574–749，残差门 PASS；旧库/新库基线一致 |
+| standalone c128 fused BiCGStab t0 | b2=81.709、b3=80.395、b4=81.505、b6=82.679、b12=84.999 s | 新入口 `applyCloverBistabCgMultiRhsQcu`，residual PASS；本协议下 ~0.83–0.87× 基线 |
+| mixed-precision standalone BiCGStab batch=1 t0（作业 76263304，Elapsed 00:01:19） | 每源 3.987–6.883 s（中位 4.681，mean 4.911；sum 58.935 s） | it 582–791（中位 679），残差 4.16e-9–9.19e-9 PASS；比同库 c128 单源 t0 sum 71.146 s 快 1.207× |
+
+- **mrhs 批处理加速（MG）** = 146.389/105.015 = **1.394×（+39.4%）**；旧 v9
+  （133.148 s / 1.106×，库 `b24c…`）为历史，已由 halo overlap 新版取代。
+- **MG vs standalone** 48-src solve = 105.015/282.185 = **2.69×**（算法对照，
+  与 batching 加速分开报告）；standalone fused 尚无正加速，不得混写。
+- 打包构建修复：CUDA `.cu` 不显式 `#include <algorithm>`（NVIDIA nvcc +
+  GCC 12.4 `stl_algo.h` 解析失败）并加 `CMAKE_CUDA_STANDARD 11`；PyPI 0.3.1
+  不可变，需新 release。
