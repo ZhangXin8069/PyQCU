@@ -7,6 +7,18 @@
 > 记录 2026-12-13 以来 QCU 的改动说明、完成发布前门禁/打包修复验证与
 > 分支/标签/发布收口。历史日志原件只读保留（`logs/v20261213.txt`、
 > `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
+>
+> **状态（2026-12-22 整理）**：发布收尾与 PyQCU 0.4.0 正式发布已完成（§5、§8；
+> tag `stab81`）。当前未完成任务项为 §0 表 A–D（详情 §9–§12）。
+
+## 0. 当前任务项（OPEN，置顶）
+
+| 编号 | 任务项 | 状态 | 详情 |
+|---|---|---|---|
+| A | NVIDIA GPU 上 CUDA 后端构建失败 | OPEN | §9：`multigrid_quda_setup.h` 的 4 个 DTK/AMDGPU inline asm（`"v"` 约束）使 nvcc 报错退出 2，pip 回退为 KUPL-only 0.4.0 wheel；需平台宏隔离并在 NVIDIA 上验证后随下一版本重发 |
+| B | L32 生产 4-rank 实测 | OPEN | §10：0.4.0 库缺 L32 4-DCU（grid `1 1 1 4`、mg `4 4 4 4`、48 src、in-run 无 cache）端到端实测与同档 tuned QUDA 参考；测试组：默认 MG、best-MG、混合精度 BiCGStab（日后默认 BiCGStab 为混合精度） |
+| C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
+| D | 文档 / 日志 / 代码注释 / skills 最新同步 | OPEN | §12：修正 docs 0.4.0 NVIDIA 构建表述、补缺口说明、第一方代码 CJK 注释扫描、更新过时 skills（42/CUDA-only 10 → 46/6 等）并跑审计门禁 |
 
 ## 1. 阶段目标与范围
 
@@ -528,7 +540,7 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
 - 产物文件：`dist/pyqcu-0.4.0.tar.gz`（1,675,987 B，sha256 `cb06bfe2…`）；
   上传日志 `data/tmp/quick-release-20261222/pypi_upload_040.log`。
 
-## 9. 已知缺口（2026-12-22 用户反馈）：NVIDIA GPU 上 CUDA 后端构建失败
+## 9. 任务项 A：NVIDIA GPU 上 CUDA 后端构建失败（已知缺口）
 
 - **现象**：NVIDIA GPU 环境（Python 3.12）`pip install pyqcu`（0.4.0）时
   KUPL 构建成功（22.3 s），随后 `native CUDA build failed (bash build-nv.sh
@@ -552,7 +564,7 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   已发布不可变，修复需随下一版本重新出 sdist。
 - **状态**：OPEN（待修）。
 
-## 10. 已知缺口（2026-12-22 用户指示）：L32 生产 4-rank 实测
+## 10. 任务项 B：L32 生产 4-rank 实测（已知缺口）
 
 - **现象**：最新 0.4.0 库（`54e5f81d…`）尚无 L32 生产 4-rank 的端到端实测。
   现有 L32 数据均为旧配置或仅 setup：§2.3 的 in-run setup 三样本
@@ -572,7 +584,7 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
      默认 BiCGStab 即为混合精度 BiCGStab。
 - **状态**：OPEN（待测，待在 `squeue -u $USER` 为空后按资源上限提交作业）。
 
-## 11. 已知缺口（2026-12-22 用户指示）：torch-qcu / kupl-qcu 与 cuda-qcu 的同步缺口
+## 11. 任务项 C：torch-qcu / kupl-qcu 与 cuda-qcu 的同步缺口
 
 **目标（用户明确）**：Torch-qcu 与 KUPL-qcu 必须与 CUDA-qcu **完全同步且高性能**
 （功能、精度、性能都对齐）；前述 L8/L16 快速测试只是**快速迭代开发**的正确性
@@ -608,7 +620,7 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   迭代门。
 - **状态**：OPEN（待补齐与生产级验证）。
 
-## 12. 待办同步（2026-12-22 用户指示）：文档 / 日志 / 代码注释 / skills
+## 12. 任务项 D：文档 / 日志 / 代码注释 / skills 同步
 
 将 §9（NVIDIA inline-asm 构建缺口）、§10（L32 生产 4-rank 三组测试缺口）、
 §11（Torch/KUPL 同步缺口）及 0.4.0 发布事实同步到最新，避免文档、skills 与
