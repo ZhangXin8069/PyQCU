@@ -571,3 +571,39 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   3. **混合精度 BiCGStab**（`PYQCU_CLOVER_BISTABCG_MIXED=1` 路径）；注：日后
      默认 BiCGStab 即为混合精度 BiCGStab。
 - **状态**：OPEN（待测，待在 `squeue -u $USER` 为空后按资源上限提交作业）。
+
+## 11. 已知缺口（2026-12-22 用户指示）：torch-qcu / kupl-qcu 与 cuda-qcu 的同步缺口
+
+**目标（用户明确）**：Torch-qcu 与 KUPL-qcu 必须与 CUDA-qcu **完全同步且高性能**
+（功能、精度、性能都对齐）；前述 L8/L16 快速测试只是**快速迭代开发**的正确性
+小格门，不是最终验收状态，不得以 L8/L16 通过代替完整同步与生产级性能。
+
+### 11.1 未同步（CUDA-only 能力，KUPL 缺失；Torch 仅部分有低性能 fallback）
+
+- 6 个 CUDA-only C ABI 入口（CUDA 52 声明 vs KUPL 46 声明，known CUDA-only 6，
+  见 `check_abi.py`）：
+  1. `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
+     （物理 prolong/restrict）；
+  2. `applyMultigridACoarseSolveQcu`（粗层 A 求解，含 transition 内层融合）；
+  3. `applyCloverMultigridPreconditionerQcu`（block-Krylov 持久预条件器）；
+  4. `applyCloverMultigridGroupSolveQcu`（block-Krylov group solve）；
+  5. `applyMultigridBuildTransitionStencilQcu`（levels=3 C++ tagged transition
+     builder）。
+- KUPL：上述 6 项均无原生实现（levels=3 transition builder 仅 CUDA 原生 +
+  Torch Python fallback，KUPL 无；block-Krylov/持久预条件器/group solve 仅 CUDA）。
+- Torch：无原生融合多右端内核（报告 `native_multi_rhs_kernel=False`，仅
+  `fused_multi_rhs_kernel=True` 的批量驱动）；MG setup 性能远落后于原生
+  （L16 MG init：Torch 344.06 s vs KUPL 117.17 s vs CUDA 3.755 s）。
+
+### 11.2 其他差距
+
+- KUPL 融合 mrhs 仅支持**单 rank 同精度**（非混合精度）；多 rank/其他配置逐源
+  回退并报告 `native_multi_rhs_kernel=False`。
+- KUPL 多 rank MG：tiny 4-rank 诊断（作业 76244735，2026-12-20）在 MG 阶段出现
+  coarse NaN，尚未闭环（之后 L8/L16 三端一致性均为单 rank `grid=(1,1,1,1)`）。
+- 生产级性能未对齐：§10 L32 生产 4-rank 三组测试（默认 MG / best-MG /
+  混合精度 BiCGStab）尚未实测；Torch/KUPL 也缺同口径（L24/L32 生产形状、48 src）
+  与 CUDA/QUDA 的实测对照与优化。
+- 结论：三端差异清单与补齐计划需按「完全同步 + 高性能」推进，L8/L16 仅作快速
+  迭代门。
+- **状态**：OPEN（待补齐与生产级验证）。
