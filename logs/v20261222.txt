@@ -46,7 +46,7 @@
 - **已完成发布**：0.4.0（`stab81`）/ 0.4.1（`stab82`，release commit `c7d1f23c`，
   sdist 1,676,143 B sha256 `ffb938fb…`，quick 30/30 作业 76317932，offline 16/16
   作业 76318223，online 7/7，RTD 0.4.1）；GitHub/Gitee main = `f961e487`（含 C
-  增量），GitLab 最后已知 `ea213f66`（端口 22/443 超时，待补推 9 个提交）。
+  增量），GitLab 最后已知 `ea213f66`（端口 22/443 超时，待补推全部领先提交（约 11 个，含 2 个自动时间戳快照提交））。
 - **C 已完成增量**（提交 `e28186eb`、`f961e487`，详见 §11/§14）：`_mrhs._solve_one`
   补 `converged`；KUPL 4-rank MG L8 探针 PASS（76318446/76318580，res 6.8637e-8）；
   KUPL 新增 `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
@@ -872,8 +872,8 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **推送/标签**：Gitee main 已到 `c7d1f23c`；GitHub mirror API `commits/main`
   = `c7d1f23c…`；GitLab `gitlab.itp.ac.cn` 在 2026-12-22 02:xx–03:4x 持续端口
   22/443 连接超时（网络不可达），`origin` 推送待恢复后补推（本地 `main` 领先
-  GitLab 端 9 个提交：B、D、0.4.1、发布记录、stab82 记录、C 小修、KUPL A-version
-  ABI、docs/logs/skills sync、GroupSolve ABI）。
+  GitLab 端约 11 个提交：B、D、0.4.1、发布记录、stab82 记录、C 小修、KUPL A-version
+  ABI、docs/logs/skills sync、GroupSolve ABI 及 2 个自动时间戳快照提交）。
 - **标签 `stab82`**：注释标签（follow stab81；tag object
   `2c3ef53dca468df16fcc275bf818bf5be18db110`，peeled commit
   `3cbc8879bace77f3ff9e21b29d0885899624f85d`）；已推 Gitee；GitHub API 回读
@@ -942,4 +942,4 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   `audit-docs-skills.py` PASS（docs=77 skills=47）；large-file gate PASS。
 - 推送：Gitee 与 GitHub 镜像 `main` 已到 `f961e487` 之后的 sync/GroupSolve 提交；GitLab
   `gitlab.itp.ac.cn` 端口 22/443 持续超时，待网络恢复后 `git push origin main`
-  补推全部 9 个提交并核对三端 hash。`squeue -u $USER` 为空。
+  补推全部领先提交（约 11 个）并核对三端 hash。`squeue -u $USER` 为空。
