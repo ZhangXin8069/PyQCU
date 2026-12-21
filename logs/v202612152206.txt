@@ -1973,3 +1973,109 @@
   stencil phases、slurm-76276036.log）、`data/tmp/mg-nullphase-20261221/`
   （阶段剖面 stdout/json）、`data/tmp/mg-phase-stats-20261221/`、
   `data/tmp/quick-gate-phase-20261221/quick.json`。
+
+## 81. 正结果：contract 内核 scalarize `sums[]` 累加器消除 private stack（2026-12-21，CUDA 源码；候选库 `268dba0c…`，最终主线库 `5a50306a0a725bcaf86831e4f769a0f143685b9bcf1927f35ca1cb406af22d94`）
+
+- 动机 / 发现：对 gfx906 cubin 做资源审计时发现，fused contract 内核
+  `multigrid_quda_center_contract_runs_subtract<T,kTile,kRunChunk>` 的
+  `LatticeComplex<T> sums[kRunChunk]` 仍被放入 private stack（c64 160 B、
+  c128 272 B），非 fused 的 `multigrid_quda_center_contract_runs` 同样
+  （c64 144 B、c128 272 B）。原因：虽然 §15 已把主累加循环按
+  `kRunChunk`/16 展开，但初始化循环、generic `else` 分支和最终
+  `red_shared` 写回循环仍以运行期 `chunk` 作下标（`for r < chunk`），
+  DTK 因此无法把 `sums[]` 标量化为 VGPR。resource：fused c64 84 VGPR /
+  c128 93；non-fused c64 56 / c128 91，`vgpr_spill_count=0` 但 private
+  非零——每 tile 的每线程累加都在 local memory 读改写。
+- 改动（`cpp/cuda/qcu/include/multigrid_quda_setup.h`，两个内核同步修改）：
+  初始化、generic `else` 分支与最终 `red_shared` 写回统一改为固定
+  `#pragma unroll for (int r = 0; r < kRunChunk; ++r)`（generic 与写回用
+  `if (r < chunk)` 守卫；chunk==kRunChunk/16/1 快路径不变），使所有 `sums[r]`
+  下标为编译期常量；求和顺序（按 tt 递增、每 run 独立累加）与原来逐位一致。
+  新资源：fused c64 **122 VGPR / private 0 / spill 0**、c128 152 / 0 / 0；
+  non-fused c64 87 / 0 / 0、c128 152 / 0 / 0。c64 共享内存与 VGPR 仍满足
+  2 blocks/SM（先前实测 shared 31,232 B；122 VGPR×256 threads×2 blocks ≤
+  65536），生产默认 c64 层级占用不变；c128 VGPR 152 可能降占用（双精度
+  仅用于 c128 层级/cache 路径，本轮未作 c128 性能 A/B，见最终库 c128 smoke）。
+- 正确性（76279230，candidate 通过 `LD_PRELOAD` 叠于主线库 `a3cc977a…`）：
+  L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 全部逐位相同（maxabs=0；
+  L16 4 rank×4 数据集全部 bitwise）；16 行全部 PASS、`gate_events=0`、
+  `gate_disabled=False`。
+- 同节点 ABBA A/B（76279230，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:10:39，MaxRSS 15.0 GiB；基线 `a3cc977a…` vs candidate `268dba0c…`）：
+  - L24（4-rank）：stencil_seconds base 1.1446/1.1465（med **1.1455**）→
+    cand 0.9779/0.9758（med **0.9768**，**−0.1687 s / −14.73%**）；
+    stencil_total 1.2645/1.3049（1.2847）→ 1.1157/1.1789（1.1473，
+    −10.70%）；setup total 5.0128/5.2644（5.1386）→ 4.6678/4.7252
+    （4.6965，−8.60%；其中 null_s 3.1393→2.9224 的 −6.9% 来自行序/节点
+    波动，本改动不触及 null builder，权威增量看 stencil 相位）；
+    迭代 106/112 vs 105/105，真残差 6.17/6.09e-10 vs 6.19/6.28e-10，
+    全部 PASS/gate0。
+  - L32（4-rank）：stencil_seconds base 3.3673/3.3609（med **3.3641**）→
+    cand 2.8136/2.8125（med **2.8130**，**−0.5511 s / −16.38%**）；
+    stencil_total 3.5849/3.7514（3.6681）→ 3.2475/3.0679（3.1577，
+    −13.91%）；setup total 12.1302/12.1107（12.1204）→ 11.7651/11.4606
+    （11.6129，−4.19%）；null_s +1.0%、lonv +0.2%（均噪声）；迭代
+    134/133 vs 139/141，真残差 6.03/6.30e-10 vs 6.11/5.96e-10，全部
+    PASS/gate0。
+  - 分相（`PYQCU_MG_STENCIL_PROF=1`，4 rank 中位数）：L24
+    contract **0.5365→0.3710 s（−30.8%）**、L32 contract
+    **1.7630→1.2080 s（−31.5%）**；fill/dslash1/dslash2 不变
+    （L24 fill 0.0555→0.0585、dslash1 0.334→0.335、dslash2 0.2335→0.235；
+    L32 fill 0.119→0.1215、dslash1 0.837→0.838、dslash2 0.573→0.573）。
+    收益完全落在 contract，与 private stack 根因一致。
+  - 小格：L8 单 rank stencil_seconds 0.0748→0.0697、setup 0.3865→0.3693；
+    L16 4-rank stencil_seconds 0.2733→0.2376（−13.1%）、setup
+    1.1938→1.1517；均 PASS/gate0，资产逐位相同。
+- 合并主线验证：最终库 `5a50306a0a725bcaf86831e4f769a0f143685b9bcf1927f35ca1cb406af22d94`
+  为在主线 `cpp/cuda/qcu` 用最终源码重编并 stage 到 `pyqcu/cuda/libqcu.so`
+  （两处 sha 相同）；gfx906 元数据复核 contract 内核 private 0、spill 0
+  （fused 122/152 VGPR，non-fused 87/152）。三样本（l24/l32 s1–s2 来自
+  76280694，l32_s3 与 l16/c128 smoke 来自重试 76282920，均在 c10r3n11）：
+  - L24 setup total 4.8982 / 4.8085 / 4.8641 s，**median 4.8641**（min
+    4.8085 / max 4.8982）；null_s median 3.0020（2.9766–3.0047）、null_total
+    median 3.3609、lonv median 0.3026（0.2957–0.3915）、stencil_seconds
+    median **0.9780**（0.9744–0.9791）、stencil_total median 1.1068
+    （1.0957–1.1729）；迭代 107/112/112，真残差 5.337/5.299/5.340e-10，
+    solve median 3.3092 s；全部 PASS/gate0。
+  - L32 setup total 11.7439 / 11.9058 / 11.6222 s，**median 11.7439**（min
+    11.6222 / max 11.9058）；null_s median 6.8720（6.8337–6.8997）、null_total
+    median 7.5221、lonv median 0.8679（0.8302–1.3737）、stencil_seconds
+    median **2.7998**（2.7968–2.8025）、stencil_total median 3.1634
+    （3.0084–3.3001）；迭代 138/144/139，真残差 6.141/5.864/6.242e-10，
+    solve median 8.8203 s；全部 PASS/gate0。
+  - 与 phase 库最终三样本 76277279（c10r3n11：L24 5.0057 / L32 12.1111，
+    stencil_seconds 1.1425 / 3.3602）比较：L24 total −0.1416 s（−2.8%）、
+    stencil_seconds −0.1645 s（**−14.4%**）；L32 total −0.3672 s（−3.0%）、
+    stencil_seconds −0.5604 s（**−16.7%**），与同节点 ABBA 的 −14.73% /
+    −16.38%一致。最终库相对 QUDA 总量（L24 ~32 s / L32 ~50 s）约
+    0.152× / 0.235×。
+  - L16 最终库 smoke（76282920）：PASS 38 it / 5.849e-10 / total 1.1509 s /
+    stencil_seconds 0.2359 s / gate0；4 rank×4 数据集与 contract A/B 基线
+    `l16_base_assets` 逐位相同（`L16_FINAL_ALL_BITWISE`）。c128 层级 L8
+    smoke（同一作业，`PYQCU_MG_COARSE_C64=0 PYQCU_MG_FINE64=0`；base 用
+    LD_PRELOAD 备份 `a3cc977a…`，cand 最终库）：base PASS 16 it /
+    1.9527e-10 / total 0.4920 s / stencil_seconds 0.1256 s；cand PASS 16 it /
+    1.9527e-10 / total 0.4941 s / stencil_seconds 0.1212 s；`lonv/hnn/hdg/sit`
+    逐位相同（验证双精度 `sums` 标量化）。
+  - 正式快速门 76283169（c10r3n02，1 task×4 CPU/1 DCU，Elapsed
+    00:03:34，MaxRSS 3.6 GiB）：**30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），`quick.json` `duration_seconds=198.79`、`exit_code=0`、`status=PASS`。
+- 运行事件（/work 满盘）：76280694 在完成 l24_s1..3 与 l32_s1/s2 后，l32_s3
+  的 HDF5 输入/解写入停滞；检查 `/work` 使用率 100%（仅 1.7 GiB 余量），
+  根因是证据目录下 solve_case `work/` 生成大量输入/解副本（全盘 >100 MB
+  文件 333 个共 141 GiB，其中 `gauge_global_c128.h5` 90 个 72.6 GiB、
+  `source_global_c128.h5` 91 个 24.7 GiB、`solution_mpi_c128.h5` 89 个
+  24.1 GiB）。已取消 76280694（Elapsed 00:09:07，16 CPU/4 DCU，13.8 GiB），
+  删除所有 `work/` 下生成的大 `.h5` 副本（释放约 125 GiB，/work 回 75%），
+  保留全部 report/JSON/资产/stdout/log；首次重试 76281849（FAILED 00:01:05，
+  0.5 GiB）与 76282677（FAILED 00:00:34，1.4 GiB）均因 ENOSPC 失败；
+  再提交 76282920（COMPLETED 00:01:59，16 CPU/4 DCU，6.9 GiB）完成缺失行。
+  后续跑 solve_case A/B 应在作业内或跑完即清理 `work/{gauge,source,solution}*.h5`。
+- 资源台账：76279230（16 CPU/4 DCU，00:10:39，15.0 GiB）；76280694
+  （CANCELLED，00:09:07，13.8 GiB）；76281849（FAILED，00:01:05，0.5 GiB）；
+  76282677（FAILED，00:00:34，1.4 GiB）；76282920（COMPLETED，00:01:59，
+  6.9 GiB）；76283169（4 CPU/1 DCU，00:03:34，3.6 GiB）；两次全量
+  编译（候选 qcu-contract 与最终主线）在登录节点 `-j8` 完成；
+  `squeue -u $USER` 结束后为空。
+- 证据：`data/tmp/mg-contract-20261221/`（A/B 报告、资产、stdout stencil
+  phases、slurm-76279230.log）、`data/tmp/mg-contract-stats-20261221/`、
+  `data/tmp/quick-gate-contract-20261221/quick.json`。

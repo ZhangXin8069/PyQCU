@@ -314,6 +314,22 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 正结果：contract `sums[]` 标量化消除 private stack
+  （`logs/v202612152206.txt` §81）**：`multigrid_quda_setup.h` 两个 contract
+  内核的 `sums[kRunChunk]` 因初始化/generic else/`red_shared` 写回仍用运行期
+  `chunk` 下标，被 DTK 放入 private stack（gfx906 fused c64 160 B / c128
+  272 B；non-fused 144/272 B，VGPR 84/93/56/91）。将所有 `sums[]` 循坏改为
+  固定 `#pragma unroll < kRunChunk` + `if (r < chunk)` 守卫后，资源降至 fused
+  c64 122 VGPR / c128 152 VGPR、non-fused 87/152，全部 private 0 / spill 0；
+  算术顺序与输出不变。L8 单 rank/L16 4-rank 的 `lonv/hnn/hdg/sit` 全部逐位
+  相同；同节点 ABBA 76279230（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:39，
+  MaxRSS 15.0 GiB）：contract 相位 L24 0.5365→0.3710 s（−30.8%）、L32
+  1.763→1.208 s（−31.5%）；L24 stencil_seconds 1.1455→0.9768 s（−14.73%，
+  setup total 5.1386→4.6965）、L32 3.3641→2.8130 s（−16.38%，setup total
+  12.1204→11.6129），全部 PASS/gate0。最终库 `5a50306a…` 三样本 76280694/76282920（c10r3n11）：L24 setup
+  median **4.8641 s**（stencil_seconds 0.9780）、L32 **11.7439 s**
+  （stencil_seconds 2.7998），全部 PASS/gate0；L16 最终库资产逐位相同、
+  c128 L8 smoke 资产逐位相同；正式快速门 76283169 **30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT，198.79 s）。
 - **2026-12-21 正结果：`wilson_dslash` HopPhase=true 无分支符号消除 VGPR 溢出
   （`logs/v202612152206.txt` §80）**：fused `wilson_dslash<T, ApplyClover,
   HopPhase=true>` 的 8 处条件 `negate_vals(src)` 让 DTK 无法跨 hop 复用寄存器

@@ -92,6 +92,25 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：contract `sums[]` 标量化消除 private stack（§81；仍闭环）**：
+> `cpp/cuda/qcu/include/multigrid_quda_setup.h` 两个 contract 内核的
+> `LatticeComplex<T> sums[kRunChunk]` 因初始化/generic else/red_shared 写回
+> 用运行期 `chunk` 下标，在 DTK 下仍在 private stack（gfx906 fused c64
+> 160 B / c128 272 B、non-fused 144/272 B）。改为固定 `#pragma unroll
+> kRunChunk` + `if (r < chunk)` 守卫后全部 private 0/spill 0（fused c64
+> 122 VGPR、c128 152；non-fused 87/152）。L8 单 rank 与 L16 4-rank 的
+> `lonv/hnn/hdg/sit` 全部逐位相同；同节点 ABBA 76279230（c10r3n11，4 tasks×4
+> CPU/4 DCU，Elapsed 00:10:39，MaxRSS 15.0 GiB）：contract 相位 L24
+> 0.5365→0.3710 s（−30.8%）、L32 1.763→1.208 s（−31.5%）；L24
+> stencil_seconds 1.1455→0.9768 s（−14.73%，setup total 5.1386→4.6965）、
+> L32 3.3641→2.8130 s（−16.38%，setup total 12.1204→11.6129），全部
+> PASS/gate0。最终主线库 `5a50306a…`：三样本 76280694+76282920（c10r3n11）median
+> L24 setup **4.8641 s**（stencil_seconds 0.9780）/ L32 **11.7439 s**
+> （stencil_seconds 2.7998），相对 §80 库同节点 −2.8%/−3.0%
+> （stencil_seconds −14.4%/−16.7%）；L16 最终库 smoke PASS 且 4 组资产逐位
+> 相同、c128 L8 smoke 4 数据集逐位相同；全部 PASS/gate0；正式快速门
+> 76283169 **30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT，duration 198.79 s）。
+>
 > **2026-12-21 最新：`wilson_dslash` HopPhase=true 无分支符号消除 VGPR 溢出（§80；仍闭环）**：
 > `cpp/cuda/qcu/src/wilson_dslash.cu` fused kernel 的 8 处条件
 > `if (hop_* < 0 && coord == params[...]) negate_vals(src, 12)` 在 DTK 下

@@ -319,8 +319,13 @@ __global__ void multigrid_quda_center_contract_runs(
 
   for (int run0 = 0; run0 < runs; run0 += kRunChunk) {
     const int chunk = (runs - run0 < kRunChunk) ? (runs - run0) : kRunChunk;
+    // Keep every sums[] index compile-time constant (unrolled guarded
+    // loops) so DTK keeps the accumulators in VGPRs instead of a private
+    // stack array; the summation order is unchanged.
     LatticeComplex<T> sums[kRunChunk];
-    for (int r = 0; r < chunk; ++r) sums[r] = LatticeComplex<T>(0.0, 0.0);
+#pragma unroll
+    for (int r = 0; r < kRunChunk; ++r)
+      sums[r] = LatticeComplex<T>(0.0, 0.0);
     for (int tile_base = 0; tile_base < block_volume; tile_base += kTile) {
       const int tile = (block_volume - tile_base < kTile)
                            ? (block_volume - tile_base)
@@ -386,8 +391,9 @@ __global__ void multigrid_quda_center_contract_runs(
                 v_shared[(tt * E + out) * e + component].conj();
             const LatticeComplex<T> *s_tile =
                 s_shared + tt * chunk * e + component;
-            for (int r = 0; r < chunk; ++r) {
-              sums[r] += v * s_tile[r * e];
+#pragma unroll
+            for (int r = 0; r < kRunChunk; ++r) {
+              if (r < chunk) sums[r] += v * s_tile[r * e];
             }
           }
         }
@@ -396,8 +402,9 @@ __global__ void multigrid_quda_center_contract_runs(
     for (int o = 0; o < E; ++o) {
       __syncthreads();
       if (active && out == o) {
-        for (int r = 0; r < chunk; ++r) {
-          red_shared[component * chunk + r] = sums[r];
+#pragma unroll
+        for (int r = 0; r < kRunChunk; ++r) {
+          if (r < chunk) red_shared[component * chunk + r] = sums[r];
         }
       }
       __syncthreads();
@@ -506,8 +513,13 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
   for (int run0 = 0; run0 < runs; run0 += kRunChunk) {
     const int chunk = (runs - run0 < kRunChunk) ? (runs - run0) : kRunChunk;
     const int s_stride = mg_contract_pad8(chunk * e);
+    // Keep every sums[] index compile-time constant (unrolled guarded
+    // loops) so DTK keeps the accumulators in VGPRs instead of a private
+    // stack array; the summation order is unchanged.
     LatticeComplex<T> sums[kRunChunk];
-    for (int r = 0; r < chunk; ++r) sums[r] = LatticeComplex<T>(0.0, 0.0);
+#pragma unroll
+    for (int r = 0; r < kRunChunk; ++r)
+      sums[r] = LatticeComplex<T>(0.0, 0.0);
     for (int tile_base = 0; tile_base < block_volume; tile_base += kTile) {
       const int tile = (block_volume - tile_base < kTile)
                            ? (block_volume - tile_base)
@@ -639,7 +651,10 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
                 v_shared[tt * v_stride + out * e + component].conj();
             const LatticeComplex<T> *s_tile =
                 s_shared + tt * s_stride + component;
-            for (int r = 0; r < chunk; ++r) sums[r] += v * s_tile[r * e];
+#pragma unroll
+            for (int r = 0; r < kRunChunk; ++r) {
+              if (r < chunk) sums[r] += v * s_tile[r * e];
+            }
           }
         }
       }
@@ -648,8 +663,9 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
     for (int o = 0; o < E; ++o) {
       __syncthreads();
       if (active && out == o) {
-        for (int r = 0; r < chunk; ++r) {
-          red_shared[component * chunk + r] = sums[r];
+#pragma unroll
+        for (int r = 0; r < kRunChunk; ++r) {
+          if (r < chunk) red_shared[component * chunk + r] = sums[r];
         }
       }
       __syncthreads();

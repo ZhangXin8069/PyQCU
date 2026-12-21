@@ -128,6 +128,18 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：contract `sums[]` 标量化消除 private stack（2026-12-21，
+  `logs/v202612152206.txt` §81）**：`multigrid_quda_setup.h` 两内核的
+  `sums[kRunChunk]` 因运行期下标保留在 private stack（fused c64 160 B /
+  c128 272 B，non-fused 144/272 B）；固定 `kRunChunk` 展开 + `r<chunk` 守卫
+  后 private=0、spill=0（fused 122/152 VGPR、non-fused 87/152），算术不变。
+  L8/L16 资产逐位相同；同节点 ABBA 76279230（c10r3n11）：contract L24
+  0.5365→0.3710 s（−30.8%）、L32 1.763→1.208 s（−31.5%），stencil_seconds
+  −14.73%/−16.38%、setup total −8.60%/−4.19%，全部 PASS/gate0。最终库
+  `5a50306a…` 三样本 76280694/76282920（c10r3n11）：L24 setup median
+  4.8641 s（stencil_seconds 0.9780）/ L32 11.7439 s（stencil_seconds 2.7998），
+  全部 PASS/gate0；L16/c128 L8 最终库资产逐位相同；快速门 76283169
+  **30/30 PASS**（198.79 s）。
 - **正结果：`wilson_dslash` HopPhase=true 无分支符号消除 VGPR 溢出
   （2026-12-21，`logs/v202612152206.txt` §80）**：fused `wilson_dslash` 的
   条件 `negate_vals(src)` 导致 DTK 无法跨 hop 复用寄存器（gfx906: c64
