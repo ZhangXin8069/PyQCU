@@ -1052,7 +1052,7 @@ c128 + coarse-c64 + fine64，in-run 无 MG cache）：
   known CUDA-only: 10)`。
 - 接口审计 pytest 24 passed；`test_production_mrhs.py` 8 passed；
   `audit-docs-skills.py` PASS `docs=77 skills=47`；`form-audit.sh` PASS
-  （47 技能一致，豁免 24）；`git diff --check` clean；large-file gate 待暂存后。
+  （47 技能一致，豁免 24）；`git diff --check` clean；large-file gate PASS（已检查 25 文件，最大限制 10,000,000 B）。
 
 **资源记录（本轮最终与关键 debug；所有作业 1 node，除注明外 2 tasks/1
 CPU/task/2 DCU；Slurm Elapsed）**：76267665 0:19（2 CPU/2 DCU），76268028
@@ -1069,3 +1069,9 @@ DCU），76267917 3:25（2 CPU/2 DCU），76267765 1:28（2 CPU/2 DCU），76268
 `skills/pyqcu-solver/{SKILL.md,references/facades-20261220.md,references/history-sections-2026.md}`、
 `skills/AGENTS.md`、`skills/pyqcu-docs/references/project-docs-map.md`、
 `refer/huzc/runs/README.md` 及新日志 4 份同步。
+
+### 14.2 Final commit, push, and gate
+
+- Committed `97186667` (`CUDA: complete fused multi-RHS batch kernels and verify L24 gains`) and pushed `origin/worktree-tune-solver-csv-names`; 25 files changed (+3440/-371), new headers `lattice_clover_mrhs_coarse.h` and `lattice_clover_mrhs_halo_kernels.h`.
+- Gates: `git diff --cached --check` clean; large-file check PASS (25 checked / 0 over 10,000,000 B); `audit-docs-skills.py` PASS docs=77 skills=47; `form-audit.sh` PASS (47 skills consistent, 24 exempt historical findings); interface audit pytest 24 passed; `test_production_mrhs.py` 8 passed; ABI gate PASS `42 CUDA-compatible declarations exported (allowed signature extensions: ['applyMultigridBuildStencilLocalQcu']; known CUDA-only: 10)`.
+- Queue `squeue -u $USER` is empty; all final jobs COMPLETED. Permanent 100 s monitor remains running; taskbook is `logs/v20261221.txt`.
