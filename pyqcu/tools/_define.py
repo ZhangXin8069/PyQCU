@@ -458,12 +458,12 @@ def _parity_even_mask(shape4: tuple[int, int, int, int],
         return cached
     if len(_PARITY_MASK_CACHE) >= 16:
         _PARITY_MASK_CACHE.clear()
-    t, z, y, x = shape4
+    x, y, z, t = shape4
     coords = torch.meshgrid(
-        torch.arange(t, device=device),
-        torch.arange(z, device=device),
-        torch.arange(y, device=device),
         torch.arange(x, device=device),
+        torch.arange(y, device=device),
+        torch.arange(z, device=device),
+        torch.arange(t, device=device),
         indexing="ij",
     )
     mask = ((coords[0] + coords[1] + coords[2] + coords[3]) % 2 == 0)
@@ -487,14 +487,14 @@ def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False, *,
     dtype = input_array.dtype
     device = input_array.device
     prefix_shape = shape[:-4]
-    t, z, y, x = shape[-4:]
-    if int(x) % 2:
+    x, y, z, t = shape[-4:]
+    if int(t) % 2:
         raise ValueError(
             f"oooxyzt2poooxyzt requires an even compressed time extent, "
             f"got shape {tuple(shape)}")
-    even_mask = _parity_even_mask((int(t), int(z), int(y), int(x)), device)
+    even_mask = _parity_even_mask((int(x), int(y), int(z), int(t)), device)
     odd_mask = ~even_mask
-    expected_shape = (2, *prefix_shape, t, z, y, x // 2)
+    expected_shape = (2, *prefix_shape, x, y, z, t // 2)
     if out is not None:
         if tuple(out.shape) != tuple(expected_shape):
             raise ValueError(
@@ -507,18 +507,18 @@ def oooxyzt2poooxyzt(input_array: torch.Tensor, verbose: bool = False, *,
             expected_shape, dtype=dtype, device=device)
     if (input_array.device.type == "npu" or force_use_npu) and torch.is_complex(input_array):
         splited_array.real[0].copy_(input_array.real[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
         splited_array.real[1].copy_(input_array.real[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
         splited_array.imag[0].copy_(input_array.imag[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
         splited_array.imag[1].copy_(input_array.imag[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
     else:
         splited_array[0].copy_(input_array[..., even_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
         splited_array[1].copy_(input_array[..., odd_mask].reshape(
-            *prefix_shape, t, z, y, x // 2))
+            *prefix_shape, x, y, z, t // 2))
     if verbose:
         print(
             f"PYQCU::TOOLS::DEFINE:\n Splited Array Shape: {splited_array.shape}")
@@ -539,11 +539,11 @@ def poooxyzt2oooxyzt(input_array: torch.Tensor, verbose: bool = False, *,
     dtype = input_array.dtype
     device = input_array.device
     prefix_shape = shape[1:-4]
-    t, z, y, x_half = shape[-4:]
-    x = x_half * 2  # Restore original x dimension
-    even_mask = _parity_even_mask((int(t), int(z), int(y), int(x)), device)
+    x, y, z, t_half = shape[-4:]
+    t = t_half * 2  # Restore original time extent
+    even_mask = _parity_even_mask((int(x), int(y), int(z), int(t)), device)
     odd_mask = ~even_mask
-    expected_shape = (*prefix_shape, t, z, y, x)
+    expected_shape = (*prefix_shape, x, y, z, t)
     if out is not None:
         if tuple(out.shape) != tuple(expected_shape):
             raise ValueError(

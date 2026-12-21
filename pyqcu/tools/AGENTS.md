@@ -24,8 +24,8 @@ MPI 网格、数据布局、HDF5 I/O、环境/预算和绘图公共工具。Torc
 `give_grid_size()`（质因数分解自动将通信子大小分解为 4D 网格）、`give_grid_index(rank)`、`give_rank_plus/minus/plus_plus/plus_minus/minus_minus/minus_plus(ward, rank)`、`set_device(device, verbose)`（按 rank 轮询分配 CUDA/NPU 设备）
 
 ### 奇偶拆分
-- `oooxyzt2poooxyzt(input, verbose) → [2, ..., t, z, y, x//2]` — 标准布局 → 奇偶拆分，按 (x+y+z+t)%2 分离，沿最快变化（x）维拆分
-- `poooxyzt2oooxyzt(...) → [..., t, z, y, x]` — 逆操作
+- `oooxyzt2poooxyzt(input, verbose) → [2, ..., x, y, z, t//2]` — 标准布局 → 奇偶拆分，按 (x+y+z+t)%2 分离，压缩最后的时间轴（t 维）
+- `poooxyzt2oooxyzt(...) → [..., x, y, z, t]` — 逆操作
 
 两者都支持 NPU（显式实虚处理）。
 

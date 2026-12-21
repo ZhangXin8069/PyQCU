@@ -43,6 +43,8 @@ _LAZY_EXPORTS = {
     "LaplaceEigen": ("._laplace_eigen", "LaplaceEigen"),
     "stout_smear": ("._stout_smear", "stout_smear"),
     "StoutSmear": ("._stout_smear", "StoutSmear"),
+    "gauss_gauge": ("._gauss_gauge", "gauss_gauge"),
+    "GaussGauge": ("._gauss_gauge", "GaussGauge"),
     "get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC":
         (".production", "get_local_gauge_in_CCDxyzt_from_lime_gauge_in_TZYXSCC"),
     "get_local_gauge_in_CCDxyzt_from_hdf5_gauge_in_CCDXYZT":
