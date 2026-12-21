@@ -2217,6 +2217,7 @@ class mrhs:
             "native_full_relative_residual": report.get(
                 "native_full_relative_residual"),
             "residual_source": report.get("residual_source"),
+            "converged": report.get("converged"),
             "preconditioner_gate_events": report.get(
                 "preconditioner_gate_events"),
             "stop_reason": report.get("stop_reason"),
