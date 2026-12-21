@@ -128,6 +128,11 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **负结果：probe source AoS + staging 重排（2026-12-21，
+  `logs/v202612152206.txt` §89，已回退）**：probe_fill 增写 AoS
+  probe source、contract probe_shared 改 comp-fastest；L8 资产逐位，但
+  L24 contract +8.5–8.7%、L32 −2.5–2.7%，dslash1 +4%（疑似额外写污染
+  L2），净负；保持 `39ab2005…`。
 - **负结果：contract chunk33/512 线程、dslash2 occupancy1、raw 复用
   （2026-12-21，`logs/v202612152206.txt` §87，均回退）**：contract 单
   chunk33 tile4/tile3 155 VGPR→1 block/SM，L32 contract 0.925→1.290

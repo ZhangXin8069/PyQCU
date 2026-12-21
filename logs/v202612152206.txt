@@ -2599,3 +2599,22 @@
   16 CPU/4 DCU，00:04:30，12.58 GiB）；76302877（快速门，4 CPU/1 DCU，
   00:04:05，3.64 GiB）。规范 clean 全量编译（登录 `-j8`）
   完成；`squeue -u $USER` 结束后为空。
+
+## §89 2026-12-21 负结果：probe source AoS + contract s_shared staging 重排
+
+- 尝试在 `src` 的未用 parity 半区写入 AoS probe source（`[site][comp]`，
+  probe_fill 多写一份）并把 contract FromProbe 的 probe_shared 读取改
+  comp-fastest；另尝试将 s_shared staging 由 tt-fastest 改为 comp-fastest
+  以消除 shared bank conflict。L8 资产逐位相同（smoke 76304075/76303928）。
+- profile 对照（base `qcu-cloveraos/libqcu.so` `39ab2005…`）：
+  - 76304116（含 staging 重排，4 tasks×4 CPU/4 DCU，00:03:14，14.7 GiB）：
+    L24 contract 0.2825→0.3070（**+8.7%**）、L32 0.873→0.8495（−2.7%）；
+    L24 stencil_s 0.7217→0.7516，L32 2.0516→2.0510。
+  - 76304279（仅 probe AoS，staging 恢复 tt-fastest，00:03:16，
+    10.8 GiB）：L24 contract 0.283→0.307（**+8.5%**）、L32 0.8715→0.850
+    （−2.5%）；dslash1 L24 0.188→0.196、L32 0.4895→0.5095（+4%，额外
+    probe write 污染 L2 的疑似副作用）；stencil_s L24 0.7221→0.7556、
+    L32 2.0487→2.0493。
+- 结论：L24 明确退化、L32 小幅收益不稳定，已 `git checkout` 回退两处源码，
+  最终库保持 `39ab2005…`（`5c4fe47d`，§88）。probe source 占比仅 ~2.5%
+  contract 流量，不值得引入额外写与 L2 干扰。
