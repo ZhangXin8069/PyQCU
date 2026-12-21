@@ -1836,3 +1836,44 @@
   `data/tmp/mg-opcache-final-20261221/`（最终源码 shim smoke）、
   `data/tmp/mg-opcache-stats-20261221/`、`data/tmp/quick-gate-opcache-20261221/quick.json`、
   `data/tmp/mg-nullmixed-20261221/getenv2.log` 与对应 `slurm-*.log`。
+
+## 79. 中性/负结果：null builder fast-sync 跳过冗余 host stream sync（2026-12-21，已回退）
+
+- 动机：内层 Clover BiCGStab 每次求解在 `_init`/`__init__`/`_run_init`/
+  `_run`/`run`/`end` 中有约 30 次 host `cudaStreamSynchronize`，其中多数在
+  main stream 已串行或侧流空闲时冗余。候选（候选库 sha256
+  `e91fcdcb25ac67db689e1a023e22b5632ed6226078e4f33b11769c4cf8d165e0`）新增
+  `PYQCU_BISTABCG_SYNC_FAST=1`，仅在同时满足 `OP_CACHE=1`、`SINGLE_STREAM=1`、
+  `ODD_ONLY` 时跳过这些冗余 sync；rhs_norm dot 改走 main stream；
+  `applyCloverBistabCgQcu` 入口/出口的 `cudaDeviceSynchronize` 保留，保证 C API
+  返回时结果就绪。
+- 正确性：L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` off/on 逐位相同
+  （maxabs=0），且与旧基线逐位相同；内层迭代完全一致（L8 288、L16 342、
+  L24 925、L32 1020）；全部 PASS、gate_events=0。
+- A/B（76273793，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:08:21，
+  MaxRSS 12.8 GiB）：
+  - 顺序 off→on 小格行看似正收益：L8 null_s 0.1656→0.1204 s、total
+    0.3912→0.3441 s；L16 off→on（76273793 首轮）0.5691→0.5318 s、total
+    1.2289→1.1923 s。
+  - 但生产格点 ABBA（2+2）不成立：L24 null_s off 2.9406/2.9899（med 2.9652）
+    vs on 2.9680/2.9363（med 2.9521，-0.44%）、setup total 5.0529→5.0724
+    （+0.4%）；L32 null_s off 6.7035/6.6293（med 6.6664）vs on
+    6.6372/6.7131（med 6.6752，+0.13%）、total 12.1166→12.1452（+0.2%）；
+    stencil_seconds 不变。
+  - 受控 L16 ABBA（76273929，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+    00:01:53，MaxRSS 1.6 GiB）：off null_s 0.5709/0.5664（med 0.5687）vs on
+    0.5315/0.5239（med 0.5277，-0.0410 s / -7.2%）、total 1.2267→1.1974
+    （-2.4%）。即固定 ~0.04 s 节省只在 GPU kernel 很短（L8/L16）时显现；
+    L24/L32 kernel 时长足够掩盖 host sync 空隙，生产 setup 收益在噪声内且
+    L32 略偏负，不符合保留标准。
+- 合并验证与回退：合并库（sha `077d6b56…`）smoke 76273970（c10r3n11，
+  Elapsed 00:01:22）L8/L16 默认与 `SYNC_FAST=0` opt-out 均 PASS 且资产逐位
+  相同、gate0；76273971 quick gate 在约 2:56 被 `scancel`（未完成，不记为
+  通过）。按“生产 L24/L32 中性/负不保留”原则已回退：
+  `lattice_clover_bistabcg.h` 与 `_distributed_mg_cache.py` 恢复 `cac60b64`；
+  `cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` 恢复 sha
+  `983f2609452b76b1e727a7229f6bbcdc7b7c91118012a4a3e3181fb6ffb3cebc`；
+  `squeue -u $USER` 为空。
+- 证据：`data/tmp/mg-fastsync-20261221/`（L8/L16/L24/L32 A/B 报告与资产）、
+  `data/tmp/mg-fastsync-l16ab-20261221/`（L16 ABBA）、
+  `data/tmp/mg-fastsync-merged-20261221/`（合并 smoke）与对应 slurm log。

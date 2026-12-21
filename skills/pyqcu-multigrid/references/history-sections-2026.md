@@ -121,6 +121,13 @@
   亦出现）。合并库 `983f2609…` 三样本 76272375（c10r3n12）：L24 setup
   median **4.966 s**、L32 **12.021 s**（全部 PASS/gate0）；快速门 76272207
   30/30 PASS（182.99 s）。
+- **中性/负结果：null builder fast-sync 跳过冗余 stream sync（2026-12-21，
+  `logs/v202612152206.txt` §79，已回退）**：`PYQCU_BISTABCG_SYNC_FAST=1`
+  （需同时 `OP_CACHE=1`/`SINGLE_STREAM=1`/`ODD_ONLY`）跳过约 30 次冗余 host
+  stream sync；L8/L16 资产逐位相同、内层迭代不变。顺序小格行看似 null_s
+  -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
+  无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
+  kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层
