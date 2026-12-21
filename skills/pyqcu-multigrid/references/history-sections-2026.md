@@ -128,6 +128,26 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：probe-source 去重（2026-12-21，`logs/v202612152206.txt`
+  §85）**：`multigrid_quda_probe_fill` 每 probe 只写一次 untagged null
+  column；`wilson_dslash_dual_null<float,true,HopPhase>` 每 hop 读 raw
+  source 后乘邻居 coarse tag（gauge/Clover 仍 pair 共享），dslash1 中间
+  写 `src_batch` 空闲对立 parity 半区；contract FromProbe 每 tile 只读
+  一次 probe tile 到 shared，显式 FMA 序列匹配 tagged fill 舍入（L8/L16
+  资产逐位）。同节点 ABBA 76293001（c10r3n11，4 tasks×4 CPU/4 DCU，
+  00:10:21，14.75 GiB）：L24 stencil_seconds 0.9183→0.7790 s（−15.16%）、
+  L32 2.6616→2.2086 s（−17.02%），fill −96%、contract −18.8%/−23.8%、
+  dslash1 −7.7%/−11.2%；setup total −4.44%/−7.83%，全部 PASS/gate0。
+  最终库 `53eb957e…` 三样本 76293717：L24 setup median 4.6859 s
+  （stencil_s 0.7790）/ L32 11.0573 s（2.2054）；L16 最终库资产逐位相同；
+  快速门 76294064（c06r2n07，00:03:51，3.14 GiB）**30/30 PASS**
+  （208.62 s）。
+- **负结果：dual-run pair 网格批处理（2026-12-21，
+  `logs/v202612152206.txt` §84，已回退）**：2D grid `(pair, blocks)` 共享
+  L2 gauge，float Clover 123 VGPR/0 spill、L8/L16 资产逐位相同；同节点
+  ABBA 76288740（c10r3n11，4 tasks×4 CPU/4 DCU，00:10:41，13.5 GiB）L24
+  stencil_seconds +9.2%、L32 +28.9%（prof dslash1 +11.8%/+59.3%、
+  dslash2 +16.0%/+67.7%、contract 不变）：跨 run 多流破坏 DRAM 局部性。
 - **正结果：tagged stencil dual-run 融合 Wilson dslash（2026-12-21，
   `logs/v202612152206.txt` §83）**：`wilson_dslash_dual<T,ApplyClover,HopPhase>`
   （float clover 122 VGPR/0 spill，nonclover 128/5 spill）每 hop 复用 gauge、

@@ -2283,3 +2283,133 @@
   `data/tmp/quick-gate-dual-20261221/quick.json`；benchmark 证据
   `data/tmp/bench-pinned-20261221`、`data/tmp/bench-gauge-parity-20261221`、
   `data/tmp/bench-gauge-path-20261221`。
+
+## §84 2026-12-21 负结果：dual-run pair 网格维度批处理（已回退）
+
+- 动机：把 33-run tagged stencil 的 16 对 dual dslash 从 16 次独立 launch
+  改为单个 2D grid `(pair_count, dslash_blocks)`，blockIdx.x=pair、
+  blockIdx.y=空间块，希望同一空间块在不同 pair 间共享 L2 中的 gauge/Clover
+  inverse；dslash1 中间场改写入各自 run 的 `src_batch` 空闲对立 parity 半区
+  （不增加显存），保留原 hop/Clover 累加顺序。每对仍按索引连续写 tag run。
+- 候选实现与资源：`wilson_dslash_dual` 扩展参数
+  `(device_src, device_dest, src_stride, dest_stride)`，grid 用
+  `(pair_count, dslash_blocks)`；`multigrid.cu` 在 float + fuse_inverse
+  路径先填整个 group 再 1 次 dslash1 + 1 次 dslash2 launch（33 runs =
+  16 对 + 1 个单 run 仍走原 `wilson_dslash`）。gfx906 元数据：float
+  Clover dual 123 VGPR/0 spill/0 private（基线 122/0/0），non-Clover
+  128 VGPR/4 spill/private 20 B（基线 128/5）；VPR 与占用未退化。
+- 同节点 ABBA（76288740，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:41，
+  MaxRSS 13.5 GiB；基线库 `fed9bcc2…`，候选库
+  `74c2a2839813dc6fdb6c3b709155cff67449573530bfaccaec8ed1cefd5bf915`）：
+  - L24 `stencil_seconds` base 0.9138/0.9200（median 0.9169）→ cand
+    1.0026/1.0000（median 1.0013，**+9.2%**）；L32 base 2.6798/2.6926
+    （median 2.6862）→ cand 3.4515/3.4738（median 3.4627，**+28.9%**）。
+  - 4-rank median 相位剖分：L24 base fill 0.053 / dslash1 0.2705 /
+    dslash2 0.2215 / contract 0.3695 → cand 0.052 / **0.3025（+11.8%）** /
+    **0.257（+16.0%）** / 0.369；L32 base 0.1115 / 0.694 / 0.555 / 1.2005 →
+    cand 0.118 / **1.1055（+59.3%）** / **0.931（+67.7%）** / 1.202。
+    contract 相位完全不变（本实验未改 contract）。
+  - 正确性：L8 单 rank 与 L16 4-rank 资产 `lonv/hnn/hdg/sit` 全部逐位
+    相同（`COMPARE ... bitwise`）；外层迭代数因求解器既有非确定性有波动
+    （L16 41→49 等），但 MG setup 资产逐位一致。全部 PASS/gate0；
+    L32 候选一次已知偶发 gate1（359 it，PASS）与基线/历史相同现象。
+- 结论：负结果，已 `git checkout` 回退三处源码（未提交）。原因不是寄存器
+  或占用：pair 网格把 16 个 run 的 src/dst 流同时铺到 1 次 wave 中，跨 run
+  的 64-bit 地址流破坏 DRAM 行/页局部性，且 dslash 中 source 读流量约
+  4× gauge 流量 —— 批处理 L2 复用 gauge 的收益被 source/dest 并发多流
+  放大和 L2 抖动抵消；L32 工作集更大，退化更重（+59%/+68%）。
+
+## §85 2026-12-21 正结果：probe-source 去重（untagged probe + 内核 tag 乘）
+
+- 动机：大数据量 stencil 构建中 33 条 tagged run 的 source 是同一 probe null
+  vector 的逐 coarse-block 标量倍乘（tag_r(c)）。原实现先由 fill 物化 33 份
+  tagged source（写 ~700 MB/probe L24 / 1.66 GB/probe L32），dslash1 每对
+  读两份 source，fused contract 又读 33 份 source = 每次 probe 约 1.4 GB
+  源流；实际唯一源数据只有 1 份 probe（L24 21 MB / L32 50 MB）。
+- 实现：
+  - `multigrid_quda_probe_fill<T>`（`multigrid_quda_setup.h`）每 probe 一次
+    将 untagged probe null vector 写入 `src` 的 `source_parity` 半区
+    （标准 `[component][site]` 布局；仅 16 次 launch，取代 528 次 tagged fill）。
+  - 新 `wilson_dslash_dual_null<T,true,HopPhase>`（`wilson_dslash.cu`，仅 float
+    实例化；`__launch_bounds__(256,2)`）：每 hop 从 untagged probe source 读
+    raw，按邻居 coarse block 的 tag_a/tag_b 乘后分别送入 runA/runB，gauge 与
+    Clover inverse 仍由两 run 共享；tag 邻居 coarse_site 由方向坐标 + 分块
+    几何（`device_coarse_params` int[8]={bx,by,bz,bt,Xc,Yc,Zc,Tc}）计算。
+    dslash1 写 `src_batch` 空闲对立 parity 半区（每 run 独立，无额外显存），
+    dslash2 保持原 `wilson_dslash_dual`；odd 最后一个 run 走原 single 路径。
+  - fused contract `multigrid_quda_center_contract_runs_subtract<T,Tile,Chunk,
+    FromProbe>`：FromProbe=true 时每 tile 只读一次 untagged probe tile 到
+    shared `probe_shared`（+ `tag_shared[chunk]`），再乘 `tag_shared[r]` 写
+    `s_shared`；shared 请求 31,232→32,136 B，仍 2 blocks/SM；FromProbe=false
+    保持原 src_batch 路径作为 fallback。
+  - fallback：`PYQCU_MG_STENCIL_NO_DUAL_BATCH=1`（或非 clover6/dense/c128
+    或非 fuse_inverse）回退原单 run/旧 contract 路径；a-basis 路径不变。
+- 舍入位逐位一致的关键（重要经验）：contract 中的 `probe_shared * tag_shared[r]`
+  直接写 `operator*` 与 fill kernel 的 `null * tag` 生成不同舍入（L8 资产
+  hnn maxabs 1.05e-8、hdg 4.90e-9、sit 6.10e-8，lonv bitwise；L16 ~4–9e-7），
+  不是结构错；单独隔离实验（保留 tagged fill + 旧 contract、仅新 dslash）
+  资产全部 bitwise，证明差在 contract 内 tag 乘。将 contract 乘积改为显式
+  FMA 序列（`v_fma_f32`：real=fma(ax,bx,-mul(ay,by))，
+  imag=fma(ax,by,mul(ay,bx))；double 用 `__fma_rn`/`__dmul_rn`）后，L8 全部
+  资产逐位相同。`__fmul_rn` 包装在 DTK 下被内联成与 `operator*` 相同代码
+  （库 sha 不变），必须用 inline asm 固定舍入顺序。
+- 资源（`dccobjdump --show-resource-usage`, gfx906）：
+  `wilson_dslash_dual_null<float,true,false/true>` 128 VGPR、spill 43/41、
+  private100 B（spill 仍待后续优化）；`center_contract_runs_subtract<float,
+  8,17,true>` 124 VGPR/0 spill/private0（基线 FromProbe=false 122/0/0）；
+  `multigrid_quda_probe_fill<float>` 21 VGPR/0 spill。
+- 同节点 ABBA（76293001，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:21，
+  MaxRSS 14.75 GiB；基线库 `fed9bcc2…`，候选库
+  `53eb957e9243c41ee0a8afbdfcd8f3fcc1f06d4285d20dc20d3d86d1b85115df`）：
+  - L24 `stencil_seconds` base 0.9189/0.9176（median 0.9183）→ cand
+    0.7799/0.7781（median 0.7790，**−15.16%**）；L32 base 2.6541/2.6691
+    （median 2.6616）→ cand 2.2055/2.2116（median 2.2086，**−17.02%**）。
+  - setup total L24 base 4.6764/4.8466（median 4.7615）→ cand
+    4.5826/4.5171（median 4.5499，**−4.44%**）；L32 base 11.267/11.5862
+    （median 11.4266）→ cand 10.576/10.4875（median 10.5318，**−7.83%**）。
+    全部 PASS/gate0（L24 it 109→111、L32 134→134，残差 5.5–6.2e-10），
+    资产 L8 单 rank/L16 4-rank `lonv/hnn/hdg/sit` 全部逐位相同
+    （`COMPARE ... bitwise`）。
+  - 4-rank median 相位（profile base→cand）：L24 fill 0.0525→0.0020
+    （−96%）、dslash1 0.2720→0.2510（−7.7%）、dslash2 0.2215→0.2200
+    （−0.7% 噪声）、contract 0.3700→0.3005（−18.8%）；L32 fill
+    0.1115→0.0040（−96%）、dslash1 0.6940→0.6160（−11.2%）、dslash2
+    0.5550→0.5540（−0.2%）、contract 1.2110→0.9225（−23.8%）。
+    fill 几乎消失（每 probe 一次 untagged copy），contract 接近按其源流
+    比下降，dslash1 因新增 tag 乘与 41–43 spill 仅 −8%/−11%，dslash2 不变。
+- 最终主线验证：规范 `bash ./build-nv.sh` 干净重编（登录 `-j8`，与增量
+  候选 sha 相同）stage 到 `pyqcu/cuda/libqcu.so`，两处 sha 相同
+  `53eb957e…`；三样本 76293717（c10r3n11，4 tasks×4 CPU/4 DCU，
+  Elapsed 00:04:47，MaxRSS 14.17 GiB）：
+  - L24 setup total 4.8341 / 4.6859 / 4.5395 s，median **4.6859**（min
+    4.5395 / max 4.8341）；null_s median 2.9100（2.9078–2.9682）、
+    null_total median 3.4324、lonv median 0.3708、stencil_seconds median
+    **0.7790**（0.7787–0.7802）、stencil_total median 0.8806
+    （0.8696–0.8850）；迭代 106/114/114，真残差 5.602/5.522/5.354e-10，
+    solve median 3.3512 s；全部 PASS/gate0。
+  - L32 setup total 11.0611 / 10.8737 / 11.0573 s，median **11.0573**（min
+    10.8737 / max 11.0611）；null_s median 6.6459（6.6338–6.8041）、
+    null_total median 7.3678、lonv median 1.1839、stencil_seconds median
+    **2.2054**（2.2052–2.2060）、stencil_total median 2.4379
+    （2.4165–2.4453）；迭代 134/135/136，真残差 5.478/5.660/6.147e-10，
+    solve median 8.6157 s；全部 PASS/gate0。
+  - 与上一最终库三样本 76288064（`fed9bcc2…`：L24 total 4.7417 /
+    stencil_seconds 0.9164；L32 11.8782 / 2.6668）比较：stencil_seconds
+    **−14.99% / −17.30%**，setup total −1.18% / −6.91%（L24 null/lonv
+    抖动抵消部分收益；同节点 ABBA 给出 stencil_s −15.16% / −17.02%，
+    结论以 ABBA 为准）。
+  - L16 最终库 c128（MG fine c64）smoke：PASS 34 it / 4.327e-10 / total
+    1.1134 s / null_s 0.5415 / stencil_s 0.1922 / gate0；4 rank×4 数据集
+    与基线 A/B 资产逐位相同（`L16_FINAL_ALL_BITWISE`）。
+  - 正式快速门 76294064（c06r2n07，1 task×4 CPU/1 DCU，Elapsed 00:03:51，
+    MaxRSS 3.14 GiB）：**30/30 PASS**（0 skip/0 fail/0 error/0 timeout，
+    208.62 s，c64 8×8×8×16；`quick.json` 与 `slurm-76294064.log`）
+- 资源台账：76290709（首版 A/B，4 tasks×4 CPU/4 DCU，00:10:31，14.75 GiB；
+  资产非逐位，已修正舍入）；76292005（L8 smoke，c06r2n07，4 CPU/1 DCU，
+  00:02:14，0.72 GiB）；76292392/76292494/76292630/76292693/76292840/
+  76292948（L8 smoke，c10r3n11，各 4 CPU/1 DCU，00:00:26–00:29，
+  0.36 GiB）；76292875（barrier 候选 A/B，4 tasks×4 CPU/4 DCU，00:00:41，
+  cancelled）；76293001（最终 A/B，4 tasks×4 CPU/4 DCU，00:10:21，
+  14.75 GiB）；76293717（最终三样本，4 tasks×4 CPU/4 DCU，00:04:47，
+  14.17 GiB）；76294064（快速门，4 CPU/1 DCU，00:03:51，3.14 GiB）。全量规范重编（登录节点 `-j8`）完成；`squeue -u $USER`
+  结束后为空。

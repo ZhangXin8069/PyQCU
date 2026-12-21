@@ -92,6 +92,33 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：probe-source 去重（§85；仍闭环）**：新增
+> `multigrid_quda_probe_fill<T>`（每 probe 一次 untagged fill，取代 33 条
+> tagged fill）、`wilson_dslash_dual_null<float,true,HopPhase>`（raw source +
+> 邻居 coarse tag 内核乘，gauge/Clover 仍 pair 共享；dslash1 中间场写
+> `src_batch` 空闲对立 parity 半区）、contract `FromProbe` 路径（tile 只读
+> 一次 probe vertex 到 shared，按 `tag_shared[chunk]` 乘；contract 乘积
+> 用显式 FMA 序列匹配 tagged fill 舍入）。资源：dual_null 128 VGPR/41–43
+> spill/private100 B（待优化），contract 124/0/0，probe_fill 21/0/0；shared
+> 31,232→32,136 B（2 blocks/SM），fallback
+> `PYQCU_MG_STENCIL_NO_DUAL_BATCH=1`。L8/L16 资产逐位相同；同节点 ABBA
+> 76293001（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:21，MaxRSS
+> 14.75 GiB）：L24 stencil_seconds 0.9183→0.7790 s（**−15.16%**）、L32
+> 2.6616→2.2086 s（**−17.02%**），setup total 4.7615→4.5499（−4.44%）/
+> 11.4266→10.5318（−7.83%）；prof fill −96%、dslash1 −7.7%/−11.2%、
+> contract −18.8%/−23.8%，全部 PASS/gate0。最终主线库 `53eb957e…`（规范
+> `bash ./build-nv.sh` 干净重编并 stage，两处 sha 相同）：三样本 76293717
+> （c10r3n11，00:04:47，14.17 GiB）L24 setup median 4.6859 s（stencil_s
+> **0.7790**）/ L32 11.0573 s（**2.2054**），全部 PASS/gate0；L16 最终库
+> 资产逐位相同；正式快速门 76294064（c06r2n07，00:03:51，3.14 GiB）**30/30 PASS**（208.62 s）。
+>
+> **2026-12-21 负结果：dual-run pair 网格批处理（§84，已回退）**：2D grid
+> `(pair, blocks)` 共享 L2 gauge、dslash1 复用 `src_batch` 空闲 parity 半区；
+> 资源反而 123 VGPR/0 spill，L8/L16 资产逐位，但同节点 ABBA 76288740
+> （c10r3n11，4 tasks×4 CPU/4 DCU，00:10:41，13.5 GiB）L24/L32
+> stencil_seconds +9.2%/+28.9%（dslash1 +11.8%/+59.3%、dslash2
+> +16.0%/+67.7%、contract 不变）：跨 run 多流破坏 DRAM 局部性。
+>
 > **2026-12-21 最新：tagged stencil dual-run 融合 Wilson dslash（§83；仍闭环）**：
 > `cpp/cuda/qcu/src/wilson_dslash.cu` 新增 `wilson_dslash_dual<T,ApplyClover,HopPhase>`
 > （`__launch_bounds__(256, sizeof(LatticeComplex<T>)<=8 ? 2 : 1)`）：每 hop

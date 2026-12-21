@@ -12,6 +12,11 @@ __global__ void wilson_dslash_dual(void *device_U, void *device_src0,
                                    void *device_dest0, void *device_src1,
                                    void *device_dest1, void *device_params,
                                    void *device_clover, bool block_diagonal);
+template <typename T, bool ApplyClover, bool HopPhase = false>
+__global__ void wilson_dslash_dual_null(
+    void *device_U, void *device_src, void *device_dest0, void *device_dest1,
+    void *device_tags0, void *device_tags1, void *device_params,
+    void *device_clover, bool block_diagonal, void *device_coarse_params);
 template <typename T>
 __global__ void wilson_dslash_inside(void *device_U, void *device_src,
                                      void *device_dest, void *device_params);

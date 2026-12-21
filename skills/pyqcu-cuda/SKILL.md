@@ -483,7 +483,7 @@ coarse-solver iterations.
 - 多 rank `wilson_dslash_inside`/`recv` 融合 Clover epilogue 负结果：L24 r4 +94%/+45%/+52%，
   12 分量数组溢出 208 B private stack（recv VGPR 83→122–253），已回退。
   正结果（§80）：fused `wilson_dslash` 的 HopPhase=true 条件 `negate_vals` 曾致
-  256 VGPR+44/575 spill；按位 `&`+逐分量 select 后 99/102、169/184 VGPR、0 spill，L24/L32 stencil_seconds −12.7%/−9.7%。正结果（§81）：contract `sums[]` 标量化去 private stack（160/272→0 B），contract −30.8%/−31.5%、stencil_seconds −14.7%/−16.4%。§82：`_dot_pair_mpi` 成对点积融合 kernel（25/37 VGPR、0 spill），L24/L32 null_s −2.3%/−1.6%，资产逐位。§83：tagged stencil dual-run 融合 dslash（float Clover dual 122 VGPR/0 spill），L24/L32 stencil_seconds −6.0%/−5.3%（dslash1 −19.4%/−17.0%），全部资产逐位。
+  256 VGPR+44/575 spill；按位 `&`+逐分量 select 后 99/102、169/184 VGPR、0 spill，L24/L32 stencil_seconds −12.7%/−9.7%。正结果（§81）：contract `sums[]` 标量化去 private stack（160/272→0 B），contract −30.8%/−31.5%、stencil_seconds −14.7%/−16.4%。§82：`_dot_pair_mpi` 成对点积融合 kernel（25/37 VGPR、0 spill），L24/L32 null_s −2.3%/−1.6%，资产逐位。§83：tagged stencil dual-run 融合 dslash（float Clover dual 122 VGPR/0 spill），L24/L32 stencil_seconds −6.0%/−5.3%（dslash1 −19.4%/−17.0%），全部资产逐位。§84（负，已回退）：16 对 dual dslash 改 2D pair 网格共享 L2 gauge，资源 123 VGPR/0 spill、资产逐位但 stencil_seconds +9.2%/+28.9%（多流破坏 DRAM 局部性）。§85：probe-source 去重（`probe_fill` 每 probe 一次 untagged；`dual_null` raw+tag 内核乘，128 VGPR/41–43 spill；contract FromProbe shared probe tile + 显式 FMA tag 乘保持 fill 舍入），ABBA L24/L32 stencil_seconds −15.2%/−17.0%，setup total −4.4%/−7.8%，L8/L16 资产逐位。
 - MG fine Clover compact 绑定：quick gate 30/30，L24/L32/L48 收益 −1.2%~+0.3%
   噪声级、c64 真残差漂移 13%、L48 +764 MB 风险，已回退。
 - 多 rank BiCGStab 真残差核验 / `PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 4/16/64：

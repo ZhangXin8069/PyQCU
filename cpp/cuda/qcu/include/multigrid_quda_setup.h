@@ -40,6 +40,50 @@
 
 namespace qcu {
 
+// Explicitly rounded complex tag product (no FMA contraction) so the contract
+// stage reproduces the tagged fill kernel's float rounding bit for bit.
+__device__ __forceinline__ float qcu_mul_rn(float a, float b) {
+  float r;
+  asm("v_mul_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
+  return r;
+}
+__device__ __forceinline__ double qcu_mul_rn(double a, double b) {
+  return __dmul_rn(a, b);
+}
+__device__ __forceinline__ float qcu_add_rn(float a, float b) {
+  float r;
+  asm("v_add_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
+  return r;
+}
+__device__ __forceinline__ double qcu_add_rn(double a, double b) {
+  return __dadd_rn(a, b);
+}
+__device__ __forceinline__ float qcu_sub_rn(float a, float b) {
+  float r;
+  asm("v_sub_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
+  return r;
+}
+__device__ __forceinline__ double qcu_sub_rn(double a, double b) {
+  return __dsub_rn(a, b);
+}
+__device__ __forceinline__ float qcu_fma_rn(float a, float b, float c) {
+  float r;
+  asm("v_fma_f32 %0, %1, %2, %3" : "=v"(r) : "v"(a), "v"(b), "v"(c));
+  return r;
+}
+__device__ __forceinline__ double qcu_fma_rn(double a, double b, double c) {
+  return __fma_rn(a, b, c);
+}
+template <typename T>
+__device__ __forceinline__ LatticeComplex<T>
+qcu_tag_product(const LatticeComplex<T> &a, const LatticeComplex<T> &b) {
+  const T ayby = qcu_mul_rn(a.imag(), b.imag());
+  const T aybx = qcu_mul_rn(a.imag(), b.real());
+  const T real = qcu_fma_rn(a.real(), b.real(), -ayby);
+  const T imag = qcu_fma_rn(a.real(), b.imag(), aybx);
+  return LatticeComplex<T>(real, imag);
+}
+
 // Same blocked layout as multigrid_null_index in multigrid.cu:
 // [E][e][Xc][bx][Yc][by][Zc][bz][Tc][bt].  Duplicated here because this header
 // is included before that helper is defined.
@@ -114,6 +158,40 @@ __global__ void multigrid_quda_tagged_fill(
         (static_cast<int64_t>(parity) * e + component) * sites + local_site;
     static_cast<LatticeComplex<T> *>(patch_source)[destination] =
         static_cast<const LatticeComplex<T> *>(null_vectors)[null_index] * tag;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Untagged probe source fill: copy null-vector column `probe` into the
+// standard [component][site] layout of one parity slot.  The tagged Wilson
+// dslash multiplies this field by the per-coarse-block tag on the fly, so the
+// 33 tagged copies of the source do not have to be materialised.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ void multigrid_quda_probe_fill(
+    void *src_field, const void *null_vectors, int e, int Xf, int Yf, int Zf,
+    int Tf, int Xc, int Yc, int Zc, int Tc, int parity, int probe) {
+  const int64_t sites = static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+  const int64_t local_site = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                             threadIdx.x;
+  if (local_site >= sites) return;
+  int64_t rest = local_site;
+  const int t = static_cast<int>(rest % Tf);
+  rest /= Tf;
+  const int z = static_cast<int>(rest % Zf);
+  rest /= Zf;
+  const int y = static_cast<int>(rest % Yf);
+  const int x = static_cast<int>(rest / Yf);
+  const std::size_t base_index = quda_setup_null_index(
+      probe, 0, x, y, z, t, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc);
+  const int64_t destination =
+      static_cast<int64_t>(parity) * e * sites + local_site;
+  for (int component = 0; component < e; ++component) {
+    const std::size_t null_index =
+        base_index + static_cast<std::size_t>(component) * sites;
+    static_cast<LatticeComplex<T> *>(src_field)
+        [destination + static_cast<int64_t>(component) * sites] =
+            static_cast<const LatticeComplex<T> *>(null_vectors)[null_index];
   }
 }
 
@@ -446,12 +524,12 @@ __host__ __device__ __forceinline__ int mg_contract_pad8(int value) {
 // Padded strides and chunk-reduction reuse of s_shared are applied below;
 // c64 tile 8 / chunk 17 fits 2 blocks/SM, c128 tile 4 / chunk 16 fits 2.
 // ---------------------------------------------------------------------------
-template <typename T, int kTile, int kRunChunk>
+template <typename T, int kTile, int kRunChunk, bool FromProbe>
 __global__ void multigrid_quda_center_contract_runs_subtract(
     void *q_out, const void *schur_batch, const void *src_batch,
     const void *clover_odd, const void *null_vectors, T kappa2, int E, int e,
     int runs, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
-    int parity, int probe) {
+    int parity, int probe, const void *probe_source, const void *run_tags) {
   extern __shared__ unsigned char shared_raw[];
   LatticeComplex<T> *s_shared =
       reinterpret_cast<LatticeComplex<T> *>(shared_raw);
@@ -479,6 +557,8 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
   const int s_max_stride = mg_contract_pad8(kRunChunk * e);
   LatticeComplex<T> *v_shared = s_shared + kTile * s_max_stride;
   LatticeComplex<T> *c_shared = v_shared + kTile * v_stride;
+  LatticeComplex<T> *probe_shared = c_shared + kTile * 72;
+  LatticeComplex<T> *tag_shared = probe_shared + kTile * e;
   // s_shared is dead when the chunk reduction runs, so reuse it for the
   // per-component reduction buffer instead of reserving extra shared memory.
   LatticeComplex<T> *red_shared = s_shared;
@@ -494,6 +574,10 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
       static_cast<const LatticeComplex<T> *>(clover_odd);
   const LatticeComplex<T> *nullv =
       static_cast<const LatticeComplex<T> *>(null_vectors);
+  const LatticeComplex<T> *probe_src =
+      static_cast<const LatticeComplex<T> *>(probe_source);
+  const LatticeComplex<T> *tags =
+      static_cast<const LatticeComplex<T> *>(run_tags);
 
   const auto decode_site = [&](int site_linear, int &gx, int &gy, int &gz,
                                int &gt, int64_t &local_site) {
@@ -513,6 +597,15 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
   for (int run0 = 0; run0 < runs; run0 += kRunChunk) {
     const int chunk = (runs - run0 < kRunChunk) ? (runs - run0) : kRunChunk;
     const int s_stride = mg_contract_pad8(chunk * e);
+    if (FromProbe) {
+      if (static_cast<int>(threadIdx.x) < chunk) {
+        const int r = static_cast<int>(threadIdx.x);
+        tag_shared[r] =
+            tags[static_cast<int64_t>(run0 + r) * coarse_volume +
+                 coarse_site];
+      }
+      __syncthreads();
+    }
     // Keep every sums[] index compile-time constant (unrolled guarded
     // loops) so DTK keeps the accumulators in VGPRs instead of a private
     // stack array; the summation order is unchanged.
@@ -524,19 +617,42 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
       const int tile = (block_volume - tile_base < kTile)
                            ? (block_volume - tile_base)
                            : kTile;
-      for (int idx = static_cast<int>(threadIdx.x);
-           idx < tile * chunk * e; idx += static_cast<int>(blockDim.x)) {
-        const int tt = idx % tile;
-        const int rem = idx / tile;
-        const int r = rem / e;
-        const int comp = rem - r * e;
-        int gx, gy, gz, gt;
-        int64_t local_site;
-        decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
-        s_shared[tt * s_stride + r * e + comp] =
-            src[(static_cast<int64_t>(run0 + r) * field +
-                 (static_cast<int64_t>(parity) * e + comp) * sites +
-                 local_site)];
+      if (FromProbe) {
+        for (int idx = static_cast<int>(threadIdx.x); idx < tile * e;
+             idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx % tile;
+          const int comp = idx / tile;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          probe_shared[tt * e + comp] =
+              probe_src[static_cast<int64_t>(comp) * sites + local_site];
+        }
+        __syncthreads();
+        for (int idx = static_cast<int>(threadIdx.x);
+             idx < tile * chunk * e; idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx % tile;
+          const int rem = idx / tile;
+          const int r = rem / e;
+          const int comp = rem - r * e;
+          s_shared[tt * s_stride + r * e + comp] =
+              qcu_tag_product(probe_shared[tt * e + comp], tag_shared[r]);
+        }
+      } else {
+        for (int idx = static_cast<int>(threadIdx.x);
+             idx < tile * chunk * e; idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx % tile;
+          const int rem = idx / tile;
+          const int r = rem / e;
+          const int comp = rem - r * e;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          s_shared[tt * s_stride + r * e + comp] =
+              src[(static_cast<int64_t>(run0 + r) * field +
+                   (static_cast<int64_t>(parity) * e + comp) * sites +
+                   local_site)];
+        }
       }
       for (int idx = static_cast<int>(threadIdx.x); idx < 72 * tile;
            idx += static_cast<int>(blockDim.x)) {
