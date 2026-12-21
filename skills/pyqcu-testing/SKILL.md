@@ -183,12 +183,12 @@ python -m pyqcu.test --mode list --json -        # full-mode 台账行，不执�
 ## 发布验证（release gate）
 
 发布（PyPI 上传、RTD 文档、发布日志）前的固定闸门，全部在仓库根执行；任一项失败即停发布，
-不得用上一轮结果替代。0.3.1 的完整记录见 `logs/v20261220.txt`，0.4.0 的完整记录见
-`logs/v20261222.txt` §8（历史发布记录按日志或 tag 读取）。
+不得用上一轮结果替代。0.3.1 的完整记录见 `logs/v20261220.txt`，0.4.0/0.4.1 的完整记录见
+`logs/v20261222.txt` §8/§13（历史发布记录按日志或 tag 读取）。
 
 ```bash
-python -m pyqcu.testing.release_check --offline      # 0.4.0: 16/16
-python -m pyqcu.testing.docs_examples --keep-going   # 0.4.0: 54 ok / 6 skipped / 0 failed (en+zh)
+python -m pyqcu.testing.release_check --offline      # 0.4.1: 16/16
+python -m pyqcu.testing.docs_examples --keep-going   # 0.4.1: 54 ok / 6 skipped / 0 failed (en+zh)
 python -m pyqcu --selftest --json                    # Torch/KUPL/CUDA 三层
 python -B -m pytest -q -p no:cacheprovider \
   pyqcu/testing/dcu/test_install_selection.py \
@@ -208,7 +208,7 @@ check、bilingual blocks、docs examples、Sphinx en `-W`、Sphinx zh `-W`。
 `OMPI_MCA_mca_base_component_path` 时 `release_check` 会在 `MPI_Init` 前
 `opal_shmem_base_select failed`；先 `source ~/env.sh` 并 unset 该变量与
 `PMIX_MCA_mca_base_component_path`（详见 `pyqcu-env-ac9r`）。
-检查项随打包契约增长（0.1.0 为 11/11，0.1.1 增加 `sdist Chinese README` 后为 12/12，端口随包后为 13/13，0.3.1 增加 `sdist version`/`sdist matches checkout`/`sdist SOURCES present` 后为 16/16；0.4.0 同为 16/16），
+检查项随打包契约增长（0.1.0 为 11/11，0.1.1 增加 `sdist Chinese README` 后为 12/12，端口随包后为 13/13，0.3.1 增加 `sdist version`/`sdist matches checkout`/`sdist SOURCES present` 后为 16/16；0.4.0/0.4.1 同为 16/16），
 汇报时引用真实输出，不照抄历史分母。前提是先构建 `dist/pyqcu-<ver>.tar.gz` 并装好
 `twine`，否则 sdist/twine 项必然失败；`release_check.py` 以 `parents[2]` 定位仓库根，
 只能在源码 checkout 里跑。`--online` 追加 PyPI JSON/simple 索引与 RTD en/zh-cn 探测；

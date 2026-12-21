@@ -29,7 +29,7 @@ device. Do not add or invoke a single-process multi-device production driver;
 | `apply_gauss_gauge.cu` | `applyGaussGaugeQcu` 高斯规范场生成入口 |
 | `apply_laplacian.cu` | `applyLaplacianQcu` |
 | `apply_multigrid.cu` | Legacy MG restrict/prolong/coarse-dslash（含 `applyMultigridCoarseDslashWideQcu`） |
-| `apply_multigrid_a.cu` / `apply_multigrid_a_coarse.cu` | A 版物理 `applyMultigridPhysicalProlongQcu`/`RestrictQcu` 与粗层求解 `applyMultigridACoarseSolveQcu`（CUDA-only） |
+| `apply_multigrid_a.cu` / `apply_multigrid_a_coarse.cu` | A 版物理 `applyMultigridPhysicalProlongQcu`/`RestrictQcu` 与粗层求解 `applyMultigridACoarseSolveQcu`（CUDA 原生；KUPL 2026-12-22 起也有 CPU 实现） |
 | `apply_clover_multigrid.cu` | Legacy Clover multigrid 求解入口（`applyCloverMultigridQcu`）、持久一次性 V-cycle 预条件子 `applyCloverMultigridPreconditioner{Init,,End}Qcu`（同对象也用于分组全解生命周期）与持久对象分组求解入口 `applyCloverMultigridGroupSolveQcu`（CUDA-only，组内逐源单 RHS） |
 | `apply_clover_multigrid_verify.cu` | Legacy MG 与参考实现对照（`verifyCloverMultigridQcu`） |
 | `apply_multigrid_strict.cu` | Strict full-coarse `X/Y/Yhat`、MATPC（含 `applyMultigridStrictFineMatPCQcu`）、prepare/reconstruct、逐层 full-coarse R/P、持久递归 V-cycle 与 fused right-FGMRES；另导出 `testMultigridStrictGlobalReductionQcu`（不在 `pyqcu.h`） |

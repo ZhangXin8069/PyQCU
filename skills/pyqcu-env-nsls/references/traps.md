@@ -287,10 +287,11 @@ AttributeError: .../build/libqcu.so: undefined symbol: applyStoutSmearQcu
 
 **40 vs 41 是当时旧库与重编后的 KUPL 自身差异**（旧库缺少 `applyStoutSmearQcu`）。
 注意这一历史表述已不是跨端 ABI 关系：CUDA 侧后来也加入 stout，截至 2026-12-21
-当前 CUDA 52 个、KUPL 46 个（2026-12-21 新增融合批量 standalone/MG 与
-Preconditioner Init/End 四个入口）；KUPL 是 CUDA 的子集（6 个 CUDA-only 入口见
-`pyqcu/test/kupl_qcu.py::cuda_only_names`；2026-12-20 当时为 KUPL 42/10 个）。
-因此对 KUPL 而言**少于 46 就是过期库**，但不要再按“KUPL 比 CUDA 多一个符号”判断。
+当前 CUDA 52 个、KUPL 49 个（2026-12-21 新增融合批量 standalone/MG 与
+Preconditioner Init/End 四个入口；2026-12-22 新增 physical prolong/restrict 与
+ACoarseSolve 三个入口）；KUPL 是 CUDA 的子集（3 个 CUDA-only 入口见
+`pyqcu/test/kupl_qcu.py::cuda_only_names`；2026-12-20 当时为 KUPL 42/10 个、
+12-21 为 46/6 个）。因此对 KUPL 而言**少于 49 就是过期库**，但不要再按“KUPL 比 CUDA 多一个符号”判断。
 
 判据（同步源码后先跑这个，再跑任何测试）：
 

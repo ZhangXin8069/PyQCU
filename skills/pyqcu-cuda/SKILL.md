@@ -162,8 +162,8 @@ from pyqcu.cuda import QcuRuntime  # lifecycle-safe flat-ABI calls
 | `applyMultigridBuildNullVectorsQcu` | `block-subspace/1` null-vector builder (inner forced `SYMMETRIC=0/EVEN=0`) | MG |
 | `applyMultigridBuildStencilLocalQcu` | Local-patch 33-tensor stencil builder (transition 1) | MG |
 | `applyMultigridBuildTransitionStencilQcu` | Tagged Galerkin transition builder on parent 33-tensor stencil (`levels>=3`) | MG |
-| `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu` | A-basis physical transfer entries (CUDA-only) | MG |
-| `applyMultigridACoarseSolveQcu` | A-basis coarse solve (CUDA-only) | MG |
+| `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu` | A-basis physical transfer entries (shared with KUPL since 2026-12-22) | MG |
+| `applyMultigridACoarseSolveQcu` | A-basis coarse solve (shared with KUPL since 2026-12-22) | MG |
 | `applyCloverMultigridQcu` | Legacy Clover multigrid solver (default FGMRES(10)+MR V-cycle; CA-GCR/BiCGStabL arms; mixed hierarchy) | MG |
 | `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle, also reused as full persistent Legacy-MG object init/end for grouped sources; Init/End are shared with KUPL (PreconditionerQcu is CUDA-only) | MG |
 | `applyCloverMultigridGroupSolveQcu` | Solve one RHS on the persistent full `LatticeCloverMultigrid` object created by `applyCloverMultigridPreconditionerInitQcu` and released by `...EndQcu`; reuses hierarchy/fine64/workspace across a source group, single-RHS kernel per call (CUDA-only) | MG |

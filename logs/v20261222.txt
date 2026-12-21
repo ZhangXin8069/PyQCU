@@ -8,9 +8,12 @@
 > 分支/标签/发布收口。历史日志原件只读保留（`logs/v20261213.txt`、
 > `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
 >
-> **状态（2026-12-22 整理）**：发布收尾与 PyQCU 0.4.0 正式发布已完成（§5、§8；
-> tag `stab81`）。任务链 1（B）、2（D）、3（A）已完成（§2.6/§10、§12、§9）；当前进入
-> 4（push～tag并发布，0.4.1），之后为 C（§11）。
+> **状态（2026-12-22 续推进整理）**：发布收尾、PyQCU 0.4.0（§5/§8，tag `stab81`）
+> 与 0.4.1（§13，tag `stab82`）均已发布。任务链 1（B）、2（D）、3（A）、4（0.4.1
+> 发布）已完成；当前处于 **5（C，进行中，§11）**：已做小修（`converged` 字段、KUPL
+> 4-rank MG 探针）并在 KUPL 实现 3 个 CUDA-only ABI（49/3）；剩余 3 个 ABI、Torch
+> 原生融合内核/MG setup 性能与阻塞项 C-B1–C-B4 待推进/开发者决议；之后为 6（D）
+> 与 7（push～tag并发布，下一版本）。GitLab `origin` 因网络超时待补推（§14）。
 
 ## 0. 当前任务项（OPEN，置顶）
 
@@ -18,7 +21,7 @@
 |---|---|---|---|
 | A | NVIDIA GPU 上 CUDA 后端构建失败 | **DONE**（2026-12-22，0.4.1） | §9：`multigrid_quda_setup.h` 四个 float 舍入 helper 以 `__AMDGCN__ || __HIP_PLATFORM_AMD__` 限定 DTK asm，NVIDIA 走 `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`；DTK 重编 sha 仍 `54e5f81d…`（逐字节不变）、quick 30/30 PASS（作业 76317932）；真实 NVIDIA 主机确认待用户侧 |
 | B | L32 生产 4-rank 实测 | **DONE**（2026-12-22，§2.6） | §10：4 个作业（76313192 / 76313685 / 76314347 / 76314875）完成默认 MG、best-MG、混合精度 BiCGStab 与同档 tuned QUDA；solve：best-MG 166.915 s（vs QUDA 697.550 s 4.18×）、默认 MG 187.456 s（3.72×）、混合精度 475.194 s（1.47×）；CPU 对照全 PASS |
-| C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
+| C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | **IN PROGRESS**（§11/§14） | §11：小修 2 项完成；KUPL 已实现 physical prolong/restrict 与 ACoarseSolve（49 符号 / CUDA-only 3）；KUPL 4-rank MG L8 探针 PASS（res 6.86e-8、gate0）；剩余 3 个 CUDA-only ABI（PreconditionerQcu/GroupSolve/BuildTransitionStencil）、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、Torch/KUPL 生产级对照；大阻塞 C-B1–C-B4 待开发者决议；L8/L16 仅快速迭代门 |
 | D | 文档 / 日志 / 代码注释 / skills 最新同步 | **DONE**（2026-12-22，§12） | docs 0.4.0 NVIDIA 构建表述与已知限制、install/mrhs 说明已修正；skills 6 处过时数据/缺口已更新（46/6、0.4.0 门禁、NVIDIA gap、同步缺口）；第一方代码 CJK 注释扫描 0 命中；审计门禁全 PASS |
 
 ### 当前任务链（2026-12-22 用户定义）
@@ -36,7 +39,22 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成（GitLab 补推待网络恢复）；进入 5（C）**。
+当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成（GitLab 补推待网络恢复）；5（C）进行中（§11/§14：已落地 KUPL 49/3 与小修，剩余 3 ABI + Torch 同步/性能 + 阻塞 C-B1–C-B4）；之后 6（D）、7（下一版本发布）**。
+
+### 续接入口（2026-12-22 最新状态）
+
+- **已完成发布**：0.4.0（`stab81`）/ 0.4.1（`stab82`，release commit `c7d1f23c`，
+  sdist 1,676,143 B sha256 `ffb938fb…`，quick 30/30 作业 76317932，offline 16/16
+  作业 76318223，online 7/7，RTD 0.4.1）；GitHub/Gitee main = `f961e487`（含 C
+  增量），GitLab 最后已知 `ea213f66`（端口 22/443 超时，待补推 7+1 个提交）。
+- **C 已完成增量**（提交 `e28186eb`、`f961e487`，详见 §11/§14）：`_mrhs._solve_one`
+  补 `converged`；KUPL 4-rank MG L8 探针 PASS（76318446/76318580，res 6.8637e-8）；
+  KUPL 新增 `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
+  / `applyMultigridACoarseSolveQcu`（49 声明 / known CUDA-only 3，新测试 15 passed）。
+- **C 下一步**：剩余 3 个 CUDA-only ABI（`GroupSolveQcu` 可借用持久 `MrhsBatchWorkspace`
+  单 RHS；`PreconditionerQcu` 需暴露单次 V-cycle；`BuildTransitionStencil` 工作量大）；
+  Torch 原生融合/性能与生产级 L24/L32 对照；阻塞 C-B1–C-B4 待开发者决议。
+- **结束检查**：`squeue -u $USER` 为空；每轮提交跑 form/docs 审计与 large-file gate。
 
 ## 1. 阶段目标与范围
 
@@ -849,7 +867,8 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **推送/标签**：Gitee main 已到 `c7d1f23c`；GitHub mirror API `commits/main`
   = `c7d1f23c…`；GitLab `gitlab.itp.ac.cn` 在 2026-12-22 02:xx–03:4x 持续端口
   22/443 连接超时（网络不可达），`origin` 推送待恢复后补推（本地 `main` 领先
-  GitLab 端 4 个提交：B、D、0.4.1、发布记录）。
+  GitLab 端 7 个提交：B、D、0.4.1、发布记录、stab82 记录、C 小修、KUPL A-version
+  ABI；本轮 sync 提交后为 8 个）。
 - **标签 `stab82`**：注释标签（follow stab81；tag object
   `2c3ef53dca468df16fcc275bf818bf5be18db110`，peeled commit
   `3cbc8879bace77f3ff9e21b29d0885899624f85d`）；已推 Gitee；GitHub API 回读
@@ -857,3 +876,58 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   补推与回读待网络恢复。`squeue -u $USER` 为空。
 - 资源：本轮作业 76317932 / 76318223 均 1 node / 1 task / 4 CPU / 1 DCU，
   Elapsed 5:08 / 1:21，结束后 `squeue -u $USER` 为空。
+
+
+## 14. 2026-12-22 续推进记录：任务链 C 与全量同步
+
+### 14.1 任务链 C 进展
+
+- **小修（commit `e28186eb`）**：
+  - `pyqcu/_mrhs.py::_solve_one` 的 per-source 报告行补 `converged` 字段（此前
+    KUPL MG 单源回退行缺该字段）；`test_mrhs_batch_backends.py` 4 passed（20.9 s）。
+  - KUPL 4-rank MG 小格探针（L8 grid `2 2 1 1`、随机局部 SU(3) 规范场、MG
+    levels=2 dof=(12,12)，作业 76318446/76318580，1 node/4 tasks/1 CPU/1 DCU）：
+    finite=True、独立残差 **6.8637e-8**（<1e-6）、gate events=0、`converged=True`；
+    2026-12-20 作业 76244735 的 coarse NaN 未复现（需更大配置确认）。
+  - `logs/v20261222.txt` §11.3 写入快速迭代方案；§11.4 记录大阻塞项 C-B1–C-B4
+    （Torch 性能路线、KUPL 6→3 ABI 范围、性能验收口径、NVIDIA 主机确认）。
+- **KUPL 实现 3 个 CUDA-only ABI（commit `f961e487`）**：
+  - 新文件 `cpp/kupl/qcu/src/apply_multigrid_a.cpp`：CPU/OpenMP 移植 CUDA
+    `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
+    （折叠 fine 布局 + blocked null 索引，互为精确伴随）与
+    `applyMultigridACoarseSolveQcu`（粗层 BiCGStab，复用 KUPL
+    `multigrid_coarse_dslash_wide`，`hop_diag=None` 时内部零对角块）。
+  - 同步：`cpp/kupl/qcu/include/kupl/qcu.h`、`CMakeLists.txt`、`pyqcu/kupl/qcu.py`
+    （3 个 ctypes 绑定）、`pyqcu/testing/kupl/check_abi.py`（floor 49、known
+    CUDA-only 3）、`pyqcu/test/kupl_qcu.py`（`EXPECTED_ABI_SYMBOLS=49`、cuda_only 3）、
+    `pyqcu/testing/kupl/test_kupl_python.py`（49）、新测试
+    `pyqcu/testing/kupl/test_kupl_multigrid_a.py`（伴随性、粗层残差、null diag）。
+  - 验证：KUPL `make.sh` SUCCESS（`cpp/kupl/qcu/libqcu.so` 新库）；`check_abi.py`
+    PASS 49/3；`pytest test_kupl_multigrid_a.py test_kupl_python.py` **15 passed**
+    （5.4 s）；`pyqcu.test --only kupl/abi/symbols --backend cpu` PASS。
+  - 剩余 CUDA-only ABI 3 个：`applyCloverMultigridPreconditionerQcu`、
+    `applyCloverMultigridGroupSolveQcu`、`applyMultigridBuildTransitionStencilQcu`
+    （优先做前两个还是等待 C-B2 决议，待开发者决定）。
+
+### 14.2 文档 / 日志 / 注释 / skills 同步（本轮）
+
+- 任务书：本文件 §0 状态/续接入口、§11（49/3、C 进度、快速迭代方案、阻塞项）、
+  §13（0.4.1 发布与 stab82）、§14（本记录）；GitLab 补推提交数更新。
+- 文档：`docs/mrhs_shared_setup.md` 更新 KUPL 符号数（49/3，注明 2026-12-21
+  46/6 为历史）；`docs/{en,zh}/overview.md` 0.4.1 已含 NVIDIA 构建修复说明与
+  0.4.0 已知限制。
+- skills：`pyqcu-kupl/SKILL.md`（49/3、同步状态）、`pyqcu-kupl/references/
+  facades-20261220.md`（49/3）、`pyqcu-multigrid/SKILL.md`（剩余 3 ABI 与 L32
+  结果）、`pyqcu-three-backend-parity/SKILL.md`（剩余未同步 3 项 + KUPL 已实现
+  3 项）、`pyqcu-cpp-qcu-src/SKILL.md`、`pyqcu-cuda/SKILL.md`（Physical/
+  ACoarseSolve 与 KUPL 共享）、`pyqcu-cpp-qcu-python/SKILL.md`、`pyqcu-testing/
+  SKILL.md`（0.4.1 门禁记录）、`pyqcu-env-nsls/references/traps.md`（49/3）。
+- 根/子目录规则：`AGENTS.md`、`pyqcu/kupl/AGENTS.md`、`cpp/kupl/AGENTS.md`、
+  `cpp/kupl/qcu/{README.md,AGENTS.md,include/AGENTS.md}` 符号数改为 49/3。
+- 代码注释：新增 `apply_multigrid_a.cpp`、`test_kupl_multigrid_a.py` 注释均为
+  英文；第一方代码 CJK 注释/docstring 复扫 **0 命中**。
+- 门禁：`git diff --check` clean；form 审计 PASS（47 技能，豁免 33）；
+  `audit-docs-skills.py` PASS（docs=77 skills=47）；large-file gate PASS。
+- 推送：Gitee 与 GitHub 镜像 `main` = `f961e487`（随后续同步提交推进）；GitLab
+  `gitlab.itp.ac.cn` 端口 22/443 持续超时，待网络恢复后 `git push origin main`
+  补推全部 7+1 个提交并核对三端 hash。`squeue -u $USER` 为空。

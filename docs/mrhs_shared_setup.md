@@ -413,8 +413,9 @@ Wilson-Clover operator `I + T - (kappa/u_0)·hopping` on `[S=4,C=3,x,y,z,t]`.
 - `backend="kupl"`: requires CPU tensors and even local extents; calls the
   KUPL `applyCloverDiracQcu` C ABI wrapper, which is a thin adapter around the
   existing `LatticeSet::clover_full_apply` (no new kernel).  The wrapper adds
-  one CUDA-compatible name to KUPL (46 symbols total after the 2026-12-21
-  fused multi-RHS batch entries; 6 CUDA-only remain).
+  one CUDA-compatible name to KUPL (49 symbols total after the 2026-12-21
+  fused multi-RHS batch entries and the 2026-12-22 physical A-version
+  prolong/restrict and coarse A-solve; 3 CUDA-only remain).
 - Native backends assume `u_0 == 1`; a non-unit `u_0` fails closed.
 
 ### `pyqcu.laplace_matvec` — three-backend 3D gauge-covariant Laplacian
