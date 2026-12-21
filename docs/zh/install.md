@@ -62,7 +62,7 @@ report = json.loads(subprocess.run(
     [sys.executable, "-m", "pyqcu", "--json"],
     check=True, capture_output=True, text=True).stdout)
 assert report["package"] == "pyqcu"
-assert report["version"] == "0.4.0"
+assert report["version"] == "0.4.1"
 print("pyqcu", report["version"], "at", report["path"])
 ```
 

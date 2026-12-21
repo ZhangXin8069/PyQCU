@@ -42,34 +42,53 @@ namespace qcu {
 
 // Explicitly rounded complex tag product (no FMA contraction) so the contract
 // stage reproduces the tagged fill kernel's float rounding bit for bit.
+// DTK/AMDGPU needs the inline asm to pin the rounding order (its __fmul_rn
+// wrappers were inlined as operator* by the toolchain); NVIDIA nvcc rejects
+// the "v" constraint and uses standard CUDA rounding intrinsics instead.
 __device__ __forceinline__ float qcu_mul_rn(float a, float b) {
+#if defined(__AMDGCN__) || defined(__HIP_PLATFORM_AMD__)
   float r;
   asm("v_mul_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
   return r;
+#else
+  return __fmul_rn(a, b);
+#endif
 }
 __device__ __forceinline__ double qcu_mul_rn(double a, double b) {
   return __dmul_rn(a, b);
 }
 __device__ __forceinline__ float qcu_add_rn(float a, float b) {
+#if defined(__AMDGCN__) || defined(__HIP_PLATFORM_AMD__)
   float r;
   asm("v_add_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
   return r;
+#else
+  return __fadd_rn(a, b);
+#endif
 }
 __device__ __forceinline__ double qcu_add_rn(double a, double b) {
   return __dadd_rn(a, b);
 }
 __device__ __forceinline__ float qcu_sub_rn(float a, float b) {
+#if defined(__AMDGCN__) || defined(__HIP_PLATFORM_AMD__)
   float r;
   asm("v_sub_f32 %0, %1, %2" : "=v"(r) : "v"(a), "v"(b));
   return r;
+#else
+  return __fsub_rn(a, b);
+#endif
 }
 __device__ __forceinline__ double qcu_sub_rn(double a, double b) {
   return __dsub_rn(a, b);
 }
 __device__ __forceinline__ float qcu_fma_rn(float a, float b, float c) {
+#if defined(__AMDGCN__) || defined(__HIP_PLATFORM_AMD__)
   float r;
   asm("v_fma_f32 %0, %1, %2, %3" : "=v"(r) : "v"(a), "v"(b), "v"(c));
   return r;
+#else
+  return __fmaf_rn(a, b, c);
+#endif
 }
 __device__ __forceinline__ double qcu_fma_rn(double a, double b, double c) {
   return __fma_rn(a, b, c);

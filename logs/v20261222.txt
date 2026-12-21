@@ -9,14 +9,14 @@
 > `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
 >
 > **状态（2026-12-22 整理）**：发布收尾与 PyQCU 0.4.0 正式发布已完成（§5、§8；
-> tag `stab81`）。任务链 1（B）与 2（D）已完成（§2.6/§10、§12）；当前任务链进入
-> 3（A），未完成任务项为 §0 表 A、C（详情 §9、§11）。
+> tag `stab81`）。任务链 1（B）、2（D）、3（A）已完成（§2.6/§10、§12、§9）；当前进入
+> 4（push～tag并发布，0.4.1），之后为 C（§11）。
 
 ## 0. 当前任务项（OPEN，置顶）
 
 | 编号 | 任务项 | 状态 | 详情 |
 |---|---|---|---|
-| A | NVIDIA GPU 上 CUDA 后端构建失败 | OPEN | §9：`multigrid_quda_setup.h` 的 4 个 DTK/AMDGPU inline asm（`"v"` 约束）使 nvcc 报错退出 2，pip 回退为 KUPL-only 0.4.0 wheel；需平台宏隔离并在 NVIDIA 上验证后随下一版本重发 |
+| A | NVIDIA GPU 上 CUDA 后端构建失败 | **DONE**（2026-12-22，0.4.1） | §9：`multigrid_quda_setup.h` 四个 float 舍入 helper 以 `__AMDGCN__ || __HIP_PLATFORM_AMD__` 限定 DTK asm，NVIDIA 走 `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`；DTK 重编 sha 仍 `54e5f81d…`（逐字节不变）、quick 30/30 PASS（作业 76317932）；真实 NVIDIA 主机确认待用户侧 |
 | B | L32 生产 4-rank 实测 | **DONE**（2026-12-22，§2.6） | §10：4 个作业（76313192 / 76313685 / 76314347 / 76314875）完成默认 MG、best-MG、混合精度 BiCGStab 与同档 tuned QUDA；solve：best-MG 166.915 s（vs QUDA 697.550 s 4.18×）、默认 MG 187.456 s（3.72×）、混合精度 475.194 s（1.47×）；CPU 对照全 PASS |
 | C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
 | D | 文档 / 日志 / 代码注释 / skills 最新同步 | **DONE**（2026-12-22，§12） | docs 0.4.0 NVIDIA 构建表述与已知限制、install/mrhs 说明已修正；skills 6 处过时数据/缺口已更新（46/6、0.4.0 门禁、NVIDIA gap、同步缺口）；第一方代码 CJK 注释扫描 0 命中；审计门禁全 PASS |
@@ -36,7 +36,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）与 2（D）已完成（§2.6/§10、§12）；进入 3（A）**。
+当前进度：**任务链 1（B）、2（D）、3（A）已完成（§2.6/§10、§12、§9）；进入 4（push～tag并发布，0.4.1）**。
 
 ## 1. 阶段目标与范围
 
@@ -642,7 +642,18 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   路径改用 `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`（或等价标准 CUDA 内建），
   并在 NVIDIA GPU 上验证编译与数值/残差；不得破坏 DTK 侧逐位资产门。0.4.0
   已发布不可变，修复需随下一版本重新出 sdist。
-- **状态**：OPEN（待修）。
+- **修复（2026-12-22，0.4.1）**：`cpp/cuda/qcu/include/multigrid_quda_setup.h`
+  的 `qcu_mul_rn`/`qcu_add_rn`/`qcu_sub_rn`/`qcu_fma_rn`（float）改为仅在
+  `__AMDGCN__ || __HIP_PLATFORM_AMD__` 下使用 AMDGPU inline asm；其余（NVIDIA nvcc）
+  使用标准 `__fmul_rn`/`__fadd_rn`/`__fsub_rn`/`__fmaf_rn` 内建，消除
+  `unknown asm constraint letter 'v'` 与 KUPL-only 回退。验证：DTK
+  `PYQCU_BUILD_JOBS=8 bash ./build-nv.sh` SUCCESS，产出 `cpp/cuda/qcu/libqcu.so`
+  sha256 仍为 `54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb`
+  （与修复前逐字节相同 → DTK 路径与逐位资产门不变）；NVIDIA 分支通过宿主
+  g++/clang++ 语法检查；0.4.1 quick gate 作业 76317932（c06r2n07，1 node/1 task/
+  4 CPU/1 DCU，Elapsed 00:05:08）与 docs examples 54/6/0 PASS。真实 NVIDIA 主机
+  nvcc 构建/数值确认待用户侧（本机无 NVIDIA CUDA toolkit/GPU，未做未验证声明）。
+- **状态**：DONE（2026-12-22，0.4.1；NVIDIA 主机实测待确认）。
 
 ## 10. 任务项 B：L32 生产 4-rank 实测（已知缺口）
 

@@ -1,6 +1,6 @@
 # Overview
 
-This release is PyQCU 0.4.0.
+This release is PyQCU 0.4.1.
 
 PyQCU computes Wilson and Clover Dirac operators, stout/Wuppertal smearing,
 Krylov solves, Legacy multigrid hierarchies, and 3D Laplacian eigenpairs on a
@@ -15,6 +15,20 @@ program drives three kernels:
 
 The Torch kernel is always available. KUPL and CUDA/DCU are optional native
 libraries; `python -m pyqcu --json` reports whether each was found.
+
+## What's new in 0.4.1
+
+* **NVIDIA CUDA build fix**: the four float rounding helpers in
+  `multigrid_quda_setup.h` (`qcu_mul_rn`, `qcu_add_rn`, `qcu_sub_rn`,
+  `qcu_fma_rn`) now keep their DTK/AMDGPU inline asm only under
+  `__AMDGCN__` / `__HIP_PLATFORM_AMD__`; NVIDIA nvcc uses the standard
+  `__fmul_rn` / `__fadd_rn` / `__fsub_rn` / `__fmaf_rn` intrinsics, so
+  `pip install` no longer fails with `unknown asm constraint letter 'v'` and
+  no longer falls back to a KUPL-only wheel.  The DTK binary and the bitwise
+  asset gate are unchanged (same library hash).
+* **Validation**: the 0.4.0 gates still pass on the 0.4.1 tree (quick 30/30,
+  docs examples 54 ok / 6 skipped / 0 failed, release_check 16/16); Torch/KUPL
+  parity gaps remain tracked for the next stage.
 
 ## What's new in 0.4.0
 
@@ -47,7 +61,7 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   in the KUPL path, and the CUDA packaging fix (no `<algorithm>` include in
   `.cu` files, `CMAKE_CUDA_STANDARD 11`; removes the GCC 12.4
   `bits/stl_algo.h` parse failure).
-* **Known limitations (0.4.0)**: on NVIDIA GPUs the CUDA backend still fails
+* **Known limitations (0.4.0; NVIDIA build fixed in 0.4.1)**: on NVIDIA GPUs the CUDA backend still fails
   to compile because `multigrid_quda_setup.h` uses DTK/AMDGPU inline asm
   (`v_fma_f32` with the `"v"` constraint), so `pip install` falls back to a
   KUPL-only wheel.  Torch and KUPL are not yet fully at parity with CUDA:

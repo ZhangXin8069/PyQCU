@@ -104,18 +104,19 @@ bare conda default makes 4-rank CUDA MG L32 FGMRES stop at 1 iteration with NaN
 2-node Allreduce probe PASS). Keep those exports when editing job templates or
 `env.sh`.
 
-### NVIDIA nvcc build gap (0.4.0, 2026-12-22)
+### NVIDIA nvcc build gap (0.4.0; fixed in 0.4.1, 2026-12-22)
 
-`cpp/cuda/qcu/include/multigrid_quda_setup.h` lines 47/55/63/71 define the float
+`cpp/cuda/qcu/include/multigrid_quda_setup.h` defines the float
 `qcu_mul_rn`/`qcu_add_rn`/`qcu_sub_rn`/`qcu_fma_rn` helpers with DTK/AMDGPU
 inline asm (`v_mul_f32`/`v_add_f32`/`v_sub_f32`/`v_fma_f32`, `"v"` constraint)
-to pin the rounding order for the bitwise DTK asset gate. NVIDIA nvcc rejects
-the `"v"` constraint (`error: unknown asm constraint letter 'v'`, `build-nv.sh`
-exits 2), so `pip install pyqcu==0.4.0` falls back to a KUPL-only wheel on
-NVIDIA GPUs. Fix direction: guard the four asm helpers with a DTK/AMDGPU
-platform macro and use `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn` on NVIDIA,
-then rebuild and validate on an NVIDIA GPU; do not break the DTK bitwise asset
-gate. Status: OPEN (`logs/v20261222.txt` §9).
+to pin the rounding order for the bitwise DTK asset gate. In 0.4.0 NVIDIA nvcc
+rejected the `"v"` constraint (`error: unknown asm constraint letter 'v'`,
+`build-nv.sh` exits 2), so `pip install pyqcu==0.4.0` fell back to a KUPL-only
+wheel on NVIDIA GPUs. Fixed in 0.4.1: the four helpers keep the asm only under
+`__AMDGCN__ || __HIP_PLATFORM_AMD__` and use
+`__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn` on NVIDIA; the DTK library hash and
+bitwise asset gate are unchanged, while a build on an actual NVIDIA host is
+still to be confirmed there (`logs/v20261222.txt` §9).
 
 ## Public API
 

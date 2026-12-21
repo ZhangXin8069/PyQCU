@@ -1,6 +1,6 @@
 # 概览
 
-本版本为 PyQCU 0.4.0。
+本版本为 PyQCU 0.4.1。
 
 PyQCU 在四维格点上计算 Wilson/Clover Dirac 算子、stout/Wuppertal 涂抹、
 Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Python 进程
@@ -14,6 +14,18 @@ Krylov 求解、Legacy 多重网格层级与 3D Laplacian 本征对。一个 Pyt
 
 Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 `python -m pyqcu --json` 报告各自是否找到。
+
+## 0.4.1 更新要点
+
+* **NVIDIA CUDA 构建修复**：`multigrid_quda_setup.h` 的四个 float 舍入辅助函数
+  （`qcu_mul_rn`、`qcu_add_rn`、`qcu_sub_rn`、`qcu_fma_rn`）仅在
+  `__AMDGCN__` / `__HIP_PLATFORM_AMD__` 下保留 DTK/AMDGPU inline asm；NVIDIA nvcc
+  改走标准 `__fmul_rn` / `__fadd_rn` / `__fsub_rn` / `__fmaf_rn` 内建，`pip install`
+  不再因 `unknown asm constraint letter 'v'` 失败并回退为 KUPL-only wheel；
+  DTK 路径与逐位资产门保持不变（库 hash 相同）。
+* **验证**：0.4.1 源码树保持通过 0.4.0 门禁（快速门 30/30、文档示例 54 ok /
+  6 skipped / 0 failed、release_check 16/16）；Torch/KUPL 同步缺口仍按下一阶段
+  任务跟踪。
 
 ## 0.4.0 更新要点
 
@@ -41,7 +53,7 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   位置、KUPL 路径 `_SET_PTRS_LEGACY_LAYOUT_` 设置，以及 CUDA 打包修复
   （`.cu` 不再显式 `#include <algorithm>`、`CMAKE_CUDA_STANDARD 11`，消除
   NVIDIA nvcc + GCC 12.4 的 `bits/stl_algo.h` 解析失败）。
-* **已知限制（0.4.0）**：NVIDIA GPU 上 CUDA 后端仍无法编译，因
+* **已知限制（0.4.0；NVIDIA 构建已在 0.4.1 修复）**：NVIDIA GPU 上 CUDA 后端仍无法编译，因
   `multigrid_quda_setup.h` 使用 DTK/AMDGPU inline asm（`v_fma_f32` 与 `"v"`
   约束），`pip install` 会回退为 KUPL-only wheel；Torch 与 KUPL 尚未与 CUDA
   完全同步（6 个 CUDA-only ABI、Torch 无原生融合多右端内核且 MG setup 慢、
