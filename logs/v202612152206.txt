@@ -1373,6 +1373,15 @@
     stencil_total 2.0673 / gate 0（回退开关有效）；
   - `l32_default`（无 env）：PASS 136 it / 6.1936e-10 / solve 8.6523 s /
     total **13.0287 s** / stencil 3.7208 / stencil_total 4.0621 / gate 0。
+- 小几何/粗维度=2 复核（76262996，1 node c06r2n07，1 task×4 CPU/1 DCU，
+  Elapsed 00:00:34；L8 8³×16 c128 1 rank，dof 12 16 / mg-grid 4⁴ →
+  coarse [2,2,2,2]，覆盖 GPU demux 的 coarse-extent=2 multiplicity 分支）：
+  - `l8_default`（无 env）：PASS 16 it / 4.1213e-10 / solve 0.2328 s /
+    setup_total **0.4493 s** / stencil_total 0.0950 / gate 0；
+  - `l8_host_optout`（`PYQCU_MG_INRUN_HOST_DEMUX=1`）：PASS 20 it /
+    4.2406e-10 / solve 0.2517 s / setup_total 0.4472 s / stencil_total
+    0.0981 / gate 0。
+  证据 `data/tmp/mg-l8-inrun-demux-20261221/{l8_default,l8_host_optout}.json`。
 - 正式快速门：首次 76262584 的 6 个 kupl 用例 ERROR 是主 checkout 的
   KUPL 库为 12-18 旧构建（缺 0.3.0 新增 `applyCloverDiracQcu`），非本次
   改动；登录节点增量重建 KUPL 库后，76262760 重跑 **30/30 PASS、0

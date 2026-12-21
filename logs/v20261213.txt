@@ -96,9 +96,12 @@
 > 全部 PASS、`preconditioner_gate_events=0`。默认路径复核（76262503）：
 > L24 **5.407 s**（106 it / 6.143e-10）、L32 **13.029 s**（136 it /
 > 6.194e-10）；opt-out 行 L24 6.029 s；正式快速门 76262760 30/30 PASS、
-> 0 SKIP/FAIL/ERROR/TIMEOUT（111.24 s）。证据
+> 0 SKIP/FAIL/ERROR/TIMEOUT（111.24 s）。L8 单 rank（76262996，
+> coarse [2,2,2,2]）默认 PASS 16 it / 4.1213e-10 / setup 0.4493 s，
+> host opt-out PASS 20 it / 4.2406e-10。证据
 > `logs/v202612152206.txt` §69、`data/tmp/mg-demux-ab-20261221/*.json`、
-> `data/tmp/mg-inrun-demux-default-20261221/*.json`。对 QUDA 总量
+> `data/tmp/mg-inrun-demux-default-20261221/*.json`、
+> `data/tmp/mg-l8-inrun-demux-20261221/*.json`。对 QUDA 总量
 > （L24 ~32 s / L32 ~50 s）约 0.17× / 0.26×。
 >
 > **2026-12-21 复核（0.3.1 库，最新在上；本任务书仍闭环无待办项）**：
