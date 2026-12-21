@@ -210,7 +210,7 @@ Index constants in `define.py` MUST stay in sync with `cpp/cuda/qcu/include/defi
 | `PYQCU_CLOVER_BISTABCG_MIXED_INTERVAL` | 48 | 两次 reliable update 之间最多 c64 迭代 |
 | `PYQCU_CLOVER_BISTABCG_MIXED_DELTA` | 1e-5 | reliable_delta 残差下降阈值 |
 | `PYQCU_CLOVER_BISTABCG_MIXED_VERBOSE` | unset | 打印 `mixed c64_iters=... c128_polish=... reliable_updates=...` |
-| `PYQCU_BISTABCG_SINGLE_STREAM` | unset（in-run c64 null 默认 1） | 多 rank Clover BiCGStab 单流循环（每迭代 stream sync 9→3，逐位一致）；`0` 回退五流；L24/L32 null −5%，见 `logs/v202612152206.txt` §77 |
+| `PYQCU_BISTABCG_SINGLE_STREAM` / `PYQCU_BISTABCG_OP_CACHE` | unset（in-run c64 null 默认 1） | 前者多 rank Clover BiCGStab 单流循环（sync 9→3，逐位一致，§77）；后者跨列复用 block-diagonal 探针/compact 打包/Ax0（逐位一致，§78）；`0` 分别回退 |
 
 c64 求解与 `if_input==0` 自检路径走原 c128 路径。多 rank 已支持：`_mixed_dot64`/`_mixed_dot128` 做 MPI_Allreduce（complex scalar count=2），`_mixed_setup` 的显存/分配门做全 rank 共识，未收敛的多 rank 混合自动以 `_run_distributed_c128` 继续 c128 收尾（单 rank 仍 `_fast_loop`）。
 

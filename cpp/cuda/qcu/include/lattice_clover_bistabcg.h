@@ -816,12 +816,53 @@ template <typename T> struct LatticeCloverBistabCg {
     void *compact_ee_inv = nullptr;
     void *compact_oo_inv = nullptr;
     void *compact_oo = nullptr;
+    // Optional operator/warm-start reuse cache (PYQCU_BISTABCG_OP_CACHE=1):
+    // the null-vector builder calls the solver once per column with identical
+    // operator pointers and a fixed warm-start x0, so the block-diagonal
+    // probe, compact Clover packing and A*x0 can be computed once per build.
+    void *ax0_cache = nullptr;
+    const void *op_set_ptr = nullptr;
+    const void *op_clover_ee_inv = nullptr;
+    const void *op_clover_oo = nullptr;
+    int op_block_diagonal = -1;
+    const void *compact_src_ee_inv = nullptr;
+    const void *compact_src_oo_inv = nullptr;
+    const void *compact_src_oo = nullptr;
+    const void *ax0_key_x = nullptr;
+    const void *ax0_key_gauge = nullptr;
+    const void *ax0_key_set = nullptr;
+    const void *ax0_key_ee_inv = nullptr;
+    const void *ax0_key_oo = nullptr;
+    bool ax0_valid = false;
     bool valid = false;
   };
   SolverWorkspace *solver_workspace_ = nullptr;
   static SolverWorkspace *&_solver_workspace() {
     static thread_local SolverWorkspace *ws = nullptr;
     return ws;
+  }
+  static bool _op_cache_enabled() {
+    const char *env = std::getenv("PYQCU_BISTABCG_OP_CACHE");
+    if (env == nullptr || env[0] == '\0') return false;
+    if (env[0] == '0' && env[1] == '\0') return false;
+    return true;
+  }
+  static void clear_operator_cache() {
+    SolverWorkspace *ws = _solver_workspace();
+    if (ws == nullptr) return;
+    ws->op_set_ptr = nullptr;
+    ws->op_clover_ee_inv = nullptr;
+    ws->op_clover_oo = nullptr;
+    ws->op_block_diagonal = -1;
+    ws->compact_src_ee_inv = nullptr;
+    ws->compact_src_oo_inv = nullptr;
+    ws->compact_src_oo = nullptr;
+    ws->ax0_key_x = nullptr;
+    ws->ax0_key_gauge = nullptr;
+    ws->ax0_key_set = nullptr;
+    ws->ax0_key_ee_inv = nullptr;
+    ws->ax0_key_oo = nullptr;
+    ws->ax0_valid = false;
   }
   static void _solver_destroy_workspace(SolverWorkspace *ws) {
     if (ws == nullptr) return;
@@ -847,6 +888,7 @@ template <typename T> struct LatticeCloverBistabCg {
     free_one(&ws->compact_ee_inv);
     free_one(&ws->compact_oo_inv);
     free_one(&ws->compact_oo);
+    free_one(&ws->ax0_cache);
     ws->valid = false;
   }
   void _init() {
@@ -975,12 +1017,16 @@ template <typename T> struct LatticeCloverBistabCg {
     }
     if (if_input == 1 && compact_clover_) {
       // Pack the block-diagonal Clover matrices once per solve; every
-      // give()/give_inv_subtract() then reads half the Clover bytes.
+      // give()/give_inv_subtract() then reads half the Clover bytes.  With
+      // PYQCU_BISTABCG_OP_CACHE=1 and unchanged operator pointers the packed
+      // workspace buffers from a previous solve are reused directly.
       const size_t compact_n =
           static_cast<size_t>(_LAT_COMPACT_SCSC_) * set_ptr->lat_4dim;
+      const bool op_cache = _op_cache_enabled() && solver_workspace_ != nullptr;
       auto bind_compact = [&](LatticeCloverDslash<T> &wrapper,
                               const void *source, void **class_slot,
-                              void **workspace_slot) {
+                              void **workspace_slot,
+                              const void **cached_source) {
         if (!wrapper.block_diagonal_ || solver_workspace_ == nullptr) return;
         if (*workspace_slot == nullptr) {
           if (cudaMalloc(workspace_slot,
@@ -989,24 +1035,33 @@ template <typename T> struct LatticeCloverBistabCg {
             wrapper.clear_compact();
             return;
           }
+          *cached_source = nullptr;
         }
         *class_slot = *workspace_slot;
-        pack_clover_compact<T, T>
-            <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
-                source, *workspace_slot, set_ptr->device_params);
-        checkCudaErrors(cudaGetLastError());
+        const bool reuse = op_cache && *cached_source != nullptr &&
+                           *cached_source == source;
+        if (!reuse) {
+          pack_clover_compact<T, T>
+              <<<set_ptr->gridDim, set_ptr->blockDim, 0, set_ptr->stream>>>(
+                  source, *workspace_slot, set_ptr->device_params);
+          checkCudaErrors(cudaGetLastError());
+          *cached_source = op_cache ? source : nullptr;
+        }
         wrapper.bind_compact(*workspace_slot);
       };
       bind_compact(clover_dslash_ee_inv, clover_ee_inv,
                    &compact_clover_ee_inv_ptr,
-                   &solver_workspace_->compact_ee_inv);
+                   &solver_workspace_->compact_ee_inv,
+                   &solver_workspace_->compact_src_ee_inv);
       if (symmetric_pc_) {
         bind_compact(clover_dslash_oo_inv, clover_oo_inv,
                      &compact_clover_oo_inv_ptr,
-                     &solver_workspace_->compact_oo_inv);
+                     &solver_workspace_->compact_oo_inv,
+                     &solver_workspace_->compact_src_oo_inv);
       } else {
         bind_compact(clover_dslash_oo, clover_oo, &compact_clover_oo_ptr,
-                     &solver_workspace_->compact_oo);
+                     &solver_workspace_->compact_oo,
+                     &solver_workspace_->compact_src_oo);
       }
     }
     { // give b__o, x_o, rr
@@ -1233,8 +1288,48 @@ template <typename T> struct LatticeCloverBistabCg {
     if(set_ptr->host_params[_MG_USE_INIT_GUESS_]){
       // dev87 S3: warm start -- preserve the x0 pre-filled by the caller in the
       // odd half of fermion_out (matching QUDA use_init_guess; r is computed
-      // honestly by dslash+give_rr below)
-      dslash(r, x_o);
+      // honestly by dslash+give_rr below).  With PYQCU_BISTABCG_OP_CACHE=1
+      // and a fixed operator/x0 the A*x0 product is cached across columns.
+      const bool op_cache = _op_cache_enabled() && solver_workspace_ != nullptr;
+      const size_t vec_bytes =
+          static_cast<size_t>(set_ptr->lat_4dim_SC) * sizeof(LatticeComplex<T>);
+      bool ax0_hit = false;
+      if (op_cache) {
+        SolverWorkspace *ws = solver_workspace_;
+        if (ws->ax0_valid && ws->ax0_cache != nullptr &&
+            ws->ax0_key_x == x_o && ws->ax0_key_gauge == gauge &&
+            ws->ax0_key_set == static_cast<const void *>(set_ptr) &&
+            ws->ax0_key_ee_inv == clover_ee_inv &&
+            ws->ax0_key_oo == clover_oo) {
+          checkCudaErrors(cudaMemcpyAsync(r, ws->ax0_cache, vec_bytes,
+                                          cudaMemcpyDeviceToDevice,
+                                          set_ptr->stream));
+          ax0_hit = true;
+        }
+      }
+      if (!ax0_hit) {
+        dslash(r, x_o);
+        if (op_cache) {
+          SolverWorkspace *ws = solver_workspace_;
+          if (ws->ax0_cache == nullptr) {
+            if (cudaMalloc(&ws->ax0_cache, vec_bytes) != cudaSuccess) {
+              (void)cudaGetLastError();
+              ws->ax0_cache = nullptr;
+            }
+          }
+          if (ws->ax0_cache != nullptr) {
+            checkCudaErrors(cudaMemcpyAsync(ws->ax0_cache, r, vec_bytes,
+                                            cudaMemcpyDeviceToDevice,
+                                            set_ptr->stream));
+            ws->ax0_key_x = x_o;
+            ws->ax0_key_gauge = gauge;
+            ws->ax0_key_set = static_cast<const void *>(set_ptr);
+            ws->ax0_key_ee_inv = clover_ee_inv;
+            ws->ax0_key_oo = clover_oo;
+            ws->ax0_valid = true;
+          }
+        }
+      }
       if (debug) {
         printf("QCU_BISTABCG rank=%d stage=run_init_after_dslash\n",
                set_ptr->host_params[_NODE_RANK_]);
@@ -1278,8 +1373,23 @@ template <typename T> struct LatticeCloverBistabCg {
     clover_dslash_oo.init(clover_oo);
     clover_dslash_ee_inv.init(clover_ee_inv);
     clover_dslash_oo_inv.init(clover_oo_inv);
-    const bool clover_block_diagonal = clover_schur_matrices_block_diagonal(
-        clover_ee_inv, clover_oo, set_ptr);
+    bool clover_block_diagonal = false;
+    const bool op_cache = _op_cache_enabled() && solver_workspace_ != nullptr;
+    if (op_cache && solver_workspace_->op_block_diagonal >= 0 &&
+        solver_workspace_->op_set_ptr == static_cast<const void *>(set_ptr) &&
+        solver_workspace_->op_clover_ee_inv == clover_ee_inv &&
+        solver_workspace_->op_clover_oo == clover_oo) {
+      clover_block_diagonal = solver_workspace_->op_block_diagonal != 0;
+    } else {
+      clover_block_diagonal = clover_schur_matrices_block_diagonal(
+          clover_ee_inv, clover_oo, set_ptr);
+      if (op_cache) {
+        solver_workspace_->op_set_ptr = static_cast<const void *>(set_ptr);
+        solver_workspace_->op_clover_ee_inv = clover_ee_inv;
+        solver_workspace_->op_clover_oo = clover_oo;
+        solver_workspace_->op_block_diagonal = clover_block_diagonal ? 1 : 0;
+      }
+    }
     clover_dslash_ee_inv.block_diagonal_ = clover_block_diagonal;
     clover_dslash_oo.block_diagonal_ = clover_block_diagonal;
     clover_dslash_oo_inv.block_diagonal_ = clover_block_diagonal;

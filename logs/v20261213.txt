@@ -92,6 +92,33 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：in-run c64 null builder 算子/Ax0 跨列缓存默认（§78；仍闭环）**：
+> `lattice_clover_bistabcg.h` 的 `SolverWorkspace` 增加算子/预热缓存（块对角
+> 探针、compact Clover 打包、warm-start `A*x0`；`op`/`compact`/`ax0` key 为
+> 算子与 x0/gauge/set 指针，`multigrid.cu` 在每次 null build 入口调用
+> `clear_operator_cache()`），仅在 `PYQCU_BISTABCG_OP_CACHE=1` 生效；in-run
+> c64 null builder 默认开启（`PYQCU_BISTABCG_OP_CACHE=0` 回退逐列重算；
+> cache builder 保持旧默认，调用期间在 `_distributed_mg_cache.py` 临时设置并
+> `finally` 恢复）。L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 与旧库/
+> 无 env 候选逐位相同（maxabs=0），内层迭代不变（L8 288、L16 342、L24 925、
+> L32 1020）。同节点 A/B 76271174（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+> 00:08:15）：L24 null_s 3.0466→2.9463 s（−3.3%）、null_total −3.3%、setup
+> total 5.1718→5.0722 s（−1.9%）；L32 null_s 6.7796→6.6816 s（−1.4%）、
+> null_total −1.4%、total 12.1452→12.1563 s（+0.1% 噪声），stencil_seconds
+> 不变；全部 PASS（L32 on_1 偶发一次 outer FGMRES-GATE 367 it，无 cache 的
+> 76270438 亦出现，非 cache 路径；其余 gate0）。合并库 sha `983f2609…`：
+> 快速门 76272207 **30/30 PASS**（182.99 s，0 SKIP/FAIL/ERROR/TIMEOUT），
+> smoke 76272206 L8/L16 默认与 `OP_CACHE=0` opt-out 均 PASS 且资产逐位相同，
+> getenv 拦截证实 4 rank 各 192 次 `OP_CACHE=1` 与 `SINGLE_STREAM=1`。
+> 默认三样本 76272375（c10r3n12，Elapsed 00:04:31）：L24 setup median
+> **4.966 s**（4.965–5.031，null_s 2.867）、L32 median **12.021 s**
+> （11.900–12.115，null_s 6.586），全部 PASS/gate0；对照单流默认
+> 76269804：L24 5.156→4.966 s（−3.7%）、L32 12.060→12.021 s（−0.3%，
+> 节点差存在，权威增量为同节点 A/B）。相对 QUDA 总量（L24 ~32 s /
+> L32 ~50 s）约 0.155× / 0.24×。证据 `logs/v202612152206.txt` §78、
+> `data/tmp/mg-opcache-20261221`、`data/tmp/mg-opcache-merged-20261221`、
+> `data/tmp/mg-opcache-stats-20261221`、`data/tmp/quick-gate-opcache-20261221/quick.json`。
+>
 > **2026-12-21 最新：in-run c64 null builder 单流分布式 BiCGStab 默认（§77；仍闭环）**：
 > `lattice_clover_bistabcg.h` 新增 `_run_distributed_c128_single`
 > （`PYQCU_BISTABCG_SINGLE_STREAM=1`；全部 kernel/copy 走 main stream，每迭代

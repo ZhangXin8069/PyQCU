@@ -45,7 +45,7 @@ Galerkin 父 stencil 当 gauge 喂进去。因此 transition 1 与 transition �
 
 - `--levels 2`（只有 transition 1）→ **必须**走同端 `applyMultigridBuildNullVectorsQcu`
   + `applyMultigridBuildStencilLocalQcu`（或 tagged `PYQCU_MG_QUDA_SETUP`）C++ builder；
-  in-run CUDA 默认 device demux（`PYQCU_MG_DEMUX_GPU=1` 临时设置，`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退；cache 保持 host）与 c64 null 单流 BiCGStab（`PYQCU_BISTABCG_SINGLE_STREAM=1` 临时设置，`PYQCU_MG_INRUN_LEGACY_STREAMS=1` 回退；cache 保持五流）；合并后三样本 median L24 5.156 s / L32 12.060 s（c10r3n19，§77；lonv overlap 默认 §76）。
+  in-run CUDA 默认 device demux（`PYQCU_MG_DEMUX_GPU=1` 临时设置，`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退；cache 保持 host）与 c64 null 单流 BiCGStab / 算子-Ax0 跨列缓存（`PYQCU_BISTABCG_SINGLE_STREAM=1`、`PYQCU_BISTABCG_OP_CACHE=1` 临时设置，`PYQCU_MG_INRUN_LEGACY_STREAMS=1` / `=0` 回退；cache 保持旧默认）；默认三样本 median L24 4.966 s / L32 12.021 s（c10r3n12，§77/§78；lonv overlap 默认 §76）。
 - `--levels ≥3` 的更高层 → 由 `pyqcu.testing.simple.mg_transition` 管线构建并发布，
   这是**唯一**的合法跨端 builder 入口，自带两道发布前闸门（Galerkin `≤2e-5`、
   `lonv` Gram `≤1e-4`，失败不写 cache）。**2026-12-13 起**其 CUDA 路径默认：33-tensor

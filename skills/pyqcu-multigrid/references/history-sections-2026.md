@@ -107,6 +107,20 @@
   合并库 `d7a5ca27…` 三样本 76269804（c10r3n19）：L24 median 5.156 s、
   L32 12.060 s，全部 PASS/gate0；快速门 76269831 30/30 PASS。旁注：
   in-run c64 层级的 `PYQCU_CLOVER_BISTABCG_MIXED` 是 no-op（float 实例化）。
+- **正结果：null builder 跨列复用算子探针/compact 打包/预热 Ax0（2026-12-21，
+  `logs/v202612152206.txt` §78）**：`SolverWorkspace` 缓存
+  `clover_schur_matrices_block_diagonal`、`pack_clover_compact` 与 warm-start
+  `A*x0`（key=算子/x0/gauge/set 指针；`multigrid.cu` 每个 null build 入口调用
+  `clear_operator_cache()`）；in-run c64 null builder 默认
+  `PYQCU_BISTABCG_OP_CACHE=1`（`=0` 回退逐列重算；cache builder 保持旧默认）。
+  L8/L16 资产 `lonv/hnn/hdg/sit` 与旧库/无 env 候选逐位相同、内层迭代不变
+  （L8 288、L16 342、L24 925、L32 1020）。同节点 A/B 76271174（c10r3n11）：
+  L24 null_s 3.0466→2.9463 s（−3.3%）、setup total 5.1718→5.0722 s（−1.9%）；
+  L32 null_s 6.7796→6.6816 s（−1.4%，total +0.1% 噪声），stencil_seconds
+  不变；L32 on_1 一次偶发 outer FGMRES-GATE（PASS，无 cache 的 76270438
+  亦出现）。合并库 `983f2609…` 三样本 76272375（c10r3n12）：L24 setup
+  median **4.966 s**、L32 **12.021 s**（全部 PASS/gate0）；快速门 76272207
+  30/30 PASS（182.99 s）。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层

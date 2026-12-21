@@ -3221,6 +3221,9 @@ int launch_multigrid_build_null_vectors(
   const bool singular_basis =
       std::getenv("PYQCU_MG_NV_SINGULAR") != nullptr &&
       std::atoi(std::getenv("PYQCU_MG_NV_SINGULAR")) != 0;
+  // Reset the optional operator/warm-start cache used by the column solves
+  // below (the operator and cached warm start are constant within one build).
+  LatticeCloverBistabCg<T>::clear_operator_cache();
   if (a_basis && singular_basis) return 1;
   const T saved_atol = set->host_argv[_ATOL_];
   const int saved_guess = set->host_params[_MG_USE_INIT_GUESS_];

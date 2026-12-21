@@ -1716,3 +1716,123 @@
   `data/tmp/mg-ss-stats-20261221/`、`data/tmp/mg-ss-stats19-20261221/`、
   `data/tmp/mg-ss-l32ab-20261221/`、`data/tmp/quick-gate-ss-20261221/quick.json`、
   `data/tmp/mg-nullmixed-20261221/getenv2.log` 及对应 `slurm-*.log`。
+
+## 78. 正结果：null builder 跨列复用算子探针/compact 打包/预热 Ax0（in-run c64 默认，2026-12-21）
+
+- 定位：用 `PYQCU_MG_BUILD_PROGRESS=1` 剖面作业（76270438，c10r4n09，
+  4 tasks×4 CPU/4 DCU，Elapsed 00:02:15，MaxRSS 9.0 GiB；L24/L32 各一次）
+  读取 round 起点 `elapsed`：L24 0.038 → 0.208 → 0.963 s（R1=0.170 s/16 solves
+  +16 it，R2=0.755 s/240 it），拟合 p24≈2.61 ms/iter，16 f24≈0.118–0.129 s
+  （f24≈7.4–8.1 ms/solve）；L32 0.087 → 0.420 → 1.869 s（R1=0.333 s/16 solves
+  +16 it，R2=1.449 s/200 it），p32≈5.58 ms/iter，16 f32≈0.244 s
+  （f32≈13.4–15.2 ms/solve）。48 次内层求解的固定准备开销约 0.35–0.39 s（L24）
+  与 0.64–0.73 s（L32）。该作业 L32 外层发生一次偶发 FGMRES-GATE
+  （1217 it，window 0.913，`gate_disabled=true`）但 status=PASS；内层
+  rank0 汇总仍为 1020 it，setup 统计不受外层门影响（见下）。
+- 思路：null builder 每轮对 16 列连续调用同一个
+  `applyCloverBistabCgQcu`，48 次调用的算子指针与预热 x0 内容完全相同，但
+  每次仍重复：① `clover_schur_matrices_block_diagonal` 两遍 Clover
+  块对角探针（含 mallocAsync/freeAsync + D2H sync）；② `__init__` 的
+  `pack_clover_compact` 打包（`clover_ee_inv` 与 `clover_oo` 两个 kernel）；
+  ③ `_run_init` 的 warm-start `dslash(r, x_o)`（x0 固定为 cached_x0）。
+  候选在 `SolverWorkspace` 中缓存上述结果，key 为算子指针与 x0/gauge/set
+  指针，并在每次 `launch_multigrid_build_null_vectors` 入口调用
+  `clear_operator_cache()` 保证不同 build 不复用陈旧状态；仅在
+  `PYQCU_BISTABCG_OP_CACHE=1` 时生效（arithmetic 不变）。
+- 改动（先临时候选库 sha256
+  `9389d6676ca250dd5aa83f08c145c900487a03c0114ee9363c3a9ca2fcaf268c`
+  验证，随后合入主线）：
+  - `cpp/cuda/qcu/include/lattice_clover_bistabcg.h`：`SolverWorkspace`
+    增加 `op_*`/`compact_src_*`/`ax0_key_*` 缓存字段与 `ax0_cache` 缓冲
+    （`_solver_destroy_workspace` 释放），新增 `_op_cache_enabled()`、
+    `clear_operator_cache()`；`init` 复用块对角探针、`__init__` 复用
+    compact 打包、`_run_init` 复用 `A*x0`（D2D 拷贝进 `r`，与原 dslash
+    逐位一致）。
+  - `cpp/cuda/qcu/src/multigrid.cu`：`launch_multigrid_build_null_vectors`
+    入口调用 `LatticeCloverBistabCg<T>::clear_operator_cache()`。
+  - `pyqcu/testing/simple/mpi/_distributed_mg_cache.py`：
+    `build_in_run_mg_assets` 在 in-run 且 `dtype == complex64` 时，与单流
+    env 一起默认设置 `PYQCU_BISTABCG_OP_CACHE=1` 并在 finally 恢复；
+    `PYQCU_BISTABCG_OP_CACHE=0` 回退逐列重算；cache builder 保持旧默认。
+- 正确性 / 逐位性（76271174，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:08:15，MaxRSS 12.7 GiB；全部行候选库 LD_PRELOAD，off=env 0 / on=env 1；
+  单流默认两侧均开；warmup 0/repeat 1）：
+  - L8 单 rank（`8 8 8 16`）：off/on 资产 `lonv/hnn/hdg/sit` 逐位相同
+    （maxabs=0）；内层 rank0 均 288 it（rounds 32/128/128）；outer 15/20
+    均 PASS、gate0。null_s 0.1682→0.1612 s（−4.2%）、null_total
+    0.2626→0.2522 s（−4.0%）、setup total 0.3922→0.3802 s（−3.1%）。
+  - L16 4-rank（`16 16 16 32`）：off/on 资产逐位相同，且与单流基线库
+    （76268863 的 `l16_base_assets`）逐位相同（4 rank ×4 数据集 maxabs=0）；
+    内层均 342 it（rounds 16/144/182）；outer 42/46，均 PASS、gate0。
+    null_s 0.6094→0.5754 s（−5.6%）、null_total 0.7592→0.7291 s（−4.0%）、
+    setup total 1.2682→1.2251 s（−3.4%）。
+  - L24（4-rank，ABBA 2+2；全部 PASS、gate0）：内层 rank0 全部 925 it
+    （rounds 16/240/669）；null_s off 3.0458/3.0474（med 3.0466）→ on
+    2.9354/2.9573（med 2.9463，**−0.1002 s，−3.3%**）；null_total
+    3.4029/3.3606（3.3818）→ 3.2371/3.3046（3.2709，−3.3%）；setup total
+    5.1759/5.1677（5.1718）→ 5.0223/5.1220（5.0722，**−0.0996 s，−1.9%**）；
+    stencil_seconds 1.3114/1.3097 vs 1.3124/1.3097（不变）；outer 107/113
+    vs 111/109，真残差 6.164e-10/5.045e-10 vs 6.112e-10/6.249e-10。
+  - L32（4-rank，ABBA 2+2）：内层 rank0 全部 1020 it（rounds 16/216/788）；
+    null_s off 6.8216/6.7377（med 6.7796）→ on 6.7255/6.6376（med 6.6816，
+    **−0.0980 s，−1.4%**）；null_total 7.3644/7.2649（7.3147）→
+    7.2857/7.1440（7.2148，−1.4%）；setup total 12.2516/12.0388（12.1452）→
+    12.2930/12.0197（12.1563，+0.1% 噪声；on 行 lonv 0.90/0.94 vs off
+    0.75/0.86 抵消）；stencil_seconds 3.7254/3.7321 vs 3.7245/3.7244
+    （不变）。on_1 发生一次偶发外层 FGMRES-GATE（outer 367 it，window
+    0.911，gate_events=1，res 6.308e-10，PASS）；off_1/off_2/on_2 均
+    gate0；该现象在未启用 op cache 的 76270438 亦出现，且内层迭代与
+    资产（L8/L16 逐位）未变，非 cache 路径差异。
+- 合并主线（0.3.1，库 `cpp/cuda/qcu/libqcu.so` = `pyqcu/cuda/libqcu.so`
+  sha256 `983f2609452b76b1e727a7229f6bbcdc7b7c91118012a4a3e3181fb6ffb3cebc`；
+  旧 `d7a5ca27…` 已备份）验证：
+  - 合并 smoke（76272206，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:01:21，
+    MaxRSS 5.6 GiB）：L8 单 rank 默认 PASS 21 it / 3.117e-10 / setup
+    0.3821 s / null_s 0.1549 s；L16 默认 PASS 41 it / 4.162e-10 / total
+    1.2643 s / null_s 0.5548 s；`PYQCU_BISTABCG_OP_CACHE=0` opt-out PASS
+    38 it / 5.296e-10 / total 1.2695 s / null_s 0.5961 s；默认/opt-out/
+    旧基线三份资产 4 rank ×4 数据集逐位相同；gate0。LD_PRELOAD getenv
+    拦截（l16_shim：PASS 45 it / 6.180e-10 / gate0）：4 rank 各 192 次
+    `PYQCU_BISTABCG_OP_CACHE=1`（caller offset `0x12007cb`/`0x12035fa`/
+    `0x1203fd5`）与 192 次 `PYQCU_BISTABCG_SINGLE_STREAM=1`（`0x1208723`），
+    日志 `data/tmp/mg-nullmixed-20261221/getenv2.log`。
+  - 正式快速门（76272207，c06r2n07，1 task×4 CPU/1 DCU，Elapsed 00:03:16，
+    MaxRSS 3.3 GiB）：**30/30 PASS、0 SKIP/FAIL/ERROR/TIMEOUT**，报告
+    duration 182.99 s，`quick.json` exit_code=0。
+  - 合并后三样本（76272375，c10r3n12，4 tasks×4 CPU/4 DCU，Elapsed
+    00:04:31，MaxRSS 14.7 GiB；默认路径，每格点三个独立新进程，warmup 0/
+    repeat 1；全部 PASS、gate_events=0、gate_disabled=False）：
+    - L24 setup total：4.9657 / 4.9654 / 5.0313 s，**median 4.9657，min
+      4.9654，max 5.0313**；null_s median **2.8671**（2.8128–2.9268）、
+      null_total median 3.2048（3.1833–3.2892）、lonv median 0.2884
+      （0.2856–0.3303）、stencil_total median 1.4414（1.4268–1.4429）、
+      stencil_seconds median 1.3084（1.3076–1.3095）；迭代 106/110/112，
+      真残差 5.768e-10 / 5.585e-10 / 5.355e-10，solve 3.2831 / 3.2152 /
+      3.2978 s（median 3.2831）。
+    - L32 setup total：11.9000 / 12.0208 / 12.1152 s，**median 12.0208，min
+      11.9000，max 12.1152**；null_s median **6.5864**（6.5648–6.7835）、
+      null_total median 7.2873（7.2124–7.4348）、lonv median 0.7468
+      （0.7000–0.7817）、stencil_total median 3.9447（3.9354–3.9748）、
+      stencil_seconds median 3.7236（3.7188–3.7285）；迭代 142/135/140，
+      真残差 5.998e-10 / 5.885e-10 / 6.228e-10，solve 8.8903 / 8.4775 /
+      8.8081 s（median 8.8081）。
+    - 对照上一轮单流默认同节点三样本（76269804，c10r3n19）：L24 total
+      5.1561→4.9657 s（−0.1904，−3.7%）、null_s 2.9643→2.8671 s（−3.3%）、
+      null_total 3.3646→3.2048 s（−4.7%）；L32 total 12.0604→12.0208 s
+      （−0.3%）、null_s 6.7714→6.5864 s（−2.7%）、null_total
+      7.4030→7.2873 s（−1.6%）；节点 c10r3n12 vs c10r3n19 有差异，
+      同节点 A/B（76271174）给出权威增量：L24 null −3.3%，L32 null −1.4%。
+      对 QUDA 总量（L24 ~32 s / L32 ~50 s）约 0.155× / 0.24×。
+- 资源台账：76270438（16 CPU/4 DCU，Elapsed 00:02:15，MaxRSS 9.0 GiB）；
+  76271174（16 CPU/4 DCU，00:08:15，12.7 GiB）；76272206（16 CPU/4 DCU，
+  00:01:21，5.6 GiB）；76272207（4 CPU/1 DCU，00:03:16，3.3 GiB）；
+  76272375（16 CPU/4 DCU，00:04:31，14.7 GiB）；76272847（16 CPU/4 DCU，
+  00:00:22，最终源码 L16 shim smoke：PASS 35 it / 5.037e-10 / gate0；getenv
+  日志 PID18045–18048 确认默认 `OP_CACHE=1` 与 `SINGLE_STREAM=1`）；两次编译
+  在登录节点 `-j8` 完成；`squeue -u $USER` 结束后为空。
+- 证据：`data/tmp/mg-nullprof2-20261221/`（round 起点剖面）、
+  `data/tmp/mg-opcache-20261221/`（A/B 报告、资产 dump、stdout）、
+  `data/tmp/mg-opcache-merged-20261221/`（合并 smoke/资产/opt-out/shim）、
+  `data/tmp/mg-opcache-final-20261221/`（最终源码 shim smoke）、
+  `data/tmp/mg-opcache-stats-20261221/`、`data/tmp/quick-gate-opcache-20261221/quick.json`、
+  `data/tmp/mg-nullmixed-20261221/getenv2.log` 与对应 `slurm-*.log`。

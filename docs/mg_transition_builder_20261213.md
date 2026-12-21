@@ -298,6 +298,22 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   76269804（c10r3n19）：L24 setup median **5.156 s**（4.976–5.223）、
   L32 **12.060 s**（11.746–12.176），全部 PASS/gate0；快速门 76269831
   **30/30 PASS**（190.64 s）。
+- **2026-12-21 正结果：null builder 跨列复用算子探针/compact 打包/预热 Ax0
+  （`logs/v202612152206.txt` §78）**：`SolverWorkspace` 增加 op cache
+  （块对角探针、compact Clover 打包、warm-start `A*x0`，key=算子与
+  x0/gauge/set 指针；`multigrid.cu` 在每次 null build 入口
+  `clear_operator_cache()`）；`PYQCU_BISTABCG_OP_CACHE=1` 启用，
+  `_distributed_mg_cache.py` 在 in-run c64 null builder 调用期间默认设置并
+  finally 恢复，cache builder 保持旧默认，`=0` 回退逐列重算。L8/L16 资产与
+  旧库/无 env 候选逐位相同（maxabs=0），内层迭代不变（L8 288、L16 342、
+  L24 925、L32 1020）。同节点 A/B 76271174（c10r3n11）：L24 null_s
+  3.0466→2.9463 s（−3.3%）、setup total 5.1718→5.0722 s（−1.9%）；
+  L32 null_s 6.7796→6.6816 s（−1.4%）、total +0.1%（lonv 抖动），
+  stencil_seconds 不变；L32 on_1 偶发一次 outer FGMRES-GATE（PASS；无 cache
+  的 76270438 亦出现）。合并库 sha `983f2609…`：快速门 76272207
+  **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
+  median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
+  全部 PASS/gate0。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两
