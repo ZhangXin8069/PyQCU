@@ -1,0 +1,29 @@
+{
+  "comparison": "huzc_quda_vs_qcu_cpu",
+  "files": 1,
+  "qcu_dir": "/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/qcu_b1_v4",
+  "quda_dir": "/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda_mrhs1_v5",
+  "rows": [
+    {
+      "difference_inf": 1.3922271460686808e-07,
+      "difference_l2": 1.381212573075241e-06,
+      "file": "MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl",
+      "finite_candidate": true,
+      "finite_reference": true,
+      "reference_inf": 4.280668526736073,
+      "reference_l2": 47.14331967559283,
+      "relative_inf": 3.25235915225192e-08,
+      "relative_l2": 2.9298161066716868e-08,
+      "shape": [
+        16,
+        4,
+        4,
+        64,
+        64
+      ],
+      "status": "PASS"
+    }
+  ],
+  "rtol": 0.0001,
+  "status": "PASS"
+}

@@ -1,0 +1,85 @@
+=== ref huzc L24 qcu host=c06r2n07 job=76263304 nodes=1 tasks=2 date=2026-12-21T08:59:39+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime out=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_bicg_mixed_b1_t0
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+libs cuda=63a5b6489dee0cc9d4959c6eb7801929a366748434d40506667dfbfc65d04d16 kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=1.561959
+lattice set whole time:0.339641479 sec
+lattice set whole time:0.343644684 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.416734
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.037494
+PYQCU_REF_MEM stage=after_gauge free=15291641856 total=17163091968
+lattice set whole time:0.285145599 sec
+lattice set whole time:0.291633636 sec
+lattice set whole time:0.208749557 sec
+lattice set whole time:0.206993790 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=0.603320
+PYQCU_REF_MEM stage=after_mrhs_init free=10336641024 total=17163091968
+PYQCU_REF_MEM stage=after_tune free=10336641024 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=0] free=10336641024 total=17163091968
+lattice set whole time:4.615589355 sec
+lattice set whole time:4.619023438 sec
+lattice set whole time:0.027739056 sec
+lattice set whole time:0.042309128 sec
+lattice set whole time:4.596907227 sec
+lattice set whole time:4.599030762 sec
+lattice set whole time:0.033462421 sec
+lattice set whole time:0.040899368 sec
+lattice set whole time:4.655834473 sec
+lattice set whole time:4.656859863 sec
+lattice set whole time:0.027961296 sec
+lattice set whole time:0.039161610 sec
+##RANK:1##LOOP:436##Residual(norm2):(1.00914e-16,6.35259e-38i)##Relative(norm2):9.67092e-17
+##RANK:0##LOOP:436##Residual(norm2):(1.00914e-16,6.35259e-38i)##Relative(norm2):9.67092e-17
+lattice set whole time:6.216316895 sec
+lattice set whole time:6.216660156 sec
+lattice set whole time:0.032966259 sec
+lattice set whole time:0.040003529 sec
+lattice set whole time:4.693223145 sec
+lattice set whole time:4.694529297 sec
+lattice set whole time:0.034646259 sec
+lattice set whole time:0.040920967 sec
+##RANK:0##LOOP:401##Residual(norm2):(9.96161e-17,3.37377e-37i)##Relative(norm2):9.60203e-17
+##RANK:1##LOOP:401##Residual(norm2):(9.96161e-17,3.37377e-37i)##Relative(norm2):9.60203e-17
+lattice set whole time:5.850286133 sec
+lattice set whole time:5.850319824 sec
+lattice set whole time:0.034131855 sec
+lattice set whole time:0.039879528 sec
+lattice set whole time:3.980966064 sec
+lattice set whole time:3.982561768 sec
+lattice set whole time:0.033702255 sec
+lattice set whole time:0.039715527 sec
+##RANK:0##LOOP:598##Residual(norm2):(7.71603e-17,-2.59672e-37i)##Relative(norm2):6.99559e-17
+##RANK:1##LOOP:598##Residual(norm2):(7.71603e-17,-2.59672e-37i)##Relative(norm2):6.99559e-17
+lattice set whole time:6.877705566 sec
+lattice set whole time:6.878391113 sec
+lattice set whole time:0.034347221 sec
+lattice set whole time:0.039901928 sec
+lattice set whole time:4.718393555 sec
+lattice set whole time:4.718519531 sec
+lattice set whole time:0.033969940 sec
+lattice set whole time:0.038762730 sec
+lattice set whole time:4.220292480 sec
+lattice set whole time:4.222389160 sec
+lattice set whole time:0.032568817 sec
+lattice set whole time:0.039497608 sec
+lattice set whole time:4.208632324 sec
+lattice set whole time:4.208913574 sec
+lattice set whole time:0.033959381 sec
+lattice set whole time:0.039990089 sec
+lattice set whole time:4.012821045 sec
+lattice set whole time:4.015044189 sec
+lattice set whole time:0.035571861 sec
+lattice set whole time:0.033267048 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=59.485303
+PYQCU_REF_MEM stage=after_solve[tsrc=0] free=8795254784 total=17163091968
+PYQCU_REF_SOLVE tsrc=0 seconds=59.485303 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=None source_seconds=[4.835614, 4.602976, 4.66214, 6.221861, 4.700454, 5.856392, 3.987087, 6.883176, 4.72457, 4.225932, 4.214265, 4.02048] iterations=[668, 678, 680, 725, 684, 738, 582, 791, 700, 622, 622, 596] relative_residual=[9.1942219550477e-09, 4.160929082532295e-09, 8.716339737971123e-09, 9.041088408997096e-09, 8.86382354000252e-09, 8.970229512635022e-09, 8.896158156911227e-09, 7.886686403150919e-09, 8.143467386484482e-09, 8.962210459086893e-09, 8.787400186828718e-09, 7.480050649079363e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.005744
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.677826
+PYQCU::HUZC_PION_C2: tsrc=0 solve=59.4853s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=0] free=8874934272 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000048
+PYQCU_REF_MEM stage=after_mrhs_end free=8874934272 total=17163091968
+SAVED /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_bicg_mixed_b1_t0/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.013692
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "coarse_c64": "1", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 20], "dtype": "c128", "fine64": "1", "grid": [1, 1, 1, 2], "host": "c06r2n07", "lattice": [24, 24, 24, 64], "levels": 1, "local_shape": [24, 24, 24, 32], "mass": -0.277, "mg_grid": [4, 4, 4, 4], "mom": 0, "mpi_size": 2, "mrhs_batch": 1, "mu_post": 20, "mu_pre": 0, "outer": "fgmres", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "solver": "bicgstab", "stages": [{"seconds": 1.5619594249874353, "stage": "gauge_load"}, {"seconds": 0.41673447377979755, "stage": "stout_smear"}, {"seconds": 0.03749438747763634, "stage": "gamma_phase_setup"}, {"seconds": 0.6033195564523339, "stage": "mrhs_init"}, {"seconds": 59.48530301824212, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.005743935704231262, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.677826381288469, "stage": "contraction[tsrc=0]"}, {"seconds": 4.7652050852775574e-05, "stage": "mrhs_end"}, {"seconds": 0.013691814616322517, "stage": "pickle_save"}], "t_list": [0], "total_seconds": 68.82266003638506, "tune_cached": null, "tune_searched": null, "tune_winner": null}
+HUZC_L24_QCU_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_bicg_mixed_b1_t0 log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L24_qcu_bicg_mixed_b1_t0.log

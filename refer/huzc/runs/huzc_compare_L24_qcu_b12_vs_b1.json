@@ -1,0 +1,20 @@
+{
+  "comparison": "huzc_L24_qcu_batch12_vs_batch1_v4",
+  "rows": [
+    {
+      "file": "MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl",
+      "finite": true,
+      "max_abs": 1.5481924082005457e-08,
+      "relative_inf": 3.6167071013534634e-09,
+      "relative_l2": 2.9595480246187545e-09,
+      "shape": [
+        16,
+        4,
+        4,
+        64,
+        64
+      ]
+    }
+  ],
+  "status": "PASS"
+}

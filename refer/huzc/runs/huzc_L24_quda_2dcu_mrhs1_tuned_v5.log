@@ -1,0 +1,459 @@
+=== ref huzc L24 quda host=c06r2n07 job=76253809 nodes=1 tasks=2 date=2026-12-21T03:13:15+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda_mrhs1_v5
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python quda_path=/work/home/ac9rhm6bgh/quda-build/quda-install-full
+libs cuda=fcef9ffb37eb44f5c68e3f9adfa750a26a712bfa321b6fcc5ccfd388b132199f kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PyQUDA INFO: Using default grid mapping
+PyQUDA INFO: Using grid size [1, 1, 1, 2]
+PyQUDA INFO: Using torch with hip as Array API
+PyQUDA INFO: Using device 0
+PyQUDA INFO: Using QUDA_RESOURCE_PATH=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
+PyQUDA INFO: Using QUDA_ENABLE_NVSHMEM=0
+PyQUDA INFO: Using QUDA_ENABLE_TUNING=1
+PyQUDA INFO: Using QUDA_ENABLE_DEVICE_MEMORY_POOL=0
+PyQUDA INFO: Using QUDA_ENABLE_PINNED_MEMORY_POOL=0
+Disabling GPU-Direct RDMA access
+Enabling peer-to-peer copy engine and direct load/store access
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=1, dim=3, access rank = (  2)
+QUDA 1.1.0 (git 1.1.0--gfx906)
+*** HIP BACKEND ***
+HIP Driver version = 60325422
+HIP Runtime version = 60325422
+Found device 0: Z100SM
+Found device 1: Z100SM
+Using device 0: Z100SM
+WARNING: Data reordering done on GPU (set with QUDA_REORDER_LOCATION=GPU/CPU)
+Loaded 597 sets of cached parameters from /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+WARNING: Not using device memory pool allocator
+WARNING: Not using pinned memory pool allocator
+hipblasCreated successfully
+QUDA_REF_STAGE_TIMING stage=pyquda_init seconds=6.743086
+PYQCU::HUZC_REF_QUDA: init ens=11 cfg=0 lat=(24, 24, 24, 64) grid=(1, 1, 1, 2) local=(24, 24, 24, 32) device=cuda:0 rank=0 size=2 torch=2.1.0 pyquda=0.10.54 csw=1.160920226 mass=-0.277 tol=1e-08
+QUDA_REF_STAGE_TIMING stage=gauge_load seconds=1.402598
+performGaugeSmearQuda: step 000 plaquette (mean 0.0000000000000000e+00, spatial 0.0000000000000000e+00 temporal 0.0000000000000000e+00) Q charge = 0.0000000000000000e+00
+QUDA_REF_STAGE_TIMING stage=stout_smear seconds=0.193924
+QUDA_REF_STAGE_TIMING stage=dirac_create seconds=0.000377
+PYQCU::HUZC_REF_QUDA: multigrid=reference n_level=2 geo_block_size=[[2, 2, 2, 2, 1, 1], [4, 4, 4, 4, 1, 1]] n_vec=[6, 6, 6, 6, 6] nu_pre=[0, 0] nu_post=[8, 8] enable_tuning=True resource_path=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
+QUDA_REF_STAGE_TIMING stage=load_gauge seconds=8.945684
+QUDA_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.004044
+GCR: Convergence at 233 iterations, L2 relative residual: iterated = 4.771511e-09, true = 4.771511e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.649 secs, Performance = 530.289 GFLOPS
+GCR: Convergence at 171 iterations, L2 relative residual: iterated = 4.915899e-09, true = 4.915899e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 7.836 secs, Performance = 528.946 GFLOPS
+GCR: Convergence at 226 iterations, L2 relative residual: iterated = 4.962432e-09, true = 4.962432e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.341 secs, Performance = 529.656 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.774612e-09, true = 4.774612e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.201 secs, Performance = 529.700 GFLOPS
+GCR: Convergence at 228 iterations, L2 relative residual: iterated = 4.796433e-09, true = 4.796433e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.391 secs, Performance = 531.691 GFLOPS
+GCR: Convergence at 195 iterations, L2 relative residual: iterated = 4.958796e-09, true = 4.958796e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.900 secs, Performance = 531.018 GFLOPS
+GCR: Convergence at 197 iterations, L2 relative residual: iterated = 4.934595e-09, true = 4.934595e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.001 secs, Performance = 530.403 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.804165e-09, true = 4.804165e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.163 secs, Performance = 531.714 GFLOPS
+GCR: Convergence at 211 iterations, L2 relative residual: iterated = 4.828268e-09, true = 4.828268e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.649 secs, Performance = 529.977 GFLOPS
+GCR: Convergence at 219 iterations, L2 relative residual: iterated = 4.779264e-09, true = 4.779264e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.010 secs, Performance = 530.218 GFLOPS
+GCR: Convergence at 230 iterations, L2 relative residual: iterated = 4.887678e-09, true = 4.887678e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.423 secs, Performance = 534.710 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.794709e-09, true = 4.794709e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.180 secs, Performance = 530.840 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_tuning_warmup[tsrc=0] seconds=117.775740
+GCR: Convergence at 233 iterations, L2 relative residual: iterated = 4.771511e-09, true = 4.771511e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.647 secs, Performance = 530.376 GFLOPS
+GCR: Convergence at 171 iterations, L2 relative residual: iterated = 4.915899e-09, true = 4.915899e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 7.826 secs, Performance = 529.648 GFLOPS
+GCR: Convergence at 226 iterations, L2 relative residual: iterated = 4.962432e-09, true = 4.962432e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.301 secs, Performance = 531.697 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.774612e-09, true = 4.774612e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.205 secs, Performance = 529.536 GFLOPS
+GCR: Convergence at 228 iterations, L2 relative residual: iterated = 4.796433e-09, true = 4.796433e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.401 secs, Performance = 531.195 GFLOPS
+GCR: Convergence at 195 iterations, L2 relative residual: iterated = 4.958796e-09, true = 4.958796e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.893 secs, Performance = 531.434 GFLOPS
+GCR: Convergence at 197 iterations, L2 relative residual: iterated = 4.934595e-09, true = 4.934595e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.978 secs, Performance = 531.789 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.804165e-09, true = 4.804165e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.179 secs, Performance = 530.869 GFLOPS
+GCR: Convergence at 211 iterations, L2 relative residual: iterated = 4.828268e-09, true = 4.828268e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.635 secs, Performance = 530.740 GFLOPS
+GCR: Convergence at 219 iterations, L2 relative residual: iterated = 4.779264e-09, true = 4.779264e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.995 secs, Performance = 531.009 GFLOPS
+GCR: Convergence at 230 iterations, L2 relative residual: iterated = 4.887678e-09, true = 4.887678e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.493 secs, Performance = 531.121 GFLOPS
+GCR: Convergence at 223 iterations, L2 relative residual: iterated = 4.794709e-09, true = 4.794709e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.164 secs, Performance = 531.640 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=0] seconds=117.734554
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=4.136050
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=1.555577
+PYQCU::HUZC_REF_QUDA: tsrc=0 shape=(12, 4, 3, 24, 24, 24, 32)
+GCR: Convergence at 215 iterations, L2 relative residual: iterated = 4.843607e-09, true = 4.843607e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.765 secs, Performance = 533.539 GFLOPS
+GCR: Convergence at 205 iterations, L2 relative residual: iterated = 4.864457e-09, true = 4.864457e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.349 secs, Performance = 531.367 GFLOPS
+GCR: Convergence at 216 iterations, L2 relative residual: iterated = 4.937624e-09, true = 4.937624e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.860 secs, Performance = 530.838 GFLOPS
+GCR: Convergence at 208 iterations, L2 relative residual: iterated = 4.916656e-09, true = 4.916656e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.433 secs, Performance = 534.333 GFLOPS
+GCR: Convergence at 222 iterations, L2 relative residual: iterated = 4.883990e-09, true = 4.883990e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.074 secs, Performance = 533.996 GFLOPS
+GCR: Convergence at 197 iterations, L2 relative residual: iterated = 4.988992e-09, true = 4.988992e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.980 secs, Performance = 531.623 GFLOPS
+GCR: Convergence at 217 iterations, L2 relative residual: iterated = 4.745702e-09, true = 4.745702e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.901 secs, Performance = 531.243 GFLOPS
+GCR: Convergence at 200 iterations, L2 relative residual: iterated = 4.854688e-09, true = 4.854688e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.112 secs, Performance = 531.915 GFLOPS
+GCR: Convergence at 222 iterations, L2 relative residual: iterated = 4.786510e-09, true = 4.786510e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.131 secs, Performance = 530.999 GFLOPS
+GCR: Convergence at 179 iterations, L2 relative residual: iterated = 4.745397e-09, true = 4.745397e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.161 secs, Performance = 531.644 GFLOPS
+GCR: Convergence at 216 iterations, L2 relative residual: iterated = 4.779316e-09, true = 4.779316e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.822 secs, Performance = 532.923 GFLOPS
+GCR: Convergence at 195 iterations, L2 relative residual: iterated = 4.945583e-09, true = 4.945583e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.889 secs, Performance = 531.682 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=16] seconds=113.501148
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=16] seconds=4.075238
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=16] seconds=1.531307
+PYQCU::HUZC_REF_QUDA: tsrc=16 shape=(12, 4, 3, 24, 24, 24, 32)
+GCR: Convergence at 225 iterations, L2 relative residual: iterated = 4.915870e-09, true = 4.915870e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.217 secs, Performance = 533.768 GFLOPS
+GCR: Convergence at 213 iterations, L2 relative residual: iterated = 4.929759e-09, true = 4.929759e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.687 secs, Performance = 532.821 GFLOPS
+GCR: Convergence at 208 iterations, L2 relative residual: iterated = 4.861590e-09, true = 4.861590e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.464 secs, Performance = 532.592 GFLOPS
+GCR: Convergence at 213 iterations, L2 relative residual: iterated = 4.859251e-09, true = 4.859251e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.694 secs, Performance = 532.431 GFLOPS
+GCR: Convergence at 215 iterations, L2 relative residual: iterated = 4.726552e-09, true = 4.726552e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.784 secs, Performance = 532.512 GFLOPS
+GCR: Convergence at 215 iterations, L2 relative residual: iterated = 4.952119e-09, true = 4.952119e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.768 secs, Performance = 533.389 GFLOPS
+GCR: Convergence at 225 iterations, L2 relative residual: iterated = 4.868603e-09, true = 4.868603e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.283 secs, Performance = 530.344 GFLOPS
+GCR: Convergence at 212 iterations, L2 relative residual: iterated = 4.927490e-09, true = 4.927490e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.621 secs, Performance = 533.978 GFLOPS
+GCR: Convergence at 215 iterations, L2 relative residual: iterated = 4.916705e-09, true = 4.916705e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.771 secs, Performance = 533.224 GFLOPS
+GCR: Convergence at 206 iterations, L2 relative residual: iterated = 4.789517e-09, true = 4.789517e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.366 secs, Performance = 532.996 GFLOPS
+GCR: Convergence at 207 iterations, L2 relative residual: iterated = 4.988272e-09, true = 4.988272e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.425 secs, Performance = 532.226 GFLOPS
+GCR: Convergence at 221 iterations, L2 relative residual: iterated = 4.954893e-09, true = 4.954893e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.075 secs, Performance = 531.568 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=32] seconds=117.177519
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=32] seconds=4.082625
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=32] seconds=1.537680
+PYQCU::HUZC_REF_QUDA: tsrc=32 shape=(12, 4, 3, 24, 24, 24, 32)
+GCR: Convergence at 199 iterations, L2 relative residual: iterated = 4.969943e-09, true = 4.969943e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.049 secs, Performance = 532.922 GFLOPS
+GCR: Convergence at 219 iterations, L2 relative residual: iterated = 4.982414e-09, true = 4.982414e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.940 secs, Performance = 533.915 GFLOPS
+GCR: Convergence at 190 iterations, L2 relative residual: iterated = 4.956396e-09, true = 4.956396e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.617 secs, Performance = 534.360 GFLOPS
+GCR: Convergence at 200 iterations, L2 relative residual: iterated = 4.994909e-09, true = 4.994909e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.099 secs, Performance = 532.665 GFLOPS
+GCR: Convergence at 194 iterations, L2 relative residual: iterated = 4.916856e-09, true = 4.916856e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.794 secs, Performance = 534.710 GFLOPS
+GCR: Convergence at 222 iterations, L2 relative residual: iterated = 4.788220e-09, true = 4.788220e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 10.140 secs, Performance = 530.505 GFLOPS
+GCR: Convergence at 202 iterations, L2 relative residual: iterated = 4.870632e-09, true = 4.870632e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.172 secs, Performance = 533.817 GFLOPS
+GCR: Convergence at 191 iterations, L2 relative residual: iterated = 4.733797e-09, true = 4.733797e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 8.729 secs, Performance = 530.262 GFLOPS
+GCR: Convergence at 206 iterations, L2 relative residual: iterated = 4.990320e-09, true = 4.990320e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.377 secs, Performance = 532.390 GFLOPS
+GCR: Convergence at 217 iterations, L2 relative residual: iterated = 4.834441e-09, true = 4.834441e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.849 secs, Performance = 534.040 GFLOPS
+GCR: Convergence at 211 iterations, L2 relative residual: iterated = 4.750418e-09, true = 4.750418e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.593 secs, Performance = 533.066 GFLOPS
+GCR: Convergence at 206 iterations, L2 relative residual: iterated = 4.887021e-09, true = 4.887021e-09 (requested = 5.000000e-09)
+PyQUDA INFO: Time = 9.386 secs, Performance = 531.843 GFLOPS
+QUDA_REF_STAGE_TIMING stage=quda_invert[tsrc=48] seconds=111.770367
+QUDA_REF_STAGE_TIMING stage=propagator_assemble[tsrc=48] seconds=4.104444
+QUDA_REF_STAGE_TIMING stage=contraction[tsrc=48] seconds=1.532839
+PYQCU::HUZC_REF_QUDA: tsrc=48 shape=(12, 4, 3, 24, 24, 24, 32)
+SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda_mrhs1_v5/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+QUDA_REF_STAGE_TIMING stage=pickle_save seconds=0.012318
+QUDA_REF_TIMING_SUMMARY {"Resource_path": "/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache", "backend": "quda", "cfg_id": 0, "csw": 1.160920226, "device": "cuda:0", "dtype": "complex128", "enable_tuning": true, "ens": 11, "gauge": "/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime", "grid": [1, 1, 1, 2], "host": "c06r2n07", "lattice": [24, 24, 24, 64], "local_shape": [24, 24, 24, 32], "mass": -0.277, "max_iter": 5000, "mg_block": [2, 2, 2, 2], "mg_level": 2, "mom": 0, "mpi_size": 2, "mrhs": 1, "multigrid": "reference", "nu_post": 8, "nu_pre": 0, "nvec": 6, "pyquda_backend": "torch", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-quda.py", "solve_tol": 5e-09, "spin_basis": "/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/quda_spin_basis_V.json", "stages": [{"seconds": 6.743086392991245, "stage": "pyquda_init"}, {"seconds": 1.4025975205004215, "stage": "gauge_load"}, {"seconds": 0.19392354879528284, "stage": "stout_smear"}, {"seconds": 0.0003767777234315872, "stage": "dirac_create"}, {"seconds": 8.945684284903109, "stage": "load_gauge"}, {"seconds": 0.004043662920594215, "stage": "gamma_phase_setup"}, {"seconds": 117.77573955710977, "stage": "quda_tuning_warmup[tsrc=0]"}, {"seconds": 117.73455434851348, "stage": "quda_invert[tsrc=0]"}, {"seconds": 4.13605001848191, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 1.5555766690522432, "stage": "contraction[tsrc=0]"}, {"seconds": 113.50114787649363, "stage": "quda_invert[tsrc=16]"}, {"seconds": 4.075237817130983, "stage": "propagator_assemble[tsrc=16]"}, {"seconds": 1.531307179480791, "stage": "contraction[tsrc=16]"}, {"seconds": 117.17751926928759, "stage": "quda_invert[tsrc=32]"}, {"seconds": 4.082624651491642, "stage": "propagator_assemble[tsrc=32]"}, {"seconds": 1.537679967470467, "stage": "contraction[tsrc=32]"}, {"seconds": 111.77036658581346, "stage": "quda_invert[tsrc=48]"}, {"seconds": 4.104444365948439, "stage": "propagator_assemble[tsrc=48]"}, {"seconds": 1.5328387469053268, "stage": "contraction[tsrc=48]"}, {"seconds": 0.012317507527768612, "stage": "pickle_save"}], "t_list": [0, 16, 32, 48], "tol": 1e-08, "total_seconds": 611.086197687313}
+WARNING: Environment variable QUDA_PROFILE_OUTPUT_BASE not set; writing to profile.tsv and profile_async.tsv
+Saving 203 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/profile_0.tsv
+Saving 0 sets of cached profiles to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/profile_async_0.tsv
+WARNING: The following internal memory allocations were not freed.
+
+Type    Pointer          Size             Location
+----------------------------------------------------------
+Device   0x2ab323c00000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab364e00000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab367a00000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab36a600000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab36d200000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab38b000000         42467328  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab38dc00000         21233664  RNG(), random.cu:39
+Device   0x2ab38f800000          1769472  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:103
+Device   0x2ab38fc00000          1769472  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:104
+Device   0x2ab390000000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab390600000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab390c00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab391200000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab391800000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab391e00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab392400000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab392a00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab393000000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab393600000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab393c00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab394200000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab394800000          1990656  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab396400000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab396a00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab397000000          1990656  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab397400000          1990656  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab397800000          1990656  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39a800000         31850496  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39ca00000          1327104  RNG(), random.cu:39
+Device   0x2ab39da00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39e000000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39e600000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39ec00000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39f200000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab39f800000          2654208  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3a2000000         31850496  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3a5800000        254803968  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3b4e00000        297271296  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3c6c00000        297271296  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3e2600000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3e2a00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3e2e00000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3e3200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab3ea200000          1327104  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab445c00000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab447400000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab448c00000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab44a400000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab44bc00000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab44d400000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab44ec00000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab450400000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Device   0x2ab451c00000         21233664  quda_ptr(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17
+Host   0x55f476479dc0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a6b2620               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a6b7b50               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a713340               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a714e00               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a715130               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a717e70               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a7183f0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a740b90             3600  operator new(), object.h:22
+Host   0x55f47a741f50               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a741f70               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a742150               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47a744840             3600  operator new(), object.h:22
+Host   0x55f47a754a20               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a756500               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47a979050              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abda550              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe0660              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe1840              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe2e00              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe3fe0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe46e0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47abe4b90              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac07fe0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac09190              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac0a160              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac0e000              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac0f1b0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac10400              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac115b0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac40920              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac40e80              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac4b3c0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac4b920              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac52c60              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac53db0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac55000              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac56100              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac57840              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac589f0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac59d50              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac5ae50              628  create(), color_spinor_field.cpp:208
+Host   0x55f47ac5c000              628  create(), color_spinor_field.cpp:208
+Host   0x55f47afe0900              628  create(), color_spinor_field.cpp:208
+Host   0x55f47afe0be0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b075ad0             3360  operator new(), object.h:22
+Host   0x55f47b077690             3360  operator new(), object.h:22
+Host   0x55f47b0783c0             3360  operator new(), object.h:22
+Host   0x55f47b0790f0             3136  operator new(), object.h:22
+Host   0x55f47b079d40             3136  operator new(), object.h:22
+Host   0x55f47b07a990              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b07af60             3136  operator new(), object.h:22
+Host   0x55f47b07bc60              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b07c1c0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b07c750              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b08ff70             3136  operator new(), object.h:22
+Host   0x55f47b090bc0             3136  operator new(), object.h:22
+Host   0x55f47b0918c0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b091e50             3136  operator new(), object.h:22
+Host   0x55f47b092aa0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b093030              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b093710             3136  operator new(), object.h:22
+Host   0x55f47b094410              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b094970             3136  operator new(), object.h:22
+Host   0x55f47b0955c0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b095b50              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b096150              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b096600             3136  operator new(), object.h:22
+Host   0x55f47b097310             3136  operator new(), object.h:22
+Host   0x55f47b097ff0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b098580              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b098cb0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b099000               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b0990b0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47b099160             3136  operator new(), object.h:22
+Host   0x55f47b099e70             3136  operator new(), object.h:22
+Host   0x55f47b09ab50              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b09b0e0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b09ded0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b0d3480             3136  operator new(), object.h:22
+Host   0x55f47b0d40d0             3136  operator new(), object.h:22
+Host   0x55f47b0db4f0               32  Transfer(), transfer.cpp:109
+Host   0x55f47b0db6d0             3136  operator new(), object.h:22
+Host   0x55f47b0dc570             3136  operator new(), object.h:22
+Host   0x55f47b124ec0             3136  operator new(), object.h:22
+Host   0x55f47b125c80             3136  operator new(), object.h:22
+Host   0x55f47b132070                8  Transfer(), transfer.cpp:110
+Host   0x55f47b223910                8  Transfer(), transfer.cpp:110
+Host   0x55f47b22f750             3136  operator new(), object.h:22
+Host   0x55f47b230680              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b230a00              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b247770              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b252b20             3136  operator new(), object.h:22
+Host   0x55f47b253770              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b253ab0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b254770              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b258700              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b30cb10                8  Transfer(), transfer.cpp:110
+Host   0x55f47b30fc80              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b313f90              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b314b00              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b3156f0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b3164b0             3136  operator new(), object.h:22
+Host   0x55f47b3189e0             3136  operator new(), object.h:22
+Host   0x55f47b319630             3136  operator new(), object.h:22
+Host   0x55f47b31a280              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b31a600              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b31bbf0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b3200e0                8  Transfer(), transfer.cpp:110
+Host   0x55f47b343610               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47b343b00               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b34c2f0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b6be010              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b6be360              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b6bed60             3136  operator new(), object.h:22
+Host   0x55f47b6bfa60              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8e8020               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47b8e83c0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host   0x55f47b8e83e0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b8e8ff0               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b8f55e0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8f5a90             3136  operator new(), object.h:22
+Host   0x55f47b8f67a0             3136  operator new(), object.h:22
+Host   0x55f47b8f7480              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8f7a10              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8f8400              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8f88b0             3136  operator new(), object.h:22
+Host   0x55f47b8f95c0             3136  operator new(), object.h:22
+Host   0x55f47b8fa2a0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8fa830              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8fb210              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8fb6c0             3136  operator new(), object.h:22
+Host   0x55f47b8fc3d0             3136  operator new(), object.h:22
+Host   0x55f47b8fd0b0              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8fd640              628  create(), color_spinor_field.cpp:208
+Host   0x55f47b8fdc80             3600  operator new(), object.h:22
+Host   0x55f47b900460               24  comm_declare_send_displaced(), communicator_mpi.cpp:175
+Host   0x55f47b9012a0               24  comm_declare_receive_displaced(), communicator_mpi.cpp:197
+Host Pinned   0x55f47b50e000          1769472  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:100
+Host Pinned   0x55f47b6c0000          1769472  Transfer(), /work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/transfer.cpp:101
+
+
+               initQuda Total time =     5.166 secs
+                     init     =     5.166 secs ( 99.999%),	 with        2 calls at 2.583e+06 us per call
+        total accounted       =     5.166 secs ( 99.999%)
+        total missing         =     0.000 secs (  0.001%)
+
+          loadGaugeQuda Total time =     0.097 secs
+                 download     =     0.066 secs ( 68.531%),	 with        3 calls at 2.213e+04 us per call
+                   upload     =     0.004 secs (  4.025%),	 with        1 calls at 3.900e+03 us per call
+                     init     =     0.006 secs (  6.125%),	 with       57 calls at 1.041e+02 us per call
+                  compute     =     0.011 secs ( 11.012%),	 with       23 calls at 4.639e+02 us per call
+                    comms     =     0.004 secs (  3.703%),	 with        1 calls at 3.588e+03 us per call
+                     free     =     0.001 secs (  0.572%),	 with       21 calls at 2.638e+01 us per call
+        total accounted       =     0.091 secs ( 93.969%)
+        total missing         =     0.006 secs (  6.031%)
+
+         loadCloverQuda Total time =     0.043 secs
+                     init     =     0.003 secs (  7.510%),	 with        6 calls at 5.413e+02 us per call
+                  compute     =     0.032 secs ( 74.490%),	 with        3 calls at 1.074e+04 us per call
+                    comms     =     0.003 secs (  5.787%),	 with        1 calls at 2.503e+03 us per call
+                     free     =     0.000 secs (  0.111%),	 with        1 calls at 4.800e+01 us per call
+        total accounted       =     0.038 secs ( 87.898%)
+        total missing         =     0.005 secs ( 12.102%)
+
+             invertQuda Total time =     8.868 secs
+                     init     =     0.056 secs (  0.631%),	 with      227 calls at 2.463e+02 us per call
+                 preamble     =     0.000 secs (  0.000%),	 with        6 calls at 3.500e+00 us per call
+                  compute     =     8.204 secs ( 92.513%),	 with       12 calls at 6.836e+05 us per call
+                 epilogue     =     0.035 secs (  0.397%),	 with        6 calls at 5.874e+03 us per call
+                     free     =     0.002 secs (  0.022%),	 with       43 calls at 4.619e+01 us per call
+        total accounted       =     8.297 secs ( 93.564%)
+        total missing         =     0.571 secs (  6.436%)
+
+     invertMultiSrcQuda Total time =   577.791 secs
+                     init     =     0.432 secs (  0.075%),	 with    57268 calls at 7.543e+00 us per call
+                 preamble     =    44.548 secs (  7.710%),	 with    25605 calls at 1.740e+03 us per call
+                  compute     =   532.047 secs ( 92.083%),	 with   253703 calls at 2.097e+03 us per call
+                 epilogue     =     0.334 secs (  0.058%),	 with      120 calls at 2.786e+03 us per call
+                     free     =     0.079 secs (  0.014%),	 with     2400 calls at 3.291e+01 us per call
+                    eigen     =     0.136 secs (  0.024%),	 with    25364 calls at 5.356e+00 us per call
+        total accounted       =   577.576 secs ( 99.963%)
+        total missing         =     0.215 secs (  0.037%)
+
+   gaugeObservablesQuda Total time =     0.000 secs
+
+         gaugeSmearQuda Total time =     0.127 secs
+                     init     =     0.001 secs (  1.117%),	 with        2 calls at 7.095e+02 us per call
+                  compute     =     0.002 secs (  1.493%),	 with        1 calls at 1.897e+03 us per call
+                    comms     =     0.090 secs ( 70.885%),	 with        1 calls at 9.004e+04 us per call
+                     free     =     0.000 secs (  0.035%),	 with        1 calls at 4.500e+01 us per call
+        total accounted       =     0.093 secs ( 73.531%)
+        total missing         =     0.034 secs ( 26.469%)
+
+                endQuda Total time =     0.110 secs
+                     free     =     0.000 secs (  0.391%),	 with       25 calls at 1.720e+01 us per call
+        total accounted       =     0.000 secs (  0.391%)
+        total missing         =     0.109 secs ( 99.609%)
+
+       initQuda-endQuda Total time =   616.375 secs
+
+                   QUDA Total time =   592.201 secs
+                 download     =     0.066 secs (  0.011%),	 with        3 calls at 2.213e+04 us per call
+                   upload     =     0.004 secs (  0.001%),	 with        1 calls at 3.901e+03 us per call
+                     init     =     5.665 secs (  0.957%),	 with    57562 calls at 9.841e+01 us per call
+                 preamble     =    44.551 secs (  7.523%),	 with    25611 calls at 1.740e+03 us per call
+                  compute     =   540.320 secs ( 91.239%),	 with   253742 calls at 2.129e+03 us per call
+                    comms     =     0.096 secs (  0.016%),	 with        3 calls at 3.204e+04 us per call
+                 epilogue     =     0.370 secs (  0.062%),	 with      126 calls at 2.933e+03 us per call
+                     free     =     0.082 secs (  0.014%),	 with     2491 calls at 3.297e+01 us per call
+                    eigen     =     0.136 secs (  0.023%),	 with    25364 calls at 5.355e+00 us per call
+        total accounted       =   591.291 secs ( 99.846%)
+        total missing         =     0.911 secs (  0.154%)
+
+Device memory used = 3295.2 MiB
+Pinned device memory used = 128.0 MiB
+Managed memory used = 0.0 MiB
+Page-locked host memory used = 125.4 MiB
+Total host memory used >= 168.0 MiB

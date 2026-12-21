@@ -1,0 +1,77 @@
+=== quick BiCGStab L24 t0 host=c10r3n01 job=76268052 date=2026-12-21T10:56:59+0800 ===
+=== libs cuda=1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96 ===
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=1.220632
+lattice set whole time:0.175375092 sec
+lattice set whole time:0.178208725 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.249595
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.030945
+PYQCU_REF_MEM stage=after_gauge free=15292387328 total=17163091968
+lattice set whole time:0.231567932 sec
+lattice set whole time:0.234891098 sec
+lattice set whole time:0.204351776 sec
+lattice set whole time:0.203870483 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=0.537750
+PYQCU_REF_MEM stage=after_mrhs_init free=10337386496 total=17163091968
+PYQCU_REF_MEM stage=after_tune free=10337386496 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=0] free=10337386496 total=17163091968
+lattice set whole time:23.421105469 sec
+lattice set whole time:23.426533203 sec
+lattice set whole time:21.402619141 sec
+lattice set whole time:21.413093750 sec
+lattice set whole time:21.711794922 sec
+lattice set whole time:21.721482422 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=66.553392
+PYQCU_REF_MEM stage=after_solve[tsrc=0] free=9629782016 total=17163091968
+PYQCU_REF_SOLVE tsrc=0 seconds=66.553392 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched native_group_solver=native_CloverBistabCg_fused_batch source_seconds=[5.843729, 5.843729, 5.843729, 5.843729, 5.340526, 5.340526, 5.340526, 5.340526, 5.416378, 5.416378, 5.416378, 5.416378] iterations=[677, 654, 684, 729, 665, 616, 571, 646, 675, 617, 618, 589] relative_residual=[9.10883630798903e-09, 8.8312907005483e-09, 6.1687933410021386e-09, 6.1834526395652326e-09, 8.955929007947086e-09, 9.005738588547038e-09, 8.674925841192371e-09, 9.144556245466609e-09, 8.022754621379553e-09, 8.968385722932845e-09, 8.694931451615131e-09, 9.194118509630661e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.006306
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.394713
+PYQCU::HUZC_PION_C2: tsrc=0 solve=66.5534s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=0] free=10216853504 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=16] free=10216853504 total=17163091968
+lattice set whole time:23.096851562 sec
+lattice set whole time:23.099591797 sec
+lattice set whole time:22.261625000 sec
+lattice set whole time:22.267675781 sec
+lattice set whole time:22.110310547 sec
+lattice set whole time:22.112462891 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=16] seconds=67.479030
+PYQCU_REF_MEM stage=after_solve[tsrc=16] free=9537191936 total=17163091968
+PYQCU_REF_SOLVE tsrc=16 seconds=67.479030 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched native_group_solver=native_CloverBistabCg_fused_batch source_seconds=[5.762415, 5.762415, 5.762415, 5.762415, 5.553794, 5.553794, 5.553794, 5.553794, 5.516241, 5.516241, 5.516241, 5.516241] iterations=[696, 689, 671, 718, 609, 689, 626, 692, 658, 661, 634, 687] relative_residual=[6.207142640389374e-09, 8.848557142096576e-09, 7.714548223602436e-09, 7.958246784836152e-09, 8.998424899614536e-09, 7.061911757939562e-09, 8.981877477059843e-09, 9.013500495583653e-09, 8.307362181482329e-09, 8.370295842649551e-09, 8.303861863062349e-09, 5.780751228824632e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=16] seconds=0.006093
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=16] seconds=1.530485
+PYQCU::HUZC_PION_C2: tsrc=16 solve=67.4790s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=16] free=10216726528 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=32] free=10216726528 total=17163091968
+lattice set whole time:23.017199219 sec
+lattice set whole time:23.019773437 sec
+lattice set whole time:21.714845703 sec
+lattice set whole time:21.721751953 sec
+lattice set whole time:22.190822266 sec
+lattice set whole time:22.200203125 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=32] seconds=66.937167
+PYQCU_REF_MEM stage=after_solve[tsrc=32] free=9537187840 total=17163091968
+PYQCU_REF_SOLVE tsrc=32 seconds=66.937167 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched native_group_solver=native_CloverBistabCg_fused_batch source_seconds=[5.742508, 5.742508, 5.742508, 5.742508, 5.417767, 5.417767, 5.417767, 5.417767, 5.536164, 5.536164, 5.536164, 5.536164] iterations=[699, 668, 657, 716, 675, 662, 636, 657, 647, 629, 690, 650] relative_residual=[9.35548045049287e-09, 8.309606110087788e-09, 8.400323118711753e-09, 5.943906828608228e-09, 8.67557167247242e-09, 8.424227576164967e-09, 6.599500694456989e-09, 8.697137450614455e-09, 8.96736711656993e-09, 8.988088374674065e-09, 8.456150677669508e-09, 9.029625327982902e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=32] seconds=0.005877
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=32] seconds=1.531238
+PYQCU::HUZC_PION_C2: tsrc=32 solve=66.9372s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=32] free=10216726528 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=48] free=10216726528 total=17163091968
+lattice set whole time:21.946060547 sec
+lattice set whole time:21.949388672 sec
+lattice set whole time:22.031820312 sec
+lattice set whole time:22.042783203 sec
+lattice set whole time:23.404312500 sec
+lattice set whole time:23.414414063 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=48] seconds=67.398258
+PYQCU_REF_MEM stage=after_solve[tsrc=48] free=9537187840 total=17163091968
+PYQCU_REF_SOLVE tsrc=48 seconds=67.398258 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=standalone_clover_bicgstab_evenpc_fused_wilson_clover_vector_dot_reconstruct_true_residual;halo_send_recv_batched native_group_solver=native_CloverBistabCg_fused_batch source_seconds=[5.473308, 5.473308, 5.473308, 5.473308, 5.496613, 5.496613, 5.496613, 5.496613, 5.841287, 5.841287, 5.841287, 5.841287] iterations=[677, 682, 658, 614, 652, 668, 685, 685, 728, 656, 694, 681] relative_residual=[6.970005615468719e-09, 9.27060611347165e-09, 8.013474003246756e-09, 8.55131066330568e-09, 8.6892125004669e-09, 8.277203916215924e-09, 7.4121359997186676e-09, 7.214805300941619e-09, 8.465975263107051e-09, 9.139064015307767e-09, 8.031511405102897e-09, 8.74957603185306e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=48] seconds=0.005815
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=48] seconds=1.534185
+PYQCU::HUZC_PION_C2: tsrc=48 solve=67.3983s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=48] free=10216726528 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000050
+PYQCU_REF_MEM stage=after_mrhs_end free=10216726528 total=17163091968
+SAVED /work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/quick_ref/huzc/L24/quick_bicg_b4_full_final/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.009044
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "coarse_c64": null, "csw": 1.160920226, "device": "cuda:0", "dof": [12, 20], "dtype": "c128", "fine64": null, "grid": [1, 1, 1, 2], "host": "c10r3n01", "lattice": [24, 24, 24, 64], "levels": 1, "local_shape": [24, 24, 24, 32], "mass": -0.277, "mg_grid": [4, 4, 4, 4], "mom": 0, "mpi_size": 2, "mrhs_batch": 4, "mu_post": 20, "mu_pre": 0, "outer": "fgmres", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "solver": "bicgstab", "stages": [{"seconds": 1.2206317731179297, "stage": "gauge_load"}, {"seconds": 0.24959515407681465, "stage": "stout_smear"}, {"seconds": 0.03094471781514585, "stage": "gamma_phase_setup"}, {"seconds": 0.5377503060735762, "stage": "mrhs_init"}, {"seconds": 66.55339211411774, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.006306373979896307, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.3947125629056245, "stage": "contraction[tsrc=0]"}, {"seconds": 67.47902958490886, "stage": "mrhs_solve[tsrc=16]"}, {"seconds": 0.00609291298314929, "stage": "propagator_assemble[tsrc=16]"}, {"seconds": 1.5304851999972016, "stage": "contraction[tsrc=16]"}, {"seconds": 66.9371672810521, "stage": "mrhs_solve[tsrc=32]"}, {"seconds": 0.005877102026715875, "stage": "propagator_assemble[tsrc=32]"}, {"seconds": 1.5312376879155636, "stage": "contraction[tsrc=32]"}, {"seconds": 67.39825750305317, "stage": "mrhs_solve[tsrc=48]"}, {"seconds": 0.00581522798165679, "stage": "propagator_assemble[tsrc=48]"}, {"seconds": 1.5341854989528656, "stage": "contraction[tsrc=48]"}, {"seconds": 5.028280429542065e-05, "stage": "mrhs_end"}, {"seconds": 0.00904416386038065, "stage": "pickle_save"}], "t_list": [0, 16, 32, 48], "total_seconds": 281.48811103217304, "tune_cached": null, "tune_searched": null, "tune_winner": null}
+QUICK_BICG_RC=0

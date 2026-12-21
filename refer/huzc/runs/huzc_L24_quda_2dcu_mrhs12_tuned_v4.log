@@ -1,0 +1,73 @@
+=== ref huzc L24 quda host=c06r2n07 job=76253327 nodes=1 tasks=2 date=2026-12-21T02:55:53+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda_mrhs12_v4
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python quda_path=/work/home/ac9rhm6bgh/quda-build/quda-install-full
+libs cuda=fcef9ffb37eb44f5c68e3f9adfa750a26a712bfa321b6fcc5ccfd388b132199f kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PyQUDA INFO: Using default grid mapping
+PyQUDA INFO: Using grid size [1, 1, 1, 2]
+PyQUDA INFO: Using torch with hip as Array API
+PyQUDA INFO: Using device 0
+PyQUDA INFO: Using QUDA_RESOURCE_PATH=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
+PyQUDA INFO: Using QUDA_ENABLE_NVSHMEM=0
+PyQUDA INFO: Using QUDA_ENABLE_TUNING=1
+PyQUDA INFO: Using QUDA_ENABLE_DEVICE_MEMORY_POOL=0
+PyQUDA INFO: Using QUDA_ENABLE_PINNED_MEMORY_POOL=0
+Disabling GPU-Direct RDMA access
+Enabling peer-to-peer copy engine and direct load/store access
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   1 (gpu=1) with neighbor   0 (gpu=0) dir=1, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=0, dim=3, access rank = (  2)
+Peer-to-peer enabled for rank   0 (gpu=0) with neighbor   1 (gpu=1) dir=1, dim=3, access rank = (  2)
+QUDA 1.1.0 (git 1.1.0--gfx906)
+*** HIP BACKEND ***
+HIP Driver version = 60325422
+HIP Runtime version = 60325422
+Found device 0: Z100SM
+Found device 1: Z100SM
+Using device 0: Z100SM
+WARNING: Data reordering done on GPU (set with QUDA_REORDER_LOCATION=GPU/CPU)
+Loaded 359 sets of cached parameters from /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+WARNING: Not using device memory pool allocator
+WARNING: Not using pinned memory pool allocator
+hipblasCreated successfully
+QUDA_REF_STAGE_TIMING stage=pyquda_init seconds=6.103952
+PYQCU::HUZC_REF_QUDA: init ens=11 cfg=0 lat=(24, 24, 24, 64) grid=(1, 1, 1, 2) local=(24, 24, 24, 32) device=cuda:0 rank=0 size=2 torch=2.1.0 pyquda=0.10.54 csw=1.160920226 mass=-0.277 tol=1e-08
+QUDA_REF_STAGE_TIMING stage=gauge_load seconds=1.682743
+Saving 367 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+performGaugeSmearQuda: WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s18EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (0.000159911 > 1.1 * 0.00012272)
+performGaugeSmearQuda: Saving 372 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+performGaugeSmearQuda: step 000 plaquette (mean 0.0000000000000000e+00, spatial 0.0000000000000000e+00 temporal 0.0000000000000000e+00) Q charge = 0.0000000000000000e+00
+Saving 374 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+Saving 377 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+QUDA_REF_STAGE_TIMING stage=stout_smear seconds=1.671210
+QUDA_REF_STAGE_TIMING stage=dirac_create seconds=0.000428
+PYQCU::HUZC_REF_QUDA: multigrid=reference n_level=2 geo_block_size=[[2, 2, 2, 2, 1, 1], [4, 4, 4, 4, 1, 1]] n_vec=[6, 6, 6, 6, 6] nu_pre=[0, 0] nu_post=[8, 8] enable_tuning=True resource_path=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache
+Saving 384 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+Saving 392 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+WARNING: Unexpected regression when tuning candidates for N4quda14ExtractGhostExINS_5gauge11FloatNOrderIdLi18EL21QudaReconstructType_s12EL20QudaStaggeredPhase_s0EL19QudaGhostExchange_sn2147483648ELb0ELb0EL19QudaFieldGeometry_sn2147483648EEEEE: (0.000119907 > 1.1 * 8.872e-05)
+Saving 396 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+Saving 525 sets of cached parameters to /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/quda_tunecache/tunecache.tsv
+QUDA_REF_STAGE_TIMING stage=load_gauge seconds=182.540750
+QUDA_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.016892
+WARNING: Unexpected regression when tuning candidates for N4quda10CopySpinorIfdLi4ELi3ENS_11colorspinor12FieldOrderCBIfLi4ELi3ELi1EL16QudaFieldOrder_s0EffLb0ELb0EEENS2_IdLi4ELi3ELi1ELS3_0EddLb0ELb0EEEEE: (0.000217943 > 1.1 * 0.00016536)
+MG level 0 (GPU): hipMalloc failed. Error code 2, error name hipErrorOutOfMemory, error string out of memory
+MG level 0 (GPU): ERROR: Failed to allocate device memory of size 21233664 (/work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17 in quda_ptr()) (rank 0, host c06r2n07, malloc.cpp:217 in void *quda::device_malloc_(const char *, const char *, int, size_t)())
+MG level 0 (GPU):        last kernel called was (name=N4quda16ProlongateLaunchIffLi4ELi3ELi2ELi6EEE,volume=12x12x12x16,12x24x24x32,aux=GPU-offline,kernel_arg_threshold=0,vol=27648,parity=2,precision=4,Ns=2,Nc=6,order=0,N=4,vol=221184,parity=1,precision=4,Ns=4,Nc=3,order=0,N=4,n_rhs=12,to_non_rel)
+MG level 0 (GPU):        last tune param used was block=(64,2,2), grid=(3456,6,2), shared_bytes=16001, shared_carve_out=0, aux=(-1,-1,-1,-1)
+MG level 0 (GPU): ERROR: Failed to allocate device memory of size 21233664 (/work/home/ac9rhm6bgh/quda-build/quda-src-full/lib/quda_ptr.cpp:17 in quda_ptr()) (rank 1, host c06r2n07, malloc.cpp:217 in void *quda::device_malloc_(const char *, const char *, int, size_t)())
+MG level 0 (GPU):        last kernel called was (name=N4quda16ProlongateLaunchIffLi4ELi3ELi2ELi6EEE,volume=12x12x12x16,12x24x24x32,aux=GPU-offline,kernel_arg_threshold=0,vol=27648,parity=2,precision=4,Ns=2,Nc=6,order=0,N=4,vol=221184,parity=1,precision=4,Ns=4,Nc=3,order=0,N=4,n_rhs=12,to_non_rel)
+MG level 0 (GPU):        last tune param used was block=(64,2,2), grid=(3456,6,2), shared_bytes=16001, shared_carve_out=0, aux=(-1,-1,-1,-1)
+--------------------------------------------------------------------------
+MPI_ABORT was invoked on rank 0 in communicator MPI_COMM_WORLD
+  Proc: [[50449,0],0]
+  Errorcode: 1
+
+NOTE: invoking MPI_ABORT causes Open MPI to kill all MPI processes.
+You may or may not see output from other processes, depending on
+exactly when Open MPI kills them.
+--------------------------------------------------------------------------
+slurmstepd: error: *** STEP 76253327.0 ON c06r2n07 CANCELLED AT 2026-12-21T02:59:35 ***
+srun: Job step aborted: Waiting up to 32 seconds for job step to finish.
+srun: error: c06r2n07: task 0: Exited with exit code 1
+srun: Terminating StepId=76253327.0
+srun: error: c06r2n07: task 1: Killed
+HUZC_L24_QUDA_RC=1 out=/work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L24/quda_mrhs12_v4 log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L24_quda_2dcu_mrhs12_tuned_v4.log

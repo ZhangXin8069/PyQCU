@@ -1,0 +1,455 @@
+# PyQCU 2026-12-22 任务书：正式生产发布收尾阶段
+
+> 续接 `logs/v20261221.txt`（2026-12-21 唯一活动任务书：真实 MG/mrhs 参考实例、
+> 48-src 实测、融合多右端内核与 Torch/KUPL 补全；已闭环）与
+> `logs/v20261220.txt`。**本文件是 2026-12-22 起的唯一活动任务书**，主题为
+> **正式生产发布的收尾阶段**：固化可复现的最新 QCU 结果与稳定 QUDA 结果、
+> 记录 2026-12-13 以来 QCU 的改动说明、完成发布前门禁/打包修复验证与
+> 分支/标签/发布收口。历史日志原件只读保留（`logs/v20261213.txt`、
+> `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
+
+## 1. 阶段目标与范围
+
+1. **结果固化**：以「配置 + 作业号 + 证据路径」表格固化最新可复现的 QCU 结果
+   （§2）与稳定的 QUDA 结果（§3），所有口径、撤回声明与已知边界同时保留。
+2. **改动说明**：固化 2026-12-13 → 12-22 的 QCU 改动（§4）：C++ transition
+   builder、MG in-run setup 优化、融合多右端内核（CUDA/KUPL/Torch）、关键缺陷
+   修复、打包与分支合并。
+3. **发布前门禁**：合并后构建（含 NVIDIA nvcc/GCC 12.4 `<algorithm>` 打包修复）、
+   正式快速门 `python -m pyqcu.test --quick`、ABI 门、docs/skills 审计、form
+   审计、large-file gate、`git diff --check`；必要时重编 Cython 扩展。
+4. **工作区与版本收口**：处理未提交遗留、提交合并后的修复；按 `skills/pyqcu-tag`
+   follow 链打标签并推送（用户显式授权后）；按 release 技能产出 sdist/PyPI/RTD
+   （用户显式授权后；只发 sdist，不发 wheel）。
+5. **监控器**：若用户要求，更新监控器任务书指针到 `logs/v20261222.txt`。
+
+## 2. 最新 QCU 实测结果（可复现）
+
+### 2.1 融合多右端（mrhs）— L24 2-DCU huzc 生产实例（2026-12-21）
+
+**统一配置**：LIME cfg9950（`$HOME/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime`
+的 stout1 场），grid `1 1 1 2`（1 node / 2 tasks / 2 CPU / 2 DCU），mg `4 4 4 4`，
+levels=2 `dof 12 20`，c128 外层 + `PYQCU_MG_COARSE_C64=1` + `PYQCU_MG_FINE64=1`，
+**in-run 构建、无 MG cache**，t-list `0 16 32 48`（4 时间片 × 12 spin×color 点源 =
+**48 src**），solver target 5e-9 / 验收门 1e-8。最终库 sha256
+`1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`。
+
+| 行 | 作业 | solve 合计 | 迭代 / 真残差 | 对比 / 判定 |
+|---|---:|---:|---|---|
+| **MG 融合 batch=12**（4 片：21.657598 / 22.426547 / 22.647032 / 22.039611 s） | 76267917 | **88.770788 s** | 33–37 it；3.599e-9–5.593e-9 | 旧同配置 105.014721 s → **−15.5% / 1.183×**；init 92.899 s 未摊销，stage total 194.387 s |
+| MG mu10 b4 t0 12-src | 76267676 | **22.110054 s** | 33–35 it；3.919e-9–5.158e-9 | 旧同配置 26.109211 s → −15.3% / 1.181× |
+| MG 同库 batch=1 48-src | 76262435 | 146.388662 s | 33–39 it；3.42e-9–5.54e-9 | 旧库（`63a5b648…`）b12 105.015 vs b1 146.389 = **1.394×**（批处理） |
+| Standalone 融合 b4 t0 12-src | 76267765 | **66.495021 s** | 571–729 it；6.169e-9–9.194e-9 | 旧 fused 81.504604 → −18.4% / 1.226×；旧非融合 71.292190 → −6.7% / 1.072× |
+| Standalone 融合 b4 48-src（66.553392 / 67.479030 / 66.937167 / 67.398258） | 76268052 | **268.367847 s** | 571–729 it；5.781e-9–9.356e-9 | 非融合 282.184813 → −4.9% / 1.0515× |
+| 混合精度 standalone b1 t0 12-src | 76263304 | 58.934947 s（median 4.681 / mean 4.911） | 582–791 it；4.16e-9–9.19e-9 | 同库 c128 t0 71.146 sum → **1.207×** |
+
+- **MG vs standalone**（48 src）：88.771 vs 268.368 = **3.02×**（旧 105.02 vs 282.18 = 2.69×）。
+- **MG t0 12-src batch 扫描**（旧库 `63a5b648…`）：b1 36.088 / b2 27.126 / b3 26.454 /
+  b4 26.109 / b6 25.920 / b12 25.700 s（33–35 it，residual ≤1e-8）。
+- **Standalone t0 batch 扫描**（旧库）：b2 81.709 / b3 80.395 / b4 81.505 /
+  b6 82.679 / b12 84.999 s（早期 fused 未优化前慢于非融合 71.292 s，已由
+  `#pragma optimize(5)` 位置修复消除）。
+- **正确性 smoke（最终库）**：2-rank MG 76267665 PASS（`rel_l2=1.017e-13`，
+  full residual 2.64e-10–3.11e-10）；standalone 76268028 PASS（`rel_l2` worst
+  1.885e-16）；4-rank 双轴 grid `2 1 1 2` / lat `16 8 8 32` 通用 32 方向粗 halo
+  76268029 PASS（`rel_l2=2.667e-13`，residual ~7.1e-10–1.15e-9）。
+- **显存**：MG `PYQCU_MRHS_TILE=4` 模型峰值 **13.928 GiB**（含 compact MG Clover
+  0.356 GiB）< 15.984 GiB（余 ~2.06 GiB）；standalone b12 模型 13.061 GiB；
+  最终日志 `after_solve` retained 0.69–0.86 GiB。
+- **融合前历史行**（已撤回“真 mrhs”表述，仅保留为 setup/对象复用口径）：
+  L24 batch=12 140.478 s vs batch=1 150.289 s（+6.5%）；输出 `qcu_b12_v4` /
+  `qcu_b1_v4`，CPU 对照 `rel_l2=2.9595e-9` PASS。
+- **证据路径**：日志 `refer/huzc/runs/huzc_L24_qcu_mg_mu10_b12_final_full.log`、
+  `huzc_L24_qcu_mg_mu10_b4_final_t0.log`、`huzc_L24_qcu_bicg_b4_final_t0.log`、
+  `huzc_L24_qcu_bicg_b4_final_full.log`、`huzc_L24_qcu_bicg_mixed_b1_t0.log`；
+  输出 `data/refer_runs/huzc/L24/`（及 `.claude/jobs/76162ff8/tmp/quick_ref/…`
+  早期副本）；报告字段 `native_multi_rhs_kernel=True`（CUDA 融合路径）/
+  `fused_multi_rhs_kernel=True`、`batch_kernel_granularity` 见 §4.3。
+
+### 2.2 三端一致性（L8/L16，正确性，非性能）
+
+严格 SU(3) det=+1 规范场，反周期相位仅由 `t_boundary=-1` 传递；`grid=(1,1,1,1)`，
+rank=1，nsrc=2、batch=2，c128，mass 0.05、csw 1.0、atol 1e-6、max_iter 500、
+seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
+所有行 `converged=True`。
+
+| 格点 | 模式 | 后端 | iterations | 报告残差 src0/src1 | 与 CUDA 解 rel_l2 |
+|---|---|---|---|---|---|
+| L8 `8x8x8x16` | MG | CUDA | [1, 1] | 1.289e-10 / 1.322e-10 | — |
+| L8 | MG | Torch | [2, 2] | 1.828e-11 / 1.834e-11 | 1.511e-10 / 1.554e-10 |
+| L8 | MG | KUPL | [1, 1] | 1.308e-10 / 1.310e-10 | 1.891e-10 / 1.920e-10 |
+| L8 | standalone | CUDA | [6, 6] | 1.611e-07 / 1.749e-07 | — |
+| L8 | standalone | Torch | [21, 21] | 9.615e-07 / 9.581e-07 | 1.339e-06 / 1.454e-06 |
+| L8 | standalone | KUPL | [7, 8] | 4.727e-08 / 3.825e-09 | 1.793e-07 / 1.899e-07 |
+| L16 `16x16x16x32` | MG | CUDA | [1, 1] | 1.279e-10 / 1.278e-10 | — |
+| L16 | MG | Torch | [2, 2] | 1.829e-11 / 1.816e-11 | 1.498e-10 / 1.497e-10 |
+| L16 | MG | KUPL | [1, 1] | 1.314e-10 / 1.312e-10 | 1.880e-10 / 1.873e-10 |
+| L16 | standalone | CUDA | [6, 6] | 9.519e-08 / 1.574e-07 | — |
+| L16 | standalone | Torch | [21, 21] | 9.745e-07 / 9.751e-07 | 1.375e-06 / 1.472e-06 |
+| L16 | standalone | KUPL | [7, 7] | 3.411e-08 / 2.932e-08 | 1.025e-07 / 1.779e-07 |
+
+- 作业：76274094（L8，Elapsed 00:00:23）、76274132（L16，00:17:12）；输出
+  `consistency_L8/`、`consistency_L16/`（`/work/home/ac9rhm6bgl/.claude/jobs/76162ff8/tmp/`）。
+- 早期 U(3) det≠1 或边界链接乘 `-1` 的试跑（76273758/76273883/76273956）无效，结果弃用。
+- **结论口径**：小格正确性一致性（三端解差 MG ~1.5–1.9e-10、standalone ~1e-7–1.5e-6），
+  不得外推为生产性能或加速比；迭代数跨后端仅记录。
+
+### 2.3 MG in-run setup（stencil 优化与生产行）
+
+- **最终 in-run setup**（库 `39ab2005…`，三样本 76302681，4 tasks×4 CPU/4 DCU，
+  Elapsed 00:04:30；生产配置：L24/L32 HDF5、grid 1,1,1,4、4 rank、c128、
+  dof 12 16、mg 4⁴、nv3/1e-2 + nv-solve-atol 2e-1、batch33、levels 2、fgmres/mr、
+  mu_pre 0/mu_post 6、cmi 8/ctol 1e9、atol 5e-10、acceptance 1e-9、t-boundary -1、
+  in-run 无 cache；`logs/v202612152206.txt` §88）：
+  L24 setup total median **4.5256 s**（min 4.5071 / max 4.7202；null_s 2.9596、
+  null_total 3.3377、lonv 0.3186、stencil_seconds **0.6998**、stencil_total 0.8327），
+  107/113/110 it、真残差 5.49–5.88e-10、solve median 3.3565 s；
+  L32 setup total median **10.8278 s**（min 10.4151 / max 10.8597；null_s 6.6439、
+  null_total 7.2905、lonv 1.1039、stencil_seconds **2.0227**、stencil_total 2.2833；
+  其中 s2 为已知偶发 gate1 330 it PASS），133/330/134 it、真残差 5.42–6.31e-10、
+  solve median 8.5649 s；s1/s3 gate0。相对 fed9 基线 `stencil_seconds` 累计
+  **−23.64% / −24.15%**（§80–§88 链；主优化：dual-run 融合 dslash、probe-source
+  去重、contract 累加器标量化、null→AoS/Clover→AoS staging）；L8/L16 资产逐位一致。
+- **生产行**（0.3.1 库 `ba882939…`，作业 76261765，1 node/4 tasks×4 CPU/4 DCU，
+  Elapsed 2:21，§68）：L24 默认 bypass **106 it / 6.0726e-10 / solve 3.378 s /
+  setup 6.163 s**；L24 `PYQCU_NATIVE_CUBLAS=1` 回退真实 cuBLAS 110 it /
+  6.1874e-10 / solve 3.465 s / setup 9.301 s（+3.138 s 首次 rocBLAS 初始化）；
+  L32 默认 bypass **140 it / 5.8670e-10 / solve 8.940 s / setup 14.904 s**；
+  三者 `preconditioner_gate_events=0`、`gate_disabled=False`。
+- **L24/L32 生产行（12-13 最终库 `508518d6`）**（`logs/v20261213.txt`）：
+  L24 in-run E16/2e-1 **15.1 s**（null 9.0 / stencil 5.0）103 it / 5.742e-10 /
+  solve 3.885 s；L32 in-run E16/2e-1 **37.8 s**（null 18.5 / stencil 15.3）
+  128 it / 6.061e-10 / solve 10.386 s；L32 生产 cache solve 296 it（4 样本，
+  74/次）/ 6.059e-10 / median 6.444 s。
+- **负结果（已回退，勿重复）**：多 rank Clover epilogue 融合（L24 r4 +94% 等）、
+  MG fine Clover compact 绑定、真残差 precheck、显存池、AoS staging 仅 −1.7%、
+  demux M-precompute（非逐位，已回退，commit 319c2f47）；详见
+  `skills/pyqcu-cuda/references/history-sections-2026.md`。
+
+### 2.4 C++ transition builder（levels=3，2026-12-13 交付，默认路径）
+
+- **L32 block-2 L2 构建（默认融合 C++ 内层）**：**39–40 s**（原 torch 323.3 s，
+  8.1×；probe 6.6 s）；levels=3 **107 it / 5.662e-10 / 15.086 s**（torch 内层
+  参考 101 it / 5.967e-10 / 14.1769 s）。
+- **L24 生产形状链**（c64 E16 block-2 nv3 L1 → E16→E8）：build **30 s**；
+  levels=3 **89 it / 5.327e-10 / 4.578 s**。
+- **L8 c128 A/B（默认路径）**：sit 1.32e-15 / hnn 2.08e-14 / hdg 1.34e-13
+  （门 ≤1e-10）。
+- 控制：`PYQCU_MG_TRANSITION_CPP=0` 回退 torch stencil；
+  `PYQCU_MG_TRANSITION_INNER_CPP=0` 回退 torch 内层；CPU 永远 torch；
+  发布前中心块条件数门 `gate_sit_condition`；`setup_validation` 记录
+  `stencil_backend` / `inner_solver`。
+- 文档：`docs/mg_transition_builder_20261213.md`；工作日志
+  `logs/v20261213.txt` §1.9。
+
+### 2.5 refer 参考实例（2026-12-20，2 节点 × 8 tasks / 4 DCU per node）
+
+> 该批使用旧 8-DCU 协议（缺 mixed/fine64/tune/4 时间片，且 huzc/sush QUDA 统一
+> `--multigrid none` 或 tuned MG 的 76244020 行），`refer/*/runs/README.md` 已标注
+> “仅作历史运行证据，不能作为 best QCU vs 满血 tuned QUDA 结论”。列出以备追溯。
+
+| 实例 | QCU（solve / total） | QUDA（invert / total） | CPU 对照 `rel_l2` |
+|---|---|---|---|
+| huzc L24 MG（grid `4 1 1 2`, mg 3³4, E20） | 97.022 / 331.546 s（init 228.170，29–32 it） | 79.758 / 296.176 s（warmup 123.781，12 源 GCR 218 it，2.5e-10–9.9e-9） | 5.855587e-8 PASS |
+| huzc L24 no-MG | 133.638 / 140.740 s | 77.291 / 81.912 s（12 源 BiCGStab 669 it） | 3.635443e-8 PASS |
+| sush L24 MG（patch setup） | 37.300 / 218.284 s（init 174.451，4 源 35–36 it） | — | — |
+| sush L24 no-MG | 53.607 / 61.123 s | 41.645 / 43.132 s（4 源 BiCGStab 791 it） | 2.392949e-9 PASS |
+| huzc L32 no-MG | 247.029 / 256.533 s | 192.319 / 253.740 s（12 源 BiCGStab 936 it） | 4.535953e-8 PASS |
+| sush L32 no-MG | 97.857 / 113.624 s | 81.919 / 85.582 s（4 源 BiCGStab 1045 it） | 3.245922e-9 PASS |
+
+- 作业：76235612 / 76236069 / 76236614 / 76236800 / 76236998 / 76237320 /
+  76237615 / 76238239；满血 tuned MG 行 76244020（QUDA）与 76243764（QCU）；
+  sush L24 分布式 patch 行 76244650。日志 `refer/{huzc,sush}/runs/*.log`。
+
+## 3. 可复现的稳定 QUDA 结果
+
+### 3.1 L24 2-DCU tuned MG，`--mrhs 1`（2026-12-21，当前资源档）
+
+- 配置：1 node / 2 tasks / 2 CPU / 2 DCU，grid `1 1 1 2`，c128；
+  `QUDA_ENABLE_TUNING=1`、`pyquda.init(enable_tuning=True)`、
+  `--multigrid reference --mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8
+  --enable-tuning --resource-path $OUT_ROOT/quda_tunecache`；`--solve-tol 5e-9`、
+  验收 `--tol 1e-8`；t-list `0 16 32 48`（48 src）；脚本
+  `refer/huzc/runs/main_pion_C2-quda.py` + `main_pion_C2-L24-quda.sbatch`。
+- **作业 76253809（COMPLETED，Elapsed 00:10:35，MaxRSS 2,203,176K）**：
+  load_gauge 8.946 s、quda_tuning_warmup[tsrc=0] 117.776 s；
+  4 片 `quda_invert` 117.735 / 113.501 / 117.178 / 111.770 s = **460.184 s**
+  （每源 GCR 171–233 it，true residual 4.77e-9–4.96e-9）；
+  propagator_assemble 4.136 / 4.075 / 4.083 / 4.104 s；contraction
+  1.556 / 1.531 / 1.538 / 1.533 s；总 **611.086 s**。
+  tunecache 600 行，sha256 `e2a0d1eccffec6266ff6163709457737356c0825e31967e888d088524ca86a67`。
+  CPU 对照：vs QCU `qcu_b12_v4` `rel_l2=2.919631e-8`、vs `qcu_b1_v4`
+  `rel_l2=2.929816e-8`，均 PASS（`huzc_compare_L24_quda_mrhs1_vs_qcu_*.json`）。
+  日志 `refer/huzc/runs/huzc_L24_quda_2dcu_mrhs1_tuned_v5.log`。
+- **`--mrhs 12` 同档不可用**：作业 76253327 `hipMalloc failed ... size 21233664`
+  （MG level 0 warmup，GPU 16 GB OOM，FAILED，Elapsed 00:03:45）；不得写成
+  QUDA batch=12 对照。
+
+### 3.2 huzc L24 满血 tuned MG（grid `4 1 1 2`，2 节点 × 4 DCU/node，12-20）
+
+- **作业 76244020**：pyquda_init 4.992、gauge_load 0.830、stout 1.531、
+  load_gauge 89.100、quda_tuning_warmup 123.781（12 源 GCR 218 it，
+  residual 2.5e-10–9.9e-9，保存 tunecache 308 sets）、quda_invert 79.758
+  （12 源 GCR 218 it，2.5e-10–9.9e-9）、propagator_assemble 0.807、contraction
+  0.324、save 0.0117；总 **296.176 s**。CPU 对照 PASS `rel_l2=5.855587e-8`、
+  `rel_inf=5.306346e-8`（`refer/huzc/runs/huzc_compare_L24.log/.json`）。
+  日志 `refer/huzc/runs/huzc_L24_quda.log`。
+
+### 3.3 稳定参考对照行（2026-12-20，QUDA `--multigrid none`）
+
+- huzc L24 76236614：invert 77.291 s（12 源 BiCGStab 669 it，1.49e-9–9.16e-9），
+  total 81.912 s；CPU 对照 3.635443e-8 PASS。
+- huzc L32 76238239：invert 192.319 s（12 源 BiCGStab 936 it，1.67e-9–7.20e-9），
+  total 253.740 s；CPU 对照 4.535953e-8 PASS。
+- sush L24 76236800：invert 41.645 s（4 源 BiCGStab 791 it，2.8e-9–9.4e-9），
+  total 43.132 s；CPU 对照 2.392949e-9 PASS。
+- sush L32 76237320：invert 81.919 s（4 源 BiCGStab 1045 it，5.1e-9–9.7e-9），
+  total 85.582 s；CPU 对照 3.245922e-9 PASS。
+- 说明：`--multigrid none` 是 `refer/*/runs/README.md` 记录的 QUDA 固定
+  geo-block 与空间 grid 不兼容（`Invalid MG aggregate size 9`）时的统一口径；
+  生产 best 对照以 §3.1/§3.2 的 tuned MG 为准。
+
+### 3.4 历史稳定 QUDA 基线（2026-12-13，c64、nvec6、block 2⁴、levels 2、t=-1）
+
+- QUDA L24 口径 init+gauge load+MG setup+解导出 ≈ **32 s**（MG setup 本体 ≈24 s；
+  作业 75572851/75593490 对照，`logs/v20261213.txt` §0.0.2）。
+- QUDA L32 参考（作业 75596784，实测）：solve 464 it / 86.9 s（真残差 1.27e-6，
+  QUDA 自身接受门），总 Elapsed 2:17（137 s）→ setup+export ≈ **50 s**；
+  与 L24 同配置。
+- 用于 QCU "MG setup ≤ QUDA 一半" 口径（L24 E16/2e-1 15.0 s = 0.47× 总量 /
+  0.62× MG 本体；L32 E16/2e-1 37.7 s = 0.75×）。
+
+### 3.5 可复现要素清单
+
+- 脚本：`refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py`、
+  `refer/sush/runs/perambulator_L24_L32-qcu.py` / `-quda.py`；sbatch 各 3 档
+  （`refer/{huzc,sush}/runs/*-L{24,32,48}-{qcu,quda}.sbatch`）。
+- 对照：`compare_quda_qcu_cpu.py`（NumPy，shape/finite/rel_l2/rel_inf，≤rtol
+  PASS）；自旋基矩阵 `refer/{huzc,sush}/runs/quda_spin_basis_V.json`（源与解
+  同时做 `V` 变换，未变换的原始差是假阴性）。
+- QUDA 调优证据：`$OUT_ROOT/quda_tunecache`（保留，`QUDA_ENABLE_TUNING=1` 写入）；
+  `quda_tuning_warmup` 与 `quda_invert` 分阶段记录。
+- 输入身份：同一 LIME 子体积 / 同一 source / 同一参数（mass -0.277,
+  csw 1.160920226, t-boundary -1, atol 5e-10 等）；报告须同时给出配置与绝对墙钟。
+
+## 4. QCU 最近改动说明（2026-12-13 → 12-22）
+
+### 4.1 C++ transition builder（levels=3 Galerkin 桥，已成为 CUDA 默认）
+
+- 新 C ABI `applyMultigridBuildTransitionStencilQcu`（CUDA-only，`pyqcu.h`/
+  `qcu_api.pxd`/`qcu.pyx`/`qcu.pyi` 同步）、`launch_multigrid_transition_setup`、
+  `multigrid_transition_tagged_fill`：fill→父级 `multigrid_coarse_dslash_wide`→
+  `multigrid_quda_center_contract_runs`→host 33-shift Cholesky 拟合（与 L1 同款
+  demux）；确定性 Gaussian tags。
+- 缺陷修复（`508518d6`）：父级粗 dslash 的 launch grid 少乘 `e`（只写分量 0，
+  其余为未初始化内存）→ `dslash_blocks = (sites*e + threads-1)/threads`；
+  `PYQCU_MG_TRANSITION_DEBUG` 覆盖分量 1；q 四值表偏移修正
+  （`coarse_volume` / `E*coarse_volume`）。
+- 内层求解 C++ 化（`bc7c3ec3`、`a6b4dbaf`）：null 基与内层 probe 默认走融合
+  `applyMultigridCoarseDslashWideQcu` + `applyMultigridACoarseSolveQcu`（零初值、
+  5e-5），`_coarse_cuda_lifecycle` 共享生命周期；L32 block-2 构建 323→39–40 s，
+  +6% 迭代（107 vs 101）。
+- 条件门/来源：`gate_sit_condition`（smin/smax < 0.1 拒绝发布）；
+  `setup_validation` 记录 `stencil_backend`（`cuda-qcu-cxx`/`python-torch`）与
+  `inner_solver`（`cuda-fused`/`torch`）；`transition_identity` 记录
+  `nv_iters=nv_rounds`。
+- 其他：`--transition-nv-tol`/`--transition-nv-rounds`（默认 5e-5 / 1，保持历史
+  行为）；多轮/容差放宽实测均为负结果；solve 侧 `--transition-nv-rounds`
+  同步 identity、重建子进程去掉 `PYQCU_PROCESS_GRID`。
+- 布局修正（`71df0b13`）：blocked lonv 元组 `[E,e,Xc,bx,Yc,by,Zc,bz,Tc,bt]`
+  与 plain `[E,e,Xf,Yf,Zf,Tf]` 为同一内存序（混合基数恒等式），映射只需
+  reshape；据此修正 `nv_ritz_cuda.py`，生产 L24 Ritz 谱为 [-6.68, +7.22]（无谱隙，
+  eigCG 路线维持关闭）。
+
+### 4.2 MG in-run setup 优化（2026-12-15 → 12-21）
+
+- 正结果（`skills/pyqcu-cuda/references/history-sections-2026.md` §80–§88）：
+  fused Wilson dslash 相位按位 select（99/102 VGPR、0 spill）、contract 累加器
+  标量化、`_dot_pair_mpi` 成对点积、tagged stencil dual-run 融合 dslash、
+  probe-source 去重 + `dual_null` 2D 网格、null→AoS / Clover→AoS comp-fastest
+  128B staging；L24/L32 stencil 累计 −23.6% / −24.2%，L8/L16 资产逐位。
+- 更早的正结果（`logs/v202612152206.txt` §67–§79，均为 in-run 默认）：
+  `PYQCU_NATIVE_CUBLAS` bypass 消除首次 rocBLAS 初始化（L24 setup 9.301→
+  6.163 s，含 −3.138 s 固定启动）；in-run tagged setup 默认 device demux
+  （L24 6.069→5.419 s，L32 15.030→12.639 s）；lonv 本地层拷贝与
+  pack/Alltoallv 重叠（`PYQCU_LONV_OVERLAP_LOCAL`，lonv −17.5% / −14.5%，
+  total −2.8% / −1.2%）；分布式 c64 BiCGStab 单流循环
+  （`PYQCU_BISTABCG_SINGLE_STREAM`，每迭代 host sync 9→3）；null builder
+  跨列复用算子探针/compact 打包/预热 Ax0（`OP_CACHE`，null −3.3% / −1.4%）。
+- 12-15→12-16 的 lonv 交换/局部正交化/subtract/contract 优化见
+  `logs/v202612152206.txt` §1–§64；负结果见 §2.3、`logs/v202612152206.txt`
+  §66/§73/§74/§79/§84/§87/§89/§90 与 `history-sections-2026.md`。
+- 生产级 in-run 与满血 tuned QUDA 参考实例（§2.5、`logs/v20261220.txt` §13–§14）。
+
+### 4.3 融合多右端内核（mrhs，2026-12-21）
+
+- **CUDA**：`cpp/cuda/qcu/src/mrhs_multigrid.cu` +
+  `include/lattice_clover_mrhs_kernels.h` / `_ext.h` / `_coarse.h` / `_halo_kernels.h` /
+  `_standalone.h`：fine Wilson/Clover 批量、fine64 MR 批量、batch restrict/prolong
+  仿射索引、批量 FGMRES Arnoldi/向量/点积、批量粗层 BiCGStab（宽 stencil dslash +
+  批量 halo pack/unpack + 批量点积/向量）、批量 Wilson halo send/recv
+  （copy stream 重叠）、compact 块对角 Clover、tile 内 `(site,RHS)` 交织映射；
+  持久对象生命周期 `applyCloverMultigridPreconditionerInitQcu/...EndQcu`。
+- 新 C ABI：`applyCloverMultigridMultiRhsQcu`（CUDA-only）、
+  `applyCloverBistabCgMultiRhsQcu`（CUDA+KUPL）、
+  `applyCloverMultigridGroupSolveQcu`（CUDA-only）；CUDA 符号面 52、
+  KUPL 46、known CUDA-only 6。
+- **PyQCU 适配**：`pyqcu/_mrhs.py`（`fused_multi_rhs_kernel`、
+  `native_multi_rhs_kernel`、`batch_kernel_granularity`、
+  `fused_multi_rhs_scope`/`native_multi_rhs_scope`、`native_rhs_tile`；默认
+  `PYQCU_MRHS_TILE=4`，`PYQCU_MRHS_FUSED=0` 回退逐源）；`pyqcu/_native_mg_assets.py`；
+  `pyqcu/cuda/multigrid/_distributed_legacy.py`（分布式 patch MG setup，无 MG cache）。
+- **Torch**：`pyqcu/torch/solver/_legacy_batch.py`（批量 Legacy-MG 驱动：
+  FGMRES/BiCGStab/MR/V-cycle/restrict/prolong/残差重算，独立每 RHS 标量状态；
+  `fused_multi_rhs_kernel=True`、`native_multi_rhs_kernel=False`）；
+  `pyqcu/torch/tools/_linalg.py` 的 `batch_vdot`/`batch_norm2`；
+  `_mixed_bistabcg.py::mixed_bistabcg_batch`。
+- **KUPL**：`cpp/kupl/qcu/src/lattice_mrhs_batch.cpp`（原生批量 kernel：onsite/
+  dslash batch、Schur、restrict/prolong、33-stencil 粗层 batch、MR、block BiCGStab、
+  两层 FGMRES+MR 预条件批求解）；`kupl/qcu.h` 新增 4 个 ABI（符号 42→46）；
+  单 rank 同精度 fused 路径；修复 `_SET_PTRS_LEGACY_LAYOUT_` 未设置（NaN）。
+- **修复的真实缺陷**：FGMRES restart 未清零 `s[m]`；MR 每步 host 同步（改 device
+  端 α/update）；t 方向 halo staging 双倍拷贝；粗层批量 BiCGStab 小 rho 误判回退
+  逐 RHS；`#pragma optimize(5)` 位置（batch kernel 低优化 → standalone −20%）；
+  fine64 预条件跨 stream 竞态（修复库 `960a39fa…`，L32 NaN/iters=1 根因）；CUDA 单 rank
+  coarse-c64 资产构建误调分布式 builder；脚本门控不拒绝 NaN/Inf。
+- 语义诚实边界：仅旧路径数据不得称“真 mrhs”；新融合路径报告 scope 见 §2.1。
+
+### 4.4 打包/构建修复与分支合并
+
+- **`<algorithm>` 打包修复**（分支 `2e6b3bb1`）：CUDA TU 不再显式
+  `#include <algorithm>`（NVIDIA nvcc 解析 GCC 12.4 libstdc++ `bits/stl_algo.h`
+  报 `expected a ";"`，导致 `build-nv.sh`/pip 构建退出 2），
+  `CMakeLists-nv.txt` 固定 `CMAKE_CUDA_STANDARD 11`；
+  文档 `docs/install.md`「2026-12-21 CUDA 打包构建修复」。
+  **注意**：`34ab8793` 合并时曾误恢复该 include，2026-12-22 已再次移除
+  （commit `8e596153`）并在合并后树用 `PYQCU_BUILD_JOBS=8 bash ./build-nv.sh`
+  干净重编验证（SUCCESS）。
+- **分支合并**（2026-12-21/22）：`worktree-tune-solver-csv-names`（8 commits，
+  `34ab8793`，冲突在 `skills/pyqcu-cuda/SKILL.md` 与
+  `references/history-sections-2026.md`：保留分支拆分 + main 最新 §80–§88/12-21
+  内容）；`origin/worktree-peramb-rankmap-fix`（5 commits，`43e35654`，已被 main
+  更新内容覆盖，合并树与 main 相同）。其余 worktree 分支均为 main 祖先。
+  合并后 `main` 领先 `origin/main` 17 个提交，加本轮收尾提交共 19 个（未推送）。
+- 合并后工作区遗留（2026-12-22 00:0x 已清理）：`M
+  cpp/cuda/qcu/include/multigrid_quda_setup.h`（前一会话 WIP
+  `multigrid_quda_center_contract_runs_subtract` FromProbe 循环索引次序改动，
+  语义等价、未实测，已恢复到 HEAD，补丁存档 `/tmp/wip_multigrid_quda_setup_20261221.patch`）、
+  `T refer/huzc/EasyDistillation`（软链接指向仓库外绝对路径，已恢复为 HEAD
+  的 gitlink 条目）。
+
+## 5. 发布收尾待办与执行记录（检查清单）
+
+- [x] 合并后完整安装构建：`PYQCU_BUILD_JOBS=8 OMP_NUM_THREADS=4 bash ./install.sh`
+      （见 §5.1）。2026-12-22 00:1x 核查发现合并后主树的三件原生产物均早于
+      12-21 23:29 的合并提交：`pyqcu/cuda/qcu.cpython-310-x86_64-linux-gnu.so`
+      （12-13，缺 `applyCloverBistabCgMultiRhsQcu` 等新桥接）、
+      `cpp/kupl/qcu/build/`（12-21 08:41，仅 42 符号，缺 4 个 mrhs ABI）、
+      `pyqcu/kupl/libqcu.so`（12-16）；此前 12-21 生产/一致性作业均跑在
+      worktree 中。`install.sh` 重建 KUPL + CUDA、原子 stage
+      `pyqcu/{kupl,cuda}/libqcu.so` 并编译 Cython 扩展（`build-nv.sh` 单独构建
+      不 stage）。
+- [x] 提交 `<algorithm>` 打包修复：clean `build-nv.sh` 成功（sha
+      `54e5f81d…`）后提交 `8e596153`；§4.4 遗留两项已清理（header WIP 恢复
+      HEAD 并存档补丁、EasyDistillation 恢复 gitlink）。
+- [x] 正式快速门：作业 76310226 → **30/30 PASS，0 FAIL，0 SKIP**
+      （`quick.json`，Elapsed 00:05:20）；ABI 门 `check_abi.py` PASS（46 导出 /
+      尾参扩展 1 / known CUDA-only 6）。
+- [x] docs/skills 审计 `audit-docs-skills.py` PASS（docs=77 skills=47）、form
+      审计 `bash skills/pyqcu-form/form-audit.sh` PASS（47 技能一致，豁免 33）、
+      large-file gate PASS（`git diff --check` clean）。
+- [ ] 打包验证（**剩余**）：只发 sdist（不发 wheel）；0.3.1 已发布且不可变，
+      本轮未在 0.3.1 名下重建 sdist；已跑 `release_check` 的 version（PASS：
+      pyproject=0.3.1 package=0.3.1）、bilingual blocks（PASS）与
+      `docs_examples --keep-going`（ok=54 skipped=6 failed=0，作业 76310226）。
+      完整 `python -m pyqcu.testing.release_check --offline`（sdist
+      exists/version/matches checkout、SOURCES、twine、Sphinx en/zh）需在
+      下一次版本升级后执行；如有 NVIDIA nvcc/GCC 12.4 环境，复验 `pip install`
+      的 `<algorithm>` 修复（本机为 DTK 25.04.2 构建）。
+- [ ] 发布（**剩余，需用户显式确认**）：按 `skills/pyqcu-tag` 与 release 流程
+      创建标签、双远端推送、PyPI 上架、RTD 更新。**0.3.1 已发布且不可变**
+      （0.3.1 的 sdist 不含 `<algorithm>` 修复与 fused mrhs 等 12-21 改动）；
+      下一次发行需先做版本升级（`pyproject.toml`、`pyqcu/__init__.py`、
+      `docs/{en,zh}/conf.py`、`docs/{en,zh}/install.md` 的字面版本断言、
+      `overview.md` 等，`grep -rn "0.3.1"` 找全），再 `release_check --offline`
+      并 `--check-version-free`。`main` 仍领先 `origin/main`（未推送；含本任务书
+      提交后共 19 个提交）。
+- [x] 文档/技能/任务书同步：`docs/install.md`、`docs/mrhs_shared_setup.md`、
+      `skills/pyqcu-cuda/SKILL.md`、`skills/pyqcu-multigrid/SKILL.md` 等已在
+      12-13→12-21 提交同步；本任务书已建立；监控器任务书指针未改（若用户要求
+      再更新到 `logs/v20261222.txt`）。
+- [x] 结束时 `squeue -u $USER` 已确认为空（作业 76310226 完成后）。
+
+### 5.1 收尾执行记录（2026-12-22 00:04–01:05）
+
+- **合并树干净编译**：`PYQCU_BUILD_JOBS=8 OMP_NUM_THREADS=4 bash ./build-nv.sh`
+  在恢复 WIP header 的 HEAD 源码上 SUCCESS（约 25 min，登录节点 `-j8`），
+  `cpp/cuda/qcu/libqcu.so` sha256
+  `54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb`。
+- **完整安装构建**：`bash ./install.sh`（conda base + `./env.sh`，
+  `PYQCU_BUILD_JOBS=8 OMP_NUM_THREADS=4`）：KUPL 137.9 s、CUDA 1428.7 s、
+  Cython 扩展重新编译（606,528 B，2026-12-22 00:57，含 `MultiRhs` 桥接符号）。
+  落位 hash：`pyqcu/kupl/libqcu.so` = `121d5ba4a6e627fef5c000729c009fa0f642fda34bff4d989b1bb39b242ab924`
+  （= `cpp/kupl/qcu/libqcu.so`）；`pyqcu/cuda/libqcu.so` =
+  `54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb`
+  （= `cpp/cuda/qcu/libqcu.so`，与干净 `build-nv.sh` 同一 hash）。
+- **ABI**：`check_abi.py --library pyqcu/kupl/libqcu.so --header
+  cpp/kupl/qcu/include/kupl/qcu.h --cuda-header cpp/cuda/qcu/python/pyqcu.h`
+  → PASS：46 CUDA-compatible declarations exported（allowed signature
+  extensions: `applyMultigridBuildStencilLocalQcu`；known CUDA-only: 6）；
+  声明数 CUDA 52 / KUPL 46。
+- **正式快速门 + 文档示例**：作业 **76310226**（`data/tmp/slurm/
+  quick-release-20261222.sbatch`；c10r3n01，1 node / 1 task / 4 CPU / 1 DCU，
+  `ulimit -c 0`，Elapsed **00:05:20**，MaxRSS 3,919,040 K）：
+  `python -m pyqcu.test --quick` → **30/30 PASS，0 FAIL，0 SKIP**，`quick_rc=0`
+  （`data/tmp/quick-release-20261222/quick.json`）；随后
+  `docs_examples --keep-going` → ok=54 skipped=6 failed=0（`docs_examples.log`）；
+  日志 `data/tmp/slurm/quick-release-20261222-76310226.log`（含三库 sha256）。
+- **release_check 快检**：version PASS（pyproject=0.3.1 package=0.3.1）；
+  bilingual blocks PASS（en/zh fenced blocks 一致）。
+- **审计**：`audit-docs-skills.py` PASS（docs=77 skills=47）；form audit PASS
+  （47 技能与索引一致，豁免 33）；`git diff --check` clean；large-file gate
+  PASS（见提交记录）。
+- **证据同步**：将 worktree 中未入库的最终日志/CPU 对照 JSON 复制到主树
+  `refer/huzc/runs/`（15 个文件，均 <160 KB：`huzc_L24_qcu_mg_mu10_b12_final_full.log`、
+  `huzc_L24_qcu_mg_mu10_b4_final_t0.log`、`huzc_L24_qcu_bicg_b4_final_t0.log`、
+  `huzc_L24_qcu_bicg_b4_final_full.log`、`huzc_L24_qcu_bicg_mixed_b1_t0.log`、
+  `huzc_L24_quda_2dcu_mrhs1_tuned_v5.log`、`huzc_L24_quda_2dcu_mrhs12_tuned_v4.log`、
+  `huzc_compare_L24_quda_mrhs1_vs_qcu_b12.json`、
+  `huzc_compare_L24_quda_mrhs1_vs_qcu_b1.json`、
+  `huzc_compare_L24_qcu_b12_vs_b1.json`、`huzc_L24_qcu_mg_new_b12.log`、
+  `huzc_L24_qcu_mg_new_b1.log`、`huzc_L24_qcu_2dcu_b12_tuned_v4.log`、
+  `huzc_L24_qcu_2dcu_b1_tuned_v4.log`、`huzc_L32_qcu_4dcu_streamfix_v5.log`）。
+
+## 6. 硬约束（沿用）
+
+- 资源：并发作业 ≤4；单作业 `--ntasks ≤8`、`--cpus-per-task ≤4`、
+  `--time ≤02:00:00`、每节点 ≤4 DCU；提交前查 `squeue -u $USER`，结束取消残留并
+  确认队列空；脚本 `ulimit -c 0`；`mpirun`/`srun` 只能经 Slurm；登录节点只做
+  `OMP_NUM_THREADS ≤4` 短命令（≤120 s）与有节制编译（`-j8`）。
+- 报告机时必须给出作业数、核数、实际 Elapsed。
+- 只允许真实 Legacy-MG；`pyqcu.mrhs.give(solver="multigrid", levels>=2)`，
+  禁止 MG cache（setup 必须 in-run）；不支持配置如实报告
+  `native_multi_rhs_kernel=False`。
+- 测量结论纪律：配置/身份逐项核对；MG 数据发布门 `preconditioner_gate_events==0`
+  且 `gate_disabled==False`；满血 QUDA 必须 `QUDA_ENABLE_TUNING=1` + tuning 证据；
+  跨后端一致性与生产性能分开报告，不得外推。
+- 用户设置的监视器不得自行停止；到期立即续期。其他会话/其他用户的进程与作业
+  不得触碰。
+
+## 7. 入口与证据索引
+
+- 工作日志：`logs/v20261213.txt`（transition builder、setup 优化、生产行）、
+  `logs/v202612152206.txt`（12-15→16 setup 分相与正负结果）、
+  `logs/v20261220.txt`（参考实例、满血 tuned QUDA、mrhs 原生 MG）、
+  `logs/v20261221.txt`（融合多右端、48-src、三端一致性）。
+- 技能：`skills/pyqcu-cuda/SKILL.md` +
+  `references/history-sections-2026.md`、`skills/pyqcu-multigrid/SKILL.md`、
+  `skills/pyqcu-null-vec/SKILL.md`、`skills/pyqcu-solver/SKILL.md`、
+  `skills/pyqcu-env-ac9r/SKILL.md`、`skills/pyqcu-tag/SKILL.md`。
+- 文档：`docs/mg_transition_builder_20261213.md`、`docs/mrhs_shared_setup.md`、
+  `docs/install.md`、`docs/{en,zh}/…`。
+- 参考实例：`refer/huzc/runs/`、`refer/sush/runs/`（脚本、sbatch、日志、CPU
+  对照、自旋基 V、README）。
+- 构建/环境：`source ./env.sh`；`bash ./build-nv.sh`；DTK 25.04.2；
+  `pyqcu/cuda/libqcu.so` 为运行时加载落位（见 `skills/pyqcu-env-ac9r`）。

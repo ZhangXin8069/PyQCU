@@ -1,0 +1,1577 @@
+=== ref huzc L24 qcu host=c06r2n07 job=76262435 nodes=1 tasks=2 date=2026-12-21T08:33:21+0800 ===
+repo=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names lime=/work/home/ac9rhm6bgh/data/beta6.20_mu-0.2770_ms-0.2310_L24x64_cfg_9950.lime out=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_mg_new_b1
+python=/work/home/ac9rhm6bgh/quda-build/venv-torch/bin/python
+libs cuda=63a5b6489dee0cc9d4959c6eb7801929a366748434d40506667dfbfc65d04d16 kupl=de812ae3e95f1a32773bb49358e8a8641bd673b654f46ec6f20758455ffa189c
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=1.549949
+lattice set whole time:0.285412018 sec
+lattice set whole time:0.288766327 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.365155
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.030629
+PYQCU_REF_MEM stage=after_gauge free=15291682816 total=17163091968
+lattice set whole time:0.162559311 sec
+lattice set whole time:0.168754913 sec
+lattice set whole time:0.126075386 sec
+lattice set whole time:0.131882339 sec
+##RANK:0##LOOP:32##Residual(norm2):(332.165,-1.02176e-09i)##Relative(norm2):9.3917e-05
+##RANK:1##LOOP:32##Residual(norm2):(332.165,-1.02176e-09i)##Relative(norm2):9.3917e-05
+##RANK:0##LOOP:21##Residual(norm2):(319.568,-1.34838e-09i)##Relative(norm2):9.02796e-05
+##RANK:1##LOOP:21##Residual(norm2):(319.568,-1.34838e-09i)##Relative(norm2):9.02796e-05
+##RANK:1##LOOP:24##Residual(norm2):(323.09,-1.1748e-09i)##Relative(norm2):9.13022e-05
+##RANK:0##LOOP:24##Residual(norm2):(323.09,-1.1748e-09i)##Relative(norm2):9.13022e-05
+##RANK:0##LOOP:32##Residual(norm2):(255.758,-1.11991e-09i)##Relative(norm2):7.22962e-05
+##RANK:1##LOOP:32##Residual(norm2):(255.758,-1.11991e-09i)##Relative(norm2):7.22962e-05
+##RANK:0##LOOP:32##Residual(norm2):(346.318,-6.41262e-10i)##Relative(norm2):9.78833e-05
+##RANK:1##LOOP:32##Residual(norm2):(346.318,-6.41262e-10i)##Relative(norm2):9.78833e-05
+##RANK:0##LOOP:20##Residual(norm2):(352.964,3.2594e-09i)##Relative(norm2):9.97161e-05
+##RANK:1##LOOP:20##Residual(norm2):(352.964,3.2594e-09i)##Relative(norm2):9.97161e-05
+##RANK:0##LOOP:49##Residual(norm2):(315.646,4.01989e-09i)##Relative(norm2):8.9278e-05
+##RANK:1##LOOP:49##Residual(norm2):(315.646,4.01989e-09i)##Relative(norm2):8.9278e-05
+##RANK:0##LOOP:26##Residual(norm2):(218.321,1.40914e-09i)##Relative(norm2):6.17297e-05
+##RANK:1##LOOP:26##Residual(norm2):(218.321,1.40914e-09i)##Relative(norm2):6.17297e-05
+##RANK:0##LOOP:27##Residual(norm2):(247.092,-3.55107e-09i)##Relative(norm2):6.98119e-05
+##RANK:1##LOOP:27##Residual(norm2):(247.092,-3.55107e-09i)##Relative(norm2):6.98119e-05
+##RANK:0##LOOP:25##Residual(norm2):(326.961,3.85416e-10i)##Relative(norm2):9.23595e-05
+##RANK:1##LOOP:25##Residual(norm2):(326.961,3.85416e-10i)##Relative(norm2):9.23595e-05
+##RANK:0##LOOP:27##Residual(norm2):(341.792,-4.11798e-10i)##Relative(norm2):9.6551e-05
+##RANK:1##LOOP:27##Residual(norm2):(341.792,-4.11798e-10i)##Relative(norm2):9.6551e-05
+##RANK:0##LOOP:35##Residual(norm2):(305.81,-4.68782e-10i)##Relative(norm2):8.64177e-05
+##RANK:1##LOOP:35##Residual(norm2):(305.81,-4.68782e-10i)##Relative(norm2):8.64177e-05
+##RANK:0##LOOP:26##Residual(norm2):(348.875,1.77258e-10i)##Relative(norm2):9.85817e-05
+##RANK:1##LOOP:26##Residual(norm2):(348.875,1.77258e-10i)##Relative(norm2):9.85817e-05
+##RANK:0##LOOP:21##Residual(norm2):(333.578,2.78643e-09i)##Relative(norm2):9.43506e-05
+##RANK:1##LOOP:21##Residual(norm2):(333.578,2.78643e-09i)##Relative(norm2):9.43506e-05
+##RANK:0##LOOP:27##Residual(norm2):(223.824,-1.18052e-09i)##Relative(norm2):6.32271e-05
+##RANK:1##LOOP:27##Residual(norm2):(223.824,-1.18052e-09i)##Relative(norm2):6.32271e-05
+##RANK:0##LOOP:22##Residual(norm2):(343.368,3.26687e-09i)##Relative(norm2):9.70019e-05
+##RANK:1##LOOP:22##Residual(norm2):(343.368,3.26687e-09i)##Relative(norm2):9.70019e-05
+##RANK:0##LOOP:28##Residual(norm2):(311.427,-8.33763e-10i)##Relative(norm2):8.80336e-05
+##RANK:1##LOOP:28##Residual(norm2):(311.427,-8.33763e-10i)##Relative(norm2):8.80336e-05
+##RANK:0##LOOP:33##Residual(norm2):(317.858,-3.49941e-09i)##Relative(norm2):8.9908e-05
+##RANK:1##LOOP:33##Residual(norm2):(317.858,-3.49941e-09i)##Relative(norm2):8.9908e-05
+##RANK:0##LOOP:21##Residual(norm2):(301.813,-1.97014e-10i)##Relative(norm2):8.52157e-05
+##RANK:1##LOOP:21##Residual(norm2):(301.813,-1.97014e-10i)##Relative(norm2):8.52157e-05
+##RANK:1##LOOP:40##Residual(norm2):(178.339,1.66063e-09i)##Relative(norm2):5.03957e-05
+##RANK:0##LOOP:40##Residual(norm2):(178.339,1.66063e-09i)##Relative(norm2):5.03957e-05
+##RANK:0##LOOP:207##Residual(norm2):(0.155246,4.53904e-13i)##Relative(norm2):8.98416e-05
+##RANK:1##LOOP:207##Residual(norm2):(0.155246,4.53904e-13i)##Relative(norm2):8.98416e-05
+##RANK:1##LOOP:192##Residual(norm2):(0.168221,5.14108e-13i)##Relative(norm2):9.73499e-05
+##RANK:0##LOOP:192##Residual(norm2):(0.168221,5.14108e-13i)##Relative(norm2):9.73499e-05
+##RANK:0##LOOP:201##Residual(norm2):(0.158189,-1.63632e-12i)##Relative(norm2):9.15444e-05
+##RANK:1##LOOP:201##Residual(norm2):(0.158189,-1.63632e-12i)##Relative(norm2):9.15444e-05
+##RANK:0##LOOP:181##Residual(norm2):(0.153895,3.07239e-13i)##Relative(norm2):8.90595e-05
+##RANK:1##LOOP:181##Residual(norm2):(0.153895,3.07239e-13i)##Relative(norm2):8.90595e-05
+##RANK:0##LOOP:199##Residual(norm2):(0.096581,-3.71758e-13i)##Relative(norm2):5.58918e-05
+##RANK:1##LOOP:199##Residual(norm2):(0.096581,-3.71758e-13i)##Relative(norm2):5.58918e-05
+##RANK:0##LOOP:186##Residual(norm2):(0.167002,-8.05691e-13i)##Relative(norm2):9.66449e-05
+##RANK:1##LOOP:186##Residual(norm2):(0.167002,-8.05691e-13i)##Relative(norm2):9.66449e-05
+##RANK:0##LOOP:297##Residual(norm2):(0.121726,-1.61573e-12i)##Relative(norm2):7.04434e-05
+##RANK:1##LOOP:297##Residual(norm2):(0.121726,-1.61573e-12i)##Relative(norm2):7.04434e-05
+##RANK:0##LOOP:215##Residual(norm2):(0.122655,-4.27977e-13i)##Relative(norm2):7.09807e-05
+##RANK:1##LOOP:215##Residual(norm2):(0.122655,-4.27977e-13i)##Relative(norm2):7.09807e-05
+##RANK:0##LOOP:240##Residual(norm2):(0.0915408,5.43613e-13i)##Relative(norm2):5.2975e-05
+##RANK:1##LOOP:240##Residual(norm2):(0.0915408,5.43613e-13i)##Relative(norm2):5.2975e-05
+##RANK:0##LOOP:231##Residual(norm2):(0.117119,2.31095e-13i)##Relative(norm2):6.77774e-05
+##RANK:1##LOOP:231##Residual(norm2):(0.117119,2.31095e-13i)##Relative(norm2):6.77774e-05
+##RANK:0##LOOP:226##Residual(norm2):(0.112371,-1.98972e-13i)##Relative(norm2):6.50298e-05
+##RANK:1##LOOP:226##Residual(norm2):(0.112371,-1.98972e-13i)##Relative(norm2):6.50298e-05
+##RANK:0##LOOP:208##Residual(norm2):(0.133605,9.32323e-13i)##Relative(norm2):7.73177e-05
+##RANK:1##LOOP:208##Residual(norm2):(0.133605,9.32323e-13i)##Relative(norm2):7.73177e-05
+##RANK:0##LOOP:194##Residual(norm2):(0.170243,-9.23437e-13i)##Relative(norm2):9.85204e-05
+##RANK:1##LOOP:194##Residual(norm2):(0.170243,-9.23437e-13i)##Relative(norm2):9.85204e-05
+##RANK:0##LOOP:186##Residual(norm2):(0.157762,-8.75068e-13i)##Relative(norm2):9.12975e-05
+##RANK:1##LOOP:186##Residual(norm2):(0.157762,-8.75068e-13i)##Relative(norm2):9.12975e-05
+##RANK:1##LOOP:204##Residual(norm2):(0.122282,-8.53373e-13i)##Relative(norm2):7.07649e-05
+##RANK:0##LOOP:204##Residual(norm2):(0.122282,-8.53373e-13i)##Relative(norm2):7.07649e-05
+##RANK:1##LOOP:184##Residual(norm2):(0.168747,-2.78664e-12i)##Relative(norm2):9.76548e-05
+##RANK:0##LOOP:184##Residual(norm2):(0.168747,-2.78664e-12i)##Relative(norm2):9.76548e-05
+##RANK:1##LOOP:181##Residual(norm2):(0.166962,-1.62401e-12i)##Relative(norm2):9.66216e-05
+##RANK:0##LOOP:181##Residual(norm2):(0.166962,-1.62401e-12i)##Relative(norm2):9.66216e-05
+##RANK:0##LOOP:212##Residual(norm2):(0.156824,2.59514e-12i)##Relative(norm2):9.07548e-05
+##RANK:1##LOOP:212##Residual(norm2):(0.156824,2.59514e-12i)##Relative(norm2):9.07548e-05
+##RANK:0##LOOP:162##Residual(norm2):(0.167582,-8.26315e-14i)##Relative(norm2):9.69803e-05
+##RANK:1##LOOP:162##Residual(norm2):(0.167582,-8.26315e-14i)##Relative(norm2):9.69803e-05
+##RANK:0##LOOP:227##Residual(norm2):(0.16479,-2.89178e-12i)##Relative(norm2):9.53643e-05
+##RANK:1##LOOP:227##Residual(norm2):(0.16479,-2.89178e-12i)##Relative(norm2):9.53643e-05
+##RANK:0##LOOP:274##Residual(norm2):(0.164191,-3.665e-13i)##Relative(norm2):9.50182e-05
+##RANK:1##LOOP:274##Residual(norm2):(0.164191,-3.665e-13i)##Relative(norm2):9.50182e-05
+##RANK:0##LOOP:251##Residual(norm2):(0.171242,1.82215e-12i)##Relative(norm2):9.90985e-05
+##RANK:1##LOOP:251##Residual(norm2):(0.171242,1.82215e-12i)##Relative(norm2):9.90985e-05
+##RANK:0##LOOP:262##Residual(norm2):(0.170712,-1.66907e-12i)##Relative(norm2):9.87917e-05
+##RANK:1##LOOP:262##Residual(norm2):(0.170712,-1.66907e-12i)##Relative(norm2):9.87917e-05
+##RANK:0##LOOP:245##Residual(norm2):(0.166798,2.40373e-12i)##Relative(norm2):9.65268e-05
+##RANK:1##LOOP:245##Residual(norm2):(0.166798,2.40373e-12i)##Relative(norm2):9.65268e-05
+##RANK:1##LOOP:258##Residual(norm2):(0.137241,2.76309e-12i)##Relative(norm2):7.94216e-05
+##RANK:0##LOOP:258##Residual(norm2):(0.137241,2.76309e-12i)##Relative(norm2):7.94216e-05
+##RANK:0##LOOP:236##Residual(norm2):(0.150737,-8.08839e-13i)##Relative(norm2):8.72318e-05
+##RANK:1##LOOP:236##Residual(norm2):(0.150737,-8.08839e-13i)##Relative(norm2):8.72318e-05
+##RANK:1##LOOP:265##Residual(norm2):(0.160437,5.89423e-13i)##Relative(norm2):9.28456e-05
+##RANK:0##LOOP:265##Residual(norm2):(0.160437,5.89423e-13i)##Relative(norm2):9.28456e-05
+##RANK:0##LOOP:243##Residual(norm2):(0.147012,1.58329e-12i)##Relative(norm2):8.50766e-05
+##RANK:1##LOOP:243##Residual(norm2):(0.147012,1.58329e-12i)##Relative(norm2):8.50766e-05
+##RANK:0##LOOP:296##Residual(norm2):(0.15677,8.20192e-12i)##Relative(norm2):9.07231e-05
+##RANK:1##LOOP:296##Residual(norm2):(0.15677,8.20192e-12i)##Relative(norm2):9.07231e-05
+##RANK:0##LOOP:242##Residual(norm2):(0.149038,-4.19031e-12i)##Relative(norm2):8.62487e-05
+##RANK:1##LOOP:242##Residual(norm2):(0.149038,-4.19031e-12i)##Relative(norm2):8.62487e-05
+##RANK:0##LOOP:217##Residual(norm2):(0.147486,-1.70115e-14i)##Relative(norm2):8.53507e-05
+##RANK:1##LOOP:217##Residual(norm2):(0.147486,-1.70115e-14i)##Relative(norm2):8.53507e-05
+##RANK:0##LOOP:207##Residual(norm2):(0.165528,1.2369e-12i)##Relative(norm2):9.57916e-05
+##RANK:1##LOOP:207##Residual(norm2):(0.165528,1.2369e-12i)##Relative(norm2):9.57916e-05
+##RANK:0##LOOP:202##Residual(norm2):(0.171355,-8.63048e-13i)##Relative(norm2):9.91636e-05
+##RANK:1##LOOP:202##Residual(norm2):(0.171355,-8.63048e-13i)##Relative(norm2):9.91636e-05
+##RANK:0##LOOP:215##Residual(norm2):(0.151249,-8.12409e-13i)##Relative(norm2):8.75286e-05
+##RANK:1##LOOP:215##Residual(norm2):(0.151249,-8.12409e-13i)##Relative(norm2):8.75286e-05
+##RANK:0##LOOP:185##Residual(norm2):(0.143738,2.22986e-12i)##Relative(norm2):8.31816e-05
+##RANK:1##LOOP:185##Residual(norm2):(0.143738,2.22986e-12i)##Relative(norm2):8.31816e-05
+##RANK:0##LOOP:211##Residual(norm2):(0.172523,-2.4348e-12i)##Relative(norm2):9.98396e-05
+##RANK:1##LOOP:211##Residual(norm2):(0.172523,-2.4348e-12i)##Relative(norm2):9.98396e-05
+##RANK:0##LOOP:211##Residual(norm2):(0.14331,2.20415e-13i)##Relative(norm2):8.29342e-05
+##RANK:1##LOOP:211##Residual(norm2):(0.14331,2.20415e-13i)##Relative(norm2):8.29342e-05
+##RANK:0##LOOP:232##Residual(norm2):(0.0850839,-4.89042e-13i)##Relative(norm2):4.92383e-05
+##RANK:1##LOOP:232##Residual(norm2):(0.0850839,-4.89042e-13i)##Relative(norm2):4.92383e-05
+##RANK:1##LOOP:284##Residual(norm2):(0.124998,-4.36634e-13i)##Relative(norm2):7.23366e-05
+##RANK:0##LOOP:284##Residual(norm2):(0.124998,-4.36634e-13i)##Relative(norm2):7.23366e-05
+##RANK:0##LOOP:218##Residual(norm2):(0.159554,7.14433e-13i)##Relative(norm2):9.23347e-05
+##RANK:1##LOOP:218##Residual(norm2):(0.159554,7.14433e-13i)##Relative(norm2):9.23347e-05
+lattice set whole time:71.674843750 sec
+lattice set whole time:71.681132812 sec
+lattice set whole time:18.231375000 sec
+lattice set whole time:18.296482422 sec
+lattice set whole time:0.294825348 sec
+lattice set whole time:0.239772644 sec
+lattice set whole time:0.257823090 sec
+lattice set whole time:0.256732147 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=93.369957
+PYQCU_REF_MEM stage=after_mrhs_init free=8791343104 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=qcu_tune seconds=0.007222
+PYQCU_REF_TUNE seconds=0.007222 best=fgmres-mu10 config={'mu_post': 10, 'mu_pre': 0, 'outer': 'fgmres'} cached=True searched=False
+PYQCU_REF_MEM stage=after_tune free=8791343104 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=0] free=8791343104 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.917851 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.081558 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.216170e-09 full relative: 4.216170e-09
+PROF_SECTIONS: fine_iter=2854.5ms vcycle=2585.6ms n_vcycles=35 coarse_solve=1285.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=317.7ms halo_wait=79.7ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.169055420 sec
+lattice set whole time:3.170664307 sec
+lattice set whole time:3.195950195 sec
+lattice set whole time:3.196059326 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 33
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.730424 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.081378 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.628880e-09 full relative: 4.628880e-09
+PROF_SECTIONS: fine_iter=2685.5ms vcycle=2441.8ms n_vcycles=33 coarse_solve=1216.8ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=290.6ms halo_wait=75.8ms coarse_iters=264 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1724 mpi_pair_reductions=1724 mpi_scalar_reductions=0 mpi_real_reductions=38 mpi_allreduce_calls=1762 mpi_unmodified_pair_reductions=171 mpi_candidate_logical_reductions=1553 mpi_candidate_pair_reductions=1553 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1551 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=342
+lattice set whole time:2.895732178 sec
+lattice set whole time:2.902473877 sec
+lattice set whole time:2.921805664 sec
+lattice set whole time:2.924355957 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.843262 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079941 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.485474e-09 full relative: 4.485474e-09
+PROF_SECTIONS: fine_iter=2797.9ms vcycle=2541.6ms n_vcycles=35 coarse_solve=1264.8ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=306.4ms halo_wait=71.3ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.006628174 sec
+lattice set whole time:3.008429199 sec
+lattice set whole time:3.034740723 sec
+lattice set whole time:3.037595703 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.844713 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080001 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.119086e-09 full relative: 4.119086e-09
+PROF_SECTIONS: fine_iter=2800.0ms vcycle=2550.3ms n_vcycles=35 coarse_solve=1269.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=296.9ms halo_wait=82.6ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.006787598 sec
+lattice set whole time:3.013609375 sec
+lattice set whole time:3.031239014 sec
+lattice set whole time:3.035188721 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.853093 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.082609 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.397376e-09 full relative: 5.397376e-09
+PROF_SECTIONS: fine_iter=2808.7ms vcycle=2553.2ms n_vcycles=34 coarse_solve=1258.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=299.7ms halo_wait=71.5ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:3.015218018 sec
+lattice set whole time:3.019425537 sec
+lattice set whole time:3.043102295 sec
+lattice set whole time:3.047644531 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.696523 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078037 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.292535e-09 full relative: 5.292535e-09
+PROF_SECTIONS: fine_iter=2653.3ms vcycle=2421.0ms n_vcycles=34 coarse_solve=1226.0ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=286.3ms halo_wait=80.7ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.859625977 sec
+lattice set whole time:2.864036621 sec
+lattice set whole time:2.887655273 sec
+lattice set whole time:2.891689453 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.779693 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080435 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.420063e-09 full relative: 3.420063e-09
+PROF_SECTIONS: fine_iter=2734.8ms vcycle=2490.7ms n_vcycles=34 coarse_solve=1247.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=293.4ms halo_wait=82.6ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.959281982 sec
+lattice set whole time:2.965424805 sec
+lattice set whole time:2.983662598 sec
+lattice set whole time:2.988963623 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.924985 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.082256 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.976380e-09 full relative: 3.976380e-09
+PROF_SECTIONS: fine_iter=2879.0ms vcycle=2624.9ms n_vcycles=35 coarse_solve=1290.1ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=303.2ms halo_wait=87.9ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.104095215 sec
+lattice set whole time:3.109042480 sec
+lattice set whole time:3.126624023 sec
+lattice set whole time:3.131261963 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.753877 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077419 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.438832e-09 full relative: 4.438832e-09
+PROF_SECTIONS: fine_iter=2709.7ms vcycle=2471.2ms n_vcycles=35 coarse_solve=1236.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=291.5ms halo_wait=74.8ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.918343506 sec
+lattice set whole time:2.922418457 sec
+lattice set whole time:2.946370117 sec
+lattice set whole time:2.949775635 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.756542 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077492 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.998761e-09 full relative: 3.998761e-09
+PROF_SECTIONS: fine_iter=2712.2ms vcycle=2476.2ms n_vcycles=35 coarse_solve=1239.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=288.4ms halo_wait=75.5ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.916395264 sec
+lattice set whole time:2.920015381 sec
+lattice set whole time:2.945489014 sec
+lattice set whole time:2.947700928 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.762900 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079992 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.694151e-09 full relative: 3.694151e-09
+PROF_SECTIONS: fine_iter=2719.7ms vcycle=2472.7ms n_vcycles=34 coarse_solve=1240.4ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=300.4ms halo_wait=71.6ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.925456055 sec
+lattice set whole time:2.928572510 sec
+lattice set whole time:2.953914062 sec
+lattice set whole time:2.956334961 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.715370 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078556 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.101583e-09 full relative: 5.101583e-09
+PROF_SECTIONS: fine_iter=2670.9ms vcycle=2431.3ms n_vcycles=34 coarse_solve=1215.5ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=284.3ms halo_wait=77.3ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.884042969 sec
+lattice set whole time:2.891632813 sec
+lattice set whole time:2.908407471 sec
+lattice set whole time:2.906916260 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=36.088486
+PYQCU_REF_MEM stage=after_solve[tsrc=0] free=8790536192 total=17163091968
+PYQCU_REF_SOLVE tsrc=0 seconds=36.088486 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=per_call_applyCloverMultigridQcu iterations=[35, 33, 35, 35, 34, 34, 34, 35, 35, 35, 34, 34] relative_residual=[4.21617e-09, 4.62888e-09, 4.485474e-09, 4.119086e-09, 5.397376e-09, 5.292535e-09, 3.420063e-09, 3.97638e-09, 4.438832e-09, 3.998761e-09, 3.694151e-09, 5.101583e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.005920
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.541014
+PYQCU::HUZC_PION_C2: tsrc=0 solve=36.0885s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=0] free=8677154816 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=16] free=8677154816 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.876875 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078675 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.443754e-09 full relative: 3.443754e-09
+PROF_SECTIONS: fine_iter=2832.3ms vcycle=2579.6ms n_vcycles=36 coarse_solve=1305.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=314.9ms halo_wait=83.8ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.064382812 sec
+lattice set whole time:3.077400635 sec
+lattice set whole time:3.099593506 sec
+lattice set whole time:3.101422119 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.839048 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077617 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.839517e-09 full relative: 4.839517e-09
+PROF_SECTIONS: fine_iter=2794.2ms vcycle=2547.0ms n_vcycles=36 coarse_solve=1286.5ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=302.7ms halo_wait=85.9ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.028354492 sec
+lattice set whole time:3.042332520 sec
+lattice set whole time:3.063535645 sec
+lattice set whole time:3.064890381 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.901829 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.081582 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.694406e-09 full relative: 4.694406e-09
+PROF_SECTIONS: fine_iter=2855.4ms vcycle=2599.6ms n_vcycles=35 coarse_solve=1286.8ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=304.8ms halo_wait=77.3ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.093856934 sec
+lattice set whole time:3.105092285 sec
+lattice set whole time:3.127818604 sec
+lattice set whole time:3.132899414 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.836762 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077578 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.388818e-09 full relative: 4.388818e-09
+PROF_SECTIONS: fine_iter=2792.8ms vcycle=2546.0ms n_vcycles=36 coarse_solve=1281.4ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=303.8ms halo_wait=85.3ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.030438721 sec
+lattice set whole time:3.044404785 sec
+lattice set whole time:3.069030029 sec
+lattice set whole time:3.069530518 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 39
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 3.163131 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079968 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.359630e-09 full relative: 4.359630e-09
+PROF_SECTIONS: fine_iter=3118.8ms vcycle=2835.2ms n_vcycles=39 coarse_solve=1425.1ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=335.1ms halo_wait=91.7ms coarse_iters=312 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=2048 mpi_pair_reductions=2048 mpi_scalar_reductions=0 mpi_real_reductions=44 mpi_allreduce_calls=2092 mpi_unmodified_pair_reductions=210 mpi_candidate_logical_reductions=1838 mpi_candidate_pair_reductions=1838 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1836 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=420
+lattice set whole time:3.353766357 sec
+lattice set whole time:3.377979248 sec
+lattice set whole time:3.388844238 sec
+lattice set whole time:3.402820557 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.905407 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079492 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.587895e-09 full relative: 4.587895e-09
+PROF_SECTIONS: fine_iter=2861.7ms vcycle=2605.9ms n_vcycles=36 coarse_solve=1294.6ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=308.9ms halo_wait=77.8ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.098587646 sec
+lattice set whole time:3.108133545 sec
+lattice set whole time:3.131558350 sec
+lattice set whole time:3.136949463 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.674941 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077423 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.337065e-09 full relative: 4.337065e-09
+PROF_SECTIONS: fine_iter=2632.4ms vcycle=2402.2ms n_vcycles=34 coarse_solve=1208.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=282.7ms halo_wait=77.7ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.873100098 sec
+lattice set whole time:2.882795654 sec
+lattice set whole time:2.905652344 sec
+lattice set whole time:2.902788330 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.864325 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078306 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.679114e-09 full relative: 3.679114e-09
+PROF_SECTIONS: fine_iter=2819.0ms vcycle=2565.1ms n_vcycles=36 coarse_solve=1283.3ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=302.5ms halo_wait=77.8ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.053650879 sec
+lattice set whole time:3.067171631 sec
+lattice set whole time:3.089663330 sec
+lattice set whole time:3.090670166 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 33
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.613227 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077905 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.263420e-09 full relative: 5.263420e-09
+PROF_SECTIONS: fine_iter=2570.9ms vcycle=2343.0ms n_vcycles=33 coarse_solve=1187.6ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=277.0ms halo_wait=77.3ms coarse_iters=264 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1724 mpi_pair_reductions=1724 mpi_scalar_reductions=0 mpi_real_reductions=38 mpi_allreduce_calls=1762 mpi_unmodified_pair_reductions=171 mpi_candidate_logical_reductions=1553 mpi_candidate_pair_reductions=1553 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1551 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=342
+lattice set whole time:2.808516602 sec
+lattice set whole time:2.815132812 sec
+lattice set whole time:2.838947021 sec
+lattice set whole time:2.836876465 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.946947 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080590 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.172984e-09 full relative: 4.172984e-09
+PROF_SECTIONS: fine_iter=2901.2ms vcycle=2652.7ms n_vcycles=36 coarse_solve=1329.6ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=305.6ms halo_wait=96.4ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.137472656 sec
+lattice set whole time:3.148858887 sec
+lattice set whole time:3.171977295 sec
+lattice set whole time:3.176299805 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.829964 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.081829 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.254732e-09 full relative: 5.254732e-09
+PROF_SECTIONS: fine_iter=2782.2ms vcycle=2528.1ms n_vcycles=34 coarse_solve=1259.5ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=296.0ms halo_wait=80.7ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:3.019821289 sec
+lattice set whole time:3.040515625 sec
+lattice set whole time:3.055061523 sec
+lattice set whole time:3.063168457 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.770022 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077893 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.595639e-09 full relative: 3.595639e-09
+PROF_SECTIONS: fine_iter=2726.2ms vcycle=2486.0ms n_vcycles=35 coarse_solve=1252.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=291.0ms halo_wait=80.2ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.960622070 sec
+lattice set whole time:2.972856201 sec
+lattice set whole time:2.996447021 sec
+lattice set whole time:2.996168457 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=16] seconds=37.030757
+PYQCU_REF_MEM stage=after_solve[tsrc=16] free=8677072896 total=17163091968
+PYQCU_REF_SOLVE tsrc=16 seconds=37.030757 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=per_call_applyCloverMultigridQcu iterations=[36, 36, 35, 36, 39, 36, 34, 36, 33, 36, 34, 35] relative_residual=[3.443754e-09, 4.839517e-09, 4.694406e-09, 4.388818e-09, 4.35963e-09, 4.587895e-09, 4.337065e-09, 3.679114e-09, 5.26342e-09, 4.172984e-09, 5.254732e-09, 3.595639e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=16] seconds=0.005675
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=16] seconds=1.532435
+PYQCU::HUZC_PION_C2: tsrc=16 solve=37.0308s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=16] free=8677072896 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=32] free=8677072896 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.730302 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.076771 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.098317e-09 full relative: 5.098317e-09
+PROF_SECTIONS: fine_iter=2687.0ms vcycle=2452.2ms n_vcycles=35 coarse_solve=1241.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=286.4ms halo_wait=84.0ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.929053223 sec
+lattice set whole time:2.934745605 sec
+lattice set whole time:2.954033691 sec
+lattice set whole time:2.956329102 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.784084 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078258 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.483564e-09 full relative: 4.483564e-09
+PROF_SECTIONS: fine_iter=2739.0ms vcycle=2498.4ms n_vcycles=35 coarse_solve=1266.4ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=295.3ms halo_wait=80.4ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.986127197 sec
+lattice set whole time:2.983616455 sec
+lattice set whole time:3.005158936 sec
+lattice set whole time:3.013074951 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.768267 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077863 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.120945e-09 full relative: 5.120945e-09
+PROF_SECTIONS: fine_iter=2725.2ms vcycle=2485.9ms n_vcycles=35 coarse_solve=1253.8ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=290.0ms halo_wait=82.5ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.969204590 sec
+lattice set whole time:2.971011719 sec
+lattice set whole time:2.993855713 sec
+lattice set whole time:2.994073242 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.785652 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.076185 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.005791e-09 full relative: 4.005791e-09
+PROF_SECTIONS: fine_iter=2742.7ms vcycle=2497.4ms n_vcycles=36 coarse_solve=1254.3ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=288.2ms halo_wait=79.5ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:2.984369629 sec
+lattice set whole time:2.987178955 sec
+lattice set whole time:3.009255371 sec
+lattice set whole time:3.011313721 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 37
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.921481 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077733 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.725335e-09 full relative: 4.725335e-09
+PROF_SECTIONS: fine_iter=2876.1ms vcycle=2624.5ms n_vcycles=37 coarse_solve=1321.6ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=301.1ms halo_wait=82.4ms coarse_iters=296 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1937 mpi_pair_reductions=1937 mpi_scalar_reductions=0 mpi_real_reductions=42 mpi_allreduce_calls=1979 mpi_unmodified_pair_reductions=193 mpi_candidate_logical_reductions=1744 mpi_candidate_pair_reductions=1744 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1742 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=386
+lattice set whole time:3.122787842 sec
+lattice set whole time:3.122989014 sec
+lattice set whole time:3.146546631 sec
+lattice set whole time:3.149477051 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.859598 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078229 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.905752e-09 full relative: 3.905752e-09
+PROF_SECTIONS: fine_iter=2816.3ms vcycle=2562.6ms n_vcycles=36 coarse_solve=1297.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=302.7ms halo_wait=81.1ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.061200928 sec
+lattice set whole time:3.066477783 sec
+lattice set whole time:3.085258301 sec
+lattice set whole time:3.091290039 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.861409 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078266 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.669633e-09 full relative: 3.669633e-09
+PROF_SECTIONS: fine_iter=2817.6ms vcycle=2566.5ms n_vcycles=36 coarse_solve=1296.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=299.3ms halo_wait=89.6ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.063951172 sec
+lattice set whole time:3.067659668 sec
+lattice set whole time:3.089754883 sec
+lattice set whole time:3.090159180 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.877321 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078712 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.384106e-09 full relative: 5.384106e-09
+PROF_SECTIONS: fine_iter=2833.6ms vcycle=2579.6ms n_vcycles=36 coarse_solve=1291.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=309.7ms halo_wait=79.0ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.077150146 sec
+lattice set whole time:3.078469727 sec
+lattice set whole time:3.101224854 sec
+lattice set whole time:3.103177002 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.834864 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077521 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.807508e-09 full relative: 4.807508e-09
+PROF_SECTIONS: fine_iter=2790.8ms vcycle=2546.5ms n_vcycles=36 coarse_solve=1289.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=307.9ms halo_wait=77.8ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.036043945 sec
+lattice set whole time:3.036894287 sec
+lattice set whole time:3.059194580 sec
+lattice set whole time:3.064391113 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.846934 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080087 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.337146e-09 full relative: 4.337146e-09
+PROF_SECTIONS: fine_iter=2803.0ms vcycle=2551.0ms n_vcycles=35 coarse_solve=1272.4ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=301.6ms halo_wait=75.0ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.051247559 sec
+lattice set whole time:3.051439697 sec
+lattice set whole time:3.074184082 sec
+lattice set whole time:3.077159912 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.756839 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077513 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.393865e-09 full relative: 5.393865e-09
+PROF_SECTIONS: fine_iter=2713.0ms vcycle=2473.9ms n_vcycles=35 coarse_solve=1256.4ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=294.5ms halo_wait=80.2ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.958364014 sec
+lattice set whole time:2.959451660 sec
+lattice set whole time:2.980972656 sec
+lattice set whole time:2.986002686 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.826204 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079473 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.615376e-09 full relative: 4.615376e-09
+PROF_SECTIONS: fine_iter=2781.6ms vcycle=2534.7ms n_vcycles=35 coarse_solve=1283.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=297.2ms halo_wait=89.1ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.028656982 sec
+lattice set whole time:3.029670898 sec
+lattice set whole time:3.050945313 sec
+lattice set whole time:3.055697754 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=32] seconds=36.648424
+PYQCU_REF_MEM stage=after_solve[tsrc=32] free=8677072896 total=17163091968
+PYQCU_REF_SOLVE tsrc=32 seconds=36.648424 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=per_call_applyCloverMultigridQcu iterations=[35, 35, 35, 36, 37, 36, 36, 36, 36, 35, 35, 35] relative_residual=[5.098317e-09, 4.483564e-09, 5.120945e-09, 4.005791e-09, 4.725335e-09, 3.905752e-09, 3.669633e-09, 5.384106e-09, 4.807508e-09, 4.337146e-09, 5.393865e-09, 4.615376e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=32] seconds=0.005816
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=32] seconds=1.533813
+PYQCU::HUZC_PION_C2: tsrc=32 solve=36.6484s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=32] free=8677072896 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=48] free=8677072896 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.761669 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077659 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.556891e-09 full relative: 3.556891e-09
+PROF_SECTIONS: fine_iter=2718.1ms vcycle=2478.9ms n_vcycles=35 coarse_solve=1249.8ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=295.1ms halo_wait=79.9ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.960647949 sec
+lattice set whole time:2.964510254 sec
+lattice set whole time:2.985789795 sec
+lattice set whole time:2.987299805 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 3.165904 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.089214 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.021037e-09 full relative: 4.021037e-09
+PROF_SECTIONS: fine_iter=3122.5ms vcycle=2845.6ms n_vcycles=35 coarse_solve=1250.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=60.0ms halo_wait=243.5ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.368739502 sec
+lattice set whole time:3.384075684 sec
+lattice set whole time:3.375615234 sec
+lattice set whole time:3.398897217 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 36
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.918593 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079866 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.922048e-09 full relative: 4.922048e-09
+PROF_SECTIONS: fine_iter=2875.2ms vcycle=2615.0ms n_vcycles=36 coarse_solve=1311.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=297.7ms halo_wait=99.0ms coarse_iters=288 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1880 mpi_pair_reductions=1880 mpi_scalar_reductions=0 mpi_real_reductions=41 mpi_allreduce_calls=1921 mpi_unmodified_pair_reductions=186 mpi_candidate_logical_reductions=1694 mpi_candidate_pair_reductions=1694 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1692 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=372
+lattice set whole time:3.130819824 sec
+lattice set whole time:3.121163330 sec
+lattice set whole time:3.143304443 sec
+lattice set whole time:3.161118896 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.836824 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.079781 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 3.942232e-09 full relative: 3.942232e-09
+PROF_SECTIONS: fine_iter=2792.3ms vcycle=2535.8ms n_vcycles=35 coarse_solve=1275.0ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=289.6ms halo_wait=97.8ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.042059570 sec
+lattice set whole time:3.043484375 sec
+lattice set whole time:3.066043945 sec
+lattice set whole time:3.069800293 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.736587 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.076970 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.705370e-09 full relative: 4.705370e-09
+PROF_SECTIONS: fine_iter=2693.9ms vcycle=2454.3ms n_vcycles=35 coarse_solve=1234.3ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=281.5ms halo_wait=76.7ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.938352051 sec
+lattice set whole time:2.940102295 sec
+lattice set whole time:2.963068115 sec
+lattice set whole time:2.963673096 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.683376 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077631 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.320793e-09 full relative: 4.320793e-09
+PROF_SECTIONS: fine_iter=2639.5ms vcycle=2404.7ms n_vcycles=34 coarse_solve=1207.9ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=278.4ms halo_wait=78.4ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.884075684 sec
+lattice set whole time:2.889026123 sec
+lattice set whole time:2.909606445 sec
+lattice set whole time:2.911545654 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.860808 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080476 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.677776e-09 full relative: 4.677776e-09
+PROF_SECTIONS: fine_iter=2816.7ms vcycle=2565.3ms n_vcycles=35 coarse_solve=1286.7ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=313.7ms halo_wait=80.1ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.062863037 sec
+lattice set whole time:3.064491211 sec
+lattice set whole time:3.087417480 sec
+lattice set whole time:3.088559570 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.773268 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078006 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.516509e-09 full relative: 4.516509e-09
+PROF_SECTIONS: fine_iter=2730.2ms vcycle=2485.3ms n_vcycles=35 coarse_solve=1249.1ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=296.3ms halo_wait=75.7ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.976600098 sec
+lattice set whole time:2.975983398 sec
+lattice set whole time:2.998068115 sec
+lattice set whole time:3.005231934 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.759498 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077617 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.640473e-09 full relative: 4.640473e-09
+PROF_SECTIONS: fine_iter=2716.6ms vcycle=2477.3ms n_vcycles=35 coarse_solve=1252.0ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=291.1ms halo_wait=87.8ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.960857422 sec
+lattice set whole time:2.962580078 sec
+lattice set whole time:2.983350830 sec
+lattice set whole time:2.988952393 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 34
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.700174 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.078104 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 5.384889e-09 full relative: 5.384889e-09
+PROF_SECTIONS: fine_iter=2655.5ms vcycle=2421.5ms n_vcycles=34 coarse_solve=1222.2ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=287.8ms halo_wait=78.2ms coarse_iters=272 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1775 mpi_pair_reductions=1775 mpi_scalar_reductions=0 mpi_real_reductions=39 mpi_allreduce_calls=1814 mpi_unmodified_pair_reductions=175 mpi_candidate_logical_reductions=1600 mpi_candidate_pair_reductions=1600 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1598 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=350
+lattice set whole time:2.902287598 sec
+lattice set whole time:2.906012451 sec
+lattice set whole time:2.932530029 sec
+lattice set whole time:2.929428955 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.763391 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.077657 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.080775e-09 full relative: 4.080775e-09
+PROF_SECTIONS: fine_iter=2718.0ms vcycle=2476.3ms n_vcycles=35 coarse_solve=1238.3ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=287.9ms halo_wait=80.9ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:2.967002930 sec
+lattice set whole time:2.969073486 sec
+lattice set whole time:2.991533203 sec
+lattice set whole time:2.994755371 sec
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU::SOLVER::MULTIGRID::
+ FGMRES Performance:
+PYQCU::SOLVER::MULTIGRID::
+ Total FGMRES iters: 35
+PYQCU::SOLVER::MULTIGRID::
+ Total time: 2.846581 s
+PYQCU::SOLVER::MULTIGRID::
+ Avg per iter: 0.080068 s
+PYQCU::SOLVER::MULTIGRID::
+ Final res: 4.604660e-09 full relative: 4.604660e-09
+PROF_SECTIONS: fine_iter=2802.4ms vcycle=2551.5ms n_vcycles=35 coarse_solve=1281.6ms coarse_vec=0.0ms coarse_dslash=0.0ms coarse_halo=0.0ms halo_pack=294.6ms halo_wait=85.6ms coarse_iters=280 single_checks=0 pair_checks=0 mpi_logical_complex_reductions=1827 mpi_pair_reductions=1827 mpi_scalar_reductions=0 mpi_real_reductions=40 mpi_allreduce_calls=1867 mpi_unmodified_pair_reductions=180 mpi_candidate_logical_reductions=1647 mpi_candidate_pair_reductions=1647 mpi_candidate_scalar_reductions=0 mpi_pair_fine_dot_host=2 mpi_pair_coarse_dot_slot=0 mpi_pair_coarse_dot_host=0 mpi_pair_dot_coarse=0 mpi_pair_mixed_dot_host=1645 mpi_fused_dot_pair_reductions=0 mpi_explicit_reduction_barriers=360
+lattice set whole time:3.046872070 sec
+lattice set whole time:3.049086670 sec
+lattice set whole time:3.070834229 sec
+lattice set whole time:3.074078369 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=48] seconds=36.620995
+PYQCU_REF_MEM stage=after_solve[tsrc=48] free=8677072896 total=17163091968
+PYQCU_REF_SOLVE tsrc=48 seconds=36.620995 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=per_call_applyCloverMultigridQcu iterations=[35, 35, 36, 35, 35, 34, 35, 35, 35, 34, 35, 35] relative_residual=[3.556891e-09, 4.021037e-09, 4.922048e-09, 3.942232e-09, 4.70537e-09, 4.320793e-09, 4.677776e-09, 4.516509e-09, 4.640473e-09, 5.384889e-09, 4.080775e-09, 4.60466e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=48] seconds=0.006394
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=48] seconds=1.531591
+PYQCU::HUZC_PION_C2: tsrc=48 solve=36.6210s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=48] free=8677072896 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000172
+PYQCU_REF_MEM stage=after_mrhs_end free=8677072896 total=17163091968
+SAVED /work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_mg_new_b1/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.013832
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "coarse_c64": "1", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 20], "dtype": "c128", "fine64": "1", "grid": [1, 1, 1, 2], "host": "c06r2n07", "lattice": [24, 24, 24, 64], "levels": 2, "local_shape": [24, 24, 24, 32], "mass": -0.277, "mg_grid": [4, 4, 4, 4], "mom": 0, "mpi_size": 2, "mrhs_batch": 1, "mu_post": 10, "mu_pre": 0, "outer": "fgmres", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "solver": "multigrid", "stages": [{"seconds": 1.5499488320201635, "stage": "gauge_load"}, {"seconds": 0.3651548130437732, "stage": "stout_smear"}, {"seconds": 0.03062862902879715, "stage": "gamma_phase_setup"}, {"seconds": 93.36995710153133, "stage": "mrhs_init"}, {"seconds": 0.007221694104373455, "stage": "qcu_tune"}, {"seconds": 36.08848616294563, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.005920424126088619, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.541014120914042, "stage": "contraction[tsrc=0]"}, {"seconds": 37.030756533145905, "stage": "mrhs_solve[tsrc=16]"}, {"seconds": 0.0056749433279037476, "stage": "propagator_assemble[tsrc=16]"}, {"seconds": 1.5324353771284223, "stage": "contraction[tsrc=16]"}, {"seconds": 36.64842432644218, "stage": "mrhs_solve[tsrc=32]"}, {"seconds": 0.005816499702632427, "stage": "propagator_assemble[tsrc=32]"}, {"seconds": 1.533813113346696, "stage": "contraction[tsrc=32]"}, {"seconds": 36.620994893833995, "stage": "mrhs_solve[tsrc=48]"}, {"seconds": 0.0063942354172468185, "stage": "propagator_assemble[tsrc=48]"}, {"seconds": 1.531591203995049, "stage": "contraction[tsrc=48]"}, {"seconds": 0.00017156824469566345, "stage": "mrhs_end"}, {"seconds": 0.01383186038583517, "stage": "pickle_save"}], "t_list": [0, 16, 32, 48], "total_seconds": 252.92182920593768, "tune_cached": true, "tune_searched": false, "tune_winner": "fgmres-mu10"}
+HUZC_L24_QCU_RC=0 out=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/data/refer_runs/huzc/L24/qcu_mg_new_b1 log=/work/home/ac9rhm6bgh/PyQCU/.claude/worktrees/tune-solver-csv-names/refer/huzc/runs/huzc_L24_qcu_mg_new_b1.log

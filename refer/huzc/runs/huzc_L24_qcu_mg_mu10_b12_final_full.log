@@ -1,0 +1,2036 @@
+=== quick MG L24 t0 host=c10r3n01 job=76267917 date=2026-12-21T10:51:08+0800 ===
+=== libs cuda=1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96 ===
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=1.232211
+lattice set whole time:0.177599014 sec
+lattice set whole time:0.177926910 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.251413
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.032535
+PYQCU_REF_MEM stage=after_gauge free=15292399616 total=17163091968
+lattice set whole time:0.146491730 sec
+lattice set whole time:0.150002380 sec
+lattice set whole time:0.130170120 sec
+lattice set whole time:0.130235657 sec
+##RANK:1##LOOP:32##Residual(norm2):(332.165,-1.02176e-09i)##Relative(norm2):9.3917e-05
+##RANK:0##LOOP:32##Residual(norm2):(332.165,-1.02176e-09i)##Relative(norm2):9.3917e-05
+##RANK:0##LOOP:21##Residual(norm2):(319.568,-1.34838e-09i)##Relative(norm2):9.02796e-05
+##RANK:1##LOOP:21##Residual(norm2):(319.568,-1.34838e-09i)##Relative(norm2):9.02796e-05
+##RANK:1##LOOP:24##Residual(norm2):(323.09,-1.1748e-09i)##Relative(norm2):9.13022e-05
+##RANK:0##LOOP:24##Residual(norm2):(323.09,-1.1748e-09i)##Relative(norm2):9.13022e-05
+##RANK:1##LOOP:32##Residual(norm2):(255.758,-1.11991e-09i)##Relative(norm2):7.22962e-05
+##RANK:0##LOOP:32##Residual(norm2):(255.758,-1.11991e-09i)##Relative(norm2):7.22962e-05
+##RANK:1##LOOP:32##Residual(norm2):(346.318,-6.41262e-10i)##Relative(norm2):9.78833e-05
+##RANK:0##LOOP:32##Residual(norm2):(346.318,-6.41262e-10i)##Relative(norm2):9.78833e-05
+##RANK:1##LOOP:20##Residual(norm2):(352.964,3.2594e-09i)##Relative(norm2):9.97161e-05
+##RANK:0##LOOP:20##Residual(norm2):(352.964,3.2594e-09i)##Relative(norm2):9.97161e-05
+##RANK:1##LOOP:49##Residual(norm2):(315.646,4.01989e-09i)##Relative(norm2):8.9278e-05
+##RANK:0##LOOP:49##Residual(norm2):(315.646,4.01989e-09i)##Relative(norm2):8.9278e-05
+##RANK:1##LOOP:26##Residual(norm2):(218.321,1.40914e-09i)##Relative(norm2):6.17297e-05
+##RANK:0##LOOP:26##Residual(norm2):(218.321,1.40914e-09i)##Relative(norm2):6.17297e-05
+##RANK:1##LOOP:27##Residual(norm2):(247.092,-3.55107e-09i)##Relative(norm2):6.98119e-05
+##RANK:0##LOOP:27##Residual(norm2):(247.092,-3.55107e-09i)##Relative(norm2):6.98119e-05
+##RANK:1##LOOP:25##Residual(norm2):(326.961,3.85416e-10i)##Relative(norm2):9.23595e-05
+##RANK:0##LOOP:25##Residual(norm2):(326.961,3.85416e-10i)##Relative(norm2):9.23595e-05
+##RANK:1##LOOP:27##Residual(norm2):(341.792,-4.11798e-10i)##Relative(norm2):9.6551e-05
+##RANK:0##LOOP:27##Residual(norm2):(341.792,-4.11798e-10i)##Relative(norm2):9.6551e-05
+##RANK:1##LOOP:35##Residual(norm2):(305.81,-4.68782e-10i)##Relative(norm2):8.64177e-05
+##RANK:0##LOOP:35##Residual(norm2):(305.81,-4.68782e-10i)##Relative(norm2):8.64177e-05
+##RANK:1##LOOP:26##Residual(norm2):(348.875,1.77258e-10i)##Relative(norm2):9.85817e-05
+##RANK:0##LOOP:26##Residual(norm2):(348.875,1.77258e-10i)##Relative(norm2):9.85817e-05
+##RANK:1##LOOP:21##Residual(norm2):(333.578,2.78643e-09i)##Relative(norm2):9.43506e-05
+##RANK:0##LOOP:21##Residual(norm2):(333.578,2.78643e-09i)##Relative(norm2):9.43506e-05
+##RANK:1##LOOP:27##Residual(norm2):(223.824,-1.18052e-09i)##Relative(norm2):6.32271e-05
+##RANK:0##LOOP:27##Residual(norm2):(223.824,-1.18052e-09i)##Relative(norm2):6.32271e-05
+##RANK:1##LOOP:22##Residual(norm2):(343.368,3.26687e-09i)##Relative(norm2):9.70019e-05
+##RANK:0##LOOP:22##Residual(norm2):(343.368,3.26687e-09i)##Relative(norm2):9.70019e-05
+##RANK:1##LOOP:28##Residual(norm2):(311.427,-8.33763e-10i)##Relative(norm2):8.80336e-05
+##RANK:0##LOOP:28##Residual(norm2):(311.427,-8.33763e-10i)##Relative(norm2):8.80336e-05
+##RANK:1##LOOP:33##Residual(norm2):(317.858,-3.49941e-09i)##Relative(norm2):8.9908e-05
+##RANK:0##LOOP:33##Residual(norm2):(317.858,-3.49941e-09i)##Relative(norm2):8.9908e-05
+##RANK:1##LOOP:21##Residual(norm2):(301.813,-1.97014e-10i)##Relative(norm2):8.52157e-05
+##RANK:0##LOOP:21##Residual(norm2):(301.813,-1.97014e-10i)##Relative(norm2):8.52157e-05
+##RANK:1##LOOP:40##Residual(norm2):(178.339,1.66063e-09i)##Relative(norm2):5.03957e-05
+##RANK:0##LOOP:40##Residual(norm2):(178.339,1.66063e-09i)##Relative(norm2):5.03957e-05
+##RANK:1##LOOP:207##Residual(norm2):(0.155246,4.53904e-13i)##Relative(norm2):8.98416e-05
+##RANK:0##LOOP:207##Residual(norm2):(0.155246,4.53904e-13i)##Relative(norm2):8.98416e-05
+##RANK:1##LOOP:192##Residual(norm2):(0.168221,5.14108e-13i)##Relative(norm2):9.73499e-05
+##RANK:0##LOOP:192##Residual(norm2):(0.168221,5.14108e-13i)##Relative(norm2):9.73499e-05
+##RANK:1##LOOP:201##Residual(norm2):(0.158189,-1.63632e-12i)##Relative(norm2):9.15444e-05
+##RANK:0##LOOP:201##Residual(norm2):(0.158189,-1.63632e-12i)##Relative(norm2):9.15444e-05
+##RANK:1##LOOP:181##Residual(norm2):(0.153895,3.07239e-13i)##Relative(norm2):8.90595e-05
+##RANK:0##LOOP:181##Residual(norm2):(0.153895,3.07239e-13i)##Relative(norm2):8.90595e-05
+##RANK:0##LOOP:199##Residual(norm2):(0.096581,-3.71758e-13i)##Relative(norm2):5.58918e-05
+##RANK:1##LOOP:199##Residual(norm2):(0.096581,-3.71758e-13i)##Relative(norm2):5.58918e-05
+##RANK:1##LOOP:186##Residual(norm2):(0.167002,-8.05691e-13i)##Relative(norm2):9.66449e-05
+##RANK:0##LOOP:186##Residual(norm2):(0.167002,-8.05691e-13i)##Relative(norm2):9.66449e-05
+##RANK:0##LOOP:297##Residual(norm2):(0.121726,-1.61573e-12i)##Relative(norm2):7.04434e-05
+##RANK:1##LOOP:297##Residual(norm2):(0.121726,-1.61573e-12i)##Relative(norm2):7.04434e-05
+##RANK:0##LOOP:215##Residual(norm2):(0.122655,-4.27977e-13i)##Relative(norm2):7.09807e-05
+##RANK:1##LOOP:215##Residual(norm2):(0.122655,-4.27977e-13i)##Relative(norm2):7.09807e-05
+##RANK:0##LOOP:240##Residual(norm2):(0.0915408,5.43613e-13i)##Relative(norm2):5.2975e-05
+##RANK:1##LOOP:240##Residual(norm2):(0.0915408,5.43613e-13i)##Relative(norm2):5.2975e-05
+##RANK:0##LOOP:231##Residual(norm2):(0.117119,2.31095e-13i)##Relative(norm2):6.77774e-05
+##RANK:1##LOOP:231##Residual(norm2):(0.117119,2.31095e-13i)##Relative(norm2):6.77774e-05
+##RANK:0##LOOP:226##Residual(norm2):(0.112371,-1.98972e-13i)##Relative(norm2):6.50298e-05
+##RANK:1##LOOP:226##Residual(norm2):(0.112371,-1.98972e-13i)##Relative(norm2):6.50298e-05
+##RANK:0##LOOP:208##Residual(norm2):(0.133605,9.32323e-13i)##Relative(norm2):7.73177e-05
+##RANK:1##LOOP:208##Residual(norm2):(0.133605,9.32323e-13i)##Relative(norm2):7.73177e-05
+##RANK:0##LOOP:194##Residual(norm2):(0.170243,-9.23437e-13i)##Relative(norm2):9.85204e-05
+##RANK:1##LOOP:194##Residual(norm2):(0.170243,-9.23437e-13i)##Relative(norm2):9.85204e-05
+##RANK:1##LOOP:186##Residual(norm2):(0.157762,-8.75068e-13i)##Relative(norm2):9.12975e-05
+##RANK:0##LOOP:186##Residual(norm2):(0.157762,-8.75068e-13i)##Relative(norm2):9.12975e-05
+##RANK:1##LOOP:204##Residual(norm2):(0.122282,-8.53373e-13i)##Relative(norm2):7.07649e-05
+##RANK:0##LOOP:204##Residual(norm2):(0.122282,-8.53373e-13i)##Relative(norm2):7.07649e-05
+##RANK:1##LOOP:184##Residual(norm2):(0.168747,-2.78664e-12i)##Relative(norm2):9.76548e-05
+##RANK:0##LOOP:184##Residual(norm2):(0.168747,-2.78664e-12i)##Relative(norm2):9.76548e-05
+##RANK:0##LOOP:181##Residual(norm2):(0.166962,-1.62401e-12i)##Relative(norm2):9.66216e-05
+##RANK:1##LOOP:181##Residual(norm2):(0.166962,-1.62401e-12i)##Relative(norm2):9.66216e-05
+##RANK:0##LOOP:212##Residual(norm2):(0.156824,2.59514e-12i)##Relative(norm2):9.07548e-05
+##RANK:1##LOOP:212##Residual(norm2):(0.156824,2.59514e-12i)##Relative(norm2):9.07548e-05
+##RANK:0##LOOP:162##Residual(norm2):(0.167582,-8.26315e-14i)##Relative(norm2):9.69803e-05
+##RANK:1##LOOP:162##Residual(norm2):(0.167582,-8.26315e-14i)##Relative(norm2):9.69803e-05
+##RANK:0##LOOP:227##Residual(norm2):(0.16479,-2.89178e-12i)##Relative(norm2):9.53643e-05
+##RANK:1##LOOP:227##Residual(norm2):(0.16479,-2.89178e-12i)##Relative(norm2):9.53643e-05
+##RANK:0##LOOP:274##Residual(norm2):(0.164191,-3.665e-13i)##Relative(norm2):9.50182e-05
+##RANK:1##LOOP:274##Residual(norm2):(0.164191,-3.665e-13i)##Relative(norm2):9.50182e-05
+##RANK:0##LOOP:251##Residual(norm2):(0.171242,1.82215e-12i)##Relative(norm2):9.90985e-05
+##RANK:1##LOOP:251##Residual(norm2):(0.171242,1.82215e-12i)##Relative(norm2):9.90985e-05
+##RANK:0##LOOP:262##Residual(norm2):(0.170712,-1.66907e-12i)##Relative(norm2):9.87917e-05
+##RANK:1##LOOP:262##Residual(norm2):(0.170712,-1.66907e-12i)##Relative(norm2):9.87917e-05
+##RANK:1##LOOP:245##Residual(norm2):(0.166798,2.40373e-12i)##Relative(norm2):9.65268e-05
+##RANK:0##LOOP:245##Residual(norm2):(0.166798,2.40373e-12i)##Relative(norm2):9.65268e-05
+##RANK:0##LOOP:258##Residual(norm2):(0.137241,2.76309e-12i)##Relative(norm2):7.94216e-05
+##RANK:1##LOOP:258##Residual(norm2):(0.137241,2.76309e-12i)##Relative(norm2):7.94216e-05
+##RANK:0##LOOP:236##Residual(norm2):(0.150737,-8.08839e-13i)##Relative(norm2):8.72318e-05
+##RANK:1##LOOP:236##Residual(norm2):(0.150737,-8.08839e-13i)##Relative(norm2):8.72318e-05
+##RANK:0##LOOP:265##Residual(norm2):(0.160437,5.89423e-13i)##Relative(norm2):9.28456e-05
+##RANK:1##LOOP:265##Residual(norm2):(0.160437,5.89423e-13i)##Relative(norm2):9.28456e-05
+##RANK:0##LOOP:243##Residual(norm2):(0.147012,1.58329e-12i)##Relative(norm2):8.50766e-05
+##RANK:1##LOOP:243##Residual(norm2):(0.147012,1.58329e-12i)##Relative(norm2):8.50766e-05
+##RANK:1##LOOP:296##Residual(norm2):(0.15677,8.20192e-12i)##Relative(norm2):9.07231e-05
+##RANK:0##LOOP:296##Residual(norm2):(0.15677,8.20192e-12i)##Relative(norm2):9.07231e-05
+##RANK:1##LOOP:242##Residual(norm2):(0.149038,-4.19031e-12i)##Relative(norm2):8.62487e-05
+##RANK:0##LOOP:242##Residual(norm2):(0.149038,-4.19031e-12i)##Relative(norm2):8.62487e-05
+##RANK:0##LOOP:217##Residual(norm2):(0.147486,-1.70115e-14i)##Relative(norm2):8.53507e-05
+##RANK:1##LOOP:217##Residual(norm2):(0.147486,-1.70115e-14i)##Relative(norm2):8.53507e-05
+##RANK:1##LOOP:207##Residual(norm2):(0.165528,1.2369e-12i)##Relative(norm2):9.57916e-05
+##RANK:0##LOOP:207##Residual(norm2):(0.165528,1.2369e-12i)##Relative(norm2):9.57916e-05
+##RANK:1##LOOP:202##Residual(norm2):(0.171355,-8.63048e-13i)##Relative(norm2):9.91636e-05
+##RANK:0##LOOP:202##Residual(norm2):(0.171355,-8.63048e-13i)##Relative(norm2):9.91636e-05
+##RANK:1##LOOP:215##Residual(norm2):(0.151249,-8.12409e-13i)##Relative(norm2):8.75286e-05
+##RANK:0##LOOP:215##Residual(norm2):(0.151249,-8.12409e-13i)##Relative(norm2):8.75286e-05
+##RANK:0##LOOP:185##Residual(norm2):(0.143738,2.22986e-12i)##Relative(norm2):8.31816e-05
+##RANK:1##LOOP:185##Residual(norm2):(0.143738,2.22986e-12i)##Relative(norm2):8.31816e-05
+##RANK:1##LOOP:211##Residual(norm2):(0.172523,-2.4348e-12i)##Relative(norm2):9.98396e-05
+##RANK:0##LOOP:211##Residual(norm2):(0.172523,-2.4348e-12i)##Relative(norm2):9.98396e-05
+##RANK:0##LOOP:211##Residual(norm2):(0.14331,2.20415e-13i)##Relative(norm2):8.29342e-05
+##RANK:1##LOOP:211##Residual(norm2):(0.14331,2.20415e-13i)##Relative(norm2):8.29342e-05
+##RANK:0##LOOP:232##Residual(norm2):(0.0850839,-4.89042e-13i)##Relative(norm2):4.92383e-05
+##RANK:1##LOOP:232##Residual(norm2):(0.0850839,-4.89042e-13i)##Relative(norm2):4.92383e-05
+##RANK:0##LOOP:284##Residual(norm2):(0.124998,-4.36634e-13i)##Relative(norm2):7.23366e-05
+##RANK:1##LOOP:284##Residual(norm2):(0.124998,-4.36634e-13i)##Relative(norm2):7.23366e-05
+##RANK:0##LOOP:218##Residual(norm2):(0.159554,7.14433e-13i)##Relative(norm2):9.23347e-05
+##RANK:1##LOOP:218##Residual(norm2):(0.159554,7.14433e-13i)##Relative(norm2):9.23347e-05
+lattice set whole time:68.184054687 sec
+lattice set whole time:68.186156250 sec
+lattice set whole time:17.693921875 sec
+lattice set whole time:17.749789062 sec
+lattice set whole time:0.270243866 sec
+lattice set whole time:0.210500717 sec
+lattice set whole time:0.212775223 sec
+lattice set whole time:0.211790482 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=92.899075
+PYQCU_REF_MEM stage=after_mrhs_init free=8792145920 total=17163091968
+PYQCU_REF_MEM stage=after_tune free=8792145920 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=0] free=8792145920 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=52.3 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=95.9 dslash=29.5 dots=65.3 vec=0.9 other=0.1
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=96.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=264.1 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.798012e-02 snext=4.866596e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=85.1 dslash=20.9 dots=63.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=85.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=469.9 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.148435e-02 snext=1.741548e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.7 dslash=3.4 dots=70.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=665.9 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.438352e-02 snext=7.956205e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=864.5 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.384177e-03 snext=4.084537e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1066.3 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.064552e-03 snext=2.248296e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1267.3 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.392265e-03 snext=1.323275e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.5 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1472.1 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.449136e-03 snext=8.015853e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1677.0 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=9.064704e-04 snext=5.014116e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.6 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1881.8 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.742030e-04 snext=3.176188e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.6 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2090.5 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.641890e-04 snext=2.014501e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2118.1 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=3.641890e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2317.5 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.593624e-04 snext=1.434656e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2514.2 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.610759e-04 snext=8.909870e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.6 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2713.2 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=9.743060e-05 snext=5.389347e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2911.7 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=6.052023e-05 snext=3.347660e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3111.5 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.883098e-05 snext=2.147925e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3313.4 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.512138e-05 snext=1.389582e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.6 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3516.1 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.614993e-05 snext=8.933288e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.6 dslash=3.6 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3721.6 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.037293e-05 snext=5.737757e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.5 dslash=3.4 dots=75.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3929.8 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=6.730446e-06 snext=3.722928e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4138.0 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.315341e-06 snext=2.387019e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4165.9 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=4.315341e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.7 dslash=3.4 dots=75.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4368.7 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.101497e-06 snext=1.715585e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4564.8 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.973044e-06 snext=1.091384e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4763.6 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.175043e-06 snext=6.499719e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4963.5 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.399876e-07 snext=4.093221e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5164.9 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.623854e-07 snext=2.557672e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=4.1 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5367.1 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.940634e-07 snext=1.626604e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=4.1 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5570.2 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.878126e-07 snext=1.038880e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=4.3 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5776.1 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.180147e-07 snext=6.527953e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.3 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5983.3 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=7.280367e-08 snext=4.027115e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=4.0 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6190.0 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.426979e-08 snext=2.448771e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6217.2 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=4.426979e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6417.1 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.248758e-08 snext=1.797041e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6614.5 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.974731e-08 snext=1.092317e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6811.2 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.201766e-08 snext=6.647537e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.4 dslash=4.3 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=7013.1 active=3 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.407806e-09 snext=4.097607e-09
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=46.8 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=81.3 dslash=10.7 dots=69.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=81.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=244.0 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.817137e-02 snext=4.917635e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=440.0 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.197298e-02 snext=1.783248e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.7 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=639.7 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.495423e-02 snext=8.340511e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=839.4 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.638264e-03 snext=4.260135e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1039.4 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.126392e-03 snext=2.301437e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.3 dslash=3.4 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1243.2 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.372583e-03 snext=1.323275e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.8 dslash=3.4 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1445.7 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.425061e-03 snext=7.948077e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=4.2 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1650.5 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=8.699536e-04 snext=4.852044e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1856.2 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.448779e-04 snext=3.038980e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2065.9 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.485344e-04 snext=1.943902e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2093.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=3.485344e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2292.3 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.375372e-04 snext=1.324830e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.2 dslash=3.4 dots=76.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2492.7 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.433722e-04 snext=7.996383e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2689.4 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=8.964144e-05 snext=4.999626e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2889.0 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=5.638895e-05 snext=3.145015e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.8 dslash=4.1 dots=74.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3092.5 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.680443e-05 snext=2.052716e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3293.9 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.384250e-05 snext=1.329782e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3496.8 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.540970e-05 snext=8.594542e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=4.2 dots=70.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3701.5 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.006660e-05 snext=5.614503e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=4.7 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3908.3 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=6.372255e-06 snext=3.554036e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=89.4 dslash=3.6 dots=85.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=89.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4128.9 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.020034e-06 snext=2.242118e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4156.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=4.020034e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.2 dslash=3.4 dots=75.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4358.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.201433e-06 snext=1.785555e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.5 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4555.6 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.977184e-06 snext=1.102747e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4752.0 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.253142e-06 snext=6.989222e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4950.2 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.632278e-07 snext=4.256796e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.4 dots=74.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5152.8 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.708472e-07 snext=2.626084e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.9 dslash=3.3 dots=74.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5356.9 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.951254e-07 snext=1.646020e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=4.0 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5560.1 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.909608e-07 snext=1.065057e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5765.3 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.250542e-07 snext=6.974721e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.5 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5970.7 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.082840e-08 snext=4.508091e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.4 dslash=3.4 dots=75.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6181.5 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.162590e-08 snext=2.879362e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6209.4 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=5.162590e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6409.0 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.525850e-08 snext=1.966494e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.1 dslash=3.4 dots=70.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6603.6 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.186620e-08 snext=1.219557e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.4 dots=74.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6803.7 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.379806e-08 snext=7.695673e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.8 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=7005.2 active=3 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.621171e-09 snext=4.808338e-09
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=45.1 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=7.2 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=237.3 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.423477e-02 snext=4.579070e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.6 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=435.4 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.979850e-02 snext=1.619870e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.5 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=632.3 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.425805e-02 snext=7.750791e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.3 dslash=3.6 dots=70.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=830.3 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.617729e-03 snext=4.141059e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.3 dslash=3.4 dots=76.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1034.5 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.321704e-03 snext=2.349313e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.6 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1237.1 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.521505e-03 snext=1.370710e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.9 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1441.0 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.496052e-03 snext=8.132659e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1648.5 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=9.035710e-04 snext=4.911885e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.8 dslash=3.5 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1853.6 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.531251e-04 snext=3.006832e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=4.0 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2061.5 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.420570e-04 snext=1.859449e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2088.8 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=3.420570e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2287.1 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.298549e-04 snext=1.249509e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2494.0 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.399415e-04 snext=7.607334e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2690.8 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=8.751565e-05 snext=4.757421e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2892.7 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=5.709754e-05 snext=3.103868e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3094.6 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.719607e-05 snext=2.022008e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=4.4 dots=70.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3296.3 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.371696e-05 snext=1.289273e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3499.3 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.531462e-05 snext=8.325150e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.3 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3704.1 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=9.976805e-06 snext=5.423471e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.7 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3909.8 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=6.585186e-06 snext=3.579760e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.3 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4117.6 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.268741e-06 snext=2.320522e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4145.0 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=4.268741e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.3 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4344.3 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.842057e-06 snext=2.088573e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4541.1 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.742927e-06 snext=1.491077e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.9 dslash=3.4 dots=74.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4740.9 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.749257e-06 snext=9.509101e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4939.1 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.094049e-06 snext=5.947339e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5139.8 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.812252e-07 snext=3.703195e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5342.9 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.216154e-07 snext=2.291935e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.2 dslash=3.4 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5547.7 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.629430e-07 snext=1.429379e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.5 dslash=3.6 dots=70.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5750.3 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.643013e-07 snext=8.931550e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=4.2 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5955.9 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.005405e-07 snext=5.465464e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6163.4 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.410790e-08 snext=3.484957e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6190.4 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=6.410790e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6390.9 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.648362e-08 snext=2.526887e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.5 dslash=4.1 dots=70.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6586.1 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.865918e-08 snext=1.557936e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6785.2 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.785570e-08 snext=9.706500e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6986.4 active=3 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.144422e-08 snext=6.221168e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7187.2 active=1 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=7.209259e-09 snext=3.919011e-09
+lattice set whole time:21.622441406 sec
+lattice set whole time:21.631570312 sec
+lattice set whole time:21.646933594 sec
+lattice set whole time:21.656324219 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=21.657598
+PYQCU_REF_MEM stage=after_solve[tsrc=0] free=8048529408 total=17163091968
+PYQCU_REF_SOLVE tsrc=0 seconds=21.657598 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched native_group_solver=persistent_LatticeCloverMultigrid_fused_batch source_seconds=[1.769948, 1.769948, 1.769948, 1.769948, 1.767511, 1.767511, 1.767511, 1.767511, 1.813498, 1.813498, 1.813498, 1.813498] iterations=[34, 33, 34, 34, 34, 34, 33, 34, 35, 34, 33, 34] relative_residual=[4.0976072142449164e-09, 4.377850563682239e-09, 5.021321275904949e-09, 4.9507420733705585e-09, 4.808337639112062e-09, 4.3722458470312e-09, 4.730977632485107e-09, 5.158420788990852e-09, 3.919011138722001e-09, 4.9399218819096765e-09, 5.0479733524056395e-09, 4.14819582957092e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.005899
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.510003
+PYQCU::HUZC_PION_C2: tsrc=0 solve=21.6576s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=0] free=8614633472 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=16] free=8614633472 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=38.7 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=89.8 dslash=21.9 dots=67.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=90.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=243.2 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.897605e-02 snext=4.785038e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=89.2 dslash=21.2 dots=67.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=89.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=453.3 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.351809e-02 snext=1.802568e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.8 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=650.9 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.657527e-02 snext=8.914004e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=849.4 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.389138e-03 snext=5.049379e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1052.1 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.733034e-03 snext=3.083165e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1255.0 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.610303e-03 snext=1.941583e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1458.1 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.274434e-03 snext=1.223167e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1663.4 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.448651e-03 snext=7.790694e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.7 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1869.9 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=9.311526e-04 snext=5.007640e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.9 dslash=3.4 dots=74.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2079.9 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.882114e-04 snext=3.163338e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2107.2 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=5.882114e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2308.4 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.891586e-04 snext=2.092854e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.7 dslash=3.4 dots=70.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2502.3 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.408509e-04 snext=1.295271e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2702.0 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.556484e-04 snext=8.370605e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.5 dots=73.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2902.2 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.897939e-05 snext=5.323007e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3101.3 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.395522e-05 snext=3.439444e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.2 dslash=3.4 dots=76.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3306.9 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.079860e-05 snext=2.194106e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.7 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3510.9 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.591005e-05 snext=1.393415e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3714.8 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.650746e-05 snext=8.877535e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3921.9 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.064344e-05 snext=5.723928e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4128.4 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.807251e-06 snext=3.660868e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4155.8 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=6.807251e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4355.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.520561e-06 snext=2.431110e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.3 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4552.4 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.811430e-06 snext=1.511957e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4750.2 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.832886e-06 snext=9.857067e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.6 dslash=3.4 dots=73.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4950.8 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.164291e-06 snext=6.261436e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5152.5 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=7.329093e-07 snext=3.941509e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5355.1 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.569052e-07 snext=2.457188e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5559.5 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.906395e-07 snext=1.563029e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.2 dslash=3.4 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5765.9 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.822177e-07 snext=9.799475e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=4.2 dots=71.9 vec=0.8 other=0.1
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5973.6 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.154231e-07 snext=6.207332e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.7 dslash=3.4 dots=70.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6179.1 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=7.193961e-08 snext=3.868836e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6207.4 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=7.193961e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6409.0 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=5.580251e-08 snext=3.001000e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6605.2 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.522758e-08 snext=1.894502e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6801.8 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=2.142714e-08 snext=1.152329e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=7001.7 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.326616e-08 snext=7.134401e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7204.1 active=4 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=8.314982e-09 snext=4.471709e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.1 dslash=3.4 dots=75.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=7409.6 active=1 max_iters=35
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=36.6 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.8 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=226.5 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=9.252197e-02 snext=5.009483e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.6 dslash=3.4 dots=76.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=427.2 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.343038e-02 snext=1.810045e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=625.2 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.610515e-02 snext=8.719926e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=825.6 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.928516e-03 snext=4.834230e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1026.9 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.411725e-03 snext=2.930108e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1229.0 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.345519e-03 snext=1.811388e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.3 dslash=3.4 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1433.7 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.102523e-03 snext=1.138384e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1638.1 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.348094e-03 snext=7.299082e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.2 dslash=3.4 dots=76.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1848.5 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.670145e-04 snext=4.694338e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.8 dslash=3.4 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2057.2 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.566335e-04 snext=3.013820e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2085.2 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=5.566335e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.3 dslash=3.3 dots=71.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2283.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.787912e-04 snext=2.050916e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2480.6 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.358552e-04 snext=1.277008e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.3 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2679.2 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.508057e-04 snext=8.165180e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2879.7 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.594049e-05 snext=5.194574e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3079.7 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.228860e-05 snext=3.372536e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.5 dslash=3.4 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3280.2 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.036958e-05 snext=2.185759e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3484.6 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.571908e-05 snext=1.392526e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.6 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3689.5 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.637614e-05 snext=8.866649e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.6 dslash=4.5 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3904.4 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.050387e-05 snext=5.687182e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=4.3 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4114.5 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.795220e-06 snext=3.679184e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4142.7 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=6.795220e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=3.4 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4343.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=5.496019e-06 snext=2.975749e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4539.4 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.539076e-06 snext=1.916187e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.7 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4737.6 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=2.198186e-06 snext=1.190179e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.6 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4937.5 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.357242e-06 snext=7.348614e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=3.4 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5138.3 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=8.254870e-07 snext=4.469493e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5339.9 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=5.129887e-07 snext=2.777511e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=4.3 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5544.8 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=3.246049e-07 snext=1.757531e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5749.4 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=2.101683e-07 snext=1.137929e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5956.8 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.342592e-07 snext=7.269291e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.6 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6165.2 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=8.473075e-08 snext=4.587637e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6193.3 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=8.473075e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6393.6 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=6.426939e-08 snext=3.479783e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6589.5 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=4.056649e-08 snext=2.196420e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.5 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6788.3 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=2.484866e-08 snext=1.345399e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6986.4 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.505447e-08 snext=8.151047e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=81.5 dslash=3.4 dots=77.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=81.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7192.1 active=3 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=9.190916e-09 snext=4.976303e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.6 dslash=4.3 dots=75.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=7398.1 active=1 max_iters=35
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=43.9 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.6 dslash=7.2 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=234.1 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.236258e-02 snext=4.528996e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=431.1 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.755888e-02 snext=1.515422e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.1 dslash=3.4 dots=70.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=627.6 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.226684e-02 snext=6.745356e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=825.8 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=6.667814e-03 snext=3.666532e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=4.1 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1028.0 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.989310e-03 snext=2.193662e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.3 dslash=3.4 dots=71.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1228.6 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.529369e-03 snext=1.390862e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.6 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1433.2 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.575658e-03 snext=8.664310e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.5 dslash=3.3 dots=75.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1640.7 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=9.739433e-04 snext=5.355570e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.7 dslash=3.4 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1844.3 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.967437e-04 snext=3.281405e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2052.7 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.690360e-04 snext=2.029274e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2079.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=3.690360e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2279.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.467797e-04 snext=1.357005e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2476.4 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.518988e-04 snext=8.352690e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2673.9 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=9.617062e-05 snext=5.288280e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2874.2 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=5.900683e-05 snext=3.244698e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3076.8 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.699902e-05 snext=2.034522e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=4.3 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3280.5 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.313516e-05 snext=1.272168e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3484.9 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.481085e-05 snext=8.144265e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.3 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3690.0 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=9.450530e-06 snext=5.196707e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.4 dslash=3.6 dots=75.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3899.3 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.943858e-06 snext=3.268439e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4106.2 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.699088e-06 snext=2.034074e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4133.4 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=3.699088e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4334.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.498156e-06 snext=1.373699e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.6 dslash=3.4 dots=70.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4528.7 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.575175e-06 snext=8.661654e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.7 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4726.6 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=9.600079e-07 snext=5.278941e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=4.2 dots=70.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4924.6 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=5.965251e-07 snext=3.280203e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.6 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5125.1 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.650841e-07 snext=2.007543e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.8 dslash=3.4 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5327.1 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.257183e-07 snext=1.241191e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5530.6 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.398632e-07 snext=7.690869e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=4.3 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5736.2 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=8.610432e-08 snext=4.734749e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.4 dots=74.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5944.8 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.393798e-08 snext=2.965970e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6150.9 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.451067e-08 snext=1.897691e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6178.1 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=3.451067e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6377.1 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.437253e-08 snext=1.340209e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6571.9 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.492213e-08 snext=8.205461e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.6 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6769.6 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=8.951189e-09 snext=4.922127e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6970.4 active=3 max_iters=33
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.3 dslash=3.4 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7173.1 active=1 max_iters=34
+lattice set whole time:22.405115234 sec
+lattice set whole time:22.407917969 sec
+lattice set whole time:22.421640625 sec
+lattice set whole time:22.425433594 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=16] seconds=22.426547
+PYQCU_REF_MEM stage=after_solve[tsrc=16] free=7934853120 total=17163091968
+PYQCU_REF_SOLVE tsrc=16 seconds=22.426547 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched native_group_solver=persistent_LatticeCloverMultigrid_fused_batch source_seconds=[1.869698, 1.869698, 1.869698, 1.869698, 1.866577, 1.866577, 1.866577, 1.866577, 1.80984, 1.80984, 1.80984, 1.80984] iterations=[35, 36, 35, 35, 35, 36, 34, 35, 33, 35, 34, 34] relative_residual=[4.471709167294382e-09, 3.8838858780480835e-09, 3.932104248428757e-09, 5.0706873956730075e-09, 4.976302931851197e-09, 3.742759452058461e-09, 3.582793336765434e-09, 4.6258872436108925e-09, 4.922126549614771e-09, 4.809242696868276e-09, 4.558519780271182e-09, 4.920382551472553e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=16] seconds=0.008401
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=16] seconds=1.533682
+PYQCU::HUZC_PION_C2: tsrc=16 solve=22.4265s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=16] free=8614465536 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=32] free=8614465536 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=41.9 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=91.9 dslash=28.8 dots=62.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=92.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=247.9 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.993840e-02 snext=5.072389e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=90.3 dslash=21.5 dots=68.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=90.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=458.2 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.407228e-02 snext=1.921625e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.1 dslash=3.4 dots=70.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=654.1 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.636638e-02 snext=9.230388e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.3 dslash=3.7 dots=75.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=857.1 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.840839e-03 snext=4.986099e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1057.7 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.160053e-03 snext=2.910192e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.5 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1260.0 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.195713e-03 snext=1.802334e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.2 dslash=5.1 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1467.4 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.014834e-03 snext=1.136336e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1674.0 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.290566e-03 snext=7.278598e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1880.5 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.070489e-04 snext=4.551633e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2087.9 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.022572e-04 snext=2.832654e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2115.4 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=5.022572e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2314.8 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.387892e-04 snext=1.910720e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.5 dslash=3.4 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2510.0 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.075658e-04 snext=1.170640e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.3 dslash=3.4 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2709.5 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.327115e-04 snext=7.484725e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2910.4 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.398323e-05 snext=4.736527e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3109.6 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.453097e-05 snext=3.075464e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3312.8 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.497858e-05 snext=1.972739e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3516.0 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.205533e-05 snext=1.243887e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.8 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3729.7 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.405976e-05 snext=7.929489e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3939.1 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.989750e-06 snext=5.070082e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.1 dslash=3.3 dots=74.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4149.8 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.813696e-06 snext=3.278837e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4178.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=5.813696e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.2 dslash=4.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4379.4 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.656795e-06 snext=2.626362e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4577.6 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.027602e-06 snext=1.707522e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=4.2 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4776.6 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.797115e-06 snext=1.013546e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=4.3 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4977.3 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.091054e-06 snext=6.153379e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.3 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5177.1 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.674848e-07 snext=3.764513e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.7 dslash=3.4 dots=75.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5382.5 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.260880e-07 snext=2.403072e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5585.9 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.726680e-07 snext=1.537806e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.5 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5790.1 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.756549e-07 snext=9.906670e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5997.6 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.133021e-07 snext=6.390066e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=4.3 dots=71.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6204.9 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=7.082015e-08 snext=3.994149e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6232.0 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=7.082015e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.6 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6433.6 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.949436e-08 snext=2.791407e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6631.0 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.026570e-08 snext=1.706939e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6829.8 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.882721e-08 snext=1.061826e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=7029.0 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.177088e-08 snext=6.638598e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.3 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7230.3 active=3 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=7.596719e-09 snext=4.284434e-09
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=36.5 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.8 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=226.5 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.246013e-02 snext=4.411782e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=422.0 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.169158e-02 snext=1.695563e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=619.3 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.538475e-02 snext=8.231147e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=819.1 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.131163e-03 snext=4.350335e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=3.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1020.8 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.762279e-03 snext=2.547915e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.8 dslash=3.3 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1224.0 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.917352e-03 snext=1.560842e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.6 dslash=3.5 dots=70.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1425.0 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.816752e-03 snext=9.719985e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=4.0 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1630.5 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.176085e-03 snext=6.292290e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.5 dslash=3.4 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1835.4 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=7.716701e-04 snext=4.128589e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=4.0 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2043.5 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.998141e-04 snext=2.674106e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2071.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=4.998141e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.5 dslash=4.4 dots=74.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2274.8 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.398467e-04 snext=1.818248e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2474.2 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.135437e-04 snext=1.142501e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2672.6 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.344340e-04 snext=7.192489e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.2 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2872.2 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.323989e-05 snext=4.453501e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3071.9 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.236194e-05 snext=2.801469e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.2 dslash=3.3 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3275.8 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.332083e-05 snext=1.782731e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.9 dots=71.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3478.5 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.065223e-05 snext=1.104936e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.5 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3681.7 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.292132e-05 snext=6.913164e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3886.8 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.058516e-06 snext=4.311467e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=4.0 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4094.4 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.008438e-06 snext=2.679615e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4122.0 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=5.008438e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.0 dslash=3.4 dots=74.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4323.9 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.319952e-06 snext=1.776241e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4521.5 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.095472e-06 snext=1.121119e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.9 dslash=3.3 dots=74.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4722.4 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.293166e-06 snext=6.918699e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.3 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4921.6 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.085157e-07 snext=4.325721e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5124.2 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.176444e-07 snext=2.769501e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.4 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5327.5 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.246898e-07 snext=1.737155e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5531.2 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.015344e-07 snext=1.078249e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=4.2 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5735.1 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.301868e-07 snext=6.965253e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=4.2 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5940.5 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.236432e-08 snext=4.406656e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.6 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6148.0 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.339839e-08 snext=2.856921e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6175.5 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=5.339839e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6376.6 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=5.310833e-08 snext=2.841402e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6573.0 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=4.822751e-08 snext=2.580269e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6771.4 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=3.763874e-08 snext=2.013748e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6971.7 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=2.907132e-08 snext=1.555374e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=4.0 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7171.9 active=4 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=1.905319e-08 snext=1.019384e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.6 dslash=3.4 dots=76.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=7378.5 active=1 max_iters=35
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=1.246557e-08 snext=6.669330e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.3 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=7581.4 active=1 max_iters=36
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=8.128720e-09 snext=4.349028e-09
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=43.3 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=5.5 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=232.0 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=9.178467e-02 snext=5.019813e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=429.1 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.509137e-02 snext=1.919189e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=3.4 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=627.7 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.808638e-02 snext=9.891655e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.4 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=827.6 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.030403e-02 snext=5.635397e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1029.8 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.295301e-03 snext=3.442975e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.6 dslash=3.6 dots=70.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1230.0 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.935281e-03 snext=2.152252e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1433.3 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.558879e-03 snext=1.399481e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.6 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1638.1 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.623449e-03 snext=8.878835e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1846.0 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.003812e-03 snext=5.489969e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2053.2 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.227293e-04 snext=3.405781e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2081.0 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=6.227293e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2280.2 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.146554e-04 snext=2.267800e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2475.6 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.553852e-04 snext=1.396732e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.9 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2673.5 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.606370e-04 snext=8.785431e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2874.2 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.017344e-04 snext=5.563977e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3074.9 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.688202e-05 snext=3.657857e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.8 dslash=3.3 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=74.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3274.8 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.347255e-05 snext=2.377566e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=4.2 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3478.8 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.830265e-05 snext=1.547905e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.3 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3684.1 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.791972e-05 snext=9.800506e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.8 dslash=3.4 dots=76.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=81.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3895.4 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.150305e-05 snext=6.291153e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4104.6 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=7.524737e-06 snext=4.115368e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4132.6 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=7.524737e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4330.9 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=6.532331e-06 snext=3.572609e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.4 dots=71.7 vec=1.3 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4527.1 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=4.581790e-06 snext=2.505835e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.3 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4725.0 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=2.839669e-06 snext=1.553049e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.3 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4925.8 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.826079e-06 snext=9.987044e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.8 dslash=3.3 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5127.5 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=1.141666e-06 snext=6.243905e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.3 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5329.5 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=7.152611e-07 snext=3.911848e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.5 dslash=4.3 dots=74.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5535.6 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=4.440369e-07 snext=2.428491e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.7 dslash=3.4 dots=75.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5743.8 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=2.813826e-07 snext=1.538915e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5952.1 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.829677e-07 snext=1.000672e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.9 dslash=4.1 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6161.9 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=1.164167e-07 snext=6.366968e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6190.5 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=1.164167e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6388.9 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=7.825385e-08 snext=4.279796e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6587.4 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=4.723345e-08 snext=2.583254e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6787.0 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=2.934137e-08 snext=1.604714e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.0 dslash=3.4 dots=75.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6990.0 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.837037e-08 snext=1.004697e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7190.1 active=4 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=1.184435e-08 snext=6.477818e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.3 dslash=4.3 dots=75.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=7395.6 active=1 max_iters=35
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=7.660607e-09 snext=4.189677e-09
+lattice set whole time:22.617349609 sec
+lattice set whole time:22.634412109 sec
+lattice set whole time:22.631476563 sec
+lattice set whole time:22.646382813 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=32] seconds=22.647032
+PYQCU_REF_MEM stage=after_solve[tsrc=32] free=7934771200 total=17163091968
+PYQCU_REF_SOLVE tsrc=32 seconds=22.647032 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched native_group_solver=persistent_LatticeCloverMultigrid_fused_batch source_seconds=[1.824535, 1.824535, 1.824535, 1.824535, 1.912853, 1.912853, 1.912853, 1.912853, 1.866303, 1.866303, 1.866303, 1.866303] iterations=[35, 34, 35, 35, 37, 35, 35, 35, 36, 35, 35, 35] relative_residual=[4.284434208907852e-09, 5.593214089064262e-09, 4.549440981627479e-09, 5.1293390035598045e-09, 4.3490280696599e-09, 4.442178074340722e-09, 4.913194522345404e-09, 3.9509446725290075e-09, 4.189676886029341e-09, 3.755551832998704e-09, 4.4810846963865205e-09, 4.143962205687906e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=32] seconds=0.006260
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=32] seconds=1.534265
+PYQCU::HUZC_PION_C2: tsrc=32 solve=22.6470s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=32] free=8614383616 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=48] free=8614383616 total=17163091968
+PYQCU::SOLVER::MULTIGRID::
+ self.dof_list:[12, 20]
+ self.lat_size_list:[[24, 24, 24, 16], [6, 6, 6, 4]]
+ num_restart:5
+ tol:1.000000e-08
+ max_iter:5000
+ Lt_full:32
+ mg_grid_size:[4,4,4,4]
+ smoother:MR
+ cycle:V
+PYQCU::QCU::MULTIGRID::
+ MG_INIT_COMPLETE: 2 levels, Lt_full=32, num_restart=5, smoother=MR, cycle=V
+PYQCU::QCU::MULTIGRID::WARNING:
+ Legacy-MultiGrid levels=2, coarsest=[6,6,6,4], next=[3,3,3,2], volume=864. Legacy defaults to 2 levels; deep or small coarse hierarchies are experimental.
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=38.4 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=88.2 dslash=21.8 dots=65.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=89.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=240.7 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=7.579879e-02 snext=3.935493e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=87.9 dslash=21.7 dots=65.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=88.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=449.1 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.569949e-02 snext=1.334325e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.3 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=645.3 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.207696e-02 snext=6.270391e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=845.0 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=6.533673e-03 snext=3.392301e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=4.0 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1045.2 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.693074e-03 snext=1.917454e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1249.3 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.166467e-03 snext=1.124835e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1453.7 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.292308e-03 snext=6.709696e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.5 dslash=3.4 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1657.5 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=7.984715e-04 snext=4.145686e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.4 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1863.5 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=4.996363e-04 snext=2.594125e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.3 dslash=4.2 dots=70.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2082.6 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.146803e-04 snext=1.633829e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2110.4 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=3.146803e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2310.0 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.182399e-04 snext=1.133107e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.9 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2506.4 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.382802e-04 snext=7.179547e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2704.2 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=8.802911e-05 snext=4.570495e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.3 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2903.9 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=5.505963e-05 snext=2.858711e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3104.6 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=3.511041e-05 snext=1.822942e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.9 dslash=3.4 dots=75.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3310.3 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.192857e-05 snext=1.138537e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.7 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3513.3 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.371243e-05 snext=7.119531e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3718.6 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=8.699609e-06 snext=4.516860e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3924.4 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=5.489995e-06 snext=2.850420e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.4 dslash=3.4 dots=75.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4134.8 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=3.528271e-06 snext=1.831888e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4162.1 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=3.528271e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=4.5 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4363.4 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=2.853507e-06 snext=1.481549e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4561.2 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=1.833662e-06 snext=9.520424e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.8 dslash=3.4 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4756.7 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.116478e-06 snext=5.796782e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.4 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4955.4 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.133533e-07 snext=3.703750e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5155.9 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=4.411567e-07 snext=2.290497e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5356.7 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=2.757835e-07 snext=1.431875e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.3 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5559.5 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.679349e-07 snext=8.719227e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.3 dslash=3.3 dots=75.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5767.1 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.052134e-07 snext=5.462710e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.4 dots=72.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5973.8 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=6.699952e-08 snext=3.478633e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=4.3 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6184.6 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.347420e-08 snext=2.257192e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6212.8 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=4.347420e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.1 dslash=3.3 dots=75.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6414.6 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.369255e-08 snext=1.749327e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.3 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6612.4 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.110823e-08 snext=1.095945e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6810.4 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.301458e-08 snext=6.757207e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=4.0 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=7009.9 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=8.262673e-09 snext=4.290002e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.5 dslash=3.8 dots=74.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7213.3 active=1 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=36.6 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=97.3 dslash=13.4 dots=83.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=98.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=247.9 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=9.268930e-02 snext=4.939580e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.4 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=444.8 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.338593e-02 snext=1.779197e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.8 dots=70.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=641.4 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.661140e-02 snext=8.852513e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.6 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=840.2 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.310129e-03 snext=4.961536e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=3.4 dots=72.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1041.0 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.378271e-03 snext=2.866178e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.1 dslash=3.4 dots=71.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1242.1 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.180629e-03 snext=1.695015e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1446.3 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=1.902152e-03 snext=1.013691e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.7 dslash=3.4 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1651.6 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.184609e-03 snext=6.312993e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.6 dslash=3.7 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1858.8 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=7.496286e-04 snext=3.994906e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.4 dslash=3.3 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2066.0 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=4.730495e-04 snext=2.520966e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2092.9 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=4.730495e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.3 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2293.1 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.284339e-04 snext=1.750284e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2487.6 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.001977e-04 snext=1.066889e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.6 dots=73.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2686.6 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.256877e-04 snext=6.698125e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.1 dslash=3.4 dots=70.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2884.1 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=7.887333e-05 snext=4.203302e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.3 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3084.4 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.013286e-05 snext=2.671671e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.0 dslash=3.3 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3288.7 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.229756e-05 snext=1.721195e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=74.8 dslash=3.4 dots=70.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3490.2 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.108009e-05 snext=1.123396e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.6 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3695.7 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.352476e-05 snext=7.207588e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.4 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3901.9 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.646631e-06 snext=4.607946e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=4.2 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4110.3 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.432138e-06 snext=2.894884e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4137.7 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=5.432138e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=3.4 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4337.5 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.029666e-06 snext=2.147482e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.7 dslash=4.2 dots=74.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4537.5 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.474332e-06 snext=1.318616e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.6 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4734.0 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.496367e-06 snext=7.974407e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4933.0 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.341762e-07 snext=4.978393e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5134.3 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.850425e-07 snext=3.117797e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.9 dslash=5.1 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5339.4 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.620281e-07 snext=1.929313e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.9 dslash=3.4 dots=73.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5543.8 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.235706e-07 snext=1.191448e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5747.0 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.413903e-07 snext=7.534945e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=4.0 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5954.4 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=9.123416e-08 snext=4.862033e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.6 dots=73.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6162.9 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.944805e-08 snext=3.168094e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6190.1 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=5.944805e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.0 dslash=3.6 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6391.4 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.314569e-08 snext=2.299312e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.4 dots=73.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6589.2 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.657848e-08 snext=1.416415e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.3 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6786.3 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.660508e-08 snext=8.849146e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.1 dslash=3.4 dots=74.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6988.3 active=3 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.061661e-08 snext=5.657781e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.7 dslash=3.6 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7190.7 active=2 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.752603e-09 snext=3.598584e-09
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=0 elapsed_ms=42.6 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=0 rnorm0/bnorm0=1.000000e+00
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.2 dslash=3.8 dots=71.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=230.4 active=4 max_iters=0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=8.500471e-02 snext=4.732651e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.6 dslash=3.4 dots=71.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=426.1 active=4 max_iters=1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=3.269210e-02 snext=1.820138e-02
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.5 dslash=3.4 dots=74.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=625.5 active=4 max_iters=2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.654341e-02 snext=9.210571e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.4 dots=72.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=825.3 active=4 max_iters=3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.165215e-03 snext=5.102748e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=4.3 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=1026.5 active=4 max_iters=4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=5.334182e-03 snext=2.969814e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.5 dslash=3.4 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=1231.3 active=4 max_iters=5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.304114e-03 snext=1.839571e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.6 dslash=4.3 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=1436.5 active=4 max_iters=6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.079615e-03 snext=1.157829e-03
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=80.4 dslash=3.6 dots=76.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=1644.7 active=4 max_iters=7
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.306655e-03 snext=7.274825e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.5 dslash=3.4 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=1850.3 active=4 max_iters=8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=8.368243e-04 snext=4.659032e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.2 dslash=3.3 dots=74.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=2059.0 active=4 max_iters=9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=5.383848e-04 snext=2.997466e-04
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=1 elapsed_ms=2086.2 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=1 rnorm0/bnorm0=5.383848e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=3.3 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=2285.0 active=4 max_iters=10
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=3.680200e-04 snext=2.048957e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.6 dslash=3.3 dots=72.4 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.8
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=2481.7 active=4 max_iters=11
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.301345e-04 snext=1.281277e-04
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.3 dslash=4.3 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=2680.4 active=4 max_iters=12
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.497383e-04 snext=8.336704e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.8 dslash=3.4 dots=75.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=2882.8 active=4 max_iters=13
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=9.645064e-05 snext=5.369904e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.3 dslash=3.4 dots=72.1 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.5
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=3083.1 active=4 max_iters=14
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.171933e-05 snext=3.436233e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.1 dslash=3.4 dots=72.9 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=3285.9 active=4 max_iters=15
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=3.924608e-05 snext=2.185032e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.2 dslash=4.2 dots=72.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=3489.9 active=4 max_iters=16
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.524195e-05 snext=1.405349e-05
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.4 dslash=4.3 dots=73.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=3696.6 active=4 max_iters=17
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.589175e-05 snext=8.847756e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.1 dslash=3.7 dots=73.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.3
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=3904.1 active=4 max_iters=18
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=9.975478e-06 snext=5.553863e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.0 dslash=3.4 dots=70.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.2
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=4109.4 active=4 max_iters=19
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.367650e-06 snext=3.545199e-06
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=2 elapsed_ms=4136.5 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=2 rnorm0/bnorm0=6.367650e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.0 dslash=3.4 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=4335.4 active=4 max_iters=20
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.610142e-06 snext=2.566704e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.4 dots=74.6 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=79.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=4534.3 active=4 max_iters=21
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.832375e-06 snext=1.576929e-06
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.9 dslash=4.2 dots=70.8 vec=0.9 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=4731.4 active=4 max_iters=22
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.767000e-06 snext=9.837798e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.4 dslash=3.3 dots=73.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=4931.3 active=4 max_iters=23
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.109088e-06 snext=6.174865e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=79.8 dslash=4.3 dots=74.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=80.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=5134.8 active=4 max_iters=24
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=6.869474e-07 snext=3.824590e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=3.6 dots=72.3 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 precond_done elapsed_ms=5339.1 active=4 max_iters=25
+PYQCU_MG_MRHS_DEBUG: tile=0 j=5 ratio0=4.345953e-07 snext=2.419616e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.8 dslash=3.4 dots=74.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 precond_done elapsed_ms=5544.5 active=4 max_iters=26
+PYQCU_MG_MRHS_DEBUG: tile=0 j=6 ratio0=2.698133e-07 snext=1.502190e-07
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.2 dslash=3.4 dots=71.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.4
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 precond_done elapsed_ms=5747.8 active=4 max_iters=27
+PYQCU_MG_MRHS_DEBUG: tile=0 j=7 ratio0=1.681851e-07 snext=9.363733e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.7 dslash=3.8 dots=72.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=76.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 precond_done elapsed_ms=5953.9 active=4 max_iters=28
+PYQCU_MG_MRHS_DEBUG: tile=0 j=8 ratio0=1.049452e-07 snext=5.842842e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.9 dslash=4.2 dots=71.8 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.1
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 precond_done elapsed_ms=6161.6 active=4 max_iters=29
+PYQCU_MG_MRHS_DEBUG: tile=0 j=9 ratio0=6.580499e-08 snext=3.663703e-08
+PYQCU_MG_MRHS_DEBUG: tile=0 B=4 restart=3 elapsed_ms=6189.2 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 restart=3 rnorm0/bnorm0=6.580499e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=77.8 dslash=3.4 dots=73.5 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.9
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 precond_done elapsed_ms=6389.9 active=4 max_iters=30
+PYQCU_MG_MRHS_DEBUG: tile=0 j=0 ratio0=4.697583e-08 snext=2.615387e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.4 dslash=3.4 dots=74.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 precond_done elapsed_ms=6588.3 active=4 max_iters=31
+PYQCU_MG_MRHS_DEBUG: tile=0 j=1 ratio0=2.836032e-08 snext=1.578965e-08
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=76.8 dslash=4.3 dots=71.7 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=77.0
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 precond_done elapsed_ms=6786.3 active=4 max_iters=32
+PYQCU_MG_MRHS_DEBUG: tile=0 j=2 ratio0=1.750318e-08 snext=9.744923e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=75.4 dslash=3.4 dots=71.2 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=75.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 precond_done elapsed_ms=6988.0 active=4 max_iters=33
+PYQCU_MG_MRHS_DEBUG: tile=0 j=3 ratio0=1.087271e-08 snext=6.053398e-09
+PYQCU_MG_COARSE_PROFILE B=4 iters=8 total=78.4 dslash=3.6 dots=74.0 vec=0.8 other=0.0
+PYQCU_MG_MRHS_DEBUG: prec_coarse B=4 ms=78.6
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 precond_done elapsed_ms=7190.1 active=2 max_iters=34
+PYQCU_MG_MRHS_DEBUG: tile=0 j=4 ratio0=7.174287e-09 snext=3.994295e-09
+lattice set whole time:22.010863281 sec
+lattice set whole time:22.027576172 sec
+lattice set whole time:22.022060547 sec
+lattice set whole time:22.038712891 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=48] seconds=22.039611
+PYQCU_REF_MEM stage=after_solve[tsrc=48] free=7934771200 total=17163091968
+PYQCU_REF_SOLVE tsrc=48 seconds=22.039611 sources=12 mode=mrhs_shared_setup native_multi_rhs_kernel=True batch_kernel_granularity=fused_multi_rhs_kernel native_rhs_tile=4 native_multi_rhs_scope=fine_wilson_clover_fine64_mr_fgmres_vector_ops_fused;coarse_bicgstab_dslash_halo_vector_dots_batched;halo_send_recv_batched native_group_solver=persistent_LatticeCloverMultigrid_fused_batch source_seconds=[1.820197, 1.820197, 1.820197, 1.820197, 1.814325, 1.814325, 1.814325, 1.814325, 1.814296, 1.814296, 1.814296, 1.814296] iterations=[34, 34, 35, 34, 35, 33, 34, 35, 35, 34, 34, 35] relative_residual=[4.2900022282997634e-09, 5.122244065427139e-09, 3.803330796930975e-09, 5.280992686917769e-09, 3.5985841181421105e-09, 5.137163272489329e-09, 5.0630671532288825e-09, 4.179057600154645e-09, 3.9942954589558695e-09, 4.682941334600444e-09, 5.505628428360171e-09, 3.864988793363416e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=48] seconds=0.007632
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=48] seconds=1.533722
+PYQCU::HUZC_PION_C2: tsrc=48 solve=22.0396s shape=(12, 4, 3, 24, 24, 24, 32)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=48] free=8614383616 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000179
+PYQCU_REF_MEM stage=after_mrhs_end free=8614383616 total=17163091968
+SAVED /work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/quick_ref/huzc/L24/quick_mg_b4_full_final/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.008686
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "coarse_c64": "1", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 20], "dtype": "c128", "fine64": "1", "grid": [1, 1, 1, 2], "host": "c10r3n01", "lattice": [24, 24, 24, 64], "levels": 2, "local_shape": [24, 24, 24, 32], "mass": -0.277, "mg_grid": [4, 4, 4, 4], "mom": 0, "mpi_size": 2, "mrhs_batch": 12, "mu_post": 10, "mu_pre": 0, "outer": "fgmres", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "solver": "multigrid", "stages": [{"seconds": 1.2322106079664081, "stage": "gauge_load"}, {"seconds": 0.2514134671073407, "stage": "stout_smear"}, {"seconds": 0.03253466007299721, "stage": "gamma_phase_setup"}, {"seconds": 92.89907541801222, "stage": "mrhs_init"}, {"seconds": 21.65759842703119, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.005899072857573628, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.510003123898059, "stage": "contraction[tsrc=0]"}, {"seconds": 22.426546773174778, "stage": "mrhs_solve[tsrc=16]"}, {"seconds": 0.008400680962949991, "stage": "propagator_assemble[tsrc=16]"}, {"seconds": 1.5336822839453816, "stage": "contraction[tsrc=16]"}, {"seconds": 22.647032169857994, "stage": "mrhs_solve[tsrc=32]"}, {"seconds": 0.00626000203192234, "stage": "propagator_assemble[tsrc=32]"}, {"seconds": 1.5342653840780258, "stage": "contraction[tsrc=32]"}, {"seconds": 22.039610715815797, "stage": "mrhs_solve[tsrc=48]"}, {"seconds": 0.007631781976670027, "stage": "propagator_assemble[tsrc=48]"}, {"seconds": 1.5337224169634283, "stage": "contraction[tsrc=48]"}, {"seconds": 0.00017917901277542114, "stage": "mrhs_end"}, {"seconds": 0.008686115965247154, "stage": "pickle_save"}], "t_list": [0, 16, 32, 48], "total_seconds": 194.38748804992065, "tune_cached": null, "tune_searched": null, "tune_winner": null}
+QUICK_MG_RC=0
