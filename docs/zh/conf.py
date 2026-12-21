@@ -10,7 +10,7 @@ copyright = "2026, ZhangXin8069"
 author = "ZhangXin8069"
 
 version = "0.1"
-release = "0.4.1"
+release = "0.5.0"
 
 extensions = ["myst_parser"]
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}

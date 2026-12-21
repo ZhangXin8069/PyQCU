@@ -1,6 +1,6 @@
 # 概括
 
-本文档描述 PyQCU 0.4.1。PyQCU 在四维格点上提供格点 QCD Dirac 算子与求解器。对外公开的 Python 用户端口
+本文档描述 PyQCU 0.5.0。PyQCU 在四维格点上提供格点 QCD Dirac 算子与求解器。对外公开的 Python 用户端口
 只有直接导出在 `pyqcu` 根上的快捷入口：
 
 - 五个四段式生产门面：`pyqcu.mrhs`（`dirac_mrhs`）、`pyqcu.matvec`

@@ -52,8 +52,9 @@
   0.4.1 修复 NVIDIA CUDA 构建：DTK/AMDGPU float 舍入 inline asm 仅在 AMDGPU
   目标保留，其他目标使用 `__fmul_rn`/`__fadd_rn`/`__fsub_rn`/`__fmaf_rn`；
   DTK 库与资产 hash 不变。
-- 当前源码树进一步把 KUPL/CUDA ABI 闭合到 52/0（含 transition builder），并
-  完成 KUPL 融合多右端的多 rank、混合精度粗层与 fine64 对等实现。
+- 0.5.0 把 KUPL/CUDA ABI 闭合到 52/0（含 transition builder），完成 KUPL
+  融合多右端的多 rank、混合精度粗层与 fine64 对等实现，并把站点重组为根 API
+  门面 + `cuda-qcu`/`kupl-qcu` 生产主体。
 - 随包发行的 tier-0 快速门与文档示例是发布正确性门；历史测量日志与硬件
   工作簿归档在源码仓库 `logs/` 与 `data/` 下，不在本文档站内。
 - 完整根辅助函数列表见“辅助功能”页；新的生产代码应只导入根快捷入口，并把算法/

@@ -62,9 +62,10 @@ documented on the previous pages.
   restricting the DTK/AMDGPU float-rounding inline asm to AMDGPU targets and
   using `__fmul_rn`/`__fadd_rn`/`__fsub_rn`/`__fmaf_rn` elsewhere. The DTK
   binary and asset hashes are unchanged.
-- Current tree additionally closes the KUPL/CUDA ABI surface to 52/0
-  (including the transition builder) and completes KUPL fused multi-RHS
-  multi-rank, mixed-precision coarse and fine64 parity with CUDA.
+- Version 0.5.0 closes the KUPL/CUDA ABI surface to 52/0 (including the
+  transition builder), completes KUPL fused multi-RHS multi-rank,
+  mixed-precision coarse and fine64 parity with CUDA, and reorders this site
+  around the root API with `cuda-qcu`/`kupl-qcu` as the production focus.
 - The shipped tier-0 quick gate and documentation examples are the release
   correctness gates; historical measurement logs and hardware workbooks are
   archived in the source repository under `logs/` and `data/`, not in this
