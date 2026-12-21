@@ -84,6 +84,12 @@
   相位剖析（76263584）显示 demux 仅 0.03/0.13 s，stencil 相位合计
   1.33/3.65 s（contract 0.54/1.77）；剩余临界路径为 null builder
   3.61/7.77 s 与 lonv exchange 0.43/1.08 s（§69–§72）。
+- **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
+  `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
+  symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层
+  105→125–130 it、solve +0.5 s；L32 setup −3.3% 外层持平。L24 容差扫描无
+  甜点（0.18→124 it/5.075 s、0.17→116 it/5.245 s、0.16→100 it/6.372 s、
+  0.15→90 it/6.616 s）；保持默认 `SYMMETRIC=0/EVEN=0`、`nv-solve-atol 0.2`。
 - **subtract 的 shared-staging tile（2026-12-14，L32 实测）**：
   逐 run subtract 每次读 144 个 Clover 复数，528 次调用 ≈ 640 GB。
   批量摊销有两个坑：**调用重排无效**（`source` 是当前 run 的已填充

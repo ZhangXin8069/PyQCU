@@ -1457,3 +1457,45 @@
   进一步低风险收益。
 - 证据：`data/tmp/mg-prof-gpudm-20261221/{l24,l32}.json` 与
   `slurm-76263584.log`。
+
+## 73. 负/中性：null builder symmetric odd-Schur 预条件实验（2026-12-21）
+
+- 思路：null builder 因 2026-12-17 alias 事故强制 `SYMMETRIC=0/EVEN=0`；
+  若构建真实 A_oo^{-1} 并开启 symmetric odd-Schur（`PYQCU_BISTABCG_ODD_ONLY`
+  仍关 even_pc_），理论上可减少内层 BiCGStab 迭代。为不污染主线，源码复制到
+  临时目录加 gated 开关 `PYQCU_MG_NULL_SYMMETRIC=1`（默认行为完全不变），
+  Python 侧构建独立 `clover_odd_inv`，编译候选库
+  `qcu-nullsym/libqcu.so`（sha256 `044308f4f47aea2d269643d449ea203e7760a1a6c577c644904cfe2259546996`）。
+- L8 单 rank smoke（76264084，c06r2n07，1 task×4 CPU/1 DCU，Elapsed
+  00:00:59）：base PASS 15 it / 4.916e-10 / setup 0.442 s；sym PASS 15 it /
+  3.210e-10 / setup 0.451 s（无 setup 收益，功能正常）。
+- L24/L32 A/B（76264110，c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:03:37；
+  全部 PASS、gate_events=0）：
+  - L24 base：105 it / 6.309e-10 / solve 3.288 s / total **5.335 s**
+    （null_s 3.146、clover 0.171）；sym@0.2：130 it / 6.094e-10 /
+    solve 3.819 s / total **4.724 s**（null_s 2.440 → −0.71 s/−22%，
+    clover 0.203）——setup −11.5% 但外层 **+25%**、solve +0.53 s
+    （setup+solve 8.62→8.54 s）。
+  - L32 base：136 it / 6.046e-10 / solve 8.664 s / total **12.830 s**
+    （null_s 6.974）；sym@0.2：137 it / 5.834e-10 / solve 8.729 s /
+    total **12.410 s**（null_s 6.483 → −0.49 s/−7%，setup −3.3%，
+    外层持平）。
+- L24 sym 重复样本（76264220，Elapsed 00:02:11）：@0.20 另两次 PASS 125 it /
+  5.630e-10 / setup 4.639 s（null_s 2.424）与 128 it / 5.836e-10 / setup
+  4.810 s（null_s 2.512）——外层 125–130 稳定高于基线 105–112。
+- L24 sym 内层容差扫描（76264367，Elapsed 00:02:11；均 PASS）：
+  @0.18 124 it / setup 5.075 s（null_s 2.824）；
+  @0.17 116 it / setup 5.245 s（null_s 3.057）；
+  @0.16 100 it / setup 6.372 s（null_s 4.083）；
+  @0.15 90 it / setup 6.616 s（null_s 4.369 / solve 2.651 s）。
+  收紧容差可换回外层迭代（100/90 优于基线），但 setup 反而比基线
+  5.335 s 高 1.04/1.28 s；0.18 虽 setup −0.26 s 但外层 +18 且 solve
+  +0.34 s（setup+solve 8.71 vs 8.62 s）。不存在“setup 降低且外层不退化”
+  的甜点。
+- 结论：symmetric odd-Schur 预条件在松容差（0.2）下通过改变内层停机残差使
+  null basis 质量波动，setup 收益与质量/solve 代价无法两全；保持默认
+  `SYMMETRIC=0/EVEN=0` 与 `nv-solve-atol 0.2` 不变，实验代码已全部回退，
+  候选库未进入主线。
+- 证据：`data/tmp/mg-nullsym-20261221/{l8_base,l8_sym,l24_base,l24_sym,
+  l24_sym2,l24_sym3,l32_base,l32_sym,l24_sym_tol15,l24_sym_tol16,
+  l24_sym_tol17,l24_sym_tol18}.json` 与对应 `slurm-*.log`。
