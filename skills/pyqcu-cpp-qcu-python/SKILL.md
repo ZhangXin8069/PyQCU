@@ -30,7 +30,7 @@ CUDA 生产程序保持一 Python 进程 = 一 MPI rank = 一 GPU/DCU/GPGPU。AB
 再抽查每个签名的参数个数。`apply_multigrid_strict.cu` 另导出 `testMultigridStrictGlobalReductionQcu`，
 它**不在** `pyqcu.h` 中——加新边界函数时不要把「.cu 里有定义」当作「ABI 已声明」。
 新增 CUDA-only 入口时还要同步 `pyqcu/test/kupl_qcu.py` 的 `cuda_only_names` 与
-`pyqcu/testing/kupl/check_abi.py`（KUPL 侧当前 49 个兼容符号，CUDA-only 3 个）。
+`pyqcu/testing/kupl/check_abi.py`（KUPL 侧当前 50 个兼容符号，CUDA-only 2 个）。
 
 ## Shared flat-array ABI
 

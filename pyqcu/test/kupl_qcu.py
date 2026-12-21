@@ -1594,18 +1594,18 @@ def _exported_symbols(library: str) -> tuple[list[str] | None, str]:
 
 
 # ---------------------------------------------------------------------------
-# Runner: 46-symbol-floor C ABI parity
+# Runner: 50-symbol-floor C ABI parity
 # ---------------------------------------------------------------------------
 
 
 def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
-    """Check the KUPL library against the CUDA QCU C ABI surface (46 today).
+    """Check the KUPL library against the CUDA QCU C ABI surface (50 today).
 
     Required observations (the ``kupl/abi/symbols`` gate):
 
     ``symbol_count``
         Number of ABI names bound on the loaded library (at least
-        ``EXPECTED_ABI_SYMBOLS`` = 46 floor; includes stout smearing, the
+        ``EXPECTED_ABI_SYMBOLS`` = 50 floor; includes stout smearing, the
         ``applyCloverDiracQcu`` wrapper and the 2026-12-21 fused multi-RHS
         standalone/MG entries with preconditioner Init/End).
     ``count``
@@ -1654,7 +1654,7 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         # P2 (2026-12-12): persistent Legacy/mixed MG preconditioner used by
         # the CUDA block-Krylov path; KUPL has no block-Krylov backend yet.
         "applyCloverMultigridPreconditionerQcu",
-            # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
+        # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
         # KUPL bridge has no transition builder yet.
         "applyMultigridBuildTransitionStencilQcu",
     }
@@ -1750,7 +1750,7 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     # A **floor**, not equality: the gate exists to catch a lost entry point.
     # Growing the C API (stout smearing took KUPL from 40 to 41; the shared
     # applyCloverDiracQcu wrapper took it to 42; the 2026-12-21 fused multi-RHS
-    # entries took it to 46) is additive and must not turn the port red.
+    # entries took it to 50) is additive and must not turn the port red.
     kupl_header_count_ok = (None if kupl_declared is None
                             else len(kupl_declared) >= EXPECTED_ABI_SYMBOLS)
     cuda_header_count_ok = (None if cuda_declared is None

@@ -188,10 +188,12 @@ def test_kupl_group_solve_qcu_uses_persistent_workspace() -> None:
             adapter._compact_out, adapter._compact_rhs,
             adapter.gauge_compact, ce, co, cei, coi)
         assert status is None or int(status) == 0
+        adapter._group_started = True
         status = qcu.applyCloverMultigridGroupSolveQcu(
             adapter._compact_out, adapter._compact_rhs,
             adapter.runtime.set_ptrs, adapter.runtime.params)
         assert status == 0
+        adapter._has_solution = True
         report = adapter.verify_solution(tolerance=1e-6)
         assert float(report["relative_residual"]) < 1.0e-5
     finally:

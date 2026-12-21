@@ -55,7 +55,7 @@
   `install.sh kupl` uses `PYQCU_BUILD_BACKEND=kupl`; `install.sh` without an
   argument retains the legacy CUDA behavior.
 
-- `qcu.map` exposes only the 49 CUDA-compatible `*Qcu` symbols. Keep
+- `qcu.map` exposes only the 50 CUDA-compatible `*Qcu` symbols. Keep
   `pyqcu/testing/kupl/check_abi.py` in the CTest suite when changing ABI
   declarations; it compares both headers and the exported dynamic surface.
 - `KUPL_NUMA_BIND=1` owns CPU placement; launch MPI with binding disabled
