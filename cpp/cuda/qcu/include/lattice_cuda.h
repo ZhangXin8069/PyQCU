@@ -25,7 +25,9 @@ inline cublasHandle_t qcu_cublas_create_bypass(cudaStream_t stream) {
   QcuBypassCublasHandle *h = new QcuBypassCublasHandle();
   h->stream = stream;
   h->pointer_mode = static_cast<int>(CUBLAS_POINTER_MODE_DEVICE);
-  const size_t partial_bytes = 1024 * sizeof(double) * 2;
+  // Two 1024-entry complex<double> partial arrays support the fused
+  // paired dot reduction as well as the single-dot kernel.
+  const size_t partial_bytes = 2 * 1024 * sizeof(double) * 2;
   const size_t total_bytes = partial_bytes + 32;
   cudaMalloc(&h->partials, total_bytes);
   h->scalar =
@@ -75,6 +77,11 @@ cublasStatus_t _cublasAxpy(cublasHandle_t handle, int n, const void *alpha,
 template <typename T>
 cublasStatus_t _cublasDot(cublasHandle_t handle, int n, const void *x, int incx,
                           const void *y, int incy, void *result);
+template <typename T>
+cublasStatus_t _cublasDotPair(cublasHandle_t handle, int n,
+                              const void *left0, const void *right0,
+                              const void *left1, const void *right1,
+                              void *result0, void *result1);
 template <typename T>
 cublasStatus_t _cublasScal(cublasHandle_t handle, int n, const void *alpha,
                            void *x, int incx);

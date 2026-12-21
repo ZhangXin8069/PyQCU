@@ -314,6 +314,23 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 正结果：分布式 BiCGStab 成对点积融合 kernel
+  （`logs/v202612152206.txt` §82）**：`lattice_cuda.cu` 新增
+  `qcu_bypass_dot_pair_kernel<T,256>` 与 `_cublasDotPair<T>`，在保持
+  原 `qcu_bypass_dot_kernel` 的 block 数、grid-stride 映射、shared 树与
+  last-block partials 归约顺序不变的前提下，把 `_dot_pair_mpi` 的两次
+  dot 合并为一次 launch，并复用两个 pair 共享的向量（`(r_tilde,r)/(r,r)`
+  与 `(t,s)/(t,t)`，每迭代 dot 向量流 10→6，−40%；gfx906 c64 25 VGPR、
+  c128 37 VGPR，0 spill/0 private）。L8 单 rank/L16 4-rank 的
+  `lonv/hnn/hdg/sit` 与基线逐位相同；同节点 ABBA 76284667（c10r3n11，
+  4 tasks×4 CPU/4 DCU，Elapsed 00:07:25，MaxRSS 14.8 GiB）：L24 null_s
+  3.0080→2.9397 s（−2.27%）、null_total −3.12%、setup total
+  4.8485→4.7651 s（−1.72%）；L32 null_s 6.7490→6.6424 s（−1.58%）、
+  null_total −1.11%、setup total 11.4530→11.4325 s（−0.18%，其余相位
+  噪声内），全部 PASS/gate0。最终库 `2892658b…` 三样本 76285850（c10r3n11）：L24 setup
+  median **4.7371 s**（null_s 2.9022、stencil_seconds 0.9760）、L32
+  **11.3038 s**（null_s 6.6346、stencil_seconds 2.8126），全部 PASS/gate0；
+  L16 c64 与 c128 层级资产逐位相同；正式快速门 76286047 **30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT，188.41 s）。
 - **2026-12-21 正结果：contract `sums[]` 标量化消除 private stack
   （`logs/v202612152206.txt` §81）**：`multigrid_quda_setup.h` 两个 contract
   内核的 `sums[kRunChunk]` 因初始化/generic else/`red_shared` 写回仍用运行期

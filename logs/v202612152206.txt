@@ -2079,3 +2079,94 @@
 - 证据：`data/tmp/mg-contract-20261221/`（A/B 报告、资产、stdout stencil
   phases、slurm-76279230.log）、`data/tmp/mg-contract-stats-20261221/`、
   `data/tmp/quick-gate-contract-20261221/quick.json`。
+
+## 82. 正结果：分布式 BiCGStab 成对点积融合 kernel（2026-12-21，CUDA 源码；候选库 `e33936f5…`，最终主线库 `2892658b8a96a59a0ba2fc8f12010188cdd161003392c7e40a848ae52c81fb58`）
+
+- 动机 / 发现：single-stream 多 rank Clover BiCGStab 每迭代调用 5 次
+  `_cublasDot`（pair 两次 + 单 dot 一次 + pair 两次），其中成对归约的
+  `(r_tilde,r)/(r,r)` 与 `(t,s)/(t,t)` 各共享一个向量却分成两个 kernel：
+  每次 pair 读取 4 个向量流（2+2），且启动 2 个 launch/共享树归约。
+  native cuBLAS bypass 的 `qcu_bypass_dot_kernel` 每次按 block 网格 +
+  shared 树 + `partials` + completion counter 归约。
+- 改动：
+  - `lattice_cuda.h` 声明 `_cublasDotPair<T>(handle,n,left0,right0,left1,
+    right1,result0,result1)`；bypass handle 的 `partials` scratch 扩为
+    2048 个 complex<double>（第二组 1024 项 partials）。
+  - `lattice_cuda.cu` 新增 `qcu_bypass_dot_pair_kernel<T,256>`：沿用与
+    `qcu_bypass_dot_kernel` 完全相同的 block 数（`qcu_bypass_blocks`）、
+    线程到元素的 grid-stride 映射、shared 归约树顺序、last-block partials
+    归约顺序与 completion counter；相同 block 数/映射保证两路每个点积的
+    浮点求和顺序逐位不变。对两种调用形态识别共享操作数指针：
+    `right0==left1==right1`（rho/norm2）与 `left0==left1==right1`
+    （ts/tt），循环里只加载共享向量一次（其余 fallback 两路独立循环）；
+    `PYQCU_NATIVE_CUBLAS=1`、host pointer mode 或 n<=0 时回退两次
+    `_cublasDot<T>`，行为与旧路径一致。
+  - `lattice_clover_bistabcg.h::_dot_pair_mpi` 改调用一次
+    `_cublasDotPair<T>`（结果槽和后续 D2H/Allreduce/H2D 不变）。合并后
+    每迭代三个点积组只读 2(top)+2(middle)+2(bottom)=6 个向量流
+    （原 2+2+2+2+2=10，−40%），并省 2 个 dot kernel 启动。gfx906 元数据：
+    pair kernel c64 25 VGPR、c128 37 VGPR，0 spill/0 private。
+- 正确性（76284667，candidate `e33936f5…` 通过 LD_PRELOAD 叠于主线库
+  `5a50306a…`）：L8 单 rank 与 L16 4-rank 的 `lonv/hnn/hdg/sit` 全部逐位
+  相同（maxabs=0；L16 4 rank×4 数据集 bitwise），全部 PASS/gate0。
+  注：L16 outer iterations base 38 vs cand 48 属于既有 L16 outer 波动
+  （同基线库重复行也见 42/44/38），资产 bitwise 证明内层 null 解一致。
+- 同节点 ABBA A/B（76284667，c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:07:25，MaxRSS 14.8 GiB；基线 `5a50306a…` vs candidate `e33936f5…`）：
+  - L24：null_s base 2.9742/3.0419（med **3.0080**）→ cand 2.9174/2.9621
+    （med **2.9397**，**−0.0683 s / −2.27%**）；null_total 3.3577→3.2530
+    （−3.12%）；setup total 4.8485→4.7651 s（−1.72%）；stencil_seconds
+    0.9809→0.9734（−0.76% 噪声）、lonv +26%（2 行噪声）、clover 不变；
+    迭代 107/112 vs 108/114，真残差 5.86/5.94e-10 vs 6.04/5.81e-10。
+  - L32：null_s base 6.7787/6.7193（med **6.7490**）→ cand 6.5568/6.7279
+    （med **6.6424**，**−0.1066 s / −1.58%**）；null_total 7.3707→7.2892
+    （−1.11%）；setup total 11.4530→11.4325 s（−0.18%，被 stencil_seconds
+    +1.16% / lonv +3.1% 的进程噪声抵消）；clover 中位数 0.3404→0.3048
+    （噪声）；迭代 145/139 vs 135/139，真残差 5.58/5.82e-10 vs
+    5.54/6.30e-10；全部 PASS/gate0。
+  - 小格：L8 单 rank 19/19 it、null_s 0.1531→0.1535（pair 不参与单 rank
+    路径）；L16 4-rank null_s 0.5663→0.5773（小格固定开销/波动），资产逐位
+    相同。L24/L32 收益与 dot 在 null_s 中的理论占比一致（每迭代 5 次
+    dot 读取 250 MB → 150 MB，约占迭代 4–5%，实际 null_s −1.6–2.3%）。
+- 最终主线验证：最终库 `2892658b8a96a59a0ba2fc8f12010188cdd161003392c7e40a848ae52c81fb58`
+  （主线 `cpp/cuda/qcu` 用最终源码重编并 stage 到 `pyqcu/cuda/libqcu.so`，两处
+  sha 相同）；gfx906 元数据复核 pair kernel c64 25 VGPR、c128 37 VGPR、
+  0 spill/0 private。三样本 76285850（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed
+  00:05:15，MaxRSS 11.4 GiB）：
+  - L24 setup total 5.0747 / 4.7371 / 4.7006 s，**median 4.7371**（min
+    4.7006 / max 5.0747）；null_s median **2.9022**（2.8963–2.9244）、
+    null_total median 3.2763、lonv median 0.3201（0.2858–0.3460）、
+    stencil_seconds median 0.9760（0.9742–0.9761）、stencil_total median
+    1.1559（1.0766–1.2467）；迭代 106/113/111，真残差 6.122/5.571/6.075e-10，
+    solve median 3.2894 s；全部 PASS/gate0。
+  - L32 setup total 11.2975 / 11.7223 / 11.3038 s，**median 11.3038**（min
+    11.2975 / max 11.7223）；null_s median **6.6346**（6.6064–6.8228）、
+    null_total median 7.3558、lonv median 0.9986（0.8882–1.0735）、
+    stencil_seconds median 2.8126（2.7977–2.8251）、stencil_total median
+    3.0031（3.0022–3.0811）；迭代 134/138/134，真残差 5.579/5.729/5.998e-10，
+    solve median 8.5781 s；全部 PASS/gate0。
+  - 与上一最终库三样本 76280694+76282920（c10r3n11：L24 4.8641 / L32 11.7439，
+    null_s 3.0020 / 6.8720，stencil_seconds 0.9780 / 2.7998）比较：L24 total
+    −0.1270 s（−2.61%）、null_s −0.0998 s（**−3.32%**）；L32 total −0.4401 s
+    （−3.75%）、null_s −0.2374 s（**−3.45%**）；stencil_seconds 分别在噪声内
+    （−0.2% / +0.46%）。最终库相对 QUDA 总量（L24 ~32 s / L32 ~50 s）约
+    0.148× / 0.226×。
+  - L16 最终库 c64 smoke（76285850）：PASS 38 it / 4.698e-10 / total 1.1811 s /
+    stencil_seconds 0.2371 s / gate0；4 rank×4 数据集与 dot-pair A/B 基线
+    `l16_base_assets` 逐位相同（`L16_FINAL_ALL_BITWISE`）。
+  - L16 c128 层级 4-rank smoke（同作业，`PYQCU_MG_COARSE_C64=0
+    PYQCU_MG_FINE64=0`；base 用 LD_PRELOAD 备份 `5a50306a…`，cand 最终库
+    `2892658b…`）：base PASS 32 it / 4.4136966558e-10 / total 1.8157 s /
+    null_s 0.8032 s / stencil_seconds 0.5474 s；cand PASS 32 it /
+    4.4136966540e-10 / total 1.8675 s / null_s 0.7920 s / stencil_seconds
+    0.5488 s；4 rank×4 数据集 `lonv/hnn/hdg/sit` 全部逐位相同
+    （`L16_C128_ALL_BITWISE`）——同时覆盖双精度 pair kernel 与 contract。
+  - 正式快速门 76286047（c10r3n02，1 task×4 CPU/1 DCU，Elapsed
+    00:03:17，MaxRSS 3.1 GiB）：**30/30 PASS**（0 SKIP/FAIL/ERROR/TIMEOUT），`quick.json` `duration_seconds=188.41`、`exit_code=0`、`status=PASS`。
+- 资源台账：76284667（16 CPU/4 DCU，00:07:25，14.8 GiB）；76285850（16 CPU/
+  4 DCU，00:05:15，11.4 GiB）；76286047（4 CPU/1 DCU，00:03:17，
+  3.1 GiB）；两次全量编译（候选 qcu-dotpair 与最终主线）在登录节点
+  `-j8` 完成；`squeue -u $USER` 结束后为空。
+- 证据：`data/tmp/mg-dotpair-20261221/`（A/B 报告、资产、slurm-76284667.log）、
+  `data/tmp/mg-dotpair-stats-20261221/`、
+  `data/tmp/quick-gate-dotpair-20261221/quick.json`。

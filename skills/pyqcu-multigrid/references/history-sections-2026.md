@@ -128,6 +128,19 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：分布式 BiCGStab 成对点积融合 kernel（2026-12-21，
+  `logs/v202612152206.txt` §82）**：`lattice_cuda.cu` 新增
+  `qcu_bypass_dot_pair_kernel<T,256>`/`_cublasDotPair<T>`，保持原 dot
+  kernel 的 block 数/线程映射/shared 树/partials 顺序不变，把
+  `_dot_pair_mpi` 两次 dot 合成一次 launch 并复用共享向量（dot 向量流
+  10→6，c64 25 VGPR/c128 37 VGPR，0 spill/private）；L8/L16 资产逐位相同。
+  同节点 ABBA 76284667（c10r3n11）：L24 null_s 3.0080→2.9397 s（−2.27%）、
+  total 4.8485→4.7651 s（−1.72%）；L32 null_s 6.7490→6.6424 s（−1.58%）、
+  total 11.4530→11.4325 s（−0.18%），全部 PASS/gate0。最终库 `2892658b…` 三样本 76285850
+  （c10r3n11）：L24 setup median 4.7371 s（null_s 2.9022、stencil_seconds
+  0.9760）/ L32 11.3038 s（null_s 6.6346、stencil_seconds 2.8126），全部
+  PASS/gate0；L16 c64 与 c128 层级资产逐位相同；快速门 76286047
+  **30/30 PASS**（188.41 s）。
 - **正结果：contract `sums[]` 标量化消除 private stack（2026-12-21，
   `logs/v202612152206.txt` §81）**：`multigrid_quda_setup.h` 两内核的
   `sums[kRunChunk]` 因运行期下标保留在 private stack（fused c64 160 B /

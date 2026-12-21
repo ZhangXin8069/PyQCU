@@ -1511,12 +1511,9 @@ template <typename T> struct LatticeCloverBistabCg {
                                        : set_ptr->cublasHs[stream_index];
     LatticeComplex<T> *vals =
         static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
-    CUBLAS_CHECK(_cublasDot<T>(
-        cublas_handle, set_ptr->lat_4dim_SC, left0, 1,
-        right0, 1, vals + vals_index0));
-    CUBLAS_CHECK(_cublasDot<T>(
-        cublas_handle, set_ptr->lat_4dim_SC, left1, 1,
-        right1, 1, vals + vals_index1));
+    CUBLAS_CHECK(_cublasDotPair<T>(
+        cublas_handle, set_ptr->lat_4dim_SC, left0, right0, left1, right1,
+        vals + vals_index0, vals + vals_index1));
     LatticeComplex<T> reduce_send[2];
     LatticeComplex<T> reduce_recv[2];
     checkCudaErrors(cudaMemcpyAsync(
