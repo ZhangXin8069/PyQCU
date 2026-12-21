@@ -1212,3 +1212,16 @@ $USER` 结束时为空；其他会话作业未触碰）**
 pytest、formal quick 定向门）及单文件 `-j4` KUPL 重编；无登录节点 mpirun。临时
 脚本/输出位于 `/work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/`；本轮永久 100s
 监视器 `bo9cogsfb` 未停止/未重启，任务书继续为 `logs/v20261221.txt`。
+
+**提交与门禁（2026-12-21）**：提交 `60ec0a8e`（`mrhs: complete Torch/KUPL
+batch paths and verify L8/L16 parity`）包含 46 个文件，新增
+`cpp/kupl/qcu/src/lattice_mrhs_batch.cpp`、
+`pyqcu/torch/solver/_legacy_batch.py`、
+`pyqcu/testing/python/test_mrhs_batch_backends.py`。门禁：`git diff --cached
+--check` clean；`audit-docs-skills.py` PASS（`docs=77 skills=47`）；
+`form-large-files-check.sh` PASS（46 文件检查 / 0 超过 10,000,000 B）；`form
+审计` PASS（47 技能与索引一致，豁免 24 既有 finding）；`check_abi.py` PASS
+（46 导出、尾参扩展 `applyMultigridBuildStencilLocalQcu`、known CUDA-only 6）；
+新测试 `test_mrhs_batch_backends.py` 4 passed in 15.75s；`squeue -u $USER` 为空；
+KUPL 重编后稳定软链/构建库 hash 均为 `121d5ba4…`；CUDA 库 hash 为
+`1f64cd47…`。永久监视器 `bo9cogsfb` 仍在运行，未停止/未重启。
