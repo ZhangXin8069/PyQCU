@@ -200,5 +200,11 @@ cu 文件不再显式 `#include <algorithm>`：NVIDIA nvcc 解析 GCC 12.4 libst
 的 `bits/stl_algo.h` 会报 `expected a ";"` 导致 `build-nv.sh`/pip 构建退出 2；
 当前代码仅使用由 `<vector>`/`<string>` 经 `<bits/stl_algobase.h>` 带入的
 `std::min/max/copy/fill`。`cpp/cuda/qcu/CMakeLists-nv.txt` 同步固定
-`CMAKE_CUDA_STANDARD 11`。该修复包含在 PyPI `pyqcu-0.4.0` 及之后版本中；本地
-DTK 25.04.2 构建已通过，外部 NVIDIA/GCC 12.4 干净 wheel 验证尚未在本机执行。
+`CMAKE_CUDA_STANDARD 11`。该修复包含在 PyPI `pyqcu-0.4.0` 及之后版本中；
+本地 DTK 25.04.2 构建已通过。**已知缺口（0.4.0）**：NVIDIA GPU 上 CUDA 构建
+仍会在 `cpp/cuda/qcu/include/multigrid_quda_setup.h` 处失败——其 float 舍入
+辅助函数使用 DTK/AMDGPU 专用 inline asm（`v_mul/add/sub/fma_f32` 与 `"v"`
+约束），nvcc 报 `error: unknown asm constraint letter 'v'`（退出 2），
+`pip install` 会回退为 KUPL-only wheel；修复（平台宏隔离到 DTK，NVIDIA 走
+`__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`）待下一版本，详见
+`logs/v20261222.txt` §9。

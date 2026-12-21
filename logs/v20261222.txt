@@ -9,8 +9,8 @@
 > `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
 >
 > **状态（2026-12-22 整理）**：发布收尾与 PyQCU 0.4.0 正式发布已完成（§5、§8；
-> tag `stab81`）。任务链 1（B）已完成（§2.6/§10）；当前未完成任务项为 §0 表
-> A、C、D（详情 §9、§11、§12）。
+> tag `stab81`）。任务链 1（B）与 2（D）已完成（§2.6/§10、§12）；当前任务链进入
+> 3（A），未完成任务项为 §0 表 A、C（详情 §9、§11）。
 
 ## 0. 当前任务项（OPEN，置顶）
 
@@ -19,7 +19,7 @@
 | A | NVIDIA GPU 上 CUDA 后端构建失败 | OPEN | §9：`multigrid_quda_setup.h` 的 4 个 DTK/AMDGPU inline asm（`"v"` 约束）使 nvcc 报错退出 2，pip 回退为 KUPL-only 0.4.0 wheel；需平台宏隔离并在 NVIDIA 上验证后随下一版本重发 |
 | B | L32 生产 4-rank 实测 | **DONE**（2026-12-22，§2.6） | §10：4 个作业（76313192 / 76313685 / 76314347 / 76314875）完成默认 MG、best-MG、混合精度 BiCGStab 与同档 tuned QUDA；solve：best-MG 166.915 s（vs QUDA 697.550 s 4.18×）、默认 MG 187.456 s（3.72×）、混合精度 475.194 s（1.47×）；CPU 对照全 PASS |
 | C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
-| D | 文档 / 日志 / 代码注释 / skills 最新同步 | OPEN | §12：修正 docs 0.4.0 NVIDIA 构建表述、补缺口说明、第一方代码 CJK 注释扫描、更新过时 skills（42/CUDA-only 10 → 46/6 等）并跑审计门禁 |
+| D | 文档 / 日志 / 代码注释 / skills 最新同步 | **DONE**（2026-12-22，§12） | docs 0.4.0 NVIDIA 构建表述与已知限制、install/mrhs 说明已修正；skills 6 处过时数据/缺口已更新（46/6、0.4.0 门禁、NVIDIA gap、同步缺口）；第一方代码 CJK 注释扫描 0 命中；审计门禁全 PASS |
 
 ### 当前任务链（2026-12-22 用户定义）
 
@@ -36,7 +36,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）已完成（§2.6）；进入 2（D）**。
+当前进度：**任务链 1（B）与 2（D）已完成（§2.6/§10、§12）；进入 3（A）**。
 
 ## 1. 阶段目标与范围
 
@@ -727,4 +727,25 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **收尾门禁**：`git diff --check`、`form-large-files-check.sh`、
   `bash skills/pyqcu-form/form-audit.sh`、`python skills/pyqcu-docs/scripts/
   audit-docs-skills.py` 全部通过后提交推送。
-- **状态**：OPEN（待执行同步）。
+- **状态**：DONE（2026-12-22）。执行记录：
+  - 文档：`docs/{en,zh}/overview.md` 0.4.0 缺陷修复表述改为“消除 `<algorithm>` 解析失败”
+    并新增“已知限制（0.4.0）”（NVIDIA inline asm 构建缺口、Torch/KUPL 同步缺口、L32
+    测试指针），验证要点补 L24 2-DCU / L32 4-DCU 生产实测；`docs/install.md`、
+    `docs/mrhs_shared_setup.md` 补充 NVIDIA nvcc `v_fma_f32` `"v"` 约束构建失败与
+    KUPL-only 回退说明（见 §9）。
+  - 代码注释：第一方代码（`pyqcu/**`、`cpp/**`、根 `*.py/*.sh`、
+    `refer/{huzc,sush,kunpeng}/**/*.py`、`skills/**/*.sh`）全量 CJK 注释/docstring
+    扫描结果 **0 命中**（Python comments/docstrings + C/C++ comments + shell comments）；
+    无需修改。
+  - skills：`pyqcu-kupl/references/facades-20261220.md` 42/CUDA-only 10 → 46/6 更新；
+    `pyqcu-testing/SKILL.md` 0.4.0 release gate 16/16 与 docs_examples 54/6/0 及
+    `logs/v20261222.txt` 记录指针；`pyqcu-cuda/SKILL.md` 新增 NVIDIA nvcc build gap 节；
+    `pyqcu-multigrid/SKILL.md` 增补 Torch/KUPL 同步缺口与 L32 4-rank 结果；
+    `pyqcu-kupl/SKILL.md` 增补同步状态（保持 499 行上限）；
+    `pyqcu-three-backend-parity/SKILL.md` 新增 2026-12-22 同步状态与缺口节。
+  - 门禁：version PASS（0.4.0）、bilingual blocks PASS、`audit-docs-skills.py` PASS
+    （docs=77 skills=47）、`form-audit.sh` PASS（47 技能一致，豁免 33）、`git diff --check`
+    clean、large-file gate PASS；docs 修改无 fenced code block 变更。
+  - 推送：Gitee 成功；GitLab `gitlab.itp.ac.cn` SSH/HTTPS 在 2026-12-22 02:xx–02:5x
+    连续连接超时（端口 22/443 均不可达），待网络恢复后补推（GitLab 端 `main` 暂落后
+    本地 B + D 两个提交）。

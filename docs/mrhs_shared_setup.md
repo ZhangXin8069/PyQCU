@@ -677,8 +677,11 @@ multi-RHS Wilson batches and supersede the earlier v9 library (`...b24c...`,
   `mrhs_multigrid.cu` (`std::min/max/copy/fill` come from `<vector>`/`<string>`
   via `<bits/stl_algobase.h>`) and set `CMAKE_CUDA_STANDARD 11` in
   `CMakeLists-nv.txt`.  The fix is included in PyPI `pyqcu-0.4.0` and later
-  releases; local DTK 25.04.2 builds pass, while a clean wheel build on an
-  external NVIDIA/GCC 12.4 host has not been run here.
+  releases; local DTK 25.04.2 builds pass.  Known 0.4.0 gap: on NVIDIA GPUs
+  the CUDA build still fails at `multigrid_quda_setup.h` because its float
+  rounding helpers use DTK/AMDGPU inline asm (`v_fma_f32` and `"v"`
+  constraints); `pip install` falls back to a KUPL-only wheel until the next
+  release (see `logs/v20261222.txt` §9).
 
 
 ### Device-memory accounting across mrhs_batch (L24 2-DCU, 16 GiB/DCU, total 15.984 GiB)

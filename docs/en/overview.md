@@ -45,11 +45,20 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   cross-stream race (L32 NaN), coarse batch BiCGStab small-rho fallback,
   `#pragma optimize(5)` placement for fused kernels, `_SET_PTRS_LEGACY_LAYOUT_`
   in the KUPL path, and the CUDA packaging fix (no `<algorithm>` include in
-  `.cu` files, `CMAKE_CUDA_STANDARD 11`; fixes NVIDIA nvcc on GCC 12.4).
+  `.cu` files, `CMAKE_CUDA_STANDARD 11`; removes the GCC 12.4
+  `bits/stl_algo.h` parse failure).
+* **Known limitations (0.4.0)**: on NVIDIA GPUs the CUDA backend still fails
+  to compile because `multigrid_quda_setup.h` uses DTK/AMDGPU inline asm
+  (`v_fma_f32` with the `"v"` constraint), so `pip install` falls back to a
+  KUPL-only wheel.  Torch and KUPL are not yet fully at parity with CUDA:
+  six CUDA-only ABI entries, Torch has no native fused multi-RHS kernels and
+  slow MG setup, and KUPL fused mrhs is single-rank same-precision only (the
+  L32 4-rank production test arms are recorded in the 2026-12-22 task book).
 * **Validation**: quick port 30/30 PASS, docs examples 54 ok / 6 skipped /
   0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only), L8/L16
-  three-backend parity, and L24 2-DCU fused mrhs / tuned QUDA reference runs
-  with CPU solution comparison PASS.
+  three-backend parity, and L24 2-DCU / L32 4-DCU production measurements
+  (default MG, best-MG, mixed-precision BiCGStab, tuned QUDA reference) with
+  CPU solution comparison PASS.
 
 ## What's new in 0.3.1
 

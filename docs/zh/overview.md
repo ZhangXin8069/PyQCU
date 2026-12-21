@@ -39,11 +39,17 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
 * **缺陷修复**：FGMRES restart `s[m]` 归零、fine64 预条件跨 stream 竞态
   （L32 NaN 根因）、粗层批量 BiCGStab 小 rho 回退判定、`#pragma optimize(5)`
   位置、KUPL 路径 `_SET_PTRS_LEGACY_LAYOUT_` 设置，以及 CUDA 打包修复
-  （`.cu` 不再显式 `#include <algorithm>`、`CMAKE_CUDA_STANDARD 11`，修复
-  NVIDIA nvcc + GCC 12.4 构建失败）。
+  （`.cu` 不再显式 `#include <algorithm>`、`CMAKE_CUDA_STANDARD 11`，消除
+  NVIDIA nvcc + GCC 12.4 的 `bits/stl_algo.h` 解析失败）。
+* **已知限制（0.4.0）**：NVIDIA GPU 上 CUDA 后端仍无法编译，因
+  `multigrid_quda_setup.h` 使用 DTK/AMDGPU inline asm（`v_fma_f32` 与 `"v"`
+  约束），`pip install` 会回退为 KUPL-only wheel；Torch 与 KUPL 尚未与 CUDA
+  完全同步（6 个 CUDA-only ABI、Torch 无原生融合多右端内核且 MG setup 慢、
+  KUPL 融合 mrhs 仅单 rank 同精度；L32 4-rank 生产测试组见 2026-12-22 任务书）。
 * **验证**：快速门 30/30 PASS、文档示例 54 ok / 6 skipped / 0 failed、
   KUPL/CUDA ABI 门 46 导出（6 个已知 CUDA-only）、L8/L16 三端一致性、L24
-  2-DCU 融合 mrhs 与 tuned QUDA 参考实测及 CPU 解对照 PASS。
+  2-DCU 与 L32 4-DCU 生产实测（默认 MG / best-MG / 混合精度 BiCGStab / tuned
+  QUDA 参考）及 CPU 解对照 PASS。
 
 ## 0.3.1 更新要点
 

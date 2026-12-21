@@ -167,3 +167,19 @@ laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2
   `pyqcu/testing/quda/production_cuda_l24.py`，4 rank/grid 2x2x1x1，严格 timeout）。
   L24 Torch `pyqcu.mrhs` 长作业 76188507 首源 1139.9 s/residual 4.82e-9 后按机时额度
   指示取消，不冒充完整 L24 perambulator 结果。
+
+## 2026-12-22 同步状态与缺口
+
+- **要求（用户明确）**：Torch-qcu 与 KUPL-qcu 必须与 CUDA-qcu **完全同步且高性能**；
+  L8/L16 快速测试只是快速迭代开发的正确性小门，不是最终验收状态。
+- **未同步**：6 个 CUDA-only ABI（`applyMultigridPhysicalProlongQcu` /
+  `applyMultigridPhysicalRestrictQcu`、`applyMultigridACoarseSolveQcu`、
+  `applyCloverMultigridPreconditionerQcu`、`applyCloverMultigridGroupSolveQcu`、
+  `applyMultigridBuildTransitionStencilQcu`）；Torch 无原生融合 mrhs 内核
+  （`native_multi_rhs_kernel=False`）且 MG setup 远慢（L16 init 344 s vs KUPL
+  117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度；KUPL 4-rank MG coarse
+  NaN（作业 76244735）待查；Torch/KUPL 缺生产级（L24/L32 48-src）对照。
+- **L32 4-rank 生产（0.4.0，2026-12-22）**：默认 MG solve 187.456 s、best-MG
+  （`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG
+  `--mrhs 1` invert 697.550 s；CPU 对照全 PASS（`logs/v20261222.txt` §2.6/§11）。
+- 详见 `logs/v20261222.txt` §11；后续按任务链 C 补齐。
