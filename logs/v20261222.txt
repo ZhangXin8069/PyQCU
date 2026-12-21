@@ -937,6 +937,12 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
     MaxRSS 3,752,332 K）：`pyqcu.test --quick` **30/30 PASS，0 FAIL，0 SKIP**；
     docs examples ok=54 skipped=6 failed=0（日志
     `data/tmp/slurm/quick-release-041-76319629.log`）。
+  - 跨端数值对照（新 KUPL ABIs vs CUDA，作业 **76319907**，c06r2n07，1 node/
+    1 task/4 CPU/1 DCU）：`data/tmp/quick-release-041/c_cross_ab.py` 对同一随机
+    33-stencil/物理布局验证 c128 与 c64：`ACoarseSolve` 解 rel_l2 2.13e-16 /
+    1.02e-7（迭代均 6）；`PhysicalProlong` 6.92e-17 / 3.86e-8；
+    `PhysicalRestrict` 1.86e-16 / 1.24e-7，全部 PASS（c128 <1e-12、c64 <2e-6）。
+    日志 `data/tmp/slurm/c-cross-ab-20261222-76319907.log`。
 
 ### 14.2 文档 / 日志 / 注释 / skills 同步（本轮）
 
