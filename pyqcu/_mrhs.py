@@ -950,6 +950,7 @@ class _NativeMrhsMultigridAdapter:
         if start < self._log_offset:
             start = 0
         grouped_entry = "applyCloverMultigridQcu"
+        native_iterations: int | None = None
         if self._batch_session is not None:
             if self._group_mode:
                 if not self._group_started:
@@ -971,10 +972,26 @@ class _NativeMrhsMultigridAdapter:
                         "applyCloverMultigridGroupSolveQcu failed with "
                         f"status {int(status)}")
                 grouped_entry = "applyCloverMultigridGroupSolveQcu"
+                if self.backend == "kupl":
+                    try:
+                        value = self._batch_session.read(
+                            "getCloverBistabCgIterationsQcu")
+                        native_iterations = (
+                            int(value) if value is not None else None)
+                    except Exception:
+                        native_iterations = None
             else:
                 self._batch_session(
                     "applyCloverMultigridQcu", self._compact_out,
                     self._compact_rhs, self.gauge_compact, ce, co, cei, coi)
+                if self.backend == "kupl":
+                    try:
+                        value = self._batch_session.read(
+                            "getCloverBistabCgIterationsQcu")
+                        native_iterations = (
+                            int(value) if value is not None else None)
+                    except Exception:
+                        native_iterations = None
         else:
             params = self.runtime.params
             self.runtime.argv[self.define._ATOL_] = self.atol
@@ -982,9 +999,16 @@ class _NativeMrhsMultigridAdapter:
             params[self.define._SET_PLAN_] = self.define._SET_PLAN1_
             params[self.define._PARITY_] = 0
             params[self.define._MG_USE_INIT_GUESS_] = 0
-            self.runtime.call(
-                "applyCloverMultigridQcu", self._compact_out,
-                self._compact_rhs, self.gauge_compact, ce, co, cei, coi)
+            with self.runtime.operation("applyCloverMultigridQcu") as op:
+                op(self._compact_out, self._compact_rhs, self.gauge_compact,
+                   ce, co, cei, coi)
+                if self.backend == "kupl":
+                    try:
+                        value = op.read("getCloverBistabCgIterationsQcu")
+                        native_iterations = (
+                            int(value) if value is not None else None)
+                    except Exception:
+                        native_iterations = None
         self.tools.poooxyzt2oooxyzt(self._compact_out, out=self._full_out)
         delta = ""
         try:
@@ -1011,6 +1035,8 @@ class _NativeMrhsMultigridAdapter:
             iterations = int(total[-1])
         elif mixed:
             iterations = int(mixed[-1])
+        if iterations is None and self.backend == "kupl":
+            iterations = native_iterations
         full_rel_values = _re.findall(
             r"(?:full relative:|full_relative=|relative =)\s*"
             r"([-+0-9.eE]+)", delta)
