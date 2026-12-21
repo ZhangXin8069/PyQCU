@@ -551,3 +551,17 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   并在 NVIDIA GPU 上验证编译与数值/残差；不得破坏 DTK 侧逐位资产门。0.4.0
   已发布不可变，修复需随下一版本重新出 sdist。
 - **状态**：OPEN（待修）。
+
+## 10. 已知缺口（2026-12-22 用户指示）：L32 生产 4-rank 实测
+
+- **现象**：最新 0.4.0 库（`54e5f81d…`）尚无 L32 生产 4-rank 的端到端实测。
+  现有 L32 数据均为旧配置或仅 setup：§2.3 的 in-run setup 三样本
+  （76302681，4 tasks×4 CPU/4 DCU，库 `39ab2005…`）；§2.5/§3.3 的 L32 行是
+  12-20 旧 8-DCU/`--multigrid none` 协议；12-13 L32 生产行为旧库 `508518d6`。
+- **缺失内容**：L32 4-DCU（1 node / 4 tasks / 4 CPU / grid `1 1 1 4`，mg
+  `4 4 4 4`，c128 + coarse-c64 + fine64，in-run 无 MG cache，t-list
+  `0 16 32 48` = 48 src）的融合 mrhs batch 求解（`applyCloverMultigridMultiRhsQcu`
+  等）、setup/solve/init 墙钟与显存、独立真残差门与 CPU 解对照；以及同 4-DCU
+  资源档的 tuned QUDA 参考（`QUDA_ENABLE_TUNING=1`、`--mrhs 1`，若 `mrhs>1`
+  OOM 需如实记录）用于同口径对照。
+- **状态**：OPEN（待测，待在 `squeue -u $USER` 为空后按资源上限提交作业）。
