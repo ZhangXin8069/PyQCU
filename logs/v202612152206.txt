@@ -1525,3 +1525,21 @@
   头文件已回退，共享库仍为 `ba882939…`。
 - 证据：`data/tmp/mg-sitecache-20261221/{l24_base,l24_cand,l32_base,l32_cand}.json`
   与 `slurm-76264800.log`。
+
+## 75. 中性：in-run setup `PYQCU_CUDA_BLOCK_SIZE` 256 vs 128（2026-12-21）
+
+- 动机：null builder 内层 BiCGStab 占 setup 3.2 / 7.0 s，`PYQCU_CUDA_BLOCK_SIZE`
+  在 `LatticeSet::init()` 覆盖常规 dslash/BiCG/MG kernel 启动 block-size
+  （stencil 内部固定 256）；验证 DCU 上 128 是否能改善 null 相位。
+- 同作业 A/B（76265101，c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:02:59；
+  其余配置同 §69；全部 PASS、gate_events=0）：
+  - L24 bs256：106 it / 5.658e-10 / solve 3.353 / total 5.518 s
+    （null_s 3.238）；bs128：112 it / 5.343e-10 / solve 3.253 /
+    total 5.439 s（null_s 3.219，−0.6%，总差属噪声）。
+  - L32 bs256：142 it / 5.570e-10 / solve 9.128 / total 12.811 s
+    （null_s 6.955）；bs128：137 it / 5.927e-10 / solve 8.565 /
+    total 12.957 s（null_s 7.144，+2.7%，慢 0.15 s）。
+- 结论：block-size 128 对 null builder 无正收益（L24 噪声、L32 +2.7%），
+  外层迭代 106↔112 / 142↔137 属同库分布；保持生产默认 256，不改环境。
+- 证据：`data/tmp/mg-bs-20261221/{l24_bs256,l24_bs128,l32_bs256,l32_bs128}.json`
+  与 `slurm-76265101.log`。
