@@ -27,20 +27,17 @@ PyQCU 参考文档。
 ## Read the Docs 源文
 
 `docs/en/` 与 `docs/zh/` 是 PyQCU Read the Docs 双语站点的唯一源文，各含
-`.readthedocs.yaml`、`conf.py`、`index.rst`、`requirements.txt`。用户指南
-十一页：`acknowledgements.md`（首屏第一页）、`overview.md`、`quickstart.md`、
-`production.md`、`usage.md`、`conversion.md`、`true_mg.md`、`solvers.md`、
-`mixed_precision.md`、`install.md`、`troubleshooting.md`；用户指南主体包括
-完整可运行程序 `guide/production.py`、多右端项程序 `guide/mrhs.py` 与最小原生
-level-2 Legacy 多重网格程序 `guide/native_mg.py`（`production.md` 与
-`true_mg.md` 通过 MyST `literalinclude` 嵌入）。开发者指南四页：
-`dev/index.md`、`dev/backends.md`、
-`dev/performance.md`、`dev/testing.md`（`performance.md` 已从用户区移入
-`dev/`）。沿用 PyQCD 的约定：站点根不设 `.readthedocs.yaml`，两份配置分别
-位于 `docs/en/` 与 `docs/zh/`，在 RTD 网页按语言指定；项目 slug 固定为
-`pyqcu`。站点视角是已安装的 `pip install pyqcu` 包，不引用仓库内
-`pyqcu/testing` 路径；确需源码仓库的段落必须显式标注。`docs/` 根目录的
-研究报告与 `.tex` 不在站点源文内。
+`.readthedocs.yaml`、`conf.py`、`index.rst`、`requirements.txt`。站点按
+**致谢、概括、快速开始、核心功能、辅助功能、安装与排错、补充** 七节组织，
+每节一页：`acknowledgements.md`、`overview.md`、`quickstart.md`、`core.md`、
+`auxiliary.md`、`install.md`、`supplement.md`；`index.rst` 用七个对应 caption
+的 toctree 串起。页面只把 `pyqcu` 根门面/根辅助函数作为用户端口，展示主体为
+`cuda-qcu` 与 `kupl-qcu` 的生产功能；`guide/*.py` 保留为源码检出示例脚本。
+沿用 PyQCD 的约定：站点根不设 `.readthedocs.yaml`，两份配置分别位于
+`docs/en/` 与 `docs/zh/`，在 RTD 网页按语言指定；项目 slug 固定为 `pyqcu`。
+站点视角是已安装的 `pip install pyqcu` 包，不引用仓库内 `pyqcu/testing`
+路径；确需源码仓库的段落必须显式标注。`docs/` 根目录的研究报告与 `.tex`
+不在站点源文内。
 
 ## 核心操作规范
 

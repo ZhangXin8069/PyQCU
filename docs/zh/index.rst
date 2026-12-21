@@ -1,65 +1,52 @@
 PyQCU
 =====
 
-面向 CPU、CUDA/DCU 与昇腾 NPU 的格点 QCD Dirac 算子与多重网格求解器。
+面向 `cuda-qcu`（NVIDIA GPU / 海光 DCU）与 `kupl-qcu`（CPU）的生产级
+格点 QCD Dirac 算子与多重网格求解器；用户端口唯一指定为 `pyqcu` 根门面与
+根生产辅助函数。
 
 .. code-block:: bash
 
    pip install pyqcu
 
-Torch Clover BiCGStab 直接调用（原生 KUPL/CUDA、混合精度与 multigrid 直接
-调用见 :doc:`quickstart` 与 :doc:`usage`）：
-
-.. code-block:: python
-
-   import pyqcu.cann as torch
-   from pyqcu import lattice, tools
-   from pyqcu.torch import dslash, solver
-
-   lat = (8, 8, 8, 16)
-   device = torch.device("cpu")
-   U = torch.zeros((3, 3, 4, *lat), dtype=torch.complex64, device=device)
-   lattice.generate_gauge_field(U, sigma=0.1, seed=7, verbose=False)
-   kappa = 1.0 / (2.0 * 0.05 + 8.0)
-   clover = dslash.make_clover(U=U, kappa=float(kappa), csw=1.160920226)
-   op = dslash.operator(
-       U=U, clover_term=clover, kappa=float(kappa),
-       boundary_phase=(1, 1, 1, -1), verbose=False)
-   b = torch.randn((4, 3, *lat), dtype=torch.complex64, device=device)
-   x = solver.bistabcg(
-       b=b, matvec=op.matvec, tol=1e-5, max_iter=2000,
-       x0=torch.zeros_like(b), if_rtol=True, verbose=False)
-   residual = float(tools.norm(op.matvec(x) - b) / tools.norm(b))
-   assert residual < 1e-4, residual
-
 .. toctree::
    :maxdepth: 2
-   :caption: 用户指南
+   :caption: 致谢
 
    acknowledgements
-   overview
-   quickstart
-   production
-   usage
-   conversion
-   true_mg
-   solvers
-   mixed_precision
-   install
-   troubleshooting
 
 .. toctree::
    :maxdepth: 2
-   :caption: 开发者指南
+   :caption: 概括
 
-   dev/index
-   dev/backends
-   dev/performance
-   dev/testing
+   overview
 
-.. Hidden compatibility page: the old /performance URL now redirects to the
-   developer guide.
 .. toctree::
-   :hidden:
+   :maxdepth: 2
+   :caption: 快速开始
 
-   performance
+   quickstart
+
+.. toctree::
+   :maxdepth: 2
+   :caption: 核心功能
+
+   core
+
+.. toctree::
+   :maxdepth: 2
+   :caption: 辅助功能
+
+   auxiliary
+
+.. toctree::
+   :maxdepth: 2
+   :caption: 安装与排错
+
+   install
+
+.. toctree::
+   :maxdepth: 2
+   :caption: 补充
+
+   supplement

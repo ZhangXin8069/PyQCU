@@ -4,7 +4,7 @@
 站点结构、本地构建门、`release_check` 联动、版本同步点和远端排障。
 
 来源：`docs/en/.readthedocs.yaml`、`docs/zh/.readthedocs.yaml`、`docs/{en,zh}/conf.py`、
-`docs/{en,zh}/index.rst`、`docs/{en,zh}/{overview,usage,solvers,performance,install,troubleshooting}.md`、
+`docs/{en,zh}/index.rst`、`docs/{en,zh}/{acknowledgements,overview,quickstart,core,auxiliary,install,supplement}.md`、
 `docs/.gitignore`、`pyqcu/testing/docs_examples.py`、`pyqcu/testing/release_check.py`、
 `logs/v20261109.txt:145-167`。
 
@@ -82,16 +82,14 @@ git check-ignore -v docs/en/conf.py docs/zh/conf.py   # 期望无输出（exit 1
 
 ## 3. 站点结构
 
-- 每侧一套独立的 Sphinx 源：`index.rst` + 用户指南十一页
-  （`acknowledgements.md`、`overview.md`、`quickstart.md`、`production.md`、
-  `usage.md`、`conversion.md`、`true_mg.md`、`solvers.md`、
-  `mixed_precision.md`、`install.md`、`troubleshooting.md`）+ 开发者指南四页
-  （`dev/index.md`、`dev/backends.md`、`dev/performance.md`、`dev/testing.md`）+
-  `conf.py` + `requirements.txt`。`production.md` 与 `true_mg.md` 用 MyST
-  literalinclude 嵌入 `guide/native_mg.py`；完整驱动是 `guide/production.py`
-  与 `guide/mrhs.py`。
-- `index.rst` 只放站点标题、一句定位、`pip install pyqcu` 代码块和两个
-  `toctree`（用户指南 + 开发者指南，中英顺序一致）。
+- 每侧一套独立的 Sphinx 源：`index.rst` + 七节各一页
+  （`acknowledgements.md`、`overview.md`、`quickstart.md`、`core.md`、
+  `auxiliary.md`、`install.md`、`supplement.md`）+ `conf.py` +
+  `requirements.txt`。七节依次为致谢、概括、快速开始、核心功能、辅助功能、
+  安装与排错、补充；正文只以 `pyqcu` 根门面和根辅助函数为用户端口，主体展示
+  `cuda-qcu`、`kupl-qcu` 生产功能；`guide/*.py` 保留为源码检出脚本。
+- `index.rst` 只放站点标题、一句定位、`pip install pyqcu` 代码块和七个对应
+  caption 的 `toctree`（中英顺序一致）。
 - 正文用 MyST Markdown；`conf.py` 用 `extensions = ["myst_parser"]`、
   `source_suffix = {".rst": "restructuredtext", ".md": "markdown"}`、
   `master_doc = "index"`、`html_theme = "sphinx_rtd_theme"`、
@@ -136,11 +134,11 @@ python -m pyqcu.testing.docs_examples --keep-going
   规则：每个 python 围栏块要么含 `assert `，要么标 `# docs-skip` / `# pseudo-code`。
   同一页的块共享命名空间并按页内顺序执行（前面的 `U`/`src`/`kappa` 供后面的块使用，
   重命名会连带打断后续块）。0.3.1 根示例改写后的基线：
-  **54 ok / 6 skipped / 0 failed**（en+zh 共 60 个 python 块；此前 0.1.x 为
-  30 ok / 8 skipped / 0 failed）。
+  **8 ok / 12 skipped / 0 failed**（en+zh 共 20 个 python 块；旧 0.4.1 页面为
+  54 ok / 6 skipped / 0 failed）。
 - 两个容易踩的匹配细节：块必须写成行首的 python 围栏（带 info-string 后缀或缩进就
-  不会被收集）；未闭合围栏会让正则吞掉后续内容。`dev/performance.md` 当前只有
-  bash 块，**bash 块从不被执行**，其中的命令路径只能靠人工复核。
+  不会被收集）；未闭合围栏会让正则吞掉后续内容。`install.md` 的 bash 块与 `core.md` 的 `# docs-skip` 原生示例不会在无原生库
+  环境执行，命令与路径需要人工复核。
 - `# docs-skip` 只用于环境依赖块（例如需要本机原生 KUPL 库的 import）。用它掩盖
   真实失败会让门失效；跳过计数仍会打印，交付时要把 `ok/skipped/failed` 三个数字
   一起报。
@@ -168,7 +166,7 @@ python -m pyqcu.testing.release_check --online    # 追加 PyPI 与 RTD 探针
 
 ```bash
 for lang in en/latest zh-cn/latest; do
-  for page in overview usage solvers performance install troubleshooting; do
+  for page in acknowledgements overview quickstart core auxiliary install supplement; do
     curl -fsS "https://pyqcu.readthedocs.io/$lang/$page.html" \
       | grep -o "<title>[^<]*</title>"            # 页面身份
   done
@@ -191,7 +189,6 @@ done
 | `docs/{en,zh}/conf.py` | `version = "0.1"`、`release = "0.1.1"` | 站点页脚显示旧补丁号 |
 | `docs/{en,zh}/overview.md` | “This release is `0.1.1`” / “本版本为 `0.1.1`” | 概览与 PyPI 不一致 |
 | `docs/{en,zh}/install.md` | `assert report["version"] == "0.1.1"` | **docs_examples 直接失败**，不是外观问题 |
-| `docs/{en,zh}/dev/performance.md` | 本机验证段的 `pyqcu==0.1.1` | 本机构建基线失真 |
 
 ```bash
 rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
@@ -206,8 +203,8 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
   公共 API import。首页和安装页必须能只靠 PyPI 走通“安装 → 自检”。
 - **不把仓库内 `pyqcu/testing/**` 写成用户入口**；这些驱动不在 sdist 里。
   0.1.35 现状：用户页仅在 `install.md` 的源码 checkout 段落用一句话说明
-  `pyqcu/testing/` 不随 wheel 发行，无用户入口引用；`docs/{en,zh}/dev/performance.md`
-  是开发者页面，允许引用源码 checkout 路径。新增用户内容一律用公共 API 或
+  `pyqcu/testing/` 不随 wheel 发行，无用户入口引用；`docs/{en,zh}/supplement.md`
+  为开发者补充页，可在必要时提到源码检出与验证路径。新增用户内容一律用公共 API 或
   `python -m` 入口。
 - 性能页每一行必须同时给出：平台（设备/CPU/GPU 型号与架构）、格点与精度、后端与
   求解器、线程/MPI 布局、结果（时间 + 迭代数 + 真残差）、比较值、来源文档与
@@ -228,7 +225,7 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
 2. `python -m pyqcu.testing.docs_examples --keep-going` → `failed=0`，记录 ok/skipped。
 3. 双站 `python -m sphinx ... -W` → 两条 exit 0。
 4. `python -m pyqcu.testing.release_check --offline` → 全 PASS（含上面两站）。
-5. `git ls-files docs/en docs/zh | wc -l` 应为 16（每侧 8 个文件，含 `.readthedocs.yaml`）。
+5. `git ls-files docs/en docs/zh | wc -l` 应为 30（每侧 15 个文件：7 页 + 4 个 `guide/*.py` + `index.rst`/`conf.py`/`requirements.txt`/`.readthedocs.yaml`）。
 6. 推送后确认 GitHub 镜像 `main` 已含配置，再在 RTD UI 为 en/zh 各选一次配置文件、
    添加 `zh-cn` 翻译并触发构建。
 7. 构建记录：`duration>0` 才说明进了 Sphinx；失败时先看 `duration`，再看 checkout
@@ -255,6 +252,6 @@ rg -n '0\.1\.[0-9]+' docs/en docs/zh pyproject.toml pyqcu/__init__.py
 - `duration=35s` 是成功构建的单次观测值，不是耗时承诺。
 - RTD 的 per-language 配置文件选择、翻译添加、token 权限都在网页侧，仓库内无法
   自证，也无法用 CLI 复核。
-- `docs/{en,zh}/dev/performance.md` 的 `pyqcu/testing/**` 路径属于开发者页面；
-  用户页 `install.md` 的少量源码路径是否在下一版移出站点需随发布决定，本文只
-  登记偏差。
+- `docs/{en,zh}/supplement.md` 是开发者补充页，可登记源码检出与验证边界；
+  用户页 `install.md` 的少量源码构建路径是否在下一版移出站点需随发布决定，
+  本文只登记偏差。

@@ -115,8 +115,8 @@ assert math.sqrt(
     / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
 ```
 
-完整 Torch、KUPL、CUDA/DCU 根示例见 `docs/zh/quickstart.md`、`docs/zh/production.md` 与
-`docs/zh/usage.md`。
+完整 Torch、KUPL、CUDA/DCU 根示例见 `docs/zh/quickstart.md`、`docs/zh/core.md` 与
+`docs/zh/auxiliary.md`。
 
 ## 运行一次生产求解
 
@@ -152,7 +152,7 @@ mpirun -np 4 python docs/zh/guide/production.py \
 `--kernel torch-qcu` 切到 CPU/GPU/NPU。省略 `--grid` 时按 MPI rank 数自动
 分配网格。`--dtype`、`--device`、`--tol`、`--mass`、`--csw`、`--lat`、
 `--solver`、`--stout-nstep`/`--stout-rho` 与多重网格参数都是普通用户输入；
-完整选项见 `--help` 与生产指南页。真正的多重网格求解要求 `--levels >= 2`
+完整选项见 `--help` 与核心功能页。真正的多重网格求解要求 `--levels >= 2`
 （`--levels 1` 只是细层 Krylov 求解）。
 
 同一算符要解多个右端项时，用
@@ -166,7 +166,7 @@ mpirun -np 4 python docs/zh/guide/production.py \
 提供 LIME 输入、原生多级 cache 构建/复用与完整 JSON 台账。Python 内嵌调用应
 使用根快捷入口 `pyqcu.mrhs`、`pyqcu.matvec`、`pyqcu.laplace_matvec`、
 `pyqcu.laplace_eigen`、`pyqcu.stout_smear` 以及 `pyqcu.get_*` / `pyqcu.save_*`
-辅助函数，示例见快速开始、生产指南与用法页。
+辅助函数，示例见快速开始、核心功能与辅助功能页。
 
 ## 自动调优求解器配置
 

@@ -48,13 +48,12 @@ metadata:
   两份配置在 RTD 网页按语言分别指定。
 - `docs/.gitignore` 必须用 `!en/`、`!en/**`、`!zh/`、`!zh/**` 保住源目录；用
   `**/` 把 en/zh 整个忽略，RTD 看到的就是一个没有文档的仓库。
-- 每侧 `index.rst` + 用户指南十一页（`acknowledgements.md`/`overview.md`/
-  `quickstart.md`/`production.md`/`usage.md`/`conversion.md`/`true_mg.md`/
-  `solvers.md`/`mixed_precision.md`/`install.md`/`troubleshooting.md`）+
-  开发者指南四页（`dev/index.md`/`dev/backends.md`/`dev/performance.md`/
-  `dev/testing.md`），正文是 MyST；`production.md` 与 `true_mg.md` 用
-  literalinclude 嵌入 `guide/native_mg.py`，完整驱动为 `guide/production.py`
-  与 `guide/mrhs.py`；`conf.py` 不 import `pyqcu`；zh 侧
+- 每侧 `index.rst` + 七节各一页（`acknowledgements.md`/`overview.md`/
+  `quickstart.md`/`core.md`/`auxiliary.md`/`install.md`/`supplement.md`），
+  正文是 MyST，依次对应致谢、概括、快速开始、核心功能、辅助功能、安装与排错、
+  补充；`index.rst` 用七个 caption 对应的 toctree 串起。页面只把 `pyqcu`
+  根门面/根辅助函数作为用户端口，展示主体为 `cuda-qcu`、`kupl-qcu` 的生产
+  功能；`guide/*.py` 保留为源码检出脚本。`conf.py` 不 import `pyqcu`；zh 侧
   `language = "zh_CN"`（Sphinx locale）与站点 URL 的 `zh-cn`（RTD 翻译 slug）
   是两个名字，不能互换。
 - 构建门（四条都要过）：
@@ -67,8 +66,8 @@ python -m pyqcu.testing.release_check --offline   # 已包含双站 -W
 ```
 
 - 中英围栏块逐字节一致（`python` 与 `bash` 都比）；每个 python 块要有 `assert` 或
-  `# docs-skip`/`# pseudo-code`；当前中英合计基线 46 ok / 8 skipped / 0 failed
-  （每侧 23 ok / 4 skipped）。
+  `# docs-skip`/`# pseudo-code`；当前中英合计基线 8 ok / 12 skipped / 0 failed
+  （每侧 4 ok / 6 skipped）。
 - 版本同步点：`docs/{en,zh}/conf.py` 的 `release`、`install.md` 的已执行版本
   断言（`assert report["version"] == "<ver>"`）、`overview.md` 的版本号随发布
   版本一起改；漏改 `install.md` 会让 `docs_examples` 直接失败，不是外观问题。

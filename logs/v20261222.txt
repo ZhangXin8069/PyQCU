@@ -1075,3 +1075,42 @@ Torch/KUPL 生产级实测暂缓、GitLab/Gitee 一端畅通即可（Gitee 已�
   `pyqcu/kupl/AGENTS.md`、`skills/pyqcu-{kupl,multigrid,three-backend-parity,
   cpp-qcu-python,solver,cuda,env-nsls}/**`、`skills/AGENTS.md`），并更新融合
   mrhs 多 rank/混合粗层/fine64 状态说明。
+
+## 16. 2026-12-22 ReadTheDocs 清洗：根 API 唯一用户端口 + 七节结构
+
+按用户指示清洗 `docs/{en,zh}` ReadTheDocs 双语源文：
+
+- **唯一用户端口**：页面 Python 示例只使用 `pyqcu` 根门面（`pyqcu.mrhs`
+  / `dirac_mrhs`、`pyqcu.matvec` / `dirac_matvec`、`pyqcu.laplace_matvec`、
+  `pyqcu.laplace_eigen`、`pyqcu.stout_smear`）与根生产辅助函数
+  `pyqcu.get_*`/`pyqcu.save_*`；内部子模块与原生绑定不再作为用户 API 出现。
+- **展示主体**：`cuda-qcu`（NVIDIA GPU/海光 DCU）与 `kupl-qcu`（CPU）生产功能
+  （real Legacy-MG levels=2、standalone Clover BiCGStab、共享 setup 多右端、
+  多 rank、c128/c64 混合粗层与 fine64 镜像、`pyqcu.matvec`、
+  `pyqcu.laplace_matvec`、`pyqcu.laplace_eigen`、`pyqcu.stout_smear`）；
+  Torch 仅作为参考/CPU 可移植检查/兼容回退在辅助页与补充页说明。
+- **新构成（中英各七页 + 七个 caption toctree）**：
+  1. 致谢 `acknowledgements.md`
+  2. 概括 `overview.md`（含 L32 4-DCU 生产基线与配置身份）
+  3. 快速开始 `quickstart.md`
+  4. 核心功能 `core.md`
+  5. 辅助功能 `auxiliary.md`
+  6. 安装与排错 `install.md`（合并旧 install + troubleshooting）
+  7. 补充 `supplement.md`（布局、ABI 52/0 对等、验证门、发布说明）
+  删除旧页 `conversion.md`/`mixed_precision.md`/`production.md`/`solvers.md`/
+  `true_mg.md`/`troubleshooting.md`/`usage.md`/`performance.md` 与 `dev/`
+  四页（`guide/*.py` 保留为源码检出脚本）；`index.rst` 与 README 链接同步更新。
+- **校验**：
+  - `python -m pyqcu.testing.docs_examples --keep-going`：**ok=8 skipped=12
+    failed=0**（中英各 4 ok / 6 skipped；代码块逐字节一致）。
+  - Sphinx `-W` 双语构建：en/zh 均 **exit=0**。
+  - `python -m pyqcu.testing.release_check --offline`：文档相关检查（version、
+    bilingual blocks、docs examples、sphinx en/zh）全部 PASS；仅
+    `sdist matches checkout` 因当前树含 0.4.1 之后的源码改动而按预期 FAIL
+    （待下一版本重建 sdist，不在本次文档修改范围）。
+  - `audit-docs-skills.py` PASS（docs=77 skills=47）；form 审计 PASS（47 技能，
+    豁免 33）；`git ls-files docs/{en,zh}` 共 30 文件（每侧 15）。
+- **同步文件**：`docs/{en,zh}/index.rst`、七页 md、`pyqcu/testing/docs_examples.py`
+  （PAGES 更新）、`pyqcu/testing/release_check.py`（PAGES 更新）、`README.md`/
+  `README.zh-CN.md`、`docs/AGENTS.md`、`skills/pyqcu-docs/{SKILL.md,references/
+  readthedocs-release.md,references/project-docs-map.md}`。

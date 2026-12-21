@@ -122,7 +122,7 @@ assert math.sqrt(
     / pyqcu.get_norm2_in_SCXYZT_from_fermion_in_SCXYZT(b)) < 1e-4
 ```
 
-See `docs/en/quickstart.md`, `docs/en/production.md` and `docs/en/usage.md` for complete root
+See `docs/en/quickstart.md`, `docs/en/core.md` and `docs/en/auxiliary.md` for complete root
 examples across Torch, KUPL and CUDA/DCU.
 
 ## Run a production solve
@@ -160,7 +160,7 @@ Switch the kernel with `--kernel cuda-qcu` (one process per GPU/DCU) or
 `--kernel torch-qcu` (CPU/GPU/NPU). Omit `--grid` to derive the rank grid from
 the MPI world size. `--dtype`, `--device`, `--tol`, `--mass`, `--csw`,
 `--lat`, `--solver`, `--stout-nstep`/`--stout-rho`, and the MG parameters are
-ordinary user inputs; see `--help` and the production guide page. A real
+ordinary user inputs; see `--help` and the Core Features page. A real
 multigrid solve requires `--levels >= 2` (`--levels 1` is fine-level Krylov
 only).
 
@@ -176,7 +176,7 @@ The production solver in the source checkout is
 cache build/reuse, and the full JSON ledger.  Python embedding should use the
 root shortcuts `pyqcu.mrhs`, `pyqcu.matvec`, `pyqcu.laplace_matvec`,
 `pyqcu.laplace_eigen`, `pyqcu.stout_smear` and the `pyqcu.get_*` / `pyqcu.save_*`
-helpers documented in the quickstart, production and usage pages.
+helpers documented in the Quick Start, Core Features and Auxiliary Features pages.
 
 ## Autotune the solver configuration
 
