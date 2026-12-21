@@ -929,7 +929,14 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
     tagged transition builder，工作量较大；是否继续对等实现待 C-B2 决议）。
   - 追加小修：KUPL MG 迭代数 getter 回读（`_mrhs.py`），作业 76319604 验证
     `iterations=3`；测试 `test_mrhs_batch_backends.py` + `test_kupl_multigrid_a.py`
-    8 passed（20.5 s）。
+    8 passed（20.5 s）；提交 `e9326c5e`。
+  - 回归：将新 KUPL 库 stage 到 `pyqcu/kupl/libqcu.so`（sha256
+    `0465ba1e00e8fa8c169a7668235f2be9969247c2d53a19e1712a15b51786a814`，与
+    `cpp/kupl/qcu/libqcu.so` 相同；`check_abi.py` PASS 51/1）；正式快速门
+    作业 **76319629**（c06r2n07，1 node/1 task/4 CPU/1 DCU，Elapsed **00:03:57**，
+    MaxRSS 3,752,332 K）：`pyqcu.test --quick` **30/30 PASS，0 FAIL，0 SKIP**；
+    docs examples ok=54 skipped=6 failed=0（日志
+    `data/tmp/slurm/quick-release-041-76319629.log`）。
 
 ### 14.2 文档 / 日志 / 注释 / skills 同步（本轮）
 
