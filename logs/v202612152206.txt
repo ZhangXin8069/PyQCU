@@ -1414,3 +1414,25 @@
   不修改 `--omp-threads` 默认，也不把 `solve_case` 的默认 8 当成生产配置
   （本轮生产行继续显式 `--omp-threads 1`）。证据
   `data/tmp/mg-omp-ab-20261221/{l24_omp1,l24_omp4,l32_omp1,l32_omp4}.json`。
+
+## 71. 生产 setup 三样本统计（默认 GPU demux，2026-12-21）
+
+- 作业 76263242（1 node c10r3n05，4 tasks×4 CPU / 4 DCU，Elapsed 00:04:09，
+  MaxRSS 14.7 GiB）/ 库 `ba882939…` / 配置同 §69（in-run 无 cache、GPU
+  demux 默认、`--omp-threads 1`、warmup 0/repeat 1），每格点三个独立新进程
+  （每进程含完整 setup + solve + 独立真残差）：
+  - L24 setup total：5.5314 / 5.5079 / 5.5047 s，**median 5.5079，min
+    5.5047，max 5.5314**；null median 3.5937（3.557–3.617）、lonv median
+    0.497（0.454–0.502）、stencil_total median 1.405（1.389–1.450）；
+    迭代 107/110/112，真残差 6.242e-10/5.948e-10/5.439e-10，solve
+    3.362/3.377/3.348 s，全部 PASS、gate_events=0。
+  - L32 setup total：12.9158 / 12.7122 / 12.9783 s，**median 12.9158，min
+    12.7122，max 12.9783**；null median 7.736（7.693–7.754）、lonv median
+    1.137（0.840–1.178，跨 rank MPI 等待抖动）、stencil_total median 4.081
+    （3.971–4.129）；迭代 135/134/135，真残差 6.228e-10/6.126e-10/
+    5.967e-10，solve 8.492/8.492/8.512 s，全部 PASS、gate_events=0。
+- 统计结论：单样本 5.407/13.029 s 与三样本中位数 5.508/12.916 s 一致
+  （L24 差 +0.10 s、L32 −0.11 s 均在样本/节点噪声内）；相对 QUDA 总量
+  （L24 ~32 s / L32 ~50 s）约 **0.17× / 0.26×**。
+- 证据：`data/tmp/mg-setup-stats-20261221/{l24_s1,l24_s2,l24_s3,l32_s1,l32_s2,l32_s3}.json`
+  与 `slurm-76263242.log`。

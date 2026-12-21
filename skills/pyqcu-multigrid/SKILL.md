@@ -44,7 +44,8 @@ setup 产物。不得用 Torch 的 Python builder 生成 CUDA/KUPL solve 的粗�
 Galerkin 父 stencil 当 gauge 喂进去。因此 transition 1 与 transition ≥2 的入口不同：
 
 - `--levels 2`（只有 transition 1）→ **必须**走同端 `applyMultigridBuildNullVectorsQcu`
-  + `applyMultigridBuildStencilLocalQcu`（或 tagged `PYQCU_MG_QUDA_SETUP`）C++ builder。
+  + `applyMultigridBuildStencilLocalQcu`（或 tagged `PYQCU_MG_QUDA_SETUP`）C++ builder；
+  in-run CUDA 默认 device demux（`PYQCU_MG_DEMUX_GPU=1` 临时设置，`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退；cache builder 保持 host；§69）。
 - `--levels ≥3` 的更高层 → 由 `pyqcu.testing.simple.mg_transition` 管线构建并发布，
   这是**唯一**的合法跨端 builder 入口，自带两道发布前闸门（Galerkin `≤2e-5`、
   `lonv` Gram `≤1e-4`，失败不写 cache）。**2026-12-13 起**其 CUDA 路径默认：33-tensor
