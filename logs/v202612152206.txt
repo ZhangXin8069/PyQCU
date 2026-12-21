@@ -2522,3 +2522,8 @@
   `dc7c16e9…`（§86 提交 `af063073`）。后续若继续压 contract，需要不降低
   block 并发的源流复用（例如共享内存内做 chunk 交叉，但当前 sums33+staging
   超过 32 KB/block 的 2 blocks/SM 预算）。
+- 负结果补充（块大小探针，无源码改动；76299113，c10r3n11，4 tasks×4 CPU/
+  4 DCU，Elapsed 00:02:43，MaxRSS 12.44 GiB）：`PYQCU_CUDA_BLOCK_SIZE=128/64`
+  对比默认 256：L24 null_s ~2.928→3.024（+3.3%）/3.107（+6.1%）；L32
+  6.533→6.713（+2.8%）/6.682（+2.3%）；stencil_s 0.711/2.056 不变
+  （stencil setup kernels 固定 threads=256）。默认 256 最优，不调切换。

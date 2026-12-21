@@ -134,7 +134,8 @@
   （+39.5%）；512 threads 115 VGPR 但粗点并发减半，L32 +9.1%；原
   `wilson_dslash_dual` `(256,1)` 0 spill 但 dslash2 L32 +2.0%；显式
   raw[12] 复用与 LLVM 已有 CSE 等价（库 sha 不变）。资产 H2D copy
-  0.04/0.08 s、ortho 0.033/0.091 s（76297785）。
+  0.04/0.08 s、ortho 0.033/0.091 s（76297785）；block-size 128/64 慢于默认
+  256（null_s L24 +3%/+6%、L32 +2–3%，76299113）。
 - **正结果：dual_null 去 spill（2026-12-21，`logs/v202612152206.txt`
   §86）**：`wilson_dslash_dual_null` 由 `(256,2)` 的 128 VGPR + 41–43
   spill/private100 B 改为仅该 kernel `__launch_bounds__(256,1)`，资源

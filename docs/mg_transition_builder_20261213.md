@@ -319,7 +319,8 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   155 VGPR 迫使 1 block/SM，L32 contract 0.925→1.290（+39.5%）；512 threads
   115 VGPR 但粗点并发减半，L32 contract +9.1%；原 dual dslash `(256,1)` 0
   spill 但 dslash2 L32 +2.0%，中性/负；显式 raw[12] 复用因 LLVM 已 CSE 生成
-  完全相同的库 sha。另测得资产 H2D copy 0.04/0.08 s、ortho 0.033/0.091 s。
+  完全相同的库 sha。另测得资产 H2D copy 0.04/0.08 s、ortho 0.033/0.091 s。 ``PYQCU_CUDA_BLOCK_SIZE``
+  128/64 也慢于默认 256（null_s +3%/+6% L24、+2–3% L32，76299113）。
 - **2026-12-21 正结果：dual_null 去 spill（launch_bounds 2→1 blocks/SM）
   （`logs/v202612152206.txt` §86）**：§85 的 `wilson_dslash_dual_null`
   在 `(256,2)` 下 128 VGPR + spill 41/43/private 100 B，无约束诊断需求
