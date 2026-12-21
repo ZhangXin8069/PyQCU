@@ -78,6 +78,12 @@
   L32 15.030→12.639 s（−15.9%，stencil_total 6.128→4.030），全部 PASS
   且 `preconditioner_gate_events=0`；默认路径复核 L24 5.407 s / L32
   13.029 s（76262503），正式快速门 30/30 PASS（76262760，111.24 s）。
+  三样本（76263242）：L24 median 5.508 s（5.505–5.531）、L32 median
+  12.916 s（12.712–12.978），均 PASS/gate0；L8 coarse-2 单 rank
+  （76262996）默认 PASS 16 it / 4.121e-10 / setup 0.449 s。GPU demux
+  相位剖析（76263584）显示 demux 仅 0.03/0.13 s，stencil 相位合计
+  1.33/3.65 s（contract 0.54/1.77）；剩余临界路径为 null builder
+  3.61/7.77 s 与 lonv exchange 0.43/1.08 s（§69–§72）。
 - **subtract 的 shared-staging tile（2026-12-14，L32 实测）**：
   逐 run subtract 每次读 144 个 Clover 复数，528 次调用 ≈ 640 GB。
   批量摊销有两个坑：**调用重排无效**（`source` 是当前 run 的已填充

@@ -264,6 +264,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   stencil_total 6.128→4.030），均 PASS 且 `gate_events=0`。默认路径复核
   76262503：L24 **5.407 s**（106 it / 6.143e-10）、L32 **13.029 s**
   （136 it / 6.194e-10）；正式快速门 76262760 **30/30 PASS**（111.24 s）。
+  三样本统计（§71，76263242，L24/L32 各 3 个独立新进程）：L24 setup
+  **median 5.5079 s**（min 5.5047 / max 5.5314，107–112 it / 5.4–6.2e-10）、
+  L32 **median 12.9158 s**（min 12.7122 / max 12.9783，134–135 it /
+  6.0–6.2e-10），全部 PASS 且 `gate_events=0`。GPU demux 相位剖析（§72，
+  76263584）：GPU demux 仅 ~0.03 / 0.13 s；剩余临界路径为 null builder
+  3.61 / 7.77 s、lonv exchange 0.43 / 1.08 s、stencil 相位 1.33 / 3.65 s。
+  小几何 L8 单 rank（76262996，coarse `[2,2,2,2]`）默认 PASS 16 it /
+  4.121e-10 / setup 0.449 s，host opt-out PASS 20 it / 4.241e-10。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两
