@@ -22,7 +22,7 @@ PyQCU 顶层 Python 包：CUDA 加速格点 QCD 库。实现 Wilson/Clover Dirac
 | `torch/smear/` | Torch Stout 与 Wuppertal smearing |
 | `torch/tools/` | Torch 线性代数、null vectors、restrict/prolong、strict Galerkin、TileLang |
 | `tools/` | 公共 MPI 网格、布局、HDF5 I/O、env/budget、绘图 |
-| `_mrhs.py` | 顶层四段式 MRHS 生产门面 `mrhs`/`MRHS` 与 `dirac_mrhs` 别名（私有模块避免 lazy import 覆盖根类；give/init/run/end；引用持有输入、`mrhs_batch` 分组、B=1 单源回退；Torch 支持 full/parity Legacy-MG、`outer=bicgstab/ca-gcr/fgmres`、`coarse_assets` 与 `mixed_precision`；原生 `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab 与混合精度开关；不依赖 `pyqcu.testing`） |
+| `_mrhs.py` | 顶层四段式 MRHS 生产门面 `mrhs`/`MRHS` 与 `dirac_mrhs` 别名（私有模块避免 lazy import 覆盖根类；give/init/run/end；引用持有输入、`mrhs_batch` 分组、B=1 单源回退；Torch 支持 full/parity Legacy-MG、`outer=bicgstab/ca-gcr/fgmres`、`coarse_assets` 与 `mixed_precision`，`batch>1` 走 batched Torch Legacy-MG / 混合精度 `mixed_bistabcg_batch`（`native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）；原生 `kupl`/`cuda` 支持 `levels=1` 共享 setup 独立 Clover BiCGStab 与混合精度开关，KUPL 单 rank 非混合配置在 `batch>1` 走原生融合批量入口（MG FGMRES/MR 两层单 rank；standalone 冷启动对称 Schur；其他配置逐源回退并如实标注）；不依赖 `pyqcu.testing`） |
 | `_matvec.py` | 四段式全 Wilson-Clover dslash 门面 `matvec`/`Matvec` 与 `dirac_matvec`/`DiracMatvec` 别名；三端 `torch`/`cuda`/`kupl`（KUPL 薄包装 `applyCloverDiracQcu`→`clover_full_apply`），支持 `matvec_batch`、可变输入/输出列表引用 |
 | `_laplace_matvec.py` | 四段式 3D 协变 Laplacian 门面 `laplace_matvec`/`LaplaceMatvec`；`[3,x,y,z]` 场、`[3,3,3,x,y,z]` gauge，三端可选、MPI halo、可选空间边界相位（原生周期）、`matvec_batch` |
 | `_laplace_eigen.py` | 四段式多 batch 3D Laplacian 本征对门面 `laplace_eigen`/`LaplaceEigen`；`[n_conv,3,x,y,z]` 或逐场输出、`laplace_eigen_batch`、三端、MPI 全局内积、显式 deflation 与独立真残差 |

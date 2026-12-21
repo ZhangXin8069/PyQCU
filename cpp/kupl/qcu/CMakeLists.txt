@@ -43,6 +43,7 @@ add_library(kupl_qcu SHARED
   src/lattice_geometry.cpp
   src/lattice_laplacian.cpp
   src/lattice_linalg.cpp
+  src/lattice_mrhs_batch.cpp
   src/lattice_multigrid.cpp
   src/lattice_solver.cpp
   src/lattice_stout.cpp

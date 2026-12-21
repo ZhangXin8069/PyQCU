@@ -1,5 +1,7 @@
 #include "../include/qcu.h"
+#include "../include/lattice_clover_mrhs_standalone.h"
 #include "../python/pyqcu.h"
+#include <cstdio>
 #include <cstdlib>
 #pragma optimize(5)
 using namespace qcu;
@@ -88,6 +90,62 @@ void applyCloverBistabCgQcu(long long _fermion_out, long long _fermion_in,
     printf("data_type error\n");
   }
   cudaDeviceSynchronize();
+}
+
+// Fused multi-RHS standalone Clover BiCGStab (c128 cold-start, symmetric
+// even-even or odd-Schur preconditioning).  Input/output batch layout is the
+// planar compact [parity0 block][parity1 block] used by
+// applyCloverMultigridMultiRhsQcu; per-RHS iteration counts and full-operator
+// relative residuals are written to the caller-provided host arrays.
+int applyCloverBistabCgMultiRhsQcu(
+    long long _fermion_out_batch, long long _fermion_in_batch,
+    long long _iterations_out, long long _relative_out, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params,
+    int n_rhs, int rhs_tile) {
+  void *params = reinterpret_cast<void *>(_params);
+  void *set_ptrs = reinterpret_cast<void *>(_set_ptrs);
+  const int set_index = static_cast<int *>(params)[_SET_INDEX_];
+  const int data_type = static_cast<int *>(params)[_DATA_TYPE_];
+  if (set_index < 0 || set_index >= _SET_PTRS_COARSE_BASE_) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::BISTABCG_MRHS: invalid set_index %d\n",
+                 set_index);
+    return 2;
+  }
+  long long *table = static_cast<long long *>(set_ptrs);
+  if (table[set_index] == 0) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::BISTABCG_MRHS: uninitialized slot %d\n",
+                 set_index);
+    return 2;
+  }
+  if (data_type != _LAT_C128_) {
+    std::fprintf(stderr,
+                 "PYQCU::SOLVER::BISTABCG_MRHS: fused batch path requires c128\n");
+    return 3;
+  }
+  try {
+    LatticeSet<double> *set_ptr =
+        static_cast<LatticeSet<double> *>(reinterpret_cast<void *>(table[set_index]));
+    qcu::run_clover_bistabcg_multi_rhs<double>(
+        set_ptr, reinterpret_cast<void *>(_fermion_out_batch),
+        reinterpret_cast<const void *>(_fermion_in_batch),
+        reinterpret_cast<void *>(_gauge),
+        reinterpret_cast<void *>(_clover_ee),
+        reinterpret_cast<void *>(_clover_oo),
+        reinterpret_cast<void *>(_clover_ee_inv),
+        reinterpret_cast<void *>(_clover_oo_inv), n_rhs, rhs_tile,
+        reinterpret_cast<int *>(_iterations_out),
+        reinterpret_cast<double *>(_relative_out));
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "PYQCU::SOLVER::BISTABCG_MRHS: %s\n", error.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "PYQCU::SOLVER::BISTABCG_MRHS: unknown failure\n");
+    return 1;
+  }
+  return 0;
 }
 
 int getCloverBistabCgIterationsQcu(long long _set_ptrs, long long _params) {

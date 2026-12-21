@@ -52,7 +52,7 @@ from pyqcu import tools
 
 from ._bistabcg import bistabcg
 
-__all__ = ["DEFAULT_MIXED_CHUNK", "mixed_bistabcg"]
+__all__ = ["DEFAULT_MIXED_CHUNK", "mixed_bistabcg", "mixed_bistabcg_batch"]
 
 #: Low-precision iterations between high-precision true-residual refreshes.
 #: Tuned on 8^3x16 and 16^3x32 Clover solves: 70 keeps the sloppy iteration
@@ -221,5 +221,169 @@ def mixed_bistabcg(
         "sloppy_seconds": sloppy_seconds,
         "refresh_seconds": refresh_seconds,
         "breakdown": breakdown,
+    }
+    return x_high, report
+
+def mixed_bistabcg_batch(
+    b: Any,
+    build_operator: Callable[[Any], Any],
+    *,
+    low_dtype: Any = None,
+    high_dtype: Any = None,
+    tol: float = 1e-8,
+    if_rtol: bool = True,
+    max_iter: int = 2000,
+    chunk: int = DEFAULT_MIXED_CHUNK,
+    x0: Optional[Any] = None,
+    verbose: bool = False,
+) -> tuple[Any, dict[str, Any]]:
+    """Batched mixed-precision BiCGStab over a leading ``[B, ...]`` axis.
+
+    Each column keeps independent sloppy c64 Krylov state and high-precision
+    c128 solution/residual refresh, while ``op_low.matvec_batch`` /
+    ``op_high.matvec_batch`` process the active block in one batched call and
+    per-column reductions use one ``batch_vdot``/``batch_norm2`` collective.
+    The final reported residual is recomputed with the high-precision batched
+    operator (independent of the sloppy c64 recurrence).
+    """
+    from pyqcu.torch.tools import batch_norm2
+    from ._legacy_batch import _batched_bicgstab
+    t = _torch.torch
+
+    high = high_dtype if high_dtype is not None else b.dtype
+    low = low_dtype if low_dtype is not None else _torch.complex64
+    if int(chunk) < 1:
+        raise ValueError(f"chunk must be >= 1, got {chunk}")
+    if int(max_iter) < 1:
+        raise ValueError(f"max_iter must be >= 1, got {max_iter}")
+    if b.ndim < 2:
+        raise ValueError("mixed_bistabcg_batch expects [B, ...] fields")
+    batch = int(b.shape[0])
+    device = b.device
+    dtype_high = b.dtype
+    op_low = build_operator(low)
+    op_high = build_operator(high)
+    if not hasattr(op_low, "matvec_batch") or not hasattr(op_high, "matvec_batch"):
+        raise RuntimeError("mixed_bistabcg_batch requires operators with matvec_batch")
+    b_high = b.to(high)
+    b_low = b.to(low)
+    x_high = (x0.to(high).clone() if x0 is not None
+              else t.zeros_like(b_high))
+    b_norm = t.sqrt(t.clamp(batch_norm2(b_high), min=0.0))
+    target = (b_norm * float(tol)) if if_rtol else t.full_like(
+        b_norm, float(tol))
+    iterations = t.zeros(batch, dtype=t.int64, device=device)
+    refreshes = t.zeros(batch, dtype=t.int64, device=device)
+    sloppy_iterations = t.zeros(batch, dtype=t.int64, device=device)
+    high_fallbacks = t.zeros(batch, dtype=t.int64, device=device)
+    converged = t.zeros(batch, dtype=t.bool, device=device)
+    stop_reasons = ["iteration_limit"] * batch
+    r_high = b_high - op_high.matvec_batch(x_high)
+    r_norm = t.sqrt(t.clamp(batch_norm2(r_high), min=0.0))
+    initial_norm = r_norm.clone()
+    prev_norm = r_norm.clone()
+    done0 = r_norm <= target
+    converged = done0.clone()
+    for i in done0.tolist():
+        if i:
+            stop_reasons[int(i)] = "zero_or_initial"
+    # Columns with exhausted budget are removed from the active subset.
+    active = ~done0
+    while bool(active.any().item()) and int(iterations.max().item()) < int(max_iter):
+        index = t.arange(batch, device=device)[active]
+        remaining = int(max_iter) - iterations[index]
+        keep_budget = remaining > 0
+        if not bool(keep_budget.any().item()):
+            break
+        drop_index = index[~keep_budget]
+        if int(drop_index.numel()) > 0:
+            active[drop_index] = False
+            for value in drop_index.tolist():
+                stop_reasons[int(value)] = "iteration_limit"
+        index = index[keep_budget]
+        if int(index.numel()) == 0:
+            break
+        a = int(index.numel())
+        run = min(int(chunk), int((int(max_iter) - iterations[index]).min().item()))
+        if run <= 0:
+            active[index] = False
+            continue
+        b_high_a = b_high[index]
+        b_low_a = b_low[index]
+        x_high_a = x_high[index]
+        target_a = target[index]
+        x_low_start = x_high_a.to(low)
+        x_low_new, low_iters, low_break = _batched_bicgstab(
+            op_low.matvec_batch, b_low_a, t.zeros_like(target_a),
+            run, x0=x_low_start)
+        delta = (x_low_new - x_low_start).to(high)
+        x_high_a = x_high_a + delta
+        iterations[index] += low_iters
+        sloppy_iterations[index] += low_iters
+        r_high_a = b_high_a - op_high.matvec_batch(x_high_a)
+        r_norm_a = t.sqrt(t.clamp(batch_norm2(r_high_a), min=0.0))
+        refreshes[index] += 1
+        done = r_norm_a <= target_a
+        # Hand over to the high-precision operator when the sloppy recurrence
+        # has reached its floor, stalled, or broke down (single-solve rule).
+        improvement = prev_norm[index] / t.clamp(r_norm_a, min=1e-300)
+        handover = (~done) & (
+            (r_norm_a <= 1e-6 * b_norm[index]) |
+            (improvement < 1.1) |
+            (low_break > 0))
+        if bool(handover.any().item()):
+            hidx = t.arange(a, device=device)[handover]
+            high_fallbacks[index[hidx]] += 1
+            remaining_a = int(max_iter) - iterations[index[hidx]]
+            # Guard zero remaining budgets before invoking the high solver.
+            positive = remaining_a > 0
+            hidx = hidx[positive]
+            remaining_a = remaining_a[positive]
+            if int(hidx.numel()) > 0:
+                x_high_h, hi_iters, _hi_break = _batched_bicgstab(
+                    op_high.matvec_batch, b_high_a[hidx],
+                    target_a[hidx], int(remaining_a.max().item()),
+                    x0=x_high_a[hidx])
+                x_high_a[hidx] = x_high_h
+                iterations[index[hidx]] += hi_iters
+                r_high_a = b_high_a - op_high.matvec_batch(x_high_a)
+                r_norm_a = t.sqrt(t.clamp(batch_norm2(r_high_a), min=0.0))
+                done = r_norm_a <= target_a
+        x_high[index] = x_high_a
+        # Update convergence flags/reasons for this active block.
+        for local_i, global_i in enumerate(index.tolist()):
+            if bool(done[local_i].item()):
+                converged[int(global_i)] = True
+                active[int(global_i)] = False
+                stop_reasons[int(global_i)] = "native_tolerance"
+            elif int(iterations[int(global_i)].item()) >= int(max_iter):
+                active[int(global_i)] = False
+                stop_reasons[int(global_i)] = "iteration_limit"
+        prev_norm[index] = r_norm_a
+        if verbose:
+            print(f"PYQCU::SOLVER::MIXED_BISTABCG_BATCH:\n active={a} "
+                  f"chunk={run} max_residual="
+                  f"{float(r_norm_a.max().item()):.6e}", flush=True)
+    # Independent high-precision true residual over the full batch.
+    r_final = b_high - op_high.matvec_batch(x_high)
+    final_norm = t.sqrt(t.clamp(batch_norm2(r_final), min=0.0))
+    relative = t.where(
+        b_norm > 0.0, final_norm / t.clamp(b_norm, min=1e-300),
+        t.where(final_norm == 0.0, t.zeros_like(final_norm),
+                     t.full_like(final_norm, float("inf"))))
+    report = {
+        "solver": "mixed_bistabcg_batch",
+        "low_dtype": str(low),
+        "high_dtype": str(high),
+        "chunk": int(chunk),
+        "iterations": [int(v) for v in iterations.tolist()],
+        "sloppy_iterations": [int(v) for v in sloppy_iterations.tolist()],
+        "refreshes": [int(v) for v in refreshes.tolist()],
+        "high_fallbacks": [int(v) for v in high_fallbacks.tolist()],
+        "converged": [bool(v) for v in converged.tolist()],
+        "stop_reasons": stop_reasons,
+        "true_residuals": [float(v) for v in final_norm.tolist()],
+        "relative_true_residuals": [float(v) for v in relative.tolist()],
+        "initial_residuals": [float(v) for v in initial_norm.tolist()],
     }
     return x_high, report

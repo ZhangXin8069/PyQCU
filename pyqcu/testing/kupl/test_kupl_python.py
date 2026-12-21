@@ -50,13 +50,12 @@ def test_kupl_exports_the_complete_qcu_symbol_set() -> None:
         "applyMultigridPhysicalProlongQcu",
         "applyMultigridPhysicalRestrictQcu",
         "applyMultigridACoarseSolveQcu",
-        "applyCloverMultigridPreconditionerInitQcu",
         "applyCloverMultigridPreconditionerQcu",
-        "applyCloverMultigridPreconditionerEndQcu",
+        "applyCloverMultigridGroupSolveQcu",
         "applyMultigridBuildTransitionStencilQcu",
     }
-    assert len(kupl_names) == 42
-    assert len(qcu._SIGNATURES) == 42
+    assert len(kupl_names) == 46
+    assert len(qcu._SIGNATURES) == 46
     assert kupl_names == cuda_names - cuda_only
     # CUDA's Legacy stencil builder takes an optional trailing left
     # null-vector pointer (Petrov-Galerkin); KUPL has no such path, and each

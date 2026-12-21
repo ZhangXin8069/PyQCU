@@ -80,7 +80,7 @@ include/          — 28 header files (templated C++ with CUDA kernels inline)
 
 src/              — 37 个 .cu 文件：#include 对应头并做模板实例化与启动封装
 python/
-└── pyqcu.h       — C API declarations (extern "C"，49 个入口); must match pyqcu/cuda/qcu/qcu_api.pxd
+└── pyqcu.h       — C API declarations (extern "C"，52 个入口); must match pyqcu/cuda/qcu/qcu_api.pxd
 ```
 
 ## Parameter Protocol

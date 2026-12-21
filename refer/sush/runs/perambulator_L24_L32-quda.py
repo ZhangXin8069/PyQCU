@@ -143,9 +143,22 @@ def _parse_args(argv=None):
     p.add_argument("--stout-dir-ignore", type=int, default=4)
     p.add_argument("--multigrid", choices=("reference", "none"),
                    default="reference")
+    p.add_argument("--mg-block", nargs=4, type=int, default=[2, 2, 2, 2],
+                   help="QUDA MG aggregation block size (2-level MG)")
+    p.add_argument("--nvec", type=int, default=6,
+                   help="QUDA MG null-space vector count per level")
+    p.add_argument("--nu-pre", type=int, default=0,
+                   help="QUDA MG pre-smoothing steps (aligned best: 0)")
+    p.add_argument("--nu-post", type=int, default=8,
+                   help="QUDA MG post-smoothing steps (aligned best: 8)")
+    p.add_argument("--solve-tol", type=float, default=None,
+                   help="solver stopping tolerance (default: --tol)")
+    p.add_argument("--acceptance-tol", type=float, default=1e-8)
     p.add_argument("--pyquda-backend", choices=("torch",), default="torch")
     p.add_argument("--resource-path", default="")
-    p.add_argument("--enable-tuning", action="store_true")
+    p.add_argument("--enable-tuning", action=argparse.BooleanOptionalAction,
+                   default=True,
+                   help="enable QUDA autotuning and persist tunecache")
     p.add_argument("--spin-basis", default=None,
                    help="4x4 QUDA/PyQCU spin-basis matrix V JSON")
     p.add_argument("--no-spin-transform", action="store_true",
@@ -241,6 +254,16 @@ def _canonical_to_evenodd(field_canonical: np.ndarray, info) -> np.ndarray:
 
 def main(argv=None) -> int:
     args = _parse_args(argv)
+    if args.enable_tuning:
+        os.environ["QUDA_ENABLE_TUNING"] = "1"
+        resource = args.resource_path or os.environ.get(
+            "QUDA_RESOURCE_PATH", "")
+        if not resource:
+            resource = str(Path(args.out_prefix).expanduser() / "quda_resource")
+        args.resource_path = resource
+        Path(resource).expanduser().mkdir(parents=True, exist_ok=True)
+    else:
+        os.environ["QUDA_ENABLE_TUNING"] = "0"
     spin_V, spin_V_path = _load_spin_basis(args.spin_basis, SCRIPT_DIR)
     if args.no_spin_transform:
         spin_V, spin_V_path = None, None
@@ -259,7 +282,8 @@ def main(argv=None) -> int:
     import pyquda_utils.core as core
     from pyquda_utils import io
     from pyquda.field import LatticeGauge
-    from pyquda.enum_quda import QudaMassNormalization, QudaPrecision
+    from pyquda.enum_quda import (QudaMassNormalization, QudaPrecision,
+                                  QudaSolveType, QudaUseInitGuess)
 
     t_init = perf_counter()
     pyquda.init(grid_size=list(grid), latt_size=list(lat),
@@ -318,12 +342,46 @@ def main(argv=None) -> int:
     else:
         timer.add("stout_smear", 0.0)
 
-    mg_config = ([[8, 8, 4, 2], [4, 4, 8, 2]]
+    mg_config = ([list(int(v) for v in args.mg_block)]
                  if args.multigrid == "reference" else None)
+    solve_tol = float(args.solve_tol if args.solve_tol is not None
+                      else args.tol)
     dirac = timer.measure(
         "dirac_create", core.getDirac, info, float(args.mass),
-        float(args.tol), int(args.max_iter), 1.0, float(args.csw),
+        solve_tol, int(args.max_iter), 1.0, float(args.csw),
         float(args.csw), mg_config)
+    mg_level = 0
+    if mg_config is not None:
+        mg_param = getattr(getattr(dirac, "multigrid", None), "param", None)
+        if mg_param is None:
+            raise RuntimeError("QUDA multigrid parameter block is missing")
+        requested_nvec = [int(args.nvec)] * len(mg_param.n_vec)
+        mg_param.n_vec = requested_nvec
+        observed_nvec = [int(value) for value in mg_param.n_vec]
+        if observed_nvec != requested_nvec:
+            raise RuntimeError(
+                f"QUDA n_vec assignment did not stick: {observed_nvec}")
+        for attr, value in (("nu_pre", args.nu_pre),
+                            ("nu_post", args.nu_post)):
+            current = list(getattr(mg_param, attr))
+            updated = [int(value)] * len(current)
+            setattr(mg_param, attr, updated)
+            observed = [int(item) for item in getattr(mg_param, attr)]
+            if observed[:len(updated)] != updated:
+                raise RuntimeError(
+                    f"QUDA MG {attr} assignment did not stick: {observed}")
+        mg_level = int(mg_param.n_level)
+        nl = min(mg_level, len(list(mg_param.nu_pre)))
+        if rank == 0:
+            print(
+                f"PYQCU::SUSH_REF_QUDA: multigrid={args.multigrid} "
+                f"n_level={mg_level} "
+                f"geo_block_size={[[int(v) for v in row] for row in mg_param.geo_block_size]} "
+                f"n_vec={observed_nvec} "
+                f"nu_pre={[int(v) for v in list(mg_param.nu_pre)[:nl]]} "
+                f"nu_post={[int(v) for v in list(mg_param.nu_post)[:nl]]} "
+                f"enable_tuning={bool(args.enable_tuning)} "
+                f"resource_path={args.resource_path}", flush=True)
     prec_d = QudaPrecision.QUDA_DOUBLE_PRECISION
     prec_s = (QudaPrecision.QUDA_SINGLE_PRECISION
               if mg_config is not None else prec_d)
@@ -331,8 +389,11 @@ def main(argv=None) -> int:
                        refinement_sloppy=prec_s, eigensolver=prec_s)
     dirac.invert_param.mass_normalization = \
         QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
-    dirac.invert_param.tol = float(args.tol)
+    dirac.invert_param.tol = solve_tol
     dirac.invert_param.maxiter = int(args.max_iter)
+    dirac.invert_param.solve_type = QudaSolveType.QUDA_DIRECT_PC_SOLVE
+    dirac.invert_param.use_init_guess = QudaUseInitGuess.QUDA_USE_INIT_GUESS_NO
+    dirac.invert_param.compute_true_res = 1
     timer.measure("load_gauge", dirac.loadGauge, gauge)
 
     sink_eigs = timer.measure(
@@ -354,6 +415,7 @@ def main(argv=None) -> int:
         destination.mkdir(parents=True, exist_ok=True)
     comm.Barrier()
 
+    warmed = False
     for t_source in args.t_list:
         t_source = int(t_source)
         if not 0 <= t_source < global_t:
@@ -394,6 +456,15 @@ def main(argv=None) -> int:
                 sync()
                 return solution
 
+            if bool(args.enable_tuning) and not warmed:
+                def _tuning_warmup():
+                    v = _make_source()
+                    dirac.invertMultiSrc(v)
+                    sync()
+                timer.measure(
+                    f"quda_tuning_warmup[t={t_source},eigen={eigen_index}]",
+                    _tuning_warmup)
+                warmed = True
             solution = timer.measure(
                 f"quda_invert[t={t_source},eigen={eigen_index}]", _solve)
 
@@ -416,6 +487,10 @@ def main(argv=None) -> int:
 
             timer.measure(
                 f"contraction[t={t_source},eigen={eigen_index}]", _contract)
+            # Free the multi-source QUDA solution before solving the next
+            # eigenvector, otherwise old and new solution sets coexist on GPU.
+            del solution
+            torch.cuda.empty_cache()
 
         suffix = ".npy"
         path = destination / f"t{t_source:03d}_{args.eigen_name}{suffix}"
@@ -445,12 +520,14 @@ def main(argv=None) -> int:
 
     comm.Barrier()
     timer.summary(
-        script="refer/sush/runs/perambulator.beta6.41_mu-0.2334_ms-0.2030_L64x128.async-quda.py",
+        script="refer/sush/runs/perambulator_L24_L32-quda.py",
         backend="quda", pyquda_backend=args.pyquda_backend,
         conf_id=int(args.conf_id), lattice=list(lat), grid=list(grid),
         local_shape=list(local_shape), dtype="complex128",
         mass=float(args.mass), csw=float(args.csw), tol=float(args.tol),
         max_iter=int(args.max_iter), multigrid=str(args.multigrid),
+        mg_block=[int(v) for v in args.mg_block], nvec=int(args.nvec),
+        mg_level=int(mg_level), enable_tuning=bool(args.enable_tuning),
         t_list=[int(v) for v in args.t_list],
         source_range=[int(v) for v in args.source_range],
         gauge=str(lime), device=str(device), rank=rank, mpi_size=size,

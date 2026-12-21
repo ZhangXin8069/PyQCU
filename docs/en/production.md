@@ -381,13 +381,16 @@ print(f"root mrhs fine-level solve residual = {relative:.3e}")
 
 ### Native `kupl-qcu` / `cuda-qcu`: root standalone Clover solve
 
-`pyqcu.mrhs` with `levels=1` wraps the native `QcuRuntime`, parity gauge and
+`pyqcu.mrhs` with `solver="bicgstab"` (`levels=1`) wraps the native `QcuRuntime`, parity gauge and
 Clover assets, and the shared native Clover BiCGStab solve for KUPL or CUDA/DCU.
 The facade converts to the compact parity layout internally and returns the
 full-lattice solution in the caller-provided output tensor.  This block uses
 KUPL; switch `backend` to `"cuda"` and `device` to the rank device for
-CUDA/DCU.  Real native `levels >= 2` Legacy multigrid setup remains the
-checkout-only driver recipe below:
+CUDA/DCU.  Real native `levels >= 2` Legacy multigrid is also built into the
+root `pyqcu.mrhs` (shipped native null-vector / 33-tensor stencil builders and
+`applyCloverMultigridQcu`; CUDA supports 2-4 levels and multi-rank, KUPL
+supports 2 levels); the checkout-only driver recipe below remains for full
+parameter sweeps:
 
 ```python
 # docs-skip: requires the native KUPL/CUDA library (and a device for cuda)
@@ -538,9 +541,44 @@ input/output list attributes between `init()` and `end()`, and solve every
 right-hand side on that same setup.  Every source still gets its own
 independently recomputed full-lattice true residual.  Native `pyqcu.mrhs`
 supports `levels=1` standalone Clover BiCGStab; native `levels >= 2` real
-multigrid MRHS is driven by `guide/mrhs.py` because its shared native MG asset
-builder lives in the checkout-only `pyqcu.testing` tree.  A complete root
-shared-setup example with mutable input/output lists:
+multigrid is supported by root `pyqcu.mrhs` with the shipped native MG asset
+builders (CUDA multi-rank uses distributed overlap-patch setup, CUDA 2-4
+levels / KUPL 2 levels single rank; `PYQCU_MG_COARSE_C64=1`,
+`PYQCU_MG_FINE64=1`).  On native backends `mrhs_batch>1` uses one persistent
+`QcuSession` per group (`mode="mrhs_shared_setup"`,
+`batch_grouping="shared_qcu_session_per_group"`); CUDA additionally
+initializes one persistent native `LatticeCloverMultigrid` object per group
+and releases it at group end.  For c128 two-level mixed hierarchies the group
+runs the fused multi-RHS entry `applyCloverMultigridMultiRhsQcu` (fused batch
+Wilson/Clover/fine64-MR/FGMRES/vector kernels per native tile, default 4 RHS
+via `PYQCU_MRHS_TILE`, batched Wilson halo send/recv, compact block-diagonal
+Clover matrices, and a batched guarded coarse BiCGStab with batched
+dots/vector/dslash/halo), reported with
+`native_multi_rhs_kernel=True`, `batch_kernel_granularity="fused_multi_rhs_kernel"`,
+`native_multi_rhs_scope` and `native_rhs_tile`.  Single-rank same-precision
+KUPL configurations (two-level FGMRES/MR) use the native fused entries
+`applyCloverMultigridPreconditionerInitQcu` /
+`applyCloverMultigridMultiRhsQcu` /
+`applyCloverMultigridPreconditionerEndQcu` (`native_multi_rhs_kernel=True`);
+non-FGMRES/MR, mixed precision, fine64/experimental flags, multi-rank and other
+unsupported configurations (or `PYQCU_MRHS_FUSED=0`) keep the persistent
+per-source group path (CUDA `applyCloverMultigridGroupSolveQcu`, KUPL
+`applyCloverMultigridQcu`, `native_multi_rhs_kernel=False`).  Torch `batch>1`
+runs batched Torch operator/Krylov primitives (full/parity Legacy-MG
+BiCGStab/FGMRES and mixed-precision `mixed_bistabcg_batch`;
+`fused_multi_rhs_kernel=True`, `native_multi_rhs_kernel=False`,
+`batch_kernel_granularity="batched_torch_operator_krylov"`) and recomputes a
+full-operator residual per source.  Standalone c128 Clover BiCGStab
+(`solver="bicgstab"`, `levels=1`) with `batch>1` uses
+`applyCloverBistabCgMultiRhsQcu` on CUDA and single-rank same-precision KUPL
+(compact Clover, halo-overlapped/batched kernels and its own reported scope);
+mixed-precision/unsupported configurations keep per-source solves.  Per-source
+rows carry iteration counts and full-operator residuals, and
+`m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical
+"shared setup vs fresh-per-source" ratios measure setup amortization, not
+batch-kernel acceleration.  The complete checkout program `guide/mrhs.py`
+remains for batch HDF5 output and `--compare-sequential` timing.  A complete
+root shared-setup example with mutable input/output lists:
 
 ```python
 import math

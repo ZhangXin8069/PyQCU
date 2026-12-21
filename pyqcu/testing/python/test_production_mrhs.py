@@ -392,7 +392,7 @@ def test_mrhs_give_hard_requires_input_form_and_types():
         local_fermion_out_list_in_SCxyzt=[output_field],
         local_fermion_in_list_in_SCxyzt=[input_field],
         local_gauge_in_CCDxyzt=gauge, whole_lat_size=lat,
-        grid_size=(1, 1, 1, 1))
+        grid_size=(1, 1, 1, 1), mrhs_batch=1)
     m = pyqcu.mrhs()
     with pytest.raises(ValueError):
         m.give(**{**good, "whole_lat_size": None})

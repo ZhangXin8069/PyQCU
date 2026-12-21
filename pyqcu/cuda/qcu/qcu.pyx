@@ -1,4 +1,4 @@
-from qcu_api cimport applyInitQcu as _c_applyInitQcu, applyEndQcu as _c_applyEndQcu, testWilsonDslashQcu as _c_testWilsonDslashQcu, applyWilsonDslashQcu as _c_applyWilsonDslashQcu, testCloverDslashQcu as _c_testCloverDslashQcu, applyCloverDslashQcu as _c_applyCloverDslashQcu, applyWilsonBistabCgQcu as _c_applyWilsonBistabCgQcu, applyWilsonBistabCgDslashQcu as _c_applyWilsonBistabCgDslashQcu, applyWilsonCgQcu as _c_applyWilsonCgQcu, applyWilsonCgDslashQcu as _c_applyWilsonCgDslashQcu, applyLaplacianQcu as _c_applyLaplacianQcu, applyCloverQcu as _c_applyCloverQcu, applyCloversQcu as _c_applyCloversQcu, applyDslashQcu as _c_applyDslashQcu, applyGaussGaugeQcu as _c_applyGaussGaugeQcu, applyCloverBistabCgQcu as _c_applyCloverBistabCgQcu, getCloverBistabCgIterationsQcu as _c_getCloverBistabCgIterationsQcu, applyCloverBistabCgDslashQcu as _c_applyCloverBistabCgDslashQcu, applyMultigridRestrictQcu as _c_applyMultigridRestrictQcu, applyMultigridProLongQcu as _c_applyMultigridProLongQcu, applyMultigridCoarseDslashQcu as _c_applyMultigridCoarseDslashQcu, applyMultigridCoarseDslashWideQcu as _c_applyMultigridCoarseDslashWideQcu, applyCloverMultigridQcu as _c_applyCloverMultigridQcu, applyCloverMultigridPreconditionerInitQcu as _c_applyCloverMultigridPreconditionerInitQcu, applyCloverMultigridPreconditionerQcu as _c_applyCloverMultigridPreconditionerQcu, applyCloverMultigridPreconditionerEndQcu as _c_applyCloverMultigridPreconditionerEndQcu, verifyCloverMultigridQcu as _c_verifyCloverMultigridQcu, applyCloverDiracQcu as _c_applyCloverDiracQcu, applyMultigridPhysicalProlongQcu as _c_applyMultigridPhysicalProlongQcu, applyMultigridPhysicalRestrictQcu as _c_applyMultigridPhysicalRestrictQcu, applyMultigridACoarseSolveQcu as _c_applyMultigridACoarseSolveQcu
+from qcu_api cimport applyInitQcu as _c_applyInitQcu, applyEndQcu as _c_applyEndQcu, testWilsonDslashQcu as _c_testWilsonDslashQcu, applyWilsonDslashQcu as _c_applyWilsonDslashQcu, testCloverDslashQcu as _c_testCloverDslashQcu, applyCloverDslashQcu as _c_applyCloverDslashQcu, applyWilsonBistabCgQcu as _c_applyWilsonBistabCgQcu, applyWilsonBistabCgDslashQcu as _c_applyWilsonBistabCgDslashQcu, applyWilsonCgQcu as _c_applyWilsonCgQcu, applyWilsonCgDslashQcu as _c_applyWilsonCgDslashQcu, applyLaplacianQcu as _c_applyLaplacianQcu, applyCloverQcu as _c_applyCloverQcu, applyCloversQcu as _c_applyCloversQcu, applyDslashQcu as _c_applyDslashQcu, applyGaussGaugeQcu as _c_applyGaussGaugeQcu, applyCloverBistabCgQcu as _c_applyCloverBistabCgQcu, applyCloverBistabCgMultiRhsQcu as _c_applyCloverBistabCgMultiRhsQcu, getCloverBistabCgIterationsQcu as _c_getCloverBistabCgIterationsQcu, applyCloverBistabCgDslashQcu as _c_applyCloverBistabCgDslashQcu, applyMultigridRestrictQcu as _c_applyMultigridRestrictQcu, applyMultigridProLongQcu as _c_applyMultigridProLongQcu, applyMultigridCoarseDslashQcu as _c_applyMultigridCoarseDslashQcu, applyMultigridCoarseDslashWideQcu as _c_applyMultigridCoarseDslashWideQcu, applyCloverMultigridQcu as _c_applyCloverMultigridQcu, applyCloverMultigridPreconditionerInitQcu as _c_applyCloverMultigridPreconditionerInitQcu, applyCloverMultigridPreconditionerQcu as _c_applyCloverMultigridPreconditionerQcu, applyCloverMultigridPreconditionerEndQcu as _c_applyCloverMultigridPreconditionerEndQcu, applyCloverMultigridGroupSolveQcu as _c_applyCloverMultigridGroupSolveQcu, applyCloverMultigridMultiRhsQcu as _c_applyCloverMultigridMultiRhsQcu, verifyCloverMultigridQcu as _c_verifyCloverMultigridQcu, applyCloverDiracQcu as _c_applyCloverDiracQcu, applyMultigridPhysicalProlongQcu as _c_applyMultigridPhysicalProlongQcu, applyMultigridPhysicalRestrictQcu as _c_applyMultigridPhysicalRestrictQcu, applyMultigridACoarseSolveQcu as _c_applyMultigridACoarseSolveQcu
 from qcu_api cimport applyMultigridStrictCoarseQcu as _c_applyMultigridStrictCoarseQcu, applyMultigridStrictMatPCQcu as _c_applyMultigridStrictMatPCQcu, applyMultigridStrictFineMatPCQcu as _c_applyMultigridStrictFineMatPCQcu, applyMultigridStrictPrepareQcu as _c_applyMultigridStrictPrepareQcu, applyMultigridStrictReconstructQcu as _c_applyMultigridStrictReconstructQcu, applyMultigridStrictRestrictQcu as _c_applyMultigridStrictRestrictQcu, applyMultigridStrictProLongQcu as _c_applyMultigridStrictProLongQcu, applyMultigridStrictVCycleQcu as _c_applyMultigridStrictVCycleQcu, applyMultigridStrictInitQcu as _c_applyMultigridStrictInitQcu, applyMultigridStrictEndQcu as _c_applyMultigridStrictEndQcu, applyMultigridStrictFgmresQcu as _c_applyMultigridStrictFgmresQcu
 from qcu_api cimport applyCloverBistabCgPrepareQcu as _c_applyCloverBistabCgPrepareQcu, applyCloverBistabCgReconstructQcu as _c_applyCloverBistabCgReconstructQcu
 from qcu_api cimport applyMultigridLocalOrthogonalizeQcu as _c_applyMultigridLocalOrthogonalizeQcu
@@ -293,6 +293,51 @@ def applyCloverBistabCgQcu(_fermion_out, _fermion_in, _gauge, _clover_ee, _clove
     params = _contiguous_pointer(_params, "params")
     with nogil:
         _c_applyCloverBistabCgQcu(fermion_out, fermion_in, gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs, params)
+
+def applyCloverBistabCgMultiRhsQcu(
+        _fermion_out_batch, _fermion_in_batch, _iterations_out,
+        _relative_out, _gauge, _clover_ee, _clover_oo, _clover_ee_inv,
+        _clover_oo_inv, _set_ptrs, _params, n_rhs, rhs_tile):
+    """Fused multi-RHS standalone Clover BiCGStab solve (CUDA c128).
+
+    ``_fermion_in_batch`` / ``_fermion_out_batch`` are CUDA tensors in the
+    planar compact [parity0 block][parity1 block] layout, each block holding
+    ``n_rhs`` contiguous parity vectors.  ``_iterations_out`` (CPU int32) and
+    ``_relative_out`` (CPU float64) each have ``n_rhs`` elements and receive
+    per-RHS iteration counts and full-operator relative residuals.
+    """
+    cdef long long fermion_out, fermion_in, iterations_ptr, relative_ptr
+    cdef long long gauge, clover_ee, clover_oo, clover_ee_inv, clover_oo_inv
+    cdef long long set_ptrs, params
+    cdef int status
+    cdef int n_rhs_c = int(n_rhs)
+    cdef int rhs_tile_c = int(rhs_tile)
+    fermion_out = _contiguous_pointer(_fermion_out_batch, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in_batch, "fermion_in")
+    gauge = _contiguous_pointer(_gauge, "gauge")
+    clover_ee = _contiguous_pointer(_clover_ee, "clover_ee")
+    clover_oo = _contiguous_pointer(_clover_oo, "clover_oo")
+    clover_ee_inv = _contiguous_pointer(_clover_ee_inv, "clover_ee_inv")
+    clover_oo_inv = _contiguous_pointer(_clover_oo_inv, "clover_oo_inv")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    if not _iterations_out.is_contiguous() or _iterations_out.device.type != "cpu":
+        raise ValueError("iterations_out must be a contiguous CPU tensor")
+    if str(_iterations_out.dtype) != "torch.int32":
+        raise TypeError("iterations_out must be torch.int32")
+    if not _relative_out.is_contiguous() or _relative_out.device.type != "cpu":
+        raise ValueError("relative_out must be a contiguous CPU tensor")
+    if str(_relative_out.dtype) != "torch.float64":
+        raise TypeError("relative_out must be torch.float64")
+    iterations_ptr = int(_iterations_out.data_ptr())
+    relative_ptr = int(_relative_out.data_ptr())
+    with nogil:
+        status = _c_applyCloverBistabCgMultiRhsQcu(
+            fermion_out, fermion_in, iterations_ptr, relative_ptr, gauge,
+            clover_ee, clover_oo, clover_ee_inv, clover_oo_inv, set_ptrs,
+            params, n_rhs_c, rhs_tile_c)
+    return status
+
 
 def getCloverBistabCgIterationsQcu(_set_ptrs, _params):
     cdef long long set_ptrs, params
@@ -1117,6 +1162,65 @@ def applyCloverMultigridPreconditionerQcu(_fermion_out, _fermion_in, _set_ptrs, 
     with nogil:
         status = _c_applyCloverMultigridPreconditionerQcu(fermion_out, fermion_in, set_ptrs, params)
     return status
+def applyCloverMultigridGroupSolveQcu(_fermion_out, _fermion_in,
+                                      _set_ptrs, _params):
+    """Solve one RHS on the persistent Legacy-MG object (CUDA-only).
+
+    The object is created by ``applyCloverMultigridPreconditionerInitQcu`` and
+    released by ``applyCloverMultigridPreconditionerEndQcu``; the hierarchy,
+    fine64 mirror and coarse workspace are reused across the source group.
+    The outer solver and kernels remain single-RHS per call.
+    """
+    cdef long long fermion_out, fermion_in, set_ptrs, params
+    cdef int status
+    fermion_out = _contiguous_pointer(_fermion_out, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in, "fermion_in")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    with nogil:
+        status = _c_applyCloverMultigridGroupSolveQcu(
+            fermion_out, fermion_in, set_ptrs, params)
+    return status
+
+
+def applyCloverMultigridMultiRhsQcu(_fermion_out_batch, _fermion_in_batch,
+                                    _iterations_out, _relative_out,
+                                    _set_ptrs, _params, n_rhs, rhs_tile):
+    """Fused multi-RHS solve on the persistent two-level mixed Legacy-MG object.
+
+    ``_fermion_in_batch`` / ``_fermion_out_batch`` are CUDA tensors in the
+    planar compact layout [even block][odd block], each block holding
+    ``n_rhs`` contiguous parity vectors.  ``_iterations_out`` (CPU int32) and
+    ``_relative_out`` (CPU float64) each have ``n_rhs`` elements; the C++ path
+    writes per-RHS iteration counts and full-operator relative residuals into
+    those host buffers.  Returns the native status (0 = success).
+    """
+    cdef long long fermion_out, fermion_in, iterations_ptr, relative_ptr
+    cdef long long set_ptrs, params
+    cdef int status
+    cdef int n_rhs_c = int(n_rhs)
+    cdef int rhs_tile_c = int(rhs_tile)
+    fermion_out = _contiguous_pointer(_fermion_out_batch, "fermion_out")
+    fermion_in = _contiguous_pointer(_fermion_in_batch, "fermion_in")
+    set_ptrs = _contiguous_pointer(_set_ptrs, "set_ptrs")
+    params = _contiguous_pointer(_params, "params")
+    if not _iterations_out.is_contiguous() or _iterations_out.device.type != "cpu":
+        raise ValueError("iterations_out must be a contiguous CPU tensor")
+    if str(_iterations_out.dtype) != "torch.int32":
+        raise TypeError("iterations_out must be torch.int32")
+    if not _relative_out.is_contiguous() or _relative_out.device.type != "cpu":
+        raise ValueError("relative_out must be a contiguous CPU tensor")
+    if str(_relative_out.dtype) != "torch.float64":
+        raise TypeError("relative_out must be torch.float64")
+    iterations_ptr = int(_iterations_out.data_ptr())
+    relative_ptr = int(_relative_out.data_ptr())
+    with nogil:
+        status = _c_applyCloverMultigridMultiRhsQcu(
+            fermion_out, fermion_in, iterations_ptr, relative_ptr,
+            set_ptrs, params, n_rhs_c, rhs_tile_c)
+    return status
+
+
 def applyCloverMultigridPreconditionerEndQcu(_set_ptrs, _params):
     """P2: release the persistent multigrid preconditioner for this slot."""
     cdef long long set_ptrs, params

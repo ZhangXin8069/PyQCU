@@ -37,9 +37,9 @@ def _local_vdot_pair(pair: Tuple[Any, Any]) -> Any:
     try:
         left, right = pair
     except (TypeError, ValueError) as exc:
-        raise TypeError("vdot_many 的每一项必须是 (a, b) 二元组") from exc
+        raise TypeError("vdot_many entries must be (a, b) pairs") from exc
     if left.device != right.device:
-        raise ValueError("vdot_many 的 a/b 必须位于同一设备")
+        raise ValueError("vdot_many a/b must be on the same device")
     return _torch.vdot(left.flatten(), right.flatten())
 
 
@@ -68,7 +68,7 @@ def _allreduce_scalars(
     dtype = local_values[0].dtype
     if any(value.device != device or value.dtype != dtype
            for value in local_values[1:]):
-        raise ValueError("批量归约的标量必须具有相同 device/dtype")
+        raise ValueError("batched reduction scalars must share device/dtype")
     result = _allreduce_flat(_torch.stack(list(local_values)), comm=comm)
     return tuple(result[index] for index in range(len(local_values)))
 
@@ -152,7 +152,7 @@ def norm_many(values: Sequence[Any]) -> Tuple[float, ...]:
 def _as_block_matrix(value: Any, name: str) -> Any:
     """Validate a ``[B, ...]`` block operand and flatten it to ``[B, n]``."""
     if value.ndim < 1:
-        raise ValueError(f"{name} 的批维必须存在，形如 [B, ...]")
+        raise ValueError(f"{name} requires a leading batch dimension [B, ...]")
     batch = int(value.shape[0])
     # ``reshape(0, -1)`` is ambiguous for an empty block, so compute the
     # inner size explicitly.
@@ -189,12 +189,12 @@ def block_vdot(a: Any, b: Any = None, *, comm: Any = None) -> Any:
     if b is None:
         b = a
     if a.device != b.device:
-        raise ValueError("block_vdot 的 a/b 必须位于同一设备")
+        raise ValueError("block_vdot a/b must be on the same device")
     a_flat = _as_block_matrix(a, "a")
     b_flat = _as_block_matrix(b, "b")
     if a_flat.shape[1] != b_flat.shape[1]:
         raise ValueError(
-            "block_vdot 的 a/b 批外维度大小必须一致："
+            "block_vdot a/b trailing dimensions must match: "
             f"{tuple(a.shape)} vs {tuple(b.shape)}")
     if a_flat.shape[0] == 0 or b_flat.shape[0] == 0:
         return _torch.zeros(
@@ -204,6 +204,43 @@ def block_vdot(a: Any, b: Any = None, *, comm: Any = None) -> Any:
     local = _torch.matmul(a_flat.conj(), b_flat.transpose(0, 1))
     reduced = _allreduce_flat(local.reshape(-1), comm=comm)
     return reduced.reshape(a_flat.shape[0], b_flat.shape[0])
+
+
+def batch_vdot(a: Any, b: Any, *, comm: Any = None) -> Any:
+    """Per-RHS inner products for a batched ``[B, ...]`` field.
+
+    Returns a ``[B]`` complex tensor with ``out[i] = <a[i], b[i]>`` using one
+    global Allreduce for all right-hand sides.  Unlike ``block_vdot`` this is
+    the diagonal (independent-RHS) reduction used by batched Krylov recurrences
+    and batched multigrid smoothers.
+    """
+    if a.device != b.device:
+        raise ValueError("batch_vdot a/b must be on the same device")
+    if a.ndim < 1 or b.ndim < 1:
+        raise ValueError("batch_vdot inputs require a leading batch dimension [B, ...]")
+    batch = int(a.shape[0])
+    if int(b.shape[0]) != batch:
+        raise ValueError(
+            f"batch_vdot batch dimensions differ: {tuple(a.shape)} vs {tuple(b.shape)}")
+    a_flat = a.reshape(batch, -1)
+    b_flat = b.reshape(batch, -1)
+    if int(a_flat.shape[1]) != int(b_flat.shape[1]):
+        raise ValueError(
+            "batch_vdot trailing dimensions must match: "
+            f"{tuple(a.shape)} vs {tuple(b.shape)}")
+    local = _torch.torch.sum(a_flat.conj() * b_flat, dim=1)
+    return _allreduce_flat(local, comm=comm)
+
+
+def batch_norm2(a: Any, *, comm: Any = None) -> Any:
+    """Per-RHS squared 2-norms ``||a[i]||^2`` as float64 with one Allreduce."""
+    if a.ndim < 1:
+        raise ValueError("batch_norm2 input requires a leading batch dimension [B, ...]")
+    batch = int(a.shape[0])
+    a_flat = a.reshape(batch, -1)
+    local = _torch.torch.sum((a_flat.conj() * a_flat).real, dim=1).to(
+        _torch.torch.float64)
+    return _allreduce_flat(local, comm=comm)
 
 
 def block_norm_many(a: Any, *, comm: Any = None) -> Tuple[float, ...]:
@@ -223,6 +260,8 @@ def block_norm_many(a: Any, *, comm: Any = None) -> Tuple[float, ...]:
 
 
 __all__ = [
+    "batch_norm2",
+    "batch_vdot",
     "block_norm_many",
     "block_vdot",
     "norm",

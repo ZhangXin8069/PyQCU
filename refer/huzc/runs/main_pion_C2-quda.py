@@ -162,10 +162,22 @@ def _parse_args(argv=None):
     p.add_argument("--max-iter", type=int, default=1000)
     p.add_argument("--multigrid", choices=("reference", "none"),
                    default="reference")
+    p.add_argument("--mg-block", nargs=4, type=int, default=[2, 2, 2, 2],
+                   help="QUDA MG aggregation block size (2-level MG)")
+    p.add_argument("--nvec", type=int, default=6,
+                   help="QUDA MG null-space vector count per level")
+    p.add_argument("--nu-pre", type=int, default=0,
+                   help="QUDA MG pre-smoothing steps (aligned best: 0)")
+    p.add_argument("--nu-post", type=int, default=8,
+                   help="QUDA MG post-smoothing steps (aligned best: 8)")
+    p.add_argument("--solve-tol", type=float, default=None,
+                   help="solver stopping tolerance (default: --tol)")
     p.add_argument("--out-dir", default="./output")
     p.add_argument("--pyquda-backend", choices=("torch",), default="torch")
     p.add_argument("--resource-path", default="")
-    p.add_argument("--enable-tuning", action="store_true")
+    p.add_argument("--enable-tuning", action=argparse.BooleanOptionalAction,
+                   default=True,
+                   help="enable QUDA autotuning and persist tunecache")
     p.add_argument("--lqcd-root", default=None)
     p.add_argument("--spin-basis", default=None,
                    help="4x4 QUDA/PyQCU spin-basis matrix V JSON")
@@ -236,6 +248,16 @@ def _contract_module_of(tensor):
     return torch
 def main(argv=None) -> int:
     args = _parse_args(argv)
+    if args.enable_tuning:
+        os.environ["QUDA_ENABLE_TUNING"] = "1"
+        resource = args.resource_path or os.environ.get(
+            "QUDA_RESOURCE_PATH", "")
+        if not resource:
+            resource = str(Path(args.out_dir).expanduser() / "quda_resource")
+        args.resource_path = resource
+        Path(resource).expanduser().mkdir(parents=True, exist_ok=True)
+    else:
+        os.environ["QUDA_ENABLE_TUNING"] = "0"
     spin_V, spin_V_path = _load_spin_basis(args.spin_basis, SCRIPT_DIR)
     if args.no_spin_transform:
         spin_V, spin_V_path = None, None
@@ -268,7 +290,8 @@ def main(argv=None) -> int:
     import pyquda_utils.core as core
     from pyquda_utils import io
     from pyquda.field import LatticeGauge
-    from pyquda.enum_quda import (QudaMassNormalization, QudaPrecision)
+    from pyquda.enum_quda import (QudaMassNormalization, QudaPrecision,
+                                  QudaSolveType, QudaUseInitGuess)
 
     t_init = perf_counter()
     pyquda.init(grid_size=list(grid), latt_size=list(lat),
@@ -322,12 +345,44 @@ def main(argv=None) -> int:
     else:
         timer.add("stout_smear", 0.0)
 
-    mg_config = ([[4, 6, 2, 6], [6, 4, 6, 3]]
+    mg_config = ([list(int(v) for v in args.mg_block)]
                  if args.multigrid == "reference" else None)
     dirac = timer.measure(
         "dirac_create", core.getDirac, info, float(args.mass),
         float(args.tol), int(args.max_iter), float(args.xi_0), csw, csw,
         mg_config)
+    mg_level = 0
+    if mg_config is not None:
+        mg_param = getattr(getattr(dirac, "multigrid", None), "param", None)
+        if mg_param is None:
+            raise RuntimeError("QUDA multigrid parameter block is missing")
+        requested_nvec = [int(args.nvec)] * len(mg_param.n_vec)
+        mg_param.n_vec = requested_nvec
+        observed_nvec = [int(value) for value in mg_param.n_vec]
+        if observed_nvec != requested_nvec:
+            raise RuntimeError(
+                f"QUDA n_vec assignment did not stick: {observed_nvec}")
+        for attr, value in (("nu_pre", args.nu_pre),
+                            ("nu_post", args.nu_post)):
+            current = list(getattr(mg_param, attr))
+            updated = [int(value)] * len(current)
+            setattr(mg_param, attr, updated)
+            observed = [int(item) for item in getattr(mg_param, attr)]
+            if observed[:len(updated)] != updated:
+                raise RuntimeError(
+                    f"QUDA MG {attr} assignment did not stick: {observed}")
+        mg_level = int(mg_param.n_level)
+        nl = min(mg_level, len(list(mg_param.nu_pre)))
+        if rank == 0:
+            print(
+                f"PYQCU::HUZC_REF_QUDA: multigrid={args.multigrid} "
+                f"n_level={mg_level} "
+                f"geo_block_size={[[int(v) for v in row] for row in mg_param.geo_block_size]} "
+                f"n_vec={observed_nvec} "
+                f"nu_pre={[int(v) for v in list(mg_param.nu_pre)[:nl]]} "
+                f"nu_post={[int(v) for v in list(mg_param.nu_post)[:nl]]} "
+                f"enable_tuning={bool(args.enable_tuning)} "
+                f"resource_path={args.resource_path}", flush=True)
     # QUDA production c128 MG uses a double outer solve with single-precision
     # sloppy/preconditioner coarse levels (double coarse MG is not compiled in
     # the Z100SM QUDA build).  Non-MG solves use all double precision.
@@ -338,8 +393,12 @@ def main(argv=None) -> int:
                        refinement_sloppy=prec_s, eigensolver=prec_s)
     dirac.invert_param.mass_normalization = \
         QudaMassNormalization.QUDA_KAPPA_NORMALIZATION
-    dirac.invert_param.tol = float(args.tol)
+    dirac.invert_param.tol = float(
+        args.solve_tol if args.solve_tol is not None else args.tol)
     dirac.invert_param.maxiter = int(args.max_iter)
+    dirac.invert_param.solve_type = QudaSolveType.QUDA_DIRECT_PC_SOLVE
+    dirac.invert_param.use_init_guess = QudaUseInitGuess.QUDA_USE_INIT_GUESS_NO
+    dirac.invert_param.compute_true_res = 1
     timer.measure("load_gauge", dirac.loadGauge, gauge)
 
     table, pmodes = timer.measure(
@@ -371,6 +430,17 @@ def main(argv=None) -> int:
         out_dir.mkdir(parents=True, exist_ok=True)
     comm.Barrier()
 
+    if bool(args.enable_tuning) and args.t_list:
+        tsrc_warm = int(args.t_list[0])
+        if 0 <= tsrc_warm < global_t:
+            def _tuning_warmup():
+                core.invert(dirac=dirac, source_type="point",
+                            t_srce=[0, 0, 0, tsrc_warm],
+                            mrhs=int(args.mrhs))
+                sync()
+            timer.measure(f"quda_tuning_warmup[tsrc={tsrc_warm}]",
+                          _tuning_warmup)
+
     for tsrc in args.t_list:
         tsrc = int(tsrc)
         if not 0 <= tsrc < global_t:
@@ -401,15 +471,27 @@ def main(argv=None) -> int:
                 np.save(raw_dir / f"raw_t{tsrc}_rank{rank}.npy", local_prop)
             if spin_V is not None:
                 # QUDA solves in its own spin basis: P_py = V^dagger P_q V.
-                local = local_prop.reshape(4, 3, 4, 3, lx, ly, lz, lt)
-                moved = np.transpose(local, (0, 2, 1, 3, 4, 5, 6, 7))
-                m2 = moved.reshape(4, 4, -1)
-                r2 = np.einsum("is,ijr,ja->sar", spin_V, m2,
-                               spin_V.conj(), optimize=True)
-                r = r2.reshape(moved.shape)
-                local_prop = np.ascontiguousarray(
-                    np.transpose(r, (0, 2, 1, 3, 4, 5, 6, 7))
-                    .reshape(12, 4, 3, lx, ly, lz, lt))
+                # Apply the 4x4 spin-basis transform in place over site chunks
+                # to avoid 1+ GiB host-side einsum intermediates that tripped
+                # the node memory cgroup on the 2-DCU local volume.
+                if not local_prop.flags.c_contiguous:
+                    local_prop = np.ascontiguousarray(local_prop)
+                view = local_prop.reshape(4, 3, 4, 3, lx * ly * lz * lt)
+                sites = view.shape[-1]
+                chunk = 8192
+                for start in range(0, sites, chunk):
+                    stop = min(sites, start + chunk)
+                    sl = slice(start, stop)
+                    block = np.ascontiguousarray(
+                        view[:, :, :, :, sl].transpose(0, 2, 1, 3, 4))
+                    cs, ct, cc, cd, cn = block.shape
+                    m2 = block.reshape(4, 4, cc * cd * cn)
+                    r2 = np.einsum("is,ijr,ja->sar", spin_V, m2,
+                                   spin_V.conj(), optimize=True)
+                    out = r2.reshape(4, 4, cc, cd, cn).transpose(
+                        0, 2, 1, 3, 4)
+                    view[:, :, :, :, sl] = out
+                del view
             return torch.as_tensor(local_prop, device=device,
                                    dtype=torch.complex128).contiguous()
 
@@ -433,6 +515,12 @@ def main(argv=None) -> int:
             c2[..., tsrc, :] = global_slice
             print(f"PYQCU::HUZC_REF_QUDA: tsrc={tsrc} "
                   f"shape={tuple(local_prop.shape)}", flush=True)
+        # Release the previous QUDA solution and GPU propagator before the next
+        # time slice; otherwise two mrhs=12 solution sets coexist and exhaust
+        # the 16 GiB DCU on the second slice.
+        sync()
+        del prop, local_prop
+        torch.cuda.empty_cache()
         comm.Barrier()
 
     def _save():
@@ -456,8 +544,14 @@ def main(argv=None) -> int:
         ens=int(args.ens), cfg_id=int(args.cfg_id),
         lattice=list(lat), grid=list(grid), local_shape=list(local_shape),
         dtype="complex128", mass=float(args.mass), csw=float(csw),
-        tol=float(args.tol), max_iter=int(args.max_iter),
+        tol=float(args.tol),
+        solve_tol=float(args.solve_tol if args.solve_tol is not None
+                        else args.tol),
+        max_iter=int(args.max_iter),
         multigrid=str(args.multigrid), mrhs=int(args.mrhs),
+        mg_block=[int(v) for v in args.mg_block], nvec=int(args.nvec),
+        nu_pre=int(args.nu_pre), nu_post=int(args.nu_post),
+        mg_level=int(mg_level), enable_tuning=bool(args.enable_tuning),
         t_list=[int(v) for v in args.t_list], mom=int(args.mom),
         gauge=str(gauge_path), Resource_path=str(args.resource_path),
         spin_basis=None if spin_V_path is None else str(spin_V_path),

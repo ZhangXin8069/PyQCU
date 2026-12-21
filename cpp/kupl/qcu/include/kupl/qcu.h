@@ -193,11 +193,30 @@ KUPL_QCU_API int applyMultigridStrictFgmresQcu(
     int nu_pre, int nu_post, unsigned long long max_workspace_bytes,
     int *_iterations, int *_converged, double *_final_true_residual,
     unsigned long long *_allocated_bytes);
+KUPL_QCU_API int applyCloverBistabCgMultiRhsQcu(
+    long long _fermion_out_batch, long long _fermion_in_batch,
+    long long _iterations_out, long long _relative_out, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params,
+    int n_rhs, int rhs_tile);
 KUPL_QCU_API void applyCloverMultigridQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,
     long long _clover_even, long long _clover_odd,
     long long _clover_even_inv, long long _clover_odd_inv,
     long long _set_ptrs, long long _params);
+KUPL_QCU_API int applyCloverMultigridPreconditionerInitQcu(
+    long long _fermion_out, long long _fermion_in, long long _gauge,
+    long long _clover_ee, long long _clover_oo, long long _clover_ee_inv,
+    long long _clover_oo_inv, long long _set_ptrs, long long _params);
+KUPL_QCU_API int applyCloverMultigridPreconditionerEndQcu(
+    long long _set_ptrs, long long _params);
+KUPL_QCU_API int applyCloverMultigridMultiRhsQcu(
+    long long _fermion_out_batch,
+                                    long long _fermion_in_batch,
+                                    long long _iterations_out,
+                                    long long _relative_out,
+                                    long long _set_ptrs, long long _params,
+                                    int n_rhs, int rhs_tile);
 KUPL_QCU_API int verifyCloverMultigridQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,
     long long _clover_even, long long _clover_odd,

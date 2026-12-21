@@ -1,6 +1,6 @@
 # AGENTS.md — pyqcu-cpp-qcu-python
 
-cpp/cuda/qcu/python 的 C API 边界 skill：`pyqcu.h`（49 个入口）必须与
+cpp/cuda/qcu/python 的 C API 边界 skill：`pyqcu.h`（52 个入口）必须与
 `pyqcu/cuda/qcu/qcu_api.pxd`、`qcu.pyx`/`qcu.pyi` 及 Strict 入口同步。
 
 - 规范全文：`SKILL.md`（frontmatter description 为触发依据）

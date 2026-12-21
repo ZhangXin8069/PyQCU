@@ -96,6 +96,10 @@ _SIGNATURES = {
         (_LL,) * 10 + (_I,) * 13 + (_D,) + (_I,) * 2 +
         (_ULL, _I_P, _I_P, _D_P, _ULL_P)),
     "applyCloverMultigridQcu": (_LL,) * 9,
+    "applyCloverBistabCgMultiRhsQcu": (_LL,) * 11 + (_I, _I),
+    "applyCloverMultigridPreconditionerInitQcu": (_LL,) * 9,
+    "applyCloverMultigridPreconditionerEndQcu": (_LL, _LL),
+    "applyCloverMultigridMultiRhsQcu": (_LL,) * 6 + (_I, _I),
     "verifyCloverMultigridQcu": (_LL,) * 9,
 }
 
@@ -117,6 +121,10 @@ _STATUS_FUNCTIONS = {
     "applyMultigridStrictInitQcu",
     "applyMultigridStrictEndQcu",
     "applyMultigridStrictFgmresQcu",
+    "applyCloverBistabCgMultiRhsQcu",
+    "applyCloverMultigridPreconditionerInitQcu",
+    "applyCloverMultigridPreconditionerEndQcu",
+    "applyCloverMultigridMultiRhsQcu",
     "verifyCloverMultigridQcu",
 }
 
@@ -574,6 +582,60 @@ def getCloverBistabCgIterationsQcu(set_ptrs, params) -> int:
     """
     return int(_LIBRARY.getCloverBistabCgIterationsQcu(
         _pointer(set_ptrs), _pointer(params)))
+
+
+def _cpu_status_buffer(tensor, name: str, dtype_name: str) -> int:
+    if tensor.device.type != "cpu":
+        raise ValueError(f"KUPL {name} must be a CPU tensor")
+    if not tensor.is_contiguous():
+        raise ValueError(f"KUPL {name} must be contiguous")
+    if str(tensor.dtype) != dtype_name:
+        raise TypeError(f"KUPL {name} must have dtype {dtype_name}")
+    return int(tensor.data_ptr())
+
+
+def applyCloverBistabCgMultiRhsQcu(
+        fermion_out_batch, fermion_in_batch, iterations_out, relative_out,
+        gauge, ce, coo, cei, coi, set_ptrs, params, n_rhs: int,
+        rhs_tile: int) -> int:
+    _require_abi_tables(params, set_ptrs)
+    out_ptr = _pointer(fermion_out_batch)
+    in_ptr = _pointer(fermion_in_batch)
+    iter_ptr = _cpu_status_buffer(iterations_out, "iterations_out", "torch.int32")
+    rel_ptr = _cpu_status_buffer(relative_out, "relative_out", "torch.float64")
+    return int(_LIBRARY.applyCloverBistabCgMultiRhsQcu(
+        out_ptr, in_ptr, iter_ptr, rel_ptr, _pointer(gauge), _pointer(ce),
+        _pointer(coo), _pointer(cei), _pointer(coi), _pointer(set_ptrs),
+        _pointer(params), int(n_rhs), int(rhs_tile)))
+
+
+def applyCloverMultigridPreconditionerInitQcu(
+        fermion_out, fermion_in, gauge, ce, coo, cei, coi, set_ptrs,
+        params) -> int:
+    _require_abi_tables(params, set_ptrs)
+    return int(_LIBRARY.applyCloverMultigridPreconditionerInitQcu(
+        _pointer(fermion_out), _pointer(fermion_in), _pointer(gauge),
+        _pointer(ce), _pointer(coo), _pointer(cei), _pointer(coi),
+        _pointer(set_ptrs), _pointer(params)))
+
+
+def applyCloverMultigridPreconditionerEndQcu(set_ptrs, params) -> int:
+    _require_abi_tables(params, set_ptrs)
+    return int(_LIBRARY.applyCloverMultigridPreconditionerEndQcu(
+        _pointer(set_ptrs), _pointer(params)))
+
+
+def applyCloverMultigridMultiRhsQcu(
+        fermion_out_batch, fermion_in_batch, iterations_out, relative_out,
+        set_ptrs, params, n_rhs: int, rhs_tile: int) -> int:
+    _require_abi_tables(params, set_ptrs)
+    out_ptr = _pointer(fermion_out_batch)
+    in_ptr = _pointer(fermion_in_batch)
+    iter_ptr = _cpu_status_buffer(iterations_out, "iterations_out", "torch.int32")
+    rel_ptr = _cpu_status_buffer(relative_out, "relative_out", "torch.float64")
+    return int(_LIBRARY.applyCloverMultigridMultiRhsQcu(
+        out_ptr, in_ptr, iter_ptr, rel_ptr, _pointer(set_ptrs),
+        _pointer(params), int(n_rhs), int(rhs_tile)))
 
 
 def applyCloverBistabCgDslashQcu(out, src, gauge, ce, coo, cei, coi,

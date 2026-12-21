@@ -29,7 +29,8 @@ libraries; `python -m pyqcu --json` reports whether each was found.
 * **Root `pyqcu.mrhs` expanded**: Torch `support_parity`, `outer="fgmres"`,
   `mu_pre/mu_post`, `coarse_assets`, and standalone `mixed_precision=True`;
   native `kupl`/`cuda` `levels=1` shared-setup Clover BiCGStab with optional
-  `mixed_precision=True` (native `levels>=2` remains checkout-driver-only).
+  `mixed_precision=True`, plus real native `levels>=2` Legacy multigrid (CUDA
+  2-4 levels and multi-rank; KUPL 2 levels).
 * **Cross-node validation**: 8 ranks over 2 nodes passed Torch, KUPL and CUDA
   facade comparisons, Laplacian eigenpairs, and native MRHS solves; 4-rank
   same-node facade gate and unit contracts passed.
@@ -62,8 +63,10 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   checkerboard masks and accept preallocated `out=` buffers; the persistent
   native Laplacian session writes directly into caller outputs.
 * **KUPL ABI**: thin `applyCloverDiracQcu` wrapper (reuses
-  `LatticeSet::clover_full_apply`, no new kernel); 42 CUDA-compatible symbols,
-  7 CUDA-only.
+  `LatticeSet::clover_full_apply`, no new kernel); 2026-12-21 added fused batch
+  `applyCloverBistabCgMultiRhsQcu`, `applyCloverMultigridPreconditionerInitQcu`/
+  `EndQcu`, and `applyCloverMultigridMultiRhsQcu`; now 46 CUDA-compatible
+  symbols, 6 CUDA-only.
 
 ## What's new in 0.2.0
 
@@ -137,7 +140,7 @@ between `init()` and `end()`.
 
 | Shortcut | Purpose |
 |---|---|
-| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`) |
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity with batched Torch operator/Krylov; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`; CUDA two-level mixed fused multi-RHS entries and KUPL single-rank native fused batch entries, with honest per-source fallback otherwise) |
 | `pyqcu.matvec` / `pyqcu.dirac_matvec` | full Wilson-Clover dslash, `backend="torch"|"kupl"|"cuda"` |
 | `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
 | `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |

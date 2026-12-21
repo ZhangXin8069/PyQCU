@@ -4,6 +4,36 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 ---
 # MultiGrid：setup 与 cache 的硬性要求
 
+### 根 `pyqcu.mrhs` 原生 Legacy-MG（2026-12-20 补齐）
+
+- `backend="cuda"|"kupl"` 的 `levels>=2` 现在由随包 `pyqcu/_native_mg_assets.py`
+  构建真实层级：`applyMultigridBuildNullVectorsQcu` +
+  `applyMultigridBuildStencilLocalQcu`，再用 `applyCloverMultigridQcu` 求解；
+  不再依赖 checkout-only `pyqcu.testing` 构建器。
+- CUDA 支持 2–4 层；多 rank（`prod(grid)>1`）先分布式构造 null vectors，再以
+  全局 tagged Galerkin patch（`PYQCU_MG_QUDA_SETUP=1`，`batch_size=1` 控制 16GB
+  显存）构建 stencil 并切出各 rank 本地 coarse slab；L8/4-rank c128 小格相对
+  levels=1 高精度参考 `3.69e-7` PASS。KUPL 支持单 rank 2 层；KUPL 多 rank
+  原生 MG 仍 fail-closed（需走 testing 的分布式 patch builder）。
+- `restart>0`、`dof[0]=12`；`mixed_precision=True` 不适用于原生 MG；`outer`
+  映射到 `_MG_USE_OUTER_MODE_`（默认 FGMRES+MR+post20，`mu_pre=0` 编码为 -1）。
+- `mrhs_batch>1`：CUDA c128 两层混合层级走融合多右端 `applyCloverMultigridMultiRhsQcu`；
+  KUPL 单 rank 同精度两层 FGMRES/MR 走融合 `applyCloverMultigridPreconditionerInitQcu` /
+  `applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`
+  （`native_multi_rhs_kernel=True`）；Torch 走批量 Torch 算子/Krylov
+  （`native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）。
+  不支持配置（多 rank KUPL、混精、fine64/实验开关、非 FGMRES/MR 外层等）与
+  `PYQCU_MRHS_FUSED=0` 逐源回退，报告 `native_multi_rhs_kernel=False`。
+- `pyqcu.mrhs.give` 以显式 `solver="bicgstab"`（`levels=1`）与
+  `solver="multigrid"`（`levels>=2`）分开 BiCGStab 与多重网格输入；省略 `solver`
+  时保留旧 `levels` 兼容映射。
+- 参考 runs 的 QCU/QUDA 实例统一真实 MG：QCU 用 `mg_best` 参数
+  (`levels=2`, `dof 12 20`, `mg_grid 4 4 4 4`, FGMRES+MR mu0/20, restart5,
+  coarse-max-iter8, coarse-tol-factor1e9, nv-iters3)；QUDA 用
+  `--multigrid reference --mg-block 2 2 2 2 --nvec 6` + `QUDA_ENABLE_TUNING=1` +
+  `pyquda.init(enable_tuning=True)` + 持久 tunecache + warmup，不再使用 no-MG/固定
+  旧 geo-block 配置。
+
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 
 > **⚠ 2026-12-17 / PM 两次严重实测错误警示（MG 配置）**：不得把 raw-point 调的 **small-E 固定配置**（`mg_fgmres_mr_p2m12_E{1,2}_cmi1_grid4444`）当作“最佳 Legacy-MG”；它是假 MG，已从 runner/矩阵/汇总/工作簿/文档彻底删除，不得再测/展示。对齐 Kunshan stab74 的 best MG 是 **`mg_best`**：`--dof 12 20`（E20）、`--mg-grid 4 4 4 4`、`--nv-iters 3`、FGMRES+MR、`--mu-pre 0 --mu-post 20`、`--coarse-max-iter 8 --coarse-tol-factor 1e9 --restart 5`、in-run + `--tune-solver`（逐格 tune，保留 11 候选）；c128 加 `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`。**第二次纠正（2026-12-17 PM）**：`--max-iter 1000` 太低，aligned 重测必须 `max_iter=5000`，solver target c64 5e-7/c128 5e-9、严格 gate 1e-6/1e-8；不得只写 `qcu-mg best`，每 cell 必须展开 `outer/mu/dof(E)/mg_grid/nv_iters/cmi/ctol/restart/batch/coarse_c64/fine64/tune winner`；汇总必须含独立 `true_final_residual` 与 `final_iterations`（另附 median/per-solve），不能只有耗时/门状态。旧 02f6a27b aligned 仅历史保留；证据为 `logs/v202612172050.txt`（第三次纠正/v3）与 aligned 工作簿 v3（v2 历史见 `logs/v202612170959.txt`）。另：`--tune-solver` 日志含 tuning 候选迭代行，worker 自 2026-12-17 起按 winner outer 与最后 warmup+repeat 主求解解析 `iterations`（旧报告 594/570 等为误报），runner 每 arm 必须设置独立 `QCU_LOG_DIR` 防止共享日志污染。
@@ -423,77 +453,6 @@ torch 端的 `build_schur_levels(op=phase-aware dslash.operator)` 也支持。
 
 - AC9R raw point MG 对照与 FGMRES 参数扫描（2026-12-16，**旧 small-E 是假 MG（已彻底剔除，不得再测/展示）；QUDA 为 tune-off 历史**；对齐 `mg_best` + 满血 tuned QUDA 主数据见 `logs/v202612172050.txt`、aligned 工作簿 v3 与 benchmark §6.10.1；v2 MG 行因别名 bug 作废）：`mu_pre=2/mu_post=12`+`coarse-max-iter 1`+cmi1 与 halo staging 重叠；**2026-12-17 小 E 优化（配置记录，非对齐 mg_best）**（无代码改动，仅 `--dof 12 E`）：L24 c64 **E2 3 it/0.09769 s**（比 QUDA 0.13222 快 1.35×）、c128 **E1 4 it/0.18589 s**（比 0.20665 快 1.11×）；L32 c64 **E1 3 it/0.17880 s**（比 0.25550 快 1.43×）、c128 **E1 4 it/0.40491 s**（与 QUDA 0.40577 持平）；setup 降 55–90%。L48 需大 E（E≤10 迭代翻倍）：c128 维持 E12 1.79144 s（QUDA 快 1.18×）、c64 E12 0.78127 s（1.12×）/bicgstab cmi1 0.67580 s（1.29×）。边界：L32 c64 E4 rc=134 FAIL，生产用 E1。详见 `logs/v202612170057.txt` 与 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
 
-### 批量生产：MRHS、c64 cache、持久 V-cycle（2026-12-12，L24 AC9R 实测）
+### 批量生产与 2026-12-21 后续实测
 
-- **生产最佳 set（2026-12-12）**：c64 构建的 cache
-  `cache_c64_lv2_E20_mg4x4x4x4_tm1_nv3.h5`（1.03 GB，null 70.3 +
-  stencil 44.0 = **120.7 s** 构建；c128 版 216 s / 2.06 GB），运行时
-  `PYQCU_MG_COARSE_C64=1 PYQCU_MG_FINE64=1`，FGMRES + MR，
-  mu_pre 0 / mu_post 6、cmi 8、ctol 1e9、restart 5、atol **5e-10**
-  （atol 1e-9 真残差会漂到 0.92–1.26e-9，必须 5e-10）。L24 4 rank
-  原 [2,1,2,1] 基线 t=0 **3.82 s / 4.69e-10**、t=6 3.83 s / 6.22e-10；
-  **2026-12-12 强扩展性结论：4 rank 改用 t-only `[1,1,1,4]`，
-  t=0 中位 2.367 s / 4.98e-10（1.61×）**；A/B 与 c128
-  cache 无回归。
-- **MRHS（`solve_case.py --num-src N`，P1 生产默认）**：源 HDF5
-  `data` 为 `[N,4,3,x,y,z,t]`，一个进程/一份 gauge+Clover+层级解 N 源，
-  逐源 `out.srcK.h5`、逐源独立真残差与报告行。L24 4 自旋源
-  （t=0 Laplace 本征矢按 spin 拆分）实测 3.93/3.77/3.84/3.84 s
-  （合计 15.4 s），真残差 5.0–6.3e-10；对比 4 次独立生产运行
-  （~216 s 作业墙钟）约 **2.6×**。注意 `--num-src 1` 不能读
-  批格式源文件（shape 校验会报 `fermion must be [spin,color,x,y,z,t]`），
-  单源请用单源文件。
-- **two-stage（方向 1）**：c64 **MG** 阶段（不是 fine-only）给出 c128
-  初值，抛光 28 cycle；L24 单解 3.727 s（-2.6%），多解摊销
-  **1.96 s/解**（`--two-stage --two-stage-atol 1e-5`）。stage 每 cycle
-  54.6 ms 与 c128 相同，单解收益有限、批量才明显；默认关闭。
-- **持久 MG V-cycle ABI**（`applyCloverMultigridPreconditioner
-  {Init,Qcu,End}Qcu`，CUDA-only、`pyqcu/test/kupl_qcu.py` 的
-  `cuda_only_names` 豁免）：init 用全宇称场基址建层级（b_e/b_o/x_o 按
-  `lat_4dim_SC` 偏移），apply 施加**一次** V-cycle 且参数是
-  **odd-half Schur 向量**（`lat_4dim_SC` 个复数，与内部
-  `apply_mg_prec(Z,V)` 一致），end 析构；注册表按
-  `(set_ptrs, set_index)` 键控，必须与 `QcuSession` 同槽使用。
-  1-rank L24 smoke：单次 V-cycle 把 Schur 真残差降到 **1.08e-3·‖b‖**、
-  84–99 ms，apply 确定性逐位一致；init→apply×2→end 全 0。
-- **强扩展性与分维方向（L24x64，2026-12-12）**：1→4 rank 接近平坦；
-  **t 方向分维最优**（halo 面 = V/L_axis，t=64 最大且是内存最快轴）：
-  4-rank t-only `[1,1,1,4]` solve **2.391 s**（warmup1/repeat3）vs 原
-  现役 `[2,1,2,1]` 3.859 s = **1.61×**（同 4 DCU/同 cache）。8 rank
-  （2 节点）：3D 网格 `[2,2,2,1]` 的 fine-only/MG/mixed 全部停滞（3D
-  角 halo 缺陷）；**t-only `[1,1,1,8]` 可用**（solve 2.534 s / 63 it /
-  4.81e-10），但比 4 rank 无增益且资源翻倍。t 分维的 mpio 发布慢已修
-  （slab 对齐 `chunks=(1,1,*local)`：4 rank 0.175 s，原 ~2 min）。
-  mg-grid 2 对照需 E20/mg2 匹配 cache（现有 E16 与 dof 20 不匹配，
-  重建 OOM）。
-- **Halo 内核守卫必须用面大小（2026-12-12 实测）**：send/recv 内核按面
-  启动 `ceil(face/blockDim.x)` 个块（运行时 block-size 见 `PYQCU_CUDA_BLOCK_SIZE`）；守卫若用整体积 `lat_xyzt`，当面
-  大小不是 128 的整数倍时最后一块的尾部线程会越界写 halo 缓冲/场内存。
-  典型中招：8-rank `[2,2,2,1]` 的 t 面 = 12³ = 1728 = 13.5×128（64 个
-  尾部线程），表现为 fine-only/MG/mixed 全部停滞而 1D/2D 网格正常；
-  所有旧配置面大小可被 128 整除，所以此前从未暴露。修复：守卫用
-  `lat_xyzt / params[_LAT_<axis>_]`（x/y/z/t 的 send+recv 共 8 个内核）。
-- **块 Krylov 是负结果**：`pyqcu/testing/simple/mpi/block_solver.py`
-  的右预条件块 BiCGStab（`--block-solver`）在 L24 生产算子上数值发散
-  （递归残差 1.26→0.25→2e2→NaN，rcond 1e-10/1e-12 同），与
-  `pyqcu/torch/solver/_block_krylov.py` 记载的块路径宽谱失效一致；
-  合成 SPD 对照与参考实现一致（x 差 4e-7），非实现错误。多源生产
-  仍走 MRHS；`--block-solver` 仅实验入口。标量 BiCGStab（B=1）虽能
-  收敛（49 轮/34.2 s），但每轮 2 matvec+2 V-cycle，远慢于 FGMRES。
-
-
-## 2026-12-16 后续负结果与内存池（AC9R）
-
-- 在 `LatticeCloverMultigrid::init` 绑定 36-complex compact Clover 实测仅
-  −2%~+0.3%（L24/L32/L48 c64/c128，噪声级），c64 真残差漂移 13%、L48
-  +764 MB，已回退，不要重复。
-- 真残差提前核验（含预触发因子 4/16/64）不降 BiCGStab 迭代（L24 23 / L32 22
-  不变），只增开销。
-- Legacy-MG 每次 `applyCloverMultigridQcu` 的 init/end 实测 1.5–4.1 ms
-  （solve 88–664 ms 的 0.6–4.1%）；持久 MG workspace/显存池上限约 4%，优先
-  对象/缓冲复用并改善 L48 c128 内存稳定；显存池探针实测 ReleaseThreshold=8GiB
-  仅省 0.32 ms/cycle（<0.5%）；详见 `logs/v202612162330.txt`。
-
-## 详细历史记录（拆分）
-
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+历史批量生产、显存池与 2026-12-21 batch/memory 记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

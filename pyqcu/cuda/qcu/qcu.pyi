@@ -112,6 +112,15 @@ def getCloverBistabCgIterationsQcu(
     set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> int: ...
 
+def applyCloverBistabCgMultiRhsQcu(
+    fermion_out_batch: torch.Tensor, fermion_in_batch: torch.Tensor,
+    iterations_out: torch.Tensor, relative_out: torch.Tensor,
+    gauge: torch.Tensor, clover_ee: torch.Tensor, clover_oo: torch.Tensor,
+    clover_ee_inv: torch.Tensor, clover_oo_inv: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    n_rhs: int, rhs_tile: int,
+) -> int: ...
+
 def applyCloverBistabCgDslashQcu(
     fermion_out: torch.Tensor, fermion_in: torch.Tensor, gauge: torch.Tensor,
     clover_ee: torch.Tensor, clover_oo: torch.Tensor,
@@ -508,6 +517,22 @@ def applyCloverMultigridPreconditionerQcu(
     set_ptrs: torch.Tensor, params: torch.Tensor,
 ) -> int:
     """Apply one Legacy/mixed MG V-cycle (preconditioner) in this slot."""
+    ...
+
+def applyCloverMultigridGroupSolveQcu(
+    fermion_out: torch.Tensor, fermion_in: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+) -> int:
+    """Solve one RHS on a persistent Legacy-MG object (CUDA-only group path)."""
+    ...
+
+def applyCloverMultigridMultiRhsQcu(
+    fermion_out_batch: torch.Tensor, fermion_in_batch: torch.Tensor,
+    iterations_out: torch.Tensor, relative_out: torch.Tensor,
+    set_ptrs: torch.Tensor, params: torch.Tensor,
+    n_rhs: int, rhs_tile: int,
+) -> int:
+    """Fused multi-RHS solve on a persistent two-level mixed Legacy-MG object."""
     ...
 
 def applyCloverMultigridPreconditionerEndQcu(

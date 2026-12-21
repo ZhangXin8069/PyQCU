@@ -964,3 +964,123 @@ new_facades_mpi.py --mode reference (1 rank) + --mode mpi (4 ranks grid 2x2x1x1 
   已知边界：AC9R 原生 CUDA 纯时间维跨节点 grid [1,1,1,8] 数值错误（网格空间切分
   [2,2,2,1] 已验证 1.71e-16 一致）；QUDA 本地 L24/L32 参考实例统一 `--multigrid none`
   （规避 QUDA 固定 geo-block 与空间 grid 的 MG aggregate 大小错误并显著缩短 setup）。
+
+## 14. 补齐 mrhs 原生真实 MG、满血 tuned QUDA MG 与 runs 文件名修正（2026-12-20 23:00 后）
+
+- 用户批评并指令：
+  1. `pyqcu.mrhs` 原生 `levels>=2` fail-closed 是缺口，必须补齐真实 MG；
+  2. 本环境已配置满血 QUDA，不得用 `--multigrid none` 规避 MG；
+  3. 若 QCU/QUDA MG 跨节点配置一直有问题，回退单节点，但必须真实 MG、不得糊弄；
+  4. 同步整理/更新任务书、文档、日志、代码注释与 skills，并同步监控器任务书；
+  5. `refer/sush/runs/perambulator...L64x128.async-**` 文件名与实测 L24/L32 不符且歧义，
+     必须改为清楚的 L24/L32 名称。
+- 已完成代码修改（未提交）：
+  - 新增 shipped `pyqcu/_native_mg_assets.py`：原生 Legacy-MG 配置（levels 1–4、
+    dof/mg_grid、coarse iter/tol、restart）、native null-vector builder
+    (`applyMultigridBuildNullVectorsQcu`)、33-tensor stencil builder
+    (`applyMultigridBuildStencilLocalQcu`，CUDA 使用 `PYQCU_MG_QUDA_SETUP=1` tagged
+    路径)、outer mode word/mu_pre 编码、`set_ptrs[30+4*level+slot]` 资产接线与清理。
+  - `pyqcu/_mrhs.py` 原生 `levels>=2` 改为构建真实 MG 并走
+    `applyCloverMultigridQcu`；新增 `_NativeMrhsMultigridAdapter`；CUDA 2–4 层、
+    KUPL 单 rank 2 层；KUPL 多 rank 与原生 MG 混合精度 fail-closed 明确报错；
+    修正 native init 日志打印真实 `levels`。
+  - CUDA 多 rank（grid product>1）路径：每 rank 先分布式构造本地 null vectors，
+    再用 `_mpi_bcast_to_global`（单次广播一个本地 slab，限制主机内存）汇总全局
+    parity gauge 与全局 blocked null vectors；临时单进程 `params/set_ptrs` 以
+    global geometry 运行 tagged stencil builder（`batch_size=1` 控制 16GB 显存
+    workspace，`PYQCU_MG_SETUP_SYNC_ALLOC=1`），最后切出各 rank 本地 coarse slab
+    供分布式 `applyCloverMultigridQcu` 使用。
+  - 验证：KUPL 小格（4³×8, levels=2, c128）1-rank 与 levels=1 高精度参考相对差
+    `3.51e-11` PASS；CUDA 小格（8³×16, 4-rank grid 2 2 1 1, levels=2, c128，
+    dof 12 12, mg 2⁴）与 levels=1 高精度参考相对差 `3.69e-7` PASS，2 FGMRES it
+    （作业 76242187，1 节点 4 DCU，Elapsed <1 min）。
+  - QUDA 参考脚本与 8 个 sbatch 改为真实满血 MG：
+    `--multigrid reference --mg-block 2 2 2 2 --nvec 6 --enable-tuning
+    --resource-path $OUT_ROOT/quda_tunecache`；脚本设置 `QUDA_ENABLE_TUNING=1`、
+    `pyquda.init(enable_tuning=True)`、写入 mg n_vec/n_level/geo_block_size/tunecache
+    日志，并在首轮计时前执行 `quda_tuning_warmup`（huzc 完整 multi-RHS，sush 首个
+    eigen source）；保留 tunecache 目录作为满血 tuned 证据。
+  - QCU 参考脚本 `-qcu.py` 新增 `--nv-iters/--nv-tol/--restart/--coarse-max-iter/
+    --coarse-tol-factor/--outer/--smoother/--mu-pre/--mu-post` 并全部传入
+    `pyqcu.mrhs().give`；L24/L32 QCU sbatch 改为 `mg_best` 参数（levels=2,
+    dof 12 20, mg_grid 4 4 4 4, FGMRES+MR mu-pre0/mu-post20, restart5,
+    coarse-max-iter8, coarse-tol-factor1e9, nv-iters3, nv-tol1e-2）。
+  - 文件名修正：`refer/sush/runs/` 下实例改名为 `perambulator_L24_L32-qcu.py`、
+    `perambulator_L24_L32-quda.py`，sbatch 改为 `perambulator-{L24,L32}-{qcu,quda}.sbatch`，
+    远程原始启动脚本改名 `perambulator_remote_original.sh`；同步更新脚本内
+    `script=` 字段、sbatch 调用、README、`docs/mrhs_shared_setup.md`、AGENTS 引用。
+  - 文档/技能更新：`docs/mrhs_shared_setup.md`、`docs/{zh,en}/{production,overview,usage}.md`、
+    `skills/pyqcu-multigrid/SKILL.md`、`skills/pyqcu-solver/references/facades-20261220.md`
+    已更新为原生 mrhs `levels>=2` 真实支持（CUDA 2–4 层/多 rank，KUPL 2 层单 rank）。
+- `pyqcu.mrhs.give` 增加显式 `solver="bicgstab"` / `solver="multigrid"` 参数把
+  BiCGStab（`levels=1`）与多重网格（`levels>=2`）用不同输入参数分开（省略
+  `solver` 保留旧 `levels` 兼容映射；`solver="bicgstab"` 传 `levels!=1` 或
+  `solver="multigrid"` 传 `levels<2` 均报错）；原生分发改为按 `self.solver`，文档/
+  skills/`-qcu.py` 参考脚本同步使用 `solver="multigrid"`。KUPL 小格重测
+  `3.52e-11` PASS。
+- huzc L24 QCU 真实 MG 首次运行 76242263：null-vector setup + global temp
+  runtime + tagged stencil build 全部成功（`mrhs_init=237.9s`），随后
+  `applyCloverMultigridQcu` 内 HSA VMFault（rc=134）——判定为全局 gather/slice
+  拷贝（torch 默认流）与 QCU 私有流/缓存分配缺少同步导致；已在全局 MG 构造前后
+  及切片后补 `torch.cuda.synchronize` 并重跑作业 76242693（进行中）。
+- 跨节点 MG 配置定位：huzc L24 在 grid 2 2 2 1 + mg4⁴ 与 grid 2 2 1 2 + mg3³4
+  （两者均为 **3 个分布式轴** 的 2 节点布局）下均在 `applyCloverMultigridQcu`
+  内 HSA VMFault；改用 **2 个分布式轴** 的跨节点 grid `4 1 1 2`（x,t 分解；
+  L24 mg_grid `3 3 3 4` => local coarse=(2,8,8,4)、global coarse=(8,8,8,8)；
+  L32 mg_grid `4 4 4 4` => local coarse=(2,8,8,4)、global coarse=(8,8,8,8)）。
+  第一次成功实测：huzc L24 QCU 作业 76243764 在 4:03 时首源 FGMRES
+  31 iters / final true residual 3.77e-9 收敛（此前 null setup ~140s，
+  global tagged stencil ~88s，mrhs_init 228.17s），继续完成 12 源与对照。
+  L16 2-axis grid 2 2 1 1 c128 E20 诊断也 PASS（rel 4.44e-8）；tiny L8
+  3-axis grid 2 2 2 1 小格 PASS，说明 3 轴异常与几何尺寸相关，生产参考统一
+  采用经过验证的 2 轴跨节点布局 `4 1 1 2`。
+- huzc L24 QCU 真实 MG 完成（作业 76243764，grid 4 1 1 2，mg_grid 3 3 3 4，
+  levels=2 E20，in-run 构建，未用 MG cache）：RC=0，总 331.546 s；
+  gauge_load 0.676、stout_smear 0.222、gamma_phase 0.035、
+  mrhs_init 228.170（null 内层求解 + global tagged stencil 构建）、
+  mrhs_solve 97.022（12 源，29–32 FGMRES iters）、propagator_assemble 0.0027、
+  contraction 5.365、mrhs_end 0.0002、save 0.021 s；输出 pickle 已写入
+  `$HOME/PyQCU/data/refer_runs/huzc/L24/qcu`。与之前 no-MG
+  （solve 133.638 s、总 140.738 s、574–700 it）对比：solve 阶段加速 1.38×，
+  但单次 group 的 in-run setup 228 s 未摊销，总墙钟变慢；无 MG cache。
+- 补齐随包分布式 patch MG setup：新增 shipped
+  `pyqcu/cuda/multigrid/_distributed_legacy.py`，迁移生产式 overlap-patch 流程
+  （`_exchange_lonv_patch` 按 rank Alltoallv 组装 null-vector patch、周期 gauge patch
+  组装与 parity 转换、patch 局部 tagged 33-stencil + `applyMultigridLocalOrthogonalizeQcu`
+  块正交化、按 `coarse_centers/local_coarse` 切本地 slab），无任何 MG cache；
+  `pyqcu/_native_mg_assets.py` 多 rank CUDA 分支改为调用它。小格 4-rank c128 E20
+  验证 PASS（relative diff 2.13e-7，作业 76244629）。
+- huzc L24 QUDA 满血 MG 完成（作业 76244020，grid 4 1 1 2，`--multigrid reference
+  --mg-block 2 2 2 2 --nvec 6 --enable-tuning --resource-path .../quda_tunecache`，
+  `QUDA_ENABLE_TUNING=1` / `pyquda.init(enable_tuning=True)`）：RC=0，总 296.176 s；
+  pyquda_init 4.992、gauge_load 0.830、stout 1.531、dirac_create 0.0006、
+  load_gauge 89.100、gamma_phase 0.0216、quda_tuning_warmup 123.781
+  （12 源 GCR 218 it，residual 2.5e-10–9.9e-9，保存 tunecache 308 sets）、
+  quda_invert 79.758（12 源 GCR 218 it，residual 2.5e-10–9.9e-9）、
+  propagator_assemble 0.807、contraction 0.324、save 0.0117 s；日志
+  `refer/huzc/runs/huzc_L24_quda.log`。
+- huzc L24 CPU 对照（`compare_quda_qcu_cpu.py`）：**PASS**
+  `rel_l2=5.855587e-8`、`rel_inf=5.306346e-8`（`refer/huzc/runs/
+  huzc_compare_L24.log/.json`）。
+- 修正前述分布式 setup 说明：将生产 overlap-patch 流程整体迁入 shipped
+  `pyqcu/cuda/multigrid/_distributed_legacy.py` 后，多 rank CUDA MG setup 不再
+  整格重建：`_exchange_lonv_patch` 组装 blocked null-vector patch、按 patch
+  extent 收集 gauge patch、块正交化、单进程 tagged 33-stencil 构建、按
+  `coarse_centers/local_coarse` 切本地 slab；完全不使用 MG cache。
+  sush L24 QCU 实测（作业 76244650，grid 4 1 1 2，mg3³4）：RC=0，总 218.284 s，
+  gauge_load 1.107、stout_smear 0.261、eigen_load 0.009、mrhs_init 174.451
+  （较 global 方案的 228.170 s 减少 53.7 s）、mrhs_solve 37.300（4 源，35–36
+  FGMRES it，residual ~7.5e-9–9.6e-9；no-MG solve 53.607 s => solve 1.44×）、
+  contraction 5.094、save 0.020 s；输出 npy 全局 shape (64,4,4,1,1)。
+- KUPL 同步：`_distributed_legacy.py` 已通用化支持 KUPL（4 clover 张量、
+  KUPL status 检查、`KUPL_BOUNDARY_PHASE`/`PYQCU_MG_BOUNDARY_POS`），
+  `pyqcu.mrhs` KUPL 多 rank 入口已放开；tiny 4-rank KUPL 诊断（作业 76244735）
+  MG 阶段出现 coarse NaN（需继续排查）；
+- 用户最新资源/测量指令（2026-12-21 00:32）：节省资源，L24 用 2 DCU、L32 用
+  4 DCU、L48 跨节点 8 DCU 测；同时测 mrhs 加速效果（batch=1 与 batch=12）。
+  已取消运行中的 8-DCU sush L24 QUDA 作业 76244826；L24/L32 sbatch 已改为
+  1 节点 2 task/2 DCU（grid 2 1 1 1，mg3³4）与 1 节点 4 task/4 DCU
+  （grid 2 1 1 2，mg4⁴）；huzc L24 QCU batch=12 作业 76245290（2 DCU）运行中
+  （null builder 约 42/60 列 @ 00:39）。后续补 L32/L48 与 batch=1 对照。
+- **续接**：2026-12-21 起活动任务书为 `logs/v20261221.txt`（含配置缺口纠正、
+  mrhs 批量语义诚实边界、独立残差/调优修复与 4 时间片/资源档实测计划）。

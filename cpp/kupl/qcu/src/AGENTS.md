@@ -23,6 +23,7 @@ KUPL QCU 实现层，按 CUDA QCU 的 ABI 与算法域对应拆分。
 | `lattice_gauss_gauge.cpp` | 确定性 Gaussian SU(3) 生成 |
 | `lattice_multigrid.cpp` | restrict/prolong 与窄/宽 33-stencil coarse dslash |
 | `lattice_strict.cpp` | strict coarse/MATPC、R/P、持久 hierarchy、V-cycle/FGMRES |
+| `lattice_mrhs_batch.cpp` | 单 rank 同精度原生融合多右端批量（standalone Clover BiCGStab / 两层 FGMRES-MR Legacy-MG，持久 preconditioner job、批量内核与独立全残差） |
 
 内部函数和变量使用小写下划线；`LatticeSetBase` 的 override 保留现有接口命名。
 每个模板实现文件显式实例化 `float` 和 `double`。禁止跨域复制 MPI 逻辑或改变

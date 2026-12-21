@@ -151,7 +151,10 @@ from pyqcu.cuda import QcuRuntime  # lifecycle-safe flat-ABI calls
 | `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu` | A-basis physical transfer entries (CUDA-only) | MG |
 | `applyMultigridACoarseSolveQcu` | A-basis coarse solve (CUDA-only) | MG |
 | `applyCloverMultigridQcu` | Legacy Clover multigrid solver (default FGMRES(10)+MR V-cycle; CA-GCR/BiCGStabL arms; mixed hierarchy) | MG |
-| `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle (CUDA-only) | MG |
+| `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridPreconditionerQcu` / `applyCloverMultigridPreconditionerEndQcu` | Persistent one-cycle preconditioner lifecycle, also reused as full persistent Legacy-MG object init/end for grouped sources; Init/End are shared with KUPL (PreconditionerQcu is CUDA-only) | MG |
+| `applyCloverMultigridGroupSolveQcu` | Solve one RHS on the persistent full `LatticeCloverMultigrid` object created by `applyCloverMultigridPreconditionerInitQcu` and released by `...EndQcu`; reuses hierarchy/fine64/workspace across a source group, single-RHS kernel per call (CUDA-only) | MG |
+| `applyCloverMultigridMultiRhsQcu` | Fused multi-RHS solve on the same persistent two-level mixed Legacy-MG object: batched Wilson/Clover/fine64-MR/FGMRES/vector kernels over a native RHS tile (default 4), batched Wilson halo send/recv, compact block-diagonal Clover, and batched guarded coarse BiCGStab (batched dots/vector/dslash/halo); CUDA implementation plus KUPL single-rank same-precision two-level FGMRES/MR, reports per-RHS iterations/full residual | MG |
+| `applyCloverBistabCgMultiRhsQcu` | Fused multi-RHS standalone Clover BiCGStab: compact Clover/halo-overlapped batch Wilson/vector/dot kernels, per-RHS iterations and full-operator residual; CUDA plus KUPL single-rank same-precision direct-site kernel implementation | 1 |
 | `verifyCloverMultigridQcu` | Legacy MG vs reference verification | MG |
 | `applyMultigridStrictCoarseQcu` / `applyMultigridStrictMatPCQcu` | Full-coarse `X/Yhat` operator and compact-parity MATPC | strict MG |
 | `applyMultigridStrictFineMatPCQcu` | Fine odd-Schur MATPC | strict MG |
@@ -436,7 +439,7 @@ finally:
 | 范围 | 技能 |
 |---|---|
 | `pyqcu/cuda/qcu/`（Cython 桥全貌，含 `qcu.pyi` 类型约定） | `skills/pyqcu-cpp-qcu/SKILL.md` |
-| C++↔Cython 边界两侧（`pyqcu.h` 49 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
+| C++↔Cython 边界两侧（`pyqcu.h` 52 个入口、`qcu_api.pxd`、`qcu.pyx`） | `skills/pyqcu-cpp-qcu-python/SKILL.md` |
 | QUDA 对照侧的 refer/quda 构建与 PyQUDA 调用契约 | `skills/pyqcu-testing-qcu/SKILL.md`（2026-10-15 自本文件移入） |
 
 两条只在此处出现、故予保留的约定：
@@ -477,23 +480,6 @@ coarse-solver iterations.
 长任务必须至少记录 `setup_seconds`、worker `mg_time` 和全算子残差，禁止只报
 含缓存构建的总墙钟。
 
+## 2026-12-16 AC9R 后续优化负结果与内存池评估
 
-## 2026-12-16 AC9R 后续优化负结果与内存池评估（避免重复）
-
-- 多 rank `wilson_dslash_inside`/`recv` 融合 Clover epilogue 负结果：L24 r4 +94%/+45%/+52%，
-  12 分量数组溢出 208 B private stack（recv VGPR 83→122–253），已回退。
-  正结果（§80）：fused `wilson_dslash` 的 HopPhase=true 条件 `negate_vals` 曾致
-  256 VGPR+44/575 spill；按位 `&`+逐分量 select 后 99/102、169/184 VGPR、0 spill，L24/L32 stencil_seconds −12.7%/−9.7%。正结果（§81）：contract `sums[]` 标量化去 private stack（160/272→0 B），contract −30.8%/−31.5%、stencil_seconds −14.7%/−16.4%。§82：`_dot_pair_mpi` 成对点积融合 kernel（25/37 VGPR、0 spill），L24/L32 null_s −2.3%/−1.6%，资产逐位。§83：tagged stencil dual-run 融合 dslash（float Clover dual 122 VGPR/0 spill），L24/L32 stencil_seconds −6.0%/−5.3%（dslash1 −19.4%/−17.0%），全部资产逐位。§84（负，已回退）：16 对 dual dslash 改 2D pair 网格共享 L2 gauge，资源 123 VGPR/0 spill、资产逐位但 stencil_seconds +9.2%/+28.9%（多流破坏 DRAM 局部性）。§85：probe-source 去重（`probe_fill` 每 probe 一次 untagged；`dual_null` raw+tag 内核乘，128 VGPR/41–43 spill；contract FromProbe shared probe tile + 显式 FMA tag 乘保持 fill 舍入），ABBA L24/L32 stencil_seconds −15.2%/−17.0%，setup total −4.4%/−7.8%，L8/L16 资产逐位。§86：`dual_null` 改 `(256,1)` 释放 146/190 VGPR、0 spill/private0（2 blocks/SM spill41–43），dslash1 −27.6%/−23.6%、stencil_seconds 再 −8.5%/−6.3%；最终库 `dc7c16e9…` 三样本 L24 4.552 s/0.712、L32 10.737 s/2.054，累计 fed9 stencil −22.3%/−23.0%，L16 资产逐位。 §88：`multigrid_quda_null_to_aos<T>` + `multigrid_quda_clover_to_aos<T>`（float dual_batch setup 各一次，L32 额外显存~1.1 GB），contract FromProbe v/c staging 改 comp-fastest 128B AoS 连续读；ABBA contract −5.8%/−5.8%、stencil_seconds −1.65%/−1.76%；最终库 `39ab2005…` 三样本 L24 4.526 s/0.700、L32 10.828 s/2.023，累计 fed9 stencil −23.6%/−24.2%，L16 资产逐位。
-- MG fine Clover compact 绑定：quick gate 30/30，L24/L32/L48 收益 −1.2%~+0.3%
-  噪声级、c64 真残差漂移 13%、L48 +764 MB 风险，已回退。
-- 多 rank BiCGStab 真残差核验 / `PYQCU_CLOVER_BISTABCG_TRUE_PRECHECK` 4/16/64：
-  迭代数不变，只增开销，已回退；L48 26 vs QUDA 22 it 非停止判据问题。
-- 显存池：未显式用 `cudaMemPool*`；standalone `SolverWorkspace` /
-  `MixedMirrorWorkspace` 已缓存，steady 无分配（≈0）；MG init/end 1.5–4.1 ms
-  （0.6–4.1%），探针实测 ReleaseThreshold=8 GiB 仅把 7×21 MiB alloc/free
-  从 0.382 降到 0.058 ms/cycle（省 0.32 ms，<0.5%），优先持久 MG workspace。
-  详见 `logs/v202612162330.txt`。
-
-## 详细历史记录（拆分）
-
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

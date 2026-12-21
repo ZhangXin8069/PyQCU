@@ -9,10 +9,10 @@
 
 | 任务 | 公共调用 |
 |---|---|
-| 独立 Clover BiCGStab / CG | 根门面 `pyqcu.mrhs(backend="torch"|"kupl"|"cuda", levels=1, ...)` 或 `pyqcu.solver.Krylov(...)` |
-| 真实 Legacy 多重网格（level >= 2） | 根门面 `pyqcu.mrhs(backend="torch", levels=2, outer="fgmres", ...)` 或 `pyqcu.solver.Multigrid(...)` |
+| 独立 Clover BiCGStab / CG | 根门面 `pyqcu.mrhs(solver="bicgstab", levels=1, backend="torch"|"kupl"|"cuda", ...)` 或 `pyqcu.solver.Krylov(...)` |
+| 真实 Legacy 多重网格（level >= 2） | 根门面 `pyqcu.mrhs(solver="multigrid", levels=2, backend="torch"|"cuda", outer="fgmres", ...)` 或 `pyqcu.solver.Multigrid(...)` |
 | 多右端项 | 根门面 `pyqcu.mrhs(mrhs_batch=..., ...)` 或 `pyqcu.solver.solve_mrhs_shared(...)` |
-| Torch 混合精度 BiCGStab | 根门面 `pyqcu.mrhs(mixed_precision=True, levels=1, ...)` |
+| Torch 混合精度 BiCGStab | 根门面 `pyqcu.mrhs(solver="bicgstab", mixed_precision=True, levels=1, ...)` |
 
 根四段式门面（`give -> init -> run -> end`）封装统一低层选择器（`Krylov`、
 `Multigrid`、`solve_mrhs_shared`）。输入/输出张量由调用方持有并按引用传递；
@@ -252,7 +252,44 @@ mpirun -np 4 python docs/en/guide/production.py \
 ## 4. 多右端项（MRHS）
 
 根 `pyqcu.mrhs` 对多个源共享一次 setup，并支持在两次运行之间替换输入/输出
-列表属性。下面完整示例求解两个右端项并用根 `pyqcu.matvec` 校验两个残差：
+列表属性。根 `pyqcu.mrhs` 的 `mrhs_batch` 在全部后端默认 `4`；`mrhs_batch=1` 对每个源使用独立 runtime 事务
+（`mode="single_source_fallback"`，
+`batch_grouping="independent_single_source_transactions"`）；`mrhs_batch>1`
+对每组源打开一个持久 `QcuSession`（`mode="mrhs_shared_setup"`，
+`batch_grouping="shared_qcu_session_per_group"`）。CUDA 组还通过
+`applyCloverMultigridPreconditionerInitQcu` 初始化一个持久原生
+`LatticeCloverMultigrid` 对象，组结束用
+`applyCloverMultigridPreconditionerEndQcu` 释放。c128 两层混合层级
+（`PYQCU_MG_COARSE_C64=1`，可选 `PYQCU_MG_FINE64=1`）的组走融合多右端入口
+`applyCloverMultigridMultiRhsQcu`：批量融合 Wilson/Clover/fine64-MR/FGMRES/
+向量 kernel 在一个 tile 内处理多个 RHS 列（默认 tile 4，`PYQCU_MRHS_TILE`），
+并融合批量 Wilson halo send/recv、compact 块对角 Clover 矩阵和批量带保护粗层
+BiCGStab（批量点积/向量、宽 stencil dslash 与每方向一次粗 halo 交换）；
+`last_report` 记录
+`native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、
+`native_multi_rhs_scope` 与 `native_rhs_tile`。KUPL 单 rank 同精度两层 FGMRES/MR
+配置同样走原生融合
+`applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridMultiRhsQcu` /
+`applyCloverMultigridPreconditionerEndQcu`（`native_multi_rhs_kernel=True`）；非
+FGMRES/MR、混精、`fine64`/实验开关、多 rank 等不支持配置（或
+`PYQCU_MRHS_FUSED=0`）保持逐源持久组路径
+（CUDA `applyCloverMultigridGroupSolveQcu`，KUPL `applyCloverMultigridQcu`，单
+RHS，`native_multi_rhs_kernel=False`）。Torch `batch>1` 使用批量 Torch 算子/
+Krylov（full/parity Legacy-MG 的 BiCGStab/FGMRES 与混合精度
+`mixed_bistabcg_batch`，`fused_multi_rhs_kernel=True`、
+`native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）。
+standalone c128 Clover BiCGStab（`solver="bicgstab"`，`levels=1`）在 CUDA/KUPL
+单 rank 同精度 `batch>1` 时走 `applyCloverBistabCgMultiRhsQcu` 融合路径（CUDA scope
+前缀 `standalone_clover_bicgstab_evenpc_fused_`；KUPL `kupl_standalone_clover_bicgstab_fused_`），混合/不支持配置
+保留逐源路径。
+原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`
+（优先解析原生 `clover_multigrid.log` 的 full-operator residual gate，
+`residual_source="native_full_residual_gate"`；日志缺 full residual 的
+BiCGStab mixed outer 才回退 `applyCloverDiracQcu` 独立残差，
+`residual_source="independent_applyCloverDiracQcu"`）、
+`native_full_relative_residual` 与 `preconditioner_gate_events`；`m.tune_solver(source)`
+可在当前层级上实测调优 outer/mu_pre/mu_post。下面完整示例求解两个右端项并用根
+`pyqcu.matvec` 校验两个残差：
 
 ```python
 import math
@@ -304,9 +341,9 @@ for residual, source in zip(residuals, inputs):
     assert relative < 1e-4, relative
 ```
 
-原生 `levels=1` 独立 MRHS 同样受根 `pyqcu.mrhs` 支持。原生 `levels >= 2`
-真实多重网格 MRHS、批量 HDF5 输出与可选 `--compare-sequential` 计时由完整
-源码程序 [`guide/mrhs.py`](guide/mrhs.py) 实现（其持有原生 MG 资产构建器）。
+原生 `levels=1` 独立 MRHS 与 `levels >= 2` 真实原生 Legacy 多重网格 MRHS 同样
+受根 `pyqcu.mrhs` 支持（CUDA 2–4 层/多 rank，KUPL 2 层）；批量 HDF5 输出与可选
+`--compare-sequential` 计时由完整源码程序 [`guide/mrhs.py`](guide/mrhs.py) 实现。
 
 ## 5. 完整直接调用指南
 

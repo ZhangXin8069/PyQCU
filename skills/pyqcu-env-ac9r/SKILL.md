@@ -198,6 +198,77 @@ DTK 25.04.2）上已经**验证通过**的环境配置完整记录：**既能直
     `$CONDA_PREFIX/lib`；2 节点作业里 `KUPL_DEBUG_SOLVE=1` 的
     `COMM_DEBUG` 首行 `probe_rc=0`。证据 `logs/v2026121414.txt`。
 
+## 2026-12-21 参考 runs 真实 MG 配置（v3 mg_best 对齐与诚实边界）
+
+- `refer/huzc/runs` 与 `refer/sush/runs` 的 QCU/QUDA 参考实例统一真实
+  Legacy-MG（不用 `--multigrid none`）与 4 时间片（术语：huzc 每片 12 点源 =
+  4 spin×3 color，4 片 48 src；sush 每片 4 spin 场×3 color=12 分量，4 片 16
+  场/48 分量）：
+  - 资源档：L24 1 node×2 tasks×2 DCU grid `1 1 1 2`；L32 1 node×4 tasks×4 DCU
+    grid `1 1 1 4`；L48 2 nodes×4 tasks×4 DCU/node（8 DCU，`cpus-per-task=4`）
+    grid `2 1 1 4`（只允许 1–2 个分布式轴；3 轴/纯 t 跨节点曾异常）。
+    t-list L24/L32 `0 16 32 48`，L48 `0 24 48 72`。
+  - QCU mg_best：`solver="multigrid", levels=2, dof=(12,20), mg_grid=(4,4,4,4),
+    nv_iters=3, nv_tol=1e-2, restart=5, coarse_max_iter=8,
+    coarse_tol_factor=1e9`；`m.tune_solver` 实测 11 候选（fgmres-mu20/35/24/16/
+    10/8/6/mu6-pre4/mu8-pre4/mu0/bicgstab，rank0 写 TuneCache JSON+CSV，MPI MAX
+    统一排名）。**必须**同时设（L24/L32）`PYQCU_MG_COARSE_C64=1
+    PYQCU_MG_FINE64=1`；（L48 16 GB DCU 边界）`COARSE_C64=1 FINE64=0` +
+    `--cpu-gauge`。in-run 无 MG cache；solver target 5e-9 / gate 1e-8。
+  - QUDA 满血 tuned MG：`QUDA_ENABLE_TUNING=1` + `pyquda.init(enable_tuning=True)`
+    + `--enable-tuning --resource-path $OUT_ROOT/quda_tunecache`；显式
+    `--mg-block 2 2 2 2 --nvec 6 --nu-pre 0 --nu-post 8`（回读验证），
+    `--solve-tol 5e-9` / 验收 `--tol 1e-8`；`quda_tuning_warmup` 分开计时。
+    旧两段固定块会让 PyQUDA 追加第三层并触发 aggregate size 错误。
+- 原生 `pyqcu.mrhs` MG 构建器：CUDA 多 rank 用分布式 overlap-patch setup
+  （`_distributed_legacy.py`：lonv patch 交换/正交化、周期 gauge patch、局部
+  tagged 33-stencil、coarse slab 切分；释放 patch/输入缓冲适配 16 GB DCU）。
+  旧“全局 tagged 构建”说法已过时。
+- **证据与诚实边界**：per-source `last_report` 已补 `iterations`/
+  `relative_residual`（优先 native log full residual gate，
+  `residual_source=native_full_residual_gate`；缺失才回退独立
+  `applyCloverDiracQcu`，`residual_source=independent_applyCloverDiracQcu`）/
+  `native_full_relative_residual`/gate 事件，MPI bcast 一致；
+  `tune_solver` 候选缺证据 fail-closed。原生 ABI `applyCloverMultigridQcu`
+  单 RHS；`mrhs_batch>1` 组内持久 `QcuSession`，CUDA 还初始化一次持久原生
+  `LatticeCloverMultigrid` 并逐源调用 `applyCloverMultigridGroupSolveQcu`
+  复用层级/fine64/workspace（48 src batch=12 4 组 vs batch=1 48 独立事务；
+  融合前每次单 RHS、无融合多右端内核，`native_multi_rhs_kernel=False`）；
+  历史 shared-setup 2× 数据只是 vs 每源重建 setup 的摊销，不得写成批量内核
+  加速。微格验证 76247971 PASS；2026-12-21 L24 2-DCU 4 时间片 QCU 实测
+  （76252789 batch=12 solve 合计 140.478 s；76253022 batch=1 solve 合计
+  150.289 s；输出 `rel_l2=2.96e-9`）确认**融合前**分组仅省对象/session
+  生命周期开销 ~6.5%；所有旧 mrhs 加速结论撤回。2026-12-21 05:xx 起 CUDA
+  c128 两层混合层级已接入真实融合入口 `applyCloverMultigridMultiRhsQcu`
+  （见下方新条目），旧单 RHS 组路径仅作为不支持配置/KUPL 的回退。
+- **2026-12-21 mixed fine64 跨 stream 竞态与 L32 验证**：`fine64_pre_smooth`/
+  `fine64_post_smooth` 与 `fine64_mr_inplace` 跨 `set_ptr->stream` /
+  `fine64_set->stream` 无同步（另有自拷贝），导致 L32 作业 76254197 的
+  tsrc16/32/48 出现 `iters=1`、`Final res 0`、`full relative inf`、NaN
+  （数据作废）。修复后库 sha256
+  `960a39fa7c497978aacc8a4ff8a7804cf8e00efbe2e54fa85e5da51268965050`；
+  验证作业 76255954（4 DCU，grid 1114，t-list 0/16，cache
+  `fgmres-mu8-pre4`，1 node/4 tasks/4 CPU，Elapsed 00:06:17）：mrhs_init
+  183.085 s，solve 61.299/60.834 s，iters 39–44/39–42，residual
+  3.61e-9–5.52e-9 / 4.13e-9–5.36e-9，RC=0。L32 完整 4 时间片/L48 尚未跑。
+- **融合多右端内核补全与最终实测（2026-12-21，库 sha256 `1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`）**：`applyCloverMultigridMultiRhsQcu` 现为完整融合路径：细层 Wilson/Clover、fine64/typed MR、restrict/prolong（仿射 null-vector 索引）、FGMRES 批量向量/点积、批量 Wilson halo send/recv、compact 块对角 Clover、以及批量粗层 BiCGStab（批量点积/向量、宽 stencil dslash+批量粗 halo、按列重置/安全停止；非 8 迭代等不支持配置才回退 `mixed_solve_typed`）。修复：①粗层批量路径此前在小 rho 时误返回失败导致每 tile 回退逐 RHS（L24 上表现为粗层未真正批量化），现按原 `mixed_solve_typed` 语义重置 shadow/状态并继续；②批量核头文件必须在 `#pragma optimize(5)` 之后包含并给 compact Clover 加 `#pragma unroll`（否则 fused 细层内核比单 RHS 慢约 15–20%）；③批量粗 halo 覆盖单轴 compact 与多轴 32 方向通用路径。最终同库 L24 2-DCU（grid 1112，mg 4444，c128+coarse-c64+fine64，固定 LIME cfg9950）MG mu10 b4 t0 solve **22.110 s**（旧同配置 26.109 s，-15.3%，iters 33–35/residual 3.92e-9–5.16e-9 PASS，job 76267676，Elapsed 2:16）；MG mu10 b12 完整 48-src 4 片 solve 21.658/22.427/22.647/22.040 s 合计 **88.771 s**（旧同配置 105.015 s，-15.5%，job 76267917，Elapsed 3:25）；standalone fused b4 t0 **66.495 s**（旧 fused 81.505 s，-18.4%，旧非融合 71.292 s，job 76267765，Elapsed 1:28）；standalone fused b4 完整 48-src 4 片 66.553/67.479/66.937/67.398 s 合计 **268.368 s**（旧非融合完整 282.185 s，-4.9%，job 76268052，Elapsed 4:51）；2-rank MG smoke、4-rank grid2112 多轴 smoke、standalone smoke 均 PASS。MG 批量化加速需与算法（MG vs standalone）分开报告；未解决的性能边界：粗层/细层 GPU 计算仍占大头，L32/L48 跨节点数据属旧库 hash，不混算。
+- **L24 融合生产对照（2026-12-21 v9，作业 76258312）**： **L24 2-DCU 融合实测（2026-12-21，作业 76258312，1 node/2 tasks/2 CPU/2 DCU，grid 1112，mg 4444，c128+coarse-c64+fine64，in-run 无 MG cache，4 时间片 48 src，tune cache `fgmres-mu8`）：** main `pyqcu.mrhs` fused batch=12 solve slices **32.708 / 34.152 / 32.993 / 33.295 s**，合计 **133.148 s**（36–42 it，native full residual 3.60e-9–5.57e-9，均 <=1e-8）；同配置融合前分组基线作业 76252789 solve 合计 140.478 s （34.236/35.655/35.573/35.013 s），本融合实测 solve 时间少 7.330 s（约 **5.2%**，133.148/140.478 = 1.055×）；作业 COMPLETED Elapsed 00:04:12，输出目录 `data/refer_runs/huzc/L24/qcu_fused_b12_v9`，日志 `refer/huzc/runs/huzc_L24_qcu_2dcu_fused_b12_v9.log` 记录 `native_multi_rhs_kernel=True`、`batch_kernel_granularity=fused_multi_rhs_kernel`、`native_rhs_tile=4`。中间优化前融合作业 76258177 （v8）solve 合计 148.598 s，已由 v9 的批量粗层/设备端 MR/紧凑 halo/restrict-prolong 优化取代；融合前旧 batch=1 基线 76253022 solve 合计 150.289 s，同库 batch=1 对照作业 76258404 的 solve 四片 36.520/37.596/37.135/36.053 s（合计 147.304 s，single_source_fallback/native_multi_rhs_kernel=False，Elapsed 4:31）；fused batch=12 vs batch=1 solve 加速 147.304/133.148=1.106×（+10.6%），整段 driver 255.504→241.639 s 约 1.057×（init 95 s 未摊销）。
+- **构建环境记录**：04:38 独立增量 CMake 目录配置失败于 FindMPI
+  (`MPI::MPI_C includes non-existent path "/include"`)，未编译对象；后续复用
+  仓库可用构建链（`build-nv.sh` 的正确 env/cmake）或修正 MPI 路径。
+- **4 时间片参考脚本显存生命周期（2026-12-21 纠正）**：不要在每片新建
+  12-source `fields_in/out` 并保留 dummy/tune/上一片 fields 与 `local_prop`；
+  PyTorch caching allocator 保留块不能被 C++ `cudaMallocAsync` 复用，会在
+  tsrc=1 的 FGMRES V/Z 分配处报 CUDA OOM。QCU 参考脚本复用一份 fields，
+  tune 复用同一字段，每片 `del local_prop` + `torch.cuda.empty_cache()`；
+  QUDA 脚本每片 `del prop, local_prop` + `torch.cuda.empty_cache()`，且
+  huzc QUDA 的 spin-basis 变换必须按 site chunk=8192 原地分块（整块 1 GiB
+  级 einsum 在 2-DCU local 24^3×32 上每 rank 约 5 GB host 临时量，作业
+  76253445 被 Slurm `OUT_OF_MEMORY` kill；分块后与整块公式 maxdiff=0.0）；
+  日志 `PYQCU_REF_MEM` 证明 free 稳定。该 OOM 不是 `applyCloverDiracQcu`
+  泄漏（轻量 init 不分配 solver workspace，不能补 `_op.end()`）。旧
+  2026-12-20 未 mixed/未 tuned 8-DCU 数据作废不作结论。
+
 ## ⚠ 2026-12-17 严重实测错误（必须读，勿再犯）
 
 AC9R 6 格矩阵（`logs/v202612170320.txt`，工作簿旧 MG/QUDA 行）曾把
@@ -419,81 +490,6 @@ rc=0
 - **`--gres=dcu:1` 下跑 2/4 rank**（共享单卡、`QUDA_ENABLE_MPS`、显存预算、OOM 应对）
   → 本文「单卡多 rank」节（**非生产拓扑**，仅测试便利）
 
-## 看门狗阈值速查
+## 看门狗阈值 / 误判清单 / 显存池 / 2026-12-21 实测
 
-| 任务类型 | 健康检查 | 硬终止 | `--time` |
-|---|---|---|---|
-| 单卡冒烟（`init` + 张量运算） | 5 min | 10 min | 15 min |
-| PyQCU `--selftest` | 5 min | 10 min | 15 min |
-| PyQUDA 单进程求解 | 5 min | 10 min | 30 min |
-| QUDA 全量编译（实测 ~75 min） | 10 min | 90 min | 2 h |
-| PyQUDA 扩展构建（实测 ~5 min） | 5 min | 10 min | 30 min |
-
-放宽只在有实测依据时进行，并在作业脚本注释里写明来源与余量倍数；收紧不需依据。
-
-## 误判清单（2026-12-02 实测踩到，勿重复）
-
-1. **在登录节点跑 `pyquda.init()` 得到 `RuntimeError: No devices found`
-   ——这不能作为「QUDA 不可用」的证据。** 登录节点本无 `/dev/kfd`，
-   本技能第 2 条硬约束已写明。正确判据是 `sbatch` 到计算节点后的作业日志
-   （基线见「实测基线」节的 `>>> PyQUDA + QUDA + DCU OK` / `DCU: Z100SM sum = 4.0`）。
-2. **`rocm-smi` 报 `No DRM devices available` 同上是登录节点现象**，
-   不等于 DCU 故障；计算节点上 `rocm-smi --showuse` 正常。
-3. **`pyquda_utils` 必须单独安装，PyQUDA 的 sdist 里没有它。**
-   PyQUDA 0.10.54 的源码包只有 `pyquda/` 与 `pyquda_comm/`；`pyquda_utils`
-   （提供 `pyquda_utils.core` / `.io` 等）是**独立发行包**，版本号与 PyQUDA 对齐：
-
-   ```bash
-   pip install pyquda-utils==0.10.54.post0    # 实测可从 PyPI 直接下载
-   ```
-
-   缺失时的症状：`benchmark_quda_lime_mpi.py` 报
-   `ModuleNotFoundError: No module named 'pyquda_utils'`，回退再报
-   `No module named 'pyquda.core'`（0.10.54 也没有 `pyquda.core`）。
-   本库 15 个文件引用 `pyquda_utils`，所以这不是可选项。
-   **`pyquda_utils` 在 DCU venv（`$PYQUDA_VENV`）与 base 环境都要装**：
-   QUDA 计算用 venv，PyQCU 侧脚本可能用 base。
-
-4. **`import pyquda` 在默认 `python3`（miniforge base）下可用**，但
-   **DCU 计算必须用 `$PYQUDA_VENV/bin/python`**（`~/quda-build/venv-torch`，
-   `include-system-site-packages = true`，里面是 DTK torch 2.1.0 + HIP 5.7）。
-   用错解释器会得到 `torch.cuda.is_available() == False`。
-   **这条已于 2026-12-05 升级为硬约束第 0 条，见本文档开头。**
-
-   **更硬的判据（2026-12-04 实测）**：base 的 torch 是 **CUDA 12.4 轮子**
-   （`2.6.0+cu124`，`torch.version.cuda=12.4`），在 DCU 节点上
-   **`import torch` 就会段错误**——栈顶是
-   `libcudart.so.12` → `libcuda.so.1(dcuGetProcAddress_v2)` → `cuGetProcAddress`，
-   `torch.cuda.device_count()` 触发。这不是「CUDA 不可用」的软失败，是进程级崩溃
-   （作业 74859970 / 74859984，`rc=139`）。所以**任何**要 import torch 的作业
-   （包括 `python -m pyqcu.test --quick`，即便 `--backend cpu`）都必须用
-   `$PYQUDA_VENV/bin/python`。用 base 跑出来的「段错误」不是 PyQCU 的缺陷。
-   venv 侧对应值：`torch 2.1.0`、`torch.version.hip=5.7.24164`。
-5. **`pyquda` 的 C 扩展加载 `libquda.so` 需要 `LD_LIBRARY_PATH` 含
-   `$QUDA_PATH/lib`**，由 `quda_activate_pyquda` 设置；跳过它会 `ImportError`。
-6. **`LD_LIBRARY_PATH` 里不能有 DTK 的 CUDA 兼容层**（`*/dtk-25.04.2/cuda*`，
-   `~/env.sh` 自 `2026-12-03 00:28` 起会加进去）。原因链条是
-   **`libuct_cuda.so.0` 的 `DT_NEEDED` 含 `libcuda.so.1`，而全机唯一的
-   `libcuda.so.1` 就在 DTK 的 CUDA 兼容层里**；它一旦可解析，UCX 的
-   `pml_ucx` 就会在 `MPI_Init` 阶段 `dlopen` 它并调
-   `cuDeviceGetAttribute(124)`，桩不认识该枚举而 `abort(6)`，整个 `srun` step
-   `rc=134`。**这与卡数无关，单卡也一样崩**。
-
-   **运行期的标准解法是 `export UCX_MODULES=-cuda`**（见「✅ 已修复」一节），
-   它比清 `LD_LIBRARY_PATH` 更外科手术式、副作用更小。该兼容层只在构建期需要
-   （给 QCU DCU 后端找 `nvcc`），运行期走 HIP 不需要。
-
-
-## 2026-12-16 显存池/负结果（AC9R）
-
-- 未启用显式 `cudaMemPool`：standalone workspace 缓存使 steady 无分配（≈0）；
-  Legacy-MG 每 solve init/end 约 1.5–4.1 ms（solve 的 0.6–4.1%），池化收益
-  上限 ~4%；探针（作业 75940287）实测默认池 7×21 MiB alloc/free 0.382 ms，
-  ReleaseThreshold=8 GiB 后 0.058 ms/cycle，仅省 0.32 ms（<0.5%）。
-- gfx906 多 rank dslash 内核已约 159 VGPR；融合 Clover epilogue 会让 12 分量
-  局部旋量数组溢出到 208 B private stack 并慢 45–94%，不要在该路径内联 Clover。
-  详见 `logs/v202612162330.txt`。
-
-## 详细历史记录（拆分）
-
-长篇逐项历史与验证记录见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。
+见 [`references/history-sections-2026.md`](references/history-sections-2026.md)。

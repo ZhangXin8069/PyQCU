@@ -104,7 +104,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 | Legacy MG levels=1 | 已实测（L32 生产；c06r2n07 8³×16 c64 92 次/0.0613 s，独立 torch 参考残差 1.12e-6 PASS） | 已交叉验证（c128 解差 ~3e-8） | 已交叉验证 |
 | 逐层混合精度（粗层 c64） | 已实现并实测（`coarse-c64` + `PYQCU_MG_FINE64=1`；`mg_best c128` 默认自动开启，AC9R 见 `logs/v202612172050.txt`） | 已实现并实测（`--mixed-coarse` + `PYQCU_MG_FINE64=1`；NSLS L24 4-rank PASS，见 `pyqcu-kupl/references/l24-mg-success-20261218.md`） | 部分（full-field 可；parity 多层已修复（两层/三层实测）） |
 | 真混合精度（c128 外层 + c64 MG 预条件） | 已实现并实测（G9 细层 c64/coarse-c64 + G40 standalone mixed 支持多 rank；见 `pyqcu-cuda`、`pyqcu-multigrid`） | 已实现并实测（两段式已与 Torch 同输入交叉验证，6³×12 解差 1.07e-7；mixed-coarse/fine64 见 `pyqcu-kupl`） | 已实测 **1.17×/1.55×**（8³×16，配对中位数；固定 V-cycle 无收益，自适应 cycle 预条件） |
-| MRHS 批量 | 未实现（fail-closed，低层 `solve_mrhs`） | 未实现（fail-closed，低层） | 根 `pyqcu.mrhs`：Torch full/parity/mixed/FGMRES，原生 `levels=1` 与混合精度；跨节点 8 rank 与 QUDA 三端均 PASS |
+| MRHS 批量 | CUDA c128 两层混合层级融合 `applyCloverMultigridMultiRhsQcu` / standalone `applyCloverBistabCgMultiRhsQcu`；其余配置逐源回退（2026-12-21 L8/L16 三端一致） | KUPL 单 rank 同精度原生融合 `applyCloverMultigridMultiRhsQcu`（两层 FGMRES/MR）与 `applyCloverBistabCgMultiRhsQcu`；其余逐源回退（2026-12-21 L8/L16 三端一致） | 根 `pyqcu.mrhs`：Torch full/parity/mixed/FGMRES + 批量 Torch 算子/Krylov（`native_multi_rhs_kernel=False`）；L8/L16 三端一致 |
 | mu_post 后平滑（bits 16..23） | 支持（CUDA apply_mg_prec） | 已实现（8³×16 c64 **~2.4×**，G15） | — |
 | MRHS 共享 setup | 未交叉验证（架构同构，待设备） | 已交叉验证（同 gauge/源、atol 1e-9，与 Torch 解差 3.5–4.5e-8；独立加速 1.86×） | 已交叉验证（真实 Dirac，4⁴×8 B=4 **1.84×**，逐位一致；多 rank 批量 G3 2-rank 1.35e-15） |
 | Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 测试入口覆盖 1/2/4-rank 与 c64/c128（`pyqcu/testing/kupl/test_strict.py`，见 `pyqcu-kupl`） | 单 rank 已实测；staggered/KD 未实现 |
@@ -124,9 +124,38 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 rel ~`1.07e-14`；matvec 三端对 QUDA ~`6e-16`；laplace 三端对 QUDA `6M` ~`1e-16`；
 laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2.2e-13`、QUDA 算子
 残差 `4.4e-16`。KUPL 新增 `applyCloverDiracQcu` 薄包装（复用 `LatticeSet::clover_full_apply`，
-无新 kernel），ABI 42 符号、7 CUDA-only；`pyqcu/testing/kupl/check_abi.py` 与
+无新 kernel），ABI 42 符号、10 CUDA-only；`pyqcu/testing/kupl/check_abi.py` 与
 `test_kupl_python.py::test_kupl_exports_the_complete_qcu_symbol_set` 已同步。证据
 `data/tmp/new-facades-compare/comparison.json`、`logs/v20261220.txt`。
+
+## 2026-12-21：Torch/KUPL 批量 mrhs 补全与 L8/L16 三端一致性
+
+- 代码：Torch 新增 `pyqcu/torch/solver/_legacy_batch.py`（批量 Legacy-MG 的
+  `matvec_batch`、restrict/prolong/33-stencil/MR/批量 BiCGStab/FGMRES、混合精度
+  `mixed_bistabcg_batch`），报告 `fused_multi_rhs_kernel=True`、
+  `native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`；
+  KUPL 新增原生 `cpp/kupl/qcu/src/lattice_mrhs_batch.cpp` 与四个 ABI 入口
+  （`applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`/
+  `EndQcu`、`applyCloverMultigridMultiRhsQcu`），KUPL 符号 46、CUDA-only 6。
+  修复 `_init_native` KUPL odd-Schur layout 槽位与 CUDA 单 rank coarse-c64 资产
+  构建分支；冻结哈希：CUDA `1f64cd47…`、KUPL `121d5ba4…`。
+- 一致性口径：L8 `8x8x8x16`、L16 `16x16x16x32`，单 rank、batch=2、2 源、
+  c128、mass 0.05、csw 1.0、atol 1e-6、`t_boundary=-1`，MG 两层
+  FGMRES/MR（mu0/post20）与 standalone c128 BiCGStab 两模式，严格 SU(3)
+  det=+1 规范场（不要把边界链接乘 `-1` 变成 det=-1，CUDA `get_u` 会按 det=1
+  重建第三行；反周期只走 boundary-phase 字）。
+  * L8 MG：iterations CUDA/Torch/KUPL = [1,1]/[2,2]/[1,1]；CUDA vs Torch
+    `rel_l2` 1.51e-10/1.55e-10，CUDA vs KUPL 1.89e-10/1.92e-10；
+  * L8 standalone：iters [6,6]/[21,21]/[7,8]；CUDA vs Torch 1.34e-6/1.45e-6，
+    CUDA vs KUPL 1.79e-7/1.90e-7（Torch vs KUPL 1.40e-6/1.40e-6）；
+  * L16 MG：iters [1,1]/[2,2]/[1,1]；CUDA vs Torch 1.50e-10/1.50e-10，
+    CUDA vs KUPL 1.88e-10/1.87e-10；
+  * L16 standalone：iters [6,6]/[21,21]/[7,7]；CUDA vs Torch 1.38e-6/1.47e-6，
+    CUDA vs KUPL 1.02e-7/1.78e-7（Torch vs KUPL 1.40e-6/1.42e-6）。
+    所有报告 `converged=True`，残差 <=1e-6；非生产性能结论。
+- 资源：有效 L8 作业 76274094（1 node/1 task/4 CPU/1 DCU，Elapsed 00:00:23），
+  有效 L16 作业 76274132（同资源，Elapsed 00:17:12）；无效 U(3)/det=-1 诊断作业
+  76273758/76273883/76273956 结果弃用。详细证据 `logs/v20261221.txt` §15。
 
 ## 2026-12-20 更新：4-rank 小格门与 CUDA 生产实测口径
 
