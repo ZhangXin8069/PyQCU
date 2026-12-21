@@ -36,7 +36,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）、2（D）、3（A）已完成（§2.6/§10、§12、§9）；进入 4（push～tag并发布，0.4.1）**。
+当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成（GitLab 补推待网络恢复）；进入 5（C）**。
 
 ## 1. 阶段目标与范围
 
@@ -805,7 +805,11 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **推送/标签**：Gitee main 已到 `c7d1f23c`；GitHub mirror API `commits/main`
   = `c7d1f23c…`；GitLab `gitlab.itp.ac.cn` 在 2026-12-22 02:xx–03:4x 持续端口
   22/443 连接超时（网络不可达），`origin` 推送待恢复后补推（本地 `main` 领先
-  GitLab 端 3 个提交：B、D、0.4.1）。注释标签 `stab82`（follow stab81）将打在
-  本发布记录提交上并在 Gitee/GitHub 核验（GitLab 恢复后补推并回读）。
+  GitLab 端 4 个提交：B、D、0.4.1、发布记录）。
+- **标签 `stab82`**：注释标签（follow stab81；tag object
+  `2c3ef53dca468df16fcc275bf818bf5be18db110`，peeled commit
+  `3cbc8879bace77f3ff9e21b29d0885899624f85d`）；已推 Gitee；GitHub API 回读
+  `commits/main`、tag object、peeled 三者一致（main=3cbc8879…）；GitLab 端
+  补推与回读待网络恢复。`squeue -u $USER` 为空。
 - 资源：本轮作业 76317932 / 76318223 均 1 node / 1 task / 4 CPU / 1 DCU，
   Elapsed 5:08 / 1:21，结束后 `squeue -u $USER` 为空。
