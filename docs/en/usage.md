@@ -263,8 +263,9 @@ sites starts independent singleton MPI processes.
 ## 4. Multiple right-hand sides (MRHS)
 
 Root `pyqcu.mrhs` shares one setup across a source batch and supports
-replacing the input/output list attributes between runs.  On the native
-CUDA/KUPL backends, `mrhs_batch` defaults to `4`; `mrhs_batch=1` uses one independent runtime transaction per
+replacing the input/output list attributes between runs.  Root
+`pyqcu.mrhs` defaults `mrhs_batch` to `4` on all backends; `mrhs_batch=1`
+uses one independent runtime transaction per
 source (`mode="single_source_fallback"`,
 `batch_grouping="independent_single_source_transactions"`), while
 `mrhs_batch>1` opens one persistent `QcuSession` per group
@@ -282,15 +283,24 @@ and a batched guarded coarse BiCGStab (batched dots/vector updates and
 wide-stencil dslash plus one batched coarse halo exchange per direction).
 `last_report` records `native_multi_rhs_kernel=True`,
 `batch_kernel_granularity="fused_multi_rhs_kernel"`, `native_multi_rhs_scope`
-and `native_rhs_tile`.  Unsupported configurations (or
-`PYQCU_MRHS_FUSED=0`) keep the persistent per-source group path
-(`applyCloverMultigridGroupSolveQcu`, single-RHS;
-`native_multi_rhs_kernel=False`), and KUPL keeps one
-`applyCloverMultigridQcu` call per source inside the session.  Standalone c128
-Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` similarly uses
-CUDA-only `applyCloverBistabCgMultiRhsQcu` on CUDA
-(`native_multi_rhs_scope="standalone_clover_bicgstab_evenpc_fused_..."`), with
-the same persistent per-source fallback for mixed/unsupported configurations.
+and `native_rhs_tile`.  KUPL single-rank same-precision two-level FGMRES/MR
+configurations also use the native fused entries
+`applyCloverMultigridPreconditionerInitQcu` /
+`applyCloverMultigridMultiRhsQcu` /
+`applyCloverMultigridPreconditionerEndQcu` (`native_multi_rhs_kernel=True`);
+non-FGMRES/MR, mixed precision, `fine64`/experimental flags, multi-rank and
+other unsupported configurations (or `PYQCU_MRHS_FUSED=0`) keep the persistent
+per-source group path (CUDA `applyCloverMultigridGroupSolveQcu`, KUPL
+`applyCloverMultigridQcu`, single-RHS; `native_multi_rhs_kernel=False`).
+Torch `batch>1` uses batched Torch operator/Krylov primitives (full/parity
+Legacy-MG BiCGStab/FGMRES and mixed-precision `mixed_bistabcg_batch`;
+`fused_multi_rhs_kernel=True`, `native_multi_rhs_kernel=False`,
+`batch_kernel_granularity="batched_torch_operator_krylov"`).  Standalone c128
+Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` uses
+`applyCloverBistabCgMultiRhsQcu` on CUDA and single-rank same-precision KUPL
+(CUDA scope prefix `standalone_clover_bicgstab_evenpc_fused_`; KUPL
+`kupl_standalone_clover_bicgstab_fused_`), with the same persistent
+per-source fallback for mixed/unsupported configurations.
 Native MG per-source
 `last_report` rows carry `iterations`, `relative_residual` (preferring the
 native full-operator residual gate parsed from the log,

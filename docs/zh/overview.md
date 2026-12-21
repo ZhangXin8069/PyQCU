@@ -55,7 +55,9 @@ Torch 内核始终可用；KUPL 与 CUDA/DCU 是可选原生库，
   修复小 local 体积越界；parity 布局工具增加掩码缓存与 `out=` 预分配复用；原生
   Laplacian 会话可直接写入调用方输出张量。
 * **KUPL ABI**：新增 `applyCloverDiracQcu` 薄封装（复用
-  `LatticeSet::clover_full_apply`，无新内核）；42 个 CUDA 兼容符号、10 个 CUDA-only。
+  `LatticeSet::clover_full_apply`，无新内核）；2026-12-21 补齐融合批量
+  `applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`/
+  `EndQcu`、`applyCloverMultigridMultiRhsQcu`；当前 46 个 CUDA 兼容符号、6 个 CUDA-only。
 
 ## 0.2.0 更新要点
 
@@ -125,7 +127,7 @@ assert float((smeared[0] - U).abs().max()) > 0.0
 
 | 快捷入口 | 用途 |
 |---|---|
-| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`） |
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | 共享 setup 的多右端项 Legacy 多重网格（`torch` 全格/奇偶与批量算子/Krylov；原生 `levels=1` 独立 Clover BiCGStab；`outer="bicgstab"|"ca-gcr"|"fgmres"`；`mixed_precision=True`；CUDA 两层混合层级融合多右端入口与 KUPL 单 rank 融合批量入口；其余配置如实逐源回退） |
 | `pyqcu.matvec` / `pyqcu.dirac_matvec` | 完整 Wilson-Clover dslash，`backend="torch"|"kupl"|"cuda"` |
 | `pyqcu.laplace_matvec` | 三维规范协变 Laplacian，三端可选 |
 | `pyqcu.laplace_eigen` | 多 batch 三维 Laplacian 本征对，三端可选 |

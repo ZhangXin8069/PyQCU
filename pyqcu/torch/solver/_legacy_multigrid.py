@@ -71,7 +71,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 import pyqcu.cann as _torch
 from pyqcu import tools
 from pyqcu.torch import dslash
-from pyqcu.torch.tools._multigrid import load_legacy_mg_assets
+from pyqcu.torch.tools._multigrid import (
+    load_legacy_mg_assets, prolong_batch, restrict_batch)
 from pyqcu.torch.tools import _mpi_roll, norm_many, vdot_many
 import mpi4py.MPI as MPI
 from time import perf_counter
@@ -126,6 +127,12 @@ class _CachedLegacyCoarseOperator:
             return tools.apply_stencil(
                 self.hop_nn, self.hop_diag, self.sitting.M, src)
 
+    def matvec_batch(self, src: torch.Tensor) -> torch.Tensor:
+        with _mpi_roll.distributed_roll(
+                self.comm, self.process_grid, self.local_extents):
+            return tools.apply_stencil(
+                self.hop_nn, self.hop_diag, self.sitting.M, src)
+
 
 class _LazyGalerkinOperator:
     """Lazy coarse operator ``A_c = R A_fine P`` for a parity hierarchy.
@@ -140,8 +147,12 @@ class _LazyGalerkinOperator:
     """
 
     def __init__(self, fine_matvec: Any, null_vectors: Any, *,
-                 fine_dtype: Any, fine_device: Any):
+                 fine_dtype: Any, fine_device: Any,
+                 fine_matvec_batch: Any = None):
         self.fine_matvec = fine_matvec
+        self.fine_matvec_batch = (
+            fine_matvec_batch if fine_matvec_batch is not None
+            else fine_matvec)
         self.null_vectors = null_vectors
         self.fine_dtype = fine_dtype
         self.fine_device = fine_device
@@ -153,6 +164,16 @@ class _LazyGalerkinOperator:
                                       device=self.fine_device)
         image = self.fine_matvec(fine)
         return tools.restrict(
+            local_ortho_null_vecs=self.null_vectors,
+            fine_vec=image.to(dtype=self.null_vectors.dtype))
+
+    def matvec_batch(self, coarse_vec: Any) -> Any:
+        fine = prolong_batch(
+            local_ortho_null_vecs=self.null_vectors,
+            coarse_vec=coarse_vec).to(dtype=self.fine_dtype,
+                                      device=self.fine_device)
+        image = self.fine_matvec_batch(fine)
+        return restrict_batch(
             local_ortho_null_vecs=self.null_vectors,
             fine_vec=image.to(dtype=self.null_vectors.dtype))
 
@@ -652,10 +673,14 @@ class LegacyMultigrid:
                     size=[self.dof_list[i]] + coarse,
                     dtype=self.dtype_list[i],
                     device=self.device_list[i]))
+                fine_matvec_batch = (
+                    self.op_list[0].matvec_parity_batch if i == 1
+                    else self.op_list[i - 1].matvec_batch)
                 self.op_list.append(_LazyGalerkinOperator(
                     fine_matvec, _local_ortho_null_vecs,
                     fine_dtype=self.dtype_list[i - 1],
-                    fine_device=self.device_list[i - 1]))
+                    fine_device=self.device_list[i - 1],
+                    fine_matvec_batch=fine_matvec_batch))
                 parity_fine = coarse
                 continue
             if self.coarse_assets:
@@ -1592,6 +1617,28 @@ class LegacyMultigrid:
                 f"PYQCU::SOLVER::LEGACY_MULTIGRID:\n Final residual(origin): {r_norm_origin:.2e}")
             x = x_origin.clone()
         return x
+
+    def fused_batch_available(self) -> bool:
+        """Whether the batched Torch Legacy-MG path can serve ``mrhs``.
+
+        Requires a pure Torch hierarchy (no native ``with_cuda_qcu`` side
+        calls) and an outer solver implemented as a batched Torch recurrence
+        (BiCGStab or FGMRES).  CA-GCR remains on the honest per-source path.
+        """
+        if self.with_cuda_qcu:
+            return False
+        if self.outer_solver not in ("bicgstab", "fgmres"):
+            return False
+        return True
+
+    def solve_batch(self, sources: Any, outputs: Any, *,
+                    source_indices: Sequence[int], batch_index: int,
+                    tolerance: float) -> List[Dict[str, Any]]:
+        """Solve one right-hand-side group through batched Torch operations."""
+        from ._legacy_batch import solve_batch_sources
+        return solve_batch_sources(
+            self, sources, outputs, source_indices=source_indices,
+            batch_index=batch_index, tolerance=tolerance)
 
     def solve(self, b: Optional[torch.Tensor] = None, x0: Optional[torch.Tensor] = None) -> torch.Tensor:
         # .contiguous() after the reshape: a non-contiguous b makes reshape

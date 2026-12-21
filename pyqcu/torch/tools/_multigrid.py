@@ -354,6 +354,76 @@ def prolong(local_ortho_null_vecs: torch.Tensor, coarse_vec: torch.Tensor) -> to
     _coarse_vec = coarse_vec.reshape(shape=shape[0:1]+shape[-8:][::2])
     return _torch.einsum(
         "EeXxYyZzTt,EXYZT->eXxYyZzTt", local_ortho_null_vecs, _coarse_vec).reshape([shape[1], shape[-8]*shape[-7], shape[-6]*shape[-5], shape[-4]*shape[-3], shape[-2]*shape[-1]]).to(dtype=dtype, device=device)
+def restrict_batch(local_ortho_null_vecs: torch.Tensor,
+                   fine_vec: torch.Tensor) -> torch.Tensor:
+    """Batched Galerkin restriction ``R = P^H`` on ``[B, e, ...]`` fields.
+
+    One einsum contracts all right-hand sides; the NPU compatibility path
+    loops the batch because the CANN complex layer limits tensor rank.
+    """
+    shape = local_ortho_null_vecs.shape
+    expected_fine = (
+        int(shape[1]),
+        int(shape[2]) * int(shape[3]),
+        int(shape[4]) * int(shape[5]),
+        int(shape[6]) * int(shape[7]),
+        int(shape[8]) * int(shape[9]),
+    )
+    if (fine_vec.ndim != 6 or
+            tuple(int(v) for v in fine_vec.shape[1:]) != expected_fine):
+        raise ValueError(
+            "restrict_batch expects fine_vec shaped [B, e, Xf, Yf, Zf, Tf]="
+            f"{expected_fine}, got {tuple(fine_vec.shape)}")
+    dtype = fine_vec.dtype
+    device = fine_vec.device
+    _dtype = local_ortho_null_vecs.dtype
+    _device = local_ortho_null_vecs.device
+    work = fine_vec
+    if dtype != _dtype or device != _device:
+        work = work.to(dtype=_dtype, device=_device)
+    if device.type == "npu" or force_use_npu:
+        return torch.stack(
+            [restrict_npu(local_ortho_null_vecs, item)
+             for item in work], dim=0).to(dtype=dtype, device=device)
+    batch = int(work.shape[0])
+    flat = work.reshape(batch, *shape[1:])
+    out = _torch.einsum(
+        "EeXxYyZzTt,beXxYyZzTt->bEXYZT",
+        local_ortho_null_vecs.conj(), flat)
+    return out.to(dtype=dtype, device=device)
+
+
+def prolong_batch(local_ortho_null_vecs: torch.Tensor,
+                  coarse_vec: torch.Tensor) -> torch.Tensor:
+    """Batched Galerkin prolongation ``P`` on ``[B, E, Xc, Yc, Zc, Tc]``."""
+    shape = local_ortho_null_vecs.shape
+    batch = int(coarse_vec.shape[0])
+    E = int(shape[0])
+    expected = (batch, E, int(shape[2]), int(shape[4]),
+                int(shape[6]), int(shape[8]))
+    if tuple(int(v) for v in coarse_vec.shape) != expected:
+        raise ValueError(
+            f"prolong_batch coarse shape {tuple(coarse_vec.shape)} != "
+            f"{expected}")
+    dtype = coarse_vec.dtype
+    device = coarse_vec.device
+    _dtype = local_ortho_null_vecs.dtype
+    _device = local_ortho_null_vecs.device
+    work = coarse_vec
+    if dtype != _dtype or device != _device:
+        work = work.to(dtype=_dtype, device=_device)
+    if device.type == "npu" or force_use_npu:
+        return torch.stack(
+            [prolong_npu(local_ortho_null_vecs, item)
+             for item in work], dim=0).to(dtype=dtype, device=device)
+    out = _torch.einsum(
+        "EeXxYyZzTt,bEXYZT->beXxYyZzTt", local_ortho_null_vecs, work)
+    return out.reshape(
+        batch, int(shape[1]), int(shape[2] * shape[3]),
+        int(shape[4] * shape[5]), int(shape[6] * shape[7]),
+        int(shape[8] * shape[9])).to(dtype=dtype, device=device)
+
+
 # NPU:The self tensor cannot be larger than 8 dimensions.
 
 
@@ -1177,20 +1247,43 @@ def build_stencil_mt(matvec_ops, lonv, E, e, lat_fine_odd, lat_coarse_odd,
 
 
 def apply_stencil(hop_nn, hop_diag, sit, v_c):
-    """Apply the 33-tensor coarse-grid operator A_c = P^T S P (Python reference implementation)."""
-    out = _torch.einsum("EeXYZT,eXYZT->EXYZT", sit, v_c).clone()
+    """Apply the 33-tensor coarse-grid operator A_c = P^T S P.
+
+    Accepts either an unbatched ``[e, X, Y, Z, T]`` field or a batched
+    ``[B, e, X, Y, Z, T]`` block; the batched form performs one contraction
+    per stencil term and one distributed face exchange over the whole block.
+    """
+    batched = v_c.ndim == 6
+    space_offset = 2 if batched else 1
+    batch_dims = v_c.shape[:1] if batched else ()
+    if batched:
+        out = _torch.einsum("EeXYZT,beXYZT->bEXYZT", sit, v_c).clone()
+    else:
+        out = _torch.einsum("EeXYZT,eXYZT->EXYZT", sit, v_c).clone()
+    dims = tuple(space_offset + axis for axis in range(4))
     for d in range(4):
-        fwd = _mpi_roll.roll(v_c, shifts=-1, dims=d+1)
-        bwd = _mpi_roll.roll(v_c, shifts=1, dims=d+1)
-        out += _torch.einsum("EeXYZT,eXYZT->EXYZT", hop_nn[0, d], fwd)
-        out += _torch.einsum("EeXYZT,eXYZT->EXYZT", hop_nn[1, d], bwd)
+        fwd = _mpi_roll.roll(v_c, shifts=-1, dims=space_offset + d)
+        bwd = _mpi_roll.roll(v_c, shifts=1, dims=space_offset + d)
+        if batched:
+            out += _torch.einsum("EeXYZT,beXYZT->bEXYZT", hop_nn[0, d], fwd)
+            out += _torch.einsum("EeXYZT,beXYZT->bEXYZT", hop_nn[1, d], bwd)
+        else:
+            out += _torch.einsum("EeXYZT,eXYZT->EXYZT", hop_nn[0, d], fwd)
+            out += _torch.einsum("EeXYZT,eXYZT->EXYZT", hop_nn[1, d], bwd)
     for pi, (d1, d2) in enumerate(PAIRS):
         for s1i, s1 in enumerate(SIGN):
             for s2i, s2 in enumerate(SIGN):
                 shift = [0, 0, 0, 0]; shift[d1] = -s1; shift[d2] = -s2
                 v_shift = _mpi_roll.roll(
-                    v_c, shifts=tuple(shift), dims=(1, 2, 3, 4))
-                out += _torch.einsum("EeXYZT,eXYZT->EXYZT", hop_diag[s1i, s2i, pi], v_shift)
+                    v_c, shifts=tuple(shift), dims=dims)
+                if batched:
+                    out += _torch.einsum(
+                        "EeXYZT,beXYZT->bEXYZT", hop_diag[s1i, s2i, pi],
+                        v_shift)
+                else:
+                    out += _torch.einsum(
+                        "EeXYZT,eXYZT->EXYZT", hop_diag[s1i, s2i, pi],
+                        v_shift)
     return out
 
 

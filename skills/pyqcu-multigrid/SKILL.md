@@ -17,6 +17,13 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
   原生 MG 仍 fail-closed（需走 testing 的分布式 patch builder）。
 - `restart>0`、`dof[0]=12`；`mixed_precision=True` 不适用于原生 MG；`outer`
   映射到 `_MG_USE_OUTER_MODE_`（默认 FGMRES+MR+post20，`mu_pre=0` 编码为 -1）。
+- `mrhs_batch>1`：CUDA c128 两层混合层级走融合多右端 `applyCloverMultigridMultiRhsQcu`；
+  KUPL 单 rank 同精度两层 FGMRES/MR 走融合 `applyCloverMultigridPreconditionerInitQcu` /
+  `applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`
+  （`native_multi_rhs_kernel=True`）；Torch 走批量 Torch 算子/Krylov
+  （`native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）。
+  不支持配置（多 rank KUPL、混精、fine64/实验开关、非 FGMRES/MR 外层等）与
+  `PYQCU_MRHS_FUSED=0` 逐源回退，报告 `native_multi_rhs_kernel=False`。
 - `pyqcu.mrhs.give` 以显式 `solver="bicgstab"`（`levels=1`）与
   `solver="multigrid"`（`levels>=2`）分开 BiCGStab 与多重网格输入；省略 `solver`
   时保留旧 `levels` 兼容映射。

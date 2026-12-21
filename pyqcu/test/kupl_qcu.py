@@ -151,7 +151,7 @@ BACKEND = "kupl"
 #: Correctness lattice of the project (AGENTS.md, `pyqcu/testing/_config.py`).
 QUICK_LATTICE = (8, 8, 8, 16)
 #: Number of CUDA QCU ABI entry points the KUPL library must mirror.
-EXPECTED_ABI_SYMBOLS = 40
+EXPECTED_ABI_SYMBOLS = 46
 
 DEFAULT_MASS = 0.17
 #: Wilson dslash / solver default: no clover term, so the operator is Wilson.
@@ -1594,19 +1594,20 @@ def _exported_symbols(library: str) -> tuple[list[str] | None, str]:
 
 
 # ---------------------------------------------------------------------------
-# Runner: 41-symbol-floor C ABI parity
+# Runner: 46-symbol-floor C ABI parity
 # ---------------------------------------------------------------------------
 
 
 def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
-    """Check the KUPL library against the CUDA QCU C ABI surface (42 today).
+    """Check the KUPL library against the CUDA QCU C ABI surface (46 today).
 
     Required observations (the ``kupl/abi/symbols`` gate):
 
     ``symbol_count``
         Number of ABI names bound on the loaded library (at least
-        ``EXPECTED_ABI_SYMBOLS`` = 40 floor; 42 since the shared
-        ``applyCloverDiracQcu`` ABI wrapper joined stout smearing).
+        ``EXPECTED_ABI_SYMBOLS`` = 46 floor; includes stout smearing, the
+        ``applyCloverDiracQcu`` wrapper and the 2026-12-21 fused multi-RHS
+        standalone/MG entries with preconditioner Init/End).
     ``count``
         Alias of ``symbol_count``, for readers that prefer the shorter name.
     ``set_match``
@@ -1655,12 +1656,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         "applyMultigridACoarseSolveQcu",
         # P2 (2026-12-12): persistent Legacy/mixed MG preconditioner used by
         # the CUDA block-Krylov path; KUPL has no block-Krylov backend yet.
-        "applyCloverMultigridPreconditionerInitQcu",
         "applyCloverMultigridPreconditionerQcu",
-        "applyCloverMultigridPreconditionerEndQcu",
         "applyCloverMultigridGroupSolveQcu",
-        "applyCloverMultigridMultiRhsQcu",
-        "applyCloverBistabCgMultiRhsQcu",
         # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
         # KUPL bridge has no transition builder yet.
         "applyMultigridBuildTransitionStencilQcu",
@@ -1756,8 +1753,8 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
 
     # A **floor**, not equality: the gate exists to catch a lost entry point.
     # Growing the C API (stout smearing took KUPL from 40 to 41; the shared
-    # applyCloverDiracQcu wrapper took it to 42) is additive and must not turn
-    # the port red.
+    # applyCloverDiracQcu wrapper took it to 42; the 2026-12-21 fused multi-RHS
+    # entries took it to 46) is additive and must not turn the port red.
     kupl_header_count_ok = (None if kupl_declared is None
                             else len(kupl_declared) >= EXPECTED_ABI_SYMBOLS)
     cuda_header_count_ok = (None if cuda_declared is None

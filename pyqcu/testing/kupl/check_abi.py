@@ -19,10 +19,10 @@ _EXPORTED_SYMBOL = re.compile(
     r"(?:apply|test|get|verify)[A-Za-z0-9]+Qcu"
 )
 #: Floor, not equality: the gate catches a lost entry point.  Stout smearing
-#: took the surface from 40 to 41 symbols; the Clover-Dirac ABI wrapper
-#: (shared with CUDA, backed by the existing KUPL full-operator path) took
-#: KUPL from 41 to 42 symbols.
-EXPECTED_ABI_SYMBOLS = 42
+#: took the surface from 40 to 41 symbols; the Clover-Dirac ABI wrapper took
+#: KUPL from 41 to 42 symbols; the fused multi-RHS Clover/MG entry points and
+#: their persistent preconditioner Init/End pair took it from 42 to 46.
+EXPECTED_ABI_SYMBOLS = 46
 #: CUDA-only entry points documented by pyqcu.test.kupl_qcu.cuda_only_names.
 #: KUPL does not implement these (CUDA block-Krylov persistent preconditioner,
 #: physical A-version prolong/restrict/coarse solve, and the tagged level>=2
@@ -32,12 +32,8 @@ KNOWN_CUDA_ONLY = {
     "applyMultigridPhysicalProlongQcu",
     "applyMultigridPhysicalRestrictQcu",
     "applyMultigridACoarseSolveQcu",
-    "applyCloverMultigridPreconditionerInitQcu",
     "applyCloverMultigridPreconditionerQcu",
-    "applyCloverMultigridPreconditionerEndQcu",
     "applyCloverMultigridGroupSolveQcu",
-    "applyCloverMultigridMultiRhsQcu",
-    "applyCloverBistabCgMultiRhsQcu",
     "applyMultigridBuildTransitionStencilQcu",
 }
 

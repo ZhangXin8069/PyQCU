@@ -1075,3 +1075,140 @@ DCU），76267917 3:25（2 CPU/2 DCU），76267765 1:28（2 CPU/2 DCU），76268
 - Committed `97186667` (`CUDA: complete fused multi-RHS batch kernels and verify L24 gains`) and pushed `origin/worktree-tune-solver-csv-names`; 25 files changed (+3440/-371), new headers `lattice_clover_mrhs_coarse.h` and `lattice_clover_mrhs_halo_kernels.h`.
 - Gates: `git diff --cached --check` clean; large-file check PASS (25 checked / 0 over 10,000,000 B); `audit-docs-skills.py` PASS docs=77 skills=47; `form-audit.sh` PASS (47 skills consistent, 24 exempt historical findings); interface audit pytest 24 passed; `test_production_mrhs.py` 8 passed; ABI gate PASS `42 CUDA-compatible declarations exported (allowed signature extensions: ['applyMultigridBuildStencilLocalQcu']; known CUDA-only: 10)`.
 - Queue `squeue -u $USER` is empty; all final jobs COMPLETED. Permanent 100 s monitor remains running; taskbook is `logs/v20261221.txt`.
+
+### 15. 2026-12-21 Torch/KUPL mrhs 批量补全与 L8/L16 三端一致性（AC9R）
+
+**目标与边界**：在 CUDA-QCU 已完成的融合多右端基础上，补齐 Torch-QCU 与
+KUPL-QCU 的 `pyqcu.mrhs` 批量路径，并按用户指示只用 L8/L16 小格做三端一致性
+检验（不使用生产格子、不把一致性墙钟冒充生产加速）。所有正式结果均来自同输入、
+同求解参数、独立全算符残差门；没有使用 MG cache（in-run 构建资产）。
+
+**Torch-QCU 实现（操作级批量，不是原生融合内核）**
+- `pyqcu/torch/tools/_linalg.py`：新增 `batch_vdot`（每 RHS 点积，一次全局
+  Allreduce）、`batch_norm2`（float64 平方范数）并在 `tools/__init__.py` 导出；
+  新增错误信息改为英文。
+- `pyqcu/torch/tools/_multigrid.py`：新增 `restrict_batch`/`prolong_batch`
+  （`[B,e,...]`/`[B,E,...]` einsum，NPU 兼容回退逐 RHS），扩展
+  `apply_stencil` 支持带批轴的 33-stencil 应用。
+- `pyqcu/torch/solver/_legacy_batch.py`（新，约 800 行）：实现独立每 RHS 标量
+  状态的批量 Torch Legacy-MG 驱动：批量 BiCGStab/GMRES 共轭、批量 MR 平滑、
+  批量 V-cycle/粗修正、批量 FGMRES(10)（Givens/Arnoldi/向量更新批量执行）、
+  全算子独立残差重算；支持 full-field 与 parity 层级、`outer=bicgstab|fgmres`、
+  `mrhs_batch` 分组与 [B] 报告。报告记录 `fused_multi_rhs_kernel=True`、
+  `native_multi_rhs_kernel=False`、
+  `batch_kernel_granularity="batched_torch_operator_krylov"` 与显式 scope；
+  CA-GCR 保持逐源回退（`fused_batch_available=False`）。
+- `pyqcu/torch/solver/_legacy_multigrid.py`：cached/lazy coarse operator 增加
+  `matvec_batch`，`_LazyGalerkinOperator` 接受 `fine_matvec_batch`，新增
+  `fused_batch_available()` 与 `solve_batch()`。
+- `pyqcu/torch/solver/_mixed_bistabcg.py`：新增 `mixed_bistabcg_batch`（低精度
+  c64 批量 BiCGStab + 高精度 c128 周期真残差刷新/独立最终残差）；
+  `pyqcu/_mrhs.py` 的 `_TorchMixedMrhsAdapter.solve_batch` 接入并报告批量 scope。
+
+**KUPL-QCU 实现（原生 C++ 融合批量）**
+- `cpp/kupl/qcu/src/lattice_mrhs_batch.cpp`（新，约 1876 行）：实现
+  `MrhsBatchWorkspace<Real>` 原生批量 kernel：onsite/site-lane batch、可提升
+  gauge 读取的 dslash batch（保留原有 hop 相位/边界语义）、Schur
+  prepare/reconstruct/apply batch、全算子残差、批量 restrict/prolong、33-stencil
+  粗层批量 dslash（每方向邻居查找复用、逐 RHS 累加顺序保持）、批量 MR 平滑、
+  批量 BiCGStab（独立列收敛/breakdown 重启）、两层 FGMRES(10)+MR V-cycle 预条件
+  批量求解与独立全残差门；持久 preconditioner job 表与四个 ABI 包装入口。
+- ABI/绑定同步：`cpp/kupl/qcu/include/kupl/qcu.h` 增加
+  `applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`、
+  `applyCloverMultigridPreconditionerEndQcu`、`applyCloverMultigridMultiRhsQcu`；
+  `include/kupl/lattice_set.h` friend 声明与 `CMakeLists.txt` 加入新源文件；
+  `pyqcu/kupl/qcu.py` 增加签名、状态函数白名单与 CPU 连续 int32/float64 状态
+  缓冲校验包装；KUPL 符号面由 42 增至 **46**，known CUDA-only 由 10 降至 **6**；
+  `pyqcu/testing/kupl/check_abi.py`、`pyqcu/test/kupl_qcu.py`、
+  `pyqcu/testing/kupl/test_kupl_python.py` 同步（floor 46、cuda_only 6）。
+- `pyqcu/_mrhs.py`：
+  * `_NativeMrhsAdapter.fused_batch_available` 与
+    `_NativeMrhsMultigridAdapter.fused_batch_available` 扩展支持 KUPL 单 rank
+    同精度（非混精）配置；CUDA 条件保持原语义；报告 scope/native_group_solver
+    区分 CUDA 与 KUPL（`kupl_CloverBistabCg_fused_batch` 等）。
+  * MG 组路径对 KUPL 单 rank 且 fused 可用时开启 `_group_mode`，走
+    `applyCloverMultigridPreconditionerInitQcu` /
+    `applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`；
+    不支持配置逐源回退并如实报告 `native_multi_rhs_kernel=False`。
+  * 修复 KUPL 单 rank MG 根因：`_init_native` 在 `fill_set_ptrs` 后设置
+    `runtime.set_ptrs[_kupl_define._SET_PTRS_LEGACY_LAYOUT_] =
+    _kupl_define._LEGACY_LAYOUT_ODD_SCHUR_`（此前 0 导致 NaN/失败）。
+  * 修复 CUDA 单 rank coarse-c64 资产构建：`grid` 全 1 时改走
+    `build_legacy_assets`（带 asset_runtime/asset_fields），不再误调要求
+    MPI size>1 的 `build_distributed_cuda_assets`；多 rank 路径保持。
+  * `mrhs.run` 顶层报告补齐 `fused_multi_rhs_kernel`、
+    `native_multi_rhs_kernel`、`batch_kernel_granularity`、
+    `fused_multi_rhs_scope`/`native_multi_rhs_scope` 与 `native_used`；
+    去掉 `init` 尾部不可达死代码；更新模块 docstring 英文说明。
+- 清理：移除 C++ 两处未使用局部变量；修复 `cpp/kupl/qcu/src` 重新编译
+  无 warning；重编后 `cpp/kupl/qcu/build/libqcu.so` 与稳定软链哈希均保持
+  `121d5ba4a6e627fef5c000729c009fa0f642fda34bff4d989b1bb39b242ab924`；
+  CUDA 库哈希保持
+  `1f64cd479e262b64cd986a8af93bfaab145f92050e5282c87cf63617c9d03d96`。
+- 新增回归：`pyqcu/testing/python/test_mrhs_batch_backends.py`（4 参数化：
+  Torch/KUPL × standalone/MG，批量与单源解对比 + 独立 Torch 全算符残差），
+  `pytest -q ...` **4 passed in 16.54s**；既有目标测试
+  `test_production_mrhs.py test_mixed_bistabcg.py test_mrhs_shared.py
+  test_parity_mg.py test_multigrid_api.py` **25 passed, 1 skipped in 46.88s**；
+  `check_abi.py` **PASS: 46 CUDA-compatible declarations exported (allowed
+  signature extensions: ['applyMultigridBuildStencilLocalQcu']; known
+  CUDA-only: 6)**；`test_kupl_python.py` 2 项 **2 passed in 4.20s**；
+  正式快速端口定向门：`torch/tools/block-vdot` + `torch/solver/mrhs-shared`
+  **2 passed**（38.90s）、`kupl/abi/symbols` + `kupl/solver/mrhs-shared`
+  **2 passed**（11.61s）、`torch/mg/legacy` **PASS**（wall 74.01s，c64，8³×16；
+  均为 formal quick 口径、不声称性能）。
+
+**L8/L16 三端一致性（严格 SU(3) det=+1 规范场，无链接 `-1` 扭曲；反周期相位
+只由共享 boundary-phase 字 `t_boundary=-1` 传递）**
+- 输入：`consistency_probe.py`，`grid=(1,1,1,1)`，rank=1，`nsrc=2, batch=2`，
+  c128，`mass=0.05, csw=1.0, atol=1e-6, max_iter=500, seed=42`；MG 配置
+  `levels=2, dof=(12,12), outer=fgmres, smoother=mr, mu_pre=0, mu_post=20,
+  coarse_max_iter=8, coarse_tol_factor=1e5`；standalone `solver=bicgstab,
+  levels=1`。规范场/源由同一确定性 QR+det=1 生成器构造（L8/L16 各自同一输入）。
+  注：早期用 U(3) det 不固定或把边界链接乘 `-1`（det=-1）的试跑已被判无效并
+  弃用；CUDA `get_u` 假设 det=1 单位性由前两行重建第三行，测试规范场必须严格
+  det=+1（`logs` 保留无效诊断但不得引用其结果）。
+- L8（`8x8x8x16`）：
+  | 模式 | 后端 | iterations | 报告相对残差 src0/src1 | 与 CUDA 解 rel_l2 src0/src1 |
+  |---|---|---|---|---|
+  | MG | CUDA | [1, 1] | 1.289e-10 / 1.322e-10 | — |
+  | MG | Torch | [2, 2] | 1.828e-11 / 1.834e-11 | 1.511e-10 / 1.554e-10 |
+  | MG | KUPL | [1, 1] | 1.308e-10 / 1.310e-10 | 1.891e-10 / 1.920e-10 |
+  | standalone | CUDA | [6, 6] | 1.611e-07 / 1.749e-07 | — |
+  | standalone | Torch | [21, 21] | 9.615e-07 / 9.581e-07 | 1.339e-06 / 1.454e-06 |
+  | standalone | KUPL | [7, 8] | 4.727e-08 / 3.825e-09 | 1.793e-07 / 1.899e-07 |
+  （Torch vs KUPL：MG 1.535e-10/1.547e-10；standalone 1.405e-06/1.404e-06。）
+- L16（`16x16x16x32`）：
+  | 模式 | 后端 | iterations | 报告相对残差 src0/src1 | 与 CUDA 解 rel_l2 src0/src1 |
+  |---|---|---|---|---|
+  | MG | CUDA | [1, 1] | 1.279e-10 / 1.278e-10 | — |
+  | MG | Torch | [2, 2] | 1.829e-11 / 1.816e-11 | 1.498e-10 / 1.497e-10 |
+  | MG | KUPL | [1, 1] | 1.314e-10 / 1.312e-10 | 1.880e-10 / 1.873e-10 |
+  | standalone | CUDA | [6, 6] | 9.519e-08 / 1.574e-07 | — |
+  | standalone | Torch | [21, 21] | 9.745e-07 / 9.751e-07 | 1.375e-06 / 1.472e-06 |
+  | standalone | KUPL | [7, 7] | 3.411e-08 / 2.932e-08 | 1.025e-07 / 1.779e-07 |
+  （Torch vs KUPL：MG 1.536e-10/1.534e-10；standalone 1.398e-06/1.418e-06。）
+  所有行 `converged=True`，报告均为
+  `fused_multi_rhs_kernel=True`；CUDA/KUPL 行 `native_multi_rhs_kernel=True`、
+  Torch 行 `native_multi_rhs_kernel=False` /
+  `batch_kernel_granularity="batched_torch_operator_krylov"`。
+- 结论口径：这是 L8/L16 小格**正确性一致性**验证（三端解差 MG ~1.5–1.9e-10、
+  standalone ~1e-7–1.5e-6，残差均 <=1e-6）；未测生产性能、不得外推加速比；
+  L16 墙钟仅记录：Torch MG init 344.06 s/solve 100.67 s、KUPL MG init 117.17
+  s/solve 11.90 s、CUDA MG init 3.755 s/solve 0.158 s；standalone Torch
+  init 3.093 s/solve 65.45 s、KUPL init 1.469 s/solve 11.95 s、CUDA init
+  0.459 s/solve 0.081 s。迭代数跨后端仅作记录、不得直接比较收敛速度。
+
+**资源记录（本轮 AC9R 作业；均 1 node、1 task、4 CPU/task、1 DCU；`squeue -u
+$USER` 结束时为空；其他会话作业未触碰）**
+| 作业 | 用途 | Elapsed | 结果 |
+|---|---|---|---|
+| 76273758 | L8 早期 U(3) gauge 诊断 | 00:00:25 | 无效输入，结果弃用 |
+| 76273883 | L8 诊断/周期 identity 探索 | 00:00:29 | 结果弃用 |
+| 76273956 | L8 扭曲 det=-1 gauge 诊断 | 00:00:24 | 无效输入，结果弃用 |
+| 76274094 | L8 三端一致（SU3 det=+1） | 00:00:23 | MG/standalone 全部 PASS，输出 `consistency_L8/` |
+| 76274132 | L16 三端一致（SU3 det=+1） | 00:17:12 | MG/standalone 全部 PASS，输出 `consistency_L16/` |
+登录节点本地仅运行 `OMP_NUM_THREADS=2/4` 的短命令（L8 Torch/KUPL 探针、定向
+pytest、formal quick 定向门）及单文件 `-j4` KUPL 重编；无登录节点 mpirun。临时
+脚本/输出位于 `/work/home/ac9rhm6bgh/.claude/jobs/76162ff8/tmp/`；本轮永久 100s
+监视器 `bo9cogsfb` 未停止/未重启，任务书继续为 `logs/v20261221.txt`。

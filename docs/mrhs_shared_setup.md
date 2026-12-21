@@ -82,10 +82,67 @@ kept only as the setup/object-reuse baseline.
 `batch_grouping="shared_qcu_session_per_group"`); on CUDA it initializes one
 persistent `LatticeCloverMultigrid` object per group
 (`applyCloverMultigridPreconditionerInitQcu`) and releases it at group end
-(`applyCloverMultigridPreconditionerEndQcu`).  On KUPL (and CUDA
-configurations where the fused entry is unavailable) each source uses
-`applyCloverMultigridGroupSolveQcu` / `applyCloverMultigridQcu` with the
-single-RHS path (`native_group_solver="persistent_LatticeCloverMultigrid"`).
+(`applyCloverMultigridPreconditionerEndQcu`).  On KUPL single-rank
+same-precision configurations with the fused entries available, the group
+uses native `applyCloverMultigridPreconditionerInitQcu` /
+`applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`
+(MG) or `applyCloverBistabCgMultiRhsQcu` (standalone).  Unsupported KUPL
+configurations (multi-rank, mixed precision, fine64/experimental flags,
+non-FGMRES/MR MG outer modes, warm-start, CA-GCR/BiCGStabL/Chebyshev, cold
+start only for standalone) and unsupported CUDA configurations keep the
+honest persistent per-source group path (`applyCloverMultigridGroupSolveQcu` /
+`applyCloverMultigridQcu`, `native_multi_rhs_kernel=False`).
+
+**Torch batched path (2026-12-21)**: `LegacyMultigrid.solve_batch` (Torch,
+non-mixed) and `_TorchMixedMrhsAdapter.solve_batch` (mixed precision) process a
+whole group with batched Torch primitives: batched parity/full operator
+`matvec_batch`, one-Sendrecv-per-face halos, batched `restrict_batch` /
+`prolong_batch` / 33-stencil application, per-RHS scalar recurrences in
+FGMRES/BiCGStab (batched Givens/Arnoldi updates), batched MR smoothing and
+`batch_vdot` / `batch_norm2` (one Allreduce per per-RHS bilinear form).
+Each RHS keeps independent scalar state and stopping decisions; the final
+reported residual is recomputed with the full operator.  This is an
+operation-level Torch batch path, not a native fused kernel: reports use
+`fused_multi_rhs_kernel=True`, `native_multi_rhs_kernel=False` and
+`batch_kernel_granularity="batched_torch_operator_krylov"`, with scope
+`torch_batched_operator_matvec_parity_batch_krylov_vector_ops;restrict_prolong_batched;mpi_halo_single_sendrecv_per_face`
+(or the mixed standalone scope for `mixed_precision=True`).  CA-GCR remains on
+the per-source path; unsupported paths fail open only to that explicit
+per-source fallback.
+
+**Three-backend consistency verification (2026-12-21, L8/L16)**: paired
+single-rank tests (`grid=(1,1,1,1)`, `batch=2`, 2 random sources, `mrhs(mass=0.05,
+csw=1.0, atol=1e-6, max_iter=500, t_boundary=-1, seed=42)`; MG additionally
+`levels=2, dof=(12,12), outer="fgmres", smoother="mr", mu_pre=0, mu_post=20,
+coarse_max_iter=8, coarse_tol_factor=1e5`; standalone `solver="bicgstab", levels=1`).
+The gauge/source tensor is identical across backends and strictly SU(3) with
+determinant +1 (QR-unitary rounded to det=+1; no `-1` multiplication of boundary
+links).  Keep test gauges det=+1 because CUDA kernels reconstruct the third row
+from the first two under det=1 unitarity; earlier U(3) or det=-1 twisted-link
+probe runs were invalid and were discarded.  The anti-periodic phase is carried
+only by the shared boundary-phase word (`t_boundary=-1`), not by twisted links.
+
+| lattice | mode | backend | iterations | reported relative residual (src 0 / 1) | solution `rel_l2` vs CUDA (src 0 / 1) |
+|---|---|---|---|---|---|
+| L8 `8x8x8x16` | MG | CUDA | 1, 1 | 1.289e-10 / 1.322e-10 | — |
+| | | Torch | 2, 2 | 1.828e-11 / 1.834e-11 | 1.511e-10 / 1.554e-10 |
+| | | KUPL | 1, 1 | 1.308e-10 / 1.310e-10 | 1.891e-10 / 1.920e-10 |
+| | standalone | CUDA | 6, 6 | 1.611e-07 / 1.749e-07 | — |
+| | | Torch | 21, 21 | 9.615e-07 / 9.581e-07 | 1.339e-06 / 1.454e-06 |
+| | | KUPL | 7, 8 | 4.727e-08 / 3.825e-09 | 1.793e-07 / 1.899e-07 |
+| L16 `16x16x16x32` | MG | CUDA | 1, 1 | 1.279e-10 / 1.278e-10 | — |
+| | | Torch | 2, 2 | 1.829e-11 / 1.816e-11 | 1.498e-10 / 1.497e-10 |
+| | | KUPL | 1, 1 | 1.314e-10 / 1.312e-10 | 1.880e-10 / 1.873e-10 |
+| | standalone | CUDA | 6, 6 | 9.519e-08 / 1.574e-07 | — |
+| | | Torch | 21, 21 | 9.745e-07 / 9.751e-07 | 1.375e-06 / 1.472e-06 |
+| | | KUPL | 7, 7 | 3.411e-08 / 2.932e-08 | 1.025e-07 / 1.779e-07 |
+
+Torch-vs-KUPL standalone `rel_l2` was 1.405e-6/1.404e-6 (L8) and
+1.398e-6/1.418e-6 (L16); iteration counts differ by solver and must not be
+compared across backends.  These are small-lattice correctness gates, **not**
+production performance claims: L16 wall clocks were Torch MG setup 344.1 s /
+solve 100.7 s, KUPL MG init 117.2 s / solve 11.9 s, CUDA MG init 3.76 s /
+solve 0.158 s on one 4-CPU task for the shared consistency job.
 
 Current native measurement boundary (2026-12-21): the L24 2-DCU four-time-slice
 run (`48` sources) measured `mrhs_batch=12` solve total `140.478 s` versus
@@ -356,7 +413,8 @@ Wilson-Clover operator `I + T - (kappa/u_0)·hopping` on `[S=4,C=3,x,y,z,t]`.
 - `backend="kupl"`: requires CPU tensors and even local extents; calls the
   KUPL `applyCloverDiracQcu` C ABI wrapper, which is a thin adapter around the
   existing `LatticeSet::clover_full_apply` (no new kernel).  The wrapper adds
-  one CUDA-compatible name to KUPL (42 symbols total; 10 CUDA-only remain).
+  one CUDA-compatible name to KUPL (46 symbols total after the 2026-12-21
+  fused multi-RHS batch entries; 6 CUDA-only remain).
 - Native backends assume `u_0 == 1`; a non-unit `u_0` fails closed.
 
 ### `pyqcu.laplace_matvec` — three-backend 3D gauge-covariant Laplacian

@@ -555,13 +555,23 @@ via `PYQCU_MRHS_TILE`, batched Wilson halo send/recv, compact block-diagonal
 Clover matrices, and a batched guarded coarse BiCGStab with batched
 dots/vector/dslash/halo), reported with
 `native_multi_rhs_kernel=True`, `batch_kernel_granularity="fused_multi_rhs_kernel"`,
-`native_multi_rhs_scope` and `native_rhs_tile`.  Unsupported configurations
-or `PYQCU_MRHS_FUSED=0` keep `applyCloverMultigridGroupSolveQcu` per source
-(`native_multi_rhs_kernel=False`), and KUPL issues one
-`applyCloverMultigridQcu` call per source inside the session.  Standalone c128
-Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` uses the
-CUDA-only fused entry `applyCloverBistabCgMultiRhsQcu` (compact Clover,
-halo-overlapped batch Wilson/send/recv/vector/dot kernels) and reports its own scope;
+`native_multi_rhs_scope` and `native_rhs_tile`.  Single-rank same-precision
+KUPL configurations (two-level FGMRES/MR) use the native fused entries
+`applyCloverMultigridPreconditionerInitQcu` /
+`applyCloverMultigridMultiRhsQcu` /
+`applyCloverMultigridPreconditionerEndQcu` (`native_multi_rhs_kernel=True`);
+non-FGMRES/MR, mixed precision, fine64/experimental flags, multi-rank and other
+unsupported configurations (or `PYQCU_MRHS_FUSED=0`) keep the persistent
+per-source group path (CUDA `applyCloverMultigridGroupSolveQcu`, KUPL
+`applyCloverMultigridQcu`, `native_multi_rhs_kernel=False`).  Torch `batch>1`
+runs batched Torch operator/Krylov primitives (full/parity Legacy-MG
+BiCGStab/FGMRES and mixed-precision `mixed_bistabcg_batch`;
+`fused_multi_rhs_kernel=True`, `native_multi_rhs_kernel=False`,
+`batch_kernel_granularity="batched_torch_operator_krylov"`) and recomputes a
+full-operator residual per source.  Standalone c128 Clover BiCGStab
+(`solver="bicgstab"`, `levels=1`) with `batch>1` uses
+`applyCloverBistabCgMultiRhsQcu` on CUDA and single-rank same-precision KUPL
+(compact Clover, halo-overlapped/batched kernels and its own reported scope);
 mixed-precision/unsupported configurations keep per-source solves.  Per-source
 rows carry iteration counts and full-operator residuals, and
 `m.tune_solver(source)` tunes outer/mu_pre/mu_post.  Historical

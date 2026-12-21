@@ -14,6 +14,8 @@
 
 namespace kupl::qcu {
 
+template <typename Real> struct MrhsBatchWorkspace;
+
 class LatticeSetBase {
 public:
   virtual ~LatticeSetBase() = default;
@@ -108,6 +110,8 @@ public:
 
 template <typename Real>
 class LatticeSet final : public LatticeSetBase {
+  friend struct MrhsBatchWorkspace<Real>;
+
 public:
   LatticeSet(const int32_t *params, const Real *argv,
              const long long *set_ptrs = nullptr);
