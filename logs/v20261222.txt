@@ -41,7 +41,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成；5（C）KUPL 部分已完成（§15：52/0 ABI 全对等、融合多右端多 rank/混合粗层/fine64、跨端 PASS；Torch 融合内核与 AC9R 生产级实测经 05:10 决议暂缓；C-B4 NVIDIA 侧确认待外部环境）；6（D，本轮已完成）；7（下一版本发布，待用户显式授权）**。
+当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）、5（C，KUPL 部分按 05:10 决议闭环，§15）、6（D，§12/§14/§16）、7（0.5.0 发布与 stab83，§17）均已完成；Torch 融合内核与 AC9R 生产级实测按决议暂缓；C-B4 NVIDIA 侧确认待外部环境**。
 
 ### 续接入口（2026-12-22 最新状态）
 
@@ -1114,3 +1114,42 @@ Torch/KUPL 生产级实测暂缓、GitLab/Gitee 一端畅通即可（Gitee 已�
   （PAGES 更新）、`pyqcu/testing/release_check.py`（PAGES 更新）、`README.md`/
   `README.zh-CN.md`、`docs/AGENTS.md`、`skills/pyqcu-docs/{SKILL.md,references/
   readthedocs-release.md,references/project-docs-map.md}`。
+
+
+## 17. 正式发布记录：PyQCU 0.5.0（2026-12-22 06:12–06:25）
+
+任务链第 7 步（push～tag并发布，C+D+RTD 清洗后的正式版本）。
+
+- **版本落点**：`pyproject.toml` / `pyqcu/__init__.py` / `docs/{en,zh}/conf.py`
+  均升至 **0.5.0**；`docs/{en,zh}/install.md` 版本断言、`overview.md` 版本说明、
+  `supplement.md` 发布说明同步；`release_check --check-version-free` 报
+  `pyqcu 0.5.0 is free on PyPI`。
+- **发布内容**：KUPL/CUDA ABI 52/0 全对等（含 tagged transition stencil
+  builder）；KUPL 融合多右端支持多 rank、c128/c64 混合粗层、fine64 镜像；
+  四 rank 对比 CUDA 解差 4.2e-7、Preconditioner/GroupSolve 独立残差 4.23e-8；
+  quick 30/30、docs 54/0 在 0.4.1 后代码上通过；ReadTheDocs 双语站点重组为
+  七节（致谢/概括/快速开始/核心功能/辅助功能/安装与排错/补充），根 API 为
+  唯一用户端口，主展示 `cuda-qcu`/`kupl-qcu` 生产功能。
+- **发布提交**：`82b58141`（`release: PyQCU 0.5.0 — KUPL 52/0 parity, fused mrhs
+  multi-rank/mixed/fine64, root-API RTD cleanup`）。
+- **sdist**：`dist/pyqcu-0.5.0.tar.gz`，**1,688,615 B**，sha256
+  `b441cec1429b92129678699f8ad84c0cd1d9f9d27af84f4bde14dd226630a8b6`；
+  sdist `pyqcu/testing` 0、无 `.so`、`pyqcu.test` 24 模块、`twine check`
+  PASSED。
+- **离线发布门**（作业 **76322395**，c06r2n07，1 node/1 task/4 CPU/1 DCU，
+  Elapsed **00:00:43**，MaxRSS 769,228 K）：`release_check --offline`
+  **16/16 PASS，gate PASS**（version、sdist 成员/一致性/无 home 路径、无
+  testing/二进制、双语围栏、docs examples 8 ok/12 skipped/0 failed、Sphinx
+  en/zh exit=0）；日志 `data/tmp/slurm/release-gate-041-76322395.log`。
+- **PyPI**：`twine upload --non-interactive dist/pyqcu-0.5.0.tar.gz` rc=0（仅
+  sdist）；simple index 第 2 次轮询出现 `pyqcu-0.5.0.tar.gz`；PyPI JSON
+  version=0.5.0、6 个 project_urls 齐全、描述含 `## Repositories`、产物
+  sha256 与本地逐字节一致。
+- **在线探针**（登录节点 `release_check --online`）：**23/23 PASS，gate PASS**
+  （PyPI JSON/links/repositories/latest/simple index、RTD en/latest 与
+  zh-cn/latest `version_present=True`，其余 16 项同离线门）。
+- **推送/标签**：`82b58141` 已推 Gitee，GitHub mirror API 核对为
+  `82b5814169b20c26c679f335458a3388b38d4c20`；RTD en/zh 第 3 次轮询确认 0.5.0；
+  标签 `stab83`（follow `stab82`，注于发布记录提交）；GitLab 端口 22/443 仍
+  持续超时，按用户“一端畅通即可”以 Gitee/GitHub 已同步为准。`squeue -u $USER`
+  为空。
