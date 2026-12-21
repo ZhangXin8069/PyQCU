@@ -607,3 +607,32 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
 - 结论：三端差异清单与补齐计划需按「完全同步 + 高性能」推进，L8/L16 仅作快速
   迭代门。
 - **状态**：OPEN（待补齐与生产级验证）。
+
+## 12. 待办同步（2026-12-22 用户指示）：文档 / 日志 / 代码注释 / skills
+
+将 §9（NVIDIA inline-asm 构建缺口）、§10（L32 生产 4-rank 三组测试缺口）、
+§11（Torch/KUPL 同步缺口）及 0.4.0 发布事实同步到最新，避免文档、skills 与
+实际状态脱节：
+
+- **文档**：`docs/en/overview.md`、`docs/zh/overview.md`、`docs/install.md`
+  的 0.4.0 打包修复表述需修正——`<algorithm>` 修复已包含在 0.4.0，但 NVIDIA
+  GPU 上 CUDA 构建仍会因 `multigrid_quda_setup.h` 的 DTK inline asm
+  （`v_fma_f32` 等 `"v"` 约束）失败（详见 §9），pip 只能装 KUPL-only；补充
+  Torch/KUPL 同步缺口与 L32 4-rank 待测状态（§10/§11）；修改后重跑
+  `audit-docs-skills.py`。
+- **日志**：`logs/v20261222.txt` 持续记录 §9–§12 状态变化与同步提交；每次修改
+  按 form 规则提交并推送 GitLab/Gitee。
+- **代码注释**：对第一方代码（`pyqcu/**`、`cpp/**`、根脚本、`refer` 第一方脚本）
+  执行全量 CJK 注释/docstring 扫描，确认新增/修改代码为英文注释；修复发现的
+  存量中文注释并记录扫描结果。
+- **skills**：修正过时数据并补充缺口说明——`skills/pyqcu-kupl/references/
+  facades-20261220.md`（42 符号/CUDA-only 10 → 当前 46/6）、
+  `skills/pyqcu-testing/SKILL.md`（release_check 16/16 与 docs_examples
+  54/6/0 标注更新到 0.4.0）、`skills/pyqcu-cuda`（NVIDIA inline-asm 构建缺口）、
+  `skills/pyqcu-multigrid` 与 `skills/pyqcu-kupl`（§11 Torch/KUPL 同步缺口与
+  KUPL 4-rank coarse NaN 待查）、`skills/pyqcu-three-backend-parity`（同步状态）；
+  历史日志/技能中的 0.3.1 历史记录保留不改写。
+- **收尾门禁**：`git diff --check`、`form-large-files-check.sh`、
+  `bash skills/pyqcu-form/form-audit.sh`、`python skills/pyqcu-docs/scripts/
+  audit-docs-skills.py` 全部通过后提交推送。
+- **状态**：OPEN（待执行同步）。
