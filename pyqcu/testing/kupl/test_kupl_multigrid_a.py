@@ -150,3 +150,50 @@ def test_kupl_a_coarse_solve_accepts_null_diagonal() -> None:
                               1.0e-30) < 1.0e-5
     finally:
         qcu.applyEndQcu(runtime.set_ptrs, runtime.params)
+
+
+@pytest.mark.skipif(define.size != 1, reason="Python binding smoke uses one MPI rank")
+def test_kupl_group_solve_qcu_uses_persistent_workspace() -> None:
+    import pyqcu
+    from pyqcu import lattice, tools
+
+    qcu = _qcu()
+    lat = (4, 4, 4, 8)
+    gauge = torch.zeros((3, 3, 4, *lat), dtype=torch.complex128)
+    lattice.generate_gauge_field(gauge, sigma=0.15, seed=17, verbose=False)
+    generator = torch.Generator().manual_seed(18)
+    source = torch.randn((4, 3, *lat), dtype=torch.complex128,
+                         generator=generator)
+    output = torch.zeros_like(source)
+    solver = pyqcu.mrhs().give(
+        local_fermion_out_list_in_SCxyzt=[output],
+        local_fermion_in_list_in_SCxyzt=[source],
+        local_gauge_in_CCDxyzt=gauge,
+        whole_lat_size=lat, grid_size=(1, 1, 1, 1),
+        qcu_verbose=0, mrhs_verbose=0, mrhs_batch=1, backend="kupl",
+        mass=0.05, csw=1.0, atol=1e-6, max_iter=500, solver="multigrid",
+        levels=2, dof=(12, 12), mg_grid=(2, 2, 2, 2), min_size=2,
+        outer="fgmres", smoother="mr", mu_pre=0, mu_post=20,
+        coarse_max_iter=8, coarse_tol_factor=1e5, restart=5, seed=42)
+    solver.init()
+    adapter = solver._solver
+    adapter.begin_batch(grouped=True)
+    try:
+        tools.oooxyzt2poooxyzt(source, out=adapter._compact_rhs)
+        adapter._compact_out.zero_()
+        ce, co, cei, coi = adapter.clover
+        session = adapter._batch_session
+        status = session(
+            "applyCloverMultigridPreconditionerInitQcu",
+            adapter._compact_out, adapter._compact_rhs,
+            adapter.gauge_compact, ce, co, cei, coi)
+        assert status is None or int(status) == 0
+        status = qcu.applyCloverMultigridGroupSolveQcu(
+            adapter._compact_out, adapter._compact_rhs,
+            adapter.runtime.set_ptrs, adapter.runtime.params)
+        assert status == 0
+        report = adapter.verify_solution(tolerance=1e-6)
+        assert float(report["relative_residual"]) < 1.0e-5
+    finally:
+        adapter.end_batch()
+        solver.end()
