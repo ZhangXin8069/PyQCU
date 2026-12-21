@@ -564,4 +564,10 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   等）、setup/solve/init 墙钟与显存、独立真残差门与 CPU 解对照；以及同 4-DCU
   资源档的 tuned QUDA 参考（`QUDA_ENABLE_TUNING=1`、`--mrhs 1`，若 `mrhs>1`
   OOM 需如实记录）用于同口径对照。
+- **测试组（用户 2026-12-22 补充）**：每组均按同一 L32 配置与 48-src 口径实测
+  并记录独立真残差/迭代数/墙钟/显存：
+  1. **默认 MG**（默认 MG 参数配置）；
+  2. **best-MG**（tune/最佳 MG 配置）；
+  3. **混合精度 BiCGStab**（`PYQCU_CLOVER_BISTABCG_MIXED=1` 路径）；注：日后
+     默认 BiCGStab 即为混合精度 BiCGStab。
 - **状态**：OPEN（待测，待在 `squeue -u $USER` 为空后按资源上限提交作业）。
