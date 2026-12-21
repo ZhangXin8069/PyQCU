@@ -84,6 +84,14 @@
   相位剖析（76263584）显示 demux 仅 0.03/0.13 s，stencil 相位合计
   1.33/3.65 s（contract 0.54/1.77）；剩余临界路径为 null builder
   3.61/7.77 s 与 lonv exchange 0.43/1.08 s（§69–§72）。
+- **正结果：lonv 本地层拷贝与交换重叠（2026-12-21，
+  `logs/v202612152206.txt` §76）**：`_exchange_lonv_patch` spatial_direct
+  快路径本地层拷贝放后台线程，与 metadata/pack/Alltoallv/unpack 重叠
+  （槽位不相交，finally join 并传播异常）；默认开启，
+  `PYQCU_LONV_OVERLAP_LOCAL=0` 回退同步。同节点 A/B 76265429：
+  L24 lonv 0.401→0.331 s（−17.5%）、setup 5.432→5.278 s（−2.8%）；
+  L32 lonv 0.805→0.688 s（−14.5%）、setup 12.290→12.141 s（−1.2%）；
+  默认复核 76265601 与 L8 单 rank 76265797 均 PASS。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层

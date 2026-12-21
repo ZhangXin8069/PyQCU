@@ -109,8 +109,11 @@
 > `data/tmp/mg-l8-inrun-demux-20261221/*.json`。三样本统计（76263242，
 > c10r3n05，Elapsed 00:04:09）：L24 setup median **5.508 s**（5.505–5.531，
 > 107–112 it / 5.4–6.2e-10）、L32 median **12.916 s**（12.712–12.978，
-> 134–135 it / 6.0–6.2e-10），全部 PASS、gate_events=0。对 QUDA 总量
-> （L24 ~32 s / L32 ~50 s）约 0.17× / 0.26×。
+> 134–135 it / 6.0–6.2e-10），全部 PASS、gate_events=0。后续
+> `_exchange_lonv_patch` 本地层拷贝与 pack/Alltoallv 重叠默认开启
+> （`PYQCU_LONV_OVERLAP_LOCAL=0` 回退，§76）：lonv −17.5% / −14.5%，
+> setup total 5.432→5.278 s（−2.8%）/ 12.290→12.141 s（−1.2%）。对 QUDA
+> 总量（L24 ~32 s / L32 ~50 s）约 0.17× / 0.26×。
 >
 > **2026-12-21 复核（0.3.1 库，最新在上；本任务书仍闭环无待办项）**：
 > 主分支 `1329d4da`（基于 `origin/main 5fe47c3d` 0.3.1）与当前库

@@ -272,6 +272,14 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   3.61 / 7.77 s、lonv exchange 0.43 / 1.08 s、stencil 相位 1.33 / 3.65 s。
   小几何 L8 单 rank（76262996，coarse `[2,2,2,2]`）默认 PASS 16 it /
   4.121e-10 / setup 0.449 s，host opt-out PASS 20 it / 4.241e-10。
+- **2026-12-21 正结果：lonv 本地层拷贝与 pack/Alltoallv 重叠（§76）**：
+  `_exchange_lonv_patch` spatial_direct 快路径把本地层 patch 拷贝放入后台
+  线程，与 metadata/pack/Alltoallv/unpack 重叠（本地与远端槽位不相交），
+  `finally` join 并传播异常；默认开启，`PYQCU_LONV_OVERLAP_LOCAL=0` 回退
+  同步，数值逐位一致。同节点 A/B 76265429：L24 lonv 0.401→0.331 s
+  （−17.5%，setup total 5.432→5.278 s，−2.8%）、L32 0.805→0.688 s
+  （−14.5%，12.290→12.141 s，−1.2%）；默认复核 76265601 L24 5.379 s /
+  L32 12.657 s，L8 单 rank 76265797 PASS。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

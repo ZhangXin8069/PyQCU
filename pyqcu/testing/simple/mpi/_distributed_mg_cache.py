@@ -747,43 +747,45 @@ def _exchange_lonv_patch(
         import torch as _torch
         torch_local = _torch.from_numpy(local_lonv)
         torch_patch = _torch.from_numpy(patch)
-        if os.environ.get("PYQCU_LONV_MERGE_LOCAL", "1") not in ("0", ""):
-            # Copy consecutive local t layers as one strided run: the local
-            # layout has Tc adjacent to bt, so a run of k layers is one
-            # contiguous k*bt block per coarse site instead of k separate
-            # 1*bt transfers (bitwise identical).
-            runs: list[tuple[int, int, int]] = []
-            run_layer = -1
-            run_patch = -1
-            run_count = 0
-            for layer in range(local_coarse[3]):
-                patch_t = (my_starts[3] + layer
-                           - int(patch_starts[3])) % coarse_global[3]
-                if patch_t >= int(patch_extent[3]):
-                    if run_count:
-                        runs.append((run_layer, run_patch, run_count))
-                        run_count = 0
-                    continue
-                if (run_count and layer == run_layer + run_count
-                        and patch_t == run_patch + run_count):
-                    run_count += 1
-                else:
-                    if run_count:
-                        runs.append((run_layer, run_patch, run_count))
-                    run_layer, run_patch, run_count = layer, patch_t, 1
-            if run_count:
-                runs.append((run_layer, run_patch, run_count))
-            for layer_start, patch_start, count in runs:
-                torch_patch.narrow(8, patch_start, count).copy_(
-                    torch_local.narrow(8, layer_start, count))
-        else:
-            for layer in range(local_coarse[3]):
-                patch_t = (my_starts[3] + layer
-                           - int(patch_starts[3])) % coarse_global[3]
-                if patch_t >= int(patch_extent[3]):
-                    continue
-                torch_patch.select(8, patch_t).copy_(
-                    torch_local.select(8, layer))
+        def _copy_local_layers() -> None:
+            if os.environ.get("PYQCU_LONV_MERGE_LOCAL", "1") not in ("0", ""):
+                # Copy consecutive local t layers as one strided run: the
+                # local layout has Tc adjacent to bt, so a run of k layers is
+                # one contiguous k*bt block per coarse site instead of k
+                # separate 1*bt transfers (bitwise identical).
+                runs: list[tuple[int, int, int]] = []
+                run_layer = -1
+                run_patch = -1
+                run_count = 0
+                for layer in range(local_coarse[3]):
+                    patch_t = (my_starts[3] + layer
+                               - int(patch_starts[3])) % coarse_global[3]
+                    if patch_t >= int(patch_extent[3]):
+                        if run_count:
+                            runs.append((run_layer, run_patch, run_count))
+                            run_count = 0
+                        continue
+                    if (run_count and layer == run_layer + run_count
+                            and patch_t == run_patch + run_count):
+                        run_count += 1
+                    else:
+                        if run_count:
+                            runs.append((run_layer, run_patch, run_count))
+                        run_layer, run_patch, run_count = layer, patch_t, 1
+                if run_count:
+                    runs.append((run_layer, run_patch, run_count))
+                for layer_start, patch_start, count in runs:
+                    torch_patch.narrow(8, patch_start, count).copy_(
+                        torch_local.narrow(8, layer_start, count))
+            else:
+                for layer in range(local_coarse[3]):
+                    patch_t = (my_starts[3] + layer
+                               - int(patch_starts[3])) % coarse_global[3]
+                    if patch_t >= int(patch_extent[3]):
+                        continue
+                    torch_patch.select(8, patch_t).copy_(
+                        torch_local.select(8, layer))
+
         my_global_layers = [
             (int(my_starts[3]) + layer) % coarse_global[3]
             for layer in range(local_coarse[3])]
@@ -842,33 +844,63 @@ def _exchange_lonv_patch(
                     for slot_index, (_patch_t, owner) in enumerate(slots):
                         recv_displs[owner] = slot_index * layer_elems
                     unpack_plan = (positions[0], step, len(positions))
+        local_thread = None
+        local_error: list[BaseException] = []
+
+        def _local_worker() -> None:
+            try:
+                _copy_local_layers()
+            except BaseException as exc:  # noqa: BLE001
+                local_error.append(exc)
+
         sendbuf = np.empty(sum(send_counts), dtype=dtype)
-        torch_send = _torch.from_numpy(sendbuf)
-        for target in range(size):
-            offset = send_displs[target]
-            for layer in send_layers[target]:
-                torch_send.narrow(0, offset, layer_elems).view(
-                    layer_shape).copy_(torch_local.select(8, layer))
-                offset += layer_elems
-        recvbuf = np.empty(sum(recv_counts), dtype=dtype)
-        comm.Alltoallv(
-            [sendbuf, (send_counts, send_displs)],
-            [recvbuf, (recv_counts, recv_displs)])
-        torch_recv = _torch.from_numpy(recvbuf)
-        if unpack_plan is not None:
-            first, step, count = unpack_plan
-            src = torch_recv.view(
-                (count,) + layer_shape).permute(1, 2, 3, 4, 5, 6, 7, 8, 0, 9)
-            stop = first + step * (count - 1) + 1
-            torch_patch[..., first:stop:step, :].copy_(src)
-        else:
-            for owner in range(size):
-                offset = recv_displs[owner]
-                for _global_t, patch_t in recv_layers[owner]:
-                    torch_patch.select(8, patch_t).copy_(
-                        torch_recv.narrow(0, offset, layer_elems).view(
-                            layer_shape))
+        try:
+            # The local-layer copy writes patch positions disjoint from the
+            # remote receive slots, so overlap it with pack + Alltoallv
+            # (2026-12-21 A/B: lonv_exchange -14--18%, setup total -1--3%,
+            # bitwise identical).  PYQCU_LONV_OVERLAP_LOCAL=0 restores the
+            # synchronous copy.
+            if os.environ.get(
+                    "PYQCU_LONV_OVERLAP_LOCAL", "1").strip().lower() not in (
+                        "0", "", "false", "no", "off"):
+                import threading
+                local_thread = threading.Thread(
+                    target=_local_worker, name="lonv-local-copy")
+                local_thread.start()
+            else:
+                _copy_local_layers()
+            torch_send = _torch.from_numpy(sendbuf)
+            for target in range(size):
+                offset = send_displs[target]
+                for layer in send_layers[target]:
+                    torch_send.narrow(0, offset, layer_elems).view(
+                        layer_shape).copy_(torch_local.select(8, layer))
                     offset += layer_elems
+            recvbuf = np.empty(sum(recv_counts), dtype=dtype)
+            comm.Alltoallv(
+                [sendbuf, (send_counts, send_displs)],
+                [recvbuf, (recv_counts, recv_displs)])
+            torch_recv = _torch.from_numpy(recvbuf)
+            if unpack_plan is not None:
+                first, step, count = unpack_plan
+                src = torch_recv.view(
+                    (count,) + layer_shape).permute(
+                        1, 2, 3, 4, 5, 6, 7, 8, 0, 9)
+                stop = first + step * (count - 1) + 1
+                torch_patch[..., first:stop:step, :].copy_(src)
+            else:
+                for owner in range(size):
+                    offset = recv_displs[owner]
+                    for _global_t, patch_t in recv_layers[owner]:
+                        torch_patch.select(8, patch_t).copy_(
+                            torch_recv.narrow(0, offset, layer_elems).view(
+                                layer_shape))
+                        offset += layer_elems
+        finally:
+            if local_thread is not None:
+                local_thread.join()
+        if local_error:
+            raise local_error[0]
         return patch
     else:
         for global_coord in patches[rank]:

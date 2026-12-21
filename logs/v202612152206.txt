@@ -1543,3 +1543,32 @@
   外层迭代 106↔112 / 142↔137 属同库分布；保持生产默认 256，不改环境。
 - 证据：`data/tmp/mg-bs-20261221/{l24_bs256,l24_bs128,l32_bs256,l32_bs128}.json`
   与 `slurm-76265101.log`。
+
+## 76. 正结果：lonv 本地层拷贝与 pack/Alltoallv 重叠（2026-12-21）
+
+- 思路：`_exchange_lonv_patch` spatial_direct 快路径中，本地层拷贝只写
+  patch 的本地 t 槽位，与远端 recv 槽位不相交；将其放入后台线程，与
+  metadata 构建、sendbuf packing、`comm.Alltoallv` 和 unpack 重叠，
+  `finally` join 并传播线程异常。默认开启；`PYQCU_LONV_OVERLAP_LOCAL=0`
+  回退同步拷贝。数据搬运内容与顺序不变（仅调度重叠），数值逐位一致。
+- 同节点 A/B（76265429，c10r3n19，4 tasks×4 CPU/4 DCU，Elapsed 00:02:59；
+  全部 PASS、gate_events=0）：
+  - L24 base：107 it / 6.187e-10 / solve 3.359 s / total **5.432 s** /
+    lonv 0.401 s；ovl：114 it / 6.096e-10 / solve 3.322 s / total
+    **5.278 s** / lonv **0.331 s**（lonv −17.5%，total −2.8%）；
+  - L32 base：139 it / 5.695e-10 / solve 8.731 s / total **12.290 s** /
+    lonv 0.805 s；ovl：136 it / 5.619e-10 / solve 8.533 s / total
+    **12.141 s** / lonv **0.688 s**（lonv −14.5%，total −1.2%）。
+- 默认开启复核（76265601，c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:01:58）：
+  - `l24_default`（无 env）：PASS 107 it / 5.663e-10 / solve 3.349 s /
+    total 5.379 s / lonv 0.383 s；
+  - `l24_optout`（`PYQCU_LONV_OVERLAP_LOCAL=0`）：PASS 110 it /
+    6.149e-10 / total 5.373 s / lonv 0.428 s（回退开关有效）；
+  - `l32_default`（无 env）：PASS 135 it / 5.747e-10 / solve 8.501 s /
+    total 12.657 s / lonv 0.895 s。
+- L8 单 rank（76265797，c10r3n05，1 task×4 CPU/1 DCU，Elapsed 00:00:17）：
+  PASS 19 it / 5.013e-10 / total 0.370 s / lonv 0.0024 s（覆盖单 rank
+  线程创建/join 路径）。
+- 证据：`data/tmp/mg-lonv-ovl-20261221/{l24_base,l24_ovl,l32_base,l32_ovl}.json`、
+  `data/tmp/mg-lonv-ovl-default-20261221/{l24_default,l24_optout,l32_default,l8_default}.json`
+  与对应 `slurm-*.log`。
