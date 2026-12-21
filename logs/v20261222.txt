@@ -20,6 +20,23 @@
 | C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
 | D | 文档 / 日志 / 代码注释 / skills 最新同步 | OPEN | §12：修正 docs 0.4.0 NVIDIA 构建表述、补缺口说明、第一方代码 CJK 注释扫描、更新过时 skills（42/CUDA-only 10 → 46/6 等）并跑审计门禁 |
 
+### 当前任务链（2026-12-22 用户定义）
+
+执行顺序与分支规则：
+
+1. **B**（L32 生产 4-rank 实测：默认 MG / best-MG / 混合精度 BiCGStab + 同档 tuned QUDA）
+   → 出现小问题则进行小修小补；大问题则加入任务书作为阻塞项，待开发者决议。
+2. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
+3. **A**（NVIDIA GPU CUDA 后端 inline asm 构建修复）。
+4. **push～tag并发布**（下一版本）。
+5. **C**（torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能）
+   → 出现小问题则进行小修小补；大问题则加入任务书作为阻塞项，待开发者决议
+   ＋【快速迭代方案】（L8/L16 快速迭代门；最终必须完全同步且高性能）。
+6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
+7. **push～tag并发布**（最终版本）。
+
+当前进度：**任务链 1（B）启动**。
+
 ## 1. 阶段目标与范围
 
 1. **结果固化**：以「配置 + 作业号 + 证据路径」表格固化最新可复现的 QCU 结果
