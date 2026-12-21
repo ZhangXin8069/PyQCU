@@ -90,6 +90,11 @@
   105→125–130 it、solve +0.5 s；L32 setup −3.3% 外层持平。L24 容差扫描无
   甜点（0.18→124 it/5.075 s、0.17→116 it/5.245 s、0.16→100 it/6.372 s、
   0.15→90 it/6.616 s）；保持默认 `SYMMETRIC=0/EVEN=0`、`nv-solve-atol 0.2`。
+- **负结果：contract 站点索引共享表缓存（2026-12-21，
+  `logs/v202612152206.txt` §74，已回退）**：tile 开头写 `__shared__ int
+  s_local_site[kTile]` 消除重复 decode；L24 contract −1.7%，但 L32 contract
+  +1.7%、setup +0.08 s（额外 syncthreads 代价超过除法节省）；contract 仍为
+  内存/同步瓶颈，不重复 hoist/共享表方向。
 - **subtract 的 shared-staging tile（2026-12-14，L32 实测）**：
   逐 run subtract 每次读 144 个 Clover 复数，528 次调用 ≈ 640 GB。
   批量摊销有两个坑：**调用重排无效**（`source` 是当前 run 的已填充

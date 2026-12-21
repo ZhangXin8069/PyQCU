@@ -1499,3 +1499,29 @@
 - 证据：`data/tmp/mg-nullsym-20261221/{l8_base,l8_sym,l24_base,l24_sym,
   l24_sym2,l24_sym3,l32_base,l32_sym,l24_sym_tol15,l24_sym_tol16,
   l24_sym_tol17,l24_sym_tol18}.json` 与对应 `slurm-*.log`。
+
+## 74. 负结果：contract 站点索引共享表缓存（2026-12-21）
+
+- 思路：fused contract kernel 原本每个 staging/transform 元素调用
+  `decode_site`（4 次运行时整数除/模）；候选在 tile 开头用 `<kTile` 线程
+  解码一次写入 `__shared__ int s_local_site[kTile]`，其余 staging/transform
+  直接读共享表，理论上去掉大量整数除法且不增加寄存器。临时副本编译库
+  sha256 `4ce7531d3c2100a04307968112753cb74e554a2b1f59f0cf2a4c491f80b0a09e`
+  （20,121,548 B，小于基线 20,223,344 B），以 LD_PRELOAD 做同节点 A/B
+  （`PYQCU_MG_STENCIL_PROF=1`）。
+- 作业 76264800（1 node c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:03:08；
+  全部 PASS、gate_events=0）：
+  - L24 base：110 it / 6.213e-10 / total 5.4871 s / stencil_s 1.3584 /
+    contract 0.536–0.540（4 rank）；
+  - L24 cand：109 it / 5.193e-10 / total 5.5479 s / stencil_s 1.3492 /
+    contract 0.529–0.532（约 −1.7%）；
+  - L32 base：142 it / 5.444e-10 / total 12.7857 s / stencil_s 3.7907 /
+    contract 1.770–1.776；
+  - L32 cand：134 it / 5.768e-10 / total 12.8687 s / stencil_s 3.8144 /
+    contract 1.796–1.808（约 +1.7%）。
+- 结论：L24 contract 小幅 −1.7%，但主目标 L32 contract +1.7% 且总 setup
+  +0.08 s；每 tile 额外 `__syncthreads()` 的代价超过整数 decode 节省，
+  contract 仍受内存/同步而非整数除法主导（与 §61 hoist 结论一致）。不采用，
+  头文件已回退，共享库仍为 `ba882939…`。
+- 证据：`data/tmp/mg-sitecache-20261221/{l24_base,l24_cand,l32_base,l32_cand}.json`
+  与 `slurm-76264800.log`。
