@@ -189,6 +189,12 @@ def test_kupl_group_solve_qcu_uses_persistent_workspace() -> None:
             adapter.gauge_compact, ce, co, cei, coi)
         assert status is None or int(status) == 0
         adapter._group_started = True
+        status = qcu.applyCloverMultigridPreconditionerQcu(
+            adapter._compact_out[0], adapter._compact_rhs[0],
+            adapter.runtime.set_ptrs, adapter.runtime.params)
+        assert status == 0
+        assert torch.isfinite(adapter._compact_out[0]).all()
+        adapter._compact_out.zero_()
         status = qcu.applyCloverMultigridGroupSolveQcu(
             adapter._compact_out, adapter._compact_rhs,
             adapter.runtime.set_ptrs, adapter.runtime.params)

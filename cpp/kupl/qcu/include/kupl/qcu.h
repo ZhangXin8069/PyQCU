@@ -222,6 +222,10 @@ KUPL_QCU_API int applyCloverMultigridPreconditionerInitQcu(
     long long _clover_oo_inv, long long _set_ptrs, long long _params);
 KUPL_QCU_API int applyCloverMultigridPreconditionerEndQcu(
     long long _set_ptrs, long long _params);
+KUPL_QCU_API int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
+                                                      long long _fermion_in,
+                                                      long long _set_ptrs,
+                                                      long long _params);
 KUPL_QCU_API int applyCloverMultigridMultiRhsQcu(
     long long _fermion_out_batch,
                                     long long _fermion_in_batch,

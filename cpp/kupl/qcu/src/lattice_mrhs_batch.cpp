@@ -1665,6 +1665,165 @@ template <typename Real> struct MrhsBatchWorkspace {
     set.set_iterations(max_iterations);
     (void)other;
   }
+
+  void apply_preconditioner_single(void *out_vec, const void *in_vec,
+                                   const void *gauge, const C *const *clover,
+                                   const C *const *inverse,
+                                   const long long *set_ptrs,
+                                   const int32_t *params) {
+    require_single_rank();
+    if (out_vec == nullptr || in_vec == nullptr || gauge == nullptr ||
+        clover == nullptr || inverse == nullptr || set_ptrs == nullptr ||
+        params == nullptr) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner: invalid arguments");
+    }
+    if (clover[0] == nullptr || clover[1] == nullptr ||
+        inverse[0] == nullptr || inverse[1] == nullptr) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner: null Clover term");
+    }
+    if (params[kMgNumLevel] != 2) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner supports two-level hierarchies only");
+    }
+    if (std::getenv("PYQCU_MG_COARSE_WARM") != nullptr &&
+        mrhs_env_truthy("PYQCU_MG_COARSE_WARM")) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner does not support warm coarse state");
+    }
+    if (mrhs_env_truthy("PYQCU_MG_ADAPTIVE_ACCEPT") ||
+        mrhs_env_truthy("PYQCU_MG_COARSE_PROJECT") ||
+        mrhs_env_truthy("PYQCU_MG_WARM_COARSE") ||
+        mrhs_env_truthy("PYQCU_MG_FINE64")) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner does not support this experiment env");
+    }
+    const int raw_mode = params[kMgUseOuterMode];
+    const bool zero_word = raw_mode == 0;
+    const int solver_mode =
+        zero_word
+            ? (kMgModeFgmres | kMgModeMrSmoother |
+               ((20 + 1) << kMgModeMuPostShift))
+            : raw_mode;
+    if (mg_kupl_rejected_mode_bits(solver_mode) != 0) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner rejects the outer-mode word");
+    }
+    if ((solver_mode & kMgModeCaGcr) != 0 ||
+        (solver_mode & kMgModeBicgstabL) != 0) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner supports FGMRES/MR only");
+    }
+    if ((solver_mode & kMgModeChebyshev) != 0) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner does not support Chebyshev smoothing");
+    }
+    const int mu_pre =
+        (zero_word && params[kMgMuPre] == 0)
+            ? 0
+            : mg_mu_pre_steps(params[kMgMuPre]);
+    const int packed_post =
+        (solver_mode >> kMgModeMuPostShift) & kMgModeMuPostMask;
+    int mu_post = 0;
+    if (packed_post > 0) {
+      mu_post = packed_post - 1;
+    } else {
+      const char *text = std::getenv("PYQCU_MG_MU_POST");
+      mu_post = text != nullptr ? std::atoi(text) : 0;
+    }
+    const int base = kMgLevel1E;
+    const int E = params[base + 0];
+    const int Xc = params[base + 1];
+    const int Yc = params[base + 2];
+    const int Zc = params[base + 3];
+    const int Tc = params[base + 4];
+    const int coarse_max_iter = params[base + 5];
+    const int level_type = params[base + 6];
+    if (level_type != params[kDataType]) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner does not support mixed coarse dtype");
+    }
+    if (E <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 ||
+        coarse_max_iter <= 0) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner has invalid coarse level params");
+    }
+    const auto &g = set.geometry_;
+    const int Xf = g.local[0];
+    const int Yf = g.local[1];
+    const int Zf = g.local[2];
+    const int Tf = g.local[3] / 2;
+    if ((g.local[3] & 1) != 0 || Xf % Xc != 0 || Yf % Yc != 0 ||
+        Zf % Zc != 0 || Tf % Tc != 0) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner coarse geometry does not divide fine");
+    }
+    const int parity = set.target_parity();
+    const int64_t vectors = g.parity_vectors;
+    const int64_t block = vectors;
+    const int64_t coarse_volume =
+        static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+    const int64_t coarse_block = static_cast<int64_t>(E) * coarse_volume;
+    const int64_t half_sites = g.half_sites;
+    if (vectors != static_cast<int64_t>(kVector) * half_sites) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner compact vector size mismatch");
+    }
+    const Real coarse_tol_configured =
+        set.real_parameter(kMgLevel1Atol);
+    const Real coarse_tol =
+        coarse_tol_configured > Real(0) ? coarse_tol_configured : Real(1e-3);
+    const C *lonv = reinterpret_cast<const C *>(set_ptrs[30]);
+    const C *hop_nn = reinterpret_cast<const C *>(set_ptrs[31]);
+    const C *hop_diag = reinterpret_cast<const C *>(set_ptrs[32]);
+    const C *sitting = reinterpret_cast<const C *>(set_ptrs[33]);
+    if (lonv == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
+        sitting == nullptr) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner coarse assets are incomplete");
+    }
+    ensure_gauge(gauge);
+    std::vector<C> scratch_a(static_cast<std::size_t>(block));
+    std::vector<C> scratch_b(static_cast<std::size_t>(block));
+    const C *in_ptr = static_cast<const C *>(in_vec);
+    C *out_ptr = static_cast<C *>(out_vec);
+    const auto apply_fine = [&](const C *in, C *out) {
+      apply_schur_batch(in, out, 1, parity, clover, inverse,
+                        scratch_a.data(), scratch_b.data());
+    };
+    const auto coarse_apply = [&](const C *in, C *out) {
+      coarse_dslash_batch(out, in, 1, E, Xc, Yc, Zc, Tc, sitting, hop_nn,
+                          hop_diag);
+    };
+    std::vector<C> p_r(static_cast<std::size_t>(block));
+    std::vector<C> p_v(static_cast<std::size_t>(block));
+    std::vector<C> p_corr(static_cast<std::size_t>(block));
+    std::vector<C> c_rhs(static_cast<std::size_t>(coarse_block));
+    std::vector<C> c_x(static_cast<std::size_t>(coarse_block));
+    std::fill(out_ptr, out_ptr + block, C(0));
+    std::copy(in_ptr, in_ptr + block, p_r.begin());
+    mr_smooth_batch(apply_fine, out_ptr, p_r.data(), 1, vectors, mu_pre);
+    restrict_batch(c_rhs.data(), p_r.data(), 1, E, kVector, Xf, Yf, Zf, Tf,
+                   Xc, Yc, Zc, Tc, lonv);
+    std::vector<Real> coarse_rel(1, coarse_tol);
+    std::vector<int> c_iters;
+    bicgstab_batch(coarse_apply, c_x.data(), c_rhs.data(), 1, coarse_block,
+                   coarse_rel, coarse_max_iter, c_iters);
+    prolong_batch(p_corr.data(), c_x.data(), 1, E, kVector, Xf, Yf, Zf, Tf,
+                  Xc, Yc, Zc, Tc, lonv);
+    for (int64_t i = 0; i < block; ++i) {
+      out_ptr[i] += p_corr[static_cast<std::size_t>(i)];
+    }
+    if (mu_post > 0) {
+      apply_fine(out_ptr, p_v.data());
+      for (int64_t i = 0; i < block; ++i) {
+        p_r[static_cast<std::size_t>(i)] =
+            in_ptr[i] - p_v[static_cast<std::size_t>(i)];
+      }
+      mr_smooth_batch(apply_fine, out_ptr, p_r.data(), 1, vectors, mu_post);
+    }
+  }
 };
 
 namespace {
@@ -1674,6 +1833,9 @@ struct MrhsMultigridJobBase {
   virtual void run(void *out_batch, const void *in_batch, int n_rhs,
                    int *iterations_out, double *relative_out,
                    const long long *set_ptrs, const int32_t *params) = 0;
+  virtual void run_preconditioner(void *out_vec, const void *in_vec,
+                                  const long long *set_ptrs,
+                                  const int32_t *params) = 0;
 };
 
 template <typename Real>
@@ -1705,6 +1867,14 @@ struct MrhsMultigridJob final : MrhsMultigridJobBase {
                                     iterations_out, relative_out, gauge,
                                     clover_storage, inverse_storage, set_ptrs,
                                     params);
+  }
+
+  void run_preconditioner(void *out_vec, const void *in_vec,
+                          const long long *set_ptrs,
+                          const int32_t *params) override {
+    workspace.apply_preconditioner_single(
+        out_vec, in_vec, gauge, clover_storage, inverse_storage, set_ptrs,
+        params);
   }
 };
 
@@ -1797,6 +1967,31 @@ int applyCloverMultigridMultiRhsQcu(long long _fermion_out_batch,
             reinterpret_cast<const void *>(_fermion_in_batch), n_rhs,
             reinterpret_cast<int *>(_iterations_out),
             reinterpret_cast<double *>(_relative_out),
+            reinterpret_cast<const long long *>(_set_ptrs), params);
+        return 0;
+      });
+}
+
+int applyCloverMultigridPreconditionerQcu(long long _fermion_out,
+                                          long long _fermion_in,
+                                          long long _set_ptrs,
+                                          long long _params) {
+  return kupl::qcu::api::status_guarded(
+      "CLOVER_MULTIGRID_PRECONDITIONER", [&] {
+        if (_fermion_out == 0 || _fermion_in == 0) {
+          throw std::runtime_error("invalid arguments");
+        }
+        const auto *params = kupl::qcu::api::params_pointer(_params);
+        const std::pair<long long, int> key{_set_ptrs,
+                                            params[kupl::qcu::kSetIndex]};
+        std::lock_guard<std::mutex> lock(kupl::qcu::g_mrhs_mg_mutex);
+        auto it = kupl::qcu::g_mrhs_jobs.find(key);
+        if (it == kupl::qcu::g_mrhs_jobs.end() || !it->second) {
+          return 2;
+        }
+        it->second->run_preconditioner(
+            reinterpret_cast<void *>(_fermion_out),
+            reinterpret_cast<const void *>(_fermion_in),
             reinterpret_cast<const long long *>(_set_ptrs), params);
         return 0;
       });

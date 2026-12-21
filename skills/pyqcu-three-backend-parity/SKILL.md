@@ -172,12 +172,11 @@ laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2
 
 - **要求（用户明确）**：Torch-qcu 与 KUPL-qcu 必须与 CUDA-qcu **完全同步且高性能**；
   L8/L16 快速测试只是快速迭代开发的正确性小门，不是最终验收状态。
-- **剩余未同步**：2 个 CUDA-only ABI（`applyCloverMultigridPreconditionerQcu`、
-  `applyMultigridBuildTransitionStencilQcu`）；
+- **剩余未同步**：1 个 CUDA-only ABI（`applyMultigridBuildTransitionStencilQcu`）；
   2026-12-22 已在 KUPL 实现 `applyMultigridPhysicalProlongQcu`／
   `applyMultigridPhysicalRestrictQcu`／`applyMultigridACoarseSolveQcu`／
-  `applyCloverMultigridGroupSolveQcu`（KUPL 46→50 符号，`check_abi.py` PASS 50/2，
-  `test_kupl_multigrid_a.py` 通过）；Torch 无原生融合 mrhs 内核
+  `applyCloverMultigridGroupSolveQcu`／`applyCloverMultigridPreconditionerQcu`
+  （KUPL 46→51 符号，`check_abi.py` PASS 51/1，`test_kupl_multigrid_a.py` 通过）；Torch 无原生融合 mrhs 内核
   （`native_multi_rhs_kernel=False`）且 MG setup 远慢（L16 init 344 s vs KUPL
   117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度；KUPL 4-rank MG coarse
   NaN（作业 76244735）待查；Torch/KUPL 缺生产级（L24/L32 48-src）对照。

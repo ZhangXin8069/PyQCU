@@ -102,6 +102,7 @@ _SIGNATURES = {
     "applyCloverBistabCgMultiRhsQcu": (_LL,) * 11 + (_I, _I),
     "applyCloverMultigridPreconditionerInitQcu": (_LL,) * 9,
     "applyCloverMultigridPreconditionerEndQcu": (_LL, _LL),
+    "applyCloverMultigridPreconditionerQcu": (_LL,) * 4,
     "applyCloverMultigridMultiRhsQcu": (_LL,) * 6 + (_I, _I),
     "applyCloverMultigridGroupSolveQcu": (_LL,) * 4,
     "verifyCloverMultigridQcu": (_LL,) * 9,
@@ -129,6 +130,7 @@ _STATUS_FUNCTIONS = {
     "applyCloverBistabCgMultiRhsQcu",
     "applyCloverMultigridPreconditionerInitQcu",
     "applyCloverMultigridPreconditionerEndQcu",
+    "applyCloverMultigridPreconditionerQcu",
     "applyCloverMultigridMultiRhsQcu",
     "applyCloverMultigridGroupSolveQcu",
     "verifyCloverMultigridQcu",
@@ -630,6 +632,14 @@ def _cpu_status_buffer(tensor, name: str, dtype_name: str) -> int:
     if str(tensor.dtype) != dtype_name:
         raise TypeError(f"KUPL {name} must have dtype {dtype_name}")
     return int(tensor.data_ptr())
+
+
+def applyCloverMultigridPreconditionerQcu(fermion_out, fermion_in,
+                                         set_ptrs, params) -> int:
+    """Apply one persistent KUPL fused Legacy-MG V-cycle (Schur vectors)."""
+    return int(_LIBRARY.applyCloverMultigridPreconditionerQcu(
+        _pointer(fermion_out), _pointer(fermion_in), _pointer(set_ptrs),
+        _pointer(params)))
 
 
 def applyCloverMultigridGroupSolveQcu(fermion_out, fermion_in, set_ptrs,
