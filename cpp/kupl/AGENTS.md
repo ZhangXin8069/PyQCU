@@ -9,12 +9,12 @@ HPCKit 中的 KUPL 并行库。
 | 路径 | 职责 |
 |---|---|
 | `qcu/include/kupl/` | 扁平 ABI、`LatticeSet`、几何、MPI halo、CPU 运行时与算法域声明 |
-| `qcu/src/apply_*.cpp` | 51 个 CUDA 兼容 C ABI 入口的薄适配层（2026-12-22 补齐 physical prolong/restrict 与 ACoarseSolve） |
+| `qcu/src/apply_*.cpp` | 52 个 CUDA 兼容 C ABI 入口的薄适配层（2026-12-22 补齐 physical prolong/restrict、ACoarseSolve、GroupSolve、PreconditionerQcu 与 transition stencil builder） |
 | `qcu/src/lattice_*.cpp` | Wilson/Clover、求解器、Laplacian、Gauss、multigrid 等数值实现 |
 | `qcu/src/backend.cpp` | `LatticeSet<Real>` 门面、参数校验、注册表与 scratch 所有权 |
 | `qcu/tests/` | C++ 正确性、失败路径、canonical layout 与 benchmark 测试 |
 | `qcu/CMakeLists.txt`、`qcu/make.sh` | native 库、测试与 benchmark 的构建入口 |
-| `qcu/qcu.map` | 仅导出 CUDA 兼容的 51 个 `*Qcu` 符号（known CUDA-only 1） |
+| `qcu/qcu.map` | 仅导出 CUDA 兼容的 52 个 `*Qcu` 符号（known CUDA-only 0） |
 | `qcu/libqcu.so` | 指向当前构建产物的稳定软链接，Python 与生产入口默认经此加载 |
 
 Python ctypes 绑定位于 `pyqcu/kupl/`，跨语言和分布式测试位于

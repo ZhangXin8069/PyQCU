@@ -570,7 +570,7 @@ BiCGStab/FGMRES and mixed-precision `mixed_bistabcg_batch`;
 `batch_kernel_granularity="batched_torch_operator_krylov"`) and recomputes a
 full-operator residual per source.  Standalone c128 Clover BiCGStab
 (`solver="bicgstab"`, `levels=1`) with `batch>1` uses
-`applyCloverBistabCgMultiRhsQcu` on CUDA and single-rank same-precision KUPL
+`applyCloverBistabCgMultiRhsQcu` on CUDA and KUPL
 (compact Clover, halo-overlapped/batched kernels and its own reported scope);
 mixed-precision/unsupported configurations keep per-source solves.  Per-source
 rows carry iteration counts and full-operator residuals, and

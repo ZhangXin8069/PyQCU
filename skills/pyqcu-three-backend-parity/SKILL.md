@@ -104,7 +104,7 @@ PyQCU 的三个执行层是同一物理库的三个实现：C++ CUDA/DCU
 | Legacy MG levels=1 | 已实测（L32 生产；c06r2n07 8³×16 c64 92 次/0.0613 s，独立 torch 参考残差 1.12e-6 PASS） | 已交叉验证（c128 解差 ~3e-8） | 已交叉验证 |
 | 逐层混合精度（粗层 c64） | 已实现并实测（`coarse-c64` + `PYQCU_MG_FINE64=1`；`mg_best c128` 默认自动开启，AC9R 见 `logs/v202612172050.txt`） | 已实现并实测（`--mixed-coarse` + `PYQCU_MG_FINE64=1`；NSLS L24 4-rank PASS，见 `pyqcu-kupl/references/l24-mg-success-20261218.md`） | 部分（full-field 可；parity 多层已修复（两层/三层实测）） |
 | 真混合精度（c128 外层 + c64 MG 预条件） | 已实现并实测（G9 细层 c64/coarse-c64 + G40 standalone mixed 支持多 rank；见 `pyqcu-cuda`、`pyqcu-multigrid`） | 已实现并实测（两段式已与 Torch 同输入交叉验证，6³×12 解差 1.07e-7；mixed-coarse/fine64 见 `pyqcu-kupl`） | 已实测 **1.17×/1.55×**（8³×16，配对中位数；固定 V-cycle 无收益，自适应 cycle 预条件） |
-| MRHS 批量 | CUDA c128 两层混合层级融合 `applyCloverMultigridMultiRhsQcu` / standalone `applyCloverBistabCgMultiRhsQcu`；其余配置逐源回退（2026-12-21 L8/L16 三端一致） | KUPL 单 rank 同精度原生融合 `applyCloverMultigridMultiRhsQcu`（两层 FGMRES/MR）与 `applyCloverBistabCgMultiRhsQcu`；其余逐源回退（2026-12-21 L8/L16 三端一致） | 根 `pyqcu.mrhs`：Torch full/parity/mixed/FGMRES + 批量 Torch 算子/Krylov（`native_multi_rhs_kernel=False`）；L8/L16 三端一致 |
+| MRHS 批量 | CUDA c128 两层混合层级融合 `applyCloverMultigridMultiRhsQcu` / standalone `applyCloverBistabCgMultiRhsQcu`；其余配置逐源回退（2026-12-21 L8/L16 三端一致） | KUPL 原生融合 `applyCloverMultigridMultiRhsQcu`（两层 FGMRES/MR，多 rank、混合粗层、fine64）与 `applyCloverBistabCgMultiRhsQcu`（多 rank）；4-rank 混合 L8 对比 CUDA 4.2e-7 PASS（2026-12-22，作业 76321374） | 根 `pyqcu.mrhs`：Torch full/parity/mixed/FGMRES + 批量 Torch 算子/Krylov（`native_multi_rhs_kernel=False`）；L8/L16 三端一致 |
 | mu_post 后平滑（bits 16..23） | 支持（CUDA apply_mg_prec） | 已实现（8³×16 c64 **~2.4×**，G15） | — |
 | MRHS 共享 setup | 未交叉验证（架构同构，待设备） | 已交叉验证（同 gauge/源、atol 1e-9，与 Torch 解差 3.5–4.5e-8；独立加速 1.86×） | 已交叉验证（真实 Dirac，4⁴×8 B=4 **1.84×**，逐位一致；多 rank 批量 G3 2-rank 1.35e-15） |
 | Strict MG | 单 rank 已实测；**多 rank 已实测**（c64 1/2/4 rank 真残差 6.53/6.76/6.00e-07、迭代 25/27/28；c128 2 rank 5.64e-07，2026-12-08） | 测试入口覆盖 1/2/4-rank 与 c64/c128（`pyqcu/testing/kupl/test_strict.py`，见 `pyqcu-kupl`） | 单 rank 已实测；staggered/KD 未实现 |
@@ -172,15 +172,13 @@ laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2
 
 - **要求（用户明确）**：Torch-qcu 与 KUPL-qcu 必须与 CUDA-qcu **完全同步且高性能**；
   L8/L16 快速测试只是快速迭代开发的正确性小门，不是最终验收状态。
-- **剩余未同步**：1 个 CUDA-only ABI（`applyMultigridBuildTransitionStencilQcu`）；
-  2026-12-22 已在 KUPL 实现 `applyMultigridPhysicalProlongQcu`／
-  `applyMultigridPhysicalRestrictQcu`／`applyMultigridACoarseSolveQcu`／
-  `applyCloverMultigridGroupSolveQcu`／`applyCloverMultigridPreconditionerQcu`
-  （KUPL 46→51 符号，`check_abi.py` PASS 51/1，`test_kupl_multigrid_a.py` 通过）；Torch 无原生融合 mrhs 内核
-  （`native_multi_rhs_kernel=False`）且 MG setup 远慢（L16 init 344 s vs KUPL
-  117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度；KUPL 4-rank MG L8/L16
-  探针 PASS（独立残差 6.86e-8/9.85e-8、gate0，作业 76318446/76320021；旧 coarse
-  NaN 76244735 未复现）；Torch/KUPL 缺生产级（L24/L32 48-src）对照。
+- **剩余未同步（2026-12-22 05:10 决议后）**：KUPL ABI 已 **52/52 全对等**
+  （`applyMultigridBuildTransitionStencilQcu` 已实现，`check_abi.py` PASS 52/0；
+  KUPL 融合 mrhs 已支持多 rank、c128/c64 混合粗层与 fine64 镜像，4-rank L8
+  对比 CUDA 解差 4.2e-7、Preconditioner/GroupSolve 独立残差 4.23e-8，作业
+  76321274/76321374/76321418）；Torch 融合内核实现与 AC9R 生产级实测暂缓；
+  Torch 仍无原生融合 mrhs 内核（`native_multi_rhs_kernel=False`）且 MG setup 远慢
+  （L16 init 344 s vs KUPL 117 s vs CUDA 3.8 s）；L8/L16 仅快速迭代门。
 - **L32 4-rank 生产（0.4.0，2026-12-22）**：默认 MG solve 187.456 s、best-MG
   （`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG
   `--mrhs 1` invert 697.550 s；CPU 对照全 PASS（`logs/v20261222.txt` §2.6/§11）。

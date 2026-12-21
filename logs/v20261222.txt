@@ -21,7 +21,7 @@
 |---|---|---|---|
 | A | NVIDIA GPU 上 CUDA 后端构建失败 | **DONE**（2026-12-22，0.4.1） | §9：`multigrid_quda_setup.h` 四个 float 舍入 helper 以 `__AMDGCN__ || __HIP_PLATFORM_AMD__` 限定 DTK asm，NVIDIA 走 `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`；DTK 重编 sha 仍 `54e5f81d…`（逐字节不变）、quick 30/30 PASS（作业 76317932）；真实 NVIDIA 主机确认待用户侧 |
 | B | L32 生产 4-rank 实测 | **DONE**（2026-12-22，§2.6） | §10：4 个作业（76313192 / 76313685 / 76314347 / 76314875）完成默认 MG、best-MG、混合精度 BiCGStab 与同档 tuned QUDA；solve：best-MG 166.915 s（vs QUDA 697.550 s 4.18×）、默认 MG 187.456 s（3.72×）、混合精度 475.194 s（1.47×）；CPU 对照全 PASS |
-| C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | **IN PROGRESS**（§11/§14） | §11：小修 2 项完成；KUPL 已实现 physical prolong/restrict、ACoarseSolve、GroupSolve、PreconditionerQcu（51 符号 / CUDA-only 1）；KUPL 4-rank MG L8/L16 探针 PASS（res 6.86e-8 / 9.85e-8、gate0）；剩余 1 个 CUDA-only ABI（BuildTransitionStencil）、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、Torch/KUPL 生产级对照；大阻塞 C-B1–C-B4 待开发者决议；L8/L16 仅快速迭代门 |
+| C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | **IN PROGRESS / 大幅完成**（§11/§14/§15） | §15：KUPL ABI **52/0 全对等**（含 tagged transition stencil builder，跨端对照 PASS）；KUPL 融合 mrhs 支持**多 rank、c128/c64 混合粗层、fine64 镜像**（4-rank 对比 CUDA 解差 4.2e-7；Preconditioner/GroupSolve 4-rank 独立残差 4.23e-8）；4-rank MG L8/L16 探针 PASS。2026-12-22 05:10 决议：Torch 融合内核实现与 AC9R 生产级实测暂缓；C-B4 NVIDIA 侧确认仍待外部环境；L8/L16 仅快速迭代门 |
 | D | 文档 / 日志 / 代码注释 / skills 最新同步 | **DONE**（2026-12-22，§12） | docs 0.4.0 NVIDIA 构建表述与已知限制、install/mrhs 说明已修正；skills 6 处过时数据/缺口已更新（46/6、0.4.0 门禁、NVIDIA gap、同步缺口）；第一方代码 CJK 注释扫描 0 命中；审计门禁全 PASS |
 
 ### 当前任务链（2026-12-22 用户定义）
@@ -54,8 +54,9 @@
   KUPL 新增 `applyMultigridPhysicalProlongQcu` / `applyMultigridPhysicalRestrictQcu`
   / `applyMultigridACoarseSolveQcu` / `applyCloverMultigridGroupSolveQcu` /
   `applyCloverMultigridPreconditionerQcu`（51 声明 / known CUDA-only 1，新测试 16 passed）。
-- **C 下一步**：剩余 1 个 CUDA-only ABI（`BuildTransitionStencil` 工作量大）；
-  Torch 原生融合/性能与生产级 L24/L32 对照；阻塞 C-B1–C-B4 待开发者决议。
+- **C 下一步**：CUDA-only ABI 已清零（52/0），transition builder 已跨端验证；
+  KUPL 融合 mrhs 已支持多 rank/混合粗层/fine64；Torch 融合内核与 AC9R 生产级
+  实测按 2026-12-22 05:10 决议暂缓；C-B4 NVIDIA 侧确认待外部环境。
 - **结束检查**：`squeue -u $USER` 为空；每轮提交跑 form/docs 审计与 large-file gate。
 
 ## 1. 阶段目标与范围
@@ -992,3 +993,83 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
   `gitlab.itp.ac.cn` 端口 22/443 持续超时（04:53 复查 `git push origin main` 仍
   SSH 超时），待网络恢复后补推全部领先提交（19 个，含自动时间戳快照提交）并核对三端 hash。
   `squeue -u $USER` 为空。
+
+## 15. 2026-12-22 05:10 决议后：KUPL 融合内核/多 rank/transition 同步实现
+
+依据用户 2026-12-22 05:10 决议（§11.4 顶部）：Torch 融合内核实现暂缓、AC9R
+Torch/KUPL 生产级实测暂缓、GitLab/Gitee 一端畅通即可（Gitee 已同步）、KUPL 必须
+与 CUDA 融合内核逐一对等实现、硬件特性分歧取更高性能实现、多 rank 完全实现是
+刚需。本轮完成：
+
+### 15.1 KUPL 多 rank 融合 mrhs（同精度 + c128/c64 混合粗层 + fine64）
+
+- 实现：
+  - `cpp/kupl/qcu/src/lattice_mrhs_batch.cpp`：`MrhsBatchWorkspace` 的 batch
+    dot/norm 全部走 MPI 全局归约；`dslash_batch` 多 rank 走
+    `LatticeSet::bare_dslash`；`coarse_dslash_batch` 多 rank 走
+    `LatticeSet::multigrid_coarse_dslash_wide`；FGMRES 投影加入全局归约；移除
+    standalone/MG/preconditioner 融合入口的 `require_single_rank` 限制。
+  - 混合精度支持：`configure_mixed` 依据 `_MG_LEVEL1_DATA_TYPE_=c64` 建立 c64
+    镜像 `LatticeSet<float>`/批量 workspace，`mixed_restrict_batch`/
+    `mixed_prolong_batch` 按 c64 基转换舍入；`mixed_vcycle_batch` 串联 c128
+    fine MR/残差、c64 粗层 BiCGStab（`c64` workspace 的多 rank 粗层 dslash）与
+    可选 `PYQCU_MG_FINE64=1` c64 fine 平滑镜像；`solve_multigrid_batch`/
+    `apply_preconditioner_single` 均接入混合分支。
+  - `pyqcu/_mrhs.py`：KUPL 启用 `coarse_c64` 资产构建与槽 48–52 登记
+    （c64 runtime 持久生命周期，close 时 `applyEndQcu` 并清槽），融合路径支持
+    多 rank/混合粗层/fine64；`cpp/kupl/qcu/src/lattice_clover_multigrid.cpp`
+    的混合层级改为读取 c64 null basis（与 CUDA 混合资产布局一致）；同步更新
+    `pyqcu/testing/simple/kupl_mixed_mg.py` 槽 30 安装 c64 null basis。
+- 实测（全部 1 节点，Slurm `--gres=dcu:4`/4 tasks/1 CPU，KUPL 实际只跑 CPU）：
+  - **L8 4-rank 同精度融合 vs 回退**（作业 **76320754**，Elapsed **00:00:46**，
+    grid `2 2 1 1`，2 源，`data/tmp/quick-release-041/c_kupl_4rank_fused_mrhs.py`）：
+    MG 融合/回退解差 **7.10e-8 / 5.56e-8**，融合残差 4.23e-8/4.12e-8（iter 3）；
+    standalone 解差 3.25e-7 / 0.0，融合残差 4.54e-8/6.48e-8（iter 28）；
+    `native_multi_rhs_kernel=True`，PASS。
+  - **L8 4-rank 混合粗层 + fine64 融合 vs 回退**（作业 **76321274**，Elapsed
+    **00:01:00**，grid `2 2 1 1`，`KUPL_MIXED` 探针
+    `c_kupl_4rank_mixed_probe.py`）：fine64=False 解差 7.06e-8/5.67e-8、融合残差
+    4.23e-8/4.12e-8；fine64=True 解差 7.06e-8/5.68e-8、融合残差
+    4.23e-8/4.12e-8（均 iter 3、converged）；PASS。
+  - **L8 4-rank 混合+fine64 跨端对照 KUPL vs CUDA**（作业 **76321374**，Elapsed
+    **00:00:46**，grid `2 1 1 2`（CUDA 融合多 rank 要求 grid_t>1），
+    `c_cross_mixed_4rank.py`）：fine64=False 解差 **4.17e-7 / 4.21e-7**，KUPL
+    残差 5.42e-8/5.10e-8（iter 3）、CUDA 残差 1.26e-7/1.18e-7（iter 4）；
+    fine64=True 解差 **4.17e-7 / 4.21e-7**，KUPL 残差 5.42e-8/5.10e-8、CUDA
+    残差 1.26e-7/1.18e-7；两端 `native_multi_rhs_kernel=True`、均 converged，PASS。
+  - **L8 4-rank 持久 PreconditionerQcu / GroupSolveQcu（混合+fine64）**（作业
+    **76321418**，Elapsed **00:00:38**，`c_kupl_4rank_group_mixed.py`）：
+    fine64=False/True 两模式 `PreconditionerQcu` 返回 0、输出有限（范数
+    ~114–116），`GroupSolveQcu` 返回 0，`verify_solution` 独立残差
+    **4.2336e-8**、converged，PASS。
+
+### 15.2 KUPL tagged transition stencil ABI（CUDA 最后 1 个 CUDA-only ABI）
+
+- 新增 `cpp/kupl/qcu/src/apply_multigrid_transition.cpp`：纯 CPU 逐一对等移植
+  CUDA `applyMultigridBuildTransitionStencilQcu`（同一确定性 RNG tags、33-run
+  tagged fill、parent 宽 33-stencil 应用、中心块 contraction、宿主 Cholesky
+  33-shift 拟合与输出 tensor 顺序；返回码 1/7/8/2 与 CUDA 对齐），CMake 加入构建；
+  `cpp/kupl/qcu/include/kupl/qcu.h` 与 `pyqcu/kupl/qcu.py` 增加 ABI/包装/状态函数。
+- ABI 门：`check_abi.py` PASS **52 CUDA-compatible declarations，known CUDA-only 0**；
+  `pyqcu/test/kupl_qcu.py`/`test_kupl_python.py` 计数同步 52/0；
+  `test_kupl_multigrid_a.py` 新增 Galerkin 投影测试（5 passed）。
+- 跨端数值对照（作业 **76320909**，c06r2n07，1 node/1 task/4 CPU/1 DCU，Elapsed
+  **00:00:10**，`data/tmp/quick-release-041/c_cross_transition.py`）：
+  c128 两配置 sit/nn/dg rel = **4.73e-16/1.52e-14/2.93e-14** 与
+  **3.20e-16/3.53e-16/2.32e-14**；c64 = **6.85e-8/3.17e-6/6.16e-6** 与
+  **6.98e-8/8.16e-8/5.40e-6**，全部 PASS（阈值 c128 2e-12、c64 2e-5）。
+- 快速门回归（作业 **76321617**，c06r2n07，1 node/1 task/4 CPU/1 DCU，Elapsed
+  **00:03:48**，MaxRSS 2,821,008 K）：`python -m pyqcu.test --quick` **30/30 PASS，
+  0 FAIL，0 SKIP**（188.91 s）；docs examples ok=54 skipped=6 failed=0；库 SHA256
+  KUPL `e6dfa28363c322659a9607292845c4df8e4734b8ce2ad0cb60994f31de41e785`、CUDA
+  `54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb`；日志
+  `data/tmp/slurm/quick-kupl52-76321617.log`。
+- 本地回归：`pytest test_kupl_multigrid_a.py test_kupl_python.py
+  test_mrhs_batch_backends.py` **21 passed**（16.24 s）；`check_abi.py` PASS 52/0；
+  `audit-docs-skills.py` PASS docs=77 skills=47；form 审计 PASS（47 技能，豁免 33）。
+- 文档/skills/根与子目录规则同步：KUPL ABI 计数统一为 **52/0**（`AGENTS.md`、
+  `docs/{en,zh}/overview.md`、`docs/mrhs_shared_setup.md`、`docs/{en,zh}/
+  {solvers,usage,production}.md`、`cpp/kupl/**/AGENTS.md`、`cpp/kupl/qcu/README.md`、
+  `pyqcu/kupl/AGENTS.md`、`skills/pyqcu-{kupl,multigrid,three-backend-parity,
+  cpp-qcu-python,solver,cuda,env-nsls}/**`、`skills/AGENTS.md`），并更新融合
+  mrhs 多 rank/混合粗层/fine64 状态说明。

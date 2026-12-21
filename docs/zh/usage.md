@@ -267,11 +267,11 @@ mpirun -np 4 python docs/en/guide/production.py \
 BiCGStab（批量点积/向量、宽 stencil dslash 与每方向一次粗 halo 交换）；
 `last_report` 记录
 `native_multi_rhs_kernel=True`、`batch_kernel_granularity="fused_multi_rhs_kernel"`、
-`native_multi_rhs_scope` 与 `native_rhs_tile`。KUPL 单 rank 同精度两层 FGMRES/MR
-配置同样走原生融合
+`native_multi_rhs_scope` 与 `native_rhs_tile`。KUPL 两层 FGMRES/MR 配置
+（单 rank 或多 rank、同精度或 c128/c64 混合粗层、可选 fine64）同样走原生融合
 `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridMultiRhsQcu` /
 `applyCloverMultigridPreconditionerEndQcu`（`native_multi_rhs_kernel=True`）；非
-FGMRES/MR、混精、`fine64`/实验开关、多 rank 等不支持配置（或
+FGMRES/MR、未混合粗层的 `fine64`、实验开关等不支持配置（或
 `PYQCU_MRHS_FUSED=0`）保持逐源持久组路径
 （CUDA `applyCloverMultigridGroupSolveQcu`，KUPL `applyCloverMultigridQcu`，单
 RHS，`native_multi_rhs_kernel=False`）。Torch `batch>1` 使用批量 Torch 算子/
@@ -279,7 +279,7 @@ Krylov（full/parity Legacy-MG 的 BiCGStab/FGMRES 与混合精度
 `mixed_bistabcg_batch`，`fused_multi_rhs_kernel=True`、
 `native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）。
 standalone c128 Clover BiCGStab（`solver="bicgstab"`，`levels=1`）在 CUDA/KUPL
-单 rank 同精度 `batch>1` 时走 `applyCloverBistabCgMultiRhsQcu` 融合路径（CUDA scope
+`batch>1` 时走 `applyCloverBistabCgMultiRhsQcu` 融合路径（CUDA scope
 前缀 `standalone_clover_bicgstab_evenpc_fused_`；KUPL `kupl_standalone_clover_bicgstab_fused_`），混合/不支持配置
 保留逐源路径。
 原生 MG 每源 `last_report` 包含 `iterations`、`relative_residual`

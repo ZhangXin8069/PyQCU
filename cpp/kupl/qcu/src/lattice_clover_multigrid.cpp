@@ -1137,11 +1137,12 @@ private:
     const int64_t count = static_cast<int64_t>(levels_[1].E) *
                           static_cast<int64_t>(levels_[0].E) * fine_volume;
     mixed_null64_.resize(static_cast<std::size_t>(count));
-    const Complex<Real> *source = levels_[0].null_vectors;
+    // Mixed hierarchies store the coarse null basis in the child (c64)
+    // precision, matching the CUDA mixed layout and pyqcu.mrhs assets.
+    const Complex<float> *source =
+        reinterpret_cast<const Complex<float> *>(levels_[0].null_vectors);
     for (int64_t i = 0; i < count; ++i) {
-      mixed_null64_[static_cast<std::size_t>(i)] = Complex<float>(
-          static_cast<float>(source[i].real()),
-          static_cast<float>(source[i].imag()));
+      mixed_null64_[static_cast<std::size_t>(i)] = source[i];
     }
   }
   void setup_mixed_null64_dispatch(std::false_type) {}

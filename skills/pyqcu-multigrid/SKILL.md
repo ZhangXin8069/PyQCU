@@ -13,12 +13,12 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
 - CUDA 支持 2–4 层；多 rank（`prod(grid)>1`）先分布式构造 null vectors，再以
   全局 tagged Galerkin patch（`PYQCU_MG_QUDA_SETUP=1`，`batch_size=1` 控制 16GB
   显存）构建 stencil 并切出各 rank 本地 coarse slab；L8/4-rank c128 小格相对
-  levels=1 高精度参考 `3.69e-7` PASS。KUPL 支持单 rank 2 层；KUPL 多 rank
-  原生 MG 仍 fail-closed（需走 testing 的分布式 patch builder）。
+  levels=1 高精度参考 `3.69e-7` PASS。KUPL 支持 2 层并支持多 rank 原生 MG（L8/L16 4-rank 探针 PASS，
+  独立残差 6.86e-8/9.85e-8）；融合批量支持多 rank、混合粗层与 fine64。
 - `restart>0`、`dof[0]=12`；`mixed_precision=True` 不适用于原生 MG；`outer`
   映射到 `_MG_USE_OUTER_MODE_`（默认 FGMRES+MR+post20，`mu_pre=0` 编码为 -1）。
 - `mrhs_batch>1`：CUDA c128 两层混合层级走融合多右端 `applyCloverMultigridMultiRhsQcu`；
-  KUPL 单 rank 同精度两层 FGMRES/MR 走融合 `applyCloverMultigridPreconditionerInitQcu` /
+  KUPL 两层 FGMRES/MR（多 rank、混合粗层、fine64）走融合 `applyCloverMultigridPreconditionerInitQcu` /
   `applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`
   （`native_multi_rhs_kernel=True`）；Torch 走批量 Torch 算子/Krylov
   （`native_multi_rhs_kernel=False`、`batch_kernel_granularity="batched_torch_operator_krylov"`）。
@@ -34,7 +34,7 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
   `pyquda.init(enable_tuning=True)` + 持久 tunecache + warmup，不再使用 no-MG/固定
   旧 geo-block 配置。
 
-> **同步缺口与 L32 4-rank 生产（2026-12-22）**：Torch/KUPL 需与 CUDA 完全同步且高性能（L8/L16 仅快速迭代门）：1 个 CUDA-only ABI 缺失（KUPL 2026-12-22 已实现物理 prolong/restrict、`ACoarseSolve`、`GroupSolveQcu` 与 `PreconditionerQcu`，KUPL 51 符号；剩余 `BuildTransitionStencil`）；Torch 无原生融合 mrhs（`native_multi_rhs_kernel=False`）且 MG setup 慢（L16 init 344 s vs KUPL 117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度、4-rank MG L8/L16 探针 PASS（独立残差 6.86e-8/9.85e-8、gate0，作业 76318446/76320021；旧 coarse NaN 76244735 未复现）。0.4.0 L32 4-rank 生产实测（48 src）：默认 MG solve 187.456 s、best-MG（`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG `--mrhs 1` invert 697.550 s；详见 `logs/v20261222.txt` §2.6/§11。
+> **同步状态与 L32 4-rank 生产（2026-12-22）**：KUPL ABI 已 52/52 全对等（含 tagged transition stencil builder，CUDA-only 0）；KUPL 融合 mrhs 支持多 rank、c128/c64 混合粗层与 fine64 镜像（4-rank L8 与 CUDA 解差 4.2e-7，作业 76321374；Preconditioner/GroupSolve 4-rank 独立残差 4.23e-8），4-rank MG L8/L16 探针 PASS（6.86e-8/9.85e-8，旧 coarse NaN 未复现）。Torch 融合内核与 AC9R 生产级实测经 2026-12-22 05:10 决议暂缓；Torch 无原生融合 mrhs（`native_multi_rhs_kernel=False`）且 MG setup 慢（L16 init 344 s vs KUPL 117 s vs CUDA 3.8 s）。0.4.0 L32 4-rank 生产实测（48 src）：默认 MG solve 187.456 s、best-MG（`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG `--mrhs 1` invert 697.550 s；详见 `logs/v20261222.txt` §2.6/§11。
 
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 

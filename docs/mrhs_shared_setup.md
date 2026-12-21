@@ -82,16 +82,18 @@ kept only as the setup/object-reuse baseline.
 `batch_grouping="shared_qcu_session_per_group"`); on CUDA it initializes one
 persistent `LatticeCloverMultigrid` object per group
 (`applyCloverMultigridPreconditionerInitQcu`) and releases it at group end
-(`applyCloverMultigridPreconditionerEndQcu`).  On KUPL single-rank
-same-precision configurations with the fused entries available, the group
-uses native `applyCloverMultigridPreconditionerInitQcu` /
+(`applyCloverMultigridPreconditionerEndQcu`).  On KUPL configurations with the
+fused entries available (single- or multi-rank, same precision or c128/c64
+mixed coarse with optional fine64 mirror), the group uses native
+`applyCloverMultigridPreconditionerInitQcu` /
 `applyCloverMultigridMultiRhsQcu` / `applyCloverMultigridPreconditionerEndQcu`
-(MG) or `applyCloverBistabCgMultiRhsQcu` (standalone).  Unsupported KUPL
-configurations (multi-rank, mixed precision, fine64/experimental flags,
-non-FGMRES/MR MG outer modes, warm-start, CA-GCR/BiCGStabL/Chebyshev, cold
-start only for standalone) and unsupported CUDA configurations keep the
-honest persistent per-source group path (`applyCloverMultigridGroupSolveQcu` /
-`applyCloverMultigridQcu`, `native_multi_rhs_kernel=False`).
+(MG) or `applyCloverBistabCgMultiRhsQcu` (standalone, same precision, single-
+or multi-rank).  Unsupported KUPL configurations (fine64 without mixed coarse,
+experimental flags, non-FGMRES/MR MG outer modes, warm-start,
+CA-GCR/BiCGStabL/Chebyshev, cold start only for standalone) and unsupported
+CUDA configurations keep the honest persistent per-source group path
+(`applyCloverMultigridGroupSolveQcu` / `applyCloverMultigridQcu`,
+`native_multi_rhs_kernel=False`).
 
 **Torch batched path (2026-12-21)**: `LegacyMultigrid.solve_batch` (Torch,
 non-mixed) and `_TorchMixedMrhsAdapter.solve_batch` (mixed precision) process a
@@ -413,10 +415,12 @@ Wilson-Clover operator `I + T - (kappa/u_0)·hopping` on `[S=4,C=3,x,y,z,t]`.
 - `backend="kupl"`: requires CPU tensors and even local extents; calls the
   KUPL `applyCloverDiracQcu` C ABI wrapper, which is a thin adapter around the
   existing `LatticeSet::clover_full_apply` (no new kernel).  The wrapper adds
-  one CUDA-compatible name to KUPL (51 symbols total after the 2026-12-21
+  one CUDA-compatible name to KUPL (52 symbols total after the 2026-12-21
   fused multi-RHS batch entries and the 2026-12-22 physical A-version
-  prolong/restrict, coarse A-solve, group solve, and persistent V-cycle;
-  1 CUDA-only remains, the tagged transition stencil builder).
+  prolong/restrict, coarse A-solve, group solve, persistent V-cycle, and
+  tagged transition stencil builder; full CUDA ABI parity, 0 CUDA-only).
+  The KUPL fused multi-RHS kernels also support multi-rank execution,
+  c128/c64 mixed coarse hierarchies, and the fine64 mirror.
 - Native backends assume `u_0 == 1`; a non-unit `u_0` fails closed.
 
 ### `pyqcu.laplace_matvec` — three-backend 3D gauge-covariant Laplacian

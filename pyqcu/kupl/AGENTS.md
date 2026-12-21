@@ -4,7 +4,7 @@
 
 - `qcu.py` 通过 `RTLD_LOCAL` 加载 `PYQCU_KUPL_LIB` 或
   `cpp/kupl/qcu/libqcu.so` 稳定软链接，避免与 CUDA `libqcu.so` 符号冲突；
-  51 个 CUDA QCU ABI 名称（CUDA 侧 52 个减去 3 个 CUDA-only 入口）均有 Python 包装和
+  52 个 CUDA QCU ABI 名称（与 CUDA 侧 52 个一致，无 CUDA-only 入口）均有 Python 包装和
   CPU 实现（含 `applyStoutSmearQcu`、复用现有 `LatticeSet::clover_full_apply`
   的薄封装 `applyCloverDiracQcu`，以及 2026-12-21 补齐的融合批量入口
   `applyCloverBistabCgMultiRhsQcu`、`applyCloverMultigridPreconditionerInitQcu`、

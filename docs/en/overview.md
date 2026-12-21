@@ -31,9 +31,10 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   parity gaps remain tracked for the next stage.
 * **Post-0.4.1 development snapshot (unreleased, main branch)**: KUPL adds
   physical prolong/restrict, A coarse solve, `GroupSolveQcu`, and the
-  persistent `PreconditionerQcu` (51 KUPL declarations / 1 CUDA-only entry
-  left, `applyMultigridBuildTransitionStencilQcu`; CUDA-vs-KUPL numerical
-  cross-check PASS) and fixes KUPL MG iteration read-back.  The formal release
+  persistent `PreconditionerQcu` (52 KUPL declarations / 0 CUDA-only entries; tagged transition stencil
+  builder and CUDA-vs-KUPL numerical cross-check PASS; fused multi-RHS
+  supports multi-rank, c128/c64 mixed coarse, and fine64) and fixes KUPL MG
+  iteration read-back.  The formal release
   remains PyPI 0.4.1 (46/6).
 
 ## What's new in 0.4.0
@@ -71,12 +72,11 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   to compile because `multigrid_quda_setup.h` uses DTK/AMDGPU inline asm
   (`v_fma_f32` with the `"v"` constraint), so `pip install` falls back to a
   KUPL-only wheel.  Torch and KUPL are not yet fully at parity with CUDA:
-  six CUDA-only ABI entries at 0.4.0 (one on the current tree), Torch has no
-  native fused multi-RHS kernels and slow MG setup, and KUPL fused mrhs is
-  single-rank same-precision only (the L32 4-rank production test arms are
+  six CUDA-only ABI entries at 0.4.0 (none on the current tree), Torch has no
+  native fused multi-RHS kernels and slow MG setup, and KUPL fused mrhs supports multi-rank, mixed coarse, and fine64 (the L32 4-rank production test arms are
   recorded in the 2026-12-22 task book).
 * **Validation**: quick port 30/30 PASS, docs examples 54 ok / 6 skipped /
-  0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only; 51/1 on the
+  0 failed, KUPL/CUDA ABI gate 46 exports (6 known CUDA-only; 52/0 on the
   current tree), L8/L16
   three-backend parity, and L24 2-DCU / L32 4-DCU production measurements
   (default MG, best-MG, mixed-precision BiCGStab, tuned QUDA reference) with
@@ -132,7 +132,7 @@ libraries; `python -m pyqcu --json` reports whether each was found.
   `LatticeSet::clover_full_apply`, no new kernel); 2026-12-21 added fused batch
   `applyCloverBistabCgMultiRhsQcu`, `applyCloverMultigridPreconditionerInitQcu`/
   `EndQcu`, and `applyCloverMultigridMultiRhsQcu`; 46 CUDA-compatible
-  symbols and 6 CUDA-only at that time (51/1 on the 2026-12-22 tree).
+  symbols and 6 CUDA-only at that time (52/0 on the 2026-12-22 tree).
 
 ## What's new in 0.2.0
 
@@ -206,7 +206,7 @@ between `init()` and `end()`.
 
 | Shortcut | Purpose |
 |---|---|
-| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity with batched Torch operator/Krylov; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`; CUDA two-level mixed fused multi-RHS entries and KUPL single-rank native fused batch entries, with honest per-source fallback otherwise) |
+| `pyqcu.mrhs` / `pyqcu.dirac_mrhs` | shared-setup multi-RHS Legacy multigrid solve (`torch` full/parity with batched Torch operator/Krylov; native `levels=1` standalone Clover BiCGStab; `outer="bicgstab"|"ca-gcr"|"fgmres"`; `mixed_precision=True`; CUDA/KUPL fused multi-RHS entries (multi-rank, mixed coarse, fine64), with honest per-source fallback otherwise) |
 | `pyqcu.matvec` / `pyqcu.dirac_matvec` | full Wilson-Clover dslash, `backend="torch"|"kupl"|"cuda"` |
 | `pyqcu.laplace_matvec` | 3D gauge-covariant Laplacian, three backends |
 | `pyqcu.laplace_eigen` | multi-batch 3D Laplacian eigenpairs, three backends |

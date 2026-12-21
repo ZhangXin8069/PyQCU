@@ -96,14 +96,19 @@ def _build_c64_coarse(gauge_qdp, lat, args):
 
 def _install_mixed_slots(params_view, set_ptrs_view, coarse64):
     """Point the c128 tables at the registered c64 coarse hierarchy."""
-    # Keep the converted stencils alive on the handle: an ascontiguousarray
+    # Keep the converted assets alive on the handle: an ascontiguousarray
     # copy would otherwise be freed at return while set_ptrs still points at it.
+    # The mixed hierarchy uses the c64 child-precision null basis (matching the
+    # CUDA mixed layout), so slot 30 is replaced with the c64 basis too.
+    null_vectors = np.ascontiguousarray(coarse64.assets[0][0])
     hop_nn = np.ascontiguousarray(coarse64.assets[1][0])
     hop_diag = np.ascontiguousarray(coarse64.assets[2][0])
     sitting = np.ascontiguousarray(coarse64.assets[3][0])
+    coarse64.null_vectors = null_vectors
     coarse64.hop_nn = hop_nn
     coarse64.hop_diag = hop_diag
     coarse64.sitting = sitting
+    set_ptrs_view[30] = int(null_vectors.ctypes.data)
     params_view[kd._MG_LEVEL1_DATA_TYPE_] = kd._LAT_C64_
     set_ptrs_view[kd._SET_PTRS_COARSE64_SET_PTRS_] = int(
         coarse64.set_ptrs_t.data_ptr())

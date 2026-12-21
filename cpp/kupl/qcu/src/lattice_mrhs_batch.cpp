@@ -187,8 +187,141 @@ template <typename Real> struct MrhsBatchWorkspace {
   Set &set;
 
   explicit MrhsBatchWorkspace(Set &lattice_set) : set(lattice_set) {}
+  MrhsBatchWorkspace(const MrhsBatchWorkspace &) = delete;
+  MrhsBatchWorkspace &operator=(const MrhsBatchWorkspace &) = delete;
+  ~MrhsBatchWorkspace() {
+    if constexpr (std::is_same_v<Real, double>) {
+      delete c64_ws_;
+      delete c64_set_;
+    }
+  }
 
   bool multi_rank() const { return set.geometry_.size > 1; }
+
+  // Mixed-precision (c128 fine + c64 coarse) hierarchy state.  Only the
+  // double specialization carries a live c64 mirror set; the c64 batch
+  // workspace reuses the same multi-rank reductions and coarse dslash path.
+  bool mixed_enabled_ = false;
+  bool fine64_enabled_ = false;
+  LatticeSet<float> *c64_set_ = nullptr;
+  MrhsBatchWorkspace<float> *c64_ws_ = nullptr;
+  const Complex<float> *mixed_null64_ = nullptr;
+  const Complex<float> *mixed_sit64_ = nullptr;
+  const Complex<float> *mixed_hnn64_ = nullptr;
+  const Complex<float> *mixed_hdg64_ = nullptr;
+  std::vector<Complex<float>> fine64_gauge_storage_;
+  std::array<std::vector<Complex<float>>, 2> fine64_clover_storage_;
+  std::array<std::vector<Complex<float>>, 2> fine64_inverse_storage_;
+  std::array<const Complex<float> *, 2> fine64_clover_{{nullptr, nullptr}};
+  std::array<const Complex<float> *, 2> fine64_inverse_{{nullptr, nullptr}};
+
+  void configure_mixed(const int32_t *params, const long long *set_ptrs_table,
+                       const void *gauge, const void *clover_even,
+                       const void *clover_odd, const void *clover_even_inv,
+                       const void *clover_odd_inv) {
+    if constexpr (!std::is_same_v<Real, double>) {
+      (void)params;
+      (void)set_ptrs_table;
+      (void)gauge;
+      (void)clover_even;
+      (void)clover_odd;
+      (void)clover_even_inv;
+      (void)clover_odd_inv;
+      return;
+    } else {
+      if (params == nullptr || set_ptrs_table == nullptr) {
+        throw std::runtime_error(
+            "KUPL fused multi-RHS MG init: null params/set_ptrs");
+      }
+      if (params[kMgNumLevel] != 2) {
+        return;
+      }
+      const int fine_type = params[kDataType];
+      const int coarse_type = params[kMgLevel1DataType];
+      if (fine_type == coarse_type) {
+        return;
+      } else if (fine_type != kLatC128 || coarse_type != kLatC64) {
+        throw std::runtime_error(
+            "KUPL fused multi-RHS MG supports only c128-fine/c64-coarse "
+            "mixed hierarchies");
+      }
+      std::array<int32_t, kParamsSize> p64 = set.parameters_.ints;
+      p64[kDataType] = kLatC64;
+      p64[kSetPlan] = kSetPlanSolver;
+      std::array<float, kArgvSize> a64{};
+      for (int i = 0; i < kArgvSize; ++i) {
+        a64[static_cast<std::size_t>(i)] =
+            static_cast<float>(set.parameters_.reals[static_cast<std::size_t>(i)]);
+      }
+      std::array<long long, kSetPtrsSize> table = set.set_ptrs_table_;
+      c64_set_ = new LatticeSet<float>(p64.data(), a64.data(), table.data());
+      c64_ws_ = new MrhsBatchWorkspace<float>(*c64_set_);
+      if (coarse_type == kLatC64) {
+        mixed_null64_ = reinterpret_cast<const Complex<float> *>(
+            set_ptrs_table[kSetPtrsCoarseBase + 0]);
+        mixed_hnn64_ = reinterpret_cast<const Complex<float> *>(
+            set_ptrs_table[kSetPtrsCoarseBase + 1]);
+        mixed_hdg64_ = reinterpret_cast<const Complex<float> *>(
+            set_ptrs_table[kSetPtrsCoarseBase + 2]);
+        mixed_sit64_ = reinterpret_cast<const Complex<float> *>(
+            set_ptrs_table[kSetPtrsCoarseBase + 3]);
+        if (mixed_null64_ == nullptr || mixed_hnn64_ == nullptr ||
+            mixed_hdg64_ == nullptr || mixed_sit64_ == nullptr) {
+          throw std::runtime_error(
+              "KUPL fused multi-RHS MG mixed coarse assets are incomplete");
+        }
+        mixed_enabled_ = true;
+      }
+      if (mrhs_env_truthy("PYQCU_MG_FINE64")) {
+        const int64_t half_sites = set.geometry_.half_sites;
+        const int64_t gauge_count = 72 * half_sites;
+        const int64_t clover_count = 144 * half_sites;
+        const auto *g128 = static_cast<const C *>(gauge);
+        if (g128 == nullptr) {
+          throw std::runtime_error(
+              "KUPL fine64 mirror requires a non-null gauge");
+        }
+        fine64_gauge_storage_.resize(static_cast<std::size_t>(gauge_count));
+#pragma omp parallel for schedule(static)
+        for (int64_t i = 0; i < gauge_count; ++i) {
+          const C &v = g128[i];
+          fine64_gauge_storage_[static_cast<std::size_t>(i)] =
+              Complex<float>(static_cast<float>(v.real()),
+                             static_cast<float>(v.imag()));
+        }
+        const int parity = set.target_parity();
+        const int other = 1 - parity;
+        const C *clover_arr[2] = {static_cast<const C *>(clover_even),
+                                  static_cast<const C *>(clover_odd)};
+        const C *inverse_arr[2] = {static_cast<const C *>(clover_even_inv),
+                                   static_cast<const C *>(clover_odd_inv)};
+        if (clover_arr[parity] == nullptr || inverse_arr[other] == nullptr) {
+          throw std::runtime_error(
+              "KUPL fine64 mirror requires target Clover and other inverse");
+        }
+        auto &clover_target = fine64_clover_storage_[parity];
+        auto &inverse_other = fine64_inverse_storage_[other];
+        clover_target.resize(static_cast<std::size_t>(clover_count));
+        inverse_other.resize(static_cast<std::size_t>(clover_count));
+        const C *ct = clover_arr[parity];
+        const C *io = inverse_arr[other];
+#pragma omp parallel for schedule(static)
+        for (int64_t i = 0; i < clover_count; ++i) {
+          const std::size_t idx = static_cast<std::size_t>(i);
+          clover_target[idx] = Complex<float>(
+              static_cast<float>(ct[i].real()),
+              static_cast<float>(ct[i].imag()));
+          inverse_other[idx] = Complex<float>(
+              static_cast<float>(io[i].real()),
+              static_cast<float>(io[i].imag()));
+        }
+        fine64_clover_[parity] = clover_target.data();
+        fine64_inverse_[other] = inverse_other.data();
+        c64_ws_->ensure_gauge(fine64_gauge_storage_.data());
+        fine64_enabled_ = true;
+      }
+    }
+  }
 
   void allreduce_real(std::vector<Real> &values) const {
     if (!multi_rank() || values.empty()) {
@@ -695,6 +828,304 @@ template <typename Real> struct MrhsBatchWorkspace {
             }
           }
         }
+      }
+    }
+  }
+
+  // Mixed c128-fine/c64-coarse transfer kernels: the c64 null basis is
+  // cast to float for the restriction and back to double for prolongation,
+  // matching the CUDA mixed hierarchy rounding.
+  void mixed_restrict_batch(Complex<float> *coarse_out, const C *fine_in,
+                            int n_rhs, int E, int e, int Xf, int Yf, int Zf,
+                            int Tf, int Xc, int Yc, int Zc, int Tc,
+                            const Complex<float> *null_vectors) const {
+    if (coarse_out == nullptr || fine_in == nullptr ||
+        null_vectors == nullptr) {
+      throw std::runtime_error(
+          "KUPL mixed MRHS restrict received null pointer");
+    }
+    const int bx = Xf / Xc;
+    const int by = Yf / Yc;
+    const int bz = Zf / Zc;
+    const int bt = Tf / Tc;
+    const int64_t fine_volume =
+        static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+    const int64_t coarse_volume =
+        static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+    const int64_t fine_batch = static_cast<int64_t>(e) * fine_volume;
+    const int64_t coarse_batch = static_cast<int64_t>(E) * coarse_volume;
+    std::fill(coarse_out,
+              coarse_out + static_cast<int64_t>(n_rhs) * coarse_batch,
+              Complex<float>(0, 0));
+#pragma omp parallel for schedule(static)
+    for (int E_idx = 0; E_idx < E; ++E_idx) {
+      std::vector<Complex<float>> acc(
+          static_cast<std::size_t>(n_rhs) * coarse_volume,
+          Complex<float>(0, 0));
+      for (int e_idx = 0; e_idx < e; ++e_idx) {
+        const Complex<float> *null_slice =
+            null_vectors +
+            static_cast<int64_t>(E_idx * e + e_idx) * fine_volume;
+        const C *fine_slice = fine_in +
+                              static_cast<int64_t>(e_idx) * fine_volume;
+        int64_t cursor = 0;
+        for (int xc = 0; xc < Xc; ++xc) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int x = xc * bx + dx;
+            for (int yc = 0; yc < Yc; ++yc) {
+              for (int dy = 0; dy < by; ++dy) {
+                const int y = yc * by + dy;
+                for (int zc = 0; zc < Zc; ++zc) {
+                  for (int dz = 0; dz < bz; ++dz) {
+                    const int z = zc * bz + dz;
+                    for (int tc = 0; tc < Tc; ++tc) {
+                      for (int dt = 0; dt < bt; ++dt) {
+                        const int t = tc * bt + dt;
+                        const int64_t fine_site =
+                            ((static_cast<int64_t>(x) * Yf + y) * Zf + z) *
+                                Tf +
+                            t;
+                        const int64_t coarse_site =
+                            ((static_cast<int64_t>(xc) * Yc + yc) * Zc +
+                             zc) *
+                                Tc +
+                            tc;
+                        const Complex<float> projector =
+                            std::conj(null_slice[cursor++]);
+                        for (int r = 0; r < n_rhs; ++r) {
+                          const C &vin =
+                              fine_slice[static_cast<int64_t>(r) * fine_batch +
+                                         fine_site];
+                          const Complex<float> vf(
+                              static_cast<float>(vin.real()),
+                              static_cast<float>(vin.imag()));
+                          acc[static_cast<std::size_t>(r) * coarse_volume +
+                              coarse_site] += projector * vf;
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      for (int r = 0; r < n_rhs; ++r) {
+        Complex<float> *dst =
+            coarse_out + static_cast<int64_t>(r) * coarse_batch +
+            static_cast<int64_t>(E_idx) * coarse_volume;
+        for (int64_t site = 0; site < coarse_volume; ++site) {
+          dst[site] = acc[static_cast<std::size_t>(r) * coarse_volume + site];
+        }
+      }
+    }
+  }
+
+  void mixed_prolong_batch(C *fine_out, const Complex<float> *coarse_in,
+                           int n_rhs, int E, int e, int Xf, int Yf, int Zf,
+                           int Tf, int Xc, int Yc, int Zc, int Tc,
+                           const Complex<float> *null_vectors) const {
+    if (fine_out == nullptr || coarse_in == nullptr ||
+        null_vectors == nullptr) {
+      throw std::runtime_error(
+          "KUPL mixed MRHS prolong received null pointer");
+    }
+    const int bx = Xf / Xc;
+    const int by = Yf / Yc;
+    const int bz = Zf / Zc;
+    const int bt = Tf / Tc;
+    const int64_t fine_volume =
+        static_cast<int64_t>(Xf) * Yf * Zf * Tf;
+    const int64_t coarse_volume =
+        static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+    const int64_t fine_batch = static_cast<int64_t>(e) * fine_volume;
+    const int64_t coarse_batch = static_cast<int64_t>(E) * coarse_volume;
+    std::fill(fine_out,
+              fine_out + static_cast<int64_t>(n_rhs) * fine_batch, C(0));
+#pragma omp parallel for schedule(static)
+    for (int e_idx = 0; e_idx < e; ++e_idx) {
+      C *out_col = fine_out + static_cast<int64_t>(e_idx) * fine_volume;
+      for (int E_idx = 0; E_idx < E; ++E_idx) {
+        const Complex<float> *null_slice =
+            null_vectors +
+            static_cast<int64_t>(E_idx * e + e_idx) * fine_volume;
+        int64_t cursor = 0;
+        for (int xc = 0; xc < Xc; ++xc) {
+          for (int dx = 0; dx < bx; ++dx) {
+            const int x = xc * bx + dx;
+            for (int yc = 0; yc < Yc; ++yc) {
+              for (int dy = 0; dy < by; ++dy) {
+                const int y = yc * by + dy;
+                for (int zc = 0; zc < Zc; ++zc) {
+                  for (int dz = 0; dz < bz; ++dz) {
+                    const int z = zc * bz + dz;
+                    for (int tc = 0; tc < Tc; ++tc) {
+                      for (int dt = 0; dt < bt; ++dt) {
+                        const int t = tc * bt + dt;
+                        const int64_t fine_site =
+                            ((static_cast<int64_t>(x) * Yf + y) * Zf + z) *
+                                Tf +
+                            t;
+                        const int64_t coarse_site =
+                            ((static_cast<int64_t>(xc) * Yc + yc) * Zc +
+                             zc) *
+                                Tc +
+                            tc;
+                        const Complex<float> coeff = null_slice[cursor++];
+                        const Real cr = static_cast<Real>(coeff.real());
+                        const Real ci = static_cast<Real>(coeff.imag());
+                        for (int r = 0; r < n_rhs; ++r) {
+                          const Complex<float> &cin =
+                              coarse_in[
+                                  static_cast<int64_t>(r) * coarse_batch +
+                                  static_cast<int64_t>(E_idx) *
+                                      coarse_volume +
+                                  coarse_site];
+                          const Real vr = static_cast<Real>(cin.real());
+                          const Real vi = static_cast<Real>(cin.imag());
+                          out_col[static_cast<int64_t>(r) * fine_batch +
+                                  fine_site] +=
+                              C(cr * vr - ci * vi, cr * vi + ci * vr);
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  template <typename Apply128>
+  void mixed_mr_smooth(const Apply128 &apply128, C *x, C *r, int n_rhs,
+                       int64_t vectors, int steps, bool sync_r,
+                       int parity) {
+    if constexpr (!std::is_same_v<Real, double>) {
+      (void)apply128;
+      (void)x;
+      (void)r;
+      (void)n_rhs;
+      (void)vectors;
+      (void)steps;
+      (void)sync_r;
+      (void)parity;
+      return;
+    } else {
+      if (steps <= 0) {
+        return;
+      }
+      if (!fine64_enabled_) {
+        mr_smooth_batch(apply128, x, r, n_rhs, vectors, steps);
+        return;
+      }
+      const int64_t total = static_cast<int64_t>(n_rhs) * vectors;
+      std::vector<Complex<float>> fx(static_cast<std::size_t>(total));
+      std::vector<Complex<float>> fr(static_cast<std::size_t>(total));
+      std::vector<Complex<float>> sa(static_cast<std::size_t>(total));
+      std::vector<Complex<float>> sb(static_cast<std::size_t>(total));
+#pragma omp parallel for schedule(static)
+      for (int64_t i = 0; i < total; ++i) {
+        const std::size_t idx = static_cast<std::size_t>(i);
+        fx[idx] = Complex<float>(static_cast<float>(x[i].real()),
+                                 static_cast<float>(x[i].imag()));
+        fr[idx] = Complex<float>(static_cast<float>(r[i].real()),
+                                 static_cast<float>(r[i].imag()));
+      }
+      const auto apply64 = [&](const Complex<float> *in_ptr,
+                               Complex<float> *out_ptr) {
+        c64_ws_->apply_schur_batch(in_ptr, out_ptr, n_rhs, parity,
+                                   fine64_clover_.data(),
+                                   fine64_inverse_.data(), sa.data(),
+                                   sb.data());
+      };
+      c64_ws_->mr_smooth_batch(apply64, fx.data(), fr.data(), n_rhs,
+                               vectors, steps);
+#pragma omp parallel for schedule(static)
+      for (int64_t i = 0; i < total; ++i) {
+        const std::size_t idx = static_cast<std::size_t>(i);
+        x[i] = C(static_cast<Real>(fx[idx].real()),
+                 static_cast<Real>(fx[idx].imag()));
+        if (sync_r) {
+          r[i] = C(static_cast<Real>(fr[idx].real()),
+                   static_cast<Real>(fr[idx].imag()));
+        }
+      }
+    }
+  }
+
+  void mixed_vcycle_batch(
+      C *out_vec, const C *in_vec, int n_rhs, int E, int Xf, int Yf, int Zf,
+      int Tf, int Xc, int Yc, int Zc, int Tc, int parity, int mu_pre,
+      int mu_post, Real coarse_tol, int coarse_max_iter,
+      const Complex<float> *lonv, const Complex<float> *hop_nn,
+      const Complex<float> *hop_diag, const Complex<float> *sitting,
+      const std::array<const C *, 2> &clover,
+      const std::array<const C *, 2> &inverse) {
+    if constexpr (!std::is_same_v<Real, double>) {
+      (void)out_vec; (void)in_vec; (void)n_rhs; (void)E;
+      (void)Xf; (void)Yf; (void)Zf; (void)Tf;
+      (void)Xc; (void)Yc; (void)Zc; (void)Tc; (void)parity;
+      (void)mu_pre; (void)mu_post; (void)coarse_tol; (void)coarse_max_iter;
+      (void)lonv; (void)hop_nn; (void)hop_diag; (void)sitting;
+      (void)clover; (void)inverse;
+      return;
+    } else {
+      const int e = kVector;
+      const int64_t vectors = set.geometry_.parity_vectors;
+      const int64_t block = static_cast<int64_t>(n_rhs) * vectors;
+      const int64_t coarse_volume =
+          static_cast<int64_t>(Xc) * Yc * Zc * Tc;
+      const int64_t coarse_block = static_cast<int64_t>(E) * coarse_volume;
+      const int64_t coarse_total =
+          static_cast<int64_t>(n_rhs) * coarse_block;
+      std::vector<C> p_r(static_cast<std::size_t>(block));
+      std::vector<C> p_v(static_cast<std::size_t>(block));
+      std::vector<C> p_corr(static_cast<std::size_t>(block));
+      std::vector<C> scratch_a(static_cast<std::size_t>(block));
+      std::vector<C> scratch_b(static_cast<std::size_t>(block));
+      const auto apply_fine = [&](const C *in_ptr, C *out_ptr) {
+        apply_schur_batch(in_ptr, out_ptr, n_rhs, parity, clover.data(),
+                          inverse.data(), scratch_a.data(),
+                          scratch_b.data());
+      };
+      std::fill(out_vec, out_vec + block, C(0));
+      std::copy(in_vec, in_vec + block, p_r.begin());
+      mixed_mr_smooth(apply_fine, out_vec, p_r.data(), n_rhs, vectors,
+                      mu_pre, true, parity);
+      std::vector<Complex<float>> c_rhs(
+          static_cast<std::size_t>(coarse_total));
+      std::vector<Complex<float>> c_x(
+          static_cast<std::size_t>(coarse_total), Complex<float>(0, 0));
+      mixed_restrict_batch(c_rhs.data(), p_r.data(), n_rhs, E, e, Xf, Yf,
+                           Zf, Tf, Xc, Yc, Zc, Tc, lonv);
+      const auto coarse_apply = [&](const Complex<float> *in_ptr,
+                                    Complex<float> *out_ptr) {
+        c64_ws_->coarse_dslash_batch(out_ptr, in_ptr, n_rhs, E, Xc, Yc, Zc,
+                                     Tc, sitting, hop_nn, hop_diag);
+      };
+      std::vector<float> coarse_rel(static_cast<std::size_t>(n_rhs),
+                                    static_cast<float>(coarse_tol));
+      std::vector<int> c_iters;
+      c64_ws_->bicgstab_batch(coarse_apply, c_x.data(), c_rhs.data(),
+                              n_rhs, coarse_block, coarse_rel,
+                              coarse_max_iter, c_iters);
+      mixed_prolong_batch(p_corr.data(), c_x.data(), n_rhs, E, e, Xf, Yf,
+                          Zf, Tf, Xc, Yc, Zc, Tc, lonv);
+      for (int64_t i = 0; i < block; ++i) {
+        out_vec[i] += p_corr[static_cast<std::size_t>(i)];
+      }
+      if (mu_post > 0) {
+        apply_fine(out_vec, p_v.data());
+        for (int64_t i = 0; i < block; ++i) {
+          p_r[static_cast<std::size_t>(i)] =
+              in_vec[i] - p_v[static_cast<std::size_t>(i)];
+        }
+        mixed_mr_smooth(apply_fine, out_vec, p_r.data(), n_rhs, vectors,
+                        mu_post, false, parity);
       }
     }
   }
@@ -1226,8 +1657,7 @@ template <typename Real> struct MrhsBatchWorkspace {
     }
     if (mrhs_env_truthy("PYQCU_MG_ADAPTIVE_ACCEPT") ||
         mrhs_env_truthy("PYQCU_MG_COARSE_PROJECT") ||
-        mrhs_env_truthy("PYQCU_MG_WARM_COARSE") ||
-        mrhs_env_truthy("PYQCU_MG_FINE64")) {
+        mrhs_env_truthy("PYQCU_MG_WARM_COARSE")) {
       throw std::runtime_error(
           "KUPL fused multi-RHS MG does not support this experiment env");
     }
@@ -1272,9 +1702,17 @@ template <typename Real> struct MrhsBatchWorkspace {
     const int Tc = params[base + 4];
     const int coarse_max_iter = params[base + 5];
     const int level_type = params[base + 6];
-    if (level_type != params[kDataType]) {
+    const bool mixed =
+        std::is_same_v<Real, double> && params[kDataType] == kLatC128 &&
+        level_type == kLatC64;
+    if (level_type != params[kDataType] && !mixed) {
       throw std::runtime_error(
-          "KUPL fused multi-RHS MG does not support mixed coarse dtype");
+          "KUPL fused multi-RHS MG supports only c128-fine/c64-coarse "
+          "mixed coarse dtype");
+    }
+    if (mixed && !mixed_enabled_) {
+      throw std::runtime_error(
+          "KUPL fused multi-RHS MG mixed hierarchy was not configured");
     }
     if (E <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 ||
         coarse_max_iter <= 0) {
@@ -1315,14 +1753,30 @@ template <typename Real> struct MrhsBatchWorkspace {
         set.real_parameter(kMgLevel1Atol);
     const Real coarse_tol =
         coarse_tol_configured > Real(0) ? coarse_tol_configured : Real(1e-3);
-    const C *lonv = reinterpret_cast<const C *>(set_ptrs[30]);
-    const C *hop_nn = reinterpret_cast<const C *>(set_ptrs[31]);
-    const C *hop_diag = reinterpret_cast<const C *>(set_ptrs[32]);
-    const C *sitting = reinterpret_cast<const C *>(set_ptrs[33]);
-    if (lonv == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
-        sitting == nullptr) {
-      throw std::runtime_error(
-          "KUPL fused multi-RHS MG coarse assets are incomplete");
+    const C *lonv = nullptr;
+    const C *hop_nn = nullptr;
+    const C *hop_diag = nullptr;
+    const C *sitting = nullptr;
+    if (!mixed) {
+      lonv = reinterpret_cast<const C *>(set_ptrs[30]);
+      hop_nn = reinterpret_cast<const C *>(set_ptrs[31]);
+      hop_diag = reinterpret_cast<const C *>(set_ptrs[32]);
+      sitting = reinterpret_cast<const C *>(set_ptrs[33]);
+      if (lonv == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
+          sitting == nullptr) {
+        throw std::runtime_error(
+            "KUPL fused multi-RHS MG coarse assets are incomplete");
+      }
+    } else {
+      mixed_null64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[30]);
+      mixed_hnn64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[31]);
+      mixed_hdg64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[32]);
+      mixed_sit64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[33]);
+      if (mixed_null64_ == nullptr || mixed_hnn64_ == nullptr ||
+          mixed_hdg64_ == nullptr || mixed_sit64_ == nullptr) {
+        throw std::runtime_error(
+            "KUPL fused multi-RHS MG mixed coarse assets are incomplete");
+      }
     }
     ensure_gauge(gauge);
     std::vector<C> frhs(static_cast<std::size_t>(block));
@@ -1347,6 +1801,15 @@ template <typename Real> struct MrhsBatchWorkspace {
     std::vector<C> c_rhs(static_cast<std::size_t>(coarse_total));
     std::vector<C> c_x(static_cast<std::size_t>(coarse_total));
     const auto precond = [&](const C *in_vec, C *out_vec) {
+      if (mixed) {
+        mixed_vcycle_batch(
+            out_vec, in_vec, n_rhs, E, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+            parity, mu_pre, mu_post, coarse_tol, coarse_max_iter,
+            mixed_null64_, mixed_hnn64_, mixed_hdg64_, mixed_sit64_,
+            std::array<const C *, 2>{clover[0], clover[1]},
+            std::array<const C *, 2>{inverse[0], inverse[1]});
+        return;
+      }
       std::fill(out_vec, out_vec + block, C(0));
       std::copy(in_vec, in_vec + block, p_r.begin());
       mr_smooth_batch(apply_fine, out_vec, p_r.data(), n_rhs, vectors,
@@ -1729,8 +2192,7 @@ template <typename Real> struct MrhsBatchWorkspace {
     }
     if (mrhs_env_truthy("PYQCU_MG_ADAPTIVE_ACCEPT") ||
         mrhs_env_truthy("PYQCU_MG_COARSE_PROJECT") ||
-        mrhs_env_truthy("PYQCU_MG_WARM_COARSE") ||
-        mrhs_env_truthy("PYQCU_MG_FINE64")) {
+        mrhs_env_truthy("PYQCU_MG_WARM_COARSE")) {
       throw std::runtime_error(
           "KUPL fused MG preconditioner does not support this experiment env");
     }
@@ -1775,9 +2237,17 @@ template <typename Real> struct MrhsBatchWorkspace {
     const int Tc = params[base + 4];
     const int coarse_max_iter = params[base + 5];
     const int level_type = params[base + 6];
-    if (level_type != params[kDataType]) {
+    const bool mixed =
+        std::is_same_v<Real, double> && params[kDataType] == kLatC128 &&
+        level_type == kLatC64;
+    if (level_type != params[kDataType] && !mixed) {
       throw std::runtime_error(
-          "KUPL fused MG preconditioner does not support mixed coarse dtype");
+          "KUPL fused MG preconditioner supports only c128-fine/c64-coarse "
+          "mixed coarse dtype");
+    }
+    if (mixed && !mixed_enabled_) {
+      throw std::runtime_error(
+          "KUPL fused MG preconditioner mixed hierarchy was not configured");
     }
     if (E <= 0 || Xc <= 0 || Yc <= 0 || Zc <= 0 || Tc <= 0 ||
         coarse_max_iter <= 0) {
@@ -1809,20 +2279,45 @@ template <typename Real> struct MrhsBatchWorkspace {
         set.real_parameter(kMgLevel1Atol);
     const Real coarse_tol =
         coarse_tol_configured > Real(0) ? coarse_tol_configured : Real(1e-3);
-    const C *lonv = reinterpret_cast<const C *>(set_ptrs[30]);
-    const C *hop_nn = reinterpret_cast<const C *>(set_ptrs[31]);
-    const C *hop_diag = reinterpret_cast<const C *>(set_ptrs[32]);
-    const C *sitting = reinterpret_cast<const C *>(set_ptrs[33]);
-    if (lonv == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
-        sitting == nullptr) {
-      throw std::runtime_error(
-          "KUPL fused MG preconditioner coarse assets are incomplete");
+    const C *lonv = nullptr;
+    const C *hop_nn = nullptr;
+    const C *hop_diag = nullptr;
+    const C *sitting = nullptr;
+    if (!mixed) {
+      lonv = reinterpret_cast<const C *>(set_ptrs[30]);
+      hop_nn = reinterpret_cast<const C *>(set_ptrs[31]);
+      hop_diag = reinterpret_cast<const C *>(set_ptrs[32]);
+      sitting = reinterpret_cast<const C *>(set_ptrs[33]);
+      if (lonv == nullptr || hop_nn == nullptr || hop_diag == nullptr ||
+          sitting == nullptr) {
+        throw std::runtime_error(
+            "KUPL fused MG preconditioner coarse assets are incomplete");
+      }
+    } else {
+      mixed_null64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[30]);
+      mixed_hnn64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[31]);
+      mixed_hdg64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[32]);
+      mixed_sit64_ = reinterpret_cast<const Complex<float> *>(set_ptrs[33]);
+      if (mixed_null64_ == nullptr || mixed_hnn64_ == nullptr ||
+          mixed_hdg64_ == nullptr || mixed_sit64_ == nullptr) {
+        throw std::runtime_error(
+            "KUPL fused MG preconditioner mixed coarse assets are incomplete");
+      }
     }
     ensure_gauge(gauge);
-    std::vector<C> scratch_a(static_cast<std::size_t>(block));
-    std::vector<C> scratch_b(static_cast<std::size_t>(block));
     const C *in_ptr = static_cast<const C *>(in_vec);
     C *out_ptr = static_cast<C *>(out_vec);
+    if (mixed) {
+      mixed_vcycle_batch(
+          out_ptr, in_ptr, 1, E, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, parity,
+          mu_pre, mu_post, coarse_tol, coarse_max_iter, mixed_null64_,
+          mixed_hnn64_, mixed_hdg64_, mixed_sit64_,
+          std::array<const C *, 2>{clover[0], clover[1]},
+          std::array<const C *, 2>{inverse[0], inverse[1]});
+      return;
+    }
+    std::vector<C> scratch_a(static_cast<std::size_t>(block));
+    std::vector<C> scratch_b(static_cast<std::size_t>(block));
     const auto apply_fine = [&](const C *in, C *out) {
       apply_schur_batch(in, out, 1, parity, clover, inverse,
                         scratch_a.data(), scratch_b.data());
@@ -1886,13 +2381,16 @@ struct MrhsMultigridJob final : MrhsMultigridJobBase {
   MrhsMultigridJob(std::shared_ptr<LatticeSetBase> owner_,
                    LatticeSet<Real> *set_, const void *gauge_,
                    const void *ce, const void *co, const void *cei,
-                   const void *coi)
+                   const void *coi, const int32_t *params,
+                   const long long *set_ptrs_table)
       : owner(std::move(owner_)), set(set_), workspace(*set_),
         gauge(gauge_) {
     clover_storage[0] = static_cast<const C *>(ce);
     clover_storage[1] = static_cast<const C *>(co);
     inverse_storage[0] = static_cast<const C *>(cei);
     inverse_storage[1] = static_cast<const C *>(coi);
+    workspace.configure_mixed(params, set_ptrs_table, gauge_, ce, co, cei,
+                              coi);
   }
 
   void run(void *out_batch, const void *in_batch, int n_rhs,
@@ -1941,7 +2439,8 @@ int mrhs_mg_init_impl(long long _fermion_out, long long _fermion_in,
       reinterpret_cast<const void *>(_clover_ee),
       reinterpret_cast<const void *>(_clover_oo),
       reinterpret_cast<const void *>(_clover_ee_inv),
-      reinterpret_cast<const void *>(_clover_oo_inv));
+      reinterpret_cast<const void *>(_clover_oo_inv), params,
+      reinterpret_cast<const long long *>(_set_ptrs));
   const std::pair<long long, int> key{_set_ptrs, params[kSetIndex]};
   std::lock_guard<std::mutex> lock(g_mrhs_mg_mutex);
   g_mrhs_jobs[key] = std::move(job);

@@ -520,18 +520,19 @@ FGMRES/向量 kernel 一起求解，并包含批量 Wilson halo send/recv、comp
 Clover 与批量带保护粗层 BiCGStab（批量点积/向量/宽 stencil dslash/批量 halo）；
 `last_report` 如实记录 `native_multi_rhs_kernel=True`、
 `batch_kernel_granularity="fused_multi_rhs_kernel"`、`native_multi_rhs_scope`
-与 `native_rhs_tile`。KUPL 单 rank 同精度配置（两层 FGMRES/MR）通过
+与 `native_rhs_tile`。KUPL 配置（单/多 rank、同精度或 c128/c64 混合粗层、可选 fine64 的两层
+FGMRES/MR）通过
 `applyCloverMultigridPreconditionerInitQcu` / `applyCloverMultigridMultiRhsQcu` /
 `applyCloverMultigridPreconditionerEndQcu` 走同一原生融合批量口径
-（`native_multi_rhs_kernel=True`）；非 FGMRES/MR、混精、fine64/实验开关、多 rank
-等不支持配置或 `PYQCU_MRHS_FUSED=0` 保持逐源持久组路径（CUDA
+（`native_multi_rhs_kernel=True`）；非 FGMRES/MR、未混合粗层的 fine64、实验开关等
+不支持配置或 `PYQCU_MRHS_FUSED=0` 保持逐源持久组路径（CUDA
 `applyCloverMultigridGroupSolveQcu`、KUPL `applyCloverMultigridQcu`，
 `native_multi_rhs_kernel=False`）。Torch `batch>1` 走批量 Torch 算子/Krylov
 （full/parity Legacy-MG 的 BiCGStab/FGMRES 与混合精度 `mixed_bistabcg_batch`，
 `fused_multi_rhs_kernel=True`、`native_multi_rhs_kernel=False`、
 `batch_kernel_granularity="batched_torch_operator_krylov"`）并逐源重算全算符残差。
 standalone c128 Clover BiCGStab（`solver="bicgstab"`，`levels=1`）在 CUDA/KUPL
-单 rank 同精度 `batch>1` 走 `applyCloverBistabCgMultiRhsQcu`（compact Clover、
+`batch>1` 走 `applyCloverBistabCgMultiRhsQcu`（compact Clover、
 halo-overlap/批量内核与独立 scope），混合/不支持配置保留逐源求解。
 每源报告迭代数与全算符残差，并支持
 `m.tune_solver(source)` 调优 outer/mu_pre/mu_post。带批量 HDF5 输出与

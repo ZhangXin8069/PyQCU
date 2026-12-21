@@ -40,18 +40,19 @@ group of right-hand sides:
      persistent per-source group path through
      ``applyCloverMultigridGroupSolveQcu`` (reusing hierarchy, fine64 mirror
      and coarse workspace; released by the End entry) with
-     ``native_multi_rhs_kernel=False``.  Single-rank same-precision KUPL
-     two-level FGMRES/MR configurations run the native fused entries
+     ``native_multi_rhs_kernel=False``.  KUPL two-level FGMRES/MR
+     configurations (single- or multi-rank, same precision or c128/c64 mixed
+     coarse, with optional fine64 mirror) run the native fused entries
      ``applyCloverMultigridPreconditionerInitQcu`` /
      ``applyCloverMultigridMultiRhsQcu`` /
      ``applyCloverMultigridPreconditionerEndQcu``
      (``native_multi_rhs_kernel=True``); unsupported KUPL configurations
-     (multi-rank, mixed precision, fine64/experimental flags, non-FGMRES/MR
-     outer modes) keep the persistent per-source ``applyCloverMultigridQcu``
-     path.  Standalone c128 Clover BiCGStab (``solver="bicgstab"``,
-     ``levels=1``) with ``mrhs_batch>1`` routes through the fused entry
-     ``applyCloverBistabCgMultiRhsQcu`` on CUDA and single-rank same-precision
-     KUPL (compact block-diagonal Clover, halo-overlapped/batched hopping,
+     (fine64 without mixed coarse, experimental flags, non-FGMRES/MR outer
+     modes) keep the persistent per-source ``applyCloverMultigridQcu`` path.
+     Standalone c128 Clover BiCGStab (``solver="bicgstab"``, ``levels=1``)
+     with ``mrhs_batch>1`` routes through the fused entry
+     ``applyCloverBistabCgMultiRhsQcu`` on CUDA and KUPL (multi-rank
+     supported; compact block-diagonal Clover, halo-overlapped/batched hopping,
      send/recv, batch vectors/dots and per-RHS full-operator residual); its
      row scope begins with ``standalone_clover_bicgstab_evenpc_fused_`` on
      CUDA or ``kupl_standalone_clover_bicgstab_fused_`` on KUPL.
@@ -775,12 +776,17 @@ class _NativeMrhsMultigridAdapter:
             if os.environ.get("KUPL_CLOVER_MIXED", "0").lower() not in (
                     "", "0", "false", "off", "no"):
                 return False
-            for flag in ("PYQCU_MG_FINE64", "PYQCU_MG_ADAPTIVE_ACCEPT",
+            for flag in ("PYQCU_MG_ADAPTIVE_ACCEPT",
                          "PYQCU_MG_COARSE_PROJECT", "PYQCU_MG_WARM_COARSE",
                          "PYQCU_MG_COARSE_WARM"):
                 if os.environ.get(flag, "").lower() not in (
                         "", "0", "false", "off", "no"):
                     return False
+            fine64 = os.environ.get("PYQCU_MG_FINE64", "").lower() not in (
+                "", "0", "false", "off", "no")
+            coarse_c64 = os.environ.get("PYQCU_MG_COARSE_C64") == "1"
+            if fine64 and not coarse_c64:
+                return False
             mode = int(self.runtime.params[self.define._MG_USE_OUTER_MODE_])
             if mode != 0:
                 if (mode & (self.define._MG_MODE_CA_GCR_ |
@@ -1128,6 +1134,23 @@ class _NativeMrhsMultigridAdapter:
             clear_set_ptrs(self.runtime, len(self.assets[0]))
         except Exception:
             pass
+        coarse64 = getattr(self, "_coarse64_runtime", None)
+        if coarse64 is not None:
+            try:
+                self.qcu_module.applyEndQcu(
+                    coarse64.set_ptrs, coarse64.params)
+            except Exception:
+                pass
+            if self.runtime is not None:
+                from pyqcu.kupl import define as _kupl_define
+                for slot in (
+                        _kupl_define._SET_PTRS_COARSE64_SET_PTRS_,
+                        _kupl_define._SET_PTRS_COARSE64_PARAMS_,
+                        _kupl_define._SET_PTRS_COARSE64_HNN_,
+                        _kupl_define._SET_PTRS_COARSE64_HDG_,
+                        _kupl_define._SET_PTRS_COARSE64_SIT_):
+                    self.runtime.set_ptrs[slot] = 0
+            self._coarse64_runtime = None
         self._closed = True
         self.assets = ([], [], [], [])
         self.clover = None
@@ -1863,8 +1886,9 @@ class mrhs:
             self.backend in ("cuda", "kupl") and self.levels == 2
             and any(int(v) != 1 for v in grid))
         coarse_c64 = (
-            self.backend == "cuda"
+            self.backend in ("cuda", "kupl")
             and os.environ.get("PYQCU_MG_COARSE_C64") == "1")
+        coarse64_runtime = None
         if coarse_c64:
             from pyqcu._native_mg_assets import (
                 _check_level_geometry, _native_null_vectors,
@@ -1959,6 +1983,18 @@ class mrhs:
                 gauge_compact, with_inverse=True, parity=1)
             if gauge_device is None:
                 del gauge_fine
+            if self.backend == "kupl":
+                coarse64_runtime = QcuRuntime.from_lattice(
+                    tuple(int(v) for v in local_shape), mass=runtime_mass,
+                    csw=float(self.csw), atol=float(self.atol),
+                    dtype=torch.complex64, device=device,
+                    plan=define._SET_PLAN1_, max_iter=int(self.max_iter),
+                    seed=int(self.seed), grid=grid, qcu_module=qcu_module)
+                coarse64_runtime.set_ptrs[
+                    define._SET_PTRS_BOUNDARY_PHASE_] = phase_word
+                qcu_module.applyInitQcu(
+                    coarse64_runtime.set_ptrs, coarse64_runtime.params,
+                    coarse64_runtime.argv)
         else:
             gauge_fine = _fine_gauge_on_device()
             gauge_compact = _tools.oooxyzt2poooxyzt(gauge_fine).contiguous()
@@ -2037,6 +2073,22 @@ class mrhs:
             from pyqcu.kupl import define as _kupl_define
             runtime.set_ptrs[_kupl_define._SET_PTRS_LEGACY_LAYOUT_] = (
                 _kupl_define._LEGACY_LAYOUT_ODD_SCHUR_)
+            if coarse64_runtime is not None:
+                runtime.set_ptrs[
+                    _kupl_define._SET_PTRS_COARSE64_SET_PTRS_] = int(
+                        coarse64_runtime.set_ptrs.data_ptr())
+                runtime.set_ptrs[
+                    _kupl_define._SET_PTRS_COARSE64_PARAMS_] = int(
+                        coarse64_runtime.params.data_ptr())
+                runtime.set_ptrs[
+                    _kupl_define._SET_PTRS_COARSE64_HNN_] = int(
+                        assets[1][0].data_ptr())
+                runtime.set_ptrs[
+                    _kupl_define._SET_PTRS_COARSE64_HDG_] = int(
+                        assets[2][0].data_ptr())
+                runtime.set_ptrs[
+                    _kupl_define._SET_PTRS_COARSE64_SIT_] = int(
+                        assets[3][0].data_ptr())
         runtime.params[define._SET_PLAN_] = define._SET_PLAN1_
         runtime.params[define._PARITY_] = 0
         self._native_runtime = runtime
@@ -2049,6 +2101,8 @@ class mrhs:
             max_iter=int(self.max_iter), local_shape=local_shape,
             dtype=gauge.dtype, device=device, tools=_tools,
             torch=torch)
+        if coarse64_runtime is not None:
+            self._solver._coarse64_runtime = coarse64_runtime
         return
 
     # ------------------------------------------------------------------

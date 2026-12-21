@@ -283,13 +283,13 @@ and a batched guarded coarse BiCGStab (batched dots/vector updates and
 wide-stencil dslash plus one batched coarse halo exchange per direction).
 `last_report` records `native_multi_rhs_kernel=True`,
 `batch_kernel_granularity="fused_multi_rhs_kernel"`, `native_multi_rhs_scope`
-and `native_rhs_tile`.  KUPL single-rank same-precision two-level FGMRES/MR
-configurations also use the native fused entries
-`applyCloverMultigridPreconditionerInitQcu` /
+and `native_rhs_tile`.  KUPL two-level FGMRES/MR configurations (single- or multi-rank, same
+precision or c128/c64 mixed coarse with optional fine64) also use the native
+fused entries `applyCloverMultigridPreconditionerInitQcu` /
 `applyCloverMultigridMultiRhsQcu` /
 `applyCloverMultigridPreconditionerEndQcu` (`native_multi_rhs_kernel=True`);
-non-FGMRES/MR, mixed precision, `fine64`/experimental flags, multi-rank and
-other unsupported configurations (or `PYQCU_MRHS_FUSED=0`) keep the persistent
+non-FGMRES/MR, fine64 without mixed coarse, experimental flags and other
+unsupported configurations (or `PYQCU_MRHS_FUSED=0`) keep the persistent
 per-source group path (CUDA `applyCloverMultigridGroupSolveQcu`, KUPL
 `applyCloverMultigridQcu`, single-RHS; `native_multi_rhs_kernel=False`).
 Torch `batch>1` uses batched Torch operator/Krylov primitives (full/parity
@@ -297,7 +297,7 @@ Legacy-MG BiCGStab/FGMRES and mixed-precision `mixed_bistabcg_batch`;
 `fused_multi_rhs_kernel=True`, `native_multi_rhs_kernel=False`,
 `batch_kernel_granularity="batched_torch_operator_krylov"`).  Standalone c128
 Clover BiCGStab (`solver="bicgstab"`, `levels=1`) with `batch>1` uses
-`applyCloverBistabCgMultiRhsQcu` on CUDA and single-rank same-precision KUPL
+`applyCloverBistabCgMultiRhsQcu` on CUDA and KUPL
 (CUDA scope prefix `standalone_clover_bicgstab_evenpc_fused_`; KUPL
 `kupl_standalone_clover_bicgstab_fused_`), with the same persistent
 per-source fallback for mixed/unsupported configurations.
