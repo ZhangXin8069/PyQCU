@@ -11,9 +11,11 @@
 > **状态（2026-12-22 续推进整理）**：发布收尾、PyQCU 0.4.0（§5/§8，tag `stab81`）
 > 与 0.4.1（§13，tag `stab82`）均已发布。任务链 1（B）、2（D）、3（A）、4（0.4.1
 > 发布）已完成；当前处于 **5（C，进行中，§11）**：已做小修（`converged` 字段、KUPL
-> 4-rank MG 探针）并在 KUPL 实现 5 个 CUDA-only ABI（51/1）；剩余 1 个 ABI、Torch
-> 原生融合内核/MG setup 性能与阻塞项 C-B1–C-B4 待推进/开发者决议；之后为 6（D）
-> 与 7（push～tag并发布，下一版本）。GitLab `origin` 因网络超时待补推（§14）。
+> 4-rank MG 探针）并在 KUPL 实现全部 5 个 CUDA-only ABI 与 tagged transition
+> stencil builder，达成 **52/0 ABI 全对等**；KUPL 融合 mrhs 支持多 rank、
+> c128/c64 混合粗层与 fine64 镜像（§15 跨端 PASS）。Torch 融合内核实现与 AC9R
+> 生产级实测按 2026-12-22 05:10 决议暂缓；GitLab 仅需与 Gitee 一端畅通（Gitee 已同步，
+> GitLab 超时补推非阻塞）。之后为 6（D，本轮已完成）与 7（push～tag并发布，待用户授权）。
 
 ## 0. 当前任务项（OPEN，置顶）
 
@@ -39,7 +41,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成（GitLab 补推待网络恢复）；5（C）进行中（§11/§14：已落地 KUPL 51/1 与小修，剩余 1 ABI + Torch 同步/性能 + 阻塞 C-B1–C-B4）；之后 6（D）、7（下一版本发布）**。
+当前进度：**任务链 1（B）、2（D）、3（A）、4（0.4.1 发布与 stab82，§13）已完成；5（C）KUPL 部分已完成（§15：52/0 ABI 全对等、融合多右端多 rank/混合粗层/fine64、跨端 PASS；Torch 融合内核与 AC9R 生产级实测经 05:10 决议暂缓；C-B4 NVIDIA 侧确认待外部环境）；6（D，本轮已完成）；7（下一版本发布，待用户显式授权）**。
 
 ### 续接入口（2026-12-22 最新状态）
 
@@ -795,8 +797,8 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 - **C-B4（NVIDIA 侧确认）**：0.4.1 的 NVIDIA nvcc 构建/数值需真实 NVIDIA 主机
   确认（本机无 NVIDIA CUDA toolkit/GPU）。
 
-- **C 进度（2026-12-22）**：小修 2 项（`converged` 报告、KUPL 4-rank MG 探针）已做；KUPL 已实现 5 个 CUDA-only ABI（51/1，最新 PreconditionerQcu）；剩余 1 个 ABI（BuildTransitionStencil）、Torch 原生融合内核与性能对齐仍待推进/决议。
-- **状态**：IN PROGRESS（2026-12-22 05:10 决议后：Torch 融合内核与 AC9R 生产级实测暂缓；KUPL 按“逐一对等 CUDA 融合内核 + 多 rank 完全实现”推进；剩余 1 个 ABI `BuildTransitionStencil` 与融合内核多 rank/混合精度同步为当前主线；GitLab 补推非阻塞；C-B4 NVIDIA 侧确认仍待外部环境）。
+- **C 进度（2026-12-22 续，§15）**：小修 2 项完成；KUPL **52/0 ABI 全对等**（含 tagged transition stencil builder，跨端对照 PASS）；KUPL 融合 mrhs 支持**多 rank + c128/c64 混合粗层 + fine64 镜像**（4-rank 对比 CUDA 解差 4.2e-7；Preconditioner/GroupSolve 4-rank 独立残差 4.23e-8）；4-rank MG L8/L16 探针 PASS；quick 30/30 + docs 54/0（作业 76321617）。
+- **状态**：KUPL 侧 C 目标已闭环（52/0 + 多 rank/混合/fine64）；Torch 融合内核与 AC9R 生产级实测按 05:10 决议暂缓；C-B4 NVIDIA 侧确认待外部环境；下一版本发布待用户显式授权。
 
 ## 12. 任务项 D：文档 / 日志 / 代码注释 / skills 同步
 
