@@ -9,14 +9,15 @@
 > `logs/v202612152206.txt`、`logs/v20261220.txt`、`logs/v20261221.txt` 等）。
 >
 > **状态（2026-12-22 整理）**：发布收尾与 PyQCU 0.4.0 正式发布已完成（§5、§8；
-> tag `stab81`）。当前未完成任务项为 §0 表 A–D（详情 §9–§12）。
+> tag `stab81`）。任务链 1（B）已完成（§2.6/§10）；当前未完成任务项为 §0 表
+> A、C、D（详情 §9、§11、§12）。
 
 ## 0. 当前任务项（OPEN，置顶）
 
 | 编号 | 任务项 | 状态 | 详情 |
 |---|---|---|---|
 | A | NVIDIA GPU 上 CUDA 后端构建失败 | OPEN | §9：`multigrid_quda_setup.h` 的 4 个 DTK/AMDGPU inline asm（`"v"` 约束）使 nvcc 报错退出 2，pip 回退为 KUPL-only 0.4.0 wheel；需平台宏隔离并在 NVIDIA 上验证后随下一版本重发 |
-| B | L32 生产 4-rank 实测 | OPEN | §10：0.4.0 库缺 L32 4-DCU（grid `1 1 1 4`、mg `4 4 4 4`、48 src、in-run 无 cache）端到端实测与同档 tuned QUDA 参考；测试组：默认 MG、best-MG、混合精度 BiCGStab（日后默认 BiCGStab 为混合精度） |
+| B | L32 生产 4-rank 实测 | **DONE**（2026-12-22，§2.6） | §10：4 个作业（76313192 / 76313685 / 76314347 / 76314875）完成默认 MG、best-MG、混合精度 BiCGStab 与同档 tuned QUDA；solve：best-MG 166.915 s（vs QUDA 697.550 s 4.18×）、默认 MG 187.456 s（3.72×）、混合精度 475.194 s（1.47×）；CPU 对照全 PASS |
 | C | torch-qcu / kupl-qcu 与 cuda-qcu 完全同步且高性能 | OPEN | §11：6 个 CUDA-only ABI、Torch 无原生融合内核/MG setup 慢、KUPL 融合 mrhs 仅单 rank 同精度、KUPL 4-rank MG coarse NaN 待查、生产级性能未对照；L8/L16 仅快速迭代门 |
 | D | 文档 / 日志 / 代码注释 / skills 最新同步 | OPEN | §12：修正 docs 0.4.0 NVIDIA 构建表述、补缺口说明、第一方代码 CJK 注释扫描、更新过时 skills（42/CUDA-only 10 → 46/6 等）并跑审计门禁 |
 
@@ -35,7 +36,7 @@
 6. **D**（文档 / 日志 / 代码注释 / skills 最新同步）。
 7. **push～tag并发布**（最终版本）。
 
-当前进度：**任务链 1（B）启动**。
+当前进度：**任务链 1（B）已完成（§2.6）；进入 2（D）**。
 
 ## 1. 阶段目标与范围
 
@@ -189,6 +190,68 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
 - 作业：76235612 / 76236069 / 76236614 / 76236800 / 76236998 / 76237320 /
   76237615 / 76238239；满血 tuned MG 行 76244020（QUDA）与 76243764（QCU）；
   sush L24 分布式 patch 行 76244650。日志 `refer/{huzc,sush}/runs/*.log`。
+
+### 2.6 L32 生产 4-rank 实测（任务项 B，2026-12-22）
+
+**统一配置**：LIME cfg11000（`$HOME/data/beta6.20_mu-0.2770_ms-0.2400_L32x64_cfg_11000.lime`），
+lat `32 32 32 64`，grid `1 1 1 4`（local `32×32×32×16`），1 node / 4 tasks / 4 CPU /
+4 DCU，mass -0.277、csw 1.160920226、t-boundary -1、c128 +
+`PYQCU_MG_COARSE_C64=1` + `PYQCU_MG_FINE64=1`，in-run 无 MG cache，t-list
+`0 16 32 48`（**48 src**），solver target `--tol 5e-9` / 验收门 `--precise 1e-8`；
+0.4.0 库 `54e5f81d…`（`cpp/cuda/qcu/libqcu.so` 与 `pyqcu/cuda/libqcu.so` 同
+sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py`；
+每组均检查独立真残差门，`FGMRES-GATE: preconditioner disabled` 行数 = 0。
+
+| 组 | 作业 | Elapsed | 关键阶段（s） | solve 四片合计（s） | 迭代 / 真残差 | 与 QUDA CPU 对照 `rel_l2` |
+|---|---:|---:|---|---:|---|---:|
+| **默认 MG**（fgmres+mr，mu_pre 0 / mu_post 20） | 76313192 | 00:06:58 | init 171.812；gauge 8.697、stout 0.449、gamma 0.224；contraction 12.814；total 381.588 | **187.456**（48.300 / 46.200 / 45.727 / 47.228） | 35–39 it（mean 36.9）；1.745e-9–2.719e-9 | 5.040305e-8 PASS |
+| **best-MG**（tune winner `fgmres-mu10`，mu_pre 0 / mu_post 10） | 76313685 | 00:08:19 | init 168.056；tune 133.546；gauge 2.364、stout 0.366、gamma 0.035；contraction 12.008；total 483.362 | **166.915**（42.947 / 40.874 / 42.617 / 40.477） | 43–56 it（mean 45.75）；1.751e-9–2.823e-9 | 5.521663e-8 PASS |
+| **混合精度 BiCGStab**（`PYQCU_CLOVER_BISTABCG_MIXED=1`，levels=1，batch=1） | 76314347 | 00:08:24 | init 0.751；gauge 2.327、stout 0.357、gamma 0.035；contraction 11.825；total 490.700 | **475.194**（110.884 / 114.058 / 121.633 / 128.619） | 856–1156 it（mean 947.9）；2.962e-9–4.841e-9 | 5.471331e-8 PASS |
+| **QUDA tuned MG**（`--mrhs 1`，`QUDA_ENABLE_TUNING=1`） | 76314875 | 00:20:48 | pyquda_init 10.699；gauge 6.676；stout 1.973；dirac_create 0.001；load_gauge 259.706；gamma 0.042；warmup 208.348；propagator_assemble 31.319；contraction 7.162；total 1212.810 | **invert 697.550**（173.216 / 176.520 / 171.104 / 176.711） | GCR 253–297 it（mean 279.7）；true res 4.791e-9–4.996e-9 | 基准 |
+
+- **QUDA 配置/证据**：grid `1 1 1 4`，`--multigrid reference --mg-block 2 2 2 2
+  --nvec 6 --nu-pre 0 --nu-post 8 --enable-tuning --resource-path
+  data/refer_runs/huzc/L32/quda_tunecache_040`；`--mrhs 1`（48 源逐源解；未尝试
+  `mrhs>1`）；`--solve-tol 5e-9` / `--tol 1e-8`；tunecache 259 行，sha256
+  `646bd9fcbe476fad5e81dc5f7929369d293b58cb98fa6de1be7473c6a5b1bfdf`；
+  QUDA Device memory used 3977.4 MiB/rank；step MaxRSS 3,794,336 K；日志
+  `refer/huzc/runs/huzc_L32_quda_mrhs1_tuned_040.log`，输出
+  `data/refer_runs/huzc/L32/quda_mrhs1_tuned_040/`。
+- **同口径对比**：
+  - 纯 solve：best-MG 166.915 s vs QUDA invert 697.550 s = **4.18×**；默认 MG
+    187.456 s = **3.72×**；混合精度 BiCGStab 475.194 s = **1.47×**。
+  - MG vs 混合精度 BiCGStab solve：默认 MG 475.194/187.456 = **2.535×**；
+    best-MG 475.194/166.915 = **2.847×**。
+  - 总阶段：默认 MG 381.588 s vs QUDA 1212.810 s = **3.18×**；best-MG 483.362 s
+    （含一次性 tune 133.546 s）= 2.51×；混合精度 BiCGStab 490.700 s = 2.47×。
+  - best-MG vs 默认 MG：solve 187.456→166.915 s（−10.96% / 1.123×）；但单次
+    48-src 运行含 tune 后 total +101.77 s；tune 候选（单源、s）：mu20 6.497、
+    mu35 8.678、mu24 6.355、mu16 5.348、mu10 **4.997**、mu8 5.402、mu6 6.037、
+    mu6-pre4 5.522、mu8-pre4 5.638、mu0 26.353、bicgstab 52.622。
+  - CPU 解对照（`compare_quda_qcu_cpu.py`，rtol 1e-4）：QUDA vs 默认 MG
+    rel_l2 5.040305e-8 / rel_inf 7.785093e-8 PASS；vs best-MG rel_l2
+    5.521663e-8 / rel_inf 8.217663e-8 PASS；vs 混合精度 rel_l2 5.471331e-8 /
+    rel_inf 7.894561e-8 PASS；best vs default rel_l2 8.013460e-9 PASS；
+    mixed vs default rel_l2 1.777602e-8 PASS。
+  - 显存：QCU 设备 total 17,163,091,968 B（15.984 GiB），`PYQCU_REF_MEM`
+    最小 free：default 7,878,565,888 B（≈8.10 GiB used，tile=4 无 OOM）、
+    best 7,635,709,952 B、mixed 7,595,401,216 B；step MaxRSS 2.62 / 2.64 /
+    2.22 GiB host。输出 pickle 均为 shape `(16,4,4,64,64)`；三个 QCU 组均
+    `native_multi_rhs_kernel=True`（mixed 为 `single_source_fallback` /
+    `native_multi_rhs_kernel=False`）。
+- **配置说明**：reference driver 未设置 `PYQCU_MG_NV_INNER_ATOL`（未设时内层
+  atol = `nv_tol` 1e-2）且用 dof 12 20，故 mrhs_init 168–172 s；§2.3 的 10.8 s
+  in-run setup 是生产配置（dof 12 16 + `nv-solve-atol 2e-1`）下的口径，两者
+  不可混用比较。
+- **证据/产物**：日志 `refer/huzc/runs/huzc_L32_qcu_default_mg_040.log`、
+  `huzc_L32_qcu_best_mg_040.log`、`huzc_L32_qcu_bicg_mixed_b1_040.log`、
+  `huzc_L32_quda_mrhs1_tuned_040.log`；对照 JSON
+  `refer/huzc/runs/huzc_compare_L32_040_*.json`、`huzc_summary_L32_040.json`；
+  输出 `data/refer_runs/huzc/L32/{qcu_default_mg_040,qcu_best_mg_040,
+  qcu_bicg_mixed_b1_040,quda_mrhs1_tuned_040}`；tune cache
+  `data/refer_runs/huzc/L32/qcu_tune_040.json`。资源：4 个作业全部 1 node /
+  4 tasks / 4 CPU / 4 DCU，Elapsed 6:58 / 8:19 / 8:24 / 20:48，结束后
+  `squeue -u $USER` 为空。
 
 ## 3. 可复现的稳定 QUDA 结果
 
@@ -599,7 +662,7 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   2. **best-MG**（tune/最佳 MG 配置）；
   3. **混合精度 BiCGStab**（`PYQCU_CLOVER_BISTABCG_MIXED=1` 路径）；注：日后
      默认 BiCGStab 即为混合精度 BiCGStab。
-- **状态**：OPEN（待测，待在 `squeue -u $USER` 为空后按资源上限提交作业）。
+- **状态**：DONE（2026-12-22；结果、对照与证据见 §2.6；原缺口描述保留供追溯）。
 
 ## 11. 任务项 C：torch-qcu / kupl-qcu 与 cuda-qcu 的同步缺口
 

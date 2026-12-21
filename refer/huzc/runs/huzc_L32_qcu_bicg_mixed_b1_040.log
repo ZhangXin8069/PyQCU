@@ -1,0 +1,495 @@
+=== L32 QCU mixed BiCGStab host=c10r3n05 job=76314347 date=2026-12-22T02:23:07+0800 ===
+54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb  /work/home/ac9rhm6bgh/PyQCU/cpp/cuda/qcu/libqcu.so
+54e5f81d87eac72fad1f147b3fa199982b90583604dab9d589f256c871c26aeb  /work/home/ac9rhm6bgh/PyQCU/pyqcu/cuda/libqcu.so
+PYQCU_REF_STAGE_TIMING stage=gauge_load seconds=2.326679
+lattice set whole time:0.268153809 sec
+lattice set whole time:0.266123596 sec
+lattice set whole time:0.270241486 sec
+lattice set whole time:0.280439636 sec
+PYQCU_REF_STAGE_TIMING stage=stout_smear seconds=0.357052
+PYQCU_REF_STAGE_TIMING stage=gamma_phase_setup seconds=0.034910
+PYQCU_REF_MEM stage=after_gauge free=15038255104 total=17163091968
+lattice set whole time:0.328511597 sec
+lattice set whole time:0.326028687 sec
+lattice set whole time:0.333092957 sec
+lattice set whole time:0.342674561 sec
+lattice set whole time:0.286884735 sec
+lattice set whole time:0.309485504 sec
+lattice set whole time:0.300497955 sec
+lattice set whole time:0.308500793 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_init seconds=0.750892
+PYQCU_REF_MEM stage=after_mrhs_init free=9445404672 total=17163091968
+PYQCU_REF_MEM stage=after_tune free=9445404672 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=0] free=9445404672 total=17163091968
+lattice set whole time:8.352949219 sec
+lattice set whole time:8.352789062 sec
+lattice set whole time:8.355144531 sec
+lattice set whole time:8.356530273 sec
+lattice set whole time:0.043750553 sec
+lattice set whole time:0.043381752 sec
+lattice set whole time:0.045883175 sec
+lattice set whole time:0.054317593 sec
+##RANK:3##LOOP:309##Residual(norm2):(2.44304e-17,-1.90938e-37i)##Relative(norm2):2.28684e-17
+##RANK:2##LOOP:309##Residual(norm2):(2.44304e-17,-1.90938e-37i)##Relative(norm2):2.28684e-17
+##RANK:0##LOOP:309##Residual(norm2):(2.44304e-17,-1.90938e-37i)##Relative(norm2):2.28684e-17
+##RANK:1##LOOP:309##Residual(norm2):(2.44304e-17,-1.90938e-37i)##Relative(norm2):2.28684e-17
+lattice set whole time:11.290850586 sec
+lattice set whole time:11.294581055 sec
+lattice set whole time:11.293687500 sec
+lattice set whole time:11.297522461 sec
+lattice set whole time:0.043632462 sec
+lattice set whole time:0.041092628 sec
+lattice set whole time:0.038106716 sec
+lattice set whole time:0.051968624 sec
+lattice set whole time:8.356060547 sec
+lattice set whole time:8.359108398 sec
+lattice set whole time:8.359705078 sec
+lattice set whole time:8.360869141 sec
+lattice set whole time:0.031096949 sec
+lattice set whole time:0.042120945 sec
+lattice set whole time:0.047545116 sec
+lattice set whole time:0.052343822 sec
+lattice set whole time:8.789182617 sec
+lattice set whole time:8.789412109 sec
+lattice set whole time:8.792733398 sec
+lattice set whole time:8.794695313 sec
+lattice set whole time:0.043715019 sec
+lattice set whole time:0.044073593 sec
+lattice set whole time:0.038825424 sec
+lattice set whole time:0.049949905 sec
+lattice set whole time:8.717107422 sec
+lattice set whole time:8.720472656 sec
+lattice set whole time:8.721158203 sec
+lattice set whole time:8.722130859 sec
+lattice set whole time:0.031446068 sec
+lattice set whole time:0.046149899 sec
+lattice set whole time:0.043138542 sec
+lattice set whole time:0.051693592 sec
+lattice set whole time:9.538747070 sec
+lattice set whole time:9.540536133 sec
+lattice set whole time:9.544298828 sec
+lattice set whole time:9.542913086 sec
+lattice set whole time:0.031557428 sec
+lattice set whole time:0.046625900 sec
+lattice set whole time:0.044495026 sec
+lattice set whole time:0.057834553 sec
+lattice set whole time:8.728065430 sec
+lattice set whole time:8.729496094 sec
+lattice set whole time:8.731125977 sec
+lattice set whole time:8.745510742 sec
+lattice set whole time:0.045672462 sec
+lattice set whole time:0.047516300 sec
+lattice set whole time:0.032854549 sec
+lattice set whole time:0.058308792 sec
+lattice set whole time:8.545030273 sec
+lattice set whole time:8.550371094 sec
+lattice set whole time:8.550562500 sec
+lattice set whole time:8.561903320 sec
+lattice set whole time:0.047844791 sec
+lattice set whole time:0.043549263 sec
+lattice set whole time:0.043454067 sec
+lattice set whole time:0.042812466 sec
+lattice set whole time:9.199758789 sec
+lattice set whole time:9.201478516 sec
+lattice set whole time:9.203761719 sec
+lattice set whole time:9.216308594 sec
+lattice set whole time:0.022877913 sec
+lattice set whole time:0.044539993 sec
+lattice set whole time:0.046506538 sec
+lattice set whole time:0.046071663 sec
+lattice set whole time:10.015587891 sec
+lattice set whole time:10.016330078 sec
+lattice set whole time:10.020768555 sec
+lattice set whole time:10.021585937 sec
+lattice set whole time:0.040475510 sec
+lattice set whole time:0.033359356 sec
+lattice set whole time:0.040508144 sec
+lattice set whole time:0.054841576 sec
+lattice set whole time:9.238491211 sec
+lattice set whole time:9.239718750 sec
+lattice set whole time:9.242323242 sec
+lattice set whole time:9.243871094 sec
+lattice set whole time:0.044029903 sec
+lattice set whole time:0.044214073 sec
+lattice set whole time:0.039949585 sec
+lattice set whole time:0.052947502 sec
+lattice set whole time:9.273292969 sec
+lattice set whole time:9.276746094 sec
+lattice set whole time:9.277125000 sec
+lattice set whole time:9.290032227 sec
+lattice set whole time:0.022931515 sec
+lattice set whole time:0.045886539 sec
+lattice set whole time:0.043298397 sec
+lattice set whole time:0.045480465 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=0] seconds=110.883736
+PYQCU_REF_MEM stage=after_solve[tsrc=0] free=7687917568 total=17163091968
+PYQCU_REF_SOLVE tsrc=0 seconds=110.883736 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=None source_seconds=[8.376657, 11.301309, 8.366308, 8.799072, 8.737942, 9.561511, 8.738177, 8.556923, 9.222333, 10.026804, 9.248442, 9.296164] iterations=[876, 1030, 870, 924, 894, 934, 916, 894, 944, 940, 964, 934] relative_residual=[4.171947259114342e-09, 4.442893491133785e-09, 4.533265834233582e-09, 4.42020366658959e-09, 3.878602527152348e-09, 4.138240791427778e-09, 4.146554236876806e-09, 4.462151886013722e-09, 4.394801299072206e-09, 3.350941754845502e-09, 3.5856384715596292e-09, 3.3803223671934607e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=0] seconds=0.007073
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=0] seconds=6.775621
+PYQCU::HUZC_PION_C2: tsrc=0 solve=110.8837s shape=(12, 4, 3, 32, 32, 32, 16)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=0] free=7796916224 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=16] free=7796916224 total=17163091968
+lattice set whole time:9.118171875 sec
+lattice set whole time:9.122417969 sec
+lattice set whole time:9.122404297 sec
+lattice set whole time:9.122813477 sec
+lattice set whole time:0.035914066 sec
+lattice set whole time:0.035949905 sec
+lattice set whole time:0.036885590 sec
+lattice set whole time:0.045883190 sec
+lattice set whole time:8.930948242 sec
+lattice set whole time:8.931544922 sec
+lattice set whole time:8.935612305 sec
+lattice set whole time:8.938066406 sec
+lattice set whole time:0.039935356 sec
+lattice set whole time:0.035492470 sec
+lattice set whole time:0.034285587 sec
+lattice set whole time:0.047955181 sec
+lattice set whole time:9.443268555 sec
+lattice set whole time:9.444463867 sec
+lattice set whole time:9.444725586 sec
+lattice set whole time:9.444932617 sec
+lattice set whole time:0.039167343 sec
+lattice set whole time:0.030957436 sec
+lattice set whole time:0.039504623 sec
+lattice set whole time:0.047112785 sec
+lattice set whole time:9.171192383 sec
+lattice set whole time:9.171847656 sec
+lattice set whole time:9.172250977 sec
+lattice set whole time:9.172418945 sec
+lattice set whole time:0.041083824 sec
+lattice set whole time:0.042961758 sec
+lattice set whole time:0.033109428 sec
+lattice set whole time:0.048636459 sec
+##RANK:3##LOOP:789##Residual(norm2):(2.45292e-17,-3.74673e-37i)##Relative(norm2):2.49913e-17
+##RANK:0##LOOP:789##Residual(norm2):(2.45292e-17,-3.74673e-37i)##Relative(norm2):2.49913e-17
+##RANK:2##LOOP:789##Residual(norm2):(2.45292e-17,-3.74673e-37i)##Relative(norm2):2.49913e-17
+##RANK:1##LOOP:789##Residual(norm2):(2.45292e-17,-3.74673e-37i)##Relative(norm2):2.49913e-17
+lattice set whole time:11.603605469 sec
+lattice set whole time:11.605159180 sec
+lattice set whole time:11.605708008 sec
+lattice set whole time:11.606663086 sec
+lattice set whole time:0.040199986 sec
+lattice set whole time:0.037593582 sec
+lattice set whole time:0.038892311 sec
+lattice set whole time:0.046448944 sec
+lattice set whole time:9.589754883 sec
+lattice set whole time:9.592557617 sec
+lattice set whole time:9.594357422 sec
+lattice set whole time:9.594932617 sec
+lattice set whole time:0.041402878 sec
+lattice set whole time:0.039219185 sec
+lattice set whole time:0.037364143 sec
+lattice set whole time:0.044835983 sec
+##RANK:1##LOOP:571##Residual(norm2):(1.81665e-17,7.76615e-38i)##Relative(norm2):1.86642e-17
+##RANK:2##LOOP:571##Residual(norm2):(1.81665e-17,7.76615e-38i)##Relative(norm2):1.86642e-17
+##RANK:3##LOOP:571##Residual(norm2):(1.81665e-17,7.76615e-38i)##Relative(norm2):1.86642e-17
+##RANK:0##LOOP:571##Residual(norm2):(1.81665e-17,7.76615e-38i)##Relative(norm2):1.86642e-17
+lattice set whole time:11.705549805 sec
+lattice set whole time:11.706240234 sec
+lattice set whole time:11.706768555 sec
+lattice set whole time:11.707821289 sec
+lattice set whole time:0.038904156 sec
+lattice set whole time:0.040516304 sec
+lattice set whole time:0.041711185 sec
+lattice set whole time:0.047553585 sec
+lattice set whole time:8.211143555 sec
+lattice set whole time:8.213824219 sec
+lattice set whole time:8.215343750 sec
+lattice set whole time:8.215334961 sec
+lattice set whole time:0.045346397 sec
+lattice set whole time:0.043183182 sec
+lattice set whole time:0.032935028 sec
+lattice set whole time:0.050196304 sec
+lattice set whole time:8.093737793 sec
+lattice set whole time:8.097412598 sec
+lattice set whole time:8.098108887 sec
+lattice set whole time:8.098191895 sec
+lattice set whole time:0.042051193 sec
+lattice set whole time:0.038676945 sec
+lattice set whole time:0.038476143 sec
+lattice set whole time:0.044132465 sec
+lattice set whole time:9.475744141 sec
+lattice set whole time:9.476712891 sec
+lattice set whole time:9.477191406 sec
+lattice set whole time:9.480084961 sec
+lattice set whole time:0.036568478 sec
+lattice set whole time:0.036265747 sec
+lattice set whole time:0.037648308 sec
+lattice set whole time:0.041617420 sec
+lattice set whole time:8.450802734 sec
+lattice set whole time:8.450739258 sec
+lattice set whole time:8.451434570 sec
+lattice set whole time:8.452320312 sec
+lattice set whole time:0.043023502 sec
+lattice set whole time:0.049594234 sec
+lattice set whole time:0.043152306 sec
+lattice set whole time:0.051964134 sec
+lattice set whole time:9.517376953 sec
+lattice set whole time:9.520671875 sec
+lattice set whole time:9.521892578 sec
+lattice set whole time:9.522138672 sec
+lattice set whole time:0.031009909 sec
+lattice set whole time:0.042732464 sec
+lattice set whole time:0.041819340 sec
+lattice set whole time:0.053261593 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=16] seconds=114.058080
+PYQCU_REF_MEM stage=after_solve[tsrc=16] free=7595401216 total=17163091968
+PYQCU_REF_SOLVE tsrc=16 seconds=114.058080 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=None source_seconds=[9.129053, 8.941871, 9.450838, 9.178431, 11.61262, 9.600659, 11.712396, 8.219965, 8.105043, 9.486494, 8.457149, 9.538755] iterations=[916, 910, 986, 968, 982, 916, 1052, 868, 860, 878, 868, 952] relative_residual=[4.351664835113348e-09, 4.686580225268216e-09, 4.2319208262505385e-09, 4.542516973187638e-09, 4.449506007110163e-09, 3.1357351119346114e-09, 3.843440391713309e-09, 4.065636029580791e-09, 4.47163826390549e-09, 3.42478674296348e-09, 4.553953300576971e-09, 4.321904934764041e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=16] seconds=0.006382
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=16] seconds=1.683233
+PYQCU::HUZC_PION_C2: tsrc=16 solve=114.0581s shape=(12, 4, 3, 32, 32, 32, 16)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=16] free=7796744192 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=32] free=7796744192 total=17163091968
+##RANK:2##LOOP:811##Residual(norm2):(1.799e-17,4.2418e-38i)##Relative(norm2):1.9655e-17
+##RANK:3##LOOP:811##Residual(norm2):(1.799e-17,4.2418e-38i)##Relative(norm2):1.9655e-17
+##RANK:0##LOOP:811##Residual(norm2):(1.799e-17,4.2418e-38i)##Relative(norm2):1.9655e-17
+##RANK:1##LOOP:811##Residual(norm2):(1.799e-17,4.2418e-38i)##Relative(norm2):1.9655e-17
+lattice set whole time:12.342122070 sec
+lattice set whole time:12.342902344 sec
+lattice set whole time:12.343913086 sec
+lattice set whole time:12.344398438 sec
+lattice set whole time:0.040461910 sec
+lattice set whole time:0.039162865 sec
+lattice set whole time:0.039788143 sec
+lattice set whole time:0.048724136 sec
+lattice set whole time:9.256660156 sec
+lattice set whole time:9.259501953 sec
+lattice set whole time:9.260145508 sec
+lattice set whole time:9.260703125 sec
+lattice set whole time:0.041392952 sec
+lattice set whole time:0.039339664 sec
+lattice set whole time:0.040420464 sec
+lattice set whole time:0.038342869 sec
+lattice set whole time:9.089849609 sec
+lattice set whole time:9.092697266 sec
+lattice set whole time:9.093939453 sec
+lattice set whole time:9.094034180 sec
+lattice set whole time:0.038471344 sec
+lattice set whole time:0.042859673 sec
+lattice set whole time:0.039388145 sec
+lattice set whole time:0.046726379 sec
+lattice set whole time:8.817147461 sec
+lattice set whole time:8.817458008 sec
+lattice set whole time:8.821141602 sec
+lattice set whole time:8.822669922 sec
+lattice set whole time:0.038601910 sec
+lattice set whole time:0.043004459 sec
+lattice set whole time:0.038153263 sec
+lattice set whole time:0.052537273 sec
+lattice set whole time:8.972500977 sec
+lattice set whole time:8.973364258 sec
+lattice set whole time:8.975616211 sec
+lattice set whole time:8.976206055 sec
+lattice set whole time:0.043885593 sec
+lattice set whole time:0.040968624 sec
+lattice set whole time:0.032596310 sec
+lattice set whole time:0.053638058 sec
+##RANK:2##LOOP:812##Residual(norm2):(2.27298e-17,-3.28954e-37i)##Relative(norm2):2.43334e-17
+##RANK:3##LOOP:812##Residual(norm2):(2.27298e-17,-3.28954e-37i)##Relative(norm2):2.43334e-17
+##RANK:0##LOOP:812##Residual(norm2):(2.27298e-17,-3.28954e-37i)##Relative(norm2):2.43334e-17
+##RANK:1##LOOP:812##Residual(norm2):(2.27298e-17,-3.28954e-37i)##Relative(norm2):2.43334e-17
+lattice set whole time:12.311527344 sec
+lattice set whole time:12.312414063 sec
+lattice set whole time:12.314070313 sec
+lattice set whole time:12.314151367 sec
+lattice set whole time:0.041419346 sec
+lattice set whole time:0.041422874 sec
+lattice set whole time:0.039920784 sec
+lattice set whole time:0.047827183 sec
+##RANK:1##LOOP:662##Residual(norm2):(2.36331e-17,3.07714e-37i)##Relative(norm2):2.47809e-17
+##RANK:2##LOOP:662##Residual(norm2):(2.36331e-17,3.07714e-37i)##Relative(norm2):2.47809e-17
+##RANK:0##LOOP:662##Residual(norm2):(2.36331e-17,3.07714e-37i)##Relative(norm2):2.47809e-17
+##RANK:3##LOOP:662##Residual(norm2):(2.36331e-17,3.07714e-37i)##Relative(norm2):2.47809e-17
+lattice set whole time:11.698583984 sec
+lattice set whole time:11.699793945 sec
+lattice set whole time:11.701881836 sec
+lattice set whole time:11.702416992 sec
+lattice set whole time:0.042074230 sec
+lattice set whole time:0.041538063 sec
+lattice set whole time:0.040804623 sec
+lattice set whole time:0.047761906 sec
+lattice set whole time:9.450788086 sec
+lattice set whole time:9.452812500 sec
+lattice set whole time:9.458096680 sec
+lattice set whole time:9.458667969 sec
+lattice set whole time:0.033591026 sec
+lattice set whole time:0.039826225 sec
+lattice set whole time:0.034875664 sec
+lattice set whole time:0.049095032 sec
+lattice set whole time:8.658743164 sec
+lattice set whole time:8.659183594 sec
+lattice set whole time:8.662009766 sec
+lattice set whole time:8.663321289 sec
+lattice set whole time:0.034956787 sec
+lattice set whole time:0.043040154 sec
+lattice set whole time:0.041105904 sec
+lattice set whole time:0.051778057 sec
+lattice set whole time:9.484965820 sec
+lattice set whole time:9.489207031 sec
+lattice set whole time:9.489871094 sec
+lattice set whole time:9.491043945 sec
+lattice set whole time:0.035693108 sec
+lattice set whole time:0.035739037 sec
+lattice set whole time:0.036375027 sec
+lattice set whole time:0.047529259 sec
+lattice set whole time:9.741353516 sec
+lattice set whole time:9.742858398 sec
+lattice set whole time:9.744148437 sec
+lattice set whole time:9.744889648 sec
+lattice set whole time:0.043108139 sec
+lattice set whole time:0.031308628 sec
+lattice set whole time:0.041983505 sec
+lattice set whole time:0.052135193 sec
+##RANK:2##LOOP:757##Residual(norm2):(2.42213e-17,-3.59199e-37i)##Relative(norm2):2.26518e-17
+##RANK:0##LOOP:757##Residual(norm2):(2.42213e-17,-3.59199e-37i)##Relative(norm2):2.26518e-17
+##RANK:1##LOOP:757##Residual(norm2):(2.42213e-17,-3.59199e-37i)##Relative(norm2):2.26518e-17
+##RANK:3##LOOP:757##Residual(norm2):(2.42213e-17,-3.59199e-37i)##Relative(norm2):2.26518e-17
+lattice set whole time:11.051476562 sec
+lattice set whole time:11.051419922 sec
+lattice set whole time:11.053651367 sec
+lattice set whole time:11.053646484 sec
+lattice set whole time:0.042467354 sec
+lattice set whole time:0.041065266 sec
+lattice set whole time:0.042406540 sec
+lattice set whole time:0.048619823 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=32] seconds=121.632986
+PYQCU_REF_MEM stage=after_solve[tsrc=32] free=7595401216 total=17163091968
+PYQCU_REF_SOLVE tsrc=32 seconds=121.632986 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=None source_seconds=[12.351033, 9.274696, 9.100546, 8.827773, 8.982349, 12.320123, 11.708699, 9.464915, 8.673658, 9.49559, 9.750169, 11.059618] iterations=[1004, 884, 898, 896, 944, 1005, 999, 982, 896, 1004, 956, 902] relative_residual=[3.8068280166987925e-09, 4.4008605926624044e-09, 4.543250470616158e-09, 4.841312070150068e-09, 2.9617023052082717e-09, 4.281494732809708e-09, 4.366143963140626e-09, 4.160051711176577e-09, 3.91646273123467e-09, 4.754591569542842e-09, 4.241303570610053e-09, 4.422247107308693e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=32] seconds=0.006536
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=32] seconds=1.683050
+PYQCU::HUZC_PION_C2: tsrc=32 solve=121.6330s shape=(12, 4, 3, 32, 32, 32, 16)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=32] free=7796744192 total=17163091968
+PYQCU_REF_MEM stage=before_solve[tsrc=48] free=7796744192 total=17163091968
+lattice set whole time:8.873790039 sec
+lattice set whole time:8.877802734 sec
+lattice set whole time:8.877958008 sec
+lattice set whole time:8.879581055 sec
+lattice set whole time:0.036596157 sec
+lattice set whole time:0.034816628 sec
+lattice set whole time:0.036597424 sec
+lattice set whole time:0.047548779 sec
+lattice set whole time:9.163032227 sec
+lattice set whole time:9.167181641 sec
+lattice set whole time:9.170453125 sec
+lattice set whole time:9.170675781 sec
+lattice set whole time:0.034586876 sec
+lattice set whole time:0.037335983 sec
+lattice set whole time:0.034351509 sec
+lattice set whole time:0.036146225 sec
+lattice set whole time:8.838256836 sec
+lattice set whole time:8.840551758 sec
+lattice set whole time:8.843081055 sec
+lattice set whole time:8.842945312 sec
+lattice set whole time:0.042279339 sec
+lattice set whole time:0.039691982 sec
+lattice set whole time:0.040279823 sec
+lattice set whole time:0.041738873 sec
+##RANK:1##LOOP:378##Residual(norm2):(2.06019e-17,4.13894e-38i)##Relative(norm2):2.20167e-17
+##RANK:2##LOOP:378##Residual(norm2):(2.06019e-17,4.13894e-38i)##Relative(norm2):2.20167e-17
+##RANK:0##LOOP:378##Residual(norm2):(2.06019e-17,4.13894e-38i)##Relative(norm2):2.20167e-17
+##RANK:3##LOOP:378##Residual(norm2):(2.06019e-17,4.13894e-38i)##Relative(norm2):2.20167e-17
+lattice set whole time:11.223482422 sec
+lattice set whole time:11.224217773 sec
+lattice set whole time:11.227398437 sec
+lattice set whole time:11.227428711 sec
+lattice set whole time:0.039651505 sec
+lattice set whole time:0.032388149 sec
+lattice set whole time:0.040083824 sec
+lattice set whole time:0.050245750 sec
+##RANK:3##LOOP:473##Residual(norm2):(2.63727e-17,2.46966e-37i)##Relative(norm2):2.35718e-17
+##RANK:0##LOOP:473##Residual(norm2):(2.63727e-17,2.46966e-37i)##Relative(norm2):2.35718e-17
+##RANK:1##LOOP:473##Residual(norm2):(2.63727e-17,2.46966e-37i)##Relative(norm2):2.35718e-17
+##RANK:2##LOOP:473##Residual(norm2):(2.63727e-17,2.46966e-37i)##Relative(norm2):2.35718e-17
+lattice set whole time:11.684541016 sec
+lattice set whole time:11.685519531 sec
+lattice set whole time:11.685498047 sec
+lattice set whole time:11.687666016 sec
+lattice set whole time:0.037052788 sec
+lattice set whole time:0.040624939 sec
+lattice set whole time:0.043864464 sec
+lattice set whole time:0.048898232 sec
+lattice set whole time:9.813167969 sec
+lattice set whole time:9.818050781 sec
+lattice set whole time:9.820010742 sec
+lattice set whole time:9.821157227 sec
+lattice set whole time:0.040375832 sec
+lattice set whole time:0.033140308 sec
+lattice set whole time:0.036285103 sec
+lattice set whole time:0.041282864 sec
+##RANK:2##LOOP:174##Residual(norm2):(2.51735e-17,-1.98821e-37i)##Relative(norm2):2.42222e-17
+##RANK:3##LOOP:174##Residual(norm2):(2.51735e-17,-1.98821e-37i)##Relative(norm2):2.42222e-17
+##RANK:0##LOOP:174##Residual(norm2):(2.51735e-17,-1.98821e-37i)##Relative(norm2):2.42222e-17
+##RANK:1##LOOP:174##Residual(norm2):(2.51735e-17,-1.98821e-37i)##Relative(norm2):2.42222e-17
+lattice set whole time:11.797138672 sec
+lattice set whole time:11.798572266 sec
+lattice set whole time:11.799584961 sec
+lattice set whole time:11.799675781 sec
+lattice set whole time:0.030847506 sec
+lattice set whole time:0.039955982 sec
+lattice set whole time:0.040728943 sec
+lattice set whole time:0.050299351 sec
+##RANK:0##LOOP:410##Residual(norm2):(2.14193e-17,1.21347e-38i)##Relative(norm2):2.00423e-17
+##RANK:1##LOOP:410##Residual(norm2):(2.14193e-17,1.21347e-38i)##Relative(norm2):2.00423e-17
+##RANK:2##LOOP:410##Residual(norm2):(2.14193e-17,1.21347e-38i)##Relative(norm2):2.00423e-17
+##RANK:3##LOOP:410##Residual(norm2):(2.14193e-17,1.21347e-38i)##Relative(norm2):2.00423e-17
+lattice set whole time:11.110249023 sec
+lattice set whole time:11.111010742 sec
+lattice set whole time:11.110378906 sec
+lattice set whole time:11.113801758 sec
+lattice set whole time:0.040587025 sec
+lattice set whole time:0.039382706 sec
+lattice set whole time:0.042208618 sec
+lattice set whole time:0.050443352 sec
+lattice set whole time:9.626047852 sec
+lattice set whole time:9.626152344 sec
+lattice set whole time:9.629710938 sec
+lattice set whole time:9.630355469 sec
+lattice set whole time:0.043935661 sec
+lattice set whole time:0.040144787 sec
+lattice set whole time:0.040881905 sec
+lattice set whole time:0.051831673 sec
+lattice set whole time:9.520563477 sec
+lattice set whole time:9.523276367 sec
+lattice set whole time:9.524778320 sec
+lattice set whole time:9.525342773 sec
+lattice set whole time:0.040951500 sec
+lattice set whole time:0.039775993 sec
+lattice set whole time:0.037238865 sec
+lattice set whole time:0.044892303 sec
+##RANK:3##LOOP:729##Residual(norm2):(2.509e-17,4.16682e-37i)##Relative(norm2):2.42049e-17
+##RANK:0##LOOP:729##Residual(norm2):(2.509e-17,4.16682e-37i)##Relative(norm2):2.42049e-17
+##RANK:1##LOOP:729##Residual(norm2):(2.509e-17,4.16682e-37i)##Relative(norm2):2.42049e-17
+##RANK:2##LOOP:729##Residual(norm2):(2.509e-17,4.16682e-37i)##Relative(norm2):2.42049e-17
+lattice set whole time:11.772919922 sec
+lattice set whole time:11.773774414 sec
+lattice set whole time:11.774115234 sec
+lattice set whole time:11.775096680 sec
+lattice set whole time:0.031032789 sec
+lattice set whole time:0.039646877 sec
+lattice set whole time:0.041823505 sec
+lattice set whole time:0.048203976 sec
+##RANK:2##LOOP:963##Residual(norm2):(2.34456e-17,3.02476e-37i)##Relative(norm2):2.22252e-17
+##RANK:3##LOOP:963##Residual(norm2):(2.34456e-17,3.02476e-37i)##Relative(norm2):2.22252e-17
+##RANK:0##LOOP:963##Residual(norm2):(2.34456e-17,3.02476e-37i)##Relative(norm2):2.22252e-17
+##RANK:1##LOOP:963##Residual(norm2):(2.34456e-17,3.02476e-37i)##Relative(norm2):2.22252e-17
+lattice set whole time:14.447200195 sec
+lattice set whole time:14.448256836 sec
+lattice set whole time:14.448335937 sec
+lattice set whole time:14.450110352 sec
+lattice set whole time:0.029669907 sec
+lattice set whole time:0.038840633 sec
+lattice set whole time:0.041164623 sec
+lattice set whole time:0.049584625 sec
+PYQCU_REF_STAGE_TIMING stage=mrhs_solve[tsrc=48] seconds=128.619487
+PYQCU_REF_MEM stage=after_solve[tsrc=48] free=7595401216 total=17163091968
+PYQCU_REF_SOLVE tsrc=48 seconds=128.619487 sources=12 mode=single_source_fallback native_multi_rhs_kernel=False batch_kernel_granularity=per_source_single_rhs native_rhs_tile=None native_multi_rhs_scope=None native_group_solver=None source_seconds=[8.88609, 9.177163, 8.849826, 11.231896, 11.691599, 9.826083, 11.806234, 11.117061, 9.63676, 9.531658, 11.779176, 14.454061] iterations=[924, 856, 916, 1003, 1050, 900, 1135, 987, 984, 972, 970, 1156] relative_residual=[3.4434436078406715e-09, 4.415007009926189e-09, 3.6698414971838374e-09, 4.07844748957946e-09, 4.61023911871256e-09, 4.260219955991039e-09, 4.537727683459041e-09, 4.154617425400284e-09, 3.6698687460421425e-09, 3.079772586274403e-09, 4.495608443993264e-09, 4.3486670996950395e-09]
+PYQCU_REF_STAGE_TIMING stage=propagator_assemble[tsrc=48] seconds=0.006560
+PYQCU_REF_STAGE_TIMING stage=contraction[tsrc=48] seconds=1.682999
+PYQCU::HUZC_PION_C2: tsrc=48 solve=128.6195s shape=(12, 4, 3, 32, 32, 32, 16)
+PYQCU_REF_MEM stage=after_tsrc[tsrc=48] free=7796744192 total=17163091968
+PYQCU_REF_STAGE_TIMING stage=mrhs_end seconds=0.000056
+PYQCU_REF_MEM stage=after_mrhs_end free=7796744192 total=17163091968
+SAVED /work/home/ac9rhm6bgh/PyQCU/data/refer_runs/huzc/L32/qcu_bicg_mixed_b1_040/MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl shape=(16, 4, 4, 64, 64)
+PYQCU_REF_STAGE_TIMING stage=pickle_save seconds=0.012503
+PYQCU_REF_TIMING_SUMMARY {"backend": "cuda", "coarse_c64": "1", "csw": 1.160920226, "device": "cuda:0", "dof": [12, 20], "dtype": "c128", "fine64": "1", "grid": [1, 1, 1, 4], "host": "c10r3n05", "lattice": [32, 32, 32, 64], "levels": 1, "local_shape": [32, 32, 32, 16], "mass": -0.277, "mg_grid": [4, 4, 4, 4], "mom": 0, "mpi_size": 4, "mrhs_batch": 1, "mu_post": 20, "mu_pre": 0, "outer": "fgmres", "rank": 0, "script": "refer/huzc/runs/main_pion_C2-qcu.py", "solver": "bicgstab", "stages": [{"seconds": 2.3266794341616333, "stage": "gauge_load"}, {"seconds": 0.3570519869681448, "stage": "stout_smear"}, {"seconds": 0.03490962600335479, "stage": "gamma_phase_setup"}, {"seconds": 0.7508923111017793, "stage": "mrhs_init"}, {"seconds": 110.88373564113863, "stage": "mrhs_solve[tsrc=0]"}, {"seconds": 0.007072689943015575, "stage": "propagator_assemble[tsrc=0]"}, {"seconds": 6.775621025124565, "stage": "contraction[tsrc=0]"}, {"seconds": 114.05808012909256, "stage": "mrhs_solve[tsrc=16]"}, {"seconds": 0.006381685845553875, "stage": "propagator_assemble[tsrc=16]"}, {"seconds": 1.6832326231524348, "stage": "contraction[tsrc=16]"}, {"seconds": 121.63298580190167, "stage": "mrhs_solve[tsrc=32]"}, {"seconds": 0.006535714026540518, "stage": "propagator_assemble[tsrc=32]"}, {"seconds": 1.6830501048825681, "stage": "contraction[tsrc=32]"}, {"seconds": 128.6194874679204, "stage": "mrhs_solve[tsrc=48]"}, {"seconds": 0.006560463923960924, "stage": "propagator_assemble[tsrc=48]"}, {"seconds": 1.6829988029785454, "stage": "contraction[tsrc=48]"}, {"seconds": 5.6402990594506264e-05, "stage": "mrhs_end"}, {"seconds": 0.012502710102126002, "stage": "pickle_save"}], "t_list": [0, 16, 32, 48], "total_seconds": 490.7001420201268, "tune_cached": null, "tune_searched": null, "tune_winner": null}

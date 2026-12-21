@@ -1,0 +1,29 @@
+{
+  "comparison": "huzc_quda_vs_qcu_cpu",
+  "files": 1,
+  "qcu_dir": "data/refer_runs/huzc/L32/qcu_default_mg_040",
+  "quda_dir": "data/refer_runs/huzc/L32/quda_mrhs1_tuned_040",
+  "rows": [
+    {
+      "difference_inf": 3.6246162074538013e-07,
+      "difference_l2": 2.4107422265851745e-06,
+      "file": "MesonC2_NoTraceLoopGM_PiontSource_mq-0.277_precise1e-08_Px0Py0Pz0.pkl",
+      "finite_candidate": true,
+      "finite_reference": true,
+      "reference_inf": 4.655841636559016,
+      "reference_l2": 47.8292942171279,
+      "relative_inf": 7.785093416821281e-08,
+      "relative_l2": 5.0403048300091286e-08,
+      "shape": [
+        16,
+        4,
+        4,
+        64,
+        64
+      ],
+      "status": "PASS"
+    }
+  ],
+  "rtol": 0.0001,
+  "status": "PASS"
+}
