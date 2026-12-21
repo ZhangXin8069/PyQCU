@@ -970,3 +970,17 @@ captures the PyTorch stack cache that remains allocated; both are listed):
   t0 (`source_seconds` sum 71.146 s, mean 5.929 s; iterations mean 639.4), mixed
   precision per-source sum 58.935 s / mean 4.911 s is **1.207× faster** on the
   same 12 single-component point sources (iterations mean 673.8; all PASS).
+
+### 13.5 Final commit and queue check
+
+- Committed `2e6b3bb1` (`CUDA: add fused standalone BiCGStab, halo overlap,
+  packaging fix`) and pushed `origin/worktree-tune-solver-csv-names`; 52 files,
+  +2009/-365, large-file gate 52 checked / 0 over 10,000,000 B; `git diff
+  --check` clean; static audit 24 passed, mrhs facade tests 8 passed, ABI gate
+  `42 CUDA-compatible declarations (known CUDA-only: 10)`, docs/skills audit
+  `docs=77 skills=47`, form audit PASS.
+- Final `squeue -u $USER` is empty (no residual jobs from this task; transient
+  jobs visible earlier belonged to other active sessions and were not touched).
+- Memory table in §13.3 / docs/mrhs_shared_setup.md: modeled peak = exact
+  allocated bytes; logged `after_solve` retained = PyTorch cached stack portion.
+
