@@ -523,3 +523,12 @@ subtract no-shared/寄存器源/固定 tile/staging 解码缓存/位运算+列�
 缓冲、lonv permuted send-pack、跳过二次 block ortho（资产差 ~1e-12）、mpi4py
 Alltoallw datatype（Open MPI 5 拒绝）、lonv 非阻塞 Isend/Irecv。完整证据与分相
 时间见 `logs/v202612152206.txt` 与 `logs/v20261213.txt`。
+
+2026-12-21 在 0.3.1 库 `ba882939…` 上复核原生产行（作业 76261765，
+1 node / 4 tasks×4 CPU / 4 DCU，Elapsed 00:02:21）：L24 默认 bypass
+PASS 106 it / 6.0726e-10 / solve 3.378 s / setup 6.163 s，L24 设
+`PYQCU_NATIVE_CUBLAS=1` 回退真实 cuBLAS PASS 110 it / 6.1874e-10 /
+solve 3.465 s / setup 9.301 s（+3.138 s，复现首次 rocBLAS 初始化代价），
+L32 默认 bypass PASS 140 it / 5.8670e-10 / solve 8.940 s / setup 14.904 s；
+三者 `preconditioner_gate_events=0`、`gate_disabled=False`，证据
+`logs/v202612152206.txt` §68。

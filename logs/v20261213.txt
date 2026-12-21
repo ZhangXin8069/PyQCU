@@ -87,6 +87,20 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 复核（0.3.1 库，最新在上；本任务书仍闭环无待办项）**：
+> 主分支 `1329d4da`（基于 `origin/main 5fe47c3d` 0.3.1）与当前库
+> `ba882939…` 上重跑原生产配置（任务 76261765，1 node c10r3n05 /
+> 4 tasks×4 CPU / 4 DCU，Elapsed 00:02:21，三次单样本、顺序执行）：
+> L24 默认 bypass PASS 106 it / 真残差 6.0726e-10 / solve 3.378 s /
+> in-run setup **6.163 s**；L32 默认 bypass PASS 140 it / 5.8670e-10 /
+> solve 8.940 s / setup **14.904 s**；两者
+> `preconditioner_gate_events=0`、`gate_disabled=False`。
+> L24 回退 `PYQCU_NATIVE_CUBLAS=1` 真实 cuBLAS 亦 PASS（110 it /
+> 6.1874e-10 / solve 3.465 s / setup 9.301 s），setup 比默认慢 **+3.138 s**
+> 与首次 rocBLAS 初始化 ~3.1 s 一致，验证回退开关有效。证据
+> `logs/v202612152206.txt` §68、`data/tmp/mg-final-20261221/*.json`。
+> 相对 QUDA 总量（L24 ~32 s / L32 ~50 s）约 0.19× / 0.30×。
+>
 > **2026-12-16 收尾（最新在上；本任务书仍闭环无待办项）**：
 > native cuBLAS bypass 正结果（默认开启；`PYQCU_NATIVE_CUBLAS=1` 回退真实
 > cuBLAS/rocBLAS）消除了每 worker 首次 `cublasCreate` 的 ~3.1 s rocBLAS 初始化，

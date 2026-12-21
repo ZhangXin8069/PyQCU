@@ -241,6 +241,21 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   `02312277…` 的 L24 c64 / c128 混合 in-run setup 进一步 **5.068 / 5.094 s**
   （75916728）。负结果：`ROCBLAS_TENSILE_LIBPATH` 指向本地 gfx906 拷贝仍
   段错误，已放弃。
+- **2026-12-21 复核（0.3.1 库 + bypass A/B，`logs/v202612152206.txt` §68）**：
+  主分支 `1329d4da`（`origin/main 5fe47c3d`）与当前库 `ba882939…`、原生产
+  配置（L24/L32、grid 1,1,1,4、4 rank、c128、dof 12 16、mg 4⁴、nv3/2e-1、
+  batch33、mu_pre 0/mu_post 6、atol 5e-10、acceptance 1e-9、t-boundary -1、
+  in-run 无 cache）作业 76261765（1 node / 4 tasks×4 CPU / 4 DCU，
+  Elapsed 00:02:21）：
+  - L24 默认 bypass：PASS 106 it / 6.0726e-10 / solve 3.378 s / setup
+    **6.163 s**（null_total 3.584、lonv 0.450、stencil_total 2.102）；
+  - L24 `PYQCU_NATIVE_CUBLAS=1` 回退：PASS 110 it / 6.1874e-10 /
+    solve 3.465 s / setup **9.301 s**（+3.138 s，复现首次 rocBLAS
+    初始化代价，回退开关有效）；
+  - L32 默认 bypass：PASS 140 it / 5.8670e-10 / solve 8.940 s / setup
+    **14.904 s**（null_total 7.728、lonv 1.061、stencil_total 6.070）。
+  三次均 `preconditioner_gate_events=0`、`gate_disabled=False`；L24/L32
+  相对 QUDA 总量（~32 s / ~50 s）约 0.19× / 0.30×。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

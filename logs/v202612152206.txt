@@ -1297,3 +1297,46 @@
 - 资源：作业 75891259/75891260（1 DCU，Elapsed 00:00:28/00:04:31）、
   75891587/75891619（4 DCU，Elapsed 00:00:52/00:02:16）、75915282（1 DCU，
   Elapsed 00:04:25）；结束后 `squeue -u $USER` 为空。
+
+## 68. 复核：0.3.1 库上 L24/L32 生产行与 `PYQCU_NATIVE_CUBLAS` 回退 A/B（2026-12-21）
+
+- 背景：任务书 v20261213 收尾后，以主分支 `1329d4da`（基于
+  `origin/main 5fe47c3d`，0.3.1）和当前库 `cpp/cuda/qcu/libqcu.so` =
+  `pyqcu/cuda/libqcu.so` sha256
+  `ba882939129a8f8f11881ab19c5d30447a28fc1adac092236020058188b3c1e5`
+  重跑原生产配置（L24/L32 HDF5 输入、grid 1,1,1,4、4 rank、c128、
+  dof 12 16、mg-grid 4 4 4 4、nv3/nv-tol 1e-2/nv-solve-atol 2e-1、
+  batch33、levels 2、fgmres/mr、mu_pre 0/mu_post 6、cmi 8/ctol 1e9、
+  atol 5e-10、acceptance 1e-9、t-boundary -1、in-run 无 cache；
+  `PYQCU_MG_QUDA_SETUP=1` 由 in-run 构建器默认设置）。同一作业 76261765
+  （1 node c10r3n05、4 tasks×4 CPU、4 DCU，Elapsed 00:02:21，16 AllocCPU，
+  `ulimit -c 0`）内顺序执行三次单样本求解（warmup 0/repeat 1；独立真残差
+  为分布式 NumPy Wilson-Clover 重算）。
+- 结果（全部 `status=PASS`、`preconditioner_gate_events=0`、
+  `gate_disabled=False`）：
+  - L24 默认 bypass：106 it / 真残差 6.0726e-10 / solve 3.378 s；
+    in-run setup `total_seconds` **6.163 s**（null_vector_seconds 3.101 /
+    null_vector_total 3.584 / lonv_exchange 0.450 / stencil_seconds 2.001 /
+    stencil_total 2.102 / block_ortho 0.0327 / gauge_patch 0.595 /
+    clover 0.187 / clover_patch 0.233）。
+  - L24 `PYQCU_NATIVE_CUBLAS=1` 回退真实 cuBLAS：110 it / 6.1874e-10 /
+    solve 3.465 s；in-run setup **9.301 s**（null_vector_total 6.667、
+    gauge_patch 1.360、stencil_seconds 1.984、stencil_total 2.146）。
+    与默认路径差 **+3.138 s**，与 §65 测得的每进程首次 rocBLAS 初始化
+    ~3.1 s 一致；证明回退开关有效，bypass 收益来自初始化消除（两者真残差
+    均 ≤1e-9；外层 106 vs 110 属 BLAS 归约末位差异）。
+  - L32 默认 bypass：140 it / 5.8670e-10 / solve 8.940 s；in-run setup
+    **14.904 s**（null_vector_seconds 7.108 / null_vector_total 7.728 /
+    lonv_exchange 1.061 / stencil_seconds 5.879 / stencil_total 6.070 /
+    block_ortho 0.0936 / gauge_patch 1.265 / clover 0.318 /
+    clover_patch 0.463）。相对 75891619 的 15.426 s（a 行 133 it；b 行
+    因旧库门控记录 575 it）总 setup 相近且 **无 FGMRES-GATE 事件**；
+    外层 140 it 与残差 5.867e-10 满足 1e-9 验收。phase 分布与 75891619
+    有差异（null 下降、stencil 偏高），单样本共享节点墙钟仅作诊断。
+- 证据：`data/tmp/mg-final-20261221/{l24_default,l24_cublas,l32_default}.json`
+  与 `slurm-76261765.log`；作业完成后本作业无残留，`squeue -u $USER`
+  仅余并发会话的 `ref-huzc-L24-q`。
+- 结论：0.3.1 库上 L24/L32 生产行质量与性能维持，native bypass 与
+  `PYQCU_NATIVE_CUBLAS` 回退均在真实库上通过验证；L24/L32 setup 相对
+  QUDA（总量 ~32 s / ~50 s）约 0.19× / 0.30×，任务书 v20261213 的
+  “≤ QUDA 一半”目标保持达成。
