@@ -200,37 +200,8 @@ __global__ void multigrid_quda_demux(
   LatticeComplex<T> *nn = static_cast<LatticeComplex<T> *>(w_nn);
   LatticeComplex<T> *dg = static_cast<LatticeComplex<T> *>(w_dg);
   const int64_t field = static_cast<int64_t>(E) * E * coarse_volume;
-  // Precompute M = N^{-1} T^H in place in tagc (row r holds the solution
-  // for the r-th right-hand side).  Each of the nb columns is solved once
-  // by one thread instead of repeating forward/back substitution for every
-  // (out,in) pair.
-  double2 xbuf[kMaxNb];
-  if (tid < 33) {
-    for (int a = 0; a < nb; ++a) xbuf[a] = tagc[tid * nb + a];
-    for (int i = 0; i < nb; ++i) {
-      double2 sum = xbuf[i];
-      for (int k = 0; k < i; ++k) {
-        const double2 lik = work[i * nb + k];
-        sum.x -= lik.x * xbuf[k].x - lik.y * xbuf[k].y;
-        sum.y -= lik.x * xbuf[k].y + lik.y * xbuf[k].x;
-      }
-      const double2 lii = work[i * nb + i];
-      xbuf[i] = make_double2(sum.x / lii.x, sum.y / lii.x);
-    }
-    for (int i = nb - 1; i >= 0; --i) {
-      double2 sum = xbuf[i];
-      for (int k = i + 1; k < nb; ++k) {
-        const double2 lki = quda_demux_conj(work[k * nb + i]);
-        sum.x -= lki.x * xbuf[k].x - lki.y * xbuf[k].y;
-        sum.y -= lki.x * xbuf[k].y + lki.y * xbuf[k].x;
-      }
-      const double2 lii = work[i * nb + i];
-      xbuf[i] = make_double2(sum.x / lii.x, sum.y / lii.x);
-    }
-    for (int a = 0; a < nb; ++a) tagc[tid * nb + a] = xbuf[a];
-  }
-  __syncthreads();
   for (int oi = tid; oi < E * E; oi += blockDim.x) {
+    double2 rhs[kMaxNb];
     for (int a = 0; a < nb; ++a) {
       double2 sum = make_double2(0.0, 0.0);
       for (int r = 0; r < 33; ++r) {
@@ -241,7 +212,29 @@ __global__ void multigrid_quda_demux(
         sum.x += tc.x * qv.real() - tc.y * qv.imag();
         sum.y += tc.x * qv.imag() + tc.y * qv.real();
       }
-      xbuf[a] = sum;
+      rhs[a] = sum;
+    }
+    // forward substitution L y = rhs
+    for (int i = 0; i < nb; ++i) {
+      double2 sum = rhs[i];
+      for (int k = 0; k < i; ++k) {
+        const double2 lik = work[i * nb + k];
+        sum.x -= lik.x * rhs[k].x - lik.y * rhs[k].y;
+        sum.y -= lik.x * rhs[k].y + lik.y * rhs[k].x;
+      }
+      const double2 lii = work[i * nb + i];
+      rhs[i] = make_double2(sum.x / lii.x, sum.y / lii.x);
+    }
+    // back substitution L^dag x = y
+    for (int i = nb - 1; i >= 0; --i) {
+      double2 sum = rhs[i];
+      for (int k = i + 1; k < nb; ++k) {
+        const double2 lki = quda_demux_conj(work[k * nb + i]);
+        sum.x -= lki.x * rhs[k].x - lki.y * rhs[k].y;
+        sum.y -= lki.x * rhs[k].y + lki.y * rhs[k].x;
+      }
+      const double2 lii = work[i * nb + i];
+      rhs[i] = make_double2(sum.x / lii.x, sum.y / lii.x);
     }
     // distribute: s=0 sit, s=1..8 nn, s=9..32 diag
     const int out = oi / E;
@@ -249,7 +242,7 @@ __global__ void multigrid_quda_demux(
     for (int s = 0; s < 33; ++s) {
       const int slot = target_index[s];
       const double share = 1.0 / static_cast<double>(multiplicity[slot]);
-      const double2 yv = xbuf[slot];
+      const double2 yv = rhs[slot];
       const LatticeComplex<T> value(
           static_cast<T>(yv.x * share), static_cast<T>(yv.y * share));
       // The stencil is stored at the CENTRE site: hnn[dir][c] multiplies the
