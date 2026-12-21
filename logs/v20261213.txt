@@ -92,6 +92,24 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：dual_null 去 spill（§86；仍闭环）**：§85 的
+> `wilson_dslash_dual_null` 在 `(256,2)` 下 128 VGPR + spill 41/43/
+> private 100 B（无约束诊断 146/190 VGPR）。仅该 kernel 改
+> `__launch_bounds__(256,1)` 后 0 spill/private0，1 block/SM（4 waves）；
+> 每 hop tag ncs 提前到 get_u 前一次计算。同节点 ABBA 76295092
+> （c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:22，MaxRSS 12.37 GiB，
+> base=上一提交 `53eb957e…`）：L24 stencil_seconds 0.7789→0.7124 s
+> （**−8.54%**，dslash1 −27.6%）、L32 2.1988→2.0606 s（**−6.29%**，
+> dslash1 −23.6%），dslash2/contract 不变；L8/L16 资产逐位相同，全部
+> PASS/gate0。独立 profile 76294798（00:05:01，14.75 GiB）确认 fed9
+> dslash1 0.2705→0.1825（L24）/0.6940→0.4685（L32）；preU 2-block 单独
+> 略慢。最终规范 `bash ./build-nv.sh` 干净重编库 `dc7c16e9…`（两处 sha
+> 相同）：三样本 76295613（c10r3n11，00:04:23，14.86 GiB）L24 setup
+> median **4.5518 s**（stencil_s **0.7117**）/ L32 **10.7372 s**
+> （**2.0542**），相对 53eb stencil −8.64%/−6.86%，相对 fed9 累计
+> −22.3%/−23.0%、setup total −4.0%/−9.6%；L16 最终库资产逐位相同；
+> 正式快速门 76295969（c10r3n05，00:04:15，3.56 GiB）**30/30 PASS**（234.47 s）。
+>
 > **2026-12-21 最新：probe-source 去重（§85；仍闭环）**：新增
 > `multigrid_quda_probe_fill<T>`（每 probe 一次 untagged fill，取代 33 条
 > tagged fill）、`wilson_dslash_dual_null<float,true,HopPhase>`（raw source +

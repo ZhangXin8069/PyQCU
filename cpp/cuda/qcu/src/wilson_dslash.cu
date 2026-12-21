@@ -964,7 +964,9 @@ void wilson_dslash_dual(void *device_U, void *device_src0,
 }
 
 template <typename T, bool ApplyClover, bool HopPhase>
-__global__ __launch_bounds__(256, sizeof(LatticeComplex<T>) <= 8 ? 2 : 1)
+// One 256-thread block per SM permits 146/190 VGPR with zero spills;
+// capping this kernel at 2 blocks/SM spills the 12-component source stack.
+__global__ __launch_bounds__(256, 1)
 void wilson_dslash_dual_null(
     void *device_U, void *device_src, void *device_dest0, void *device_dest1,
     void *device_tags0, void *device_tags1, void *device_params,
@@ -1047,20 +1049,22 @@ void wilson_dslash_dual_null(
   {   // x part
     {
       move_backward(move, x, lat_x);
+      const int nx_hop = x + move;
+      const int ncs =
+          (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+          t / bt;
       tmp_U = (origin_U + move * lat_y * lat_z * lat_t +
                (_X_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int nx_hop = x + move;
-          const int ncs =
-              (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_b_x < 0) &
             (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]);
@@ -1085,15 +1089,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int nx_hop = x + move;
-          const int ncs =
-              (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_b_x < 0) &
             (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_BACK_]);
@@ -1120,19 +1122,21 @@ void wilson_dslash_dual_null(
     {
       // x+1
       move_forward(move, x, lat_x);
+      const int nx_hop = x + move;
+      const int ncs =
+          (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+          t / bt;
       tmp_U = (origin_U + (_X_ + (parity)*_LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int nx_hop = x + move;
-          const int ncs =
-              (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_f_x < 0) &
             (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]);
@@ -1157,15 +1161,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_y * lat_z * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int nx_hop = x + move;
-          const int ncs =
-              (((nx_hop / bx) * Yc + y / by) * Zc + z / bz) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_f_x < 0) &
             (x == params[_HOP_POS_BASE_ + 2 * _X_ + _HOP_FORWARD_]);
@@ -1195,20 +1197,22 @@ void wilson_dslash_dual_null(
   {   // y part
     {
       move_backward(move, y, lat_y);
+      const int ny_hop = y + move;
+      const int ncs =
+          (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc +
+          t / bt;
       tmp_U = (origin_U + move * lat_z * lat_t +
                (_Y_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_z * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int ny_hop = y + move;
-          const int ncs =
-              (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_b_y < 0) &
             (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]);
@@ -1233,15 +1237,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_z * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int ny_hop = y + move;
-          const int ncs =
-              (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_b_y < 0) &
             (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_BACK_]);
@@ -1268,19 +1270,21 @@ void wilson_dslash_dual_null(
     {
       // y+1
       move_forward(move, y, lat_y);
+      const int ny_hop = y + move;
+      const int ncs =
+          (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc +
+          t / bt;
       tmp_U = (origin_U + (_Y_ + (parity)*_LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_z * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int ny_hop = y + move;
-          const int ncs =
-              (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_f_y < 0) &
             (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]);
@@ -1305,15 +1309,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_z * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int ny_hop = y + move;
-          const int ncs =
-              (((x / bx) * Yc + (ny_hop / by)) * Zc + z / bz) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_f_y < 0) &
             (y == params[_HOP_POS_BASE_ + 2 * _Y_ + _HOP_FORWARD_]);
@@ -1343,20 +1345,22 @@ void wilson_dslash_dual_null(
   {   // z part
     {
       move_backward(move, z, lat_z);
+      const int nz_hop = z + move;
+      const int ncs =
+          (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc +
+          t / bt;
       tmp_U = (origin_U + move * lat_t +
                (_Z_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int nz_hop = z + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_b_z < 0) &
             (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]);
@@ -1381,15 +1385,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int nz_hop = z + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_b_z < 0) &
             (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_BACK_]);
@@ -1416,19 +1418,21 @@ void wilson_dslash_dual_null(
     {
       // z+1
       move_forward(move, z, lat_z);
+      const int nz_hop = z + move;
+      const int ncs =
+          (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc +
+          t / bt;
       tmp_U = (origin_U + (_Z_ + (parity)*_LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move * lat_t);
-        LatticeComplex<T> tag_a;
-        {
-          const int nz_hop = z + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc + t / bt;
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_f_z < 0) &
             (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]);
@@ -1453,15 +1457,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move * lat_t);
-        LatticeComplex<T> tag_b;
-        {
-          const int nz_hop = z + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + (nz_hop / bz)) * Tc + t / bt;
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_f_z < 0) &
             (z == params[_HOP_POS_BASE_ + 2 * _Z_ + _HOP_FORWARD_]);
@@ -1492,19 +1494,21 @@ void wilson_dslash_dual_null(
     {
       // t-1
       move_backward_t(move, t, lat_t, eo, parity);
+      const int nt_hop = t + move;
+      const int ncs =
+          (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+          (nt_hop / bt);
       tmp_U = (origin_U + move + (_T_ + (1 - parity) * _LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move);
-        LatticeComplex<T> tag_a;
-        {
-          const int nt_hop = t + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc + (nt_hop / bt);
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_b_t < 0) &
             ((2 * t + (eo ^ parity)) ==
@@ -1530,15 +1534,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move);
-        LatticeComplex<T> tag_b;
-        {
-          const int nt_hop = t + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc + (nt_hop / bt);
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_b_t < 0) &
             ((2 * t + (eo ^ parity)) ==
@@ -1566,19 +1568,21 @@ void wilson_dslash_dual_null(
     {
       // t+1
       move_forward_t(move, t, lat_t, eo, parity);
+      const int nt_hop = t + move;
+      const int ncs =
+          (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc +
+          (nt_hop / bt);
       tmp_U = (origin_U + (_T_ + (parity)*_LAT_CCD_) * lat_xyzt);
       get_u(U, tmp_U, lat_xyzt);
       {
         tmp_src = (origin_src + move);
-        LatticeComplex<T> tag_a;
-        {
-          const int nt_hop = t + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc + (nt_hop / bt);
-          tag_a = static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
-        }
+        const LatticeComplex<T> tag_a =
+            static_cast<const LatticeComplex<T> *>(device_tags0)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_a;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_a.real() - raw.imag() * tag_a.imag(),
+              raw.real() * tag_a.imag() + raw.imag() * tag_a.real());
         }
         const int negate_hop = (hop_f_t < 0) &
             ((2 * t + (eo ^ parity)) ==
@@ -1604,15 +1608,13 @@ void wilson_dslash_dual_null(
       }
       {
         tmp_src = (origin_src + move);
-        LatticeComplex<T> tag_b;
-        {
-          const int nt_hop = t + move;
-          const int ncs =
-              (((x / bx) * Yc + y / by) * Zc + z / bz) * Tc + (nt_hop / bt);
-          tag_b = static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
-        }
+        const LatticeComplex<T> tag_b =
+            static_cast<const LatticeComplex<T> *>(device_tags1)[ncs];
         for (int i = 0; i < _LAT_SC_; i++) {
-          src[i] = tmp_src[i * lat_xyzt] * tag_b;
+          const LatticeComplex<T> raw = tmp_src[i * lat_xyzt];
+          src[i] = LatticeComplex<T>(
+              raw.real() * tag_b.real() - raw.imag() * tag_b.imag(),
+              raw.real() * tag_b.imag() + raw.imag() * tag_b.real());
         }
         const int negate_hop = (hop_f_t < 0) &
             ((2 * t + (eo ^ parity)) ==

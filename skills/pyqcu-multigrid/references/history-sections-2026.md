@@ -128,6 +128,20 @@
   -7%，但 L16 受控 ABBA 仅 -7.2%（固定 ~0.04 s），生产格点 L24/L32 ABBA
   无收益（L24 null_s -0.44%/total +0.4%；L32 null_s +0.1%/total +0.2%），
   kernel 时长掩盖 host sync 空隙；已回退源码与库（恢复 `983f2609…`）。
+- **正结果：dual_null 去 spill（2026-12-21，`logs/v202612152206.txt`
+  §86）**：`wilson_dslash_dual_null` 由 `(256,2)` 的 128 VGPR + 41–43
+  spill/private100 B 改为仅该 kernel `__launch_bounds__(256,1)`，资源
+  146/190 VGPR、0 spill、private0；每 hop tag ncs 移到 get_u 前一次计算。
+  同节点 ABBA 76295092（c10r3n11，4 tasks×4 CPU/4 DCU，00:10:22，
+  12.37 GiB，对比上一提交 `53eb957e…`）：L24 stencil_seconds
+  0.7789→0.7124 s（−8.54%，dslash1 −27.6%）、L32 2.1988→2.0606 s
+  （−6.29%，dslash1 −23.6%），dslash2/contract 不变；L8/L16 资产逐位相同，
+  全部 PASS/gate0。preU(2 blocks) 单独略慢（profile 76294798 dslash1
+  0.2625/0.6410 vs 53eb 0.2515/0.6145），收益来自零 spill。最终库
+  `dc7c16e9…` 三样本 76295613：L24 total median 4.5518 s（stencil_s
+  0.7117）/ L32 10.7372 s（2.0542），相对 fed9 累计 stencil −22.3%/
+  −23.0%；L16 最终库资产逐位相同；快速门 76295969（c10r3n05，00:04:15，3.56 GiB）**30/30 PASS**
+  （234.47 s）。
 - **正结果：probe-source 去重（2026-12-21，`logs/v202612152206.txt`
   §85）**：`multigrid_quda_probe_fill` 每 probe 只写一次 untagged null
   column；`wilson_dslash_dual_null<float,true,HopPhase>` 每 hop 读 raw

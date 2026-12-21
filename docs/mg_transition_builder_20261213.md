@@ -314,6 +314,22 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   **30/30 PASS**（182.99 s）；默认三样本 76272375（c10r3n12）L24 setup
   median **4.966 s**（4.965–5.031）、L32 **12.021 s**（11.900–12.115），
   全部 PASS/gate0。
+- **2026-12-21 正结果：dual_null 去 spill（launch_bounds 2→1 blocks/SM）
+  （`logs/v202612152206.txt` §86）**：§85 的 `wilson_dslash_dual_null`
+  在 `(256,2)` 下 128 VGPR + spill 41/43/private 100 B，无约束诊断需求
+  146（HopPhase=false）/190（HopPhase=true）VGPR。改为仅该 kernel
+  `__launch_bounds__(256,1)`（旧 dual/其余保持 2 blocks/SM）后 0 spill/
+  private0，1 block/SM 换掉 private stack；每 hop tag ncs 提前到 get_u 前
+  算一次（显式标量复数乘生成码与 operator* 相同）。同节点 ABBA 76295092
+  （c10r3n11，00:10:22，12.37 GiB，对比上一提交 `53eb957e…`）：L24
+  stencil_seconds 0.7789→0.7124 s（−8.54%，dslash1 −27.6%）、L32
+  2.1988→2.0606 s（−6.29%，dslash1 −23.6%），dslash2/contract 不变；
+  L8/L16 资产逐位相同，全部 PASS/gate0。独立 profile 76294798 中
+  preU(2 blocks/SM) 单独反而 dslash1 0.2625/0.6410（慢于 53eb 0.2515/
+  0.6145），零 spill 的 (256,1) 才是收益来源。最终库 `dc7c16e9…` 三样本
+  76295613：L24 total median 4.5518 s（stencil_s 0.7117）、L32 10.7372 s
+  （2.0542），相对 53eb stencil −8.64%/−6.86%、相对 fed9 累计 −22.3%/
+  −23.0%；L16 最终库 4 rank 资产逐位相同；快速门 76295969（c10r3n05，00:04:15，3.56 GiB）**30/30 PASS**（234.47 s）。
 - **2026-12-21 正结果：probe-source 去重（untagged probe + 内核 tag 乘）
   （`logs/v202612152206.txt` §85）**：新增 `multigrid_quda_probe_fill<T>`
   （每 probe 一次 untagged null column fill，取代 33 条 tagged fill）、

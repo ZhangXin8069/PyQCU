@@ -2413,3 +2413,71 @@
   14.75 GiB）；76293717（最终三样本，4 tasks×4 CPU/4 DCU，00:04:47，
   14.17 GiB）；76294064（快速门，4 CPU/1 DCU，00:03:51，3.14 GiB）。全量规范重编（登录节点 `-j8`）完成；`squeue -u $USER`
   结束后为空。
+
+## §86 2026-12-21 正结果：dual_null 去 spill（launch_bounds 2→1 blocks/SM）
+
+- 问题：§85 的 `wilson_dslash_dual_null<float,true,HopPhase>` 在
+  `__launch_bounds__(256,2)` 下 128 VGPR 时 spill 41/43、private 100 B
+  （把 12-component source 栈压到 private）；诊断无约束资源为
+  146 VGPR（HopPhase=false）/190 VGPR（HopPhase=true），0 spill/private 0。
+- 实验：
+  - 先将每 hop 的 tag 邻居 coarse index 计算从 runA/runB 内重复 2 次提到
+    `get_u` 之前算 1 次（`ncs` 跨 get_u 生命周期 1 VGPR；显式标量复数乘与
+    `operator*` 生成相同代码），2 blocks/SM 约束下 spill 仍 43/51，且
+    profile 反而略慢（L24 dslash1 0.2515→0.2625），不采纳该单独的收益。
+  - 把 `dual_null` 的 launch_bounds 改为 `(256,1)`（仅此 kernel；旧 dual/
+    其它内核保持 2 blocks/SM）：资源 146/190 VGPR、0 spill、private 0；
+    1 block/SM（4 waves）换取完全消除 private stack 与寄存器约束。
+- 同节点 ABBA 76295092（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:22，
+  MaxRSS 12.37 GiB）比较**上一提交最终库 `53eb957e…`（base=PyQCU worker
+  从 `pyqcu/cuda/libqcu.so` 加载）与新候选 `dc7c16e9fe243ffcc1919f32898a2e86916a222c4413ec08afa7f3df574a5af5`（cand）**：
+  - L24 `stencil_seconds` base 0.7793/0.7786（med 0.7789）→ cand
+    0.7128/0.7119（med 0.7124，**−8.54%**）；L32 base 2.2029/2.1947
+    （med 2.1988）→ cand 2.0595/2.0617（med 2.0606，**−6.29%**）。
+  - 4-rank median 相位：L24 base fill0.002/dslash1 0.2515/dslash2 0.22/
+    contract0.30 → cand 0.002/**0.1820（−27.6%）**/0.221/0.30；L32 base
+    0.004/0.6145/0.5535/0.9235 → cand 0.004/**0.4695（−23.6%）**/0.556/
+    0.921。dslash2/contract 不变。
+  - 正确性：L8 单 rank/L16 4-rank 资产 `lonv/hnn/hdg/sit` 全部逐位相同；
+    全部 PASS/gate0（L32 cand 一次已知偶发 gate1 384 it PASS；不涉及资产）。
+  - 对照 §85 的 fed9→53eb ABBA（76293001，−15.16%/−17.02%），两段合并
+    fed9→dc7c stencil_seconds 复合约 **−22.4% / −22.6%**。独立三库 profile
+    对照 76294798（c10r3n11，16 CPU/4 DCU，00:05:01，14.75 GiB，base/cand
+    均显式 LD_PRELOAD）：fed9 base L24 dslash1 0.2705→diag 0.1825、L32
+    0.6940→0.4685；preU(2 blocks/SM) 0.2625/0.6410 仍慢于 diag。
+- 资源：gfx906 元数据 `dual_null` 146/190 VGPR（0 spill、0 private）；
+  `center_contract_runs_subtract<...,true>` 124 VGPR/0 spill；
+  `multigrid_quda_probe_fill` 21 VGPR/0 spill。
+- 最终主线规范 `bash ./build-nv.sh` 干净重编（登录 `-j8`，与增量候选 sha
+  相同 `dc7c16e9…`）并 stage 到 `pyqcu/cuda/libqcu.so`，两处 sha 相同；
+  三样本 76295613（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:04:23，
+  MaxRSS 14.86 GiB）：
+  - L24 setup total 4.5518 / 4.5125 / 4.5817 s，median **4.5518**（min
+    4.5125 / max 4.5817）；null_s median 2.9276、null_total median
+    3.2896、lonv median 0.3068、stencil_seconds median **0.7117**
+    （0.7109–0.7119）、stencil_total median 0.9047（0.8658–0.9496）；
+    迭代 106/111/105，真残差 6.087/5.475/5.714e-10，solve median
+    3.2947 s；全部 PASS/gate0。
+  - L32 setup total 10.8759 / 10.7372 / 10.5444 s，median **10.7372**（min
+    10.5444 / max 10.8759）；null_s median 6.5330、null_total median
+    7.2167、lonv median 0.9534、stencil_seconds median **2.0542**
+    （2.0509–2.0568）、stencil_total median 2.5946（2.3865–2.6512）；
+    迭代 134/134/133，真残差 5.690/5.505/6.154e-10，solve median
+    8.4936 s；全部 PASS/gate0。
+  - 与上一最终库 `53eb957e…`（76293717：L24 total 4.6859 / stencil_seconds
+    0.7790；L32 11.0573 / 2.2054）比较：stencil_seconds **−8.64% /
+    −6.86%**，setup total −2.86% / −2.89%。相对 §83 前基线 `fed9bcc2…`
+    （76288064：stencil_seconds 0.9164 / 2.6668、total 4.7417 / 11.8782）：
+    stencil_seconds 累计 **−22.3% / −23.0%**，setup total −4.0% / −9.6%。
+  - L16 最终库 c128 smoke：PASS 44 it / 3.952e-10 / total 1.1223 s /
+    null_s 0.5768 / stencil_s 0.1821 / gate0；4 rank×4 数据集与基线资产
+    逐位相同（`L16_FINAL_ALL_BITWISE`）。
+  - 正式快速门 76295969（c10r3n05，1 task×4 CPU/1 DCU，Elapsed 00:04:15，
+    MaxRSS 3.56 GiB）：**30/30 PASS**（0 skip/0 fail/0 error/0 timeout，
+    234.47 s，c64 8×8×8×16；`quick.json` 与 `slurm-76295969.log`）
+- 资源台账：76294798（三库 profile，4 tasks×4 CPU/4 DCU，00:05:01，
+  14.75 GiB）；76294975（L8 smoke，4 CPU/1 DCU，00:00:25，0.29 GiB）；
+  76295092（A/B，4 tasks×4 CPU/4 DCU，00:10:22，12.37 GiB）；76295613
+  （最终三样本，4 tasks×4 CPU/4 DCU，00:04:23，14.86 GiB）；76295969
+  （快速门，4 CPU/1 DCU，00:04:15，3.56 GiB）。两次规范
+  clean 全量编译（§85 与 §86 最终）在登录节点 `-j8` 完成；队列结束为空。
