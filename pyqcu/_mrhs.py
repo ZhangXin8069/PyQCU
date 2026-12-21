@@ -426,8 +426,6 @@ class _NativeMrhsAdapter:
         if operator is None or getattr(operator, "_clover_assets", None) is None:
             return False
         if self.backend == "kupl":
-            if self._comm is not None:
-                return False
             if os.environ.get("KUPL_CLOVER_MIXED", "0").lower() not in (
                     "", "0", "false", "off", "no"):
                 return False
@@ -551,7 +549,7 @@ class _NativeMrhsAdapter:
                         if self.backend == "cuda" else
                         "kupl_standalone_clover_bicgstab_fused_"
                         "onsite_dslash_schur_vector_dot_reconstruct_"
-                        "true_residual;single_rank"),
+                        "true_residual;multi_rank"),
                     "native_group_solver": (
                         "native_CloverBistabCg_fused_batch"
                         if self.backend == "cuda" else
@@ -728,9 +726,10 @@ class _NativeMrhsMultigridAdapter:
         1`` opens one persistent QCU session per group; on CUDA it also
         initializes one persistent native ``LatticeCloverMultigrid`` object
         (hierarchy, fine64 mirror and coarse workspace reused for all group
-        sources through ``applyCloverMultigridGroupSolveQcu``), while KUPL
-        retains the session-grouped per-source ``applyCloverMultigridQcu``
-        call because it has no persistent full-solver entry.
+        sources through ``applyCloverMultigridGroupSolveQcu``); KUPL uses the
+        same persistent ``applyCloverMultigridPreconditionerInitQcu`` /
+        ``applyCloverMultigridGroupSolveQcu`` / ``PreconditionerEndQcu``
+        lifecycle when its fused batch path is available.
         """
         if not grouped or self._closed:
             return
@@ -773,8 +772,6 @@ class _NativeMrhsMultigridAdapter:
         if self.levels != 2:
             return False
         if self.backend == "kupl":
-            if self._comm is not None:
-                return False
             if os.environ.get("KUPL_CLOVER_MIXED", "0").lower() not in (
                     "", "0", "false", "off", "no"):
                 return False
@@ -915,7 +912,7 @@ class _NativeMrhsMultigridAdapter:
                         if self.backend == "cuda" else
                         "kupl_clover_schur_mr_fgmres_vector_ops_fused;"
                         "restrict_prolong_coarse_stencil_batched;"
-                        "single_rank"),
+                        "multi_rank"),
                     "native_group_solver": (
                         "native_CloverMultigrid_fused_batch"
                         if self.backend == "cuda" else

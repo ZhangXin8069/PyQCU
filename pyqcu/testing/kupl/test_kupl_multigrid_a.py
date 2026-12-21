@@ -205,3 +205,96 @@ def test_kupl_group_solve_qcu_uses_persistent_workspace() -> None:
     finally:
         adapter.end_batch()
         solver.end()
+
+
+def test_kupl_transition_stencil_matches_galerkin_projection() -> None:
+    qcu = _qcu()
+    if define.size != 1:
+        pytest.skip("Python binding smoke uses one MPI rank")
+    E, e = 2, 3
+    Xf, Yf, Zf, Tf = 4, 4, 4, 4
+    Xc, Yc, Zc, Tc = 2, 2, 2, 2
+    dtype = torch.complex128
+    generator = torch.Generator().manual_seed(53)
+    flat = torch.randn((E, e, Xf, Yf, Zf, Tf), dtype=dtype,
+                       generator=generator)
+    null = torch.zeros((E, e, Xc, 2, Yc, 2, Zc, 2, Tc, 2), dtype=dtype)
+    status = qcu.applyMultigridLocalOrthogonalizeQcu(
+        flat, null, E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc,
+        define._LAT_C128_)
+    assert status == 0
+    parent_sit = 0.04 * torch.randn((e, e, Xf, Yf, Zf, Tf), dtype=dtype,
+                                    generator=generator)
+    for i in range(e):
+        parent_sit[i, i] += 1.0
+    parent_nn = 0.02 * torch.randn((2, 4, e, e, Xf, Yf, Zf, Tf),
+                                   dtype=dtype, generator=generator)
+    parent_dg = 0.02 * torch.randn((2, 2, 6, e, e, Xf, Yf, Zf, Tf),
+                                   dtype=dtype, generator=generator)
+    child_sit = torch.zeros((E, E, Xc, Yc, Zc, Tc), dtype=dtype)
+    child_nn = torch.zeros((2, 4, E, E, Xc, Yc, Zc, Tc), dtype=dtype)
+    child_dg = torch.zeros((2, 2, 6, E, E, Xc, Yc, Zc, Tc), dtype=dtype)
+
+    def runtime_for(X, Y, Z, T, dim_e):
+        runtime = QcuRuntime.from_lattice(
+            (X, Y, Z, T), mass=0.0, csw=1.0, atol=1.0e-7, device="cpu",
+            plan=0, grid=(1, 1, 1, 1), qcu_module=qcu)
+        runtime.params[define._MG_LEVEL1_E_] = dim_e
+        runtime.params[define._MG_LEVEL1_X_] = X
+        runtime.params[define._MG_LEVEL1_Y_] = Y
+        runtime.params[define._MG_LEVEL1_Z_] = Z
+        runtime.params[define._MG_LEVEL1_T_] = T
+        runtime.params[define._DATA_TYPE_] = define._LAT_C128_
+        qcu.applyInitQcu(runtime.set_ptrs, runtime.params, runtime.argv)
+        return runtime
+
+    parent_runtime = runtime_for(Xf, Yf, Zf, Tf, e)
+    try:
+        transition_status = qcu.applyMultigridBuildTransitionStencilQcu(
+            child_sit, child_nn, child_dg, null, parent_sit, parent_nn,
+            parent_dg, parent_runtime.set_ptrs, parent_runtime.params,
+            E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, 8)
+    finally:
+        qcu.applyEndQcu(parent_runtime.set_ptrs, parent_runtime.params)
+    assert transition_status == 0
+
+    v = torch.randn((E, Xc, Yc, Zc, Tc), dtype=dtype, generator=generator)
+    null_flat = null.reshape(E, e, Xf, Yf, Zf, Tf)
+    fine = torch.zeros((e, Xf, Yf, Zf, Tf), dtype=dtype)
+    bx, by, bz, bt = Xf // Xc, Yf // Yc, Zf // Zc, Tf // Tc
+    for x in range(Xf):
+        for y in range(Yf):
+            for z in range(Zf):
+                for t in range(Tf):
+                    fine[:, x, y, z, t] = torch.einsum(
+                        "o,oc->c", v[:, x // bx, y // by, z // bz, t // bt],
+                        null_flat[:, :, x, y, z, t])
+
+    def wide_apply(X, Y, Z, T, dim_e, sit, nn, dg, vec):
+        runtime = runtime_for(X, Y, Z, T, dim_e)
+        try:
+            out = torch.zeros_like(vec)
+            qcu.applyMultigridCoarseDslashWideQcu(
+                out, vec, sit, nn, dg, runtime.set_ptrs, runtime.params)
+            return out
+        finally:
+            qcu.applyEndQcu(runtime.set_ptrs, runtime.params)
+
+    parent_applied = wide_apply(
+        Xf, Yf, Zf, Tf, e, parent_sit, parent_nn, parent_dg,
+        fine.reshape(-1)).reshape(e, Xf, Yf, Zf, Tf)
+    restricted = torch.zeros((E, Xc, Yc, Zc, Tc), dtype=dtype)
+    for x in range(Xf):
+        for y in range(Yf):
+            for z in range(Zf):
+                for t in range(Tf):
+                    restricted[:, x // bx, y // by, z // bz, t // bt] += (
+                        torch.conj(null_flat[:, :, x, y, z, t])
+                        * parent_applied[:, x, y, z, t][None, :]
+                    ).sum(dim=1)
+    child_applied = wide_apply(
+        Xc, Yc, Zc, Tc, E, child_sit, child_nn, child_dg,
+        v.reshape(-1)).reshape(E, Xc, Yc, Zc, Tc)
+    scale = max(float(torch.linalg.vector_norm(restricted)), 1.0e-30)
+    relative = float(torch.linalg.vector_norm(child_applied - restricted)) / scale
+    assert relative <= 1.0e-10

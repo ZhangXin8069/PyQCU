@@ -151,7 +151,7 @@ BACKEND = "kupl"
 #: Correctness lattice of the project (AGENTS.md, `pyqcu/testing/_config.py`).
 QUICK_LATTICE = (8, 8, 8, 16)
 #: Number of CUDA QCU ABI entry points the KUPL library must mirror.
-EXPECTED_ABI_SYMBOLS = 51
+EXPECTED_ABI_SYMBOLS = 52
 
 DEFAULT_MASS = 0.17
 #: Wilson dslash / solver default: no clover term, so the operator is Wilson.
@@ -1605,7 +1605,7 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
 
     ``symbol_count``
         Number of ABI names bound on the loaded library (at least
-        ``EXPECTED_ABI_SYMBOLS`` = 51 floor; includes stout smearing, the
+        ``EXPECTED_ABI_SYMBOLS`` = 52 floor; includes stout smearing, the
         ``applyCloverDiracQcu`` wrapper and the 2026-12-21 fused multi-RHS
         standalone/MG entries with preconditioner Init/End).
     ``count``
@@ -1647,14 +1647,10 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     del options  # forward compatibility for harness keywords
     started = time.perf_counter()
     qcu = load_qcu()
-    # CUDA-only entry points sanctioned for the A-based MG (KUPL has no such
-    # path); kept at function scope because both the header-parity and the
-    # export checks consume it.
-    cuda_only_names = {
-        # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
-        # KUPL bridge has no transition builder yet.
-        "applyMultigridBuildTransitionStencilQcu",
-    }
+    # CUDA-only entry points sanctioned for the A-based MG; empty since the
+    # KUPL tagged transition stencil builder landed (2026-12-22).  Kept at
+    # function scope because both header-parity and export checks consume it.
+    cuda_only_names: set[str] = set()
     signatures = dict(getattr(qcu, "_SIGNATURES", {}) or {})
     names = sorted(signatures)
     library = _library_text(qcu)
@@ -1709,13 +1705,9 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
     allowed_signature_extensions: list[str] = []
     if kupl_declared is not None and cuda_declared is not None:
         # KUPL is allowed to be a **subset** plus additive entries rather than
-        # an exact match.  The two backends do not expose the same feature
-        # set: the sanctioned CUDA-only entries below (block-Krylov
-        # preconditioner, physical A-version MG, transition stencil builder)
-        # have no KUPL implementation, while both expose stout smearing and
-        # the Clover-Dirac ABI wrapper.  What the gate must still catch is a
-        # **missing** entry point, so require CUDA minus this allow-list to be
-        # contained in KUPL's set.
+        # an exact match.  All CUDA entries are now implemented in KUPL
+        # (cuda_only_names is empty); the gate still catches a **missing**
+        # entry point and permits future one-sided additions.
         cuda_only = cuda_only_names
         name_set_matches_cuda = (
             set(cuda_declared) - cuda_only) <= set(kupl_declared)

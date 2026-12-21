@@ -188,14 +188,30 @@ template <typename Real> struct MrhsBatchWorkspace {
 
   explicit MrhsBatchWorkspace(Set &lattice_set) : set(lattice_set) {}
 
-  void require_single_rank() const {
-    if (set.geometry_.size != 1 || set.geometry_.grid[0] != 1 ||
-        set.geometry_.grid[1] != 1 || set.geometry_.grid[2] != 1 ||
-        set.geometry_.grid[3] != 1) {
-      throw std::runtime_error(
-          "KUPL fused multi-RHS path currently supports single-rank "
-          "hierarchies only");
+  bool multi_rank() const { return set.geometry_.size > 1; }
+
+  void allreduce_real(std::vector<Real> &values) const {
+    if (!multi_rank() || values.empty()) {
+      return;
     }
+    const MPI_Datatype dtype =
+        std::is_same<Real, double>::value ? MPI_DOUBLE : MPI_FLOAT;
+    MPI_Allreduce(MPI_IN_PLACE, values.data(),
+                  static_cast<int>(values.size()), dtype, MPI_SUM,
+                  set.geometry_.comm);
+  }
+
+  void allreduce_complex(std::vector<C> &values) const {
+    if (!multi_rank() || values.empty()) {
+      return;
+    }
+    static_assert(sizeof(C) == 2 * sizeof(Real),
+                  "Complex must have contiguous real/imag layout");
+    const MPI_Datatype dtype =
+        std::is_same<Real, double>::value ? MPI_DOUBLE : MPI_FLOAT;
+    MPI_Allreduce(MPI_IN_PLACE, reinterpret_cast<Real *>(values.data()),
+                  static_cast<int>(2 * values.size()), dtype, MPI_SUM,
+                  set.geometry_.comm);
   }
 
   void ensure_gauge(const void *gauge) const {
@@ -222,6 +238,7 @@ template <typename Real> struct MrhsBatchWorkspace {
       }
       out[static_cast<std::size_t>(r)] = C(rr, ri);
     }
+    allreduce_complex(out);
   }
 
   void batch_dot_rhs(const C *a, const C *b, int n_rhs, int64_t n,
@@ -246,6 +263,8 @@ template <typename Real> struct MrhsBatchWorkspace {
       norm2_b[static_cast<std::size_t>(r)] = n2;
       dot_ab[static_cast<std::size_t>(r)] = C(rr, ri);
     }
+    allreduce_real(norm2_b);
+    allreduce_complex(dot_ab);
   }
 
   void batch_dot_pair(const C *a, const C *b, int n_rhs, int64_t n,
@@ -270,6 +289,8 @@ template <typename Real> struct MrhsBatchWorkspace {
       norm2_a[static_cast<std::size_t>(r)] = n2;
       dot_ab[static_cast<std::size_t>(r)] = C(rr, ri);
     }
+    allreduce_real(norm2_a);
+    allreduce_complex(dot_ab);
   }
 
   void batch_norm2(const C *a, int n_rhs, int64_t n,
@@ -284,6 +305,7 @@ template <typename Real> struct MrhsBatchWorkspace {
       }
       norm2[static_cast<std::size_t>(r)] = n2;
     }
+    allreduce_real(norm2);
   }
 
   void onsite_batch(const C *input, const C *matrix, C *output, int n_rhs,
@@ -391,12 +413,18 @@ template <typename Real> struct MrhsBatchWorkspace {
   }
 
   void dslash_batch(const C *source, C *output, int n_rhs, int target) {
-    require_single_rank();
     if (n_rhs <= 0 || source == nullptr || output == nullptr) {
       throw std::runtime_error("KUPL MRHS dslash batch: invalid arguments");
     }
-    const int64_t half_sites = set.geometry_.half_sites;
     const int64_t vectors = set.geometry_.parity_vectors;
+    if (multi_rank()) {
+      for (int r = 0; r < n_rhs; ++r) {
+        set.bare_dslash(output + static_cast<int64_t>(r) * vectors,
+                        source + static_cast<int64_t>(r) * vectors, target);
+      }
+      return;
+    }
+    const int64_t half_sites = set.geometry_.half_sites;
 #pragma omp parallel
     {
       std::vector<C> result(static_cast<std::size_t>(n_rhs) * kVector);
@@ -674,12 +702,21 @@ template <typename Real> struct MrhsBatchWorkspace {
   void coarse_dslash_batch(C *out, const C *in, int n_rhs, int E, int X,
                            int Y, int Z, int T, const C *sitting,
                            const C *hop_nn, const C *hop_diag) const {
-    require_single_rank();
     if (out == nullptr || in == nullptr || sitting == nullptr ||
         hop_nn == nullptr || hop_diag == nullptr) {
       throw std::runtime_error("KUPL MRHS coarse dslash null pointer");
     }
     const int64_t volume = static_cast<int64_t>(X) * Y * Z * T;
+    if (multi_rank()) {
+      const int64_t coarse_block = static_cast<int64_t>(E) * volume;
+      for (int r = 0; r < n_rhs; ++r) {
+        set.multigrid_coarse_dslash_wide(
+            out + static_cast<int64_t>(r) * coarse_block,
+            in + static_cast<int64_t>(r) * coarse_block, sitting, hop_nn,
+            hop_diag, E, X, Y, Z, T);
+      }
+      return;
+    }
     const int dims[kDim] = {X, Y, Z, T};
     std::array<std::array<int, kDim>, 8> nearest_shift{};
     for (int dim = 0; dim < kDim; ++dim) {
@@ -1058,7 +1095,6 @@ template <typename Real> struct MrhsBatchWorkspace {
                         const void *gauge, const void *clover_even,
                         const void *clover_odd, const void *clover_even_inv,
                         const void *clover_odd_inv) {
-    require_single_rank();
     if (n_rhs <= 0 || iterations_out == nullptr || relative_out == nullptr ||
         out_batch == nullptr || in_batch == nullptr || gauge == nullptr ||
         clover_even == nullptr || clover_odd == nullptr ||
@@ -1167,7 +1203,6 @@ template <typename Real> struct MrhsBatchWorkspace {
                              const void *gauge, const C *const *clover,
                              const C *const *inverse, const long long *set_ptrs,
                              const int32_t *params) {
-    require_single_rank();
     if (n_rhs <= 0 || out_batch == nullptr || in_batch == nullptr ||
         iterations_out == nullptr || relative_out == nullptr ||
         gauge == nullptr || clover == nullptr || inverse == nullptr ||
@@ -1494,6 +1529,7 @@ template <typename Real> struct MrhsBatchWorkspace {
             }
           }
         }
+        allreduce_complex(proj);
         for (int i = 0; i <= j; ++i) {
           for (int b = 0; b < n_rhs; ++b) {
             st[static_cast<std::size_t>(b)].H
@@ -1671,7 +1707,6 @@ template <typename Real> struct MrhsBatchWorkspace {
                                    const C *const *inverse,
                                    const long long *set_ptrs,
                                    const int32_t *params) {
-    require_single_rank();
     if (out_vec == nullptr || in_vec == nullptr || gauge == nullptr ||
         clover == nullptr || inverse == nullptr || set_ptrs == nullptr ||
         params == nullptr) {

@@ -24,15 +24,12 @@ _EXPORTED_SYMBOL = re.compile(
 #: their persistent preconditioner Init/End pair took it from 42 to 46;
 #: the physical A-version prolong/restrict and coarse A-solve wrappers took
 #: KUPL from 46 to 49; the persistent group solve wrapper took it to 50; the
-#: persistent preconditioner V-cycle wrapper took it to 51.
-EXPECTED_ABI_SYMBOLS = 51
+#: persistent preconditioner V-cycle wrapper took it to 51; the tagged
+#: transition stencil builder took it to 52 (full CUDA ABI parity).
+EXPECTED_ABI_SYMBOLS = 52
 #: CUDA-only entry points documented by pyqcu.test.kupl_qcu.cuda_only_names.
-#: KUPL does not implement these (the tagged level>=2 transition stencil
-#: builder); the gate is "KUPL contains the CUDA surface minus this allow-list",
-#: not exact equality.
-KNOWN_CUDA_ONLY = {
-    "applyMultigridBuildTransitionStencilQcu",
-}
+#: Empty since 2026-12-22 (the transition stencil builder is now implemented).
+KNOWN_CUDA_ONLY = set()
 
 
 def _declarations(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:

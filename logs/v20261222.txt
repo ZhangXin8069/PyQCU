@@ -772,20 +772,30 @@ sha256）。驱动 `refer/huzc/runs/main_pion_C2-qcu.py` / `main_pion_C2-quda.py
 
 ### 11.4 阻塞项（待开发者决议）
 
-- **C-B1（Torch 性能路线）**：Torch-qcu 的“完全同步且高性能”采用纯
+> **2026-12-22 05:10 开发者决议（最新，覆盖下列旧口径）**：
+> 1. **Torch-qcu 融合内核级实现暂缓**（C-B1 暂缓，不要求本阶段重写 Torch 融合 kernel）。
+> 2. **Torch-qcu 与 KUPL-qcu 在本环境（AC9R）的生产级实测暂缓**（C-B3 暂缓）。
+> 3. **GitLab 与 Gitee 只需确保一个畅通**；Gitee 已同步，GitLab 超时补推降级为非阻塞。
+> 4. **KUPL-qcu 必须与 CUDA-qcu 的融合内核进度同步，逐一对等实现**（C-B2 决议：包括剩余
+>    最后一个 ABI `applyMultigridBuildTransitionStencilQcu` 与全部融合内核能力）；若存在
+>    硬件特性导致的分歧，以**更高性能实现优先**。
+> 5. **KUPL 多 rank 完全实现是刚需**：融合多右端 standalone/GMG/GroupSolve/Preconditioner
+>    等路径必须支持多 rank，不得仅单 rank。
+
+- **C-B1（Torch 性能路线；已暂缓）**：Torch-qcu 的“完全同步且高性能”采用纯
   PyTorch/CANN 原生实现（需重写融合 kernel/MG setup 并定义目标性能比例，是否
   允许调用原生 CUDA/KUPL 库或扩展）需开发者决议。
-- **C-B2（KUPL 剩余 CUDA-only ABI 的范围）**：6 个 CUDA-only ABI 中已实现 5 个
+- **C-B2（KUPL 剩余 CUDA-only ABI 的范围；已决议：逐一对等实现）**：6 个 CUDA-only ABI 中已实现 5 个
   （物理 prolong/restrict、`ACoarseSolve`、`GroupSolve`、`PreconditionerQcu`）；
   剩余 1 个 levels=3 `BuildTransitionStencil` 是否要求逐一对等实现，还是以等价
   内部实现达到同功能/同性能即可；工作量与验收边界需开发者决定。
-- **C-B3（性能验收口径）**：Torch/KUPL 在 L24/L32 生产形状上的目标墙钟/加速比、
+- **C-B3（性能验收口径；AC9R 生产级实测已暂缓）**：Torch/KUPL 在 L24/L32 生产形状上的目标墙钟/加速比、
   资源档（DCU/CPU/线程）与容差尚未定义，需开发者给出接收标准。
 - **C-B4（NVIDIA 侧确认）**：0.4.1 的 NVIDIA nvcc 构建/数值需真实 NVIDIA 主机
   确认（本机无 NVIDIA CUDA toolkit/GPU）。
 
 - **C 进度（2026-12-22）**：小修 2 项（`converged` 报告、KUPL 4-rank MG 探针）已做；KUPL 已实现 5 个 CUDA-only ABI（51/1，最新 PreconditionerQcu）；剩余 1 个 ABI（BuildTransitionStencil）、Torch 原生融合内核与性能对齐仍待推进/决议。
-- **状态**：IN PROGRESS（快速迭代进行中；小修与 5 个 KUPL ABI 已落地；剩余 1 个 ABI + Torch 同步/性能；大阻塞项 C-B1–C-B4 待开发者决议）。
+- **状态**：IN PROGRESS（2026-12-22 05:10 决议后：Torch 融合内核与 AC9R 生产级实测暂缓；KUPL 按“逐一对等 CUDA 融合内核 + 多 rank 完全实现”推进；剩余 1 个 ABI `BuildTransitionStencil` 与融合内核多 rank/混合精度同步为当前主线；GitLab 补推非阻塞；C-B4 NVIDIA 侧确认仍待外部环境）。
 
 ## 12. 任务项 D：文档 / 日志 / 代码注释 / skills 同步
 

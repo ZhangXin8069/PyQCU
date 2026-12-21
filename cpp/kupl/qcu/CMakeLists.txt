@@ -28,6 +28,7 @@ add_library(kupl_qcu SHARED
   src/apply_laplacian.cpp
   src/apply_multigrid.cpp
   src/apply_multigrid_a.cpp
+  src/apply_multigrid_transition.cpp
   src/apply_multigrid_strict.cpp
   src/apply_stout.cpp
   src/apply_test.cpp

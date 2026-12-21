@@ -153,6 +153,12 @@ KUPL_QCU_API int applyMultigridBuildStencilLocalQcu(
     long long _clover_odd_inv, long long _set_ptrs, long long _params, int E,
     int e, int Xf, int Yf, int Zf, int Tf, int Xc, int Yc, int Zc, int Tc,
     int window, int batch_size);
+KUPL_QCU_API int applyMultigridBuildTransitionStencilQcu(
+    long long _sitting, long long _hop_nn, long long _hop_diag,
+    long long _null_vectors, long long _parent_sitting,
+    long long _parent_hop_nn, long long _parent_hop_diag,
+    long long _set_ptrs, long long _params, int E, int e, int Xf, int Yf,
+    int Zf, int Tf, int Xc, int Yc, int Zc, int Tc, int batch_size);
 KUPL_QCU_API int applyMultigridStrictCoarseQcu(
     long long _fermion_out, long long _fermion_in, long long _links,
     long long _onsite_pair, long long _set_ptrs, long long _params,

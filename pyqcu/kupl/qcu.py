@@ -80,6 +80,7 @@ _SIGNATURES = {
     "applyMultigridBuildNullVectorsQcu": (
         (_LL,) * 8 + (_I,) * 11 + (_ULL, _D)),
     "applyMultigridBuildStencilLocalQcu": (_LL,) * 11 + (_I,) * 12,
+    "applyMultigridBuildTransitionStencilQcu": (_LL,) * 9 + (_I,) * 11,
     "applyCloverBistabCgQcu": (_LL,) * 9,
     "getCloverBistabCgIterationsQcu": (_LL, _LL),
     "applyCloverBistabCgDslashQcu": (_LL,) * 9,
@@ -115,6 +116,7 @@ _STATUS_FUNCTIONS = {
     "applyMultigridLocalOrthogonalizeQcu",
     "applyMultigridBuildNullVectorsQcu",
     "applyMultigridBuildStencilLocalQcu",
+    "applyMultigridBuildTransitionStencilQcu",
     "applyMultigridACoarseSolveQcu",
     "applyMultigridStrictCoarseQcu",
     "applyMultigridStrictMatPCQcu",
@@ -601,6 +603,61 @@ def applyMultigridBuildStencilLocalQcu(
         _pointer(clover_odd), _pointer(clover_even_inv),
         _pointer(clover_odd_inv), _pointer(set_ptrs), _pointer(params), E, e,
         Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, window, batch_size))
+
+
+def applyMultigridBuildTransitionStencilQcu(
+        sitting, hop_nn, hop_diag, null_vectors, parent_sitting,
+        parent_hop_nn, parent_hop_diag, set_ptrs, params,
+        E: int, e: int, Xf: int, Yf: int, Zf: int, Tf: int,
+        Xc: int, Yc: int, Zc: int, Tc: int, batch_size: int = 8) -> int:
+    """Build a higher-level transition's 33-tensor stencil on CPU.
+
+    The transition's parent operator is a 33-tensor stencil rather than a
+    gauge/Clover pair; ``null_vectors`` uses the blocked layout
+    ``[E, e, Xc, bx, Yc, by, Zc, bz, Tc, bt]``.  The assembly reproduces the
+    CUDA tagged-Galerkin setup (same deterministic tags, Cholesky fit, and
+    output tensor order).  Returns the native status code (0 on success).
+    """
+    coarse_shape = (E, E, Xc, Yc, Zc, Tc)
+    if tuple(sitting.shape) != coarse_shape:
+        raise ValueError("transition sitting shape does not match geometry")
+    if tuple(hop_nn.shape) != (2, 4, *coarse_shape):
+        raise ValueError("transition nearest stencil shape does not match")
+    if tuple(hop_diag.shape) != (2, 2, 6, *coarse_shape):
+        raise ValueError("transition diagonal stencil shape does not match")
+    expected_null = (
+        E, e, Xc, Xf // Xc, Yc, Yf // Yc, Zc, Zf // Zc, Tc, Tf // Tc)
+    if tuple(null_vectors.shape) != expected_null:
+        raise ValueError("transition null-vector shape does not match")
+    expected_parent = (e, e, Xf, Yf, Zf, Tf)
+    if tuple(parent_sitting.shape) != expected_parent:
+        raise ValueError("parent sitting shape does not match")
+    if tuple(parent_hop_nn.shape) != (2, 4, *expected_parent):
+        raise ValueError("parent nearest stencil shape does not match")
+    if tuple(parent_hop_diag.shape) != (2, 2, 6, *expected_parent):
+        raise ValueError("parent diagonal stencil shape does not match")
+    if min(E, e, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, batch_size) <= 0:
+        raise ValueError("transition stencil dimensions must be positive")
+    if Xf % Xc or Yf % Yc or Zf % Zc or Tf % Tc:
+        raise ValueError("transition geometry must be block-divisible")
+    _require_abi_tables(params, set_ptrs)
+    data_type = int(_abi_array(params)[define._DATA_TYPE_])
+    expected_dtype = "complex64" if data_type == define.LAT_C64 else "complex128"
+    for name, field in (("sitting", sitting), ("hop_nn", hop_nn),
+                        ("hop_diag", hop_diag), ("null_vectors", null_vectors),
+                        ("parent_sitting", parent_sitting),
+                        ("parent_hop_nn", parent_hop_nn),
+                        ("parent_hop_diag", parent_hop_diag)):
+        if expected_dtype not in str(getattr(field, "dtype", "")):
+            raise ValueError(
+                f"{name} must be {expected_dtype} to match "
+                f"params[_DATA_TYPE_], got {getattr(field, 'dtype', None)}")
+    return int(_LIBRARY.applyMultigridBuildTransitionStencilQcu(
+        _pointer(sitting), _pointer(hop_nn), _pointer(hop_diag),
+        _pointer(null_vectors), _pointer(parent_sitting),
+        _pointer(parent_hop_nn), _pointer(parent_hop_diag),
+        _pointer(set_ptrs), _pointer(params), E, e, Xf, Yf, Zf, Tf,
+        Xc, Yc, Zc, Tc, batch_size))
 
 
 def applyCloverBistabCgQcu(out, src, gauge, ce, coo, cei, coi,
