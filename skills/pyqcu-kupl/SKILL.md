@@ -16,7 +16,7 @@ metadata:
 
 > **qcu-mg outer 的 `ca-gcr` / `bicgstab*` / `cg` 事实弃用（2026-12-09）**：保留接口，仅作对照/消融；除非开发者明确要求，后续不再更新。生产 outer 用 FGMRES。
 
-> **⚠ 2026-12-17 严重实测错误警告（NSLS，必读）**：不得用错配 MG 配置/共享争用单次墙钟否定已证实性能（L24 BiCGStab ~39 s；L24 MG 5.813×：stout1+random seed42、grid 2 2 2 1 8r×4t、c128+mixed c64 cache+fine64、nv3/nv-tol0.05、outer default/pre0/post6/ctol1e9、atol5e-10）。先核对 report 字段与 kernel SHA；grid 4 4 1 1 只配 mg-grid 2 2 2 2，16 rank 下 mg-grid 4 4 4 4 须配 grid 2 2 2 2；HBM 须 bind+REQUIRE=1+独占（preferred 不得冒充）；性能构建不得用 generic；详见 [`references/errors-20261217.md`](references/errors-20261217.md)、[`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md) 与 `docs/kupl_kunpeng_guide.md` §12.4。 **同步状态（2026-12-22，详见 `logs/v20261222.txt` §11）**：51 CUDA 兼容符号 vs CUDA 52（1 个 CUDA-only ABI 缺失：BuildTransitionStencil）；融合 mrhs 仅单 rank 同精度；4-rank MG coarse NaN 待查（76244735）；L8/L16 仅快速迭代门。
+> **⚠ 2026-12-17 严重实测错误警告（NSLS，必读）**：不得用错配 MG 配置/共享争用单次墙钟否定已证实性能（L24 BiCGStab ~39 s；L24 MG 5.813×：stout1+random seed42、grid 2 2 2 1 8r×4t、c128+mixed c64 cache+fine64、nv3/nv-tol0.05、outer default/pre0/post6/ctol1e9、atol5e-10）。先核对 report 字段与 kernel SHA；grid 4 4 1 1 只配 mg-grid 2 2 2 2，16 rank 下 mg-grid 4 4 4 4 须配 grid 2 2 2 2；HBM 须 bind+REQUIRE=1+独占（preferred 不得冒充）；性能构建不得用 generic；详见 [`references/errors-20261217.md`](references/errors-20261217.md)、[`references/l24-mg-success-20261218.md`](references/l24-mg-success-20261218.md) 与 `docs/kupl_kunpeng_guide.md` §12.4。 **同步状态（2026-12-22，详见 `logs/v20261222.txt` §11）**：51 CUDA 兼容符号 vs CUDA 52（1 个 CUDA-only ABI 缺失：BuildTransitionStencil）；融合 mrhs 仅单 rank 同精度；4-rank MG 在 L8/L16 探针 PASS（独立残差 6.86e-8/9.85e-8、gate0，作业 76318446/76320021），旧 coarse NaN（76244735）未复现；L8/L16 仅快速迭代门。
 ## 执行前置
 
 先读取工作目录 `AGENTS.md`、`cpp/kupl/qcu/AGENTS.md` 与本次触及目录的

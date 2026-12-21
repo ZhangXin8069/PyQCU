@@ -178,8 +178,9 @@ laplace_eigen 三端本征值一致、QUDA `laplace3d` 本征值×6 相对差 `2
   `applyCloverMultigridGroupSolveQcu`／`applyCloverMultigridPreconditionerQcu`
   （KUPL 46→51 符号，`check_abi.py` PASS 51/1，`test_kupl_multigrid_a.py` 通过）；Torch 无原生融合 mrhs 内核
   （`native_multi_rhs_kernel=False`）且 MG setup 远慢（L16 init 344 s vs KUPL
-  117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度；KUPL 4-rank MG coarse
-  NaN（作业 76244735）待查；Torch/KUPL 缺生产级（L24/L32 48-src）对照。
+  117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度；KUPL 4-rank MG L8/L16
+  探针 PASS（独立残差 6.86e-8/9.85e-8、gate0，作业 76318446/76320021；旧 coarse
+  NaN 76244735 未复现）；Torch/KUPL 缺生产级（L24/L32 48-src）对照。
 - **L32 4-rank 生产（0.4.0，2026-12-22）**：默认 MG solve 187.456 s、best-MG
   （`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG
   `--mrhs 1` invert 697.550 s；CPU 对照全 PASS（`logs/v20261222.txt` §2.6/§11）。

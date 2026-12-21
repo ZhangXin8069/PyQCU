@@ -34,7 +34,7 @@ description: 当任务涉及 multigrid 的 setup、cache 生成与复用、三�
   `pyquda.init(enable_tuning=True)` + 持久 tunecache + warmup，不再使用 no-MG/固定
   旧 geo-block 配置。
 
-> **同步缺口与 L32 4-rank 生产（2026-12-22）**：Torch/KUPL 需与 CUDA 完全同步且高性能（L8/L16 仅快速迭代门）：1 个 CUDA-only ABI 缺失（KUPL 2026-12-22 已实现物理 prolong/restrict、`ACoarseSolve`、`GroupSolveQcu` 与 `PreconditionerQcu`，KUPL 51 符号；剩余 `BuildTransitionStencil`）；Torch 无原生融合 mrhs（`native_multi_rhs_kernel=False`）且 MG setup 慢（L16 init 344 s vs KUPL 117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度、4-rank MG coarse NaN（作业 76244735）待查。0.4.0 L32 4-rank 生产实测（48 src）：默认 MG solve 187.456 s、best-MG（`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG `--mrhs 1` invert 697.550 s；详见 `logs/v20261222.txt` §2.6/§11。
+> **同步缺口与 L32 4-rank 生产（2026-12-22）**：Torch/KUPL 需与 CUDA 完全同步且高性能（L8/L16 仅快速迭代门）：1 个 CUDA-only ABI 缺失（KUPL 2026-12-22 已实现物理 prolong/restrict、`ACoarseSolve`、`GroupSolveQcu` 与 `PreconditionerQcu`，KUPL 51 符号；剩余 `BuildTransitionStencil`）；Torch 无原生融合 mrhs（`native_multi_rhs_kernel=False`）且 MG setup 慢（L16 init 344 s vs KUPL 117 s vs CUDA 3.8 s）；KUPL 融合 mrhs 仅单 rank 同精度、4-rank MG L8/L16 探针 PASS（独立残差 6.86e-8/9.85e-8、gate0，作业 76318446/76320021；旧 coarse NaN 76244735 未复现）。0.4.0 L32 4-rank 生产实测（48 src）：默认 MG solve 187.456 s、best-MG（`fgmres-mu10`）166.915 s、混合精度 BiCGStab 475.194 s、tuned QUDA MG `--mrhs 1` invert 697.550 s；详见 `logs/v20261222.txt` §2.6/§11。
 
 > **Strict-MultiGrid 事实弃用（2026-12-09）**：接口保留、仅作对照/参考；调用会发出 `StrictMultigridDeprecationWarning`。除非用户强制要求动 Strict-MG，后续批次不得更新或优化它；生产使用 Legacy-MultiGrid。
 
