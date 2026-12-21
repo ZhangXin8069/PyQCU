@@ -527,3 +527,27 @@ seed 42；MG levels=2 dof (12,12) fgmres+mr mu_post 20；standalone bicgstab。
   `squeue -u $USER` 为空。
 - 产物文件：`dist/pyqcu-0.4.0.tar.gz`（1,675,987 B，sha256 `cb06bfe2…`）；
   上传日志 `data/tmp/quick-release-20261222/pypi_upload_040.log`。
+
+## 9. 已知缺口（2026-12-22 用户反馈）：NVIDIA GPU 上 CUDA 后端构建失败
+
+- **现象**：NVIDIA GPU 环境（Python 3.12）`pip install pyqcu`（0.4.0）时
+  KUPL 构建成功（22.3 s），随后 `native CUDA build failed (bash build-nv.sh
+  exited with 2)`；nvcc 报
+  `cpp/cuda/qcu/include/multigrid_quda_setup.h(71): error: unknown asm
+  constraint letter 'v'`（`asm("v_fma_f32 ...": "=v"(r) : "v"(a), "v"(b),
+  "v"(c))`），`apply_multigrid_a.cu` 等共 13 errors。pip 回退产出
+  KUPL-only wheel（`pyqcu-0.4.0-cp312-cp312-linux_x86_64.whl`，2,007,620 B）
+  并安装成功，但**没有 CUDA 后端**。`<algorithm>` 打包修复已生效（编译已推进
+  到该内核头部）。
+- **根因**：`multigrid_quda_setup.h` 第 47/55/63/71 行的
+  `qcu_mul_rn` / `qcu_add_rn` / `qcu_sub_rn` / `qcu_fma_rn`（float 重载）使用
+  DTK/AMDGPU 专用 inline asm（`v_mul_f32` / `v_add_f32` / `v_sub_f32` /
+  `v_fma_f32`，`"v"` 约束）；这是 2026-12-21 §85 为在 DTK 下固定舍入顺序、
+  保住 L8/L16 逐位资产门而引入的（double 重载用 `__dmul_rn`/`__fma_rn`，无
+  此问题；全 CUDA 源码仅这 4 处 inline asm）。
+- **修复方向**：用平台宏（如 `#if defined(__HIP_PLATFORM_AMD__)` 或 DTK 专属
+  宏，按本仓库现有 DTK 判别方式）把 4 个 AMDGPU inline asm 限定到 DTK，NVIDIA
+  路径改用 `__fmul_rn/__fadd_rn/__fsub_rn/__fmaf_rn`（或等价标准 CUDA 内建），
+  并在 NVIDIA GPU 上验证编译与数值/残差；不得破坏 DTK 侧逐位资产门。0.4.0
+  已发布不可变，修复需随下一版本重新出 sdist。
+- **状态**：OPEN（待修）。
