@@ -2527,3 +2527,75 @@
   对比默认 256：L24 null_s ~2.928→3.024（+3.3%）/3.107（+6.1%）；L32
   6.533→6.713（+2.8%）/6.682（+2.3%）；stencil_s 0.711/2.056 不变
   （stencil setup kernels 固定 threads=256）。默认 256 最优，不调切换。
+
+## §88 2026-12-21 正结果：left null vector / Clover AoS prepack（contract 合并访存）
+
+- 动机：contract 阶段 FromProbe 路径每 probe 读取 left null vectors
+  （E*12*sites 元素，L24 ~340 MB / L32 ~805 MB ×2 chunks）与 block-diagonal
+  Clover（72*sites，L24 ~127 MB / L32 ~302 MB ×2 chunks）。SoA 布局
+  `[out][component][site]` 下，每个 tile 的 staging 线程按 `tt` fastest
+  分布到多个 32B sector；改为 site-major 后每个 site 的 E*12 或 72 个分量
+  连续，warp 读满 128B line。
+- 实现（`multigrid_quda_setup.h` + `multigrid.cu`）：
+  - 新增 `multigrid_quda_null_to_aos<T>`（32×32 共享 tile 转置，
+    `__launch_bounds__(1024,1)`）与 `multigrid_quda_clover_to_aos<T>`
+    （72-entry 紧凑打包，`__launch_bounds__(256,2)`）；仅在 float
+    dual_batch 路径 setup 开始时各执行一次（`null_aos` E*e*sites、
+    `clover_aos` 72*sites），随 setup buffers 在 `release` 释放；L32 峰值
+    额外显存 ~1.1 GB（A/B 与最终样本均未 OOM）。
+  - contract `FromProbe=true` 的 `v_shared` 与 `c_shared` staging 改为
+    comp-fastest 连续读 AoS（`nullv[local_site*(E*e)+o*e+comp]`、
+    `odd[local_site*72+cidx]`）；`FromProbe=false` fallback 保持旧 SoA 路径。
+    算术、shared 布局、累加顺序不变。
+- 正确性：L8 单 rank 与 L16 4-rank `lonv/hnn/hdg/sit` 全部逐位相同；
+  全部 PASS/gate0。
+- 同节点 ABBA 76302336（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:10:15，
+  MaxRSS 16.99 GiB；base=上一最终库 `dc7c16e9…`，cand=
+  `39ab2005193b7eaeca76240b0753345707f275c2b30b7fdb133af7be6ecb2ac9`）：
+  - L24 `stencil_seconds` base 0.7121/0.7123（med 0.7122）→ cand
+    0.7002/0.7007（med 0.7004，**−1.65%**）；L32 base 2.0538/2.0570
+    （med 2.0554）→ cand 2.0184/2.0201（med 2.0193，**−1.76%**）。
+  - 4-rank median 相位：contract L24 0.3000→0.2825（**−5.8%**）、L32
+    0.9240→0.8705（**−5.8%**）；dslash1/2/fill 不变（表观 dslash1
+    0.182→0.188 / 0.468→0.4895 属节点噪声，A/B 总 stencil_s 已包含）。
+  - setup total L24 4.6749→4.4806、L32 10.6535→10.3703（含 null/lonv
+    方差，非全由本优化贡献）；stencil_total 0.9976→0.8210、2.4495→2.2786。
+- 资源：`multigrid_quda_null_to_aos` / `multigrid_quda_clover_to_aos` 小
+  寄存器；contract 主 kernel VGPR/shared 不变。
+- 最终主线规范 `bash ./build-nv.sh` 干净重编（登录 `-j8`，与增量/候选
+  sha 相同 `39ab2005…`）并 stage 到 `pyqcu/cuda/libqcu.so`，两处 sha 相同；
+  三样本 76302681（c10r3n11，4 tasks×4 CPU/4 DCU，Elapsed 00:04:30，
+  MaxRSS 12.58 GiB）：
+  - L24 setup total 4.7202 / 4.5256 / 4.5071 s，median **4.5256**（min
+    4.5071 / max 4.7202）；null_s median 2.9596、null_total median
+    3.3377、lonv median 0.3186、stencil_seconds median **0.6998**
+    （0.6998–0.7003）、stencil_total median 0.8327（0.8065–0.8356）；
+    迭代 107/113/110，真残差 5.571/5.880/5.492e-10，solve median
+    3.3565 s；全部 PASS/gate0。
+  - L32 setup total 10.4151 / 10.8278 / 10.8597 s，median **10.8278**（min
+    10.4151 / max 10.8597）；null_s median 6.6439、null_total median
+    7.2905、lonv median 1.1039、stencil_seconds median **2.0227**
+    （2.0219–2.0247）、stencil_total median 2.2833（2.2616–2.3245）；
+    迭代 133/330/134（s2 为已知偶发 gate1/gate_disabled 330 it，PASS；
+    stencil_s 2.0219 不受影响），真残差 5.901/6.308/5.419e-10，solve
+    median 8.5649 s；全部 PASS；s1/s3 gate0。
+  - 与上一最终库 `dc7c16e9…`（76295613：L24 total 4.5518 / stencil_s
+    0.7117；L32 10.7372 / 2.0542）比较：stencil_seconds **−1.67% /
+    −1.53%**；L24 total −0.57%；L32 total +0.84% 来自 lonv 1.104 vs
+    0.953 波动（stencil 相位与 ABBA −1.76% 一致，以 stencil_s 为准）。
+    与 §83 前基线 `fed9bcc2…`（76288064：stencil_s 0.9164 / 2.6668、
+    total 4.7417 / 11.8782）比较：stencil_seconds 累计 **−23.64% /
+    −24.15%**，setup total −4.56% / −8.84%（含 lonv/null 噪声）。
+  - L16 最终库 c128 smoke：PASS 38 it / 4.211e-10 / total 1.1215 s /
+    null_s 0.5732 / stencil_s 0.1761 / gate0；4 rank×4 数据集与基线 A/B
+    资产逐位相同（`L16_FINAL_ALL_BITWISE`）。
+  - 正式快速门 76302877（c10r3n19，1 task×4 CPU/1 DCU，Elapsed 00:04:05，
+    MaxRSS 3.64 GiB）：**30/30 PASS**（0 skip/0 fail/0 error/0 timeout，
+    223.17 s，c64 8×8×8×16；`quick.json` 与 `slurm-76302877.log`）
+- 资源台账：76300516/76301386（L8 smoke，4 CPU/1 DCU，各 ~25 s）；76300690
+  （null-only AoS profile，16 CPU/4 DCU，00:03:15，12.86 GiB）；76301607
+  （null+clover AoS profile，16 CPU/4 DCU，00:03:10，12.33 GiB）；76302336
+  （最终 ABBA，16 CPU/4 DCU，00:10:15，16.99 GiB）；76302681（最终三样本，
+  16 CPU/4 DCU，00:04:30，12.58 GiB）；76302877（快速门，4 CPU/1 DCU，
+  00:04:05，3.64 GiB）。规范 clean 全量编译（登录 `-j8`）
+  完成；`squeue -u $USER` 结束后为空。

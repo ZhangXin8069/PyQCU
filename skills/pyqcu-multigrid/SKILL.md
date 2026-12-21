@@ -45,7 +45,7 @@ Galerkin 父 stencil 当 gauge 喂进去。因此 transition 1 与 transition �
 
 - `--levels 2`（只有 transition 1）→ **必须**走同端 `applyMultigridBuildNullVectorsQcu`
   + `applyMultigridBuildStencilLocalQcu`（或 tagged `PYQCU_MG_QUDA_SETUP`）C++ builder；
-  in-run CUDA 默认 device demux（`PYQCU_MG_DEMUX_GPU=1` 临时设置，`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退；cache 保持 host）与 c64 null 单流 BiCGStab / 算子-Ax0 跨列缓存（`PYQCU_BISTABCG_SINGLE_STREAM=1`、`PYQCU_BISTABCG_OP_CACHE=1` 临时设置，`PYQCU_MG_INRUN_LEGACY_STREAMS=1` / `=0` 回退；cache 保持旧默认）；最新最终库三样本 median L24 4.552 s（stencil_seconds 0.712）/ L32 10.737 s（stencil_seconds 2.054）（c10r3n11，§86；dual_null `(256,1)` 0 spill 使 dslash1 −27.6%/−23.6%、stencil_s −8.5%/−6.3%，累计 fed9 −22.3%/−23.0%；§85 probe-source 去重 + contract FromProbe 资产逐位；§84 pair-grid 负结果已回退；§83/§82/§81/§80/§77/§78/§76）。
+  in-run CUDA 默认 device demux（`PYQCU_MG_DEMUX_GPU=1` 临时设置，`PYQCU_MG_INRUN_HOST_DEMUX=1` 回退；cache 保持 host）与 c64 null 单流 BiCGStab / 算子-Ax0 跨列缓存（`PYQCU_BISTABCG_SINGLE_STREAM=1`、`PYQCU_BISTABCG_OP_CACHE=1` 临时设置，`PYQCU_MG_INRUN_LEGACY_STREAMS=1` / `=0` 回退；cache 保持旧默认）；最新最终库三样本 median L24 4.526 s（stencil_seconds 0.700）/ L32 10.828 s（stencil_seconds 2.023）（c10r3n11，§88；null/clover AoS prepack contract −5.8%、stencil_s −1.65%/−1.76%，累计 fed9 stencil −23.6%/−24.2%，L8/L16 资产逐位；§86 dual_null `(256,1)` 0 spill；§85 probe-source 去重；§84 pair-grid 回退；§83/§82/§81/§80/§77/§78/§76）。
 - `--levels ≥3` 的更高层 → 由 `pyqcu.testing.simple.mg_transition` 管线构建并发布，
   这是**唯一**的合法跨端 builder 入口，自带两道发布前闸门（Galerkin `≤2e-5`、
   `lonv` Gram `≤1e-4`，失败不写 cache）。**2026-12-13 起**其 CUDA 路径默认：33-tensor

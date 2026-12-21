@@ -99,6 +99,22 @@
 > 抵消（库 sha 不变）。资产剖面 76297785：H2D null copy 0.04/0.08 s、
 > ortho 0.033/0.091 s、stencil 0.711/2.053 s。最终库保持 `dc7c16e9…`。
 >
+> **2026-12-21 最新：left null / Clover AoS prepack（§88；仍闭环）**：新增
+> `multigrid_quda_null_to_aos<T>`（32×32 shared tile 转置）与
+> `multigrid_quda_clover_to_aos<T>`（72-entry 打包），仅 float dual_batch
+> setup 各一次，L32 峰值额外显存 ~1.1 GB；contract FromProbe 的
+> v_shared/c_shared staging 改 comp-fastest 连续 128B 读，fallback SoA 不变。
+> L8/L16 资产全部逐位相同。同节点 ABBA 76302336（c10r3n11，4 tasks×4 CPU/
+> 4 DCU，Elapsed 00:10:15，MaxRSS 16.99 GiB，base `dc7c16e9…`）：contract
+> L24 0.3000→0.2825 / L32 0.9240→0.8705（各 **−5.8%**），stencil_seconds
+> 0.7122→0.7004（**−1.65%**）/ 2.0554→2.0193（**−1.76%**），全部
+> PASS/gate0。最终规范 `bash ./build-nv.sh` 干净重编库 `39ab2005…`（两处
+> sha 相同）：三样本 76302681（c10r3n11，00:04:30，12.58 GiB）L24 setup
+> median **4.5256 s**（stencil_s **0.6998**）/ L32 **10.8278 s**
+> （**2.0227**；lonv 1.104 波动；s2 一次已知偶发 gate1 330 it PASS），
+> 相对 fed9 累计 stencil −23.64%/−24.15%，total −4.56%/−8.84%；L16 最终库
+> 资产逐位相同；正式快速门 76302877（c10r3n19，00:04:05，3.64 GiB）**30/30 PASS**（223.17 s）。
+>
 > **2026-12-21 最新：dual_null 去 spill（§86；仍闭环）**：§85 的
 > `wilson_dslash_dual_null` 在 `(256,2)` 下 128 VGPR + spill 41/43/
 > private 100 B（无约束诊断 146/190 VGPR）。仅该 kernel 改

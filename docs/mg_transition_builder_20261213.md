@@ -321,6 +321,20 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   spill 但 dslash2 L32 +2.0%，中性/负；显式 raw[12] 复用因 LLVM 已 CSE 生成
   完全相同的库 sha。另测得资产 H2D copy 0.04/0.08 s、ortho 0.033/0.091 s。 ``PYQCU_CUDA_BLOCK_SIZE``
   128/64 也慢于默认 256（null_s +3%/+6% L24、+2–3% L32，76299113）。
+- **2026-12-21 正结果：left null / Clover AoS prepack（contract 合并访存）
+  （`logs/v202612152206.txt` §88）**：新增 `multigrid_quda_null_to_aos<T>`
+  （32×32 共享 tile 转置 `[out][comp][site]→[site][out][comp]`）与
+  `multigrid_quda_clover_to_aos<T>`（72-entry block-diagonal 紧凑打包），
+  仅在 float dual_batch setup 各做一次；contract FromProbe 的 v_shared /
+  c_shared staging 改 comp-fastest 连续 128B 读，fallback SoA 路径不变。
+  L32 峰值额外显存 ~1.1 GB，未 OOM。同节点 ABBA 76302336（c10r3n11，
+  4 tasks×4 CPU/4 DCU，00:10:15，16.99 GiB，base `dc7c16e9…`）：
+  contract 相位 L24 0.3000→0.2825（−5.8%）/ L32 0.9240→0.8705（−5.8%），
+  stencil_seconds 0.7122→0.7004（−1.65%）/ 2.0554→2.0193（−1.76%）；
+  L8/L16 资产全部逐位相同，PASS/gate0。最终库 `39ab2005…` 三样本
+  76302681：L24 total median 4.5256 s（stencil_s 0.6998）、L32 10.8278 s
+  （2.0227），stencil 相对 fed9 累计 −23.64%/−24.15%；L16 最终库 4 rank
+  资产逐位；快速门 76302877（c10r3n19，00:04:05，3.64 GiB）**30/30 PASS**（223.17 s）。
 - **2026-12-21 正结果：dual_null 去 spill（launch_bounds 2→1 blocks/SM）
   （`logs/v202612152206.txt` §86）**：§85 的 `wilson_dslash_dual_null`
   在 `(256,2)` 下 128 VGPR + spill 41/43/private 100 B，无约束诊断需求

@@ -136,6 +136,19 @@
   raw[12] 复用与 LLVM 已有 CSE 等价（库 sha 不变）。资产 H2D copy
   0.04/0.08 s、ortho 0.033/0.091 s（76297785）；block-size 128/64 慢于默认
   256（null_s L24 +3%/+6%、L32 +2–3%，76299113）。
+- **正结果：left null / Clover AoS prepack（2026-12-21，
+  `logs/v202612152206.txt` §88）**：`multigrid_quda_null_to_aos<T>` 32×32
+  共享 tile 转置 + `multigrid_quda_clover_to_aos<T>` 72-entry 打包，仅 float
+  dual_batch setup 各一次（L32 额外显存 ~1.1 GB）；contract FromProbe 的
+  v_shared/c_shared staging 改 comp-fastest 连续 128B 读，fallback SoA 不变。
+  同节点 ABBA 76302336（c10r3n11，16 CPU/4 DCU，00:10:15，16.99 GiB，
+  base `dc7c16e9…`）：contract L24 0.3000→0.2825 / L32 0.9240→0.8705
+  （各 −5.8%），stencil_seconds 0.7122→0.7004（−1.65%）/ 2.0554→2.0193
+  （−1.76%）；L8/L16 资产逐位相同。最终库 `39ab2005…` 三样本 76302681：
+  L24 total median 4.5256 s（stencil_s 0.6998）/ L32 10.8278 s（2.0227），
+  相对 fed9 累计 stencil −23.64%/−24.15%；L16 最终库资产逐位相同；快速门
+  76302877（c10r3n19，00:04:05，3.64 GiB）**30/30 PASS**
+  （223.17 s）。
 - **正结果：dual_null 去 spill（2026-12-21，`logs/v202612152206.txt`
   §86）**：`wilson_dslash_dual_null` 由 `(256,2)` 的 128 VGPR + 41–43
   spill/private100 B 改为仅该 kernel `__launch_bounds__(256,1)`，资源

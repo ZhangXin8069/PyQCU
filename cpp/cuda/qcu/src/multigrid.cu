@@ -3646,6 +3646,8 @@ int launch_multigrid_quda_setup(
   // per-run filled fields must stay alive until the group's dslash2s are
   // done (2026-12-13).
   void *src_batch = nullptr;
+  void *null_aos = nullptr;
+  void *clover_aos = nullptr;
   void *tags_dev = nullptr;
   void *q_dev = nullptr;
   int *device_centers = nullptr;
@@ -3672,6 +3674,8 @@ int launch_multigrid_quda_setup(
     drop(even_inverse);
     drop(schur);
     drop(src_batch);
+    drop(null_aos);
+    drop(clover_aos);
     drop(tags_dev);
     drop(q_dev);
     drop(device_centers);
@@ -3985,6 +3989,27 @@ int launch_multigrid_quda_setup(
           fused_subtract_shared_probe <= 48 * 1024 &&
           std::getenv("PYQCU_MG_STENCIL_NO_FUSE_SUBTRACT") == nullptr &&
           std::getenv("PYQCU_MG_STENCIL_NO_DUAL_BATCH") == nullptr;
+      if (dual_batch) {
+        alloc(&null_aos,
+              static_cast<size_t>(E) * e * sites *
+                  sizeof(LatticeComplex<T>));
+        const int nmid = E * e;
+        const dim3 transpose_grid(
+            static_cast<unsigned int>((sites + 31) / 32),
+            static_cast<unsigned int>((nmid + 31) / 32));
+        multigrid_quda_null_to_aos<T>
+            <<<transpose_grid, dim3(32, 32), 0, set->stream>>>(
+                reinterpret_cast<const void *>(left), null_aos, nmid,
+                static_cast<int>(sites));
+        alloc(&clover_aos,
+              static_cast<size_t>(72) * sites * sizeof(LatticeComplex<T>));
+        const int64_t clover_elems = 72 * sites;
+        multigrid_quda_clover_to_aos<T>
+            <<<static_cast<unsigned int>((clover_elems + 255) / 256), 256, 0,
+               set->stream>>>(
+                reinterpret_cast<const void *>(clover_odd_ptr), clover_aos,
+                sites);
+      }
       if (stencil_prof) {
         std::fprintf(stderr, "PYQCU::CUDA::MG_SETUP: clover6=%d\n",
                      clover6 ? 1 : 0);
@@ -4246,8 +4271,7 @@ int launch_multigrid_quda_setup(
               launch_fused_contract_subtract<T, fused_tile, fused_chunk, true>(
                   static_cast<LatticeComplex<T> *>(q_dev) +
                       static_cast<int64_t>(run0) * E * E * coarse_volume,
-                  schur_batch, src_batch,
-                  reinterpret_cast<void *>(clover_odd_ptr), left, kappa2, E, e,
+                  schur_batch, src_batch, clover_aos, null_aos, kappa2, E, e,
                   group_runs, Xf, Yf, Zf, Tf, Xc, Yc, Zc, Tc, source_parity,
                   probe,
                   static_cast<const void *>(

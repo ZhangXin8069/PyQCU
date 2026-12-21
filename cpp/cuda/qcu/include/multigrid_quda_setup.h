@@ -196,6 +196,59 @@ __global__ void multigrid_quda_probe_fill(
 }
 
 // ---------------------------------------------------------------------------
+// Transpose the left null vectors from plain [out][component][site] to
+// site-major [site][out][component] so the contract stage can load one
+// coarse-block tile with fully coalesced 128-byte transactions.  A 32x32
+// shared tile performs both the read and the write coalesced.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ __launch_bounds__(1024, 1)
+void multigrid_quda_null_to_aos(const void *soa, void *aos, int nmid, int sites) {
+  __shared__ unsigned char tile_bytes[32 * 33 * sizeof(LatticeComplex<T>)];
+  LatticeComplex<T> *tile = reinterpret_cast<LatticeComplex<T> *>(tile_bytes);
+  const int tx = static_cast<int>(threadIdx.x);
+  const int ty = static_cast<int>(threadIdx.y);
+  const int site_l = static_cast<int>(blockIdx.x) * 32 + tx;
+  const int oe_l = static_cast<int>(blockIdx.y) * 32 + ty;
+  const LatticeComplex<T> *in =
+      static_cast<const LatticeComplex<T> *>(soa);
+  LatticeComplex<T> *out = static_cast<LatticeComplex<T> *>(aos);
+  if (site_l < sites && oe_l < nmid) {
+    tile[ty * 33 + tx] = in[static_cast<int64_t>(oe_l) * sites + site_l];
+  }
+  __syncthreads();
+  const int site_w = static_cast<int>(blockIdx.x) * 32 + ty;
+  const int oe_w = static_cast<int>(blockIdx.y) * 32 + tx;
+  if (site_w < sites && oe_w < nmid) {
+    out[static_cast<int64_t>(site_w) * nmid + oe_w] = tile[tx * 33 + ty];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pack the block-diagonal odd Clover (72 entries per site) from SoA
+// [row][col][site] to site-major [site][72] so the contract stage can stage a
+// tile with contiguous 128-byte transactions.
+// ---------------------------------------------------------------------------
+template <typename T>
+__global__ __launch_bounds__(256, 2)
+void multigrid_quda_clover_to_aos(const void *soa, void *aos, int64_t sites) {
+  const int64_t index =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (index >= sites * 72) return;
+  const int64_t site = index / 72;
+  const int cidx = static_cast<int>(index - site * 72);
+  const int blk = cidx / 36;
+  const int rem = cidx - blk * 36;
+  const int r6 = rem / 6;
+  const int c6 = rem - r6 * 6;
+  const int row = blk * 6 + r6;
+  const int col = blk * 6 + c6;
+  static_cast<LatticeComplex<T> *>(aos)[index] =
+      static_cast<const LatticeComplex<T> *>(soa)
+          [static_cast<int64_t>(row * 12 + col) * sites + site];
+}
+
+// ---------------------------------------------------------------------------
 // Transition source fill: the child basis column `probe` weighted by the tag
 // of the coarse block that contains each site.  Unlike the gauge-built
 // tagged fill there is no parity slot: the "fine" field of a transition is
@@ -654,33 +707,61 @@ __global__ void multigrid_quda_center_contract_runs_subtract(
                    local_site)];
         }
       }
-      for (int idx = static_cast<int>(threadIdx.x); idx < 72 * tile;
-           idx += static_cast<int>(blockDim.x)) {
-        const int tt = idx % tile;
-        const int cidx = idx / tile;
-        const int blk = cidx / 36;
-        const int rem = cidx - blk * 36;
-        const int r6 = rem / 6;
-        const int c6 = rem - r6 * 6;
-        const int row = blk * 6 + r6;
-        const int col = blk * 6 + c6;
-        int gx, gy, gz, gt;
-        int64_t local_site;
-        decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
-        c_shared[tt * 72 + cidx] =
-            odd[static_cast<int64_t>(row * 12 + col) * sites + local_site];
+      if (FromProbe) {
+        for (int idx = static_cast<int>(threadIdx.x); idx < tile * 72;
+             idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx / 72;
+          const int cidx = idx - tt * 72;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          c_shared[tt * 72 + cidx] =
+              odd[local_site * 72 + cidx];
+        }
+      } else {
+        for (int idx = static_cast<int>(threadIdx.x); idx < 72 * tile;
+             idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx % tile;
+          const int cidx = idx / tile;
+          const int blk = cidx / 36;
+          const int rem = cidx - blk * 36;
+          const int r6 = rem / 6;
+          const int c6 = rem - r6 * 6;
+          const int row = blk * 6 + r6;
+          const int col = blk * 6 + c6;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          c_shared[tt * 72 + cidx] =
+              odd[static_cast<int64_t>(row * 12 + col) * sites + local_site];
+        }
       }
-      for (int idx = static_cast<int>(threadIdx.x); idx < tile * E * e;
-           idx += static_cast<int>(blockDim.x)) {
-        const int tt = idx % tile;
-        const int rem = idx / tile;
-        const int o = rem / e;
-        const int comp = rem - o * e;
-        int gx, gy, gz, gt;
-        int64_t local_site;
-        decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
-        v_shared[tt * v_stride + o * e + comp] =
-            nullv[(static_cast<int64_t>(o) * e + comp) * sites + local_site];
+      if (FromProbe) {
+        for (int idx = static_cast<int>(threadIdx.x); idx < tile * E * e;
+             idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx / (E * e);
+          const int rem = idx - tt * (E * e);
+          const int o = rem / e;
+          const int comp = rem - o * e;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          v_shared[tt * v_stride + o * e + comp] =
+              nullv[local_site * (E * e) + o * e + comp];
+        }
+      } else {
+        for (int idx = static_cast<int>(threadIdx.x); idx < tile * E * e;
+             idx += static_cast<int>(blockDim.x)) {
+          const int tt = idx % tile;
+          const int rem = idx / tile;
+          const int o = rem / e;
+          const int comp = rem - o * e;
+          int gx, gy, gz, gt;
+          int64_t local_site;
+          decode_site(tile_base + tt, gx, gy, gz, gt, local_site);
+          v_shared[tt * v_stride + o * e + comp] =
+              nullv[(static_cast<int64_t>(o) * e + comp) * sites + local_site];
+        }
       }
       __syncthreads();
       const int task_count = tile * chunk * 4;
