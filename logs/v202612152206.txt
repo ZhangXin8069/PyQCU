@@ -1393,3 +1393,24 @@
 - 结论：in-run 生产 L24/L32 setup 达 **5.41 s / 13.03 s**，相对 QUDA
   （~32 s / ~50 s）约 0.17× / 0.26×；同节点 A/B 比 host demux 再降
   **10.7% / 15.9%**，任务书 v20261213 目标保持达成。
+
+## 70. 中性：in-run worker `--omp-threads` 1 vs 4（2026-12-21）
+
+- 动机：setup 的 lonv_exchange / 资产切片含 torch CPU strided 拷贝；
+  `solve_case --omp-threads 4` 可让每 rank 使用 4 线程（4 tasks×4 CPU=16
+  核分配），检验 CPU 拷贝相位是否受益。
+- 同作业 A/B（76263130，c10r3n05，4 tasks×4 CPU/4 DCU，Elapsed 00:02:49；
+  默认 GPU demux、其余配置同 §69；全部 PASS、gate_events=0、warmup 0/repeat 1）：
+
+  | 行 | 迭代 | 真残差 | solve (s) | setup total (s) | null_total (s) | lonv (s) | stencil_total (s) |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | L24 omp1 | 107 | 5.945e-10 | 3.327 | 5.358 | 3.461 | 0.425 | 1.467 |
+  | L24 omp4 | 111 | 5.816e-10 | 3.376 | 5.451 | 3.539 | 0.480 | 1.428 |
+  | L32 omp1 | 135 | 6.155e-10 | 8.549 | 12.931 | 7.961 | 1.003 | 3.958 |
+  | L32 omp4 | 141 | 5.961e-10 | 8.894 | 12.677 | 7.627 | 0.951 | 4.094 |
+
+- 结论：L24 setup 慢 +1.7%、L32 setup −2.0%（lonv −5% 但 stencil +3%、
+  null 波动 ±4%、外层迭代 135↔141 同库分布），差异在节点/线程噪声内；
+  不修改 `--omp-threads` 默认，也不把 `solve_case` 的默认 8 当成生产配置
+  （本轮生产行继续显式 `--omp-threads 1`）。证据
+  `data/tmp/mg-omp-ab-20261221/{l24_omp1,l24_omp4,l32_omp1,l32_omp4}.json`。
