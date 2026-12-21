@@ -103,6 +103,7 @@ _SIGNATURES = {
     "applyCloverMultigridPreconditionerInitQcu": (_LL,) * 9,
     "applyCloverMultigridPreconditionerEndQcu": (_LL, _LL),
     "applyCloverMultigridMultiRhsQcu": (_LL,) * 6 + (_I, _I),
+    "applyCloverMultigridGroupSolveQcu": (_LL,) * 4,
     "verifyCloverMultigridQcu": (_LL,) * 9,
 }
 
@@ -129,6 +130,7 @@ _STATUS_FUNCTIONS = {
     "applyCloverMultigridPreconditionerInitQcu",
     "applyCloverMultigridPreconditionerEndQcu",
     "applyCloverMultigridMultiRhsQcu",
+    "applyCloverMultigridGroupSolveQcu",
     "verifyCloverMultigridQcu",
 }
 
@@ -628,6 +630,14 @@ def _cpu_status_buffer(tensor, name: str, dtype_name: str) -> int:
     if str(tensor.dtype) != dtype_name:
         raise TypeError(f"KUPL {name} must have dtype {dtype_name}")
     return int(tensor.data_ptr())
+
+
+def applyCloverMultigridGroupSolveQcu(fermion_out, fermion_in, set_ptrs,
+                                      params) -> int:
+    """Solve one RHS on the persistent KUPL fused Legacy-MG workspace."""
+    return int(_LIBRARY.applyCloverMultigridGroupSolveQcu(
+        _pointer(fermion_out), _pointer(fermion_in), _pointer(set_ptrs),
+        _pointer(params)))
 
 
 def applyCloverBistabCgMultiRhsQcu(

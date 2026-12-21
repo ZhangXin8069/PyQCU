@@ -1802,6 +1802,33 @@ int applyCloverMultigridMultiRhsQcu(long long _fermion_out_batch,
       });
 }
 
+int applyCloverMultigridGroupSolveQcu(long long _fermion_out,
+                                       long long _fermion_in,
+                                       long long _set_ptrs,
+                                       long long _params) {
+  return kupl::qcu::api::status_guarded(
+      "CLOVER_MULTIGRID_GROUP_SOLVE", [&] {
+        if (_fermion_out == 0 || _fermion_in == 0) {
+          throw std::runtime_error("invalid arguments");
+        }
+        const auto *params = kupl::qcu::api::params_pointer(_params);
+        const std::pair<long long, int> key{_set_ptrs,
+                                            params[kupl::qcu::kSetIndex]};
+        std::lock_guard<std::mutex> lock(kupl::qcu::g_mrhs_mg_mutex);
+        auto it = kupl::qcu::g_mrhs_jobs.find(key);
+        if (it == kupl::qcu::g_mrhs_jobs.end() || !it->second) {
+          return 2;
+        }
+        int iterations = 0;
+        double relative = 0.0;
+        it->second->run(
+            reinterpret_cast<void *>(_fermion_out),
+            reinterpret_cast<const void *>(_fermion_in), 1, &iterations,
+            &relative, reinterpret_cast<const long long *>(_set_ptrs), params);
+        return 0;
+      });
+}
+
 int applyCloverMultigridPreconditionerEndQcu(long long _set_ptrs,
                                              long long _params) {
   return kupl::qcu::api::status_guarded(

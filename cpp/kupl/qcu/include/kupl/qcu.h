@@ -229,6 +229,9 @@ KUPL_QCU_API int applyCloverMultigridMultiRhsQcu(
                                     long long _relative_out,
                                     long long _set_ptrs, long long _params,
                                     int n_rhs, int rhs_tile);
+KUPL_QCU_API int applyCloverMultigridGroupSolveQcu(
+    long long _fermion_out, long long _fermion_in, long long _set_ptrs,
+    long long _params);
 KUPL_QCU_API int verifyCloverMultigridQcu(
     long long _fermion_out, long long _fermion_in, long long _gauge,
     long long _clover_even, long long _clover_odd,

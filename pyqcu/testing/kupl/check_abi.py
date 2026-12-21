@@ -24,7 +24,7 @@ _EXPORTED_SYMBOL = re.compile(
 #: their persistent preconditioner Init/End pair took it from 42 to 46;
 #: the physical A-version prolong/restrict and coarse A-solve wrappers took
 #: KUPL from 46 to 49.
-EXPECTED_ABI_SYMBOLS = 49
+EXPECTED_ABI_SYMBOLS = 50
 #: CUDA-only entry points documented by pyqcu.test.kupl_qcu.cuda_only_names.
 #: KUPL does not implement these (CUDA block-Krylov persistent preconditioner,
 #: physical A-version prolong/restrict/coarse solve, and the tagged level>=2
@@ -32,7 +32,6 @@ EXPECTED_ABI_SYMBOLS = 49
 #: minus this allow-list", not exact equality.
 KNOWN_CUDA_ONLY = {
     "applyCloverMultigridPreconditionerQcu",
-    "applyCloverMultigridGroupSolveQcu",
     "applyMultigridBuildTransitionStencilQcu",
 }
 

@@ -151,7 +151,7 @@ BACKEND = "kupl"
 #: Correctness lattice of the project (AGENTS.md, `pyqcu/testing/_config.py`).
 QUICK_LATTICE = (8, 8, 8, 16)
 #: Number of CUDA QCU ABI entry points the KUPL library must mirror.
-EXPECTED_ABI_SYMBOLS = 49
+EXPECTED_ABI_SYMBOLS = 50
 
 DEFAULT_MASS = 0.17
 #: Wilson dslash / solver default: no clover term, so the operator is Wilson.
@@ -1654,8 +1654,7 @@ def run_abi_symbols(case: Any = None, **options: Any) -> dict[str, Any]:
         # P2 (2026-12-12): persistent Legacy/mixed MG preconditioner used by
         # the CUDA block-Krylov path; KUPL has no block-Krylov backend yet.
         "applyCloverMultigridPreconditionerQcu",
-        "applyCloverMultigridGroupSolveQcu",
-        # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
+            # 2026-12-13: C++ tagged transition (level>=2) stencil builder; the
         # KUPL bridge has no transition builder yet.
         "applyMultigridBuildTransitionStencilQcu",
     }
