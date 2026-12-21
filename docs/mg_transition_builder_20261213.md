@@ -282,6 +282,22 @@ contract 2.116–2.127 s vs 基线 2.119–2.127 s（≤0.3% 噪声），已回�
   L32 12.657 s，L8 单 rank 76265797 PASS。重叠默认下三样本
   （76266129，c10r3n19）：L24 median **5.198 s**（5.158–5.315）、
   L32 median **12.053 s**（12.050–12.127），全部 PASS、`gate_events=0`。
+- **2026-12-21 正结果：分布式 c64 BiCGStab 单流循环（`logs/v202612152206.txt` §77）**：
+  `lattice_clover_bistabcg.h::_run_distributed_c128` 新增单流版本
+  `_run_distributed_c128_single`（`PYQCU_BISTABCG_SINGLE_STREAM=1`）：全部
+  kernel/copy 在 main stream 按原依赖序执行，每迭代 host sync 9→3（去掉 6 个
+  侧流显式 sync），算术与输出逐位不变；in-run c64 null builder 默认开启
+  （`_distributed_mg_cache.py` 仅在 in-run 且 `dtype == complex64` 时设置，
+  `finally` 恢复；`PYQCU_BISTABCG_SINGLE_STREAM=0` 或
+  `PYQCU_MG_INRUN_LEGACY_STREAMS=1` 回退五流；cache builder 保持旧默认）。
+  L16 4-rank 的 `lonv/hnn/hdg/sit` 与旧库/无 env 候选逐位相同、内层 342 it
+  不变；同节点 A/B 76268863（c10r3n01）：L24 null_s 3.1517→2.9846 s
+  （−5.3%）、L32 7.1865→6.8136 s（−5.2%），stencil_seconds 不变；但
+  c10r3n19 干净节点 ABBA 76270089 显示 L32 中性（null_s −0.5%、total
+  +0.5%），故收益以 L24 为准。合并库 sha `d7a5ca27…` 默认三样本
+  76269804（c10r3n19）：L24 setup median **5.156 s**（4.976–5.223）、
+  L32 **12.060 s**（11.746–12.176），全部 PASS/gate0；快速门 76269831
+  **30/30 PASS**（190.64 s）。
 - **2026-12-16 正结果（block ortho 索引增量 walker，`logs/v202612152206.txt` §56）**：
   `multigrid_local_orthogonalize_cgs2` 四个循环的逐元素除模解码改为每线程
   初始化一次、按 `blockDim` 增量推进 `MultigridOrthoWalker`（线性/进位两

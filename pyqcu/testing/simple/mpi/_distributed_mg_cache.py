@@ -1172,6 +1172,13 @@ def build_in_run_mg_assets(
     Cache builders keep the host demux default; set
     ``PYQCU_MG_INRUN_HOST_DEMUX=1`` to force the host path in-run.
 
+    In-run c64 null builds also default the distributed BiCGStab inner loop to
+    a single stream (``PYQCU_BISTABCG_SINGLE_STREAM=1``, bitwise identical
+    assets, lower null-builder wall time).  Set
+    ``PYQCU_MG_INRUN_LEGACY_STREAMS=1`` or
+    ``PYQCU_BISTABCG_SINGLE_STREAM=0`` to keep the legacy five-stream loop;
+    cache builders are unchanged.
+
     Returns the rank-local asset slabs in the same flat structure as
     ``mpi/_common.load_coarse_assets(with_left=True)``:
     ``(lonv, hnn, hdg, sit, None)``.
@@ -1300,8 +1307,26 @@ def build_in_run_mg_assets(
         stats["null_vector_total_seconds"] = 0.0
         stats["null_vector_source"] = "external"
     else:
-        local_lonv, null_timings = _build_cuda_null_vectors(
-            gauge_full, local_lattice, grid, comm, namespace, dtype)
+        # In-run c64 null builds run 48 inner Clover BiCGStab solves; the
+        # single-stream distributed loop removes six per-iteration host
+        # stream synchronizations while keeping the null vectors and coarse
+        # stencil bitwise identical (2026-12-21 A/B: null -5-6%).  Cache
+        # builders keep the legacy five-stream default.
+        single_prev = os.environ.get("PYQCU_BISTABCG_SINGLE_STREAM")
+        single_defaulted = False
+        if (single_prev is None
+                and dtype == np.dtype(np.complex64)
+                and os.environ.get(
+                    "PYQCU_MG_INRUN_LEGACY_STREAMS", "0").strip().lower()
+                not in ("1", "true", "yes", "on")):
+            os.environ["PYQCU_BISTABCG_SINGLE_STREAM"] = "1"
+            single_defaulted = True
+        try:
+            local_lonv, null_timings = _build_cuda_null_vectors(
+                gauge_full, local_lattice, grid, comm, namespace, dtype)
+        finally:
+            if single_defaulted:
+                os.environ.pop("PYQCU_BISTABCG_SINGLE_STREAM", None)
         stats.update(null_timings)
         stats["null_vector_total_seconds"] = time.perf_counter() - stage
         # Return the null builder's Clover blocks to the driver before the

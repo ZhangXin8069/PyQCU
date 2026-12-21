@@ -78,6 +78,7 @@ template <typename T> struct LatticeCloverBistabCg {
   unsigned int *dot_pair_counter;
   LatticeComplex<T> host_vals[_vals_size_];
   int if_input, if_test;
+  enum { kMainStream = -1 };
 
   // -------------------------------------------------------------------------
   // G40 true mixed precision Clover BiCGStab (opt-in, c128 solves only;
@@ -1320,8 +1321,14 @@ template <typename T> struct LatticeCloverBistabCg {
       fflush(stdout);
     }
     // dest(val) = _dot(A,B)
+    cudaStream_t stream = stream_index == kMainStream
+                              ? set_ptr->stream
+                              : set_ptr->streams[stream_index];
+    cublasHandle_t cublas_handle = stream_index == kMainStream
+                                       ? set_ptr->cublasH
+                                       : set_ptr->cublasHs[stream_index];
     CUBLAS_CHECK(_cublasDot<T>(
-        set_ptr->cublasHs[stream_index], set_ptr->lat_4dim_SC, vec0, 1, vec1, 1,
+        cublas_handle, set_ptr->lat_4dim_SC, vec0, 1, vec1, 1,
         ((static_cast<LatticeComplex<T> *>(set_ptr->device_vals)) +
          _send_tmp_)));
     int comm_size = 1;
@@ -1330,7 +1337,6 @@ template <typename T> struct LatticeCloverBistabCg {
       // A local reduction is not an MPI collective.  Keep the scalar on the
       // device for subsequent kernels and only mirror the values consumed by
       // the host-side stopping check (or verbose diagnostics).
-      cudaStream_t stream = set_ptr->streams[stream_index];
       checkCudaErrors(cudaMemcpyAsync(
           ((static_cast<LatticeComplex<T> *>(set_ptr->device_vals)) +
            vals_index),
@@ -1348,7 +1354,6 @@ template <typename T> struct LatticeCloverBistabCg {
       }
       return;
     }
-    cudaStream_t stream = set_ptr->streams[stream_index];
     checkCudaErrors(cudaMemcpyAsync(
         ((static_cast<LatticeComplex<T> *>(host_vals)) + _send_tmp_),
         ((static_cast<LatticeComplex<T> *>(set_ptr->device_vals)) + _send_tmp_),
@@ -1388,14 +1393,19 @@ template <typename T> struct LatticeCloverBistabCg {
                      const int vals_index0, const void *left1,
                      const void *right1, const int vals_index1,
                      const int stream_index) {
-    cudaStream_t stream = set_ptr->streams[stream_index];
+    cudaStream_t stream = stream_index == kMainStream
+                              ? set_ptr->stream
+                              : set_ptr->streams[stream_index];
+    cublasHandle_t cublas_handle = stream_index == kMainStream
+                                       ? set_ptr->cublasH
+                                       : set_ptr->cublasHs[stream_index];
     LatticeComplex<T> *vals =
         static_cast<LatticeComplex<T> *>(set_ptr->device_vals);
     CUBLAS_CHECK(_cublasDot<T>(
-        set_ptr->cublasHs[stream_index], set_ptr->lat_4dim_SC, left0, 1,
+        cublas_handle, set_ptr->lat_4dim_SC, left0, 1,
         right0, 1, vals + vals_index0));
     CUBLAS_CHECK(_cublasDot<T>(
-        set_ptr->cublasHs[stream_index], set_ptr->lat_4dim_SC, left1, 1,
+        cublas_handle, set_ptr->lat_4dim_SC, left1, 1,
         right1, 1, vals + vals_index1));
     LatticeComplex<T> reduce_send[2];
     LatticeComplex<T> reduce_recv[2];
@@ -1781,6 +1791,63 @@ template <typename T> struct LatticeCloverBistabCg {
   // convergence (including precheck factors 4/16/64) does not reduce iterations
   // on L24/L32/L48 and only adds one dslash+dot; recursive-residual stopping is
   // retained (logs/v202612162330.txt).
+  // Single-stream variant of the distributed c128 BiCGStab loop: every
+  // kernel and copy runs on set_ptr->stream in the same dependency order as
+  // the legacy five-stream loop, while the reductions keep their host
+  // synchronization points.  This removes the six explicit side-stream
+  // synchronizations per iteration that the legacy loop needs to join its
+  // four side streams.  Enabled with PYQCU_BISTABCG_SINGLE_STREAM=1 (the
+  // in-run c64 null builder defaults it on); arithmetic is unchanged.
+  int _run_distributed_c128_single(int iteration_budget, T rhs_norm2,
+                                   T stop_tolerance2) {
+    const bool debug = std::getenv("QCU_DEBUG_BISTABCG") != nullptr;
+    cudaStream_t stream = set_ptr->stream;
+    int completed_iterations = 0;
+    for (int loop = 0; loop < iteration_budget; ++loop) {
+      if (debug && loop < 2) {
+        printf("QCU_BISTABCG rank=%d stage=loop_start loop=%d\n",
+               set_ptr->host_params[_NODE_RANK_], loop);
+        fflush(stdout);
+      }
+      _dot_pair_mpi(r_tilde, r, _rho_, r, r, _norm2_tmp_, kMainStream);
+      if (loop > 0 && host_vals[_norm2_tmp_]._data.x < stop_tolerance2) {
+        completed_iterations = loop;
+        std::cout << "##RANK:" << set_ptr->host_params[_NODE_RANK_]
+                  << "##LOOP:" << (loop - 1)
+                  << "##Residual(norm2):" << host_vals[_norm2_tmp_]
+                  << "##Relative(norm2):"
+                  << host_vals[_norm2_tmp_]._data.x / rhs_norm2
+                  << std::endl;
+        break;
+      }
+      completed_iterations = loop + 1;
+      bistabcg_give_1beta_rp<T><<<1, 1, 0, stream>>>(set_ptr->device_vals);
+      bistabcg_give_p<T><<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+          p, r, v, set_ptr->device_vals);
+      dslash(v, p);
+      _dot(r_tilde, v, _tmp0_, kMainStream);
+      bistabcg_give_1alpha<T><<<1, 1, 0, stream>>>(set_ptr->device_vals);
+      bistabcg_give_s<T><<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+          s, r, v, set_ptr->device_vals);
+      dslash(t, s);
+      _dot_pair_mpi(t, s, _tmp0_, t, t, _tmp1_, kMainStream);
+      bistabcg_give_1omega<T><<<1, 1, 0, stream>>>(set_ptr->device_vals);
+      bistabcg_give_r_x<T><<<set_ptr->gridDim, set_ptr->blockDim, 0, stream>>>(
+          r, x_o, p, s, t, set_ptr->device_vals);
+      if (debug && loop < 2) {
+        printf("QCU_BISTABCG rank=%d stage=loop_end loop=%d\n",
+               set_ptr->host_params[_NODE_RANK_], loop);
+        fflush(stdout);
+      }
+    }
+    checkCudaErrors(cudaStreamSynchronize(stream));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_b_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_c_]));
+    checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_d_]));
+    return completed_iterations;
+  }
+
   // Distributed c128 default BiCGStab loop and mixed-path fallback.  Starts
   // from the current consistent (x_o, r, r_tilde) state; after _run_mixed()
   // the T p/v/scalars are still in their post-_run_init restart state.
@@ -1995,8 +2062,16 @@ template <typename T> struct LatticeCloverBistabCg {
       }
       return;
     }
+    const char *single_env = std::getenv("PYQCU_BISTABCG_SINGLE_STREAM");
+    const bool single_stream =
+        single_env != nullptr && single_env[0] != '\0' &&
+        !(single_env[0] == '0' && single_env[1] == '\0');
     int completed_iterations =
-        _run_distributed_c128(set_ptr->max_iter(), rhs_norm2, stop_tolerance2);
+        single_stream
+            ? _run_distributed_c128_single(set_ptr->max_iter(), rhs_norm2,
+                                            stop_tolerance2)
+            : _run_distributed_c128(set_ptr->max_iter(), rhs_norm2,
+                                    stop_tolerance2);
     set_ptr->last_iterations = completed_iterations;
     checkCudaErrors(cudaStreamSynchronize(set_ptr->stream));
     checkCudaErrors(cudaStreamSynchronize(set_ptr->streams[_a_]));

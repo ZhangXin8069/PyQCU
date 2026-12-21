@@ -92,6 +92,27 @@
 
 ### 0.0.4 进行中 / 下一步
 
+> **2026-12-21 最新：in-run c64 null builder 单流分布式 BiCGStab 默认（§77；仍闭环）**：
+> `lattice_clover_bistabcg.h` 新增 `_run_distributed_c128_single`
+> （`PYQCU_BISTABCG_SINGLE_STREAM=1`；全部 kernel/copy 走 main stream，每迭代
+> host sync 9→3，算术不变），`_distributed_mg_cache.py` 在 in-run 且 complex64
+> 的 null builder 调用期间默认设置（`PYQCU_BISTABCG_SINGLE_STREAM=0` 或
+> `PYQCU_MG_INRUN_LEGACY_STREAMS=1` 回退五流；cache builder 保持旧默认）。
+> L16 4-rank 资产 `lonv/hnn/hdg/sit` 与旧库/无 env 候选逐位相同、内层 342 it
+> 不变；合并 smoke 76269517 L8 单 rank 默认 PASS、L16 默认/legacy 均 PASS 且
+> 资产逐位相同。同节点 A/B 76268863（c10r3n01）：L24 null_s 3.1517→2.9846 s
+> （−5.3%）、L32 7.1865→6.8136 s（−5.2%），stencil_seconds 不变；但 c10r3n19
+> 干净节点 ABBA 76270089 显示 L32 中性（null_s −0.5%、total +0.5%），故收益
+> 以 L24 为准。合并库 sha `d7a5ca27…` 默认三样本 76269804（c10r3n19）：
+> L24 setup median **5.156 s**（4.976–5.223，null_s 2.964）、L32 median
+> **12.060 s**（11.746–12.176，null_s 6.771），全部 PASS/gate0；对照单流化前
+> 同节点三样本 76266129：L24 5.198→5.156 s（−0.8%）、L32 12.053→12.060 s
+> （+0.1%）。快速门 76269831 **30/30 PASS**（190.64 s，0 SKIP/FAIL/ERROR）。
+> 相对 QUDA 总量（L24 ~32 s / L32 ~50 s）约 0.16× / 0.24×。
+> 证据 `logs/v202612152206.txt` §77、`data/tmp/mg-ss-20261221`、
+> `data/tmp/mg-ss-merged-20261221`、`data/tmp/mg-ss-stats19-20261221`、
+> `data/tmp/mg-ss-l32ab-20261221`、`data/tmp/quick-gate-ss-20261221/quick.json`。
+>
 > **2026-12-21 后续正结果（in-run 默认 device demux，最新在上；仍闭环）**：
 > `pyqcu/testing/simple/mpi/_distributed_mg_cache.py::build_in_run_mg_assets`
 > 在 in-run CUDA 的 stencil 调用期间默认 `PYQCU_MG_DEMUX_GPU=1`

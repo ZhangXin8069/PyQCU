@@ -94,6 +94,19 @@
   默认复核 76265601 与 L8 单 rank 76265797 均 PASS。重叠默认三样本
   （76266129，c10r3n19）：L24 median 5.198 s、L32 median 12.053 s，
   全部 PASS/gate0。
+- **正结果：分布式 c64 BiCGStab 单流化（2026-12-21，
+  `logs/v202612152206.txt` §77）**：`lattice_clover_bistabcg.h` 新增
+  `_run_distributed_c128_single`（`PYQCU_BISTABCG_SINGLE_STREAM=1`；全部
+  kernel/copy 走 main stream，每迭代显式侧流 sync 6 个消除、host sync
+  9→3，算术不变）；in-run c64 null builder 默认开启（
+  `PYQCU_MG_INRUN_LEGACY_STREAMS=1` 或 `PYQCU_BISTABCG_SINGLE_STREAM=0`
+  回退五流；cache builder 保持五流）。L16 4-rank 资产 `lonv/hnn/hdg/sit`
+  与旧库/无 env 候选逐位相同、内层 342 it 不变；同节点 A/B 76268863
+  （c10r3n01）L24/L32 null_s −5.3% / −5.2%，但 c10r3n19 干净节点 ABBA
+  76270089 显示 L32 中性（null_s −0.5%、total +0.5%），收益以 L24 为准。
+  合并库 `d7a5ca27…` 三样本 76269804（c10r3n19）：L24 median 5.156 s、
+  L32 12.060 s，全部 PASS/gate0；快速门 76269831 30/30 PASS。旁注：
+  in-run c64 层级的 `PYQCU_CLOVER_BISTABCG_MIXED` 是 no-op（float 实例化）。
 - **负结果：null builder symmetric odd-Schur 预条件实验（2026-12-21，
   `logs/v202612152206.txt` §73，已回退）**：构建真实 A_oo^{-1} 开启
   symmetric（ODD_ONLY 仍关 even）可令 L24 null −22%、setup −11.5%，但外层
